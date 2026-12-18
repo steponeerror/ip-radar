@@ -7,6 +7,7 @@
 """
 import json
 import socket
+from pathlib import Path
 
 import pytest
 
@@ -138,6 +139,163 @@ def test_run_requires_batch_and_existing_pool(tmp_path, monkeypatch):
         kvw.run("", registry=_EmptyPool(), out_dir=str(tmp_path))
     with pytest.raises(ValueError):
         kvw.run("2026-01", registry=_EmptyPool(), out_dir=str(tmp_path))
+
+
+def test_run_success_writes_worklist(tmp_path, monkeypatch):
+    """评审 P2-6:run() 成功路径(假状态免 LMDB),头部/文件名/batch 字段
+    与 index_epoch 齐;batch 字段 = <YYYY-MM>--<源>--<键型>(P2-4)。"""
+    class _FakeUrlhaus:
+        name = "urlhaus"
+        has_keys = True
+        def query_key(self, key):
+            return [{"source": "urlhaus", "verdict": "malicious", "key": key}]
+        def harvest_keys(self):
+            return iter(())
+
+    class _EmptyReg:
+        def enabled_sources(self):
+            return [_FakeUrlhaus()]
+
+    state = {"source": "urlhaus", "epoch": 7,
+             "kinds": {"url": {f"https://e{i}.example/p": {"accused": True}
+                               for i in range(3)}},
+             "reconcile": "complete", "reconcile_note": ""}
+    monkeypatch.setattr(kvw, "collect_pool", lambda sources: [state])
+    res = kvw.run("2026-01", registry=_EmptyReg(), out_dir=str(tmp_path))
+    assert res["source"] == "urlhaus" and res["kind"] == "url"
+    assert res["has_reference_n"] == 0 and res["n_lt_30"] is True
+    wl = json.loads(Path(res["file"]).read_text(encoding="utf-8"))
+    assert wl["batch"] == "2026-01--urlhaus--url"        # P2-4:与文件名同串
+    assert wl["items"][0]["batch"] == "2026-01--urlhaus--url"
+    assert wl["index_epoch"] == 7                        # P2-5:同月同批=同纪元同批
+    # 种子仍派生自 YYYY-MM(评审 P2-4:两个变量分开)
+    assert wl["seed"] == kvw.stable_seed("key-verdict|2026-01|urlhaus|url")
+    assert res["batch"] == "2026-01"                      # CLI 回显仍是批次参数
+
+
+def test_run_raw_file_missing_raises_valueerror(tmp_path, monkeypatch):
+    """评审 P1:证据索引在、原始文件删掉 → ValueError(不再裸栈
+    OSError,也不出 0 出处清单冒充读数)。"""
+    class _FakeUrlhaus:
+        name = "urlhaus"
+        has_keys = True
+        _path = tmp_path / "missing-urlhaus.csv"   # 不存在
+        def query_key(self, key):
+            return []
+        def harvest_keys(self):
+            raise FileNotFoundError(str(self._path))
+
+    class _Reg:
+        def enabled_sources(self):
+            return [_FakeUrlhaus()]
+
+    state = {"source": "urlhaus", "epoch": 7,
+             "kinds": {"url": {"https://e.example/p": {"accused": True}}},
+             "reconcile": "complete", "reconcile_note": ""}
+    monkeypatch.setattr(kvw, "collect_pool", lambda sources: [state])
+    with pytest.raises(ValueError, match="原始文件读不了"):
+        kvw.run("2026-01", registry=_Reg(), out_dir=str(tmp_path))
+
+
+def test_run_raw_missing_reconcile_refused(tmp_path, monkeypatch):
+    """评审 P1:对账状态 raw_missing 直接 ValueError(不再放行)。"""
+    class _FakeSrc:
+        name = "urlhaus"
+        has_keys = True
+    class _Reg:
+        def enabled_sources(self):
+            return [_FakeSrc()]
+    state = {"source": "urlhaus", "epoch": 7, "kinds": {},
+             "reconcile": "raw_missing", "reconcile_note": "raw gone"}
+    monkeypatch.setattr(kvw, "collect_pool", lambda sources: [state])
+    with pytest.raises(ValueError, match="raw_missing"):
+        kvw.run("2026-01", registry=_Reg(), out_dir=str(tmp_path))
+
+
+def test_harvest_refs_only_http_links():
+    """评审 P2-1:_harvest_refs 只收 http(s) 链接,纯文字不进 references。"""
+    class _Ev:
+        def __init__(self, extra):
+            self.extra = extra
+    class _FakeSrc:
+        def harvest_keys(self):
+            return iter([
+                ("a.example", _Ev({"evidence": "https://x.test/1"})),
+                ("b.example", _Ev({"evidence": "ns sc-a.sinkhole.example"})),
+                ("c.example", _Ev({"evidence": ""})),
+                ("d.example", _Ev({})),
+            ])
+    refs = kvw._harvest_refs(_FakeSrc(), "evidence")
+    assert refs == {"a.example": ["https://x.test/1"]}
+
+
+def test_threatfox_hash_algo_mismatch_skipped(tmp_path):
+    """评审 P2-2:声明 sha256_hash 但值是 32 位 md5 → 跳过(同生产
+    harvest_keys 的「声明算法与值长度不符就跳过」)。"""
+    raw = tmp_path / "threatfox.csv"
+    md5_value = "a" * 32
+    raw.write_text(
+        "# header\n" * 8 +
+        '# "fs","ioc_id","ioc_value","ioc_type","tt","fk","alias",'
+        '"printable","ls","conf","comp","reference","tags","anon","rep"\n'
+        f'"2026-08-31", "1", "{md5_value}", "sha256_hash", "botnet_cc", '
+        '"win.x", "None", "win.x", "", "50", "True", '
+        '"https://t.example/1", "tag1", "0", "r"\n'
+        '"2026-08-31", "2", "evil.example", "domain", "botnet_cc", '
+        '"win.x", "None", "win.x", "", "50", "True", '
+        '"https://t.example/2", "tag1", "0", "r"\n',
+        encoding="utf-8")
+    from ipdb._keys import normalize_domain
+
+    class _FakeTf:
+        name = "threatfox"
+        skip_lines = 9
+        _DOMAIN_NORMS = {"domain": normalize_domain}
+        _HASH_ALGOS = {"sha256_hash": "sha256"}
+        _path = raw
+
+    refs = kvw._threatfox_raw_refs(_FakeTf())
+    assert refs == {"evil.example": ["https://t.example/2"]}
+
+
+def test_default_cell_order_pinned():
+    """评审 P2-6:默认表 17 格逐格钉死(轮转测试只验下标映射,表里
+    任一格写错不会红——这里写错即红)。"""
+    assert kvw.DEFAULT_CELL_ORDER == (
+        ("urlhaus", "url"),
+        ("tweetfeed", "domain"),
+        ("tweetfeed", "url"),
+        ("urlhaus", "domain"),
+        ("threatfox", "sha256"),
+        ("threatfox", "url"),
+        ("netapi_domains", "domain"),
+        ("threatfox", "domain"),
+        ("ransomware_live", "md5"),
+        ("ransomware_live", "sha256"),
+        ("ransomware_live", "url"),
+        ("tweetfeed", "sha256"),
+        ("tweetfeed", "md5"),
+        ("threatfox", "md5"),
+        ("threatfox", "sha1"),
+        ("ransomware_live", "sha1"),
+        ("ransomware_live", "domain"),
+    )
+
+
+def test_notice_says_jitiao_basis():
+    """评审 P2-7:须知措辞「逐条记 basis」(check_copy_sync 名单镜像点)。"""
+    assert any("逐条记 basis" in n for n in kvw.NOTICES)
+    assert not any("逐字记 basis" in n for n in kvw.NOTICES)
+
+
+def test_worklist_text_verifiable_rate_wording():
+    """评审 P2-7:「(可核率下同口径)」改成人话。"""
+    wl = _build(["x.example"], ["x.example"],
+                refs={"x.example": ["https://x.test/1"]})
+    wl["file"] = "worklist.json"
+    text = kvw.worklist_text(wl)
+    assert "带 http(s) 出处链接的样本条数占比" in text
+    assert "可核率下同口径" not in text
 
 
 def test_threatfox_raw_refs_reads_reference_column(tmp_path):

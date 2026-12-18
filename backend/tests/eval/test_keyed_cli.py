@@ -245,6 +245,37 @@ def test_cli_overlap_pool_warning_line(keyed_plane, tmp_path, capsys,
     assert "[pool] 注意: ghost(no_index)未参与本次池子比对" in out_lines
 
 
+def test_cli_worklist_json_smoke(keyed_plane, tmp_path, capsys, monkeypatch):
+    """评审 P2-6:--keyed-verdict-worklist 经 main() 的接线冒烟(假源免
+    真索引;main 内部 `import key_verdict_worklist as _kvw` 与这里是同一
+    模块对象,monkeypatch 生效)。"""
+    import ipdb._registry as reg
+    import ipdb._eval.key_verdict_worklist as kvw
+    fake = SimpleNamespace(
+        name="CLIKEY",
+        has_keys=True,
+        query_key=lambda k: [{"source": "CLIKEY", "key": k}],
+        harvest_keys=lambda: iter(()))
+    reg.install_sources([fake])
+    state = {"source": "CLIKEY", "epoch": 3,
+             "kinds": {"domain": {f"cli{i}.example": {"accused": True}
+                                  for i in range(3)}},
+             "reconcile": "complete", "reconcile_note": ""}
+    monkeypatch.setattr(kvw, "collect_pool", lambda sources: [state])
+    monkeypatch.setitem(kvw.REFERENCE_EXTRA_FIELDS, "CLIKEY", "urlhaus_link")
+    out_dir = tmp_path / "wl"
+    main(["--keyed-verdict-worklist", "--batch", "2026-01", "--json",
+          "--order", "CLIKEY:domain", "--out", str(out_dir)])
+    res = json.loads(capsys.readouterr().out)
+    assert res["source"] == "CLIKEY" and res["kind"] == "domain"
+    wl = json.loads(
+        (out_dir / kvw.worklist_filename("2026-01", "CLIKEY",
+                                         "domain")).read_text(
+            encoding="utf-8"))
+    assert wl["batch"] == "2026-01--CLIKEY--domain"
+    assert wl["index_epoch"] == 3 and wl["sampled"] == 3
+
+
 def test_t25_defaults_flags():
     cfg = load_config([])
     assert cfg.keyed_overlap is None

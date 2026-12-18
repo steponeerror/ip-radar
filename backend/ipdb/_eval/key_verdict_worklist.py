@@ -104,7 +104,7 @@ NOTICES = (
     "网址键本身不要在浏览器里打开——可能是活的恶意网址;只打开发布者给出"
     "的出处页面(推文、urlhaus 的网页等)。",
     "核对人 = 所有者或授权代理(ADR 0017 修订 1)。",
-    "可以用出处以外的办法判,但每条逐字记 basis(含 own_lookup)。",
+    "可以用出处以外的办法判,但逐条记 basis(含 own_lookup)。",
     "授权代理核对时可以用只读脚本抓出处页面(不碰恶意网址本身),逐条记 "
     "basis=own_lookup(Q33,所有者 2026-12-19 裁);评估代码本身照旧不抓"
     "任何链接。",
@@ -160,10 +160,13 @@ def _threatfox_raw_refs(src) -> dict[str, list[str]]:
     """threatfox 原始文件一遍读:canonical → [reference 原文]。
 
     列映射与归一函数直接用源类现有的(skip_lines / _DOMAIN_NORMS /
-    _HASH_ALGOS + _keys.normalize_hash),不抄第二份列名;reference 在
-    下标 11(表头实测,见模块头注释)。行守卫同 harvest_keys(len<6
-    跳过);canonical 算不出(归一函数拒收)的行照样跳过——抽样框只含
-    索引里收下的键,这里多收无益(宁少算)。"""
+    _HASH_ALGOS + _keys.normalize_hash + threatfox._clean),不抄第二份
+    列名;reference 在下标 11(表头实测,见模块头注释)。行守卫同
+    harvest_keys(len<6 跳过);canonical 算不出(归一函数拒收)的行
+    照样跳过——抽样框只含索引里收下的键,这里多收无益(宁少算);
+    声明算法与值长度不符的行同生产 harvest_keys 跳过(评审 P2-2:
+    声明 sha256_hash 的 32 位值会归成 md5: 键,出处表不该挂)"""
+    from .._sources.threatfox import _clean
     cls = type(src)
     out: dict[str, list[str]] = {}
     with open(src._path, "r", encoding="utf-8") as f:
@@ -172,11 +175,17 @@ def _threatfox_raw_refs(src) -> dict[str, list[str]]:
         for row in csv.reader(f, skipinitialspace=True):
             if len(row) < 6:
                 continue
-            ioc_type = row[3].strip()
-            value = row[2].strip()
+            ioc_type = _clean(row[3])
+            value = _clean(row[2])
             if ioc_type in cls._DOMAIN_NORMS:
                 canonical = cls._DOMAIN_NORMS[ioc_type](value)
-            elif ioc_type in cls._HASH_ALGOS or ioc_type == "hash":
+            elif ioc_type in cls._HASH_ALGOS:
+                canonical = normalize_hash(value)
+                # 声明与长度对不上 = 算法前缀不符 → 跳过(同生产 harvest_keys)
+                if canonical is not None and not canonical.startswith(
+                        f"{cls._HASH_ALGOS[ioc_type]}:"):
+                    continue
+            elif ioc_type == "hash":
                 canonical = normalize_hash(value)
             else:
                 continue
@@ -192,13 +201,16 @@ def _threatfox_raw_refs(src) -> dict[str, list[str]]:
 
 def _harvest_refs(src, field: str) -> dict[str, list[str]]:
     """其余四源:跑生产的 harvest_keys()(原始文件 + 生产的取键函数),
-    从证据 extra 取出处字段。canonical 与出处天然同行,url 键派生的域名
-    键带上同一行出处(urlhaus 的域名键即此形)。"""
+    从证据 extra 取出处字段;只收 http(s) 链接(is_http_link 判,与
+    threatfox 路径同口径;评审 P2-1:netapi_domains 的 evidence 纯文字
+    不进 references——原文不丢,还在 index_rows[].extra.evidence 里)。
+    canonical 与出处天然同行,url 键派生的域名键带上同一行出处
+    (urlhaus 的域名键即此形)。"""
     out: dict[str, list[str]] = {}
     for canonical, ev in src.harvest_keys():
         extra = ev.extra if hasattr(ev, "extra") else (ev.get("extra") or {})
         ref = extra.get(field) if isinstance(extra, dict) else None
-        if isinstance(ref, str) and ref.strip():
+        if is_http_link(ref):
             out.setdefault(canonical, []).append(ref.strip())
     return out
 
@@ -207,16 +219,24 @@ def build_worklist(*, batch: str, source: str, kind: str,
                    frame_keys: list[str], sample: list[str],
                    refs_map: dict[str, list[str]], rows_lookup,
                    reconcile: str = "complete", reconcile_note: str = "",
-                   seed: int | None = None) -> dict:
+                   seed: int | None = None,
+                   index_epoch: int | None = None) -> dict:
     """纯函数:抽样结果 → 待核清单 dict(写文件在 run())。
 
     每条:规范键、键型、源、证据索引里这条键的全部字段(rows_lookup 的
     返回,原样)、出处链接列表、has_reference、frame/batch/pilot,以及
     留给核对人填的空字段(verdict / ctype_ok / human_ctype /
     undetermined_reason / basis / reference_opened)。
+
+    batch 字段(头部与每条)= `<YYYY-MM>--<源>--<键型>`(设计稿 §1.5:
+    与文件名同一串,进了 key_verdicts.jsonl 单看 batch 认得出格子);
+    种子串仍用 YYYY-MM(两个变量分开,评审 P2-4)。头部 index_epoch
+    记证据索引纪元:同月同批 = 同纪元同批(评审 P2-5,源刷新后重跑
+    可比对纪元)。
     """
     if seed is None:
         seed = stable_seed(f"key-verdict|{batch}|{source}|{kind}")
+    batch_id = f"{batch}--{source}--{kind}"
     items = []
     for key in sample:
         raw_refs = refs_map.get(key, [])
@@ -230,7 +250,7 @@ def build_worklist(*, batch: str, source: str, kind: str,
             "references": refs,
             "has_reference": any(is_http_link(r) for r in refs),
             "frame": "index-accused",
-            "batch": batch,
+            "batch": batch_id,
             "pilot": False,
             "verdict": None,
             "ctype_ok": None,
@@ -241,11 +261,12 @@ def build_worklist(*, batch: str, source: str, kind: str,
         })
     return {
         "schema": _SCHEMA,
-        "batch": batch,
+        "batch": batch_id,
         "source": source,
         "kind": kind,
         "frame": "index-accused",
         "seed": seed,
+        "index_epoch": index_epoch,
         "frame_size": len(frame_keys),
         "sampled": len(sample),
         "n_lt_30": len(frame_keys) < SAMPLE_N,
@@ -266,7 +287,7 @@ def worklist_text(res: dict) -> str:
         + ("(n<30,全取)" if res["n_lt_30"] else ""),
         f"[sample] {res['sampled']} 条 (seed={res['seed']})",
         f"[refs] 有出处 {res['has_reference_n']}/{res['sampled']} = "
-        f"{rate:.1%}(可核率下同口径)",
+        f"{rate:.1%}(可核率 = 带 http(s) 出处链接的样本条数占比)",
         f"[reconcile] {res['reconcile']}"
         + (f"({res['reconcile_note']})" if res["reconcile_note"] else ""),
         f"[file] {res['file']}",
@@ -280,9 +301,11 @@ def run(batch, *, registry=None, out_dir=None, order=None) -> dict:
     """CLI 入口:定格 → 抽样 → 读出处 → 写清单文件,返回统计 dict。
 
     清单不入仓(IP_RADAR_EVAL_DIR 缺省 backend/data/eval,月轮即
-    backend/data/eval/<env>;--out 覆盖)。数据目录没有能读的证据索引抛
-    NoKeyStore;当月格的源不在池里 / 该键型零指控键抛 ValueError
-    (fail loud,不拿空清单冒充读数)。"""
+    backend/data/eval/<env>;--out 覆盖)。数据目录没有能读的证据索引
+    抛 NoKeyStore(keyed_evidence);当月格的源不在池里 / 证据索引读不了
+    (含 raw_missing)/ 该键型零指控键 / 原始文件读不了(取不了出处列)
+    抛 ValueError(fail loud,不拿空清单冒充读数;评审 P1:OSError 统一
+    包成 ValueError,__main__ 的 --json 信封才接得住)。"""
     cells = parse_order(order)
     cell = cell_for_batch(batch, cells)
     source_name, kind = cell
@@ -298,7 +321,7 @@ def run(batch, *, registry=None, out_dir=None, order=None) -> dict:
 
     states = collect_pool([src])
     state = states[0]
-    if state["reconcile"] not in ("complete", "incomplete", "raw_missing"):
+    if state["reconcile"] not in ("complete", "incomplete"):
         raise ValueError(
             f"当月格 {source_name}×{kind}:证据索引读不了"
             f"({state['reconcile']})")
@@ -311,13 +334,20 @@ def run(batch, *, registry=None, out_dir=None, order=None) -> dict:
     seed = stable_seed(f"key-verdict|{batch}|{source_name}|{kind}")
     sample = sample_keys(frame_keys, seed, SAMPLE_N)
 
-    if source_name == "threatfox":
-        refs_map = _threatfox_raw_refs(src)
-    elif source_name in REFERENCE_EXTRA_FIELDS:
-        refs_map = _harvest_refs(src, REFERENCE_EXTRA_FIELDS[source_name])
-    else:
+    try:
+        if source_name == "threatfox":
+            refs_map = _threatfox_raw_refs(src)
+        elif source_name in REFERENCE_EXTRA_FIELDS:
+            refs_map = _harvest_refs(src, REFERENCE_EXTRA_FIELDS[source_name])
+        else:
+            raise ValueError(
+                f"源 {source_name} 不在出处列小表里(五源之外没有出处口径)")
+    except OSError as e:
+        # 评审 P1:原始文件删掉/读不了时四源裸栈、ransomware_live 静默出
+        # 0 出处清单——统一包成 ValueError,fail loud。
         raise ValueError(
-            f"源 {source_name} 不在出处列小表里(五源之外没有出处口径)")
+            f"当月格 {source_name}×{kind}:原始文件读不了,"
+            f"取不了出处列({e})") from e
 
     wl = build_worklist(
         batch=batch, source=source_name, kind=kind,
@@ -325,7 +355,8 @@ def run(batch, *, registry=None, out_dir=None, order=None) -> dict:
         rows_lookup=src.query_key,
         reconcile=state["reconcile"],
         reconcile_note=state.get("reconcile_note") or "",
-        seed=seed)
+        seed=seed,
+        index_epoch=state["epoch"])
     target = Path(out_dir) if out_dir else report_dir_default()
     target.mkdir(parents=True, exist_ok=True)
     path = target / worklist_filename(batch, source_name, kind)
