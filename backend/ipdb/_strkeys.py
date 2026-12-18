@@ -174,6 +174,13 @@ def _iter_rows(source, type_counts):
     三型计数和原先的收行循环逐句相同,只是把 append 换成 yield。生成器
     要被 next() 推进才跑代码,所以调用方在开库之前先取第一行:第一行
     非法时照旧在开库之前抛 ValueError。"""
+    # #1371(decisions.md D2):建库收到的类型超出源类 key_types 声明 →
+    # 每 (源, 类型) 只记一行 WARNING,键照常入库(证据不灭失;测试面
+    # 由各源「收割类型 ⊆ 声明」用例钉住)。未声明(如鸭子型桩源,
+    # keys_status 面的最小 fake,无声明语义)= 每个类型各记一行。
+    # getattr 仅服务桩源;声明值不会是 None(#1371 评审 P3,去无依据 or ())。
+    declared = getattr(source, "key_types", ())
+    warned_types: set[str] = set()
     for canonical, ev in source.harvest_keys():
         if not canonical or "\x00" in canonical or len(canonical) > MAX_KEY_CHARS:
             raise ValueError(
@@ -191,6 +198,12 @@ def _iter_rows(source, type_counts):
         kt = _revindex.key_type_of(canonical)
         if kt is not None:
             type_counts[kt] += 1
+            if kt not in declared and kt not in warned_types:
+                warned_types.add(kt)
+                logger.warning(
+                    "rebuild %s: harvested %s keys not declared in "
+                    "key_types %s (#1371, decisions.md D2) — keys kept",
+                    getattr(source, "name", source), kt, list(declared))
 
 
 def _iter_staged(env):

@@ -455,6 +455,27 @@ def test_ipv6_literal_not_bare_ref(gate):
     assert saved.get("doc/GUIDE.md", {}) == {}
 
 
+def test_json_example_not_bare_ref(gate):
+    """#1371:冒号前是 JSON 字符串收尾引号的不算行号引用(修门本身,示例照写)。
+
+    案底 = PR #1375:手册 done 事件示例
+    `{"type":"done","invalid_lines":0,"recognized":1,"key_type_disabled":2}`
+    被读成四个裸行号全红;JSON 键值对的冒号不是行号。同时钉真阳性仍收。"""
+    old = re.compile(r"(?<![\w./:\]\-]):\d+(?:-(?:\d+|:\d+))?(?:/:\d+(?:-\d+)?)?")
+    example = '#   {"type":"done","invalid_lines":0,"recognized":1,"key_type_disabled":2}'
+    assert old.search(example) is not None   # 旧正则确实误收(红证据钉住,防静默回退)
+    assert mod.BARE_RE.search(example) is None
+    # 真阳性仍收:冒号前是引号但引号前是文件名形态①之外的裸写法不在此例;
+    # 普通裸行号与数组下标写法之外的 `):12` 照收。
+    assert mod.BARE_RE.search("见上文):12") is not None
+    baseline, run = gate
+    repo = mod.REPO
+    _write_doc(repo, example + "\n")
+    assert run("--update-baseline") == 0
+    saved = json.loads(mod.BASELINE.read_text(encoding="utf-8"))["files"]
+    assert saved.get("doc/GUIDE.md", {}) == {}
+
+
 def test_bare_iso_date_not_lineno_ref(gate):
     """#1336:冒号后紧跟完整 ISO 日期不算行号引用。
 

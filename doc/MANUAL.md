@@ -194,6 +194,7 @@ Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset a
 - **Status** — `fresh` / `stale` / `off`. `stale` means the refresh slot is due or overdue — watch it across many sources to spot a stuck scheduler or a dead feed.
 - **Eval / r / cross-source consistency (θ)** — the dual reliability track. **r** is the declared, production-authoritative weight (hand-set, changed only by human-reviewed PR). **Cross-source consistency (θ)** is the *measured* corroboration estimate from the eval layer — advisory, never auto-fed into fusion. A source whose score sits far below its r is over-claiming; see [the lifecycle chapter](#6-source-lifecycle-add--evaluate--tune).
 - **Actions** — the toggle enables/disables the source (disabled sources keep their data but stop refreshing and stop contributing); the **Update** button forces an immediate single-source refresh (its state is a live button label: `Queued`, `Downloading… 42%`, `Loading…`).
+- **Per-type query switches (#1371)** — the page header carries three master switches: domain / URL / file-hash lookups. Turning one off stops the whole site from querying that type: single-key endpoints return 403 `key_type_disabled`, batch rows of that type are only counted and never emit results (the `key_type_disabled` field on the `done` event); sources and evidence indexes keep refreshing, and turning the switch back on restores queries immediately, no rebuild needed. The switches only govern key-based queries (single lookup / batch / key STIX / reverse lookup by domain / relations); listing by family name (`GET /api/lookup/by-family`) is unaffected.
 - **Refresh all** at the top enqueues a batch refresh of every enabled source — same thing `POST /api/update-db` does.
 
 **Sub-tabs by query type** — the Sources tab has four sub-tabs at the top: **IP / Domain / URL / File hash**. The IP tab lists sources with IP rows (default); the other three list sources that declare rows of that type, each still grouped by category, and each tab label shows its source count (with "· N anomalies" appended when any). Deep-linkable: `admin.html?tab=sources&sub=url` opens the URL tab directly (no `sub` means the IP tab).
@@ -299,6 +300,8 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `POST /api/upload/stream` | Batch lookup from uploaded file, NDJSON stream (produces no STIX) | key |
 | `GET /api/db-status` | Record counts, staleness, warming flag, auto-refresh state | key |
 | `GET /api/sources` | Source catalog + health; sources that carry domain / URL / hash rows also carry `reverse_index` (`built` / `not_built`) and a `keys` block (status `ok` / `lagging` / `not_built` / `unknown`, epoch, build time, total, and three-type counts) | admin |
+| `GET /api/sources/key-types` | Per-type query switch state (`{"enabled":{"domain":…,"url":…,"hash":…}}`) | admin |
+| `PATCH /api/sources/key-types` | Flip a per-type query switch (`{"type":"url","enabled":false}`); takes effect immediately, no rebuild | admin |
 | `PATCH /api/sources/{name}` | Enable/disable a source (`{"enabled": false}`) | admin |
 | `POST /api/sources/{name}/update` | Force single-source refresh → `task_id` | admin |
 | `POST /api/update-db` | Enqueue batch refresh of all enabled sources | admin |
@@ -351,6 +354,13 @@ curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
 #   {"type":"done","invalid_lines":0,"ipv6_unsupported":0,"recognized":1}
 ```
 
+When a key type has been turned off by the site administrator (see the per-type query switches under the admin Sources page), those rows emit no `row` events and are not counted in `total`; the `done` event carries one extra `key_type_disabled` count (omitted when 0):
+
+```bash
+# With URL lookups disabled by the administrator:
+#   {"type":"done","invalid_lines":0,"ipv6_unsupported":0,"recognized":1,"key_type_disabled":2}
+```
+
 A single-key lookup and its STIX:
 
 ```bash
@@ -365,7 +375,7 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/stix?q=a.b.ex
 # → legacy shape, kept for compatibility
 ```
 
-An unrecognized `q` (including an empty one) returns 400 with error code `invalid_key`.
+An unrecognized `q` (including an empty one) returns 400 with error code `invalid_key`. When the site administrator has turned off a query type (per-type switches), single-key lookups of that type — including key STIX, reverse lookup by domain, and relations — return 403 with error code `key_type_disabled`, with the disabled type in `detail`; IP lookups and by-family listing are unaffected.
 
 Reverse lookup by registrable domain — lists the keys reported under the domain, not their verdicts (open one with `GET /api/lookup?q=`):
 

@@ -604,3 +604,29 @@ def test_d3_per_row_reliability_survives_full_lookup(tmp_path,
     ca2 = fresh.classifications["offensive-ai-agent"]
     assert ca2.details[0]["reliability"] == 0.60
     assert ca2.confidence == 60
+
+
+# ── #1371:收割键类型 ⊆ key_types 声明 ──────────────────────────────
+
+def test_harvest_key_types_within_declaration(tmp_path):
+    """#1371 验收 2(decisions.md D2):harvest_keys 产出的键类型集合必须
+    落在类声明 key_types 里;domain / url / sha256_hash 三型各喂一行。"""
+    from ipdb import _revindex
+    sha = "a" * 64
+    lines = ["#hdr"] * 9 + [
+        '"2026-01-01 00:00:00", "1", "evil.example.com", "domain", '
+        '"botnet_cc", "unknown", "None", "None", "", "100", "True", '
+        '"None", "AOF", "1", "reporter"',
+        '"2026-01-01 00:00:00", "2", "http://phish.example/a", "url", '
+        '"payload_delivery", "unknown", "None", "None", "", "100", "True", '
+        '"None", "AOF", "1", "reporter"',
+        f'"2026-01-01 00:00:00", "3", "{sha}", "sha256_hash", '
+        '"payload_delivery", "unknown", "None", "None", "", "100", "True", '
+        '"None", "AOF", "1", "reporter"',
+    ]
+    (tmp_path / "threatfox.csv").write_text("\n".join(lines) + "\n")
+    s = ThreatFoxSource(data_dir=tmp_path)
+    seen = {_revindex.key_type_of(k) for k, _ in s.harvest_keys()}
+    seen.discard(None)
+    assert seen == {"domain", "url", "hash"}
+    assert seen <= set(ThreatFoxSource.key_types)
