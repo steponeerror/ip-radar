@@ -20,12 +20,17 @@ CHANGELOG 顶冲突每张手解、工作树占分支导致退码 1。判定 / �
   几秒后重跑(开放 PR 在刚推送或基分支刚移动时同样回 UNKNOWN,放行
   GitHub 会拒绝合并,退 1,#1324 夹具其实是已合并 PR 的终态);
   CONFLICTING / DIRTY / BEHIND → 需并 master 或解冲突(BEHIND 的解法就是
-  把 origin/master 并进该分支);其余拒绝。#1383:BLOCKED 时先由 main()
-  用 git fetch origin master + git merge-base --is-ancestor 算分支是否
-  落后传进来——落后 = 归冲突腿(并 master 等 CI 重跑,今天 #1379/#1382
-  两次都是这个形态:分支落后 1–2 笔,红在一个 master 已修好的用例上);
-  不落后 = 维持拒绝但点名没过的检查;没算出(fetch 失败等)= 与旧输出
-  一致。rollup 里没过的检查按 #1367 的分组口径取代表条目后再点名;
+  把 origin/master 并进该分支);其余拒绝。#1383(评审回修 P2-5,2026-12-18):
+  只在 mergeStateStatus=BLOCKED 且非 dry-run 时才由 main() 用 git fetch
+  origin master + git merge-base --is-ancestor 算分支是否落后传进来
+  (dry-run 零副作用保持为真,CLEAN/MERGED 不白付网络)——落后且真有没过
+  的检查 = 归冲突腿(并 master 等 CI 重跑,2026-12-18 #1379/#1382 两次
+  都是这个形态:分支落后 1–2 笔,红在一个 master 已修好的用例上);
+  落后但 rollup 全绿(多半缺必需评审,评审回修 P2-1)= 维持拒绝,提示
+  等 CI 或看分支保护,不白并 master;不落后 = 维持拒绝但点名没过的检查;
+  没算出(fetch 失败、merge-base 补拉分支头后仍失败等)= 与旧输出一致,
+  并打一行「落后判断算不出:<git 尾行>」(评审回修 P2-2)。rollup 里没过
+  的检查按 #1367 的分组口径取代表条目后再点名;
 - rollup 结论:同名检查按 (workflowName, name) 分组、取最新一轮非
   CANCELLED 的结果(#1367,PR 改 base 后旧 run 被取消);整组只有
   CANCELLED 算「未完成」而不是「未过」。
@@ -168,13 +173,20 @@ def decide(pr: dict, behind: bool | None = None) -> tuple[str, str]:
         # 上」,光说「不在可合集合」得让人自己想明白;先分类 rollup 拿没过
         # 的检查名,再按落后与否分三支。
         _, bad, only_cancelled = _check_classifications(pr.get("statusCheckRollup") or [])
-        names = bad or only_cancelled
         if behind is True:
-            reason = ("分支落后于 master,且分支头上的检查没过(多半红在旧代码上)"
+            # 评审回修 P2-1(2026-12-18):只有真有没过的检查(红多半在旧
+            # 代码上)才值得白并一次 master;全绿 BLOCKED 多半是缺必需评审,
+            # 并了也不会变绿——无证据即无话,退 fail 提示等 CI / 看分支保护。
+            if bad:
+                names = bad
+                reason = ("分支落后于 master,且分支头上的检查没过(多半红在旧代码上)"
                       + (":" + ", ".join(names) if names else "(rollup 里没拿到具体检查名)"))
-            return CAT_CONFLICT, reason + ";先把 origin/master 并进分支等 CI 重跑"
+                return CAT_CONFLICT, reason + ";先把 origin/master 并进分支等 CI 重跑"
+            detail = ", ".join(only_cancelled) if only_cancelled else "(空)"
+            return CAT_FAIL, (f"分支落后 master,但 rollup 里没有没过的检查:{detail}"
+                              ";先等 CI 跑完,或看分支保护/必需评审")
         if behind is False:
-            suffix = (":" + ", ".join(names)) if names else "(rollup 里没拿到具体检查名)"
+            suffix = (":" + ", ".join(bad)) if bad else "(rollup 里没拿到具体检查名)"
             return CAT_FAIL, f"mergeStateStatus=BLOCKED,分支不落后,检查未过{suffix}"
         return CAT_FAIL, f"mergeStateStatus={bad_state} 不在可合集合"
     if bad_state != "CLEAN":
@@ -188,9 +200,6 @@ def decide(pr: dict, behind: bool | None = None) -> tuple[str, str]:
     # 的字段是 context / state,没有 name / status / conclusion,旧写法对它
     # 恒取 name="?" 且 status 恒缺,一个通过的提交状态检查会永久挡住合并。
     # #1383:分类循环抽到 _check_classifications(BLOCKED 点名复用),这里只调它。
-    incomplete: list[str] = []
-    bad: list[str] = []
-    only_cancelled: list[str] = []
     incomplete, bad, only_cancelled = _check_classifications(rollup)
     if incomplete:
         return CAT_FAIL, "检查未完成:" + ", ".join(incomplete)
@@ -268,19 +277,42 @@ def _ensure_main_on_master(main_checkout: Path) -> bool:
     return True
 
 
+def _merge_base_check(pr: dict, cwd: Path) -> tuple[bool | None, str]:
+    """(#1383)merge-base 落后判断,返回(是否落后, git 尾行):origin/master
+    是分支头祖先 = 不落后(退 0);不是 = 落后(退 1);其他退出码 = 分支头
+    对象本地多半没有(网页端改过 PR 头等)——先 git fetch origin
+    <headRefName>(绝不带 --depth,2026-12-18 仓规)再算一次;仍失败 =
+    算不出(None + git 尾行),由 main() 打「落后判断算不出」(评审回修
+    P2-2)。"""
+    head = pr.get("headRefOid")
+    if not head:
+        return None, "(pr 没有 headRefOid)"
+
+    def _once() -> tuple[bool | None, str]:
+        r = _run(["git", "merge-base", "--is-ancestor", "origin/master", head], cwd=cwd)
+        if r.returncode == 0:
+            return False, ""
+        if r.returncode == 1:
+            return True, ""
+        tail = (r.stderr or r.stdout or "").strip().splitlines()
+        return None, (tail[-1][:200] if tail else "(无输出)")
+
+    behind, tail = _once()
+    if behind is not None:
+        return behind, tail
+    head_ref = pr.get("headRefName", "")
+    if head_ref:
+        _run(["git", "fetch", "origin", head_ref], cwd=cwd)
+        behind, tail = _once()
+    return behind, tail
+
+
 def _behind_master(pr: dict, cwd: Path) -> bool | None:
     """(#1383)分支头是否落后于 origin/master:origin/master 是分支头的祖先
     = 不落后(退 0);不是 = 落后(退 1);git 失败 = 算不出(退其他码)。
-    判定本身不 IO,这个由 main() 调。"""
-    head = pr.get("headRefOid")
-    if not head:
-        return None
-    r = _run(["git", "merge-base", "--is-ancestor", "origin/master", head], cwd=cwd)
-    if r.returncode == 0:
-        return False
-    if r.returncode == 1:
-        return True
-    return None
+    由 main() 在 fetch 成功后调(评审回修 P3-3);重试与 git 尾行见
+    _merge_base_check。"""
+    return _merge_base_check(pr, cwd)[0]
 
 
 def main() -> int:
@@ -297,16 +329,21 @@ def main() -> int:
         print(f"gh pr view {args.pr} 失败:{(r.stderr or '').strip()[:300]}")
         return 1
     pr = json.loads(r.stdout)
-    # #1383:BLOCKED 要分「落后/不落后」两条路,先 fetch 再 merge-base;
-    # fetch 失败只提示不中断,behind=None 让 BLOCKED 回旧口径。
-    fr = _run(["git", "fetch", "origin", "master"], cwd=main_checkout)
-    if fr.returncode != 0:
-        tail = (fr.stderr or fr.stdout or "").strip().splitlines()
-        print("git fetch origin master 失败,跳过「分支落后」判断:"
-              + (tail[-1][:200] if tail else "(无输出)"))
-        behind = None
-    else:
-        behind = _behind_master(pr, main_checkout)
+    # #1383(评审回修 P2-5,2026-12-18):只有 BLOCKED 且非 dry-run 才需要
+    # 「落后/不落后」之分;其余情形不 fetch——dry-run 零副作用保持为真,
+    # CLEAN/MERGED 不白付网络。fetch 失败只提示不中断,behind=None 让
+    # BLOCKED 回旧口径;算不出(评审回修 P2-2)打一行尾行,不与「不落后」混淆。
+    behind = None
+    if pr.get("mergeStateStatus") == "BLOCKED" and not args.dry_run:
+        fr = _run(["git", "fetch", "origin", "master"], cwd=main_checkout)
+        if fr.returncode != 0:
+            tail = (fr.stderr or fr.stdout or "").strip().splitlines()
+            print("git fetch origin master 失败,跳过「分支落后」判断:"
+                  + (tail[-1][:200] if tail else "(无输出)"))
+        else:
+            behind, mb_tail = _merge_base_check(pr, main_checkout)
+            if behind is None:
+                print("落后判断算不出:" + (mb_tail or "(无输出)"))
     cat, reason = decide(pr, behind=behind)
     branch = pr.get("headRefName", "")
     print(f"PR #{pr.get('number')} {pr.get('title', '')!r} branch={branch}")

@@ -401,6 +401,17 @@ def test_decide_blocked_behind_false_fail_names_checks() -> None:
     assert "CI / backend gates" in reason, reason
 
 
+def test_decide_blocked_behind_true_all_green_fails() -> None:
+    """(评审回修 P2-1)BLOCKED + behind=True 但 rollup 全绿(多半是缺必需
+    评审):没有真没过的检查就不白并 master——退 fail,原因说明没有没过的
+    检查并提示等 CI 或看分支保护/必需评审。旧行为归 conflict 必红。"""
+    pr = _ready_open_pr()
+    pr["mergeStateStatus"] = "BLOCKED"
+    cat, reason = merge_pr.decide(pr, behind=True)
+    assert cat == "fail", reason
+    assert "没有没过的检查" in reason, reason
+
+
 def test_decide_blocked_behind_none_old_output() -> None:
     """(#1383)BLOCKED + behind=None(没传):与旧输出一致——退 fail,
     原因仍是「mergeStateStatus=BLOCKED 不在可合集合」。"""
@@ -413,8 +424,9 @@ def test_decide_blocked_behind_none_old_output() -> None:
 def test_main_blocked_behind_true_walks_conflict_flow(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     """(#1383)main() 里 BLOCKED + 分支落后:fetch → merge-base 判落后 →
-    走 _conflict_flow(并 master / push / 退 5),fetch 和 merge 都发生在
-    主检出(main_checkout=/main)。"""
+    走 _conflict_flow(并 master / push / 退 5)。顺序钉死(评审回修 P2-4):
+    fetch < merge-base < merge < push;fetch 与 merge-base 在主检出(/main),
+    merge 与 push 在分支工作树。"""
     pr = _blocked_pr()
     pr["headRefName"] = BRANCH
     pr["headRefOid"] = "abc123"
@@ -424,7 +436,6 @@ def test_main_blocked_behind_true_walks_conflict_flow(
         (lambda c: c[:4] == ["git", "fetch", "origin", "master"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[:2] == ["git", "merge-base"], subprocess.CompletedProcess([], 1, "", "")),
         (lambda c: c[:3] == ["git", "worktree", "list"], subprocess.CompletedProcess([], 0, _porcelain(), "")),
-        (lambda c: c[:2] == ["git", "fetch"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[:2] == ["git", "merge"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[:2] == ["git", "push"], subprocess.CompletedProcess([], 0, "", "")),
     ])
@@ -434,8 +445,70 @@ def test_main_blocked_behind_true_walks_conflict_flow(
     assert rc == 5, f"BLOCKED+落后应走冲突腿退 5,实际 {rc}"
     out = capsys.readouterr().out
     assert "落后于 master" in out, out
-    merge_cwd = next(cwd for c, cwd in runner.calls if c[:2] == ["git", "merge"])
-    assert str(merge_cwd) == WT, f"merge 应落在分支工作树,实际 {merge_cwd}"
+    order = [" ".join(c) for c, _ in runner.calls]
+    idx = {name: next(i for i, c in enumerate(order) if c == name)
+           for name in ("git fetch origin master", "git merge-base --is-ancestor origin/master abc123",
+                        "git merge origin/master", "git push origin HEAD:refs/heads/" + BRANCH)}
+    assert idx["git fetch origin master"] < idx["git merge-base --is-ancestor origin/master abc123"] \
+        < idx["git merge origin/master"] < idx["git push origin HEAD:refs/heads/" + BRANCH], \
+        f"顺序不对(fetch < merge-base < merge < push):{order}"
+    cwd_of = {name: next(cwd for c, cwd in runner.calls if " ".join(c) == name) for name in idx}
+    assert str(cwd_of["git fetch origin master"]) == "/main", f"fetch 应在主检出,实际 {cwd_of['git fetch origin master']}"
+    assert str(cwd_of["git merge-base --is-ancestor origin/master abc123"]) == "/main", \
+        f"merge-base 应在主检出,实际 {cwd_of['git merge-base --is-ancestor origin/master abc123']}"
+    assert str(cwd_of["git merge origin/master"]) == WT, f"merge 应落在分支工作树,实际 {cwd_of['git merge origin/master']}"
+    assert str(cwd_of["git push origin HEAD:refs/heads/" + BRANCH]) == WT, \
+        f"push 应落在分支工作树,实际 {cwd_of['git push origin HEAD:refs/heads/' + BRANCH]}"
+
+
+def test_main_mergebase_unknown_refetches_head_and_reports(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """(评审回修 P2-2)merge-base 遇其他退出码(分支头对象本地没有,退 128):
+    先 git fetch origin <headRefName>(绝不带 --depth)再算一次;仍算不出 →
+    打「落后判断算不出:<git 尾行>」,BLOCKED 回旧口径退 2。旧行为静默必红。"""
+    pr = _blocked_pr()
+    pr["headRefName"] = BRANCH
+    pr["headRefOid"] = "abc123"
+    runner = _ScriptedRun([
+        (lambda c: c[:3] == ["git", "rev-parse", "--git-common-dir"], subprocess.CompletedProcess([], 0, "/main/.git\n", "")),
+        (lambda c: c[:3] == ["gh", "pr", "view"], subprocess.CompletedProcess([], 0, json.dumps(pr), "")),
+        (lambda c: c[:4] == ["git", "fetch", "origin", "master"], subprocess.CompletedProcess([], 0, "", "")),
+        (lambda c: c[:2] == ["git", "merge-base"], subprocess.CompletedProcess([], 128, "", "fatal: Not a valid object name abc123")),
+        (lambda c: len(c) == 4 and c[:3] == ["git", "fetch", "origin"] and c[3] == BRANCH,
+         subprocess.CompletedProcess([], 0, "", "")),
+    ])
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    monkeypatch.setattr(sys, "argv", ["merge_pr.py", "1"])
+    rc = merge_pr.main()
+    assert rc == 2, f"仍算不出应退 2(判定拒绝),实际 {rc}"
+    out = capsys.readouterr().out
+    assert "落后判断算不出" in out, f"算不出时要有输出:{out}"
+    assert "Not a valid object name" in out, f"要带上 git 尾行:{out}"
+    assert any(len(c) == 4 and c[:3] == ["git", "fetch", "origin"] and c[3] == BRANCH
+               for c, _ in runner.calls), "merge-base 算不出时要先补 fetch 分支头再算一次"
+    assert not any(c[:2] == ["git", "merge"] for c, _ in runner.calls), "算不出时不该走冲突腿"
+
+
+def test_dry_run_blocked_no_fetch_no_mergebase(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """(评审回修 P2-5)dry-run + BLOCKED:不 fetch、不算落后,回旧口径
+    「不在可合集合」退非零——头注「dry-run 不执行任何操作」保持为真。
+    旧行为 dry-run 也 fetch 必红。"""
+    pr = _blocked_pr()
+    pr["headRefName"] = BRANCH
+    pr["headRefOid"] = "abc123"
+    runner = _ScriptedRun([
+        (lambda c: c[:3] == ["git", "rev-parse", "--git-common-dir"], subprocess.CompletedProcess([], 0, "/main/.git\n", "")),
+        (lambda c: c[:3] == ["gh", "pr", "view"], subprocess.CompletedProcess([], 0, json.dumps(pr), "")),
+    ])
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    monkeypatch.setattr(sys, "argv", ["merge_pr.py", "1", "--dry-run"])
+    rc = merge_pr.main()
+    assert rc == 2, f"dry-run 遇 BLOCKED 应回旧口径退 2,实际 {rc}"
+    out = capsys.readouterr().out
+    assert "不在可合集合" in out, out
+    assert not any(c[:2] == ["git", "fetch"] for c, _ in runner.calls), "dry-run 不该 fetch"
+    assert not any(c[:2] == ["git", "merge-base"] for c, _ in runner.calls), "dry-run 不该算落后"
 
 
 def test_main_fetch_failure_keeps_behind_none(
@@ -763,8 +836,6 @@ def test_dry_run_mergeable_returns_zero(monkeypatch: pytest.MonkeyPatch) -> None
     runner = _ScriptedRun([
         (lambda c: c[:3] == ["git", "rev-parse", "--git-common-dir"], subprocess.CompletedProcess([], 0, "/main/.git\n", "")),
         (lambda c: c[:3] == ["gh", "pr", "view"], subprocess.CompletedProcess([], 0, json.dumps(pr), "")),
-        (lambda c: c[:4] == ["git", "fetch", "origin", "master"], subprocess.CompletedProcess([], 0, "", "")),
-        (lambda c: c[:2] == ["git", "merge-base"], subprocess.CompletedProcess([], 0, "", "")),
     ])
     monkeypatch.setattr(merge_pr, "_run", runner)
     monkeypatch.setattr(sys, "argv", ["merge_pr.py", "1", "--dry-run"])
@@ -781,8 +852,6 @@ def test_dry_run_merged_prints_plan(monkeypatch: pytest.MonkeyPatch, capsys: pyt
     runner = _ScriptedRun([
         (lambda c: c[:3] == ["git", "rev-parse", "--git-common-dir"], subprocess.CompletedProcess([], 0, "/main/.git\n", "")),
         (lambda c: c[:3] == ["gh", "pr", "view"], subprocess.CompletedProcess([], 0, json.dumps(pr), "")),
-        (lambda c: c[:4] == ["git", "fetch", "origin", "master"], subprocess.CompletedProcess([], 0, "", "")),
-        (lambda c: c[:2] == ["git", "merge-base"], subprocess.CompletedProcess([], 0, "", "")),
     ])
     monkeypatch.setattr(merge_pr, "_run", runner)
     monkeypatch.setattr(sys, "argv", ["merge_pr.py", "1324", "--dry-run"])
@@ -801,8 +870,6 @@ def test_dry_run_conflict_prints_plan(monkeypatch: pytest.MonkeyPatch, capsys: p
     runner = _ScriptedRun([
         (lambda c: c[:3] == ["git", "rev-parse", "--git-common-dir"], subprocess.CompletedProcess([], 0, "/main/.git\n", "")),
         (lambda c: c[:3] == ["gh", "pr", "view"], subprocess.CompletedProcess([], 0, json.dumps(pr), "")),
-        (lambda c: c[:4] == ["git", "fetch", "origin", "master"], subprocess.CompletedProcess([], 0, "", "")),
-        (lambda c: c[:2] == ["git", "merge-base"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[:3] == ["git", "worktree", "list"], subprocess.CompletedProcess([], 0, _porcelain(), "")),
     ])
     monkeypatch.setattr(merge_pr, "_run", runner)
