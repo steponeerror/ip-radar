@@ -1094,11 +1094,13 @@ class Registry:
                 # _calibrated.json 运行时覆盖,表优先 → 后校准即真生效,
                 # threat details.r 与融合权重即时反映);表未收录(测试假源
                 # 等未注册名)回落 payload/class attr 旧链,无校准文件零漂移。
-                # 不变式:payload 的 reliability 键恒 == class attr(全 threat
-                # 源以 self.reliability 构造 Evidence;唯一 per-row r 生产者
-                # cloud_ranges 无 classification_type,永不入观测)——表优先
-                # 因此零漂移;未来源若 per-row r≠attr 且带 classification_type,
-                # 将被表静默覆盖,须先扩 _calibrated 语义再引入。
+                # 例外(票 #1349,裁决 Q15,2026-12-18 所有者):源声明了
+                # 按行可靠度(per_row_reliability,缺省关,现役只有
+                # threatfox 打开)且行内显式写了 reliability 时,行内值
+                # 优先于表与校准(AI 行 0.50/0.60 不被整源 0.85 盖);
+                # payload 缺键的行仍走表——声明开关 ≠ 关校准。旧「payload
+                # reliability 键恒 == class attr」不变式随开关引入作废:
+                # 开关关着的源仍受它约束(零漂移),开着的源以行内为准。
                 # 优先序本体在 _merge.effective_reliability docstring(#317)。
                 # #515 观测入口:带类型 + 空裁决(弃权拼写 R17A-1)的记录不进
                 # 观测——组判定 min(..., key=VERDICT_PRECEDENCE.get(v, 99)) 会
@@ -1118,7 +1120,9 @@ class Registry:
                         reliability=effective_reliability(
                             source.name,
                             payload_r=item.get("reliability"),
-                            attr_r=getattr(source, "reliability", None))))
+                            attr_r=getattr(source, "reliability", None),
+                            # getattr 取:测试里的鸭子类型假源没有这个属性
+                            per_row=getattr(source, "per_row_reliability", False))))
                 elif source.name not in _verdictless_warned:
                     _verdictless_warned.add(source.name)
                     logger.warning(
