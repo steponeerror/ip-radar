@@ -416,3 +416,191 @@ def test_harvest_ip_logs_dropped_and_short_row(tmp_path, caplog):
     msg = recs[-1].getMessage()
     # rows=2(表头 9 行已 skip)、accepted=1、dropped=1(那条短行)、short-row=1
     assert re.search(r"rows=2 accepted=1 dropped=1 short-row=1$", msg), msg
+
+
+# ── #1349 AI 行(offensive-ai-agent)────────────────────
+# tags 列(第 12 列,逗号+空格分隔)含字面 aof / offensive-agency(不分
+# 大小写)的行改判 offensive-ai-agent;带 offensive-agency 标签的行是
+# offensive.agency 转载,按行可靠度压 0.50,其余 AI 行 0.60;tags 统一
+# 追加 exposed-instance;智能体名标签追加到 native_categories 原文。
+# 非 AI 行路径字节不变(C4/F1 摘要比对)。词表值由 #1348 登记。
+
+import logging
+import re
+from datetime import datetime, timezone
+
+from ipdb._merge import SOURCE_RELIABILITY
+
+
+def _ai_row(ip="1.2.3.4:80", threat_type="botnet_cc", malware="unknown",
+            tags="AOF", first_seen="2026-01-01 00:00:00"):
+    """15 列 AI 行夹具,列序照 abuse.ch 表头(同 _IP_ROW)。第 7/8 列
+    (malware_printable / last_seen_utc)填真值:评审 P1-1 要求 AI 行也
+    走到 last_seen 与 extra,断言才有料。"""
+    return (
+        f'"{first_seen}", "1900001", "{ip}", "ip:port", '
+        f'"{threat_type}", "{malware}", "None", "AgentX", '
+        f'"2026-02-02 03:04:05", "100", '
+        f'"True", "None", "{tags}", "1", "reporter"')
+
+
+def _parse_one(row_str, tmp_path=None):
+    src = ThreatFoxSource(data_dir=tmp_path or Path("/tmp"))
+    row = next(csv.reader([row_str], skipinitialspace=True))
+    return src.parse_row(row)
+
+
+@pytest.fixture()
+def _restore_reliability_1349():
+    snap = dict(SOURCE_RELIABILITY)
+    yield
+    SOURCE_RELIABILITY.clear()
+    SOURCE_RELIABILITY.update(snap)
+
+
+class TestThreatFoxAIRows:
+    def test_c1_echo_row(self, tmp_path):
+        parsed = _parse_one(
+            _ai_row(tags="AOF, offensive-agency, ARTEX, PentAGI"), tmp_path)
+        assert parsed["classification_type"] == "offensive-ai-agent"
+        assert parsed["reliability"] == 0.50
+        assert parsed["confidence"] == 50   # int(r × 100),评审 P2-3
+        assert "exposed-instance" in parsed["tags"]
+        for t in ("AOF", "offensive-agency", "ARTEX", "PentAGI"):
+            assert t in parsed["tags"]
+        assert parsed["native_categories"] == ["botnet_cc", "ARTEX", "PentAGI"]
+        assert parsed["malware_name"] == "unknown"
+        # 评审 P1-1:AI 行不丢 last_seen 与 extra 三键,键序与非 AI 行一致
+        # (port 由 parse_row 插在最前,后两个按 _fields 追加序)。
+        assert parsed["last_seen"] == "2026-02-02 03:04:05"
+        assert parsed["extra"] == {"port": "80", "malware_printable": "AgentX",
+                                  "threatfox_ioc": "1900001"}
+        assert list(parsed["extra"].keys()) == [
+            "port", "malware_printable", "threatfox_ioc"]
+
+    def test_c2_aof_only_row(self, tmp_path):
+        parsed = _parse_one(_ai_row(ip="9.9.9.9:443", tags="AOF, modat"),
+                            tmp_path)
+        assert parsed["classification_type"] == "offensive-ai-agent"
+        assert parsed["reliability"] == 0.60
+        assert parsed["confidence"] == 60   # 评审 P2-3:M9 守门
+        assert parsed["native_categories"] == ["botnet_cc", "modat"]
+        # AI 行与非 AI 行共用 extra 段:parse_row 对 ip:port 行补 port 在最前
+        assert parsed["extra"] == {"port": "443", "malware_printable": "AgentX",
+                                   "threatfox_ioc": "1900001"}
+
+    def test_c3_case_insensitive_markers(self, tmp_path):
+        parsed = _parse_one(_ai_row(ip="9.9.9.10:443",
+                                    tags="aof, Offensive-Agency"), tmp_path)
+        assert parsed["classification_type"] == "offensive-ai-agent"
+        assert parsed["reliability"] == 0.50
+
+    def test_c4_non_ai_rows_unchanged(self, tmp_path):
+        src = ThreatFoxSource(data_dir=tmp_path)
+        row = next(csv.reader([_IP_ROW], skipinitialspace=True))
+        parsed = src.parse_row(row)
+        assert parsed["classification_type"] == "malware-distribution"
+        assert "reliability" not in parsed
+        row2 = next(csv.reader(
+            ['"2026-01-01","1","9.9.9.9:80","ip:port","botnet_cc","t","","","","","90"'],
+            skipinitialspace=True))
+        assert src.parse_row(row2)["classification_type"] == "c2-server"
+
+    def test_c5_agent_name_only_row_stays_c2(self, tmp_path, caplog):
+        lines = ["#hdr"] * 9 + [
+            _ai_row(ip="9.9.9.11:443", tags="ARTEX, PentAGI"),
+            _ai_row(ip="9.9.9.12:443", tags="AOF"),
+        ]
+        (tmp_path / "threatfox.csv").write_text("\n".join(lines) + "\n")
+        s = ThreatFoxSource(data_dir=tmp_path)
+        with caplog.at_level(logging.INFO,
+                             logger="ipdb._sources.threatfox"):
+            s.rebuild()
+        rec = s.query("9.9.9.11")[0]
+        assert rec["classification_type"] == "c2-server"
+        ai_lines = [r.getMessage() for r in caplog.records
+                    if r.getMessage().startswith("threatfox ai rows:")]
+        assert ai_lines, "缺 threatfox ai rows 计数行"
+        assert re.search(r"ai=1 echo=0 agent-name-only=1$", ai_lines[-1]), \
+            ai_lines[-1]
+
+    def test_c6_keys_harvest_ai_row(self, tmp_path, caplog):
+        lines = ["#hdr"] * 9 + [
+            '"2026-01-01 00:00:00", "1900002", "evil.example.com", "domain", '
+            '"botnet_cc", "unknown", "None", "None", "", "100", "True", '
+            '"None", "AOF", "1", "reporter"',
+        ]
+        (tmp_path / "threatfox.csv").write_text("\n".join(lines) + "\n")
+        s = ThreatFoxSource(data_dir=tmp_path)
+        with caplog.at_level(logging.INFO,
+                             logger="ipdb._sources.threatfox"):
+            keys = list(s.harvest_keys())
+        assert keys, "AI domain 行未产出键"
+        ev = keys[0][1]
+        assert ev.classification_type == "offensive-ai-agent"
+        assert ev.reliability == 0.60
+        assert ev.extra["threatfox_ioc"] == "1900002"   # 评审 P1-1
+        # 评审 P2-5:键遍尾部 ai rows 计数行也有测试钉(M11)。
+        ai_lines = [r.getMessage() for r in caplog.records
+                    if r.getMessage().startswith("threatfox ai rows:")]
+        assert re.search(r"ai=1 echo=0 agent-name-only=0$", ai_lines[-1]), \
+            ai_lines[-1]
+
+    def test_c7_ip_harvest_ai_log_counts(self, tmp_path, caplog):
+        lines = ["#hdr"] * 9 + [
+            _ai_row(ip="9.9.9.20:80", tags="AOF, offensive-agency, ARTEX"),
+            _ai_row(ip="9.9.9.21:80", tags="aof"),
+            _ai_row(ip="9.9.9.22:80", threat_type="payload_delivery",
+                    tags="PentAGI"),
+        ]
+        (tmp_path / "threatfox.csv").write_text("\n".join(lines) + "\n")
+        s = ThreatFoxSource(data_dir=tmp_path)
+        with caplog.at_level(logging.INFO,
+                             logger="ipdb._sources.threatfox"):
+            s.rebuild()
+        ai_lines = [r.getMessage() for r in caplog.records
+                    if r.getMessage().startswith("threatfox ai rows:")]
+        assert re.search(r"ai=2 echo=1 agent-name-only=1$", ai_lines[-1]), \
+            ai_lines[-1]
+
+    def test_c8_exposed_instance_not_duplicated(self, tmp_path):
+        # 评审 P2-8:行内已带 exposed-instance 时不重复追加。
+        parsed = _parse_one(_ai_row(tags="AOF, EXPOSED-INSTANCE"), tmp_path)
+        assert parsed["tags"].count("EXPOSED-INSTANCE") == 1
+        assert parsed["tags"] == ["AOF", "EXPOSED-INSTANCE"]
+
+    def test_c9_agent_name_tag_dedup(self, tmp_path):
+        # 评审 P2-8:智能体名标签重复出现只留一个(按行内序去重,保原文)。
+        parsed = _parse_one(_ai_row(tags="AOF, ARTEX, ARTEX, modat"), tmp_path)
+        assert parsed["native_categories"] == ["botnet_cc", "ARTEX", "modat"]
+
+
+def test_d3_per_row_reliability_survives_full_lookup(tmp_path,
+                                                     _restore_reliability_1349):
+    """#1349 D3:真源端到端——rebuild 后 Registry.lookup,行内可靠度
+    盖过整源表 0.85(回声 0.50 / 独立证人 0.60);表原位注入。"""
+    from ipdb import _registry as reg
+
+    lines = ["#hdr"] * 9 + [
+        _ai_row(ip="1.2.3.4:80", tags="AOF, offensive-agency, ARTEX"),
+        _ai_row(ip="9.9.9.9:80", tags="AOF, modat",
+                first_seen=datetime.now(timezone.utc).strftime(
+                    "%Y-%m-%d %H:%M:%S")),
+    ]
+    (tmp_path / "threatfox.csv").write_text("\n".join(lines) + "\n")
+    src = ThreatFoxSource(data_dir=tmp_path)
+    src.rebuild()
+    SOURCE_RELIABILITY["threatfox"] = 0.85
+    registry = reg.Registry(sources=[src])
+
+    echo = registry.lookup("1.2.3.4")
+    ca = echo.classifications["offensive-ai-agent"]
+    assert ca.details[0]["reliability"] == 0.50
+    assert ca.confidence == 50
+    # 单源用例下 corroborated 恒 False(第一手源 < 2),不是断言(评审 P2-4)
+    assert echo.threat_summary()["first_hand_source_count"] == 0
+
+    fresh = registry.lookup("9.9.9.9")
+    ca2 = fresh.classifications["offensive-ai-agent"]
+    assert ca2.details[0]["reliability"] == 0.60
+    assert ca2.confidence == 60

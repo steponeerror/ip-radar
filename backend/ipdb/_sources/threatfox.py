@@ -30,6 +30,17 @@ Overlap note (#1036, 2026-12-17 owner ruling): 与 urlhaus 的同型键交集按
 事实包口径 = url 键 1,169 + 域名键 79;按 url 键口径约占本源非哈希键
 5.5–8.5%(单日漂),按合计口径约 2.5%;量小且漂,不声明转载关系(读数:
 docs 仓 docs/reports/2026-12-17-1036-overlap/facts.md)。
+
+AI 行(#1349,2026-12-18 所有者裁决 Q6/Q7/Q10/Q20/R6):tags 含字面
+`aof` 或 `offensive-agency`(不分大小写)的行改判 offensive-ai-agent
+(词表值由 #1348 登记),confidence 取行内可靠度 × 100,带
+offensive-agency 标签的行 reliability 压 0.50(转载,系数 0 不计分),
+其余 AI 行 0.60(独立证人)——整源表 0.85 被 per_row_reliability 开关
+让位;tags 统一追加 exposed-instance;智能体名标签(artex / modat /
+hermes-agent / cyberstrikeai / pentagi)按行内序去重后追加到
+native_categories 原文。只带智能体名、无标记标签的行不改类型,由
+harvest / harvest_keys 尾部的 `threatfox ai rows:` INFO 行计数。非
+AI 行路径字节不变(摘要比对 F1)。
 """
 import csv
 import io
@@ -47,6 +58,28 @@ from ._download import download_file, CancelToken, atomic_write_bytes, redact_ur
 
 logger = logging.getLogger(__name__)
 
+
+# ── AI 行(offensive-ai-agent)常量(票 #1349,裁决 Q6/Q7/Q10/Q20,
+# 2026-12-18 所有者)── 只认 AOF 与 offensive-agency 两个标记标签
+# (字面、不分大小写;只带智能体名的行不改类型,由日志计数,R6/Q20)。
+# 按行可靠度:带 offensive-agency 标签的行是 offensive.agency 的转载,
+# ThreatFox 整源 0.85 高于 offensive_agency 0.70,源级转载去重剔不掉,
+# 压到 0.50(系数 0,详情照显示、不计分,Q7);其余 AI 行 0.60 当
+# 独立证人。两档常数不随整源校准调整——per_row_reliability 开关让
+# 行内值优先于 SOURCE_RELIABILITY 表。
+_AI_CLASSIFICATION_TYPE = "offensive-ai-agent"   # 词表登记由 #1348 完成
+_AI_MARKER_TAGS = frozenset({"aof", "offensive-agency"})
+_AI_ECHO_TAG = "offensive-agency"
+# 智能体名闭集(R6/Q20:按主会话 2026-12-17 生产读数起步;不在清单里的
+# 标签原样留在 tags 里不丢)。判定用小写,原生类别里保留标签原文。
+_AI_AGENT_NAME_TAGS = frozenset(
+    {"artex", "modat", "hermes-agent", "cyberstrikeai", "pentagi"})
+_AI_ECHO_RELIABILITY = 0.50
+_AI_RELIABILITY = 0.60
+# Evidence.confidence = int(行内 r × 100):实现选择,与行内 r 同值
+# (评审 P2-3:Q7/Q21 裁的是 reliability,不裁 confidence;单源 conf = r
+# 公理下融合置信度由 r 驱动,这里只是 Evidence 自带的同值展示)。
+_EXPOSED_INSTANCE_TAG = "exposed-instance"
 
 THREATFOX_MAP = {
     "botnet_cc": "c2-server",
@@ -74,6 +107,9 @@ class ThreatFoxSource(Source):
     verdict = "malicious"
     stale_days = 1
     reliability = 0.85
+    # #1349(Q15):AI 行按行可靠度覆盖整源表,基础开关在 SourceBase
+    # (缺省关);只对本源打开。
+    per_row_reliability = True
     authoritative_for = ()               # SM-F1:is_malicious 无证据键生产者(幻影轴),不声明
     provenance_tier = "A"                 # A=官方一手(S21):abuse.ch 运营方直接发布
     skip_lines = 9
@@ -161,6 +197,7 @@ class ThreatFoxSource(Source):
             # 计数;跑完发一条聚合 INFO(格式对齐 harvest_keys 尾部)。
             reasons: Counter[str] = Counter()
             rows = accepted = 0
+            ai = echo = agent_only = 0   # #1349:AI 行分类计数(只数 accepted)
             for row in csv.reader(f, skipinitialspace=True):
                 rows += 1
                 if len(row) >= 4 and _clean(row[3]) == "ip:port" \
@@ -170,6 +207,13 @@ class ThreatFoxSource(Source):
                 if parsed is None:
                     continue
                 accepted += 1
+                tags_low = [t.lower() for t in parsed.get("tags", [])]
+                if parsed["classification_type"] == _AI_CLASSIFICATION_TYPE:
+                    ai += 1
+                    if _AI_ECHO_TAG in tags_low:
+                        echo += 1
+                elif any(t in _AI_AGENT_NAME_TAGS for t in tags_low):
+                    agent_only += 1
                 yield parsed["_ip"], self._evidence(parsed)
         # #1192(终审 P2-4):rejected 只数短行一种会误导(域名/hash 走
         # parse_row 返回 None 的行既不算 accepted 也不算 rejected),改成
@@ -177,6 +221,9 @@ class ThreatFoxSource(Source):
         logger.info(
             "threatfox ip harvest: rows=%d accepted=%d dropped=%d short-row=%d",
             rows, accepted, rows - accepted, reasons.get("short-row", 0))
+        # #1349(R6):AI 行另起一行计数,不混入上面的源级丢弃口径。
+        logger.info("threatfox ai rows: ai=%d echo=%d agent-name-only=%d",
+                    ai, echo, agent_only)
 
     def _evidence(self, parsed: dict) -> Evidence:
         """parsed dict → Evidence(评审 P2-5:harvest / harvest_keys 两处
@@ -194,6 +241,7 @@ class ThreatFoxSource(Source):
             native_categories=parsed.get("native_categories", []),
             tags=parsed.get("tags", []),
             extra=parsed["extra"],
+            reliability=parsed.get("reliability"),
         )
 
     # ── legacy helper (column-mapping tests depend on this shape) ──
@@ -231,6 +279,17 @@ class ThreatFoxSource(Source):
         def _cell(i: int) -> str:
             return _clean(row[i]) if len(row) > i else ""
 
+        # AI 行识别(#1349):两个字面标记标签任一命中即视为 AI 行,
+        # 不再走 THREATFOX_MAP 归一;智能体名标签按行内序去重后追加到
+        # native_categories(原文);非 AI 行路径字节不变(F1 基线)。
+        # 评审 P1-1:AI 行不提前 return——只覆写 classification_type /
+        # native_categories / tags / reliability / confidence 五项,
+        # last_seen 与 extra(port、malware_printable、threatfox_ioc)
+        # 与非 AI 行共用后半段原样走到(证据永不灭失,#1349 返工)。
+        row_tags = [t.strip() for t in _cell(12).split(",")
+                    if t.strip() and t.strip().lower() != "none"]
+        lower_tags = [t.lower() for t in row_tags]
+        is_ai_row = bool(_AI_MARKER_TAGS & set(lower_tags))
         try:
             confidence_pct = int(_clean(row[9]))   # confidence_level
         except (ValueError, IndexError):
@@ -243,13 +302,28 @@ class ThreatFoxSource(Source):
             "first_seen": _clean(row[0]),         # first_seen_utc
             "native_categories": [_clean(row[4])],   # raw threat_type promoted
         }
+        if is_ai_row:
+            row_r = (_AI_ECHO_RELIABILITY
+                     if _AI_ECHO_TAG in lower_tags else _AI_RELIABILITY)
+            out["classification_type"] = _AI_CLASSIFICATION_TYPE
+            out["confidence"] = int(row_r * 100)
+            out["reliability"] = row_r
+            agent_names = []
+            for t, low in zip(row_tags, lower_tags):
+                if low in _AI_AGENT_NAME_TAGS and t not in agent_names:
+                    agent_names.append(t)
+            if agent_names:
+                out["native_categories"] = out["native_categories"] + agent_names
         last_seen = _cell(8)
         if last_seen:
             out["last_seen"] = last_seen
-        tags = [t.strip() for t in _cell(12).split(",")
-                if t.strip() and t.strip().lower() != "none"]
-        if tags:
-            out["tags"] = tags
+        if is_ai_row:
+            ai_tags = list(row_tags)
+            if _EXPOSED_INSTANCE_TAG not in lower_tags:
+                ai_tags.append(_EXPOSED_INSTANCE_TAG)
+            out["tags"] = ai_tags
+        elif row_tags:
+            out["tags"] = row_tags
         extra: dict = {}
         printable = _cell(7)
         if printable and printable.lower() != "none":
@@ -278,6 +352,7 @@ class ThreatFoxSource(Source):
         """
         reasons: Counter[str] = Counter()
         rows = accepted = 0
+        ai = echo = agent_only = 0   # #1349:AI 行分类计数(只数 accepted)
         with open(self._path, "r", encoding="utf-8") as f:
             for _ in range(self.skip_lines):
                 next(f, None)
@@ -311,9 +386,20 @@ class ThreatFoxSource(Source):
                     reasons[f"{ioc_type}-rejected"] += 1
                     continue
                 accepted += 1
-                yield canonical, self._evidence(self._fields(row))
+                parsed = self._fields(row)
+                tags_low = [t.lower() for t in parsed.get("tags", [])]
+                if parsed["classification_type"] == _AI_CLASSIFICATION_TYPE:
+                    ai += 1
+                    if _AI_ECHO_TAG in tags_low:
+                        echo += 1
+                elif any(t in _AI_AGENT_NAME_TAGS for t in tags_low):
+                    agent_only += 1
+                yield canonical, self._evidence(parsed)
         logger.info(
             # #1198 E:丢弃字段名与 ip 遍统一叫 dropped(原先叫 rejected)
             "threatfox keys harvest: rows=%d accepted=%d dropped=%d top=%s",
             rows, accepted, sum(reasons.values()),
             ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
+        # #1349(R6):AI 行另起一行计数,不混入上面的源级丢弃口径。
+        logger.info("threatfox ai rows: ai=%d echo=%d agent-name-only=%d",
+                    ai, echo, agent_only)
