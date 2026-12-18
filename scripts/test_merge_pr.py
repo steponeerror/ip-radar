@@ -112,10 +112,13 @@ def test_decide_failure_fixture() -> None:
     assert failed_name in reason
 
 
-@pytest.mark.parametrize("conclusion", ["ERROR", "CANCELLED", "TIMED_OUT",
+@pytest.mark.parametrize("conclusion", ["ERROR", "TIMED_OUT",
                                         "STARTUP_FAILURE", "ACTION_REQUIRED"])
 def test_decide_conclusion_whitelist(conclusion: str) -> None:
-    """结论走白名单:白名单外(SUCCESS/SKIPPED/NEUTRAL 之外)一律败。"""
+    """结论走白名单:白名单外(SUCCESS/SKIPPED/NEUTRAL 之外)一律败。
+    CANCELLED 不在本列——#1367 起整组只有 CANCELLED 记「未完成」
+    (提示等新结果或手动重跑),不记「未过」,见
+    test_decide_all_cancelled_incomplete。"""
     pr = _ready_open_pr()
     pr["statusCheckRollup"][0]["conclusion"] = conclusion
     cat, reason = merge_pr.decide(pr)
@@ -150,6 +153,88 @@ def test_decide_status_context() -> None:
         assert cat == "fail", f"state={st} 不该放行:{reason}"
         assert expect_failed in reason, f"state={st} 拒因措辞不对:{reason}"
         assert "ci/jenkins" in reason, f"state={st} 拒因没点名 context:{reason}"
+
+
+# ---------- decide 按 name 分组取最新非 CANCELLED(#1367)----------
+# 场景:PR 改 base 后同一 head 重跑一轮,旧 run 被并发策略取消,
+# 但 CANCELLED 条目仍留在 statusCheckRollup 里;逐条判定会把旧条目
+# 判「未过」,而 GitHub 显示全绿。以下 CheckRun 条目为合成字典,
+# 字段形状照 gh pr view --json statusCheckRollup 的真实输出。
+
+
+def _check_run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS",
+               started_at: str | None = None) -> dict:
+    run = {"__typename": "CheckRun", "name": name, "status": status,
+           "conclusion": conclusion, "workflowName": "CI", "detailsUrl": ""}
+    if started_at is not None:
+        run["startedAt"] = started_at
+    return run
+
+
+def _cancel_dedup_pr(runs: list[dict]) -> dict:
+    pr = _ready_open_pr()
+    pr["statusCheckRollup"] = runs
+    return pr
+
+
+def test_decide_stale_cancelled_with_fresh_success_ok() -> None:
+    """(#1367)同名一绿一取消:取最新非 CANCELLED(绿)→ 可合。
+    逐条判定实现会把 CANCELLED 判「未过」,必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", started_at="2026-12-18T01:00:00Z", conclusion="CANCELLED"),
+        _check_run("CI / gate", started_at="2026-12-18T02:00:00Z", conclusion="SUCCESS"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "ok", reason
+
+
+def test_decide_all_cancelled_incomplete() -> None:
+    """(#1367)同名组只有 CANCELLED:记「未完成」并点名检查、提示只有被
+    取消的旧运行,不记「未过」。逐条判定实现会记「未过」,必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", conclusion="CANCELLED"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "未完成" in reason, reason
+    assert "CI / gate" in reason, reason
+    assert "取消" in reason, reason
+    assert "未过" not in reason, reason
+
+
+def test_decide_group_latest_failure_wins() -> None:
+    """(#1367)同名最新一轮 FAILURE、旧的 SUCCESS:按最新判「未过」。
+    取旧绿灯的实现会判可合,必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", started_at="2026-12-18T01:00:00Z", conclusion="SUCCESS"),
+        _check_run("CI / gate", started_at="2026-12-18T02:00:00Z", conclusion="FAILURE"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "检查未过" in reason and "CI / gate" in reason, reason
+
+
+def test_decide_group_latest_in_progress_wins() -> None:
+    """(#1367)同名最新一轮 IN_PROGRESS、旧的 SUCCESS:记「未完成」,
+    不能拿旧绿灯放行。取旧绿灯的实现会判可合,必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", started_at="2026-12-18T01:00:00Z", conclusion="SUCCESS"),
+        _check_run("CI / gate", status="IN_PROGRESS", conclusion=None,
+                   started_at="2026-12-18T02:00:00Z"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "未完成" in reason, reason
+
+
+def test_decide_duplicate_success_still_ok() -> None:
+    """(#1367)同名两条都绿:分组不把重复条目当问题,仍可合。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", started_at="2026-12-18T01:00:00Z"),
+        _check_run("CI / gate", started_at="2026-12-18T02:00:00Z"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "ok", reason
 
 
 def test_decide_empty_rollup_not_ready() -> None:
