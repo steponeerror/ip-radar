@@ -50,9 +50,16 @@ fi
 mkdir -p -m 700 "$STATE_DIR"
 
 echo "$LOG_PREFIX copy cdn_edges.csv from volume $CDN_VOLUME"
-if ! docker run --rm -v "$CDN_VOLUME":/mnt:ro alpine \
-    cat "$CDN_IN_CONTAINER" > "$STATE_DIR/cdn_edges.csv.new" 2>/dev/null; then
-  echo "$LOG_PREFIX ERROR: cdn_edges.csv copy failed"
+# stderr 带前缀透传进日志(#1343):旧写法 2>/dev/null 把 docker 的真实报错
+# (卷名不对、守护进程没起、权限)丢掉,排障只能上服务器手工复跑。
+# rc 透传用「先跑后取 $?」(if ! 取反分支 $? 恒 0,同下方 otx_share.py 调用判例)。
+docker run --rm -v "$CDN_VOLUME":/mnt:ro alpine \
+    cat "$CDN_IN_CONTAINER" > "$STATE_DIR/cdn_edges.csv.new" \
+    2> >(sed "s/^/$LOG_PREFIX docker: /" >&2)
+rc=$?
+wait $! 2>/dev/null || true   # 等 sed 把 docker stderr 冲完再报错,免得 ERROR 行先落日志
+if [ $rc -ne 0 ]; then
+  echo "$LOG_PREFIX ERROR: cdn_edges.csv copy failed (rc=$rc): $CDN_IN_CONTAINER -> $STATE_DIR/cdn_edges.csv.new"
   exit 1
 fi
 mv "$STATE_DIR/cdn_edges.csv.new" "$STATE_DIR/cdn_edges.csv"
