@@ -81,7 +81,7 @@ test("全链 faux 轮:信封 ok + 六步工件 + issue 出口留痕(faux 零外�
     assert.match(exits[0], /,(?:\d+\.\ds|耗时未知)\n$/, `${name} 退出行带时长尾巴(有钟=秒数;无钟出口=耗时未知,#1346 评审 P2-2)`);
   }
   // ExperimentalWarning 消音面不在此断言:测试进程自己首位 import node:sqlite(消音器没装),
-  // 提醒来自测试进程而非轮;入口消音由 silence-experimental-sqlite.mjs 自身验证+faux 手轮 stderr 证。
+  // 提醒来自测试进程而非轮;入口消音由 cron-launchers.test.mjs 的真 spawn 用例证(spawn 子进程首位 import 静音器后断 stderr 零提醒,二审 B-3:旧「faux 手轮」从未复现)。
   assert.deepEqual(Object.keys(env).sort(), ["issues_opened", "ok", "pipeline", "pkg", "queue_writes", "round", "usage", "verify"].sort(), "#384:信封键闭集新增 issues_opened(queue_writes 保留恒空数组=回放兼容)");
   assert.equal(env.issues_opened, 0, "faux 轮零外发,issue 计数恒 0");
   assert.deepEqual(env.pipeline.stages.map((s) => s.name), ["SCAN", "SHORTLIST", "MEASURE", "ENQUEUE", "RETRO", "CLOSE"]);
@@ -162,19 +162,32 @@ test("转录行带 text 模型可见文本面:罐装 snippet 含双引号/反斜
   fs.rmSync(tree.tmp, { recursive: true, force: true });
 });
 
-test("#408 CLOSE 失败面终态:报告件写败(packages 被占为文件)→ 镜像 failed,stages 止于 RETRO", async () => {
+test("#408 CLOSE 失败面终态:报告件写败(packages 被占为文件)→ 镜像 failed,stages 止于 RETRO(二审 B-2:stderr 断言完成行不谎、败行顶位)", async () => {
   const tree = tmpTree("v2-disc-closefail-");
   fs.mkdirSync(tree.opsRoot, { recursive: true });
   fs.writeFileSync(path.join(tree.opsRoot, "packages"), "占位文件(writeRoundReport mkdir 即败)");
+  // 二审 B-2:tee stderr,钉住「CLOSE 失败:」行存在且无「CLOSE 完成」行(完成行挪回报告成功之后不红)
+  const errLines = [];
+  const realErrWrite = process.stderr.write;
+  process.stderr.write = (chunk, ...rest) => { errLines.push(String(chunk)); return realErrWrite.call(process.stderr, chunk, ...rest); };
+  let r;
   try {
-    const r = await runRound(tree);
+    r = await runRound(tree);
+  } finally { process.stderr.write = realErrWrite; }
+  try {
     assert.equal(r.status, "failed", JSON.stringify(r));
     assert.match(r.error.message, /轮报告件写败/, "报告件 fail-loud 路径(#403 判例)是本测的失败注入面");
     const mirror = JSON.parse(fs.readFileSync(path.join(tree.opsRoot, "rounds", ROUND, "state.json"), "utf8"));
     assert.equal(mirror.status, "failed", "#408:close 相位失败出口镜像终态 failed(v1 failStage 同语义)");
     assert.deepEqual(mirror.stages, ["SCAN", "SHORTLIST", "MEASURE", "ENQUEUE", "RETRO"], "close 未成,镜像不造 CLOSE 名(宁少算)");
-    fs.rmSync(tree.tmp, { recursive: true, force: true });
-  } catch (e) { fs.rmSync(tree.tmp, { recursive: true, force: true }); throw e; }
+    // #1346 评审 P2-5 行序钉面:先完成后失败,末行不说谎
+    const closeDone = errLines.filter((l) => l.startsWith(`[v2-discover] CLOSE 完成`));
+    const closeFail = errLines.filter((l) => l.startsWith("[v2-discover] CLOSE 失败:"));
+    assert.equal(closeDone.length, 0, "报告写败不得打 CLOSE 完成行;证红=完成行挪回报告前,本断言红");
+    assert.equal(closeFail.length, 1, `CLOSE 失败行恰一行:${JSON.stringify(closeFail)}`);
+    assert.match(closeFail[0], /CLOSE 失败:轮报告件写败/);
+    assert.match(closeFail[0], /,(?:\d+\.\ds|耗时未知)\n$/, "失败行也带时长尾巴(P2-2 同律)");
+  } finally { fs.rmSync(tree.tmp, { recursive: true, force: true }); }
 });
 
 test("同库同轮重放=复用任务零双写;跨库新任务撞轮目录=bad_round(旧律 ops 树守卫)", async () => {

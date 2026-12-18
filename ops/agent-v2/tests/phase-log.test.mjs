@@ -51,6 +51,19 @@ test("detailOf 两族分立(评审 P2-4):期望工件缺席=工件缺席或读�
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("RETRO 完成行回算:两级上跳取 opsRoot/retro/<id>.json,候选数如实(二审 B-1 求证面:dir=<opsRoot>/rounds/<id>,两级上跳恰好落在 opsRoot/retro,勿减为一级)", () => {
+  const root = tmpDir();
+  const id = "2026-12-18-0000-health";
+  fs.mkdirSync(path.join(root, "retro"), { recursive: true });
+  const dir = path.join(root, "rounds", id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(root, "retro", id + ".json"), JSON.stringify({ candidates: [1, 2] }));
+  assert.equal(detailOf("RETRO", dir), "候选 2 条");
+  // 缺席族同 P2-4 分立:retro 件不在 → 显式缺席句(非 ? 非 null)
+  assert.equal(detailOf("RETRO", path.join(root, "rounds", "id-absent")), `工件缺席或读败:id-absent.json`);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test("logDeepSpawn→logDeepVerdict 相减补 <耗时>s;未 spawn(恢复重入)不拼(评审 P2-3)", async (t) => {
   const lines1 = capture((write) => logDeepVerdict({ prefix: "[t]", write, k: 1, n: 1, hid: "never-spawned", verdict: "confirmed" }));
   assert.doesNotMatch(lines1[0], /\d+\.\ds/, "无 spawn 时点(恢复重入)不拼耗时——宁少说不编数;证红=旧码恒不拼,本断言本就绿,负证面在下一组");
