@@ -60,3 +60,4 @@
 | accusers 归因字段 first_seen/ref 的后端兜底:ops okAccuser 要求字符串或 null,后端 anchors.py 原样透传 extra,源头现在闭集三个键都是字符串,以后有源写进整数 id 门会判坏整轮(#1258 评审 P2) | 2026-12-17 | open(#1258 评审记) | 后端取值时加 str() 或 None 兜底,或先记录等出现第一个非字符串源再动 |
 | ref 是 pulse 名,同名 pulse 分不开:otx_subscribed 的 ref 取 detail.extra 的 pulse 名,同名 pulse 两条指控归因同键去重后分不开(#1258 评审 P2) | 2026-12-17 | open(#1258 评审记) | 要分得开得在抓取时把 pulse id 落进 CSV,是另一张票的事,本票不改 |
 | 字符串 ASN 排序值一律为 0,多个字符串 ASN 之间分不出先后,升序全挤最前;要不要按数字部分解析,留所有者裁(#1320 评审 P2) | 2026-12-18 | open(记台账) | 出处 #678 F1a 取值口径,组件 fieldValue asn 分支非数字落 0;ResultTable.test.tsx 混合类型用例从此把这个行为钉死 |
+| 自建扫描采集威胁 IP(自建扫描器/传感网扩线,#1373) | 2026-12-18 | 已闭(2026-12-19 所有者裁不立项) | 调研结论见文档仓 docs/reports/2026-12-18-self-scan-research/research.md:有成熟项目 ZMap+ZGrab2;全互联网扫不现实、只扫池内威胁 IP 技术可行;最小可行做法 = 独立小 VPS + 白名单清单精扫 + 六条规范 + 长期 opt-out 运维 |
