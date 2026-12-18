@@ -138,3 +138,29 @@ test("evalStageGate/appendGate/appendGateBypass:未知门=门败留痕;appendGat
   assert.match(gates2.records[2].reason, /stage degraded\(skip_retro\):门旁路/);
   assert.equal(gates2.records[2].dur_ms, 0);
 });
+
+// ⑤b #1352 返工 P3-1:appendGate 遇在场但坏的 gates.json 时走 #1341 坏件改名保留语义
+// (证据永不灭失:撕口件先改名 .corrupt.<UTC> 再整文件重写,不静默覆盖;CHANGELOG #1352 条承诺的新语义在调用点钉住)。
+test("appendGate:在场 gates.json 但坏 → 改名保留 .corrupt.<UTC> 字节同原撕口件 + 新件只含本条记录 + stderr 一行「工件在场但坏」", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-gate-corrupt-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bad = '{"round_id":"old","records":[{"stage":"OLD"}'; // 缺右括号=撕口件
+  const p = path.join(dir, "gates.json");
+  fs.writeFileSync(p, bad);
+  const errChunks = [];
+  const origWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk, ...rest) => { errChunks.push(String(chunk)); return origWrite(chunk, ...rest); }; // appendGate 走 writeJsonAtomic 缺省 stderr=process.stderr
+  try {
+    appendGate(dir, "2026-06-01-0400-health", { stage: "PROBE", name: "G_PROBE", pass: true, reason: "ok", dur_ms: 0, inputs: [] });
+  } finally { process.stderr.write = origWrite; }
+  const corrupts = fs.readdirSync(dir).filter((n) => n.startsWith("gates.json.corrupt."));
+  assert.equal(corrupts.length, 1, "恰一个 .corrupt.<UTC> 保留件");
+  assert.equal(fs.readFileSync(path.join(dir, corrupts[0]), "utf8"), bad, "保留件字节与原坏件相同");
+  const gates = JSON.parse(fs.readFileSync(p, "utf8"));
+  assert.equal(gates.round_id, "2026-06-01-0400-health");
+  assert.equal(gates.records.length, 1, "新 gates.json 只含本条追加记录(旧撕口内容不带入)");
+  assert.equal(fs.existsSync(path.join(dir, "gates.json.tmp")), false, "无 .tmp 残留");
+  const badLines = errChunks.join("").split("\n").filter((l) => l.includes("工件在场但坏"));
+  assert.equal(badLines.length, 1, "stderr 恰一行「工件在场但坏」");
+  assert.match(badLines[0], /gates\.json\.corrupt\./, "该行指向保留件路径");
+});
