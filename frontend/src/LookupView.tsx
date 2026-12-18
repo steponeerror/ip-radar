@@ -190,10 +190,8 @@ function LookupViewInner() {
           if (seq === lookupSeqRef.current) applyOutcome(outcome, fallbackKey);
           break;
         } catch (e) {
-          if (e instanceof Error && e.name === "AbortError") {
-            setError({ key: "lookup.cancelled" });
-            break;
-          }
+          // AbortError 已在 api 层转 code=timeout(U1 判例);若加用户取消,
+          // 需让取消路径绕过 timeoutError。
           if ((e as ApiError).code === "no_sources") {
             setError({ key: "lookup.noSources" });
             break;
