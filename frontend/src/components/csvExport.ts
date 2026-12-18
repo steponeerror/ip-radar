@@ -191,6 +191,10 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   // #1079:compromised-ips 面(backend/ipdb/_sources/netapi.py 头注释署名串;
   // 页面条款已核:CC BY 4.0,需署名 + 有效链接)
   netapi: { name: "NetAPI", url: "https://netapi.com/compromised-ips/" },
+  // #1350:offensive.agency 暴露实例清单(backend/ipdb/_sources/
+  // offensive_agency.py 头注释署名串;页面条款已核:CC BY 4.0,数据由
+  // ONYPHE 得出,两家都要署名——一格放不下两个链接,数据方进手册行)
+  offensive_agency: { name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" },
 };
 
 // 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式

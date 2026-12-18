@@ -22,7 +22,7 @@ extra.source_url 主机页链接。
 offensive-ai-agent、verdict malicious、native_categories = 智能体显示名、
 标签 exposed-instance;extra 带档位、端口、指纹族、网络位置(asn / as_org
 / country 只进 extra,不进标准槽)、关联域名、同机 C2 框架名与主机页
-链接。规模实测(2026-12-18 快照):7,145 行 → 过滤后 6,771 个地址
+链接。规模实测(2026-12-18 快照,7,145 行 → 过滤后 6,771 个地址
 (IPv4 6,768 + IPv6 3)、7,391 条证据。
 
 收行规则(Q9,每条跳过都计数,重建结束打一行汇总日志):
