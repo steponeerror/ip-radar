@@ -107,6 +107,9 @@ class TweetFeedSource(Source):
     # B2b(#982,#678 切法一):domain / url / hash 行不再丢,harvest_keys()
     # 经 _strkeys 键库存证;IP 行路径(harvest)零变化。
     has_keys = True
+    # #1371(decisions.md D2):harvest_keys 按 type 列产 domain / url /
+    # md5·sha1·sha256(哈希),三类都产。
+    key_types = ("domain", "url", "hash")
 
     # B2b(#982):type 列声明的哈希算法(md5/sha1/sha256)与值长度对不上
     # 就跳过(宁少算;normalize_hash 按长度定算法,回填的算法前缀与声明

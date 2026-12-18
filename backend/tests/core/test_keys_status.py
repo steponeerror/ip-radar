@@ -64,6 +64,7 @@ class _FakeSrc:
     name = "fakekeys"
     filename = "fake.csv"
     has_keys = True
+    key_types = ("domain", "url", "hash")
 
     def __init__(self, data_dir, rows=ROWS):
         self._data_dir = Path(data_dir)
@@ -355,6 +356,7 @@ class _KeyedSource(Source):
     category = "threat"
     fields = ("marker",)
     has_keys = True
+    key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
 
     def __init__(self, data_dir, keys=ROWS):
         super().__init__(Path(data_dir))
@@ -400,12 +402,18 @@ def test_source_info_keys_shape_and_non_keyed_untouched(tmp_path):
     assert out["keys"]["total"] == 7
     assert out["keys"]["counts"]["hash"] == 4
 
-    # 非带键源:dict 与 JSON 字符串都不含 keys / reverse_index 键
+    # #1371:键类型声明在顶层(不在 keys 块内),= 声明原序
+    assert info["key_types"] == list(keyed_src.key_types)
+    assert out["key_types"] == list(_KeyedSource.key_types)
+
+    # 非带键源:dict 与 JSON 字符串都不含 keys / reverse_index / key_types 键
     plain_info = reg.source_info(plain_src)
     plain_out = SourceInfoOut.model_validate(plain_info).model_dump()
     assert "keys" not in plain_out
     assert "reverse_index" not in plain_out
+    assert "key_types" not in plain_out
     assert '"keys"' not in SourceInfoOut.model_validate(plain_info).model_dump_json()
+    assert '"key_types"' not in SourceInfoOut.model_validate(plain_info).model_dump_json()
 
 
 # ── 修批(#1002 评审 P1-1/P2-1/P2-2 + 备忘两条)─────────
@@ -417,6 +425,7 @@ def test_keys_status_broken_source_reports_unknown_not_raise():
     class _Broken:
         name = "brokensrc"
         has_keys = True
+        key_types = ("domain", "url", "hash")
         # 故意不建 _data_dir / filename
 
     st = _strkeys.keys_status(_Broken())

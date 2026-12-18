@@ -395,16 +395,23 @@ class SourceInfoOut(_Out):
     eval: Optional[EvalBadgeOut] = None
     reverse_index: Optional[str] = None   # #1032:仅带键源有("built"/"not_built")
     keys: Optional[SourceKeysOut] = None  # #1002:仅带键源有(证据索引状态)
+    key_types: Optional[list[str]] = None  # #1371:仅带键源有(键类型声明,顺序 domain→url→hash)
 
     @model_serializer(mode="wrap")
     def _omit_null_reverse_index(self, handler):
-        # reverse_index / keys 只在带键源出现;模型默认值不得给其余源补成 null
+        # reverse_index / keys / key_types 只在带键源出现;模型默认值不得给其余源补成 null
         # (响应形状零变化红线,同 _omit_null_feeds 先例)。其余键照常。
         out = handler(self)
-        for _k in ("reverse_index", "keys"):
+        for _k in ("reverse_index", "keys", "key_types"):
             if out.get(_k) is None:
                 out.pop(_k, None)
         return out
+
+
+class KeyTypesStateOut(_Out):
+    """按类型总开关状态(#1371,decisions.md 接口约定 3):GET/PATCH
+    /api/sources/key-types 同构回应;三键齐全、bool,缺块 = 全开。"""
+    enabled: dict[str, bool]
 
 
 # ── 更新任务链 ──

@@ -148,6 +148,7 @@ class _FakeSrc(CsvSource):
     reliability = 0.8
     verdict = "malicious"
     has_keys = True
+    key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
     has_related_objects = True
 
     def __init__(self, data_dir, rows_by_key=None, raw=None):

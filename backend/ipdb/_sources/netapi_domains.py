@@ -73,6 +73,9 @@ class NetapiDomainsSource(Source):
                                         # midpoint chosen by main session)
     has_keys = True
     ip_rows = False                     # first genuine zero-IP-row source
+    # #1371(decisions.md D2):harvest_keys 只调 normalize_domain,只产
+    # 域名键。
+    key_types = ("domain",)
     # 与 IP 面的 netapi 同一发布者(NetAPI,#1069 立项裁决):评估侧同
     # 运营方分组靠这行保住那一对(#1059)。
     publisher = "netapi"
