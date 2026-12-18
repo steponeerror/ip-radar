@@ -196,6 +196,10 @@ Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset a
 - **Actions** — the toggle enables/disables the source (disabled sources keep their data but stop refreshing and stop contributing); the **Update** button forces an immediate single-source refresh (its state is a live button label: `Queued`, `Downloading… 42%`, `Loading…`).
 - **Refresh all** at the top enqueues a batch refresh of every enabled source — same thing `POST /api/update-db` does.
 
+**Sub-tabs by query type** — the Sources tab has four sub-tabs at the top: **IP / Domain / URL / File hash**. The IP tab lists sources with IP rows (default); the other three list sources that declare rows of that type, each still grouped by category, and each tab label shows its source count (with "· N anomalies" appended when any). Deep-linkable: `admin.html?tab=sources&sub=url` opens the URL tab directly (no `sub` means the IP tab).
+
+**Per-type lookup switches** — the Domain / URL / File hash tabs each carry a site-wide switch in the page header: turning a type off makes the whole site refuse that kind of query — single lookups and batches explicitly answer "this query type is disabled", never a misleading "no evidence". Data, evidence indexes and refreshes are unaffected; flipping the switch back on restores lookups immediately, no rebuild. While off, a neutral banner shows in the header, the tab label carries a "closed" mark, and the sources in the tab remain fully operable (enable / update untouched).
+
 Sources that require attribution (`ransomware_live`, `netapi`, `netapi_domains`) carry a "Data source + license" line in their detail layer.
 
 **Keyed-source tokens** — the six source keys (AbuseIPDB, IPinfo, IP2Proxy, OTX ×2 sharing one key, ThreatFox + URLhaus sharing one abuse.ch key, Ransomware.live) can be filled right here: a source whose token is unset shows a key field in its row. A pasted key takes effect from the next refresh — no restart — and is stored on the data volume (`tokens.json`, which takes precedence over `.env.local`). Stored keys are never echoed back: the UI only ever shows *configured* plus the last 4 characters, and clearing a key falls back to the startup `.env` value (or is removed outright when there was none).
@@ -204,7 +208,7 @@ Sources that require attribution (`ransomware_live`, `netapi`, `netapi_domains`)
 
 ![Creating an API key: one-time token reveal](../assets/manual/05-admin-keys.png)
 
-Programmatic access needs a key (the same-origin web page doesn't). **Create key** asks for a name, an optional expiry in days, and a scope — the *All sources* switch, or a per-source allowlist via **Edit sources** on an existing key (use this to hand a script access to, say, only the geo sources). The token is shown **exactly once** — copy it then; afterwards the list only shows name/created/last-used/status and the **Revoke** (disable) / **Delete** actions. Last-used timestamps make dormant keys easy to spot and clean up.
+Programmatic access needs a key (the same-origin web page doesn't). **Create key** asks for a name, an optional expiry in days, and a scope — the *All sources* switch, or a per-source allowlist via **Edit sources** on an existing key (use this to hand a script access to, say, only the geo sources). The picker is grouped into four query-type groups (IP / Domain / URL / File hash): picking a source lets the key query every type it provides; a source with several row types appears in each of its groups, and one check covers them all. The token is shown **exactly once** — copy it then; afterwards the list only shows name/created/last-used/status and the **Revoke** (disable) / **Delete** actions. Last-used timestamps make dormant keys easy to spot and clean up.
 
 Keys are JWTs signed with `IP_RADAR_API_JWT_SECRET`; send as `Authorization: Bearer <key>`. Rate limits differ per identity — see the [API reference](#7-api-reference).
 
