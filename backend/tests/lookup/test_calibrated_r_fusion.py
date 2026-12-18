@@ -22,14 +22,18 @@ class FakeThreatSource:
     fields = ("is_malicious",)
     authoritative_for = ()
 
-    def __init__(self, name, reliability=0.70):
+    def __init__(self, name, reliability=0.70, *, classification_type="blacklist",
+                 per_row_reliability=False, payload_reliability=None):
         self.name = name
         self.reliability = reliability
+        self.per_row_reliability = per_row_reliability   # #1349 R1 开关
         self._data = {
-            "classification_type": "blacklist",
+            "classification_type": classification_type,
             "verdict": "malicious",
             "first_seen": datetime.now(timezone.utc).isoformat(),
         }
+        if payload_reliability is not None:
+            self._data["reliability"] = payload_reliability
 
     def query(self, ip):
         return self._data
@@ -113,3 +117,46 @@ def test_freshness_decay_uses_calibrated_r(tmp_path):
     assert ca_calibrated.details[0]["reliability"] == 0.01
     assert ca_old.details[0]["reliability"] == 0.70
     assert ca_calibrated.confidence < ca_old.confidence
+
+
+# ── #1349 per_row_reliability 开关走完整查询路径(R1/D2)──
+
+def test_per_row_reliability_echo_row_not_counted():
+    """回声行(0.50):payload reliability 盖过表 0.85,详情照显示、
+    conf 50,不算第一手证人(first_hand_source_count 0、不印证)。"""
+    SOURCE_RELIABILITY["threatfox"] = 0.85
+    r = _lookup_with(FakeThreatSource(
+        "threatfox", reliability=0.85,
+        classification_type="offensive-ai-agent",
+        per_row_reliability=True, payload_reliability=0.50))
+    ca = r.classifications["offensive-ai-agent"]
+    assert ca.details[0]["reliability"] == 0.50
+    assert ca.confidence == 50
+    assert not ca.corroborated
+    assert r.threat_summary()["first_hand_source_count"] == 0
+    # R4:不对 sources[].reliability 下断言
+
+
+def test_per_row_reliability_witness_row_conf_60():
+    """独立证人行(0.60,first_seen 用当前时间免衰减):conf 60。"""
+    SOURCE_RELIABILITY["threatfox"] = 0.85
+    r = _lookup_with(FakeThreatSource(
+        "threatfox", reliability=0.85,
+        classification_type="offensive-ai-agent",
+        per_row_reliability=True, payload_reliability=0.60))
+    ca = r.classifications["offensive-ai-agent"]
+    assert ca.details[0]["reliability"] == 0.60
+    assert ca.confidence == 60
+
+
+def test_per_row_switch_off_zero_drift():
+    """开关关(存量源缺省):同样的 payload 读回表值 0.85、conf 85——
+        证明 per_row 开关对现有源零漂移。"""
+    SOURCE_RELIABILITY["threatfox"] = 0.85
+    r = _lookup_with(FakeThreatSource(
+        "threatfox", reliability=0.85,
+        classification_type="offensive-ai-agent",
+        payload_reliability=0.50))
+    ca = r.classifications["offensive-ai-agent"]
+    assert ca.details[0]["reliability"] == 0.85
+    assert ca.confidence == 85

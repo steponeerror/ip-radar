@@ -76,13 +76,22 @@ AUTHORITATIVE_SOURCES: dict[str, list[str]] = {}
 
 
 def effective_reliability(
-    name: str, *, payload_r: float | None = None, attr_r: float | None = None
+    name: str, *, payload_r: float | None = None, attr_r: float | None = None,
+    per_row: bool = False,
 ) -> float:
     """有效 r 单一解析入口(#293):SOURCE_RELIABILITY 表(含 _calibrated.json
     导入期覆盖)命中 > payload_r > attr_r > 0.5;读侧不做任何钳制(钳制在
     填装侧)。对象身份不变式单点持有:表只许 clear+update 原地改,严禁
     重新赋值(ipdb/__init__ re-export 绑定同一对象;_eval/audit 绑的是
-    _logodds.DERIVED_SOURCES,不依赖本表身份)。"""
+    _logodds.DERIVED_SOURCES,不依赖本表身份)。
+
+    per_row(票 #1349,裁决 Q15,2026-12-18 所有者):源声明了按行可靠度
+    (SourceBase.per_row_reliability)且 payload 显式写了 r 时,行内值
+    在读表之前直接返回——表与校准文件都被让过;payload 缺键的行仍走
+    表,声明开关 ≠ 关闭校准。现役只有 threatfox 打开(AI 行 0.50/0.60,
+    整源 attr 0.85 不许盖)。"""
+    if per_row and payload_r is not None:
+        return payload_r
     r = SOURCE_RELIABILITY.get(name)
     if r is not None:
         return r
