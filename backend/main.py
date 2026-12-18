@@ -2400,6 +2400,10 @@ async def events():
             while True:
                 try:
                     evt = await asyncio.wait_for(q.get(), timeout=SSE_HEARTBEAT_SECONDS)
+                    # 超时取消不丢事件:wait_for 取消的是 q.get() 这个 future,
+                    # asyncio.Queue.get 被取消时在CancelledError 处理里把自己
+                    # 从等待者集合摘掉,事件不会射入已取消的 getter——它留在
+                    # 队列里,下一轮循环立即取到(出处 CPython Lib/asyncio/queues.py)。
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"
                     continue
