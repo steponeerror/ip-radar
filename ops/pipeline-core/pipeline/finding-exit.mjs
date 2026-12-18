@@ -26,6 +26,7 @@ import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
 import { ghIssueCreate } from "../tools.mjs";
 import { ARTIFACTS } from "../artifacts.mjs";
+import { writeJsonAtomic } from "../artifact-write.mjs"; // #1352:轮工件原子写单源(tmp+rename 手写收编)
 
 const execFileP = promisify(execFileCb);
 const APPRISE_TIMEOUT_MS = 15_000; // apprise CLI 单批推送超时(防挂轮;库面 _alerts 无此面,CLI 面必须有)
@@ -159,8 +160,8 @@ export async function runFindingExits({ roundId, sweepD, dir, env = process.env,
   const record = { triggered: false, findings_n: 0, dry_run: false, reason: null, gh_issue: null, webhook: null, retrospective_summary: null };
   const artifactPath = dir ? path.join(dir, EXITS_ARTIFACT) : null;
   const writeArtifact = (extra) => { if (!artifactPath) return;
-    fs.writeFileSync(`${artifactPath}.tmp`, JSON.stringify({ ...record, round_id: roundId, ...extra }, null, 2) + "\n");
-    fs.renameSync(`${artifactPath}.tmp`, artifactPath); }; // 原子写(沿 _ops_store 判例)
+    // #1352:手写 tmp+rename 收编进 writeJsonAtomic(#1341 起换后统一 fsync;旧件在场但坏时改名保留不静默覆盖)
+    writeJsonAtomic(artifactPath, { ...record, round_id: roundId, ...extra }); }; // 原子写(沿 _ops_store 判例)
   const skipAll = (reason, { keepArtifact = false } = {}) => { record.reason = reason;
     record.gh_issue = { status: "skip", reason };
     record.webhook = { status: "skip", reason };

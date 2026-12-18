@@ -131,6 +131,7 @@ test("evalStageGate/appendGate/appendGateBypass:未知门=门败留痕;appendGat
   const gates = JSON.parse(fs.readFileSync(path.join(dir, "gates.json"), "utf8"));
   assert.equal(gates.round_id, "2026-06-01-0400-health");
   assert.equal(gates.records.length, 2);
+  assert.equal(fs.existsSync(path.join(dir, "gates.json.tmp")), false, "两次 appendGate 后无 .tmp 残留(#1352 收编 writeJsonAtomic:tmp 已 rename 成正件)");
   appendGateBypass(dir, "2026-06-01-0400-health", { name: "RETRO", gate: "G_RETRO" }, "skip_retro");
   const gates2 = JSON.parse(fs.readFileSync(path.join(dir, "gates.json"), "utf8"));
   assert.equal(gates2.records[2].pass, true);

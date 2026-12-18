@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeFileAtomic } from "./artifact-write.mjs"; // #1352:轮工件原子写单源(tmp+rename 手写收编)
 
 const AGENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(AGENT_DIR, "..", "..");
@@ -87,8 +88,9 @@ function main() {
     if (stale) process.exit(1);
     return;
   }
-  fs.writeFileSync(`${outPath}.tmp`, text);
-  fs.renameSync(`${outPath}.tmp`, outPath); // 原子写(沿 _ops_store.atomic_write_text 判例)
+  // #1352:手写 tmp+rename 收编进 writeFileAtomic(索引是 markdown 非 JSON,不走 writeJsonAtomic;
+  // #1341 起换后统一 fsync,覆写语义不变)
+  writeFileAtomic(outPath, text);
   console.log(`INDEX-WROTE ${outPath} 概念判例 ${concepts.length} 行,档案留痕 ${files.length - concepts.length} 条,锚域 ${anchorsN}`);
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
