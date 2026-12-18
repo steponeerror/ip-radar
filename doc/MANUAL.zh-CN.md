@@ -86,7 +86,7 @@
 
 ![干净查询:benign 判定、地理/ASN 富化](../assets/manual/03-result-clean.png)
 
-干净 IP 的返回照样丰富:国家/城市/ASN 各带置信度、注册数据(注册局、注册国、分配日期)、中国网络的 ISP 归类(`is_isp`)、资产属性——anycast(`is_anycast`)、运营商、AS 域名(`as_domain`)。已知基础设施还会亮出服务身份:`8.8.8.8` 回来时标着 DNS · Google Public DNS。
+干净 IP 的返回照样丰富:国家/城市/ASN 各带置信度、注册数据(注册局、注册国、分配日期)、中国网络的 ISP 归类(`is_isp`)、资产属性——anycast（`is_anycast`）、移动运营商（`is_mobile`）、运营商、AS 域名（`as_domain`）。已知基础设施还会亮出服务身份:`8.8.8.8` 回来时标着 DNS · Google Public DNS。
 
 ### 逐字段共识
 
@@ -164,7 +164,7 @@
 
 ### 属性与短路
 
-`attributes` 汇集资产信号:`is_proxy`、`is_vpn`(含 NordVPN/ProtonVPN 网段)、`is_tor`、`is_hosting`/云(AWS · Google · Azure · Oracle · 阿里 · Vultr · Linode · DigitalOcean——单一融合源,逐 feed 健康)、`is_cdn`(CloudFront/Cloudflare/Fastly 边缘)、`is_anycast`、`carrier`、`service`(DNS/NTP/根服务器身份)。私有与保留地址(`10/8`、`127/8`…)根本不进威胁源——直接短路并标记 `is_reserved: true`,某个黑名单画大圈画到 RFC1918 也不会让它「恶意」。
+`attributes` 汇集资产信号:`is_proxy`、`is_vpn`(含 NordVPN/ProtonVPN 网段)、`is_tor`、`is_hosting`/云(AWS · Google · Azure · Oracle · 阿里 · Vultr · Linode · DigitalOcean--单一融合源,逐 feed 健康)、`is_cdn`(CloudFront/Cloudflare/Fastly 边缘)、`is_anycast`、`is_mobile`（日本四大运营商移动网段）、`carrier`、`service`（DNS/NTP/根服务器身份）。私有与保留地址(`10/8`、`127/8`...)根本不进威胁源--直接短路并标记 `is_reserved: true`,某个黑名单画大圈画到 RFC1918 也不会让它「恶意」。
 
 ## 4. 导出
 
@@ -628,7 +628,7 @@ docker compose up -d --build ipradar
 | dns_public | [DNSCrypt](https://github.com/DNSCrypt/dnscrypt-resolvers) | Community public DNS resolver endpoints (public-resolvers.md, sdns stamps decoded) | |
 | cloudzy | [Cloudzy（CPS 镜像）](https://github.com/CriticalPathSecurity/Public-Intelligence-Feeds) | Cloudzy 的 VPS 托管网段（资产陈述，不作指控） | |
 | anycast_census | [UT-Dallas Anycast Census](https://manycast.net/) | 主动测量得到的任播 /24 前缀（约 4.1 万条，混播前缀已剔除） | |
-| jp_mobile_carriers | [chromsh/japan-mobile-career-ip-address](https://github.com/chromsh/japan-mobile-career-ip-address) | 日本四大运营商移动网段（docomo / au / SoftBank / Rakuten；仅日本网段；上游无许可证，2026-12-18 所有者裁接；Rakuten 段来自第三方 ASN 表） | |
+| jp_mobile_carriers | [chromsh/japan-mobile-career-ip-address](https://github.com/chromsh/japan-mobile-career-ip-address) | 日本四大运营商移动网段（docomo / au / SoftBank / Rakuten；仅日本网段；IPv4 765 段、IPv6 49 段，2026-10-24 快照），填 `is_mobile` 与 `carrier`；许可未声明（仓库无 LICENSE），2026-12-18 所有者裁接 | |
 | insightflare_asn_blocklist | [InsightFlare/asn-blocklist](https://raw.githubusercontent.com/InsightFlare/asn-blocklist/main/dist/hosting.txt) | 纯文本行式 ASN 清单:每行一个 `AS<编号>`(裸整数 ASN 带 AS 前缀,无 CIDR、无注释、无表头,行尾 \n)。同一 dist/ 目录还按 PeeringDB 网… (fleet-lifted #366) | |
 | vps_providers | curated | 自建 VPS 商家 ASN 表(41 个 ASN,逐一 RIPEstat holder 核证);`service=vps` 只提示不评分 (#824) | |
 | vps_geofeeds | [Contabo](https://geofeed.contabo.de/geofeed.csv) · [BlueVPS](https://geofeed.bluevps.com/geofeed.csv) · [HostHatch](https://hosthatch.com/geofeed) · [WebHorizon](https://webhorizon.net/geofeed) · [InterServer](https://my.interserver.net/geofeed.csv) · [HostDare](https://hostdare.com/geofeed.csv) · [AdvinServers](https://raw.githubusercontent.com/Advin-Servers/geofeed/main/geofeed.csv) · [DMIT](https://noc.dmit.com/dns/ipgeo) · [QuickPacket](https://as46261.net/geofeed.txt) · [Enzu](https://portal.enzu.com/geofeed/geofeed.csv) · [AEZA](https://aeza.net/static/ipv4_f.csv) · [xTom](https://geofeed.xtom.de/files/as-xtom.csv) · [Kamatera](https://www.kamatera.com/geofeed.csv) · [Hetzner](https://www.hetzner.com/geofeed.csv) · [FlokiNET](https://flokinet.is/geofeed.csv) · [UpCloud](https://upcloud.com/geofeed.csv) · [Limestone Networks](https://geofeed.limestonenetworks.com/geofeed.csv) · [IT7](https://deploy.sioru.net/geofeed/feed.csv) · [Namecheap](https://geofeed.web-hosting.com/geofeed.csv) · [Spartan Host](https://spartanhost.org/includes/spartanhost-geofeed.csv) · [HostEONS](https://hosteons.com/hosteons.geofeed.txt) | VPS 商家官方自发布的 geofeed 网段（RFC 8805）——单一来源、21 家各一份订阅文件（feed），每条前缀带商家身份；部分失败容忍（单家挂保留旧快照）；`service=vps` 只提示不评分 (#829+#830) | |

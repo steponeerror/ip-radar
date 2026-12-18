@@ -13,6 +13,7 @@ const LABELS: Record<string, string> = {
   "asset.is_hosting": "Hosting",
   "asset.is_vpn": "VPN",
   "asset.is_anycast": "Anycast",
+  "asset.is_mobile": "Mobile carrier",
   "asset.carrier": "Carrier",
   "service.cloud": "Cloud",
   "service.cdn": "CDN",
@@ -59,6 +60,14 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
     };
     const got = chipsOf(attr);
     expect(got.map((c) => c.label)).toEqual(["Hosting", "VPN", "Anycast", "Proxy", "Tor"]);
+  });
+
+  it("is_mobile(#1178):布尔芯片,true 出 chip、None 不出", () => {
+    const got = chipsOf({ is_mobile: [stmt("jp_mobile_carriers", true, "NTT docomo")] });
+    expect(keys(got)).toEqual(["is_mobile"]);
+    expect(got[0].label).toBe("Mobile carrier");
+    expect(got[0].detail).toBe("jp_mobile_carriers · NTT docomo");
+    expect(chipsOf({ is_mobile: [] })).toEqual([]);
   });
 
   it("carrier:正文拼值 `文案: 值`(结果表既有拼写),明细 = 证人", () => {
