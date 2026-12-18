@@ -404,6 +404,27 @@ def test_scan_zh_gong_prefixed_compact_count(tmp_path):
             and f"文档写 {wrong}" in errs[0]), errs
 
 
+def test_scan_zh_pure_local_modifier(tmp_path):
+    """#1410:中文正则认「N 个纯本地情报源」:写对绿,写错红。
+    旧正则「纯本地」卡在「个」和「源」之间零命中,该句静默脱靶。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    doc = root / "integrations/newtool/README.zh-CN.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text(f"本引擎融合 {c['public_total']} 个纯本地情报源。\n", encoding="utf-8")
+    errs, stats = csc.scan_repo(root, c)
+    assert errs == [], errs
+    assert stats["hits"] >= 1   # 形态确实命中了,不是靠没扫到而绿
+    allowed = {c["public_total"], len(c["registered"]), c["keyed"],
+               c["keyless_public"], len(c["key_envs"])}
+    wrong = max(allowed) + 1
+    doc.write_text(f"本引擎融合 {wrong} 个纯本地情报源。\n", encoding="utf-8")
+    errs, _stats = csc.scan_repo(root, c)
+    assert (len(errs) == 1 and "通扫" in errs[0]
+            and errs[0].startswith("integrations/newtool/README.zh-CN.md:1:")
+            and f"文档写 {wrong}" in errs[0]), errs
+
+
 def test_scan_issue_number_hash_prefix_not_source_count(tmp_path):
     """#1336:数词前紧跟井号 = 票号 / PR 号,不算源数。
 
