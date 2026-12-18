@@ -30,6 +30,21 @@ function cli(args, world, extraEnv = {}) {
 }
 const lastLine = (s) => s.trimEnd().split("\n").at(-1);
 
+// #1346 评审 P2-6:直接跑真身 run-*-cli.mjs = 打一行用法并 exit 2(旧码静默 exit 0 无声陷阱)
+test("直接跑真身 run-health-cli.mjs:exit 2 + 一行用法指回薄壳(不静默)", async () => {
+  const p = await new Promise((resolve) => {
+    const c = spawn("node", [path.join(HERE, "..", "run-health-cli.mjs"), "2026-01-01-0000-health"],
+      { cwd: path.resolve(HERE, "..", "..") });
+    let out = "", err = "";
+    c.stdout.on("data", (d) => (out += d));
+    c.stderr.on("data", (d) => (err += d));
+    c.on("close", (code) => resolve({ code, out, err }));
+  });
+  assert.equal(p.code, 2, `exit 2(用法错码,T5 冻结表):stderr=${p.err}`);
+  assert.match(p.err, /用法:node run-health\.mjs/, "用法行指回薄壳入口");
+  assert.equal(p.out, "", "stdout 零字节(信封专线不开)");
+});
+
 test("run-health 全链:exit 0,stdout 末行=旧形成功信封,CLOSE 门在,gates 有 G_CLOSE", async () => {
   const id = rid();
   const w = seedWorld(id);
@@ -45,6 +60,7 @@ test("run-health 全链:exit 0,stdout 末行=旧形成功信封,CLOSE 门在,gat
     assert.ok(env.pipeline.stages.some((s) => s.name === "CLOSE"), "stages 含 CLOSE");
     assert.ok(env.usage && "cost" in env.usage, "信封带 usage.cost");
     assert.match(r.err, /\[v2-health\] round=/, "stderr 进度行");
+    assert.doesNotMatch(r.err, /ExperimentalWarning/, "全链 stderr 零实验提醒(#1346 票面验收第 1 条;代理进程包装+持锁子进程旗标双面;证红=临时去掉 silence 的 emitWarning 包装,本断言红)");
     const gates = fs.readFileSync(path.join(w.roundDir, "gates.json"), "utf8");
     assert.match(gates, /G_CLOSE/, "gates.json 有 G_CLOSE");
     assert.ok(fs.existsSync(path.join(w.roundDir, "09-budget.json")), "09-budget.json 落件");

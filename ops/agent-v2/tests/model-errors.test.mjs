@@ -96,12 +96,15 @@ test("maxModelInflight:未设=2;整数≥1 照用;非法=缺省 2+一行 stderr 
       assert.equal(value, 2);
       assert.equal(lines.length, 0);
     }
-    // 非法句不受 once 旗约束(真该查,每次都打)
+    // 非法句不受 once 旗约束(真该查,每次都打;#1346 评审 P3:连调两次断言两行,钉住「每次」)
     process.env.OPS_MODEL_MAX_INFLIGHT = "abc";
     {
-      const { lines } = captureStderr(maxModelInflight);
-      assert.equal(lines.length, 1, "非法值告警每次都打(once 旗只压未设句)");
-      assert.match(lines[0], /不是 ≥1 的整数/);
+      const first = captureStderr(maxModelInflight);
+      assert.equal(first.lines.length, 1, "非法值告警恰一行");
+      assert.match(first.lines[0], /不是 ≥1 的整数/);
+      const second = captureStderr(maxModelInflight);
+      assert.equal(second.lines.length, 1, "非法值告警每次都打(once 旗只压未设句);证红=临时给非法句加 once 旗,第二次零行本断言红");
+      assert.match(second.lines[0], /不是 ≥1 的整数/);
     }
   } finally {
     if (prev === undefined) delete process.env.OPS_MODEL_MAX_INFLIGHT; else process.env.OPS_MODEL_MAX_INFLIGHT = prev;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import "./silence-experimental-sqlite.mjs"; // #1346:首个 import——先于 node:sqlite 装载压掉 ExperimentalWarning(自身零输出,stdout 信封无涉)
+import "./silence-experimental-sqlite.mjs"; // #1346:只为之后 spawn 的子进程铺 NODE_OPTIONS 旗标;本进程静态图里的提醒压不住,见 silence-experimental-sqlite 头注(评审 P1-2 如实措辞)
 // add-lift.mjs — 手动加源 lift 工具链(半自动时代首件;#375 封存:原 run-fleet.mjs 的
 // lift 侧提取,函数体逐字节搬入未重构;fleet 定时驱动器 run-fleet.mjs 随本提交退役移除)。
 //

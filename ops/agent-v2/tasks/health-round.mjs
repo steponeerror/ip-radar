@@ -348,7 +348,7 @@ async function waitModel(input, ck, runtime, context) {
       for (const k of ["input", "output", "totalTokens", "cost"]) usage[k] += r.usage?.[k] ?? 0;
       modelCalls += r.modelCalls ?? 1;
       promptHashes[key] = r.prompt_sha; // replay 审计面(旧 runModelStage prompt_hashes 同位)
-      if (def.forEach && hid != null) { // #1346:逐假设裁决行(verdict 取自逐假设工件;子任务结果无 verdict/耗时,行不带耗时)
+      if (def.forEach && hid != null) { // #1346:逐假设裁决行(verdict 取自逐假设工件;耗时由 phase-log 记 spawn 时点相减,P2-3)
         const v = (() => { try { return JSON.parse(fs.readFileSync(path.join(ctx.dir, deepArtifactName(hidSlug(hid))), "utf8")); } catch { return null; } })();
         const k = items.findIndex((b) => b?.hid === hid) + 1;
         logDeepVerdict({ prefix: HP, write: werr, k: k || 1, n: items.length, hid, verdict: v?.verdict });
@@ -416,7 +416,8 @@ async function waitModel(input, ck, runtime, context) {
     appendGate(ctx.dir, ctx.roundId, gateRec);
     if (!gateRec.pass) {
       const code = gateRec.code ?? def.fail.terminal;
-      logPhaseDone({ prefix: HP, name: def.name, dir: ctx.dir, outcome: { status: "gate_failed", gate: def.gate, reason: gateRec.reason }, write: werr }); // #1346:门败一行
+      // #1346 评审 P2-1:不再显式打门败一行——failNow 的失败行已含「门败 G_DEEP:<原因>」
+      // 同一事件两走(旧码同原因 stderr 两到三行);终态收口 FAILED 行由 runFailed 统一保。
       if (code === "model_face") await steps.appendFailureLedger(ctx, { code }); // #355:失败轮台账补行(G_DEEP 门败终态;旧 runPipeline 同源)
       return void await failNow({ code: gateRec.code ?? def.fail.terminal, message: `门败 ${def.gate}:${gateRec.reason}` });
     }

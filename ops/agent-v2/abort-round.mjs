@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import "./silence-experimental-sqlite.mjs"; // #1346:首个 import——先于 node:sqlite 装载压掉 ExperimentalWarning(自身零输出,stdout 信封无涉)
+import "./silence-experimental-sqlite.mjs"; // #1346:只为之后 spawn 的子进程铺 NODE_OPTIONS 旗标;本进程静态图里的提醒压不住,见 silence-experimental-sqlite 头注(评审 P1-2 如实措辞)
 // abort-round.mjs — 轮中止标记入口(票 #558 返工组 3,主会话令「取消必须真的取消」;
 // 评审记一笔 12:硬杀后任务停 running,pi-durable 框架在下次任意引擎 Harness.open 时
 // 把 running 改回 pending 续跑(scheduler.js:190-198 崩溃恢复语义),被取消的轮可能

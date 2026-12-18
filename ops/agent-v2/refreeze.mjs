@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import "./silence-experimental-sqlite.mjs"; // #1346:首个 import——先于 node:sqlite 装载压掉 ExperimentalWarning(自身零输出,stdout 信封无涉)
+import "./silence-experimental-sqlite.mjs"; // #1346:只为之后 spawn 的子进程铺 NODE_OPTIONS 旗标;本进程静态图里的提醒压不住,见 silence-experimental-sqlite 头注(评审 P1-2 如实措辞)
 // refreeze.mjs — 脱离加源轮的重冻入口(#1075 步骤 5)。add-lift.mjs 的 runLift 第 4、4b 步
 // 与第 5 步的 rrsi 两钉已经抽成导出的 refreezeBench(逐字节搬入未重构);本 CLI 供「不走加源轮
 // 的重冻」场景:撤源、改免考规则、加源后 master 又动了要重劈(gen-split.mjs 头注列的九次重冻里

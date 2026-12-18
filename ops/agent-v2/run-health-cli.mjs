@@ -1,4 +1,4 @@
-// run-health.mjs — 健康轮启动器(票 #229 T5;cron 面驱动器,T4 遗留 4 的收口)。
+// run-health-cli.mjs — 健康轮启动器真身,入口 = 薄壳 run-health.mjs(#1346 评审 P3:头注原写薄壳名,名实不符;票 #229 T5,cron 面驱动器)。
 // 与 run-discover.mjs 同律(spec 定案 5/6):开 harness → 准入(admitRound)→ root.commit
 // 建 OPS_HEALTH_ROUND 任务(E2E 判例:ownership={kind:"conversation"} 挂 root 会话;
 // 模型子会话由任务内 spawn 自建)→ waitForTask → stdout 末行=旧形轮次信封(ENVELOPE.md 冻结)。
@@ -114,12 +114,17 @@ async function cliMain() {
 }
 // #579:入口第一件事=开库独占锁(withDbLock 代理/拒跑;锁内才跑原 CLI 体)。
 // 主入口判定对齐薄壳 run-*.mjs(#1346:静音器须先于静态图求值,薄壳动态 import 本模块;
-// 本模块被动态 import 时 argv[1] 仍指薄壳,故入口比对薄壳路径而非自身)。
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(new URL("./run-health.mjs", import.meta.url))) {
+// 本模块被动态 import 时 argv[1] 仍指薄壳,故主入口比对薄壳路径)。直接跑真身
+// (node run-health-cli.mjs)=打一行用法并 exit 2(#1346 评审 P2-6:旧码静默 exit 0 是无声陷阱)。
+const invoked = process.argv[1] ? path.resolve(process.argv[1]) : null;
+if (invoked === fileURLToPath(new URL("./run-health.mjs", import.meta.url))) {
   try {
     await withDbLock(cliMain);
   } catch (e) {
     process.stderr.write(`${e.stack ?? e}\n`);
     process.exitCode = 3; // 3=T5 冻结:launcher 自身异常(锁代理面:锁文件目录不可建等;ENVELOPE.md 码表)
   }
+} else if (invoked === fileURLToPath(import.meta.url)) {
+  usage(); // 真身不是入口:指回薄壳 run-health.mjs(P2-6)
+  process.exitCode = 2;
 }

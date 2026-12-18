@@ -155,7 +155,7 @@ test("健康轮链路 E2E:TRIAGE→WAIT_MODEL(join)→DEEP(evidence)→SYNTH→�
         assert.equal(deep.length, 4, `DEEP 逐假设行=2 spawn+2 裁决:${JSON.stringify(deep)}`);
         assert.ok(deep.some((l) => / → confirmed/.test(l)) && deep.some((l) => / → refuted/.test(l)), "裁决行带 verdict");
       }
-      assert.ok(errLines.filter((l) => l.includes("OPS_MODEL_MAX_INFLIGHT 未设")).length <= 1, "「未设,用缺省」告警只打一次(#1346)");
+      assert.equal(errLines.filter((l) => l.includes("OPS_MODEL_MAX_INFLIGHT 未设")).length, 1, "「未设,用缺省」告警只打一次(#1346;证红=去掉 model-errors 的 once 判,恰 2 行本断言红)");
       // —— MF3 transcript 面:TRIAGE 行型(faux 面无 model 字段/零 seed 行)——
       const tt = jsonlOf(path.join(w.roundDir, "03-triage-transcript.jsonl"));
       assert.deepEqual(tt.map((x) => x.type), ["input", "message"]);

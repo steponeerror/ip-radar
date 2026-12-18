@@ -1,6 +1,7 @@
 // phase-log.mjs — 相位「开始/完成」一行人话(stderr;#1346)。stdout 是信封专线一个字节不动,
 // 本模块只往 stderr 写。单一真源:blurb 表 + 数字抽取都只读既有工件(ARTIFACTS 名表,不手抄
-// 文件名),取不到工件就只打时长——宁少说,不编数。健康轮与发现轮共用(前缀由调用方给:
+// 文件名),期望工件缺席/读败显式报「工件缺席或读败」(评审 P2-4),没数字可抽才退化为只打时长
+// ——宁少说,不编数。健康轮与发现轮共用(前缀由调用方给:
 // [v2-health] / [v2-discover])。
 import fs from "node:fs";
 import path from "node:path";
@@ -18,7 +19,7 @@ const BLURB = {
   ANCHOR_SWEEP: "巡检生产查询路径锚",
   RETRO: "复盘本轮,写台账与候选",
   SAME_START_AUDIT: "生产数据目录同起点审计",
-  CLOSE: "收口:预算快照与信封",
+  CLOSE: "收口(预算快照与信封)", // #1346 评审 P3:原「收口:预算快照与信封」双冒号,改括号
   FAILED: "终态:失败收口",
   SCAN: "快照候选宇宙",
   SHORTLIST: "模型挑候选",
@@ -29,33 +30,48 @@ const BLURB = {
 const j = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
 const nOf = (x, k) => Array.isArray(x?.[k]) ? x[k].length : null;
 
-// 相位完成数字:从轮目录既有工件回算(全部 best-effort,读不到=返回 null,完成行只打时长)
-function detailOf(name, dir) {
+// 相位完成数字:从轮目录既有工件回算(best-effort)。两族返回(#1346 评审 P2-4):
+// ① 期望工件缺席或读败(文件缺/读错/JSON 坏)=显式「工件缺席或读败:<文件名>」——按哲学②
+//    「无证据即无话」,「报完成但工件不在」是真异常,不得与「本来没数字」混成一句;
+// ② 工件在但没数字可抽=返回 null,完成行退化为「工件见轮目录」——宁少说,不编数。
+export function detailOf(name, dir) {
+  const miss = (f) => `工件缺席或读败:${path.basename(f)}`;
   switch (name) {
     case "PROBE": {
-      const b = j(path.join(dir, A.PROBE_SUMMARY))?.buckets;
-      if (!b) return null;
+      const f = path.join(dir, A.PROBE_SUMMARY);
+      const d = j(f);
+      if (!d) return miss(f);
+      const b = d.buckets;
+      if (!b) return null; // 工件在但无 buckets=没数字可抽(与缺席分族,P2-4)
       return ["fresh", "frozen", "unreachable"].filter((k) => b[k] != null).map((k) => `${k} ${b[k]}`).join(" / ") || null;
     }
     case "VERIFY": {
-      const s = nOf(j(path.join(dir, A.VERIFY_SURVIVORS)), "survivors");
+      const f = path.join(dir, A.VERIFY_SURVIVORS);
+      const sv = j(f);
+      if (!sv) return miss(f);
+      const s = nOf(sv, "survivors");
       const p = nOf(j(path.join(dir, A.VERIFY_SUPPRESSED)), "suppressed");
       return s == null && p == null ? null : `幸存 ${s ?? "?"} / 抑制 ${p ?? "?"}`;
     }
     case "TRIAGE": {
-      const hyp = nOf(j(path.join(dir, A.TRIAGE_HYPOTHESES)), "hypotheses");
+      const f = path.join(dir, A.TRIAGE_HYPOTHESES);
+      const h = j(f);
+      if (!h) return miss(f);
+      const hyp = nOf(h, "hypotheses");
       const sur = nOf(j(path.join(dir, A.VERIFY_SURVIVORS)), "survivors");
       return hyp == null && sur == null ? null : `看了 ${sur ?? "?"} 条异常,提出 ${hyp ?? "?"} 条假设`;
     }
     case "DISPATCH": {
-      const d = j(path.join(dir, A.DISPATCH_BUNDLES));
-      if (!d) return null;
+      const f = path.join(dir, A.DISPATCH_BUNDLES);
+      const d = j(f);
+      if (!d) return miss(f);
       const trunc = Array.isArray(d.truncated) && d.truncated.length ? `,截尾 ${d.truncated.length}` : "";
       return `need_deep ${Array.isArray(d.bundles) ? d.bundles.length : "?"}${trunc}`;
     }
     case "DEEP": {
-      const v = j(path.join(dir, A.DEEP_VERDICTS));
-      if (!v) return null;
+      const f = path.join(dir, A.DEEP_VERDICTS);
+      const v = j(f);
+      if (!v) return miss(f);
       const counts = {};
       for (const r of v.verdicts ?? []) counts[r.verdict] = (counts[r.verdict] ?? 0) + 1;
       const parts = Object.entries(counts).map(([k, n]) => `${k} ${n}`);
@@ -63,46 +79,61 @@ function detailOf(name, dir) {
       return [...parts, deg.trim()].filter(Boolean).join(" / ") || null;
     }
     case "ITEMIZE": {
-      const m = j(path.join(dir, A.ITEMIZE_MANIFEST));
-      if (!m) return null;
+      const f = path.join(dir, A.ITEMIZE_MANIFEST);
+      const m = j(f);
+      if (!m) return miss(f);
       return `新建 ${m.created ?? "?"} / 重开 ${m.reopened ?? "?"} / 去重 ${m.deduped ?? "?"}`;
     }
     case "ANCHOR_SWEEP": {
-      const d = j(path.join(dir, A.ANCHOR_SWEEP));
+      const f = path.join(dir, A.ANCHOR_SWEEP);
+      const d = j(f);
+      if (!d) return miss(f);
       const rs = Array.isArray(d?.results) ? d.results : null;
-      if (!rs) return null;
+      if (!rs) return null; // 工件在但无 results 数组=没数字可抽(与缺席分族,P2-4)
       const bad = rs.filter((r) => !r?.ok).length;
       return `ok ${rs.length - bad} / finding ${bad}`;
     }
     case "RETRO": {
       // retro 件=opsRoot/retro/<round_id>.json,由轮目录(rounds/<id>)两级上跳同源派生
-      const r = j(path.join(dir, "..", "..", "retro", `${path.basename(dir)}.json`));
+      const f = path.join(dir, "..", "..", "retro", `${path.basename(dir)}.json`);
+      const r = j(f);
+      if (!r) return miss(f);
       const cands = nOf(r, "candidates");
       return cands == null ? null : `候选 ${cands} 条`;
     }
     case "SAME_START_AUDIT": {
-      const d = j(path.join(dir, A.SAME_START_AUDIT));
-      if (!d) return null;
+      const f = path.join(dir, A.SAME_START_AUDIT);
+      const d = j(f);
+      if (!d) return miss(f);
       if (d.status === "skip") return `跳过:${d.reason ?? "开关未设"}`;
       return `碰撞源 ${d.n_collision_sources ?? 0} / 超限 ${d.n_oversize ?? 0}`;
     }
     case "SHORTLIST": {
-      const n = nOf(j(path.join(dir, A.DISCOVER_SHORTLIST)), "candidates");
+      const f = path.join(dir, A.DISCOVER_SHORTLIST);
+      const d = j(f);
+      if (!d) return miss(f);
+      const n = nOf(d, "candidates");
       return n == null ? null : `候选 ${n}`;
     }
     case "SCAN": {
-      const n = nOf(j(path.join(dir, A.DISCOVER_SCAN)), "candidates");
+      const f = path.join(dir, A.DISCOVER_SCAN);
+      const d = j(f);
+      if (!d) return miss(f);
+      const n = nOf(d, "candidates");
       return n == null ? null : `候选 ${n}`;
     }
     case "MEASURE": {
-      const d = j(path.join(dir, A.DISCOVER_MEASURE));
-      if (!d) return null;
+      const f = path.join(dir, A.DISCOVER_MEASURE);
+      const d = j(f);
+      if (!d) return miss(f);
       const n = d.n ?? (Array.isArray(d.results) ? d.results.length : null);
       const hold = d.hold_n != null ? ` / 未定 ${d.hold_n}` : "";
       return n == null && !hold ? null : `测得 ${n ?? "?"}${hold}`;
     }
     case "ENQUEUE": {
-      const d = j(path.join(dir, A.DISCOVER_ENQUEUE));
+      const f = path.join(dir, A.DISCOVER_ENQUEUE);
+      const d = j(f);
+      if (!d) return miss(f);
       return d?.n_enqueued != null ? `入队 ${d.n_enqueued} / 跳过 ${d.n_skipped ?? 0}` : null;
     }
     default:
@@ -127,7 +158,9 @@ export function logPhaseEnter({ prefix, name, dir, write }) {
 export function logPhaseDone({ prefix, name, dir, durMs, outcome = { status: "done" }, write, extra }) {
   const t0 = t0ByPhase.get(name);
   const dur = durMs ?? (t0 != null ? Date.now() - t0 : null);
-  const tail = `,${(dur / 1000).toFixed(1)}s`;
+  // #1346 评审 P2-2:恢复重入/bench 越界等先于进入行的出口没有 t0,dur=null——旧码 null/1000
+  // 落成假「0.0s」,违背头注「宁少说,不编数」;改显式「耗时未知」。
+  const tail = dur == null ? ",耗时未知" : `,${(dur / 1000).toFixed(1)}s`;
   let head = `${prefix} ${name} 完成`;
   if (outcome.status === "degraded") head += `(降级:${outcome.reason ?? "原因未记"})`;
   else if (outcome.status === "skipped") head += `(跳过:${outcome.reason ?? "条件不满足"})`;
@@ -144,15 +177,25 @@ export function logPhaseDone({ prefix, name, dir, durMs, outcome = { status: "do
 export function logSynthDone({ prefix, dir, durMs, write }) {
   const t0 = t0ByPhase.get("SYNTH");
   const dur = durMs ?? (t0 != null ? Date.now() - t0 : null);
-  write(`${prefix} 总结报告 → ${path.join(dir, "07-synth-report.md")},${(dur / 1000).toFixed(1)}s\n`);
+  const tail = dur == null ? "耗时未知" : `${(dur / 1000).toFixed(1)}s`; // P2-2 同律:无 t0 不打假 0.0s
+  write(`${prefix} 总结报告 → ${path.join(dir, A.SYNTH_REPORT)},${tail}\n`); // #1346 评审 P3:名表单源 ARTIFACTS.SYNTH_REPORT,不手抄文件名
 }
 
-// DEEP 逐假设深查行(k/N 序号;spawn 批面调用)
+// DEEP 逐假设深查行(k/N 序号;spawn 批面调用)。spawn 时点记模块级 Map(键 prefix:hid;
+// #1346 评审 P2-3:裁决行补 <耗时>s=回收相减,任务书做法第 2 条;恢复重入取不到=不拼,
+// 与 logPhaseDone「耗时未知」同律——宁少说,不编数)
+const deepSpawnAt = new Map();
 export function logDeepSpawn({ prefix, write, k, n, hid }) {
+  deepSpawnAt.set(`${prefix}:${hid}`, Date.now());
   write(`${prefix} 深查 ${k}/${n}:${hid}\n`);
 }
 
-// DEEP 收口裁决行(收口面按位对号后调用;verdict 取自逐假设工件 05-deep-<hid>.json)
+// DEEP 收口裁决行(收口面按位对号后调用;verdict 取自逐假设工件 05-deep-<hid>.json;
+// 耗时=logDeepSpawn 记下的 spawn→verdict 相减,同进程内取不到[恢复重入]不拼)
 export function logDeepVerdict({ prefix, write, k, n, hid, verdict, durS }) {
-  write(`${prefix} 深查 ${k}/${n}:${hid} → ${verdict ?? "unresolved"}${durS != null ? `,${durS.toFixed(1)}s` : ""}\n`);
+  const key = `${prefix}:${hid}`;
+  const spawnAt = deepSpawnAt.get(key);
+  deepSpawnAt.delete(key);
+  const dur = durS ?? (spawnAt != null ? (Date.now() - spawnAt) / 1000 : null);
+  write(`${prefix} 深查 ${k}/${n}:${hid} → ${verdict ?? "unresolved"}${dur != null ? `,${dur.toFixed(1)}s` : ""}\n`);
 }

@@ -309,6 +309,7 @@ async function scriptPhase(task, runtime, context, phase) {
   if (phase === "scan") {
     try { bootstrapRoundDir(ctx, cur); } // 建轮同义(bad_round 域错→终态,同下)
     catch (e) { // P0-① 实测面:原裸抛逃逸 handler → 框架 fault+重启循环,真码永不落 outcome、信封恒 infra——收进同款 finishFailed(detail.code)终态
+      logPhaseDone({ prefix: DP, name: def.name, dir: ctx.dir, outcome: { status: "failed", reason: e?.message ?? String(e) }, write: dwerr }); // #1346 评审 P2-5:建轮败出口补相位失败行(进入行之后不留无行出口)
       return finishFailed(runtime, context, { message: `${def.name}:${e.message}`, detail: { code: e.code ?? "infra", stage: def.name } }, ctx);
     }
   }
@@ -353,7 +354,6 @@ async function scriptPhase(task, runtime, context, phase) {
     return finishFailed(runtime, context, { message: `GATE:${def.name}:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: def.name } }, ctx,
       gateFailed ? { candidates_gate_failed: gateFailed.file, candidates_gate_failed_n: gateFailed.n } : null);
   }
-  doneLine(); // #1346:门过=完成一行(数字来自既有工件)
   const next = nextPhase(phase);
   // #384:enqueue 相位把 issue 出口读数入 checkpoint(信封 issues_opened 真源;#958 起语义=自动面+点扫合计,开关关/faux 面仍只计点扫)
   const issuesPatch = phase === "enqueue" && typeof rec?.issues_opened === "number" ? { issuesOpened: rec.issues_opened } : {};
@@ -368,12 +368,15 @@ async function scriptPhase(task, runtime, context, phase) {
       // #408:终态回写镜像(done;v1 finishClose 同序=报告→state;stages 名单推进到含
       // CLOSE;updated_at 由 writeTerminalRoundState 落终态钟=#1310 取代 #408 保盘值律)
       writeTerminalRoundState(ctx, { status: "done", stages: staged.map((s) => s.name) });
+      doneLine(); // #1346 评审 P2-5:CLOSE 完成行挪到报告写成功之后(旧码先打完成再可能失败=假完成;与健康轮 runClose 同序)
     } catch (e) { // fail loud + v2 律(P0-①):handler 不裸抛(framework fault 重启循环)→ 终态失败留真码
+      logPhaseDone({ prefix: DP, name: "CLOSE", dir: ctx.dir, durMs: stage.dur_ms, outcome: { status: "failed", reason: e?.message ?? String(e) }, write: dwerr }); // #1346 评审 P2-5:完成行未打,败行补位(末行不说谎)
       writeTerminalRoundState(ctx, { status: "failed" }); // #408:报告写败=轮失败,镜像终态 failed(v1 failStage 同语义;stages 止于 RETRO=close 未成不造 CLOSE 名)
       return finishFailed(runtime, context, { message: `CLOSE:轮报告件写败:${e.message}`, detail: { code: e.code ?? "infra", stage: "CLOSE" } });
     }
     return finishOk(runtime, context, composeEnvelope(checkpoint, ctx)); // close 终态=result=信封(旧信封同形)
   }
+  doneLine(); // #1346:门过=完成一行(数字来自既有工件;close 例外=报告写成功后才打,见上)
   return advance(runtime, context, checkpoint, {}, ctx);
 }
 
@@ -384,7 +387,10 @@ async function shortlistPhase(task, runtime, context) {
   crashHook("shortlist");
   const ctx = buildCtx(input, cur); // #415:提前构造——相位头预算墙出口要 ctx 写终态镜像(scriptPhase 同形)
   const b = stepBoundary({ roundType: "discover", knobs: input.knobs, startedAtIso: cur.startedAtIso }); // ③
-  if (!b.ok) return finishFailed(runtime, context, { message: b.message, detail: { code: b.code, stage: "SHORTLIST" } }, ctx);
+  if (!b.ok) {
+    logPhaseDone({ prefix: DP, name: "SHORTLIST", dir: ctx.dir, outcome: { status: "failed", reason: b.message }, write: dwerr }); // #1346 评审 P2-5:步边界预算墙出口补失败行(与 scriptPhase 同形,不留无行出口)
+    return finishFailed(runtime, context, { message: b.message, detail: { code: b.code, stage: "SHORTLIST" } }, ctx);
+  }
 
   const def = defOf("SHORTLIST");
   logPhaseEnter({ prefix: DP, name: "SHORTLIST", dir: ctx.dir, write: dwerr }); // #1346:相位进入一行(attempt 循环不重复)

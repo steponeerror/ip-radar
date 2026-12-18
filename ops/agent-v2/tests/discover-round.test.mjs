@@ -78,7 +78,7 @@ test("全链 faux 轮:信封 ok + 六步工件 + issue 出口留痕(faux 零外�
     const exits = errLines.filter((l) => l.startsWith(`[v2-discover] ${name} 完成`) || l.startsWith(`[v2-discover] ${name} 失败:`));
     assert.equal(enters.length, 1, `${name} 进入行恰一行:${JSON.stringify(enters)}`);
     assert.equal(exits.length, 1, `${name} 退出行恰一行:${JSON.stringify(exits)}`);
-    assert.match(exits[0], /,\d+\.\ds\n$/, `${name} 退出行带时长尾巴`);
+    assert.match(exits[0], /,(?:\d+\.\ds|耗时未知)\n$/, `${name} 退出行带时长尾巴(有钟=秒数;无钟出口=耗时未知,#1346 评审 P2-2)`);
   }
   // ExperimentalWarning 消音面不在此断言:测试进程自己首位 import node:sqlite(消音器没装),
   // 提醒来自测试进程而非轮;入口消音由 silence-experimental-sqlite.mjs 自身验证+faux 手轮 stderr 证。
