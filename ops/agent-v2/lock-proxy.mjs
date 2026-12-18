@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./silence-experimental-sqlite.mjs"; // #1346:首个 import——先于 node:sqlite 装载压掉 ExperimentalWarning(自身零输出,stdout 信封无涉)
 // lock-proxy.mjs — 开库独占锁薄壳(票 #583):代理链的第一条进程只做「推导库路径 →
 // 起 flock → 透传 stdio/退出码/信号」,不再 import 整个引擎(entry.mjs → pi-durable、
 // 模型面、registry、tasks),常驻内存从 ≈141 MB 降到 ≈49 MB(空 node ≈44 MB,同机实测)

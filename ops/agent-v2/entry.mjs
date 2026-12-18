@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./silence-experimental-sqlite.mjs"; // #1346:首个 import——先于 node:sqlite 装载压掉 ExperimentalWarning(自身零输出,stdout 信封无涉)
 // entry.mjs — cron 式入口(票 #225;spec 定案 5:cron 起进程 → Harness.open(SQLite)
 // → submit 轮次 → 跑完退出,无常驻进程;崩溃=下个 cron tick 起进程 resume 续跑)。
 // 薄适配层(定案 6):框架面只在本文件 + registry.mjs + tasks/ 收口。

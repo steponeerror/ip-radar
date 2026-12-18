@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./silence-experimental-sqlite.mjs"; // #1346:首个 import——先于 node:sqlite 装载压掉 ExperimentalWarning(自身零输出,stdout 信封无涉)
 // run-add.mjs — 加源轮启动器(票 #332 P1;与 run-discover.mjs 同壳同纪律,轮型=add)。
 // 职责(docs/superpowers/specs/2026-11-11-add-round-reimplementation-bench-design.md §架构):
 // 开 harness → 准入(admitRound,roundType="add" → OPS_ADD_* 旋钮族)→ 创建轮会话

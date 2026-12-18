@@ -51,6 +51,14 @@ const MODEL_MAX_INFLIGHT_DEFAULT = 2; // 轮内 2 路,给同账户上的其他�
 const MODEL_RETRY_BACKOFF_S_DEFAULT = 30; // 单请求限流重试前的等待秒(智谱 429 无 Retry-After 读数,票面定值)
 
 const warnKnob = (line) => process.stderr.write(`[model-gate] ${line}\n`); // 一行告警(stderr;stdout 是信封专线)
+// #1346:「未设,用缺省」同一旋钮只打一次(每轮 spawn/wait 多次读旋钮,重复行是噪音;进程级
+// once 即可——cron 一轮一进程,恢复轮重启后允许再见一次);「设了但非法」每次都打(真该查)。
+const knobUnsetWarned = new Set();
+const warnKnobUnset = (knob, line) => {
+  if (knobUnsetWarned.has(knob)) return;
+  knobUnsetWarned.add(knob);
+  warnKnob(line);
+};
 
 const isBlank = (s) => typeof s === "string" && s.trim() === ""; // 空串不当作 0(Number("")===0 的暗面),按非法走缺省+告警
 
@@ -64,9 +72,8 @@ export function maxModelInflight() {
   }
   // #490 评审建议3:告警分「未设」与「非法」两句——未设是常态(cron 默认环境),不是错误,
   // 措辞不带指责;非法才值得查。
-  warnKnob(raw === undefined || isBlank(raw)
-    ? `OPS_MODEL_MAX_INFLIGHT 未设,用缺省 ${MODEL_MAX_INFLIGHT_DEFAULT}`
-    : `OPS_MODEL_MAX_INFLIGHT=${raw} 不是 ≥1 的整数,用缺省 ${MODEL_MAX_INFLIGHT_DEFAULT}`);
+  if (raw === undefined || isBlank(raw)) warnKnobUnset("OPS_MODEL_MAX_INFLIGHT", `OPS_MODEL_MAX_INFLIGHT 未设,用缺省 ${MODEL_MAX_INFLIGHT_DEFAULT}`); // #1346:未设只提醒一次
+  else warnKnob(`OPS_MODEL_MAX_INFLIGHT=${raw} 不是 ≥1 的整数,用缺省 ${MODEL_MAX_INFLIGHT_DEFAULT}`);
   return MODEL_MAX_INFLIGHT_DEFAULT;
 }
 
@@ -77,8 +84,7 @@ export function retryBackoffS() {
     const v = Number(raw);
     if (Number.isFinite(v) && v >= 0) return v;
   }
-  warnKnob(raw === undefined || isBlank(raw)
-    ? `OPS_MODEL_RETRY_BACKOFF_S 未设,用缺省 ${MODEL_RETRY_BACKOFF_S_DEFAULT}`
-    : `OPS_MODEL_RETRY_BACKOFF_S=${raw} 不是非负数,用缺省 ${MODEL_RETRY_BACKOFF_S_DEFAULT}`);
+  if (raw === undefined || isBlank(raw)) warnKnobUnset("OPS_MODEL_RETRY_BACKOFF_S", `OPS_MODEL_RETRY_BACKOFF_S 未设,用缺省 ${MODEL_RETRY_BACKOFF_S_DEFAULT}`); // #1346:未设只提醒一次
+  else warnKnob(`OPS_MODEL_RETRY_BACKOFF_S=${raw} 不是非负数,用缺省 ${MODEL_RETRY_BACKOFF_S_DEFAULT}`);
   return MODEL_RETRY_BACKOFF_S_DEFAULT;
 }

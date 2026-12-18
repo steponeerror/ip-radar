@@ -25,7 +25,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createModels } from "@earendil-works/pi-ai";
 import { OPS_HEALTH_ROUND, writeFaultedMirror } from "../tasks/health-round.mjs";
 import { openHarness } from "../entry.mjs";
-import { HealthRoundsDoc } from "../run-health.mjs";
+import { HealthRoundsDoc } from "../run-health-cli.mjs"; // #1346:重面直取 cli(薄壳零静态重图)
 import { fauxBundle } from "../run-discover.mjs"; // #445:openHarness opts.models 缝要 {models,resolve} 束(faux 罐装面,discover 测试同源)
 import { buildRegistry } from "../registry.mjs";
 
@@ -108,7 +108,14 @@ test("健康轮链路 E2E:TRIAGE→WAIT_MODEL(join)→DEEP(evidence)→SYNTH→�
       const taskId = await root.commit((tx) => tx.createTask(OPS_HEALTH_ROUND, {
         roundId, fromPhase: "TRIAGE", modelFace: "faux", fixturesDir: FIXTURES, monthlyAdmission: adm,
       }, { ownership: { kind: "conversation" } }), context);
-      const settled = await harness.waitForTask(taskId, context);
+      // #1346:相位人话行断言面——tee 捕获 stderr(只动 stderr;stdout 信封红线无涉)
+      const errLines = [];
+      const realErrWrite = process.stderr.write;
+      process.stderr.write = (chunk, ...rest) => { errLines.push(String(chunk)); return realErrWrite.call(process.stderr, chunk, ...rest); };
+      let settled;
+      try {
+        settled = await harness.waitForTask(taskId, context);
+      } finally { process.stderr.write = realErrWrite; }
       const outcome = settled.state.outcome;
       assert.equal(outcome.status, "completed", `健康轮未完成:${JSON.stringify(outcome)}`);
       // —— 信封(envelope=旧 composeEnvelope 逐字副本面)——
@@ -125,6 +132,30 @@ test("健康轮链路 E2E:TRIAGE→WAIT_MODEL(join)→DEEP(evidence)→SYNTH→�
       const sum = { input: 0, output: 0, totalTokens: 0, cost: 0 };
       for (const s of env.pipeline.stages) if (s.usage) for (const k of Object.keys(sum)) sum[k] += s.usage[k];
       assert.deepEqual(sum, env.usage, "各步求和==信封 usage(P0-⑤ 语义回旧律)");
+      // —— #1346:stderr 相位人话行(每相位恰一行进入 + 恰一行退出;TRIAGE 行两个数都在)——
+      for (const name of stageNames) {
+        const enters = errLines.filter((l) => l.startsWith(`[v2-health] ${name} 开始`));
+        const exits = errLines.filter((l) => l.startsWith(`[v2-health] ${name} 完成`) || l.startsWith(`[v2-health] ${name} 失败:`));
+        const isSynth = name === "SYNTH"; // SYNTH 退出行=brief 点名的「总结报告 → <工件路径>」
+        assert.equal(enters.length, 1, `${name} 进入行恰一行:${JSON.stringify(enters)}`);
+        const exitLines = isSynth ? errLines.filter((l) => l.startsWith("[v2-health] 总结报告 → ")) : exits;
+        assert.equal(exitLines.length, 1, `${name} 退出行恰一行:${JSON.stringify(isSynth ? exits.concat(errLines) : exits)}`);
+        if (isSynth) assert.match(exitLines[0], /总结报告 → .*07-synth-report\.md,/, "SYNTH 退出行带报告工件路径");
+        assert.ok(!enters[0].includes("undefined") && !exitLines[0].includes("undefined"), `${name} 行不带 undefined(数字缺席面=只打时长)`);
+      }
+      {
+        const triage = errLines.find((l) => l.startsWith("[v2-health] TRIAGE 完成"));
+        const m = /看了 (\d+) 条异常,提出 (\d+) 条假设/.exec(triage ?? "");
+        assert.ok(m, `TRIAGE 完成行带两个数:${triage}`);
+        assert.equal(Number(m[1]), 2, "异常数=VERIFY 幸存数(02-verify-survivors.json)");
+        assert.equal(Number(m[2]), 2, "假设数=TRIAGE 工件 hypotheses 数");
+      }
+      {
+        const deep = errLines.filter((l) => l.startsWith("[v2-health] 深查 "));
+        assert.equal(deep.length, 4, `DEEP 逐假设行=2 spawn+2 裁决:${JSON.stringify(deep)}`);
+        assert.ok(deep.some((l) => / → confirmed/.test(l)) && deep.some((l) => / → refuted/.test(l)), "裁决行带 verdict");
+      }
+      assert.ok(errLines.filter((l) => l.includes("OPS_MODEL_MAX_INFLIGHT 未设")).length <= 1, "「未设,用缺省」告警只打一次(#1346)");
       // —— MF3 transcript 面:TRIAGE 行型(faux 面无 model 字段/零 seed 行)——
       const tt = jsonlOf(path.join(w.roundDir, "03-triage-transcript.jsonl"));
       assert.deepEqual(tt.map((x) => x.type), ["input", "message"]);

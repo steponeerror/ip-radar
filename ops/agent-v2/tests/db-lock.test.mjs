@@ -63,7 +63,8 @@ test("入口闭集:顶层直接执行且开 agent-v2 库的 .mjs 都有 await wi
     const src = fs.readFileSync(path.join(dir, e.name), "utf8");
     if (/process\.argv\[1\]/.test(src) && /openHarness|resolveDbPath/.test(src)) required.push(e.name);
   }
-  assert.ok(["entry.mjs", "run-health.mjs", "run-discover.mjs", "run-add.mjs", "lock-proxy.mjs"].every((f) => required.includes(f)),
+  // #1346:引擎面改名 *-cli.mjs(入口同目录留静音薄壳 run-*.mjs,动态 import 本体);闭集本体=cli 文件
+  assert.ok(["entry.mjs", "run-health-cli.mjs", "run-discover-cli.mjs", "run-add.mjs", "lock-proxy.mjs"].every((f) => required.includes(f)),
     `四入口+锁薄壳(#583,链首进程也开库面)应都在扫描集内(实得 ${required.join(",")})——开库信号判定漂了`);
   assert.ok(!required.includes("add-lift.mjs"),
     `不开 agent-v2 库的 CLI 不应被要求上锁(实得 ${required.join(",")})`);

@@ -22,7 +22,7 @@ import { DISCOVER_TOOLS_EXTENSION } from "../registry.mjs";
 import { openHarness } from "../entry.mjs";
 import { admitRound } from "../tasks/budget-guard.mjs";
 import { discoverRoundTask } from "../tasks/discover-round.mjs";
-import { fauxBundle, shortlistBenchPromptPath } from "../run-discover.mjs"; // durable 底座件零 fork(faux 罐装/基准提示词路径单源,票 #319:SHORTLIST 相位换 shortlist-bench.md)
+import { fauxBundle, shortlistBenchPromptPath } from "../discover-round-defs.mjs"; // durable 底座件零 fork(faux 罐装/基准提示词路径单源,票 #319:SHORTLIST 相位换 shortlist-bench.md;#1346 迁 defs)
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."); // ops/agent-v2/bench → 仓根
 

@@ -11,7 +11,7 @@ import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"; // #445:框架词锚(raw storage 读 outcome.status=faulted)
-import { runDiscoverRound, fauxBundle, RoundsDoc } from "../run-discover.mjs";
+import { runDiscoverRound, fauxBundle, RoundsDoc } from "../run-discover-cli.mjs"; // #1346:重面直取 cli(薄壳只对外转发轻件)
 import { writeFaultedMirror } from "../tasks/discover-round.mjs"; // #445:覆写钉位与属主负例直调(链面被建轮守卫拦,见用例注)
 import { tickMs } from "./helpers/tick-ms.mjs"; // 评审-1309 问题 3:忙等一毫秒共用助手
 import { openHarness } from "../entry.mjs";
@@ -61,10 +61,27 @@ test("replay 声明闭集表(重查询 unsafe/纯读 safe;与 tools/discovery-to
 
 test("全链 faux 轮:信封 ok + 六步工件 + issue 出口留痕(faux 零外发)+ 门全绿 + 台账行", async () => {
   const tree = tmpTree("v2-disc-full-");
-  const r = await runRound(tree);
+  // #1346:相位人话行断言面——tee 捕获 stderr(phase-log 只写 stderr;stdout 信封红线无涉)
+  const errLines = [];
+  const realErrWrite = process.stderr.write;
+  process.stderr.write = (chunk, ...rest) => { errLines.push(String(chunk)); return realErrWrite.call(process.stderr, chunk, ...rest); };
+  let r;
+  try {
+    r = await runRound(tree);
+  } finally { process.stderr.write = realErrWrite; }
   assert.equal(r.status, "completed", JSON.stringify(r));
   const env = r.envelope;
   assert.equal(env.ok, true);
+  // —— #1346:stderr 每相位恰一行进入 + 恰一行退出(发现轮六相位)——
+  for (const name of ["SCAN", "SHORTLIST", "MEASURE", "ENQUEUE", "RETRO", "CLOSE"]) {
+    const enters = errLines.filter((l) => l.startsWith(`[v2-discover] ${name} 开始`));
+    const exits = errLines.filter((l) => l.startsWith(`[v2-discover] ${name} 完成`) || l.startsWith(`[v2-discover] ${name} 失败:`));
+    assert.equal(enters.length, 1, `${name} 进入行恰一行:${JSON.stringify(enters)}`);
+    assert.equal(exits.length, 1, `${name} 退出行恰一行:${JSON.stringify(exits)}`);
+    assert.match(exits[0], /,\d+\.\ds\n$/, `${name} 退出行带时长尾巴`);
+  }
+  // ExperimentalWarning 消音面不在此断言:测试进程自己首位 import node:sqlite(消音器没装),
+  // 提醒来自测试进程而非轮;入口消音由 silence-experimental-sqlite.mjs 自身验证+faux 手轮 stderr 证。
   assert.deepEqual(Object.keys(env).sort(), ["issues_opened", "ok", "pipeline", "pkg", "queue_writes", "round", "usage", "verify"].sort(), "#384:信封键闭集新增 issues_opened(queue_writes 保留恒空数组=回放兼容)");
   assert.equal(env.issues_opened, 0, "faux 轮零外发,issue 计数恒 0");
   assert.deepEqual(env.pipeline.stages.map((s) => s.name), ["SCAN", "SHORTLIST", "MEASURE", "ENQUEUE", "RETRO", "CLOSE"]);
