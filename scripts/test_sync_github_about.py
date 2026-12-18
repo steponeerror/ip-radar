@@ -3,9 +3,9 @@
 跑法(仓根):<venv-python> -m pytest scripts/test_sync_github_about.py -q
 
 钉什么:
-- rewrite 纯函数:两句都替换、已一致时文案不变(返回 None?不——已一致
-  返回原文案加空改动说明由调用方判「已一致」)、只命中一句也能改、一句都不
-  命中返回 (None, []);
+- rewrite 纯函数:两句都替换(整串等于 DESC 换数后的结果,其他文字不动)、
+  已一致时返回原文案加空改动说明(由调用方判「已一致」)、只命中一句也能改、
+  一句都不命中返回 (None, [])、读数缺键抛 KeyError(无证据即无话);
 - CLI 缺省只打印不写(不调 gh repo edit);数字已一致打「已一致」退 0;
   --apply 调 gh repo edit 且参数就是新文案;句式没命中退 3;gh 失败退 1;
   读数脚本失败退 1。
@@ -35,9 +35,15 @@ COUNTS = {"public_total": 80, "keyless_public": 72}
 def test_rewrite_replaces_both_numbers() -> None:
     new, changes = sync_github_about.rewrite(DESC, COUNTS)
     assert new is not None
-    assert "80 public intel sources" in new
-    assert "72/80 need no API key" in new
+    # 一审 P2-3:整串相等——只换数字,其他文字一字不动
+    assert new == DESC.replace("79 public", "80 public").replace("71/79", "72/80")
     assert len(changes) == 2
+
+
+def test_rewrite_missing_key_raises() -> None:
+    # 一审 P3-2:读数缺键不得静默算「已一致」(无证据即无话)
+    with pytest.raises(KeyError):
+        sync_github_about.rewrite(DESC, {"public_total": 80})
 
 
 def test_rewrite_already_consistent_unchanged() -> None:
@@ -95,7 +101,10 @@ def test_cli_default_prints_only_no_edit(monkeypatch: pytest.MonkeyPatch,
     assert rc == 0
     assert fake.gh_calls == [], "缺省模式不得调 gh repo edit"
     out = capsys.readouterr().out
-    assert "80" in out and DESC in out
+    # 一审 P2-3:上面那句是空断言(现读数行就有 80、当前简介行就有 DESC),
+    # 改成钉住「将改成」段与新数字句
+    assert "将改成" in out
+    assert "80 public intel sources" in out
 
 
 def test_cli_apply_edits_description(monkeypatch: pytest.MonkeyPatch,
@@ -147,6 +156,26 @@ def test_cli_no_pattern_match_exit3(monkeypatch: pytest.MonkeyPatch,
     assert desc in out and "手工" in out
 
 
+@pytest.mark.parametrize("url,expect", [
+    ("git@github.com:steponeerror/ip-radar.git", "steponeerror/ip-radar"),
+    ("https://github.com/steponeerror/ip-radar", "steponeerror/ip-radar"),
+])
+def test_repo_slug_parses_common_remote_forms(
+        monkeypatch: pytest.MonkeyPatch, url: str, expect: str) -> None:
+    # 一审 P2-3:repo_slug() 此前无用例;两种远端形态都要认
+    monkeypatch.setattr(
+        sync_github_about, "_run",
+        lambda cmd, cwd=None: subprocess.CompletedProcess([], 0, url + "\n", ""))
+    assert sync_github_about.repo_slug() == expect
+
+
+def test_repo_slug_unparseable_returns_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        sync_github_about, "_run",
+        lambda cmd, cwd=None: subprocess.CompletedProcess([], 0, "justtext\n", ""))
+    assert sync_github_about.repo_slug() == ""
+
+
 def test_cli_gh_edit_failure_exit1(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _fake_counts_runner(COUNTS)
 
@@ -157,6 +186,20 @@ def test_cli_gh_edit_failure_exit1(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(sync_github_about, "_run", fake_run)
     monkeypatch.setattr(sys, "argv", ["sync_github_about.py", "--apply", "--repo", "steponeerror/ip-radar"])
+    assert sync_github_about.main() == 1
+
+
+def test_cli_gh_view_failure_exit1(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 一审 P3-3:gh repo view 失败退 1 的路径此前无用例
+    fake = _fake_counts_runner(COUNTS)
+
+    def fake_run(cmd, cwd=None):  # noqa: ANN001, ANN202
+        if cmd[:3] == ["gh", "repo", "view"]:
+            return subprocess.CompletedProcess([], 1, "", "view boom")
+        return fake(cmd, cwd=cwd)
+
+    monkeypatch.setattr(sync_github_about, "_run", fake_run)
+    monkeypatch.setattr(sys, "argv", ["sync_github_about.py", "--repo", "steponeerror/ip-radar"])
     assert sync_github_about.main() == 1
 
 

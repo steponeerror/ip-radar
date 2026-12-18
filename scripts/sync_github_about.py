@@ -63,7 +63,10 @@ def rewrite(description: str, counts: dict) -> tuple[str | None, list[str]]:
         changed: list[str] = []
         for g, key in zip(m.groups(), keys):
             want = counts.get(key)
-            if want is None or str(want) == g:
+            if want is None:
+                # 一审 P3-2:读数缺键不得静默算「已一致」(无证据即无话)
+                raise KeyError(f"读数缺键:{key}")
+            if str(want) == g:
                 parts.append(g)
             else:
                 parts.append(str(want))
@@ -74,12 +77,19 @@ def rewrite(description: str, counts: dict) -> tuple[str | None, list[str]]:
             return m.group(0)
         # 一句一条改动说明,不改其他文字
         changes.append(" ".join(changed))
-        # 保留句式骨架:逐组重建做不到(骨架未知),改为对整句替换时
-        # 只把命中的各组数字换掉。
-        out = m.group(0)
-        for g, p in zip(m.groups(), parts):
-            if g != p:
-                out = out.replace(g, p, 1)
+        # 保留句式骨架:一审 P3-2 改按 m.start(i)/m.end(i) 切片重建,
+        # 不再靠「匹配串内 replace 第一次出现」的数据约束。
+        text = m.group(0)
+        out_parts: list[str] = []
+        last = 0
+        for i, (g, p) in enumerate(zip(m.groups(), parts), start=1):
+            if g == p:
+                continue
+            out_parts.append(text[last:m.start(i) - m.start(0)])
+            out_parts.append(p)
+            last = m.end(i) - m.start(0)
+        out_parts.append(text[last:])
+        out = "".join(out_parts)
         return out
 
     for pattern, keys in _PATTERNS:

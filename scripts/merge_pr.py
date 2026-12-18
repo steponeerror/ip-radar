@@ -244,12 +244,20 @@ def _merged_pull(main_checkout: Path) -> int:
         print("下一步建议:合并后 CHANGELOG 结构闸红,跑 scripts/install-git-hooks.sh post-merge 的自动解流程或人工修。")
         return 1
     # #1378:合并收尾顺手同步 GitHub About 里的源数字。合并本身已成功,
-    # 同步失败只跳过(不影响退出码),留提示给人工。
-    sync = _run(["python3", str(REPO / "scripts" / "sync_github_about.py"), "--apply"], cwd=main_checkout)
+    # 同步失败只跳过(不影响退出码),留提示给人工。一审 P2-1:路径必须取
+    # main_checkout——从工作树跑本脚本时 REPO 是工作树,同步脚本自己的读数
+    # 跟脚本路径走,取错树会把工作树分支的旧数字写进 About。
+    sync = _run(["python3", str(main_checkout / "scripts" / "sync_github_about.py"), "--apply"], cwd=main_checkout)
     if sync.returncode == 0:
         print("[步骤] GitHub About 源数字同步 / OK")
+        # 一审 P2-2:About 是仓外对象没有 diff 可回看,同步脚本的输出
+        # (现读数/「将改成」/「已一致」)要带进合并日志,证据不灭失。
+        for line in (sync.stdout or "").strip().splitlines():
+            print(f"  {line}")
     else:
-        tail = (sync.stderr or sync.stdout or "").strip().splitlines()
+        # 一审 P2-2:同步脚本报错打在 stdout,stderr 非空才用 stderr
+        src = sync.stderr if (sync.stderr or "").strip() else (sync.stdout or "")
+        tail = src.strip().splitlines()
         print(f"[步骤] GitHub About 源数字同步 / 跳过(不影响退出码):{tail[-1][:200] if tail else ''}")
     print("PR 已合并,主检出已更新。")
     return 0

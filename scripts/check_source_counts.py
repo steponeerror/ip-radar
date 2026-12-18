@@ -6,7 +6,7 @@
   的判定:非 _ 前缀模块内、自带 name+fields 类属性赋值的类);
 - 现有测试里的钉死数(roster 断言、ops ln 计数、selftest manifest 计数)不归本闸
   管也不改动 —— 它们是防误删源的绊线,本闸只管「文档宣称数 vs 派生实数」;
-- GitHub About 是仓外对象,不做机器闸;合并后由 scripts/sync_github_about.py 同步(merge_pr.py 调用)。(#1378)
+- GitHub About 是仓外对象,不做机器闸;合并后由 scripts/sync_github_about.py 尽力同步,失败只提示不挡合并(merge_pr.py 调用)。(#1378)
 
 口径(与文档实际使用数对齐,口径矛盾的展开与全批决策记录见 docs 仓
 reports/retro-p0-batch-2026-11-03.md):

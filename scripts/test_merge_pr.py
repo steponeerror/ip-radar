@@ -374,8 +374,8 @@ def _merge_runner(*, dirty: bool = False, wt_present: bool = True,
         (lambda c: c[:2] == ["git", "branch"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[:2] == ["git", "pull"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[0] == "python3" and c[1].endswith("check_changelog_structure.py"), subprocess.CompletedProcess([], 0, "", "")),
-        # #1378:合并收尾会调 About 同步,默认返回 0
-        (lambda c: c[0] == "python3" and c[1].endswith("sync_github_about.py"), subprocess.CompletedProcess([], 0, "", "")),
+        # #1378:合并收尾会调 About 同步,默认返回 0(stdout 模拟一行真实输出)
+        (lambda c: c[0] == "python3" and c[1].endswith("sync_github_about.py"), subprocess.CompletedProcess([], 0, "已一致(About 数字与现读数相同)。", "")),
     ])
 
 
@@ -613,9 +613,10 @@ def test_changelog_conflict_resolved(tmp_path: pathlib.Path) -> None:
 
 def _merge_runner_with_sync_failed() -> "_ScriptedRun":
     runner = _merge_runner()
+    # 一审 P2-2:同步脚本报错打在 stdout;失败支 stderr 为空时要用 stdout
     runner.rules.insert(0, (
         lambda c: c[0] == "python3" and c[1].endswith("sync_github_about.py"),
-        subprocess.CompletedProcess([], 1, "", "sync boom")))
+        subprocess.CompletedProcess([], 1, "读简介失败(gh repo view):boom", "")))
     return runner
 
 
@@ -630,9 +631,9 @@ def test_merge_flow_calls_about_sync_after_pull_and_gate(
     idx_sync = next(i for i, c in enumerate(order) if "sync_github_about.py" in c and "--apply" in c)
     idx_pull = next(i for i, c in enumerate(order) if c.startswith("git pull"))
     idx_gate = next(i for i, c in enumerate(order) if "check_changelog_structure.py" in c)
-    assert idx_pull < idx_sync < idx_gate or idx_gate < idx_sync, \
+    # 一审 P2-3:删掉恒假的或半句,只留真条件
+    assert idx_sync > idx_pull and idx_sync > idx_gate, \
         "About 同步必须晚于 git pull 与结构闸"
-    assert idx_sync > idx_pull and idx_sync > idx_gate
 
 
 def test_merge_flow_about_sync_failure_does_not_fail_merge(
@@ -642,14 +643,24 @@ def test_merge_flow_about_sync_failure_does_not_fail_merge(
     monkeypatch.setattr(merge_pr, "_run", runner)
     rc = merge_pr._merge_flow(1, BRANCH, pathlib.Path("/main"))
     assert rc == 0, f"同步失败不得影响合并退出码,实际 {rc}"
-    assert "不影响退出码" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "不影响退出码" in out
+    assert "读简介失败(gh repo view):boom" in out, "失败支 stderr 为空时要取 stdout 的报错"
 
 
-def test_merged_pull_also_calls_about_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_merged_pull_also_calls_about_sync(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     """#1378:单独调 _merged_pull(已合并出口)也会调同步。"""
     runner = _merge_runner()
     monkeypatch.setattr(merge_pr, "_run", runner)
     rc = merge_pr._merged_pull(pathlib.Path("/main"))
     assert rc == 0
-    assert any(c[0] == "python3" and c[1].endswith("sync_github_about.py")
-               for c, _ in runner.calls), "已合并出口没调 About 同步"
+    sync_calls = [c for c, _ in runner.calls
+                  if c[0] == "python3" and c[1].endswith("sync_github_about.py")]
+    assert sync_calls, "已合并出口没调 About 同步"
+    # 一审 P2-1:同步脚本路径必须取自主检出(从工作树跑 merge_pr.py 时
+    # REPO 是工作树,同步脚本读数跟脚本路径走,取错树会把旧数字写进 About)
+    assert sync_calls[0][1].startswith("/main/scripts/"), \
+        f"同步脚本路径应取自主检出,实际 {sync_calls[0][1]}"
+    # 一审 P2-2:同步成功时 stdout 要带出来进合并日志
+    assert "已一致(About 数字与现读数相同)。" in capsys.readouterr().out
