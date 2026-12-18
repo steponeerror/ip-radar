@@ -1048,6 +1048,17 @@ describe("SourcesPage type tabs (#1372)", () => {
     expect(screen.queryByText("URL lookups")).toBeNull(); // 开关名不出现 = 开关未渲染
   });
 
+  it("key-types partial shape (only {enabled: {url: false}}): treated as load failure; no tab gets the Off mark (three-key guard)", async () => {
+    vi.mocked(getKeyTypes).mockResolvedValueOnce({ enabled: { url: false } } as never);
+    vi.mocked(getSources).mockResolvedValueOnce([adware(), phish()]);
+    renderPage({ sub: "url" });
+    // 旧守卫只看 enabled 是对象:残缺回包会把域名 / 文件哈希当「已关闭」;
+    // 三键全布尔才放行(#1377 复审 P3-4)
+    expect(await screen.findByText("Failed to load key-type switches. Refresh the page to try again.")).toBeInTheDocument();
+    expect(screen.queryByText(/· Off/)).toBeNull();
+    expect(screen.queryByText(/URL lookups are off/)).toBeNull();
+  });
+
   it("closed type tab shows neutral banner; rows stay listed and operable (D7)", async () => {
     vi.mocked(getKeyTypes).mockResolvedValueOnce({ enabled: { domain: true, url: false, hash: true } });
     vi.mocked(getSources).mockResolvedValueOnce([adware(), phish()]);
@@ -1149,7 +1160,7 @@ describe("SourcesPage type tabs (#1372)", () => {
     expect(sw).toBeEnabled();
     expect(sw).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText("URL lookups")).toBeInTheDocument(); // 开关名(定稿②)
-    expect(screen.getByText('When off, every URL lookup on the site returns "closed"; data is kept.')).toBeInTheDocument(); // 后果行
+    expect(screen.getByText('When off, every URL lookup on the site returns "off"; data is kept.')).toBeInTheDocument(); // 后果行
   });
 
   it("switch toggle: optimistic update + PATCH {type, enabled}; success keeps server state (B2)", async () => {

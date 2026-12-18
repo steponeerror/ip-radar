@@ -618,7 +618,7 @@
   "sources.health.cadence": "every {v}",
   "sources.keyType.banner": "{Type} lookups are off: the whole site skips {type} queries; sources and evidence indexes keep refreshing. Turn the switch back on to restore them.",
   "sources.keyType.closedMark": "Off",
-  "sources.keyType.consequence": "When off, every {type} lookup on the site returns \"closed\"; data is kept.",
+  "sources.keyType.consequence": "When off, every {type} lookup on the site returns \"off\"; data is kept.",
   "sources.keyType.loadFailed": "Failed to load key-type switches. Refresh the page to try again.",
   "sources.keyType.saveFailed": "Failed to save the switch; the change was reverted. Please try again.",
   "sources.keyType.switchName": "{Type} lookups",
