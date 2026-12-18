@@ -64,7 +64,7 @@ logger = logging.getLogger(__name__)
 # (字面、不分大小写;只带智能体名的行不改类型,由日志计数,R6/Q20)。
 # 按行可靠度:带 offensive-agency 标签的行是 offensive.agency 的转载,
 # ThreatFox 整源 0.85 高于 offensive_agency 0.70,源级转载去重剔不掉,
-# 压到 0.50(系数 0,详情照显示、不计分,Q7/Q21);其余 AI 行 0.60 当
+# 压到 0.50(系数 0,详情照显示、不计分,Q7);其余 AI 行 0.60 当
 # 独立证人。两档常数不随整源校准调整——per_row_reliability 开关让
 # 行内值优先于 SOURCE_RELIABILITY 表。
 _AI_CLASSIFICATION_TYPE = "offensive-ai-agent"   # 词表登记由 #1348 完成
@@ -76,8 +76,9 @@ _AI_AGENT_NAME_TAGS = frozenset(
     {"artex", "modat", "hermes-agent", "cyberstrikeai", "pentagi"})
 _AI_ECHO_RELIABILITY = 0.50
 _AI_RELIABILITY = 0.60
-_AI_ECHO_RELIABILITY_INT = 50   # conf = 行内可靠度 × 100(裁决 Q7/Q21)
-_AI_RELIABILITY_INT = 60
+# Evidence.confidence = int(行内 r × 100):实现选择,与行内 r 同值
+# (评审 P2-3:Q7/Q21 裁的是 reliability,不裁 confidence;单源 conf = r
+# 公理下融合置信度由 r 驱动,这里只是 Evidence 自带的同值展示)。
 _EXPOSED_INSTANCE_TAG = "exposed-instance"
 
 THREATFOX_MAP = {
@@ -281,36 +282,14 @@ class ThreatFoxSource(Source):
         # AI 行识别(#1349):两个字面标记标签任一命中即视为 AI 行,
         # 不再走 THREATFOX_MAP 归一;智能体名标签按行内序去重后追加到
         # native_categories(原文);非 AI 行路径字节不变(F1 基线)。
+        # 评审 P1-1:AI 行不提前 return——只覆写 classification_type /
+        # native_categories / tags / reliability / confidence 五项,
+        # last_seen 与 extra(port、malware_printable、threatfox_ioc)
+        # 与非 AI 行共用后半段原样走到(证据永不灭失,#1349 返工)。
         row_tags = [t.strip() for t in _cell(12).split(",")
                     if t.strip() and t.strip().lower() != "none"]
         lower_tags = [t.lower() for t in row_tags]
         is_ai_row = bool(_AI_MARKER_TAGS & set(lower_tags))
-        if is_ai_row:
-            out = {
-                "classification_type": _AI_CLASSIFICATION_TYPE,
-                "verdict": "malicious",
-                "malware_name": _clean(row[5]),       # fk_malware
-                "confidence": (_AI_ECHO_RELIABILITY_INT
-                               if _AI_ECHO_TAG in lower_tags
-                               else _AI_RELIABILITY_INT),
-                "first_seen": _clean(row[0]),
-                "native_categories": [_clean(row[4])],
-            }
-            agent_names = []
-            for t, low in zip(row_tags, lower_tags):
-                if low in _AI_AGENT_NAME_TAGS and t not in agent_names:
-                    agent_names.append(t)
-            if agent_names:
-                out["native_categories"] = out["native_categories"] + agent_names
-            ai_tags = list(row_tags)
-            out["reliability"] = (_AI_ECHO_RELIABILITY
-                                  if _AI_ECHO_TAG in lower_tags
-                                  else _AI_RELIABILITY)
-            if _EXPOSED_INSTANCE_TAG not in lower_tags:
-                ai_tags.append(_EXPOSED_INSTANCE_TAG)
-            out["tags"] = ai_tags
-            out["extra"] = {}
-            return out
         try:
             confidence_pct = int(_clean(row[9]))   # confidence_level
         except (ValueError, IndexError):
@@ -323,12 +302,28 @@ class ThreatFoxSource(Source):
             "first_seen": _clean(row[0]),         # first_seen_utc
             "native_categories": [_clean(row[4])],   # raw threat_type promoted
         }
+        if is_ai_row:
+            row_r = (_AI_ECHO_RELIABILITY
+                     if _AI_ECHO_TAG in lower_tags else _AI_RELIABILITY)
+            out["classification_type"] = _AI_CLASSIFICATION_TYPE
+            out["confidence"] = int(row_r * 100)
+            out["reliability"] = row_r
+            agent_names = []
+            for t, low in zip(row_tags, lower_tags):
+                if low in _AI_AGENT_NAME_TAGS and t not in agent_names:
+                    agent_names.append(t)
+            if agent_names:
+                out["native_categories"] = out["native_categories"] + agent_names
         last_seen = _cell(8)
         if last_seen:
             out["last_seen"] = last_seen
-        tags = row_tags
-        if tags:
-            out["tags"] = tags
+        if is_ai_row:
+            ai_tags = list(row_tags)
+            if _EXPOSED_INSTANCE_TAG not in lower_tags:
+                ai_tags.append(_EXPOSED_INSTANCE_TAG)
+            out["tags"] = ai_tags
+        elif row_tags:
+            out["tags"] = row_tags
         extra: dict = {}
         printable = _cell(7)
         if printable and printable.lower() != "none":

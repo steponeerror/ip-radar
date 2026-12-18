@@ -58,6 +58,21 @@ def test_per_row_switch_payload_r_wins_over_table():
     assert effective_reliability("__t1_src__", payload_r=0.50, attr_r=0.85) == 0.85
 
 
+def test_per_row_switch_on_payload_missing_still_uses_table():
+    # 评审 P1-2(M7 守门):声明开关 ≠ 关闭校准——开关真但行里没写
+    # reliability(payload 缺)时仍走表值,不许回落 attr_r。
+    SOURCE_RELIABILITY["__t1_src__"] = 0.70
+    assert effective_reliability("__t1_src__", payload_r=None, attr_r=0.85,
+                                 per_row=True) == 0.70
+
+
+def test_source_base_per_row_reliability_default_is_false():
+    # 评审 P1-2(M6 守门):开关缺省必须是 False。翻成 True = 全仓源
+    # 静默按行取值,_calibrated.json 覆盖失效——本条先红。
+    from ipdb._sources._base import SourceBase
+    assert SourceBase.per_row_reliability is False
+
+
 # ── T2 对象身份不变式(规格 §2.1;填装侧原位不动)──
 
 def test_t2_apply_calibrated_keeps_object_identity(tmp_path):

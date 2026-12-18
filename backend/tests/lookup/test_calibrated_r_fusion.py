@@ -132,7 +132,7 @@ def test_per_row_reliability_echo_row_not_counted():
     ca = r.classifications["offensive-ai-agent"]
     assert ca.details[0]["reliability"] == 0.50
     assert ca.confidence == 50
-    assert not ca.corroborated
+    # 单源用例下 corroborated 恒 False(第一手源 < 2),不是断言(评审 P2-4)
     assert r.threat_summary()["first_hand_source_count"] == 0
     # R4:不对 sources[].reliability 下断言
 
@@ -160,3 +160,15 @@ def test_per_row_switch_off_zero_drift():
     ca = r.classifications["offensive-ai-agent"]
     assert ca.details[0]["reliability"] == 0.85
     assert ca.confidence == 85
+
+
+def test_per_row_switch_on_payload_missing_still_uses_table():
+    """评审 P1-2(M7 守门):开关真但行里没写 reliability 时仍走表值
+    0.70,不许回落 class attr 0.85——声明开关 ≠ 关闭校准(DM-1)。"""
+    SOURCE_RELIABILITY["threatfox"] = 0.70
+    r = _lookup_with(FakeThreatSource(
+        "threatfox", reliability=0.85,
+        classification_type="offensive-ai-agent",
+        per_row_reliability=True, payload_reliability=None))
+    ca = r.classifications["offensive-ai-agent"]
+    assert ca.details[0]["reliability"] == 0.70
