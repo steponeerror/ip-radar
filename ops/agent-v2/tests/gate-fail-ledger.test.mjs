@@ -209,7 +209,8 @@ test("#1364 账本收编原子写:好账本追加一行字节面不变(2 空格�
     const logs2 = [];
     const out = await recordShortlistGate(mkCtx(tmp, "2027-01-01-0500-discover", { log: (m) => logs2.push(m) }),
       mkFailRound(tmp, "2027-01-01-0500-discover"), { exec: captureExec(calls) });
-    assert.equal(out.recorded, true, "写败吞掉,记账返回值照常");
+    assert.equal(out.recorded, false, "P2-2:写败吞掉,返回值如实记 recorded=false");
+    assert.ok(typeof out.write_error === "string" && out.write_error.length > 0, "P2-2:write_error 为非空字符串");
     assert.equal(logs2.filter((m) => m.includes("gate-fail-ledger") && m.includes("记账写败")).length, 1, "写败 log 恰一行");
     const dirEntries = fs.readdirSync(tmp).filter((n) => n.startsWith("gate-fail-ledger.json"));
     assert.equal(dirEntries.filter((n) => n.endsWith(".tmp") && fs.statSync(path.join(tmp, n)).isFile()).length, 0, "无半写 tmp 文件(只剩占位目录)");

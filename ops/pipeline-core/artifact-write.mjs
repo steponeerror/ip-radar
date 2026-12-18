@@ -13,8 +13,10 @@ import fs from "node:fs";
 // finding-exit.mjs、same-start-exit.mjs、ops-items.mjs、breaker.mjs、build-index.mjs)。
 // #1364 再收:steps.mjs PROBE 步两处直写(01-probe-freshness.tsv / 01-probe-matrix.json,
 // writeFileAtomic 文本形保字节:matrix 失败信封 1 空格缩进无尾换行,writeJsonAtomic 不匹配)
-// 与 gate-fail-ledger.mjs 的 recordShortlistGate(writeJsonAtomic)。剩余 bench / add-round
-// api-keys 两处仍自有写点(另票,#1364 票面留所有者裁)。收编目标:tmp → 写 →
+// 与 gate-fail-ledger.mjs 的 recordShortlistGate(writeJsonAtomic)。收编范围 = 轮任务主路径上
+// 自有的 tmp+rename 写点;主路径仍有直写点未收:SYNTH 报告(steps.mjs)、门败候选 md
+// (discover-round.mjs)、转录行(model-round.mjs)、wx 认领锁(health-round.mjs,刻意不走
+// rename);清单与分类见 #1364 评论。收编目标:tmp → 写 →
 // fsync → rename 覆盖。
 // tmp 名不带 PID(`<文件名>.tmp`):同轮重写就是覆盖旧 tmp——轮目录内同工件串行写
 // (管线相位推进),不存在并发写同一路径的合法形态;带 PID 反而会在崩溃窗留一堆孤儿 tmp。

@@ -88,7 +88,8 @@ function tailStreak(rows, family) {
 }
 
 // 记账 + 升级出口。ctx = v2 轮 ctx(buildCtx 形:dir/roundId/opsRoot/log/env/modelFace);
-// gate = evalStageGate 结果(门过也记 family "pass" 行,P1-1)。返 {recorded, streak, issued, issue?}。
+// gate = evalStageGate 结果(门过也记 family "pass" 行,P1-1)。返 {recorded, streak, issued, issue?};
+// 写败时 recorded=false 且带 write_error(P2-2),其余字段照常。
 // 开票节奏:同族(三族之一)连续 streak 达阈值(=3)开一张;之后每再续满 3 轮(6、9…)再开一张——
 // 升级出口不哑掉也不每轮刷屏;每张票 streak 值入正文可回算。
 export async function recordShortlistGate(ctx, gate, { exec, nowIso } = {}) {
@@ -143,8 +144,12 @@ export async function recordShortlistGate(ctx, gate, { exec, nowIso } = {}) {
     }
   }
   // #1364:写败(tmp 被目录占等)在回路内吞掉 log 一行不炸轮——与 discover-round 外层 fail-soft
-  // 同措辞;out 照常返回(recorded=true),宁少算不炸轮(文件头注释「任何写异常 fail-soft」落到点)。
+  // 同措辞(文件头注释「任何写异常 fail-soft」落到点);P2-2 返工:写败返回值如实记
+  // recorded=false + write_error,不再谎报 recorded=true(调用方宁少算)。
   try { writeGateFailLedger(file, { rows, issued: ledger.issued }); } // 账本照记(含开票意图留痕;开票失败 streak 延续,续满 3 再试)
-  catch (e) { ctx.log?.(`gate-fail-ledger:记账写败(不炸轮,宁少算):${e.message}`); }
+  catch (e) {
+    ctx.log?.(`gate-fail-ledger:记账写败(不炸轮,宁少算):${e.message}`);
+    return { ...out, recorded: false, write_error: e.message }; // P2-2:写败如实报,不含糊成「照常」
+  }
   return out;
 }
