@@ -374,6 +374,8 @@ def _merge_runner(*, dirty: bool = False, wt_present: bool = True,
         (lambda c: c[:2] == ["git", "branch"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[:2] == ["git", "pull"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[0] == "python3" and c[1].endswith("check_changelog_structure.py"), subprocess.CompletedProcess([], 0, "", "")),
+        # #1378:合并收尾会调 About 同步,默认返回 0
+        (lambda c: c[0] == "python3" and c[1].endswith("sync_github_about.py"), subprocess.CompletedProcess([], 0, "", "")),
     ])
 
 
@@ -605,3 +607,49 @@ def test_changelog_conflict_resolved(tmp_path: pathlib.Path) -> None:
     text = cl.read_text(encoding="utf-8")
     assert "<<<<<<<" not in text
     assert "分支条目" in text and "主干条目" in text, "keep-both 丢了一侧条目"
+
+
+# ---------- GitHub About 源数字同步(#1378) ----------
+
+def _merge_runner_with_sync_failed() -> "_ScriptedRun":
+    runner = _merge_runner()
+    runner.rules.insert(0, (
+        lambda c: c[0] == "python3" and c[1].endswith("sync_github_about.py"),
+        subprocess.CompletedProcess([], 1, "", "sync boom")))
+    return runner
+
+
+def test_merge_flow_calls_about_sync_after_pull_and_gate(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1378:合并流里 About 同步排在 git pull 和结构闸之后。"""
+    runner = _merge_runner()
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    rc = merge_pr._merge_flow(1, BRANCH, pathlib.Path("/main"))
+    assert rc == 0
+    order = [" ".join(c) for c, _ in runner.calls]
+    idx_sync = next(i for i, c in enumerate(order) if "sync_github_about.py" in c and "--apply" in c)
+    idx_pull = next(i for i, c in enumerate(order) if c.startswith("git pull"))
+    idx_gate = next(i for i, c in enumerate(order) if "check_changelog_structure.py" in c)
+    assert idx_pull < idx_sync < idx_gate or idx_gate < idx_sync, \
+        "About 同步必须晚于 git pull 与结构闸"
+    assert idx_sync > idx_pull and idx_sync > idx_gate
+
+
+def test_merge_flow_about_sync_failure_does_not_fail_merge(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """#1378:同步退 1 时 _merge_flow 仍退 0,输出含「不影响退出码」。"""
+    runner = _merge_runner_with_sync_failed()
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    rc = merge_pr._merge_flow(1, BRANCH, pathlib.Path("/main"))
+    assert rc == 0, f"同步失败不得影响合并退出码,实际 {rc}"
+    assert "不影响退出码" in capsys.readouterr().out
+
+
+def test_merged_pull_also_calls_about_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1378:单独调 _merged_pull(已合并出口)也会调同步。"""
+    runner = _merge_runner()
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    rc = merge_pr._merged_pull(pathlib.Path("/main"))
+    assert rc == 0
+    assert any(c[0] == "python3" and c[1].endswith("sync_github_about.py")
+               for c, _ in runner.calls), "已合并出口没调 About 同步"
