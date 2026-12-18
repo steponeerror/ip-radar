@@ -499,6 +499,23 @@ describe("apiError status attachment (review #10)", () => {
     expect(err.message).toBe("not a valid IP: foo");
   });
 
+  // P2-2(#1377 评审):403 key_type_disabled 的真实信封形状——key_type 在
+  // detail 里(#1371 约定),apiError 读 env?.detail?.key_type;读错时静默退
+  // 通用句,这里钉住解析。
+  it("403 key_type_disabled envelope → detail.key_type lands on err.key_type", async () => {
+    fetchMock().mockResolvedValue(
+      new Response(
+        JSON.stringify({ error: { code: "key_type_disabled", message: "URL lookups are disabled", detail: { key_type: "url" } } }),
+        { status: 403, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const err = (await getDbStatus().then(() => null, (e: unknown) => e)) as ApiError;
+    expect(err.key_type).toBe("url");
+    expect(err.status).toBe(403);
+    expect(err.code).toBe("key_type_disabled");
+    expect(err.message).toBe("URL lookups are disabled");
+  });
+
   it("falls back and still carries status when the body is not JSON", async () => {
     fetchMock().mockResolvedValue(
       new Response("gateway hiccup", { status: 502 }),

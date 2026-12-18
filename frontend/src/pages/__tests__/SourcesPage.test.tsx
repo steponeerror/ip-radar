@@ -979,9 +979,30 @@ describe("SourcesPage type tabs (#1372)", () => {
     // 等源列表就绪(计数是 fetch 后重算的)
     await screen.findByRole("button", { name: /threat intel/i });
     expect(subLink(/^IP$/).textContent).toBe("IP"); // IP 页签无任何后缀
-    expect(subLink(/URL/).textContent).toContain("2"); // url 页签 = adware+phish
-    expect(subLink(/Domain/).textContent).toContain("1");
-    expect(subLink(/File hash/).textContent).toContain("1");
+    expect(subLink(/URL/).textContent).toBe("URL2"); // url 页签 = adware+phish(P3-5 精确断言)
+    expect(subLink(/Domain/).textContent).toBe("Domain1");
+    expect(subLink(/File hash/).textContent).toBe("File hash1");
+  });
+
+  // P2-1:#1377 评审——/api/sources 首拉成功前页签不出计数(不用 0 冒充;
+  // 挂起与失败都不出数字,与页头同一口径)。
+  it("tab counts hidden until the first /api/sources fetch succeeds (P2-1: pending or failed shows no digits)", async () => {
+    const noDigits = () => {
+      for (const name of [/^IP$/, /URL/, /Domain/, /File hash/]) {
+        expect(subLink(name).textContent).not.toMatch(/\d/);
+      }
+    };
+    // 挂起:骨架屏期间页签在、计数不在
+    vi.mocked(getSources).mockImplementationOnce(() => new Promise(() => {}));
+    const { unmount } = renderPage({ sub: null });
+    await screen.findByRole("link", { name: /^IP$/ });
+    noDigits();
+    unmount();
+    // 失败:错误行出、计数仍不出(0 会一直挂着冒充空页签)
+    vi.mocked(getSources).mockRejectedValueOnce(new Error("boom"));
+    renderPage({ sub: null });
+    expect(await screen.findByText("boom")).toBeInTheDocument(); // failWith 显 e.message
+    noDigits();
   });
 
   it("anomaly suffix: amber for stale, red for error, hidden when 0 (D6/D-14)", async () => {
@@ -1011,8 +1032,8 @@ describe("SourcesPage type tabs (#1372)", () => {
     vi.mocked(getSources).mockResolvedValueOnce([adware(), phish()]);
     renderPage({ sub: null });
     // 标记依赖 getKeyTypes 解析(异步),轮询等它;标记文本带「· 」前缀
-    await waitFor(() => expect(subLink(/URL/).textContent).toContain("Closed"));
-    expect(within(screen.getByRole("navigation", { name: "Sources sub-pages" })).getByText("· Closed")).toHaveClass("text-muted-foreground"); // 中性色(禁用≠告警)
+    await waitFor(() => expect(subLink(/URL/).textContent).toContain("Off")); // P3-3:与横幅/开关名同词
+    expect(within(screen.getByRole("navigation", { name: "Sources sub-pages" })).getByText("· Off")).toHaveClass("text-muted-foreground"); // 中性色(禁用≠告警)
     expect(subLink(/^IP$/).textContent).toBe("IP"); // IP 页签不带任何标记
   });
 

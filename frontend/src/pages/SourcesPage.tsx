@@ -297,6 +297,10 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
   // 「已关闭」标记,D7)
   const keyTypes = useKeyTypes();
   const [sources, setSources] = useState<SourceInfo[]>([]);
+  // P2-1(#1377 评审):首次 /api/sources 拉取成功前页签不出计数——初值 []
+  // 会让三类型页签显「0」,失败时这个 0 会一直挂着冒充空页签(与页头同一
+  // 口径:加载中/失败都不出数字,「不用 0 冒充」G-05)。
+  const [sourcesLoaded, setSourcesLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -390,6 +394,7 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
     setError(null);
     try {
       setSources(await getSources());
+      setSourcesLoaded(true);
     } catch (e) {
       failWith(e, t("sources.loadFailed"));
     } finally {
@@ -548,7 +553,8 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
       href: id === "ip" ? "/admin?tab=sources" : `/admin?tab=sources&sub=${id}`,
     };
     if (id !== "ip") {
-      item.count = String(members.length);
+      // P2-1:计数只在首拉成功后写(挂起/失败期页签不带数字,见 sourcesLoaded)
+      if (sourcesLoaded) item.count = String(members.length);
       const anomalies = members.filter((s) => statusOf(s).rank < 3);
       const hasError = anomalies.some((s) => statusOf(s).rank === 0);
       const marks: Array<{ text: string; tone: "anomaly" | "error" | "closed" }> = [];

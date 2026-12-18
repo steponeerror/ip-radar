@@ -594,6 +594,11 @@ API_ROUTES = {  # 键 = /api 后的路径段(与 handle_api 的 path 口径一�
         },
     },
     "/admin/tokens": [],
+    # P3-1(#1377 评审):管理页 key-types 状态缺省夹具——handle_api 的缺省
+    # 分支 API_ROUTES.get(path, {}) 回 {},useKeyTypes 形状守卫会把其它管理页
+    # 的扫描面带着红色错误行(加载失败)扫进对比度门;给三键全 true 的缺省
+    # (已关闭态另有专门扫描点,临时替换同键,见 KEY_TYPES_URL_CLOSED)。
+    "/sources/key-types": {"enabled": {"domain": True, "url": True, "hash": True}},
     # #1055 R3:IP 详情面板「关系」段夹具(展开 185.220.101.1 行时命中)。
     # #1103 R4:本夹具只在 q 为 IP 时回(handle_api 按 q 分流);域名 / URL q
     # 走下面的 RELATED_DOMAIN —— 混合批展开态与反查六态点开的都是非 IP 行,

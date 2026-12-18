@@ -112,6 +112,7 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "result.relations.status.off": "解析器未配置",
         "csvExport.truncatedLines": "已截断 {n} 行",
         "sources.keyType.banner": "{type}查询已关闭：整站不查{type}，源和证据索引照常刷新；打开开关即恢复。",
+        "sources.picker.accessNote": "按源授权：勾中一个源，这把 key 就能查它的所有类型。",
         "sources.sub.url": "URL",
     }
     en = {k: v for k, v in zh.items()}
@@ -124,6 +125,7 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "result.relations.status.off": "Resolver not configured",
         "csvExport.truncatedLines": "{n} lines truncated",
         "sources.keyType.banner": "{Type} lookups are off: the whole site skips {type} queries; sources and evidence indexes keep refreshing. Turn the switch back on to restore them.",
+        "sources.picker.accessNote": "Access is per source: picking a source lets this key query every type it provides.",
         "sources.sub.url": "URL",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
@@ -159,9 +161,11 @@ def _minimal_repo(tmp_path: Path) -> Path:
         'assert resp.json()["detail"] == "CSV could not be parsed"\n', encoding="utf-8"
     )
     (root / "doc/MANUAL.zh-CN.md").write_text(
-        '空态写「未查询到关联数据」;解析器未配置时明说。\n', encoding="utf-8")
+        '空态写「未查询到关联数据」;解析器未配置时明说。\n'
+        '选择器:勾中一个源,这把 key 就能查它的所有类型;多组勾一次即可。\n', encoding="utf-8")
     (root / "doc/MANUAL.md").write_text(
-        'empty state says "No related data found"; "Resolver not configured" is stated.\n',
+        'empty state says "No related data found"; "Resolver not configured" is stated.\n'
+        'picker: picking a source lets this key query every type it provides; one check covers them all.\n',
         encoding="utf-8")
     return root
 

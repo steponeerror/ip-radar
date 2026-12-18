@@ -36,10 +36,17 @@ export function useKeyTypes(): KeyTypesUi {
     getKeyTypes()
       .then((next) => {
         if (cancelled) return;
-        // 形状守卫:enabled 三键不齐 = 接口缺席/降级(#1371 之前的旧后端、
-        // 夹具拦截),当加载失败处理——state 保持 null(开关不渲染),
-        // 不把残缺对象当已加载态写进去(读 state.enabled[type] 会崩整页)。
-        if (next?.enabled == null || typeof next.enabled !== "object") {
+        // 形状守卫(P3-1,#1377 评审:检查与注释不一致——残缺的
+        // {"enabled":{"url":false}} 原先能通过,域名/哈希会被标「已关闭」):
+        // enabled 三键(domain/url/hash)不全是布尔 = 当加载失败处理——state
+        // 保持 null(开关不渲染),不把残缺对象当已加载态写进去(读
+        // state.enabled[type] 会崩整页)。200 加 {} 的真实来源不是旧后端
+        // (旧后端回 404 走 .catch),而是 contrast_scan.py 的 handle_api
+        // 缺省分支 API_ROUTES.get(path, {})(夹具缺路由时回 {})。
+        const enabled = next?.enabled as Record<string, unknown> | undefined | null;
+        const shapeOk = enabled != null && typeof enabled === "object" &&
+          (["domain", "url", "hash"] as const).every((k) => typeof enabled[k] === "boolean");
+        if (!shapeOk) {
           setError({ key: "sources.keyType.loadFailed" });
           return;
         }
@@ -61,8 +68,11 @@ export function useKeyTypes(): KeyTypesUi {
     setBusy(true);
     setKeyTypeEnabled(type, enabled)
       .then((next) => {
-        // 服务器权威态整体替换(同上:残缺形状当失败回滚,不写入)
-        if (next?.enabled == null || typeof next.enabled !== "object") {
+        // 服务器权威态整体替换(同上:enabled 三键不全是布尔当失败回滚,不写入)
+        const enabled = next?.enabled as Record<string, unknown> | undefined | null;
+        const shapeOk = enabled != null && typeof enabled === "object" &&
+          (["domain", "url", "hash"] as const).every((k) => typeof enabled[k] === "boolean");
+        if (!shapeOk) {
           throw new Error("malformed key-types response");
         }
         setState(next);
