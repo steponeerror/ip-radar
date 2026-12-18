@@ -9,7 +9,7 @@
 import hashlib
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -29,7 +29,29 @@ ox._urlopen = lambda *a, **kw: (_ for _ in ()).throw(
     RealNetworkCall("real network call attempted in tests"))
 
 NOW = datetime(2026, 12, 17, 4, 30, 0, tzinfo=timezone.utc)
-DAY = "2026-12-17"
+# 运行日按宿主本地日期派生(#1381 评审 P2-1):生产 run_round 用
+# now.astimezone() 的宿主本地日期找聚合/技术件,种子文件日期必须同口径,
+# 否则非 UTC 宿主上走种子的用例集体误判 stale_aggregate(2026-12-18
+# 实测 TZ=Etc/GMT+6 下 43 条红,根因在种子层字面日期,不在四条显式
+# today=DAY 的用例——评审原预测漏看了这一层)。
+DAY = NOW.astimezone().strftime("%Y-%m-%d")
+
+
+@pytest.fixture(autouse=True)
+def _freeze_ox_clock(monkeypatch):
+    # #1381(#1380 评审 P2-3):ox.main --health 等入口的缺省时钟是真实
+    # 时间(health_check 在 now is None 时取 datetime.now),夹具的 NOW
+    # 固定在 2026-12-17,真实时间越过 NOW+30h 后整类入口用例会集体变红
+    # (2026-12-18 实炸一次)。模块级把 ox.datetime 钉在 NOW,一次清掉
+    # 同结构炸弹;显式传 now=NOW 的路径不受影响;run_round 和
+    # delete_recorded_pulse 给台账行写时间戳的 datetime.now(timezone.utc)
+    # 也一并变成 NOW,现无断言依赖(#1381 评审 P3-1)。
+    class _FrozenNow(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(ox, "datetime", _FrozenNow)
 CSV_HEADER = ("# generated_at=2026-12-17T02:23:56Z\n# a\n# b\n# c\n"
               "# d\n")
 KEY = "SECRET"
@@ -491,13 +513,15 @@ def test_send_gates_and_limits(tmp_path):
     row3, _ = run_round(tmp3, fake3, aggregate=tmp3 / "aggregate",
                         events=ev3, send=True, cdn=cdn3)
     assert row3["outcome"] == "gate_refused" and fake3.calls == []
-    # ④ 聚合件日期不是运行日 → 不跑
+    # ④ 聚合件日期不是运行日 → 不跑(异日按「本地日期 − 1 天」派生,
+    # 不写死字面日期,#1381)
+    stale_day = (NOW.astimezone() - timedelta(days=1)).strftime("%Y-%m-%d")
     agg4 = tmp_path / "stale"
     agg4.mkdir()
     write_aggregate(agg4, [
-        "1.2.3.4,2026-12-16T01:00:00Z,2026-12-16T02:00:00Z,http,7"],
-        day="2026-12-16")
-    write_techniques(agg4, {}, day="2026-12-16")
+        f"1.2.3.4,{stale_day}T01:00:00Z,{stale_day}T02:00:00Z,http,7"],
+        day=stale_day)
+    write_techniques(agg4, {}, day=stale_day)
     fake4 = FakeHttp()
     row4, _ = run_round(tmp_path, fake4, aggregate=agg4,
                         events=write_events(
@@ -581,15 +605,10 @@ def test_empty_ledger_no_marker_zero_network(tmp_path):
 # ── CLI 与误发处置 ───────────────────────────────────────────
 
 def test_cli_dry_run_and_delete_pulse_guard(tmp_path, capsys, monkeypatch):
-    today = DAY  # 时钟由 autouse fixture 钉在 NOW(#1381),「今天」= DAY
+    today = DAY  # 运行日按宿主本地日期(run_round 的 host_today 同口径,#1381)
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
     (tmp_path / "cdn.csv").write_text("198.51.100.0/24,TestCDN\n",
                                       encoding="utf-8")
-    write_aggregate(agg, [
-        f"45.147.10.9,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,http,7"],
-        day=today)
-    write_techniques(agg, {"45.147.10.9": {"services": ["e/CVE-2024-1234"]}},
-                     day=today)
     monkeypatch.delenv("OTX_API_KEY", raising=False)
     rc = ox.main(["--aggregate-dir", str(agg),
                   "--php2shell-events", str(ev),
@@ -629,25 +648,38 @@ def test_run_date_uses_host_local_timezone(tmp_path, monkeypatch):
     if not hasattr(_t, "tzset"):
         pytest.skip("platform has no time.tzset")
     orig_tz = _os.environ.get("TZ")
-    agg, ev = seed_fixture(tmp_path)
-    agg2 = tmp_path / "agg-plus14"
-    agg2.mkdir()
-    write_aggregate(agg2, [
-        "45.147.10.200,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,ssh,1"])
-    write_techniques(agg2, {})
-    ev2 = write_events(_d1(tmp_path, "ev-plus14"), [payload_line("1.2.3.4")])
+    # 异日文件写死字面日期 2026-12-17:两条腿各自 tzset 之后现算宿主本地
+    # 日期来比对,异日文件在两条腿的 TZ 下都不等于本地日(#1381;DAY 自
+    # 本票起按宿主本地日期派生,不能再用种子件当「异日」侧)
+    agg_other = tmp_path / "agg-other-day"
+    agg_other.mkdir()
+    write_aggregate(agg_other, [
+        "45.147.10.200,2026-12-17T01:00:00Z,2026-12-17T02:00:00Z,ssh,1"],
+        day="2026-12-17")
+    write_techniques(agg_other, {}, day="2026-12-17")
+    ev_other = write_events(_d1(tmp_path, "ev-other"),
+                            [payload_line("1.2.3.4")])
     try:
-        # Etc/GMT+6 = UTC-6(POSIX 反号)→ 本地 12-16 22:30,与聚合件
-        # 日期 12-17 不符 → stale_aggregate(说明比对用的是本地日期)
+        # Etc/GMT+6 = UTC-6(POSIX 反号)→ 本地 12-16 22:30,与写死
+        # 12-17 的聚合件日期不符 → stale_aggregate(说明比对用的是本地日期)
         monkeypatch.setenv("TZ", "Etc/GMT+6")
         _t.tzset()
         fake = FakeHttp()
-        row, _ = run_round(tmp_path, fake, aggregate=agg, events=ev,
-                           send=True, pre_dryrun=False)
+        row, _ = run_round(tmp_path, fake, aggregate=agg_other,
+                           events=ev_other, send=True, pre_dryrun=False)
         assert row["outcome"] == "stale_aggregate" and fake.calls == []
-        # UTC+14 → 本地 12-17 18:30,日期对上 → 走到台账闸拦(gate_refused)
+        # UTC+14 → 本地 12-17 18:30:tzset 之后现算本地日期写聚合件,
+        # 日期对上 → 走到台账闸拦(gate_refused)
         monkeypatch.setenv("TZ", "Pacific/Kiritimati")
         _t.tzset()
+        host_today = NOW.astimezone().strftime("%Y-%m-%d")
+        agg2 = tmp_path / "agg-plus14"
+        agg2.mkdir()
+        write_aggregate(agg2, [
+            f"45.147.10.200,{host_today}T01:00:00Z,{host_today}T02:00:00Z,ssh,1"],
+            day=host_today)
+        write_techniques(agg2, {}, day=host_today)
+        ev2 = write_events(_d1(tmp_path, "ev-plus14"), [payload_line("1.2.3.4")])
         fake2 = FakeHttp()
         (tmp_path / "st-plus14").mkdir()
         row2, _ = run_round(tmp_path / "st-plus14", fake2, aggregate=agg2,
@@ -833,13 +865,8 @@ def test_key_never_leaks(tmp_path, capsys, monkeypatch):
     # #1318 第 7 条(二审小尾巴 4):自己 print 自己再扫是形式上的,改成
     # 真调 ox.main(dry-run,假 key)后扫 capsys 的 stdout 与 stderr,
     # 以及轮记录与台账文件内容里都没有 key
-    today = DAY  # 时钟由 autouse fixture 钉在 NOW(#1381),「今天」= DAY
+    today = DAY  # 运行日按宿主本地日期(run_round 的 host_today 同口径,#1381)
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
-    write_aggregate(agg, [
-        f"45.147.10.9,{today}T01:00:00Z,{today}T02:00:00Z,http,7"],
-        day=today)
-    write_techniques(agg, {
-        "45.147.10.9": {"services": ["e/CVE-2024-1234"]}}, day=today)
     (tmp_path / "cdn.csv").write_text("198.51.100.0/24,TestCDN\n",
                                       encoding="utf-8")
     monkeypatch.setenv("OTX_API_KEY", KEY)
@@ -1135,21 +1162,6 @@ def test_health_warns_on_abnormal_last_round(tmp_path, monkeypatch):
             assert outcome in text
 
 
-@pytest.fixture(autouse=True)
-def _freeze_ox_clock(monkeypatch):
-    # #1381(#1380 评审 P2-3):ox.main --health 等入口的缺省时钟是真实
-    # 时间(health_check 在 now is None 时取 datetime.now),夹具的 NOW
-    # 固定在 2026-12-17,真实时间越过 NOW+30h 后整类入口用例会集体变红
-    # (2026-12-18 实炸一次)。模块级把 ox.datetime 钉在 NOW,一次清掉
-    # 同结构炸弹;显式传 now=NOW 的路径不受影响。
-    class _FrozenNow(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return NOW
-
-    monkeypatch.setattr(ox, "datetime", _FrozenNow)
-
-
 def test_health_main_no_stale_warn_on_fresh_round(tmp_path, monkeypatch,
                                                   capsys):
     # #1381(证红用例):轮记录钉在 NOW,健康轮不该判「上一轮超 30h」。
@@ -1210,9 +1222,10 @@ def test_events_mtime_recorded_and_stale_warns(tmp_path):
     assert row2["outcome"] == "dry-run"     # 不自动停发
 
 
-def test_events_stale_dryrun_exit_code_nonzero(tmp_path, monkeypatch):
+def test_events_stale_dryrun_exit_code_nonzero(tmp_path, monkeypatch,
+                                                capsys):
     import os as _os
-    today = DAY  # 时钟由 autouse fixture 钉在 NOW(#1381),「今天」= DAY
+    today = DAY  # 运行日按宿主本地日期(run_round 的 host_today 同口径,#1381)
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
     write_aggregate(agg, [
         f"45.147.10.9,{today}T01:00:00Z,{today}T02:00:00Z,http,7"],
@@ -1229,6 +1242,9 @@ def test_events_stale_dryrun_exit_code_nonzero(tmp_path, monkeypatch):
                   "--state-dir", str(tmp_path),
                   "--cdn-ranges", str(tmp_path / "cdn.csv")])
     assert rc == 1   # 事件文件超龄:不拦发,但退出码要响
+    # 退出码 1 不是因为 stale_aggregate(对的理由退出,#1381 评审 P3-2)
+    _out, _err = capsys.readouterr()
+    assert "stale_aggregate" not in _out + _err
 
 
 # ── 第 4 条:健康轮只读检查 ──────────────────────────────────
@@ -1405,8 +1421,8 @@ def test_key_never_leaks_send_path(tmp_path, monkeypatch):
 
 # ── P2-6:有坏时间计数时退出码非零 ──────────────────────────
 
-def test_bad_timestamp_exit_code_nonzero(tmp_path, monkeypatch):
-    today = DAY  # 时钟由 autouse fixture 钉在 NOW(#1381),「今天」= DAY
+def test_bad_timestamp_exit_code_nonzero(tmp_path, monkeypatch, capsys):
+    today = DAY  # 运行日按宿主本地日期(run_round 的 host_today 同口径,#1381)
     agg, ev = seed_fixture(tmp_path, mid_ips=())
     # 唯一候选的两个时间列都坏 → 结果 no_new,退出码也要响(评审 P2-6)
     write_aggregate(agg, [
@@ -1421,3 +1437,5 @@ def test_bad_timestamp_exit_code_nonzero(tmp_path, monkeypatch):
                   "--state-dir", str(tmp_path),
                   "--cdn-ranges", str(tmp_path / "cdn.csv")])
     assert rc == 1
+    _out, _err = capsys.readouterr()
+    assert "stale_aggregate" not in _out + _err
