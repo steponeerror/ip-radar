@@ -1063,6 +1063,18 @@ def main(argv=None):
             print(_ke.overlap_text(res))
         return
 
+    # ── --keyed-verdict-readout(#1030 E4a / #1403)──────────
+    # 只读裁决文件(入仓 key_verdicts.jsonl),不碰证据索引、不跑融合、
+    # 不抓任何链接 → 前置于 load_db(--keyed-scorecard 同律)。
+    if cfg.keyed_verdict_readout:
+        from . import key_verdicts as _kv
+        res = _kv.readout(cfg.keyed_verdict_file or _kv.VERDICTS_FILE)
+        if cfg.json:
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+        else:
+            print(_kv.readout_text(res))
+        return
+
     if cfg.json:
         # --json 下前置失败也必须走 stdout JSON 信封,不许 stderr 裸栈(spec §5.2)
         try:
