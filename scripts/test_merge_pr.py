@@ -112,10 +112,13 @@ def test_decide_failure_fixture() -> None:
     assert failed_name in reason
 
 
-@pytest.mark.parametrize("conclusion", ["ERROR", "CANCELLED", "TIMED_OUT",
+@pytest.mark.parametrize("conclusion", ["ERROR", "TIMED_OUT",
                                         "STARTUP_FAILURE", "ACTION_REQUIRED"])
 def test_decide_conclusion_whitelist(conclusion: str) -> None:
-    """结论走白名单:白名单外(SUCCESS/SKIPPED/NEUTRAL 之外)一律败。"""
+    """结论走白名单:白名单外(SUCCESS/SKIPPED/NEUTRAL 之外)一律败。
+    CANCELLED 不在本列——#1367 起整组只有 CANCELLED 记「未完成」
+    (提示等新结果或手动重跑),不记「未过」,见
+    test_decide_all_cancelled_incomplete。"""
     pr = _ready_open_pr()
     pr["statusCheckRollup"][0]["conclusion"] = conclusion
     cat, reason = merge_pr.decide(pr)
@@ -150,6 +153,171 @@ def test_decide_status_context() -> None:
         assert cat == "fail", f"state={st} 不该放行:{reason}"
         assert expect_failed in reason, f"state={st} 拒因措辞不对:{reason}"
         assert "ci/jenkins" in reason, f"state={st} 拒因没点名 context:{reason}"
+
+
+# ---------- decide 按 name 分组取最新非 CANCELLED(#1367)----------
+# 场景:PR 改 base 后同一 head 重跑一轮,旧 run 被并发策略取消,
+# 但 CANCELLED 条目仍留在 statusCheckRollup 里;逐条判定会把旧条目
+# 判「未过」,而 GitHub 显示全绿。以下 CheckRun 条目为合成字典,
+# 字段形状照 gh pr view --json statusCheckRollup 的真实输出。
+
+
+def _check_run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS",
+               started_at: str | None = None, workflow_name: str = "CI") -> dict:
+    run = {"__typename": "CheckRun", "name": name, "status": status,
+           "conclusion": conclusion, "workflowName": workflow_name,
+           "detailsUrl": ""}
+    if started_at is not None:
+        run["startedAt"] = started_at
+    return run
+
+
+def _cancel_dedup_pr(runs: list[dict]) -> dict:
+    pr = _ready_open_pr()
+    pr["statusCheckRollup"] = runs
+    return pr
+
+
+def test_decide_stale_cancelled_with_fresh_success_ok() -> None:
+    """(#1367)同名一绿一取消:取最新非 CANCELLED(绿)→ 可合。
+    逐条判定实现会把 CANCELLED 判「未过」,必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", started_at="2026-12-18T01:00:00Z", conclusion="CANCELLED"),
+        _check_run("CI / gate", started_at="2026-12-18T02:00:00Z", conclusion="SUCCESS"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "ok", reason
+
+
+def test_decide_all_cancelled_incomplete() -> None:
+    """(#1367)同名组只有 CANCELLED:记「未完成」并点名检查、提示只有被
+    取消的旧运行,不记「未过」。逐条判定实现会记「未过」,必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", conclusion="CANCELLED"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "未完成" in reason, reason
+    assert "CI / gate" in reason, reason
+    assert "取消" in reason, reason
+    assert "未过" not in reason, reason
+
+
+def test_decide_group_latest_failure_wins() -> None:
+    """(#1367)同名最新一轮 FAILURE、旧的 SUCCESS:按最新判「未过」。
+    取旧绿灯的实现会判可合,必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", started_at="2026-12-18T01:00:00Z", conclusion="SUCCESS"),
+        _check_run("CI / gate", started_at="2026-12-18T02:00:00Z", conclusion="FAILURE"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "检查未过" in reason and "CI / gate" in reason, reason
+
+
+def test_decide_group_latest_in_progress_wins() -> None:
+    """(#1367)同名最新一轮 IN_PROGRESS、旧的 SUCCESS:记「未完成」,
+    不能拿旧绿灯放行。取旧绿灯的实现会判可合,必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", started_at="2026-12-18T01:00:00Z", conclusion="SUCCESS"),
+        _check_run("CI / gate", status="IN_PROGRESS", conclusion=None,
+                   started_at="2026-12-18T02:00:00Z"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "未完成" in reason, reason
+
+
+def test_decide_in_progress_without_startedat_wins() -> None:
+    """(二审 P2-1)在跑/排队的条目可能没有 startedAt:组里有任一条
+    status != COMPLETED 就拿它当代表,不看 startedAt。旧实现按
+    startedAt 排序、缺的当最旧,会拿旧绿灯放行,必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", started_at="2026-12-18T01:00:00Z"),
+        _check_run("CI / gate", status="IN_PROGRESS", conclusion=None),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "未完成" in reason, reason
+
+
+def test_decide_same_name_different_workflow_not_merged() -> None:
+    """(二审 P2-2)分组键 = (workflowName, name):不同工作流的同名检查
+    是两组,一红一绿 → 未过。旧实现只按 name 分组、把两条混成一组取
+    最新(绿),会判可合,必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("gate", started_at="2026-12-18T01:00:00Z",
+                   conclusion="FAILURE", workflow_name="Lint"),
+        _check_run("gate", started_at="2026-12-18T02:00:00Z",
+                   workflow_name="CI"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "检查未过" in reason and "gate" in reason, reason
+
+
+def test_latest_runs_failure_without_startedat_representative() -> None:
+    """(二审 P2-3)直接测 _latest_runs:[FAILURE 带 startedAt, SUCCESS 不带]
+    代表是 FAILURE——startedAt 缺失当最旧,但结论仍以带时间的 FAILURE 为准。"""
+    runs = merge_pr._latest_runs([
+        _check_run("CI / gate", conclusion="FAILURE",
+                   started_at="2026-12-18T02:00:00Z"),
+        _check_run("CI / gate"),
+    ])
+    assert len(runs) == 1, runs
+    assert runs[0]["conclusion"] == "FAILURE", runs
+
+
+def test_latest_runs_equal_startedat_later_wins() -> None:
+    """(二审 P2-3)两条 startedAt 相同:稳定排序保持原顺序,代表是后一条。"""
+    runs = merge_pr._latest_runs([
+        _check_run("CI / gate", conclusion="SUCCESS",
+                   started_at="2026-12-18T01:00:00Z"),
+        _check_run("CI / gate", conclusion="FAILURE",
+                   started_at="2026-12-18T01:00:00Z"),
+    ])
+    assert len(runs) == 1, runs
+    assert runs[0]["conclusion"] == "FAILURE", runs
+
+
+def test_latest_runs_status_context_passthrough_with_same_name_checkrun() -> None:
+    """(二审 P2-3)StatusContext 与重名 CheckRun 混在一个 rollup:
+    StatusContext 不参与分组、原样透传,CheckRun 组压成一个代表。"""
+    ctx = {"__typename": "StatusContext", "context": "deploy",
+           "state": "SUCCESS", "targetUrl": ""}
+    runs = merge_pr._latest_runs([
+        ctx,
+        _check_run("CI / gate", conclusion="CANCELLED",
+                   started_at="2026-12-18T01:00:00Z"),
+        _check_run("CI / gate", started_at="2026-12-18T02:00:00Z"),
+    ])
+    assert ctx in runs, runs
+    check_runs = [r for r in runs if r is not ctx]
+    assert len(check_runs) == 1 and check_runs[0]["name"] == "CI / gate", runs
+    assert check_runs[0]["conclusion"] == "SUCCESS", runs
+
+
+def test_decide_latest_cancelled_older_success_ok() -> None:
+    """(二审 P3-3)规格钉子:最新一条 CANCELLED、旧的一条 SUCCESS → 可合。
+    这是有意行为:改 base 重跑后旧 run 可能还在跑,可合性闸(mergeable /
+    mergeStateStatus)先拒掉未就绪的分支,这里不再重复挡。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", started_at="2026-12-18T01:00:00Z"),
+        _check_run("CI / gate", started_at="2026-12-18T02:00:00Z",
+                   conclusion="CANCELLED"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "ok", reason
+
+
+def test_decide_duplicate_success_still_ok() -> None:
+    """(#1367)同名两条都绿:分组不把重复条目当问题,仍可合。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CI / gate", started_at="2026-12-18T01:00:00Z"),
+        _check_run("CI / gate", started_at="2026-12-18T02:00:00Z"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "ok", reason
 
 
 def test_decide_empty_rollup_not_ready() -> None:

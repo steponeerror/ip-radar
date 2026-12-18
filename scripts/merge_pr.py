@@ -55,8 +55,56 @@ CAT_FAIL = "fail"
 CAT_MERGED = "merged"
 
 
+def _latest_runs(rollup: list[dict]) -> list[dict]:
+    """(#1367)把 statusCheckRollup 压成每组检查一个代表条目。
+
+    PR 改 base(或叠放的 PR 底层合入后改指 master)会在同一 head 上重跑
+    一轮,旧 run 被并发策略取消,但 conclusion=CANCELLED 的旧条目仍留在
+    rollup 里;逐条判定会把它们判「未过」,而 GitHub 显示全绿。所以按
+    CheckRun 的 (workflowName, name) 分组(二审 P2-2:不同工作流的同名
+    检查是两组,不能只按 name 并)。组内:有任一条 status != COMPLETED
+    (在跑/排队,可能没有 startedAt)就拿最后一条这样的条目当代表,不看
+    startedAt(二审 P2-1);否则按 startedAt 从旧到新排(缺的当最旧,
+    相等保持原顺序),取最新的那条非 CANCELLED 作代表;整组只有
+    CANCELLED 时保留一条作占位,让调用方提示「只有被取消的旧运行」。
+    StatusContext 条目(有 context 字段)不参与分组,原样返回。
+    """
+    by_key: dict[tuple[str, str], list[dict]] = {}
+    passthrough: list[dict] = []
+    for c in rollup:
+        if c.get("context") is not None:
+            passthrough.append(c)
+            continue
+        by_key.setdefault((c.get("workflowName") or "",
+                           c.get("name") or "?"), []).append(c)
+    picked: list[dict] = []
+    for runs in by_key.values():
+        # 二审 P2-1:在跑/排队的条目可能没有 startedAt,按 startedAt 排
+        # 会把它沉到最旧、拿旧结果放行——优先当代表,不看 startedAt。
+        running = [c for c in runs if c.get("status") != "COMPLETED"]
+        if running:
+            picked.append(running[-1])
+            continue
+        runs.sort(key=lambda c: c.get("startedAt") or "")
+        non_cancelled = [c for c in runs if c.get("conclusion") != "CANCELLED"]
+        if non_cancelled:
+            picked.append(non_cancelled[-1])
+        else:
+            picked.append(runs[-1])
+    return passthrough + picked
+
+
 def decide(pr: dict) -> tuple[str, str]:
-    """纯判定:gh pr view 的 JSON → (类别, 原因)。类别见 CAT_* 常量。不做 IO。"""
+    """纯判定:gh pr view 的 JSON → (类别, 原因)。类别见 CAT_* 常量。不做 IO。
+
+    #1367:rollup 里同名 CheckRun 会因改 base 重跑而出现多条
+    (旧条目 conclusion=CANCELLED),先由 _latest_runs 按
+    (workflowName, name) 分组取最新非 CANCELLED 的一条作代表再分类;
+    整组只有 CANCELLED 记「未完成」而不是「未过」。注意「最新一条
+    CANCELLED、旧的一条 SUCCESS → 可合」是有意行为:它依赖前面可合性
+    闸(mergeable / mergeStateStatus)先拒掉未就绪的分支,这里不再
+    重复挡(二审 P3-3 钉子用例)。
+    """
     state = pr.get("state")
     if state == "MERGED":
         return CAT_MERGED, "PR 已合并,直接拉取主检出并过结构闸"
@@ -82,7 +130,10 @@ def decide(pr: dict) -> tuple[str, str]:
     # 恒取 name="?" 且 status 恒缺,一个通过的提交状态检查会永久挡住合并。
     incomplete: list[str] = []
     bad: list[str] = []
-    for c in rollup:
+    only_cancelled: list[str] = []
+    # #1367:同名重复条目(CANCELLED 旧 run + 新 run)先由 _latest_runs
+    # 压成每组一个代表条目再逐条分类;StatusContext 原样照旧处理。
+    for c in _latest_runs(rollup):
         name = c.get("name") or c.get("context") or "?"
         if c.get("context") is not None:
             st = c.get("state")
@@ -96,10 +147,18 @@ def decide(pr: dict) -> tuple[str, str]:
         if c.get("status") != "COMPLETED":
             incomplete.append(name)
             continue
+        if c.get("conclusion") == "CANCELLED":
+            # #1367:这一组的所有 run 都被取消(通常是改 base 触发重跑),
+            # 不是「未过」——等新结果或手动重跑。
+            only_cancelled.append(name)
+            continue
         if c.get("conclusion") not in GOOD_CONCLUSIONS:
             bad.append(name)
     if incomplete:
         return CAT_FAIL, "检查未完成:" + ", ".join(incomplete)
+    if only_cancelled:
+        return CAT_FAIL, ("检查未完成:" + ", ".join(only_cancelled)
+                          + "(只有被取消的旧运行,等新结果或手动重跑)")
     if bad:
         return CAT_FAIL, "检查未过:" + ", ".join(bad)
     return CAT_OK, "可合"
