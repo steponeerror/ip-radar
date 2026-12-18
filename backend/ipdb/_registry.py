@@ -18,7 +18,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
-# save_disabled(P2-4 后只留给测试与旧调用方)不再由本模块引用。
 from ipdb._source_state import KEY_TYPES, load_state, save_state
 from ._evidence import route_record, SCALAR_SLOTS, ASSET_SLOTS
 from ._sources._lmdb import count_path, representative_record
@@ -1032,10 +1031,9 @@ class Registry:
         with self._state_lock:
             self._disabled = ((self._disabled - {name}) if enabled
                               else (self._disabled | {name}))
-            # #1371 评审 P2-4:直接 save_state 带内存态 key_types,不走
-            # save_disabled 的磁盘回读——内存态才是唯一真源,盘坏/不可读
-            # 时回读会把关着的类型静默写回全开。save_disabled 只留给测试
-            # 与旧调用方。
+            # #1371 评审 P2-4(判例,#1393 出清后守此口径):直接 save_state
+            # 带内存态 key_types,不做磁盘回读——内存态才是唯一真源,盘坏/
+            # 不可读时回读会把关着的类型静默写回全开。
             save_state(self._state_path if self._state_path is not None
                        else _paths.source_state_path(),
                        disabled=set(self._disabled),

@@ -65,14 +65,3 @@ def load_disabled(path: Path) -> set[str]:
     """Thin wrapper: disabled set only (#1371 起经 load_state 整文件读)."""
     return load_state(path)["disabled"]
 
-
-def save_disabled(names: set[str], path: Path) -> None:
-    """Thin wrapper: writes the disabled set while preserving the
-    key_types block already on disk (整文件读写,不抹对方块).
-
-    #1371 评审 P2-4 起生产写路径不再走这里(Registry.set_source_enabled
-    直接 save_state 带内存态 key_types,不做磁盘回读);本包装只留给
-    测试与旧调用方——回读把磁盘当 key_types 真源,与「内存态是唯一
-    真源」相悖。"""
-    save_state(path, disabled=set(names),
-               key_types=load_state(path)["key_types"])
