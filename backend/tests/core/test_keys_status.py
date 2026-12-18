@@ -64,7 +64,7 @@ class _FakeSrc:
     name = "fakekeys"
     filename = "fake.csv"
     has_keys = True
-    key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
+    key_types = ("domain", "url", "hash")
 
     def __init__(self, data_dir, rows=ROWS):
         self._data_dir = Path(data_dir)
@@ -425,7 +425,7 @@ def test_keys_status_broken_source_reports_unknown_not_raise():
     class _Broken:
         name = "brokensrc"
         has_keys = True
-        key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
+        key_types = ("domain", "url", "hash")
         # 故意不建 _data_dir / filename
 
     st = _strkeys.keys_status(_Broken())

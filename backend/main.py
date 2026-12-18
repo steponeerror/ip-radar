@@ -784,6 +784,18 @@ async def _api_error_handler(request, exc: ApiError):
     return JSONResponse(status_code=exc.status, content=exc.envelope())
 
 
+@app.exception_handler(_ipdb_registry.KeyTypeDisabled)
+async def _key_type_disabled_handler(request, exc: _ipdb_registry.KeyTypeDisabled):
+    # #1371 评审 P2-3:路由层判完开关、to_thread 里 Registry 再抛的毫秒级
+    # 竞态,落到这里而不是 500 internal。信封与 _ensure_key_type_enabled
+    # 同款(403 key_type_disabled,detail 带 key_type)。
+    err = ApiError(
+        ErrorCode.key_type_disabled,
+        f"{exc.key_type} queries are disabled by the site administrator",
+        detail={"key_type": exc.key_type})
+    return JSONResponse(status_code=err.status, content=err.envelope())
+
+
 @app.exception_handler(StarletteHTTPException)
 async def _http_error_handler(request, exc: StarletteHTTPException):
     from http import HTTPStatus

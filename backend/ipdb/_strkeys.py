@@ -176,9 +176,10 @@ def _iter_rows(source, type_counts):
     非法时照旧在开库之前抛 ValueError。"""
     # #1371(decisions.md D2):建库收到的类型超出源类 key_types 声明 →
     # 每 (源, 类型) 只记一行 WARNING,键照常入库(证据不灭失;测试面
-    # 由各源「收割类型 ⊆ 声明」用例钉住)。声明缺省空元组 = 未声明,
-    # 不告警(鸭子型桩源,如 keys_status 面的最小 fake,无声明语义)。
-    declared = getattr(source, "key_types", ()) or ()
+    # 由各源「收割类型 ⊆ 声明」用例钉住)。未声明(如鸭子型桩源,
+    # keys_status 面的最小 fake,无声明语义)= 每个类型各记一行。
+    # getattr 仅服务桩源;声明值不会是 None(#1371 评审 P3,去无依据 or ())。
+    declared = getattr(source, "key_types", ())
     warned_types: set[str] = set()
     for canonical, ev in source.harvest_keys():
         if not canonical or "\x00" in canonical or len(canonical) > MAX_KEY_CHARS:

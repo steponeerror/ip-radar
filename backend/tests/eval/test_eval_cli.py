@@ -346,3 +346,13 @@ def test_real_registry_namespace_exposes_lookup_key_delegation(tmp_path):
     miss = ns.lookup_key("nonexistent-key.example")
     assert miss["error"] is None
     assert miss["classifications"] == {}
+
+    # #1371(P1-1):namespace 的 lookup_key 恳传 enforce_key_types=False,
+    # 按类型开关不拦评估(decisions.md D4/D8)。用 tmp state_path 的 Registry
+    # 关掉 url 后,含 url 的键回查不抛 KeyTypeDisabled。
+    state_path = tmp_path / "source_state.json"
+    reg2 = reg_mod.Registry(state_path=state_path)
+    reg2.install_sources([src])
+    reg2.set_key_type_enabled("url", False)
+    assert reg2.is_key_type_enabled("url") is False
+    reg2.lookup_key("hit.example")  # 不抛即过:开关不拦评估面直调

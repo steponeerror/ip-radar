@@ -18,8 +18,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
-from ipdb._source_state import (KEY_TYPES, load_state, save_disabled,
-                                save_state)
+# save_disabled(P2-4 后只留给测试与旧调用方)不再由本模块引用。
+from ipdb._source_state import KEY_TYPES, load_state, save_state
 from ._evidence import route_record, SCALAR_SLOTS, ASSET_SLOTS
 from ._sources._lmdb import count_path, representative_record
 from ._reserved import is_reserved_addr
@@ -955,7 +955,7 @@ class Registry:
             # 键类型声明(#1371,decisions.md 接口约定 2):顶层键,按声明
             # 顺序的 list;前端子页签成员按声明出(没建库也在)。只带键源
             # 有,其余源回应字节不变。
-            info["key_types"] = list(getattr(source, "key_types", ()) or ())
+            info["key_types"] = list(getattr(source, "key_types", ()))  # #1371 评审 P3:声明值不会是 None,去无依据 or ()
         return info
 
     def list_sources(self) -> list[dict]:
@@ -1032,9 +1032,14 @@ class Registry:
         with self._state_lock:
             self._disabled = ((self._disabled - {name}) if enabled
                               else (self._disabled | {name}))
-            save_disabled(set(self._disabled),
-                          self._state_path if self._state_path is not None
-                          else _paths.source_state_path())
+            # #1371 评审 P2-4:直接 save_state 带内存态 key_types,不走
+            # save_disabled 的磁盘回读——内存态才是唯一真源,盘坏/不可读
+            # 时回读会把关着的类型静默写回全开。save_disabled 只留给测试
+            # 与旧调用方。
+            save_state(self._state_path if self._state_path is not None
+                       else _paths.source_state_path(),
+                       disabled=set(self._disabled),
+                       key_types=self._key_types_enabled)
         # #556 返工:重绑 _disabled 也走写门失效。指纹键 = 实例身份 +
         # _version(#556 提交 2),本方法只换 _disabled 不换表对象,漏这行
         # 则管理页 PATCH 源开关 / ops 轮暂停源之后的 5s TTL 窗里,

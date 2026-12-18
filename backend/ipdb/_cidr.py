@@ -81,8 +81,11 @@ class LazyExpansion:
             # 按类型总开关拦截(#1371,decisions.md D8):认出但该类型关着
             # → 不进 plan / total、不占 idx,只计数(与 invalid 同口径)。
             # 拦截面在父进程展开计划(内存态是唯一真源,拨动即生效);惰性
-            # import:_cidr 被池 worker fork 前后共用,顶层引 _registry
-            # 有环风险。IP 行走不到这里,ipv4/ipv6 永不被拦。
+            # import(#1371 评审 P3 实写原因):LazyExpansion(lines) 没有
+            # 注册表参数,读模块级缺省注册表;顶层引 _registry 会让 _cidr
+            # 在 import 期依赖 _registry,故留到调用点(每次一次
+            # sys.modules 查找,量级可忽略)。IP 行走不到这里,ipv4/ipv6
+            # 永不被拦。
             from ipdb import _registry
             if not _registry.is_key_type_enabled(key.type):
                 self.key_type_disabled += 1

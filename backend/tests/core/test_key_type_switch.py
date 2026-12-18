@@ -242,3 +242,37 @@ def test_lazy_expansion_skips_disabled_keys():
     # iter_keys 不产被拦的行
     assert all(k.type != "url" for _, k in ex.iter_keys())
     _registry.set_key_type_enabled("url", True)
+
+
+def test_by_family_not_blocked_when_all_types_disabled(client):
+    """#1371 评审 P2-2(接口约定 4):三类全关后 /api/lookup/by-family
+    仍不拦(D8:反查列举不归开关管),不是 403。"""
+    from ipdb import _registry
+    from ipdb._source_state import KEY_TYPES
+    for t in KEY_TYPES:
+        _registry.set_key_type_enabled(t, False)
+    r = client.get("/api/lookup/by-family", params={"name": "Mozi"})
+    assert r.status_code != 403
+
+
+def test_key_type_disabled_exception_handler(client, monkeypatch):
+    """#1371 评审 P2-3:路由层判完开关、to_thread/inline 里 Registry 再抛
+    的竞态由 exception_handler 兜住,回 403 key_type_disabled 信封(detail
+    带 key_type),不是 500。路由层判读与 Registry 执行之间先后读同一
+    模块门,这里让 is_key_type_enabled 在路由层仍真、lookup_key 在执行
+    时抛,直接复现毫秒级竞态。"""
+    from ipdb._registry import KeyTypeDisabled, default
+
+    monkeypatch.setattr(default, "is_key_type_enabled", lambda t: True)
+
+    def _boom(key, **kw):
+        raise KeyTypeDisabled("url")
+
+    monkeypatch.setattr(default, "lookup_key", _boom)
+    r = client.get("/api/lookup", params={"q": URL_KEY})
+    assert r.status_code == 403
+    body = r.json()["error"]
+    assert body["code"] == "key_type_disabled"
+    assert body["detail"] == {"key_type": "url"}
+    assert body["message"] == ("url queries are disabled by the site "
+                               "administrator")

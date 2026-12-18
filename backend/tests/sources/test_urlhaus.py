@@ -368,4 +368,5 @@ def test_harvest_key_types_within_declaration(tmp_path: Path):
     s = URLhausSource(data_dir=tmp_path)
     seen = {_revindex.key_type_of(k) for k, _ in s.harvest_keys()}
     seen.discard(None)
+    assert seen, "harvest_keys returned no canonical keys; empty set would pass any subset check (#1371 评审 P2-2)"
     assert seen <= set(URLhausSource.key_types)

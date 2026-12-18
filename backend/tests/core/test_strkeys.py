@@ -21,7 +21,6 @@ from pathlib import Path
 
 from ipdb import _strkeys
 from ipdb._sources import _lmdb as _db
-from ipdb._sources import _lmdb as _lmdb  # #1371 WARNING 用例读 ptr
 
 
 class _Ev:
@@ -41,7 +40,7 @@ class _FakeSrc:
     name = "fakekeys"
     filename = "fake.csv"
     has_keys = True
-    key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
+    key_types = ("domain", "url", "hash")
 
     def __init__(self, data_dir, rows=()):
         self._data_dir = Path(data_dir)
@@ -622,6 +621,5 @@ def test_undeclared_key_type_warns_once_per_type_keys_kept(tmp_path, caplog):
     assert len(hits) == 1                      # 每 (源, 类型) 一行,不逐行刷
     assert "url" in hits[0].getMessage()
     base = _strkeys.keys_base(src)
-    epoch = _lmdb.read_ptr(base)
     rows = _strkeys.read_rows(base, "http://evil.example/p")
     assert rows == [{"marker": "u"}]           # 键入库,证据不丢

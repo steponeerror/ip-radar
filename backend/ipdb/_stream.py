@@ -32,6 +32,12 @@ def _progress_event(done, total):
     return {"type": "progress", "done": done, "total": total}
 
 
+def _exp_key_type_disabled(expansion):
+    # #1371: LazyExpansion 用 __slots__ 声明了 key_type_disabled,真对象必有
+    # 该属性,直读即可;不加 getattr 缺省兜底(任务书 §3 禁死兜底分支)。
+    return expansion.key_type_disabled or None
+
+
 def _done_event(invalid_lines, ipv6_unsupported, *, recognized=None,
                 error=None, code=None, csv_truncated_lines=None,
                 key_type_disabled=None):
@@ -166,7 +172,7 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
                 recognized=expansion.recognized or None,
-                key_type_disabled=getattr(expansion, "key_type_disabled", None) or None,
+                key_type_disabled=_exp_key_type_disabled(expansion),
                 error=str(e) or type(e).__name__,
                 code=ErrorCode.internal.value)) + b"\n")
             return
@@ -179,7 +185,7 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
     yield (orjson.dumps(_done_event(expansion.invalid, expansion.ipv6,
                                     recognized=expansion.recognized,
                                     csv_truncated_lines=csv_truncated_lines,
-                                    key_type_disabled=getattr(expansion, "key_type_disabled", None) or None))
+                                    key_type_disabled=_exp_key_type_disabled(expansion)))
            + b"\n")
 
 
@@ -231,7 +237,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
         yield orjson.dumps(
             _done_event(expansion.invalid, expansion.ipv6,
                         csv_truncated_lines=csv_truncated_lines,
-                        key_type_disabled=getattr(expansion, "key_type_disabled", None) or None)) + b"\n"
+                        key_type_disabled=_exp_key_type_disabled(expansion))) + b"\n"
         return
 
     pool = _batch_pool.get_pool()
@@ -258,7 +264,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
                 recognized=expansion.recognized or None,
-                key_type_disabled=getattr(expansion, "key_type_disabled", None) or None,
+                key_type_disabled=_exp_key_type_disabled(expansion),
                 error=str(e) or type(e).__name__,
                 code=ErrorCode.internal.value)) + b"\n")
             return
@@ -270,7 +276,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
         yield (orjson.dumps(
             _done_event(expansion.invalid, expansion.ipv6,
                         csv_truncated_lines=csv_truncated_lines,
-                        key_type_disabled=getattr(expansion, "key_type_disabled", None) or None)) + b"\n")
+                        key_type_disabled=_exp_key_type_disabled(expansion))) + b"\n")
         return
 
     # Pooled path: chunk the lazy generator with an in-flight window of at
@@ -352,7 +358,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
                 recognized=expansion.recognized or None,
-                key_type_disabled=getattr(expansion, "key_type_disabled", None) or None,
+                key_type_disabled=_exp_key_type_disabled(expansion),
                 error=str(e) or type(e).__name__,
                 code=ErrorCode.internal.value)) + b"\n")
             return
@@ -362,7 +368,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
         yield (orjson.dumps(_done_event(
             expansion.invalid, expansion.ipv6,
             recognized=expansion.recognized or None,
-            key_type_disabled=getattr(expansion, "key_type_disabled", None) or None,
+            key_type_disabled=_exp_key_type_disabled(expansion),
             error=str(e) or type(e).__name__,
             code=ErrorCode.internal.value)) + b"\n")
         return
@@ -384,4 +390,4 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
     yield orjson.dumps(
         _done_event(expansion.invalid, expansion.ipv6,
                         csv_truncated_lines=csv_truncated_lines,
-                        key_type_disabled=getattr(expansion, "key_type_disabled", None) or None)) + b"\n"
+                        key_type_disabled=_exp_key_type_disabled(expansion))) + b"\n"

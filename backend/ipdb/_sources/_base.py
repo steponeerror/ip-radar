@@ -244,7 +244,7 @@ class SourceBase:
         # 值合法且有序 —— 声明是前端子页签成员的依据(决定记录 D2),
         # 半态/错序都按带病登记处理,类创建处即炸。顺序校验 = 声明必须
         # 等于它在 domain→url→hash 固定序上的子序列(不是任意排列)。
-        kt = tuple(getattr(cls, "key_types", ()) or ())
+        kt = tuple(getattr(cls, "key_types", ()))  # #1371 评审 P3:声明值不会是 None,去无依据 or ()
         if getattr(cls, "has_keys", False) and not kt:
             raise TypeError(
                 f"{cls.__name__}: has_keys=True requires a non-empty "

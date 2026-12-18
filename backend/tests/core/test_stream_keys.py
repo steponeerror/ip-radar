@@ -313,7 +313,7 @@ def test_finish_key_rows_error_emits_terminal_done(tmp_path, monkeypatch,
     from ipdb import _registry
 
     def _boom(key, allowed_sources=None,
-          enforce_key_types=True):  # #1371:片查恒传 False
+          enforce_key_types=False):  # #1371:片查恒传 False(与生产一致)
         raise RuntimeError("key db exploded")
 
     monkeypatch.setattr(_registry, "lookup_key", _boom)
@@ -405,7 +405,7 @@ def test_duplicate_key_rows_lookup_once_per_unique_key(client, monkeypatch):
     real = _registry.lookup_key
 
     def _counting(key, allowed_sources=None,
-              enforce_key_types=True):  # #1371:片查恒传 False
+              enforce_key_types=False):  # #1371:片查恒传 False(与生产一致)
         calls.append(key)
         return real(key, allowed_sources=allowed_sources)
 
