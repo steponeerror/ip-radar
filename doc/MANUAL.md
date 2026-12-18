@@ -142,8 +142,9 @@ A few boundaries:
 
 ### Per-type threat evidence
 
-Each classification type (IntelMQ vocabulary: `blacklist`, `c2-server`, `malware-distribution`, `malware`, `scanner`, `brute-force`, `phishing`, `infected-system`, `exploit`, `proxy`, `tor`, `vulnerable-system`, `misconfiguration`, `abuse-reports`, `spam`, `ddos`, `dns`, `ntp`, `other`) carries its own fused verdict plus the lossless per-source detail.
+Each classification type (IntelMQ vocabulary: `blacklist`, `c2-server`, `malware-distribution`, `malware`, `offensive-ai-agent`, `scanner`, `brute-force`, `phishing`, `infected-system`, `exploit`, `proxy`, `tor`, `vulnerable-system`, `misconfiguration`, `abuse-reports`, `spam`, `ddos`, `dns`, `ntp`, `other`) carries its own fused verdict plus the lossless per-source detail.
 `dns` and `ntp` are facet labels for benign service-role assertions (resolver and time-service identities), not threat words — they appear only on benign assessments.
+`offensive-ai-agent` asserts a host role: a publicly reachable offensive AI agent instance runs on this address (an exposed tool console with no access control; who it attacked and who operates it are not asserted). It is judged malicious and tagged `exposed-instance`; sources reporting it today include `threatbook_aiagent` (ThreatBook's ARTEX / CSAI feeds).
 
 ```json
 "spam": {

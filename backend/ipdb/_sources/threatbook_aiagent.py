@@ -20,13 +20,17 @@ https://threatbook.cn/ArtexFAQ.txt 第 7 问,2026-12-10 实抓):
 命中照实留在每条证据的 ``native_categories``(``artex`` / ``cyberstrikeai``,
 页面标签可见)。两表重叠实测 14 个地址(2026-12-10)。
 
-分类与权重(2026-12-10 主会话定,所有者可改):
-- ``classification_type = "blacklist"``:150 个抽样地址里 spamhaus /
-  ustc_blackip / firehol / emerging_threats 四大策展名单已在 23% 上这样
-  列它们,``scanner`` 组零命中;词表没有「攻击工具控制台」类,不硬塞
-  (convention 2)。
+分类与权重(2026-12-18 #1348 起,裁决 Q2/Q5/rulings.md):
+- ``classification_type = "offensive-ai-agent"``(攻击型 AI 智能体):
+  断言的是主机角色——这台主机上跑着一个对公网开放的攻击型 AI
+  智能体实例,不说它攻击过谁、不知道运营者是谁(Q1/Q3)。此前挂
+  ``blacklist``(词表当时没有对应类;新类型由所有者裁决扩词表,
+  rulings.md Q5)。半衰期仍走缺省 60 天(类型不在
+  ``DECAY_OVERRIDES``)。
 - ``verdict = "malicious"``:同类策展名单(echelon / threatcluster /
-  knock_knock)一致拼法。
+  knock_knock)一致拼法。证据统一打 ``exposed-instance`` 标签
+  (三家来源同标签,Q10):``_EXPOSED_INSTANCE_TAG``(「暴露实例」
+  ——任何人都能调用的工具控制台)。
 - ``reliability = 0.60``:第一方厂商策展、每日更新;但发布者自己说命中
   不等于在攻击(含授权渗透节点),不配第一方传感网源的 0.70。
 - ``provenance_tier = "A"``:发布者 threatbook.cn 直接发布(官方一手,
@@ -34,13 +38,14 @@ https://threatbook.cn/ArtexFAQ.txt 第 7 问,2026-12-10 实抓):
 
 时间:文件首行 ``# Last updated: YYYY-MM-DD HH:MM:SS`` 是**北京时间
 UTC+8**(2026-12-10 03:48 GMT 抓到当天 10:00:02 —— 偏移至少 +6h12m,
-排除 UTC;取 +8 的依据是发布者在北京),入库前转 UTC ISO 带 ``+00:00``;**不把原串直接写时间槽**
+排除 UTC;取 +8 的依据是发布者在北京),入库前转 UTC ISO 带 ``+00:00``;
+**不把原串直接写时间槽**
 (``_logodds.parse_ts`` 把无时区串当 UTC,会漂 8 小时)。原串照实留
 ``extra.feed_updated``(证据不灭失)。单时间源只写 ``last_seen``
 (#523;``single_timestamp_means = "last_seen"`` 声明契约),不写
 ``first_seen`` —— 缺 first_seen 只是衰减钟按最近见到走(= feed 首行的
 Last updated),衰减从那一刻起算,只是不按首见打折
-(``_logodds._age_days`` 单时间即用;blacklist 半衰期 60 天),匹配
+(``_logodds._age_days`` 单时间即用;本类型半衰期走缺省 60 天),匹配
 「每日全量重摆、无逐行首见」的数据形状。
 
 证据粒度:每个「地址 × 表」一条 —— 同地址多端口行在本表内聚合,
@@ -90,6 +95,10 @@ _HEADER_RE = re.compile(r"^# Last updated: (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})
 # 发布者在北京;见模块 docstring「时间」节)
 _TZ_BEIJING = timezone(timedelta(hours=8))
 
+# 三家来源(offensive.agency、ThreatBook、ThreatFox AI 行)统一打的
+# 「暴露实例」标签(rulings.md Q10,2026-12-18)
+_EXPOSED_INSTANCE_TAG = "exposed-instance"
+
 
 def _header_utc(raw: str) -> str:
     """首行时间串(北京时间)→ UTC ISO 带 ``+00:00``。"""
@@ -105,7 +114,7 @@ class ThreatbookAiAgentSource(Source):
     url_exempt = True  # #253:url 有意空串(双端点走 _FEEDS),护栏豁免
     filename = "threatbook_aiagent"   # directory name(目录名 = 源名)
     fields = ("is_malicious",)        # typed 源装饰位;真正轴是 classification_type
-    classification_type = "blacklist"
+    classification_type = "offensive-ai-agent"
     verdict = "malicious"
     stale_days = 1        # 日更档:声明刷新周期后一天一刷(#1169,_scheduler._period_of);过期线 48h,超过才算断供
     # #1169:上游两张每日更新 feed,声明刷新周期后一天只刷一次
@@ -254,6 +263,7 @@ class ThreatbookAiAgentSource(Source):
                     classification_type=self.classification_type,
                     verdict=self.verdict,
                     reliability=self.reliability,
+                    tags=[_EXPOSED_INSTANCE_TAG],
                     native_categories=[label],
                     last_seen=last_seen,
                     extra={"ports": sorted(ports[ip]),

@@ -86,6 +86,7 @@ export const CLASS_KEYS: Record<string, string> = {
   dns: "class.dns",
   misconfiguration: "class.misconfiguration",
   ntp: "class.ntp",
+  offensive_ai_agent: "class.offensive_ai_agent",
   vulnerable_system: "class.vulnerable_system",
 };
 

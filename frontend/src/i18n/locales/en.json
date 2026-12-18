@@ -92,6 +92,7 @@
   "class.malware": "Malware",
   "class.malware_distribution": "Malware distribution",
   "class.misconfiguration": "Misconfiguration",
+  "class.offensive_ai_agent": "Offensive AI Agent",
   "class.other": "Other",
   "class.phishing": "Phishing",
   "class.proxy": "Proxy",

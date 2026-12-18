@@ -289,3 +289,22 @@ def test_stix_v6_bundle_uses_ipv6_addr_sco():
     assert "'ipv6-addr:value'" not in blob  # pattern 是 [ipv6-addr:value = '…'] 非键名引号
     assert "[ipv6-addr:value = '2a00:1450:4001::42']" in blob
     assert "ipv4-addr--" not in blob    # 不再产 v4 SCO
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_stix_offensive_ai_agent_indicator_type():
+    """#1348:offensive-ai-agent 组的 Indicator indicator_types 必须显式
+    映射(裁决 Q17 = malicious-activity);缺映射会静默落 unknown。"""
+    lr = _result()
+    lr.classifications["offensive-ai-agent"] = ClassificationAssessment(
+        "offensive-ai-agent", "malicious", True, 60, "corroboration",
+        [SourceAttribution("threatbook_aiagent", True, 0.6, True)],
+        corroborated=False, reporter_total=1,
+    )
+    bundle = to_stix_bundle(lr)
+    assert bundle is not None
+    inds = [o for o in bundle["objects"]
+            if o.get("type") == "indicator"
+            and o.get("x_classification_type") == "offensive-ai-agent"]
+    assert inds, "offensive-ai-agent group must produce an Indicator"
+    assert inds[0]["indicator_types"] == ["malicious-activity"]

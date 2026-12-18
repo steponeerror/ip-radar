@@ -85,16 +85,18 @@ def test_fresh_instance_load_reopens(tmp_path: Path):
 # ── 证据形状 ──
 
 def test_artex_only_address_one_evidence(tmp_path: Path):
-    """仅 ARTEX 的地址:一条证据,blacklist/malicious,
-    native_categories == ["artex"],端口升序去重,last_seen 为
+    """仅 ARTEX 的地址:一条证据,offensive-ai-agent/malicious,
+    带 exposed-instance 标签,native_categories == ["artex"],端口升序去重,
+    last_seen 为
     北京时间转 UTC 的 ISO 串,无 first_seen(#523 单时间源)。"""
     s = _build(tmp_path)
     s.rebuild()
     recs = s.query("8.134.154.188")
     assert len(recs) == 1
     r = recs[0]
-    assert r["classification_type"] == "blacklist"
+    assert r["classification_type"] == "offensive-ai-agent"
     assert r["verdict"] == "malicious"
+    assert "exposed-instance" in r["tags"]
     assert r["native_categories"] == ["artex"]
     assert r["extra"]["ports"] == [80, 443]          # 升序去重整数
     assert r["extra"]["feed_updated"] == "2026-12-10 10:00:02"
@@ -105,7 +107,8 @@ def test_artex_only_address_one_evidence(tmp_path: Path):
 
 def test_overlap_address_two_evidence(tmp_path: Path):
     """两表都有的地址:两条证据(各表一条,native_categories 不同),
-    端口各归各的表(一个发布者两张表 = 两份观测,不并成一条)。"""
+    端口各归各的表(一个发布者两张表 = 两份观测,不并成一条),
+    都带 exposed-instance 标签。"""
     s = _build(tmp_path)
     s.rebuild()
     recs = s.query("1.15.82.253")
@@ -114,6 +117,8 @@ def test_overlap_address_two_evidence(tmp_path: Path):
     assert set(by_cat) == {"artex", "cyberstrikeai"}
     assert by_cat["artex"]["extra"]["ports"] == [9090]
     assert by_cat["cyberstrikeai"]["extra"]["ports"] == [8080]
+    for r in recs:
+        assert "exposed-instance" in r["tags"]
 
 
 def test_multi_port_address_single_evidence(tmp_path: Path):
@@ -124,6 +129,7 @@ def test_multi_port_address_single_evidence(tmp_path: Path):
     recs = s.query("38.76.167.242")
     assert len(recs) == 1
     assert recs[0]["extra"]["ports"] == [80, 443, 8444]
+    assert "exposed-instance" in recs[0]["tags"]
 
 
 def test_bad_rows_skipped(tmp_path: Path, caplog):
