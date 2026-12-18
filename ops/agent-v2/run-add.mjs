@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./silence-experimental-sqlite.mjs"; // #1346:只为之后 spawn 的子进程铺 NODE_OPTIONS 旗标;本进程静态图里的提醒压不住,见 silence-experimental-sqlite 头注(评审 P1-2 如实措辞)
 // run-add.mjs — 加源轮启动器(票 #332 P1;与 run-discover.mjs 同壳同纪律,轮型=add)。
 // 职责(docs/superpowers/specs/2026-11-11-add-round-reimplementation-bench-design.md §架构):
 // 开 harness → 准入(admitRound,roundType="add" → OPS_ADD_* 旋钮族)→ 创建轮会话

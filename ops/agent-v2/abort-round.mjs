@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./silence-experimental-sqlite.mjs"; // #1346:只为之后 spawn 的子进程铺 NODE_OPTIONS 旗标;本进程静态图里的提醒压不住,见 silence-experimental-sqlite 头注(评审 P1-2 如实措辞)
 // abort-round.mjs — 轮中止标记入口(票 #558 返工组 3,主会话令「取消必须真的取消」;
 // 评审记一笔 12:硬杀后任务停 running,pi-durable 框架在下次任意引擎 Harness.open 时
 // 把 running 改回 pending 续跑(scheduler.js:190-198 崩溃恢复语义),被取消的轮可能
@@ -35,7 +36,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { openHarness } from "./entry.mjs";
 import { withDbLock } from "./db-lock.mjs"; // #579:入口第一件事=开库独占锁(锁内才跑原体)
 import { HealthRoundsDoc } from "./run-health.mjs"; // 轮→任务索引(创建与登记同一 commit,run-health.mjs)
-import { RoundsDoc as DiscoverRoundsDoc } from "./run-discover.mjs";
+import { RoundsDoc as DiscoverRoundsDoc } from "./discover-round-defs.mjs"; // #1346:轻面单源迁 defs(原取 run-discover.mjs)
 
 const usage = () => `用法:node abort-round.mjs <YYYY-MM-DD-HHMM-<type>> [--db PATH]`;
 

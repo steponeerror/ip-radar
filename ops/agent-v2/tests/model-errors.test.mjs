@@ -64,12 +64,17 @@ test("maxModelInflight:未设=2;整数≥1 照用;非法=缺省 2+一行 stderr 
   const prev = process.env.OPS_MODEL_MAX_INFLIGHT;
   try {
     delete process.env.OPS_MODEL_MAX_INFLIGHT;
-    assert.equal(captureStderr(maxModelInflight).value, 2, "未设=缺省 2(轮内 2 路,给同账户其他工作留 1 路)");
     {
       // 评审建议3:告警分「未设」与「非法」两句——未设是常态不是错误
+      const first = captureStderr(maxModelInflight);
+      assert.equal(first.value, 2, "未设=缺省 2(轮内 2 路,给同账户其他工作留 1 路)");
+      assert.equal(first.lines.length, 1);
+      assert.match(first.lines[0], /OPS_MODEL_MAX_INFLIGHT 未设,用缺省/);
+    }
+    {
+      // #1346:「未设,用缺省」同一旋钮只打一次(每轮 spawn/wait 多次读旋钮,重复行是噪音)
       const { lines } = captureStderr(maxModelInflight);
-      assert.equal(lines.length, 1);
-      assert.match(lines[0], /OPS_MODEL_MAX_INFLIGHT 未设,用缺省/);
+      assert.equal(lines.length, 0, "未设告警只打一次,第二次读旋钮不再打");
     }
     process.env.OPS_MODEL_MAX_INFLIGHT = "1";
     assert.equal(captureStderr(maxModelInflight).value, 1);
@@ -84,12 +89,22 @@ test("maxModelInflight:未设=2;整数≥1 照用;非法=缺省 2+一行 stderr 
       assert.match(lines[0], /不是 ≥1 的整数/, "非法措辞与「未设」分句");
     }
     // 空串按未设措辞(isBlank 语义=空串等同没设,走缺省;原实现在这里会打出「= 不是整数」的破相句)
+    // #1346:once 旗已在本用例首次未设读时用掉,这里只钉「空串不打非法句、不打第二遍未设句」
     process.env.OPS_MODEL_MAX_INFLIGHT = "";
     {
       const { value, lines } = captureStderr(maxModelInflight);
       assert.equal(value, 2);
-      assert.equal(lines.length, 1);
-      assert.match(lines[0], /OPS_MODEL_MAX_INFLIGHT 未设,用缺省/);
+      assert.equal(lines.length, 0);
+    }
+    // 非法句不受 once 旗约束(真该查,每次都打;#1346 评审 P3:连调两次断言两行,钉住「每次」)
+    process.env.OPS_MODEL_MAX_INFLIGHT = "abc";
+    {
+      const first = captureStderr(maxModelInflight);
+      assert.equal(first.lines.length, 1, "非法值告警恰一行");
+      assert.match(first.lines[0], /不是 ≥1 的整数/);
+      const second = captureStderr(maxModelInflight);
+      assert.equal(second.lines.length, 1, "非法值告警每次都打(once 旗只压未设句);证红=临时给非法句加 once 旗,第二次零行本断言红");
+      assert.match(second.lines[0], /不是 ≥1 的整数/);
     }
   } finally {
     if (prev === undefined) delete process.env.OPS_MODEL_MAX_INFLIGHT; else process.env.OPS_MODEL_MAX_INFLIGHT = prev;
@@ -100,11 +115,16 @@ test("retryBackoffS:未设=30;非负数(含小数/0)照用;非法=缺省 30+一�
   const prev = process.env.OPS_MODEL_RETRY_BACKOFF_S;
   try {
     delete process.env.OPS_MODEL_RETRY_BACKOFF_S;
-    assert.equal(captureStderr(retryBackoffS).value, 30, "未设=缺省 30(智谱 429 无 Retry-After 读数,票面定值)");
     {
+      const first = captureStderr(retryBackoffS);
+      assert.equal(first.value, 30, "未设=缺省 30(智谱 429 无 Retry-After 读数,票面定值)");
+      assert.equal(first.lines.length, 1);
+      assert.match(first.lines[0], /OPS_MODEL_RETRY_BACKOFF_S 未设,用缺省/, "未设句与非法句分措辞");
+    }
+    {
+      // #1346:未设告警只打一次(同 maxModelInflight 律)
       const { lines } = captureStderr(retryBackoffS);
-      assert.equal(lines.length, 1);
-      assert.match(lines[0], /OPS_MODEL_RETRY_BACKOFF_S 未设,用缺省/, "未设句与非法句分措辞");
+      assert.equal(lines.length, 0, "未设告警只打一次,第二次读旋钮不再打");
     }
     process.env.OPS_MODEL_RETRY_BACKOFF_S = "0";
     assert.equal(captureStderr(retryBackoffS).value, 0, "0=关掉退避(测试面)");
@@ -118,13 +138,12 @@ test("retryBackoffS:未设=30;非负数(含小数/0)照用;非法=缺省 30+一�
       assert.match(lines[0], /OPS_MODEL_RETRY_BACKOFF_S/);
       assert.match(lines[0], /不是非负数/, "非法措辞与「未设」分句");
     }
-    // 空串按未设措辞(isBlank 语义=空串等同没设,走缺省)
+    // 空串按未设措辞(isBlank 语义=空串等同没设,走缺省)#1346:once 旗已用掉,只钉零告警
     process.env.OPS_MODEL_RETRY_BACKOFF_S = "";
     {
       const { value, lines } = captureStderr(retryBackoffS);
       assert.equal(value, 30);
-      assert.equal(lines.length, 1);
-      assert.match(lines[0], /OPS_MODEL_RETRY_BACKOFF_S 未设,用缺省/);
+      assert.equal(lines.length, 0);
     }
   } finally {
     if (prev === undefined) delete process.env.OPS_MODEL_RETRY_BACKOFF_S; else process.env.OPS_MODEL_RETRY_BACKOFF_S = prev;

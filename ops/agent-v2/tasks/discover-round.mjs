@@ -55,9 +55,14 @@ import { writeRoundReport } from "../../pipeline-core/pipeline/round-report.mjs"
 import { writeTerminalRoundState, writeOwnedRoundState, writeAbortRoundState } from "./round-state.mjs"; // #408:CLOSE 终态回写 state.json 镜像(与报告件同接线点);#415:失败/中止出口同写(属主校验/中止不掷错包装在内)
 import { classifyModelError } from "./model-errors.mjs"; // #777:模型失败面限流分类(账户级 429 直落终态不重试;分类判定单源在彼)
 import { recordShortlistGate } from "./gate-fail-ledger.mjs"; // #1135:SHORTLIST 门评估同族累计记账+升级开票(每轮一行含 pass/other;旁路 fail-soft)
-import { shortlistBenchPromptPath } from "../run-discover.mjs"; // bench SHORTLIST 基准提示词路径(票 #319;函数声明面循环安全:run-discover↔tasks 仅运行时互引)
+import { shortlistBenchPromptPath } from "../discover-round-defs.mjs"; // bench SHORTLIST 基准提示词路径(票 #319;#1346 同源迁 defs,顺带断开 run-discover↔tasks 声明面环)
 import { ARTIFACTS as A, DISCOVER_CANDIDATES_GATE_FAILED_JSON, DISCOVER_CANDIDATES_GATE_FAILED_MD } from "../../pipeline-core/artifacts.mjs"; // #1309:门败候选清单件名单源(d2 读面沿工件名表 A 面,同 enqueue-issues 判例)
+import { logPhaseEnter, logPhaseDone } from "../../pipeline-core/pipeline/phase-log.mjs"; // #1346:相位进/出一行人话(stderr 专线)
 import { readJsonLenient, writeJsonAtomic } from "../../pipeline-core/artifact-write.mjs"; // #1341:宽容读+原子写单源(坏 JSON 打一行 stderr 再回 null;轮工件 tmp+fsync+rename)
+
+// #1346:相位人话行只走 stderr(stdout=信封专线);前缀与发现轮启动行同族
+const DP = "[v2-discover]";
+const dwerr = (s) => process.stderr.write(s);
 
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
 // 末条 pi.assistant 的 errorMessage(pi-ai formatProviderError 形 "<status>: <body>";#777 分类输入,
@@ -290,15 +295,21 @@ async function scriptPhase(task, runtime, context, phase) {
   const cur = task.state.checkpoint;
   crashHook(phase);
   const ctx = buildCtx(input, cur); // 终审 P1:提前构造——预算墙出口需要 ctx 定位轮目录写终态镜像(#415:本函数每个失败出口都带 ctx)
-  if (isBench(input) && phase !== "scan" && phase !== "close") // fail-closed 防御:bench 轮相位截断后 measure/enqueue/retro 不可达,唯有 checkpoint 异物/篡改可至;真面 MEASURE=真网络探测,宁可终态不可误跑
+  if (isBench(input) && phase !== "scan" && phase !== "close") { // fail-closed 防御:bench 轮相位截断后 measure/enqueue/retro 不可达,唯有 checkpoint 异物/篡改可至;真面 MEASURE=真网络探测,宁可终态不可误跑
+    logPhaseDone({ prefix: DP, name: STAGE_OF_PHASE[phase], dir: ctx.dir, outcome: { status: "failed", reason: "bench 轮相位越界(SCAN→SHORTLIST→CLOSE 截断)" }, write: dwerr }); // #1346
     return finishFailed(runtime, context, { message: `BENCH:${STAGE_OF_PHASE[phase]} 相位越界(bench 轮=SCAN→SHORTLIST→CLOSE 截断)`, detail: { code: "infra", stage: STAGE_OF_PHASE[phase] } }, ctx);
+  }
   const b = stepBoundary({ roundType: "discover", knobs: input.knobs, startedAtIso: cur.startedAtIso }); // ③(每相位头;遗留2 脚本面)
-  if (!b.ok) // #415:任意相位头预算墙=终态失败,镜像同写(属主校验在 finishFailed;修前仅 close 相位写)
+  if (!b.ok) { // #415:任意相位头预算墙=终态失败,镜像同写(属主校验在 finishFailed;修前仅 close 相位写)
+    logPhaseDone({ prefix: DP, name: STAGE_OF_PHASE[phase], dir: ctx.dir, outcome: { status: "failed", reason: b.message }, write: dwerr }); // #1346
     return finishFailed(runtime, context, { message: b.message, detail: { code: b.code, stage: STAGE_OF_PHASE[phase] } }, ctx);
+  }
   const def = defOf(STAGE_OF_PHASE[phase]);
+  logPhaseEnter({ prefix: DP, name: def.name, dir: ctx.dir, write: dwerr }); // #1346:相位进入一行
   if (phase === "scan") {
     try { bootstrapRoundDir(ctx, cur); } // 建轮同义(bad_round 域错→终态,同下)
     catch (e) { // P0-① 实测面:原裸抛逃逸 handler → 框架 fault+重启循环,真码永不落 outcome、信封恒 infra——收进同款 finishFailed(detail.code)终态
+      logPhaseDone({ prefix: DP, name: def.name, dir: ctx.dir, outcome: { status: "failed", reason: e?.message ?? String(e) }, write: dwerr }); // #1346 评审 P2-5:建轮败出口补相位失败行(进入行之后不留无行出口)
       return finishFailed(runtime, context, { message: `${def.name}:${e.message}`, detail: { code: e.code ?? "infra", stage: def.name } }, ctx);
     }
   }
@@ -320,12 +331,15 @@ async function scriptPhase(task, runtime, context, phase) {
       : phase === "enqueue" ? await enqueueStageIssueExit(ctx)
       : await runStage(def, ctx); // bench SCAN 变体(零复制旧步;RETRO 可能 {degraded}
   } catch (e) { // 域失败=终态(旧 fail 三元组;handler 不抛=pi-durable fault 不消耗 restart)
+    logPhaseDone({ prefix: DP, name: def.name, dir: ctx.dir, outcome: { status: "failed", reason: e.message }, write: dwerr }); // #1346
     // #415:任意脚本相位步抛=轮终态失败,镜像同写(#408 评审 P2-2 的 close 相位出口 + mid-round 同形;
     // stages=checkpoint 已提交相位,未成相位不造名)
     return finishFailed(runtime, context, { message: `${def.name}:${e.message}`, detail: { code: e.code ?? "infra", stage: def.name } }, ctx);
   }
   stage.dur_ms = Date.now() - t0;
   if (rec?.degraded) { stage.status = "degraded"; stage.reason = rec.degraded; } // 旧 degrade 路径(RETRO skip_retro)
+  const doneLine = () => logPhaseDone({ prefix: DP, name: def.name, dir: ctx.dir, durMs: stage.dur_ms, // #1346:相位完成一行(门红则由 gate_failed 行顶替)
+    outcome: stage.status === "degraded" ? { status: "degraded", reason: stage.reason } : { status: "done" }, write: dwerr });
   // 脚本步恒零模型面:stage.usage=null(旧律;旧 golden pipeline_ok 断言=各步 usage 求和==信封 usage,
   // 轮累计回填每步会把 SHORTLIST 计数回声 6 次)
   const staged = [...cur.stages, stage];
@@ -335,6 +349,7 @@ async function scriptPhase(task, runtime, context, phase) {
   if (rec?.skipGate) gates.appendGateBypass(ctx.dir, ctx.roundId, def, String(rec.degraded));
   else gates.appendGate(ctx.dir, ctx.roundId, gate);
   if (!gate.pass) { // 门红=终态(旧 fail-closed);#415:镜像同写(含 G_CLOSE 红=#408 评审 P2-2 第二出口);#1309:门败轮先原样转出候选清单件(有 d2-shortlist 才写,fail-soft)
+    logPhaseDone({ prefix: DP, name: def.name, dir: ctx.dir, durMs: stage.dur_ms, outcome: { status: "gate_failed", gate: def.gate, reason: gate.reason }, write: dwerr }); // #1346:门败一行(带原因)
     const gateFailed = exportGateFailedCandidates(ctx, phase);
     return finishFailed(runtime, context, { message: `GATE:${def.name}:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: def.name } }, ctx,
       gateFailed ? { candidates_gate_failed: gateFailed.file, candidates_gate_failed_n: gateFailed.n } : null);
@@ -353,12 +368,15 @@ async function scriptPhase(task, runtime, context, phase) {
       // #408:终态回写镜像(done;v1 finishClose 同序=报告→state;stages 名单推进到含
       // CLOSE;updated_at 由 writeTerminalRoundState 落终态钟=#1310 取代 #408 保盘值律)
       writeTerminalRoundState(ctx, { status: "done", stages: staged.map((s) => s.name) });
+      doneLine(); // #1346 评审 P2-5:CLOSE 完成行挪到报告写成功之后(旧码先打完成再可能失败=假完成;与健康轮 runClose 同序)
     } catch (e) { // fail loud + v2 律(P0-①):handler 不裸抛(framework fault 重启循环)→ 终态失败留真码
+      logPhaseDone({ prefix: DP, name: "CLOSE", dir: ctx.dir, durMs: stage.dur_ms, outcome: { status: "failed", reason: e?.message ?? String(e) }, write: dwerr }); // #1346 评审 P2-5:完成行未打,败行补位(末行不说谎)
       writeTerminalRoundState(ctx, { status: "failed" }); // #408:报告写败=轮失败,镜像终态 failed(v1 failStage 同语义;stages 止于 RETRO=close 未成不造 CLOSE 名)
       return finishFailed(runtime, context, { message: `CLOSE:轮报告件写败:${e.message}`, detail: { code: e.code ?? "infra", stage: "CLOSE" } });
     }
     return finishOk(runtime, context, composeEnvelope(checkpoint, ctx)); // close 终态=result=信封(旧信封同形)
   }
+  doneLine(); // #1346:门过=完成一行(数字来自既有工件;close 例外=报告写成功后才打,见上)
   return advance(runtime, context, checkpoint, {}, ctx);
 }
 
@@ -369,9 +387,13 @@ async function shortlistPhase(task, runtime, context) {
   crashHook("shortlist");
   const ctx = buildCtx(input, cur); // #415:提前构造——相位头预算墙出口要 ctx 写终态镜像(scriptPhase 同形)
   const b = stepBoundary({ roundType: "discover", knobs: input.knobs, startedAtIso: cur.startedAtIso }); // ③
-  if (!b.ok) return finishFailed(runtime, context, { message: b.message, detail: { code: b.code, stage: "SHORTLIST" } }, ctx);
+  if (!b.ok) {
+    logPhaseDone({ prefix: DP, name: "SHORTLIST", dir: ctx.dir, outcome: { status: "failed", reason: b.message }, write: dwerr }); // #1346 评审 P2-5:步边界预算墙出口补失败行(与 scriptPhase 同形,不留无行出口)
+    return finishFailed(runtime, context, { message: b.message, detail: { code: b.code, stage: "SHORTLIST" } }, ctx);
+  }
 
   const def = defOf("SHORTLIST");
+  logPhaseEnter({ prefix: DP, name: "SHORTLIST", dir: ctx.dir, write: dwerr }); // #1346:相位进入一行(attempt 循环不重复)
   const io = modelIO(def);
   const { systemPrompt, userMsg } = io.input(ctx); // 旧输入构造零复制(d1-scan.json 候选宇宙)
   // bench 轮会话 instructions=基准提示词 shortlist-bench.md(run-bench 创建会话时装,票 #319);
@@ -388,12 +410,16 @@ async function shortlistSubmit(task, runtime, context, s) {
   const cur = task.state.checkpoint;
   const attempt = cur.attempt ?? 1;
   const requestId = attempt <= 1 ? `round-${input.roundId}-shortlist` : `round-${input.roundId}-shortlist-a${attempt}`; // 纪律形;同 attempt 崩溃重放同 key
+  const failShort = (error, statePatch = null) => { // #1346:SHORTLIST 终态失败一行(带原因;门红走专用 gate_failed 行)
+    logPhaseDone({ prefix: DP, name: "SHORTLIST", dir: s.ctx.dir, outcome: { status: "failed", reason: error.message }, write: dwerr });
+    return finishFailed(runtime, context, error, s.ctx, statePatch);
+  };
 
   const b = preModelCall({ roundType: "discover", knobs: input.knobs, modelCalls: cur.modelCalls, startedAtIso: cur.startedAtIso }); // ①③(每 attempt 提交前;遗留2)
-  if (!b.ok) return finishFailed(runtime, context, { message: b.message, detail: { code: b.code, stage: "SHORTLIST" } }, s.ctx);
+  if (!b.ok) return failShort({ message: b.message, detail: { code: b.code, stage: "SHORTLIST" } });
 
   const conversation = await runtime.conversation(s.convId, context); // ConversationHandle(绑定会话;invocation 内有效)
-  if (!conversation) return finishFailed(runtime, context, { message: "SHORTLIST:轮会话缺席", detail: { code: "infra", stage: "SHORTLIST" } }, s.ctx);
+  if (!conversation) return failShort({ message: "SHORTLIST:轮会话缺席", detail: { code: "infra", stage: "SHORTLIST" } });
   ensureRoundHost(s.ctx, s.convId); // 轮级发现宿主(模型面工具;faux=罐装方法零网络)
 
   const submission = await conversation.submit({ type: "input", content: s.userMsg, requestId }, context);
@@ -412,12 +438,12 @@ async function shortlistSubmit(task, runtime, context, s) {
     const cls = classifyModelError(errMsg);
     if (cls === "account_rate_limited" || attempt >= 2) {
       const account = cls === "account_rate_limited";
-      return finishFailed(runtime, context, {
+      return failShort({
         message: account
           ? `SHORTLIST:submission_${settled.status}:账户级限流(account_rate_limited)不重试:${errMsg ?? "上游文案不可读"}`
           : `SHORTLIST:submission_${settled.status}`,
         detail: { code: account ? "account_rate_limited" : "model_face", stage: "SHORTLIST" },
-      }, s.ctx);
+      });
     }
     // P0-③ attempt 即调用(旧律 budget.mjs:34「重试同计」):失败 attempt 同步入账 modelCalls,
     // 否则相位边界提交的 cur.modelCalls+1 会漏掉全部失败回合;usage 不补(UsageDoc 会话
@@ -431,11 +457,11 @@ async function shortlistSubmit(task, runtime, context, s) {
   const last = messages[messages.length - 1];
   const text = last?.content?.filter((c) => c.type === "text").map((c) => c.text).join("") ?? "";
   if (!text && attempt < 2) return advance(runtime, context, cur, { attempt: attempt + 1, modelCalls: cur.modelCalls + 1 }, s.ctx); // empty_text 面重发(新 requestId);P0-③ 同上:失败 attempt 同计
-  if (!text) return finishFailed(runtime, context, { message: "SHORTLIST:empty_text", detail: { code: "empty_text", stage: "SHORTLIST" } }, s.ctx);
+  if (!text) return failShort({ message: "SHORTLIST:empty_text", detail: { code: "empty_text", stage: "SHORTLIST" } });
 
   const usageNow = await roundUsage(runtime, s.convId, context);
   const post = postModelCall({ roundType: "discover", knobs: input.knobs, totalTokens: usageNow.totalTokens, costCny: usageNow.cost }); // ②(skip:无 token 界)④
-  if (!post.ok) return finishFailed(runtime, context, { message: post.message, detail: { code: post.code, stage: "SHORTLIST" } }, s.ctx);
+  if (!post.ok) return failShort({ message: post.message, detail: { code: post.code, stage: "SHORTLIST" } });
 
   s.ctx.modelCalls = cur.modelCalls + 1;
   s.ctx.usage = usageNow;
@@ -465,11 +491,13 @@ async function shortlistSubmit(task, runtime, context, s) {
   try { await recordShortlistGate(s.ctx, gate); }
   catch (e) { s.ctx.log?.(`gate-fail-ledger:记账写败(不炸轮,宁少算):${e.message}`); }
   if (!gate.pass) {
+    logPhaseDone({ prefix: DP, name: "SHORTLIST", dir: s.ctx.dir, outcome: { status: "gate_failed", gate: defOf("SHORTLIST").gate, reason: gate.reason }, write: dwerr }); // #1346:门败一行(带原因)
     // #1309:SHORTLIST 门红=候选从未过测量的典型面——先原样转出清单件再落终态(写败 fail-soft 不改门败面)。
     const gateFailed = exportGateFailedCandidates(s.ctx, "shortlist");
     return finishFailed(runtime, context, { message: `GATE:SHORTLIST:${gate.reason}`, detail: { code: gate.code ?? "infra", stage: "SHORTLIST" } }, s.ctx,
       gateFailed ? { candidates_gate_failed: gateFailed.file, candidates_gate_failed_n: gateFailed.n } : null);
   }
+  logPhaseDone({ prefix: DP, name: "SHORTLIST", dir: s.ctx.dir, write: dwerr }); // #1346:成功完成一行(门红/失败各有专行,此处只走绿面)
 
   const checkpoint = {
     ...cur, phase: isBench(input) ? "close" : "measure", attempt: 1, // bench 相位截断(#318):SHORTLIST 后直达 CLOSE(MEASURE/ENQUEUE/RETRO 跳过)

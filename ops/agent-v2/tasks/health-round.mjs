@@ -20,6 +20,9 @@ import { HEALTH_PIPELINE } from "../../pipeline-core/pipeline/definitions.mjs"; 
 import * as steps from "../../pipeline-core/pipeline/steps.mjs";
 import { evalStageGate, appendGate, appendGateBypass } from "../../pipeline-core/pipeline/gates.mjs";
 import { STEP_ROUND } from "../../pipeline-core/pipeline/definitions.mjs"; // 零复制:步→轮键映射(自旧 faux.mjs 迁 definitions,#559 票 C)
+import { logPhaseEnter, logPhaseDone, logSynthDone, logDeepSpawn, logDeepVerdict } from "../../pipeline-core/pipeline/phase-log.mjs"; // #1346:相位进/出一行人话(stderr 专线)
+import { deepArtifactName } from "../../pipeline-core/artifacts.mjs"; // #1346:DEEP 逐假设裁决行读 05-deep-<hid>.json(名表单源)
+import { hidSlug } from "../../pipeline-core/pipeline/steps.mjs"; // #1346:同上(deepArtifactName 配套)
 import { readBreakerKnobs } from "../../pipeline-core/tools/breaker.mjs"; // 零复制读面(轮始校验同旧 mkCtx)
 import { ERROR_CODES } from "../../pipeline-core/error-codes.mjs";
 import { loadModels } from "../models.mjs"; // 零复制 seam(定案 7:装载器不动)
@@ -37,6 +40,9 @@ const nowIso = () => new Date().toISOString();
 const defOf = (n) => HEALTH_PIPELINE.find((d) => d.name === n);
 export const RUNNABLE = HEALTH_PIPELINE.filter((d) => d.kind === "script" || d.kind === "model").map((d) => d.name); // PROBE…RETRO(旧 runnableOf 同推导)
 const MODEL_PHASES = new Set(["TRIAGE", "DEEP", "SYNTH"]);
+// #1346:相位人话行只走 stderr(stdout=信封专线);前缀与 cron 启动行同族
+const HP = "[v2-health]";
+const werr = (s) => process.stderr.write(s);
 
 // ctx 重建:checkpoint.state 镜像旧 state.json 全字段(schema/round_id/stages/budget_knobs/
 // fixtures_dir/model_face/prompt_hashes/started_at/replay_of/finding_exits/monthly_admission)。
@@ -229,7 +235,11 @@ async function spawnModelChildren(def, input, ck, runtime, context) {
   const ctx = rebuildRoundCtx(input, ck);
   const items = def.forEach ? steps.forEachItems(def, ctx) : [null]; // DEEP=bundles(零 bundle=保活回退,旧 deepItems)
   const start = ck.spawned ?? 0; // 已放出数(缺=改动前 checkpoint 恢复面,首批从 0 起)
-  const batch = items.slice(start, start + maxModelInflight()); // 本批=闸口径;放下一批由 WAIT_MODEL 收口接续
+  if (!start) logPhaseEnter({ prefix: HP, name: def.name, dir: ctx.dir, write: werr }); // #1346:相位进入一行(首批准;后续批不重复)
+  const inflight = maxModelInflight();
+  const batch = items.slice(start, start + inflight); // 本批=闸口径;放下一批由 WAIT_MODEL 收口接续
+  if (def.forEach) // #1346:逐假设放出行(k=全程序,N=全假设数;含首批——放出一假设就看见一行)
+    batch.forEach((item, i) => logDeepSpawn({ prefix: HP, write: werr, k: start + i + 1, n: items.length, hid: item?.hid ?? "?" }));
   const childIds = [];
   const childConvs = {}; // 本批 taskId → convId(P1-4:WAIT_MODEL 收口读 failed 子任务会话留痕计量;累计面并既有)
   // faux 面分派(修复⑥/审查 P2-4 最小接面,只接分派不动 T5 台账兼容面):显式 modelRef
@@ -308,6 +318,7 @@ async function waitModel(input, ck, runtime, context) {
   // 对;stages=checkpoint 已提交相位,未成的模型相位不造记录=宁少算)。修前这些出口零镜像:
   // 健康轮轮中失败=无 state.json,与 #408「轮已结束、状态件缺席」同病。
   const failNow = (error) => {
+    logPhaseDone({ prefix: HP, name: def.name, dir: ctx.dir, outcome: { status: "failed", reason: error?.message ?? "?" }, write: werr }); // #1346:相位败因一行(这行就是那轮最想看的)
     writeTerminalRoundState(ctx, { status: "failed", stage: "FAILED" });
     return runtime.commit(() => ({ status: "terminal", outcome: { status: "failed", error } }), context);
   };
@@ -337,6 +348,11 @@ async function waitModel(input, ck, runtime, context) {
       for (const k of ["input", "output", "totalTokens", "cost"]) usage[k] += r.usage?.[k] ?? 0;
       modelCalls += r.modelCalls ?? 1;
       promptHashes[key] = r.prompt_sha; // replay 审计面(旧 runModelStage prompt_hashes 同位)
+      if (def.forEach && hid != null) { // #1346:逐假设裁决行(verdict 取自逐假设工件;耗时由 phase-log 记 spawn 时点相减,P2-3)
+        const v = (() => { try { return JSON.parse(fs.readFileSync(path.join(ctx.dir, deepArtifactName(hidSlug(hid))), "utf8")); } catch { return null; } })();
+        const k = items.findIndex((b) => b?.hid === hid) + 1;
+        logDeepVerdict({ prefix: HP, write: werr, k: k || 1, n: items.length, hid, verdict: v?.verdict });
+      }
     } else if (o.status === "failed") {
       failedN += 1;
       if (o.error?.code === "account_rate_limited") accountBlocked = true; else failedAllAccount = false;
@@ -400,12 +416,19 @@ async function waitModel(input, ck, runtime, context) {
     appendGate(ctx.dir, ctx.roundId, gateRec);
     if (!gateRec.pass) {
       const code = gateRec.code ?? def.fail.terminal;
+      // #1346 评审 P2-1:不再显式打门败一行——failNow 的失败行已含「门败 G_DEEP:<原因>」
+      // 同一事件两走(旧码同原因 stderr 两到三行);终态收口 FAILED 行由 runFailed 统一保。
       if (code === "model_face") await steps.appendFailureLedger(ctx, { code }); // #355:失败轮台账补行(G_DEEP 门败终态;旧 runPipeline 同源)
       return void await failNow({ code: gateRec.code ?? def.fail.terminal, message: `门败 ${def.gate}:${gateRec.reason}` });
     }
   }
   const stepUsage = { input: usage.input - stepBase.input, output: usage.output - stepBase.output, totalTokens: usage.totalTokens - stepBase.totalTokens, cost: usage.cost - stepBase.cost }; // 本步增量(P0-⑤;分母=相位起步快照,#490 批间不重置)
   const rec = { name: def.name, status: degradedItems.length ? "degraded" : "done", attempts: 1, dur_ms: 0, usage: stepUsage };
+  // #1346:相位完成一行(TRIAGE=看了 N 条异常,提出 M 条假设;DEEP=verdict 计数;SYNTH=总结报告路径)
+  if (def.name === "SYNTH") logSynthDone({ prefix: HP, dir: ctx.dir, write: werr });
+  else logPhaseDone({ prefix: HP, name: def.name, dir: ctx.dir,
+    outcome: degradedItems.length ? { status: "degraded", reason: `${def.name} 部分降级(${degradedItems.length} 项)` } : { status: "done" },
+    write: werr });
   const finCk = stageDone({ ...ck, usage, modelCalls, state: { ...ck.state, prompt_hashes: promptHashes } }, rec, ck.spawnPhase);
   // toPhase 停笔(模型相位版;与 stageDone 同 commit 原子落——P2-4)
   if (input.toPhase && input.toPhase === def.name)
@@ -455,16 +478,19 @@ export function appendMutationCheckDue(ctx) { // RETRO 工件补提醒行;retro 
 // —— 脚本相位执行体(零复制 steps.runStage + 门 + retry/degrade/终态;旧 runStages 同语义)——
 async function runScriptPhase(def, input, ck, runtime, context) {
   const ctx = rebuildRoundCtx(input, ck);
+  logPhaseEnter({ prefix: HP, name: def.name, dir: ctx.dir, write: werr }); // #1346:相位进入一行
   // 步边界查③(旧 runStages 检查点同构;resume 沿原 started_at 续算)
   const knobs = ck.budgetKnobs ?? roundKnobs(process.env, "health");
   const sb = stepBoundary({ roundType: "health", knobs, startedAtIso: ck.startedAtIso });
   if (!sb.ok) { // #415:相位头墙钟=终态失败,镜像同写(claimGuard 已核属主)
+    logPhaseDone({ prefix: HP, name: def.name, dir: ctx.dir, outcome: { status: "failed", reason: sb.message }, write: werr }); // #1346
     writeTerminalRoundState(ctx, { status: "failed", stage: "FAILED" });
     return void await runtime.commit(() => ({ status: "terminal", outcome: { status: "failed", error: { code: sb.code, message: `${def.name}:${sb.message}` } } }), context);
   }
   // DISPATCH skipWhen(SKIP_WHEN.no_need_deep 零谓词重写,round-ctx 逐字副本)
   if (def.skipWhen === "no_need_deep" && skipWhenNoNeedDeep(ctx)) {
     const rec = { name: def.name, status: "skipped", attempts: 0, dur_ms: 0, usage: null };
+    logPhaseDone({ prefix: HP, name: def.name, dir: ctx.dir, durMs: 0, outcome: { status: "skipped", reason: "无需深查" }, write: werr }); // #1346
     return void await runtime.commit((tx, cur) => ({ status: "running", checkpoint: stageDone(cur.state.checkpoint, rec) }), context);
   }
   const t0 = performance.now();
@@ -474,6 +500,7 @@ async function runScriptPhase(def, input, ck, runtime, context) {
     catch (e) {
       if (attempt < (def.fail.retry ?? 0)) { attempt += 1; continue; }
       const code = ERROR_CODES.includes(e?.code) ? e.code : "infra";
+      logPhaseDone({ prefix: HP, name: def.name, dir: ctx.dir, outcome: { status: "failed", reason: e?.message ?? String(e) }, write: werr }); // #1346
       return void await runtime.commit((tx, cur) => ({ status: "running", checkpoint: failTerm(cur.state.checkpoint, def.name, code, e?.message ?? String(e)) }), context);
     }
   }
@@ -486,6 +513,7 @@ async function runScriptPhase(def, input, ck, runtime, context) {
     appendGate(ctx.dir, ctx.roundId, gateRec);
     if (!gateRec.pass) {
       const code = gateRec.code ?? def.fail.terminal;
+      logPhaseDone({ prefix: HP, name: def.name, dir: ctx.dir, outcome: { status: "gate_failed", gate: def.gate, reason: gateRec.reason }, write: werr }); // #1346:门败一行(带原因)
       return void await runtime.commit((tx, cur) => ({ status: "running", checkpoint: failTerm(cur.state.checkpoint, def.name, code, `门败 ${def.gate}:${gateRec.reason}`) }), context);
     }
   }
@@ -493,6 +521,10 @@ async function runScriptPhase(def, input, ck, runtime, context) {
   // (DISPATCH skipWhen 既有词;round-report skipped/degraded 两态都进「没做的检查」),
   // 其余 degraded 返回仍记 degraded。
   const rec = { name: def.name, status: degraded ? (degraded.skipped ? "skipped" : "degraded") : "done", attempts: attempt + 1, dur_ms: Math.round(performance.now() - t0), usage: null };
+  // #1346:相位完成一行(数字来自既有工件;降级/跳过带原因)
+  logPhaseDone({ prefix: HP, name: def.name, dir: ctx.dir, durMs: rec.dur_ms,
+    outcome: rec.status === "skipped" ? { status: "skipped", reason: degraded.skipped } : rec.status === "degraded" ? { status: "degraded", reason: degraded.degraded } : { status: "done" },
+    write: werr });
   // ANCHOR_SWEEP 写 finding_exits 入 state(旧步内 ctx.state 直写;v2 面同步回 checkpoint)
   const nextCk = stageDone(ck, rec);
   if (ctx.state.finding_exits != null) nextCk.state = { ...nextCk.state, finding_exits: ctx.state.finding_exits };
@@ -507,6 +539,7 @@ async function runScriptPhase(def, input, ck, runtime, context) {
 async function runClose(input, ck, runtime, context) {
   const ctx = rebuildRoundCtx(input, ck);
   const def = defOf("CLOSE");
+  logPhaseEnter({ prefix: HP, name: "CLOSE", dir: ctx.dir, write: werr }); // #1346
   const rec = { name: "CLOSE", status: "done", attempts: 1, dur_ms: 0, usage: null };
   try {
     await steps.runStage(def, ctx); // 零复制:09-budget.json(breaker 快照)+pkg 校验同字节
@@ -524,6 +557,7 @@ async function runClose(input, ck, runtime, context) {
     // 崩溃恢复重入成功出口时,盘上件为底会带回失败那刻的 stages;stage 恒量=幂等不破;补书挡
     // 防罕见序列(catch 写过 FAILED 后 commit 抛→重试成功 CLOSE)残留 status done+stage FAILED
     writeTerminalRoundState(ctx, { status: "done", stage: "CLOSE", stages: ctx.state.stages });
+    logPhaseDone({ prefix: HP, name: "CLOSE", dir: ctx.dir, outcome: { status: "done" }, write: werr }); // #1346
     await runtime.commit(() => ({
       status: "terminal",
       outcome: { status: "completed", result: { round_id: input.roundId, envelope, dir: ctx.dir, usage: ctx.usage } },
@@ -534,6 +568,7 @@ async function runClose(input, ck, runtime, context) {
     // (v1 failStage 同语义:步已过门但轮终态败,记录面不得留 done);步本身没跑到的
     // 出口(runStage 掷)无记录可改=不造(宁少算)。
     if (ctx.state.stages.at(-1) === rec) rec.status = "failed";
+    logPhaseDone({ prefix: HP, name: "CLOSE", dir: ctx.dir, outcome: { status: "failed", reason: e?.message ?? String(e) }, write: werr }); // #1346
     writeTerminalRoundState(ctx, { status: "failed", stage: "FAILED" });
     const code = ERROR_CODES.includes(e?.code) ? e.code : "infra";
     await runtime.commit(() => ({
@@ -546,6 +581,7 @@ async function runClose(input, ck, runtime, context) {
 // FAILED 书挡(旧终态:工件全保留,replay 可救——v2 面=checkpoint 留全量 stageRecs)
 async function runFailed(input, ck, runtime, context) {
   const ctx = rebuildRoundCtx(input, ck);
+  werr(`${HP} FAILED:终态收口,原因 ${ck.failed?.message ?? "未知"}\n`); // #1346
   if (ck.failed?.code === "model_face") // #355:失败轮台账补行(failTerm 路由面;script 相位门败/步败带 model_face 码时)
     await steps.appendFailureLedger(ctx, ck.failed);
   // #415:健康轮轮中脚本相位失败(步抛/门红,经 failTerm 路由到此)的单一汇聚出口——镜像与
