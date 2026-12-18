@@ -587,8 +587,7 @@ function buildCtx(input, checkpoint) {
 function bootstrapRoundDir(ctx, checkpoint) {
   const stateFile = path.join(ctx.dir, "state.json");
   if (checkpoint.stages.length === 0) {
-    let prior = null;
-    try { prior = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* 无=全新 */ }
+    let prior = readJsonLenient(stateFile); // #1341 返工 P2-2:坏件不再静默当「全新」,stderr 一行留痕(返回值仍 null)
     if (prior && (prior.round_id !== ctx.roundId || (Array.isArray(prior.stages) && prior.stages.length > 0)))
       throw Object.assign(new Error(`rounds/${ctx.roundId} 已存在(同 id 重跑走 replay)`), { code: "bad_round" });
     fs.mkdirSync(ctx.dir, { recursive: true });

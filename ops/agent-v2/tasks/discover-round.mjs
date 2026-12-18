@@ -57,7 +57,7 @@ import { classifyModelError } from "./model-errors.mjs"; // #777:模型失败面
 import { recordShortlistGate } from "./gate-fail-ledger.mjs"; // #1135:SHORTLIST 门评估同族累计记账+升级开票(每轮一行含 pass/other;旁路 fail-soft)
 import { shortlistBenchPromptPath } from "../run-discover.mjs"; // bench SHORTLIST 基准提示词路径(票 #319;函数声明面循环安全:run-discover↔tasks 仅运行时互引)
 import { ARTIFACTS as A, DISCOVER_CANDIDATES_GATE_FAILED_JSON, DISCOVER_CANDIDATES_GATE_FAILED_MD } from "../../pipeline-core/artifacts.mjs"; // #1309:门败候选清单件名单源(d2 读面沿工件名表 A 面,同 enqueue-issues 判例)
-import { writeJsonAtomic } from "../../pipeline-core/artifact-write.mjs"; // #1341:JSON 工件原子写单源(tmp+fsync+rename;坏件改名保留)
+import { readJsonLenient, writeJsonAtomic } from "../../pipeline-core/artifact-write.mjs"; // #1341:宽容读+原子写单源(坏 JSON 打一行 stderr 再回 null;轮工件 tmp+fsync+rename)
 
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
 // 末条 pi.assistant 的 errorMessage(pi-ai formatProviderError 形 "<status>: <body>";#777 分类输入,
@@ -158,8 +158,7 @@ function buildCtx(input, checkpoint) {
 function bootstrapRoundDir(ctx, checkpoint) {
   const stateFile = path.join(ctx.dir, "state.json");
   if (checkpoint.stages.length === 0) {
-    let prior = null;
-    try { prior = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* 无=全新 */ }
+    let prior = readJsonLenient(stateFile); // #1341 返工 P2-2:坏件不再静默当「全新」,stderr 一行留痕(返回值仍 null)
     if (prior && (prior.round_id !== ctx.roundId || (Array.isArray(prior.stages) && prior.stages.length > 0)))
       throw Object.assign(new Error(`rounds/${ctx.roundId} 已存在(同 id 重跑走 replay)`), { code: "bad_round" });
     fs.mkdirSync(ctx.dir, { recursive: true });
@@ -219,7 +218,7 @@ const GATE_FAILED_PHASES = Object.freeze(new Set(["scan", "shortlist"])); // 转
 export function exportGateFailedCandidates(ctx, phase) {
   if (!GATE_FAILED_PHASES.has(phase)) return null; // 后续相位门败不转出(调用面只传 scan/shortlist;防御双保险)
   try {
-    const sh = (() => { try { return JSON.parse(fs.readFileSync(path.join(ctx.dir, A.DISCOVER_SHORTLIST), "utf8")); } catch { return null; } })();
+    const sh = readJsonLenient(path.join(ctx.dir, A.DISCOVER_SHORTLIST)); // #1341 返工 P2-2:坏件打一行(#1309 链下游不再静默零候选)
     const candidates = Array.isArray(sh?.candidates) ? sh.candidates : [];
     if (!candidates.length) return null;
     const doc = { round_id: ctx.roundId, generated_at: new Date().toISOString(), gate_failed_note: GATE_FAILED_NOTE, n: candidates.length, candidates }; // 原样转出(不增不改字段)

@@ -1,5 +1,5 @@
 // artifact-write.test.mjs — #1341 轮工件原子写/宽容读单源契约面(ops/pipeline-core/artifact-write.mjs)。
-// 钉四律:①写 tmp 阶段抛异常 → 旧目标字节原样、目标名下无撕口件、目录不留 .tmp;
+// 钉六律:①写 tmp 阶段抛异常 → 旧目标字节原样、目标名下无撕口件、目录不留 .tmp;
 // ②旧目标在场但坏 JSON → 改名 .corrupt.<UTC 时间戳> 保留(字节与原坏件相同)、stderr 一行、
 // 新件完整可解析;③tmp 名不带 PID——同轮重写就覆盖旧 tmp(同路径串行写,无并发合法形态);
 // ④宽容读:坏 JSON 打一行 stderr 回 null,缺席静默 null。round-state/round-report 接线面由
@@ -70,6 +70,19 @@ test("#1341 tmp 名不带 PID:同轮重写覆盖同名旧 tmp,不留孤儿", () 
     writeFileAtomic(target, "b\n");
     assert.equal(fs.readFileSync(target, "utf8"), "b\n"); // 新写成功
     assert.equal(fs.readdirSync(dir).length, 1); // 旧 tmp 被同路径覆盖,无 PID 后缀孤儿
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1341 返工 P3-2:beforeRename 或 write 在 fd 已开后败 → tmp 不留", () => {
+  const dir = tmpDir();
+  try {
+    const target = path.join(dir, "state.json");
+    // fd 已开、write 败:非 string/Buffer 的 data 参数在 openSync 之后抛 TypeError
+    assert.throws(() => writeFileAtomic(target, 42));
+    assert.equal(fs.readdirSync(dir).length, 0); // tmp 已被收尾删掉
+    // fd 已开且已写完、beforeRename(守卫面)败:同样在「删 tmp 再抛」范内
+    assert.throws(() => writeFileAtomic(target, "x\n", { beforeRename: () => { throw new Error("守卫面败"); } }));
+    assert.equal(fs.readdirSync(dir).length, 0); // tmp 同样不留
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

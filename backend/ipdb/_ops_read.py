@@ -18,13 +18,14 @@ import re
 import threading
 import zipfile
 
-logger = logging.getLogger(__name__)
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
 from . import _ops_store
+
+logger = logging.getLogger(__name__)
 
 _ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)  # 固定时间戳:导出确定性(可回算)
 
@@ -503,9 +504,12 @@ def _read_json_if_exists(path: Path):
         text = path.read_text(encoding="utf-8")
     except OSError:
         return None
+    except UnicodeDecodeError:  # 返工 P1-1(#1341):非法 UTF-8 撕口件也走「在场但坏」,不许穿出变 500
+        logger.warning("工件在场但坏:%s", path)
+        return None
     try:
         return json.loads(text)
-    except (UnicodeDecodeError, ValueError):
+    except ValueError:
         logger.warning("工件在场但坏:%s", path)
         return None
 

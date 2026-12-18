@@ -326,3 +326,18 @@ def test_corrupt_state_json_warns_and_keys_none(ops_env, caplog):
     with caplog.at_level(logging.WARNING, logger="ipdb._ops_read"):
         _ops_read.round_summary("2026-01-01-0000-health")  # 目录不存在=缺席
     assert not [r for r in caplog.records if "工件在场但坏" in r.getMessage()]
+
+
+def test_corrupt_state_json_invalid_utf8_warns_and_keys_none(ops_env, caplog):
+    """#1341 返工(P1-1):非法 UTF-8 字节的撕口件(多字节字符中间截断)也必须
+    走「在场但坏」路径——warning 一条 + 对应键 None,不许 UnicodeDecodeError
+    穿出让整个汇总请求 500。"""
+    import logging
+    state_path = ops_env / "ops" / "rounds" / "2026-12-05-1900-health" / "state.json"
+    state_path.write_bytes(b'{"status": "\xe4\xb8')  # 多字节字符中间撕口
+    with caplog.at_level(logging.WARNING, logger="ipdb._ops_read"):
+        s = _ops_read.round_summary("2026-12-05-1900-health")
+    warns = [r for r in caplog.records if "工件在场但坏" in r.getMessage()]
+    assert len(warns) == 1
+    assert str(state_path) in warns[0].getMessage()
+    assert s["steps_s"] is None and s["status"] is None
