@@ -134,6 +134,9 @@ class URLhausSource(Source):
     # 和浏览器看法不一,拆出的主机不可信,宁少算);IP 行路径(harvest)
     # 零变化。
     has_keys = True
+    # #1371(decisions.md D2):harvest_keys 每行先产 URL 键、收下才派生
+    # 域名键(P2-1 评审,宁少算),不产哈希键。
+    key_types = ("domain", "url")
     # 与 threatfox 同一把密钥(_tokens.py ABUSECH_AUTH_KEY)、同一运营方:
     # 键侧打分算一个证人(#1059)。
     publisher = "abuse.ch"

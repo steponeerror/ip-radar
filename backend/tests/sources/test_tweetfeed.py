@@ -208,3 +208,22 @@ def test_tweetfeed_no_unknown_tags_means_no_summary(tmp_path, caplog):
         assert s.rebuild() == 2
     assert not [r for r in caplog.records
                 if r.name == "ipdb._sources.tweetfeed"]
+
+
+# ── #1371:收割键类型 ⊆ key_types 声明 ──────────────────────────────
+
+def test_harvest_key_types_within_declaration(tmp_path: Path):
+    """#1371 验收 2(decisions.md D2):harvest_keys 产出的键类型集合必须
+    落在类声明 key_types 里;三类各喂一行,声明三类都收得住。"""
+    from ipdb import _revindex
+    rows = (
+        "2025-08-01 00:00:00,r,domain,bad.example.com,#phishing,https://x.com/1\n"
+        "2025-08-01 00:01:00,r,url,http://phish.example/a,#phishing,https://x.com/2\n"
+        f"2025-08-01 00:02:00,r,md5,{'0' * 32},#stealer,https://x.com/3\n"
+    )
+    (tmp_path / "tweetfeed.csv").write_text(rows)
+    s = TweetFeedSource(data_dir=tmp_path)
+    seen = {_revindex.key_type_of(k) for k, _ in s.harvest_keys()}
+    seen.discard(None)
+    assert seen == {"domain", "url", "hash"}
+    assert seen <= set(TweetFeedSource.key_types)

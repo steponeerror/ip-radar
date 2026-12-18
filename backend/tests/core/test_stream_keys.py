@@ -39,6 +39,7 @@ class _KeySrc(CsvSource):
     stale_days = 1
     reliability = 0.8
     has_keys = True
+    key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
 
     def __init__(self, data_dir, rows_by_key=None):
         super().__init__(data_dir)
@@ -217,6 +218,7 @@ class _CountingKeySrc(CsvSource):
     stale_days = 1
     reliability = 0.8
     has_keys = True
+    key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
 
     def __init__(self, data_dir):
         super().__init__(data_dir)
@@ -310,7 +312,8 @@ def test_finish_key_rows_error_emits_terminal_done(tmp_path, monkeypatch,
 
     from ipdb import _registry
 
-    def _boom(key, allowed_sources=None):
+    def _boom(key, allowed_sources=None,
+          enforce_key_types=True):  # #1371:片查恒传 False
         raise RuntimeError("key db exploded")
 
     monkeypatch.setattr(_registry, "lookup_key", _boom)
@@ -401,7 +404,8 @@ def test_duplicate_key_rows_lookup_once_per_unique_key(client, monkeypatch):
     calls = []
     real = _registry.lookup_key
 
-    def _counting(key, allowed_sources=None):
+    def _counting(key, allowed_sources=None,
+              enforce_key_types=True):  # #1371:片查恒传 False
         calls.append(key)
         return real(key, allowed_sources=allowed_sources)
 

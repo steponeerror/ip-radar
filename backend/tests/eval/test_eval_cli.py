@@ -256,6 +256,7 @@ def test_cli_sentinel_keyed_source_dispatches_lookup_key(tmp_path, capsys):
         category = "threat"
         fields = ("marker",)
         has_keys = True
+        key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
         ip_rows = False
 
         def __init__(self, data_dir):
@@ -315,6 +316,7 @@ def test_real_registry_namespace_exposes_lookup_key_delegation(tmp_path):
         category = "threat"
         fields = ("marker",)
         has_keys = True
+        key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
         ip_rows = False
 
         def __init__(self, data_dir):

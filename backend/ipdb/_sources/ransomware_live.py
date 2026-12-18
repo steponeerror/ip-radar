@@ -333,6 +333,9 @@ class RansomwareLiveSource(Source):
     reliability = 0.70
     infra_noise_filter = True   # #531 契约:新威胁源显式声明
     has_keys = True
+    # #1371(decisions.md D2):parse_pattern 五分支认哈希 / URL / 域名
+    # 三种形状(事实包核实,不按当前 feed 构成只写域名)。
+    key_types = ("domain", "url", "hash")
     provenance_tier = "A"       # 发布者自采策展,非聚合(design.md §2.6)
     authoritative_for = ()
     has_related_objects = True

@@ -18,7 +18,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
-from ipdb._source_state import load_disabled, save_disabled
+from ipdb._source_state import (KEY_TYPES, load_state, save_disabled,
+                                save_state)
 from ._evidence import route_record, SCALAR_SLOTS, ASSET_SLOTS
 from ._sources._lmdb import count_path, representative_record
 from ._reserved import is_reserved_addr
@@ -600,6 +601,17 @@ def group_observations(observations) -> list[Group]:
             _merge_mod.group_observations(observations).items()]
 
 
+class KeyTypeDisabled(Exception):
+    """按类型总开关关掉了该键类型(#1371 decisions.md D8):带 key_type
+    属性(路由层转成 403 key_type_disabled 信封,detail 带 {"key_type":
+    ...} 供前端横幅翻类型名)。单查五路由在 recognize 之后路由层判,本
+    异常是 Registry 直调方的拦截面(enforce_key_types=False 时跳过)。"""
+
+    def __init__(self, key_type: str):
+        super().__init__(key_type)
+        self.key_type = key_type
+
+
 class Registry:
     """注册表实例(#556 9b):源表/禁用集/私源名单/策略表 + 锁与缓存。
 
@@ -623,9 +635,18 @@ class Registry:
 
     def __init__(self, sources=(), disabled=frozenset(),
                  private_names=frozenset(), strategies=None,
-                 state_path=None, enqueue=None):
+                 state_path=None, enqueue=None,
+                 key_types_enabled=None):
         self._sources = list(sources)
         self._disabled = frozenset(disabled)
+        # 按类型总开关(#1371,decisions.md D4/D8):None = 全开(状态文件
+        # 块缺失同语义);dict 缺某类型键 = 该类型开。内存态是查询拦截的
+        # 唯一真源(单查路由与批量展开都在父进程,拨动即生效;池 worker
+        # 不重复判,见 _stream._lookup_key_chunk 的 enforce_key_types=False)。
+        self._key_types_enabled = (
+            {t: bool(key_types_enabled.get(t, True)) for t in KEY_TYPES}
+            if key_types_enabled is not None
+            else {t: True for t in KEY_TYPES})
         self._PRIVATE = frozenset(private_names)
         self._strategies = (_default_strategies()
                             if strategies is None else strategies)
@@ -931,6 +952,10 @@ class Registry:
             # 远离下方 reverse_lookup 与 health 组装段;keys_status 恒回
             # 词不抛,/api/sources 不得 500 的约定同上。
             info["keys"] = _strkeys.keys_status(source)
+            # 键类型声明(#1371,decisions.md 接口约定 2):顶层键,按声明
+            # 顺序的 list;前端子页签成员按声明出(没建库也在)。只带键源
+            # 有,其余源回应字节不变。
+            info["key_types"] = list(getattr(source, "key_types", ()) or ())
         return info
 
     def list_sources(self) -> list[dict]:
@@ -1024,6 +1049,36 @@ class Registry:
             except Exception as e:
                 logger.warning(f"{name} enqueue-on-enable failed: {e}")
         return self.source_info(source)
+
+    # ── 按类型总开关(#1371,decisions.md D4/D7/D8)──────────────
+
+    def key_types_state(self) -> dict:
+        """三类型开关内存态快照(测试恢复门与 GET 路由用)。"""
+        with self._state_lock:
+            return dict(self._key_types_enabled)
+
+    def is_key_type_enabled(self, key_type: str) -> bool:
+        """该键类型当前是否可查(未知类型视为开:只拦 domain/url/hash
+        三个声明值,IP 查询永不进这里)。"""
+        with self._state_lock:
+            return self._key_types_enabled.get(key_type, True)
+
+    def set_key_type_enabled(self, key_type: str, enabled: bool) -> dict:
+        """拨按类型总开关:改内存态 → 整文件落盘(与 disabled 块互不
+        抹除,save_state 原子替换)→ 写门失效。不排重建(#1371 D4:
+        开关只拦查询,数据、证据索引、刷新都不动;打开立刻恢复)。
+        与 set_source_enabled 同一把 _state_lock、同一个 state_path
+        回落。返回拨动后的完整三键状态(路由直接回给前端)。"""
+        if key_type not in KEY_TYPES:
+            raise ValueError(f"unknown key type: {key_type}")
+        path = (self._state_path if self._state_path is not None
+                else _paths.source_state_path())
+        with self._state_lock:
+            self._key_types_enabled[key_type] = bool(enabled)
+            save_state(path, disabled=set(self._disabled),
+                       key_types=self._key_types_enabled)
+        self._invalidate_caches()
+        return self.key_types_state()
 
     # --- Public API ---
 
@@ -1176,7 +1231,8 @@ class Registry:
 
     def lookup_key_with_input(self, key: str, *,
                               allowed_sources: frozenset[str] | None = None,
-                              asof: float | None = None) -> tuple[dict, LookupInput, list[Group]]:
+                              asof: float | None = None,
+                              enforce_key_types: bool = True) -> tuple[dict, LookupInput, list[Group]]:
         """非 IP 键查询的证据行出口(A2,任务书 §4.1 b):lookup_key 的
         方法体原样,只改两处 —— fuse 接收 asof(薄包装 lookup_key 不传,
         衰减仍按墙钟);返回 (原字典, inp, group_observations(inp
@@ -1190,6 +1246,14 @@ class Registry:
         # 非哈希键查询不白付这两笔)。键型在这里先认一次,下方哈希分叉
         # 复用同一结果。
         key_info = _keys.recognize(key)
+        # 按类型总开关拦截(#1371,decisions.md D8):认出类型且开关关着
+        # → 抛 KeyTypeDisabled(路由层转 403 信封)。enforce_key_types=
+        # False 只给池 worker 的键行片用(worker 的注册表是 fork 时旧快照
+        # 且 load_db 不重读状态文件,拦截面在父进程 LazyExpansion,不重复
+        # 判;改 _batch_pool 指纹会影响别的调用方,不动)。IP 键不经本方法。
+        if (enforce_key_types and key_info is not None
+                and not self.is_key_type_enabled(key_info.type)):
+            raise KeyTypeDisabled(key_info.type)
         is_hash = key_info is not None and key_info.type == "hash"
         now_ts = time.time() if is_hash else None
         retention_pairs: list = []      # [(源名, 证据行, StatsValue)] 出海过的留档源
@@ -1288,7 +1352,8 @@ class Registry:
                 inp, group_observations(inp.observations))
 
     def lookup_key(self, key: str, *,
-                   allowed_sources: frozenset[str] | None = None) -> dict:
+                   allowed_sources: frozenset[str] | None = None,
+                   enforce_key_types: bool = True) -> dict:
         """非 IP 键查询(伞票 #678 切法一 B2,#981):镜像 collect + fuse
         的两段式,只问有键库(has_keys)的源。没有键库的源不参与、也不
         计数。inp.addr 传 None:非 IP 键没有地址对象,fuse 的 context 走
@@ -1301,7 +1366,8 @@ class Registry:
         A2 薄包装:守卫/取数在 lookup_key_with_input 里,本方法不传 asof
         (衰减仍按墙钟,与拆出前逐字节相同)。"""
         payload, _, _ = self.lookup_key_with_input(
-            key, allowed_sources=allowed_sources)
+            key, allowed_sources=allowed_sources,
+            enforce_key_types=enforce_key_types)
         return payload
 
     def related_objects(self, result: dict, *,
@@ -1839,9 +1905,10 @@ def build_default_registry() -> Registry:
     (对象身份不变——ipdb/__init__ 的 re-export 与 _eval/audit.py 值绑定
     靠同对象,严禁重新赋值)。"""
     sources = _discover_sources(_paths.data_dir())
-    disabled = load_disabled(_paths.source_state_path())
-    inst = Registry(sources=sources, disabled=disabled,
-                    private_names=_load_private_names())   # spec §4:registry 加载时读一次
+    state = load_state(_paths.source_state_path())
+    inst = Registry(sources=sources, disabled=state["disabled"],
+                    private_names=_load_private_names(),   # spec §4:registry 加载时读一次
+                    key_types_enabled=state["key_types"])  # #1371:按类型总开关同源读入
     SOURCE_CATEGORIES.clear()
     SOURCE_CATEGORIES.update({s.name: s.category for s in sources})
     _merge_mod.SOURCE_RELIABILITY.clear()
@@ -2004,6 +2071,19 @@ def set_source_enabled(name: str, enabled: bool) -> dict:
     return default.set_source_enabled(name, enabled)
 
 
+def set_key_type_enabled(key_type: str, enabled: bool) -> dict:
+    """按类型总开关(#1371):模块级转发,照上方 set_source_enabled。"""
+    return default.set_key_type_enabled(key_type, enabled)
+
+
+def key_types_state() -> dict:
+    return default.key_types_state()
+
+
+def is_key_type_enabled(key_type: str) -> bool:
+    return default.is_key_type_enabled(key_type)
+
+
 def load_db() -> None:
     default.load_db()
 
@@ -2018,16 +2098,20 @@ def collect(ip: str, addr=None, *,
 
 
 def lookup_key(key: str, *,
-               allowed_sources: frozenset[str] | None = None) -> dict:
-    return default.lookup_key(key, allowed_sources=allowed_sources)
+               allowed_sources: frozenset[str] | None = None,
+               enforce_key_types: bool = True) -> dict:
+    return default.lookup_key(key, allowed_sources=allowed_sources,
+                              enforce_key_types=enforce_key_types)
 
 
 def lookup_key_with_input(key: str, *,
                           allowed_sources: frozenset[str] | None = None,
-                          asof: float | None = None) -> tuple[dict, LookupInput, list[Group]]:
+                          asof: float | None = None,
+                          enforce_key_types: bool = True) -> tuple[dict, LookupInput, list[Group]]:
     """模块级转发(照上方 lookup_key):给端点用,不另建注册表实例。"""
     return default.lookup_key_with_input(key, allowed_sources=allowed_sources,
-                                         asof=asof)
+                                         asof=asof,
+                                         enforce_key_types=enforce_key_types)
 
 
 def lookup_with_input(ip: str, allowed_sources: frozenset[str] | None = None, *,

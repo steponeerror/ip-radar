@@ -8,7 +8,7 @@ import logging
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import urlparse
 
 import lmdb
@@ -222,6 +222,13 @@ class SourceBase:
     # 消费 = _registry 启动灌装 _logodds.SOURCE_PUBLISHERS(键侧计分去重 +
     # 评估侧同运营方分组);校验在 _registry._apply_publishers。
     publisher: str = ""
+    # 键类型声明(#1371,decisions.md D2 / 接口约定 1):带证据索引的源
+    # 声明自己出哪几类非 IP 键,消费三处 —— ①状态面 —— Registry.
+    # source_info 顶层 key_types 带给 /api/sources(前端子页签按声明出
+    # 行);②建库对账 —— _strkeys.stage_keys 遇声明外类型记 WARNING
+    # (键照常入库,证据不灭失);③查询面 —— 按类型总开关按声明类型
+    # 拦截。取值只许 domain / url / hash,顺序固定 domain → url → hash。
+    key_types: ClassVar[tuple[str, ...]] = ()
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -233,6 +240,30 @@ class SourceBase:
             raise TypeError(
                 f"{cls.__name__}: ip_rows=False (key-only source) requires "
                 f"has_keys=True")
+        # 键类型声明守卫(#1371):has_keys 与 key_types 必须同有同无,
+        # 值合法且有序 —— 声明是前端子页签成员的依据(决定记录 D2),
+        # 半态/错序都按带病登记处理,类创建处即炸。顺序校验 = 声明必须
+        # 等于它在 domain→url→hash 固定序上的子序列(不是任意排列)。
+        kt = tuple(getattr(cls, "key_types", ()) or ())
+        if getattr(cls, "has_keys", False) and not kt:
+            raise TypeError(
+                f"{cls.__name__}: has_keys=True requires a non-empty "
+                f"key_types declaration (#1371)")
+        if kt and not getattr(cls, "has_keys", False):
+            raise TypeError(
+                f"{cls.__name__}: key_types declared but has_keys is "
+                f"False (#1371)")
+        if kt:
+            allowed = ("domain", "url", "hash")
+            unknown = [t for t in kt if t not in allowed]
+            if unknown:
+                raise TypeError(
+                    f"{cls.__name__}: unknown key_types value(s) "
+                    f"{unknown}; allowed: {allowed}")
+            if kt != tuple(t for t in allowed if t in kt):
+                raise TypeError(
+                    f"{cls.__name__}: key_types {kt} out of fixed order "
+                    f"domain -> url -> hash (#1371)")
 
     def __init__(self, data_dir: Path):
         self._data_dir = data_dir

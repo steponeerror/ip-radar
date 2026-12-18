@@ -33,13 +33,17 @@ def _progress_event(done, total):
 
 
 def _done_event(invalid_lines, ipv6_unsupported, *, recognized=None,
-                error=None, code=None, csv_truncated_lines=None):
+                error=None, code=None, csv_truncated_lines=None,
+                key_type_disabled=None):
     """done 终态事件:无错只带三个基础键;出错追 error(裸字符串)与
     code(语义码),两者必须同给或同不给。键插入顺序与旧手写字面量
     一致,orjson 输出字节不变。recognized 不为 None 时插在
     ipv6_unsupported 之后、error/code 之前(#678 契约 §2;纯 IP 批次
     恒 None,字节不变)。csv_truncated_lines(#991)同模式:仅 CSV
-    上传且有余列被忽略的行时非 None,插在 recognized 之后。"""
+    上传且有余列被忽略的行时非 None,插在 recognized 之后。
+    key_type_disabled(#1371,decisions.md D8)同模式:仅批量里有被按
+    类型总开关关掉的键行时非 None,插在 csv_truncated_lines 之后、
+    error/code 之前;纯 IP 批恒 None,字节不变。"""
     if (error is None) != (code is None):
         raise ValueError("done 事件:error 与 code 必须同时给或同时不给")
     evt = {"type": "done", "invalid_lines": invalid_lines,
@@ -48,6 +52,8 @@ def _done_event(invalid_lines, ipv6_unsupported, *, recognized=None,
         evt["recognized"] = recognized
     if csv_truncated_lines is not None:
         evt["csv_truncated_lines"] = csv_truncated_lines
+    if key_type_disabled is not None:
+        evt["key_type_disabled"] = key_type_disabled
     if error is not None:
         evt["error"] = error
         evt["code"] = code
@@ -87,8 +93,12 @@ def _lookup_key_chunk(keys, allowed):
     _batch_pool._ensure_fresh_registry()
     for idx, key in keys:
         if key.value not in seen:
+            # #1371:enforce_key_types=False——池 worker 的注册表是 fork 时
+            # 旧快照,load_db 也不重读状态文件,拦截面在父进程
+            # LazyExpansion,这里不重复判(开关状态以父进程为唯一真源)。
             seen[key.value] = _registry.lookup_key(
-                key.value, allowed_sources=allowed)
+                key.value, allowed_sources=allowed,
+                enforce_key_types=False)
         d = dict(seen[key.value])
         d["key_type"] = key.type
         d["raw"] = key.raw
@@ -156,6 +166,7 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
                 recognized=expansion.recognized or None,
+                key_type_disabled=getattr(expansion, "key_type_disabled", None) or None,
                 error=str(e) or type(e).__name__,
                 code=ErrorCode.internal.value)) + b"\n")
             return
@@ -167,7 +178,8 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
                + b"\n")
     yield (orjson.dumps(_done_event(expansion.invalid, expansion.ipv6,
                                     recognized=expansion.recognized,
-                                    csv_truncated_lines=csv_truncated_lines))
+                                    csv_truncated_lines=csv_truncated_lines,
+                                    key_type_disabled=getattr(expansion, "key_type_disabled", None) or None))
            + b"\n")
 
 
@@ -218,7 +230,8 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
     if total == 0:
         yield orjson.dumps(
             _done_event(expansion.invalid, expansion.ipv6,
-                        csv_truncated_lines=csv_truncated_lines)) + b"\n"
+                        csv_truncated_lines=csv_truncated_lines,
+                        key_type_disabled=getattr(expansion, "key_type_disabled", None) or None)) + b"\n"
         return
 
     pool = _batch_pool.get_pool()
@@ -245,6 +258,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
                 recognized=expansion.recognized or None,
+                key_type_disabled=getattr(expansion, "key_type_disabled", None) or None,
                 error=str(e) or type(e).__name__,
                 code=ErrorCode.internal.value)) + b"\n")
             return
@@ -255,7 +269,8 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
             return
         yield (orjson.dumps(
             _done_event(expansion.invalid, expansion.ipv6,
-                        csv_truncated_lines=csv_truncated_lines)) + b"\n")
+                        csv_truncated_lines=csv_truncated_lines,
+                        key_type_disabled=getattr(expansion, "key_type_disabled", None) or None)) + b"\n")
         return
 
     # Pooled path: chunk the lazy generator with an in-flight window of at
@@ -337,6 +352,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
             yield (orjson.dumps(_done_event(
                 expansion.invalid, expansion.ipv6,
                 recognized=expansion.recognized or None,
+                key_type_disabled=getattr(expansion, "key_type_disabled", None) or None,
                 error=str(e) or type(e).__name__,
                 code=ErrorCode.internal.value)) + b"\n")
             return
@@ -346,6 +362,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
         yield (orjson.dumps(_done_event(
             expansion.invalid, expansion.ipv6,
             recognized=expansion.recognized or None,
+            key_type_disabled=getattr(expansion, "key_type_disabled", None) or None,
             error=str(e) or type(e).__name__,
             code=ErrorCode.internal.value)) + b"\n")
         return
@@ -366,4 +383,5 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
         return
     yield orjson.dumps(
         _done_event(expansion.invalid, expansion.ipv6,
-                        csv_truncated_lines=csv_truncated_lines)) + b"\n"
+                        csv_truncated_lines=csv_truncated_lines,
+                        key_type_disabled=getattr(expansion, "key_type_disabled", None) or None)) + b"\n"

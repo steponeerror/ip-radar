@@ -67,3 +67,82 @@ def test_set_source_enabled_bumps_version(tmp_path):
     assert inst.version() == v0 + 1
     inst.set_source_enabled("t", True)
     assert inst.version() == v0 + 2
+
+
+# ── #1371:按类型总开关(set_key_type_enabled / key_types_state)──────
+
+def _mk_reg(tmp_path, **kw):
+    from ipdb._registry import Registry
+
+    class _S:
+        name = "t"
+
+        def health(self):
+            from ipdb._types import SourceHealth
+            return SourceHealth(name=self.name, loaded=True, record_count=0,
+                                last_updated=None, is_stale=False)
+
+    return Registry(sources=[_S()], state_path=tmp_path / "state.json",
+                    enqueue=kw.pop("enqueue", lambda n: None), **kw)
+
+
+def test_key_types_default_all_enabled(tmp_path):
+    inst = _mk_reg(tmp_path)
+    assert inst.key_types_state() == {"domain": True, "url": True,
+                                      "hash": True}
+    assert inst.is_key_type_enabled("url") is True
+
+
+def test_set_key_type_enabled_persists_and_round_trips(tmp_path):
+    """#1371 任务书 2.3:改内存态 + 整文件落盘;新实例从同一文件读回
+    同一状态(disabled 块共存不互抹)。"""
+    inst = _mk_reg(tmp_path)
+    inst.set_disabled({"t"})
+    out = inst.set_key_type_enabled("url", False)
+    assert out == {"domain": True, "url": False, "hash": True}
+    assert inst.is_key_type_enabled("url") is False
+    from ipdb._source_state import load_state
+    st = load_state(tmp_path / "state.json")
+    assert st["disabled"] == {"t"}                    # 另一块不丢
+    assert st["key_types"]["url"] is False
+    inst2 = _mk_reg(tmp_path, key_types_enabled=st["key_types"])
+    assert inst2.is_key_type_enabled("url") is False
+
+
+def test_set_key_type_enabled_bumps_version_and_skips_rebuild(tmp_path):
+    """照 test_set_source_enabled_bumps_version / _enqueues 各一条:
+    写门失效(version 加一),不排重建(decisions.md D4:开关只拦查询)。"""
+    enqueued = []
+    inst = _mk_reg(tmp_path, enqueue=enqueued.append)
+    v0 = inst.version()
+    inst.set_key_type_enabled("hash", False)
+    assert inst.version() == v0 + 1
+    inst.set_key_type_enabled("hash", True)
+    assert inst.version() == v0 + 2
+    assert enqueued == []                             # 不触发重建
+
+
+def test_set_key_type_enabled_unknown_type_raises(tmp_path):
+    import pytest
+    inst = _mk_reg(tmp_path)
+    with pytest.raises(ValueError, match="unknown key type"):
+        inst.set_key_type_enabled("ipv4", False)
+
+
+def test_lookup_key_with_input_blocked_by_switch(tmp_path):
+    """#1371 验收 4 前置:类型关着 → KeyTypeDisabled(带 key_type 属性);
+    enforce_key_types=False 跳过(池 worker 口径)。"""
+    import pytest
+    from ipdb._registry import KeyTypeDisabled
+    inst = _mk_reg(tmp_path)
+    inst.set_key_type_enabled("url", False)
+    with pytest.raises(KeyTypeDisabled) as ei:
+        inst.lookup_key_with_input("http://evil.example/p")
+    assert ei.value.key_type == "url"
+    # enforce=False:worker 不重复判
+    inst.lookup_key_with_input("http://evil.example/p",
+                               enforce_key_types=False)
+    # 域名照常(只拦关掉的类型)
+    inst.lookup_key_with_input("evil.example")
+    inst.set_key_type_enabled("url", True)
+    inst.lookup_key_with_input("http://evil.example/p")

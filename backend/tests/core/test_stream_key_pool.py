@@ -396,7 +396,8 @@ def test_key_chunk_pool_worker_follows_epoch_rotation(monkeypatch):
     monkeypatch.setattr(_registry, "load_db", _fake_load_db)
 
     monkeypatch.setattr(_registry, "lookup_key",
-                        lambda k, allowed_sources=None: {"gen": gen["n"]})
+                        lambda k, allowed_sources=None,
+                               enforce_key_types=True: {"gen": gen["n"]})  # #1371:片查恒传 False
 
     class _Key:
         value = "evil.example"

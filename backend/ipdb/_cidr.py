@@ -26,15 +26,20 @@ class LazyExpansion:
             （Q4，spec 2026-08-23 §4.1）——v6 行现已进展开计划。
         recognized: 非 IP 键行数（域名 / URL / 哈希，#678 B3 契约 §2 done
             事件的 `recognized` 键来源）。
+        key_type_disabled: 按类型总开关关掉的键行数（#1371，decisions.md
+            D8：不发 row、不计 total、不占序号，口径同 invalid；done 事件
+            的 `key_type_disabled` 键来源，>0 才出现）。
     """
 
-    __slots__ = ("total", "invalid", "ipv6", "recognized", "_plan")
+    __slots__ = ("total", "invalid", "ipv6", "recognized",
+                 "key_type_disabled", "_plan")
 
     def __init__(self, lines):
         self.total = 0
         self.invalid = 0
         self.ipv6 = 0
         self.recognized = 0
+        self.key_type_disabled = 0
         self._plan = []  # list of ("ip", str) | ("cidr", net) | ("key", _keys.Key)
         for raw in lines:
             line = raw.strip()
@@ -73,9 +78,18 @@ class LazyExpansion:
         解析的行走不到这里——IP 路径字节不变。"""
         key = _keys.recognize(line)  # line 已 strip（__init__ 入口）
         if key is not None:
-            self.recognized += 1
-            self.total += 1
-            self._plan.append(("key", key))
+            # 按类型总开关拦截(#1371,decisions.md D8):认出但该类型关着
+            # → 不进 plan / total、不占 idx,只计数(与 invalid 同口径)。
+            # 拦截面在父进程展开计划(内存态是唯一真源,拨动即生效);惰性
+            # import:_cidr 被池 worker fork 前后共用,顶层引 _registry
+            # 有环风险。IP 行走不到这里,ipv4/ipv6 永不被拦。
+            from ipdb import _registry
+            if not _registry.is_key_type_enabled(key.type):
+                self.key_type_disabled += 1
+            else:
+                self.recognized += 1
+                self.total += 1
+                self._plan.append(("key", key))
         else:
             self.invalid += 1
 

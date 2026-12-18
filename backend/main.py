@@ -5,6 +5,7 @@ import io
 import ipaddress
 import json
 import logging
+from typing import Literal
 import math
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
@@ -72,7 +73,7 @@ from ipdb._api_models import (
     AckOut, ApiKeyCreateIn, ApiKeyCreatedOut, ApiKeyOut, ApiKeyPatchIn,
     BatchOut, DbStatusOut,
     ErrorEnvelope, EvalDetailOut, EvalJobAcceptedOut, EvalModelOut,
-    EvalOverviewOut, LookupResultOut, OpsAgentConfigIn, OpsAgentConfigOut,
+    EvalOverviewOut, LookupResultOut, KeyTypesStateOut, OpsAgentConfigIn, OpsAgentConfigOut,
     AlertChannelPutIn, AlertChannelsOut, AlertChannelTestOut,
     LarkCallbackOut, LarkAppTestOut,
     LarkAppCredentialsIn,
@@ -193,6 +194,26 @@ _cold_gate = _coldstart.ColdStartGate(
 
 class SourceEnabledPatch(BaseModel):
     enabled: bool
+
+
+class KeyTypePatchIn(BaseModel):
+    """PATCH /api/sources/key-types 请求体(#1371,decisions.md 接口约定
+    3):type 不在三值里 → 422 validation_error 信封(Literal 由 FastAPI
+    自动校验)。"""
+    type: Literal["domain", "url", "hash"]
+    enabled: bool
+
+
+def _ensure_key_type_enabled(key_type: str) -> None:
+    """按类型总开关拦截面(#1371,decisions.md D8):单查五路由在 recognize
+    之后路由层判(唯一拦截面;Registry 的 KeyTypeDisabled 是直调方
+    防线,这里不两处都做转换)。关着 → 403 key_type_disabled 信封,
+    detail 带 {"key_type": ...} 供前端横幅翻类型名。"""
+    if not _ipdb_registry.is_key_type_enabled(key_type):
+        raise ApiError(
+            ErrorCode.key_type_disabled,
+            f"{key_type} queries are disabled by the site administrator",
+            detail={"key_type": key_type})
 
 
 def require_ready():
@@ -1518,6 +1539,9 @@ async def lookup_by_domain(request: Request):
     if key.type == "hash":
         raise ApiError(ErrorCode.invalid_key,
                        "hash keys have no hostname")
+    # #1371:按类型总开关——by-domain 按域名类型判(decisions.md 接口约定
+    # 4:输入是 URL 也算域名查询),输入不判 url 开关。
+    _ensure_key_type_enabled("domain")
     offset, limit, exclude = _reverse_paging(request)
     domain, why = _ipdb_revindex.host_registrable(key.type, key.value)
     if why != "ok" or domain is None:
@@ -1564,6 +1588,10 @@ async def lookup_related(request: Request):
     target = _ipdb_related.recognize_target(q)
     if target is None:
         raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
+    # #1371:按类型总开关——按识别出的目标类型判;ipv4/ipv6 永不拦
+    # (decisions.md 接口约定 4)。
+    if target.type not in ("ipv4", "ipv6"):
+        _ensure_key_type_enabled(target.type)
     kind = request.query_params.get("kind")
     if kind is None:
         # 概览模式不带翻页参数(每组固定回一页前 20 条);带了就拒,
@@ -1878,6 +1906,7 @@ async def lookup_by_key(request: Request):
         key = _ipdb_keys.recognize(q)
         if key is None:
             raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
+        _ensure_key_type_enabled(key.type)   # #1371:按类型总开关(403)
         # 键库读走线程(与 IP 单查同款,不堵事件循环)
         result = await asyncio.to_thread(_ipdb_registry.lookup_key, key.value,
                                          allowed_sources=scope)
@@ -2037,6 +2066,7 @@ async def stix_by_key(request: Request):
     key = _ipdb_keys.recognize(q)
     if key is None:
         raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
+    _ensure_key_type_enabled(key.type)   # #1371:按类型总开关(403)
     # 键库读走线程(与 lookup_by_key 同款,不堵事件循环)
     result = await asyncio.to_thread(_ipdb_registry.lookup_key, key.value,
                                      allowed_sources=_scope_fset(request))
@@ -2151,6 +2181,7 @@ async def stix_bundle_by_key(request: Request):
         key = _ipdb_keys.recognize(q)
         if key is None:
             raise ApiError(ErrorCode.invalid_key, f"unrecognized key: {q}")
+        _ensure_key_type_enabled(key.type)   # #1371:按类型总开关(403)
         result, inp, groups = await asyncio.to_thread(
             _ipdb_registry.lookup_key_with_input, key.value,
             allowed_sources=scope)
@@ -2198,6 +2229,26 @@ async def list_sources_route():
         v = _ev.get(it["name"])
         it["eval"] = {"verdict": v["verdict"], "at": v["at"]} if v else None
     return items
+
+
+@app.get("/api/sources/key-types", response_model=KeyTypesStateOut,
+          dependencies=[*_ADMIN_DEPS],
+          responses=_ERRS_422_500)
+async def get_key_types_route():
+    """按类型总开关读面(#1371,decisions.md 接口约定 3):三键齐全、
+    bool;状态块缺失 = 全开。声明在 /api/sources/{name} 之前——否则
+    PATCH 会被动态段吃掉(Starlette 按声明序匹配,同 by-domain 注释)。"""
+    return {"enabled": _ipdb_registry.key_types_state()}
+
+
+@app.patch("/api/sources/key-types", response_model=KeyTypesStateOut,
+           dependencies=[*_ADMIN_DEPS],
+           responses=_ERRS_422_500)
+async def set_key_type_route(patch: KeyTypePatchIn):
+    """拨按类型总开关(#1371,decisions.md D4/D8):立刻生效、不排重建
+    (开关只拦查询,数据与刷新不动);回拨动后的完整状态。"""
+    return {"enabled": await asyncio.to_thread(
+        _ipdb_registry.set_key_type_enabled, patch.type, patch.enabled)}
 
 
 @app.patch("/api/sources/{name}", response_model=SourceInfoOut,

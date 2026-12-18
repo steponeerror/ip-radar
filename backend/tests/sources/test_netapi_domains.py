@@ -431,3 +431,15 @@ def test_end_to_end_rebuild_query_and_registry_lookup(tmp_path):
               for d in cls["sources"]}
     assert "netapi_domains" in voters
     assert res["threat"] and res["threat"]["verdict"] == "malicious"
+
+
+# ── #1371:收割键类型 ⊆ key_types 声明 ──────────────────────────────
+
+def test_harvest_key_types_within_declaration(tmp_path):
+    """#1371 验收 2(decisions.md D2):harvest_keys 产出的键类型集合必须
+    落在类声明 key_types 里(类型判定权威 = _revindex.key_type_of)。"""
+    from ipdb import _revindex
+    src = _write(tmp_path)
+    seen = {_revindex.key_type_of(k) for k, _ in src.harvest_keys()}
+    seen.discard(None)
+    assert seen <= set(NetapiDomainsSource.key_types)

@@ -46,6 +46,8 @@ FROZEN = {
     ("GET", "/api/stix"): "keyed",   # #678 B4:键 STIX 导出(同鉴权面)
     ("GET", "/api/stix/bundle"): "keyed",   # A2:新模型 bundle 导出(同鉴权面)
     ("GET", "/api/db-status"): "open-status",
+    ("GET", "/api/sources/key-types"): "admin",   # #1371:按类型总开关读改面
+    ("PATCH", "/api/sources/key-types"): "admin",
     ("GET", "/api/sources"): "admin",
     ("PATCH", "/api/sources/{name}"): "admin",
     ("POST", "/api/sources/{name}/update"): "admin",

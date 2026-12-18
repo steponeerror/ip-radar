@@ -258,12 +258,19 @@ def registry_snapshot_restore():
     可观测行为逐点等价。构造全新实例留作个别测试的逃生口。"""
     from ipdb import _registry
     snap = (_registry.sources(), _registry.disabled_names(),
-            _registry.private_source_names(), _registry.strategies())
+            _registry.private_source_names(), _registry.strategies(),
+            _registry.key_types_state())
     yield
     _registry.install_sources(snap[0])
     _registry.set_disabled(snap[1])
     _registry.set_private_names(snap[2])
     _registry.swap_strategies(snap[3])
+    # #1371:按类型总开关也逐测还原(内存态是查询拦截唯一真源);只在
+    # 有拨动时才写回,不白落盘。
+    _cur = _registry.key_types_state()
+    for _t, _on in snap[4].items():
+        if _cur.get(_t) != _on:
+            _registry.set_key_type_enabled(_t, _on)
 
 
 _DNS_DEFAULT_MODULES = ("ipdb._dns_round", "ipdb._dns_obs")

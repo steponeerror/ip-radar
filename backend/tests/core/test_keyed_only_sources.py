@@ -53,6 +53,7 @@ class _KeyedOnlySource(Source):
     category = "threat"
     fields = ("marker",)
     has_keys = True
+    key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
     ip_rows = False
 
     def __init__(self, data_dir, keys=()):
@@ -78,6 +79,7 @@ class _MixedSource(Source):
     category = "threat"
     fields = ("marker",)
     has_keys = True
+    key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
 
     def __init__(self, data_dir, ips=("1.2.3.4",), keys=("a.example",)):
         super().__init__(Path(data_dir))
@@ -109,6 +111,45 @@ def test_ip_rows_false_requires_has_keys():
             fields = ("marker",)
             ip_rows = False            # 声明没有 IP 行
             has_keys = False           # 却又没有键库 ── 不许
+
+
+def test_has_keys_requires_key_types_declaration():
+    """#1371 守卫(decisions.md D2):has_keys=True 而不声明 key_types
+    → 类创建处 TypeError;反向(声明了 key_types 却没有键库)同样炸;
+    非法值与乱序也炸(声明是前端子页签成员依据,序固定 domain→url→hash)。"""
+    with pytest.raises(TypeError, match="requires a non-empty key_types"):
+        class _NoDecl(Source):
+            name = "nodecl"
+            filename = "nodecl.csv"
+            url = ""
+            fields = ("marker",)
+            has_keys = True            # 缺 key_types 声明 ── 不许
+
+    with pytest.raises(TypeError, match="key_types declared but has_keys"):
+        class _DeclNoKeys(Source):
+            name = "declnokeys"
+            filename = "declnokeys.csv"
+            url = ""
+            fields = ("marker",)
+            key_types = ("domain",)    # 却又没有键库 ── 不许
+
+    with pytest.raises(TypeError, match="unknown key_types value"):
+        class _BadValue(Source):
+            name = "badvalue"
+            filename = "badvalue.csv"
+            url = ""
+            fields = ("marker",)
+            has_keys = True
+            key_types = ("domain", "ip")
+
+    with pytest.raises(TypeError, match="out of fixed order"):
+        class _BadOrder(Source):
+            name = "badorder"
+            filename = "badorder.csv"
+            url = ""
+            fields = ("marker",)
+            has_keys = True
+            key_types = ("url", "domain")   # 乱序 ── 不许
 
 
 # ── 重建:主路径冒烟 + 键车道守卫 ────────────────────────────
@@ -344,6 +385,7 @@ def test_ip_rows_declaration_inheritance_rules():
         fields = ("marker",)
         ip_rows = False
         has_keys = True
+        key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
 
     with pytest.raises(TypeError, match="requires has_keys=True"):
         class _ChildRelaxes(_Parent):
@@ -351,6 +393,7 @@ def test_ip_rows_declaration_inheritance_rules():
 
     class _ChildKeeps(_Parent):
         has_keys = True
+        key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
 
     class _ChildInherits(_Parent):
         pass
