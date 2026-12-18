@@ -131,6 +131,13 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                    help="键证据记分卡(#1012):对池内带键源按源×键型出重合/独占/"
                         "时效/良性清单命中读数(只读证据索引,不跑融合,不写文件,"
                         "不设线)")
+    p.add_argument("--keyed-verdict-readout", action="store_true",
+                   help="人手核对读数(#1030 E4a):读 key_verdicts.jsonl 按"
+                        "源×键型出格读数(只读裁决文件,不碰证据索引、不跑"
+                        "融合、不抓任何链接;文件空/缺 → 全部格「等人手样本」)")
+    p.add_argument("--keyed-verdict-file", default=None, metavar="PATH",
+                   help="裁决文件路径覆盖(缺省=包内 key_verdicts.jsonl;"
+                        "测试/夹具面)")
     p.add_argument("--asof", type=int, default=None,
                    help="记分卡计算首见天数用的时钟,epoch 秒;缺省取启动时刻")
     p.add_argument("--matrix-scan", action="store_true",
@@ -209,6 +216,8 @@ class EvalConfig:
     exclusive: str | None
     keyed_overlap: str | None             # --keyed-overlap(#1012 E0)
     keyed_scorecard: bool                 # --keyed-scorecard(#1012 E1)
+    keyed_verdict_readout: bool           # --keyed-verdict-readout(#1030 E4a)
+    keyed_verdict_file: str | None        # --keyed-verdict-file 路径覆盖
     asof: int | None                      # 记分卡首见天数时钟(epoch 秒;None = 启动时刻)
     matrix_scan: bool
     quality_contract: bool

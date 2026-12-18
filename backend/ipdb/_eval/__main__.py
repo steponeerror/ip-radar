@@ -1064,6 +1064,25 @@ def main(argv=None):
             print(_ke.overlap_text(res))
         return
 
+    # ── --keyed-verdict-readout(#1030 E4a / #1403)──────────
+    # 只读裁决文件(key_verdicts.jsonl,路径已定;首批行——E0 试核批 10 条——随后续并入票入仓,票号待开),
+    # 不碰证据索引、不跑融合、不抓任何链接 → 前置于 load_db(--keyed-scorecard 同律)。
+    if cfg.keyed_verdict_readout:
+        from . import key_verdicts as _kv
+        try:
+            res = _kv.readout(cfg.keyed_verdict_file or _kv.VERDICTS_FILE)
+        except (OSError, ValueError) as e:
+            # 裁决文件损坏 / 是目录等:--json 下不许裸栈(--keyed-scorecard 同律,评审 P3-6)
+            if cfg.json:
+                _json_error("bad_verdict_file", str(e), _JSON_HINT, rc=2)
+            print(str(e), file=sys.stderr)
+            sys.exit(2)
+        if cfg.json:
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+        else:
+            print(_kv.readout_text(res))
+        return
+
     # ── --keyed-verdict-worklist(#1404 E4b)──────────────────────
     # 只读证据索引与原始文件,不调 load_db()(与 --keyed-scorecard 同缝);
     # 零网络调用 —— 系统永远不抓链接,出处页由核对人自己打开(Q18/任务书)。
