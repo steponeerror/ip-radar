@@ -36,6 +36,7 @@ const ASSET_LABEL_KEYS: Record<string, string> = {
   is_vpn: "asset.is_vpn",
   carrier: "asset.carrier",
   is_anycast: "asset.is_anycast",
+  is_mobile: "asset.is_mobile",
 };
 
 // Classification keys that ALSO appear as asset keys — when a classification

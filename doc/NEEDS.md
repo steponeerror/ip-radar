@@ -17,7 +17,7 @@
 | carrier / is_isp 出中国段 | 2026-10-10 | 已立项(2026-11-18 用户裁「都进」) | 无免费全球批量源(2026-10-10 两轮查证);2026-11-17 复查维持商业面无门。2026-11-18 裁:gaoyifan/china-operator-ip 立项(MIT 日更,BGP 实际宣告派生=独立上游,与 cn_isp 的 APNIC 登记系互证;附带运营商 ASN 面;ispip.clang.cn 非新候选=cn_isp 上游本体,cn_isp.py:17 钉死,rrsi 聚合表命名误判防重犯);metowolf/iplist 有条件立项低优先(只取 ISP 六文件做第三链路互证,数据面许可空白注记待查人裁);chnroutes2 有条件立项低优先(CC-BY-SA 版本自相矛盾注记;补 CN 地理非 ISP 细分,BGP 双采集器互证) |
 | netlas-free-iocs 观察位 | 2026-11-17 | open(观察) | CC0、86MB、ip 列现成,但宣称日更实测停于 2026-10-28(3 周);2026-11-17 用户裁:观察两周,12-01 复查 Last-Modified,恢复且持续才立项,再停划掉 |
 | openasn 观察位(ASN 业务类型第二票) | 2026-11-18 | open(观察) | RouteViews+ipverse+人策修正派生(≠InsightFlare 的 RIPE 系),CC0,带 IP 级 verdict 面;但发布管线连红 4 周停于 2026-10-21,观察同 netlas 模式:复绿(连续 ≥2 次 nightly 成功、latest build_id 前进)即入队 |
-| is_mobile | 2026-10-10 | open | 无槽;商业专属(2026-10-10 查证) |
+| is_mobile | 2026-10-10 | closed | 已闭:jp_mobile_carriers 接入(#1178,2026-12-18 所有者裁接上游 chromsh/japan-mobile-career-ip-address;接前为无槽幻影轴,2026-10-10 查证商业专属) |
 | vulnerable-system / misconfiguration(词表死槽) | 2026-10-10 | open | 唯一已知路径 = 类 7 扫描数据(见下,已确认无免费源) |
 | IP 的开放端口/服务指纹/TLS | 2026-10-10 | open(无免费源确认) | 2026-10-18 重扫:Rapid7 Open Data 已转 commercial Sonar Data(个人研究者出局+禁对外派生应答);2026-11-17 全查关行:scans.io 免登录面只剩 2021 论文档,Censys/Sonar 登录墙+明文非商用+TB 级与小机不兼容——免费批量源已确认无(2026-11-17 核验,docs 仓 research);新源冒头再开新行 |
 | TLD 权威服务器 | 2026-10-10 | 已立项(2026-11-17 用户裁) | 免 CZDS 路径实测:root.zone 每日直下 internic.net 2.2MB(serial 2026111700),含全部 TLD 权威 NS 名+IP,无限制性条款——唯一零条件候选,走 add-intel-source 立项 |

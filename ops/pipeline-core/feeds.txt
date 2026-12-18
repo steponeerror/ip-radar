@@ -203,3 +203,7 @@ https://raw.githubusercontent.com/InsightFlare/asn-blocklist/main/dist/hosting.t
 # ── DNS / 根域 ──────────────────────────────────────────────
 https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md # dns_public
 https://www.internic.net/domain/named.root # root_servers
+https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/docomo.json # jp_mobile_carriers
+https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/au.json # jp_mobile_carriers
+https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/softbank.json # jp_mobile_carriers
+https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/rakuten.json # jp_mobile_carriers

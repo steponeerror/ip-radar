@@ -63,6 +63,7 @@ OLD_CATEGORIES = {
     "ransomware_live": "threat",   # 2026-12-09 Ransomware.live TAXII 勒索团伙归属(#1017,自采策展非 derived)
     "threatbook_aiagent": "threat",   # 2026-12-10 ThreatBook Artex/CyberStrikeAI 主机情报(#1020,厂商策展非 derived)
     "offensive_agency": "threat",     # 2026-12-18 offensive.agency 暴露实例(#1350,第一手观测非 derived)
+    "jp_mobile_carriers": "asset",   # 2026-12-18 日本四大运营商移动网段(#1178,is_mobile 轴首个生产者)
 }
 OLD_RELIABILITY = {
     "ipinfo_lite": 0.95, "iptoasn": 0.90, "cn_isp": 0.85, "geolite_city": 0.85,
@@ -118,6 +119,7 @@ OLD_RELIABILITY = {
     "ransomware_live": 0.70,   # 2026-12-09 人工策展团伙归属清单,无发布者置信度字段(#1017,dshield/dataplane/echelon 同档;接入关后校准)
     "threatbook_aiagent": 0.60,   # 2026-12-10 厂商每日策展表,发布者自述命中不等于在攻击(#1020,gorkemgun_sgb_blocklist 同档;接入关后校准)
     "offensive_agency": 0.70,     # 2026-12-18 ONYPHE 扫描一手观测,confirmed 档(#1350;probable 行按 #1349 开关以行内 0.55 融合)
+    "jp_mobile_carriers": 0.80,   # 2026-12-18 对官方页面的人工整理,非官方机读源(#1178 定稿)
 }
 OLD_AUTHORITATIVE = {
     "is_proxy": ["ip2proxy"], "is_tor": ["tor_exits"], "is_vpn": ["x4bnet_vpn"],
@@ -125,11 +127,14 @@ OLD_AUTHORITATIVE = {
     "as_org": ["caida_asorg"], "is_anycast": ["anycast_census"],  # b/asorg-anycast 2026-10-10
     "abuse_contact": ["rir_abuse"],   # rir-abuse 2026-10-18
     "org_name": ["rir_abuse", "rir_org"],  # rir-abuse-org 2026-10-18;rir_org #949 票 2
+    "is_mobile": ["jp_mobile_carriers"],   # #1178 2026-12-18(接前是 SM-F1 幻影轴)
 }
 # SM-F1 删除的幻影轴:is_malicious(threatfox/emerging_threats/spamhaus
-# 声明但无证据键生产者)、is_hosting/is_mobile(ipinfo_lite 声明但只产
+# 声明但无证据键生产者)、is_hosting(ipinfo_lite 声明但只产
 # geo/asn 槽;is_hosting 真生产者 ip2proxy/cloud_ranges 有意不扩面)。
-_PHANTOM_AXES = ("is_malicious", "is_hosting", "is_mobile")
+# is_mobile 原在本表(同因,ipinfo_lite 声明),#1178 jp_mobile_carriers
+# 接入后成为合法轴(2026-12-18),出表。
+_PHANTOM_AXES = ("is_malicious", "is_hosting")
 
 def test_categories_match_snapshot():
     # 71 = sblam 撤源(#402,2026-11-22)后实测 len(SOURCE_CATEGORIES)(72 = 三源批入册后口径)
