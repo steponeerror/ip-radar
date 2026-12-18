@@ -162,6 +162,13 @@ class SourceBase:
     # 见到(返工裁决 2026-11-28,_age_days 取小年龄)。AST 契约测试
     # 钉住声明与写法一致(tests/source_infra/test_single_timestamp_contract.py)。
     single_timestamp_means: str = "first_seen"
+    # 按行可靠度开关(票 #1349,裁决 Q15,2026-12-18 所有者):False =
+    # DM-1 现状,SOURCE_RELIABILITY 表(含 _calibrated.json 覆盖)优先,
+    # 行内 reliability 被盖掉——存量源零漂移。True = 行内显式写了
+    # reliability 的行以行内值为准(effective_reliability 在读表之前
+    # 返回),供 per-row r 不同的源使用(现役 threatfox 的 AI 行
+    # 0.50/0.60);payload 缺键的行仍走表,声明开关 ≠ 关校准。
+    per_row_reliability: bool = False
     # 载荷字典化开关(#667,#658 后续):True = rebuild 走 payloads/pidx 字典
     # (缺省,firehol/geolite 等低去重率源仍在挣钱);≥ 0.9 是主人裁
     # 2026-11-30 的门槛——0.93–0.99 这一段字典化仍省盘,dataplane(去重率
