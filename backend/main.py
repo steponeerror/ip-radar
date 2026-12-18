@@ -19,6 +19,7 @@ from fastapi.routing import iter_route_contexts
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel
+import jiter
 
 import os
 import sys
@@ -1231,15 +1232,25 @@ async def query_ips_stream(request: Request):
     # 中间件也挡不到)——流式封顶读完后自行解析,语义与原 body:dict 一致。
     body = await _read_body_capped(request, MAX_UPLOAD_BYTES)
     try:
-        # 标准库 json,不用 orjson:此路由是唯一解析不可信输入(JSON 请求体)
-        # 的点,PYSEC-2026-4403(loads 键哈希碰撞可绕鉴权)在此成立;
-        # 依赖体检 #1114 第 ④ 步,#1154。体量小(≤ MAX_UPLOAD_BYTES 且只取
-        # ips 字段),性能影响可忽略;其余 orjson.dumps 出口(_stream/_lmdb)
-        # 不在本票范围。
-        parsed = json.loads(body)
-    # 非 UTF-8 字节 → UnicodeDecodeError;深嵌套 → RecursionError,都不在
-    # JSONDecodeError 里(#1154 评审 P1),同样回 400。
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        # jiter.from_json,不用 orjson:此路由是唯一解析不可信输入(JSON
+        # 请求体)的点,PYSEC-2026-4403(loads 键哈希碰撞可绕鉴权)与
+        # 4405(loads 已释放 memoryview)在此成立;#1409(#1286 Q23 所有者
+        # 裁:loads 面局部换 jiter、dumps 面保持 orjson;读数 docs/reports/
+        # 2026-12-18-1286-serializer-bench/report.md)。jiter 0.20.1 pip-audit
+        # 0 条公告。体量小(≤ MAX_UPLOAD_BYTES 且只取 ips 字段),解析器
+        # 速度差异可忽略;其余 orjson.dumps 出口(_stream/_lmdb)不在本票范围。
+        # 语义对齐(#1409 工作日志逐项实测,2026-12-19,jiter 0.20.1):
+        # NaN/Infinity 两边缺省都收、大整数都精确、非 str 键都拒——与
+        # 上一版标准库 json.loads 一致;差异:无效 JSON/深嵌套/非法 UTF-8
+        # 尾字节/孤立代理对转义,标准库抛 JSONDecodeError/UnicodeDecode
+        # Error/RecursionError,jiter 统一抛 ValueError(嵌套上限 ~200 层
+        # 即拒,比标准库早),都在下面的 except 里回 400,对外状态与文案
+        # 不变。
+        parsed = jiter.from_json(body)
+    # jiter 各种坏输入统一 ValueError(含上一版 JSONDecodeError 覆盖的
+    # 情形与深嵌套);UnicodeDecodeError/RecursionError 保留接 #1154 时代的
+    # 路径,全部回 400。
+    except (ValueError, UnicodeDecodeError, RecursionError):
         raise HTTPException(400, "Request body must be valid JSON")
     if not isinstance(parsed, dict):
         raise HTTPException(400, "Request body must be a JSON object")

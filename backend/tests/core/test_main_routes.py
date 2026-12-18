@@ -158,8 +158,9 @@ class TestLookupResponseShape:
         assert "500,000" in resp.json()["error"]["message"]
 
     def test_stream_invalid_utf8_body_400(self):
-        """#1154 评审 P1:非 UTF-8 字节请求体 → 400(标准库 json.loads 抛
-        UnicodeDecodeError,不在 JSONDecodeError 里;orjson 时代同样回 400)。"""
+        """#1154 评审 P1:非 UTF-8 字节请求体 → 400(#1409 起 jiter 统一抛
+        ValueError;标准库 json.loads 时代抛 UnicodeDecodeError,orjson 时代
+        同样回 400——对外状态与文案不变)。"""
         resp = self.client.post(
             "/api/query/stream",
             content=b'{"ips": ["\xff"]}',
@@ -169,8 +170,9 @@ class TestLookupResponseShape:
         assert resp.json()["error"]["message"] == "Request body must be valid JSON"
 
     def test_stream_deeply_nested_body_400(self):
-        """#1154 评审 P1:深嵌套 JSON → 400(标准库 json.loads 抛
-        RecursionError;orjson 时代抛 JSONDecodeError 回 400)。"""
+        """#1154 评审 P1:深嵌套 JSON → 400(jiter 嵌套上限约 200 层即抛
+        ValueError;标准库 json.loads 时代抛 RecursionError,orjson 时代抛
+        JSONDecodeError——对外状态不变)。"""
         resp = self.client.post(
             "/api/query/stream",
             content=b"[" * 2000,
@@ -1086,14 +1088,15 @@ def test_upload_csv_empty_first_column_nonempty_rest_counts_truncated():
     events = _parse_stream(r.text)
     done = [e for e in events if e["type"] == "done"][-1]
     assert done["csv_truncated_lines"] == 2
-def test_anon_batch_route_does_not_use_orjson():
-    """#1154 / PYSEC-2026-4403(#1114 依赖体检):匿名批量查询路由的请求体
-    解析点(唯一不可信输入)必须用标准库 json.loads,不得引用 orjson
-    (防回退;其余 orjson.dumps 出口不在本断言范围)。"""
+def test_anon_batch_route_uses_jiter_not_orjson():
+    """#1154 / PYSEC-2026-4403(#1114 依赖体检)→ #1409(#1286 Q23):匿名批量
+    查询路由的请求体解析点(唯一不可信输入)必须用 jiter.from_json(0 公告),
+    不得回退 orjson(防回退;其余 orjson.dumps 出口不在本断言范围)。"""
     import ast
     import inspect
     import main
     tree = ast.parse(inspect.getsource(main))
+    has_jiter_call = False
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             assert all(a.name != "orjson" for a in node.names)
@@ -1103,3 +1106,9 @@ def test_anon_batch_route_does_not_use_orjson():
             assert node.id != "orjson"
         elif isinstance(node, ast.Attribute):
             assert node.attr != "orjson"
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and node.func.attr == "from_json"
+              and isinstance(node.func.value, ast.Name)
+              and node.func.value.id == "jiter"):
+            has_jiter_call = True
+    assert has_jiter_call, "query_ips_stream 请求体解析必须用 jiter.from_json(#1409)"
