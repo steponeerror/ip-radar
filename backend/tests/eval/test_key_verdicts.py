@@ -138,24 +138,28 @@ def test_readout_matches_hand_computation(tmp_path):
                 ensure_ascii=False, sort_keys=True) + "\n")
     res = kv.readout(f)
     # 手算:malicious_rate_sampled.value = 3/5;已判 = 3/4 分母 <10 → 样本太少;
-    # 良性 1/5;可核率 = (5-1)/5;分类对 1/2
+    # 良性 1/5;可核率 = (5-1)/5;分类对 1/2;区间 = probes/cp.py 复核到
+    # 4 位小数的字面量(评审 P2-2:不再调同一函数,期望不循环)
     cell = res["cells"]["threatfox×domain"]
     assert cell == {
         "n": 5, "malicious": 3, "benign": 1, "undetermined": 1,
         "undetermined_no_reference": 1,
+        "undetermined_by_reason": {
+            "no_reference": 1, "link_dead": 0, "not_sure": 0,
+            "unsafe_to_open": 0, "reference_irrelevant": 0},
         "malicious_rate_sampled": {
             "value": 0.6,
             "cp95": {"level": 0.95,
-                     "lo": kv.clopper_pearson(3, 5)[0],
-                     "hi": kv.clopper_pearson(3, 5)[1]},
+                     "lo": pytest.approx(0.1466, abs=5e-5),
+                     "hi": pytest.approx(0.9473, abs=5e-5)},
             "note": "下界(存疑不计入恶意)",
         },
         "malicious_rate_judged": "样本太少",
         "benign_rate": {
             "value": 0.2,
             "cp95": {"level": 0.95,
-                     "lo": kv.clopper_pearson(1, 5)[0],
-                     "hi": kv.clopper_pearson(1, 5)[1]},
+                     "lo": pytest.approx(0.0051, abs=5e-5),
+                     "hi": pytest.approx(0.7164, abs=5e-5)},
         },
         "verifiable_rate": 0.8,
         "ctype": {"ok": 1, "judged": 2},
@@ -190,8 +194,9 @@ def test_zero_benign_cell_prints_only_zero_event_upper(tmp_path):
                 ensure_ascii=False, sort_keys=True) + "\n")
     cell = kv.readout(f)["cells"]["threatfox×domain"]
     assert cell["benign_rate"]["value"] == 0.0
+    # 零事件双侧上界手算字面量(评审 P2-2;cp.py/二分法复核 = 0.1157)
     assert cell["benign_rate"]["zero_event_upper_95"] == pytest.approx(
-        kv._zero_event_upper(0, 30), abs=1e-3)
+        0.1157, abs=5e-5)
     assert "cp95" not in cell["benign_rate"]
     # 30/30:区间下界 88.4%(设计稿 §1.5)
     lo30 = cell["malicious_rate_sampled"]["cp95"]["lo"]
@@ -211,13 +216,58 @@ def test_pilot_rows_separated_from_main_readout(tmp_path):
     out = tmp_path / "kv.jsonl"
     kv.append(_write_batch(tmp_path, entries), judge="owner", out_path=out)
     res = kv.readout(out)
-    assert res["cells"] == {"threatfox×domain":
-                            res["cells"]["threatfox×domain"]}
-    assert all("p.example" not in json.dumps(v) for v in
-               [res["cells"]["threatfox×domain"]])
+    # 主格只收主样本(评审 P2-1:主读数一侧也要钉——主格 n=1、不含试核行)
+    assert res["cells"]["threatfox×domain"]["n"] == 1
+    assert res["cells"]["threatfox×domain"]["undetermined"] == 0
+    assert list(res["cells"]) == ["threatfox×domain"]
     assert list(res["pilot_cells"]) == ["threatfox×domain"]
     assert res["pilot_cells"]["threatfox×domain"]["n"] == 1
     assert res["pilot_note"] == "试核批(不入主读数)"
+
+
+def test_verdicts_cannot_override_sampling_fields(tmp_path):
+    """形状 2:verdicts 里改 pilot 被清单值盖回(评审 P2-3b);空清单传
+    空集,清单外键仍拒(评审 P2-3a)。"""
+    out = tmp_path / "kv.jsonl"
+    entry = dict(_entry("p.example", "benign"), pilot=True)
+    verdict = {"key": "p.example", "verdict": "benign", "pilot": False}
+    batch = tmp_path / "batch-shape2.json"
+    batch.write_text(json.dumps({"entries": [entry], "verdicts": [verdict]},
+                                ensure_ascii=False))
+    rows = kv.append(batch, judge="owner", out_path=out)
+    assert rows[0]["pilot"] is True
+    # 空清单 + verdicts:空集 = 任何键都拒
+    batch2 = tmp_path / "batch-empty.json"
+    batch2.write_text(json.dumps({"entries": [], "verdicts": [verdict]}))
+    with pytest.raises(kv.VerdictError, match="键不在批次清单里"):
+        kv.append(batch2, judge="owner", out_path=out)
+    assert out.read_text().count("\n") == 1
+
+
+def test_ctype_ok_must_be_bool_and_delegated_needs_mandate(tmp_path):
+    out = tmp_path / "kv.jsonl"
+    batch = tmp_path / "b1.json"
+    batch.write_text(json.dumps([_entry("a.example", "malicious",
+                                        ctype_ok="yes")]))
+    with pytest.raises(kv.VerdictError, match="ctype_ok 必须是"):
+        kv.append(batch, judge="owner", out_path=out)
+    batch2 = tmp_path / "b2.json"
+    batch2.write_text(json.dumps([_entry("a.example", "benign")]))
+    with pytest.raises(kv.VerdictError, match="mandate"):
+        kv.append(batch2, judge="owner", delegated=True, out_path=out)
+    assert not out.exists()
+
+
+def test_cli_corrupt_file_json_envelope(tmp_path, capsys):
+    """裁决文件损坏 → --json 出信封不裸栈(评审 P3-6)。"""
+    f = tmp_path / "bad.jsonl"
+    f.write_text("{not json\n")
+    with pytest.raises(SystemExit) as ei:
+        main(["--keyed-verdict-readout", "--json",
+              "--keyed-verdict-file", str(f)])
+    assert ei.value.code == 2
+    res = json.loads(capsys.readouterr().out)
+    assert res["error"]["code"] == "bad_verdict_file"
 
 
 # ── 门 5:文件缺/空 → 等人手样本 ──────────────────────────────

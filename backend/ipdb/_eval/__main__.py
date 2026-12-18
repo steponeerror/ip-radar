@@ -1068,7 +1068,14 @@ def main(argv=None):
     # 不抓任何链接 → 前置于 load_db(--keyed-scorecard 同律)。
     if cfg.keyed_verdict_readout:
         from . import key_verdicts as _kv
-        res = _kv.readout(cfg.keyed_verdict_file or _kv.VERDICTS_FILE)
+        try:
+            res = _kv.readout(cfg.keyed_verdict_file or _kv.VERDICTS_FILE)
+        except (OSError, ValueError) as e:
+            # 裁决文件损坏 / 是目录等:--json 下不许裸栈(--keyed-scorecard 同律,评审 P3-6)
+            if cfg.json:
+                _json_error("bad_verdict_file", str(e), _JSON_HINT, rc=2)
+            print(str(e), file=sys.stderr)
+            sys.exit(2)
         if cfg.json:
             print(json.dumps(res, ensure_ascii=False, indent=1))
         else:
