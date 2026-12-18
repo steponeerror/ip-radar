@@ -160,6 +160,14 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "backend/tests/core/test_main_routes.py").write_text(
         'assert resp.json()["detail"] == "CSV could not be parsed"\n', encoding="utf-8"
     )
+    # e4b-worklist-basis-notice 组(#1412 评审 P2-7)的夹具:规范侧
+    # key_verdict_worklist.py + 测试断言镜像,现措辞与真仓一致。
+    (root / "backend/ipdb/_eval").mkdir(parents=True, exist_ok=True)
+    (root / "backend/ipdb/_eval/key_verdict_worklist.py").write_text(
+        "逐条记 basis", encoding="utf-8")
+    (root / "backend/tests/eval").mkdir(parents=True, exist_ok=True)
+    (root / "backend/tests/eval/test_key_verdict_worklist.py").write_text(
+        "逐条记 basis", encoding="utf-8")
     (root / "doc/MANUAL.zh-CN.md").write_text(
         '空态写「未查询到关联数据」;解析器未配置时明说。\n'
         '选择器:勾中一个源,这把 key 就能查它的所有类型;多组勾一次即可。\n'

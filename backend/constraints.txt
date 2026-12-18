@@ -64,6 +64,7 @@ Markdown==3.11.4
 maxminddb==3.3.0
 oauthlib==4.0.1
 orderedmultidict==1.0.2
+jiter==0.20.1
 orjson==3.11.9
 packaging==26.4
 psutil==6.1.0

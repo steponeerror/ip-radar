@@ -1,73 +1,26 @@
-# React + TypeScript + Vite
+# Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 19 + TypeScript + Vite app for IP Radar, with two entry pages: the public shell (`index.html`) and the admin console (`admin.html`).
 
-Currently, two official plugins are available:
+## Stack
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- React and React DOM with `@vitejs/plugin-react`
+- TypeScript with `tsc -b` for build-time checks
+- Tailwind CSS v4 via `@tailwindcss/postcss`, with `shadcn` and `@base-ui/react` components
+- vitest with jsdom, Testing Library, and `jest-dom` matchers
+- ESLint with `typescript-eslint` and the React hooks and refresh plugins
 
-## React Compiler
+## Commands
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Run all commands from `frontend/`:
 
-## Expanding the ESLint configuration
+- `npm run dev`: start the Vite dev server.
+- `npm run build`: type-check with `tsc -b`, then build for production.
+- `npm run preview`: serve the production build locally.
+- `npm run lint`: lint with ESLint.
+- `npm test`: run all tests once with vitest.
+- `npm run test:watch`: run vitest in watch mode.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## Tests
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
-
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+Tests live in `__tests__/` folders beside the source they cover (one sits next to the file), as `*.test.ts` or `*.test.tsx` files. Vitest runs them in jsdom. Run a single file with `npx vitest run src/tasks/__tests__/TaskProvider.test.tsx`, replacing the path with the file you want.

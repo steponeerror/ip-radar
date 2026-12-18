@@ -199,6 +199,8 @@ https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china6.txt
 https://raw.githubusercontent.com/metowolf/iplist/master/data/special/china.txt # metowolf_iplist(仅 special/china 面,源不收仓内其他拆分表)
 https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt # misakaio_chnroutes2(chnroutes6.txt 上游不存在,404 已验)
 https://raw.githubusercontent.com/InsightFlare/asn-blocklist/main/dist/hosting.txt # insightflare_asn_blocklist(ASN 键资产源,hosting_for_asn join 面)
+https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.csv # sapics_user_country
+https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv6.csv # sapics_user_country
 
 # ── DNS / 根域 ──────────────────────────────────────────────
 https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md # dns_public
