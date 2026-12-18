@@ -62,6 +62,9 @@ def test_metadata_declared_in_file():
     assert s.url is None
     assert s.filename == "jp_mobile_carriers"
     from ipdb._sources.jp_mobile_carriers import _FEEDS, _RAW_BASE
+    # 评审 N-3:把主机与路径钉死,仓库或分支写错时下面按 _RAW_BASE 拼的断言才会红
+    assert _RAW_BASE == ("https://raw.githubusercontent.com/"
+                         "chromsh/japan-mobile-career-ip-address/main/data")
     assert [f[3] for f in _FEEDS] == [
         f"{_RAW_BASE}/docomo.json", f"{_RAW_BASE}/au.json",
         f"{_RAW_BASE}/softbank.json", f"{_RAW_BASE}/rakuten.json"]
