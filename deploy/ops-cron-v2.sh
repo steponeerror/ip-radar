@@ -53,9 +53,25 @@ APP_Q=$(printf '%q' "$APP_ROOT")
 count_stream_internal_events() {   # 用法: ... | count_stream_internal_events
   grep -c 'code":"internal' || true   # 零匹配时 grep -c 退出码 1,吞掉防干扰 $? 透传形
 }
-INTERNAL_COUNT=$(docker logs --since 24h "$CONTAINER" 2>&1 | count_stream_internal_events)
+# #1342 docker logs 自身失败(容器名不存在/守护进程没响应/部署重建窗)时,报错
+# 文本经 2>&1 混进 grep 数出 0,日志只剩「0 条」——无证据被当成清白(#744 第 32
+# 轮候选 22)。stdout/stderr 分开取,退出码单独判(rc 透传判例:先跑后取 $?,
+# 不用 if ! 取反形);失败记 unknown,不冒充 0。
+DOCKER_LOGS_ERR=$(mktemp)
+DOCKER_LOGS_RC=0
+DOCKER_LOGS_OUT=$(docker logs --since 24h "$CONTAINER" 2>"$DOCKER_LOGS_ERR") || DOCKER_LOGS_RC=$?
+if [ "$DOCKER_LOGS_RC" -ne 0 ]; then
+  DOCKER_LOGS_ERR_FIRST=$(head -n 1 "$DOCKER_LOGS_ERR")
+  echo "[$(date -u -Is)] ops-cron-v2: internal 事件计数失败(docker logs 退出码 ${DOCKER_LOGS_RC}:${DOCKER_LOGS_ERR_FIRST}),记 unknown"
+  INTERNAL_COUNT=unknown
+else
+  INTERNAL_COUNT=$(printf '%s\n' "$DOCKER_LOGS_OUT" | count_stream_internal_events)
+fi
+rm -f "$DOCKER_LOGS_ERR"
 echo "[$(date -u -Is)] ops-cron-v2: 近 24h 流内 internal 事件 ${INTERNAL_COUNT} 条"
-if [ "${INTERNAL_COUNT:-0}" -gt 0 ] 2>/dev/null; then
+# #1342 unknown 不是 0 也不是 >0:明确跳过告警分支(算术比较对 unknown 会报错,
+# 先判 unknown 直接落空),摘要行上面照实打了 unknown
+if [ "$INTERNAL_COUNT" != "unknown" ] && [ "${INTERNAL_COUNT:-0}" -gt 0 ] 2>/dev/null; then
   echo "[$(date -u -Is)] ops-cron-v2: 异常 - 近 24h 流内 internal 事件 ${INTERNAL_COUNT} 条,查 docker logs $CONTAINER(照既有告警行先例,只在本日志外显,不新发明通道)"
 fi
 
