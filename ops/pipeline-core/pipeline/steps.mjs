@@ -22,7 +22,7 @@ import { mkBreaker, readBreakerKnobs } from "../tools/breaker.mjs"; // #199 B:br
 import { itemSignature, fullDedupKey, createOpsItem, parseItemsTree, CAUSE_GROUP_BY_BUCKET } from "./ops-items.mjs"; // 条目库桥(P4 #166:接 _ops_items 同空间)
 import { ARTIFACTS as A, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
 import { appendQueueRowLocked } from "../tools/queue-lock.mjs"; // #139 flock 互锁队列写口(#207 T1 ENQUEUE 消费;与 python 侧 append_queue 同构互锁)
-import { writeJsonAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源(tmp+fsync+rename;坏件不静默)
+import { writeJsonAtomic, writeFileAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源(tmp+fsync+rename;坏件不静默)
 import { B } from "../tools/shared.mjs"; // #528 记一笔(评审):发现通道每轮帽生效值随 CLOSE 落盘(import 期值与宿主执法面同源同读数)
 import { CANDIDATE_ACTION } from "./discover-candidate.mjs"; // #210 T4:action 词单源 PROPOSE(一词一拼,与 T3 appendCandidateCard 同源;#217 T3.5 接线后 MEASURE 可出 control_executable:true——三判据活路,候选行真写入)
 import { evidenceFace, callIdBody } from "./citation.mjs"; // #208 T2 证据面解析唯一入口(#562 步 2:转录指针面真轮同路)→span 级存在性;callIdBody=#722 DEEP 面重复检测同口径(call_/c- 两面体等效单一实现)
@@ -561,7 +561,8 @@ async function CLOSE(def, ctx) { // 书挡步:存在性校验(闭合双层的外
 // replay 恒零外发),RETRO 摘要行由 RETRO 步读本工件计数(出口③)。
 async function ANCHOR_SWEEP(def, ctx) {
   const r = await anchorSweepCli();
-  fs.writeFileSync(path.join(ctx.dir, A.ANCHOR_SWEEP),
+  // #1341 返工 P2-2:原子写收编(文本形保字节:锚巡检工件历史缩进=1 空格,writeJsonAtomic 是 2 空格,不能换)
+  writeFileAtomic(path.join(ctx.dir, A.ANCHOR_SWEEP),
     r.ok ? `${JSON.stringify(r.d, null, 1)}\n` : `${JSON.stringify(r.env, null, 1)}\n`);
   ctx.state.finding_exits = await runFindingExits({ roundId: ctx.roundId, sweepD: r.ok ? r.d : null, dir: ctx.dir,
     env: ctx.env, replayOf: ctx.state?.replay_of ?? null }); // #184:信封 pipeline.finding_exits 留痕(skip/failed 同合法态)
@@ -596,12 +597,12 @@ async function SAME_START_AUDIT(def, ctx) {
     let prevPhase = null;
     try { prevPhase = JSON.parse(fs.readFileSync(exitsPath, "utf8"))?.phase ?? null; } catch { /* 无工件=首程 */ }
     if (prevPhase !== "emitting" && prevPhase !== "emitted")
-      fs.writeFileSync(exitsPath, `${JSON.stringify({ phase: "skip", round_id: ctx.roundId,
-        reason: "IP_RADAR_SAME_START_AUDIT 未设(缺省关;生产 compose override 显式开,#479 乙 / #1127)" }, null, 2)}\n`);
-    fs.writeFileSync(path.join(ctx.dir, A.SAME_START_AUDIT), `${JSON.stringify({
+      writeJsonAtomic(exitsPath, { phase: "skip", round_id: ctx.roundId,
+        reason: "IP_RADAR_SAME_START_AUDIT 未设(缺省关;生产 compose override 显式开,#479 乙 / #1127)" }); // #1341 返工 P2-1:原子写收编(2 空格缩进同形)
+    writeJsonAtomic(path.join(ctx.dir, A.SAME_START_AUDIT), {
       status: "skip", round_id: ctx.roundId, generated_at: new Date().toISOString(),
       reason: "IP_RADAR_SAME_START_AUDIT 未设(缺省关;生产 compose override 显式开,#479 乙 / #1127)",
-    }, null, 2)}\n`);
+    });
     // #1127:开关未设=有意关,不是坏——返回中性 skipped(health-round 记 stage status
     // "skipped",同 DISPATCH skipWhen 既有词;轮报经 NOT_DONE_HUMAN 出 warning 行),
     // 不再冒充 degraded。reason 带数字可回算(门留痕哨,selftest 钉面)。
@@ -614,13 +615,13 @@ async function SAME_START_AUDIT(def, ctx) {
   const r = await sameStartAuditCli({ maxRawBytes }); // rc 0/1/2 都是读数(round.sh T3 判例);到帽杀/spawn 死=审计面死(信封 reason 分话并带 stderr 尾,#1330)
   const durMs = Date.now() - auditT0; // 修批评审必改 1:门 G_SAME_START_AUDIT 验 dur_ms,步侧必须真写(开启路径不再恒红)
   if (!r.ok) {
-    fs.writeFileSync(path.join(ctx.dir, A.SAME_START_AUDIT), `${JSON.stringify(r.env, null, 2)}\n`);
+    writeJsonAtomic(path.join(ctx.dir, A.SAME_START_AUDIT), r.env); // #1341 返工 P2-1:原子写收编
     return { degraded: `same_start_audit_degraded:${r.env.code}(审计面死,失败信封落件;出口零触发)`, skipGate: true };
   }
   const parsed = parseAuditStdout(r.stdout);
   const sources = parsed.ok ? parsed.sources : [];
-  fs.writeFileSync(path.join(ctx.dir, A.SAME_START_AUDIT), `${JSON.stringify(
-    sameStartAuditArtifact({ roundId: ctx.roundId, rc: r.rc, cmd: r.cmd, durMs, sources, parseReason: parsed.ok ? null : parsed.reason }), null, 2)}\n`);
+  writeJsonAtomic(path.join(ctx.dir, A.SAME_START_AUDIT),
+    sameStartAuditArtifact({ roundId: ctx.roundId, rc: r.rc, cmd: r.cmd, durMs, sources, parseReason: parsed.ok ? null : parsed.reason })); // #1341 返工 P2-1:原子写收编
   ctx.state.same_start_audit_exits = await runSameStartExits({ roundId: ctx.roundId,
     audit: parsed.ok ? { ok: true, rc: r.rc, stdout: r.stdout } : null,
     dir: ctx.dir, env: ctx.env, replayOf: ctx.state?.replay_of ?? null }); // 信封留痕(skip/failed 同合法态)

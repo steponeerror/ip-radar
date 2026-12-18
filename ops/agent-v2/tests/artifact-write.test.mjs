@@ -73,6 +73,19 @@ test("#1341 tmp 名不带 PID:同轮重写覆盖同名旧 tmp,不留孤儿", () 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("#1341 返工 P3-2:beforeRename 或 write 在 fd 已开后败 → tmp 不留", () => {
+  const dir = tmpDir();
+  try {
+    const target = path.join(dir, "state.json");
+    // fd 已开、write 败:非 string/Buffer 的 data 参数在 openSync 之后抛 TypeError
+    assert.throws(() => writeFileAtomic(target, 42));
+    assert.equal(fs.readdirSync(dir).length, 0); // tmp 已被收尾删掉
+    // fd 已开且已写完、beforeRename(守卫面)败:同样在「删 tmp 再抛」范内
+    assert.throws(() => writeFileAtomic(target, "x\n", { beforeRename: () => { throw new Error("守卫面败"); } }));
+    assert.equal(fs.readdirSync(dir).length, 0); // tmp 同样不留
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("#1341 宽容读:坏 JSON 一行 stderr 回 null;缺席静默 null", () => {
   const dir = tmpDir();
   try {

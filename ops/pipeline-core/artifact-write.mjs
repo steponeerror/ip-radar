@@ -6,8 +6,13 @@ import fs from "node:fs";
 // #1341 现象:同一轮目录两种落盘纪律并存(steps.mjs writeJson / discover/health 轮内联
 // writeFileSync 是「打开、写、关」,round-state/round-report 走 tmp+rename)——轮在写入
 // 中途被杀(超时帽/SIGTERM/OOM/部署重建)留撕口件,读侧把坏 JSON 当缺席(OpsPage 台账
-// 耗时/成本列瞬空;#1309 candidates-gate-failed.json 是直接受害方)。本模块后全仓只剩
-// 一种纪律:tmp → 写 → fsync → rename 覆盖。
+// 耗时/成本列瞬空;#1309 candidates-gate-failed.json 是直接受害方)。
+// #1341 返工(P2-1 评语实话化):本模块收编的是点名文件(轮工件 JSON 写点:steps 的
+// writeJson/ANCHOR_SWEEP/SAME_START_AUDIT、discover/health/add/enqueue、round-state/
+// round-report);pipeline-core 里六处自有 tmp+rename(gates.mjs appendGate、finding-exit.mjs、
+// same-start-exit.mjs、ops-items.mjs、breaker.mjs、build-index.mjs)本票不动——它们本就不
+// 产生撕口件,收编留后续票;另 bench / add-round api-keys 两处同留。收编目标:tmp → 写 →
+// fsync → rename 覆盖。
 // tmp 名不带 PID(`<文件名>.tmp`):同轮重写就是覆盖旧 tmp——轮目录内同工件串行写
 // (管线相位推进),不存在并发写同一路径的合法形态;带 PID 反而会在崩溃窗留一堆孤儿 tmp。
 export function writeFileAtomic(targetPath, text, { beforeRename = null } = {}) {
@@ -17,14 +22,15 @@ export function writeFileAtomic(targetPath, text, { beforeRename = null } = {}) 
     fd = fs.openSync(tmp, "w");
     fs.writeFileSync(fd, text);
     fs.fsyncSync(fd); // #1341:落盘到盘(不是只到页缓存),掉电窗也不留空壳 tmp
+    fs.closeSync(fd);
+    fd = undefined; // 已关:下面抛出时收尾不再重复关(返工 P3-2:关 fd 与 beforeRename 都在「删 tmp 再抛」范内)
+    // 守卫在 rename 前、tmp 写成功后跑:#1341 撕口改名若先行而 tmp 写败,目标反而被搬走。
+    if (beforeRename) beforeRename(targetPath);
   } catch (e) {
     try { if (fd !== undefined) fs.closeSync(fd); } catch { /* 收尾尽力 */ }
     try { fs.unlinkSync(tmp); } catch { /* tmp 没建出来/已删=目标态 */ }
     throw e;
   }
-  fs.closeSync(fd);
-  // 守卫在 rename 前、tmp 写成功后跑:#1341 撕口改名若先行而 tmp 写败,目标反而被搬走。
-  if (beforeRename) beforeRename(targetPath);
   try {
     fs.renameSync(tmp, targetPath); // 同目录 rename=原子覆盖(POSIX;Windows 细节由部署面 Linux 定)
   } catch (e) {
