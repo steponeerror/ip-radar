@@ -51,13 +51,26 @@ APP_Q=$(printf '%q' "$APP_ROOT")
 # 健康轮每窗读一遍容器日志计数(ipradar 是容器 → docker logs;Caddy 是宿主服务,
 # journalctl 读不到容器日志)。计数函数走 stdin,便于用日志样本本地验证。
 count_stream_internal_events() {   # 用法: ... | count_stream_internal_events
-  grep -c 'code":"internal' || true   # 零匹配时 grep -c 退出码 1,吞掉防干扰 $? 透传形
+  # #1362(#1342 评审留项 P3-4):grep -c 三态拆开,不再 || true 一把吞——
+  # 退出码 0=数出来了原样;1=零匹配=真 0;其余(被信号杀/读错/退出码 ≥2,常伴空输出)
+  # =没数成,输出 unknown 并向 stderr 打原因行,不冒充 0(无证据≠清白,#744 第 32 轮候选 22)
+  local rc=0 out
+  out=$(grep -c 'code":"internal') || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    printf '%s\n' "$out"
+  elif [ "$rc" -eq 1 ]; then
+    printf '0\n'
+  else
+    echo "[$(date -u -Is)] ops-cron-v2: internal 事件计数失败(grep -c 退出码 ${rc}),记 unknown" >&2
+    printf 'unknown\n'
+  fi
 }
 # #1342 docker logs 自身失败(容器名不存在/守护进程没响应/部署重建窗)时,报错
 # 文本经 2>&1 混进 grep 数出 0,日志只剩「0 条」——无证据被当成清白(#744 第 32
 # 轮候选 22)。stdout/stderr 分开取,退出码单独判(rc 透传判例:先跑后取 $?,
 # 不用 if ! 取反形);失败记 unknown,不冒充 0。
 DOCKER_LOGS_ERR=$(mktemp)
+export DOCKER_LOGS_ERR   # #1362:导出给 docker 替身/测试按路径删文件触发 cat 失败路(仅测试替身消费,生产无读者——真实 docker exec 不转发宿主环境变量进容器)
 DOCKER_LOGS_RC=0
 DOCKER_LOGS_OUT=$(docker logs --since 24h "$CONTAINER" 2>"$DOCKER_LOGS_ERR") || DOCKER_LOGS_RC=$?
 if [ "$DOCKER_LOGS_RC" -ne 0 ]; then
@@ -69,7 +82,24 @@ else
   # rc≠0 时才走 stderr),应用日志有一部分走 stderr:生产 ipradar 容器 24h 实测
   # stdout 1175 行 / stderr 357 行(2026-12-18 只读读数),只数 stdout 会漏掉落在
   # stderr 的 internal 事件,又是假 0。两路都数。
-  INTERNAL_COUNT=$({ printf '%s\n' "$DOCKER_LOGS_OUT"; cat "$DOCKER_LOGS_ERR"; } | count_stream_internal_events)
+  # #1362 上游 cat 单独拿退出码:stderr 临时文件读不到时 grep 只会数到半截输入
+  # 照样输出一个数(假小),先并流落盘、cat 失败直接记 unknown,不让 grep 的数
+  # 建立在半截输入上(rc 透传判例:先跑后取 $?,不用 if ! 取反形)。
+  INTERNAL_INPUT=$(mktemp)
+  INPUT_RC=0
+  # #1362 评审 P3-1:cat 的 stderr 落临时文件取首行照 #1342 DOCKER_LOGS_ERR_FIRST
+  # 写法,原因行不写死推断(printf 写临时文件失败也会让整组退出码非零,不一定是
+  # cat 读不到;cat 报什么就以它的 stderr 为准,空则写无 stderr)
+  CAT_ERR=$(mktemp)
+  { printf '%s\n' "$DOCKER_LOGS_OUT"; cat "$DOCKER_LOGS_ERR" 2>"$CAT_ERR"; } > "$INTERNAL_INPUT" || INPUT_RC=$?
+  if [ "$INPUT_RC" -ne 0 ]; then
+    CAT_ERR_FIRST=$(head -n 1 "$CAT_ERR")
+    echo "[$(date -u -Is)] ops-cron-v2: internal 事件计数失败(并流 cat 退出码 ${INPUT_RC}:${CAT_ERR_FIRST:-无 stderr}),记 unknown"
+    INTERNAL_COUNT=unknown
+  else
+    INTERNAL_COUNT=$(count_stream_internal_events < "$INTERNAL_INPUT")
+  fi
+  rm -f "$CAT_ERR" "$INTERNAL_INPUT"
 fi
 rm -f "$DOCKER_LOGS_ERR"
 echo "[$(date -u -Is)] ops-cron-v2: 近 24h 流内 internal 事件 ${INTERNAL_COUNT} 条"

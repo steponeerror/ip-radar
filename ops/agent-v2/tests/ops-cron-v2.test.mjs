@@ -38,6 +38,12 @@ if [ -n "\${MOCK_DOCKER_RC:-}" ]; then exit "$MOCK_DOCKER_RC"; fi
 # 否则退出 0,stdout=MOCK_DOCKER_LOGS_STDOUT、stderr=MOCK_DOCKER_LOGS_STDERR(均缺省空)。
 if [ "$1" = "logs" ]; then
   printf '%s\\n' "$*" >> "\${MOCK_DOCKER_LOG:?}"
+  # #1362:MOCK_DOCKER_LOGS_RM_ERR=1 时按脚本 export 的路径删掉 stderr 临时文件,
+  # 让 wrapper 里真 cat 读不到文件(cat 退出码非零)——诚实触发「没数成 → unknown」
+  # 那条路,docker 替身语义内做,不加生产代码测试钩子。
+  if [ "\${MOCK_DOCKER_LOGS_RM_ERR:-}" = "1" ] && [ -n "\${DOCKER_LOGS_ERR:-}" ]; then
+    rm -f "$DOCKER_LOGS_ERR"
+  fi
   if [ -n "\${MOCK_DOCKER_LOGS_RC:-}" ]; then
     printf '%s\\n' "\${MOCK_DOCKER_LOGS_STDERR:-}" >&2
     exit "$MOCK_DOCKER_LOGS_RC"
@@ -162,6 +168,22 @@ test("docker logs rc=0 时 stderr 路也计数(#1342 返工):仅 stderr 含 inte
     assert.equal(r.rc, 0, r.out);
     assert.match(r.out, /近 24h 流内 internal 事件 1 条/);
     assert.match(r.out, /异常 - 近 24h 流内 internal 事件 1 条/);
+  } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
+});
+
+test("stderr 临时文件 cat 失败(#1362):并流 cat 非零 → 报错记 unknown,不冒充 0、不告警", () => {
+  const sb = sandbox();
+  try {
+    const emptyOps = path.join(sb.tmp, "empty-ops");
+    fs.mkdirSync(emptyOps);
+    const r = sb.run({
+      OPS_V2_OPS_ROOT: emptyOps, OPS_V2_APP_ROOT: REPO,
+      MOCK_DOCKER_LOGS_RM_ERR: "1",
+    });
+    assert.equal(r.rc, 0, r.out);
+    assert.match(r.out, /internal 事件计数失败\(并流 cat 退出码 [1-9]/);
+    assert.match(r.out, /近 24h 流内 internal 事件 unknown 条/);
+    assert.doesNotMatch(r.out, /异常 - /, "unknown 不是 >0,不告警");
   } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
 });
 
