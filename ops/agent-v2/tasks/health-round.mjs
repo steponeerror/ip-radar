@@ -31,7 +31,8 @@ import { roundKnobs, stepBoundary, postModelCall, knobNames } from "./budget-gua
 import { maxModelInflight } from "./model-errors.mjs"; // #490:DEEP 子任务并发闸(读取面单源在彼)
 import { OPS_MODEL_ROUND, conversationUsage, conversationModelCalls } from "./model-round.mjs"; // P1-4:failed 子任务留痕计量面
 import { mkFauxFace, loadFauxFixture } from "../faux-face.mjs"; // 修复⑥:faux 面分派件(旧 faux.mjs 字节级一致副本)
-import { writeRoundReport } from "../../pipeline-core/pipeline/round-report.mjs"; // #403:轮报告件单源(v2 零复制 import v1)
+import { writeRoundReport } from "../../pipeline-core/pipeline/round-report.mjs"; // #403:轮报告件单源(v2 零复制 import v1;bench 轮照写=沙箱 opsRoot 天然隔离)
+import { writeJsonAtomic, readJsonLenient } from "../../pipeline-core/artifact-write.mjs"; // #1341:JSON 工件原子写单源(retro 件写纪律收编)+宽容读(retro 坏件不静默)
 import { writeTerminalRoundState, writeAbortRoundState } from "./round-state.mjs"; // #408:CLOSE 终态回写 state.json 镜像(与报告件同接线点);#415:轮中失败/停笔/中止出口同写(中止经不掷错包装)
 import { OPS_PROBE_TOOLS } from "../tools/probes.mjs"; // DEEP 真面探针闭集(AgentChange.modelTools 要 ToolRegistration 对象非名字串——applyChange names() 映射 .name)
 
@@ -464,12 +465,13 @@ export function mutationCheckDue(env, now = new Date()) {
   return { due: true, last_run: null, age_days: null, window_days: MUTATION_DUE_DAYS,
     note: "变异自检月度到期:未见上次运行(monthly/model/ 无含变异自检腿读数的质量报告件)——首跑即到期,跑 python -m ipdb._eval --quality-contract" };
 }
-export function appendMutationCheckDue(ctx) { // RETRO 工件补提醒行;retro 件缺席/坏(降级轮)静默不加,不败轮
+export function appendMutationCheckDue(ctx) { // RETRO 工件补提醒行;retro 件缺席(降级轮)静默不加,坏件打一行后不加,不败轮
+  const r = readJsonLenient(ctx.retroFile); // #1341:坏件打一行 stderr 再回 null(缺席不打=降级轮诚实面)
+  if (!r) return;
   try {
-    const r = JSON.parse(fs.readFileSync(ctx.retroFile, "utf8"));
     r.mutation_check_due = mutationCheckDue(process.env);
-    fs.writeFileSync(ctx.retroFile, JSON.stringify(r, null, 2) + "\n"); // writeJson 同格式(steps.mjs)
-  } catch { /* 降级轮提醒面缺席=诚实面 */ }
+    writeJsonAtomic(ctx.retroFile, r); // #1341:原子写单源(旧 writeJson 同格式内联直写收口)
+  } catch { /* 提醒行写败不炸轮(fail-soft;retro 原件在盘=证据不灭失) */ }
 }
 
 // —— 脚本相位执行体(零复制 steps.runStage + 门 + retry/degrade/终态;旧 runStages 同语义)——

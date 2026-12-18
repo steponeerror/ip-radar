@@ -42,8 +42,9 @@
 //    abort handler 裸抛=任务判 faulted、aborted outcome 丢失(该函数头注有实测)。
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonAtomic, readJsonLenient } from "../../pipeline-core/artifact-write.mjs"; // #1341:原子写/宽容读单源(tmp+fsync+rename)
 
-const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
+const readJson = (p) => readJsonLenient(p); // #1341:坏 JSON 打一行 stderr 再回 null(返回值同旧)
 
 // 终态镜像写:rounds/<id>/state.json ← {...盘上件(缺席=ctx.state), status[, stage][, stages][, error_code]}。
 // - 盘上件优先为底:discover 镜像自 bootstrap 起在场,patch 只改字段值不加字段(镜像
@@ -67,8 +68,7 @@ export function writeTerminalRoundState(ctx, { status, stage = null, stages = nu
     if (stages != null) next.stages = stages;
     if (errorCode != null) next.error_code = errorCode;
     if (extra != null) Object.assign(next, extra); // #1309:票面允许新增的字段走 extra
-    fs.writeFileSync(`${file}.tmp`, JSON.stringify(next, null, 2) + "\n");
-    fs.renameSync(`${file}.tmp`, file);
+    writeJsonAtomic(file, next); // #1341:原子写单源(原自有 tmp+rename 同形收编)
     return true;
   } catch (e) {
     ctx.log?.(`[state] 终态镜像写败(status=${status}):${e?.message ?? e}`);

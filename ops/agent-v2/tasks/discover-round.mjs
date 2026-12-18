@@ -58,6 +58,7 @@ import { recordShortlistGate } from "./gate-fail-ledger.mjs"; // #1135:SHORTLIST
 import { shortlistBenchPromptPath } from "../discover-round-defs.mjs"; // bench SHORTLIST 基准提示词路径(票 #319;#1346 同源迁 defs,顺带断开 run-discover↔tasks 声明面环)
 import { ARTIFACTS as A, DISCOVER_CANDIDATES_GATE_FAILED_JSON, DISCOVER_CANDIDATES_GATE_FAILED_MD } from "../../pipeline-core/artifacts.mjs"; // #1309:门败候选清单件名单源(d2 读面沿工件名表 A 面,同 enqueue-issues 判例)
 import { logPhaseEnter, logPhaseDone } from "../../pipeline-core/pipeline/phase-log.mjs"; // #1346:相位进/出一行人话(stderr 专线)
+import { readJsonLenient, writeJsonAtomic } from "../../pipeline-core/artifact-write.mjs"; // #1341:宽容读+原子写单源(坏 JSON 打一行 stderr 再回 null;轮工件 tmp+fsync+rename)
 
 // #1346:相位人话行只走 stderr(stdout=信封专线);前缀与发现轮启动行同族
 const DP = "[v2-discover]";
@@ -100,7 +101,7 @@ function budgetDriftHook(phase, ctx) {
     const file = path.join(ctx.dir, "09-budget.json");
     const b = JSON.parse(fs.readFileSync(file, "utf8"));
     b.readings.model_calls = b.env.OPS_DISCOVER_MAX_MODEL_CALLS + 1;
-    fs.writeFileSync(file, JSON.stringify(b, null, 2) + "\n");
+    writeJsonAtomic(file, b); // #1341:注入面也走原子写(轮工件写纪律单源)
   } catch (e) {
     ctx.log?.(`[fault] budget_drift 注入失败:${e?.message ?? e}`);
   }
@@ -162,12 +163,11 @@ function buildCtx(input, checkpoint) {
 function bootstrapRoundDir(ctx, checkpoint) {
   const stateFile = path.join(ctx.dir, "state.json");
   if (checkpoint.stages.length === 0) {
-    let prior = null;
-    try { prior = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* 无=全新 */ }
+    let prior = readJsonLenient(stateFile); // #1341 返工 P2-2:坏件不再静默当「全新」,stderr 一行留痕(返回值仍 null)
     if (prior && (prior.round_id !== ctx.roundId || (Array.isArray(prior.stages) && prior.stages.length > 0)))
       throw Object.assign(new Error(`rounds/${ctx.roundId} 已存在(同 id 重跑走 replay)`), { code: "bad_round" });
     fs.mkdirSync(ctx.dir, { recursive: true });
-    fs.writeFileSync(stateFile, JSON.stringify(ctx.state, null, 2) + "\n"); // 骨架镜像(崩溃可重写:stages 空判掎同轮自救)
+    writeJsonAtomic(stateFile, ctx.state); // #1341:骨架镜像原子写(崩溃可重写:stages 空判掎同轮自救)
     return;
   }
   fs.mkdirSync(ctx.dir, { recursive: true }); // resume:目录必在(防御);镜像在 advance 落
@@ -176,7 +176,7 @@ function mirrorState(ctx, checkpoint) { // 进度镜像(best-effort;真源=check
   try {
     ctx.state.stages = checkpoint.stages.map((r) => r.name);
     ctx.state.updated_at = new Date().toISOString();
-    fs.writeFileSync(path.join(ctx.dir, "state.json"), JSON.stringify(ctx.state, null, 2) + "\n");
+    writeJsonAtomic(path.join(ctx.dir, "state.json"), ctx.state); // #1341:进度镜像原子写(轮工件写纪律单源)
   } catch { /* 镜像失败不阻断相位推进(哲学①:证据在 checkpoint+工件) */ }
 }
 
@@ -223,12 +223,12 @@ const GATE_FAILED_PHASES = Object.freeze(new Set(["scan", "shortlist"])); // 转
 export function exportGateFailedCandidates(ctx, phase) {
   if (!GATE_FAILED_PHASES.has(phase)) return null; // 后续相位门败不转出(调用面只传 scan/shortlist;防御双保险)
   try {
-    const sh = (() => { try { return JSON.parse(fs.readFileSync(path.join(ctx.dir, A.DISCOVER_SHORTLIST), "utf8")); } catch { return null; } })();
+    const sh = readJsonLenient(path.join(ctx.dir, A.DISCOVER_SHORTLIST)); // #1341 返工 P2-2:坏件打一行(#1309 链下游不再静默零候选)
     const candidates = Array.isArray(sh?.candidates) ? sh.candidates : [];
     if (!candidates.length) return null;
     const doc = { round_id: ctx.roundId, generated_at: new Date().toISOString(), gate_failed_note: GATE_FAILED_NOTE, n: candidates.length, candidates }; // 原样转出(不增不改字段)
     const jsonPath = path.join(ctx.dir, DISCOVER_CANDIDATES_GATE_FAILED_JSON);
-    fs.writeFileSync(jsonPath, JSON.stringify(doc, null, 2) + "\n");
+    writeJsonAtomic(jsonPath, doc); // #1341:门败转出件原子写(直接受害方收口)
     const mdLines = [
       `# 发现轮门败候选清单(${ctx.roundId})`,
       "",

@@ -62,6 +62,7 @@ import { elapsedWallS } from "../budget.mjs"; // 零复制 re-export seam(旧管
 import { preModelCall, postModelCall, stepBoundary } from "./budget-guard.mjs"; // 执法面(文案/界值零漂移)
 import { writeTerminalRoundState, writeOwnedRoundState, writeAbortRoundState } from "./round-state.mjs"; // #415:终态镜像单源——done 出口无条件写(close 已过建轮守卫);失败/中止出口经属主校验(finishFailed 每出口带 ctx);中止经不掷错包装
 import { classifyModelError } from "./model-errors.mjs"; // #777:模型失败面限流分类(账户级 429 直落终态不重试;分类判定单源在彼)
+import { readJsonLenient, writeJsonAtomic } from "../../pipeline-core/artifact-write.mjs"; // #1341:宽容读+原子写单源(坏 JSON 打一行 stderr 再回 null;轮工件 tmp+fsync+rename)
 import * as gates from "../../pipeline-core/pipeline/gates.mjs"; // 零复制:gates.json 留痕件(appendGate 通用面)
 import { readJsonl as jsonlOf } from "../../pipeline-core/pipeline/jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonlOf 拷贝收一份,行为逐字节一致)
 import { addPromptPath } from "../run-add.mjs"; // 提示词路径(run-add 定义面;函数声明循环安全:运行时互引,discover 同律)
@@ -535,8 +536,8 @@ export function gateCommandsFor({ stem, modelFace, fixturesDir }) {
   ];
 }
 
-const writeJson = (p, o) => fs.writeFileSync(p, JSON.stringify(o, null, 2) + "\n"); // 旧 steps.mjs writeJson 同形
-const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
+const writeJson = (p, o) => writeJsonAtomic(p, o); // #1341:原子写单源(旧「打开、写、关」同形收口)
+const readJson = readJsonLenient; // #1341:坏 JSON 打一行 stderr 再回 null(返回值同旧;宽容读单源)
 
 function resolveOpsRoot(env = process.env) { // 旧 opsRootOf 同算式(discover-round 同形)
   return path.join(env.DOCS_ROOT ?? path.join(REPO_ROOT, "docs"), "ops");
@@ -586,12 +587,11 @@ function buildCtx(input, checkpoint) {
 function bootstrapRoundDir(ctx, checkpoint) {
   const stateFile = path.join(ctx.dir, "state.json");
   if (checkpoint.stages.length === 0) {
-    let prior = null;
-    try { prior = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { /* 无=全新 */ }
+    let prior = readJsonLenient(stateFile); // #1341 返工 P2-2:坏件不再静默当「全新」,stderr 一行留痕(返回值仍 null)
     if (prior && (prior.round_id !== ctx.roundId || (Array.isArray(prior.stages) && prior.stages.length > 0)))
       throw Object.assign(new Error(`rounds/${ctx.roundId} 已存在(同 id 重跑走 replay)`), { code: "bad_round" });
     fs.mkdirSync(ctx.dir, { recursive: true });
-    fs.writeFileSync(stateFile, JSON.stringify(ctx.state, null, 2) + "\n");
+    writeJsonAtomic(stateFile, ctx.state); // #1341:骨架镜像原子写(discover-round 同形)
     return;
   }
   fs.mkdirSync(ctx.dir, { recursive: true }); // resume:目录必在(防御)
@@ -600,7 +600,7 @@ function mirrorState(ctx, checkpoint) {
   try {
     ctx.state.stages = checkpoint.stages.map((r) => r.name);
     ctx.state.updated_at = new Date().toISOString();
-    fs.writeFileSync(path.join(ctx.dir, "state.json"), JSON.stringify(ctx.state, null, 2) + "\n");
+    writeJsonAtomic(path.join(ctx.dir, "state.json"), ctx.state); // #1341:进度镜像原子写(轮工件写纪律单源)
   } catch { /* 镜像失败不阻断相位推进(哲学①:证据在 checkpoint+工件) */ }
 }
 async function advance(runtime, context, checkpoint, patch = {}, ctx = null) {
