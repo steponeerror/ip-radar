@@ -1,5 +1,5 @@
 {
   "phase": "skip",
   "round_id": "2026-12-05-1900-health",
-  "reason": "IP_RADAR_SAME_START_AUDIT 未开(缺省关;生产 cron 显式开,#479 乙)"
+  "reason": "IP_RADAR_SAME_START_AUDIT 未设(缺省关;同起点盘点在开发机月轮腿按月跑,#1333)"
 }

@@ -543,8 +543,8 @@ def load_same_start_audit(audit_dir: Path) -> dict | None:
 def render_same_start_section(res: dict | None) -> list[str]:
     """月报「同起点审计」节渲染(#755,纯函数,run_readout 与工件消费方
     同一真源)。None / 缺件 → N/A 哨兵,缺读数不静默省略(#261/#350 同律)。
-    同起点组是信息性盘点(#575 步 2):只测量不持门,碰撞票走 #479 既有
-    needs-triage 通道(月轮壳去重同题开票,不月月重开)。"""
+    同起点组是信息性盘点(#575 步 2):只测量不持门,只进月报不开票
+    (#1333)。"""
     header = "## 同起点审计(#755,信息性盘点只测量不持门)"
     if res is None:
         return [header, "",
@@ -555,7 +555,7 @@ def render_same_start_section(res: dict | None) -> list[str]:
             f"跳过 {res.get('skipped', 0)} 源"
             f"(审 {res.get('audited', 0)} 源 / immune {res.get('immune', 0)} / "
             f"errored {res.get('errored', 0)};同起点组是常态 #575 步 2,"
-            "是否处置人裁终局;碰撞票走 #479 needs-triage 通道,去重同题)"]
+            "是否处置人裁终局;只进月报,不开票(#1333))"]
     # 跳过源名单(修批评审必改12):名单此前只在工件 sources[] 与腿日志,
     # 月报读者看不出「跳过了哪些源」;≤10 个逐个点名,更多时指路工件
     # (名单过长把月报节撑爆,证据面在 sources[],不丢)。

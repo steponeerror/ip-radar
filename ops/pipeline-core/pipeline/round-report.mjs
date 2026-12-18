@@ -116,10 +116,11 @@ const STAGE_NOT_DONE_SOURCE = { SAME_START_AUDIT: "08b-same-start-audit.json", D
 // 原样直出(不编译码);人话句进正文,原始原因串经「(原因原文:…)」尾注保留
 // (证据不灭失;页面侧把尾注挪进 title)。
 const NOT_DONE_HUMAN = {
-  // #1127:审计开关未设=生产 compose 没开,轮报「没做的检查」出明确 warning 行,
-  // 点名开关与开法(此前只在 degraded 态下含糊说「没开」)。
+  // #1127:审计开关未设=轮报「没做的检查」出明确 warning 行,点名开关(此前只在
+  // degraded 态下含糊说「没开」)。#1333(2026-12-19 裁 A1):方向改按 12-02 #479
+  // 裁决——生产不开定时审计,盘点在开发机月轮腿按月跑(#755),话术照此。
   SAME_START_AUDIT: (reason) => (reason != null && /缺省关|disabled|未开|未设/i.test(reason)
-    ? "同起点审计未开:IP_RADAR_SAME_START_AUDIT 未设;生产应在 compose 里设 1,#479 乙 / #1127"
+    ? "同起点审计未开:IP_RADAR_SAME_START_AUDIT 未设;同起点盘点在开发机月轮腿按月跑,#1333"
     : null),
   // #961 复审 P1-1(第三轮修批):DISPATCH 分状态出话——skipped=真没有要深查的
   // 判断才写「跳过不影响」;degraded(#166 截尾,steps.mjs 上限 3/预算超)=有判断

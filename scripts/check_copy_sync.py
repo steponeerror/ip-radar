@@ -283,6 +283,45 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "MANUAL.md 的红线英文句须保持 B.1 原文(#1007)"},
         ],
     },
+    # #1333(2026-12-19 裁 A1)同起点审计话术:开关未设时轮报「没做的检查」
+    # 人话句的盘点去向短语,规范侧在 round-report.mjs(NOT_DONE_HUMAN),镜像
+    # 落点 = steps.mjs skip reason / spawn 契约 default / ops cron 头注 /
+    # round-report 测试断言与 08b 夹具 / contrast 扫描夹具 / 前端报告夹具与
+    # 页面测试。改话术必须整组一起改(lesson:#1127 的「生产应设 1」与 12-02
+    # 裁决相反,就是单点漂出来的)。
+    {
+        "id": "ops-notdone-same-start-audit",
+        "why": "#1333:同起点审计未开话术多落点登记防漂(盘点去向:开发机月轮腿,不再说「生产应设 1」)",
+        "canonical": {"path": "ops/pipeline-core/pipeline/round-report.mjs",
+                      "literal": "同起点盘点在开发机月轮腿按月跑",
+                      "text": "同起点盘点在开发机月轮腿按月跑"},
+        "mirrors": [
+            {"path": "ops/pipeline-core/pipeline/steps.mjs", "policy": "literal",
+             "text": "同起点盘点在开发机月轮腿按月跑",
+             "fix": "steps.mjs 的 skip reason 须与轮报人话句同向(#1333 盘点在月轮腿)"},
+            {"path": "ops/pipeline-core/spawn-contract.mjs", "policy": "literal",
+             "text": "同起点盘点在开发机月轮腿按月跑",
+             "fix": "spawn 契约 IP_RADAR_SAME_START_AUDIT default 描述须与话术同向(#1333)"},
+            {"path": "deploy/ops-cron-v2.sh", "policy": "literal",
+             "text": "同起点盘点在开发机月轮腿按月跑",
+             "fix": "ops-cron 头注审计面段须写「盘点在月轮腿」,不许再写「要开:compose 加 1」(#1333)"},
+            {"path": "ops/agent-v2/tests/round-report.test.mjs", "policy": "literal",
+             "text": "同起点盘点在开发机月轮腿按月跑",
+             "fix": "round-report 测试断言的人话句须随规范文案同步(#1333)"},
+            {"path": "ops/agent-v2/tests/fixtures/round-report/2026-12-05-1900-health/08b-same-start-audit.json", "policy": "literal",
+             "text": "同起点盘点在开发机月轮腿按月跑",
+             "fix": "08b 夹具 reason 须与 steps.mjs 现行 reason 同形(#1333)"},
+            {"path": "scripts/contrast_scan.py", "policy": "literal",
+             "text": "同起点盘点在开发机月轮腿按月跑",
+             "fix": "contrast 扫描夹具的没做检查行须随轮报生成器口径(#1333)"},
+            {"path": "frontend/src/__fixtures__/ops-reports/2026-12-05-1900-health.md", "policy": "literal",
+             "text": "同起点盘点在开发机月轮腿按月跑",
+             "fix": "前端报告夹具的没做检查行须随轮报生成器口径(#1333)"},
+            {"path": "frontend/src/pages/__tests__/OpsPackagesSection.test.tsx", "policy": "literal",
+             "text": "同起点盘点在开发机月轮腿按月跑",
+             "fix": "OpsPackagesSection 测试断言须随规范文案同步(#1333)"},
+        ],
+    },
     # E4b 待核清单核对须知(#1412 评审 P2-7):「每条逐字记 basis」改
     # 「逐条记 basis」——「逐字」读起来像要求原样抄出处/依据,设计稿与
     # 任务书口径是逐条记;清单 JSON 与测试断言两处落点登记防回退。
