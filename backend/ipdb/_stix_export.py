@@ -52,6 +52,7 @@ _CLASSIFICATION_INDICATOR_TYPES = {
     "malware-distribution": "malicious-activity",
     "phishing":            "phishing",
     "vulnerable-system":   "anomalous-activity",
+    "offensive-ai-agent":  "malicious-activity",
     "undetermined":        "unknown",
 }
 
