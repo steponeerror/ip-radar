@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { writeFileAtomic } from "../artifact-write.mjs"; // #1352:轮工件原子写单源(tmp+rename 手写收编)
 
 // ── 旗标 → 条目签查表(与 P1 探测器同空间;#164 偏离②收口)────────────────────
 // probe_class/error_signature 词表 = _ops_detectors.py 产条粒度:download(下载失败族)/
@@ -149,7 +150,8 @@ export function createOpsItem(itemsDir, spec, { echoRoundId = null, dayIso } = {
   const p = path.join(itemsDir, `${stem}.md`);
   if (fs.existsSync(p)) throw Object.assign(new Error(`条目文件已存在,拒绝覆写:${stem}.md`), { code: "verify_failed" }); // 写前防呆(Finding 1)
   fs.mkdirSync(itemsDir, { recursive: true });
-  fs.writeFileSync(`${p}.tmp`, text);
-  fs.renameSync(`${p}.tmp`, p); // 原子写(_ops_store.atomic_write_text 判例)
+  // #1352:手写 tmp+rename 收编进 writeFileAtomic(条目是 markdown 非 JSON,不走 writeJsonAtomic
+  // ——那会按 corrupt 语义把旧条目改名;writeFileAtomic 纯文本原子写,覆写语义不变,#1341 起换后统一 fsync)
+  writeFileAtomic(p, text);
   return { outcome: latest ? "reopened" : "created", item: stem, supersedes: latest, echo: false };
 }

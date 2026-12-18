@@ -197,7 +197,6 @@
   "layout.theme.light": "Switch to light mode",
   "layout.theme.system": "Follow system theme",
   "layout.title": "IP Lookup Tool",
-  "lookup.cancelled": "Query cancelled",
   "lookup.connecting": "Connecting...",
   "lookup.empty.hint": "Enter IPs above, one per line, or switch to file upload",
   "lookup.empty.pasteSample": "Paste sample",

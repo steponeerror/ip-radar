@@ -197,7 +197,6 @@
   "layout.theme.light": "切换到白天模式",
   "layout.theme.system": "跟随系统",
   "layout.title": "IP 查询工具",
-  "lookup.cancelled": "查询已取消",
   "lookup.connecting": "连接中...",
   "lookup.empty.hint": "在上方输入 IP，每行一个，或切换到文件上传",
   "lookup.empty.pasteSample": "粘贴示例",
