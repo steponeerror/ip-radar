@@ -158,8 +158,9 @@ class TestLookupResponseShape:
         assert "500,000" in resp.json()["error"]["message"]
 
     def test_stream_invalid_utf8_body_400(self):
-        """#1154 评审 P1:非 UTF-8 字节请求体 → 400(标准库 json.loads 抛
-        UnicodeDecodeError,不在 JSONDecodeError 里;orjson 时代同样回 400)。"""
+        """#1154 评审 P1:非 UTF-8 字节请求体 → 400(#1409 起 jiter 统一抛
+        ValueError;标准库 json.loads 时代抛 UnicodeDecodeError,orjson 时代
+        同样回 400——对外状态与文案不变)。"""
         resp = self.client.post(
             "/api/query/stream",
             content=b'{"ips": ["\xff"]}',
@@ -169,14 +170,52 @@ class TestLookupResponseShape:
         assert resp.json()["error"]["message"] == "Request body must be valid JSON"
 
     def test_stream_deeply_nested_body_400(self):
-        """#1154 评审 P1:深嵌套 JSON → 400(标准库 json.loads 抛
-        RecursionError;orjson 时代抛 JSONDecodeError 回 400)。"""
+        """#1154 评审 P1:深嵌套 JSON → 400(jiter 嵌套上限约 200 层即抛
+        ValueError;标准库 json.loads 时代抛 RecursionError,orjson 时代抛
+        JSONDecodeError——对外状态不变)。"""
         resp = self.client.post(
             "/api/query/stream",
             content=b"[" * 2000,
             headers={"x-ipradar-client": "web"},
         )
         assert resp.status_code == 400
+
+    def test_stream_lone_surrogate_escape_400(self):
+        """#1409 评审 P2-2:孤立代理对转义 → 400 同文案(jiter 抛
+        ValueError;标准库 json.loads 时代同样拒绝,状态与文案同改前)。"""
+        resp = self.client.post(
+            "/api/query/stream",
+            content=b'{"ips": ["\\ud800"]}',
+            headers={"x-ipradar-client": "web"},
+        )
+        assert resp.status_code == 400
+        assert resp.json()["error"]["message"] == "Request body must be valid JSON"
+
+    def test_stream_bare_nan_accepted_as_before(self):
+        """#1409 评审 P2-2:裸 NaN 字面量 → 与改前(标准库 json.loads)
+        同状态:jiter 缺省 allow_nan=True,照收进流(200,该行算无效输入)。"""
+        resp = self.client.post(
+            "/api/query/stream",
+            content=b'{"ips": [NaN]}',
+            headers={"x-ipradar-client": "web"},
+        )
+        assert resp.status_code == 200
+        events = [json.loads(l) for l in resp.iter_lines() if l.strip()]
+        done = next(e for e in events if e["type"] == "done")
+        assert done["invalid_lines"] == 1
+
+    def test_stream_huge_integer_accepted_as_before(self):
+        """#1409 评审 P2-2:超出 float 精度的大整数 → 与改前同状态:jiter
+        对整数精确、无精度损失,该行按无效 IP 进 invalid_lines(200 流)。"""
+        resp = self.client.post(
+            "/api/query/stream",
+            content=b'{"ips": [123456789012345678901234567890]}',
+            headers={"x-ipradar-client": "web"},
+        )
+        assert resp.status_code == 200
+        events = [json.loads(l) for l in resp.iter_lines() if l.strip()]
+        done = next(e for e in events if e["type"] == "done")
+        assert done["invalid_lines"] == 1
 
     def test_stream_cidr_expands_to_rows(self):
         """CIDR input expands: /30 → 4 rows with contiguous idx, incl network+broadcast."""
@@ -1086,14 +1125,18 @@ def test_upload_csv_empty_first_column_nonempty_rest_counts_truncated():
     events = _parse_stream(r.text)
     done = [e for e in events if e["type"] == "done"][-1]
     assert done["csv_truncated_lines"] == 2
-def test_anon_batch_route_does_not_use_orjson():
-    """#1154 / PYSEC-2026-4403(#1114 依赖体检):匿名批量查询路由的请求体
-    解析点(唯一不可信输入)必须用标准库 json.loads,不得引用 orjson
-    (防回退;其余 orjson.dumps 出口不在本断言范围)。"""
+def test_anon_batch_route_uses_jiter_not_orjson():
+    """#1154 / PYSEC-2026-4403(#1114 依赖体检)→ #1409(#1286 Q23):匿名批量
+    查询路由的请求体解析点(唯一曾用 orjson.loads 解析不可信输入的点)必须用
+    jiter.from_json(0 公告),不得回退 orjson 或标准库 json.loads(防回退;
+    其余 orjson.dumps 出口不在本断言范围)。#1409 评审 P2-1:jiter 断言收窄
+    到 query_ips_stream 函数体内,防 "main.py 别处留一个 jiter 调用、路由本
+    身改回 json.loads" 的假绿。"""
     import ast
     import inspect
     import main
     tree = ast.parse(inspect.getsource(main))
+    # 禁 orjson 的全模块扫描保持原样(#1154 时代起的防回退)。
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             assert all(a.name != "orjson" for a in node.names)
@@ -1103,3 +1146,24 @@ def test_anon_batch_route_does_not_use_orjson():
             assert node.id != "orjson"
         elif isinstance(node, ast.Attribute):
             assert node.attr != "orjson"
+    # jiter/json.loads 断言收窄到 query_ips_stream 函数体内(#1409 评审 P2-1)。
+    route = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "query_ips_stream"
+    )
+    has_jiter_call = False
+    has_json_loads_call = False
+    for node in ast.walk(route):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and node.func.attr == "from_json"
+              and isinstance(node.func.value, ast.Name)
+              and node.func.value.id == "jiter"):
+            has_jiter_call = True
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and node.func.attr == "loads"
+              and isinstance(node.func.value, ast.Name)
+              and node.func.value.id == "json"):
+            has_json_loads_call = True
+    assert has_jiter_call, "query_ips_stream 请求体解析必须用 jiter.from_json(#1409)"
+    assert not has_json_loads_call, "query_ips_stream 不得回退标准库 json.loads(#1409 评审 P2-1)"

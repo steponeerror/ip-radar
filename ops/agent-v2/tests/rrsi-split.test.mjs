@@ -44,7 +44,7 @@ test("split.jsonl 结构不变式:53 演化 + 17 留出,类别分层覆盖,名�
   assert.equal(meta.evolve, 53);   // 2026-12-02 撤源 data_shield/ziyadnz 重冻 50→48;2026-12-07 #949 rir_org 接入重冻 48→49;2026-12-11 #1039 netapi 接入重冻 49→50
   assert.equal(meta.heldout, 17);   // 2026-12-12 #1069 netapi_domains 接入重冻 +1;2026-12-10 threatbook_aiagent 接入重冻 16→17(#1020);2026-12-09 ransomware_live 接入重冻 15→16(#1017)
 
-  assert.equal(rows.length, 70, "考题总数 = 70(81 源 − 11 免考;2026-12-12 #1069 netapi_domains 接入重冻 +1;2026-12-10 #1020 threatbook_aiagent 接入重冻 +1;2026-12-11 合并 master 后重冻 65→66:#1039 与 #1017 两题并存;2026-12-11 #1039 netapi 接入重冻 +1;2026-12-09 #1017 ransomware_live 接入重冻 +1;2026-12-07 #949 接入重冻 +1;#829 vps_geofeeds 免考重裁 9→10,主会话裁 2026-12-04 多 host 源同 cloud_ranges 先例;#824 vps_providers 免考重裁 8→9,主会话裁 2026-12-04;2026-12-02 撤源 data_shield/ziyadnz 重冻:−2;2026-11-30 #685 maltrail_mass_scanner 接入重冻:+1;2026-11-29 #642 voipbl 接入重冻:+1;2026-11-22 #414 再冻结:撤 sblam #404 − 1,echelon/blocklist_netua/nerd_medconf #397 + 3;2026-12-16 再冻结;2026-12-18 再冻结;2026-12-18 再冻结)");
+  assert.equal(rows.length, 70, "考题总数 = 70(82 源 − 12 免考;2026-12-12 #1069 netapi_domains 接入重冻 +1;2026-12-10 #1020 threatbook_aiagent 接入重冻 +1;2026-12-11 合并 master 后重冻 65→66:#1039 与 #1017 两题并存;2026-12-11 #1039 netapi 接入重冻 +1;2026-12-09 #1017 ransomware_live 接入重冻 +1;2026-12-07 #949 接入重冻 +1;#829 vps_geofeeds 免考重裁 9→10,主会话裁 2026-12-04 多 host 源同 cloud_ranges 先例;#824 vps_providers 免考重裁 8→9,主会话裁 2026-12-04;2026-12-02 撤源 data_shield/ziyadnz 重冻:−2;2026-11-30 #685 maltrail_mass_scanner 接入重冻:+1;2026-11-29 #642 voipbl 接入重冻:+1;2026-11-22 #414 再冻结:撤 sblam #404 − 1,echelon/blocklist_netua/nerd_medconf #397 + 3;2026-12-16 再冻结;2026-12-18 再冻结;2026-12-18 再冻结;2026-12-18 再冻结)");
   const evolve = rows.filter((r) => r.set === "evolve");
   const heldout = rows.filter((r) => r.set === "heldout");
   assert.equal(evolve.length, 53);
@@ -289,10 +289,10 @@ test("split.jsonl 名单 ⊆ 真 roster 考题集,类别一致,且域目录过 l
   const { meta, rows } = loadSplit();
   const examRules = JSON.parse(fs.readFileSync(EXAM_RULES_PATH, "utf8"));
   const roster = parseRoster(rosterText);
-  // 免考面单源:exam-rules.json exempt[].name(票面 8 内部/派生源免考,#824 8→9,#829 9→10,#1178 10→11;判据=download_host '-')
+  // 免考面单源:exam-rules.json exempt[].name(票面 8 内部/派生源免考,#824 8→9,#829 9→10,#1178 10→11,#1355 11→12;判据=download_host '-')
   const exemptNames = new Set((examRules.exempt ?? []).map((e) => e.name));
   const exam = roster.filter((r) => !exemptNames.has(r.name));
-  assert.equal(exam.length, 70, `真 roster 考题数漂移:${exam.length} ≠ 70——冻结名单须重裁(2026-12-12 #1069 netapi_domains 接入重冻 +1;2026-12-10 #1020 threatbook_aiagent 接入重冻 66→67;2026-12-11 合并 master 后重冻 65→66:#1039 与 #1017 两题并存;2026-12-11 #1039 netapi 接入重冻 64→65;2026-12-09 #1017 ransomware_live 接入重冻 64→65;2026-12-07 #949 rir_org 接入重冻 63→64;#829 vps_geofeeds 免考重裁 9→10,主会话裁 2026-12-04;#824 vps_providers 免考重裁 8→9,主会话裁 2026-12-04;2026-12-02 撤源 data_shield/ziyadnz 重冻;2026-11-30 #685 maltrail_mass_scanner 接入重冻;2026-11-29 #642 voipbl 接入重冻;2026-11-22 #414 再冻结;2026-12-16 再冻结;2026-12-18 再冻结;2026-12-18 再冻结)`);
+  assert.equal(exam.length, 70, `真 roster 考题数漂移:${exam.length} ≠ 70——冻结名单须重裁(2026-12-12 #1069 netapi_domains 接入重冻 +1;2026-12-10 #1020 threatbook_aiagent 接入重冻 66→67;2026-12-11 合并 master 后重冻 65→66:#1039 与 #1017 两题并存;2026-12-11 #1039 netapi 接入重冻 64→65;2026-12-09 #1017 ransomware_live 接入重冻 64→65;2026-12-07 #949 rir_org 接入重冻 63→64;#829 vps_geofeeds 免考重裁 9→10,主会话裁 2026-12-04;#824 vps_providers 免考重裁 8→9,主会话裁 2026-12-04;2026-12-02 撤源 data_shield/ziyadnz 重冻;2026-11-30 #685 maltrail_mass_scanner 接入重冻;2026-11-29 #642 voipbl 接入重冻;2026-11-22 #414 再冻结;2026-12-16 再冻结;2026-12-18 再冻结;2026-12-18 再冻结;2026-12-18 再冻结)`);
   const byName = new Map(exam.map((r) => [r.name, r]));
   for (const r of rows) {
     const src = byName.get(r.name);

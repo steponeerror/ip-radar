@@ -113,12 +113,12 @@ test("reclaim 语义:reclaim 非空 = 用户已裁决捞回 → 进考题分母�
   assert.deepEqual(r.unfound, [{ name: "reclaimed_b", host: "feed.example.org" }]);
 });
 
-test("免考名单文件 = 规格冻结 11 名,不得增删(Q8;#824 重裁 vps_providers 入表:无下载面命中既有免考判据,主会话裁 2026-12-04;#829 重裁 vps_geofeeds 入表:多 host 源同 cloud_ranges 先例无单一 URL 面,主会话裁 2026-12-04;#1178 jp_mobile_carriers 入表:多端点目录源同 vps_geofeeds 先例,实现者自办、主会话 2026-12-18 认可待所有者追认);形状 = D 版对象条目", () => {
+test("免考名单文件 = 规格冻结 12 名,不得增删(Q8;#824 重裁 vps_providers 入表:无下载面命中既有免考判据,主会话裁 2026-12-04;#829 重裁 vps_geofeeds 入表:多 host 源同 cloud_ranges 先例无单一 URL 面,主会话裁 2026-12-04;#1178 jp_mobile_carriers 入表:多端点目录源同 vps_geofeeds 先例,实现者自办、主会话 2026-12-18 认可待所有者追认;#1355 sapics_user_country 入表:url=None 无下载主机同 jp_mobile_carriers 先例,实现者自办待所有者追认);形状 = D 版对象条目", () => {
   const rules = JSON.parse(fs.readFileSync(path.join(BENCH_DIR, "exam-rules.json"), "utf8"));
   assert.ok(Array.isArray(rules.exempt));
   assert.deepEqual([...rules.exempt.map((e) => e.name)].sort(), [
     "cdn_edges", "cloud_ranges", "cn_isp", "honyport",
-    "infra_services", "jp_mobile_carriers", "rir_abuse", "rir_delegated", "scanner_ranges",
+    "infra_services", "jp_mobile_carriers", "rir_abuse", "rir_delegated", "sapics_user_country", "scanner_ranges",
     "vps_geofeeds",   // #829+#830:多 host 源(21 家各自 host)同 cloud_ranges 先例,无单一 URL 面,主会话裁 2026-12-04
     "vps_providers",   // #824:自建商家策展表,无下载面(download_host '-'),免考 8→9
   ]);
