@@ -220,7 +220,8 @@ REJECT leaves the ranking — PASS and FLAG are both survivors you score and sor
 ## Keyed candidates (domain / URL / hash feeds): the keyed readouts
 
 For candidates that carry non-IP keys, the IP-only `--exclusive` gate does not
-apply. Two committed read-only commands replace it (both under `cd backend`,
+apply to the non-IP keys; IP tokens found in the file still belong to
+`--exclusive`. Two committed read-only commands replace it (both under `cd backend`,
 pure-local, they never write files — redirect stdout to keep the artifact):
 
 - `python -m ipdb._eval --keyed-scorecard` — per-source × key-type scorecard
@@ -247,9 +248,11 @@ reading):
 
 **Where to read the numbers:** JSON mode (`--keyed-scorecard --json`) for
 scripts — per-source reconcile state lives in `sources` (including `ip_keys`,
-the source's IP-library row count, and `key_index_rows`, the evidence-index row
+the source's IP-library key count of distinct IPs (multiple rows for the same
+IP count once; v4 + v6 families summed), and `key_index_rows`, the evidence-index row
 count), the overlap matrix in `rows[].overlap`, and the footnotes under
-`caveats`; text mode for humans. Consumers are the discovering agent and the
+`caveats`; text mode for humans. `ip_keys` is `null` when the IP library is
+absent or its count file is missing/unreadable (sources declaring `ip_rows = False`, like netapi_domains, report 0 — that is a declaration, not a reading). Two expected no-number outcomes are not failures: if the control gate fails, `--keyed-overlap` exits with code 2 and prints no numbers at all; if the data directory has no evidence indexes, `--keyed-scorecard` also exits with code 2 — no output is a valid result, not an error. Consumers are the discovering agent and the
 user reviewing the dossier — the overlap readout belongs in the dossier's Notes slot, citing source names, never a bare percentage.
 
 ## The dossier (one per candidate — fill every slot, identically)
@@ -273,7 +276,7 @@ table, so a filled dossier hands off with zero rework.
 - License/quota:  <terms + any rate limit>
 - Rubric score:   coverage __ / cost __ / access __ / freshness __ / quality __ / cleanliness __ = __/30
 - Gate verdict:   PASS | FLAG(<blocker>) | REJECT(<reason>)
-- Notes:          <overlap check vs existing sources — overlap claims cite the `--exclusive` measured rate per the gate table; the one trade-off the user should know>
+- Notes:          <overlap check vs existing sources — overlap claims cite the `--exclusive` measured rate per the gate table; keyed candidates cite the `--keyed-overlap` readout and the GATE_NOTE verbatim; the one trade-off the user should know>
 ```
 
 Leave no slot blank. "Unknown" is an acceptable value only for `Fields`/`Cadence`

@@ -350,9 +350,10 @@ def test_t15_reconcile_states(tmp_path):
     assert st["index_rows"] == count and st["recount_rows"] == count
     assert st["reconcile"] == "complete"
     # #1402 第 4 条:key_index_rows = 证据索引 .count(与 count_file 同);
-    # _FakeSrc 没有 _lmdb_base 属性 → ip_keys 记 0(纯键源路径)。
+    # _FakeSrc 没有 _lmdb_base 属性 → ip_keys 记 None(没量,不冒充 0;
+    # 回修 P1-1:原钉 0 是把「没建库」和「空库」混在一起)。
     assert st["key_index_rows"] == st["count_file"] == count
-    assert st["ip_keys"] == 0
+    assert st["ip_keys"] is None
     # ②删原始文件 → raw_missing
     src._path.unlink()
     assert ke.collect_pool([src])[0]["reconcile"] == "raw_missing"
@@ -367,20 +368,35 @@ def test_t15_reconcile_states(tmp_path):
 
 
 def test_collect_pool_ip_keys_reads_ip_count(tmp_path):
-    """#1402 第 4 条:ip_keys 读 IP 库 <数据文件名>.lmdb 的 .count
-    (路径走 _lmdb.count_path,不自己拼);count 文件缺 → 0;
+    """#1402 第 4 条 + 回修 P1-1/P2-2:ip_keys 读 IP 库
+    <数据文件名>.lmdb 的 .count(路径走 _lmdb.count_path,不自己拼)
+    加上 .v6.lmdb 的 .count;count 文件缺 → None(没量,不冒充 0);
+    源类声明 ip_rows = False(#1071)→ 0(声明,不是读数);
     key_index_rows 恒 = 证据索引 .count(即 count_file)。"""
     from ipdb._sources import _lmdb
     src = _make_src(tmp_path / "ipk", "IPK",
                     [(f"k{i}.example", _ev()) for i in range(3)])
     ip_base = tmp_path / "ipk" / "IPK.csv.lmdb"
     src._lmdb_base = ip_base
-    # count 文件缺 → 0
-    assert ke.collect_pool([src])[0]["ip_keys"] == 0
+    # count 文件缺 → None
+    assert ke.collect_pool([src])[0]["ip_keys"] is None
     _lmdb.count_path(ip_base).write_text("1234\n")
     st = ke.collect_pool([src])[0]
     assert st["ip_keys"] == 1234
     assert st["key_index_rows"] == st["count_file"]
+    # P2-2:v6 族 .count 存在则相加(v4 1234 + v6 10 = 1244)
+    ip6_base = tmp_path / "ipk" / "IPK.csv.v6.lmdb"
+    src._lmdb6_base = ip6_base
+    _lmdb.count_path(ip6_base).write_text("10\n")
+    assert ke.collect_pool([src])[0]["ip_keys"] == 1244
+    # v6 count 文件存在但不可读 → None(没量,不冒充部分和)
+    _lmdb.count_path(ip6_base).write_text("not-a-number\n")
+    assert ke.collect_pool([src])[0]["ip_keys"] is None
+    _lmdb.count_path(ip6_base).write_text("10\n")
+    # P1-1:源类声明 ip_rows = False → 0(声明;netapi_domains 即此类)
+    src.ip_rows = False
+    assert ke.collect_pool([src])[0]["ip_keys"] == 0
+    del src.ip_rows
     # 记分卡 sources 段透传两个计数(E3「IP 占比」吃这份 JSON)
     res = ke.build_scorecard([st], now=NOW)
     s0 = res["sources"][0]

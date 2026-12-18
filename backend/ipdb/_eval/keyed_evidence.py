@@ -225,18 +225,33 @@ def recount_raw_rows(src):
     return n, keys
 
 
-def _ip_keys_of(src) -> int:
-    """源 IP 库行数(E1 #1402 第 4 条,E3「IP 占比」分母按键数,Q19):
-    读 IP 库 <数据文件名>.lmdb 的 .count 文件——路径走 _lmdb.count_path
-    (与证据索引 .count 同一套帮手),不自己拼。没有 IP 库的纯键源
-    (netapi_domains)与 count 文件缺/读不得都记 0。"""
+def _ip_keys_of(src) -> int | None:
+    """IP 库不同 IP 的键数(同一 IP 多行合一;E1 #1402 第 4 条,E3
+    「IP 占比」分母按键数,Q19):读 IP 库 <数据文件名>.lmdb 的 .count
+    文件(v4 族,`_lmdb.count_path` 与证据索引 .count 同一套帮手,不
+    自己拼)加上 `.v6.lmdb` 的 .count(v6 属性缺省按 0 计)。
+    源类声明 `ip_rows = False`(#1071,netapi_domains)记 0——那是
+    声明,不是读数;没有 `_lmdb_base`、或 v4/v6 count 文件缺/读不得
+    记 None——没量,不冒充 0(评审 P1-1:与 key_index_rows 同一套
+    规矩,「读不到记 0」会把没建的库冒充成空库)。"""
+    if getattr(src, "ip_rows", True) is False:
+        return 0
     base = getattr(src, "_lmdb_base", None)
     if base is None:
-        return 0
+        return None
+    total = 0
     try:
-        return int(_lmdb.count_path(base).read_text().strip())
+        total += int(_lmdb.count_path(base).read_text().strip())
     except (OSError, ValueError):
-        return 0
+        return None
+    base6 = getattr(src, "_lmdb6_base", None)
+    cp6 = _lmdb.count_path(base6) if base6 is not None else None
+    if cp6 is not None and cp6.exists():
+        try:
+            total += int(cp6.read_text().strip())
+        except (OSError, ValueError):
+            return None
+    return total
 
 
 def collect_pool(sources, *, recount_raw=True) -> list[dict]:
@@ -323,7 +338,7 @@ def collect_pool(sources, *, recount_raw=True) -> list[dict]:
             "source": name, "epoch": epoch, "kinds": _kinds_of(agg),
             "index_rows": index_rows, "count_file": count_file,
             # key_index_rows = count_file 的别名(E1 #1402 第 4 条,
-            # 证据索引 .count,名字自明);ip_keys = IP 库 .count。
+            # 证据索引 .count,名字自明);ip_keys = IP 库 .count(v4+v6)。
             "key_index_rows": count_file, "ip_keys": _ip_keys_of(src),
             "recount_rows": recount_rows,
             "only_in_raw": len(only_raw) if recount is not None else None,
