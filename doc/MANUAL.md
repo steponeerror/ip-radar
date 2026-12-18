@@ -162,7 +162,13 @@ Each classification type (IntelMQ vocabulary plus project extensions: `blacklist
 }
 ```
 
-The fields worth knowing: `corroborated` (at least two independent non-aggregator sources with positive score contribution agree; aggregators and reliability-0.5 sources do not count as votes; sources from the same publisher count as one, effective only for domain, URL and file-hash lookups, and when such a merge actually happens the result row carries `same_publisher` naming which sources share which publisher), `reporter_total` (how many human reporters, where a source counts them), `verdict_conflict` (sources actively disagree on direction — e.g. one says malicious, another benign), `malware_names` (families, e.g. `win.cobalt_strike`), `native_confidence` / `native_categories` / `tags` / `extra` (the upstream's own labels, preserved verbatim — nothing is lost in translation to the shared vocabulary). A summary line above the per-source rows merges what the sources said without repetition — unique malware families (normalized tokens), earliest first seen, latest last seen (`detail_families` / `detail_first_seen` / `detail_last_seen`); the per-source rows below stay complete.
+The fields worth knowing:
+
+- `corroborated`: at least two independent non-aggregator sources with positive score contribution agree. Aggregators and reliability-0.5 sources do not count as votes. Sources from the same publisher count as one. This applies only to domain, URL and file-hash lookups. When such a merge actually happens, the result row carries `same_publisher` naming which sources share which publisher.
+- `reporter_total`: how many human reporters, where a source counts them.
+- `verdict_conflict`: sources actively disagree on direction — e.g. one says malicious, another benign.
+- `malware_names`: families, e.g. `win.cobalt_strike`.
+- `native_confidence` / `native_categories` / `tags` / `extra`: the upstream's own labels, preserved verbatim — nothing is lost in translation to the shared vocabulary. A summary line above the per-source rows merges what the sources said without repetition — unique malware families (normalized tokens), earliest first seen, latest last seen (`detail_families` / `detail_first_seen` / `detail_last_seen`); the per-source rows below stay complete.
 
 ### Attributes & short-circuits
 
@@ -512,7 +518,13 @@ Only `auth.db`/`alerts.db` are irreplaceable (keys, alert history); a `_calibrat
 
 ### Source alerts (optional, silent by default)
 
-The scheduler tracks every source's liveness but says nothing unless you wire a sink. Set `IP_RADAR_ALERT_URLS` (any `environment` block, or `.env.local`) to a comma-separated list of [apprise](https://github.com/caronc/apprise)-style URLs — `mailto:you@example.com`, a Discord/Telegram/Lark webhook — and you'll get one combined message when a source stops updating, keeps failing downloads, its database fails to load (e.g. a corrupted epoch), the data directory's disk drops below the `IP_RADAR_DISK_FREE_ALERT_PCT` free-ratio line (%, default 10; non-numeric falls back; 0 = never alert, >100 = always; not checked at all when `IPRADAR_AUTO_REFRESH=0`; at most one per 24 hours), or the container restarts (first boot / previous run ended cleanly / previous run did not exit cleanly). Takes effect on restart. Per-source health stays visible under `/api/sources` regardless.
+The scheduler tracks every source's liveness but says nothing unless you wire a sink. Set `IP_RADAR_ALERT_URLS` (any `environment` block, or `.env.local`) to a comma-separated list of [apprise](https://github.com/caronc/apprise)-style URLs — `mailto:you@example.com`, a Discord/Telegram/Lark webhook. You get one combined message when any of these triggers:
+
+- a source stops updating;
+- downloads keep failing;
+- a source database fails to load (e.g. a corrupted epoch);
+- the data directory's disk drops below the `IP_RADAR_DISK_FREE_ALERT_PCT` free-ratio line (%, default 10; non-numeric falls back; 0 = never alert; >100 = always; not checked at all when `IPRADAR_AUTO_REFRESH=0`; at most one per 24 hours);
+- the container restarts (first boot, previous run ended cleanly, or previous run did not exit cleanly). Takes effect on restart. Per-source health stays visible under `/api/sources` regardless.
 
 ### Disk-cache warming (off by default)
 

@@ -162,7 +162,13 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 }
 ```
 
-值得记住的字段:`corroborated`(至少两个互不相干的非聚合器、且对分数有正贡献的源同意;聚合器之间、可靠性 0.5 的源不算票;同一家发布者算一家,只在域名、URL、文件哈希的查询生效,真有归并时结果行会带 `same_publisher` 指明哪几家同属哪家)、`reporter_total`(源统计人工举报数时的合计)、`verdict_conflict`(源在方向上真吵架——一个说恶意另一个说良性)、`malware_names`(家族,如 `win.cobalt_strike`)、`native_confidence` / `native_categories` / `tags` / `extra`(上游自己的标签原样保留——翻成共享词表的过程零损失)。逐源明细上方有一条汇总行,把各源说的话合并且不重复:去重后的恶意软件家族(归一词元)、最早首见、最晚末见(`detail_families` / `detail_first_seen` / `detail_last_seen`);下方的逐源明细照旧完整保留。
+值得记住的字段:
+
+- `corroborated`:至少两个互不相干的非聚合器、且对分数有正贡献的源同意。聚合器之间、可靠性 0.5 的源不算票。同一家发布者算一家,只在域名、URL、文件哈希的查询生效。真有归并时,结果行会带 `same_publisher` 指明哪几家同属哪家。
+- `reporter_total`:源统计人工举报数时的合计。
+- `verdict_conflict`:源在方向上真吵架——一个说恶意另一个说良性。
+- `malware_names`:家族,如 `win.cobalt_strike`。
+- `native_confidence` / `native_categories` / `tags` / `extra`:上游自己的标签原样保留——翻成共享词表的过程零损失。逐源明细上方有一条汇总行,把各源说的话合并且不重复:去重后的恶意软件家族(归一词元)、最早首见、最晚末见(`detail_families` / `detail_first_seen` / `detail_last_seen`);下方的逐源明细照旧完整保留。
 
 ### 属性与短路
 
@@ -492,7 +498,13 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 ### 源告警(选配,默认静默)
 
-调度器跟踪每个源的存活,但除非你接了通知槽,否则一言不发。把 `IP_RADAR_ALERT_URLS`(`environment` 块或 `.env.local`)设为逗号分隔的 [apprise](https://github.com/caronc/apprise) 风格 URL——`mailto:you@example.com`、Discord/Telegram/飞书 webhook——当某源停止更新、持续下载失败、库加载失败(如 epoch 损坏)、数据目录所在盘可用占比跌破 `IP_RADAR_DISK_FREE_ALERT_PCT` 告警线(%,缺省 10;非数回缺省;0=永不告、>100=恒告;`IPRADAR_AUTO_REFRESH=0` 时不检查;24 小时至多一条)或容器重启时(首次启动/上次正常退出/上次未正常退出),你会收到一条合并消息。重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
+调度器跟踪每个源的存活,但除非你接了通知槽,否则一言不发。把 `IP_RADAR_ALERT_URLS`(`environment` 块或 `.env.local`)设为逗号分隔的 [apprise](https://github.com/caronc/apprise) 风格 URL——`mailto:you@example.com`、Discord/Telegram/飞书 webhook。出现下面任一触发条件时,你会收到一条合并消息:
+
+- 某源停止更新;
+- 持续下载失败;
+- 库加载失败(如 epoch 损坏);
+- 数据目录所在盘可用占比跌破 `IP_RADAR_DISK_FREE_ALERT_PCT` 告警线(%,缺省 10;非数回缺省;0=永不告;>100=恒告;`IPRADAR_AUTO_REFRESH=0` 时不检查;24 小时至多一条);
+- 容器重启(首次启动、上次正常退出、上次未正常退出)。重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
 
 ### 缓存盘保温(默认关)
 
