@@ -361,3 +361,49 @@ test("retentionLagReading(#1141):since 25 小时前、fails=1 → 报(24 小时�
     assert.deepEqual(retentionLagReading(tmp).over_24h, ["threatfox"]);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+// ── #1364:PROBE 两处直写收编 writeFileAtomic 文本形 ──
+// matrix CLI 失败分支的字节面钉住:写入表达式一字不改(JSON.stringify(env,null,1),1 空格缩进、
+// 无尾换行),走原子写后落盘内容与改前逐字节同、不留 .tmp。PROBE 不单独导出,真调用点经子进程
+// 跑 runStage({name:"PROBE"});期望字节用同 env 下 matrixScanCli 的失败信封现算(桩确定性,同源
+// 同表达式,「改前=writeFileSync(同表达式)」由表达式未变保证)。ok 分支字节面由上方全链用例钉。
+test("PROBE matrix CLI 失败 → 01-probe-matrix.json 字节=JSON.stringify(env,null,1) 逐字节同(原子写收编),无 .tmp 残留", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-probe-matrix-fail-"));
+  try {
+    const stubDir = path.join(tmp, "stubs");
+    fs.mkdirSync(stubDir, { recursive: true });
+    const writeStub = (name, text) => { const p = path.join(stubDir, name); fs.writeFileSync(p, text); fs.chmodSync(p, 0o755); };
+    writeStub("curl", stubCurl(CASE.stubs.curl_age_days)); // feed_freshness 照常出 TSV
+    writeStub("py-bad", '#!/usr/bin/env bash\necho "stub-garbage-not-json" >&2\nexit 3\n'); // matrix CLI 裸失败
+    const roundDir = path.join(tmp, "round");
+    // 子进程:OPS_EVAL_PY/OPS_DATA_DIR 须在 import steps.mjs(shared.mjs import 期读 env)之前设
+    const child = `
+      process.env.OPS_EVAL_PY = ${JSON.stringify(path.join(stubDir, "py-bad"))};
+      process.env.OPS_DATA_DIR = ${JSON.stringify(path.join(tmp, "lagdata"))};
+      const fs = await import("node:fs");
+      const { runStage } = await import(${JSON.stringify(path.resolve(V2, "..", "pipeline-core", "pipeline", "steps.mjs"))});
+      const { matrixScanCli } = await import(${JSON.stringify(path.resolve(V2, "..", "pipeline-core", "tools.mjs"))});
+      const dir = ${JSON.stringify(roundDir)};
+      fs.mkdirSync(dir, { recursive: true });
+      await runStage({ name: "PROBE", out: [] }, { dir, roundId: ${JSON.stringify(ROUND)}, env: process.env });
+      const m = await matrixScanCli();
+      const bytes = fs.readFileSync(fs.readdirSync(dir).filter((n) => n.startsWith("01-probe-matrix"))
+        .map((n) => dir + "/" + n)[0]);
+      console.log(JSON.stringify({
+        ok: m.ok === false,
+        equal: bytes.equals(Buffer.from(JSON.stringify(m.env, null, 1))),
+        noTrailingNewline: bytes[bytes.length - 1] !== 0x0a,
+        tmpLeft: fs.readdirSync(dir).filter((n) => n.endsWith(".tmp")),
+        tsvPresent: fs.readdirSync(dir).some((n) => n.startsWith("01-probe-freshness")),
+      }));
+    `;
+    const { stdout } = await execFile(process.execPath, ["-e", child],
+      { env: { ...process.env, PATH: `${stubDir}:${process.env.PATH}` }, cwd: path.resolve(V2, "..", "..") });
+    const r = JSON.parse(stdout.trim().split("\n").pop());
+    assert.equal(r.ok, true, "matrixScanCli 应报失败信封(桩裸失败)");
+    assert.equal(r.equal, true, "落盘字节与 JSON.stringify(env,null,1) 逐字节同(收编后表达式不变)");
+    assert.equal(r.noTrailingNewline, true, "无尾换行(与改前 writeFileSync 字节同)");
+    assert.deepEqual(r.tmpLeft, [], "不留 .tmp(原子写 rename 后无残留)");
+    assert.equal(r.tsvPresent, true, "01-probe-freshness.tsv 照常落件(同批收编 writeFileAtomic)");
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});

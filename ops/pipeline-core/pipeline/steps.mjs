@@ -203,7 +203,9 @@ async function PROBE(def, ctx) {
   const srcOf = new Map(pairs);
   const urls = [...new Set(pairs.map(([u]) => u))].sort();
   const tsv = (await sh("feed_freshness", urls, 1200_000, ctx.env)).stdout;
-  fs.writeFileSync(path.join(ctx.dir, A.PROBE_FRESHNESS_TSV), tsv);
+  // #1364:PROBE 两处直写收编 writeFileAtomic 文本形(写入表达式一字不改,字节不变优先——
+  // writeJsonAtomic 是 2 空格+尾换行,与本步工件的 1 空格/无尾换行/TSV 原文不同字节面)。
+  writeFileAtomic(path.join(ctx.dir, A.PROBE_FRESHNESS_TSV), tsv);
   // matrix(P1,#163)=真扫描单源 tools.mjs matrixScanCli(legacy health_snapshot 同路径同解析;位等价门=同 stub
   // 下两腿产物逐字节同文——位等价例随 legacy 腿退役,PROBE 产物形状由 health-probe-chain.test 钉,#559 票 C)。
   // 产物路径对照:legacy=<ts>-matrix-scan.json
@@ -211,7 +213,7 @@ async function PROBE(def, ctx) {
   // 失败=嵌套信封不阻轮(C稿 §2.2,legacy 同语义);差异仅落盘面:legacy 失败不落件只回 sc 嵌套信封,
   // 管线按 §4.1 工件契约落信封进件(证据不灭失)。
   const m = await matrixScanCli();
-  fs.writeFileSync(path.join(ctx.dir, A.PROBE_MATRIX), m.ok ? matrixArtifactText(m.d) : JSON.stringify(m.env, null, 1));
+  writeFileAtomic(path.join(ctx.dir, A.PROBE_MATRIX), m.ok ? matrixArtifactText(m.d) : JSON.stringify(m.env, null, 1));
   const matrix = m.ok ? { ok: true, exit_code: m.d.exit_code, counts: m.d.counts } : m.env;
   const buckets = { fresh: 0, frozen: 0, unreachable: 0, token_required: 0, no_lm: 0 };
   const flags = [];

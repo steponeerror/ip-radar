@@ -24,6 +24,7 @@ import { ARTIFACTS as A, DISCOVER_SHORTLIST_TRANSCRIPT } from "../../pipeline-co
 import { readJsonl } from "../../pipeline-core/pipeline/jsonl.mjs";
 import { evidenceFace } from "../../pipeline-core/pipeline/citation.mjs";
 import { ghIssueCreate } from "../../pipeline-core/tools.mjs"; // #184 出口件 re-export 单点(tools.mjs:15)
+import { writeJsonAtomic } from "../../pipeline-core/artifact-write.mjs"; // #1364:账本写收编共享原子写助手(tmp+fsync+rename;坏件在场改名 .corrupt.<UTC> 保留)
 
 const URL_TOKEN_RE = /https?:\/\/[^\s"'<>()[\]{},;]+/g; // citation.mjs URL_TOKEN_RE 同形(彼未导出;停集字节一致)
 
@@ -71,12 +72,12 @@ export function readGateFailLedger(file, log) {
   }
 }
 
-// 账本写(breaker.mjs persist 同款:tmp+rename 原子写;写败抛给调用方 fail-soft 接)。
+// 账本写(#1364 收编共享原子写助手 writeJsonAtomic:tmp+fsync+rename,序列化面与旧 tmp+rename 逐字节同
+// ——JSON.stringify(ledger,null,2)+"\n";新增坏件在场先改名 .corrupt.<UTC> 保留,#1352 appendGate 同语义)。
+// 目录建面保留(writeJsonAtomic 不建目录);写败抛给 recordShortlistGate 回路内吞(下方调用点)。
 function writeGateFailLedger(file, ledger) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(ledger, null, 2) + "\n");
-  fs.renameSync(tmp, file);
+  writeJsonAtomic(file, ledger);
 }
 
 // 尾部同族连续计数(新行已入 rows)。pass/other 行 family 不同,自然断开(P1-1)。
@@ -141,6 +142,9 @@ export async function recordShortlistGate(ctx, gate, { exec, nowIso } = {}) {
       ledger.issued = { ...ledger.issued, [family]: { at, streak, round_id: ctx.roundId, ok: out.issued } };
     }
   }
-  writeGateFailLedger(file, { rows, issued: ledger.issued }); // 账本照记(含开票意图留痕;开票失败 streak 延续,续满 3 再试)
+  // #1364:写败(tmp 被目录占等)在回路内吞掉 log 一行不炸轮——与 discover-round 外层 fail-soft
+  // 同措辞;out 照常返回(recorded=true),宁少算不炸轮(文件头注释「任何写异常 fail-soft」落到点)。
+  try { writeGateFailLedger(file, { rows, issued: ledger.issued }); } // 账本照记(含开票意图留痕;开票失败 streak 延续,续满 3 再试)
+  catch (e) { ctx.log?.(`gate-fail-ledger:记账写败(不炸轮,宁少算):${e.message}`); }
   return out;
 }

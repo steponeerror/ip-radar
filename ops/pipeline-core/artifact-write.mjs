@@ -9,9 +9,12 @@ import fs from "node:fs";
 // 耗时/成本列瞬空;#1309 candidates-gate-failed.json 是直接受害方)。
 // #1341 返工(P2-1 评语实话化):本模块收编的是点名文件(轮工件 JSON 写点:steps 的
 // writeJson/ANCHOR_SWEEP/SAME_START_AUDIT、discover/health/add/enqueue、round-state/
-// round-report);pipeline-core 里六处自有 tmp+rename(gates.mjs appendGate、finding-exit.mjs、
-// same-start-exit.mjs、ops-items.mjs、breaker.mjs、build-index.mjs)本票不动——它们本就不
-// 产生撕口件,收编留后续票;另 bench / add-round api-keys 两处同留。收编目标:tmp → 写 →
+// round-report);pipeline-core 里六处自有 tmp+rename 已由 #1352 收编(gates.mjs appendGate、
+// finding-exit.mjs、same-start-exit.mjs、ops-items.mjs、breaker.mjs、build-index.mjs)。
+// #1364 再收:steps.mjs PROBE 步两处直写(01-probe-freshness.tsv / 01-probe-matrix.json,
+// writeFileAtomic 文本形保字节:matrix 失败信封 1 空格缩进无尾换行,writeJsonAtomic 不匹配)
+// 与 gate-fail-ledger.mjs 的 recordShortlistGate(writeJsonAtomic)。剩余 bench / add-round
+// api-keys 两处仍自有写点(另票,#1364 票面留所有者裁)。收编目标:tmp → 写 →
 // fsync → rename 覆盖。
 // tmp 名不带 PID(`<文件名>.tmp`):同轮重写就是覆盖旧 tmp——轮目录内同工件串行写
 // (管线相位推进),不存在并发写同一路径的合法形态;带 PID 反而会在崩溃窗留一堆孤儿 tmp。
