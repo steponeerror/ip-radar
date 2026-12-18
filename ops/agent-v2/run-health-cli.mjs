@@ -4,21 +4,21 @@
 // 模型子会话由任务内 spawn 自建)→ waitForTask → stdout 末行=旧形轮次信封(ENVELOPE.md 冻结)。
 // 模型面:--fixtures DIR=faux(零网络零花费;--model 缺省 faux-discover 同律不需);
 // real 面=--model provider/modelId(子任务 spawn 内 loadModels)。
-// 退出码(T5 冻结表,ENVELOPE.md):0=completed;1=failed/refused/parked;2=用法错;3=运行期异常;
+// 退出码(T5 冻结表,ENVELOPE.md):completed=0;failed/refused/parked=1;用法错=2;运行期异常=3;
 // 16=库锁冲突拒跑(db-lock.mjs,#579;stdout 零信封,消息走 stderr)。
 // 用法:node run-health.mjs <roundId> [--fixtures DIR] [--db PATH] [--model provider/modelId]
 //        [--from-phase PHASE](默认全轮 PROBE 起;faux 测试用 TRIAGE 起零网络)
 //        [--to-phase PHASE](默认 CLOSE 全链;旧 replay --to 镜像,shadow 载具停笔面)
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineDoc } from "@earendil-works/pi-durable";
 import { OPS_HEALTH_ROUND, RUNNABLE as HEALTH_PHASES } from "./tasks/health-round.mjs"; // RUNNABLE=PROBE…RETRO(旧 runnableOf 同推导;fromPhase 闭集面)
 import { openHarness } from "./entry.mjs";
 import { withDbLock } from "./db-lock.mjs"; // #579:开库独占锁入口助手(CLI 面第一件事)
 import { admitRound } from "./tasks/budget-guard.mjs";
 
 // 轮→任务索引(session 单例 doc;run-discover.mjs RoundsDoc 同律)。创建与登记同一 commit。
-export const HealthRoundsDoc = defineDoc({ kind: "ops.health-rounds", scope: "session", version: 1, checkpointWhen: () => true, initial: () => ({ rounds: {} }) });
+import { HealthRoundsDoc } from "./health-round-defs.mjs"; // 单源迁轻面(#1346:薄壳静态转发给 abort-round;定义与 why 见 health-round-defs.mjs)
+export { HealthRoundsDoc };
 
 // 旧形失败信封(ENVELOPE.md 冻结;agent.mjs failureEnvelope 同形:{ok:false,round,error})
 const failEnvelope = (code, message) => ({ ok: false, round: "health", error: { code, message } });
@@ -92,7 +92,7 @@ async function cliMain() {
   const args = process.argv.slice(2);
   const roundId = args[0] && !args[0].startsWith("--") ? args[0] : undefined // 位置首参=roundId(终审修复:flag 先于位置参时原 find 会把 flag 值误当 id);
   const flag = (n) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
-  if (!roundId) { usage(); process.exitCode = 2; } // exitCode 而非 exit:stdout 写入异步落管,process.exit 可截断单行信封(旧 pipeline.mjs:547 判例)
+  if (!roundId) { usage(); process.exitCode = 2; } // exitCode 而非 exit:stdout 写入异步落管,process.exit 可截断单行信封(旧引擎 pipeline.mjs(#559 退役)的用法退出判例)
   else {
     try {
       const r = await runHealthRound({

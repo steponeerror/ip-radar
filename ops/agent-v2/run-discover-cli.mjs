@@ -117,7 +117,7 @@ async function cliMain() {
   const args = process.argv.slice(2);
   const roundId = args[0] && !args[0].startsWith("--") ? args[0] : undefined // 位置首参=roundId(终审修复:flag 先于位置参时原 find 会把 flag 值误当 id);
   const flag = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
-  if (!roundId) { usage(); process.exitCode = 2; } // exitCode 而非 exit:stdout 写入异步落管,process.exit 可截断单行信封(旧引擎 pipeline.mjs(#559 退役):547 判例)
+  if (!roundId) { usage(); process.exitCode = 2; } // exitCode 而非 exit:stdout 写入异步落管,process.exit 可截断单行信封(旧引擎 pipeline.mjs(#559 退役)的用法退出判例)
   else {
     if (flag("crash-after-phase")) process.env.OPS_V2_CRASH_AFTER_PHASE = flag("crash-after-phase");
     try {

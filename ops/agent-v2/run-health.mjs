@@ -7,9 +7,11 @@
 // 补丁 + NODE_OPTIONS 旗标,自身零静态 node:sqlite),求值完、且本壳是进程入口时才动态
 // import 真身——内建模块编译发生在补丁就位后,提醒被吞。cron-launchers 测试、faux 手轮、
 // cron、db-lock spawnFlock 都以 `node run-health.mjs` 直 spawn 本壳,统一受益。
-// 对外无静态导出(HealthRoundsDoc 在重面,消费方直取 run-health-cli.mjs)。
+// 轻件(HealthRoundsDoc)单源 = health-round-defs.mjs,本壳静态转发;消费方 abort-round.mjs
+// 经本壳取(与 run-discover.mjs 转发 RoundsDoc 同律),不再需要直取重面。
 // stdout 信封纪律不变:薄壳零输出,真身出口同旧(ENVELOPE.md 冻结表)。
 import "./silence-experimental-sqlite.mjs";
+export { HealthRoundsDoc } from "./health-round-defs.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
