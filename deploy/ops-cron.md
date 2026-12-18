@@ -137,7 +137,7 @@ journalctl 读不到容器日志),落 `ops-cron.log` 一行「近 24h 流内 int
 N 条」(N=0 也报,与其他读数行同格式);非零时再落一行异常行。后端已随 #1187
 落日志(2026-12-16):批量流五条退路与全局 500 处理器在发 internal 出错终态时
 同点多写一行 `code":"internal` 结构化日志,该计数有效——grep 条数 = 近 24h
-流内 internal 事件 + 非流接口未处理 500(main.py 全局 500 处理器同子串);
+流内 internal 事件 + 非流接口未处理 500(main.py 全局 500 处理器同子串);#1362 起读数失败(docker logs / 并流 / grep 自身出错)时计「unknown 条」而非 0,不告警,原因行带 `ops-cron-v2:` 前缀落在同一日志;
 ops 接口显式抛的 `ApiError(internal)` 不落日志、不计入;排查时看行里
 有没有 `stream internal event` 前缀区分。
 

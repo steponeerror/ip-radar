@@ -61,7 +61,7 @@ count_stream_internal_events() {   # 用法: ... | count_stream_internal_events
   elif [ "$rc" -eq 1 ]; then
     printf '0\n'
   else
-    echo "count_stream_internal_events: grep -c 退出码 ${rc},没数成" >&2
+    echo "[$(date -u -Is)] ops-cron-v2: internal 事件计数失败(grep -c 退出码 ${rc}),记 unknown" >&2
     printf 'unknown\n'
   fi
 }
@@ -70,7 +70,7 @@ count_stream_internal_events() {   # 用法: ... | count_stream_internal_events
 # 轮候选 22)。stdout/stderr 分开取,退出码单独判(rc 透传判例:先跑后取 $?,
 # 不用 if ! 取反形);失败记 unknown,不冒充 0。
 DOCKER_LOGS_ERR=$(mktemp)
-export DOCKER_LOGS_ERR   # #1362:导出给 docker 替身/测试按路径删文件触发 cat 失败路
+export DOCKER_LOGS_ERR   # #1362:导出给 docker 替身/测试按路径删文件触发 cat 失败路(仅测试替身消费,生产无读者——真实 docker exec 不转发宿主环境变量进容器)
 DOCKER_LOGS_RC=0
 DOCKER_LOGS_OUT=$(docker logs --since 24h "$CONTAINER" 2>"$DOCKER_LOGS_ERR") || DOCKER_LOGS_RC=$?
 if [ "$DOCKER_LOGS_RC" -ne 0 ]; then
@@ -87,14 +87,19 @@ else
   # 建立在半截输入上(rc 透传判例:先跑后取 $?,不用 if ! 取反形)。
   INTERNAL_INPUT=$(mktemp)
   INPUT_RC=0
-  { printf '%s\n' "$DOCKER_LOGS_OUT"; cat "$DOCKER_LOGS_ERR"; } > "$INTERNAL_INPUT" || INPUT_RC=$?
+  # #1362 评审 P3-1:cat 的 stderr 落临时文件取首行照 #1342 DOCKER_LOGS_ERR_FIRST
+  # 写法,原因行不写死推断(printf 写临时文件失败也会让整组退出码非零,不一定是
+  # cat 读不到;cat 报什么就以它的 stderr 为准,空则写无 stderr)
+  CAT_ERR=$(mktemp)
+  { printf '%s\n' "$DOCKER_LOGS_OUT"; cat "$DOCKER_LOGS_ERR" 2>"$CAT_ERR"; } > "$INTERNAL_INPUT" || INPUT_RC=$?
   if [ "$INPUT_RC" -ne 0 ]; then
-    echo "[$(date -u -Is)] ops-cron-v2: internal 事件计数失败(并流 cat 退出码 ${INPUT_RC}:stderr 临时文件读不到),记 unknown"
+    CAT_ERR_FIRST=$(head -n 1 "$CAT_ERR")
+    echo "[$(date -u -Is)] ops-cron-v2: internal 事件计数失败(并流 cat 退出码 ${INPUT_RC}:${CAT_ERR_FIRST:-无 stderr}),记 unknown"
     INTERNAL_COUNT=unknown
   else
     INTERNAL_COUNT=$(count_stream_internal_events < "$INTERNAL_INPUT")
   fi
-  rm -f "$INTERNAL_INPUT"
+  rm -f "$CAT_ERR" "$INTERNAL_INPUT"
 fi
 rm -f "$DOCKER_LOGS_ERR"
 echo "[$(date -u -Is)] ops-cron-v2: 近 24h 流内 internal 事件 ${INTERNAL_COUNT} 条"
