@@ -209,6 +209,10 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     expect(CSV_ATTRIBUTION.netapi_domains).toEqual({ name: "NetAPI", url: "https://netapi.com/compromised-urls/" });
   });
 
+  it("CSV_ATTRIBUTION ships with the offensive_agency entry (#1350,offensive_agency.py 头注释署名串)", () => {
+    expect(CSV_ATTRIBUTION.offensive_agency).toEqual({ name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" });
+  });
+
   it("domain rows carrying netapi_domains evidence get the NetAPI attribution line (#1069)", () => {
     const obs: ObservableResult = {
       ...obsSample,
