@@ -13,7 +13,7 @@ idna>=3.10               # 域名 IDNA 2008 校验(#678 B1 _keys/_psl;原为传�
 dnspython>=2.9.2         # 递归解析器查询与探活(#1048 _dns_round;原为 stix2 传递依赖,
                          # 转直接依赖;constraints.txt 钉精确版 2.9.2)
 orjson==3.11.9           # fast JSON for NDJSON stream serialization
-jiter==0.20.1            # 请求体 JSON 解析(唯一不可信输入点,#1409/#1286;
+jiter==0.20.1            # 请求体 JSON 解析(唯一曾用 orjson.loads 解析不可信输入的点,#1409/#1286;
                          # pip-audit 0 公告,读数 docs/reports/2026-12-18-1286-serializer-bench)
 psutil==6.1.0            # cross-platform memory stats for rebuild valve
 # Optional: STIX 2.1 export support
