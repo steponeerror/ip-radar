@@ -7,6 +7,7 @@
   python -m ipdb._eval --exclusive <feed>   # 候选 feed IP 排他率探针(2026-10-18)
   python -m ipdb._eval --keyed-overlap <feed>  # 候选文件键重合探针(#1012,只读证据索引)
   python -m ipdb._eval --keyed-scorecard       # 键证据记分卡(#1012,源×键型,只读证据索引)
+  python -m ipdb._eval --keyed-ablation        # 键的去源对比(#1401/E2,逐带键源关一次)
   python -m ipdb._eval --temporal    # λ_s prequential confirmation rate over model history (W1)
   python -m ipdb._eval --consensus-share  # 源可靠度试算(#544 C,只测量不持门)
   python -m ipdb._eval --sentinel <source>  # 物化生效性哨兵(Q18 §3.2, materialize_source.sh 2/3)
@@ -256,11 +257,17 @@ def _real_registry():
         # 必须整表替换而非原地 .add/.discard(set_disabled 同款,#555):
         # registry 身份键控缓存(_enabled_cache/_org_hooks_cache,Task 4)按
         # _disabled 对象身份失效,原地改会让消融 baseline/candidate 恒同、
-        # 指标静默全零(终审 Critical-1,2026-10-11)。
-        if enabled:
-            reg.set_disabled(reg.disabled_names() - {name})
-        else:
-            reg.set_disabled(reg.disabled_names() | {name})
+        # 指标静默全零(终审 Critical-1,2026-10-11)。函数体在
+        # keyed_ablation.in_memory_toggle(#1401 P2-1:抽成模块级函数,
+        # 键去源对比两边共用同一个实现,不再各抄一份)。
+        from .keyed_ablation import in_memory_toggle
+        in_memory_toggle(reg, name, enabled)
+
+    def lookup_key_with_input(key, asof=None, enforce_key_types=False):
+        # A2 出口(#1401 E2 用):键去源对比要按本轮 asof 锚查、并绕过
+        # 按类型开关(#1371,评估量的是数据);返回三元组的第一个载荷。
+        return reg.lookup_key_with_input(
+            key, asof=asof, enforce_key_types=enforce_key_types)[0]
 
     from types import SimpleNamespace
     # 恒禁用红线(spec 2026-11-02 §3):eval_excluded 源从评估面源清单剥离。
@@ -276,6 +283,7 @@ def _real_registry():
         load_db=reg.load_db,
         lookup=lookup,
         lookup_key=lookup_key,
+        lookup_key_with_input=lookup_key_with_input,
         toggle=toggle,
     )
 
@@ -1038,6 +1046,41 @@ def main(argv=None):
             print(json.dumps(res, ensure_ascii=False, indent=1))
         else:
             print(_ke.scorecard_text(res))
+        return
+
+    # ── --keyed-ablation(#1401 E2)─────────────────────────
+    # 比 --keyed-scorecard 重:要调 load_db() 后的 lookup_key_with_input
+    # 跑融合(设计稿 §1.3),但只报数不设线,同样不写文件。--asof 同记
+    # 分卡:时钟锚,同数据同 asof 两遍逐字节相同。
+    if cfg.keyed_ablation:
+        from . import keyed_ablation as _ka
+        try:
+            _ns = _real_registry()
+            res = _ka.run_keyed_ablation(
+                _ns, asof=cfg.asof,
+                lookup_key_with_input=_ns.lookup_key_with_input,
+                toggle=_ns.toggle)
+        except _ka.NoKeyStore as e:
+            if cfg.json:
+                _json_error("no_key_store", str(e), _JSON_HINT, rc=2)
+            print(str(e), file=sys.stderr)
+            sys.exit(2)
+        if cfg.json:
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+        else:
+            print(json.dumps(res["caveats"], ensure_ascii=False, indent=1))
+            for c in res["candidates"]:
+                print(f"[{c['source']}]")
+                for kind, r in c["kinds"].items():
+                    share = r["accusation_lost_share"]
+                    share_s = "null" if share is None else f"{share:.1%}"
+                    print(
+                        f"  {kind:<7} keys={r['n_keys']:<5} pairs={r['n_pairs']:<5} "
+                        f"lost={r['accusation_lost']} ({share_s})  "
+                        f"only={r['only_key_named']}  gain={r['corroboration_gain']}  "
+                        f"own={r['own_pairs']} "
+                        f"corr_open={r['own_pairs_corroborated_open']} "
+                        f"corr_off={r['own_pairs_corroborated_off']}")
         return
 
     if cfg.keyed_overlap:
