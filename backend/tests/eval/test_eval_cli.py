@@ -256,6 +256,7 @@ def test_cli_sentinel_keyed_source_dispatches_lookup_key(tmp_path, capsys):
         category = "threat"
         fields = ("marker",)
         has_keys = True
+        key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
         ip_rows = False
 
         def __init__(self, data_dir):
@@ -315,6 +316,7 @@ def test_real_registry_namespace_exposes_lookup_key_delegation(tmp_path):
         category = "threat"
         fields = ("marker",)
         has_keys = True
+        key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
         ip_rows = False
 
         def __init__(self, data_dir):
@@ -344,3 +346,17 @@ def test_real_registry_namespace_exposes_lookup_key_delegation(tmp_path):
     miss = ns.lookup_key("nonexistent-key.example")
     assert miss["error"] is None
     assert miss["classifications"] == {}
+
+    # #1371(P1-1):namespace 的 lookup_key 恒传 enforce_key_types=False,
+    # 按类型开关不拦评估(decisions.md D4/D8)。对照组走生产缺省口径
+    # (URL 关 → 同一个键必抛),证明开关真的关着;被测组走 ns 不抛。
+    # 撤掉 _real_registry 里的透传,本段必红。
+    import pytest
+
+    from ipdb._registry import KeyTypeDisabled
+    reg_mod.set_key_type_enabled("url", False)   # 落在模块级 default;conftest 逐测还原
+    assert reg_mod.is_key_type_enabled("url") is False
+    url_key = "http://hit.example/p"
+    with pytest.raises(KeyTypeDisabled):
+        reg_mod.lookup_key(url_key)          # 对照:拦截在 recognize 之后、问源之前
+    assert ns.lookup_key(url_key)["error"] is None   # 被测:评估面不拦

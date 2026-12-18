@@ -148,8 +148,10 @@ def main() -> int:
         t0 = time.perf_counter()
         results = {}
         for k in sample:
+            # enforce_key_types=False(#1371):按类型开关只拦用户查询
+            # (decisions.md D4/D8),回放量的是数据。
             payload, _inp, _groups = _registry.lookup_key_with_input(
-                k, asof=ASOF)
+                k, asof=ASOF, enforce_key_types=False)
             results[k] = payload
         elapsed = time.perf_counter() - t0
         snap = {
@@ -184,7 +186,7 @@ def main() -> int:
         live: dict[str, dict] = {}
         for k in keys:
             payload, _inp, _g = _registry.lookup_key_with_input(
-                k, asof=base["asof"])
+                k, asof=base["asof"], enforce_key_types=False)
             live[k] = payload
         elapsed = time.perf_counter() - t0
 

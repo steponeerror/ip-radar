@@ -356,3 +356,17 @@ def test_urlhaus_classify_parity_with_normalize():
     ]
     for raw in battery + [",".join(URLHAUS_MAP)]:
         assert _classify(raw, Counter()) == _old_classify(raw), raw
+
+
+# ── #1371:收割键类型 ⊆ key_types 声明 ──────────────────────────────
+
+def test_harvest_key_types_within_declaration(tmp_path: Path):
+    """#1371 验收 2(decisions.md D2):harvest_keys 产出的键类型集合必须
+    落在类声明 key_types 里(URL 键 + 派生域名键,不产哈希)。"""
+    from ipdb import _revindex
+    (tmp_path / "urlhaus.csv").write_text(SAMPLE)
+    s = URLhausSource(data_dir=tmp_path)
+    seen = {_revindex.key_type_of(k) for k, _ in s.harvest_keys()}
+    seen.discard(None)
+    assert seen, "harvest_keys returned no canonical keys; empty set would pass any subset check (#1371 评审 P2-2)"
+    assert seen <= set(URLhausSource.key_types)

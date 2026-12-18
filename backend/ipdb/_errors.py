@@ -23,6 +23,7 @@ class ErrorCode(str, Enum):
     internal = "internal"
     unauthorized = "unauthorized"        # 401 未登录/凭证失效
     forbidden = "forbidden"              # 403 已登录但非超管
+    key_type_disabled = "key_type_disabled"  # 403 按类型总开关关掉的键查询(#1371 decisions.md D8)
     admin_disabled = "admin_disabled"    # 503 fail-closed:admin 未配置
     rate_limited = "rate_limited"        # 429 限流
 
@@ -38,6 +39,7 @@ _STATUS: dict = {
     ErrorCode.internal: 500,
     ErrorCode.unauthorized: 401,
     ErrorCode.forbidden: 403,
+    ErrorCode.key_type_disabled: 403,
     ErrorCode.admin_disabled: 503,
     ErrorCode.rate_limited: 429,
 }
