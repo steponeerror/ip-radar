@@ -57,7 +57,7 @@ def _latest_runs(rollup: list[dict]) -> list[dict]:
     PR 改 base(或叠放的 PR 底层合入后改指 master)会在同一 head 上重跑
     一轮,旧 run 被并发策略取消,但 conclusion=CANCELLED 的旧条目仍留在
     rollup 里;逐条判定会把它们判「未过」,而 GitHub 显示全绿。所以按
-    CheckRun 的 (workflowName, name) 分组(二审 P2-1:不同工作流的同名
+    CheckRun 的 (workflowName, name) 分组(二审 P2-2:不同工作流的同名
     检查是两组,不能只按 name 并)。组内:有任一条 status != COMPLETED
     (在跑/排队,可能没有 startedAt)就拿最后一条这样的条目当代表,不看
     startedAt(二审 P2-1);否则按 startedAt 从旧到新排(缺的当最旧,
