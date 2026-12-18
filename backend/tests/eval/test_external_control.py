@@ -9,7 +9,10 @@
 - 下载失败且无缓存:报告写明「外部对照取不到」,不当成 0 条覆盖;
 - 全部合成 IP(TEST-NET),零真实政府/军队 IP,零网络(monkeypatch 下载)。
 """
+import hashlib
 import json
+import http.client
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -77,8 +80,11 @@ def test_fetch_success_writes_cache_and_meta(monkeypatch, tmp_path):
     assert meta["license"] == "CC0-1.0"
     assert meta["upstream_url"] == ext.UPSTREAM_URL
     assert meta["fetched_at"]                  # ISO 时间串
+    assert meta["fetched"] is True and meta["source"] == "download"
+    assert meta["sha256"] == hashlib.sha256(text.encode()).hexdigest()
     cached = tmp_path / "ext" / "control.txt"
-    assert cached.is_file() and "203.0.113.1" in cached.read_text()
+    # 评审 P3(#1357):缓存存原始 bytes,可原样回算
+    assert cached.read_bytes() == text.encode()
 
 
 def test_fetch_failure_no_cache_returns_none(monkeypatch, tmp_path):
@@ -92,9 +98,46 @@ def test_fetch_failure_no_cache_returns_none(monkeypatch, tmp_path):
     assert ext.fetch() is None
 
 
+def test_fetch_download_raises_non_os_error_falls_back_or_none(
+        monkeypatch, tmp_path):
+    """评审 P1-2(#1357):下载中途断流抛 IncompleteRead,不是 OSError,
+    fetch 不得把它漏出去(有缓存用缓存,无缓存返回 None)。"""
+    monkeypatch.setattr(ext, "cache_path",
+                        lambda: tmp_path / "ext" / "control.txt")
+
+    def boom(url):
+        raise http.client.IncompleteRead(partial=b"203.0.113.1\n")
+
+    monkeypatch.setattr(ext, "download_bytes", boom)
+    assert ext.fetch() is None                 # 无缓存 → None,不裸栈
+    (tmp_path / "ext").mkdir()
+    (tmp_path / "ext" / "control.txt").write_bytes(b"203.0.113.9\n")
+    meta = ext.fetch()
+    assert meta is not None and meta["source"] == "cache"
+
+
+def test_fetch_over_size_cap_raises_valueerror(monkeypatch):
+    """评审 P3(#1357):下载超过 5 MB 上限拒绝(防重定向到大文件)。"""
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n):
+            return b"x" * n
+
+    monkeypatch.setattr(ext.urllib.request, "urlopen",
+                        lambda req, timeout: _FakeResp())
+    with pytest.raises(ValueError):
+        ext.download_bytes(ext.UPSTREAM_URL)
+
+
 def test_fetch_failure_falls_back_to_cache(monkeypatch, tmp_path):
     cp = tmp_path / "control.txt"
-    cp.write_text("203.0.113.9\n")
+    cp.write_bytes(b"203.0.113.9\n")
     monkeypatch.setattr(ext, "cache_path", lambda: cp)
 
     def boom(url):
@@ -105,6 +148,24 @@ def test_fetch_failure_falls_back_to_cache(monkeypatch, tmp_path):
     assert meta is not None
     assert meta["count"] == 1
     assert "缓存" in meta["note"]
+    # 评审 P1-1(#1357):回落时取回时间用缓存文件 mtime,不冒充刚取回
+    assert meta["source"] == "cache"
+    assert meta["fetched_at"] == datetime.fromtimestamp(
+        cp.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+    assert meta["sha256"] == hashlib.sha256(b"203.0.113.9\n").hexdigest()
+
+
+def test_fetch_empty_upstream_treated_as_unavailable(monkeypatch, tmp_path):
+    """评审 P2-1(#1357):HTTP 200 但正文空/全注释 = 取不到,不当 0 条覆盖,
+    也不覆盖已有缓存。"""
+    cp = tmp_path / "control.txt"
+    cp.write_bytes(b"203.0.113.9\n")
+    monkeypatch.setattr(ext, "cache_path", lambda: cp)
+    monkeypatch.setattr(ext, "download_bytes", lambda url: b"# all comments\n\n")
+    meta = ext.fetch()
+    assert meta is not None and meta["fetched"] is False
+    assert "上游返回 0 条" in meta["note"]
+    assert cp.read_bytes() == b"203.0.113.9\n"   # 缓存没被冲掉
 
 
 @pytest.fixture
@@ -154,7 +215,7 @@ def test_cli_exclusive_reports_external_control(monkeypatch, _exclusive_plane,
     assert ec["upstream_url"] == ext.UPSTREAM_URL
 
 
-def test_cli_exclusivedownload_bytes_failure_says_unavailable(
+def test_cli_exclusive_download_bytes_failure_says_unavailable(
         monkeypatch, _exclusive_plane, capsys):
     feed = _exclusive_plane
 
@@ -170,9 +231,92 @@ def test_cli_exclusivedownload_bytes_failure_says_unavailable(
     assert "covered" not in ec                     # 不冒充 0 条覆盖
 
 
+def test_cli_exclusive_download_non_os_error_does_not_hang_probe(
+        monkeypatch, _exclusive_plane, capsys):
+    """评审 P1-2(#1357):下载抛非 OSError(如 IncompleteRead)探针照常出
+    排他率数字,外部对照组记 fetched=False + 异常类名。"""
+    feed = _exclusive_plane
+
+    def boom(url):
+        raise http.client.IncompleteRead(partial=b"x")
+
+    monkeypatch.setattr(ext, "download_bytes", boom)
+    main(["--exclusive", str(feed), "--json"])
+    res = json.loads(capsys.readouterr().out)
+    assert res["sampled"] == 3                     # 探针主体没挂
+    ec = res["external_control"]
+    assert ec["fetched"] is False
+    # 无缓存回落不到 → 按取不到记(探针照常出数,不因外部对照挂)
+    assert "取不到" in ec["note"]
+    assert "covered" not in ec
+
+
+def test_cli_exclusive_fetch_escape_records_error_class(
+        monkeypatch, _exclusive_plane, capsys):
+    """评审 P1-2(#1357):fetch 本体漏出的异常(如写缓存失败)由探针侧
+    兑底接住,记 fetched=False + 异常类名,排他率数字照出。"""
+    feed = _exclusive_plane
+
+    def boom():
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(ext, "fetch", boom)
+    main(["--exclusive", str(feed), "--json"])
+    res = json.loads(capsys.readouterr().out)
+    assert res["sampled"] == 3
+    ec = res["external_control"]
+    assert ec["fetched"] is False
+    assert "外部对照出错:RuntimeError" in ec["note"]
+
+
+def test_cli_exclusive_cache_fallback_visible_in_text_and_json(
+        monkeypatch, _exclusive_plane, capsys):
+    """评审 P1-1(#1357):回落缓存时,人读输出也要露备注,取回时间用缓存
+    mtime,JSON 带 source=cache。"""
+    feed = _exclusive_plane
+    text = "# c\n203.0.113.1\n"
+
+    def boom(url):
+        raise OSError("network down")
+
+    # 先成功跑一遍让缓存落盘,再断网跑第二遍走回落
+    monkeypatch.setattr(ext, "download_bytes", lambda url: text.encode())
+    main(["--exclusive", str(feed), "--json"])
+    res1 = json.loads(capsys.readouterr().out)
+    assert res1["external_control"]["source"] == "download"
+    cache_file = feed.parent / "ext" / "control.txt"   # fixture 里钉的缓存路径
+    assert cache_file.is_file()
+    cache_file.touch()   # 推迟 mtime,与当下拉开,证明回落时读的是文件时间
+
+    monkeypatch.setattr(ext, "download_bytes", boom)
+    main(["--exclusive", str(feed)])                # 第二遍走人读输出
+    out = capsys.readouterr().out
+    ec_source_line = [ln for ln in out.splitlines() if "来源 cache" in ln]
+    assert ec_source_line, out                      # JSON 之外人读输出也露回落事实
+    assert "改用本地缓存" in out                    # 人读输出也露备注
+    mtime_iso = datetime.fromtimestamp(
+        cache_file.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+    assert mtime_iso in out                         # 取回时间 = 缓存文件 mtime
+
+
+def test_cli_exclusive_switched_off_says_disabled(monkeypatch, _exclusive_plane,
+                                                  capsys):
+    """评审 P3(#1357):开关关掉时说「已关」,不说成「取不到」。"""
+    feed = _exclusive_plane
+    monkeypatch.setenv("IP_RADAR_EVAL_EXTERNAL_CONTROL", "0")
+    main(["--exclusive", str(feed), "--json"])
+    res = json.loads(capsys.readouterr().out)
+    ec = res["external_control"]
+    assert ec["fetched"] is False
+    assert ec["note"] == "外部对照已关(设了 =0)"
+
+
 def test_not_in_source_pool():
     """评估专用:源池自动发现只扫 _sources/*.py;本对照必须不落那里,
     也不登记任何 Source 类(不出现在 /api/sources、不进打分)。"""
+    import tempfile
+
+    from ipdb._registry import _discover_sources
     srcs_dir = Path(ipdb.__file__).parent / "_sources"
     assert not list(srcs_dir.glob("*jacobyoby*"))
     assert not list(srcs_dir.glob("*honeypot_blocklist*"))
@@ -181,3 +325,6 @@ def test_not_in_source_pool():
         obj = getattr(ext, attr)
         if isinstance(obj, type):
             assert not (hasattr(obj, "name") and hasattr(obj, "fields")), attr
+    # 评审 P3(#1357):按任务书断言源登记表——自动发现结果里没有本对照集
+    with tempfile.TemporaryDirectory() as td:
+        assert ext.NAME not in [s.name for s in _discover_sources(Path(td))]
