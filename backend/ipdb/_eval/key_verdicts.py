@@ -2,8 +2,8 @@
 
 设计稿 docs/reports/2026-12-18-678-eval-keyed-detailed/design.md §1.5;
 任务书 docs/reports/2026-12-18-678-grill/brief-e4a.md。裁决文件路径定为
-`backend/ipdb/_eval/key_verdicts.jsonl`(首批行随 #1404 并入 E0 试核批时
-入仓;先例同目录 `positive_anchors.json`);只追加不改旧行,改判追加新行、
+`backend/ipdb/_eval/key_verdicts.jsonl`(路径已定;首批行——E0 试核批 10 条——
+随后续并入票入仓,票号待开;先例同目录 `positive_anchors.json`);只追加不改旧行,改判追加新行、
 同键以最新一行为准(`read_latest`)。
 
 并行写冲突策略(评审 P2-4):一批裁决只开一个 PR;git 合并冲突时两边都

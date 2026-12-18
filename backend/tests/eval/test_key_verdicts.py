@@ -273,16 +273,35 @@ def test_cli_corrupt_file_json_envelope(tmp_path, capsys):
 # ── 门 5:文件缺/空 → 等人手样本 ──────────────────────────────
 
 def test_missing_or_empty_file_all_cells_awaiting(tmp_path):
+    # nope.jsonl 保持真缺失(文件缺一腿由 test_cli_missing_file_reports_awaiting
+    # 与本条的缺失腿共同覆盖;评审 P3-4:不再先写成空文件)
+    (tmp_path / "empty.jsonl").write_text("")
     for path in (tmp_path / "nope.jsonl", tmp_path / "empty.jsonl"):
-        if not path.exists():
-            path.write_text("")
         res = kv.readout(path)
         assert res["cells"] == {}
         assert res["awaiting"] == ["等人手样本"]
+        # 评审 P3-5:全库等样时,17 格全部在 awaiting_cells 里(E3 渲染要用)
+        assert res["awaiting_cells"] == sorted(
+            f"{s}\u00d7{k}" for s, k in kv.READOUT_GRID)
 
 
 def test_grid_has_17_cells():
     assert len(kv.READOUT_GRID) == 17
+
+
+def test_key_verdict_source_and_kind_closed_sets(tmp_path):
+    """评审 P3-5:source / kind 封闭集——取网格外的值被拒且文件不落盘。"""
+    out = tmp_path / "kv.jsonl"
+    batch = tmp_path / "b.json"
+    batch.write_text(json.dumps(
+        [_entry("a.example", "malicious", ctype_ok=True, source="nope_src")]))
+    with pytest.raises(kv.VerdictError, match="source 必须取"):
+        kv.append(batch, judge="owner", out_path=out)
+    batch.write_text(json.dumps(
+        [_entry("a.example", "malicious", ctype_ok=True, kind="nope_kind")]))
+    with pytest.raises(kv.VerdictError, match="kind 必须取"):
+        kv.append(batch, judge="owner", out_path=out)
+    assert not out.exists()
 
 
 # ── 门 6:无网络调用 ─────────────────────────────────────────
