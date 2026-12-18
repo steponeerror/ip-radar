@@ -98,6 +98,21 @@ def test_backend_done_csv_truncated_lines_optional():
     assert "csv_truncated_lines" not in stream_mod._done_event(0, 0)
 
 
+def test_backend_done_key_type_disabled_optional():
+    """key_type_disabled(#1371,decisions.md D8)插在 csv_truncated_lines
+    之后、error/code 之前;纯 IP 批次(=None)不带该键(纯 IP 批字节不变
+    门)。出处同 test_backend_done_csv_truncated_lines_optional。"""
+    evt = stream_mod._done_event(1, 0, recognized=2, key_type_disabled=1)
+    assert list(evt) == ["type", "invalid_lines", "ipv6_unsupported",
+                         "recognized", "key_type_disabled"]
+    evt = stream_mod._done_event(1, 0, recognized=2, csv_truncated_lines=1,
+                                 key_type_disabled=1)
+    assert list(evt) == ["type", "invalid_lines", "ipv6_unsupported",
+                         "recognized", "csv_truncated_lines",
+                         "key_type_disabled"]
+    assert "key_type_disabled" not in stream_mod._done_event(0, 0)
+
+
 # ── 前端 StreamEvent 解析 ──────────────────────────────────────────
 
 def _parse_stream_event_branches(src: str) -> dict[str, set[str]]:
@@ -166,6 +181,9 @@ def _backend_event_keys() -> dict[str, set[str]]:
     done_keys = (set(stream_mod._done_event(0, 0))
                  | set(stream_mod._done_event(0, 0, recognized=1))
                  | set(stream_mod._done_event(0, 0, csv_truncated_lines=1))
+                 # key_type_disabled(#1371)同模式:仅批量里有被类型总开关
+                 # 关掉的键行时非 None。
+                 | set(stream_mod._done_event(0, 0, key_type_disabled=1))
                  | set(stream_mod._done_event(0, 0, error="x",
                                               code=ErrorCode.internal.value)))
     return {

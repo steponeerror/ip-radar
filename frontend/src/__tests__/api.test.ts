@@ -499,7 +499,7 @@ describe("apiError status attachment (review #10)", () => {
     expect(err.message).toBe("not a valid IP: foo");
   });
 
-  // P2-2(#1377 评审):403 key_type_disabled 的真实信封形状——key_type 在
+  // P2-2(#1377 评审)——HTTP 403 key_type_disabled 的真实信封形状:key_type 在
   // detail 里(#1371 约定),apiError 读 env?.detail?.key_type;读错时静默退
   // 通用句,这里钉住解析。
   it("403 key_type_disabled envelope → detail.key_type lands on err.key_type", async () => {
