@@ -355,8 +355,8 @@ describe("OpsPackagesSection — 详情(新格式,spec report-content-spec.md)",
     expect(screen.getByText(/hosteons\.com 的 hosteons\.geofeed\.txt 675 天没更新\(最后 2025-01-29\)/)).toBeTruthy();
     // 没做的检查(#961 第 5 条分隔 + 评审 P2-6;复审 P2-C):人话句进正文,
     // 原始 reason 进 title,行尾「 — 工件」出处以等宽字体补回正文尾
-    const audit = screen.getByTitle(/SAME_START_AUDIT IP_RADAR_SAME_START_AUDIT 未开/).closest("li");
-    expect(audit?.textContent).toContain(" — 这轮没开(开关缺省关,生产定时任务里才开)。不影响本轮结论。");
+    const audit = screen.getByTitle(/SAME_START_AUDIT IP_RADAR_SAME_START_AUDIT 未设/).closest("li");
+    expect(audit?.textContent).toContain("同起点盘点在开发机月轮腿按月跑,#1333。");
     expect(audit?.textContent).not.toContain("原因原文"); // 原文只在 title,不占正文
     expect(audit?.textContent).toContain(" — 08b-same-start-audit.json"); // P2-C:工件出处回正文
     const titled = audit?.querySelectorAll("[title]");

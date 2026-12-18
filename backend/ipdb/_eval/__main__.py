@@ -8,6 +8,7 @@
   python -m ipdb._eval --keyed-overlap <feed>  # 候选文件键重合探针(#1012,只读证据索引)
   python -m ipdb._eval --keyed-scorecard       # 键证据记分卡(#1012,源×键型,只读证据索引)
   python -m ipdb._eval --keyed-ablation        # 键的去源对比(#1401/E2,逐带键源关一次)
+  python -m ipdb._eval --keyed-verdict-worklist --batch 2026-01  # E4b 待核清单(#1404,只读,零网络)
   python -m ipdb._eval --temporal    # λ_s prequential confirmation rate over model history (W1)
   python -m ipdb._eval --consensus-share  # 源可靠度试算(#544 C,只测量不持门)
   python -m ipdb._eval --sentinel <source>  # 物化生效性哨兵(Q18 §3.2, materialize_source.sh 2/3)
@@ -1114,6 +1115,26 @@ def main(argv=None):
             print(json.dumps(res, ensure_ascii=False, indent=1))
         else:
             print(_ke.overlap_text(res))
+        return
+
+    # ── --keyed-verdict-worklist(#1404 E4b)──────────────────────
+    # 只读证据索引与原始文件,不调 load_db()(与 --keyed-scorecard 同缝);
+    # 零网络调用 —— 系统永远不抓链接,出处页由核对人自己打开(Q18/任务书)。
+    if cfg.keyed_verdict_worklist:
+        import ipdb._registry as _regmod
+        from . import key_verdict_worklist as _kvw
+        try:
+            res = _kvw.run(cfg.batch, registry=_regmod, out_dir=cfg.out,
+                           order=cfg.order)
+        except (_kvw.NoKeyStore, ValueError) as e:
+            if cfg.json:
+                _json_error("bad_worklist_request", str(e), _JSON_HINT, rc=2)
+            print(str(e), file=sys.stderr)
+            sys.exit(2)
+        if cfg.json:
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+        else:
+            print(_kvw.worklist_text(res))
         return
 
     if cfg.json:

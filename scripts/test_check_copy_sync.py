@@ -160,6 +160,14 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "backend/tests/core/test_main_routes.py").write_text(
         'assert resp.json()["detail"] == "CSV could not be parsed"\n', encoding="utf-8"
     )
+    # e4b-worklist-basis-notice 组(#1412 评审 P2-7)的夹具:规范侧
+    # key_verdict_worklist.py + 测试断言镜像,现措辞与真仓一致。
+    (root / "backend/ipdb/_eval").mkdir(parents=True, exist_ok=True)
+    (root / "backend/ipdb/_eval/key_verdict_worklist.py").write_text(
+        "逐条记 basis", encoding="utf-8")
+    (root / "backend/tests/eval").mkdir(parents=True, exist_ok=True)
+    (root / "backend/tests/eval/test_key_verdict_worklist.py").write_text(
+        "逐条记 basis", encoding="utf-8")
     (root / "doc/MANUAL.zh-CN.md").write_text(
         '空态写「未查询到关联数据」;解析器未配置时明说。\n'
         '选择器:勾中一个源,这把 key 就能查它的所有类型;多组勾一次即可。\n'
@@ -175,6 +183,40 @@ def _minimal_repo(tmp_path: Path) -> Path:
         '**隐私与出网**:' + ccs.ZH_REDLINE + '\n', encoding="utf-8")
     (root / "README.md").write_text(
         '**Privacy and outbound traffic**: ' + ccs.EN_REDLINE + '\n', encoding="utf-8")
+    # #1333 同起点审计话术组的夹具(规范侧 round-report.mjs NOT_DONE_HUMAN 人话
+    # 句含盘点去向短语;8 个镜像各含同一短语,与真仓同字面)。
+    phrase = "同起点盘点在开发机月轮腿按月跑"
+    (root / "ops/pipeline-core/pipeline").mkdir(parents=True, exist_ok=True)
+    (root / "ops/pipeline-core/pipeline/round-report.mjs").write_text(
+        'SAME_START_AUDIT: (reason) => (reason != null\n'
+        '    ? "同起点审计未开:IP_RADAR_SAME_START_AUDIT 未设;' + phrase + ',#1333"\n'
+        '    : null),\n', encoding="utf-8")
+    (root / "ops/pipeline-core/pipeline/steps.mjs").write_text(
+        'reason: "IP_RADAR_SAME_START_AUDIT 未设(缺省关;' + phrase + ',#1333)",\n', encoding="utf-8")
+    (root / "ops/pipeline-core").mkdir(exist_ok=True)
+    (root / "ops/pipeline-core/spawn-contract.mjs").write_text(
+        '{ name: "IP_RADAR_SAME_START_AUDIT", default: "0(缺省关;' + phrase + ',#1333)" },\n', encoding="utf-8")
+    (root / "deploy").mkdir(exist_ok=True)
+    (root / "deploy/ops-cron-v2.sh").write_text(
+        '#   不设不摘:同起点盘点在开发机月轮腿按月跑(#755/#1333)。\n', encoding="utf-8")
+    (root / "ops/agent-v2/tests/fixtures/round-report/2026-12-05-1900-health").mkdir(
+        parents=True, exist_ok=True)
+    (root / "ops/agent-v2/tests/fixtures/round-report/2026-12-05-1900-health/08b-same-start-audit.json").write_text(
+        '{"reason": "IP_RADAR_SAME_START_AUDIT 未设(缺省关;' + phrase + ',#1333)"}\n', encoding="utf-8")
+    (root / "ops/agent-v2/tests").mkdir(parents=True, exist_ok=True)
+    (root / "ops/agent-v2/tests/round-report.test.mjs").write_text(
+        'assert.match(rep, /同起点盘点在开发机月轮腿按月跑/);\n', encoding="utf-8")
+    (root / "scripts/contrast_scan.py").write_text(
+        (root / "scripts/contrast_scan.py").read_text(encoding="utf-8")
+        + 'OPS_REPORT_MD = """\n- SAME_START_AUDIT:同起点盘点在开发机月轮腿按月跑,#1333\n"""\n',
+        encoding="utf-8")
+    (root / "frontend/src/__fixtures__/ops-reports").mkdir(parents=True, exist_ok=True)
+    (root / "frontend/src/__fixtures__/ops-reports/2026-12-05-1900-health.md").write_text(
+        '- SAME_START_AUDIT:同起点盘点在开发机月轮腿按月跑,#1333。 — 08b-same-start-audit.json\n',
+        encoding="utf-8")
+    (root / "frontend/src/pages/__tests__/OpsPackagesSection.test.tsx").write_text(
+        'expect(audit?.textContent).toContain("同起点盘点在开发机月轮腿按月跑,#1333。");\n',
+        encoding="utf-8")
     return root
 
 

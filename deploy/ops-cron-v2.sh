@@ -25,9 +25,8 @@
 #   unset:IP_RADAR_ADMIN_PASSWORD/IP_RADAR_API_JWT_SECRET(管理密钥,C4 判例);
 #   继承不摘:GH_TOKEN/IP_RADAR_ALERT_URLS(出口契约员)+PATH/HOME 等运行必需面。
 #   审计面(#479 乙):IP_RADAR_SAME_START_AUDIT=1 开同起点审计相位(缺省关)。本脚本
-#   不设不摘;当前服务器 compose 也没设 → 生产上审计一直是关的(#1127 实况)。
-#   要开:在服务器 docker-compose.override.yml 的 environment 加
-#   IP_RADAR_SAME_START_AUDIT=1,随 docker exec 继承,本脚本不用改;阈值旋钮 OPS_SAME_START_MAX_RAW_BYTES /
+#   不设不摘;生产不开定时审计(12-02 #479 裁决,#1333 裁 A1 照旧执行):同起点盘点在开发机月轮腿按月跑(#755),
+#   开关只留测试/临时排查用;阈值旋钮 OPS_SAME_START_MAX_RAW_BYTES /
 #   OPS_ADD_AUDIT_MAX_RAW_BYTES(原始数据文件大小上限,缺省各 1 GiB,修批评审建议 7)。
 #
 # 切流前 ops-cron 的 409(eval_busy)/403(鉴权败)跳过语义在直跑形无 API 面对应物,

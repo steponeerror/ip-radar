@@ -2,7 +2,7 @@
 
 > **index, not a store**(一行一需求,细节在闭环指针处)。罗盘批定稿(grill 九问,2026-10-10):discover Step 1 普查在头,本台账为第一输入。**任何会话遇到"想问而无槽/答不出",记一行**;立项走 add-intel-source 时置"候选→已立项"。术语与自造词定义见 [GLOSSARY.md](GLOSSARY.md)。
 
-状态:`open`(无路径或约束顶)| `候选`(本地源已验活,待立项)| `已立项` | `已闭`。"无源"结论均为注明日期的本跑结论,非永久断言——约束会松动,重扫有理。
+状态:`open`(无路径或约束顶)| `候选`(本地源已验活,待立项)| `已立项` | `已闭` | `已移除`(从待办里拿掉,行保留作记录)。"无源"结论均为注明日期的本跑结论,非永久断言——约束会松动,重扫有理。
 
 | 想知道什么 | 首记 | 状态 | 闭环指针 |
 |---|---|---|---|
@@ -11,17 +11,17 @@
 | IP 的注册分配元数据(RIR/分配日期/allocated·assigned·available) | 2026-10-10 | 已立项（2026-10-10 信息维度批，新源 rir_delegated） | rir_delegated:五 RIR delegated-extended,日更免登录(census 矩阵行 2) |
 | IP 是否 IX 交换点 fabric | 2026-10-10 | 已移除(2026-11-03 源下线,需求暂无证人) | peeringdb ixpfx:开放 API 批量落地,otx 先例(census 矩阵行 4;2026-11-03 用户裁决源下线) |
 | ASN 的组织级名称(独立于 ASN 名) | 2026-10-10 | 已闭 | caida_asorg 已交付(PR #101,2026-10-10 双锚批) |
-| rDNS 主机名 | 2026-10-10 | open(2026-11-18 事实订正:当前硬件不可行) | 事实订正(#362 实现者取证,证据 dev/362-rdns-thc/EVIDENCE.md 本地件):cs2 日片 = CT 主机名 dump(无 IP 键,与本维度无关;11-17 复验将其误读为当前态 rDNS);IP→PTR 唯一批量面 = THC 月度全量库(rdns-oct.csv.gz 37.8GB / parquet 54.7GB,官方 6.13B 行,一 IP 多名 = CT+DNS 聚合非纯 PTR,月级新鲜度;HF 官方 bucket 活,team-teso 镜像已死)。964MB 小机装载不可行(量级 ~200× 现库);重开面 = 内存/盘升级裁决后转月度面,或出现新的免费当前态源。2026-10-18 重扫/商业关门事实不变(docs/research/2026-10-18-rdns-abuse-contact-rescan.md) | 
+| rDNS 主机名 | 2026-10-10 | open(2026-11-18 事实订正:当前硬件不可行) | 原文见 docs/notes/2026-12-19-needs-rdns-hostname-row.md(2026-12-19 挪出,一字未改) | 
 | abuse contact | 2026-10-10 | 已闭 | rir_abuse 已交付(本 PR;RIPE+AFRINIC 全库 dump,RPSL 离线链 inetnum→abuse-c→role→abuse-mailbox);调研 docs/research/2026-10-18-rdns-abuse-contact-rescan.md |
 | IP 注册组织名称/描述(org_name/descr) | 2026-10-18 | 已立项(本 PR,rir_abuse 扩展) | 同 dump 增量挖掘,org 槽+descr extra;调研 docs/research/2026-10-18-rdns-abuse-contact-rescan.md |
 | carrier / is_isp 出中国段 | 2026-10-10 | 已立项(2026-11-18 用户裁「都进」) | 无免费全球批量源(2026-10-10 两轮查证);2026-11-17 复查维持商业面无门。2026-11-18 裁:gaoyifan/china-operator-ip 立项(MIT 日更,BGP 实际宣告派生=独立上游,与 cn_isp 的 APNIC 登记系互证;附带运营商 ASN 面;ispip.clang.cn 非新候选=cn_isp 上游本体,cn_isp.py:17 钉死,rrsi 聚合表命名误判防重犯);metowolf/iplist 有条件立项低优先(只取 ISP 六文件做第三链路互证,数据面许可空白注记待查人裁);chnroutes2 有条件立项低优先(CC-BY-SA 版本自相矛盾注记;补 CN 地理非 ISP 细分,BGP 双采集器互证) |
 | netlas-free-iocs 观察位 | 2026-11-17 | open(观察) | CC0、86MB、ip 列现成,但宣称日更实测停于 2026-10-28(3 周);2026-11-17 用户裁:观察两周,12-01 复查 Last-Modified,恢复且持续才立项,再停划掉 |
 | openasn 观察位(ASN 业务类型第二票) | 2026-11-18 | open(观察) | RouteViews+ipverse+人策修正派生(≠InsightFlare 的 RIPE 系),CC0,带 IP 级 verdict 面;但发布管线连红 4 周停于 2026-10-21,观察同 netlas 模式:复绿(连续 ≥2 次 nightly 成功、latest build_id 前进)即入队 |
-| is_mobile | 2026-10-10 | closed | 已闭(2026-12-18,#1178,jp_mobile_carriers;仅日本网段,全球仍无免费源) |
+| is_mobile | 2026-10-10 | 已闭 | jp_mobile_carriers 已交付(#1178,2026-12-18;仅日本网段,全球仍无免费源) |
 | vulnerable-system / misconfiguration(词表死槽) | 2026-10-10 | open | 唯一已知路径 = 类 7 扫描数据(见下,已确认无免费源) |
 | IP 的开放端口/服务指纹/TLS | 2026-10-10 | open(无免费源确认) | 2026-10-18 重扫:Rapid7 Open Data 已转 commercial Sonar Data(个人研究者出局+禁对外派生应答);2026-11-17 全查关行:scans.io 免登录面只剩 2021 论文档,Censys/Sonar 登录墙+明文非商用+TB 级与小机不兼容——免费批量源已确认无(2026-11-17 核验,docs 仓 research);2026-12-18 定向发现复核(#1119),13 候选全不过门——boidscan 政策链过期(serial 3,2026-10-26 到期)+ 仓库停更(最后 push 2026-10-15)+ 无批量导出,Shodan InternetDB 免 key 但逐 IP 查询触纯本地红线,Sonar/Censys 登录墙 + 非商用(docs 仓 reports/2026-12-18-discover-exposure/shortlist.md);新源冒头再开新行 |
 | TLD 权威服务器 | 2026-10-10 | 已立项(2026-11-17 用户裁) | 免 CZDS 路径实测:root.zone 每日直下 internic.net 2.2MB(serial 2026111700),含全部 TLD 权威 NS 名+IP,无限制性条款——唯一零条件候选,走 add-intel-source 立项 |
-| NTP 基础设施角色 | 2026-10-10 | 已闭(2026-11-17 用户裁弃) | 仅三方小列表(jauderho,活但量薄);NTP Pool 无批量。2026-10-10 二轮:jauderho(BSD-3)仅 hostname 无 IP 面 → 红线拒。2026-11-17:greyhat lists.d ntp TSV IPv4/IPv6 列齐但 CC-BY-NC-SA 非商用,用户裁弃;免费源仅 NC 许可,已评估弃
+| NTP 基础设施角色 | 2026-10-10 | 已闭(2026-11-17 用户裁弃) | 仅三方小列表(jauderho,活但量薄);NTP Pool 无批量。2026-10-10 二轮:jauderho(BSD-3)仅 hostname 无 IP 面 → 红线拒。2026-11-17:greyhat lists.d ntp TSV IPv4/IPv6 列齐但 CC-BY-NC-SA 非商用,用户裁弃;免费源仅 NC 许可,已评估弃 |
 | anycast | 2026-10-10 | 已闭 | anycast_census 已交付(PR #101);anycatch 弃置维持:license 真空(无 LICENSE 文件、issue #5 追问 3.5 个月零回复、站点无 ToS,2026-10-10 查证),复活路径=书面许可 |
 | 告警事件账本何时可信(三洞:手动刷新/API 触发的刷新不记 update_events;部署重启丢在途任务的记账;部署重建风暴密集重写拉低间隔中位数致自适应阈值失效) | 2026-11-22 | 已立项(#455 承接修复,#398 立账) | 生产实证:iptoasn 20 条事件 12 条间隔仅 1-2.5h(中位数被拉到 2h,×4=8h<168h,x4bnet_vpn 七周仅 4 条事件);修复=文件 mtime 一前进就记账+水位落库+中位数加最小间隔下限,见 #455 |
 | ASN 业务类型(ISP/content/edu) | 2026-10-10 | 已立项(2026-11-17 用户裁) | CAIDA as-classification 已死;2026-11-17 用户裁走 InsightFlare/asn-blocklist(PeeringDB info_type 派生四类表,MIT,周更<250KB;FLAG=官方条款未核,派生镜像自担 MIT);停更两周切 ipverse/as-metadata 兑底(CC0 日更);不碰 PeeringDb 官方 bootstrap(11-03 下线裁未翻+AUP 禁商用) |
@@ -29,7 +29,7 @@
 | 住宅代理骨干 ASN(residential proxy backbones) | 2026-11-18 | 已立项低优先(2026-11-18 用户裁「都进」) | iplogs.com/tools 仅取 6 张 curated 表(重点 residential-proxy-backbones 26 ASN、vpn-asns、datacenter-asns;CC-BY 4.0);11 个镜像面=上游回声不收(在册 Tor/云厂商已直连官方);curated 节奏 on-deploy 无 SLA,接受慢 |
 | 攻击者 IP 第一方测量(蜜罐/传感网) | 2026-10-10 | 已闭 | knock_knock 已交付(PR #104,blacklist=binarydefense 双生判例) |
 | DDoS 攻击源 | 2026-10-10 | 已闭 | rtbh 已交付(PR #104,ddos 槽首个专职证人;许可用户签核 2026-10-10) |
-| IP 是否研究扫描器(Censys/Shodan 等已知扫描段) | 2026-10-12 | 已交付待合(SDD 批 PR #216:#212 源接入+#213 eval 排除+#214 标签钉测+#215 文档收口;ADR 0011;报告 docs/research/2026-10-26-scanner-ranges-census.md) | 官方公布段静态文件→attributes 通道,cdn.notice 同构判例;兼作蜜罐真值层排除清单(测试集版本随附);通道裁定=MISP warninglists -scanning 66 列表(CC0)+Xpanse 直读,80.2% 池内污染实测,grill 全裁 2026-10-26(恶意保持+「公开研究扫描/自报段」标签人裁;eval 测试集装配侧排除,ADR 0011;单批三件套);truth ops runbook 换源接线(legacy censys+Xpanse+Shadowserver 手合资产→scanner_ranges loader)留 ops 轮人裁 |
+| IP 是否研究扫描器(Censys/Shodan 等已知扫描段) | 2026-10-12 | 已立项 | 交付批:SDD 批 PR #216(#212 源接入+#213 eval 排除+#214 标签钉测+#215 文档收口;ADR 0011;报告 docs/research/2026-10-26-scanner-ranges-census.md)。官方公布段静态文件→attributes 通道,cdn.notice 同构判例;兼作蜜罐真值层排除清单(测试集版本随附);通道裁定=MISP warninglists -scanning 66 列表(CC0)+Xpanse 直读,80.2% 池内污染实测,grill 全裁 2026-10-26(恶意保持+「公开研究扫描/自报段」标签人裁;eval 测试集装配侧排除,ADR 0011;单批三件套);truth ops runbook 换源接线(legacy censys+Xpanse+Shadowserver 手合资产→scanner_ranges loader)留 ops 轮人裁 |
 | 我们输出的 verdict 在真实执法点(阻断/检测消费端)的 TP/FP 表现 | 2026-10-12 | open | 业界通行标准 = 消费端反馈回流(ThreatConnect CAL 社区众包/MISP sightings/GTI 分析师纠正,docs/research/2026-10-12-industry-loop-practices.md);前置 = 产品需有消费 verdict 并能回报处置结论的执法点 + 查询隐私裁决,2026-10-12 用户记「后续想做」;本批以蜜罐真值层+独有指控核查作无遥测近似 |
 | 土耳其政府 SGB 情报(siberguvenlik.gov.tr/api/address/index) | 2026-10-10 | 已立项(2026-11-17 用户裁) | 官方 API=在线查询红线不碰;2026-11-17 裁走 gorkemgun/sgb-blocklist 镜像(小时级,MIT,IP 按恶意类别分文件;FLAG=官方源条款未核,镜像仓 MIT 已核);bilsectr 同上游弃(TAXII 越红线且无增量优势) |
 | geo_asn/attributes 通道源的接入关读数口径(现走硬门得零信息报告) | 2026-10-13 | open | 对抗审查第1轮:读数覆盖域=threat/asset 两轴(verdict N/A-ASSET 早退+metrics 仅遍历 classifications),geo_asn 现役 7 源即此态;标量轴/排除清单覆盖率口径未裁,待用户(扩张 Q4/Q18 gate 覆盖域须裁) |
@@ -40,9 +40,9 @@
 | 资产弃权扩展评估 | 2026-10-13 | open | 闭环原型演示 A 的 recommended_action(asset-abstention-expansion-evaluation),Q9 指针机制仅覆盖月轮 action block,现无追踪落点(对抗审查第5轮)|
 | 真值层再锁定策略 | 2026-10-14 | 已闭 | 真值层 v2 批落地(2026-11-01):ADR 0017(docs/adr/0017-truth-layer-v2-self-run-corpus.md,自建行为观测、90 天滚动窗口测试集接棒 Hornet 静态卷)+spec docs/research/2026-11-01-truth-layer-v2-spec.md+工单 #260/#261/#262/#263;静态 2024 卷过渡期留任对照,换卷=并排连续两轮 32 锚全绿+人裁执行;原开放因(静态卷只出不进/存活率触发线)由滚动窗口与换卷触发器消解 |
 | 第13轮第三份对抗报告未入当轮宪章裁决 | 2026-10-14 | open | 台账 Round 13 节已预留补裁槽位;报告送达裁决员时须补裁,勿静默吸收 |
-| 全量变异测试(mutator)在本仓的成本可接受吗(若试仅限融合核心) | 2026-10-31 | open | ub-mode 评估(notes/ub-mode-2026-10-31.md);code-metrics skill 已挂缓议 |
+| 全量变异测试(mutator)在本仓的成本可接受吗(若试仅限融合核心) | 2026-10-31 | open | ub-mode 评估(docs/notes/ub-mode-2026-10-31.md);code-metrics skill 已挂缓议 |
 | 「我的推荐:」冒号后的内容被截断(模型输出侧,不易在应用层修) | 2026-11-04 | open | 同一问题三次复发(2026-11-04 #303 登记);换模型后比对是否仍现;呈现侧改列表化可绕过 |
-| 账户级模型并发槽位的跨轮闸(现闸只管单轮内,跨轮/跨进程无共享计数) | 2026-11-27 | open | #490 评审问 6 结论:跨轮闸不做(queue-lock 租约形不合适,须带 pid/有效期的租约);触发面=生产出现第一条 error_code=account_rate_limited 的台账行,到点重开设计
+| 账户级模型并发槽位的跨轮闸(现闸只管单轮内,跨轮/跨进程无共享计数) | 2026-11-27 | open | #490 评审问 6 结论:跨轮闸不做(queue-lock 租约形不合适,须带 pid/有效期的租约);触发面=生产出现第一条 error_code=account_rate_limited 的台账行,到点重开设计 |
 | 出海的第一手源数(#521 first_hand_source_count)要不要连「声明了 republishes 的非派生源」也剔掉 | 2026-11-28 | 已闭(2026-11-28 主人授权代裁;去向 = #576,分支 fix/576-first-hand-lineage-dedupe,2026-11-29 返工定稿) | 现状:只剔派生聚合器(DERIVED_SOURCES),声明转载的非派生源(spamhaus←emerging_threats/ustc_blackip、protonvpn←x4bnet_vpn、tor_exits←danmeuk_tor 四对)各算一票 —— 与置信度侧的转载关系去重不同底,可能出现「N源」而不带印证旗;主会话裁决本票不动,按哲学3「宁少算」请所有者裁;现状有用例钉死(test_types.py TestThreatSummaryFirstHandSourceCount),#522 相邻。裁决:#576 第一手源数与印证旗同一条流水线(2026-11-29 返工:逐 detected 指控组 accuser_pool→dedup_lineage→非派生且系数 > 0,取并集计数;系数 0 源不再计入第一手指控源)
 | 评测共识份额分组里「同簇」和「同转载链」两种边跨边传递(ciarm 经 ziyadnz 并进 aggregated-threat 组)要不要拆开 | 2026-11-30 | open(#641 评审记) | `backend/ipdb/_eval/consensus_share.py` `merge_groups`;#641 不改判式 |
 | #669 弃提交要不要按「良性瞬时」处理(现按普通构建失败进退避梯 1h→2h→4h…,连败 ≥2 计入「构建连续失败」告警) | 2026-11-30 | open(#669 评审记一笔 2) | 要专用异常子类(如 RawChanged)+调度器改动,超出 #669 范围(PR #673 返工记) |
@@ -55,8 +55,9 @@
 | 接入关 `--gate` 对只带查询对象、没有 IP 行的源怎么评,现在没有口径(#1071 评审记) | 2026-12-11 | open(#1071 评审记) | #1069 接入时要先定:没有 IP 记分卡可算时 gate 出什么、强制人裁看哪几项 |
 | 验收哨兵在过期的数据镜像上会误报失败:2026-12-11 threatfox 19/20,失败那条的本源证据按时间衰减已不是指控,master 与分支读数相同(#1071 修批 F.1 记) | 2026-12-11 | open(#1071 修批记) | 要「对齐生产再跑」或「按样本末见时刻当时间锚查」的口径;日志 dev/netapi-domains/sentinel-threatfox-{branch,master}.log(主检出本地件) |
 | 健康轮留档落后读数的 24 小时判法量的是最近一次失败时刻,连着失败的日更源基本报不出来(#1046 评审 P1) | 2026-12-15 | 已闭(#1141 已合,2026-12-16 #1193 终审关行;判法代码 `steps.mjs retentionLagReading`、文档 deploy/ops-cron.md 均已改) | 读数现为 `fails>=2 或 since 超 24h`,旧格式登记兜底按 at 超 24 小时判 |
-- [ ] #658 第四张(PR3b'):批量写的收尾只改名不压实,字典化源(drop 掉载荷反查树后)产物涨 2.3–4.1 倍(iptoasn 142→581MB);主库常驻描述符键 `payloads`(首字节 0x70)让首字节 < 0x70 的 v4 键(≈44%)和全部 v6 键永远追不进去。要定:收尾时回收空页,还是字典化源永远走旧写法。读数 `docs/reports/2026-11-29-lookup-parallel/658/fact-pack-pr3bprime.md`(2026-12-01)。
+| 批量写收尾只改名不压实,字典化源产物涨 2.3–4.1 倍,要定:收尾时回收空页,还是字典化源永远走旧写法(#658 第四张 PR3b′) | 2026-12-01 | open(#658 记) | 字典化源(drop 掉载荷反查树后)产物涨 2.3–4.1 倍(iptoasn 142→581MB);主库常驻描述符键 `payloads`(首字节 0x70)让首字节 < 0x70 的 v4 键(≈44%)和全部 v6 键永远追不进去;读数 docs/reports/2026-11-29-lookup-parallel/658/fact-pack-pr3bprime.md(2026-12-01) |
 | 「上游 N 天没变」告警槽:重拉成功会重置文件时钟,stale 告警对上游停更结构性不响(#1170) | 2026-12-17 | open(#1170 事实包) | 材料:alerts.db update_events.content_hash(#467)实测能区分「重拉了但内容没变」(iptoasn 11-28/11-29/12-06/12-12 四次 hash 全同 938e42fe…,上游 11-01 起未动),stale 谓词(_alerts.py 的 evaluate,比本地 mtime)不用它;最小做法=scheduler 快照加「距上次 hash 变化 > K×stale_days」条件,复用 alert_state 状态机;健康轮 01-probe-freshness.tsv 已量上游 Last-Modified 可作数据源。事实包 docs/reports/2026-12-17-triage-batch2/facts-1170.md |
 | accusers 归因字段 first_seen/ref 的后端兜底:ops okAccuser 要求字符串或 null,后端 anchors.py 原样透传 extra,源头现在闭集三个键都是字符串,以后有源写进整数 id 门会判坏整轮(#1258 评审 P2) | 2026-12-17 | open(#1258 评审记) | 后端取值时加 str() 或 None 兜底,或先记录等出现第一个非字符串源再动 |
 | ref 是 pulse 名,同名 pulse 分不开:otx_subscribed 的 ref 取 detail.extra 的 pulse 名,同名 pulse 两条指控归因同键去重后分不开(#1258 评审 P2) | 2026-12-17 | open(#1258 评审记) | 要分得开得在抓取时把 pulse id 落进 CSV,是另一张票的事,本票不改 |
 | 字符串 ASN 排序值一律为 0,多个字符串 ASN 之间分不出先后,升序全挤最前;要不要按数字部分解析,留所有者裁(#1320 评审 P2) | 2026-12-18 | open(记台账) | 出处 #678 F1a 取值口径,组件 fieldValue asn 分支非数字落 0;ResultTable.test.tsx 混合类型用例从此把这个行为钉死 |
+| 自建扫描采集威胁 IP(自建扫描器/传感网扩线,#1373) | 2026-12-18 | 已闭(2026-12-19 所有者裁不立项) | 调研结论见文档仓 docs/reports/2026-12-18-self-scan-research/research.md:有成熟项目 ZMap+ZGrab2;全互联网扫不现实、只扫池内威胁 IP 技术可行;最小可行做法 = 独立小 VPS + 白名单清单精扫 + 六条规范 + 长期 opt-out 运维 |

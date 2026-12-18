@@ -76,8 +76,8 @@ export const HEALTH_PIPELINE = [
   { name: "SAME_START_AUDIT", kind: "script", model: null,
     out: ["08b-same-start-audit.json", "08b-same-start-audit-exits.json"], gate: "G_SAME_START_AUDIT", artifact: "08b-same-start-audit.json",
     fail: { retry: 0, degrade: "same_start_audit_degraded", terminal: "infra" } }, // #479 乙(2026-11-28 裁决,乙为辅):
-  // 生产数据目录定时同起点审计(零模型零网络;env IP_RADAR_SAME_START_AUDIT=1 显式开,缺省关——
-  // 测试/golden/本地零成本零意外,生产 cron 开)。审计判断面=开票出口(fail-soft:碰撞/审计错
+  // 同起点审计(#479 乙,缺省关:env IP_RADAR_SAME_START_AUDIT=1 临时排查才开,零模型零网络——
+  // 测试/golden/本地零成本零意外;盘点职责在开发机月轮腿按月跑,#755/#1333)。审计判断面=开票出口(fail-soft:碰撞/审计错
   // → gh issue needs-triage 一张,超阈值(--skip-large)只落工件不开票),不持门;门只防
   // 工件漂移(同 ANCHOR_SWEEP 谱系)。步内全捕异常降级旁路,永不败轮。位置=RETRO 后 CLOSE 前
   // (RETRO「台账收口」断言面冻结,审计不接台账,排在台账后;08b 序号=08 族尾,09 归 CLOSE)。

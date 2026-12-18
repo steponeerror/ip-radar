@@ -217,6 +217,44 @@ full dossier and rubric score**, ranked alongside PASS candidates; the
 gate-verdict slot names the blocker and marks it "needs user decision." Only
 REJECT leaves the ranking — PASS and FLAG are both survivors you score and sort.
 
+## Keyed candidates (domain / URL / hash feeds): the keyed readouts
+
+For candidates that carry non-IP keys, the IP-only `--exclusive` gate does not
+apply to the non-IP keys; IP tokens found in the file still belong to
+`--exclusive`. Two committed read-only commands replace it (both under `cd backend`,
+pure-local, they never write files — redirect stdout to keep the artifact):
+
+- `python -m ipdb._eval --keyed-scorecard` — per-source × key-type scorecard
+  (key counts, overlap matrix, exclusive rates, benign-list hits, reconcile
+  status). Run this **after** the candidate is integrated to place it in the
+  pool; before integration there is nothing to place, so the scorecard is for
+  the pool as a whole.
+- `python -m ipdb._eval --keyed-overlap <feed-file>` — candidate-file probe:
+  samples the candidate's keys and reports, per pool source, how many are
+  already covered (stable seed, known-positive control built in, same discipline
+  as `--exclusive`).
+
+**The fixed gate note (verbatim, applies to both commands):** 键重合只报数、不按重合淘汰。带键源池子很小,任何候选的独占率都会接近 100%;加源门里「独占 ≥50% 才算有价值」那条线是照 IP 池定的,对键没有依据。带键候选照旧记 FLAG,由人判。(Key overlap is reported, never used to auto-reject; keyed candidates stay FLAG for a human ruling.) The command output carries this note itself — do not paraphrase it in dossiers, quote it.
+
+**The three footnotes** printed with every readout (missing any = incomplete
+reading):
+
+- 脚注① — no ground truth: these numbers say nothing about correctness; the
+  reliability weights were tuned for IP evidence and are reused uncalibrated.
+- 脚注② — benign-list versions: the actual version numbers of the nine
+  warning lists (plus the `pymispwarninglists` package version) at read time.
+- 脚注③ — same-operator merge: which sources are counted as one publisher
+  (e.g. threatfox+urlhaus = abuse.ch) and the ruling status of each group.
+
+**Where to read the numbers:** JSON mode (`--keyed-scorecard --json`) for
+scripts — per-source reconcile state lives in `sources` (including `ip_keys`,
+the source's IP-library key count of distinct IPs (multiple rows for the same
+IP count once; v4 + v6 families summed), and `key_index_rows`, the evidence-index row
+count), the overlap matrix in `rows[].overlap`, and the footnotes under
+`caveats`; text mode for humans. `ip_keys` is `null` when the IP library is
+absent or its count file is missing/unreadable (sources declaring `ip_rows = False`, like netapi_domains, report 0 — that is a declaration, not a reading). Two expected no-number outcomes are not failures: if the control gate fails, `--keyed-overlap` exits with code 2 and prints no numbers at all; if the data directory has no evidence indexes, `--keyed-scorecard` also exits with code 2 — no output is a valid result, not an error. Consumers are the discovering agent and the
+user reviewing the dossier — the overlap readout belongs in the dossier's Notes slot, citing source names, never a bare percentage.
+
 ## The dossier (one per candidate — fill every slot, identically)
 
 This template IS the output. It is also `add-intel-source` Phase 1's input
@@ -238,7 +276,7 @@ table, so a filled dossier hands off with zero rework.
 - License/quota:  <terms + any rate limit>
 - Rubric score:   coverage __ / cost __ / access __ / freshness __ / quality __ / cleanliness __ = __/30
 - Gate verdict:   PASS | FLAG(<blocker>) | REJECT(<reason>)
-- Notes:          <overlap check vs existing sources — overlap claims cite the `--exclusive` measured rate per the gate table; the one trade-off the user should know>
+- Notes:          <overlap check vs existing sources — overlap claims cite the `--exclusive` measured rate per the gate table; keyed candidates cite the `--keyed-overlap` readout and the GATE_NOTE verbatim; the one trade-off the user should know>
 ```
 
 Leave no slot blank. "Unknown" is an acceptable value only for `Fields`/`Cadence`
