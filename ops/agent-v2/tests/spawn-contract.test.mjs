@@ -90,13 +90,23 @@ test("反向:代码读到的契约域键 ⊆ 表(含表尾 11 键收口;带文�
   assert.deepEqual(missing, [], `表外读键(应入表或裁决豁免):${missing.map((k) => `${k} @ ${(codeReads.get(k) ?? []).join(",")}`).join("; ")}`);
   // 票 A 收口的 11 键真在表且 consumer 带 文件:行号(#607 契约收口,原表 v2 增键未回填)
   for (const k of ["OPS_DISCOVER_MONTHLY_CAP_CNY", "OPS_ADD_MAX_MODEL_CALLS", "OPS_ADD_WALL_CLOCK_S",
-    "OPS_ADD_SPEND_CAP_CNY", "OPS_GITHUB_FRESHNESS_TTL_MS", "OPS_V2_CRASH_AFTER_PHASE", "OPS_V2_FAULT",
+    "OPS_ADD_SPEND_CAP_CNY", "OPS_GITHUB_FRESHNESS_TTL_MS", "OPS_V2_FAULT",
     "OPS_V2_DB", "OPS_ADD_PYTHON", "OPS_V2_DB_LOCK_HELD", "OPS_V2_DB_LOCK_WAIT_S"]) {
     const row = SPAWN_CONTRACT_ENV.find((r) => r.name === k);
     assert.ok(row, `收口键 ${k} 在表`);
     assert.match(row.consumer, /:[0-9]+/, `收口键 ${k} consumer 带行号`);
     assert.match(row.consumer, /票 A 契约收口/);
     assert.ok(codeReads.has(k), `收口键 ${k} 真被生产代码读(读点:${(codeReads.get(k) ?? []).join(",")})`);
+  }
+  // #1370:OPS_V2_CRASH_AFTER_PHASE 的消费点已挪文件(run-discover.mjs → run-discover-cli.mjs),
+  // 旧行号全漂;改指函数名(crashHook / cliMain argv 装载),行号门会红——本键反考「不带行号」
+  {
+    const row = SPAWN_CONTRACT_ENV.find((r) => r.name === "OPS_V2_CRASH_AFTER_PHASE");
+    assert.ok(row, "收口键 OPS_V2_CRASH_AFTER_PHASE 在表");
+    assert.doesNotMatch(row.consumer, /:[0-9]+/, "consumer 不带行号(位置用函数名;#1370 证红=旧串带 :74/:622/:164/:154)");
+    assert.match(row.consumer, /crashHook/, "消费点指函数名");
+    assert.match(row.consumer, /票 A 契约收口/);
+    assert.ok(codeReads.has("OPS_V2_CRASH_AFTER_PHASE"), "真被生产代码读");
   }
 });
 

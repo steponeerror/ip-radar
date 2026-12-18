@@ -22,7 +22,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (71 of the 79 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (72 of the 80 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -86,7 +86,7 @@ The **Tags** cell carries the classification types that fired (`Abuse reports ·
 
 ![A clean lookup: benign verdict, geo/ASN enrichment](../assets/manual/03-result-clean.png)
 
-A clean IP still comes back rich: country/city/ASN with per-field confidence, registration data (registry, registering country, allocation date), ISP classification for CN networks (`is_isp`), and asset attributes — anycast (`is_anycast`), carrier, the AS's domain (`as_domain`). Known infrastructure also shows its service identity: `8.8.8.8` comes back labeled DNS · Google Public DNS.
+A clean IP still comes back rich: country/city/ASN with per-field confidence, registration data (registry, registering country, allocation date), ISP classification for CN networks (`is_isp`), and asset attributes — anycast (`is_anycast`), mobile carrier (`is_mobile`), carrier, the AS's domain (`as_domain`). Known infrastructure also shows its service identity: `8.8.8.8` comes back labeled DNS · Google Public DNS.
 
 ### Per-field consensus
 
@@ -164,7 +164,7 @@ The fields worth knowing: `corroborated` (at least two independent non-aggregato
 
 ### Attributes & short-circuits
 
-`attributes` collects asset signals: `is_proxy`, `is_vpn` (incl. NordVPN/ProtonVPN ranges), `is_tor`, `is_hosting`/cloud (AWS · Google · Azure · Oracle · Alibaba · Vultr · Linode · DigitalOcean — one fused source, per-feed health), `is_cdn` (CloudFront/Cloudflare/Fastly edges), `is_anycast`, `carrier`, `service` (DNS/NTP/root-server identities). Private and reserved addresses (`10/8`, `127/8`, …) never hit the threat sources at all — they're short-circuited and marked `is_reserved: true`, so RFC1918 space can't come back "malicious" because some blocklist sloppy-ranged over it.
+`attributes` collects asset signals: `is_proxy`, `is_vpn` (incl. NordVPN/ProtonVPN ranges), `is_tor`, `is_hosting`/cloud (AWS · Google · Azure · Oracle · Alibaba · Vultr · Linode · DigitalOcean — one fused source, per-feed health), `is_cdn` (CloudFront/Cloudflare/Fastly edges), `is_anycast`, `is_mobile` (Japan's four major mobile carriers' mobile ranges), `carrier`, `service` (DNS/NTP/root-server identities). Private and reserved addresses (`10/8`, `127/8`, …) never hit the threat sources at all — they're short-circuited and marked `is_reserved: true`, so RFC1918 space can't come back "malicious" because some blocklist sloppy-ranged over it.
 
 ## 4. Exports
 
@@ -182,7 +182,7 @@ After sign-in you get three tabs (plus a floating task-progress pill that mirror
 
 ### Sources (default tab)
 
-![The admin Sources tab: 80 sources (79 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
+![The admin Sources tab: 81 sources (80 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
@@ -223,7 +223,7 @@ The public page's top banner includes a **Check for updates** button and, when a
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 79 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 80 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
@@ -631,6 +631,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | dbip_city | [DB-IP](https://db-ip.com/db/lite.php) | City-lite — 2nd city voting source | |
 | iptoasn | [IPtoASN](https://iptoasn.com/) | ASN + AS-name ranges | |
 | cn_isp | [clang.cn ISP ranges](https://ispip.clang.cn/) | China ISP classification (mainland + HK/MO/TW) | |
+| jp_mobile_carriers | [chromsh/japan-mobile-career-ip-address](https://github.com/chromsh/japan-mobile-career-ip-address) | Japan's four major mobile carriers' mobile ranges (docomo / au / SoftBank / Rakuten; Japan-only coverage; IPv4 765 and IPv6 49 ranges, 2026-10-24 snapshot), fills `is_mobile` and `carrier`; No license file; accepted by owner ruling 2026-12-18 (public release, unlicensed) | |
 | ipinfo_lite | [IPinfo](https://ipinfo.io/) | Country / ASN / ranges enrichment | 🔑 |
 | rir_delegated | [AFRINIC](https://ftp.afrinic.net/pub/stats/afrinic/) · [APNIC](https://ftp.apnic.net/stats/apnic/) · [ARIN](https://ftp.arin.net/pub/stats/arin/) · [LACNIC](https://ftp.lacnic.net/pub/stats/lacnic/) · [RIPE NCC](https://ftp.ripe.net/pub/stats/ripencc/) | Delegated-extended registry files — allocation date / registry country / status per range | |
 | rir_abuse | [RIPE NCC](https://ftp.ripe.net/ripe/dbase/) · [AFRINIC](https://ftp.afrinic.net/pub/dbase/) | Registry abuse-mailbox contacts per netblock (RPSL full dumps) | |

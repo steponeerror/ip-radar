@@ -102,7 +102,7 @@ export const SPAWN_CONTRACT_ENV = [
   { name: "OPS_ADD_WALL_CLOCK_S", default: "7200", consumer: "agent-v2/tasks/budget-guard.mjs:50(add 轮③墙钟秒;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
   { name: "OPS_ADD_SPEND_CAP_CNY", default: "5", consumer: "agent-v2/tasks/budget-guard.mjs:51(add 轮④花费帽;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
   { name: "OPS_GITHUB_FRESHNESS_TTL_MS", default: "(内置缺省 GITHUB_FRESHNESS_TTL_MS_DEFAULT)", consumer: "agent-v2/tasks/add-round.mjs:317(github 判例新鲜 TTL 覆盖;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
-  { name: "OPS_V2_CRASH_AFTER_PHASE", default: "(空=不注入;测试故障注入:值=相位名时该相位 SIGKILL 自杀)", consumer: "agent-v2/tasks/discover-round.mjs:74 / tasks/add-round.mjs:622 / run-add.mjs:164 / run-discover.mjs:154(--crash-after-phase argv 写入;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
+  { name: "OPS_V2_CRASH_AFTER_PHASE", default: "(空=不注入;测试故障注入:值=相位名时该相位 SIGKILL 自杀)", consumer: "agent-v2/tasks/discover-round.mjs crashHook / tasks/add-round.mjs crashHook(相位头 SIGKILL 自杀)/ run-add.mjs cliMain(--crash-after-phase argv 装载)/ run-discover-cli.mjs cliMain(--crash-after-phase argv 装载;#1370:代码迁 run-*-cli 后旧行号全漂,改指函数名不写行号;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
   { name: "OPS_V2_FAULT", default: "(空=不注入;测试故障注入面,值=budget_drift 触发 CLOSE 前漂移读数)", consumer: "agent-v2/tasks/discover-round.mjs:85(票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
   { name: "OPS_V2_DB", default: "(缺省 DOCS_ROOT/ops/agent-v2.sqlite)", consumer: "agent-v2/db-path.mjs:16(v2 轮次库路径覆盖,测试隔离;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },
   { name: "OPS_ADD_PYTHON", default: "(缺省主检出 backend/.venv/bin/python,经 git-common-dir 推算)", consumer: "agent-v2/run-add.mjs:56(add 轮沙箱解释器显式覆盖;票 A 契约收口,原表 v2 增键未回填)", phase: "call-time" },

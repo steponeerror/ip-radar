@@ -719,6 +719,7 @@
   "warmup.title": "Building database for the first time",
   "ipDetail.registration": "Registry allocation",
   "asset.is_anycast": "Anycast",
+  "asset.is_mobile": "Mobile carrier",
   "ipDetail.asOrg": "AS organization",
   "ipDetail.abuseContact": "Abuse Contact",
   "ipDetail.abuseCtx.name": "Contact",

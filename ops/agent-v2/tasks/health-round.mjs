@@ -20,7 +20,7 @@ import { HEALTH_PIPELINE } from "../../pipeline-core/pipeline/definitions.mjs"; 
 import * as steps from "../../pipeline-core/pipeline/steps.mjs";
 import { evalStageGate, appendGate, appendGateBypass } from "../../pipeline-core/pipeline/gates.mjs";
 import { STEP_ROUND } from "../../pipeline-core/pipeline/definitions.mjs"; // 零复制:步→轮键映射(自旧 faux.mjs 迁 definitions,#559 票 C)
-import { logPhaseEnter, logPhaseDone, logSynthDone, logDeepSpawn, logDeepVerdict } from "../../pipeline-core/pipeline/phase-log.mjs"; // #1346:相位进/出一行人话(stderr 专线)
+import { logPhaseEnter, logPhaseDone, logSynthDone, logDeepSpawn, logDeepVerdict, logDeepFail } from "../../pipeline-core/pipeline/phase-log.mjs"; // #1346:相位进/出一行人话(stderr 专线);#1370:logDeepFail=失败降级回收行
 import { deepArtifactName } from "../../pipeline-core/artifacts.mjs"; // #1346:DEEP 逐假设裁决行读 05-deep-<hid>.json(名表单源)
 import { hidSlug } from "../../pipeline-core/pipeline/steps.mjs"; // #1346:同上(deepArtifactName 配套)
 import { readBreakerKnobs } from "../../pipeline-core/tools/breaker.mjs"; // 零复制读面(轮始校验同旧 mkCtx)
@@ -115,6 +115,8 @@ export function writeFaultedMirror(input, ck, reason) {
 }
 const mkAbort = () => async (task, runtime, context) => { // 终审小项:无参名(name 未用)
   const ck = task.state?.checkpoint;
+  // #1370:中止退出一行(SIGKILL 硬杀打不了,可接受;轮未起步无 checkpoint 也留一行不静默)
+  process.stderr.write(`[health:${task.input?.roundId}] 中止于 ${ck?.phase ?? "起步前(相位未知)"}\n`);
   // 整体包进 writeAbortRoundState(#415):rebuildRoundCtx 建 ctx 可抛(mkdirSync),而 abort handler
   // 裸抛=任务判 faulted、aborted outcome 丢失——镜像写不得反过来改判任务终态
   if (ck && claimOwnedByTask(task.input, ck))
@@ -348,10 +350,10 @@ async function waitModel(input, ck, runtime, context) {
       for (const k of ["input", "output", "totalTokens", "cost"]) usage[k] += r.usage?.[k] ?? 0;
       modelCalls += r.modelCalls ?? 1;
       promptHashes[key] = r.prompt_sha; // replay 审计面(旧 runModelStage prompt_hashes 同位)
-      if (def.forEach && hid != null) { // #1346:逐假设裁决行(verdict 取自逐假设工件;耗时由 phase-log 记 spawn 时点相减,P2-3)
+      if (def.forEach && hid != null) { // #1346:逐假设裁决行(verdict 取自逐假设工件;耗时由 phase-log 记 spawn 时点相减,P2-3);#1370:位次找不到传 null 不编「1」
         const v = (() => { try { return JSON.parse(fs.readFileSync(path.join(ctx.dir, deepArtifactName(hidSlug(hid))), "utf8")); } catch { return null; } })();
         const k = items.findIndex((b) => b?.hid === hid) + 1;
-        logDeepVerdict({ prefix: HP, write: werr, k: k || 1, n: items.length, hid, verdict: v?.verdict });
+        logDeepVerdict({ prefix: HP, write: werr, k: k > 0 ? k : null, n: items.length, hid, verdict: v?.verdict });
       }
     } else if (o.status === "failed") {
       failedN += 1;
@@ -368,6 +370,11 @@ async function waitModel(input, ck, runtime, context) {
           for (const k of ["input", "output", "totalTokens", "cost"]) usage[k] += cu[k];
           modelCalls += conversationModelCalls(view);
         } catch (e) { process.stderr.write(`[waitModel] failed 子任务留痕读败(conv=${convId}):${e?.message ?? e}\n`); }
+      }
+      // #1370:失败降级也补回收行并清 deepSpawnAt 键(修前只有放出行,失败假设在日志里悬着)
+      if (def.forEach && hid != null) {
+        const k = items.findIndex((b) => b?.hid === hid) + 1;
+        logDeepFail({ prefix: HP, write: werr, k: k > 0 ? k : null, n: items.length, hid });
       }
       if (def.fail.perItem) degradedItems.push({ hid: hid ?? def.name, verdict: "unresolved", evidence: [], one_line: `模型子任务失败降级 unresolved(${o.error?.message ?? "?"})` });
       else {

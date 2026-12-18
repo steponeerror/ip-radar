@@ -16,8 +16,9 @@ from ._evidence import ALL_KNOWN
 from ._sources._base import IpListSource
 
 # 权威轴合法字段 = 路由槽(SM-F1 幻影修剪:is_malicious(classification
-# verdict 轴,无证据键生产者)与 is_mobile(非 ASSET_SLOTS、无生产者)
-# 已去键——再声明它们 = metadata_problems 启动即 raise,作为防幻影回潮绊线。
+# verdict 轴,无证据键生产者)已去键——再声明 = metadata_problems 启动
+# 即 raise,防幻影回潮绊线;is_mobile(#1178,2026-12-18 jp_mobile_carriers
+# 接入)已是合法轴,不再是幻影。
 _AUTHORITY_FIELDS = ALL_KNOWN
 
 
