@@ -693,6 +693,30 @@ describe("#678 切法一 F1a:非 IP 键", () => {
     expect(out.csvTruncatedLines).toBeUndefined();
   });
 
+  // #1372:站点级类型开关拦下的行数 >0 才进 done(接口约定:插在
+  // csv_truncated_lines 之后);纯 IP 批不带此键 → undefined(字节不变)
+  it("#1372:done.key_type_disabled 读入 outcome.keyTypeDisabledLines", async () => {
+    streamMock([
+      `{"type":"start","total":1}`,
+      fakeIpLine(0),
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0,"csv_truncated_lines":2,"key_type_disabled":3}`,
+    ].join("\n"));
+
+    const out = await queryIpsStream(["10.0.0.0"], () => {});
+    expect(out.keyTypeDisabledLines).toBe(3);
+  });
+
+  it("#1372:done 不带 key_type_disabled → outcome.keyTypeDisabledLines 为 undefined", async () => {
+    streamMock([
+      `{"type":"start","total":1}`,
+      fakeIpLine(0),
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0}`,
+    ].join("\n"));
+
+    const out = await queryIpsStream(["10.0.0.0"], () => {});
+    expect(out.keyTypeDisabledLines).toBeUndefined();
+  });
+
   it("纯 IP 批:done 不带 recognized → outcome.recognized 为 undefined(IP 批字节不变)", async () => {
     streamMock([
       `{"type":"start","total":1}`,
