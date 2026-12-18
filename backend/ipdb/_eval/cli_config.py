@@ -160,6 +160,18 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                    help="run 级 seed(T2 纪律: 显式传则可复现; 缺省 = "
                         "各入口稳定缺省 —— sentinel 名派生 / gate 随机但落报告)")
     p.add_argument("--json", action="store_true", help="机器可读 JSON 到 stdout")
+    p.add_argument("--keyed-verdict-worklist", action="store_true",
+                   help="E4b 人手核对抽样(#1404):当月格(源×键型,按设计稿"
+                        "§1.5 默认表 --order 可改)从证据索引被指控键里随机抽"
+                        "30 条,从原始文件找出处链接,写待核清单 JSON"
+                        "(只读证据索引与原始文件,零网络调用;清单不入仓)")
+    p.add_argument("--batch", default=None, metavar="YYYY-MM",
+                   help="--keyed-verdict-worklist 必填:批次号即月份,同月重跑"
+                        "同一批键(种子 = key-verdict|批次|源|键型)")
+    p.add_argument("--order", default=None, metavar="SOURCE:KIND,...",
+                   help="格的先后顺序覆盖(缺省 = 设计稿 §1.5 默认表)")
+    p.add_argument("--out", default=None, metavar="DIR",
+                   help="清单落点目录覆盖(缺省 = 评估报告根 report_dir())")
     return p
 
 
@@ -205,6 +217,10 @@ class EvalConfig:
     seed: int                             # 缺省 = DEFAULT_SEED(只住 parser)
     run_seed: int | None
     json: bool                            # 名字 = dest(--json);字段名与模块名(import json)分属两个命名空间,本票不改
+    keyed_verdict_worklist: bool          # --keyed-verdict-worklist(#1404 E4b)
+    batch: str | None                     # --batch(YYYY-MM;E4b 必填)
+    order: str | None                     # --order(SOURCE:KIND,... 原始串)
+    out: str | None                       # --out(清单落点目录)
 
     @staticmethod
     def from_namespace(ns: argparse.Namespace) -> "EvalConfig":
