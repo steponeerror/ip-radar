@@ -60,6 +60,20 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ZH_LOCALE = "frontend/src/i18n/locales/zh-CN.json"
 EN_LOCALE = "frontend/src/i18n/locales/en.json"
+# #1007 红线成文句(B.1 原文,所有者 2026-12-18 定稿):单一拼写源,
+# 名单条与测试夹具都引用这里,不许各自手抄。
+ZH_REDLINE = ("IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第三方。"
+              "唯一的外发是本实例自己部署的递归解析器发出的域名查询:每天一轮,"
+              "只查情报源列出的域名和 URL 的主机。每条解析记录都带着查询时间、"
+              "回答的解析器和答案;原始记录原样保留,随时可以回算。")
+EN_REDLINE = ("IP Radar never fetches intelligence from online services and "
+              "never hands your queries to a third party. The only outbound "
+              "traffic is DNS: the recursive resolver bundled with this "
+              "instance looks up, once a day, the domain names and URL hosts "
+              "listed by your intel sources. Every resolution record carries "
+              "the time it was observed, the resolver that answered, and the "
+              "answer itself; the raw records are kept unchanged and can be "
+              "replayed.")
 
 POLICIES = ("same-key", "canonical-text", "canonical-each", "literal",
             "keyphrase", "usage-shape")
@@ -231,6 +245,42 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
              "text": "picking a source lets this key query every type it provides",
              "fix": "英文手册转述句须用词条同词 this key(#1372 评审 P3-2)"},
+        ],
+    },
+    # #1007 红线成文句(所有者 2026-12-18 定稿,design.md 附录 B.1 原文):zh
+    # 三处(doc/CONTEXT.md 开头 / README.zh-CN.md 演示提示下 / MANUAL.zh-CN.md
+    # 开头介绍与解析器节)、en 两处(README.md / MANUAL.md),一字不改,登记防漂。
+    # 注 1:这两组规范侧不是 locale 键(句子只在文档文件里),镜像走 literal
+    # (csv-400-generic-copy 同型,规范侧 literal == text 整句受保护)——
+    # canonical-text/same-key 机器都假定 canon["key"] 存在,混用会在漂移矩阵
+    # 测试里 KeyError(2026-12-18 CI 红修正)。
+    # 注 2:literal 策略只核存在、不核份数(_contains 逐行子串命中一次即过),
+    # 手册第二落点被删但另一处留着时门不会红。
+    {
+        "id": "redline-outbound-zh",
+        "why": "#1007:红线成文中文句多落点登记防漂",
+        "canonical": {"path": "doc/CONTEXT.md",
+                      "literal": ZH_REDLINE,
+                      "text": ZH_REDLINE},
+        "mirrors": [
+            {"path": "README.zh-CN.md", "policy": "literal",
+             "text": ZH_REDLINE,
+             "fix": "README.zh-CN.md 的红线中文句须保持 B.1 原文(#1007)"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": ZH_REDLINE,
+             "fix": "MANUAL.zh-CN.md 的红线中文句须保持 B.1 原文(#1007)"},
+        ],
+    },
+    {
+        "id": "redline-outbound-en",
+        "why": "#1007:红线成文英文句多落点登记防漂",
+        "canonical": {"path": "README.md",
+                      "literal": EN_REDLINE,
+                      "text": EN_REDLINE},
+        "mirrors": [
+            {"path": "doc/MANUAL.md", "policy": "literal",
+             "text": EN_REDLINE,
+             "fix": "MANUAL.md 的红线英文句须保持 B.1 原文(#1007)"},
         ],
     },
 ]

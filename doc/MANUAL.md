@@ -4,6 +4,8 @@
 
 This is the manual for people who have deployed IP Radar (or are about to): how to query, how to read what comes back, how to run the admin console, the full API surface, and how to operate the box day to day. For installation and the project pitch, see the [README](../README.md); the source catalog is in [this manual's appendix](#appendix-data-sources-and-acknowledgements) — this manual is the deep reference the README links to.
 
+IP Radar never fetches intelligence from online services and never hands your queries to a third party. The only outbound traffic is DNS: the recursive resolver bundled with this instance looks up, once a day, the domain names and URL hosts listed by your intel sources. Every resolution record carries the time it was observed, the resolver that answered, and the answer itself; the raw records are kept unchanged and can be replayed.
+
 All examples below assume the default deployment: one container on `http://127.0.0.1:8000`, data in the `ipradar-data` volume. Screenshots were taken from the English dark theme; the UI also ships Simplified Chinese, Traditional Chinese, and a light theme (toggle in the top-right corner).
 
 ## Contents
@@ -529,6 +531,8 @@ Why: on a spinning-disk box (production, 2026-11-30: 2 GB RAM + rotational disk 
 ### Optional: built-in recursive resolver (off by default)
 
 The repo ships an optional recursive DNS resolver (Unbound) as a compose service. It is off unless you turn it on — a default deployment neither builds nor starts it, and the app ignores it.
+
+IP Radar never fetches intelligence from online services and never hands your queries to a third party. The only outbound traffic is DNS: the recursive resolver bundled with this instance looks up, once a day, the domain names and URL hosts listed by your intel sources. Every resolution record carries the time it was observed, the resolver that answered, and the answer itself; the raw records are kept unchanged and can be replayed.
 
 - `IP_RADAR_RESOLVER=unbound:5053` — the app's switch. Put it in `.env.local` (or your deployment's `.env`); empty or unset means resolution stays off.
 - `COMPOSE_PROFILES=resolver` — starts the resolver container. This one is compose's own variable: the command line or the project `.env` count; `.env.local` does not count for it.
