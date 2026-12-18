@@ -42,7 +42,7 @@
 - **IPv6 lookups too** — bare addresses and small CIDRs resolve directly; threat lists whose upstream has no v6 data say so honestly.
 - **One container, the whole stack** — all but the 8 keyed sources need zero keys and build themselves on first start; concurrency bends to host RAM, refreshes are staggered per source, and light/dark themes are one click apart.
 
-## Quick Start
+## Quick start
 
 The whole stack — FastAPI backend + built frontend — runs in one container. Docker Compose v2.24+ required (`docker compose version` to check).
 
@@ -140,7 +140,7 @@ On a self-hosted instance, enter model credentials under the admin console's "Se
 
 The complete list, with acknowledgements, is in the manual's [appendix](doc/MANUAL.md#appendix-data-sources-and-acknowledgements).
 
-## Architecture
+## Architecture and red lines
 
 In one line: public sources download automatically → per-source parsers classify and load them into LMDB → queries fuse many sources with weights → FastAPI + React UI.
 

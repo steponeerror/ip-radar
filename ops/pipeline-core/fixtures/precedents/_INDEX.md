@@ -17,5 +17,6 @@
 | 2026-10-19-sblam-s3-honeypot-methodology.md | 接入关 S3 强制人裁 | 接入关 S3 强制人裁 — 自有蜜罐传感器 OC 0.99 高读数的解释 | 0.99 sblam positive-verified 0.9908 0.9 derived 26.7 300 | active |
 | 2026-10-19-threatview-sunset-dead-feed.md | 源候选判死 | 源候选判死 — sunset 硬门(URL Last-Modified 冻结) | sunset url last-modified tails-discover threatview.io discover cps cobaltstrike | active |
 | 2026-10-19-ustc-myip-incremental-queue-signoff.md | 许可签核裁决 | 许可签核裁决 — 「有增量价值的都入队」,用户签核覆盖许可 FLAG | flag ustc blackip 47.0 141 300 cidr 31.3 | active |
+| 2026-10-24-discover-dual-channel-dead.md | discover 轮通道设计 | discover 轮通道设计 — 双通道全灭与失败面不可诊断(工具封装缺陷) | discover glm-5.3-flash 6141 out 1048 cost 0.00178307 search | active |
 
 superseded: 0 条(沿革见各文件 superseded_by)

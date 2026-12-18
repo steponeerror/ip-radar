@@ -39,7 +39,7 @@ After `docker compose up -d --build`, the container is reachable within seconds 
 
 Exit code 1 means at least one source's table is missing a layer, its epoch stamp is stale, its store could not be opened, or its key width is unrecognized; exit code 2 means no family could be audited at all (usually a wrong `--data-dir`). Do not run it while background rebuilds are still in progress: run at the moment a rebuild commits, a family being swapped over shows up as a stamp mismatch (exit 1) — rerun once the rebuilds are done. `--json` gives machine-readable output and `--data-dir DIR` audits a copy instead of the live volume.
 
-Expect the first build to take a while and to consume disk: budget **≥ 6 GB** for the data volume. RAM-wise the build bends its concurrency to what the host has; on small boxes it will grind swap but recover. The eight keyed sources (AbuseIPDB, OTX ×2, IP2Proxy, IPinfo, ThreatFox, URLhaus, Ransomware.live — six keys: the OTX and abuse.ch pairs share one each) stay dark until you add keys to `.env.local` or paste them into the admin console's Sources-tab key fields — see the README [Quick Start](../README.md#quick-start) table.
+Expect the first build to take a while and to consume disk: budget **≥ 6 GB** for the data volume. RAM-wise the build bends its concurrency to what the host has; on small boxes it will grind swap but recover. The eight keyed sources (AbuseIPDB, OTX ×2, IP2Proxy, IPinfo, ThreatFox, URLhaus, Ransomware.live — six keys: the OTX and abuse.ch pairs share one each) stay dark until you add keys to `.env.local` or paste them into the admin console's Sources-tab key fields — see the README [Quick start](../README.md#quick-start) table.
 
 The status bar at the bottom of the page shows the live state of the store:
 
@@ -162,7 +162,15 @@ Each classification type (IntelMQ vocabulary plus project extensions: `blacklist
 }
 ```
 
-The fields worth knowing: `corroborated` (at least two independent non-aggregator sources with positive score contribution agree; aggregators and reliability-0.5 sources do not count as votes; sources from the same publisher count as one, effective only for domain, URL and file-hash lookups, and when such a merge actually happens the result row carries `same_publisher` naming which sources share which publisher), `reporter_total` (how many human reporters, where a source counts them), `verdict_conflict` (sources actively disagree on direction — e.g. one says malicious, another benign), `malware_names` (families, e.g. `win.cobalt_strike`), `native_confidence` / `native_categories` / `tags` / `extra` (the upstream's own labels, preserved verbatim — nothing is lost in translation to the shared vocabulary). A summary line above the per-source rows merges what the sources said without repetition — unique malware families (normalized tokens), earliest first seen, latest last seen (`detail_families` / `detail_first_seen` / `detail_last_seen`); the per-source rows below stay complete.
+The fields worth knowing:
+
+- `corroborated`: at least two independent non-aggregator sources with positive score contribution agree. Aggregators and reliability-0.5 sources do not count as votes. Sources from the same publisher count as one. The publisher merge applies only to domain, URL and file-hash lookups. When such a merge actually happens, the result row carries `same_publisher` naming which sources share which publisher.
+- `reporter_total`: how many human reporters, where a source counts them.
+- `verdict_conflict`: sources actively disagree on direction — e.g. one says malicious, another benign.
+- `malware_names`: families, e.g. `win.cobalt_strike`.
+- `native_confidence` / `native_categories` / `tags` / `extra`: the upstream's own labels, preserved verbatim — nothing is lost in translation to the shared vocabulary.
+
+A summary line above the per-source rows merges what the sources said without repetition — unique malware families (normalized tokens), earliest first seen, latest last seen (`detail_families` / `detail_first_seen` / `detail_last_seen`); the per-source rows below stay complete.
 
 ### Attributes & short-circuits
 
@@ -232,7 +240,7 @@ The 81 shipped sources aren't a ceiling. The whole loop — grow the pool, measu
 Four paths, in order of effort:
 
 1. **Flip a toggle.** Sources you've disabled (or want to quiet) are one switch on the [Sources tab](#5-the-admin-console). No code, no restart.
-2. **Light up a keyed source.** The eight keyed feeds activate by adding their API keys to `.env.local` and restarting — table with key names and signup links in the README [Quick Start](../README.md#quick-start).
+2. **Light up a keyed source.** The eight keyed feeds activate by adding their API keys to `.env.local` and restarting — table with key names and signup links in the README [Quick start](../README.md#quick-start).
 3. **Let an AI agent wire in a new source.** The repo ships three agent skills (`.pi/skills/`, loaded by agents that read project-level skills, e.g. [pi](https://github.com/earendil-works/pi)). One sentence each: *"Find me threat-intel sources worth adding"* (discover → scored shortlist), *"Add GreyNoise"* (implements one named source end-to-end), *"Check the health of all sources"* (manage/tune loop).
 
    The discover round automatically opens a needs-triage GitHub issue for each qualifying candidate at enqueue time; humans triage. The GitHub token it needs lives in [the admin console → Settings → Providers → Other credentials](#5-the-admin-console); without it the round only writes the candidate list file, and the issues are opened automatically on the next round after you fill it in. To turn auto-issuing off, set the environment variable `OPS_DISCOVER_AUTO_ISSUE=0` (back to candidate-list-only plus the selected.txt nod sweep; clearing the token in the console does not disable it — a token in the container environment still applies as a fallback).
@@ -514,7 +522,15 @@ Only `auth.db`/`alerts.db` are irreplaceable (keys, alert history); a `_calibrat
 
 ### Source alerts (optional, silent by default)
 
-The scheduler tracks every source's liveness but says nothing unless you wire a sink. Set `IP_RADAR_ALERT_URLS` (any `environment` block, or `.env.local`) to a comma-separated list of [apprise](https://github.com/caronc/apprise)-style URLs — `mailto:you@example.com`, a Discord/Telegram/Lark webhook — and you'll get one combined message when a source stops updating, keeps failing downloads, its database fails to load (e.g. a corrupted epoch), the data directory's disk drops below the `IP_RADAR_DISK_FREE_ALERT_PCT` free-ratio line (%, default 10; non-numeric falls back; 0 = never alert, >100 = always; not checked at all when `IPRADAR_AUTO_REFRESH=0`; at most one per 24 hours), or the container restarts (first boot / previous run ended cleanly / previous run did not exit cleanly). Takes effect on restart. Per-source health stays visible under `/api/sources` regardless.
+The scheduler tracks every source's liveness but says nothing unless you wire a sink. Set `IP_RADAR_ALERT_URLS` (any `environment` block, or `.env.local`) to a comma-separated list of [apprise](https://github.com/caronc/apprise)-style URLs — `mailto:you@example.com`, a Discord/Telegram/Lark webhook. You get one combined message when any of these triggers:
+
+- a source stops updating;
+- downloads keep failing;
+- a source database fails to load (e.g. a corrupted epoch);
+- the data directory's disk drops below the `IP_RADAR_DISK_FREE_ALERT_PCT` free-ratio line (%, default 10; non-numeric falls back; 0 = never alert; >100 = always; not checked at all when `IPRADAR_AUTO_REFRESH=0`; at most one per 24 hours);
+- the container restarts (first boot, previous run ended cleanly, or previous run did not exit cleanly).
+
+Alerts take effect on restart. Per-source health stays visible under `/api/sources` regardless.
 
 ### Disk-cache warming (off by default)
 
@@ -575,7 +591,7 @@ Two traps when cutting a release: the release commit must include at least one n
 
 ## Appendix: Data sources and acknowledgements
 
-Every dataset below belongs to its provider — thank you for keeping them open and maintained. 🔑 = needs a free/paid API key (where to put it: the README's [Quick Start](../README.md#quick-start)); `*` = aggregator, credit flows to the upstream list maintainers.
+Every dataset below belongs to its provider — thank you for keeping them open and maintained. 🔑 = needs a free/paid API key (where to put it: the README's [Quick start](../README.md#quick-start)); `*` = aggregator, credit flows to the upstream list maintainers.
 
 ### Threat Reputation
 
