@@ -1016,6 +1016,17 @@ describe("SourcesPage type tabs (#1372)", () => {
     expect(subLink(/^IP$/).textContent).toBe("IP"); // IP 页签不带任何标记
   });
 
+  it("key-types endpoint degraded/missing ({} shape): page still renders, switch hidden, error line (regression: writing {} as loaded state crashed the page reading enabled[type])", async () => {
+    vi.mocked(getKeyTypes).mockResolvedValueOnce({} as never);
+    vi.mocked(getSources).mockResolvedValueOnce([adware()]);
+    renderPage({ sub: "url" });
+    // 页面不崩:主列表照常渲染(行在),开关不渲染,错误行给下一步(B2)
+    expect(await screen.findByText("Failed to load key-type switches. Refresh the page to try again.")).toBeInTheDocument();
+    await expandGroup();
+    expect(screen.getByText("adware_list")).toBeInTheDocument();
+    expect(screen.queryByText("URL lookups")).toBeNull(); // 开关名不出现 = 开关未渲染
+  });
+
   it("closed type tab shows neutral banner; rows stay listed and operable (D7)", async () => {
     vi.mocked(getKeyTypes).mockResolvedValueOnce({ enabled: { domain: true, url: false, hash: true } });
     vi.mocked(getSources).mockResolvedValueOnce([adware(), phish()]);

@@ -34,7 +34,17 @@ export function useKeyTypes(): KeyTypesUi {
   useEffect(() => {
     let cancelled = false;
     getKeyTypes()
-      .then((next) => { if (!cancelled) setState(next); })
+      .then((next) => {
+        if (cancelled) return;
+        // 形状守卫:enabled 三键不齐 = 接口缺席/降级(#1371 之前的旧后端、
+        // 夹具拦截),当加载失败处理——state 保持 null(开关不渲染),
+        // 不把残缺对象当已加载态写进去(读 state.enabled[type] 会崩整页)。
+        if (next?.enabled == null || typeof next.enabled !== "object") {
+          setError({ key: "sources.keyType.loadFailed" });
+          return;
+        }
+        setState(next);
+      })
       .catch((e: unknown) => {
         if (cancelled) return;
         setError({
@@ -51,7 +61,10 @@ export function useKeyTypes(): KeyTypesUi {
     setBusy(true);
     setKeyTypeEnabled(type, enabled)
       .then((next) => {
-        // PATCH 回同 GET 形状(接口约定 §3):服务器权威态整体替换
+        // 服务器权威态整体替换(同上:残缺形状当失败回滚,不写入)
+        if (next?.enabled == null || typeof next.enabled !== "object") {
+          throw new Error("malformed key-types response");
+        }
         setState(next);
         setError(null);
       })
