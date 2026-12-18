@@ -159,3 +159,61 @@ test("#1135 接线:discover-round SHORTLIST 门评估路径调 recordShortlistGa
   assert.match(src, /recordShortlistGate\(s\.ctx, gate\)/, "SHORTLIST 门评估路径须挂记账回路(含门过轮)");
   assert.match(src, /gate-fail-ledger:记账写败/, "记账异常 fail-soft 注记在场");
 });
+
+// ── #1364:recordShortlistGate 账本写收编共享原子写助手 writeJsonAtomic(#1352 appendGate 同语义)──
+// 坏件在场先改名 .corrupt.<UTC> 保留(字节同原坏件,证据永不灭失)、序列化面与旧 tmp+rename 逐字节同
+// (JSON.stringify(null,2)+尾换行)、写败(tmp 被目录占)在回路内吞掉 log 一行不炸轮。
+test("#1364 账本收编原子写:在场坏 ledger.json → 改名 .corrupt.<UTC> 字节同原坏件 + 新件只含本条 + stderr 一行 + 无 .tmp 残留", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-gatefail-corrupt-"));
+  const calls = [];
+  try {
+    const bad = '{"rows":[{"round_id":"old"'; // 缺右括号=撕口件
+    fs.writeFileSync(path.join(tmp, "gate-fail-ledger.json"), bad);
+    const errChunks = [];
+    const origWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (chunk, ...rest) => { errChunks.push(String(chunk)); return origWrite(chunk, ...rest); }; // writeJsonAtomic 缺省 stderr=process.stderr
+    let out;
+    try {
+      out = await recordShortlistGate(mkCtx(tmp, "2026-12-30-0500-discover"), mkFailRound(tmp, "2026-12-30-0500-discover"),
+        { exec: captureExec(calls) });
+    } finally { process.stderr.write = origWrite; }
+    assert.equal(out.recorded, true);
+    const corrupts = fs.readdirSync(tmp).filter((n) => n.startsWith("gate-fail-ledger.json.corrupt."));
+    assert.equal(corrupts.length, 1, "恰一个 .corrupt.<UTC> 保留件");
+    assert.equal(fs.readFileSync(path.join(tmp, corrupts[0]), "utf8"), bad, "保留件字节与原坏件相同");
+    const ledger = JSON.parse(fs.readFileSync(path.join(tmp, "gate-fail-ledger.json"), "utf8"));
+    assert.deepEqual(ledger.rows.map((r) => r.round_id), ["2026-12-30-0500-discover"], "坏账本当空读,新件只含本条");
+    assert.equal(errChunks.filter((c) => c.includes("工件在场但坏,已改名保留:")).length, 1, "stderr 恰一行改名保留告警");
+    assert.equal(fs.readdirSync(tmp).filter((n) => n.endsWith(".tmp")).length, 0, "无 .tmp 残留");
+    assert.equal(calls.length, 0, "单轮 streak=1 不开票");
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("#1364 账本收编原子写:好账本追加一行字节面不变(2 空格缩进+尾换行);tmp 被目录占 → 不抛、log 一行、无半写件", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-gatefail-tmpoccupied-"));
+  const calls = [];
+  try {
+    // 好账本追加:原行保留 + 本条入尾,序列化面与旧 writeGateFailLedger 逐字节同
+    const prior = { rows: [{ round_id: "old-round", candidate: "x", family: "ghost-url", at: "2026-01-01T00:00:00Z" }], issued: {} };
+    fs.writeFileSync(path.join(tmp, "gate-fail-ledger.json"), JSON.stringify(prior, null, 2) + "\n");
+    const logs = [];
+    await recordShortlistGate(mkCtx(tmp, "2026-12-31-0500-discover", { log: (m) => logs.push(m) }),
+      mkFailRound(tmp, "2026-12-31-0500-discover"), { exec: captureExec(calls) });
+    const raw = fs.readFileSync(path.join(tmp, "gate-fail-ledger.json"), "utf8");
+    const ledger = JSON.parse(raw);
+    assert.deepEqual(ledger.rows.map((r) => r.round_id), ["old-round", "2026-12-31-0500-discover"], "原记录保留+本条追加");
+    assert.ok(raw.endsWith("\n") && raw.startsWith('{\n  "rows": [\n'), "序列化面=2 空格缩进+尾换行(与旧实现同字节)");
+    assert.equal(fs.readdirSync(tmp).filter((n) => n.endsWith(".tmp")).length, 0);
+    // tmp 被目录占(openSync 撞 EISDIR)→ 回路内吞掉:不抛、log 一行、目标名下无半写件
+    fs.mkdirSync(path.join(tmp, "gate-fail-ledger.json.tmp"));
+    const logs2 = [];
+    const out = await recordShortlistGate(mkCtx(tmp, "2027-01-01-0500-discover", { log: (m) => logs2.push(m) }),
+      mkFailRound(tmp, "2027-01-01-0500-discover"), { exec: captureExec(calls) });
+    assert.equal(out.recorded, false, "P2-2:写败吞掉,返回值如实记 recorded=false");
+    assert.ok(typeof out.write_error === "string" && out.write_error.length > 0, "P2-2:write_error 为非空字符串");
+    assert.equal(logs2.filter((m) => m.includes("gate-fail-ledger") && m.includes("记账写败")).length, 1, "写败 log 恰一行");
+    const dirEntries = fs.readdirSync(tmp).filter((n) => n.startsWith("gate-fail-ledger.json"));
+    assert.equal(dirEntries.filter((n) => n.endsWith(".tmp") && fs.statSync(path.join(tmp, n)).isFile()).length, 0, "无半写 tmp 文件(只剩占位目录)");
+    assert.equal(fs.readFileSync(path.join(tmp, "gate-fail-ledger.json"), "utf8"), raw, "目标件字节原样(未被撕口覆盖)");
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
