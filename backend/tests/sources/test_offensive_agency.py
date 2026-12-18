@@ -1,6 +1,6 @@
 """offensive_agency 源测试(#1350;骨架照 test_threatbook_aiagent / test_netapi)。
 
-夹具纪律(#1350 Q26):6–8 行实抓行逐字拷进测试保形状,``ip`` 换成文档段
+夹具纪律(#1350 Q26):十条实抓行逐字拷进测试保形状,``ip`` 换成文档段
 地址(192.0.2.0/24、198.51.100.0/24、203.0.113.0/24、2001:db8::/32),
 ``links`` 同步改;rDNS / 关联域名 / 簇标签一并用文档名,不留真实被列
 主机痕迹(原地址对照表在文档仓工作日志)。按行可靠度(Q8)confirmed
@@ -223,7 +223,7 @@ def test_null_network_and_absent_keys(tmp_path: Path):
 def test_no_malware_name_no_comment_no_std_slots(tmp_path: Path):
     s = _build(tmp_path)
     s.rebuild()
-    for ip in ("192.0.2.1", "198.51.100.7", "203.0.113.9"):
+    for ip in ("192.0.2.1", "192.0.2.2", "198.51.100.7", "203.0.113.9"):
         for r in s.query(ip):
             assert "malware_name" not in r
             assert "comment" not in r

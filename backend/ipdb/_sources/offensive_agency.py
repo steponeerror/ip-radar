@@ -74,7 +74,7 @@ logger = logging.getLogger(__name__)
 
 # 智能体 slug → 显示名(2026-12-18 快照的 33 个;显示名稳定 + 新 slug
 # 出现时打 WARNING)。只用于显示与「新 slug」探针,不做匹配;行里的 slug
-# 不在表里 → 用 slug 当显示名、照常入库(Q14:ARTEX 项带已知基础设施
+# 不在表里 → 用上游行里的 name,连 name 也缺 → 用 slug 当显示名、照常入库(Q14:ARTEX 项带已知基础设施
 # 域名 artex.lol,出处 Proofpoint ET OPEN sid 2072912/2072913 2026-12-07,
 # 只是记录,不参与判定)。
 AGENT_NAMES: dict[str, str] = {

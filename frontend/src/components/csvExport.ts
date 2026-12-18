@@ -192,9 +192,9 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   // 页面条款已核:CC BY 4.0,需署名 + 有效链接)
   netapi: { name: "NetAPI", url: "https://netapi.com/compromised-ips/" },
   // #1350:offensive.agency 暴露实例清单(backend/ipdb/_sources/
-  // offensive_agency.py 头注释署名串;CC BY 4.0 出自读站记录
-  // docs/reports/2026-12-18-offensive-agency/round-1.md 与 About 页存档,数据由
-  // ONYPHE 得出,两家都要署名——一格放不下两个链接,数据方进手册行)
+  // offensive_agency.py 头注释署名串;许可 CC BY 4.0,出处是 2026-12-18 读
+  // offensive.agency About 页的记录,数据由 ONYPHE 得出,两家都要署名
+  // ——一格放不下两个链接,数据方进手册行)
   offensive_agency: { name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" },
 };
 
