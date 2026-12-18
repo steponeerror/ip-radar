@@ -207,3 +207,5 @@ https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/da
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/au.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/softbank.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/rakuten.json # jp_mobile_carriers
+https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.csv # sapics_user_country
+https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv6.csv # sapics_user_country
