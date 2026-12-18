@@ -11,6 +11,7 @@
     { "name": "scanner_ranges", "reason": "内部派生扫描器网段,无外部下载源", "reclaim": null },
     { "name": "vps_providers", "reason": "自建商家策展表(ASN 键,无 CIDR 面),无外部下载源", "reclaim": null },
     { "name": "vps_geofeeds", "reason": "多 host 源(21 家各自 host),同 cloud_ranges 先例无单一 URL 面可当题;#829 主会话裁 2026-12-04", "reclaim": null },
-    { "name": "jp_mobile_carriers", "reason": "实现者按 vps_geofeeds(#829)先例自办:url=None 无下载主机,机械判据成立;主会话 2026-12-18 认可,待所有者追认", "reclaim": null }
+    { "name": "jp_mobile_carriers", "reason": "实现者按 vps_geofeeds(#829)先例自办:url=None 无下载主机,机械判据成立;主会话 2026-12-18 认可,待所有者追认", "reclaim": null },
+    { "name": "sapics_user_country", "reason": "实现者按 jp_mobile_carriers(#1178)先例自办:url=None 无下载主机,机械判据成立;待所有者追认", "reclaim": null }
   ]
 }
