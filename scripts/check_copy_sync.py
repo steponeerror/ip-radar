@@ -322,6 +322,22 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "OpsPackagesSection 测试断言须随规范文案同步(#1333)"},
         ],
     },
+    # E4b 待核清单核对须知(#1412 评审 P2-7):「每条逐字记 basis」改
+    # 「逐条记 basis」——「逐字」读起来像要求原样抄出处/依据,设计稿与
+    # 任务书口径是逐条记;清单 JSON 与测试断言两处落点登记防回退。
+    {
+        "id": "e4b-worklist-basis-notice",
+        "why": "#1412 评审 P2-7:「逐字记 basis」改「逐条记 basis」,须知与测试断言同步",
+        "canonical": {"path": "backend/ipdb/_eval/key_verdict_worklist.py",
+                      "literal": "逐条记 basis",
+                      "text": "逐条记 basis"},
+        "mirrors": [
+            {"path": "backend/tests/eval/test_key_verdict_worklist.py",
+             "policy": "literal",
+             "text": "逐条记 basis",
+             "fix": "test_key_verdict_worklist.py 的须知断言须用现措辞「逐条记 basis」(别回退「逐字」)"},
+        ],
+    },
 ]
 
 

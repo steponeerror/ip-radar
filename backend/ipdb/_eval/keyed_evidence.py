@@ -16,6 +16,7 @@
 只报数、不设线:没有任何读数会改变退出码;写文件一律不做,要存
 就让 shell 重定向(字节原样落盘,同 asof 同数据重跑逐字节相同,T17)。
 """
+import importlib.metadata
 import ipaddress
 import json
 import math
@@ -56,12 +57,15 @@ def same_operator_groups() -> tuple[tuple[str, ...], ...]:
         if len(m) > 1))
 
 # 每一组的裁决状态(P1-2;键 = SAME_OPERATOR_GROUPS 的组元组,一字不差):
-# threatfox+urlhaus 只是评估侧暂行试算,等所有者在 #1030 / #1036 裁;
-# netapi+netapi_domains 是 #1069 立项时所有者已裁的。
+# threatfox+urlhaus:#1059 裁键侧(源类声明 abuse.ch),#1030 Q3
+# (2026-12-18)裁 IP 一侧与印证增益——读生产 corroborated 旗、按
+# publisher 归并(E1 四条小尾巴 #1402 第 1 条);netapi+netapi_domains
+# 是 #1069 立项时所有者已裁的。
 SAME_OPERATOR_META = {
     ("threatfox", "urlhaus"):
         "键这一侧已裁(#1059,源类声明 abuse.ch,打分算一个证人);"
-        "IP 一侧和印证增益仍待 #1030 第 3 件",
+        "IP 一侧和印证增益已裁(#1030 Q3,2026-12-18):读生产 "
+        "corroborated 旗,按 publisher 归并",
     ("netapi", "netapi_domains"):
         "已裁(#1069 立项裁决,同属 NetAPI)",
 }
@@ -221,6 +225,35 @@ def recount_raw_rows(src):
     return n, keys
 
 
+def _ip_keys_of(src) -> int | None:
+    """IP 库不同 IP 的键数(同一 IP 多行合一;E1 #1402 第 4 条,E3
+    「IP 占比」分母按键数,Q19):读 IP 库 <数据文件名>.lmdb 的 .count
+    文件(v4 族,`_lmdb.count_path` 与证据索引 .count 同一套帮手,不
+    自己拼)加上 `.v6.lmdb` 的 .count(v6 属性缺省按 0 计)。
+    源类声明 `ip_rows = False`(#1071,netapi_domains)记 0——那是
+    声明,不是读数;没有 `_lmdb_base`、或 v4/v6 count 文件缺/读不得
+    记 None——没量,不冒充 0(评审 P1-1:与 key_index_rows 同一套
+    规矩,「读不到记 0」会把没建的库冒充成空库)。"""
+    if getattr(src, "ip_rows", True) is False:
+        return 0
+    base = getattr(src, "_lmdb_base", None)
+    if base is None:
+        return None
+    total = 0
+    try:
+        total += int(_lmdb.count_path(base).read_text().strip())
+    except (OSError, ValueError):
+        return None
+    base6 = getattr(src, "_lmdb6_base", None)
+    cp6 = _lmdb.count_path(base6) if base6 is not None else None
+    if cp6 is not None and cp6.exists():
+        try:
+            total += int(cp6.read_text().strip())
+        except (OSError, ValueError):
+            return None
+    return total
+
+
 def collect_pool(sources, *, recount_raw=True) -> list[dict]:
     """逐带键源读证据索引 + 对账,返回 state 列表(按源名排序)。
 
@@ -237,7 +270,9 @@ def collect_pool(sources, *, recount_raw=True) -> list[dict]:
         if epoch is None:
             states.append({
                 "source": name, "epoch": None, "kinds": {},
-                "index_rows": None, "count_file": None, "recount_rows": None,
+                "index_rows": None, "count_file": None,
+                "key_index_rows": None, "ip_keys": _ip_keys_of(src),
+                "recount_rows": None,
                 "only_in_raw": None, "only_in_index": None,
                 "only_in_raw_sample": [],
                 "reconcile": "no_index",
@@ -247,7 +282,9 @@ def collect_pool(sources, *, recount_raw=True) -> list[dict]:
         if scan is None:
             states.append({
                 "source": name, "epoch": None, "kinds": {},
-                "index_rows": None, "count_file": None, "recount_rows": None,
+                "index_rows": None, "count_file": None,
+                "key_index_rows": None, "ip_keys": _ip_keys_of(src),
+                "recount_rows": None,
                 "only_in_raw": None, "only_in_index": None,
                 "only_in_raw_sample": [],
                 "reconcile": "unreadable",
@@ -300,6 +337,9 @@ def collect_pool(sources, *, recount_raw=True) -> list[dict]:
         states.append({
             "source": name, "epoch": epoch, "kinds": _kinds_of(agg),
             "index_rows": index_rows, "count_file": count_file,
+            # key_index_rows = count_file 的别名(E1 #1402 第 4 条,
+            # 证据索引 .count,名字自明);ip_keys = IP 库 .count(v4+v6)。
+            "key_index_rows": count_file, "ip_keys": _ip_keys_of(src),
             "recount_rows": recount_rows,
             "only_in_raw": len(only_raw) if recount is not None else None,
             "only_in_index": len(only_idx) if recount is not None else None,
@@ -343,6 +383,15 @@ def default_benign_loader():
     return WarningLists().warninglists
 
 
+def benign_package_version() -> str | None:
+    """pymispwarninglists 包版本号(E1 #1402 第 3 条):运行时经
+    importlib.metadata 读,不写死;包装不上返回 None(宁少算,不冒充)。"""
+    try:
+        return importlib.metadata.version("pymispwarninglists")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
 def load_benign_lists(loader=None, *, versions_only=False) -> dict:
     """加载九份良性清单并预处理:去前导点、转小写收 frozenset。
     千万不调 slow_search=True 线性扫全表(实测 1M 条 Tranco 查 10 个
@@ -374,6 +423,9 @@ def load_benign_lists(loader=None, *, versions_only=False) -> dict:
                 str(x).strip().lstrip(".").lower()
                 for x in wl.list if str(x).strip())
         versions[short] = getattr(wl, "version", None)
+    # E1 #1402 第 3 条:良性清单包本身的版本也进 versions,随之落到
+    # caveats.list_versions(脚注②按字母序一并印出)。
+    versions["pymispwarninglists"] = benign_package_version()
     return {"entries": entries, "versions": versions,
             "missing": sorted(missing), "error": None}
 
@@ -716,6 +768,7 @@ def build_scorecard(states, *, now, benign=None,
         "source": s["source"], "reconcile": s["reconcile"],
         "reconcile_note": s["reconcile_note"],
         "index_rows": s["index_rows"], "count_file": s["count_file"],
+        "key_index_rows": s["key_index_rows"], "ip_keys": s["ip_keys"],
         "recount_rows": s["recount_rows"], "only_in_raw": s["only_in_raw"],
         "only_in_index": s["only_in_index"],
         "only_in_raw_sample": s["only_in_raw_sample"],
