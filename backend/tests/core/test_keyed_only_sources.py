@@ -264,7 +264,8 @@ def _payload(source, key):
 
 
 def _stub_lookup(results):
-    def fn(key):
+    # #1371:sentinel 透传 enforce_key_types(评估面恒 False),桩签名跟上。
+    def fn(key, enforce_key_types=False):
         return results.get(key, {"classifications": {}})
     return fn
 
