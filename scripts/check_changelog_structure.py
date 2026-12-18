@@ -93,7 +93,7 @@ def check_text(text: str) -> list[str]:
     unreleased = False
     seen_subsections: dict[str, int] = {}
     seen_entry_issues: dict[str, int] = {}  # R4:工单号 → 首现行
-    seen_sections: dict[str, int] = {}  # R5:归一版本头 → 首现行
+    seen_sections: dict[str, tuple[int, int]] = {}  # R5:归一版本头 → (首现行, 已见次数)
 
     for lineno, line in enumerate(text.splitlines(), 1):
         if _MARKER_HEAD.match(line) or _MARKER_LONE_EQ.match(line):
@@ -114,14 +114,17 @@ def check_text(text: str) -> list[str]:
             key = _SECTION_KEY.sub("", section)
             first = seen_sections.get(key)
             if first is not None:
+                # 次数记真实值(评审 P3-1):同一头第三次出现时不再写死「2 次」。
+                seen_sections[key] = (first[0], first[1] + 1)
+                total = first[1] + 1
                 problems.append(
                     f"{lineno}: 版本头「## {section}」第二次出现"
-                    f"(第一次在第 {first} 行)—— 同一版本头全文件只许一个，"
-                    f"本文件 {key} 出现 2 次，"
+                    f"(第一次在第 {first[0]} 行)—— 同一版本头全文件只许一个，"
+                    f"本文件 {key} 出现 {total} 次，"
                     "多半是解冲突时插坏了，请把两段并成一段"
                 )
             else:
-                seen_sections[key] = lineno
+                seen_sections[key] = (lineno, 1)
             seen_subsections = {}
             seen_entry_issues = {}
             dm = _SECTION_DATE.search(section)
