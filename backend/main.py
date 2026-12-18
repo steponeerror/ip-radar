@@ -2371,6 +2371,12 @@ async def tasks_snapshot():
     return manager.snapshot()
 
 
+# SSE 空闲心跳周期(秒)。Cloudflare 对空闲连接约 100 秒起掐、线上实测约 130 秒
+# 一断(票 #1376),EventSource 断线重连后重拉快照,Caddy 日志稳定出 warn。
+# 15 秒留足余量,每条空闲连接 15 秒才写 8 个字节。
+SSE_HEARTBEAT_SECONDS = 15.0
+
+
 @app.get("/api/events",
           dependencies=[*_ADMIN_DEPS],
           summary="SSE task/batch event stream",
@@ -2382,7 +2388,9 @@ async def tasks_snapshot():
           "event payloads are documented here, not as a JSON schema.")
 async def events():
     """SSE stream of task/batch events. Yields an initial snapshot event on
-    connect so reconnects resync, then one `data: <json>` line per event."""
+    connect so reconnects resync, then one `data: <json>` line per event.
+    When no event arrives within SSE_HEARTBEAT_SECONDS, yields an SSE comment
+    line (`: ping`) to keep idle connections alive through proxies (#1376)."""
     loop = asyncio.get_running_loop()
     q = manager.subscribe(loop)
 
@@ -2390,7 +2398,11 @@ async def events():
         try:
             yield f"data: {json.dumps({'type': 'snapshot', 'data': manager.snapshot()})}\n\n"
             while True:
-                evt = await q.get()
+                try:
+                    evt = await asyncio.wait_for(q.get(), timeout=SSE_HEARTBEAT_SECONDS)
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+                    continue
                 yield f"data: {json.dumps(evt)}\n\n"
         finally:
             manager.unsubscribe(q)
