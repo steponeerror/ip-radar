@@ -47,7 +47,8 @@ offensive-ai-agent、verdict malicious、native_categories = 智能体显示名�
 先查 ``SOURCE_RELIABILITY`` 表,启动时 ``build_default_registry`` 把本源
 类属性 0.70 灌进表,行里的 0.55 被表值覆盖(见 ``_registry`` ingest 里
 「未来源若 per-row r≠attr 且带 classification_type,将被表静默覆盖」的
-注释);等按行可靠度开关(#1349)落地、本源声明开关后才生效。
+注释);等按行可靠度开关已落地(#1349,本源声明 ``per_row_reliability = True``),
+probable 行融合时以行内 0.55 计。
 
 原生置信度(Q24 照抄上游 STIX,2026-12-18 实测 stix.json 5,047 +
 1,295 条 indicator):confirmed 85、probable 50。
@@ -146,6 +147,8 @@ class OffensiveAgencySource(Source):
     reliability = 0.70                # Q8 的 confirmed 档(类属性 = 表值)
     provenance_tier = "A"             # ONYPHE 自采互联网扫描,第一手
     infra_noise_filter = True         # #531:新源默认开(显式写);实测 kept ∩ curated = 0
+    per_row_reliability = True        # Q15/#1349:probable 行 0.55 以行内值为准,
+                                      # 不被整源表值 0.70 盖(confirmed 行与表同值)
     # publisher 不声明:缺省 = 源名;声明成别的值会因为没有第二个源共用而
     # 启动即炸(Q23)。「data by ONYPHE」进署名文字。
 

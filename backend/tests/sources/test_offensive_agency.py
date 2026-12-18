@@ -90,6 +90,7 @@ def test_class_attributes(tmp_path: Path):
     assert s.provenance_tier == "A"
     assert s.infra_noise_filter is True
     assert s.publisher == ""                  # Q23:不声明,发布者 = 源名
+    assert s.per_row_reliability is True      # Q15/#1349:probable 行 0.55 生效
     # 首见末见都有 → 不声明,取到的是基类缺省(ADR 0022;AST 契约只拦
     # 声明了 single_timestamp_means 还写 first_seen 的源)
     assert s.single_timestamp_means == "first_seen"
@@ -139,10 +140,13 @@ def test_probable_row_level_and_confidence(tmp_path: Path):
     r = recs[0]
     assert r["confidence"] == 50              # Q24:probable 档上游 STIX 实测
     assert r["extra"]["level"] == "probable"
-    # 按行可靠度 Q8:probable 行 0.55。融合侧(#1349 按行可靠度开关)合入
-    # 前,存进 LMDB 的行值就是 0.55,此断言在源侧成立;开关合入后配合
-    # per_row_reliability 生效才进融合。
+    # 按行可靠度 Q8:probable 行 0.55;源声明 per_row_reliability = True
+    # (#1349 Q15),融合侧以行内值为准,不被整源表值 0.70 盖。
     assert r["reliability"] == 0.55
+    from ipdb._merge import effective_reliability
+    assert effective_reliability("offensive_agency", payload_r=r["reliability"],
+                                 attr_r=OffensiveAgencySource.reliability,
+                                 per_row=OffensiveAgencySource.per_row_reliability) == 0.55
 
 
 def test_multi_agent_row_two_evidences(tmp_path: Path):
