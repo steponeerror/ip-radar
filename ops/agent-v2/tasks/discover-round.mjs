@@ -566,8 +566,8 @@ export const discoverRoundTask = defineTask({
     close: (task, runtime, context) => scriptPhase(task, runtime, context, "close"),
   },
   abort: async (task, runtime, context) => { // P2-⑧ 中止终态留痕(model-round/health-round mkAbort 同款;缺省=框架 fault 面无终态,信封永不落)
-    // #1370:中止退出一行(SIGKILL 硬杀打不了,可接受;轮未起步也留一行不静默)
-    process.stderr.write(`[v2-discover] 中止于 ${task.state?.checkpoint?.phase ?? "起步前(相位未知)"}\n`);
+    // #1370/#1386:中止退出一行(SIGKILL 硬杀打不了,可接受;轮未起步也留一行不静默)。前缀同 #445 faulted 写败注记的 [discover:<轮号>](health/add 同型;本文件的相位进度行仍是 [v2-discover]),#1386 统一四轮。
+    process.stderr.write(`[discover:${task.input?.roundId}] 中止于 ${task.state?.checkpoint?.phase ?? "起步前(相位未知)"}\n`);
     // #415:中止=任务终态,镜像同词 aborted(属主校验同失败出口;中止时所处相位未成=stages 不造名)。
     // 整体包进 writeAbortRoundState:abort handler 裸抛=任务判 faulted、aborted outcome 丢失
     if (task.state?.checkpoint) writeAbortRoundState(() => writeOwnedRoundState(buildCtx(task.input, task.state.checkpoint), "aborted"));
