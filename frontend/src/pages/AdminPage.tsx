@@ -75,6 +75,9 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
   // 只对 view=ledger 有意义,切筛选时 view 恒写 ledger(筛选只在历史执行)
   const goOpsLedgerFilter = useCallback((f: string | null) => goTo("ops", "archive", undefined, undefined, "ledger", (f as LedgerFilter | null)), [goTo]);
   const goSettings = useCallback((id: string) => goTo("settings", id), [goTo]);
+  // #1372:源管理页类型页签接地址栏(照 ops/settings 先例;IP 页签 = sub 空,
+  // goTo("sources") 不写 sub 参数)
+  const goSources = useCallback((id: string) => goTo("sources", id), [goTo]);
   // 票 #142:ops 轮在飞(任务链 running)→ ops nav tab 红点;不看运营页
   // 也能知道 agent 在跑(轮次可观察性入口,驾驶舱面的壳层信号灯)。
   const opsRunning = tasks.some((tk) => tk.source === "ops" && tk.state === "running");
@@ -170,7 +173,7 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
       <div className="mt-6">
         {tab === "sources" && (
           <div {...panelProps("sources")}>
-            <SourcesPage tasks={tasks} batch={batch} onUnauthorized={onUnauthorized} />
+            <SourcesPage tasks={tasks} batch={batch} sub={sub} onSubChange={goSources} onUnauthorized={onUnauthorized} />
           </div>
         )}
         {tab === "keys" && (

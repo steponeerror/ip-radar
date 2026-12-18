@@ -60,6 +60,9 @@ vi.mock("../../api", async () => {
     getAdminTokens: vi.fn().mockResolvedValue([]),
     putAdminToken: vi.fn().mockResolvedValue(undefined),
     clearAdminToken: vi.fn().mockResolvedValue(undefined),
+    // #1372:查询类型站点级开关(缺省全开;开关在 GET 完成后才渲染)
+    getKeyTypes: vi.fn().mockResolvedValue({ enabled: { domain: true, url: true, hash: true } }),
+    setKeyTypeEnabled: vi.fn().mockResolvedValue({ enabled: { domain: true, url: true, hash: true } }),
   };
 });
 
@@ -98,7 +101,7 @@ const src = (name: string, over: Partial<SourceInfo> = {}, h: Partial<SourceHeal
 
 const renderPage = (props: Partial<SourcesPageProps> = {}) =>
   renderWithI18n(
-    <SourcesPage tasks={[]} batch={null} onUnauthorized={() => {}} {...props} />,
+    <SourcesPage tasks={[]} batch={null} sub={null} onSubChange={() => {}} onUnauthorized={() => {}} {...props} />,
   );
 
 // 组默认全收起 → 需要行的用例先点组头展开
@@ -537,12 +540,12 @@ describe("SourcesPage manage behaviors (kept pins, new structure)", () => {
 
   it("debounce-refetches sources when a passed-down task reaches done", async () => {
     const { rerender } = renderWithI18n(
-      <SourcesPage tasks={[]} batch={null} onUnauthorized={() => {}} />,
+      <SourcesPage tasks={[]} batch={null} sub={null} onSubChange={() => {}} onUnauthorized={() => {}} />,
     );
     await screen.findByRole("button", { name: /threat intel/i });
     const initialCalls = vi.mocked(getSources).mock.calls.length;
     // doneCount 0 → 1(AdminPage 下传的任务完成)触发 500ms 去抖重拉
-    rerender(<SourcesPage tasks={[TK({ state: "done" })]} batch={null} onUnauthorized={() => {}} />);
+    rerender(<SourcesPage tasks={[TK({ state: "done" })]} batch={null} sub={null} onSubChange={() => {}} onUnauthorized={() => {}} />);
     await waitFor(
       () => expect(vi.mocked(getSources).mock.calls.length).toBeGreaterThan(initialCalls),
       { timeout: 2000 },

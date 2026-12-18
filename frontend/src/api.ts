@@ -15,6 +15,9 @@ export interface ApiError extends Error {
   status: number;
   code?: string;
   retry_after?: number;
+  // #1372:#1371 的 403 key_type_disabled 信封带 key_type(domain|url|hash),
+  // 视图层用它选对应文案(缺省 = 通用句「该类型的查询已关闭」)。
+  key_type?: string;
   // 过渡兼容:旧读方读 reason(曾是 X-IPRadar-Reason 头);信封化后 code 即唯一真相
   reason?: string | null;
 }
@@ -363,6 +366,8 @@ export interface StreamOutcome {
   // #991 评审 P2-a:CSV 上传且首列之外有非空列被忽略的行数;
   // 纯单列批次不带此键,前端缺省 undefined。
   csvTruncatedLines?: number;
+  // #1372(D8):被站点级类型开关拦下的行数;=0 时后端不带此键,前端缺省 undefined。
+  keyTypeDisabledLines?: number;
 }
 
 /** demo 模式下后端要求查询接口带此 header(见 public-demo-mode spec;backend
@@ -380,7 +385,7 @@ export function apiFetch(url: string, init: RequestInit = {}): Promise<Response>
 function apiError(
   res: Response,
   fallback: string,
-  env: { code?: string; message?: string; retry_after?: number } | null,
+  env: { code?: string; message?: string; retry_after?: number; detail?: { key_type?: string } } | null,
   cause?: unknown,
 ): ApiError {
   const err = new Error(env?.message || res.statusText || fallback) as ApiError;
@@ -388,6 +393,9 @@ function apiError(
   err.code = env?.code;
   // 429 限流的信封 retry_after 秒数(登录暴力破解守卫,Task 8 消费)
   err.retry_after = env?.retry_after;
+  // 403 key_type_disabled 的类型名(#1372):信封形状 {"error":{code,message,detail?,retry_after?}},
+  // key_type 在 detail 里(#1371 约定:detail={"key_type": "url"}),不在顶层。
+  err.key_type = env?.detail?.key_type;
   err.reason = env?.code ?? res.headers.get("x-ipradar-reason");
   if (cause !== undefined) (err as { cause?: unknown }).cause = cause;
   return err;
@@ -429,7 +437,7 @@ type StreamEvent =
   | { type: "start"; total: number }
   | { type: "row"; idx: number; result: RowResult }
   | { type: "progress"; done: number; total: number }
-  | { type: "done"; invalid_lines?: number; ipv6_unsupported: number; recognized?: number; csv_truncated_lines?: number; error?: string | null; code?: string | null };
+  | { type: "done"; invalid_lines?: number; ipv6_unsupported: number; recognized?: number; csv_truncated_lines?: number; key_type_disabled?: number; error?: string | null; code?: string | null };
 
 // 表格/CSV 两种模式共用的按 idx 顺序取出(#495):流按各批完成先后吐 row,
 // 每行带输入 idx;按 idx 逐个取出并从 Map 删掉(边取边删),同一查询两次
@@ -475,6 +483,8 @@ async function readStream(
   let recognized: number | undefined;
   // #991 评审 P2-a:done.csv_truncated_lines 读入 outcome(纯单列批次 undefined)
   let csvTruncatedLines: number | undefined;
+  // #1372:done.key_type_disabled 读入 outcome(>0 才有,缺省 undefined)
+  let keyTypeDisabledLines: number | undefined;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -518,6 +528,7 @@ async function readStream(
         errorCode = evt.code ?? null;
         recognized = evt.recognized;
         csvTruncatedLines = evt.csv_truncated_lines;
+        keyTypeDisabledLines = evt.key_type_disabled;
       }
     }
   }
@@ -561,14 +572,14 @@ async function readStream(
         csvParts.push(attributionText);
       }
       downloadCsv(csvParts);
-      return { results: [], csvDownloaded: true, invalidLines, error, error_code: errorCode, total, recognized, csvTruncatedLines };
+      return { results: [], csvDownloaded: true, invalidLines, error, error_code: errorCode, total, recognized, csvTruncatedLines, keyTypeDisabledLines };
     }
-    return { results: [], csvDownloaded: false, invalidLines, error, error_code: errorCode, total, recognized, csvTruncatedLines };
+    return { results: [], csvDownloaded: false, invalidLines, error, error_code: errorCode, total, recognized, csvTruncatedLines, keyTypeDisabledLines };
   }
 
   // table mode — reassemble in idx order
   const results = [...drainByIdx(resultsByIdx, total)];
-  return { results, csvDownloaded: false, invalidLines, error, error_code: errorCode, total, recognized, csvTruncatedLines };
+  return { results, csvDownloaded: false, invalidLines, error, error_code: errorCode, total, recognized, csvTruncatedLines, keyTypeDisabledLines };
 }
 
 function streamFetchTimeout(controller: AbortController, connectMs = 30_000, idleMs = 120_000) {
@@ -838,6 +849,8 @@ export interface SourceHealth {
   // payload 下发但仅诊断用)。可选键:旧 payload 无此键 → 展示层按 null 出 "—"。
   refresh_period_h?: number | null;
   feeds?: FeedHealth[] | null;
+  // #1372:该源是否产出 IP 行(纯域名源为 false);旧 payload 无此键 → 视为 true。
+  ip_rows?: boolean;
 }
 
 /** 每源最近考分徽章(/api/sources 聚合,backend _eval_reader.read_overview)。
@@ -846,6 +859,11 @@ export interface SourceHealth {
 export interface EvalInfo { verdict: string; at: string }
 
 export type SourceKeysStatus = "ok" | "lagging" | "unknown" | "not_built";
+
+// 源键行类型(#1372,#1371 约定):源在代码里声明自己出哪几类,取值 ⊆ 三类,
+// 顺序固定 domain → url → hash。与上方既有 KeyType(查询键空间,含 ipv4/ipv6)
+// 是两个概念——名字不同,一个概念一个拼写。
+export type SourceKeyType = "domain" | "url" | "hash";
 
 export interface SourceKeyCounts {
   domain: number;
@@ -876,6 +894,8 @@ export interface SourceInfo {
   eval: EvalInfo | null;
   health: SourceHealth;
   keys?: SourceKeys;
+  // #1372:带证据索引源的类型声明(= 后端 key_types 类属性);纯 IP 源无此键。
+  key_types?: SourceKeyType[];
 }
 
 // ── 取数助手(票 #257 折并)──
@@ -906,6 +926,24 @@ async function requestVoid(url: string, init: RequestInit, fallback: string): Pr
 
 export async function getSources(): Promise<SourceInfo[]> {
   return requestJson("/api/sources", undefined, "Failed to load sources");
+}
+
+// 按键类型站点级开关(#1372,D4/#1371 约定):状态存 source_state.json,
+// 关掉 = 整站不查该类,数据与刷新不受影响。
+export interface KeyTypesState {
+  enabled: Record<SourceKeyType, boolean>;
+}
+
+export async function getKeyTypes(): Promise<KeyTypesState> {
+  return requestJson("/api/sources/key-types", undefined, "Failed to load key-type switches");
+}
+
+export async function setKeyTypeEnabled(type: SourceKeyType, enabled: boolean): Promise<KeyTypesState> {
+  return requestJson("/api/sources/key-types", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type, enabled }),
+  }, "Failed to update key-type switch");
 }
 
 export async function setSourceEnabled(name: string, enabled: boolean): Promise<SourceInfo> {

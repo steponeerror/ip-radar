@@ -11,7 +11,12 @@ import {
   putAdminToken,
   setSourceEnabled,
 } from "../api";
-import type { BatchState, EvalModelScore, SourceInfo, SourceKeys, TaskState, TokenStatus } from "../api";
+import type { BatchState, EvalModelScore, SourceInfo, SourceKeyType, SourceKeys, TaskState, TokenStatus } from "../api";
+// #1372:类型页签(与 ops/settings 共用 SubNav)+ 查询类型站点级总开关(D4/D7)
+import SubNav from "../admin/SubNav";
+import type { SubNavItem } from "../admin/SubNav";
+import { Switch } from "../components/ui/switch";
+import { useKeyTypes } from "../admin/useKeyTypes";
 import { isIndeterminate, isTaskActive, isTaskTerminal, stagedFrac } from "../tasks/progress";
 import { useI18n } from "../i18n";
 // #1079:署名表单一点(csvExport.ts 的 CSV_ATTRIBUTION),来源页按源名查表
@@ -26,6 +31,9 @@ import { CSV_ATTRIBUTION } from "../components/csvExport";
 export interface SourcesPageProps {
   tasks: TaskState[];
   batch: BatchState | null;
+  // #1372:类型页签(地址栏 sub;null/非法 = IP 页签)与切页回调(AdminPage 的 goSources)
+  sub: string | null;
+  onSubChange: (id: string) => void;
   // 会话中 401 → 踢回登录页
   onUnauthorized: () => void;
 }
@@ -35,6 +43,33 @@ const CATEGORY_ORDER = ["geo_asn", "threat", "asset", "other"];
 // 组展开态持久化键:localStorage 记 {cat: expanded},缺省(无键/坏 JSON)
 // = 全收起 —— 扫读优先,异常从组头计数进,不靠铺开全表。
 const GROUPS_LS_KEY = "ipradar.sources.groups";
+
+// #1372:类型页签(D1 顺序 IP→域名→URL→文件哈希)。IP 页签 = sub 为空(地址
+// 栏不写 sub,useAdminRoute 既有机制);其余三页签 sub=domain|url|hash。页签
+// 成员按后端声明(D2):IP 页签 = health.ip_rows !== false 的源;类型页签 =
+// key_types 声明含该类型的源(不论证据索引建没建——声明代表能力)。
+const TYPE_TABS: readonly SourceKeyType[] = ["domain", "url", "hash"];
+type TypeTab = SourceKeyType;
+type SourcesTab = "ip" | TypeTab;
+const TAB_KEYS: readonly SourcesTab[] = ["ip", "domain", "url", "hash"];
+// 类型 → 类型名词条(B1 全流程同词:页签名/开关名/横幅/小字共用 sources.keys.type*)
+const TYPE_LABEL_KEY: Record<TypeTab, string> = {
+  domain: "sources.keys.typeDomain",
+  url: "sources.keys.typeUrl",
+  hash: "sources.keys.typeHash",
+};
+
+function inTab(s: SourceInfo, tab: SourcesTab): boolean {
+  if (tab === "ip") return s.health.ip_rows !== false;
+  return (s.key_types ?? []).includes(tab);
+}
+
+// 组展开态按页签分记的持久化键(brief 2.1):IP 页签沿用既有键(「group
+// collapse」三条用例钉住它),类型页签追加 .<sub> 后缀——各页签展开态各记
+// 各的,既有展开态天然保留。
+function groupsLsKey(tab: SourcesTab): string {
+  return tab === "ip" ? GROUPS_LS_KEY : `${GROUPS_LS_KEY}.${tab}`;
+}
 
 // 详情层「从不」阈值:≥1000d 的内容年龄/刷新周期数字无信息量(如
 // infra_services 周期 36500h),裁决以「从不」替显。
@@ -127,9 +162,9 @@ const EVAL_EXCLUDED_SOURCES = new Set(["honyport"]);
 const EVAL_EXCLUDED_BADGE =
   "rounded-md border border-zinc-700 bg-zinc-800/50 px-2 py-0.5 text-muted-foreground";
 
-function loadExpandedGroups(): Record<string, boolean> {
+function loadExpandedGroups(key: string): Record<string, boolean> {
   try {
-    const raw = localStorage.getItem(GROUPS_LS_KEY);
+    const raw = localStorage.getItem(key);
     const v = raw ? JSON.parse(raw) : null;
     return v && typeof v === "object" ? (v as Record<string, boolean>) : {};
   } catch { /* localStorage 可能不可用 / 坏 JSON → 全收起 */ }
@@ -252,17 +287,30 @@ function KeysDetailValue({ keys }: { keys: SourceKeys }) {
   );
 }
 
-export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPageProps) {
+export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthorized }: SourcesPageProps) {
   const { t } = useI18n();
+  // #1372:当前类型页签(地址栏 sub;非法/缺省 → IP 页签)
+  const activeTab: SourcesTab =
+    sub != null && (TYPE_TABS as readonly string[]).includes(sub) ? (sub as TypeTab) : "ip";
+  const typeLabel = (tab: TypeTab) => t(TYPE_LABEL_KEY[tab]);
+  // #1372:查询类型站点级总开关状态(挂一次,四页签共享;关掉时页签标签带
+  // 「已关闭」标记,D7)
+  const keyTypes = useKeyTypes();
   const [sources, setSources] = useState<SourceInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   // A2 双轨:每源实测 θ(印证率,advisory)。拉不到/无报告 → 空表,详情层 —。
   const [thetaBySource, setThetaBySource] = useState<Map<string, EvalModelScore>>(new Map());
-  // 三级结构状态:组展开态(持久化 localStorage)+ 行详情展开态(会话内,
-  // 同组多行可同时展开,不持久化)
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(loadExpandedGroups);
+  // 三级结构状态:组展开态(持久化 localStorage,#1372 按页签分记)+ 行详情
+  // 展开态(会话内,同组多行可同时展开,不持久化)
+  const [expandedByTab, setExpandedByTab] = useState<Record<SourcesTab, Record<string, boolean>>>(
+    () => {
+      const out = {} as Record<SourcesTab, Record<string, boolean>>;
+      for (const k of TAB_KEYS) out[k] = loadExpandedGroups(groupsLsKey(k));
+      return out;
+    },
+  );
   const [openDetails, setOpenDetails] = useState<Set<string>>(() => new Set());
   // token 状态(T3):null = 未拉到(失败静默/未返回)→ 全视为已配置,入口全隐。
   // 裁决:不新增轮询,挂载一次性拉取;写/清除成功只翻本地态,不重拉。
@@ -281,6 +329,61 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
   const fmtTime = (s: SourceInfo) => {
     const ta = timeAgo(s.health.last_updated);
     return t(ta.key, ta.vars);
+  };
+
+  // #1372 D5/G-04/G-11:类型页签源名下小字行——列出该源另外几类有数据的
+  // 行数(人话化 formatCount + title 精确值);一行都没有 → null(不渲染该行;
+  // 只有 IP 数据的源在 IP 页签与现样一样)。
+  const typeRowFor = (s: SourceInfo): { text: string; title: string } | null => {
+    const counts = s.keys?.counts;
+    if (counts == null) return null;
+    const parts: Array<{ label: string; n: number }> = [];
+    for (const ty of TYPE_TABS) {
+      if (activeTab === ty) continue; // 主数字已显示该类型
+      const n = counts[ty];
+      if (n > 0) parts.push({ label: t(TYPE_LABEL_KEY[ty]), n });
+    }
+    if (parts.length === 0) return null;
+    return {
+      text: parts.map((p) => `${p.label} ${formatCount(p.n)}`).join(" · "),
+      title: parts.map((p) => `${p.label} ${p.n.toLocaleString()}`).join(" · "),
+    };
+  };
+
+  // #1372 D5:主行数字格——IP 页签沿用覆盖 IP 数(现样不变);类型页签 = 该
+  // 类型行数(keys.counts);not_built/未建库显状态词,不用 0 冒充无数据(无
+  // 证据≠清白,G-04);人话化 formatCount + title 精确值(G-04/G-10)。
+  const mainCountCell = (s: SourceInfo) => {
+    if (activeTab === "ip") {
+      return (
+        <span className="truncate text-right font-mono text-sm tabular-nums text-zinc-300">
+          {formatCount(s.health.covered_ips)}
+        </span>
+      );
+    }
+    if (s.keys == null || s.keys.status === "not_built") {
+      return (
+        <span className="truncate text-right text-xs text-muted-foreground">
+          {t("sources.keys.notBuilt")}
+        </span>
+      );
+    }
+    if (s.keys.counts == null) {
+      return (
+        <span className="truncate text-right text-xs text-muted-foreground">
+          {t("sources.keys.statusUnknown")}
+        </span>
+      );
+    }
+    const n = s.keys.counts[activeTab];
+    return (
+      <span
+        className="truncate text-right font-mono text-sm tabular-nums text-zinc-300"
+        title={n.toLocaleString()}
+      >
+        {formatCount(n)}
+      </span>
+    );
   };
 
   const fetchSources = useCallback(async () => {
@@ -334,10 +437,11 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
   }, [doneCount, fetchSources]);
 
   const toggleGroup = (cat: string) => {
-    setExpandedGroups((prev) => {
-      const next = { ...prev, [cat]: !prev[cat] };
-      try { localStorage.setItem(GROUPS_LS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
-      return next;
+    setExpandedByTab((prev) => {
+      const cur = prev[activeTab];
+      const nextTab = { ...cur, [cat]: !cur[cat] };
+      try { localStorage.setItem(groupsLsKey(activeTab), JSON.stringify(nextTab)); } catch { /* ignore */ }
+      return { ...prev, [activeTab]: nextTab };
     });
   };
 
@@ -419,16 +523,48 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
   // Refresh-all button). Derived from the batch prop, no local state.
   const refreshingAll = batch?.state === "running";
 
+  // #1372 D2:页签成员按后端声明过滤(inTab),各页签清单独立
+  const tabSources = sources.filter((s) => inTab(s, activeTab));
+
   const grouped = CATEGORY_ORDER
     .map((cat) => {
       // 组内序:异常(状态≠fresh)置顶,内部序 error>stale/notLoaded>off;
       // 健康按 name 字母序(filter 产新数组,原地排序不动 sources state)
-      const items = sources
+      const items = tabSources
         .filter((s) => s.category === cat)
         .sort((a, b) => statusOf(a).rank - statusOf(b).rank || a.name.localeCompare(b.name));
       return { cat, items };
     })
     .filter((g) => g.items.length > 0);
+
+  // #1372 D6/G-05:页签标签 = 页签名 + 源数;类型页签异常追加「· N 异常」
+  // 文字+颜色(D-14 照组头记法),0 异常不显示;IP 页签不带任何后缀(缺省
+  // 全量清单,页头已有总数)。关掉时追加「已关闭」中性色标记(D7)。
+  const subTabs: Array<SubNavItem<SourcesTab>> = TAB_KEYS.map((id) => {
+    const members = sources.filter((s) => inTab(s, id));
+    const item: SubNavItem<SourcesTab> = {
+      id,
+      label: t(`sources.sub.${id}`),
+      href: id === "ip" ? "/admin?tab=sources" : `/admin?tab=sources&sub=${id}`,
+    };
+    if (id !== "ip") {
+      item.count = String(members.length);
+      const anomalies = members.filter((s) => statusOf(s).rank < 3);
+      const hasError = anomalies.some((s) => statusOf(s).rank === 0);
+      const marks: Array<{ text: string; tone: "anomaly" | "error" | "closed" }> = [];
+      if (anomalies.length > 0) {
+        marks.push({
+          text: `· ${anomalies.length} ${t("sources.group.anomalyUnit")}`,
+          tone: hasError ? "error" : "anomaly",
+        });
+      }
+      if (keyTypes.state != null && !keyTypes.state.enabled[id]) {
+        marks.push({ text: `· ${t("sources.keyType.closedMark")}`, tone: "closed" });
+      }
+      if (marks.length > 0) item.state = marks;
+    }
+    return item;
+  });
 
   // tasks arrive oldest-first and a source accumulates terminal tasks across
   // batches; the last task seen per source is the current one (whole TaskState:
@@ -440,17 +576,66 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
 
   return (
     <section className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-medium text-zinc-400">
-          {sources.length > 0 ? t("sources.titleCount", { n: sources.length }) : t("sources.title")}
-        </h2>
-        <button
-          onClick={handleRefreshAll}
-          disabled={refreshingAll || loading}
-          className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-200 transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {refreshingAll ? t("sources.refreshingAll") : t("sources.refreshAll")}
-        </button>
+      <div>
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-medium text-zinc-400">
+            {sources.length > 0 ? t("sources.titleCount", { n: sources.length }) : t("sources.title")}
+          </h2>
+          <div className="flex items-center gap-3">
+            {/* #1372 D-16/E-2/D4:查询类型总开关放页头(与标题、「刷新全部」
+                同基准,次级样式,新控件 ≥28px)。GET 完成前不渲染(避免闪
+                一下错误状态);IP 页签不设开关(D4)。 */}
+            {activeTab !== "ip" && keyTypes.state != null && (
+              <span className="flex items-center gap-2">
+                <span id="sources-keytype-label" className="text-xs text-muted-foreground">
+                  {t("sources.keyType.switchName", {
+                    type: typeLabel(activeTab),
+                    Type: typeLabel(activeTab),
+                  })}
+                </span>
+                <Switch
+                  aria-labelledby="sources-keytype-label"
+                  checked={keyTypes.state.enabled[activeTab]}
+                  disabled={keyTypes.busy}
+                  onCheckedChange={(checked) => keyTypes.setEnabled(activeTab, checked)}
+                />
+              </span>
+            )}
+            <button
+              onClick={handleRefreshAll}
+              disabled={refreshingAll || loading}
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-200 transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {refreshingAll ? t("sources.refreshingAll") : t("sources.refreshAll")}
+            </button>
+          </div>
+        </div>
+        {/* #1372 D7:关掉时中性色横幅(禁用≠告警,EVAL_EXCLUDED_BADGE 先例色;
+            文案定稿③) */}
+        {activeTab !== "ip" && keyTypes.state != null && !keyTypes.state.enabled[activeTab] && (
+          <div className="mt-2 rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-2 text-sm text-muted-foreground">
+            {t("sources.keyType.banner", {
+              type: typeLabel(activeTab),
+              Type: typeLabel(activeTab),
+            })}
+          </div>
+        )}
+        {/* #1372 B4:后果行——长在界面里,不加确认框(开关可撤销);定稿文案 */}
+        {activeTab !== "ip" && keyTypes.state != null && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("sources.keyType.consequence", {
+              type: typeLabel(activeTab),
+              Type: typeLabel(activeTab),
+            })}
+          </p>
+        )}
+        {/* #1372 B2:开关错误行(GET/PATCH 失败)——出了什么 + 下一步;信封
+            message 原文进 title */}
+        {keyTypes.error != null && (
+          <p role="alert" title={keyTypes.error.title} className="mt-1 text-xs text-red-400">
+            {t(keyTypes.error.key)}
+          </p>
+        )}
       </div>
 
       {error && (
@@ -465,360 +650,390 @@ export default function SourcesPage({ tasks, batch, onUnauthorized }: SourcesPag
         </div>
       )}
 
-      {loading ? (
-        <div className="space-y-2">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="h-12 animate-pulse rounded-lg bg-zinc-900" />
-          ))}
-        </div>
-      ) : grouped.length === 0 ? (
-        <div className="flex h-48 items-center justify-center rounded-lg border border-zinc-800 text-sm text-muted-foreground">
-          {t("sources.none")}
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {grouped.map(({ cat, items }) => {
-            const expanded = !!expandedGroups[cat];
-            const anomalies = items.filter((s) => statusOf(s).rank < 3);
-            const hasError = anomalies.some((s) => statusOf(s).rank === 0);
-            return (
-              <div key={cat}>
-                {/* 组头:类别 · N 源 · M 异常(琥珀;含 error 源时红)。
-                    可收起 button + aria-expanded;默认全收起,展开态记
-                    localStorage。 */}
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  aria-controls={`sources-group-${cat}`}
-                  onClick={() => toggleGroup(cat)}
-                  className="flex w-full items-baseline gap-2 rounded px-1 py-1.5 text-left text-xs font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:text-zinc-300"
-                >
-                  <span aria-hidden="true" className="w-3 shrink-0">{expanded ? "▾" : "▸"}</span>
-                  <span className="text-zinc-400">{t(`sources.cat.${cat}`)}</span>
-                  <span className="font-normal normal-case tracking-normal text-muted-foreground">
-                    {`· ${items.length} ${t("sources.group.sourcesUnit")}`}
-                  </span>
-                  {anomalies.length > 0 && (
-                    <span
-                      className={`font-normal normal-case tracking-normal ${
-                        hasError ? "text-red-400" : "text-amber-400"
-                      }`}
+      {/* #1372:子页导航 + 内容(照 ops/settings 骨架:窄屏横排,md: 左导航右内容) */}
+      <div className="flex flex-col gap-6 md:flex-row">
+        <SubNav
+          ariaLabel={t("sources.subnav.label")}
+          items={subTabs}
+          current={activeTab}
+          onSelect={onSubChange}
+        />
+        <div className="min-w-0 flex-1">
+          {loading ? (
+            <div className="space-y-2">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="h-12 animate-pulse rounded-lg bg-zinc-900" />
+              ))}
+            </div>
+          ) : grouped.length === 0 ? (
+            activeTab === "ip" ? (
+              <div className="flex h-48 items-center justify-center rounded-lg border border-zinc-800 text-sm text-muted-foreground">
+                {t("sources.none")}
+              </div>
+            ) : (
+              /* #1372 G-06/B3:类型页签空态——不留白,给出下一步(文案定稿⑦ + 提示行) */
+              <div className="flex h-48 flex-col items-center justify-center gap-1 rounded-lg border border-zinc-800 text-center text-sm text-muted-foreground">
+                <span>{t("sources.empty", { type: typeLabel(activeTab), Type: typeLabel(activeTab) })}</span>
+                <span className="text-xs">{t("sources.emptyHint")}</span>
+              </div>
+            )
+          ) : (
+            <div className="space-y-4">
+              {grouped.map(({ cat, items }) => {
+                const expanded = !!expandedByTab[activeTab][cat];
+                const anomalies = items.filter((s) => statusOf(s).rank < 3);
+                const hasError = anomalies.some((s) => statusOf(s).rank === 0);
+                return (
+                  <div key={cat}>
+                    {/* 组头:类别 · N 源 · M 异常(琥珀;含 error 源时红)。
+                        可收起 button + aria-expanded;默认全收起,展开态记
+                        localStorage。 */}
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      aria-controls={`sources-group-${cat}`}
+                      onClick={() => toggleGroup(cat)}
+                      className="flex w-full items-baseline gap-2 rounded px-1 py-1.5 text-left text-xs font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:text-zinc-300"
                     >
-                      {`· ${anomalies.length} ${t("sources.group.anomalyUnit")}`}
-                    </span>
-                  )}
-                </button>
-                {expanded && (
-                  <ul
-                    id={`sources-group-${cat}`}
-                    className="fade-in divide-y divide-zinc-900 overflow-hidden rounded-lg border border-zinc-800"
-                  >
-                    {items.map((s) => {
-                      const st = statusOf(s);
-                      const open = openDetails.has(s.name);
-                      const detailId = `sources-detail-${s.name}`;
-                      const ms = thetaBySource.get(s.name);
-                      const tokenSt = tokenBySource.get(s.name);
-                      // Per-row phase comes from the tasks prop (AdminPage passes
-                      // the SSE-driven context state down). A row is "busy" when
-                      // a task for this source is in any of the four idempotent
-                      // enqueue states (isTaskActive; rationale in progress.ts:
-                      // re-clicking during throttled is a silent no-op, hence
-                      // throttled must read as busy too).
-                      const phase = phaseBySource.get(s.name);
-                      const busy = phase != null && isTaskActive(phase);
-                      const label = busy && phase ? phaseLabel(phase) : null;
-                      // 详情层诊断值:fmtHours 档位 + ≥1000d「从不」裁决;
-                      // cadence 为 null 时直出 "—",不套 cadence 模板
-                      const fmtDetailHours = (h: number | null | undefined) =>
-                        h == null ? "—" : h >= NEVER_H ? t("sources.detail.never") : fmtHours(h);
-                      const ageStr = fmtDetailHours(s.health.content_age_h);
-                      const periodStr = s.health.refresh_period_h == null
-                        ? "—"
-                        : s.health.refresh_period_h >= NEVER_H
-                          ? t("sources.detail.never")
-                          : t("sources.health.cadence", {
-                              v: fmtHours(s.health.refresh_period_h),
-                            });
-                      return (
-                        <li key={s.name} className={st.tint}>
-                          {/* 主行 = 行按钮(点非控件区展开详情)+ 兄弟操作区。
-                              行按钮承载五轨 grid;aria-label 用 expandAria 而
-                              非拼单元格文本(读屏听整行噪声)。 */}
-                          <div className="flex items-center gap-4 px-4 py-2.5">
-                            <button
-                              type="button"
-                              id={`sources-row-${s.name}`}
-                              aria-expanded={open}
-                              aria-controls={detailId}
-                              aria-label={t("sources.row.expandAria", { name: s.name })}
-                              onClick={() => toggleDetail(s.name)}
-                              // #887 A1:源名行按钮补 24px 高度地板(原实测 20px)
-                              className={`grid min-h-6 flex-1 items-center gap-x-3 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${ROW_TEMPLATE}`}
-                            >
-                              <span
-                                data-status={st.id}
-                                title={t(`sources.status.${st.id}`)}
-                                className={`h-2 w-2 rounded-full ${st.dot}`}
-                              />
-                              <span className="flex min-w-0 items-center gap-2">
-                                <span
-                                  className="truncate font-mono text-sm text-zinc-200"
-                                  title={s.name}
-                                >
-                                  {s.name}
-                                </span>
-                                {/* 证据索引落后一轮(#1002,Grafana 数据源列表的
-                                    条件徽章交互:健康行零徽章,只有异常主行出
-                                    琥珀色小徽章,悬停说明);其余状态主行不渲染 */}
-                                {s.keys?.status === "lagging" && (
-                                  <span
-                                    data-keys-badge="lagging"
-                                    title={t("sources.keys.laggingTitle")}
-                                    className="shrink-0 rounded-md border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-xs text-amber-400"
-                                  >
-                                    {t("sources.keys.lagging")}
-                                  </span>
-                                )}
-                              </span>
-                              <span
-                                className="truncate text-xs text-muted-foreground"
-                                title={s.fields[0] ?? s.archetype}
-                              >
-                                {s.fields[0] ?? s.archetype}
-                              </span>
-                              <span className="truncate text-right font-mono text-sm tabular-nums text-zinc-300">
-                                {formatCount(s.health.covered_ips)}
-                              </span>
-                              <span className="truncate text-xs text-muted-foreground">{fmtTime(s)}</span>
-                            </button>
-                            <div className="flex shrink-0 items-center gap-3">
-                              {/* 未配置 token 源的入口(琥珀边);已配置/拉取失败均隐 */}
-                              {tokenSt && !tokenSt.configured && (
+                      <span aria-hidden="true" className="w-3 shrink-0">{expanded ? "▾" : "▸"}</span>
+                      <span className="text-zinc-400">{t(`sources.cat.${cat}`)}</span>
+                      <span className="font-normal normal-case tracking-normal text-muted-foreground">
+                        {`· ${items.length} ${t("sources.group.sourcesUnit")}`}
+                      </span>
+                      {anomalies.length > 0 && (
+                        <span
+                          className={`font-normal normal-case tracking-normal ${
+                            hasError ? "text-red-400" : "text-amber-400"
+                          }`}
+                        >
+                          {`· ${anomalies.length} ${t("sources.group.anomalyUnit")}`}
+                        </span>
+                      )}
+                    </button>
+                    {expanded && (
+                      <ul
+                        id={`sources-group-${cat}`}
+                        className="fade-in divide-y divide-zinc-900 overflow-hidden rounded-lg border border-zinc-800"
+                      >
+                        {items.map((s) => {
+                          const st = statusOf(s);
+                          // #1372 D5:源名下小字行(另外几类有数据的行数;G-04 精确值进 title)
+                          const typeRow = typeRowFor(s);
+                          const open = openDetails.has(s.name);
+                          const detailId = `sources-detail-${s.name}`;
+                          const ms = thetaBySource.get(s.name);
+                          const tokenSt = tokenBySource.get(s.name);
+                          // Per-row phase comes from the tasks prop (AdminPage passes
+                          // the SSE-driven context state down). A row is "busy" when
+                          // a task for this source is in any of the four idempotent
+                          // enqueue states (isTaskActive; rationale in progress.ts:
+                          // re-clicking during throttled is a silent no-op, hence
+                          // throttled must read as busy too).
+                          const phase = phaseBySource.get(s.name);
+                          const busy = phase != null && isTaskActive(phase);
+                          const label = busy && phase ? phaseLabel(phase) : null;
+                          // 详情层诊断值:fmtHours 档位 + ≥1000d「从不」裁决;
+                          // cadence 为 null 时直出 "—",不套 cadence 模板
+                          const fmtDetailHours = (h: number | null | undefined) =>
+                            h == null ? "—" : h >= NEVER_H ? t("sources.detail.never") : fmtHours(h);
+                          const ageStr = fmtDetailHours(s.health.content_age_h);
+                          const periodStr = s.health.refresh_period_h == null
+                            ? "—"
+                            : s.health.refresh_period_h >= NEVER_H
+                              ? t("sources.detail.never")
+                              : t("sources.health.cadence", {
+                                  v: fmtHours(s.health.refresh_period_h),
+                                });
+                          return (
+                            <li key={s.name} className={st.tint}>
+                              {/* 主行 = 行按钮(点非控件区展开详情)+ 兄弟操作区。
+                                  行按钮承载五轨 grid;aria-label 用 expandAria 而
+                                  非拼单元格文本(读屏听整行噪声)。 */}
+                              <div className="flex items-center gap-4 px-4 py-2.5">
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setTokenDraft("");   // 不回显既有值(API 也不出值)
-                                    setTokenDialogFor(s.name);
-                                  }}
-                                  aria-label={t("sources.token.fillAria", { name: s.name })}
-                                  className="rounded-md border border-amber-400/40 px-2.5 py-1 text-xs text-amber-400 transition-colors hover:bg-amber-400/10"
+                                  id={`sources-row-${s.name}`}
+                                  aria-expanded={open}
+                                  aria-controls={detailId}
+                                  aria-label={t("sources.row.expandAria", { name: s.name })}
+                                  onClick={() => toggleDetail(s.name)}
+                                  // #887 A1:源名行按钮补 24px 高度地板(原实测 20px)
+                                  className={`grid min-h-6 flex-1 items-center gap-x-3 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${ROW_TEMPLATE}`}
                                 >
-                                  {t("sources.token.fill")}
-                                </button>
-                              )}
-                              <Toggle
-                                on={s.enabled}
-                                disabled={busy}
-                                onChange={(v) => handleToggle(s, v)}
-                                label={t("sources.toggleAria", { name: s.name })}
-                              />
-                              <button
-                                onClick={() => handleUpdate(s.name)}
-                                disabled={busy || refreshingAll}
-                                className="rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
-                              >
-                                {label ? t(label.key, label.vars) : t("sources.update")}
-                              </button>
-                            </div>
-                          </div>
-                          {/* 行内简易对话框:密码型输入,保存即 PUT,成功即关;
-                              不设 role=dialog(无焦点陷阱,伪语义) */}
-                          {tokenSt && !tokenSt.configured && tokenDialogFor === s.name && (
-                            <form
-                              onSubmit={(e) => { e.preventDefault(); void handleTokenSave(tokenSt.env_var); }}
-                              className="flex flex-wrap items-center gap-2 border-t border-zinc-900 bg-zinc-950/60 px-4 py-3 text-xs"
-                            >
-                              <span className="font-mono text-zinc-400">{tokenSt.env_var}</span>
-                              <input
-                                type="password"
-                                // new-password:防浏览器把 token 存进站点密码管理器
-                                autoComplete="new-password"
-                                autoFocus
-                                value={tokenDraft}
-                                onChange={(e) => setTokenDraft(e.target.value)}
-                                aria-label={t("sources.token.inputAria")}
-                                className="w-56 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                              />
-                              <button
-                                type="submit"
-                                disabled={tokenBusy || !tokenDraft.trim()}
-                                className="rounded-md border border-emerald-400/40 px-2 py-1 text-emerald-400 transition-colors hover:bg-emerald-400/10 disabled:cursor-not-allowed disabled:opacity-50"
-                              >
-                                {t("sources.token.save")}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setTokenDialogFor(null)}
-                                className="rounded-md border border-zinc-700 px-2 py-1 text-zinc-400 transition-colors hover:bg-zinc-800"
-                              >
-                                {t("sources.token.cancel")}
-                              </button>
-                            </form>
-                          )}
-                          {/* 详情层:r(声明)/θ+CI(实测)/评估 verdict/内容年龄·
-                              刷新周期/feeds 芯片/最近错误 —— 按需查看 */}
-                          {open && (
-                            <div
-                              role="region"
-                              id={detailId}
-                              aria-labelledby={`sources-row-${s.name}`}
-                              className="space-y-1.5 border-t border-zinc-900 bg-zinc-950/60 px-4 py-3 text-xs"
-                            >
-                              <DetailRow label={t("sources.detail.r")}>
-                                <span data-detail="r" className="font-mono">
-                                  r {s.reliability.toFixed(2)}
-                                </span>
-                              </DetailRow>
-                              {tokenSt?.configured && (
-                                <DetailRow label={tokenSt.env_var}>
-                                  <span data-detail="token" className="flex items-center gap-2">
-                                    <span className="font-mono text-zinc-300">
-                                      {t("sources.token.configured")}
-                                      {tokenSt.tail4 ? ` ····${tokenSt.tail4}` : ""}
+                                  <span
+                                    data-status={st.id}
+                                    title={t(`sources.status.${st.id}`)}
+                                    className={`h-2 w-2 rounded-full ${st.dot}`}
+                                  />
+                                  <span className="flex min-w-0 flex-col gap-0.5">
+                                    <span className="flex min-w-0 items-center gap-2">
+                                      <span
+                                        className="truncate font-mono text-sm text-zinc-200"
+                                        title={s.name}
+                                      >
+                                        {s.name}
+                                      </span>
+                                      {/* 证据索引落后一轮(#1002,Grafana 数据源列表的
+                                          条件徽章交互:健康行零徽章,只有异常主行出
+                                          琥珀色小徽章,悬停说明);其余状态主行不渲染 */}
+                                      {s.keys?.status === "lagging" && (
+                                        <span
+                                          data-keys-badge="lagging"
+                                          title={t("sources.keys.laggingTitle")}
+                                          className="shrink-0 rounded-md border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-xs text-amber-400"
+                                        >
+                                          {t("sources.keys.lagging")}
+                                        </span>
+                                      )}
                                     </span>
+                                    {/* #1372 D5:源名下小字行——另外几类有数据的行数 */}
+                                    {typeRow != null && (
+                                      <span
+                                        className="truncate text-xs text-muted-foreground"
+                                        title={typeRow.title}
+                                      >
+                                        {typeRow.text}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span
+                                    className="truncate text-xs text-muted-foreground"
+                                    title={s.fields[0] ?? s.archetype}
+                                  >
+                                    {s.fields[0] ?? s.archetype}
+                                  </span>
+                                  {mainCountCell(s)}
+                                  <span className="truncate text-xs text-muted-foreground">{fmtTime(s)}</span>
+                                </button>
+                                <div className="flex shrink-0 items-center gap-3">
+                                  {/* 未配置 token 源的入口(琥珀边);已配置/拉取失败均隐 */}
+                                  {tokenSt && !tokenSt.configured && (
                                     <button
                                       type="button"
-                                      onClick={() => void handleTokenClear(tokenSt.env_var)}
-                                      aria-label={t("sources.token.clearAria", { name: tokenSt.env_var })}
-                                      className="rounded border border-zinc-700 px-1.5 py-0.5 min-h-6 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+                                      onClick={() => {
+                                        setTokenDraft("");   // 不回显既有值(API 也不出值)
+                                        setTokenDialogFor(s.name);
+                                      }}
+                                      aria-label={t("sources.token.fillAria", { name: s.name })}
+                                      className="rounded-md border border-amber-400/40 px-2.5 py-1 text-xs text-amber-400 transition-colors hover:bg-amber-400/10"
                                     >
-                                      {t("sources.token.clear")}
+                                      {t("sources.token.fill")}
                                     </button>
-                                  </span>
-                                </DetailRow>
+                                  )}
+                                  <Toggle
+                                    on={s.enabled}
+                                    disabled={busy}
+                                    onChange={(v) => handleToggle(s, v)}
+                                    label={t("sources.toggleAria", { name: s.name })}
+                                  />
+                                  <button
+                                    onClick={() => handleUpdate(s.name)}
+                                    disabled={busy || refreshingAll}
+                                    className="rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    {label ? t(label.key, label.vars) : t("sources.update")}
+                                  </button>
+                                </div>
+                              </div>
+                              {/* 行内简易对话框:密码型输入,保存即 PUT,成功即关;
+                                  不设 role=dialog(无焦点陷阱,伪语义) */}
+                              {tokenSt && !tokenSt.configured && tokenDialogFor === s.name && (
+                                <form
+                                  onSubmit={(e) => { e.preventDefault(); void handleTokenSave(tokenSt.env_var); }}
+                                  className="flex flex-wrap items-center gap-2 border-t border-zinc-900 bg-zinc-950/60 px-4 py-3 text-xs"
+                                >
+                                  <span className="font-mono text-zinc-400">{tokenSt.env_var}</span>
+                                  <input
+                                    type="password"
+                                    // new-password:防浏览器把 token 存进站点密码管理器
+                                    autoComplete="new-password"
+                                    autoFocus
+                                    value={tokenDraft}
+                                    onChange={(e) => setTokenDraft(e.target.value)}
+                                    aria-label={t("sources.token.inputAria")}
+                                    className="w-56 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                  />
+                                  <button
+                                    type="submit"
+                                    disabled={tokenBusy || !tokenDraft.trim()}
+                                    className="rounded-md border border-emerald-400/40 px-2 py-1 text-emerald-400 transition-colors hover:bg-emerald-400/10 disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    {t("sources.token.save")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setTokenDialogFor(null)}
+                                    className="rounded-md border border-zinc-700 px-2 py-1 text-zinc-400 transition-colors hover:bg-zinc-800"
+                                  >
+                                    {t("sources.token.cancel")}
+                                  </button>
+                                </form>
                               )}
-                              <DetailRow label={t("sources.detail.theta")}>
-                                {ms && ms.theta != null ? (
-                                  <span
-                                    data-detail="theta"
-                                    className="font-mono text-sky-400"
-                                    title={t("sources.thetaTooltip")}
-                                  >
-                                    θ {ms.theta.toFixed(2)}
-                                    {ms.ci_lo != null &&
-                                      ` [${ms.ci_lo.toFixed(2)}–${ms.ci_hi!.toFixed(2)}]`}
-                                  </span>
-                                ) : EVAL_EXCLUDED_SOURCES.has(s.name) ? (
-                                  <span
-                                    data-detail="theta"
-                                    className={EVAL_EXCLUDED_BADGE}
-                                    title={t("sources.evalExcludedTitle")}
-                                  >
-                                    {t("sources.evalExcluded")}
-                                  </span>
-                                ) : (
-                                  <span data-detail="theta" className="text-muted-foreground">—</span>
-                                )}
-                              </DetailRow>
-                              <DetailRow label={t("sources.detail.eval")}>
-                                {s.eval ? (
-                                  <span
-                                    data-detail="eval"
-                                    className={`rounded-md border px-2 py-0.5 ${evalBadgeClass(s.eval.verdict)}`}
-                                    // NO-DATA:说明性 title(数据为空/坍塌)替代评估日期
-                                    title={s.eval.verdict === "NO-DATA"
-                                      ? t("sources.eval.noDataTitle")
-                                      : s.eval.at}
-                                  >
-                                    {t("sources.eval." + s.eval.verdict.toLowerCase().replace(/-/g, "_"))}
-                                  </span>
-                                ) : (
-                                  <span data-detail="eval" className="text-muted-foreground">
-                                    {t("sources.detail.evalNone")}
-                                  </span>
-                                )}
-                              </DetailRow>
-                              <DetailRow label={t("sources.detail.contentAge")}>
-                                <span data-detail="age" className="font-mono tabular-nums">
-                                  {ageStr}
-                                </span>
-                              </DetailRow>
-                              <DetailRow label={t("sources.detail.refreshPeriod")}>
-                                <span data-detail="period" className="font-mono tabular-nums">
-                                  {periodStr}
-                                </span>
-                              </DetailRow>
-                              {/* 取源地址(wave-2 task 3):有 url → 新窗口链接,>64 字符截断 +
-                                  title 全文;null → —。break-all 防长 URL 撑破详情层 */}
-                              <DetailRow label={t("sources.detail.url")}>
-                                {s.url ? (
-                                  <a
-                                    href={s.url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    data-detail="url"
-                                    title={s.url}
-                                    className="break-all text-zinc-400 transition-colors hover:text-zinc-200"
-                                  >
-                                    {s.url.length > 64 ? s.url.slice(0, 64) + "…" : s.url}
-                                  </a>
-                                ) : (
-                                  <span data-detail="url" className="text-muted-foreground">—</span>
-                                )}
-                              </DetailRow>
-                              {/* 署名(#1079):发布者条款要求署名的源(ransomware_live /
-                                  netapi / netapi_domains)在此显示一行署名;CSV 导出头部
-                                  同步带同一份署名表。其余源零变化 */}
-                              {CSV_ATTRIBUTION[s.name] && (
-                                <DetailRow label={t("sources.detail.attribution")}>
-                                  <span data-detail="attribution" className="break-all text-zinc-400">
-                                    <a
-                                      href={CSV_ATTRIBUTION[s.name].url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      data-detail="attribution-url"
-                                      title={CSV_ATTRIBUTION[s.name].url}
-                                      className="break-all text-zinc-400 transition-colors hover:text-zinc-200"
-                                    >
-                                      {CSV_ATTRIBUTION[s.name].name}
-                                    </a>
-                                    {" · "}
-                                    {t("sources.detail.attributionLicense")}
-                                  </span>
-                                </DetailRow>
-                              )}
-                              {/* 证据索引(#1002):仅带键源有这块;其余源零变化 */}
-                              {s.keys != null && (
-                                <DetailRow label={t("sources.detail.keys")}>
-                                  <KeysDetailValue keys={s.keys} />
-                                </DetailRow>
-                              )}
-                              {s.health.feeds && s.health.feeds.length > 0 && (
-                                <DetailRow label={t("sources.detail.feeds")}>
-                                  <span className="flex flex-wrap gap-x-3 gap-y-0.5">
-                                    {s.health.feeds.map((f) => (
-                                      <span
-                                        key={f.name}
-                                        data-feed={f.name}
-                                        data-stale={f.is_stale}
-                                        className={f.is_stale ? "text-red-400" : "text-zinc-400"}
-                                      >
-                                        {f.name}
+                              {/* 详情层:r(声明)/θ+CI(实测)/评估 verdict/内容年龄·
+                                  刷新周期/feeds 芯片/最近错误 —— 按需查看 */}
+                              {open && (
+                                <div
+                                  role="region"
+                                  id={detailId}
+                                  aria-labelledby={`sources-row-${s.name}`}
+                                  className="space-y-1.5 border-t border-zinc-900 bg-zinc-950/60 px-4 py-3 text-xs"
+                                >
+                                  <DetailRow label={t("sources.detail.r")}>
+                                    <span data-detail="r" className="font-mono">
+                                      r {s.reliability.toFixed(2)}
+                                    </span>
+                                  </DetailRow>
+                                  {tokenSt?.configured && (
+                                    <DetailRow label={tokenSt.env_var}>
+                                      <span data-detail="token" className="flex items-center gap-2">
+                                        <span className="font-mono text-zinc-300">
+                                          {t("sources.token.configured")}
+                                          {tokenSt.tail4 ? ` ····${tokenSt.tail4}` : ""}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleTokenClear(tokenSt.env_var)}
+                                          aria-label={t("sources.token.clearAria", { name: tokenSt.env_var })}
+                                          className="rounded border border-zinc-700 px-1.5 py-0.5 min-h-6 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+                                        >
+                                          {t("sources.token.clear")}
+                                        </button>
                                       </span>
-                                    ))}
-                                  </span>
-                                </DetailRow>
+                                    </DetailRow>
+                                  )}
+                                  <DetailRow label={t("sources.detail.theta")}>
+                                    {ms && ms.theta != null ? (
+                                      <span
+                                        data-detail="theta"
+                                        className="font-mono text-sky-400"
+                                        title={t("sources.thetaTooltip")}
+                                      >
+                                        θ {ms.theta.toFixed(2)}
+                                        {ms.ci_lo != null &&
+                                          ` [${ms.ci_lo.toFixed(2)}–${ms.ci_hi!.toFixed(2)}]`}
+                                      </span>
+                                    ) : EVAL_EXCLUDED_SOURCES.has(s.name) ? (
+                                      <span
+                                        data-detail="theta"
+                                        className={EVAL_EXCLUDED_BADGE}
+                                        title={t("sources.evalExcludedTitle")}
+                                      >
+                                        {t("sources.evalExcluded")}
+                                      </span>
+                                    ) : (
+                                      <span data-detail="theta" className="text-muted-foreground">—</span>
+                                    )}
+                                  </DetailRow>
+                                  <DetailRow label={t("sources.detail.eval")}>
+                                    {s.eval ? (
+                                      <span
+                                        data-detail="eval"
+                                        className={`rounded-md border px-2 py-0.5 ${evalBadgeClass(s.eval.verdict)}`}
+                                        // NO-DATA:说明性 title(数据为空/坍塌)替代评估日期
+                                        title={s.eval.verdict === "NO-DATA"
+                                          ? t("sources.eval.noDataTitle")
+                                          : s.eval.at}
+                                      >
+                                        {t("sources.eval." + s.eval.verdict.toLowerCase().replace(/-/g, "_"))}
+                                      </span>
+                                    ) : (
+                                      <span data-detail="eval" className="text-muted-foreground">
+                                        {t("sources.detail.evalNone")}
+                                      </span>
+                                    )}
+                                  </DetailRow>
+                                  <DetailRow label={t("sources.detail.contentAge")}>
+                                    <span data-detail="age" className="font-mono tabular-nums">
+                                      {ageStr}
+                                    </span>
+                                  </DetailRow>
+                                  <DetailRow label={t("sources.detail.refreshPeriod")}>
+                                    <span data-detail="period" className="font-mono tabular-nums">
+                                      {periodStr}
+                                    </span>
+                                  </DetailRow>
+                                  {/* 取源地址(wave-2 task 3):有 url → 新窗口链接,>64 字符截断 +
+                                      title 全文;null → —。break-all 防长 URL 撑破详情层 */}
+                                  <DetailRow label={t("sources.detail.url")}>
+                                    {s.url ? (
+                                      <a
+                                        href={s.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        data-detail="url"
+                                        title={s.url}
+                                        className="break-all text-zinc-400 transition-colors hover:text-zinc-200"
+                                      >
+                                        {s.url.length > 64 ? s.url.slice(0, 64) + "…" : s.url}
+                                      </a>
+                                    ) : (
+                                      <span data-detail="url" className="text-muted-foreground">—</span>
+                                    )}
+                                  </DetailRow>
+                                  {/* 署名(#1079):发布者条款要求署名的源(ransomware_live /
+                                      netapi / netapi_domains)在此显示一行署名;CSV 导出头部
+                                      同步带同一份署名表。其余源零变化 */}
+                                  {CSV_ATTRIBUTION[s.name] && (
+                                    <DetailRow label={t("sources.detail.attribution")}>
+                                      <span data-detail="attribution" className="break-all text-zinc-400">
+                                        <a
+                                          href={CSV_ATTRIBUTION[s.name].url}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          data-detail="attribution-url"
+                                          title={CSV_ATTRIBUTION[s.name].url}
+                                          className="break-all text-zinc-400 transition-colors hover:text-zinc-200"
+                                        >
+                                          {CSV_ATTRIBUTION[s.name].name}
+                                        </a>
+                                        {" · "}
+                                        {t("sources.detail.attributionLicense")}
+                                      </span>
+                                    </DetailRow>
+                                  )}
+                                  {/* 证据索引(#1002):仅带键源有这块;其余源零变化 */}
+                                  {s.keys != null && (
+                                    <DetailRow label={t("sources.detail.keys")}>
+                                      <KeysDetailValue keys={s.keys} />
+                                    </DetailRow>
+                                  )}
+                                  {s.health.feeds && s.health.feeds.length > 0 && (
+                                    <DetailRow label={t("sources.detail.feeds")}>
+                                      <span className="flex flex-wrap gap-x-3 gap-y-0.5">
+                                        {s.health.feeds.map((f) => (
+                                          <span
+                                            key={f.name}
+                                            data-feed={f.name}
+                                            data-stale={f.is_stale}
+                                            className={f.is_stale ? "text-red-400" : "text-zinc-400"}
+                                          >
+                                            {f.name}
+                                          </span>
+                                        ))}
+                                      </span>
+                                    </DetailRow>
+                                  )}
+                                  {s.health.error && (
+                                    <DetailRow label={t("sources.detail.lastError")}>
+                                      <span data-detail="error" className="text-red-400">
+                                        {s.health.error}
+                                      </span>
+                                    </DetailRow>
+                                  )}
+                                </div>
                               )}
-                              {s.health.error && (
-                                <DetailRow label={t("sources.detail.lastError")}>
-                                  <span data-detail="error" className="text-red-400">
-                                    {s.health.error}
-                                  </span>
-                                </DetailRow>
-                              )}
-                            </div>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            );
-          })}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </section>
   );
 }

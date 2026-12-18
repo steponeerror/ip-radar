@@ -46,6 +46,10 @@ describe("parseAdminUrl", () => {
     { name: "filter 只在 view=ledger 有效", search: "?tab=ops&sub=archive&view=precedents&filter=failed", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: "precedents", filter: null } },
     { name: "filter=all → 当没写(缺省全部)", search: "?tab=ops&sub=archive&view=ledger&filter=all", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: "ledger", filter: null } },
     { name: "filter 值不合法 → 当没写", search: "?tab=ops&sub=archive&view=ledger&filter=nope", want: { tab: "ops", sub: "archive", anchor: null, report: null, view: "ledger", filter: null } },
+    // #1372:源管理页三个类型子页(domain/url/hash);IP 页签 = sub 为空
+    { name: "sources + 合法 sub(类型页签)", search: "?tab=sources&sub=url", want: { tab: "sources", sub: "url", ...wantBase } },
+    { name: "sources + 非法 sub → 当没写(IP 页签)", search: "?tab=sources&sub=abc", want: { tab: "sources", sub: null, ...wantBase } },
+    { name: "sources + sub=ip → 当没写(IP 页签无 sub 值)", search: "?tab=sources&sub=ip", want: { tab: "sources", sub: null, ...wantBase } },
   ];
   for (const c of cases) {
     it(c.name, () => {
@@ -68,6 +72,9 @@ function RouteProbe() {
       <button type="button" onClick={() => goTo("ops", "archive", undefined, undefined, "ledger")}>go-ledger</button>
       <button type="button" onClick={() => goTo("ops", "archive", undefined, null, "precedents")}>go-precedents</button>
       <button type="button" onClick={() => goTo("ops", "archive", undefined, null, "ledger", "failed")}>go-ledger-failed</button>
+      {/* #1372:源管理页类型页签导航(IP 页签 = sub 空) */}
+      <button type="button" onClick={() => goTo("sources", "url")}>go-sources-url</button>
+      <button type="button" onClick={() => goTo("sources")}>go-sources-ip</button>
     </div>
   );
 }
@@ -165,6 +172,36 @@ describe("useAdminRoute", () => {
     render(<RouteProbe />);
     expect(screen.getByTestId("route").textContent).toBe("ops/archive/-/-");
     expect(window.location.search).toBe("?tab=ops&sub=archive");
+  });
+
+  // #1372:源管理页深链与规范形(tab=sources 是缺省 tab,规范形不写;sub 合法才写)
+  it("goTo sources 类型页签:地址写 ?sub=url(tab=sources 缺省不写)", () => {
+    render(<RouteProbe />);
+    fireEvent.click(screen.getByRole("button", { name: "go-sources-url" }));
+    expect(screen.getByTestId("route").textContent).toBe("sources/url/-/-");
+    expect(window.location.search).toBe("?sub=url");
+  });
+
+  it("goTo 回 IP 页签:sub 清掉、地址无参数", () => {
+    window.history.replaceState(null, "", "/admin?sub=url");
+    render(<RouteProbe />);
+    fireEvent.click(screen.getByRole("button", { name: "go-sources-ip" }));
+    expect(screen.getByTestId("route").textContent).toBe("sources/-/-/-");
+    expect(window.location.search).toBe("");
+  });
+
+  it("挂载时规范形改写:sources 深链保留 sub、去掉缺省 tab(#1372)", () => {
+    window.history.replaceState(null, "", "/admin?tab=sources&sub=url");
+    render(<RouteProbe />);
+    expect(screen.getByTestId("route").textContent).toBe("sources/url/-/-");
+    expect(window.location.search).toBe("?sub=url");
+  });
+
+  it("挂载时规范形改写:sources 非法 sub 丢弃(?tab=sources&sub=abc → 空)", () => {
+    window.history.replaceState(null, "", "/admin?tab=sources&sub=abc");
+    render(<RouteProbe />);
+    expect(screen.getByTestId("route").textContent).toBe("sources/-/-/-");
+    expect(window.location.search).toBe("");
   });
 
   it("popstate 后同样过规范形:带病地址被 replaceState 改写", () => {
