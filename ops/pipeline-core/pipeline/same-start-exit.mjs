@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ghIssueCreate } from "../tools.mjs";
 import { execFileP } from "../tools/shared.mjs";
+import { writeJsonAtomic } from "../artifact-write.mjs"; // #1352:轮工件原子写单源(tmp+rename 手写收编)
 
 const EXITS_ARTIFACT = "08b-same-start-audit-exits.json"; // 步侧同字面(pipeline.mjs out 单源)
 
@@ -97,8 +98,8 @@ export async function runSameStartExits({ roundId, audit, dir, env = process.env
   const record = { triggered: false, dry_run: false, reason: null, gh_issue: null, n_collision_sources: 0, n_oversize: 0 };
   const artifactPath = dir ? path.join(dir, EXITS_ARTIFACT) : null;
   const writeArtifact = (extra) => { if (!artifactPath) return;
-    fs.writeFileSync(`${artifactPath}.tmp`, JSON.stringify({ ...record, round_id: roundId, ...extra }, null, 2) + "\n");
-    fs.renameSync(`${artifactPath}.tmp`, artifactPath); }; // 原子写(沿 _ops_store 判例)
+    // #1352:手写 tmp+rename 收编进 writeJsonAtomic(#1341 起换后统一 fsync;旧件在场但坏时改名保留不静默覆盖)
+    writeJsonAtomic(artifactPath, { ...record, round_id: roundId, ...extra }); }; // 原子写(沿 _ops_store 判例)
   const skipAll = (reason, { keepArtifact = false } = {}) => { record.reason = reason;
     record.gh_issue = { status: "skip", reason };
     if (!keepArtifact) writeArtifact({ phase: "skip" });

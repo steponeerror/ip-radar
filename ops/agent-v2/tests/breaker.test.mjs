@@ -142,6 +142,21 @@ test("mkBreaker 有态壳:阈值→熔断落盘→冷却探活(half_open 落盘)
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// #1352 返工 P3-1:persist 写败仍吞成 false(#1352 收编 writeJsonAtomic 后写败路径不炸轮的承诺在调用点钉住;
+// <file>.tmp 被目录占用 = writeFileAtomic 的 openSync(w) 必败,无论换前 plain writeFileSync 还是换后 tmp+rename 都走同一条 catch)。
+test("mkBreaker:persist 写败(breaker.json.tmp 被目录占用)→ record 不抛、照常返回转移,log 有「状态写败」", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-breaker-tmpdir-"));
+  try {
+    const logs = [];
+    const file = path.join(dir, "breaker.json");
+    fs.mkdirSync(`${file}.tmp`); // 占 tmp 成目录:openSync(w) 对目录 EISDIR,写必败
+    const b = mkBreaker({ file, env: {}, knobs: { threshold: 1, cooldownS: 1 }, round: "discover", log: (l) => logs.push(l) });
+    assert.equal(b.record("web_search", { ok: false, code: "channel_auth" }), "opened", "写败吞成 false,内存态照常出转移");
+    assert.ok(logs.some((l) => /状态写败/.test(l)), "log 有「状态写败」");
+    assert.equal(fs.existsSync(file), false, "目标名下无半写件");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("mkBreaker:threshold=0 禁用面(verdict allow/record null)非通道名直 allow", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-breaker-off-"));
   try {

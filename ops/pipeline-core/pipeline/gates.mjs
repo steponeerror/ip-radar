@@ -15,6 +15,7 @@ import { scanEvidenceFace, spanMatcher, transcriptFace, evidenceFace, transcript
 import { okAccuser } from "./finding-exit.mjs"; // #1258:accusers 项形状(门/出口同源单点) // #208 T2:证据面三形解析+span 逐字回引(G_SHORTLIST/G_MEASURE 消费);#319 建面,#562 步 2 起真轮同面(evidenceFace 唯一入口)
 import { readJsonl as jsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonl 拷贝收一份,行为逐字节一致)
 import { SCAN_CHANNELS, SCAN_WEB_CHANNELS } from "./channels.mjs"; // 渠道闭集单源(#562 收尾三:原本文件两表手抄收一份;SOURCE_CHANNELS 粗类视图同源派生,见 channels.mjs)
+import { writeJsonAtomic } from "../artifact-write.mjs"; // #1352:轮工件原子写单源(tmp+rename 手写收编)
 
 export const CLOSED_SETS = {
   cause_class: ["frozen_feed", "dead_endpoint", "auth_wall", "rate_limit", "probe_artifact", "matrix_violation", "unknown"], // C稿 §3.2 草案 1
@@ -584,9 +585,9 @@ export function appendGate(dir, roundId, rec) {
   const cur = j(p) ?? { round_id: roundId, records: [] };
   cur.round_id = roundId;
   cur.records.push(rec);
-  const t = `${p}.tmp`;
-  fs.writeFileSync(t, JSON.stringify(cur, null, 2) + "\n");
-  fs.renameSync(t, p); // 原子写(沿 _ops_store.atomic_write_text 判例)
+  // #1352:手写 tmp+rename 收编进 writeJsonAtomic(读旧数组→push→整文件重写,追加语义不变;
+  // #1341 起换后统一 fsync;旧件在场但坏时改走 .corrupt 改名保留,不再静默覆盖——证据永不灭失)
+  writeJsonAtomic(p, cur);
 }
 export function appendGateBypass(dir, roundId, def, note) { // 降级旁路留痕(C稿 §2.3:RETRO 降级也过)
   appendGate(dir, roundId, { stage: def.name, name: def.gate, pass: true, reason: `stage degraded(${note}):门旁路`, dur_ms: 0, inputs: [] });
