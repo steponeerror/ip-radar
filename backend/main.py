@@ -206,8 +206,9 @@ class KeyTypePatchIn(BaseModel):
 
 def _ensure_key_type_enabled(key_type: str) -> None:
     """按类型总开关拦截面(#1371,decisions.md D8):单查五路由在 recognize
-    之后路由层判(唯一拦截面;Registry 的 KeyTypeDisabled 是直调方
-    防线,这里不两处都做转换)。关着 → 403 key_type_disabled 信封,
+    之后路由层判;Registry 抛出的 KeyTypeDisabled(直调方防线,以及
+    路由层判过之后、执行期才拨开关的竞态)由 _key_type_disabled_handler
+    转成同一款信封,这里不重复转换。关着 → 403 key_type_disabled 信封,
     detail 带 {"key_type": ...} 供前端横幅翻类型名。"""
     if not _ipdb_registry.is_key_type_enabled(key_type):
         raise ApiError(

@@ -4,7 +4,6 @@
    "custom_json.py:73-76": 1
   },
   "backend/ipdb/_alerts.py": {
-   ":78": 1,
    ":90": 1
   },
   "backend/ipdb/_batch_pool.py": {
@@ -57,18 +56,12 @@
   "backend/ipdb/_hashretention/_index.py": {
    "backend/ipdb/_ops_store.py:120-151": 1
   },
-  "backend/ipdb/_hashretention/_layout.py": {
-   ":1": 1
-  },
   "backend/ipdb/_hashretention/_query.py": {
    "_hook.py:169-171": 1
   },
   "backend/ipdb/_hashretention/_store.py": {
    "backend/ipdb/_strkeys.py:244-275": 1,
    "lmdb/cffi.py:757-762": 1
-  },
-  "backend/ipdb/_lark.py": {
-   ":0": 2
   },
   "backend/ipdb/_logodds.py": {
    "_classification.py:46": 1,
@@ -162,7 +155,6 @@
    "f3csystems.py:53": 1
   },
   "backend/ipdb/_sources/threatbook_aiagent.py": {
-   ":150": 1,
    ":354-365": 1,
    "backend/ipdb/_merge.py:317-343": 1
   },
@@ -210,7 +202,6 @@
    "tests/core/test_startup.py:75": 1
   },
   "deploy/ops-cron.md": {
-   ":0": 1,
    ":504": 1,
    "_lmdb.py:466": 1,
    "backend/ipdb/_sources/infra_services.py:88-94": 1,
@@ -261,32 +252,14 @@
    "_lmdb.py:337": 1,
    "_lmdb.py:372": 1,
    "_logodds.py:27": 1,
-   "_merge.py:65": 1,
    "_registry.py:632": 1,
    "backend/ipdb/_sources/scanner_ranges.py:129": 1,
    "backend/ipdb/_sources/scanner_ranges.py:150-161": 1,
    "cps_collected_iocs.py:29": 1,
    "malicious_ip.py:44": 1,
-   "mirage_feed.py:31": 1,
-   "netapi.py:40": 1,
-   "netapi_domains.py:33": 1,
    "tasks/discover-round.mjs:16-24": 1,
    "verdict.py:2-10": 1,
    "verdict.py:4": 1
-  },
-  "doc/MANUAL.md": {
-   ":0": 8,
-   ":1": 3,
-   ":100": 1,
-   ":2": 4,
-   ":42": 1
-  },
-  "doc/MANUAL.zh-CN.md": {
-   ":0": 8,
-   ":1": 3,
-   ":100": 1,
-   ":2": 4,
-   ":42": 1
   },
   "doc/NEEDS.md": {
    "cn_isp.py:17": 1
@@ -467,13 +440,6 @@
    "backend/ipdb/_ops_rounds.py:145": 1,
    "run-discover.mjs:75": 1,
    "run-health.mjs:33": 1
-  },
-  "ops/agent-v2/run-discover.mjs": {
-   ":547": 1
-  },
-  "ops/agent-v2/run-health.mjs": {
-   ":0": 1,
-   "pipeline.mjs:547": 1
   },
   "ops/agent-v2/tasks/add-round.mjs": {
    "harness.js:292-296": 1,

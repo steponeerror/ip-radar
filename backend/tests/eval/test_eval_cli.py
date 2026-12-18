@@ -347,12 +347,16 @@ def test_real_registry_namespace_exposes_lookup_key_delegation(tmp_path):
     assert miss["error"] is None
     assert miss["classifications"] == {}
 
-    # #1371(P1-1):namespace 的 lookup_key 恳传 enforce_key_types=False,
-    # 按类型开关不拦评估(decisions.md D4/D8)。用 tmp state_path 的 Registry
-    # 关掉 url 后,含 url 的键回查不抛 KeyTypeDisabled。
-    state_path = tmp_path / "source_state.json"
-    reg2 = reg_mod.Registry(state_path=state_path)
-    reg2.install_sources([src])
-    reg2.set_key_type_enabled("url", False)
-    assert reg2.is_key_type_enabled("url") is False
-    reg2.lookup_key("hit.example")  # 不抛即过:开关不拦评估面直调
+    # #1371(P1-1):namespace 的 lookup_key 恒传 enforce_key_types=False,
+    # 按类型开关不拦评估(decisions.md D4/D8)。对照组走生产缺省口径
+    # (URL 关 → 同一个键必抛),证明开关真的关着;被测组走 ns 不抛。
+    # 撤掉 _real_registry 里的透传,本段必红。
+    import pytest
+
+    from ipdb._registry import KeyTypeDisabled
+    reg_mod.set_key_type_enabled("url", False)   # 落在模块级 default;conftest 逐测还原
+    assert reg_mod.is_key_type_enabled("url") is False
+    url_key = "http://hit.example/p"
+    with pytest.raises(KeyTypeDisabled):
+        reg_mod.lookup_key(url_key)          # 对照:拦截在 recognize 之后、问源之前
+    assert ns.lookup_key(url_key)["error"] is None   # 被测:评估面不拦

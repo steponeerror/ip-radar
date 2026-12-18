@@ -264,8 +264,11 @@ def _payload(source, key):
 
 
 def _stub_lookup(results):
-    # #1371:sentinel 透传 enforce_key_types(评估面恒 False),桩签名跟上。
-    def fn(key, enforce_key_types=False):
+    # #1371:sentinel 必须显式透传 enforce_key_types=False(评估面不受
+    # 按类型开关管);关键字必填 + 断言取值,撤掉 sentinel 的透传本桩必红。
+    def fn(key, *, enforce_key_types):
+        assert enforce_key_types is False, (
+            "sentinel 必须显式传 enforce_key_types=False")
         return results.get(key, {"classifications": {}})
     return fn
 

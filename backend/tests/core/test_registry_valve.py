@@ -109,6 +109,19 @@ def test_set_key_type_enabled_persists_and_round_trips(tmp_path):
     assert inst2.is_key_type_enabled("url") is False
 
 
+def test_set_source_enabled_keeps_key_types_from_memory(tmp_path):
+    """#1371 评审回修 P2-4:拨源开关时 key_types 块以内存为真源——盘上
+    被改成全开也不回读(旧 save_disabled 路径会把 url 写回 True)。"""
+    from ipdb._source_state import load_state, save_state
+    inst = _mk_reg(tmp_path)
+    inst.set_key_type_enabled("url", False)
+    save_state(tmp_path / "state.json", disabled=set(), key_types={})
+    inst.set_source_enabled("t", False)
+    st = load_state(tmp_path / "state.json")
+    assert st["disabled"] == {"t"}
+    assert st["key_types"]["url"] is False
+
+
 def test_set_key_type_enabled_bumps_version_and_skips_rebuild(tmp_path):
     """照 test_set_source_enabled_bumps_version / _enqueues 各一条:
     写门失效(version 加一),不排重建(decisions.md D4:开关只拦查询)。"""
