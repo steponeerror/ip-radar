@@ -194,6 +194,7 @@
 - **Status**——`fresh` / `stale` / `off`。`stale` 表示刷新槽已到或逾期——多个源同时 stale 往往意味着调度器卡住或上游死了。
 - **Eval / r / 源间一致率(θ)**——两种可靠性数字并排。**r** 是声明的、生产权威的权重(手工设定,只能经人工评审 PR 变更)。**源间一致率(θ)** 是评估程序按各源互相印证的程度算出的可靠性参考值——只展示,绝不自动写进生产权重。某源源间一致率(θ)长期低于其 r 就是在超额宣称;见[生命周期章](#6-源生命周期加--评--调)。
 - **Actions**——开关启停源(停用的源保留数据,但不再刷新、不再贡献);**Update** 按钮立即强制单源刷新(按钮标签就是实时状态:`Queued`、`Downloading… 42%`、`Loading…`)。
+- **按类型总开关(#1371)**——页头有域名 / URL / 文件哈希三个查询总开关。关掉某一类后整站不查这一类:单查与按键的接口回 403 `key_type_disabled`,批量里这类行只计数不发结果(`done` 事件的 `key_type_disabled`);源与证据索引照常刷新,打开开关立刻恢复,不用重建。开关只管按键查询(单查 / 批量 / 按键 STIX / 按域名反查 / 关系查询),按家族名列键(`GET /api/lookup/by-family`)不受影响。
 - 顶部 **Refresh all** 把全部启用源排一次批量刷新——与 `POST /api/update-db` 同一件事。
 
 要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`)在详情层有「数据来源 + 许可」一行。
@@ -295,6 +296,8 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `POST /api/upload/stream` | 文件上传批量查询,NDJSON 流(不生成 STIX) | key |
 | `GET /api/db-status` | 记录数、过期、预热标志、自动刷新状态 | key |
 | `GET /api/sources` | 源目录 + 健康;带域名 / URL / 哈希行的源多一格 `reverse_index`(`built` / `not_built`)和一个 `keys` 块(状态 `ok` / `lagging` / `not_built` / `unknown`、纪元号、写入时间、总条数与三类条数) | admin |
+| `GET /api/sources/key-types` | 按类型查询总开关状态(`{"enabled":{"domain":…,"url":…,"hash":…}}`) | admin |
+| `PATCH /api/sources/key-types` | 拨按类型总开关(`{"type":"url","enabled":false}`);立刻生效、不排重建 | admin |
 | `PATCH /api/sources/{name}` | 启停源(`{"enabled": false}`) | admin |
 | `POST /api/sources/{name}/update` | 强制单源刷新 → `task_id` | admin |
 | `POST /api/update-db` | 全部启用源排批量刷新 | admin |
@@ -347,6 +350,13 @@ curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
 #   {"type":"done","invalid_lines":0,"ipv6_unsupported":0,"recognized":1}
 ```
 
+批量里若某类键被站点管理员按类型关掉(见管理台 Sources 的按类型总开关),这些行不发 `row`、不计入 `total`,`done` 事件多一个 `key_type_disabled` 计数(0 时不出现):
+
+```bash
+# URL 查询被管理员关掉时:
+#   {"type":"done","invalid_lines":0,"ipv6_unsupported":0,"recognized":1,"key_type_disabled":2}
+```
+
 单查一个查询对象,以及它的 STIX:
 
 ```bash
@@ -360,7 +370,7 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/stix?q=a.b.ex
 # → 旧形状,保留兼容
 ```
 
-认不出的 `q`(包括空值)回 400,错误码 `invalid_key`。
+认不出的 `q`(包括空值)回 400,错误码 `invalid_key`。站点管理员按类型关掉某类查询时,该类键的单查(含按键 STIX、按域名反查、关系查询)回 403,错误码 `key_type_disabled`,`detail` 里带被关掉的类型;IP 查询与按家族名查询不受影响。
 
 按主域名反查——列出这个域名名下被检举过的查询对象,不带它们的判定(要看判定,拿键去 `GET /api/lookup?q=`):
 

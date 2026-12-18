@@ -59,6 +59,7 @@ class _KeyedSource(Source):
     category = "threat"
     fields = ("marker",)
     has_keys = True
+    key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
 
     def __init__(self, data_dir, ips=("1.2.3.4",), keys=("a.example",)):
         super().__init__(Path(data_dir))
@@ -86,6 +87,7 @@ class _KeyedOnlySource(Source):
     category = "threat"
     fields = ("marker",)
     has_keys = True
+    key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
     ip_rows = False
 
     def __init__(self, data_dir, keys=()):

@@ -1041,3 +1041,27 @@ def test_stix_objects_and_relationship_ids(tmp_path):
         [("indicates", r_ind), ("uses", r_u1),
          ("uses", _r_u2), ("derived-from", _r_d1),
          ("derived-from", _r_d2)]
+
+
+# ── #1371:收割键类型 ⊆ key_types 声明 ──────────────────────────────
+
+def test_harvest_key_types_within_declaration(tmp_path):
+    """#1371 验收 2(decisions.md D2):parse_pattern 五分支三类键都能产,
+    声明三类;本例三类各喂一个 indicator,收割类型必须落在声明里。"""
+    from ipdb import _revindex
+    ind = lambda iid, pat: indicator(
+        iid, pat, valid_from="2026-05-03T11:17:27.419Z",
+        indicator_types=["malicious-activity"], labels=["l"], description="d")
+    objs = [identity(),
+            ind("indicator--b0000000-0000-4000-8000-000000000001",
+                f"[file:hashes.'MD5' = '{MD5}']"),
+            ind("indicator--b0000000-0000-4000-8000-000000000002",
+                "[url:value = 'https://23.224.4.114']"),
+            ind("indicator--b0000000-0000-4000-8000-000000000003",
+                "[domain-name:value = 'akira.example']")]
+    _write_jsonl(_data_file(tmp_path), list(MARKINGS) + objs)
+    src = _src(tmp_path)
+    seen = {_revindex.key_type_of(k) for k, _ in src.harvest_keys()}
+    seen.discard(None)
+    assert seen == {"domain", "url", "hash"}
+    assert seen <= set(RansomwareLiveSource.key_types)

@@ -22,6 +22,10 @@ CHANGELOG 顶冲突每张手解、工作树占分支导致退码 1。判定 / �
   CONFLICTING / DIRTY / BEHIND → 需并 master 或解冲突(BEHIND 的解法就是
   把 origin/master 并进该分支);其余拒绝。
 
+合并收尾(已合并出口 _merged_pull)在结构闸之后自动调
+scripts/sync_github_about.py --apply 同步 GitHub About 源数字(#1378);
+同步失败只打「跳过(不影响退出码)」,不改退出码。
+
 退出码:0 = PR 已合并且主检出已更新;1 = 某步执行失败;2 = 判定不可合;
 3 = 需先建该分支工作树;4 = 非 CHANGELOG 文件冲突(已 abort,列出文件);
 5 = 冲突已解并推送,等 CI 后重跑;6 = 工作树有未提交改动(含未跟踪文件),拒删。
@@ -191,10 +195,10 @@ def main() -> int:
         # 遇已合并 PR 打印将走的拉取 + 结构闸计划
         if cat == CAT_OK:
             print("[计划] gh pr merge --squash --delete-branch → 删工作树(如有)→ 删本地分支(如有)"
-                  " → 主检出 git pull --ff-only → 结构闸")
+                  " → 主检出 git pull --ff-only → 结构闸 → About 源数字同步")
             return 0
         if cat == CAT_MERGED:
-            print("[计划] 主检出 git pull --ff-only origin master → 结构闸;不删工作树、不删分支")
+            print("[计划] 主检出 git pull --ff-only origin master → 结构闸 → About 源数字同步;不删工作树、不删分支")
             return 0
         if cat == CAT_CONFLICT:
             # P1-5:dry-run 打印将要走的冲突计划
@@ -239,6 +243,22 @@ def _merged_pull(main_checkout: Path) -> int:
             ["python3", str(REPO / "scripts" / "check_changelog_structure.py"), CHANGELOG], cwd=main_checkout)):
         print("下一步建议:合并后 CHANGELOG 结构闸红,跑 scripts/install-git-hooks.sh post-merge 的自动解流程或人工修。")
         return 1
+    # #1378:合并收尾顺手同步 GitHub About 里的源数字。合并本身已成功,
+    # 同步失败只跳过(不影响退出码),留提示给人工。一审 P2-1:路径必须取
+    # main_checkout——从工作树跑本脚本时 REPO 是工作树,同步脚本自己的读数
+    # 跟脚本路径走,取错树会把工作树分支的旧数字写进 About。
+    sync = _run(["python3", str(main_checkout / "scripts" / "sync_github_about.py"), "--apply"], cwd=main_checkout)
+    if sync.returncode == 0:
+        print("[步骤] GitHub About 源数字同步 / OK")
+        # 一审 P2-2:About 是仓外对象没有 diff 可回看,同步脚本的输出
+        # (现读数/「将改成」/「已一致」)要带进合并日志,证据不灭失。
+        for line in (sync.stdout or "").strip().splitlines():
+            print(f"  {line}")
+    else:
+        # 一审 P2-2:同步脚本报错打在 stdout,stderr 非空才用 stderr
+        src = sync.stderr if (sync.stderr or "").strip() else (sync.stdout or "")
+        tail = src.strip().splitlines()
+        print(f"[步骤] GitHub About 源数字同步 / 跳过(不影响退出码):{tail[-1][:200] if tail else ''}")
     print("PR 已合并,主检出已更新。")
     return 0
 

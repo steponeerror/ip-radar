@@ -128,6 +128,7 @@ class _ErrorDoneExpansion:
     invalid = 0
     ipv6 = 0
     recognized = 1
+    key_type_disabled = 0  # #1371:_stream 直读该属性(不再 getattr 兜底)
 
     def __init__(self, total, iter_script):
         self.total = total
@@ -488,6 +489,7 @@ def test_stream_pool_window_bounds_outstanding_submits(monkeypatch):
             self.invalid = 0
             self.ipv6 = 0
             self.recognized = 0
+            self.key_type_disabled = 0  # #1371:_stream 直读该属性
             self._pairs = pairs
 
         def __iter__(self):

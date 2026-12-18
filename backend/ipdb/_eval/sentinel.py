@@ -171,7 +171,9 @@ def key_sentinel_probe(source, lookup_fn, n: int = 20,
                 "reason": "no canonical keys harvested from source"}
     probes, ok = [], 0
     for key in sample:
-        payload = lookup_fn(key)
+        # enforce_key_types=False:按类型开关只拦用户查询(decisions.md D4/D8),
+        # 哨兵量的是数据,不在拦截面。
+        payload = lookup_fn(key, enforce_key_types=False)
         if _own_accusing_ctypes(payload, source.name):
             actual = "accusing"
             ok += 1

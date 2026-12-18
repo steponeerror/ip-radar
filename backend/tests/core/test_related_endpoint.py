@@ -92,6 +92,7 @@ class _IpQuerySrc(CsvSource):
     stale_days = 1
     reliability = 0.8
     has_keys = True
+    key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
 
     def __init__(self, data_dir, rows=(), ip_rows=None):
         super().__init__(data_dir)

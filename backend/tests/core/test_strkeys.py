@@ -40,6 +40,7 @@ class _FakeSrc:
     name = "fakekeys"
     filename = "fake.csv"
     has_keys = True
+    key_types = ("domain", "url", "hash")
 
     def __init__(self, data_dir, rows=()):
         self._data_dir = Path(data_dir)
@@ -599,3 +600,26 @@ def test_invalid_key_in_later_batch_raises_and_drops_staging(
         _strkeys.stage_keys(src)
     leftovers = [p.name for p in base.parent.glob("*.new.*")]
     assert leftovers == [], f"staging left behind: {leftovers}"
+
+
+# ── #1371:声明外类型 WARNING(键照常入库)──────────────────────────
+
+def test_undeclared_key_type_warns_once_per_type_keys_kept(tmp_path, caplog):
+    """#1371 验收 2(decisions.md D2):建库收到的键类型超出源类
+    key_types 声明 → 每 (源, 类型) 只记一行 WARNING,键照常入库
+    (证据不灭失;不因声明滞后丢数据)。"""
+    src = _FakeSrc(tmp_path, [("evil.example", _Ev({"marker": "d"})),
+                              ("http://evil.example/p", _Ev({"marker": "u"})),
+                              ("http://evil.example/q", _Ev({"marker": "u2"}))])
+    src.key_types = ("domain",)          # 声明只认域名,喂了 URL 行
+    with caplog.at_level("WARNING"):
+        staged = _strkeys.stage_keys(src)
+    assert staged is not None
+    staged.commit()
+    hits = [r for r in caplog.records
+            if "not declared in key_types" in r.message]
+    assert len(hits) == 1                      # 每 (源, 类型) 一行,不逐行刷
+    assert "url" in hits[0].getMessage()
+    base = _strkeys.keys_base(src)
+    rows = _strkeys.read_rows(base, "http://evil.example/p")
+    assert rows == [{"marker": "u"}]           # 键入库,证据不丢

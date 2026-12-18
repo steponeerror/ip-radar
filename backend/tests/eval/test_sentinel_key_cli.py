@@ -28,6 +28,7 @@ class _FakeKeyedSource:
     category = "threat"
     ip_rows = False
     has_keys = True
+    key_types = ("domain", "url", "hash")
 
     def __init__(self, keys):
         self.keys = list(keys)
@@ -47,7 +48,7 @@ class _FakeKeyRegistry:
         self._present = set(present)
         self.disabled = set()
 
-    def lookup_key(self, key):
+    def lookup_key(self, key, enforce_key_types=False):  # #1371:sentinel 透传开关,评估面恒 False
         if key not in self._present:
             return {"classifications": {}}
         return {"classifications": {"c2-server": {
@@ -137,6 +138,7 @@ class _FakeMixedSource:
     category = "threat"
     ip_rows = True
     has_keys = True
+    key_types = ("domain", "url", "hash")
 
     def __init__(self, tmp_path, keys):
         self._path = tmp_path / "mixedcand.txt"
@@ -171,7 +173,7 @@ class _FakeMixedRegistry:
             return {"ip": ip, "classifications": {}}
         return self._accusing("mixedcand", ip)
 
-    def lookup_key(self, key):
+    def lookup_key(self, key, enforce_key_types=False):  # #1371:sentinel 透传开关,评估面恒 False
         if key in self._key_payloads:
             return self._key_payloads[key]
         if key not in self._keys:
@@ -418,6 +420,7 @@ def test_mixed_sentinel_end_to_end_real_registry_with_hash_domain_url(tmp_path):
         category = "threat"
         fields = ("marker",)
         has_keys = True
+        key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
 
         def __init__(self, data_dir):
             super().__init__(Path(data_dir))
