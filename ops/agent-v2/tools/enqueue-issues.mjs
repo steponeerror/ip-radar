@@ -41,6 +41,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { ghIssueCreate, ghIssueListTitles } from "../../pipeline-core/tools/measurement.mjs"; // #184/#348 既有 issue 通道 + #958 修批全量票清单(REST 新造面=禁)
 import { ARTIFACTS as A } from "../../pipeline-core/artifacts.mjs"; // 工件名表单源(#202 C1:写出/读面禁手抄)
+import { readJsonLenient, writeJsonAtomic } from "../../pipeline-core/artifact-write.mjs"; // #1341:宽容读+原子写单源(坏 JSON 打一行 stderr 再回 null)
 import { classifyEnqueue, ENQUEUE_EXCLUSIVITY_GATE } from "../../pipeline-core/pipeline/steps.mjs"; // #384 提取:三判据分类单源
 import { parseRoster } from "../bench/roster.mjs"; // 名册 dump 行解析单源(#563 第 4 件同享;leak-check/score 同源)
 
@@ -50,12 +51,9 @@ export const SELECTED_FILE = "selected.txt"; // 点头文件名(#563;轮目录�
 // 三栏留空注(#563:许可/更新频率/规模不在 SHORTLIST 七键,发现轮不下载量不出——无证据即无话)
 export const UNMEASURED_NOTE = "发现轮不下载:许可/更新频率/规模由加源轮实测填";
 
-const j = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
-const writeJson = (p, obj) => fs.writeFileSync(p, JSON.stringify(obj, null, 2) + "\n"); // v1 steps.mjs writeJson 同形(pretty 2 空格+尾换行)
-const writeAtomic = (p, obj) => { // 原子写(沿 _ops_store 判例;审计面 enqueue-issues.json 用)
-  fs.writeFileSync(`${p}.tmp`, JSON.stringify(obj, null, 2) + "\n");
-  fs.renameSync(`${p}.tmp`, p);
-};
+const j = readJsonLenient; // #1341:坏 JSON 打一行 stderr 再回 null(返回值同旧;宽容读单源)
+const writeJson = writeJsonAtomic; // #1341:原子写单源(v1 steps.mjs writeJson 同形:pretty 2 空格+尾换行)
+const writeAtomic = writeJsonAtomic; // #1341:原子写单源(旧自有 tmp+rename 收编;审计面 enqueue-issues.json 用)
 // markdown 表格单元格消毒(换行/竖线会断表;人读面排版字节,不伤语义)
 const cell = (v) => String(v ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim() || "—";
 // 渠道列人话映射(#563 修批评审 #20:candidates.md 是主人读的面,原始枚举直出不友
@@ -527,9 +525,8 @@ export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist =
   }
   const writeArtifact = (extra = {}) => { if (!artifactPath) return;
     const mergedIssues = [...(prevExtra.issues ?? []), ...record.issues]; // 先程+本程 issues 合并(证据永不灭失;#563 修批)
-    fs.writeFileSync(`${artifactPath}.tmp`, JSON.stringify({ ...prevExtra, ...record, ...extraArtifact, ...extra,
-      issues: mergedIssues, issues_opened: mergedIssues.filter((x) => x?.status === "created").length }, null, 2) + "\n");
-    fs.renameSync(`${artifactPath}.tmp`, artifactPath); }; // 原子写(沿 _ops_store 判例;extraArtifact=点扫追加入面);issues_opened=合并后 created 总数
+    writeJsonAtomic(artifactPath, { ...prevExtra, ...record, ...extraArtifact, ...extra,
+      issues: mergedIssues, issues_opened: mergedIssues.filter((x) => x?.status === "created").length }); }; // #1341:原子写单源(旧自有 tmp+rename 收编;extraArtifact=点扫追加入面);issues_opened=合并后 created 总数
   const skip = (reason) => { record.status = "skip"; record.reason = reason; writeArtifact({ phase: "skip" }); return record; };
   if (!rows.length) return skip("candidates=0(无达标候选,出口不触发)");
   if (modelFace === "faux") return skip("faux_zero_emit(--fixtures 罐装轮零网络零外发;real 面才开票,#384)");

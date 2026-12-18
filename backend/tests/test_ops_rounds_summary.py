@@ -306,3 +306,23 @@ def test_cache_concurrent_access_no_crash(ops_env):
     assert all(o["has_budget"] or o["steps_s"] for o in outs)  # 读数非空壳
     real = [k for k in cache if not str(k[0]).startswith("fake")]
     assert len(real) == 3  # 三个真键都在(S-5 同路径旧键已清,不重复占位)
+
+
+def test_corrupt_state_json_warns_and_keys_none(ops_env, caplog):
+    """#1341:state.json 在场但坏 → warning 一条带路径,返回结构不变(对应键仍 None);
+    文件缺席(不存在轮)不打。"""
+    import logging
+    state_path = ops_env / "ops" / "rounds" / "2026-12-05-1900-health" / "state.json"
+    raw = state_path.read_text(encoding="utf-8")
+    state_path.write_text(raw[: len(raw) // 2] + '{"status": "runn')  # 撕口形(写到一半被杀)
+    with caplog.at_level(logging.WARNING, logger="ipdb._ops_read"):
+        s = _ops_read.round_summary("2026-12-05-1900-health")
+    warns = [r for r in caplog.records if "工件在场但坏" in r.getMessage()]
+    assert len(warns) == 1
+    assert str(state_path) in warns[0].getMessage()
+    assert s["steps_s"] is None and s["status"] is None  # 坏件不给值,不编
+    assert s["has_budget"] is True  # budget 好件照读(S-8:state 坏不改它)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="ipdb._ops_read"):
+        _ops_read.round_summary("2026-01-01-0000-health")  # 目录不存在=缺席
+    assert not [r for r in caplog.records if "工件在场但坏" in r.getMessage()]

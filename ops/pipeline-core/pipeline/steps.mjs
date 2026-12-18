@@ -22,6 +22,7 @@ import { mkBreaker, readBreakerKnobs } from "../tools/breaker.mjs"; // #199 B:br
 import { itemSignature, fullDedupKey, createOpsItem, parseItemsTree, CAUSE_GROUP_BY_BUCKET } from "./ops-items.mjs"; // 条目库桥(P4 #166:接 _ops_items 同空间)
 import { ARTIFACTS as A, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
 import { appendQueueRowLocked } from "../tools/queue-lock.mjs"; // #139 flock 互锁队列写口(#207 T1 ENQUEUE 消费;与 python 侧 append_queue 同构互锁)
+import { writeJsonAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源(tmp+fsync+rename;坏件不静默)
 import { B } from "../tools/shared.mjs"; // #528 记一笔(评审):发现通道每轮帽生效值随 CLOSE 落盘(import 期值与宿主执法面同源同读数)
 import { CANDIDATE_ACTION } from "./discover-candidate.mjs"; // #210 T4:action 词单源 PROPOSE(一词一拼,与 T3 appendCandidateCard 同源;#217 T3.5 接线后 MEASURE 可出 control_executable:true——三判据活路,候选行真写入)
 import { evidenceFace, callIdBody } from "./citation.mjs"; // #208 T2 证据面解析唯一入口(#562 步 2:转录指针面真轮同路)→span 级存在性;callIdBody=#722 DEEP 面重复检测同口径(call_/c- 两面体等效单一实现)
@@ -64,7 +65,7 @@ const addDaysIso = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUT
 const sh = (fn, args = [], timeoutMs = 600_000, env = process.env) => execFileP("bash",
   ["-c", `. "$0"; ${fn} "$@"`, LIBSH, ...args], { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, env: { ...env } });
 
-const j = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
+const j = (p) => readJsonLenient(p); // #1341:坏 JSON 打一行 stderr 再回 null(返回值同旧)
 // #562 步 2 CLOSE 读数合并面:d2 transcript 里宿主没记过的 SHORTLIST 种子行(工具闭集内,
 // 宁少算同回放判)+逐通道求和(host 面 {executed,ok,failed,blocked};回放面 {calls,ok,failed};
 // discoverChannelReadings 两形皆收)。真面行 host.seeds 已含(call_id 去重=零重算,两面不重不漏)。
@@ -83,7 +84,7 @@ const mergeChannelCounts = (hostCounts, replayCounts) => {
   }
   return out;
 };
-const writeJson = (p, obj) => fs.writeFileSync(p, JSON.stringify(obj, null, 2) + "\n");
+const writeJson = (p, obj) => writeJsonAtomic(p, obj); // #1341:原子写(tmp+fsync+rename;旧「打开、写、关」撕口面收口)
 const host = (u) => { try { return new URL(u).hostname; } catch { return u; } };
 export const hidSlug = (hid) => String(hid).replace(/[^A-Za-z0-9.-]+/g, "-").replace(/^-+|-+$/g, "");
 // dedup 全签 = (source, probe_class, error_signature),与 P1 探测器同空间(_ops_items.dedup_key 语义键);
