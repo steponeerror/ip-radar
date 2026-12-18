@@ -1138,6 +1138,17 @@ def test_health_warns_on_abnormal_last_round(tmp_path, monkeypatch):
 def test_health_main_nonzero_on_unknown_last_round(tmp_path, monkeypatch,
                                                    capsys):
     monkeypatch.setenv("OTX_API_KEY", KEY)
+
+    # 夹具轮记录的 ts 是固定的 NOW;main 的 --health 用真实时钟判「上一轮
+    # 超 30h」。不冻时钟的话,NOW 之后满 30 小时本用例必红(2026-12-18 CI
+    # 时间炸弹:test_health_main_nonzero_on_unknown_last_round 在 11:15Z 红)。
+    # 把 main 读的时钟也钉在 NOW,只测 outcome=unknown 这一条。
+    class _FrozenNow(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(ox, "datetime", _FrozenNow)
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
     run_round(tmp_path, FakeHttp(), aggregate=agg, events=ev)  # dry-run: rc 0
     argv = ["--health", "--state-dir", str(tmp_path),
