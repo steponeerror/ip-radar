@@ -631,6 +631,10 @@ test("#415 健康轮中止终态:在飞(已认领)轮被 abortTask → outcome a
     assert.equal(fs.existsSync(stateFile), false, "前提:在飞轮无终态镜像件(健康轮无进度镜像;若子进程已跑完=本测注入失效)");
     // 第二段:同库开 harness(不先 resume),对在飞任务下中止标记 → abort 相位(真框架路径,零 mock)
     const { harness } = await openHarness({ dbPath: db, env: { ...process.env } });
+    // P2-1:tee stderr,钉「中止于 <相位>」退出行(与 discover 侧 #1370 同型;修前中止路径零退出行;声明在 try 外——finally 块看不到 try 块内的 const)
+    const abortLines = [];
+    const realErrWrite = process.stderr.write;
+    process.stderr.write = (chunk, ...rest) => { abortLines.push(String(chunk)); return realErrWrite.call(process.stderr, chunk, ...rest); };
     try {
       const taskId = (await harness.snapshot(HealthRoundsDoc, context)).rounds[roundId].taskId;
       const before = await harness.getTask(taskId, context);
@@ -644,7 +648,8 @@ test("#415 健康轮中止终态:在飞(已认领)轮被 abortTask → outcome a
       assert.equal(mirror.status, "aborted", "#415:中止=任务终态,镜像同词 aborted(修前=无件)");
       assert.equal(mirror.stage, ck.phase, "stage=中止时所处相位(中止相位未成,不造书挡名)");
       assert.deepEqual(mirror.stages.map((x) => x.name), ck.state.stages.map((x) => x.name), "stages=中止时 checkpoint 已提交相位(全记录形;中止相位不造记录)");
-    } finally { await harness.close(context); }
+      assert.ok(abortLines.some((l) => l.includes(`[health:${roundId}] 中止于 ${ck.phase}`)), `中止退出行(证红=修前无行):${JSON.stringify(abortLines)}`);
+    } finally { process.stderr.write = realErrWrite; await harness.close(context); }
     // 反面(宁少算):轮目录被别任务认领(认领件 token 异于本任务 checkpoint)→ 中止不写镜像
     // (写了=改判别轮终态)。全新库、开 harness 后不先 resume 就下中止标记=任务零起步,
     // 不经 claimGuard(走的是中止出口自身的属主校验)。
@@ -654,15 +659,21 @@ test("#415 健康轮中止终态:在飞(已认领)轮被 abortTask → outcome a
     fs.writeFileSync(path.join(dir2, ".v2-claim.json"), JSON.stringify({ token: "foreign-task-token", taskId: 424242 }, null, 2) + "\n");
     const storage2 = await openNodeSqliteStorage(path.join(w.tmp, "foreign.sqlite"));
     const h2 = await Harness.open(storage2, { models: createModels(), registry: buildRegistry() }, context);
+    const abortLines2 = [];
+    const realErrWrite2 = process.stderr.write;
+    process.stderr.write = (chunk, ...rest) => { abortLines2.push(String(chunk)); return realErrWrite2.call(process.stderr, chunk, ...rest); };
     try {
       const taskId2 = await (await h2.root(context)).commit((tx) => tx.createTask(OPS_HEALTH_ROUND, {
         roundId: roundId2, fromPhase: "TRIAGE", modelFace: "faux", fixturesDir: FIXTURES,
       }, { ownership: { kind: "conversation" } }), context);
+      // P2-1:零起步退出行顺手钉;实测 createTask(fromPhase) 已播 checkpoint=TRIAGE,
+      // 「起步前(相位未知)」兜底分支经框架建任务路径到不了(诚实不钉,见工作日志)
       assert.equal(await h2.abortTask(taskId2, context), "marked", "在飞任务应可下中止标记");
       const settled2 = await h2.waitForTask(taskId2, context);
       assert.equal(settled2.state.outcome?.status, "aborted", `中止终态应落:${JSON.stringify(settled2.state.outcome)}`);
       assert.equal(fs.existsSync(path.join(dir2, "state.json")), false, "异主认领件:中止不写镜像");
-    } finally { await h2.close(context); await storage2.close(context); }
+      assert.ok(abortLines2.some((l) => l.includes(`[health:${roundId2}] 中止于 TRIAGE`)), `零起步中止退出行(证红=修前无行):${JSON.stringify(abortLines2)}`);
+    } finally { process.stderr.write = realErrWrite2; await h2.close(context); await storage2.close(context); }
   } finally {
     w.restore();
     fs.rmSync(w.tmp, { recursive: true, force: true });
@@ -946,6 +957,10 @@ test("#490 批内账户级限流:败者记 unresolved(原因写明账户级),同
   overrideSynth(fxDir, 0, 1, 1); // 深验计数对齐:1 refuted(bdef)+1 unresolved(cins)
   const storage = await openNodeSqliteStorage(path.join(w.tmp, "t.sqlite"));
   const context = BACKGROUND_CONTEXT;
+  // #1370:tee stderr,钉「深查 k/n:cins → 失败」回收行(修前只有放出行没有回收行)
+  const errLines = [];
+  const realErrWrite = process.stderr.write;
+  process.stderr.write = (chunk, ...rest) => { errLines.push(String(chunk)); return realErrWrite.call(process.stderr, chunk, ...rest); };
   try {
     const harness = await healthHarness(storage, context);
     try {
@@ -967,8 +982,11 @@ test("#490 批内账户级限流:败者记 unresolved(原因写明账户级),同
       assert.equal(jsonOf(path.join(w.roundDir, "09-budget.json")).readings.model_calls, 4, "轮累计=TRIAGE+DEEP×2(败者也计)+SYNTH");
       const env = outcome.result.envelope;
       assert.equal(env.pipeline.stages.find((s) => s.name === "DEEP").status, "degraded", "DEEP 相位=degraded");
+      const failLine = errLines.find((l) => /\[v2-health\] 深查 \d+\/\d+:.*ci-badguys\.txt → 失败/.test(l));
+      assert.ok(failLine, `败者有回收行(修前只有放出行):${JSON.stringify(errLines.filter((l) => l.includes("深查")))}`);
     } finally { await harness.close(context); }
   } finally {
+    process.stderr.write = realErrWrite;
     await storage.close(context);
     w.restore();
     fs.rmSync(w.tmp, { recursive: true, force: true });

@@ -393,7 +393,10 @@ async function shortlistPhase(task, runtime, context) {
   }
 
   const def = defOf("SHORTLIST");
-  logPhaseEnter({ prefix: DP, name: "SHORTLIST", dir: ctx.dir, write: dwerr }); // #1346:相位进入一行(attempt 循环不重复)
+  // #1370:重试重入(attempt≥2)改打「重试 k」一行,「开始」只打一次;失败的那次 attempt
+  // 由 shortlistSubmit 的重发点留行——修前重试重入又打一次「开始」,失败的 attempt 零行
+  if ((cur.attempt ?? 1) > 1) dwerr(`${DP} SHORTLIST 重试 ${cur.attempt}\n`);
+  else logPhaseEnter({ prefix: DP, name: "SHORTLIST", dir: ctx.dir, write: dwerr }); // #1346:相位进入一行(attempt 循环不重复)
   const io = modelIO(def);
   const { systemPrompt, userMsg } = io.input(ctx); // 旧输入构造零复制(d1-scan.json 候选宇宙)
   // bench 轮会话 instructions=基准提示词 shortlist-bench.md(run-bench 创建会话时装,票 #319);
@@ -447,7 +450,8 @@ async function shortlistSubmit(task, runtime, context, s) {
     }
     // P0-③ attempt 即调用(旧律 budget.mjs:34「重试同计」):失败 attempt 同步入账 modelCalls,
     // 否则相位边界提交的 cur.modelCalls+1 会漏掉全部失败回合;usage 不补(UsageDoc 会话
-    // 累计面,失败回合 usage 已自然含在下一次 usageNow 读数里)
+    // 累计面,失败回合 usage 已自然含在下一次 usageNow 读数里);#1370:失败 attempt 留一行
+    dwerr(`${DP} SHORTLIST 第 ${attempt} 次提交失败(${settled.status}),换新 requestId 重试\n`);
     return advance(runtime, context, cur, { attempt: attempt + 1, modelCalls: cur.modelCalls + 1 }, s.ctx);
   }
 
@@ -456,7 +460,10 @@ async function shortlistSubmit(task, runtime, context, s) {
   const messages = view.entries.filter((e) => e.kind === "pi.assistant").flatMap((e) => e.model);
   const last = messages[messages.length - 1];
   const text = last?.content?.filter((c) => c.type === "text").map((c) => c.text).join("") ?? "";
-  if (!text && attempt < 2) return advance(runtime, context, cur, { attempt: attempt + 1, modelCalls: cur.modelCalls + 1 }, s.ctx); // empty_text 面重发(新 requestId);P0-③ 同上:失败 attempt 同计
+  if (!text && attempt < 2) { // empty_text 面重发(新 requestId);P0-③ 同上:失败 attempt 同计;#1370:失败 attempt 留一行
+    dwerr(`${DP} SHORTLIST 第 ${attempt} 次提交失败(empty_text),换新 requestId 重试\n`);
+    return advance(runtime, context, cur, { attempt: attempt + 1, modelCalls: cur.modelCalls + 1 }, s.ctx);
+  }
   if (!text) return failShort({ message: "SHORTLIST:empty_text", detail: { code: "empty_text", stage: "SHORTLIST" } });
 
   const usageNow = await roundUsage(runtime, s.convId, context);
@@ -559,6 +566,8 @@ export const discoverRoundTask = defineTask({
     close: (task, runtime, context) => scriptPhase(task, runtime, context, "close"),
   },
   abort: async (task, runtime, context) => { // P2-⑧ 中止终态留痕(model-round/health-round mkAbort 同款;缺省=框架 fault 面无终态,信封永不落)
+    // #1370:中止退出一行(SIGKILL 硬杀打不了,可接受;轮未起步也留一行不静默)
+    process.stderr.write(`[v2-discover] 中止于 ${task.state?.checkpoint?.phase ?? "起步前(相位未知)"}\n`);
     // #415:中止=任务终态,镜像同词 aborted(属主校验同失败出口;中止时所处相位未成=stages 不造名)。
     // 整体包进 writeAbortRoundState:abort handler 裸抛=任务判 faulted、aborted outcome 丢失
     if (task.state?.checkpoint) writeAbortRoundState(() => writeOwnedRoundState(buildCtx(task.input, task.state.checkpoint), "aborted"));

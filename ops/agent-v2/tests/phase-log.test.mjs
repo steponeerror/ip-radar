@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { detailOf, logPhaseEnter, logPhaseDone, logDeepSpawn, logDeepVerdict } from "../../pipeline-core/pipeline/phase-log.mjs";
+import { detailOf, logPhaseEnter, logPhaseDone, logDeepSpawn, logDeepVerdict, logDeepFail } from "../../pipeline-core/pipeline/phase-log.mjs";
 import { ARTIFACTS as A } from "../../pipeline-core/artifacts.mjs";
 
 const capture = (fn) => {
@@ -47,7 +47,8 @@ test("detailOf 两族分立(评审 P2-4):期望工件缺席=工件缺席或读�
   // VERIFY:主工件缺席→缺席句;主在但双数组缺→null(P2-4 修前两种混成同一 null)
   assert.equal(detailOf("VERIFY", dir), `工件缺席或读败:${path.basename(A.VERIFY_SURVIVORS)}`);
   fs.writeFileSync(path.join(dir, A.VERIFY_SURVIVORS), JSON.stringify({}));
-  assert.equal(detailOf("VERIFY", dir), null);
+  // #1370:抑制件不在=副工件缺席显形(不再与「没数字可抽」混成 null;主在副缺=句尾注明)
+  assert.equal(detailOf("VERIFY", dir), `幸存 ? / 抑制 ?(副工件缺席或读败:${A.VERIFY_SUPPRESSED})`);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -62,6 +63,45 @@ test("RETRO 完成行回算:两级上跳取 opsRoot/retro/<id>.json,候选数如
   // 缺席族同 P2-4 分立:retro 件不在 → 显式缺席句(非 ? 非 null)
   assert.equal(detailOf("RETRO", path.join(root, "rounds", "id-absent")), `工件缺席或读败:id-absent.json`);
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("#1370 副工件缺席显形:VERIFY/TRIAGE 主工件在、副工件缺席=句尾注明副工件缺席或读败,不再裸「抑制 ?」", () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, A.VERIFY_SURVIVORS), JSON.stringify({ survivors: [1] }));
+  const v = detailOf("VERIFY", dir);
+  assert.match(v, /幸存 1/, `主工件数字照常:${v}`);
+  assert.match(v, new RegExp(`副工件缺席或读败:${A.VERIFY_SUPPRESSED}`), "证红=旧码裸「抑制 ?」,副工件缺席与「没数字可抽」混说不分");
+  fs.writeFileSync(path.join(dir, A.TRIAGE_HYPOTHESES), JSON.stringify({ hypotheses: [1] }));
+  fs.rmSync(path.join(dir, A.VERIFY_SURVIVORS)); // 清掉 VERIFY 段留下的幸存件,让 TRIAGE 副工件真缺席
+  const t = detailOf("TRIAGE", dir);
+  assert.match(t, /提出 1 条假设/, `主工件数字照常:${t}`);
+  assert.match(t, new RegExp(`副工件缺席或读败:${A.VERIFY_SURVIVORS}`), "TRIAGE 副工件(幸存件)缺席同显形");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("#1370 DEEP 子任务失败降级补回收行:logDeepFail 打「→ 失败」并清 spawn 键(后续同 hid verdict 无耗时)", async (t) => {
+  const lines = capture((write) => {
+    logDeepSpawn({ prefix: "[t]", write, k: 1, n: 2, hid: "hf" });
+  });
+  assert.match(lines[0], /\[t\] 深查 1\/2:hf\n$/);
+  await new Promise((r) => setTimeout(r, 20));
+  const failLines = capture((write) => logDeepFail({ prefix: "[t]", write, k: 1, n: 2, hid: "hf" }));
+  assert.match(failLines[0], /\[t\] 深查 1\/2:hf → 失败,\d+\.\ds\n$/, "证红=旧码失败降级只有放出行没有回收行,deepSpawnAt 键也不清");
+  const after = capture((write) => logDeepVerdict({ prefix: "[t]", write, k: 1, n: 2, hid: "hf", verdict: "unresolved" }));
+  assert.doesNotMatch(after[0], /\d+\.\ds/, "回收后键已清:同 hid 再来 verdict 行不拼耗时(宁少说不编数)");
+});
+
+test("#1370 找不到位次不编「1」:logDeepVerdict k=null → 行不带位次序号", () => {
+  const lines = capture((write) => logDeepVerdict({ prefix: "[t]", write, k: null, n: 3, hid: "hx", verdict: "confirmed" }));
+  assert.match(lines[0], /\[t\] 深查:hx → confirmed/, "无位次只报 hid;证红=旧码 k||1 编造位次 1");
+  assert.doesNotMatch(lines[0], /深查 1\//);
+});
+
+test("#1370 SAME_START_AUDIT detailOf 的 status==skip 分支删除:skip 形工件按普通读面回算(跳过态经 logPhaseDone skipped 提前返回,走不到 detail)", () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, A.SAME_START_AUDIT), JSON.stringify({ status: "skip", reason: "开关未设" }));
+  assert.equal(detailOf("SAME_START_AUDIT", dir), "碰撞源 0 / 超限 0", "证红=旧码 skip 分支打「跳过:…」,但该分支走不到(dead code);");
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("logDeepSpawn→logDeepVerdict 相减补 <耗时>s;未 spawn(恢复重入)不拼(评审 P2-3)", async (t) => {
