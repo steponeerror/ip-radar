@@ -605,7 +605,6 @@ def test_empty_ledger_no_marker_zero_network(tmp_path):
 # ── CLI 与误发处置 ───────────────────────────────────────────
 
 def test_cli_dry_run_and_delete_pulse_guard(tmp_path, capsys, monkeypatch):
-    today = DAY  # 运行日按宿主本地日期(run_round 的 host_today 同口径,#1381)
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
     (tmp_path / "cdn.csv").write_text("198.51.100.0/24,TestCDN\n",
                                       encoding="utf-8")
@@ -648,9 +647,9 @@ def test_run_date_uses_host_local_timezone(tmp_path, monkeypatch):
     if not hasattr(_t, "tzset"):
         pytest.skip("platform has no time.tzset")
     orig_tz = _os.environ.get("TZ")
-    # 异日文件写死字面日期 2026-12-17:两条腿各自 tzset 之后现算宿主本地
-    # 日期来比对,异日文件在两条腿的 TZ 下都不等于本地日(#1381;DAY 自
-    # 本票起按宿主本地日期派生,不能再用种子件当「异日」侧)
+    # 异日文件写死字面日期 2026-12-17:写死的 2026-12-17 只在 UTC−6 腿
+    # 上不等于本地日;UTC+14 腿本地日也是 12-17,所以对上腿另写现算日期
+    # 的聚合件(agg2)(#1381;DAY 自本票起按宿主本地日期派生)
     agg_other = tmp_path / "agg-other-day"
     agg_other.mkdir()
     write_aggregate(agg_other, [
@@ -865,7 +864,6 @@ def test_key_never_leaks(tmp_path, capsys, monkeypatch):
     # #1318 第 7 条(二审小尾巴 4):自己 print 自己再扫是形式上的,改成
     # 真调 ox.main(dry-run,假 key)后扫 capsys 的 stdout 与 stderr,
     # 以及轮记录与台账文件内容里都没有 key
-    today = DAY  # 运行日按宿主本地日期(run_round 的 host_today 同口径,#1381)
     agg, ev = seed_fixture(tmp_path, mid_ips=("45.147.10.9",))
     (tmp_path / "cdn.csv").write_text("198.51.100.0/24,TestCDN\n",
                                       encoding="utf-8")
