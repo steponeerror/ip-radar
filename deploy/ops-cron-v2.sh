@@ -65,7 +65,11 @@ if [ "$DOCKER_LOGS_RC" -ne 0 ]; then
   echo "[$(date -u -Is)] ops-cron-v2: internal 事件计数失败(docker logs 退出码 ${DOCKER_LOGS_RC}:${DOCKER_LOGS_ERR_FIRST}),记 unknown"
   INTERNAL_COUNT=unknown
 else
-  INTERNAL_COUNT=$(printf '%s\n' "$DOCKER_LOGS_OUT" | count_stream_internal_events)
+  # rc=0 时 stderr 临时文件里整份就是容器自己的 stderr(docker CLI 自身报错只在
+  # rc≠0 时才走 stderr),应用日志有一部分走 stderr:生产 ipradar 容器 24h 实测
+  # stdout 1175 行 / stderr 357 行(2026-12-18 只读读数),只数 stdout 会漏掉落在
+  # stderr 的 internal 事件,又是假 0。两路都数。
+  INTERNAL_COUNT=$({ printf '%s\n' "$DOCKER_LOGS_OUT"; cat "$DOCKER_LOGS_ERR"; } | count_stream_internal_events)
 fi
 rm -f "$DOCKER_LOGS_ERR"
 echo "[$(date -u -Is)] ops-cron-v2: 近 24h 流内 internal 事件 ${INTERNAL_COUNT} 条"
