@@ -100,7 +100,7 @@ PY_STUB = textwrap.dedent(
     fi
     # #755 audit_same_start.py 调用桩:same-start-audit 腿记一行 argv 到
     # SAME_START_LOG;按 SAME_START_AUDIT_GROUPS 写计数工件(真实现形状:
-    # 顶层计数键一行,月轮壳 sed 计数开票吃它);rc 按 SAME_START_AUDIT_MODE;
+    # 顶层计数键一行,月报渲染吃(#1333 起月轮壳不再开票));rc 按 SAME_START_AUDIT_MODE;
     # SAME_START_AUDIT_SKIP=1 模拟崩溃缺件(check_family 缺员即死形态,
     # 同 CONSENSUS_SHARE_SKIP 写法)。
     if [[ "$*" == *"audit_same_start.py"* ]]; then
@@ -274,9 +274,8 @@ DATE_STUB = textwrap.dedent(
     exec /usr/bin/date "$@"
     """
 )
-# gh 桩(#755 碰撞开票去重面):issue list 回显 open 计数(GH_OPEN_COUNT,
-# 缺省 0 = 无同题工单 → 走 create);issue create 触 GH_CREATE_MODE(rc);
-# 全部调用记 GH_LOG 供断言。永不触网。
+# gh 桩(#1333 起月轮壳不再开票;保留桩仅作保险:任何意外 gh 调用被记录
+# 而不触网,同名测试以 GH_LOG 缺席断言「零 gh 调用」)。
 GH_STUB = textwrap.dedent(
     """\
     #!/usr/bin/env bash
@@ -355,8 +354,6 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
                  same_start_skip: bool = False,
                  same_start_groups: str = "0",
                  rehearsal_mode: str = "0",
-                 gh_open_count: str = "0",
-                 gh_create_mode: str = "0",
                  scan_equiv_single_every: str = "",
                  quality_contract_mode: str = "0",
                  quality_contract_failures: str = "0",
@@ -407,9 +404,7 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
     env["REHEARSAL_LOG"] = str(tmp_path / "rehearsal-calls.log")  # #1213 桩调用记录
     env["SAME_START_AUDIT_SKIP"] = "1" if same_start_skip else "0"   # 缺件形态(缺员即死)
     env["SAME_START_AUDIT_GROUPS"] = same_start_groups  # 碰撞计数(开票判据)
-    env["GH_OPEN_COUNT"] = gh_open_count              # #755 去重:已 open 同题工单数
-    env["GH_CREATE_MODE"] = gh_create_mode            # #755 create rc(fail-soft 形态)
-    env["GH_LOG"] = str(tmp_path / "gh-calls.log")     # #755 gh 调用记录
+    env["GH_LOG"] = str(tmp_path / "gh-calls.log")     # #1333:任何意外 gh 调用都记下供断言
     env["QUALITY_CONTRACT_MODE"] = quality_contract_mode          # #550 quality-contract 腿 rc
     env["QUALITY_CONTRACT_FAILURES"] = quality_contract_failures  # #550 行级失败条数(报告 failures 面)
     if scan_equiv_single_every:  # #500 评审返工 7:覆盖抽样密度(校验在脚本侧)
@@ -1427,7 +1422,7 @@ def test_same_start_audit_leg_green_artifact_and_leg_status(tmp_path):
     leg = _latest_leg_status(root)
     assert leg["legs"]["same-start-audit"] == 0, leg
     assert "!! same-start-audit 腿" not in out, out
-    assert not (tmp_path / "gh-calls.log").exists(), "零碰撞零错不开票"
+    assert not (tmp_path / "gh-calls.log").exists(), "零碰撞零错不碰 gh(#1333 起月轮壳不开票)"
 
 
 def test_same_start_audit_red_cascades_nonzero(tmp_path):
@@ -1456,33 +1451,16 @@ def test_same_start_audit_family_missing_is_fatal(tmp_path):
     assert not (tmp_path / "heartbeat-marker").exists(), "缺员即死不推心跳"
 
 
-def test_same_start_collision_opens_ticket_with_dedup(tmp_path):
-    """#755:碰撞(N>0)→ gh 开 needs-triage 一张;已 open 同题工单在
-    (GH_OPEN_COUNT>0)→ 不重开(去重同题,#479 乙 same-start-exit 同律)。"""
+def test_same_start_collision_no_ticket_counts_stay_artifact(tmp_path):
+    """#1333(2026-12-19 裁 A1):碰撞(N>0)不再开 [same-start-audit] 票——
+    计数照旧进工件、由月报渲染消费,是否处置人裁终局;整轮零 gh 调用
+    (原 #755 开票与同题去重一并收掉)。"""
     repo = _make_repo(tmp_path)
     stubs = _make_stubs(tmp_path)
     rc, out = _run_monthly(repo, stubs, tmp_path, same_start_groups="3")
     assert rc == 0, out
-    gh_calls = (tmp_path / "gh-calls.log").read_text(encoding="utf-8")
-    assert " issue list " in gh_calls and " issue create " in gh_calls, gh_calls
-    assert "--label needs-triage" in gh_calls, gh_calls
-    # 去重面:已有一张 open 同题 → 只查不开
-    repo2 = _make_repo(tmp_path / "dedup")
-    rc2, out2 = _run_monthly(repo2, stubs, tmp_path / "dedup",
-                             same_start_groups="3", gh_open_count="1")
-    assert rc2 == 0, out2
-    gh_calls2 = (tmp_path / "dedup" / "gh-calls.log").read_text(encoding="utf-8")
-    assert " issue list " in gh_calls2, gh_calls2
-    assert " issue create " not in gh_calls2, "去重同题不得重开\n" + gh_calls2
-    assert "不重开" in out2, out2
-
-
-def test_same_start_ticket_failure_is_soft(tmp_path):
-    """#755:出口永不败轮(same-start-exit.mjs 同律)——gh create 失败只落
-    腿日志,腿 rc 与整轮 rc 不折算。"""
-    repo = _make_repo(tmp_path)
-    stubs = _make_stubs(tmp_path)
-    rc, out = _run_monthly(repo, stubs, tmp_path,
-                           same_start_groups="1", gh_create_mode="1")
-    assert rc == 0, out
-    assert "fail-soft 不败轮" in out, out
+    arts = sorted(_report_root(repo).glob("same-start-audit/same-start-audit-*.json"))
+    assert arts, f"审计工件缺席: {sorted(p.name for p in _report_root(repo).glob('same-start-audit/*'))}"
+    assert '"same_start_groups_total": 3' in arts[-1].read_text(encoding="utf-8")
+    assert not (tmp_path / "gh-calls.log").exists(), "碰撞也不得碰 gh(只进月报,#1333)\n" + out
+    assert "[same-start-audit] 已开" not in out and "needs-triage" not in out, out

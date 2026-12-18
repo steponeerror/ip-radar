@@ -34,7 +34,7 @@ export const SPAWN_CONTRACT_ENV = [
   { name: "OPS_ANCHOR_SWEEP_TIMEOUT_MS", default: "300000", consumer: "tools.mjs anchorSweepCli(锚巡检 CLI 超时,#182;19 锚直调 lookup 远轻于 matrix 全扫)", phase: "import-time" },
   // #479 乙(定时同起点审计):开关与超时真读方=pipeline/steps.mjs SAME_START_AUDIT 步 +
   // tools/measurement.mjs sameStartAuditCli(经 ctx.env 传导,param-env 缺省回退点形同上)。
-  { name: "IP_RADAR_SAME_START_AUDIT", default: "0(缺省关:测试/golden/本地零成本;生产 cron 设 1 显式开)", consumer: "pipeline/steps.mjs SAME_START_AUDIT(缺省关=双工件 skip 留痕+门旁路,#479 乙)", phase: "call-time" },
+  { name: "IP_RADAR_SAME_START_AUDIT", default: "0(缺省关:测试/golden/本地零成本;同起点盘点在开发机月轮腿按月跑,#1333)", consumer: "pipeline/steps.mjs SAME_START_AUDIT(缺省关=双工件 skip 留痕+门旁路,#479 乙)", phase: "call-time" },
   { name: "OPS_SAME_START_AUDIT_TIMEOUT_MS", default: "1800000", consumer: "tools.mjs sameStartAuditCli(全量启用源逐个进程内 rebuild,实测见 08b 工件;到帽杀与 spawn 败分话,stderr 尾部 200 字进信封;超=审计面死降级不开票;帽值与放置位置见工单 1333)", phase: "import-time" },
   // #479 修批(评审建议 7):审计阈值两旋钮——健康腿读 pipeline/steps.mjs,接入关读 agent-v2/tasks/add-round.mjs
   { name: "OPS_SAME_START_MAX_RAW_BYTES", default: "1073741824(与 Python --max-raw-bytes 缺省同值;生产开乙前调小如 64 MiB 跳过 ipinfo_lite 是主人的决定)", consumer: "pipeline/steps.mjs SAME_START_AUDIT(传 sameStartAuditCli maxRawBytes;修批评审建议 7)", phase: "call-time" },

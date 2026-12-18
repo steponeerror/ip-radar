@@ -440,7 +440,7 @@ OPS_REPORT_MD = """# 健康轮 12-05 19:00 — 失败。有门红:G_PROBE。
 
 ## 没做的检查
 
-- SAME_START_AUDIT:这轮没开(开关缺省关,生产定时任务里才开)。不影响本轮结论。(原因原文:IP_RADAR_SAME_START_AUDIT 未开(缺省关)) — 08b-same-start-audit.json
+- SAME_START_AUDIT:同起点审计未开:IP_RADAR_SAME_START_AUDIT 未设;同起点盘点在开发机月轮腿按月跑,#1333。(原因原文:IP_RADAR_SAME_START_AUDIT 未设(缺省关;同起点盘点在开发机月轮腿按月跑,#1333)) — 08b-same-start-audit.json
 
 ## 成本
 

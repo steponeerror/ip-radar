@@ -577,7 +577,8 @@ async function ANCHOR_SWEEP(def, ctx) {
 // 后台活;数据目录只读三重保证见脚本头)。判断面=开票出口 runSameStartExits(有碰撞源或
 // rc≠0 → gh issue needs-triage 一张;超阈降级 SKIP 只落工件不开票;emit 守卫防 resume 重发;
 // fail-soft 永不败轮,replay 零外发)。env IP_RADAR_SAME_START_AUDIT=1 显式开,缺省关:
-// 测试/golden/本地零成本零意外(工件 status=skip 留痕 + 门旁路),生产 cron 开。
+// 测试/golden/本地零成本零意外(工件 status=skip 留痕 + 门旁路);盘点职责在开发机
+// 月轮腿按月跑(#755/#1333,#479 乙 12-02 裁决:生产机不开定时审计)。
 // 工件拼装纯函数(修批评审必改 1 抽出;测试直钉「开启路径产物 → evalStageGate 必过」+计数回算):
 // 门验 rc/dur_ms 数字、n_collision_sources/n_oversize 回算自洽——拼装与门同字面,单点漂移即测试红。
 export function sameStartAuditArtifact({ roundId, rc, cmd, durMs, sources, parseReason = null, generatedAt = new Date().toISOString() }) {
@@ -600,15 +601,15 @@ async function SAME_START_AUDIT(def, ctx) {
     try { prevPhase = JSON.parse(fs.readFileSync(exitsPath, "utf8"))?.phase ?? null; } catch { /* 无工件=首程 */ }
     if (prevPhase !== "emitting" && prevPhase !== "emitted")
       writeJsonAtomic(exitsPath, { phase: "skip", round_id: ctx.roundId,
-        reason: "IP_RADAR_SAME_START_AUDIT 未设(缺省关;生产 compose override 显式开,#479 乙 / #1127)" }); // #1341 返工 P2-1:原子写收编(2 空格缩进同形)
+        reason: "IP_RADAR_SAME_START_AUDIT 未设(缺省关;同起点盘点在开发机月轮腿按月跑,#1333)" }); // #1341 返工 P2-1:原子写收编(2 空格缩进同形)
     writeJsonAtomic(path.join(ctx.dir, A.SAME_START_AUDIT), {
       status: "skip", round_id: ctx.roundId, generated_at: new Date().toISOString(),
-      reason: "IP_RADAR_SAME_START_AUDIT 未设(缺省关;生产 compose override 显式开,#479 乙 / #1127)",
+      reason: "IP_RADAR_SAME_START_AUDIT 未设(缺省关;同起点盘点在开发机月轮腿按月跑,#1333)",
     });
     // #1127:开关未设=有意关,不是坏——返回中性 skipped(health-round 记 stage status
     // "skipped",同 DISPATCH skipWhen 既有词;轮报经 NOT_DONE_HUMAN 出 warning 行),
     // 不再冒充 degraded。reason 带数字可回算(门留痕哨,selftest 钉面)。
-    return { skipped: "same_start_audit_disabled(IP_RADAR_SAME_START_AUDIT 未设,缺省关,双工件 skip 留痕;#479 乙 / #1127)", skipGate: true };
+    return { skipped: "same_start_audit_disabled(IP_RADAR_SAME_START_AUDIT 未设,缺省关,双工件 skip 留痕;同起点盘点在开发机月轮腿按月跑,#1333)", skipGate: true };
   }
   // 阈值旋钮(修批评审建议 7):OPS_SAME_START_MAX_RAW_BYTES,缺省 1 GiB 与 Python --max-raw-bytes
   // 缺省同值(保持现状;生产开乙前调小是主人的决定,如 64 MiB 跳过 ipinfo_lite——非碰撞源)。

@@ -248,11 +248,12 @@ run_same_start_audit() {  # #755:月轮「同起点审计」腿(scripts/audit_sa
   # 旗标与 #479 乙定时腿同律(--skip-large:超阈降级 SKIP 只落日志,
   # rc 不红——镜像里大源常在,不带它会月月红;「跳过 M」计数进工件,
   # 宁少算)。工件 = same-start-audit/same-start-audit-<ts>.json(计数
-  # 行月报渲染吃,月轮壳 grep 计数行开票也吃)。
-  # 碰撞开票(#755):走 #479 既有 needs-triage 通道(ghIssueCreate 同款
-  # gh issue create),去重同题 = 先搜同前缀 [same-start-audit] 的 open
-  # 工单,有一张就不重开(同起点组是常态 #575 步 2,月月重开是噪音);
-  # 出口永不败轮(same-start-exit.mjs 同律):gh 失败只落腿日志,rc 不折算。
+  # 行月报渲染吃,#1333 起月轮壳不再开票)。
+  # #1333(2026-12-19 裁 A1):月轮腿不再每月开 [same-start-audit] 票
+  # (原 file_same_start_ticket 连同同题去重一并收掉;碰撞计数照旧进
+  # 工件,由月报渲染消费,是否处置人裁终局);腿没跑成沿既有通道出声:
+  # LEG_RC → AGG_RC → 单元非零退出 → systemd OnFailure=ipradar-lark-alert@,
+  # 不新增通道。
   local label=same-start-audit
   local log="$LOG_DIR/$label-$ROUND_TS.log"
   local json_dir="$REPORT_ROOT/same-start-audit"
@@ -266,55 +267,7 @@ run_same_start_audit() {  # #755:月轮「同起点审计」腿(scripts/audit_sa
       --data "$DATA_DIR" --max-raw-bytes 1073741824 --skip-large \
       --json "$json" ) 2>&1 | tee "$log" || rc=$?
   echo "-- [$label 尾行] $(tail -n 2 "$log" | tr '\n' ' ')"
-  file_same_start_ticket "$rc" "$json" "$log"
   return "$rc"
-}
-
-file_same_start_ticket() {  # file_same_start_ticket <rc> <json工件> <腿日志>
-  # 碰撞/审计面红 → 去重开票(fail-soft 永不败轮);计数从工件 grep
-  # (月轮壳不引 python 解析——级联测试 python3 是桩,见同文件桩注释)。
-  [ "$DRY_RUN" = 1 ] && return 0
-  local arc=$1 json=$2 log=$3
-  local n_groups skipped
-  n_groups=$(sed -n 's/.*"same_start_groups_total": *\([0-9]*\).*/\1/p' "$json" 2>/dev/null | head -1)
-  skipped=$(sed -n 's/.*"skipped": *\([0-9]*\).*/\1/p' "$json" 2>/dev/null | head -1)
-  n_groups=${n_groups:-0}
-  skipped=${skipped:-0}
-  if [ "$arc" = 0 ] && [ "$n_groups" = 0 ]; then return 0; fi  # 零碰撞零错不开票(#479 乙 auditNeedsTicket 同判)
-  local n_open
-  # 修批评审建议11:去重查询带方括号精确搜 + 标题前缀核对(与 ops
-  # same-start-exit.mjs ghSearchOpenSameStartIssues 同律:裸 "same-start-audit
-  # in:title" 连字符分词,可能把别的票误判成同题跳开)。
-  n_open=$(gh issue list \
-            --search "[same-start-audit] in:title state:open" \
-            --json number,title \
-            --jq '[.[] | select(.title | startswith("[same-start-audit]"))] | length' \
-            2>/dev/null || echo 0)
-  if [ "${n_open:-0}" != 0 ]; then
-    echo "  [same-start-audit] 已有 open 的 [same-start-audit] 工单(${n_open} 张),不重开(去重同题,#479 乙同律)" | tee -a "$log"
-    return 0
-  fi
-  local body
-  # 修批评审建议9/10:正文走命令替换(真换行;原双引号里 \n 不转义,
-  # GitHub 上显示字面 \n);计数口径改「碰撞组数」—— n_groups 取的是工件
-  # same_start_groups_total(组数),组≠源,逐源明细在 sources[]。
-  body=$(cat <<EOF
-月轮 same-start-audit 腿读数(#755;同起点组是信息性盘点 #575 步 2,是否处置人裁终局)。
-- 碰撞组数(组=同起点异长前缀一组,组≠源;逐源明细在工件 sources[]): ${n_groups}
-- 跳过(超阈/缺原始文件): ${skipped}
-- 审计退出码: ${arc}
-- 工件: backend/data/eval/monthly/same-start-audit/、腿日志 backend/data/eval/monthly/logs/same-start-audit-*
-- 盘点核真源: scripts/audit_same_start.py(spy 拦 rebuild_dual_family records 流,零写)
-EOF
-)
-  if gh issue create \
-      --title "[same-start-audit] 月轮同起点审计:${n_groups} 碰撞组 / 跳过 ${skipped} 源" \
-      --body "$body" \
-      --label needs-triage >> "$log" 2>&1; then
-    echo "  [same-start-audit] 已开 needs-triage 工单(碰撞/审计面红,人裁终局)" | tee -a "$log"
-  else
-    echo "  [same-start-audit] gh 开票失败(fail-soft 不败轮,明细在腿日志)" | tee -a "$log"
-  fi
 }
 
 run_rehearsal() {  # #1213 备份恢复演练腿(scripts/backup_rehearsal.py 节拍化):
