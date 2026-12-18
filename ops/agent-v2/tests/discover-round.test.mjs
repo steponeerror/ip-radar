@@ -263,7 +263,9 @@ test("#1370 SHORTLIST 重试日志面:失败 attempt 留一行、重试打「SHO
   const fxDir = path.join(tree.tmp, "fixtures");
   fs.cpSync(FIXTURES, fxDir, { recursive: true });
   const shortlist = JSON.parse(fs.readFileSync(path.join(fxDir, "shortlist.json"), "utf8"));
-  fs.writeFileSync(path.join(fxDir, "shortlist.json"), JSON.stringify({ ...shortlist, turns: [{ role: "assistant", content: [] }, ...shortlist.turns] }));
+  // P3-3:注入的首败回合带显式 stopReason:"stop" 才落 empty_text 面(缺它=submission 层
+  // unanswered,#430 同判例);夹具真走 empty_text,重试行正则收紧为 empty_text 不再两可
+  fs.writeFileSync(path.join(fxDir, "shortlist.json"), JSON.stringify({ ...shortlist, turns: [{ role: "assistant", content: [], stopReason: "stop" }, ...shortlist.turns] }));
   const errLines = [];
   const realErrWrite = process.stderr.write;
   process.stderr.write = (chunk, ...rest) => { errLines.push(String(chunk)); return realErrWrite.call(process.stderr, chunk, ...rest); };
@@ -272,7 +274,7 @@ test("#1370 SHORTLIST 重试日志面:失败 attempt 留一行、重试打「SHO
     assert.equal(r.status, "completed", JSON.stringify(r.error ?? r));
     const starts = errLines.filter((l) => l.includes("SHORTLIST 开始"));
     assert.equal(starts.length, 1, `进入行恰一行(修前重试重入又打一次):${JSON.stringify(starts)}`);
-    assert.ok(errLines.some((l) => /SHORTLIST 第 1 次提交失败\((unanswered|empty_text)\),换新 requestId 重试/.test(l)),
+    assert.ok(errLines.some((l) => /SHORTLIST 第 1 次提交失败\(empty_text\),换新 requestId 重试/.test(l)),
       `失败的 attempt 留一行:${JSON.stringify(errLines.filter((l) => l.includes("SHORTLIST")))}`);
     assert.ok(errLines.some((l) => l.includes("SHORTLIST 重试 2")), "重试进入打「SHORTLIST 重试 2」");
     fs.rmSync(tree.tmp, { recursive: true, force: true });
