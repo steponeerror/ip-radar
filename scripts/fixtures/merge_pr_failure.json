@@ -1,0 +1,131 @@
+{
+  "baseRefName": "master",
+  "headRefName": "fix/1318-otx-preflight",
+  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "UNKNOWN",
+  "number": 1324,
+  "statusCheckRollup": [
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-17T19:36:38Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/steponeerror/ip-radar/actions/runs/50140024650/job/154609908784",
+      "name": "Which areas changed",
+      "startedAt": "2026-12-17T19:36:31Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-17T19:38:00Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/steponeerror/ip-radar/actions/runs/50140024650/job/154609909141",
+      "name": "frontend",
+      "startedAt": "2026-12-17T19:36:31Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-17T19:37:49Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/steponeerror/ip-radar/actions/runs/50140024650/job/154609895143",
+      "name": "docker",
+      "startedAt": "2026-12-17T19:36:30Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-17T19:36:48Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/steponeerror/ip-radar/actions/runs/50140024650/job/154609895255",
+      "name": "Workflow static lint (actionlint)",
+      "startedAt": "2026-12-17T19:36:34Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-17T19:37:41Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/steponeerror/ip-radar/actions/runs/50140024650/job/154610019289",
+      "name": "Repo gates (scripts pytest)",
+      "startedAt": "2026-12-17T19:36:45Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-17T19:42:25Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/steponeerror/ip-radar/actions/runs/50140024650/job/154610019197",
+      "name": "backend",
+      "startedAt": "2026-12-17T19:36:46Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-17T19:40:03Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/steponeerror/ip-radar/actions/runs/50140024650/job/154610019174",
+      "name": "ops_unit",
+      "startedAt": "2026-12-17T19:36:45Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-17T19:38:34Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/steponeerror/ip-radar/actions/runs/50140024650/job/154610019123",
+      "name": "backend_toplevel",
+      "startedAt": "2026-12-17T19:36:41Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-17T19:36:38Z",
+      "conclusion": "FAILURE",
+      "detailsUrl": "https://github.com/steponeerror/ip-radar/actions/runs/50140024650/job/154610022629",
+      "name": "UpdateManager formal check (TLC)(fixture: 由 SKIPPED 改 FAILURE,其余字段与真实夹具逐字一致)",
+      "startedAt": "2026-12-17T19:36:39Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-17T19:38:52Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/steponeerror/ip-radar/actions/runs/50140024650/job/154610963780",
+      "name": "Repo tail gates (dist consumers, secret scan, node script tests)",
+      "startedAt": "2026-12-17T19:38:03Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-17T19:42:44Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/steponeerror/ip-radar/actions/runs/50140024650/job/154610964014",
+      "name": "Contrast scan gate (#842) — visible text ≥ 4.5:1 in both themes",
+      "startedAt": "2026-12-17T19:38:07Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-17T19:42:58Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/steponeerror/ip-radar/actions/runs/50140024650/job/154614221632",
+      "name": "CI duration budget (soft gate)",
+      "startedAt": "2026-12-17T19:42:50Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    }
+  ],
+  "title": "fix(#1318): OTX 真发前清单九条整改",
+  "_fixture_note": "出处:scripts/fixtures/merge_pr_1324_skipped_ok.json(#1324,2026-12-18 真实抓取)只改一处——首项 conclusion 由 SKIPPED 改为 FAILURE,name 加标注;其余字段逐字一致。"
+}
