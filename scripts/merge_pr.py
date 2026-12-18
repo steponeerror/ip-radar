@@ -20,7 +20,15 @@ CHANGELOG 顶冲突每张手解、工作树占分支导致退码 1。判定 / �
   几秒后重跑(开放 PR 在刚推送或基分支刚移动时同样回 UNKNOWN,放行
   GitHub 会拒绝合并,退 1,#1324 夹具其实是已合并 PR 的终态);
   CONFLICTING / DIRTY / BEHIND → 需并 master 或解冲突(BEHIND 的解法就是
-  把 origin/master 并进该分支);其余拒绝。
+  把 origin/master 并进该分支);其余拒绝。#1383:BLOCKED 时先由 main()
+  用 git fetch origin master + git merge-base --is-ancestor 算分支是否
+  落后传进来——落后 = 归冲突腿(并 master 等 CI 重跑,今天 #1379/#1382
+  两次都是这个形态:分支落后 1–2 笔,红在一个 master 已修好的用例上);
+  不落后 = 维持拒绝但点名没过的检查;没算出(fetch 失败等)= 与旧输出
+  一致。rollup 里没过的检查按 #1367 的分组口径取代表条目后再点名;
+- rollup 结论:同名检查按 (workflowName, name) 分组、取最新一轮非
+  CANCELLED 的结果(#1367,PR 改 base 后旧 run 被取消);整组只有
+  CANCELLED 算「未完成」而不是「未过」。
 
 合并收尾(已合并出口 _merged_pull)在结构闸之后自动调
 scripts/sync_github_about.py --apply 同步 GitHub About 源数字(#1378);
@@ -94,43 +102,15 @@ def _latest_runs(rollup: list[dict]) -> list[dict]:
     return passthrough + picked
 
 
-def decide(pr: dict) -> tuple[str, str]:
-    """纯判定:gh pr view 的 JSON → (类别, 原因)。类别见 CAT_* 常量。不做 IO。
-
-    #1367:rollup 里同名 CheckRun 会因改 base 重跑而出现多条
-    (旧条目 conclusion=CANCELLED),先由 _latest_runs 按
-    (workflowName, name) 分组取最新非 CANCELLED 的一条作代表再分类;
-    整组只有 CANCELLED 记「未完成」而不是「未过」。注意「最新一条
-    CANCELLED、旧的一条 SUCCESS → 可合」是有意行为:它依赖前面可合性
-    闸(mergeable / mergeStateStatus)先拒掉未就绪的分支,这里不再
-    重复挡(二审 P3-3 钉子用例)。
-    """
-    state = pr.get("state")
-    if state == "MERGED":
-        return CAT_MERGED, "PR 已合并,直接拉取主检出并过结构闸"
-    if state != "OPEN":
-        return CAT_FAIL, f"state={state},不可合"
-    bad_state = pr.get("mergeStateStatus")
-    mergeable = pr.get("mergeable")
-    if "UNKNOWN" in (bad_state, mergeable):
-        return CAT_FAIL, "GitHub 还在算可合性(UNKNOWN),几秒后重跑本脚本"
-    if bad_state in CONFLICT_STATES or mergeable == "CONFLICTING":
-        return CAT_CONFLICT, f"需解冲突(mergeStateStatus={bad_state}, mergeable={mergeable})"
-    if bad_state == "BEHIND" or mergeable == "BEHIND":
-        return CAT_CONFLICT, "分支落后于 master(BEHIND),把 origin/master 并进该分支后重跑"
-    if bad_state != "CLEAN":
-        return CAT_FAIL, f"mergeStateStatus={bad_state} 不在可合集合"
-    if mergeable != "MERGEABLE":
-        return CAT_FAIL, f"mergeable={mergeable} 不在可合集合"
-    rollup = pr.get("statusCheckRollup") or []
-    if not rollup:
-        return CAT_FAIL, "statusCheckRollup 为空,检查未就绪"
-    # 二审 P2-3:归一化 CheckRun / StatusContext 两种形态——StatusContext
-    # 的字段是 context / state,没有 name / status / conclusion,旧写法对它
-    # 恒取 name="?" 且 status 恒缺,一个通过的提交状态检查会永久挡住合并。
+def _check_classifications(rollup: list[dict]) -> tuple[list[str], list[str], list[str]]:
+    """归一化后的逐条分类(#1383 抽出,decide 与 BLOCKED 点名共用):
+    返回 (未完成, 未过, 只有被取消的旧运行) 三个检查名列表。"""
     incomplete: list[str] = []
     bad: list[str] = []
     only_cancelled: list[str] = []
+    # 二审 P2-3:归一化 CheckRun / StatusContext 两种形态——StatusContext
+    # 的字段是 context / state,没有 name / status / conclusion,旧写法对它
+    # 恒取 name="?" 且 status 恒缺,一个通过的提交状态检查会永久挡住合并。
     # #1367:同名重复条目(CANCELLED 旧 run + 新 run)先由 _latest_runs
     # 压成每组一个代表条目再逐条分类;StatusContext 原样照旧处理。
     for c in _latest_runs(rollup):
@@ -154,6 +134,64 @@ def decide(pr: dict) -> tuple[str, str]:
             continue
         if c.get("conclusion") not in GOOD_CONCLUSIONS:
             bad.append(name)
+    return incomplete, bad, only_cancelled
+
+
+def decide(pr: dict, behind: bool | None = None) -> tuple[str, str]:
+    """纯判定:gh pr view 的 JSON → (类别, 原因)。类别见 CAT_* 常量。不做 IO。
+
+    #1367:rollup 里同名 CheckRun 会因改 base 重跑而出现多条
+    (旧条目 conclusion=CANCELLED),先由 _latest_runs 按
+    (workflowName, name) 分组取最新非 CANCELLED 的一条作代表再分类;
+    整组只有 CANCELLED 记「未完成」而不是「未过」。注意「最新一条
+    CANCELLED、旧的一条 SUCCESS → 可合」是有意行为:它依赖前面可合性
+    闸(mergeable / mergeStateStatus)先拒掉未就绪的分支,这里不再
+    重复挡(二审 P3-3 钉子用例)。#1383 新参 behind:main() 判定前 fetch 后
+    用 merge-base 算的「分支是否落后于 origin/master」;None = 没算出
+    (fetch 失败等),BLOCKED 口回到旧输出。
+    """
+    state = pr.get("state")
+    if state == "MERGED":
+        return CAT_MERGED, "PR 已合并,直接拉取主检出并过结构闸"
+    if state != "OPEN":
+        return CAT_FAIL, f"state={state},不可合"
+    bad_state = pr.get("mergeStateStatus")
+    mergeable = pr.get("mergeable")
+    if "UNKNOWN" in (bad_state, mergeable):
+        return CAT_FAIL, "GitHub 还在算可合性(UNKNOWN),几秒后重跑本脚本"
+    if bad_state in CONFLICT_STATES or mergeable == "CONFLICTING":
+        return CAT_CONFLICT, f"需解冲突(mergeStateStatus={bad_state}, mergeable={mergeable})"
+    if bad_state == "BEHIND" or mergeable == "BEHIND":
+        return CAT_CONFLICT, "分支落后于 master(BEHIND),把 origin/master 并进该分支后重跑"
+    if bad_state == "BLOCKED":
+        # #1383:BLOCKED 的真实形态多半是「分支落后 + 分支头检查红在旧代码
+        # 上」,光说「不在可合集合」得让人自己想明白;先分类 rollup 拿没过
+        # 的检查名,再按落后与否分三支。
+        _, bad, only_cancelled = _check_classifications(pr.get("statusCheckRollup") or [])
+        names = bad or only_cancelled
+        if behind is True:
+            reason = ("分支落后于 master,且分支头上的检查没过(多半红在旧代码上)"
+                      + (":" + ", ".join(names) if names else "(rollup 里没拿到具体检查名)"))
+            return CAT_CONFLICT, reason + ";先把 origin/master 并进分支等 CI 重跑"
+        if behind is False:
+            suffix = (":" + ", ".join(names)) if names else "(rollup 里没拿到具体检查名)"
+            return CAT_FAIL, f"mergeStateStatus=BLOCKED,分支不落后,检查未过{suffix}"
+        return CAT_FAIL, f"mergeStateStatus={bad_state} 不在可合集合"
+    if bad_state != "CLEAN":
+        return CAT_FAIL, f"mergeStateStatus={bad_state} 不在可合集合"
+    if mergeable != "MERGEABLE":
+        return CAT_FAIL, f"mergeable={mergeable} 不在可合集合"
+    rollup = pr.get("statusCheckRollup") or []
+    if not rollup:
+        return CAT_FAIL, "statusCheckRollup 为空,检查未就绪"
+    # 二审 P2-3:归一化 CheckRun / StatusContext 两种形态——StatusContext
+    # 的字段是 context / state,没有 name / status / conclusion,旧写法对它
+    # 恒取 name="?" 且 status 恒缺,一个通过的提交状态检查会永久挡住合并。
+    # #1383:分类循环抽到 _check_classifications(BLOCKED 点名复用),这里只调它。
+    incomplete: list[str] = []
+    bad: list[str] = []
+    only_cancelled: list[str] = []
+    incomplete, bad, only_cancelled = _check_classifications(rollup)
     if incomplete:
         return CAT_FAIL, "检查未完成:" + ", ".join(incomplete)
     if only_cancelled:
@@ -230,6 +268,21 @@ def _ensure_main_on_master(main_checkout: Path) -> bool:
     return True
 
 
+def _behind_master(pr: dict, cwd: Path) -> bool | None:
+    """(#1383)分支头是否落后于 origin/master:origin/master 是分支头的祖先
+    = 不落后(退 0);不是 = 落后(退 1);git 失败 = 算不出(退其他码)。
+    判定本身不 IO,这个由 main() 调。"""
+    head = pr.get("headRefOid")
+    if not head:
+        return None
+    r = _run(["git", "merge-base", "--is-ancestor", "origin/master", head], cwd=cwd)
+    if r.returncode == 0:
+        return False
+    if r.returncode == 1:
+        return True
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="合并 PR 的唯一受支持路径(#1337)")
     ap.add_argument("pr", type=int, help="PR 号")
@@ -238,13 +291,23 @@ def main() -> int:
 
     main_checkout = _main_checkout()
     r = _run(["gh", "pr", "view", str(args.pr), "--json",
-              "number,title,mergeable,mergeStateStatus,statusCheckRollup,headRefName,baseRefName,state"],
-             cwd=main_checkout)  # P2-6:gh 调用显式 cwd
+              "number,title,mergeable,mergeStateStatus,statusCheckRollup,headRefName,headRefOid,baseRefName,state"],
+             cwd=main_checkout)  # P2-6:gh 调用显式 cwd;#1383 补 headRefOid 供落后判断
     if r.returncode != 0:
         print(f"gh pr view {args.pr} 失败:{(r.stderr or '').strip()[:300]}")
         return 1
     pr = json.loads(r.stdout)
-    cat, reason = decide(pr)
+    # #1383:BLOCKED 要分「落后/不落后」两条路,先 fetch 再 merge-base;
+    # fetch 失败只提示不中断,behind=None 让 BLOCKED 回旧口径。
+    fr = _run(["git", "fetch", "origin", "master"], cwd=main_checkout)
+    if fr.returncode != 0:
+        tail = (fr.stderr or fr.stdout or "").strip().splitlines()
+        print("git fetch origin master 失败,跳过「分支落后」判断:"
+              + (tail[-1][:200] if tail else "(无输出)"))
+        behind = None
+    else:
+        behind = _behind_master(pr, main_checkout)
+    cat, reason = decide(pr, behind=behind)
     branch = pr.get("headRefName", "")
     print(f"PR #{pr.get('number')} {pr.get('title', '')!r} branch={branch}")
     print(f"[判定] {reason}")
