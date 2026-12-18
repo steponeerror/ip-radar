@@ -33,6 +33,19 @@ function sandbox() {
 printf '%s\\n' "$*" >> "\${MOCK_DOCKER_LOG:?}"
 echo x >> "\${MOCK_DOCKER_CALLS:?}"
 if [ -n "\${MOCK_DOCKER_RC:-}" ]; then exit "$MOCK_DOCKER_RC"; fi
+# #1342 返工:logs 子命令替身(健康轮 internal 事件计数腿)。argv 照录;罐装:
+# MOCK_DOCKER_LOGS_RC 非空=退出该码且只写 MOCK_DOCKER_LOGS_STDERR 到 stderr;
+# 否则退出 0,stdout=MOCK_DOCKER_LOGS_STDOUT、stderr=MOCK_DOCKER_LOGS_STDERR(均缺省空)。
+if [ "$1" = "logs" ]; then
+  printf '%s\\n' "$*" >> "\${MOCK_DOCKER_LOG:?}"
+  if [ -n "\${MOCK_DOCKER_LOGS_RC:-}" ]; then
+    printf '%s\\n' "\${MOCK_DOCKER_LOGS_STDERR:-}" >&2
+    exit "$MOCK_DOCKER_LOGS_RC"
+  fi
+  printf '%s\\n' "\${MOCK_DOCKER_LOGS_STDOUT:-}"
+  printf '%s\\n' "\${MOCK_DOCKER_LOGS_STDERR:-}" >&2
+  exit 0
+fi
 # #994 起 wrapper 多一次 exec 跑容器内 PSL 更新检查(需外网);替身罐装输出,
 # MOCK_PSL_RC 罐装失败退出码。argv 形:exec <container> sh -c <script> → $5=script(shift 2 后余 sh -c script)
 case "$5" in
@@ -117,6 +130,38 @@ test("凭证预检跳过(旧 ops-cron 409 判例直跑形):auth.json 缺位 → 
     // #994 PSL 检查步骤:输出进轮日志,失败只报不拦轮
     assert.match(r.out, /PSL 更新检查\(#994 只报\)/);
     assert.match(r.out, /new version: 2026-12-16_07-47-58_UTC/);
+  } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
+});
+
+test("docker logs 失败面(#1342):rc=1 + stderr 一行 → 报错记 unknown,不冒充 0、不告警", () => {
+  const sb = sandbox();
+  try {
+    const emptyOps = path.join(sb.tmp, "empty-ops");
+    fs.mkdirSync(emptyOps);
+    const r = sb.run({
+      OPS_V2_OPS_ROOT: emptyOps, OPS_V2_APP_ROOT: REPO,
+      MOCK_DOCKER_LOGS_RC: "1",
+      MOCK_DOCKER_LOGS_STDERR: "Error response from daemon: no such container",
+    });
+    assert.equal(r.rc, 0, r.out);
+    assert.match(r.out, /internal 事件计数失败\(docker logs 退出码 1:Error response from daemon: no such container\),记 unknown/);
+    assert.match(r.out, /近 24h 流内 internal 事件 unknown 条/);
+    assert.doesNotMatch(r.out, /异常 - /, "unknown 不是 >0,不告警");
+  } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
+});
+
+test("docker logs rc=0 时 stderr 路也计数(#1342 返工):仅 stderr 含 internal 行 → 计数 1 + 告警行", () => {
+  const sb = sandbox();
+  try {
+    const emptyOps = path.join(sb.tmp, "empty-ops");
+    fs.mkdirSync(emptyOps);
+    const r = sb.run({
+      OPS_V2_OPS_ROOT: emptyOps, OPS_V2_APP_ROOT: REPO,
+      MOCK_DOCKER_LOGS_STDERR: '{"level":"error","code":"internal","msg":"boom"}',
+    });
+    assert.equal(r.rc, 0, r.out);
+    assert.match(r.out, /近 24h 流内 internal 事件 1 条/);
+    assert.match(r.out, /异常 - 近 24h 流内 internal 事件 1 条/);
   } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
 });
 

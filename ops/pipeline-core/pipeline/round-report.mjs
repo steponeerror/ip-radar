@@ -19,8 +19,9 @@
 // 再次看不到报告)。
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源
 
-const j = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
+const j = (p) => readJsonLenient(p); // #1341:坏 JSON 打一行 stderr 再回 null(返回值同旧)
 // 概览金额(#420):有限数→toFixed(8) 台账同口径(0.10520580999999996 → 0.10520581);
 // 非数/缺席→—(宁少算不造数字)
 const cny8 = (x) => (typeof x === "number" && Number.isFinite(x)) ? x.toFixed(8) : "—";
@@ -583,8 +584,7 @@ export function writeRoundReport({ roundId, type, engine, ctx, stages, opsRoot }
     const dir = path.join(String(opsRoot), "packages");
     fs.mkdirSync(dir, { recursive: true });
     p = path.join(dir, name);
-    fs.writeFileSync(`${p}.tmp`, text);
-    fs.renameSync(`${p}.tmp`, p);
+    writeFileAtomic(p, text); // #1341:tmp+fsync+rename 单源(原自有 tmp+rename 同形收编)
   } catch (e) {
     throw Object.assign(new Error(`轮报告件写败(packages/${name}):${e.message}`), { code: "infra" });
   }

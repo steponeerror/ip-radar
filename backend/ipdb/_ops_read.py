@@ -13,15 +13,19 @@
 import copy
 import io
 import json
+import logging
 import re
 import threading
 import zipfile
+
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
 from . import _ops_store
+
+logger = logging.getLogger(__name__)
 
 _ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)  # 固定时间戳:导出确定性(可回算)
 
@@ -493,10 +497,20 @@ def parse_round_summary_ids(raw: str) -> list[str]:
 
 
 def _read_json_if_exists(path: Path):
-    """JSON 文件读;缺文件 / 坏 JSON = None(缺证据不给值,不编不 404)。"""
+    """JSON 文件读;缺文件 = None(缺席是真实态,不打);坏 JSON = 打一行
+    warning 带路径再回 None(#1341:在场但坏不静默——OpsPage 台账耗时/成本列
+    瞬空时人该知道是撕口件不是零)。返回结构不变,对应键仍 None。"""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    except UnicodeDecodeError:  # 返工 P1-1(#1341):非法 UTF-8 撕口件也走「在场但坏」,不许穿出变 500
+        logger.warning("工件在场但坏:%s", path)
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        logger.warning("工件在场但坏:%s", path)
         return None
 
 

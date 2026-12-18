@@ -1,5 +1,5 @@
 // breaker.mjs — 跨轮通道熔断器(#199 交付B;STANDARD.md P16;GLOSSARY「跨轮熔断」)
-// 状态面=DOCS_ROOT/ops/breaker.json(跨轮持久;原子写=tmp+renameSync,_ops_store 判例)。
+// 状态面=DOCS_ROOT/ops/breaker.json(跨轮持久;原子写=writeJsonAtomic 单源,#1352 收编;写败仍吞不炸轮)。
 // 通道粒度=恰五员(工具名即通道名);计数码闭集=恰三员(宁少算:transient/gh_error/
 // io_error/http_error/network 属暂态/IO 抖动,不构成通道死亡证据,不计入——铁律③)。
 // 状态文件损坏/缺失=fail-closed 重置为闭路(空态)不炸轮:证据坏=无证据,不开断(铁律②)。
@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DOCS_ROOT } from "./shared.mjs";
 import { readKnob } from "../pipeline/budget.mjs"; // #559 票 C 待定项⑥:旋钮读面单源(空串回落缺省语义)
+import { writeJsonAtomic } from "../artifact-write.mjs"; // #1352:轮工件原子写单源(tmp+rename 手写收编)
 
 // 通道闭集(spec #199 交付B:恰五员;探针三件 probe_head/reprobe_get/reprobe_ua 不属通道面)
 export const BREAKER_CHANNELS = ["fetch_url", "gh_search", "rss_parse", "web_read", "web_search"];
@@ -135,9 +136,9 @@ export function mkBreaker({ file, env, round = "discover", ledgerFile: ledgerOpt
   const persist = (state) => {
     try {
       fs.mkdirSync(path.dirname(filePath), { recursive: true }); // 生产首轮自动建目录/文件(CHANGELOG 注记)
-      const tmp = `${filePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n");
-      fs.renameSync(tmp, filePath);
+      // #1352:手写 tmp+rename 收编进 writeJsonAtomic(写败仍由 persist 的 catch 吞成 false,语义不变;
+      // #1341 起换后统一 fsync;旧件在场但坏时改名保留不静默覆盖)
+      writeJsonAtomic(filePath, state);
       return true;
     } catch (err) { log(`breaker 状态写败(不炸轮,宁少算续用内存态):${err.message}`); return false; }
   };

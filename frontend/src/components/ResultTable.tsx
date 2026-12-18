@@ -75,8 +75,8 @@ const CLASS_PALETTE: Record<string, string> = {
   blacklist: "bg-red-500/15 text-red-400 ring-1 ring-red-500/25",
   scanner: "bg-orange-500/15 text-orange-400 ring-1 ring-orange-500/25",
   brute_force: "bg-orange-500/15 text-orange-400 ring-1 ring-orange-500/25",
-  // offensive_ai_agent(#1348):暴露的攻击工具,和 scanner「在扫」同档
-  // 橙;不落红(c2 档)是拆型初衷——显式登记防兕底规则/类型名变化漂色
+  // offensive_ai_agent(#1348;Q18 2026-12-18 所有者裁):暴露的攻击工具,和 scanner「在扫」同档
+  // 橙;不落红(c2 档)是拆型初衷——显式登记防兜底规则/类型名变化漂色
   offensive_ai_agent: "bg-orange-500/15 text-orange-400 ring-1 ring-orange-500/25",
   // 基础设施类 (anonymizing) — cyan/sky, neutral
   tor: "bg-cyan-500/12 text-cyan-400 ring-1 ring-cyan-500/20",
