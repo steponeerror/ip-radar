@@ -28,6 +28,7 @@ TIER_PRECEDENTS = {
     "maltrail_mass_scanner": "B",   # 2026-11-30 maltrail 社区策展扫描商名单(#685)
     "ransomware_live": "A",   # 2026-12-09 Ransomware.live 自采策展非聚合(#1017,sw_threats 同档)
     "threatbook_aiagent": "A",   # 2026-12-10 微步在线官方一手发布(#1020,threatfox/abuseipdb 同档)
+    "offensive_agency": "A",     # 2026-12-18 ONYPHE 自采互联网扫描,第一手(#1350)
 }
 
 # sblam 已剔(2026-11-22 撤源 #402)。#796 起 siberkapan/honeypot_fyi 走
