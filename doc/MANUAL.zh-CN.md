@@ -168,7 +168,9 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 - `reporter_total`:源统计人工举报数时的合计。
 - `verdict_conflict`:源在方向上真吵架——一个说恶意另一个说良性。
 - `malware_names`:家族,如 `win.cobalt_strike`。
-- `native_confidence` / `native_categories` / `tags` / `extra`:上游自己的标签原样保留——翻成共享词表的过程零损失。逐源明细上方有一条汇总行,把各源说的话合并且不重复:去重后的恶意软件家族(归一词元)、最早首见、最晚末见(`detail_families` / `detail_first_seen` / `detail_last_seen`);下方的逐源明细照旧完整保留。
+- `native_confidence` / `native_categories` / `tags` / `extra`:上游自己的标签原样保留——翻成共享词表的过程零损失。
+
+逐源明细上方有一条汇总行,把各源说的话合并且不重复:去重后的恶意软件家族(归一词元)、最早首见、最晚末见(`detail_families` / `detail_first_seen` / `detail_last_seen`);下方的逐源明细照旧完整保留。
 
 ### 属性与短路
 
@@ -506,7 +508,9 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 - 持续下载失败;
 - 库加载失败(如 epoch 损坏);
 - 数据目录所在盘可用占比跌破 `IP_RADAR_DISK_FREE_ALERT_PCT` 告警线(%,缺省 10;非数回缺省;0=永不告;>100=恒告;`IPRADAR_AUTO_REFRESH=0` 时不检查;24 小时至多一条);
-- 容器重启(首次启动、上次正常退出、上次未正常退出)。重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
+- 容器重启(首次启动、上次正常退出、上次未正常退出)。
+
+重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
 
 ### 缓存盘保温(默认关)
 
