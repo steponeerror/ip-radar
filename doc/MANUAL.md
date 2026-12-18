@@ -609,7 +609,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | nerd_medconf | [CESNET NERD](https://nerd.cesnet.cz/) | Medium-confidence reputation IPs (computed upstream from several public lists) | |
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP scanning and registration brute-force list (mostly single addresses, some netblocks) | |
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | Curated list of mass-scanner addresses (research and commercial scanners), with the operator name on most rows | |
-| offensive_agency | [offensive.agency](https://www.offensive.agency/) | Exposed offensive-AI-agent consoles (ARTEX, HexStrike AI, PentAGI and 30 more; one row per agent with detection level, ports, fingerprint families, first/last seen; listing ≠ attacking, operator unknown; data by ONYPHE; daily NDJSON; CC BY 4.0) | |
+| offensive_agency | [offensive.agency](https://www.offensive.agency/) | Exposed offensive-AI-agent consoles (ARTEX, HexStrike AI, PentAGI and 30 more; one row per agent with detection level, ports, fingerprint families, first/last seen; listing ≠ attacking, operator unknown; data by [ONYPHE](https://onyphe.io); daily NDJSON; CC BY 4.0) | |
 
 ### Geo & ASN
 

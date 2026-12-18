@@ -589,7 +589,7 @@ docker compose up -d --build ipradar
 | netlas_free_iocs | [Netlas Free IOCs](https://github.com/netlas-io/netlas-free-iocs) | Netlas 扫描与 abuse.ch SSLBL 证书黑名单的交叉清单——在跑且挂着已知恶意证书的主机（C2 族标签，日更，CSV + md5 校验；CC0 1.0） | |
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP 扫描与注册暴破名单（单地址为主，含少量网段） | |
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | 大规模扫描商地址策展名单（研究型与商业扫描器），多数行带运营方名称（16,949 带 / 2,251 不带） | |
-| offensive_agency | [offensive.agency](https://www.offensive.agency/) | 公网暴露的攻击型 AI 智能体控制台（ARTEX、HexStrike AI、PentAGI 等 33 个；每个智能体一行，带检测档位、端口、指纹族、首见末见；被列出不等于在攻击，运营者未知；数据来自 ONYPHE；每日 NDJSON；CC BY 4.0） | |
+| offensive_agency | [offensive.agency](https://www.offensive.agency/) | 公网暴露的攻击型 AI 智能体控制台（ARTEX、HexStrike AI、PentAGI 等 33 个；每个智能体一行，带检测档位、端口、指纹族、首见末见；被列出不等于在攻击，运营者未知；数据来自 [ONYPHE](https://onyphe.io)；每日 NDJSON；CC BY 4.0） | |
 
 ### 地理与 ASN
 

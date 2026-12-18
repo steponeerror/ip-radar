@@ -117,7 +117,7 @@ OLD_RELIABILITY = {
     "vps_geofeeds": 0.90,   # 2026-12-04 商家官方自发布,比云厂商 0.95 低一档(#829)
     "ransomware_live": 0.70,   # 2026-12-09 人工策展团伙归属清单,无发布者置信度字段(#1017,dshield/dataplane/echelon 同档;接入关后校准)
     "threatbook_aiagent": 0.60,   # 2026-12-10 厂商每日策展表,发布者自述命中不等于在攻击(#1020,gorkemgun_sgb_blocklist 同档;接入关后校准)
-    "offensive_agency": 0.70,     # 2026-12-18 ONYPHE 扫描一手观测,confirmed 档(#1350;probable 行 0.55 待按行可靠度开关生效)
+    "offensive_agency": 0.70,     # 2026-12-18 ONYPHE 扫描一手观测,confirmed 档(#1350;probable 行按 #1349 开关以行内 0.55 融合)
 }
 OLD_AUTHORITATIVE = {
     "is_proxy": ["ip2proxy"], "is_tor": ["tor_exits"], "is_vpn": ["x4bnet_vpn"],

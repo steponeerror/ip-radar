@@ -31,10 +31,10 @@ offensive-ai-agent、verdict malicious、native_categories = 智能体显示名�
 - ``active`` 非 true、地址解析不了、两个日期都坏的行丢;
 - 首见晚于末见的行丢两个时间(宁少算);只坏一个日期 → 只写好的那个;
 - 智能体条目 ``level`` 不是 confirmed / probable 的丢该条(不猜档);
-- slug 不在 AGENT_NAMES 清单里 → 用 slug 当显示名、WARNING 照常入库
-  (上游加新智能体不该丢证据)。
+- slug 不在 AGENT_NAMES 清单里 → 显示名回落(上游 name,缺了再落
+  slug)、WARNING 照常入库(上游加新智能体不该丢证据)。
 
-下载守卫(validate_content):逐行要求 JSON 对象带六个必填键、行数在
+下载守卫(validate_content):逐行要求 JSON 对象带七个必填键、行数在
 下限与上限之间(2026-12-18 单日样本定的暂定值:下限 1,000、上限
 25,000——站点全历史约 20,501 个地址,超过说明端点换成了别的东西;feed
 只含近 7 天活跃地址,一批实例集体下线时行数会真实下跌,缩水守卫可能把
@@ -43,18 +43,18 @@ offensive-ai-agent、verdict malicious、native_categories = 智能体显示名�
 守卫:新行数 × 2 < 旧行数 → 拒收(ransomware_live 先例)。
 
 按行可靠度(#1350 Q8):confirmed 行 0.70、probable 行 0.55,写在证据
-行里。**如实说明**:融合侧现在不认行里的值——``_merge.effective_reliability``
-先查 ``SOURCE_RELIABILITY`` 表,启动时 ``build_default_registry`` 把本源
-类属性 0.70 灌进表,行里的 0.55 被表值覆盖(见 ``_registry`` ingest 里
-「未来源若 per-row r≠attr 且带 classification_type,将被表静默覆盖」的
-注释);等按行可靠度开关已落地(#1349,本源声明 ``per_row_reliability = True``),
-probable 行融合时以行内 0.55 计。
+行里。融合侧按行读取(#1349 的 ``per_row_reliability`` 开关,本源声明
+``per_row_reliability = True``):``_merge.effective_reliability`` 在开关
+开且行里带值时直接返回行内值,confirmed 行与类属性表值 0.70 同值,
+probable 行融合时以行内 0.55 计(不被整源表值盖)。
 
 原生置信度(Q24 照抄上游 STIX,2026-12-18 实测 stix.json 5,047 +
 1,295 条 indicator):confirmed 85、probable 50。
 
-下载:走基类默认下载(每天一次普通 GET,约 3.6 MB)。上游响应有 ETag、
-没有 Last-Modified;第一版不做条件 GET——下载层没有 304 处理,收到
+下载:走基类默认下载(每天一次普通 GET,约 3.6 MB)。上游响应有 ETag
+(2026-12-18 抓 hosts.ndjson 实测响应头 ``ETag: "16bd526eccb6e692326d"``)、
+没有 Last-Modified(ETag 是否每天变、每天几点更新未核实,只抓过一次);
+第一版不做条件 GET——下载层没有 304 处理,收到
 304 不落新文件的话新鲜度(看文件 mtime)两天后就会误判过期;要做
 If-None-Match 得先给健康面加「上游确认未变」的时间戳,另开票。
 """
@@ -63,7 +63,6 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import logging
-from pathlib import Path
 from typing import Iterator
 
 from ipaddress import ip_address
@@ -117,8 +116,8 @@ AGENT_NAMES: dict[str, str] = {
 _REQUIRED_KEYS = ("ip", "active", "first_seen", "last_seen", "agents",
                   "network", "sources")
 
-# 按行可靠度(Q8):confirmed / probable 两档;融合侧读路径见模块
-# docstring 的如实说明(表值覆盖,等 #1349 开关落地)。
+# 按行可靠度(Q8):confirmed / probable 两档;融合侧经 #1349 的
+# per_row_reliability 开关按行读取(本源声明 True,probable 行 0.55 生效)。
 _LEVEL_RELIABILITY = {"confirmed": 0.70, "probable": 0.55}
 # 原生置信度(Q24,照抄上游 STIX,2026-12-18 实测)。
 _LEVEL_CONFIDENCE = {"confirmed": 85, "probable": 50}
@@ -239,8 +238,11 @@ class OffensiveAgencySource(Source):
                  "external_only": 0, "bad_dates": 0, "reversed_dates": 0,
                  "bad_level": 0}
         unknown_slugs: set[str] = set()
-        with open(self._path, "r", encoding="utf-8") as f:
-            for lineno, line in enumerate(f, 1):
+        # 按 bytes 读、json.loads(bytes):与守卫前置的基类解码口径
+        # (errors="replace")对齐——字符串值里混进非法字节时守卫放行,
+        # 这里逐字解码会在重建半路抛 UnicodeDecodeError(P2-5)。
+        with open(self._path, "rb") as f:
+            for line in f:
                 line = line.strip()
                 if not line:
                     continue
@@ -304,9 +306,15 @@ class OffensiveAgencySource(Source):
                         continue
                     slug = str(agent.get("slug") or "").strip()
                     name = str(agent.get("name") or "").strip()
-                    display = name or slug or "unknown-agent"
+                    # 显示名稳定(§3.3):表值优先,上游改 name 不牵动显示;
+                    # 表外 slug 用上游 name,name 缺失落 slug
+                    display = AGENT_NAMES.get(slug) or name or slug \
+                        or "unknown-agent"
                     if slug and slug not in AGENT_NAMES:
                         unknown_slugs.add(slug)
+                    tags = ["exposed-instance", "offensive-agency"]
+                    if slug:
+                        tags.append(slug)
                     ports = sorted({p for p in (agent.get("ports") or [])
                                     if isinstance(p, int)})
                     families = [f for f in (agent.get("families") or [])
@@ -330,7 +338,10 @@ class OffensiveAgencySource(Source):
                         extra["rdns"] = list(rdns)
                     if domains:
                         extra["domains"] = domains
-                    c2 = [c for c in (cohosting.get("c2") or [])
+                    c2_raw = cohosting.get("c2")
+                    if isinstance(c2_raw, str):   # 上游改字符串不逐字符拆
+                        c2_raw = [c2_raw]
+                    c2 = [c for c in (c2_raw or [])
                           if isinstance(c, str) and c]
                     if c2:
                         extra["cohosted_c2"] = c2
@@ -354,7 +365,7 @@ class OffensiveAgencySource(Source):
                         last_seen=last_seen,
                         confidence=_LEVEL_CONFIDENCE[level],
                         native_categories=[display],
-                        tags=["exposed-instance", "offensive-agency", slug],
+                        tags=tags,
                         extra=extra,
                     )
         total = sum(skips.values())
@@ -370,4 +381,5 @@ class OffensiveAgencySource(Source):
         for slug in sorted(unknown_slugs):
             logger.warning(
                 "offensive_agency: unknown agent slug %r not in AGENT_NAMES "
-                "— using slug as display name, rows kept", slug)
+                "— display name falls back to upstream name (or slug), "
+                "rows kept", slug)

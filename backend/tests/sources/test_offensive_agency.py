@@ -2,10 +2,10 @@
 
 夹具纪律(#1350 Q26):6–8 行实抓行逐字拷进测试保形状,``ip`` 换成文档段
 地址(192.0.2.0/24、198.51.100.0/24、203.0.113.0/24、2001:db8::/32),
-``links`` 同步改;容错面用合成行并就地标注「合成」。每行常量后注释
-记原快照地址。按行可靠度(Q8)confirmed 0.70 / probable 0.55 写在行里;
-融合侧读路径(#1349 开关)合入前 probable 读回整源表值——那条断言放
-最后,开关合入前红是预期。
+``links`` 同步改;rDNS / 关联域名 / 簇标签一并用文档名,不留真实被列
+主机痕迹(原地址对照表在文档仓工作日志)。按行可靠度(Q8)confirmed
+0.70 / probable 0.55 写在行里;融合侧经 #1349 的 per_row_reliability
+开关按行读取,probable 行融合以行内 0.55 计。
 """
 from __future__ import annotations
 
@@ -25,16 +25,16 @@ ENV_SWITCH = "IP_RADAR_INFRA_NOISE_FILTER"
 
 # ── 实抓夹具(2026-12-18 快照逐字,仅 ip 与 links 换文档段地址)──
 
-R_ARTEX = '{"active": true, "agents": [{"families": ["favicon", "onyphe", "title"], "level": "confirmed", "name": "ARTEX", "ports": [443], "slug": "artex"}], "clusters": [], "cohosting": {"c2": [], "classes": []}, "domains": [{"agents": {"artex": "confirmed"}, "name": "artex.zollo.net"}], "first_seen": "2026-12-17", "ip": "192.0.2.1", "last_seen": "2026-12-17", "links": {"html": "/host/192.0.2.1", "self": "/api/v1/hosts/192.0.2.1"}, "network": {"asn": "AS7018", "country": "US", "kind": "hosting", "org": "AT&T Enterprises, LLC", "rdns": ["adsl-99-69-4-53.dsl.sfldmi.sbcglobal.net"]}, "sources": ["ctiurl"]}'  # 原地址 99.69.4.53
-R_PROBABLE = '{"active": true, "agents": [{"families": ["header"], "level": "probable", "name": "ARTEX", "ports": [18080], "slug": "artex"}], "clusters": ["artex-ruoji6-basic"], "cohosting": {"c2": [], "classes": ["Database", "FTP Server"]}, "domains": [], "first_seen": "2026-12-03", "ip": "192.0.2.2", "last_seen": "2026-12-17", "links": {"html": "/host/192.0.2.2", "self": "/api/v1/hosts/192.0.2.2"}, "network": {"asn": "AS26496", "country": "SG", "kind": "hosting", "org": "GoDaddy.com, LLC", "rdns": ["209.91.74.97.host.secureserver.net"]}, "sources": ["ctiscan"]}'  # 原地址 97.74.91.209
-R_MULTI = '{"active": true, "agents": [{"families": ["cert", "favicon", "page"], "level": "confirmed", "name": "CyberStrikeAI", "ports": [8080], "slug": "cyberstrikeai"}, {"families": ["operator"], "level": "probable", "name": "HexStrike AI", "ports": [8080], "slug": "hexstrike"}], "clusters": [], "cohosting": {"c2": [], "classes": ["Printer"]}, "domains": [], "first_seen": "2026-11-26", "ip": "198.51.100.7", "last_seen": "2026-12-17", "links": {"html": "/host/198.51.100.7", "self": "/api/v1/hosts/198.51.100.7"}, "network": {"asn": "AS139659", "country": "HK", "kind": "hosting", "org": "LUCIDACLOUD LIMITED", "rdns": ["85-189-88-127.abl.mops2.co.uk"]}, "sources": ["ctiscan", "external"]}'  # 原地址 85.189.88.127
-R_C2 = '{"active": true, "agents": [{"families": ["cert", "favicon", "title"], "level": "confirmed", "name": "PentAGI", "ports": [8443], "slug": "pentagi"}], "clusters": [], "cohosting": {"c2": ["Vshell"], "classes": ["C2"]}, "domains": [], "first_seen": "2026-10-22", "ip": "203.0.113.9", "last_seen": "2026-12-17", "links": {"html": "/host/203.0.113.9", "self": "/api/v1/hosts/203.0.113.9"}, "network": {"asn": "AS37963", "country": "CN", "kind": "hosting", "org": "Hangzhou Alibaba Advertising Co.,Ltd.", "rdns": []}, "sources": ["ctiscan", "external"]}'  # 原地址 8.133.160.110
-R_V6_ARTEX = '{"active": true, "agents": [{"families": ["favicon", "onyphe", "title"], "level": "confirmed", "name": "ARTEX", "ports": [80], "slug": "artex"}], "clusters": [], "cohosting": {"c2": [], "classes": []}, "domains": [], "first_seen": "2026-12-14", "ip": "2001:db8::190c", "last_seen": "2026-12-15", "links": {"html": "/host/2001:db8::190c", "self": "/api/v1/hosts/2001:db8::190c"}, "network": {"asn": "AS16276", "country": "US", "kind": "cloud", "org": "OVH SAS", "rdns": ["vps-3ae0d7f9.vps.ovh.us"]}, "sources": ["ctiscan"]}'  # 原地址 2604:2dc0:202:300::190c
-R_V6_BUGTRACE = '{"active": true, "agents": [{"families": ["api"], "level": "confirmed", "name": "BugTraceAI", "ports": [8000], "slug": "bugtraceai"}], "clusters": [], "cohosting": {"c2": [], "classes": ["Database", "Printer"]}, "domains": [], "first_seen": "2026-12-13", "ip": "2001:db8::1", "last_seen": "2026-12-13", "links": {"html": "/host/2001:db8::1", "self": "/api/v1/hosts/2001:db8::1"}, "network": {"asn": "AS24961", "country": "NL", "kind": "hosting", "org": "WIIT AG", "rdns": []}, "sources": ["ctiscan"]}'  # 原地址 2001:4ba0:ffeb:bd::1
-R_NULLNET = '{"active": true, "agents": [{"families": ["favicon", "onyphe", "title"], "level": "confirmed", "name": "ARTEX", "ports": [8000], "slug": "artex"}], "clusters": [], "cohosting": {"c2": [], "classes": []}, "domains": [], "first_seen": "2026-12-15", "ip": "203.0.113.119", "last_seen": "2026-12-15", "links": {"html": "/host/203.0.113.119", "self": "/api/v1/hosts/203.0.113.119"}, "network": {"asn": null, "country": "UA", "kind": "hosting", "org": null, "rdns": []}, "sources": ["ctiscan"]}'  # 原地址 89.19.58.119(asn/org 双 null 行)
-R_CDN = '{"active": true, "agents": [{"families": ["favicon", "onyphe", "title"], "level": "confirmed", "name": "ARTEX", "ports": [9443], "slug": "artex"}], "clusters": [], "cohosting": {"c2": [], "classes": []}, "domains": [{"agents": {"artex": "confirmed"}, "name": "artex.noteduco342.ir"}], "first_seen": "2026-12-02", "ip": "203.0.113.201", "last_seen": "2026-12-17", "links": {"html": "/host/203.0.113.201", "self": "/api/v1/hosts/203.0.113.201"}, "network": {"asn": "AS215439", "country": "NL", "kind": "cdn", "org": "PLAY2GO INTERNATIONAL LIMITED", "rdns": []}, "sources": ["ctiscan", "external"]}'  # 原地址 31.77.149.14
-R_EXT_ONLY = '{"active": true, "agents": [{"families": ["favicon", "title"], "level": "confirmed", "name": "ARTEX", "ports": [8787], "slug": "artex"}], "clusters": [], "cohosting": {"c2": [], "classes": []}, "domains": [], "first_seen": "2026-12-15", "ip": "203.0.113.83", "last_seen": "2026-12-15", "links": {"html": "/host/203.0.113.83", "self": "/api/v1/hosts/203.0.113.83"}, "network": {"asn": "AS45090", "country": "CN", "kind": "hosting", "org": "Shenzhen Tencent Computer Systems Company Limited", "rdns": []}, "sources": ["external"]}'  # 原地址 49.233.142.83
-R_V6_EXT = '{"active": true, "agents": [{"families": ["deploy", "favicon", "page", "title"], "level": "confirmed", "name": "Cairn", "ports": [8000], "slug": "cairn"}], "clusters": [], "cohosting": {"c2": [], "classes": []}, "domains": [], "first_seen": "2026-12-13", "ip": "2001:db8::c401", "last_seen": "2026-12-13", "links": {"html": "/host/2001:db8::c401", "self": "/api/v1/hosts/2001:db8::c401"}, "network": {"asn": "AS17621", "country": "CN", "kind": "hosting", "org": "China Unicom Shanghai network", "rdns": []}, "sources": ["external"]}'  # 原地址 2408:820c:2a:2001:10a8:2f99:cbcf:c401
+R_ARTEX = '{"active": true, "agents": [{"families": ["favicon", "onyphe", "title"], "level": "confirmed", "name": "ARTEX", "ports": [443], "slug": "artex"}], "clusters": [], "cohosting": {"c2": [], "classes": []}, "domains": [{"agents": {"artex": "confirmed"}, "name": "agent-1.example.com"}], "first_seen": "2026-12-17", "ip": "192.0.2.1", "last_seen": "2026-12-17", "links": {"html": "/host/192.0.2.1", "self": "/api/v1/hosts/192.0.2.1"}, "network": {"asn": "AS7018", "country": "US", "kind": "hosting", "org": "AT&T Enterprises, LLC", "rdns": ["host-192-0-2-1.example.net"]}, "sources": ["ctiurl"]}'
+R_PROBABLE = '{"active": true, "agents": [{"families": ["header"], "level": "probable", "name": "ARTEX", "ports": [18080], "slug": "artex"}], "clusters": ["cluster-example"], "cohosting": {"c2": [], "classes": ["Database", "FTP Server"]}, "domains": [], "first_seen": "2026-12-03", "ip": "192.0.2.2", "last_seen": "2026-12-17", "links": {"html": "/host/192.0.2.2", "self": "/api/v1/hosts/192.0.2.2"}, "network": {"asn": "AS26496", "country": "SG", "kind": "hosting", "org": "GoDaddy.com, LLC", "rdns": ["host-192-0-2-2.example.net"]}, "sources": ["ctiscan"]}'
+R_MULTI = '{"active": true, "agents": [{"families": ["cert", "favicon", "page"], "level": "confirmed", "name": "CyberStrikeAI", "ports": [8080], "slug": "cyberstrikeai"}, {"families": ["operator"], "level": "probable", "name": "HexStrike AI", "ports": [8080], "slug": "hexstrike"}], "clusters": [], "cohosting": {"c2": [], "classes": ["Printer"]}, "domains": [], "first_seen": "2026-11-26", "ip": "198.51.100.7", "last_seen": "2026-12-17", "links": {"html": "/host/198.51.100.7", "self": "/api/v1/hosts/198.51.100.7"}, "network": {"asn": "AS139659", "country": "HK", "kind": "hosting", "org": "LUCIDACLOUD LIMITED", "rdns": ["host-198-51-100-7.example.net"]}, "sources": ["ctiscan", "external"]}'
+R_C2 = '{"active": true, "agents": [{"families": ["cert", "favicon", "title"], "level": "confirmed", "name": "PentAGI", "ports": [8443], "slug": "pentagi"}], "clusters": [], "cohosting": {"c2": ["Vshell"], "classes": ["C2"]}, "domains": [], "first_seen": "2026-10-22", "ip": "203.0.113.9", "last_seen": "2026-12-17", "links": {"html": "/host/203.0.113.9", "self": "/api/v1/hosts/203.0.113.9"}, "network": {"asn": "AS37963", "country": "CN", "kind": "hosting", "org": "Hangzhou Alibaba Advertising Co.,Ltd.", "rdns": []}, "sources": ["ctiscan", "external"]}'
+R_V6_ARTEX = '{"active": true, "agents": [{"families": ["favicon", "onyphe", "title"], "level": "confirmed", "name": "ARTEX", "ports": [80], "slug": "artex"}], "clusters": [], "cohosting": {"c2": [], "classes": []}, "domains": [], "first_seen": "2026-12-14", "ip": "2001:db8::190c", "last_seen": "2026-12-15", "links": {"html": "/host/2001:db8::190c", "self": "/api/v1/hosts/2001:db8::190c"}, "network": {"asn": "AS16276", "country": "US", "kind": "cloud", "org": "OVH SAS", "rdns": ["vps-example.example.net"]}, "sources": ["ctiscan"]}'
+R_V6_BUGTRACE = '{"active": true, "agents": [{"families": ["api"], "level": "confirmed", "name": "BugTraceAI", "ports": [8000], "slug": "bugtraceai"}], "clusters": [], "cohosting": {"c2": [], "classes": ["Database", "Printer"]}, "domains": [], "first_seen": "2026-12-13", "ip": "2001:db8::1", "last_seen": "2026-12-13", "links": {"html": "/host/2001:db8::1", "self": "/api/v1/hosts/2001:db8::1"}, "network": {"asn": "AS24961", "country": "NL", "kind": "hosting", "org": "WIIT AG", "rdns": []}, "sources": ["ctiscan"]}'
+R_NULLNET = '{"active": true, "agents": [{"families": ["favicon", "onyphe", "title"], "level": "confirmed", "name": "ARTEX", "ports": [8000], "slug": "artex"}], "clusters": [], "cohosting": {"c2": [], "classes": []}, "domains": [], "first_seen": "2026-12-15", "ip": "203.0.113.119", "last_seen": "2026-12-15", "links": {"html": "/host/203.0.113.119", "self": "/api/v1/hosts/203.0.113.119"}, "network": {"asn": null, "country": "UA", "kind": "hosting", "org": null, "rdns": []}, "sources": ["ctiscan"]}'
+R_CDN = '{"active": true, "agents": [{"families": ["favicon", "onyphe", "title"], "level": "confirmed", "name": "ARTEX", "ports": [9443], "slug": "artex"}], "clusters": [], "cohosting": {"c2": [], "classes": []}, "domains": [{"agents": {"artex": "confirmed"}, "name": "agent-2.example.com"}], "first_seen": "2026-12-02", "ip": "203.0.113.201", "last_seen": "2026-12-17", "links": {"html": "/host/203.0.113.201", "self": "/api/v1/hosts/203.0.113.201"}, "network": {"asn": "AS215439", "country": "NL", "kind": "cdn", "org": "PLAY2GO INTERNATIONAL LIMITED", "rdns": []}, "sources": ["ctiscan", "external"]}'
+R_EXT_ONLY = '{"active": true, "agents": [{"families": ["favicon", "title"], "level": "confirmed", "name": "ARTEX", "ports": [8787], "slug": "artex"}], "clusters": [], "cohosting": {"c2": [], "classes": []}, "domains": [], "first_seen": "2026-12-15", "ip": "203.0.113.83", "last_seen": "2026-12-15", "links": {"html": "/host/203.0.113.83", "self": "/api/v1/hosts/203.0.113.83"}, "network": {"asn": "AS45090", "country": "CN", "kind": "hosting", "org": "Shenzhen Tencent Computer Systems Company Limited", "rdns": []}, "sources": ["external"]}'
+R_V6_EXT = '{"active": true, "agents": [{"families": ["deploy", "favicon", "page", "title"], "level": "confirmed", "name": "Cairn", "ports": [8000], "slug": "cairn"}], "clusters": [], "cohosting": {"c2": [], "classes": []}, "domains": [], "first_seen": "2026-12-13", "ip": "2001:db8::c401", "last_seen": "2026-12-13", "links": {"html": "/host/2001:db8::c401", "self": "/api/v1/hosts/2001:db8::c401"}, "network": {"asn": "AS17621", "country": "CN", "kind": "hosting", "org": "China Unicom Shanghai network", "rdns": []}, "sources": ["external"]}'
 
 # kept 行(v4 5 址 + v6 2 址);v4 键数 = rebuild() 返回值
 KEEP_ROWS = [R_ARTEX, R_PROBABLE, R_MULTI, R_C2, R_V6_ARTEX, R_V6_BUGTRACE,
@@ -96,6 +96,26 @@ def test_class_attributes(tmp_path: Path):
     assert s.single_timestamp_means == "first_seen"
 
 
+def test_guard_threshold_defaults():
+    # 缺省值钉住(回退法各证过一次红):改任何一个数都应红
+    assert OffensiveAgencySource.MIN_ROWS == 1_000
+    assert OffensiveAgencySource.MAX_ROWS == 25_000
+    assert OffensiveAgencySource.DATE_TOLERANCE_DAYS == 1
+
+
+def test_ipv6_normalization(tmp_path: Path):
+    # §6 第 19 条:大写 / 展开写法进来,地址串落规范形(ipaddress 规范化)
+    row = json.loads(R_V6_BUGTRACE)
+    row["ip"] = "2001:0DB8:0000:0000:0000:0000:0000:0001"
+    _write_feed(tmp_path, KEEP_ROWS + [json.dumps(row)])
+    s = OffensiveAgencySource(data_dir=tmp_path)
+    assert s.rebuild() == V4_KEYS
+    assert s._count6 == V6_KEYS
+    recs = s.query("2001:db8::1")
+    assert len(recs) == 1                       # 与规范形那条同键合并
+    assert recs[0]["native_categories"] == ["BugTraceAI"]
+
+
 def test_default_download_and_guard_override():
     from ipdb._source_base import Source
     assert OffensiveAgencySource.download is Source.download
@@ -126,8 +146,8 @@ def test_confirmed_row_evidence_shape(tmp_path: Path):
     assert extra["asn"] == "AS7018"
     assert extra["as_org"] == "AT&T Enterprises, LLC"
     assert extra["country"] == "US"
-    assert extra["rdns"] == ["adsl-99-69-4-53.dsl.sfldmi.sbcglobal.net"]
-    assert extra["domains"] == ["artex.zollo.net"]
+    assert extra["rdns"] == ["host-192-0-2-1.example.net"]
+    assert extra["domains"] == ["agent-1.example.com"]
     assert extra["upstream_sources"] == ["ctiurl"]
     assert extra["source_url"] == "https://www.offensive.agency/host/192.0.2.1"
 
@@ -176,7 +196,7 @@ def test_domains_scoped_to_agent_slug(tmp_path: Path):
     s.rebuild()
     recs = s.query("192.0.2.1")
     by_cat = {r["native_categories"][0]: r for r in recs}
-    assert by_cat["ARTEX"]["extra"]["domains"] == ["artex.zollo.net"]
+    assert by_cat["ARTEX"]["extra"]["domains"] == ["agent-1.example.com"]
     assert by_cat["HexStrike AI"]["extra"]["domains"] == ["hexstrike.example.com"]
 
 
@@ -210,6 +230,7 @@ def test_no_malware_name_no_comment_no_std_slots(tmp_path: Path):
             assert "country_code" not in r
             assert "asn" not in r              # 标准槽(int 型)不写
             assert "as_name" not in r
+            assert "clusters" not in r["extra"]  # Q26:簇标签像归属判断,不写
 
 
 # ── 过滤(Q9)──
@@ -233,40 +254,70 @@ def test_external_only_dropped_mixed_kept(tmp_path: Path, caplog):
     assert s.query("198.51.100.7")
 
 
-def test_inactive_row_skipped(tmp_path: Path):
+def test_inactive_row_skipped(tmp_path: Path, caplog):
+    # 换一个没用过的地址:同址同内容会被基类去重,失去判别力(P1-1)
     row = json.loads(R_ARTEX)
     row["active"] = False
+    row["ip"] = "198.51.100.61"
+    row["links"]["html"] = "/host/198.51.100.61"
+    row["links"]["self"] = "/api/v1/hosts/198.51.100.61"
     s = _build(tmp_path)
     _write_feed(tmp_path, KEEP_ROWS + [json.dumps(row)])
     s = OffensiveAgencySource(data_dir=tmp_path)
-    assert s.rebuild() == V4_KEYS              # 不出键、不牵连好行
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.offensive_agency"):
+        assert s.rebuild() == V4_KEYS          # 不出键、不牵连好行
+    assert not s.query("198.51.100.61")
+    assert any("inactive=1" in rec.message for rec in caplog.records)
 
 
-def test_unknown_level_agent_skipped(tmp_path: Path):
+def test_unknown_level_agent_skipped(tmp_path: Path, caplog):
     row = json.loads(R_ARTEX)
     row["agents"].append({"slug": "future-agent", "name": "Future Agent",
                           "level": "suspected", "ports": [80],
                           "families": []})     # 合成:档位不在两档内
     _write_feed(tmp_path, KEEP_ROWS + [json.dumps(row)])
     s = OffensiveAgencySource(data_dir=tmp_path)
-    recs = s.query("192.0.2.1") if s.rebuild() == V4_KEYS else []
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.offensive_agency"):
+        assert s.rebuild() == V4_KEYS
+    recs = s.query("192.0.2.1")
     assert len(recs) == 1                      # 只有 ARTEX 条目出证据
+    assert any("bad_level=1" in rec.message for rec in caplog.records)
 
 
 def test_unknown_slug_falls_back_with_warning(tmp_path: Path, caplog):
+    # name 给非空值:显示名链是「表值 → 上游 name → slug」,表外 slug
+    # 没有表值 → 用上游 name,name 缺失才落 slug(两条断言把「用 name」
+    # 与「用 slug」分开钉,谁改了链序都会红)
     row = json.loads(R_ARTEX)
-    row["agents"] = [{"slug": "zzz-future-agent", "name": "",
+    row["agents"] = [{"slug": "zzz-future-agent", "name": "ZZZ Future Agent",
                       "level": "confirmed", "ports": [80], "families": []}]
     row["ip"] = "198.51.100.42"                # 合成:新 slug 行
     row["links"]["html"] = "/host/198.51.100.42"
-    _write_feed(tmp_path, KEEP_ROWS + [json.dumps(row)])
+    noname = json.loads(R_ARTEX)
+    noname["agents"] = [{"slug": "yyy-future-agent", "name": "",
+                         "level": "confirmed", "ports": [80], "families": []}]
+    noname["ip"] = "198.51.100.43"
+    noname["links"]["html"] = "/host/198.51.100.43"
+    _write_feed(tmp_path, KEEP_ROWS + [json.dumps(row), json.dumps(noname)])
     s = OffensiveAgencySource(data_dir=tmp_path)
     with caplog.at_level(logging.WARNING,
                          logger="ipdb._sources.offensive_agency"):
-        assert s.rebuild() == V4_KEYS + 1
-    recs = s.query("198.51.100.42")
-    assert recs[0]["native_categories"] == ["zzz-future-agent"]   # 回落成 slug
+        assert s.rebuild() == V4_KEYS + 2
+    assert s.query("198.51.100.42")[0]["native_categories"] == [
+        "ZZZ Future Agent"]                    # 表外 slug:显示上游 name
+    assert s.query("198.51.100.43")[0]["native_categories"] == [
+        "yyy-future-agent"]                    # name 缺失:回落成 slug
     assert any("zzz-future-agent" in rec.message for rec in caplog.records)
+
+
+def test_known_slug_display_name_stable(tmp_path: Path):
+    # §3.3 显示名稳定:上游改 name 不牵动显示,表值优先(P2-2)
+    row = json.loads(R_ARTEX)
+    row["agents"][0]["name"] = "Renamed By Upstream"
+    _write_feed(tmp_path, [json.dumps(row)])
+    s = OffensiveAgencySource(data_dir=tmp_path)
+    s.rebuild()
+    assert s.query("192.0.2.1")[0]["native_categories"] == ["ARTEX"]
 
 
 def test_date_rules(tmp_path: Path):
@@ -371,6 +422,9 @@ def test_validate_row_floor_ceiling_shrink(tmp_path: Path):
     s.MAX_ROWS = 50
     assert "shrink guard" in s.validate_content(
         "".join(l + "\n" for l in KEEP_ROWS[:3]))
+    # 边界:新行数 × 2 == 旧行数 → 放行(守卫是严格小于才拒)
+    assert s.validate_content(
+        "".join(l + "\n" for l in KEEP_ROWS[:4])) is None
 
 
 def test_validate_date_tolerance(tmp_path: Path):
@@ -452,14 +506,18 @@ def test_rebuild_health_and_reload(tmp_path: Path):
     assert len(s2.query("2001:db8::190c")) == 1
 
 
-def test_infra_noise_filter_excludes_curated(tmp_path: Path, monkeypatch):
+def test_infra_noise_filter_excludes_curated(tmp_path: Path, monkeypatch, caplog):
     monkeypatch.setenv(ENV_SWITCH, "1")
     row = json.loads(R_ARTEX); row["ip"] = "8.8.8.8"    # 合成:curated 名单地址
     row["links"]["html"] = "/host/8.8.8.8"
     _write_feed(tmp_path, KEEP_ROWS + [json.dumps(row)])
     s = OffensiveAgencySource(data_dir=tmp_path)
-    assert s.rebuild() == V4_KEYS              # curated 地址被挡在库外
+    with caplog.at_level(logging.INFO, logger="ipdb._sources._infra_filter"):
+        assert s.rebuild() == V4_KEYS          # curated 地址被挡在库外
     assert not s.query("8.8.8.8")
+    # §6 第 29 条:排除有日志留痕(计数 + 条目明文)
+    assert any("excluded 1 curated-infra entries" in rec.message
+               and "8.8.8.8" in rec.message for rec in caplog.records)
 
 
 # ── 清单 ──
