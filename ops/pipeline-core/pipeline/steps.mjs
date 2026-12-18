@@ -561,7 +561,7 @@ async function CLOSE(def, ctx) { // 书挡步:存在性校验(闭合双层的外
 // replay 恒零外发),RETRO 摘要行由 RETRO 步读本工件计数(出口③)。
 async function ANCHOR_SWEEP(def, ctx) {
   const r = await anchorSweepCli();
-  // #1341 返工 P2-2:原子写收编(文本形保字节:锚巡检工件历史缩进=1 空格,writeJsonAtomic 是 2 空格,不能换)
+  // #1341 返工 P2-1:原子写收编(文本形保字节:锚巡检工件历史缩进=1 空格,writeJsonAtomic 是 2 空格,不能换)
   writeFileAtomic(path.join(ctx.dir, A.ANCHOR_SWEEP),
     r.ok ? `${JSON.stringify(r.d, null, 1)}\n` : `${JSON.stringify(r.env, null, 1)}\n`);
   ctx.state.finding_exits = await runFindingExits({ roundId: ctx.roundId, sweepD: r.ok ? r.d : null, dir: ctx.dir,

@@ -1,5 +1,5 @@
 // artifact-write.test.mjs — #1341 轮工件原子写/宽容读单源契约面(ops/pipeline-core/artifact-write.mjs)。
-// 钉四律:①写 tmp 阶段抛异常 → 旧目标字节原样、目标名下无撕口件、目录不留 .tmp;
+// 钉六律:①写 tmp 阶段抛异常 → 旧目标字节原样、目标名下无撕口件、目录不留 .tmp;
 // ②旧目标在场但坏 JSON → 改名 .corrupt.<UTC 时间戳> 保留(字节与原坏件相同)、stderr 一行、
 // 新件完整可解析;③tmp 名不带 PID——同轮重写就覆盖旧 tmp(同路径串行写,无并发合法形态);
 // ④宽容读:坏 JSON 打一行 stderr 回 null,缺席静默 null。round-state/round-report 接线面由
