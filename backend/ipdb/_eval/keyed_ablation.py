@@ -126,7 +126,9 @@ def _cell_readings(snap_all_k: dict, snap_off_k: dict, candidate: str) -> dict:
     """一格(候选源 × 键型)的五列读数(#1030 §1.3 表 + 任务书订正)。
 
     输入 = 该键型语料键切片后的两份快照(P1-1:分子跨键型、分母单
-    键型,不许原样调 metrics.mc——先切子快照再算)。"""
+    键型,不许原样调 metrics.mc——先切子快照再算)。accusation_lost
+    用 metrics.pairs,数的是全部 classification 对,不只指控对(与
+    IP 侧 MC 同口径,#1030;E3 解读时注意名字偏宽,#1421 评审 P3-1)。"""
     pairs_all = pairs(snap_all_k)
     pairs_off = pairs(snap_off_k)
     lost = len(pairs_all - pairs_off)
@@ -208,8 +210,14 @@ def run_keyed_ablation(registry, *, asof=None,
                 {k: snap_off[k] for k in kind_keys},
                 name)
             readings["n_keys"] = len(kind_keys)
-            readings["source_accused_keys"] = len(
-                state_by_name[name]["kinds"].get(kind, {}))
+            cell = state_by_name[name]["kinds"].get(kind, {})
+            # source_cell_keys = 该格全部键数(#1421 评审 P2-1:原名
+            # source_accused_keys 名不副实,记的是整格不是指控);
+            # source_accused_keys 补回真指控键数。schema 未被 E3 接线,
+            # 版本号不变。
+            readings["source_cell_keys"] = len(cell)
+            readings["source_accused_keys"] = sum(
+                1 for a in cell.values() if a["accused"])
             readings["reconcile"] = state["reconcile"]
             if state["reconcile"] == "incomplete":      # 门 ⑥:对账在前,
                 readings["incomplete"] = True           # 不平格显式带标记

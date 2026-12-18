@@ -23,6 +23,8 @@ NOW = 1767225600          # 2026-01-01 00:00:00 UTC(epoch 秒,同记分卡样本
 K1 = "only-tf.example"            # 只有 threatfox 点名
 K2 = "tf-uh.example"              # threatfox + urlhaus(同发布者 abuse.ch)
 K3 = "tf-tw.example"              # threatfox + tweetfeed(r=0.50 零权)
+K4 = "md5:0123456789abcdef0123456789abcdef"   # 只有 urlhaus 点名(哈希型,
+                                              # P2-2 钉「先切单键型」)
 CTYPE = "c2-server"
 
 
@@ -32,7 +34,7 @@ def _ev(source_default_rel=0.9):
 
 
 def _make_src(dir_path, name, rows):
-    """带键库的假源:证据索引真落库(collect_pool 面)+ query_key 回同一
+    """带键的假源:证据索引真落库(collect_pool 面)+ query_key 回同一
     批内存行(Registry.lookup_key 面,_FakeSrc 不是 SourceBase 没有那段)。"""
     from pathlib import Path
     dir_path = Path(dir_path)
@@ -59,7 +61,7 @@ def trio_plane():
     with tempfile.TemporaryDirectory() as tmp:
         tf = _make_src(f"{tmp}/tf", "threatfox",
                        [(K1, _ev()), (K2, _ev()), (K3, _ev())])
-        uh = _make_src(f"{tmp}/uh", "urlhaus", [(K2, _ev())])
+        uh = _make_src(f"{tmp}/uh", "urlhaus", [(K2, _ev()), (K4, _ev())])
         tw = _make_src(f"{tmp}/tw", "tweetfeed", [(K3, _ev(0.5))])
         reg.install_sources([tf, uh, tw])
         old = reg.disabled_names()
@@ -100,6 +102,30 @@ def test_fixture_three_keys(trio_plane):
     # K2 关掉 threatfox 后 urlhaus 仍指控:不进 only_key_named(=1 只数 K1)
     # tweetfeed r=0.50 零权:K3 的印证增益对 threatfox 候选同样为 0
     assert _cell(res, "tweetfeed")["corroboration_gain"] == 0
+
+
+# ── 先切单键型(#1421 评审 P2-2):分子跨键型、分母单键型 ──────────
+
+
+def test_cell_readings_slice_by_kind(trio_plane):
+    """K4 哈希键只被 urlhaus 点名:关 urlhaus 后 domain 格 accusation_lost
+    必须为 0(threatfox 仍指控 K2),md5 格必须 > 0(K4 无第二源)。若
+    _cell_readings 改回拿整份快照算比率,md5 的损失会渗进 domain 行,
+    两条断言任一被破坏即红。accusation_lost 用 metrics.pairs,数的是
+    全部 classification 对(不只指控对,与 IP 侧 MC 同口径,#1030)。"""
+    res = _run()
+    assert _cell(res, "urlhaus", "domain")["accusation_lost"] == 0
+    assert _cell(res, "urlhaus", "md5")["accusation_lost"] > 0
+
+
+# ── 池吃禁用态(#1421 评审 P1-2:CLI 传 registry 模块,不传 namespace)──
+
+
+def test_disabled_source_excluded_from_pool_and_candidates(trio_plane):
+    reg.set_disabled(reg.disabled_names() | {"tweetfeed"})
+    res = _run()
+    assert "tweetfeed" not in res["pool"]
+    assert all(c["source"] != "tweetfeed" for c in res["candidates"])
 
 
 # ── 门 ⑦:整表替换 vs 原地改(P2-1 防呆)──────────────────────
