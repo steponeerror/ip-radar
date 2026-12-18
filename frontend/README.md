@@ -23,4 +23,4 @@ Run all commands from `frontend/`:
 
 ## Tests
 
-Tests live in `__tests__/` folders beside the source they cover (a few sit next to the file), as `*.test.ts` or `*.test.tsx` files. vitest runs them in jsdom. Run a single file with `npx vitest run src/tasks/__tests__/TaskProvider.test.tsx`, replacing the path with the file you want.
+Tests live in `__tests__/` folders beside the source they cover (one sits next to the file), as `*.test.ts` or `*.test.tsx` files. Vitest runs them in jsdom. Run a single file with `npx vitest run src/tasks/__tests__/TaskProvider.test.tsx`, replacing the path with the file you want.
