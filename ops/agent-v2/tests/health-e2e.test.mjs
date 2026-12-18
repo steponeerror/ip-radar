@@ -946,6 +946,10 @@ test("#490 批内账户级限流:败者记 unresolved(原因写明账户级),同
   overrideSynth(fxDir, 0, 1, 1); // 深验计数对齐:1 refuted(bdef)+1 unresolved(cins)
   const storage = await openNodeSqliteStorage(path.join(w.tmp, "t.sqlite"));
   const context = BACKGROUND_CONTEXT;
+  // #1370:tee stderr,钉「深查 k/n:cins → 失败」回收行(修前只有放出行没有回收行)
+  const errLines = [];
+  const realErrWrite = process.stderr.write;
+  process.stderr.write = (chunk, ...rest) => { errLines.push(String(chunk)); return realErrWrite.call(process.stderr, chunk, ...rest); };
   try {
     const harness = await healthHarness(storage, context);
     try {
@@ -967,8 +971,11 @@ test("#490 批内账户级限流:败者记 unresolved(原因写明账户级),同
       assert.equal(jsonOf(path.join(w.roundDir, "09-budget.json")).readings.model_calls, 4, "轮累计=TRIAGE+DEEP×2(败者也计)+SYNTH");
       const env = outcome.result.envelope;
       assert.equal(env.pipeline.stages.find((s) => s.name === "DEEP").status, "degraded", "DEEP 相位=degraded");
+      const failLine = errLines.find((l) => /\[v2-health\] 深查 \d+\/\d+:.*ci-badguys\.txt → 失败/.test(l));
+      assert.ok(failLine, `败者有回收行(修前只有放出行):${JSON.stringify(errLines.filter((l) => l.includes("深查")))}`);
     } finally { await harness.close(context); }
   } finally {
+    process.stderr.write = realErrWrite;
     await storage.close(context);
     w.restore();
     fs.rmSync(w.tmp, { recursive: true, force: true });

@@ -1274,6 +1274,8 @@ export const addRoundTask = defineTask({
     close: (task, runtime, context) => scriptPhase(task, runtime, context, "close"),
   },
   abort: async (task, runtime, context) => { // 中止终态留痕(discover/health mkAbort 同款)
+    // #1370:中止退出一行(SIGKILL 硬杀打不了,可接受;前缀同 faulted 写败注记的 [add:<轮号>])
+    process.stderr.write(`[add:${task.input?.roundId}] 中止于 ${task.state?.checkpoint?.phase ?? "起步前(相位未知)"}\n`);
     // #415:中止=任务终态,镜像同词 aborted(属主校验同失败出口;中止时所处相位未成=stages 不造名)。
     // 整体包进 writeAbortRoundState(discover 同形):abort handler 裸抛=任务判 faulted、aborted outcome 丢失
     if (task.state?.checkpoint) writeAbortRoundState(() => writeOwnedRoundState(buildCtx(task.input, task.state.checkpoint), "aborted"));

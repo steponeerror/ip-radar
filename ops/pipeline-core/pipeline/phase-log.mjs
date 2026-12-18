@@ -45,21 +45,29 @@ export function detailOf(name, dir) {
       if (!b) return null; // 工件在但无 buckets=没数字可抽(与缺席分族,P2-4)
       return ["fresh", "frozen", "unreachable"].filter((k) => b[k] != null).map((k) => `${k} ${b[k]}`).join(" / ") || null;
     }
+    // #1370:副工件(抑制件/幸存件)缺席也显形——句尾注明「副工件缺席或读败:<文件名>」,
+    // 与主工件缺席同族分立;不再裸「抑制 ?」把缺席与没数字混成一句(哲学②无证据即无话)
     case "VERIFY": {
       const f = path.join(dir, A.VERIFY_SURVIVORS);
       const sv = j(f);
       if (!sv) return miss(f);
+      const sf = path.join(dir, A.VERIFY_SUPPRESSED);
       const s = nOf(sv, "survivors");
-      const p = nOf(j(path.join(dir, A.VERIFY_SUPPRESSED)), "suppressed");
-      return s == null && p == null ? null : `幸存 ${s ?? "?"} / 抑制 ${p ?? "?"}`;
+      const sdoc = j(sf);
+      const p = nOf(sdoc, "suppressed");
+      const sideMiss = sdoc ? "" : `(副工件缺席或读败:${A.VERIFY_SUPPRESSED})`;
+      return s == null && p == null && !sideMiss ? null : `幸存 ${s ?? "?"} / 抑制 ${p ?? "?"}${sideMiss}`;
     }
     case "TRIAGE": {
       const f = path.join(dir, A.TRIAGE_HYPOTHESES);
       const h = j(f);
       if (!h) return miss(f);
+      const vf = path.join(dir, A.VERIFY_SURVIVORS);
       const hyp = nOf(h, "hypotheses");
-      const sur = nOf(j(path.join(dir, A.VERIFY_SURVIVORS)), "survivors");
-      return hyp == null && sur == null ? null : `看了 ${sur ?? "?"} 条异常,提出 ${hyp ?? "?"} 条假设`;
+      const vdoc = j(vf);
+      const sur = nOf(vdoc, "survivors");
+      const sideMiss = vdoc ? "" : `(副工件缺席或读败:${A.VERIFY_SURVIVORS})`;
+      return hyp == null && sur == null && !sideMiss ? null : `看了 ${sur ?? "?"} 条异常,提出 ${hyp ?? "?"} 条假设${sideMiss}`;
     }
     case "DISPATCH": {
       const f = path.join(dir, A.DISPATCH_BUNDLES);
@@ -105,7 +113,9 @@ export function detailOf(name, dir) {
       const f = path.join(dir, A.SAME_START_AUDIT);
       const d = j(f);
       if (!d) return miss(f);
-      if (d.status === "skip") return `跳过:${d.reason ?? "开关未设"}`;
+      // #1370:删 status=="skip" 分支——走不到。跳过态(开关未设)由步返回 {skipped}
+      // → logPhaseDone outcome=skipped 在拼 detail 之前提前返回(health-round.mjs #1127 注),
+      // detailOf 只在 done/gate_failed 面被调;skip 形工件按普通读面回算,不造「跳过」词
       return `碰撞源 ${d.n_collision_sources ?? 0} / 超限 ${d.n_oversize ?? 0}`;
     }
     case "SHORTLIST": {
@@ -197,5 +207,18 @@ export function logDeepVerdict({ prefix, write, k, n, hid, verdict, durS }) {
   const spawnAt = deepSpawnAt.get(key);
   deepSpawnAt.delete(key);
   const dur = durS ?? (spawnAt != null ? (Date.now() - spawnAt) / 1000 : null);
-  write(`${prefix} 深查 ${k}/${n}:${hid} → ${verdict ?? "unresolved"}${dur != null ? `,${dur.toFixed(1)}s` : ""}\n`);
+  // #1370:k=null(位次找不到,如恢复面 items 对不上号)不带序号,不编「1」——宁少说不编数
+  const seq = k != null ? ` ${k}/${n}` : "";
+  write(`${prefix} 深查${seq}:${hid} → ${verdict ?? "unresolved"}${dur != null ? `,${dur.toFixed(1)}s` : ""}\n`);
+}
+
+// DEEP 子任务失败降级的回收行(#1370:修前只有放出行没有回收行,deepSpawnAt 键悬着;
+// 与 logDeepVerdict 同源清键,k=null 同律不带序号)
+export function logDeepFail({ prefix, write, k, n, hid }) {
+  const key = `${prefix}:${hid}`;
+  const spawnAt = deepSpawnAt.get(key);
+  deepSpawnAt.delete(key);
+  const dur = spawnAt != null ? (Date.now() - spawnAt) / 1000 : null;
+  const seq = k != null ? ` ${k}/${n}` : "";
+  write(`${prefix} 深查${seq}:${hid} → 失败${dur != null ? `,${dur.toFixed(1)}s` : ""}\n`);
 }

@@ -8,7 +8,7 @@
 // 首版 17 撞 abort-round.mjs 的 round_not_found,返工 M2 改 18)。
 // 薄壳依赖闭集(#583):本模块只许 import db-path.mjs 与 node: 内置,不背引擎面。
 //
-// 轮号形状律(P2-5,run-health.mjs:33 / run-discover.mjs:75 校验同式):`YYYY-MM-DD-HHMM-<type>`,
+// 轮号形状律(P2-5;run-health-cli.mjs runHealthRound / run-discover-cli.mjs runDiscoverRound 准入段校验同式;#1370:代码迁 cli 后旧文件行号引用作废,改指函数):`YYYY-MM-DD-HHMM-<type>`,
 // UTC 分钟戳(容器本地=UTC,`date -u` 同钟;报告件名换算律不变)。本模块不改形状,只改
 // 「什么时候生成」。
 import fs from "node:fs";
@@ -17,7 +17,7 @@ import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { ROOT } from "./db-path.mjs"; // 仓根(与 db-path.resolveDbPath 缺省链同源;薄壳闭集内)
 
-// 轮型闭集:cron 两条脚本只起健康/发现两轮(abort-round.mjs:45 同闭集判例;add/evolve
+// 轮型闭集:cron 两条脚本只起健康/发现两轮(abort-round.mjs abortRound 的形状正则同闭集判例;#1370:旧行号引用作废改函数名;add/evolve
 // 轮不走 cron 面不开放模板)。
 export const ROUND_ID_TYPES = ["health", "discover"];
 
