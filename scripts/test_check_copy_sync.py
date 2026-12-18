@@ -111,6 +111,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "ops.pending.closeRecovered.consequence": "只关单——不停用源 does NOT disable sources；仅处理两族 tickets",
         "result.relations.status.off": "解析器未配置",
         "csvExport.truncatedLines": "已截断 {n} 行",
+        "sources.keyType.banner": "{type}查询已关闭：整站不查{type}，源和证据索引照常刷新；打开开关即恢复。",
+        "sources.sub.url": "URL",
     }
     en = {k: v for k, v in zh.items()}
     en.update({
@@ -121,6 +123,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "ops.pending.closeRecovered.consequence": "It only closes the tickets — it does NOT disable sources",
         "result.relations.status.off": "Resolver not configured",
         "csvExport.truncatedLines": "{n} lines truncated",
+        "sources.keyType.banner": "{Type} lookups are off: the whole site skips {type} queries; sources and evidence indexes keep refreshing. Turn the switch back on to restore them.",
+        "sources.sub.url": "URL",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
@@ -128,7 +132,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         'page.wait_for_text(TEXT["result.relations.status.nonePointHere"], timeout=5000)\n'
         'page.wait_for_text(TEXT["result.relations.status.nonePointHere"], timeout=5000)\n'
         'page.wait_for_text(TEXT["result.relations.status.off"], timeout=5000)\n'
-        'page.wait_for_text(TEXT["result.relations.status.off"], timeout=5000)\n', encoding="utf-8"
+        'page.wait_for_text(TEXT["result.relations.status.off"], timeout=5000)\n'
+        'KEYTYPE_BANNER_URL = _text_raw["sources.keyType.banner"].replace("{type}", "URL")\n', encoding="utf-8"
     )
     (root / "frontend/src/components/__tests__/RelationsSection.test.tsx").write_text(
         '// 注:关系为推断结果，不构成恶意结论\n'
@@ -307,11 +312,14 @@ def _remove_evidence(root: Path, canon: dict, mirror: dict) -> None:
             # T3 等待串镜像的漂移形状 = #1249 原样:退回写死句子(anchor 零命中)。
             text = text.replace(f'wait_for_text({mirror["anchor"]}',
                                 'wait_for_text("[已漂移]")')
-        else:
+        elif "?? 0" in mirror.get("must_match", ""):
             # 漂移形状 = 插值还在、`?? 0` 缺省没了(#991 原样)。
             text = "\n".join(
                 ln.replace("?? 0", "undefined") if mirror["anchor"] in ln else ln
                 for ln in text.splitlines()) + "\n"
+        else:
+            # 漂移形状(#1372 同型)= 退回手抄原文(anchor 零命中)。
+            text = text.replace(mirror["anchor"], 'TEXT["[已漂移]"]')
     path.write_text(text, encoding="utf-8")
 
 

@@ -200,6 +200,21 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "LookupView.tsx 里 truncatedLines 的插值参数必须带 `?? 0` 缺省(#991)"},
         ],
     },
+    # URL 页签已关闭横幅(#1372):contrast_scan 的就绪自检串从 locale 取
+    # (#1249 同型),调用形态由 usage-shape 钉住;手册两语转述句登记 keyphrase。
+    {
+        "id": "sources-keytype-banner",
+        "why": "#1372:URL 页签已关闭横幅的 contrast 自检串与手册转述同源登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.keyType.banner"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.keyType.banner"},
+            {"path": "scripts/contrast_scan.py", "policy": "usage-shape",
+             "anchor": '_text_raw["sources.keyType.banner"]',
+             "must_match": r'KEYTYPE_BANNER_URL(?::\s*str)?\s*=\s*_text_raw\["sources\.keyType\.banner"\]\.replace',
+             "min_hits": 1,
+             "fix": "contrast_scan.py 的已关闭态自检串必须走 KEYTYPE_BANNER_URL(= locale 横幅模板替换 {type},#1372);手抄原文 → 零命中,红"},
+        ],
+    },
 ]
 
 

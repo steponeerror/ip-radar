@@ -80,7 +80,8 @@ THRESHOLD = 4.5
 # (必须走 TEXT[...])由 check_copy_sync.py 的 usage-shape 名单钉住。
 # 修批 P2-1(review-1271,#1274):locale 读取加兜底——文件缺/键缺时一句话退出,
 # 不出 FileNotFoundError/KeyError 回溯(文案门红时 contrast job 不该死得没解释)。
-_REQUIRED_KEYS = ("result.relations.status.off", "result.relations.status.nonePointHere")
+_REQUIRED_KEYS = ("result.relations.status.off", "result.relations.status.nonePointHere",
+                  "sources.keyType.banner", "sources.sub.url")
 try:
     _text_raw: dict[str, str] = json.loads(
         (REPO / "frontend" / "src" / "i18n" / "locales" / "zh-CN.json").read_text(encoding="utf-8"))
@@ -90,6 +91,12 @@ for _k in _REQUIRED_KEYS:
     if _k not in _text_raw:
         sys.exit(f"contrast_scan: zh-CN.json 缺键 {_k},等待串来源断了")
 TEXT: dict[str, str] = _text_raw
+
+# #1372:URL 页签已关闭态的就绪自检串同样从 locale 取(#1249 同型,不手抄)——
+# 页头横幅渲染时 {type} 占位替换成页签名(sources.sub.url);调用形态
+# (必须走 KEYTYPE_BANNER_URL)由 check_copy_sync.py 的 usage-shape 名单钉住。
+KEYTYPE_BANNER_URL: str = _text_raw["sources.keyType.banner"].replace(
+    "{type}", _text_raw["sources.sub.url"])
 
 IPS = ["1.1.1.1", "5.9.0.1", "173.212.193.1", "8.8.8.8", "185.220.101.1", "205.185.112.1"]
 
@@ -470,7 +477,9 @@ OPS_REPORT_MD = """# 健康轮 12-05 19:00 — 失败。有门红:G_PROBE。
 # 「落后一轮」徽章;tweetfeed 老纪元无记录件——「等它下一次刷新」;
 # ransomware_live 未建——「未建」),外加 1 个普通 IP 源对照(无 keys
 # 键)。扫描时临时替换 API_ROUTES["/sources"],扫完立即复原 []。
-def _src_info(name, keys=None):
+def _src_info(name, keys=None, key_types=None):
+    # key_types(#1372):源声明出哪几类非 IP 行;顶层数组,与后端
+    # GET /api/sources 的约定一致(纯 IP 源没有这个键)。
     return {"name": name, "enabled": True, "category": "threat",
             "archetype": "offline", "fields": ["ip"], "reliability": 0.5,
             "authoritative_for": [], "classification_type": None,
@@ -481,8 +490,29 @@ def _src_info(name, keys=None):
                        "is_stale": False, "error": None,
                        "content_age_h": 24.0, "observed_interval_h": 168.0,
                        "refresh_period_h": 168.0},
-            **({"keys": keys} if keys is not None else {})}
+            **({"keys": keys} if keys is not None else {}),
+            **({"key_types": list(key_types)} if key_types is not None else {})}
 
+
+# URL 页签 + 类型已关闭态(#1372):两个声明 key_types 的源落到 URL 页签,
+# /api/sources/key-types 夹具回 url:false → 页头中性横幅 + 页签「已关闭」
+# 标记 + 开关关着的状态全部进对比度门。扫描时临时替换 API_ROUTES 的
+# /sources 与 /sources/key-types,扫完立即复原(finally)。
+SOURCES_URL_CLOSED = [
+    _src_info("urlhaus", keys={
+        "status": "ok", "epoch": 12,
+        "built_at": "2026-12-11T06:00:00Z", "total": 412278,
+        "counts": {"domain": 100000, "url": 300000, "hash": 12278}},
+        key_types=("domain", "url")),
+    _src_info("threatfox", keys={
+        "status": "lagging", "epoch": 5,
+        "built_at": "2026-12-11T06:00:00Z", "total": 130994,
+        "counts": {"domain": 32632, "url": 21140, "hash": 77222}},
+        key_types=("domain", "url", "hash")),
+]
+
+KEY_TYPES_URL_CLOSED = {
+    "enabled": {"domain": True, "url": False, "hash": True}}
 
 SOURCES_KEYED = [
     _src_info("threatfox", keys={
@@ -1183,6 +1213,7 @@ def main():
     mixed_scans = 0
     hash_scans = 0
     keyed_scans = 0
+    urlclosed_scans = 0
     try:
         with sync_playwright() as p:
             exe = os.environ.get("IP_RADAR_SCAN_CHROMIUM") or None
@@ -1554,6 +1585,40 @@ def main():
                         API_ROUTES["/sources"] = []
                         if ctx is not None:
                             ctx.close()
+                    # URL 页签 + 类型已关闭态(#1372):换 /sources 夹具(带
+                    # key_types 声明的源)+ /sources/key-types 回 url:false,
+                    # 深链进 URL 页签,就绪自检 = 中性横幅文字在屏(有界轮询)。
+                    # 扫完双夹具复原走 finally。状态与上面的 keyed 态同机:
+                    # 手工复原容易漏,所以夹具替换也收口在 finally。
+                    API_ROUTES["/sources"] = SOURCES_URL_CLOSED
+                    API_ROUTES["/sources/key-types"] = KEY_TYPES_URL_CLOSED
+                    ctx = None
+                    try:
+                        ctx, page, ok = open_admin(browser, handle_api, theme,
+                                                   width,
+                                                   "/admin.html?tab=sources&sub=url")
+                        if not ok:
+                            return 3
+                        # 就绪自检:关掉类型的页头横幅在屏(GET key-types 异步,
+                        # 有界轮询;不在屏说明开关没加载,扫描面失真)
+                        for _ in range(20):
+                            if KEYTYPE_BANNER_URL in page.inner_text("body"):
+                                break
+                            page.wait_for_timeout(500)
+                        if KEYTYPE_BANNER_URL not in page.inner_text("body"):
+                            print(f"exit 3:URL 页签已关闭态自检失败({width}/{theme}:"
+                                  "页头「URL查询已关闭」横幅不在屏)——扫描面失真,"
+                                  "门结果不可信")
+                            return 3
+                        absorb(scan_page(page, f"sources-url-closed@{width}", theme))
+                        urlclosed_scans += 1
+                        if width == 1440:
+                            hover(page, f"sources-url-closed@{width}", theme)
+                    finally:
+                        API_ROUTES["/sources"] = []
+                        API_ROUTES.pop("/sources/key-types", None)
+                        if ctx is not None:
+                            ctx.close()
                     # 档案页改造第 1 步:报告列表态 + 报告详情态(brief §C)。
                     # 列表态自检「健康轮」在屏(open_admin 内);详情态走真路由
                     # ?report= 深链,自检三档结论句在屏。
@@ -1713,7 +1778,8 @@ def main():
           f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2;档案列表 / 详情 / 门面板 / 历史执行大表与细节态 {archive_scans} 次,档案页第 1、2 步;"
           f"混合批域名 · URL 视图静止 / 行悬停 / 行展开态 {mixed_scans} 主题 × 2 次扫描,仅 1440 档,#1018 修批 P2-1;"
           f"哈希行展开态 {hash_scans} 主题 × 2 次扫描,仅 1440 档,#1045 H4;"
-          f"源管理页带键源静止 / 详情展开态 {keyed_scans} 次,#1002)、"
+          f"源管理页带键源静止 / 详情展开态 {keyed_scans} 次,#1002;"
+          f"URL 页签类型已关闭态 {urlclosed_scans} 次,#1372)、"
           f"{total_leaves} 个文本叶子;悬停 {hover_checked} 个元素(仅 1440 档,含各轮金丝雀钮;"
           f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "
           f"不可达 {hover_skips['hidden']} / 全透明 {hover_skips['transparent']} / "
