@@ -144,9 +144,13 @@ def test_run_requires_batch_and_existing_pool(tmp_path, monkeypatch):
 def test_run_success_writes_worklist(tmp_path, monkeypatch):
     """评审 P2-6:run() 成功路径(假状态免 LMDB),头部/文件名/batch 字段
     与 index_epoch 齐;batch 字段 = <YYYY-MM>--<源>--<键型>(P2-4)。"""
+    _raw = tmp_path / "urlhaus.csv"
+    _raw.write_text("x", encoding="utf-8")   # 存在性守卫要 _path 在盘上
+
     class _FakeUrlhaus:
         name = "urlhaus"
         has_keys = True
+        _path = _raw
         def query_key(self, key):
             return [{"source": "urlhaus", "verdict": "malicious", "key": key}]
         def harvest_keys(self):
@@ -195,6 +199,32 @@ def test_run_raw_file_missing_raises_valueerror(tmp_path, monkeypatch):
     monkeypatch.setattr(kvw, "collect_pool", lambda sources: [state])
     with pytest.raises(ValueError, match="原始文件读不了"):
         kvw.run("2026-01", registry=_Reg(), out_dir=str(tmp_path))
+
+
+def test_run_raw_file_missing_silent_harvest_guard(tmp_path, monkeypatch):
+    """评审 P1(r2):ransomware_live 型——文件缺失时 harvest_keys 静默零
+    产出(不抛 OSError),存在性守卫先拦,不出「有出处 0/30」清单冒充
+    读数。state = incomplete 同样拦。"""
+    class _FakeRansomwareLive:
+        name = "ransomware_live"
+        has_keys = True
+        _path = tmp_path / "missing-ransomware.json"   # 不存在
+        def query_key(self, key):
+            return []
+        def harvest_keys(self):
+            return iter(())   # 静默零产出,这是被守卫拦的那个场景
+
+    class _Reg:
+        def enabled_sources(self):
+            return [_FakeRansomwareLive()]
+
+    state = {"source": "ransomware_live", "epoch": 3,
+             "kinds": {"md5": {"d41d8cd9": {"accused": True}}},
+             "reconcile": "incomplete", "reconcile_note": ""}
+    monkeypatch.setattr(kvw, "collect_pool", lambda sources: [state])
+    with pytest.raises(ValueError, match="原始文件读不了"):
+        kvw.run("2026-01", registry=_Reg(), out_dir=str(tmp_path),
+                order="ransomware_live:md5")
 
 
 def test_run_raw_missing_reconcile_refused(tmp_path, monkeypatch):

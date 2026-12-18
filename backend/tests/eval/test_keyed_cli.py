@@ -251,9 +251,12 @@ def test_cli_worklist_json_smoke(keyed_plane, tmp_path, capsys, monkeypatch):
     模块对象,monkeypatch 生效)。"""
     import ipdb._registry as reg
     import ipdb._eval.key_verdict_worklist as kvw
+    cli_raw = tmp_path / "clikey.csv"       # 存在性守卫要 _path 在盘上
+    cli_raw.write_text("x", encoding="utf-8")
     fake = SimpleNamespace(
         name="CLIKEY",
         has_keys=True,
+        _path=cli_raw,
         query_key=lambda k: [{"source": "CLIKEY", "key": k}],
         harvest_keys=lambda: iter(()))
     reg.install_sources([fake])

@@ -302,7 +302,8 @@ def run(batch, *, registry=None, out_dir=None, order=None) -> dict:
 
     清单不入仓(IP_RADAR_EVAL_DIR 缺省 backend/data/eval,月轮即
     backend/data/eval/<env>;--out 覆盖)。数据目录没有能读的证据索引
-    抛 NoKeyStore(keyed_evidence);当月格的源不在池里 / 证据索引读不了
+    证据索引读不了(含 no_index / unreadable / raw_missing)抛
+    ValueError;当月格的源不在池里 / 证据索引读不了
     (含 raw_missing)/ 该键型零指控键 / 原始文件读不了(取不了出处列)
     抛 ValueError(fail loud,不拿空清单冒充读数;评审 P1:OSError 统一
     包成 ValueError,__main__ 的 --json 信封才接得住)。"""
@@ -334,6 +335,15 @@ def run(batch, *, registry=None, out_dir=None, order=None) -> dict:
     seed = stable_seed(f"key-verdict|{batch}|{source_name}|{kind}")
     sample = sample_keys(frame_keys, seed, SAMPLE_N)
 
+    # 评审 P1(r2):ransomware_live 原始文件缺失时 harvest_keys 静默
+    # 零产出(不抛 OSError),会在下面出一份「有出处 0/30」的清单冒充
+    # 读数——存在性守卫先行拦下,统一 fail loud。
+    raw = getattr(src, "_path", None)
+    if raw is None or not Path(raw).exists():
+        raise ValueError(
+            f"当月格 {source_name}×{kind}:原始文件读不了,"
+            f"取不了出处列(raw file missing)")
+
     try:
         if source_name == "threatfox":
             refs_map = _threatfox_raw_refs(src)
@@ -343,8 +353,9 @@ def run(batch, *, registry=None, out_dir=None, order=None) -> dict:
             raise ValueError(
                 f"源 {source_name} 不在出处列小表里(五源之外没有出处口径)")
     except OSError as e:
-        # 评审 P1:原始文件删掉/读不了时四源裸栈、ransomware_live 静默出
-        # 0 出处清单——统一包成 ValueError,fail loud。
+        # 评审 P1:原始文件删掉/读不了时四源裸栈——OSError 包装兜四源;
+        # ransomware_live 文件缺失时 harvest_keys 静默零产出,靠上面的
+        # 存在性守卫拦(fail loud,不拿空清单冒充读数)。
         raise ValueError(
             f"当月格 {source_name}×{kind}:原始文件读不了,"
             f"取不了出处列({e})") from e
