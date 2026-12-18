@@ -55,6 +55,11 @@ else:
     _data.mkdir(parents=True, exist_ok=True)
     os.environ["IP_RADAR_DATA_DIR"] = str(_data)
 
+# #1357 外部阳性对照(--exclusive 附加组)测试缺省关:单测零网络、
+# 零真数据目录写入(#1151 清点门);要测它的用例自己 setenv 开
+# (tests/eval/test_external_control.py 同款缝)。
+os.environ["IP_RADAR_EVAL_EXTERNAL_CONTROL"] = "0"
+
 # admin 认证 fixture 常量(Task 3):bootstrap_admin 的默认邮箱 + 测试密码。
 ADMIN_EMAIL = "admin@ipradar.local"
 ADMIN_PASSWORD = "s3cret-pass-123"
