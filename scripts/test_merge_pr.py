@@ -1,4 +1,5 @@
-"""scripts/merge_pr.py 测试(#1337;2026-12-18 评审 P1×5 + P2×8 后重写)。
+"""scripts/merge_pr.py 测试(#1337;2026-12-18 评审 P1×5 + P2×8 后重写,
+二审 P2×9 补钉)。
 
 跑法(仓根):<venv-python> -m pytest scripts/test_merge_pr.py -q
 
@@ -9,17 +10,27 @@
 - 「失败即拒绝」(P1-2)红在 test_decide_* 系列:UNKNOWN(state 还在算)、
   IN_PROGRESS(status 非 COMPLETED)、rollup 为空、STARTUP_FAILURE /
   ACTION_REQUIRED(白名单外)、state=CLOSED 全部拒绝;
+- 「StatusContext 不被拒成 ?」(二审 P2-3)红在 test_decide_status_context:
+  只有 context / state 字段的条目,SUCCESS 算过、PENDING / EXPECTED 算未
+  完成、FAILURE 算未过且原因点名 context 名;
 - 「已合并 PR 走已合并类别」(P1-2)红在 test_decide_merged_fixture:
   #1324 真实抓取补 state=MERGED,decide 必须归「已合并」而不是判可合;
 - 「BEHIND 归需并 master」(P2-5)红在 test_decide_behind_conflict 类;
 - 「带斜杠分支找得到工作树」(P1-1)红在 test_worktree_for_slashed_branch:
   porcelain 行按整段 refs/heads/ 前缀剥,截短实现必红;
-- 「冲突腿复用已有 resolver、退 5」(P1-4/P1-5)红在
-  test_conflict_flow_changelog_only_leg:假 _run 走完 CHANGELOG-only 腿,
-  命令清单里必须是 resolve_changelog_conflict.py 且退出码为 5;
+- 「git worktree list 失败不是没找到」(二审 P2-6)红在
+  test_worktree_for_git_failure_exits1:失败打印 stderr 尾行并退 1;
+- 「冲突腿复用已有 resolver、退 5、显式推 HEAD 到 origin 同名分支」
+  (P1-4/P1-5/二审 P2-9)红在 test_conflict_flow_changelog_only_leg;
 - 「非 CHANGELOG 冲突退 4」(P1-1)红在 test_conflict_flow_non_changelog_leg;
-- 「不可逆操作后置、脏工作树拒删」(P1-3)红在
-  test_merge_flow_merge_before_cleanup / test_merge_flow_dirty_worktree_exit6;
+- 「干净并上 master 那支的措辞与推送形态」(二审 P2-9)红在
+  test_conflict_flow_clean_merge_message:必须打「已并入 origin/master」,
+  push 必须 origin HEAD:refs/heads/<branch>;
+- 「不可逆操作后置、脏工作树拒删、退 1 但已 MERGED 算成功、退 1 且 OPEN
+  不动工作树和分支、主检出不在 master 先拒」(P1-3/二审 P2-1/二审 P2-4)
+  红在 test_merge_flow_* 系列;
+- 「dry-run 可合退 0、遇已合并打印拉取 + 结构闸计划」(二审 P2-2)红在
+  test_dry_run_mergeable_returns_zero / test_dry_run_merged_prints_plan;
 - 「dry-run 不真打 gh、不动任何东西」(P2-3)红在
   test_dry_run_unknown_pr_no_side_effects:spy 对 gh 直接返回退码 1,
   不发网络请求;断言没有任何会改状态的命令;
@@ -28,8 +39,9 @@
   分支各在「新增」顶部加一行制造真冲突,resolve_changelog_conflict.py +
   结构闸都要绿且两侧条目都在——解法改成只留一侧或丢条目时必红。
 
-monkeypatch 纪律(#557 补丁基线门):只 patch 公开名(subprocess.run、
-merge_pr._run、sys.argv),不碰实例私有属性。
+monkeypatch 纪律(#557 补丁基线门):本文件 patch 的是 merge_pr._run(模块
+私名)与 sys.argv。#557 闸(check_patch_baseline.py)的 TESTS_DIR 只扫
+backend/tests,scripts 测试不在其口径内——这里是自述实情,不是钻空子声明。
 """
 from __future__ import annotations
 
@@ -59,7 +71,7 @@ def _open_pr() -> dict:
     return json.loads(FIXTURE_OPEN.read_text(encoding="utf-8"))
 
 
-# ---------- decide(P1-2 / P2-5) ----------
+# ---------- decide(P1-2 / P2-5 / 二审 P2-3) ----------
 
 def test_decide_merged_fixture() -> None:
     """#1324 真实抓取(已合并 PR):归「已合并」类别,不判可合。"""
@@ -121,6 +133,25 @@ def test_decide_in_progress_not_completed() -> None:
     assert "未完成" in reason
 
 
+def test_decide_status_context() -> None:
+    """StatusContext 形态(只有 context / state,没有 name / status /
+    conclusion)要被归一化(二审 P2-3):SUCCESS 算过,PENDING / EXPECTED
+    算未完成,ERROR / FAILURE 算未过,原因点名 context 名而不是「?」。"""
+    pr = _ready_open_pr()
+    ok = {"__typename": "StatusContext", "context": "ci/jenkins", "state": "SUCCESS",
+          "targetUrl": "https://ci.example.com/1"}
+    pr["statusCheckRollup"] = [dict(ok)]
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "ok", f"通过的提交状态检查不该挡合并:{reason}"
+    for st, expect_failed in (("PENDING", "未完成"), ("EXPECTED", "未完成"),
+                              ("ERROR", "未过"), ("FAILURE", "未过")):
+        pr["statusCheckRollup"] = [dict(ok, state=st)]
+        cat, reason = merge_pr.decide(pr)
+        assert cat == "fail", f"state={st} 不该放行:{reason}"
+        assert expect_failed in reason, f"state={st} 拒因措辞不对:{reason}"
+        assert "ci/jenkins" in reason, f"state={st} 拒因没点名 context:{reason}"
+
+
 def test_decide_empty_rollup_not_ready() -> None:
     """rollup 为空 = 检查未就绪,不放行。"""
     pr = _ready_open_pr()
@@ -165,11 +196,12 @@ def test_decide_behind_conflict_class() -> None:
     assert "master" in reason
 
 
-# ---------- _worktree_for(P1-1) ----------
+# ---------- _worktree_for(P1-1 / 二审 P2-6) ----------
 
-def test_worktree_for_slashed_branch(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_worktree_for_slashed_branch(tmp_path: pathlib.Path) -> None:
     """带斜杠分支名(fix/x-y)必须找得到工作树——截短实现把 refs/heads/
-    fix/x-y 截成 x-y,恒不相等,本仓分支几乎都带斜杠。"""
+    fix/x-y 截成 x-y,恒不相等,本仓分支几乎都带斜杠。cwd 由调用方传
+    (二审 P2-6)。"""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "master")
@@ -180,10 +212,24 @@ def test_worktree_for_slashed_branch(tmp_path: pathlib.Path, monkeypatch: pytest
     _git(repo, "commit", "-qm", "base")
     r = _git(repo, "worktree", "add", ".worktrees/x", "-b", "fix/x-y")
     assert r.returncode == 0, r.stderr
-    monkeypatch.chdir(repo)
-    wt = merge_pr._worktree_for("fix/x-y")
+    wt = merge_pr._worktree_for("fix/x-y", repo)
     assert wt is not None and wt.name == "x", f"带斜杠分支找不到工作树:{wt}"
-    assert merge_pr._worktree_for("fix/not-there") is None
+    assert merge_pr._worktree_for("fix/not-there", repo) is None
+
+
+def test_worktree_for_git_failure_exits1(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """git worktree list 失败 ≠ 没找到(二审 P2-6):打印 stderr 尾行并退 1,
+    否则冲突腿把 git 失败误报成「需先建工作树」退 3,合并腿静默跳过清理。"""
+    runner = _ScriptedRun([
+        (lambda c: c[:3] == ["git", "worktree", "list"],
+         subprocess.CompletedProcess([], 1, "", "fatal: not a git repository")),
+    ])
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    with pytest.raises(SystemExit) as ei:
+        merge_pr._worktree_for("x", pathlib.Path("/main"))
+    assert ei.value.code == 1
+    assert "not a git repository" in capsys.readouterr().out
 
 
 class _ScriptedRun:
@@ -206,15 +252,17 @@ WT = "/tmp/fake-wt"
 BRANCH = "fix/1337-merge-pr"
 
 
-def _porcelain() -> str:
-    return f"worktree /main\nbranch refs/heads/master\n\nworktree {WT}\nbranch refs/heads/{BRANCH}\n"
+def _porcelain(main_branch: str = "master") -> str:
+    return (f"worktree /main\nbranch refs/heads/{main_branch}\n\n"
+            f"worktree {WT}\nbranch refs/heads/{BRANCH}\n")
 
 
-# ---------- _conflict_flow(P1-1 / P1-4 / P1-5 / P2-2) ----------
+# ---------- _conflict_flow(P1-1 / P1-4 / P1-5 / P2-2 / 二审 P2-9) ----------
 
 def test_conflict_flow_changelog_only_leg(monkeypatch: pytest.MonkeyPatch) -> None:
     """CHANGELOG-only 冲突:复用已有 resolver(P1-4)、退 5(P1-5)、
-    冲突清单用 diff --diff-filter=U(P2-2)。"""
+    冲突清单用 diff --diff-filter=U(P2-2)、显式推 HEAD 到 origin 同名
+    分支(二审 P2-9:建议命令建的工作树本地分支可能没上游)。"""
     runner = _ScriptedRun([
         (lambda c: c[:3] == ["git", "worktree", "list"], subprocess.CompletedProcess([], 0, _porcelain(), "")),
         (lambda c: c[:2] == ["git", "fetch"], subprocess.CompletedProcess([], 0, "", "")),
@@ -236,6 +284,9 @@ def test_conflict_flow_changelog_only_leg(monkeypatch: pytest.MonkeyPatch) -> No
     assert not any("resolve_changelog_keep_both" in c for c in cmds)
     assert any("--diff-filter=U" in c for c in cmds), f"冲突清单未用 diff-filter=U:{cmds}"
     assert not any("--force" in c for c in cmds)
+    push = next(c for c, _ in runner.calls if c[:2] == ["git", "push"])
+    assert push == ["git", "push", "origin", f"HEAD:refs/heads/{BRANCH}"], \
+        f"push 应显式推 HEAD 到 origin 同名分支:{push}"
 
 
 def test_conflict_flow_non_changelog_leg(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
@@ -256,8 +307,9 @@ def test_conflict_flow_non_changelog_leg(monkeypatch: pytest.MonkeyPatch, capsys
     assert "backend/x.py" in out, "冲突文件清单应来自 diff --diff-filter=U 并列出"
 
 
-def test_conflict_flow_exit5_on_clean_merge(monkeypatch: pytest.MonkeyPatch) -> None:
-    """干净并上 master 那支也退 5(P1-5:不再与「已合并」共用退码 0)。"""
+def test_conflict_flow_clean_merge_message(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """干净并上 master 那支(P1-5 退 5)的措辞与冲突支分开(二审 P2-9):
+    打「已并入 origin/master 并推送」,push 显式推 HEAD 到 origin 同名分支。"""
     runner = _ScriptedRun([
         (lambda c: c[:3] == ["git", "worktree", "list"], subprocess.CompletedProcess([], 0, _porcelain(), "")),
         (lambda c: c[:2] == ["git", "fetch"], subprocess.CompletedProcess([], 0, "", "")),
@@ -266,6 +318,10 @@ def test_conflict_flow_exit5_on_clean_merge(monkeypatch: pytest.MonkeyPatch) -> 
     ])
     monkeypatch.setattr(merge_pr, "_run", runner)
     assert merge_pr._conflict_flow({"headRefName": BRANCH}, BRANCH, pathlib.Path("/main")) == 5
+    out = capsys.readouterr().out
+    assert "已并入 origin/master 并推送" in out, f"干净合并措辞未按分支分开:{out}"
+    push = next(c for c, _ in runner.calls if c[:2] == ["git", "push"])
+    assert push == ["git", "push", "origin", f"HEAD:refs/heads/{BRANCH}"], f"push 形态不对:{push}"
 
 
 def test_conflict_flow_missing_worktree_suggests_correct_commands(
@@ -297,17 +353,22 @@ def test_conflict_flow_missing_worktree_suggests_correct_commands(
     assert f"-b {BRANCH} origin/master" not in out
 
 
-# ---------- _merge_flow(P1-3 / P2-6) ----------
+# ---------- _merge_flow(P1-3 / P2-6 / 二审 P2-1 / 二审 P2-4 / 二审 P2-5) ----------
 
-def _merge_runner(*, dirty: bool, wt_present: bool) -> _ScriptedRun:
-    porcelain = _porcelain() if wt_present else "worktree /main\nbranch refs/heads/master\n\n"
+def _merge_runner(*, dirty: bool = False, wt_present: bool = True,
+                  merge_rc: int = 0, state: str = "OPEN",
+                  head_branch: str = "master") -> _ScriptedRun:
+    """合并腿脚本:merge_rc / state 钉「退码 1 但已 MERGED 算成功 vs OPEN 退 1
+    不动工作树」(二审 P2-1),head_branch 是主检出的当前分支名(非 master
+    时 _ensure_main_on_master 先拒,二审 P2-4)。"""
+    porcelain = _porcelain(head_branch) if wt_present else f"worktree /main\nbranch refs/heads/{head_branch}\n\n"
     status_out = " M progress.md\n" if dirty else ""
     return _ScriptedRun([
         (lambda c: c[:3] == ["git", "worktree", "list"], subprocess.CompletedProcess([], 0, porcelain, "")),
         (lambda c: c[:3] == ["git", "rev-parse", "--git-common-dir"], subprocess.CompletedProcess([], 0, "/main/.git\n", "")),
-        (lambda c: c[:2] == ["git", "rev-parse"], subprocess.CompletedProcess([], 0, "master\n", "")),
-        (lambda c: c[:3] == ["gh", "pr", "merge"], subprocess.CompletedProcess([], 0, "", "")),
-        (lambda c: c[:2] == ["gh", "pr"], subprocess.CompletedProcess([], 0, json.dumps({"state": "OPEN"}), "")),
+        (lambda c: c[:2] == ["git", "rev-parse"], subprocess.CompletedProcess([], 0, head_branch + "\n", "")),
+        (lambda c: c[:3] == ["gh", "pr", "merge"], subprocess.CompletedProcess([], merge_rc, "", "err" if merge_rc else "")),
+        (lambda c: c[:2] == ["gh", "pr"], subprocess.CompletedProcess([], 0, json.dumps({"state": state}), "")),
         (lambda c: c[:2] == ["git", "status"], subprocess.CompletedProcess([], 0, status_out, "")),
         (lambda c: c[:3] == ["git", "worktree", "remove"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[:2] == ["git", "branch"], subprocess.CompletedProcess([], 0, "", "")),
@@ -332,19 +393,73 @@ def test_merge_flow_merge_before_cleanup(monkeypatch: pytest.MonkeyPatch) -> Non
     assert pull_cwd is not None and str(pull_cwd) == "/main", f"pull 应落在主检出,实际 {pull_cwd}"
 
 
-def test_merge_flow_dirty_worktree_exit6(monkeypatch: pytest.MonkeyPatch) -> None:
-    """工作树有未提交改动:拒删(退 6)、列出文件、不用 --force(P1-3)。"""
+def test_merge_flow_merge_rc1_but_merged_is_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    """退码 1 但 state=MERGED 视为成功(#1304/#1306/#1324 教训,二审 P2-1):
+    退 0,且 gh pr merge 仍先于 worktree remove(清理照走)。"""
+    runner = _merge_runner(merge_rc=1, state="MERGED")
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    rc = merge_pr._merge_flow(1, BRANCH, pathlib.Path("/main"))
+    assert rc == 0, f"退码 1 但已 MERGED 应视为成功退 0,实际 {rc}"
+    order = [" ".join(c) for c, _ in runner.calls]
+    idx_gh = next(i for i, c in enumerate(order) if c.startswith("gh pr merge"))
+    idx_rm = next(i for i, c in enumerate(order) if c.startswith("git worktree remove"))
+    assert idx_gh < idx_rm
+
+
+def test_merge_flow_merge_rc1_and_open_no_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """退码 1 且 state=OPEN(没合上,二审 P2-1):退 1,不动工作树、不删分支、
+    不 pull。"""
+    runner = _merge_runner(merge_rc=1, state="OPEN")
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    rc = merge_pr._merge_flow(1, BRANCH, pathlib.Path("/main"))
+    assert rc == 1, f"未合上应退 1,实际 {rc}"
+    cmds = [" ".join(c) for c, _ in runner.calls]
+    for forbidden in ("git worktree remove", "git branch", "git pull"):
+        assert not any(c.startswith(forbidden) for c in cmds), \
+            f"没合上却执行了 {forbidden}:{cmds}"
+
+
+def test_merge_flow_non_master_main_checkout_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """主检出不在 master(二审 P2-4,经 _ensure_main_on_master):退 1,
+    gh pr merge 之前就拒。"""
+    runner = _merge_runner(head_branch="dev")
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    rc = merge_pr._merge_flow(1, BRANCH, pathlib.Path("/main"))
+    assert rc == 1, f"主检出不在 master 应退 1,实际 {rc}"
+    assert not any(c[:3] == ["gh", "pr", "merge"] for c, _ in runner.calls), \
+        "主检出不在 master 却执行了 gh pr merge"
+
+
+def test_merged_pull_non_master_main_checkout_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """已合并出口也要校验主检出在 master(二审 P2-4):否则 ff 拉取会把别的
+    分支快进到 master 还报「已更新」。"""
+    runner = _merge_runner(head_branch="dev")
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    rc = merge_pr._merged_pull(pathlib.Path("/main"))
+    assert rc == 1, f"已合并出口主检出不在 master 应退 1,实际 {rc}"
+    assert not any(c[:2] == ["git", "pull"] for c, _ in runner.calls), \
+        "主检出不在 master 却执行了 git pull"
+
+
+def test_merge_flow_dirty_worktree_exit6(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """工作树有未提交改动:拒删(退 6)、列出文件、不用 --force(P1-3);
+    退 6 提示与重跑行为对齐(二审 P2-5:重跑走已合并出口,不删工作树)。"""
     runner = _merge_runner(dirty=True, wt_present=True)
     monkeypatch.setattr(merge_pr, "_run", runner)
     rc = merge_pr._merge_flow(1, BRANCH, pathlib.Path("/main"))
     assert rc == 6, f"脏工作树应拒删退 6,实际 {rc}"
     all_cmds = " ".join(" ".join(c) for c, _ in runner.calls)
     assert "--force" not in all_cmds, "缺省不得用 --force"
-    assert not any(c[0].startswith("git worktree remove") for c, _ in runner.calls)
+    assert not any(" ".join(c).startswith("git worktree remove") for c, _ in runner.calls), \
+        "脏工作树却执行了 worktree remove(断言按整条命令匹配,不是 argv[0])"
     assert "gh pr merge" in all_cmds  # 合并本身已成功,清理失败不回滚合并
+    out = capsys.readouterr().out
+    assert "git worktree remove" in out and "已合并出口" in out, \
+        f"退 6 提示应写明手动清理命令与重跑的实际行为:{out}"
 
 
-# ---------- main / dry-run(P1-5 / P2-3 / P2-4) ----------
+# ---------- main / dry-run(P1-5 / P2-3 / P2-4 / 二审 P2-2) ----------
 
 def test_dry_run_unknown_pr_no_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:
     """不存在的 PR 号:dry-run 退出非零、不真打 gh(P2-3)、不发任何会改
@@ -370,15 +485,49 @@ def test_dry_run_unknown_pr_no_side_effects(monkeypatch: pytest.MonkeyPatch) -> 
             assert not (set(cmd) & mutating), f"状态改动命令泄漏:{cmd}"
 
 
+def test_dry_run_mergeable_returns_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    """dry-run 判定可合:退 0(二审 P2-2:退出码入表,0 = 判定可合、未执行
+    任何操作),不执行任何会改状态的命令。"""
+    pr = _ready_open_pr()
+    pr["headRefName"] = BRANCH
+    runner = _ScriptedRun([
+        (lambda c: c[:3] == ["git", "rev-parse", "--git-common-dir"], subprocess.CompletedProcess([], 0, "/main/.git\n", "")),
+        (lambda c: c[:3] == ["gh", "pr", "view"], subprocess.CompletedProcess([], 0, json.dumps(pr), "")),
+    ])
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    monkeypatch.setattr(sys, "argv", ["merge_pr.py", "1", "--dry-run"])
+    assert merge_pr.main() == 0
+    mutating = {"worktree", "branch", "merge", "pull", "push", "commit"}
+    for c, _ in runner.calls:
+        assert not (set(c) & mutating), f"dry-run 泄漏状态改动命令:{c}"
+
+
+def test_dry_run_merged_prints_plan(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """dry-run 遇已合并 PR(二审 P2-2):打印将走的拉取 + 结构闸计划,退 0
+    (不再落到表外的 return 2)。"""
+    pr = json.loads(FIXTURE_MERGED.read_text(encoding="utf-8"))
+    runner = _ScriptedRun([
+        (lambda c: c[:3] == ["git", "rev-parse", "--git-common-dir"], subprocess.CompletedProcess([], 0, "/main/.git\n", "")),
+        (lambda c: c[:3] == ["gh", "pr", "view"], subprocess.CompletedProcess([], 0, json.dumps(pr), "")),
+    ])
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    monkeypatch.setattr(sys, "argv", ["merge_pr.py", "1324", "--dry-run"])
+    assert merge_pr.main() == 0
+    out = capsys.readouterr().out
+    assert "pull --ff-only" in out and "结构闸" in out, f"dry-run 未打印已合并计划:{out}"
+    assert not any(c[:2] == ["git", "pull"] for c, _ in runner.calls), "dry-run 真执行了 pull"
+
+
 def test_dry_run_conflict_prints_plan(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     """dry-run 遇冲突 PR 要打印将要走的冲突计划(P1-5),退码非零。"""
     pr = _open_pr()
     pr["mergeStateStatus"] = "CONFLICTING"
     pr["mergeable"] = "MERGEABLE"  # 真实抓取里是 UNKNOWN,先排除 UNKNOWN 口
+    pr["headRefName"] = BRANCH
     runner = _ScriptedRun([
         (lambda c: c[:3] == ["git", "rev-parse", "--git-common-dir"], subprocess.CompletedProcess([], 0, "/main/.git\n", "")),
         (lambda c: c[:3] == ["gh", "pr", "view"], subprocess.CompletedProcess([], 0, json.dumps(pr), "")),
-        (lambda c: c[:3] == ["git", "worktree", "list"], subprocess.CompletedProcess([], 0, "", "")),
+        (lambda c: c[:3] == ["git", "worktree", "list"], subprocess.CompletedProcess([], 0, _porcelain(), "")),
     ])
     monkeypatch.setattr(merge_pr, "_run", runner)
     monkeypatch.setattr(sys, "argv", ["merge_pr.py", "1", "--dry-run"])

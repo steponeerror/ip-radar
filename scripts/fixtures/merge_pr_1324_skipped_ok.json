@@ -1,4 +1,5 @@
 {
+  "_fixture_note": "出处:#1324 PR(2026-12-18 真实 gh pr view 抓取,已合并终态)——真实抓取未取 state 字段,MERGED 是按当时页面终态后补的;其余字段为抓取原文。",
   "baseRefName": "master",
   "headRefName": "fix/1318-otx-preflight",
   "mergeStateStatus": "UNKNOWN",
