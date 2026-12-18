@@ -7,7 +7,18 @@ export interface BannerError {
   key: string;
   detail?: string;
   retryAfter?: number;
+  // #1372:key_type_disabled 主行的 {type} 占位用类型名词条(sources.keys.type*)。
+  // 信封 detail.key_type 缺席时不进本字段,key 改指通用句 keyTypeDisabledGeneric。
+  typeKey?: string;
 }
+
+// 信封 detail.key_type(domain|url|hash)→ 类型名词条(B1 全流程同词:
+// 页签/开关名/横幅共用 sources.keys.type* 既有词条)。
+const KEY_TYPE_LABEL_KEY: Record<string, string> = {
+  domain: "sources.keys.typeDomain",
+  url: "sources.keys.typeUrl",
+  hash: "sources.keys.typeHash",
+};
 
 // 信封语义码 / 前端抛点 code → i18n 主行键。未列出的码(warming/internal/
 // not_found/...)与无码 Error 走 fallbackKey(调用方传入的已本地化 failMsg
@@ -22,6 +33,10 @@ const CODE_KEYS: Record<string, string> = {
   // #678 切法一(契约 §3):单键查询认不出来的键的新码;信封 message 带原串,
   // 不进 REDUNDANT_DETAIL(与 invalid_ip 同理,保留次要行)。
   invalid_key: "lookup.error.invalid_key",
+  // #1372:查询类型被站点管理员关闭的 403(单查/STIX/反查/related)。信封
+  // detail.key_type 写明哪一类(message 照 invalid_ip 保留作次要行);
+  // key_type 缺席退通用句(见 errorToBanner)。
+  key_type_disabled: "lookup.error.keyTypeDisabled",
 };
 
 // 这些码的信封 message 与主行文案语义重复(如 "rate limit exceeded" /
@@ -41,6 +56,16 @@ export function errorToBanner(e: unknown, fallbackKey: string): BannerError {
   const banner: BannerError = {
     key: (api.code != null && CODE_KEYS[api.code]) || fallbackKey,
   };
+  // #1372:key_type_disabled 主行带类型名——信封 detail.key_type 在且合法时
+  // 用类型名词条填 {type} 占位;缺席/非法值退不带类型的通用句(不猜类型)。
+  if (api.code === "key_type_disabled") {
+    const labelKey = typeof api.key_type === "string" ? KEY_TYPE_LABEL_KEY[api.key_type] : undefined;
+    if (labelKey != null) {
+      banner.typeKey = labelKey;
+    } else {
+      banner.key = "lookup.error.keyTypeDisabledGeneric";
+    }
+  }
   if (api.code == null || !REDUNDANT_DETAIL.has(api.code)) {
     const msg = e instanceof Error ? e.message : undefined;
     if (msg) banner.detail = msg;

@@ -18,6 +18,8 @@
 >
 > **Can't reach the demo?** If it fails on only one network (e.g. your home network, while a phone hotspot works), your router's DNS filter may be blocking `dpdns.org`, a free shared domain suffix — reported with eero Plus "Advanced Security". Turning that filter off fixes it right away: full report in [#281](https://github.com/steponeerror/ip-radar/discussions/281). Other causes: the manual's [Troubleshooting](doc/MANUAL.md#8-troubleshooting).
 
+**Privacy and outbound traffic**: IP Radar never fetches intelligence from online services and never hands your queries to a third party. The only outbound traffic is DNS: the recursive resolver bundled with this instance looks up, once a day, the domain names and URL hosts listed by your intel sources. Every resolution record carries the time it was observed, the resolver that answered, and the answer itself; the raw records are kept unchanged and can be replayed.
+
 <p align="center">
 <table>
   <tr>
@@ -144,7 +146,7 @@ In one line: public sources download automatically → per-source parsers classi
 
 ![Data pipeline in three rows — ingest: 81 public sources → download on schedule → per-source parsers; filter & store: load-time filter → LMDB store → lineage dedup; fuse & answer: time decay → log-odds fusion → verdict with confidence, served by FastAPI and the React UI](assets/diagrams/pipeline.svg)
 
-Stored, fused, and queried on your own machine — your lookups never leave it.
+Stored, fused, and queried on your own machine. The only outbound traffic is the optional self-hosted resolver's daily DNS round — see **Privacy and outbound traffic** above.
 
 ## Documentation
 

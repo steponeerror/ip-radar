@@ -19,7 +19,7 @@
 | openasn 观察位(ASN 业务类型第二票) | 2026-11-18 | open(观察) | RouteViews+ipverse+人策修正派生(≠InsightFlare 的 RIPE 系),CC0,带 IP 级 verdict 面;但发布管线连红 4 周停于 2026-10-21,观察同 netlas 模式:复绿(连续 ≥2 次 nightly 成功、latest build_id 前进)即入队 |
 | is_mobile | 2026-10-10 | closed | 已闭(2026-12-18,#1178,jp_mobile_carriers;仅日本网段,全球仍无免费源) |
 | vulnerable-system / misconfiguration(词表死槽) | 2026-10-10 | open | 唯一已知路径 = 类 7 扫描数据(见下,已确认无免费源) |
-| IP 的开放端口/服务指纹/TLS | 2026-10-10 | open(无免费源确认) | 2026-10-18 重扫:Rapid7 Open Data 已转 commercial Sonar Data(个人研究者出局+禁对外派生应答);2026-11-17 全查关行:scans.io 免登录面只剩 2021 论文档,Censys/Sonar 登录墙+明文非商用+TB 级与小机不兼容——免费批量源已确认无(2026-11-17 核验,docs 仓 research);新源冒头再开新行 |
+| IP 的开放端口/服务指纹/TLS | 2026-10-10 | open(无免费源确认) | 2026-10-18 重扫:Rapid7 Open Data 已转 commercial Sonar Data(个人研究者出局+禁对外派生应答);2026-11-17 全查关行:scans.io 免登录面只剩 2021 论文档,Censys/Sonar 登录墙+明文非商用+TB 级与小机不兼容——免费批量源已确认无(2026-11-17 核验,docs 仓 research);2026-12-18 定向发现复核(#1119),13 候选全不过门——boidscan 政策链过期(serial 3,2026-10-26 到期)+ 仓库停更(最后 push 2026-10-15)+ 无批量导出,Shodan InternetDB 免 key 但逐 IP 查询触纯本地红线,Sonar/Censys 登录墙 + 非商用(docs 仓 reports/2026-12-18-discover-exposure/shortlist.md);新源冒头再开新行 |
 | TLD 权威服务器 | 2026-10-10 | 已立项(2026-11-17 用户裁) | 免 CZDS 路径实测:root.zone 每日直下 internic.net 2.2MB(serial 2026111700),含全部 TLD 权威 NS 名+IP,无限制性条款——唯一零条件候选,走 add-intel-source 立项 |
 | NTP 基础设施角色 | 2026-10-10 | 已闭(2026-11-17 用户裁弃) | 仅三方小列表(jauderho,活但量薄);NTP Pool 无批量。2026-10-10 二轮:jauderho(BSD-3)仅 hostname 无 IP 面 → 红线拒。2026-11-17:greyhat lists.d ntp TSV IPv4/IPv6 列齐但 CC-BY-NC-SA 非商用,用户裁弃;免费源仅 NC 许可,已评估弃
 | anycast | 2026-10-10 | 已闭 | anycast_census 已交付(PR #101);anycatch 弃置维持:license 真空(无 LICENSE 文件、issue #5 追问 3.5 个月零回复、站点无 ToS,2026-10-10 查证),复活路径=书面许可 |
@@ -60,3 +60,4 @@
 | accusers 归因字段 first_seen/ref 的后端兜底:ops okAccuser 要求字符串或 null,后端 anchors.py 原样透传 extra,源头现在闭集三个键都是字符串,以后有源写进整数 id 门会判坏整轮(#1258 评审 P2) | 2026-12-17 | open(#1258 评审记) | 后端取值时加 str() 或 None 兜底,或先记录等出现第一个非字符串源再动 |
 | ref 是 pulse 名,同名 pulse 分不开:otx_subscribed 的 ref 取 detail.extra 的 pulse 名,同名 pulse 两条指控归因同键去重后分不开(#1258 评审 P2) | 2026-12-17 | open(#1258 评审记) | 要分得开得在抓取时把 pulse id 落进 CSV,是另一张票的事,本票不改 |
 | 字符串 ASN 排序值一律为 0,多个字符串 ASN 之间分不出先后,升序全挤最前;要不要按数字部分解析,留所有者裁(#1320 评审 P2) | 2026-12-18 | open(记台账) | 出处 #678 F1a 取值口径,组件 fieldValue asn 分支非数字落 0;ResultTable.test.tsx 混合类型用例从此把这个行为钉死 |
+| 自建扫描采集威胁 IP(自建扫描器/传感网扩线,#1373) | 2026-12-18 | 已闭(2026-12-19 所有者裁不立项) | 调研结论见文档仓 docs/reports/2026-12-18-self-scan-research/research.md:有成熟项目 ZMap+ZGrab2;全互联网扫不现实、只扫池内威胁 IP 技术可行;最小可行做法 = 独立小 VPS + 白名单清单精扫 + 六条规范 + 长期 opt-out 运维 |

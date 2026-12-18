@@ -290,3 +290,42 @@ def test_historical_duplicate_entry_green(tmp_path) -> None:
         "  - **一件事(#1,2026-01-01)**:同号重复,历史段是既有事实,R4 不追溯。\n"
     )
     assert ccs.check_text(_write(tmp_path, hist).read_text(encoding="utf-8")) == []
+
+
+# R5 同一版本头全文件唯一(#1396,2026-12-18;PR #1394 评审 P3-3 起因):
+# `## Unreleased` 被解冲突插坏成两份时,R1/R4 段内查重各查各的、全部失效。
+# 「重复版本头不报」红在 test_duplicate_version_header_red(夹具 = 提交
+# 81eeedbd1 里真坏 doc/CHANGELOG.md 的最小片段,#1394 评审 P1-1 那次的
+# 插坏现场;整份原件留档在文档仓,不进主仓);
+# 「归一去方括号也查重」红在 test_bracketed_dup_header_red;
+# 「master 现役文件误红」红在 test_master_changelog_green。
+_BAD_FIXTURE = pathlib.Path(__file__).with_name("testdata") / (
+    "changelog-bad-dup-unreleased-81eeedbd1.md"
+)
+
+
+def test_duplicate_version_header_red() -> None:
+    problems = ccs.check_text(_BAD_FIXTURE.read_text(encoding="utf-8"))
+    # 恰好 1 处:夹具只保留 R5 看得见的形态,R1-R4 对这个片段零报警(评审 P1-1)。
+    assert len(problems) == 1, f"应恰好 1 处问题,实得:{problems}"
+    assert "Unreleased 出现 2 次" in problems[0]
+    assert "第 5 行" in problems[0]  # 第一份 Unreleased 在第 5 行(夹具前四行照抄原件)
+
+
+def test_bracketed_dup_header_red(tmp_path) -> None:
+    # P2-1(2026-12-18 评审):第二个头用无括号写法,钉住方括号归一——
+    # 两个头逐字相同时删掉 _SECTION_KEY 归一这条也照样绿。
+    dup = (
+        "# Changelog\n\n## [1.0.0] — 2026-01-01\n\n### 新增 Added\n\n"
+        "  - **一件事(#1,2026-01-01)**:中文条目。\n"
+        "\n## 1.0.0 — 2026-01-01\n\n### 修复 Fixed\n\n"
+        "  - **另一件事(#2,2026-01-01)**:中文条目。\n"
+    )
+    problems = ccs.check_text(_write(tmp_path, dup).read_text(encoding="utf-8"))
+    assert len(problems) == 1
+    assert "第二次出现" in problems[0] and "出现 2 次" in problems[0]
+
+
+def test_master_changelog_green() -> None:
+    master_doc = _SCRIPT.parent.parent / "doc" / "CHANGELOG.md"
+    assert ccs.check_text(master_doc.read_text(encoding="utf-8")) == []

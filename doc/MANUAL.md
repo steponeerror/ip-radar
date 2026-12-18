@@ -4,6 +4,8 @@
 
 This is the manual for people who have deployed IP Radar (or are about to): how to query, how to read what comes back, how to run the admin console, the full API surface, and how to operate the box day to day. For installation and the project pitch, see the [README](../README.md); the source catalog is in [this manual's appendix](#appendix-data-sources-and-acknowledgements) — this manual is the deep reference the README links to.
 
+IP Radar never fetches intelligence from online services and never hands your queries to a third party. The only outbound traffic is DNS: the recursive resolver bundled with this instance looks up, once a day, the domain names and URL hosts listed by your intel sources. Every resolution record carries the time it was observed, the resolver that answered, and the answer itself; the raw records are kept unchanged and can be replayed.
+
 All examples below assume the default deployment: one container on `http://127.0.0.1:8000`, data in the `ipradar-data` volume. Screenshots were taken from the English dark theme; the UI also ships Simplified Chinese, Traditional Chinese, and a light theme (toggle in the top-right corner).
 
 ## Contents
@@ -194,8 +196,10 @@ Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset a
 - **Status** — `fresh` / `stale` / `off`. `stale` means the refresh slot is due or overdue — watch it across many sources to spot a stuck scheduler or a dead feed.
 - **Eval / r / cross-source consistency (θ)** — the dual reliability track. **r** is the declared, production-authoritative weight (hand-set, changed only by human-reviewed PR). **Cross-source consistency (θ)** is the *measured* corroboration estimate from the eval layer — advisory, never auto-fed into fusion. A source whose score sits far below its r is over-claiming; see [the lifecycle chapter](#6-source-lifecycle-add--evaluate--tune).
 - **Actions** — the toggle enables/disables the source (disabled sources keep their data but stop refreshing and stop contributing); the **Update** button forces an immediate single-source refresh (its state is a live button label: `Queued`, `Downloading… 42%`, `Loading…`).
-- **Per-type query switches (#1371)** — the page header carries three master switches: domain / URL / file-hash lookups. Turning one off stops the whole site from querying that type: single-key endpoints return 403 `key_type_disabled`, batch rows of that type are only counted and never emit results (the `key_type_disabled` field on the `done` event); sources and evidence indexes keep refreshing, and turning the switch back on restores queries immediately, no rebuild needed. The switches only govern key-based queries (single lookup / batch / key STIX / reverse lookup by domain / relations); listing by family name (`GET /api/lookup/by-family`) is unaffected.
+- **Per-type query switches (#1371/#1372)** — each of the Domain / URL / File hash tabs carries a site-wide switch in its page header (the IP tab has none). Turning a type off makes the whole site refuse that kind of query: single-key endpoints return 403 `key_type_disabled`, batch rows of that type are only counted and never emit results (the `key_type_disabled` field on the `done` event) — single lookups and batches explicitly answer "this query type is disabled", never a misleading "no evidence"; sources and evidence indexes keep refreshing, and turning the switch back on restores queries immediately, no rebuild needed. While off, a neutral banner shows in the header and the tab label carries an "off" mark, and the sources in the tab remain fully operable (enable / update untouched). The switches only govern key-based queries (single lookup / batch / key STIX / reverse lookup by domain / relations); listing by family name (`GET /api/lookup/by-family`) is unaffected.
 - **Refresh all** at the top enqueues a batch refresh of every enabled source — same thing `POST /api/update-db` does.
+
+**Sub-tabs by query type** — the Sources tab has four sub-tabs at the top: **IP / Domain / URL / File hash**. The IP tab lists sources with IP rows (default); the other three list sources that declare rows of that type, each still grouped by category; those three tab labels show their source count (with "· N anomalies" appended when any), the IP tab label carries no count. Deep-linkable: `admin.html?tab=sources&sub=url` opens the URL tab directly (no `sub` means the IP tab).
 
 Sources that require attribution (`ransomware_live`, `netapi`, `netapi_domains`) carry a "Data source + license" line in their detail layer.
 
@@ -205,7 +209,7 @@ Sources that require attribution (`ransomware_live`, `netapi`, `netapi_domains`)
 
 ![Creating an API key: one-time token reveal](../assets/manual/05-admin-keys.png)
 
-Programmatic access needs a key (the same-origin web page doesn't). **Create key** asks for a name, an optional expiry in days, and a scope — the *All sources* switch, or a per-source allowlist via **Edit sources** on an existing key (use this to hand a script access to, say, only the geo sources). The token is shown **exactly once** — copy it then; afterwards the list only shows name/created/last-used/status and the **Revoke** (disable) / **Delete** actions. Last-used timestamps make dormant keys easy to spot and clean up.
+Programmatic access needs a key (the same-origin web page doesn't). **Create key** asks for a name, an optional expiry in days, and a scope — the *All sources* switch, or a per-source allowlist via **Edit sources** on an existing key (use this to hand a script access to, say, only the geo sources). The picker is grouped into four query-type groups (IP / Domain / URL / File hash): picking a source lets this key query every type it provides; a source with several row types appears in each of its groups, and one check covers them all. The token is shown **exactly once** — copy it then; afterwards the list only shows name/created/last-used/status and the **Revoke** (disable) / **Delete** actions. Last-used timestamps make dormant keys easy to spot and clean up.
 
 Keys are JWTs signed with `IP_RADAR_API_JWT_SECRET`; send as `Authorization: Bearer <key>`. Rate limits differ per identity — see the [API reference](#7-api-reference).
 
@@ -251,6 +255,8 @@ python -m ipdb._eval --help           # full flag list (temporal, demand, readou
 ```
 
 The philosophy the flags encode: **measurements advise, humans decide.** Cross-source consistency (θ) is a corroboration measure — it measures independent agreement, not correctness. Nothing measured ever flows into production weights automatically; adopting a measured value is a human-reviewed PR referencing the eval report. The `--anchors` gate is the one hard failure mode — it pins known answers so refactors can't silently drift the fusion.
+
+**A keyed source's missing key store does not count as misalignment.** The five keyed sources (threatfox, tweetfeed, netapi_domains, ransomware_live, urlhaus) also build a key store alongside their main data table, with a filename ending in `.strkeys.lmdb.ptr`. When the measurement alignment check (the measuring data directory's per-source epochs against the production mirror snapshot) finds a key store present in the mirror snapshot but never built in the measuring data directory, it lets it through — no misalignment. Three boundaries on that pass-through: when both sides have the key store, they are still compared value by value, and a key-store epoch drift is still rejected; an extra key-store pointer on the data-directory side is still rejected too (the exemption does not leak); and every key-store pointer that was let through is named in the check's `detail`. This applies only to the measurement alignment step: the mirror-versus-production alignment check has no such exemption — a leftover key-store pointer of a since-revoked keyed source in the mirror is still a misalignment.
 
 ### Tune
 
@@ -525,6 +531,8 @@ Why: on a spinning-disk box (production, 2026-11-30: 2 GB RAM + rotational disk 
 ### Optional: built-in recursive resolver (off by default)
 
 The repo ships an optional recursive DNS resolver (Unbound) as a compose service. It is off unless you turn it on — a default deployment neither builds nor starts it, and the app ignores it.
+
+IP Radar never fetches intelligence from online services and never hands your queries to a third party. The only outbound traffic is DNS: the recursive resolver bundled with this instance looks up, once a day, the domain names and URL hosts listed by your intel sources. Every resolution record carries the time it was observed, the resolver that answered, and the answer itself; the raw records are kept unchanged and can be replayed.
 
 - `IP_RADAR_RESOLVER=unbound:5053` — the app's switch. Put it in `.env.local` (or your deployment's `.env`); empty or unset means resolution stays off.
 - `COMPOSE_PROFILES=resolver` — starts the resolver container. This one is compose's own variable: the command line or the project `.env` count; `.env.local` does not count for it.

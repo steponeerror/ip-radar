@@ -45,6 +45,9 @@ function LookupViewInner() {
     invalid: number;
     // #991 评审 P2-a:CSV 上传只取首列的行数;纯单列批次 undefined 不显示
     truncated?: number;
+    // #1372:类型被站点管理员关闭而跳过的行数(done 事件只带计数不带类型);
+    // 无这类行时 undefined 不显示
+    keyTypeDisabled?: number;
   } | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [csvModal, setCsvModal] = useState<{
@@ -123,11 +126,14 @@ function LookupViewInner() {
   // U1:done.error / done.code 经 outcomeToBanner 映射为 i18n 主行;
   // fallbackKey = 调用方已本地化的 failMsg 键。
   const applyOutcome = (r: StreamOutcome, fallbackKey: string) => {
-    if (r.invalidLines > 0) {
-      setSkipped({ invalid: r.invalidLines, truncated: r.csvTruncatedLines });
+    // #1372:done.key_type_disabled(>0 才有)进琥珀提示横幅第三行;文案不带
+    // 类型名(done 事件只带计数)
+    const ktd = r.keyTypeDisabledLines != null && r.keyTypeDisabledLines > 0 ? r.keyTypeDisabledLines : undefined;
+    if (r.invalidLines > 0 || ktd != null) {
+      setSkipped({ invalid: r.invalidLines, truncated: r.csvTruncatedLines, keyTypeDisabled: ktd });
     } else if (r.csvTruncatedLines != null && r.csvTruncatedLines > 0) {
       // #991 评审 P2-a:没有无效行也要提示「有 N 行只取了第一列」
-      setSkipped({ invalid: 0, truncated: r.csvTruncatedLines });
+      setSkipped({ invalid: 0, truncated: r.csvTruncatedLines, keyTypeDisabled: ktd });
     }
     const banner = outcomeToBanner(r, fallbackKey);
     if (r.csvDownloaded) {
@@ -403,7 +409,10 @@ function LookupViewInner() {
         {error && (
           <div role="alert" className="mb-3 rounded-lg border border-red-400/30 bg-red-400/10 px-4 py-2 text-sm text-red-400">
             <div>
-              {t(error.key)}
+              {/* #1372:key_type_disabled 主行 {type} 占位 ← 信封 detail.key_type 的类型名 */}
+              {error.typeKey != null
+                ? t(error.key, { type: t(error.typeKey), Type: t(error.typeKey) })
+                : t(error.key)}
               {error.retryAfter != null && (
                 <span className="ml-2 text-red-300/80">
                   {t("lookup.error.retryAfterHint", { n: error.retryAfter })}
@@ -416,13 +425,17 @@ function LookupViewInner() {
           </div>
         )}
 
-        {skipped && (skipped.invalid > 0 || (skipped.truncated ?? 0) > 0) && (
+        {skipped && (skipped.invalid > 0 || (skipped.truncated ?? 0) > 0 || (skipped.keyTypeDisabled ?? 0) > 0) && (
           <div className="mb-3 rounded-lg border border-amber-400/30 bg-amber-400/10 px-4 py-2 text-sm text-amber-400">
             {skipped.invalid > 0 && (
               <div>{t("csvExport.invalidLines", { n: skipped.invalid })}</div>
             )}
             {(skipped.truncated ?? 0) > 0 && (
               <div>{t("csvExport.truncatedLines", { n: skipped.truncated ?? 0 })}</div>
+            )}
+            {/* #1372:类型关闭跳过的行数(定稿句,不带类型名) */}
+            {(skipped.keyTypeDisabled ?? 0) > 0 && (
+              <div>{t("csvExport.keyTypeDisabledLines", { n: skipped.keyTypeDisabled ?? 0 })}</div>
             )}
           </div>
         )}

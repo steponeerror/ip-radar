@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
-import { screen, waitFor, fireEvent } from "@testing-library/react";
+import { screen, waitFor, fireEvent, within } from "@testing-library/react";
 import SourcesPage from "../SourcesPage";
 import type { SourcesPageProps } from "../SourcesPage";
 import { renderWithI18n } from "../../test/i18nTestUtils";
@@ -10,8 +10,10 @@ import {
   enqueueBatch,
   fetchEvalModel,
   getAdminTokens,
+  getKeyTypes,
   getSources,
   putAdminToken,
+  setKeyTypeEnabled,
   setSourceEnabled,
 } from "../../api";
 import type { TokenStatus } from "../../api";
@@ -60,6 +62,9 @@ vi.mock("../../api", async () => {
     getAdminTokens: vi.fn().mockResolvedValue([]),
     putAdminToken: vi.fn().mockResolvedValue(undefined),
     clearAdminToken: vi.fn().mockResolvedValue(undefined),
+    // #1372:查询类型站点级开关(缺省全开;开关在 GET 完成后才渲染)
+    getKeyTypes: vi.fn().mockResolvedValue({ enabled: { domain: true, url: true, hash: true } }),
+    setKeyTypeEnabled: vi.fn().mockResolvedValue({ enabled: { domain: true, url: true, hash: true } }),
   };
 });
 
@@ -98,7 +103,7 @@ const src = (name: string, over: Partial<SourceInfo> = {}, h: Partial<SourceHeal
 
 const renderPage = (props: Partial<SourcesPageProps> = {}) =>
   renderWithI18n(
-    <SourcesPage tasks={[]} batch={null} onUnauthorized={() => {}} {...props} />,
+    <SourcesPage tasks={[]} batch={null} sub={null} onSubChange={() => {}} onUnauthorized={() => {}} {...props} />,
   );
 
 // 组默认全收起 → 需要行的用例先点组头展开
@@ -537,12 +542,12 @@ describe("SourcesPage manage behaviors (kept pins, new structure)", () => {
 
   it("debounce-refetches sources when a passed-down task reaches done", async () => {
     const { rerender } = renderWithI18n(
-      <SourcesPage tasks={[]} batch={null} onUnauthorized={() => {}} />,
+      <SourcesPage tasks={[]} batch={null} sub={null} onSubChange={() => {}} onUnauthorized={() => {}} />,
     );
     await screen.findByRole("button", { name: /threat intel/i });
     const initialCalls = vi.mocked(getSources).mock.calls.length;
     // doneCount 0 → 1(AdminPage 下传的任务完成)触发 500ms 去抖重拉
-    rerender(<SourcesPage tasks={[TK({ state: "done" })]} batch={null} onUnauthorized={() => {}} />);
+    rerender(<SourcesPage tasks={[TK({ state: "done" })]} batch={null} sub={null} onSubChange={() => {}} onUnauthorized={() => {}} />);
     await waitFor(
       () => expect(vi.mocked(getSources).mock.calls.length).toBeGreaterThan(initialCalls),
       { timeout: 2000 },
@@ -922,5 +927,298 @@ describe("SourcesPage evidence index keys (#1002)", () => {
     expect(translate("zh-CN", "sources.keys.typeDomain")).toBe("域名");
     expect(translate("zh-CN", "sources.keys.typeUrl")).toBe("URL");
     expect(translate("zh-CN", "sources.keys.typeHash")).toBe("文件哈希");
+  });
+});
+
+// ── #1372:类型页签(D1–D7 / brief 2.1–2.3):成员、标签、主行数字、小字行、
+// 展开态分记、空态、总开关。夹具三源:feodo = 纯 IP 源(无 key_types);
+// adware_list = 域名+URL 行;phishsuite = URL+文件哈希行。
+describe("SourcesPage type tabs (#1372)", () => {
+  const keysOf = (counts: { domain: number; url: number; hash: number }) => ({
+    status: "ok" as const,
+    epoch: 5,
+    built_at: "2026-12-01T06:00:00Z",
+    total: counts.domain + counts.url + counts.hash,
+    counts,
+  });
+  const feodo = () => src("feodo");
+  const adware = (h: Partial<SourceHealth> = {}) =>
+    src("adware_list", {
+      key_types: ["domain", "url"],
+      keys: keysOf({ domain: 32632, url: 21140, hash: 0 }),
+    }, h);
+  const phish = () =>
+    src("phishsuite", {
+      key_types: ["url", "hash"],
+      keys: keysOf({ domain: 0, url: 5000, hash: 1200 }),
+    }, { ip_rows: false }); // 纯 URL/哈希源 → 不进 IP 页签
+
+  const subLink = (name: RegExp) => screen.getByRole("link", { name });
+
+  it("IP tab lists IP-providing sources; type tabs filter by key_types declaration (D2/D3)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([feodo(), adware(), phish()]);
+    renderPage({ sub: null });
+    await expandGroup();
+    expect(await screen.findByText("feodo")).toBeInTheDocument();
+    expect(screen.getByText("adware_list")).toBeInTheDocument();
+    expect(screen.queryByText("phishsuite")).toBeNull(); // 无 IP 行声明 → 不在 IP 页签
+  });
+
+  it("URL tab lists every source declaring url rows (D3: one source appears in every tab it has)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([feodo(), adware(), phish()]);
+    renderPage({ sub: "url" });
+    await expandGroup();
+    expect(await screen.findByText("adware_list")).toBeInTheDocument();
+    expect(screen.getByText("phishsuite")).toBeInTheDocument();
+    expect(screen.queryByText("feodo")).toBeNull();
+  });
+
+  it("type tab labels carry source counts; IP tab carries none (D6, ruling Q1=A)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([feodo(), adware(), phish()]);
+    renderPage({ sub: null });
+    // 等源列表就绪(计数是 fetch 后重算的)
+    await screen.findByRole("button", { name: /threat intel/i });
+    expect(subLink(/^IP$/).textContent).toBe("IP"); // IP 页签无任何后缀
+    expect(subLink(/URL/).textContent).toBe("URL2"); // url 页签 = adware+phish(P3-5 精确断言)
+    expect(subLink(/Domain/).textContent).toBe("Domain1");
+    expect(subLink(/File hash/).textContent).toBe("File hash1");
+  });
+
+  // P2-1:#1377 评审——/api/sources 首拉成功前页签不出计数(不用 0 冒充;
+  // 挂起与失败都不出数字,与页头同一口径)。
+  it("tab counts hidden until the first /api/sources fetch succeeds (P2-1: pending or failed shows no digits)", async () => {
+    const noDigits = () => {
+      for (const name of [/^IP$/, /URL/, /Domain/, /File hash/]) {
+        expect(subLink(name).textContent).not.toMatch(/\d/);
+      }
+    };
+    // 挂起:骨架屏期间页签在、计数不在
+    vi.mocked(getSources).mockImplementationOnce(() => new Promise(() => {}));
+    const { unmount } = renderPage({ sub: null });
+    await screen.findByRole("link", { name: /^IP$/ });
+    noDigits();
+    unmount();
+    // 失败:错误行出、计数仍不出(0 会一直挂着冒充空页签)
+    vi.mocked(getSources).mockRejectedValueOnce(new Error("boom"));
+    renderPage({ sub: null });
+    expect(await screen.findByText("boom")).toBeInTheDocument(); // failWith 显 e.message
+    noDigits();
+  });
+
+  it("anomaly suffix: amber for stale, red for error, hidden when 0 (D6/D-14)", async () => {
+    const nav = () => screen.getByRole("navigation", { name: "Sources sub-pages" });
+    // 琥珀档:stale 源计数(组头与兄弟页签也有同形计数,限定到 URL 链接内查;
+    // 精确串只命中标记 span——链接整体文本带页签名+数字前缀,不相等)
+    vi.mocked(getSources).mockResolvedValueOnce([adware({ is_stale: true }), phish()]);
+    const { unmount } = renderPage({ sub: "url" });
+    const amberMark = await within(subLink(/URL/)).findByText("· 1 anomalous");
+    expect(amberMark).toHaveClass("text-amber-400");
+    unmount();
+    // 红档:error 源计数
+    vi.mocked(getSources).mockResolvedValueOnce([src("errsrc", { key_types: ["url"] }, { error: "boom" })]);
+    const redView = renderPage({ sub: "url" });
+    const redMark = await within(subLink(/URL/)).findByText("· 1 anomalous");
+    expect(redMark).toHaveClass("text-red-400");
+    redView.unmount();
+    // 0 异常:不带后缀
+    vi.mocked(getSources).mockResolvedValueOnce([phish()]);
+    renderPage({ sub: "hash" });
+    await screen.findByRole("link", { name: /File hash/ });
+    expect(within(nav()).queryByText(/anomalous/)).toBeNull();
+  });
+
+  it("closed mark shows on the type tab label even from the IP tab (D7, shared state)", async () => {
+    vi.mocked(getKeyTypes).mockResolvedValueOnce({ enabled: { domain: true, url: false, hash: true } });
+    vi.mocked(getSources).mockResolvedValueOnce([adware(), phish()]);
+    renderPage({ sub: null });
+    // 标记依赖 getKeyTypes 解析(异步),轮询等它;标记文本带「· 」前缀
+    await waitFor(() => expect(subLink(/URL/).textContent).toContain("Off")); // P3-3:与横幅/开关名同词
+    expect(within(screen.getByRole("navigation", { name: "Sources sub-pages" })).getByText("· Off")).toHaveClass("text-muted-foreground"); // 中性色(禁用≠告警)
+    expect(subLink(/^IP$/).textContent).toBe("IP"); // IP 页签不带任何标记
+  });
+
+  it("key-types endpoint degraded/missing ({} shape): page still renders, switch hidden, error line (regression: writing {} as loaded state crashed the page reading enabled[type])", async () => {
+    vi.mocked(getKeyTypes).mockResolvedValueOnce({} as never);
+    vi.mocked(getSources).mockResolvedValueOnce([adware()]);
+    renderPage({ sub: "url" });
+    // 页面不崩:主列表照常渲染(行在),开关不渲染,错误行给下一步(B2)
+    expect(await screen.findByText("Failed to load key-type switches. Refresh the page to try again.")).toBeInTheDocument();
+    await expandGroup();
+    expect(screen.getByText("adware_list")).toBeInTheDocument();
+    expect(screen.queryByText("URL lookups")).toBeNull(); // 开关名不出现 = 开关未渲染
+  });
+
+  it("key-types partial shape (only {enabled: {url: false}}): treated as load failure; no tab gets the Off mark (three-key guard)", async () => {
+    vi.mocked(getKeyTypes).mockResolvedValueOnce({ enabled: { url: false } } as never);
+    vi.mocked(getSources).mockResolvedValueOnce([adware(), phish()]);
+    renderPage({ sub: "url" });
+    // 旧守卫只看 enabled 是对象:残缺回包会把域名 / 文件哈希当「已关闭」;
+    // 三键全布尔才放行(#1377 复审 P3-4)
+    expect(await screen.findByText("Failed to load key-type switches. Refresh the page to try again.")).toBeInTheDocument();
+    expect(screen.queryByText(/· Off/)).toBeNull();
+    expect(screen.queryByText(/URL lookups are off/)).toBeNull();
+  });
+
+  it("closed type tab shows neutral banner; rows stay listed and operable (D7)", async () => {
+    vi.mocked(getKeyTypes).mockResolvedValueOnce({ enabled: { domain: true, url: false, hash: true } });
+    vi.mocked(getSources).mockResolvedValueOnce([adware(), phish()]);
+    renderPage({ sub: "url" });
+    expect(await screen.findByText(/URL lookups are off: the whole site skips URL queries/)).toBeInTheDocument();
+    await expandGroup();
+    expect(screen.getByText("adware_list")).toBeInTheDocument();
+    // 行内开关照常可操作(两行各一个;页头开关另有用例钉)
+    const rowToggles = within(screen.getByRole("list")).getAllByRole("switch");
+    expect(rowToggles.length).toBeGreaterThan(0);
+    expect(rowToggles[0]).toBeEnabled();
+  });
+
+  it("main row number: type tab = keys.counts of that type, exact value in title (D5/G-04)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([adware(), phish()]);
+    renderPage({ sub: "url" });
+    await expandGroup();
+    const cell = await screen.findByTitle("21,140");
+    expect(cell.textContent).toBe("21K"); // formatCount(21140) 人话化
+  });
+
+  it("main row number: not_built / counts-null show status words, never 0 (G-04 无证据≠清白)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("nb", { key_types: ["url"], keys: { status: "not_built", epoch: null, built_at: null, total: null, counts: null } }),
+      src("uk", { key_types: ["url"], keys: { status: "unknown", epoch: 1, built_at: null, total: null, counts: null } }),
+    ]);
+    renderPage({ sub: "url" });
+    await expandGroup();
+    expect(await screen.findByText("Not built")).toBeInTheDocument();
+    expect(screen.getByText("Status unknown")).toBeInTheDocument();
+    // 行内不用 0 冒充无数据(页签标签的 0 计数在导航内,不在列表里)
+    expect(within(screen.getByRole("list")).queryByText(/^0$/)).toBeNull();
+  });
+
+  it("small type-row under source name lists other types with data; exact values in title (D5/G-04)", async () => {
+    // 域名页签:adware 主数字是域名,小字行列 URL(hash 0 不入列)
+    vi.mocked(getSources).mockResolvedValueOnce([adware()]);
+    renderPage({ sub: "domain" });
+    await expandGroup();
+    expect(await screen.findByText("URL 21K")).toBeInTheDocument();
+    expect(screen.getByTitle("URL 21,140")).toBeInTheDocument();
+  });
+
+  it("IP tab small type-row lists all three types with data (D5)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([adware()]);
+    renderPage({ sub: null });
+    await expandGroup();
+    expect(await screen.findByText("Domain 33K · URL 21K")).toBeInTheDocument();
+    expect(screen.getByTitle("Domain 32,632 · URL 21,140")).toBeInTheDocument();
+  });
+
+  it("source without keys renders no small type-row (IP tab byte-identical)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([feodo()]);
+    renderPage({ sub: null });
+    await expandGroup();
+    expect(await screen.findByText("feodo")).toBeInTheDocument();
+    expect(screen.queryByTitle(/Domain/)).toBeNull();
+    expect(screen.queryByTitle(/URL/)).toBeNull();
+  });
+
+  it("expanded state recorded per tab under separate localStorage keys (brief 2.1)", async () => {
+    const fixture = () => vi.mocked(getSources).mockResolvedValueOnce([feodo(), adware(), phish()]);
+    fixture();
+    const { unmount } = renderPage({ sub: null });
+    await expandGroup();
+    expect(await screen.findByText("feodo")).toBeInTheDocument();
+    expect(localStorage.getItem("ipradar.sources.groups")).toBe(JSON.stringify({ threat: true }));
+    unmount();
+    // URL 页签:展开态分记,缺省收起
+    fixture();
+    const urlView = renderPage({ sub: "url" });
+    const urlHeader = await screen.findByRole("button", { name: /threat intel/i });
+    expect(screen.queryByText("adware_list")).toBeNull();
+    fireEvent.click(urlHeader);
+    expect(await screen.findByText("adware_list")).toBeInTheDocument();
+    expect(localStorage.getItem("ipradar.sources.groups.url")).toBe(JSON.stringify({ threat: true }));
+    urlView.unmount();
+    // 回 IP 页签:原展开态保留(各页签各记各的)
+    fixture();
+    renderPage({ sub: null });
+    expect(await screen.findByText("feodo")).toBeInTheDocument();
+  });
+
+  it("type tab empty state carries next step (G-06/B3, finalized ⑦)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([feodo()]);
+    renderPage({ sub: "hash" });
+    expect(await screen.findByText("No sources provide File hash rows yet")).toBeInTheDocument();
+    expect(screen.getByText("Sources that provide these rows will appear here once added.")).toBeInTheDocument();
+  });
+
+  it("switch absent on IP tab; present with label + consequence after GET resolves (D4/B4)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([adware()]);
+    const { unmount } = renderPage({ sub: null });
+    expect(screen.queryByRole("switch")).toBeNull();
+    unmount();
+    vi.mocked(getSources).mockResolvedValueOnce([adware()]);
+    renderPage({ sub: "url" });
+    const sw = await screen.findByRole("switch");
+    expect(sw).toBeEnabled();
+    expect(sw).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("URL lookups")).toBeInTheDocument(); // 开关名(定稿②)
+    expect(screen.getByText('When off, every URL lookup on the site returns "off"; data is kept.')).toBeInTheDocument(); // 后果行
+  });
+
+  it("switch toggle: optimistic update + PATCH {type, enabled}; success keeps server state (B2)", async () => {
+    vi.mocked(setKeyTypeEnabled).mockResolvedValueOnce({ enabled: { domain: true, url: false, hash: true } });
+    vi.mocked(getSources).mockResolvedValueOnce([adware()]);
+    renderPage({ sub: "url" });
+    const sw = await screen.findByRole("switch");
+    fireEvent.click(sw);
+    expect(sw).toHaveAttribute("aria-checked", "false"); // 乐观:立即生效,不加确认框(B4)
+    await waitFor(() => expect(setKeyTypeEnabled).toHaveBeenCalledWith("url", false));
+    expect(screen.queryByRole("alert")).toBeNull(); // 成功:无错误行
+  });
+
+  it("switch PATCH failure: rolls back and shows error line with envelope message in title (B2)", async () => {
+    vi.mocked(setKeyTypeEnabled).mockRejectedValueOnce(new Error("boom"));
+    vi.mocked(getSources).mockResolvedValueOnce([adware()]);
+    renderPage({ sub: "url" });
+    const sw = await screen.findByRole("switch");
+    fireEvent.click(sw);
+    expect(sw).toHaveAttribute("aria-checked", "false");
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(sw).toHaveAttribute("aria-checked", "true"); // 回滚
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe("Failed to save the switch; the change was reverted. Please try again.");
+    expect(alert).toHaveAttribute("title", "boom"); // 信封原文进 title
+  });
+
+  it("switch GET failure: switch stays hidden, error line points to next step (B2)", async () => {
+    vi.mocked(getKeyTypes).mockRejectedValueOnce(new Error("boom"));
+    vi.mocked(getSources).mockResolvedValueOnce([adware()]);
+    renderPage({ sub: "url" });
+    await screen.findByRole("button", { name: /threat intel/i });
+    expect(screen.queryByRole("switch")).toBeNull(); // 加载完成前/失败不渲染开关
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe("Failed to load key-type switches. Refresh the page to try again.");
+    expect(alert).toHaveAttribute("title", "boom");
+  });
+
+  it("zh-CN verbatim values for the new sub-tab/switch/empty keys (finalized ①②⑦)", () => {
+    expect(translate("zh-CN", "sources.sub.ip")).toBe("IP 源");
+    expect(translate("zh-CN", "sources.sub.domain")).toBe("域名");
+    expect(translate("zh-CN", "sources.sub.url")).toBe("URL");
+    expect(translate("zh-CN", "sources.sub.hash")).toBe("文件哈希");
+    expect(translate("zh-CN", "sources.keyType.switchName", { type: "域名" })).toBe("域名查询");
+    expect(translate("zh-CN", "sources.empty", { type: "URL" })).toBe("暂无带URL行的源");
+    expect(translate("zh-CN", "sources.emptyHint")).toBe("带这类行的源接入后会出现在这里");
+  });
+});
+
+// 视觉门断言(brief 2.7):按条目编号命名,放对应组件的现有测试文件。
+describe("视觉门 D-16:页头类型开关新控件 ≥28px(#1372)", () => {
+  it("switch renders at h-7 (28px) click target", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("adware_list", { key_types: ["url"], keys: { status: "ok", epoch: 1, built_at: null, total: 1, counts: { domain: 0, url: 1, hash: 0 } } }),
+    ]);
+    renderPage({ sub: "url" });
+    const sw = await screen.findByRole("switch");
+    expect(sw).toHaveClass("h-7");
+    expect(sw).toHaveClass("w-12");
   });
 });

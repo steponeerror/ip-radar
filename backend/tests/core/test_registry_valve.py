@@ -111,7 +111,7 @@ def test_set_key_type_enabled_persists_and_round_trips(tmp_path):
 
 def test_set_source_enabled_keeps_key_types_from_memory(tmp_path):
     """#1371 评审回修 P2-4:拨源开关时 key_types 块以内存为真源——盘上
-    被改成全开也不回读(旧 save_disabled 路径会把 url 写回 True)。"""
+    被改成全开也不回读(旧的磁盘回读路径会把 url 写回 True)。"""
     from ipdb._source_state import load_state, save_state
     inst = _mk_reg(tmp_path)
     inst.set_key_type_enabled("url", False)

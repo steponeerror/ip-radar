@@ -345,6 +345,47 @@ test("#490 退避等待可取消:abortTask 立即落 aborted,不等满退避窗,
   }
 });
 
+test("#1386 中止退出行:在飞模型轮被 abortTask → stderr 有一行 [model:<轮号>] 中止于 <相位>(修前模型轮中止静默零行)", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-abortline-"));
+  const prevDocs = process.env.DOCS_ROOT, prevBackoff = process.env.OPS_MODEL_RETRY_BACKOFF_S;
+  process.env.DOCS_ROOT = path.join(tmp, "docs");
+  process.env.OPS_MODEL_RETRY_BACKOFF_S = "60"; // 长退避窗:任务稳停在飞,中止标记必落在 handler 上
+  const roundDir = path.join(process.env.DOCS_ROOT, "ops", "rounds", "2026-10-28-1306-health");
+  fs.mkdirSync(roundDir, { recursive: true });
+  fs.writeFileSync(path.join(roundDir, "02-verify-survivors.json"), JSON.stringify(SURVIVORS, null, 2) + "\n");
+  const turns = cannedTurnsWith({ role: "assistant", content: [], stopReason: "error", errorMessage: REQ_ERR });
+  const fixturesDir = fixtureDirWith(tmp, turns);
+  const storage = await openNodeSqliteStorage(path.join(tmp, "t.sqlite"));
+  const context = BACKGROUND_CONTEXT;
+  try {
+    const { harness, faux, agentOpts } = await openModelRoundHarness(storage, context);
+    try {
+      faux.setResponses(turns);
+      const seen = trackModelRoundCommits(harness);
+      harness.resume();
+      const root = await harness.root(context, agentOpts);
+      const taskId = await root.commit((tx) => tx.createTask(OPS_MODEL_ROUND, { roundId: "2026-10-28-1306-health", stage: "TRIAGE", modelFace: "faux", fixturesDir }, { ownership: { kind: "conversation" } }), context);
+      for (let i = 0; i < 200 && !seen.some((s) => s.status === "sleeping"); i++) await new Promise((r) => setTimeout(r, 25));
+      assert.ok(seen.some((s) => s.status === "sleeping"), "前提:任务已进退避在飞");
+      // #1386:tee stderr,钉「中止于 run」退出行(与 discover/health/add 三轮同型;修前模型轮中止 handler 零退出行)
+      const abortLines = [];
+      const realErrWrite = process.stderr.write;
+      process.stderr.write = (chunk, ...rest) => { abortLines.push(String(chunk)); return realErrWrite.call(process.stderr, chunk, ...rest); };
+      try {
+        assert.equal(await harness.abortTask(taskId, context), "marked", "在飞(退避中)任务应可下中止标记");
+        const settled = await harness.waitForTask(taskId, context);
+        assert.equal(settled.state.outcome?.status, "aborted", `中止终态应落:${JSON.stringify(settled.state.outcome)}`);
+        assert.ok(abortLines.some((l) => l.includes("[model:2026-10-28-1306-health] 中止于 run")), `中止退出行(证红=修前无行):${JSON.stringify(abortLines)}`);
+      } finally { process.stderr.write = realErrWrite; }
+    } finally { await harness.close(context); }
+  } finally {
+    await storage.close(context);
+    if (prevDocs === undefined) delete process.env.DOCS_ROOT; else process.env.DOCS_ROOT = prevDocs;
+    if (prevBackoff === undefined) delete process.env.OPS_MODEL_RETRY_BACKOFF_S; else process.env.OPS_MODEL_RETRY_BACKOFF_S = prevBackoff;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("#490 其他失败照旧立即重试:无 errorMessage 分类缺席,不 sleeping 不退避(行为面与改动前同)", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-plainretry-"));
   const prevDocs = process.env.DOCS_ROOT;

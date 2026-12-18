@@ -238,7 +238,9 @@ export const OPS_MODEL_ROUND = defineTask({
       }
     },
   },
-  abort: async (_task, runtime, context) => {
+  abort: async (task, runtime, context) => {
+    // #1386:中止退出一行,前缀对齐统一口径 [model:<轮号>](与 discover/health/add 三轮同型;修前静默中止零行)。模型轮单相位 run,轮未起步无 checkpoint 也留一行不静默。
+    process.stderr.write(`[model:${task.input?.roundId}] 中止于 ${task.state?.checkpoint?.phase ?? "起步前(相位未知)"}\n`);
     await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
   },
 });

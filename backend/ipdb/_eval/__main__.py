@@ -980,6 +980,11 @@ def main(argv=None):
         try:
             res = exclusive_run(cfg.exclusive, registry.lookup,
                                 seed=cfg.seed, control_path=cpath)
+            # 外部阳性对照(#1357):并列池内对照(binarydefense,自证
+            # 循环)之外加一组独立对照;取不到 → 报告写明,不当成 0 条
+            # 覆盖。探针主流程不因外部对照失败而挂。
+            from . import external_control as _ext
+            _ext.attach_to_result(res, registry.lookup)
         except ControlAbort as e:
             if cfg.json:
                 _json_error("control_failed", str(e), _JSON_HINT, rc=2)
@@ -1008,6 +1013,8 @@ def main(argv=None):
             for s, k in res["coverage_sources"].items():
                 print(f"    {s:<24} {k}")
             print(f"[exclusive-sample] {res['exclusive_sample']}")
+            for ln in _ext.external_control_text(res):
+                print(ln)
         return
 
     # ── --keyed-overlap / --keyed-scorecard(#1012 E0/E1)──────────
