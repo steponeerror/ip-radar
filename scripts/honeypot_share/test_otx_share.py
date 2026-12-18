@@ -1139,10 +1139,11 @@ def test_health_main_nonzero_on_unknown_last_round(tmp_path, monkeypatch,
                                                    capsys):
     monkeypatch.setenv("OTX_API_KEY", KEY)
 
-    # 夹具轮记录的 ts 是固定的 NOW;main 的 --health 用真实时钟判「上一轮
-    # 超 30h」。不冻时钟的话,NOW 之后满 30 小时本用例必红(2026-12-18 CI
-    # 时间炸弹:test_health_main_nonzero_on_unknown_last_round 在 11:15Z 红)。
-    # 把 main 读的时钟也钉在 NOW,只测 outcome=unknown 这一条。
+    # 夹具轮记录的 ts 是固定的 NOW;--health 路径的缺省时钟是真实时间
+    # (health_check 在 now is None 时取 datetime.now),判「上一轮超 30h」。
+    # 不冻时钟的话,NOW 之后满 30 小时本用例必红(2026-12-18 CI 时间
+    # 炸弹:test_health_main_nonzero_on_unknown_last_round 在 11:15Z 红)。
+    # 把模块时钟也钉在 NOW,只测 outcome=unknown 这一条。
     class _FrozenNow(datetime):
         @classmethod
         def now(cls, tz=None):
