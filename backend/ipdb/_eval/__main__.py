@@ -1065,7 +1065,7 @@ def main(argv=None):
         return
 
     # ── --keyed-verdict-readout(#1030 E4a / #1403)──────────
-    # 只读裁决文件(key_verdicts.jsonl,路径已定;首批行——E0 试核批 10 条——随后续并入票入仓,票号待开),
+    # 只读裁决文件(key_verdicts.jsonl,路径已定;首批行——E0 试核批 10 条——已由 #1423 入仓),
     # 不碰证据索引、不跑融合、不抓任何链接 → 前置于 load_db(--keyed-scorecard 同律)。
     if cfg.keyed_verdict_readout:
         from . import key_verdicts as _kv

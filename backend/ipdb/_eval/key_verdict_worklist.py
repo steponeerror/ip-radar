@@ -31,11 +31,9 @@ P2-9 的订正在任务书里,以任务书为准);Q18 已裁(2026-12-19):抽样�
 后四个走 `src.harvest_keys()`(生产的取键函数与归一函数原样跑原始文件,
 canonical 与出处天然同行对齐);threatfox 单独一遍 CSV。
 
-E0 那 10 条并入:由 #1403(E4a 追加入口 `key_verdicts.append`)读
-`reports/2026-12-18-678-eval-e0/` 的样本件(`owner_reviewed=false`)再写,
-`batch = "e0-pilot-20261218"`、frame 写明「旧文件里带 http(s) 参考链接的
-域名行」、`pilot = true` —— 本模块不拼行。#1403 未合前此处只留接口说明,
-合并后补一个提交(任务书原文)。
+E0 那 10 条已由 #1423 经 `backend/scripts/convert_e0_key_verdicts.py`
+入仓:`batch = "e0-20261218-seed20261218"`(取样本件 `sampling_batch`)、
+`frame = null`(样本件无此字段,不编)、`pilot = true` —— 本模块不拼行。
 
 清单文件名不含 `|`(评审 P2-6):`keyed-verdict-worklist-<YYYY-MM>--<源>--<键型>.json`,
 落 `report_dir()`(= `_paths.eval_dir()/<env>`,月轮里是 backend/data/eval;
