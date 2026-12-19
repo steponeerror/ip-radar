@@ -267,11 +267,11 @@ def test_md_without_north_star_lines_is_schema_stable():
     assert "能力轨北星" not in _md_min()
 
 
-# ── #210 T4 发现轨北星:PROPOSE→落地转化率 + 排他率分布(ADR 0010;零持门)──
+# ── #210 T4 发现轨北星:PROPOSE→落地转化率 + 独占率分布(ADR 0010;零持门)──
 # fixtures 手算独立真值(勿用被测实现回算):
 # - 提案输入含重复行(foo_bar ×2)+未落地 nope_src → distinct 3 员,
 #   落地命中 {foo_bar,baz_qux} 2 员 → 转化率 2/3。
-# - 排他率读数 [0.1, 0.25, 0.3, 0.6, 0.9, None] → n=5(Null 跳过),
+# - 独占率读数 [0.1, 0.25, 0.3, 0.6, 0.9, None] → n=5(Null 跳过),
 #   mean=(0.1+0.25+0.3+0.6+0.9)/5=0.43;桶 [0,0.25)=1、[0.25,0.5)=2、
 #   [0.5,0.75)=1、[0.75,1]=1(0.25 归 ≥gate 桶 = ENQUEUE 门槛同沿)→
 #   ge_gate = 2+1+1 = 4。
@@ -299,7 +299,7 @@ def test_exclusivity_distribution_pure_hand_computed():
 
 
 def test_exclusivity_distribution_empty_is_none():
-    # 零 d3-measure 排他率读数 → None(分布 N/A,不虚构全零桶)
+    # 零 d3-measure 独占率读数 → None(分布 N/A,不虚构全零桶)
     assert exclusivity_distribution(None) is None
     assert exclusivity_distribution([]) is None
 
@@ -332,7 +332,7 @@ def test_render_discover_line_sentinels_never_fabricate():
     assert "发现轨北星" in lines[1] and "ADR 0010" in lines[1]
     assert "只观测不持门" in lines[1]
     assert "入队→落地转化率 N/A(无 PROPOSE 提案记录)" in lines[1]
-    assert "排他率分布 N/A(零 d3-measure 排他率读数)" in lines[1]
+    assert "独占率分布 N/A(零 d3-measure 独占率读数)" in lines[1]
 
 
 def test_render_discover_line_full_values():
@@ -344,7 +344,7 @@ def test_render_discover_line_full_values():
                           exclusivity=[0.1, 0.25, 0.3, 0.6, 0.9])
     ln = render_northstar(ns)[1]
     assert "入队→落地转化率 1/2(50.0%)" in ln
-    assert "排他率分布 n=5 mean=0.43" in ln
+    assert "独占率分布 n=5 mean=0.43" in ln
     assert "≥gate(0.25)4/5" in ln
 
 
