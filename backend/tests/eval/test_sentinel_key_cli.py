@@ -511,6 +511,26 @@ def test_key_sentinel_neither_accusing_nor_attr_fails(tmp_path):
     assert all(p["actual"].startswith("not-accused") for p in r["probes"])
 
 
+def test_key_sentinel_other_source_same_axis_not_substitute(tmp_path):
+    """他源同轴陈述不顶替(评审 P3-7):attributes 轴陈述的 source 是
+    别的源,_own_asset_axes 不认 → FAILED、逐键 not-accused(IP 哨兵
+    asset 通道同口径,回声禁令)。"""
+    from ipdb._eval.sentinel import key_sentinel_probe
+    src = _FakeAssetKeySource(KEYS30)
+
+    class _OtherSrcRegistry(_AttrOnlyKeyRegistry):
+        def lookup_key(self, key, enforce_key_types=False):
+            payload = super().lookup_key(key, enforce_key_types)
+            payload["attributes"]["domain_reg_date"] = [
+                {"source": "othersrc", "value": "2026-12-19",
+                 "native_type": None}]
+            return payload
+
+    r = key_sentinel_probe(src, _OtherSrcRegistry(src).lookup_key)
+    assert r["pass"] is False and r["status"] == "FAILED"
+    assert all(p["actual"].startswith("not-accused") for p in r["probes"])
+
+
 def test_key_sentinel_cli_attr_only_rc0(tmp_path, monkeypatch, capsys):
     """CLI 接线:只出属性的带键源经 --sentinel 走键探针,属性作证全命中
     → rc 0、channel=key(pass=True)。"""
