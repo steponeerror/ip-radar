@@ -39,8 +39,9 @@ class MetowolfIplistSource(Source):
     reliability = 0.75                 # community aggregation of official APNIC data
     provenance_tier = "C"              # derived/aggregated, not publisher-self
     single_evidence = True             # one evidence per CIDR, each yielded once
-    # #1443:去重率 1.000(键/载荷 5,572/5,572),内联估 −21KB(−2.6%)。
-    # 读数:docs/reports/2026-12-19-1443-dedup-roster/fact-pack.md
+    # #1443:去重率 1.000(键/载荷 5,572/5,572);两臂同输入实测纪元 v4
+    # 806,912→602,112 字节(−25.4%)、v6 12,288→8,192(−33.3%)。
+    # 读数:docs/reports/2026-12-19-1443-dedup-roster/readings.md
     intern_payloads = False
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
     def validate_content(self, text: str) -> str | None:

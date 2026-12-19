@@ -86,10 +86,10 @@ class StopForumSpamSource(Source):
     # 按行计会虚增 .cov,见 test_single_evidence_dual_path_equivalence)。
     single_evidence = True
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
-    # #1443:去重率 0.947(键/载荷 496,007/469,611),字典总共只省 3.3MB,
-    # 内联估 +0.5% 纪元(先例 #667 dataplane 内联 +29% 仍内联);两臂实测
-    # 见 docs/reports/2026-12-19-1443-dedup-roster/readings.md。
-    # 原始读数:docs/reports/2026-12-19-1443-dedup-roster/fact-pack.md
+    # #1443:去重率 0.947(键/载荷 496,007/469,611),字典总共只省 3.3MB
+    # (先例 #667 dataplane 内联 +29% 仍内联);两臂同输入实测纪元 v4
+    # 96,927,744→81,600,512 字节(−15.8%)。
+    # 读数:docs/reports/2026-12-19-1443-dedup-roster/readings.md
     intern_payloads = False
 
     def load(self) -> int:

@@ -500,8 +500,9 @@ def test_required_inline_products_have_no_payloads_db(tmp_path):
     #1443 九源:gaoyifan/metowolf/voipbl 走 Source.rebuild、mirage/
     netapi/netlas/stopforumspam/offensive_agency 走各自自有 harvest 的
     Source.rebuild、spamhaus 走自有覆写 rebuild——产物
-    不得有 payloads 命名库。删掉任一条车道里的 intern_payloads 传属性行,
-    本用例对应参数必红(此前只有 ipinfo_lite 一个参数,三条车道没人钉)。
+    不得有 payloads 命名库。任一源把类属性 intern_payloads 改回 True,
+    本用例对应参数必红(类属性缺省翻 True 后车道按它开 payloads 库;
+    此前只有 ipinfo_lite 一个参数,三条车道没人钉)。
     本地旧纪元还是字典形态不影响本条——绑定的是代码行为,不是盘上存量。"""
     from ipdb._sources.bruteforce import BruteforceSource
     from ipdb._sources.cn_isp import ChineseISPSource
