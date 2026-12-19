@@ -213,6 +213,14 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     expect(CSV_ATTRIBUTION.offensive_agency).toEqual({ name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" });
   });
 
+  it("CSV_ATTRIBUTION ships with the threatcluster entry including licenseKey (#1459 评审 P2-6)", () => {
+    expect(CSV_ATTRIBUTION.threatcluster).toEqual({
+      name: "ThreatCluster",
+      url: "https://threatcluster.io",
+      licenseKey: "sources.detail.attributionLicenseThreatcluster",
+    });
+  });
+
   it("CSV_ATTRIBUTION ships with the smet_nrd entry (#1460,smet_nrd.py 头注释署名串;详情层署名行渲染源)", () => {
     expect(CSV_ATTRIBUTION.smet_nrd).toEqual({ name: "smet.cz", url: "https://smet.cz/nrd/" });
   });

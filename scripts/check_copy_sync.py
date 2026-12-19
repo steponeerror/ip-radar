@@ -232,6 +232,24 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "LookupView.tsx 里 truncatedLines 的插值参数必须带 `?? 0` 缺省(#991)"},
         ],
     },
+    # threatcluster 详情层署名许可串(#1459):条款是非商用 + 署名,与
+    # 共享的 CC BY 4.0 文案不同源,专用 locale 键 + SourcesPage licenseKey 回落。
+    {
+        "id": "sources-attribution-license-threatcluster",
+        "why": "#1459:threatcluster 进署名表,许可串按源专用(zh/en 同步)",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.attributionLicenseThreatcluster"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.detail.attributionLicenseThreatcluster"},
+            {"path": "frontend/src/components/csvExport.ts", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicenseThreatcluster",
+             "must_match": r"licenseKey:\s*\"sources\.detail\.attributionLicenseThreatcluster\"",
+             "fix": "csvExport.ts 的 threatcluster 署名条目必须带专用许可键 licenseKey(#1459)"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicense",
+             "must_match": r"licenseKey\s*\?\?\s*\"sources\.detail\.attributionLicense\"",
+             "fix": "SourcesPage.tsx 的许可串必须先取源条目 licenseKey 再回落共享文案(#1459)"},
+        ],
+    },
     # Attribution 三处手抄(#1460 评审 P2-4):smet.cz 署名(name + URL)
     # 同串落在源头注、frontend csvExport.ts 与两语手册附录;规范侧登记
     # 源头注、镜像前端详情层,短语取 URL。literal 在规范侧是名单支持的
@@ -419,16 +437,16 @@ ROSTER: list[dict[str, Any]] = [
         "id": "keyed-roster-sentence-zh",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 zh 漏改(五/六不一致)登记防漂",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "七家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行",
-                      "text": "七家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行"},
+                      "literal": "threatcluster 自己也有 IP 行,其余十一家都没有",
+                      "text": "threatcluster 自己也有 IP 行,其余十一家都没有"},
         "mirrors": [],
     },
     {
         "id": "keyed-roster-sentence-en",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 en 落点登记防漂(同 zh 组一起改)",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "none of the seven carries IP rows: netapi_domains and spamdomains only domain rows",
-                      "text": "none of the seven carries IP rows: netapi_domains and spamdomains only domain rows"},
+                      "literal": "threatcluster also carries IP rows, the other eleven carry none",
+                      "text": "threatcluster also carries IP rows, the other eleven carry none"},
         "mirrors": [],
     },
     # #1447 非 IP 属性通道:芯片文案「域名注册日/Registered」——same-key 到

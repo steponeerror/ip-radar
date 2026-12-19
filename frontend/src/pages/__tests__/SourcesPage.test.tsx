@@ -461,8 +461,21 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
       .toBe("Ransomware.live · License: CC BY 4.0 (attribution required)");
   });
 
-  it("five keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency / smet_nrd too)", async () => {
-    vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains"), src("offensive_agency"), src("smet_nrd")]);
+  it("threatcluster license note uses the per-source licenseKey (#1459 评审 P2-6)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("threatcluster")]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("threatcluster");
+    const link = container.querySelector('[data-detail="attribution-url"]');
+    expect(link).not.toBeNull();
+    expect(link!.textContent).toBe("ThreatCluster");
+    expect(link!.getAttribute("href")).toBe("https://threatcluster.io");
+    expect(link!.closest('[data-detail="attribution"]')!.textContent)
+      .toBe("ThreatCluster · License: free for your own environment and non-commercial community defense work with attribution to ThreatCluster; redistribution as part of a commercial product or service requires a license");
+  });
+
+  it("six keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency / smet_nrd too)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains"), src("offensive_agency"), src("smet_nrd"), src("threatcluster")]);
     const { container } = renderPage();
     await expandGroup();
     openDetail("netapi");
