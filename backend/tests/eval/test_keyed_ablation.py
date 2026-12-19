@@ -25,6 +25,8 @@ K2 = "tf-uh.example"              # threatfox + urlhaus(同发布者 abuse.ch)
 K3 = "tf-tw.example"              # threatfox + tweetfeed(r=0.50 零权)
 K4 = "md5:0123456789abcdef0123456789abcdef"   # 只有 urlhaus 点名(哈希型,
                                               # P2-2 钉「先切单键型」)
+K5 = "tf-benign.example"         # threatfox 点名但 verdict benign(非指控,
+                                 # P3-1 钉 source_cell_keys - source_accused_keys)
 CTYPE = "c2-server"
 
 
@@ -60,7 +62,8 @@ def trio_plane():
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         tf = _make_src(f"{tmp}/tf", "threatfox",
-                       [(K1, _ev()), (K2, _ev()), (K3, _ev())])
+                       [(K1, _ev()), (K2, _ev()), (K3, _ev()),
+                        (K5, {**_ev(), "verdict": "benign"})])
         uh = _make_src(f"{tmp}/uh", "urlhaus", [(K2, _ev()), (K4, _ev())])
         tw = _make_src(f"{tmp}/tw", "tweetfeed", [(K3, _ev(0.5))])
         reg.install_sources([tf, uh, tw])
@@ -116,16 +119,26 @@ def test_cell_readings_slice_by_kind(trio_plane):
     res = _run()
     assert _cell(res, "urlhaus", "domain")["accusation_lost"] == 0
     assert _cell(res, "urlhaus", "md5")["accusation_lost"] > 0
+    # P3-1(#1421 复审):K5 只被 threatfox 存了非指控 verdict,进格不进
+    # 语料 → 两字段差恰为 1(对调两赋值此处即红)。
+    tf_cell = _cell(res, "threatfox")
+    assert tf_cell["source_cell_keys"] - tf_cell["source_accused_keys"] == 1
 
 
 # ── 池吃禁用态(#1421 评审 P1-2:CLI 传 registry 模块,不传 namespace)──
 
 
-def test_disabled_source_excluded_from_pool_and_candidates(trio_plane):
+def test_disabled_source_excluded_from_pool_and_candidates(trio_plane, capsys):
+    # 走 main()(P2-A:#1421 复审——CLI 才是 P1-2 出 bug 的那一行,
+    # 直调 run_keyed_ablation 测不到;断言改正面等值,池/候选全空也绿
+    # 的纯否定断言抓不住回归)。
     reg.set_disabled(reg.disabled_names() | {"tweetfeed"})
-    res = _run()
-    assert "tweetfeed" not in res["pool"]
-    assert all(c["source"] != "tweetfeed" for c in res["candidates"])
+    main(["--keyed-ablation", "--json", "--asof", str(NOW)])
+    res = json.loads(capsys.readouterr().out)
+    assert res["pool"] == ["threatfox", "urlhaus"]
+    assert {c["source"] for c in res["candidates"]} == {"threatfox", "urlhaus"}
+    # 消融 finally 只复开被消融的候选;tweetfeed 不是候选,必须仍在禁用集
+    assert "tweetfeed" in reg.disabled_names()
 
 
 # ── 门 ⑦:整表替换 vs 原地改(P2-1 防呆)──────────────────────

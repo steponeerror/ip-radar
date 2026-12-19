@@ -251,6 +251,9 @@ def run_keyed_ablation(registry, *, asof=None,
 def _collect(registry) -> list[dict]:
     """池读数:与 E0 探针同口径 collect_pool(recount_raw=False)——只读
     证据索引,跳过原始 CSV 重算。"""
+    # 惰性导入是 test_incomplete_cell_flagged 的生效前提(#1421 复审
+    # P3-2):monkeypatch 包的是 ke.collect_pool 属性,若提到模块顶,
+    # 本函数拿到的绑定在补丁前就已定型,测试改不动对账状态。别挪。
     from .keyed_evidence import collect_pool
     return collect_pool(pool_sources(registry), recount_raw=False)
 

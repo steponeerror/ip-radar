@@ -1065,7 +1065,10 @@ def main(argv=None):
         try:
             _now = int(cfg.asof) if cfg.asof is not None else int(_time.time())
             res = _ka.run_keyed_ablation(
-                _regmod, asof=cfg.asof,
+                # P3-3(#1421 复审):传已算好的 _now 而非 cfg.asof,
+                # 省略 --asof 时产物 asof 也等于查询实际用的锚,
+                # 不再在 _collect 之后第二次取钟。带 --asof 行为不变。
+                _regmod, asof=_now,
                 lookup_key_with_input=lambda key, _n=_now:
                     _regmod.lookup_key_with_input(
                         key, asof=_n, enforce_key_types=False)[0],
