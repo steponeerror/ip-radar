@@ -715,6 +715,8 @@ def _merge_runner(*, dirty: bool = False, wt_present: bool = True,
         (lambda c: c[:2] == ["git", "branch"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[:2] == ["git", "pull"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[0] == "python3" and c[1].endswith("check_changelog_structure.py"), subprocess.CompletedProcess([], 0, "", "")),
+        # #1494:合并收尾在结构闸之后补查全仓冲突标记,默认绿
+        (lambda c: c[0] == "python3" and c[1].endswith("check_conflict_markers.py"), subprocess.CompletedProcess([], 0, "冲突标记闸绿", "")),
         # #1378:合并收尾会调 About 同步,默认返回 0(stdout 模拟一行真实输出)
         (lambda c: c[0] == "python3" and c[1].endswith("sync_github_about.py"), subprocess.CompletedProcess([], 0, "已一致(About 数字与现读数相同)。", "")),
     ])
@@ -1005,3 +1007,8 @@ def test_merged_pull_also_calls_about_sync(
         f"同步脚本路径应取自主检出,实际 {sync_calls[0][1]}"
     # 一审 P2-2:同步成功时 stdout 要带出来进合并日志
     assert "已一致(About 数字与现读数相同)。" in capsys.readouterr().out
+    # #1494:合并收尾在结构闸之后补查全仓冲突标记(顺序钉死)
+    cmds = [" ".join(c) for c, _ in runner.calls]
+    icl = next(i for i, c in enumerate(cmds) if "check_changelog_structure" in c)
+    icm = next(i for i, c in enumerate(cmds) if "check_conflict_markers" in c)
+    assert icl < icm < next(i for i, c in enumerate(cmds) if "sync_github_about" in c)
