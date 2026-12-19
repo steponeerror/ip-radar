@@ -972,5 +972,8 @@
   "result.reverse.rateLimited": "Too many reverse lookups. Try again in {seconds} seconds.",
   "result.reverse.rateLimitedNoWait": "Too many reverse lookups. Try again in a minute.",
   "result.reverse.failed": "The reverse lookup could not be loaded right now.",
-  "result.reverse.retry": "Retry"
+  "result.reverse.retry": "Retry",
+  "asset.domain_reg_date": "Registered",
+  "result.observable.domainAttrsTitle": "Domain attributes",
+  "result.observable.domainAttrsNote": "The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation."
 }

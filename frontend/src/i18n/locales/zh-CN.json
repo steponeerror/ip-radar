@@ -972,5 +972,8 @@
   "result.reverse.rateLimited": "查询太频繁,请 {seconds} 秒后再试。",
   "result.reverse.rateLimitedNoWait": "查询太频繁,请一分钟后再试。",
   "result.reverse.failed": "反查结果暂时取不到。",
-  "result.reverse.retry": "重试"
+  "result.reverse.retry": "重试",
+  "asset.domain_reg_date": "域名注册日",
+  "result.observable.domainAttrsTitle": "域名属性",
+  "result.observable.domainAttrsNote": "注册日来自新注册域名清单,只说明这个域名有多新,不是指控。"
 }

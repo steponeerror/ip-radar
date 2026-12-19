@@ -37,9 +37,86 @@ const hashNotFound: ObservableResult = {
 // (组的形状与适用序由专门的接线用例钉,这里的桩只保证不进 failed 态)。
 const RELATED_EMPTY = { key: { type: "domain", value: "x", raw: "x" }, groups: [] };
 
+// #1447:带 domain_reg_date 属性槽的域名行(槽现在后端还没有生产者,假结果);
+// 无指控分类,结论牌照旧显示。
+const domainResult: ObservableResult = {
+  key: "example.com",
+  key_type: "domain",
+  raw: "example.com",
+  classifications: {},
+  attributes: { domain_reg_date: [{ source: "smet_nrd", value: "2026-12-19" }] },
+  error: null,
+};
+
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+});
+
+describe("ObservableDetailPanel domain attributes block (#1447)", () => {
+  beforeEach(() => {
+    resetLookupKeyCache();
+    resetRelatedCache();
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/lookup?q=")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            key: { type: "domain", value: "example.com", raw: "example.com" },
+            result: domainResult,
+            related: [],
+            resolver: { configured: false, reachable: null },
+          }),
+        });
+      }
+      if (url.startsWith("/api/lookup/related")) {
+        return Promise.resolve({ ok: true, json: async () => RELATED_EMPTY });
+      }
+      return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
+    }));
+  });
+
+  const render = (locale: "en" | "zh-CN" = "en") =>
+    renderWithI18n(<ObservableDetailPanel r={domainResult} onExportStix={() => {}} />, { locale });
+
+  it("有属性:区块出(标题 + 芯片文案 + 说明句);结果表行同构,芯片按 assetChips 拼值", () => {
+    render();
+    expect(screen.getByText("Domain attributes")).toBeInTheDocument();
+    expect(screen.getByText("Registered")).toBeInTheDocument();
+    expect(screen.getByText("2026-12-19")).toBeInTheDocument();
+    expect(screen.getByText(
+      "The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation.",
+    )).toBeInTheDocument();
+  });
+
+  it("zh 词表:标题「域名属性」+ 说明句中文现文案(canonical-each 镜像锚)", () => {
+    render("zh-CN");
+    expect(screen.getByText("域名属性")).toBeInTheDocument();
+    expect(screen.getByText("域名注册日")).toBeInTheDocument();
+    expect(screen.getByText(
+      "注册日来自新注册域名清单,只说明这个域名有多新,不是指控。",
+    )).toBeInTheDocument();
+  });
+
+  it("无属性:整块不出(标题不在 DOM)", () => {
+    renderWithI18n(
+      <ObservableDetailPanel r={{ ...domainResult, attributes: undefined }} onExportStix={() => {}} />,
+    );
+    expect(screen.queryByText("Domain attributes")).not.toBeInTheDocument();
+  });
+
+  it("只有属性没有指控:属性块在上,证据空态仍在(未查出结论牌照旧)", () => {
+    renderWithI18n(
+      <ObservableDetailPanel
+        r={{ ...domainResult, classifications: {}, conclusion: "not_found", reporting_source_count: 0 }}
+        onExportStix={() => {}}
+      />,
+    );
+    expect(screen.getByText("Domain attributes")).toBeInTheDocument();
+    expect(screen.getByText("No evidence for this key in the local intel sources yet.")).toBeInTheDocument();
+    expect(screen.getByText("Not found")).toBeInTheDocument();
+  });
 });
 
 describe("ObservableDetailPanel hash conclusion (#1041)", () => {
