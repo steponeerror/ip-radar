@@ -75,7 +75,7 @@ def test_invalid_inputs_rejected_file_unchanged(tmp_path):
         (_write_batch(tmp_path, {"entries": [{"key": "a.example"}],
                                  "verdicts": [_entry("outsider.example",
                                                      "malicious")]}),
-         "键不在批次清单里"),
+         "这条不在批次清单里"),
         (_write_batch(tmp_path, [_entry("a.example", "maybe-malicious")]),
          "verdict 必须是"),
         (_write_batch(tmp_path, [_entry("a.example", "undetermined")]),
@@ -239,7 +239,7 @@ def test_verdicts_cannot_override_sampling_fields(tmp_path):
     # 空清单 + verdicts:空集 = 任何键都拒
     batch2 = tmp_path / "batch-empty.json"
     batch2.write_text(json.dumps({"entries": [], "verdicts": [verdict]}))
-    with pytest.raises(kv.VerdictError, match="键不在批次清单里"):
+    with pytest.raises(kv.VerdictError, match="这条不在批次清单里"):
         kv.append(batch2, judge="owner", out_path=out)
     assert out.read_text().count("\n") == 1
 

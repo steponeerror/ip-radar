@@ -925,7 +925,7 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
     if any(r[4] != "—" for r in scorecard_rows):
         lines += ["",
                   "IP 占比 = 这个源的 IP 库条目数 ÷(IP 库条目数 + 证据索引行数),"
-                  "按库里的不同条目数算;同一 IP 的多行合成一个键,所以比按"
+                  "只有 IP 那一侧去重;同一 IP 的多行只算一条,所以比按"
                   "原始文件行数算要低。它说明上面这张 IP 记分卡只看到这个"
                   "源的一部分,域名、网址、文件哈希在下面的『域名 / 网址 / 文件哈希的证据』一节。"]
     if keyed_lines:
@@ -1130,7 +1130,7 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
     # 表 1: 域名 / 网址 / 文件哈希的证据读数(10 列 = scorecard_text 的 9 列 + 人工核对列;
     # 脚注落点 ① 总则 / ③ 同运营方常在,② 良性有数才标,⑤ 主格有
     # 人工核对的样本才标;#1425 伴随事实:试运行批有行而主格零样本 → 等人工核对)
-    lines += ["", "| 源 | 类型 | 条目数 | 独占率 | 独占率(同运营方算一家) "
+    lines += ["", "| 源 | 条目类型 | 不同条目数 | 独占率 | 独占率(同运营方算一家) "
               "| 良性清单命中 | 首见中位天数 | 对账 | 人工核对 | 脚注 |",
               "|---|---|---|---|---|---|---|---|---|---|"]
     for r in scorecard.get("rows") or []:
@@ -1219,7 +1219,7 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
     # 表 3: 去源对比(--keyed-ablation);▲ = tweetfeed 脚注行,
     # 只挂 domain/url(哈希走 _hash_conclusion.conclude 不看声明 r)
     lines += ["", "去源对比(把一个源关掉再查一遍,看池子少了什么):", "",
-              "| 关掉的源 | 类型 | 语料条目数 | 去源后少的对子(全部分类对) "
+              "| 关掉的源 | 条目类型 | 语料条目数 | 去源后少的对子(全部分类对) "
               "| 只有它点名的条目 "
               "| 印证增益 | 印证为真的比例(全开 / 关掉) | 对账 | 脚注 |",
               "|---|---|---|---|---|---|---|---|---|"]
@@ -1286,7 +1286,7 @@ def render_keyed_r_compare(verdict, declared_r, n_monthly_rounds):
     读数件在等人工核对(缺件/空)→ 只出一行;有样本出两张表:
     上层按类型合并(几个源的格合起来)只报数——没有门槛状态列,整层
     不出现「建议」;下层每行一个「源 × 类型」。三条门槛(ADR 0024
-    决策 5 搬到键上,Q32):K1 同格确认恶意 ≥ 100;K2 有键读数的月轮
+    决策 5 搬到键上,Q32):K1 同格确认恶意 ≥ 100;K2 有域名 / 网址 / 文件哈希读数的月轮
     ≥ 3;K3 确认恶意 ≥ 20 且声明 r 落实测 95% 区间外、差超过 0.2。
     三条都到写「建议重看声明 r:只报数、由人判」(GATE_NOTE 口径),
     哪条没到写哪条;K3 只报数、不淘汰。K3 没到的原因分开写(#1440):
@@ -1325,7 +1325,7 @@ def render_keyed_r_compare(verdict, declared_r, n_monthly_rounds):
         rate = mal / n if n else None
         lines.append(f"| {kind} | {n} | {_pct_cell(rate)} "
                      f"| {_ci(mal, n)} |")
-    lines += ["", "| 源 | 类型 | 声明 r | 抽样 | 确认恶意 | 判恶意比例 "
+    lines += ["", "| 源 | 条目类型 | 声明 r | 抽样 | 确认恶意 | 判恶意比例 "
               "| 95% 区间 | 门槛状态 |",
               "|---|---|---|---|---|---|---|---|"]
     for name, c in cells.items():
@@ -1340,7 +1340,7 @@ def render_keyed_r_compare(verdict, declared_r, n_monthly_rounds):
         if mal < 100:
             unmet.append(f"样本不足(确认恶意 {mal}/100)")
         if n_monthly_rounds < 3:
-            unmet.append(f"月轮不足(有键读数的月轮 {n_monthly_rounds}/3)")
+            unmet.append(f"月轮不足(有域名 / 网址 / 文件哈希读数的月轮 {n_monthly_rounds}/3)")
         # K3 没到有几种原因,各写各的(#1440,终审 §2.3 第 5 条:
         # 「没比就不许说比过」——确认恶意不足、源没声明 r 都没比过,
         # 旧文案一律写「区间内或差不超过 0.2」冒充比过,无证据即无话)。

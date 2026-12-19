@@ -255,7 +255,7 @@ def test_cli_no_key_store_scorecard(monkeypatch, capsys):
     assert ei.value.code == 2
     err = json.loads(capsys.readouterr().out)["error"]
     assert err["code"] == "no_key_store"
-    assert err["hint"].startswith("确认带域名 / 网址 / 哈希的源证据索引已建成")
+    assert err["hint"].startswith("确认带证据索引的源已建成证据索引")
     assert "corpus" not in err["hint"]
 
 
@@ -266,7 +266,7 @@ def test_cli_no_key_store_ablation(monkeypatch, capsys):
     assert ei.value.code == 2
     err = json.loads(capsys.readouterr().out)["error"]
     assert err["code"] == "no_key_store"
-    assert err["hint"].startswith("确认带域名 / 网址 / 哈希的源证据索引已建成")
+    assert err["hint"].startswith("确认带证据索引的源已建成证据索引")
 
 
 def test_cli_json_smoke(trio_plane, capsys):

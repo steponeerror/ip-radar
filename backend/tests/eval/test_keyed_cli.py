@@ -68,7 +68,7 @@ def test_cli_scorecard_json_smoke(keyed_plane, capsys):
 def test_cli_scorecard_text_table(keyed_plane, capsys):
     main(["--keyed-scorecard"])
     out = capsys.readouterr().out
-    assert "源 | 类型" in out
+    assert "源 | 条目类型" in out
     assert "脚注①" in out and "脚注②" in out and "脚注③" in out
     assert "条目重合只报数" in out              # gate_note 原样一行
     with pytest.raises(ValueError):

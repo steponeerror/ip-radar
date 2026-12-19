@@ -601,7 +601,7 @@ def test_r_compare_gate_k2_not_met():
     v = _verdict()
     lines = render_keyed_r_compare(v, _DECLARED, 2)
     row = [ln for ln in lines if ln.startswith("| threatfox | domain ")][0]
-    assert "月轮不足(有键读数的月轮 2/3)" in row
+    assert "月轮不足(有域名 / 网址 / 文件哈希读数的月轮 2/3)" in row
 
 
 def _cell_with(mal, lo, hi, n=None):

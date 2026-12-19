@@ -138,7 +138,7 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
     p.add_argument("--keyed-ablation", action="store_true",
                    help="去掉某来源后的条目对比(#1401/E2):每个带域名 / 网址 / 哈希的源关一次,看池子"
                         "少了多少指控、多少印证靠它(语料=每格被指控的条目抽样"
-                        "300+共有键;只报数不设线,不写文件)")
+                        "300+多源共有的条目;只报数不设线,不写文件)")
     p.add_argument("--keyed-verdict-readout", action="store_true",
                    help="人工核对读数(#1030 E4a):读 key_verdicts.jsonl 按"
                         "源×类型出格读数(只读裁决文件,不碰证据索引、不跑"
@@ -185,7 +185,7 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                         "(只读证据索引与原始文件,零网络调用;清单不入仓)")
     p.add_argument("--batch", default=None, metavar="YYYY-MM",
                    help="--keyed-verdict-worklist 必填:批次号即月份,同月重跑"
-                        "同一批键(种子 = key-verdict|批次|源|类型)")
+                        "同一批条目(种子 = key-verdict|批次|源|类型)")
     p.add_argument("--order", default=None, metavar="SOURCE:KIND,...",
                    help="格的先后顺序覆盖(缺省 = 设计稿 §1.5 默认表)")
     p.add_argument("--out", default=None, metavar="DIR",

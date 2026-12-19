@@ -63,7 +63,7 @@ def same_operator_groups() -> tuple[tuple[str, ...], ...]:
 # 是 #1069 立项时所有者已裁的。
 SAME_OPERATOR_META = {
     ("threatfox", "urlhaus"):
-        "键这一侧已裁(#1059,源类声明 abuse.ch,打分算一个证人);"
+        "域名 / 网址 / 文件哈希这一侧已裁(#1059,源类声明 abuse.ch,打分算一个证人);"
         "IP 一侧和印证增益已裁(#1030 Q3,2026-12-18):读生产 "
         "corroborated 旗,按 publisher 归并",
     ("netapi", "netapi_domains"):
@@ -76,9 +76,9 @@ _SUFFIX_MATCH_LISTS = ("bank", "security_vendor_blog", "tranco")
 # 加源门怎么用这个数,一句话固定文案(§3.12;技能文档 discover-intel-sources
 # 的更新归主会话,本票让命令输出自己把这件事说清)。
 GATE_NOTE = (
-    "条目重合只报数、不按重合淘汰。带域名 / 网址 / 哈希的源池子很小,任何候选的独占率都会接近 "
-    "100%;加源门里「独占 ≥50% 才算有价值」那条线是照 IP 池定的,对键没有"
-    "依据。带域名 / 网址 / 哈希的候选照旧记 FLAG,由人判。")
+    "条目重合只报数、不按重合淘汰。带证据索引的源池子很小,任何候选的独占率都会接近 "
+    "100%;加源门里「独占 ≥50% 才算有价值」那条线是照 IP 池定的,对这些条目没有"
+    "依据。带域名 / 网址 / 文件哈希的候选照旧记 FLAG,由人判。")
 
 _NO_TRUTH_NOTE = (
     "没有真值,这些读数不说明对不对;域名 / 网址 / 文件哈希的证据用的可靠度是给 IP 证据定的,"
@@ -255,7 +255,7 @@ def _ip_keys_of(src) -> int | None:
 
 
 def collect_pool(sources, *, recount_raw=True) -> list[dict]:
-    """逐带域名 / 网址 / 哈希的源读证据索引 + 对账,返回 state 列表(按源名排序)。
+    """逐个带证据索引的源读证据索引 + 对账,返回 state 列表(按源名排序)。
 
     reconcile 五状态(§3.1 表,别造新词):complete / incomplete /
     raw_missing / no_index / unreadable。no_index / unreadable 的读数
@@ -809,7 +809,7 @@ def run_scorecard(registry, *, asof=None, benign_loader=None) -> dict:
     states = collect_pool(pool_sources(registry))
     if not any_readable_index(states):
         raise NoKeyStore(
-            "数据目录里没有找到任何带域名 / 网址 / 哈希的源的证据索引(*.strkeys.lmdb.ptr)")
+            "数据目录里没有找到任何带证据索引的源(*.strkeys.lmdb.ptr)")
     benign = load_benign_lists(benign_loader)
     now = int(time.time()) if asof is None else asof
     return build_scorecard(states, now=now, benign=benign)
@@ -908,7 +908,7 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
                               "required": required}
         if hits < required:
             raise ControlAbort(
-                "ABORT: control failed —— 键对照池命中不足,数据面没读对,"
+                "ABORT: control failed —— 对照样本命中不足,数据面没读对,"
                 "不出任何数字")
     kinds_out: dict = {}
     for kind in KIND_ORDER:
@@ -1027,7 +1027,7 @@ def _benign_hit_str(count, via) -> str:
 def scorecard_text(res: dict) -> str:
     lines = [f"[keyed-scorecard] pool: {', '.join(res['pool'])} | "
              f"asof={res['asof']} | {res['data_dir']}"]
-    lines.append("源 | 类型 | 条目数 | 行数 | 独占率 | 独占率(同运营方算一家)"
+    lines.append("源 | 条目类型 | 不同条目数 | 行数 | 独占率 | 独占率(同运营方算一家)"
                  " | 良性清单命中 | 首见中位天数 | 对账")
     reconcile = {s["source"]: s["reconcile"] for s in res["sources"]}
     for r in res["rows"]:

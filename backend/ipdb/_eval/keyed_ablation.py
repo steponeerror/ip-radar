@@ -3,8 +3,8 @@
 看池子少了多少指控、多少印证靠它。
 
 语料:每个「源 × 类型」被指控的条目按 stable_seed("keyed-corpus|<源>|<类型>")
-用 exclusive.sample_keys 抽 PER_SOURCE_N 个,再加全部共有键(被两个以上
-源点名的键);池读数与 E0 探针同口径 collect_pool(recount_raw=False)。
+用 exclusive.sample_keys 抽 PER_SOURCE_N 个,再加全部多源共有的条目(被两个以上
+源点名的条目);池读数与 E0 探针同口径 collect_pool(recount_raw=False)。
 关源复用 IP 侧 run_ablation(ablation.py,纯件,lookup/toggle 注入):
 键装进 Corpus(candidate_ips=…)——借用字段名,all_ips() 对空 corpus 恰好
 原样返回 candidate_ips,IP 那份 run_ablation / Corpus 一字不动。
@@ -76,7 +76,7 @@ def _has_accusation(res: dict) -> bool:
 
 
 def build_corpus(states: list[dict], *, per_source_n: int = PER_SOURCE_N) -> dict:
-    """语料成员(#1030 §1.3):每格被指控的条目抽样 + 全部共有键。
+    """语料成员(#1030 §1.3):每格被指控的条目抽样 + 全部多源共有的条目。
 
     states = collect_pool(...) 返回。返回 dict(键序 = 产物 corpus 块):
     per_source_n / n_keys / n_by_kind / per_cell / members_sha256 / members。
@@ -171,7 +171,7 @@ def run_keyed_ablation(registry, *, asof=None,
     states = _collect(registry)
     if not any_readable(states):
         raise NoKeyStore(
-            "数据目录里没有找到任何带域名 / 网址 / 哈希的源的证据索引(*.strkeys.lmdb.ptr)")
+            "数据目录里没有找到任何带证据索引的源(*.strkeys.lmdb.ptr)")
     now = int(time.time()) if asof is None else int(asof)
     corpus = build_corpus(states, per_source_n=per_source_n)
     keys = corpus["members"]

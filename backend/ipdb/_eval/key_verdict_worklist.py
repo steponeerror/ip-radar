@@ -109,7 +109,7 @@ NOTICES = (
     "授权代理核对时可以用只读脚本抓出处页面(不碰恶意网址本身),逐条记 "
     "basis=own_lookup(Q33,所有者 2026-12-19 裁);评估代码本身照旧不抓"
     "任何链接。",
-    "没有出处的键记 undetermined_reason=no_reference,不算恶意(2026-12-19 "
+    "没有出处的条目记 undetermined_reason=no_reference,不算恶意(2026-12-19 "
     "Q18 裁决)。",
     "评估代码本身不抓任何链接:本清单的生成全程无网络调用。",
 )
@@ -308,7 +308,7 @@ def run(batch, *, registry=None, out_dir=None, order=None) -> dict:
     backend/data/eval/<env>;--out 覆盖)。数据目录没有能读的证据索引
     证据索引读不了(含 no_index / unreadable / raw_missing)抛
     ValueError;当月格的源不在池里 / 证据索引读不了
-    (含 raw_missing)/ 该类型零指控键 / 原始文件读不了(取不了出处列)
+    (含 raw_missing)/ 该类型零被指控的条目 / 原始文件读不了(取不了出处列)
     抛 ValueError(fail loud,不拿空清单冒充读数;评审 P1:OSError 统一
     包成 ValueError,__main__ 的 --json 信封才接得住)。"""
     cells = parse_order(order)
@@ -322,7 +322,7 @@ def run(batch, *, registry=None, out_dir=None, order=None) -> dict:
     src = sources.get(source_name)
     if src is None:
         raise ValueError(
-            f"当月格 {source_name}×{kind}:源不在带键池里(禁用或无证据索引)")
+            f"当月格 {source_name}×{kind}:源不在带证据索引的源池里(禁用或无证据索引)")
 
     states = collect_pool([src])
     state = states[0]
@@ -334,7 +334,7 @@ def run(batch, *, registry=None, out_dir=None, order=None) -> dict:
     frame_keys = sorted(k for k, a in kind_map.items() if a.get("accused"))
     if not frame_keys:
         raise ValueError(
-            f"当月格 {source_name}×{kind}:证据索引里零指控键,不出空清单")
+            f"当月格 {source_name}×{kind}:证据索引里零被指控的条目,不出空清单")
 
     seed = stable_seed(f"key-verdict|{batch}|{source_name}|{kind}")
     sample = sample_keys(frame_keys, seed, SAMPLE_N)

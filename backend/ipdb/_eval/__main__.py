@@ -7,8 +7,8 @@
   python -m ipdb._eval --exclusive <feed>   # 候选 feed IP 独占率探针(2026-10-18)
   python -m ipdb._eval --keyed-overlap <feed>  # 候选文件条目重合探针(#1012,只读证据索引)
   python -m ipdb._eval --keyed-scorecard       # 域名 / 网址 / 文件哈希的证据记分卡(#1012,源×类型,只读证据索引)
-  python -m ipdb._eval --keyed-ablation        # 去掉某来源后的条目对比(#1401/E2,逐带域名 / 网址 / 哈希的源关一次)
-  python -m ipdb._eval --keyed-verdict-worklist --batch 2026-01  # E4b 待核清单(#1404,只读,零网络)
+  python -m ipdb._eval --keyed-ablation        # 去掉某来源后的条目对比(#1401/E2,逐个带证据索引的源关一次)
+  python -m ipdb._eval --keyed-verdict-worklist --batch 2026-12  # E4b 待核清单(#1404,只读,零网络)
   python -m ipdb._eval --keyed-verdict-readout  # E4a 人工核对读数(#1404,只读裁决文件)
   python -m ipdb._eval --temporal    # λ_s prequential confirmation rate over model history (W1)
   python -m ipdb._eval --consensus-share  # 源可靠度试算(#544 C,只测量不持门)
@@ -196,7 +196,7 @@ _JSON_HINT = "确认 DB 已 load / corpus 存在(--rebuild)"
 _READONLY_HINT = "确认裁决文件 / 数据目录里的证据索引在位(只读动作,不建库)"
 # no_key_store 专用提示(#1425,#1412 r2 P3 / #1421 r2 P3-4):_JSON_HINT 是给
 # IP 评估用的,域名 / 网址 / 文件哈希的证据分支拿不到证据索引时说「DB/corpus」文不对题。
-_NO_KEY_STORE_HINT = ("确认带域名 / 网址 / 哈希的源证据索引已建成(带域名 / 网址 / 哈希的源跑过物化,"
+_NO_KEY_STORE_HINT = ("确认带证据索引的源已建成证据索引(带证据索引的源跑过物化,"
                      "生成 *.strkeys.lmdb.ptr)/ 数据目录指向正确")
 
 

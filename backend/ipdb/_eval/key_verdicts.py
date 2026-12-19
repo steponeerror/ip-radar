@@ -112,7 +112,7 @@ def _validate(verdict: dict, known_keys: set) -> dict:
     if not key:
         raise VerdictError("裁决行缺 key")
     if key not in known_keys:  # 空集 = 空清单,任何键都拒(评审 P2-3a)
-        raise VerdictError(f"键不在批次清单里: {key}")
+        raise VerdictError(f"这条不在批次清单里: {key}")
     if verdict.get("source") not in _CELL_SOURCES:
         raise VerdictError(
             f"source 必须取 {' / '.join(_CELL_SOURCES)} 之一: {key}")
