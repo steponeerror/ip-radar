@@ -364,7 +364,7 @@ def _family_names(target: TargetKey,
 
 def _any_built_reverse_index(registry,
                              allowed_sources: frozenset[str] | None) -> bool:
-    """范围内带键源是否至少一家建了反查索引(§1.5 第 2 步);读异常按
+    """范围内带证据索引的源是否至少一家建了反查索引(§1.5 第 2 步);读异常按
     未建处理(reverse_index_state 内部已兜 lmdb/OSError,这里再兜
     其余意外,口径 = 缺席)。"""
     for s in registry.enabled_sources():

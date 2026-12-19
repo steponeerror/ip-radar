@@ -63,7 +63,7 @@ echo "      队列串行):POST /api/sources/$SOURCE/update,勿与本脚本并发
 
 # ── 1/3 fetch + rebuild(离线驱动)──
 # driver 内联 -c:未知源具名列出全部注册名防 typo;download 原子发布原始
-# 文件;带键源走 rebuild_with_keys(键库与 IP 库一起换新),非键源原样
+# 文件;带证据索引的源走 rebuild_with_keys(键库与 IP 库一起换新),非键源原样
 # 委托给 source.rebuild。
 DRIVER='
 import sys
@@ -91,7 +91,7 @@ print("keys_count=" + str(count_path(kb)))
 '
 echo
 echo "==> 1/3 fetch+rebuild: $PY -c <driver> $SOURCE   # download()+rebuild_with_keys() 经 ipdb._registry"
-# 证据索引指针断言(#1057):带键源 rebuild_with_keys 之后必须有
+# 证据索引指针断言(#1057):带证据索引的源 rebuild_with_keys 之后必须有
 # <数据文件名>.strkeys.lmdb.ptr(整数纪元)。文件名不按源名猜 —— 由
 # 驱动段直接报 src.filename 与真实路径(ransomware_live.jsonl /
 # threatfox.csv 等 filename≠源名的源照常命中)。缺失或无效 → 跳过哨兵,
@@ -104,7 +104,7 @@ KEY_PTR_RC=0
 if [ "$DRY_RUN" = 1 ]; then
   echo "  [dry-run] cd backend && IP_RADAR_DATA_DIR=$DATA_DIR \\"
   echo "            $PY -c <driver> $SOURCE"
-  echo "  [dry-run] 带键源驱动后校验 <filename>.strkeys.lmdb.ptr 为有效整数纪元并打印 ptr(keys) 与 count(keys);缺失或无效则跳过哨兵、先印回滚指引后以 rc=1 退出"
+  echo "  [dry-run] 带证据索引的源驱动后校验 <filename>.strkeys.lmdb.ptr 为有效整数纪元并打印 ptr(keys) 与 count(keys);缺失或无效则跳过哨兵、先印回滚指引后以 rc=1 退出"
 else
   DRIVER_OUT=""
   _driver_rc=0
@@ -135,7 +135,7 @@ else
       echo "    证据索引指针校验通过: ptr(keys)=$KEYS_EPOCH   count(keys)=$KEYS_CNT"
     else
       KEY_PTR_RC=1
-      echo "FAIL: 带键源 $SOURCE 缺少有效证据索引指针: $KEYS_PTR (检查 rebuild_with_keys 或 harvest_keys 是否产出 0 行)" >&2
+      echo "FAIL: 带证据索引的源 $SOURCE 缺少有效证据索引指针: $KEYS_PTR (检查 rebuild_with_keys 或 harvest_keys 是否产出 0 行)" >&2
     fi
   fi
 fi
@@ -150,7 +150,7 @@ echo "==> 2/3 sentinel: $PY -m ipdb._eval --sentinel $SOURCE   # 期望 20/20 pa
 if [ "$DRY_RUN" = 1 ]; then
   echo "  [dry-run] cd backend && IP_RADAR_DATA_DIR=$DATA_DIR \\"
   echo "            $PY -m ipdb._eval --sentinel $SOURCE"
-  echo "  [dry-run] 混合带键源(有 IP 行且有域名 / URL / 文件哈希行)同时抽 20 个 IP 与 20 个查询对象回查, 两腿都过才 rc=0"
+  echo "  [dry-run] 带证据索引的混合源(有 IP 行且有域名 / URL / 文件哈希行)同时抽 20 个 IP 与 20 个查询对象回查, 两腿都过才 rc=0"
 elif [ "$KEY_PTR_RC" != 0 ]; then
   echo "  (跳过哨兵: 证据索引指针未建出, 见 1/3 的 FAIL 行)"
 else
@@ -176,13 +176,13 @@ fi
 
 if [ "$KEY_PTR_RC" != 0 ]; then
   echo "==> 3/3 证据索引指针缺失(rc=1): 已跳过哨兵, 不进 gate"
-  echo "    fail-closed 语义见 1/3 的 FAIL 行: 无证据≠生效, 带键源没有"
+  echo "    fail-closed 语义见 1/3 的 FAIL 行: 无证据≠生效, 带证据索引的源没有"
   echo "    证据索引指针就不算物化成功"
 elif [ "$SENTINEL_RC" != 0 ]; then
   echo "==> 3/3 哨兵未过(rc=$SENTINEL_RC): 不进 gate"
   echo "    fail-closed 语义见哨兵输出:not-accused=引擎全静默 /"
   echo "    accused-by-others[...]=他源回声、本源缺席 / NO-MEMBERS / NO-ASSET-AXIS /"
-  echo "    NO-KEYS=带键源证据索引没建出来(检查上一步是否走了 rebuild_with_keys)"
+  echo "    NO-KEYS=带证据索引的源没建出证据索引(检查上一步是否走了 rebuild_with_keys)"
 else
   echo "==> 3/3 哨兵通过: 提示跑接入关(人裁终局,本脚本不代跑)"
   echo "    cd backend && IP_RADAR_EVAL_ENV=gate \\"

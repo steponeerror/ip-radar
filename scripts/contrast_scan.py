@@ -472,7 +472,7 @@ OPS_REPORT_MD = """# 健康轮 12-05 19:00 — 失败。有门红:G_PROBE。
 | PROBE | done | 56 秒 |
 """
 
-# 源管理页带键源证据索引态(#1002):4 个 category=threat 的带键源覆盖
+# 源管理页证据索引四态(#1002):4 个 category=threat 的带证据索引的源覆盖
 # lagging / ok / unknown / not_built 全部四态(threatfox 主行出琥珀
 # 「落后一轮」徽章;tweetfeed 老纪元无记录件——「等它下一次刷新」;
 # ransomware_live 未建——「未建」),外加 1 个普通 IP 源对照(无 keys
@@ -516,7 +516,7 @@ KEY_TYPES_URL_CLOSED = {
 
 # 管理页 key-types 的缺省回包(三键全 true);URL 已关闭态扫完后赋回它——
 # 扫描主循环是宽度 × 深浅共 4 轮,旧写法 finally 里 pop 掉缺省条目,后 3 轮
-# 带键源扫描又拿到 {} 带着红色错误行(#1377 复审 P2)。
+# 带证据索引的源扫描又拿到 {} 带着红色错误行(#1377 复审 P2)。
 KEY_TYPES_DEFAULT = {"enabled": {"domain": True, "url": True, "hash": True}}
 
 SOURCES_KEYED = [
@@ -1523,7 +1523,7 @@ def main():
                         hover(page, f"settings-clear-confirm@{width}", theme)
                     page.keyboard.press("Escape")
                     ctx.close()
-                    # 源管理页带键源证据索引态(#1002):4 带键源覆盖
+                    # 源管理页证据索引四态(#1002):4 个带证据索引的源覆盖
                     # lagging / ok / unknown / not_built 四态 + 1 普通 IP
                     # 源对照。临时切 /sources 夹具,扫完立即复原 [];复原
                     # 收口走 finally(修批:原先 5 个提前 return 3 出口
@@ -1552,7 +1552,7 @@ def main():
                             page.wait_for_timeout(500)
                         if "threatfox" not in page.inner_text("body") \
                                 or "落后一轮" not in page.inner_text("body"):
-                            print("exit 3:源管理页带键源态自检失败(展开威胁情报组后 "
+                            print("exit 3:源管理页带证据索引的源态自检失败(展开威胁情报组后 "
                                   "threatfox 行或「落后一轮」徽章不在屏)——扫描面失真,"
                                   "门结果不可信")
                             return 3
@@ -1561,7 +1561,7 @@ def main():
                         keyed_base_leaves = res_row[3]
                         if width == 1440:
                             hover(page, f"sources-keyed@{width}", theme)
-                        # 依次展开四条带键源详情层,自检四态文字都在屏:
+                        # 依次展开四条带证据索引的源详情层,自检四态文字都在屏:
                         # 「证据索引」标签 / unknown 老纪元「等它下一次刷新」 /
                         # 未建「未建」 / threatfox 三型数字「32,632」(千分位)
                         for _n in ("threatfox", "urlhaus", "tweetfeed",
@@ -1578,7 +1578,7 @@ def main():
                                                 "32,632")
                                     if s not in page.inner_text("body")]
                         if _missing:
-                            print(f"exit 3:源管理页详情层态自检失败(展开四条带键源后 "
+                            print(f"exit 3:源管理页详情层态自检失败(展开四条带证据索引的源后 "
                                   f"{'、'.join(_missing)} 不在屏)——扫描面失真,门结果不可信")
                             return 3
                         res_det = scan_page(page, f"sources-keyed-expanded@{width}", theme)
@@ -1788,7 +1788,7 @@ def main():
           f"清除确认框态 {confirm_scans} 次,#886 修批 P2-2;档案列表 / 详情 / 门面板 / 历史执行大表与细节态 {archive_scans} 次,档案页第 1、2 步;"
           f"混合批域名 · URL 视图静止 / 行悬停 / 行展开态 {mixed_scans} 主题 × 2 次扫描,仅 1440 档,#1018 修批 P2-1;"
           f"哈希行展开态 {hash_scans} 主题 × 2 次扫描,仅 1440 档,#1045 H4;"
-          f"源管理页带键源静止 / 详情展开态 {keyed_scans} 次,#1002;"
+          f"源管理页带证据索引的源静止 / 详情展开态 {keyed_scans} 次,#1002;"
           f"URL 页签类型已关闭态 {urlclosed_scans} 次,#1372)、"
           f"{total_leaves} 个文本叶子;悬停 {hover_checked} 个元素(仅 1440 档,含各轮金丝雀钮;"
           f"跳过 {sum(hover_skips.values())} 条:禁用 {hover_skips['disabled']} / "

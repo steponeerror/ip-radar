@@ -326,7 +326,7 @@ def _ensure_ssd_cache_warm() -> None:
 
 def _ensure_hash_retention_seed() -> None:
     """#1043 H2:启动加载完成后起后台守护线程,对未归档且已有证据索引纪元的
-    启用带键源做一次首次播种(设计稿 §3.4 用例 15)。空数据目录 / 冷启动
+    启用带证据索引的源做一次首次播种(设计稿 §3.4 用例 15)。空数据目录 / 冷启动
     无已提交键库时线程零写盘秒退;放在启动段末尾,不挡任何启动步骤。"""
     from ipdb import _hashretention
     _hashretention.start_seed_background()
@@ -498,7 +498,7 @@ def _startup_warm():
     _ensure_valve_sampler()
     needs_rebuild = sources_needing_rebuild()
     stale = stale_source_names()
-    # 键库补建(#989):指针缺失/旧于原始文件的带键源并入补账批,首次
+    # 键库补建(#989):指针缺失/旧于原始文件的带证据索引的源并入补账批,首次
     # 部署多源同判时靠现有串行源锁与内存阀门逐个推进,不新写并发控制。
     enabled = _ipdb_registry.enabled_sources()
     keys_rebuild = []
@@ -1509,7 +1509,7 @@ def _reverse_paging(request: Request) -> tuple[int, int, str | None]:
 async def lookup_by_family(request: Request):
     """按家族名反查(#1032):列出带这个恶意软件家族名的键。入口名 =
     请求原串一字不差(不去空白、不改大小写,规则一);只回键、键型、
-    来源、末见,不带判定。数据来自各带键源的反查索引(K1,#1031)。"""
+    来源、末见,不带判定。数据来自各带证据索引的源的反查索引(K1,#1031)。"""
     name = request.query_params.get("name")
     if not name:
         raise ApiError(ErrorCode.invalid_key,
@@ -1800,8 +1800,7 @@ def _key_in_evidence(key, result: dict, host: str | None,
                      allowed_sources: frozenset[str] | None = None) -> bool:
     """「证据在不在」存在性检查(#1048 D4 修批 P1-2):resolutions 的
     pending 判据只问证据在不在,不走打分融合,也不看按调用方密钥源
-    范围过滤后的结果——解析轮收集名单扫的是「启用且不是私源」的带键
-    源(_dns_round._default_sources_fn,D3b 7e4979b3 起两边同口径;
+    范围过滤后的结果——解析轮收集名单扫的是「启用且不是私源」的带证据索引的源(_dns_round._default_sources_fn,D3b 7e4979b3 起两边同口径;
     对齐出处 = D4 复审建议改第 4 条,2026-12-12),不按某把密钥的
     范围裁剪;只授权了部分源的密钥,查别的公开源有证据的名字也该报
     pending(而不是 not_in_scope)。源集合 = 匿名访客能看到的源
