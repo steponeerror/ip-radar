@@ -1,0 +1,357 @@
+"""ARTEX IOC Feed (#1458) — Defensive Networks 聚合器源,IP 行与键行一段映射。
+
+仓库 `https://github.com/Defensive-Networks/ARTEX_IOC_FEED`(Defensive
+Networks,defensive.com):CrowdStrike Falcon Intelligence + Shodan 每 6 小时
+机采 → 开 PR 人工合并,近每日更新(README Last update 2026-12-18,repo
+pushed_at 2026-12-18,last_seen 最大 2026-12-18)。
+
+只下载 `data/iocs.csv` 一个文件(任务书裁定,#1458 待人裁 #1):5,675 数据行
+× 12 列 `indicator,type,tier,category,ports,last_seen,slash24,announced_prefix,
+asn,as_name,source,notes`。`notes` 里有逗号和引号,必须 `csv.DictReader`。
+`firewall/` 与 `edr/` 的六个成品文件当第一阶段对账尺不下载(它们是纯列表,
+没有 category / last_seen / source / notes,映射表写不出来;2026-12-19 实测
+六个文件与 iocs.csv 对账零差异,唯 ip_monitor.txt 多 2 条 /24 段——本源不收)。
+
+许可(双许可,GitHub license API 报 NOASSERTION):代码 MIT;数据 CC BY-NC 4.0,
+LICENSE-DATA.md 逐字要求署名 **"Defensive Networks ARTEX IOC Feed"** 并链回
+仓库;另许可「用本数据保护自家系统、网络与用户」不算商用,转售或并入付费
+威胁情报产品需书面许可。CSV 导出署名表(`frontend/src/components/csvExport.ts`
+`CSV_ATTRIBUTION`,license="by-nc")、来源页详情层、手册附录三处照 ut1_ddos
+(#1453)落法。
+
+出处构成(2026-12-19 实测):block 档 ipv4+domain 共 4,827 行,其中 source
+恰为「Partner threat intel」3,977 行(另有 58 行 derived 变体)——八成以上
+来自 CrowdStrike 一家,无法独立复核,按发布方许可与声明采信(待人裁 #26)。
+
+入库面(Q16 + wave2-questions 推荐,待人裁 #1–#5):
+- ipv4/ipv6 block → IP 库 malicious;monitor → suspicious,但 cloud-shared /
+  shared-egress / isp-dynamic / vpn-exit / historical 五类不收(出版方 notes
+  「reassignment likely」「NEVER hard block」「high collateral」「verify
+  against current telemetry」),计数 `category:<名>`。
+- domain/url/sha256/md5 只取 block 档 → 键库;domain monitor(199 行,含
+  low-confidence 181)计数 `tier:monitor`。
+- /24 段(type=cidr,27 行)不收:一段 256 个地址全判恶意与「一台主机一个
+  观测」不符(宁少算),计数 `type:cidr`。
+- 受害主机段(tier=compromised,530 行)计数 `tier:compromised`。
+- llm-reseller(2 行,xcai.pro / direct.xcai.pro):LLM API 转售端点,与
+  threatdefence 模型 API 域同一条线,推荐排除,计数 `shared-service:llm-reseller`
+  (待人裁 #23)。
+
+`category` → 词表映射(30 个取值逐项,任务书表;词表归一后未映射取值不硬塞
+`other`,整行计数丢弃——宁少算,netapi_domains 先例):
+
+=========================== ======================
+category                    classification_type
+=========================== ======================
+artex-infrastructure        offensive-ai-agent
+artex-console               offensive-ai-agent
+artex-host                  offensive-ai-agent
+artex-operator-service      offensive-ai-agent
+artex-image-registry        offensive-ai-agent
+artex-c2                    c2-server
+c2                          c2-server
+payload-host                malware-distribution
+payload                     malware-distribution
+artex-payload-url           malware-distribution
+malware                     malware
+backdoored-binary           malware
+proxy                       proxy(monitor,suspicious)
+scanner                     scanner(monitor,suspicious)
+attacker-vps                brute-force(推荐,wave2-questions #21:
+                            notes「Stolen credentials + wide probing/
+                            spraying」;备选 scanner / blacklist)
+lure                        blacklist(推荐,wave2-questions #22:招聘诱
+                            饵域,词表无社会工程一类)
+=========================== ======================
+
+其余 15 个取值全在丢弃面:abuse-segment / artex-console-range(cidr)、
+victim-compromised-registry / -service、artex-low-confidence、callback-service /
+exfil-service / possible-trojanized-build(domain monitor)、cloud-shared /
+shared-egress / isp-dynamic / vpn-exit / historical(monitor 不收)、llm-reseller。
+
+一行 → 证据只写一段(`_evidence`):IP 行(`harvest`)与键行(`harvest_keys`)
+共用。`classification_type` 按上表;`verdict` 按档(block→malicious,
+monitor→suspicious);`last_seen` 语义是「末见」→ 声明
+`single_timestamp_means = "last_seen"`(reportedip 先例:只写 last_seen,
+时钟按它算,分数与旧双填同值),空则不填;
+`native_categories = [category 原值]`;`extra` 收 tier / source / notes /
+ports / asn / as_name / announced_prefix(网络位置只进 extra,offensive_agency
+同款;slash24 是派生统计且 /24 段本票不收,不进)。tags 不加 exposed-instance
+(主体是运营者基础设施,非暴露实例;offensive-ai-agent 先例有带有不带,
+按不带处理)。哈希 `normalize_hash` 后核声明算法前缀,不符计入
+`hash-algo-mismatch`。网址行主机是域名时再出一个域名键共用证据(urlhaus
+同款);主机是 IP 字面量时只出网址键,不拆 IP 产 IP 行(该 IP 本就在
+ipv4 行里)。
+"""
+
+import csv
+import io
+import ipaddress
+import logging
+import re
+from collections import Counter
+from urllib.parse import urlparse
+
+from .._source_base import Source
+from .._evidence import Evidence
+from .._keys import normalize_domain, normalize_hash, normalize_url
+
+logger = logging.getLogger(__name__)
+
+# category → 词表(classification_type)。逐项表见模块 docstring(#1458 任务书,
+# 取值闭集 2026-12-19 实测 30 个;未在此表且非丢弃特判的取值整行丢弃计数,
+# 宁少算不落 other)。
+ARTEX_CATEGORY_MAP = {
+    "artex-infrastructure": "offensive-ai-agent",
+    "artex-console": "offensive-ai-agent",
+    "artex-host": "offensive-ai-agent",
+    "artex-operator-service": "offensive-ai-agent",
+    "artex-image-registry": "offensive-ai-agent",
+    "artex-c2": "c2-server",
+    "c2": "c2-server",
+    "payload-host": "malware-distribution",
+    "payload": "malware-distribution",
+    "artex-payload-url": "malware-distribution",
+    "malware": "malware",
+    "backdoored-binary": "malware",
+    "proxy": "proxy",
+    "scanner": "scanner",
+    "attacker-vps": "brute-force",       # 待人裁 wave2-questions #21
+    "lure": "blacklist",                 # 待人裁 wave2-questions #22
+}
+
+# monitor 档不收的五类:出版方自己的 notes 说别封(wave2-questions #24)。
+_MONITOR_SKIP_CATEGORIES = frozenset({
+    "cloud-shared", "shared-egress", "isp-dynamic", "vpn-exit", "historical",
+})
+
+# LLM API 转售端点:排除,按共享服务端点口径计数(待人裁 #23)。
+_LLM_RESELLER_CATEGORY = "llm-reseller"
+
+_IP_TYPES = frozenset({"ipv4", "ipv6"})
+_KEY_DOMAIN_TYPES = frozenset({"domain", "url"})
+# type 列 → 声明哈希算法前缀;其余类型不在入库面。
+_HASH_TYPE_ALGOS = {"sha256": "sha256", "md5": "md5"}
+
+_HEX_RE = re.compile(r"[0-9a-fA-F]+\Z")
+
+
+def _probe_kind(value: str) -> str | None:
+    """validate_content 形状探针:indicator 能解析成什么(None = 不可解析)。
+    哈希 = 纯十六进制(长度定算法交给 normalize_hash);网址 = http(s) 前缀;
+    域名 = 含点且含字母。"""
+    v = value.strip().lower()
+    if not v:
+        return None
+    try:
+        ipaddress.ip_address(v)
+        return "ip"
+    except ValueError:
+        pass
+    if v.startswith(("http://", "https://")):
+        return "url"
+    if _HEX_RE.fullmatch(v) and len(v) in (32, 40, 64):
+        return "hash"
+    if "." in v and any(c.isalpha() for c in v):
+        return "domain"
+    return None
+
+
+class ArtexIocFeedSource(Source):
+    name = "artex_ioc_feed"
+    category = "threat"
+    url = ("https://raw.githubusercontent.com/Defensive-Networks/"
+           "ARTEX_IOC_FEED/main/data/iocs.csv")
+    filename = "artex_ioc_feed.csv"
+    fields = ("is_malicious",)
+    classification_type = "offensive-ai-agent"   # 类级缺省(入库面主体);逐行映射
+    verdict = "malicious"
+    stale_days = 1                      # 近每日更新(6 小时机采 + 人工合并)
+    reliability = 0.6                   # 待人裁 wave2-questions #26;出处八成
+                                        # 以上是 CrowdStrike 一家(见 docstring)
+    authoritative_for = ()
+    provenance_tier = "C"               # 聚合器登记(Q16):机采 + 伙伴转述
+    derived = True                      # 聚合器:不计印证票、不进第一手来源数
+    honeypot_methodology = False
+    infra_noise_filter = True           # 显式声明(#531 契约);monitor 五类
+                                        # 共享面已在源侧丢弃,载入期过滤再兜底
+    # publisher 不声明(#1059 发布者声明违规:单独一家声明启动即炸——
+    # 分组要两个成员以上才算;wave2-questions #18 sgitf 同款)。待将来
+    # 同出版方第二面接入时一起补。同一家第二面现状:无;与
+    # offensive_agency(ONYPHE)不算同一家(Q16)。
+    # IP 面与其快照相交 815/3,815 ≈ 21.3%(2026-12-18 档案)是同题独立来源
+    # 的自然重合,不声明 republishes。
+    # last_seen 语义是「末见」→ 只写 last_seen(reportedip 先例,分数与
+    # 旧双填 first_seen 同值);#523 单时间戳声明契约。
+    single_timestamp_means = "last_seen"
+    has_keys = True
+    # #1371(decisions.md D2):域名 / 网址 / 哈希三类都产(顺序 domain→url→hash)。
+    key_types = ("domain", "url", "hash")
+
+    def validate_content(self, text: str) -> str | None:
+        """下载守卫(#1164 / #1281 规则 1:走基类默认下载,探针只写这里):
+        先基类空白体 / HTML;再表头须含 indicator / type / tier / category
+        四列;再须有一行 indicator 能解析成 IP / 域名 / 网址 / 哈希。"""
+        if (reason := super().validate_content(text)):
+            return reason
+        reader = csv.DictReader(io.StringIO(text))
+        header = reader.fieldnames or []
+        if not {"indicator", "type", "tier", "category"} <= set(header):
+            return (f"{self.name}: CSV header missing required columns "
+                    "indicator/type/tier/category")
+        for row in reader:
+            if _probe_kind(str(row.get("indicator") or "")):
+                return None
+        return (f"{self.name}: no parseable indicator rows "
+                "(likely a 200-OK error page; existing data file kept)")
+
+    def _select(self, row: dict) -> tuple[str | None, str | None, str | None]:
+        """一行 → (classification_type, verdict, 丢弃原因)。原因非 None =
+        整行丢弃计数,不抛(任务书 §11:计数进汇总日志,原因串可对账)。"""
+        typ = (row.get("type") or "").strip()
+        tier = (row.get("tier") or "").strip()
+        cat = (row.get("category") or "").strip()
+        if typ == "cidr":                       # /24 段,宁少算
+            return None, None, "type:cidr"
+        if tier == "compromised":               # 受害主机段
+            return None, None, "tier:compromised"
+        if typ in _IP_TYPES:
+            if tier == "block":
+                verdict = "malicious"
+            elif tier == "monitor":
+                verdict = "suspicious"
+            else:
+                return None, None, f"tier:{tier or 'empty'}"
+        else:
+            # domain / url / 哈希只取 block 档(domain monitor 199 行丢弃)
+            if tier != "block":
+                return None, None, f"tier:{tier or 'empty'}"
+            verdict = "malicious"
+        if cat in _MONITOR_SKIP_CATEGORIES:
+            return None, None, f"category:{cat}"
+        if cat == _LLM_RESELLER_CATEGORY:
+            return None, None, f"shared-service:{cat}"
+        ctype = ARTEX_CATEGORY_MAP.get(cat)
+        if ctype is None:                       # 闭集外:整行丢弃,不落 other
+            return None, None, f"category-unmapped:{cat or 'empty'}"
+        return ctype, verdict, None
+
+    def _evidence(self, row: dict, ctype: str,
+                  verdict: str) -> Evidence:
+        """一行 → Evidence(IP 行与键行共用这一段,#982 切法一)。extra 键
+        插入序 tier, source, notes, ports, asn, as_name, announced_prefix
+        (orjson 按插入序落盘);last_seen「末见」只写 last_seen(空则不填)。"""
+        last_seen = (row.get("last_seen") or "").strip()
+        extra: dict = {}
+        for key in ("tier", "source", "notes", "ports", "asn", "as_name",
+                    "announced_prefix"):
+            value = (row.get(key) or "").strip()
+            if value:
+                extra[key] = value
+        return Evidence(
+            classification_type=ctype,
+            verdict=verdict,
+            last_seen=last_seen or None,
+            native_categories=[(row.get("category") or "").strip()],
+            extra=extra,
+        )
+
+    def _iter_rows(self):
+        """DictReader 逐行,短行(缺列 / 多列)返回 None 由调用方计数跳过。"""
+        with open(self._path, newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                if None in row or any(v is None for v in row.values()):
+                    yield None, row             # 短行 / 乱行:整行字典仍带出
+                else:
+                    yield row, row
+
+    def harvest(self):
+        """IP 面:type ∈ {ipv4, ipv6} 且 _select 收下的行,yield
+        (规范 IP, Evidence)。跑完发一条聚合 INFO(行数 / 接受 / 拒绝 /
+        前三名原因),threatfox / urlhaus 同款。"""
+        reasons: Counter[str] = Counter()
+        rows = accepted = 0
+        for data_row, raw_row in self._iter_rows():
+            rows += 1
+            if data_row is None:
+                reasons["short-row"] += 1
+                continue
+            ctype, verdict, drop = self._select(data_row)
+            typ = (data_row.get("type") or "").strip()
+            if typ not in _IP_TYPES:
+                # 非 IP 类型由键遍计数(同因不双计),IP 遍直接略过
+                continue
+            if drop is not None:
+                reasons[drop] += 1
+                continue
+            accepted += 1
+            yield str(ipaddress.ip_address(data_row["indicator"].strip())), \
+                self._evidence(data_row, ctype, verdict)
+        logger.info(
+            "artex_ioc_feed ip harvest: rows=%d accepted=%d dropped=%d top=%s",
+            rows, accepted, rows - accepted,
+            ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
+
+    def harvest_keys(self):
+        """键面:domain / url / sha256 / md5 block 档行。域名行
+        normalize_domain;网址行 normalize_url 收下后主机是域名的再出一个
+        域名键共用同一份证据(urlhaus 同款;主机是 IP 字面量的只出网址键,
+        不拆 IP 产 IP 行);哈希行 normalize_hash 后核声明算法前缀,不符
+        计 hash-algo-mismatch(宁少算,threatfox / tweetfeed 同款)。跑完
+        发一条聚合 INFO。"""
+        reasons: Counter[str] = Counter()
+        rows = accepted = 0
+        for data_row, raw_row in self._iter_rows():
+            rows += 1
+            if data_row is None:
+                reasons["short-row"] += 1
+                continue
+            typ = (data_row.get("type") or "").strip()
+            ctype, verdict, drop = self._select(data_row)
+            if drop is not None:
+                reasons[drop] += 1
+                continue
+            value = data_row["indicator"].strip()
+            ev = None
+            if typ == "domain":
+                canonical = normalize_domain(value)
+                if canonical is None:
+                    reasons["domain-rejected"] += 1
+                    continue
+            elif typ == "url":
+                canonical = normalize_url(value)
+                if canonical is None:
+                    reasons["url-rejected"] += 1
+                    continue
+            elif typ in _HASH_TYPE_ALGOS:
+                canonical = normalize_hash(value)
+                if canonical is not None and not canonical.startswith(
+                        f"{_HASH_TYPE_ALGOS[typ]}:"):
+                    reasons["hash-algo-mismatch"] += 1
+                    continue
+                if canonical is None:
+                    reasons["hash-rejected"] += 1
+                    continue
+            else:                               # 不在入库面的 type(IP 遍已收)
+                reasons[f"type:{typ or 'empty'}"] += 1
+                continue
+            accepted += 1
+            ev = self._evidence(data_row, ctype, verdict)
+            yield canonical, ev
+            if typ == "url":
+                try:
+                    host = urlparse(value).hostname
+                except ValueError:
+                    host = None
+                if host and _probe_kind(host) == "ip":
+                    reasons["url-host-ip"] += 1   # 只出网址键,不拆 IP 产 IP 行
+                else:
+                    domain_key = normalize_domain(host) if host else None
+                    if domain_key is not None:
+                        yield domain_key, ev      # 同一份证据,第二个键
+                    else:
+                        reasons["domain-rejected"] += 1
+        logger.info(
+            "artex_ioc_feed keys harvest: rows=%d accepted=%d dropped=%d "
+            "top=%s", rows, accepted, rows - accepted,
+            ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
