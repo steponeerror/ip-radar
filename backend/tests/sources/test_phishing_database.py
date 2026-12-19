@@ -219,3 +219,12 @@ def test_duplicate_rows_are_separate_evidence(tmp_path):
     rebuild_with_keys(src)
     assert len(src.query_key("http://dupe.example.com/a")) == 2
     assert len(src.query_key("dupe.example.com")) == 2
+
+
+def test_blank_lines_skipped(tmp_path):
+    """空白行不进行数也不产键(空行守卫;#1452 变异腿③的用例面)。"""
+    body = "http://evil.example.com/a\n\nhttp://dupe.example.com/a\n\n"
+    src = _write(tmp_path, body)
+    keys = [k for k, _ in src.harvest_keys()]
+    assert keys == ["http://evil.example.com/a", "evil.example.com",
+                    "http://dupe.example.com/a", "dupe.example.com"]
