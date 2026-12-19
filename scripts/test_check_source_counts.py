@@ -457,6 +457,68 @@ def test_scan_issue_number_hash_prefix_not_source_count(tmp_path):
     assert len(errs) == 2 and all(f"文档写 {wrong}" in e for e in errs), errs
 
 
+def test_scan_en_noun_modifier_intel_and_data(tmp_path):
+    """#1418 缺口一:英文通扫补名词修饰槽(intel / data)。
+    判例 = GitHub About 文案「79 public intel sources」(scripts/test_sync_github_about.py
+    夹具,同票给它登说法级例外):旧正则形容词槽后直跳 sources/feeds,intel/data
+    卡在中间整句零命中 = 静默脱靶(宁少算不许脱靶面静默,同 #1410 中文「纯本地」判例)。
+    旧正则确实不命中,用 pattern 派生钉住防静默回退;写对绿(hits 前进,不是没扫到),
+    写错红。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    old_en = re.compile(
+        csc.BROAD_EN.pattern.replace(r"(?:(?:intel|data)\s+)?", ""),
+        csc.BROAD_EN.flags)
+    assert old_en.search("fused from 79 public intel sources") is None
+    doc = root / "integrations/newtool/README.md"
+    doc.parent.mkdir(parents=True)
+    base = csc.scan_repo(root, c)[1]["hits"]   # 夹具真文档自带的命中
+    doc.write_text(f"Fuses {c['public_total']} public intel sources "
+                   f"and {c['keyless_public']} data sources.\n", encoding="utf-8")
+    errs, stats = csc.scan_repo(root, c)
+    assert errs == [], errs
+    assert stats["hits"] == base + 2   # 两个名词修饰槽都命中,不是靠没扫到而绿
+    allowed = {c["public_total"], len(c["registered"]), c["keyed"],
+               c["keyless_public"], len(c["key_envs"])}
+    wrong = max(allowed) + 1
+    doc.write_text(f"Fuses {wrong} public intel sources "
+                   f"and {wrong} data sources.\n", encoding="utf-8")
+    errs, _stats = csc.scan_repo(root, c)
+    assert (len(errs) == 2
+            and all("通扫" in e and f"文档写 {wrong}" in e for e in errs)), errs
+
+
+def test_scan_doc_repo_whitelist_penetration(tmp_path):
+    """#1418 缺口二:嵌套文档仓 docs/ 整目录排除保留,但两份现值文档
+    (docs/CODEMAP.md 与 docs/tech-debt-index.md)经显式路径白名单穿透入闸;
+    docs 其余(历史报告/评审,数字随当时纪元冻结)照旧排除。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    docs = root / "docs"
+    docs.mkdir()
+    codemap = docs / "CODEMAP.md"
+    base = csc.scan_repo(root, c)[1]["hits"]
+    # 白名单文件:写对 = 绿且确实命中(不是靠排除而绿)
+    codemap.write_text(f"后端聚合 {c['public_total']} 个公开情报源。\n", encoding="utf-8")
+    errs, stats = csc.scan_repo(root, c)
+    assert errs == [], errs
+    assert stats["hits"] == base + 1
+    # 白名单文件:写错 = 红,带 file:line 前缀
+    wrong = max(c["public_total"], len(c["registered"])) + 1
+    codemap.write_text(f"后端聚合 {wrong} 个公开情报源。\n", encoding="utf-8")
+    errs, _stats = csc.scan_repo(root, c)
+    assert (len(errs) == 1 and errs[0].startswith("docs/CODEMAP.md:1:")
+            and f"文档写 {wrong}" in errs[0]), errs
+    # docs 子目录(历史报告)照旧排除:写错数也不红、不计数(白名单文件先改回对数)
+    codemap.write_text(f"后端聚合 {c['public_total']} 个公开情报源。\n", encoding="utf-8")
+    sub = docs / "reports"
+    sub.mkdir()
+    (sub / "old.md").write_text(f"当时共 {wrong} 个公开情报源。\n", encoding="utf-8")
+    errs, stats = csc.scan_repo(root, c)
+    # hits = base + 1:多出的那 1 处是白名单 CODEMAP 自己的对数命中,子目录历史件没计入
+    assert errs == [] and stats["hits"] == base + 1, (errs, stats["hits"])
+
+
 def test_exception_table_hygiene(monkeypatch):
     """例外表卫生闸:缺原因 / 含「待查」/ 正则编不过即红(防未决条目混入)。"""
     assert csc.exception_table_problems() == []

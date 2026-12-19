@@ -566,7 +566,8 @@ SCAN_EXCLUDE_DIRS = frozenset({
 # 路径排除(仓根相对,精确匹配)——逐项原因:
 SCAN_EXCLUDE_PATHS = frozenset({
     "backend/data",   # LMDB 数据存储(生产数据)
-    "docs",           # 嵌套私有仓(自己的 git:历史/评审/规格笔记,非本仓受管面)
+    "docs",           # 嵌套私有仓(自己的 git:历史/评审/规格笔记,非本仓受管面);
+                      # 两份现值文档经 SCAN_DOC_REPO_INCLUDE 白名单穿透(#1418),见下
     # 以下五项是本地件(.gitignore 兜底 / 文件放置规范「默认不入库」):只在本机出现,CI 没有;
     # 不排除的话本机 pytest scripts 会因草稿变红而 CI 是绿。按仓根相对路径精确排除,
     # 不按目录名——免得别处同名的受管目录被连带跳过。
@@ -577,6 +578,14 @@ SCAN_EXCLUDE_PATHS = frozenset({
     "assets/verification",  # 验收截屏与截屏脚本(文件放置规范:默认不入库,报告引用时再入)
 })
 SCAN_EVAL_DIR_PREFIX = ".eval-"   # eval 数据卷映射目录(.eval-prod-data / .eval-gate-mirror)
+
+# 嵌套文档仓穿透白名单(#1418,2026-12-19):docs/ 整目录排除是对的(上千份历史
+# 报告/评审/规格笔记,数字随当时纪元冻结、永不回改),但这两份是现值文档——
+# docs/CODEMAP.md 的源数自述「照主仓 check_source_counts.py 现跑输出手工对盘」,
+# 人工对盘会忘(docs 曾写 80、真树已 81 的判例),tech-debt-index 是挂账索引,
+# 同属漂移面;显式列路径穿透,只这两份,docs 其余照旧排除。docs 是嵌套仓,
+# CI 检出里没有它:扫描面按「存在才扫」处理,缺档不红。
+SCAN_DOC_REPO_INCLUDE = ("docs/CODEMAP.md", "docs/tech-debt-index.md")
 
 # 无后缀文件只收 shebang 开头的脚本(integrations/wazuh/custom-ipradar 判例:
 # #451 漏网过的集成脚本头注,无扩展名但受管且写源数)。
@@ -630,6 +639,12 @@ SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
          "positive_anchors 文档字符串里的历史实测口径(2026-11-29 两种口径实测:"
          "段级源逐 IP 归属漏掉只被段覆盖的指控,实测差 1–5 个源),数字随当时实测冻结,非登记表现值。"),
     ),
+    "scripts/test_sync_github_about.py": (
+        (r"\d+ public intel sources",
+         "GitHub About 同步测试(#1378)的夹具字面量:DESC 里的 79 是夹具现值、"
+         "80 是 rewrite 注入值,测的是 sync_github_about.rewrite 的换数机制,"
+         "非登记表口径宣称;真值口径由本闸 --json 读数供给。"),
+    ),
     "doc/MANUAL.zh-CN.md": (
         (r"21 家各一份订阅文件",
          "手册附录 vps_geofeeds 源表行(2026-12-07 前在 README.zh-CN.md 源表):"
@@ -643,8 +658,14 @@ SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
 # (本仓按日期给事件命名是常态;副作用是「60-70 sources」的尾数不再当精确数查,这更对)。
 # 两条都不分大小写(「70 Sources」同样算)。
 BROAD_EN = re.compile(
-    r"(?<![\w.])(?<!\d-)(?<!#)(\d+)\s+(?:(?:public|fused|fuses|keyed|keyless|registered|shipped)\s+)*(?:sources|feeds)\b",
+    r"(?<![\w.])(?<!\d-)(?<!#)(\d+)\s+(?:(?:public|fused|fuses|keyed|keyless|registered|shipped)\s+)*"
+    r"(?:(?:intel|data)\s+)?(?:sources|feeds)\b",
     re.IGNORECASE)
+# 名词修饰槽(intel / data,#1418,2026-12-19):判例 = GitHub About 文案
+# 「79 public intel sources」——旧正则形容词槽后直跳 sources/feeds,intel 卡在中间
+# 整句零命中 = 静默脱靶(宁少算不许脱靶面静默,同 #1410 中文「纯本地」判例);
+# scripts/test_sync_github_about.py 的夹具字面量按说法级例外放行(测的是换数机制,
+# 非登记表口径)。中文侧「情报/数据」本就有槽(BROAD_ZH),这里是补齐英文侧。
 # (?<!#)两条都有(#1336,2026-12-18):票号 / PR 号紧跟数词不算源数——
 # 「#1062 sources」(5423b58a5 案底)被旧正则当文档源数红,实现者被迫改成
 # 「工单 1062 给源列表排序」;修门本身,票号照写。
@@ -817,12 +838,20 @@ def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[
             if d in SCAN_EXCLUDE_DIRS or d.startswith(SCAN_EVAL_DIR_PREFIX):
                 continue
             if rp in SCAN_EXCLUDE_PATHS:
+                if rp == "docs":
+                    # 文档仓穿透(#1418):docs 本身不剪(白名单文件在顶层),
+                    # 下降后子目录照旧排除(见下方 rel_dir == "docs" 分支)
+                    keep.append(d)
                 continue
             keep.append(d)
+        if rel_dir == "docs":
+            dirnames[:] = []   # 文档仓穿透只到顶层(白名单文件在顶层),子目录照旧排除
         dirnames[:] = keep
         for fn in sorted(filenames):
             p = Path(dirpath) / fn
             rel = f"{rel_dir}/{fn}" if rel_dir else fn
+            if rel.startswith("docs/") and rel not in SCAN_DOC_REPO_INCLUDE:
+                continue   # 文档仓整目录排除,只放行穿透白名单(#1418)
             suffix = p.suffix.lower()
             if suffix not in SCAN_SUFFIXES:
                 if suffix:
