@@ -566,7 +566,8 @@ SCAN_EXCLUDE_DIRS = frozenset({
 # 路径排除(仓根相对,精确匹配)——逐项原因:
 SCAN_EXCLUDE_PATHS = frozenset({
     "backend/data",   # LMDB 数据存储(生产数据)
-    "docs",           # 嵌套私有仓(自己的 git:历史/评审/规格笔记,非本仓受管面)
+    "docs",           # 嵌套私有仓(自己的 git:历史/评审/规格笔记,非本仓受管面);
+                      # 两份现值文档经 SCAN_DOC_REPO_INCLUDE 白名单穿透(#1418),见下
     # 以下五项是本地件(.gitignore 兜底 / 文件放置规范「默认不入库」):只在本机出现,CI 没有;
     # 不排除的话本机 pytest scripts 会因草稿变红而 CI 是绿。按仓根相对路径精确排除,
     # 不按目录名——免得别处同名的受管目录被连带跳过。
@@ -577,6 +578,14 @@ SCAN_EXCLUDE_PATHS = frozenset({
     "assets/verification",  # 验收截屏与截屏脚本(文件放置规范:默认不入库,报告引用时再入)
 })
 SCAN_EVAL_DIR_PREFIX = ".eval-"   # eval 数据卷映射目录(.eval-prod-data / .eval-gate-mirror)
+
+# 嵌套文档仓穿透白名单(#1418,2026-12-19):docs/ 整目录排除是对的(上千份历史
+# 报告/评审/规格笔记,数字随当时纪元冻结、永不回改),但这两份是现值文档——
+# docs/CODEMAP.md 的源数自述「照主仓 check_source_counts.py 现跑输出手工对盘」,
+# 人工对盘会忘(docs 曾写 80、真树已 81 的判例),tech-debt-index 是挂账索引,
+# 同属漂移面;显式列路径穿透,只这两份,docs 其余照旧排除。docs 是嵌套仓,
+# CI 检出里没有它:扫描面按「存在才扫」处理,缺档不红。
+SCAN_DOC_REPO_INCLUDE = ("docs/CODEMAP.md", "docs/tech-debt-index.md")
 
 # 无后缀文件只收 shebang 开头的脚本(integrations/wazuh/custom-ipradar 判例:
 # #451 漏网过的集成脚本头注,无扩展名但受管且写源数)。
@@ -630,6 +639,12 @@ SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
          "positive_anchors 文档字符串里的历史实测口径(2026-11-29 两种口径实测:"
          "段级源逐 IP 归属漏掉只被段覆盖的指控,实测差 1–5 个源),数字随当时实测冻结,非登记表现值。"),
     ),
+    "scripts/test_sync_github_about.py": (
+        (r"\d+ public intel sources",
+         "GitHub About 同步测试(#1378)的夹具字面量:DESC 里的 79 是夹具现值、"
+         "80 是 rewrite 注入值,测的是 sync_github_about.rewrite 的换数机制,"
+         "非登记表口径宣称;真值口径由本闸 --json 读数供给。"),
+    ),
     "doc/MANUAL.zh-CN.md": (
         (r"21 家各一份订阅文件",
          "手册附录 vps_geofeeds 源表行(2026-12-07 前在 README.zh-CN.md 源表):"
@@ -643,8 +658,14 @@ SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
 # (本仓按日期给事件命名是常态;副作用是「60-70 sources」的尾数不再当精确数查,这更对)。
 # 两条都不分大小写(「70 Sources」同样算)。
 BROAD_EN = re.compile(
-    r"(?<![\w.])(?<!\d-)(?<!#)(\d+)\s+(?:(?:public|fused|fuses|keyed|keyless|registered|shipped)\s+)*(?:sources|feeds)\b",
+    r"(?<![\w.])(?<!\d-)(?<!#)(\d+)\s+(?:(?:public|fused|fuses|keyed|keyless|registered|shipped)\s+)*"
+    r"(?:(?:intel|data)\s+)?(?:sources|feeds)\b",
     re.IGNORECASE)
+# 名词修饰槽(intel / data,#1418,2026-12-19):判例 = GitHub About 文案
+# 「79 public intel sources」——旧正则形容词槽后直跳 sources/feeds,intel 卡在中间
+# 整句零命中 = 静默脱靶(宁少算不许脱靶面静默,同 #1410 中文「纯本地」判例);
+# scripts/test_sync_github_about.py 的夹具字面量按说法级例外放行(测的是换数机制,
+# 非登记表口径)。中文侧「情报/数据」本就有槽(BROAD_ZH),这里是补齐英文侧。
 # (?<!#)两条都有(#1336,2026-12-18):票号 / PR 号紧跟数词不算源数——
 # 「#1062 sources」(5423b58a5 案底)被旧正则当文档源数红,实现者被迫改成
 # 「工单 1062 给源列表排序」;修门本身,票号照写。
@@ -657,7 +678,8 @@ BROAD_ZH = re.compile(
     # 「纯本地」一档(#1410,2026-12-19):盘点件 survey-docs-repo.md §4.1 发现的句式盲区
     # ——「N 个纯本地情报源」旧正则零命中 = 该句一直静默脱靶(宁少算不许脱靶面静默,
     # 同 #883 修批 P1-1 判例)。docs/CODEMAP.md 在嵌套文档仓、被 SCAN_EXCLUDE_PATHS 整目录
-    # 排除,不在本闸扫描面,本次只补主仓受管面的句式;英文侧缺口另见 #1418。
+    # 排除,本次只补主仓受管面的句式(#1418 起 docs/CODEMAP.md 与 docs/tech-debt-index.md
+    # 经 SCAN_DOC_REPO_INCLUDE 穿透入扫描面,见上);英文侧缺口另见 #1418。
 # 近似数前缀(~ / 约 / approximately 直贴数字)不算命中:
 APPROX_PREFIX = re.compile(r"(?:~|约|approximately)\s*$")
 
@@ -798,13 +820,22 @@ def exception_table_problems() -> list[str]:
 def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[str], dict]:
     """通扫层:--root 下按后缀收受管文本文件,「N sources/feeds / N 个源」字面量的
     数字必须 ∈ 登记表派生集合;近似数与例外表命中放行。返回 (错误列表, 统计)。
-    统计键:scanned/skipped_big/skipped_binary/excepted_files/hits/ok/approx。
+    统计键:scanned/skipped_big/skipped_binary/excepted_files/hits/ok/approx/
+    doc_repo_penetrated(文档仓穿透扫到的白名单文件数,缺档=0 可见)。
     verbose=True 时逐条命中打印到 stdout(归类 ok/approx/BAD),供人工对账。"""
     allowed = {counts["public_total"], len(counts["registered"]),
                counts["keyed"], counts["keyless_public"], len(counts["key_envs"])}
     errors: list[str] = []
     stats = {"scanned": 0, "skipped_big": 0, "skipped_binary": 0, "unreadable": 0,
-             "excepted_files": 0, "excised": 0, "hits": 0, "ok": 0, "approx": 0}
+             "excepted_files": 0, "excised": 0, "hits": 0, "ok": 0, "approx": 0,
+             "doc_repo_penetrated": 0}
+    # 文档仓穿透可见性(#1428 评审 P2-4):主检出场景(docs 在场)白名单文件缺席 =
+    # 比对面悄悄收缩 = 红(CI 与工作树没有 docs 目录,不触发);缺档时 GREEN 行的
+    # 穿透计数 N=0 照样看得见,不再静默。
+    if (root / "docs").is_dir():
+        for rel in SCAN_DOC_REPO_INCLUDE:
+            if not (root / rel).is_file():
+                errors.append(f"{rel}: 白名单文件缺失(文档仓穿透比对面收缩须同步改本闸)")
     phrase_res = {rel: [(re.compile(pat), reason) for pat, reason in entries]
                   for rel, entries in SCAN_PHRASE_EXCEPTIONS.items()}
     for dirpath, dirnames, filenames in os.walk(root):
@@ -817,12 +848,22 @@ def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[
             if d in SCAN_EXCLUDE_DIRS or d.startswith(SCAN_EVAL_DIR_PREFIX):
                 continue
             if rp in SCAN_EXCLUDE_PATHS:
+                if rp == "docs":
+                    # 文档仓穿透(#1418):docs 本身不剪(白名单文件在顶层),
+                    # 下降后子目录照旧排除(见下方 rel_dir == "docs" 分支)
+                    keep.append(d)
                 continue
             keep.append(d)
+        if rel_dir == "docs":
+            dirnames[:] = []   # 文档仓穿透只到顶层(白名单文件在顶层),子目录照旧排除
         dirnames[:] = keep
         for fn in sorted(filenames):
             p = Path(dirpath) / fn
             rel = f"{rel_dir}/{fn}" if rel_dir else fn
+            if rel.startswith("docs/") and rel not in SCAN_DOC_REPO_INCLUDE:
+                continue   # 文档仓整目录排除,只放行穿透白名单(#1418)
+            if rel in SCAN_DOC_REPO_INCLUDE:
+                stats["doc_repo_penetrated"] += 1
             suffix = p.suffix.lower()
             if suffix not in SCAN_SUFFIXES:
                 if suffix:
@@ -915,7 +956,8 @@ def _report(root: Path, counts: dict, pub_total: int,
           f" / 超大跳过 {scan_stats['skipped_big']} / 非文本跳过"
           f" {scan_stats['skipped_binary']} / 读不了 {scan_stats['unreadable']}),"
           f"说法级例外剔掉 {scan_stats['excised']} 处,源数字面量 {scan_stats['hits']} 处"
-          f"(合规 {scan_stats['ok']} / 近似 {scan_stats['approx']})")
+          f"(合规 {scan_stats['ok']} / 近似 {scan_stats['approx']}),"
+          f"文档仓穿透 {scan_stats['doc_repo_penetrated']} 份")
     return 0
 
 
