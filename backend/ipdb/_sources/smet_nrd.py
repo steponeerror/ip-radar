@@ -116,6 +116,9 @@ class SmetNrdSource(Source):
     honeypot_methodology = False   # 非蜜罐:上游逐日注册观测清单
     infra_noise_filter = False     # 显式声明(#531 契约);无 IP 行无物可滤(netapi_domains 同形)
     has_keys = True
+    # 只出属性不出指控(#1460 评审 P1-1):不进「被检举」反查面、
+    # 不建反查索引(_registry.reverse_lookup 与 _strkeys 建库都按本声明滤)。
+    key_accusations = False
     ip_rows = False                # 只出属性、零 IP 行(键路首个只出属性源)
     key_types = ("domain",)        # 每行一个域名键(#1371 闭集,顺序 domain → url → hash)
     publisher = ""                 # 缺省 = 源名(#1059):smet.cz 无同运营方第二面,

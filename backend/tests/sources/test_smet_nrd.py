@@ -320,6 +320,7 @@ def test_class_attributes_pinned():
     assert s.infra_noise_filter is False           # 显式声明(#531 契约)
     assert s.authoritative_for == ()
     assert s.has_keys is True
+    assert s.key_accusations is False           # #1460 评审 P1-1:不进反查面
     assert s.ip_rows is False
     assert s.key_types == ("domain",)
     assert s.url is None                           # 多端点滚动日期,展示面链 _DATA_BASE
@@ -369,6 +370,24 @@ def test_end_to_end_rebuild_query_and_registry_attributes(tmp_path,
     res2 = reg.lookup_key("nobody.example")
     assert res2["classifications"] == {}
     assert "domain_reg_date" not in res2["attributes"]
+
+
+def test_reverse_lookup_excludes_attribute_only_source(tmp_path, monkeypatch):
+    """#1460 评审 P1-1:只出属性的源不进「被检举」反查面——domain 与
+    family 模式 total 恒 0、items 空、sources 不含 smet_nrd(也不建反查
+    索引,_strkeys 建库侧同律跳过);出指控的带键源行为不变,由
+    tests/core/test_revlookup_registry.py 照常钉住。"""
+    src = _write_dir(tmp_path, {f"{D1}.txt": BODY_D1},
+                     today=_today_from([D1, D2]))
+    rebuild_with_keys(src)
+    assert src.query_key("alpha.example")       # 键库照样可查
+    reg = Registry(sources=[SmetNrdSource(data_dir=tmp_path)])
+    for mode, entry in (("domain", "alpha.example"),
+                        ("family", "somefamily")):
+        out = reg.reverse_lookup(mode, entry)
+        assert out["total"] == 0
+        assert out["items"] == []
+        assert all(s["source"] != "smet_nrd" for s in out["sources"])
 
 
 def test_registry_two_statements_same_domain_ordered(tmp_path, monkeypatch):
