@@ -31,14 +31,14 @@ def _fake_rows(key: str) -> list[dict]:
 def _build(sample, frame, refs=None, kind="domain", **kw):
     refs = {} if refs is None else refs
     return kvw.build_worklist(
-        batch="2026-01", source="tweetfeed", kind=kind,
+        batch="2026-12", source="tweetfeed", kind=kind,
         frame_keys=frame, sample=sample, refs_map=refs,
         rows_lookup=_fake_rows, **kw)
 
 
 def test_same_batch_rebuilds_byte_identical():
     frame = [f"k{i:02d}.example" for i in range(40)]
-    seed = kvw.stable_seed("key-verdict|2026-01|tweetfeed|domain")
+    seed = kvw.stable_seed("key-verdict|2026-12|tweetfeed|domain")
     a = _build(kvw.sample_keys(frame, seed, 30), frame, seed=seed)
     b = _build(kvw.sample_keys(frame, seed, 30), frame, seed=seed)
     assert json.dumps(a, ensure_ascii=False, indent=1) == \
@@ -139,7 +139,7 @@ def test_run_requires_batch_and_existing_pool(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         kvw.run("", registry=_EmptyPool(), out_dir=str(tmp_path))
     with pytest.raises(ValueError):
-        kvw.run("2026-01", registry=_EmptyPool(), out_dir=str(tmp_path))
+        kvw.run("2026-12", registry=_EmptyPool(), out_dir=str(tmp_path))
 
 
 def test_run_success_writes_worklist(tmp_path, monkeypatch):
@@ -166,16 +166,16 @@ def test_run_success_writes_worklist(tmp_path, monkeypatch):
                                for i in range(3)}},
              "reconcile": "complete", "reconcile_note": ""}
     monkeypatch.setattr(kvw, "collect_pool", lambda sources: [state])
-    res = kvw.run("2026-01", registry=_EmptyReg(), out_dir=str(tmp_path))
+    res = kvw.run("2026-12", registry=_EmptyReg(), out_dir=str(tmp_path))
     assert res["source"] == "urlhaus" and res["kind"] == "url"
     assert res["has_reference_n"] == 0 and res["n_lt_30"] is True
     wl = json.loads(Path(res["file"]).read_text(encoding="utf-8"))
-    assert wl["batch"] == "2026-01--urlhaus--url"        # P2-4:与文件名同串
-    assert wl["items"][0]["batch"] == "2026-01--urlhaus--url"
+    assert wl["batch"] == "2026-12--urlhaus--url"        # P2-4:与文件名同串
+    assert wl["items"][0]["batch"] == "2026-12--urlhaus--url"
     assert wl["index_epoch"] == 7                        # P2-5:同月同批=同纪元同批
     # 种子仍派生自 YYYY-MM(评审 P2-4:两个变量分开)
-    assert wl["seed"] == kvw.stable_seed("key-verdict|2026-01|urlhaus|url")
-    assert res["batch"] == "2026-01"                      # CLI 回显仍是批次参数
+    assert wl["seed"] == kvw.stable_seed("key-verdict|2026-12|urlhaus|url")
+    assert res["batch"] == "2026-12"                      # CLI 回显仍是批次参数
 
 
 def test_run_raw_file_missing_raises_valueerror(tmp_path, monkeypatch):
@@ -199,7 +199,7 @@ def test_run_raw_file_missing_raises_valueerror(tmp_path, monkeypatch):
              "reconcile": "complete", "reconcile_note": ""}
     monkeypatch.setattr(kvw, "collect_pool", lambda sources: [state])
     with pytest.raises(ValueError, match="原始文件读不了"):
-        kvw.run("2026-01", registry=_Reg(), out_dir=str(tmp_path))
+        kvw.run("2026-12", registry=_Reg(), out_dir=str(tmp_path))
 
 
 def test_run_raw_file_missing_silent_harvest_guard(tmp_path, monkeypatch):
@@ -224,7 +224,7 @@ def test_run_raw_file_missing_silent_harvest_guard(tmp_path, monkeypatch):
              "reconcile": "incomplete", "reconcile_note": ""}
     monkeypatch.setattr(kvw, "collect_pool", lambda sources: [state])
     with pytest.raises(ValueError, match="原始文件读不了"):
-        kvw.run("2026-01", registry=_Reg(), out_dir=str(tmp_path),
+        kvw.run("2026-12", registry=_Reg(), out_dir=str(tmp_path),
                 order="ransomware_live:md5")
 
 
@@ -240,7 +240,7 @@ def test_run_raw_missing_reconcile_refused(tmp_path, monkeypatch):
              "reconcile": "raw_missing", "reconcile_note": "raw gone"}
     monkeypatch.setattr(kvw, "collect_pool", lambda sources: [state])
     with pytest.raises(ValueError, match="raw_missing"):
-        kvw.run("2026-01", registry=_Reg(), out_dir=str(tmp_path))
+        kvw.run("2026-12", registry=_Reg(), out_dir=str(tmp_path))
 
 
 def test_harvest_refs_only_http_links():
