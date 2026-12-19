@@ -591,6 +591,7 @@
   "sources.cat.threat": "Threat intel",
   "sources.detail.attribution": "Data source",
   "sources.detail.attributionLicense": "License: CC BY 4.0 (attribution required)",
+  "sources.detail.attributionLicenseOnyphe": "License: not stated; credit ONYPHE when redistributing (written confirmation pending)",
   "sources.detail.attributionLicenseThreatcluster": "License: free for your own environment and non-commercial community defense work with attribution to ThreatCluster; redistribution as part of a commercial product or service requires a license",
   "sources.detail.attributionLicenseByNc": "License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)",
   "sources.detail.contentAge": "Content age",

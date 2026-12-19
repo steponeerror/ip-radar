@@ -203,6 +203,10 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   // offensive.agency About 页的记录,数据由 ONYPHE 得出,两家都要署名
   // ——一格放不下两个链接,数据方进手册行)
   offensive_agency: { name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" },
+  // #1457:SGITF 攻击型 AI 智能体域名清单(数据 by ONYPHE,feeds 页原句
+  // 「If you pass the data on, credit ONYPHE.」;站点无明示许可,署名
+  // 即许可、书面确认中——详情层许可串走 ONYPHE 专属文案键(licenseKey 机制)
+  sgitf_ai_agents: { name: "SGITF AI agents feed (data by ONYPHE)", url: "https://sgitf.org/agents/feeds/", licenseKey: "sources.detail.attributionLicenseOnyphe" },
   // #1458:ARTEX IOC Feed(backend/ipdb/_sources/artex_ioc_feed.py 头注释
   // 署名串;许可 CC BY-NC 4.0,LICENSE-DATA.md 逐字要求署名
   // "Defensive Networks ARTEX IOC Feed" 并链回仓库;BY-NC 不是 CC BY——
