@@ -386,8 +386,23 @@ def test_readout_not_before_stale_artifacts_sentinel(tmp_path):
     text = md.read_text(encoding="utf-8")
     assert "本轮键证据腿没出件(没有本轮新写的成套产物)" in text
     assert "## 诊断层统计" in text          # 其余节照常
-    # 记分卡表仍在,IP 占比全列「—」
-    assert "| src_a |" in text
+    # 记分卡表仍在,IP 占比(第 5 格)全列「—」
+    row = [ln for ln in text.splitlines() if ln.startswith("| src_a |")][0]
+    assert [c.strip() for c in row.strip("|").split("|")][4] == "—"
+
+
+def test_readout_mtime_equal_not_before_is_stale(tmp_path):
+    """边界:mtime 恰等于 not_before → 判陈旧(`st_mtime <= not_before`
+    跳过 = 只认严格晚于;任务书/帮助文字口径)。"""
+    import os
+    assets, kdir, rep = tmp_path / "assets", tmp_path / "keysets", tmp_path / "rep"
+    _keyed_model(rep)
+    for p in (rep / "model").glob("keyed-*.json"):
+        os.utime(p, (1_795_000_000, 1_795_000_000))
+    reg = _FakeRegistry(_build_sources(tmp_path))
+    md, _i, _ro = run_readout(reg, rep, assets_dir=assets, keysets_dir=kdir,
+                              run_seed=1, run_id="r1", not_before=1_795_000_000)
+    assert "本轮键证据腿没出件(没有本轮新写的成套产物)" in md.read_text()
 
 
 def test_readout_keyed_leg_red_sentinel_from_leg_status(tmp_path):
@@ -415,4 +430,4 @@ def test_readout_missing_keyed_artifacts_sentinel(tmp_path):
     text = md.read_text(encoding="utf-8")
     assert "本轮键证据腿没出件" in text
     rows = [ln for ln in text.splitlines() if ln.startswith("| src_a |")]
-    assert rows and "| — |" in rows[0]
+    assert rows and [c.strip() for c in rows[0].strip("|").split("|")][4] == "—"

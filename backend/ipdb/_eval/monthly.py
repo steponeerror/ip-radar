@@ -770,7 +770,10 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
     same_start_lines 同 recall_lines 缺省 None 不出 schema-stable;
     run_readout 恒传——信息性盘点只测量不持门, 缺件渲染 N/A 哨兵)/冲突
     地址行(#803, conflict_lines 缺省 None 不出 schema-stable; 判定门旁
-    只观测不持门, 缺件渲染「巡检件缺」哨兵)。F1: 无任何总分列。"""
+    只观测不持门, 缺件渲染「巡检件缺」哨兵)/键证据节(#1416 E3,
+    keyed_lines 缺省 None 不出 schema-stable; 标题在本组合器出,正文行
+    由 render_keyed_evidence / render_keyed_r_compare / 脚注或哨兵句
+    出,缺件不冒充读数)。F1: 无任何总分列。"""
     lines: list[str] = ["# 月轮读数报告 v2", ""]
     lines.append(f"- 环境指纹(eval_env): {header_meta.get('eval_env', '—')}")
     corpus = header_meta.get("corpus") or {}
@@ -1057,6 +1060,10 @@ def load_keyed_evidence(model_dir, *, not_before=None):
     vd = [p for r, p in _scan("verdict") if r == rid]
     if vd:
         verdict = _read(vd[0])
+        if verdict is None:
+            # 成套里任一件解析失败 = 没出件(任务书 §D / §4.4 触发③),
+            # 不许坏件静默降级成「等人手样本」冒充合法没样本态
+            return None, _KEYED_BAD
     return {"scorecard": card, "ablation": ablation,
             "verdict": verdict, "run_id": rid}, None
 
@@ -1174,14 +1181,14 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
             hi = (mr.get("cp95") or {}).get("hi")
             ci = "—" if lo is None or hi is None else (
                 f"{lo:.1%}–{hi:.1%}")
-            judged = (c.get("ctype") or {}).get("judged") or 0
-            ctype_s = ("—" if judged == 0 else
-                       f"{c['ctype']['ok']} 对 / {judged}")
+            judged = (c.get("ctype") or {}).get("judged")
+            ctype_s = ("—" if judged is None else
+                       f"{c['ctype'].get('ok', '—')} 对 / {judged}")
             lines.append(
                 f"| {name} | {c['n']} | {c['malicious']} | "
                 f"{c['benign']} | "
                 f"{c['undetermined']}"
-                f"({c.get('undetermined_no_reference', 0)}) | "
+                f"({c.get('undetermined_no_reference', '—')}) | "
                 f"{_pct_cell(mr.get('value'))} | {ci} | {ben_s} | "
                 f"{_pct_cell(c.get('verifiable_rate'))} | {ctype_s} |")
     for name, c in pilot_cells.items():
@@ -1194,7 +1201,8 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
     # 表 3: 去源对比(--keyed-ablation);▲ = tweetfeed 脚注行,
     # 只挂 domain/url(哈希走 _hash_conclusion.conclude 不看声明 r)
     lines += ["", "去源对比(把一个源关掉再查一遍,看池子少了什么):", "",
-              "| 关掉的源 | 键型 | 语料键数 | 池子少的指控 | 只有它点名的键 "
+              "| 关掉的源 | 键型 | 语料键数 | 去源后少的对子(全部分类对) "
+              "| 只有它点名的键 "
               "| 印证增益 | 印证为真的比例(全开 / 关掉) | 对账 | 脚注 |",
               "|---|---|---|---|---|---|---|---|---|"]
     for cand in ablation.get("candidates") or []:

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from ipdb._eval.monthly import (
+    _KEYED_ARTIFACT_RE,
     _ip_share_cell,
     render_consensus_diag,
     compose_monthly_md,
@@ -210,6 +211,11 @@ def test_table2_ctype_denominator_zero():
     v["cells"]["threatfox×domain"]["ctype"] = {"ok": 0, "judged": 0}
     lines = _section(verdict=v)
     row = [ln for ln in lines if ln.startswith("| threatfox×domain ")][0]
+    assert row.rstrip("|").endswith("0 对 / 0 ")
+    # 缺字段印「—」,不把缺当 0(评审 P2-6)
+    del v["cells"]["threatfox×domain"]["ctype"]
+    lines = _section(verdict=v)
+    row = [ln for ln in lines if ln.startswith("| threatfox×domain ")][0]
     assert row.rstrip("|").endswith("— ")
 
 
@@ -257,6 +263,33 @@ def test_render_pure_no_socket(tmp_path, monkeypatch):
     before = sorted(p.name for p in tmp_path.iterdir())
     _section(verdict=_verdict())
     assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+
+def test_shell_writer_names_match_reader_regex():
+    """P1-1:月轮壳(run_keyed_evidence)落的三族文件名模板必须与
+    读端 _KEYED_ARTIFACT_RE 同一约定(模板直接从 scripts/monthly_eval.sh
+    抽,写读两头谁改了名这条就红)。"""
+    import re as _re
+    shell = (REPO.parent / "scripts" / "monthly_eval.sh"
+             ).read_text(encoding="utf-8")
+    templates = set(_re.findall(r"keyed-(scorecard|ablation|verdict)-"
+                                r"[$]run_id[.]json", shell))
+    assert templates == {"scorecard", "ablation", "verdict"}, templates
+    for kind in templates:
+        m = _KEYED_ARTIFACT_RE.match(f"keyed-{kind}-20261219T025348Z.json")
+        assert m and m.group(1) == kind
+    # 评审 P1-1 的反例:manual 重定向名 keyed-verdict-readout-* 不被认
+    assert not _KEYED_ARTIFACT_RE.match(
+        "keyed-verdict-readout-20261219T025348Z.json")
+
+
+def test_load_bad_verdict_is_bad_not_awaiting(tmp_path):
+    """P1-2:成套里 verdict 件 JSON 坏 → 整组「产物读不出来」,
+    不许静默降级成「等人手样本」(任务书 §D / §4.4 触发③)。"""
+    d = _write_model(tmp_path, scorecard=True, ablation=True, verdict=True,
+                     bad=True)
+    bundle, reason = load_keyed_evidence(d)
+    assert bundle is None and reason == "产物读不出来"
 
 
 # ── 验收门 ④:哨兵四触发(load_keyed_evidence + 原因串)────────

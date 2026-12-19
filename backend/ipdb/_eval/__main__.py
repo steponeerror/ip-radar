@@ -188,6 +188,9 @@ def _load_corpus() -> Corpus:
     return corpus
 
 _JSON_HINT = "确认 DB 已 load / corpus 存在(--rebuild)"
+# 只读动作(--keyed-* 家族,前置于 load_db)的提示:说的应是它们真读的
+# 东西在位与否,#1426 留话、#1429 评审 P2-4 换上
+_READONLY_HINT = "确认裁决文件 / 数据目录里的证据索引在位(只读动作,不建库)"
 
 
 def _rc_history(source_name: str, model_dir: Path) -> list[int]:
@@ -558,6 +561,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
                           render_northstar, render_scorecard,
                           render_steal_parking_diag,
                           render_anchor_conflict,
+                          _KEYED_ARTIFACT_RE,
                           load_keyed_evidence, render_keyed_evidence,
                           render_keyed_footnotes, render_keyed_r_compare,
                           render_same_start_section)
@@ -657,16 +661,18 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     # 腿级状态行(#193 C5): 月轮壳在 readout 腿前写 leg-status-*.json,
     # 此处渲染进月报 —— 腿级红随工件可见(_alerts 只认心跳 mtime, 红态
     # 必须长在工件里); 无件(首轮/手工跑)不出该节, schema-stable
-    leg_status_lines = render_leg_status(load_leg_status(out_dir)) or None
+    # 腿级状态件读一次两用(评审 P2-6): 渲染行 + 键证据腿级守卫
+    leg_status = load_leg_status(out_dir)
+    leg_status_lines = render_leg_status(leg_status) or None
     # 键证据节(#1416 E3): keyed-evidence 腿先于本腿落 model/ 三件
     # (scorecard/ablation/verdict,同 run_id 成套);只读工件同 truth_v2
     # 附录律,缺件 → 哨兵句不静默省略。not_before(月轮传本轮起点
     # START_S)只认本轮新写的成套产物;腿级守卫:键证据腿 rc 非 0 时
     # 连「取最新一组」都不做(旧件不是本轮读数,不冒充,#1416 验收
     # 门 ④ 触发①)。declared_r 从注册表取(has_keys 源的 reliability,
-    # 只读不判);n_monthly_rounds = model/ 里 keyed-verdict-*.json 份数
-    # (E5 K2 门槛分母,本轮算一份)。
-    leg_status = load_leg_status(out_dir)
+    # 只读不判);n_monthly_rounds = model/ 里匹配 _KEYED_ARTIFACT_RE 的
+    # keyed-verdict 件份数(E5 K2 门槛分母,本轮算一份;与读端同一正则,
+    # 不把 keyed-verdict-readout-*.json 这类非成套名误计入,评审 P2-6)
     leg_rc = (leg_status or {}).get("legs", {}).get("keyed-evidence")
     keyed_model_dir = out_dir / "model"
     keyed_bundle, keyed_reason = load_keyed_evidence(
@@ -688,7 +694,9 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
                 keyed_bundle["verdict"],
                 {s.name: getattr(s, "reliability", None)
                  for s in evaluable if getattr(s, "has_keys", False)},
-                len(list(keyed_model_dir.glob("keyed-verdict-*.json")))
+                sum(1 for q in keyed_model_dir.iterdir()
+                    if (m := _KEYED_ARTIFACT_RE.match(q.name))
+                    and m.group(1) == "verdict")
                 if keyed_model_dir.is_dir() else 0)
             + [""]
             + render_keyed_footnotes(sc))
@@ -1171,7 +1179,7 @@ def main(argv=None):
         except (OSError, ValueError) as e:
             # 裁决文件损坏 / 是目录等:--json 下不许裸栈(--keyed-scorecard 同律,评审 P3-6)
             if cfg.json:
-                _json_error("bad_verdict_file", str(e), _JSON_HINT, rc=2)
+                _json_error("bad_verdict_file", str(e), _READONLY_HINT, rc=2)
             print(str(e), file=sys.stderr)
             sys.exit(2)
         if cfg.json:
@@ -1191,7 +1199,7 @@ def main(argv=None):
                            order=cfg.order)
         except (_kvw.NoKeyStore, ValueError) as e:
             if cfg.json:
-                _json_error("bad_worklist_request", str(e), _JSON_HINT, rc=2)
+                _json_error("bad_worklist_request", str(e), _READONLY_HINT, rc=2)
             print(str(e), file=sys.stderr)
             sys.exit(2)
         if cfg.json:
