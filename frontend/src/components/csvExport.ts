@@ -227,13 +227,15 @@ export function csvColumnCount(header: string): number {
 // 署名行:`Source: <name>,<url>` 后补空单元格到表头列数——pandas C 引擎
 // 这类按列数解析的工具才不会报错;再上传该文件时每个源计 2 条无效行
 // (首列 `Source: …` 进 invalid_lines,多余列进 csv_truncated_lines),
-// 已接受的取舍(修批评审 B-e,主会话裁定)。
+// 已接受的取舍(修批评审 B-e,主会话裁定)。BY-NC 源(#1458 评审 P2-4)
+// 在链接后再补一格非商用提示,下游拿到的不再是裸地址。
 export function csvAttributionLine(src: string, columns: number, attribution: CsvAttribution = CSV_ATTRIBUTION): string {
   const entry = attribution[src];
+  const cells = [`Source: ${entry.name}`, entry.url];
+  if (entry.license === "by-nc") cells.push("CC BY-NC 4.0 (non-commercial)");
   return [
-    `Source: ${entry.name}`,
-    entry.url,
-    ...Array<string>(Math.max(0, columns - 2)).fill(""),
+    ...cells,
+    ...Array<string>(Math.max(0, columns - cells.length)).fill(""),
   ].join(",");
 }
 

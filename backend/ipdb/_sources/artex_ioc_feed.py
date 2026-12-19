@@ -299,9 +299,11 @@ class ArtexIocFeedSource(Source):
             accepted += 1
             yield str(ipaddress.ip_address(data_row["indicator"].strip())), \
                 self._evidence(data_row, ctype, verdict)
+        # dropped = 原因串合计(评审 P2-2:与 top 原因串可对账;rows 含非 IP
+        # 行,由键遍计数,这里不把rows-accepted当 dropped,否则对不上账)
         logger.info(
             "artex_ioc_feed ip harvest: rows=%d accepted=%d dropped=%d top=%s",
-            rows, accepted, rows - accepted,
+            rows, accepted, sum(reasons.values()),
             ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
 
     def harvest_keys(self):
@@ -344,7 +346,11 @@ class ArtexIocFeedSource(Source):
                 if canonical is None:
                     reasons["hash-rejected"] += 1
                     continue
-            else:                               # 不在入库面的 type(IP 遍已收)
+            else:                               # 不在入库面的 type
+                if typ in _IP_TYPES:
+                    # IP 行由 IP 遍收,键遍不计数(与 IP 遍对称,评审 P2-2:
+                    # 否则 type:ipv4=3864 会占掉原因串前三名)
+                    continue
                 reasons[f"type:{typ or 'empty'}"] += 1
                 continue
             accepted += 1
@@ -365,5 +371,5 @@ class ArtexIocFeedSource(Source):
                         reasons["domain-rejected"] += 1
         logger.info(
             "artex_ioc_feed keys harvest: rows=%d accepted=%d dropped=%d "
-            "top=%s", rows, accepted, rows - accepted,
+            "top=%s", rows, accepted, sum(reasons.values()),
             ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")

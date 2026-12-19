@@ -206,10 +206,13 @@ def test_url_ip_host_yields_no_ip_rows(tmp_path):
 
 
 def test_hash_algo_mismatch_dropped(tmp_path):
-    """声明 md5、值 64 位 → normalize_hash 按长度判 sha256,前缀不符丢弃。"""
+    """声明 md5、值 64 位 → normalize_hash 按长度判 sha256,前缀不符丢弃
+    (评审 P2-1:真断言被拒键;阳性对照保证单独红,变异②不靠计数测试兜)。"""
     src, _, _ = _build(tmp_path)
-    assert src.query_key(f"sha256:{'c' * 32}") == []
-    assert src.query_key(f"md5:{'c' * 32}") == []
+    # 被拒的那行:声明 md5、值 64 位,规范键按长度是 sha256:c*64
+    assert src.query_key(f"sha256:{'c' * 64}") == []
+    # 阳性对照:同算法前缀的正常行收下
+    assert len(src.query_key(f"sha256:{'a' * 64}")) == 1
 
 
 @pytest.mark.parametrize("indicator,reason", _DROPS)

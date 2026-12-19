@@ -408,6 +408,20 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "SourcesPage.test.tsx 的 BY-NC 许可断言须仍出现两个语种的现文案"},
         ],
     },
+    # CSV 导出署名行的非商用提示(#1458 评审 P2-4):csvExport.ts 生成、
+    # ExportCsv.test.ts 钉死,改一处漏多处 → 登记防漂。
+    {
+        "id": "csv-attribution-by-nc-notice",
+        "why": "#1458 评审 P2-4:BY-NC 源导出署名行带非商用提示,生成与测试断言两处各一份",
+        "canonical": {"path": "frontend/src/components/csvExport.ts",
+                      "literal": "CC BY-NC 4.0 (non-commercial)",
+                      "text": "CC BY-NC 4.0 (non-commercial)"},
+        "mirrors": [
+            {"path": "frontend/src/components/ExportCsv.test.ts", "policy": "literal",
+             "text": "CC BY-NC 4.0 (non-commercial)",
+             "fix": "ExportCsv.test.ts 的 BY-NC 提示格断言须引用现文案"},
+        ],
+    },
 ]
 
 
