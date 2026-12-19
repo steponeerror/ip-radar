@@ -1,6 +1,6 @@
 ---
 name: discover-intel-sources
-description: Use when the user wants to **discover, shortlist, compare, or evaluate candidate intelligence sources/feeds — WITHOUT a commitment to add any right now** — e.g. "what feeds are out there for X", "find me more candidates", "research candidate intel sources", "what's worth adding to the shortlist", "compare/evaluate these feeds", "rank X vs Y". Produces a scored shortlist only; does NOT implement anything. NOT for implementing a specific already-chosen source (use add-intel-source), nor for "find AND wire up new sources" / optimizing the pool / the full lifecycle (use manage-intel-source).
+description: Use when the user wants to **discover, shortlist, compare, or evaluate candidate intelligence sources/feeds — WITHOUT a commitment to add any right now** — e.g. "what feeds are out there for X", "find domain / URL / hash feeds for this malware family", "find me more candidates", "research candidate intel sources", "what's worth adding to the shortlist", "compare/evaluate these feeds", "rank X vs Y". Produces a scored shortlist only; does NOT implement anything. NOT for implementing a specific already-chosen source (use add-intel-source), nor for "find AND wire up new sources" / optimizing the pool / the full lifecycle (use manage-intel-source).
 ---
 
 # Discovering & Qualifying Intelligence Sources for ip-lookup-tool
@@ -64,6 +64,10 @@ Extensible discipline):
    8. 声誉与恶意 — blocklist / abuse / scanner / brute / spam / C2 / drone / phishing / malware / DDoS / exploit
    9. 时间动态 — first/last seen / activity timeline
    10. 组织与商业 — org names / ASN business type / brand
+
+   When the candidate's key is not an IP (domain / URL / hash), the taxonomy,
+   readouts and gates differ — follow `references/keyed-candidates.md` for those
+   candidates (three keyed taxonomies, keyed readouts, keyed-specific gates).
 
    Then **prioritize the census with four inputs** — the gap statement must cite
 demand evidence (a NEEDS row or a probe column), never schema alone:
@@ -132,7 +136,7 @@ demand evidence (a NEEDS row or a probe column), never schema alone:
    pass/fail; the rubric ranks the survivors.
 5. **Write one dossier per surviving candidate** (template below), then rank by
    **total rubric score, descending** — not by prose. Hand the top pick to
-   `add-intel-source`.
+   `add-intel-source` (keyed candidates: stop at the shortlist, see Handoff).
 
 ## The rubric (score every candidate 1–5 on each dimension)
 
@@ -167,6 +171,15 @@ upstream on that axis, it is admissible on the quality-headroom anchor
 claimed in the dossier (fresher cadence, higher curation standard, independent
 witness upstream) — it is not a free pass for echo feeds: a same-upstream
 republish still scores 1 here and stays subject to the publisher gate below.
+
+**Keyed candidates score coverage value on two anchors only** (2026-12-19 ruling
+#1431): (a) opens a classification type that has zero emitting sources under that
+key type, or gives a single-witness type its second source; (b) quality headroom
+on an already-covered dimension (fresher, more reliable, independent upstream).
+The IP-side exclusive-rate line does not carry over — the exclusive rate from
+`--keyed-overlap` is **reported, never scored**, and belongs in the dossier
+Notes. Keyed candidates stay FLAG for a human ruling (fixed gate note). Details:
+`references/keyed-candidates.md` §5 打分.
 Exclusive contribution
 `Uniq_A = |A \ ⋃ other pool sources| / |A|` (Li et al. 2019) is the fraction of a
 candidate's own keys that no existing pool source answers on the target field —
@@ -205,10 +218,11 @@ pricing/model/terms before applying a gate**, since access tiers and licenses dr
 | **Structural model mismatch** — reports scoped to *your own* ASN/CIDR (Shadowserver), not global | REJECT | doesn't serve arbitrary-IP lookup |
 | **Feed marked "unverified" / "community"** and you'd consume it on the corroboration axis | REJECT | pollutes fusion; keep only verified for the axis |
 | **Unverifiable provenance** — anonymous push-only data dump: no upstream attribution AND no in-repo derivation code (SentinelPhishFeed, 2026-10-10: 2★ anonymous repo, zero code, 203k IPs, "without per-source attribution") | REJECT | rubric cannot price provenance opacity — it scored quality 2 yet 26/30 still topped the shortlist. The gate's intent is auditability; a feed need not be *labeled* unverified to fail it. User-rejected same day. Scope: targets **anonymous aggregation** — a community-maintained PRIMARY list with per-entry attribution and a known maintaining org passes (dns_public: DNSCrypt stamps, per-resolver names like "a-and-a"; root_servers: IANA; both 2026-10-10). Asset/service sources are judged on provenance verifiability, not on threat-corroboration standards |
-| **Publisher already integrated** — candidate and a roster row are published by the **same party** (repo owner/organization/project — NOT a bare `download_host` match: `raw.githubusercontent.com` is shared by 12 roster rows, and host-matching would have falsely rejected `dns_public`, 2026-10-10) (or a signal name matches its sublists column) | REJECT as *new source* | dataplane precedent: the publisher was registered since v1.0.0 yet was researched as a discovery. A same-publisher unconsumed signal is still viable — but must be framed as **extension of the existing source** (edit its `SIGNALS`/map), not a new source |
+| **Publisher already integrated** — candidate and a roster row are published by the **same party** (repo owner/organization/project — NOT a bare `download_host` match: `raw.githubusercontent.com` is shared by 12 roster rows, and host-matching would have falsely rejected `dns_public`, 2026-10-10) (or a signal name matches its sublists column) | REJECT as *new source* | dataplane precedent: the publisher was registered since v1.0.0 yet was researched as a discovery. A same-publisher unconsumed signal is still viable — but must be framed as **extension of the existing source** (edit its `SIGNALS`/map), not a new source. Keyed candidates: a different dataset from the same publisher may stand as its own source — see `references/keyed-candidates.md` §4 |
 | **~100% overlap with an existing source** — a REJECT on this gate **requires a measured exclusive rate** from `cd backend && python -m ipdb._eval --exclusive <feed-file>` (stable seed, known-positive control, covering sources named); upstream/publisher-mapping inference ("its publishers are all in the pool") must NOT substitute. No measured number → at most FLAG (the `firehol`/`ipsum`/`spamhaus` aggregation check is a lead, not a verdict). Measured redundancy alone is NOT a REJECT either when the candidate carries a concrete quality case on the covered axis (independent upstream / fresher / more reliable — 2026-11-17 ruling): then FLAG with that case stated, for the user to rule | REJECT (measured near-zero exclusivity **and** no quality case — pure echo) / FLAG (unmeasured, or measured-redundant with a quality case) | redundant only on measured evidence — mapping intuition fails exactly here (2026-10-18 double overturn, see Common mistakes); dimension redundancy without quality headroom is the echo case the fusion layer already refuses (宁少算) |
 | **Sunset/frozen feed** — data-internal timestamp (`Last updated`/`Generated`/`As-of`) older than 30 days at sample-fetch; OR (no internal timestamp) publisher shows no GitHub commit / changelog / release within 30 days AND no content change across ≥2 fetches on different days | REJECT | re-serves a stale file though the URL responds; `file-mtime` is NOT liveness evidence (frozen re-download bumps it — this is how the sunset `feodo` feed slipped in) |
-| **Domain/URL-only feed** needing URL→IP resolution at fetch time (PhishTank, OpenPhish free) | FLAG | fragile, expires; prefer native-IP feeds |
+| **IP-keyed candidate built by resolving domains/URLs into IPs at fetch time** | FLAG | fragile, expires; prefer native-IP feeds. Keyed candidates querying domain/URL/hash directly are native sources for those keys — this gate does not apply to them |
+| **Keyed feed useful only after live DNS resolution / HTTP fetch at query time** | REJECT | pure-local red line — same rationale as the rejected domain→IP resolution route (see `references/keyed-candidates.md` §4 门) |
 | **Ambiguous commercial-use license** ("not for commercial resale") | FLAG | needs explicit user sign-off before integrating |
 
 `REJECT` = dropped with a one-line reason; **no dossier, no rubric score** (it's
@@ -263,6 +277,7 @@ table, so a filled dossier hands off with zero rework.
 ```
 ### <candidate name>
 - URL:            <curl-verified, with the exact file fetched>
+- Key types:      <subset of domain | url | hash, fixed order domain→url→hash; IP-key candidates write ip> — same table as add-intel-source Phase 1's Key types row
 - Sample:         <3–5 lines verbatim, real fetch>
 - Publisher:      <who maintains it, since when, reputation>
 - Coverage target:<which classification axis/slot — "opens spam (dead slot)" | "reinforces c2-server">
@@ -330,3 +345,5 @@ For the top-ranked surviving candidate, the completed dossier is ready for
 implementation — invoke **add-intel-source** with it. That skill picks up at
 Phase 1 (the same fields, now filled) and walks through archetype → parse hook →
 in-file metadata declaration (category / reliability / authoritative_for) → test.
+Keyed candidates stop at the shortlist — the owner picks which to add
+(see `references/keyed-candidates.md` §7).
