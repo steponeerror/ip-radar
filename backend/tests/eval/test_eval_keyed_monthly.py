@@ -1,4 +1,4 @@
-"""月报「键证据」节(#1416 E3,#1030 §1.4/§4):渲染与哨兵面单测。
+"""月报「域名 / 网址 / 文件哈希的证据」节(#1416 E3,#1030 §1.4/§4):渲染与哨兵面单测。
 
 被钉对象 = monthly.py 的 load_keyed_evidence / render_keyed_evidence /
 render_keyed_footnotes / render_keyed_r_compare / _ip_share_cell,以及
@@ -152,23 +152,23 @@ def test_table1_rows_and_human_verdict_cell():
     assert cells[7] == "完整"
     assert cells[8] == "30 抽,25 判恶意"        # 主格有样本
     assert cells[9] == "①③②⑤"
-    # tweetfeed×url:没量格写「没量」,主格零样本 → 等人手样本
+    # tweetfeed×url:没量格写「没量」,主格零样本 → 等人工核对
     t2 = [ln for ln in lines if ln.startswith("| tweetfeed | url ")][0]
     cells = [c.strip() for c in t2.strip("|").split("|")]
     assert cells[3] == "没量" and cells[4] == "没量" and cells[5] == "没量"
     assert cells[6] == "没量"
-    assert cells[8] == "等人手样本"
+    assert cells[8] == "等人工核对"
     assert cells[9] == "①③"
 
 
 def test_table1_pilot_only_cell_still_awaiting_human():
-    # 试核批有行、主格零样本(threatfox×domain 现状,#1425 伴随事实)
+    # 试运行批有行、主格零样本(threatfox×domain 现状,#1425 伴随事实)
     v = _verdict(cells={}, pilot_cells={"threatfox×domain": _verdict_cell()})
     lines = _section(verdict=v)
     row = [ln for ln in lines if ln.startswith("| threatfox | domain ")][0]
-    assert "等人手样本" in row
-    # 试核批单列行只印抽样数
-    pilot = [ln for ln in lines if ln.startswith("| 试核批(不入主读数)")][0]
+    assert "等人工核对" in row
+    # 试运行批单列行只印抽样数
+    pilot = [ln for ln in lines if ln.startswith("| 试运行批(不入主读数)")][0]
     assert "threatfox×domain" in pilot and "| 30 " in pilot
 
 
@@ -220,8 +220,8 @@ def test_table2_ctype_denominator_zero():
 
 
 def test_table2_awaiting_single_row():
-    lines = _section(verdict=_verdict(awaiting=["等人手样本"], cells={}))
-    assert "| 等人手样本 | — | — | — | — | — | — | — | — | — |" in lines
+    lines = _section(verdict=_verdict(awaiting=["等人工核对"], cells={}))
+    assert "| 等人工核对 | — | — | — | — | — | — | — | — | — |" in lines
 
 
 def test_table3_rows_and_tweetfeed_marker_domain_url_not_hash():
@@ -254,7 +254,7 @@ def test_footnote2_carries_two_qualifiers():
     防「urlhaus × 网址 良性清单命中 99.6%」被读成误报率;原文照抄
     #678 详细设计 §4.4 验收样例,红证 = 删任一句即断言失败。"""
     f2 = _footnote_lines(_caveats())[1]
-    assert ("网址键命中良性清单,多数只是因为挂在公共托管平台"
+    assert ("网址条目命中良性清单,多数只是因为挂在公共托管平台"
             "(如 github.com、raw.githubusercontent.com)的主域名下;"
             "托管方是谁,不代表那个网址安全。" in f2)
     assert ("Tranco 榜单是 2025-01-15 的版本;榜单旧了会漏掉新的正当"
@@ -300,7 +300,7 @@ def test_shell_writer_names_match_reader_regex():
 
 def test_load_bad_verdict_is_bad_not_awaiting(tmp_path):
     """P1-2:成套里 verdict 件 JSON 坏 → 整组「产物读不出来」,
-    不许静默降级成「等人手样本」(任务书 §D / §4.4 触发③)。"""
+    不许静默降级成「等人工核对」(任务书 §D / §4.4 触发③)。"""
     d = _write_model(tmp_path, scorecard=True, ablation=True, verdict=True,
                      bad=True)
     bundle, reason = load_keyed_evidence(d)
@@ -448,10 +448,10 @@ def test_compose_ip_share_footnote_only_when_any_cell_has_value():
     rows_with = [("a", "A", "—", "—", "22.7%", "A"),
                  ("评估禁用源: x", "—", "—", "—", "—", "C")]
     md = compose_monthly_md(readout, [], [], rows_with, [], header)
-    assert "IP 占比 = 这个源的 IP 库键数 ÷(IP 库键数 + 证据索引行数)" in md
+    assert "IP 占比 = 这个源的 IP 库条目数 ÷(IP 库条目数 + 证据索引行数)" in md
     rows_dash = [("a", "A", "—", "—", "—", "A")]
     md2 = compose_monthly_md(readout, [], [], rows_dash, [], header)
-    assert "IP 占比 = 这个源的 IP 库键数" not in md2
+    assert "IP 占比 = 这个源的 IP 库条目数" not in md2
     # 全列「—」时脚注不出,但列仍在(表头六列)
     assert "| source | θ 档 | 冗余度% | 90d 均分 | IP 占比 | provenance |" in md2
 
@@ -467,18 +467,18 @@ def test_compose_scorecard_table_is_six_columns():
     assert "| — | — | — | — | — | — |" in md_empty
 
 
-# ── 键证据节落位 + 哨兵行(compose_monthly_md 接线形状)──────
+# ── 域名 / 网址 / 文件哈希的证据节落位 + 哨兵行(compose_monthly_md 接线形状)──────
 
 def test_compose_keyed_section_before_consensus():
     readout = {"layers": {}}
     md = compose_monthly_md(readout, [], [], [], [],
                             {"eval_env": "m"},
-                            keyed_lines=["- 键证据行"])
-    assert "## 键证据(域名 / 网址 / 文件哈希)" in md
-    assert md.index("## 键证据") < md.index("## 诊断层统计")
+                            keyed_lines=["- 域名 / 网址 / 文件哈希的证据行"])
+    assert "## 域名 / 网址 / 文件哈希的证据" in md
+    assert md.index("## 域名 / 网址 / 文件哈希的证据") < md.index("## 诊断层统计")
     # 缺省 None 不出节(schema-stable)
     md2 = compose_monthly_md(readout, [], [], [], [], {"eval_env": "m"})
-    assert "## 键证据" not in md2
+    assert "## 域名 / 网址 / 文件哈希的证据" not in md2
 
 
 # ── 验收门 ⑥:新旧月报逐字节相同 ─────────────────────────────
@@ -521,7 +521,7 @@ def _baseline_md():
 
 
 def test_new_report_minus_keyed_bits_is_byte_identical_to_baseline():
-    """验收门⑥:改后同一份夹具出的月报,删掉键证据一节、IP 占比一列
+    """验收门⑥:改后同一份夹具出的月报,删掉域名 / 网址 / 文件哈希的证据一节、IP 占比一列
     (表头/分隔行/每一行)和 IP 占比脚注行,与改码前存的夹具逐字节相同。"""
     new = _baseline_md()
     lines = new.splitlines()
@@ -529,7 +529,7 @@ def test_new_report_minus_keyed_bits_is_byte_identical_to_baseline():
     in_scorecard = False   # 只在记分卡表区域内动列;其余区域(分层读数表
     in_keyed = False       # 同为六列形状)一字不动
     for ln in lines:
-        if ln.startswith("## 键证据"):
+        if ln.startswith("## 域名 / 网址 / 文件哈希的证据"):
             in_keyed = True
             continue
         if in_keyed and ln.startswith("## 诊断层统计"):
@@ -552,7 +552,7 @@ def test_new_report_minus_keyed_bits_is_byte_identical_to_baseline():
                 del cells[5]          # 六列数据行 → 去掉 IP 占比格
                 out.append("|".join(cells))
                 continue
-            if ln.startswith("IP 占比 = 这个源的 IP 库键数"):
+            if ln.startswith("IP 占比 = 这个源的 IP 库条目数"):
                 continue
         out.append(ln)
     stripped = "\n".join(out) + "\n"
@@ -568,9 +568,9 @@ _DECLARED = {"threatfox": 0.85, "urlhaus": 0.55, "tweetfeed": 0.50,
 
 
 def test_r_compare_awaiting_single_line():
-    v = _verdict(awaiting=["等人手样本"], cells={})
+    v = _verdict(awaiting=["等人工核对"], cells={})
     lines = render_keyed_r_compare(v, _DECLARED, 0)
-    assert lines == ["声明 r 对照:未校准;等人手样本(两层:键型合并层只报数)。"]
+    assert lines == ["声明 r 对照:未校准;等人工核对(两层:类型合并层只报数)。"]
     assert render_keyed_r_compare(None, _DECLARED, 5) == lines
 
 
@@ -579,7 +579,7 @@ def test_r_compare_upper_table_reports_numbers_only():
     lines = render_keyed_r_compare(v, _DECLARED, 3)
     body = "\n".join(lines)
     # 上层表没有门槛列、整层不出现「建议」
-    upper = body[body.index("| 键型 |"):body.index("| 源 |")]
+    upper = body[body.index("| 类型 |"):body.index("| 源 |")]
     assert "门槛" not in upper and "建议" not in upper
     assert "| domain | 30 | 83.3% |" in body
 
@@ -601,7 +601,7 @@ def test_r_compare_gate_k2_not_met():
     v = _verdict()
     lines = render_keyed_r_compare(v, _DECLARED, 2)
     row = [ln for ln in lines if ln.startswith("| threatfox | domain ")][0]
-    assert "月轮不足(有键读数的月轮 2/3)" in row
+    assert "月轮不足(有域名 / 网址 / 文件哈希读数的月轮 2/3)" in row
 
 
 def _cell_with(mal, lo, hi, n=None):
@@ -676,9 +676,9 @@ def test_r_compare_incomplete_batch_rows_not_in_table(tmp_path):
     lines = render_keyed_r_compare(res, _DECLARED, 3)
     assert not any(ln.startswith("| tweetfeed | domain ") for ln in lines)
     assert res["incomplete_cells"]["tweetfeed×domain"]["n"] == 1
-    # #1442 回修 P1-1:只剩不完整批样本的格不算「等人手样本」,
+    # #1442 回修 P1-1:只剩不完整批样本的格不算「等人工核对」,
     # 首行照实说;#1442 回修 P2-1:awaiting_cells 也不点名它。
-    assert "等人手样本" not in lines[0] and "不完整" in lines[0]
+    assert "等人工核对" not in lines[0] and "不完整" in lines[0]
     assert "tweetfeed×domain" not in res["awaiting_cells"]
 
 
@@ -692,24 +692,24 @@ def test_table2_incomplete_batch_rows_listed_separately():
 
 def test_table2_incomplete_only_batch_no_awaiting_row():
     # #1442 回修 P1-1:cells 空而只有不完整批样本时,表 2 不印
-    # 「等人手样本」行,只印不完整批单列行
+    # 「等人工核对」行,只印不完整批单列行
     v = _verdict(cells={},
                  incomplete_cells={"tweetfeed×domain": _verdict_cell()})
     lines = _section(verdict=v)
-    assert not any(ln.startswith("| 等人手样本 |") for ln in lines)
+    assert not any(ln.startswith("| 等人工核对 |") for ln in lines)
     inc = [ln for ln in lines if ln.startswith("| 对账不完整批(不进对照表)")][0]
     assert "tweetfeed×domain" in inc
 
 
 def test_table1_incomplete_batch_cell_named():
-    # #1442 回修 P1-1:只剩不完整批样本的格,表 1 人手核对列不印
-    # 「等人手样本」,改印「对账不完整批 N 抽(不进对照表)」
+    # #1442 回修 P1-1:只剩不完整批样本的格,表 1 人工核对列不印
+    # 「等人工核对」,改印「对账不完整批 N 抽(不进对照表)」
     # (夹具记分卡 rows 没有 tweetfeed×domain,用 tweetfeed×url 碰得到表 1)
     v = _verdict(cells={}, incomplete_cells={"tweetfeed×url": _verdict_cell()})
     lines = _section(verdict=v)
     row = [ln for ln in lines if ln.startswith("| tweetfeed | url ")][0]
     assert "对账不完整批 30 抽(不进对照表)" in row
-    assert "等人手样本" not in row
+    assert "等人工核对" not in row
 
 
 def test_table2_default_complete_rows_sentence():

@@ -226,8 +226,8 @@ def observe_update(source: str, mtime: float,
     必须传函数而非先算好的值:记不记由本函数内部比水位决定,而平时每
     30 分钟的扫描绝大多数轮不落新事件,每次扫描白算 sha256 是纯浪费
     (性能是预算出来的,哲学 9)。量级(主会话 2026-11-26 生产镜像实测,
-    且只在落新事件时算,82 个源的数据文件合计 ≈2.0GB(72 源时代实测
-    1.52GB;rir_org 六文件 ≈450MB 加入后未另测),最大的源是
+    且只在落新事件时算,87 个源的数据文件合计 ≈2.0GB(72 源时代实测
+    1.52GB;rir_org 六文件 ≈450MB 加入后未另测;+loldrivers ≈1MB 未另测),最大的源是
     rir_abuse 与 rir_org(rir_abuse RIPE+AFRINIC 两文件 388MB,
     rir_org 六文件 ≈450MB),其次
     ipinfo_lite(310MB)、ip2proxy(173MB);开发机上 377MB 的文件算一次 sha256 用 0.73 秒(517MB/s),

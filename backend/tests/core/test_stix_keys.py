@@ -400,3 +400,57 @@ def test_endpoint_501_when_stix2_missing(stix_client, monkeypatch):
     r = stix_client.get("/api/stix", params={"q": "www.example.com"})
     assert r.status_code == 501
     assert r.json()["error"]["code"] == "not_implemented"
+
+
+# ── #1447 PR A:键对象带属性 x_ipradar_attributes ─────────────────
+
+def _result_with_attributes(value):
+    """_accusing_result 同形,attributes 带一条 domain_reg_date 陈述
+    (lookup_key 出海字典形状:每槽一个列表,每项 {source, value, native_type})。"""
+    result = _accusing_result(value)
+    result["attributes"] = {
+        "domain_reg_date": [{"source": "smet_nrd", "value": "2026-12-19",
+                             "native_type": None}]}
+    return result
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_domain_bundle_with_attributes_carries_custom_prop():
+    """属性非空 → 域名对象带 x_ipradar_attributes,形状照 IP 路
+    (to_stix_bundle §2);对象 id 仍由 value 决定,stix2 往返合法。"""
+    bundle = to_stix_bundle_for_key("domain", "www.example.com",
+                                    _result_with_attributes("www.example.com"),
+                                    [])
+    assert bundle is not None
+    _stix2.parse(json.dumps(bundle), allow_custom=True)   # 往返:合法 STIX 2.1
+    dn = next(o for o in bundle["objects"] if o["type"] == "domain-name")
+    assert dn["x_ipradar_attributes"] == {
+        "domain_reg_date": [{"source": "smet_nrd", "value": "2026-12-19",
+                             "native_type": None}]}
+    # 评审 P3-6:属性源只给 SCO 属性,不产 Identity / Indicator
+    assert all(o.get("name") != "smet_nrd"
+               for o in bundle["objects"]
+               if o["type"] in ("identity", "indicator"))
+    # id 不变:同 value、无属性时同一个确定性 id(stix2 3.0.2
+    # DomainName._id_contributing_properties == ["value"])
+    plain = to_stix_bundle_for_key("domain", "www.example.com",
+                                   _accusing_result("www.example.com"), [])
+    dn_plain = next(o for o in plain["objects"] if o["type"] == "domain-name")
+    assert dn["id"] == dn_plain["id"]
+
+
+@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
+def test_domain_bundle_without_attributes_byte_identical():
+    """属性为空(或缺 attributes 键)→ 不出现 x_ipradar_attributes,
+    两态的键 SCO 对象逐字节相同(Identity/Bundle 的 id 与时间戳是库随机的
+    uuid4/now,跨两次构造本就不等——设计稿 §H 既有事实,不在此钉)。"""
+    a = to_stix_bundle_for_key("domain", "www.example.com",
+                               _accusing_result("www.example.com"), RELATED)
+    result = _accusing_result("www.example.com")
+    del result["attributes"]                    # 键整个缺掉的另一态
+    b = to_stix_bundle_for_key("domain", "www.example.com", result, RELATED)
+    assert a is not None and b is not None
+    assert all("x_ipradar_attributes" not in o for o in a["objects"])
+    sco_a = [o for o in a["objects"] if o["type"] == "domain-name"]
+    sco_b = [o for o in b["objects"] if o["type"] == "domain-name"]
+    assert json.dumps(sco_a) == json.dumps(sco_b)

@@ -20,6 +20,11 @@ class SpamhausSource(IpListSource):
 
     _V6_URL = "https://www.spamhaus.org/drop/dropv6.txt"
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    # #1443:去重率 1.001(键/载荷 1,762/1,763),sbl_id 结构性唯一;两臂
+    # 同输入实测纪元 v4 327,680→266,240 字节(−18.8%)、v6
+    # 40,960→32,768(−20.0%)。覆写 rebuild 尾部走 commit_dual_family 从
+    # owner 读本属性,翻属性即生效。读数:docs/reports/2026-12-19-1443-dedup-roster/readings.md
+    intern_payloads = False
 
     def download(self, token: CancelToken | None = None) -> None:
         """双 URL 拉取拼接单文件(spec §5.1)。F-4:任一兄弟失败 → 不写

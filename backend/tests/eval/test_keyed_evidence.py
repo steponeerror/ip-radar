@@ -1,7 +1,7 @@
 # backend/tests/eval/test_keyed_evidence.py
-"""键证据读数算法测试(#1012 E0/E1;任务书 §4 手算样本逐字钉)。
+"""域名 / 网址 / 文件哈希的证据读数算法测试(#1012 E0/E1;任务书 §4 手算样本逐字钉)。
 
-三个源(键型 domain)手算样本:A={k1,k2,k3} B={k2,k3,k4,k5} C={k3,k6},
+三个源(类型 domain)手算样本:A={k1,k2,k3} B={k2,k3,k4,k5} C={k3,k6},
 A、B 同运营方(k1…k6 = k1.example…k6.example)。全部假源 + 真实
 stage_keys 落库,零真数据目录。"""
 
@@ -191,7 +191,7 @@ def test_t7_kinds_separated(tmp_path):
     kinds = sorted(r["kind"] for r in res["rows"])
     assert kinds == ["domain", "sha256", "url"]
     dom = _row(res, "MIX", "domain")
-    assert dom["keys"] == 1 and dom["overlap"] == []   # 网址键不进域名行
+    assert dom["keys"] == 1 and dom["overlap"] == []   # 网址条目不进域名行
 
 
 # ── 良性清单(§3.5)───────────────────────────────────────────
@@ -619,7 +619,7 @@ def test_overlap_denominator_is_accused_not_rows(tmp_path, _ab_groups):
     assert rd["keys"] == 2 and rd["accused_keys"] == 1
     ov = _ov(rd, "A")
     assert ov["shared"] == 1
-    approx(ov["of_this"], 1 / 1)     # 分母 = 指控数 1,不是键数 2
+    approx(ov["of_this"], 1 / 1)     # 分母 = 指控数 1,不是条目数 2
     # 全非指控的源:比率为 None,不冒充 0(与 A/B/C 同池对表)
     e = _make_src(tmp_path / "e", "E", [
         ("e1.example", {"classification_type": "c2-server",

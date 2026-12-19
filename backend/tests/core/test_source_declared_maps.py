@@ -46,6 +46,7 @@ DECLARED_MAP_HOMES = {
     "NETAPI_FAMILY_MAP": "ipdb._sources.netapi",
     "NETAPI_TYPE_OVERRIDES": "ipdb._sources.netapi",
     "NETAPI_DOMAINS_TYPE_MAP": "ipdb._sources.netapi_domains",
+    "LOLDRIVERS_MAP": "ipdb._sources.loldrivers",
 }
 
 

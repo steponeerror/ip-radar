@@ -40,7 +40,7 @@ def _make_src(dir_path, name, rows):
 
 @pytest.fixture()
 def keyed_plane(tmp_path):
-    """两个假带键源装进真注册表;返回 (数据目录, 池内键 20 个)。"""
+    """两个假带域名 / 网址 / 哈希的源装进真注册表;返回 (数据目录, 池内键 20 个)。"""
     import ipdb._registry as reg
     pool_keys = [f"cli{i}.example" for i in range(20)]
     src = _make_src(tmp_path / "data" / "cli", "CLIKEY",
@@ -68,9 +68,9 @@ def test_cli_scorecard_json_smoke(keyed_plane, capsys):
 def test_cli_scorecard_text_table(keyed_plane, capsys):
     main(["--keyed-scorecard"])
     out = capsys.readouterr().out
-    assert "源 | 键型" in out
+    assert "源 | 条目类型" in out
     assert "脚注①" in out and "脚注②" in out and "脚注③" in out
-    assert "键重合只报数" in out              # gate_note 原样一行
+    assert "条目重合只报数" in out              # gate_note 原样一行
     with pytest.raises(ValueError):
         json.loads(out)                      # 非json 模式不打 JSON
 
@@ -228,7 +228,7 @@ def test_cli_overlap_pool_warning_line(keyed_plane, tmp_path, capsys,
     ghost = SimpleNamespace(
         name="ghost", has_keys=True,
         keys_base=Path("/nonexistent-e0e1/ghost.csv.strkeys.lmdb"))
-    # install_sources 整表替换:把现有带键源连同 ghost 一起装回去
+    # install_sources 整表替换:把现有带域名 / 网址 / 哈希的源连同 ghost 一起装回去
     keyed = [s for s in reg.enabled_sources()
              if getattr(s, "has_keys", False)]
     reg.install_sources(keyed + [ghost])
