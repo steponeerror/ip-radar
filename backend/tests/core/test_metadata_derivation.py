@@ -64,6 +64,7 @@ OLD_CATEGORIES = {
     "ransomware_live": "threat",   # 2026-12-09 Ransomware.live TAXII 勒索团伙归属(#1017,自采策展非 derived)
     "threatbook_aiagent": "threat",   # 2026-12-10 ThreatBook Artex/CyberStrikeAI 主机情报(#1020,厂商策展非 derived)
     "offensive_agency": "threat",     # 2026-12-18 offensive.agency 暴露实例(#1350,第一手观测非 derived)
+    "phishdestroy": "threat",         # PhishDestroy 社区钓鱼域名清单(#1454,2026-12-19)
     "jp_mobile_carriers": "asset",   # 2026-12-18 日本四大运营商移动网段(#1178,is_mobile 轴首个生产者)
 }
 OLD_RELIABILITY = {
@@ -87,6 +88,7 @@ OLD_RELIABILITY = {
     "mirage_feed": 0.65,       # offseq/mirage-feed 多传感器蜜罐攻击真值(#359,2026-11-18;≥3 传感器≥2 网络印证,cf. reportedip 0.65)
     "netapi": 0.60,   # NetAPI honeypot attacker feed (single-operator fleet, one sensor may list; siberkapan / honeypot_fyi tier; 2026-12-11)
     "netapi_domains": 0.65,   # NetAPI 被攻陷域名清单(#1069);所有者 2026-12-11 立项时给了 0.60–0.70 范围,主会话取中:netapi IP 面 0.60 与 threatfox 0.85 之间
+    "phishdestroy": 0.50,      # PhishDestroy 社区钓鱼域名清单(#1454);档案值,0.5 = 系数 0 不计票,等所有者点头
     "netlas_free_iocs": 0.60,  # Netlas SSLBL 交叉清单(#1177):扫描运营方一手发布,单源无印证,介乎 sw_threats 0.55 与 mirage_feed 0.65
     "scanner_ranges": 0.90,    # SR-T1 扫描器厂商自报段(2026-10-26,MISP 镜像一跳折档)
     "cloudzy": 0.90,            # 波3 T2 Cloudzy VPS 段标签(2026-10-19)
