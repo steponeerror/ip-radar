@@ -350,3 +350,48 @@ def test_run_for_source_writes_sampling_stats_into_artifact(tmp_path):
     md = Path(js).with_suffix(".md")
     if md.exists():
         assert "采样跳过" not in md.read_text()   # 无跳过不占人读行
+
+def test_sample_source_ips_csv_indicator_column_only(tmp_path):
+    """#1500:CSV 源按列名只取指示符列;slash24 / announced_prefix 派生
+    网段列(发布者从指示符地址派生的段)不进采样面 —— 网段列地址
+    (x.x.x.0)不是源入库面成员,#1492 artex 判例(哨兵 12/20 假红)。"""
+    raw = tmp_path / "feed.csv"
+    raw.write_text(
+        "indicator,type,last_seen,slash24,announced_prefix\n"
+        "1.2.3.4,ipv4,2026-12-01,1.2.3.0/24,1.2.0.0/16\n"
+        "5.6.7.8,ipv4,2026-12-02,5.6.7.0/24,\n")
+    src = _FakeSource("s", raw)
+    ips = sample_source_ips(src, n=10, rng=random.Random(0))
+    assert set(ips) == {"1.2.3.4", "5.6.7.8"}
+    assert not any(ip.endswith(".0") for ip in ips)
+
+def test_sample_source_ips_csv_ip_column_selected(tmp_path):
+    """#1500:指示符列名 \"ip\"(mirage_feed/reportedip 等现有 CSV 源
+    的拼法)被选中;其余列里的 IP 形 token(备注列等)不采。"""
+    raw = tmp_path / "feed.csv"
+    raw.write_text(
+        "ip,tags,notes\n"
+        "203.0.113.5,bruteforce,seen near 198.51.100.7\n"
+        "203.0.113.6,,\n")
+    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
+    assert set(ips) == {"203.0.113.5", "203.0.113.6"}
+
+def test_sample_source_ips_non_csv_face_verbatim_unchanged(tmp_path):
+    """#1500:非 CSV 面逐字维持旧行为(2026-12-20 所有者裁决):网段
+    清单源(spamhaus_drop / emerging-block-ips 判例)的成员本来就是
+    x.x.x.0/24 形网段、入库面收整段,排除会把采样面与入库面重新弄错。
+    网段 token 照旧剥掩码采样;表头无指示符列的逗号文本回退全文抽取。"""
+    from ipdb._eval.corpus import sample_source_ips_with_stats
+    raw = tmp_path / "feed.txt"
+    raw.write_text("# spamhaus_drop 形网段清单\n"
+                   "1.2.3.0/24\n"
+                   "9.9.9.9/32\n"
+                   "5.6.7.8\n")
+    ips, stats = sample_source_ips_with_stats(
+        _FakeSource("s", raw), n=10, rng=random.Random(0))
+    # 与改前完全一致:网段地址剥掩码后留在采样面,无新增跳过键
+    assert set(ips) == {"1.2.3.0", "9.9.9.9", "5.6.7.8"}
+    assert stats["invalid_ip_tokens"] == 0
+    assert set(stats) == {"skipped_binary_files", "invalid_ip_tokens",
+                          "gz_files_read", "gz_truncated_files",
+                          "gz_failed_decompress_files"}
