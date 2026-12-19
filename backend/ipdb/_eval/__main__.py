@@ -1071,7 +1071,7 @@ def main(argv=None):
             print(f"[control] binarydefense {c['hits']}/{c['n']} 池命中")
             print(f"[sample] feed {res['feed_unique_keys']} uniq → "
                   f"采样 {res['sampled']} (seed={res['seed']})")
-            print(f"[result] 排他(池无任何指控)= {res['exclusive']}/{res['sampled']} "
+            print(f"[result] 独占(池无任何指控)= {res['exclusive']}/{res['sampled']} "
                   f"= {res['exclusive_rate']:.1%}   池已覆盖 = "
                   f"{res['covered']}/{res['sampled']}")
             print("[coverers] 覆盖源归因:")

@@ -338,6 +338,44 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "test_key_verdict_worklist.py 的须知断言须用现措辞「逐条记 basis」(别回退「逐字」)"},
         ],
     },
+    # 发现轮门文案(#1445 评审 P2-3):G_ENQUEUE / G_MEASURE 通过原因改用
+    # 「独占率」后,ops 轮报夹具、前端报告夹具与前端页面测试三处镜像登记防漂。
+    {
+        "id": "discover-gate-enqueue-reason",
+        "why": "#1445:门槛话术「排他率」改「独占率」,门字面量与夹具/前端测试同步",
+        "canonical": {"path": "ops/pipeline-core/pipeline/gates.mjs",
+                      "literal": "门槛=独占率≥",
+                      "text": "门槛=独占率≥"},
+        "mirrors": [
+            {"path": "ops/agent-v2/tests/fixtures/round-report/2026-12-05-0500-discover/gates.json",
+             "policy": "literal", "text": "门槛=独占率≥",
+             "fix": "轮报 gates.json 夹具的 G_ENQUEUE reason 须随 gates.mjs 现行文案(#1445)"},
+            {"path": "frontend/src/__fixtures__/ops-reports/2026-12-05-0500-discover.md",
+             "policy": "literal", "text": "门槛=独占率≥",
+             "fix": "前端报告夹具 G_ENQUEUE 行须随 gates.mjs 现行文案(#1445)"},
+            {"path": "frontend/src/pages/__tests__/opsReport.test.ts",
+             "policy": "literal", "text": "门槛=独占率≥",
+             "fix": "opsReport 测试断言须随 gates.mjs 现行文案(#1445)"},
+        ],
+    },
+    {
+        "id": "discover-gate-measure-reason",
+        "why": "#1445:测量门话术「排他率」改「独占率」,门字面量与夹具/前端测试同步",
+        "canonical": {"path": "ops/pipeline-core/pipeline/gates.mjs",
+                      "literal": "存在性+独占率宿主复算全符",
+                      "text": "存在性+独占率宿主复算全符"},
+        "mirrors": [
+            {"path": "ops/agent-v2/tests/fixtures/round-report/2026-12-05-0500-discover/gates.json",
+             "policy": "literal", "text": "存在性+独占率宿主复算全符",
+             "fix": "轮报 gates.json 夹具的 G_MEASURE reason 须随 gates.mjs 现行文案(#1445)"},
+            {"path": "frontend/src/__fixtures__/ops-reports/2026-12-05-0500-discover.md",
+             "policy": "literal", "text": "存在性+独占率宿主复算全符",
+             "fix": "前端报告夹具 G_MEASURE 行须随 gates.mjs 现行文案(#1445)"},
+            {"path": "frontend/src/pages/__tests__/opsReport.test.ts",
+             "policy": "literal", "text": "存在性+独占率宿主复算全符",
+             "fix": "opsReport 测试断言须随 gates.mjs 现行文案(#1445)"},
+        ],
+    },
 ]
 
 
