@@ -86,6 +86,10 @@
   "wordpress-auth-bypass": "exploit",
   "wordpress-enumeration": "scanner"
  },
+ "LOLDRIVERS_MAP": {
+  "malicious": "malware",
+  "vulnerable driver": "vulnerable-system"
+ },
  "MIRAGE_MAP": {
   "cgnat": "other",
   "db-bruteforce": "brute-force",
