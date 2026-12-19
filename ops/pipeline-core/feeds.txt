@@ -209,3 +209,4 @@ https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/da
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/au.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/softbank.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/rakuten.json # jp_mobile_carriers
+https://feeds.codelake.dev/malicious-domains.txt # codelake(codelake Research 供应链包恶意域名 TSV;当日多次再生,头注 regenerated 时间戳;条款 Free to use、署名非必须 #1455)

@@ -108,6 +108,12 @@ EXEMPT: dict[str, str] = {
         "下限/上限/缩水守卫、日期不晚于今天 + 余量),#1350 接入,没有"
         "自己的暂存-确认 download()"
     ),
+    "codelake": (
+        "TSV 行表(#1455,# 头注 + 四列);走基类默认 download(),内容"
+        "守卫走 #1164 的可覆写 validate_content(本源覆写形状探针:# "
+        "codelake Research 头注 + 一条四列、indicator 过 normalize_domain "
+        "的数据行),#1281 收口,没有自己的暂存-确认 download()"
+    ),
 }
 
 
