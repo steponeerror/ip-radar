@@ -409,8 +409,12 @@ def _merged_pull(main_checkout: Path) -> int:
         return 1
     # #1494:合并补查加全仓冲突标记扫描(结构闸只看 CHANGELOG;#1431 里
     # 带标记的手册正是从这道盲区进 master 的)。红同走退码 1,退出码表不加新义。
-    if not _step("check_conflict_markers(主检出)", _run(
-            ["python3", str(REPO / "scripts" / "check_conflict_markers.py")], cwd=main_checkout)):
+    # 一审 P1-A:脚本路径与仓库根参数都必须取 main_checkout——检查器缺省用
+    # __file__ 推 REPO,cwd 不起作用,从工作树跑本脚本时会把工作树分支当成
+    # 「刚拉下来的 master」来扫(同 #1378 About 同步的先例)。
+    cm = _run(["python3", str(main_checkout / "scripts" / "check_conflict_markers.py"),
+               str(main_checkout)], cwd=main_checkout)
+    if not _step("check_conflict_markers(主检出)", cm):
         print("下一步建议:合并后的 master 带冲突标记,按上面点名的 file:line 人工修掉后推回。")
         return 1
     # #1378:合并收尾顺手同步 GitHub About 里的源数字。合并本身已成功,

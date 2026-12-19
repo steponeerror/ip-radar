@@ -1012,3 +1012,10 @@ def test_merged_pull_also_calls_about_sync(
     icl = next(i for i, c in enumerate(cmds) if "check_changelog_structure" in c)
     icm = next(i for i, c in enumerate(cmds) if "check_conflict_markers" in c)
     assert icl < icm < next(i for i, c in enumerate(cmds) if "sync_github_about" in c)
+    # 一审 P1-A:检查器脚本路径与仓库根参数都取主检出(检查器缺省用 __file__
+    # 推 REPO,cwd 不起作用,从工作树跑会把工作树分支当成刚拉下来的 master)
+    cm_call = next(c for c, _ in runner.calls if c[0] == "python3"
+                   and c[1].endswith("check_conflict_markers.py"))
+    assert cm_call[1].startswith("/main/scripts/"), \
+        f"检查器脚本路径应取自主检出,实际 {cm_call[1]}"
+    assert cm_call[2] == "/main", f"仓库根参数应等于主检出路径,实际 {cm_call[2]}"
