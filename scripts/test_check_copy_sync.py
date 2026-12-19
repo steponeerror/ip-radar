@@ -160,6 +160,15 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "backend/tests/core/test_main_routes.py").write_text(
         'assert resp.json()["detail"] == "CSV could not be parsed"\n', encoding="utf-8"
     )
+    # smet-nrd-attribution-url 组(#1460 评审 P2-4)的夹具:规范侧
+    # 源头注 + 前端详情层,现措辞与真仓一致。
+    (root / "backend/ipdb/_sources").mkdir(parents=True, exist_ok=True)
+    (root / "backend/ipdb/_sources/smet_nrd.py").write_text(
+        'attribution required: "smet.cz (https://smet.cz/nrd/)"\n',
+        encoding="utf-8")
+    (root / "frontend/src/components/csvExport.ts").write_text(
+        'smet_nrd: { name: "smet.cz", url: "https://smet.cz/nrd/" },\n',
+        encoding="utf-8")
     # e4b-worklist-basis-notice 组(#1412 评审 P2-7)的夹具:规范侧
     # key_verdict_worklist.py + 测试断言镜像,现措辞与真仓一致。
     (root / "backend/ipdb/_eval").mkdir(parents=True, exist_ok=True)

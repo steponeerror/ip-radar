@@ -461,18 +461,20 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
       .toBe("Ransomware.live · License: CC BY 4.0 (attribution required)");
   });
 
-  it("four keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency too)", async () => {
-    vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains"), src("offensive_agency")]);
+  it("five keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency / smet_nrd too)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains"), src("offensive_agency"), src("smet_nrd")]);
     const { container } = renderPage();
     await expandGroup();
     openDetail("netapi");
     openDetail("netapi_domains");
     openDetail("offensive_agency");
+    openDetail("smet_nrd");
     const links = Array.from(container.querySelectorAll('[data-detail="attribution-url"]'));
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
       "https://netapi.com/compromised-ips/",
       "https://netapi.com/compromised-urls/",
       "https://www.offensive.agency",
+      "https://smet.cz/nrd/",
     ]);
   });
 

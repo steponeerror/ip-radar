@@ -188,6 +188,11 @@ export type CsvAttribution = Readonly<Record<string, { name: string; url: string
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
   netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
+  // #1460:smet.cz 新注册域名清单(backend/ipdb/_sources/smet_nrd.py 头注释
+  // 署名串;许可 CC BY 4.0,manifest.json license 字段逐字)。只出属性的源
+  // (无 classifications)不会触发 CSV 署名行,此条供 Sources 详情层
+  // 「数据来源 + 许可」一行渲染。
+  smet_nrd: { name: "smet.cz", url: "https://smet.cz/nrd/" },
   // #1079:compromised-ips 面(backend/ipdb/_sources/netapi.py 头注释署名串;
   // 页面条款已核:CC BY 4.0,需署名 + 有效链接)
   netapi: { name: "NetAPI", url: "https://netapi.com/compromised-ips/" },
