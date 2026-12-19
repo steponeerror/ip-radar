@@ -218,7 +218,8 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     + offensive_agency(#1350,2026-12-18 接入,#531 新源默认开,当日 kept
     6,771 址 ∩ curated = 0)
     + phishing_database(#1452,2026-12-19 接入,#531 新源默认开;无 IP 行,
-    开关惰性):
+    开关惰性)
+    + sgitf_ai_agents(#1457,2026-12-19 接入,#531 新源默认开;无 IP 面 no-op):
     哪个源没过评审就打开开关
     (多出一个名字)、或十七个里哪个声明被删,都在这里红。新增事故源
     接入或翻开存量源时先改这里。ziyadnz(2026-10-18 初代事故源)随
@@ -228,6 +229,8 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     got = {s.name for s in reg._discover_sources(tmp_path)
            if getattr(s, "infra_noise_filter", False) is True}
     assert got == {
+        "sgitf_ai_agents",   # #1457 (2026-12-19,新源默认开;纯域名键无 IP 面,
+                             # 开关对本源是 no-op,任务书显式声明 True)
         "phishing_database", "myip_ms", "cps_collected_iocs",
         "tweetfeed", "dataplane", "honeypot_fyi",
         "reportedip", "gorkemgun_sgb_blocklist", "otx",

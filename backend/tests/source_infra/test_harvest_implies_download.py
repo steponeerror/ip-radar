@@ -130,6 +130,12 @@ EXEMPT: dict[str, str] = {
         "KnownVulnerableSamples_SHA256 列名),#1451 接入,没有自己的"
         "暂存-确认 download()"
     ),
+    "sgitf_ai_agents": (
+        "明文域名行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
+        " validate_content(本源覆写域名活性探针 + 行数界 300-5,000:"
+        "逐行找第一条能过 normalize_domain 的非空行),没有自己的暂存-"
+        "确认 download()(#1457)"
+    ),
     "offensive_agency": (
         "NDJSON 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
         " validate_content(本源覆写逐行校验:每行带必填键的 JSON、行数"

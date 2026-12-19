@@ -401,18 +401,18 @@ ROSTER: list[dict[str, Any]] = [
     # 钉；新带证据索引的源进名单时双语两句必须一起改(两闸同时红)。
     {
         "id": "keyed-roster-sentence-zh",
-        "why": "#1450 评审 P1-1:名单句 zh 漏改(五/六不一致)登记防漂",
+        "why": "#1450 评审 P1-1:名单句 zh 漏改(五/六不一致)登记防漂;#1457 随加源更新为七家",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "六家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行",
-                      "text": "六家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行"},
+                      "literal": "七家都没有 IP 行：netapi_domains、spamdomains 与 sgitf_ai_agents 只有域名行",
+                      "text": "七家都没有 IP 行：netapi_domains、spamdomains 与 sgitf_ai_agents 只有域名行"},
         "mirrors": [],
     },
     {
         "id": "keyed-roster-sentence-en",
-        "why": "#1450 评审 P1-1:名单句 en 落点登记防漂(同 zh 组一起改)",
+        "why": "#1450 评审 P1-1:名单句 en 落点登记防漂(同 zh 组一起改);#1457 随加源更新为 seven",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "none of the six carries IP rows: netapi_domains and spamdomains only domain rows",
-                      "text": "none of the six carries IP rows: netapi_domains and spamdomains only domain rows"},
+                      "literal": "none of the seven carries IP rows: netapi_domains, spamdomains and sgitf_ai_agents only domain rows",
+                      "text": "none of the seven carries IP rows: netapi_domains, spamdomains and sgitf_ai_agents only domain rows"},
         "mirrors": [],
     },
     # #1447 非 IP 属性通道:芯片文案「域名注册日/Registered」——same-key 到
