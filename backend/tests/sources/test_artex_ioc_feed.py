@@ -47,7 +47,6 @@ _FIXTURE = _HEADER + (
     f"{'b' * 32},md5,block,malware,,2026-12-15,,,,,Partner threat intel,\n"
     # 声明 md5、值 32 位(md5 是 32 hex)→ 收;下一行声明 md5、值 64 位 →
     # hash-algo-mismatch 丢
-    # 声明 md5、值 64 位(sha256 长度)→ hash-algo-mismatch 丢
     f"{'c' * 64},md5,block,malware,,2026-12-15,,,,,Partner threat intel,\n"
     # /24 段不收(宁少算:一段 256 个地址全判恶意与「一台主机一个观测」不符)
     '203.0.114.0/24,cidr,block_ranges,abuse-segment,,,,,,,Internet scan,\n'
@@ -90,9 +89,9 @@ def _build(tmp_path: Path):
 
 
 def test_rebuild_with_keys_counts(tmp_path):
-    """IP 库 v4 键 4 个(block 3 + monitor 1,v6 键单族另计,故 rebuild
-    返回 4)、键库 6 条(domain 1 + url 2 行出 3 键 + sha256 1 + md5 1;
-    IP 主机 url 行只出网址键)。"""
+    """IP 库 v4 键 4 个(block 2 + monitor 2,`198.51.100.50` 那行是 monitor
+    档,v6 键单族另计,故 rebuild 返回 4)、键库 6 条(domain 1 + url 2 行出
+    3 键 + sha256 1 + md5 1;IP 主机 url 行只出网址键)。"""
     _, ip_rows, key_rows = _build(tmp_path)
     assert ip_rows == 4
     assert key_rows == 6
