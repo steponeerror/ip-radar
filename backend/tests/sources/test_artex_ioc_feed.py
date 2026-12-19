@@ -12,7 +12,7 @@ import pytest
 
 from ipdb._evidence import Evidence
 from ipdb._sources._lmdb import count_path
-from ipdb._sources.artex_ioc_feed import ArtexIocFeedSource
+from ipdb._sources.artex_ioc_feed import ARTEX_CATEGORY_MAP, ArtexIocFeedSource
 from ipdb._strkeys import rebuild_with_keys
 
 _HEADER = (
@@ -103,7 +103,9 @@ def test_ip_row_query_and_verdict(tmp_path):
     brute-force(推荐,wave2-questions #21)。"""
     src, _, _ = _build(tmp_path)
     rec = src.query("203.0.113.9")[0]
-    assert rec["classification_type"] == "offensive-ai-agent"
+    # 评审回修 2026-12-20 主会话裁(P1-2,待人裁 #9):artex-infrastructure
+    # 是运营者基础设施,挂 blacklist,不占 offensive-ai-agent 词条
+    assert rec["classification_type"] == "blacklist"
     assert rec["verdict"] == "malicious"
     assert rec["native_categories"] == ["artex-infrastructure"]
     # notes 的逗号与引号原样存活(DictReader,不按逗号切)
@@ -111,11 +113,39 @@ def test_ip_row_query_and_verdict(tmp_path):
     assert "native_type" not in rec["extra"]
     mon = src.query("198.51.100.20")[0]
     assert mon["verdict"] == "suspicious"
+    # artex-console 是暴露的控制台实例:保留 offensive-ai-agent 词条契约,
+    # 打 exposed-instance 标签(threatfox 同款;待人裁 #9)
+    assert mon["classification_type"] == "offensive-ai-agent"
+    assert mon["tags"] == ["exposed-instance"]
+    assert mon["native_categories"] == ["artex-console"]
     vps = src.query("198.51.100.50")[0]
     assert vps["classification_type"] == "brute-force"
     assert vps["verdict"] == "suspicious"
     assert src.query("2001:db8::1")[0]["classification_type"] == \
-        "offensive-ai-agent"
+        "blacklist"
+
+
+def test_artex_category_map_pins():
+    """映射表逐值钉(评审回修 2026-12-20 主会话裁 P1-2:四个基础设施类挂
+    blacklist,只有 artex-console 保留 offensive-ai-agent)。"""
+    assert ARTEX_CATEGORY_MAP == {
+        "artex-infrastructure": "blacklist",
+        "artex-console": "offensive-ai-agent",
+        "artex-host": "blacklist",
+        "artex-operator-service": "blacklist",
+        "artex-image-registry": "blacklist",
+        "artex-c2": "c2-server",
+        "c2": "c2-server",
+        "payload-host": "malware-distribution",
+        "payload": "malware-distribution",
+        "artex-payload-url": "malware-distribution",
+        "malware": "malware",
+        "backdoored-binary": "malware",
+        "proxy": "proxy",
+        "scanner": "scanner",
+        "attacker-vps": "brute-force",
+        "lure": "blacklist",
+    }
 
 
 def test_ip_row_evidence_pinned(tmp_path):

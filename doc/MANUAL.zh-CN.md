@@ -624,7 +624,7 @@ docker compose up -d --build ipradar
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP 扫描与注册暴破名单（单地址为主，含少量网段） | |
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | 大规模扫描商地址策展名单（研究型与商业扫描器），多数行带运营方名称（16,949 带 / 2,251 不带） | |
 | offensive_agency | [offensive.agency](https://www.offensive.agency/) | 公网暴露的攻击型 AI 智能体控制台（ARTEX、HexStrike AI、PentAGI 等 33 个；每个智能体一行，带检测档位、端口、指纹族、首见末见；被列出不等于在攻击，运营者未知；数据来自 [ONYPHE](https://onyphe.io)；每日 NDJSON；CC BY 4.0） | |
-| artex_ioc_feed `*` | [Defensive Networks ARTEX IOC Feed](https://github.com/Defensive-Networks/ARTEX_IOC_FEED) | 攻击基础设施 IOC 聚合（CrowdStrike Falcon Intelligence + Shodan 机采、人工合并的 12 列 CSV；IP 恶意/可疑、域名、网址、文件哈希四类键面；CC BY-NC 4.0，要求署名「Defensive Networks ARTEX IOC Feed」；非商用——保护自家系统不算商用） | |
+| artex_ioc_feed `*` | [Defensive Networks ARTEX IOC Feed](https://github.com/Defensive-Networks/ARTEX_IOC_FEED) | 攻击基础设施 IOC 聚合（CrowdStrike Falcon Intelligence + Shodan 机采、人工合并的 12 列 CSV；运营者基础设施类按 `blacklist` 挂、暴露的控制台行挂 `offensive-ai-agent` 并打 `exposed-instance` 标签；IP 恶意/可疑、域名、网址、文件哈希四类键面；CC BY-NC 4.0，要求署名「Defensive Networks ARTEX IOC Feed」；非商用——保护自家系统不算商用） | |
 
 ### 地理与 ASN
 

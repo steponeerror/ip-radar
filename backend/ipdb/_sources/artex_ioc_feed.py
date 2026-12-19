@@ -43,11 +43,15 @@ LICENSE-DATA.md 逐字要求署名 **"Defensive Networks ARTEX IOC Feed"** 并�
 =========================== ======================
 category                    classification_type
 =========================== ======================
-artex-infrastructure        offensive-ai-agent
-artex-console               offensive-ai-agent
-artex-host                  offensive-ai-agent
-artex-operator-service      offensive-ai-agent
-artex-image-registry        offensive-ai-agent
+artex-infrastructure        blacklist(评审回修 2026-12-20 主会话裁:运营者基础设施
+                            不是暴露实例,不占 offensive-ai-agent 词条;待人裁
+                            #9 备选 = 扩词条,需同步改 _classification.py 词条
+                            注、GLOSSARY、手册第四家,走裁决)
+artex-console               offensive-ai-agent + 标签 exposed-instance(暴露
+                            的控制台实例,与词条定义逐字吻合)
+artex-host                  blacklist(同 infrastructure)
+artex-operator-service      blacklist(同 infrastructure)
+artex-image-registry        blacklist(同 infrastructure)
 artex-c2                    c2-server
 c2                          c2-server
 payload-host                malware-distribution
@@ -76,9 +80,9 @@ monitor→suspicious);`last_seen` 语义是「末见」→ 声明
 时钟按它算,分数与旧双填同值),空则不填;
 `native_categories = [category 原值]`;`extra` 收 tier / source / notes /
 ports / asn / as_name / announced_prefix(网络位置只进 extra,offensive_agency
-同款;slash24 是派生统计且 /24 段本票不收,不进)。tags 不加 exposed-instance
-(主体是运营者基础设施,非暴露实例;offensive-ai-agent 先例有带有不带,
-按不带处理)。哈希 `normalize_hash` 后核声明算法前缀,不符计入
+同款;slash24 是派生统计且 /24 段本票不收,不进)。tags:artex-console 行挂 exposed-instance(threatfox /
+threatbook_aiagent / offensive_agency 同款;评审回修 2026-12-20 主会话裁,
+待人裁 #9),其余行不带。哈希 `normalize_hash` 后核声明算法前缀,不符计入
 `hash-algo-mismatch`。网址行主机是域名时再出一个域名键共用证据(urlhaus
 同款);主机是 IP 字面量时只出网址键,不拆 IP 产 IP 行(该 IP 本就在
 ipv4 行里)。
@@ -100,13 +104,15 @@ logger = logging.getLogger(__name__)
 
 # category → 词表(classification_type)。逐项表见模块 docstring(#1458 任务书,
 # 取值闭集 2026-12-19 实测 30 个;未在此表且非丢弃特判的取值整行丢弃计数,
-# 宁少算不落 other)。
+# 宁少算不落 other)。四个基础设施类挂 blacklist 是评审回修 2026-12-20 主会话
+# 裁(P1-2:offensive-ai-agent 词条只指「暴露的攻击工具实例」,运营者基础设施
+# 不占;待人裁 #9 让所有者最后点头,备选 = 扩词条)。
 ARTEX_CATEGORY_MAP = {
-    "artex-infrastructure": "offensive-ai-agent",
+    "artex-infrastructure": "blacklist",
     "artex-console": "offensive-ai-agent",
-    "artex-host": "offensive-ai-agent",
-    "artex-operator-service": "offensive-ai-agent",
-    "artex-image-registry": "offensive-ai-agent",
+    "artex-host": "blacklist",
+    "artex-operator-service": "blacklist",
+    "artex-image-registry": "blacklist",
     "artex-c2": "c2-server",
     "c2": "c2-server",
     "payload-host": "malware-distribution",
@@ -134,6 +140,10 @@ _KEY_DOMAIN_TYPES = frozenset({"domain", "url"})
 _HASH_TYPE_ALGOS = {"sha256": "sha256", "md5": "md5"}
 
 _HEX_RE = re.compile(r"[0-9a-fA-F]+\Z")
+
+# offensive-ai-agent 行统一打 exposed-instance(词条契约:_classification.py
+# 「标签 exposed-instance」;threatfox._EXPOSED_INSTANCE_TAG 同款)。
+_EXPOSED_INSTANCE_TAG = "exposed-instance"
 
 
 def _probe_kind(value: str) -> str | None:
@@ -164,7 +174,7 @@ class ArtexIocFeedSource(Source):
            "ARTEX_IOC_FEED/main/data/iocs.csv")
     filename = "artex_ioc_feed.csv"
     fields = ("is_malicious",)
-    classification_type = "offensive-ai-agent"   # 类级缺省(入库面主体);逐行映射
+    classification_type = "blacklist"   # 类级缺省(入库面主体);逐行映射
     verdict = "malicious"
     stale_days = 1                      # 近每日更新(6 小时机采 + 人工合并)
     reliability = 0.6                   # 待人裁 wave2-questions #26;出处八成
@@ -240,7 +250,8 @@ class ArtexIocFeedSource(Source):
                   verdict: str) -> Evidence:
         """一行 → Evidence(IP 行与键行共用这一段,#982 切法一)。extra 键
         插入序 tier, source, notes, ports, asn, as_name, announced_prefix
-        (orjson 按插入序落盘);last_seen「末见」只写 last_seen(空则不填)。"""
+        (orjson 按插入序落盘);last_seen「末见」只写 last_seen(空则不填);
+        offensive-ai-agent 行打 exposed-instance(词条契约,threatfox 同款)。"""
         last_seen = (row.get("last_seen") or "").strip()
         extra: dict = {}
         for key in ("tier", "source", "notes", "ports", "asn", "as_name",
@@ -253,6 +264,7 @@ class ArtexIocFeedSource(Source):
             verdict=verdict,
             last_seen=last_seen or None,
             native_categories=[(row.get("category") or "").strip()],
+            tags=[_EXPOSED_INSTANCE_TAG] if ctype == "offensive-ai-agent" else [],
             extra=extra,
         )
 
