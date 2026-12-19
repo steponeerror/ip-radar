@@ -408,6 +408,20 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "英文手册需逐字引用现 en 说明句"},
         ],
     },
+    # #1447 详情区块标题「域名属性 / Domain attributes」(P3-1,review-1473):
+    # 落两份词典、面板测试、手册两语、CHANGELOG,按「新的多处落点登记」入表。
+    {
+        "id": "attr-domain-title",
+        "why": "#1447:详情区块标题定稿「域名属性/Domain attributes」,防区块名漂",
+        "canonical": {"path": ZH_LOCALE, "key": "result.observable.domainAttrsTitle"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "result.observable.domainAttrsTitle"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册「属性与短路」节转述句需含现区块标题「域名属性」"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册需逐字引用现 en 区块标题"},
+        ],
+    },
 ]
 
 
