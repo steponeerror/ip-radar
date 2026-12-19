@@ -230,25 +230,30 @@ def _csv_indicator_cells(text: str) -> list[str] | None:
     指示符列(_INDICATOR_COLUMNS 白名单两列名)的单元格值;认不出
     返 None,调用方回退全文抽取。首非空行以 # 开头或无逗号 = 非表头
     惯例,不当 CSV。有表头有指示符列但零数据行 = 空列表(入库面就是
-    空,不回退 —— 空面不该被全文抽取救活)。"""
-    lines = text.splitlines()
-    header = next((ln for ln in lines if ln.strip()), "")
-    if header.lstrip().startswith("#") or "," not in header:
+    空,不回退 —— 空面不该被全文抽取救活)。#1509 评审 F7:csv.Error
+    (如单行超 csv.field_size_limit)同样按「认不出」返 None 回退全文,
+    不让一行坏数据崩掉整条 eval 腿。"""
+    try:
+        lines = text.splitlines()
+        header = next((ln for ln in lines if ln.strip()), "")
+        if header.lstrip().startswith("#") or "," not in header:
+            return None
+        reader = csv.DictReader(lines)
+        if reader.fieldnames is None:
+            return None
+        take = [fn for fn in reader.fieldnames
+                if (fn or "").strip() in _INDICATOR_COLUMNS]
+        if not take:
+            return None
+        cells: list[str] = []
+        for row in reader:
+            for fn in take:
+                v = (row.get(fn) or "").strip()
+                if v:
+                    cells.append(v)
+        return cells
+    except csv.Error:
         return None
-    reader = csv.DictReader(lines)
-    if reader.fieldnames is None:
-        return None
-    take = [fn for fn in reader.fieldnames
-            if (fn or "").strip() in _INDICATOR_COLUMNS]
-    if not take:
-        return None
-    cells: list[str] = []
-    for row in reader:
-        for fn in take:
-            v = (row.get(fn) or "").strip()
-            if v:
-                cells.append(v)
-    return cells
 
 
 def _ips_from_tokens(tokens, stats) -> list[str]:

@@ -395,3 +395,65 @@ def test_sample_source_ips_non_csv_face_verbatim_unchanged(tmp_path):
     assert set(stats) == {"skipped_binary_files", "invalid_ip_tokens",
                           "gz_files_read", "gz_truncated_files",
                           "gz_failed_decompress_files"}
+
+def test_sample_source_ips_csv_zero_data_rows_returns_empty_not_fallback(tmp_path):
+    """#1500 评审 F6:表头有指示符列但零数据行 → 返回空采样面、不回退
+    全文抽取(docstring 写明的刻意决定:入库面就是空,空面不该被全文
+    抽取救活)。函数级钉:返空列表而非 None(返回 None = 回退全文)。"""
+    import ipdb._eval.corpus as corpus_mod
+    raw = tmp_path / "feed.csv"
+    raw.write_text("indicator,type\n")
+    assert corpus_mod._csv_indicator_cells(raw.read_text()) == []
+    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
+    assert ips == []
+
+def test_sample_source_ips_dir_source_mixed_csv_and_plain(tmp_path):
+    """#1500 评审 F6:目录源里 CSV 与非 CSV 混放 → 逐文件判定,CSV 文件
+    只取指示符列,非 CSV 文件照旧全文抽取,两边都进面。"""
+    d = tmp_path / "src"
+    d.mkdir()
+    (d / "feed.csv").write_text("indicator,notes\n203.0.113.5,seen near 198.51.100.7\n")
+    (d / "plain.txt").write_text("# netlist\n198.51.100.7 seen today\n")
+    ips = sample_source_ips(_FakeSource("s", d), n=10, rng=random.Random(0))
+    assert set(ips) == {"203.0.113.5", "198.51.100.7"}
+
+def test_sample_source_ips_csv_hash_header_falls_back(tmp_path):
+    """#1500 评审 F6:首非空行以 # 开头的 CSV(honyport_observed /
+    drb_ra 判例)不算表头 → 回退全文抽取;备注列里的 IP 形 token 也
+    照旧进面(函数级钉:返 None 而非列面)。"""
+    import ipdb._eval.corpus as corpus_mod
+    raw = tmp_path / "feed.csv"
+    raw.write_text("# generated feed\nip,peer\n203.0.113.5,198.51.100.7\n")
+    assert corpus_mod._csv_indicator_cells(raw.read_text()) is None
+    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
+    assert set(ips) == {"203.0.113.5", "198.51.100.7"}
+
+def test_sample_source_ips_csv_header_without_indicator_col_falls_back(tmp_path):
+    """#1500 评审 F6:表头无指示符列的 CSV(threatcluster 的 value 列
+    判例)→ 回退全文抽取(函数级钉:返 None 而非列面),行内所有
+    IP 形 token 照旧采。"""
+    import ipdb._eval.corpus as corpus_mod
+    raw = tmp_path / "feed.csv"
+    raw.write_text("value,category\n203.0.113.5,c2\n198.51.100.7,scan\n")
+    assert corpus_mod._csv_indicator_cells(raw.read_text()) is None
+    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
+    assert set(ips) == {"203.0.113.5", "198.51.100.7"}
+
+def test_sample_source_ips_csv_oversized_field_falls_back(tmp_path):
+    """#1500 评审 F7:单行超 csv.field_size_limit 的「CSV」文本抛
+    csv.Error → _csv_indicator_cells 按认不出返 None 回退全文抽取,
+    不崩整条 eval 腿。"""
+    import csv as _csv
+    import ipdb._eval.corpus as corpus_mod
+    old_limit = _csv.field_size_limit()
+    _csv.field_size_limit(10)
+    try:
+        raw = tmp_path / "feed.csv"
+        raw.write_text("ip,blob\n203.0.113.5," + "x" * 64 + "\n")
+        # 直测函数面:超限按「认不出」返 None
+        assert corpus_mod._csv_indicator_cells(raw.read_text()) is None
+        # 采样面:回退全文,IP 照采
+        ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
+        assert ips == ["203.0.113.5"]
+    finally:
+        _csv.field_size_limit(old_limit)
