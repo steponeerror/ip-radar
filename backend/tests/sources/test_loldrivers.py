@@ -35,6 +35,7 @@ _SHA256 = "c" * 64
 _SHA256_2 = "d" * 64
 _SHA256_V = "e" * 64          # vulnerable-driver row
 _SHA256_3 = "9" * 64          # multi-hash cell second value
+_SHA256_DUP = "7" * 64        # written twice within one cell (review P1-2)
 _BAD_SHA256 = "f" * 32        # declared sha256 column, md5 length → dropped
 
 _HEADER = ",".join([
@@ -100,9 +101,13 @@ SAMPLE = "\n".join([
     "id-8,Michael Haag",
     _row(Id="id-9", KnownVulnerableSamples_MD5="",
          KnownVulnerableSamples_SHA1="", KnownVulnerableSamples_SHA256=""),
+    # 行 10:格内同一哈希写两遍 → 只产 1 个键(#1451 评审 P1-2)
+    _row(Id="id-10", KnownVulnerableSamples_MD5="",
+         KnownVulnerableSamples_SHA1="",
+         KnownVulnerableSamples_SHA256=f"{_SHA256_DUP},{_SHA256_DUP}"),
 ]) + "\n"
 
-KEY_COUNT = 6   # 行1×3 + 行2×1 + 行3×2
+KEY_COUNT = 7   # 行1×3 + 行2×1 + 行3×2 + 行10×1(格内重复去重后)
 
 
 def _write(tmp_path: Path, body: str = SAMPLE) -> LOLDriversSource:
@@ -233,16 +238,16 @@ def test_category_mapping_and_verdicts(tmp_path):
 
 
 def test_counts_rejections_never_raise(tmp_path, caplog):
-    """坏行计数不抛:短行 1、未知 Category 1、声明长度不符 1、无哈希 1;
-    好行 3 行产 6 个键;INFO 汇总行对得上。"""
+    """坏行计数不抛:短行 2、未知 Category 1、声明长度不符 1、无哈希 2;
+    好行 4 行产 7 个键(格内重复哈希去重后);INFO 汇总行对得上。"""
     caplog.set_level(logging.INFO, logger="ipdb._sources.loldrivers")
     rows = _collect(_write(tmp_path))
     assert len(rows) == KEY_COUNT
     record = next(r for r in caplog.records
                   if "keys harvest" in r.getMessage())
     msg = record.getMessage()
-    assert "rows=9" in msg
-    assert "accepted=3" in msg
+    assert "rows=10" in msg
+    assert "accepted=4" in msg
     assert "rejected=6" in msg
     assert "short-row=2" in msg
     assert "no-hash=2" in msg
@@ -257,6 +262,16 @@ def test_multi_hash_cell_same_evidence(tmp_path):
     ev1 = rows[f"sha256:{_SHA256_2}"]
     ev2 = rows[f"sha256:{_SHA256_3}"]
     assert ev1 == ev2
+
+
+def test_intra_cell_duplicate_hash_single_key_single_evidence(tmp_path):
+    """行 10 的格内同一哈希写两遍:KEY_COUNT 只加 1(由其它用例的
+    KEY_COUNT 断言合计钉住),query_key 只回 1 条(#1451 评审 P1-2)。"""
+    src = _write(tmp_path)
+    rebuild_with_keys(src)
+    got = src.query_key(f"sha256:{_SHA256_DUP}")
+    assert len(got) == 1
+    assert got[0]["extra"]["driver_id"] == "id-10"
 
 
 def test_query_key_field_by_field(tmp_path):

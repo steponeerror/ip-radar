@@ -173,6 +173,12 @@ class LOLDriversSource(Source):
                             reasons["hash-algo-mismatch"] += 1
                             continue
                         keys.append(canonical)
+                # 格内同一哈希写两遍只收一次(保序去重,#1451 评审
+                # P1-2):上游一格里同一文件的多张签名各列一次,不去重
+                # 会重复入库、查键时同一条证据回多遍。跨行的同一哈希是
+                # 不同证据,各占一键,不去(实测样本:行内重复 12 对,
+                # 跨行 255 对,后者是真实的一哈希多证据)。
+                keys = list(dict.fromkeys(keys))
                 if not keys:
                     if not had_value:
                         reasons["no-hash"] += 1
