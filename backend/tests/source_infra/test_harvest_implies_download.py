@@ -107,6 +107,12 @@ EXEMPT: dict[str, str] = {
         "#1164 的可覆写 validate_content(本源覆写活性探针:首条非空行过 "
         "normalize_domain),#1281 收口,没有自己的暂存-确认 download()"
     ),
+    "aprensec_malware": (
+        "CSV 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
+        " validate_content(本源覆写表头探针:首条非空行 = sha256,"
+        "sha1,md5,… CSV 表头),#1450 接入,没有自己的暂存-确认 "
+        "download()"
+    ),
     "phishunt": (
         "明文行表(每行一个完整 URL);走基类默认 download(),内容守卫走"
         " #1164 的可覆写 validate_content(本源覆写形状校验:扫到第一条"
