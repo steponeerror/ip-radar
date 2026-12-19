@@ -232,6 +232,24 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "LookupView.tsx 里 truncatedLines 的插值参数必须带 `?? 0` 缺省(#991)"},
         ],
     },
+    # threatcluster 详情层署名许可串(#1459):条款是非商用 + 署名,与
+    # 共享的 CC BY 4.0 文案不同源,专用 locale 键 + SourcesPage licenseKey 回落。
+    {
+        "id": "sources-attribution-license-threatcluster",
+        "why": "#1459:threatcluster 进署名表,许可串按源专用(zh/en 同步)",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.attributionLicenseThreatcluster"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.detail.attributionLicenseThreatcluster"},
+            {"path": "frontend/src/components/csvExport.ts", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicenseThreatcluster",
+             "must_match": r"licenseKey:\s*\"sources\.detail\.attributionLicenseThreatcluster\"",
+             "fix": "csvExport.ts 的 threatcluster 署名条目必须带专用许可键 licenseKey(#1459)"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicense",
+             "must_match": r"licenseKey\s*\?\?\s*\"sources\.detail\.attributionLicense\"",
+             "fix": "SourcesPage.tsx 的许可串必须先取源条目 licenseKey 再回落共享文案(#1459)"},
+        ],
+    },
     # URL 页签已关闭横幅(#1372):contrast_scan 的就绪自检串从 locale 取
     # (#1249 同型),调用形态由 usage-shape 钉住;手册两语没有横幅原句,
     # 不登记(P3-2,#1377 评审:原注释「手册两语转述句登记 keyphrase」与登记内容不符)。

@@ -977,8 +977,9 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                     )}
                                   </DetailRow>
                                   {/* 署名(#1079):发布者条款要求署名的源(ransomware_live /
-                                      netapi / netapi_domains)在此显示一行署名;CSV 导出头部
-                                      同步带同一份署名表。其余源零变化 */}
+                                      netapi / netapi_domains / #1459 起 threatcluster)在此显示一行署名;
+                                      CSV 导出头部同步带同一份署名表。许可串按源取 licenseKey(#1459),
+                                      没写专用键的回落共享文案。其余源零变化 */}
                                   {CSV_ATTRIBUTION[s.name] && (
                                     <DetailRow label={t("sources.detail.attribution")}>
                                       <span data-detail="attribution" className="break-all text-zinc-400">
@@ -993,7 +994,7 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                           {CSV_ATTRIBUTION[s.name].name}
                                         </a>
                                         {" · "}
-                                        {t("sources.detail.attributionLicense")}
+                                        {t(CSV_ATTRIBUTION[s.name].licenseKey ?? "sources.detail.attributionLicense")}
                                       </span>
                                     </DetailRow>
                                   )}

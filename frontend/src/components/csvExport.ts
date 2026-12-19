@@ -184,7 +184,9 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 
 // 需要在导出物上署名并链回的源(发布者条款要求;键 = 源名;#1017 终审 P2-3,
 // brief-design.md:28「凡展示这一来源数据的界面和导出都写 Source 并链回」)。
-export type CsvAttribution = Readonly<Record<string, { name: string; url: string }>>;
+// licenseKey(#1459):源许可文案各不相同时,详情层署名行的许可串按源取
+// 专用 locale 键(缺省回落共享的 sources.detail.attributionLicense)。
+export type CsvAttribution = Readonly<Record<string, { name: string; url: string; licenseKey?: string }>>;
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
   netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
@@ -196,6 +198,13 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   // offensive.agency About 页的记录,数据由 ONYPHE 得出,两家都要署名
   // ——一格放不下两个链接,数据方进手册行)
   offensive_agency: { name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" },
+  // #1459:条款要求署名;非商用社区防御免费,商用转发需授权(原文见
+  // backend/ipdb/_sources/threatcluster.py 头注释)
+  threatcluster: {
+    name: "ThreatCluster",
+    url: "https://threatcluster.io",
+    licenseKey: "sources.detail.attributionLicenseThreatcluster",
+  },
 };
 
 // 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式
