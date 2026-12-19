@@ -79,6 +79,7 @@ https://raw.githubusercontent.com/stamparm/maltrail/master/data/mass_scanner.txt
 https://feeds.offseq.com/mirage-feed/latest/attackers-7d.csv # mirage_feed(仅全记录面;ipv4-1d/30d 同数据面不双收,#359)
 https://netapi.com/api2/?method=compromised&dataset_type=ip&format=jsonl # netapi(仅 JSON Lines 面;纯文本清单与 CSV 面同地址不双收)
 https://netapi.com/api2/?method=compromised&dataset_type=url&format=jsonl # netapi_domains(域名清单面;CC BY 4.0)
+https://raw.githubusercontent.com/tsirolnik/spam-domains-list/master/spamdomains.txt # spamdomains(纯域名一行一个,spam/临时邮箱域;MIT #1448)
 https://public.netlas.io/netlas_sslbl_malicious_hosts.csv # netlas_free_iocs(Netlas SSLBL 交叉清单,CSV+同名 .md5;只取 ip 列,host 列域名不做键 #1177)
 https://www.offensive.agency/api/v1/feeds/hosts.ndjson # offensive_agency(offensive.agency 暴露实例清单,NDJSON;无 Last-Modified 只判可达,有 ETag(是否每天变未核实);CC BY 4.0 #1350)
 https://nerd.cesnet.cz/nerd/data/bad_ips_med_conf.txt # nerd_medconf(CESNET NERD 中置信;上游礼貌 ≤1 次/h,健康轮日探不违)
