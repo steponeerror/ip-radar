@@ -45,3 +45,20 @@ def test_markdown_setext_equals_alone_is_clean(tmp_path):
     f = tmp_path / "readme.md"
     f.write_text("Title\n=======\nbody text\n", encoding="utf-8")
     assert ccm.scan_text(f.read_text(encoding="utf-8")) == []
+
+
+def test_fixture_exclusion_narrowed_to_test_paths(tmp_path):
+    """#1494 一审 P2-C:fixtures 豁免收窄到测试路径;非测试路径下
+    叫 fixtures 的目录照扫(ops/pipeline-core/fixtures/precedents/ 活
+    判例文档是 #1431 同形态,不许整段放过)。"""
+    (tmp_path / "backend/tests/x/fixtures").mkdir(parents=True)
+    (tmp_path / "ops/pipeline-core/fixtures/precedents").mkdir(parents=True)
+    marked = "a\n<<<<<<< HEAD\nb\n"
+    (tmp_path / "backend/tests/x/fixtures/sample.md").write_text(marked, encoding="utf-8")
+    live = tmp_path / "ops/pipeline-core/fixtures/precedents/ruling.md"
+    live.write_text(marked, encoding="utf-8")
+    files = ccm.collect_files(tmp_path)
+    assert live in files, "非测试路径下 fixtures 目录要照扫"
+    assert not any("tests" in p.parts for p in files), "测试路径下 fixtures 不扫"
+    # 点名腿:真仓扫到非测试路径 fixtures 里的标记要报红
+    assert ccm.main([str(tmp_path)]) == 1

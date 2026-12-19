@@ -33,13 +33,29 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 
-# 路径里任一段命中即排除:测试夹具目录(夹具合法放带标记样例)
-EXCLUDE_DIR_NAMES = {"fixtures"}
+# fixtures 只在「测试路径下」才豁免(#1494 一审 P2-C:旧写法任一段命中就
+# 排除,把 scripts/fixtures/ 的源数据面和 ops/pipeline-core/fixtures/
+# precedents/ 的活判例文档整段放过——后者正是会被多张 PR 轮改的
+# #1431 同形态)。判法:fixtures/__fixtures__ 段之前存在含 test 的段
+# (tests/test/__tests__),或段名本身是 __fixtures__,或文件名含 .fixture.。
+EXCLUDE_SEG_FIXTURES = {"fixtures", "__fixtures__"}
 # 文件名排除:`*.jsonl` 与 `*.lmdb*`(数据面,不是给人读的文本)
 EXCLUDE_NAME_MARKS = (".jsonl", ".lmdb")
 
 OPEN_MARKS = ("<<<<<<< ", ">>>>>>> ", "||||||| ")
 SEP_MARK = "======="
+
+
+def _is_test_fixture(name: str) -> bool:
+    """fixtures 只在测试路径下豁免(P2-C);非测试路径下叫 fixtures 的目录照扫。"""
+    parts = Path(name).parts
+    if ".fixture." in parts[-1]:
+        return True
+    for i, seg in enumerate(parts[:-1]):
+        if seg in EXCLUDE_SEG_FIXTURES:
+            if seg == "__fixtures__" or any("test" in p.lower() for p in parts[:i]):
+                return True
+    return False
 
 
 def collect_files(repo: Path) -> list[Path]:
@@ -56,8 +72,7 @@ def collect_files(repo: Path) -> list[Path]:
         )
     files = []
     for name in names:
-        parts = Path(name).parts
-        if any(seg in EXCLUDE_DIR_NAMES for seg in parts[:-1]):
+        if _is_test_fixture(name):
             continue
         if any(mark in Path(name).name for mark in EXCLUDE_NAME_MARKS):
             continue
