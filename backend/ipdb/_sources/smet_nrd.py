@@ -130,6 +130,16 @@ class SmetNrdSource(Source):
         # 主机锁组与考题 url 面都靠它)。
         return urlparse(_DATA_BASE).hostname
 
+    def __init__(self, data_dir, *, today: datetime | None = None):
+        """today:窗口锚点注入(仅测试用;缺省 = 真实 UTC 时钟)。生产路径
+        零影响,注册表发现只传 data_dir;测试不再 monkeypatch 私名
+        (patch 计数闸 #557:基线只降不升,CI --base-ref 守)。"""
+        super().__init__(data_dir)
+        self._today = today
+
+    def _window(self) -> list[str]:
+        return _closed_days(self._today)
+
     def download(self, token: CancelToken | None = None) -> None:
         """manifest.json 先读(官方指定先读件,per-day count 是行数地板),
         然后按窗口逐日拉 ``daily/YYYY-MM-DD.txt``。
@@ -142,7 +152,7 @@ class SmetNrdSource(Source):
         目录不无界增长(证据在键库与上游关日档里,原始件可随时重下)。"""
         self._path.mkdir(parents=True, exist_ok=True)
         counts = self._fetch_manifest_counts(token)
-        days = _closed_days()
+        days = self._window()
         failed: list[str] = []
         self.last_partial_errors = {}
         for date in days:
@@ -250,7 +260,7 @@ class SmetNrdSource(Source):
         # 滚动 7 日档 + manifest:rebuild 签名守卫(raw_signature)与
         # health 的数据文件输入集统一走这里(jp_mobile_carriers
         # ._data_files 同式,#465)。
-        return [self._path / f"{d}.txt" for d in _closed_days()] + \
+        return [self._path / f"{d}.txt" for d in self._window()] + \
                [self._path / "manifest.json"]
 
     def harvest(self):
@@ -264,8 +274,10 @@ class SmetNrdSource(Source):
         domain_reg_date=<文件名日期>))。
 
         文件级守卫(空文件 / 行数比 manifest 少很多 / 日期格式不对)在
-        download 已把关;这里对**磁盘上的存量文件**再核一遍(上轮下载
-        失败留下的旧短文件不该被当新证据收)。任一文件被拒:WARNING +
+        download 已把关(日期格式由 _validate_daily 与 _closed_days 的
+        构造保证,窗口日期串不可能偏离 YYYY-MM-DD);这里对**磁盘上的
+        存量文件**再核空与短两关(上轮下载失败留下的旧短文件不该被当
+        新证据收)。任一文件被拒:WARNING +
         计数,其余文件照常。行级:空行跳过不计;``normalize_domain``
         拒收的行计数跳过不抛 —— 收集证据索引先于 IP 重建
         (_strkeys.rebuild_with_keys),这里一抛整轮刷新跟着失败。
@@ -274,17 +286,11 @@ class SmetNrdSource(Source):
         reasons: Counter[str] = Counter()
         rows = accepted = 0
         rejected_files = 0
-        for date in _closed_days():
+        for date in self._window():
             p = self._path / f"{date}.txt"
             if not p.exists():
                 reasons["file-missing"] += 1
                 logger.warning("smet_nrd: %s.txt missing — day skipped", date)
-                continue
-            if not _DATE_RE.match(date):
-                rejected_files += 1
-                reasons["bad-date"] += 1
-                logger.warning("smet_nrd: %s not a YYYY-MM-DD date — "
-                               "file rejected", date)
                 continue
             # 先整读计数再决定收不收(拒收的文件一行都不产):任一
             # 守卫红 → 该文件整份拒、其余文件照常(任务书 §规格)。

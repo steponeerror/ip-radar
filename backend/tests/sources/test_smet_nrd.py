@@ -12,7 +12,7 @@ default User-Agent on the wire, class attributes, and the
 rebuild_with_keys + query_key end-to-end path.
 """
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -41,18 +41,21 @@ BODY_D1_DUAL = BODY_D1 + "dual.example\n"
 
 
 def _write_dir(tmp_path: Path, files: dict[str, str],
-               manifest: dict | None = None) -> SmetNrdSource:
+               manifest: dict | None = None, **kw) -> SmetNrdSource:
     d = tmp_path / "smet_nrd"
     d.mkdir(parents=True, exist_ok=True)
     for name, body in files.items():
         (d / name).write_text(body)
     if manifest is not None:
         (d / "manifest.json").write_text(manifest)
-    return SmetNrdSource(data_dir=tmp_path)
+    return SmetNrdSource(data_dir=tmp_path, **kw)
 
 
-def _fake_days(monkeypatch, days):
-    monkeypatch.setattr("ipdb._sources.smet_nrd._closed_days", lambda: days)
+def _today_from(days):
+    """窗口注入锚:days 的最后一天 + 1(即「UTC 今天」),避免 monkeypatch
+    私名(patch 计数闸 #557 基线只降不升;CI --base-ref 拦)。"""
+    from datetime import datetime as _dt
+    return _dt.strptime(days[-1], "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(days=1)
 
 
 # ── 窗口语义 ─────────────────────────────────────────────────────
@@ -90,9 +93,8 @@ def test_harvest_keys_attributes_from_file_dates(tmp_path, monkeypatch,
     日期;verdict 恒空、无 classification_type(属性不是指控);
     归一失败行计数进汇总 INFO。"""
     caplog.set_level(logging.INFO, logger="ipdb._sources.smet_nrd")
-    _fake_days(monkeypatch, [D1, D2])
     src = _write_dir(tmp_path, {f"{D1}.txt": BODY_D1,
-                                f"{D2}.txt": BODY_D2})
+                                f"{D2}.txt": BODY_D2}, today=_today_from([D1, D2]))
     rows = _collect(src)
     assert rows["alpha.example"][0]["domain_reg_date"] == D1
     assert rows["gamma.example"][0]["domain_reg_date"] == D2
@@ -112,9 +114,8 @@ def test_same_domain_in_two_files_two_statements_in_date_order(tmp_path,
                                                                monkeypatch):
     """同一域名在两份文件里 → 两条陈述,按文件日期序(升序);上游
     跨日重复实测为 0(fact-pack §3),这条钉的是通道语义,不是上游行为。"""
-    _fake_days(monkeypatch, [D1, D2])
     src = _write_dir(tmp_path, {f"{D1}.txt": BODY_D1_DUAL,
-                                f"{D2}.txt": BODY_D2})
+                                f"{D2}.txt": BODY_D2}, today=_today_from([D1, D2]))
     rows = _collect(src)
     dates = [ev["domain_reg_date"] for ev in rows["dual.example"]]
     assert dates == [D1, D2]
@@ -127,8 +128,7 @@ def test_guard_empty_file_rejected_others_proceed(tmp_path, monkeypatch,
     """空文件:整份拒收(一行都不产)、计数 rejected_files,其余文件
     照常。"""
     caplog.set_level(logging.INFO, logger="ipdb._sources.smet_nrd")
-    _fake_days(monkeypatch, [D1, D2])
-    src = _write_dir(tmp_path, {f"{D1}.txt": "", f"{D2}.txt": BODY_D2})
+    src = _write_dir(tmp_path, {f"{D1}.txt": "", f"{D2}.txt": BODY_D2}, today=_today_from([D1, D2]))
     rows = _collect(src)
     assert set(rows) == {"gamma.example", "dual.example",
                          "xn--e1afmkfd.example"}
@@ -142,11 +142,11 @@ def test_guard_row_count_below_manifest_floor(tmp_path, monkeypatch,
     """行数比 manifest count 少很多(>5% 缩水):整份拒收、其余照常;
     地板 = manifest count 的 95%。"""
     caplog.set_level(logging.INFO, logger="ipdb._sources.smet_nrd")
-    _fake_days(monkeypatch, [D1, D2])
     manifest = '{"days": [{"date": "%s", "count": 100}, {"date": "%s", "count": 4}]}' % (D1, D2)
     src = _write_dir(tmp_path, {f"{D1}.txt": BODY_D1,   # 4 行 < 95(地板)
                                 f"{D2}.txt": BODY_D2},  # 4 行 ≥ 3.8 → 收
-                     manifest=manifest)
+                     manifest=manifest,
+                     today=_today_from([D1, D2]))
     rows = _collect(src)
     assert set(rows) == {"gamma.example", "dual.example",
                          "xn--e1afmkfd.example"}
@@ -155,32 +155,17 @@ def test_guard_row_count_below_manifest_floor(tmp_path, monkeypatch,
     assert "short-file=1" in info.getMessage()
 
 
-def test_guard_bad_date_format_file_rejected(tmp_path, monkeypatch,
-                                             caplog):
-    """日期格式不对(非 YYYY-MM-DD):该文件拒收并记日志,其余照常。"""
-    caplog.set_level(logging.WARNING, logger="ipdb._sources.smet_nrd")
-    _fake_days(monkeypatch, ["2026-12-5", D2])   # 非法日期形状(钉死守卫路径)
-    src = _write_dir(tmp_path, {"2026-12-5.txt": BODY_D1,
-                                f"{D2}.txt": BODY_D2})
-    rows = _collect(src)
-    assert set(rows) == {"gamma.example", "dual.example",
-                         "xn--e1afmkfd.example"}
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert any("not a YYYY-MM-DD date" in r.getMessage() for r in warnings)
-
-
 def test_guard_missing_file_counted_not_raised(tmp_path, monkeypatch,
                                                caplog):
     """窗口里某天文件缺(上轮下载全挂过的残留态):计数跳过不抛,键收集
     先于 IP 重建不能带崩整轮。"""
     caplog.set_level(logging.INFO, logger="ipdb._sources.smet_nrd")
-    _fake_days(monkeypatch, [D1, D2])
-    src = _write_dir(tmp_path, {f"{D2}.txt": BODY_D2})
+    src = _write_dir(tmp_path, {f"{D2}.txt": BODY_D2}, today=_today_from([D1, D2]))
     rows = _collect(src)
     assert set(rows) == {"gamma.example", "dual.example",
                          "xn--e1afmkfd.example"}
     info = next(r for r in caplog.records if "keys harvest" in r.getMessage())
-    assert "file-missing=1" in info.getMessage()
+    assert "file-missing=6" in info.getMessage()   # 窗口 7 天,只给了 D2
 
 
 # ── download:守卫落地、请求间隔、UA、失败记账 ────────────────────
@@ -343,8 +328,7 @@ def test_class_attributes_pinned():
 def test_harvest_key_types_within_declaration(tmp_path, monkeypatch):
     """#1371 验收 2:harvest_keys 产出的键类型集合 ⊆ 类声明 key_types。"""
     from ipdb import _revindex
-    _fake_days(monkeypatch, [D1])
-    src = _write_dir(tmp_path, {f"{D1}.txt": BODY_D1})
+    src = _write_dir(tmp_path, {f"{D1}.txt": BODY_D1}, today=_today_from([D1, D2]))
     seen = {_revindex.key_type_of(k) for k, _ in src.harvest_keys()}
     seen.discard(None)
     assert seen, "harvest_keys returned no canonical keys"
@@ -359,9 +343,8 @@ def test_end_to_end_rebuild_query_and_registry_attributes(tmp_path,
     query_key 逐字段(verdict 空、domain_reg_date = 文件日);
     Registry.lookup_key:classifications 为空(不产指控)、attributes 里
     domain_reg_date 槽带本源陈述三键形状。xn-- 域名照收。"""
-    _fake_days(monkeypatch, [D1, D2])
     src = _write_dir(tmp_path, {f"{D1}.txt": BODY_D1,
-                                f"{D2}.txt": BODY_D2})
+                                f"{D2}.txt": BODY_D2}, today=_today_from([D1, D2]))
     ip_rows = rebuild_with_keys(src)
     assert ip_rows == 0
     assert int(count_path(tmp_path / "smet_nrd.lmdb").read_text()) == 0
@@ -391,9 +374,8 @@ def test_end_to_end_rebuild_query_and_registry_attributes(tmp_path,
 def test_registry_two_statements_same_domain_ordered(tmp_path, monkeypatch):
     """两份文件都列同一域名:查询回两条陈述,按文件日期序,两源值都在
     JSON 里(设计稿 §3.4:AssetStrip 只出第一枚,JSON 全保留)。"""
-    _fake_days(monkeypatch, [D1, D2])
     src = _write_dir(tmp_path, {f"{D1}.txt": BODY_D1_DUAL,
-                                f"{D2}.txt": BODY_D2})
+                                f"{D2}.txt": BODY_D2}, today=_today_from([D1, D2]))
     rebuild_with_keys(src)
     reg = Registry(sources=[SmetNrdSource(data_dir=tmp_path)])
     res = reg.lookup_key("dual.example")
