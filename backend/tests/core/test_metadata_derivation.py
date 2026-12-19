@@ -69,6 +69,7 @@ OLD_CATEGORIES = {
     "threatbook_aiagent": "threat",   # 2026-12-10 ThreatBook Artex/CyberStrikeAI 主机情报(#1020,厂商策展非 derived)
     "offensive_agency": "threat",     # 2026-12-18 offensive.agency 暴露实例(#1350,第一手观测非 derived)
     "jp_mobile_carriers": "asset",   # 2026-12-18 日本四大运营商移动网段(#1178,is_mobile 轴首个生产者)
+    "smet_nrd": "asset",        # 2026-12-19 smet.cz 新注册域名清单,只出属性(#1460,domain_reg_date 槽首产者)
     "spamdomains": "threat",   # 2026-12-19 spam/临时邮箱域名清单(#1448,零 IP 行带键源)
 }
 OLD_RELIABILITY = {
@@ -131,6 +132,7 @@ OLD_RELIABILITY = {
     "threatbook_aiagent": 0.60,   # 2026-12-10 厂商每日策展表,发布者自述命中不等于在攻击(#1020,gorkemgun_sgb_blocklist 同档;接入关后校准)
     "offensive_agency": 0.70,     # 2026-12-18 ONYPHE 扫描一手观测,confirmed 档(#1350;probable 行按 #1349 开关以行内 0.55 融合)
     "jp_mobile_carriers": 0.85,   # 2026-12-18 docomo/au 官方清单;softbank 旧值维持;rakuten ASN 归属有误检风险(#1178 定稿)
+    "smet_nrd": 0.85,           # 2026-12-19 资产源先例档(design.md §7-10 推荐;属性不计分,只影响展示,#1460 待所有者点头)
     "spamdomains": 0.5,   # 2026-12-19 社区清单建议值,等所有者点头(#1448)
 }
 OLD_AUTHORITATIVE = {
