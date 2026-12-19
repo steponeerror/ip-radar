@@ -216,6 +216,7 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
   it("CSV_ATTRIBUTION ships with the sgitf_ai_agents entry (#1457,ONYPHE 署名 + licenseKey→ONYPHE 文案键)", () => {
     expect(CSV_ATTRIBUTION.sgitf_ai_agents).toEqual({
       name: "SGITF AI agents feed (data by ONYPHE)",
+      url: "https://sgitf.org/agents/feeds/",
       licenseKey: "sources.detail.attributionLicenseOnyphe",
     });
   });
@@ -233,6 +234,8 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     const lines = buildCsvContent([obs]).slice(1).split("\n");
     expect(lines[lines.length - 1]).toBe(
       `Source: SGITF AI agents feed (data by ONYPHE),https://sgitf.org/agents/feeds/${",".repeat(CSV_HEADER_WITH_TYPE.trim().split(",").length - 2)}`);
+  });
+
   it("CSV_ATTRIBUTION ships with the artex_ioc_feed entry (#1458,licenseKey→BY-NC 文案键;artex_ioc_feed.py 头注释署名串)", () => {
     expect(CSV_ATTRIBUTION.artex_ioc_feed).toEqual({
       name: "Defensive Networks ARTEX IOC Feed",

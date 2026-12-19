@@ -174,6 +174,11 @@ def _minimal_repo(tmp_path: Path) -> Path:
     )
     # #1457 ONYPHE 署名许可组:SourcesPage 测试断言镜像(zh/en 现文案都要出现)
     (root / "frontend/src/pages/__tests__/SourcesPage.test.tsx").write_text(
+        '// #1458 BY-NC 与 #1457 ONYPHE 两组许可断言镜像(后写覆盖先写,两组并进这一次 write)\n'
+        'expect(translate("zh-CN", "sources.detail.attributionLicenseByNc"))\n'
+        '  .toBe("许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）");\n'
+        'expect(translate("en", "sources.detail.attributionLicenseByNc"))\n'
+        '  .toBe("License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)");\n'
         'expect(translate("zh-CN", "sources.detail.attributionLicenseOnyphe"))\n'
         '  .toBe("许可：未明示；转载须署名 ONYPHE（书面确认中）");\n'
         'expect(translate("en", "sources.detail.attributionLicenseOnyphe"))\n'

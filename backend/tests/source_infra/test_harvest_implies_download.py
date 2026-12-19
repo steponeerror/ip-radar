@@ -140,6 +140,7 @@ EXEMPT: dict[str, str] = {
         " validate_content(本源覆写域名活性探针 + 行数界 300-5,000:"
         "逐行找第一条能过 normalize_domain 的非空行),没有自己的暂存-"
         "确认 download()(#1457)"
+    ),
     "threatdefence": (
         "10 列 CSV(type/value 列);走基类默认 download(),内容守卫走"
         " #1164 的可覆写 validate_content(本源覆写形状校验:表头含 "

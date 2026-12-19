@@ -479,13 +479,11 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
     openDetail("netapi");
     openDetail("netapi_domains");
     openDetail("offensive_agency");
-    openDetail("sgitf_ai_agents");
     const links = Array.from(container.querySelectorAll('[data-detail="attribution-url"]'));
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
       "https://netapi.com/compromised-ips/",
       "https://netapi.com/compromised-urls/",
       "https://www.offensive.agency",
-      "https://sgitf.org/agents/feeds/",
     ]);
   });
 
@@ -502,6 +500,8 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
       .toBe("许可：未明示；转载须署名 ONYPHE（书面确认中）");
     expect(translate("en", "sources.detail.attributionLicenseOnyphe"))
       .toBe("License: not stated; credit ONYPHE when redistributing (written confirmation pending)");
+  });
+
   it("threatcluster license note uses the per-source licenseKey (#1459 评审 P2-6)", async () => {
     vi.mocked(getSources).mockResolvedValueOnce([src("threatcluster")]);
     const { container } = renderPage();
@@ -529,8 +529,8 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
       "https://netapi.com/compromised-ips/",
       "https://netapi.com/compromised-urls/",
       "https://www.offensive.agency",
-      "https://smet.cz/nrd/",
       "https://sgitf.org/agents/feeds/",
+      "https://smet.cz/nrd/",
     ]);
   });
 
