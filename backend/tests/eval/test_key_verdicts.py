@@ -285,6 +285,37 @@ def test_missing_or_empty_file_all_cells_awaiting(tmp_path):
             f"{s}\u00d7{k}" for s, k in kv.READOUT_GRID)
 
 
+def test_real_file_pilot_cell_still_awaiting():
+    # #1425 P3-5:仓里真实裁决件只有 threatfox×domain 的试核批 10 行
+    # (pilot=true,主格零样本)——该格必须在 awaiting_cells 名单里,
+    # 不被同名试核格占名(旧算法 grid − cells − pilot_cells 会漏它)。
+    res = kv.readout(kv.VERDICTS_FILE)
+    assert res["pilot_cells"]["threatfox×domain"]["n"] == 10
+    assert res["cells"].get("threatfox×domain", {"n": 0})["n"] == 0
+    assert "threatfox×domain" in res["awaiting_cells"]
+    # 主格有了人手样本、或试核批行数变了,本条按设计变红:改钉当时的
+    # 行数,并删掉 in awaiting_cells 断言(评审 P2-1)。
+
+
+def test_awaiting_cells_synthetic_pilot_not_occupying_name(tmp_path):
+    """评审 P2-2:不依赖入仓件的合成回归钉——试核格不占名。
+
+    threatfox×domain 只有试核批行(主格零样本)→ 必须在名单;
+    tweetfeed×url 有一条主样本 → 不在名单。
+    """
+    out = tmp_path / "kv.jsonl"
+    out.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in [
+        _entry("pilot.example", "malicious", pilot=True),
+        _entry("main.example", "benign", source="tweetfeed", kind="url"),
+    ]))
+    res = kv.readout(out)
+    grid = sorted(f"{s}×{k}" for s, k in kv.READOUT_GRID)
+    assert res["awaiting_cells"] == sorted(set(grid) - {"tweetfeed×url"})
+    assert res["cells"]["tweetfeed×url"]["n"] == 1
+    assert "threatfox×domain" not in res["cells"]
+    assert res["pilot_cells"]["threatfox×domain"]["n"] == 1
+
+
 def test_grid_has_17_cells():
     assert len(kv.READOUT_GRID) == 17
 
