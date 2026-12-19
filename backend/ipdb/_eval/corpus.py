@@ -4,6 +4,7 @@ reserved) + a frozen neutral stratum (W0 layer 2) + a dynamic candidate
 stratum. The frozen part is a curated asset tracked in git for
 reproducibility; the candidate stratum is sampled fresh per evaluation.
 """
+import csv
 import gzip
 import hashlib
 import ipaddress
@@ -23,6 +24,23 @@ from .layer_builders import scanner_ranges_prefixes
 from .truth_layer import apply_scanner_filter
 
 _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+
+# #1500:CSV 采样面按列名收口。派生网段列黑名单 —— 发布者从指示符地址
+# 派生的网段(如 indicator 1.12.231.91 → slash24 1.12.231.0/24),源
+# harvest 不收这些列(artex_ioc_feed 判例:刻意不收网段),采了就是把
+# 非成员地址喂给 IP 哨兵(#1492 实测 12/20 假红)。源类上暂无现成的
+# 「CIDR 列声明」字段可查(各 CSV 源 harvest 的列名硬编码,守卫面
+# _csv_ip_column_guard 也只按单列名判),先用列名黑名单顶住;正式的
+# 源级 CIDR 收纳声明字段已开后续票(接 #1500,needs-triage)。
+# 非 CSV 面逐字维持旧行为(2026-12-20 所有者裁决,证据:.eval-gate-
+# mirror 逐源比对 spamhaus_drop 1751 / emerging-block-ips 1774 等
+# 网段清单源的成员本来就是网段、入库面收整段,排除 .0 会把采样面
+# 与入库面重新弄错,方向反了)。
+_DERIVED_CIDR_COLUMNS = frozenset({"slash24", "announced_prefix"})
+# 指示符列候选名:现有 CSV 源 harvest 的证据列就这两个拼法
+# (mirage_feed / reportedip / netapi / netlas_free_iocs /
+# offensive_agency 用 "ip";#1492 artex_ioc_feed 用 "indicator")。
+_INDICATOR_COLUMNS = ("ip", "indicator")
 
 # #747:二进制原始文件守卫 —— rir_abuse 的 ripe.db.gz 被 read_text(
 # errors="ignore") 当文本采样,偏移 ~4242186 处 0xFC 丢失拼出 460.0.3.4,
@@ -172,6 +190,22 @@ def generate_neutral(n: int = 600, seed: int = 20260928) -> list[str]:
     return out
 
 
+def _iter_source_texts(source, stats: dict[str, int] | None = None):
+    """逐文件原始文本(#1500 抽出):目录源逐常规文件 yield、文件源
+    yield 单文件;缺路径/异径不 yield。CSV 采样面判定必须按文件做
+    (表头属于单文件,拼接后判不了),_source_raw_text 保留拼接语义
+    供键集快照等旧调用方。"""
+    path = getattr(source, "_path", None)
+    if not path:
+        return
+    if path.is_dir():
+        for p in sorted(path.iterdir()):
+            if p.is_file():
+                yield p, _read_source_file(p, stats)
+    elif path.is_file():
+        yield path, _read_source_file(path, stats)
+
+
 def _source_raw_text(source,
                      stats: dict[str, int] | None = None) -> str | None:
     """源原始文本统一提取件(2026-11-22 评审 P1 下沉):目录源
@@ -186,19 +220,71 @@ def _source_raw_text(source,
     GZ_SAMPLE_BYTES,截断/计数见其注);解压后的文本仍受二进制守卫
     约束(解压体含 NUL = skipped_binary_files,修批 B;解压失败单列
     gz_failed_decompress_files,修批 D)。"""
+    chunks = [text for _p, text in _iter_source_texts(source, stats)]
+    if not chunks:
+        return None
+    return "\n".join(chunks)
+
+
+def _iter_source_texts(source, stats: dict[str, int] | None = None):
+    """逐文件原始文本(#1500 抽出):目录源逐常规文件 yield、文件源
+    yield 单文件;缺路径/异径不 yield。CSV 采样面判定必须按文件做
+    (表头属于单文件,拼接后判不了),_source_raw_text 保留拼接语义
+    供键集快照等旧调用方。"""
     path = getattr(source, "_path", None)
     if not path:
-        return None
+        return
     if path.is_dir():
-        chunks: list[str] = []
         for p in sorted(path.iterdir()):
-            if not p.is_file():
-                continue
-            chunks.append(_read_source_file(p, stats))
-        return "\n".join(chunks)
-    if path.is_file():
-        return _read_source_file(path, stats)
-    return None
+            if p.is_file():
+                yield p, _read_source_file(p, stats)
+    elif path.is_file():
+        yield path, _read_source_file(path, stats)
+
+
+def _csv_indicator_cells(text: str) -> list[str] | None:
+    """CSV 采样面(#1500):文本认得出「CSV 且有指示符列」时,只取
+    指示符列(_INDICATOR_COLUMNS 去掉派生网段列)的单元格值;认不出
+    返 None,调用方回退全文抽取。首非空行以 # 开头或无逗号 = 非表头
+    惯例,不当 CSV。有表头有指示符列但零数据行 = 空列表(入库面就是
+    空,不回退 —— 空面不该被全文抽取救活)。"""
+    lines = text.splitlines()
+    header = next((ln for ln in lines if ln.strip()), "")
+    if header.lstrip().startswith("#") or "," not in header:
+        return None
+    reader = csv.DictReader(lines)
+    if reader.fieldnames is None:
+        return None
+    take = [fn for fn in reader.fieldnames
+            if (fn or "").strip() in _INDICATOR_COLUMNS
+            and (fn or "").strip() not in _DERIVED_CIDR_COLUMNS]
+    if not take:
+        return None
+    cells: list[str] = []
+    for row in reader:
+        for fn in take:
+            v = (row.get(fn) or "").strip()
+            if v:
+                cells.append(v)
+    return cells
+
+
+def _ips_from_tokens(tokens, stats) -> list[str]:
+    """token → 合法 v4 地址(原 sample_source_ips 尾半段,#1500 抽出):
+    剥掩码、只留四段点分、过 ip_address 校验(非法记 invalid_ip_tokens)。
+    非 CSV 面对网段 token 逐字维持旧行为(裁决见 _DERIVED_CIDR_COLUMNS
+    注),不排除 x.x.x.0/24 形地址。"""
+    ips = [t.split("/")[0] for t in tokens]            # strip CIDR mask
+    ips = [ip for ip in ips if ip.count(".") == 3]
+    valid: list[str] = []
+    for ip in ips:
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            _count_skip(stats, "invalid_ip_tokens")
+            continue
+        valid.append(ip)
+    return valid
 
 
 def sample_source_ips(source, n: int, rng: random.Random | None = None,
@@ -213,24 +299,24 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
     NO-MEMBERS)。
     #747:抽出的每个 token 过 ipaddress.ip_address 校验(正则 \d{1,3}
     放行 460 这类超 255 八位组),非法丢弃;传 stats 时记进
-    stats["invalid_ip_tokens"],不静默。"""
+    stats["invalid_ip_tokens"],不静默。
+    #1500:采样面改成「源实际会入库的行形态」——CSV 文件(首非空行
+    无 # 前缀且含逗号)按列名只取指示符列单元格(slash24 /
+    announced_prefix 这类派生网段列默认跳过,正式的源级 CIDR 收纳
+    声明字段见后续票,接 #1500);CSV 认不出时维持全文抽取,行为逐字
+    不变(网段清单源的网段地址就在入库面里,所有者裁决 2026-12-20)。
+    目录源逐文件判定 CSV 面,文本面语义与拼接版一致。"""
     if run_seed is not None:
         rng = random.Random(run_seed)   # run 级 seed 优先于外部 rng(S36 反定向策展)
     rng = rng or random.Random()
-    text = _source_raw_text(source, stats)
-    if text is None:
-        return []
-    tokens = _IP_RE.findall(text)
-    ips = [t.split("/")[0] for t in tokens]            # strip CIDR mask
-    ips = [ip for ip in ips if ip.count(".") == 3]
-    valid: list[str] = []
-    for ip in ips:
-        try:
-            ipaddress.ip_address(ip)
-        except ValueError:
-            _count_skip(stats, "invalid_ip_tokens")
-            continue
-        valid.append(ip)
+    tokens: list[str] = []
+    for _p, text in _iter_source_texts(source, stats):
+        cells = _csv_indicator_cells(text)
+        if cells is not None:
+            tokens.extend(cells)         # CSV 面 = 指示符列(#1500)
+        else:
+            tokens.extend(_IP_RE.findall(text))
+    valid = _ips_from_tokens(tokens, stats)
     uniq = list(dict.fromkeys(valid))
     rng.shuffle(uniq)
     return uniq[:n]

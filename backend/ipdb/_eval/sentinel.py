@@ -140,8 +140,19 @@ def sentinel_probe(source, lookup_fn, n: int = 20,
             probes.append({"ip": ip, "expected": expected,
                            "actual": f"[{','.join(sorted(found))}]"
                                      f"@{source.name}"})
-    return {**base, "pass": ok == len(ips), "probes": probes, "ok": ok,
-            "status": "OK" if ok == len(ips) else "FAILED"}
+    # #1500:失败时 reason 写清「采样到 N 个地址里 M 个不在入库面」——
+    # 人一眼分清是源解析错还是采样错(#1492 判例:slash24 网段列地址
+    # 被当成员,12/20 假红)。命中失败也可能另有原因(融合丢失等),
+    # 措辞不把网段列说成唯一嫌疑。
+    passed = ok == len(ips)
+    out = {**base, "pass": passed, "probes": probes, "ok": ok,
+           "status": "OK" if passed else "FAILED"}
+    if not passed:
+        out["reason"] = (
+            f"sampled {len(ips)} addresses, {len(ips) - ok} not in "
+            f"ingest face (network-segment column addresses are a "
+            f"known suspect)")
+    return out
 
 
 def key_sentinel_probe(source, lookup_fn, n: int = 20,
