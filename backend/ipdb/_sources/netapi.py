@@ -140,6 +140,9 @@ class NetapiSource(Source):
     provenance_tier = "A"           # first-party honeypot feed (S21)
     honeypot_methodology = True     # honeypot fleet (S33)
     infra_noise_filter = True       # #531: new sources declare it on
+    # #1443:去重率 0.999(键/载荷 30,006/29,983),内联估 −126KB(−0.5%)。
+    # 读数:docs/reports/2026-12-19-1443-dedup-roster/fact-pack.md
+    intern_payloads = False
 
     def validate_content(self, text: str) -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交,honeypot_fyi 先例,#1060

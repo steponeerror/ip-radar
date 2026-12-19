@@ -146,6 +146,9 @@ class OffensiveAgencySource(Source):
     reliability = 0.70                # Q8 的 confirmed 档(类属性 = 表值)
     provenance_tier = "A"             # ONYPHE 自采互联网扫描,第一手
     infra_noise_filter = True         # #531:新源默认开(显式写);实测 kept ∩ curated = 0
+    # #1443:去重率 1.000(键/载荷 6,513/6,513),内联估 −25KB(−0.5%)。
+    # 读数:docs/reports/2026-12-19-1443-dedup-roster/fact-pack.md
+    intern_payloads = False
     per_row_reliability = True        # Q15/#1349:probable 行 0.55 以行内值为准,
                                       # 不被整源表值 0.70 盖(confirmed 行与表同值)
     # publisher 不声明:缺省 = 源名;声明成别的值会因为没有第二个源共用而

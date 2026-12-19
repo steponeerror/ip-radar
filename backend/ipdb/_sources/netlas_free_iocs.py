@@ -264,6 +264,9 @@ class NetlasFreeIocsSource(Source):
     provenance_tier = "A"               # A=官方一手(S21):Netlas 扫描运营方直接发布
     authoritative_for = ()              # corroboration only (SM-F1)
     infra_noise_filter = True           # #531 契约:新源显式声明,缺省 ON
+    # #1443:去重率 0.995(键/载荷 64,670/64,361),内联估 −244KB(−1.2%)。
+    # 读数:docs/reports/2026-12-19-1443-dedup-roster/fact-pack.md
+    intern_payloads = False
 
     # ── 下载:CSV + 同名 .md5 双取,digest 与列头双关才原子安装 ──
 

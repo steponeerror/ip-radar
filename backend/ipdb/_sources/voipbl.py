@@ -64,6 +64,9 @@ class VoipblSource(Source):
     # 无嵌套 → 每网段最多一条证据,single_evidence 流式无损
     # (malicious_ip/stopforumspam/honeypot_fyi 同款声明纪律,CPU 换内存)。
     single_evidence = True
+    # #1443:去重率 1.000(键/载荷 131,657/131,657),内联估 −679KB
+    # (−2.8%,九源里省得最多)。读数:docs/reports/2026-12-19-1443-dedup-roster/fact-pack.md
+    intern_payloads = False
     # 下载守卫地板:约今日行数(122,336)的四成。上游无 Content-Length,
     # download_file 对它查不了截断;守卫 = 首行总数对账 + 此地板双保险。
     MIN_NETS = 50_000
