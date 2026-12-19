@@ -114,7 +114,17 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "sources.keyType.banner": "{type}查询已关闭：整站不查{type}，源和证据索引照常刷新；打开开关即恢复。",
         "sources.picker.accessNote": "按源授权：勾中一个源，这把 key 就能查它的所有类型。",
         "sources.sub.url": "URL",
+        # #1458 BY-NC 许可组(attribution-license-by-nc)的规范键
+        "sources.detail.attributionLicenseByNc":
+            "许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）",
     }
+    (root / "frontend/src/pages/__tests__" / "SourcesPage.test.tsx").write_text(
+        "// fixture\n"
+        "expect(translate(\"zh-CN\", \"sources.detail.attributionLicenseByNc\"))"
+        ".toBe(\"许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）\");\n"
+        "expect(translate(\"en\", \"sources.detail.attributionLicenseByNc\"))"
+        ".toBe(\"License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)\");\n",
+        encoding="utf-8")
     en = {k: v for k, v in zh.items()}
     en.update({
         "result.relations.status.nonePointHere": "No related data found",
@@ -127,6 +137,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "sources.keyType.banner": "{Type} lookups are off: the whole site skips {type} queries; sources and evidence indexes keep refreshing. Turn the switch back on to restore them.",
         "sources.picker.accessNote": "Access is per source: picking a source lets this key query every type it provides.",
         "sources.sub.url": "URL",
+        "sources.detail.attributionLicenseByNc":
+            "License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
