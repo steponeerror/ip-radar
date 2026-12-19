@@ -130,6 +130,12 @@ EXEMPT: dict[str, str] = {
         "KnownVulnerableSamples_SHA256 列名),#1451 接入,没有自己的"
         "暂存-确认 download()"
     ),
+    "threatdefence": (
+        "10 列 CSV(type/value 列);走基类默认 download(),内容守卫走"
+        " #1164 的可覆写 validate_content(本源覆写形状校验:表头含 "
+        "type/value 两列、至少一行 value 可解析为 IP/域名/网址),#1456 "
+        "接入,没有自己的暂存-确认 download()"
+    ),
     "offensive_agency": (
         "NDJSON 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
         " validate_content(本源覆写逐行校验:每行带必填键的 JSON、行数"
