@@ -135,7 +135,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 - 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、phishunt 六个；netapi_domains 只有域名行、phishunt 只有 URL 行，两家都没有 IP 行），各自的 IP 证据一点没变。
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
-- URL 证据的记法各源不同:URLhaus 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
+- URL 证据的记法各源不同:URLhaus 和 phishunt 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
 - 查文件哈希不打分、不出置信度数字,只出三种结论之一:恶意(至少一个情报源有指控行)、未查出(没有情报源列过它——这是「没有记录」,不是「干净」)、非恶意(只有良性情报源明确说过);STIX 导出只有恶意才出 indicator,且不带 confidence;CSV 导出的 `verdict` 列写这三个结论词之一(`malicious` / `not_found` / `benign`),`verdict_confidence` 列留空。
 - **留档**:情报源列过、但已经不再列的文件哈希,我们自己继续保留并照常回答查询的那份(只给文件哈希做;代码里叫 `retention`)。来自留档的行在详情面板带「留档」标记和「最近一次被列出」日期,排在现行证据行后面。一个哈希「最近一次有活动」距今满 5 年(5 × 365.25 天)就标**超过 5 年**——单源取末见与「最近一次被列出」较晚者,跨源取最晚;还有任何源列着的永不标。这个标记只是标出来:不删任何东西,标了**超过 5 年**的行照样算指控行——三种结论照常可能落在它头上。

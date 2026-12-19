@@ -325,4 +325,5 @@ def test_harvest_key_types_within_declaration(tmp_path):
     from ipdb._revindex import key_type_of
     src = _write(tmp_path)
     seen = {key_type_of(k) for k, _ in src.harvest_keys()}
-    assert seen <= set(PhishuntSource.key_types)
+    # #1449 评审 P2-3:空产出时空集是任何集合的子集,收紧成相等断言。
+    assert seen == {"domain", "url"}
