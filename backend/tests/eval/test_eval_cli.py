@@ -244,6 +244,8 @@ def test_cli_all_run_seed_reproducible_per_source(tmp_path, monkeypatch, capsys)
     run2 = {r["source"]: r for r in _json.loads(capsys.readouterr().out)}
     main(["--all", "--run-seed", "8", "--json"])
     run3 = {r["source"]: r for r in _json.loads(capsys.readouterr().out)}
+    assert run2["geo_cand"]["run_seed"] == 7 and run2["geo_ctrl_pad"]["run_seed"] == 7
+    assert run3["geo_cand"]["run_seed"] == 8 and run3["geo_ctrl_pad"]["run_seed"] == 8
     assert set(run1) == {"geo_cand", "geo_ctrl_pad"}
     for name in sorted(run1):
         assert run1[name]["run_seed"] == 7
@@ -251,6 +253,20 @@ def test_cli_all_run_seed_reproducible_per_source(tmp_path, monkeypatch, capsys)
             run2[name]["sampling_fingerprint"], name
         assert run1[name]["sampling_fingerprint"] != \
             run3[name]["sampling_fingerprint"], name
+    # P2-3①人读路(--all 不带 --json)同样透传(#1422 变异锚:单独还原
+    # 人读路那一行透传时此段必红——盘上最新 geo_cand-*.json 的 run_seed
+    # 会退回随机 64 位,不再是 9)。
+    main(["--all", "--run-seed", "9"])
+    capsys.readouterr()
+    js_paths = sorted(tmp_path.rglob("geo_cand-*.json"),
+                      key=lambda p: p.stat().st_mtime)
+    assert _json.loads(js_paths[-1].read_text())["run_seed"] == 9
+    # P2-3②单源入口与 --all 同 seed 同义(两条入口共用同一条采样缝):
+    # --run-seed 7 单源跑的指纹 == run1["geo_cand"] 的指纹。
+    main(["geo_cand", "--run-seed", "7", "--json"])
+    single = _json.loads(capsys.readouterr().out)
+    assert single["sampling_fingerprint"] == \
+        run1["geo_cand"]["sampling_fingerprint"]
 
 
 def test_cli_sentinel_keyed_source_dispatches_lookup_key(tmp_path, capsys):

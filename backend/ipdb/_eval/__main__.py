@@ -1740,7 +1740,7 @@ def main(argv=None):
         try:
             # #757 修批:--run-seed 此前只在 gate/sentinel 路生效,单源入口
             # 静默丢弃(每次 randbits(64))—— 同数据重跑对拍没动线。补上
-            # 透传;不传旗标时行为不变(仍 randbits),--all 腿不动。
+            # 透传;不传旗标时行为不变(仍 randbits),--all 腿见 #1422。
             md, js, v = run_for_source(cfg.source, registry=registry,
                                        run_seed=cfg.run_seed)
         except Exception as e:
