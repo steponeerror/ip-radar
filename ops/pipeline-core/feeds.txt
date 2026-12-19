@@ -60,6 +60,7 @@ https://threatcluster.io/api/iocs/public/feed.csv # threatcluster
 https://threatbook.cn/hubfs/Feeds/ARTEX.txt # threatbook_aiagent(双表之一;首行 # Last updated 北京时间,无 Last-Modified 头,读数恒 NO-LM 只判不可达)
 https://threatbook.cn/hubfs/Feeds/CSAI.txt # threatbook_aiagent(双表之二;同源同发布者,一个源不拆两票)
 https://raw.githubusercontent.com/0xDanielLopez/TweetFeed/master/year.csv # tweetfeed
+https://raw.githubusercontent.com/ThreatDefence/agentic-attack-detections/main/iocs/indicators.csv # threatdefence
 https://raw.githubusercontent.com/drb-ra/C2IntelFeeds/master/feeds/IPC2s-30day.csv # drb_ra
 https://raw.githubusercontent.com/ShadowWhisperer/IPs/master/Lists/Scanners.csv # sw_scanners
 https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/shodan-scanning/list.json # scanner_ranges(66 路 MISP 共模板收 5 头部厂商代表,全 67 路见源 _FEEDS(66 路 MISP)+ Xpanse 段;Xpanse 段官方页直读;2026-11-26 实测可达)
