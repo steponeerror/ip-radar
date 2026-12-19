@@ -234,6 +234,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "netlas_free_iocs",  # #1177 (2026-12-16)
         "otx_subscribed",    # #1222 (2026-12-16)
         "offensive_agency",  # #1350 (2026-12-18)
+        "loldrivers",        # #1451 (2026-12-19) #531 新源默认开,纯键源无 IP 行无物可滤
     }
 
 
