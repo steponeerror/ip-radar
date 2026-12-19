@@ -1,20 +1,26 @@
-"""keyed_control.json 生成器(#1504;原 dev/e0e1/gen_control.py 未入仓
-已丢,本模块按 keyed_control.json 的 _about 与 E0E1 实现报告重写)。
+"""keyed_control.json 生成器(#1504;原一次性脚本 dev/e0e1/gen_control.py
+未入 git,全文抄录在 docs 仓 reports/2026-12-10-678-eval-keyed/
+work-log-E0E1.md「附:一次性脚本完整代码」一节,本模块照该附录收编
+入仓,并保留其内建校验:生成后逐条过 recognize 查 value 与类型归属、
+多源类型不满 CONTROL_N 报错、打印每型源分布)。
 
 算法(修批 P1-3 裁决 3,2026-12-12;与 _about 逐句对应):各类型在池内
 所有有该型指控对象的活跃源里按源轮流取首见最早的被指控条目——每源
-候选内按 (first_seen, key) 升序(无首见的排最后,同首见按键名序),
-轮询每轮各取 1 条,跳过跨源重复,满 20 或耗尽止。池 = pool_sources
-(注册表启用 ∧ 带证据索引);指控口径 = 累计聚合的 accused
-(scan_keyset 的 is_accusation,同一套真源,不另写判定)。
+候选内按 (first_seen, key) 升序(无首见的排最后——沿用原脚本行为,
+ts None 权重 float("inf");同首见按键名序),轮询每轮各取 1 条,跳过
+跨源重复,满 20 或耗尽止。池 = pool_sources(注册表启用 ∧ 带证据索引);
+指控口径 = 累计聚合的 accused(scan_keyset 的 is_accusation,同一套
+真源,不另写判定)。
 
 用法:
   python -m ipdb._eval.gen_keyed_control [--mirror DIR] [--out FILE]
   python -m ipdb._eval.gen_keyed_control --check [--against FILE] \
       [--mirror DIR]
 
---check 只比各类型清单(_about 每次生成都变,不参与比较);一致退 0,
-不一致退 1 并逐型列新增 / 缺失条目。生成不落仓里控制件路径:重生成
+--check 只比各类型清单的**成员**(_about 每次生成都变不参与比较,
+顺序不计——消费方 run_overlap_probe 把对照键当集合用);一致退 0,
+不一致退 1 并逐型列新增 / 缺失条目;镜像里读不到任何证据索引退 2
+(与 _eval 其他子命令的 no_key_store 口径一致)。生成不落仓里控制件路径:重生成
 后由主会话统一覆盖 keyed_control.json(合并计划 2026-12-19)。
 
 放 backend/ipdb/_eval 而非 scripts/:直接复用 keyed_evidence 的
@@ -28,11 +34,14 @@ import json
 import shlex
 import subprocess
 import sys
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .exclusive import CONTROL_N
-from .keyed_evidence import CONTROL_PATH, KIND_ORDER, NoKeyStore, collect_pool, pool_sources
+from .keyed_evidence import (
+    CONTROL_PATH, KIND_ORDER, NoKeyStore, collect_pool, kind_of, pool_sources)
+from ipdb._keys import recognize
 
 _PKG_DIR = Path(__file__).resolve().parent              # backend/ipdb/_eval
 _REPO_ROOT = _PKG_DIR.parents[2]                        # → 仓根
@@ -137,6 +146,36 @@ def diff_control(generated: dict, against: dict) -> list[str]:
     return lines
 
 
+def validate_control(generated: dict, states: list[dict]) -> list[str]:
+    """原脚本的内建校验(E0E1 工作日志附录;fix-E0E1 第 3 条)搬回:
+    每条过生产认键 recognize 查 value == 原串与类型归属;多源类型不满
+    CONTROL_N 报错(源早耗尽属预期,轮询应耗尽才停);顺带算每型源
+    分布供 main 打印。返回问题行列表,空 = 通过。"""
+    problems: list[str] = []
+    distributions: dict[str, Counter] = {}
+    for kind in KIND_ORDER:
+        entries = list(generated.get(kind) or [])
+        dist = Counter()
+        for item in entries:
+            k = recognize(item)
+            if k is None or k.value != item or kind_of(item) != kind:
+                problems.append(f"{kind}: {item!r} recognize/kind 不匹配")
+            for s in states:
+                a = s["kinds"].get(kind, {}).get(item)
+                if a and a.get("accused"):
+                    dist[s["source"]] += 1
+                    break
+        distributions[kind] = dist
+        if len(dist) > 1 and len(entries) < CONTROL_N:
+            problems.append(
+                f"{kind}: 多源类型未满 {CONTROL_N} 条(只取到 "
+                f"{len(entries)}?源早耗尽属预期,轮询应耗尽才停)")
+    for kind in KIND_ORDER:
+        print(f"{kind}: n={len(generated.get(kind) or [])} "
+              f"分布={dict(sorted(distributions[kind].items()))}")
+    return problems
+
+
 def _about_text(mirror: Path, pool_n: int, readable_n: int,
                 command: str) -> str:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -161,7 +200,7 @@ def main(argv=None, registry=None) -> int:
     args = ap.parse_args(argv)
     command = f"python -m ipdb._eval.gen_keyed_control {shlex.join(sys.argv[1:])}"
     mirror = Path(args.mirror)
-    if registry is None:
+    try:
         # ipdb/__init__ 在包导入期已把缺省注册表建在缺省数据目录上;
         # --mirror 指别的目录时 data_dir() 是 call-time 解析(#406),
         # 落完 env 重新走一次工厂即可(进程一次性 CLI,共享表原地灌
@@ -169,17 +208,28 @@ def main(argv=None, registry=None) -> int:
         import os
         os.environ["IP_RADAR_DATA_DIR"] = str(mirror)
         import ipdb._registry as _reg
-        registry = _reg.build_default_registry()
-    sources = pool_sources(registry)
-    # 控制件只吃证据索引,不重算原始文件(E0 探针同口径,recount_raw=False)
-    states = collect_pool(sources, recount_raw=False)
-    readable_n = sum(1 for s in states
-                     if s["reconcile"] in ("complete", "incomplete",
-                                           "raw_missing"))
-    generated = build_control(
-        states, about=_about_text(mirror, len(sources), readable_n, command))
+        if registry is None:
+            registry = _reg.build_default_registry()
+        sources = pool_sources(registry)
+        # 控制件只吃证据索引,不重算原始文件(E0 探针同口径,recount_raw=False)
+        states = collect_pool(sources, recount_raw=False)
+        readable_n = sum(1 for s in states
+                         if s["reconcile"] in ("complete", "incomplete",
+                                               "raw_missing"))
+        generated = build_control(
+            states,
+            about=_about_text(mirror, len(sources), readable_n, command))
+    except NoKeyStore as exc:
+        # 镜像里读不到任何证据索引:stderr 一行退 2,与 _eval 其他
+        # 子命令的 no_key_store 口径一致(不与「不一致」的 1 混用)。
+        print(f"no_key_store: {exc}", file=sys.stderr)
+        return 2
     if args.check:
         against = json.loads(Path(args.against).read_text(encoding="utf-8"))
+        extra = sorted(set(against) - {"_about", *KIND_ORDER})
+        for kind in extra:
+            print(f"警告: --against 里有 KIND_ORDER 之外的类型 {kind!r},"
+                  "不参与比对", file=sys.stderr)
         lines = diff_control(generated, against)
         if lines:
             print("\n".join(["keyed_control.json 与重算结果不一致:",
@@ -187,6 +237,12 @@ def main(argv=None, registry=None) -> int:
             return 1
         print(f"keyed_control.json 与镜像 {mirror} 重算结果一致")
         return 0
+    # 生成路径内建校验(原脚本行为;fix-E0E1 第 3 条):坏条目 / 多源
+    # 类型不满 CONTROL_N 都退非零,不写半成品。
+    problems = validate_control(generated, states)
+    if problems:
+        print("\n".join(["== problems ==", *problems]), file=sys.stderr)
+        return 1
     text = json.dumps(generated, ensure_ascii=False, indent=1) + "\n"
     if args.out == "-":
         sys.stdout.write(text)
