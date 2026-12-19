@@ -456,3 +456,148 @@ def test_mixed_sentinel_end_to_end_real_registry_with_hash_domain_url(tmp_path):
     assert hash_payload["conclusion"] == "malicious"
     assert any(d["source"] == "realmixed"
                for d in hash_payload["classifications"]["c2-server"]["details"])
+
+
+# ── #1447 PR A:键侧哨兵的属性作证通道 ───────────────────────────
+
+class _FakeAssetKeySource(_FakeKeyedSource):
+    """只出属性的带键源(smet_nrd 形状):category=asset,fields 带
+    ASSET_SLOTS 槽,harvest_keys 照旧交键(探针只消费键)。"""
+
+    name = "assetkey"
+    category = "asset"
+    fields = ("domain_reg_date",)
+
+
+class _AttrOnlyKeyRegistry:
+    """属性作证布局:每个键都由本源以 attributes[domain_reg_date] 作证,
+    无任何指控(_own_accusing_ctypes / _own_asset_axes 消费形状)。"""
+
+    def __init__(self, source):
+        self.sources = [source]
+        self.disabled = set()
+
+    def lookup_key(self, key, enforce_key_types=False):
+        return {"classifications": {},
+                "attributes": {"domain_reg_date": [
+                    {"source": "assetkey", "value": "2026-12-19",
+                     "native_type": None}]}}
+
+    def load_db(self):
+        pass
+
+
+def test_key_sentinel_attr_only_source_passes(tmp_path):
+    """只出属性的假键源在 key_sentinel_probe 下通过(属性作证 = 生效):
+    抽 20 键全带本源陈述 → pass=True、status OK。"""
+    from ipdb._eval.sentinel import key_sentinel_probe
+    src = _FakeAssetKeySource(KEYS30)
+    r = key_sentinel_probe(src, _AttrOnlyKeyRegistry(src).lookup_key)
+    assert r["pass"] is True and r["ok"] == 20 and r["n"] == 20
+    assert r["status"] == "OK"
+
+
+def test_key_sentinel_neither_accusing_nor_attr_fails(tmp_path):
+    """指控和属性两样都不沾 → FAILED(pass=False;无证据≠生效)。"""
+    from ipdb._eval.sentinel import key_sentinel_probe
+    src = _FakeAssetKeySource(KEYS30)
+
+    def empty_lookup(key, *, enforce_key_types):
+        return {"classifications": {}, "attributes": {}}
+
+    r = key_sentinel_probe(src, empty_lookup)
+    assert r["pass"] is False
+    assert r["status"] == "FAILED"
+    assert all(p["actual"].startswith("not-accused") for p in r["probes"])
+
+
+def test_key_sentinel_other_source_same_axis_not_substitute(tmp_path):
+    """他源同轴陈述不顶替(评审 P3-7):attributes 轴陈述的 source 是
+    别的源,_own_asset_axes 不认 → FAILED、逐键 not-accused(IP 哨兵
+    asset 通道同口径,回声禁令)。"""
+    from ipdb._eval.sentinel import key_sentinel_probe
+    src = _FakeAssetKeySource(KEYS30)
+
+    class _OtherSrcRegistry(_AttrOnlyKeyRegistry):
+        def lookup_key(self, key, enforce_key_types=False):
+            payload = super().lookup_key(key, enforce_key_types)
+            payload["attributes"]["domain_reg_date"] = [
+                {"source": "othersrc", "value": "2026-12-19",
+                 "native_type": None}]
+            return payload
+
+    r = key_sentinel_probe(src, _OtherSrcRegistry(src).lookup_key)
+    assert r["pass"] is False and r["status"] == "FAILED"
+    assert all(p["actual"].startswith("not-accused") for p in r["probes"])
+
+
+def test_key_sentinel_cli_attr_only_rc0(tmp_path, monkeypatch, capsys):
+    """CLI 接线:只出属性的带键源经 --sentinel 走键探针,属性作证全命中
+    → rc 0、channel=key(pass=True)。"""
+    _gate_env(tmp_path, monkeypatch)
+    _patch_registry(monkeypatch, _AttrOnlyKeyRegistry(_FakeAssetKeySource(KEYS30)))
+    with pytest.raises(SystemExit) as e:
+        M.main(["--sentinel", "assetkey"])
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    assert "pass=True" in out and "channel=key" in out
+    # P1-1 回修防复发:命中时 actual = expected,通过不得再印 FAIL 行
+    assert "FAIL " not in out
+
+
+def test_attr_only_source_end_to_end_real_registry_with_keys(tmp_path):
+    """端到端(评审 P2-2):真 Source 子类 + rebuild_with_keys + 真
+    Registry —— 证据体(Evidence 形状 dict,带 domain_reg_date 槽)经
+    route_record → ingest 属性循环 → 键库 → lookup_key 整段真实读路:
+    classifications 空、attributes 有槽;key_sentinel_probe 用真注册表
+    通过(属性作证通道在生产形状下成立)。"""
+    from ipdb._eval.sentinel import key_sentinel_probe
+    from ipdb._registry import Registry
+    from ipdb._source_base import Source
+    from ipdb._strkeys import rebuild_with_keys
+
+    class _Ev:
+        def __init__(self, d):
+            self._d = dict(d)
+
+        def to_dict(self):
+            return dict(self._d)
+
+    class _RealAttrOnly(Source):
+        name = "realattr"
+        filename = "realattr.csv"
+        url = ""
+        category = "asset"
+        fields = ("domain_reg_date",)
+        ip_rows = False                      # 只键源:无 IP 行
+        has_keys = True
+        key_types = ("domain",)              # #1371 守卫:has_keys=True 必须声明
+
+        def __init__(self, data_dir):
+            super().__init__(Path(data_dir))
+            self.keys = [f"e2e{i:02d}.example" for i in range(20)]
+            # 原始文件必须存在:stage_keys 对缺文件 = 空源(#982 口径)
+            self._path.write_text("\n".join(self.keys) + "\n")
+
+        def harvest(self):
+            """只键源:零 IP 行(rebuild 的 IP 腿空转)。"""
+            return iter(())
+
+        def harvest_keys(self):
+            for k in self.keys:
+                # 证据体只有槽键、无 classification_type / verdict:
+                # ingest 不变观测,只收 attributes(入口保险的另一面)。
+                yield k, _Ev({"domain_reg_date": "2026-12-19"})
+
+    src = _RealAttrOnly(tmp_path)
+    assert rebuild_with_keys(src) == 0   # 返回值是 IP 行数(只键源恒 0)
+    src.load()
+    reg = Registry(sources=[src])
+    payload = reg.lookup_key("e2e03.example")
+    assert payload["classifications"] == {}
+    assert payload["threat"]["verdict"] == "benign"   # 无证据≠指控:弃权拼写
+    assert payload["attributes"]["domain_reg_date"] == [
+        {"source": "realattr", "value": "2026-12-19", "native_type": None}]
+    r = key_sentinel_probe(src, reg.lookup_key)
+    assert r["pass"] is True and r["ok"] == 20 and r["n"] == 20
+    assert r["status"] == "OK"
