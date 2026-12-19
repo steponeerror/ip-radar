@@ -249,6 +249,21 @@ def test_footnotes_123_identical_to_scorecard_text():
     assert ours[3].startswith("脚注④:") and ours[4].startswith("脚注⑤:")
 
 
+def test_footnote2_carries_two_qualifiers():
+    """#1439:脚注②版本串后必带两句限定语(托管方≠安全 / 榜单旧),
+    防「urlhaus × 网址 良性清单命中 99.6%」被读成误报率;原文照抄
+    #678 详细设计 §4.4 验收样例,红证 = 删任一句即断言失败。"""
+    f2 = _footnote_lines(_caveats())[1]
+    assert ("网址键命中良性清单,多数只是因为挂在公共托管平台"
+            "(如 github.com、raw.githubusercontent.com)的主域名下;"
+            "托管方是谁,不代表那个网址安全。" in f2)
+    assert ("Tranco 榜单是 2025-01-15 的版本;榜单旧了会漏掉新的正当"
+            "域名,命中率只能当旁证。" in f2)
+    # 句子只在有版本串时跟(未加载面没有可限定的命中率)
+    no_version = _footnote_lines({**_caveats(), "list_versions": {}})[1]
+    assert "托管方是谁" not in no_version
+
+
 def test_render_pure_no_socket(tmp_path, monkeypatch):
     """纯函数:socket 换成会炸的假件照常绿,不写任何文件。"""
     import socket

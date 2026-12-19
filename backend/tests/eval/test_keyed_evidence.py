@@ -265,10 +265,15 @@ def test_t10_benign_list_missing_or_broken():
 
 def test_t11_real_warninglists_load():
     lists = ke.load_benign_lists()
+    if lists["error"]:
+        pytest.skip(f"真包 pymispwarninglists 加载不到:{lists['error']}")
     assert not lists["error"]
     for short in ke.BENIGN_LIST_PACKAGE_NAMES:
         assert short in lists["versions"]
         assert lists["versions"][short] is not None
+    # 脚注②写死了「Tranco 榜单是 2025-01-15 的版本」(#1439);包升级
+    # 版本变了就红了——红了就改脚注②里 Tranco 的日期。
+    assert lists["versions"]["tranco"] == 20250115
 
 
 # ── 时效(§3.6)───────────────────────────────────────────────

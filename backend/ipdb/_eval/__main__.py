@@ -9,6 +9,7 @@
   python -m ipdb._eval --keyed-scorecard       # 键证据记分卡(#1012,源×键型,只读证据索引)
   python -m ipdb._eval --keyed-ablation        # 键的去源对比(#1401/E2,逐带键源关一次)
   python -m ipdb._eval --keyed-verdict-worklist --batch 2026-01  # E4b 待核清单(#1404,只读,零网络)
+  python -m ipdb._eval --keyed-verdict-readout  # E4a 人手核对读数(#1404,只读裁决文件)
   python -m ipdb._eval --temporal    # λ_s prequential confirmation rate over model history (W1)
   python -m ipdb._eval --consensus-share  # 源可靠度试算(#544 C,只测量不持门)
   python -m ipdb._eval --sentinel <source>  # 物化生效性哨兵(Q18 §3.2, materialize_source.sh 2/3)
