@@ -206,11 +206,19 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   // #1458:ARTEX IOC Feed(backend/ipdb/_sources/artex_ioc_feed.py 头注释
   // 署名串;许可 CC BY-NC 4.0,LICENSE-DATA.md 逐字要求署名
   // "Defensive Networks ARTEX IOC Feed" 并链回仓库;BY-NC 不是 CC BY——
-  // 详情层走专属 BY-NC 文案键;有 IP 行,黑名单导出带它的数据,故必进)
+  // 详情层许可串走专属 BY-NC 文案键(licenseKey 机制,#1459 同款);
+  // 有 IP 行,黑名单导出带它的数据,故必进)
   artex_ioc_feed: {
     name: "Defensive Networks ARTEX IOC Feed",
     url: "https://github.com/Defensive-Networks/ARTEX_IOC_FEED",
-    license: "by-nc",
+    licenseKey: "sources.detail.attributionLicenseByNc",
+  },
+  // #1459:条款要求署名;非商用社区防御免费,商用转发需授权(原文见
+  // backend/ipdb/_sources/threatcluster.py 头注释)
+  threatcluster: {
+    name: "ThreatCluster",
+    url: "https://threatcluster.io",
+    licenseKey: "sources.detail.attributionLicenseThreatcluster",
   },
 };
 

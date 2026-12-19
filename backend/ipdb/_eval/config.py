@@ -49,7 +49,10 @@ LINEAGE_CLUSTERS = {
     "malicious_ip": "aggregated-threat",  # 波1 T2 5 片联合体(2026-10-18;derived 同步入簇)
     # ziyadnz(波1)/data_shield(波2)两簇员随 2026-12-02 撤源退场(净影响评估
     # #18:708 测试 IP 零变化 / 2 个 +5;出处 docs/notes/20261201.md §04/§18)
-    "cps_collected_iocs": "aggregated-threat",  # 波3 T3 CPS 自有聚合(2026-10-19;derived 同步入簇)
+    "cps_collected_iocs": "aggregated-threat",  # 波3 T3 CPS 自有聚合(2026-10-19;derived 同步入簇;
+                                                # #1456 评审 P3-7:尾注曾错位到 threatdefence 行)
+    # #1456 threatdefence:offensive-AI-agent IOC 聚合清单,derived=True 即入谱系去重
+    "threatdefence": "aggregated-threat",
     "artex_ioc_feed": "aggregated-threat",  # #1458 ARTEX 聚合(2026-12-19;derived 同步入簇)
 }
 

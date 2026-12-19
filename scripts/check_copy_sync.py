@@ -454,6 +454,7 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "frontend/src/components/ExportCsv.test.ts", "policy": "literal",
              "text": "CC BY-NC 4.0 (non-commercial)",
              "fix": "ExportCsv.test.ts 的 BY-NC 提示格断言须引用现文案"},
+        ]},
     # 带「域名 / URL / 哈希行的源」名单句(#1450 评审 P1-1):MANUAL 双语「带域名 / URL / 哈希行的
     # 源」句——中文漏改(仍五个、英文已六个)两道门都没抓到。双语各一组:
     # literal 策略的镜像点名短语必须仍是规范现文案子串,跨语种两串不同文
@@ -463,16 +464,35 @@ ROSTER: list[dict[str, Any]] = [
         "id": "keyed-roster-sentence-zh",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 zh 漏改(五/六不一致)登记防漂",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "threatcluster 自己也有 IP 行,其余十一家都没有",
-                      "text": "threatcluster 自己也有 IP 行,其余十一家都没有"},
+                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十三家都没有",
+                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十三家都没有"},
         "mirrors": [],
     },
     {
         "id": "keyed-roster-sentence-en",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 en 落点登记防漂(同 zh 组一起改)",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "threatcluster also carries IP rows, the other eleven carry none",
-                      "text": "threatcluster also carries IP rows, the other eleven carry none"},
+                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other twelve carry none",
+                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other twelve carry none"},
+        "mirrors": [],
+    },
+    # URL 证据记法句(#1456 评审 P2-5):MANUAL 双语「URL 证据的记法」句
+    # ——en 漏 phishunt(phishunt.py 派生主机域键)同 #1450 案。双语各一组
+    # 存在性钉,源名单变动时两句必须一起改。
+    {
+        "id": "url-evidence-filing-sentence-zh",
+        "why": "#1456 评审 P2-5:URL 证据记法句 zh 落点登记防漂",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": "URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上",
+                      "text": "URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上"},
+        "mirrors": [],
+    },
+    {
+        "id": "url-evidence-filing-sentence-en",
+        "why": "#1456 评审 P2-5:URL 证据记法句 en 补 phishunt 后落点登记防漂(同 zh 组一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": "Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host's domain",
+                      "text": "Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host's domain"},
         "mirrors": [],
     },
     # #1447 非 IP 属性通道:芯片文案「域名注册日/Registered」——same-key 到
