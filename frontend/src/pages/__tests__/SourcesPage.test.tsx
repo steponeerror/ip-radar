@@ -474,6 +474,19 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
 
   it("keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency too)", async () => {
     vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains"), src("offensive_agency")]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("netapi");
+    openDetail("netapi_domains");
+    openDetail("offensive_agency");
+    const links = Array.from(container.querySelectorAll('[data-detail="attribution-url"]'));
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "https://netapi.com/compromised-ips/",
+      "https://netapi.com/compromised-urls/",
+      "https://www.offensive.agency",
+    ]);
+  });
+
   it("threatcluster license note uses the per-source licenseKey (#1459 评审 P2-6)", async () => {
     vi.mocked(getSources).mockResolvedValueOnce([src("threatcluster")]);
     const { container } = renderPage();

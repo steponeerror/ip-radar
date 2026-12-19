@@ -233,6 +233,8 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     expect(csvAttributionLine("ransomware_live", cols)).toBe(
       `Source: Ransomware.live,https://www.ransomware.live${",".repeat(cols - 2)}`,
     );
+  });
+
   it("CSV_ATTRIBUTION ships with the threatcluster entry including licenseKey (#1459 评审 P2-6)", () => {
     expect(CSV_ATTRIBUTION.threatcluster).toEqual({
       name: "ThreatCluster",
