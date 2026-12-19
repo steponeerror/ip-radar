@@ -31,7 +31,7 @@ _MD5_AS_SHA1 = "b" * 40            # declared md5, 40 hex digits (sha1 length)
 
 HEADER = ("type,value,confidence,context,actor,source,source_url,reported,"
           "review_by,framework")
-# 11 data rows: the 5 collected shapes + every skip class the brief names.
+# 12 data rows: the 5 collected shapes + every skip class the brief names.
 SAMPLE = "\n".join([
     HEADER,
     # 1: plain ipv4 → IP library
@@ -58,6 +58,11 @@ SAMPLE = "\n".join([
     # 8: shared-service url → both keys skipped
     "url,https://raw.githubusercontent.com/evil/a.sh,low,Script hosting,"
     ",TD Research,https://td.example/e,2026-12-12,,cyberstrikeai",
+    # 12: shared-service url on a public model host → both keys skipped
+    # (评审 P1-1:上游自己标「A popular public model, so not specific」)
+    "url,https://huggingface.co/ggml-org/Qwen3-4B-GGUF/resolve/main/m.gguf,"
+    "low,Default model downloads,,TD Research,https://td.example/g,"
+    "2026-12-12,,artex",
     # 9: sha256 → hash key
     "sha256," + "a" * 64 + ",high,Malware sample,Microsoft,Microsoft,"
     "https://ms.example/1,2026-12-14,2027-01-13,artex",
@@ -108,7 +113,7 @@ class TestHarvestIp:
         assert {ip for ip, _ in rows} == {
             "203.0.113.9", "2400:d321:2308:1461::1"}
         tail = caplog.records[-1].getMessage()
-        assert ("threatdefence ip harvest: rows=12 accepted=2 dropped=10 "
+        assert ("threatdefence ip harvest: rows=13 accepted=2 dropped=11 "
                 in tail)
         # 丢弃分项(top=3 只报前三;逐项断言见下方 mini-fixture 用例)
 
@@ -223,6 +228,11 @@ class TestHarvestKeys:
         src, _, _ = self._build(tmp_path)
         assert src.query_key("api.openai.com") == []
         assert src.query_key("https://raw.githubusercontent.com/evil/a.sh") == []
+        # 评审 P1-1:合法公共模型托管,网址键与派生主机域键都不出
+        assert src.query_key(
+            "https://huggingface.co/ggml-org/Qwen3-4B-GGUF/resolve/main/m.gguf"
+        ) == []
+        assert src.query_key("huggingface.co") == []
         assert src.query_key("c.oast.fun") == []
         assert src.query_key("agent-beacon") == []
 
@@ -234,8 +244,8 @@ class TestHarvestKeyReasons:
                              logger="ipdb._sources.threatdefence"):
             list(src.harvest_keys())
         tail = caplog.records[-1].getMessage()
-        # rows=12 accepted=3(域名 / 网址 / sha256 行)dropped=9
-        assert ("threatdefence keys harvest: rows=12 accepted=3 dropped=9 "
+        # rows=13 accepted=3(域名 / 网址 / sha256 行)dropped=10
+        assert ("threatdefence keys harvest: rows=13 accepted=3 dropped=10 "
                 in tail)
         # 丢弃分项(top=3 只报前三;逐项断言见下方 mini-fixture 用例)
 

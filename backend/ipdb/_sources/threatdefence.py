@@ -139,7 +139,11 @@ _SHARED_SERVICE_HOSTS = frozenset({
     "integrate.api.nvidia.com",
     "api.minimaxi.com",                    # CHYing-agent 的模型端点(实测补)
     "api.lkeap.cloud.tencent.com",         # 同上(实测补)
+    "api.keenable.ai",                     # 可选联网搜索后端(评审 P1-1 实测补;
+                                           # context「Optional web search backend")
     "chatgpt.com",
+    "huggingface.co",                      # 公共模型托管(评审 P1-1 实测补;
+                                           # context「A popular public model, so not specific")
     # 代码托管 / 包源 / 代理镜像
     "github.com",
     "api.github.com",
@@ -158,6 +162,8 @@ _SHARED_SERVICE_HOSTS = frozenset({
     "router.requesty.ai",
     "api.db-ip.com",
     "mirrors.ustc.edu.cn",
+    "dnslog.cn",                           # 合法 DNS 回调平台(评审 P1-1 实测补;
+                                           # context「Legitimate DNS callback service")
     "webhook.site",
     "api.typesafe.ai",
     "html.duckduckgo.com",
