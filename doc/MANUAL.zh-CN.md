@@ -174,7 +174,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ### 属性与短路
 
-`attributes` 汇集资产信号:`is_proxy`、`is_vpn`(含 NordVPN/ProtonVPN 网段)、`is_tor`、`is_hosting`/云(AWS · Google · Azure · Oracle · 阿里 · Vultr · Linode · DigitalOcean——单一融合源,逐 feed 健康)、`is_cdn`(CloudFront/Cloudflare/Fastly 边缘)、`is_anycast`、`is_mobile`(日本四大运营商移动网段)、`carrier`、`service`(DNS/NTP/根服务器身份)。私有与保留地址(`10/8`、`127/8`…)根本不进威胁源——直接短路并标记 `is_reserved: true`,某个黑名单画大圈画到 RFC1918 也不会让它「恶意」。
+`attributes` 汇集资产信号:`is_proxy`、`is_vpn`(含 NordVPN/ProtonVPN 网段)、`is_tor`、`is_hosting`/云(AWS · Google · Azure · Oracle · 阿里 · Vultr · Linode · DigitalOcean——单一融合源,逐 feed 健康)、`is_cdn`(CloudFront/Cloudflare/Fastly 边缘)、`is_anycast`、`is_mobile`(日本四大运营商移动网段)、`carrier`、`service`(DNS/NTP/根服务器身份)。私有与保留地址(`10/8`、`127/8`…)根本不进威胁源——直接短路并标记 `is_reserved: true`,某个黑名单画大圈画到 RFC1918 也不会让它「恶意」。非 IP 键也有属性槽:`domain_reg_date`(域名注册日)。注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控;展开详情面板在「域名属性」区块显示,悬停可见来源。
 
 ## 4. 导出
 

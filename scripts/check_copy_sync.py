@@ -394,6 +394,52 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "opsReport 测试断言须随 gates.mjs 现行文案(#1445)"},
         ],
     },
+    # #1447 非 IP 属性通道:芯片文案「域名注册日/Registered」——same-key 到
+    # en.json;assetChips.test.ts 用 canonical-each(zh 词表值在镜像注释里,
+    # en 值在 LABELS 表);手册两语「属性与短路」节各转述一处。
+    {
+        "id": "attr-domain-reg-date-chip",
+        "why": "#1447:属性槽芯片文案定稿「域名注册日/Registered」,防槽名/措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "asset.domain_reg_date"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "asset.domain_reg_date"},
+            {"path": "frontend/src/components/__tests__/assetChips.test.ts",
+             "policy": "canonical-each",
+             "fix": "assetChips.test.ts 文本集合须仍出现两个语种的现芯片文案(zh 在 #1447 注释,en 在 LABELS)"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册「属性与短路」节转述句需含现芯片文案关键短语"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册「Attributes & short-circuits」节需引用现芯片文案"},
+        ],
+    },
+    # #1447 详情面板说明句:「属性不是指控」说在明面(裁决 R2);en 手册逐字引用
+    # 现文案(canonical-text from en),zh 手册转述关键短语。
+    {
+        "id": "attr-domain-reg-note",
+        "why": "#1447:属性区块说明句定稿,防「属性≠指控」措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "result.observable.domainAttrsNote"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "result.observable.domainAttrsNote"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册转述句需含现说明句关键短语(注册日来自);P1-1(review-1473)定稿句「每日新注册的域名」不含退役词子串「注册域」,不再需要 chars 截短"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册需逐字引用现 en 说明句"},
+        ],
+    },
+    # #1447 详情区块标题「域名属性 / Domain attributes」(P3-1,review-1473):
+    # 落两份词典、面板测试、手册两语、CHANGELOG,按「新的多处落点登记」入表。
+    {
+        "id": "attr-domain-title",
+        "why": "#1447:详情区块标题定稿「域名属性/Domain attributes」,防区块名漂",
+        "canonical": {"path": ZH_LOCALE, "key": "result.observable.domainAttrsTitle"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "result.observable.domainAttrsTitle"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册「属性与短路」节转述句需含现区块标题「域名属性」"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册需逐字引用现 en 区块标题"},
+        ],
+    },
 ]
 
 

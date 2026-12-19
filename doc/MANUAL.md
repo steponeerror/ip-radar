@@ -174,7 +174,7 @@ A summary line above the per-source rows merges what the sources said without re
 
 ### Attributes & short-circuits
 
-`attributes` collects asset signals: `is_proxy`, `is_vpn` (incl. NordVPN/ProtonVPN ranges), `is_tor`, `is_hosting`/cloud (AWS · Google · Azure · Oracle · Alibaba · Vultr · Linode · DigitalOcean — one fused source, per-feed health), `is_cdn` (CloudFront/Cloudflare/Fastly edges), `is_anycast`, `is_mobile` (Japan's four major mobile carriers' mobile ranges), `carrier`, `service` (DNS/NTP/root-server identities). Private and reserved addresses (`10/8`, `127/8`, …) never hit the threat sources at all — they're short-circuited and marked `is_reserved: true`, so RFC1918 space can't come back "malicious" because some blocklist sloppy-ranged over it.
+`attributes` collects asset signals: `is_proxy`, `is_vpn` (incl. NordVPN/ProtonVPN ranges), `is_tor`, `is_hosting`/cloud (AWS · Google · Azure · Oracle · Alibaba · Vultr · Linode · DigitalOcean — one fused source, per-feed health), `is_cdn` (CloudFront/Cloudflare/Fastly edges), `is_anycast`, `is_mobile` (Japan's four major mobile carriers' mobile ranges), `carrier`, `service` (DNS/NTP/root-server identities). Non-IP keys carry attribute slots too: `domain_reg_date` (Registered). The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation. The expanded detail panel shows it in a dedicated "Domain attributes" block, with the source on hover. Private and reserved addresses (`10/8`, `127/8`, …) never hit the threat sources at all — they're short-circuited and marked `is_reserved: true`, so RFC1918 space can't come back "malicious" because some blocklist sloppy-ranged over it.
 
 ## 4. Exports
 
