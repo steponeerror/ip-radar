@@ -472,7 +472,7 @@ OPS_REPORT_MD = """# 健康轮 12-05 19:00 — 失败。有门红:G_PROBE。
 | PROBE | done | 56 秒 |
 """
 
-# 源管理页带证据索引的源证据索引态(#1002):4 个 category=threat 的带证据索引的源覆盖
+# 源管理页证据索引四态(#1002):4 个 category=threat 的带证据索引的源覆盖
 # lagging / ok / unknown / not_built 全部四态(threatfox 主行出琥珀
 # 「落后一轮」徽章;tweetfeed 老纪元无记录件——「等它下一次刷新」;
 # ransomware_live 未建——「未建」),外加 1 个普通 IP 源对照(无 keys
@@ -1523,7 +1523,7 @@ def main():
                         hover(page, f"settings-clear-confirm@{width}", theme)
                     page.keyboard.press("Escape")
                     ctx.close()
-                    # 源管理页带证据索引的源证据索引态(#1002):4 个带证据索引的源覆盖
+                    # 源管理页证据索引四态(#1002):4 个带证据索引的源覆盖
                     # lagging / ok / unknown / not_built 四态 + 1 普通 IP
                     # 源对照。临时切 /sources 夹具,扫完立即复原 [];复原
                     # 收口走 finally(修批:原先 5 个提前 return 3 出口

@@ -150,7 +150,7 @@ echo "==> 2/3 sentinel: $PY -m ipdb._eval --sentinel $SOURCE   # 期望 20/20 pa
 if [ "$DRY_RUN" = 1 ]; then
   echo "  [dry-run] cd backend && IP_RADAR_DATA_DIR=$DATA_DIR \\"
   echo "            $PY -m ipdb._eval --sentinel $SOURCE"
-  echo "  [dry-run] 混合带证据索引的源(有 IP 行且有域名 / URL / 文件哈希行)同时抽 20 个 IP 与 20 个查询对象回查, 两腿都过才 rc=0"
+  echo "  [dry-run] 带证据索引的混合源(有 IP 行且有域名 / URL / 文件哈希行)同时抽 20 个 IP 与 20 个查询对象回查, 两腿都过才 rc=0"
 elif [ "$KEY_PTR_RC" != 0 ]; then
   echo "  (跳过哨兵: 证据索引指针未建出, 见 1/3 的 FAIL 行)"
 else
@@ -182,7 +182,7 @@ elif [ "$SENTINEL_RC" != 0 ]; then
   echo "==> 3/3 哨兵未过(rc=$SENTINEL_RC): 不进 gate"
   echo "    fail-closed 语义见哨兵输出:not-accused=引擎全静默 /"
   echo "    accused-by-others[...]=他源回声、本源缺席 / NO-MEMBERS / NO-ASSET-AXIS /"
-  echo "    NO-KEYS=带证据索引的源证据索引没建出来(检查上一步是否走了 rebuild_with_keys)"
+  echo "    NO-KEYS=带证据索引的源没建出证据索引(检查上一步是否走了 rebuild_with_keys)"
 else
   echo "==> 3/3 哨兵通过: 提示跑接入关(人裁终局,本脚本不代跑)"
   echo "    cd backend && IP_RADAR_EVAL_ENV=gate \\"
