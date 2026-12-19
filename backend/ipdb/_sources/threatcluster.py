@@ -99,7 +99,7 @@ class ThreatClusterSource(CsvSource):
     classification_type = "blacklist"
     verdict = "malicious"
     stale_days = 3
-    reliability = 0.70                   # human-curated, high-confidence
+    reliability = 0.70                   # 数值维持待裁(发布方自述条目 AI 生成、发布前无人工审,条款页原文见模块头注释)
     authoritative_for = ()
     skip_lines = 1   # header: type,value(旧八列表头也被同一段守卫兼容)
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)

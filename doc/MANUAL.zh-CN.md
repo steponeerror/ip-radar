@@ -601,7 +601,7 @@ docker compose up -d --build ipradar
 | reportedip | [ReportedIP](https://github.com/reportedip/reportedip-blacklist) | WordPress-honeypot community reputation | |
 | siberkapan | [SiberKapan](https://siberkapan.org/) | Turkish honeypot-network sensor blocklist | |
 | threatbook_aiagent | [微步在线 Artex FAQ](https://threatbook.cn/ArtexFAQ.txt) | Artex / CyberStrikeAI 智能体相关主机情报（每日两张 IP:端口清单，一张源两表；官方注明命中仅供关联分析，不等于存在攻击） | |
-| threatcluster | [ThreatCluster](https://threatcluster.io/) | 精选高置信度恶意 IP、域名与文件哈希(30 天窗)。自用与非商业社区防御免费,须署名 ThreatCluster;作为商业产品或服务的一部分转发需授权 | |
+| threatcluster | [ThreatCluster](https://threatcluster.io/) | 30 天窗恶意 IP、域名与文件哈希;发布方注明条目由 AI 生成、发布前无人工审。自用与非商业社区防御免费,须署名 ThreatCluster;作为商业产品或服务的一部分转发需授权 | |
 | turris_greylist | [Turris Sentinel](https://view.sentinel.turris.cz/greylist-data/) | Distributed-router greylist (protocol probes) | |
 | drb_ra `*` | [C2IntelFeeds](https://github.com/drb-ra/C2IntelFeeds) | Aggregated C2 IPs (30-day hunts) | |
 | knock_knock | [Knock-Knock](https://knock-knock.net/blocklist) | 13-protocol honeypot attacker blocklist (month window) | |
