@@ -135,7 +135,7 @@ class ThreatClusterSource(CsvSource):
         hash_rows = _guard_two_column_csv(hashes_text, "hashes.csv")
         # 至少一行是哈希类型且 normalize_hash 认得(值能对上声明算法)
         if not any(
-            r and r[0].strip().lower() in _HASH_TYPES
+            r and len(r) >= 2 and r[0].strip().lower() in _HASH_TYPES
             and _hash_value_ok(r) for r in hash_rows
         ):
             raise RuntimeError(

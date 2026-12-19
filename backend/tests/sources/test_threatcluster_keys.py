@@ -137,3 +137,97 @@ def test_class_attributes_pinned():
     """声明面钉死(工单规格):has_keys=True、key_types 顺序 domain→hash。"""
     assert ThreatClusterSource.has_keys is True
     assert ThreatClusterSource.key_types == ("domain", "hash")
+
+
+# ── download() 守卫(#1493 评审 P1-2 / P2-4)──
+
+_FEED_OK = "type,value\nipv4,203.0.113.9\ndomain,evil.example.com\n"
+_HASH_OK = f"type,value\nsha256,{'a' * 64}\n"
+
+
+def _fake_http(feed_text: str, hashes_text: str):
+    """按调用次序返回 feed.csv / hashes.csv 的字节(评审 P1-2 测试法)。"""
+    calls: list[str] = []
+
+    def _get(url, *, headers=None, timeout=120, retries=3, token=None):
+        calls.append(url)
+        return (feed_text if len(calls) == 1 else hashes_text).encode("utf-8")
+
+    return staticmethod(_get)
+
+
+def test_download_joins_both_files(tmp_path, monkeypatch):
+    """①两份正常:本地文件 = feed 原文 + 换行 + hashes 数据行(表头已去),
+    首行 type,value;_data_files() 只有它一个。"""
+    src = ThreatClusterSource(data_dir=tmp_path)
+    monkeypatch.setattr(ThreatClusterSource, "_http_get",
+                        _fake_http(_FEED_OK, _HASH_OK))
+    src.download()
+    expected = _FEED_OK + f"sha256,{'a' * 64}\n"
+    assert src._path.read_text() == expected
+    assert src._path.read_text().splitlines()[0] == "type,value"
+    assert src._data_files() == [src._path]
+
+
+def test_download_bad_hash_header_keeps_old_file(tmp_path, monkeypatch):
+    """②hashes.csv 表头坏 → RuntimeError,旧文件字节不变(先放哨兵)。"""
+    src = ThreatClusterSource(data_dir=tmp_path)
+    sentinel = b"sentinel-old-bytes\n"
+    src._path.write_bytes(sentinel)
+    monkeypatch.setattr(ThreatClusterSource, "_http_get",
+                        _fake_http(_FEED_OK, "url,value\nx,1\n"))
+    try:
+        src.download()
+        raise AssertionError("expected RuntimeError")
+    except RuntimeError as e:
+        assert "hashes.csv" in str(e)
+    assert src._path.read_bytes() == sentinel
+
+
+def test_download_feed_no_parseable_row(tmp_path, monkeypatch):
+    """③feed.csv 全是不可解析行 → 拒。"""
+    src = ThreatClusterSource(data_dir=tmp_path)
+    monkeypatch.setattr(
+        ThreatClusterSource, "_http_get",
+        _fake_http("type,value\nemail,foo@example.com\n", _HASH_OK))
+    try:
+        src.download()
+        raise AssertionError("expected RuntimeError")
+    except RuntimeError as e:
+        assert "no row parses" in str(e)
+
+
+def test_download_legacy_eight_column_header_passes(tmp_path, monkeypatch):
+    """④旧八列表头的 feed 通过守卫(守卫只看首行前两列名)。"""
+    feed8 = ("type,value,confidence,first_seen,last_seen,source_count,"
+             "sources,reason\nipv4,203.0.113.9\n")
+    src = ThreatClusterSource(data_dir=tmp_path)
+    monkeypatch.setattr(ThreatClusterSource, "_http_get",
+                        _fake_http(feed8, _HASH_OK))
+    src.download()
+    assert src._path.read_text().startswith("type,value")
+
+
+def test_download_empty_hashes_body(tmp_path, monkeypatch):
+    """⑤hashes.csv 空体 → 拒。"""
+    src = ThreatClusterSource(data_dir=tmp_path)
+    monkeypatch.setattr(ThreatClusterSource, "_http_get",
+                        _fake_http(_FEED_OK, ""))
+    try:
+        src.download()
+        raise AssertionError("expected RuntimeError")
+    except RuntimeError as e:
+        assert "empty body" in str(e)
+
+
+def test_download_single_column_hash_row_rejected(tmp_path, monkeypatch):
+    """P2-4:hashes.csv 单列行(截断)不炸 IndexError,整体拒收。"""
+    src = ThreatClusterSource(data_dir=tmp_path)
+    monkeypatch.setattr(
+        ThreatClusterSource, "_http_get",
+        _fake_http(_FEED_OK, "type,value\nsha256\n"))
+    try:
+        src.download()
+        raise AssertionError("expected RuntimeError")
+    except RuntimeError as e:
+        assert "no recognizable hash row" in str(e)
