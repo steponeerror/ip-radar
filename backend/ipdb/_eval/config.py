@@ -50,6 +50,7 @@ LINEAGE_CLUSTERS = {
     # ziyadnz(波1)/data_shield(波2)两簇员随 2026-12-02 撤源退场(净影响评估
     # #18:708 测试 IP 零变化 / 2 个 +5;出处 docs/notes/20261201.md §04/§18)
     "cps_collected_iocs": "aggregated-threat",  # 波3 T3 CPS 自有聚合(2026-10-19;derived 同步入簇)
+    "artex_ioc_feed": "aggregated-threat",  # #1458 ARTEX 聚合(2026-12-19;derived 同步入簇)
 }
 
 # 蜜罐法采集源(S33):k 排除集兜底——源类属性 honeypot_methodology 声明
