@@ -1709,7 +1709,8 @@ def main(argv=None):
             results = []
             for s in _evaluable:
                 try:
-                    _, js, _ = run_for_source(s.name, registry=registry)
+                    _, js, _ = run_for_source(s.name, registry=registry,
+                                              run_seed=cfg.run_seed)   # #1422:透传,原被静默忽略
                     results.append(json.loads(Path(js).read_text()))
                 except Exception as e:
                     results.append({"source": s.name, "error": {
@@ -1720,7 +1721,8 @@ def main(argv=None):
             print(json.dumps(results, ensure_ascii=False))
             return
         for s in _evaluable:
-            _, js, v = run_for_source(s.name, registry=registry)
+            _, js, v = run_for_source(s.name, registry=registry,
+                                      run_seed=cfg.run_seed)   # #1422:透传,原被静默忽略
             print(f"{s.name:<20} {v.state}")
             _print_sampling_skip(js, source_name=s.name)   # #747:有跳过才占一行
         for s in _excluded_srcs:
