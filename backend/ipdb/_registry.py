@@ -302,7 +302,7 @@ def keys_rebuild_reason(source) -> str | None:
     when its mtime is older than the raw file, else None.
 
     只读判定,与 IP 族的 _needs_rebuild_of 并行不改它(mtime 比较与
-    needs_convert 的 ptr 腿同口径)。三道防线沿用:不带键源(has_keys
+    needs_convert 的 ptr 腿同口径)。三道防线沿用:不带证据索引的源(has_keys
     缺省 False)、无 LMDB 源(lmdb_backed=False,防幻影重抓)、属性缺失
     或原始文件不存在(OSError)一律 None。半截暂存目录
     (<base>.<epoch>.new.<pid>)不算信号——下次重建入口的 cleanup_stale
@@ -939,7 +939,7 @@ class Registry:
             "stale_days": stale_days,
             "health": health,
         }
-        # 反查索引一格(#1032 §8):只有带键源才有这个键(其余 ~70 个源
+        # 反查索引一格(#1032 §8):只有带证据索引的源才有这个键(其余 ~70 个源
         # 的回应一个字节不变);放顶层不进 health——health 每格都是 IP
         # 库读数,告警侧(_alerts)在读它,不混。读不了按缺席
         # (reverse_index_state 恒回词,不抛),/api/sources 不得 500。
@@ -952,7 +952,7 @@ class Registry:
             # 词不抛,/api/sources 不得 500 的约定同上。
             info["keys"] = _strkeys.keys_status(source)
             # 键类型声明(#1371,decisions.md 接口约定 2):顶层键,按声明
-            # 顺序的 list;前端子页签成员按声明出(没建库也在)。只带键源
+            # 顺序的 list;前端子页签成员按声明出(没建库也在)。只带证据索引的源
             # 有,其余源回应字节不变。
             info["key_types"] = list(getattr(source, "key_types", ()))  # #1371 评审 P3:声明值不会是 None,去无依据 or ()
         return info
@@ -1407,7 +1407,7 @@ class Registry:
                        allowed_sources: frozenset[str] | None = None,
                        exclude: str | None = None) -> dict:
         """反查(#1032 K2):按入口名(家族名 / 主域名 / IP 主机地址)
-        从各带键源的反查索引里取总数与一页条目,多源合并。规则出处:
+        从各带证据索引的源的反查索引里取总数与一页条目,多源合并。规则出处:
         设计稿 §1.2 / §3.2、#1032 任务书 §4;IP 主机模式出自关系层
         设计稿 §2.1(#1052 R1a)。
 
@@ -1461,7 +1461,7 @@ class Registry:
         if mode == "family" and entry in _revindex.FAMILY_EXCLUDED:
             out["status"] = "excluded"
             return out
-        # 范围内带键源清单只算一次(#1032 §4.2):后面取总数、切窗口、
+        # 范围内带证据索引的源清单只算一次(#1032 §4.2):后面取总数、切窗口、
         # 状态判定都用这同一份。
         in_scope = [s for s in self.enabled_sources()
                     if allowed_sources is None
@@ -1506,7 +1506,7 @@ class Registry:
             out["sources"].append(rec)
         out["total"] = sum(n for _s, n, _p in counts)
         if not counts:
-            # 「所有带键源都未建」和「范围内没有带键源」都是这个结果;
+            # 「所有带证据索引的源都未建」和「范围内没有带证据索引的源」都是这个结果;
             # 后者 sources 是空列表(#1032 §4.3 第 4 步)。
             out["status"] = "not_built"
             return out
