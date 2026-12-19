@@ -48,6 +48,12 @@
 # 同步+mirror-check 后跑一次,尾行 REHEARSAL ok=恢复路通;rc 同 #569 四处
 # 接线、不进 check_family(无报告工件),红经结尾 AGG_RC → systemd
 # OnFailure=ipradar-lark-alert@ 出声。
+# ④⁴ keyed-evidence(#1416 E3):键证据腿三步(记分卡/去源对比/人手核对
+# 读数)各落一份多行缩进 JSON 到 model/。不在 LEG_ORDER 同 scan-equiv
+# 理由;rc 经 LEG_RC[keyed-evidence] 四处接线;三件有月报读者,入
+# check_family(缺一即死);产物进月报「键证据」节(monthly.py
+# load_keyed_evidence / render_keyed_evidence),rc=0 却没落本轮新件时
+# 整轮在报告族校验处退出 1。
 # ⑤ 每命令打印尾行摘要(腿日志全文落 monthly/logs/,#468) ⑥ 报告族齐全校验 → 评估报告推送(#453:rsync
 # 本轮逐源 verdict 件+model/model-*.json 到生产卷 eval/monthly/,推失败
 # 记红态心跳照写结尾非零)→ 生产 volume 心跳推送(S5)。
@@ -237,6 +243,66 @@ run_keysets_full() {  # #569 每源全量键集快照腿:keyset_snapshot.py 单�
   return "$rc"
 }
 
+run_keyed_evidence() {  # #1416 E3 键证据腿:三步各落一份 JSON 到 model/
+  # 不进 LEG_ORDER(同 scan-equiv #500:那个数组的每一项 = 一条 `python3 -m
+  # ipdb._eval <旗标>` 腿,本腿是多步);rc 进 LEG_RC[keyed-evidence],
+  # 接线四处照 same-start-audit:红态行、腿级状态件(write_leg_status)、
+  # 结尾 AGG_RC、执行序(在 readout 前——月报读本轮件与腿级 rc)。
+  # 三步互不依赖,一步崩其余照跑,腿 rc = 第一个非零;不设任何门线
+  # (读数再低 rc 也是 0,只有崩溃才非零;月报侧哨兵吸收缺件态)。
+  # 三份 JSON 是多行缩进格式:标准输出直接重定向进产物文件,不能像
+  # run_keysets_full 那样从腿日志摘一行;标准错误与「==> 第几步」提示
+  # 进同一份腿日志(一份,级联测试按腿名精确数日志份数)。
+  # PYTHONHASHSEED=0 与 scan-equiv/keysets-full 同底线(同 asof 重跑
+  # 逐字节相同的对拍前提);数据目录与其他腿同源:同一 IP_RADAR_DATA_DIR。
+  # run_id 由 asof 推成 UTC 时间戳(与 ROUND_TS 同一种写法),腿内各步共用。
+  local label=keyed-evidence
+  local log="$LOG_DIR/$label-$ROUND_TS.log"
+  local model_dir="$REPORT_ROOT/model"
+  local rc=0
+  local asof; asof=$(date +%s)   # 一次取定,三步与 run_id 共用
+  local run_id; run_id=$(date -u -d "@$asof" +%Y%m%dT%H%M%SZ)
+  echo
+  echo "==> $label: PYTHONHASHSEED=0 python3 -m ipdb._eval --keyed-scorecard --asof $asof --json > $model_dir/keyed-scorecard-$run_id.json"
+  echo "==> $label: PYTHONHASHSEED=0 python3 -m ipdb._eval --keyed-ablation --asof $asof --json > $model_dir/keyed-ablation-$run_id.json"
+  echo "==> $label: PYTHONHASHSEED=0 python3 -m ipdb._eval --keyed-verdict-readout --json > $model_dir/keyed-verdict-$run_id.json"
+  if [ "$DRY_RUN" = 1 ]; then return 0; fi  # 干跑只打印命令,不建目录不写文件(#468)
+  mkdir -p "$LOG_DIR" "$model_dir"
+  : > "$log"
+  local step_rc=0
+  echo "==> 第 1 步(keyed-scorecard)" >> "$log"
+  ( cd "$REPO/backend" && \
+      IP_RADAR_DATA_DIR="$DATA_DIR" \
+      IP_RADAR_EVAL_DIR="$REPO/backend/data/eval" \
+      IP_RADAR_EVAL_ENV=monthly \
+      PYTHONHASHSEED=0 \
+      python3 -m ipdb._eval --keyed-scorecard --asof "$asof" --json ) \
+      > "$model_dir/keyed-scorecard-$run_id.json" 2>> "$log" || step_rc=$?
+  if [ "$step_rc" != 0 ] && [ "$rc" = 0 ]; then rc=$step_rc; fi
+  echo "==> 第 2 步(keyed-ablation)" >> "$log"
+  step_rc=0
+  ( cd "$REPO/backend" && \
+      IP_RADAR_DATA_DIR="$DATA_DIR" \
+      IP_RADAR_EVAL_DIR="$REPO/backend/data/eval" \
+      IP_RADAR_EVAL_ENV=monthly \
+      PYTHONHASHSEED=0 \
+      python3 -m ipdb._eval --keyed-ablation --asof "$asof" --json ) \
+      > "$model_dir/keyed-ablation-$run_id.json" 2>> "$log" || step_rc=$?
+  if [ "$step_rc" != 0 ] && [ "$rc" = 0 ]; then rc=$step_rc; fi
+  echo "==> 第 3 步(keyed-verdict-readout)" >> "$log"
+  step_rc=0
+  ( cd "$REPO/backend" && \
+      IP_RADAR_DATA_DIR="$DATA_DIR" \
+      IP_RADAR_EVAL_DIR="$REPO/backend/data/eval" \
+      IP_RADAR_EVAL_ENV=monthly \
+      PYTHONHASHSEED=0 \
+      python3 -m ipdb._eval --keyed-verdict-readout --json ) \
+      > "$model_dir/keyed-verdict-$run_id.json" 2>> "$log" || step_rc=$?
+  if [ "$step_rc" != 0 ] && [ "$rc" = 0 ]; then rc=$step_rc; fi
+  echo "-- [$label 尾行] $(tail -n 2 "$log" | tr '\n' ' ')"
+  return "$rc"
+}
+
 run_same_start_audit() {  # #755:月轮「同起点审计」腿(scripts/audit_same_start.py 节拍化)
   # 不进 LEG_ORDER:那个数组的每一项都对应一条 `python3 -m ipdb._eval
   # <旗标>` 腿(级联测试 _LEG_ORDER_RE 按此解析、leg-status/红态行迭代
@@ -386,6 +452,7 @@ LEG_RC[scan-equiv]=0  # #500:非 LEG_ORDER 腿的 rc 槽(接线见红态行、wr
 LEG_RC[keysets-full]=0  # #569:非 LEG_ORDER 腿的 rc 槽(接线同 scan-equiv 四处)
 LEG_RC[same-start-audit]=0  # #755:非 LEG_ORDER 腿的 rc 槽(接线同 scan-equiv 四处 + check_family)
 LEG_RC[rehearsal]=0  # #1213:备份恢复演练腿 rc 槽(接线同 scan-equiv 四处,不进 check_family——无报告工件消费方)
+LEG_RC[keyed-evidence]=0  # #1416 E3:键证据腿 rc 槽(接线同 same-start-audit 四处 + check_family 三件)
 # #500 scan-equiv 抽样密度(--single-every 缺省)。2026-11-27 生产镜像实测
 # (dev 机 .eval-prod-data 只读,PYTHONHASHSEED=0,/usr/bin/time -v;读数全文
 # 在 docs/reports/2026-11-26-arch-r4-landing/14-月轮加扫描查询对拍腿/
@@ -430,6 +497,7 @@ run_step audit    --audit    || LEG_RC[audit]=$?      # 谱系前向流审计(�
 run_step temporal --temporal || LEG_RC[temporal]=$?   # λ_s 确认率(读 model 历史,须 ≥2 轮)
 run_step consensus-share --consensus-share || LEG_RC[consensus-share]=$?  # #544 源可靠度试算(读 model 历史;只测量不持门,F 码不改 rc;红=崩溃 rc≠0)
 run_scan_equiv || LEG_RC[scan-equiv]=$?  # #500 全库扫描↔查询对拍(持门同 anchors;两步见 run_scan_equiv)
+run_keyed_evidence || LEG_RC[keyed-evidence]=$?  # #1416 E3 键证据三件(执行序在 readout 前;月报读本轮件与腿级 rc)
 
 write_leg_status() {  # write_leg_status <readout_rc|null> — 腿级状态件(#193 C5)
   # 落报告根 leg-status-<ts>.json(ts 形制同族);all 腿校验须排除本件
@@ -458,6 +526,7 @@ write_leg_status() {  # write_leg_status <readout_rc|null> — 腿级状态件(#
   argv+=("keysets-full" "${LEG_RC[keysets-full]}")  # #569:同上
   argv+=("same-start-audit" "${LEG_RC[same-start-audit]}")  # #755:同上
   argv+=("rehearsal" "${LEG_RC[rehearsal]}")  # #1213:备份演练腿同入腿级状态
+  argv+=("keyed-evidence" "${LEG_RC[keyed-evidence]}")  # #1416 E3:键证据腿同入腿级状态
   python3 - "${argv[@]}" <<'PYEOF'
 import json, sys
 from datetime import datetime, timezone
@@ -517,7 +586,9 @@ fi
 
 # render 前件:readout 腿在飞(null)——月报 render_leg_status 读最新件嵌行
 write_leg_status null
-run_step readout  --readout   || LEG_RC[readout]=$?  # 月轮四层读数(§4.2/S26)月报+北星
+# #1416 E3:--readout 多传本轮起点(参数传,不给 run_step 加环境变量;
+# 先例 = quality-contract 失败计数那段 python3 - "$REPORT_ROOT/model" "$START_S")
+run_step readout  --readout --not-before "$START_S"   || LEG_RC[readout]=$?  # 月轮四层读数(§4.2/S26)月报+北星
 write_leg_status "${LEG_RC[readout]}"  # 定稿件(机器可读面完整)
 
 # 红态行(红腿逐个点名,输出面可见;证据在工件,此处外显不吞)
@@ -537,6 +608,10 @@ fi
 # #755 same-start-audit 腿红态行(不在 LEG_ORDER,单列外显;工件=same-start-audit/ 计数 JSON+腿日志)
 if [ "$DRY_RUN" != 1 ] && [ "${LEG_RC[same-start-audit]}" != 0 ]; then
   echo "!! same-start-audit 腿 rc=${LEG_RC[same-start-audit]}:红态记录(工件照写留证)——红态记录≠管线中止,腿级状态入 leg-status 工件,结尾外显此 rc"
+fi
+# #1416 E3 keyed-evidence 腿红态行(不在 LEG_ORDER,单列外显;工件 = model/ 三份 JSON + 腿日志)
+if [ "$DRY_RUN" != 1 ] && [ "${LEG_RC[keyed-evidence]}" != 0 ]; then
+  echo "!! keyed-evidence 腿 rc=${LEG_RC[keyed-evidence]}:红态记录(工件照写留证)——红态记录≠管线中止,腿级状态入 leg-status 工件,结尾外显此 rc"
 fi
 # #1213 rehearsal 腿红态行(不在 LEG_ORDER,单列外显;无报告工件,红=退出码非零出声)
 if [ "$DRY_RUN" != 1 ] && [ "${LEG_RC[rehearsal]}" != 0 ]; then
@@ -597,7 +672,7 @@ echo
 # 不持门, 不另设族员):model/dsem/agg-share/sinkhole-probe/
 # anchor-readouts/truth-v2/truth-v2-readout/audit/anchors 落 model/
 # 子目录,all/temporal/readout 落报告根(monthly-*.md 缺月轮读数即缺员)。
-echo "==> 报告族齐全校验(model/all/anchors/dsem/agg-share/sinkhole-probe/anchor-readouts/truth-v2/truth-v2-readout/audit/temporal/positive-recall/same-start-audit/readout)"
+echo "==> 报告族齐全校验(model/all/anchors/dsem/agg-share/sinkhole-probe/anchor-readouts/truth-v2/truth-v2-readout/audit/temporal/positive-recall/same-start-audit/keyed-evidence/readout)"
 check_family model    model 'model-*.json'
 # all 腿排除: temporal-*/northstar-* 同带 ts 后缀形状但不属逐源 verdict
 # 件 —— northstar(#185 能力轨观测件)若不排除, 会顶替 all 腿满足校验
@@ -628,6 +703,12 @@ check_family temporal ''     'temporal-*.json'
 # truth-v2-readout 同情形),入报告族;限深 1 = 只验自身层,「旧件不可
 # 见」靠 -newermt START_S(本轮新件才计数)把关。
 check_family same-start-audit same-start-audit 'same-start-audit-*.json'
+# #1416 E3 键证据三件:月报「键证据」节有读者(与 positive-recall/
+# same-start-audit 同情形),入报告族;腿 rc=0 却没落本轮新件时,整轮
+# 在这里退出 1、不推心跳。
+check_family keyed-evidence model 'keyed-scorecard-*.json'
+check_family keyed-evidence model 'keyed-ablation-*.json'
+check_family keyed-evidence model 'keyed-verdict-*.json'
 check_family readout  ''     'monthly-*.md'
 
 # ── #453:评估报告推送(报告族齐全校验之后、心跳之前)──
@@ -692,7 +773,7 @@ fi
 
 echo
 
-echo "完成。报告目录: $REPORT_ROOT(model/ 逐轮累积;腿日志 logs/<腿名>-<时间戳>.log;scan-equiv/ 全库对拍两行 JSON,#500;keysets-full/ 每源全量键集快照,#569)"
+echo "完成。报告目录: $REPORT_ROOT(model/ 逐轮累积,含 keyed-evidence 三件 JSON,#1416 E3;腿日志 logs/<腿名>-<时间戳>.log;scan-equiv/ 全库对拍两行 JSON,#500;keysets-full/ 每源全量键集快照,#569)"
 # 结尾退出码(#193 C5):腿序首个非零外显(完成≠全绿;cron/操作员以
 # 非零退出码感知腿级红;红腿明细在 leg-status 工件与月报腿级行)。
 AGG_RC=0
@@ -708,6 +789,7 @@ if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[scan-equiv]}" != 0 ]; then AGG_RC=${LEG_RC[s
 if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[keysets-full]}" != 0 ]; then AGG_RC=${LEG_RC[keysets-full]}; fi  # #569
 if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[same-start-audit]}" != 0 ]; then AGG_RC=${LEG_RC[same-start-audit]}; fi  # #755(序同 #569 判例:按 LEG_ORDER/单列序,不按执行序)
 if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[rehearsal]}" != 0 ]; then AGG_RC=${LEG_RC[rehearsal]}; fi  # #1213(序同 #755:按单列序)
+if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[keyed-evidence]}" != 0 ]; then AGG_RC=${LEG_RC[keyed-evidence]}; fi  # #1416 E3(序同 #755:按单列序)
 # #453:推送红态经同一出口外显(腿级红优先;腿全绿时结尾取推送 rc)
 if [ "$AGG_RC" = 0 ] && [ "$PUSH_RC" != 0 ]; then AGG_RC="$PUSH_RC"; fi
 exit "$AGG_RC"

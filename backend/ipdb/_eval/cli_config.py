@@ -106,6 +106,10 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
     p.add_argument("--readout", action="store_true",
                    help="月轮四层读数管线(§4.2/S26): 三件套资产构建+四层"
                         "读数+行动区块+月报 monthly-*.md")
+    p.add_argument("--not-before", type=int, default=None, metavar="EPOCH_S",
+                   help="只认这个时刻(epoch 秒)之后新写的键证据产物;月轮"
+                        "传本轮起点,手工跑不带则取最新一组。仅 --readout "
+                        "时生效,别的动作带着它不报错也不理会")
     p.add_argument("--assets-dir", default=None,
                    help="语料资产根目录(默认 <repo>/backend/data/eval/assets, "
                         "跨 env 共享; truth 层由 ops 侧经三闸产出)")
@@ -188,7 +192,7 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
 
 @dataclass(frozen=True)
 class EvalConfig:
-    """评测命令的解析结果(39 字段,顺序 = parser 声明顺序,名字 = dest)。"""
+    """评测命令的解析结果(40 字段,顺序 = parser 声明顺序,名字 = dest)。"""
 
     source: str | None                    # 位置参数
     rebuild: bool
@@ -213,6 +217,7 @@ class EvalConfig:
     rir_dir: str | None
     demand: bool
     readout: bool
+    not_before: int | None               # --not-before(epoch 秒;#1416 E3 键证据本轮锚)
     assets_dir: str | None
     gate: str | None                      # 带值动作旗标:值既是动作选择又是输入;None = 未选
     canary: bool

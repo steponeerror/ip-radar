@@ -154,7 +154,7 @@ def test_scorecard_excluded_source_single_disabled_row():
         today=date(2026, 10, 14))
     by = {r[0]: r for r in rows}
     assert by["评估禁用源: honyport"] == ("评估禁用源: honyport",
-                                          "—", "—", "—", "A")
+                                          "—", "—", "—", "—", "A")
     assert "honyport" not in by                             # 无普通行
     assert by["turris_greylist"][1] != "—"
 

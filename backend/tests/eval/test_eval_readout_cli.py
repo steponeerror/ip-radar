@@ -332,3 +332,87 @@ def test_readout_without_leg_status_file_omits_section(tmp_path):
     md, _, _ = run_readout(reg, rep, assets_dir=assets, keysets_dir=kdir,
                            run_seed=1, run_id="r10")
     assert "腿级状态" not in md.read_text(encoding="utf-8")
+
+
+# ── #1416 E3:--not-before 接线 + 月报「键证据」节 ─────────────────
+
+def _keyed_model(root: Path, *, run_id="20250101T000000Z") -> Path:
+    d = root / "model"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"keyed-scorecard-{run_id}.json").write_text(json.dumps({
+        "schema": "keyed-scorecard/1", "asof": 1765000000, "data_dir": "/d",
+        "pool": ["src_a"], "rows": [],
+        "sources": [{"source": "src_a", "reconcile": "complete",
+                     "reconcile_note": "", "key_index_rows": 130994,
+                     "ip_keys": 38403}],
+        "caveats": {"no_truth": "n", "list_versions": {},
+                    "same_operator": [], "missing_lists": [],
+                    "benign_lists": "ok", "gate_note": "g"}},
+        ensure_ascii=False), encoding="utf-8")
+    (d / f"keyed-ablation-{run_id}.json").write_text(json.dumps({
+        "schema": "keyed-ablation/1", "asof": 1765000000, "data_dir": "/d",
+        "pool": ["src_a"], "candidates": [],
+        "caveats": {"uncalibrated": "u", "tweetfeed_zero_weight": "t"}},
+        ensure_ascii=False), encoding="utf-8")
+    return d
+
+
+def test_readout_keyed_section_rendered_without_not_before(tmp_path):
+    """手工跑不带 --not-before → 取最新一组键证据件,月报出「键证据」节,
+    记分卡表带 IP 占比列。"""
+    assets, kdir, rep = tmp_path / "assets", tmp_path / "keysets", tmp_path / "rep"
+    _keyed_model(rep)
+    reg = _FakeRegistry(_build_sources(tmp_path))
+    md, _items, _ro = run_readout(reg, rep, assets_dir=assets,
+                                  keysets_dir=kdir, run_seed=1, run_id="r1")
+    text = md.read_text(encoding="utf-8")
+    assert "## 键证据(域名 / 网址 / 文件哈希)" in text
+    assert "| source | θ 档 | 冗余度% | 90d 均分 | IP 占比 | provenance |" in text
+    assert "| src_a |" in text and "22.7%" in text
+
+
+def test_readout_not_before_stale_artifacts_sentinel(tmp_path):
+    """月轮带 not_before(本轮起点),键证据件是上一轮的(mtime 更早)
+    → 哨兵行「没有本轮新写的成套产物」,月报其余节照常,rc 不报错。"""
+    import os
+    assets, kdir, rep = tmp_path / "assets", tmp_path / "keysets", tmp_path / "rep"
+    _keyed_model(rep)
+    for p in (rep / "model").glob("keyed-*.json"):
+        os.utime(p, (1_000_000_000, 1_000_000_000))
+    reg = _FakeRegistry(_build_sources(tmp_path))
+    md, _items, _ro = run_readout(reg, rep, assets_dir=assets,
+                                  keysets_dir=kdir, run_seed=1, run_id="r1",
+                                  not_before=2_000_000_000)
+    text = md.read_text(encoding="utf-8")
+    assert "本轮键证据腿没出件(没有本轮新写的成套产物)" in text
+    assert "## 诊断层统计" in text          # 其余节照常
+    # 记分卡表仍在,IP 占比全列「—」
+    assert "| src_a |" in text
+
+
+def test_readout_keyed_leg_red_sentinel_from_leg_status(tmp_path):
+    """触发①:腿级状态件里 keyed-evidence rc 非 0 且带 not_before →
+    哨兵写「键证据腿 rc 非 0」;不带 not_before(手工跑)不看这条。"""
+    assets, kdir, rep = tmp_path / "assets", tmp_path / "keysets", tmp_path / "rep"
+    _keyed_model(rep)
+    (rep / "leg-status-x.json").write_text(json.dumps({
+        "schema": "leg-status/1", "generated_utc": "2026-01-01T00:00:00+00:00",
+        "legs": {"keyed-evidence": 2},
+        "red_legs": ["keyed-evidence"]}), encoding="utf-8")
+    reg = _FakeRegistry(_build_sources(tmp_path))
+    md, _i, _ro = run_readout(reg, rep, assets_dir=assets, keysets_dir=kdir,
+                              run_seed=1, run_id="r1", not_before=1)
+    assert "本轮键证据腿没出件(键证据腿 rc 非 0(rc2))" in md.read_text()
+
+
+def test_readout_missing_keyed_artifacts_sentinel(tmp_path):
+    """零键证据件(首轮/腿没跑)→ 哨兵「没有本轮新写的成套产物」,
+    IP 占比全列「—」。"""
+    assets, kdir, rep = tmp_path / "assets", tmp_path / "keysets", tmp_path / "rep"
+    reg = _FakeRegistry(_build_sources(tmp_path))
+    md, _i, _ro = run_readout(reg, rep, assets_dir=assets, keysets_dir=kdir,
+                              run_seed=1, run_id="r1", not_before=1)
+    text = md.read_text(encoding="utf-8")
+    assert "本轮键证据腿没出件" in text
+    rows = [ln for ln in text.splitlines() if ln.startswith("| src_a |")]
+    assert rows and "| — |" in rows[0]

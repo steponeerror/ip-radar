@@ -530,7 +530,7 @@ def _oc_latest(out_dir: Path) -> dict[str, float]:
 
 
 def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
-                run_seed=None, run_id=None):
+                run_seed=None, run_id=None, not_before=None):
     """§4.2/S26 月轮读数接线: 组合既有纯件, 不实现新读数。
 
     链: 生产输入(镜像内源文件) → 三件套资产(S36 run_seed) → 键集快照+
@@ -558,6 +558,8 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
                           render_northstar, render_scorecard,
                           render_steal_parking_diag,
                           render_anchor_conflict,
+                          load_keyed_evidence, render_keyed_evidence,
+                          render_keyed_footnotes, render_keyed_r_compare,
                           render_same_start_section)
     from .._ops_store import ops_root  # #210 T4:发现轨北星读面 ops 树根(单源)
 
@@ -656,6 +658,43 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     # 此处渲染进月报 —— 腿级红随工件可见(_alerts 只认心跳 mtime, 红态
     # 必须长在工件里); 无件(首轮/手工跑)不出该节, schema-stable
     leg_status_lines = render_leg_status(load_leg_status(out_dir)) or None
+    # 键证据节(#1416 E3): keyed-evidence 腿先于本腿落 model/ 三件
+    # (scorecard/ablation/verdict,同 run_id 成套);只读工件同 truth_v2
+    # 附录律,缺件 → 哨兵句不静默省略。not_before(月轮传本轮起点
+    # START_S)只认本轮新写的成套产物;腿级守卫:键证据腿 rc 非 0 时
+    # 连「取最新一组」都不做(旧件不是本轮读数,不冒充,#1416 验收
+    # 门 ④ 触发①)。declared_r 从注册表取(has_keys 源的 reliability,
+    # 只读不判);n_monthly_rounds = model/ 里 keyed-verdict-*.json 份数
+    # (E5 K2 门槛分母,本轮算一份)。
+    leg_status = load_leg_status(out_dir)
+    leg_rc = (leg_status or {}).get("legs", {}).get("keyed-evidence")
+    keyed_model_dir = out_dir / "model"
+    keyed_bundle, keyed_reason = load_keyed_evidence(
+        keyed_model_dir, not_before=not_before)
+    if not_before is not None and leg_rc:
+        keyed_bundle, keyed_reason = None, f"键证据腿 rc 非 0(rc{leg_rc})"
+    if keyed_bundle is None:
+        keyed_lines = [f"本轮键证据腿没出件({keyed_reason})。"]
+        keyed_counts = None
+        sc = {}
+    else:
+        sc = keyed_bundle["scorecard"]
+        keyed_lines = (
+            render_keyed_evidence(
+                sc, keyed_bundle["ablation"], keyed_bundle["verdict"],
+                run_id=keyed_bundle["run_id"])
+            + [""]
+            + render_keyed_r_compare(
+                keyed_bundle["verdict"],
+                {s.name: getattr(s, "reliability", None)
+                 for s in evaluable if getattr(s, "has_keys", False)},
+                len(list(keyed_model_dir.glob("keyed-verdict-*.json")))
+                if keyed_model_dir.is_dir() else 0)
+            + [""]
+            + render_keyed_footnotes(sc))
+        keyed_counts = {
+            s["source"]: (s.get("ip_keys"), s.get("key_index_rows"))
+            for s in sc.get("sources") or []}
     # v2 附录节(#261 T2, ADR 0017 §4): 读最新腿工件嵌月报(件先于月报
     # 落盘, northstar 读 anchors 工件同律);主判定分离 —— 本管线只读
     # 附录工件、永不直读 truth-v2 语料件(删语料件月报字节不变, 负例
@@ -705,7 +744,8 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
             " meta.params.run_seed —— infra 输入指纹未变时沿用前轮 seed,"
             " 冻结采样防指纹噪声)"]),
         items, render_scorecard(history, evaluable + excluded_srcs,
-                                oc_latest=_oc_latest(out_dir)),
+                                oc_latest=_oc_latest(out_dir),
+                                keyed_counts=keyed_counts),
         render_consensus_diag(stats) + render_anchor_oc(keysets_root),
         {"eval_env": eval_env(), "corpus": corpus,
          "prev_fingerprints": prev_fp,
@@ -718,7 +758,8 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
         recall_lines=recall_lines,
         same_start_lines=same_start_lines,
         conflict_lines=conflict_lines,
-        eval_excluded_names=[s.name for s in excluded_srcs])
+        eval_excluded_names=[s.name for s in excluded_srcs],
+        keyed_lines=keyed_lines)
     md_path = out_dir / f"monthly-{run_id}.md"
     md_path.write_text(md, encoding="utf-8")
     (out_dir / "action-block.json").write_text(json.dumps(
@@ -1462,7 +1503,8 @@ def main(argv=None):
         return
     if cfg.readout:
         md_path, items, res = run_readout(registry, REPORT_DIR,
-                                          assets_dir=cfg.assets_dir)
+                                          assets_dir=cfg.assets_dir,
+                                          not_before=cfg.not_before)
         print(f"readout: {len(items)} action items, "
               f"degraded={'yes' if res['degraded'] else 'no'}")
         print(f"  report: {md_path}")

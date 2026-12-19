@@ -16,7 +16,7 @@ import gzip
 import json
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from .. import _logodds  # 声明面真源(registry 灌装,禁手抄;经模块属性读、调用时查——setattr 整体换表对象与原位 clear/update 都生效,#896 评审 P2-4:from-import 绑定字典对象会在换对象后读旧表,与计分分叉)
@@ -137,8 +137,14 @@ def compose_action_block(readout: dict, prev_items: list[ActionItem],
 
 def render_scorecard(model_history: list[dict], sources, *,
                      oc_latest: dict[str, float] | None = None,
-                     today: date | None = None) -> list[tuple]:
-    """S28 记分卡行 (source, θ 档, 冗余度%, 90d 均分, provenance)。
+                     today: date | None = None,
+                     keyed_counts: dict | None = None) -> list[tuple]:
+    """S28 记分卡行 (source, θ 档, 冗余度%, 90d 均分, IP 占比, provenance)。
+
+    IP 占比(#1416 E3): keyed_counts(源名 → (ip_keys, key_index_rows),
+    接线方从 keyed-scorecard 的 sources 段装配)在场才填 —— 公式
+    ip_keys ÷ (ip_keys + key_index_rows),按键数(#1419 ip_rows 语义);
+    任一为 None、分母 0、源不在键证据里 → "—",真 0 印 0.0%。
 
     θ 档: 最新报告(sources[].theta 按 generated_at 取最新)内 movers 按
     θ 降序、按位次四分位 "ABCD"[min(3, 4*i//n)]; 非 movers(pinned/缺席)
@@ -164,7 +170,7 @@ def render_scorecard(model_history: list[dict], sources, *,
         if getattr(s, "eval_excluded", False):
             # 评估面恒禁用: 无任何 θ/消融/verdict 记录, 档位三列不适用;
             # provenance 列如实(自采 A/社区 B/聚合 C), 谱系信息不因禁用丢失
-            rows.append((f"评估禁用源: {s.name}", "—", "—", "—",
+            rows.append((f"评估禁用源: {s.name}", "—", "—", "—", "—",
                          getattr(s, "provenance_tier", "—")))
             continue
         ths = [sc.get("theta")
@@ -176,6 +182,7 @@ def render_scorecard(model_history: list[dict], sources, *,
             s.name, band.get(s.name, "—"),
             "N/A" if oc is None else f"{oc * 100:.1f}%",
             f"{sum(ths) / len(ths):.3f}" if ths else "—",
+            _ip_share_cell((keyed_counts or {}).get(s.name)),
             getattr(s, "provenance_tier", "—")))
     return rows
 
@@ -743,7 +750,8 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                        recall_lines: list[str] | None = None,
                        same_start_lines: list[str] | None = None,
                        conflict_lines: list[str] | None = None,
-                       eval_excluded_names: list[str] | None = None) -> str:
+                       eval_excluded_names: list[str] | None = None,
+                       keyed_lines: list[str] | None = None) -> str:
     """组装月轮报告 v2 markdown。头块 = 环境指纹 + 语料版本/指纹逐层 +
     S12/S17 换版注记(仅稳定层指纹实变才出, F2 趋势纪律; 共识代理层=
     滚动语料豁免, 声明行交代)+ S6 年度递减计数 +
@@ -904,11 +912,24 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
 
     lines += ["", "## R10 混杂披露(T9)", "", *disclosures_lines]
 
+    # 记分卡六列(#1416 E3): IP 占比列在 90d 均分与 provenance 之间;
+    # 任一格有数才出脚注(全「—」= 没有键证据可讲, 不出一行空话)
     lines += ["", "## 记分卡(S28)", "",
-              "| source | θ 档 | 冗余度% | 90d 均分 | provenance |",
-              "|---|---|---|---|---|"]
-    lines += [f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {r[4]} |"
-              for r in scorecard_rows] or ["| — | — | — | — | — |"]
+              "| source | θ 档 | 冗余度% | 90d 均分 | IP 占比 | provenance |",
+              "|---|---|---|---|---|---|"]
+    lines += [f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {r[4]} | {r[5]} |"
+              for r in scorecard_rows] or ["| — | — | — | — | — | — |"]
+    if any(r[4] != "—" for r in scorecard_rows):
+        lines += ["",
+                  "IP 占比 = 这个源的 IP 库键数 ÷(IP 库键数 + 证据索引行数),"
+                  "按库里的不同键数算;同一 IP 的多行合成一个键,所以比按"
+                  "原始文件行数算要低。它说明上面这张 IP 记分卡只看到这个"
+                  "源的一部分,域名、网址、文件哈希在下面的『键证据』一节。"]
+    if keyed_lines:
+        # 键证据节(#1416 E3): 记分卡之后、诊断层统计之前;标题在本组合
+        # 器出,正文行由 render_keyed_evidence / render_keyed_r_compare /
+        # render_keyed_footnotes(或哨兵句)出,不冒充读数
+        lines += ["", "## 键证据(域名 / 网址 / 文件哈希)", "", *keyed_lines]
 
     lines += ["", "## 诊断层统计(Q22)+ 锚对 OC(S24)", "",
               *consensus_diag_lines]
@@ -937,3 +958,356 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
               "_F1: 读数为表+行向量,无综合总分;趋势仅在语料指纹未变窗口"
               "内解读(F2/S12/S17)。_", ""]
     return "\n".join(lines)
+
+
+# ── 键证据节(#1416 E3)────────────────────────────────────────
+# 记分卡(带键数)/ 去源对比(--keyed-ablation)/ 人手核对读数
+# (--keyed-verdict-readout)三件工件嵌进月报;E5 声明 r 对照表只报数,
+# 门槛全到才出「建议重看声明 r」,重看动作永远由人做(声明 r 人裁终局)。
+
+_RECONCILE_WORDS = {
+    "complete": "完整",
+    "incomplete": "不完整",
+    "raw_missing": "原始文件缺",
+    "no_index": "没有证据索引",
+    "unreadable": "读不了",
+}
+_KEYED_FOOTNOTE_4 = (
+    "脚注④:对账不完整 = 原始文件按取键函数重算的行数和证据索引对不上;"
+    "这一家的键数、独占率、重合都偏低,读的时候记住这一点。")
+_KEYED_FOOTNOTE_5 = (
+    "脚注⑤:人手核对每月一格、每格 30 条(不够 30 的格全取),"
+    "样本由所有者或授权代理判定;判恶意比例 = 判恶意数 ÷ 抽样数。")
+# 哨兵四触发(评审 D P1-3: 红态长在读数里, 不静默省略不冒充 0):
+# ① 腿 rc 非 0(接线方查腿级状态件拼,本模块只管②③④)
+_KEYED_STALE = "没有本轮新写的成套产物"     # ② 产物缺件 / run_id 不齐
+_KEYED_BAD = "产物读不出来"                 # ③ JSON 坏 / 顶层不是对象
+_KEYED_INCOMPLETE = "产物不成套"            # ④ 记分卡+对比件没凑齐同 run_id
+_KEYED_ARTIFACT_RE = re.compile(
+    r"^keyed-(scorecard|ablation|verdict)-(\d{8}T\d{6}Z)\.json$")
+
+
+def _ip_share_cell(counts):
+    """IP 占比一格(#1416 E3): ip_keys ÷ (ip_keys + key_index_rows),
+    按键数(#1419 ip_rows 语义); counts 为 None(源不在键证据里)、
+    两侧任一 None、分母 0 → 「—」,真 0 印 0.0%。"""
+    if counts is None:
+        return "—"
+    ip_keys, key_rows = counts
+    if ip_keys is None or key_rows is None:
+        return "—"
+    denom = ip_keys + key_rows
+    if denom == 0:
+        return "—"
+    return f"{ip_keys / denom * 100:.1f}%"
+
+
+def load_keyed_evidence(model_dir, *, not_before=None):
+    """键证据三件工件 loader(#1416 E3)。返回 (成组件, 哨兵原因):
+    成功 = ({"scorecard","ablation","verdict","run_id"}, None);
+    失败 = (None, 原因),原因三句(_KEYED_STALE/_KEYED_BAD/
+    _KEYED_INCOMPLETE;腿 rc 非 0 的第四触发由接线方查腿级状态件拼)。
+
+    取法先例 _load_latest_json 三律(坏件跳过/无件回 None/文件名升序取
+    末次)之上加两道:
+    ① mtime 晚于 not_before(not_before=None 不设这道门——手工跑取
+       最新一组,月轮传本轮起点只认本轮新件);
+    ② 同一个 run_id 成套:记分卡件 + 去源对比件都在,verdict 件有就
+       带上、没有就是 None(可选件坏 = 不带,不挡整组)。
+    只考虑 run_id 最新的一组;那一组缺件、有坏件(JSON 解析失败或顶层
+    不是对象)、或两件 run_id 对不上,都回「没出件」。"""
+    model_dir = Path(model_dir)
+
+    def _scan(kind) -> list[tuple[str, Path]]:
+        out = []
+        for p in sorted(model_dir.glob(f"keyed-{kind}-*.json")):
+            m = _KEYED_ARTIFACT_RE.match(p.name)
+            if not m:
+                continue
+            try:
+                if not_before is not None:
+                    if p.stat().st_mtime <= not_before:
+                        continue
+            except OSError:
+                continue
+            out.append((m.group(2), p))
+        return out
+
+    def _read(p) -> dict | None:
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError, ValueError):
+            return None
+        return d if isinstance(d, dict) else None
+
+    cards = _scan("scorecard")
+    if not cards:
+        return None, _KEYED_STALE
+    rid, card_path = cards[-1]
+    card = _read(card_path)
+    if card is None:
+        return None, _KEYED_BAD
+    abl = [p for r, p in _scan("ablation") if r == rid]
+    if not abl:
+        return None, _KEYED_INCOMPLETE
+    ablation = _read(abl[0])
+    if ablation is None:
+        return None, _KEYED_BAD
+    verdict = None
+    vd = [p for r, p in _scan("verdict") if r == rid]
+    if vd:
+        verdict = _read(vd[0])
+    return {"scorecard": card, "ablation": ablation,
+            "verdict": verdict, "run_id": rid}, None
+
+
+def _keyed_benign_cell(row):
+    """良性清单命中一格:与 keyed_evidence.scorecard_text 同一拼法
+    (any/checked (百分比; 仅经父级 N)),域名的「没量(可比 0)」
+    同款;没量写「没量」。"""
+    ben = row.get("benign")
+    if ben is None:
+        return "没量"
+    if not ben.get("checked"):
+        return "没量(可比 0)"
+    pct = ben["any"] / ben["checked"]
+    via = (f"; 仅经父级 {ben['any_via_parent']}"
+           if row.get("kind") in ("domain", "url") else "")
+    return (f"{ben['any']}/{ben['checked']} ({pct:.1%}{via})")
+
+
+def _pct_cell(v):
+    """一位小数百分数格;None = 没量,写「没量」不写 0%。"""
+    if v is None:
+        return "没量"
+    return f"{v:.1%}"
+
+
+def _num1_cell(v):
+    """一位小数数字格(首见中位天数这类非百分数读数);None 写「没量」。"""
+    if v is None:
+        return "没量"
+    return f"{v:.1f}"
+
+
+def render_keyed_evidence(scorecard, ablation, verdict=None, *,
+                          run_id=None):
+    """月报「键证据」节正文(#1416 E3 §4.3;纯函数,不查库不联网不写
+    文件)。输入 = load_keyed_evidence 成组的三件工件(dict);输出 =
+    节标题以下、脚注④⑤以前的行列表(对账句、三张表、caveats 两条
+    原文;声明 r 对照与节末脚注由接线方续接)。任一格没量写「没量/
+    —」,不写 0% 不冒充读数;试核批(pilot)有行而主格零样本的格
+    (threatfox×domain 现状,#1425 伴随事实)照写「等人手样本」。"""
+    lines = []
+    asof = scorecard.get("asof")
+    moment = (datetime.fromtimestamp(asof, tz=timezone.utc)
+              .strftime("%Y-%m-%dT%H:%M:%SZ") if asof is not None else "—")
+    src_name = (f"keyed-scorecard-{run_id}.json" if run_id
+                else "keyed-scorecard-<run_id>.json")
+    lines.append(f"本轮读数来自 {src_name}(时刻 {moment})。")
+    parts = []
+    for s in scorecard.get("sources") or []:
+        word = _RECONCILE_WORDS.get(
+            s.get("reconcile"), str(s.get("reconcile")))
+        if s.get("reconcile") != "complete" and s.get("reconcile_note"):
+            parts.append(f"{s['source']} {word}({s['reconcile_note']})")
+        else:
+            parts.append(f"{s['source']} {word}")
+    lines.append(f"对账:{'、'.join(parts)}。")
+
+    cells = (verdict or {}).get("cells") or {}
+    # 表 1: 键证据读数(10 列 = scorecard_text 的 9 列 + 人手核对列;
+    # 脚注落点 ① 总则 / ③ 同运营方常在,② 良性有数才标,⑤ 主格有
+    # 人手样本才标;#1425 伴随事实:试核批有行而主格零样本 → 等人手样本)
+    lines += ["", "| 源 | 键型 | 键数 | 独占率 | 独占率(同运营方算一家) "
+              "| 良性清单命中 | 首见中位天数 | 对账 | 人手核对 | 脚注 |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
+    for r in scorecard.get("rows") or []:
+        name = f"{r['source']}×{r['kind']}"
+        if name in cells:
+            human = (f"{cells[name]['n']} 抽,"
+                     f"{cells[name]['malicious']} 判恶意")
+        else:
+            human = "等人手样本"  # 主格零样本:人手样本未到,不冒充读数
+        marks = "①③"
+        ben = r.get("benign")
+        if ben is not None and ben.get("checked"):
+            marks += "②"
+        if name in cells:
+            marks += "⑤"
+        lines.append(
+            f"| {r['source']} | {r['kind']} | {r['keys']} | "
+            f"{_pct_cell(r.get('exclusive_rate'))} | "
+            f"{_pct_cell(r.get('exclusive_rate_merged'))} | "
+            f"{_keyed_benign_cell(r)} | "
+            f"{_num1_cell((r.get('first_seen_days') or {}).get('median'))} | "
+            f"{_RECONCILE_WORDS.get(_src_reconcile(scorecard, r['source']), '—')} | "
+            f"{human} | {marks} |")
+
+    # 表 2: 人手核对逐格(pilot=true 的试核批单列一行,不进主读数)
+    pilot_cells = (verdict or {}).get("pilot_cells") or {}
+    lines += ["", "人手核对(每月一格、每格 30 条):", "",
+              "| 格 | 抽样 | 判恶意 | 判良性 | 存疑(其中无出处) "
+              "| 判恶意比例 | 95% 区间 | 判良性比例 | 可核率 | 分类对 |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
+    if not cells:
+        lines.append("| 等人手样本 | — | — | — | — | — | — | — | — | — |")
+    else:
+        for name, c in cells.items():
+            ben = c.get("benign_rate") or {}
+            if ben.get("zero_event_upper_95") is not None:
+                # benign=0 只印零事件双侧上界(E4a 同款),不印 0% 冒充
+                ben_s = (f"0 判良性;双侧 95% 上界 "
+                         f"{ben['zero_event_upper_95']:.1%}")
+            else:
+                lo = (ben.get("cp95") or {}).get("lo")
+                hi = (ben.get("cp95") or {}).get("hi")
+                if ben.get("value") is None:
+                    ben_s = "没量"
+                elif lo is not None and hi is not None:
+                    ben_s = (f"{ben['value']:.1%}"
+                             f"({lo:.1%}–{hi:.1%})")
+                else:
+                    ben_s = f"{ben['value']:.1%}"
+            mr = c.get("malicious_rate_sampled") or {}
+            lo = (mr.get("cp95") or {}).get("lo")
+            hi = (mr.get("cp95") or {}).get("hi")
+            ci = "—" if lo is None or hi is None else (
+                f"{lo:.1%}–{hi:.1%}")
+            judged = (c.get("ctype") or {}).get("judged") or 0
+            ctype_s = ("—" if judged == 0 else
+                       f"{c['ctype']['ok']} 对 / {judged}")
+            lines.append(
+                f"| {name} | {c['n']} | {c['malicious']} | "
+                f"{c['benign']} | "
+                f"{c['undetermined']}"
+                f"({c.get('undetermined_no_reference', 0)}) | "
+                f"{_pct_cell(mr.get('value'))} | {ci} | {ben_s} | "
+                f"{_pct_cell(c.get('verifiable_rate'))} | {ctype_s} |")
+    for name, c in pilot_cells.items():
+        lines.append(f"| 试核批(不入主读数):{name} | {c['n']} "
+                     "| — | — | — | — | — | — | — | — |")
+    lines.append(
+        "可核率 = 抽样里不是「核不了(无出处)」的占比,按上界读"
+        "——有出处不等于核得上(E0 的 10 条带链接样本只核上 4 条)。")
+
+    # 表 3: 去源对比(--keyed-ablation);▲ = tweetfeed 脚注行,
+    # 只挂 domain/url(哈希走 _hash_conclusion.conclude 不看声明 r)
+    lines += ["", "去源对比(把一个源关掉再查一遍,看池子少了什么):", "",
+              "| 关掉的源 | 键型 | 语料键数 | 池子少的指控 | 只有它点名的键 "
+              "| 印证增益 | 印证为真的比例(全开 / 关掉) | 对账 | 脚注 |",
+              "|---|---|---|---|---|---|---|---|---|"]
+    for cand in ablation.get("candidates") or []:
+        src = cand["source"]
+        for kind, rd in sorted((cand.get("kinds") or {}).items()):
+            lo = rd.get("own_pairs_corroborated_open")
+            off = rd.get("own_pairs_corroborated_off")
+            # 比例 null 写「—」(任务书 §4.3 表 3;与百分数格的「没量」分立)
+            ratio = ("— / —" if lo is None or off is None
+                     else f"{lo:.1%} / {off:.1%}")
+            word = ("不完整" if rd.get("incomplete")
+                    else _RECONCILE_WORDS.get(
+                        rd.get("reconcile"), str(rd.get("reconcile"))))
+            marks = "①③"
+            if src == "tweetfeed" and kind in ("domain", "url"):
+                marks += "▲"
+            lines.append(
+                f"| {src} | {kind} | "
+                f"{rd.get('n_keys', '—')} | "
+                f"{rd.get('accusation_lost', '—')} | "
+                f"{rd.get('only_key_named', '—')} | "
+                f"{rd.get('corroboration_gain', '—')} | {ratio} | "
+                f"{word} | {marks} |")
+    caveats = ablation.get("caveats") or {}
+    if caveats.get("uncalibrated"):
+        lines.append(f"未校准:{caveats['uncalibrated']}")
+    if caveats.get("tweetfeed_zero_weight"):
+        lines.append(f"tweetfeed 脚注(▲ 行指此):"
+                     f"{caveats['tweetfeed_zero_weight']}")
+    return lines
+
+
+def _src_reconcile(scorecard, source):
+    """源名 → 对账状态(记分卡 sources 段查表;缺席回空串渲染「—」)。"""
+    for s in scorecard.get("sources") or []:
+        if s.get("source") == source:
+            return s.get("reconcile")
+    return ""
+
+
+def render_keyed_footnotes(scorecard):
+    """「键证据」节末脚注(#1416 E3):①②③ 调 keyed_evidence
+    ._footnote_lines(与 --keyed-scorecard 人读输出同一函数出,逐字
+    相同);④⑤ = 月报本节常量(_KEYED_FOOTNOTE_4/5)。"""
+    from .keyed_evidence import _footnote_lines
+    return [*_footnote_lines(scorecard.get("caveats") or {}),
+            _KEYED_FOOTNOTE_4,
+            _KEYED_FOOTNOTE_5]
+
+
+def render_keyed_r_compare(verdict, declared_r, n_monthly_rounds):
+    """声明 r 对照表(E5 读取器,#1416 E3;纯函数,除返回文字外什么
+    都不做——不写文件、不改源类、不降权任何源,声明 r 人裁终局)。
+
+    verdict = E4a 读数件(keyed-verdict/1);declared_r = 各带键源的
+    声明 r(源名 → float|None,接线方从注册表取);n_monthly_rounds =
+    model/ 里 keyed-verdict-*.json 的份数(本轮算一份,K2 分母)。
+
+    读数件在等人手样本(缺件/空)→ 只出一行;有样本出两张表:
+    上层按键型合并(几个源的格合起来)只报数——没有门槛状态列,整层
+    不出现「建议」;下层每行一个「源 × 键型」。三条门槛(ADR 0024
+    决策 5 搬到键上,Q32):K1 同格确认恶意 ≥ 100;K2 有键读数的月轮
+    ≥ 3;K3 确认恶意 ≥ 20 且声明 r 落实测 95% 区间外、差超过 0.2。
+    三条都到写「建议重看声明 r:只报数、由人判」(GATE_NOTE 口径),
+    哪条没到写哪条;K3 只报数、不淘汰。"""
+    cells = (verdict or {}).get("cells") or {}
+    if not cells:
+        return ["声明 r 对照:未校准;等人手样本(两层:键型合并层只报数)。"]
+    from .key_verdicts import clopper_pearson
+
+    def _ci(mal: int, n: int) -> str:
+        lo, hi = clopper_pearson(mal, n)
+        if lo is None or hi is None:
+            return "—"
+        return f"{lo:.1%}–{hi:.1%}"
+
+    lines = ["声明 r 对照(键型合并层只报数;门槛状态只在下层):"]
+    by_kind = {}
+    for name, c in cells.items():
+        kind = name.rsplit("×", 1)[-1]
+        by_kind.setdefault(kind, []).append(c)
+    lines += ["", "| 键型 | 抽样 | 判恶意比例 | 95% 区间 |",
+              "|---|---|---|---|---|"]
+    for kind in sorted(by_kind):
+        n = sum(c["n"] for c in by_kind[kind])
+        mal = sum(c["malicious"] for c in by_kind[kind])
+        rate = mal / n if n else None
+        lines.append(f"| {kind} | {n} | {_pct_cell(rate)} "
+                     f"| {_ci(mal, n)} |")
+    lines += ["", "| 源 | 键型 | 声明 r | 抽样 | 确认恶意 | 判恶意比例 "
+              "| 95% 区间 | 门槛状态 |",
+              "|---|---|---|---|---|---|---|---|"]
+    for name, c in cells.items():
+        source, kind = name.rsplit("×", 1)
+        mal, n = c["malicious"], c["n"]
+        r = declared_r.get(source)
+        r_s = "—" if r is None else f"{r:.2f}"
+        mr = c.get("malicious_rate_sampled") or {}
+        lo = (mr.get("cp95") or {}).get("lo")
+        hi = (mr.get("cp95") or {}).get("hi")
+        unmet = []
+        if mal < 100:
+            unmet.append(f"样本不足(确认恶意 {mal}/100)")
+        if n_monthly_rounds < 3:
+            unmet.append(f"月轮不足(有键读数的月轮 {n_monthly_rounds}/3)")
+        k3 = (mal >= 20 and r is not None and lo is not None
+              and hi is not None
+              and (r < lo - 0.2 or r > hi + 0.2))
+        if not k3:
+            unmet.append("区间内或差不超过 0.2")
+        gate = (";".join(unmet) if unmet else
+                "建议重看声明 r:只报数、由人判,系统不自动调任何权重")
+        lines.append(
+            f"| {source} | {kind} | {r_s} | {n} | {mal} | "
+            f"{_pct_cell(mr.get('value'))} | {_ci(mal, n)} | {gate} |")
+    return lines
