@@ -114,6 +114,12 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "sources.keyType.banner": "{type}查询已关闭：整站不查{type}，源和证据索引照常刷新；打开开关即恢复。",
         "sources.picker.accessNote": "按源授权：勾中一个源，这把 key 就能查它的所有类型。",
         "sources.sub.url": "URL",
+        # #1447 属性通道两组(attr-domain-reg-date-chip / attr-domain-reg-note)的规范键
+        "asset.domain_reg_date": "域名注册日",
+        "result.observable.domainAttrsTitle": "域名属性",
+        "result.observable.domainAttrsTitle": "域名属性",
+        "result.observable.domainAttrsNote": "注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控。",
+        # P1-1(review-1473):定稿句不含退役词子串「注册域」(「每日新注册的域名」跨词避让),keyphrase 恢复全文核
     }
     en = {k: v for k, v in zh.items()}
     en.update({
@@ -127,6 +133,9 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "sources.keyType.banner": "{Type} lookups are off: the whole site skips {type} queries; sources and evidence indexes keep refreshing. Turn the switch back on to restore them.",
         "sources.picker.accessNote": "Access is per source: picking a source lets this key query every type it provides.",
         "sources.sub.url": "URL",
+        "asset.domain_reg_date": "Registered",
+        "result.observable.domainAttrsTitle": "Domain attributes",
+        "result.observable.domainAttrsNote": "The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation.",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
@@ -144,6 +153,10 @@ def _minimal_repo(tmp_path: Path) -> Path:
     )
     (root / "frontend/src/components/RelationsSection.tsx").write_text(
         '// 段底声明:关系为推断结果，不构成恶意结论\n', encoding="utf-8"
+    )
+    (root / "frontend/src/components/__tests__/assetChips.test.ts").write_text(
+        '// #1447 zh 词表值「域名注册日」由 canonical-each 镜像钉在本文件\n'
+        '"asset.domain_reg_date": "Registered",\n', encoding="utf-8"
     )
     (root / "frontend/src/pages/__tests__/OpsPendingSection.test.tsx").write_text(
         'describe("一键关已恢复项 / Close recovered items")\n'
@@ -177,13 +190,32 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "backend/tests/eval").mkdir(parents=True, exist_ok=True)
     (root / "backend/tests/eval/test_key_verdict_worklist.py").write_text(
         "逐条记 basis", encoding="utf-8")
+    # monthly-keyed-evidence-heading 组(#1475)的夹具:规范侧 monthly.py
+    # 节标题 + 两个镜像(测试落位断言、月轮壳注释),现措辞与真仓一致。
+    (root / "backend/ipdb/_eval/monthly.py").write_text(
+        'lines += ["", "## 域名 / 网址 / 文件哈希的证据", "", *keyed_lines]\n',
+        encoding="utf-8")
+    (root / "backend/tests/eval/test_eval_keyed_monthly.py").write_text(
+        'assert "## 域名 / 网址 / 文件哈希的证据" in md\n', encoding="utf-8")
+    (root / "scripts/monthly_eval.sh").write_text(
+        '# 产物进月报「域名 / 网址 / 文件哈希的证据」节\n', encoding="utf-8")
     (root / "doc/MANUAL.zh-CN.md").write_text(
         '空态写「未查询到关联数据」;解析器未配置时明说。\n'
         '选择器:勾中一个源,这把 key 就能查它的所有类型;多组勾一次即可。\n'
+        '证据只来自带域名 / URL / 哈希行的源(现在 ThreatFox、tweetfeed、URLhaus、'
+        'ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware 十一个；'
+        '七家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行),各自的 IP 证据一点没变。\n'
+        '#1447 属性通道:芯片显示「域名注册日」;注册日来自每日新注册的域名清单;详情面板在「域名属性」区块显示。\n'
         + ccs.ZH_REDLINE + '\n', encoding="utf-8")
     (root / "doc/MANUAL.md").write_text(
         'empty state says "No related data found"; "Resolver not configured" is stated.\n'
         'picker: picking a source lets this key query every type it provides; one check covers them all.\n'
+        'Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, '
+        'tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt and aprensec_malware, phishing_database, smet_nrd — '
+        'none of the seven carries IP rows: netapi_domains and spamdomains only domain rows); their IP evidence is unchanged.\n'
+        '#1447 attribute channel: domain_reg_date (Registered). The registration date comes from a newly '
+        'registered domain list. It says how new the domain is; it is not an accusation. The expanded detail panel '
+        'shows it in a dedicated "Domain attributes" block, with the source on hover.\n'
         + ccs.EN_REDLINE + '\n', encoding="utf-8")
     # #1007 红线组的夹具(规范侧 doc/CONTEXT.md / README.md + zh 镜像
     # README.zh-CN.md;句原文与真仓一字不改)。

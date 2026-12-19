@@ -186,6 +186,24 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "OpsPendingSection.test.tsx 后果句断言片段须仍是现 en 文案的子串"},
         ],
     },
+    # 月报「域名 / 网址 / 文件哈希的证据」节标题(#1475,#1030 命名裁决落地):
+    # 同一标题在 monthly.py(生成)、test_eval_keyed_monthly.py(落位断言)、
+    # monthly_eval.sh(注释点名)三处各写一份,改一处漏多处 → 登记防漂。
+    {
+        "id": "monthly-keyed-evidence-heading",
+        "why": "#1475:月报节标题改词后三处各写一份,登记防漂",
+        "canonical": {"path": "backend/ipdb/_eval/monthly.py",
+                      "literal": "## 域名 / 网址 / 文件哈希的证据",
+                      "text": "## 域名 / 网址 / 文件哈希的证据"},
+        "mirrors": [
+            {"path": "backend/tests/eval/test_eval_keyed_monthly.py", "policy": "literal",
+             "text": "## 域名 / 网址 / 文件哈希的证据",
+             "fix": "test_eval_keyed_monthly.py 的节标题落位断言须引用现标题(旧词「键证据」已退役,见 GLOSSARY 改名对照)"},
+            {"path": "scripts/monthly_eval.sh", "policy": "literal",
+             "text": "域名 / 网址 / 文件哈希的证据",
+             "fix": "monthly_eval.sh 注释点名的节标题须与新标题一致"},
+        ],
+    },
     # 400 文案:#1175 P2(65f3a5097)把 csv.Error 的 400 从「字段超长」特例改
     # 通用说法,main.py 与 test_main_routes.py 措辞同步过一轮;登记防回退特例说法。
     {
@@ -390,6 +408,73 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "frontend/src/pages/__tests__/opsReport.test.ts",
              "policy": "literal", "text": "存在性+独占率宿主复算全符",
              "fix": "opsReport 测试断言须随 gates.mjs 现行文案(#1445)"},
+        ],
+    },
+    # 带键源名单句(#1450 评审 P1-1):MANUAL 双语「带域名 / URL / 哈希行的
+    # 源」句——中文漏改(仍五个、英文已六个)两道门都没抓到。双语各一组:
+    # literal 策略的镜像点名短语必须仍是规范现文案子串,跨语种两串不同文
+    # 塞同一组会成空 check(2026-12-19 实踩),所以 zh/en 各自一组存在性
+    # 钉；新带键源进名单时双语两句必须一起改(两闸同时红)。
+    {
+        "id": "keyed-roster-sentence-zh",
+        "why": "#1450 评审 P1-1:带键源名单句 zh 漏改(五/六不一致)登记防漂",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": "七家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行",
+                      "text": "七家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行"},
+        "mirrors": [],
+    },
+    {
+        "id": "keyed-roster-sentence-en",
+        "why": "#1450 评审 P1-1:带键源名单句 en 落点登记防漂(同 zh 组一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": "none of the seven carries IP rows: netapi_domains and spamdomains only domain rows",
+                      "text": "none of the seven carries IP rows: netapi_domains and spamdomains only domain rows"},
+        "mirrors": [],
+    },
+    # #1447 非 IP 属性通道:芯片文案「域名注册日/Registered」——same-key 到
+    # en.json;assetChips.test.ts 用 canonical-each(zh 词表值在镜像注释里,
+    # en 值在 LABELS 表);手册两语「属性与短路」节各转述一处。
+    {
+        "id": "attr-domain-reg-date-chip",
+        "why": "#1447:属性槽芯片文案定稿「域名注册日/Registered」,防槽名/措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "asset.domain_reg_date"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "asset.domain_reg_date"},
+            {"path": "frontend/src/components/__tests__/assetChips.test.ts",
+             "policy": "canonical-each",
+             "fix": "assetChips.test.ts 文本集合须仍出现两个语种的现芯片文案(zh 在 #1447 注释,en 在 LABELS)"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册「属性与短路」节转述句需含现芯片文案关键短语"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册「Attributes & short-circuits」节需引用现芯片文案"},
+        ],
+    },
+    # #1447 详情面板说明句:「属性不是指控」说在明面(裁决 R2);en 手册逐字引用
+    # 现文案(canonical-text from en),zh 手册转述关键短语。
+    {
+        "id": "attr-domain-reg-note",
+        "why": "#1447:属性区块说明句定稿,防「属性≠指控」措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "result.observable.domainAttrsNote"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "result.observable.domainAttrsNote"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册转述句需含现说明句关键短语(注册日来自);P1-1(review-1473)定稿句「每日新注册的域名」不含退役词子串「注册域」,不再需要 chars 截短"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册需逐字引用现 en 说明句"},
+        ],
+    },
+    # #1447 详情区块标题「域名属性 / Domain attributes」(P3-1,review-1473):
+    # 落两份词典、面板测试、手册两语、CHANGELOG,按「新的多处落点登记」入表。
+    {
+        "id": "attr-domain-title",
+        "why": "#1447:详情区块标题定稿「域名属性/Domain attributes」,防区块名漂",
+        "canonical": {"path": ZH_LOCALE, "key": "result.observable.domainAttrsTitle"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "result.observable.domainAttrsTitle"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册「属性与短路」节转述句需含现区块标题「域名属性」"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册需逐字引用现 en 区块标题"},
         ],
     },
 ]

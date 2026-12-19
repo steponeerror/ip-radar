@@ -22,7 +22,7 @@ IP 侧的四输入在带键候选上这样取:
   「域名 / URL / 文件哈希的查询(非 IP 键空间)」那一行。`--demand` 的两个队列(fleet + random)
   都是纯 IP,没有带键需求读数——这是已知缺口,不另造(「随机域名」队列造不出合理的中性样本)。
 - **池子现状** = `cd backend && python -m ipdb._eval --keyed-scorecard`(逐源 × 键类型:
-  键数、重合矩阵、独占率、良性清单命中、对账状态)。
+  不同条目数、重合矩阵、独占率、良性清单命中、对账状态)。
 - **候选文件实测** = `cd backend && python -m ipdb._eval --keyed-overlap <feed-file>`
   (采样候选键、逐池源报已覆盖数;固定种子 + 已知阳性对照内建)。
 - **见证读数 / 名册** = `cd backend && python -m ipdb._registry --roster` 抽带键源行,

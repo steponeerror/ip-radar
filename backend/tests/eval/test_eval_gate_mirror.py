@@ -292,7 +292,7 @@ def test_measurement_alignment_candidate_exempt_passes(tmp_path):
     make_ptr(data, "a.txt.lmdb.ptr", "22")
     make_ptr(data, "newsrc.lmdb.ptr", "5")           # 候选 v4 新 ptr
     make_ptr(data, "newsrc.v6.lmdb.ptr", "5")        # 候选 v6 同族豁免
-    make_ptr(data, "newsrc.jsonl.strkeys.lmdb.ptr", "5")  # 候选带键源键库族(#990)
+    make_ptr(data, "newsrc.jsonl.strkeys.lmdb.ptr", "5")  # 候选带域名 / 网址 / 哈希的源键库族(#990)
     r = check_measurement_alignment(data, {"a.txt.lmdb.ptr": "22"}, "newsrc")
     assert r["aligned"] is True
     assert "1" in r["detail"]                        # 计数只含比对源(候选不计)

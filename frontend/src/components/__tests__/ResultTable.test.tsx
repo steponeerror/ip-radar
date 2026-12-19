@@ -1838,3 +1838,26 @@ describe("混合类型比较 (#1320,#1308 尾巴 P2-3)", () => {
     expect(th).toHaveAttribute("aria-sort", "descending");
   });
 });
+
+// P2-1(review-1473):#1447 属性槽的芯片出现在结果表行里(设计稿 §4「前端
+// (PR B)」:结果表:新槽的芯片出现在行里)。行芯片与详情面板走同一构造器
+// assetChips;悬停 title = 来源名。#678 F1a 起 ResultTable 收非 IP 行。
+describe("ResultTable observable row asset chips (#1447)", () => {
+  const domainResult: ObservableResult = {
+    key: "example.com",
+    key_type: "domain",
+    raw: "example.com",
+    classifications: {},
+    attributes: { domain_reg_date: [{ source: "smet_nrd", value: "2026-12-19" }] },
+    error: null,
+  };
+
+  it("domain row with domain_reg_date shows Registered chip with the date in the tags column; hover title is the source", () => {
+    renderWithI18n(<ResultTable results={[domainResult]} />);
+    const chip = screen.getByText("Registered");
+    expect(chip).toBeInTheDocument();
+    expect(screen.getByText("2026-12-19")).toBeInTheDocument();
+    // 悬停来源名:AssetChip 渲染成带 title 的元素(detail = 来源)
+    expect(chip.closest("[title]")).toHaveAttribute("title", "smet_nrd");
+  });
+});

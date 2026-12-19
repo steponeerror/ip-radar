@@ -36,6 +36,20 @@ function lineOf(text: string, index: number): number {
 }
 
 describe("i18n: 源码里 t(\"字面量\") 的键都在两份 locale 里(#818)", () => {
+  it("#1447 属性通道新键在两个语种都在", () => {
+    const en = JSON.parse(readFileSync(join(SRC, "i18n/locales/en.json"), "utf8")) as Record<string, string>;
+    const zhCN = JSON.parse(readFileSync(join(SRC, "i18n/locales/zh-CN.json"), "utf8")) as Record<string, string>;
+    const keys = [
+      "asset.domain_reg_date",
+      "result.observable.domainAttrsTitle",
+      "result.observable.domainAttrsNote",
+    ];
+    for (const key of keys) {
+      expect(en[key], `en.json 缺 ${key}`).toBeTruthy();
+      expect(zhCN[key], `zh-CN.json 缺 ${key}`).toBeTruthy();
+    }
+  });
+
   it("每个字面量键在 en.json 和 zh-CN.json 都存在;缺的列出 键名 @ 文件:行", () => {
     const en = JSON.parse(readFileSync(join(SRC, "i18n/locales/en.json"), "utf8")) as Record<string, string>;
     const zhCN = JSON.parse(readFileSync(join(SRC, "i18n/locales/zh-CN.json"), "utf8")) as Record<string, string>;

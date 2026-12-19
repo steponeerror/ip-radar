@@ -184,7 +184,7 @@ test("collectPinLocations(#1075 步骤 5):真仓钉数现找,行号与值和冻�
   assert.equal(byWhat["meta.heldout 钉"].value, splitMeta.heldout, "meta.heldout=split meta heldout");
   assert.equal(byWhat["critic 针数钉"].value, splitMeta.total, "criticProbe.total=split meta total");
   assert.ok(byWhat["EFU_BASELINE 钉"].value > 0, "EFU_BASELINE 在场");
-  assert.equal(byWhat["发现冒烟计数钉"].value, splitMeta.rosterTotal, "发现冒烟计数=rosterTotal");
+  assert.equal(byWhat["发现冒烟计数钉"].value, splitMeta.rosterTotal, "发现冒烟计数=rosterTotal(#1449 phishunt 接入重冻 82→83)");
   assert.ok(byWhat["OLD_CATEGORIES 快照行数"].value > 0, "OLD_CATEGORIES 块行数在场");
   // 行号现算:拿真文件按行号核对内容确实含钉形
   const splitSrc = read("ops/agent-v2/tests/rrsi-split.test.mjs").split("\n");

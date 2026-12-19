@@ -114,7 +114,7 @@ def test_key_sentinel_cli_run_seed_overrides_default(
     assert "seed=1234" in capsys.readouterr().out   # 显式种子覆盖缺省 20261018
 
 
-# ── 混合带键源(#1057): IP 腿 + 查询对象腿两腿都跑 ─────────────
+# ── 混合带域名 / 网址 / 哈希的源(#1057): IP 腿 + 查询对象腿两腿都跑 ─────────────
 
 IPS30 = [f"10.200.0.{i}" for i in range(1, 31)]
 
@@ -130,7 +130,7 @@ KEYS_MIXED = ([f"host{i:02d}.example" for i in range(10)]
 
 
 class _FakeMixedSource:
-    """混合带键源替身(ip_rows=True + has_keys=True): IP 腿从 _path 原始
+    """混合带域名 / 网址 / 哈希的源替身(ip_rows=True + has_keys=True): IP 腿从 _path 原始
     文件采样,查询对象腿从 harvest_keys 采样。"""
 
     name = "mixedcand"
@@ -391,7 +391,7 @@ def test_mixed_sentinel_cli_run_seed_controls_both_legs(
 def test_real_registry_exposes_lookup_key(tmp_path, monkeypatch):
     """#1057:真注册表 namespace 必须带 lookup_key —— #1071 的 CLI 测试
     全换假注册表、真跑只走过 IP 腿的 threatfox,没撞到这条线;真跑任何
-    带键源的 --sentinel 都会炸 AttributeError。"""
+    带域名 / 网址 / 哈希的源的 --sentinel 都会炸 AttributeError。"""
     _gate_env(tmp_path, monkeypatch)
     ns = M._real_registry()
     assert hasattr(ns, "lookup_key") and callable(ns.lookup_key)
