@@ -205,7 +205,7 @@ def test_reviewed_sources_declare_filter():
 
 
 def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
-    """开关打开面 = 恰好这十七个源:事故源(#514 评审建议立,#531 起
+    """开关打开面 = 恰好这十八个源:事故源(#514 评审建议立,#531 起
     其余存量源显式 False 钉行为不变)+ voipbl(#642,2026-11-29 接入)
     + ciarm(#641,2026-11-29 预防性翻开——当日本地快照里名单 ∩ curated = 0,
     不是事故源)+ maltrail_mass_scanner(#685,2026-11-30 接入,#531 新源
@@ -217,7 +217,8 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     208.67.222.222 误列,金标锚误报同形 8 起的最新一起)
     + offensive_agency(#1350,2026-12-18 接入,#531 新源默认开,当日 kept
     6,771 址 ∩ curated = 0)
-    + sgitf_ai_agents(#1457,2026-12-19 接入,#531 新源默认开;无 IP 面 no-op):
+    + phishing_database(#1452,2026-12-19 接入,#531 新源默认开;无 IP 行,
+    开关惰性):
     哪个源没过评审就打开开关
     (多出一个名字)、或十七个里哪个声明被删,都在这里红。新增事故源
     接入或翻开存量源时先改这里。ziyadnz(2026-10-18 初代事故源)随
@@ -227,7 +228,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     got = {s.name for s in reg._discover_sources(tmp_path)
            if getattr(s, "infra_noise_filter", False) is True}
     assert got == {
-        "myip_ms", "cps_collected_iocs",
+        "phishing_database", "myip_ms", "cps_collected_iocs",
         "tweetfeed", "dataplane", "honeypot_fyi",
         "reportedip", "gorkemgun_sgb_blocklist", "otx",
         "nerd_medconf", "voipbl", "ciarm",
@@ -235,8 +236,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "netlas_free_iocs",  # #1177 (2026-12-16)
         "otx_subscribed",    # #1222 (2026-12-16)
         "offensive_agency",  # #1350 (2026-12-18)
-        "sgitf_ai_agents",   # #1457 (2026-12-19,新源默认开;纯域名键无 IP 面,
-                             # 开关对本源是 no-op,任务书显式声明 True)
+        "loldrivers",        # #1451 (2026-12-19) #531 新源默认开,纯键源无 IP 行无物可滤
     }
 
 
