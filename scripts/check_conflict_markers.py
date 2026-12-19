@@ -59,8 +59,9 @@ def _is_test_fixture(name: str) -> bool:
 
 
 def collect_files(repo: Path) -> list[Path]:
-    """仓库根 → 跟踪文件清单(git ls-files;git 不可用时回退 os.walk,
-    同一套排除规则——测试里的临时目录不是 git 仓,走回退腿)。"""
+    """仓库根 → 跟踪文件清单(git ls-files;git 退非零时回退 os.walk——
+    git 二进制本身缺失是抛 FileNotFoundError 不回退;同一套排除规则,
+    测试里的临时目录不是 git 仓,走回退腿)。"""
     r = subprocess.run(["git", "ls-files", "-z"], cwd=repo,
                        capture_output=True)
     if r.returncode == 0:

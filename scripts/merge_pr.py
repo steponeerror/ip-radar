@@ -162,7 +162,7 @@ def decide(pr: dict, behind: bool | None = None) -> tuple[str, str]:
     """
     state = pr.get("state")
     if state == "MERGED":
-        return CAT_MERGED, "PR 已合并,直接拉取主检出并过结构闸"
+        return CAT_MERGED, "PR 已合并,直接拉取主检出并过结构闸与冲突标记补查"
     if state != "OPEN":
         return CAT_FAIL, f"state={state},不可合"
     bad_state = pr.get("mergeStateStatus")
@@ -396,7 +396,7 @@ def main() -> int:
 
 
 def _merged_pull(main_checkout: Path) -> int:
-    """PR 已合并的复查出口:主检出 ff 拉取 + 结构闸。"""
+    """PR 已合并的复查出口:主检出 ff 拉取 + 结构闸 + 冲突标记补查。"""
     # 二审 P2-4:与合并腿共用主检出在 master 的校验
     if not _ensure_main_on_master(main_checkout):
         return 1
