@@ -20,13 +20,16 @@ ioc_id 等),输出是 `ipdb._eval.key_verdicts.append` 可直接吃的形状 1
   对不上的行直接报错退出,不硬塞(宁少算,勿多算)。
 - evidence_link → references(仅收 http(s) 链接,没有就空列表)
 - reference_link_opened → reference_opened
-- ctype_ok / human_ctype / basis 样本件没有 → None/空(不编)
+- ctype_ok / human_ctype 样本件没有 → None/空(不编);basis 缺省 None
+  (样本件没有,不编),例外见下面的 BASIS_OVERRIDES
 - pilot 缺省 True(试核批,不进主读数);--no-pilot 关掉
+
+judge / delegated 不是脚本映射的,在 append 时由操作者给
+(见 ipdb._eval.key_verdicts.append 的签名);脚本只校验:全批
+adjudicator 唯一且 owner_reviewed 全 false,否则报错退出。
 
 用法:
     python backend/scripts/convert_e0_key_verdicts.py <样本件.jsonl> <批次.json>
-入仓(裁决 judge 取样本件 adjudicator,delegated=True 带授权依据):
-    见 ipdb._eval.key_verdicts.append 的签名。
 """
 
 from __future__ import annotations
@@ -50,6 +53,15 @@ DEAD_HINTS = ("打不开", "反爬", "超时")
 # 「同上」= 该行 verdict_reason 明写沿用上一行,继承上一行的归类
 # (样本件原文本意,不是编);上一行不是存疑或没归类则报错。
 SAME_AS_PREV_PREFIX = "同上"
+
+# basis 显式覆盖表(评审 #1424 P2-2、主会话按 Q18/Q33 裁:出处以外的
+# 办法必须记 basis)。第 9 行 meet-google776846673678.pages.dev 的结论
+# 不是来自参考链接——原件 verdict_reason 原文:「参考链接只给 urlscan
+# 根路径(无证据),靠 urlscan 搜索 API」,即依据是核对人自己的查询。
+# 其余行不进表,basis 保持 null(依据就是出处链接本身,只是打不开)。
+BASIS_OVERRIDES = {
+    "meet-google776846673678.pages.dev": ["own_lookup"],
+}
 
 
 def map_row(raw: dict, *, pilot: bool = True, prev: dict | None = None) -> dict:
@@ -81,7 +93,8 @@ def map_row(raw: dict, *, pilot: bool = True, prev: dict | None = None) -> dict:
                 f"{key}: verdict_reason 对不上任何 undetermined_reason, "
                 f"停下回报,不硬塞: {text!r}")
     link = raw.get("evidence_link")
-    references = [link] if isinstance(link, str) and link.startswith("http") else []
+    references = [link] if isinstance(link, str) \
+        and link.startswith(("http://", "https://")) else []
     return {
         "key": key,
         "kind": kind,
@@ -93,7 +106,7 @@ def map_row(raw: dict, *, pilot: bool = True, prev: dict | None = None) -> dict:
         "ctype_ok": None,
         "human_ctype": "",
         "undetermined_reason": reason,
-        "basis": None,
+        "basis": BASIS_OVERRIDES.get(key),
         "references": references,
         "reference_opened": bool(raw.get("reference_link_opened")),
     }
@@ -106,18 +119,31 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-pilot", action="store_true",
                     help="不标试核批(缺省 pilot=true)")
     args = ap.parse_args(argv)
-    rows = []
+    raws = []
     for i, line in enumerate(
             Path(args.sample).read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
         try:
-            row = map_row(json.loads(line), pilot=not args.no_pilot,
-                          prev=rows[-1] if rows else None)
-            rows.append(row)
-        except (ValueError, json.JSONDecodeError) as exc:
+            raws.append(json.loads(line))
+        except json.JSONDecodeError as exc:
             print(f"样本件第 {i} 行: {exc}", file=sys.stderr)
             return 2
+    # judge/delegated 由操作者在 append 时给;脚本校验的前提是本批
+    # 裁决人同一、全部未经所有者亲核(评审 #1424 P3-1),不满足即拒。
+    adjudicators = {r.get("adjudicator") for r in raws}
+    if len(adjudicators) != 1 or None in adjudicators:
+        print(f"全批 adjudicator 必须唯一,实际: {sorted(map(str, adjudicators))}",
+              file=sys.stderr)
+        return 2
+    if any(r.get("owner_reviewed") is not False for r in raws):
+        print("存在 owner_reviewed 不为 false 的行,本脚本不收", file=sys.stderr)
+        return 2
+    rows = []
+    for raw in raws:
+        row = map_row(raw, pilot=not args.no_pilot,
+                      prev=rows[-1] if rows else None)
+        rows.append(row)
     Path(args.out).write_text(
         json.dumps(rows, ensure_ascii=False, indent=1) + "\n",
         encoding="utf-8")

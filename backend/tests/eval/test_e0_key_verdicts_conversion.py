@@ -13,6 +13,7 @@ md5 一致(537010b5a130f4ad4b88d5c9248a7ea7,逐字节拷贝);表驱动的
 - 对不上枚举的行(map_row)报错退出,不硬塞。
 """
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -42,6 +43,12 @@ EXPECTED = {
     "api.videodriverzone.cloud": ("存疑", "undetermined", "reference_irrelevant", 1, True),
 }
 
+# basis 期望(评审 #1424 P2-2,主会话按 Q18/Q33 裁):第 9 行依据是
+# own lookup(urlscan 搜索 API),原件参考链接无证据;其余行依据就是
+# 出处链接本身(只是打不开),basis 保持 None。
+EXPECTED_BASIS = dict.fromkeys(EXPECTED, None)
+EXPECTED_BASIS["meet-google776846673678.pages.dev"] = ["own_lookup"]
+
 
 def _raw_rows():
     return [json.loads(l) for l in FIXTURE.read_text(encoding="utf-8").splitlines()
@@ -50,6 +57,9 @@ def _raw_rows():
 
 def test_sample_fixture_ten_rows_md5_documented():
     assert len(_raw_rows()) == 10
+    # 逐字节拷贝的直证(评审 #1424 P3-2):与文档仓原始裁决件同 md5
+    assert hashlib.md5(FIXTURE.read_bytes()).hexdigest() == \
+        "537010b5a130f4ad4b88d5c9248a7ea7"
 
 
 def test_map_row_matches_table_row_by_row():
@@ -64,7 +74,8 @@ def test_map_row_matches_table_row_by_row():
         assert row["batch"] == raw["sampling_batch"] == "e0-20261218-seed20261218"
         assert row["frame"] is None          # 样本件没有 frame,不编
         assert row["pilot"] is True
-        assert row["ctype_ok"] is None and row["basis"] is None  # 不编
+        assert row["ctype_ok"] is None                       # 不编
+        assert row["basis"] == EXPECTED_BASIS[raw["key"]]
         assert row["undetermined_reason"] == reason, raw["key"]
         assert row["verdict"] != "malicious" or row["undetermined_reason"] is None
         assert row["references"] == [raw["evidence_link"]]
@@ -150,3 +161,9 @@ def test_committed_verdicts_file_has_exactly_the_ten_e0_rows():
         assert r["supersedes"] is None
         assert r["delegated"] is True
         assert r["judge"] == "代理 arch-explorer"
+    # 入仓行与转换结果逐字段比对(评审 #1424 P2-1):按 schema 的人填/
+    # 抽样字段全集,read_latest() 每行 == _convert_rows() 同键行
+    converted = {r["key"]: r for r in _convert_rows()}
+    for key, row in latest.items():
+        for f in (*kv._SAMPLING_FIELDS, *kv._HUMAN_FIELDS):
+            assert row.get(f) == converted[key].get(f), (key, f)
