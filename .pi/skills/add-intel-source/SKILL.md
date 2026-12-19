@@ -127,10 +127,9 @@ If the feed fails this gate, STOP — do not implement; tell the user the feed a
    `--sentinel` 对同时产出 IP 行与域名 / URL / 文件哈希行的源,已同时抽 20 个 IP 与 20 个查询
    对象回查。只带域名 / URL / 文件哈希、不带 IP 行的源,接入关今天评不了,PR 里写明并请所有者裁。
 
-合入之后,除了测试与门,还有**五处要手工登记**(自动纳入面见下),逐处清单在
+合入之后,除了测试与门,还有**五处要手工登记**。逐处清单与哪些自动纳入,见
 `references/keyed-source-checklist.md` 的「合入后要手工登记的五处」一节——漏一处,评估读数或
-文档门就静默缺一块。哪些自动纳入、哪些要手工登记,见 `references/keyed-source-checklist.md`
-的「合入后要手工登记的五处」一节开头。
+文档门就静默缺一块。
 
 ### Per-field routing — the three-way rule + Evidence tiers
 
