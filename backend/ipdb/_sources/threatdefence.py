@@ -69,7 +69,8 @@ carry 0 IP-shaped values — skipping them loses no IP, 逐值核过):
           prefix check; mismatch → ``hash-algo-mismatch``, 宁少算)
     string / file_path / user_agent / file_name / uri_string /
     docker_image / port / favicon_mmh3 / http_header / account_name
-          (1,438 rows) → skipped and counted (``type:<value>``)
+          (1,516 rows; #1456 review P3-1 correction, was 1,438) →
+          skipped and counted (``type:<value>``)
 
 Evidence mapping (one segment shared by the IP pass and the key pass):
 ``first_seen = reported``; ``native_categories = [framework verbatim]``
@@ -84,10 +85,11 @@ exposed instances — that tag is the threatfox-AI / offensive_agency
 line), no ``extra.native_type``.
 
 Registry declarations: ``derived = True`` + ``provenance_tier = "C"`` —
-of the 431 collected rows, ~211 quote other research institutions and
-vendors and ~107 quote FBI FLASH; ThreatDefence's own (~113, read-from-
-source-code rows) are about a quarter, so the source sits at aggregator
-tier C (wave-2 question #8, recommendation adopted). Consequence: no
+of the 431 candidate IP/domain/URL rows (283 + 90 + 58), 375 land in
+the store after shared-service skipping (#1456 review P1-1); ~211 of the
+candidates quote other research institutions and vendors and ~107 quote
+FBI FLASH; ThreatDefence's own (~113, read-from-source-code rows) are
+about a quarter, so the source sits at aggregator tier C (wave-2 question #8, recommendation adopted). Consequence: no
 corroboration vote (echo with artex_ioc_feed — measured 2026-12-19: 57 of
 283 IPs, 10 of 90 domains, 1 of 69 hashes overlap — is thereby muted
 without a ``republishes`` claim; the two aggregators independently cite
@@ -127,6 +129,10 @@ _CTYPE_MALWARE = "malware"
 # 主机等于表项,或以「.表项」结尾(父域后缀匹配,任务书口径)。
 # 维护纪律:只收实测到的主机,新主机出现时按计数与 context 原文补;
 # 原始 CSV 永不改写(排除可逆:名单在此,收回即改一行)。
+# 命名辨析(#1456 评审 P3-3):与本源 imports 的
+# _shared_infra.SHARED_SERVICE_HOSTS 同名异义——那份是 codelake 的
+# 「工具自家后端」表、整串相等匹配;本表是第三方共享服务、父域后缀
+# 匹配。两份名单合源后应统一到一处或改名(挂账,见工作日志)。
 _SHARED_SERVICE_HOSTS = frozenset({
     # 模型 API / 推理网关
     "api.anthropic.com",
@@ -387,6 +393,9 @@ class ThreatdefenceSource(Source):
                 if domain_key is not None:
                     yield domain_key, ev      # 同一份证据,第二个键
                 else:
+                    # 已知口径偏差(#1456 评审 P3-5):URL 键已 accepted 又
+                    # 计一次 domain-rejected,rows= 会比行数多 1;当前数据
+                    # 未触发(164+1853=2017;P1-1 修后 161+1856=2017)。
                     reasons["domain-rejected"] += 1
             elif typ in ("sha256", "md5"):
                 key = normalize_hash(value)
