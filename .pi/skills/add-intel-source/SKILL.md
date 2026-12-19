@@ -105,7 +105,7 @@ If the feed fails this gate, STOP — do not implement; tell the user the feed a
    `harvest()` 里被跳过,不报错、不留痕。带键源还必须声明 `key_types` 类属性:取值是
    domain / url / hash 的**子集**,顺序固定 domain → url → hash(与
    `KEY_TYPES`,`backend/ipdb/_source_state.py` 同一张闭集)。声明在类创建处 fail-loud:
-   `has_keys=True` 而缺 `key_types`、声明了 `key_types` 却没有键库、取值越界、乱序,
+   `has_keys=True` 而缺 `key_types`、声明了 `key_types` 却没建证据索引、取值越界、乱序,
    都直接 TypeError(守卫测试
    `backend/tests/core/test_keyed_only_sources.py` 的
    `test_has_keys_requires_key_types_declaration` / `test_ip_rows_false_requires_has_keys`);

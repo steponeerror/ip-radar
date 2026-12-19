@@ -44,7 +44,7 @@ IP 侧的四输入在带键候选上这样取:
 (roster + 分类映射),再照下面的行走普查;别照抄表里的源数。「不适用」= 描述主机或
 网络行为、拿这个键当查询对象说不通的词表类型,不算缺口、不找源。
 
-**域名键**(快照 5 源:netapi_domains / threatfox / tweetfeed / urlhaus / ransomware_live)
+**域名**(快照 5 源:netapi_domains / threatfox / tweetfeed / urlhaus / ransomware_live)
 
 | 分类法行 | 现在谁能答(2026-12-19) | 普查动作 |
 |---|---|---|
@@ -54,13 +54,13 @@ IP 侧的四输入在带键候选上这样取:
 | 声誉与恶意 — ddos / blacklist / offensive-ai-agent | 各单源(tweetfeed / ransomware_live / threatfox) | 找第二票 |
 | 声誉与恶意 — spam / abuse-reports | 零源且适用 | 找源 |
 | 时间动态 — 首见末见 | 有(各源自带) | 不单独找 |
-| 时间动态 — 新注册域名 | 零源 | 找批量源 |
+| 时间动态 — 新注册(nrd) | 零源 | 找批量源 |
 | 解析与关系 | 本机自产(Unbound 每日轮、主域名/家族反查),非源;外部源自带关系算加分 | 不找源 |
 | 基础设施角色(托管商/CDN/DNS 提供商/TLD 标签) | 零源(源里带了就算) | 找带标签的批量源 |
 | 注册与所有权(区文件/注册局批量) | 零源 | 找批量源;找不到记 `doc/NEEDS.md` |
 | 不适用 | scanner / brute-force / proxy / tor / dns / ntp / vulnerable-system / misconfiguration | 不找源 |
 
-**URL 键**(快照 4 源:threatfox / tweetfeed / urlhaus / ransomware_live;netapi_domains 纯域名)
+**URL**(快照 4 源:threatfox / tweetfeed / urlhaus / ransomware_live;netapi_domains 纯域名)
 
 | 分类法行 | 现在谁能答(2026-12-19) | 普查动作 |
 |---|---|---|
@@ -69,7 +69,7 @@ IP 侧的四输入在带键候选上这样取:
 | 按用途归类(落地页/载荷/利用页/跟踪器) | 现靠各源自有标签;urlhaus 941,001 条 tag(546 种)、tweetfeed 32,631 条话题标签(59 种)落 `other` | 找带清晰用途列的源,或给现有源标签补映射——两者都算「已覆盖维度上的质量提升」 |
 | 不适用 | 同域名那 8 类 | 不找源 |
 
-**哈希键**(快照 3 源:threatfox / tweetfeed / ransomware_live;不打分,只出结论 恶意/未发现/良性)
+**文件哈希**(快照 3 源:threatfox / tweetfeed / ransomware_live;不打分,只出结论 恶意/未发现/良性)
 
 | 分类法行 | 现在谁能答(2026-12-19) | 普查动作 |
 |---|---|---|
@@ -90,7 +90,7 @@ IP 侧的四输入在带键候选上这样取:
 
 带键这边已知的出版方类型,当起点不当代替普查:**abuse.ch 系**、**各国 CERT 导出**、
 **MISP 社区**、**DNS 防火墙 / 聚合型域名列表**、**钓鱼源**、**恶意软件样本哈希源**、
-**新注册域名与区文件**、**榜单**。列在这里**不等于免检**——每个候选照常过门、照常
+**新注册(nrd)与区文件**、**榜单**。列在这里**不等于免检**——每个候选照常过门、照常
 打分(2026-09-05 转来的线索 openphish / phishtank 同此;zoneh / calidog 已因「无批量面」REJECT)。
 
 具体关键词组合属于每轮带日期的调研件,不写进技能;每轮把当轮词表记进该轮报告。
@@ -138,7 +138,7 @@ MalwareBazaar 照此先例走)。
 `key_types` 声明同一拼写、同一顺序(domain → url → hash);纯 IP 候选写 `ip`。
 
 **Coverage target** 在带键候选写三元的乘积:「键类型 × 分类法行 × (开零源格 / 补第二票 /
-质量提升)」——例如「domain × 新注册域名 × 开零源格」。
+质量提升)」——例如「domain × 新注册(nrd) × 开零源格」。
 
 ## 7. 上一轮(#1011)怎么用
 
