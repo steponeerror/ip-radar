@@ -213,6 +213,14 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     expect(CSV_ATTRIBUTION.offensive_agency).toEqual({ name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" });
   });
 
+  it("CSV_ATTRIBUTION ships with the threatcluster entry including licenseKey (#1459 评审 P2-6)", () => {
+    expect(CSV_ATTRIBUTION.threatcluster).toEqual({
+      name: "ThreatCluster",
+      url: "https://threatcluster.io",
+      licenseKey: "sources.detail.attributionLicenseThreatcluster",
+    });
+  });
+
   it("domain rows carrying netapi_domains evidence get the NetAPI attribution line (#1069)", () => {
     const obs: ObservableResult = {
       ...obsSample,
