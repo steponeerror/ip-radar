@@ -18,6 +18,12 @@ date** — never derived from the download or query clock (证据永不灭失:
 closed-day files never change upstream, so the statement stays true
 after any rebuild).
 
+Freshness edge (P3-4, fact-pack): the newest file in the window can
+still be the rolling value of the just-opened UTC day for a few hours
+past 00:00 UTC (upstream does not reset at midnight; the new day's
+first update lands hours later). The next daily round re-pulls the
+finalized file — eventually consistent, delay at most 24 h.
+
 This source is **attributes only, no accusations** (asset abstention,
 ADR 0001 spelling): ``harvest()`` yields nothing, ``harvest_keys()``
 yields one ``(domain, Evidence(verdict="", domain_reg_date=<file
@@ -133,12 +139,18 @@ class SmetNrdSource(Source):
         # 主机锁组与考题 url 面都靠它)。
         return urlparse(_DATA_BASE).hostname
 
-    def __init__(self, data_dir, *, today: datetime | None = None):
-        """today:窗口锚点注入(仅测试用;缺省 = 真实 UTC 时钟)。生产路径
-        零影响,注册表发现只传 data_dir;测试不再 monkeypatch 私名
-        (patch 计数闸 #557:基线只降不升,CI --base-ref 守)。"""
+    def __init__(self, data_dir, *, today: datetime | None = None,
+                 request_gap_s: float | None = None):
+        """today:窗口锚点注入(仅测试用;缺省 = 真实 UTC 时钟);
+        request_gap_s:相邻请求间隔覆盖(仅测试用,测试传 0 免
+        monkeypatch time 模块本体 —— #1460 评审 P3-3;缺省 = 类常量
+        _REQUEST_GAP_S,生产路径零影响)。注册表发现只传 data_dir;
+        测试不再 monkeypatch 私名(patch 计数闸 #557:基线只降不升,
+        CI --base-ref 守)。"""
         super().__init__(data_dir)
         self._today = today
+        self._request_gap_s = _REQUEST_GAP_S if request_gap_s is None \
+            else request_gap_s
 
     def _window(self) -> list[str]:
         return _closed_days(self._today)
@@ -161,7 +173,7 @@ class SmetNrdSource(Source):
         for date in days:
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
-            time.sleep(_REQUEST_GAP_S)  # 每个逐日请求前隔 ≥2 秒(含 manifest 之后)
+            time.sleep(self._request_gap_s)  # 每个逐日请求前隔 ≥2 秒(含 manifest 之后)
             dest = self._path / f"{date}.txt"
             scratch = dest.with_name(dest.name + ".dl")
             try:
@@ -171,7 +183,7 @@ class SmetNrdSource(Source):
                         headers={"User-Agent": DEFAULT_USER_AGENT}),
                     what=f"{self.name}:{date}", token=token, log=logger)
                 self._validate_daily(scratch, date,
-                                     counts.get(date))
+                                     self._floor_for(date, counts))
                 scratch.replace(dest)   # 同目录原子落地(jp_mobile_carriers 同式)
                 logger.info(f"smet_nrd: downloaded {date}.txt")
             except CancelledError:
@@ -226,11 +238,13 @@ class SmetNrdSource(Source):
             scratch.unlink(missing_ok=True)
 
     @staticmethod
-    def _validate_daily(path: Path, date: str, expected: int | None) -> None:
-        """内容守卫(#1164 精神,任务书三条):①日期串必须逐字
-        YYYY-MM-DD;②文件非空;③行数 ≥ manifest count 的 95%(manifest
-        缺该日条目时本条缺岗,WARNING 由调用方已记)。不过 raise,旧文件
-        保留。行数口径 = 非空行数(harvest_keys 的计数口径)。"""
+    def _validate_daily(path: Path, date: str, floor: int | None) -> None:
+        """内容守卫(#1164 精神,任务书三条):①文件非空;②首行形状;
+        ③行数 ≥ manifest count 的 95%(floor,manifest 缺该日条目时
+        本条缺岗,WARNING 由调用方已记)。日期格式不在守卫序内 ——
+        生产路径的 date 只来自 _closed_days,格式由构造保证;这里的
+        YYYY-MM-DD 检查是防御性校验(#1460 评审 P3-1)。不过 raise,
+        旧文件保留。行数口径 = 非空行数(harvest_keys 的计数口径)。"""
         if not _DATE_RE.match(date):
             raise RuntimeError(f"{date}: date is not YYYY-MM-DD")
         rows = 0
@@ -248,11 +262,21 @@ class SmetNrdSource(Source):
         if normalize_domain(first) is None:
             raise RuntimeError(
                 f"{date}: first row is not a domain: {first[:80]!r}")
-        if expected is not None and rows < int(expected * _COUNT_FLOOR_RATIO):
+        if floor is not None and rows < floor:
             raise RuntimeError(
-                f"{date}: only {rows} rows (manifest count {expected}, "
-                f"floor {int(expected * _COUNT_FLOOR_RATIO)}) — "
+                f"{date}: only {rows} rows (manifest floor {floor}) — "
                 f"existing file kept")
+
+    def _floor_for(self, date: str,
+                   counts: dict[str, int] | None = None) -> int | None:
+        """manifest count × 95% 的行数地板(#1460 评审 P3-2:守卫逻辑
+        只此一份,下载层与收割层共用);counts 由调用方在循环外读一次
+        传入,收割层不再每轮重读盘。缺该日条目 → None(本条缺岗)。"""
+        if counts is None:
+            counts = self._manifest_counts_from_disk()
+        expected = counts.get(date)
+        return None if expected is None \
+            else int(expected * _COUNT_FLOOR_RATIO)
 
     def _prune_outside_window(self, days: list[str]) -> None:
         """窗口外的旧逐日档删掉(滚动窗;目录不无界增长)。manifest.json
@@ -296,6 +320,7 @@ class SmetNrdSource(Source):
         reasons: Counter[str] = Counter()
         rows = accepted = 0
         rejected_files = 0
+        counts = self._manifest_counts_from_disk()   # 循环外读一次(P3-2)
         for date in self._window():
             p = self._path / f"{date}.txt"
             if not p.exists():
@@ -311,17 +336,15 @@ class SmetNrdSource(Source):
                 reasons["empty-file"] += 1
                 logger.warning("smet_nrd: %s.txt empty — file rejected", date)
                 continue
-            expected = self._manifest_counts_from_disk().get(date)
-            if expected is not None and \
-                    len(lines) < int(expected * _COUNT_FLOOR_RATIO):
+            floor = self._floor_for(date, counts)
+            if floor is not None and len(lines) < floor:
                 # 比 manifest 地板矮很多(上轮下载截断留下的旧短文件):
                 # 整份拒收,不产证据(宁少算),下轮下载守卫换上新文件。
                 rejected_files += 1
                 reasons["short-file"] += 1
                 logger.warning(
-                    "smet_nrd: %s.txt has %d rows (manifest count %d, "
-                    "floor %d) — file rejected", date, len(lines), expected,
-                    int(expected * _COUNT_FLOOR_RATIO))
+                    "smet_nrd: %s.txt has %d rows (manifest floor %d) "
+                    "— file rejected", date, len(lines), floor)
                 continue
             for line in lines:
                 rows += 1

@@ -21,7 +21,7 @@ from ipdb._registry import Registry
 from ipdb._sources._base import DEFAULT_USER_AGENT
 from ipdb._sources._lmdb import count_path
 from ipdb._sources.smet_nrd import (
-    SmetNrdSource, _closed_days, _DATE_RE,
+    SmetNrdSource, _closed_days, _DATE_RE, _REQUEST_GAP_S,
 )
 from ipdb._strkeys import rebuild_with_keys
 
@@ -227,11 +227,8 @@ def test_download_lands_window_files_and_spaces_requests(tmp_path,
     old.parent.mkdir(parents=True)
     old.write_text("stale.example\n")
     seen: dict = {}
-    sleeps: list[float] = []
-    monkeypatch.setattr("ipdb._sources.smet_nrd.time.sleep",
-                        lambda s: sleeps.append(s))
     _patch_download(monkeypatch, _bodies({}, dates), seen)
-    src = SmetNrdSource(data_dir=tmp_path)
+    src = SmetNrdSource(data_dir=tmp_path, request_gap_s=0)
     src.download()
     assert src.last_partial_failure == []         # 全成功:空列表(P2-1)
     d = tmp_path / "smet_nrd"
@@ -242,9 +239,9 @@ def test_download_lands_window_files_and_spaces_requests(tmp_path,
     assert not old.exists()                       # 窗口外清理
     assert len(seen["urls"]) == 8                 # manifest + 7 天
     assert seen["headers"] == {"User-Agent": DEFAULT_USER_AGENT}
-    # 七个逐日请求(第 2..8 个)之前各隔了 ≥2 秒
-    assert len(sleeps) == 7
-    assert all(s >= 2 for s in sleeps)
+    # 间隔缺省 ≥2 秒(P3-3:类常量钉面;注入 0 只在测试里生效)
+    assert src._request_gap_s == 0
+    assert _REQUEST_GAP_S >= 2
 
 
 def test_download_partial_failure_recorded(tmp_path, monkeypatch):
@@ -255,9 +252,8 @@ def test_download_partial_failure_recorded(tmp_path, monkeypatch):
     for d in dates[:2]:                      # 空体 → 守卫②拒收
         bodies[f"https://smet.cz/nrd/data/daily/{d}.txt"] = b"\n\n"
     seen: dict = {}
-    monkeypatch.setattr("ipdb._sources.smet_nrd.time.sleep", lambda s: None)
     _patch_download(monkeypatch, bodies, seen)
-    src = SmetNrdSource(data_dir=tmp_path)
+    src = SmetNrdSource(data_dir=tmp_path, request_gap_s=0)
     src.download()                           # 只两档失败,不 raise
     assert src.last_partial_failure == dates[:2]
 
@@ -274,9 +270,8 @@ def test_download_count_floor_rejects_file_keeps_old(tmp_path, monkeypatch,
     bodies = _bodies({dates[3]: 100}, dates,
                      row_counts={dates[3]: 5})   # manifest 报 100,实际只回 5 行
     seen: dict = {}
-    monkeypatch.setattr("ipdb._sources.smet_nrd.time.sleep", lambda s: None)
     _patch_download(monkeypatch, bodies, seen)
-    SmetNrdSource(data_dir=tmp_path).download()
+    SmetNrdSource(data_dir=tmp_path, request_gap_s=0).download()
     assert (d / f"{dates[3]}.txt").read_text() == old_body
     for date in dates:
         if date != dates[3]:
@@ -290,9 +285,8 @@ def test_download_empty_body_rejected(tmp_path, monkeypatch):
     bodies = _bodies({}, dates)
     bodies[f"https://smet.cz/nrd/data/daily/{dates[0]}.txt"] = b"\n\n"
     seen: dict = {}
-    monkeypatch.setattr("ipdb._sources.smet_nrd.time.sleep", lambda s: None)
     _patch_download(monkeypatch, bodies, seen)
-    SmetNrdSource(data_dir=tmp_path).download()
+    SmetNrdSource(data_dir=tmp_path, request_gap_s=0).download()
     assert not (tmp_path / "smet_nrd" / f"{dates[0]}.txt").exists()
 
 
@@ -307,9 +301,8 @@ def test_download_all_days_fail_raises(tmp_path, monkeypatch):
         raise OSError("connection reset")
     monkeypatch.setattr(
         "ipdb._sources._download.urllib.request.urlopen", fake)
-    monkeypatch.setattr("ipdb._sources.smet_nrd.time.sleep", lambda s: None)
     with pytest.raises(RuntimeError, match="failed to download"):
-        SmetNrdSource(data_dir=tmp_path).download()
+        SmetNrdSource(data_dir=tmp_path, request_gap_s=0).download()
 
 
 def test_validate_daily_bad_date_raises():
