@@ -184,12 +184,17 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 
 // 需要在导出物上署名并链回的源(发布者条款要求;键 = 源名;#1017 终审 P2-3,
 // brief-design.md:28「凡展示这一来源数据的界面和导出都写 Source 并链回」)。
-// license 覆写(#1458):绝大多数署名源是 CC BY 4.0;BY-NC(非商用)的源
-// 把 license 指到专属文案键。缺省 undefined = attributionLicense(CC BY 4.0)。
-export type CsvAttribution = Readonly<Record<string, { name: string; url: string; license?: "by-nc" }>>;
+// licenseKey(#1459):源许可文案各不相同时,详情层署名行的许可串按源取
+// 专用 locale 键(缺省回落共享的 sources.detail.attributionLicense)。
+export type CsvAttribution = Readonly<Record<string, { name: string; url: string; licenseKey?: string }>>;
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
   netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
+  // #1460:smet.cz 新注册域名清单(backend/ipdb/_sources/smet_nrd.py 头注释
+  // 署名串;许可 CC BY 4.0,manifest.json license 字段逐字)。只出属性的源
+  // (无 classifications)不会触发 CSV 署名行,此条供 Sources 详情层
+  // 「数据来源 + 许可」一行渲染。
+  smet_nrd: { name: "smet.cz", url: "https://smet.cz/nrd/" },
   // #1079:compromised-ips 面(backend/ipdb/_sources/netapi.py 头注释署名串;
   // 页面条款已核:CC BY 4.0,需署名 + 有效链接)
   netapi: { name: "NetAPI", url: "https://netapi.com/compromised-ips/" },
@@ -232,7 +237,7 @@ export function csvColumnCount(header: string): number {
 export function csvAttributionLine(src: string, columns: number, attribution: CsvAttribution = CSV_ATTRIBUTION): string {
   const entry = attribution[src];
   const cells = [`Source: ${entry.name}`, entry.url];
-  if (entry.license === "by-nc") cells.push("CC BY-NC 4.0 (non-commercial)");
+  if (entry.licenseKey === "sources.detail.attributionLicenseByNc") cells.push("CC BY-NC 4.0 (non-commercial)");
   return [
     ...cells,
     ...Array<string>(Math.max(0, columns - cells.length)).fill(""),
