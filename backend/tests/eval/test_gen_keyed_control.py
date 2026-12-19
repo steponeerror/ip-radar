@@ -4,7 +4,8 @@
 
 手算样本走真实 stage_keys 落库(零真数据目录),钉:源内 (first_seen,
 key) 升序、无首见排最后、轮询每源各 1 条、跨源重复跳过、满 20 止、
-耗尽止、非指控不入候选;CLI 的 --check 两种退出码与 --out 落盘。
+耗尽止、非指控不入候选;CLI 的 --check 退出码(一致 0 / 不一致 1 /
+无证据索引 2)、未知类型警告与 --out 落盘、生成路径内建校验退非零。
 """
 
 import json
@@ -13,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from ipdb._eval.gen_keyed_control import (
-    DEFAULT_MIRROR, _round_robin, build_control, diff_control, main)
+    CONTROL_N, DEFAULT_MIRROR, _round_robin, build_control, diff_control,
+    main)
 from ipdb._strkeys import stage_keys
 from tests.core.test_strkeys import _FakeSrc
 
@@ -51,18 +53,20 @@ class _Reg:
 # ── 轮询内核 ────────────────────────────────────────────────────
 
 def test_round_robin_skips_cross_source_duplicates():
-    # A={a,b,c} B={b,d}:轮询取 a,b(A) → B 轮 b 撞重,顺位前移取 d
-    # → A 取 c;跨源重复只算一次,不占轮
-    # 轮内按源序各取 1 条:A a、B b;第 2 轮 A c、B d
+    # 轮 1 按源序各取 1 条:A 取 a、B 取 b;轮 2:A 取 c(B 的 b 撞
+    # 重,顺位前移取 d);跨源重复只算一次,不占轮
+    # 期望顺序 a,b,c,d:若改成「撞重本轮跳过该源」,会得 a,b,d,c
     assert _round_robin([["a", "b", "c"], ["b", "d"]]) == \
         ["a", "b", "c", "d"]
 
 
 def test_round_robin_stops_at_limit_20():
+    # 不传 limit:钉住缺省 = CONTROL_N(控制件 20 条/类型),
+    # 显式传参会绕开缺省口径
     pool = [str(i) for i in range(30)]
-    out = _round_robin([pool], limit=20)
-    assert len(out) == 20
-    assert out == pool[:20]
+    out = _round_robin([pool])
+    assert len(out) == CONTROL_N
+    assert out == pool[:CONTROL_N]
 
 
 def test_round_robin_stops_on_exhaustion():
@@ -91,8 +95,9 @@ def test_build_control_source_order_first_seen_and_dedup(tmp_path):
     a, b = _two_source_fixture(tmp_path)
     states = collect_pool([a, b], recount_raw=False)
     out = build_control(states, about="测试")
-    # 轮 1:A 的 k1(2026-01-01)、B 的 k2(2026-01-02);轮 2:A 的 k2
-    # 撞跨源重跳过取 k3、B 取 k4;k2 归 B(它首见更早且先轮到)
+    # 轮 1:A 的 k1(2026-01-01)、B 的 k2(2026-01-02);轮 2:A 的队首
+    # k2 已被 B 选过,撞跨源重跳过取 k3、B 取 k4;k2 归 B 是因为 A 第
+    # 一轮取的是 k1(B 排在 A 之后,跨源不比首见,轮到时 k2 还没被选)
     assert out["domain"] == ["k1.example", "k2.example",
                              "k3.example", "k4.example"]
 
@@ -125,6 +130,20 @@ def test_build_control_no_readable_index_raises(tmp_path):
     with pytest.raises(NoKeyStore):
         build_control([{"source": "x", "reconcile": "no_index",
                         "kinds": {}}], about="测试")
+
+
+def test_build_control_caps_at_control_n_with_25_candidates(tmp_path):
+    # 满 20 止钉缺省 CONTROL_N:单源 25 个候选,输出长度必须是 20
+    from ipdb._eval.exclusive import CONTROL_N
+    from ipdb._eval.keyed_evidence import collect_pool
+    rows = [(f"k{i:02d}.example",
+             _ev(first_seen=f"2026-01-{i + 1:02d}T00:00:00Z"))
+            for i in range(25)]
+    src = _make_src(tmp_path / "big", "Big", rows)
+    states = collect_pool([src], recount_raw=False)
+    out = build_control(states, about="测试")
+    assert len(out["domain"]) == CONTROL_N == 20
+    assert out["domain"] == [f"k{i:02d}.example" for i in range(20)]
 
 
 # ── CLI:--check 两种退出码、--out 落盘 ──────────────────────────
@@ -162,23 +181,65 @@ def test_cli_check_exit_one_lists_diffs(tmp_path):
     assert rc == 1
 
 
-def test_cli_out_writes_json_with_about_metadata(tmp_path, monkeypatch):
+def test_cli_no_key_store_exits_two(tmp_path, capsys):
+    # 全池没有任何可读证据索引:stderr 一行退 2(与 _eval 其他
+    # 子命令的 no_key_store 口径一致,不与「不一致」的 1 混用)
+    rc = main(["--check", "--mirror", str(tmp_path)], registry=_Reg([]))
+    assert rc == 2
+    assert "no_key_store" in capsys.readouterr().err
+
+
+def test_cli_check_warns_on_unknown_against_kind(tmp_path, capsys):
+    # --against 里有 KIND_ORDER 之外的类型:打一行警告,不静默忽略
     a, b = _two_source_fixture(tmp_path)
     reg = _Reg([a, b])
+    kinds = {"domain": ["k1.example", "k2.example", "k3.example",
+                        "k4.example"], "ip": ["1.2.3.4"]}
+    for kind in ("url", "md5", "sha1", "sha256", "sha512"):
+        kinds[kind] = []
+    against = tmp_path / "control.json"
+    _write_control(against, kinds)
+    rc = main(["--check", "--against", str(against),
+               "--mirror", str(tmp_path)], registry=reg)
+    assert rc == 0
+    assert "ip" in capsys.readouterr().err
+
+
+def test_cli_out_writes_json_with_about_metadata(tmp_path, monkeypatch):
+    # 单源(3 条候选):多源类型不满 CONTROL_N 的内建校验只在多源时
+    # 报错,这里单源让生成路径走通,专注 _out 落盘与 _about 元数据
+    a, _b = _two_source_fixture(tmp_path)
+    reg = _Reg([a])
     monkeypatch.chdir(tmp_path)
     out = tmp_path / "generated.json"
     rc = main(["--out", str(out), "--mirror", str(tmp_path)],
               registry=reg)
     assert rc == 0
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["domain"] == ["k1.example", "k2.example",
-                              "k3.example", "k4.example"]
+    assert data["domain"] == ["k1.example", "k2.example", "k3.example"]
     # 元数据:算法、镜像、池子源数、生成时间、生成命令都在 _about 里
     about = data["_about"]
-    for frag in ("轮流", "镜像", "2 源", "生成时间", "生成命令",
+    for frag in ("轮流", "镜像", "1 源", "生成时间", "生成命令",
                  str(tmp_path)):
         assert frag in about, frag
     assert "ipdb._eval.gen_keyed_control" in about
+
+
+def test_cli_generate_bad_entry_exits_nonzero(tmp_path, capsys, monkeypatch):
+    # 内建校验(原脚本行为):坏条目(recognize 不认 / 类型不归属)
+    # → 退非零,不写输出
+    import ipdb._eval.gen_keyed_control as mod
+    a, b = _two_source_fixture(tmp_path)
+    reg = _Reg([a, b])
+    bad = {"_about": "坏样本", "domain": ["not a domain at all!!"],
+           "url": [], "md5": [], "sha1": [], "sha256": [], "sha512": []}
+    monkeypatch.setattr(mod, "build_control", lambda *a, **k: bad)
+    out = tmp_path / "generated.json"
+    rc = main(["--out", str(out), "--mirror", str(tmp_path)],
+              registry=reg)
+    assert rc == 1
+    assert not out.exists()
+    assert "recognize/kind 不匹配" in capsys.readouterr().err
 
 
 def test_default_mirror_is_main_checkout_gate_mirror():
