@@ -13,8 +13,8 @@ Each accepted row yields TWO keys sharing ONE Evidence (urlhaus P2-1
 semantics, #1371): the normalized URL key plus the domain-host key
 derived only when the URL key is accepted (URL rejected = resolver and
 browser disagree → the bare host is untrustworthy, 宁少算). Host-only
-rows still produce two distinct keys: ``normalize_url`` appends the ``
-/`` path, so ``https://host.example`` lands as ``https://host.example/``
+rows still produce two distinct keys: ``normalize_url`` appends the ``/``
+path, so ``https://host.example`` lands as ``https://host.example/``
 + ``host.example`` — no same-object dedup case exists in this feed.
 
 Verdict is "suspicious", not the default malicious — publisher homepage
@@ -33,8 +33,8 @@ review P1-1): same GitHub account 0xDanielLopez as tweetfeed — declared
 under one publisher, merged as one witness pending owner ruling (see
 ``keyed_evidence.SAME_OPERATOR_META``). This source has NO IP rows (``ip_rows=False`` +
 ``has_keys=True``): ``harvest()`` yields nothing — evidence lives only
-in the key store built by ``harvest_keys()``. ``infra_noise_filter =
-False``: the switch filters shared-infrastructure addresses among IP
+in the key store built by ``harvest_keys()``. ``infra_noise_filter = False``:
+the switch filters shared-infrastructure addresses among IP
 evidence; no IP rows → nothing to filter.
 """
 import logging
