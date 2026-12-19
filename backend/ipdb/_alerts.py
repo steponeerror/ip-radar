@@ -767,15 +767,21 @@ def source_ops_key_count(source: str) -> int:
         return int(row[0])
 
 
-def bump_ops_health_rounds(bad_sources: set[str], now: float) -> dict[str, int]:
+def bump_ops_health_rounds(bad_sources: set[str], now: float,
+                           also_track: set[str] | None = None) -> dict[str, int]:
     """连续健康轮次步进(#1218;ops_health_streak 表,状态件轮转挂点 =
     _ops_notify.after_round):bad_sources 里的源归零(首见入表 0);已在表
-    的源本轮无坏键 → +1。只跟踪「曾出现过坏键」的源:从未坏过的源不入表
-    (无证据不建账;条目只可能在坏过之后存在,计数判据够用)。一事务落写,
+    的源本轮无坏键 → +1。跟踪范围 = 本轮坏键的源 + also_track 里的源
+    (#1486,所有者 2026-12-19 裁:调用方把「状态不是终态的条目」的源传入,
+    计数表建立之前就开着、之后源一直健康的条目也能照常计数并到期自动关;
+    不传时行为与旧口径逐位相同——只跟踪曾出现过坏键的源)。一事务落写,
     返回步进后的全表 {source: streak}(消费面 _ops_autoclose.round_health_tick)。"""
     with closing(_connect()) as conn, conn:
         tracked = {r[0]: r[1] for r in conn.execute(
             "SELECT source, streak FROM ops_health_streak")}
+        if also_track:
+            for source in also_track:
+                tracked.setdefault(source, 0)
         for source in bad_sources:
             tracked[source] = 0
         for source, streak in tracked.items():
