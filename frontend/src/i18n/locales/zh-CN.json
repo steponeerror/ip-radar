@@ -588,6 +588,7 @@
   "sources.cat.threat": "威胁情报",
   "sources.detail.attribution": "数据来源",
   "sources.detail.attributionLicense": "许可：CC BY 4.0（要求署名）",
+  "sources.detail.attributionLicenseByNc": "许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）",
   "sources.detail.contentAge": "内容年龄",
   "sources.detail.eval": "评估",
   "sources.detail.evalNone": "无评估报告",

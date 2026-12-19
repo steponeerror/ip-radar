@@ -461,7 +461,7 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
       .toBe("Ransomware.live · License: CC BY 4.0 (attribution required)");
   });
 
-  it("four keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency too)", async () => {
+  it("keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency too)", async () => {
     vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains"), src("offensive_agency")]);
     const { container } = renderPage();
     await expandGroup();
@@ -481,6 +481,13 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
     expect(translate("en", "sources.detail.attribution")).toBe("Data source");
     expect(translate("zh-CN", "sources.detail.attributionLicense")).toBe("许可：CC BY 4.0（要求署名）");
     expect(translate("en", "sources.detail.attributionLicense")).toBe("License: CC BY 4.0 (attribution required)");
+  });
+
+  it("#1458:BY-NC 许可文案(zh/en 两语种现文案,防被缺省 CC BY 文案顶掉)", () => {
+    expect(translate("zh-CN", "sources.detail.attributionLicenseByNc"))
+      .toBe("许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）");
+    expect(translate("en", "sources.detail.attributionLicenseByNc"))
+      .toBe("License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)");
   });
 });
 

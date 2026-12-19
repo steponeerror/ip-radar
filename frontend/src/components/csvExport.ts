@@ -184,7 +184,9 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 
 // 需要在导出物上署名并链回的源(发布者条款要求;键 = 源名;#1017 终审 P2-3,
 // brief-design.md:28「凡展示这一来源数据的界面和导出都写 Source 并链回」)。
-export type CsvAttribution = Readonly<Record<string, { name: string; url: string }>>;
+// license 覆写(#1458):绝大多数署名源是 CC BY 4.0;BY-NC(非商用)的源
+// 把 license 指到专属文案键。缺省 undefined = attributionLicense(CC BY 4.0)。
+export type CsvAttribution = Readonly<Record<string, { name: string; url: string; license?: "by-nc" }>>;
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
   netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
@@ -196,6 +198,15 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   // offensive.agency About 页的记录,数据由 ONYPHE 得出,两家都要署名
   // ——一格放不下两个链接,数据方进手册行)
   offensive_agency: { name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" },
+  // #1458:ARTEX IOC Feed(backend/ipdb/_sources/artex_ioc_feed.py 头注释
+  // 署名串;许可 CC BY-NC 4.0,LICENSE-DATA.md 逐字要求署名
+  // "Defensive Networks ARTEX IOC Feed" 并链回仓库;BY-NC 不是 CC BY——
+  // 详情层走专属 BY-NC 文案键;有 IP 行,黑名单导出带它的数据,故必进)
+  artex_ioc_feed: {
+    name: "Defensive Networks ARTEX IOC Feed",
+    url: "https://github.com/Defensive-Networks/ARTEX_IOC_FEED",
+    license: "by-nc",
+  },
 };
 
 // 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式

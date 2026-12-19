@@ -993,7 +993,9 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                           {CSV_ATTRIBUTION[s.name].name}
                                         </a>
                                         {" · "}
-                                        {t("sources.detail.attributionLicense")}
+                                        {t(CSV_ATTRIBUTION[s.name].license === "by-nc"
+                                          ? "sources.detail.attributionLicenseByNc"
+                                          : "sources.detail.attributionLicense")}
                                       </span>
                                     </DetailRow>
                                   )}

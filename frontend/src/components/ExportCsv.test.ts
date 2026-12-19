@@ -213,6 +213,14 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     expect(CSV_ATTRIBUTION.offensive_agency).toEqual({ name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" });
   });
 
+  it("CSV_ATTRIBUTION ships with the artex_ioc_feed entry (#1458,by-nc;artex_ioc_feed.py 头注释署名串)", () => {
+    expect(CSV_ATTRIBUTION.artex_ioc_feed).toEqual({
+      name: "Defensive Networks ARTEX IOC Feed",
+      url: "https://github.com/Defensive-Networks/ARTEX_IOC_FEED",
+      license: "by-nc",
+    });
+  });
+
   it("domain rows carrying netapi_domains evidence get the NetAPI attribution line (#1069)", () => {
     const obs: ObservableResult = {
       ...obsSample,
