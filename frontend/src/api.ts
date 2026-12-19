@@ -871,7 +871,7 @@ export interface SourceKeyCounts {
   hash: number;
 }
 
-// 证据索引状态块(#1002):仅带键源出现,其余源无 keys 键(回应字节不变)。
+// 证据索引状态块(#1002):仅带证据索引的源出现,其余源无 keys 键(回应字节不变)。
 export interface SourceKeys {
   status: SourceKeysStatus;
   epoch: number | null;
