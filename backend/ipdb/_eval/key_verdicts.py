@@ -273,9 +273,10 @@ def readout(path=VERDICTS_FILE) -> dict:
     # 缺样本的格点名(E3 渲染直接用;评审 P3-3)——按主格样本数算(#1425
     # P3-5):主格 n == 0 的格进名单,同名试核格不占名(仓里 threatfox×
     # domain 正是「试核批 10 行在、主格零样本」,旧算法被试核格挤出名单)。
+    # cells 只由 _group_cells 遇行建组,每格 n 必 ≥ 1,故 set(cells) 即
+    # 「主格有样本」的格(评审 P3-1:显式 c["n"] > 0 过滤是空转)。
     grid_names = {f"{s}×{k}" for s, k in READOUT_GRID}
-    sampled = {name for name, c in cells.items() if c["n"] > 0}
-    awaiting_cells = sorted(grid_names - sampled)
+    awaiting_cells = sorted(grid_names - set(cells))
     return {
         "schema": READOUT_SCHEMA,
         "cells": {} if empty else cells,
