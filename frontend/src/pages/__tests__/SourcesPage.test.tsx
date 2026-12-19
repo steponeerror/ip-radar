@@ -461,19 +461,33 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
       .toBe("Ransomware.live · License: CC BY 4.0 (attribution required)");
   });
 
-  it("four keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency too)", async () => {
-    vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains"), src("offensive_agency")]);
+  it("five keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency / ut1_ddos too)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains"), src("offensive_agency"), src("ut1_ddos")]);
     const { container } = renderPage();
     await expandGroup();
     openDetail("netapi");
     openDetail("netapi_domains");
     openDetail("offensive_agency");
+    openDetail("ut1_ddos");
     const links = Array.from(container.querySelectorAll('[data-detail="attribution-url"]'));
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
       "https://netapi.com/compromised-ips/",
       "https://netapi.com/compromised-urls/",
       "https://www.offensive.agency",
+      "https://github.com/olbat/ut1-blacklists",
     ]);
+  });
+
+  // #1453:BY-SA 源(ut1_ddos)详情层走专属 BY-SA 许可文案,不是缺省 CC BY 4.0。
+  it("by-sa source renders the dedicated CC BY-SA license string (#1453)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("ut1_ddos")]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("ut1_ddos");
+    const row = container.querySelector('[data-detail="attribution"]');
+    expect(row).not.toBeNull();
+    expect(row!.textContent)
+      .toBe("UT1-Capitole blacklists · License: CC BY-SA 4.0 (attribution + share-alike required)");
   });
 
   it("zh-CN verbatim 数据来源 / 许可(要求署名) (#1079)", () => {
@@ -481,6 +495,9 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
     expect(translate("en", "sources.detail.attribution")).toBe("Data source");
     expect(translate("zh-CN", "sources.detail.attributionLicense")).toBe("许可：CC BY 4.0（要求署名）");
     expect(translate("en", "sources.detail.attributionLicense")).toBe("License: CC BY 4.0 (attribution required)");
+    // #1453:BY-SA 专属文案键(zh / en 逐字)
+    expect(translate("zh-CN", "sources.detail.attributionLicenseBySa")).toBe("许可：CC BY-SA 4.0（要求署名 + 相同方式共享）");
+    expect(translate("en", "sources.detail.attributionLicenseBySa")).toBe("License: CC BY-SA 4.0 (attribution + share-alike required)");
   });
 });
 

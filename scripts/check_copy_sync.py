@@ -376,6 +376,20 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "opsReport 测试断言须随 gates.mjs 现行文案(#1445)"},
         ],
     },
+    # #1453:BY-SA 许可文案(ut1_ddos 接入,与缺省 attributionLicense 的
+    # CC BY 4.0 区分);zh/en 两个 locale 键 + SourcesPage 测试断言同步。
+    {
+        "id": "attribution-license-by-sa",
+        "why": "#1453:ut1_ddos 接入,CC BY-SA 4.0 专属许可文案,防被缺省 CC BY 文案顶掉",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.attributionLicenseBySa"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key",
+             "key": "sources.detail.attributionLicenseBySa"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的 BY-SA 许可断言须仍出现两个语种的现文案"},
+        ],
+    },
 ]
 
 

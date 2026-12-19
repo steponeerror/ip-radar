@@ -184,7 +184,9 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 
 // 需要在导出物上署名并链回的源(发布者条款要求;键 = 源名;#1017 终审 P2-3,
 // brief-design.md:28「凡展示这一来源数据的界面和导出都写 Source 并链回」)。
-export type CsvAttribution = Readonly<Record<string, { name: string; url: string }>>;
+// license 覆写(#1453):绝大多数署名源是 CC BY 4.0;BY-SA(share-alike)
+// 的源把 license 指到专属文案键。缺省 undefined = attributionLicense(CC BY 4.0)。
+export type CsvAttribution = Readonly<Record<string, { name: string; url: string; license?: "by-sa" }>>;
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
   netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
@@ -196,6 +198,9 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   // offensive.agency About 页的记录,数据由 ONYPHE 得出,两家都要署名
   // ——一格放不下两个链接,数据方进手册行)
   offensive_agency: { name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" },
+  // #1453:UT1-Capitole ddos 子清单(olbat/ut1-blacklists;许可 CC BY-SA 4.0,
+  // 仓 README 逐字;BY-SA 不是 CC BY——详情层走专属 BY-SA 文案键)
+  ut1_ddos: { name: "UT1-Capitole blacklists", url: "https://github.com/olbat/ut1-blacklists", license: "by-sa" },
 };
 
 // 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式

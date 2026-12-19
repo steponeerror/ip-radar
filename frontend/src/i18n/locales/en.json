@@ -588,6 +588,7 @@
   "sources.cat.threat": "Threat intel",
   "sources.detail.attribution": "Data source",
   "sources.detail.attributionLicense": "License: CC BY 4.0 (attribution required)",
+  "sources.detail.attributionLicenseBySa": "License: CC BY-SA 4.0 (attribution + share-alike required)",
   "sources.detail.contentAge": "Content age",
   "sources.detail.eval": "Eval",
   "sources.detail.evalNone": "No eval report",
