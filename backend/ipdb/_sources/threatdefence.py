@@ -18,9 +18,9 @@ source_url,reported,review_by,framework``), then one CSV row per indicator
 ``reported`` spans 2025-06-24 ~ 2026-12-15, repo pushed 2026-12-18).
 
 Row disposition (the source's central decision — the ``confidence`` column
-cannot tell the three classes apart: all 17 shared-service domains are
-``low`` but 22 further ``low`` rows are genuine infrastructure, so the
-line is a host list, wave-2 question #7):
+cannot tell the three classes apart: of the 26 shared-service domain rows
+24 are ``low`` and 2 ``medium`` while 15 further ``low`` rows are genuine
+infrastructure, so the line is a host list, wave-2 question #7):
 
 - (a) attacker/operator infrastructure (payload, C2, VPN exits, ...) —
   collected: ``classification_type = "offensive-ai-agent"`` (the IP/_vocab_
@@ -85,8 +85,9 @@ exposed instances — that tag is the threatfox-AI / offensive_agency
 line), no ``extra.native_type``.
 
 Registry declarations: ``derived = True`` + ``provenance_tier = "C"`` —
-of the 431 candidate IP/domain/URL rows (283 + 90 + 58), 375 land in
-the store after shared-service skipping (#1456 review P1-1); ~211 of the
+of the 431 candidate IP/domain/URL rows (283 + 90 + 58), 370 land in
+the store after shared-service skipping (#1456 review P1-1 + integration
+review P1-1: 5 more upstream "context only" third-party services); ~211 of the
 candidates quote other research institutions and vendors and ~107 quote
 FBI FLASH; ThreatDefence's own (~113, read-from-source-code rows) are
 about a quarter, so the source sits at aggregator tier C (wave-2 question #8, recommendation adopted). Consequence: no
@@ -145,6 +146,12 @@ _SHARED_SERVICE_HOSTS = frozenset({
     "integrate.api.nvidia.com",
     "api.minimaxi.com",                    # CHYing-agent 的模型端点(实测补)
     "api.lkeap.cloud.tencent.com",         # 同上(实测补)
+    "api.whatai.cc",                       # 公共服务(整合复审 P1-1 实测补;
+                                           # context「A public service many tools use, so only context」)
+    "api.uberllm.dev",                     # 模型市场(整合复审 P1-1 实测补;
+                                           # context「Model marketplace … context only」)
+    "api.infistar.cc",                     # 模型网关(整合复审 P1-1 实测补;
+                                           # context「Model gateway … context only」)
     "api.keenable.ai",                     # 可选联网搜索后端(评审 P1-1 实测补;
                                            # context「Optional web search backend")
     "chatgpt.com",
@@ -159,6 +166,10 @@ _SHARED_SERVICE_HOSTS = frozenset({
     "pypi.org",
     "registry.npmjs.org",
     "gh-proxy.org",
+    "ghfast.top",                          # GitHub 下载镜像(整合复审 P1-1 实测补;
+                                           # context「GitHub download mirror … context only」)
+    "xget-cfw.fireline.fun",               # GitHub 下载加速(整合复审 P1-1 实测补;
+                                           # context「GitHub download accelerator … context only」)
     # 遥测 / 请求收集 / 工具站
     "models.dev",
     "bedrock-runtime.us-east-1.amazonaws.com",

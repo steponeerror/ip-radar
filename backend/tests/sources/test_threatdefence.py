@@ -31,7 +31,7 @@ _MD5_AS_SHA1 = "b" * 40            # declared md5, 40 hex digits (sha1 length)
 
 HEADER = ("type,value,confidence,context,actor,source,source_url,reported,"
           "review_by,framework")
-# 12 data rows: the 5 collected shapes + every skip class the brief names.
+# 13 data rows: the 5 collected shapes + every skip class the brief names.
 SAMPLE = "\n".join([
     HEADER,
     # 1: plain ipv4 → IP library
@@ -58,21 +58,21 @@ SAMPLE = "\n".join([
     # 8: shared-service url → both keys skipped
     "url,https://raw.githubusercontent.com/evil/a.sh,low,Script hosting,"
     ",TD Research,https://td.example/e,2026-12-12,,cyberstrikeai",
-    # 12: shared-service url on a public model host → both keys skipped
+    # 9: shared-service url on a public model host → both keys skipped
     # (评审 P1-1:上游自己标「A popular public model, so not specific」)
     "url,https://huggingface.co/ggml-org/Qwen3-4B-GGUF/resolve/main/m.gguf,"
     "low,Default model downloads,,TD Research,https://td.example/g,"
     "2026-12-12,,artex",
-    # 9: sha256 → hash key
+    # 10: sha256 → hash key
     "sha256," + "a" * 64 + ",high,Malware sample,Microsoft,Microsoft,"
     "https://ms.example/1,2026-12-14,2027-01-13,artex",
-    # 10: declared md5, sha1-length value → hash-algo-mismatch (宁少算)
+    # 11: declared md5, sha1-length value → hash-algo-mismatch (宁少算)
     "md5," + _MD5_AS_SHA1 + ",high,Malware sample,Kaspersky,Kaspersky,"
     "https://ks.example/1,2026-12-14,,artex",
-    # 11: type=string → not a key space, counted
+    # 12: type=string → not a key space, counted
     "string,agent-beacon,low,Marker,,TD Research,"
     "https://td.example/f,2026-12-10,,artex",
-    # 12: short row (2 columns < 10) → counted, never raised
+    # 13: short row (2 columns < 10) → counted, never raised
     "ipv4,203.0.113.99",
 ]) + "\n"
 
