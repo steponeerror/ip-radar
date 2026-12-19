@@ -48,7 +48,9 @@ artex-infrastructure        blacklist(评审回修 2026-12-20 主会话裁:运�
                             #9 备选 = 扩词条,需同步改 _classification.py 词条
                             注、GLOSSARY、手册第四家,走裁决)
 artex-console               offensive-ai-agent + 标签 exposed-instance(暴露
-                            的控制台实例,与词条定义逐字吻合)
+                            的控制台实例;类型与词条定义吻合,判定按档为
+                            suspicious——monitor 档,待人裁 #9:词条写 malicious,
+                            选项 = 保留 suspicious / 升 malicious / 不收 console 行)
 artex-host                  blacklist(同 infrastructure)
 artex-operator-service      blacklist(同 infrastructure)
 artex-image-registry        blacklist(同 infrastructure)
@@ -80,9 +82,10 @@ monitor→suspicious);`last_seen` 语义是「末见」→ 声明
 时钟按它算,分数与旧双填同值),空则不填;
 `native_categories = [category 原值]`;`extra` 收 tier / source / notes /
 ports / asn / as_name / announced_prefix(网络位置只进 extra,offensive_agency
-同款;slash24 是派生统计且 /24 段本票不收,不进)。tags:artex-console 行挂 exposed-instance(threatfox /
-threatbook_aiagent / offensive_agency 同款;评审回修 2026-12-20 主会话裁,
-待人裁 #9),其余行不带。哈希 `normalize_hash` 后核声明算法前缀,不符计入
+同款;slash24 是派生统计且 /24 段本票不收,不进)。
+tags:artex-console 行挂 exposed-instance(threatfox / threatbook_aiagent /
+offensive_agency 同款;评审回修 2026-12-20 主会话裁,待人裁 #9),
+其余行不带。哈希 `normalize_hash` 后核声明算法前缀,不符计入
 `hash-algo-mismatch`。网址行主机是域名时再出一个域名键共用证据(urlhaus
 同款);主机是 IP 字面量时只出网址键,不拆 IP 产 IP 行(该 IP 本就在
 ipv4 行里)。
@@ -314,13 +317,19 @@ class ArtexIocFeedSource(Source):
         计 hash-algo-mismatch(宁少算,threatfox / tweetfeed 同款)。跑完
         发一条聚合 INFO。"""
         reasons: Counter[str] = Counter()
+        host_ip_urls = 0
         rows = accepted = 0
         for data_row, raw_row in self._iter_rows():
             rows += 1
             if data_row is None:
-                reasons["short-row"] += 1
+                # 短行只在 IP 遍计数一次(评审 P2-3:两遍各计会双计)
                 continue
             typ = (data_row.get("type") or "").strip()
+            if typ in _IP_TYPES:
+                # IP 行由 IP 遍收,键遍不计数(与 IP 遍对称,评审 P2-3:此判断
+                # 必须在 _select 之前,否则 IP 遍已拒的 IP 行会在键遍再计一次,
+                # dropped 双计对不上账)
+                continue
             ctype, verdict, drop = self._select(data_row)
             if drop is not None:
                 reasons[drop] += 1
@@ -347,10 +356,6 @@ class ArtexIocFeedSource(Source):
                     reasons["hash-rejected"] += 1
                     continue
             else:                               # 不在入库面的 type
-                if typ in _IP_TYPES:
-                    # IP 行由 IP 遍收,键遍不计数(与 IP 遍对称,评审 P2-2:
-                    # 否则 type:ipv4=3864 会占掉原因串前三名)
-                    continue
                 reasons[f"type:{typ or 'empty'}"] += 1
                 continue
             accepted += 1
@@ -362,7 +367,10 @@ class ArtexIocFeedSource(Source):
                 except ValueError:
                     host = None
                 if host and _probe_kind(host) == "ip":
-                    reasons["url-host-ip"] += 1   # 只出网址键,不拆 IP 产 IP 行
+                    # 只出网址键,不拆 IP 产 IP 行;该行已收下,不进 dropped
+                    # (评审 P2-3 对账:dropped = 真实被拒行数,url-host-ip
+                    # 是信息计数,单列在行尾——strkeys 日志 ip_host 同数)
+                    host_ip_urls += 1
                 else:
                     domain_key = normalize_domain(host) if host else None
                     if domain_key is not None:
@@ -371,5 +379,6 @@ class ArtexIocFeedSource(Source):
                         reasons["domain-rejected"] += 1
         logger.info(
             "artex_ioc_feed keys harvest: rows=%d accepted=%d dropped=%d "
-            "top=%s", rows, accepted, sum(reasons.values()),
+            "url-host-ip=%d top=%s", rows, accepted, sum(reasons.values()),
+            host_ip_urls,
             ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
