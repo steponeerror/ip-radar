@@ -86,7 +86,11 @@ class PhishingDatabaseSource(Source):
         """#1281 形状守卫:活体探针 = 至少一行以 http:// 或 https:// 开头
         (本源无表头、无列,首行就是数据)。先自判、最后 ``super()``,
         理由同 voipbl / netapi_domains:测试钉的是本源理由串。"""
-        for line in text.splitlines():
+        # 惰性取前若干行(#1472 评审 P2-2):正文 ~79 万行,splitlines()
+        # 会把整份文本物化成 79 万个 str(演示站 1975MB 内存);
+        # split("\n", 64) 只产 65 片(末片是余文,首行即行首),探测窗口同
+        # _jsonl.has_row 的「前若干行」口径,不建全量行列表。
+        for line in text.split("\n", 64):
             line = line.strip()
             if line.startswith("http://") or line.startswith("https://"):
                 break

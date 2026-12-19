@@ -132,8 +132,9 @@ def test_download_sends_default_user_agent(tmp_path, monkeypatch):
 
 # ── harvest_keys 行三分档 ─────────────────────────────────────
 
-def test_harvest_keys_triage():
-    s = _write(Path("/tmp"))
+def test_harvest_keys_triage(tmp_path):
+    # #1472 评审 P2-5:固定 /tmp 路径并行/多次跑会互踩,改 tmp_path
+    s = _write(tmp_path)
     keys = list(s.harvest_keys())
     assert [k for k, _ in keys] == [
         "http://evil.example.com/a/login.php",
@@ -151,8 +152,8 @@ def test_harvest_keys_triage():
         evs["evil.example.com"]
 
 
-def test_harvest_keys_summary_log(caplog):
-    s = _write(Path("/tmp"))
+def test_harvest_keys_summary_log(tmp_path, caplog):
+    s = _write(tmp_path)
     with caplog.at_level(logging.INFO, logger="ipdb._sources.phishing_database"):
         list(s.harvest_keys())
     line = next(r for r in caplog.records
@@ -194,9 +195,13 @@ def test_rebuild_with_keys_counts_and_query(tmp_path):
 
 
 def test_dropped_rows_yield_no_keys(tmp_path):
-    """该丢的行确实丢:ftp 行、坏主机行、哈希形、路径形、裸标签都不产键。"""
+    """该丢的行确实丢:ftp 行、坏主机行、哈希形、路径形、裸标签都不产键。
+
+    #1472 评审 P2-4:先 rebuild_with_keys 建出真证据索引再 query_key ——
+    否则 ptr 缺失时 read_rows 直接回 [](#_strkeys.py),六个断言空转也绿。
+    """
     src = _write(tmp_path)
-    list(src.harvest_keys())
+    rebuild_with_keys(src)
     assert src.query_key("ftp.example.com") == []
     assert src.query_key("http://ftp.example.com/index.html") == []
     assert src.query_key("http://bad_host.example.com/x") == []
