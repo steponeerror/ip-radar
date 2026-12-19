@@ -201,6 +201,7 @@ def test_class_attributes_pinned():
     assert s.stale_days == 7                       # 仓活跃但无内部 ts(任务书)
     assert s.ip_rows is False
     assert s.has_keys is True
+    assert s.key_types == ("domain",)             # 评审 P2-4:钉宽声明,防改宽不红
     assert s.reliability == 0.5                    # 建议值,等所有者点头
     assert s.category == "threat"
     assert s.provenance_tier == "B"                # 社区清单(等所有者点头)

@@ -7,8 +7,11 @@ License" (checked 2026-12-19 from the dossier's license read). Sample
 2026-12-19: 771,729 bytes / 51,672 lines, no comments, no blank lines,
 no per-row columns — just one domain per line (md5
 c0457d0c7ad7704008738579a806f8a3; 51,630 lines survive normalize_domain,
-42 rejected lines are bare IPv4 literals the list mixes in — they are
-counted and skipped here, 宁少算).
+42 rejected lines = 39 bare IPv4 literals (e.g. ``121.94.82.27``)
++ 3 dot-less single-label hostnames (``datafilehost`` / ``foodbooto`` /
+``viewcastmediae``, rejected because normalize_domain requires at least
+two labels) the list mixes in — they are counted and skipped here,
+宁少算; #1448 评审 P1-1 复核 2026-12-19).
 
 Freshness: no internal timestamps (file is a bare domain list) and the
 upstream repo is active — the dossier's freshness note said a two-day
