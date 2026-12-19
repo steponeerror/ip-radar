@@ -123,7 +123,7 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                    help="生效性哨兵(Q18 §3.2): pass=True→rc 0, False→rc 1, "
                         "N/A(geo_asn)→rc 0+说明行; materialize_source.sh 消费")
     p.add_argument("--exclusive", metavar="FEED_FILE",
-                   help="候选 feed 实测排他率探针(2026-10-18 两起翻案探针产品化): "
+                   help="候选 feed 实测独占率探针(2026-10-18 两起翻案探针产品化): "
                         "阳性对照闸(binarydefense 前 20 bare IP 池命中 ≥18,否则 "
                         "exit 2)→ 稳定 seed 采样 300 逐点查池;排他 = 池内无任何"
                         "指控 detail。只读装载(不动数据面)")

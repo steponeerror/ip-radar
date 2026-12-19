@@ -27,7 +27,7 @@
       "stage": "MEASURE",
       "name": "G_MEASURE",
       "pass": true,
-      "reason": "测量 5 行(uncertainty hold 1);存在性+排他率宿主复算全符(#208 T2)",
+      "reason": "测量 5 行(uncertainty hold 1);存在性+独占率宿主复算全符(#208 T2)",
       "dur_ms": 1,
       "inputs": [
         "d3-measure.json",
@@ -40,7 +40,7 @@
       "stage": "ENQUEUE",
       "name": "G_ENQUEUE",
       "pass": true,
-      "reason": "入队 3/FLAG 2/skipped 0;门槛=排他率≥0.25(常量);⊆shortlist∩measure 合格面+穷尽哨过(#208 T2;FLAG 面 #358)",
+      "reason": "入队 3/FLAG 2/skipped 0;门槛=独占率≥0.25(常量);⊆shortlist∩measure 合格面+穷尽哨过(#208 T2;FLAG 面 #358)",
       "dur_ms": 3,
       "inputs": [
         "d4-enqueue.json",

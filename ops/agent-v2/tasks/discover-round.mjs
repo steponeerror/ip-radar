@@ -235,7 +235,7 @@ export function exportGateFailedCandidates(ctx, phase) {
       `> ${GATE_FAILED_NOTE}。`,
       `> 本件只供人工核原文后点名;下游(selected.txt 点扫/MEASURE)不许消费它——门败轮没有 candidates.json。`,
       "",
-      "| 名称 | 链接 | 渠道 | 排他率估值 | 逐字引用 | 证据指针 | 理由 |",
+      "| 名称 | 链接 | 渠道 | 独占率估值 | 逐字引用 | 证据指针 | 理由 |",
       "|---|---|---|---|---|---|---|",
     ];
     for (const c of candidates) {

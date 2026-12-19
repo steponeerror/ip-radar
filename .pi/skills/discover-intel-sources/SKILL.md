@@ -256,7 +256,10 @@ reading):
 - 脚注① — no ground truth: these numbers say nothing about correctness; the
   reliability weights were tuned for IP evidence and are reused uncalibrated.
 - 脚注② — benign-list versions: the actual version numbers of the nine
-  warning lists (plus the `pymispwarninglists` package version) at read time.
+  warning lists (plus the `pymispwarninglists` package version) at read time;
+  since #1441 the footnote also carries two caveats when the relevant lists are
+  loaded — being on a hosting-provider list does not mean a URL is unsafe, and
+  the Tranco snapshot is 2025-01-15 (a stale list misses newer sites).
 - 脚注③ — same-operator merge: which sources are counted as one publisher
   (e.g. threatfox+urlhaus = abuse.ch) and the ruling status of each group.
 

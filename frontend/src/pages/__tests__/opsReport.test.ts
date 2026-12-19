@@ -247,9 +247,9 @@ describe("opsReport 门人话格式化(#961 修批第 4 条)", () => {
     const zh = "zh-CN" as const;
     expect(DISCOVER_GATE_HUMAN.G_SCAN!("候选宇宙 84 条(registry 73+needs 11,web=session);行形状+指针自洽哨全过", zh))
       .toBe("84 个候选:登记源 73 + 需求台账 11");
-    expect(DISCOVER_GATE_HUMAN.G_ENQUEUE!("入队 3/FLAG 2/skipped 0;门槛=排他率≥0.25(常量)", zh))
+    expect(DISCOVER_GATE_HUMAN.G_ENQUEUE!("入队 3/FLAG 2/skipped 0;门槛=独占率≥0.25(常量)", zh))
       .toBe("入队 3 / 记下 2 / 跳过 0");
-    expect(DISCOVER_GATE_HUMAN.G_MEASURE!("测量 5 行(uncertainty hold 1);存在性+排他率宿主复算全符", zh))
+    expect(DISCOVER_GATE_HUMAN.G_MEASURE!("测量 5 行(uncertainty hold 1);存在性+独占率宿主复算全符", zh))
       .toBe("实测 5 个,1 个没测出");
     expect(DISCOVER_GATE_HUMAN.G_RETRO!("发现轮 retro 计数面过(scan=84/shortlist=5/hold=1/enqueue=3);台账行读回", zh))
       .toBe("扫描 84 / 挑选 5 / 搁置 1 / 入队 3,账一致");

@@ -244,7 +244,7 @@ def test_readout_writes_northstar_capability_track_record(tmp_path):
     assert ns["corroborated"]["n"] == 0
     assert ns["corroborated"]["precision"] is None
     text = md.read_text()
-    assert "能力轨北星" in text and "只观测不持门" in text
+    assert "能力轨主指标" in text and "只观测不持门" in text
     assert "19/19(100.0%" in text
     assert "零 corroborated 读数" in text
     assert "环比 首轮" in text

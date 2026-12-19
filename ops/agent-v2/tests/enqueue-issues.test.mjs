@@ -33,7 +33,7 @@ test("纯函数 dry:夹具候选 → issue 草稿 title/body/label(票面验收�
   assert.match(d.body, /- 名称:rDNS 主机名/);
   assert.match(d.body, /- URL:https:\/\/ip\.thc\.org/);
   assert.match(d.body, /- 渠道:needs/);
-  assert.match(d.body, /- 排他率估值:0\.42/);
+  assert.match(d.body, /- 独占率估值:0\.42/);
   assert.match(d.body, /- 逐字引用:ip\.thc\.org 月度全量 parquet/);
   assert.match(d.body, /- 证据指针:NEEDS\.md:L14/);
   assert.match(d.body, /ops\/rounds\/2026-06-01-0400-discover\/d2-shortlist\.json/, "证据指针段带轮工件路径");

@@ -194,7 +194,7 @@ def test_render_full_values_one_line():
     assert len(lines) == 2  # 能力轨行 + 发现轨行(#210 T4 后恒两行)
     ln = lines[0]
     assert ln.startswith("- ")
-    assert "能力轨北星" in ln and "E-5" in ln and "只观测不持门" in ln
+    assert "能力轨主指标" in ln and "E-5" in ln and "只观测不持门" in ln
     assert "锚集全绿率 17/19(89.5%" in ln
     assert "环比 -10.5pp" in ln
     assert "读数源 anchors-20261101-000000.json" in ln
@@ -258,13 +258,13 @@ def _md_min(north_star_lines=None):
 
 
 def test_md_places_north_star_line_in_header_before_layers():
-    md = _md_min(["- 能力轨北星(E-5, 只观测不持门): 样例行"])
-    assert "能力轨北星" in md
-    assert md.index("能力轨北星") < md.index("## 分层读数")
+    md = _md_min(["- 能力轨主指标(E-5, 只观测不持门): 样例行"])
+    assert "能力轨主指标" in md
+    assert md.index("能力轨主指标") < md.index("## 分层读数")
 
 
 def test_md_without_north_star_lines_is_schema_stable():
-    assert "能力轨北星" not in _md_min()
+    assert "能力轨主指标" not in _md_min()
 
 
 # ── #210 T4 发现轨北星:PROPOSE→落地转化率 + 独占率分布(ADR 0010;零持门)──
@@ -329,7 +329,7 @@ def test_render_discover_line_sentinels_never_fabricate():
                           today=date(2026, 10, 1))
     lines = render_northstar(ns)
     assert len(lines) == 2                     # 能力轨行 + 发现轨行
-    assert "发现轨北星" in lines[1] and "ADR 0010" in lines[1]
+    assert "发现轨主指标" in lines[1] and "ADR 0010" in lines[1]
     assert "只观测不持门" in lines[1]
     assert "入队→落地转化率 N/A(无 PROPOSE 提案记录)" in lines[1]
     assert "独占率分布 N/A(零 d3-measure 独占率读数)" in lines[1]

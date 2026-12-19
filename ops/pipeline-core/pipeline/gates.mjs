@@ -502,11 +502,11 @@ export const GATES = {
       // #208 排他率透传复算:测量行=shortlist 候选值??null(模型无权在测量面改估)
       const wantEx = sc.exclusivity_estimate ?? null;
       if (m.exclusivity_estimate !== wantEx)
-        return fail(`排他率透传不符:行 ${m.candidate} 工件=${m.exclusivity_estimate}/shortlist=${wantEx}(测量面无改估权)`, inputs);
+        return fail(`独占率透传不符:行 ${m.candidate} 工件=${m.exclusivity_estimate}/shortlist=${wantEx}(测量面无改估权)`, inputs);
     }
     const holdN = d.results.filter((m) => m.status === "uncertainty").length;
     if (d.hold_n !== holdN) return fail(`hold 计数不符(工件=${d.hold_n}/实数=${holdN})`, inputs);
-    return pass(`测量 ${d.results.length} 行(uncertainty hold ${holdN});存在性+排他率宿主复算全符(#208 T2)`, inputs);
+    return pass(`测量 ${d.results.length} 行(uncertainty hold ${holdN});存在性+独占率宿主复算全符(#208 T2)`, inputs);
   },
   // G_ENQUEUE(#208 T2 对账收严):入队行⊆shortlist∩measure 合格面(三判据宿主重算)+
   // 穷尽哨(shortlist 候选必须在 enqueued∪skipped∪flagged 有行——证据永不灭失:不静默丢候选)+
@@ -536,18 +536,18 @@ export const GATES = {
       const m = mByCand.get(String(row.candidate ?? ""));
       if (!m) return fail(`入队行 ${row.candidate} 无测量行(入队⊆shortlist∩measure 合格面)`, inputs);
       if (m.evidence_local_ok !== true || !((m.exclusivity_estimate ?? -1) >= ENQUEUE_EXCLUSIVITY_GATE) || m.control_executable !== true)
-        return fail(`入队行 ${row.candidate} 判据复算不过(证据=${m.evidence_local_ok}/排他率=${m.exclusivity_estimate}(门≥${ENQUEUE_EXCLUSIVITY_GATE})/对照=${m.control_executable}——三判据宿主重算)`, inputs);
+        return fail(`入队行 ${row.candidate} 判据复算不过(证据=${m.evidence_local_ok}/独占率=${m.exclusivity_estimate}(门≥${ENQUEUE_EXCLUSIVITY_GATE})/对照=${m.control_executable}——三判据宿主重算)`, inputs);
     }
     for (const row of d.skipped) if (!Array.isArray(row.reasons) || !row.reasons.length) return fail(`skipped 行 ${row.candidate} 缺拒因(无证据即无话:不入队须留理由)`, inputs);
     // #358 FLAG 行宿主重算:拒因恰=排他率单项 + 三判据复算(证据/对照过,排他率恰<门) + notes 质量案声明在场
     for (const row of flagged) {
       if (!shSet.has(String(row.name ?? "").toLowerCase())) return fail(`FLAG 行 ${row.candidate} ⊄ shortlist 候选(对账;#358)`, inputs);
       if (JSON.stringify(row.reasons) !== JSON.stringify(["exclusivity"]))
-        return fail(`FLAG 行 ${row.candidate} 拒因非恰「排他率单项不过」(得 ${JSON.stringify(row.reasons)};#358 FLAG 面单义)`, inputs);
+        return fail(`FLAG 行 ${row.candidate} 拒因非恰「独占率单项不过」(得 ${JSON.stringify(row.reasons)};#358 FLAG 面单义)`, inputs);
       const m = mByCand.get(String(row.candidate ?? ""));
       if (!m) return fail(`FLAG 行 ${row.candidate} 无测量行(入队对账同律)`, inputs);
       if (m.evidence_local_ok !== true || m.control_executable !== true || (m.exclusivity_estimate ?? -1) >= ENQUEUE_EXCLUSIVITY_GATE)
-        return fail(`FLAG 行 ${row.candidate} 判据复算不过(证据=${m.evidence_local_ok}/排他率=${m.exclusivity_estimate}(须<${ENQUEUE_EXCLUSIVITY_GATE};≥门即该入未入)/对照=${m.control_executable}——宿主重算)`, inputs);
+        return fail(`FLAG 行 ${row.candidate} 判据复算不过(证据=${m.evidence_local_ok}/独占率=${m.exclusivity_estimate}(须<${ENQUEUE_EXCLUSIVITY_GATE};≥门即该入未入)/对照=${m.control_executable}——宿主重算)`, inputs);
       const c = shBy.get(String(row.name ?? "").toLowerCase());
       if (!(typeof c?.notes === "string" && c.notes.trim() !== ""))
         return fail(`FLAG 行 ${row.candidate} 质量案声明缺席(shortlist notes 非空=机械判据,步/门同源;#358)`, inputs);
@@ -557,7 +557,7 @@ export const GATES = {
     for (const c of sh?.candidates ?? [])
       if (!covered.has(String(c?.name ?? "").toLowerCase()))
         return fail(`shortlist 候选 ${c?.name} 在 ${A.DISCOVER_ENQUEUE} 无行(enqueued∪skipped∪flagged 须穷尽——证据永不灭失:不静默丢候选)`, inputs);
-    return pass(`入队 ${d.n_enqueued}/FLAG ${flagged.length}/skipped ${d.n_skipped};门槛=排他率≥${ENQUEUE_EXCLUSIVITY_GATE}(常量);⊆shortlist∩measure 合格面+穷尽哨过(#208 T2;FLAG 面 #358)`, inputs);
+    return pass(`入队 ${d.n_enqueued}/FLAG ${flagged.length}/skipped ${d.n_skipped};门槛=独占率≥${ENQUEUE_EXCLUSIVITY_GATE}(常量);⊆shortlist∩measure 合格面+穷尽哨过(#208 T2;FLAG 面 #358)`, inputs);
   },
 };
 

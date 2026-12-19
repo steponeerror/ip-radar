@@ -4,7 +4,7 @@
   python -m ipdb._eval --rebuild     # rebuild the frozen benchmark corpus
   python -m ipdb._eval --all         # per-source verdict table (no ranking in v1)
   python -m ipdb._eval --model       # corroboration-contrast model over all sources + acceptance suite
-  python -m ipdb._eval --exclusive <feed>   # 候选 feed IP 排他率探针(2026-10-18)
+  python -m ipdb._eval --exclusive <feed>   # 候选 feed IP 独占率探针(2026-10-18)
   python -m ipdb._eval --keyed-overlap <feed>  # 候选文件键重合探针(#1012,只读证据索引)
   python -m ipdb._eval --keyed-scorecard       # 键证据记分卡(#1012,源×键型,只读证据索引)
   python -m ipdb._eval --keyed-ablation        # 键的去源对比(#1401/E2,逐带键源关一次)
@@ -17,6 +17,8 @@
   python -m ipdb._eval --canary      # 季度 canary 冻结判例复跑(S10)
   python -m ipdb._eval mirror-sync --host H --face main|truth-v2|honyport \
       --dst D [--dry-run]   # 拉取面同步单源入口(#489, 月轮三面共用)
+
+  旗标按阶段编号排列,不是代码里的实际分派顺序。
 """
 import argparse
 import json

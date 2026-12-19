@@ -193,7 +193,7 @@ def replay_aggregator_derived_reversal() -> dict:
                     control_path=d / "ctrl.txt")
             aborted, abort_detail = False, "未 ABORT(出了数字=假零防线拆除)"
         except _ex.ControlAbort:
-            aborted, abort_detail = True, "对照闸拒 → 不出排他率数字"
+            aborted, abort_detail = True, "对照闸拒 → 不出独占率数字"
     checks = [
         _chk("aggregators_in_runtime_derived_set",
              {"otx", "cps_collected_iocs", "malicious_ip"} <= derived_now,
@@ -210,7 +210,7 @@ def replay_aggregator_derived_reversal() -> dict:
     return _report(
         "aggregator-derived-reversal",
         "聚合器派生指控被映射推断当独立源计(或被推断当纯回声拒收),"
-        "2026-10-18 实测排他率双翻案:malicious-ip 82.7%/ziyadnz 44.7%"
+        "2026-10-18 实测独占率双翻案:malicious-ip 82.7%/ziyadnz 44.7%"
         "(ziyadnz 已撤源,2026-12-02;翻案史实与读数见 CHANGELOG/注 18)",
         "registry 的 _apply_derived_sources(derived=True 灌装)+ _logodds."
         "dedup_lineage + _eval/exclusive.py 对照闸;门表实测律在 ops "
