@@ -58,6 +58,11 @@ EXEMPT: dict[str, str] = {
         "可覆写 validate_content(本源覆写形状校验,拒空白体/HTML 错误页/"
         "无记录形行),没有自己的暂存-确认 download()"
     ),
+    "phishing_database": (
+        "明文一行一网址表;走基类默认 download(),内容守卫走 #1164 的"
+        "可覆写 validate_content(本源覆写形状校验,拒空白体/HTML 错误"
+        "页/无 http(s) 网址行),没有自己的暂存-确认 download()(#1452)"
+    ),
     "metowolf_iplist": (
         "明文网段行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
         " validate_content(本源覆写形状校验,拒空白体/HTML 错误页/"

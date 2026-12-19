@@ -1,0 +1,221 @@
+"""phishing_database — Source subclass tests (#1452; keyed-only URL feed,
+ip_rows=False, key_types = domain + url).
+
+The upstream file is one URL per line with no columns and no timestamps.
+Covers: harvest_keys line triage (two-key rows url+host, one-key rows on
+IP-literal hosts, per-scheme url rejects, hash-shaped / path-like / bare
+non-URL lines dropped with counters, never raised), evidence field pinning
+(phishing / malicious, no timestamps, no native_categories, no extra),
+rebuild_with_keys end-to-end counts (IP store permanently 0), the aggregate
+summary log, the #1281 validate_content record-shape guard (HTML error page
+refused, old file byte-untouched) and pinned class attributes. Fixture rows
+are synthetic in the live wire shape (sample 2026-12-19: one URL per line).
+"""
+import logging
+from pathlib import Path
+
+import pytest
+
+from ipdb._sources._base import DEFAULT_USER_AGENT
+from ipdb._sources._lmdb import count_path
+from ipdb._sources.phishing_database import PhishingDatabaseSource
+from ipdb._strkeys import rebuild_with_keys
+
+SAMPLE = "\n".join([
+    # two-key row: url + derived domain host, shared evidence
+    "http://evil.example.com/a/login.php",
+    # one-key rows: url only — IPv4-literal host yields no domain key
+    "http://203.0.113.9/x.php",
+    # url keeps a non-default port; host domain still derived
+    "https://port.example.org:8443/p",
+    # IPv6-literal host → url only
+    "https://[2001:db8::1]/x",
+    # second two-key row (duplicate domain = separate evidence row)
+    "http://dupe.example.com/a",
+    # rejected url rows: ftp scheme; underscore host fails normalize_url
+    "ftp://me:pw@ftp.example.com/index.html",
+    "http://bad_host.example.com/x",
+    # dropped non-url lines: hash-shaped bare token; path-like; bare label
+    "d41d8cd98f00b204e9800998ecf8427e",
+    "noscheme.example.com/path/x",
+    "singlelabel",
+]) + "\n"
+
+GOOD_ROWS = 5          # rows 1-5 above (each yields at least one key)
+KEY_ROWS = 8           # 2 + 1 + 2 + 1 + 2
+
+
+def _write(tmp_path: Path, body: str = SAMPLE) -> PhishingDatabaseSource:
+    (tmp_path / "phishing_database.txt").write_text(body)
+    return PhishingDatabaseSource(data_dir=tmp_path)
+
+
+class _Resp:
+    def __init__(self, b):
+        self._b, self._done = b, False
+        self.headers = {"Content-Length": str(len(b))}
+
+    def read(self, n=-1):
+        if self._done:
+            return b""
+        self._done = True
+        return self._b
+
+    def geturl(self):
+        return "stub"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+# ── 类属性钉死 ─────────────────────────────────────────────────
+
+def test_class_attributes():
+    s = PhishingDatabaseSource(data_dir=Path("/tmp"))
+    assert s.name == "phishing_database"
+    assert s.category == "threat"
+    assert s.classification_type == "phishing"
+    assert s.verdict == "malicious"
+    assert s.reliability == 0.5          # #1011 建议 0.4,仓内 r≥0.5 硬线 → 地板
+    assert s.stale_days == 1
+    assert s.has_keys is True
+    assert s.ip_rows is False
+    assert s.key_types == ("domain", "url")     # 固定序 domain → url
+    assert s.authoritative_for == ()
+    assert s.infra_noise_filter is True
+    # #1059 契约:单源出版方 publisher 只能写源名自身
+    assert s.publisher == "phishing_database"
+    assert s.url.endswith("phishing-links-ACTIVE.txt")
+
+
+# ── #1281 形状守卫 ────────────────────────────────────────────
+
+def test_validate_content_accepts_url_lines(tmp_path):
+    s = _write(tmp_path)
+    assert s.validate_content(SAMPLE) is None
+
+
+def test_validate_content_rejects_html_error_page(tmp_path):
+    s = _write(tmp_path)
+    assert "phishing_database" in s.validate_content(
+        "<html><body>404: Not Found</body></html>")
+
+
+def test_download_rejects_error_page_keeps_old_file(tmp_path, monkeypatch):
+    old = SAMPLE.encode()
+    (tmp_path / "phishing_database.txt").write_bytes(old)
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen",
+        lambda req, timeout=120: _Resp(b"404: Not Found"))
+    with pytest.raises(RuntimeError, match="no http\\(s\\) URL line"):
+        PhishingDatabaseSource(data_dir=tmp_path).download()
+    assert (tmp_path / "phishing_database.txt").read_bytes() == old
+
+
+def test_download_sends_default_user_agent(tmp_path, monkeypatch):
+    seen = {}
+
+    def _fake(req, timeout=120):
+        seen["ua"] = req.headers.get("User-agent") or req.headers.get(
+            "User-Agent")
+        return _Resp(SAMPLE.encode())
+
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen", _fake)
+    PhishingDatabaseSource(data_dir=tmp_path).download()
+    assert seen["ua"] == DEFAULT_USER_AGENT
+    assert (tmp_path / "phishing_database.txt").read_text() == SAMPLE
+
+
+# ── harvest_keys 行三分档 ─────────────────────────────────────
+
+def test_harvest_keys_triage():
+    s = _write(Path("/tmp"))
+    keys = list(s.harvest_keys())
+    assert [k for k, _ in keys] == [
+        "http://evil.example.com/a/login.php",
+        "evil.example.com",
+        "http://203.0.113.9/x.php",
+        "https://port.example.org:8443/p",
+        "port.example.org",
+        "https://[2001:db8::1]/x",
+        "http://dupe.example.com/a",
+        "dupe.example.com",
+    ]
+    # 一行两个键共用同一份证据(同一对象,两次 yield)
+    evs = {k: ev for k, ev in keys}
+    assert evs["http://evil.example.com/a/login.php"] is \
+        evs["evil.example.com"]
+
+
+def test_harvest_keys_summary_log(caplog):
+    s = _write(Path("/tmp"))
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.phishing_database"):
+        list(s.harvest_keys())
+    line = next(r for r in caplog.records
+                if "phishing_database keys harvest" in r.message)
+    assert "rows=10" in line.message
+    assert "accepted_rows=5" in line.message
+    assert "two_key_rows=3" in line.message
+    assert "one_key_rows=2" in line.message
+
+
+# ── rebuild_with_keys 端到端 ──────────────────────────────────
+
+def test_rebuild_with_keys_counts_and_query(tmp_path):
+    src = _write(tmp_path)
+    ip_rows = rebuild_with_keys(src)
+    assert ip_rows == 0                          # 纯键源不产 IP 行
+    assert int(count_path(tmp_path / "phishing_database.txt.lmdb")
+               .read_text()) == 0
+    assert int(count_path(
+        tmp_path / "phishing_database.txt.strkeys.lmdb").read_text()) == \
+        KEY_ROWS
+    # query_key 逐字段(证据索引一行一条;同键两行各占一条)
+    got = src.query_key("http://evil.example.com/a/login.php")
+    assert len(got) == 1
+    row = got[0]
+    assert row["classification_type"] == "phishing"
+    assert row["verdict"] == "malicious"
+    assert row["reliability"] == 0.5
+    assert not row.get("native_categories")      # 名单无逐行类别
+    assert not row.get("tags")
+    assert "first_seen" not in row               # 无时间戳 → 不衰减
+    assert "last_seen" not in row
+    assert "extra" not in row
+    # 派生域名键查得到同一份证据
+    host_row = src.query_key("evil.example.com")
+    assert len(host_row) == 1
+    assert host_row[0]["classification_type"] == "phishing"
+    assert src.query_key("nobody.example") == []
+
+
+def test_dropped_rows_yield_no_keys(tmp_path):
+    """该丢的行确实丢:ftp 行、坏主机行、哈希形、路径形、裸标签都不产键。"""
+    src = _write(tmp_path)
+    list(src.harvest_keys())
+    assert src.query_key("ftp.example.com") == []
+    assert src.query_key("http://ftp.example.com/index.html") == []
+    assert src.query_key("http://bad_host.example.com/x") == []
+    assert src.query_key("md5:d41d8cd98f00b204e9800998ecf8427e") == []
+    assert src.query_key("noscheme.example.com") == []
+    assert src.query_key("singlelabel") == []
+
+
+def test_no_extra_native_type_anywhere(tmp_path):
+    src = _write(tmp_path)
+    for key, ev in src.harvest_keys():
+        d = ev.to_dict()
+        assert "native_type" not in d, f"{key}: dead convention extra.native_type"
+
+
+def test_duplicate_rows_are_separate_evidence(tmp_path):
+    """证据索引不去重:同一 URL 两行 = 两条证据(#checklist §4)。"""
+    body = "http://dupe.example.com/a\nhttp://dupe.example.com/a\n"
+    src = _write(tmp_path, body)
+    rebuild_with_keys(src)
+    assert len(src.query_key("http://dupe.example.com/a")) == 2
+    assert len(src.query_key("dupe.example.com")) == 2
