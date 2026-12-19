@@ -260,6 +260,10 @@ jobs:
           cache-dependency-path: |
             backend/requirements-dev.txt
             backend/constraints.txt
+      # #1494:全仓冲突标记闸(#1431 手册带标记入 master 的复盘)。纯 stdlib,
+      # 不依赖下面的 pip 步;扫 git ls-files 文本文件,夹具与数据面排除。
+      - name: Conflict marker gate (#1494)
+        run: python scripts/check_conflict_markers.py
       - run: pip install -c backend/constraints.txt -r backend/requirements-dev.txt
       # cwd=backend:scripts 若干单测直接 import ipdb.*(test_evidence 类),包在
       # backend/ 包根,与原 Source-count 步的跑法逐字一致,只是换了 job。
