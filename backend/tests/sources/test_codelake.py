@@ -35,7 +35,10 @@ SAMPLE = "\n".join([
     # good row: package + version ride in extra
     "247420.xyz\tagentgui\t1.0.1127\t2026-08-15",
     # good row with empty package/version columns: extra stays empty
-    "evil.example.com\t\t\t2026-12-01",
+    "evil.example.io\t\t\t2026-12-01",
+    # registered but notorious-looking domain: KEPT as evidence pending
+    # owner ruling (review-1501 P1-1 — evil.com / malicious.com 待人裁)
+    "evil.com\tevilpkg\t1.0\t2026-10-01",
     # shared infrastructure: Burp Collaborator oast family
     "db1b65hgnouukn3qov9gta83zgkdao9dy.oast.me\tchess-sec-ssrf1\t1.0\t2026-07-26",
     # shared infrastructure: ngrok tunnel domain
@@ -43,16 +46,23 @@ SAMPLE = "\n".join([
     # shared cloud-vendor service endpoint (exact-host table)
     "checkip.amazonaws.com\tprobe-pkg\t2.0\t2026-10-01",
     # bad first_seen format: row accepted, timestamp left empty, counted
-    "late.example.net\tpkgx\t0.1\t2026/12/01",
+    "late.example.io\tpkgx\t0.1\t2026/12/01",
+    # shared-service exact host (vendor-owned endpoint, review-1501 P1-1):
+    # whole-string hit on the big vendor table — placed after the oast/ngrok
+    # rows so the oast/ngrok buckets stay in the top-3 tie (Counter 插入序)
+    "discord.com\twebhook-pkg\t1.0\t2026-11-01",
+    # doc-style truncated hostname (.amazon is a real gTLD, but "www.amazon"
+    # is excluded as a documentation example via the exact-host table)
+    "www.amazon\tdoc-pkg\t1.0\t2026-11-02",
     # normalize_domain-rejected indicator (IP string)
     "1.2.3.4\tippkg\t1.0\t2026-08-01",
     # short row (2 columns)
     "twoonly.example\tkg",
     # wide row (5 columns)
-    "wide.example.com\tkg\t1.0\t2026-08-01\textra",
+    "wide.example.io\tkg\t1.0\t2026-08-01\textra",
 ]) + "\n"
 
-GOOD_ROWS = 3   # rows 3-4 + the bad-date row (accepted, timestamp empty)
+GOOD_ROWS = 4   # 247420.xyz + evil.example.io + evil.com + the bad-date row
 
 
 def _write(tmp_path: Path, body: str = SAMPLE) -> CodelakeSource:
@@ -199,16 +209,19 @@ def test_harvest_keys_counts_bad_rows_never_raises(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="ipdb._sources.codelake")
     src = _write(tmp_path)
     rows = _collect(src)
-    assert set(rows) == {"247420.xyz", "evil.example.com", "late.example.net"}
+    assert set(rows) == {"247420.xyz", "evil.example.io", "evil.com",
+                         "late.example.io"}
     record = next(r for r in caplog.records
                   if "keys harvest" in r.getMessage())
-    assert "rows=9" in record.getMessage()
+    assert "rows=12" in record.getMessage()
     assert f"accepted={GOOD_ROWS}" in record.getMessage()
-    assert "rejected=6" in record.getMessage()
+    assert "rejected=8" in record.getMessage()
     assert "shared-infrastructure:oast.me=1" in record.getMessage()
     assert "shared-infrastructure:ngrok-free.app=1" in record.getMessage()
     assert "shared-service:checkip.amazonaws.com=1" in record.getMessage()
-    # 汇总行只带 top=3(仓内同款);其余桶在下面的专属夹具里钉。
+    # 汇总行只带 top=3(仓内同款);其余桶在下面的专属夹具里钉。top=3 的
+    # 取谁在平局时依赖 Counter 插入序——这是有意的小夹具设计,桶断言都
+    # 放在专属夹具里钉死,不依赖汇总行的平局取舍(review-1501 P3-6)。
 
 
 def test_harvest_keys_remaining_reason_buckets(tmp_path, caplog):
@@ -217,8 +230,8 @@ def test_harvest_keys_remaining_reason_buckets(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="ipdb._sources.codelake")
     body = "\n".join([
         "# codelake Research — malicious-domains.txt",
-        "twoonly.example\tkg",                                # short-row
-        "wide.example.com\tkg\t1.0\t2026-08-01\textra",     # column-count
+        "twoonly.example\tkg",                              # short-row
+        "wide.example.io\tkg\t1.0\t2026-08-01\textra",     # column-count
         "1.2.3.4\tippkg\t1.0\t2026-08-01",                    # domain-rejected
     ]) + "\n"
     rows = _collect(_write(tmp_path, body))
@@ -230,6 +243,54 @@ def test_harvest_keys_remaining_reason_buckets(tmp_path, caplog):
     assert "rejected=3" in info
     assert "short-row=1" in info and "column-count=1" in info \
         and "domain-rejected=1" in info
+
+
+def test_reserved_and_no_tld_rows_rejected_and_counted(tmp_path, caplog):
+    """RFC 2606 / 6761 保留域(example.* 整串与子域、.test / .invalid /
+    .localhost / .example 后缀)按类拒收计数;无有效顶级域的名字(PSL
+    落不出注册域)拒收计数;注册域 evil.com 照收为证据(待人裁钉面,
+    review-1501 P1-1)。"""
+    caplog.set_level(logging.INFO, logger="ipdb._sources.codelake")
+    body = "\n".join([
+        "# codelake Research — malicious-domains.txt",
+        "# regenerated 2026-12-19T14:07Z",
+        "api.pkg.test\tk\t1.0\t2026-08-01",        # reserved-domain:.test
+        "x.invalid\tk\t1.0\t2026-08-01",           # reserved-domain:.invalid
+        "host.localhost\tk\t1.0\t2026-08-01",      # reserved-domain:.localhost
+        "docs.example.org\tk\t1.0\t2026-08-01",    # reserved-domain:example.org
+        "shop.nosuchtld\tk\t1.0\t2026-08-01",      # no-tld(PSL 默认规则)
+        "evil.com\tevilk\t1.0\t2026-08-01",        # 照收(待人裁钉面)
+    ]) + "\n"
+    rows = _collect(_write(tmp_path, body))
+    assert set(rows) == {"evil.com"}
+    info = next(r.getMessage() for r in caplog.records
+                if "keys harvest" in r.getMessage())
+    assert "accepted=1" in info
+    assert "rejected=5" in info
+    # top=3 只带前三桶(example.org / no-tld 两桶由 set(rows) == {"evil.com"}
+    # 钉:五个坏主机一个键都不出)
+    assert "reserved-domain:.test=1" in info
+    assert "reserved-domain:.invalid=1" in info
+    assert "reserved-domain:.localhost=1" in info
+
+
+def test_validate_content_requires_minimum_data_rows(tmp_path, monkeypatch):
+    """review-1501 P3-2「带数据行的下限」:头注在、可归一数据行不足
+    MIN_DATA_ROWS(上游写了一半的再生文件)→ 拒收,旧文件一字不动。"""
+    from ipdb._sources.codelake import MIN_DATA_ROWS
+    old = SAMPLE.encode()
+    (tmp_path / "codelake.txt").write_bytes(old)
+    half = "\n".join([
+        "# codelake Research — malicious-domains.txt",
+        "# regenerated 2026-12-19T15:07Z",
+        "247420.xyz\tagentgui\t1.0.1127\t2026-08-15",
+        "evil.com\tevilpkg\t1.0\t2026-08-01",
+    ]).encode()
+    assert len(half.splitlines()) - 2 < MIN_DATA_ROWS
+    _patch_download(monkeypatch, half)
+    with pytest.raises(RuntimeError, match="codelake"):
+        CodelakeSource(data_dir=tmp_path).download()
+    assert (tmp_path / "codelake.txt").read_bytes() == old
 
 
 def test_feed_header_regenerated_timestamp_logged_once(tmp_path, caplog):
@@ -263,7 +324,7 @@ def test_good_row_evidence_fields(tmp_path):
     assert "last_seen" not in got
     assert got.get("tags", []) == []
     # 空列行:extra 整个缺席(to_dict 丢空 dict),时间仍在
-    empty = rows["evil.example.com"]
+    empty = rows["evil.example.io"]
     assert "extra" not in empty
     assert empty["first_seen"] == "2026-12-01"
 
@@ -272,11 +333,11 @@ def test_bad_date_row_accepted_timestamp_empty(tmp_path):
     """first_seen 不是 YYYY-MM-DD:行照收(工单口径),时间留空(to_dict
     丢 None),bad-date 计数。"""
     rows = _collect(_write(tmp_path))
-    assert "late.example.net" in rows
-    assert rows["late.example.net"].get("first_seen") is None
+    assert "late.example.io" in rows
+    assert rows["late.example.io"].get("first_seen") is None
     src = _write(tmp_path)
     assert sum(1 for k, _ in src.harvest_keys()
-               if k == "late.example.net") == 1
+               if k == "late.example.io") == 1
 
 
 def test_no_native_type_anywhere(tmp_path):
@@ -357,10 +418,15 @@ def test_end_to_end_rebuild_query_and_registry_lookup(tmp_path):
     assert row["extra"]["package"] == "agentgui"
     assert row["extra"]["version"] == "1.0.1127"
     assert src.query_key("nobody.example") == []
-    # 共享基础设施 / 服务端点主机:不在证据索引里
+    # 共享基础设施 / 服务端点主机:不在证据索引里(整串命中的厂商端点
+    # discord.com 与示例域 www.amazon 也不在——review-1501 P1-1 ④)
     assert src.query_key("db1b65hgnouukn3qov9gta83zgkdao9dy.oast.me") == []
     assert src.query_key("2555-142-114-222-24.ngrok-free.app") == []
     assert src.query_key("checkip.amazonaws.com") == []
+    assert src.query_key("discord.com") == []
+    assert src.query_key("www.amazon") == []
+    # 注册域 evil.com 照收(待人裁:review-1501 P1-1)
+    assert len(src.query_key("evil.com")) == 1
     # 同一源重新收一遍供注册表查询(harvest_keys 是生成器,消费一次即尽)
     src2 = CodelakeSource(data_dir=tmp_path)
     reg = Registry(sources=[src2])

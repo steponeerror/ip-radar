@@ -60,13 +60,22 @@ from collections import Counter
 from .._source_base import Source
 from .._evidence import Evidence
 from .._keys import normalize_domain
-from ._shared_infra import shared_infra_reason
+from ._shared_infra import (
+    no_tld_reason,
+    reserved_domain_reason,
+    shared_infra_reason,
+)
 
 logger = logging.getLogger(__name__)
 
 # first_seen 列只认 YYYY-MM-DD;别的形状(实测 2026-12-19 样本 0 行)照收
 # 行、时间留空、计数 bad-date(工单口径,#1455)。
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+# 活性守卫的数据行下限(review-1501 P3-2):上游当日多次再生,抓到写了一半
+# 的文件(头注加几行)不能过守卫替换旧文件;传输截断有 Content-Length 兜着,
+# 上游半成品没有。实测样本 1,231 行,地板取 5(远低于常态,挡得住半成品)。
+MIN_DATA_ROWS = 5
 
 
 class CodelakeSource(Source):
@@ -104,12 +113,15 @@ class CodelakeSource(Source):
 
     def validate_content(self, text: str) -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交;netapi_domains #1060 同形):
-        活性探针 = 存在 ``# codelake Research`` 头注行,且存在一条四列、
-        indicator 能过 ``normalize_domain`` 的数据行;两样缺一 → 拒收
-        (守卫证明的是「这是本源的数据面」:头注不在是换格式/别家清单,
-        数据行全废是空壳)。先自判、最后 ``super()``,原因同 netapi_domains
-        (测试钉的是本源理由串,HTML 体不落到基类的 "HTML error page")。"""
+        活性探针 = 存在 ``# codelake Research`` 头注行,且数据行
+        (四列、indicator 能过 ``normalize_domain``)不少于 ``MIN_DATA_ROWS``
+        (review-1501 P3-2 的「带数据行的下限」:上游半成品 / 写了一半的
+        再生文件在这里挡下,不替换旧文件);两样缺一 → 拒收(守卫证明的
+        是「这是本源的数据面」:头注不在是换格式/别家清单,数据行全废是
+        空壳)。先自判、最后 ``super()``,原因同 netapi_domains(测试钉的
+        是本源理由串,HTML 体不落到基类的 "HTML error page")。"""
         has_header = False
+        parsable = 0
         for line in text.splitlines():
             stripped = line.strip()
             if stripped.startswith("#"):
@@ -118,12 +130,13 @@ class CodelakeSource(Source):
                 continue
             cols = line.split("\t")
             if len(cols) == 4 and normalize_domain(cols[0]) is not None:
-                if has_header:
+                parsable += 1
+                if has_header and parsable >= MIN_DATA_ROWS:
                     return super().validate_content(text)
-                break
-        return (f"{self.name}: no codelake Research header with a parsable "
-                "data row in response (likely a 200-OK error page or a "
-                "format change; existing data file kept)")
+        return (f"{self.name}: no codelake Research header with at least "
+                f"{MIN_DATA_ROWS} parsable data rows in response (likely a "
+                "200-OK error page, a truncated regeneration, or a format "
+                "change; existing data file kept)")
 
     def harvest(self):
         """No IP rows: this source only carries domain keys (ip_rows=False,
@@ -185,12 +198,23 @@ class CodelakeSource(Source):
                 if skip is not None:
                     reasons[skip] += 1
                     continue
+                skip = reserved_domain_reason(row[0])
+                if skip is not None:
+                    reasons[skip] += 1
+                    continue
                 domain = normalize_domain(row[0])
                 if domain is None:
                     reasons["domain-rejected"] += 1
                     continue
+                skip = no_tld_reason(domain)
+                if skip is not None:
+                    reasons[skip] += 1
+                    continue
                 first_seen = row[3].strip()
                 if not _DATE_RE.fullmatch(first_seen):
+                    # 时间留空 = 不衰减(review-1501 P3-1:_age_days → None
+                    # → 衰减因子恒 1.0;r=0.5 下系数恒 0,分数不受影响,
+                    # 但 first_seen 轴上是缺据,计数留痕不静默)
                     first_seen = None
                     reasons["bad-date"] += 1
                 accepted += 1
