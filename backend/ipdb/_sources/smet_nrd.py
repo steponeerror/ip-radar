@@ -60,6 +60,7 @@ import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 from .._evidence import Evidence
 from .._keys import normalize_domain
@@ -122,6 +123,12 @@ class SmetNrdSource(Source):
                                    # _apply_publishers 的「独名声明启动即炸」
                                    # fail-loud(任务书写了 smet.cz,与该机制冲突;
                                    # 按机制缺省,待人裁记录在 PR 正文)
+
+    @property
+    def download_host(self) -> str | None:
+        # url 类属性为 None 但下载真实发生在 _DATA_BASE(firehol 同款:调度侧
+        # 主机锁组与考题 url 面都靠它)。
+        return urlparse(_DATA_BASE).hostname
 
     def download(self, token: CancelToken | None = None) -> None:
         """manifest.json 先读(官方指定先读件,per-day count 是行数地板),
