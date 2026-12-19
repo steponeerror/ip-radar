@@ -80,8 +80,9 @@ _HASH_TYPES = {"md5": "md5", "sha1": "sha1", "sha256": "sha256"}
 _HASHES_URL = "https://threatcluster.io/api/iocs/public/hashes.csv"
 
 
-def _guard_two_column_csv(text: str, label: str) -> list[list[str]]:
-    """表头守卫:非空、首行前两列名必须是 type,value;返回数据行。"""
+def _guard_type_value_header(text: str, label: str) -> list[list[str]]:
+    """表头守卫:非空、首行前两列名必须是 type,value(旧八列表头前两列
+    同名,也放行——守卫只看前两列);返回数据行。"""
     rows = list(csv.reader(io.StringIO(text)))
     if not rows or [c.strip().lower() for c in rows[0][:2]] != ["type", "value"]:
         raise RuntimeError(
@@ -120,7 +121,7 @@ class ThreatClusterSource(CsvSource):
         feed_text = self._http_get(self.url, token=token).decode("utf-8")
         if not feed_text.strip():
             raise RuntimeError("threatcluster feed.csv: empty body")
-        feed_rows = _guard_two_column_csv(feed_text, "feed.csv")
+        feed_rows = _guard_type_value_header(feed_text, "feed.csv")
         # 至少一行能解析成 IP 或域名(值列;空值行不计)
         if not any(
             _row_value_ok(r) for r in feed_rows
@@ -132,7 +133,7 @@ class ThreatClusterSource(CsvSource):
         hashes_text = self._http_get(_HASHES_URL, token=token).decode("utf-8")
         if not hashes_text.strip():
             raise RuntimeError("threatcluster hashes.csv: empty body")
-        hash_rows = _guard_two_column_csv(hashes_text, "hashes.csv")
+        hash_rows = _guard_type_value_header(hashes_text, "hashes.csv")
         # 至少一行是哈希类型且 normalize_hash 认得(值能对上声明算法)
         if not any(
             r and len(r) >= 2 and r[0].strip().lower() in _HASH_TYPES
@@ -145,8 +146,9 @@ class ThreatClusterSource(CsvSource):
                 "threatcluster download: %s %d bytes md5=%s", label,
                 len(text.encode("utf-8")), hashlib.md5(
                     text.encode("utf-8")).hexdigest())
-        # join:feed 原文(带表头)+ hashes 去表头后的数据行;每一行都是
-        # 上游原行,可回算(证据永不灭失)
+        # join:feed 原文(带表头)+ hashes 去表头后的数据行——内容等价
+        # 重排("\",\".join" 重新序列化,非逐字节原行;当前两列纯十六进制
+        # 值下等价),上游原文 md5 见下载日志,可回算(证据永不灭失)
         body = "\n".join(",".join(r) for r in hash_rows)
         combined = (feed_text if feed_text.endswith("\n")
                     else feed_text + "\n") + body + ("\n" if body else "")
@@ -219,7 +221,7 @@ class ThreatClusterSource(CsvSource):
         哈希数,urlhaus / threatfox 同款)。"""
         reasons: Counter[str] = Counter()
         warned_types: set[str] = set()
-        rows = accepted = n_domain = n_hash = 0
+        rows = accepted = n_domain = n_hash = n_ip = 0
         with open(self._path, "r", encoding="utf-8") as f:
             for _ in range(self.skip_lines):
                 next(f, None)
@@ -230,7 +232,8 @@ class ThreatClusterSource(CsvSource):
                     continue
                 row_type = row[0].strip().lower()
                 if row_type in ("ipv4", "ipv6"):
-                    continue           # IP 行:IP 库的行,键侧照旧不收
+                    n_ip += 1          # IP 行:IP 库的行,键侧照旧不收
+                    continue
                 value = row[1].strip()
                 if row_type == "domain":
                     canonical = normalize_domain(value)
@@ -271,8 +274,8 @@ class ThreatClusterSource(CsvSource):
                 )
         logger.info(
             "threatcluster keys harvest: rows=%d accepted=%d dropped=%d "
-            "top=%s domain=%d hash=%d",
-            rows, accepted, sum(reasons.values()),
+            "ip-rows=%d top=%s domain=%d hash=%d",
+            rows, accepted, sum(reasons.values()), n_ip,
             ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-",
             n_domain, n_hash)
 

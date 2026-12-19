@@ -266,7 +266,6 @@ The philosophy the flags encode: **measurements advise, humans decide.** Cross-s
 
 **A source with an evidence index: a missing key store does not count as misalignment.** The eleven sources with an evidence index (threatfox, tweetfeed, netapi_domains, ransomware_live, urlhaus, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, threatcluster) also build a key store alongside their main data table, with a filename ending in `.strkeys.lmdb.ptr`. When the measurement alignment check (the measuring data directory's per-source epochs against the production mirror snapshot) finds a key store present in the mirror snapshot but never built in the measuring data directory, it lets it through — no misalignment. Three boundaries on that pass-through: when both sides have the key store, they are still compared value by value, and a key-store epoch drift is still rejected; an extra key-store pointer on the data-directory side is still rejected too (the exemption does not leak); and every key-store pointer that was let through is named in the check's `detail`. This applies only to the measurement alignment step: the mirror-versus-production alignment check has no such exemption — a leftover key-store pointer of a since-revoked source with an evidence index in the mirror is still a misalignment.
 
-
 ### Tune
 
 - **A source over-claims** (cross-source consistency (θ) persistently below its r): lower the declared r in a PR referencing the eval report, or disable it from the Sources tab while you decide.
