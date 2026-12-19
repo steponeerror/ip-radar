@@ -204,7 +204,9 @@ class ArtexIocFeedSource(Source):
     def validate_content(self, text: str) -> str | None:
         """下载守卫(#1164 / #1281 规则 1:走基类默认下载,探针只写这里):
         先基类空白体 / HTML;再表头须含 indicator / type / tier / category
-        四列;再须有一行 indicator 能解析成 IP / 域名 / 网址 / 哈希。"""
+        四列;再须有一行 indicator 能解析成 IP / 域名 / 网址 / 哈希;盘上有
+        旧文件时加缩水守卫(offensive_agency / ransomware_live 先例:
+        新数据行数 × 2 < 旧数据行数 → 拒收,旧文件一字节不动)。"""
         if (reason := super().validate_content(text)):
             return reason
         reader = csv.DictReader(io.StringIO(text))
@@ -212,11 +214,28 @@ class ArtexIocFeedSource(Source):
         if not {"indicator", "type", "tier", "category"} <= set(header):
             return (f"{self.name}: CSV header missing required columns "
                     "indicator/type/tier/category")
+        n = parseable = 0
         for row in reader:
+            n += 1
             if _probe_kind(str(row.get("indicator") or "")):
-                return None
-        return (f"{self.name}: no parseable indicator rows "
-                "(likely a 200-OK error page; existing data file kept)")
+                parseable = 1
+        if not parseable:
+            return (f"{self.name}: no parseable indicator rows "
+                    "(likely a 200-OK error page; existing data file kept)")
+        # 缩水守卫:上游换面 / 200-OK 空壳时行数腰斩,宁少算不整库清空
+        if self._path.exists():
+            try:
+                old_lines = sum(1 for l in self._path.read_text(
+                    encoding="utf-8", errors="replace").splitlines()
+                    if l.strip())
+            except OSError:
+                old_lines = 0
+            old = max(old_lines - 1, 0)         # 减表头行
+            if old and n * 2 < old:
+                return (f"{self.name}: {n} rows is less than half the "
+                        f"existing {old} rows (shrink guard) — refusing to "
+                        f"overwrite existing data")
+        return None
 
     def _select(self, row: dict) -> tuple[str | None, str | None, str | None]:
         """一行 → (classification_type, verdict, 丢弃原因)。原因非 None =

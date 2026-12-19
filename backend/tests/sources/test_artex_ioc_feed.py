@@ -239,3 +239,21 @@ def test_validate_content_guards(tmp_path):
         "wrong,header,here,and,more,cols,go,here,ok,ok,ok,ok\n"
         "203.0.113.9,ipv4,block,artex-c2\n") is not None
     assert src.validate_content(_FIXTURE) is None
+
+
+def test_validate_content_shrink_guard(tmp_path):
+    """缩水守卫(评审 P3-5;offensive_agency / ransomware_live 先例):
+    盘上旧文件 6 数据行,新文件 2 行(2×2 < 6)拒收;3 行(3×2 == 6,
+    严格小于才拒)放行;无旧文件时同样的 2 行照收。"""
+    src = ArtexIocFeedSource(data_dir=tmp_path)
+    old_rows = "".join(
+        f"203.0.113.{i},ipv4,block,artex-c2\n" for i in range(20, 26))
+    new_rows = "".join(
+        f"203.0.113.{i},ipv4,block,artex-c2\n" for i in range(30, 32))
+    assert src.validate_content(_HEADER + new_rows) is None   # 无旧文件
+    (tmp_path / _FILENAME).write_text(_HEADER + old_rows)
+    reason = src.validate_content(_HEADER + new_rows)
+    assert reason is not None and "shrink guard" in reason
+    boundary = "".join(
+        f"203.0.113.{i},ipv4,block,artex-c2\n" for i in range(40, 43))
+    assert src.validate_content(_HEADER + boundary) is None
