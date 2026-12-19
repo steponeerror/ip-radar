@@ -489,9 +489,9 @@ def test_attr_key_row_carries_attribute(client, tmp_path):
         {"source": "keysrc", "value": "2026-12-19", "native_type": None}]}
 
 
-def test_attr_batch_disabled_key_type_counted(client):
-    """键类型关 → 该行整行丢弃,done 计 key_type_disabled(#1371):
-    属性行与指控行同一拦截面,无新开关。"""
+def test_key_type_disabled_row_dropped_and_counted(client):
+    """键类型关 → 该行整行丢弃,done 计 key_type_disabled(#1371 旧行为;
+    本用例未装属性源,评审 P3-1 后按事实改名为键类型关的丢弃计数)。"""
     from ipdb import _registry
     _registry.set_key_type_enabled("domain", False)
     try:

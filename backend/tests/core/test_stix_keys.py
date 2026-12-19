@@ -427,6 +427,10 @@ def test_domain_bundle_with_attributes_carries_custom_prop():
     assert dn["x_ipradar_attributes"] == {
         "domain_reg_date": [{"source": "smet_nrd", "value": "2026-12-19",
                              "native_type": None}]}
+    # 评审 P3-6:属性源只给 SCO 属性,不产 Identity / Indicator
+    assert all(o.get("name") != "smet_nrd"
+               for o in bundle["objects"]
+               if o["type"] in ("identity", "indicator"))
     # id 不变:同 value、无属性时同一个确定性 id(stix2 3.0.2
     # DomainName._id_contributing_properties == ["value"])
     plain = to_stix_bundle_for_key("domain", "www.example.com",

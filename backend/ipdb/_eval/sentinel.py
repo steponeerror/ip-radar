@@ -156,6 +156,9 @@ def key_sentinel_probe(source, lookup_fn, n: int = 20,
 
     键库/声明里一个键都没有 → NO-KEYS fail-closed(无证据≠生效)。
 
+    样本不足照 IP 哨兵同一口径(宁少算):不是失败,reason 写明
+    「样本不足」。
+
     #1447 PR A:属性作证通道(裁决待人裁 12 按推荐,通道票补完整)。
     category=asset 的源(fields∩ASSET_SLOTS 非空)除指控外再加一条
     「本源以属性作证」的通过路 —— 抽样键的 payload.attributes[轴] 里有

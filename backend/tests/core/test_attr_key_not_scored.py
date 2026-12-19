@@ -9,7 +9,6 @@
   _order_asset_stmts 原序返回);
 - 入口保险:带 classification_type + verdict="" + 槽键的记录 → 拒收、
   不入观测(#515 入口检查);
-- route_record 把新键留在顶层(进 attributes 的前提);
 - 开关三态:键类型关 → 403 key_type_disabled;allowed_sources 不含
   属性源 → 无属性;
 - 陈述出海形状恰三键 {source, value, native_type}(AssetStatementOut 契约)。
@@ -72,8 +71,9 @@ class _AttrSrc(CsvSource):
     has_keys = True
     key_types = ("domain",)
 
-    def __init__(self, data_dir, rows_by_key=None):
+    def __init__(self, data_dir, rows_by_key=None, key_types=("domain",)):
         super().__init__(data_dir)
+        self.key_types = key_types   # P3-3:按所答键型声明,形状真实
         self.rows_by_key = rows_by_key or {
             ATTR_KEY: [{"domain_reg_date": ATTR_DATE}],
             CLEAN_KEY: [{"domain_reg_date": ATTR_DATE}],
@@ -113,6 +113,10 @@ def test_attr_source_does_not_change_classifications_or_threat(client):
     on = _lookup(client, ATTR_KEY)
     _registry.set_source_enabled("attrsrc", False)
     off = _lookup(client, ATTR_KEY)
+    # 阳性对照(评审 P2-3):指控源确实参与了 —— 否则两边都空照样绿
+    assert on["classifications"]
+    assert any(d["source"] == "accusesrc"
+               for d in on["classifications"]["c2-server"]["details"])
     assert json.dumps(on["classifications"]) == json.dumps(off["classifications"])
     assert json.dumps(on["threat"]) == json.dumps(off["threat"])
     # 陈述出海形状恰三键(AssetStatementOut 契约);value 是 Any,日期字符串装得下
@@ -134,7 +138,8 @@ def test_attr_only_hash_conclusion_not_found(client, tmp_path):
     reporting_source_count —— 结论 not_found、举报源数 0,attributes 照常。"""
     import hashlib
     h = "md5:" + hashlib.md5(CLEAN_KEY.encode()).hexdigest()
-    src = _AttrSrc(tmp_path, {h: [{"domain_reg_date": ATTR_DATE}]})
+    src = _AttrSrc(tmp_path, {h: [{"domain_reg_date": ATTR_DATE}]},
+                   key_types=("hash",))
     _registry.install_sources(list(_registry.sources()) + [src])
     payload = _registry.lookup_key(h)
     assert payload["conclusion"] == "not_found"
@@ -154,7 +159,8 @@ def test_two_dates_two_statements_in_harvest_order(client, tmp_path):
         {"domain_reg_date": "2026-12-19"},
     ]}
     _registry.install_sources(
-        [s for s in _registry.sources() if s.name != "attrsrc"]
+        [s for s in _registry.sources()
+         if s.name not in ("attrsrc", "accusesrc")]
         + [_AccuseSrc(tmp_path), _AttrSrc(tmp_path, rows)])
     cl = TestClient(_main.app, headers=_SO)
     r = cl.get("/api/lookup", params={"q": CLEAN_KEY})
@@ -173,7 +179,7 @@ def test_entry_guard_rejects_typed_verdictless_record(caplog):
     槽键的记录不进观测,打 WARNING 一次(将来新源这样写 = 入口先红)。"""
     import logging
     inp = _registry.new_input(ATTR_KEY, None, None)
-    fake = SimpleNamespace(name="attrsrc")
+    fake = SimpleNamespace(name="attrsrc-entryguard")   # 独占名:告警去重是进程级每源一条
     with caplog.at_level(logging.WARNING):
         _registry.ingest(inp, fake, {
             "classification_type": "c2-server", "verdict": "",
@@ -181,16 +187,6 @@ def test_entry_guard_rejects_typed_verdictless_record(caplog):
     assert inp.observations == []
     assert any("empty verdict" in r.getMessage()
                and r.levelno == logging.WARNING for r in caplog.records)
-
-
-def test_route_record_keeps_domain_reg_date_top_level():
-    """route_record:新槽 ∈ ALL_KNOWN → 留在顶层;否则折进 extra 后
-    ingest 的属性循环永远见不到它(变异证红位)。"""
-    from ipdb._evidence import route_record
-    raw = {"domain_reg_date": ATTR_DATE, "port": 22}
-    out = route_record(raw)
-    assert out["domain_reg_date"] == ATTR_DATE
-    assert out["extra"] == {"port": 22}
 
 
 # ── 开关三态 ─────────────────────────────────────────────────

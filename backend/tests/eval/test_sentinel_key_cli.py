@@ -523,3 +523,61 @@ def test_key_sentinel_cli_attr_only_rc0(tmp_path, monkeypatch, capsys):
     assert "pass=True" in out and "channel=key" in out
     # P1-1 回修防复发:命中时 actual = expected,通过不得再印 FAIL 行
     assert "FAIL " not in out
+
+
+def test_attr_only_source_end_to_end_real_registry_with_keys(tmp_path):
+    """端到端(评审 P2-2):真 Source 子类 + rebuild_with_keys + 真
+    Registry —— 证据体(Evidence 形状 dict,带 domain_reg_date 槽)经
+    route_record → ingest 属性循环 → 键库 → lookup_key 整段真实读路:
+    classifications 空、attributes 有槽;key_sentinel_probe 用真注册表
+    通过(属性作证通道在生产形状下成立)。"""
+    from ipdb._eval.sentinel import key_sentinel_probe
+    from ipdb._registry import Registry
+    from ipdb._source_base import Source
+    from ipdb._strkeys import rebuild_with_keys
+
+    class _Ev:
+        def __init__(self, d):
+            self._d = dict(d)
+
+        def to_dict(self):
+            return dict(self._d)
+
+    class _RealAttrOnly(Source):
+        name = "realattr"
+        filename = "realattr.csv"
+        url = ""
+        category = "asset"
+        fields = ("domain_reg_date",)
+        ip_rows = False                      # 只键源:无 IP 行
+        has_keys = True
+        key_types = ("domain",)              # #1371 守卫:has_keys=True 必须声明
+
+        def __init__(self, data_dir):
+            super().__init__(Path(data_dir))
+            self.keys = [f"e2e{i:02d}.example" for i in range(20)]
+            # 原始文件必须存在:stage_keys 对缺文件 = 空源(#982 口径)
+            self._path.write_text("\n".join(self.keys) + "\n")
+
+        def harvest(self):
+            """只键源:零 IP 行(rebuild 的 IP 腿空转)。"""
+            return iter(())
+
+        def harvest_keys(self):
+            for k in self.keys:
+                # 证据体只有槽键、无 classification_type / verdict:
+                # ingest 不变观测,只收 attributes(入口保险的另一面)。
+                yield k, _Ev({"domain_reg_date": "2026-12-19"})
+
+    src = _RealAttrOnly(tmp_path)
+    assert rebuild_with_keys(src) == 0   # 返回值是 IP 行数(只键源恒 0)
+    src.load()
+    reg = Registry(sources=[src])
+    payload = reg.lookup_key("e2e03.example")
+    assert payload["classifications"] == {}
+    assert payload["threat"]["verdict"] == "benign"   # 无证据≠指控:弃权拼写
+    assert payload["attributes"]["domain_reg_date"] == [
+        {"source": "realattr", "value": "2026-12-19", "native_type": None}]
+    r = key_sentinel_probe(src, reg.lookup_key)
+    assert r["pass"] is True and r["ok"] == 20 and r["n"] == 20
+    assert r["status"] == "OK"
