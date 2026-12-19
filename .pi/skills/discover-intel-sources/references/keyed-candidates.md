@@ -7,7 +7,7 @@
 
 ## 1. 带键候选是什么
 
-候选文件的查询对象是域名、URL 或文件哈希,而不是 IP。仓库支持的键型闭集 =
+候选文件的查询对象是域名、URL 或文件哈希,而不是 IP。仓库支持的键类型闭集 =
 `KEY_TYPES`(`backend/ipdb/_source_state.py`,顺序固定 domain → url → hash);源类用
 `key_types` 类属性声明自己出哪几类(见 `add-intel-source` 的带键源一节)。
 
@@ -20,15 +20,15 @@ IP 侧的四输入在带键候选上这样取:
 
 - **需求证据** = `doc/NEEDS.md` 里「域名 / URL / 文件哈希的查询(非 IP 键空间)」那一行。
   `--demand` 的两个队列(fleet + random)都是纯 IP,没有带键需求读数——这是已知缺口,
-  不另造(「随机域名」队列造不出合理的中性样本)。NEEDS 行不在时,需求证据落在
-  分类法表里的见证读数。
-- **池子现状** = `cd backend && python -m ipdb._eval --keyed-scorecard`(逐源 × 键型:
+  不另造(「随机域名」队列造不出合理的中性样本)。需求证据 = `doc/NEEDS.md` 的对应行 +
+  分类法表的见证读数(两样都记)。
+- **池子现状** = `cd backend && python -m ipdb._eval --keyed-scorecard`(逐源 × 键类型:
   键数、重合矩阵、独占率、良性清单命中、对账状态)。
 - **候选文件实测** = `cd backend && python -m ipdb._eval --keyed-overlap <feed-file>`
   (采样候选键、逐池源报已覆盖数;固定种子 + 已知阳性对照内建)。
 - **见证读数 / 名册** = `cd backend && python -m ipdb._registry --roster` 抽带键源行,
   分类映射用 `rg -n '_MAP\s*[:=]' backend/ipdb/_sources/`(见证 = 每张映射
-  `set(values())` 按键型计;映射与 IP 行共用同一张)。
+  `set(values())` 按键类型计;映射与 IP 行共用同一张)。
 
 数据目录由环境变量 `IP_RADAR_DATA_DIR` 指定(`backend/ipdb/_paths.py`);命令在
 `backend/` 下用主检出 `.venv` 解释器跑(worktree 里 venv 不随工作树走)。
@@ -54,7 +54,7 @@ IP 侧的四输入在带键候选上这样取:
 | 声誉与恶意 — ddos / blacklist / offensive-ai-agent | 各单源(tweetfeed / ransomware_live / threatfox) | 找第二票 |
 | 声誉与恶意 — spam / abuse-reports | 零源且适用 | 找源 |
 | 时间动态 — 首见末见 | 有(各源自带) | 不单独找 |
-| 时间动态 — 新注册(nrd) | 零源 | 找批量源 |
+| 时间动态 — 新注册(nrd) | 零源 | 找批量源(hagezi/nrd 在 #1011 只记到仓活跃、GPL-3.0) |
 | 解析与关系 | 本机自产(Unbound 每日轮、主域名/家族反查),非源;外部源自带关系算加分 | 不找源 |
 | 基础设施角色(托管商/CDN/DNS 提供商/TLD 标签) | 零源(源里带了就算) | 找带标签的批量源 |
 | 注册与所有权(区文件/注册局批量) | 零源 | 找批量源;找不到记 `doc/NEEDS.md` |
@@ -64,7 +64,7 @@ IP 侧的四输入在带键候选上这样取:
 
 | 分类法行 | 现在谁能答(2026-12-19) | 普查动作 |
 |---|---|---|
-| 声誉与恶意 | 类型面同域名表;spam / abuse-reports 零源且适用;exploit 适用、零源 | 零源格找源 |
+| 声誉与恶意 | 类型面同域名表;spam / abuse-reports 零源且适用;exploit 适用、零源 | 零源类型找源 |
 | 时间动态 — 首见末见 | 有 | 不单独找 |
 | 按用途归类(落地页/载荷/利用页/跟踪器) | 现靠各源自有标签;urlhaus 941,001 条 tag(546 种)、tweetfeed 32,631 条话题标签(59 种)落 `other` | 找带清晰用途列的源,或给现有源标签补映射——两者都算「已覆盖维度上的质量提升」 |
 | 不适用 | 同域名那 8 类 | 不找源 |
@@ -73,7 +73,7 @@ IP 侧的四输入在带键候选上这样取:
 
 | 分类法行 | 现在谁能答(2026-12-19) | 普查动作 |
 |---|---|---|
-| 声誉与恶意(结论) | 3 源举报 + 良性清单;blacklist 在 hash 下零源 | 找独立官方证人 |
+| 声誉与恶意(结论) | 3 源举报 + 良性清单;blacklist 在 hash 下零源 | 找独立官方证人(certsi_hashes 复核后再看) |
 | 恶意软件家族与签名 | 仅 ransomware_live 给团伙归属 | 找带家族/签名列的批量源(MalwareBazaar 是现成例子) |
 | 文件属性(类型/大小/签名者) | 零源;源里带了就算 | 找带属性列的源 |
 | 时间动态 — 首见末见 | 有 | 不单独找 |
@@ -81,12 +81,12 @@ IP 侧的四输入在带键候选上这样取:
 
 ## 3. 搜索角度(按键类型分,只写不会过期的角度家族)
 
-每个键型都从这四族角度扫,一轮只打零源格与单源格(#1011 复核口径,见 §7):
+每个键类型都从这四族角度扫;新搜索只打上一轮(#1011)没走过的分类法行,零源类型与单源类型优先(零源类型 = 该键类型下没有源能发这一类;单源类型 = 只有一家源能发),已覆盖的行只找有质量提升的候选(§7):
 
 - **按用途 / 恶意类型**:以分类法行当查询词(如「phishing domain list」「C2 domain feed」「malware sha256 feed」)。
 - **按格式**:`domain list txt` / `url list csv` / `sha256 list` / CSV / JSON / MISP / STIX 导出。
 - **按社区收录的源目录与清单**:威胁情报 feed 聚合仓、CERT 导出索引、防火墙/聚合型域名列表的来源页。
-- **按代码搜**:`gh search code "<关键词>" extension:txt|csv|json`——目录页没收录的裸清单常在代码仓里。
+- **按代码搜**:目录页没收录的裸清单常在代码仓里。用 `gh search code "<关键词>"` 加扩展名限定:三种扩展名各跑一条(`--extension txt`、`--extension csv`、`--extension json`);`|` 能不能当「或」用没验证过,不这么写。
 
 带键这边已知的出版方类型,当起点不当代替普查:**abuse.ch 系**、**各国 CERT 导出**、
 **MISP 社区**、**DNS 防火墙 / 聚合型域名列表**、**钓鱼源**、**恶意软件样本哈希源**、
@@ -103,18 +103,19 @@ IP 侧硬门表里这些**原样适用**:按次计费、结构模型不匹配、
 带键特有的两条:
 
 - **纯键源对带键查询是原生源**:用户直接查域名 / URL / 哈希时,只有域名/URL 的源
-  就是原生源——IP 门表里「Domain/URL-only feed needing URL→IP resolution at fetch
-  time」那行**不适用**于带键候选(它只对「为 IP 键把域名/URL 解析成 IP」成立)。
+  就是原生源。SKILL.md 门表里为 IP 键做解析的那一行(IP-keyed candidate built
+  by resolving domains/URLs into IPs at fetch time)只对「为 IP 键把域名/URL 解析成 IP」
+  成立,带键候选不走它。
 - **键专用门(REJECT)**:源只有在查询时做实时 DNS 解析或 HTTP 抓取才有用 → REJECT。
   纯本地红线,与已否决的「域名→IP 解析」路线同一条理由(`doc/NEEDS.md` 非IP键空间行注)。
 
 同出版方的门按裁决分化:**同出版方、数据集不同的键源可立独立源**,前提是源类声明
 `publisher` 并在 `SAME_OPERATOR_META`(`backend/ipdb/_eval/keyed_evidence.py`,
-记分卡脚注③的「哪几个算同一家」登记表)登记成一个见证——同运营方归并状态要所有者裁;
+记分卡脚注③的「哪几个算同一家」登记表)登记成一个见证——同出版方归并状态要所有者裁;
 只有「同出版方、**同一份信号**的转载」才 REJECT(先例:#1059 threatfox+urlhaus 算一家;
 MalwareBazaar 照此先例走)。
 
-词表:这一轮**不开新类型**——DGA 域名落 `c2-server`;scam 站点不并入 phishing,
+词表:2026-12-19 这轮(#1431)**不开新词表类型**;以后要开先走命名裁决——DGA 域名落 `c2-server`;scam 站点不并入 phishing,
 维持 FLAG,真要收时单独裁词表。
 
 许可:每个候选去找许可原文,**逐字**引进候选档案;找不到就写明查过哪些页面。
@@ -124,7 +125,7 @@ MalwareBazaar 照此先例走)。
 
 带键候选的覆盖价值(coverage value)只按两条评,IP 侧的独占率线不搬:
 
-1. **开格 / 补票**:在该键类型下开出「词表里有、但没有源发出」的类型(零源格),
+1. **开零源类型 / 补第二个源**:在该键类型下开出「词表里有、但没有源发出」的类型(零源类型),
    或给「只有一个源能答」的类型补第二个源。
 2. **质量提升**:已覆盖维度上的质量提升(更新、更可靠、独立上游)。
 
@@ -137,8 +138,8 @@ MalwareBazaar 照此先例走)。
 档案模板(SKILL.md)新增的 **Key types** 栏:填 domain / url / hash 的**子集**,与源类
 `key_types` 声明同一拼写、同一顺序(domain → url → hash);纯 IP 候选写 `ip`。
 
-**Coverage target** 在带键候选写三元的乘积:「键类型 × 分类法行 × (开零源格 / 补第二票 /
-质量提升)」——例如「domain × 新注册(nrd) × 开零源格」。
+**Coverage target** 在带键候选写三元的乘积:「键类型 × 分类法行 × (开零源类型 / 补第二个源 /
+质量提升)」——例如「domain × 新注册(nrd) × 开零源类型」。
 
 ## 7. 上一轮(#1011)怎么用
 

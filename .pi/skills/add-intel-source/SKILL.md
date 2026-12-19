@@ -105,10 +105,12 @@ If the feed fails this gate, STOP — do not implement; tell the user the feed a
    `harvest()` 里被跳过,不报错、不留痕。带键源还必须声明 `key_types` 类属性:取值是
    domain / url / hash 的**子集**,顺序固定 domain → url → hash(与
    `KEY_TYPES`,`backend/ipdb/_source_state.py` 同一张闭集)。声明在类创建处 fail-loud:
-   `has_keys=True` 而缺 `key_types`、声明了 `key_types` 却没建证据索引、取值越界、乱序,
+   `has_keys=True` 而缺 `key_types`、声明了 `key_types` 却没声明 `has_keys`、取值越界、乱序,
    都直接 TypeError(守卫测试
    `backend/tests/core/test_keyed_only_sources.py` 的
-   `test_has_keys_requires_key_types_declaration` / `test_ip_rows_false_requires_has_keys`);
+   `test_has_keys_requires_key_types_declaration` /
+   `test_ip_rows_false_requires_has_keys`——后者守的是「`ip_rows=False` 的源必须
+   `has_keys=True`」);
    收割时超出声明的类型会在 `_strkeys` 的行收集处记 WARNING(证据不丢),各源测试钉住
    「收割类型 ⊆ 声明」。声明值同时是前端源管理子页签的成员依据(#1371)。
 3. **「一行 → 证据」只写一段。**IP 行和域名 / URL / 文件哈希的行调同一个私有函数(范本
@@ -127,9 +129,8 @@ If the feed fails this gate, STOP — do not implement; tell the user the feed a
 
 合入之后,除了测试与门,还有**五处要手工登记**(自动纳入面见下),逐处清单在
 `references/keyed-source-checklist.md` 的「合入后要手工登记的五处」一节——漏一处,评估读数或
-文档门就静默缺一块。自动纳入的一面:源声明 `has_keys` 并建库,即自动进
-`--keyed-scorecard` / `--keyed-overlap` / `--keyed-ablation` 的池,这三条不用重复登记
-(不进 `--demand` 和 `--exclusive`,两者只算 IP 键)。
+文档门就静默缺一块。哪些自动纳入、哪些要手工登记,见 `references/keyed-source-checklist.md`
+的「合入后要手工登记的五处」一节开头。
 
 ### Per-field routing — the three-way rule + Evidence tiers
 

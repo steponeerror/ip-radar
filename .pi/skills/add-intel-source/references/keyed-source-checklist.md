@@ -25,11 +25,7 @@
 - [ ] 类体属性区写 `has_keys = True`(缺省 False,见 `backend/ipdb/_sources/_base.py` 的
   `has_keys` 属性)。不写 = `harvest_keys()` 永远不被调用,这些行只在 `harvest()` 里被
   跳过,不报错、不留痕。
-- [ ] 同处声明 `key_types` 类属性:取值是 domain / url / hash 的**子集**,顺序固定
-  domain → url → hash。缺声明、越界取值、乱序都在类创建处 TypeError(守卫
-  `test_has_keys_requires_key_types_declaration`,`backend/tests/core/test_keyed_only_sources.py`);
-  收割超出声明的类型记 WARNING 且各源测试钉「收割 ⊆ 声明」;声明值同时是前端
-  源管理子页签的成员依据(#1371)。
+- [ ] 同处声明 `key_types`(子集、顺序固定;规则与守卫见 `SKILL.md` 带键源一节第 2 条)。
 - [ ] 不新增原型:五个现役带键源都是 `Source` 子类、自己写 `harvest()`;
   `IpListSource` / `CsvSource` 没有覆写 `harvest_keys` 的先例,不第一个这么接。
 
@@ -124,10 +120,12 @@ IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror bash scripts/materialize_source.sh <n
 以下五处**不会自动发生**,逐处勾:
 
 - [ ] `publisher` 类属性 + `SAME_OPERATOR_META`(`backend/ipdb/_eval/keyed_evidence.py`,
-  记分卡脚注③的「哪几个源算同一家」登记表):同一发布者的第二面要不要算一个证人由
-  所有者裁,裁决状态手工写进该表;漏写只影响脚注③措辞。
-- [ ] 带密钥源进 `ops/agent-v2/bench/add-domain/keyless-rules.json`(带密钥源不进
-  考题宇宙,但要在规则文件里登记一行)。
+  记分卡脚注③的「哪几个源算同一家」登记表):同一出版方的第二面要不要算一个证人由
+  所有者裁,裁决状态手工写进该表。漏写 `SAME_OPERATOR_META` 的裁决状态只影响脚注③;
+  漏写 `publisher` 则记分卡不归并,同一家算两个证人(`same_operator_groups()` 读源类
+  `publisher` 声明成组)。
+- [ ] 源需要 API 密钥才能下载时(与带键无关),登记进 `ops/agent-v2/bench/add-domain/keyless-rules.json`
+  (这类源不进考题宇宙,但要在规则文件里登记一行)。
 - [ ] 手册三张附录表各加一行 + 「带域名 / URL / 哈希行的源」名单句同步
   (`scripts/check_source_counts.py` 与 `backend/tests/core/test_manual_contract.py`
   两道门守着;漏改 CI 红)。
