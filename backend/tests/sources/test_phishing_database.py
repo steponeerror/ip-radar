@@ -221,10 +221,17 @@ def test_duplicate_rows_are_separate_evidence(tmp_path):
     assert len(src.query_key("dupe.example.com")) == 2
 
 
-def test_blank_lines_skipped(tmp_path):
+def test_blank_lines_skipped(tmp_path, caplog):
     """空白行不进行数也不产键(空行守卫;#1452 变异腿③的用例面)。"""
     body = "http://evil.example.com/a\n\nhttp://dupe.example.com/a\n\n"
     src = _write(tmp_path, body)
     keys = [k for k, _ in src.harvest_keys()]
     assert keys == ["http://evil.example.com/a", "evil.example.com",
                     "http://dupe.example.com/a", "dupe.example.com"]
+    # 空行不进行数:summary rows = 2(数据行),rejected = 0
+    with caplog.at_level(logging.INFO,
+                         logger="ipdb._sources.phishing_database"):
+        list(src.harvest_keys())
+    line = next(r for r in caplog.records
+                if "phishing_database keys harvest" in r.message)
+    assert "rows=2" in line.message and "rejected_rows=0" in line.message
