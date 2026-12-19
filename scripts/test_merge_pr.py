@@ -991,6 +991,27 @@ def test_merge_flow_about_sync_failure_does_not_fail_merge(
     assert "读简介失败(gh repo view):boom" in out, "失败支 stderr 为空时要取 stdout 的报错"
 
 
+def test_merged_pull_conflict_scan_red_fails_merge(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """#1494 一审 P2-E:检查器退 1 时 _merged_pull 退 1,不调 About 同步,
+    且检查器的完整点名输出要原样带出来(P2-D)。"""
+    runner = _merge_runner()
+    runner.rules.insert(0, (
+        lambda c: c[0] == "python3" and c[1].endswith("check_conflict_markers.py"),
+        subprocess.CompletedProcess([], 1,
+            "冲突标记闸红:共 1 处(file:line: 标记)\n  doc/MANUAL.md: 12: <<<<<<< ",
+            "")))
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    rc = merge_pr._merged_pull(pathlib.Path("/main"))
+    assert rc == 1, f"扫描红应让 _merged_pull 退 1,实际 {rc}"
+    assert not [c for c, _ in runner.calls
+                if c[0] == "python3" and c[1].endswith("sync_github_about.py")], \
+        "扫描红后不许再调 About 同步"
+    out = capsys.readouterr().out
+    assert "冲突标记闸红:共 1 处" in out, "检查器完整输出要原样打出(一审 P2-D)"
+    assert "doc/MANUAL.md: 12: <<<<<<<" in out, "逐条 file:line 点名不许被截掉"
+
+
 def test_merged_pull_also_calls_about_sync(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     """#1378:单独调 _merged_pull(已合并出口)也会调同步。"""
