@@ -939,7 +939,7 @@ async function MEASURE(def, ctx) {
     const unresolved = [];
     if (!c.url) unresolved.push("无 URL 候选:控制面不可算(不发探测)");
     else if (url_read_ok === null) unresolved.push(`URL 探测不可算(宿主拒绝/无结构面 code=${url_read_code};被拒≠清白)`);
-    if (c.exclusivity_estimate == null) unresolved.push("排他率缺 SHORTLIST 估值(测量面无改估权,勿虚构)");
+    if (c.exclusivity_estimate == null) unresolved.push("独占率缺 SHORTLIST 估值(测量面无改估权,勿虚构)");
     results.push({ candidate: candidateSlug(c.name), name: c.name, evidence_local_ok,
       url_read_ok, url_read_code, control_executable: url_read_ok,
       status: unresolved.length ? "uncertainty" : "measured",

@@ -78,7 +78,7 @@ def run(feed_path, lookup, *, control_path, seed: int = DEFAULT_SEED,
     if hits < CONTROL_MIN_HITS:
         raise ControlAbort(
             "ABORT: control failed —— 对照源未获池覆盖,数据面未正常加载或"
-            "对照 raw 失位;不打印排他率数字")
+            "对照 raw 失位;不打印独占率数字")
     uniq = extract_feed_keys(Path(feed_path).read_text(errors="ignore"))
     if not uniq:
         raise ValueError(f"feed 提取零个候选键: {feed_path}")

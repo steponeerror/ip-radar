@@ -217,6 +217,23 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "frontend/src/pages/__tests__/OpsPackagesSection.test.tsx").write_text(
         'expect(audit?.textContent).toContain("同起点盘点在开发机月轮腿按月跑,#1333。");\n',
         encoding="utf-8")
+    # #1445 评审 P2-3 发现轮门文案两组的夹具:规范侧 gates.mjs 门字面量 +
+    # ops 轮报 gates.json 夹具、前端报告夹具、前端页面测试三处镜像。
+    (root / "ops/pipeline-core/pipeline/gates.mjs").write_text(
+        'return pass(`测量 5 行;存在性+独占率宿主复算全符(#208 T2)`, inputs);\n'
+        'return pass(`入队 3;门槛=独占率≥0.25(常量);穷尽哨过`, inputs);\n', encoding="utf-8")
+    gate_fixture_dir = (root / "ops/agent-v2/tests/fixtures/round-report"
+                        "/2026-12-05-0500-discover")
+    gate_fixture_dir.mkdir(parents=True, exist_ok=True)
+    (gate_fixture_dir / "gates.json").write_text(
+        '{"gates": [{"gate": "G_MEASURE", "reason": "存在性+独占率宿主复算全符(#208 T2)"},\n'
+        '          {"gate": "G_ENQUEUE", "reason": "门槛=独占率≥0.25(常量)"}]}\n', encoding="utf-8")
+    (root / "frontend/src/__fixtures__/ops-reports/2026-12-05-0500-discover.md").write_text(
+        '| G_MEASURE | MEASURE | PASS | 测量 5 行;存在性+独占率宿主复算全符(#208 T2) |\n'
+        '| G_ENQUEUE | ENQUEUE | PASS | 入队 3;门槛=独占率≥0.25(常量) |\n', encoding="utf-8")
+    (root / "frontend/src/pages/__tests__/opsReport.test.ts").write_text(
+        'expect(DISCOVER_GATE_HUMAN.G_MEASURE!("测量 5 行;存在性+独占率宿主复算全符", zh))\n'
+        'expect(DISCOVER_GATE_HUMAN.G_ENQUEUE!("入队 3;门槛=独占率≥0.25(常量)", zh))\n', encoding="utf-8")
     return root
 
 

@@ -235,13 +235,13 @@ const candFixture = { candidates: [
     exclusivity_estimate: null, notes: "无 URL", classification: "flagged", reasons: ["exclusivity"], gates: null },
 ] };
 
-test("discoverCandidatesLines 有候选:名称+链接+排他率+四道门门果+逐条状态+点头办法适用范围;renderDigest 出节(#563;#960 修批 P1-3)", () => {
+test("discoverCandidatesLines 有候选:名称+链接+独占率+四道门门果+逐条状态+点头办法适用范围;renderDigest 出节(#563;#960 修批 P1-3)", () => {
   const r = summarizeServerRound("2026-11-22-2200-discover", { records: [] }, null, null, { ...convArtifacts, cands: candFixture });
   assert.equal(r.discover_candidates.length, 2, "清单件直传面挂 discover_candidates");
   const lines = discoverCandidatesLines(r);
   assert.match(lines[0], /发现轮候选\(最近一轮 2200\):2 条/, "头行去「待所有者筛」(#958 起入队即自动开工单)");
-  assert.ok(lines.some((l) => l.includes("rDNS 主机名") && l.includes("https://ip.thc.org") && l.includes("排他率 0.42")), "名称+链接+排他率");
-  assert.ok(lines.some((l) => l.includes("排他率 PASS") && l.includes("停更 未量") && l.includes("回声 FLAG")), "四道门门果入行");
+  assert.ok(lines.some((l) => l.includes("rDNS 主机名") && l.includes("https://ip.thc.org") && l.includes("独占率 0.42")), "名称+链接+独占率");
+  assert.ok(lines.some((l) => l.includes("独占率 PASS") && l.includes("停更 未量") && l.includes("回声 FLAG")), "四道门门果入行");
   assert.ok(lines.some((l) => l.includes("(FLAG 面)")), "#358 FLAG 面标注");
   assert.ok(lines.some((l) => l.includes("点头办法(只为旧轮补开/开关 OPS_DISCOVER_AUTO_ISSUE=0 关闭时)") && l.includes("selected.txt") && l.includes("SHADOW-RUNBOOK")), "点头办法行带适用范围+选中文件路径(#960 修批 P1-3)");
   const server = { ...greenServer(), rounds: [r] };

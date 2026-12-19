@@ -54,7 +54,7 @@
       "url_read_code": null,
       "control_executable": true,
       "status": "uncertainty",
-      "uncertainty_reason": "排他率缺 SHORTLIST 估值(测量面无改估权,勿虚构)",
+      "uncertainty_reason": "独占率缺 SHORTLIST 估值(测量面无改估权,勿虚构)",
       "exclusivity_estimate": null
     }
   ],

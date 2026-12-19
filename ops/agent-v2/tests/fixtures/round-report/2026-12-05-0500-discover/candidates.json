@@ -123,7 +123,7 @@
         },
         "echo": {
           "verdict": "flag",
-          "detail": "同上游根 check.torproject.org:名册源 tor_exits(深度回声=转载关系,发现轮量不出——由加源轮 python -m ipdb._eval --exclusive 排他率实测兜底;SKILL:无实测不得拒,最多 FLAG)"
+          "detail": "同上游根 check.torproject.org:名册源 tor_exits(深度回声=转载关系,发现轮量不出——由加源轮 python -m ipdb._eval --exclusive 独占率实测兜底;SKILL:无实测不得拒,最多 FLAG)"
         }
       }
     },
@@ -143,7 +143,7 @@
       "gates": {
         "exclusivity": {
           "verdict": "unmeasured",
-          "detail": "缺 SHORTLIST 排他率估值(测量面无改估权,勿虚构)"
+          "detail": "缺 SHORTLIST 独占率估值(测量面无改估权,勿虚构)"
         },
         "stale": {
           "verdict": "unmeasured",

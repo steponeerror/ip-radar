@@ -69,14 +69,14 @@ export function candidateIssueDraft({ roundId, row, c = null, m = null, selected
   const title = `[source] ${row?.candidate ?? "?"} 发现轮候选(${roundId})`;
   const body = [
     "## 来源步",
-    `ENQUEUE(发现轮候选出口;#958 起入队即自动开票(#563/#528 点头律改回;OPS_DISCOVER_AUTO_ISSUE=0 可关回点头清扫);判据=证据存在性/排他率≥${ENQUEUE_EXCLUSIVITY_GATE}/阳性对照可执行三过${flagged ? "——本条为 FLAG 面:排他率单项不过但 notes 声明同维度质量案(#358 同维度不拒收律,人裁终局)" : ""};判据在代码不在 prompt,模型无权改)`,
+    `ENQUEUE(发现轮候选出口;#958 起入队即自动开票(#563/#528 点头律改回;OPS_DISCOVER_AUTO_ISSUE=0 可关回点头清扫);判据=证据存在性/独占率≥${ENQUEUE_EXCLUSIVITY_GATE}/阳性对照可执行三过${flagged ? "——本条为 FLAG 面:独占率单项不过但 notes 声明同维度质量案(#358 同维度不拒收律,人裁终局)" : ""};判据在代码不在 prompt,模型无权改)`,
     ...(selectedFile ? [`- 选中:所有者已在 ${selectedFile} 点头(#562 七件之 3 推荐入口;旧轮 selected.txt 点扫补开路径,#563)`] : []),
     "",
     "## 候选",
     `- 名称:${c?.name ?? row?.name ?? "?"}`,
     `- URL:${c?.url ?? "(无)"}`,
     `- 渠道:${c?.source_channel ?? "?"}`,
-    `- 排他率估值:${m?.exclusivity_estimate ?? c?.exclusivity_estimate ?? "?"}(SHORTLIST 估值,MEASURE 无改估权;门槛≥${ENQUEUE_EXCLUSIVITY_GATE})`,
+    `- 独占率估值:${m?.exclusivity_estimate ?? c?.exclusivity_estimate ?? "?"}(SHORTLIST 估值,MEASURE 无改估权;门槛≥${ENQUEUE_EXCLUSIVITY_GATE})`,
     `- 逐字引用:${c?.quote ?? "(无)"}`,
     `- 证据指针:${c?.evidence_ptr ?? "?"}`,
     `- 理由:${c?.notes ?? "(无)"}`,
@@ -135,9 +135,9 @@ export function renderCandidatesMd(doc) {
     `# 发现轮候选清单(${doc.round_id})`,
     "",
     `> 达标候选入队即自动开 needs-triage 工单(#958;OPS_DISCOVER_AUTO_ISSUE=0 可关)。点头办法(只为旧轮补开/开关关闭时):在本轮目录建 \`${doc.selected_file}\`,一行一个候选名(或 URL),\`#\` 开头为注释;下一轮发现轮 ENQUEUE 相位对被选中的补开。格式见 ops/agent-v2/SHADOW-RUNBOOK.md。`,
-    `> ${doc.note}。门①(排他率)为 SHORTLIST 估值面,与入队判据同源(非实测,勿读成重复印证;实测归加源轮 python -m ipdb._eval --exclusive,#563 修批评审 #14)。`,
+    `> ${doc.note}。门①(独占率)为 SHORTLIST 估值面,与入队判据同源(非实测,勿读成重复印证;实测归加源轮 python -m ipdb._eval --exclusive,#563 修批评审 #14)。`,
     "",
-    "| 名称 | 链接 | 渠道 | 排他率估值 | 四道门结果 | 证据指针 | 理由 |",
+    "| 名称 | 链接 | 渠道 | 独占率估值 | 四道门结果 | 证据指针 | 理由 |",
     "|---|---|---|---|---|---|---|",
   ];
   for (const c of doc.candidates) {
@@ -234,7 +234,7 @@ export function discoverGates(candidate, m, rosterRows) {
     ? (est >= ENQUEUE_EXCLUSIVITY_GATE
       ? gate("pass", `估值 ${est} ≥ 门槛 ${ENQUEUE_EXCLUSIVITY_GATE}(SHORTLIST 估值面;实测由加源轮 python -m ipdb._eval --exclusive)`)
       : gate("flag", `估值 ${est} < 门槛 ${ENQUEUE_EXCLUSIVITY_GATE}(SHORTLIST 估值面;SKILL:无实测不得拒,最多 FLAG——实测由加源轮)`))
-    : gate("unmeasured", "缺 SHORTLIST 排他率估值(测量面无改估权,勿虚构)");
+    : gate("unmeasured", "缺 SHORTLIST 独占率估值(测量面无改估权,勿虚构)");
   // ② 停更门(SKILL「Sunset/frozen feed」:数据内时间戳 >30 天,或发布面 30 天无提交/更新
   //    且跨日两次取数无变化)——判据全部要下载数据/看发布面,发现轮不下载,MEASURE 工件
   //    也无鲜活度字段(d3 results 实测只有 evidence/url_read/control/exclusivity)→ 恒未量
@@ -272,7 +272,7 @@ export function discoverGates(candidate, m, rosterRows) {
     } else {
       const hits = rows.map((r) => ({ name: r?.name, root: upstreamRootOf(r?.host) })).filter((x) => x.root && x.root === root).map((x) => x.name);
       echo = hits.length
-        ? gate("flag", `同上游根 ${root}:名册源 ${hits.slice(0,5).join("、")}(深度回声=转载关系,发现轮量不出——由加源轮 python -m ipdb._eval --exclusive 排他率实测兜底;SKILL:无实测不得拒,最多 FLAG)`)
+        ? gate("flag", `同上游根 ${root}:名册源 ${hits.slice(0,5).join("、")}(深度回声=转载关系,发现轮量不出——由加源轮 python -m ipdb._eval --exclusive 独占率实测兜底;SKILL:无实测不得拒,最多 FLAG)`)
         : gate("pass", `与名册可派生上游根无重合(${root}${unreach ? `;github 族 ${unreach} 行无路径不可比` : ""});深度回声(转载关系)仍由加源轮 python -m ipdb._eval --exclusive 实测兜底`);
     }
   }

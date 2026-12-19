@@ -270,7 +270,7 @@ export function discoverCandidatesLines(r) {
   lines.push(`- 发现轮候选(最近一轮 ${shortId(r.round_id)}):${cands.length} 条(#958 起入队即自动开工单,状态逐条见下)`);
   for (const c of cands) {
     const face = candidateIssueFace(r.issue_rows, c.candidate);
-    lines.push(`  - ${c.name ?? c.candidate ?? "?"} ${c.url ?? "(无链接)"};排他率 ${c.exclusivity_estimate ?? "?"};门:排他率 ${gv(c.gates, "exclusivity")} 停更 ${gv(c.gates, "stale")} 同发布者 ${gv(c.gates, "publisher")} 回声 ${gv(c.gates, "echo")}${c.classification === "flagged" ? "(FLAG 面)" : ""}${face ? `;${face}` : ""}`);
+    lines.push(`  - ${c.name ?? c.candidate ?? "?"} ${c.url ?? "(无链接)"};独占率 ${c.exclusivity_estimate ?? "?"};门:独占率 ${gv(c.gates, "exclusivity")} 停更 ${gv(c.gates, "stale")} 同发布者 ${gv(c.gates, "publisher")} 回声 ${gv(c.gates, "echo")}${c.classification === "flagged" ? "(FLAG 面)" : ""}${face ? `;${face}` : ""}`);
   }
   // #960 修批 P1-3:点头办法只对「旧轮补开」与「开关关闭」两种情况成立(自动开票缺省开,
   // 常驻候选当轮就开票,selected.txt 不再是现行入口)
