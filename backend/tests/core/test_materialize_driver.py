@@ -119,6 +119,15 @@ def test_driver_emits_key_metadata_via_keys_base():
             f"driver must print {prefix!r} metadata line"
 
 
+def test_materialize_script_wording_uses_current_term():
+    """脚本输出面旧词拒用(#1482 评审 P2-3):旧词拒用闸只扫文档与技能面,
+    不含 scripts/,这里钉住物化脚本的人话文案用现行词「带证据索引的源」,
+    不再出现「带键源」。"""
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert "带证据索引的源" in text
+    assert "带键源" not in text
+
+
 def test_materialize_script_bash_syntax_ok():
     r = subprocess.run(["bash", "-n", str(SCRIPT)],
                        capture_output=True, text=True, timeout=30)

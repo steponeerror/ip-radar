@@ -394,14 +394,14 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "opsReport 测试断言须随 gates.mjs 现行文案(#1445)"},
         ],
     },
-    # 带键源名单句(#1450 评审 P1-1):MANUAL 双语「带域名 / URL / 哈希行的
+    # 带证据索引的源名单句(#1450 评审 P1-1):MANUAL 双语「带域名 / URL / 哈希行的
     # 源」句——中文漏改(仍五个、英文已六个)两道门都没抓到。双语各一组:
     # literal 策略的镜像点名短语必须仍是规范现文案子串,跨语种两串不同文
     # 塞同一组会成空 check(2026-12-19 实踩),所以 zh/en 各自一组存在性
-    # 钉；新带键源进名单时双语两句必须一起改(两闸同时红)。
+    # 钉；新带证据索引的源进名单时双语两句必须一起改(两闸同时红)。
     {
         "id": "keyed-roster-sentence-zh",
-        "why": "#1450 评审 P1-1:带键源名单句 zh 漏改(五/六不一致)登记防漂",
+        "why": "#1450 评审 P1-1:名单句 zh 漏改(五/六不一致)登记防漂",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
                       "literal": "五家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行",
                       "text": "五家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行"},
@@ -409,7 +409,7 @@ ROSTER: list[dict[str, Any]] = [
     },
     {
         "id": "keyed-roster-sentence-en",
-        "why": "#1450 评审 P1-1:带键源名单句 en 落点登记防漂(同 zh 组一起改)",
+        "why": "#1450 评审 P1-1:名单句 en 落点登记防漂(同 zh 组一起改)",
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": "none of the five carries IP rows: netapi_domains and spamdomains only domain rows",
                       "text": "none of the five carries IP rows: netapi_domains and spamdomains only domain rows"},
