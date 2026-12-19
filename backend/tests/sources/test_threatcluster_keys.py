@@ -121,6 +121,7 @@ def test_rejections_counted_and_logged(tmp_path, caplog):
     assert "short-row=1" in msg
     assert "domain=2" in msg
     assert "hash=3" in msg
+    assert "ip-rows=4" in msg  # 3 v4(含八列行)+ 1 v6,与收下的 IP 行数一致
     src._reader.close(); src._reader6.close()
 
 
@@ -150,9 +151,11 @@ _HASH_OK = f"type,value\nsha256,{'a' * 64}\n"
 def _src_with_http(tmp_path: Path, feed_text: str, hashes_text: str):
     """按调用次序返回 feed.csv / hashes.csv 的字节(评审 P1-2 测试法)。
 
-    用测试子类覆写 _http_get 而不是 monkeypatch.setattr——后者会进
-    scripts/check_patch_baseline.py 的私名 patch 计数(#557:基线只能降,
-    新增即红);子类覆写公开边界不计数,语义相同。"""
+    打桩方式 = 测试子类覆写 _http_get 提供下载桩:monkeypatch.setattr
+    私名会进 scripts/check_patch_baseline.py 的私名 patch 计数(#557:
+    基线只能降,新增即红;该闸只数 monkeypatch.setattr 目标 / patch /
+    patch.object 三种调用,见其头注口径),子类覆写不在口径内。
+    是否算绕闸留给所有者裁,这里只陈述做法与原因。"""
     calls: list[str] = []
 
     def _get(url, *, headers=None, timeout=120, retries=3, token=None):
