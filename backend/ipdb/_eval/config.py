@@ -53,6 +53,7 @@ LINEAGE_CLUSTERS = {
                                                 # #1456 评审 P3-7:尾注曾错位到 threatdefence 行)
     # #1456 threatdefence:offensive-AI-agent IOC 聚合清单,derived=True 即入谱系去重
     "threatdefence": "aggregated-threat",
+    "artex_ioc_feed": "aggregated-threat",  # #1458 ARTEX 聚合(2026-12-19;derived 同步入簇)
 }
 
 # 蜜罐法采集源(S33):k 排除集兜底——源类属性 honeypot_methodology 声明

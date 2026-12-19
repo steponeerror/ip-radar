@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { LookupResult, ObservableResult } from "../api";
-import { buildCsvContent, buildCsvRow, CSV_ATTRIBUTION, CSV_HEADER, CSV_HEADER_WITH_TYPE } from "./csvExport";
+import { buildCsvContent, buildCsvRow, csvAttributionLine, CSV_ATTRIBUTION, CSV_HEADER, CSV_HEADER_WITH_TYPE } from "./csvExport";
 
 const sampleResult: LookupResult = {
   ip: "1.2.3.4",
@@ -211,6 +211,28 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
 
   it("CSV_ATTRIBUTION ships with the offensive_agency entry (#1350,offensive_agency.py 头注释署名串)", () => {
     expect(CSV_ATTRIBUTION.offensive_agency).toEqual({ name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" });
+  });
+
+  it("CSV_ATTRIBUTION ships with the artex_ioc_feed entry (#1458,licenseKey→BY-NC 文案键;artex_ioc_feed.py 头注释署名串)", () => {
+    expect(CSV_ATTRIBUTION.artex_ioc_feed).toEqual({
+      name: "Defensive Networks ARTEX IOC Feed",
+      url: "https://github.com/Defensive-Networks/ARTEX_IOC_FEED",
+      licenseKey: "sources.detail.attributionLicenseByNc",
+    });
+  });
+
+  // #1458 评审 P2-4:BY-NC 源的导出署名行在链接后补一格非商用提示,
+  // 下游拿到的不再是裸地址;列数仍与表头对齐(提示占 1 格,空补少 1)
+  it("csvAttributionLine appends the BY-NC notice cell for by-nc sources (#1458 review P2-4)", () => {
+    const cols = CSV_HEADER.trim().split(",").length;
+    const line = csvAttributionLine("artex_ioc_feed", cols);
+    expect(line).toBe(
+      `Source: Defensive Networks ARTEX IOC Feed,https://github.com/Defensive-Networks/ARTEX_IOC_FEED,CC BY-NC 4.0 (non-commercial)${",".repeat(cols - 3)}`,
+    );
+    // 非 by-nc 源不变(CC BY 4.0 无需这格)
+    expect(csvAttributionLine("ransomware_live", cols)).toBe(
+      `Source: Ransomware.live,https://www.ransomware.live${",".repeat(cols - 2)}`,
+    );
   });
 
   it("CSV_ATTRIBUTION ships with the threatcluster entry including licenseKey (#1459 评审 P2-6)", () => {

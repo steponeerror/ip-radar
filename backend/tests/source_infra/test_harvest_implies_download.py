@@ -53,6 +53,11 @@ def _unexempted_names(items, exempt: dict[str, str]) -> list[str]:
 # 「至少认得一条自己格式的记录」的形状校验;它们仍走默认 download()
 # (没有自己的暂存-确认状态机),继续留在表里登记这个事实。
 EXEMPT: dict[str, str] = {
+    "artex_ioc_feed": (
+        "十二列 CSV;走基类默认 download(),内容守卫走 #1164 的可覆写 "
+        "validate_content(本源覆写:表头四列 + 一行 indicator 可解析,"
+        "拒空白体/HTML 错误页),没有自己的暂存-确认 download()(#1458)"
+    ),
     "bruteforce": (
         "明文行表(IP#备注);走基类默认 download(),内容守卫走 #1164 的"
         "可覆写 validate_content(本源覆写形状校验,拒空白体/HTML 错误页/"

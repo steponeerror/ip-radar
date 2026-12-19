@@ -203,6 +203,16 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   // offensive.agency About 页的记录,数据由 ONYPHE 得出,两家都要署名
   // ——一格放不下两个链接,数据方进手册行)
   offensive_agency: { name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" },
+  // #1458:ARTEX IOC Feed(backend/ipdb/_sources/artex_ioc_feed.py 头注释
+  // 署名串;许可 CC BY-NC 4.0,LICENSE-DATA.md 逐字要求署名
+  // "Defensive Networks ARTEX IOC Feed" 并链回仓库;BY-NC 不是 CC BY——
+  // 详情层许可串走专属 BY-NC 文案键(licenseKey 机制,#1459 同款);
+  // 有 IP 行,黑名单导出带它的数据,故必进)
+  artex_ioc_feed: {
+    name: "Defensive Networks ARTEX IOC Feed",
+    url: "https://github.com/Defensive-Networks/ARTEX_IOC_FEED",
+    licenseKey: "sources.detail.attributionLicenseByNc",
+  },
   // #1459:条款要求署名;非商用社区防御免费,商用转发需授权(原文见
   // backend/ipdb/_sources/threatcluster.py 头注释)
   threatcluster: {
@@ -230,13 +240,15 @@ export function csvColumnCount(header: string): number {
 // 署名行:`Source: <name>,<url>` 后补空单元格到表头列数——pandas C 引擎
 // 这类按列数解析的工具才不会报错;再上传该文件时每个源计 2 条无效行
 // (首列 `Source: …` 进 invalid_lines,多余列进 csv_truncated_lines),
-// 已接受的取舍(修批评审 B-e,主会话裁定)。
+// 已接受的取舍(修批评审 B-e,主会话裁定)。BY-NC 源(#1458 评审 P2-4)
+// 在链接后再补一格非商用提示,下游拿到的不再是裸地址。
 export function csvAttributionLine(src: string, columns: number, attribution: CsvAttribution = CSV_ATTRIBUTION): string {
   const entry = attribution[src];
+  const cells = [`Source: ${entry.name}`, entry.url];
+  if (entry.licenseKey === "sources.detail.attributionLicenseByNc") cells.push("CC BY-NC 4.0 (non-commercial)");
   return [
-    `Source: ${entry.name}`,
-    entry.url,
-    ...Array<string>(Math.max(0, columns - 2)).fill(""),
+    ...cells,
+    ...Array<string>(Math.max(0, columns - cells.length)).fill(""),
   ].join(",");
 }
 

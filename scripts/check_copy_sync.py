@@ -428,6 +428,33 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "opsReport 测试断言须随 gates.mjs 现行文案(#1445)"},
         ],
     },
+    # #1458:BY-NC 许可文案(artex_ioc_feed 接入,与缺省 attributionLicense 的
+    # CC BY 4.0 区分);zh/en 两个 locale 键 + SourcesPage 测试断言同步。
+    {
+        "id": "attribution-license-by-nc",
+        "why": "#1458:artex_ioc_feed 接入,CC BY-NC 4.0 专属许可文案,防被缺省 CC BY 文案顶掉",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.attributionLicenseByNc"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key",
+             "key": "sources.detail.attributionLicenseByNc"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的 BY-NC 许可断言须仍出现两个语种的现文案"},
+        ],
+    },
+    # CSV 导出署名行的非商用提示(#1458 评审 P2-4):csvExport.ts 生成、
+    # ExportCsv.test.ts 钉死,改一处漏多处 → 登记防漂。
+    {
+        "id": "csv-attribution-by-nc-notice",
+        "why": "#1458 评审 P2-4:BY-NC 源导出署名行带非商用提示,生成与测试断言两处各一份",
+        "canonical": {"path": "frontend/src/components/csvExport.ts",
+                      "literal": "CC BY-NC 4.0 (non-commercial)",
+                      "text": "CC BY-NC 4.0 (non-commercial)"},
+        "mirrors": [
+            {"path": "frontend/src/components/ExportCsv.test.ts", "policy": "literal",
+             "text": "CC BY-NC 4.0 (non-commercial)",
+             "fix": "ExportCsv.test.ts 的 BY-NC 提示格断言须引用现文案"},
+        ]},
     # 带「域名 / URL / 哈希行的源」名单句(#1450 评审 P1-1):MANUAL 双语「带域名 / URL / 哈希行的
     # 源」句——中文漏改(仍五个、英文已六个)两道门都没抓到。双语各一组:
     # literal 策略的镜像点名短语必须仍是规范现文案子串,跨语种两串不同文
@@ -437,16 +464,16 @@ ROSTER: list[dict[str, Any]] = [
         "id": "keyed-roster-sentence-zh",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 zh 漏改(五/六不一致)登记防漂",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "threatdefence 与 threatcluster 自己也有 IP 行,其余十一家都没有",
-                      "text": "threatdefence 与 threatcluster 自己也有 IP 行,其余十一家都没有"},
+                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十三家都没有",
+                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十三家都没有"},
         "mirrors": [],
     },
     {
         "id": "keyed-roster-sentence-en",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 en 落点登记防漂(同 zh 组一起改)",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "threatdefence and threatcluster also carry IP rows, the other eleven carry none",
-                      "text": "threatdefence and threatcluster also carry IP rows, the other eleven carry none"},
+                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other twelve carry none",
+                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other twelve carry none"},
         "mirrors": [],
     },
     # URL 证据记法句(#1456 评审 P2-5):MANUAL 双语「URL 证据的记法」句
