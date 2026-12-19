@@ -69,6 +69,7 @@ OLD_CATEGORIES = {
     "offensive_agency": "threat",     # 2026-12-18 offensive.agency 暴露实例(#1350,第一手观测非 derived)
     "jp_mobile_carriers": "asset",   # 2026-12-18 日本四大运营商移动网段(#1178,is_mobile 轴首个生产者)
     "spamdomains": "threat",   # 2026-12-19 spam/临时邮箱域名清单(#1448,零 IP 行带键源)
+    "threatdefence": "threat",       # #1456
 }
 OLD_RELIABILITY = {
     "ipinfo_lite": 0.95, "iptoasn": 0.90, "cn_isp": 0.85, "geolite_city": 0.85,
@@ -130,6 +131,7 @@ OLD_RELIABILITY = {
     "offensive_agency": 0.70,     # 2026-12-18 ONYPHE 扫描一手观测,confirmed 档(#1350;probable 行按 #1349 开关以行内 0.55 融合)
     "jp_mobile_carriers": 0.85,   # 2026-12-18 docomo/au 官方清单;softbank 旧值维持;rakuten ASN 归属有误检风险(#1178 定稿)
     "spamdomains": 0.5,   # 2026-12-19 社区清单建议值,等所有者点头(#1448)
+    "threatdefence": 0.5,            # #1456 地板
 }
 OLD_AUTHORITATIVE = {
     "is_proxy": ["ip2proxy"], "is_tor": ["tor_exits"], "is_vpn": ["x4bnet_vpn"],

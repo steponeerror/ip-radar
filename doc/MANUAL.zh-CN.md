@@ -133,7 +133,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 几条边界:
 
-- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、threatdefence 十个；前九家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行、loldrivers 与 aprensec_malware 只有哈希行、phishunt 只有 URL 行；threatdefence 还带 IP 行,但它的键行与 IP 行是两段独立证据,IP 证据与其他源走同一条路)。
+- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、threatdefence 十个；前九家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行、loldrivers 与 aprensec_malware 只有哈希行、phishunt 只有 URL 行；threatdefence 还带 IP 行,但它的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)。
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
