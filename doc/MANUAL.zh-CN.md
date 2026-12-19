@@ -180,7 +180,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 **CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。域名 / URL / 文件哈希的行同样进 CSV:IP 那一列放查询对象,多一列「类型」,后面的证据列与表格一致。导出包含要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`)时,表头之后、数据行之前写一组 `Source: <名>,<地址>,…` 署名行,数据行之后再写同样的一组——每行后补空单元格到表头列数,打开文件就能看到出处(表格与超过 5 万行的下载两种模式都一样;重新上传该文件时每条署名行都会被计为 1 条无效行)。
 
-**STIX 2.1（新端点——页面导出默认）**——`GET /api/stix/bundle?q=<查询对象>` 返回新模型 bundle,四种键型(IP / 域名 / URL / 文件哈希)都走它。页面结果表上方的 **Export STIX** 按钮(单行导出,IP 行也在内)与非 IP 详情面板里的按钮产出的都是这一形状(多行时顶栏按钮不可用:域名 / URL / 哈希行在详情面板里导出,IP 行请单独查询)。对象种类:每个贡献源一个 `identity`、查询对象本身的 `IPv4` / `IPv6` 地址对象或 `domain-name` / `url` / `file` 对象、解析得到时的 `location` 与 `autonomous system`、把这些对象连起来的 `relationship`,每条指控分类一个 `indicator`(家族名合并作 `labels`,与旧端点一致);新模型另有四类:`report` 总结对象(原样携带单查回应块 `x_ipradar_lookup`——其来源就是 `GET /api/lookup?q=` 的回应 JSON——以及原始证据行 `x_ipradar_evidence`)、非指控证据行的 `observed-data`、良性分类组的 `opinion`、指控证据里点名的恶意软件家族的 `malware`。对象 id 是确定性的(同样输入得同样 id);bundle 的 `id` 与时间戳字段(`created`、`modified`、`published`、`x_ipradar_asof`)每次请求都不同。批量接口(`/api/query/stream`、`/api/upload/stream`)不生成 STIX——要导出请按查询对象走这个端点。镜像内置 `stix2` 库,开箱即用。
+**STIX 2.1（新端点——页面导出默认）**——`GET /api/stix/bundle?q=<查询对象>` 返回新模型 bundle,四种查询对象类型(IP / 域名 / URL / 文件哈希)都走它。页面结果表上方的 **Export STIX** 按钮(单行导出,IP 行也在内)与非 IP 详情面板里的按钮产出的都是这一形状(多行时顶栏按钮不可用:域名 / URL / 哈希行在详情面板里导出,IP 行请单独查询)。对象种类:每个贡献源一个 `identity`、查询对象本身的 `IPv4` / `IPv6` 地址对象或 `domain-name` / `url` / `file` 对象、解析得到时的 `location` 与 `autonomous system`、把这些对象连起来的 `relationship`,每条指控分类一个 `indicator`(家族名合并作 `labels`,与旧端点一致);新模型另有四类:`report` 总结对象(原样携带单查回应块 `x_ipradar_lookup`——其来源就是 `GET /api/lookup?q=` 的回应 JSON——以及原始证据行 `x_ipradar_evidence`)、非指控证据行的 `observed-data`、良性分类组的 `opinion`、指控证据里点名的恶意软件家族的 `malware`。对象 id 是确定性的(同样输入得同样 id);bundle 的 `id` 与时间戳字段(`created`、`modified`、`published`、`x_ipradar_asof`)每次请求都不同。批量接口(`/api/query/stream`、`/api/upload/stream`)不生成 STIX——要导出请按查询对象走这个端点。镜像内置 `stix2` 库,开箱即用。
 
 **STIX 2.1（旧端点，保留兼容）**——`GET /api/lookup/{ip}/stix` 返回该地址的 STIX 2.1 bundle:每个贡献源一个 identity、地址本身的 IPv4/IPv6 地址对象(按地址族二选一)、它的 location 与 autonomous system(解析得到时才有)、把这些对象连起来的 relationship,以及每条指控分类一个 indicator——带着与 API 相同的逐源证据,外加合并后的恶意软件家族作 `labels` 与一条 `ipradar-detail-summary` 外部引用(家族、首见、末见,只按指控行计算)(纯存档证据不作指控,不产 indicator)。非 IP 的查询对象走 `GET /api/stix?q=<查询对象>`:查询对象本身作 domain-name、url 或 file 对象(文件哈希带 `hashes` 映射),每条指控分类一个同样形状的 indicator,查询对象是子域名、或 URL 的主机名是子域名时,再加一条指向主域名的 `related-to` relationship。`q` 是 IP 时,`GET /api/stix?q=` 在该 IP 没有 Ransomware.live 证据时返回与 `/api/lookup/{ip}/stix` 相同的内容;有这类证据时,会在原对象后面追加团伙与关系对象。这两个旧端点为已有插件与旧集成原样保留,页面不再调用它们。
 
@@ -264,7 +264,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 
 旗标背后的哲学:**测量建言,人裁终局。**源间一致率(θ)是按各源互相印证的程度算出的参考值——量的是印证,不是正确性。任何实测值都不会自动回流生产权重;采纳一个实测值必须走人工评审 PR 并引用评估报告。`--anchors` 回归检查是唯一硬失败模式——它钉住已知答案,防止重构让融合悄悄漂移。
 
-**带键源的证据索引缺席不判失配。**六个带键源(threatfox、tweetfeed、netapi_domains、ransomware_live、urlhaus、spamdomains)除主数据表外还会随建一份证据索引,文件名以 `.strkeys.lmdb.ptr` 结尾。评估做测量对齐检查(拿测量用的数据目录逐源纪元比对生产镜像快照)时,证据索引在镜像快照里有、测量用的数据目录里没建,检查放行、不判失配。放行有三条边界:两侧都有证据索引时仍逐值比对,证据索引纪元漂移照旧拒;数据目录一侧多出证据索引指针也仍然拒(放行不外溢);被放行的证据索引指针会在检查结果的 `detail` 里点名留痕。另外这只适用于测量对齐这一步:镜像与生产快照之间的对齐检查不豁免——镜像残留着已撤证据索引源的指针,照样判失配。
+**带证据索引的源,证据索引缺席不判失配。**六个带证据索引的源(threatfox、tweetfeed、netapi_domains、ransomware_live、urlhaus、spamdomains)除主数据表外还会随建一份证据索引,文件名以 `.strkeys.lmdb.ptr` 结尾。评估做测量对齐检查(拿测量用的数据目录逐源纪元比对生产镜像快照)时,证据索引在镜像快照里有、测量用的数据目录里没建,检查放行、不判失配。放行有三条边界:两侧都有证据索引时仍逐值比对,证据索引纪元漂移照旧拒;数据目录一侧多出证据索引指针也仍然拒(放行不外溢);被放行的证据索引指针会在检查结果的 `detail` 里点名留痕。另外这只适用于测量对齐这一步:镜像与生产快照之间的对齐检查不豁免——镜像残留着已撤证据索引源的指针,照样判失配。
 
 ### 调(Tune)
 
@@ -303,7 +303,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `GET /api/lookup?q=<查询对象>` | 单查——域名 / URL / 文件哈希;IP 也可以。返回 `key` / `result` / `related` / `resolver`。`related` / `related_objects` 只是单查回应里顺带的两小段;全部关系在 `GET /api/lookup/related`。它的回应 JSON 也是 `GET /api/stix/bundle?q=` 里 `report.x_ipradar_lookup` 块的来源 | key |
 | `GET /api/lookup/related?q=<查询对象>` | 一个查询对象(IP / 域名 / URL / 文件哈希)的全部关系——每种适用的关系一组,各带状态与一页条目;翻某一种的后续页带 `kind=`、`offset`、`limit`(≤ 200)。条目 = 方向 + 动词 + 对象 + 来源,不带判定;每个 `target` 都能直接喂给 `GET /api/lookup?q=` | key |
 | `GET /api/stix?q=` | 任意查询对象(IP / 域名 / URL / 哈希)的 STIX 2.1 bundle(旧形状,保留兼容;对象种类见[导出](#4-导出)) | key |
-| `GET /api/stix/bundle?q=<查询对象>` | 新模型的 STIX 2.1 bundle——页面导出默认,任意键型(对象种类见[导出](#4-导出)) | key |
+| `GET /api/stix/bundle?q=<查询对象>` | 新模型的 STIX 2.1 bundle——页面导出默认,任意查询对象类型(对象种类见[导出](#4-导出)) | key |
 | `GET /api/lookup/by-domain?q=<域名或 URL>` | 反查——`q` 的主域名名下被检举过的全部查询对象。只回键,不带判定。分页(`offset`、`limit` ≤ 200;`exclude` 用来排掉出发的那个键) | key |
 | `GET /api/lookup/by-family?name=<家族名>` | 反查——带着这个恶意软件家族名的全部查询对象,按原串精确匹配。回应形状同上 | key |
 | `POST /api/query/stream` | 批量查询,NDJSON 流(不生成 STIX) | key |
@@ -392,9 +392,9 @@ curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/stix?q=a.b.ex
 curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8000/api/lookup/by-domain?q=a.b.example.com&exclude=a.b.example.com"
 ```
 
-回应示例同英文版那一段(`mode` 为 `registrable_domain`,`group` 是主域名,`items` 只带键型、键、来源、末见)。
+回应示例同英文版那一段(`mode` 为 `registrable_domain`,`group` 是主域名,`items` 只带查询对象类型、查询对象、来源、末见)。
 
-`status` 的取值:`ok`(范围内的源都建了反查索引)、`partial`(有的源还没建,或者读的时候复核丢了几条,或者有索引是按另一版公共后缀列表建的)、`not_built`(都没建;每个带键源在自己下次刷新时建)、`blocked`(主域名下的键超过 5,000 个——多人共用的托管地址,比如 `raw.githubusercontent.com`;只回 `total`)、`excluded`(`unknown` / `unknown_loader` 不算家族)、`no_domain`(`q` 算不出主域名)。`total` 是索引里的条数,被排除的那个键也算在里面;按主域名反查的回应里,每个已建的源带一格 `psl_version`,是它的索引建的时候用的那一版公共后缀列表;顶层 `psl_version.index_matches_current` 为 `true` 表示范围内的索引都是用这一版自带的列表建的。为 `false` 时,那些索引是按另一版列表(或者不知道哪一版)分组的,那个源重建之前,个别键可能归在别的主域名下。不接受 IP 地址(回 `400 invalid_key`)。匿名每分钟 6 次、每页最多 50 条。
+`status` 的取值:`ok`(范围内的源都建了反查索引)、`partial`(有的源还没建,或者读的时候复核丢了几条,或者有索引是按另一版公共后缀列表建的)、`not_built`(都没建;每个带证据索引的源在自己下次刷新时建)、`blocked`(主域名下的键超过 5,000 个——多人共用的托管地址,比如 `raw.githubusercontent.com`;只回 `total`)、`excluded`(`unknown` / `unknown_loader` 不算家族)、`no_domain`(`q` 算不出主域名)。`total` 是索引里的条数,被排除的那个键也算在里面;按主域名反查的回应里,每个已建的源带一格 `psl_version`,是它的索引建的时候用的那一版公共后缀列表;顶层 `psl_version.index_matches_current` 为 `true` 表示范围内的索引都是用这一版自带的列表建的。为 `false` 时,那些索引是按另一版列表(或者不知道哪一版)分组的,那个源重建之前,个别键可能归在别的主域名下。不接受 IP 地址(回 `400 invalid_key`)。匿名每分钟 6 次、每页最多 50 条。
 
 网页上的反查入口(#1033):详情面板里,证据行上的家族名可以点——点开列出带着同一个家族名的其他查询对象,再点一下收起(`unknown`、`unknown_loader` 不算家族名,不可点);域名和 URL 行另有一段,点「查看」列出同一主域名下的其他被检举查询对象。超过 5,000 条的主域名只给总数;数据源还没建反查索引时列不出来,到「数据源」页让源更新一次之后才有。每段首屏最多 50 条(网页是匿名),点「再取一页」取下一页;点列表里的一条,就是把它填进输入框、发一次新的单查。反查匿名每分钟 6 次,查询太频繁时页面会提示等一会儿再试。
 
@@ -555,7 +555,7 @@ COMPOSE_PROFILES=resolver docker compose build unbound
 docker compose up -d --build ipradar
 ```
 
-解析器开着之后,应用还会每天跑一轮解析(后台调度线程):每天到 `IP_RADAR_RESOLVE_AT`(缺省 `07:10` UTC)先重探解析器、再占运营串行车道(真在下载 / 建库的源任务优先,排队的源任务继续等着),然后解析所有启用带键源的证据索引里出现过的域名和「URL 主机是域名」的名字。四个可调变量,缺省值与更新日志里写的是同一组数字:`IP_RADAR_RESOLVE_AT`(`07:10`,`HH:MM` UTC)、`IP_RADAR_RESOLVE_ROUND_MAX_MIN`(每轮 `20` 分钟)、`IP_RADAR_RESOLVE_MAX_NAMES`(每轮 `150000` 个名字)、`IP_RADAR_RESOLVE_WINDOW_DAYS`(滚动索引保留 `30` 天)。占不上道或探活失败隔 30 分钟再试,最多 4 次,全失败记一条 `skipped` 轮;启用后的首次部署会在探活通过后几分钟内补跑一轮。一轮到预算即停(`partial`),可被取消,连续 100 个超时且重探失败即熔断。记录与手工写入同一套格式,落在 `<data_dir>/dns-obs/` 下——不开解析器就不会发出任何查询。
+解析器开着之后,应用还会每天跑一轮解析(后台调度线程):每天到 `IP_RADAR_RESOLVE_AT`(缺省 `07:10` UTC)先重探解析器、再占运营串行车道(真在下载 / 建库的源任务优先,排队的源任务继续等着),然后解析所有带证据索引的启用源的证据索引里出现过的域名和「URL 主机是域名」的名字。四个可调变量,缺省值与更新日志里写的是同一组数字:`IP_RADAR_RESOLVE_AT`(`07:10`,`HH:MM` UTC)、`IP_RADAR_RESOLVE_ROUND_MAX_MIN`(每轮 `20` 分钟)、`IP_RADAR_RESOLVE_MAX_NAMES`(每轮 `150000` 个名字)、`IP_RADAR_RESOLVE_WINDOW_DAYS`(滚动索引保留 `30` 天)。占不上道或探活失败隔 30 分钟再试,最多 4 次,全失败记一条 `skipped` 轮;启用后的首次部署会在探活通过后几分钟内补跑一轮。一轮到预算即停(`partial`),可被取消,连续 100 个超时且重探失败即熔断。记录与手工写入同一套格式,落在 `<data_dir>/dns-obs/` 下——不开解析器就不会发出任何查询。
 
 ### 维护者注记
 
