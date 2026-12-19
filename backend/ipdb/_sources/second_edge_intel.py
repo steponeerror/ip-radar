@@ -80,9 +80,9 @@ class SecondEdgeIntelSource(Source):
     verdict = "malicious"
     stale_days = 1                  # hourly regen upstream; a day without a
                                     # new file means stale
-    refresh_period_h = 2            # fair use: ≤1 download/file/hour (intel
-                                    # page verbatim) — declare 2h so the
-                                    # scheduler never races the ban line
+    # 公平使用:上游明文 ≤1 次/文件/小时(intel 页 verbatim,超频封地址)。
+    # 调度侧缺省 12h 网格槽(_due_at)天然满足;refresh_period_h 旋钮
+    # 最小值 24h(#1169 校验),小时级源不声明,靠 stale_days 驱动。
     reliability = 0.60              # independent honeypot fleet, weight+
                                     # last_seen evidence columns, hourly
                                     # fresh (cf. mirage_feed 0.65 for ≥3

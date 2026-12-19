@@ -96,9 +96,11 @@ def test_portscan_present_maps_to_scanner(tmp_path: Path):
     assert rows[0]["native_categories"] == ["portscan"]
 
 
-def test_bad_rows_degrade_not_crash(tmp_path: Path):
-    s = _build(tmp_path)
-    s.rebuild()
+def test_bad_rows_degrade_not_crash(tmp_path: Path, caplog):
+    import logging
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.second_edge_intel"):
+        s = _build(tmp_path)
+        s.rebuild()
     # 坏 weight 行:指控在,reporter_count 空(None 槽序列化时丢弃,
     # Evidence.to_dict 契约)
     r12 = s.query("192.0.2.12")
@@ -109,8 +111,9 @@ def test_bad_rows_degrade_not_crash(tmp_path: Path):
     r13 = s.query("192.0.2.13")
     assert len(r13) == 1
     assert "last_seen" not in r13[0]
-    # 坏 IP 行:彻底不在
+    # 坏 IP 行:彻底不在(query 未命中回空 dict),拒收计数留痕(摘要)
     assert not s.query("192.0.2.99")
+    assert "skipped_bad_ip=1" in caplog.text   # 变异证红锚:拆掉拒收必红
 
 
 def test_health_freshness_follows_newest_data_file(tmp_path: Path):
