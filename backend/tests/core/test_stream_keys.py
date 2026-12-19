@@ -469,3 +469,37 @@ def test_mixed_dedup_batch_ip_bytes_unchanged_and_key_rows_expand(client):
         assert got[got.index('"result"'):] == single[single.index('"result"'):]
     done = _lines_of_type(batch.text, "done")[-1]
     assert json.loads(done)["recognized"] == 2
+
+
+# ── #1447 PR A:只出属性的键源在批量流里 ─────────────────────────
+
+def test_attr_key_row_carries_attribute(client, tmp_path):
+    """只出属性的键源:行事件带 domain_reg_date 槽,无指控
+    (classifications 空);IP 行与形状不受影响。"""
+    from ipdb import _registry
+    src = _KeySrc(tmp_path, {"fresh.example": [
+        {"domain_reg_date": "2026-12-19"}]})
+    _registry.install_sources(list(_registry.sources()) + [src])
+    events = _post_stream(client, ["fresh.example"])
+    key_rows = _key_rows(events)
+    assert len(key_rows) == 1
+    result = key_rows[0]["result"]
+    assert result["classifications"] == {}
+    assert result["attributes"] == {"domain_reg_date": [
+        {"source": "keysrc", "value": "2026-12-19", "native_type": None}]}
+
+
+def test_attr_batch_disabled_key_type_counted(client):
+    """键类型关 → 该行整行丢弃,done 计 key_type_disabled(#1371):
+    属性行与指控行同一拦截面,无新开关。"""
+    from ipdb import _registry
+    _registry.set_key_type_enabled("domain", False)
+    try:
+        events = _post_stream(client, ["8.8.8.8", DOMAIN_RAW])
+    finally:
+        _registry.set_key_type_enabled("domain", True)
+    done = events[-1]
+    assert done["type"] == "done"
+    assert done["key_type_disabled"] == 1
+    assert all(not (e["type"] == "row" and "key_type" in e.get("result", {}))
+               for e in events)

@@ -456,3 +456,68 @@ def test_mixed_sentinel_end_to_end_real_registry_with_hash_domain_url(tmp_path):
     assert hash_payload["conclusion"] == "malicious"
     assert any(d["source"] == "realmixed"
                for d in hash_payload["classifications"]["c2-server"]["details"])
+
+
+# ── #1447 PR A:键侧哨兵的属性作证通道 ───────────────────────────
+
+class _FakeAssetKeySource(_FakeKeyedSource):
+    """只出属性的带键源(smet_nrd 形状):category=asset,fields 带
+    ASSET_SLOTS 槽,harvest_keys 照旧交键(探针只消费键)。"""
+
+    name = "assetkey"
+    category = "asset"
+    fields = ("domain_reg_date",)
+
+
+class _AttrOnlyKeyRegistry:
+    """属性作证布局:每个键都由本源以 attributes[domain_reg_date] 作证,
+    无任何指控(_own_accusing_ctypes / _own_asset_axes 消费形状)。"""
+
+    def __init__(self, source):
+        self.sources = [source]
+        self.disabled = set()
+
+    def lookup_key(self, key, enforce_key_types=False):
+        return {"classifications": {},
+                "attributes": {"domain_reg_date": [
+                    {"source": "assetkey", "value": "2026-12-19",
+                     "native_type": None}]}}
+
+    def load_db(self):
+        pass
+
+
+def test_key_sentinel_attr_only_source_passes(tmp_path):
+    """只出属性的假键源在 key_sentinel_probe 下通过(属性作证 = 生效):
+    抽 20 键全带本源陈述 → pass=True、status OK。"""
+    from ipdb._eval.sentinel import key_sentinel_probe
+    src = _FakeAssetKeySource(KEYS30)
+    r = key_sentinel_probe(src, _AttrOnlyKeyRegistry(src).lookup_key)
+    assert r["pass"] is True and r["ok"] == 20 and r["n"] == 20
+    assert r["status"] == "OK"
+
+
+def test_key_sentinel_neither_accusing_nor_attr_fails(tmp_path):
+    """指控和属性两样都不沾 → FAILED(pass=False;无证据≠生效)。"""
+    from ipdb._eval.sentinel import key_sentinel_probe
+    src = _FakeAssetKeySource(KEYS30)
+
+    def empty_lookup(key, *, enforce_key_types):
+        return {"classifications": {}, "attributes": {}}
+
+    r = key_sentinel_probe(src, empty_lookup)
+    assert r["pass"] is False
+    assert r["status"] == "FAILED"
+    assert all(p["actual"].startswith("not-accused") for p in r["probes"])
+
+
+def test_key_sentinel_cli_attr_only_rc0(tmp_path, monkeypatch, capsys):
+    """CLI 接线:只出属性的带键源经 --sentinel 走键探针,属性作证全命中
+    → rc 0、channel=key(pass=True)。"""
+    _gate_env(tmp_path, monkeypatch)
+    _patch_registry(monkeypatch, _AttrOnlyKeyRegistry(_FakeAssetKeySource(KEYS30)))
+    with pytest.raises(SystemExit) as e:
+        M.main(["--sentinel", "assetkey"])
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    assert "pass=True" in out and "channel=key" in out

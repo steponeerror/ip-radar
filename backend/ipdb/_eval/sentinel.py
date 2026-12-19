@@ -154,9 +154,14 @@ def key_sentinel_probe(source, lookup_fn, n: int = 20,
     令同 threat 通道)。输出与 sentinel_probe 同一套(pass/n/ok/probes/
     status/reason);rc 契约不变:pass=False → 1(CLI 出口同一行)。
 
-    样本不足(< n 个不同键)照 IP 哨兵「成员不足全取、按实探数判」的
-    同一口径(宁少算):不是失败,reason 写明「样本不足」。零键 →
-    NO-KEYS fail-closed(无证据≠生效)。
+    键库/声明里一个键都没有 → NO-KEYS fail-closed(无证据≠生效)。
+
+    #1447 PR A:属性作证通道(裁决待人裁 12 按推荐,通道票补完整)。
+    category=asset 的源(fields∩ASSET_SLOTS 非空)除指控外再加一条
+    「本源以属性作证」的通过路 —— 抽样键的 payload.attributes[轴] 里有
+    source==本源(_own_asset_axes 同 IP 哨兵 asset 通道的口径,他源
+    同轴陈述不顶替)即算过;指控和属性两样都不沾才 FAILED。threat
+    键源 axes 为空,行为与改前逐字相同。
     """
     keys = list(dict.fromkeys(
         k for k, _ev in source.harvest_keys()))   # 去重,保 harvest 序
@@ -169,6 +174,11 @@ def key_sentinel_probe(source, lookup_fn, n: int = 20,
         return {**base, "pass": False, "probes": [], "ok": 0,
                 "status": "NO-KEYS",
                 "reason": "no canonical keys harvested from source"}
+    # 属性轴(IP 哨兵 asset 通道同款):category=asset 才开属性通道
+    axes = sorted(f for f in getattr(source, "fields", ()) if f in ASSET_SLOTS) \
+        if getattr(source, "category", "threat") == "asset" else []
+    expected = (f"any[{','.join(axes)}]@{source.name}" if axes
+                else "accusing")
     probes, ok = [], 0
     for key in sample:
         # enforce_key_types=False:按类型开关只拦用户查询(decisions.md D4/D8),
@@ -177,11 +187,20 @@ def key_sentinel_probe(source, lookup_fn, n: int = 20,
         if _own_accusing_ctypes(payload, source.name):
             actual = "accusing"
             ok += 1
+        elif axes:
+            found = _own_asset_axes(payload, source.name, axes)
+            if found:
+                actual = f"[{','.join(sorted(found))}]@{source.name}"
+                ok += 1
+            else:
+                others = _accusing_sources(payload) - {source.name}
+                actual = (f"accused-by-others[{','.join(sorted(others))}]"
+                          if others else "not-accused")
         else:
             others = _accusing_sources(payload) - {source.name}
             actual = (f"accused-by-others[{','.join(sorted(others))}]"
                       if others else "not-accused")
-        probes.append({"key": key, "expected": "accusing",
+        probes.append({"key": key, "expected": expected,
                        "actual": actual})
     reason = None
     if len(keys) < n:
