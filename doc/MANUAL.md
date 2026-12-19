@@ -24,7 +24,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (73 of the 81 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (74 of the 82 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -192,7 +192,7 @@ After sign-in you get three tabs (plus a floating task-progress pill that mirror
 
 ### Sources (default tab)
 
-![The admin Sources tab: 82 sources (81 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
+![The admin Sources tab: 83 sources (82 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
@@ -233,7 +233,7 @@ The public page's top banner includes a **Check for updates** button and, when a
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 81 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 82 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
@@ -633,6 +633,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | malicious_ip `*` | [romainmarcoux/malicious-ip](https://github.com/romainmarcoux/malicious-ip) | Five-shard union blocklist (~1M distinct IPs, regenerated hourly) | |
 | ustc_blackip | [USTC](https://blackip.ustc.edu.cn/) | Campus self-protection blacklist (~15 years running; unban needs human review) | |
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | Multi-sensor honeypot attacker records (7-day window, tags / ATT&CK / CVE-KEV / confidence) | |
+| second_edge_intel | [Second Edge](https://www.second-edge.com/intel.html) | Honeypot attacker IPs, hourly (bruteforce / portscan / webattack, weight + last-seen); CC BY 4.0 — "Threat data from Second Edge (https://www.second-edge.com/intel.html), licensed under CC BY 4.0" | |
 | netapi | [NetAPI](https://netapi.com/compromised-ips/) | Honeypot attacker records (48-hour window, attack types / ATT&CK / CVE; CC BY 4.0) | |
 | netapi_domains | [NetAPI](https://netapi.com/compromised-urls/) | Compromised-domain list (sinkhole and phishing, three threat_type classes, domain rows only; CC BY 4.0) | |
 | netlas_free_iocs | [Netlas Free IOCs](https://github.com/netlas-io/netlas-free-iocs) | Netlas scan cross of the abuse.ch SSLBL cert blacklist — live hosts serving known-malicious certs (C2 family labels, daily, CSV + md5; CC0 1.0) | |

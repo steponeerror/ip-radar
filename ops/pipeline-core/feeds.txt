@@ -209,3 +209,6 @@ https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/da
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/au.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/softbank.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/rakuten.json # jp_mobile_carriers
+https://www.second-edge.com/data/threatintel_bruteforce.csv.gz # second_edge_intel(gzip CSV,ip,weight,"last_seen";公平使用 ≤1 次/文件/小时)
+https://www.second-edge.com/data/threatintel_portscan.csv.gz # second_edge_intel(gzip CSV;实测常空,2026-12-19 三抓均 0 行)
+https://www.second-edge.com/data/threatintel_webattack.csv.gz # second_edge_intel(gzip CSV;CC BY 4.0)
