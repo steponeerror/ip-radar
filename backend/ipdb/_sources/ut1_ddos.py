@@ -55,7 +55,7 @@ class Ut1DdosSource(Source):
     fields = ("is_malicious",)
     classification_type = "ddos"
     verdict = "malicious"
-    stale_days = 7                    # 无内部 ts;上游镜像间歇重建,宁取宽档
+    stale_days = 7                    # 无内部 ts;镜像仓整体周期重建,ddos 子清单自 2021-09 未变
     reliability = 0.6                 # 工单 #1453 建议值(学术机构人工维护
                                       # 合集);等所有者点头
     provenance_tier = "B"             # 镜像仓一跳转载上游策展名单(#1069 同档

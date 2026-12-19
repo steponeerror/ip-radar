@@ -223,7 +223,7 @@ def test_class_attributes_pinned():
     s = Ut1DdosSource
     assert s.name == "ut1_ddos"
     assert s.filename == "ut1_ddos.domains"        # filename 以源名开头
-    assert s.stale_days == 7                       # 无内部 ts,子清单间歇重建
+    assert s.stale_days == 7                       # 无内部 ts;镜像仓整体周期重建,ddos 子清单自 2021-09 未变
     assert s.ip_rows is False
     assert s.has_keys is True
     assert s.key_types == ("domain",)
