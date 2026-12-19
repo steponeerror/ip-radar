@@ -169,7 +169,8 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                         "翻案探针同口径;同 seed 逐字节可复现)")
     p.add_argument("--run-seed", type=int, default=None,
                    help="run 级 seed(T2 纪律: 显式传则可复现; 缺省 = "
-                        "各入口稳定缺省 —— sentinel 名派生 / gate 随机但落报告)")
+                        "各入口稳定缺省 —— sentinel 名派生 / gate 随机但落报告;"
+                        "--all 同样生效, 不传则每源每轮新随机数)")
     p.add_argument("--json", action="store_true", help="机器可读 JSON 到 stdout")
     p.add_argument("--keyed-verdict-worklist", action="store_true",
                    help="E4b 人手核对抽样(#1404):当月格(源×键型,按设计稿"

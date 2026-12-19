@@ -216,6 +216,59 @@ def test_cli_single_source_run_seed_reaches_artifact(tmp_path, monkeypatch, caps
     assert out["candidate_touched_n"] == 25
 
 
+def test_cli_all_run_seed_reproducible_per_source(tmp_path, monkeypatch, capsys):
+    """#1422:--all 此前静默忽略 --run-seed(help 却写「显式传则可复现」)。
+    修前 cfg.all 两循环调 run_for_source 不传 run_seed,旗标被丢弃(每源
+    每轮 secrets.randbits(64)),同 seed 重跑采样指纹不可对拍。断言:同
+    seed 两遍 --all 每源 sampling_fingerprint 逐源相同;不同 seed 不同。
+    注册表换表走公开正门 install_sources(#555;autouse 夹具快照恢复),
+    零真库依赖,不打私名 patch(patch 基线不升)。"""
+    import json as _json
+    import ipdb._registry as reg_mod
+    from ipdb._eval.__main__ import main
+
+    cli_ips = [f"45.76.10.{i}" for i in range(1, 151)]   # 公网段,避开保留短路;
+    # 150 > CORPUS_CANDIDATE_N=100:样本被 seed 决定的 shuffle 顺序截到 100,
+    # 不同 seed 才会采出不同子集(指纹是序无关内容哈希,只有子集变了才变)
+    src = _FakeScalarSource("geo_cand", tmp_path / "geo_cand.txt")
+    src._path.write_text("\n".join(cli_ips) + "\n")
+    src._ips = set(cli_ips)
+    pad = _FakeScalarSource("geo_ctrl_pad", tmp_path / "ctrl.txt")
+    (tmp_path / "ctrl.txt").write_text("\n".join(cli_ips) + "\n")   # 陪衬源同样 >100,seed 才能改变其采样子集
+    reg_mod.install_sources([pad, src])
+    monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path))
+
+    main(["--all", "--run-seed", "7", "--json"])
+    run1 = {r["source"]: r for r in _json.loads(capsys.readouterr().out)}
+    main(["--all", "--run-seed", "7", "--json"])
+    run2 = {r["source"]: r for r in _json.loads(capsys.readouterr().out)}
+    main(["--all", "--run-seed", "8", "--json"])
+    run3 = {r["source"]: r for r in _json.loads(capsys.readouterr().out)}
+    assert run2["geo_cand"]["run_seed"] == 7 and run2["geo_ctrl_pad"]["run_seed"] == 7
+    assert run3["geo_cand"]["run_seed"] == 8 and run3["geo_ctrl_pad"]["run_seed"] == 8
+    assert set(run1) == {"geo_cand", "geo_ctrl_pad"}
+    for name in sorted(run1):
+        assert run1[name]["run_seed"] == 7
+        assert run1[name]["sampling_fingerprint"] == \
+            run2[name]["sampling_fingerprint"], name
+        assert run1[name]["sampling_fingerprint"] != \
+            run3[name]["sampling_fingerprint"], name
+    # P2-3①人读路(--all 不带 --json)同样透传(#1422 变异锚:单独还原
+    # 人读路那一行透传时此段必红——盘上最新 geo_cand-*.json 的 run_seed
+    # 会退回随机 64 位,不再是 9)。
+    main(["--all", "--run-seed", "9"])
+    capsys.readouterr()
+    js_paths = sorted(tmp_path.rglob("geo_cand-*.json"),
+                      key=lambda p: p.stat().st_mtime)
+    assert _json.loads(js_paths[-1].read_text())["run_seed"] == 9
+    # P2-3②单源入口与 --all 同 seed 同义(两条入口共用同一条采样缝):
+    # --run-seed 7 单源跑的指纹 == run1["geo_cand"] 的指纹。
+    main(["geo_cand", "--run-seed", "7", "--json"])
+    single = _json.loads(capsys.readouterr().out)
+    assert single["sampling_fingerprint"] == \
+        run1["geo_cand"]["sampling_fingerprint"]
+
+
 def test_cli_sentinel_keyed_source_dispatches_lookup_key(tmp_path, capsys):
     """只键源 --sentinel 的 CLI 分派(#1069 实测 #1071 遗漏):评估面
     namespace 此前漏暴露 lookup_key,`--sentinel <只键源>` 在
