@@ -191,6 +191,10 @@ _JSON_HINT = "确认 DB 已 load / corpus 存在(--rebuild)"
 # 只读动作(--keyed-* 家族,前置于 load_db)的提示:说的应是它们真读的
 # 东西在位与否,#1426 留话、#1429 评审 P2-4 换上
 _READONLY_HINT = "确认裁决文件 / 数据目录里的证据索引在位(只读动作,不建库)"
+# no_key_store 专用提示(#1425,#1412 r2 P3 / #1421 r2 P3-4):_JSON_HINT 是给
+# IP 评估用的,键证据分支拿不到证据索引时说「DB/corpus」文不对题。
+_NO_KEY_STORE_HINT = ("确认带键源证据索引已建成(带键源跑过物化,"
+                     "生成 *.strkeys.lmdb.ptr)/ 数据目录指向正确")
 
 
 def _rc_history(source_name: str, model_dir: Path) -> list[int]:
@@ -1089,7 +1093,7 @@ def main(argv=None):
             res = _ke.run_scorecard(_regmod, asof=cfg.asof)
         except _ke.NoKeyStore as e:
             if cfg.json:
-                _json_error("no_key_store", str(e), _JSON_HINT, rc=2)
+                _json_error("no_key_store", str(e), _NO_KEY_STORE_HINT, rc=2)
             print(str(e), file=sys.stderr)
             sys.exit(2)
         if cfg.json:
@@ -1125,7 +1129,7 @@ def main(argv=None):
                     _ka.in_memory_toggle(_regmod, name, enabled))
         except _ka.NoKeyStore as e:
             if cfg.json:
-                _json_error("no_key_store", str(e), _JSON_HINT, rc=2)
+                _json_error("no_key_store", str(e), _NO_KEY_STORE_HINT, rc=2)
             print(str(e), file=sys.stderr)
             sys.exit(2)
         if cfg.json:
@@ -1759,7 +1763,8 @@ def main(argv=None):
             results = []
             for s in _evaluable:
                 try:
-                    _, js, _ = run_for_source(s.name, registry=registry)
+                    _, js, _ = run_for_source(s.name, registry=registry,
+                                              run_seed=cfg.run_seed)   # #1422:透传,原被静默忽略
                     results.append(json.loads(Path(js).read_text()))
                 except Exception as e:
                     results.append({"source": s.name, "error": {
@@ -1770,7 +1775,8 @@ def main(argv=None):
             print(json.dumps(results, ensure_ascii=False))
             return
         for s in _evaluable:
-            _, js, v = run_for_source(s.name, registry=registry)
+            _, js, v = run_for_source(s.name, registry=registry,
+                                      run_seed=cfg.run_seed)   # #1422:透传,原被静默忽略
             print(f"{s.name:<20} {v.state}")
             _print_sampling_skip(js, source_name=s.name)   # #747:有跳过才占一行
         for s in _excluded_srcs:
@@ -1788,7 +1794,7 @@ def main(argv=None):
         try:
             # #757 修批:--run-seed 此前只在 gate/sentinel 路生效,单源入口
             # 静默丢弃(每次 randbits(64))—— 同数据重跑对拍没动线。补上
-            # 透传;不传旗标时行为不变(仍 randbits),--all 腿不动。
+            # 透传;不传旗标时行为不变(仍 randbits),--all 腿见 #1422。
             md, js, v = run_for_source(cfg.source, registry=registry,
                                        run_seed=cfg.run_seed)
         except Exception as e:

@@ -457,6 +457,95 @@ def test_scan_issue_number_hash_prefix_not_source_count(tmp_path):
     assert len(errs) == 2 and all(f"文档写 {wrong}" in e for e in errs), errs
 
 
+def test_scan_en_noun_modifier_intel_and_data(tmp_path):
+    """#1418 缺口一:英文通扫补名词修饰槽(intel / data)。
+    判例 = GitHub About 文案「79 public intel sources」(scripts/test_sync_github_about.py
+    夹具,同票给它登说法级例外):旧正则形容词槽后直跳 sources/feeds,intel/data
+    卡在中间整句零命中 = 静默脱靶(宁少算不许脱靶面静默,同 #1410 中文「纯本地」判例)。
+    旧正则确实不命中,用 pattern 派生钉住防静默回退;写对绿(hits 前进,不是没扫到),
+    写错红。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    old_en = re.compile(
+        csc.BROAD_EN.pattern.replace(r"(?:(?:intel|data)\s+)?", ""),
+        csc.BROAD_EN.flags)
+    assert old_en.search("fused from 79 public intel sources") is None
+    doc = root / "integrations/newtool/README.md"
+    doc.parent.mkdir(parents=True)
+    base = csc.scan_repo(root, c)[1]["hits"]   # 夹具真文档自带的命中
+    doc.write_text(f"Fuses {c['public_total']} public intel sources "
+                   f"and {c['keyless_public']} data sources.\n", encoding="utf-8")
+    errs, stats = csc.scan_repo(root, c)
+    assert errs == [], errs
+    assert stats["hits"] == base + 2   # 两个名词修饰槽都命中,不是靠没扫到而绿
+    allowed = {c["public_total"], len(c["registered"]), c["keyed"],
+               c["keyless_public"], len(c["key_envs"])}
+    wrong = max(allowed) + 1
+    doc.write_text(f"Fuses {wrong} public intel sources "
+                   f"and {wrong} data sources.\n", encoding="utf-8")
+    errs, _stats = csc.scan_repo(root, c)
+    assert (len(errs) == 2
+            and all("通扫" in e and f"文档写 {wrong}" in e for e in errs)), errs
+
+
+@pytest.mark.parametrize("whitelisted", list(csc.SCAN_DOC_REPO_INCLUDE))
+def test_scan_doc_repo_whitelist_penetration(tmp_path, whitelisted):
+    """#1418 缺口二:嵌套文档仓 docs/ 整目录排除保留,但两份现值文档
+    (docs/CODEMAP.md 与 docs/tech-debt-index.md)经显式路径白名单穿透入闸
+    (#1428 评审 P2-5 起按 SCAN_DOC_REPO_INCLUDE 参数化,两条路径都钉);
+    docs 其余(历史报告/评审,数字随当时纪元冻结)照旧排除。"""
+    # 白名单只收 docs/ 顶层文件:scan_repo 在 rel_dir == "docs" 时剪光子目录,
+    # 路径若写成子目录文件会被静默挡在扫描面外,这条断言钉住约束(#1428 评审 P2-5)
+    assert "/" not in whitelisted.removeprefix("docs/"), whitelisted
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    docs = root / "docs"
+    docs.mkdir()
+    # 白名单全部先落对数件(#1428 评审 P2-4 起 docs 在场而白名单缺席会判红):
+    # 被参数化的那份后面逐场景覆写,其余保持对数
+    for rel in csc.SCAN_DOC_REPO_INCLUDE:
+        (docs / rel.removeprefix("docs/")).write_text(
+            f"后端聚合 {c['public_total']} 个公开情报源。\n", encoding="utf-8")
+    whitelisted_doc = docs / whitelisted.removeprefix("docs/")
+    base = csc.scan_repo(root, c)[1]["hits"]   # 两份白名单都在场且对数,无错
+    n_docs = len(csc.SCAN_DOC_REPO_INCLUDE)
+    # 白名单文件:写对 = 绿且确实命中(不是靠排除而绿),穿透计数可见
+    errs, stats = csc.scan_repo(root, c)
+    assert errs == [], errs
+    assert stats["hits"] == base
+    assert stats["doc_repo_penetrated"] == n_docs   # #1428 评审 P2-4:穿透计数可见
+    # 白名单文件:写错 = 红,带 file:line 前缀
+    wrong = max(c["public_total"], len(c["registered"])) + 1
+    whitelisted_doc.write_text(f"后端聚合 {wrong} 个公开情报源。\n", encoding="utf-8")
+    errs, _stats = csc.scan_repo(root, c)
+    assert (len(errs) == 1 and errs[0].startswith(f"{whitelisted}:1:")
+            and f"文档写 {wrong}" in errs[0]), errs
+    # docs 子目录(历史报告)照旧排除:写错数也不红、不计数(白名单文件先改回对数)
+    whitelisted_doc.write_text(f"后端聚合 {c['public_total']} 个公开情报源。\n", encoding="utf-8")
+    sub = docs / "reports"
+    sub.mkdir()
+    (sub / "old.md").write_text(f"当时共 {wrong} 个公开情报源。\n", encoding="utf-8")
+    errs, stats = csc.scan_repo(root, c)
+    # 子目录历史件写错数不红不计数;穿透计数 = 白名单总份数
+    assert errs == [] and stats["hits"] == base, (errs, stats["hits"])
+    assert stats["doc_repo_penetrated"] == n_docs
+
+
+def test_scan_doc_repo_include_missing_file_red(tmp_path):
+    """#1428 评审 P2-4:主检出场景(docs 在场)白名单文件缺席 = 比对面悄悄
+    收缩,判红报「白名单文件缺失」;CI 与工作树没有 docs 目录,不触发。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    # 没有 docs 目录(CI / 工作树):不红
+    assert csc.scan_repo(root, c)[0] == []
+    # docs 在场但白名单文件缺席:红,报白名单文件缺失
+    (root / "docs").mkdir()
+    errs, stats = csc.scan_repo(root, c)
+    assert (len(errs) == len(csc.SCAN_DOC_REPO_INCLUDE)
+            and all("白名单文件缺失" in e for e in errs)), errs
+    assert stats["doc_repo_penetrated"] == 0   # 缺档时 N=0 看得见
+
+
 def test_exception_table_hygiene(monkeypatch):
     """例外表卫生闸:缺原因 / 含「待查」/ 正则编不过即红(防未决条目混入)。"""
     assert csc.exception_table_problems() == []

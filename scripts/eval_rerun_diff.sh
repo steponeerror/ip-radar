@@ -19,7 +19,7 @@
 #     + 新增测量条件键;metrics 八键、suspicion_flags、sampling_fingerprint、
 #     candidate_n、run_seed、sampling_stats 逐字节相同。多出任何别的行 = 红。
 #   - 对照源(不受影响的源):整份相同(或只差新增键)。
-#   - --all 腿不作对拍单位(每源 seed 随机且不接 --run-seed,对不上)。
+#   - --all 腿自 #1422 起接 --run-seed,但逐源跑仍是本脚本的单位。
 #
 # 输出落 <主检出>/dev/eval-rerun-<时间戳>/(dev/ 是 gitignore 的一次性数据区,
 # 不落 /tmp —— 文件放置规范 2026-10-28 / 2026-11-26)。
