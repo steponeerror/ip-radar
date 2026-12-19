@@ -618,6 +618,67 @@ def test_r_compare_no_declared_r_dash_and_k3_unmet():
     row = [ln for ln in lines if ln.startswith("| unknownsrc | domain ")][0]
     assert "| — |" in row                     # 声明 r 格写「—」
     assert "建议" not in row                  # K3 算没到
+    # #1440:没声明 r = 没比过,不许写「区间内」
+    assert "没有声明 r,没比" in row and "区间内" not in row
+
+
+def test_r_compare_k3_too_few_malicious_not_compared():
+    # #1440:确认恶意 < 20 是「没比」,不许写「区间内或差不超过 0.2」
+    v = _verdict(cells={"threatfox×domain": _cell_with(19, 0.60, 0.90)})
+    lines = render_keyed_r_compare(v, {"threatfox": 0.10}, 3)
+    row = [ln for ln in lines if ln.startswith("| threatfox | domain ")][0]
+    assert "确认恶意不足 20 条,声明 r 没比" in row
+    assert "区间内" not in row
+
+
+def test_r_compare_incomplete_batch_rows_not_in_table(tmp_path):
+    # #1440:对账不完整批次的样本不进 cells(读数件单列
+    # incomplete_cells),声明 r 对照表里没有这一格——整链验证:
+    # 追加(头部 reconcile=incomplete)→ readout → render
+    from ipdb._eval import key_verdicts as kv
+    out = tmp_path / "kv.jsonl"
+    p = tmp_path / "inc.json"
+    p.write_text(json.dumps(
+        {"reconcile": "incomplete",
+         "items": [{"key": "i.example", "kind": "domain",
+                    "source": "tweetfeed", "batch": "2026-12",
+                    "frame": "index-accused", "pilot": False,
+                    "verdict": "malicious", "ctype_ok": True,
+                    "human_ctype": "", "undetermined_reason": None,
+                    "basis": None, "references": [],
+                    "reference_opened": True}]}, ensure_ascii=False))
+    kv.append(p, judge="owner", out_path=out)
+    res = kv.readout(out)
+    lines = render_keyed_r_compare(res, _DECLARED, 3)
+    assert not any(ln.startswith("| tweetfeed | domain ") for ln in lines)
+    assert res["incomplete_cells"]["tweetfeed×domain"]["n"] == 1
+
+
+def test_table2_incomplete_batch_rows_listed_separately():
+    # #1440:不进主格、不进对照表,但月报表 2 单列留档,不静默丢证据
+    v = _verdict(incomplete_cells={"tweetfeed×domain": _verdict_cell()})
+    lines = _section(verdict=v)
+    inc = [ln for ln in lines if ln.startswith("| 对账不完整批(不进对照表)")][0]
+    assert "tweetfeed×domain" in inc and "| 30 " in inc
+
+
+def test_table3_reconcile_follows_scorecard_not_ablation():
+    # #1440(终审 §2.3 第 2 条):表 3 对账列查同轮记分卡 sources 段,
+    # 和表 1 同源——「表 1 不完整、表 3 产物说完整」时表 3 印不完整
+    sc = _scorecard()                       # tweetfeed reconcile=incomplete
+    ab = _ablation()
+    ab["candidates"][0]["kinds"]["domain"]["reconcile"] = "complete"
+    ab["candidates"][0]["kinds"]["domain"]["incomplete"] = False
+    lines = _section(scorecard=sc, ablation=ab)
+    dom = [ln for ln in lines if ln.startswith("| tweetfeed | domain ")][0]
+    assert "| 不完整 |" in dom
+    # 反向也同源:记分卡完整、去源对比产物说不完整 → 表 3 印完整
+    sc2 = _scorecard(**{"tweetfeed": {"reconcile": "complete",
+                                      "reconcile_note": ""}})
+    ab2 = _ablation()                       # 产物自带 incomplete=True
+    lines2 = _section(scorecard=sc2, ablation=ab2)
+    dom2 = [ln for ln in lines2 if ln.startswith("| tweetfeed | domain ")][0]
+    assert "| 完整 |" in dom2
 
 
 def test_r_compare_pilot_not_in_tables():

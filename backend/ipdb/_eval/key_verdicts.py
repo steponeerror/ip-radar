@@ -57,7 +57,11 @@ _CELL_KINDS = tuple(sorted({k for _, k in READOUT_GRID}))
 # 抽样填的字段(核对人不可改):append 时以清单条目为准,verdicts 里
 # 写同名键会被清单值盖回(评审 P2-3);references 同律——清单给的出处
 # 不许被 verdicts 覆盖丢失。
-_SAMPLING_FIELDS = ("key", "kind", "source", "batch", "frame", "pilot")
+# index_reconcile 取清单头部的 reconcile(E4b 清单头部记了对账状态,
+# #1440 起落进裁决行;设计稿 §3.1「不完整……不进任何对照表」在这一环
+# 有落点),形状 1 纯数组没有头部,写 None。
+_SAMPLING_FIELDS = ("key", "kind", "source", "batch", "frame", "pilot",
+                    "index_reconcile")
 # 核对人填的字段
 _HUMAN_FIELDS = ("verdict", "ctype_ok", "human_ctype", "undetermined_reason",
                  "basis", "references", "reference_opened")
@@ -71,25 +75,36 @@ def _now_utc() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _load_batch(batch_file) -> tuple[list[dict], list[dict]]:
-    """返回 (entries, verdicts)。两种形状都收:
+def _load_batch(batch_file) -> tuple[list[dict], list[dict], dict | None]:
+    """返回 (entries, verdicts, header)。header = dict 形状的整份文件
+    (数组形状回 None),append 从 header["reconcile"] 取对账状态。
 
-    1. 数组或 {"entries": [...]}:条目即已填裁决的行(键天然在批次里);
-    2. {"entries": [...抽样面...], "verdicts": [...人填面...]}:核对人
-       只在 verdicts 里填,append 校验每个 verdict 键 ∈ entries 键
-       (验收门 2 的「清单外的键」),并把 kind/source/batch/frame/pilot
-       从对应 entry 并进来。
+    1. 数组:条目即已填裁决的行(键天然在批次里;E0 试核批这类
+       不来自清单的批次);
+    2. {"entries": [...]} 或 {"items": [...]}:条目即清单(E4b 的
+       build_worklist 用 items,旧口径 entries,#1440 起追加入口两个
+       键名都认,核对人拿命令产出的清单不用再手工改键名;两个键同时
+       给 = 报错,不猜);
+    3. dict 形状带 "verdicts" 时核对人只填 verdicts,append 校验每个
+       verdict 键 ∈ entries 键(验收门 2 的「清单外的键」),并把
+       kind/source/batch/frame/pilot/index_reconcile 从对应 entry
+       (或头部)并进来。
     """
     doc = json.loads(Path(batch_file).read_text())
+    header = None
     if isinstance(doc, dict):
-        entries = doc.get("entries")
+        if "entries" in doc and "items" in doc:
+            raise VerdictError(
+                "批次文件同时有 entries 和 items,只能留一个")
+        entries = doc.get("entries", doc.get("items"))
         verdicts = doc.get("verdicts", entries)
+        header = doc
     else:
         entries = verdicts = doc
     if not isinstance(entries, list) or not isinstance(verdicts, list):
         raise VerdictError(
             "批次文件必须是数组,或 {\"entries\": [...], \"verdicts\": [...]}")
-    return entries, verdicts
+    return entries, verdicts, header
 
 
 def _validate(verdict: dict, known_keys: set) -> dict:
@@ -146,7 +161,7 @@ def append(batch_file, *, judge: str, delegated: bool = False,
     if delegated and not (isinstance(mandate, str) and mandate.strip()):
         # ADR 0017 修订 1:授权代理代核必须有授权依据(评审 P3-5)
         raise VerdictError("delegated=True 必须给 mandate(授权依据)")
-    entries, verdicts = _load_batch(batch_file)
+    entries, verdicts, header = _load_batch(batch_file)
     entry_by_key = {e.get("key"): e for e in entries
                     if isinstance(e, dict) and e.get("key")}
     merged: list[dict] = []
@@ -160,6 +175,11 @@ def append(batch_file, *, judge: str, delegated: bool = False,
         for f in (*_SAMPLING_FIELDS, "references"):
             if src.get(f) is not None:
                 row_in[f] = src.get(f)
+        # 对账状态取清单头部(条目不带这个键;没有头部时写 None,
+        # 不冒充状态,#1440)。
+        if row_in.get("index_reconcile") is None:
+            row_in["index_reconcile"] = (
+                header.get("reconcile") if header else None)
         # 已知键集合一律传实集:形状 2 的空清单也传空集 = 任何键都拒
         # (评审 P2-3a;不再用 None 豁免)。
         _validate({**row_in, "_judge": judge}, set(entry_by_key))
@@ -257,15 +277,29 @@ def _cell(rows: list[dict]) -> dict:
 def readout(path=VERDICTS_FILE) -> dict:
     """读数 keyed-verdict/1:每个「源 × 键型」一格,只用每个键的最新一行。
 
-    pilot=true 的行单列「试核批(不入主读数)」;文件不存在或为空 →
+    pilot=true 的行单列「试核批(不入主读数)」;来自对账不完整批次的行
+    单列 incomplete_cells(#1440,设计稿 §3.1:不完整的读数照常出数
+    但不进任何对照表——声明 r 对照只读 cells,不完整的样本进不了表;
+    读数件里单列留档,证据不灭失);文件不存在或为空 →
     全部格写「等人手样本」。
     """
     latest = read_latest(path)
     cells: dict = {}
     pilot_cells: dict = {}
+    incomplete_cells: dict = {}
     for (source, kind), rows in sorted(
             _group_cells(latest).items()):
-        cells[f"{source}×{kind}"] = _cell(rows)
+        # index_reconcile 缺席(旧行/形状 1 试核批)当 complete 看,
+        # 不把历史读数无声搬家(#1440;只有清单头部明确记 incomplete
+        # 的批次才单列)。
+        ok = [r for r in rows
+              if (r.get("index_reconcile") or "complete") == "complete"]
+        inc = [r for r in rows
+               if (r.get("index_reconcile") or "complete") != "complete"]
+        if ok:
+            cells[f"{source}×{kind}"] = _cell(ok)
+        if inc:
+            incomplete_cells[f"{source}×{kind}"] = _cell(inc)
     for (source, kind), rows in sorted(
             _group_cells(latest, pilot_only=True).items()):
         pilot_cells[f"{source}×{kind}"] = _cell(rows)
@@ -276,12 +310,16 @@ def readout(path=VERDICTS_FILE) -> dict:
     # cells 只由 _group_cells 遇行建组,每格 n 必 ≥ 1,故 set(cells) 即
     # 「主格有样本」的格(评审 P3-1:显式 c["n"] > 0 过滤是空转)。
     grid_names = {f"{s}×{k}" for s, k in READOUT_GRID}
-    awaiting_cells = sorted(grid_names - set(cells))
+    # 只剩不完整批样本的格不算「等人手样本」(样本在,只是不进对照表)
+    awaiting_cells = sorted(grid_names - set(cells) - set(incomplete_cells))
     return {
         "schema": READOUT_SCHEMA,
         "cells": {} if empty else cells,
         "pilot_cells": pilot_cells,
         "pilot_note": "试核批(不入主读数)" if pilot_cells else None,
+        "incomplete_cells": incomplete_cells,
+        "incomplete_note": ("对账不完整批次的样本(设计稿 §3.1:不进对照表)"
+                            if incomplete_cells else None),
         "awaiting": ["等人手样本"] if empty else None,
         "awaiting_cells": awaiting_cells,
     }
@@ -309,4 +347,6 @@ def readout_text(res: dict) -> str:
                      f"分类对={c['ctype']['ok']}/{c['ctype']['judged']}")
     for name, c in (res.get("pilot_cells") or {}).items():
         lines.append(f"  [试核批(不入主读数)] {name}: n={c['n']}")
+    for name, c in (res.get("incomplete_cells") or {}).items():
+        lines.append(f"  [对账不完整批(不进对照表)] {name}: n={c['n']}")
     return "\n".join(lines)
