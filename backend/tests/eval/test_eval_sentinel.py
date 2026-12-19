@@ -239,10 +239,11 @@ def test_own_accusing_ctypes_missing_verdict_detail_not_counted():
     assert _own_accusing_ctypes(all_missing, "s1") == set()
 
 def test_sentinel_failed_reason_names_ingest_face_miss(tmp_path):
-    """#1500:失败时 reason 写清「采样到 N 个地址里 M 个不在入库面」,
-    附采样侧网段地址丢弃数,让人分清源解析错还是采样错。"""
+    """#1500:失败时 reason 写清「采样到 N 个地址里 M 个不在入库面」;
+    #1509 评审 F9:措辞中性列举可能原因,不预设网段列嫌疑。"""
     src = _make_source(tmp_path, "s1500", _ips("45.60.11.", 5))
     res = sentinel_probe(src, _lookup({}), n=5, seed=1)
     assert res["pass"] is False and res["status"] == "FAILED"
     assert "sampled 5 addresses, 5 not in ingest face" in res["reason"]
-    assert "network-segment column" in res["reason"]
+    assert "possible causes" in res["reason"]
+    assert "network-segment" not in res["reason"]
