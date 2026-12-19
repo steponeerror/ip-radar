@@ -521,3 +521,5 @@ def test_key_sentinel_cli_attr_only_rc0(tmp_path, monkeypatch, capsys):
     assert e.value.code == 0
     out = capsys.readouterr().out
     assert "pass=True" in out and "channel=key" in out
+    # P1-1 回修防复发:命中时 actual = expected,通过不得再印 FAIL 行
+    assert "FAIL " not in out

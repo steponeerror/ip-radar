@@ -185,12 +185,18 @@ def key_sentinel_probe(source, lookup_fn, n: int = 20,
         # 哨兵量的是数据,不在拦截面。
         payload = lookup_fn(key, enforce_key_types=False)
         if _own_accusing_ctypes(payload, source.name):
-            actual = "accusing"
+            # 命中即 actual = expected(#1447 回修 P1-1):CLI 按
+            # expected != actual 打 FAIL 行,asset 源的 expected 是
+            # any[...]@本源,写 "accusing" 会假红;threat 源 expected
+            # 本就是 "accusing",行为不变。
+            actual = expected
             ok += 1
         elif axes:
             found = _own_asset_axes(payload, source.name, axes)
             if found:
-                actual = f"[{','.join(sorted(found))}]@{source.name}"
+                # 属性命中同口径:actual = expected(评审 P1-1,否则
+                # pass=True 的同时逐键打 FAIL,人看自相矛盾)。
+                actual = expected
                 ok += 1
             else:
                 others = _accusing_sources(payload) - {source.name}
