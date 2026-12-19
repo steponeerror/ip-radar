@@ -415,6 +415,9 @@ def _merged_pull(main_checkout: Path) -> int:
     cm = _run(["python3", str(main_checkout / "scripts" / "check_conflict_markers.py"),
                str(main_checkout)], cwd=main_checkout)
     if not _step("check_conflict_markers(主检出)", cm):
+        # 一审 P2-D:检查器先打「共 N 处」再逐条 file:line 点名,_step 只留
+        # 最后一行会丢掉全部命中,红时把完整输出原样打出。
+        print((cm.stdout or cm.stderr or "").rstrip())
         print("下一步建议:合并后的 master 带冲突标记,按上面点名的 file:line 人工修掉后推回。")
         return 1
     # #1378:合并收尾顺手同步 GitHub About 里的源数字。合并本身已成功,
