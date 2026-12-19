@@ -1,18 +1,22 @@
 """Second Edge Intel (Source subclass) — 三文件 gzip CSV 蜜罐源(#1433)。
 
 Covers: 每文件一类(bruteforce→brute-force / webattack→exploit /
-portscan→scanner),原文件名保进 native_categories,weight → reporter_count
-(dshield attacks_n 先例),epoch last_seen → ISO 串 + 衰减双写 first_seen
-(reportedip/dataplane 先例:上游时间语义是「最后一次观测到」,衰减读
-first_only),坏行(坏 IP / 坏 weight / 坏 epoch)跳行或降级不抛、计数留痕,
-portscan 常空(实测 2026-12-19 三抓全空)不装文件不断供,
-download() 对 200-OK 不可用载荷拒收、旧文件一字节不动(#1164/#1281 契约)。
+portscan→scanner),原文件名保进 native_categories,weight 是上游活跃度
+分数(intel 页列义 "How active the address has been"),只进 extra 不冒充
+reporter_count,epoch last_seen → ISO 串 + single_timestamp_means=
+"last_seen"(#701:只写 last_seen 不双写 first_seen,打分侧经
+_source_ts_semantics 按 last_seen 计钟),坏行(坏 IP / 坏 weight /
+坏 epoch)跳行或降级不抛、计数留痕,portscan 常空(实测 2026-12-19
+两个独立再生窗口全空)不装文件不断供,download() 对 200-OK 不可用载荷
+拒收、旧文件一字节不动(#1164/#1281 契约),两条真数据腿(bruteforce /
+webattack)全挂才 raise(portscan 空件不算一条腿)。
 
 夹具 IP 全部合成(TEST-NET 保留段),不用真实攻击源 IP 充当断言对象
 (工单纪律)。CSV 行格式照上游实测(2026-12-19 08:07Z 抓样):
 表头 ``ip,weight,"last_seen"``,IP 列带引号,last_seen 为 Unix 秒。
 """
 import gzip
+import time
 from pathlib import Path
 
 import pytest
@@ -25,10 +29,10 @@ BRUTEFORCE_SAMPLE = (
     '"192.0.2.11",1,1793504598\n'
     # 坏 IP 行:跳过计数,不抛
     '"not-an-ip",3,1793504598\n'
-    # 坏 weight 行:指控照收,reporter_count 置空(端口装饰同律:列是装饰,
-    # 指控不该连坐)
+    # 坏 weight 行:指控照收,weight 分数丢弃(分数列是装饰:列损坏只丢
+    # 分数不丢指控,netlas 端口列同律)
     '"192.0.2.12",x,1793504598\n'
-    # 坏 epoch 行:指控照收,时间双空(缺时间 = 衰减不生效,宁少算)
+    # 坏 epoch 行:指控照收,时间为空(不衰减 = 系数偏大,靠基类时间绊线出声)
     '"192.0.2.13",1,abc\n'
 )
 
@@ -68,8 +72,9 @@ def test_rebuild_counts_and_per_file_classification(tmp_path: Path):
     assert e["native_categories"] == ["bruteforce"]
     assert e["verdict"] == "malicious"
     assert e["reliability"] == 0.6
-    # weight → reporter_count(dshield attacks_n 先例)
-    assert e["reporter_count"] == 7
+    # weight 是活跃度分数,进 extra 不冒充 reporter_count(P2-4)
+    assert (e.get("extra") or {}).get("weight") == 7
+    assert "reporter_count" not in e
     # epoch → ISO 进 last_seen;#701 后声明 last_seen 语义的源不双写
     # first_seen(打分侧按 last_seen 计钟)
     assert e["last_seen"] == "2026-12-12T12:18:40Z"
@@ -82,7 +87,7 @@ def test_webattack_maps_to_exploit_and_keeps_two_evidences(tmp_path: Path):
     s.rebuild()
     rows = s.query("198.51.100.20")
     assert len(rows) == 2              # 同 IP 两条完整证据都活下来
-    assert {r["reporter_count"] for r in rows} == {9, 1}
+    assert {(r.get("extra") or {}).get("weight") for r in rows} == {9, 1}
     for r in rows:
         assert r["classification_type"] == "exploit"
         assert r["native_categories"] == ["webattack"]
@@ -101,11 +106,10 @@ def test_bad_rows_degrade_not_crash(tmp_path: Path, caplog):
     with caplog.at_level(logging.INFO, logger="ipdb._sources.second_edge_intel"):
         s = _build(tmp_path)
         s.rebuild()
-    # 坏 weight 行:指控在,reporter_count 空(None 槽序列化时丢弃,
-    # Evidence.to_dict 契约)
+    # 坏 weight 行:指控在,weight 分数丢弃(空 extra 序列化后不含该键)
     r12 = s.query("192.0.2.12")
     assert len(r12) == 1
-    assert "reporter_count" not in r12[0]
+    assert (r12[0].get("extra") or {}).get("weight") is None
     assert r12[0]["last_seen"] == "2026-11-01T03:43:18Z"
     # 坏 epoch 行:指控在,时间双空(衰减跳过;None 槽序列化时丢弃)
     r13 = s.query("192.0.2.13")
@@ -120,9 +124,16 @@ def test_health_freshness_follows_newest_data_file(tmp_path: Path):
     import os
     s = _build(tmp_path)
     s.rebuild()
-    # webattack 文件 mtime 推到未来 → 新鲜度取三文件最新
-    recent = (tmp_path / "second_edge_intel" / "webattack.csv")
-    stamp = recent.stat().st_mtime + 3600
+    d = tmp_path / "second_edge_intel"
+    # 判别版(P2-5):三份数据文件全拨回 2 天 → stale;只拨新其中一份 →
+    # 不 stale(旧写法只拨未来一面,只返回一份文件也照样绿,不判别)
+    old = time.time() - 2 * 86400
+    for f in ("bruteforce.csv", "webattack.csv"):
+        st = (d / f).stat()
+        os.utime(d / f, (old, old))
+    assert s.health().is_stale is True
+    recent = (d / "webattack.csv")
+    stamp = old + 86400 + 3600   # 23h 前:新鲜(留 1h 余量防时钟漂移)
     os.utime(recent, (stamp, stamp))
     assert s.health().is_stale is False
 
@@ -196,3 +207,20 @@ def test_download_all_three_fail_raises(tmp_path: Path, monkeypatch):
     s = SecondEdgeIntelSource(data_dir=tmp_path)
     with pytest.raises(RuntimeError):
         s.download()
+
+
+def test_download_two_required_legs_fail_with_empty_portscan_raises(
+        tmp_path: Path, monkeypatch):
+    """P1-2 回归:portscan 常空不算失败腿;bruteforce + webattack 两条
+    真数据腿全挂必须 raise(旧「全挂 = 3 份」口径下永不触发)。"""
+    _fake_download(monkeypatch, {
+        # 两条真数据腿都是 200-OK 坏载荷(HTML 错误页)
+        "threatintel_bruteforce.csv.gz": b"<html>error page</html>",
+        "threatintel_webattack.csv.gz": b"<html>error page</html>",
+        # portscan 常空件:走跳过分支,不进 failed 也不算腿
+        "threatintel_portscan.csv.gz": b"",
+    })
+    s = SecondEdgeIntelSource(data_dir=tmp_path)
+    with pytest.raises(RuntimeError):
+        s.download()
+    assert s.last_partial_failure == ["bruteforce", "webattack"]

@@ -5,7 +5,7 @@ Second Edge(www.second-edge.com)自营蜜罐 fleet,SIEM 平台每小时再生三
 
 - ``threatintel_bruteforce.csv.gz`` — 暴力破解(brute-force)
 - ``threatintel_portscan.csv.gz`` — 端口扫描(scanner;实测当轮为空,
-  2026-12-19 三抓均 0 行,疑整点再生窗口——空件跳过不装、不断供)
+  2026-12-19 两个独立再生窗口都为 0 行——空件跳过不装、不断供)
 - ``threatintel_webattack.csv.gz`` — 网页攻击(exploit)
 
 每文件一行一类:CSV 无类别列,文件名即类别。归一走本模块 ``SECOND_EDGE_MAP``
@@ -15,22 +15,37 @@ Second Edge(www.second-edge.com)自营蜜罐 fleet,SIEM 平台每小时再生三
 
     ip,weight,"last_seen"
 
-- ``weight`` → ``reporter_count``(dshield ``attacks_n`` 先例;列损坏只丢
-  计数不丢指控,netlas 端口列同律)
-- ``last_seen``(Unix 秒)→ ISO 串进 ``last_seen``;衰减只读 ``first_seen``
-  而上游时间语义是「最后一次观测到」,按 reportedip/dataplane 先例双写
-  ``first_seen`` = ``last_seen`` 让衰减生效。epoch 解析失败的行指控照收、
-  时间双空(缺时间 = 衰减不生效,宁少算)。
+- ``weight`` → ``extra["weight"]``:上游 intel 页列义逐字 "How active the
+  address has been. Higher numbers mean more activity." —— 是活跃度分数,
+  不是上报方数;``_types.reporter_count`` 的契约是 intra-source reporters,
+  分数冒充人数会把「多少人报」这个字段说谎,所以只进 extra 留痕(列损坏
+  只丢分数不丢指控,netlas 端口列同律)。
+- ``last_seen``(Unix 秒)→ ISO 串进 ``last_seen``。#701 后声明
+  ``single_timestamp_means="last_seen"`` 的源不双写 first_seen:打分侧经
+  ``_source_ts_semantics`` 按 last_seen 取时钟,同值同分。epoch 解析失败
+  的行指控照收、时间为空——不衰减 = 系数偏大(往多了算,不是宁少算),
+  靠基类 rebuild 的时间绊线出声。
 
-许可 CC BY 4.0(页面 + ``/data/LICENSE.txt`` 实抓 436 行),署名串逐字:
-"Threat data from Second Edge (https://www.second-edge.com/intel.html),
-licensed under CC BY 4.0"(手册附录源表已带)。
+**同源回声警示(P1-4)**:Second Edge 会把攻击 IP 自动上报 AbuseIPDB
+(intel 页原文注明的运营行为)。同一地址若本源与 abuseipdb 同时列,按现
+行计分口径算两个非派生源、corroborated 为真,但 abuseipdb 那一票很可能
+就是 Second Edge 自己报上去的——回声不是印证(哲学 3)。读印证增益时这一
+对应按非独立处理(实测共现数见 PR 接入关报告);abuseipdb 无 ``derived=True``
+声明面,这条关系在 IP 侧没有声明面(doc/NEEDS.md 已记,待所有者裁)。
+
+许可 CC BY 4.0(页面 + ``/data/LICENSE.txt`` 实抓),署名串逐字(本模块
+``ATTRIBUTION`` 常量,手册附录源表已带)::
+
+    Threat data from Second Edge (https://www.second-edge.com/intel.html), licensed under CC BY 4.0
 
 公平使用:上游明文 "The files are regenerated every hour. Please download
 each file no more than once an hour: addresses that download more often are
-banned."(intel 页逐字)→ 刷新周期声明 2 小时(不得快于每小时一次,留
-一倍余量防调度抖动撞封禁线);``stale_days = 1``(小时级再生,一天未见
-新文件才算陈旧,#1169 过期线 = 2×周期)。
+banned."(intel 页逐字)。本仓不声明 ``refresh_period_h``(旋钮最小 24h,
+调度器校验不收 2h),``_period_of`` 缺省给 12 小时网格槽、失败退避首档
+3600 秒,均满足每小时最多一次;``stale_days = 1``(小时级再生,一天未见
+新文件才算陈旧,#1169 过期线 = 2×周期)。数据新鲜度实事求是:本仓 12 小时
+才拉一次,平均陈旧约 6 小时,卖点不是「小时级新鲜」而是「带逐行 last_seen,
+衰减时钟准」。
 """
 import csv
 import gzip
@@ -49,6 +64,10 @@ logger = logging.getLogger(__name__)
 
 _DATA_BASE = "https://www.second-edge.com/data"
 
+# CC BY 4.0 署名串(上游 intel 页逐字;手册附录源表同串,scripts/check_copy_sync.py
+# second-edge-attribution 组防漂:许可合规文案,漂移该红)。
+ATTRIBUTION = "Threat data from Second Edge (https://www.second-edge.com/intel.html), licensed under CC BY 4.0"
+
 # 文件名(去扩展)→ 规范分类。文件名是原生类别值,三向规则保进
 # native_categories;三个值 2026-12-19 实抓闭集。
 SECOND_EDGE_MAP = {
@@ -58,6 +77,11 @@ SECOND_EDGE_MAP = {
 }
 
 _REQUIRED_COLUMNS = ("ip", "weight", "last_seen")
+
+# raise 判定用的「真数据腿」:portscan 实测常空(两个独立再生窗口都为
+# 0 行),空件跳过分支不算失败腿;bruteforce / webattack 是常态有数据的
+# 腿,两条全挂 = 上游封禁 / 站挂,必须 raise 让任务级失败行落账。
+_REQUIRED_LEGS = ("bruteforce", "webattack")
 
 
 def _iso_from_epoch(raw: str) -> str | None:
@@ -83,19 +107,23 @@ class SecondEdgeIntelSource(Source):
     # 公平使用:上游明文 ≤1 次/文件/小时(intel 页 verbatim,超频封地址)。
     # 调度侧缺省 12h 网格槽(_due_at)天然满足;refresh_period_h 旋钮
     # 最小值 24h(#1169 校验),小时级源不声明,靠 stale_days 驱动。
-    reliability = 0.60              # independent honeypot fleet, weight+
-                                    # last_seen evidence columns, hourly
-                                    # fresh (cf. mirage_feed 0.65 for ≥3
-                                    # sensors/IP; siberkapan 0.60 single
-                                    # undifferentiated sensor)
+    reliability = 0.60              # 下限值:单运营方蜜罐,先例 honeypot_fyi
+                                    # 0.60 / netapi 0.60(同款单运营方);fleet
+                                    # 规模上游未披露,不该高于 0.60
     authoritative_for = ()
     provenance_tier = "A"           # official first-party feed (S21)
     honeypot_methodology = True     # honeypot fleet (S33; mirage_feed/knock_knock precedent)
     infra_noise_filter = True       # #531 契约:新威胁源缺省开载入期基础设施
                                     # 地址过滤(蜜罐指控单源误报形状同 #347)
-    single_timestamp_means = "last_seen"   # #523:上游只有 last_seen 单时间戳;
-                                    # harvest 里 first_seen 双写是为衰减生效
-                                    # (reportedip/dataplane 先例),语义仍是 last seen
+    single_timestamp_means = "last_seen"   # #523/#701:上游只有 last_seen 单时间戳;
+                                    # 只写 last_seen、不双写 first_seen,打分侧
+                                    # 经 _source_ts_semantics 按 last_seen 取时钟
+
+    # portscan 空件取舍(P2-7):从「有行」变「空」时旧 portscan.csv 永远
+    # 不清(download 空件分支保留旧件,不走「声明空列表」的 0 字节出清路)。
+    # 因为从没见过 portscan 有行,现在不出问题;首次见到有行后再定。
+    # portscan 空件不算 download 的失败腿(_REQUIRED_LEGS 只收 bruteforce /
+    # webattack),否则常空腿让「全挂才 raise」永不触发。
 
     def __init__(self, data_dir: Path):
         super().__init__(data_dir=data_dir)
@@ -122,8 +150,11 @@ class SecondEdgeIntelSource(Source):
         每文件:raw 先落 ``<kind>.csv.dl`` scratch(firehol/cloud_ranges
         模式),解压 + 形状校验通过才 os.replace 落地;失败/空载荷保留
         旧文件一字节不动,失败文件名记 last_partial_failure(基类 SA-F1
-        契约),全挂才 raise。portscan 实测常空(2026-12-19 三抓均 0 行):
-        解压后 0 行 → 跳过不装、记一条 INFO(不断供、不算失败)。
+        契约)。raise 条件 = 两条真数据腿(bruteforce / webattack)都失败;
+        portscan 实测常空(2026-12-19 两个独立再生窗口都为 0 行,见模块
+        docstring 公平使用段),空件走跳过分支,既不算安装成功也不算
+        一条失败腿——否则 portscan 常空时「全挂才 raise」永远不会触发,
+        上游封地址 / 站挂了只报部分失败、任务级失败行不落(P1-2)。
         bruteforce / webattack 空载荷 = RuntimeError(200-OK 空响应会顶掉
         好证据,#1164/#1281 契约)。公平使用 ≤1 次/文件/小时(上游明文,
         见模块 docstring)由调度周期保证,本方法不加节流。
@@ -166,6 +197,8 @@ class SecondEdgeIntelSource(Source):
                         f"to overwrite existing data")
                 atomic_write_bytes(dest, data)
                 installed.append(f"{kind}={rows}")
+            except CancelledError:
+                raise                 # #923:取消不许被 except Exception 吞成一条假失败
             except Exception as e:
                 failed.append(kind)
                 errors[kind] = error_tail(e)
@@ -175,10 +208,12 @@ class SecondEdgeIntelSource(Source):
                 scratch.unlink(missing_ok=True)
         self.last_partial_failure = failed
         self.last_partial_errors = errors
-        if len(failed) == len(SECOND_EDGE_MAP):
+        core_failed = [k for k in _REQUIRED_LEGS if k in failed]
+        if len(core_failed) == len(_REQUIRED_LEGS):
+            # portscan 空件不算一条腿(见 docstring):真数据腿全挂才算全挂
             raise RuntimeError(
-                f"all {self.name} files failed to download: "
-                f"{list(SECOND_EDGE_MAP)}")
+                f"all required {self.name} files failed to download: "
+                f"{list(_REQUIRED_LEGS)} (failed={failed})")
         if installed:
             logger.info("%s: downloaded (%s)", self.name, ", ".join(installed))
 
@@ -239,9 +274,8 @@ class SecondEdgeIntelSource(Source):
                         continue
                     accepted += 1
                     weight_raw = (row.get("weight") or "").strip()
-                    reporter_count = (
-                        int(weight_raw) if weight_raw.isdigit() else None)
-                    if weight_raw and reporter_count is None:
+                    weight = int(weight_raw) if weight_raw.isdigit() else None
+                    if weight_raw and weight is None:
                         bad_weight += 1
                     seen = None
                     epoch_raw = (row.get("last_seen") or "").strip()
@@ -253,7 +287,9 @@ class SecondEdgeIntelSource(Source):
                         classification_type=normalize(kind, SECOND_EDGE_MAP),
                         verdict=self.verdict,
                         reliability=self.reliability,
-                        reporter_count=reporter_count,
+                        # weight 是上游活跃度分数(见模块 docstring P2-4),
+                        # 不是上报方数,不冒充 reporter_count,只进 extra。
+                        extra={"weight": weight} if weight is not None else {},
                         # #701:声明 single_timestamp_means="last_seen" 的源
                         # 不再双写 first_seen(reportedip 同律);打分侧经
                         # _source_ts_semantics 按 last_seen 计钟,同值同分。

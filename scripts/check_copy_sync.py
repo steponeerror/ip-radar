@@ -60,6 +60,10 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ZH_LOCALE = "frontend/src/i18n/locales/zh-CN.json"
 EN_LOCALE = "frontend/src/i18n/locales/en.json"
+# Second Edge CC BY 4.0 署名串(上游 intel 页逐字;#1433 许可合规文案,#1007
+# 红线同款 literal 防漂:规范侧 literal == text 整句受保护)。
+SECOND_EDGE_ATTRIBUTION = ("Threat data from Second Edge (https://www.second-edge.com/intel.html), licensed under CC BY 4.0")
+
 # #1007 红线成文句(B.1 原文,所有者 2026-12-18 定稿):单一拼写源,
 # 名单条与测试夹具都引用这里,不许各自手抄。
 ZH_REDLINE = ("IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第三方。"
@@ -245,6 +249,22 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
              "text": "picking a source lets this key query every type it provides",
              "fix": "英文手册转述句须用词条同词 this key(#1372 评审 P3-2)"},
+        ],
+    },
+    {
+        "id": "second-edge-attribution",
+        "why": "#1433:CC BY 4.0 署名串逐字同步(许可合规文案,漂移该红)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": SECOND_EDGE_ATTRIBUTION,
+                      "text": SECOND_EDGE_ATTRIBUTION},
+        "mirrors": [
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": SECOND_EDGE_ATTRIBUTION,
+             "fix": "中文手册的 Second Edge 署名串须逐字保留英文原文(#1433)"},
+            {"path": "backend/ipdb/_sources/second_edge_intel.py",
+             "policy": "literal",
+             "text": SECOND_EDGE_ATTRIBUTION,
+             "fix": "源模块的 Second Edge 署名串常量须与手册附录逐字一致(#1433)"},
         ],
     },
     # #1007 红线成文句(所有者 2026-12-18 定稿,design.md 附录 B.1 原文):zh

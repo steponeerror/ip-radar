@@ -122,7 +122,7 @@ OLD_RELIABILITY = {
     "ransomware_live": 0.70,   # 2026-12-09 人工策展团伙归属清单,无发布者置信度字段(#1017,dshield/dataplane/echelon 同档;接入关后校准)
     "threatbook_aiagent": 0.60,   # 2026-12-10 厂商每日策展表,发布者自述命中不等于在攻击(#1020,gorkemgun_sgb_blocklist 同档;接入关后校准)
     "offensive_agency": 0.70,     # 2026-12-18 ONYPHE 扫描一手观测,confirmed 档(#1350;probable 行按 #1349 开关以行内 0.55 融合)
-    "second_edge_intel": 0.60,    # 2026-12-19 独立蜜罐 fleet(#1433;mirage 0.65 与 siberkapan 0.60 之间)
+    "second_edge_intel": 0.60,    # 2026-12-19 独立蜜罐 fleet(#1433;下限值 0.60,先例 honeypot_fyi / netapi 同款单运营方蜜罐,fleet 规模未披露)
     "jp_mobile_carriers": 0.85,   # 2026-12-18 docomo/au 官方清单;softbank 旧值维持;rakuten ASN 归属有误检风险(#1178 定稿)
 }
 OLD_AUTHORITATIVE = {
