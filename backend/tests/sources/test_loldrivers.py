@@ -251,8 +251,11 @@ def test_counts_rejections_never_raise(tmp_path, caplog):
     assert "rejected=6" in msg
     assert "short-row=2" in msg
     assert "no-hash=2" in msg
-    # category / hash-algo-mismatch 各 1,top3 装不下;该拒的行不产键由
-    # KEY_COUNT 计数断言钉住
+    # 其余原因桶(top3 装不下,直取计数钉):category=1;声明与长度
+    # 不符按行记 = 1(行 5 整行全错,另记行级 hash-algo-mismatch-row=1)
+    assert "category:uup-driver=1" in msg
+    assert "hash-algo-mismatch=1" in msg
+    assert "hash-algo-mismatch-row=1" in msg
 
 
 def test_multi_hash_cell_same_evidence(tmp_path):
@@ -289,7 +292,7 @@ def test_query_key_field_by_field(tmp_path):
     assert row["first_seen"] == "2024-09-10"
     assert row["extra"]["driver_id"] == "id-1"
     assert row["extra"]["mitre_id"] == "T1068"
-    assert "publisher" not in row["extra"]      # 上游签名者列今天全空
+    assert "signer_publisher" not in row["extra"]  # 上游签名者列今天全空
     assert "company" not in row["extra"]
     assert src.query_key("md5:" + "0" * 32) == []
 
@@ -303,7 +306,7 @@ def test_signer_columns_enter_extra_when_present(tmp_path):
              KnownVulnerableSamples_Company="ACME Sign"),
     ]) + "\n"
     rows = _collect(_write(tmp_path, body))
-    assert rows[f"md5:{_MD5}"]["extra"]["publisher"] == "Evil Corp"
+    assert rows[f"md5:{_MD5}"]["extra"]["signer_publisher"] == "Evil Corp"
     assert rows[f"md5:{_MD5}"]["extra"]["company"] == "ACME Sign"
 
 

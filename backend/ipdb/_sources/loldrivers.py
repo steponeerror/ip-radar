@@ -117,7 +117,10 @@ class LOLDriversSource(Source):
             extra["mitre_id"] = mitre
         pub = (row.get("KnownVulnerableSamples_Publisher") or "").strip()
         if pub:
-            extra["publisher"] = pub
+            # 名字用 signer_publisher 而非 publisher:全仓 publisher 一律
+            # 指情报源发布方,详情里并排易读错(#1451 评审 P3;改名前 rg
+            # 全仓确认无 extra.publisher 读点)。
+            extra["signer_publisher"] = pub
         company = (row.get("KnownVulnerableSamples_Company") or "").strip()
         if company:
             extra["company"] = company
@@ -178,6 +181,7 @@ class LOLDriversSource(Source):
                     continue
                 keys: list[str] = []
                 had_value = False
+                row_mismatch = False
                 for col, algo in _HASH_COLUMNS.items():
                     for part in row[col].split(","):
                         part = part.strip()
@@ -186,11 +190,15 @@ class LOLDriversSource(Source):
                         had_value = True
                         canonical = normalize_hash(f"{algo}:{part}")
                         if canonical is None:
-                            # 声明与长度对不上 = 算法前缀不符 → 跳过(宁少算);
-                            # 行内还有别的哈希就照收,全行无余时不重复记 no-hash
-                            reasons["hash-algo-mismatch"] += 1
+                            row_mismatch = True
                             continue
                         keys.append(canonical)
+                # hash-algo-mismatch 按行记、不按哈希记:其余原因桶都是
+                # 行级,口径统一(#1451 评审 P3);一行声明与长度全对不上
+                # 时该行被拒却不进任何桶,另记行级原因
+                # hash-algo-mismatch-row。
+                if row_mismatch:
+                    reasons["hash-algo-mismatch"] += 1
                 # 格内同一哈希写两遍只收一次(保序去重,#1451 评审
                 # P1-2):上游一格里同一文件的多张签名各列一次,不去重
                 # 会重复入库、查键时同一条证据回多遍。跨行的同一哈希是
@@ -198,7 +206,9 @@ class LOLDriversSource(Source):
                 # 跨行 255 对,后者是真实的一哈希多证据)。
                 keys = list(dict.fromkeys(keys))
                 if not keys:
-                    if not had_value:
+                    if row_mismatch:
+                        reasons["hash-algo-mismatch-row"] += 1
+                    elif not had_value:
                         reasons["no-hash"] += 1
                     continue
                 accepted += 1
