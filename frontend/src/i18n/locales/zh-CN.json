@@ -70,6 +70,7 @@
   "algorithm.corroboration": "互证（旧）",
   "algorithm.legacy": "旧算法",
   "asset.carrier": "运营商",
+  "asset.domain_reg_date": "域名注册日",
   "asset.is_hosting": "机房",
   "asset.is_proxy": "代理",
   "asset.is_tor": "Tor",
@@ -450,6 +451,8 @@
   "result.observable.resolverColObs": "见到次数",
   "result.observable.resolverGroupCurrent": "当前",
   "result.observable.resolverGroupHistory": "历史(最近 {days} 天,最多 50 条)",
+  "result.observable.domainAttrsTitle": "域名属性",
+  "result.observable.domainAttrsNote": "注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控。",
   "result.relatedObjects.aliases": "别名",
   "result.relatedObjects.collapse": "收起",
   "result.relatedObjects.firstSeen": "首见",
@@ -972,8 +975,5 @@
   "result.reverse.rateLimited": "查询太频繁,请 {seconds} 秒后再试。",
   "result.reverse.rateLimitedNoWait": "查询太频繁,请一分钟后再试。",
   "result.reverse.failed": "反查结果暂时取不到。",
-  "result.reverse.retry": "重试",
-  "asset.domain_reg_date": "域名注册日",
-  "result.observable.domainAttrsTitle": "域名属性",
-  "result.observable.domainAttrsNote": "注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控。"
+  "result.reverse.retry": "重试"
 }

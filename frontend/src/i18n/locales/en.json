@@ -70,6 +70,7 @@
   "algorithm.corroboration": "Corroboration (legacy)",
   "algorithm.legacy": "Legacy algorithm",
   "asset.carrier": "Carrier",
+  "asset.domain_reg_date": "Registered",
   "asset.is_hosting": "Hosting",
   "asset.is_proxy": "Proxy",
   "asset.is_tor": "Tor",
@@ -450,6 +451,8 @@
   "result.observable.resolverColObs": "Times seen",
   "result.observable.resolverGroupCurrent": "Current",
   "result.observable.resolverGroupHistory": "History (last {days} days, up to 50)",
+  "result.observable.domainAttrsTitle": "Domain attributes",
+  "result.observable.domainAttrsNote": "The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation.",
   "result.relatedObjects.aliases": "Aliases",
   "result.relatedObjects.collapse": "Collapse",
   "result.relatedObjects.firstSeen": "First seen",
@@ -972,8 +975,5 @@
   "result.reverse.rateLimited": "Too many reverse lookups. Try again in {seconds} seconds.",
   "result.reverse.rateLimitedNoWait": "Too many reverse lookups. Try again in a minute.",
   "result.reverse.failed": "The reverse lookup could not be loaded right now.",
-  "result.reverse.retry": "Retry",
-  "asset.domain_reg_date": "Registered",
-  "result.observable.domainAttrsTitle": "Domain attributes",
-  "result.observable.domainAttrsNote": "The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation."
+  "result.reverse.retry": "Retry"
 }
