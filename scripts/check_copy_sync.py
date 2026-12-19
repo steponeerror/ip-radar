@@ -415,6 +415,25 @@ ROSTER: list[dict[str, Any]] = [
                       "text": "the first nine carry no IP rows: netapi_domains and spamdomains only domain rows"},
         "mirrors": [],
     },
+    # URL 证据记法句(#1456 评审 P2-5):MANUAL 双语「URL 证据的记法」句
+    # ——en 漏 phishunt(phishunt.py 派生主机域键)同 #1450 案。双语各一组
+    # 存在性钉,源名单变动时两句必须一起改。
+    {
+        "id": "url-evidence-filing-sentence-zh",
+        "why": "#1456 评审 P2-5:URL 证据记法句 zh 落点登记防漂",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": "URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上",
+                      "text": "URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上"},
+        "mirrors": [],
+    },
+    {
+        "id": "url-evidence-filing-sentence-en",
+        "why": "#1456 评审 P2-5:URL 证据记法句 en 补 phishunt 后落点登记防漂(同 zh 组一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": "Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host's domain",
+                      "text": "Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host's domain"},
+        "mirrors": [],
+    },
     # #1447 非 IP 属性通道:芯片文案「域名注册日/Registered」——same-key 到
     # en.json;assetChips.test.ts 用 canonical-each(zh 词表值在镜像注释里,
     # en 值在 LABELS 表);手册两语「属性与短路」节各转述一处。

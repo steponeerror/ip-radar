@@ -166,6 +166,17 @@ class TestHarvestIp:
         assert "last_seen" not in ev.extra
         assert "native_type" not in ev.extra
 
+    def test_missing_optional_columns_degrade_to_empty(self, tmp_path):
+        # 评审 P2-6:上游删掉其余列时下载守卫仍放行(只守 type/value),
+        # _evidence 缺列按空串处理不报错——重建继续,证据缺字段
+        body = "type,value\nipv4,203.0.113.9\n"
+        src = _write(tmp_path, body)
+        rows = {ip: ev for ip, ev in src.harvest()}
+        ev = rows["203.0.113.9"]
+        assert ev.extra == {}
+        assert ev.first_seen is None
+        assert ev.native_categories == []
+
     def test_ipv6_and_multi_word_framework(self, tmp_path):
         src = _write(tmp_path)
         rows = {ip: ev for ip, ev in src.harvest()}

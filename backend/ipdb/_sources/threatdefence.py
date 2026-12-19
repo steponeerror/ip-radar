@@ -282,16 +282,19 @@ class ThreatdefenceSource(Source):
         extra);review_by 是复核期限,进 extra 不当 last_seen;framework
         一格多值照抄不拆。"""
         extra: dict = {}
+        # cells.get 而非下标(评审 P2-6):validate_content 只守 type/value
+        # 两列,上游删改其余列时守卫仍放行,若这里直取会 KeyError——重建
+        # 每次报错、源卡旧纪元而 health() 报新鲜;缺列按空串处理,宁少算。
         for key in ("source", "source_url", "context", "confidence",
                     "review_by", "actor"):
-            value = cells[key].strip()
+            value = cells.get(key, "").strip()
             if value:
                 extra[key] = value
-        framework = cells["framework"].strip()
+        framework = cells.get("framework", "").strip()
         return Evidence(
             classification_type=ctype,
             verdict=self.verdict,
-            first_seen=cells["reported"].strip() or None,
+            first_seen=cells.get("reported", "").strip() or None,
             native_categories=[framework] if framework else [],
             extra=extra,
         )
