@@ -285,6 +285,16 @@ def test_missing_or_empty_file_all_cells_awaiting(tmp_path):
             f"{s}\u00d7{k}" for s, k in kv.READOUT_GRID)
 
 
+def test_real_file_pilot_cell_still_awaiting():
+    # #1425 P3-5:仓里真实裁决件只有 threatfox×domain 的试核批 10 行
+    # (pilot=true,主格零样本)——该格必须在 awaiting_cells 名单里,
+    # 不被同名试核格占名(旧算法 grid − cells − pilot_cells 会漏它)。
+    res = kv.readout(kv.VERDICTS_FILE)
+    assert res["pilot_cells"]["threatfox×domain"]["n"] == 10
+    assert res["cells"].get("threatfox×domain", {"n": 0})["n"] == 0
+    assert "threatfox×domain" in res["awaiting_cells"]
+
+
 def test_grid_has_17_cells():
     assert len(kv.READOUT_GRID) == 17
 

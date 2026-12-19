@@ -242,6 +242,33 @@ def test_cli_flag_parses():
     assert load_config([]).keyed_ablation is False
 
 
+# ── CLI 错误出口:no_key_store 提示与退出码(#1425,#1412 r2 P3)────
+
+
+def test_cli_no_key_store_scorecard(monkeypatch, capsys):
+    # 空池(monkeypatch 公名 collect_pool,#557 基线不增)→ NoKeyStore;
+    # --json 走 stdout 信封 rc=2,提示是证据索引/数据目录口径,不是
+    # _JSON_HINT 的「DB 已 load / corpus 存在」。
+    monkeypatch.setattr(ke, "collect_pool", lambda *a, **k: [])
+    with pytest.raises(SystemExit) as ei:
+        main(["--keyed-scorecard", "--json"])
+    assert ei.value.code == 2
+    err = json.loads(capsys.readouterr().out)["error"]
+    assert err["code"] == "no_key_store"
+    assert err["hint"].startswith("确认带键源证据索引已建成")
+    assert "corpus" not in err["hint"]
+
+
+def test_cli_no_key_store_ablation(monkeypatch, capsys):
+    monkeypatch.setattr(ke, "collect_pool", lambda *a, **k: [])
+    with pytest.raises(SystemExit) as ei:
+        main(["--keyed-ablation", "--json", "--asof", str(NOW)])
+    assert ei.value.code == 2
+    err = json.loads(capsys.readouterr().out)["error"]
+    assert err["code"] == "no_key_store"
+    assert err["hint"].startswith("确认带键源证据索引已建成")
+
+
 def test_cli_json_smoke(trio_plane, capsys):
     main(["--keyed-ablation", "--json", "--asof", str(NOW)])
     res = json.loads(capsys.readouterr().out)

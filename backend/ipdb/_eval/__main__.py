@@ -188,6 +188,10 @@ def _load_corpus() -> Corpus:
     return corpus
 
 _JSON_HINT = "确认 DB 已 load / corpus 存在(--rebuild)"
+# no_key_store 专用提示(#1425,#1412 r2 P3 / #1421 r2 P3-4):_JSON_HINT 是给
+# IP 评估用的,键证据分支拿不到证据索引时说「DB/corpus」文不对题。
+_NO_KEY_STORE_HINT = ("确认带键源证据索引已建成(带键源跑过物化,"
+                     "生成 *.strkeys.lmdb.ptr)/ 数据目录指向正确")
 
 
 def _rc_history(source_name: str, model_dir: Path) -> list[int]:
@@ -1040,7 +1044,7 @@ def main(argv=None):
             res = _ke.run_scorecard(_regmod, asof=cfg.asof)
         except _ke.NoKeyStore as e:
             if cfg.json:
-                _json_error("no_key_store", str(e), _JSON_HINT, rc=2)
+                _json_error("no_key_store", str(e), _NO_KEY_STORE_HINT, rc=2)
             print(str(e), file=sys.stderr)
             sys.exit(2)
         if cfg.json:
@@ -1076,7 +1080,7 @@ def main(argv=None):
                     _ka.in_memory_toggle(_regmod, name, enabled))
         except _ka.NoKeyStore as e:
             if cfg.json:
-                _json_error("no_key_store", str(e), _JSON_HINT, rc=2)
+                _json_error("no_key_store", str(e), _NO_KEY_STORE_HINT, rc=2)
             print(str(e), file=sys.stderr)
             sys.exit(2)
         if cfg.json:

@@ -270,9 +270,12 @@ def readout(path=VERDICTS_FILE) -> dict:
             _group_cells(latest, pilot_only=True).items()):
         pilot_cells[f"{source}×{kind}"] = _cell(rows)
     empty = not latest
-    # 缺样本的格点名(E3 渲染直接用;评审 P3-3)——网格 − 有样本的格
+    # 缺样本的格点名(E3 渲染直接用;评审 P3-3)——按主格样本数算(#1425
+    # P3-5):主格 n == 0 的格进名单,同名试核格不占名(仓里 threatfox×
+    # domain 正是「试核批 10 行在、主格零样本」,旧算法被试核格挤出名单)。
     grid_names = {f"{s}×{k}" for s, k in READOUT_GRID}
-    awaiting_cells = sorted(grid_names - set(cells) - set(pilot_cells))
+    sampled = {name for name, c in cells.items() if c["n"] > 0}
+    awaiting_cells = sorted(grid_names - sampled)
     return {
         "schema": READOUT_SCHEMA,
         "cells": {} if empty else cells,
