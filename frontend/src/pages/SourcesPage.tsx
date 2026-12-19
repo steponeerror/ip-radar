@@ -997,7 +997,7 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                       </span>
                                     </DetailRow>
                                   )}
-                                  {/* 证据索引(#1002):仅带键源有这块;其余源零变化 */}
+                                  {/* 证据索引(#1002):仅带证据索引的源有这块;其余源零变化 */}
                                   {s.keys != null && (
                                     <DetailRow label={t("sources.detail.keys")}>
                                       <KeysDetailValue keys={s.keys} />
