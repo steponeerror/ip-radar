@@ -171,14 +171,21 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "doc/MANUAL.zh-CN.md").write_text(
         '空态写「未查询到关联数据」;解析器未配置时明说。\n'
         '选择器:勾中一个源,这把 key 就能查它的所有类型;多组勾一次即可。\n'
-        + ccs.ZH_REDLINE + '\n', encoding="utf-8")
+        + ccs.ZH_REDLINE + '\n'
+        + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
     (root / "doc/MANUAL.md").write_text(
         'empty state says "No related data found"; "Resolver not configured" is stated.\n'
         'picker: picking a source lets this key query every type it provides; one check covers them all.\n'
-        + ccs.EN_REDLINE + '\n', encoding="utf-8")
+        + ccs.EN_REDLINE + '\n'
+        + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
     # #1007 红线组的夹具(规范侧 doc/CONTEXT.md / README.md + zh 镜像
     # README.zh-CN.md;句原文与真仓一字不改)。
     (root / "doc/CONTEXT.md").write_text(ccs.ZH_REDLINE + '\n', encoding="utf-8")
+    # #1433 署名串组的夹具(镜像源模块常量,单行逐字)
+    (root / "backend/ipdb/_sources").mkdir(parents=True, exist_ok=True)
+    (root / "backend/ipdb/_sources/second_edge_intel.py").write_text(
+        'ATTRIBUTION = "' + ccs.SECOND_EDGE_ATTRIBUTION + '"\n',
+        encoding="utf-8")
     (root / "README.zh-CN.md").write_text(
         '**隐私与出网**:' + ccs.ZH_REDLINE + '\n', encoding="utf-8")
     (root / "README.md").write_text(
