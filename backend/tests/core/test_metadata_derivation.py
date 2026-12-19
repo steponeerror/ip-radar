@@ -29,6 +29,7 @@ OLD_CATEGORIES = {
     "mirage_feed": "threat",   # offseq/mirage-feed 多传感器蜜罐攻击真值(#359,2026-11-18)
     "netapi": "threat",        # NetAPI honeypot attacker feed (48-hour window, hourly; 2026-12-11)
     "netapi_domains": "threat",  # NetAPI compromised-domains feed, domain rows only (#1069, 2026-12-12)
+    "phishing_database": "threat",  # Phishing.Database community phishing URLs, url+domain keys only (#1452, 2026-12-19)
     "loldrivers": "threat",    # LOLDrivers known-vulnerable/malicious driver sample hashes (#1451, 2026-12-19)
     "netlas_free_iocs": "threat",  # Netlas SSLBL cross list, C2 family labels (#1177, 2026-12-16)
     "aprensec_malware": "threat",  # Aprensec 恶意软件哈希 feed,纯键源(#1450, 2026-12-19)
@@ -68,6 +69,7 @@ OLD_CATEGORIES = {
     "threatbook_aiagent": "threat",   # 2026-12-10 ThreatBook Artex/CyberStrikeAI 主机情报(#1020,厂商策展非 derived)
     "offensive_agency": "threat",     # 2026-12-18 offensive.agency 暴露实例(#1350,第一手观测非 derived)
     "jp_mobile_carriers": "asset",   # 2026-12-18 日本四大运营商移动网段(#1178,is_mobile 轴首个生产者)
+    "smet_nrd": "asset",        # 2026-12-19 smet.cz 新注册域名清单,只出属性(#1460,domain_reg_date 槽首产者)
     "spamdomains": "threat",   # 2026-12-19 spam/临时邮箱域名清单(#1448,零 IP 行带键源)
     "threatdefence": "threat",       # #1456
 }
@@ -92,6 +94,7 @@ OLD_RELIABILITY = {
     "mirage_feed": 0.65,       # offseq/mirage-feed 多传感器蜜罐攻击真值(#359,2026-11-18;≥3 传感器≥2 网络印证,cf. reportedip 0.65)
     "netapi": 0.60,   # NetAPI honeypot attacker feed (single-operator fleet, one sensor may list; siberkapan / honeypot_fyi tier; 2026-12-11)
     "netapi_domains": 0.65,   # NetAPI 被攻陷域名清单(#1069);所有者 2026-12-11 立项时给了 0.60–0.70 范围,主会话取中:netapi IP 面 0.60 与 threatfox 0.85 之间
+    "phishing_database": 0.5,   # Phishing.Database 众包钓鱼网址面(#1452);档案/#1011 建议 0.4,仓内 r≥0.5 硬线取地板(融合零权重,键证据照收)
     "loldrivers": 0.85,   # LOLDrivers 已知漏洞/恶意驱动样本哈希(#1451);档案建议 0.85,待人裁
     "netlas_free_iocs": 0.60,  # Netlas SSLBL 交叉清单(#1177):扫描运营方一手发布,单源无印证,介乎 sw_threats 0.55 与 mirage_feed 0.65
     "aprensec_malware": 0.70,  # Aprensec 恶意软件哈希 feed(#1450):双独立来源准入 + research 列具名归因,小型商业公司无第三方口碑(待人裁)
@@ -130,6 +133,7 @@ OLD_RELIABILITY = {
     "threatbook_aiagent": 0.60,   # 2026-12-10 厂商每日策展表,发布者自述命中不等于在攻击(#1020,gorkemgun_sgb_blocklist 同档;接入关后校准)
     "offensive_agency": 0.70,     # 2026-12-18 ONYPHE 扫描一手观测,confirmed 档(#1350;probable 行按 #1349 开关以行内 0.55 融合)
     "jp_mobile_carriers": 0.85,   # 2026-12-18 docomo/au 官方清单;softbank 旧值维持;rakuten ASN 归属有误检风险(#1178 定稿)
+    "smet_nrd": 0.85,           # 2026-12-19 资产源先例档(design.md §7-10 推荐;属性不计分,只影响展示,#1460 待所有者点头)
     "spamdomains": 0.5,   # 2026-12-19 社区清单建议值,等所有者点头(#1448)
     "threatdefence": 0.5,            # #1456 地板
 }

@@ -20,6 +20,8 @@
 # 由 CI 拦(#456)。
 # ^# 全注释行 = 分组头。解析方 = lib.sh extract_feed_urls。
 #
+https://smet.cz/nrd/data/manifest.json # smet_nrd(官方指定先读件;generated_at 随轮更新。逐日档全集 = 每个已关闭 UTC 日的 daily/YYYY-MM-DD.txt,滚动 7 天窗,日期由源模块 _closed_days 现算,固定 URL 会在 90 天后 404,不列(#1460))
+
 # 刻意不收录(反面形状,勿经清单再引入):已登记源的逐源豁免(源名→缘由)
 # 机读化于 backend/tests/source_infra/test_feeds_manifest_sync.py 的 EXEMPT
 # 表(#456);速记形:auth-key 路径段(threatfox/urlhaus)、X-API-Key 请求头
@@ -62,6 +64,7 @@ https://threatbook.cn/hubfs/Feeds/CSAI.txt # threatbook_aiagent(双表之二;同
 https://raw.githubusercontent.com/0xDanielLopez/TweetFeed/master/year.csv # tweetfeed
 https://raw.githubusercontent.com/ThreatDefence/agentic-attack-detections/main/iocs/indicators.csv # threatdefence
 https://raw.githubusercontent.com/drb-ra/C2IntelFeeds/master/feeds/IPC2s-30day.csv # drb_ra
+https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/phishing-links-ACTIVE.txt # phishing_database
 https://raw.githubusercontent.com/ShadowWhisperer/IPs/master/Lists/Scanners.csv # sw_scanners
 https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/shodan-scanning/list.json # scanner_ranges(66 路 MISP 共模板收 5 头部厂商代表,全 67 路见源 _FEEDS(66 路 MISP)+ Xpanse 段;Xpanse 段官方页直读;2026-11-26 实测可达)
 https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/censys-scanning/list.json # scanner_ranges
