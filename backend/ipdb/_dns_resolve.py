@@ -1,7 +1,7 @@
 """解析轮执行引擎(#678 切法二 D3,工单 #1049)。
 
 职责面(design.md §3.4–§3.6,D3 任务书 §1.5):
-- 名字收集:扫全部启用带键源证据索引的现役指针(_strkeys.scan_canonical_keys),
+- 名字收集:扫全部启用带证据索引的源证据索引的现役指针(_strkeys.scan_canonical_keys),
   域名键照收、URL 键取域名主机、主机是 IP 字面量的丢弃(裁决第 7 条)、
   哈希键跳过,按规范主机名去重;
 - 四段排序(design.md §3.5):没查过的最前 → 上轮没轮到的 → 其余 →
@@ -120,7 +120,7 @@ def extract_resolvable_names(raw_keys: Iterable[str]) -> set[str]:
 
 
 def collect_target_names(sources: Iterable[Any]) -> set[str]:
-    """扫全部启用带键源(has_keys=True)证据索引的现役指针,返回去重
+    """扫全部启用带证据索引的源(has_keys=True)证据索引的现役指针,返回去重
     后的名字集合。指针缺失 / 追不上纪元的源本轮流空(scan_canonical_keys
     返回空集并打 WARNING,#989 管指针何时跟上,这里只读指针)。"""
     names: set[str] = set()
