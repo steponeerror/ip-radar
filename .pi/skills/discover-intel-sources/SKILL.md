@@ -65,6 +65,10 @@ Extensible discipline):
    9. 时间动态 — first/last seen / activity timeline
    10. 组织与商业 — org names / ASN business type / brand
 
+   When the candidate's key is not an IP (domain / URL / hash), the taxonomy,
+   readouts and gates differ — follow `references/keyed-candidates.md` for those
+   candidates (three keyed taxonomies, keyed readouts, keyed-specific gates).
+
    Then **prioritize the census with four inputs** — the gap statement must cite
 demand evidence (a NEEDS row or a probe column), never schema alone:
    - **`NEEDS.md`** (repo `doc/`): the living demand ledger — read every open /
@@ -167,6 +171,15 @@ upstream on that axis, it is admissible on the quality-headroom anchor
 claimed in the dossier (fresher cadence, higher curation standard, independent
 witness upstream) — it is not a free pass for echo feeds: a same-upstream
 republish still scores 1 here and stays subject to the publisher gate below.
+
+**Keyed candidates score coverage value on two anchors only** (2026-12-19 ruling
+#1431): ① opens a classification type that has zero emitting sources under that
+key type, or gives a single-witness type its second source; ② quality headroom
+on an already-covered dimension (fresher, more reliable, independent upstream).
+The IP-side exclusive-rate line does not carry over — the exclusive rate from
+`--keyed-overlap` is **reported, never scored**, and belongs in the dossier
+Notes. Keyed candidates stay FLAG for a human ruling (fixed gate note). Details:
+`references/keyed-candidates.md` § scoring.
 Exclusive contribution
 `Uniq_A = |A \ ⋃ other pool sources| / |A|` (Li et al. 2019) is the fraction of a
 candidate's own keys that no existing pool source answers on the target field —
@@ -208,7 +221,8 @@ pricing/model/terms before applying a gate**, since access tiers and licenses dr
 | **Publisher already integrated** — candidate and a roster row are published by the **same party** (repo owner/organization/project — NOT a bare `download_host` match: `raw.githubusercontent.com` is shared by 12 roster rows, and host-matching would have falsely rejected `dns_public`, 2026-10-10) (or a signal name matches its sublists column) | REJECT as *new source* | dataplane precedent: the publisher was registered since v1.0.0 yet was researched as a discovery. A same-publisher unconsumed signal is still viable — but must be framed as **extension of the existing source** (edit its `SIGNALS`/map), not a new source |
 | **~100% overlap with an existing source** — a REJECT on this gate **requires a measured exclusive rate** from `cd backend && python -m ipdb._eval --exclusive <feed-file>` (stable seed, known-positive control, covering sources named); upstream/publisher-mapping inference ("its publishers are all in the pool") must NOT substitute. No measured number → at most FLAG (the `firehol`/`ipsum`/`spamhaus` aggregation check is a lead, not a verdict). Measured redundancy alone is NOT a REJECT either when the candidate carries a concrete quality case on the covered axis (independent upstream / fresher / more reliable — 2026-11-17 ruling): then FLAG with that case stated, for the user to rule | REJECT (measured near-zero exclusivity **and** no quality case — pure echo) / FLAG (unmeasured, or measured-redundant with a quality case) | redundant only on measured evidence — mapping intuition fails exactly here (2026-10-18 double overturn, see Common mistakes); dimension redundancy without quality headroom is the echo case the fusion layer already refuses (宁少算) |
 | **Sunset/frozen feed** — data-internal timestamp (`Last updated`/`Generated`/`As-of`) older than 30 days at sample-fetch; OR (no internal timestamp) publisher shows no GitHub commit / changelog / release within 30 days AND no content change across ≥2 fetches on different days | REJECT | re-serves a stale file though the URL responds; `file-mtime` is NOT liveness evidence (frozen re-download bumps it — this is how the sunset `feodo` feed slipped in) |
-| **Domain/URL-only feed** needing URL→IP resolution at fetch time (PhishTank, OpenPhish free) | FLAG | fragile, expires; prefer native-IP feeds |
+| **IP-keyed candidate built by resolving domains/URLs into IPs at fetch time** (a domain/URL-only feed turned into an IP feed by URL→IP resolution at fetch time) | FLAG | fragile, expires; prefer native-IP feeds. Keyed candidates querying domain/URL/hash directly are native sources for those keys — this gate does not apply to them |
+| **Keyed feed useful only after live DNS resolution / HTTP fetch at query time** | REJECT | pure-local red line — same rationale as the rejected domain→IP resolution route (see `references/keyed-candidates.md` § gates) |
 | **Ambiguous commercial-use license** ("not for commercial resale") | FLAG | needs explicit user sign-off before integrating |
 
 `REJECT` = dropped with a one-line reason; **no dossier, no rubric score** (it's
@@ -263,6 +277,7 @@ table, so a filled dossier hands off with zero rework.
 ```
 ### <candidate name>
 - URL:            <curl-verified, with the exact file fetched>
+- Key types:      <subset of domain | url | hash, fixed order domain→url→hash; IP-key candidates write ip> — same table as add-intel-source Phase 1's Key types row
 - Sample:         <3–5 lines verbatim, real fetch>
 - Publisher:      <who maintains it, since when, reputation>
 - Coverage target:<which classification axis/slot — "opens spam (dead slot)" | "reinforces c2-server">

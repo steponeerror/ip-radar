@@ -2,7 +2,7 @@
 
 配合 `SKILL.md` 的「数据里有域名 / URL / 文件哈希的行(带键源)」一节使用;每项接完勾一格。
 适用对象:数据里除 IP 行以外还有域名 / URL / 文件哈希的行、要接进证据索引的源。
-三个现役带键源(范本):`backend/ipdb/_sources/threatfox.py`、`tweetfeed.py`、`urlhaus.py`。
+五个现役带键源(范本):`backend/ipdb/_sources/threatfox.py`、`tweetfeed.py`、`urlhaus.py`、`ransomware_live.py`、`netapi_domains.py`。
 出处:设计稿 `docs/reports/2026-12-11-678-design-backlog/add-keyed-source/design.md`(文档仓)。
 
 ## 1. 研究阶段:类型取值表
@@ -20,12 +20,17 @@
   所有者裁。
 - [ ] 带密钥的源照普通源做:自己的环境变量 + 进 `backend/ipdb/_tokens.py` 的 `MANAGED`。
 
-## 2. 声明 `has_keys = True`
+## 2. 声明 `has_keys = True` 与 `key_types`
 
 - [ ] 类体属性区写 `has_keys = True`(缺省 False,见 `backend/ipdb/_sources/_base.py` 的
   `has_keys` 属性)。不写 = `harvest_keys()` 永远不被调用,这些行只在 `harvest()` 里被
   跳过,不报错、不留痕。
-- [ ] 不新增原型:三个现役带键源都是 `Source` 子类、自己写 `harvest()`;
+- [ ] 同处声明 `key_types` 类属性:取值是 domain / url / hash 的**子集**,顺序固定
+  domain → url → hash。缺声明、越界取值、乱序都在类创建处 TypeError(守卫
+  `test_has_keys_requires_key_types_declaration`,`backend/tests/core/test_keyed_only_sources.py`);
+  收割超出声明的类型记 WARNING 且各源测试钉「收割 ⊆ 声明」;声明值同时是前端
+  源管理子页签的成员依据(#1371)。
+- [ ] 不新增原型:五个现役带键源都是 `Source` 子类、自己写 `harvest()`;
   `IpListSource` / `CsvSource` 没有覆写 `harvest_keys` 的先例,不第一个这么接。
 
 ## 3. 「一行 → 证据」只写一段
@@ -111,3 +116,22 @@ IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror bash scripts/materialize_source.sh <n
 - 镜像对齐闸对 `.strkeys.lmdb*` 一族的真实行为:#990。
 - 查询侧对证据索引的缓存:#996。
 - 源管理页 / 健康检查对证据索引的可见性:#1002。
+
+## 合入后要手工登记的五处(#1431,2026-12-19)
+
+自动纳入面:声明 `has_keys` 并建库即进 `--keyed-scorecard` / `--keyed-overlap` /
+`--keyed-ablation` 的池,这三条不用重复登记(不进 `--demand` 和 `--exclusive`)。
+以下五处**不会自动发生**,逐处勾:
+
+- [ ] `publisher` 类属性 + `SAME_OPERATOR_META`(`backend/ipdb/_eval/keyed_evidence.py`,
+  记分卡脚注③的「哪几个源算同一家」登记表):同一发布者的第二面要不要算一个证人由
+  所有者裁,裁决状态手工写进该表;漏写只影响脚注③措辞。
+- [ ] 带密钥源进 `ops/agent-v2/bench/add-domain/keyless-rules.json`(带密钥源不进
+  考题宇宙,但要在规则文件里登记一行)。
+- [ ] 手册三张附录表各加一行 + 「带域名 / URL / 哈希行的源」名单句同步
+  (`scripts/check_source_counts.py` 与 `backend/tests/core/test_manual_contract.py`
+  两道门守着;漏改 CI 红)。
+- [ ] 静态对照清单 `backend/ipdb/_eval/keyed_control.json` 不随池自动再生——新源合入后
+  在生成它的镜像目录上重生成一份,否则池变了对照闸在别的数据目录上退 2。
+- [ ] 人工核行 `backend/ipdb/_eval/key_verdicts.jsonl`:新源的关键证据行按需补人工试核
+  批(转换脚本的例外表也要人工扩)。
