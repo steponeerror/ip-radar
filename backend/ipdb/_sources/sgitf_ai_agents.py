@@ -68,8 +68,11 @@ class SgitfAiAgentsSource(Source):
                                        # 系数 0,不计印证票、不动分数
                                        # (_logodds.coefficient);低于 0.5 是
                                        # 负系数,指控会反向拉低分数
-    provenance_tier = "A"              # ONYPHE 自采扫描,第一手(offensive_agency
-                                       # 同款);备选 B(SGITF 是转载方)——待人裁
+    provenance_tier = "A"              # 与同数据方另一面 offensive_agency 保持一致
+                                       # (SGITF 是获准转载方、非采集方,按定义应
+                                       # 是 B;先例 offensive_agency 同形数据取 A,
+                                       # 本源跟 A 以免同一数据面两档)——待人裁
+                                       # #1457(备选 B)
     honeypot_methodology = False       # 待人裁(任务书 #1457 四值节)
     has_keys = True
     ip_rows = False                    # 第二个纯零 IP 行源(netapi_domains 后)
