@@ -157,7 +157,10 @@ def test_derived_sources_registry_fill_sync(monkeypatch):
     seed = {"firehol", "ipsum", "otx", "otx_subscribed", "greensnow", "drb_ra",
             "malicious_ip",     # 波1 聚合源入列(2026-10-18,与 attr 全集同步)
             # ziyadnz(波1)/data_shield(波2)随 2026-12-02 撤源出列
-            "cps_collected_iocs"}           # 波3 T3 聚合源入列(2026-10-19,与 attr 全集同步)
+            "cps_collected_iocs",           # 波3 T3 聚合源入列(2026-10-19,与 attr 全集同步)
+            "artex_ioc_feed",              # 聚合器登记(#1458,Q16;与 attr 全集同步)
+            "threatdefence"}                # 波2 聚合源入列(#1456;入库面约四分
+                                            # 之三是转述别家指标,provenance_tier C)
     assert set(lo.DERIVED_SOURCES) == seed  # 导入时已灌装 = attr 全集
     src = next(s for s in reg.sources() if s.name == "blocklist_de")
     try:

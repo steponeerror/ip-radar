@@ -40,12 +40,6 @@ export interface SourcesPageProps {
 
 const CATEGORY_ORDER = ["geo_asn", "threat", "asset", "other"];
 
-// #1457:非缺省许可的署名源按 CSV_ATTRIBUTION 的 license 档挑专属文案键
-// (缺省 undefined = CC BY 4.0 的 attributionLicense)。
-const ATTRIBUTION_LICENSE_I18N: Record<string, string> = {
-  onyphe: "sources.detail.attributionLicenseOnyphe",
-};
-
 // 组展开态持久化键:localStorage 记 {cat: expanded},缺省(无键/坏 JSON)
 // = 全收起 —— 扫读优先,异常从组头计数进,不靠铺开全表。
 const GROUPS_LS_KEY = "ipradar.sources.groups";
@@ -983,8 +977,9 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                     )}
                                   </DetailRow>
                                   {/* 署名(#1079):发布者条款要求署名的源(ransomware_live /
-                                      netapi / netapi_domains)在此显示一行署名;CSV 导出头部
-                                      同步带同一份署名表。其余源零变化 */}
+                                      netapi / netapi_domains / #1459 起 threatcluster)在此显示一行署名;
+                                      CSV 导出头部同步带同一份署名表。许可串按源取 licenseKey(#1459),
+                                      没写专用键的回落共享文案。其余源零变化 */}
                                   {CSV_ATTRIBUTION[s.name] && (
                                     <DetailRow label={t("sources.detail.attribution")}>
                                       <span data-detail="attribution" className="break-all text-zinc-400">
@@ -999,7 +994,7 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                           {CSV_ATTRIBUTION[s.name].name}
                                         </a>
                                         {" · "}
-                                        {t(ATTRIBUTION_LICENSE_I18N[CSV_ATTRIBUTION[s.name].license ?? ""] ?? "sources.detail.attributionLicense")}
+                                        {t(CSV_ATTRIBUTION[s.name].licenseKey ?? "sources.detail.attributionLicense")}
                                       </span>
                                     </DetailRow>
                                   )}
