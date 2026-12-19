@@ -28,8 +28,10 @@ last_seen stay None (evidence coefficient skips decay — factor 1.0) and
 native_categories is empty.
 
 Overlap note (#1449, discover-round dossier 2026-12-19): keyed-overlap
-url 独占 286/300 = 95.3%, 池已覆盖 14/300; 独立于 abuse.ch/tweetfeed 系,
-不声明转载关系. This source has NO IP rows (``ip_rows=False`` +
+url 独占 286/300 = 95.3%, 池已覆盖 14/300. Same-operator note (#1449
+review P1-1): same GitHub account 0xDanielLopez as tweetfeed — declared
+under one publisher, merged as one witness pending owner ruling (see
+``keyed_evidence.SAME_OPERATOR_META``). This source has NO IP rows (``ip_rows=False`` +
 ``has_keys=True``): ``harvest()`` yields nothing — evidence lives only
 in the key store built by ``harvest_keys()``. ``infra_noise_filter =
 False``: the switch filters shared-infrastructure addresses among IP
@@ -63,7 +65,9 @@ class PhishuntSource(Source):
     ip_rows = False                     # 纯键源:只有 URL 行,无 IP 行
     # #1371:每行先产 URL 键、收下才派生域名键(同一份证据,两个键)。
     key_types = ("domain", "url")
-    publisher = "phishunt"              # 无同家第二面,SAME_OPERATOR_META 无
+    # #1449 评审 P1-1:与 tweetfeed 同一 GitHub 账号 0xDanielLopez,先按
+    # 同一家算(宁少算);是否真同源待所有者裁(SAME_OPERATOR_META 记状态)。
+    publisher = "0xdaniellopez"
     authoritative_for = ()
     provenance_tier = "A"               # 出版方自有检测管线自采(S21;等所有者点头)
     honeypot_methodology = False        # 非蜜罐型:自有检测管线(#1449 档案)

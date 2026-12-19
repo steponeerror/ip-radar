@@ -272,7 +272,7 @@ def test_class_attributes_pinned():
     assert s.fields == ("is_malicious",)
     assert s.classification_type == "phishing"
     assert s.verdict == "suspicious"            # 出版方首页原文口径
-    assert s.publisher == "phishunt"
+    assert s.publisher == "0xdaniellopez"  # #1449 评审 P1-1:与 tweetfeed 同账号
 
 
 # ── 状态面两格 + 端到端 ────────────────────────────────────────
