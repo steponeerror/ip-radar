@@ -147,7 +147,9 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                    help="裁决文件路径覆盖(缺省=包内 key_verdicts.jsonl;"
                         "测试/夹具面)")
     p.add_argument("--asof", type=int, default=None,
-                   help="记分卡计算首见天数用的时钟,epoch 秒;缺省取启动时刻")
+                   help="记分卡计算首见天数用的时钟,epoch 秒;缺省取启动时刻;"
+                        "--keyed-ablation 也拿它当本轮键查询时刻(逐带查"
+                        "证据索引都锚在同一时刻,同 asof 跨月可比)")
     p.add_argument("--matrix-scan", action="store_true",
                    help="语义契约矩阵现状扫描(ADR 0003 Task 2): 四层取样→"
                         "逐通道显形观测→matrix.json 裁决 diff 三桶;退出码 "

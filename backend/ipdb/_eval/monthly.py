@@ -655,7 +655,7 @@ def discover_conversion(proposed, landed) -> dict | None:
             "rate": hits / len(distinct)}
 
 
-# 发现轨北星②(#210 T4, ADR 0010 决策⑤): 排他率分布 = 发现轮
+# 发现轨北星②(#210 T4, ADR 0010 决策⑤): 独占率分布 = 发现轮
 # d3-measure 工件 results[].exclusivity_estimate 聚合; 桶沿含 ENQUEUE
 # 门槛 0.25(steps.mjs ENQUEUE_EXCLUSIVITY_GATE 同值, 跨语言双抄形状
 # = QUEUE_HEADER 判例; 判据常量, 改动需 ADR 0010 同批)。零读数 → None。
@@ -719,10 +719,10 @@ def render_northstar(ns: dict) -> list[str]:
                   f"({conv['rate'] * 100:.1f}%)")
     ex = disc.get("exclusivity")
     if ex is None:
-        ex_s = "排他率分布 N/A(零 d3-measure 排他率读数)"
+        ex_s = "独占率分布 N/A(零 d3-measure 独占率读数)"
     else:
         b = ex["buckets"]
-        ex_s = (f"排他率分布 n={ex['n']} mean={ex['mean']:.2f} "
+        ex_s = (f"独占率分布 n={ex['n']} mean={ex['mean']:.2f} "
                 f"(0–0.25:{b['[0,0.25)']} 0.25–0.5:{b['[0.25,0.5)']} "
                 f"0.5–0.75:{b['[0.5,0.75)']} 0.75–1:{b['[0.75,1]']} "
                 f"≥gate(0.25){ex['ge_gate']}/{ex['n']})")
