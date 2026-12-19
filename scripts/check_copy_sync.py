@@ -440,6 +440,20 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "英文手册需逐字引用现 en 区块标题"},
         ],
     },
+    # #1457:ONYPHE 署名许可文案(sgitf_ai_agents 接入,站点无明示许可,
+    # 不套 CC BY 缺省文案);zh/en 两个 locale 键 + SourcesPage 测试断言同步。
+    {
+        "id": "attribution-license-onyphe",
+        "why": "#1457:sgitf_ai_agents 接入,无明示许可、转载须署名 ONYPHE,防被缺省 CC BY 文案顶掉",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.attributionLicenseOnyphe"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key",
+             "key": "sources.detail.attributionLicenseOnyphe"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的 ONYPHE 许可断言须仍出现两个语种的现文案"},
+        ],
+    },
 ]
 
 

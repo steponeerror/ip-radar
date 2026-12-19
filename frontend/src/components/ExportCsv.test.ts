@@ -213,6 +213,29 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     expect(CSV_ATTRIBUTION.offensive_agency).toEqual({ name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" });
   });
 
+  it("CSV_ATTRIBUTION ships with the sgitf_ai_agents entry (#1457,ONYPHE 署名 + license 覆写)", () => {
+    expect(CSV_ATTRIBUTION.sgitf_ai_agents).toEqual({
+      name: "SGITF AI agents feed (data by ONYPHE)",
+      url: "https://sgitf.org/agents/feeds/",
+      license: "onyphe",
+    });
+  });
+
+  it("domain rows carrying sgitf_ai_agents evidence get the SGITF attribution line (#1457)", () => {
+    const obs: ObservableResult = {
+      ...obsSample,
+      classifications: {
+        blacklist: {
+          ...rwClassification,
+          details: [{ source: "sgitf_ai_agents", verdict: "suspicious", reliability: 0.5 }],
+        },
+      },
+    };
+    const lines = buildCsvContent([obs]).slice(1).split("\n");
+    expect(lines[lines.length - 1]).toBe(
+      `Source: SGITF AI agents feed (data by ONYPHE),https://sgitf.org/agents/feeds/${",".repeat(CSV_HEADER_WITH_TYPE.trim().split(",").length - 2)}`);
+  });
+
   it("domain rows carrying netapi_domains evidence get the NetAPI attribution line (#1069)", () => {
     const obs: ObservableResult = {
       ...obsSample,

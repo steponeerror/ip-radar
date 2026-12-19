@@ -216,7 +216,8 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     + otx_subscribed(#1222,2026-12-16 所有者裁决翻开存量源——OpenDNS
     208.67.222.222 误列,金标锚误报同形 8 起的最新一起)
     + offensive_agency(#1350,2026-12-18 接入,#531 新源默认开,当日 kept
-    6,771 址 ∩ curated = 0):
+    6,771 址 ∩ curated = 0)
+    + sgitf_ai_agents(#1457,2026-12-19 接入,#531 新源默认开;无 IP 面 no-op):
     哪个源没过评审就打开开关
     (多出一个名字)、或十七个里哪个声明被删,都在这里红。新增事故源
     接入或翻开存量源时先改这里。ziyadnz(2026-10-18 初代事故源)随
@@ -234,6 +235,8 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "netlas_free_iocs",  # #1177 (2026-12-16)
         "otx_subscribed",    # #1222 (2026-12-16)
         "offensive_agency",  # #1350 (2026-12-18)
+        "sgitf_ai_agents",   # #1457 (2026-12-19,新源默认开;纯域名键无 IP 面,
+                             # 开关对本源是 no-op,任务书显式声明 True)
     }
 
 

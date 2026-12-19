@@ -591,6 +591,7 @@
   "sources.cat.threat": "Threat intel",
   "sources.detail.attribution": "Data source",
   "sources.detail.attributionLicense": "License: CC BY 4.0 (attribution required)",
+  "sources.detail.attributionLicenseOnyphe": "License: not stated; credit ONYPHE when redistributing (written confirmation pending)",
   "sources.detail.contentAge": "Content age",
   "sources.detail.eval": "Eval",
   "sources.detail.evalNone": "No eval report",

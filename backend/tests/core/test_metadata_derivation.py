@@ -64,6 +64,7 @@ OLD_CATEGORIES = {
     "ransomware_live": "threat",   # 2026-12-09 Ransomware.live TAXII 勒索团伙归属(#1017,自采策展非 derived)
     "threatbook_aiagent": "threat",   # 2026-12-10 ThreatBook Artex/CyberStrikeAI 主机情报(#1020,厂商策展非 derived)
     "offensive_agency": "threat",     # 2026-12-18 offensive.agency 暴露实例(#1350,第一手观测非 derived)
+    "sgitf_ai_agents": "threat",      # SGITF 攻击型 AI 智能体域名清单(#1457,2026-12-19,ONYPHE 数据)
     "jp_mobile_carriers": "asset",   # 2026-12-18 日本四大运营商移动网段(#1178,is_mobile 轴首个生产者)
 }
 OLD_RELIABILITY = {
@@ -88,6 +89,7 @@ OLD_RELIABILITY = {
     "netapi": 0.60,   # NetAPI honeypot attacker feed (single-operator fleet, one sensor may list; siberkapan / honeypot_fyi tier; 2026-12-11)
     "netapi_domains": 0.65,   # NetAPI 被攻陷域名清单(#1069);所有者 2026-12-11 立项时给了 0.60–0.70 范围,主会话取中:netapi IP 面 0.60 与 threatfox 0.85 之间
     "netlas_free_iocs": 0.60,  # Netlas SSLBL 交叉清单(#1177):扫描运营方一手发布,单源无印证,介乎 sw_threats 0.55 与 mirage_feed 0.65
+    "sgitf_ai_agents": 0.50,   # SGITF 攻击型 AI 智能体域名清单(#1457);裁决 Q10「低档」=地板 0.5(系数 0,不计票),等所有者点头
     "scanner_ranges": 0.90,    # SR-T1 扫描器厂商自报段(2026-10-26,MISP 镜像一跳折档)
     "cloudzy": 0.90,            # 波3 T2 Cloudzy VPS 段标签(2026-10-19)
     "drb_ra": 0.50, "hookzof": 0.50, "thespeedx": 0.50,

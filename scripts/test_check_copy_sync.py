@@ -120,6 +120,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "result.observable.domainAttrsTitle": "域名属性",
         "result.observable.domainAttrsNote": "注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控。",
         # P1-1(review-1473):定稿句不含退役词子串「注册域」(「每日新注册的域名」跨词避让),keyphrase 恢复全文核
+        # #1457 ONYPHE 署名许可组(attribution-license-onyphe)的规范键
+        "sources.detail.attributionLicenseOnyphe": "许可：未明示；转载须署名 ONYPHE（书面确认中）",
     }
     en = {k: v for k, v in zh.items()}
     en.update({
@@ -136,6 +138,7 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "asset.domain_reg_date": "Registered",
         "result.observable.domainAttrsTitle": "Domain attributes",
         "result.observable.domainAttrsNote": "The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation.",
+        "sources.detail.attributionLicenseOnyphe": "License: not stated; credit ONYPHE when redistributing (written confirmation pending)",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
@@ -153,6 +156,14 @@ def _minimal_repo(tmp_path: Path) -> Path:
     )
     (root / "frontend/src/components/RelationsSection.tsx").write_text(
         '// 段底声明:关系为推断结果，不构成恶意结论\n', encoding="utf-8"
+    )
+    # #1457 ONYPHE 署名许可组:SourcesPage 测试断言镜像(zh/en 现文案都要出现)
+    (root / "frontend/src/pages/__tests__/SourcesPage.test.tsx").write_text(
+        'expect(translate("zh-CN", "sources.detail.attributionLicenseOnyphe"))\n'
+        '  .toBe("许可：未明示；转载须署名 ONYPHE（书面确认中）");\n'
+        'expect(translate("en", "sources.detail.attributionLicenseOnyphe"))\n'
+        '  .toBe("License: not stated; credit ONYPHE when redistributing (written confirmation pending)");\n',
+        encoding="utf-8"
     )
     (root / "frontend/src/components/__tests__/assetChips.test.ts").write_text(
         '// #1447 zh 词表值「域名注册日」由 canonical-each 镜像钉在本文件\n'

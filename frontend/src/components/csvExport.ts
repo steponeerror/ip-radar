@@ -184,7 +184,10 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 
 // 需要在导出物上署名并链回的源(发布者条款要求;键 = 源名;#1017 终审 P2-3,
 // brief-design.md:28「凡展示这一来源数据的界面和导出都写 Source 并链回」)。
-export type CsvAttribution = Readonly<Record<string, { name: string; url: string }>>;
+// license 覆写(#1457):绝大多数署名源是 CC BY 4.0(详情层缺省文案键);
+// 非缺省许可的源把 license 指到专属文案键(SourcesPage 查
+// ATTRIBUTION_LICENSE_I18N)。缺省 undefined = attributionLicense(CC BY 4.0)。
+export type CsvAttribution = Readonly<Record<string, { name: string; url: string; license?: "onyphe" }>>;
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
   netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
@@ -196,6 +199,10 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   // offensive.agency About 页的记录,数据由 ONYPHE 得出,两家都要署名
   // ——一格放不下两个链接,数据方进手册行)
   offensive_agency: { name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" },
+  // #1457:SGITF 攻击型 AI 智能体域名清单(数据 by ONYPHE,feeds 页原句
+  // 「If you pass the data on, credit ONYPHE.」;站点无明示许可,署名
+  // 即许可、书面确认中——详情层走 ONYPHE 专属文案键,不套 CC BY)
+  sgitf_ai_agents: { name: "SGITF AI agents feed (data by ONYPHE)", url: "https://sgitf.org/agents/feeds/", license: "onyphe" },
 };
 
 // 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式

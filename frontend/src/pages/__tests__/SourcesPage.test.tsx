@@ -461,19 +461,36 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
       .toBe("Ransomware.live · License: CC BY 4.0 (attribution required)");
   });
 
-  it("four keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency too)", async () => {
-    vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains"), src("offensive_agency")]);
+  it("five keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency / sgitf_ai_agents too)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains"), src("offensive_agency"), src("sgitf_ai_agents")]);
     const { container } = renderPage();
     await expandGroup();
     openDetail("netapi");
     openDetail("netapi_domains");
     openDetail("offensive_agency");
+    openDetail("sgitf_ai_agents");
     const links = Array.from(container.querySelectorAll('[data-detail="attribution-url"]'));
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
       "https://netapi.com/compromised-ips/",
       "https://netapi.com/compromised-urls/",
       "https://www.offensive.agency",
+      "https://sgitf.org/agents/feeds/",
     ]);
+  });
+
+  // #1457:无明示许可的源(sgitf_ai_agents)详情层走 ONYPHE 专属许可文案,
+  // 不套缺省 CC BY 4.0。
+  it("onyphe-credit source renders the dedicated license string (#1457)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("sgitf_ai_agents")]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("sgitf_ai_agents");
+    expect(container.querySelector('[data-detail="attribution"]')!.textContent)
+      .toBe("SGITF AI agents feed (data by ONYPHE) · License: not stated; credit ONYPHE when redistributing (written confirmation pending)");
+    expect(translate("zh-CN", "sources.detail.attributionLicenseOnyphe"))
+      .toBe("许可：未明示；转载须署名 ONYPHE（书面确认中）");
+    expect(translate("en", "sources.detail.attributionLicenseOnyphe"))
+      .toBe("License: not stated; credit ONYPHE when redistributing (written confirmation pending)");
   });
 
   it("zh-CN verbatim 数据来源 / 许可(要求署名) (#1079)", () => {
