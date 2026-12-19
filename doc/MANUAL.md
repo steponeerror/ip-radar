@@ -209,7 +209,7 @@ Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset a
 
 **Sub-tabs by query type** — the Sources tab has four sub-tabs at the top: **IP / Domain / URL / File hash**. The IP tab lists sources with IP rows (default); the other three list sources that declare rows of that type, each still grouped by category; those three tab labels show their source count (with "· N anomalies" appended when any), the IP tab label carries no count. Deep-linkable: `admin.html?tab=sources&sub=url` opens the URL tab directly (no `sub` means the IP tab).
 
-Sources that require attribution (`ransomware_live`, `netapi`, `netapi_domains`, `ut1_ddos`; the last one under CC BY-SA 4.0, not CC BY) carry a "Data source + license" line in their detail layer.
+Sources that require attribution (`ransomware_live`, `netapi`, `netapi_domains`, `offensive_agency`, `ut1_ddos`; the last one under CC BY-SA 4.0, not CC BY) carry a "Data source + license" line in their detail layer.
 
 **Keyed-source tokens** — the six source keys (AbuseIPDB, IPinfo, IP2Proxy, OTX ×2 sharing one key, ThreatFox + URLhaus sharing one abuse.ch key, Ransomware.live) can be filled right here: a source whose token is unset shows a key field in its row. A pasted key takes effect from the next refresh — no restart — and is stored on the data volume (`tokens.json`, which takes precedence over `.env.local`). Stored keys are never echoed back: the UI only ever shows *configured* plus the last 4 characters, and clearing a key falls back to the startup `.env` value (or is removed outright when there was none).
 
@@ -644,7 +644,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP scanning and registration brute-force list (mostly single addresses, some netblocks) | |
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | Curated list of mass-scanner addresses (research and commercial scanners), with the operator name on most rows | |
 | offensive_agency | [offensive.agency](https://www.offensive.agency/) | Exposed offensive-AI-agent consoles (ARTEX, HexStrike AI, PentAGI and 30 more; one row per agent with detection level, ports, fingerprint families, first/last seen; listing ≠ attacking, operator unknown; data by [ONYPHE](https://onyphe.io); daily NDJSON; CC BY 4.0) | |
-| ut1_ddos | [UT1-Capitole blacklists](https://github.com/olbat/ut1-blacklists) | Booter / stresser (DDoS-for-hire) domain list, one domain per line (academic mirror, ddos sublist; domain rows only; CC BY-SA 4.0) | |
+| ut1_ddos | [UT1-Capitole blacklists](https://github.com/olbat/ut1-blacklists) | Booter / stresser (DDoS-for-hire) domain list, one domain per line (academic mirror, ddos sublist; domain rows only; CC BY-SA 4.0; list unchanged since 2021-09, rows carry no timestamp and never decay) | |
 
 ### Geo & ASN
 

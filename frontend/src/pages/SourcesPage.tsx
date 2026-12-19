@@ -977,7 +977,7 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                     )}
                                   </DetailRow>
                                   {/* 署名(#1079):发布者条款要求署名的源(ransomware_live /
-                                      netapi / netapi_domains)在此显示一行署名;CSV 导出头部
+                                      netapi / netapi_domains / offensive_agency / ut1_ddos)在此显示一行署名;CSV 导出头部
                                       同步带同一份署名表。其余源零变化 */}
                                   {CSV_ATTRIBUTION[s.name] && (
                                     <DetailRow label={t("sources.detail.attribution")}>

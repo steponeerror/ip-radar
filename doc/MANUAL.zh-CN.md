@@ -209,7 +209,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 **按查询类型分子页签**——Sources tab 顶部有「IP 源 / 域名 / URL / 文件哈希」四个子页签:IP 页签列带 IP 行的源(缺省);其余三页签列声明了对应类型行的源,每个页签内仍按类别分组;这三个页签标签上的数字是该页签的源数(有异常时追加「· N 异常」),IP 页签标签不带数字。地址栏可深链:`admin.html?tab=sources&sub=url` 直进 URL 页签(不带 `sub` 就是 IP 页签)。
 
-要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`ut1_ddos`——最后一家是 CC BY-SA 4.0,不是 CC BY)在详情层有「数据来源 + 许可」一行。
+要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`offensive_agency`、`ut1_ddos`——最后一家是 CC BY-SA 4.0,不是 CC BY)在详情层有「数据来源 + 许可」一行。
 
 **密钥源 token**——六个源密钥（AbuseIPDB、IPinfo、IP2Proxy、OTX ×2 共用一个 key、ThreatFox + URLhaus 共用一个 abuse.ch key、Ransomware.live）可以就地填:token 未配置的源,行内会出现 key 字段。粘贴的 key 从下一次刷新起生效——无需重启——并持久化在数据卷（`tokens.json`,优先于 `.env.local`）。已存 key 永不回显:界面只显示*已配置*与末 4 位;清除则回落启动时 `.env` 注入的值（没有启动值就直接移除）。
 
@@ -624,7 +624,7 @@ docker compose up -d --build ipradar
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP 扫描与注册暴破名单（单地址为主，含少量网段） | |
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | 大规模扫描商地址策展名单（研究型与商业扫描器），多数行带运营方名称（16,949 带 / 2,251 不带） | |
 | offensive_agency | [offensive.agency](https://www.offensive.agency/) | 公网暴露的攻击型 AI 智能体控制台（ARTEX、HexStrike AI、PentAGI 等 33 个；每个智能体一行，带检测档位、端口、指纹族、首见末见；被列出不等于在攻击，运营者未知；数据来自 [ONYPHE](https://onyphe.io)；每日 NDJSON；CC BY 4.0） | |
-| ut1_ddos | [UT1-Capitole blacklists](https://github.com/olbat/ut1-blacklists) | DDoS 出租站（booter / stresser）域名清单，一行一个域名（学术镜像仓的 ddos 子清单；只有域名行；CC BY-SA 4.0） | |
+| ut1_ddos | [UT1-Capitole blacklists](https://github.com/olbat/ut1-blacklists) | DDoS 出租站（booter / stresser）域名清单，一行一个域名（学术镜像仓的 ddos 子清单；只有域名行；CC BY-SA 4.0；清单自 2021-09 未变，行无时间戳、不参与衰减） | |
 
 ### 地理与 ASN
 

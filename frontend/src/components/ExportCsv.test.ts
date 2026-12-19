@@ -213,6 +213,10 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     expect(CSV_ATTRIBUTION.offensive_agency).toEqual({ name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" });
   });
 
+  it("CSV_ATTRIBUTION ships with the ut1_ddos entry (#1453,by-sa;ut1_ddos.py 头注释署名串)", () => {
+    expect(CSV_ATTRIBUTION.ut1_ddos).toEqual({ name: "UT1-Capitole blacklists", url: "https://github.com/olbat/ut1-blacklists", license: "by-sa" });
+  });
+
   it("domain rows carrying netapi_domains evidence get the NetAPI attribution line (#1069)", () => {
     const obs: ObservableResult = {
       ...obsSample,
