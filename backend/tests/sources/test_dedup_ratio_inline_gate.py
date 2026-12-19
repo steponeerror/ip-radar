@@ -49,7 +49,21 @@ EXEMPT: dict[str, str] = {
 }
 # 机制留着:以后新发现的过线源先登记在这里(带票号去向),裁决后再
 # 挪进 REQUIRED_INLINE 或 EXEMPT。
-PENDING_DECISION: set[str] = set()
+# #1430(2026-12-19):9 个源在 12-18 本地新建/重建纪元后去重率首次过线,
+# 此前本地无纪元、门看不见,属名册欠账非代码回归(诊断:
+# docs/reports/2026-12-19-1430-dedup-ratio-red/diagnosis.md)。全部维持
+# 现状字典化形态,零行为变化;逐源裁决(内联或带票号豁免)另票处理。
+# 名字照门产出口径(netapi/offensive_agency 带文件后缀,因 _STRIP_SUFFIXES
+# 不剥 .jsonl/.ndjson),不是注册表源名(netapi、offensive_agency)。
+PENDING_DECISION: set[str] = {
+    # gaoyifan_china_operator_ip 1.000、metowolf_iplist_china 1.000、
+    # mirage_feed 0.996、netapi.jsonl 0.999、netlas_free_iocs 0.995、
+    # offensive_agency.ndjson 1.000、spamhaus_drop 1.001、
+    # stopforumspam 0.947、voipbl 1.000(读数见诊断报告 offender 表)。
+    "gaoyifan_china_operator_ip", "metowolf_iplist_china", "mirage_feed",
+    "netapi.jsonl", "netlas_free_iocs", "offensive_agency.ndjson",
+    "spamhaus_drop", "stopforumspam", "voipbl",
+}
 
 
 def _real_data_dir() -> Path | None:
