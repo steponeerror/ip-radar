@@ -214,6 +214,22 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "LookupView.tsx 里 truncatedLines 的插值参数必须带 `?? 0` 缺省(#991)"},
         ],
     },
+    # Attribution 三处手抄(#1460 评审 P2-4):smet.cz 署名(name + URL)
+    # 同串落在源头注、frontend csvExport.ts 与两语手册附录;规范侧登记
+    # 源头注、镜像前端详情层,短语取 URL。literal 在规范侧是名单支持的
+    # 形状(#1007 红线两条同式)。
+    {
+        "id": "smet-nrd-attribution-url",
+        "why": "#1460 P2-4:smet.cz 署名 URL 三处手抄,登记防漂移",
+        "canonical": {"path": "backend/ipdb/_sources/smet_nrd.py",
+                      "literal": "https://smet.cz/nrd/",
+                      "text": "https://smet.cz/nrd/"},
+        "mirrors": [
+            {"path": "frontend/src/components/csvExport.ts", "policy": "literal",
+             "text": "https://smet.cz/nrd/",
+             "fix": "csvExport.ts 的 smet_nrd 署名 URL 须与源头注一致(#1460 评审 P2-4)"},
+        ],
+    },
     # URL 页签已关闭横幅(#1372):contrast_scan 的就绪自检串从 locale 取
     # (#1249 同型),调用形态由 usage-shape 钉住;手册两语没有横幅原句,
     # 不登记(P3-2,#1377 评审:原注释「手册两语转述句登记 keyphrase」与登记内容不符)。

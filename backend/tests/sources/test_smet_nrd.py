@@ -231,7 +231,9 @@ def test_download_lands_window_files_and_spaces_requests(tmp_path,
     monkeypatch.setattr("ipdb._sources.smet_nrd.time.sleep",
                         lambda s: sleeps.append(s))
     _patch_download(monkeypatch, _bodies({}, dates), seen)
-    SmetNrdSource(data_dir=tmp_path).download()
+    src = SmetNrdSource(data_dir=tmp_path)
+    src.download()
+    assert src.last_partial_failure == []         # 全成功:空列表(P2-1)
     d = tmp_path / "smet_nrd"
     for date in dates:
         assert (d / f"{date}.txt").exists()
@@ -243,6 +245,21 @@ def test_download_lands_window_files_and_spaces_requests(tmp_path,
     # 七个逐日请求(第 2..8 个)之前各隔了 ≥2 秒
     assert len(sleeps) == 7
     assert all(s >= 2 for s in sleeps)
+
+
+def test_download_partial_failure_recorded(tmp_path, monkeypatch):
+    """#1460 评审 P2-1:部分下载失败进 last_partial_failure(任务台账
+    与巡检探测器消费面);两档失败 → 按窗口序 [d1, d2]。"""
+    dates = _closed_days(datetime(2026, 12, 19, tzinfo=timezone.utc))
+    bodies = _bodies({}, dates)
+    for d in dates[:2]:                      # 空体 → 守卫②拒收
+        bodies[f"https://smet.cz/nrd/data/daily/{d}.txt"] = b"\n\n"
+    seen: dict = {}
+    monkeypatch.setattr("ipdb._sources.smet_nrd.time.sleep", lambda s: None)
+    _patch_download(monkeypatch, bodies, seen)
+    src = SmetNrdSource(data_dir=tmp_path)
+    src.download()                           # 只两档失败,不 raise
+    assert src.last_partial_failure == dates[:2]
 
 
 def test_download_count_floor_rejects_file_keeps_old(tmp_path, monkeypatch,

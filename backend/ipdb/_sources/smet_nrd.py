@@ -184,6 +184,10 @@ class SmetNrdSource(Source):
                     f"keeping existing file for that day")
             finally:
                 scratch.unlink(missing_ok=True)
+        # 部分失败进任务台账(#1460 评审 P2-1):调度器据此对 done-但-
+        # 部分失败走 download_failed 记账,运营巡检才看得到;jp_mobile_
+        # carriers.download 同式。全败走下面的 raise,不走这里。
+        self.last_partial_failure = failed
         if len(failed) == len(days):
             raise RuntimeError(
                 f"all {self.name} daily files failed to download: {failed}")
@@ -260,11 +264,14 @@ class SmetNrdSource(Source):
                 logger.info(f"smet_nrd: pruned out-of-window {p.name}")
 
     def _data_files(self) -> list[Path]:
-        # 滚动 7 日档 + manifest:rebuild 签名守卫(raw_signature)与
-        # health 的数据文件输入集统一走这里(jp_mobile_carriers
-        # ._data_files 同式,#465)。
-        return [self._path / f"{d}.txt" for d in self._window()] + \
-               [self._path / "manifest.json"]
+        # 只列滚动 7 日档(#1460 评审 P2-2):rebuild 签名守卫
+        # (raw_signature)与 health 的新鲜度(content_age_h =
+        # newest_mtime)都吃这里。manifest.json 不在内 —— 它每轮下载
+        # 都先落地,新鲜度跟着它走会遮住逐日档的 stale(七份逐日档
+        # 全败时 health 永不 stale、last_updated 每天照新)。manifest
+        # 只在下载(_fetch_manifest_counts)与收割(_floor_for)里读。
+        # 窗口每天滑动,签名照样每天变。
+        return [self._path / f"{d}.txt" for d in self._window()]
 
     def harvest(self):
         """No IP rows: this source only carries domain-key attributes
