@@ -209,3 +209,4 @@ https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/da
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/au.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/softbank.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/rakuten.json # jp_mobile_carriers
+https://www.aprensec.com/feeds/hashes/malware/aprensec-malware.csv # aprensec_malware(恶意软件哈希 CSV,带列版;CC0-1.0 头注声明)
