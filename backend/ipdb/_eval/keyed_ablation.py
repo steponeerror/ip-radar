@@ -1,8 +1,8 @@
 # backend/ipdb/_eval/keyed_ablation.py
-"""E2 键的去源对比(#1030 §1.3 / 工单 #1401):每个带键源关一次,
+"""E2 去掉某来源后的条目对比(#1030 §1.3 / 工单 #1401):每个带域名 / 网址 / 哈希的源关一次,
 看池子少了多少指控、多少印证靠它。
 
-语料:每个「源 × 键型」被指控的键按 stable_seed("keyed-corpus|<源>|<键型>")
+语料:每个「源 × 类型」被指控的条目按 stable_seed("keyed-corpus|<源>|<类型>")
 用 exclusive.sample_keys 抽 PER_SOURCE_N 个,再加全部共有键(被两个以上
 源点名的键);池读数与 E0 探针同口径 collect_pool(recount_raw=False)。
 关源复用 IP 侧 run_ablation(ablation.py,纯件,lookup/toggle 注入):
@@ -34,13 +34,13 @@ PER_SOURCE_N = 300     # 每格抽样帽(设计稿 §1.3;exclusive.SAMPLE_N 同�
                        # 不复用那边的常量——那边语义是「排他探针样本」)
 
 _UNCALIBRATED_NOTE = (
-    "声明 r 是给 IP 证据定的,按键型照搬,未校准(不按键型拆,"
+    "声明 r 是给 IP 证据定的,按类型照搬,未校准(不按类型拆,"
     "#1030 Q6,2026-12-18)")
 
 _TWEETFEED_ZERO_WEIGHT_NOTE = (
     "tweetfeed 声明 r = 0.50,logit 为 0,永不构成第一手票:域名、网址的"
     "印证增益对它结构性为 0,这是读数不是 bug。此脚注仅域名、网址成立——"
-    "哈希键走 _hash_conclusion.conclude,corroborated = len(发布者集合)"
+    "文件哈希条目走 _hash_conclusion.conclude,corroborated = len(发布者集合)"
     " >= 2,不看 reliability,哈希行的读数不套这条脚注。")
 
 
@@ -76,7 +76,7 @@ def _has_accusation(res: dict) -> bool:
 
 
 def build_corpus(states: list[dict], *, per_source_n: int = PER_SOURCE_N) -> dict:
-    """语料成员(#1030 §1.3):每格被指控键抽样 + 全部共有键。
+    """语料成员(#1030 §1.3):每格被指控的条目抽样 + 全部共有键。
 
     states = collect_pool(...) 返回。返回 dict(键序 = 产物 corpus 块):
     per_source_n / n_keys / n_by_kind / per_cell / members_sha256 / members。
@@ -123,10 +123,10 @@ def build_corpus(states: list[dict], *, per_source_n: int = PER_SOURCE_N) -> dic
 
 
 def _cell_readings(snap_all_k: dict, snap_off_k: dict, candidate: str) -> dict:
-    """一格(候选源 × 键型)的五列读数(#1030 §1.3 表 + 任务书订正)。
+    """一格(候选源 × 类型)的五列读数(#1030 §1.3 表 + 任务书订正)。
 
-    输入 = 该键型语料键切片后的两份快照(P1-1:分子跨键型、分母单
-    键型,不许原样调 metrics.mc——先切子快照再算)。accusation_lost
+    输入 = 该类型语料键切片后的两份快照(P1-1:分子跨类型、分母单
+    类型,不许原样调 metrics.mc——先切子快照再算)。accusation_lost
     用 metrics.pairs,数的是全部 classification 对,不只指控对(与
     IP 侧 MC 同口径,#1030;E3 解读时注意名字偏宽,#1421 评审 P3-1)。"""
     pairs_all = pairs(snap_all_k)
@@ -171,7 +171,7 @@ def run_keyed_ablation(registry, *, asof=None,
     states = _collect(registry)
     if not any_readable(states):
         raise NoKeyStore(
-            "数据目录里没有找到任何带键源的证据索引(*.strkeys.lmdb.ptr)")
+            "数据目录里没有找到任何带域名 / 网址 / 哈希的源的证据索引(*.strkeys.lmdb.ptr)")
     now = int(time.time()) if asof is None else int(asof)
     corpus = build_corpus(states, per_source_n=per_source_n)
     keys = corpus["members"]
@@ -211,9 +211,9 @@ def run_keyed_ablation(registry, *, asof=None,
                 name)
             readings["n_keys"] = len(kind_keys)
             cell = state_by_name[name]["kinds"].get(kind, {})
-            # source_cell_keys = 该格全部键数(#1421 评审 P2-1:原名
+            # source_cell_keys = 该格全部条目数(#1421 评审 P2-1:原名
             # source_accused_keys 名不副实,记的是整格不是指控);
-            # source_accused_keys 补回真指控键数。schema 未被 E3 接线,
+            # source_accused_keys 补回真指控条目数。schema 未被 E3 接线,
             # 版本号不变。
             readings["source_cell_keys"] = len(cell)
             readings["source_accused_keys"] = sum(

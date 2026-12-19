@@ -1,8 +1,8 @@
-"""E4 人手核对样本:裁决记录 + 追加入口 + 读数(#1030 E4a / #1403)。
+"""E4 人工核对样本:裁决记录 + 追加入口 + 读数(#1030 E4a / #1403)。
 
 设计稿 docs/reports/2026-12-18-678-eval-keyed-detailed/design.md §1.5;
 任务书 docs/reports/2026-12-18-678-grill/brief-e4a.md。裁决文件路径定为
-`backend/ipdb/_eval/key_verdicts.jsonl`(路径已定;首批行——E0 试核批 10 条——
+`backend/ipdb/_eval/key_verdicts.jsonl`(路径已定;首批行——E0 试运行批 10 条——
 由 #1423 经转换脚本 backend/scripts/convert_e0_key_verdicts.py 入仓;
 先例同目录 `positive_anchors.json`);只追加不改旧行,改判追加新行、
 同键以最新一行为准(`read_latest`)。
@@ -36,8 +36,8 @@ BASIS_SET = ("publisher_link", "source_fields", "own_lookup")
 # 判「已判比例」的最小分母;不到它不出比例(宁少算,勿多算)
 JUDGED_MIN_N = 10
 
-# 设计稿 §1.5 的格 = 源 × 键型,共 17 格(够 30 条的 15 个 + ransomware_live
-# 的 sha1/domain 两格按「全取」)。读数缺样本的格写「等人手样本」。
+# 设计稿 §1.5 的格 = 源 × 类型,共 17 格(够 30 条的 15 个 + ransomware_live
+# 的 sha1/domain 两格按「全取」)。读数缺样本的格写「等人工核对」。
 READOUT_GRID = tuple(sorted(
     (source, kind)
     for source, kinds in (
@@ -79,7 +79,7 @@ def _load_batch(batch_file) -> tuple[list[dict], list[dict], dict | None]:
     """返回 (entries, verdicts, header)。header = dict 形状的整份文件
     (数组形状回 None),append 从 header["reconcile"] 取对账状态。
 
-    1. 数组:条目即已填裁决的行(键天然在批次里;E0 试核批这类
+    1. 数组:条目即已填裁决的行(键天然在批次里;E0 试运行批这类
        不来自清单的批次);
     2. {"entries": [...]} 或 {"items": [...]}:条目即清单(E4b 的
        build_worklist 用 items,旧口径 entries,#1440 起追加入口两个
@@ -278,13 +278,13 @@ def _cell(rows: list[dict]) -> dict:
 
 
 def readout(path=VERDICTS_FILE) -> dict:
-    """读数 keyed-verdict/1:每个「源 × 键型」一格,只用每个键的最新一行。
+    """读数 keyed-verdict/1:每个「源 × 类型」一格,只用每个键的最新一行。
 
-    pilot=true 的行单列「试核批(不入主读数)」;来自对账不完整批次的行
+    pilot=true 的行单列「试运行批(不入主读数)」;来自对账不完整批次的行
     单列 incomplete_cells(#1440,设计稿 §3.1:不完整的读数照常出数
     但不进任何对照表——声明 r 对照只读 cells,不完整的样本进不了表;
     读数件里单列留档,证据不灭失);文件不存在或为空 →
-    全部格写「等人手样本」。
+    全部格写「等人工核对」。
     """
     latest = read_latest(path)
     cells: dict = {}
@@ -292,7 +292,7 @@ def readout(path=VERDICTS_FILE) -> dict:
     incomplete_cells: dict = {}
     for (source, kind), rows in sorted(
             _group_cells(latest).items()):
-        # index_reconcile 缺席(旧行/形状 1 试核批)当 complete 看,
+        # index_reconcile 缺席(旧行/形状 1 试运行批)当 complete 看,
         # 不把历史读数无声搬家(#1440;只有清单头部明确记 incomplete
         # 的批次才单列)。
         ok = [r for r in rows
@@ -315,22 +315,22 @@ def readout(path=VERDICTS_FILE) -> dict:
         and row.get("index_reconcile") is None)
     # 缺样本的格点名(E3 渲染直接用;评审 P3-3)——按主格样本数算(#1425
     # P3-5):主格 n == 0 的格进名单,同名试核格不占名(仓里 threatfox×
-    # domain 正是「试核批 10 行在、主格零样本」,旧算法被试核格挤出名单)。
+    # domain 正是「试运行批 10 行在、主格零样本」,旧算法被试核格挤出名单)。
     # cells 只由 _group_cells 遇行建组,每格 n 必 ≥ 1,故 set(cells) 即
     # 「主格有样本」的格(评审 P3-1:显式 c["n"] > 0 过滤是空转)。
     grid_names = {f"{s}×{k}" for s, k in READOUT_GRID}
-    # 只剩不完整批样本的格不算「等人手样本」(样本在,只是不进对照表)
+    # 只剩不完整批样本的格不算「等人工核对」(样本在,只是不进对照表)
     awaiting_cells = sorted(grid_names - set(cells) - set(incomplete_cells))
     return {
         "schema": READOUT_SCHEMA,
         "cells": {} if empty else cells,
         "pilot_cells": pilot_cells,
-        "pilot_note": "试核批(不入主读数)" if pilot_cells else None,
+        "pilot_note": "试运行批(不入主读数)" if pilot_cells else None,
         "incomplete_cells": incomplete_cells,
         "incomplete_note": ("对账不完整批次的样本(设计稿 §3.1:不进对照表)"
                             if incomplete_cells else None),
         "default_complete_rows": default_complete_rows,
-        "awaiting": ["等人手样本"] if empty else None,
+        "awaiting": ["等人工核对"] if empty else None,
         "awaiting_cells": awaiting_cells,
     }
 
@@ -345,10 +345,10 @@ def _group_cells(latest: dict, *, pilot_only: bool = False) -> dict:
 
 
 def readout_text(res: dict) -> str:
-    """人读输出。缺样本的格写「等人手样本」。"""
-    lines = [f"keyed-verdict/1 —— 人手核对读数"]
+    """人读输出。缺样本的格写「等人工核对」。"""
+    lines = [f"keyed-verdict/1 —— 人工核对读数"]
     if res["awaiting"]:
-        lines.append("  文件为空或不存在:全部格等人手样本")
+        lines.append("  文件为空或不存在:全部格等人工核对")
     for name, c in res["cells"].items():
         lines.append(f"  {name}: n={c['n']} 恶意={c['malicious']} "
                      f"良性={c['benign']} 存疑={c['undetermined']}"
@@ -359,7 +359,7 @@ def readout_text(res: dict) -> str:
         lines.append(f"  其中 {res['default_complete_rows']} 行"
                      "无对账状态,按完整计")
     for name, c in (res.get("pilot_cells") or {}).items():
-        lines.append(f"  [试核批(不入主读数)] {name}: n={c['n']}")
+        lines.append(f"  [试运行批(不入主读数)] {name}: n={c['n']}")
     for name, c in (res.get("incomplete_cells") or {}).items():
         lines.append(f"  [对账不完整批(不进对照表)] {name}: n={c['n']}")
     return "\n".join(lines)

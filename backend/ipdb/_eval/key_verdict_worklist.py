@@ -1,4 +1,4 @@
-"""E4b 人手核对的抽样与待核清单(#1030 E4b,#1404,2026-12-19)。
+"""E4b 人工核对的抽样与待核清单(#1030 E4b,#1404,2026-12-19)。
 
 设计稿 `docs/reports/2026-12-18-678-eval-keyed-detailed/design.md` §1.5;
 任务书 `docs/reports/2026-12-18-678-grill/brief-e4b.md`(评审 P2-6/P2-7/
@@ -9,9 +9,9 @@ P2-9 的订正在任务书里,以任务书为准);Q18 已裁(2026-12-19):抽样�
 **评估代码本身永远不抓任何链接** —— 本模块零网络调用(验收门:测试里
 把 socket 换成会炸的假件照常绿)。
 
-格 = 源 × 键型,每月一格,一轮 17 格 = 17 个月轮完一遍(评审 P2-9:
+格 = 源 × 类型,每月一格,一轮 17 格 = 17 个月轮完一遍(评审 P2-9:
 不够 30 条的两格全取、读数标 n<30)。先后顺序按设计稿 §1.5 默认表
-(先做出处齐全、能核得动的格),`--order "源:键型,..."` 可改。
+(先做出处齐全、能核得动的格),`--order "源:类型,..."` 可改。
 
 出处列五个源一张小表在本模块(任务书明令:不往源类加方法):
 - threatfox:原始文件第 12 列 `reference`(索引证据里没有;镜像实测表头
@@ -35,7 +35,7 @@ E0 那 10 条已由 #1423 经 `backend/scripts/convert_e0_key_verdicts.py`
 入仓:`batch = "e0-20261218-seed20261218"`(取样本件 `sampling_batch`)、
 `frame = null`(样本件无此字段,不编)、`pilot = true` —— 本模块不拼行。
 
-清单文件名不含 `|`(评审 P2-6):`keyed-verdict-worklist-<YYYY-MM>--<源>--<键型>.json`,
+清单文件名不含 `|`(评审 P2-6):`keyed-verdict-worklist-<YYYY-MM>--<源>--<类型>.json`,
 落 `report_dir()`(= `_paths.eval_dir()/<env>`,月轮里是 backend/data/eval;
 `--out` 可覆盖),不入仓。
 """
@@ -56,11 +56,14 @@ from .keyed_evidence import (
 SAMPLE_N = 30
 BATCH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
-# 第一个月锚:2026-01 轮默认表第 0 格(urlhaus×url,出处 100% 齐全);
+# 第一个月锚:2026-12 轮默认表第 0 格(urlhaus×url,出处 100% 齐全)。
+# 起点取 2026-12 而不是工具落地前的 2026-01:工具 2026-12 才落地,
+# 按 2026-01 起算会跳过前 11 格,设计稿排第一、最该先核的
+# urlhaus×url 要等到 2027-06 才自然轮到(所有者 2026-12-19 裁,#1476)。
 # 批次号按年月序数差对 17 取模,早于锚的月份 python 取模仍为正,确定性
 # 不受影响。所有者想换顺序用 --order,不改这里。
 EPOCH_BATCH_YEAR = 2026
-EPOCH_BATCH_MONTH = 1
+EPOCH_BATCH_MONTH = 12
 
 # 设计稿 §1.5 默认表(出处齐全的格排前)+ 不够 30 的两格全取(镜像
 # 2026-12-12 读数:ransomware_live sha1 18、域名 7;评审 P2-9)。
@@ -93,13 +96,13 @@ REFERENCE_EXTRA_FIELDS = {
     "netapi_domains": "evidence",
 }
 
-# 网址键派生的域名键最多列 3 个链接(设计稿 §1.5 抽样第 3 步)。
+# 网址条目派生的域名键最多列 3 个链接(设计稿 §1.5 抽样第 3 步)。
 DOMAIN_REF_CAP = 3
 
 # 清单头部核对须知(设计稿 §1.5 第 4 步 + 任务书 P2-6 订正;逐字写进
 # 每份清单,核对人打开文件第一眼看到)。
 NOTICES = (
-    "网址键本身不要在浏览器里打开——可能是活的恶意网址;只打开发布者给出"
+    "网址条目本身不要在浏览器里打开——可能是活的恶意网址;只打开发布者给出"
     "的出处页面(推文、urlhaus 的网页等)。",
     "核对人 = 所有者或授权代理(ADR 0017 修订 1)。",
     "可以用出处以外的办法判,但逐条记 basis(含 own_lookup)。",
@@ -121,10 +124,10 @@ def is_http_link(value) -> bool:
 
 
 def cell_for_batch(batch: str, order=None) -> tuple[str, str]:
-    """批次号 YYYY-MM → 该月的格(源, 键型)。非法批次号 ValueError。"""
+    """批次号 YYYY-MM → 该月的格(源, 类型)。非法批次号 ValueError。"""
     if not BATCH_RE.match(batch or ""):
         raise ValueError(
-            f"批次号必须是 YYYY-MM(2026-01 起算),got {batch!r}")
+            f"批次号必须是 YYYY-MM(2026-12 起算),got {batch!r}")
     order = DEFAULT_CELL_ORDER if order is None else tuple(order)
     year, month = int(batch[:4]), int(batch[5:7])
     idx = (year * 12 + month) - (EPOCH_BATCH_YEAR * 12 + EPOCH_BATCH_MONTH)
@@ -132,7 +135,7 @@ def cell_for_batch(batch: str, order=None) -> tuple[str, str]:
 
 
 def parse_order(spec: str | None) -> tuple[tuple[str, str], ...] | None:
-    """--order "源:键型,..." → 格元组序列;None 原样返回。"""
+    """--order "源:类型,..." → 格元组序列;None 原样返回。"""
     if spec is None:
         return None
     cells = []
@@ -142,7 +145,7 @@ def parse_order(spec: str | None) -> tuple[tuple[str, str], ...] | None:
             continue
         source, _, kind = part.partition(":")
         if not source or not kind:
-            raise ValueError(f"--order 项必须是 源:键型, got {part!r}")
+            raise ValueError(f"--order 项必须是 源:类型, got {part!r}")
         cells.append((source, kind))
     if not cells:
         raise ValueError("--order 至少要有一格")
@@ -221,12 +224,12 @@ def build_worklist(*, batch: str, source: str, kind: str,
                    index_epoch: int | None = None) -> dict:
     """纯函数:抽样结果 → 待核清单 dict(写文件在 run())。
 
-    每条:规范键、键型、源、证据索引里这条键的全部字段(rows_lookup 的
+    每条:规范键、类型、源、证据索引里这条键的全部字段(rows_lookup 的
     返回,原样)、出处链接列表、has_reference、frame/batch/pilot,以及
     留给核对人填的空字段(verdict / ctype_ok / human_ctype /
     undetermined_reason / basis / reference_opened)。
 
-    batch 字段(头部与每条)= `<YYYY-MM>--<源>--<键型>`(设计稿 §1.5:
+    batch 字段(头部与每条)= `<YYYY-MM>--<源>--<类型>`(设计稿 §1.5:
     与文件名同一串,进了 key_verdicts.jsonl 单看 batch 认得出格子);
     种子串仍用 YYYY-MM(两个变量分开,评审 P2-4)。头部 index_epoch
     记证据索引纪元:同月同批 = 同纪元同批(评审 P2-5,源刷新后重跑
@@ -241,7 +244,7 @@ def build_worklist(*, batch: str, source: str, kind: str,
     items = []
     for key in sample:
         raw_refs = refs_map.get(key, [])
-        # 网址键派生的域名键会有多行出处 → 域名键最多 3 个(设计稿 §1.5)
+        # 网址条目派生的域名键会有多行出处 → 域名键最多 3 个(设计稿 §1.5)
         refs = raw_refs[:DOMAIN_REF_CAP if kind == "domain" else None]
         items.append({
             "key": key,
@@ -284,7 +287,7 @@ def worklist_text(res: dict) -> str:
     rate = (res["has_reference_n"] / res["sampled"]) if res["sampled"] else 0.0
     lines = [
         f"[cell] {res['batch']} → {res['source']} × {res['kind']}",
-        f"[frame] 证据索引被指控键 {res['frame_size']} 条"
+        f"[frame] 证据索引被指控的条目 {res['frame_size']} 条"
         + ("(n<30,全取)" if res["n_lt_30"] else ""),
         f"[sample] {res['sampled']} 条 (seed={res['seed']})",
         f"[refs] 有出处 {res['has_reference_n']}/{res['sampled']} = "
@@ -292,7 +295,7 @@ def worklist_text(res: dict) -> str:
         f"[reconcile] {res['reconcile']}"
         + (f"({res['reconcile_note']})" if res["reconcile_note"] else ""),
         f"[file] {res['file']}",
-        "[notice] 网址键本身不要在浏览器打开;只打开发布者给的出处页面;"
+        "[notice] 网址条目本身不要在浏览器打开;只打开发布者给的出处页面;"
         "评估代码不抓任何链接。",
     ]
     return "\n".join(lines)
@@ -305,7 +308,7 @@ def run(batch, *, registry=None, out_dir=None, order=None) -> dict:
     backend/data/eval/<env>;--out 覆盖)。数据目录没有能读的证据索引
     证据索引读不了(含 no_index / unreadable / raw_missing)抛
     ValueError;当月格的源不在池里 / 证据索引读不了
-    (含 raw_missing)/ 该键型零指控键 / 原始文件读不了(取不了出处列)
+    (含 raw_missing)/ 该类型零指控键 / 原始文件读不了(取不了出处列)
     抛 ValueError(fail loud,不拿空清单冒充读数;评审 P1:OSError 统一
     包成 ValueError,__main__ 的 --json 信封才接得住)。"""
     cells = parse_order(order)

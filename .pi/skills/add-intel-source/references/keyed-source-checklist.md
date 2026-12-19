@@ -131,5 +131,5 @@ IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror bash scripts/materialize_source.sh <n
   两道门守着;漏改 CI 红)。
 - [ ] 静态对照清单 `backend/ipdb/_eval/keyed_control.json` 不随池自动再生——新源合入后
   在生成它的镜像目录上重生成一份,否则池变了对照闸在别的数据目录上退 2。
-- [ ] 人工核行 `backend/ipdb/_eval/key_verdicts.jsonl`:新源的关键证据行按需补人工试核
-  批(转换脚本的例外表也要人工扩)。
+- [ ] 人工核对 `backend/ipdb/_eval/key_verdicts.jsonl`:新源的域名 / 网址 / 文件哈希证据行按需补人工试运行批
+  (转换脚本的例外表也要人工扩)。

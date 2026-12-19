@@ -1,5 +1,5 @@
 # backend/tests/eval/test_key_verdicts.py
-"""E4a 人手核对:裁决文件只追加 / 校验拒非法 / 读数可复算(#1030 / #1403)。
+"""E4a 人工核对:裁决文件只追加 / 校验拒非法 / 读数可复算(#1030 / #1403)。
 
 验收门(任务书 brief-e4a.md):
 1. 只追加(旧行一字不变、read_latest 取新);
@@ -7,7 +7,7 @@
    空 judge;另钉「只有判恶意才能填 ctype_ok」);
 3. 固定夹具读数逐字节等于手算;27/30 区间 = 90.0%, 73.5%–97.9%;
    0/30 双侧上界 11.6%;
-4. 试核批不进主读数;
+4. 试运行批不进主读数;
 5. 模块无网络调用(socket 换会炸的假件照常绿)。
 """
 
@@ -203,7 +203,7 @@ def test_zero_benign_cell_prints_only_zero_event_upper(tmp_path):
     assert round(lo30 * 100, 1) == 88.4
 
 
-# ── 门 4:试核批不进主读数 ────────────────────────────────────
+# ── 门 4:试运行批不进主读数 ────────────────────────────────────
 
 def test_pilot_rows_separated_from_main_readout(tmp_path):
     entries = [
@@ -222,7 +222,7 @@ def test_pilot_rows_separated_from_main_readout(tmp_path):
     assert list(res["cells"]) == ["threatfox×domain"]
     assert list(res["pilot_cells"]) == ["threatfox×domain"]
     assert res["pilot_cells"]["threatfox×domain"]["n"] == 1
-    assert res["pilot_note"] == "试核批(不入主读数)"
+    assert res["pilot_note"] == "试运行批(不入主读数)"
 
 
 def test_verdicts_cannot_override_sampling_fields(tmp_path):
@@ -270,7 +270,7 @@ def test_cli_corrupt_file_json_envelope(tmp_path, capsys):
     assert res["error"]["code"] == "bad_verdict_file"
 
 
-# ── 门 5:文件缺/空 → 等人手样本 ──────────────────────────────
+# ── 门 5:文件缺/空 → 等人工核对 ──────────────────────────────
 
 def test_missing_or_empty_file_all_cells_awaiting(tmp_path):
     # nope.jsonl 保持真缺失(文件缺一腿由 test_cli_missing_file_reports_awaiting
@@ -279,28 +279,28 @@ def test_missing_or_empty_file_all_cells_awaiting(tmp_path):
     for path in (tmp_path / "nope.jsonl", tmp_path / "empty.jsonl"):
         res = kv.readout(path)
         assert res["cells"] == {}
-        assert res["awaiting"] == ["等人手样本"]
+        assert res["awaiting"] == ["等人工核对"]
         # 评审 P3-5:全库等样时,17 格全部在 awaiting_cells 里(E3 渲染要用)
         assert res["awaiting_cells"] == sorted(
             f"{s}\u00d7{k}" for s, k in kv.READOUT_GRID)
 
 
 def test_real_file_pilot_cell_still_awaiting():
-    # #1425 P3-5:仓里真实裁决件只有 threatfox×domain 的试核批 10 行
+    # #1425 P3-5:仓里真实裁决件只有 threatfox×domain 的试运行批 10 行
     # (pilot=true,主格零样本)——该格必须在 awaiting_cells 名单里,
     # 不被同名试核格占名(旧算法 grid − cells − pilot_cells 会漏它)。
     res = kv.readout(kv.VERDICTS_FILE)
     assert res["pilot_cells"]["threatfox×domain"]["n"] == 10
     assert res["cells"].get("threatfox×domain", {"n": 0})["n"] == 0
     assert "threatfox×domain" in res["awaiting_cells"]
-    # 主格有了人手样本、或试核批行数变了,本条按设计变红:改钉当时的
+    # 主格有了人工核对的样本、或试运行批行数变了,本条按设计变红:改钉当时的
     # 行数,并删掉 in awaiting_cells 断言(评审 P2-1)。
 
 
 def test_awaiting_cells_synthetic_pilot_not_occupying_name(tmp_path):
     """评审 P2-2:不依赖入仓件的合成回归钉——试核格不占名。
 
-    threatfox×domain 只有试核批行(主格零样本)→ 必须在名单;
+    threatfox×domain 只有试运行批行(主格零样本)→ 必须在名单;
     tweetfeed×url 有一条主样本 → 不在名单。
     """
     out = tmp_path / "kv.jsonl"
@@ -372,7 +372,7 @@ def test_cli_missing_file_reports_awaiting(tmp_path, capsys):
     main(["--keyed-verdict-readout", "--json",
           "--keyed-verdict-file", str(tmp_path / "nope.jsonl")])
     res = json.loads(capsys.readouterr().out)
-    assert res["awaiting"] == ["等人手样本"]
+    assert res["awaiting"] == ["等人工核对"]
 
 
 # ── #1440:清单键名 items / index_reconcile / 不完整批单列 ──
@@ -405,7 +405,7 @@ def test_load_batch_both_keys_rejected(tmp_path):
 
 def test_index_reconcile_from_worklist_header_and_none_for_array(tmp_path):
     """头部 reconcile 以 index_reconcile 落进裁决行;形状 1 纯数组
-    (E0 试核批这类不来自清单的批次)没有头部,写 None(#1440)。"""
+    (E0 试运行批这类不来自清单的批次)没有头部,写 None(#1440)。"""
     out = tmp_path / "kv.jsonl"
     inc = [_entry("i.example", "benign")]
     p = tmp_path / "inc.json"
@@ -465,7 +465,7 @@ def test_readout_splits_incomplete_batch_out_of_cells(tmp_path):
     assert inc_cell["n"] == 2
     assert res["incomplete_note"] == ("对账不完整批次的样本"
                                       "(设计稿 §3.1:不进对照表)")
-    # 只剩不完整批样本的格不算「等人手样本」(样本在,只是不进对照表)
+    # 只剩不完整批样本的格不算「等人工核对」(样本在,只是不进对照表)
     assert "threatfox×domain" not in res["awaiting_cells"]
     # 人读输出也单列
     text = kv.readout_text(res)

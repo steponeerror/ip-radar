@@ -107,7 +107,7 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                    help="月轮四层读数管线(§4.2/S26): 三件套资产构建+四层"
                         "读数+行动区块+月报 monthly-*.md")
     p.add_argument("--not-before", type=int, default=None, metavar="EPOCH_S",
-                   help="只认这个时刻(epoch 秒)之后新写的键证据产物;月轮"
+                   help="只认这个时刻(epoch 秒)之后新写的域名 / 网址 / 文件哈希的证据产物;月轮"
                         "传本轮起点,手工跑不带则取最新一组。仅 --readout "
                         "时生效,别的动作带着它不报错也不理会")
     p.add_argument("--assets-dir", default=None,
@@ -128,27 +128,27 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                         "exit 2)→ 稳定 seed 采样 300 逐点查池;独占 = 池内无任何"
                         "指控 detail。只读装载(不动数据面)")
     p.add_argument("--keyed-overlap", metavar="FEED_FILE",
-                   help="候选文件的键重合探针(#1012):认出域名/网址/哈希,按键型对照闸+"
-                        "采样实测与带键源池的重合与独占(只读证据索引,不跑融合,"
+                   help="候选文件的条目重合探针(#1012):认出域名/网址/哈希,按类型对照闸+"
+                        "采样实测与带域名 / 网址 / 哈希的源池的重合与独占(只读证据索引,不跑融合,"
                         "IP 归 --exclusive)。只报数不设线,不写文件")
     p.add_argument("--keyed-scorecard", action="store_true",
-                   help="键证据记分卡(#1012):对池内带键源按源×键型出重合/独占/"
+                   help="域名 / 网址 / 文件哈希的证据记分卡(#1012):对池内带域名 / 网址 / 哈希的源按源×类型出重合/独占/"
                         "时效/良性清单命中读数(只读证据索引,不跑融合,不写文件,"
                         "不设线)")
     p.add_argument("--keyed-ablation", action="store_true",
-                   help="键的去源对比(#1401/E2):每个带键源关一次,看池子"
-                        "少了多少指控、多少印证靠它(语料=每格被指控键抽样"
+                   help="去掉某来源后的条目对比(#1401/E2):每个带域名 / 网址 / 哈希的源关一次,看池子"
+                        "少了多少指控、多少印证靠它(语料=每格被指控的条目抽样"
                         "300+共有键;只报数不设线,不写文件)")
     p.add_argument("--keyed-verdict-readout", action="store_true",
-                   help="人手核对读数(#1030 E4a):读 key_verdicts.jsonl 按"
-                        "源×键型出格读数(只读裁决文件,不碰证据索引、不跑"
-                        "融合、不抓任何链接;文件空/缺 → 全部格「等人手样本」)")
+                   help="人工核对读数(#1030 E4a):读 key_verdicts.jsonl 按"
+                        "源×类型出格读数(只读裁决文件,不碰证据索引、不跑"
+                        "融合、不抓任何链接;文件空/缺 → 全部格「等人工核对」)")
     p.add_argument("--keyed-verdict-file", default=None, metavar="PATH",
                    help="裁决文件路径覆盖(缺省=包内 key_verdicts.jsonl;"
                         "测试/夹具面)")
     p.add_argument("--asof", type=int, default=None,
                    help="记分卡计算首见天数用的时钟,epoch 秒;缺省取启动时刻;"
-                        "--keyed-ablation 也拿它当本轮键查询时刻(时钟锚;"
+                        "--keyed-ablation 也拿它当本轮按条目查询时刻(时钟锚;"
                         "同数据同 asof 两遍逐字节相同)")
     p.add_argument("--matrix-scan", action="store_true",
                    help="语义契约矩阵现状扫描(ADR 0003 Task 2): 四层取样→"
@@ -179,13 +179,13 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                         "--all 同样生效, 不传则每源每轮新随机数)")
     p.add_argument("--json", action="store_true", help="机器可读 JSON 到 stdout")
     p.add_argument("--keyed-verdict-worklist", action="store_true",
-                   help="E4b 人手核对抽样(#1404):当月格(源×键型,按设计稿"
-                        "§1.5 默认表 --order 可改)从证据索引被指控键里随机抽"
+                   help="E4b 人工核对抽样(#1404):当月格(源×类型,按设计稿"
+                        "§1.5 默认表 --order 可改)从证据索引被指控的条目里随机抽"
                         "30 条,从原始文件找出处链接,写待核清单 JSON"
                         "(只读证据索引与原始文件,零网络调用;清单不入仓)")
     p.add_argument("--batch", default=None, metavar="YYYY-MM",
                    help="--keyed-verdict-worklist 必填:批次号即月份,同月重跑"
-                        "同一批键(种子 = key-verdict|批次|源|键型)")
+                        "同一批键(种子 = key-verdict|批次|源|类型)")
     p.add_argument("--order", default=None, metavar="SOURCE:KIND,...",
                    help="格的先后顺序覆盖(缺省 = 设计稿 §1.5 默认表)")
     p.add_argument("--out", default=None, metavar="DIR",
@@ -220,7 +220,7 @@ class EvalConfig:
     rir_dir: str | None
     demand: bool
     readout: bool
-    not_before: int | None               # --not-before(epoch 秒;#1416 E3 键证据本轮锚)
+    not_before: int | None               # --not-before(epoch 秒;#1416 E3 域名 / 网址 / 文件哈希的证据本轮锚)
     assets_dir: str | None
     gate: str | None                      # 带值动作旗标:值既是动作选择又是输入;None = 未选
     canary: bool

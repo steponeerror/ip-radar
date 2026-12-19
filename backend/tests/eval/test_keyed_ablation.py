@@ -1,5 +1,5 @@
 # backend/tests/eval/test_keyed_ablation.py
-"""--keyed-ablation 键的去源对比测试(#1401/E2;验收门 ④⑥⑦ + 确定性)。
+"""--keyed-ablation 去掉某来源后的条目对比测试(#1401/E2;验收门 ④⑥⑦ + 确定性)。
 
 夹具三键(#1030 §1.3 门 4):只有 threatfox 点名 / threatfox+urlhaus /
 threatfox+tweetfeed,假源走真注册表 install_sources + stage_keys 真落库
@@ -24,7 +24,7 @@ K1 = "only-tf.example"            # 只有 threatfox 点名
 K2 = "tf-uh.example"              # threatfox + urlhaus(同发布者 abuse.ch)
 K3 = "tf-tw.example"              # threatfox + tweetfeed(r=0.50 零权)
 K4 = "md5:0123456789abcdef0123456789abcdef"   # 只有 urlhaus 点名(哈希型,
-                                              # P2-2 钉「先切单键型」)
+                                              # P2-2 钉「先切单类型」)
 K5 = "tf-benign.example"         # threatfox 点名但 verdict benign(非指控,
                                  # P3-1 钉 source_cell_keys - source_accused_keys)
 CTYPE = "c2-server"
@@ -107,11 +107,11 @@ def test_fixture_three_keys(trio_plane):
     assert _cell(res, "tweetfeed")["corroboration_gain"] == 0
 
 
-# ── 先切单键型(#1421 评审 P2-2):分子跨键型、分母单键型 ──────────
+# ── 先切单类型(#1421 评审 P2-2):分子跨类型、分母单类型 ──────────
 
 
 def test_cell_readings_slice_by_kind(trio_plane):
-    """K4 哈希键只被 urlhaus 点名:关 urlhaus 后 domain 格 accusation_lost
+    """K4 文件哈希条目只被 urlhaus 点名:关 urlhaus 后 domain 格 accusation_lost
     必须为 0(threatfox 仍指控 K2),md5 格必须 > 0(K4 无第二源)。若
     _cell_readings 改回拿整份快照算比率,md5 的损失会渗进 domain 行,
     两条断言任一被破坏即红。accusation_lost 用 metrics.pairs,数的是
@@ -255,7 +255,7 @@ def test_cli_no_key_store_scorecard(monkeypatch, capsys):
     assert ei.value.code == 2
     err = json.loads(capsys.readouterr().out)["error"]
     assert err["code"] == "no_key_store"
-    assert err["hint"].startswith("确认带键源证据索引已建成")
+    assert err["hint"].startswith("确认带域名 / 网址 / 哈希的源证据索引已建成")
     assert "corpus" not in err["hint"]
 
 
@@ -266,7 +266,7 @@ def test_cli_no_key_store_ablation(monkeypatch, capsys):
     assert ei.value.code == 2
     err = json.loads(capsys.readouterr().out)["error"]
     assert err["code"] == "no_key_store"
-    assert err["hint"].startswith("确认带键源证据索引已建成")
+    assert err["hint"].startswith("确认带域名 / 网址 / 哈希的源证据索引已建成")
 
 
 def test_cli_json_smoke(trio_plane, capsys):

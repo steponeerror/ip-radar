@@ -5,11 +5,11 @@
   python -m ipdb._eval --all         # per-source verdict table (no ranking in v1)
   python -m ipdb._eval --model       # corroboration-contrast model over all sources + acceptance suite
   python -m ipdb._eval --exclusive <feed>   # 候选 feed IP 独占率探针(2026-10-18)
-  python -m ipdb._eval --keyed-overlap <feed>  # 候选文件键重合探针(#1012,只读证据索引)
-  python -m ipdb._eval --keyed-scorecard       # 键证据记分卡(#1012,源×键型,只读证据索引)
-  python -m ipdb._eval --keyed-ablation        # 键的去源对比(#1401/E2,逐带键源关一次)
+  python -m ipdb._eval --keyed-overlap <feed>  # 候选文件条目重合探针(#1012,只读证据索引)
+  python -m ipdb._eval --keyed-scorecard       # 域名 / 网址 / 文件哈希的证据记分卡(#1012,源×类型,只读证据索引)
+  python -m ipdb._eval --keyed-ablation        # 去掉某来源后的条目对比(#1401/E2,逐带域名 / 网址 / 哈希的源关一次)
   python -m ipdb._eval --keyed-verdict-worklist --batch 2026-01  # E4b 待核清单(#1404,只读,零网络)
-  python -m ipdb._eval --keyed-verdict-readout  # E4a 人手核对读数(#1404,只读裁决文件)
+  python -m ipdb._eval --keyed-verdict-readout  # E4a 人工核对读数(#1404,只读裁决文件)
   python -m ipdb._eval --temporal    # λ_s prequential confirmation rate over model history (W1)
   python -m ipdb._eval --consensus-share  # 源可靠度试算(#544 C,只测量不持门)
   python -m ipdb._eval --sentinel <source>  # 物化生效性哨兵(Q18 §3.2, materialize_source.sh 2/3)
@@ -195,8 +195,8 @@ _JSON_HINT = "确认 DB 已 load / corpus 存在(--rebuild)"
 # 东西在位与否,#1426 留话、#1429 评审 P2-4 换上
 _READONLY_HINT = "确认裁决文件 / 数据目录里的证据索引在位(只读动作,不建库)"
 # no_key_store 专用提示(#1425,#1412 r2 P3 / #1421 r2 P3-4):_JSON_HINT 是给
-# IP 评估用的,键证据分支拿不到证据索引时说「DB/corpus」文不对题。
-_NO_KEY_STORE_HINT = ("确认带键源证据索引已建成(带键源跑过物化,"
+# IP 评估用的,域名 / 网址 / 文件哈希的证据分支拿不到证据索引时说「DB/corpus」文不对题。
+_NO_KEY_STORE_HINT = ("确认带域名 / 网址 / 哈希的源证据索引已建成(带域名 / 网址 / 哈希的源跑过物化,"
                      "生成 *.strkeys.lmdb.ptr)/ 数据目录指向正确")
 
 
@@ -300,7 +300,7 @@ def _real_registry():
 
 
 def combine_sentinel_results(ip_res: dict, key_res: dict) -> dict:
-    """混合带键源(ip_rows=True 且 has_keys=True,#1057)两腿合成:
+    """混合带域名 / 网址 / 哈希的源(ip_rows=True 且 has_keys=True,#1057)两腿合成:
     IP 腿结果为底(既有顶层键全保留),原样附查询对象腿结果为
     key_probe;顶层 pass/status 按先败的腿点名 —— IP 腿先跑先败,任一
     腿失败即 pass=False(status=ip:<原状态> / key:<原状态>),两腿都过
@@ -668,13 +668,13 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     # 腿级状态行(#193 C5): 月轮壳在 readout 腿前写 leg-status-*.json,
     # 此处渲染进月报 —— 腿级红随工件可见(_alerts 只认心跳 mtime, 红态
     # 必须长在工件里); 无件(首轮/手工跑)不出该节, schema-stable
-    # 腿级状态件读一次两用(评审 P2-6): 渲染行 + 键证据腿级守卫
+    # 腿级状态件读一次两用(评审 P2-6): 渲染行 + 域名 / 网址 / 文件哈希的证据腿级守卫
     leg_status = load_leg_status(out_dir)
     leg_status_lines = render_leg_status(leg_status) or None
-    # 键证据节(#1416 E3): keyed-evidence 腿先于本腿落 model/ 三件
+    # 域名 / 网址 / 文件哈希的证据节(#1416 E3): keyed-evidence 腿先于本腿落 model/ 三件
     # (scorecard/ablation/verdict,同 run_id 成套);只读工件同 truth_v2
     # 附录律,缺件 → 哨兵句不静默省略。not_before(月轮传本轮起点
-    # START_S)只认本轮新写的成套产物;腿级守卫:键证据腿 rc 非 0 时
+    # START_S)只认本轮新写的成套产物;腿级守卫:域名 / 网址 / 文件哈希的证据腿 rc 非 0 时
     # 连「取最新一组」都不做(旧件不是本轮读数,不冒充,#1416 验收
     # 门 ④ 触发①)。declared_r 从注册表取(has_keys 源的 reliability,
     # 只读不判);n_monthly_rounds = model/ 里匹配 _KEYED_ARTIFACT_RE 的
@@ -685,9 +685,9 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     keyed_bundle, keyed_reason = load_keyed_evidence(
         keyed_model_dir, not_before=not_before)
     if not_before is not None and leg_rc:
-        keyed_bundle, keyed_reason = None, f"键证据腿 rc 非 0(rc{leg_rc})"
+        keyed_bundle, keyed_reason = None, f"域名 / 网址 / 文件哈希的证据腿 rc 非 0(rc{leg_rc})"
     if keyed_bundle is None:
-        keyed_lines = [f"本轮键证据腿没出件({keyed_reason})。"]
+        keyed_lines = [f"本轮域名 / 网址 / 文件哈希的证据腿没出件({keyed_reason})。"]
         keyed_counts = None
         sc = {}
     else:
@@ -1111,7 +1111,7 @@ def main(argv=None):
     # 但只报数不设线,同样不写文件。--asof 同记分卡:时钟锚,同数据
     # 同 asof 两遍逐字节相同。registry 参数传模块本身(#1421 评审 P1-2:
     # _real_registry 的 namespace 只剥了 eval_excluded、没剥用户禁用
-    # 源,禁掉的带键源会混进池并被消融的 finally 强制复开;与相邻
+    # 源,禁掉的带域名 / 网址 / 哈希的源会混进池并被消融的 finally 强制复开;与相邻
     # --keyed-scorecard / --keyed-overlap 同款传 _regmod)。
     if cfg.keyed_ablation:
         import time as _time
@@ -1177,7 +1177,7 @@ def main(argv=None):
         return
 
     # ── --keyed-verdict-readout(#1030 E4a / #1403)──────────
-    # 只读裁决文件(key_verdicts.jsonl,路径已定;首批行——E0 试核批 10 条——已由 #1423 入仓),
+    # 只读裁决文件(key_verdicts.jsonl,路径已定;首批行——E0 试运行批 10 条——已由 #1423 入仓),
     # 不碰证据索引、不跑融合、不抓任何链接 → 前置于 load_db(--keyed-scorecard 同律)。
     if cfg.keyed_verdict_readout:
         from . import key_verdicts as _kv
@@ -1689,8 +1689,8 @@ def main(argv=None):
         #   由本 CLI 分派(T2 消费面约定), 信息行不改 rc。
         # run_seed 纪律照 T2: --run-seed 显式传则可复现, 缺省 =
         # stable_seed(名派生, 进程无关稳定)——这只对 IP 哨兵分支成立;
-        # 键通道(只键源与混合带键源的查询对象腿)缺省是固定值
-        # 20261018。混合带键源(#1057)显式传 --run-seed 时两腿同用 S,
+        # 键通道(只键源与混合带域名 / 网址 / 哈希的源的查询对象腿)缺省是固定值
+        # 20261018。混合带域名 / 网址 / 哈希的源(#1057)显式传 --run-seed 时两腿同用 S,
         # 整次哨兵抽样可复现。哨兵不落报告 → 不钉 env。
         from .keysets import _source_ips
         from .sentinel import coverage_check, key_sentinel_probe, sentinel_probe
@@ -1717,7 +1717,7 @@ def main(argv=None):
             cov = (coverage_check(src, _source_ips(src))
                    if r["pass"] is None else None)
             if getattr(src, "has_keys", False):
-                # 混合带键源(#1057): IP 腿之外再跑查询对象腿 —— 即使
+                # 混合带域名 / 网址 / 哈希的源(#1057): IP 腿之外再跑查询对象腿 —— 即使
                 # IP 腿失败也跑完, 一次性给出全部诊断, 不遮蔽另一条腿。
                 # 两腿签名与返回键都不改, 组合在 combine_sentinel_results。
                 key_r = key_sentinel_probe(src, registry.lookup_key,
@@ -1741,7 +1741,7 @@ def main(argv=None):
                     print(f"  FAIL {member}: expected {pr['expected']}, "
                           f"actual {pr['actual']}")
             if key_r is not None:
-                # 混合带键源(#1057): 查询对象腿摘要 + 未命中条目逐条列出,
+                # 混合带域名 / 网址 / 哈希的源(#1057): 查询对象腿摘要 + 未命中条目逐条列出,
                 # 绝不静默跳过(本源非指控 / 他源回声都算未命中)。
                 print(f"  sentinel-keys: {key_r['source']} "
                       f"channel={key_r['channel']} "

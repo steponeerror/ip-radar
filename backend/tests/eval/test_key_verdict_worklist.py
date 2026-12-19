@@ -1,6 +1,6 @@
 """E4b 待核清单测试(#1404,2026-12-19;设计稿 §1.5 验收门)。
 
-覆盖:同月两遍逐字节相同、每格条数 = min(30, 格内键数)、incomplete
+覆盖:同月两遍逐字节相同、每格条数 = min(30, 格内条目数)、incomplete
 格带标记、has_reference 与出处列一致(夹具)、域名键出处 ≤3、文件名
 不含 `|`、格的月度轮转,以及验收门 6 —— socket 换成会炸的假件照常绿
 (评估代码零网络调用)。
@@ -84,7 +84,7 @@ def test_domain_reference_cap_three():
     refs = {"d.example": [f"https://x.test/t/{i}" for i in range(5)]}
     wl = _build(frame, frame, refs=refs, kind="domain")
     assert len(wl["items"][0]["references"]) == kvw.DOMAIN_REF_CAP
-    # 非域名键型不截
+    # 非域名类型不截
     wl2 = _build(frame, frame, refs=refs, kind="url")
     assert len(wl2["items"][0]["references"]) == 5
 
@@ -104,13 +104,14 @@ def test_filename_has_no_pipe():
 
 def test_cell_for_batch_rotation_and_validation():
     order = kvw.DEFAULT_CELL_ORDER
-    assert kvw.cell_for_batch("2026-01") == order[0]
-    assert kvw.cell_for_batch("2026-02") == order[1]
-    assert kvw.cell_for_batch("2026-07") == order[6]
-    # 一轮 17 个月:2027-06 恰好绕回第 0 格
-    assert kvw.cell_for_batch("2027-06") == order[17 % len(order)]
+    # 起点锚 2026-12(#1476):第一格 urlhaus×url 当月就轮到
+    assert kvw.cell_for_batch("2026-12") == order[0]
+    assert kvw.cell_for_batch("2027-01") == order[1]
+    assert kvw.cell_for_batch("2027-06") == order[6]
+    # 一轮 17 个月:2028-05 恰好绕回第 0 格
+    assert kvw.cell_for_batch("2028-05") == order[17 % len(order)]
     # 早于锚的月份仍确定性(python 取模为正)
-    assert kvw.cell_for_batch("2025-12") == order[-1]
+    assert kvw.cell_for_batch("2026-11") == order[-1]
     with pytest.raises(ValueError):
         kvw.cell_for_batch("2026-13")
     with pytest.raises(ValueError):
@@ -143,7 +144,7 @@ def test_run_requires_batch_and_existing_pool(tmp_path, monkeypatch):
 
 def test_run_success_writes_worklist(tmp_path, monkeypatch):
     """评审 P2-6:run() 成功路径(假状态免 LMDB),头部/文件名/batch 字段
-    与 index_epoch 齐;batch 字段 = <YYYY-MM>--<源>--<键型>(P2-4)。"""
+    与 index_epoch 齐;batch 字段 = <YYYY-MM>--<源>--<类型>(P2-4)。"""
     _raw = tmp_path / "urlhaus.csv"
     _raw.write_text("x", encoding="utf-8")   # 存在性守卫要 _path 在盘上
 
