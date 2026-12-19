@@ -210,7 +210,8 @@ def test_sample_source_ips_skips_binary_files_and_invalid_tokens(tmp_path):
     # 修批 D:伪 gz(魔数不对)解压失败单列计数,不再混进「二进制跳过」
     assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 1,
                      "gz_files_read": 0, "gz_truncated_files": 0,
-                     "gz_failed_decompress_files": 1}
+                     "gz_failed_decompress_files": 1,
+                     "non_ipv4_tokens": 0}
     # 旧签名(不带 stats)行为不变:仍回列表,守卫照常生效
     assert sample_source_ips(src, n=10, rng=random.Random(0)) == ips
 
@@ -228,7 +229,8 @@ def test_sample_source_ips_single_binary_file_returns_empty(tmp_path):
     assert ips == []
     assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
                      "gz_files_read": 0, "gz_truncated_files": 0,
-                     "gz_failed_decompress_files": 1}
+                     "gz_failed_decompress_files": 1,
+                     "non_ipv4_tokens": 0}
 
 
 def test_sample_source_ips_gz_with_nul_payload_skipped_as_binary(tmp_path):
@@ -246,7 +248,8 @@ def test_sample_source_ips_gz_with_nul_payload_skipped_as_binary(tmp_path):
     assert ips == []   # NUL 件里的合法形状 token 也不采
     assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 0,
                      "gz_files_read": 0, "gz_truncated_files": 0,
-                     "gz_failed_decompress_files": 0}
+                     "gz_failed_decompress_files": 0,
+                     "non_ipv4_tokens": 0}
 
 
 def test_sample_source_ips_gz_midstream_corrupt_whole_file_not_sampled(tmp_path):
@@ -263,7 +266,8 @@ def test_sample_source_ips_gz_midstream_corrupt_whole_file_not_sampled(tmp_path)
     assert ips == []   # 首成员已解出的 203.0.113.5 也不采
     assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
                      "gz_files_read": 0, "gz_truncated_files": 0,
-                     "gz_failed_decompress_files": 1}
+                     "gz_failed_decompress_files": 1,
+                     "non_ipv4_tokens": 0}
 
 
 def test_sample_source_ips_reads_real_gzip_streaming(tmp_path):
@@ -280,7 +284,8 @@ def test_sample_source_ips_reads_real_gzip_streaming(tmp_path):
     assert set(ips) == {"203.0.113.5", "198.51.100.7"}
     assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
                      "gz_files_read": 1, "gz_truncated_files": 0,
-                     "gz_failed_decompress_files": 0}
+                     "gz_failed_decompress_files": 0,
+                     "non_ipv4_tokens": 0}
 
 
 def test_sample_source_ips_gz_truncates_at_cap_bounded_memory(
@@ -309,7 +314,8 @@ def test_sample_source_ips_gz_truncates_at_cap_bounded_memory(
     tracemalloc.stop()
     assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
                      "gz_files_read": 1, "gz_truncated_files": 1,
-                     "gz_failed_decompress_files": 0}
+                     "gz_failed_decompress_files": 0,
+                     "non_ipv4_tokens": 0}
     assert ips                                          # 截断前已解出的 token 仍采(证据不灭失)
     assert peak < 50 * 1024 * 1024
 
@@ -326,7 +332,8 @@ def test_bz2_still_skipped_as_binary(tmp_path):
     assert ips == []
     assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 0,
                      "gz_files_read": 0, "gz_truncated_files": 0,
-                     "gz_failed_decompress_files": 0}
+                     "gz_failed_decompress_files": 0,
+                     "non_ipv4_tokens": 0}
 
 
 def test_run_for_source_writes_sampling_stats_into_artifact(tmp_path):
@@ -346,7 +353,8 @@ def test_run_for_source_writes_sampling_stats_into_artifact(tmp_path):
                                      "invalid_ip_tokens": 0,
                                      "gz_files_read": 0,
                                      "gz_truncated_files": 0,
-                                     "gz_failed_decompress_files": 0}
+                                     "gz_failed_decompress_files": 0,
+                                     "non_ipv4_tokens": 0}
     md = Path(js).with_suffix(".md")
     if md.exists():
         assert "采样跳过" not in md.read_text()   # 无跳过不占人读行
@@ -376,6 +384,32 @@ def test_sample_source_ips_csv_ip_column_selected(tmp_path):
     ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
     assert set(ips) == {"203.0.113.5", "203.0.113.6"}
 
+def test_sample_source_ips_cidr_rows_false_and_non_ipv4_counted(tmp_path):
+    """#1506:源级 cidr_rows 声明 —— False = 网段形 token 视为噪声丢弃并
+    计 non_ipv4_tokens;True(缺省)= 剥掩码保留(现状)。#1509 评审 F8:
+    域名 / 哈希 / v6 单元格此前在 count(\".\")==3 处静默丢,现一律计入
+    non_ipv4_tokens,不静默。"""
+    from ipdb._eval.corpus import sample_source_ips_with_stats
+    raw = tmp_path / "feed.csv"
+    raw.write_text(
+        "indicator,notes\n"
+        "1.2.3.4,plain v4\n"
+        "evil.example.com,domain cell\n"
+        "deadbeefcafe,hash cell\n"
+        "2001:db8::1,ipv6 cell\n"
+        "9.9.9.9/32,cidr cell\n")
+    ips, stats = sample_source_ips_with_stats(
+        _FakeSource("s", raw), n=10, rng=random.Random(0))
+    assert set(ips) == {"1.2.3.4", "9.9.9.9"}       # 缺省 True:网段剥掩码保留
+    assert stats["non_ipv4_tokens"] == 3             # 域名 + 哈希 + v6,不静默
+    assert stats["invalid_ip_tokens"] == 0
+    # 声明 False:网段 cell 也计 non_ipv4_tokens 且不进采样面
+    src_off = _FakeSource("s2", raw)
+    src_off.cidr_rows = False
+    ips2, stats2 = sample_source_ips_with_stats(src_off, n=10, rng=random.Random(0))
+    assert set(ips2) == {"1.2.3.4"}                  # 9.9.9.9/32 不再采
+    assert stats2["non_ipv4_tokens"] == 4
+
 def test_sample_source_ips_non_csv_face_verbatim_unchanged(tmp_path):
     """#1500:非 CSV 面逐字维持旧行为(2026-12-20 所有者裁决):网段
     清单源(spamhaus_drop / emerging-block-ips 判例)的成员本来就是
@@ -394,7 +428,7 @@ def test_sample_source_ips_non_csv_face_verbatim_unchanged(tmp_path):
     assert stats["invalid_ip_tokens"] == 0
     assert set(stats) == {"skipped_binary_files", "invalid_ip_tokens",
                           "gz_files_read", "gz_truncated_files",
-                          "gz_failed_decompress_files"}
+                          "gz_failed_decompress_files", "non_ipv4_tokens"}
 
 def test_sample_source_ips_csv_zero_data_rows_returns_empty_not_fallback(tmp_path):
     """#1500 评审 F6:表头有指示符列但零数据行 → 返回空采样面、不回退

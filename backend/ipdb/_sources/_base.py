@@ -225,6 +225,19 @@ class SourceBase:
     # ②状态面 —— Registry.source_info 把它带出(health.ip_rows);
     # ③验收面 —— ipdb._eval --sentinel 按它分派键探针/IP 哨兵。
     ip_rows: bool = True
+    # 网段行声明(#1506,接 #1500/#1509):True = 网段形成员(带 /掩码
+    # 的 token)是合法成员 —— 采样面保留剥掩码后的网络地址,与入库面
+    # ip_network(strict=False) 全收一致;False = 网段形 token 视为噪声,
+    # 采样面丢弃并计 non_ipv4_tokens(#1509 评审 F8「跳过必须计数」)。
+    # 只影响采样面挑哪些成员当考题,**不改变入库面**(证据永不灭失,
+    # 哲学 1;入库三条路径照旧全收)。消费面唯一:corpus.py 采样咽喉
+    # _ips_from_tokens;缺省 True = 存量全部源采样面逐字零漂移(#1500
+    # 的列名白名单 _INDICATOR_COLUMNS 是过渡:它管 CSV 里哪一列是
+    # 指示符(列选择),本字段管网段形 token 算不算成员(行形状),
+    # 两个正交问题,#1509 评审)。该显式写 False 的源 = 纯单 IP 名单源
+    # (今日原始文件实测零网段 token;首批评选见 PR #1506 正文,待
+    # 所有者点头)。
+    cidr_rows: bool = True
     # 发布者声明(#1059):同一个发布者的几个源,打分时算一个证人。空串 =
     # 用源名(每家自成一家)。值写运营方名(threatfox / urlhaus 写
     # "abuse.ch")或另一个已登记的源名(netapi_domains 写 "netapi")。
