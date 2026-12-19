@@ -76,7 +76,7 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
         timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
     assert.equal(rr.status, 0, rr.stderr);
     // #1177:钉随真仓 README 现值走(2026-12-12 #1069 起随加源同票 bump)
-    assert.ok(fs.readFileSync(path.join(root, "assets", "diagrams", "pipeline.svg"), "utf8").includes("84 public sources"),  // #1451 loldrivers 接入 83→84(#1448 spamdomains 接入 82→83(#1355 sapics_user_country 接入 81→82(#1178 jp_mobile_carriers 接入 80→81(#1350 offensive_agency 接入 79→80
+    assert.ok(fs.readFileSync(path.join(root, "assets", "diagrams", "pipeline.svg"), "utf8").includes("85 public sources"),  // #1449 phishunt 接入 84→85(#1451 loldrivers 接入 83→84(#1448 spamdomains 接入 82→83(#1355 sapics_user_country 接入 81→82(#1178 jp_mobile_carriers 接入 80→81(#1350 offensive_agency 接入 79→80
       "重出后的示意图吃新派生数");
     const runFix = () => spawnSync("python3", [path.join(REPO, "scripts", "check_source_counts.py"), "--fix", "--root", root],
       { encoding: "utf8", timeout: 120_000, maxBuffer: 32 * 1024 * 1024 });

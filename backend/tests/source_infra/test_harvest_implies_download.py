@@ -107,10 +107,11 @@ EXEMPT: dict[str, str] = {
         "#1164 的可覆写 validate_content(本源覆写活性探针:首条非空行过 "
         "normalize_domain),#1281 收口,没有自己的暂存-确认 download()"
     ),
-    "spamdomains": (
-        "纯文本行表(一行一个域名);走基类默认 download(),内容守卫走 "
-        "#1164 的可覆写 validate_content(本源覆写活性探针:首条非空行过 "
-        "normalize_domain),#1281 收口,没有自己的暂存-确认 download()"
+    "phishunt": (
+        "明文行表(每行一个完整 URL);走基类默认 download(),内容守卫走"
+        " #1164 的可覆写 validate_content(本源覆写形状校验:扫到第一条"
+        "过 normalize_url 的行就过),#1449 接入,没有自己的暂存-确认 "
+        "download()"
     ),
     "loldrivers": (
         "CSV 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
