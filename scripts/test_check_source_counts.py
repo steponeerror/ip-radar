@@ -488,35 +488,62 @@ def test_scan_en_noun_modifier_intel_and_data(tmp_path):
             and all("通扫" in e and f"文档写 {wrong}" in e for e in errs)), errs
 
 
-def test_scan_doc_repo_whitelist_penetration(tmp_path):
+@pytest.mark.parametrize("whitelisted", list(csc.SCAN_DOC_REPO_INCLUDE))
+def test_scan_doc_repo_whitelist_penetration(tmp_path, whitelisted):
     """#1418 缺口二:嵌套文档仓 docs/ 整目录排除保留,但两份现值文档
-    (docs/CODEMAP.md 与 docs/tech-debt-index.md)经显式路径白名单穿透入闸;
+    (docs/CODEMAP.md 与 docs/tech-debt-index.md)经显式路径白名单穿透入闸
+    (#1428 评审 P2-5 起按 SCAN_DOC_REPO_INCLUDE 参数化,两条路径都钉);
     docs 其余(历史报告/评审,数字随当时纪元冻结)照旧排除。"""
+    # 白名单只收 docs/ 顶层文件:scan_repo 在 rel_dir == "docs" 时剪光子目录,
+    # 路径若写成子目录文件会被静默挡在扫描面外,这条断言钉住约束(#1428 评审 P2-5)
+    assert "/" not in whitelisted.removeprefix("docs/"), whitelisted
     root = _fixture_root(tmp_path)
     c = _fixture_counts(root)
     docs = root / "docs"
     docs.mkdir()
-    codemap = docs / "CODEMAP.md"
-    base = csc.scan_repo(root, c)[1]["hits"]
-    # 白名单文件:写对 = 绿且确实命中(不是靠排除而绿)
-    codemap.write_text(f"后端聚合 {c['public_total']} 个公开情报源。\n", encoding="utf-8")
+    # 白名单全部先落对数件(#1428 评审 P2-4 起 docs 在场而白名单缺席会判红):
+    # 被参数化的那份后面逐场景覆写,其余保持对数
+    for rel in csc.SCAN_DOC_REPO_INCLUDE:
+        (docs / rel.removeprefix("docs/")).write_text(
+            f"后端聚合 {c['public_total']} 个公开情报源。\n", encoding="utf-8")
+    whitelisted_doc = docs / whitelisted.removeprefix("docs/")
+    base = csc.scan_repo(root, c)[1]["hits"]   # 两份白名单都在场且对数,无错
+    n_docs = len(csc.SCAN_DOC_REPO_INCLUDE)
+    # 白名单文件:写对 = 绿且确实命中(不是靠排除而绿),穿透计数可见
     errs, stats = csc.scan_repo(root, c)
     assert errs == [], errs
-    assert stats["hits"] == base + 1
+    assert stats["hits"] == base
+    assert stats["doc_repo_penetrated"] == n_docs   # #1428 评审 P2-4:穿透计数可见
     # 白名单文件:写错 = 红,带 file:line 前缀
     wrong = max(c["public_total"], len(c["registered"])) + 1
-    codemap.write_text(f"后端聚合 {wrong} 个公开情报源。\n", encoding="utf-8")
+    whitelisted_doc.write_text(f"后端聚合 {wrong} 个公开情报源。\n", encoding="utf-8")
     errs, _stats = csc.scan_repo(root, c)
-    assert (len(errs) == 1 and errs[0].startswith("docs/CODEMAP.md:1:")
+    assert (len(errs) == 1 and errs[0].startswith(f"{whitelisted}:1:")
             and f"文档写 {wrong}" in errs[0]), errs
     # docs 子目录(历史报告)照旧排除:写错数也不红、不计数(白名单文件先改回对数)
-    codemap.write_text(f"后端聚合 {c['public_total']} 个公开情报源。\n", encoding="utf-8")
+    whitelisted_doc.write_text(f"后端聚合 {c['public_total']} 个公开情报源。\n", encoding="utf-8")
     sub = docs / "reports"
     sub.mkdir()
     (sub / "old.md").write_text(f"当时共 {wrong} 个公开情报源。\n", encoding="utf-8")
     errs, stats = csc.scan_repo(root, c)
-    # hits = base + 1:多出的那 1 处是白名单 CODEMAP 自己的对数命中,子目录历史件没计入
-    assert errs == [] and stats["hits"] == base + 1, (errs, stats["hits"])
+    # 子目录历史件写错数不红不计数;穿透计数 = 白名单总份数
+    assert errs == [] and stats["hits"] == base, (errs, stats["hits"])
+    assert stats["doc_repo_penetrated"] == n_docs
+
+
+def test_scan_doc_repo_include_missing_file_red(tmp_path):
+    """#1428 评审 P2-4:主检出场景(docs 在场)白名单文件缺席 = 比对面悄悄
+    收缩,判红报「白名单文件缺失」;CI 与工作树没有 docs 目录,不触发。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    # 没有 docs 目录(CI / 工作树):不红
+    assert csc.scan_repo(root, c)[0] == []
+    # docs 在场但白名单文件缺席:红,报白名单文件缺失
+    (root / "docs").mkdir()
+    errs, stats = csc.scan_repo(root, c)
+    assert (len(errs) == len(csc.SCAN_DOC_REPO_INCLUDE)
+            and all("白名单文件缺失" in e for e in errs)), errs
+    assert stats["doc_repo_penetrated"] == 0   # 缺档时 N=0 看得见
 
 
 def test_exception_table_hygiene(monkeypatch):

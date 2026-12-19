@@ -678,7 +678,8 @@ BROAD_ZH = re.compile(
     # 「纯本地」一档(#1410,2026-12-19):盘点件 survey-docs-repo.md §4.1 发现的句式盲区
     # ——「N 个纯本地情报源」旧正则零命中 = 该句一直静默脱靶(宁少算不许脱靶面静默,
     # 同 #883 修批 P1-1 判例)。docs/CODEMAP.md 在嵌套文档仓、被 SCAN_EXCLUDE_PATHS 整目录
-    # 排除,不在本闸扫描面,本次只补主仓受管面的句式;英文侧缺口另见 #1418。
+    # 排除,本次只补主仓受管面的句式(#1418 起 docs/CODEMAP.md 与 docs/tech-debt-index.md
+    # 经 SCAN_DOC_REPO_INCLUDE 穿透入扫描面,见上);英文侧缺口另见 #1418。
 # 近似数前缀(~ / 约 / approximately 直贴数字)不算命中:
 APPROX_PREFIX = re.compile(r"(?:~|约|approximately)\s*$")
 
@@ -819,13 +820,22 @@ def exception_table_problems() -> list[str]:
 def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[str], dict]:
     """通扫层:--root 下按后缀收受管文本文件,「N sources/feeds / N 个源」字面量的
     数字必须 ∈ 登记表派生集合;近似数与例外表命中放行。返回 (错误列表, 统计)。
-    统计键:scanned/skipped_big/skipped_binary/excepted_files/hits/ok/approx。
+    统计键:scanned/skipped_big/skipped_binary/excepted_files/hits/ok/approx/
+    doc_repo_penetrated(文档仓穿透扫到的白名单文件数,缺档=0 可见)。
     verbose=True 时逐条命中打印到 stdout(归类 ok/approx/BAD),供人工对账。"""
     allowed = {counts["public_total"], len(counts["registered"]),
                counts["keyed"], counts["keyless_public"], len(counts["key_envs"])}
     errors: list[str] = []
     stats = {"scanned": 0, "skipped_big": 0, "skipped_binary": 0, "unreadable": 0,
-             "excepted_files": 0, "excised": 0, "hits": 0, "ok": 0, "approx": 0}
+             "excepted_files": 0, "excised": 0, "hits": 0, "ok": 0, "approx": 0,
+             "doc_repo_penetrated": 0}
+    # 文档仓穿透可见性(#1428 评审 P2-4):主检出场景(docs 在场)白名单文件缺席 =
+    # 比对面悄悄收缩 = 红(CI 与工作树没有 docs 目录,不触发);缺档时 GREEN 行的
+    # 穿透计数 N=0 照样看得见,不再静默。
+    if (root / "docs").is_dir():
+        for rel in SCAN_DOC_REPO_INCLUDE:
+            if not (root / rel).is_file():
+                errors.append(f"{rel}: 白名单文件缺失(文档仓穿透比对面收缩须同步改本闸)")
     phrase_res = {rel: [(re.compile(pat), reason) for pat, reason in entries]
                   for rel, entries in SCAN_PHRASE_EXCEPTIONS.items()}
     for dirpath, dirnames, filenames in os.walk(root):
@@ -852,6 +862,8 @@ def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[
             rel = f"{rel_dir}/{fn}" if rel_dir else fn
             if rel.startswith("docs/") and rel not in SCAN_DOC_REPO_INCLUDE:
                 continue   # 文档仓整目录排除,只放行穿透白名单(#1418)
+            if rel in SCAN_DOC_REPO_INCLUDE:
+                stats["doc_repo_penetrated"] += 1
             suffix = p.suffix.lower()
             if suffix not in SCAN_SUFFIXES:
                 if suffix:
@@ -944,7 +956,8 @@ def _report(root: Path, counts: dict, pub_total: int,
           f" / 超大跳过 {scan_stats['skipped_big']} / 非文本跳过"
           f" {scan_stats['skipped_binary']} / 读不了 {scan_stats['unreadable']}),"
           f"说法级例外剔掉 {scan_stats['excised']} 处,源数字面量 {scan_stats['hits']} 处"
-          f"(合规 {scan_stats['ok']} / 近似 {scan_stats['approx']})")
+          f"(合规 {scan_stats['ok']} / 近似 {scan_stats['approx']}),"
+          f"文档仓穿透 {scan_stats['doc_repo_penetrated']} 份")
     return 0
 
 
