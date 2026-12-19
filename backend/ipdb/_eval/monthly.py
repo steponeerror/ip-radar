@@ -1123,6 +1123,10 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
     lines.append(f"对账:{'、'.join(parts)}。")
 
     cells = (verdict or {}).get("cells") or {}
+    # 对账不完整批样本与 cells 并列(#1442 回修 P1-1):只剩不完整批
+    # 样本的格不算「等人手样本」——样本在,只是不进对照表,月报这一面
+    # 要和读数件、CHANGELOG 说法一致。
+    inc_cells = (verdict or {}).get("incomplete_cells") or {}
     # 表 1: 键证据读数(10 列 = scorecard_text 的 9 列 + 人手核对列;
     # 脚注落点 ① 总则 / ③ 同运营方常在,② 良性有数才标,⑤ 主格有
     # 人手样本才标;#1425 伴随事实:试核批有行而主格零样本 → 等人手样本)
@@ -1134,6 +1138,9 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
         if name in cells:
             human = (f"{cells[name]['n']} 抽,"
                      f"{cells[name]['malicious']} 判恶意")
+        elif name in inc_cells:
+            human = (f"对账不完整批 {inc_cells[name]['n']} 抽"
+                     "(不进对照表)")
         else:
             human = "等人手样本"  # 主格零样本:人手样本未到,不冒充读数
         marks = "①③"
@@ -1157,7 +1164,7 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
               "| 格 | 抽样 | 判恶意 | 判良性 | 存疑(其中无出处) "
               "| 判恶意比例 | 95% 区间 | 判良性比例 | 可核率 | 分类对 |",
               "|---|---|---|---|---|---|---|---|---|---|"]
-    if not cells:
+    if not cells and not inc_cells:
         lines.append("| 等人手样本 | — | — | — | — | — | — | — | — | — |")
     else:
         for name, c in cells.items():
@@ -1194,6 +1201,17 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
     for name, c in pilot_cells.items():
         lines.append(f"| 试核批(不入主读数):{name} | {c['n']} "
                      "| — | — | — | — | — | — | — | — |")
+    # 对账不完整批样本单列留档(#1440):不进主格、不进对照表,但
+    # 月报要看得见,不静默丢证据(设计稿 §3.1「照常出数但不进对照表」)
+    for name, c in ((verdict or {}).get("incomplete_cells") or {}).items():
+        lines.append(f"| 对账不完整批(不进对照表):{name} | {c['n']} "
+                     "| — | — | — | — | — | — | — | — |")
+    # index_reconcile 为 None 的非试核行按完整计(#1442 回修 P2-3),
+    # 但要在月报面给计数,不许无声混进主格(无证据即无话)。
+    if (verdict or {}).get("default_complete_rows"):
+        lines.append(
+            f"其中 {verdict['default_complete_rows']} 行无对账状态,"
+            "按完整计。")
     lines.append(
         "可核率 = 抽样里不是「核不了(无出处)」的占比,按上界读"
         "——有出处不等于核得上(E0 的 10 条带链接样本只核上 4 条)。")
@@ -1213,9 +1231,13 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
             # 比例 null 写「—」(任务书 §4.3 表 3;与百分数格的「没量」分立)
             ratio = ("— / —" if lo is None or off is None
                      else f"{lo:.1%} / {off:.1%}")
-            word = ("不完整" if rd.get("incomplete")
-                    else _RECONCILE_WORDS.get(
-                        rd.get("reconcile"), str(rd.get("reconcile"))))
+            # 对账列与表 1 同源:查同轮记分卡 sources 段(#1440,终审
+            # §2.3 第 2 条;去源对比产物只做两方对账
+            # collect_pool(recount_raw=False),原始文件比索引多的不完整
+            # 它看不出来——设计稿 §1.3 规矩 3 以同轮记分卡为准,同一份
+            # 月报表 1 与表 3 不许说法相反)。
+            word = _RECONCILE_WORDS.get(
+                _src_reconcile(scorecard, src), "—")
             marks = "①③"
             if src == "tweetfeed" and kind in ("domain", "url"):
                 marks += "▲"
@@ -1267,9 +1289,20 @@ def render_keyed_r_compare(verdict, declared_r, n_monthly_rounds):
     决策 5 搬到键上,Q32):K1 同格确认恶意 ≥ 100;K2 有键读数的月轮
     ≥ 3;K3 确认恶意 ≥ 20 且声明 r 落实测 95% 区间外、差超过 0.2。
     三条都到写「建议重看声明 r:只报数、由人判」(GATE_NOTE 口径),
-    哪条没到写哪条;K3 只报数、不淘汰。"""
+    哪条没到写哪条;K3 只报数、不淘汰。K3 没到的原因分开写(#1440):
+    确认恶意不足 20 条、源没有声明 r、区间没量都写「没比」;
+    真比了在区间内(或差不超过 0.2)才写比过。对账不完整批次的样本
+    在读数件里就不进 cells(#1440,key_verdicts.readout 单列
+    incomplete_cells),本表照设计稿 §3.1「不完整的读数不进任何
+    对照表」天然看不到它们。"""
     cells = (verdict or {}).get("cells") or {}
     if not cells:
+        # 只剩不完整批样本的格不算等人手样本(#1442 回修 P1-1):样本在,
+        # 只是不进对照表,读数件已单列,这里照实说。
+        inc_cells = ((verdict or {}).get("incomplete_cells") or {})
+        if inc_cells:
+            return ["声明 r 对照:未校准;主格无完整批样本(对账不完整批 "
+                    f"{len(inc_cells)} 格已单列,不进对照表)。"]
         return ["声明 r 对照:未校准;等人手样本(两层:键型合并层只报数)。"]
     from .key_verdicts import clopper_pearson
 
@@ -1308,11 +1341,17 @@ def render_keyed_r_compare(verdict, declared_r, n_monthly_rounds):
             unmet.append(f"样本不足(确认恶意 {mal}/100)")
         if n_monthly_rounds < 3:
             unmet.append(f"月轮不足(有键读数的月轮 {n_monthly_rounds}/3)")
-        k3 = (mal >= 20 and r is not None and lo is not None
-              and hi is not None
-              and (r < lo - 0.2 or r > hi + 0.2))
-        if not k3:
-            unmet.append("区间内或差不超过 0.2")
+        # K3 没到有几种原因,各写各的(#1440,终审 §2.3 第 5 条:
+        # 「没比就不许说比过」——确认恶意不足、源没声明 r 都没比过,
+        # 旧文案一律写「区间内或差不超过 0.2」冒充比过,无证据即无话)。
+        if mal < 20:
+            unmet.append("确认恶意不足 20 条,声明 r 没比")
+        elif r is None:
+            unmet.append("该源没有声明 r,没比")
+        elif lo is None or hi is None:
+            unmet.append("区间没量,声明 r 没比")
+        elif not (r < lo - 0.2 or r > hi + 0.2):
+            unmet.append("比了:在区间内或差不超过 0.2")
         gate = (";".join(unmet) if unmet else
                 "建议重看声明 r:只报数、由人判,系统不自动调任何权重")
         lines.append(
