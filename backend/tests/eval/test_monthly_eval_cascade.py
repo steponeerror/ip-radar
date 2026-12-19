@@ -1517,7 +1517,7 @@ def test_same_start_collision_no_ticket_counts_stay_artifact(tmp_path):
     assert "[same-start-audit] 已开" not in out and "needs-triage" not in out, out
 
 
-# ── #1416 E3:keyed-evidence 腿(键证据三件;非 LEG_ORDER 多步腿,接线同
+# ── #1416 E3:keyed-evidence 腿(域名 / 网址 / 文件哈希的证据三件;非 LEG_ORDER 多步腿,接线同
 #    same-start-audit 四处 + 入报告族)────────────────────────────
 
 def test_keyed_evidence_leg_green_artifacts_and_leg_status(tmp_path):
@@ -1559,7 +1559,7 @@ def test_keyed_evidence_red_cascades_nonzero(tmp_path):
     repo = _make_repo(tmp_path)
     stubs = _make_stubs(tmp_path)
     rc, out = _run_monthly(repo, stubs, tmp_path, keyed_evidence_mode="2")
-    assert rc == 2, f"键证据腿红须外显自身 rc(2),实得 {rc}\n{out}"
+    assert rc == 2, f"域名 / 网址 / 文件哈希的证据腿红须外显自身 rc(2),实得 {rc}\n{out}"
     assert "!! keyed-evidence 腿 rc=2" in out, "红态行缺席\n" + out
     assert "==> readout:" in out, "keyed-evidence 红中止了 readout\n" + out
     assert "完成" in out, out

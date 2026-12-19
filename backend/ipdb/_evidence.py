@@ -23,7 +23,8 @@ SCALAR_SLOTS = frozenset({"country_code", "asn", "as_name", "ip_range", "city",
                          "as_org", "abuse_contact", "org_name"})  # as_org: ASN→组织级名称,caida_asorg 查询期 join(b/asorg-anycast 2026-10-10;as_domain 单源占位同例); abuse_contact: 类 3 所有权与联系,rir_abuse 单源占位同 as_org 例(2026-10-18); org_name: 注册组织名,rir_abuse(2026-10-18)+ rir_org(#949 票 2)双证人,as_org=路由层组织/org_name=注册层组织
 RICH_SLOTS = frozenset({"native_categories", "comment", "tags", "reporter_count", "last_seen"})
 ASSET_SLOTS = frozenset({"is_proxy", "is_hosting", "is_tor", "is_vpn", "carrier",
-                         "service", "as_domain", "is_anycast", "is_mobile"})  # service: public-infra role (dns/ntp/...) — string, like carrier; as_domain: registrar domain (ipinfo_lite); is_anycast: 任播槽,anycast_census 单源(b/asorg-anycast 2026-10-10,NEEDS anycast 行;bgp.tools 复活后双源投票); is_mobile: 移动运营商网段槽,jp_mobile_carriers 单源(#1178,2026-12-18;接前是 SM-F1 幻影轴,无生产者)
+                         "service", "as_domain", "is_anycast", "is_mobile",
+                         "domain_reg_date"})  # service: public-infra role (dns/ntp/...) — string, like carrier; as_domain: registrar domain (ipinfo_lite); is_anycast: 任播槽,anycast_census 单源(b/asorg-anycast 2026-10-10,NEEDS anycast 行;bgp.tools 复活后双源投票); is_mobile: 移动运营商网段槽,jp_mobile_carriers 单源(#1178,2026-12-18;接前是 SM-F1 幻影轴,无生产者); domain_reg_date: 域名注册日槽(ISO 日期字符串 YYYY-MM-DD),头注「双源才加槽」的例外同 is_anycast/is_mobile 单源先例——裁决 Q4(2026-12-19,design.md §7)明说「做成属性:新属性槽」,首产者 smet_nrd(#1447 PR C),键路(域名)首个只出属性源即靠它过哨兵
 CANONICAL_SLOTS = SCALAR_SLOTS | RICH_SLOTS | ASSET_SLOTS
 ALL_KNOWN = CORE_FIELDS | CANONICAL_SLOTS
 
@@ -65,6 +66,7 @@ class Evidence:
     carrier: Optional[str] = None
     service: Optional[str] = None     # public-infra role (dns/ntp/...) — string asset slot
     as_domain: Optional[str] = None   # registrar domain (ASSET_SLOTS contract)
+    domain_reg_date: Optional[str] = None  # 域名注册日,ISO 日期 YYYY-MM-DD(裁决 Q4/待人裁 2:日期字符串,不要布尔——布尔要先定「几天算新」且源停更即失真;日期是事实陈述,停更后仍正确)
     # ── per-asset native labels (serialized as the internal _native_types key) ──
     native_types: dict = field(default_factory=dict)
     # ── open bag (long tail, lossless) ──

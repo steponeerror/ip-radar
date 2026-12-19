@@ -334,7 +334,7 @@ def test_readout_without_leg_status_file_omits_section(tmp_path):
     assert "腿级状态" not in md.read_text(encoding="utf-8")
 
 
-# ── #1416 E3:--not-before 接线 + 月报「键证据」节 ─────────────────
+# ── #1416 E3:--not-before 接线 + 月报「域名 / 网址 / 文件哈希的证据」节 ─────────────────
 
 def _keyed_model(root: Path, *, run_id="20250101T000000Z") -> Path:
     d = root / "model"
@@ -358,7 +358,7 @@ def _keyed_model(root: Path, *, run_id="20250101T000000Z") -> Path:
 
 
 def test_readout_keyed_section_rendered_without_not_before(tmp_path):
-    """手工跑不带 --not-before → 取最新一组键证据件,月报出「键证据」节,
+    """手工跑不带 --not-before → 取最新一组域名 / 网址 / 文件哈希的证据件,月报出「域名 / 网址 / 文件哈希的证据」节,
     记分卡表带 IP 占比列。"""
     assets, kdir, rep = tmp_path / "assets", tmp_path / "keysets", tmp_path / "rep"
     _keyed_model(rep)
@@ -366,13 +366,13 @@ def test_readout_keyed_section_rendered_without_not_before(tmp_path):
     md, _items, _ro = run_readout(reg, rep, assets_dir=assets,
                                   keysets_dir=kdir, run_seed=1, run_id="r1")
     text = md.read_text(encoding="utf-8")
-    assert "## 键证据(域名 / 网址 / 文件哈希)" in text
+    assert "## 域名 / 网址 / 文件哈希的证据" in text
     assert "| source | θ 档 | 冗余度% | 90d 均分 | IP 占比 | provenance |" in text
     assert "| src_a |" in text and "22.7%" in text
 
 
 def test_readout_not_before_stale_artifacts_sentinel(tmp_path):
-    """月轮带 not_before(本轮起点),键证据件是上一轮的(mtime 更早)
+    """月轮带 not_before(本轮起点),域名 / 网址 / 文件哈希的证据件是上一轮的(mtime 更早)
     → 哨兵行「没有本轮新写的成套产物」,月报其余节照常,rc 不报错。"""
     import os
     assets, kdir, rep = tmp_path / "assets", tmp_path / "keysets", tmp_path / "rep"
@@ -384,7 +384,7 @@ def test_readout_not_before_stale_artifacts_sentinel(tmp_path):
                                   keysets_dir=kdir, run_seed=1, run_id="r1",
                                   not_before=2_000_000_000)
     text = md.read_text(encoding="utf-8")
-    assert "本轮键证据腿没出件(没有本轮新写的成套产物)" in text
+    assert "本轮域名 / 网址 / 文件哈希的证据腿没出件(没有本轮新写的成套产物)" in text
     assert "## 诊断层统计" in text          # 其余节照常
     # 记分卡表仍在,IP 占比(第 5 格)全列「—」
     row = [ln for ln in text.splitlines() if ln.startswith("| src_a |")][0]
@@ -402,12 +402,12 @@ def test_readout_mtime_equal_not_before_is_stale(tmp_path):
     reg = _FakeRegistry(_build_sources(tmp_path))
     md, _i, _ro = run_readout(reg, rep, assets_dir=assets, keysets_dir=kdir,
                               run_seed=1, run_id="r1", not_before=1_795_000_000)
-    assert "本轮键证据腿没出件(没有本轮新写的成套产物)" in md.read_text()
+    assert "本轮域名 / 网址 / 文件哈希的证据腿没出件(没有本轮新写的成套产物)" in md.read_text()
 
 
 def test_readout_keyed_leg_red_sentinel_from_leg_status(tmp_path):
     """触发①:腿级状态件里 keyed-evidence rc 非 0 且带 not_before →
-    哨兵写「键证据腿 rc 非 0」;不带 not_before(手工跑)不看这条。"""
+    哨兵写「域名 / 网址 / 文件哈希的证据腿 rc 非 0」;不带 not_before(手工跑)不看这条。"""
     assets, kdir, rep = tmp_path / "assets", tmp_path / "keysets", tmp_path / "rep"
     _keyed_model(rep)
     (rep / "leg-status-x.json").write_text(json.dumps({
@@ -417,17 +417,17 @@ def test_readout_keyed_leg_red_sentinel_from_leg_status(tmp_path):
     reg = _FakeRegistry(_build_sources(tmp_path))
     md, _i, _ro = run_readout(reg, rep, assets_dir=assets, keysets_dir=kdir,
                               run_seed=1, run_id="r1", not_before=1)
-    assert "本轮键证据腿没出件(键证据腿 rc 非 0(rc2))" in md.read_text()
+    assert "本轮域名 / 网址 / 文件哈希的证据腿没出件(域名 / 网址 / 文件哈希的证据腿 rc 非 0(rc2))" in md.read_text()
 
 
 def test_readout_missing_keyed_artifacts_sentinel(tmp_path):
-    """零键证据件(首轮/腿没跑)→ 哨兵「没有本轮新写的成套产物」,
+    """零域名 / 网址 / 文件哈希的证据件(首轮/腿没跑)→ 哨兵「没有本轮新写的成套产物」,
     IP 占比全列「—」。"""
     assets, kdir, rep = tmp_path / "assets", tmp_path / "keysets", tmp_path / "rep"
     reg = _FakeRegistry(_build_sources(tmp_path))
     md, _i, _ro = run_readout(reg, rep, assets_dir=assets, keysets_dir=kdir,
                               run_seed=1, run_id="r1", not_before=1)
     text = md.read_text(encoding="utf-8")
-    assert "本轮键证据腿没出件" in text
+    assert "本轮域名 / 网址 / 文件哈希的证据腿没出件" in text
     rows = [ln for ln in text.splitlines() if ln.startswith("| src_a |")]
     assert rows and [c.strip() for c in rows[0].strip("|").split("|")][4] == "—"

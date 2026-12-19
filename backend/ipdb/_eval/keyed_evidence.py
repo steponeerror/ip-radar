@@ -1,7 +1,7 @@
-"""键证据读数(#1012,E0 --keyed-overlap / E1 --keyed-scorecard)。
+"""域名 / 网址 / 文件哈希的证据读数(#1012,E0 --keyed-overlap / E1 --keyed-scorecard)。
 
 读数口径(设计稿 v1.1 §3 定死的三条规矩,2026-12-12 任务书原样照做):
-- 键集类读数(键数/重合/独占/良性清单命中)只读每源证据索引
+- 键集类读数(条目数/重合/独占/良性清单命中)只读每源证据索引
   (`<数据文件名>.strkeys.lmdb.<纪元>`,#678 B2),不跑融合、不调
   Registry.lookup_key —— 不用装载全池、对数据目录纯只读、评估读数
   不与生产打分(_merge/_logodds/_hash_conclusion)绑在一起;
@@ -63,7 +63,7 @@ def same_operator_groups() -> tuple[tuple[str, ...], ...]:
 # 是 #1069 立项时所有者已裁的。
 SAME_OPERATOR_META = {
     ("threatfox", "urlhaus"):
-        "键这一侧已裁(#1059,源类声明 abuse.ch,打分算一个证人);"
+        "域名 / 网址 / 文件哈希这一侧已裁(#1059,源类声明 abuse.ch,打分算一个证人);"
         "IP 一侧和印证增益已裁(#1030 Q3,2026-12-18):读生产 "
         "corroborated 旗,按 publisher 归并",
     ("netapi", "netapi_domains"):
@@ -76,12 +76,12 @@ _SUFFIX_MATCH_LISTS = ("bank", "security_vendor_blog", "tranco")
 # 加源门怎么用这个数,一句话固定文案(§3.12;技能文档 discover-intel-sources
 # 的更新归主会话,本票让命令输出自己把这件事说清)。
 GATE_NOTE = (
-    "键重合只报数、不按重合淘汰。带键源池子很小,任何候选的独占率都会接近 "
-    "100%;加源门里「独占 ≥50% 才算有价值」那条线是照 IP 池定的,对键没有"
-    "依据。带键候选照旧记 FLAG,由人判。")
+    "条目重合只报数、不按重合淘汰。带证据索引的源池子很小,任何候选的独占率都会接近 "
+    "100%;加源门里「独占 ≥50% 才算有价值」那条线是照 IP 池定的,对这些条目没有"
+    "依据。带域名 / 网址 / 文件哈希的候选照旧记 FLAG,由人判。")
 
 _NO_TRUTH_NOTE = (
-    "没有真值,这些读数不说明对不对;键证据用的可靠度是给 IP 证据定的,"
+    "没有真值,这些读数不说明对不对;域名 / 网址 / 文件哈希的证据用的可靠度是给 IP 证据定的,"
     "照搬、未校准(设计稿 §4.4)。")
 
 # 良性清单九份(设计稿第 8 节点名;短名 → 包内清单名,一字不差;
@@ -115,8 +115,8 @@ class NoKeyStore(RuntimeError):
 
 
 def kind_of(canonical: str) -> str:
-    """规范键 → 键型:含 :// 是网址;md5:/sha1:/sha256:/sha512: 前缀是
-    对应算法;其余按域名。所有读数按键型分开,不跨型合并。"""
+    """规范键 → 类型:含 :// 是网址;md5:/sha1:/sha256:/sha512: 前缀是
+    对应算法;其余按域名。所有读数按类型分开,不跨型合并。"""
     if "://" in canonical:
         return "url"
     for algo in ("md5", "sha1", "sha256", "sha512"):
@@ -226,8 +226,8 @@ def recount_raw_rows(src):
 
 
 def _ip_keys_of(src) -> int | None:
-    """IP 库不同 IP 的键数(同一 IP 多行合一;E1 #1402 第 4 条,E3
-    「IP 占比」分母按键数,Q19):读 IP 库 <数据文件名>.lmdb 的 .count
+    """IP 库不同 IP 的条目数(同一 IP 多行合一;E1 #1402 第 4 条,E3
+    「IP 占比」分母按条目数,Q19):读 IP 库 <数据文件名>.lmdb 的 .count
     文件(v4 族,`_lmdb.count_path` 与证据索引 .count 同一套帮手,不
     自己拼)加上 `.v6.lmdb` 的 .count(v6 属性缺省按 0 计)。
     源类声明 `ip_rows = False`(#1071,netapi_domains)记 0——那是
@@ -255,7 +255,7 @@ def _ip_keys_of(src) -> int | None:
 
 
 def collect_pool(sources, *, recount_raw=True) -> list[dict]:
-    """逐带键源读证据索引 + 对账,返回 state 列表(按源名排序)。
+    """逐个带证据索引的源读证据索引 + 对账,返回 state 列表(按源名排序)。
 
     reconcile 五状态(§3.1 表,别造新词):complete / incomplete /
     raw_missing / no_index / unreadable。no_index / unreadable 的读数
@@ -350,7 +350,7 @@ def collect_pool(sources, *, recount_raw=True) -> list[dict]:
 
 
 def _kinds_of(agg: dict) -> dict:
-    """规范键聚合 → {键型: {键: 聚合}}。"""
+    """规范键聚合 → {类型: {键: 聚合}}。"""
     kinds: dict = {}
     for canonical, a in agg.items():
         kinds.setdefault(kind_of(canonical), {})[canonical] = a
@@ -469,8 +469,8 @@ def _host_lists_verdict(host: str, entries: dict):
 
 
 def benign_for_keys(kind: str, keys, lists) -> dict | None:
-    """一个「源 × 键型」的良性清单读数。lists = load_benign_lists 结果
-    (error 时整块 null,不冒充 0)。哈希键永远是精确相等,via_parent
+    """一个「源 × 类型」的良性清单读数。lists = load_benign_lists 结果
+    (error 时整块 null,不冒充 0)。文件哈希条目永远是精确相等,via_parent
     恒 0。hits_via_parent(P1-7 主会话裁决 2026-12-12):只记走后缀
     比法的清单(_SUFFIX_MATCH_LISTS,键按字母序),逐份写「多少个查询
     对象是经父级后缀命中这份清单的」,缺清单记 None——跨清单
@@ -558,7 +558,7 @@ def _pctiles(values, n):
 
 def first_seen_days(agg: dict, now: float) -> dict:
     """每键取最早首见,age_days = (now - ts) / 86400(过去为正;将来为负
-    照留)。n = 算进来的键数;unparsed = 首见解析不了的键数(不抛)。"""
+    照留)。n = 算进来的条目数;unparsed = 首见解析不了的条目数(不抛)。"""
     ages = []
     unparsed = 0
     for a in agg.values():
@@ -572,7 +572,7 @@ def first_seen_days(agg: dict, now: float) -> dict:
 
 
 def first_listed(states, kinds_accused, now: float) -> list:
-    """谁先列出(§3.6 第二件):每键型每对有共有指控键的源,比各自名下
+    """谁先列出(§3.6 第二件):每类型每对有共有指控键的源,比各自名下
     最早首见;delta = (A 首 - B 首)/86400 天,负数 = A 更早。"""
     by_src = {s["source"]: s for s in states}   # P2-7:字典查找,不在
     out = []                                    # 内层循环线性扫 states
@@ -619,8 +619,8 @@ def _ts_of(by_src, source_name: str, kind: str, key: str):
 
 
 def _operators_for_kind(names, kinds_accused, kind: str) -> list:
-    """本键型的运营方出表名单(P1-2 主会话裁决 2026-12-12):同一组
-    只有 ≥2 个成员在当前池且在该键型下有指控数据时,才用 a+b 合并名
+    """本类型的运营方出表名单(P1-2 主会话裁决 2026-12-12):同一组
+    只有 ≥2 个成员在当前池且在该类型下有指控数据时,才用 a+b 合并名
     出表;只有单个成员有数据时(例如 netapi 是纯 IP 源、没有证据索引,
     将来 netapi_domains 单独在池),按该源自己的名字出表,不冠合并名、
     行内也不写同运营方备注。脚注③仍列全表规则与各自裁决状态。"""
@@ -647,7 +647,7 @@ def _pair_stats(shared: int, n_a: int, n_b: int) -> dict:
 
 
 def _top_hosts(keys) -> list:
-    """网址键主机前三名([主机, 键数],键数降序、同数按主机名)。"""
+    """网址条目主机前三名([主机, 条目数],条目数降序、同数按主机名)。"""
     counts: dict = {}
     for k in keys:
         host, _early = _revindex.host_of("url", k)
@@ -679,9 +679,9 @@ def build_scorecard(states, *, now, benign=None,
         for kind in KIND_ORDER:
             keys = kinds_keys[s["source"]].get(kind)
             if not keys:
-                continue      # 该键型一个键都没有就不出这一行
+                continue      # 该类型一个键都没有就不出这一行
             accused = kinds_accused[s["source"]][kind]
-            # 重合对只列「两边都有这个键型的键」的源(§3.3);相交为 0
+            # 重合对只列「两边都有这个类型的键」的源(§3.3);相交为 0
             # 的也对也列(显式 0 ≠ 没算)。
             others = [(o, kinds_accused[o].get(kind, set()))
                       for o in names
@@ -689,7 +689,7 @@ def build_scorecard(states, *, now, benign=None,
             overlap = []
             for o, oacc in sorted(others, key=lambda x: x[0]):   # P2-5:
                 shared = len(accused & oacc)                     # 显式按源名排
-                # 相交为 0 的对也列(显式 0 ≠ 没算);分母 = 双方指控键数
+                # 相交为 0 的对也列(显式 0 ≠ 没算);分母 = 双方指控条目数
                 # (P2-1:与 overlap_by_operator 同口径,指控 0 时比率
                 # 为 None,未来接入含非指控行的源两张表不分叉)。
                 st = _pair_stats(shared, len(accused), len(oacc))
@@ -699,10 +699,10 @@ def build_scorecard(states, *, now, benign=None,
                     "coefficient": st["coefficient"]})
             named_by_others = set().union(*[oacc for _o, oacc in others]) \
                 if others else set()
-            # 独占(§3.4):没有别的带键源指控的键;分母 = 该源该键型的
-            # 不同规范键数,不是行数也不是指控数。
+            # 独占(§3.4):没有别的带域名 / 网址 / 哈希的源指控的键;分母 = 该源该类型的
+            # 不同规范条目数,不是行数也不是指控数。
             exclusive_keys = len(keys - named_by_others)
-            # 归并后(P1-2:归并名单按本键型算,单员在池不冠合并名):
+            # 归并后(P1-2:归并名单按本类型算,单员在池不冠合并名):
             # 键没被「别的运营方」指控;池里只有本运营方一家 → 没有别的
             # 家,全量独占(1.0),不是 null(§3.4)。
             ops = operators_by_kind[kind]
@@ -732,7 +732,7 @@ def build_scorecard(states, *, now, benign=None,
                 row["top_hosts"] = _top_hosts(sorted(keys))
             else:
                 row["top_hosts"] = None
-            # 行内备注(P1-2):只有本源被冠了合并名(同组 ≥2 员在本键型
+            # 行内备注(P1-2):只有本源被冠了合并名(同组 ≥2 员在本类型
             # 有指控数据)才写「同运营方:…」;单员出表不写。
             note = ""
             if own_op != s["source"]:
@@ -809,13 +809,13 @@ def run_scorecard(registry, *, asof=None, benign_loader=None) -> dict:
     states = collect_pool(pool_sources(registry))
     if not any_readable_index(states):
         raise NoKeyStore(
-            "数据目录里没有找到任何带键源的证据索引(*.strkeys.lmdb.ptr)")
+            "数据目录里没有找到任何带证据索引的源(*.strkeys.lmdb.ptr)")
     benign = load_benign_lists(benign_loader)
     now = int(time.time()) if asof is None else asof
     return build_scorecard(states, now=now, benign=benign)
 
 
-# ── E0:候选文件键重合探针(§3.9)─────────────────────────────────
+# ── E0:候选文件条目重合探针(§3.9)─────────────────────────────────
 
 _WORD_SPLIT_RE = re.compile(r'[\s,;"\'|<>\[\]()]+')
 _CONTROL_MIN = CONTROL_MIN_HITS          # 18(20 个对照时的门槛)
@@ -891,7 +891,7 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
         for kind, acc in kinds_accused[s["source"]].items():
             pool_accused.setdefault(kind, set()).update(acc)
 
-    # 对照闸(在前;候选文件里没出现的键型不查对照)
+    # 对照闸(在前;候选文件里没出现的类型不查对照)
     no_control: list = []
     control_info: dict = {}
     for kind in KIND_ORDER:
@@ -908,7 +908,7 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
                               "required": required}
         if hits < required:
             raise ControlAbort(
-                "ABORT: control failed —— 键对照池命中不足,数据面没读对,"
+                "ABORT: control failed —— 对照样本命中不足,数据面没读对,"
                 "不出任何数字")
     kinds_out: dict = {}
     for kind in KIND_ORDER:
@@ -998,7 +998,7 @@ def _footnote_lines(caveats: dict) -> list:
         # #1439:版本串后补两句限定语(#678 详细设计 §4.4 验收样例),
         # 否则「urlhaus × 网址 良性清单命中 99.6%」会被读成误报率;
         # 与月报 render_keyed_footnotes 同函数出,两边逐字相同。
-        f2 += ("网址键命中良性清单,多数只是因为挂在公共托管平台"
+        f2 += ("网址条目命中良性清单,多数只是因为挂在公共托管平台"
                "(如 github.com、raw.githubusercontent.com)的主域名下;"
                "托管方是谁,不代表那个网址安全。")
         f2 += ("Tranco 榜单是 2025-01-15 的版本;榜单旧了会漏掉新的"
@@ -1027,7 +1027,7 @@ def _benign_hit_str(count, via) -> str:
 def scorecard_text(res: dict) -> str:
     lines = [f"[keyed-scorecard] pool: {', '.join(res['pool'])} | "
              f"asof={res['asof']} | {res['data_dir']}"]
-    lines.append("源 | 键型 | 键数 | 行数 | 独占率 | 独占率(同运营方算一家)"
+    lines.append("源 | 条目类型 | 不同条目数 | 行数 | 独占率 | 独占率(同运营方算一家)"
                  " | 良性清单命中 | 首见中位天数 | 对账")
     reconcile = {s["source"]: s["reconcile"] for s in res["sources"]}
     for r in res["rows"]:
@@ -1094,7 +1094,7 @@ def overlap_text(res: dict) -> str:
                 lines.append(f"    {s:<24} {k}")
     if res["no_control"]:
         lines.append("没量:" + ", ".join(
-            f"键型 {k} 没有对照清单" for k in res["no_control"]))
+            f"类型 {k} 没有对照清单" for k in res["no_control"]))
     lines.append(f"gate:{res['caveats']['gate_note']}")
     lines.extend(_footnote_lines(res["caveats"]))
     return "\n".join(lines)
