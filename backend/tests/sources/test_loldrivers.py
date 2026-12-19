@@ -307,6 +307,35 @@ def test_signer_columns_enter_extra_when_present(tmp_path):
     assert rows[f"md5:{_MD5}"]["extra"]["company"] == "ACME Sign"
 
 
+def test_research_list_parsed_and_verified_bool(tmp_path):
+    """Resources 列是列表字面量的字符串 → 解成列表、去空串(#1451 评审
+    P2-3);解不开退回原字符串。Verified 列 → extra.verified 布尔
+    (TRUE/FALSE/True 三种实测取值都要对)。"""
+    body = "\n".join([
+        _HEADER,
+        _row(Resources="['https://a.example/x', '', 'Internal Research']",
+             Verified="FALSE"),
+        _row(Id="id-2", KnownVulnerableSamples_MD5="",
+             KnownVulnerableSamples_SHA1="",
+             KnownVulnerableSamples_SHA256=_SHA256_V,
+             Resources="https://plain.example/page", Verified="True"),
+        _row(Id="id-3", KnownVulnerableSamples_MD5="",
+             KnownVulnerableSamples_SHA1="",
+             KnownVulnerableSamples_SHA256=_SHA256_2,
+             Resources="", Verified=""),
+    ]) + "\n"
+    rows = _collect(_write(tmp_path, body))
+    ev = rows[f"md5:{_MD5}"]["extra"]
+    assert ev["research"] == ["https://a.example/x", "Internal Research"]
+    assert ev["verified"] is False
+    ev2 = rows[f"sha256:{_SHA256_V}"]["extra"]
+    assert ev2["research"] == "https://plain.example/page"   # 解不开退原串
+    assert ev2["verified"] is True
+    ev3 = rows[f"sha256:{_SHA256_2}"]["extra"]
+    assert "research" not in ev3
+    assert "verified" not in ev3
+
+
 def test_no_native_type_in_any_extra(tmp_path):
     rows = _collect(_write(tmp_path))
     assert rows and all("native_type" not in ev["extra"]

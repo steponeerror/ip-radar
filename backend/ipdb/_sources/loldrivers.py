@@ -27,6 +27,7 @@ Signer columns ``KnownVulnerableSamples_Publisher/_Company`` ride in
 ``stale_days = 7``:repo 2026-12-18 仍在推(档案 pushed_at;条目级
 ``Created`` 最新 2026-12-14)。
 """
+import ast
 import csv
 import logging
 from collections import Counter
@@ -122,7 +123,24 @@ class LOLDriversSource(Source):
             extra["company"] = company
         research = (row.get("Resources") or "").strip()
         if research:
-            extra["research"] = research
+            # 上游 Resources 列原文是 Python 列表字面量的字符串(如
+            # "['https://…', '', 'Internal Research']"):解成列表、去空
+            # 串;解不开(非列表字面量)退回原字符串(#1451 评审 P2-3)。
+            links: list[str] | None = None
+            try:
+                parsed = ast.literal_eval(research)
+                if isinstance(parsed, (list, tuple)):
+                    links = [s.strip() for s in parsed
+                             if isinstance(s, str) and s.strip()]
+            except (ValueError, SyntaxError, MemoryError):
+                links = None
+            extra["research"] = links if links else research
+        verified = (row.get("Verified") or "").strip().lower()
+        if verified:
+            # 逐行 Verified 列(TRUE/FALSE;样本 636/83/1)进 extra:
+            # 「未核实」的行在证据里要能和已核实区分(#1451 评审 P2-3,
+            # reliability 0.85 的理由之一)。
+            extra["verified"] = verified == "true"
         return Evidence(
             classification_type=normalize(category, LOLDRIVERS_MAP),
             verdict=LOLDRIVERS_VERDICTS[category],
