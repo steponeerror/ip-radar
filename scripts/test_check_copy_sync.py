@@ -171,10 +171,16 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "doc/MANUAL.zh-CN.md").write_text(
         '空态写「未查询到关联数据」;解析器未配置时明说。\n'
         '选择器:勾中一个源,这把 key 就能查它的所有类型;多组勾一次即可。\n'
+        '证据只来自带域名 / URL / 哈希行的源(现在 ThreatFox、tweetfeed、URLhaus、'
+        'ransomware_live、netapi_domains、aprensec_malware 六个；后两个不带 IP 行——'
+        'netapi_domains 只有域名行、aprensec_malware 只有哈希行),各自的 IP 证据一点没变。\n'
         + ccs.ZH_REDLINE + '\n', encoding="utf-8")
     (root / "doc/MANUAL.md").write_text(
         'empty state says "No related data found"; "Resolver not configured" is stated.\n'
         'picker: picking a source lets this key query every type it provides; one check covers them all.\n'
+        'Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, '
+        'tweetfeed, URLhaus, ransomware_live, netapi_domains and aprensec_malware — the last two '
+        'carry no IP rows: domain rows only and hash rows only respectively); their IP evidence is unchanged.\n'
         + ccs.EN_REDLINE + '\n', encoding="utf-8")
     # #1007 红线组的夹具(规范侧 doc/CONTEXT.md / README.md + zh 镜像
     # README.zh-CN.md;句原文与真仓一字不改)。
