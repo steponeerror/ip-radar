@@ -230,7 +230,10 @@ def build_worklist(*, batch: str, source: str, kind: str,
     与文件名同一串,进了 key_verdicts.jsonl 单看 batch 认得出格子);
     种子串仍用 YYYY-MM(两个变量分开,评审 P2-4)。头部 index_epoch
     记证据索引纪元:同月同批 = 同纪元同批(评审 P2-5,源刷新后重跑
-    可比对纪元)。
+    可比对纪元)。条目列表键名固定 items;追加入口(key_verdicts
+    ._load_batch)items 与旧口径 entries 都认(#1440),核对人拿本清单
+    原样追加不用改键名;头部 reconcile 会以 index_reconcile 落进
+    裁决行,对账不完整的批次样本不进对照表(设计稿 §3.1)。
     """
     if seed is None:
         seed = stable_seed(f"key-verdict|{batch}|{source}|{kind}")

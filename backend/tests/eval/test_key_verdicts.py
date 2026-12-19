@@ -373,3 +373,100 @@ def test_cli_missing_file_reports_awaiting(tmp_path, capsys):
           "--keyed-verdict-file", str(tmp_path / "nope.jsonl")])
     res = json.loads(capsys.readouterr().out)
     assert res["awaiting"] == ["等人手样本"]
+
+
+# ── #1440:清单键名 items / index_reconcile / 不完整批单列 ──
+
+def test_load_batch_accepts_items_key(tmp_path):
+    """E4b 清单条目列表叫 items(build_worklist),追加入口两个键名
+    都认(#1440),核对人拿命令产出的清单不用手工改键名。"""
+    entries = [_entry("a.example", "malicious", ctype_ok=True)]
+    p = tmp_path / "worklist.json"
+    p.write_text(json.dumps({"schema": "key-verdict-worklist/1",
+                             "reconcile": "complete",
+                             "items": entries}, ensure_ascii=False))
+    out = tmp_path / "kv.jsonl"
+    rows = kv.append(p, judge="owner", out_path=out)
+    assert rows[0]["key"] == "a.example"
+    assert rows[0]["index_reconcile"] == "complete"
+
+
+def test_load_batch_both_keys_rejected(tmp_path):
+    entries = [_entry("a.example", "malicious", ctype_ok=True)]
+    p = tmp_path / "both.json"
+    p.write_text(json.dumps({"entries": entries, "items": entries},
+                            ensure_ascii=False))
+    out = tmp_path / "kv.jsonl"
+    with pytest.raises(kv.VerdictError):
+        kv.append(p, judge="owner", out_path=out)
+    # append 本来就不写批次文件,空转断言改钉裁决文件没落地(#1442 回修 P3-2)
+    assert not out.exists()
+
+
+def test_index_reconcile_from_worklist_header_and_none_for_array(tmp_path):
+    """头部 reconcile 以 index_reconcile 落进裁决行;形状 1 纯数组
+    (E0 试核批这类不来自清单的批次)没有头部,写 None(#1440)。"""
+    out = tmp_path / "kv.jsonl"
+    inc = [_entry("i.example", "benign")]
+    p = tmp_path / "inc.json"
+    p.write_text(json.dumps({"reconcile": "incomplete",
+                             "items": inc}, ensure_ascii=False))
+    rows = kv.append(p, judge="owner", out_path=out)
+    assert rows[0]["index_reconcile"] == "incomplete"
+    # 形状 1:纯数组 → None
+    b1 = _write_batch(tmp_path, [_entry("a.example", "malicious",
+                                        ctype_ok=True)])
+    rows1 = kv.append(b1, judge="owner", out_path=out)
+    assert rows1[0]["index_reconcile"] is None
+
+
+def test_verdicts_index_reconcile_cannot_override_header(tmp_path):
+    """#1442 回修 P2-2:头部有 reconcile 时无条件以头部为准,verdicts
+    自带的 index_reconcile 不许压过(头部 incomplete、verdicts 写
+    complete → 落行 incomplete)。"""
+    out = tmp_path / "kv.jsonl"
+    e = _entry("i.example", "benign")
+    e["index_reconcile"] = "complete"      # verdicts 侧硬塞,必须被盖回
+    p = tmp_path / "inc.json"
+    p.write_text(json.dumps({"reconcile": "incomplete",
+                             "items": [e]}, ensure_ascii=False))
+    rows = kv.append(p, judge="owner", out_path=out)
+    assert rows[0]["index_reconcile"] == "incomplete"
+
+
+def test_readout_default_complete_rows_counted(tmp_path):
+    """#1442 回修 P2-3:index_reconcile 为 None 的非试核行(形状 1
+    纯数组)按完整计,但读数件给顶层计数、人读输出印一句,不无声混入。"""
+    out = tmp_path / "kv.jsonl"
+    kv.append(_write_batch(tmp_path, [
+        _entry("a.example", "malicious", ctype_ok=True)]),
+        judge="owner", out_path=out)
+    res = kv.readout(out)
+    assert res["default_complete_rows"] == 1
+    assert "其中 1 行无对账状态,按完整计" in kv.readout_text(res)
+
+
+def test_readout_splits_incomplete_batch_out_of_cells(tmp_path):
+    """对账不完整批次的样本单列 incomplete_cells、不进主格
+    (设计稿 §3.1:照常出数但不进任何对照表,#1440);证据不灭失。"""
+    out = tmp_path / "kv.jsonl"
+    p = tmp_path / "inc.json"
+    p.write_text(json.dumps(
+        {"reconcile": "incomplete",
+         "items": [_entry("i1.example", "malicious", ctype_ok=True),
+                   _entry("i2.example", "benign")]}, ensure_ascii=False))
+    kv.append(p, judge="owner", out_path=out)
+    kv.append(_write_batch(tmp_path, [
+        _entry("a.example", "malicious", ctype_ok=True)]),
+        judge="owner", out_path=out)
+    res = kv.readout(out)
+    assert res["cells"]["threatfox×domain"]["n"] == 1
+    inc_cell = res["incomplete_cells"]["threatfox×domain"]
+    assert inc_cell["n"] == 2
+    assert res["incomplete_note"] == ("对账不完整批次的样本"
+                                      "(设计稿 §3.1:不进对照表)")
+    # 只剩不完整批样本的格不算「等人手样本」(样本在,只是不进对照表)
+    assert "threatfox×domain" not in res["awaiting_cells"]
+    # 人读输出也单列
+    text = kv.readout_text(res)
+    assert "[对账不完整批(不进对照表)] threatfox×domain: n=2" in text
