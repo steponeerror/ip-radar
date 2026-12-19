@@ -641,7 +641,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | blocklist_netua | [blocklist.net.ua](https://blocklist.net.ua/) | Ukrainian community ban list (WAF and abuse bans; a row leaves the list once its unban date passes) | |
 | echelon | [Echelon Labs](https://echelonlabs.co/) | Per-tag blocklists from a honeypot sensor network (61 behaviour tags) | |
 | nerd_medconf | [CESNET NERD](https://nerd.cesnet.cz/) | Medium-confidence reputation IPs (computed upstream from several public lists) | |
-| aprensec_malware | [Aprensec](https://www.aprensec.com/threat-intel-feeds/) | Malware sample hashes (sha256/sha1/md5 per row, family + file type + named research source; nightly rebuild; CC0-1.0 per feed header) | |
+| aprensec_malware | [Aprensec](https://www.aprensec.com/threat-intel-feeds/) | Malware sample hashes (sha256/sha1/md5 per row, family + file type, some rows carry a named research source; nightly rebuild; CC0-1.0 declared only in the sibling plain-sha256 .txt header — the CSV itself has no headers) | |
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP scanning and registration brute-force list (mostly single addresses, some netblocks) | |
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | Curated list of mass-scanner addresses (research and commercial scanners), with the operator name on most rows | |
 | offensive_agency | [offensive.agency](https://www.offensive.agency/) | Exposed offensive-AI-agent consoles (ARTEX, HexStrike AI, PentAGI and 30 more; one row per agent with detection level, ports, fingerprint families, first/last seen; listing ≠ attacking, operator unknown; data by [ONYPHE](https://onyphe.io); daily NDJSON; CC BY 4.0) | |

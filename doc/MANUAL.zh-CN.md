@@ -616,7 +616,7 @@ docker compose up -d --build ipradar
 | blocklist_netua | [blocklist.net.ua](https://blocklist.net.ua/) | 乌克兰社区封禁清单（WAF 与滥用行为封禁；过了解封时间的行自动出库） | |
 | echelon | [Echelon Labs](https://echelonlabs.co/) | 蜜罐传感网按行为标签发布的封禁清单（61 个标签） | |
 | nerd_medconf | [CESNET NERD](https://nerd.cesnet.cz/) | 中等置信度的信誉 IP（上游由多份公开清单算出） | |
-| aprensec_malware | [Aprensec](https://www.aprensec.com/threat-intel-feeds/) | 恶意软件样本哈希清单（每行 sha256/sha1/md5 三键，带家族、文件类型与具名研究出处；每夜重建；许可 CC0-1.0 见 feed 头注） | |
+| aprensec_malware | [Aprensec](https://www.aprensec.com/threat-intel-feeds/) | 恶意软件样本哈希清单（每行 sha256/sha1/md5 三键，带家族、文件类型，部分行带研究出处；每夜重建；许可 CC0-1.0 见同目录纯 sha256 版 .txt 首行——CSV 本身无头注） | |
 | honeypot_fyi | [honeypot.fyi](https://honeypot.fyi/) | 多协议蜜罐网络收集的攻击者封禁清单（2024 年起滚动更新，带逐 IP 命中数） | |
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | 多传感器蜜罐的攻击者记录（7 天窗口，带标签、ATT&CK、CVE-KEV 和置信度） | |
 | netapi | [NetAPI](https://netapi.com/compromised-ips/) | 蜜罐的攻击者记录（48 小时窗口，带攻击类型、ATT&CK 和 CVE；CC BY 4.0） | |
