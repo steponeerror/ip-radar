@@ -39,6 +39,7 @@ This source has NO IP rows: ``ip_rows=False`` + ``has_keys=True`` (the
 nothing — evidence reaches the query path exclusively through
 ``harvest_keys()``.
 """
+import io
 import ipaddress
 import logging
 from collections import Counter
@@ -93,9 +94,11 @@ class PhishdestroySource(Source):
         重建、「指标只增不减」的 ransomware_live 前提不成立——同一天实测
         14,078,200 → 27,870,702 字节、比值 0.505,0.5 阈会永久拒收合法
         回落;评审 P2-1,2026-12-20);最后 ``super()`` 收口(#1164 契约
-        顺序:探针 → 源守卫 → 基底)。"""
+        顺序:探针 → 源守卫 → 基底)。探针逐行惰性读(StringIO 迭代,
+        不 splitlines 物化 123 万行列表 —— 27 MB 文本的下载守卫峰值
+        少约 100 MB;评审 P3-1,2026-12-20)。"""
         shaped = False
-        for line in text.splitlines():
+        for line in io.StringIO(text):
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
