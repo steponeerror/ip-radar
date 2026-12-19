@@ -181,6 +181,15 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "backend/tests/eval").mkdir(parents=True, exist_ok=True)
     (root / "backend/tests/eval/test_key_verdict_worklist.py").write_text(
         "逐条记 basis", encoding="utf-8")
+    # monthly-keyed-evidence-heading 组(#1475)的夹具:规范侧 monthly.py
+    # 节标题 + 两个镜像(测试落位断言、月轮壳注释),现措辞与真仓一致。
+    (root / "backend/ipdb/_eval/monthly.py").write_text(
+        'lines += ["", "## 域名 / 网址 / 文件哈希的证据", "", *keyed_lines]\n',
+        encoding="utf-8")
+    (root / "backend/tests/eval/test_eval_keyed_monthly.py").write_text(
+        'assert "## 域名 / 网址 / 文件哈希的证据" in md\n', encoding="utf-8")
+    (root / "scripts/monthly_eval.sh").write_text(
+        '# 产物进月报「域名 / 网址 / 文件哈希的证据」节\n', encoding="utf-8")
     (root / "doc/MANUAL.zh-CN.md").write_text(
         '空态写「未查询到关联数据」;解析器未配置时明说。\n'
         '选择器:勾中一个源,这把 key 就能查它的所有类型;多组勾一次即可。\n'

@@ -1,5 +1,5 @@
 # backend/tests/eval/test_e0_key_verdicts_conversion.py
-"""E0 试核批 10 条的样本件→key-verdict/1 转换与入仓(#1423)。
+"""E0 试运行批 10 条的样本件→key-verdict/1 转换与入仓(#1423)。
 
 夹具 `fixtures/e0_sample_key_verdicts.jsonl` 与文档仓原始裁决件
 `docs/reports/2026-12-18-678-eval-e0/key_verdicts.e0-sample.jsonl`
@@ -130,7 +130,7 @@ def test_append_pilot_batch_readout_separated(tmp_path):
     batch.write_text(json.dumps(_convert_rows(), ensure_ascii=False))
     out = tmp_path / "kv.jsonl"
     rows = kv.append(batch, judge="代理 arch-explorer", delegated=True,
-                     mandate="E0 试核批(#1423)", out_path=out)
+                     mandate="E0 试运行批(#1423)", out_path=out)
     assert len(rows) == 10
     latest = kv.read_latest(out)
     assert len(latest) == 10
@@ -143,7 +143,7 @@ def test_append_pilot_batch_readout_separated(tmp_path):
     assert cell["malicious"] == 4 and cell["undetermined"] == 6
     assert cell["undetermined_by_reason"]["link_dead"] == 5
     assert cell["undetermined_by_reason"]["reference_irrelevant"] == 1
-    assert res["pilot_note"] == "试核批(不入主读数)"
+    assert res["pilot_note"] == "试运行批(不入主读数)"
 
 
 def test_committed_verdicts_file_has_exactly_the_ten_e0_rows():

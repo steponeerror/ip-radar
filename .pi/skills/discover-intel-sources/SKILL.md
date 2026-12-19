@@ -248,7 +248,7 @@ pure-local, they never write files — redirect stdout to keep the artifact):
   already covered (stable seed, known-positive control built in, same discipline
   as `--exclusive`).
 
-**The fixed gate note (verbatim, applies to both commands):** 键重合只报数、不按重合淘汰。带键源池子很小,任何候选的独占率都会接近 100%;加源门里「独占 ≥50% 才算有价值」那条线是照 IP 池定的,对键没有依据。带键候选照旧记 FLAG,由人判。(Key overlap is reported, never used to auto-reject; keyed candidates stay FLAG for a human ruling.) The command output carries this note itself — do not paraphrase it in dossiers, quote it.
+**The fixed gate note (verbatim, applies to both commands):** 条目重合只报数、不按重合淘汰。带域名 / 网址 / 哈希的源池子很小,任何候选的独占率都会接近 100%;加源门里「独占 ≥50% 才算有价值」那条线是照 IP 池定的,对键没有依据。带域名 / 网址 / 哈希的候选照旧记 FLAG,由人判。(Item overlap is reported, never used to auto-reject; keyed candidates stay FLAG for a human ruling.) The command output carries this note itself — do not paraphrase it in dossiers, quote it.
 
 **The three footnotes** printed with every readout (missing any = incomplete
 reading):
