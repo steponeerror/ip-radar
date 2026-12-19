@@ -8,7 +8,7 @@ rebuild_with_keys 与失败登记(_lag.json);本模块不读证据索引、不�
 跨票约束(评审 P2-3,#1042):py-lmdb 一个路径一个进程只许一个句柄
 (lmdb/cffi.py:757-762)。H3 的长期读者与本模块的写者(apply_round /
 needs_compaction / compact)在同一进程里开同一个纪元目录会撞「already
-open in this process」——本包的读写两面没有给进程内双开留缝。带键源的
+open in this process」——本包的读写两面没有给进程内双开留缝。带证据索引的源的
 哈希留存一步要么走子进程车道,要么 H3 设计进程内放手缝(读者登记表 + 写前
 让读者放手);进程内调 verify() / status() 同理会撞。
 

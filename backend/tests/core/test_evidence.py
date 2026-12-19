@@ -37,7 +37,8 @@ def test_schema_tiers_disjoint_and_complete():
     assert CANONICAL_SLOTS == (frozenset({"country_code","asn","as_name","ip_range","city",
         "native_categories","comment","tags","reporter_count","last_seen",
         "is_proxy","is_hosting","is_tor","is_vpn","carrier","service","as_domain",
-        "as_org","is_anycast","is_mobile","abuse_contact","org_name"}))
+        "as_org","is_anycast","is_mobile","abuse_contact","org_name",
+        "domain_reg_date"}))
     assert ALL_KNOWN == CORE_FIELDS | CANONICAL_SLOTS
 
 
@@ -105,6 +106,13 @@ def test_evidence_native_categories_empty_not_serialized():
     e = Evidence(classification_type="exploit")   # no native_categories set
     d = e.to_dict()
     assert "native_categories" not in d           # empty list → omitted
+
+
+def test_route_record_keeps_domain_reg_date_top_level():
+    raw = {"domain_reg_date": "2026-12-19", "port": 22}
+    out = route_record(raw)
+    assert out["domain_reg_date"] == "2026-12-19"          # stays top level
+    assert out["extra"] == {"port": 22}                       # unknown folds
 
 
 def test_route_record_keeps_native_categories_top_level():

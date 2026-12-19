@@ -82,7 +82,7 @@ API once) rather than guessing from docs.
 | Auth: none, API key, or licensed? | Sources read their **own** env var in `__init__` | `__init__` + `.env` |
 | Update cadence (hourly / daily / weekly)? | Sets staleness threshold | `stale_days` |
 | What fields does a row carry? | Drives `fields`, classification map, routing | class attrs + in-module `_MAP` declaration |
-| Key types: which of domain / url / hash does a row carry? | Keyed rows go to the evidence index (`has_keys` / `key_types` / `harvest_keys`, see the 带键源 section) | `key_types` class attr — subset of domain/url/hash in fixed order; IP-only candidates have no such declaration |
+| Key types: which of domain / url / hash does a row carry? | Keyed rows go to the evidence index (`has_keys` / `key_types` / `harvest_keys`, see the 带证据索引的源 section) | `key_types` class attr — subset of domain/url/hash in fixed order; IP-only candidates have no such declaration |
 | How trustworthy / authoritative is this feed? | Weight in fusion | `reliability` (0–1) |
 | License / attribution / rate limit / quota? | Compliance + quota handling | source docstring + `__init__` |
 
@@ -93,7 +93,7 @@ order / delimiter / comment style to write the parser.
 
 If the feed fails this gate, STOP — do not implement; tell the user the feed appears sunset and point them to `discover-intel-sources`'s hard-gate for the rationale. (Verification / dry-run sources — fictional feeds used to validate the pipeline — may bypass the gate with the exemption recorded in the Phase 1 output.)
 
-### 数据里有域名 / URL / 文件哈希的行(带键源)
+### 数据里有域名 / URL / 文件哈希的行(带证据索引的源)
 
 普通的 IP 源到这里为止。如果源的数据里还有域名 / URL / 文件哈希的行,下面六件事是多做的,
 逐项清单在 `references/keyed-source-checklist.md`,接之前照着勾。
@@ -102,7 +102,7 @@ If the feed fails this gate, STOP — do not implement; tell the user the feed a
    行数,再给每一类写去向:进 IP 库、进证据索引、丢弃(带理由)。只写实测到的取值——ThreatFox
    那次照文档写了字面 `hash`,实测只有 `sha256_hash` / `md5_hash` / `sha1_hash`。
 2. **类体声明 `has_keys = True`,并声明 `key_types`。**`has_keys` 不声明,这些行只在
-   `harvest()` 里被跳过,不报错、不留痕。带键源还必须声明 `key_types` 类属性:取值是
+   `harvest()` 里被跳过,不报错、不留痕。带证据索引的源还必须声明 `key_types` 类属性:取值是
    domain / url / hash 的**子集**,顺序固定 domain → url → hash(与
    `KEY_TYPES`,`backend/ipdb/_source_state.py` 同一张闭集)。声明在类创建处 fail-loud:
    `has_keys=True` 而缺 `key_types`、声明了 `key_types` 却没声明 `has_keys`、取值越界、乱序,

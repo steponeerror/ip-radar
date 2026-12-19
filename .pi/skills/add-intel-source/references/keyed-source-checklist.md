@@ -1,8 +1,8 @@
-# 带键源接入清单(keyed source checklist)
+# 带证据索引的源接入清单(keyed source checklist)
 
-配合 `SKILL.md` 的「数据里有域名 / URL / 文件哈希的行(带键源)」一节使用;每项接完勾一格。
+配合 `SKILL.md` 的「数据里有域名 / URL / 文件哈希的行(带证据索引的源)」一节使用;每项接完勾一格。
 适用对象:数据里除 IP 行以外还有域名 / URL / 文件哈希的行、要接进证据索引的源。
-五个现役带键源(范本):`backend/ipdb/_sources/threatfox.py`、`tweetfeed.py`、`urlhaus.py`、`ransomware_live.py`、`netapi_domains.py`。
+五个现役带证据索引的源(范本):`backend/ipdb/_sources/threatfox.py`、`tweetfeed.py`、`urlhaus.py`、`ransomware_live.py`、`netapi_domains.py`。
 出处:设计稿 `docs/reports/2026-12-11-678-design-backlog/add-keyed-source/design.md`(文档仓)。
 
 ## 1. 研究阶段:类型取值表
@@ -25,8 +25,8 @@
 - [ ] 类体属性区写 `has_keys = True`(缺省 False,见 `backend/ipdb/_sources/_base.py` 的
   `has_keys` 属性)。不写 = `harvest_keys()` 永远不被调用,这些行只在 `harvest()` 里被
   跳过,不报错、不留痕。
-- [ ] 同处声明 `key_types`(子集、顺序固定;规则与守卫见 `SKILL.md` 带键源一节第 2 条)。
-- [ ] 不新增原型:五个现役带键源都是 `Source` 子类、自己写 `harvest()`;
+- [ ] 同处声明 `key_types`(子集、顺序固定;规则与守卫见 `SKILL.md` 带证据索引的源一节第 2 条)。
+- [ ] 不新增原型:五个现役带证据索引的源都是 `Source` 子类、自己写 `harvest()`;
   `IpListSource` / `CsvSource` 没有覆写 `harvest_keys` 的先例,不第一个这么接。
 
 ## 3. 「一行 → 证据」只写一段
@@ -131,5 +131,5 @@ IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror bash scripts/materialize_source.sh <n
   两道门守着;漏改 CI 红)。
 - [ ] 静态对照清单 `backend/ipdb/_eval/keyed_control.json` 不随池自动再生——新源合入后
   在生成它的镜像目录上重生成一份,否则池变了对照闸在别的数据目录上退 2。
-- [ ] 人工核行 `backend/ipdb/_eval/key_verdicts.jsonl`:新源的关键证据行按需补人工试核
-  批(转换脚本的例外表也要人工扩)。
+- [ ] 人工核对 `backend/ipdb/_eval/key_verdicts.jsonl`:新源的域名 / 网址 / 文件哈希的证据行按需补试运行批
+  (转换脚本的例外表也要人工扩)。
