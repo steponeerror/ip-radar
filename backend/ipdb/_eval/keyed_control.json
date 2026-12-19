@@ -1,5 +1,5 @@
 {
- "_about": "各键型在池内所有有该型指控对象的活跃源里按源轮流取首见最早的指控键(每源内按 (first_seen, key) 升序,轮询每轮各取 1 条,跳过跨源重复,满 20 或耗尽止;修批 P1-3 裁决 3,2026-12-12);生成用镜像 = .eval-gate-mirror 拷贝(2026-12-12);脚本 dev/e0e1/gen_control.py",
+ "_about": "各类型在池内所有有该型指控对象的活跃源里按源轮流取首见最早的被指控条目(每源内按 (first_seen, key) 升序,轮询每轮各取 1 条,跳过跨源重复,满 20 或耗尽止;修批 P1-3 裁决 3,2026-12-12);生成用镜像 = .eval-gate-mirror 拷贝(2026-12-12);脚本 dev/e0e1/gen_control.py",
  "domain": [
   "servx278x.xyz",
   "tuspuntosplus.com",

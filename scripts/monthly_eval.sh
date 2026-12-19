@@ -48,10 +48,10 @@
 # 同步+mirror-check 后跑一次,尾行 REHEARSAL ok=恢复路通;rc 同 #569 四处
 # 接线、不进 check_family(无报告工件),红经结尾 AGG_RC → systemd
 # OnFailure=ipradar-lark-alert@ 出声。
-# ④⁴ keyed-evidence(#1416 E3):键证据腿三步(记分卡/去源对比/人手核对
+# ④⁴ keyed-evidence(#1416 E3):域名 / 网址 / 文件哈希的证据腿三步(记分卡/去源对比/人工核对
 # 读数)各落一份多行缩进 JSON 到 model/。不在 LEG_ORDER 同 scan-equiv
 # 理由;rc 经 LEG_RC[keyed-evidence] 四处接线;三件有月报读者,入
-# check_family(缺一即死);产物进月报「键证据」节(monthly.py
+# check_family(缺一即死);产物进月报「域名 / 网址 / 文件哈希的证据」节(monthly.py
 # load_keyed_evidence / render_keyed_evidence),rc=0 却没落本轮新件时
 # 整轮在报告族校验处退出 1。
 # ⑤ 每命令打印尾行摘要(腿日志全文落 monthly/logs/,#468) ⑥ 报告族齐全校验 → 评估报告推送(#453:rsync
@@ -243,7 +243,7 @@ run_keysets_full() {  # #569 每源全量键集快照腿:keyset_snapshot.py 单�
   return "$rc"
 }
 
-run_keyed_evidence() {  # #1416 E3 键证据腿:三步各落一份 JSON 到 model/
+run_keyed_evidence() {  # #1416 E3 域名 / 网址 / 文件哈希的证据腿:三步各落一份 JSON 到 model/
   # 不进 LEG_ORDER(同 scan-equiv #500:那个数组的每一项 = 一条 `python3 -m
   # ipdb._eval <旗标>` 腿,本腿是多步);rc 进 LEG_RC[keyed-evidence],
   # 接线四处照 same-start-audit:红态行、腿级状态件(write_leg_status)、
@@ -452,7 +452,7 @@ LEG_RC[scan-equiv]=0  # #500:非 LEG_ORDER 腿的 rc 槽(接线见红态行、wr
 LEG_RC[keysets-full]=0  # #569:非 LEG_ORDER 腿的 rc 槽(接线同 scan-equiv 四处)
 LEG_RC[same-start-audit]=0  # #755:非 LEG_ORDER 腿的 rc 槽(接线同 scan-equiv 四处 + check_family)
 LEG_RC[rehearsal]=0  # #1213:备份恢复演练腿 rc 槽(接线同 scan-equiv 四处,不进 check_family——无报告工件消费方)
-LEG_RC[keyed-evidence]=0  # #1416 E3:键证据腿 rc 槽(接线同 same-start-audit 四处 + check_family 三件)
+LEG_RC[keyed-evidence]=0  # #1416 E3:域名 / 网址 / 文件哈希的证据腿 rc 槽(接线同 same-start-audit 四处 + check_family 三件)
 # #500 scan-equiv 抽样密度(--single-every 缺省)。2026-11-27 生产镜像实测
 # (dev 机 .eval-prod-data 只读,PYTHONHASHSEED=0,/usr/bin/time -v;读数全文
 # 在 docs/reports/2026-11-26-arch-r4-landing/14-月轮加扫描查询对拍腿/
@@ -497,7 +497,7 @@ run_step audit    --audit    || LEG_RC[audit]=$?      # 谱系前向流审计(�
 run_step temporal --temporal || LEG_RC[temporal]=$?   # λ_s 确认率(读 model 历史,须 ≥2 轮)
 run_step consensus-share --consensus-share || LEG_RC[consensus-share]=$?  # #544 源可靠度试算(读 model 历史;只测量不持门,F 码不改 rc;红=崩溃 rc≠0)
 run_scan_equiv || LEG_RC[scan-equiv]=$?  # #500 全库扫描↔查询对拍(持门同 anchors;两步见 run_scan_equiv)
-run_keyed_evidence || LEG_RC[keyed-evidence]=$?  # #1416 E3 键证据三件(执行序在 readout 前;月报读本轮件与腿级 rc)
+run_keyed_evidence || LEG_RC[keyed-evidence]=$?  # #1416 E3 域名 / 网址 / 文件哈希的证据三件(执行序在 readout 前;月报读本轮件与腿级 rc)
 
 write_leg_status() {  # write_leg_status <readout_rc|null> — 腿级状态件(#193 C5)
   # 落报告根 leg-status-<ts>.json(ts 形制同族);all 腿校验须排除本件
@@ -526,7 +526,7 @@ write_leg_status() {  # write_leg_status <readout_rc|null> — 腿级状态件(#
   argv+=("keysets-full" "${LEG_RC[keysets-full]}")  # #569:同上
   argv+=("same-start-audit" "${LEG_RC[same-start-audit]}")  # #755:同上
   argv+=("rehearsal" "${LEG_RC[rehearsal]}")  # #1213:备份演练腿同入腿级状态
-  argv+=("keyed-evidence" "${LEG_RC[keyed-evidence]}")  # #1416 E3:键证据腿同入腿级状态
+  argv+=("keyed-evidence" "${LEG_RC[keyed-evidence]}")  # #1416 E3:域名 / 网址 / 文件哈希的证据腿同入腿级状态
   python3 - "${argv[@]}" <<'PYEOF'
 import json, sys
 from datetime import datetime, timezone
@@ -703,7 +703,7 @@ check_family temporal ''     'temporal-*.json'
 # truth-v2-readout 同情形),入报告族;限深 1 = 只验自身层,「旧件不可
 # 见」靠 -newermt START_S(本轮新件才计数)把关。
 check_family same-start-audit same-start-audit 'same-start-audit-*.json'
-# #1416 E3 键证据三件:月报「键证据」节有读者(与 positive-recall/
+# #1416 E3 域名 / 网址 / 文件哈希的证据三件:月报「域名 / 网址 / 文件哈希的证据」节有读者(与 positive-recall/
 # same-start-audit 同情形),入报告族;腿 rc=0 却没落本轮新件时,整轮
 # 在这里退出 1、不推心跳。
 check_family keyed-evidence model 'keyed-scorecard-*.json'

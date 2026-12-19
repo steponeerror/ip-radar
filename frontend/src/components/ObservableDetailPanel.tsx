@@ -13,6 +13,8 @@ import { conclusionLabelKey, VERDICT_STYLE } from "./threatDisplay";
 import { cacheLookupFailed, getCachedLookup, lookupKeyCache } from "./lookupKeyCache";
 import { KEY_TYPE_LABEL_KEYS } from "./keyTypes";
 import { ClassificationBlock } from "./ClassificationBlock";
+import { assetChips } from "./assetChips";
+import { AssetStrip } from "./AssetStrip";
 import { ReverseLookupSection } from "./ReverseLookupSection";
 
 // #1018(#678 刀 B):区块样式串改为按视图取色(原 DETAIL_BLOCK_SECTION 常量退役);
@@ -290,6 +292,11 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
   // RelationsSection 自己负责(#1103 R4)。
   const relatedObjects = keyInfo?.related_objects ?? [];
 
+  // #1447:域名属性芯片(照 assetChips 唯一构造器;ObservableResult 与
+  // ResultEvidence 同构,本函数只读 attributes/classifications)。无属性 →
+  // 空数组 → 整块不渲染。
+  const domainAttrChips = assetChips(r, t);
+
   return (
     <div className="grid gap-2.5">
       {/* 顶部:对象自己的信息(类型、规范键、操作)——OpenCTI Details 卡在上 */}
@@ -338,6 +345,20 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
           <div className="ml-1 mt-1 text-xs text-muted-foreground">{t("hashConclusion.notFoundNote")}</div>
         )}
       </div>
+
+      {/* #1447 非 IP 属性通道:域名属性区块(设计稿 §3.4,位置 = 对象信息块
+          之后、情报证据之前)。芯片照现有属性芯片同一构造器(assetChips →
+          AssetStrip);旁边一句说明,把「属性不是指控」说在明面(裁决 R2);
+          无属性时整块不出(照 IpDetailPanel 服务标识块的无数据不渲染)。 */}
+      {domainAttrChips.length > 0 && (
+        <div className={SECTION}>
+          <span className="text-xs font-medium text-zinc-300">{t("result.observable.domainAttrsTitle")}</span>
+          <div className="ml-3 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <AssetStrip chips={domainAttrChips} />
+            <span className="text-xs text-muted-foreground">{t("result.observable.domainAttrsNote")}</span>
+          </div>
+        </div>
+      )}
 
       {/* 情报证据:这个键自己的证据(形状同 IP 行威胁明细;IP 专属段不出现)。
           空态只说「没有证据」,不写任何等于「干净」的话(无证据≠清白) */}

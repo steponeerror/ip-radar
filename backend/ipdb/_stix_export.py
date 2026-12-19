@@ -284,13 +284,26 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
     # UUIDv5 id, so other STIX tools exporting the same value converge on the
     # same id (ruling 3 #15; design draft §H 实测). This intentionally differs
     # from the IP objects' project namespace.
+    # #1447 PR A:属性非空时在键对象上加 x_ipradar_attributes(裁决待人裁 7
+    # 按推荐:照 IP 路 to_stix_bundle §2 的形状;库里的键 SCO 的 id 只由
+    # value/hashes 决定,加自定义属性不改 id;属性为空不加键——无属性的
+    # 键输出逐字节不变,test_stix_keys 两用例钉住)。
+    _x_attrs = {
+        k: [(s if isinstance(s, dict) else
+             {"source": s.source, "value": s.value,
+              "native_type": s.native_type})
+           for s in stmts]
+        for k, stmts in (result.get("attributes") or {}).items()
+    } or None
+    _sco_kw = (dict(allow_custom=True, x_ipradar_attributes=_x_attrs)
+               if _x_attrs else {})
     if key_type == "domain":
-        key_sco = DomainName(value=value)
+        key_sco = DomainName(value=value, **_sco_kw)
     elif key_type == "url":
-        key_sco = URL(value=value)
+        key_sco = URL(value=value, **_sco_kw)
     elif key_type == "hash":
         algo, _, hexdigest = value.partition(":")
-        key_sco = File(hashes={_HASH_KEY_BY_ALGO[algo]: hexdigest})
+        key_sco = File(hashes={_HASH_KEY_BY_ALGO[algo]: hexdigest}, **_sco_kw)
     else:
         raise ValueError(f"unsupported key type for STIX export: {key_type}")
 

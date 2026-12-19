@@ -110,6 +110,9 @@ class TweetFeedSource(Source):
     # #1371(decisions.md D2):harvest_keys 按 type 列产 domain / url /
     # md5·sha1·sha256(哈希),三类都产。
     key_types = ("domain", "url", "hash")
+    # #1449 评审 P1-1:与 phishunt 同一 GitHub 账号 0xDanielLopez,先按
+    # 同一家算(宁少算);是否真同源待所有者裁(SAME_OPERATOR_META 记状态)。
+    publisher = "0xdaniellopez"
 
     # B2b(#982):type 列声明的哈希算法(md5/sha1/sha256)与值长度对不上
     # 就跳过(宁少算;normalize_hash 按长度定算法,回填的算法前缀与声明

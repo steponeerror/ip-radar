@@ -5,7 +5,7 @@
 source / verdict(中文)/ verdict_reason / adjudicator / adjudicated_at /
 sampling_batch / evidence_link / reference_link_opened / owner_reviewed /
 ioc_id 等),输出是 `ipdb._eval.key_verdicts.append` 可直接吃的形状 1
-批次(纯数组,条目即裁决行——键天然在批次里,「清单外键的试核批」
+批次(纯数组,条目即裁决行——键天然在批次里,「清单外键的试运行批」
 由此形状表达,不需要绕过校验)。
 
 只做字段名与枚举值映射,不补任何样本件里没有的字段(证据永不灭失:
@@ -22,7 +22,7 @@ ioc_id 等),输出是 `ipdb._eval.key_verdicts.append` 可直接吃的形状 1
 - reference_link_opened → reference_opened
 - ctype_ok / human_ctype 样本件没有 → None/空(不编);basis 缺省 None
   (样本件没有,不编),例外见下面的 BASIS_OVERRIDES
-- pilot 缺省 True(试核批,不进主读数);--no-pilot 关掉
+- pilot 缺省 True(试运行批,不进主读数);--no-pilot 关掉
 
 judge / delegated 不是脚本映射的,在 append 时由操作者给
 (见 ipdb._eval.key_verdicts.append 的签名);脚本只校验:全批
@@ -70,7 +70,7 @@ def map_row(raw: dict, *, pilot: bool = True, prev: dict | None = None) -> dict:
         raise ValueError("样本行缺 key")
     kind = raw.get("key_type")
     if kind not in _CELL_KINDS:
-        raise ValueError(f"{key}: key_type {kind!r} 不在读数网格键型封闭集里")
+        raise ValueError(f"{key}: key_type {kind!r} 不在读数网格类型封闭集里")
     source = raw.get("source")
     if source not in _CELL_SOURCES:
         raise ValueError(f"{key}: source {source!r} 不在读数网格源封闭集里")
@@ -117,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("sample", help="E0 样本件(JSONL,一行一条)")
     ap.add_argument("out", help="输出批次文件(纯数组,给 append 用)")
     ap.add_argument("--no-pilot", action="store_true",
-                    help="不标试核批(缺省 pilot=true)")
+                    help="不标试运行批(缺省 pilot=true)")
     args = ap.parse_args(argv)
     raws = []
     for i, line in enumerate(
