@@ -37,7 +37,11 @@ MIN_MAIN_KEYS = 1000
 # ipinfo_lite ≈1.000、cn_isp ≈1.011、dataplane 0.935/0.952、
 # bruteforce_blocker 1.000、dshield 0.900、f3csystems 0.997。
 REQUIRED_INLINE = {"ipinfo_lite", "cn_isp", "dataplane",
-                   "bruteforce_blocker", "dshield", "f3csystems"}
+                   "bruteforce_blocker", "dshield", "f3csystems",
+                   "gaoyifan_china_operator_ip", "metowolf_iplist_china",
+                   "mirage_feed", "netapi.jsonl", "netlas_free_iocs",
+                   "offensive_agency.ndjson", "spamhaus_drop",
+                   "stopforumspam", "voipbl"}
 # 显式豁免(值 = 豁免理由,必须带票号去向);#667 兑现后清空过一次。
 EXEMPT: dict[str, str] = {
     # #914(2026-12-06 所有者裁「豁免」):按族去重率 v4 0.951 / v6 0.173——
@@ -51,19 +55,18 @@ EXEMPT: dict[str, str] = {
 # 挪进 REQUIRED_INLINE 或 EXEMPT。
 # #1430(2026-12-19):九个源在 12-18 本地新建/重建纪元后去重率首次过线,
 # 此前本地无纪元、门看不见,属名册欠账非代码回归(诊断:
-# docs/reports/2026-12-19-1430-dedup-ratio-red/diagnosis.md)。全部维持
-# 现状字典化形态,零行为变化;逐源裁决(内联或带票号豁免)见 #1443。
+# docs/reports/2026-12-19-1430-dedup-ratio-red/diagnosis.md)。
+# #1443(2026-12-19)逐源裁决完毕:九个全内联(读数见
+# docs/reports/2026-12-19-1443-dedup-roster/fact-pack.md 与同目录
+# readings.md)。去重率(gate 口径):gaoyifan_china_operator_ip 1.000、
+# metowolf_iplist_china 1.000、mirage_feed 0.996、netapi.jsonl 0.999、
+# netlas_free_iocs 0.995、offensive_agency.ndjson 1.000、spamhaus_drop
+# 1.001、stopforumspam 0.947、voipbl 1.000;唯一还有字典收益的
+# stopforumspam(字典只省 3.3MB,内联估 +0.5% 纪元)实测两臂对比后
+# 照裁内联(先例 #667 dataplane 内联 +29% 仍内联)。
 # 名字照门产出口径(netapi/offensive_agency 带文件后缀,因 _STRIP_SUFFIXES
 # 不剥 .jsonl/.ndjson),不是注册表源名(netapi、offensive_agency)。
-PENDING_DECISION: set[str] = {
-    # gaoyifan_china_operator_ip 1.000、metowolf_iplist_china 1.000、
-    # mirage_feed 0.996、netapi.jsonl 0.999、netlas_free_iocs 0.995、
-    # offensive_agency.ndjson 1.000、spamhaus_drop 1.001、
-    # stopforumspam 0.947、voipbl 1.000(读数见诊断报告 offender 表)。
-    "gaoyifan_china_operator_ip", "metowolf_iplist_china", "mirage_feed",
-    "netapi.jsonl", "netlas_free_iocs", "offensive_agency.ndjson",
-    "spamhaus_drop", "stopforumspam", "voipbl",
-}
+PENDING_DECISION: set[str] = set()
 
 
 def _real_data_dir() -> Path | None:
@@ -360,7 +363,17 @@ def test_required_inline_sources_are_inline():
     from ipdb._sources.dshield import DshieldSource
     from ipdb._sources.f3csystems import F3cSystemsSource
     from ipdb._sources.firehol import FireholBlocklistSource
+    from ipdb._sources.gaoyifan_china_operator_ip import (
+        GaoyifanChinaOperatorIPSource)
     from ipdb._sources.ipinfo_lite import IPinfoLiteSource
+    from ipdb._sources.metowolf_iplist import MetowolfIplistSource
+    from ipdb._sources.mirage_feed import MirageFeedSource
+    from ipdb._sources.netapi import NetapiSource
+    from ipdb._sources.netlas_free_iocs import NetlasFreeIocsSource
+    from ipdb._sources.offensive_agency import OffensiveAgencySource
+    from ipdb._sources.spamhaus import SpamhausSource
+    from ipdb._sources.stopforumspam import StopForumSpamSource
+    from ipdb._sources.voipbl import VoipblSource
     # 名 → 类(返工必须改 1b):与 REQUIRED_INLINE 两张表,集合必须相等
     required_classes = {
         "ipinfo_lite": IPinfoLiteSource,
@@ -369,6 +382,15 @@ def test_required_inline_sources_are_inline():
         "bruteforce_blocker": BruteforceSource,
         "dshield": DshieldSource,
         "f3csystems": F3cSystemsSource,
+        "gaoyifan_china_operator_ip": GaoyifanChinaOperatorIPSource,
+        "metowolf_iplist_china": MetowolfIplistSource,
+        "mirage_feed": MirageFeedSource,
+        "netapi.jsonl": NetapiSource,
+        "netlas_free_iocs": NetlasFreeIocsSource,
+        "offensive_agency.ndjson": OffensiveAgencySource,
+        "spamhaus_drop": SpamhausSource,
+        "stopforumspam": StopForumSpamSource,
+        "voipbl": VoipblSource,
     }
     assert set(required_classes) == REQUIRED_INLINE, (
         "REQUIRED_INLINE 名册与名→类绑定表不一致——加名必须同时加类,"
@@ -412,24 +434,92 @@ def _write_inline_sample(name: str, tmp_path: Path) -> None:
         (tmp_path / "f3csystems.csv").write_text(
             "ip,first_seen,last_seen,scan_count,country,scanner_types\n"
             "1.2.3.4,2026-11-01 00:00:00,2026-11-02 00:00:00,5,US,ssh\n")
+    elif name == "gaoyifan_china_operator_ip":
+        # harvest:每行一个 CIDR(#1443;gaoyifan_china_operator_ip.py)
+        (tmp_path / "gaoyifan_china_operator_ip.txt").write_text("1.2.4.0/24\n")
+    elif name == "metowolf_iplist_china":
+        # harvest:每行一个 CIDR(metowolf_iplist.py)
+        (tmp_path / "metowolf_iplist_china.txt").write_text("1.2.4.0/24\n")
+    elif name == "mirage_feed":
+        # harvest:csv.DictReader,必列 ip / tags(mirage_feed.py;
+        # 空缺列都按空串处理,最少形状两列就出一条 blacklist 证据)
+        (tmp_path / "mirage_feed.csv").write_text(
+            "ip,tags\n1.2.3.4,brute-force\n")
+    elif name == "netapi.jsonl":
+        # harvest:JSONL,必填 ip;threats 列表逐条 type/first/last/cve/
+        # mitre(netapi.py;不填 threats 走 blacklist 兜底,这里给全形状)
+        (tmp_path / "netapi.jsonl").write_text(
+            '{"ip":"1.2.3.4","country":"US","asn":13335,'
+            '"as_name":"Cloudflare","threats":[{"type":"exploit",'
+            '"family":"worm","first":"2026-12-01 00:00:00",'
+            '"last":"2026-12-02 00:00:00","cve":"CVE-2017-010",'
+            '"mitre":["T1203"]}]}\n')
+    elif name == "netlas_free_iocs":
+        # harvest:csv.DictReader 十二列真表头(netlas_free_iocs.py;
+        # 同行样例,CDN 段表缺席只 WARNING 不丢行)
+        (tmp_path / "netlas_free_iocs.csv").write_text(
+            "timestamp,host,port,protocol,path,ip,threat,netlas:fseen,"
+            "netlas:link,x509:sha1,x509:timestamp,x509:link\n"
+            "2026-12-01 00:00:00,1.2.3.4,443,tcp,/x,1.2.3.4,"
+            "Gootkit C&C,2026-11-30 00:00:00,https://e/x,"
+            "abcd0123,2026-11-29 00:00:00,https://c/y\n")
+    elif name == "offensive_agency.ndjson":
+        # harvest:NDJSON,一行一 host;active=true、network.kind 非 cdn、
+        # sources 非 ["external"]、日期 YYYY-MM-DD 可解析、agents[].level
+        # 取 confirmed/probable(offensive_agency.py)
+        (tmp_path / "offensive_agency.ndjson").write_text(
+            '{"ip":"1.2.3.4","active":true,'
+            '"first_seen":"2026-12-01","last_seen":"2026-12-02",'
+            '"network":{"asn":13335,"org":"Cloudflare",'
+            '"country":"US","kind":"hosting","rdns":[]},'
+            '"agents":[{"level":"confirmed","slug":"lolminer",'
+            '"name":"lolminer","ports":[3333],"families":[]}],'
+            '"sources":["stix"],"domains":[],"cohosting":{},'
+            '"links":{}}\n')
+    elif name == "spamhaus_drop":
+        # rebuild:每行 CIDR + “; SBL<编号>” 尾巴(spamhaus.py)
+        (tmp_path / "spamhaus_drop.txt").write_text(
+            "1.2.3.0/24 ; SBL123456\n")
+    elif name == "stopforumspam":
+        # harvest:csv.reader 三列 ip / 次数 / last_seen(stopforumspam.py;
+        # last_seen 格式见 _TS_FMT)
+        (tmp_path / "stopforumspam.csv").write_text(
+            "1.2.3.4,42,2026-12-01 00:00:00\n")
+    elif name == "voipbl":
+        # harvest:每行一个 CIDR/裸地址,须 is_global 且前缀 ≥16(voipbl.py)
+        (tmp_path / "voipbl.txt").write_text("1.2.3.4\n")
     else:
         raise AssertionError(f"未知名册源 {name}:缺小样本写法")
 
 
 def test_required_inline_products_have_no_payloads_db(tmp_path):
-    """产物层绑定(返工必须改 1a,评审记一笔 2 的补口):六个名册源每个
+    """产物层绑定(返工必须改 1a,评审记一笔 2 的补口):十五个名册源每个
     都走它自己真实的车道建一份小样本纪元——cn_isp 自有 rebuild;
     dataplane/bruteforce_blocker/dshield 走 Source.rebuild;
-    f3csystems 走 CsvSource.rebuild;ipinfo_lite 自有 rebuild——产物
-    不得有 payloads 命名库。删掉任一条车道里的 intern_payloads 传属性行,
-    本用例对应参数必红(此前只有 ipinfo_lite 一个参数,三条车道没人钉)。
+    f3csystems 走 CsvSource.rebuild;ipinfo_lite 自有 rebuild;
+    #1443 九源:gaoyifan/metowolf/voipbl 走 Source.rebuild、mirage/
+    netapi/netlas/stopforumspam/offensive_agency 走各自自有 harvest 的
+    Source.rebuild、spamhaus 走自有覆写 rebuild——产物
+    不得有 payloads 命名库。任一源把类属性 intern_payloads 改回 True,
+    本用例对应参数必红(类属性缺省翻 True 后车道按它开 payloads 库;
+    此前只有 ipinfo_lite 一个参数,三条车道没人钉)。
     本地旧纪元还是字典形态不影响本条——绑定的是代码行为,不是盘上存量。"""
     from ipdb._sources.bruteforce import BruteforceSource
     from ipdb._sources.cn_isp import ChineseISPSource
     from ipdb._sources.dataplane import DataplaneSource
     from ipdb._sources.dshield import DshieldSource
     from ipdb._sources.f3csystems import F3cSystemsSource
+    from ipdb._sources.gaoyifan_china_operator_ip import (
+        GaoyifanChinaOperatorIPSource)
     from ipdb._sources.ipinfo_lite import IPinfoLiteSource
+    from ipdb._sources.metowolf_iplist import MetowolfIplistSource
+    from ipdb._sources.mirage_feed import MirageFeedSource
+    from ipdb._sources.netapi import NetapiSource
+    from ipdb._sources.netlas_free_iocs import NetlasFreeIocsSource
+    from ipdb._sources.offensive_agency import OffensiveAgencySource
+    from ipdb._sources.spamhaus import SpamhausSource
+    from ipdb._sources.stopforumspam import StopForumSpamSource
+    from ipdb._sources.voipbl import VoipblSource
     classes = {
         "ipinfo_lite": IPinfoLiteSource,
         "cn_isp": ChineseISPSource,
@@ -437,6 +527,15 @@ def test_required_inline_products_have_no_payloads_db(tmp_path):
         "bruteforce_blocker": BruteforceSource,
         "dshield": DshieldSource,
         "f3csystems": F3cSystemsSource,
+        "gaoyifan_china_operator_ip": GaoyifanChinaOperatorIPSource,
+        "metowolf_iplist_china": MetowolfIplistSource,
+        "mirage_feed": MirageFeedSource,
+        "netapi.jsonl": NetapiSource,
+        "netlas_free_iocs": NetlasFreeIocsSource,
+        "offensive_agency.ndjson": OffensiveAgencySource,
+        "spamhaus_drop": SpamhausSource,
+        "stopforumspam": StopForumSpamSource,
+        "voipbl": VoipblSource,
     }
     data_dir = tmp_path / "data"
     data_dir.mkdir()

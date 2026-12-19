@@ -15,6 +15,9 @@ const LABELS: Record<string, string> = {
   "asset.is_anycast": "Anycast",
   "asset.is_mobile": "Mobile carrier",
   "asset.carrier": "Carrier",
+  // #1447 domain_reg_date:字符串槽(值 = ISO 日期);LABELS 收 en 词表值,
+  // zh 词表值「域名注册日」由 check_copy_sync 的 canonical-each 镜像钉在本文件。
+  "asset.domain_reg_date": "Registered",
   "service.cloud": "Cloud",
   "service.cdn": "CDN",
   "service.dns": "DNS",
@@ -68,6 +71,15 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
     expect(got[0].label).toBe("Mobile carrier");
     expect(got[0].detail).toBe("jp_mobile_carriers · NTT docomo");
     expect(chipsOf({})).toEqual([]);
+  });
+
+  it("domain_reg_date(#1447):字符串槽拼值 `角色: 值`,悬停 = 来源(取首条证词)", () => {
+    const got = chipsOf({ domain_reg_date: [stmt("smet_nrd", "2026-12-19")] });
+    expect(got[0].label).toBe("Registered: 2026-12-19");
+    expect(got[0].detail).toBe("smet_nrd");
+    // #868 同型:值进 vendor 段(日期吃厂商名 semibold),role = 角色词
+    expect(got[0].role).toBe("Registered");
+    expect(got[0].vendor).toBe("2026-12-19");
   });
 
   it("carrier:正文拼值 `文案: 值`(结果表既有拼写),明细 = 证人", () => {

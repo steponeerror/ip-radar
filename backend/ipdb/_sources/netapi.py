@@ -140,6 +140,10 @@ class NetapiSource(Source):
     provenance_tier = "A"           # first-party honeypot feed (S21)
     honeypot_methodology = True     # honeypot fleet (S33)
     infra_noise_filter = True       # #531: new sources declare it on
+    # #1443:去重率 0.999(键/载荷 30,006/29,983);两臂同输入实测纪元 v4
+    # 23,945,216→25,100,288 字节(+4.8%):内联值变大后主库每页装的键变少,
+    # 页统计见 readings.md。读数:docs/reports/2026-12-19-1443-dedup-roster/readings.md
+    intern_payloads = False
 
     def validate_content(self, text: str) -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交,honeypot_fyi 先例,#1060
