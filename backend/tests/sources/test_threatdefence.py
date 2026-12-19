@@ -257,6 +257,13 @@ class TestHarvestKeyReasons:
                        "2026-12-10,,a\n",
                        "dropped=1 top=shared-service:api.openai.com=1", caplog)
 
+    def test_shared_service_parent_domain_suffix(self, tmp_path, caplog):
+        # 名单主机的一级子域同名单(父域后缀匹配,名单写成模块常量的原因之一)
+        self._keys_log(tmp_path, HEADER + "\n" + self._GOOD_KEY_ROW +
+                       "domain,mirror.pypi.org,low,c,,s,https://s/1,"
+                       "2026-12-10,,a\n",
+                       "dropped=1 top=shared-service:mirror.pypi.org=1", caplog)
+
     def test_shared_infra_suffix_reason(self, tmp_path, caplog):
         # c.oast.fun 走共享 _shared_infra 后缀表(#1455 单一份)
         self._keys_log(tmp_path, HEADER + "\n" + self._GOOD_KEY_ROW +
