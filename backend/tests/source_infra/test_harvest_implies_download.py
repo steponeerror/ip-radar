@@ -58,6 +58,11 @@ EXEMPT: dict[str, str] = {
         "可覆写 validate_content(本源覆写形状校验,拒空白体/HTML 错误页/"
         "无记录形行),没有自己的暂存-确认 download()"
     ),
+    "phishing_database": (
+        "明文一行一网址表;走基类默认 download(),内容守卫走 #1164 的"
+        "可覆写 validate_content(本源覆写形状校验,拒空白体/HTML 错误"
+        "页/无 http(s) 网址行),没有自己的暂存-确认 download()(#1452)"
+    ),
     "metowolf_iplist": (
         "明文网段行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
         " validate_content(本源覆写形状校验,拒空白体/HTML 错误页/"
@@ -101,6 +106,29 @@ EXEMPT: dict[str, str] = {
         " validate_content(本源覆写 JSONL 活性探针:domain 过 "
         "normalize_domain,_jsonl.has_row 共享骨架),#1281 收口,没有"
         "自己的暂存-确认 download()"
+    ),
+    "spamdomains": (
+        "纯文本行表(一行一个域名);走基类默认 download(),内容守卫走 "
+        "#1164 的可覆写 validate_content(本源覆写活性探针:首条非空行过 "
+        "normalize_domain),#1281 收口,没有自己的暂存-确认 download()"
+    ),
+    "aprensec_malware": (
+        "CSV 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
+        " validate_content(本源覆写表头探针:首条非空行 = sha256,"
+        "sha1,md5,… CSV 表头),#1450 接入,没有自己的暂存-确认 "
+        "download()"
+    ),
+    "phishunt": (
+        "明文行表(每行一个完整 URL);走基类默认 download(),内容守卫走"
+        " #1164 的可覆写 validate_content(本源覆写形状校验:扫到第一条"
+        "过 normalize_url 的行就过),#1449 接入,没有自己的暂存-确认 "
+        "download()"
+    ),
+    "loldrivers": (
+        "CSV 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
+        " validate_content(本源覆写表头探针:首行同时含 Category 与 "
+        "KnownVulnerableSamples_SHA256 列名),#1451 接入,没有自己的"
+        "暂存-确认 download()"
     ),
     "offensive_agency": (
         "NDJSON 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"

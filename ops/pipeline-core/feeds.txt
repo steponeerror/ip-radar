@@ -62,6 +62,7 @@ https://threatbook.cn/hubfs/Feeds/ARTEX.txt # threatbook_aiagent(双表之一;�
 https://threatbook.cn/hubfs/Feeds/CSAI.txt # threatbook_aiagent(双表之二;同源同发布者,一个源不拆两票)
 https://raw.githubusercontent.com/0xDanielLopez/TweetFeed/master/year.csv # tweetfeed
 https://raw.githubusercontent.com/drb-ra/C2IntelFeeds/master/feeds/IPC2s-30day.csv # drb_ra
+https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/phishing-links-ACTIVE.txt # phishing_database
 https://raw.githubusercontent.com/ShadowWhisperer/IPs/master/Lists/Scanners.csv # sw_scanners
 https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/shodan-scanning/list.json # scanner_ranges(66 路 MISP 共模板收 5 头部厂商代表,全 67 路见源 _FEEDS(66 路 MISP)+ Xpanse 段;Xpanse 段官方页直读;2026-11-26 实测可达)
 https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/censys-scanning/list.json # scanner_ranges
@@ -80,6 +81,9 @@ https://raw.githubusercontent.com/stamparm/maltrail/master/data/mass_scanner.txt
 https://feeds.offseq.com/mirage-feed/latest/attackers-7d.csv # mirage_feed(仅全记录面;ipv4-1d/30d 同数据面不双收,#359)
 https://netapi.com/api2/?method=compromised&dataset_type=ip&format=jsonl # netapi(仅 JSON Lines 面;纯文本清单与 CSV 面同地址不双收)
 https://netapi.com/api2/?method=compromised&dataset_type=url&format=jsonl # netapi_domains(域名清单面;CC BY 4.0)
+https://raw.githubusercontent.com/tsirolnik/spam-domains-list/master/spamdomains.txt # spamdomains(纯域名一行一个,spam/临时邮箱域;MIT #1448)
+https://www.loldrivers.io/api/drivers.csv # loldrivers(已知漏洞/恶意驱动样本哈希,纯键无 IP 行;Apache-2.0)
+https://phishunt.io/feed.txt # phishunt(可疑钓鱼/诈骗网址;CC0)
 https://public.netlas.io/netlas_sslbl_malicious_hosts.csv # netlas_free_iocs(Netlas SSLBL 交叉清单,CSV+同名 .md5;只取 ip 列,host 列域名不做键 #1177)
 https://www.offensive.agency/api/v1/feeds/hosts.ndjson # offensive_agency(offensive.agency 暴露实例清单,NDJSON;无 Last-Modified 只判可达,有 ETag(是否每天变未核实);CC BY 4.0 #1350)
 https://nerd.cesnet.cz/nerd/data/bad_ips_med_conf.txt # nerd_medconf(CESNET NERD 中置信;上游礼貌 ≤1 次/h,健康轮日探不违)
@@ -210,3 +214,4 @@ https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/da
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/au.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/softbank.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/rakuten.json # jp_mobile_carriers
+https://www.aprensec.com/feeds/hashes/malware/aprensec-malware.csv # aprensec_malware(恶意软件哈希 CSV,带列版;CC0-1.0 声明与 Updated: 头注只在同目录纯 sha256 版 .txt 首行,本 CSV 无头注)
