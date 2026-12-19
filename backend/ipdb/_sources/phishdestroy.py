@@ -76,8 +76,11 @@ class PhishdestroySource(Source):
     provenance_tier = "B"               # 社区(wave2 共用任务书 §10;phishing 类
                                         # 域名清单,非第一手观测)
     honeypot_methodology = False        # 上游未声明蜜罐方法学
-    infra_noise_filter = True           # #531 契约:显式声明(本源无 IP 行,
-                                        # 门对 IP 证据生效,此处无物可滤)
+    # #531 契约:显式声明。无 IP 行 → 门对 IP 证据生效,此处无物可滤、
+    # 也交不出「∩ curated = 0」读数;与同形态先例 netapi_domains /
+    # ut1_ddos(无 IP 行显式 False)一致(评审 P2-3,2026-12-20;原按
+    # wave2 任务书写 True,统一口径待人裁)。
+    infra_noise_filter = False
     # 无同一家第二面 → 不声明 publisher(SOURCE_PUBLISHERS 缺省落源名),
     # SAME_OPERATOR_META 无本源条目(PR 正文写「无」)。
 
@@ -86,9 +89,11 @@ class PhishdestroySource(Source):
         ①活性探针 = 第一条非空行取主机后能过 ``normalize_domain``,不过
         拒(``no record-shaped line``;空白体 / HTML 也落这条,自判先于
         ``super()``,netapi_domains 同序);②过了探针再查缩水守卫 = 盘上
-        有旧文件且 新字节数 × 2 < 旧字节数 → 拒收(纯域名清单,半数
-        蒸发只可能是上游坏了,不可能是「变好了」);最后 ``super()``
-        收口(#1164 契约顺序:探针 → 源守卫 → 基底)。"""
+        有旧文件且 新字节数 < 旧字节数 × 20% → 拒收(阈值 0.2:本源日更
+        重建、「指标只增不减」的 ransomware_live 前提不成立——同一天实测
+        14,078,200 → 27,870,702 字节、比值 0.505,0.5 阈会永久拒收合法
+        回落;评审 P2-1,2026-12-20);最后 ``super()`` 收口(#1164 契约
+        顺序:探针 → 源守卫 → 基底)。"""
         shaped = False
         for line in text.splitlines():
             line = line.strip()
@@ -102,11 +107,13 @@ class PhishdestroySource(Source):
             # 兜底的合同只属于「探针过了再查空白」,本源探针在先)。
             return f"{self.name}: no record-shaped line in response"
         old = self._path.stat().st_size if self._path.exists() else 0
-        if old and len(text) * 2 < old:
-            # 缩水守卫(ransomware_live 先例):形状对但体量蒸发一半以上
-            # = 上游坏了,不是「变好了」。文本口径与字节口径在本源等价
-            # (实测全档 0 非 ASCII 行;decode(errors="replace") 不改
-            # 长度,量纲不漂)。
+        if old and len(text) * 5 < old:
+            # 缩水守卫(阈值 0.2,评审 P2-1:日更重建源不是「只增不减」,
+            # 同日实测翻倍后回落不该被永久拒):形状对但体量蒸发八成以上
+            # = 上游坏了,不是「变好了」。误拒解脱 = 删盘上旧原始文件,
+            # 下一轮刷新自动重建(证据无时间戳不衰减,旧文件无留任理由)。
+            # 文本口径与字节口径在本源等价(实测全档 0 非 ASCII 行;
+            # decode(errors="replace") 不改长度,量纲不漂)。
             return (f"{self.name}: content shrink guard: {len(text)} bytes "
                     f"vs existing {old} — refusing to replace "
                     f"(suspected truncated / broken upstream)")
@@ -137,12 +144,15 @@ class PhishdestroySource(Source):
         只留一条,见模块 docstring;不同行归一到同域名的照存,不预合并)。
         坏行一律计数跳过、不抛异常 —— 收集证据索引先于 IP 重建跑
         (_strkeys.rebuild_with_keys),这里一抛整轮刷新跟着失败。
+        文件按 errors="replace" 打开(评审 P2-2:社区投稿形状不是契约,
+        一个非 UTF-8 字节不该让整轮刷新失败;坏字节行交
+        ``normalize_domain`` 拒收计数)。
         跑完发一条聚合 INFO(行数 / 接受 / 拒绝 / 前三名原因),
         netapi_domains / threatfox 同款。"""
         reasons: Counter[str] = Counter()
         seen: set[str] = set()
         rows = accepted = 0
-        with open(self._path, "r", encoding="utf-8") as f:
+        with open(self._path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
                 line = line.strip()
                 if not line:

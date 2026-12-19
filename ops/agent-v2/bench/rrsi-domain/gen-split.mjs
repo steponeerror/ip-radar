@@ -17,7 +17,7 @@
 // 确定性:同种子同输入 → 字节级同输出(无时间戳/无随机路径序);tests 双跑比对钉住。
 // 用法(只在 ip-radar 仓内跑——拷进 RRSI domains/ 后无 ../exam-rules.json 邻接,缺省路径断):
 //   node gen-split.mjs --roster-file <dump> [--exam-rules PATH] [--out PATH]
-//                      [--evolve 54] [--heldout 17] [--seed 20261108](缺省=现冻结件 meta,#437;2026-11-29 #642 加源重冻 48→49;2026-11-30 #685 加源重冻 49→50;2026-12-02 撤源 data_shield/ziyadnz 重冻 50→48;2026-12-07 #949 接入重冻 48→49;2026-12-09 #1017 接入重冻 heldout 15→16;2026-12-11 #1039 接入重冻 evolve 49→50;2026-12-10 #1020 接入重冻 heldout 16→17;2026-12-12 #1069 接入重冻 67→68,留出 17→18)
+//                      [--evolve 54] [--heldout 17] [--seed 20261108](缺省=现冻结件 meta,#437;2026-11-29 #642 加源重冻 48→49;2026-11-30 #685 加源重冻 49→50;2026-12-02 撤源 data_shield/ziyadnz 重冻 50→48;2026-12-07 #949 接入重冻 48→49;2026-12-09 #1017 接入重冻 heldout 15→16;2026-12-11 #1039 接入重冻 evolve 49→50;2026-12-10 #1020 接入重冻 heldout 16→17;2026-12-12 #1069 接入重冻 67→68,留出 17→18;2026-12-19 #1454 接入重冻 evolve 53→54、heldout 17 不变(席位轮换 4 出 4 进)
 import fs from "node:fs";
 import path from "node:path";
 import { parseRoster } from "../roster.mjs";

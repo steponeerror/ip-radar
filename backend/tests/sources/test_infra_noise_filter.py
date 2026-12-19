@@ -205,7 +205,7 @@ def test_reviewed_sources_declare_filter():
 
 
 def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
-    """开关打开面 = 恰好这十七个源:事故源(#514 评审建议立,#531 起
+    """开关打开面 = 恰好这十八个源:事故源(#514 评审建议立,#531 起
     其余存量源显式 False 钉行为不变)+ voipbl(#642,2026-11-29 接入)
     + ciarm(#641,2026-11-29 预防性翻开——当日本地快照里名单 ∩ curated = 0,
     不是事故源)+ maltrail_mass_scanner(#685,2026-11-30 接入,#531 新源
@@ -218,7 +218,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     + offensive_agency(#1350,2026-12-18 接入,#531 新源默认开,当日 kept
     6,771 址 ∩ curated = 0):
     哪个源没过评审就打开开关
-    (多出一个名字)、或十七个里哪个声明被删,都在这里红。新增事故源
+    (多出一个名字)、或十八个里哪个声明被删,都在这里红。新增事故源
     接入或翻开存量源时先改这里。ziyadnz(2026-10-18 初代事故源)随
     2026-12-02 撤源出列。"""
     import ipdb._registry as reg
@@ -234,7 +234,9 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "netlas_free_iocs",  # #1177 (2026-12-16)
         "otx_subscribed",    # #1222 (2026-12-16)
         "offensive_agency",  # #1350 (2026-12-18)
-        "phishdestroy",      # #1454 (2026-12-19,#531 新源显式开;无 IP 行,门无物可滤)
+        # phishdestroy 出列(评审 P2-3,2026-12-20:#1454 无 IP 行 = 无物
+        # 可滤,改与 netapi_domains / ut1_ddos 先例一致显式 False;原按
+        # wave2 任务书写 True,是否统一成「无 IP 行 = False」待人裁)
     }
 
 

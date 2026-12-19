@@ -15,7 +15,8 @@ Registry.lookup_key voting and no ``extra.native_type``).
 
 Fixture rows are synthetic in the live wire shape (full file 2026-12-19:
 one domain per line, 1.11% ``host/path`` rows; #1397 判例 — minimal
-snippet only, never the 27 MB real file).
+snippet only, never the 27 MB real file; SAMPLE 只放好行 ≤ 十行,
+skip 桶集中在 SKIP_BODY,评审 P2-4/P3-3 2026-12-20)。
 """
 import logging
 from pathlib import Path
@@ -32,20 +33,23 @@ from ipdb._strkeys import rebuild_with_keys
 SAMPLE = "\n".join([
     # 裸域名
     "destroyed.example.com",
-    # 大写
-    "UPPER.Example.ORG",
-    # 末尾带点
-    "dotted.example.net.",
+    # 大写 + 末尾带点(两种归一并一行,夹具 ≤ 十行,评审 P3-3)
+    "UPPER.Example.ORG.",
     # 域名/路径:取主机入键,原串进 extra.listed_as
     "0121z3.ralind.example/trs",
     # 带端口(防御分支;2026-12-19 全档实测无此形态)
     "porty.example.io:8443/signup",
-    # scheme 形态(防御分支;全档 :// 只出现在路径/query 侧)
+    # scheme 形态(防御分支)
     "http://schemed.example.info/login",
-    # 重复行(与第 1 行逐字节相同)
-    "destroyed.example.com",
-    # IP 字面量主机
-    "203.0.113.9",
+    # :// 只在 query 侧 → head 含「/」不剥(评审 P2-4:此前最绕分支无夹具、
+    # 变异三发也没打;2026-12-19 全档实测 2 行此形态)
+    "host.example/a?u=http://x.y/z",
+]) + "\n"
+
+# skip 桶集中体(计数断言用;好行夹具保持 ≤ 十行):
+SKIP_BODY = "\n".join([
+    "destroyed.example.com",        # 逐字节重复行(与 SAMPLE 第 1 行相同)
+    "203.0.113.9",                  # IP 字面量主机
     # normalize_domain 拒收:单标签 / 下划线标签 / 纯数字 TLD
     "localhost",
     "bad_host.example.com",
@@ -55,14 +59,14 @@ SAMPLE = "\n".join([
     "# upstream comment line",
 ]) + "\n"
 
-GOOD_ROWS = 6   # rows 1-6(重复行不计)
+GOOD_ROWS = 6   # SAMPLE 全部好行
 GOOD_DOMAINS = {
     "destroyed.example.com",
-    "upper.example.org",
-    "dotted.example.net",
+    "upper.example.org",           # 大写折小写 + 末尾点剥除,一行盖两分支
     "0121z3.ralind.example",
     "porty.example.io",
     "schemed.example.info",
+    "host.example",                # query 侧 :// 不剥,主机照取
 }
 
 
@@ -172,7 +176,6 @@ def test_download_cancelled_cleans_scratch_keeps_old_file(tmp_path,
                                                           monkeypatch):
     old = SAMPLE.encode()
     (tmp_path / "phishdestroy.txt").write_bytes(old)
-    _patch_download = None  # noqa: F841(占位防误读;真正的桩在下一行)
     monkeypatch.setattr(
         "ipdb._sources._download.urllib.request.urlopen",
         lambda req, timeout=120: _Resp(b"", read_exc=CancelledError))
@@ -201,13 +204,13 @@ def test_row_shape_disposition_and_counts(tmp_path, caplog):
     去掉、带路径 / 端口 / scheme 取主机);IP 字面量 / 归一拒收 / 重复行
     / 空行 / 注释行全部计数跳过;INFO 聚合行数 / 接受 / 拒绝对得上。"""
     caplog.set_level(logging.INFO, logger="ipdb._sources.phishdestroy")
-    src = _write(tmp_path)
+    src = _write(tmp_path, SAMPLE + SKIP_BODY)
     rows = _collect(src)
     assert set(rows) == GOOD_DOMAINS
     record = next(r for r in caplog.records
                   if "keys harvest" in r.getMessage())
     msg = record.getMessage()
-    assert "rows=11" in msg            # 13 - 空行 - 注释行(两行不进 rows)
+    assert "rows=11" in msg            # 6 好行 + 5 skip 行(空行/注释不进 rows)
     assert f"accepted={GOOD_ROWS}" in msg
     assert "rejected=5" in msg         # 重复 1 + IP 字面量 1 + 归一拒收 3
     assert "duplicate-line=1" in msg
@@ -241,8 +244,9 @@ def test_listed_as_carries_verbatim_original_line(tmp_path):
         "listed_as": "porty.example.io:8443/signup"}
     assert rows["schemed.example.info"]["extra"] == {
         "listed_as": "http://schemed.example.info/login"}
-    for dom in ("destroyed.example.com", "upper.example.org",
-                "dotted.example.net"):
+    assert rows["host.example"]["extra"] == {
+        "listed_as": "host.example/a?u=http://x.y/z"}
+    for dom in ("destroyed.example.com", "upper.example.org"):
         assert rows[dom].get("extra", {}) == {}, dom
     for ev in rows.values():
         assert "native_type" not in ev.get("extra", {})
@@ -301,7 +305,9 @@ def test_class_attributes_pinned():
     assert s.verdict == "malicious"
     assert s.provenance_tier == "B"                # 社区(wave2 任务书)
     assert s.honeypot_methodology is False
-    assert s.infra_noise_filter is True            # #531 契约显式声明
+    assert s.infra_noise_filter is False           # 无 IP 行 = 无物可滤
+                                                    # (netapi_domains 先例;
+                                                    # 评审 P2-3,2026-12-20)
     assert s.authoritative_for == ()
     assert s.fields == ("is_malicious",)
     assert s.url == ("https://raw.githubusercontent.com/phishdestroy"
