@@ -1,4 +1,4 @@
-"""phishunt feed tests (#1449; pure keyed source — URL rows only, no IP rows).
+"""phishunt feed tests (#1449; source with an evidence index — URL rows only, no IP rows).
 
 Feed shape: one URL per line (`https://…` / `http://…`), sample 2026-12-19:
 860 rows, 0 unparseable. Each accepted row yields TWO keys — the normalized

@@ -479,7 +479,7 @@ def stage_keys(source) -> "StagedKeys | None":
                 "has %d rows) — keeping old key store", base.name, prev)
         else:
             # #1058(加源流程 T5,设计稿 §6 第 3 条):首次建库零行不再静默,
-            # 免得新接带键源或上游改列名时静默空转。
+            # 免得新接带证据索引的源或上游改列名时静默空转。
             logger.warning(
                 "rebuild %s: keys harvest produced 0 rows (no prior key "
                 "store) — check harvest_keys() and feed type values",
@@ -1022,7 +1022,7 @@ def rebuild_with_keys(source, **kwargs) -> int:
                     raise RuntimeError(
                         f"{source.name}: keys harvest produced 0 rows but "
                         f"previous key store has {prev}; keeping old epochs")
-                # 首建零行放行,不另打告警:stage_keys 已对一切带键源统一
+                # 首建零行放行,不另打告警:stage_keys 已对一切带证据索引的源统一
                 # 发(#1058 T5),这里再打就是同一件事数两次。
         return source.rebuild(**kwargs)
     try:
