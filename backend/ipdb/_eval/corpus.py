@@ -34,7 +34,7 @@ _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
 # 早期实现里另有列名黑名单,实为死代码(与白名单不相交、恒真),已删,
 # 机制就是白名单本身。源类上暂无现成的「CIDR 列声明」字段可查(各 CSV
 # 源 harvest 的列名硬编码,守卫面 _csv_ip_column_guard 也只按单列名判);
-# 正式的源级 CIDR 收纳声明字段已开后续票 #1506(接 #1500,needs-triage)。
+# 源级行形状声明字段已落地 = SourceBase.cidr_rows(#1515,#1506)。
 # 非 CSV 面逐字维持旧行为(2026-12-20 所有者裁决,证据:.eval-gate-
 # mirror 逐源比对 spamhaus_drop 1751 / emerging-block-ips 1774 等
 # 网段清单源的成员本来就是网段、入库面收整段,排除 .0 会把采样面
@@ -265,8 +265,8 @@ def _ips_from_tokens(tokens, stats,
                      cidr_rows: bool = True) -> list[str]:
     """token → 合法 v4 地址(原 sample_source_ips 尾半段,#1500 抽出):
     剥掩码、只留四段点分、过 ip_address 校验(非法记 invalid_ip_tokens)。
-    非 CSV 面对网段 token 逐字维持旧行为(裁决见 _INDICATOR_COLUMNS
-    注),不排除 x.x.x.0/24 形地址。
+    非 CSV 面缺省(True)时对网段 token 逐字维持旧行为(裁决见
+    _INDICATOR_COLUMNS 注),不排除 x.x.x.0/24 形地址。
     #1506:cidr_rows 是源级网段行声明(缺省 True = 逐字现状):False
     = 网段形 token 视为噪声,丢弃并计 non_ipv4_tokens(不进采样面;
     入库面照旧全收,证据永不灭失)。#1509 评审 F8:此前 count(".")==3
@@ -307,8 +307,8 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
     stats["invalid_ip_tokens"],不静默。
     #1500:采样面改成「源实际会入库的行形态」——CSV 文件(首非空行
     无 # 前缀且含逗号)按列名只取指示符列单元格(白名单两列名
-    ip / indicator,其余列含派生网段列一律不采;正式的源级 CIDR 收纳
-    声明字段见后续票 #1506,接 #1500);CSV 认不出时维持全文抽取,行为逐字
+    ip / indicator,其余列含派生网段列一律不采;源级行形状声明字段 =
+    SourceBase.cidr_rows(#1515,#1506));CSV 认不出时维持全文抽取,行为逐字
     不变(网段清单源的网段地址就在入库面里,所有者裁决 2026-12-20)。
     目录源逐文件判定 CSV 面,文本面语义与拼接版一致。
     #1506:网段形 token 按源级声明 cidr_rows 分流(True 保留剥掩码后

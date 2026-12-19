@@ -491,3 +491,27 @@ def test_sample_source_ips_csv_oversized_field_falls_back(tmp_path):
         assert ips == ["203.0.113.5"]
     finally:
         _csv.field_size_limit(old_limit)
+
+
+def test_sampling_compare_cidr_off(tmp_path):
+    """#1515 评审 P2-3:--cidr-off 点名文件按 cidr_rows=False 算新面 ——
+    候选源写 False 前先这样比对,声明写对与否不再对工具不可见。"""
+    import ipdb._eval.sampling_compare as sc
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    # CSV 指示符列里混网段 token:缺省 True 面含剥掩码地址,False 面不含
+    (mirror / "feed.csv").write_text(
+        "indicator,notes\n1.2.3.4,plain\n9.9.9.9/32,cidr\n")
+    (mirror / "plain.txt").write_text("5.6.7.8\n")
+    rows = sc.compare_dir(mirror)
+    feed = next(r for r in rows if r["file"] == "feed.csv")
+    assert feed["new"] == 2 and feed["same"] is True        # 缺省 True
+    rows_off = sc.compare_dir(mirror, cidr_off=frozenset({"feed.csv"}))
+    feed_off = next(r for r in rows_off if r["file"] == "feed.csv")
+    assert feed_off["new"] == 1 and feed_off["same"] is False   # 9.9.9.9/32 被丢
+    # 命令行参数接线:--cidr-off 可重复传
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cidr-off", action="append", default=[])
+    ns = ap.parse_args(["--cidr-off", "a", "--cidr-off", "b"])
+    assert ns.cidr_off == ["a", "b"]
