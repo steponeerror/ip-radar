@@ -157,12 +157,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "frontend/src/components/RelationsSection.tsx").write_text(
         '// 段底声明:关系为推断结果，不构成恶意结论\n', encoding="utf-8"
     )
-    # #1459:threatcluster 署名条目的两个 usage-shape 镜像面
-    (root / "frontend/src/components/csvExport.ts").write_text(
-        'threatcluster: {\n'
-        '    licenseKey: "sources.detail.attributionLicenseThreatcluster",\n'
-        '  },\n', encoding="utf-8"
-    )
+    # #1459:threatcluster 署名条目的两个 usage-shape 镜像面(csvExport.ts
+    # 的 threatcluster 条目并进下方 smet 那次 write——后写覆盖先写,#1480 并入后)
     (root / "frontend/src/pages/SourcesPage.tsx").write_text(
         '{t(CSV_ATTRIBUTION[s.name].licenseKey ?? "sources.detail.attributionLicense")}\n',
         encoding="utf-8"
@@ -193,6 +189,9 @@ def _minimal_repo(tmp_path: Path) -> Path:
         'attribution required: "smet.cz (https://smet.cz/nrd/)"\n',
         encoding="utf-8")
     (root / "frontend/src/components/csvExport.ts").write_text(
+        'threatcluster: {\n'
+        '    licenseKey: "sources.detail.attributionLicenseThreatcluster",\n'
+        '  },\n'
         'smet_nrd: { name: "smet.cz", url: "https://smet.cz/nrd/" },\n',
         encoding="utf-8")
     # e4b-worklist-basis-notice 组(#1412 评审 P2-7)的夹具:规范侧
