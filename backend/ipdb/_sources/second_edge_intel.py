@@ -43,7 +43,8 @@ each file no more than once an hour: addresses that download more often are
 banned."(intel 页逐字)。本仓不声明 ``refresh_period_h``(旋钮最小 24h,
 调度器校验不收 2h),``_period_of`` 缺省给 12 小时网格槽、失败退避首档
 3600 秒,均满足每小时最多一次;``stale_days = 1``(小时级再生,一天未见
-新文件才算陈旧,#1169 过期线 = 2×周期)。数据新鲜度实事求是:本仓 12 小时
+新文件才算陈旧,#1169 过期线不适用——未声明周期,不走 2× 抬线,过期线
+就是 1 天)。数据新鲜度实事求是:本仓 12 小时
 才拉一次,平均陈旧约 6 小时,卖点不是「小时级新鲜」而是「带逐行 last_seen,
 衰减时钟准」。
 """
@@ -183,8 +184,9 @@ class SecondEdgeIntelSource(Source):
                         f"({e}) — refusing to overwrite existing data")
                 text = data.decode("utf-8-sig", errors="replace")
                 if kind == "portscan" and not self._has_rows(text):
-                    # 实测常空(2026-12-19 三抓均 0 行,连表头都无):
-                    # 空件跳过不装、旧文件不动,不算失败
+                    # 实测常空(两个独立再生窗口,均 0 行):空件跳过不装、
+                    # 旧文件不动,不算失败;「只有表头没数据行」在下面
+                    # _validate_rows 出 0 可解析行时同路跳过,不当失败腿
                     logger.info(
                         "%s: %s file has no rows this window — keeping "
                         "previous file (if any), not a failure",
@@ -192,6 +194,15 @@ class SecondEdgeIntelSource(Source):
                     continue
                 rows = self._validate_rows(kind, text)
                 if not rows:
+                    if kind == "portscan":
+                        # 只有表头(或 0 可解析数据行)的 portscan:同空件
+                        # 处置,跳过不装不算失败腿(#1483-r2 评审 P2-4:
+                        # 否则 CSV 发布方给空表配一行表头时每轮都部分失败)
+                        logger.info(
+                            "%s: %s file has header but no data rows this "
+                            "window — keeping previous file (if any), not "
+                            "a failure", self.name, kind)
+                        continue
                     raise RuntimeError(
                         f"{self.name}: empty payload for {kind} — refusing "
                         f"to overwrite existing data")

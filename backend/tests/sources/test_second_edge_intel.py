@@ -41,6 +41,9 @@ WEBATTACK_SAMPLE = (
     '"198.51.100.20",9,1797077920\n'
     # 同 IP 不同 weight/时间 = 两条完整证据(convention 3:不预合并)
     '"198.51.100.20",1,1795754597\n'
+    # 合成 v6 行(F-7,#1483-r2):上游确有 IPv6 行(镜像实测 103 行),
+    # 走 v6 库 honeypot_fyi 先例——入库、可查,record_count 不计,covered_v6_nets 加一
+    '"2001:db8::1",4,1797077920\n'
 )
 
 PORTSCAN_SAMPLE = (
@@ -80,6 +83,12 @@ def test_rebuild_counts_and_per_file_classification(tmp_path: Path):
     assert e["last_seen"] == "2026-12-12T12:18:40Z"
     assert "first_seen" not in e
     assert "extra.native_type" not in (e.get("extra") or {})
+    # 合成 v6 行:入库、可查,record_count 不计(v4 口径),covered_v6_nets 加一
+    v6 = s.query("2001:db8::1")
+    assert len(v6) == 1 and v6[0]["classification_type"] == "exploit"
+    h = s.health()
+    assert h.record_count == 5          # v4 键数不包含 v6 行
+    assert h.covered_v6_nets == 1
 
 
 def test_webattack_maps_to_exploit_and_keeps_two_evidences(tmp_path: Path):
@@ -125,7 +134,7 @@ def test_health_freshness_follows_newest_data_file(tmp_path: Path):
     s = _build(tmp_path)
     s.rebuild()
     d = tmp_path / "second_edge_intel"
-    # 判别版(P2-5):三份数据文件全拨回 2 天 → stale;只拨新其中一份 →
+    # 判别版(P2-5):两份数据文件全拨回 2 天 → stale;只拨新其中一份 →
     # 不 stale(旧写法只拨未来一面,只返回一份文件也照样绿,不判别)
     old = time.time() - 2 * 86400
     for f in ("bruteforce.csv", "webattack.csv"):
@@ -158,7 +167,7 @@ def test_download_installs_decompressed_csvs(tmp_path: Path, monkeypatch):
     _fake_download(monkeypatch, {
         "threatintel_bruteforce.csv.gz": BRUTEFORCE_SAMPLE.encode(),
         "threatintel_webattack.csv.gz": WEBATTACK_SAMPLE.encode(),
-        # portscan 常空(实测 2026-12-19 三抓全空,连表头都无)→ 跳过不装
+        # portscan 常空(两个独立再生窗口,均 0 行)→ 跳过不装
         "threatintel_portscan.csv.gz": b"",
     })
     s = SecondEdgeIntelSource(data_dir=tmp_path)
@@ -166,6 +175,23 @@ def test_download_installs_decompressed_csvs(tmp_path: Path, monkeypatch):
     d = tmp_path / "second_edge_intel"
     assert (d / "bruteforce.csv").read_text().startswith('ip,weight')
     assert (d / "webattack.csv").exists()
+    assert not (d / "portscan.csv").exists()
+
+
+def test_download_portscan_header_only_not_a_failure(tmp_path: Path, monkeypatch):
+    """r2 P2-4:portscan 载荷只有表头(无数据行)同空件处置——不进
+    last_partial_failure、不装文件(否则空表配表头的常见写法会让本源
+    每轮部分失败)。"""
+    header_only = 'ip,weight,"last_seen"\n'
+    _fake_download(monkeypatch, {
+        "threatintel_bruteforce.csv.gz": BRUTEFORCE_SAMPLE.encode(),
+        "threatintel_webattack.csv.gz": WEBATTACK_SAMPLE.encode(),
+        "threatintel_portscan.csv.gz": header_only.encode(),
+    })
+    s = SecondEdgeIntelSource(data_dir=tmp_path)
+    s.download()
+    d = tmp_path / "second_edge_intel"
+    assert s.last_partial_failure == []
     assert not (d / "portscan.csv").exists()
 
 
