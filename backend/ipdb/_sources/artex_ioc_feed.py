@@ -5,7 +5,7 @@ Networks,defensive.com):CrowdStrike Falcon Intelligence + Shodan 每 6 小时
 机采 → 开 PR 人工合并,近每日更新(README Last update 2026-12-18,repo
 pushed_at 2026-12-18,last_seen 最大 2026-12-18)。
 
-只下载 `data/iocs.csv` 一个文件(任务书裁定,#1458 待人裁 #1):5,675 数据行
+只下载 `data/iocs.csv` 一个文件(任务书裁定,#1458 待人裁 #1),共 5,675 数据行
 × 12 列 `indicator,type,tier,category,ports,last_seen,slash24,announced_prefix,
 asn,as_name,source,notes`。`notes` 里有逗号和引号,必须 `csv.DictReader`。
 `firewall/` 与 `edr/` 的六个成品文件当第一阶段对账尺不下载(它们是纯列表,
