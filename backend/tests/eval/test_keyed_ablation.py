@@ -174,28 +174,31 @@ def test_per_cell_within_scorecard_keys(trio_plane):
 
 
 def test_incomplete_cell_flagged(trio_plane, monkeypatch):
-    def _incomplete(registry):
-        states = ke.collect_pool(ke.pool_sources(registry),
-                                 recount_raw=False)
+    # 包 ke 的公共函数上打补丁(#557 基线只能降:不 patch 私有名
+    # ka._collect;包装真函数,只改 threatfox 的对账状态)。
+    real = ke.collect_pool
+
+    def _incomplete(sources, **kw):
+        states = real(sources, **kw)
         for s in states:
             if s["source"] == "threatfox":
                 s["reconcile"] = "incomplete"
                 s["reconcile_note"] = "forced by test"
         return states
 
-    monkeypatch.setattr(ka, "_collect", _incomplete)
+    monkeypatch.setattr(ke, "collect_pool", _incomplete)
     res = _run()
     assert _cell(res, "threatfox")["incomplete"] is True
     assert _cell(res, "urlhaus").get("incomplete") is None
 
 
-def test_no_keystore_raises(monkeypatch):
-    monkeypatch.setattr(ka, "_collect",
-                        lambda registry: [{"source": "x", "epoch": None,
-                                           "kinds": {}, "reconcile":
-                                           "no_index"}])
+def test_no_keystore_raises():
+    # 走注入不 patch(#557 基线只能降):空池注册表桩 → 没有任何
+    # 可读证据索引 → NoKeyStore。
+    from types import SimpleNamespace
     with pytest.raises(ke.NoKeyStore):
-        _run()
+        ka.run_keyed_ablation(SimpleNamespace(enabled_sources=list),
+                              asof=NOW)
 
 
 # ── 确定性:同 asof 两遍逐字节相同(门 ② 的单元级腿)──────────
