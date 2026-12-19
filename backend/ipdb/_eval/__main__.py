@@ -428,7 +428,8 @@ def run_for_source(source_name: str, registry=None, corpus_path=CORPUS_PATH,
 def _print_sampling_skip(js, source_name: str | None = None) -> None:
     """#747/#754:人读路径末尾打采样统计行(工件里键恒在,stdout 只在
     有跳过或有解压读取时占一行;行文案 = 任务书钦定「采样跳过: 二进制 N
-    文件, 非法 token M;解压读取 G 文件(截断 T)」)。source_name 缺省
+    文件, 非法 token M;解压读取 G 文件(截断 T);非 IPv4/声明外网段
+    K」;#1515 评审 P2-2/P3-4:开关与行尾加 non_ipv4_tokens)。source_name 缺省
     None(单源路径自名);--all 传源名,免得行被 grep/tail 单独拽出来时
     无主(评审建议 4)。"""
     try:
@@ -437,14 +438,16 @@ def _print_sampling_skip(js, source_name: str | None = None) -> None:
         return
     if (st.get("skipped_binary_files", 0) or st.get("invalid_ip_tokens", 0)
             or st.get("gz_files_read", 0) or st.get("gz_truncated_files", 0)
-            or st.get("gz_failed_decompress_files", 0)):
+            or st.get("gz_failed_decompress_files", 0)
+            or st.get("non_ipv4_tokens", 0)):
         prefix = f"  {source_name}: " if source_name else ""
         print(f"{prefix}采样跳过: 二进制 {st.get('skipped_binary_files', 0)} 文件, "
               f"非法 token {st.get('invalid_ip_tokens', 0)};"
               f"解压读取 {st.get('gz_files_read', 0)} 文件"
               f"(截断 {st.get('gz_truncated_files', 0)},"
               f"解压失败 {st.get('gz_failed_decompress_files', 0)} 文件,"
-              f"只读解压体前 64 MiB 头部窗口)")
+              f"只读解压体前 64 MiB 头部窗口);"
+              f"非 IPv4/声明外网段 {st.get('non_ipv4_tokens', 0)}")
 
 
 def _load_prev_action_block(out_dir: Path) -> tuple[list, dict]:

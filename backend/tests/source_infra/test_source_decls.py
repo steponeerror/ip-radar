@@ -310,3 +310,12 @@ def test_publisher_bad_shape_raises(bad, monkeypatch):
         monkeypatch.undo()
         reg._apply_publishers(reg.sources())
     assert lo.SOURCE_PUBLISHERS == seed
+
+
+def test_cidr_rows_false_decls_pinned():
+    """#1515 评审 P3-5:首批 cidr_rows=False 示范源钉真实源类的值 ——
+    声明被误改(或缺省回 True)时此处先红。"""
+    from ipdb._sources.knock_knock import KnockKnockSource
+    from ipdb._sources.mirage_feed import MirageFeedSource
+    assert KnockKnockSource.cidr_rows is False
+    assert MirageFeedSource.cidr_rows is False

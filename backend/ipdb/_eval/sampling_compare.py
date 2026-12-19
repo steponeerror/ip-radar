@@ -15,6 +15,9 @@ corpus 内部件(`_read_source_file` / `_csv_indicator_cells` /
     python -m ipdb._eval.sampling_compare <mirror-dir> [--out table.md]
     python -m ipdb._eval.sampling_compare <mirror-dir> --check
         (全部一致才退 0 —— 供后续票复核「唯一变化 = artex」类结论)
+    python -m ipdb._eval.sampling_compare <mirror-dir> --cidr-off <文件名> ...
+        (#1515 评审 P2-3:点名的文件按源级声明 cidr_rows=False 算新面 ——
+        候选源写 False 前先这样比对,声明写对与否不再对工具不可见)
 """
 import argparse
 from pathlib import Path
@@ -34,15 +37,16 @@ def _old_face(path: Path) -> set[str]:
     return set(_ips_from_tokens(_IP_RE.findall(text), None))
 
 
-def _new_face(path: Path) -> set[str]:
-    """#1500 采样面:单文件 CSV 判定,认不出回退全文抽取。"""
+def _new_face(path: Path, cidr_rows: bool = True) -> set[str]:
+    """#1500 采样面:单文件 CSV 判定,认不出回退全文抽取。#1515 评审
+    P2-3:cidr_rows=False 时网段形 token 计噪声(与声明 False 的源同面)。"""
     text = _read_source_file(path, None)
     cells = _csv_indicator_cells(text)
     tokens = cells if cells is not None else _IP_RE.findall(text)
-    return set(_ips_from_tokens(tokens, None))
+    return set(_ips_from_tokens(tokens, None, cidr_rows=cidr_rows))
 
 
-def compare_dir(mirror: Path) -> list[dict]:
+def compare_dir(mirror: Path, cidr_off: frozenset[str] = frozenset()) -> list[dict]:
     """比对口径 = 镜像顶层全部常规文件(与 #1500 首轮 1162 文件读数
     同口径;近日新源侧车使顶层文件数微涨,表头写实数)。目录源
     (cloud_ranges / firehol / echelon 等)不在此口径内,#1500 对目录
@@ -51,7 +55,7 @@ def compare_dir(mirror: Path) -> list[dict]:
     rows = []
     for path in sorted(p for p in mirror.iterdir() if p.is_file()):
         old = _old_face(path)
-        new = _new_face(path)
+        new = _new_face(path, cidr_rows=path.name not in cidr_off)
         rows.append({
             "file": path.name,
             "old": len(old),
@@ -89,8 +93,10 @@ def main() -> int:
                     help="markdown 表输出路径(缺省打印 stdout)")
     ap.add_argument("--check", action="store_true",
                     help="全部文件一致才退 0,否则退 1")
+    ap.add_argument("--cidr-off", action="append", default=[], metavar="文件名",
+                    help="#1515 P2-3:点名文件按 cidr_rows=False 算新面,可重复")
     args = ap.parse_args()
-    rows = compare_dir(args.mirror)
+    rows = compare_dir(args.mirror, cidr_off=frozenset(args.cidr_off))
     table = render(rows, args.mirror)
     if args.out:
         args.out.write_text(table)
