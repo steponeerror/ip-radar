@@ -102,6 +102,12 @@ EXEMPT: dict[str, str] = {
         "normalize_domain,_jsonl.has_row 共享骨架),#1281 收口,没有"
         "自己的暂存-确认 download()"
     ),
+    "phishunt": (
+        "明文行表(每行一个完整 URL);走基类默认 download(),内容守卫走"
+        " #1164 的可覆写 validate_content(本源覆写形状校验:扫到第一条"
+        "过 normalize_url 的行就过),#1449 接入,没有自己的暂存-确认 "
+        "download()"
+    ),
     "offensive_agency": (
         "NDJSON 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
         " validate_content(本源覆写逐行校验:每行带必填键的 JSON、行数"

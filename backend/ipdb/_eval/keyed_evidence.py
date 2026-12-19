@@ -68,6 +68,9 @@ SAME_OPERATOR_META = {
         "corroborated 旗,按 publisher 归并",
     ("netapi", "netapi_domains"):
         "已裁(#1069 立项裁决,同属 NetAPI)",
+    ("phishunt", "tweetfeed"):
+        "待所有者裁,缺省按同一家算(2026-12-19 #1449 评审):"
+        "两源同为 GitHub 账号 0xDanielLopez 发布,裁前合并计证人",
 }
 # 走后缀比法的良性清单(P1-7 裁决:hits_via_parent 只记这几份;
 # university / public_dns_hostname 与四份哈希清单不走后缀比法,不放)。
