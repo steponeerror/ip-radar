@@ -20,6 +20,8 @@
 # 由 CI 拦(#456)。
 # ^# 全注释行 = 分组头。解析方 = lib.sh extract_feed_urls。
 #
+https://smet.cz/nrd/data/manifest.json # smet_nrd(官方指定先读件;generated_at 随轮更新。逐日档全集 = 每个已关闭 UTC 日的 daily/YYYY-MM-DD.txt,滚动 7 天窗,日期由源模块 _closed_days 现算,固定 URL 会在 90 天后 404,不列(#1460))
+
 # 刻意不收录(反面形状,勿经清单再引入):已登记源的逐源豁免(源名→缘由)
 # 机读化于 backend/tests/source_infra/test_feeds_manifest_sync.py 的 EXEMPT
 # 表(#456);速记形:auth-key 路径段(threatfox/urlhaus)、X-API-Key 请求头

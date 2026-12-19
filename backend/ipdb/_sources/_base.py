@@ -208,6 +208,15 @@ class SourceBase:
     # 假源验证。getattr 鸭子型消费方(lmdb_backed 同款)缺省 False =
     # 全部 IP 源零变化。
     has_keys: bool = False
+    # 反查面准入声明(#1460 评审 P1-1,2026-12-19):True = 这个带键源出
+    # 指控(键行带 verdict/classification_type),它的键可以出现在
+    # 「被检举」反查面(Registry.reverse_lookup 与按它的反查索引);
+    # False = 只出属性(asset 弃权,首例 smet_nrd)——键照样进键库、
+    # 照样出属性陈述,但不进反查面、不建反查索引:把只出属性的键挂
+    # 在「被检举」标题下违反「无证据即无话」。缺省 True = 现役全部
+    # 带键源都出指控,行为不变。getattr 鸭子型消费方
+    # (_registry.reverse_lookup / _strkeys.rebuild_with_keys)缺省 True。
+    key_accusations: bool = True
     # IP 行声明(#1069 前置,#1071,2026-12-11):True = 这个源产出 IP 行
     # (现役全部源,含 threatfox / tweetfeed / urlhaus 这种 IP 行 + 键行
     # 都有的混源);False = 只有键行(第一例是 #1069 的 NetAPI 域名源)。

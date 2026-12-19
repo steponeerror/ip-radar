@@ -232,6 +232,22 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "LookupView.tsx 里 truncatedLines 的插值参数必须带 `?? 0` 缺省(#991)"},
         ],
     },
+    # Attribution 三处手抄(#1460 评审 P2-4):smet.cz 署名(name + URL)
+    # 同串落在源头注、frontend csvExport.ts 与两语手册附录;规范侧登记
+    # 源头注、镜像前端详情层,短语取 URL。literal 在规范侧是名单支持的
+    # 形状(#1007 红线两条同式)。
+    {
+        "id": "smet-nrd-attribution-url",
+        "why": "#1460 P2-4:smet.cz 署名 URL 三处手抄,登记防漂移",
+        "canonical": {"path": "backend/ipdb/_sources/smet_nrd.py",
+                      "literal": "https://smet.cz/nrd/",
+                      "text": "https://smet.cz/nrd/"},
+        "mirrors": [
+            {"path": "frontend/src/components/csvExport.ts", "policy": "literal",
+             "text": "https://smet.cz/nrd/",
+             "fix": "csvExport.ts 的 smet_nrd 署名 URL 须与源头注一致(#1460 评审 P2-4)"},
+        ],
+    },
     # URL 页签已关闭横幅(#1372):contrast_scan 的就绪自检串从 locale 取
     # (#1249 同型),调用形态由 usage-shape 钉住;手册两语没有横幅原句,
     # 不登记(P3-2,#1377 评审:原注释「手册两语转述句登记 keyphrase」与登记内容不符)。
@@ -394,25 +410,25 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "opsReport 测试断言须随 gates.mjs 现行文案(#1445)"},
         ],
     },
-    # 带证据索引的源名单句(#1450 评审 P1-1):MANUAL 双语「带域名 / URL / 哈希行的
+    # 带「域名 / URL / 哈希行的源」名单句(#1450 评审 P1-1):MANUAL 双语「带域名 / URL / 哈希行的
     # 源」句——中文漏改(仍五个、英文已六个)两道门都没抓到。双语各一组:
     # literal 策略的镜像点名短语必须仍是规范现文案子串,跨语种两串不同文
     # 塞同一组会成空 check(2026-12-19 实踩),所以 zh/en 各自一组存在性
-    # 钉；新带证据索引的源进名单时双语两句必须一起改(两闸同时红)。
+    # 钉；新「带域名 / URL / 哈希行的源」源进名单时双语两句必须一起改(两闸同时红)。
     {
         "id": "keyed-roster-sentence-zh",
-        "why": "#1450 评审 P1-1:名单句 zh 漏改(五/六不一致)登记防漂",
+        "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 zh 漏改(五/六不一致)登记防漂",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "六家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行",
-                      "text": "六家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行"},
+                      "literal": "七家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行",
+                      "text": "七家都没有 IP 行：netapi_domains 与 spamdomains 只有域名行"},
         "mirrors": [],
     },
     {
         "id": "keyed-roster-sentence-en",
-        "why": "#1450 评审 P1-1:名单句 en 落点登记防漂(同 zh 组一起改)",
+        "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 en 落点登记防漂(同 zh 组一起改)",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "none of the six carries IP rows: netapi_domains and spamdomains only domain rows",
-                      "text": "none of the six carries IP rows: netapi_domains and spamdomains only domain rows"},
+                      "literal": "none of the seven carries IP rows: netapi_domains and spamdomains only domain rows",
+                      "text": "none of the seven carries IP rows: netapi_domains and spamdomains only domain rows"},
         "mirrors": [],
     },
     # #1447 非 IP 属性通道:芯片文案「域名注册日/Registered」——same-key 到

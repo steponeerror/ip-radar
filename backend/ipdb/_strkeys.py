@@ -510,7 +510,10 @@ def stage_keys(source) -> "StagedKeys | None":
         # 变 1,001;设计稿 §2.3「必须改 1」)。
         n_keys = env.stat()["entries"]
         rev = None
-        if _revindex.reverse_index_enabled():        # 开关只在这一处判;关着连 classify_rows 都不跑
+        # 只出属性的源不建反查索引(#1460 评审 P1-1):key_accusations=
+        # False 的键行没有指控,索引只会把它们挂到「被检举」面下。
+        if _revindex.reverse_index_enabled() and \
+                getattr(source, "key_accusations", True):  # 开关只在这一处判;关着连 classify_rows 都不跑
             try:
                 rev = _build_reverse_index(
                     env, _iter_staged(env), getattr(source, "name", source))
