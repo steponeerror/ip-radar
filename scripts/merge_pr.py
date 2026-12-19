@@ -39,6 +39,11 @@ CHANGELOG 顶冲突每张手解、工作树占分支导致退码 1。判定 / �
 scripts/sync_github_about.py --apply 同步 GitHub About 源数字(#1378);
 同步失败只打「跳过(不影响退出码)」,不改退出码。
 
+#1494(2026-12-20)起合并收尾在结构闸之后还跑
+scripts/check_conflict_markers.py 全仓冲突标记扫描——结构闸只看
+CHANGELOG,别的文件带标记进来它看不见;红走既有「某步执行失败」退码 1,
+退出码表不加新义。
+
 退出码:0 = PR 已合并且主检出已更新;1 = 某步执行失败;2 = 判定不可合;
 3 = 需先建该分支工作树;4 = 非 CHANGELOG 文件冲突(已 abort,列出文件);
 5 = 冲突已解并推送,等 CI 后重跑;6 = 工作树有未提交改动(含未跟踪文件),拒删。
@@ -157,7 +162,7 @@ def decide(pr: dict, behind: bool | None = None) -> tuple[str, str]:
     """
     state = pr.get("state")
     if state == "MERGED":
-        return CAT_MERGED, "PR 已合并,直接拉取主检出并过结构闸"
+        return CAT_MERGED, "PR 已合并,直接拉取主检出并过结构闸与冲突标记补查"
     if state != "OPEN":
         return CAT_FAIL, f"state={state},不可合"
     bad_state = pr.get("mergeStateStatus")
@@ -354,10 +359,10 @@ def main() -> int:
         # 遇已合并 PR 打印将走的拉取 + 结构闸计划
         if cat == CAT_OK:
             print("[计划] gh pr merge --squash --delete-branch → 删工作树(如有)→ 删本地分支(如有)"
-                  " → 主检出 git pull --ff-only → 结构闸 → About 源数字同步")
+                  " → 主检出 git pull --ff-only → 结构闸 → 冲突标记扫描 → About 源数字同步")
             return 0
         if cat == CAT_MERGED:
-            print("[计划] 主检出 git pull --ff-only origin master → 结构闸 → About 源数字同步;不删工作树、不删分支")
+            print("[计划] 主检出 git pull --ff-only origin master → 结构闸 → 冲突标记扫描 → About 源数字同步;不删工作树、不删分支")
             return 0
         if cat == CAT_CONFLICT:
             # P1-5:dry-run 打印将要走的冲突计划
@@ -391,7 +396,7 @@ def main() -> int:
 
 
 def _merged_pull(main_checkout: Path) -> int:
-    """PR 已合并的复查出口:主检出 ff 拉取 + 结构闸。"""
+    """PR 已合并的复查出口:主检出 ff 拉取 + 结构闸 + 冲突标记补查。"""
     # 二审 P2-4:与合并腿共用主检出在 master 的校验
     if not _ensure_main_on_master(main_checkout):
         return 1
@@ -401,6 +406,19 @@ def _merged_pull(main_checkout: Path) -> int:
     if not _step("check_changelog_structure(主检出)", _run(
             ["python3", str(REPO / "scripts" / "check_changelog_structure.py"), CHANGELOG], cwd=main_checkout)):
         print("下一步建议:合并后 CHANGELOG 结构闸红,跑 scripts/install-git-hooks.sh post-merge 的自动解流程或人工修。")
+        return 1
+    # #1494:合并补查加全仓冲突标记扫描(结构闸只看 CHANGELOG;#1431 里
+    # 带标记的手册正是从这道盲区进 master 的)。红同走退码 1,退出码表不加新义。
+    # 一审 P1-A:脚本路径与仓库根参数都必须取 main_checkout——检查器缺省用
+    # __file__ 推 REPO,cwd 不起作用,从工作树跑本脚本时会把工作树分支当成
+    # 「刚拉下来的 master」来扫(同 #1378 About 同步的先例)。
+    cm = _run(["python3", str(main_checkout / "scripts" / "check_conflict_markers.py"),
+               str(main_checkout)], cwd=main_checkout)
+    if not _step("check_conflict_markers(主检出)", cm):
+        # 一审 P2-D:检查器先打「共 N 处」再逐条 file:line 点名,_step 只留
+        # 最后一行会丢掉全部命中,红时把完整输出原样打出。
+        print((cm.stdout or cm.stderr or "").rstrip())
+        print("下一步建议:合并后的 master 带冲突标记,按上面点名的 file:line 人工修掉后推回。")
         return 1
     # #1378:合并收尾顺手同步 GitHub About 里的源数字。合并本身已成功,
     # 同步失败只跳过(不影响退出码),留提示给人工。一审 P2-1:路径必须取

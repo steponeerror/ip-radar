@@ -715,6 +715,8 @@ def _merge_runner(*, dirty: bool = False, wt_present: bool = True,
         (lambda c: c[:2] == ["git", "branch"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[:2] == ["git", "pull"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[0] == "python3" and c[1].endswith("check_changelog_structure.py"), subprocess.CompletedProcess([], 0, "", "")),
+        # #1494:合并收尾在结构闸之后补查全仓冲突标记,默认绿
+        (lambda c: c[0] == "python3" and c[1].endswith("check_conflict_markers.py"), subprocess.CompletedProcess([], 0, "冲突标记闸绿", "")),
         # #1378:合并收尾会调 About 同步,默认返回 0(stdout 模拟一行真实输出)
         (lambda c: c[0] == "python3" and c[1].endswith("sync_github_about.py"), subprocess.CompletedProcess([], 0, "已一致(About 数字与现读数相同)。", "")),
     ])
@@ -989,6 +991,27 @@ def test_merge_flow_about_sync_failure_does_not_fail_merge(
     assert "读简介失败(gh repo view):boom" in out, "失败支 stderr 为空时要取 stdout 的报错"
 
 
+def test_merged_pull_conflict_scan_red_fails_merge(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """#1494 一审 P2-E:检查器退 1 时 _merged_pull 退 1,不调 About 同步,
+    且检查器的完整点名输出要原样带出来(P2-D)。"""
+    runner = _merge_runner()
+    runner.rules.insert(0, (
+        lambda c: c[0] == "python3" and c[1].endswith("check_conflict_markers.py"),
+        subprocess.CompletedProcess([], 1,
+            "冲突标记闸红:共 1 处(file:line: 标记)\n  doc/MANUAL.md: 12: <<<<<<< ",
+            "")))
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    rc = merge_pr._merged_pull(pathlib.Path("/main"))
+    assert rc == 1, f"扫描红应让 _merged_pull 退 1,实际 {rc}"
+    assert not [c for c, _ in runner.calls
+                if c[0] == "python3" and c[1].endswith("sync_github_about.py")], \
+        "扫描红后不许再调 About 同步"
+    out = capsys.readouterr().out
+    assert "冲突标记闸红:共 1 处" in out, "检查器完整输出要原样打出(一审 P2-D)"
+    assert "doc/MANUAL.md: 12: <<<<<<<" in out, "逐条 file:line 点名不许被截掉"
+
+
 def test_merged_pull_also_calls_about_sync(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     """#1378:单独调 _merged_pull(已合并出口)也会调同步。"""
@@ -1005,3 +1028,15 @@ def test_merged_pull_also_calls_about_sync(
         f"同步脚本路径应取自主检出,实际 {sync_calls[0][1]}"
     # 一审 P2-2:同步成功时 stdout 要带出来进合并日志
     assert "已一致(About 数字与现读数相同)。" in capsys.readouterr().out
+    # #1494:合并收尾在结构闸之后补查全仓冲突标记(顺序钉死)
+    cmds = [" ".join(c) for c, _ in runner.calls]
+    icl = next(i for i, c in enumerate(cmds) if "check_changelog_structure" in c)
+    icm = next(i for i, c in enumerate(cmds) if "check_conflict_markers" in c)
+    assert icl < icm < next(i for i, c in enumerate(cmds) if "sync_github_about" in c)
+    # 一审 P1-A:检查器脚本路径与仓库根参数都取主检出(检查器缺省用 __file__
+    # 推 REPO,cwd 不起作用,从工作树跑会把工作树分支当成刚拉下来的 master)
+    cm_call = next(c for c, _ in runner.calls if c[0] == "python3"
+                   and c[1].endswith("check_conflict_markers.py"))
+    assert cm_call[1].startswith("/main/scripts/"), \
+        f"检查器脚本路径应取自主检出,实际 {cm_call[1]}"
+    assert cm_call[2] == "/main", f"仓库根参数应等于主检出路径,实际 {cm_call[2]}"
