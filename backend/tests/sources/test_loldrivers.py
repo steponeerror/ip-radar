@@ -251,11 +251,36 @@ def test_counts_rejections_never_raise(tmp_path, caplog):
     assert "rejected=6" in msg
     assert "short-row=2" in msg
     assert "no-hash=2" in msg
-    # 其余原因桶(top3 装不下,直取计数钉):category=1;声明与长度
-    # 不符按行记 = 1(行 5 整行全错,另记行级 hash-algo-mismatch-row=1)
-    assert "category:uup-driver=1" in msg
+    # 其余桶 top3 装不下:category=1、整行全错 = hash-algo-mismatch-row=1
+    # (专项用例钉,见 test_hash_algo_mismatch_row_level_bucket)
+
+
+def test_hash_algo_mismatch_row_level_bucket(tmp_path, caplog):
+    """声明与长度不符按行记(#1451 评审 P3):整行全错的拒行记
+    hash-algo-mismatch-row,部分不符仍被收的行记 hash-algo-mismatch。
+    各行占一桶、不与 no-hash 混;INFO 汇总行对得上。"""
+    caplog.set_level(logging.INFO, logger="ipdb._sources.loldrivers")
+    # 行 B 用长度错位(不是 _BAD_SHA256:32 位 hex 在 MD5 列是合法 md5)
+    _collect(_write(tmp_path, "\n".join([
+        _HEADER,
+        # 行 A:声明 sha256、值 32 位,整行全错 → 拒行级桶
+        _row(Id="id-A", KnownVulnerableSamples_MD5="",
+             KnownVulnerableSamples_SHA1="", KnownVulnerableSamples_SHA256=_BAD_SHA256),
+        # 行 B:SHA1 列 32 位、SHA256 列 40 位,两格声明与长度全对不上
+        # → 同一拒行级桶(按行记,不按哈希记)
+        _row(Id="id-B", KnownVulnerableSamples_MD5="",
+             KnownVulnerableSamples_SHA1=_MD5, KnownVulnerableSamples_SHA256=_SHA1),
+        # 行 C:md5 好 + sha256 不符 → 部分不符,仍被收
+        _row(Id="id-C", KnownVulnerableSamples_SHA256=_BAD_SHA256),
+    ]) + "\n"))
+    record = next(r for r in caplog.records
+                  if "keys harvest" in r.getMessage())
+    msg = record.getMessage()
+    assert "rows=3" in msg
+    assert "accepted=1" in msg
+    assert "rejected=2" in msg
+    assert "hash-algo-mismatch-row=2" in msg
     assert "hash-algo-mismatch=1" in msg
-    assert "hash-algo-mismatch-row=1" in msg
 
 
 def test_multi_hash_cell_same_evidence(tmp_path):

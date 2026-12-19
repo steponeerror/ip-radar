@@ -194,9 +194,15 @@ class LOLDriversSource(Source):
                             continue
                         keys.append(canonical)
                 # hash-algo-mismatch 按行记、不按哈希记:其余原因桶都是
-                # 行级,口径统一(#1451 评审 P3);一行声明与长度全对不上
-                # 时该行被拒却不进任何桶,另记行级原因
-                # hash-algo-mismatch-row。
+                # 行级,口径统一(#1451 评审 P3);只记仍被收的行(部分
+                # 不符、行内还有别的哈希);整行全对不上的拒行另记行级
+                # 原因 hash-algo-mismatch-row,不与 no-hash 混。
+                if not keys:
+                    if row_mismatch:
+                        reasons["hash-algo-mismatch-row"] += 1
+                    elif not had_value:
+                        reasons["no-hash"] += 1
+                    continue
                 if row_mismatch:
                     reasons["hash-algo-mismatch"] += 1
                 # 格内同一哈希写两遍只收一次(保序去重,#1451 评审
@@ -205,12 +211,6 @@ class LOLDriversSource(Source):
                 # 不同证据,各占一键,不去(实测样本:行内重复 12 对,
                 # 跨行 255 对,后者是真实的一哈希多证据)。
                 keys = list(dict.fromkeys(keys))
-                if not keys:
-                    if row_mismatch:
-                        reasons["hash-algo-mismatch-row"] += 1
-                    elif not had_value:
-                        reasons["no-hash"] += 1
-                    continue
                 accepted += 1
                 evidence = self._row_evidence(row, category)
                 for key in keys:
