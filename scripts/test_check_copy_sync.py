@@ -120,6 +120,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "result.observable.domainAttrsTitle": "域名属性",
         "result.observable.domainAttrsNote": "注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控。",
         # P1-1(review-1473):定稿句不含退役词子串「注册域」(「每日新注册的域名」跨词避让),keyphrase 恢复全文核
+        # #1459:threatcluster 详情层署名许可串(专用键)
+        "sources.detail.attributionLicenseThreatcluster": "许可：自用与非商业社区防御免费，须署名 ThreatCluster；作为商业产品或服务的一部分转发需授权",
     }
     en = {k: v for k, v in zh.items()}
     en.update({
@@ -136,6 +138,7 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "asset.domain_reg_date": "Registered",
         "result.observable.domainAttrsTitle": "Domain attributes",
         "result.observable.domainAttrsNote": "The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation.",
+        "sources.detail.attributionLicenseThreatcluster": "License: free for your own environment and non-commercial community defense work with attribution to ThreatCluster; redistribution as part of a commercial product or service requires a license",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
@@ -153,6 +156,16 @@ def _minimal_repo(tmp_path: Path) -> Path:
     )
     (root / "frontend/src/components/RelationsSection.tsx").write_text(
         '// 段底声明:关系为推断结果，不构成恶意结论\n', encoding="utf-8"
+    )
+    # #1459:threatcluster 署名条目的两个 usage-shape 镜像面
+    (root / "frontend/src/components/csvExport.ts").write_text(
+        'threatcluster: {\n'
+        '    licenseKey: "sources.detail.attributionLicenseThreatcluster",\n'
+        '  },\n', encoding="utf-8"
+    )
+    (root / "frontend/src/pages/SourcesPage.tsx").write_text(
+        '{t(CSV_ATTRIBUTION[s.name].licenseKey ?? "sources.detail.attributionLicense")}\n',
+        encoding="utf-8"
     )
     (root / "frontend/src/components/__tests__/assetChips.test.ts").write_text(
         '// #1447 zh 词表值「域名注册日」由 canonical-each 镜像钉在本文件\n'
