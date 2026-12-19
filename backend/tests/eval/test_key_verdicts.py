@@ -396,10 +396,11 @@ def test_load_batch_both_keys_rejected(tmp_path):
     p = tmp_path / "both.json"
     p.write_text(json.dumps({"entries": entries, "items": entries},
                             ensure_ascii=False))
-    before = p.read_text()
+    out = tmp_path / "kv.jsonl"
     with pytest.raises(kv.VerdictError):
-        kv.append(p, judge="owner", out_path=tmp_path / "kv.jsonl")
-    assert p.read_text() == before
+        kv.append(p, judge="owner", out_path=out)
+    # append 本来就不写批次文件,空转断言改钉裁决文件没落地(#1442 回修 P3-2)
+    assert not out.exists()
 
 
 def test_index_reconcile_from_worklist_header_and_none_for_array(tmp_path):
@@ -417,6 +418,32 @@ def test_index_reconcile_from_worklist_header_and_none_for_array(tmp_path):
                                         ctype_ok=True)])
     rows1 = kv.append(b1, judge="owner", out_path=out)
     assert rows1[0]["index_reconcile"] is None
+
+
+def test_verdicts_index_reconcile_cannot_override_header(tmp_path):
+    """#1442 回修 P2-2:头部有 reconcile 时无条件以头部为准,verdicts
+    自带的 index_reconcile 不许压过(头部 incomplete、verdicts 写
+    complete → 落行 incomplete)。"""
+    out = tmp_path / "kv.jsonl"
+    e = _entry("i.example", "benign")
+    e["index_reconcile"] = "complete"      # verdicts 侧硬塞,必须被盖回
+    p = tmp_path / "inc.json"
+    p.write_text(json.dumps({"reconcile": "incomplete",
+                             "items": [e]}, ensure_ascii=False))
+    rows = kv.append(p, judge="owner", out_path=out)
+    assert rows[0]["index_reconcile"] == "incomplete"
+
+
+def test_readout_default_complete_rows_counted(tmp_path):
+    """#1442 回修 P2-3:index_reconcile 为 None 的非试核行(形状 1
+    纯数组)按完整计,但读数件给顶层计数、人读输出印一句,不无声混入。"""
+    out = tmp_path / "kv.jsonl"
+    kv.append(_write_batch(tmp_path, [
+        _entry("a.example", "malicious", ctype_ok=True)]),
+        judge="owner", out_path=out)
+    res = kv.readout(out)
+    assert res["default_complete_rows"] == 1
+    assert "其中 1 行无对账状态,按完整计" in kv.readout_text(res)
 
 
 def test_readout_splits_incomplete_batch_out_of_cells(tmp_path):

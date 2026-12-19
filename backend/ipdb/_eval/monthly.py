@@ -1123,6 +1123,10 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
     lines.append(f"对账:{'、'.join(parts)}。")
 
     cells = (verdict or {}).get("cells") or {}
+    # 对账不完整批样本与 cells 并列(#1442 回修 P1-1):只剩不完整批
+    # 样本的格不算「等人手样本」——样本在,只是不进对照表,月报这一面
+    # 要和读数件、CHANGELOG 说法一致。
+    inc_cells = (verdict or {}).get("incomplete_cells") or {}
     # 表 1: 键证据读数(10 列 = scorecard_text 的 9 列 + 人手核对列;
     # 脚注落点 ① 总则 / ③ 同运营方常在,② 良性有数才标,⑤ 主格有
     # 人手样本才标;#1425 伴随事实:试核批有行而主格零样本 → 等人手样本)
@@ -1134,6 +1138,9 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
         if name in cells:
             human = (f"{cells[name]['n']} 抽,"
                      f"{cells[name]['malicious']} 判恶意")
+        elif name in inc_cells:
+            human = (f"对账不完整批 {inc_cells[name]['n']} 抽"
+                     "(不进对照表)")
         else:
             human = "等人手样本"  # 主格零样本:人手样本未到,不冒充读数
         marks = "①③"
@@ -1157,7 +1164,7 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
               "| 格 | 抽样 | 判恶意 | 判良性 | 存疑(其中无出处) "
               "| 判恶意比例 | 95% 区间 | 判良性比例 | 可核率 | 分类对 |",
               "|---|---|---|---|---|---|---|---|---|---|"]
-    if not cells:
+    if not cells and not inc_cells:
         lines.append("| 等人手样本 | — | — | — | — | — | — | — | — | — |")
     else:
         for name, c in cells.items():
@@ -1199,6 +1206,12 @@ def render_keyed_evidence(scorecard, ablation, verdict=None, *,
     for name, c in ((verdict or {}).get("incomplete_cells") or {}).items():
         lines.append(f"| 对账不完整批(不进对照表):{name} | {c['n']} "
                      "| — | — | — | — | — | — | — | — |")
+    # index_reconcile 为 None 的非试核行按完整计(#1442 回修 P2-3),
+    # 但要在月报面给计数,不许无声混进主格(无证据即无话)。
+    if (verdict or {}).get("default_complete_rows"):
+        lines.append(
+            f"其中 {verdict['default_complete_rows']} 行无对账状态,"
+            "按完整计。")
     lines.append(
         "可核率 = 抽样里不是「核不了(无出处)」的占比,按上界读"
         "——有出处不等于核得上(E0 的 10 条带链接样本只核上 4 条)。")
@@ -1284,6 +1297,12 @@ def render_keyed_r_compare(verdict, declared_r, n_monthly_rounds):
     对照表」天然看不到它们。"""
     cells = (verdict or {}).get("cells") or {}
     if not cells:
+        # 只剩不完整批样本的格不算等人手样本(#1442 回修 P1-1):样本在,
+        # 只是不进对照表,读数件已单列,这里照实说。
+        inc_cells = ((verdict or {}).get("incomplete_cells") or {})
+        if inc_cells:
+            return ["声明 r 对照:未校准;主格无完整批样本(对账不完整批 "
+                    f"{len(inc_cells)} 格已单列,不进对照表)。"]
         return ["声明 r 对照:未校准;等人手样本(两层:键型合并层只报数)。"]
     from .key_verdicts import clopper_pearson
 

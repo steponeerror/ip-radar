@@ -631,6 +631,15 @@ def test_r_compare_k3_too_few_malicious_not_compared():
     assert "区间内" not in row
 
 
+def test_r_compare_k3_no_ci_not_compared():
+    # #1442 回修 P2-4:区间没量(lo/hi 为 None)是「没比」,不许写「区间内」
+    v = _verdict(cells={"threatfox×domain": _cell_with(25, None, None)})
+    lines = render_keyed_r_compare(v, {"threatfox": 0.10}, 3)
+    row = [ln for ln in lines if ln.startswith("| threatfox | domain ")][0]
+    assert "区间没量,声明 r 没比" in row
+    assert "区间内" not in row
+
+
 def test_r_compare_incomplete_batch_rows_not_in_table(tmp_path):
     # #1440:对账不完整批次的样本不进 cells(读数件单列
     # incomplete_cells),声明 r 对照表里没有这一格——整链验证:
@@ -652,6 +661,10 @@ def test_r_compare_incomplete_batch_rows_not_in_table(tmp_path):
     lines = render_keyed_r_compare(res, _DECLARED, 3)
     assert not any(ln.startswith("| tweetfeed | domain ") for ln in lines)
     assert res["incomplete_cells"]["tweetfeed×domain"]["n"] == 1
+    # #1442 回修 P1-1:只剩不完整批样本的格不算「等人手样本」,
+    # 首行照实说;#1442 回修 P2-1:awaiting_cells 也不点名它。
+    assert "等人手样本" not in lines[0] and "不完整" in lines[0]
+    assert "tweetfeed×domain" not in res["awaiting_cells"]
 
 
 def test_table2_incomplete_batch_rows_listed_separately():
@@ -660,6 +673,45 @@ def test_table2_incomplete_batch_rows_listed_separately():
     lines = _section(verdict=v)
     inc = [ln for ln in lines if ln.startswith("| 对账不完整批(不进对照表)")][0]
     assert "tweetfeed×domain" in inc and "| 30 " in inc
+
+
+def test_table2_incomplete_only_batch_no_awaiting_row():
+    # #1442 回修 P1-1:cells 空而只有不完整批样本时,表 2 不印
+    # 「等人手样本」行,只印不完整批单列行
+    v = _verdict(cells={},
+                 incomplete_cells={"tweetfeed×domain": _verdict_cell()})
+    lines = _section(verdict=v)
+    assert not any(ln.startswith("| 等人手样本 |") for ln in lines)
+    inc = [ln for ln in lines if ln.startswith("| 对账不完整批(不进对照表)")][0]
+    assert "tweetfeed×domain" in inc
+
+
+def test_table1_incomplete_batch_cell_named():
+    # #1442 回修 P1-1:只剩不完整批样本的格,表 1 人手核对列不印
+    # 「等人手样本」,改印「对账不完整批 N 抽(不进对照表)」
+    # (夹具记分卡 rows 没有 tweetfeed×domain,用 tweetfeed×url 碰得到表 1)
+    v = _verdict(cells={}, incomplete_cells={"tweetfeed×url": _verdict_cell()})
+    lines = _section(verdict=v)
+    row = [ln for ln in lines if ln.startswith("| tweetfeed | url ")][0]
+    assert "对账不完整批 30 抽(不进对照表)" in row
+    assert "等人手样本" not in row
+
+
+def test_table2_default_complete_rows_sentence():
+    # #1442 回修 P2-3:读数件有 default_complete_rows 时,表 2 印一句
+    # 「其中 N 行无对账状态,按完整计」;没有时不印。
+    lines = _section(verdict=_verdict(default_complete_rows=1))
+    assert any("其中 1 行无对账状态,按完整计" in ln for ln in lines)
+    assert not any("无对账状态" in ln for ln in _section())
+
+
+def test_table3_reconcile_dash_when_source_absent_from_scorecard():
+    # #1442 回修 P3-3:记分卡 sources 段没有这个源 → 表 3 对账列印「—」
+    sc = _scorecard()
+    sc["sources"] = [s for s in sc["sources"] if s["source"] != "tweetfeed"]
+    lines = _section(scorecard=sc)
+    dom = [ln for ln in lines if ln.startswith("| tweetfeed | domain ")][0]
+    assert "| — | ①③▲ |" in dom
 
 
 def test_table3_reconcile_follows_scorecard_not_ablation():

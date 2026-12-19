@@ -103,7 +103,7 @@ def _load_batch(batch_file) -> tuple[list[dict], list[dict], dict | None]:
         entries = verdicts = doc
     if not isinstance(entries, list) or not isinstance(verdicts, list):
         raise VerdictError(
-            "批次文件必须是数组,或 {\"entries\": [...], \"verdicts\": [...]}")
+            "批次文件必须是数组,或 {\"entries\": [...], \"items\": [...], \"verdicts\": [...]}")
     return entries, verdicts, header
 
 
@@ -176,8 +176,11 @@ def append(batch_file, *, judge: str, delegated: bool = False,
             if src.get(f) is not None:
                 row_in[f] = src.get(f)
         # 对账状态取清单头部(条目不带这个键;没有头部时写 None,
-        # 不冒充状态,#1440)。
-        if row_in.get("index_reconcile") is None:
+        # 不冒充状态,#1440)。头部有 reconcile 时无条件以头部为准:
+        # verdicts 自带的值不许压过(#1442 回修 P2-2)。
+        if header and header.get("reconcile") is not None:
+            row_in["index_reconcile"] = header["reconcile"]
+        elif row_in.get("index_reconcile") is None:
             row_in["index_reconcile"] = (
                 header.get("reconcile") if header else None)
         # 已知键集合一律传实集:形状 2 的空清单也传空集 = 任何键都拒
@@ -304,6 +307,12 @@ def readout(path=VERDICTS_FILE) -> dict:
             _group_cells(latest, pilot_only=True).items()):
         pilot_cells[f"{source}×{kind}"] = _cell(rows)
     empty = not latest
+    # index_reconcile 为 None 的非试核行(形状 1 纯数组、#1440 前的旧
+    # 行)按完整计,但要给顶层计数(#1442 回修 P2-3),不许无声混进主格。
+    default_complete_rows = sum(
+        1 for row in latest.values()
+        if not bool(row.get("pilot"))
+        and row.get("index_reconcile") is None)
     # 缺样本的格点名(E3 渲染直接用;评审 P3-3)——按主格样本数算(#1425
     # P3-5):主格 n == 0 的格进名单,同名试核格不占名(仓里 threatfox×
     # domain 正是「试核批 10 行在、主格零样本」,旧算法被试核格挤出名单)。
@@ -320,6 +329,7 @@ def readout(path=VERDICTS_FILE) -> dict:
         "incomplete_cells": incomplete_cells,
         "incomplete_note": ("对账不完整批次的样本(设计稿 §3.1:不进对照表)"
                             if incomplete_cells else None),
+        "default_complete_rows": default_complete_rows,
         "awaiting": ["等人手样本"] if empty else None,
         "awaiting_cells": awaiting_cells,
     }
@@ -345,6 +355,9 @@ def readout_text(res: dict) -> str:
                      f"(其中无出处={c['undetermined_no_reference']}) "
                      f"可核率={c['verifiable_rate']} "
                      f"分类对={c['ctype']['ok']}/{c['ctype']['judged']}")
+    if res.get("default_complete_rows"):
+        lines.append(f"  其中 {res['default_complete_rows']} 行"
+                     "无对账状态,按完整计")
     for name, c in (res.get("pilot_cells") or {}).items():
         lines.append(f"  [试核批(不入主读数)] {name}: n={c['n']}")
     for name, c in (res.get("incomplete_cells") or {}).items():
