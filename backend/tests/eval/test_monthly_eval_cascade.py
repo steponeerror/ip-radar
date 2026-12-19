@@ -111,6 +111,42 @@ PY_STUB = textwrap.dedent(
       fi
       exit "${SAME_START_AUDIT_MODE:-0}"
     fi
+    # #1416 E3 keyed-evidence 腿三步桩:各步把多行 JSON 件落 $out/model/
+    # (文件名 run_id 由 --asof 推,真实现同式;三步同 asof → 同 run_id);
+    # rc 按 KEYED_EVIDENCE_MODE;KEYED_EVIDENCE_SKIP=1 模拟 rc=0 但不落件
+    # (check_family 缺员即死形态,同 SAME_START_AUDIT_SKIP 写法);
+    # 调用记录进 KEYED_EVIDENCE_LOG。
+    if [[ "$*" == *"--keyed-scorecard"* || "$*" == *"--keyed-ablation"* || "$*" == *"--keyed-verdict-readout"* ]]; then
+      out="${IP_RADAR_EVAL_DIR:?}/monthly"  # 本分支在尾部 out= 定义之前,自取
+      printf '%s\n' "$*" >> "${KEYED_EVIDENCE_LOG:?}"
+      # KEYED_EVIDENCE_SKIP=1 模拟「rc=0 但没落本轮新件」:月轮壳的重定向
+      # 本身就会建出(空)产物文件,桩侧须删掉三件才等于「没落件」
+      # (check_family 按 -newermt 验在场,空文件也算在场)。
+      if [ "${KEYED_EVIDENCE_SKIP:-0}" = 1 ]; then
+        rm -f "$out"/model/keyed-scorecard-*.json "$out"/model/keyed-ablation-*.json "$out"/model/keyed-verdict-*.json
+        exit "${KEYED_EVIDENCE_MODE:-0}"
+      fi
+      re='--asof ([0-9]+)'
+      rid="19700101T000000Z"
+      if [[ "$*" =~ $re ]]; then
+        rid="$(date -u -d "@${BASH_REMATCH[1]}" +%Y%m%dT%H%M%SZ)"
+      else
+        # 第 3 步(--keyed-verdict-readout)不带 --asof:run_id 从已落的
+        # 记分卡件名取(真实现里 run_id 由月轮壳传,三步同值)
+        sc="$(ls "$out"/model/keyed-scorecard-*.json 2>/dev/null | tail -1)"
+        [[ "$sc" =~ keyed-scorecard-([0-9]{8}T[0-9]{6}Z)\.json ]] && rid="${BASH_REMATCH[1]}"
+      fi
+      case "$*" in
+        *--keyed-scorecard*) printf '{"schema": "keyed-scorecard/1", "asof": %s, "sources": []}\n' "${BASH_REMATCH[1]:-0}" > "$out/model/keyed-scorecard-$rid.json";;
+        *--keyed-ablation*) printf '{"schema": "keyed-ablation/1", "asof": %s}\n' "${BASH_REMATCH[1]:-0}" > "$out/model/keyed-ablation-$rid.json";;
+        *--keyed-verdict-readout*) printf '{"schema": "keyed-verdict/1"}\n' > "$out/model/keyed-verdict-$rid.json";;
+      esac
+      exit "${KEYED_EVIDENCE_MODE:-0}"
+    fi
+    # #1416 E3:--readout 的 argv 记录(断言 --not-before <START_S> 进了命令行)
+    if [[ "$*" == *"--not-before"* ]]; then
+      printf '%s\n' "$*" >> "${READOUT_NOT_BEFORE_LOG:?}"
+    fi
     # #193 腿级状态件写手桩:shell 侧 write_leg_status 经 python3 heredoc
     # 调用(无 -m ipdb._eval);模拟真写手 argv 形状(path 腿 rc ...)落 JSON
     # python3 - args 调用形:$1="-" $2=path —— 守卫查 $2
@@ -263,6 +299,14 @@ SSH_STUB = textwrap.dedent(
 DATE_STUB = textwrap.dedent(
     """\
     #!/usr/bin/env bash
+    # #1416 E3:记录 +%s 调用(第一行 = 脚本开头的 START_S;供「--readout
+    # 带 --not-before <START_S>」断言——date 桩知道这个值,测试读记录文件)
+    if [ "${1:-}" = "+%s" ]; then
+      v="$(/usr/bin/date +%s)"
+      printf '%s\n' "$v" >> "${DATE_EPOCH_LOG:-/dev/null}"
+      printf '%s\n' "$v"
+      exit 0
+    fi
     if [ "${1:-}" = "-u" ] && [ "${2:-}" = "+%Y%m%dT%H%M%SZ" ]; then
       f="${DATE_COUNTER:?}"
       n=$(cat "$f" 2>/dev/null || echo 0)
@@ -354,6 +398,8 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
                  same_start_skip: bool = False,
                  same_start_groups: str = "0",
                  rehearsal_mode: str = "0",
+                 keyed_evidence_mode: str = "0",
+                 keyed_evidence_skip: bool = False,
                  scan_equiv_single_every: str = "",
                  quality_contract_mode: str = "0",
                  quality_contract_failures: str = "0",
@@ -402,6 +448,11 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
     env["SAME_START_LOG"] = str(tmp_path / "same-start-calls.log")  # #755 桩调用记录
     env["REHEARSAL_MODE"] = rehearsal_mode          # #1213 rehearsal 腿 rc
     env["REHEARSAL_LOG"] = str(tmp_path / "rehearsal-calls.log")  # #1213 桩调用记录
+    env["KEYED_EVIDENCE_MODE"] = keyed_evidence_mode    # #1416 E3 keyed-evidence 腿 rc
+    env["KEYED_EVIDENCE_SKIP"] = "1" if keyed_evidence_skip else "0"   # rc=0 不落件形态
+    env["KEYED_EVIDENCE_LOG"] = str(tmp_path / "keyed-evidence-calls.log")  # #1416 E3 桩调用记录
+    env["READOUT_NOT_BEFORE_LOG"] = str(tmp_path / "readout-not-before.log")  # #1416 E3 --readout argv 记录
+    env["DATE_EPOCH_LOG"] = str(tmp_path / "date-epoch.log")  # #1416 E3 date +%s 调用记录(首行 = START_S)
     env["SAME_START_AUDIT_SKIP"] = "1" if same_start_skip else "0"   # 缺件形态(缺员即死)
     env["SAME_START_AUDIT_GROUPS"] = same_start_groups  # 碰撞计数(开票判据)
     env["GH_LOG"] = str(tmp_path / "gh-calls.log")     # #1333:任何意外 gh 调用都记下供断言
@@ -778,7 +829,7 @@ def test_leg_logs_land_in_report_tree_one_timestamp_per_round(tmp_path):
     assert rc == 0, out
     logs = _report_root(repo) / "logs"
     assert logs.is_dir(), f"腿日志目录缺席\n{out}"
-    leg_names = _script_leg_order() + ["scan-equiv", "keysets-full", "same-start-audit", "rehearsal"]  # #500/#569/#755/#1213:非旗标腿同样落一份腿日志
+    leg_names = _script_leg_order() + ["scan-equiv", "keysets-full", "same-start-audit", "rehearsal", "keyed-evidence"]  # #500/#569/#755/#1213/#1416:非旗标腿同样落一份腿日志
     assert len(list(logs.iterdir())) == len(leg_names), \
         f"每腿一份日志(LEG_ORDER + scan-equiv),实得 {len(list(logs.iterdir()))} 份\n{out}"
     stamps = set()
@@ -1464,3 +1515,98 @@ def test_same_start_collision_no_ticket_counts_stay_artifact(tmp_path):
     assert '"same_start_groups_total": 3' in arts[-1].read_text(encoding="utf-8")
     assert not (tmp_path / "gh-calls.log").exists(), "碰撞也不得碰 gh(只进月报,#1333)\n" + out
     assert "[same-start-audit] 已开" not in out and "needs-triage" not in out, out
+
+
+# ── #1416 E3:keyed-evidence 腿(键证据三件;非 LEG_ORDER 多步腿,接线同
+#    same-start-audit 四处 + 入报告族)────────────────────────────
+
+def test_keyed_evidence_leg_green_artifacts_and_leg_status(tmp_path):
+    """#1416 E3:腿三步真跑(--keyed-scorecard/--keyed-ablation/
+    --keyed-verdict-readout),三件 JSON 落 model/(同 run_id 成套),
+    腿日志恰一份且含各步提示,腿级状态件记 0。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path)
+    assert rc == 0, out
+    assert "==> keyed-evidence:" in out, out
+    root = _report_root(repo)
+    for pat in ("keyed-scorecard-*.json", "keyed-ablation-*.json",
+                "keyed-verdict-*.json"):
+        assert list(root.glob(f"model/{pat}")), f"{pat} 工件缺席"
+    calls = (tmp_path / "keyed-evidence-calls.log").read_text(
+        encoding="utf-8").splitlines()
+    assert len(calls) == 3, f"三步各跑一次,实得 {calls}"
+    assert " --keyed-scorecard " in calls[0], calls
+    assert " --keyed-ablation " in calls[1], calls
+    assert " --keyed-verdict-readout " in calls[2], calls
+    # 三步同 run_id(同一 asof 推)
+    rids = [re.search(r"keyed-(?:scorecard|ablation|verdict)-(\d{8}T\d{6}Z)",
+                      p.name).group(1)
+            for p in root.glob("model/keyed-*.json")]
+    assert len(rids) == 3 and len(set(rids)) == 1, f"三件须同 run_id,实得 {rids}"
+    found = [p for p in (root / "logs").iterdir()
+             if re.fullmatch(r"keyed-evidence-\d{8}T\d{6}Z\.log", p.name)]
+    assert len(found) == 1, f"腿日志恰一份,实得 {[p.name for p in found]}"
+    log = found[0].read_text(encoding="utf-8")
+    assert "第 1 步" in log and "第 2 步" in log and "第 3 步" in log, log
+    leg = _latest_leg_status(root)
+    assert leg["legs"]["keyed-evidence"] == 0, leg
+
+
+def test_keyed_evidence_red_cascades_nonzero(tmp_path):
+    """#1416 E3:腿 rc=2 → 结尾 rc=2、红态行点名、后续 readout 照跑、
+    腿级状态件记 2、心跳照推(级联契约同全腿版)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, keyed_evidence_mode="2")
+    assert rc == 2, f"键证据腿红须外显自身 rc(2),实得 {rc}\n{out}"
+    assert "!! keyed-evidence 腿 rc=2" in out, "红态行缺席\n" + out
+    assert "==> readout:" in out, "keyed-evidence 红中止了 readout\n" + out
+    assert "完成" in out, out
+    assert (tmp_path / "heartbeat-marker").exists(), "腿级红≠缺员,须照推心跳"
+    leg = _latest_leg_status(_report_root(repo))
+    assert leg["legs"]["keyed-evidence"] == 2, leg
+
+
+def test_keyed_evidence_missing_artifacts_is_family_death(tmp_path):
+    """#1416 E3:rc=0 但不落件(KEYED_EVIDENCE_SKIP)→ 三件有月报读者,
+    报告族缺员即死:整轮在 check_family 退出 1、不推心跳。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, keyed_evidence_skip=True)
+    assert rc != 0, out
+    assert "报告族不齐(keyed-evidence" in out, out
+    assert not (tmp_path / "heartbeat-marker").exists(), "缺员即死不推心跳"
+
+
+def test_readout_receives_not_before_equal_to_round_start(tmp_path):
+    """#1416 E3:--readout 命令行带 --not-before <数>,那个数 = 脚本开头
+    取的 START_S(date 桩记录的第一行 +%s)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path)
+    assert rc == 0, out
+    rec = (tmp_path / "readout-not-before.log").read_text(
+        encoding="utf-8").splitlines()
+    assert len(rec) == 1, f"--readout 恰带一次 --not-before,实得 {rec}"
+    m = re.search(r"--not-before (\d+)", rec[0])
+    assert m, rec[0]
+    epochs = (tmp_path / "date-epoch.log").read_text(
+        encoding="utf-8").splitlines()
+    assert epochs, "date 桩没记录 +%s 调用"
+    assert m.group(1) == epochs[0], \
+        f"--not-before {m.group(1)} != START_S {epochs[0]}"
+
+
+def test_keyed_evidence_dry_run_prints_but_does_not_execute(tmp_path):
+    """#1416 E3:干跑回显三条命令但零执行(KEYED_EVIDENCE_LOG 不存在)、
+    零目录(报告根不存在由 test_bash_syntax_and_dry_run 覆盖)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, "--dry-run")
+    assert rc == 0, out
+    assert "==> keyed-evidence:" in out, out
+    assert "--keyed-scorecard" in out and "--keyed-ablation" in out \
+        and "--keyed-verdict-readout" in out, out
+    assert not (tmp_path / "keyed-evidence-calls.log").exists(), \
+        "干跑不得执行 keyed-evidence 各步"

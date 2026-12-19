@@ -225,7 +225,7 @@ def test_scorecard_redundency_from_oc_latest_else_na():
                             oc_latest={"a": 0.123}, today=date(2026, 10, 14))
     by = {r[0]: r for r in rows}
     assert by["a"][2] == "12.3%" and by["b"][2] == "N/A"
-    assert by["a"][4] == "B"
+    assert by["a"][5] == "B"  # 六元组(#1416 E3): [4] = IP 占比, [5] = provenance
 
 
 # ── render_consensus_diag (Q22) ────────────────────────────────
@@ -391,7 +391,7 @@ _ITEMS = [
 def test_md_header_disposition_counts_and_all_sections():
     md = compose_monthly_md(
         _readout(), ["①混杂一", "②混杂二"], _ITEMS,
-        [("src", "A", "12.3%", "0.500", "B")],
+        [("src", "A", "12.3%", "0.500", "—", "B")],  # 六元组(#1416 E3)
         ["- 池大小: 570", "锚对 OC: firehol×greensnow = N/A(名单缺失)"],
         _header_meta())
     assert "OPEN 2 / CARRIED 1 / DONE 1" in md
