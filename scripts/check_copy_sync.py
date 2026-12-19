@@ -186,6 +186,24 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "OpsPendingSection.test.tsx 后果句断言片段须仍是现 en 文案的子串"},
         ],
     },
+    # 月报「域名 / 网址 / 文件哈希的证据」节标题(#1475,#1030 命名裁决落地):
+    # 同一标题在 monthly.py(生成)、test_eval_keyed_monthly.py(落位断言)、
+    # monthly_eval.sh(注释点名)三处各写一份,改一处漏多处 → 登记防漂。
+    {
+        "id": "monthly-keyed-evidence-heading",
+        "why": "#1475:月报节标题改词后三处各写一份,登记防漂",
+        "canonical": {"path": "backend/ipdb/_eval/monthly.py",
+                      "literal": "## 域名 / 网址 / 文件哈希的证据",
+                      "text": "## 域名 / 网址 / 文件哈希的证据"},
+        "mirrors": [
+            {"path": "backend/tests/eval/test_eval_keyed_monthly.py", "policy": "literal",
+             "text": "## 域名 / 网址 / 文件哈希的证据",
+             "fix": "test_eval_keyed_monthly.py 的节标题落位断言须引用现标题(旧词「键证据」已退役,见 GLOSSARY 改名对照)"},
+            {"path": "scripts/monthly_eval.sh", "policy": "literal",
+             "text": "域名 / 网址 / 文件哈希的证据",
+             "fix": "monthly_eval.sh 注释点名的节标题须与新标题一致"},
+        ],
+    },
     # 400 文案:#1175 P2(65f3a5097)把 csv.Error 的 400 从「字段超长」特例改
     # 通用说法,main.py 与 test_main_routes.py 措辞同步过一轮;登记防回退特例说法。
     {

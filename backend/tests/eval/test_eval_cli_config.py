@@ -71,7 +71,7 @@ _ARGV_CASES: list[tuple[str, list[str]]] = [
     ("exclusive-feed", ["--exclusive", "/tmp/x/feed.txt"]),
     ("exclusive-feed-seed-json", ["--exclusive", "/tmp/x/feed.txt",
                                   "--seed", "7", "--json"]),
-    # 键重合探针 / 键证据记分卡(#1012 E0/E1)
+    # 条目重合探针 / 域名 / 网址 / 文件哈希的证据记分卡(#1012 E0/E1)
     ("keyed-overlap-feed", ["--keyed-overlap", "/tmp/x/feed.txt"]),
     ("keyed-overlap-feed-seed-json", ["--keyed-overlap", "/tmp/x/feed.txt",
                                       "--seed", "7", "--json"]),
