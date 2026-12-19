@@ -157,6 +157,13 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "frontend/src/components/RelationsSection.tsx").write_text(
         '// 段底声明:关系为推断结果，不构成恶意结论\n', encoding="utf-8"
     )
+    # #1458 评审 P2-4:csv-attribution-by-nc-notice 组(literal 规范 + 测试镜像)
+    (root / "frontend/src/components/csvExport.ts").write_text(
+        'if (entry.license === "by-nc") cells.push("CC BY-NC 4.0 (non-commercial)");\n',
+        encoding="utf-8")
+    (root / "frontend/src/components/ExportCsv.test.ts").write_text(
+        'expect(line).toBe("...CC BY-NC 4.0 (non-commercial)...");\n',
+        encoding="utf-8")
     (root / "frontend/src/pages/__tests__/OpsPendingSection.test.tsx").write_text(
         'describe("一键关已恢复项 / Close recovered items")\n'
         'await user.click(await screen.findByText("Close recovered items"))\n'
