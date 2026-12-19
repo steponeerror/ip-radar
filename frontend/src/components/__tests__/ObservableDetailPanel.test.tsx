@@ -90,12 +90,12 @@ describe("ObservableDetailPanel domain attributes block (#1447)", () => {
     )).toBeInTheDocument();
   });
 
-  it("zh 词表:标题「域名属性」+ 说明句中文现文案(canonical-each 镜像锚)", () => {
+  it("zh 词表:标题「域名属性」+ 说明句中文现文案", () => {
     render("zh-CN");
     expect(screen.getByText("域名属性")).toBeInTheDocument();
     expect(screen.getByText("域名注册日")).toBeInTheDocument();
     expect(screen.getByText(
-      "注册日来自新注册域名清单,只说明这个域名有多新,不是指控。",
+      "注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控。",
     )).toBeInTheDocument();
   });
 

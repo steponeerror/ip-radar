@@ -117,7 +117,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         # #1447 属性通道两组(attr-domain-reg-date-chip / attr-domain-reg-note)的规范键
         "asset.domain_reg_date": "域名注册日",
         "result.observable.domainAttrsTitle": "域名属性",
-        "result.observable.domainAttrsNote": "注册日来自新注册域名清单,只说明这个域名有多新,不是指控。",
+        "result.observable.domainAttrsNote": "注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控。",
+        # P1-1(review-1473):定稿句不含退役词子串「注册域」(「每日新注册的域名」跨词避让),keyphrase 恢复全文核
     }
     en = {k: v for k, v in zh.items()}
     en.update({
@@ -182,7 +183,7 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "doc/MANUAL.zh-CN.md").write_text(
         '空态写「未查询到关联数据」;解析器未配置时明说。\n'
         '选择器:勾中一个源,这把 key 就能查它的所有类型;多组勾一次即可。\n'
-        '#1447 属性通道:芯片显示「域名注册日」;注册日来自新上榜域名清单。\n'
+        '#1447 属性通道:芯片显示「域名注册日」;注册日来自每日新注册的域名清单。\n'
         + ccs.ZH_REDLINE + '\n', encoding="utf-8")
     (root / "doc/MANUAL.md").write_text(
         'empty state says "No related data found"; "Resolver not configured" is stated.\n'

@@ -975,5 +975,5 @@
   "result.reverse.retry": "重试",
   "asset.domain_reg_date": "域名注册日",
   "result.observable.domainAttrsTitle": "域名属性",
-  "result.observable.domainAttrsNote": "注册日来自新注册域名清单,只说明这个域名有多新,不是指控。"
+  "result.observable.domainAttrsNote": "注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控。"
 }

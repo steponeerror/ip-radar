@@ -402,8 +402,8 @@ ROSTER: list[dict[str, Any]] = [
         "canonical": {"path": ZH_LOCALE, "key": "result.observable.domainAttrsNote"},
         "mirrors": [
             {"path": EN_LOCALE, "policy": "same-key", "key": "result.observable.domainAttrsNote"},
-            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase", "chars": 4,
-             "fix": "手册转述句需含现说明句关键短语(注册日来自);不长取因 zh 现文案含已退役词「注册域」子串,活文档写不得(glossary 旧词拒用闸,字符数限 4 避开)"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册转述句需含现说明句关键短语(注册日来自);P1-1(review-1473)定稿句「每日新注册的域名」不含退役词子串「注册域」,不再需要 chars 截短"},
             {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
              "fix": "英文手册需逐字引用现 en 说明句"},
         ],
