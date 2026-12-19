@@ -620,7 +620,7 @@ docker compose up -d --build ipradar
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | 多传感器蜜罐的攻击者记录（7 天窗口，带标签、ATT&CK、CVE-KEV 和置信度） | |
 | netapi | [NetAPI](https://netapi.com/compromised-ips/) | 蜜罐的攻击者记录（48 小时窗口，带攻击类型、ATT&CK 和 CVE；CC BY 4.0） | |
 | netapi_domains | [NetAPI](https://netapi.com/compromised-urls/) | 被攻陷域名清单（sinkhole 与钓鱼，三类，只有域名行；CC BY 4.0） | |
-| phishing_database | [Phishing.Database](https://github.com/mitchellkrogza/Phishing.Database) | 社区众包钓鱼网址清单（ACTIVE 表;每行产网址键 + 派生的主机域名键,无时间戳;MIT） | |
+| phishing_database | [Phishing.Database](https://github.com/mitchellkrogza/Phishing.Database) | 社区众包钓鱼网址清单（ACTIVE 表;每行产网址 + 派生的主机域名两个查询对象,无时间戳;MIT） | |
 | netlas_free_iocs | [Netlas Free IOCs](https://github.com/netlas-io/netlas-free-iocs) | Netlas 扫描与 abuse.ch SSLBL 证书黑名单的交叉清单——在跑且挂着已知恶意证书的主机（C2 族标签，日更，CSV + md5 校验；CC0 1.0） | |
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP 扫描与注册暴破名单（单地址为主，含少量网段） | |
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | 大规模扫描商地址策展名单（研究型与商业扫描器），多数行带运营方名称（16,949 带 / 2,251 不带） | |

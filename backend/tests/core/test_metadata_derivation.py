@@ -28,7 +28,8 @@ OLD_CATEGORIES = {
     "myip_ms": "threat",        # 波4 T2 myip.ms htaccess 黑名单(2026-10-19,非 derived)
     "mirage_feed": "threat",   # offseq/mirage-feed 多传感器蜜罐攻击真值(#359,2026-11-18)
     "netapi": "threat",        # NetAPI honeypot attacker feed (48-hour window, hourly; 2026-12-11)
-    "netapi_domains": "threat",  # NetAPI compromised-domains feed, domain rows only (#1069, 2026-12-12)
+    "netapi_domains": "threat",
+    "phishing_database": "threat",  # Phishing.Database community phishing URLs, url+domain keys only (#1452, 2026-12-19)
     "netlas_free_iocs": "threat",  # Netlas SSLBL cross list, C2 family labels (#1177, 2026-12-16)
     "scanner_ranges": "threat", # SR-T1 扫描器厂商自报段(2026-10-26,MISP 66+Xpanse,非 derived)
     "cloudzy": "asset",         # 波3 T2 Cloudzy VPS 段标签(2026-10-19,asset 轴非 derived)
@@ -86,7 +87,8 @@ OLD_RELIABILITY = {
     "myip_ms": 0.55,            # 波4 T2 myip.ms htaccess 黑名单(2026-10-19)
     "mirage_feed": 0.65,       # offseq/mirage-feed 多传感器蜜罐攻击真值(#359,2026-11-18;≥3 传感器≥2 网络印证,cf. reportedip 0.65)
     "netapi": 0.60,   # NetAPI honeypot attacker feed (single-operator fleet, one sensor may list; siberkapan / honeypot_fyi tier; 2026-12-11)
-    "netapi_domains": 0.65,   # NetAPI 被攻陷域名清单(#1069);所有者 2026-12-11 立项时给了 0.60–0.70 范围,主会话取中:netapi IP 面 0.60 与 threatfox 0.85 之间
+    "netapi_domains": 0.65,
+    "phishing_database": 0.5,   # Phishing.Database 众包钓鱼网址面(#1452);档案/#1011 建议 0.4,仓内 r≥0.5 硬线取地板(融合零权重,键证据照收)
     "netlas_free_iocs": 0.60,  # Netlas SSLBL 交叉清单(#1177):扫描运营方一手发布,单源无印证,介乎 sw_threats 0.55 与 mirage_feed 0.65
     "scanner_ranges": 0.90,    # SR-T1 扫描器厂商自报段(2026-10-26,MISP 镜像一跳折档)
     "cloudzy": 0.90,            # 波3 T2 Cloudzy VPS 段标签(2026-10-19)
