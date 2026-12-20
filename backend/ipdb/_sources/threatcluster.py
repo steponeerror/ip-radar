@@ -93,6 +93,11 @@ def _guard_type_value_header(text: str, label: str) -> list[list[str]]:
 
 class ThreatClusterSource(CsvSource):
     name = "threatcluster"
+    # #1510 切片 1:terms page verbatim (module note 2026-12-19)
+    data_license = "LicenseRef-ThreatCluster-Community"
+    # 条款只要求 "with attribution to ThreatCluster",没有给出逐字署名串
+    # → 不填 text(那段许可原文不是署名串,逐字在模块头注;#1520 评审 P2-1)。
+    attribution = {"name": "ThreatCluster", "url": "https://threatcluster.io"}
     category = "threat"
     url = "https://threatcluster.io/api/iocs/public/feed.csv"
     filename = "threatcluster.csv"   # feed.csv + hashes.csv join(甲-1,见模块 docstring)
