@@ -70,7 +70,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .._evidence import Evidence
-from .._source_base import Source
+from .._source_base import Source, harvest_quiet
 from ._base import DEFAULT_USER_AGENT, error_tail
 from ._download import (CancelToken, CancelledError,
                         atomic_write_bytes, download_file)
@@ -273,9 +273,10 @@ class ThreatbookAiAgentSource(Source):
                            "feed_updated": feed_updated},
                 )
         if bad:
-            logger.info(
-                "threatbook_aiagent: skipped %d bad line(s) at load "
-                "(not IP:port shape; data file untouched)", bad)
+            if not harvest_quiet():   # 采样面静音(#1671,design-1506 §7)
+                logger.info(
+                    "threatbook_aiagent: skipped %d bad line(s) at load "
+                    "(not IP:port shape; data file untouched)", bad)
 
     def _data_files(self) -> list[Path]:
         # #465 卡16:目录型源只声明数据文件清单,新鲜度算法统一走基类

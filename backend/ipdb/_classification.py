@@ -15,6 +15,8 @@ IntelMQ develop@bbe452a 2026-04 — 审计 2026-09-05(官方 allowed_values
 import logging
 from collections import Counter
 
+from ._source_base import harvest_quiet
+
 # IntelMQ classification.type subset relevant to IP threat intel. Extensible.
 
 logger = logging.getLogger(__name__)
@@ -87,8 +89,11 @@ def normalize(raw_type, mapping: dict) -> str:
         return mapped
     if key and mapped is None and (trip := (id(mapping), key)) not in _unmapped_warned:
         _unmapped_warned.add(trip)
-        logger.warning("unmapped native value %r -> 'other' "
-                       "(upstream may have added/renamed a category)", key)
+        # 采样面静音(#1671,design-1506 §7):WARN 绊线只归 rebuild/消费
+        # 面;采样经 member_networks() 逐遍触发会刷屏且无新证据。
+        if not harvest_quiet():
+            logger.warning("unmapped native value %r -> 'other' "
+                           "(upstream may have added/renamed a category)", key)
     return "other"
 
 
@@ -135,6 +140,8 @@ def unmapped_summary(unknown: Counter, *, logger, label: str, hits: str,
     item+'s'——tweetfeed 侧两词不同名系沿用 #241 已合文案,测试钉住)。
     """
     if not unknown:
+        return
+    if harvest_quiet():   # 采样面静音(#1671,design-1506 §7)
         return
     top = unknown.most_common(top_n)
     logger.warning(

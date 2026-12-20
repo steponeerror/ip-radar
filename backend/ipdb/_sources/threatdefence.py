@@ -123,7 +123,7 @@ from urllib.parse import urlparse
 
 from .._evidence import Evidence
 from .._keys import normalize_domain, normalize_hash, normalize_url
-from .._source_base import Source
+from .._source_base import Source, harvest_quiet
 from ._popular_hosts import (
     TENANT_PLATFORM_SUFFIXES,
     popular_host_reason,
@@ -289,10 +289,11 @@ class ThreatdefenceSource(Source):
             accepted += 1
             yield str(addr), self._evidence(cells, _CTYPE_HOST)
         dropped = sum(reasons.values())
-        logger.info(
-            "threatdefence ip harvest: rows=%d accepted=%d dropped=%d top=%s",
-            accepted + dropped, accepted, dropped,
-            ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
+        if not harvest_quiet():   # 采样面静音(#1671,design-1506 §7)
+            logger.info(
+                "threatdefence ip harvest: rows=%d accepted=%d dropped=%d top=%s",
+                accepted + dropped, accepted, dropped,
+                ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
 
     def harvest_keys(self):
         """键面:domain → 域名键;url → 网址键 + 派生主机域键(共用同一份

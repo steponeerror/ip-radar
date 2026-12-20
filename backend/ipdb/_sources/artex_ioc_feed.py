@@ -100,7 +100,7 @@ import re
 from collections import Counter
 from urllib.parse import urlparse
 
-from .._source_base import Source
+from .._source_base import Source, harvest_quiet
 from .._evidence import Evidence
 from .._keys import normalize_domain, normalize_hash, normalize_url
 
@@ -346,10 +346,11 @@ class ArtexIocFeedSource(Source):
                 self._evidence(data_row, ctype, verdict)
         # dropped = 原因串合计(评审 P2-2:与 top 原因串可对账;rows 含非 IP
         # 行,由键遍计数,这里不把rows-accepted当 dropped,否则对不上账)
-        logger.info(
-            "artex_ioc_feed ip harvest: rows=%d accepted=%d dropped=%d top=%s",
-            rows, accepted, sum(reasons.values()),
-            ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
+        if not harvest_quiet():   # 采样面静音(#1671,design-1506 §7)
+            logger.info(
+                "artex_ioc_feed ip harvest: rows=%d accepted=%d dropped=%d top=%s",
+                rows, accepted, sum(reasons.values()),
+                ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
 
     def harvest_keys(self):
         """键面:domain / url / sha256 / md5 block 档行。域名行

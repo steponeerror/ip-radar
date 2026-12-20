@@ -1,0 +1,112 @@
+"""Source.member_networks() harvest 车道接线钉子(#1671,#1506 T3,
+design-1506.md §5.2)。
+
+口径:``Source.rebuild`` 的 ``_harvest_checked()`` 结果同时供
+``member_networks()`` 使用(同一生成器,不抄第二份)——成员序列(去重、
+首现序)必须与 rebuild 实际提交的 records 键逐条相等;harvest 车道的
+摘要日志在采样/eval 面(quiet_harvest_logs 激活)静音,#1671。
+"""
+
+import logging
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from ipdb._classification import unmapped_summary
+from ipdb._evidence import Evidence
+from ipdb._source_base import Source
+from ipdb._sources import _lmdb as _lmdb_mod
+
+
+class _HarvestSrc(Source):
+    name = "mn-harvest-fixture"
+    fields = ("is_malicious",)
+    stale_days = 7
+    reliability = 0.6
+
+    def harvest(self):
+        ev = {"classification_type": "blacklist", "verdict": "malicious"}
+        yield "10.0.0.0/24", Evidence(**ev)
+        yield "10.0.0.0/24", Evidence(**ev, first_seen="2026-09-01T00:00:00")
+        yield "203.0.113.9", Evidence(**ev)          # /32 单址
+        yield "198.51.100.0/24", Evidence(**ev)
+        yield "223.5.5.5", Evidence(**ev)            # curated 噪声闸命中(#1670 勘误同款)
+
+
+class _HarvestSingleSrc(_HarvestSrc):
+    name = "mn-harvest-single-fixture"
+    single_evidence = True
+
+
+def _spy_commit(monkeypatch) -> list:
+    """拦截 commit_dual_family,截获 records 流(test_member_networks.py
+    #1670 同款 spy;不建 staging、不写盘)。"""
+    captured: list = []
+
+    def _spy(source, records, cov4=0, cov6=0, progress=None, raw_sig0=None,
+             **_kw):
+        # harvest 车道传 factory callable(非序列),先调再截(#1671)
+        stream = records() if callable(records) else records
+        captured.extend((net, list(ev)) for net, ev in stream)
+        return len(captured)
+
+    monkeypatch.setattr(_lmdb_mod, "commit_dual_family", _spy)
+    return captured
+
+
+def _make(src_cls, tmp_path: Path):
+    path = tmp_path / f"{src_cls.name}.dat"
+    path.write_text("placeholder\n")
+    src = src_cls(data_dir=tmp_path)
+    src._path = path
+    return src
+
+
+@pytest.mark.parametrize("src_cls", [_HarvestSrc, _HarvestSingleSrc])
+def test_harvest_member_networks_matches_rebuild_records(
+        tmp_path: Path, monkeypatch, src_cls):
+    captured = _spy_commit(monkeypatch)
+    src = _make(src_cls, tmp_path)
+    src.rebuild()
+    committed = [net for net, _ev in captured]
+    # 成员集合 == 提交键集合(噪声闸命中的 223.5.5.5 两侧都不在);
+    # 序列等价只对 acc 车道成立(single_evidence 车道逐条流式、重复
+    # CIDR 幂等覆写,提交序列天然含重复,见 insert_network 契约注释)
+    assert sorted(set(src.member_networks())) == sorted(set(committed))
+    if not src.single_evidence:
+        assert list(src.member_networks()) == committed
+
+
+def test_harvest_member_networks_dedupes_multi_evidence(tmp_path: Path,
+                                                        monkeypatch):
+    _spy_commit(monkeypatch)
+    src = _make(_HarvestSrc, tmp_path)
+    src.rebuild()
+    members = list(src.member_networks())
+    # 同 CIDR 多证据只算一个成员(与 acc 键口径一致)
+    assert members.count("10.0.0.0/24") == 1
+    assert "223.5.5.5" not in members
+
+
+def test_quiet_harvest_logs_flag_scopes(tmp_path: Path):
+    from ipdb._source_base import harvest_quiet, quiet_harvest_logs
+    assert harvest_quiet() is False
+    with quiet_harvest_logs():
+        assert harvest_quiet() is True
+    assert harvest_quiet() is False
+
+
+def test_quiet_harvest_logs_mutes_unmapped_summary(caplog):
+    logger = logging.getLogger("ipdb.tests.mn-harvest-quiet")
+    unknown = Counter({"#junk": 3})
+    with caplog.at_level(logging.INFO, logger="ipdb.tests.mn-harvest-quiet"):
+        unmapped_summary(unknown, logger=logger, label="mn",
+                         hits="tag", item="hashtag")
+        assert any(r.levelno == logging.WARNING for r in caplog.records)
+        caplog.clear()
+        from ipdb._source_base import quiet_harvest_logs
+        with quiet_harvest_logs():
+            unmapped_summary(unknown, logger=logger, label="mn",
+                             hits="tag", item="hashtag")
+        assert not any(r.levelno >= logging.INFO for r in caplog.records)
