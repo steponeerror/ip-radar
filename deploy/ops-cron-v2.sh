@@ -126,6 +126,10 @@ fi
 echo "[$(date -u -Is)] ops-cron-v2: 触发 v2 生产健康轮"
 # rc 透传形:先跑后取 $?;`if ! docker exec;then rc=$?` 的取反分支里 $? 恒 0,
 # 拿不到信封退出码(shadow 脚本评审轮 1 修正判例)
+# #1578:主调用过 tee 落临时件，失败时取尾 5 行喂告警正文（PIPESTATUS 取真退出码，
+# rc 透传判例不变；tee 不改 cron 日志内容，只多一份落盘；mktemp/tee 失败不拦轮，
+# PIPESTATUS[0] 仍是内层退出码，告警侧拿不到尾行按「无」处理）。
+INNER_LOG=$(mktemp)   # #1578:内层输出落盘,失败时喂告警正文(下方 tee)
 docker exec "$CONTAINER" sh -c '
   set -e
   OPS='"$OPS_Q"'
@@ -164,9 +168,23 @@ docker exec "$CONTAINER" sh -c '
   # (只读查占用,被占等下一分钟重试,3 次仍占 exit 18 [round-id-busy] 留痕本日志;拿锁前
   # 算好的号会重放同分钟先跑完的手触轮,#601 票面)。轮号形状/报告件名换算律不变。
   exec node --max-old-space-size=256 ops/agent-v2/lock-proxy.mjs --round-id-template health ops/agent-v2/run-health.mjs
-'
-rc=$?
+' 2>&1 | tee "$INNER_LOG"
+rc=${PIPESTATUS[0]}
 if [ "$rc" -ne 0 ]; then
   echo "[$(date -u -Is)] ops-cron-v2: v2 健康轮退出码 $rc(信封语义见 ENVELOPE.md;1=failed/refused/parked 属业务面,留给观察面复盘)"
+  # #1578 cron 车道失败出口：轮包装层 round-fail-alert.mjs（node 面，npm test 覆盖；
+  # 本尾部只留接线）。按轮号去重，台账补 round_failed 行 + apprise CLI 外发一次；
+  # 本步任何失败都不反噬退出码（fail-open，通知面故障不得反噬轮次）。
+  LOG_TAIL=$(tail -n 5 "$INNER_LOG" 2>/dev/null || true)
+  rm -f "$INNER_LOG"
+  if ! docker exec "$CONTAINER" sh -c '
+    OPS='"$OPS_Q"'
+    APP='"$APP_Q"'
+    cd "$APP" && export DOCS_ROOT="$(dirname "$OPS")" LANG=C.UTF-8
+    exec node ops/agent-v2/round-fail-alert.mjs "$1" "$2"
+  ' _ "$rc" "$LOG_TAIL"; then
+    echo "[$(date -u -Is)] ops-cron-v2: 轮失败告警外发步骤失败（fail-open，#1578;详见容器 stderr [round-fail-alert] 行）"
+  fi
   exit "$rc"
 fi
+rm -f "$INNER_LOG"   # #1578:成功路径也清临时件(失败路径在告警尾行取完后清)
