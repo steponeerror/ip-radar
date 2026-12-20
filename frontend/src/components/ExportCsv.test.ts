@@ -134,8 +134,8 @@ describe("buildCsvContent (#678 切法一 F1a)", () => {
   // 好互逆。夹具取 as_name / org_name 含逗号与引号的行——插入点定位只看
   // 行内首个裸逗号(ip 不会被 csvEscape 加引号),被引号包裹字段里的逗号
   // 不得干扰。再用 RFC 4180 带引号解析器逐列验:插入后第 2 列(type)为
-  // 空、列数 = CSV_HEADER_WITH_TYPE 的列数(30)。
-  it("#1488 评审 P1-1:csvIpRowWithEmptyType 往返互逆;插入后第 2 列空、列数 = 30", () => {
+  // 空、列数 = CSV_HEADER_WITH_TYPE 的列数(#1652 起 31:含尾列 popular_host)。
+  it("#1488 评审 P1-1:csvIpRowWithEmptyType 往返互逆;插入后第 2 列空、列数 = 31", () => {
     const r: LookupResult = {
       ...sampleResult,
       as_name: { value: 'Acme, "Q" Corp', confidence: 66, algorithm: "authority", sources: [] },
@@ -165,7 +165,7 @@ describe("buildCsvContent (#678 切法一 F1a)", () => {
     expect(fields[0]).toBe(r.ip);
     expect(fields[1]).toBe("");
     expect(fields.length).toBe(csvColumnCount(CSV_HEADER_WITH_TYPE));
-    expect(fields.length).toBe(30);
+    expect(fields.length).toBe(31);
   });
 });
 

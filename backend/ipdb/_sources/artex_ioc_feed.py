@@ -5,7 +5,7 @@ Networks,defensive.com):CrowdStrike Falcon Intelligence + Shodan 每 6 小时
 机采 → 开 PR 人工合并,近每日更新(README Last update 2026-12-18,repo
 pushed_at 2026-12-18,last_seen 最大 2026-12-18)。
 
-只下载 `data/iocs.csv` 一个文件(任务书裁定,#1458 待人裁 #1),共 5,675 数据行
+只下载 `data/iocs.csv` 一个文件(任务书裁定;所有者 2026-12-20 裁 #1458 维持),共 5,675 数据行
 × 12 列 `indicator,type,tier,category,ports,last_seen,slash24,announced_prefix,
 asn,as_name,source,notes`。`notes` 里有逗号和引号,必须 `csv.DictReader`。
 `firewall/` 与 `edr/` 的六个成品文件当第一阶段对账尺不下载(它们是纯列表,
@@ -21,9 +21,10 @@ LICENSE-DATA.md 逐字要求署名 **"Defensive Networks ARTEX IOC Feed"** 并�
 
 出处构成(2026-12-19 实测):block 档 ipv4+domain 共 4,827 行,其中 source
 恰为「Partner threat intel」3,977 行(另有 58 行 derived 变体)——八成以上
-来自 CrowdStrike 一家,无法独立复核,按发布方许可与声明采信(待人裁 #26)。
+来自 CrowdStrike 一家,无法独立复核,按发布方许可与声明采信(所有者
+2026-12-20 裁 #1458 9.14 附录)。
 
-入库面(Q16 + wave2-questions 推荐,待人裁 #1–#5):
+入库面(所有者 2026-12-20 裁 #1458:14 条全按推荐,#1–#5 即下述现状):
 - ipv4/ipv6 block → IP 库 malicious;monitor → suspicious,但 cloud-shared /
   shared-egress / isp-dynamic / vpn-exit / historical 五类不收(出版方 notes
   「reassignment likely」「NEVER hard block」「high collateral」「verify
@@ -35,7 +36,7 @@ LICENSE-DATA.md 逐字要求署名 **"Defensive Networks ARTEX IOC Feed"** 并�
 - 受害主机段(tier=compromised,530 行)计数 `tier:compromised`。
 - llm-reseller(2 行,xcai.pro / direct.xcai.pro):LLM API 转售端点,与
   threatdefence 模型 API 域同一条线,推荐排除,计数 `shared-service:llm-reseller`
-  (待人裁 #23)。
+  (所有者 2026-12-20 裁 #1458 9.8:排除)。
 
 `category` → 词表映射(30 个取值逐项,任务书表;词表归一后未映射取值不硬塞
 `other`,整行计数丢弃——宁少算,netapi_domains 先例):
@@ -43,14 +44,13 @@ LICENSE-DATA.md 逐字要求署名 **"Defensive Networks ARTEX IOC Feed"** 并�
 =========================== ======================
 category                    classification_type
 =========================== ======================
-artex-infrastructure        blacklist(评审回修 2026-12-20 主会话裁:运营者基础设施
-                            不是暴露实例,不占 offensive-ai-agent 词条;待人裁
-                            #9 备选 = 扩词条,需同步改 _classification.py 词条
-                            注、GLOSSARY、手册第四家,走裁决)
+artex-infrastructure        blacklist(运营者基础设施不是暴露实例,不占
+                            offensive-ai-agent 词条;所有者 2026-12-20 裁
+                            #1458 9.1:不扩词条,维持挂 blacklist)
 artex-console               offensive-ai-agent + 标签 exposed-instance(暴露
-                            的控制台实例;类型与词条定义吻合,判定按档为
-                            suspicious——monitor 档,待人裁 #9:词条写 malicious,
-                            选项 = 保留 suspicious / 升 malicious / 不收 console 行)
+                            的控制台实例;判定按源自己的档:block → malicious、
+                            monitor → suspicious,所有者 2026-12-20 裁
+                            #1458 9.2)
 artex-host                  blacklist(同 infrastructure)
 artex-operator-service      blacklist(同 infrastructure)
 artex-image-registry        blacklist(同 infrastructure)
@@ -63,11 +63,11 @@ malware                     malware
 backdoored-binary           malware
 proxy                       proxy(monitor,suspicious)
 scanner                     scanner(monitor,suspicious)
-attacker-vps                brute-force(推荐,wave2-questions #21:
+attacker-vps                brute-force(所有者 2026-12-20 裁 #1458 9.3;
                             notes「Stolen credentials + wide probing/
-                            spraying」;备选 scanner / blacklist)
-lure                        blacklist(推荐,wave2-questions #22:招聘诱
-                            饵域,词表无社会工程一类)
+                            spraying」)
+lure                        blacklist(所有者 2026-12-20 裁 #1458 9.4;
+                            招聘诱饵域,词表无社会工程一类)
 =========================== ======================
 
 其余 15 个取值全在丢弃面:abuse-segment / artex-console-range(cidr)、
@@ -84,7 +84,8 @@ monitor→suspicious);`last_seen` 语义是「末见」→ 声明
 ports / asn / as_name / announced_prefix(网络位置只进 extra,offensive_agency
 同款;slash24 是派生统计且 /24 段本票不收,不进)。
 tags:artex-console 行挂 exposed-instance(threatfox / threatbook_aiagent /
-offensive_agency 同款;评审回修 2026-12-20 主会话裁,待人裁 #9),
+offensive_agency 同款;评审回修 2026-12-20 主会话裁,所有者
+2026-12-20 裁 #1458 9.2 确认),
 其余行不带。哈希 `normalize_hash` 后核声明算法前缀,不符计入
 `hash-algo-mismatch`。网址行主机是域名时再出一个域名键共用证据(urlhaus
 同款);主机是 IP 字面量时只出网址键,不拆 IP 产 IP 行(该 IP 本就在
@@ -109,7 +110,7 @@ logger = logging.getLogger(__name__)
 # 取值闭集 2026-12-19 实测 30 个;未在此表且非丢弃特判的取值整行丢弃计数,
 # 宁少算不落 other)。四个基础设施类挂 blacklist 是评审回修 2026-12-20 主会话
 # 裁(P1-2:offensive-ai-agent 词条只指「暴露的攻击工具实例」,运营者基础设施
-# 不占;待人裁 #9 让所有者最后点头,备选 = 扩词条)。
+# 不占;所有者 2026-12-20 裁 #1458 9.1:不扩词条,维持挂 blacklist)。
 ARTEX_CATEGORY_MAP = {
     "artex-infrastructure": "blacklist",
     "artex-console": "offensive-ai-agent",
@@ -125,16 +126,18 @@ ARTEX_CATEGORY_MAP = {
     "backdoored-binary": "malware",
     "proxy": "proxy",
     "scanner": "scanner",
-    "attacker-vps": "brute-force",       # 待人裁 wave2-questions #21
-    "lure": "blacklist",                 # 待人裁 wave2-questions #22
+    "attacker-vps": "brute-force",       # 所有者 2026-12-20 裁 #1458 9.3
+    "lure": "blacklist",                 # 所有者 2026-12-20 裁 #1458 9.4
 }
 
-# monitor 档不收的五类:出版方自己的 notes 说别封(wave2-questions #24)。
+# monitor 档不收的五类(所有者 2026-12-20 裁 #1458 9.9):出版方自己的
+# notes 说别封(wave2-questions #24)。
 _MONITOR_SKIP_CATEGORIES = frozenset({
     "cloud-shared", "shared-egress", "isp-dynamic", "vpn-exit", "historical",
 })
 
-# LLM API 转售端点:排除,按共享服务端点口径计数(待人裁 #23)。
+# LLM API 转售端点:排除,按共享服务端点口径计数(所有者 2026-12-20
+# 裁 #1458 9.8)。
 _LLM_RESELLER_CATEGORY = "llm-reseller"
 
 _IP_TYPES = frozenset({"ipv4", "ipv6"})
@@ -184,8 +187,9 @@ class ArtexIocFeedSource(Source):
     classification_type = "blacklist"   # 类级缺省(入库面主体);逐行映射
     verdict = "malicious"
     stale_days = 1                      # 近每日更新(6 小时机采 + 人工合并)
-    reliability = 0.6                   # 待人裁 wave2-questions #26;出处八成
-                                        # 以上是 CrowdStrike 一家(见 docstring)
+    reliability = 0.6                   # 所有者 2026-12-20 裁 #1458 9.13;
+                                        # 出处八成以上是 CrowdStrike 一家
+                                        # (见 docstring,按发布方许可与声明采信)
     authoritative_for = ()
     provenance_tier = "C"               # 聚合器登记(Q16):机采 + 伙伴转述
     derived = True                      # 聚合器:不计印证票、不进第一手来源数
@@ -203,10 +207,14 @@ class ArtexIocFeedSource(Source):
                                         # dev/measure-1516/frozen;开 4445 /
                                         # 关 4418,差 = 27 条 cidr 行,
                                         # #1516,#1528 评审订正读数)
-    # publisher 不声明(#1059 发布者声明违规:单独一家声明启动即炸——
-    # 分组要两个成员以上才算;wave2-questions #18 sgitf 同款)。待将来
-    # 同出版方第二面接入时一起补。同一家第二面现状:无;与
-    # offensive_agency(ONYPHE)不算同一家(Q16)。
+    publisher = "artex_ioc_feed"
+    # 所有者 2026-12-20 裁 #1458 9.14:声明出版方 "Defensive Networks"
+    # (照 threatfox / netapi 的声明方式,#1059 起「代码记录自己的决策」)。
+    # 但 #1059 的 _apply_publishers 守卫要求单成员组的声明必须 = 源名
+    # (池里暂无第二家 Defensive Networks 源,单独声明会启动即炸),
+    # threatdefence 先例同款;待同出版方第二面接入时改
+    # "Defensive Networks" 并登记成组。与 offensive_agency(ONYPHE)
+    # 不算同一家(Q16)。
     # IP 面与其快照相交 815/3,815 ≈ 21.3%(2026-12-18 档案)是同题独立来源
     # 的自然重合,不声明 republishes。
     # last_seen 语义是「末见」→ 只写 last_seen(reportedip 先例,分数与

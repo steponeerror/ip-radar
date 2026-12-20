@@ -74,7 +74,7 @@ jiter==0.20.1
 opentelemetry-api==1.46.2
 orjson==3.11.9
 packaging==26.4
-psutil==6.1.0
+psutil==7.2.2
 pwdlib==0.3.0
 pycparser==3.12
 pydantic==2.14.4
