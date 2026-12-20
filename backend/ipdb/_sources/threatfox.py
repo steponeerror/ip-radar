@@ -41,6 +41,9 @@ hermes-agent / cyberstrikeai / pentagi)按行内序去重后追加到
 native_categories 原文。只带智能体名、无标记标签的行不改类型,由
 harvest / harvest_keys 尾部的 `threatfox ai rows:` INFO 行计数。非
 AI 行路径字节不变(摘要比对 F1)。
+
+License: abuse.ch Terms of Use — not-for-profit use; commercial use may
+require a paid subscription (see class-body note).
 """
 import csv
 import io
@@ -97,6 +100,11 @@ def _clean(cell: str) -> str:
 
 class ThreatFoxSource(Source):
     name = "threatfox"
+    # #1510 切片 1:abuse.ch Terms of Use: free for not-for-profit purposes;
+    # commercial use may require paid subscription(export-repo PR #12 记录
+    # verified 2026-12-19,写 "terms page";条款专页 URL 该记录没钉,没核到)
+    data_license = "LicenseRef-Abusech-Nonprofit"
+    attribution = {"name": "abuse.ch ThreatFox", "url": "https://threatfox.abuse.ch"}
     category = "threat"
     # 无 key 占位形状(票 #159):v2 真实端点把 Auth-Key 作路径段插在文件名前
     # (…/v2/files/exports/<KEY>/full.csv.zip),keyed URL 只在 download() 内拼。

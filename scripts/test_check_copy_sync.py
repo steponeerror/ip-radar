@@ -109,6 +109,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "ops.pending.digestEmptyHint": "没有待处理条目；可用「一键关已恢复项」清理",
         "ops.pending.closeRecovered.button": "一键关已恢复项",
         "ops.pending.closeRecovered.consequence": "只关单——不停用源 does NOT disable sources；仅处理两族 tickets",
+        # #1487 卡片标题中性化(ops-card-ask-title)的规范键
+        "ops.pending.ask": "源 {source} 等你裁决",
         "result.relations.status.off": "解析器未配置",
         "csvExport.truncatedLines": "已截断 {n} 行",
         "sources.keyType.banner": "{type}查询已关闭：整站不查{type}，源和证据索引照常刷新；打开开关即恢复。",
@@ -125,6 +127,10 @@ def _minimal_repo(tmp_path: Path) -> Path:
         # P1-1(review-1473):定稿句不含退役词子串「注册域」(「每日新注册的域名」跨词避让),keyphrase 恢复全文核
         # #1457 ONYPHE 署名许可组(attribution-license-onyphe)的规范键
         "sources.detail.attributionLicenseOnyphe": "许可：未明示；转载须署名 ONYPHE（书面确认中）",
+        # #1511 T4 热门域两组(popular-host-notice / popular-host-chip)的规范键
+        "popularHost.notice":
+            "公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。",
+        "asset.popular_host": "公共服务主机",
         # #1459:threatcluster 详情层署名许可串(专用键)
         "sources.detail.attributionLicenseThreatcluster": "许可：自用与非商业社区防御免费，须署名 ThreatCluster；作为商业产品或服务的一部分转发需授权",
     }
@@ -142,6 +148,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "ops.pending.digestEmptyHint": "These items do not participate in \"Close recovered\"",
         "ops.pending.closeRecovered.button": "Close recovered items",
         "ops.pending.closeRecovered.consequence": "It only closes the tickets — it does NOT disable sources",
+        # #1487 卡片标题中性化(ops-card-ask-title)的 en 规范键
+        "ops.pending.ask": "Source {source} needs your ruling",
         "result.relations.status.off": "Resolver not configured",
         "csvExport.truncatedLines": "{n} lines truncated",
         "sources.keyType.banner": "{Type} lookups are off: the whole site skips {type} queries; sources and evidence indexes keep refreshing. Turn the switch back on to restore them.",
@@ -154,6 +162,9 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "result.observable.domainAttrsNote": "The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation.",
         "sources.detail.attributionLicenseOnyphe": "License: not stated; credit ONYPHE when redistributing (written confirmation pending)",
         "sources.detail.attributionLicenseThreatcluster": "License: free for your own environment and non-commercial community defense work with attribution to ThreatCluster; redistribution as part of a commercial product or service requires a license",
+        "popularHost.notice":
+            "Popular service host: it appears in intel because samples contacted it or a feed listed it — that does not mean the host itself is malicious.",
+        "asset.popular_host": "Popular service host",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
@@ -199,13 +210,27 @@ def _minimal_repo(tmp_path: Path) -> Path:
     )
     (root / "frontend/src/components/__tests__/assetChips.test.ts").write_text(
         '// #1447 zh 词表值「域名注册日」由 canonical-each 镜像钉在本文件\n'
-        '"asset.domain_reg_date": "Registered",\n', encoding="utf-8"
+        '"asset.domain_reg_date": "Registered",\n'
+        '// #1511 zh 词表值「公共服务主机」在本注释(canonical-each 镜像面)\n'
+        '"asset.popular_host": "Popular service host",\n', encoding="utf-8"
     )
+    # #1511 T4 热门域说明组的镜像:面板测试双语断言(与真仓同字面)
+    (root / "frontend/src/components/__tests__/ObservableDetailPanel.test.tsx").write_text(
+        'expect(screen.getByText("Popular service host: it appears in intel because samples '
+        'contacted it or a feed listed it — that does not mean the host itself is malicious."))\n'
+        'expect(screen.getByText("公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。"))\n',
+        encoding="utf-8")
     (root / "frontend/src/pages/__tests__/OpsPendingSection.test.tsx").write_text(
         'describe("一键关已恢复项 / Close recovered items")\n'
         'await user.click(await screen.findByText("Close recovered items"))\n'
         'expect(await screen.findByText(/only closes the tickets/))\n'
-        'expect(await screen.findByText(/does NOT disable sources/))\n', encoding="utf-8"
+        'expect(await screen.findByText(/does NOT disable sources/))\n'
+        '# #1487 标题断言镜像(ops-card-ask-title literal 落点,与真仓同字面)\n'
+        'expect(await screen.findByText("Source spamhaus_drop needs your ruling"))\n', encoding="utf-8"
+    )
+    (root / "frontend/src/pages/__tests__/OpsPage.test.tsx").write_text(
+        '# #1487 标题断言镜像(ops-card-ask-title literal 落点,与真仓同字面)\n'
+        'expect(screen.getByText("Source spamhaus_drop needs your ruling"));\n', encoding="utf-8"
     )
     (root / "frontend/src/LookupView.tsx").write_text(
         'const label = t("csvExport.truncatedLines", {n: truncated ?? 0});\n', encoding="utf-8"
@@ -252,28 +277,42 @@ def _minimal_repo(tmp_path: Path) -> Path:
         '选择器:勾中一个源,这把 key 就能查它的所有类型;多组勾一次即可。\n'
         '证据只来自带域名 / URL / 哈希行的源(现在 ThreatFox、tweetfeed、URLhaus、'
         'ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster 十三个；'
-        'threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十二家都没有：netapi_domains、spamdomains 与 sgitf_ai_agents 只有域名行),各自的 IP 证据一点没变。\n'
+        'threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十四家都没有：netapi_domains、spamdomains 与 sgitf_ai_agents 只有域名行),各自的 IP 证据一点没变。\n'
         '#1447 属性通道:芯片显示「域名注册日」;注册日来自每日新注册的域名清单;详情面板在「域名属性」区块显示。\n'
+        '#1511 热门域:查询域名/网址命中热门主域名或其厂商子域时,结果带「公共服务主机」标签——公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。\n'
         '#1456 评审 P2-5:URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上。\n'
-        + ccs.ZH_REDLINE + '\n', encoding="utf-8")
+        + ccs.ZH_REDLINE + '\n'
+        + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
     (root / "doc/MANUAL.md").write_text(
         'empty state says "No related data found"; "Resolver not configured" is stated.\n'
         'picker: picking a source lets this key query every type it provides; one check covers them all.\n'
         'Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, '
         'tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence and threatcluster — '
-        'threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other twelve carry none: netapi_domains, spamdomains and sgitf_ai_agents only domain rows); their IP evidence is unchanged.\n'
+        'threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fourteen carry none: netapi_domains, spamdomains and sgitf_ai_agents only domain rows); their IP evidence is unchanged.\n'
         '#1447 attribute channel: domain_reg_date (Registered). The registration date comes from a newly '
         'registered domain list. It says how new the domain is; it is not an accusation. The expanded detail panel '
         'shows it in a dedicated "Domain attributes" block, with the source on hover.\n'
+        '#1511 popular host: Popular service host: it appears in intel because samples '
+        'contacted it or a feed listed it — that does not mean the host itself is malicious.\n'
         '#1456 review P2-5: Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host\'s domain.\n'
-        + ccs.EN_REDLINE + '\n', encoding="utf-8")
+        + ccs.EN_REDLINE + '\n'
+        + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
     # #1007 红线组的夹具(规范侧 doc/CONTEXT.md / README.md + zh 镜像
     # README.zh-CN.md;句原文与真仓一字不改)。
     (root / "doc/CONTEXT.md").write_text(ccs.ZH_REDLINE + '\n', encoding="utf-8")
+    # #1433 署名串组的夹具(镜像源模块常量,单行逐字)
+    (root / "backend/ipdb/_sources").mkdir(parents=True, exist_ok=True)
+    (root / "backend/ipdb/_sources/second_edge_intel.py").write_text(
+        'ATTRIBUTION = "' + ccs.SECOND_EDGE_ATTRIBUTION + '"\n',
+        encoding="utf-8")
     (root / "README.zh-CN.md").write_text(
-        '**隐私与出网**:' + ccs.ZH_REDLINE + '\n', encoding="utf-8")
+        '**隐私与出网**:' + ccs.ZH_REDLINE + '\n'
+        # #1487 健康轮分句(zh 落点,现措辞与真仓一致)
+        '体检发现问题的源会进管理台「待处理」\n', encoding="utf-8")
     (root / "README.md").write_text(
-        '**Privacy and outbound traffic**: ' + ccs.EN_REDLINE + '\n', encoding="utf-8")
+        '**Privacy and outbound traffic**: ' + ccs.EN_REDLINE + '\n'
+        # #1487 health-round clause (en landing, verbatim as in the real repo)
+        'sources with a problem found by the check land in\n', encoding="utf-8")
     # #1333 同起点审计话术组的夹具(规范侧 round-report.mjs NOT_DONE_HUMAN 人话
     # 句含盘点去向短语;8 个镜像各含同一短语,与真仓同字面)。
     phrase = "同起点盘点在开发机月轮腿按月跑"

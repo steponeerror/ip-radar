@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { aggregateThreatDepth, buildCsvContent, buildCsvRow, CSV_HEADER } from "../csvExport";
-import type { LookupResult } from "../../api";
+import { aggregateThreatDepth, buildCsvContent, buildCsvRow, buildObservableCsvRow, CSV_HEADER } from "../csvExport";
+import type { LookupResult, ObservableResult } from "../../api";
 
 const mf = (value: string) => ({
   value, confidence: 95, algorithm: "cascade" as const,
@@ -317,5 +317,26 @@ describe("buildCsvRow hash row (#1041)", () => {
     const row = buildCsvContent([hashObs]).split("\n")[1].split(",");
     const header = buildCsvContent([hashObs]).split("\n")[0].split(",");
     expect(row[header.indexOf("threat_tags")]).toBe("C2·vidar");
+  });
+});
+
+describe("buildObservableCsvRow popular_host(#1511 T4 查询期打标)", () => {
+  const base: ObservableResult = {
+    key: "nike.com", key_type: "domain", raw: "nike.com",
+    classifications: {}, error: null,
+  };
+
+  it("热门域陈述入 threat_tags 列(值 = 后端原因串,追加在尾)", () => {
+    const r: ObservableResult = {
+      ...base,
+      attributes: { popular_host: [{ source: "popular-host", value: "popular-host:nike.com" }] },
+    };
+    const cols = buildObservableCsvRow(r).split(",");
+    expect(cols[8].endsWith("popular-host:nike.com")).toBe(true);
+  });
+
+  it("无陈述:threat_tags 列不含原因串", () => {
+    const cols = buildObservableCsvRow(base).split(",");
+    expect(cols[8]).not.toContain("popular-host");
   });
 });

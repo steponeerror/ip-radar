@@ -232,13 +232,35 @@ class SourceBase:
     # 采样面丢弃并计 non_ipv4_tokens(#1509 评审 F8「跳过必须计数」)。
     # 只影响采样面挑哪些成员当考题,**不改变入库面**(证据永不灭失,
     # 哲学 1;入库三条路径照旧全收)。消费面唯一:corpus.py 采样咽喉
-    # _ips_from_tokens;缺省 True = 存量全部源采样面逐字零漂移(#1500
-    # 的列名白名单 _INDICATOR_COLUMNS 是过渡:它管 CSV 里哪一列是
-    # 指示符(列选择),本字段管网段形 token 算不算成员(行形状),
-    # 两个正交问题,#1509 评审)。该显式写 False 的源 = 刻意不收网段
-    # 的源(纯单 IP 名单源只是其中一类,artex_ioc_feed 同类;首批评选
-    # 见 PR #1515 正文,待所有者点头)。
+    # _ips_from_tokens;缺省 True = 存量全部源采样面逐字零漂移。该显式
+    # 写 False 的源 = 刻意不收网段的源(纯单 IP 名单源只是其中一类,
+    # artex_ioc_feed 同类);列选择则由下面的 indicator_columns 源级
+    # 声明承担(#1516),首批评选铺开见 PR #1515/#1516 正文。
     cidr_rows: bool = True
+    # CSV 指示符列名声明(#1516,退役 #1500 的模块级硬编码白名单
+    # _INDICATOR_COLUMNS):源级声明「CSV 里哪一列是指示符」(列选择,
+    # 与 cidr_rows 的行形状正交)。缺省 = 旧白名单两列名 ip / indicator,
+    # 存量零漂移;CSV 表头认出声明列时只采该列单元格(#1500 语义)。
+    # 消费面唯一:corpus.py _csv_indicator_cells(sample_source_ips 传
+    # getattr;采样比对工具 _new_face 无源对象走缺省)。
+    # artex_ioc_feed 显式声明单列 "indicator"(#1516,其余列 slash24 /
+    # announced_prefix 是派生网段列,harvest 刻意不收)。
+    indicator_columns: tuple[str, ...] = ("ip", "indicator")
+    # 热门域处置声明(#1511,设计稿 §2.8;字段名 popular_hosts = §6 第 9
+    # 条候选,命名裁决件待人裁):带域名/网址键的源声明「主域名落在热门
+    # 域清单(pymispwarninglists Tranco 前 100 万,_popular_hosts)时怎么
+    # 处置」——
+    #   "reject" = 拒收(联络型源:「某个包联系过这台主机」不是指控;
+    #             命中(甲)裸主机 / (丙)厂商子域的行不出任何键,
+    #             (乙)租户子域照收;首发 threatdefence #1511 T3)
+    #   "tag"    = 只打标(缺省;指控型源,查询期打标 #1511 T4,评分
+    #             不动,与 #1490「CDN 照算」同律)——指控型源一行不用写
+    #   "off"    = 连标都不打(非指控源,如 smet_nrd)
+    # 缺省 "tag" 而非工单原文的布尔缺省 True(#1511 实测:布尔 True 会
+    # 让在途 phishdestroy 丢 2.7%、sgitf_ai_agents 丢 36.7% 真指控)。
+    # 值合法性在 __init_subclass__ fail-loud;契约测试扫类体声明值
+    # (tests/source_infra/test_infra_noise_filter_contract.py 扩表)。
+    popular_hosts: str = "tag"
     # 发布者声明(#1059):同一个发布者的几个源,打分时算一个证人。空串 =
     # 用源名(每家自成一家)。值写运营方名(threatfox / urlhaus 写
     # "abuse.ch")或另一个已登记的源名(netapi_domains 写 "netapi")。
@@ -252,6 +274,22 @@ class SourceBase:
     # (键照常入库,证据不灭失);③查询面 —— 按类型总开关按声明类型
     # 拦截。取值只许 domain / url / hash,顺序固定 domain → url → hash。
     key_types: ClassVar[tuple[str, ...]] = ()
+    # 数据许可声明(#1510 切片 1,design-1510 §6 问题 4 推荐采用,所有者
+    # 可改):SPDX 许可标识(CC-BY-4.0 / CC-BY-NC-4.0 / CC-BY-NC-SA-4.0
+    # 这类);非标准条款用 SPDX 的 LicenseRef-<自拟短名> 形式(仍是合法
+    # SPDX 表达式语法);None = 本字段未录入(首批只录 17 家;可能是
+    # 上游未声明,也可能是尚未核对 —— 未录入 ≠ 清白,导出侧处置见
+    # #1510 切片 3/4;切片 4 消费端遇 None 响亮报错)。
+    # 「能否进公开导出」的推导函数在导出仓切片 4,规则只写一处,不在
+    # 引擎里再判一遍。
+    data_license: ClassVar[str | None] = None
+    # 署名声明(#1510 切片 1):形状与前端 CSV_ATTRIBUTION 条目同形
+    # ({name, url},frontend/src/components/csvExport.ts),外加可选
+    # text = 条款原文要求的逐字署名串(条款明文给出署名串时必填,
+    # 如 mirage_feed / artex_ioc_feed / offensive_agency)。None = 该源
+    # 无署名义务。消费面:#1510 切片 2/4 导出器从注册表读,消掉
+    # 第三份署名拷贝。
+    attribution: ClassVar[dict[str, str] | None] = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -272,6 +310,13 @@ class SourceBase:
             raise TypeError(
                 f"{cls.__name__}: has_keys=True requires a non-empty "
                 f"key_types declaration (#1371)")
+        # 热门域处置声明值合法性(#1511):写错拼法在类创建处炸,
+        # 不带病进重建(fail-loud,同 has_keys/key_types 守卫)。
+        ph = getattr(cls, "popular_hosts", "tag")
+        if ph not in ("reject", "tag", "off"):
+            raise TypeError(
+                f"{cls.__name__}: popular_hosts must be one of "
+                f"'reject'/'tag'/'off', got {ph!r} (#1511)")
         if kt and not getattr(cls, "has_keys", False):
             raise TypeError(
                 f"{cls.__name__}: key_types declared but has_keys is "
@@ -287,6 +332,26 @@ class SourceBase:
                 raise TypeError(
                     f"{cls.__name__}: key_types {kt} out of fixed order "
                     f"domain -> url -> hash (#1371)")
+        # 指示符列声明守卫(#1528 评审 P2-2,与 key_types 守卫同款):
+        # 空元组会让 _csv_indicator_cells 对所有 CSV 返回 None(采样面
+        # 静默回退全文抽取,派生网段列重新进考题,不报错不计数);
+        # 空串项 / 重复项同理是带病声明,类创建处即炸。
+        ic = getattr(cls, "indicator_columns", ())
+        if ic != ("ip", "indicator"):   # 缺省值不重复校验(仅显式声明时)
+            if not isinstance(ic, tuple) or not ic \
+                    or not all(isinstance(c, str) for c in ic):
+                raise TypeError(
+                    f"{cls.__name__}: indicator_columns must be a "
+                    f"non-empty tuple of column names (#1516)")
+            stripped = [c.strip() for c in ic]
+            if any(not c for c in stripped):
+                raise TypeError(
+                    f"{cls.__name__}: indicator_columns {ic} has an "
+                    f"empty/whitespace-only column name (#1516)")
+            if len(set(stripped)) != len(stripped):
+                raise TypeError(
+                    f"{cls.__name__}: indicator_columns {ic} has "
+                    f"duplicate column names (#1516)")
 
     def __init__(self, data_dir: Path):
         self._data_dir = data_dir

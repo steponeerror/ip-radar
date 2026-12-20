@@ -229,7 +229,7 @@ def render_md(res: dict) -> str:
         # 成员数带状态——NO-LAYER 层成员恒 0 但成因要可见)
         f"- 资产根={res['assets_dir']} · 四层成员 "
         + " ".join(f"{k}={layers[k]['members']}({layers[k]['status']})"
-                    for k in layers) + "",
+                    for k in layers),
         f"- seed={res['seed']} · eval_env={res['eval_env']}",
     ]
     if res.get("empty_scan"):

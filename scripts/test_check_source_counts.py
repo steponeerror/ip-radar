@@ -501,7 +501,8 @@ def test_scan_doc_repo_whitelist_penetration(tmp_path, whitelisted):
     c = _fixture_counts(root)
     docs = root / "docs"
     docs.mkdir()
-    # 白名单全部先落对数件(#1428 评审 P2-4 起 docs 在场而白名单缺席会判红):
+    (docs / ".git").mkdir()   # 穿透腿只认真文档仓(#1474):docs/.git 在场才通电
+    # 白名单全部先落对数件(#1428 评审 P2-4 起 docs/.git 在场而白名单缺席会判红):
     # 被参数化的那份后面逐场景覆写,其余保持对数
     for rel in csc.SCAN_DOC_REPO_INCLUDE:
         (docs / rel.removeprefix("docs/")).write_text(
@@ -532,18 +533,32 @@ def test_scan_doc_repo_whitelist_penetration(tmp_path, whitelisted):
 
 
 def test_scan_doc_repo_include_missing_file_red(tmp_path):
-    """#1428 评审 P2-4:主检出场景(docs 在场)白名单文件缺席 = 比对面悄悄
-    收缩,判红报「白名单文件缺失」;CI 与工作树没有 docs 目录,不触发。"""
+    """#1428 评审 P2-4:主检出场景(docs/.git 在场,真嵌套文档仓)白名单文件
+    缺席 = 比对面悄悄收缩,判红报「白名单文件缺失」;CI 与工作树没有 docs
+    目录,不触发。"""
     root = _fixture_root(tmp_path)
     c = _fixture_counts(root)
     # 没有 docs 目录(CI / 工作树):不红
     assert csc.scan_repo(root, c)[0] == []
-    # docs 在场但白名单文件缺席:红,报白名单文件缺失
-    (root / "docs").mkdir()
+    # 真文档仓(docs/.git 在场)但白名单文件缺席:红,报白名单文件缺失
+    (root / "docs" / ".git").mkdir(parents=True)
     errs, stats = csc.scan_repo(root, c)
     assert (len(errs) == len(csc.SCAN_DOC_REPO_INCLUDE)
             and all("白名单文件缺失" in e for e in errs)), errs
     assert stats["doc_repo_penetrated"] == 0   # 缺档时 N=0 看得见
+
+
+def test_scan_doc_repo_without_git_no_missing_red(tmp_path):
+    """#1474:工作树里 ops 测试凭空写出的 docs/(无 docs/.git)不是嵌套文档仓
+    ——穿透腿不判红,台账类工件不再让 pytest scripts 假红(#1450/#1452 两踩)。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    (root / "docs" / "ops").mkdir(parents=True)
+    (root / "docs" / "ops" / "ledger.md").write_text(
+        "台账工件,与源数无关。\n", encoding="utf-8")
+    # 白名单缺席 + 非 docs/ops 工件在场:不红(穿透腿未通电)
+    errs, stats = csc.scan_repo(root, c)
+    assert errs == [] and stats["doc_repo_penetrated"] == 0, errs
 
 
 def test_exception_table_hygiene(monkeypatch):

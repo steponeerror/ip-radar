@@ -478,8 +478,14 @@ async function shortlistSubmit(task, runtime, context, s) {
   // message 行仅取 role/content/stopReason——pi 会话 entry 的 model 消息带 provider 元数据
   // (api/provider/model/timestamp/usage/durationMs),旧事件流面无此字段,多写=对拍噪音)
   const host = s.ctx.discoverHost;
+  // #1537:input 行带 model(与健康轮 model-round.mjs writeTranscript 同形「provider/modelId」)。
+  // 真源=task input.modelRef(轮始冻结,run-discover-cli 用它建会话 agent——转录记的就是实际
+  // 用的模型);缺=写 null 并带 model_reason 留痕,不编造。旧转录不回填(票面)。
+  const modelField = input.modelRef
+    ? { model: `${input.modelRef.provider}/${input.modelRef.modelId}` }
+    : { model: null, model_reason: "model_ref_absent" };
   const lines = [
-    JSON.stringify({ type: "input", stage: "SHORTLIST", system_sha: sha(s.systemPrompt), user_sha: sha(s.userMsg), meta: null }),
+    JSON.stringify({ type: "input", stage: "SHORTLIST", ...modelField, system_sha: sha(s.systemPrompt), user_sha: sha(s.userMsg), meta: null }),
     // text=模型可见文本面(#562 步 2 修批,评审必改 1:宿主 seeds 带正文(discovery-host.mjs finish
     // 原样入行),转录行不得丢——丢行=quote 逐字门退 canonicalJson 转义形(#322 假红判例路:含
     // "/\\/换行的回引必红,发现轮整轮 finishFailed)。JSON.stringify 对 undefined 键整键省略,
