@@ -5,6 +5,8 @@ import {
   CSV_HEADER_WITH_TYPE,
   csvAttributionLine,
   csvColumnCount,
+  csvIpRowWithEmptyType,
+  csvIpRowWithoutEmptyType,
   downloadCsv,
   rowAttributionKeys,
 } from "./components/csvExport";
@@ -509,14 +511,17 @@ async function readStream(
           // CSV 模式同样按 idx 重排(#495):先按 idx 暂存,流结束后
           // (包括被截断的情况)统一排序写盘,导出行序不再取决于各批
           // 完成的先后(与手册一致)。
-          // #678 切法一 F1a:行在到达时就地构建。混合批(出现非 IP 行)的
-          // IP 行前导留空 type 字段,与非 IP 行列对齐;纯 IP 批(全程无非
-          // IP 行)在流结束后剥掉该前导逗号,导出与 master 字节一致。
+          // #678 切法一 F1a:行在到达时就地构建。#1488:混合批(出现非 IP
+          // 行)的 IP 行在 ip 字段之后插空 type 字段,与非 IP 行列对齐;纯 IP
+          // 批(全程无非 IP 行)在流结束后摘掉多余逗号,导出与 master 字节
+          // 一致(见 csvIpRowWithEmptyType / csvIpRowWithoutEmptyType)。
           if (isObservableResult(r)) sawObservableCsv = true;
           for (const k of rowAttributionKeys(r)) csvAttributionHits.add(k);
           csvRowsByIdx.set(
             evt.idx,
-            isObservableResult(r) ? buildObservableCsvRow(r) : "," + buildCsvRow(r),
+            isObservableResult(r)
+              ? buildObservableCsvRow(r)
+              : csvIpRowWithEmptyType(buildCsvRow(r)),
           );
         }
       } else if (evt.type === "progress") {
@@ -545,10 +550,11 @@ async function readStream(
     // 拼完即释放,沿用旧的 1000 行一段形状
     let batch: string[] = [];
     for (const row of drainByIdx(csvRowsByIdx, total)) {
-      // #678 切法一 F1a:纯 IP 批剥掉前导空 type 字段(导出与 master 字节一致);
-      // 混合批保留(IP 行 type 字段留空)。buildCsvRow 首字段 csvEscape(ip)
-      // 不可能以逗号开头(含逗号的值会被引号包裹),前导逗号无歧义。
-      batch.push(sawObservableCsv ? row : row.slice(1));
+      // #678 切法一 F1a:纯 IP 批摘掉 IP 行里多插的空 type 字段(导出与 master
+      // 字节一致);混合批保留(IP 行 type 字段留空)。#1488:插入点在 ip 字段
+      // 之后,不是行首逗号(行首逗号会把 IP 推进 type 列);可逆性依据见
+      // csvIpRowWithoutEmptyType。
+      batch.push(sawObservableCsv ? row : csvIpRowWithoutEmptyType(row));
       if (batch.length >= 1000) {
         csvParts.push(batch.join("\n") + "\n");
         batch = [];
