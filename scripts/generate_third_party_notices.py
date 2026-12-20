@@ -8,15 +8,15 @@
   (License-Expression > License > License classifier)。
 
 确定性口径(两轮 CI 实跑换来的):
-1. backend 只列 constraints.txt 的钉版(生产镜像安装集的冻版;个别钉版如 cabby
-   不在 requirements 闭包内,随钉版列出)——首跑全环境枚举本地 venv 102 个发行版
+1. backend 只列 constraints.txt 的钉版(生产镜像安装集的冻版;#1688 删
+   cabby/libtaxii/lxml 死钉后钉版集就是 requirements 闭包的冻版)——首跑全环境枚举本地 venv 102 个发行版
    vs CI 91 个,杂包集不同逐字节必红;钉版集跨环境确定,未钉传递依赖不进清单
    (宁少算,勿多算);venv 残留工具包(decompyle3/xdis/spark-parser/pytricia,
    #1623 待裁)不在钉版集天然排除,入库件头部声明其不在清单也不在「零强
    copyleft」声明范围内。
-2. 生成(写文件)要求钉版全在当前环境(本地 venv 齐 71 个),输出与环境无关;
-   校验(--check / check_third_party_notices.py)放宽:环境缺某钉版(如 CI 没有
-   cabby)时该行只核名与版本,许可串以入库件为准,其余照常逐字节比对。
+2. 生成(写文件)要求钉版全在当前环境,输出与环境无关;
+   校验(--check / check_third_party_notices.py)放宽:环境缺某钉版时该行只核名
+   与版本,许可串以入库件为准,其余照常逐字节比对。
 
 用法:
   python scripts/generate_third_party_notices.py            # 写 doc/THIRD-PARTY-NOTICES.md
@@ -161,8 +161,8 @@ def _face_table(title: str, source_note: str, rows: Iterable[tuple[str, str, str
 
 def _counts(fe: int, ops: int, be: int) -> str:
     # 头部口径(review-1640 P1-4 改写;review-1640-r2 N-1/N-5):backend 面只列
-    # constraints.txt 钉版——生产镜像安装集的冻版,个别钉版如 cabby 不在
-    # requirements 闭包内(Dockerfile 只装 requirements),也随钉版列出;开发依赖
+    # constraints.txt 钉版——生产镜像安装集的冻版(Dockerfile 只装 requirements);
+    # 开发依赖
     # 与 venv 残留 4 个 GPL/LGPL 包(#1623)不在清单、也不在下面的「零强 copyleft」
     # 声明范围内——这才是该声明唯一的罩外之物,必须点名。
     return f"""# THIRD-PARTY-NOTICES
@@ -171,7 +171,7 @@ def _counts(fe: int, ops: int, be: int) -> str:
 constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
 重新生成的结果比对)。三面合计 {fe} + {ops} + {be} 个第三方包(去重后的包名×版本;
 frontend/ops 面含 devDependencies,backend 面只列 constraints.txt 的钉版(生产
-镜像安装集的冻版;个别钉版如 cabby 不在 requirements 闭包内,随钉版列出),
+镜像安装集的冻版),
 口径不对称是有意的——backend 清单对应生产镜像分发面)。经盘点
 (#744 探索 46,2026-12-20)无
 GPL/AGPL/LGPL/SSPL/商用限制条款——该声明只覆盖本清单;清单之外 backend venv 里的

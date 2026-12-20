@@ -2,9 +2,9 @@
 
 本文件由 `scripts/generate_third_party_notices.py` 生成(**勿手改**;改动锁文件 /
 constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
-重新生成的结果比对)。三面合计 471 + 297 + 72 个第三方包(去重后的包名×版本;
+重新生成的结果比对)。三面合计 471 + 297 + 69 个第三方包(去重后的包名×版本;
 frontend/ops 面含 devDependencies,backend 面只列 constraints.txt 的钉版(生产
-镜像安装集的冻版;个别钉版如 cabby 不在 requirements 闭包内,随钉版列出),
+镜像安装集的冻版),
 口径不对称是有意的——backend 清单对应生产镜像分发面)。经盘点
 (#744 探索 46,2026-12-20)无
 GPL/AGPL/LGPL/SSPL/商用限制条款——该声明只覆盖本清单;清单之外 backend venv 里的
@@ -812,7 +812,6 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | argon2-cffi | 25.1.0 | MIT |
 | argon2-cffi-bindings | 26.2.0 | MIT |
 | bcrypt | 5.0.0 | Apache-2.0 |
-| cabby | 0.1.23 | BSD License |
 | certifi | 2026.11.20 | MPL-2.0 |
 | cffi | 2.1.1 | MIT-0 |
 | charset-normalizer | 3.5.3 | MIT |
@@ -833,10 +832,8 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | httpx | 0.28.1 | BSD-3-Clause |
 | idna | 3.20 | BSD-3-Clause |
 | jiter | 0.20.1 | MIT |
-| libtaxii | 1.1.119 | BSD |
 | limits | 5.8.0 | MIT |
 | lmdb | 2.3.0 | OLDAP-2.8 |
-| lxml | 6.1.3 | BSD-3-Clause |
 | makefun | 1.16.0 | BSD 3-Clause |
 | Markdown | 3.11.4 | BSD-3-Clause |
 | maxminddb | 3.3.0 | Apache-2.0 |
