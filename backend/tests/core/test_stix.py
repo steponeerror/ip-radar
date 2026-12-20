@@ -45,14 +45,9 @@ class TestStixUnavailable:
         assert result is None
 
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_surfaces_extra_details_malware_names_verdict_conflict():
     """Field-loss point #5: extra/details/malware_names/verdict_conflict must
     reach the STIX bundle via the extension-definition bag (NOT new x_* props)."""
@@ -99,7 +94,6 @@ def test_stix_surfaces_extra_details_malware_names_verdict_conflict():
         "reportedip": "malicious", "stopforumspam": "informational"}
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_benign_opposition_verdict_conflict_round_trip():
     """#188 三锚点①:真实对立数据(benign 断言 × 指控同场,经合并面
     _assess_classification 真实产出)→ STIX Indicator extension 的
@@ -129,7 +123,6 @@ def test_stix_benign_opposition_verdict_conflict_round_trip():
         "tweetfeed": "malicious", "infra_services": "benign"}
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_indicator_summary_block_round_trip():
     """票 5(ADR 0027 决策 5):指控 Indicator 的 labels 追加归一家族
     词元、external_references 带 ipradar-detail-summary 汇总条目
@@ -181,7 +174,6 @@ def test_stix_indicator_summary_block_round_trip():
     assert "archfamily" not in ref["description"]
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_accusing_group_without_accusing_details_has_no_block():
     """指控组但 details 只有存档行 → 汇总为空:不加块、不加 labels。"""
     ca = ClassificationAssessment(
@@ -204,7 +196,6 @@ def test_stix_accusing_group_without_accusing_details_has_no_block():
     assert "external_references" not in ind
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_bundle_with_real_country_and_asn():
     """Regression: Location/AutonomousSystem ids must be <type>--<UUID>.
     Bare slugs like `location--US` / `autonomous-system--15169` are rejected
@@ -224,7 +215,6 @@ def test_stix_bundle_with_real_country_and_asn():
     assert asns[0]["number"] == 15169
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_addr_sco_carries_cdn_and_attributes():
     from ipdb._types import AssetStatement
     ca = ClassificationAssessment(
@@ -246,7 +236,6 @@ def test_stix_addr_sco_carries_cdn_and_attributes():
     assert "Cloudflare" in blob and "VPN" in blob
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_archive_verdict_produces_no_indicator():
     """AS-1:存档/弃权章不产 STIX Indicator —— verdict ∈ 指控章
     (malicious/suspicious) 才出海;informational(存档)不产。旧守卫
@@ -271,7 +260,6 @@ def test_stix_archive_verdict_produces_no_indicator():
     assert x_ctypes == {"c2-server"}       # 指控章照产
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_v6_bundle_uses_ipv6_addr_sco():
     lr = _result()
     lr.ip = "2a00:1450:4001::42"
@@ -291,7 +279,6 @@ def test_stix_v6_bundle_uses_ipv6_addr_sco():
     assert "ipv4-addr--" not in blob    # 不再产 v4 SCO
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_offensive_ai_agent_indicator_type():
     """#1348:offensive-ai-agent 组的 Indicator indicator_types 必须显式
     映射(裁决 Q17 = malicious-activity);缺映射会静默落 unknown。"""

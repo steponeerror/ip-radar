@@ -24,7 +24,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (85 of the 93 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (86 of the 94 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -133,7 +133,7 @@ Click a key's row to expand its details panel. It runs, in order: the key's own 
 
 A few boundaries:
 
-- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents and certsi_hashes and phishdestroy — seventeen in total; threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fourteen carry none: netapi_domains, spamdomains and sgitf_ai_agents only domain rows, loldrivers, aprensec_malware and certsi_hashes only hash rows, phishunt and phishing_database only URL rows, and smet_nrd is attribute-only (registration dates, never votes); threatdefence's key rows and IP rows are two separate evidence segments, so its IP evidence behaves exactly like any other source's); their IP evidence is unchanged.
+- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents, certsi_hashes, phishdestroy and codelake — eighteen in total; threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fifteen carry none: netapi_domains, spamdomains, sgitf_ai_agents and codelake only domain rows, loldrivers, aprensec_malware and certsi_hashes only hash rows, phishunt and phishing_database only URL rows, and smet_nrd is attribute-only (registration dates, never votes); threatdefence's key rows and IP rows are two separate evidence segments, so its IP evidence behaves exactly like any other source's); their IP evidence is unchanged.
 - A key that is not in a key store comes back with no evidence, exactly like an IP: no evidence is not innocence.
 - Querying a file hash produces no score and no confidence number — only one of three conclusions: Malicious (at least one intel source has an accusing row for it), Not found (no intel source lists it — that is "no record", not "clean"), or Not malicious (only benign intel sources said so). The STIX export emits an indicator only for Malicious, without confidence; the CSV export writes one of the three conclusion words (`malicious` / `not_found` / `benign`) in the `verdict` column and leaves the `verdict_confidence` column empty.
 - **Retention**: rows for file hashes an intel source once listed but no longer does — we keep our own copy and keep answering queries with it (file hashes only; code name `retention`). Rows served from retention carry a "retention" mark and a "last listed" date in the details panel, and are listed after the rows from current evidence. A hash is flagged **over 5 years** when its most recent activity is at least 5 × 365.25 days ago — per source, the later of last-seen and last-listed; across sources, the latest; a hash still listed by any source is never flagged. The flag only marks the row: nothing is deleted, and a row flagged **over 5 years** still counts as an accusing row — all three conclusions can still be reached with it.
@@ -174,7 +174,7 @@ A summary line above the per-source rows merges what the sources said without re
 
 ### Attributes & short-circuits
 
-`attributes` collects asset signals: `is_proxy`, `is_vpn` (incl. NordVPN/ProtonVPN ranges), `is_tor`, `is_hosting`/cloud (AWS · Google · Azure · Oracle · Alibaba · Vultr · Linode · DigitalOcean — one fused source, per-feed health), `is_cdn` (CloudFront/Cloudflare/Fastly edges), `is_anycast`, `is_mobile` (Japan's four major mobile carriers' mobile ranges), `carrier`, `service` (DNS/NTP/root-server identities). Non-IP keys carry attribute slots too: `domain_reg_date` (Registered). The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation. The expanded detail panel shows it in a dedicated "Domain attributes" block, with the source on hover. Private and reserved addresses (`10/8`, `127/8`, …) never hit the threat sources at all — they're short-circuited and marked `is_reserved: true`, so RFC1918 space can't come back "malicious" because some blocklist sloppy-ranged over it.
+`attributes` collects asset signals: `is_proxy`, `is_vpn` (incl. NordVPN/ProtonVPN ranges), `is_tor`, `is_hosting`/cloud (AWS · Google · Azure · Oracle · Alibaba · Vultr · Linode · DigitalOcean — one fused source, per-feed health), `is_cdn` (CloudFront/Cloudflare/Fastly edges), `is_anycast`, `is_mobile` (Japan's four major mobile carriers' mobile ranges), `carrier`, `service` (DNS/NTP/root-server identities). Non-IP keys carry attribute slots too: `domain_reg_date` (Registered). The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation. The expanded detail panel shows it in a dedicated "Domain attributes" block, with the source on hover. Two more signals are not accusations: CDN/cloud edges (`is_cdn`, `service=cdn`) mean traffic passes a shared edge — CDNs can be abused, accusations still count, but banning the whole edge is not recommended; and when a domain/URL query hits a popular registrable domain (e.g. nike.com) or one of its vendor subdomains, the result carries a "Popular service host" tag. Popular service host: it appears in intel because samples contacted it or a feed listed it — that does not mean the host itself is malicious. Set `IP_RADAR_POPULAR_HOST_POLICY=0` to turn the tag off. Private and reserved addresses (`10/8`, `127/8`, …) never hit the threat sources at all — they're short-circuited and marked `is_reserved: true`, so RFC1918 space can't come back "malicious" because some blocklist sloppy-ranged over it.
 
 ## 4. Exports
 
@@ -188,11 +188,11 @@ A summary line above the per-source rows merges what the sources said without re
 
 Point your browser at `/admin` (a separate page from the public lookup). Unlock it by setting `IP_RADAR_ADMIN_EMAIL` (default `admin@ipradar.local`) and `IP_RADAR_ADMIN_PASSWORD` in the `environment` block of `docker-compose.yml` — the account is created on next start. The login is brute-force guarded (5 attempts/minute).
 
-After sign-in you get three tabs (plus a floating task-progress pill that mirrors the Tasks tab — click it to jump there):
+After sign-in you get five tabs — Sources, API Keys, Tasks, Operations and Settings (plus a floating task-progress pill that mirrors the Tasks tab — click it to jump there):
 
 ### Sources (default tab)
 
-![The admin Sources tab: 94 sources (93 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
+![The admin Sources tab: 95 sources (94 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
@@ -227,13 +227,21 @@ Keys are JWTs signed with `IP_RADAR_API_JWT_SECRET`; send as `Authorization: Bea
 
 The task feed for all downloads/builds: each row is one source refresh with live state (`Queued → Downloading → Loading → Done/Failed`), byte/percent progress where the upstream reports it, and — the useful part — the **failure reason in plain text**: `OTX_API_KEY not set — register at … and add the key to .env` tells you exactly which knob is missing; `urlopen error … Connection reset by peer` is upstream flakiness and will retry on the backoff ladder. Each running task can be **canceled** (✕); a batch has **Pause / Abort / Collapse** controls at the top. This tab updates over SSE in real time — no refresh.
 
+### Operations (Ops)
+
+The maintenance cockpit for the built-in ops agent (health checks, source discovery, healing rounds — see [Operations](#9-operations) for the server-side knobs). Three sub-tabs: **Rounds** — a cockpit card with the current round's state, a trigger button, and the table of past rounds; **Pending** — items the agent flagged for a human decision, each approvable or rejectable in place (decided items land in the precedent library); **Archive** — round reports, the run ledger (every recorded step), and the precedent library with keyword search and a ZIP export. An ops round in flight shows a red dot on the tab. With Lark configured (see Settings below), pending-review cards arrive in your chat and can be acted on there via the signed callback endpoint.
+
+### Settings
+
+Configuration for the ops agent and its notifications, in three sub-tabs: **Providers** — which AI provider and model the agent runs on, the provider's API keys, and other credentials (the GitHub token that lets discover rounds auto-open triage issues lives here); **Models** — the model picker for the agent; **Notifications** — alert channels: named webhook rows plus the Lark app credentials, each channel testable with one click. Stored values live on the data volume and secrets are never echoed back — the UI shows only "configured" plus a hint.
+
 ### The update banner (public page)
 
 The public page's top banner includes a **Check for updates** button and, when a new release exists, a copy-paste upgrade command. If you enable the self-update mounts in `docker-compose.yml` (docker.sock + repo dir + `IP_RADAR_UPDATE_TOKEN`), an **Update now** button appears instead — the full mechanics and caveats live in [Operations](#9-operations).
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 93 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 94 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
@@ -278,7 +286,7 @@ Disabling keeps the data (re-enable is instant); deleting the module removes the
 
 ## 7. API reference
 
-The same-origin web page needs no key. Programmatic access needs an API key ([admin console → API Keys](#5-the-admin-console)) sent as `Authorization: Bearer <key>`. Errors come in one envelope, `{"error": {"code": "...", "message": "..."}}`, with machine codes (`unauthorized`, `bad_request`, `rate_limited`, `source_not_found`, `internal`, …); rate-limited responses add `retry_after` seconds. While warming, query endpoints answer `503` with header `X-IPRadar-Reason: warming`.
+The same-origin web page needs no key. Programmatic access needs an API key ([admin console → API Keys](#5-the-admin-console)) sent as `Authorization: Bearer <key>`. Errors come in one envelope, `{"error": {"code": "...", "message": "..."}}`, with machine codes (`unauthorized`, `bad_request`, `rate_limited`, `source_not_found`, `internal`, …); rate-limited responses add `retry_after` seconds. While warming, query endpoints answer `503` with header `X-IPRadar-Reason: warming`. On the public demo deployment, anonymous web reads stay key-free but must carry the browser header `x-ipradar-client: web` — requests without it are answered `403`, and `GET /api/db-status` is readable anonymously with that header alone (anonymous rate-limit buckets still apply). The header semantics live in [`deploy/README.md`](../deploy/README.md).
 
 The interactive schema lives at `/docs` / `/redoc` / `/openapi.json`, disabled by default — set `IP_RADAR_ENABLE_DOCS=1` (restart) to enable; keep it off on public deployments.
 
@@ -301,11 +309,11 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `GET /api/lookup/{ip}` | Single lookup — full fused result | key |
 | `GET /api/lookup/{ip}/stix` | Same, as a STIX 2.1 bundle (legacy shape, kept for existing plugins) | key |
 | `GET /api/lookup?q=<key>` | Single-key lookup — domain / URL / file hash; an IP works too. Returns `key` / `result` / `related` / `resolver`. `related` / `related_objects` are just the two small sections riding along in a single lookup; the full relation list lives at `GET /api/lookup/related`. Its response JSON is also the source of the `report.x_ipradar_lookup` block in `GET /api/stix/bundle?q=` | key |
-| `GET /api/lookup/related?q=<key>` | Unified relations for any query object (IP / domain / URL / hash) — one group per applicable relation kind, each with a status and one page of entries; paginate one kind with `kind=`, `offset`, `limit` (≤ 200). Entries carry direction + relation + target + source, no verdicts; every `target` can be fed straight into `GET /api/lookup?q=` | key |
+| `GET /api/lookup/related?q=<key>` | Unified relations for any query object (IP / domain / URL / hash) — one group per applicable relation kind, each with a status and one page of entries; paginate one kind with `kind=`, `offset`, `limit` (≤ 200; anonymous callers are capped at 50 per page — see [Rate limits](#rate-limits)). Entries carry direction + relation + target + source, no verdicts; every `target` can be fed straight into `GET /api/lookup?q=` | key |
 | `GET /api/stix?q=` | STIX 2.1 bundle for any key (IP / domain / URL / hash; legacy shape, kept for existing plugins; object kinds under [Exports](#4-exports)) | key |
 | `GET /api/stix/bundle?q=<key>` | STIX 2.1 bundle in the new model — the default for the UI's export, any key type (object kinds under [Exports](#4-exports)) | key |
-| `GET /api/lookup/by-domain?q=<domain or URL>` | Reverse lookup — every reported key under the registrable domain of `q`. Returns keys only; no verdicts. Paginated (`offset`, `limit` ≤ 200; `exclude` omits the key you started from) | key |
-| `GET /api/lookup/by-family?name=<family>` | Reverse lookup — every reported key that carries this malware family name, matched exactly as written. Same response shape | key |
+| `GET /api/lookup/by-domain?q=<domain or URL>` | Reverse lookup — every reported key under the registrable domain of `q`. Returns keys only; no verdicts. Paginated (`offset`, `limit` ≤ 200 — anonymous callers are capped at 50 per page; `exclude` omits the key you started from) | key |
+| `GET /api/lookup/by-family?name=<family>` | Reverse lookup — every reported key that carries this malware family name, matched exactly as written. Same response shape and pagination caps (anonymous 50 per page) | key |
 | `POST /api/query/stream` | Batch lookup, NDJSON stream (produces no STIX) | key |
 | `POST /api/upload/stream` | Batch lookup from uploaded file, NDJSON stream (produces no STIX) | key |
 | `GET /api/db-status` | Record counts, staleness, warming flag, auto-refresh state | key |
@@ -321,9 +329,24 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `GET /api/events` | SSE stream of task/batch events | admin |
 | `GET /api/eval` · `/api/eval/model` · `/api/eval/{source}` | Eval overview / pool model / per-source report | admin |
 | `POST /api/eval/{source}/run` | Trigger an eval run (202 Accepted) | admin |
+| `POST /api/eval/jobs/{job_id}/cancel` | Cancel a running eval job | admin |
+| `POST /api/ops/rounds` · `GET /api/ops/rounds/summary` | Trigger an ops round / per-round status summaries | admin |
+| `GET /api/ops/items` · `/api/ops/items/by-source` · `GET /api/ops/items/{item_id}` | Pending review items — list / by source / detail | admin |
+| `POST /api/ops/items/{item_id}/review` · `/decide` · `POST /api/ops/items/close-recovered` | Review / decide a pending item; bulk-close auto-recovered ones | admin |
+| `GET /api/ops/ledger` · `/api/ops/ledger/records` | Ops run ledger (every recorded step) | admin |
+| `GET /api/ops/packages` · `/api/ops/packages/{name}` | Round reports — list / one report | admin |
+| `GET /api/ops/precedents` · `/api/ops/precedents/{name}` · `/api/ops/precedents/export.zip` | Precedent library — keyword search / one entry / ZIP export | admin |
+| `POST /api/ops/ruling` | Record a ruling on a precedent | admin |
+| `GET /api/ops/agent-config` · `PUT` | Ops agent model / provider configuration | admin |
+| `DELETE /api/ops/agent-config/keys/{kind}/{key_id}` | Remove a stored agent credential | admin |
+| `POST /api/ops/lark/callback` | Lark card action callback (signature-verified) | Lark signature |
+| `GET /api/admin/alert-channels` · `PUT` | Alert channel list / whole-table replace (Lark app credentials ride the same PUT) | admin |
+| `PUT /api/admin/alert-channels/lark-app` · `DELETE` · `POST /api/admin/alert-channels/lark-app/test` | Lark app credentials — set / clear / test | admin |
+| `DELETE /api/admin/alert-channels/{cid}` · `POST /api/admin/alert-channels/{cid}/test` | Delete a channel / send a test message | admin |
+| `GET /api/admin/tokens` · `PUT /api/admin/tokens/{env_var}` · `DELETE /api/admin/tokens/{env_var}` | Source-key token storage — list / set / clear (values never echoed) | admin |
 | `POST /api/admin/keys` · `GET` · `PATCH /{sub}` · `DELETE /{sub}` | API key CRUD | admin |
 | `POST /api/auth/jwt/login` / `logout` | Admin session (HTTP-only cookie) | — |
-| `GET/PATCH /api/users/me` | Admin account management (fastapi-users) | admin |
+| `GET/PATCH /api/users/me` · `GET/PATCH/DELETE /api/users/{id}` | Admin account management (fastapi-users) | admin |
 | `GET /api/version` | Current vs latest release, update flag | key |
 | `POST /api/update` · `GET /api/update/status` | In-page self-update (opt-in mounts) | admin + token |
 
@@ -532,6 +555,8 @@ The scheduler tracks every source's liveness but says nothing unless you wire a 
 
 Alerts take effect on restart. Per-source health stays visible under `/api/sources` regardless.
 
+One more voice: when the cron-lane ops health round (`deploy/ops-cron-v2.sh`) fails to close, the round wrapper (`ops/agent-v2/round-fail-alert.mjs`, #1578) deduplicates by round id — appends one `round_failed` ledger row and sends a single apprise alert (body carries the exit code and the log tail); successful rounds stay silent, and an apprise failure is only logged, never failing the cron.
+
 ### Disk-cache warming (off by default)
 
 The same switch as for parallel lookups (see **Spinning-disk deployments** above), `IP_RADAR_DISK_CACHE_TIER`, also turns on warming of the v4 databases: after startup (when sources need refreshing it first waits for the refresh to settle, at most `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` seconds, default 180; set 0 = don't wait), after each source rebuild, and on a timer (`IP_RADAR_WARM_INTERVAL_H`, hours, default 2), the app reads them fully via O_DIRECT so the hot data stays pinned in the cache layer. On any other machine leave it off — it changes nothing when disabled (no thread, no reads, no hooks).
@@ -635,6 +660,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | Multi-sensor honeypot attacker records (7-day window, tags / ATT&CK / CVE-KEV / confidence) | |
 | netapi | [NetAPI](https://netapi.com/compromised-ips/) | Honeypot attacker records (48-hour window, attack types / ATT&CK / CVE; CC BY 4.0) | |
 | netapi_domains | [NetAPI](https://netapi.com/compromised-urls/) | Compromised-domain list (sinkhole and phishing, three threat_type classes, domain rows only; CC BY 4.0) | |
+| codelake | [codelake Research](https://research.codelake.dev/feeds/) | C2 / exfil domains from confirmed-malicious packages, with package + version + first-seen per row (domain rows only; free to use, attribution appreciated but not required) | |
 | spamdomains | [tsirolnik/spam-domains-list](https://github.com/tsirolnik/spam-domains-list) | Spam / temporary-email domain list (domain rows only, no IP rows; MIT) | |
 | loldrivers | [LOLDrivers](https://www.loldrivers.io/) | Known-vulnerable / malicious Windows driver sample hashes (MD5/SHA1/SHA256, hash rows only, no IP rows; vulnerable drivers flagged suspicious; Apache-2.0) | |
 | phishunt | [phishunt.io](https://phishunt.io/feed.txt) | Real-time suspicious phishing / scam-site URL feed (URL + derived-domain rows, no IP rows; publisher marks entries "suspicious", confidence not always 100%; CC0 1.0) | |

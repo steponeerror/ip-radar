@@ -196,7 +196,8 @@ def test_anchor_sweep_full_projection_and_shape():
     assert sweep["n_fail"] == 0 and sweep["failures"] == []
     for r in sweep["results"]:
         assert set(r) == {"ip", "expect", "ok", "reason", "verdict",
-                          "confidence", "accusers", "conflict"}
+                          "confidence", "accusers", "conflict",
+                          "benign_sources"}  # #1593 增量字段(只加不减)
         assert r["ok"] is True and r["reason"] is None
         assert isinstance(r["verdict"], str)
         assert isinstance(r["confidence"], int)
@@ -269,6 +270,36 @@ def test_anchor_sweep_conflict_marker_not_suppression():
     # conflict 不传染:其余锚(含同扫 clean 锚)conflict 恒 False
     assert all(not x["conflict"] for i, x in by_ip.items() if i != "223.5.5.5")
     assert sweep["n_fail"] == 1           # 仅该锚 finding,不放大门面
+
+
+def test_anchor_sweep_conflict_row_carries_benign_sources():
+    # #1593:conflict 行增量字段 benign_sources = 良性断言证人去重;
+    # 纯增量(旧轮工件无此键,replay 侧收 null 不猜);非冲突锚恒 []。
+    from ipdb._eval.anchors import anchor_sweep
+    kinds = dict(ANCHORS)
+
+    def lk(ip):
+        if ip == "223.5.5.5":
+            return {"is_reserved": False, "attributes": {},
+                    "threat": {"verdict": "malicious", "confidence": 50,
+                               "types": ["other"], "is_cdn": False},
+                    "classifications": {"other": {
+                        "type": "other", "verdict": "malicious",
+                        "detected": True, "confidence": 50,
+                        "corroborated": False, "verdict_conflict": True,
+                        "details": [
+                            {"source": "tweetfeed", "verdict": "malicious",
+                             "reliability": 0.5},
+                            {"source": "infra_services", "verdict": "benign",
+                             "reliability": 0.8}],
+                        "sources": []}}}
+        return _fake(kinds.get(ip, "clean"))(ip)
+
+    sweep = anchor_sweep(lk)
+    by_ip = {r["ip"]: r for r in sweep["results"]}
+    assert by_ip["223.5.5.5"]["benign_sources"] == ["infra_services"]
+    assert all(r["benign_sources"] == []
+               for i, r in by_ip.items() if i != "223.5.5.5")
 
 
 def test_anchor_sweep_cli_json_finding_not_gate(monkeypatch, capsys, tmp_path):

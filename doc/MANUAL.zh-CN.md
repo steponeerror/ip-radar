@@ -24,7 +24,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（93 个源中的 85 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（94 个源中的 86 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
@@ -133,7 +133,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 几条边界:
 
-- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、phishdestroy 十七个；threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十四家都没有：netapi_domains、spamdomains 与 sgitf_ai_agents 只有域名行、loldrivers、aprensec_malware 与 certsi_hashes 只有哈希行、phishunt 与 phishing_database 只有 URL 行、smet_nrd 只出属性(注册日,不投票)；threatdefence 的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)，各自的 IP 证据一点没变。
+- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、phishdestroy、codelake 十八个；threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十五家都没有：netapi_domains、spamdomains、sgitf_ai_agents 与 codelake 只有域名行、loldrivers、aprensec_malware 与 certsi_hashes 只有哈希行、phishunt 与 phishing_database 只有 URL 行、smet_nrd 只出属性(注册日,不投票)；threatdefence 的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)，各自的 IP 证据一点没变。
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
@@ -174,7 +174,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ### 属性与短路
 
-`attributes` 汇集资产信号:`is_proxy`、`is_vpn`(含 NordVPN/ProtonVPN 网段)、`is_tor`、`is_hosting`/云(AWS · Google · Azure · Oracle · 阿里 · Vultr · Linode · DigitalOcean——单一融合源,逐 feed 健康)、`is_cdn`(CloudFront/Cloudflare/Fastly 边缘)、`is_anycast`、`is_mobile`(日本四大运营商移动网段)、`carrier`、`service`(DNS/NTP/根服务器身份)。私有与保留地址(`10/8`、`127/8`…)根本不进威胁源——直接短路并标记 `is_reserved: true`,某个黑名单画大圈画到 RFC1918 也不会让它「恶意」。非 IP 键也有属性槽:`domain_reg_date`(域名注册日)。注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控;展开详情面板在「域名属性」区块显示,悬停可见来源。
+`attributes` 汇集资产信号:`is_proxy`、`is_vpn`(含 NordVPN/ProtonVPN 网段)、`is_tor`、`is_hosting`/云(AWS · Google · Azure · Oracle · 阿里 · Vultr · Linode · DigitalOcean——单一融合源,逐 feed 健康)、`is_cdn`(CloudFront/Cloudflare/Fastly 边缘)、`is_anycast`、`is_mobile`(日本四大运营商移动网段)、`carrier`、`service`(DNS/NTP/根服务器身份)。私有与保留地址(`10/8`、`127/8`…)根本不进威胁源——直接短路并标记 `is_reserved: true`,某个黑名单画大圈画到 RFC1918 也不会让它「恶意」。非 IP 键也有属性槽:`domain_reg_date`(域名注册日)。注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控;展开详情面板在「域名属性」区块显示,悬停可见来源。另有两类信号不是指控:CDN/云边缘(`is_cdn`、`service=cdn`)说明流量经过共享边缘——CDN 可以被恶意利用,指控照算,但不建议封禁整个边缘;查询域名/网址命中热门主域名(如 nike.com)或其厂商子域时,结果带「公共服务主机」标签(环境变量 `IP_RADAR_POPULAR_HOST_POLICY=0` 可关掉该标签)——公共服务主机:它出现在情报里,说明有样本联系过它、或清单把它列了,不等于主机本身恶意。
 
 ## 4. 导出
 
@@ -188,11 +188,11 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 浏览器打开 `/admin`(与公开查询页分离的独立页面)。在 `docker-compose.yml` 的 `environment` 里设置 `IP_RADAR_ADMIN_EMAIL`(默认 `admin@ipradar.local`)与 `IP_RADAR_ADMIN_PASSWORD` 解锁——账号在下次启动时创建。登录有爆破守卫(每分钟 5 次)。
 
-登录后是三个 tab(外加一枚悬浮任务进度胶囊,点击直达 Tasks tab):
+登录后是五个 tab——Sources(源管理)、API 密钥、Tasks(任务)、运营、设置(外加一枚悬浮任务进度胶囊,点击直达 Tasks tab):
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:94 源（93 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:95 源（94 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -227,13 +227,21 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 所有下载/构建的任务流:每行一个源刷新,实时状态(`Queued → Downloading → Loading → Done/Failed`)、上游报告时的字节/百分比进度,以及最有用的部分——**明文失败原因**:`OTX_API_KEY not set — register at … and add the key to .env` 直接告诉你缺哪个旋钮;`urlopen error … Connection reset by peer` 是上游抖动,会按逐级加长的间隔重试。运行中的任务可逐个 **取消**(✕);批量任务顶部有 **Pause / Abort / Collapse** 控制。本 tab 经 SSE 实时更新——不用刷页。
 
+### 运营(Operations)
+
+内置运营 agent 的维护驾驶舱(健康巡检、源发现、自愈轮——服务端旋钮见[运维](#9-运维))。三个子 tab:**轮次**——驾驶舱单卡显示当前轮状态、触发按钮与过往轮次表;**待处理**——agent 挑出来请人裁决的条目,逐条就地通过或驳回(裁过的进判例库);**档案**——轮次报告、运行台账(每一步记录)与判例库(关键词检索 + ZIP 导出)。轮次进行中 tab 上有红点。配好 Lark(见下方设置)后,待审卡片会推送到聊天里,经签名回调端点就地处理。
+
+### 设置
+
+运营 agent 与通知的配置,三个子 tab:**供应商(Providers)**——agent 用哪家 AI 供应商与模型、供应商 API key、其他凭据(discover 轮自动开分诊工单用的 GitHub token 在这里);**模型(Models)**——agent 的模型选择;**通知(Notify)**——告警渠道:命名 webhook 行 + Lark 应用凭据,每个渠道可一键测试。存储值落在数据卷上,密钥永不回显——界面只显「已配置」加提示。
+
 ### 更新横幅(公开页)
 
 公开页顶部横幅带 **Check for updates** 按钮,发现新版本时给出可复制的升级命令。若启用 `docker-compose.yml` 里的自更新挂载(docker.sock + 仓库目录 + `IP_RADAR_UPDATE_TOKEN`),横幅变成 **Update now** 按钮——完整机制与注意事项见[运维](#9-运维)。
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 93 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 94 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
@@ -278,7 +286,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 
 ## 7. API 参考
 
-同源网页无需 key。程序化访问需要 API key([管理台 → API Keys](#5-管理台)),以 `Authorization: Bearer <key>` 发送。错误统一信封 `{"error": {"code": "...", "message": "..."}}`,带机器可读码(`unauthorized`、`bad_request`、`rate_limited`、`source_not_found`、`internal`…);限流响应附 `retry_after` 秒数。预热期间查询端点答 `503` 与头 `X-IPRadar-Reason: warming`。
+同源网页无需 key。程序化访问需要 API key([管理台 → API Keys](#5-管理台)),以 `Authorization: Bearer <key>` 发送。错误统一信封 `{"error": {"code": "...", "message": "..."}}`,带机器可读码(`unauthorized`、`bad_request`、`rate_limited`、`source_not_found`、`internal`…);限流响应附 `retry_after` 秒数。预热期间查询端点答 `503` 与头 `X-IPRadar-Reason: warming`。演示站部署上,匿名网页读依旧免 key,但必须带浏览器头 `x-ipradar-client: web`——缺头一律 `403`,`GET /api/db-status` 只带该头即可匿名读(匿名限流桶照算)。头的语义见 [`deploy/README.md`](../deploy/README.md)。
 
 交互式 schema 在 `/docs` / `/redoc` / `/openapi.json`,默认关闭——设 `IP_RADAR_ENABLE_DOCS=1`(重启)开启;公开部署保持关闭。
 
@@ -301,11 +309,11 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `GET /api/lookup/{ip}` | 单查——完整融合结果 | key |
 | `GET /api/lookup/{ip}/stix` | 同上,STIX 2.1 bundle(旧形状,保留兼容) | key |
 | `GET /api/lookup?q=<查询对象>` | 单查——域名 / URL / 文件哈希;IP 也可以。返回 `key` / `result` / `related` / `resolver`。`related` / `related_objects` 只是单查回应里顺带的两小段;全部关系在 `GET /api/lookup/related`。它的回应 JSON 也是 `GET /api/stix/bundle?q=` 里 `report.x_ipradar_lookup` 块的来源 | key |
-| `GET /api/lookup/related?q=<查询对象>` | 一个查询对象(IP / 域名 / URL / 文件哈希)的全部关系——每种适用的关系一组,各带状态与一页条目;翻某一种的后续页带 `kind=`、`offset`、`limit`(≤ 200)。条目 = 方向 + 动词 + 对象 + 来源,不带判定;每个 `target` 都能直接喂给 `GET /api/lookup?q=` | key |
+| `GET /api/lookup/related?q=<查询对象>` | 一个查询对象(IP / 域名 / URL / 文件哈希)的全部关系——每种适用的关系一组,各带状态与一页条目;翻某一种的后续页带 `kind=`、`offset`、`limit`(≤ 200;匿名调用方每页帽 50,见[限流](#限流))。条目 = 方向 + 动词 + 对象 + 来源,不带判定;每个 `target` 都能直接喂给 `GET /api/lookup?q=` | key |
 | `GET /api/stix?q=` | 任意查询对象(IP / 域名 / URL / 哈希)的 STIX 2.1 bundle(旧形状,保留兼容;对象种类见[导出](#4-导出)) | key |
 | `GET /api/stix/bundle?q=<查询对象>` | 新模型的 STIX 2.1 bundle——页面导出默认,任意键型(对象种类见[导出](#4-导出)) | key |
-| `GET /api/lookup/by-domain?q=<域名或 URL>` | 反查——`q` 的主域名名下被检举过的全部查询对象。只回键,不带判定。分页(`offset`、`limit` ≤ 200;`exclude` 用来排掉出发的那个键) | key |
-| `GET /api/lookup/by-family?name=<家族名>` | 反查——带着这个恶意软件家族名的全部查询对象,按原串精确匹配。回应形状同上 | key |
+| `GET /api/lookup/by-domain?q=<域名或 URL>` | 反查——`q` 的主域名名下被检举过的全部查询对象。只回键,不带判定。分页(`offset`、`limit` ≤ 200——匿名调用方每页帽 50;`exclude` 用来排掉出发的那个键) | key |
+| `GET /api/lookup/by-family?name=<家族名>` | 反查——带着这个恶意软件家族名的全部查询对象,按原串精确匹配。回应形状与分页帽同上(匿名每页 50) | key |
 | `POST /api/query/stream` | 批量查询,NDJSON 流(不生成 STIX) | key |
 | `POST /api/upload/stream` | 文件上传批量查询,NDJSON 流(不生成 STIX) | key |
 | `GET /api/db-status` | 记录数、过期、预热标志、自动刷新状态 | key |
@@ -321,9 +329,24 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `GET /api/events` | 任务/批量事件的 SSE 流 | admin |
 | `GET /api/eval` · `/api/eval/model` · `/api/eval/{source}` | 评估总览 / 整体模型 / 单源报告 | admin |
 | `POST /api/eval/{source}/run` | 触发一次评估(202 Accepted) | admin |
+| `POST /api/eval/jobs/{job_id}/cancel` | 取消一次进行中的评估 | admin |
+| `POST /api/ops/rounds` · `GET /api/ops/rounds/summary` | 触发一运营轮 / 各轮状态摘要 | admin |
+| `GET /api/ops/items` · `/api/ops/items/by-source` · `GET /api/ops/items/{item_id}` | 待审条目——列表 / 按源 / 详情 | admin |
+| `POST /api/ops/items/{item_id}/review` · `/decide` · `POST /api/ops/items/close-recovered` | 审阅 / 裁决一条待审;批量关掉已自愈项 | admin |
+| `GET /api/ops/ledger` · `/api/ops/ledger/records` | 运营轮运行台账(每一步记录) | admin |
+| `GET /api/ops/packages` · `/api/ops/packages/{name}` | 轮次报告——列表 / 单份报告 | admin |
+| `GET /api/ops/precedents` · `/api/ops/precedents/{name}` · `/api/ops/precedents/export.zip` | 判例库——关键词检索 / 单条 / ZIP 导出 | admin |
+| `POST /api/ops/ruling` | 给判例记一条裁决 | admin |
+| `GET /api/ops/agent-config` · `PUT` | 运营 agent 的模型 / 供应商配置 | admin |
+| `DELETE /api/ops/agent-config/keys/{kind}/{key_id}` | 删除一条已存的 agent 凭据 | admin |
+| `POST /api/ops/lark/callback` | Lark 卡片动作回调(验签) | Lark 签名 |
+| `GET /api/admin/alert-channels` · `PUT` | 告警渠道列表 / 整表替换(Lark 应用凭据同一次 PUT 提交) | admin |
+| `PUT /api/admin/alert-channels/lark-app` · `DELETE` · `POST /api/admin/alert-channels/lark-app/test` | Lark 应用凭据——设置 / 清除 / 测试 | admin |
+| `DELETE /api/admin/alert-channels/{cid}` · `POST /api/admin/alert-channels/{cid}/test` | 删除一个渠道 / 发一条测试消息 | admin |
+| `GET /api/admin/tokens` · `PUT /api/admin/tokens/{env_var}` · `DELETE /api/admin/tokens/{env_var}` | 源密钥的 token 存储——列表 / 写入 / 清除(值永不回显) | admin |
 | `POST /api/admin/keys` · `GET` · `PATCH /{sub}` · `DELETE /{sub}` | API key 增删改查 | admin |
 | `POST /api/auth/jwt/login` / `logout` | 管理会话(HttpOnly cookie) | — |
-| `GET/PATCH /api/users/me` | 管理员账号管理（fastapi-users） | admin |
+| `GET/PATCH /api/users/me` · `GET/PATCH/DELETE /api/users/{id}` | 管理员账号管理（fastapi-users） | admin |
 | `GET /api/version` | 当前 vs 最新版本、更新标志 | key |
 | `POST /api/update` · `GET /api/update/status` | 页内自更新(选配挂载) | admin + token |
 
@@ -512,6 +535,8 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
 
+另一条出声点:cron 车道的运营健康轮(`deploy/ops-cron-v2.sh`)收口失败时,轮包装层(`ops/agent-v2/round-fail-alert.mjs`,#1578)按轮号去重——补一行 `round_failed` 台账并经 apprise 外发一次告警(正文带退出码与日志尾行);成功轮不外发,apprise 故障只记日志不拦 cron。
+
 ### 缓存盘保温(默认关)
 
 上面「机械盘部署」的总开关 `IP_RADAR_DISK_CACHE_TIER` 同时打开缓存盘保温:启动后(有源要刷新时先等刷新停下,最多等 `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` 秒,缺省 180;填 0 = 不等)、每个源重建后、以及定时(`IP_RADAR_WARM_INTERVAL_H`,小时,缺省 2)用 O_DIRECT 整读一遍,把热数据压在缓存层里。其他机器别开——关着时零变化(不起线程、不读文件、不装钩子)。
@@ -622,6 +647,7 @@ docker compose up -d --build ipradar
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | 多传感器蜜罐的攻击者记录（7 天窗口，带标签、ATT&CK、CVE-KEV 和置信度） | |
 | netapi | [NetAPI](https://netapi.com/compromised-ips/) | 蜜罐的攻击者记录（48 小时窗口，带攻击类型、ATT&CK 和 CVE；CC BY 4.0） | |
 | netapi_domains | [NetAPI](https://netapi.com/compromised-urls/) | 被攻陷域名清单（sinkhole 与钓鱼，三类，只有域名行；CC BY 4.0） | |
+| codelake | [codelake Research](https://research.codelake.dev/feeds/) | 供应链已确认恶意包联系过的 C2 / 回传域名，逐行带包名 + 版本 + 首见日期（只有域名行；Free to use，致谢非必须） | |
 | spamdomains | [tsirolnik/spam-domains-list](https://github.com/tsirolnik/spam-domains-list) | 垃圾邮件 / 临时邮箱域名清单（只有域名行、没有 IP 行；MIT） | |
 | loldrivers | [LOLDrivers](https://www.loldrivers.io/) | 已知漏洞 / 恶意 Windows 驱动的样本哈希（MD5/SHA1/SHA256，只有哈希行、没有 IP 行；漏洞驱动判可疑；Apache-2.0） | |
 | phishunt | [phishunt.io](https://phishunt.io/feed.txt) | 实时可疑钓鱼 / 诈骗网址清单（URL + 派生域名行，无 IP 行；出版方口径为「suspicious」、置信不总是 100%；CC0 1.0） | |

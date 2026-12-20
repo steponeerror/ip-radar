@@ -374,6 +374,13 @@ def run_for_source(source_name: str, registry=None, corpus_path=CORPUS_PATH,
 
     baseline, candidate_snap = run_ablation(registry.lookup, registry.toggle,
                                             source_name, corpus)
+    # 冲突事件读数件(#1593): 消融候选快照里 verdict_conflict 组逐事件
+    # 落 model/conflict-events-<source>-<ts>.ndjson(一轮一件;证据
+    # 永不灭失——conflict 指标的 detail 此前在写盘面被裁)。写盘失败
+    # 不炸轮(警告后返回 None,消融报告照常)
+    from .conflict_events import collect_conflict_events, write_conflict_events
+    write_conflict_events(collect_conflict_events(candidate_snap),
+                          Path(out_dir) / "model", source_name)
 
     total_pairs = len(pairs(candidate_snap)) or 1
     _mc = mc(baseline, candidate_snap, source_name, total_pairs)
@@ -741,6 +748,15 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     conflict_month = report_month(today)
     conflict_lines = render_anchor_conflict(
         load_anchor_conflict(ops_root(), conflict_month), conflict_month)
+    # 冲突事件节(#1593): 数据只来自 verdict_conflict 读数件(消融腿
+    # 落 model/conflict-events-*.ndjson,件先于月报落盘同律);无件 →
+    # 「本轮无读数件」哨兵,不把缺证据写成 0(哲学②)。not_before 透传
+    # (评审 P1-1): 报告目录跨月累积,只认本轮新件,旧月读数件不冒充
+    # 本轮(先例 load_keyed_evidence 同律)。
+    from .conflict_events import (load_conflict_events,
+                                  render_conflict_events_section)
+    conflict_event_lines = render_conflict_events_section(
+        load_conflict_events(Path(out_dir) / "model", not_before=not_before))
     items = compose_action_block(readout, prev_items, dispositions, today)
 
     model_dir = out_dir / "model"
@@ -776,6 +792,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
         recall_lines=recall_lines,
         same_start_lines=same_start_lines,
         conflict_lines=conflict_lines,
+        conflict_event_lines=conflict_event_lines,
         eval_excluded_names=[s.name for s in excluded_srcs],
         keyed_lines=keyed_lines)
     md_path = out_dir / f"monthly-{run_id}.md"
@@ -1161,7 +1178,12 @@ def main(argv=None):
         from . import keyed_evidence as _ke
         try:
             res = _ke.run_overlap_probe(_regmod, cfg.keyed_overlap,
-                                        seed=cfg.seed)
+                                        seed=cfg.seed,
+                                        # #1539:缺省排除候选自身,
+                                        # --include-self 保留旧行为;
+                                        # --self-source 显式点名(评审 P1-1)
+                                        exclude_self=not cfg.include_self,
+                                        self_sources=cfg.self_source)
         except _ke.ControlAbort as e:
             if cfg.json:
                 _json_error("control_failed", str(e), _JSON_HINT, rc=2)
@@ -1532,13 +1554,16 @@ def main(argv=None):
         # --assets-dir 缺省同 run_readout(四层资产根, 跨 env 共享);只读
         # (lookup + 资产 + matrix.json)stdout 报告不落盘(stix 黑盒最小面
         # 同纪律);退出码 0/1/2 = 干净/有 pending/有 violation 或坏输入
-        # 信封(--exclusive 先例, violation 优先)。不写文件 → 无目录隔
-        # 离面, eval_env 只进报告头(call-time fail-loud 同族)。
+        # 信封(--exclusive 先例, violation 优先);四层全 NO-LAYER 空扫 =
+        # 退 3(#1497, violation 0 不是读数), 显式 --allow-empty 放行回
+        # 三桶契约。不写文件 → 无目录隔离面, eval_env 只进报告头
+        # (call-time fail-loud 同族)。
         from .matrix_scan import render_md, run_matrix_scan
         assets_root = (Path(cfg.assets_dir) if cfg.assets_dir
                        else _ASSETS_ROOT_DEFAULT)
         try:
-            res = run_matrix_scan(registry.lookup, assets_root, seed=cfg.seed)
+            res = run_matrix_scan(registry.lookup, assets_root, seed=cfg.seed,
+                                  allow_empty=cfg.allow_empty)
         except (ValueError, OSError) as e:
             # 坏输入族:matrix.json 缺失/坏 JSON(load_matrix →
             # FileNotFoundError/JSONDecodeError)+ 层资产损坏 → §5.2 要

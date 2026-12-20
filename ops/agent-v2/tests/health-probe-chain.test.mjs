@@ -149,6 +149,7 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
     assert.equal(probeSummary.buckets.frozen, 3);
     assert.equal(probeSummary.matrix.ok, true);
     assert.equal(probeSummary.matrix.exit_code, 0);
+    assert.equal(probeSummary.matrix.empty_scan, false, "#1554:非空扫摘要带 empty_scan=false");
     const probeMatrix = JSON.parse(fs.readFileSync(path.join(dir, "01-probe-matrix.json"), "utf8"));
     assert.equal(probeMatrix.exit_code, 0);
     assert.equal(probeMatrix.counts.violation, 0);
@@ -405,5 +406,42 @@ test("PROBE matrix CLI 失败 → 01-probe-matrix.json 字节=JSON.stringify(env
     assert.equal(r.noTrailingNewline, true, "无尾换行(与改前 writeFileSync 字节同)");
     assert.deepEqual(r.tmpLeft, [], "不留 .tmp(原子写 rename 后无残留)");
     assert.equal(r.tsvPresent, true, "01-probe-freshness.tsv 照常落件(同批收编 writeFileAtomic)");
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// #1554:空扫(四层全 NO-LAYER,#1497 令 CLI 退 3)走 PROBE 仍算读数不是故障,
+// 但摘要 matrix 块要透出 empty_scan=true —— 上游 (#1497) 的告警不在管线面丢声。
+test("PROBE matrix 空扫(rc 3)→ 摘要 matrix 块带 empty_scan=true,仍为读数信封", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-probe-matrix-empty-"));
+  try {
+    const stubDir = path.join(tmp, "stubs");
+    fs.mkdirSync(stubDir, { recursive: true });
+    const writeStub = (name, text) => { const p = path.join(stubDir, name); fs.writeFileSync(p, text); fs.chmodSync(p, 0o755); };
+    writeStub("curl", stubCurl(CASE.stubs.curl_age_days));
+    writeStub("py-matrix", stubPy({
+      exit_code: 3, empty_scan: true,
+      counts: { violation: 0, pending: 0, agreement: 0 },
+      layers: { truth: { status: "NO-LAYER", members: 0, sampled: 0, notes: ["missing"] } },
+      buckets: { violation: [], pending: [], agreement: [] },
+    }));
+    const roundDir = path.join(tmp, "round");
+    const child = `
+      process.env.OPS_EVAL_PY = ${JSON.stringify(path.join(stubDir, "py-matrix"))};
+      process.env.OPS_DATA_DIR = ${JSON.stringify(path.join(tmp, "lagdata"))};
+      const fs = await import("node:fs");
+      const { runStage } = await import(${JSON.stringify(path.resolve(V2, "..", "pipeline-core", "pipeline", "steps.mjs"))});
+      const dir = ${JSON.stringify(roundDir)};
+      fs.mkdirSync(dir, { recursive: true });
+      await runStage({ name: "PROBE", out: [] }, { dir, roundId: ${JSON.stringify(ROUND)}, env: process.env });
+      const s = JSON.parse(fs.readFileSync(dir + "/01-probe-summary.json", "utf8"));
+      console.log(JSON.stringify(s.matrix));
+    `;
+    const { stdout } = await execFile(process.execPath, ["-e", child],
+      { env: { ...process.env, PATH: `${stubDir}:${process.env.PATH}` }, cwd: path.resolve(V2, "..", "..") });
+    const matrix = JSON.parse(stdout.trim().split("\n").pop());
+    assert.equal(matrix.ok, true, "rc 3 空扫仍是读数(带 exit_code 的有效 JSON)");
+    assert.equal(matrix.exit_code, 3);
+    assert.equal(matrix.empty_scan, true, "#1554:摘要 matrix 块透出 empty_scan=true");
+    assert.equal(matrix.violation_n, 0);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });

@@ -552,3 +552,54 @@ describe("ObservableDetailPanel resolution state matrix (D4 修批)", () => {
     expect(screen.getByText("9.9.9.9")).toBeInTheDocument();
   });
 });
+
+describe("ObservableDetailPanel popular host notice (#1511 T4)", () => {
+  beforeEach(() => {
+    resetLookupKeyCache();
+    resetRelatedCache();
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/lookup?q=")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            key: { type: "domain", value: "nike.com", raw: "nike.com" },
+            result: domainResult,
+            related: [],
+            resolver: { configured: false, reachable: null },
+          }),
+        });
+      }
+      if (url.startsWith("/api/lookup/related")) {
+        return Promise.resolve({ ok: true, json: async () => RELATED_EMPTY });
+      }
+      return Promise.resolve({ ok: true, blob: async () => new Blob(["{}"], { type: "application/json" }) });
+    }));
+  });
+
+  const popResult: ObservableResult = {
+    ...domainResult,
+    attributes: { popular_host: [{ source: "popular-host", value: "popular-host:nike.com" }] },
+  };
+
+  it("陈述在场:热门域说明行出(en 现文案)", () => {
+    renderWithI18n(<ObservableDetailPanel r={popResult} onExportStix={() => {}} />);
+    expect(screen.getByText(
+      "Popular service host: it appears in intel because samples contacted it or a feed listed it — that does not mean the host itself is malicious.",
+    )).toBeInTheDocument();
+  });
+
+  it("zh 词表:说明行中文现文案", () => {
+    renderWithI18n(<ObservableDetailPanel r={popResult} onExportStix={() => {}} />, { locale: "zh-CN" });
+    expect(screen.getByText(
+      "公共服务主机:它出现在情报里,说明有样本联系过它、或清单把它列了,不等于主机本身恶意。",
+    )).toBeInTheDocument();
+  });
+
+  it("无陈述:说明行不出", () => {
+    renderWithI18n(<ObservableDetailPanel r={domainResult} onExportStix={() => {}} />);
+    expect(screen.queryByText(
+      "Popular service host: it appears in intel because samples contacted it or a feed listed it — that does not mean the host itself is malicious.",
+    )).not.toBeInTheDocument();
+  });
+});

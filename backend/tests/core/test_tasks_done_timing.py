@@ -14,6 +14,7 @@ import logging
 import re
 import threading
 import time
+from contextlib import contextmanager
 
 import pytest
 
@@ -54,6 +55,36 @@ def _done_row(msgs):
     rows = [m for m in msgs if ": done:" in m and "download_s=" in m]
     assert len(rows) == 1, rows
     return rows[0]
+
+
+@contextmanager
+def _task_log_window(caplog, level=logging.INFO):
+    """#1591:caplog 断言只认本用例的时间窗,不认「谁碰巧同进程打日志」。
+
+    历史(#744 探索 36 F1,master 12-16 连红两轮):别的用例留在单例
+    manager 上的后台重建任务(echelon 真下载 37 秒)在本用例的 caplog
+    窗口里落了 ``rebuild echelon: done: …`` 行,_done_row 按
+    ``: done:`` + ``download_s=`` 过滤就吃到两行。泄漏源已由 conftest
+    的 #1151 数据目录钉 / #1229 no_background_startup / #1230
+    no_inflight_leaks 三层守卫收口(实测探针:tests/core 2735 条 +
+    tests/sources 1802 条在 IP_RADAR_E2E_NETWORK=1 下 echelon 的
+    download_file 零真调),但机制上 caplog 挂根 handler,任何线程的
+    INFO 都进 records——本窗口把断言面缩到「arm 之后到达、且行文含
+    ``rebuild <source>``」的记录,即使再有泄漏也进不了。
+
+    只按时间窗 + 源名过滤、不按 logger 名过滤:done 行出自
+    ipdb._tasks,committed 行出自 ipdb._sources._lmdb(进程内车道),
+    两家都要;泄漏行与 done 行同出 ipdb._tasks,logger 名过滤挡不住,
+    起作用的是时间窗与源名。"""
+    caplog.clear()
+    with caplog.at_level(level):
+        start = len(caplog.records)
+
+        def msgs(source: str) -> list[str]:
+            return [r.getMessage() for r in caplog.records[start:]
+                    if f"rebuild {source}" in r.getMessage()]
+
+        yield msgs
 
 
 class _StepClock:
@@ -103,10 +134,10 @@ def test_done_row_segments_reconcile_with_elapsed(tmp_path, monkeypatch, caplog)
     # 本地落 raw 模拟下载段(真实时钟窗口,值多少不论,只进对账和)。
     src.download = lambda token=None: raw.write_text("1.2.3.4\n5.6.7.8\n9.9.9.9\n")
     mgr = _make_manager({"greensnow": src})
-    with caplog.at_level(logging.INFO):
+    with _task_log_window(caplog) as window:
         task = mgr.enqueue_one("greensnow")
         assert _wait_terminal(mgr, task) == "done"
-    msgs = [rec.getMessage() for rec in caplog.records]
+    msgs = window("greensnow")
     row = _done_row(msgs)
     m = re.search(_ROW_PAT, row)
     assert m, row
@@ -152,10 +183,10 @@ def test_done_row_segments_are_real_windows_step_clock(tmp_path, monkeypatch,
     clock = _StepClock(step=5.0)
     mgr = _make_manager({"timing_src": _LocalSrc(tmp_path / "timing_src.raw")},
                         clock=clock)
-    with caplog.at_level(logging.INFO, logger="ipdb._tasks"):
+    with _task_log_window(caplog) as window:
         task = mgr.enqueue_one("timing_src")
         assert _wait_terminal(mgr, task) == "done"
-    row = _done_row([rec.getMessage() for rec in caplog.records])
+    row = _done_row(window("timing_src"))
     m = re.search(_ROW_PAT, row)
     assert m, row
     dl, prep, build, commit, elapsed = (float(g) for g in m.groups())
@@ -180,10 +211,10 @@ def test_rebuild_only_lane_reports_download_s_zero(tmp_path, monkeypatch, caplog
     raw.write_text("1.2.3.4\n5.6.7.8\n")
     src = GreensnowSource(tmp_path)
     mgr = _make_manager({"greensnow": src}, clock=_StepClock(step=5.0))
-    with caplog.at_level(logging.INFO):
+    with _task_log_window(caplog) as window:
         task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
         assert _wait_terminal(mgr, task) == "done"
-    row = _done_row([rec.getMessage() for rec in caplog.records])
+    row = _done_row(window("greensnow"))
     m = re.search(_ROW_PAT, row)
     assert m, row
     dl, prep, build, commit, elapsed = (float(g) for g in m.groups())
@@ -237,10 +268,10 @@ def test_subprocess_lane_build_commit_from_committed_lines(
     src = GreensnowSource(tmp_path)
     src.download = lambda token=None: raw.write_text("1.2.3.4\n5.6.7.8\n")
     mgr = _make_manager({"greensnow": src})
-    with caplog.at_level(logging.INFO):
+    with _task_log_window(caplog) as window:
         task = mgr.enqueue_one("greensnow")
         assert _wait_terminal(mgr, task) == "done"
-    msgs = [rec.getMessage() for rec in caplog.records]
+    msgs = window("greensnow")
     row = _done_row(msgs)
     m = re.search(_ROW_PAT, row)
     assert m, row
