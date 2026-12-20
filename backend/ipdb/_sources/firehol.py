@@ -49,6 +49,14 @@ class FireholBlocklistSource(IpListSource):
     classification_type = "blacklist"   # 类级回退(未列入 _LIST_SPEC 的列表)
     verdict = "malicious"
     stale_days = 1
+    # #1614:refresh_period_h = 24(#1169 旋钮)——上游 blocklist-ipsets 仓
+    # 小时级再生,旧档 12h 一天两拉;更新账本 12h 档 50%(46 可比事件,~90 天)
+    # 拉回内容没变,每轮白付 ~254s 重建 + ~46MB 下载(explore-51,
+    # 2026-12-20 rebuild_cost.json 实测;204 事件/90 天 ≈ 2.27 轮/天,
+    # 白付 ≈ 46MB/天 ≈ ~17GB/年)。stale_days=1 不动作断供告警线
+    # (声明周期下超龄线 = 2×24h = 48h,_freshness 口径;Lark 停更线
+    # = 2×声明周期,改前 48h → 改后 ~96h,#1169 机制共性)。
+    refresh_period_h = 24
     reliability = 0.50
     derived = True                        # 聚合器:谱系去重用(spec 2026-08-29 §3.3)
     provenance_tier = "C"                 # C=聚合派生(S21):多社区黑名单再聚合

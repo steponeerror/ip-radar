@@ -6,7 +6,8 @@
 头部逐字节比对;backend 面 = constraints.txt 钉版行(名+版本必核),许可串
 仅当当前环境装了该钉版(且版本与钉版一致,#1659)才重验——CI backend job
 环境不装个别钉版(实测 cabby==0.1.23 缺阵),整件逐字节比对在 CI 必红;runner
-系统 Python 预装的同名包(packaging 等)版本不符也按同一放宽口径(#1659)。
+系统 Python 若预装同名包且版本与钉版不符,也按同一放宽口径(#1659)——runner
+预装哪些同名包、什么版本没有量过,#1686 的 CI 只证 frontend 腿在 runner 上过闸。
 本地环境齐全时退化为整件逐字节比对。
 """
 from __future__ import annotations

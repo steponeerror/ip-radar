@@ -11,8 +11,8 @@
 1. backend 只列 constraints.txt 的钉版(生产镜像安装集的冻版;个别钉版如 cabby
    不在 requirements 闭包内,随钉版列出)——首跑全环境枚举本地 venv 102 个发行版
    vs CI 91 个,杂包集不同逐字节必红;钉版集跨环境确定,未钉传递依赖不进清单
-   (宁少算,勿多算);venv 残留工具包(decompyle3/xdis/spark-parser/pytricia,
-   #1623 待裁)不在钉版集天然排除,入库件头部声明其不在清单也不在「零强
+   (宁少算,勿多算);曾残留 venv 的工具包(decompyle3/xdis/spark-parser/pytricia,
+   已于 #1623 卸载)不在钉版集天然排除,入库件头部声明其不在清单也不在「零强
    copyleft」声明范围内。
 2. 生成(写文件)要求钉版全在当前环境(本地 venv 齐 71 个),输出与环境无关;
    校验(--check / check_third_party_notices.py)放宽:环境缺某钉版(如 CI 没有
@@ -116,9 +116,10 @@ def _backend_packages(
     保证输出字节只由 constraints 与钉版元数据决定。
     require_full_env=False(闸校验):环境缺的钉版,或环境装了同名包但版本
     与钉版不符(#1659:本地 venv 装 packaging 24.2 模拟同名包版本不符的假红;修前证红 rc=1、修后 rc=0;
-    runner 实际预装版本以 #1686 首次 CI 为准),
+    runner 上预装哪些同名包、什么版本没有量过,#1686 的 CI 只证 frontend 腿在 runner 上过),
     许可串一律置 None,由闸按「名+版本必核(版本取钉版)、许可以入库件为准」
-    处理——闸不依赖环境装的是哪一版。放宽发生的包名经 relaxed_out 带出,
+    处理——闸不依赖环境装的是哪一版。放宽发生的包名(带原因与环境/钉版版本)
+    经 relaxed_out 带出,
     供 --check 尾行打印,让跑的人知道这次许可串验得弱。
     """
     by_name = {
@@ -135,7 +136,7 @@ def _backend_packages(
                     "(生成请用装齐 backend 依赖的解释器跑;CI 校验走 --check,缺钉版按放宽口径)"
                 )
             if relaxed_out is not None:
-                relaxed_out.append(name)
+                relaxed_out.append(f"{name}(环境缺钉版)")
             rows.append((name, pinned, None))
             continue
         if dist.version != pinned:
@@ -146,7 +147,7 @@ def _backend_packages(
             # 闸校验(#1659):环境同名包版本与钉版不符按缺钉版同口径放宽——
             # 版本取钉版,许可串以入库件为准。
             if relaxed_out is not None:
-                relaxed_out.append(name)
+                relaxed_out.append(f"{name}(环境 {dist.version}≠钉版 {pinned})")
             rows.append((name, pinned, None))
             continue
         license_ = _python_license(dist)
@@ -193,7 +194,7 @@ frontend/ops 面含 devDependencies,backend 面只列 constraints.txt 的钉版(
 口径不对称是有意的——backend 清单对应生产镜像分发面)。经盘点
 (#744 探索 46,2026-12-20)无
 GPL/AGPL/LGPL/SSPL/商用限制条款——该声明只覆盖本清单;清单之外 backend venv 里的
-4 个 GPL/LGPL 残留包(decompyle3/xdis/spark-parser/pytricia,#1623 待裁)不在清单,
+4 个 GPL/LGPL 残留包(decompyle3/xdis/spark-parser/pytricia)已于 #1623 从 backend/.venv 卸载,不在清单,
 也不在此声明范围内。弱 copyleft 仅 MPL-2.0(lightningcss / certifi / orjson,文件级,
 本项目未改其源码,义务为保留声明与源码可得);其余为宽松许可,义务以保留声明与
 NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保留名
