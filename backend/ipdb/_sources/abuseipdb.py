@@ -58,6 +58,7 @@ class AbuseIPDBSource(IpListSource):
     authoritative_for = ()               # SM-F1:is_malicious 幻影轴已删(threatfox/emerging_threats/spamhaus 原声明同样删除)
     provenance_tier = "A"                 # A=官方一手(S21):AbuseIPDB 官方 API 数据
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
 
     def __init__(self, data_dir, confidence_minimum=None, limit=10000):
         # convention: a source reads its OWN env vars; the registry passes only data_dir
