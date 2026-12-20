@@ -438,6 +438,32 @@ test("#1547 review-1550-r2 P2-2:多候选行只拉一次全量清单(真仓一�
   fs.rmSync(dir2, { recursive: true, force: true });
 });
 
+test("#1653 清单分页截断:工件 list_truncated 留痕,查重照旧宁开不漏(行为不变)", async () => {
+  const dir = tmpDir();
+  const calls = [];
+  // 50 页空数组页 = 到 GH_LIST_MAX_PAGES 上限 → ghIssueListTitles 返 truncated:true
+  const exec = ghExecStub(calls, { listJson: "[]".repeat(50) });
+  const rows = ["alpha_feed"].map((candidate) => ({ candidate, name: candidate, reasons: [] }));
+  const r = await runEnqueueIssueExit({ roundId: ROUND, dir, rows, shortlist: FX_SH, measure: FX_ME,
+    modelFace: "real", env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, exec, auto: true });
+  assert.equal(r.issues_opened, 1, "截断不改查重行为(照旧当全量,宁开不漏)");
+  assert.equal(calls.filter((c) => c[1] === "api").length, 1);
+  const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.list_truncated, true, "截断告警入出口工件(①惰性缓存/②截断告警,#1653)");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("#1653 未截断轮不带 list_truncated 键(零噪音)", async () => {
+  const dir = tmpDir();
+  const exec = ghExecStub([], { listJson: "[]" });
+  const rows = ["alpha_feed"].map((candidate) => ({ candidate, name: candidate, reasons: [] }));
+  await runEnqueueIssueExit({ roundId: ROUND, dir, rows, shortlist: FX_SH, measure: FX_ME,
+    modelFace: "real", env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, exec, auto: true });
+  const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.list_truncated, undefined, "未截断无告警键");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("#958 查询失败照开(宁开不漏):created 行 exists_query_failed 留痕", async () => {
   const tmp = tmpDir();
   const opsRoot = path.join(tmp, "docs", "ops");
