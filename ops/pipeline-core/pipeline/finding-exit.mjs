@@ -8,7 +8,8 @@
 //   #383 双面律:webhook 推送面走 findingLarkDraft 大白话稿(发生了什么/怎么办三选一人裁/证据指针),
 //   issue 面技术模板(findingIssueDraft)字节不变;两稿同源同轮,exits 工件记实际外发全稿。无任何调权/停源/写数据面/规则库写口可达
 //   ——依赖面闭集由 tests/finding-exit.test.mjs 结构性断言钉死(argv 头钉 [issue,create];#559 票 C 承接;本模块 spawn 目标恰 apprise;gh 面在 tools.mjs 由
-//   v2 注入 exec 捕获 argv 钉死;禁面符号零在场)。
+//   v2 注入 exec 捕获 argv 钉死;禁面符号零在场)。#1522 起新增 gh 票清单读面(外发前查重,
+//   只读不写;#1547 起 ghIssueListTitles 分页取全量工单含已关)。
 // 触发面:ANCHOR_SWEEP 读数 ok 且 finding>0(#184 要点);finding=0/求值面死/replay 重放 → 全 skip 留痕
 //   (审计重放零外发,ITEMIZE 回声律同款;无证据即无话)。工件形状破(逐行/计数自洽)也=不动作,
 //   交 G_ANCHOR_SWEEP 门拦(宁少算)。
@@ -24,7 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
-import { ghIssueCreate } from "../tools.mjs";
+import { ghIssueCreate, ghIssueListTitles } from "../tools.mjs";
 import { ARTIFACTS } from "../artifacts.mjs";
 import { writeJsonAtomic } from "../artifact-write.mjs"; // #1352:轮工件原子写单源(tmp+rename 手写收编)
 
@@ -189,6 +190,35 @@ export async function runFindingExits({ roundId, sweepD, dir, env = process.env,
   record.dry_run = dryRun;
   const draft = findingIssueDraft({ roundId, findings, nTotal: Array.isArray(sweepD.results) ? sweepD.results.length : null });
   const lark = findingLarkDraft({ roundId, findings, nTotal: Array.isArray(sweepD.results) ? sweepD.results.length : null }); // #383:lark 面与 issue 面分稿(双面律)
+  // #1522:GitHub 侧外发前查重(enqueue #958 同法:ghIssueListTitles 分页取全量工单含已关(#1547)+ 客户端标题逐字
+  // 精确匹配)。动因:#1217(CLOSED)与 #1464 同轮同内容重发——emit 守卫只认本地轮目录工件,
+  // 跨 opsRoot/轮目录丢失重入全盲;finding 票会被分诊关票,查重必须含已关(open-only 拦不住
+  // #1464 形态,与 same-start-exit 的常量碰撞场景本质不同)。dry-run 不查(同-start 律);
+  // 清单取数失败 fail-open 照旧外发并记 WARNING(不因查重失败丢外发)。#1547 起 ghIssueListTitles 分页取全(gh api --paginate),只有到 50 页上限才 truncated 留痕 + WARNING。命中已关票也不重开
+  // (「测量建言,人裁终局」):skip 是信封既有合法态,ENVELOPE 冻结表不动。
+  if (!dryRun) {
+    const f = await ghIssueListTitles({}, { exec, repo: ghRepo });
+    if (f.ok) {
+      if (f.truncated) { // #1522 回修 P1:截断不静默(无证据即无话)——no_hit/hit 两支都带痕;#1547 起截断=分页到 50 页上限
+        console.warn("[finding-exit] WARNING(#1547):票清单分页到上限仍未取全,更早的同标题票可能查不到(本轮可能重复开票)");
+      }
+      const hit = (f.issues ?? []).filter((x) => String(x?.title ?? "") === draft.title)
+        .sort((a, b) => (a?.number ?? 0) - (b?.number ?? 0))[0];
+      if (hit) {
+        const why = `exists_issue(GitHub 已有同标题票 #${hit.number}(state=${hit.state ?? "?"}),#1522 查重不重发——人裁过的票不重开)`;
+        record.reason = why;
+        record.dedupe = { status: "hit", issue_number: Number(hit.number), state: String(hit.state ?? "?"), ...(f.truncated ? { truncated: true } : {}) };
+        record.gh_issue = { status: "skip", skip_reason: `exists:${hit.number}(${hit.state ?? "?"})`, title: draft.title };
+        record.webhook = { status: "skip", reason: why };
+        writeArtifact({ phase: "skip" });
+        return record; // 零 spawn(gh create/apprise 都不碰),不计失败
+      }
+      record.dedupe = { status: "no_hit", ...(f.truncated ? { truncated: true } : {}) };
+    } else {
+      record.dedupe = { status: "query_failed", reason: String(f.reason ?? "").slice(0, 200) };
+      console.warn(`[finding-exit] WARNING(#1522):gh 票清单取数失败,跳过查重照旧外发(宁开不漏,本轮可能重复开票):${record.dedupe.reason}`);
+    }
+  }
   writeArtifact({ phase: "emitting" }); // 先记意图再外发(emit 守卫的崩溃窗依据)
   const issue = await ghIssueCreate(draft, { dryRun, exec, repo: ghRepo });
   record.gh_issue = issue.ok

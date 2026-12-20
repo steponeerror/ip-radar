@@ -478,14 +478,9 @@ def test_render_md_violation_row_carries_evidence_and_pending_column():
 
 # ── stix 镜像守卫(Task 2 终审 Minor-1b) ──────────────────────
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_mirror_channel_matches_real_export():
     """channel_labels 的 stix 通道是 _stix_export 判定点的镜像(模块注释
     同步义务句):上游判定点变更而镜像未同步时,本守卫炸(Minor-1b,
