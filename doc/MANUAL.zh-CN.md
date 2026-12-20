@@ -209,7 +209,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 **按查询类型分子页签**——Sources tab 顶部有「IP 源 / 域名 / URL / 文件哈希」四个子页签:IP 页签列带 IP 行的源(缺省);其余三页签列声明了对应类型行的源,每个页签内仍按类别分组;这三个页签标签上的数字是该页签的源数(有异常时追加「· N 异常」),IP 页签标签不带数字。地址栏可深链:`admin.html?tab=sources&sub=url` 直进 URL 页签(不带 `sub` 就是 IP 页签)。
 
-要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`smet_nrd`、`threatcluster`、`sgitf_ai_agents`——最后一家无明示许可,转载须署名 ONYPHE,书面确认中)在详情层有「数据来源 + 许可」一行。
+要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`smet_nrd`、`threatcluster`、`sgitf_ai_agents`——最后一家无明示许可,转载须署名 ONYPHE;许可原文未取得,所有者裁直接收录、不发邮件不下线(#1457 ③),无在途确认,值仅作状态标记)在详情层有「数据来源 + 许可」一行。
 
 **密钥源 token**——六个源密钥（AbuseIPDB、IPinfo、IP2Proxy、OTX ×2 共用一个 key、ThreatFox + URLhaus 共用一个 abuse.ch key、Ransomware.live）可以就地填:token 未配置的源,行内会出现 key 字段。粘贴的 key 从下一次刷新起生效——无需重启——并持久化在数据卷（`tokens.json`,优先于 `.env.local`）。已存 key 永不回显:界面只显示*已配置*与末 4 位;清除则回落启动时 `.env` 注入的值（没有启动值就直接移除）。
 
@@ -660,7 +660,7 @@ docker compose up -d --build ipradar
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | 大规模扫描商地址策展名单（研究型与商业扫描器），多数行带运营方名称（16,949 带 / 2,251 不带） | |
 | offensive_agency | [offensive.agency](https://www.offensive.agency/) | 公网暴露的攻击型 AI 智能体控制台（ARTEX、HexStrike AI、PentAGI 等 33 个；每个智能体一行，带检测档位、端口、指纹族、首见末见；被列出不等于在攻击，运营者未知；数据来自 [ONYPHE](https://onyphe.io)；每日 NDJSON；CC BY 4.0） | |
 | phishdestroy | [PhishDestroy](https://phishdestroy.io/) | 社区钓鱼域名清单，一行一个域名（每日重建；2026-12-19 实测约 123 万行；约 1.1% 是「主机/路径」形态——取主机入键、原串整行留在 `listed_as`；只有域名行；数据 CC0 1.0——不要求署名） | |
-| sgitf_ai_agents | [SGITF AI agents](https://sgitf.org/agents/) | 攻击型 AI 智能体主机域名（ONYPHE 扫描数据，每日拷贝；一行一个域名，无时间戳；35% 在 sslip.io 下——单台主机，照收为域名；出版方：「该去看一眼，不是结论」→ suspicious；数据来自 ONYPHE，转载须署名，许可待书面确认；只有域名行） | |
+| sgitf_ai_agents | [SGITF AI agents](https://sgitf.org/agents/) | 攻击型 AI 智能体主机域名（ONYPHE 扫描数据，每日拷贝；一行一个域名，无时间戳；35% 在 sslip.io 下——单台主机，照收为域名；出版方：「该去看一眼，不是结论」→ suspicious；数据来自 ONYPHE，转载须署名；许可原文未取得，所有者裁直接收录、不发邮件不下线（#1457 ③），无在途确认，值仅作状态标记；只有域名行） | |
 | artex_ioc_feed `*` | [Defensive Networks ARTEX IOC Feed](https://github.com/Defensive-Networks/ARTEX_IOC_FEED) | 攻击基础设施 IOC 聚合（CrowdStrike Falcon Intelligence + Shodan 机采、人工合并的 12 列 CSV；运营者基础设施类按 `blacklist` 挂、暴露的控制台行挂 `offensive-ai-agent` 并打 `exposed-instance` 标签；IP 恶意/可疑、域名、网址、文件哈希四类键面；CC BY-NC 4.0，要求署名「Defensive Networks ARTEX IOC Feed」；非商用——保护自家系统不算商用） | |
 | threatdefence | [ThreatDefence agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections) | 攻击型 AI 智能体 IOC 行——一份 CSV 同带 IP(282 个 v4 单地址 + 1 个 v6)、域名、网址、文件哈希四面;攻击者基础设施收为 `offensive-ai-agent`(哈希行 `malware`),合法第三方共享服务端点排除并计数,/24 段跳过(一台主机一个观测);聚合器登记,MIT,不要求署名 | |
 | certsi_hashes | [SI-CERT](https://www.cert.si/misp/sha256/list.txt) | 斯洛文尼亚国家 CERT(SI-CERT)的 MISP 滚动导出——恶意软件样本哈希（一行一个 sha256，无表头 / 时间戳 / 类别列；只有哈希行、没有 IP 行；每行即一条指控 → malicious；许可原文未取得——所有者裁定直接加，待书面确认） | |

@@ -84,6 +84,15 @@ ZH_LICENSE_GATE = ("加源流程含强制的 data_license 核对步:上游许可
 EN_LICENSE_GATE = ("The add-source flow includes a mandatory data_license check: if the upstream license text cannot be verified, "
                    "the source is rejected by default, and only under an owner exception is the value `unknown` plus a follow-up evidence ticket")
 
+# #1651 r2:sgitf_ai_agents #1457 ③ 裁决口径句(手册署名段 + 源表行,中英四人组;
+# zh 源表行用全角标点,与署名段半角变体分开各钉一条)。
+ZH_SGITF_ATTR = ("许可原文未取得,所有者裁直接收录、不发邮件不下线(#1457 ③),无在途确认,值仅作状态标记")
+EN_SGITF_ATTR = ("license text not obtained, owner ruled direct admission with no email / no takedown "
+                 "(#1457 ③), no confirmation in flight, value is a status marker only")
+ZH_SGITF_ROW = ("许可原文未取得，所有者裁直接收录、不发邮件不下线（#1457 ③），无在途确认，值仅作状态标记")
+EN_SGITF_ROW = ("license text not obtained, owner ruled direct admission with no email / no takedown "
+                "(#1457 ③), no confirmation in flight, value is a status marker only; domain rows only")
+
 # #1626 热修:容器日志时间戳读法的手册句(中英各一;json-file 无时间戳
 # log-opt,生产被 `unknown log opt 'timestamps'` 拒后改写为 docker logs
 # --timestamps + 行内 asctime 口径)。
@@ -135,6 +144,35 @@ ROSTER: list[dict[str, Any]] = [
         "why": "#1651:加源流程 data_license 核对步手册句(en 落点;与 zh 条一起改)",
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": EN_LICENSE_GATE, "text": EN_LICENSE_GATE},
+        "mirrors": [],
+    },
+    # #1651 r2:sgitf_ai_agents #1457 ③ 裁决口径句(手册署名段 + 源表行,中英四人组)。
+    {
+        "id": "sgitf-attribution-manual-zh",
+        "why": "#1651 r2:sgitf 署名段许可口径句(zh 落点;与 en 条一起改)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_SGITF_ATTR, "text": ZH_SGITF_ATTR},
+        "mirrors": [],
+    },
+    {
+        "id": "sgitf-attribution-manual-en",
+        "why": "#1651 r2:sgitf 署名段许可口径句(en 落点;与 zh 条一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_SGITF_ATTR, "text": EN_SGITF_ATTR},
+        "mirrors": [],
+    },
+    {
+        "id": "sgitf-row-zh",
+        "why": "#1651 r2:sgitf 源表行许可口径(zh 落点;与 en 条一起改)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_SGITF_ROW, "text": ZH_SGITF_ROW},
+        "mirrors": [],
+    },
+    {
+        "id": "sgitf-row-en",
+        "why": "#1651 r2:sgitf 源表行许可口径(en 落点;与 zh 条一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_SGITF_ROW, "text": EN_SGITF_ROW},
         "mirrors": [],
     },
     # #1626 容器日志加时间戳 + 健康轮降噪的手册句(中英各一,同 #1578 双人组)。
