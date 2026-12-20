@@ -244,17 +244,40 @@ def test_mask_multibyte_and_injection_single_line(auth_client, caplog):
         assert f"id={want_id}" in msg
         assert f"reason={want_reason}" in msg
         caplog.clear()
-    # 1MiB 域:Starlette 每字段上限直接拒,表单解析失败 → 400 记
-    # malformed_form(评审 r2 P2),体读不出 → id=-,同样单行短行
+    # 掩码面的多字节样本也要在 #1710 的 64KiB 帽之下:2KB 域名 + 多字节,
+    # 走正常表单解析 → 400 记 <malformed>,同样单行短行
+    multibyte = "ab@" + "x" * 2000 + "·é中"
     with caplog.at_level(logging.WARNING, logger=_AUDIT_LOGGER):
         r = auth_client.post("/api/auth/jwt/login",
-                             data={"username": "ab@" + "x" * (1024 * 1024),
+                             data={"username": multibyte,
                                    "password": WRONG_PASSWORD})
     assert r.status_code == 400
     recs = _audit_records(caplog)
     assert len(recs) == 1
     msg = recs[0].getMessage()
     assert "\n" not in msg and len(msg) <= 200
-    assert "id=-" in msg and "reason=malformed_form" in msg
+    assert "id=<malformed>" in msg and "reason=bad_credentials" in msg
+    caplog.clear()
+    # 1MiB 域:#1710 的登录 64KiB 帽在校验之前先拦(why:帽在表单校验与
+    # 审计之前),超帽样本响应钉精确的 413,体读不出 → 不产生审计行
+    with caplog.at_level(logging.WARNING, logger=_AUDIT_LOGGER):
+        r = auth_client.post("/api/auth/jwt/login",
+                             data={"username": "ab@" + "x" * (1024 * 1024),
+                                   "password": WRONG_PASSWORD})
+    assert r.status_code == 413
+    assert _audit_records(caplog) == []
+
+
+def test_over_cap_body_rejected_413_before_audit(auth_client, caplog):
+    """#1710 的 64KiB 帽先于校验拦截(why:#1716 合后 CI 红的根因):
+    帽上但 Starlette 每字段 1MiB 上限之下的体回精确 413,且零审计行
+    (掩码断言已移到 test_mask_multibyte_and_injection_single_line 的
+    帽下样本)。"""
+    with caplog.at_level(logging.WARNING, logger=_AUDIT_LOGGER):
+        r = auth_client.post("/api/auth/jwt/login",
+                             data={"username": "a@b",
+                                   "password": "x" * (80 * 1024)})
+    assert r.status_code == 413
+    assert _audit_records(caplog) == []
 
 
