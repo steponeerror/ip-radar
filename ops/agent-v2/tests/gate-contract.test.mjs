@@ -52,6 +52,10 @@ test("双射:GATES 注册键序 ↔ 两管线 def.gate 执行序(任一侧单改
   assert.equal(PIPELINES.health.length, 12, "健康轮 12 态(C稿 §2.2:跑步态集+CLOSE+FAILED;#479 乙 +SAME_START_AUDIT)");
   assert.equal(PIPELINES.discover.length, 7, "发现轮 7 态(ADR 0010 六步骨架+CLOSE+FAILED)");
   assert.equal(PIPELINES.health.find((d) => d.name === "DISPATCH").skipWhen, "no_need_deep");
+  // #1631 空轮短路:TRIAGE/SYNTH 的 skipWhen 谓词面(DEEP 无 skipWhen=金轨迹保活不动,#162 裁定①)
+  assert.equal(PIPELINES.health.find((d) => d.name === "TRIAGE").skipWhen, "no_survivors");
+  assert.equal(PIPELINES.health.find((d) => d.name === "SYNTH").skipWhen, "no_survivors");
+  assert.equal(PIPELINES.health.find((d) => d.name === "DEEP").skipWhen, undefined);
 });
 
 // ③ 工件名闭包
