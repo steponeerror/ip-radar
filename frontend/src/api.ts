@@ -527,6 +527,7 @@ async function readStream(
           // 行)的 IP 行在 ip 字段之后插空 type 字段,与非 IP 行列对齐;纯 IP
           // 批(全程无非 IP 行)在流结束后摘掉多余逗号,导出与 master 字节
           // 一致(见 csvIpRowWithEmptyType / csvIpRowWithoutEmptyType)。
+          // #1652:混合批尾部还多一个空 popular_host 格,纯 IP 批一并摘掉。
           if (isObservableResult(r)) sawObservableCsv = true;
           for (const k of rowAttributionKeys(r)) csvAttributionHits.add(k);
           csvRowsByIdx.set(
