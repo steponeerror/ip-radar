@@ -273,13 +273,16 @@ def test_snapshots_passed_to_evaluate(alerts_db, tmp_path, monkeypatch):
     from ipdb import _alerts
     from ipdb._scheduler import _Backoff
     monkeypatch.delenv("IP_RADAR_EVAL_HEARTBEAT", raising=False)
-    a = _make_src("a", tmp_path, mtime=OLD, stale_days=3)
+    a = _make_src("a", tmp_path, mtime=NOW - 20 * 86400, stale_days=3)
     b = _make_src("b", tmp_path, mtime=NOW)
     b._path.unlink()                  # 无文件 → content_age_h None
     sch, mgr = _make_scheduler([a, b])
     # kind=download 随梯子入快照(2026-10-17 裁定:告警分报;×N 口径 =
     # 逐 kind 计数 fail_kind_count);当次失败原因随梯子入快照(#371:
-    # fail_error,空白折叠单空格);无梯子 → ""/0/""
+    # fail_error,空白折叠单空格);无梯子 → ""/0/""。
+    # #1574:scan 的槽位到期分支会 pop「文件新、未到期」的退避(文件被
+    # 成功重写即恢复),所以这里 a 的 mtime 要老到真到期,#1574 前 24h
+    # 档那种「未到期」形态会把人工种的退避 pop 掉、快照 fail_count=0。
     sch._backoff["a"] = _Backoff(fail_count=2, next_attempt=0.0,
                                  kind="download", kind_count=2,
                                  error="HTTP 503 service unavailable")
@@ -297,7 +300,7 @@ def test_snapshots_passed_to_evaluate(alerts_db, tmp_path, monkeypatch):
     monkeypatch.setattr(_alerts, "push", fake_push)
     sch.scan(now=NOW)
     assert seen == [([
-        {"name": "a", "stale_days": 3, "content_age_h": 24.0, "fail_count": 2,
+        {"name": "a", "stale_days": 3, "content_age_h": 480.0, "fail_count": 2,
          "fail_kind": "download", "fail_kind_count": 2,
          "fail_error": "HTTP 503 service unavailable",
          "refresh_period_h": None, "reader_error": False},
@@ -895,3 +898,110 @@ def test_scan_reconcile_ignores_staging_file_landing(alerts_db, tmp_path):
     assert "d" in sch._baseline_mtime
     assert "d" in sch._backoff        # 在飞分支不碰退避(变异①会把它 pop 掉)
     assert len(_events_with_hash(alerts_db)) == 1   # 账本只有种子一条
+
+
+# ── #1574:重启不得对未真成功的源发假「已恢复」──
+
+def test_restart_does_not_fake_recover_fail_alert(alerts_db, tmp_path, monkeypatch):
+    """#1574:源连续两次失败、alert_state 登上 (源, 'fail') 后进程重启
+    (= 新 RefreshScheduler、内存 _backoff 归零),下一轮扫描里源没有任何
+    成功事件——不得判「已恢复」:不发恢复段通知、(源, 'fail') 仍在。"""
+    from ipdb import _alerts
+    src = _make_src("x", tmp_path, mtime=NOW - 3 * 86400)  # 久未更新:持续 due
+    sch, mgr = _make_scheduler([src])
+    pushed: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        _alerts, "push", lambda title, body, urls=None: pushed.append((title, body)))
+    sch.scan(now=NOW)                    # 种子事件 + 入队 t0
+    mgr._states["t0"] = "failed"
+    sch.scan(now=NOW + 7200.0)           # reconcile:连败 1;退避闸挡住重试
+    sch.scan(now=NOW + 14400.0)          # 退避期满:再入队 t1
+    mgr._states["t1"] = "failed"
+    sch.scan(now=NOW + 28800.0)          # reconcile:连败 2 → 登 (x, 'fail')
+    assert ("x", "fail") in _alert_state(alerts_db)
+
+    # ── 重启:同一 alerts db,新调度器,_backoff 全空 ──
+    n_pre = len(pushed)                  # 重启前登记轮的推送数
+    sch2, mgr2 = _make_scheduler([src])
+    sch2.scan(now=NOW + 36000.0)         # 无成功事件(任务未落地、mtime 未变)
+    assert ("x", "fail") in _alert_state(alerts_db), \
+        "重启后未真成功即删 fail 告警 = #1574 假恢复"
+    assert not any("恢复" in title + body for title, body in pushed[n_pre:]), \
+        f"重启后发了假恢复通知: {pushed[n_pre:]}"
+
+    # ── #1574 评审 P1:重启后文件被成功重写(预热/手动/批量都算)→
+    # 未到期分支 pop 退避,告警清、推「已恢复」,不等调度器自己的任务 ──
+    # 用第三个调度器:它对 x 没有在飞跟踪任务,才会走到 scan 的未到期
+    # 分支(sch2 上一段刚入队过 t0,会先走 _reconcile 成功路径,测不到
+    # 新分支);alert_state 里 fail 行还在,构造时重新播种,next_attempt=0
+    # 过得了退避闸。
+    n_pre2 = len(pushed)
+    sch3, mgr3 = _make_scheduler([src])
+    src.set_mtime(NOW + 36000.0 + 600.0)   # 一次真重写:文件变新、未到期
+    sch3.scan(now=NOW + 36000.0 + 600.0)
+    assert "x" not in sch3._backoff, "未到期分支未 pop 播种退避 = P1 盲区未修"
+    assert ("x", "fail") not in _alert_state(alerts_db), \
+        "文件被成功重写后 fail 告警仍挂着 = P1 盲区未修"
+    assert any("恢复" in title + body for title, body in pushed[n_pre2:]), \
+        f"文件被成功重写后未推恢复: {pushed[n_pre2:]}"
+
+
+def test_restart_then_scheduler_task_success_clears_alert(alerts_db, tmp_path, monkeypatch):
+    """#1574 评审 P2-2:重启后调度器自己的任务真成功(文件重写)→ 退避
+    整项 pop、(源,'fail') 清、推「已恢复」。"""
+    from ipdb import _alerts
+    src = _make_src("x", tmp_path, mtime=NOW - 3 * 86400)
+    sch, mgr = _make_scheduler([src])
+    pushed: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        _alerts, "push", lambda title, body, urls=None: pushed.append((title, body)))
+    sch.scan(now=NOW)
+    mgr._states["t0"] = "failed"
+    sch.scan(now=NOW + 7200.0)
+    sch.scan(now=NOW + 14400.0)
+    mgr._states["t1"] = "failed"
+    sch.scan(now=NOW + 28800.0)
+    assert ("x", "fail") in _alert_state(alerts_db)
+
+    # 重启:播种后走调度器自己的任务成功路径(_reconcile 成功 pop)
+    sch2, mgr2 = _make_scheduler([src])
+    n_pre = len(pushed)
+    sch2.scan(now=NOW + 36000.0)          # 文件旧、仍 due:入队 t0(新实例)
+    mgr2._states["t0"] = "done"
+    src.set_mtime(NOW + 36000.0 + 100.0)  # 下载落地:mtime 前进
+    sch2.scan(now=NOW + 36000.0 + 600.0)
+    assert "x" not in sch2._backoff
+    assert ("x", "fail") not in _alert_state(alerts_db)
+    assert any("恢复" in title + body for title, body in pushed[n_pre:]), \
+        f"调度器任务真成功后未推恢复: {pushed[n_pre:]}"
+
+
+def test_restart_then_failure_lands_on_4h_ladder(alerts_db, tmp_path, monkeypatch):
+    """#1574 评审 P2-1/P2-2:重启 → 再失败 → 播种 2 + 1 = 3,退避落
+    4h 梯(_BACKOFF_SECONDS[2]=14400)而非 1h(「重启不清梯」取舍),
+    告警仍在、不发恢复。"""
+    from ipdb import _alerts
+    from ipdb._scheduler import _BACKOFF_SECONDS
+    src = _make_src("x", tmp_path, mtime=NOW - 3 * 86400)
+    sch, mgr = _make_scheduler([src])
+    pushed: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+    _alerts, "push", lambda title, body, urls=None: pushed.append((title, body)))
+    sch.scan(now=NOW)
+    mgr._states["t0"] = "failed"
+    sch.scan(now=NOW + 7200.0)
+    sch.scan(now=NOW + 14400.0)
+    mgr._states["t1"] = "failed"
+    sch.scan(now=NOW + 28800.0)
+    assert ("x", "fail") in _alert_state(alerts_db)
+
+    sch2, mgr2 = _make_scheduler([src])   # 重启:播种 fail_count=2
+    sch2.scan(now=NOW + 36000.0)          # 仍 due:入队 t0(新实例)
+    mgr2._states["t0"] = "failed"
+    sch2.scan(now=NOW + 36000.0 + 600.0)
+    b = sch2._backoff["x"]
+    assert b.fail_count == 3
+    assert b.next_attempt == NOW + 36000.0 + 600.0 + _BACKOFF_SECONDS[2]
+    assert ("x", "fail") in _alert_state(alerts_db), \
+        "重启后再失败却清了告警 = 假恢复"
+    assert not any("恢复" in title + body for title, body in pushed)

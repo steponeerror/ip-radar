@@ -42,8 +42,8 @@ threatdefence table alone applied to urlhaus URL rows would hit 400,140
 rows (>90% of the feed — ``raw.githubusercontent.com`` ×295,750). Liaison
 semantics ("a package contacted this endpoint") is only true for
 tool-observation feeds; for an accusation feed the row IS the indictment.
-Consumers today: threatdefence only (see the AST contract test that keeps
-it that way until a source declares liaison semantics in T3).
+Consumers today: threatdefence 与 codelake(都声明 reject;见 AST
+契约测试,按声明放行,直到某源声明 liaison semantics)。
 
 What gets skipped, and why (counts land in each source's harvest summary;
 nothing is filtered silently):
@@ -302,6 +302,28 @@ TENANT_PLATFORM_SUFFIXES = (
 )
 
 
+# RFC 2606 / RFC 6761/6762 保留域(review-1501 P1-1 ③):整串相等,或以
+# 「.保留后缀」结尾一律拒收并按类计数——保留域上的行不可能是真实指控。
+RESERVED_DOMAINS_EXACT = frozenset({
+    "example.com",
+    "example.net",
+    "example.org",
+})
+RESERVED_DOMAIN_SUFFIXES = (
+    ".test",        # RFC 6761 §6
+    ".invalid",     # RFC 6761 §7
+    ".localhost",   # RFC 6761 §8
+    ".example",     # RFC 2606 §2 + RFC 6761 §5
+)
+
+
+def _match_suffix(host: str, table) -> Optional[str]:
+    for entry in table:
+        if host == entry or host.endswith("." + entry):
+            return entry
+    return None
+
+
 def shared_infra_reason(host: str) -> Optional[str]:
     """Host 在共享基础设施后缀表或共享服务端点表里 → 返回可对账的跳过
     原因串(``shared-infrastructure:<后缀>`` / ``shared-service:<主机>``
@@ -321,4 +343,41 @@ def shared_infra_reason(host: str) -> Optional[str]:
     for entry in SHARED_SERVICE_HOSTS:
         if h == entry or h.endswith("." + entry):
             return f"shared-service:{h}"
+    return None
+
+
+def reserved_domain_reason(host: str) -> Optional[str]:
+    """RFC 2606 / 6761/6762 保留域(review-1501 P1-1 ③):``example.*``
+    整串或 ``.test`` / ``.invalid`` / ``.localhost`` / ``.example`` 后缀
+    → ``reserved-domain:<条目>``(按类计数,进各源拒绝分账);不在 →
+    None。evil.com / malicious.com 这类「长得像测试但实为注册域」的名字
+    不在这里——它们随热门域线(主域名在 Tranco 前 100 万,甲/丙形态)
+    拒收(#1511 T5 起,review-1501 P2-B 裁定:包里的测试串不是恶意
+    证据,裁决前拒收);本函数只管 RFC 保留域。"""
+    h = host.strip().lower().rstrip(".")
+    if not h:
+        return None
+    for entry in RESERVED_DOMAINS_EXACT:
+        if h == entry or h.endswith("." + entry):
+            return f"reserved-domain:{entry}"
+    for suffix in RESERVED_DOMAIN_SUFFIXES:
+        if h.endswith(suffix):
+            return f"reserved-domain:{suffix}"
+    return None
+
+
+def no_tld_reason(host: str) -> Optional[str]:
+    """无有效顶级域的名字(review-1501 P1-1 ③:归一函数只要求 ≥2 个标签,
+    「shop.nosuchtld」照样收)→ ``no-tld``。判定用 PSL
+    (``ipdb._psl.registrable_domain``):落不出注册域(section=None 的
+    默认规则,或主机本身就是公共后缀、``registrable_domain`` 返回 None)
+    → 无 TLD。注意 www.amazon 不落这里——.amazon 是真实 gTLD,那条走
+    SHARED_SERVICE_HOSTS 的示例域整串排除。"""
+    from .._psl import registrable_domain
+    h = host.strip().lower().rstrip(".")
+    if not h:
+        return None
+    reg = registrable_domain(h)
+    if reg is None or reg.section is None:
+        return "no-tld"
     return None
