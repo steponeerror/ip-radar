@@ -514,6 +514,9 @@ class DbStatusOut(_Out):
     # 源总数单列不截断。契约只加键不减键。
     recent_failures: list[RecentFailureOut] = []
     failure_source_count_7d: int = 0
+    # #1564 评审 P2-4:账的起点(failure_events 首行时刻;无行 = None)。
+    # 部署后头几天 7 天窗口不完整,0 与「满窗零失败」同形,读面用它区分。
+    failure_ledger_since: float | None = None
     covered_v6_nets: int
     warming_up: bool
     auto_refresh: AutoRefreshOut

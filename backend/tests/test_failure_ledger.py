@@ -451,3 +451,67 @@ def test_write_failure_summary_file_and_report_line(alerts_env, tmp_path, monkey
     assert _alerts.failure_summary_stale() is True
     _alerts.mark_failure_summary_flushed()
     assert _alerts.failure_summary_stale() is False
+
+
+# ── 评审回修(P2-4 / P2-6)────────────────────────────────────
+
+def test_failure_ledger_since_marks_window_completeness(alerts_env):
+    """P2-4:账的起点标记——无行 = None(真零,满窗零失败),有行 =
+    首行时刻(部署后头几天 7 天窗口不完整,0 与「满窗零失败」同形)。"""
+    assert _alerts.failure_summary(time.time())["failure_ledger_since"] is None
+    t0 = time.time() - 100
+    _alerts.record_failure("a", "download", at=t0, error_text="boom")
+    _alerts.record_failure("b", "rebuild", at=t0 + 50, error_text="boom")
+    assert _alerts.failure_summary(
+        time.time())["failure_ledger_since"] == pytest.approx(t0)
+
+
+def test_failed_defensive_code_narrowed_to_download_stage(alerts_env):
+    """P2-6:防御码(source_not_found)的 stage 列归 download(设计口径
+    二值),原始码走 error_code 进分类器(other),证据不丢。"""
+    from ipdb._tasks import UpdateManager
+
+    class _T:
+        source_name = "sx"
+        state = "failed"
+        error_code = "source_not_found"
+        exc_type = None
+        error = "source disappeared"
+        id = "tx"
+        partial_failure = None
+        partial_errors = None
+
+    UpdateManager._write_failure_rows(object.__new__(UpdateManager), _T())
+    [row] = _rows()
+    assert row[0] == "sx" and row[1] == "download"
+    assert row[2] == "other" and row[7] == "tx"
+
+
+def test_summary_stale_ages_out_without_new_failures(alerts_env, tmp_path,
+                                                     monkeypatch):
+    """P2-1:无新失败时窗口照常滑动——文件超龄(_FAILURE_SUMMARY_MAX_AGE_S)
+    后 failure_summary_stale 必须为真,否则文件里已出窗的旧失败被运营轮
+    报告多算(宁少算)。锚:盘上文件 mtime(本进程还没写过)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    # 模块级脏标记/落盘锚是全局态,前面的用例会留残留;本用例只测龄期
+    # 分支,先把两态归零(同模块其他用例照旧)。
+    _alerts._failure_summary_dirty = False
+    _alerts._failure_summary_flushed_at = None
+    from ipdb import _ops_store
+    p = _ops_store.ops_root() / "failure-summary.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("{}\n")
+    now = time.time()
+    fresh = now - _alerts._FAILURE_SUMMARY_MAX_AGE_S + 600
+    old = now - _alerts._FAILURE_SUMMARY_MAX_AGE_S - 600
+    import os
+    os.utime(p, (fresh, fresh))
+    assert _alerts.failure_summary_stale(now) is False
+    os.utime(p, (old, old))
+    assert _alerts.failure_summary_stale(now) is True
+    # 脏标记优先于龄期
+    _alerts.record_failure("a", "download", at=now, error_text="boom")
+    assert _alerts.failure_summary_stale(now) is True
+    _alerts.mark_failure_summary_flushed()
+    # 刚落盘:本进程锚接管,不超龄 → False
+    assert _alerts.failure_summary_stale(now) is False

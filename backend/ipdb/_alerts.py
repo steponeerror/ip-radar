@@ -458,17 +458,37 @@ def prune(now: float) -> None:
 # 派生文件脏标记:record_failure 置位,调度扫描尾看到就重写
 # failure-summary.json 并清位(design-1564 §4.2;生产定时轮 cron 直跑
 # 不经后端,文件只在扫描/物化时机刷新,账一变下一轮扫描就重写)。
+# #1564 评审 P2-1:无新失败时窗口照常滑动,文件里的旧失败不会自然出窗
+# ——扫描尾在文件超龄时也要重写,免得运营轮报告把已出窗的失败多算
+# (宁少算)。超龄锚 = 本进程上次落盘时刻;还没写过则看盘上文件 mtime。
 _failure_summary_dirty = False
+_failure_summary_flushed_at: float | None = None
+_FAILURE_SUMMARY_MAX_AGE_S = 6 * 3600   # 报告行按小时级粒度消费,6h 足够新鲜
 
 
-def failure_summary_stale() -> bool:
-    """账自上次落盘 failure-summary.json 后有没有新失败行。"""
-    return _failure_summary_dirty
+def failure_summary_stale(now: float | None = None) -> bool:
+    """failure-summary.json 要不要重写:账有新失败行(脏标记),或文件已
+    超龄(_FAILURE_SUMMARY_MAX_AGE_S)。本进程没写过时以盘上文件 mtime
+    为锚;文件也没有 = 没什么可老化,只按脏标记。"""
+    if _failure_summary_dirty:
+        return True
+    anchor = _failure_summary_flushed_at
+    if anchor is None:
+        try:
+            from ._ops_store import ops_root
+            f = ops_root() / "failure-summary.json"
+            anchor = f.stat().st_mtime if f.exists() else None
+        except Exception:
+            return False
+    if anchor is None:
+        return False
+    return (time.time() if now is None else now) - anchor > _FAILURE_SUMMARY_MAX_AGE_S
 
 
 def mark_failure_summary_flushed() -> None:
-    global _failure_summary_dirty
+    global _failure_summary_dirty, _failure_summary_flushed_at
     _failure_summary_dirty = False
+    _failure_summary_flushed_at = time.time()
 
 
 def record_failure(source: str, stage: str, *, at: float,
@@ -546,9 +566,14 @@ def failure_summary(now: float, window_s: int = 7 * 86400,
             "SELECT COUNT(DISTINCT source) FROM failure_events"
             f" WHERE at >= ?{soft_clause}{allowed_clause}",
             [lo] + allowed_params).fetchone()[0]
+        # #1564 评审 P2-4:账的起点标记 —— 部署后头几天 7 天窗口不完整,
+        # 0 与「满窗零失败」同形;读面用首行时间区分(无行 = None,是真零)。
+        ledger_since = conn.execute(
+            "SELECT MIN(at) FROM failure_events").fetchone()[0]
     return {
         "generated_at": now,
         "window_s": window_s,
+        "failure_ledger_since": ledger_since,
         "failure_source_count_7d": nsrc,
         "recent_failures": [
             {"source": r[0], "stage": r[1], "category": r[2],

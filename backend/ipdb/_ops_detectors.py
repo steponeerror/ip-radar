@@ -55,7 +55,6 @@ _scheduler.scan 的 on_scan try/except):探测面故障只 log,不反噬任务
 """
 
 import logging
-import re
 import threading
 import time
 from pathlib import Path
@@ -77,8 +76,8 @@ CAUSE_GROUPS = ("download_failure", "staleness")
 CAUSE_DOWNLOAD_FAILURE, CAUSE_STALENESS = CAUSE_GROUPS
 # 下载失败 error_signature 兜底族(= 任务失败分类码 error_code 本身)
 _FALLBACK_FAMILY = "download"
-
-_HTTP_STATUS_RE = re.compile(r"HTTP Error (\d{3})")
+# (_HTTP_STATUS_RE 已删:#1564 评审 P2-6——HTTP 族归类收口到
+# _fail_classify 后,本文件那份再无引用,死常量不留。)
 
 
 def _error_family(error_code, error_text) -> str:

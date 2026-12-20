@@ -1471,6 +1471,9 @@ class UpdateManager:
             return False
         if reader_error is not None:
             # 读事故终态(必须改 1):异常文本进 error,快速失败。
+            # #1564 评审 P2-5:手里有异常对象,exc_type 随行 failure_events
+            # (同本函数其余异常路径口径;归类与复盘靠它)。
+            task.exc_type = type(reader_error).__name__
             logger.warning("rebuild stdout reader crashed for %s: %s",
                            task.source_name, reader_error)
             self._set_state(task, "failed", str(reader_error),
@@ -1998,8 +2001,8 @@ class UpdateManager:
 
     def _write_failure_rows(self, task: Task) -> None:
         """#1564:任务终态 → failure_events 行(design-1564 §3.2/§3.4)。
-        失败任务的 stage 列存任务自己的相位码(error_code:download /
-        rebuild;source_not_found 等防御码原样落列,归类走 other);
+        失败任务的 stage 列收敛为设计口径二值 download / rebuild(#1564
+        评审 P2-6:防御码归 download,原始码走 error_code 参数);
         done-但-部分失败按错误清单逐家一行(rebuild-only 车道跳过下载、
         partial 两字段缺省,自然不产生行)。时间取墙钟:账的窗口/留存
         (7 天读、90 天清)都按真实时刻算,不用 monotonic。"""
@@ -2008,8 +2011,14 @@ class UpdateManager:
             return   # ops 轮伪源(与探测器同口径,不进失败账)
         now = time.time()
         if task.state == "failed":
+            # #1564 评审 P2-6:stage 列收敛为设计口径的二值(download /
+            # rebuild)——source_not_found 等防御码发生在下载相位入队面,
+            # 归 download;原始码保留在 error_code 参数进分类器(归类走
+            # other),不丢证据(哲学 1)。
+            stage = task.error_code \
+                if task.error_code in ("download", "rebuild") else "download"
             _alerts.record_failure(
-                task.source_name, task.error_code or "download", at=now,
+                task.source_name, stage, at=now,
                 error_code=task.error_code, exc_type=task.exc_type,
                 error_text=task.error or "", task_id=task.id)
             return
