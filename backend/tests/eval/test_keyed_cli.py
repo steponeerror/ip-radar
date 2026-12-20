@@ -203,6 +203,75 @@ def test_cli_overlap_text_smoke(keyed_plane, tmp_path, capsys, monkeypatch):
     assert "gate:" in out
 
 
+def test_cli_overlap_exclude_self_wiring(tmp_path, capsys,
+                                         monkeypatch):
+    """评审 P2-1(#1539 回修):--include-self 的命令行接线必须有测试 ——
+    池里放与 feed 同名的源:缺省跑出 excluded_self == ["feed.txt"];
+    带 --include-self 跑出 [] 且 coverage_sources 含自身。走 main() 入口,
+    删掉 __main__.py 的 exclude_self 实参会红。(自建三源一次整表安装:
+    install_sources 是整表替换,不能在 keyed_plane 上追加。)"""
+    import ipdb._registry as reg
+    pool_keys = [f"cli{i}.example" for i in range(20)]
+    feed_keys = [f"selfkey{i}.example" for i in range(10)]
+    src = _make_src(tmp_path / "data" / "cli", "CLIKEY",
+                    [(k, _ev()) for k in pool_keys])
+    self_src = _make_src(tmp_path / "data" / "self", "feed.txt",
+                         [(k, _ev()) for k in feed_keys])
+    reg.install_sources([src, self_src])
+    monkeypatch.setattr(ke, "load_keyed_control",
+                        lambda: {"domain": list(pool_keys)})
+    feed = tmp_path / "feed.txt"
+    feed.write_text("\n".join(feed_keys + ["made-up.example"]) + "\n",
+                    encoding="utf-8")
+    # 缺省:自身被排除,重合读数归 CLIKEY,feed.txt 不出现在的归因里
+    main(["--keyed-overlap", str(feed), "--json"])
+    res = json.loads(capsys.readouterr().out)
+    assert res["excluded_self"] == ["feed.txt"]
+    assert "feed.txt" not in res["kinds"]["domain"]["coverage_sources"]
+    # --include-self:旧行为,自身算覆盖方
+    main(["--keyed-overlap", str(feed), "--include-self", "--json"])
+    old = json.loads(capsys.readouterr().out)
+    assert old["excluded_self"] == []
+    assert "feed.txt" in old["kinds"]["domain"]["coverage_sources"]
+    # 非 json 输出:排除行 / 闸口径括号(评审 P3-3)都看得见
+    main(["--keyed-overlap", str(feed)])
+    out = capsys.readouterr().out
+    assert "[self] 已排除自身: feed.txt(对照闸仍按全池)" in out
+
+
+def test_cli_overlap_self_source_wiring(tmp_path, capsys, monkeypatch):
+    """评审 P2-a(#1551 r2):--self-source 必须走 main() 入口接线 ——
+    池里源名 feed、候选文件叫 feed-domains.txt(词干≠源名):不带
+    --self-source → excluded_self == [] 且出提示行;带 --self-source
+    feed → excluded_self == ["feed"]。删掉 __main__.py 的 self_sources
+    实参 → 红。"""
+    import ipdb._registry as reg
+    pool_keys = [f"ss{i}.example" for i in range(20)]
+    feed_keys = [f"feedkey{i}.example" for i in range(10)]
+    src = _make_src(tmp_path / "data" / "ss_cli", "CLIKEY",
+                    [(k, _ev()) for k in pool_keys])
+    feed_src = _make_src(tmp_path / "data" / "ss_feed", "feed",
+                         [(k, _ev()) for k in feed_keys])
+    reg.install_sources([src, feed_src])
+    monkeypatch.setattr(ke, "load_keyed_control",
+                        lambda: {"domain": list(pool_keys)})
+    feed = tmp_path / "feed-domains.txt"
+    feed.write_text("\n".join(feed_keys) + "\n", encoding="utf-8")
+    # 不点名:词干 feed-domains ≠ 源名 feed,漏认,提示行出声
+    main(["--keyed-overlap", str(feed), "--json"])
+    res = json.loads(capsys.readouterr().out)
+    assert res["excluded_self"] == []
+    # 点名 feed:排除生效
+    main(["--keyed-overlap", str(feed), "--self-source", "feed",
+          "--json"])
+    named = json.loads(capsys.readouterr().out)
+    assert named["excluded_self"] == ["feed"]
+    # 非 json:提示行可见
+    main(["--keyed-overlap", str(feed)])
+    out = capsys.readouterr().out
+    assert "池内无与候选文件同名的源(feed-domains)" in out
+
+
 def test_cli_overlap_missing_file_exit2(keyed_plane, tmp_path, capsys):
     """T23 补(P1-3):候选文件不存在 → rc 2 bad_feed,不再先扫池。"""
     _data, _pk = keyed_plane
