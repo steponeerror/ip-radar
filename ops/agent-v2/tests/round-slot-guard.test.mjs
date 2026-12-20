@@ -58,6 +58,34 @@ test("#1633 同窗同型 prior 整轮完成 → skip 且 reason 留痕 prior id(
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test("#1633 判据形状兼容(复审 r2 P0):健康轮镜像=记录对象数组含 CLOSE → 占槽;discover 字符串数组 → 占槽;健康轮停笔(对象数组无 CLOSE)/stages 缺失 → 放行", () => {
+  const tmp = tmpDir();
+  try {
+    // 健康轮真实终态镜像形状(health-round.mjs CLOSE 写镜像传 ctx.state.stages=记录对象数组,
+    // #408 health-e2e「镜像 stages 全相位含 CLOSE」同形)——修前 includes("CLOSE") 恒假=死代码
+    seedRound(tmp, "2026-12-20-0300-health", { status: "done",
+      stages: [{ name: "SCAN", status: "done", attempts: 1, dur_ms: 3, usage: null }, { name: "CLOSE", status: "done", attempts: 1, dur_ms: 0, usage: null }] });
+    let r = slotTaken({ roundId: "2026-12-20-0500-health", opsRoot: tmp, stderr: devnull() });
+    assert.equal(r.skip, true, "健康轮对象形镜像含 CLOSE 必须占槽");
+    assert.equal(r.prior, "2026-12-20-0300-health");
+    // discover 镜像=字符串数组(discover-round.mjs 写 staged.map(s=>s.name))仍占槽
+    seedRound(tmp, "2026-12-20-0500-discover", { status: "done", stages: ["SCAN", "CLOSE"] });
+    r = slotTaken({ roundId: "2026-12-20-0741-discover", opsRoot: tmp, stderr: devnull() });
+    assert.equal(r.skip, true);
+    // 停笔镜像同形但无 CLOSE(--to-phase 写 stage:<停笔相位>)→ 放行(独立窗,免撞上面窗 0 的 done prior)
+    const stopDir = path.join(tmp, "rounds", "2026-12-20-1200-health");
+    fs.mkdirSync(stopDir, { recursive: true });
+    fs.writeFileSync(path.join(stopDir, "state.json"), JSON.stringify({ status: "done", stage: "ITEMIZE",
+      stages: [{ name: "SCAN", status: "done", attempts: 1, dur_ms: 3, usage: null }] }));
+    r = slotTaken({ roundId: "2026-12-20-1400-health", opsRoot: tmp, stderr: devnull() });
+    assert.equal(r.skip, false);
+    // stages 缺失=证据不足 → 放行
+    fs.writeFileSync(path.join(stopDir, "state.json"), JSON.stringify({ status: "done" }));
+    r = slotTaken({ roundId: "2026-12-20-1400-health", opsRoot: tmp, stderr: devnull() });
+    assert.equal(r.skip, false);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test("#1633 跨窗放行:04:30 窗 done → 12:45 起轮放行(健康轮一日三窗;评审 P0-1 返工钉)", () => {
   const tmp = tmpDir();
   try {
@@ -145,11 +173,14 @@ test("#1633 异窗异型/异日零影响;rounds 目录缺席=首轮放行;读败
 
 // —— CLI 接线面 ——
 
-test("#1633 CLI 接线:runHealthRound 同窗整轮 done prior → refused(slot_taken),先于月帽准入零台账副作用", async () => {
+// 端到端一点:prior 用健康轮真实终态镜像形状(记录对象数组含 CLOSE,#408 同形),同窗再起
+// 健康轮必须被 slot_taken 拒(复审 r2:修前该形状恒放行=守卫对健康轮死代码)。
+test("#1633 CLI 接线:runHealthRound 同窗整轮 done prior(健康轮真实镜像形状=对象数组)→ refused(slot_taken),先于月帽准入零台账副作用", async () => {
   const tmp = tmpDir();
   try {
     fs.mkdirSync(path.join(tmp, "ops"), { recursive: true });
-    seedRound(path.join(tmp, "ops"), "2026-12-20-0300-health", { status: "done" });
+    seedRound(path.join(tmp, "ops"), "2026-12-20-0300-health", { status: "done",
+      stages: [{ name: "RETRO", status: "done", attempts: 1, dur_ms: 3, usage: null }, { name: "CLOSE", status: "done", attempts: 1, dur_ms: 0, usage: null }] });
     const ledger = path.join(tmp, "ops", "ledger.md");
     const errChunks = [];
     const stderr = { write: (s) => errChunks.push(String(s)) };

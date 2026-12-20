@@ -50,7 +50,9 @@ export async function runHealthRound(opts) {
   }
   // 同槽守卫(#1633;先于月帽准入——拒跑零花费零台账副作用;排在用法/形状校验之后:
   // note-9 律「非法轮次是调用方错」,不被守卫拒跑掩蔽):同调度窗同型已有整轮完成
-  // 轮 → refused(slot_taken);failed/aborted 补跑与 --force 显式补跑放行,同 roundId 幂等重入不拦。
+  // 轮 → refused(slot_taken;判据兼容镜像两形状:健康轮=记录对象数组、discover=字符串数组,
+  // 复审 r2 P0);failed/aborted 补跑与 --force 显式补跑放行,同 roundId 幂等重入不拦。
+  // 页面触发桥不带 --force:同窗已整轮 done 再起 = 拒跑(设计内,补跑走 CLI --force)。
   const slot = slotTaken({ roundId, opsRoot: opsRootOf(env), force: opts.force === true, stderr: opts.stderr ?? process.stderr });
   if (slot.skip) {
     log(`[slot-skip] round=${roundId} ${slot.reason}`);

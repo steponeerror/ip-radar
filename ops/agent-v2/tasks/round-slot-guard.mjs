@@ -16,7 +16,8 @@
 // 各落一桶,永不互撞;发现轮日轮 = 24 小时窗(整天一窗)。同窗重复(票面五案例)照拦,
 // 跨窗放行(04:30 窗 done → 12:45 起轮不受影响)。
 //
-// 判据只认「整轮 done」且「stages 含 CLOSE」:
+// 判据只认「整轮 done」且「相位名含 CLOSE」(stages 兼容两种镜像形状:健康轮=记录对象数组、
+// discover=字符串数组,stageNames 归一;复审 r2 P0):
 //  - 在飞/中止残件不拦(2026-12-20 CI 实测订正,原版拦在飞):取消链的续跑面 = 下一具引擎
 //    开库时把 aborted 任务补跑 abort 相位(#558/#415;中止标记在库不在盘)——在飞/中止残件
 //    若拦,取消轮镜像永不能终态化(test_ops_rounds 取消组红);真·同时起轮本就由 db-lock 拒
@@ -51,11 +52,20 @@ export function slotOf(roundId) {
   return { date: m[1], type: m[4], window };
 }
 
-// 整轮完成判定(prior 镜像 status=done 且 stages 含 CLOSE;--to-phase 停笔轮 done 而无
-// CLOSE,不算占槽——评审 P2)。读败/缺证据=false(按未占放行,宁少拦)。
+// 相位名归一化(2026-12-21 复审 r2 P0 订正:原版 includes("CLOSE") 只认字符串数组,对
+// 生产健康轮镜像恒假=死代码,票面四个健康轮案例一个都拦不住):健康轮镜像 stages=记录
+// 对象数组(health-round.mjs CLOSE/停笔写镜像传 ctx.state.stages,元素 {name,status,…}),
+// discover 镜像=字符串数组(discover-round.mjs 写 staged.map(s=>s.name))。空/非数组=[]。
+function stageNames(stages) {
+  if (!Array.isArray(stages)) return [];
+  return stages.map((s) => (typeof s === "string" ? s : s?.name)).filter((n) => typeof n === "string");
+}
+
+// 整轮完成判定(prior 镜像 status=done 且相位名归一后含 CLOSE,兼容记录形/字符串形;
+// --to-phase 停笔轮 done 而无 CLOSE,不算占槽——评审 P2)。读败/缺证据=false(按未占放行,宁少拦)。
 function wholeRoundDone(stateFile) {
   const st = readJsonLenient(stateFile);
-  return st?.status === "done" && Array.isArray(st.stages) && st.stages.includes("CLOSE");
+  return st?.status === "done" && stageNames(st.stages).includes("CLOSE");
 }
 
 // 槽占用判定(纯读盘,零写零网络;两入口准入段同参消费)。
