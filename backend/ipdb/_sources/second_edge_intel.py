@@ -57,7 +57,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from ._base import DEFAULT_USER_AGENT
-from .._source_base import Source
+from .._source_base import Source, harvest_quiet
 from .._evidence import Evidence
 from .._classification import normalize
 
@@ -349,8 +349,9 @@ class SecondEdgeIntelSource(Source):
                     )
             skipped = bad_ip
             if skipped or bad_weight or bad_epoch:
-                logger.info(
-                    "%s: %s rows=%d accepted=%d skipped_bad_ip=%d "
-                    "kept_bad_weight=%d kept_bad_epoch=%d",
-                    self.name, kind, rows, accepted, skipped,
-                    bad_weight, bad_epoch)
+                if not harvest_quiet():   # 采样面静音(#1671,design-1506 §7)
+                    logger.info(
+                        "%s: %s rows=%d accepted=%d skipped_bad_ip=%d "
+                        "kept_bad_weight=%d kept_bad_epoch=%d",
+                        self.name, kind, rows, accepted, skipped,
+                        bad_weight, bad_epoch)

@@ -49,9 +49,9 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
-from .._source_base import Source
-from .._evidence import Evidence
 from .._classification import normalize
+from .._source_base import Source, harvest_quiet
+from .._evidence import Evidence
 from .._keys import normalize_domain, normalize_hash, normalize_url
 from ._base import raw_signature
 from ._download import CancelToken, CancelledError, atomic_write_bytes
@@ -580,7 +580,10 @@ class RansomwareLiveSource(Source):
         读的人才知道有这道计数(fix-B1 ④)。"""
         top = ", ".join(f"{k}={v}" for k, v in sorted(
             reasons.items(), key=lambda kv: -kv[1])[:3]) or "-"
-        logger.info(
+        if not harvest_quiet():   # 采样面静音(#1671;名单出处 review-1723:
+            # harvest 路径 logger.info 清点,harvest()/harvest_keys() 尾部
+            # 各经本方法发一条)
+            logger.info(
             "ransomware_live %s harvest: indicators=%d ip_rows=%d "
             "key_rows=%d skipped=%d bad_json_lines=%d top=%s",
             label, indicators, ip_rows, key_rows, skipped, bad_lines, top)

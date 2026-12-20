@@ -68,7 +68,7 @@ from typing import Iterator
 from ipaddress import ip_address
 
 from .._evidence import Evidence
-from .._source_base import Source
+from .._source_base import Source, harvest_quiet
 
 logger = logging.getLogger(__name__)
 
@@ -383,14 +383,15 @@ class OffensiveAgencySource(Source):
                     )
         total = sum(skips.values())
         if total:
-            logger.info(
-                "offensive_agency: skipped %d row(s) at load "
-                "(bad_line=%d bad_ip=%d inactive=%d cdn=%d external_only=%d "
-                "bad_dates=%d reversed_dates=%d bad_level=%d; data file "
-                "untouched)",
-                total, skips["bad_line"], skips["bad_ip"], skips["inactive"],
-                skips["cdn"], skips["external_only"], skips["bad_dates"],
-                skips["reversed_dates"], skips["bad_level"])
+            if not harvest_quiet():   # 采样面静音(#1671,design-1506 §7)
+                logger.info(
+                    "offensive_agency: skipped %d row(s) at load "
+                    "(bad_line=%d bad_ip=%d inactive=%d cdn=%d external_only=%d "
+                    "bad_dates=%d reversed_dates=%d bad_level=%d; data file "
+                    "untouched)",
+                    total, skips["bad_line"], skips["bad_ip"], skips["inactive"],
+                    skips["cdn"], skips["external_only"], skips["bad_dates"],
+                    skips["reversed_dates"], skips["bad_level"])
         for slug in sorted(unknown_slugs):
             logger.warning(
                 "offensive_agency: unknown agent slug %r not in AGENT_NAMES "

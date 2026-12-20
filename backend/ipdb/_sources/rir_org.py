@@ -69,7 +69,7 @@ from pathlib import Path
 from typing import Iterator
 
 from .._evidence import Evidence
-from .._source_base import Source, error_tail
+from .._source_base import Source, error_tail, harvest_quiet
 from ._base import DEFAULT_USER_AGENT
 from ._download import CancelledError, download_file
 # 互斥准入共用面(设计稿 §3):三件全 import rir_abuse 的公开名,不复制
@@ -168,7 +168,7 @@ def _arin_guard(scratch: Path) -> int:
     header = next(csv.reader([lines[0]]), [])
     if [h.strip() for h in header] != ARIN_HEADER:
         raise RuntimeError(
-            f"rir_org/arin: unexpected header {header!r} "
+                f"rir_org/arin: unexpected header {header!r} "
             f"(want {ARIN_HEADER!r}) — existing file kept")
     rows = list(csv.reader(lines[1:]))
     if not rows or len(rows[-1]) != len(ARIN_HEADER):
@@ -182,7 +182,7 @@ def _arin_guard(scratch: Path) -> int:
             ok += 1
     if ok < ARIN_MIN_ROWS:
         raise RuntimeError(
-            f"rir_org/arin: only {ok} parseable rows (<{ARIN_MIN_ROWS}) — "
+                f"rir_org/arin: only {ok} parseable rows (<{ARIN_MIN_ROWS}) — "
             "existing file kept")
     return ok
 
@@ -250,7 +250,7 @@ class RirOrgSource(Source):
                     n = _count_objects(scratch, kind)
                     if n < MIN_NET_OBJECTS[leg]:
                         raise RuntimeError(
-                            f"rir_org/{leg}: only {n} {kind} objects "
+                f"rir_org/{leg}: only {n} {kind} objects "
                             f"(<{MIN_NET_OBJECTS[leg]}) — "
                             "existing file kept")
                 os.replace(scratch, dest)
@@ -342,11 +342,13 @@ class RirOrgSource(Source):
                 stats["dangling_org"] += 1
                 continue    # org 悬空:丢整行,不进 done;计数见收尾日志
             yield from _yield_row(rng, org_name, registry, stats)
-        logger.info(
-            f"rir_org/{registry}: buffered={stats['buffered']} "
-            f"excluded_by_admission={stats['excluded_by_admission']} "
-            f"dangling_org={stats['dangling_org']} yielded={stats['yielded']} "
-            f"dropped_default_route={stats['dropped_default_route']}")
+        if not harvest_quiet():   # 采样面静音(#1671;名单出处 review-1723:
+            # harvest 路径里的 logger.info 清点,本源三腿各一条)
+            logger.info(
+                f"rir_org/{registry}: buffered={stats['buffered']} "
+                f"excluded_by_admission={stats['excluded_by_admission']} "
+                f"dangling_org={stats['dangling_org']} yielded={stats['yielded']} "
+                f"dropped_default_route={stats['dropped_default_route']}")
 
     def _harvest_apnic(self, orgp: Path, paths: list[tuple[Path, str]]):
         """APNIC 腿:organisation 分片先建 {organisation-id: org-name},
@@ -373,7 +375,7 @@ class RirOrgSource(Source):
                         nets.append((rng, org))
             if len(nets) > _MAX_NET_BUFFER:
                 logger.warning(
-                    f"rir_org/apnic_{kind}: buffered {len(nets)} org rows "
+                f"rir_org/apnic_{kind}: buffered {len(nets)} org rows "
                     f"(>{_MAX_NET_BUFFER}) — re-check headroom")
             stats["buffered"] += len(nets)
             for rng, org in nets:
@@ -383,11 +385,12 @@ class RirOrgSource(Source):
                     continue    # org 悬空:丢整行,不进 done;计数见收尾日志
                 yield from _yield_row(rng, org_name, "apnic", stats)
         # APNIC 无互斥判定面,excluded_by_admission 恒 0(照实报 0,不省键)
-        logger.info(
-            f"rir_org/apnic: buffered={stats['buffered']} "
-            f"excluded_by_admission={stats['excluded_by_admission']} "
-            f"dangling_org={stats['dangling_org']} yielded={stats['yielded']} "
-            f"dropped_default_route={stats['dropped_default_route']}")
+        if not harvest_quiet():   # 采样面静音(#1671,review-1723 清点)
+            logger.info(
+                f"rir_org/apnic: buffered={stats['buffered']} "
+                f"excluded_by_admission={stats['excluded_by_admission']} "
+                f"dangling_org={stats['dangling_org']} yielded={stats['yielded']} "
+                f"dropped_default_route={stats['dropped_default_route']}")
 
     def _harvest_arin(self, p: Path):
         """ARIN 腿:CSV 6 列(Org Name,Org Handle,Network Handle,
@@ -414,12 +417,13 @@ class RirOrgSource(Source):
                     stats["unparseable_range"] += 1
                     continue    # Start/End 解不出:丢整行(宁少算)
                 yield from _yield_row(rng, org_name, "arin", stats)
-        logger.info(
-            f"rir_org/arin: buffered={stats['buffered']} "
-            f"excluded_by_admission={stats['excluded_by_admission']} "
-            f"dangling_org={stats['dangling_org']} yielded={stats['yielded']} "
-            f"dropped_default_route={stats['dropped_default_route']} "
-            f"unparseable_range={stats['unparseable_range']}")
+        if not harvest_quiet():   # 采样面静音(#1671,review-1723 清点)
+            logger.info(
+                f"rir_org/arin: buffered={stats['buffered']} "
+                f"excluded_by_admission={stats['excluded_by_admission']} "
+                f"dangling_org={stats['dangling_org']} yielded={stats['yielded']} "
+                f"dropped_default_route={stats['dropped_default_route']} "
+                f"unparseable_range={stats['unparseable_range']}")
 
     def harvest(self):
         """六腿 × 各一遍流式解析 → (cidr, Evidence);缺文件腿 warning

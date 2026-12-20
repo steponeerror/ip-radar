@@ -41,7 +41,7 @@ import ipaddress as _ipa
 import logging
 
 from .._evidence import Evidence
-from .._source_base import Source
+from .._source_base import Source, harvest_quiet
 logger = logging.getLogger(__name__)
 
 
@@ -113,8 +113,9 @@ class VoipblSource(Source):
                     reliability=self.reliability,
                     ip_range=str(net))
         if dropped:
-            logger.info("voipbl: dropped %d non-global netblocks at load "
-                        "(not routable; data file untouched)", dropped)
+            if not harvest_quiet():   # 采样面静音(#1671,design-1506 §7)
+                logger.info("voipbl: dropped %d non-global netblocks at load "
+                            "(not routable; data file untouched)", dropped)
 
     def validate_content(self, text: str) -> str | None:
         """#1281 形状守卫(四关,理由串逐字沿用旧手写 download(),句尾

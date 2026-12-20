@@ -107,7 +107,7 @@ from collections import Counter
 from .._classification import normalize_counted
 from .._evidence import Evidence
 from .._logodds import parse_ts
-from .._source_base import Source
+from .._source_base import Source, harvest_quiet
 from ._base import DEFAULT_USER_AGENT
 
 logger = logging.getLogger(__name__)
@@ -385,11 +385,12 @@ class NetlasFreeIocsSource(Source):
                 sinkhole = _sinkhole_candidates(
                     self._path, seg_starts, seg_ends)
             else:
-                logger.info(
-                    "netlas_free_iocs: header missing 'host' or "
-                    "'x509:sha1' column — sinkhole domain-row skip rule "
-                    "disabled this rebuild (#1259: no certificate "
-                    "evidence, no skip)")
+                if not harvest_quiet():   # 采样面静音(#1671,design-1506 §7)
+                    logger.info(
+                        "netlas_free_iocs: header missing 'host' or "
+                        "'x509:sha1' column — sinkhole domain-row skip rule "
+                        "disabled this rebuild (#1259: no certificate "
+                        "evidence, no skip)")
             for row in reader:
                 ip = (row.get("ip") or "").strip()
                 threat = (row.get("threat") or "").strip()
@@ -496,13 +497,14 @@ class NetlasFreeIocsSource(Source):
                     "(%d unique ip, top by skipped rows: %s)" % (
                         sinkhole_rows, len(sinkhole_ip_rows),
                         ", ".join(f"{ip}={n}" for ip, n in top5)))
-            logger.info(
-                "netlas_free_iocs: skipped %d row(s) — %d short/empty, "
-                "%d non-IPv4 ip cell, %d on CDN edge segment(s) "
-                "(%d unique ip; segment table %d line(s), file dated %s)%s; "
-                "%d row(s) kept with port dropped; %d unparseable "
-                "timestamp cell(s) kept as no-timestamp evidence "
-                "(data file untouched)",
-                skipped, short, bad_ip, cdn_rows, len(cdn_ips),
-                seg_rows, seg_date or "missing", sinkhole_detail,
-                bad_port, bad_ts)
+            if not harvest_quiet():   # 采样面静音(#1671,design-1506 §7)
+                logger.info(
+                    "netlas_free_iocs: skipped %d row(s) — %d short/empty, "
+                    "%d non-IPv4 ip cell, %d on CDN edge segment(s) "
+                    "(%d unique ip; segment table %d line(s), file dated %s)%s; "
+                    "%d row(s) kept with port dropped; %d unparseable "
+                    "timestamp cell(s) kept as no-timestamp evidence "
+                    "(data file untouched)",
+                    skipped, short, bad_ip, cdn_rows, len(cdn_ips),
+                    seg_rows, seg_date or "missing", sinkhole_detail,
+                    bad_port, bad_ts)
