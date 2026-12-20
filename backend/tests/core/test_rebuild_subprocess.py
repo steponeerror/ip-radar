@@ -848,6 +848,26 @@ def _ledger_rows():
     return rows
 
 
+def _wait_ledger_rows(task_id, timeout=10):
+    # 产品侧 _set_state 先把状态写成 failed 并唤醒等待者,_settle 才调
+    # _write_failure_rows 落账;读侧短轮询等账行出现,不赌写盘时刻
+    # (评审 P1-1:三条进账用例共用,首跑红过的停顿用例同因)
+    import sqlite3
+    deadline = time.monotonic() + timeout
+    rows = []
+    while time.monotonic() < deadline:
+        try:
+            rows = [r for r in _ledger_rows() if r[5] == task_id]
+        except sqlite3.OperationalError:
+            # failure_events 表随首笔写入才建;写前轮询撞 no such table
+            # 属于「还没落」,不算失败(连跑实测 20 次 10 次撞上)
+            rows = []
+        if rows:
+            break
+        time.sleep(0.05)
+    return rows
+
+
 def test_stall_failure_writes_ledger_row(tmp_path, monkeypatch):
     """停顿线杀掉(无异常对象):failed 终态要进失败账一行——stage=rebuild
     (2026-10-17 车道全线构建码)、exc_type 空(该路手里没有异常对象)、
@@ -869,16 +889,7 @@ def test_stall_failure_writes_ledger_row(tmp_path, monkeypatch):
     task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
     try:
         assert _wait_terminal(mgr, task, timeout=30) == "failed"
-        # _settle 在状态可见后才落账(task_state 先变、_write_failure_rows
-        # 后写),读侧带短轮询:断言的是「终态必进账」,不赌写盘时刻
-        deadline = time.monotonic() + 10
-        rows = []
-        while time.monotonic() < deadline:
-            rows = [r for r in _ledger_rows() if r[5] == task.id]
-            if rows:
-                break
-            time.sleep(0.05)
-        [row] = rows
+        [row] = _wait_ledger_rows(task.id)
         assert row[0] == "greensnow" and row[1] == "rebuild"
         assert row[2] == "memory"          # 「重建停顿」文字规则 → memory
         assert row[3] is None              # 停顿路没有异常对象
@@ -915,7 +926,7 @@ def test_rc2_failure_writes_ledger_row(tmp_path, monkeypatch):
     mgr = _make_manager({"no_such_source_zz": UnknownSource()})
     task = mgr.enqueue_one_detached("no_such_source_zz", rebuild_only=True)
     assert _wait_terminal(mgr, task) == "failed"
-    [row] = [r for r in _ledger_rows() if r[5] == task.id]
+    [row] = _wait_ledger_rows(task.id)
     assert row[0] == "no_such_source_zz" and row[1] == "rebuild"
     assert row[3] is None                  # rc!=0 路没有异常对象
     assert 0 < len(row[4]) <= 200
@@ -938,7 +949,7 @@ def test_spawn_failure_writes_ledger_row_with_exc_type(tmp_path, monkeypatch):
     mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
     task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
     assert _wait_terminal(mgr, task) == "failed"
-    [row] = [r for r in _ledger_rows() if r[5] == task.id]
+    [row] = _wait_ledger_rows(task.id)
     assert row[0] == "greensnow" and row[1] == "rebuild"
     assert row[3] == "RuntimeError"        # 异常类名随行
     assert 0 < len(row[4]) <= 200

@@ -1188,7 +1188,7 @@ def test_daily_digest_failure_face_line(ops_env, monkeypatch, digest_on):
                            exc_type="HTTPError",
                            error_text="HTTP Error 403: Forbidden")
     _alerts.record_failure("bar", "rebuild", at=now - 3, error_text="boom")
-    assert _ops_notify.daily_digest_tick(_digest_now())
+    assert _ops_notify.daily_digest_tick(_DIGEST_NOW)
     assert "近 7 天刷新失败 2 源(最多 foo http_status 2 次);" in sent[0][1]
 
 
@@ -1204,17 +1204,10 @@ def test_daily_digest_failure_face_unavailable(ops_env, monkeypatch, digest_on):
         raise RuntimeError("ledger boom")
 
     monkeypatch.setattr(_alerts, "failure_summary", boom)
-    assert _ops_notify.daily_digest_tick(_digest_now())
+    assert _ops_notify.daily_digest_tick(_DIGEST_NOW)
     assert "(失败面读数不可用);" in sent[0][1]
 
 
 def _ops_read_mod():
     from ipdb import _ops_read
     return _ops_read
-
-
-def _digest_now():
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    return datetime(2026, 12, 1, 10, 0,
-                    tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
