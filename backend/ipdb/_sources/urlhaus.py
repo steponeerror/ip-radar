@@ -203,8 +203,9 @@ class URLhausSource(Source):
         The raw ``threat`` value is stored in ``native_categories``; reporter
         and url_status are preserved in ``extra``.
 
-        #254:本遍解析的未映射键(tags token + 无可映射 threat 值,如
-        malware_download)累积进 ``unknown`` 计数器,解析正常跑完(生成器
+        #254:本遍解析的未映射键(tags token + 无可映射 threat 值,且不在
+        URLHAUS_KNOWN_UNMAPPED 免计名单里;#1565 起 malware_download 免计,
+        原值仍存 ``native_categories``)累积进 ``unknown`` 计数器,解析正常跑完(生成器
         被完整消费)后发一条聚合摘要 WARN(总命中数 + distinct + Top-N);
         逐键 WARN 绊线不再走(消费方中途弃置生成器 = 本遍未完成,不发
         摘要,#241 契约同款)。分类返回值逐键位等价。"""
