@@ -159,7 +159,8 @@ test("健康轮链路 E2E:TRIAGE→WAIT_MODEL(join)→DEEP(evidence)→SYNTH→�
       // —— MF3 transcript 面:TRIAGE 行型(faux 面无 model 字段/零 seed 行)——
       const tt = jsonlOf(path.join(w.roundDir, "03-triage-transcript.jsonl"));
       assert.deepEqual(tt.map((x) => x.type), ["input", "message"]);
-      assert.equal(tt[0].model, undefined, "faux 面 input 行不带 model 字段(旧行型逐字节不变)");
+      assert.equal(tt[0].model, null, "faux 面 input 行 model=null(#1656 统一形态,不再整键省略)");
+      assert.equal(tt[0].model_reason, "faux_face", "model_reason 留痕缺因(#1656)");
       // —— DEEP:逐假设工件+transcript registry_seed 行(MF3)+宿主回填 evidence ——
       const cinsV = jsonOf(path.join(w.roundDir, `05-deep-${CINS_SLUG}.json`));
       assert.equal(cinsV.verdict, "confirmed");
