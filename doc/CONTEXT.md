@@ -115,7 +115,7 @@ _Avoid_: 表格行(混淆 grid 行概念)
 _Avoid_: 弹窗、抽屉
 
 **token 源**:
-下载需要 API key 的源:abuseipdb/ip2proxy/ipinfo_lite/otx(+otx_subscribed 共用 OTX key)/threatfox+urlhaus(共用 ABUSECH_AUTH_KEY,#276 入面)/ransomware_live(RANSOMWARE_LIVE_API_KEY,#1017 入面),共 6 key 9 行。现行 key 存服务器 .env,改由管理界面填写。
+下载需要 API key 的源:abuseipdb/ip2proxy/ipinfo_lite/otx(+otx_subscribed 共用 OTX key)/threatfox+urlhaus+malwarebazaar(共用 ABUSECH_AUTH_KEY,#276 入面,#1461 三源)/ransomware_live(RANSOMWARE_LIVE_API_KEY,#1017 入面),共 6 key 9 行。现行 key 存服务器 .env,改由管理界面填写。
 _Avoid_: 密钥源、付费源
 
 ### 质量闸门

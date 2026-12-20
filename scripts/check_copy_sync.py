@@ -520,16 +520,35 @@ ROSTER: list[dict[str, Any]] = [
         "id": "keyed-roster-sentence-zh",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 zh 漏改(五/六不一致)登记防漂",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十四家都没有",
-                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十四家都没有"},
+                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十五家都没有",
+                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十五家都没有"},
+        "mirrors": [],
+    },
+    # 证据索引句(#1576 评审 P2-1):MANUAL 双语「带证据索引的源」句
+    # ——en 漏 sgitf_ai_agents(16/17 不一致)同 #1450 案。双语各一组
+    # 存在性钉,证据索引源名单变动时两句必须一起改。
+    {
+        "id": "evidence-index-sentence-zh",
+        "why": "#1576 评审 P2-1:「带证据索引的源」句登记防漂(en 曾 16/17 不一致)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": "十八个带证据索引的源",
+                      "text": "十八个带证据索引的源"},
+        "mirrors": [],
+    },
+    {
+        "id": "evidence-index-sentence-en",
+        "why": "#1576 评审 P2-1:「带证据索引的源」句 en 落点登记防漂",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": "The eighteen sources with an evidence index",
+                      "text": "The eighteen sources with an evidence index"},
         "mirrors": [],
     },
     {
         "id": "keyed-roster-sentence-en",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 en 落点登记防漂(同 zh 组一起改)",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fourteen carry none",
-                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fourteen carry none"},
+                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fifteen carry none",
+                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fifteen carry none"},
         "mirrors": [],
     },
     # URL 证据记法句(#1456 评审 P2-5):MANUAL 双语「URL 证据的记法」句
