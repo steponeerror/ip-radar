@@ -251,7 +251,7 @@ function seedCurrentRound(opsRoot, roundId = ROUND) {
 function ghExecStub(calls, { listJson = "[]", createUrl = "https://github.com/steponeerror/ip-radar/issues/11\n", listThrows = false } = {}) {
   return async (cmd, argv) => {
     calls.push([cmd, ...argv]);
-    if (argv[0] === "issue" && argv[1] === "list") {
+    if (argv[0] === "api") { // #1547:ghIssueListTitles 改走 gh api --paginate
       if (listThrows) { const e = new Error("gh list 失败"); e.code = 1; e.stderr = "gh: network down"; throw e; }
       return { stdout: listJson };
     }
@@ -270,12 +270,12 @@ test("#958 自动开票:token 在场缺省开 → 逐行查未关+开工单;工�
   assert.equal(r.status, "emitted", "自动开票面出口本体=emitted(非 skip)");
   assert.equal(r.issues_opened, 1, "信封 issues_opened=自动面 1(空轮目录点扫 0,合计仍 1)");
   assert.equal(r.issues_failed, 0);
-  const list = calls.find((c) => c[1] === "issue" && c[2] === "list");
+  const list = calls.find((c) => c[1] === "api"); // #1547:gh api 分页面
   assert.ok(list, "开票前先列全量票(#960 修批 P1-2:不依赖 --search)");
   const listArgv = list.join(" ");
-  assert.match(listArgv, /--state all --limit 500 --json number,title,url,state/, "全量票一次调用(含已关,#960 修批 P2-4)");
+  assert.match(listArgv, /api --paginate repos\/steponeerror\/ip-radar\/issues -f state=all -F per_page=100/, "gh api 分页取全量票(含已关;#1547 取代 --limit 500 单次面)");
   assert.ok(!listArgv.includes("--search"), "不用 --search(中文分词空命中/slug 碰撞假命中不可证,#960 修批 P1-1/P1-2)");
-  assert.match(listArgv, /--repo steponeerror\/ip-radar/, "查询同 ghIssueCreate 的 #348 repo 定向");
+  assert.match(listArgv, /repos\/steponeerror\/ip-radar\/issues/, "repo 定向走 api 路径字面量(gh api 无 --repo 旗标;#348 同律,#1547)");
   const create = calls.find((c) => c[1] === "issue" && c[2] === "create");
   assert.ok(create, "查空 → 照开");
   assert.match(create.join(" "), /--label needs-triage/, "label 面=#563 同款");
@@ -376,7 +376,7 @@ test("#960 修批 P2-3 列表败因空串兜 unknown:created 行留痕不丢", a
   const calls = [];
   const exec = async (cmd, argv) => {
     calls.push([cmd, ...argv]);
-    if (argv[0] === "issue" && argv[1] === "list") { const e = new Error(""); e.code = 1; e.stderr = ""; throw e; }
+    if (argv[0] === "api") { const e = new Error(""); e.code = 1; e.stderr = ""; throw e; } // #1547:ghIssueListTitles 改走 gh api --paginate
     return { stdout: "https://github.com/steponeerror/ip-radar/issues/11\n" };
   };
   const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real", exec, rosterRows: null };

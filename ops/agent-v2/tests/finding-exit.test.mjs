@@ -124,7 +124,7 @@ test("runFindingExits:OPS_GH_REPO 透传落 gh --repo argv(#348 仓址定向)", 
   const seen = [];
   try {
     const execSpy = async (bin, argv) => { seen.push([bin, argv]);
-      return argv?.[0] === "issue" && argv?.[1] === "list" ? { stdout: "[]", stderr: "" } : { stdout: "", stderr: "" }; }; // #1522:非 dry-run 先查全量清单(空仓=照开)
+      return argv?.[0] === "api" ? { stdout: "[]", stderr: "" } : { stdout: "", stderr: "" }; }; // #1547:非 dry-run 先查全量清单(gh api --paginate,空仓=照开)
     await runFindingExits({ roundId: "2026-06-01-0400-health", dir,
       env: { OPS_SWEEP_DRY_RUN: "0", OPS_GH_REPO: "steponeerror/ip-radar" }, exec: execSpy,
       sweepD: { anchors: [], results: [goodRow()], n_fail: 1 } });
@@ -174,7 +174,7 @@ test("runFindingExits:emit 守卫——出口工件已 emitted 时重入不重�
 // ⑦ #1522:GitHub 侧查重(全量含已关,enqueue #958 同法;标题逐字精确匹配)
 const titleOf = (roundId, n) => `[anchor-sweep] ${n} finding(${roundId})`;
 const listExec = (issues) => async (bin, argv) => {
-  if (bin === "gh" && argv?.[1] === "list") return { stdout: JSON.stringify(issues), stderr: "" };
+  if (bin === "gh" && argv?.[0] === "api") return { stdout: JSON.stringify(issues), stderr: "" }; // #1547:gh api --paginate,单页(最常见)整串 JSON
   if (bin === "gh" && argv?.[1] === "create") return { stdout: "https://github.com/x/y/issues/99\n", stderr: "" };
   return { stdout: "", stderr: "" };
 };
@@ -195,8 +195,8 @@ test("#1522:同轮同 finding 已有已关票(CLOSED)→ 不外发、skip 留痕
     assert.match(rec.reason ?? "", /exists_issue/);
     assert.equal(rec.dedupe.status, "hit");
     assert.equal(rec.dedupe.issue_number, 1217);
-    assert.equal(spawned.length, 1, "零 spawn 直接钉住:只 spawn 了那一次 gh issue list(#1522 回修 P2)");
-    assert.deepEqual(spawned[0], ["gh", "list"]);
+    assert.equal(spawned.length, 1, "零 spawn 直接钉住:只 spawn 了那一次 gh api 清单(#1522 回修 P2;#1547 分页面)");
+    assert.deepEqual(spawned[0], ["gh", "api"]);
     const art = JSON.parse(fs.readFileSync(path.join(dir, "08-anchor-sweep-exits.json"), "utf8"));
     assert.equal(art.phase, "skip");
     assert.equal(art.gh_issue.skip_reason, "exists:1217(CLOSED)", "工件每条带 skip_reason(#1522 留痕)");
@@ -216,19 +216,44 @@ test("#1522:标题只差一个字 → 精确匹配不命中,照常外发", async
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("#1522:清单回满 500 条且不含本标题 → no_hit 但 truncated=true 留痕(#1522 回修 P1 截断哨兵)", async () => {
+test("#1547:分页三页共 250 张、目标标题在第一页 → 命中(改前 --limit 500 单次面之外的分页语义)", async () => {
+  const dir = mkDir();
+  try {
+    // 桩 gh api --paginate:stdout = 三页 JSON 数组逐段拼接(gh 多页输出的真实形状)
+    const hit = { number: 42, title: titleOf("2026-06-01-0400-health", 1), url: "u", state: "CLOSED" };
+    const page1 = [hit, ...Array.from({ length: 49 }, (_, i) => ({ number: 100 + i, title: `旧票-a-${i}`, url: "u", state: "CLOSED" }))];
+    const page2 = Array.from({ length: 100 }, (_, i) => ({ number: 200 + i, title: `旧票-b-${i}`, url: "u", state: "CLOSED" }));
+    const page3 = Array.from({ length: 100 }, (_, i) => ({ number: 300 + i, title: `旧票-c-${i}`, url: "u", state: "CLOSED" }));
+    const concat = (pages) => pages.map((p) => JSON.stringify(p)).join("");
+    const rec = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: { OPS_SWEEP_DRY_RUN: "0" },
+      exec: async (bin, argv) => { if (bin === "gh" && argv?.[0] === "api") return { stdout: concat([page1, page2, page3]), stderr: "" };
+        if (bin === "gh" && argv?.[0] === "issue") return { stdout: "https://github.com/x/y/issues/99\n", stderr: "" };
+        return { stdout: "", stderr: "" }; },
+      sweepD: sweep1 });
+    assert.equal(rec.gh_issue.status, "skip", "目标标题在第一页,分页拼接后命中已关票=skip 不重发");
+    assert.equal(rec.dedupe.status, "hit");
+    assert.equal(rec.dedupe.issue_number, 42);
+    assert.equal(rec.dedupe.truncated, undefined, "三页未到 50 页上限=不截断");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1547:分页到 50 页上限且不含本标题 → no_hit 但 truncated=true 留痕(#1522/#1543 截断哨兵保留)", async () => {
   const dir = mkDir();
   const warns = [];
   const origWarn = console.warn;
   console.warn = (...a) => warns.push(a.join(" "));
   try {
-    const full500 = Array.from({ length: 500 }, (_, i) => ({ number: i + 1, title: `旧票-${i}`, url: "u", state: "CLOSED" }));
+    const page = Array.from({ length: 100 }, (_, i) => ({ number: i + 1, title: `旧票-${i}`, url: "u", state: "CLOSED" }));
+    const concat = Array.from({ length: 50 }, () => JSON.stringify(page)).join(""); // 50 页到上限
     const rec = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: { OPS_SWEEP_DRY_RUN: "0" },
-      exec: listExec(full500), sweepD: sweep1 });
-    assert.equal(rec.gh_issue.status, "created", "清单满页不拦外发(更早票查不到只留痕,不猜)");
+      exec: async (bin, argv) => { if (bin === "gh" && argv?.[0] === "api") return { stdout: concat, stderr: "" };
+        if (bin === "gh" && argv?.[0] === "issue") return { stdout: "https://github.com/x/y/issues/99\n", stderr: "" };
+        return { stdout: "", stderr: "" }; },
+      sweepD: sweep1 });
+    assert.equal(rec.gh_issue.status, "created", "清单到上限不拦外发(更早票查不到只留痕,不猜)");
     assert.equal(rec.dedupe.status, "no_hit");
-    assert.equal(rec.dedupe.truncated, true, "回满 500 条=截断留痕,不当全量(无证据即无话)");
-    assert.ok(warns.some((w) => w.includes("截到最近 500 张")), "截断打一行 WARNING 不静默");
+    assert.equal(rec.dedupe.truncated, true, "分页到 50 页上限=截断留痕,不当全量(无证据即无话)");
+    assert.ok(warns.some((w) => w.includes("分页到上限仍未取全")), "截断打一行 WARNING 不静默");
   } finally { console.warn = origWarn; fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -239,7 +264,7 @@ test("#1522:gh 清单取数失败 → fail-open 照常外发 + WARNING 留痕", 
   console.warn = (...a) => warns.push(a.join(" "));
   try {
     const rec = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: { OPS_SWEEP_DRY_RUN: "0" },
-      exec: async (bin, argv) => { if (bin === "gh" && argv?.[1] === "list") { const e = new Error("boom"); e.code = 1; e.stderr = "rate limit"; throw e; }
+      exec: async (bin, argv) => { if (bin === "gh" && argv?.[0] === "api") { const e = new Error("boom"); e.code = 1; e.stderr = "rate limit"; throw e; }
         return { stdout: "https://github.com/x/y/issues/7\n", stderr: "" }; },
       sweepD: sweep1 });
     assert.equal(rec.gh_issue.status, "created", "查重败不丢外发(fail-open)");
