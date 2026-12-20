@@ -207,6 +207,9 @@ export function discoverConversion({ scan, shortlist, d4, budget } = {}) {
     needs_file_missing: typeof scan?.needs_file === "string" && scan.needs_file.startsWith("missing") ? scan.needs_file : null,
     // #584:已接源目录缺(d1-scan.json sources_dir 留痕,SCAN 步同 #528 needs_file 形;叫法 2026-11-28 返工评审建议 1 统一「已接源目录」)
     sources_dir_missing: typeof scan?.sources_dir === "string" && scan.sources_dir.startsWith("missing") ? scan.sources_dir : null,
+    // #1632:NO-SEARCH 轮家族标记(d2-shortlist.json degraded 前缀=search_unavailable,即该轮
+    // 搜索全败在案、短路跳过 SHORTLIST 模型调用;false 不出键=字段集稳定律,非短路轮逐字节不变)
+    ...(typeof shortlist?.degraded === "string" && shortlist.degraded.startsWith("search_unavailable") ? { search_unavailable: true } : {}),
   };
 }
 
@@ -223,7 +226,8 @@ export function discoverConversionLine(r) {
     : `搜 ${c.search} 次,读 ${c.reads} 页,候选 ${c.candidates} 条,入队 ${c.enqueued} 条`;
   const miss = c.needs_file_missing ? `;⚠ NEEDS.md 读不到(${missingFacePath(c.needs_file_missing)})` : "";
   const regMiss = c.sources_dir_missing ? `;⚠ 已接源目录读不到(${missingFacePath(c.sources_dir_missing)})` : ""; // #584
-  return `${head}${miss}${regMiss}`;
+  const noSearch = c.search_unavailable ? ";搜索全败(NO-SEARCH,跳过 shortlist 模型调用)" : ""; // #1632
+  return `${head}${miss}${regMiss}${noSearch}`;
 }
 
 // #563:发现轮候选节(读清单件 candidates.json 直传面;#528/#563 所有者筛选用)。
