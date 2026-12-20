@@ -2,7 +2,7 @@
 
 本文件由 `scripts/generate_third_party_notices.py` 生成(**勿手改**;改动锁文件 /
 constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
-重新生成的结果比对)。三面合计 471 + 298 + 71 个第三方包(去重后的包名×版本;
+重新生成的结果比对)。三面合计 471 + 297 + 71 个第三方包(去重后的包名×版本;
 frontend/ops 面含 devDependencies,backend 面只列 constraints.txt 的钉版(生产
 镜像安装集的冻版;个别钉版如 cabby 不在 requirements 闭包内,随钉版列出),
 口径不对称是有意的——backend 清单对应生产镜像分发面)。经盘点
@@ -780,8 +780,7 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | typed-array-length | 1.0.8 | MIT |
 | uhyphen | 0.2.0 | ISC |
 | unbox-primitive | 1.1.0 | MIT |
-| undici | 7.30.1 | MIT |
-| undici | 8.13.1 | MIT |
+| undici | 8.14.1 | MIT |
 | undici-types | 8.9.0 | MIT |
 | unpdf | 1.9.1 | MIT |
 | unpipe | 1.0.0 | MIT |
@@ -845,7 +844,7 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | orderedmultidict | 1.0.2 | Unlicense |
 | orjson | 3.11.9 | MPL-2.0 AND (Apache-2.0 OR MIT) |
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause |
-| psutil | 6.1.0 | BSD-3-Clause |
+| psutil | 7.2.2 | BSD-3-Clause |
 | pwdlib | 0.3.0 | MIT License |
 | pycparser | 3.12 | BSD-3-Clause |
 | pydantic | 2.14.4 | MIT |
