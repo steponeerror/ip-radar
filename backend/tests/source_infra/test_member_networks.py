@@ -161,7 +161,6 @@ def test_member_networks_matches_sampling_face(tmp_path: Path):
 import json as _json
 
 from ipdb._sources import abuseipdb as _abuseipdb_mod
-from ipdb._sources import echelon as _echelon_mod
 from ipdb._sources.abuseipdb import AbuseIPDBSource
 from ipdb._sources.blocklist_de import BlocklistDeSource
 from ipdb._sources.cn_isp import ChineseISPSource
@@ -249,7 +248,7 @@ def test_t4_echelon_member_networks_matches_rebuild(
     src._path.mkdir(parents=True)
     (src._path / "port-scan.txt").write_text("1.2.3.4\n")
     (src._path / "tls.txt").write_text("1.2.3.4\n")
-    captured = _spy_commit(monkeypatch, _echelon_mod)
+    captured = _spy_commit(monkeypatch)
     assert src.rebuild() == 1
     rebuilt = sorted(net for net, _ev in captured)
     assert sorted(set(src.member_networks())) == rebuilt == ["1.2.3.4/32"]
@@ -268,11 +267,13 @@ def test_t4_firehol_member_networks_matches_rebuild(
         "5.6.7.8\n1.2.3.0/24\n")
     captured = _spy_commit(monkeypatch)
     assert src.rebuild() == 2
-    rebuilt = sorted(str(net) for net, _ev in captured)
-    # 流式列表(proxies)直吐 + 非流式 acc 合并;成员面含跨列表重复行,
-    # 去重后 == 提交键
-    assert sorted(set(src.member_networks())) == rebuilt == [
-        "1.2.3.0/24", "5.6.7.8/32"]
+    # 回修 P2-4:列表相等真钉顺序——流式列表(proxies)行级直吐先落、
+    # 非流式 acc 合并的 1.2.3.0/24 在工厂收尾才吐(先物化后流式是
+    # 正确性要求,顺序证据不只靠字节级门)
+    rebuilt = [str(net) for net, _ev in captured]
+    assert rebuilt == ["5.6.7.8/32", "1.2.3.0/24"]
+    # 成员面含跨列表重复行,去重后 == 提交键
+    assert sorted(set(src.member_networks())) == sorted(set(rebuilt))
     by_net = {str(net): evs for net, evs in captured}
     assert sorted(by_net["5.6.7.8/32"][0]["tags"]) == ["firehol_proxies"]
     tags_12 = sorted(e["tags"] for e in by_net["1.2.3.0/24"])

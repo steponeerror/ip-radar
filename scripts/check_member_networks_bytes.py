@@ -6,22 +6,23 @@
 凡 rebuild 仍落在两个基类上的登记源都要过「旧代码重建 vs 新代码重建」
 对拍。对拍物 = 提交期 spy(audit_same_start.py 同款思路:拦
 commit_dual_family,不建 staging、不写 ptr/sidecar,零写)截获的 records
-序列与返回值 n(cov 未单独入 payload——两车道 cov 可由 records 推出,
-review-1708 P1-A 措辞订正),sha256 摘要比对;过不了门的源不许收
+序列与返回值 n(cov 折叠进摘要——Auto 哨兵 repr 带地址,折叠成稳定名
+「Auto」后写入 sha256,#1672 起),sha256 摘要比对;过不了门的源不许收
 (#1506 §9)。
 
-门范围(「28 源」的口径,review-1708 P2-1):登记且启用的源里
+门范围(缺省 =「28 源」,review-1708 P2-1):登记且启用的源里
 `type(s).rebuild` 仍是 `IpListSource.rebuild` / `CsvSource.rebuild`
 两者的全部(20 行路径 + 8 CSV 行路径,名单见运行时 scope 行)。
-不在门内的:`rebuild` 自写的源(T4/#1672 范围);honyport 与
-infra_services 虽覆写 `rebuild` 但经 `super().rebuild()` 转调基类实现,
-按 type 过滤被排除(honyport 的 rebuild 在转调前先设 _techniques 等
-前置,直接调 member_networks() 会跳过——T4 接线时注意);运行时会
-打印「因覆写被排除」的启用源清单。
+`--scope t4` 显式指定 #1672 的 13 源清单(8 个自写 rebuild 源 +
+honyport / infra_services 两个转调基类的源 + 3 个无提交面源
+caida_asorg / insightflare_asn_blocklist / vps_providers——后三者
+rebuild 不经 commit,spy 不触发,只比 n);`--sources a,b,c` 逐名字
+指定。运行时也会打印「因覆写被排除」的启用源清单。
 
 用法:
     python scripts/check_member_networks_bytes.py --data DIR \
-        --old-backend /path/master/backend [--new-backend 本树backend]
+        --old-backend /path/master/backend [--new-backend 本树backend] \
+        [--scope t4 | --sources a,b,c]
 父进程跑在新树(枚举登记源、派子进程),子进程 --child 在指定树内
 重建单源并吐一行 JSON。退出码:0 = 全源一致;1 = 有源不一致/抛错;
 2 = 配置错误(数据目录不存在/两树同路径/子进程 import 到的 ipdb 不在
@@ -51,7 +52,7 @@ def _child(backend: Path, data_dir: Path, name: str) -> int:
     """在指定树内重建单源,stdout 吐一行 JSON(供父进程比对)。
 
     #1672 起摘要比对流式递增(T4 抽面含 firehol 3.2M / ipinfo_lite
-    1.5M 级记录流,逐条 hash,不攒全量 records 在内存)。"""
+    4.6M 级记录流,逐条 hash,不攒全量 records 在内存)。"""
     os.environ["IP_RADAR_DATA_DIR"] = str(data_dir)
     os.environ["IP_RADAR_POOL_CHILD"] = "1"
     os.environ.setdefault("PYTHONHASHSEED", "0")
@@ -111,7 +112,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--new-backend", type=Path, default=_default_new_backend())
     ap.add_argument("--child", action="store_true")
     ap.add_argument("--source")
+    ap.add_argument("--scope", choices=["t4"],
+                    help="显式源清单:t4 = #1672 的 13 个自写 rebuild 源")
+    ap.add_argument("--sources",
+                    help="逗号分隔的显式源名清单(与 --scope 互斥)")
     args = ap.parse_args(argv)
+
+    if args.scope and args.sources:
+        ap.error("--scope 与 --sources 互斥")
 
     if args.child:
         return _child(args.new_backend, Path(args.data), args.source or "")
@@ -137,11 +145,35 @@ def main(argv: list[str] | None = None) -> int:
     import ipdb._registry as reg
 
     base_rebuilds = {IpListSource.rebuild, CsvSource.rebuild}
-    names = [s.name for s in reg.sources()
-             if reg.is_enabled(s.name)
-             and type(s).rebuild in base_rebuilds]
-    print(f"gate scope: {len(names)} base-rebuild sources: "
-          f"{','.join(names)}")
+    registered = {s.name: s for s in reg.sources()
+                  if reg.is_enabled(s.name)}
+    if args.scope == "t4":
+        # #1672 回修 P1-2:13 源对拍由本脚本自己跑(8 自写 rebuild +
+        # 2 转调基类 + 3 无提交面),不再依赖未入库的手工 --child 循环
+        names = ["abuseipdb", "blocklist_de", "caida_asorg", "cn_isp",
+                 "echelon", "firehol", "honyport",
+                 "infra_services", "insightflare_asn_blocklist",
+                 "ipinfo_lite", "spamhaus", "tor_exits", "vps_providers"]
+        missing = [n for n in names if n not in registered]
+        if missing:
+            print(f"error: t4 scope 源未登记/未启用: {','.join(missing)}",
+                  file=sys.stderr)
+            return 2
+        print(f"gate scope: t4 (13 hand-written-rebuild sources)")
+    elif args.sources:
+        names = [n.strip() for n in args.sources.split(",") if n.strip()]
+        missing = [n for n in names if n not in registered]
+        if missing:
+            print(f"error: 显式源未登记/未启用: {','.join(missing)}",
+                  file=sys.stderr)
+            return 2
+        print(f"gate scope: explicit --sources ({len(names)}): "
+              f"{','.join(names)}")
+    else:
+        names = [n for n, s in registered.items()
+                 if type(s).rebuild in base_rebuilds]
+        print(f"gate scope: {len(names)} base-rebuild sources: "
+              f"{','.join(names)}")
     excluded = [s.name for s in reg.sources()
                 if reg.is_enabled(s.name)
                 and type(s).rebuild not in base_rebuilds]
