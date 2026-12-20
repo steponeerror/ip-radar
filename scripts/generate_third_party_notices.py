@@ -16,7 +16,8 @@
    copyleft」声明范围内。
 2. 生成(写文件)要求钉版全在当前环境(本地 venv 齐 71 个),输出与环境无关;
    校验(--check / check_third_party_notices.py)放宽:环境缺某钉版(如 CI 没有
-   cabby)时该行只核名与版本,许可串以入库件为准,其余照常逐字节比对。
+   cabby),或同名包版本与钉版不符(#1659)时,该行只核名与版本,许可串以
+   入库件为准,其余照常逐字节比对。
 
 用法:
   python scripts/generate_third_party_notices.py            # 写 doc/THIRD-PARTY-NOTICES.md
@@ -106,16 +107,19 @@ def _backend_constraints() -> list[tuple[str, str]]:
     return pins
 
 
-def _backend_packages(require_full_env: bool) -> list[tuple[str, str, str]]:
+def _backend_packages(
+    require_full_env: bool, relaxed_out: list[str] | None = None
+) -> list[tuple[str, str, str]]:
     """backend 面行:constraints 钉版 × 当前环境许可元数据。
 
     require_full_env=True(生成写文件):钉版必须全在环境,否则拒绝——
     保证输出字节只由 constraints 与钉版元数据决定。
     require_full_env=False(闸校验):环境缺的钉版,或环境装了同名包但版本
-    与钉版不符(#1659:GitHub runner 系统 Python 预装 packaging/urllib3 等
-    同名包,版本与 constraints 钉版不符曾让闸在 frontend job 上假红),
+    与钉版不符(#1659:本地 venv 装 packaging 24.2 模拟同名包版本不符的假红;修前证红 rc=1、修后 rc=0;
+    runner 实际预装版本以 #1686 首次 CI 为准),
     许可串一律置 None,由闸按「名+版本必核(版本取钉版)、许可以入库件为准」
-    处理——闸不依赖环境装的是哪一版。
+    处理——闸不依赖环境装的是哪一版。放宽发生的包名经 relaxed_out 带出,
+    供 --check 尾行打印,让跑的人知道这次许可串验得弱。
     """
     by_name = {
         d.metadata["Name"].lower(): d for d in importlib_metadata.distributions()
@@ -130,6 +134,8 @@ def _backend_packages(require_full_env: bool) -> list[tuple[str, str, str]]:
                     f"constraints 钉版 {name}=={pinned} 不在当前环境,拒绝生成"
                     "(生成请用装齐 backend 依赖的解释器跑;CI 校验走 --check,缺钉版按放宽口径)"
                 )
+            if relaxed_out is not None:
+                relaxed_out.append(name)
             rows.append((name, pinned, None))
             continue
         if dist.version != pinned:
@@ -137,8 +143,10 @@ def _backend_packages(require_full_env: bool) -> list[tuple[str, str, str]]:
                 sys.exit(
                     f"constraints 钉版 {name}=={pinned} 与环境实际版本 {dist.version} 不一致,拒绝生成"
                 )
-            # 闸校验(#1659):环境同名包版本与钉版不符(如 runner 预装包)按
-            # 缺钉版同口径放宽——版本取钉版,许可串以入库件为准。
+            # 闸校验(#1659):环境同名包版本与钉版不符按缺钉版同口径放宽——
+            # 版本取钉版,许可串以入库件为准。
+            if relaxed_out is not None:
+                relaxed_out.append(name)
             rows.append((name, pinned, None))
             continue
         license_ = _python_license(dist)
@@ -317,7 +325,14 @@ def main() -> None:
         print("THIRD-PARTY-NOTICES gate: ok(环境齐全,整件逐字节一致)")
         return
     check_committed(OUTPUT.read_text(encoding="utf-8"))
-    print("THIRD-PARTY-NOTICES gate: ok(分段比对通过;环境缺的钉版行按放宽口径只打名+版本)")
+    relaxed: list[str] = []
+    _backend_packages(require_full_env=False, relaxed_out=relaxed)
+    detail = (
+        "环境齐全"
+        if not relaxed
+        else f"{len(relaxed)} 行按放宽口径只打名+版本(许可串以入库件为准): {', '.join(sorted(relaxed))}"
+    )
+    print(f"THIRD-PARTY-NOTICES gate: ok(分段比对通过;{detail})")
 
 
 if __name__ == "__main__":

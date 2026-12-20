@@ -182,7 +182,7 @@ def test_gate_reds_on_missing_committed_file(tmp_path, monkeypatch):
 
 
 class _FakePinnedDist:
-    """模拟 runner 系统 Python 预装的同名包(版本与 constraints 钉版不符)。"""
+    """模拟环境预装的同名包(版本与 constraints 钉版不符)。"""
 
     class _MD(dict):
         def get_all(self, key, default=None):
@@ -195,9 +195,7 @@ class _FakePinnedDist:
 
 def test_backend_check_tolerates_prewinstalled_version_mismatch(monkeypatch):
     """#1659:闸校验(require_full_env=False)下,环境同名包版本与钉版不符
-    (GitHub runner 系统 Python 预装 packaging/urllib3 等)不再拒生成,
-    按缺钉版同口径放宽:版本取钉版、许可串以入库件为准(None)。"""
-    import importlib.metadata as importlib_metadata
+    不再拒生成,按缺钉版同口径放宽:版本取钉版、许可串以入库件为准(None)。"""
 
     pins = dict(gen._backend_constraints())
     pinned = pins["packaging"]
