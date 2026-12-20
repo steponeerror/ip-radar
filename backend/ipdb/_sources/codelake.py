@@ -12,7 +12,8 @@ use" / "No key, no quota, no catch. The feeds are published as a defensive
 resource for the ecosystem — use them in commercial and non-commercial
 systems alike. Attribution to codelake Research is appreciated but not
 required." — attribution NOT required, so this source does NOT join
-CSV_ATTRIBUTION / the detail-layer license line (same call as phishdestroy
+CSV_ATTRIBUTION (no attribution required; the detail-layer data-license row
+still shows its ``data_license`` — review-1646 P3) (same call as phishdestroy
 in this wave); the manual appendix row carries the acknowledgment.
 
 File shape: a 2-line ``#`` header — the second line carries a ``regenerated``

@@ -18,7 +18,9 @@ from .._evidence import Evidence
 
 class MisakaioChnroutes2Source(IpListSource):
     name = "misakaio_chnroutes2"
-    # #1622 数据许可声明(上游仓无数据许可声明入档(#1622 待所有者补证))
+    # #1622 数据许可声明(doc/NEEDS.md「carrier / is_isp 出中国段」行的
+    # CC-BY-SA 版本自相矛盾注记:两说并存无从取一,保留 unknown,
+    # 待所有者人裁(#1622 补证单))
     data_license = "unknown"
     attribution = {"name": "misakaio/chnroutes2", "url": "https://github.com/misakaio/chnroutes2"}
     category = "geo_asn"

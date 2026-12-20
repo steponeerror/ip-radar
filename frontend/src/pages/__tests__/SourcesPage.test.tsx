@@ -1304,7 +1304,7 @@ describe("SourcesPage detail layer data-license row (#1622)", () => {
     // 详情面板按组序渲染,不按 openDetail 调用序 → 按集合断言
     expect(cells.map((c) => c.textContent).sort()).toEqual([
       "CC-BY-4.0",
-      "not stated (pending verification)",
+      "pending verification (no license on record)",
     ]);
   });
 });

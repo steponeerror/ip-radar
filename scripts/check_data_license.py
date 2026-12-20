@@ -54,7 +54,12 @@ def _literal_str(node: ast.AST):
 
 
 def source_classes(path: Path):
-    """yield (class_name, {attr: value_node});识别 = 类体里有 name 赋值。"""
+    """yield (class_name, {attr: value_node});识别 = 类体里有 name 赋值。
+
+    同谓词差异(review-1646 P3):静态腿要求 name 与 fields 都写在类体
+    里(继承来的不算);运行时 _discover_sources 用 hasattr(继承也算)。
+    继承 fields 的子类会绕过这里的闭集校验——现仓无此类,若将来出现
+    要么把声明提到基类、要么在此加显式豁免。"""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if not isinstance(node, ast.ClassDef):

@@ -9,7 +9,8 @@ its upstream (``source`` / ``source_url`` columns). Repo license: MIT
 (GitHub license API ``spdx_id: MIT``; README verbatim: "MIT. See LICENSE.
 Each indicator names its source in ``iocs/indicators.csv``. Use them in
 your own products and feeds.") — attribution NOT required, so this source
-does NOT join CSV_ATTRIBUTION / the detail-layer license line; the manual
+does NOT join CSV_ATTRIBUTION (no attribution required; the detail-layer
+data-license row still shows its ``data_license`` — review-1646 P3); the manual
 appendix row carries the acknowledgment.
 
 File shape: one header line (``type,value,confidence,context,actor,source,

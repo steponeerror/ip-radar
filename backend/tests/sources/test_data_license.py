@@ -47,11 +47,11 @@ def test_every_real_source_declares_data_license_and_attribution():
     assert not missing, "漏登源:\n" + "\n".join(missing)
 
 
-def test_data_license_values_are_strings_with_evidence_marker():
+def test_data_license_and_attribution_text_are_strings():
     """取值闭集校验归静态闸;这里只钉「值是字面量、可被 /api/sources 透出」。
 
-    attribution.text(逐字署名串)出现时必须也是 str——导出器/STIX 面
-    直接读它,非字符串会在消费点炸。"""
+    attribution.text(逐字署名串)出现时必须也是 str——非字符串会在
+    消费点炸。"""
     for _stem, cls in _real_source_classes():
         assert isinstance(getattr(cls, "data_license"), str), cls.__name__
         attr = getattr(cls, "attribution", None)
