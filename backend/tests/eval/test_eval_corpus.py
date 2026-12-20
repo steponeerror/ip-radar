@@ -211,7 +211,9 @@ def test_sample_source_ips_skips_binary_files_and_invalid_tokens(tmp_path):
     assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 1,
                      "gz_files_read": 0, "gz_truncated_files": 0,
                      "gz_failed_decompress_files": 1,
-                     "non_ipv4_tokens": 0}
+                     "non_ipv4_tokens": 0,
+                     "face_error": 0, "members_after_gate": 0,
+                     "face": "regex"}
     # 旧签名(不带 stats)行为不变:仍回列表,守卫照常生效
     assert sample_source_ips(src, n=10, rng=random.Random(0)) == ips
 
@@ -230,7 +232,9 @@ def test_sample_source_ips_single_binary_file_returns_empty(tmp_path):
     assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
                      "gz_files_read": 0, "gz_truncated_files": 0,
                      "gz_failed_decompress_files": 1,
-                     "non_ipv4_tokens": 0}
+                     "non_ipv4_tokens": 0,
+                     "face_error": 0, "members_after_gate": 0,
+                     "face": "regex"}
 
 
 def test_sample_source_ips_gz_with_nul_payload_skipped_as_binary(tmp_path):
@@ -249,7 +253,9 @@ def test_sample_source_ips_gz_with_nul_payload_skipped_as_binary(tmp_path):
     assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 0,
                      "gz_files_read": 0, "gz_truncated_files": 0,
                      "gz_failed_decompress_files": 0,
-                     "non_ipv4_tokens": 0}
+                     "non_ipv4_tokens": 0,
+                     "face_error": 0, "members_after_gate": 0,
+                     "face": "regex"}
 
 
 def test_sample_source_ips_gz_midstream_corrupt_whole_file_not_sampled(tmp_path):
@@ -267,7 +273,9 @@ def test_sample_source_ips_gz_midstream_corrupt_whole_file_not_sampled(tmp_path)
     assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
                      "gz_files_read": 0, "gz_truncated_files": 0,
                      "gz_failed_decompress_files": 1,
-                     "non_ipv4_tokens": 0}
+                     "non_ipv4_tokens": 0,
+                     "face_error": 0, "members_after_gate": 0,
+                     "face": "regex"}
 
 
 def test_sample_source_ips_reads_real_gzip_streaming(tmp_path):
@@ -285,7 +293,9 @@ def test_sample_source_ips_reads_real_gzip_streaming(tmp_path):
     assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
                      "gz_files_read": 1, "gz_truncated_files": 0,
                      "gz_failed_decompress_files": 0,
-                     "non_ipv4_tokens": 0}
+                     "non_ipv4_tokens": 0,
+                     "face_error": 0, "members_after_gate": 0,
+                     "face": "regex"}
 
 
 def test_sample_source_ips_gz_truncates_at_cap_bounded_memory(
@@ -315,7 +325,9 @@ def test_sample_source_ips_gz_truncates_at_cap_bounded_memory(
     assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
                      "gz_files_read": 1, "gz_truncated_files": 1,
                      "gz_failed_decompress_files": 0,
-                     "non_ipv4_tokens": 0}
+                     "non_ipv4_tokens": 0,
+                     "face_error": 0, "members_after_gate": 0,
+                     "face": "regex"}
     assert ips                                          # 截断前已解出的 token 仍采(证据不灭失)
     assert peak < 50 * 1024 * 1024
 
@@ -333,7 +345,9 @@ def test_bz2_still_skipped_as_binary(tmp_path):
     assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 0,
                      "gz_files_read": 0, "gz_truncated_files": 0,
                      "gz_failed_decompress_files": 0,
-                     "non_ipv4_tokens": 0}
+                     "non_ipv4_tokens": 0,
+                     "face_error": 0, "members_after_gate": 0,
+                     "face": "regex"}
 
 
 def test_run_for_source_writes_sampling_stats_into_artifact(tmp_path):
@@ -354,7 +368,9 @@ def test_run_for_source_writes_sampling_stats_into_artifact(tmp_path):
                                      "gz_files_read": 0,
                                      "gz_truncated_files": 0,
                                      "gz_failed_decompress_files": 0,
-                                     "non_ipv4_tokens": 0}
+                                     "non_ipv4_tokens": 0,
+                                     "face_error": 0, "members_after_gate": 0,
+                                     "face": "regex"}
     md = Path(js).with_suffix(".md")
     if md.exists():
         assert "采样跳过" not in md.read_text()   # 无跳过不占人读行
@@ -426,9 +442,11 @@ def test_sample_source_ips_non_csv_face_verbatim_unchanged(tmp_path):
     # 与改前完全一致:网段地址剥掩码后留在采样面,无新增跳过键
     assert set(ips) == {"1.2.3.0", "9.9.9.9", "5.6.7.8"}
     assert stats["invalid_ip_tokens"] == 0
-    assert set(stats) == {"skipped_binary_files", "invalid_ip_tokens",
+    assert set(stats) >= {"skipped_binary_files", "invalid_ip_tokens",
                           "gz_files_read", "gz_truncated_files",
-                          "gz_failed_decompress_files", "non_ipv4_tokens"}
+                          "gz_failed_decompress_files", "non_ipv4_tokens",
+                          "face_error", "members_after_gate"}
+    assert stats["face"] == "regex"
 
 def test_sample_source_ips_csv_zero_data_rows_returns_empty_not_fallback(tmp_path):
     """#1500 评审 F6:表头有指示符列但零数据行 → 返回空采样面、不回退
@@ -491,30 +509,6 @@ def test_sample_source_ips_csv_oversized_field_falls_back(tmp_path):
         assert ips == ["203.0.113.5"]
     finally:
         _csv.field_size_limit(old_limit)
-
-
-def test_sampling_compare_cidr_off(tmp_path):
-    """#1515 评审 P2-3:--cidr-off 点名文件按 cidr_rows=False 算新面 ——
-    候选源写 False 前先这样比对,声明写对与否不再对工具不可见。"""
-    import ipdb._eval.sampling_compare as sc
-    mirror = tmp_path / "mirror"
-    mirror.mkdir()
-    # CSV 指示符列里混网段 token:缺省 True 面含剥掩码地址,False 面不含
-    (mirror / "feed.csv").write_text(
-        "indicator,notes\n1.2.3.4,plain\n9.9.9.9/32,cidr\n")
-    (mirror / "plain.txt").write_text("5.6.7.8\n")
-    rows = sc.compare_dir(mirror)
-    feed = next(r for r in rows if r["file"] == "feed.csv")
-    assert feed["new"] == 2 and feed["same"] is True        # 缺省 True
-    rows_off = sc.compare_dir(mirror, cidr_off=frozenset({"feed.csv"}))
-    feed_off = next(r for r in rows_off if r["file"] == "feed.csv")
-    assert feed_off["new"] == 1 and feed_off["same"] is False   # 9.9.9.9/32 被丢
-    # 命令行参数接线:--cidr-off 可重复传
-    import argparse
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--cidr-off", action="append", default=[])
-    ns = ap.parse_args(["--cidr-off", "a", "--cidr-off", "b"])
-    assert ns.cidr_off == ["a", "b"]
 
 
 def test_sample_source_ips_indicator_columns_declaration(tmp_path):

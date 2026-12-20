@@ -24,11 +24,11 @@ blocklist_de 式聚合锚列表,活性判据 = 全量非空集)。
 """
 import logging
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 from ._base import DEFAULT_USER_AGENT, IpListSource, error_tail
 from ._download import download_file, CancelToken, CancelledError
-from ._lmdb import commit_dual_family
 from ._rebuild_tail import covered_counts
 from .._evidence import Evidence
 
@@ -250,51 +250,73 @@ class EchelonSource(IpListSource):
                 scratch.unlink(missing_ok=True)
             raise
 
+    def _member_rows(self) -> Iterator[tuple[str, str, str]]:
+        """行级成员流:(网段串, classification_type, 标签 slug)(#1672,
+        design-1506 §5.2):原 rebuild 读循环逐字抽出(ip_network → 噪声
+        闸),rebuild 消费它做优先级裁决与累积;member_networks 投影网段
+        串。噪声闸记账(gate.flush)挂在生成器 finally(同 #1670 基类
+        抽法)。"""
+        import ipaddress as _ipa
+        from ._rebuild_tail import InfraNoiseGate
+        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
+        try:
+            for slug in self._tags:
+                p = self._path / f"{slug}.txt"
+                if not p.exists():
+                    continue
+                cls = ECHELON_MAP.get(slug, "blacklist")
+                with open(p, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line or line.startswith("#"):
+                            continue
+                        try:
+                            parsed = _ipa.ip_network(line, strict=False)
+                        except (ValueError, _ipa.AddressValueError,
+                                _ipa.NetmaskValueError):
+                            continue
+                        # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
+                        if gate.blocks(parsed):
+                            continue
+                        yield str(parsed), cls, slug
+        finally:
+            gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
+
+    def member_networks(self) -> Iterator[str]:
+        """成员网段生成器(#1672,design-1506 §5.2):_member_rows 的
+        网段串投影(跨标签重复行按文件序重复出现);rebuild 与采样共用
+        同一份「谁是成员」事实。"""
+        for net_str, _cls, _slug in self._member_rows():
+            yield net_str
+
     def rebuild(self, progress=None) -> int:
         """重建 LMDB(唯一重建入口)。多标签累积(blocklist_de 模式):同
         CIDR 按优先级裁决 classification_type,全部认领标签名进
-        native_categories(_SLUGS 序)。"""
-        import ipaddress as _ipa
+        native_categories(_SLUGS 序)。
+
+        #1672:读循环收进 _member_rows()(经 member_networks 同一底);
+        本方法只剩优先级裁决、累积与提交。commit_dual_family 沿旧代码
+        在函数体内延迟 import(#1672:模块级绑定会逃过提交期 spy 与
+        单测 monkeypatch——字节级一致门实测 records=0 假象,2026-12-20)。"""
         from ._lmdb import commit_dual_family, raw_signature
-        from ._rebuild_tail import InfraNoiseGate
         if not self._path.exists():
             return 0
         # #675 返工必改 1:先读后提交(同 blocklist_de),签名在读循环
         # 之前预取,读窗口纳入守卫。
         raw_sig0 = raw_signature(self._path, self._data_files)
-        # 载入期基础设施过滤(语义与接线要求见 _rebuild_tail.InfraNoiseGate docstring;#567 覆写 rebuild 接线,今天显式 False,行为不变)。
-        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
 
         # cidr -> {"classification_type": ..., "native_categories": [...]}
         acc: dict[str, dict] = {}
-        for slug in self._tags:
-            p = self._path / f"{slug}.txt"
-            if not p.exists():
-                continue
-            cls = ECHELON_MAP.get(slug, "blacklist")
-            with open(p, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    try:
-                        parsed = _ipa.ip_network(line, strict=False)
-                    except (ValueError, _ipa.AddressValueError,
-                            _ipa.NetmaskValueError):
-                        continue
-                    net = str(parsed)
-                    # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
-                    if gate.blocks(parsed):
-                        continue
-                    if net in acc:
-                        cur = acc[net]
-                        if _PRIORITY[cls] < _PRIORITY[cur["classification_type"]]:
-                            cur["classification_type"] = cls
-                        if slug not in cur["native_categories"]:
-                            cur["native_categories"].append(slug)
-                    else:
-                        acc[net] = {"classification_type": cls,
-                                    "native_categories": [slug]}
+        for net, cls, slug in self._member_rows():
+            if net in acc:
+                cur = acc[net]
+                if _PRIORITY[cls] < _PRIORITY[cur["classification_type"]]:
+                    cur["classification_type"] = cls
+                if slug not in cur["native_categories"]:
+                    cur["native_categories"].append(slug)
+            else:
+                acc[net] = {"classification_type": cls,
+                            "native_categories": [slug]}
 
         records = [
             (cidr, [Evidence(
@@ -307,7 +329,6 @@ class EchelonSource(IpListSource):
         ]
 
         cov4, cov6 = covered_counts(acc)
-        gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
         return commit_dual_family(
             self, records, cov4=cov4, cov6=cov6, progress=progress,
             raw_sig0=raw_sig0)   # #675 返工必改 1:读前预取签名透传

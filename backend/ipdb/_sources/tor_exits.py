@@ -5,6 +5,8 @@
 """
 import ipaddress
 import re
+from collections.abc import Iterator
+
 from ._base import IpListSource
 
 
@@ -45,50 +47,69 @@ class TorExitSource(IpListSource):
                 ips.append(f"{m.group(1)},{ts}" if ts else m.group(1))
         return ips
 
+    def _member_rows(self) -> Iterator[tuple[str, str]]:
+        """行级成员流:(网段串, ts)(#1672,design-1506 §5.2):原 rebuild
+        读循环逐字抽出(剥 ts → 补 /32 → 噪声闸),rebuild 消费它装配
+        per-row Evidence;member_networks 投影网段串。噪声闸记账
+        (gate.flush)挂在生成器 finally(同 #1670 基类抽法)。"""
+        import ipaddress as _ipa
+        from ._rebuild_tail import InfraNoiseGate
+        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
+        try:
+            with open(self._path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    ip, _, ts = line.partition(",")
+                    try:
+                        net = _ipa.ip_network(
+                            f"{ip.strip()}/{'128' if ':' in ip else '32'}",
+                            strict=False)
+                    except (ValueError, _ipa.AddressValueError,
+                            _ipa.NetmaskValueError):
+                        continue
+                    # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
+                    if gate.blocks(net):
+                        continue
+                    yield str(net), ts.strip()
+        finally:
+            gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
+
+    def member_networks(self) -> Iterator[str]:
+        """成员网段生成器(#1672,design-1506 §5.2):_member_rows 的
+        网段串投影;rebuild 与采样共用同一份「谁是成员」事实。"""
+        for net_str, _ts in self._member_rows():
+            yield net_str
+
     def rebuild(self, progress=None) -> int:
         """重建 LMDB。覆写基类：文件行为 `ip[,ts]`（parse_raw 归一化产物），
-        ts → last_seen（per-row，基类单一 insert_data 不支持）。"""
-        import ipaddress as _ipa
+        ts → last_seen（per-row，基类单一 insert_data 不支持）。
+
+        #1672:读循环收进 _member_rows()(经 member_networks 同一底);
+        本方法只剩证据装配与提交。"""
         from ._lmdb import commit_dual_family, raw_signature
-        from ._rebuild_tail import InfraNoiseGate, covered_counts
+        from ._rebuild_tail import covered_counts
         from .._evidence import Evidence
         if not self._path.exists():
             return 0
         # #684:先整读进 records 再提交(#675 同款读窗口缺口),读循环
         # 之前预取签名经 raw_sig0 传下去。
         raw_sig0 = raw_signature(self._path, self._data_files)
-        # 载入期基础设施过滤(语义与接线要求见 _rebuild_tail.InfraNoiseGate docstring;#567 覆写 rebuild 接线,今天显式 False,行为不变)。
-        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         records = []
         covered = []
-        with open(self._path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                ip, _, ts = line.partition(",")
-                try:
-                    net = _ipa.ip_network(
-                        f"{ip.strip()}/{'128' if ':' in ip else '32'}",
-                        strict=False)
-                except (ValueError, _ipa.AddressValueError,
-                        _ipa.NetmaskValueError):
-                    continue
-                # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
-                if gate.blocks(net):
-                    continue
-                ev = Evidence(
-                    classification_type=self.classification_type,
-                    verdict=self.verdict,
-                    reliability=self.reliability,
-                    is_tor=True,
-                    native_types={"is_tor": "TOR"},
-                    last_seen=ts.strip() or None,   # 单时间源只写 last_seen(#523)
-                ).to_dict()
-                records.append((str(net), [ev]))
-                covered.append(str(net))
+        for net_str, ts in self._member_rows():
+            ev = Evidence(
+                classification_type=self.classification_type,
+                verdict=self.verdict,
+                reliability=self.reliability,
+                is_tor=True,
+                native_types={"is_tor": "TOR"},
+                last_seen=ts or None,   # 单时间源只写 last_seen(#523)
+            ).to_dict()
+            records.append((net_str, [ev]))
+            covered.append(net_str)
         cov4, cov6 = covered_counts(covered)
-        gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
         return commit_dual_family(
             self, records, cov4=cov4, cov6=cov6, progress=progress,
             raw_sig0=raw_sig0)   # #684:读前预取签名透传
