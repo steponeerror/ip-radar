@@ -11,7 +11,7 @@ import { normalizeRules, readInFlightItems, inFlightKeys, deepSeeds, RULE_PREDIC
 import { fullDedupKey } from "./ops-items.mjs"; // 全签同因面(P4 #166;步/门同源)
 import { parseItem } from "./ops-items.mjs"; // 条目树读回(单一解析语义)
 import { ARTIFACTS as A, DEEP_TRANSCRIPT_RE, DEEP_TRANSCRIPT_GLOB, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):门读面/inputs 声明禁手抄工件名(磁盘名字节冻结,位等价判例)
-import { scanEvidenceFace, spanMatcher, spanMatchDetail, transcriptFace, evidenceFace, transcriptPtrCall } from "./citation.mjs"; // #208 T2:证据面三形解析+span 逐字回引(G_SHORTLIST/G_MEASURE 消费);#319 建面,#562 步 2 起真轮同面(evidenceFace 唯一入口);#1129:G_SHORTLIST 改 spanMatchDetail 两阶段(raw→剥记号面)
+import { scanEvidenceFace, spanMatchDetail, transcriptFace, evidenceFace, transcriptPtrCall } from "./citation.mjs"; // #208 T2:证据面三形解析+span 逐字回引(G_SHORTLIST 经 spanMatchDetail 两阶段消费);#319 建面,#562 步 2 起真轮同面(evidenceFace 唯一入口);#1129:G_SHORTLIST 改 spanMatchDetail 两阶段(raw→剥记号面)
 import { okAccuser } from "./finding-exit.mjs"; // #1258:accusers 项形状(门/出口同源单点) // #208 T2:证据面三形解析+span 逐字回引(G_SHORTLIST/G_MEASURE 消费);#319 建面,#562 步 2 起真轮同面(evidenceFace 唯一入口)
 import { readJsonl as jsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonl 拷贝收一份,行为逐字节一致)
 import { SCAN_CHANNELS, SCAN_WEB_CHANNELS } from "./channels.mjs"; // 渠道闭集单源(#562 收尾三:原本文件两表手抄收一份;SOURCE_CHANNELS 粗类视图同源派生,见 channels.mjs)
@@ -441,7 +441,7 @@ export const GATES = {
     if (!d) return fail(`${A.DISCOVER_SHORTLIST} 不可解析`, inputs);
     if (!Array.isArray(d.candidates)) return fail("candidates 非数组", inputs);
     if (d.degraded !== undefined && typeof d.degraded !== "string") return fail("degraded 留痕非字符串", inputs);
-    const spanLedger = []; // #1129:每条 quote 的比对面账({raw,normalized,face_src},记进门 pass 行可审计)
+    const spanLedger = []; // #1129:每条 quote 的比对面账({name,raw,normalized,face_src},记进门 pass 行可审计)
     const FIELDS = ["name", "url", "source_channel", "quote", "evidence_ptr", "exclusivity_estimate", "notes"]; // 七键闭集(T3 同名面;门面独立校验不 import T3 私有律)
     for (const c of d.candidates) {
       if (!c || typeof c !== "object") return fail("候选非对象", inputs);
@@ -468,7 +468,7 @@ export const GATES = {
         const KIND_CN = { rewrite: "改写(含中段遗漏/拼接;剥记号面未救)", "ghost-url": "幽灵 URL", "partial-url": "半真 URL" };
         return fail(`候选 ${c.name}:quote 非证据面逐字 span(失败族=${KIND_CN[span.kind] ?? span.kind};指针 ${c.evidence_ptr};改写/幽灵 URL/半真 URL=门败——spec T2 三负例;#1129 两阶段比对)`, inputs);
       }
-      spanLedger.push({ raw: span.raw, normalized: span.normalized, face_src: c.evidence_ptr });
+      spanLedger.push({ name: c.name, raw: span.raw, normalized: span.normalized, face_src: c.evidence_ptr }); // 回修 P3:带候选名,审计不用按位置对
       // 渠道互证(#562 步 2 修批,评审必改 2):声明渠道须过闭集,且与证据面渠道同源——
       // web 三员候选=证据面在转录行(第四面),声明渠道须=转录行 tool(行里就有,零成本);
       // needs/registry=扫描三形。模型自报的 source_channel 从此不是自由标签

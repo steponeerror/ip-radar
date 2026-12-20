@@ -116,7 +116,7 @@ function rawSpanOk(quote, evidenceText) {
 }
 
 // spanMatcher(quote, evidenceText) → bool:quote 是否为证据面的合法回引(原始面,零规范化;
-// #1129 起原始面判定的唯一消费者= G_MEASURE;G_SHORTLIST 走 spanMatchDetail 两阶段)。
+// #1129 起生产面由 spanMatchDetail 的 raw 阶段经 rawSpanOk 消费;导出留给测试)。
 // 拒:幽灵 URL / 半真 URL(前缀子串、超集)/ 大小写或标点改写 / 非串或空 quote。
 export function spanMatcher(quote, evidenceText) {
   if (typeof quote !== "string" || quote.length === 0 || typeof evidenceText !== "string") return false;
@@ -132,8 +132,9 @@ export function spanMatcher(quote, evidenceText) {
 //   ⑤ 表格行首尾竖线与空列(||、| |)
 //   ⑥ 连续空白(含换行)折叠成单个空格
 // 依据:#1129 事实包 13 条历史坏 quote 逐条实测(facts-1129.md 末「订正 2026-12-20」节):
-// 固定集可救 5 条(terrarium/VARIoT/tn3w/open-anonymous-ip/CyberGreen);其余 8 条是模型
-// 中段遗漏/跨段拼接/撇号变体/真改写,任何记号集救不了——继续加宽就是模糊匹配,不做。
+// 固定集可救 5 条(terrarium/VARIoT/tn3w/open-anonymous-ip/CyberGreen);其余 8 条 = 5 条
+// 中段遗漏/拼接/撇号变体/真改写 + 2 条压平后保留列表连字符(" - ",行首规则不覆盖,加宽会碰
+// 散文连字符,未做)+ 1 条幽灵 URL——继续加宽就是模糊匹配,不做。
 export function stripFaceMarks(s) {
   if (typeof s !== "string") return s;
   let t = s
@@ -154,8 +155,9 @@ export function stripFaceMarks(s) {
 // URL token 逐条判:不在面且面内无前缀 URL=幽灵;不在面但面内某 URL 是其前缀=半真;
 // URL 全在场(或无 URL)而整段不中=改写(含中段遗漏/拼接/#1129 回放 8 条)。
 export function spanFailKind(quote, evidenceText) {
-  const toks = typeof quote === "string" ? (quote.match(URL_TOKEN_RE) ?? []) : [];
-  const faceUrls = typeof evidenceText === "string" ? (evidenceText.match(URL_TOKEN_RE) ?? []) : [];
+  if (typeof quote !== "string" || typeof evidenceText !== "string") return "rewrite"; // 非串守卫(回修 P2,与旧实现同形)
+  const toks = quote.match(URL_TOKEN_RE) ?? [];
+  const faceUrls = evidenceText.match(URL_TOKEN_RE) ?? [];
   for (const tok of toks) {
     if (!evidenceText.includes(tok)) {
       if (faceUrls.some((fu) => tok.startsWith(fu))) return "partial-url";

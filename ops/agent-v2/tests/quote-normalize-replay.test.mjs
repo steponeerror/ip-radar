@@ -2,7 +2,8 @@
 // 夹具 = 13 条历史坏 quote(2026-11-21~12-13 生产轮工件镜像 .eval-prod-data/ops/rounds 实测抽出,
 // 证据面只截含 quote 的那段,不整份入库;抽出脚本面与逐条定性见 docs 仓 facts-1129.md 末
 // 「订正 2026-12-20」节)。预期按实测写:固定记号集可救 5 条(terrarium/VARIoT/tn3w/
-// open-anonymous-ip/CyberGreen);其余 8 条是中段遗漏/拼接/撇号变体/真改写,剥记号救不了,
+// open-anonymous-ip/CyberGreen);其余 8 条 = 5 条中段遗漏/拼接/撇号变体/真改写 + 2 条压平后
+// 保留列表连字符(" - ",行首规则不覆盖,加宽会碰散文连字符,未做)+ 1 条幽灵 URL,剥记号救不了,
 // 必须仍判门败(宁少算,不加宽记号集)。变异证红:把 stripFaceMarks 改恒等 → 「rescued」断言全红
 // (spanMatcher 原始面断言证明获救只能来自剥记号层)。
 import test from "node:test";
@@ -11,7 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { stripFaceMarks, spanMatchDetail, spanMatcher } from "../../pipeline-core/pipeline/citation.mjs";
+import { stripFaceMarks, spanMatchDetail, spanMatcher, spanFailKind } from "../../pipeline-core/pipeline/citation.mjs";
 import { GATES } from "../../pipeline-core/pipeline/gates.mjs";
 import { classifyShortlistGateFail } from "../tasks/gate-fail-ledger.mjs";
 
@@ -95,6 +96,12 @@ test("#1129 G_SHORTLIST:面记号剥离的 quote 门过,pass 行带 {raw,normali
   assert.match(g.reason, /"raw":0/);
   assert.match(g.reason, /"normalized":1/);
   assert.match(g.reason, /"face_src":"NEEDS\.md:L14"/);
+  assert.match(g.reason, /"name":"terrarium"/); // 回修 P3:账带候选名,审计不用按位置对
+});
+
+test("#1129 spanFailKind 非串入参不抛,归 rewrite(回修 P2:非串守卫补回)", () => {
+  assert.equal(spanFailKind(undefined, "face"), "rewrite");
+  assert.equal(spanFailKind("quote", null), "rewrite");
 });
 
 test("#1129 G_SHORTLIST:真改写门败,失败族=改写进 reason;记账归类正则仍锚在失败行头段", () => {

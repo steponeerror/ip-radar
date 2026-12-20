@@ -13,9 +13,9 @@
 // 同一 opsRoot 下实际撞不上;bench 轮各有自己的沙箱 opsRoot,故不加互斥。
 // 查重(P2-8 记一笔,不改):同族票还开着时不再查重、续满 3 轮会再开新票——重置后 streak 行列表
 // 不同(票内轮证据不同),算新证据;P1-1 修完后误开频率极低,不值得引入开票面查重。
-// 失败族归类(三族闭集,自 gates.mjs:457 失败行语义归类,#1129 事实包 §三):
+// 失败族归类(三族闭集,自 gates.mjs GATES.G_SHORTLIST 失败行语义归类,#1129 事实包 §三):
 //   rewrite    = 改写(URL 全部逐字在证据面、或无 URL,而整段门败——坏在 URL 周围的文字;
-//                含 markdown 剥离 / 拼接,#1129 七条门败全落此族)
+//                含中段遗漏/拼接/真改写)
 //   ghost-url  = 幽灵 URL(quote 里的 URL token 证据面完全没出现)
 //   partial-url= 半真 URL(token 不在面,但面内某 URL 是它的前缀——quote 在真链后拼了尾巴)
 import fs from "node:fs";
