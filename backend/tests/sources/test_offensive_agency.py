@@ -523,8 +523,13 @@ def test_infra_noise_filter_excludes_curated(tmp_path: Path, monkeypatch, caplog
 # ── 清单 ──
 
 def test_agent_names_cover_snapshot():
-    assert set(AGENT_NAMES) == SNAPSHOT_SLUGS
+    # 快照 33 个是 2026-12-18 外部样本;OBSERVED 新增两个是 2026-12-20 生产
+    # 日志出现的新 slug(#1565),表补上后不再打未知 slug WARNING。
+    assert SNAPSHOT_SLUGS <= set(AGENT_NAMES)
+    assert {"heimdall", "neurosploit"} <= set(AGENT_NAMES)
     assert AGENT_NAMES["artex"] == "ARTEX"
+    assert AGENT_NAMES["heimdall"] == "Heimdall"
+    assert AGENT_NAMES["neurosploit"] == "NeuroSploit"
 
 
 def test_artex_known_infra_domain_recorded():
