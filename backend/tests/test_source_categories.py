@@ -37,6 +37,34 @@ def test_categories_match_registry_table():
     assert set(table) == roster_names, "命令覆盖的源名集合与源名册漂移"
 
 
+def test_subprocess_stub_cleanup_in_fresh_process(tmp_path):
+    """子进程（评审 P2-3 可选补法，#1533 r2）：pytest 进程里 `ipdb` 必已导入，
+    stub 分支的 finally 清理走不到——这里在干净解释器里先调一次
+    `discover_categories()`，钉住「"ipdb" 不在 sys.modules 且 sys.path 复原」。"""
+    snippet = (
+        "import importlib.util, sys\n"
+        "saved_path = list(sys.path)\n"
+        f"spec = importlib.util.spec_from_file_location('_src_cats_probe', r'''{SCRIPT}''')\n"
+        "mod = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(mod)\n"
+        "rows = mod.discover_categories()\n"
+        "assert rows, 'no categories discovered'\n"
+        "assert 'ipdb' not in sys.modules, 'stub ipdb left in sys.modules'\n"
+        "assert not any(k.startswith('ipdb.') for k in sys.modules), 'ipdb.* left in sys.modules'\n"
+        "assert sys.path == saved_path, 'sys.path not restored'\n"
+    )
+    missing_dir = tmp_path / "no-such-data-dir-cleanup"
+    env = dict(os.environ)
+    env["IP_RADAR_DATA_DIR"] = str(missing_dir)
+    proc = subprocess.run(
+        [sys.executable, "-c", snippet],
+        cwd=str(tmp_path),
+        env=env, capture_output=True, text=True, timeout=180,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert not missing_dir.exists(), "命令不得创建数据目录"
+
+
 def test_subprocess_stub_branch_is_read_only(tmp_path):
     """子进程:别的 cwd + `IP_RADAR_DATA_DIR` 指向不存在的目录 → 输出仍与
     上表相等,且该目录没被创建(纯导入、不读数据目录、不联网)。"""

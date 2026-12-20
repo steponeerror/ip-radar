@@ -342,7 +342,7 @@ const SPEC = {
     label: "THE OPS LOOP",
     top: [
       { n: 1, title: "Refresh on schedule", detail: ["daily feeds 2×/day, weekly 1×/week, each at its own offset"] },
-      { n: 2, title: "Health round · every 8h", detail: ["probes every source; repeat failures land in \"pending\"", "lookups that miss known answers open a ticket + alert"] },
+      { n: 2, title: "Health round · every 8h", detail: ["probes every source; problem sources land in \"pending\"", "lookups that miss known answers open a ticket + alert"] },
       { n: 3, title: "Discovery round · daily", detail: ["finds candidates, then measures them", "keepers get a needs-triage ticket; adding is your call"] },
     ],
     bottom: [
