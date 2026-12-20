@@ -17,7 +17,7 @@ import {
   isObservableResult,
   lookupKey,
 } from "../api";
-import { CSV_HEADER_WITH_TYPE } from "../components/csvExport";
+import { buildCsvRow, CSV_HEADER, CSV_HEADER_WITH_TYPE } from "../components/csvExport";
 
 describe("api task functions", () => {
   beforeEach(() => {
@@ -948,8 +948,17 @@ describe("#678 切法一 F1a:非 IP 键", () => {
 
   it("csv 纯 IP 批:导出头保持 master 原文(无 type 列)", async () => {
     const n = TABLE_THRESHOLD + 1;
+    const fakeIpResult = (idx: number): LookupResult => ({
+      ip: `10.0.0.${idx}`, country: { value: "", confidence: 0, algorithm: "", sources: [] },
+      city: { value: "", confidence: 0, algorithm: "", sources: [] },
+      asn: { value: 0, confidence: 0, algorithm: "", sources: [] },
+      as_name: { value: "", confidence: 0, algorithm: "", sources: [] },
+      ip_range: { value: "", confidence: 0, algorithm: "", sources: [] },
+      is_isp: false, classifications: {} });
+    const fixtures = Array.from({ length: n }, (_, i) => fakeIpResult(i % 256));
     const lines = [`{"type":"start","total":${n}}`];
-    for (let i = 0; i < n; i++) lines.push(fakeIpLine(i % 256));
+    for (let i = 0; i < n; i++)
+      lines.push(`{"type":"row","idx":${i},"result":${JSON.stringify(fixtures[i])}}`);
     lines.push(`{"type":"done","invalid_lines":0,"ipv6_unsupported":0}`);
     streamMock(lines.join("\n"));
 
@@ -972,6 +981,12 @@ describe("#678 切法一 F1a:非 IP 键", () => {
       expect(content).not.toContain("ip,type,");
       // 无本源证据 → 无署名行(P1-1:csv 模式与表格模式同一契约)
       expect(content).not.toContain("Source:");
+      // #1488 评审 P1-1:纯 IP 大批逐字节钉住——去 BOM 后整段 = 头 +
+      // 逐行 buildCsvRow + 尾换行(流式路径的插入/摘掉往返不得改变字节);
+      // 若逆函数回归失效(如变回行首剥格),此断言必红。
+      const stripped = content.startsWith("\uFEFF") ? content.slice(1) : content;
+      expect(stripped).toBe(
+        CSV_HEADER + fixtures.map(buildCsvRow).join("\n") + "\n");
     } finally {
       globalThis.URL.createObjectURL = URL_CREATE;
       globalThis.URL.revokeObjectURL = REVOKE;

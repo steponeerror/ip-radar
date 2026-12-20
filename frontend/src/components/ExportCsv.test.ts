@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { LookupResult, ObservableResult } from "../api";
-import { buildCsvContent, buildCsvRow, csvAttributionLine, CSV_ATTRIBUTION, CSV_HEADER, CSV_HEADER_WITH_TYPE } from "./csvExport";
+import { buildCsvContent, buildCsvRow, csvAttributionLine, csvColumnCount, csvIpRowWithEmptyType, csvIpRowWithoutEmptyType, CSV_ATTRIBUTION, CSV_HEADER, CSV_HEADER_WITH_TYPE } from "./csvExport";
 
 const sampleResult: LookupResult = {
   ip: "1.2.3.4",
@@ -121,10 +121,51 @@ describe("buildCsvContent (#678 切法一 F1a)", () => {
   // #1488 硬约束:纯 IP 批导出逐字节不变(IP 行不插 type 格)。基线 sha
   // (改前 master 29c3aa210,样例 = 8.8.8.8 + 1.1.1.1,org_name 含逗号引号):
   // c70dbd3abf8c65479163d6a6425a90d2efbc8084ae2663ce457aa6df669c77d7,改后相同。
+  // #1488 评审 P1-1:往返用例——插入与摘掉恰好互逆。夹具取 org_name /
+  // as_name 含逗号与引号的行,证明插入点不受被引号包裹的逗号干扰(IP 值
+  // 是后端解析后的地址,首个裸逗号即 ip 字段分隔符)。
   it("#1488 纯 IP 批:输出 = BOM + 纯 IP 表头 + buildCsvRow 逐行(不插 type 格,字节不变)", () => {
     const r2: LookupResult = { ...sampleResult, ip: "5.6.7.8" };
     expect(buildCsvContent([sampleResult, r2])).toBe(
       BOM + CSV_HEADER + [buildCsvRow(sampleResult), buildCsvRow(r2)].join("\n"));
+  });
+
+  // #1488 评审 P1-1:csvIpRowWithEmptyType / csvIpRowWithoutEmptyType 往返恰
+  // 好互逆。夹具取 as_name / org_name 含逗号与引号的行——插入点定位只看
+  // 行内首个裸逗号(ip 不会被 csvEscape 加引号),被引号包裹字段里的逗号
+  // 不得干扰。再用 RFC 4180 带引号解析器逐列验:插入后第 2 列(type)为
+  // 空、列数 = CSV_HEADER_WITH_TYPE 的列数(30)。
+  it("#1488 评审 P1-1:csvIpRowWithEmptyType 往返互逆;插入后第 2 列空、列数 = 30", () => {
+    const r: LookupResult = {
+      ...sampleResult,
+      as_name: { value: 'Acme, "Q" Corp', confidence: 66, algorithm: "authority", sources: [] },
+      org_name: { value: 'Foo, Inc. "HQ"', confidence: 80, algorithm: "authority", sources: [] },
+    };
+    const parseCsvLine = (line: string): string[] => {
+      const out: string[] = [];
+      let cur = "";
+      let inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (inQ) {
+          if (ch === '"') {
+            if (line[i + 1] === '"') { cur += '"'; i++; } else inQ = false;
+          } else cur += ch;
+        } else if (ch === '"') inQ = true;
+        else if (ch === ",") { out.push(cur); cur = ""; }
+        else cur += ch;
+      }
+      out.push(cur);
+      return out;
+    };
+    const row = buildCsvRow(r);
+    const withType = csvIpRowWithEmptyType(row);
+    expect(csvIpRowWithoutEmptyType(withType)).toBe(row);
+    const fields = parseCsvLine(withType);
+    expect(fields[0]).toBe(r.ip);
+    expect(fields[1]).toBe("");
+    expect(fields.length).toBe(csvColumnCount(CSV_HEADER_WITH_TYPE));
+    expect(fields.length).toBe(30);
   });
 });
 

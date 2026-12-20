@@ -178,9 +178,9 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 
 // #1488:混合批的 IP 行在 buildCsvRow 结果的 ip 字段之后插一个空 type 格,
 // 与 CSV_HEADER_WITH_TYPE 对齐。错的做法是在行首拼逗号(#678 引入提交
-// c74063942 的写法)——那会把 IP 推进 type 列、ip 列留空。csvEscape 保证
-// 字段内的逗号都被引号包裹(FORMULA_PREFIX/引号分支),行内首个裸逗号就是
-// ip 字段的分隔符,据此定位插入点。
+// c74063942 的写法)——那会把 IP 推进 type 列、ip 列留空。ip 值是后端解
+// 析后的地址,不含 `, " \n \r`,故不会被 csvEscape 加引号;首个裸逗号即
+// ip 字段分隔符,据此定位插入点。
 export function csvIpRowWithEmptyType(row: string): string {
   const c = row.indexOf(",");
   // 在 ip 与首个分隔逗号之间再插一个逗号(不是"、再拼分隔逗号"——那会多出一格)
