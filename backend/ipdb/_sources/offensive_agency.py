@@ -159,8 +159,10 @@ class OffensiveAgencySource(Source):
     intern_payloads = False
     per_row_reliability = True        # Q15/#1349:probable 行 0.55 以行内值为准,
                                       # 不被整源表值 0.70 盖(confirmed 行与表同值)
-    # publisher 不声明:缺省 = 源名;声明成别的值会因为没有第二个源共用而
-    # 启动即炸(Q23)。「data by ONYPHE」进署名文字。
+    publisher = "ONYPHE"              # 2026-12-20 所有者裁(#1457 ②):同
+                                      # ONYPHE 数据,与 sgitf_ai_agents(同步声明)
+                                      # 归一家,评估算一个证人(#1059 publisher
+                                      # 归并;原「缺省 = 源名」注释随双声明作废)
 
     # 守卫阈值(暂定值,单日样本;做成类属性供测试注入小夹具)
     MIN_ROWS = 1_000
