@@ -489,6 +489,50 @@ def test_t19_probe_sampling_and_readings(tmp_path):
     assert r1["kinds"]["domain"] != r3["kinds"]["domain"]   # 换种子序不同
 
 
+def test_probe_excludes_self_materialized_candidate(tmp_path):
+    """#1539:候选已物化进池时,缺省排除自身 → 独占率与不在池内时
+    相同;exclude_self=False(= --include-self)保留旧行为,候选键全
+    被自身盖住、独占读成 0(#1449 phishunt 判例)。变异证红:去掉
+    排除 → 本测红。"""
+    pool_keys = [f"pool{i}.example" for i in range(20)]
+    feed_keys = [f"feed{i}.example" for i in range(50)]
+    pb = _make_src(tmp_path / "ps_pb", "PB",
+                   [(k, _ev()) for k in pool_keys])   # 只收对照键
+    reg = _Reg([pb])
+    # 候选自身物化件:源名 = feed 文件名(feed.txt),收全部候选键
+    self_src = _make_src(tmp_path / "ps_self", "feed.txt",
+                         [(k, _ev()) for k in feed_keys])
+    reg_self = _Reg([pb, self_src])
+    feed = _feed_file(tmp_path / "psf", feed_keys)
+    control = {"domain": pool_keys}
+    clean = ke.run_overlap_probe(reg, feed, seed=7, control=control)
+    r = ke.run_overlap_probe(reg_self, feed, seed=7, control=control)
+    assert r["excluded_self"] == ["feed.txt"]
+    # 候选在池内(缺省排除)与不在池内:读数逐字段相同
+    assert r["kinds"] == clean["kinds"]
+    assert "feed.txt" not in r["pool"]
+    assert "已排除自身: feed.txt" in ke.overlap_text(r)
+    # 旧行为(不排除):候选键全被自身盖住,独占读成 0(#1449 判例形态)
+    old = ke.run_overlap_probe(reg_self, feed, seed=7, control=control,
+                               exclude_self=False)
+    assert old["excluded_self"] == []
+    assert old["kinds"]["domain"]["exclusive"] == 0
+    assert old["kinds"]["domain"]["coverage_sources"] == {"feed.txt": 50}
+    # 对照闸吃全池:恰好只有候选自己覆盖的对照键不把闸误杀(8 键门槛
+    # 8;缩池口径命中 7 会退 2,全池口径命中 8 放行;selfonly.example
+    # 只在候选自身的物化件里)
+    self_src2 = _make_src(tmp_path / "ps_self2", "feed.txt",
+                          [(k, _ev()) for k in feed_keys]
+                          + [("selfonly.example", _ev())])
+    reg_self2 = _Reg([pb, self_src2])
+    gate_ctl = {"domain": pool_keys[:7] + ["selfonly.example"]}
+    feed3 = _feed_file(tmp_path / "psf3", feed_keys)
+    r2 = ke.run_overlap_probe(reg_self2, feed3, seed=7, control=gate_ctl)
+    assert r2["kinds"]["domain"]["control"]["hits"] == 8
+    assert r2["excluded_self"] == ["feed.txt"]
+    assert r2["kinds"]["domain"]["exclusive"] == 50
+
+
 def test_t20_probe_control_gate(tmp_path):
     reg, feed_keys, pool_keys = _probe_reg(tmp_path / "pg")
     feed = _feed_file(tmp_path / "pgf", feed_keys)

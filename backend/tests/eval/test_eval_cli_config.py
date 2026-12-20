@@ -75,6 +75,9 @@ _ARGV_CASES: list[tuple[str, list[str]]] = [
     ("keyed-overlap-feed", ["--keyed-overlap", "/tmp/x/feed.txt"]),
     ("keyed-overlap-feed-seed-json", ["--keyed-overlap", "/tmp/x/feed.txt",
                                       "--seed", "7", "--json"]),
+    # #1539:候选自身排除的关闭开关
+    ("keyed-overlap-include-self", ["--keyed-overlap", "/tmp/x/feed.txt",
+                                    "--include-self"]),
     ("keyed-scorecard", ["--keyed-scorecard"]),
     ("keyed-scorecard-asof-json", ["--keyed-scorecard", "--asof",
                                    "1767225600", "--json"]),

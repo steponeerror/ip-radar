@@ -862,8 +862,17 @@ def load_keyed_control() -> dict:
     return json.loads(CONTROL_PATH.read_text(encoding="utf-8"))
 
 
+def _self_source_names(feed_path) -> set[str]:
+    """#1539:候选文件可能已物化进池(镜像里带同名源),不排除就会把
+    自身算成覆盖方、独占率读成 0(#1449 phishunt 判例)。按源名 / 文件名认:
+    feed 文件名与扩展名剥掉后的词干都算(#1539)。"""
+    p = Path(feed_path)
+    return {p.name, p.stem}
+
+
 def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
-                      control=None, benign_loader=None) -> dict:
+                      control=None, benign_loader=None,
+                      exclude_self=True) -> dict:
     """E0 dict(§3.9 键序)。对照闸在前,不够 → ControlAbort(rc 2,
     不打印任何读数);一个键都认不出 → ValueError(bad_feed)。
     单键查不出是编程错误,直接抛(不许 except-continue,2026-10-10
@@ -875,23 +884,42 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
     versions_only=True 只取九个版本号(不构造 100 万条 Tranco 的
     frozenset),benign_loader 可注入(测试提速用)。顶层新增
     pool_status(P1-3):逐源索引状态,人读输出对非 readable 源打印
-    醒目提醒,不再让缺索引的池静默虚高独占率。"""
+    醒目提醒,不再让缺索引的池静默虚高独占率。默认排除候选自身
+    (#1539,--include-self 保留旧行为);取数口径其它不变。"""
     text = Path(feed_path).read_text(encoding="utf-8", errors="ignore")
     kinds_keys, ip_tokens = extract_keyed_feed(text)
     total = sum(len(v) for v in kinds_keys.values())
     if total == 0:
         raise ValueError(f"feed 提取零个候选键:{feed_path}")
     states = collect_pool(pool_sources(registry), recount_raw=False)
+    # #1539:认出候选自身,但排除只作用于重合 / 独占读数,不动对照闸
+    # ——对照闸校验的是数据面读得对不对,口径必须与对照清单生成时的
+    # 全池一致;若随候选排除而缩池,恰好只有候选自己覆盖的对照键会把
+    # 闸误杀(phishunt 实测:url 对照 20 → 17/20,低于 18 门槛退 2)。
+    excluded_self: list = []
+    dropped: set = set()
+    if exclude_self:
+        self_names = _self_source_names(feed_path)
+        excluded_self = sorted(
+            s["source"] for s in states
+            if s["source"] in self_names
+            or Path(s["source"]).stem in self_names)
+        dropped = set(excluded_self)
+    gate_states = states                      # 对照闸吃全池(见上注)
+    states = [s for s in states if s["source"] not in dropped]
     if control is None:
         control = load_keyed_control()
-    kinds_accused = {s["source"]: {} for s in states}
-    for s in states:
+    gate_kinds_accused = {s["source"]: {} for s in gate_states}
+    for s in gate_states:
         for kind, agg in s["kinds"].items():
-            kinds_accused[s["source"]][kind] = {
+            gate_kinds_accused[s["source"]][kind] = {
                 k for k, a in agg.items() if a["accused"]}
+    # 读数侧吃排除后的池;闸侧吃全池(同形状,只少被排除的源)
+    kinds_accused = {n: acc for n, acc in gate_kinds_accused.items()
+                     if n not in dropped}
     pool_accused: dict = {}
-    for s in states:
-        for kind, acc in kinds_accused[s["source"]].items():
+    for s in gate_states:
+        for kind, acc in gate_kinds_accused[s["source"]].items():
             pool_accused.setdefault(kind, set()).update(acc)
 
     # 对照闸(在前;候选文件里没出现的类型不查对照)
@@ -972,6 +1000,7 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
         "schema": "keyed-overlap/1",
         "feed": str(feed_path),
         "seed": seed,
+        "excluded_self": excluded_self,
         "pool": sorted(s["source"] for s in states),
         "pool_status": pool_status,
         "ip_tokens": ip_tokens,
@@ -1078,6 +1107,9 @@ def overlap_text(res: dict) -> str:
     for kind, r in res["kinds"].items():
         c = r["control"]
         lines.append(f"[control] {kind} 对照 {c['hits']}/{c['n']} 池命中")
+    # #1539:候选自身被排除时明说,不让读数静默换口径。
+    for name in res.get("excluded_self", []):
+        lines.append(f"[self] 已排除自身: {name}")
     # P1-3:池里有索引缺失 / 不可读的源时醒目提醒,不让独占率静默虚高。
     for st in res.get("pool_status", []):
         if st["status"] != "readable":
