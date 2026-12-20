@@ -20,6 +20,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源
+import { SYNTH_TRIM } from "../artifacts.mjs"; // #1563:SYNTH 摘要被裁标记件名(单源,不手抄磁盘名)
 
 const j = (p) => readJsonLenient(p); // #1341:坏 JSON 打一行 stderr 再回 null(返回值同旧)
 // 概览金额(#420):有限数→toFixed(8) 台账同口径(0.10520580999999996 → 0.10520581);
@@ -110,7 +111,8 @@ const suppressedPhenomenon = (s) => {
 };
 
 // 「没做的检查」:相位 skipped/degraded → 从哪个工件取原因(缺席=写原始状态,不造)。
-const STAGE_NOT_DONE_SOURCE = { SAME_START_AUDIT: "08b-same-start-audit.json", DISPATCH: "04-dispatch-bundles.json" };
+const STAGE_NOT_DONE_SOURCE = { SAME_START_AUDIT: "08b-same-start-audit.json", DISPATCH: "04-dispatch-bundles.json",
+  SYNTH: SYNTH_TRIM }; // #1563:摘要超行降级标记件(常量单源 artifacts.mjs,不手抄磁盘名)
 
 // 「没做的检查」原因人话对照(#961 评审 P2-6,spec §2 示范句):映射不出的
 // 原样直出(不编译码);人话句进正文,原始原因串经「(原因原文:…)」尾注保留

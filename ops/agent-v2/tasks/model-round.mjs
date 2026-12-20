@@ -17,8 +17,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { defineTask } from "@earendil-works/pi-durable";
 import { HEALTH_PIPELINE } from "../../pipeline-core/pipeline/definitions.mjs"; // 零复制:定义表单源(#559 票 C 迁此)
-import { modelIO, forEachItems } from "../../pipeline-core/pipeline/steps.mjs"; // 零复制:模型步装配/收编/逐假设枚举
-import { evalStageGate, appendGate } from "../../pipeline-core/pipeline/gates.mjs"; // 零复制:单发步门(G_TRIAGE/G_SYNTH)
+import { modelIO, forEachItems, trimSynthSummary } from "../../pipeline-core/pipeline/steps.mjs"; // 零复制:模型步装配/收编/逐假设枚举;#1563 裁剪降级
+import { evalStageGate, appendGate, SYNTH_OVERLINE_MARK } from "../../pipeline-core/pipeline/gates.mjs"; // 零复制:单发步门(G_TRIAGE/G_SYNTH);#1563 超行词面
 import { hidSlug } from "../../pipeline-core/pipeline/steps.mjs";
 import { loadFauxFixture, fauxFixtureSeeds, transcriptFile } from "../faux-face.mjs"; // MF3:faux 面分派件(fixture/seeds/transcript 名,旧引擎 faux.mjs(#559 退役) 字节级一致副本)
 import { ERROR_CODES } from "../../pipeline-core/error-codes.mjs";
@@ -138,6 +138,14 @@ export const OPS_MODEL_ROUND = defineTask({
       if (def.forEach && !item)
         return void await runtime.commit(() => ({ status: "terminal", outcome: { status: "failed", error: { code: "bad_round", message: `hid=${input.hid} 不在 04-dispatch-bundles(或保活任务回退)` } } }), context);
       const modelInput = await io.input(ctx, item); // 零复制:旧装配面(提示词/上下文判例注入单源)
+      // #1563:SYNTH 超行重试稿=原输入+上一稿全文+「不超过 10 行」硬约束(不改提示词主体,
+      // 约束随用户消息走;meta.overline_retry 入 transcript input 行=机读留痕,也供变异证红)。
+      if (input.stage === "SYNTH" && ck.attempt > 0 && ck.overlineDraft) {
+        const prevIdx = ck.overlineDraft.indexOf("## 摘要");
+        const prevLines = prevIdx >= 0 ? ck.overlineDraft.slice(prevIdx).trim().split("\n").length - 1 : null; // 与 G_SYNTH 同一算式
+        modelInput.userMsg += `\n\n# 重试约束(上一稿「## 摘要」超 10 行,门机检拦截)\n上一稿全文:\n${ck.overlineDraft}\n\n重写「## 摘要」一节:不超过 10 行,必含四计数行与深验计数行,其余照输出契约。`;
+        modelInput.meta = { ...(modelInput.meta ?? {}), overline_retry: { attempt: ck.attempt, previous_lines: prevLines } };
+      }
       // —— attempt 前查①③(budget-guard 环内;旧 runModelStage 检查点同构,违界即停不重试;
       // P1-4:①③以轮累计为基——roundBase=健康轮 spawn 时点快照(轮调用数/轮 usage/轮
       // started_at;直建子任务缺省=自身起点)。并行兄弟各自只见基数,全网约東在健康轮
@@ -152,6 +160,7 @@ export const OPS_MODEL_ROUND = defineTask({
       if (!conv) throw Object.assign(new Error(`会话句柄缺失(conv=${runtime.conversationId})`), { code: "infra" });
       if (input.stage === "DEEP")
         bindProbeHost(runtime.conversationId, { dupRegistry: ctx.dupRegistry, budget: 3, dupLimit: knobs.dupCallLimit ?? 3 });
+      let synthDraftText = null; // #1563:超行重试要带上上一稿全文(catch 分支用;try 内赋值)
       try {
         // requestId:仅 attempt 0 携带(崩溃幂等);重试重发不带(要新调用)
         const draft = { type: "input", content: modelInput.userMsg, ...(ck.attempt === 0 ? { requestId: modelRequestId(input.roundId, input.stage, input.hid) } : {}) };
@@ -166,6 +175,7 @@ export const OPS_MODEL_ROUND = defineTask({
         if (stopReason === "error" || stopReason === "aborted")
           throw Object.assign(new Error(`模型失败面 stopReason=${stopReason}`), { code: "model_face" }); // 旧 runModelStep 同判据
         const text = lastAssistantText(view).trim();
+        synthDraftText = text; // #1563:上一稿全文(超行重试喂回)
         const usage = usageSince(view, 0); // P2-⑬ 显式游标 0:一次性会话全量(上方前提);原传 base 对象是靠 slice(NaN) 兑回 0 的暗病,不留
         ctx.modelCalls = ck.modelCalls + 1;
         await io.consume(ctx, item, { text }); // 零复制:收编落盘(03-triage-hypotheses/05-deep-<hid>/07-synth)
@@ -192,6 +202,26 @@ export const OPS_MODEL_ROUND = defineTask({
         }), context);
       } catch (e) {
         if (input.stage === "DEEP") unbindProbeHost(runtime.conversationId); // 失败重绑定=宿主计数清零(宁少算口径)
+        // —— #1563 SYNTH 摘要超行专用旁路(先于限流分类/通用重试圈):超行重试一次时
+        // 把上一稿与「不超过 10 行」约束一起喂回(重入本相位 attempt+1,overlineDraft
+        // 随检查点);重试尽仍超行=降级裁剪(裁到前 10 行+07-synth-trim.json 标记),
+        // 轮照常 completed 不失败——与原「超行=门败终态」的分界面。
+        if (input.stage === "SYNTH" && e?.gateRec && !e.gateRec.pass && String(e.gateRec.reason).includes(SYNTH_OVERLINE_MARK)) {
+          if (ck.attempt < def.fail.retry) {
+            process.stderr.write(`[model:${input.roundId}] SYNTH 摘要超行(${e.gateRec.reason}),带「不超过 10 行」约束与上一稿重试(第 ${ck.attempt + 1} 次,#1563)\n`);
+            return void await runtime.commit((_tx, cur) => ({ status: "running",
+              // attempt 即调用(旧律 budget.mjs:34):失败 attempt 的调用数随重试检查点同步入账(通用重试圈同口径)
+              checkpoint: { ...cur.state.checkpoint, attempt: cur.state.checkpoint.attempt + 1,
+                modelCalls: cur.state.checkpoint.modelCalls + 1, lastErrorClass: null, overlineDraft: synthDraftText } }), context);
+          }
+          const trimInfo = steps.trimSynthSummary(ctx); // 裁剪+07-synth-trim.json 标记(steps 单源)
+          process.stderr.write(`[model:${input.roundId}] SYNTH 摘要重试后仍超行,降级裁到前 ${trimInfo.kept_lines} 行(原 ${trimInfo.original_lines} 行),轮继续(#1563)\n`);
+          const trimUsage = usageSince(view, 0); // 结算面同 try 内口径(会话全量;预算 pre/post 已在门前过,不重查)
+          return void await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed",
+            result: { stage: input.stage, hid: input.hid ?? null, round_id: input.roundId, usage: trimUsage,
+              modelCalls: ctx.modelCalls, prompt_sha: sha16(`${modelInput.systemPrompt}\n${modelInput.userMsg}`),
+              synth_trimmed: trimInfo } } }), context);
+        }
         // —— 限流分类(#490):errorMessage 在末条助手消息上。view 缺席(submission 层失败先抛)
         // 时兜底再读,读败=分类缺席走原失败面(宁少算)——
         let errorMessage = null;

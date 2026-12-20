@@ -20,7 +20,7 @@ import * as budget from "./budget.mjs"; // #199 A5:09-budget.json 读数面(零�
 import { readJsonl as jsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonl 拷贝收一份,行为逐字节一致)
 import { mkBreaker, readBreakerKnobs } from "../tools/breaker.mjs"; // #199 B:breaker 观察快照(只读零写;零环:breaker 只依赖 node 内置+lib.sh)
 import { itemSignature, fullDedupKey, createOpsItem, parseItemsTree, CAUSE_GROUP_BY_BUCKET } from "./ops-items.mjs"; // 条目库桥(P4 #166:接 _ops_items 同空间)
-import { ARTIFACTS as A, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
+import { ARTIFACTS as A, SYNTH_TRIM, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
 import { appendQueueRowLocked } from "../tools/queue-lock.mjs"; // #139 flock 互锁队列写口(#207 T1 ENQUEUE 消费;与 python 侧 append_queue 同构互锁)
 import { writeJsonAtomic, writeFileAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源(tmp+fsync+rename;坏件不静默)
 import { B } from "../tools/shared.mjs"; // #528 记一笔(评审):发现通道每轮帽生效值随 CLOSE 落盘(import 期值与宿主执法面同源同读数)
@@ -797,6 +797,28 @@ export function synthInjectionBlock(injStdout, anchoredExtra, hitNames, injected
 function synthConsume(ctx, _item, { text }) {
   if (!text.trim()) throw Object.assign(new Error("SYNTH 最终文本为空"), { code: "empty_text" });
   fs.writeFileSync(path.join(ctx.dir, A.SYNTH_REPORT), text);
+}
+
+// #1563 SYNTH 摘要行数契约(= G_SYNTH 行数门同一数,提示词「≤10 行(门机检)」同源;改一须三处同改)
+export const SYNTH_SUMMARY_MAX_LINES = 10;
+// #1563 摘要超行降级裁剪(重试尽仍超行时由 model-round 调;轮不失败):
+// 「## 摘要」节裁到前 SYNTH_SUMMARY_MAX_LINES 行——契约规定四计数行/深验计数行为摘要必含行,
+// 提示词令其居首,裁后窗内天然保留(若模型把计数行写进第 10 行之后,裁后门 replay 会红=显式败,不静默);
+// 原稿全文仍在 07-synth-transcript.jsonl message 行(证据不灭失),标记件 SYNTH_TRIM 出
+// trimmed/original_lines/kept_lines/reason(轮报告「没做的检查」段读 reason 人读面同源)。
+export function trimSynthSummary(ctx) {
+  const f = path.join(ctx.dir, A.SYNTH_REPORT);
+  const text = fs.readFileSync(f, "utf8");
+  const idx = text.indexOf("## 摘要");
+  if (idx < 0) throw Object.assign(new Error("SYNTH 裁剪:报告缺「## 摘要」节"), { code: "infra" });
+  const originalLines = text.slice(idx).trim().split("\n").length - 1; // 与 G_SYNTH 行数门同一算式
+  const sectionLines = text.slice(idx).split("\n");
+  const kept = sectionLines.slice(0, 1 + SYNTH_SUMMARY_MAX_LINES); // 节标题行 + 前 10 行
+  fs.writeFileSync(f, text.slice(0, idx) + kept.join("\n").replace(/\n*$/, "\n"));
+  const info = { trimmed: true, original_lines: originalLines, kept_lines: SYNTH_SUMMARY_MAX_LINES,
+    reason: `摘要被裁:超行重试仍超(原 ${originalLines} 行),裁到前 ${SYNTH_SUMMARY_MAX_LINES} 行,轮继续(#1563)` };
+  writeJson(path.join(ctx.dir, SYNTH_TRIM), info);
+  return info;
 }
 
 // 发现轮 SHORTLIST(#207 T1):输入=SCAN 候选宇宙;输出=结构化候选(JSON,span 级引用=T2 #208 强化)。
