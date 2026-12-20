@@ -780,11 +780,12 @@ test("#1478 名册回放:2026-12-19-0500 轮六候选走 runEnqueueIssueExit—�
   ];
   const rows = ["second_edge_intel", "yuexuan521_honeypot_blocklist", "monosans_proxy_list", "scans_io", "y1ng_opendata", "ercindedeoglu_proxies"]
     .map((candidate) => ({ candidate, name: candidate, reasons: [] }));
-  // stub 分面:issue list(--json)= 目标仓真实状态模型——#1434 存在且已关(所有者裁过
-  // 留短表观察,#1527 评审 P2-6),其余六候选不在仓;create 面回新票 URL。
+  // stub 分面:issue 清单(#1550 起 = gh api --paginate REST state=all,无 --json)=
+  // 目标仓真实状态模型——#1434 存在且已关(所有者裁过留短表观察,#1527 评审 P2-6),
+  // 其余六候选不在仓;create 面回新票 URL。
   const exec = async (cmd, argv) => {
     calls.push([cmd, ...argv]);
-    if (argv.includes("--json")) return { stdout: JSON.stringify([
+    if (argv.includes("state=all")) return { stdout: JSON.stringify([
       { number: 1434, title: "[source] yuexuan521_honeypot_blocklist 发现轮候选(2026-12-19-0500-discover)", url: "https://github.com/steponeerror/ip-radar/issues/1434", state: "closed" },
     ]) };
     return { stdout: "https://github.com/steponeerror/ip-radar/issues/new\n" };
