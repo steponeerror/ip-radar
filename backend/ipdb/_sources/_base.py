@@ -246,15 +246,19 @@ class SourceBase:
     # artex_ioc_feed 显式声明单列 "indicator"(#1516,其余列 slash24 /
     # announced_prefix 是派生网段列,harvest 刻意不收)。
     indicator_columns: tuple[str, ...] = ("ip", "indicator")
-    # 采样面行排除声明(#1536,与 indicator_columns 的列选择、cidr_rows 的
-    # 行形状正交):列名 → 该列取到这些值的行,入库面刻意不收(harvest
-    # 判定为准),采样面同口径不采 —— 考题只取会入库的档,两侧同一把
-    # 尺子。消费面唯一:corpus.py _csv_indicator_cells(经
-    # sample_source_ips 的 getattr;采样比对工具 _new_face 无源对象走缺
-    # 省)。缺省空 = 存量全部源采样面逐字零漂移;跳过计数
-    # excluded_rows(跳过必须计数不静默,#747)。声明式过滤,禁止按源名
-    # 硬编码。artex_ioc_feed 判例:tier 列 compromised(受害主机段)行
-    # harvest 整行丢弃(原因串 tier:compromised),采样面同律。
+    # 行排除声明(#1536,与 indicator_columns 的列选择、cidr_rows 的行
+    # 形状正交):列名 → 该列取到这些值的行,入库面刻意不收(harvest
+    # 判定为准),采样面同口径不采 —— 考题只取会入库的档。覆盖面如实:
+    # 声明是 (列, 值集) 白名单式表达,只盖得住「可枚举」的丢弃档;
+    # harvest 的开集丢弃原因(如 unmapped category)枚举不尽,不在声明
+    # 里,各源自查注释写清(artex 判例见其 exclude_rows 注)。消费面:
+    # corpus.py _csv_indicator_cells(经 sample_source_ips 的 getattr)
+    # 与 scripts/audit_sample_vs_ingest.py regex_face(评审 P1-2,同一
+    # 口径);采样比对工具 _new_face 无源对象,走缺省。缺省空 = 存量全
+    # 部源采样面逐字零漂移;跳过计数 excluded_rows(跳过必须计数不静
+    # 默,#747)。声明式过滤,禁止按源名硬编码。artex_ioc_feed 判例:
+    # tier 列 compromised(受害主机段)+ category 列 monitor 不收五类
+    # 与 llm-reseller(评审 P1-1 补),采样面同律。
     exclude_rows: ClassVar[dict[str, frozenset[str]]] = {}
     # 热门域处置声明(#1511,设计稿 §2.8;字段名 popular_hosts = §6 第 9
     # 条候选,命名裁决件待人裁):带域名/网址键的源声明「主域名落在热门
@@ -347,7 +351,14 @@ class SourceBase:
         # 空集合是带病声明(采样面永远不命中,声明形同虚设却看着像在
         # 过滤),类创建处即炸(fail-loud,同 key_types / indicator_columns
         # 守卫)。
-        for col, vals in (getattr(cls, "exclude_rows", None) or {}).items():
+        d = getattr(cls, "exclude_rows", None) or {}
+        # 非 dict(如 list)同样在守卫处炸,不让它漏到 .items() 上抛
+        # AttributeError(评审 P2-5)
+        if not isinstance(d, dict):
+            raise TypeError(
+                f"{cls.__name__}: exclude_rows must be a dict of "
+                f"column name -> frozenset of strings (#1536)")
+        for col, vals in d.items():
             if (not isinstance(col, str) or not col.strip()
                     or not isinstance(vals, frozenset) or not vals
                     or not all(isinstance(v, str) and v for v in vals)):

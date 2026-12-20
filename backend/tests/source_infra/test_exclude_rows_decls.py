@@ -16,7 +16,12 @@ def test_only_artex_declares_exclude_rows():
                 for s in _registry.default.sources()
                 if getattr(s, "exclude_rows", None)}
     assert declared == {
-        "artex_ioc_feed": {"tier": frozenset({"compromised"})}}
+        "artex_ioc_feed": {
+            "tier": frozenset({"compromised"}),
+            "category": frozenset({"cloud-shared", "shared-egress",
+                                   "isp-dynamic", "vpn-exit", "historical",
+                                   "llm-reseller"}),
+        }}
 
 
 @pytest.mark.parametrize("decl", [
@@ -32,3 +37,12 @@ def test_bad_exclude_rows_shape_fails_loud(decl):
         class _Bad(SourceBase):
             filename = "bad.csv"
             exclude_rows = decl
+
+
+def test_non_dict_exclude_rows_fails_loud():
+    """评审 P2-5:非 dict 声明(如 list)同样在守卫处 TypeError,
+    不让它漏到 .items() 上抛 AttributeError。"""
+    with pytest.raises(TypeError, match="exclude_rows"):
+        class _Bad(SourceBase):
+            filename = "bad.csv"
+            exclude_rows = [("tier", frozenset({"compromised"}))]

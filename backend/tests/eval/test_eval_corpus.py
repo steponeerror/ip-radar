@@ -577,3 +577,26 @@ def test_sample_source_ips_exclude_rows_declaration(tmp_path):
         "indicator,tier\n203.0.113.6, compromised \n",
         exclude_rows={"tier": frozenset({"compromised"})},
         stats={}) == []
+
+
+def test_exclude_rows_counts_silent_misses(tmp_path):
+    """#1536 评审 P2-3:过滤不命中的两种静默各计一键,不静默(#747)——
+    声明列不在表头(上游改列名,过滤器永不命中)计
+    exclude_rows_column_missing;声明源文本认不出 CSV 面回退全文正则
+    (过滤被绕过)计 exclude_rows_bypassed_fallback。"""
+    import ipdb._eval.corpus as corpus_mod
+    from ipdb._eval.corpus import sample_source_ips_with_stats
+    stats: dict[str, int] = {}
+    corpus_mod._csv_indicator_cells(
+        "indicator,note\n203.0.113.9,x\n",       # 表头无声明列 tier
+        exclude_rows={"tier": frozenset({"compromised"})},
+        stats=stats)
+    assert stats["exclude_rows_column_missing"] == 1
+    # 声明源但非 CSV 文本 → 回退全文正则,计绕过键
+    raw = tmp_path / "plain.txt"
+    raw.write_text("203.0.113.5 not a csv\n")
+    src = _FakeSource("s3", raw)
+    src.exclude_rows = {"tier": frozenset({"compromised"})}
+    ips, stats2 = sample_source_ips_with_stats(src, n=10, rng=random.Random(0))
+    assert ips == ["203.0.113.5"]
+    assert stats2["exclude_rows_bypassed_fallback"] == 1

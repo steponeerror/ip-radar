@@ -242,7 +242,10 @@ def _csv_indicator_cells(text: str,
     惯例,不当 CSV。有表头有指示符列但零数据行 = 空列表(入库面就是
     空,不回退 —— 空面不该被全文抽取救活)。#1509 评审 F7:csv.Error
     (如单行超 csv.field_size_limit)同样按「认不出」返 None 回退全文,
-    不让一行坏数据崩掉整条 eval 腿。"""
+    不让一行坏数据崩掉整条 eval 腿。#1536:exclude_rows 声明(列→值集,
+    与 harvest 判定同口径)过滤可枚举的丢弃档,整行不进采样面;声明列
+    不在表头时计 exclude_rows_column_missing(过滤器永不命中,不静默,
+    评审 P2-3)。"""
     try:
         lines = text.splitlines()
         header = next((ln for ln in lines if ln.strip()), "")
@@ -255,11 +258,18 @@ def _csv_indicator_cells(text: str,
                 if (fn or "").strip() in indicator_columns]
         if not take:
             return None
+        # #1536 评审 P2-3:声明列不在表头(如上游改列名)时过滤器永不
+        # 命中,静默等于没过滤 —— 计数不静默(#747);每份文本计一次。
+        if exclude_rows and any(
+                (col or "").strip() not in (reader.fieldnames or [])
+                for col in exclude_rows):
+            _count_skip(stats, "exclude_rows_column_missing")
         cells: list[str] = []
         for row in reader:
             # #1536:入库面刻意不收的行(exclude_rows 声明,列→值集,
             # 与 harvest 判定同口径)整行不进采样面;跳过必须计数
-            # 不静默(#747)。
+            # 不静默(#747)。声明只盖得住可枚举的丢弃档,开集原因
+            # (如 unmapped category)不在声明里,见各源声明注。
             if exclude_rows and any(
                     (row.get(col) or "").strip() in vals
                     for col, vals in exclude_rows.items()):
@@ -329,7 +339,10 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
     网络地址,False 丢弃并计 non_ipv4_tokens)。
     #1536:入库面刻意不收的行按源级声明 exclude_rows(列→值集,与
     harvest 判定同口径)整行不采,计 excluded_rows —— 考题只取会入库
-    的档;缺省空 = 存量逐字零漂移。"""
+    的档(可枚举档;开集丢弃原因不在声明里,见各源声明注);缺省空 =
+    存量逐字零漂移。文本认不出 CSV 面回退全文抽取时,已声明
+    exclude_rows 的源计 exclude_rows_bypassed_fallback(过滤被绕过,
+    不静默,评审 P2-3)。"""
     if run_seed is not None:
         rng = random.Random(run_seed)   # run 级 seed 优先于外部 rng(S36 反定向策展)
     rng = rng or random.Random()
@@ -344,6 +357,10 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
         if cells is not None:
             tokens.extend(cells)         # CSV 面 = 指示符列(#1500/#1516)
         else:
+            # #1536 评审 P2-3:声明了行排除却走全文正则回退 = 过滤被绕过,
+            # 计数不静默(#747)
+            if getattr(source, "exclude_rows", None):
+                _count_skip(stats, "exclude_rows_bypassed_fallback")
             tokens.extend(_IP_RE.findall(text))
     valid = _ips_from_tokens(tokens, stats,
                              cidr_rows=getattr(source, "cidr_rows", True))
@@ -361,7 +378,9 @@ def sample_source_ips_with_stats(source, n: int,
     计数 gz_files_read / gz_truncated_files;解压失败单列
     gz_failed_decompress_files,#754 修批 D;#1506 增 non_ipv4_tokens ——
     #1509 评审 F8,非 IPv4 形单元格/声明外的网段 token 计数不再静默)。
-    stats 六键恒在,无跳过时值 0(工件 schema 稳定)。"""
+    stats 六键恒在,无跳过时值 0(工件 schema 稳定);excluded_rows /
+    exclude_rows_column_missing / exclude_rows_bypassed_fallback 三键
+    (#1536)只在声明了 exclude_rows 且相应情形发生时出现(评审 P2-4)。"""
     stats = {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
              "gz_files_read": 0, "gz_truncated_files": 0,
              "gz_failed_decompress_files": 0, "non_ipv4_tokens": 0}

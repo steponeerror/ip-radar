@@ -13,7 +13,10 @@ import pytest
 
 from ipdb._evidence import Evidence
 from ipdb._sources._lmdb import count_path
-from ipdb._sources.artex_ioc_feed import ARTEX_CATEGORY_MAP, ArtexIocFeedSource
+from ipdb._sources.artex_ioc_feed import (ARTEX_CATEGORY_MAP,
+                                          _LLM_RESELLER_CATEGORY,
+                                          _MONITOR_SKIP_CATEGORIES,
+                                          ArtexIocFeedSource)
 from ipdb._strkeys import rebuild_with_keys
 
 _HEADER = (
@@ -67,6 +70,33 @@ _FIXTURE = _HEADER + (
     # last_seen 为空:不填(衰减跳过)
     '198.51.100.70,ipv4,block,artex-host,,,,,64512,Bad AS,Internet scan,\n'
 )
+
+def test_sampling_pool_iff_ingest_accepts(tmp_path):
+    """两侧对钉(#1536 评审 P1-1):真源类跑 _FIXTURE,每个 ipv4 行
+    「在采样池里」当且仅当「_select(row) 判收(丢弃原因为 None)」——
+    考题只取会入库的档。声明 = tier:compromised + category:monitor 不收
+    五类 + llm-reseller;_select 还有三种丢弃原因不在声明里(见
+    artex_ioc_feed exclude_rows 注):type:cidr(网段形状,cidr_rows=False
+    挡)、tier 空/其他档、category-unmapped(开集,枚举不尽)——夹具的
+    ipv4 行恰好不含这三类,故本钉在夹具上两侧全等。"""
+    import csv as _csv
+
+    from ipdb._eval.corpus import _csv_indicator_cells
+
+    src = ArtexIocFeedSource(data_dir=tmp_path)
+    cells = _csv_indicator_cells(
+        _FIXTURE,
+        indicator_columns=src.indicator_columns,
+        exclude_rows=src.exclude_rows,
+        stats={})
+    assert cells is not None
+    pool = set(cells)
+    for row in _csv.DictReader(_FIXTURE.splitlines()):
+        if (row.get("type") or "").strip() != "ipv4":
+            continue
+        ind = (row.get("indicator") or "").strip()
+        assert (ind in pool) == (src._select(row)[2] is None), ind
+
 
 # (夹具行 indicator, 期望 _select 返回的丢弃原因串;None = 收)
 _DROPS = [
@@ -261,17 +291,23 @@ def test_validate_content_shrink_guard(tmp_path):
 
 
 def test_exclude_rows_declaration_compromised_not_sampled(tmp_path):
-    """#1536:exclude_rows 声明钉住 —— tier=compromised 行(受害主机段)
-    评估采样面同 harvest 口径不采(_select 丢弃的原因串 tier:compromised
-    同一把尺子),block 档照采;声明形状 = {"tier": frozenset(
-    {"compromised"})}。端到端用真源类跑 sample_source_ips。"""
+    """#1536(评审 P1-1 补 category 列):exclude_rows 声明钉住 ——
+    tier=compromised 行(受害主机段)与 category 不收档(monitor 五类 +
+    llm-reseller,_select 不看 tier 就丢,语义等价)评估采样面同 harvest
+    口径不采;block 档照采;声明形状 = tier compromised + category 六值。
+    端到端用真源类跑 sample_source_ips。"""
     from ipdb._eval.corpus import sample_source_ips
     (tmp_path / _FILENAME).write_text(_HEADER + (
         "203.0.113.9,ipv4,block,artex-c2\n"
-        "198.51.100.20,ipv4,compromised,artex-victim\n"))
+        "198.51.100.20,ipv4,compromised,artex-victim\n"
+        "198.51.100.30,ipv4,monitor,cloud-shared\n"
+        "198.51.100.40,ipv4,block,llm-reseller\n"))
     src = ArtexIocFeedSource(data_dir=tmp_path)
-    assert src.exclude_rows == {"tier": frozenset({"compromised"})}
+    assert src.exclude_rows == {
+        "tier": frozenset({"compromised"}),
+        "category": _MONITOR_SKIP_CATEGORIES | {_LLM_RESELLER_CATEGORY},
+    }
     got = set()
     for i in range(20):                       # 采样器带洗牌,多抽几轮钉死
         got |= set(sample_source_ips(src, n=10, rng=random.Random(i)))
-    assert got == {"203.0.113.9"}             # compromised 行永不进考题
+    assert got == {"203.0.113.9"}             # 不入库档永不进考题
