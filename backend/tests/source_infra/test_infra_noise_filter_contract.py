@@ -190,3 +190,100 @@ def test_ast_registration_matches_runtime_discovery():
     assert ast_found == runtime, (
         f"AST 登记判据与 _discover_sources 不一致:仅 AST 有 "
         f"{sorted(ast_found - runtime)},仅运行时有 {sorted(runtime - ast_found)}")
+
+
+# ── 热门域处置声明契约(#1511,设计稿 §2.8 / §5.1)─────────────
+
+_POPULAR_HOSTS_VALUES = {"reject", "tag", "off"}
+
+
+def _declared_popular_hosts_value(cls: ast.ClassDef):
+    """类体里 ``popular_hosts`` 的声明值;没声明 → None(继承基类缺省
+    "tag" = 指控型源零声明,§2.8);值不是字符串字面量 → "?"。"""
+    for st in cls.body:
+        target_hit = (
+            (isinstance(st, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "popular_hosts"
+                for t in st.targets))
+            or (isinstance(st, ast.AnnAssign)
+                and isinstance(st.target, ast.Name)
+                and st.target.id == "popular_hosts" and st.value is not None))
+        if target_hit:
+            v = st.value
+            return v.value if isinstance(v, ast.Constant) else "?"
+    return None
+
+
+def test_popular_hosts_declarations_legal():
+    """每个类体里显式声明了 popular_hosts 的源(带域名/网址键的源类体
+    都要有合法声明值;缺省 tag = 不声明即合法,#1511 设计稿 §2.8)取值
+    必须在 reject/tag/off 闭集里 —— 写错拼法 __init_subclass__ 已炸,
+    这里钉 AST 面防鸭子值混进契约。"""
+    offenders = []
+    for fname, cls, lineno, _declared in _registered_classes():
+        v = _declared_popular_hosts_value(
+            next(node for node in ast.walk(ast.parse(
+                (SOURCES_DIR / fname).read_bytes()))
+                if isinstance(node, ast.ClassDef) and node.name == cls))
+        if v is not None and (not isinstance(v, str)
+                              or v not in _POPULAR_HOSTS_VALUES):
+            offenders.append(f"{fname}:{lineno}:{cls}={v!r}")
+    assert not offenders, (
+        "popular_hosts 契约(#1511)违反:声明值必须在 "
+        "reject/tag/off 闭集里 —— " + ", ".join(offenders))
+
+
+def _module_calls_forbidden_reason_fns(fname: str) -> list[str]:
+    """非 reject 模块里触碰热门域 / 共享基础设施排除面的接线点行号。
+
+    四查(评审 r2 P2-2,照 review-1526 P1-1 的改法,只认 ``ast.Name``
+    完全相等的旧口径拦不住别名导入、属性调用、直接导表):① Call +
+    Name 直调;② ImportFrom.module 以 ``_popular_hosts`` /
+    ``_shared_infra`` 结尾(不管导哪个名字、有没有别名——导表常量
+    自己写循环也算接线);③ 普通及 ``import ipdb._sources._popular_hosts``
+    同查;④ ``ast.Attribute`` 调用(``_popular_hosts.popular_host_reason(h)``)。
+    """
+    hits = []
+    for node in ast.walk(ast.parse((SOURCES_DIR / fname).read_bytes())):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id in ("popular_host_reason",
+                                     "shared_infra_reason")):
+            hits.append(f"{fname}:{node.lineno}:{node.func.id}")
+        elif isinstance(node, ast.ImportFrom) and node.module and (
+                node.module.endswith(("_popular_hosts", "_shared_infra"))):
+            hits.append(f"{fname}:{node.lineno}:import-from {node.module}")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.endswith(("_popular_hosts", "_shared_infra")):
+                    hits.append(
+                        f"{fname}:{node.lineno}:import {alias.name}")
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("popular_host_reason",
+                                       "shared_infra_reason")):
+            hits.append(f"{fname}:{node.lineno}:attr {node.func.attr}")
+    return hits
+
+
+def test_non_reject_sources_never_call_popular_or_shared_reason():
+    """热门域线接线契约(#1511 评审 P2-2,设计稿 §5.1 第 13 行的本片
+    等价保证):``popular_hosts`` 声明值**不是** ``"reject"`` 的源,其
+    模块源码里不得出现 ``popular_host_reason(`` 或
+    ``shared_infra_reason(`` 调用 —— 这两道线只该由声明 reject 的
+    联络型源走;缺省 tag 的指控型源一句不写,以后谁在指控型源里
+    顺手调一个,这里红(并集表套指控型源会连坐真指控,#1511 实测
+    urlhaus 九成网址行)。判据按模块:模块内任一登记类声明 reject
+    即放行该模块(threatdefence 同款)。"""
+    offenders = []
+    for p in sorted(SOURCES_DIR.glob("*.py")):
+        if p.stem.startswith("_"):
+            continue
+        tree = ast.parse(p.read_bytes())
+        reject_declared = any(
+            _declared_popular_hosts_value(node) == "reject"
+            for node in ast.walk(tree) if isinstance(node, ast.ClassDef))
+        if not reject_declared:
+            offenders += _module_calls_forbidden_reason_fns(p.name)
+    assert not offenders, (
+        "热门域/共享线接线契约(#1511)违反:未声明 popular_hosts = "
+        "\"reject\" 的源模块里出现了排除函数调用 —— "
+        + ", ".join(offenders))
