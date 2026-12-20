@@ -316,7 +316,9 @@ def test_cidr_rows_false_decls_pinned():
     """#1515 评审 P3-5 + #1516:cidr_rows=False 声明源钉真实源类的值 ——
     声明被误改(或缺省回 True)时此处先红。#1516 铺开的 19 源逐一
     实测(静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移)
-    后写 False;artex_ioc_feed 同票(漂移 6700 → 4418 键,刻意不收)。"""
+    后写 False;artex_ioc_feed 同票(漂移 6700 → 4418 键,刻意不收;
+    #1528 评审 P1-1 冻结镜像重测复核:开 4445 / 关 4418,差 = 27 条
+    cidr 行)。"""
     from ipdb._sources.knock_knock import KnockKnockSource
     from ipdb._sources.mirage_feed import MirageFeedSource
     from ipdb._sources.abuseipdb import AbuseIPDBSource
@@ -351,3 +353,23 @@ def test_cidr_rows_false_decls_pinned():
         assert cls.cidr_rows is False, cls.__name__
     # #1516:artex 指示符列显式声明单列 indicator(其余列是派生网段列)
     assert ArtexIocFeedSource.indicator_columns == ("indicator",)
+    # #1528 评审 P3-2:缺省值两份字面量的等价钉——改一处漏一处时此处先红
+    from ipdb._source_base import SourceBase
+    from ipdb._eval import corpus as _corpus
+    assert _corpus._INDICATOR_COLUMNS == SourceBase.indicator_columns
+    assert SourceBase.cidr_rows is True
+
+
+def test_indicator_columns_decl_guard_rejects_bad_values():
+    """#1528 评审 P2-2:indicator_columns 取值守卫 —— 空元组 / 空串项
+    / 重复项 / 非元组都是带病声明,类创建处即炸(空元组会让 CSV 列面
+    静默失效、采样面回退全文抽取,不报错不计数)。"""
+    import pytest
+    from ipdb._source_base import SourceBase
+    for bad in ((), ("",), ("ip", "ip"), ("ip", None)):   # type: ignore[list-item]
+        with pytest.raises(TypeError):
+            type("_BadDeclSource", (SourceBase,), {
+                "name": "_bad_decl", "category": "threat",
+                "url": "https://example.invalid/x", "filename": "x.csv",
+                "fields": ("is_malicious",),
+                "indicator_columns": bad})

@@ -201,7 +201,7 @@ def _decl_form_error(cls: ast.ClassDef):
             if t.id not in _DECL_FIELDS:
                 continue
             v = st.value
-            if t.id == "cidr_rows":
+            if _DECL_FIELDS[t.id] is bool:
                 if not (isinstance(v, ast.Constant)
                         and isinstance(v.value, bool)):
                     return f"cidr_rows = {ast.dump(v)}(须为 True/False 字面量)"
@@ -215,7 +215,9 @@ def _decl_form_error(cls: ast.ClassDef):
 
 def _method_body_assigns_decl_fields(cls: ast.ClassDef):
     """方法体里(含 __init__)对声明字段的赋值——声明必须留在类体,
-    挪进方法体 getattr(source, ...) 在类上读不到,采样面会静默走缺省。"""
+    挪进方法体 getattr(source, ...) 在类上读不到,采样面会静默走缺省。
+    #1528 评审 P2-1:目标补 ast.Attribute(self.xxx = ...) 形,只在
+    ast.Name 上漏接 __init__ 里的实例属性赋值。"""
     hits = []
     for st in cls.body:
         if not isinstance(st, ast.FunctionDef):
@@ -223,11 +225,19 @@ def _method_body_assigns_decl_fields(cls: ast.ClassDef):
         for node in ast.walk(st):
             if isinstance(node, ast.Assign):
                 for t in node.targets:
-                    if isinstance(t, ast.Name) and t.id in _DECL_FIELDS:
-                        hits.append(f"{st.name}():{node.lineno}:{t.id}")
-            elif isinstance(node, ast.AnnAssign) and isinstance(node.target,
-                    ast.Name) and node.target.id in _DECL_FIELDS:
-                hits.append(f"{st.name}():{node.lineno}:{node.target.id}")
+                    if ((isinstance(t, ast.Name) and t.id in _DECL_FIELDS)
+                            or (isinstance(t, ast.Attribute)
+                                and t.attr in _DECL_FIELDS)):
+                        name = t.id if isinstance(t, ast.Name) else t.attr
+                        hits.append(f"{st.name}():{node.lineno}:{name}")
+            elif isinstance(node, ast.AnnAssign) and (
+                    (isinstance(node.target, ast.Name)
+                     and node.target.id in _DECL_FIELDS)
+                    or (isinstance(node.target, ast.Attribute)
+                        and node.target.attr in _DECL_FIELDS)):
+                name = (node.target.id if isinstance(node.target, ast.Name)
+                        else node.target.attr)
+                hits.append(f"{st.name}():{node.lineno}:{name}")
     return hits
 
 
