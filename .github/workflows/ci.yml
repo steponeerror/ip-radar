@@ -113,6 +113,16 @@ jobs:
       - name: Conflict marker gate (#1494)
         working-directory: .  # job 缺省 working-directory 是 frontend/,仓库根在仓根
         run: python scripts/check_conflict_markers.py
+      # #1661(#1640 评审 P2-7 遗留):THIRD-PARTY-NOTICES 同步闸挂进 frontend job——
+      # 只改 frontend/** 的 PR 本 job 之外全跳过,若同 PR 改了入库件或生成脚本,
+      # 漂移不被 CI 拦。runner 系统 Python 预装同名包(packaging 等)版本与钉版
+      # 不符的假红已由 #1659 放宽(闸校验按「名+版本必核、许可以入库件为准」,
+      # 不依赖环境装的哪一版),本步才能挂上来。纯标准库,放在 checkout 后、
+      # npm 前(红腿不被先前失败步挡住,同下方 correct 门的排位理由)。backend
+      # job 同名步保留:那边环境装齐依赖,许可串重验面更宽。
+      - name: Third-party notices sync gate (#1661, frontend job leg)
+        working-directory: .
+        run: python scripts/check_third_party_notices.py
       - name: Repo gates (correct) — copy sync + lineno gate + locale key gate
         working-directory: .
         run: |
