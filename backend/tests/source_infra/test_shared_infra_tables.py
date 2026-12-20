@@ -36,7 +36,7 @@ def test_union_completeness_codelake_entries():
     # codelake 工作树版(#1455)独有条目抽样(raw.githubusercontent.com /
     # dnslog.cn / xget-cfw.fireline.fun 是 threatdefence 条目,测不到
     # codelake 完整性——review-1526 P3)。
-    for host in ("api.trongrid.io", "ghfast.top", "ko-fi.com",
+    for host in ("api.trongrid.io", "ntfy.sh", "ko-fi.com",
                  "az793023.vo.msecnd.net", "api.mainnet-beta.solana.com"):
         assert host in si.SHARED_SERVICE_HOSTS, host
 
@@ -105,8 +105,11 @@ def test_shared_infra_reason_never_called_by_accusation_sources():
             # 什么名字、有没有 as 别名都拦——别名后调用 (_skip(host)) 不再
             # 出现原名;import 表常量自己写循环同样拦(threatdefence 当初
             # 正是自带一张表)。Name / Attribute 两查保留,兜运行期转发。
-            if isinstance(node, ast.ImportFrom) and node.module and \
-                    node.module.endswith("_shared_infra"):
+            if isinstance(node, ast.ImportFrom) and (
+                    (node.module and node.module.endswith("_shared_infra"))
+                    or any(a.name.endswith("_shared_infra") for a in node.names)):
+                # module 为 None 时是 `from . import _shared_infra` 形
+                # (review-1526-r2 P2):别名名单也查,盖住这种相对导入。
                 offenders.append(f"{p.name}:{node.lineno}:import-from {node.module}")
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -115,7 +118,8 @@ def test_shared_infra_reason_never_called_by_accusation_sources():
                         offenders.append(f"{p.name}:{node.lineno}:import {alias.name}")
             if isinstance(node, ast.Name) and node.id == "shared_infra_reason":
                 offenders.append(f"{p.name}:{node.lineno}")
-            if isinstance(node, ast.Attribute) and node.attr == "shared_infra_reason":
+            if isinstance(node, ast.Attribute) and (node.attr == "shared_infra_reason"
+                    or node.attr in ("SHARED_SERVICE_HOSTS", "SHARED_INFRA_SUFFIXES")):
                 offenders.append(f"{p.name}:{node.lineno}")
             # 表常量直查(review-1526 P1-1 变异):引用两份表名本身也算——
             # 拿表自己写循环等于把并集表接进本源。

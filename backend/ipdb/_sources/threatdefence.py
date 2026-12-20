@@ -109,7 +109,9 @@ service-host table was absorbed into ``_shared_infra`` in #1511 T1
 (design §3 migration step 1–2): one union table, three zones, unified
 suffix match semantics — measured verdict-neutral on the live feed
 (review-1526 P2-1 offline diff: zero of 107 distinct hosts change
-disposition; only the reason-string namespace changes). Keep this
+disposition; reason strings byte-identical — review-1526-r2 P1: the
+earlier prefix-change claim was an artifact of the diff script
+hand-copying the old table). Keep this
 module a pure consumer: do not grow a second table here.
 """
 import csv

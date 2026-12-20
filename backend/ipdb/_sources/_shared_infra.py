@@ -12,11 +12,14 @@ subdomain spelling (review-1501 P1-A: ``api.hyperbolic.xyz`` excluded while
 ``hyperbolic.xyz`` collected was the old inconsistency). Measured cost on
 the live feed (review-1526 P2-1 offline diff, 2026-12-20, per-row verdict
 master-old ``shared_infra_reason or _shared_service_reason`` vs this
-function over every domain/URL host in threatdefence.csv, 2,017 rows,
-107 distinct hosts): ZERO rows change disposition — the merge is
-verdict-neutral for threatdefence; the only change is the reason-string
-namespace (source-local ``td-shared-service:`` strings become
-``shared-service:``). The earlier "drops exactly one more key
+function over every domain/URL host in threatdefence.csv, 2,017 data
+rows (``wc -l`` 2018 incl. header), 107 distinct hosts): ZERO rows
+change disposition AND the reason strings are byte-identical — the
+merge is verdict-neutral for threatdefence (review-1526-r2 P1: an
+earlier "reason-string namespace changes" claim was an artifact of the
+diff script hand-copying the old table; master's
+``_shared_service_reason`` already returns ``shared-service:<host>``).
+The earlier "drops exactly one more key
 (``ghfast.top``, 184→183)" claim (review-1503 P2-1, pre-union table)
 did not reproduce and is retired.
 
@@ -216,10 +219,9 @@ SHARED_SERVICE_HOSTS = frozenset({
     "api.dictionaryapi.dev", "api.giphy.com", "media.giphy.com",
     "api.unsplash.com", "pixabay.com", "www.7-zip.org",
     # ── 代码托管 / 包源 / 代理镜像(codelake 审计 + threatdefence 并入)──
-    "github.com",                          # threatdefence 并入(api.github.com
-    "api.github.com", "raw.githubusercontent.com",   # 同并;raw.
-    "codeload.github.com",                 # 是独立条目,不靠 github.com
-                                           # 后缀命中——非点分界不外溢)
+    # threatdefence 并入条目(api.github.com / raw.githubusercontent.com 同并;
+    # raw. 与 codeload.github.com 是独立条目,不靠 github.com 后缀命中——非点分界不外溢)
+    "github.com", "api.github.com", "raw.githubusercontent.com", "codeload.github.com",
     "gitee.com", "codeberg.org",
     "gitcode.com", "hub.fastgit.xyz", "ghproxy.net", "ghfast.top",
     "kkgithub.com", "github.moeyy.xyz", "bun.sh", "deno.land",
