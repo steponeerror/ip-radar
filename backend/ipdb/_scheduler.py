@@ -423,7 +423,14 @@ class RefreshScheduler:
                     # mtime None(无文件)→ content_age_h None = 视为 ∞ 必触发
                     "content_age_h": None if mtime is None
                     else (now - mtime) / 3600.0,
-                    "fail_count": b.fail_count if b is not None else 0,
+                    # #1564(design §5.2):重启后 _backoff 归零,但 alert_state
+                    # 里还挂着「fail」的源不能因此拿到 fail_count=0 走假「已
+                    # 恢复」——改从持久账里数「上次成功以来连续失败几次」
+                    # (consecutive_failures),账在磁盘上,重启不丢。内存
+                    # 退避还在时优先用内存值(它是本次失败现场,更细:kind
+                    # /error 都随行);没退避项且账里也没行 = 真没在坏,照旧 0。
+                    "fail_count": b.fail_count if b is not None
+                    else _alerts.consecutive_failures(source.name),
                     # 2026-10-17 裁定:失败分类随快照交给告警渲染(缺省 ""
                     # = 旧「连续 N 次更新失败」通用文案);×N 口径 = 逐 kind 连败
                     # 数 fail_kind_count(裁定修:kind 切换重归 1,只动文案)
@@ -448,6 +455,18 @@ class RefreshScheduler:
             if msg is not None:
                 _alerts.push(msg["title"], msg["body"])
             _alerts.prune(now)
+            # #1564:账一变(design §4.2),下一轮扫描重写派生文件
+            # failure-summary.json(生产定时轮 cron 直跑不经后端,这是
+            # 文件保鲜的唯一常规时机);失败只打警告,扫描零影响。
+            if _alerts.failure_summary_stale():
+                try:
+                    from . import _ops_rounds
+                    _ops_rounds.write_failure_summary_file(now)
+                except Exception:
+                    logger.warning("failure-summary.json write failed",
+                                   exc_info=True)
+                finally:
+                    _alerts.mark_failure_summary_flushed()
             from . import _ops_notify   # #741:每日摘要 09:00 Europe/Berlin 惰性判到
             _ops_notify.daily_digest_tick(now)
             # #1562:round_fail 恢复扫(轮事实驱动,cron node 直跑车道不经
@@ -568,6 +587,20 @@ class RefreshScheduler:
                     "scheduler: source %s task %s is 'done' but mtime unchanged "
                     "(theoretically unreachable); needs_rebuild will catch a stale MMDB",
                     name, task_id)
+                # #1564 软失败落账(design-1564 §3.4:任务 done、没抛异常、
+                # 数据文件没被重写——典型如没配凭据直接跳过下载的源,旧代码
+                # 只撞这句「理论上到不了」的警告)。soft=1 行,读面默认不数;
+                # 写账失败只打警告,不碰调度状态机。rebuild-only 车道在上方
+                # 分支收口,到不了这里,不误记(设计明确不算失败)。
+                try:
+                    _alerts.record_failure(
+                        name, "download", at=now, error_code="download",
+                        error_text="task done but data file not rewritten "
+                                   "(download skipped or no-op)",
+                        task_id=task_id, soft=True)
+                except Exception:
+                    logger.warning("failure ledger write failed for %s", name,
+                                   exc_info=True)
             self._last_task.pop(name, None)
             self._baseline_mtime.pop(name, None)
             return

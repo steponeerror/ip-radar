@@ -451,6 +451,22 @@ def _render_digest(now: float) -> dict:
                 rounds += 1
     except Exception:
         logger.warning("ops digest 台账读面失败", exc_info=True)
+    # #1564(design-1564 §4.3):摘要多半句失败面 —— 近 7 天硬失败 N 源
+    # (最多 <源> <类别> M 次)。读数来自 failure_events 持久账;读失败
+    # 兑成「(失败面读数不可用)」,不编数字(无证据即无话)。
+    try:
+        fs = _alerts.failure_summary(now)
+        n = fs["failure_source_count_7d"]
+        if n:
+            top = fs["recent_failures"][0] if fs["recent_failures"] else None
+            fail_line = (f"近 7 天刷新失败 {n} 源"
+                         + (f"(最多 {top['source']} {top['category']} "
+                            f"{top['count_7d']} 次)" if top else "") + ";")
+        else:
+            fail_line = ""
+    except Exception:
+        logger.warning("ops digest 失败账读面失败", exc_info=True)
+        fail_line = "(失败面读数不可用);"
     # #1605:「异常键 N 个」计数升格成按键清单(design-1580 §4.1 变体)。
     # 数据 = ops_alert_state 快照(此刻在挂的),每行带挂起时长与推没推过;
     # 无行 = 无在挂告警(无证据即无话)。
@@ -479,7 +495,7 @@ def _render_digest(now: float) -> dict:
         "title": f"ipradar: 每日摘要 {local_now.strftime('%m-%d')}",
         # 评审 review-1607 P3-1:「等你裁 N 条」放在清单前,免得粘在末行
         # 清单条目后面(每天 Lark 可见)。
-        "body": (f"昨日轮次 {rounds} 轮,花费 ¥{cost:.4f};等你裁 {pending} 条;"
+        "body": (f"昨日轮次 {rounds} 轮,花费 ¥{cost:.4f};{fail_line}等你裁 {pending} 条;"
                  f"{alert_line}。"),
     }
 

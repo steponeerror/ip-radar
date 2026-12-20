@@ -486,6 +486,18 @@ design.md §4.3);纯读内存,请求线程不扫盘不发包。"""
     last_round: Optional[ResolverLastRoundOut] = None
 
 
+class RecentFailureOut(_Out):
+    """#1564:近 7 天失败面单行(source, stage, category 聚合)。时间戳
+    为 epoch 秒;last_error 为入库前已脱敏的尾摘(截 200 字)。"""
+    source: str
+    stage: str
+    category: str
+    count_7d: int
+    first_failed_at: float
+    last_failed_at: float
+    last_error: str = ""
+
+
 class DbStatusOut(_Out):
     last_updated: str
     total_records: int
@@ -497,6 +509,11 @@ class DbStatusOut(_Out):
     # 序)+ 总数。契约只加键不减键;老前端忽略新键不受影响。
     stale_sources: list[str]
     stale_source_count: int
+    # #1564:近 7 天失败面(硬失败,soft=0)。与 stale_sources 同一道软收窄
+    # (私源失败不向未点名者泄露);名单只回前 20 条(按 count_7d 降序),
+    # 源总数单列不截断。契约只加键不减键。
+    recent_failures: list[RecentFailureOut] = []
+    failure_source_count_7d: int = 0
     covered_v6_nets: int
     warming_up: bool
     auto_refresh: AutoRefreshOut

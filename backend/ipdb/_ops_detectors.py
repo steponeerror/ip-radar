@@ -61,6 +61,7 @@ import time
 from pathlib import Path
 
 from . import _ops_items
+from ._fail_classify import classify_failure as _classify_failure
 from ._scheduler import RefreshScheduler, _period_of
 
 logger = logging.getLogger(__name__)
@@ -83,25 +84,17 @@ _HTTP_STATUS_RE = re.compile(r"HTTP Error (\d{3})")
 def _error_family(error_code, error_text) -> str:
     """错误文本 → 错误族闭集(宁少算勿多算:认不出的归 error_code 兜底)。
 
-    urllib 形状:HTTPError "HTTP Error 403: Forbidden";超时 "timed out";
-    URLError "<urlopen error ...>"(DNS/连接层)。401/403 单列——匿名撞
-    鉴权墙与探测降噪刀一(TOKEN_REQUIRED)同口径:需令牌,非源死亡。
-    """
-    text = error_text or ""
-    m = _HTTP_STATUS_RE.search(text)
-    if m:
-        status = int(m.group(1))
-        if status in (401, 403):
-            return f"http_{status}"
-        if 400 <= status < 500:
-            return "http_4xx"
-        if 500 <= status < 600:
-            return "http_5xx"
-    low = text.lower()
-    if "timed out" in low or "timeout" in low:
-        return "timeout"
-    if "urlopen error" in low or "connection" in low:
-        return "network"
+    #1564 起改为委托 _fail_classify.classify_failure(七类闭集的唯一认法
+    在 _fail_classify 一处);本函数保持旧签名与旧返回域(401/403/4xx/
+    5xx/timeout/network/error_code 兼底)不动探测器行为——黄金行由
+    test_ops_mirror_literals 钉住。闭集外的新类别(parse/disk/memory/other)
+    兑回旧兜底口径。"""
+    category, family = _classify_failure("download", None, error_code,
+                                         error_text)
+    if family is not None:
+        return family
+    if category in ("timeout", "network"):
+        return category
     return error_code if error_code else _FALLBACK_FAMILY
 
 
@@ -181,6 +174,24 @@ def make_download_fail_detector(category_of=None):
     cat_of = category_of or _default_category_of
     lock = threading.Lock()
     streaks: dict[str, int] = {}   # source → 连续下载失败数
+    # #1564(design §5.2):连败数持久化 —— 首次失败从持久账播种
+    # (_alerts.consecutive_failures = 上次成功以来硬失败行数,重启不归
+    # 零,部署后不再先出假「已恢复」再重新告警,R8);本轮进程内的后续
+    # 失败仍内存递增(与旧行为逐位同,钩子先于 _settle 落账,账读数是
+    # 「之前的失败」);done 清内存项(账读数口径:成功后有 update_events
+    # 新行,下次播种自然变小)。
+    def _next_streak(source: str) -> int:
+        from . import _alerts
+        with lock:
+            if source in streaks:
+                streaks[source] += 1
+            else:
+                try:
+                    base = _alerts.consecutive_failures(source)
+                except Exception:
+                    base = 0
+                streaks[source] = max(1, base)
+            return streaks[source]
 
     def on_task_terminal(task: dict) -> None:
         if not isinstance(task, dict):
@@ -218,9 +229,7 @@ def make_download_fail_detector(category_of=None):
             with lock:
                 streaks.pop(source, None)   # rebuild 等:下载已落地,连败断
             return
-        with lock:
-            streaks[source] = streaks.get(source, 0) + 1
-            streak = streaks[source]
+        streak = _next_streak(source)
         error_text = str(task.get("error") or "")
         family = _error_family(error_code, error_text)
         res = _ops_items.create_item(

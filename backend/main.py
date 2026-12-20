@@ -1438,6 +1438,14 @@ async def db_status(request: Request):
     stale_full = status["stale_sources"]
     status["stale_source_count"] = len(stale_full)
     status["stale_sources"] = stale_full[:5]
+    # #1564:近 7 天失败面(与 stale_sources 同一道软收窄 —— allowed=
+    # scope,私源失败不向未点名者泄露;名单截前 20 条,总数单列)。读数
+    # 来自 alerts.db 的 failure_events 持久账(默认只数硬失败 soft=0)。
+    import time as _time
+    summary = await asyncio.to_thread(
+        _ipdb_alerts.failure_summary, _time.time(), 7 * 86400, scope)
+    status["recent_failures"] = summary["recent_failures"][:20]
+    status["failure_source_count_7d"] = summary["failure_source_count_7d"]
     # #1048 D2:解析器与折索引状态块(纯读内存;模型见 _api_models.ResolverStatusOut)
     status["resolver"] = _ipdb_dns_round.current_status_snapshot()
     return status
