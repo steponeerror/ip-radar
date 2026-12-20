@@ -250,6 +250,68 @@ def test_round_failed_then_ok(ops_env, delivered):
     assert len(delivered) == 4
 
 
+# ── sweep_round_recovery(#1562:轮事实驱动恢复扫,两条车道共用)──
+
+def _write_round_state(round_id: str, status: str, rtype: str = "health") -> None:
+    """rounds/<id>/state.json 镜像夹具(形状 = round-state.mjs writeTerminalRoundState
+    产物子集:schema/round_id/type/status;终态词表 done/failed/aborted)。"""
+    d = _ops_store.ops_root() / "rounds" / round_id
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "state.json").write_text(
+        json.dumps({"schema": 1, "round_id": round_id, "type": rtype,
+                    "status": status}),
+        encoding="utf-8")
+
+
+@pytest.fixture
+def fresh_sweep_marker(monkeypatch):
+    """sweep 的进程内 marker 每测清零(模块级 dict 跨测泄漏)。"""
+    monkeypatch.setattr(_ops_notify, "_swept_terminal", {})
+
+
+def _ops_row_count(scope: str) -> int:
+    import sqlite3
+    with sqlite3.connect(_alerts._db_path()) as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM ops_alert_state WHERE scope = ?", (scope,)
+        ).fetchone()[0]
+
+
+def test_round_fail_cleared_by_node_lane_done_state(ops_env, delivered, fresh_sweep_marker):
+    """#1562 主用例:backend 车道失败告警在挂,cron node 直跑车道(不经 backend,
+    只落 rounds/<id>/state.json 镜像)成功一轮 → 恢复扫清行。变异锚:扫内
+    round_ok 调用去掉 → 本测红。"""
+    _ops_notify.round_failed("health", "infra", deliver=delivered)
+    assert _ops_row_count("round_fail:health") == 1
+    # 失败终态的最新轮:不清(恢复语义 = done 才清;创建条件不动)
+    _write_round_state("2026-12-18-0337-health", "failed")
+    assert _ops_notify.sweep_round_recovery(deliver=delivered) == []
+    assert _ops_row_count("round_fail:health") == 1
+    # cron 车道 done 一轮(node 只写镜像,无任何 backend round_ok 调用)→ 清
+    _write_round_state("2026-12-19-0722-health", "done")
+    pushed = _ops_notify.sweep_round_recovery(deliver=delivered)
+    assert [(p["dedup_key"], p["kind"]) for p in pushed] == [
+        ("health|infra", "recovered")]
+    assert _ops_row_count("round_fail:health") == 0
+    # 同一终态轮只判一次(进程内 marker):再扫零操作
+    assert _ops_notify.sweep_round_recovery(deliver=delivered) == []
+    assert len(delivered) == 2   # 1 失败事件 + 1 恢复,无重复推
+
+
+def test_sweep_running_round_ignored_and_types_isolated(ops_env, delivered, fresh_sweep_marker):
+    """在飞轮(无终态镜像)不判;轮型隔离:done 的 discover 轮不碰 health 键。
+    #1562:恢复判定只认最新终态轮,不把在飞轮当恢复证据(宁少算)。"""
+    _ops_notify.round_failed("health", "G_SYNTH", deliver=delivered)
+    _write_round_state("2026-12-20-0330-health", "running")
+    _write_round_state("2026-12-19-1200-discover", "done", rtype="discover")
+    assert _ops_notify.sweep_round_recovery(deliver=delivered) == []
+    assert _ops_row_count("round_fail:health") == 1
+    # health 最新终态转 done → 只清 health 键
+    _write_round_state("2026-12-20-0722-health", "done")
+    pushed = _ops_notify.sweep_round_recovery(deliver=delivered)
+    assert [p["dedup_key"] for p in pushed] == ["health|G_SYNTH"]
+
+
 # ── evaluate_ops 状态机直测(S-5 修批:两个 design mandated 分支补钉)──
 # 36h 重记窗(_alerts._OPS_REARM_S)与跨产源抑制(ops_state_notified_elsewhere);
 # 经 _ops_notify 各入口已间接走到的分支在这里直接钉判定细则。
