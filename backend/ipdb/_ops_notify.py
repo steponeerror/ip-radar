@@ -277,6 +277,86 @@ def round_ok(round_type: str, *, deliver=None) -> list[dict]:
         return []
 
 
+# ── #1562 轮事实驱动恢复扫:round_fail 告警两条车道都能清 ─────────────────
+# 根因(#744 第 23 题发现 2):恢复钩子 round_ok 只接在 backend 车道
+# run_round(#1562 前的调用点),而生产 cron 是 deploy/ops-cron-v2.sh 用
+# node 直跑运营轮,不经 backend——done 轮再多也不清行。
+# 方案裁(#1562 票面二选一):选 (b) backend 侧按上一轮工件自行判定并清,
+# 不依赖调用方;否 (a) node 收口调 backend 内部端点——cron 容器侧要新增
+# 鉴权/网络面,而镜像件 rounds/<id>/state.json 两条车道本来就都写
+# (round-state.mjs 终态回写单源),backend 调度扫描既有挂点旁读件即可,
+# node 侧零改动。只清不创建:失败告警的创建条件不动(开工声明)。
+
+_ROUND_STATE_NAME = "state.json"
+# 终态词表 = round-state.mjs 状态流注释(done/failed + #415 aborted);
+# 在飞镜像(running/无 status)不判——在飞不是恢复证据(宁少算)。
+_ROUND_TERMINAL_STATUS = frozenset({"done", "failed", "aborted"})
+# 进程内 marker:round_type -> 已扫过的最新终态轮号。同一终态轮只判一次;
+# 重启后首次扫重判(round_ok 空 bad_set 幂等,已推过的键照旧不重发——
+# evaluate_ops 分叉 C),卡住的旧告警重启后仍能清。
+_swept_terminal: dict[str, str] = {}
+
+
+def _round_type_of(round_id: str, state: dict) -> str:
+    """轮型:镜像件 type 字段优先(health-round.mjs bootstrap schema 形);
+    缺字段回退轮号尾段(行类 v1 件无 type;#558 撞号弃跑的 -r<nn> 后缀剥掉)。"""
+    t = state.get("type")
+    if isinstance(t, str) and t:
+        return t
+    tail = round_id.rsplit("-", 1)[-1]
+    if tail.startswith("r") and tail[1:].isdigit():
+        tail = round_id.rsplit("-", 2)[-2]
+    return tail
+
+
+def sweep_round_recovery(*, deliver=None) -> list[dict]:
+    """扫 rounds/*/state.json,每轮型取最新终态轮;done 即走 round_ok 等价
+    清理(#1562)。两条车道共用同一段恢复逻辑:backend 车道 run_round 本就
+    直调 round_ok(扫再判一次 = 空 bad_set 零操作),cron node 直跑车道由
+    调度扫描尾挂点(_scheduler.scan 的 daily_digest_tick 旁)调本函数。
+    只清不创建:最新终态 failed/aborted 不动任何键(创建走既有 round_failed
+    路径,不在本面)。轮号字典序即时间序(new_round_id 同律)。故障随外层
+    try 吞:挂点在调度扫描线程,通知面故障不得反噬主链(模块头同律)。
+    测试缝:deliver= 注入(同各公开函数);marker 经 _swept_terminal 重置。"""
+    try:
+        rounds_dir = Path(_ops_store.ops_root()) / "rounds"
+        if not rounds_dir.is_dir():
+            return []
+        latest: dict[str, tuple[str, str]] = {}   # round_type -> (round_id, status)
+        for d in rounds_dir.iterdir():
+            if not d.is_dir():
+                continue
+            f = d / _ROUND_STATE_NAME
+            if not f.is_file():
+                continue
+            try:
+                state = json.loads(f.read_text(encoding="utf-8") or "{}")
+            except (OSError, ValueError):
+                continue   # 坏件不判(无证据不动键)
+            if not isinstance(state, dict):
+                continue
+            status = state.get("status")
+            if status not in _ROUND_TERMINAL_STATUS:
+                continue
+            rid = state.get("round_id") if isinstance(
+                state.get("round_id"), str) else d.name
+            rt = _round_type_of(d.name, state)
+            cur = latest.get(rt)
+            if cur is None or rid > cur[0]:
+                latest[rt] = (rid, status)
+        pushed: list[dict] = []
+        for rt, (rid, status) in sorted(latest.items()):
+            if _swept_terminal.get(rt) == rid:
+                continue   # 同一终态轮已判过
+            _swept_terminal[rt] = rid
+            if status == "done":
+                pushed.extend(round_ok(rt, deliver=deliver))
+        return pushed
+    except Exception:
+        logger.warning("ops round_fail 恢复扫失败", exc_info=True)
+        return []
+
+
 # 「真轮次」行类闭集(裁决点 6,2026-12-07;词面单源 = _ops_read.parse_ledger_records)
 _DIGEST_ROUND_KINDS = frozenset({"round_ok", "round_failed", "spawn_failed", "cancelled"})
 # 「真跑」排除名单(修批 steering ③,#969 评审带出):kind 是轮类但没真跑的行,
