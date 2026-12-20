@@ -273,7 +273,7 @@ test("#958 自动开票:token 在场缺省开 → 逐行查未关+开工单;工�
   const list = calls.find((c) => c[1] === "api"); // #1547:gh api 分页面
   assert.ok(list, "开票前先列全量票(#960 修批 P1-2:不依赖 --search)");
   const listArgv = list.join(" ");
-  assert.match(listArgv, /api --paginate repos\/steponeerror\/ip-radar\/issues -f state=all -F per_page=100/, "gh api 分页取全量票(含已关;#1547 取代 --limit 500 单次面)");
+  assert.match(listArgv, /api --paginate repos\/steponeerror\/ip-radar\/issues -X GET -f state=all -F per_page=100/, "gh api 分页取全量票(含已关;#1547 取代 --limit 500 单次面)");
   assert.ok(!listArgv.includes("--search"), "不用 --search(中文分词空命中/slug 碰撞假命中不可证,#960 修批 P1-1/P1-2)");
   assert.match(listArgv, /repos\/steponeerror\/ip-radar\/issues/, "repo 定向走 api 路径字面量(gh api 无 --repo 旗标;#348 同律,#1547)");
   const create = calls.find((c) => c[1] === "issue" && c[2] === "create");
@@ -296,7 +296,8 @@ test("#958 重开防护:未关同候选在场 → exists 不开(issue_url 留痕
   const opsRoot = path.join(tmp, "docs", "ops");
   const dir = seedCurrentRound(opsRoot);
   const calls = [];
-  const exec = ghExecStub(calls, { listJson: JSON.stringify([{ number: 9, title: `[source] rdns 发现轮候选(x)`, url: "https://github.com/steponeerror/ip-radar/issues/9" }]) });
+  // #1550 P2-2:桩供 html_url(REST 真实网页地址字段)与 url(api 机器地址),断言 issue_url 取的是网页地址
+  const exec = ghExecStub(calls, { listJson: JSON.stringify([{ number: 9, title: `[source] rdns 发现轮候选(x)`, html_url: "https://github.com/steponeerror/ip-radar/issues/9", url: "https://api.github.com/repos/steponeerror/ip-radar/issues/9" }]) });
   const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real", exec, rosterRows: null };
   const r = await enqueueStageIssueExit(ctx);
   assert.equal(r.status, "exists", "全 exists = 新终态(一张没新开没败)");
