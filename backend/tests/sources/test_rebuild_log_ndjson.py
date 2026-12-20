@@ -1025,8 +1025,8 @@ def test_rebuild_failed_row_on_spawn_failure(tmp_path, monkeypatch):
 
 class _FakeFailProc:
     """假子进程:stdout 一行进度 + stderr 一段超长 traceback(rc=1)。
-    评审回修 P1-2 用例缝——不打真子进程(本地类无法跨进程注册),
-    钉的是父进程侧「全量 stderr 传 helper、先脱敏后取末 200」链路。"""
+    钉的是父进程侧「全量 stderr 传 helper、先脱敏,保住最后一个异常
+    行(及其后续行)再截 200」链路。"""
 
     returncode = 1
 
@@ -1149,8 +1149,9 @@ def test_rebuild_failed_tail_keeps_overlong_exception_line(
 
 def test_rebuild_failed_tail_backfills_before_short_exception_line(
         tmp_path, monkeypatch):
-    """用例 B(#1649):异常行 47 字 + 前面长帧行——异常行完整保留,
-    剩余额度用它前面的尾部回填,总长仍 200。"""
+    """用例 B(#1649):异常行 47 字在末尾 + 前面长帧行——短异常行在
+    末尾时结果与改前末 200 字节一致(回填与末窗在此场景等价);回填
+    会把前一行(Traceback 行)从中间切开,可接受。"""
     frame = '  File "' + "d" * 112 + '.py", line 1, in f'
     exc = "ValueError: rebuild blew up deep inside compact"
     stderr = "Traceback (most recent call last):\n" + frame + "\n" + exc
@@ -1158,7 +1159,9 @@ def test_rebuild_failed_tail_backfills_before_short_exception_line(
     tail = _rc1_tail(tmp_path, monkeypatch, "exc47", stderr)
     assert len(tail) == 200
     assert tail.endswith(exc)              # 异常行完整在末尾
+    assert tail == stderr[-200:]           # 与改前字节一致
     assert len(tail) - len(exc) == 153     # 前面还有回填
+    assert "\n" in tail[:153]              # 回填把 Traceback 行切成半截(可接受)
 
 
 def test_rebuild_failed_tail_without_exception_line_unchanged(
@@ -1169,3 +1172,56 @@ def test_rebuild_failed_tail_without_exception_line_unchanged(
     tail = _rc1_tail(tmp_path, monkeypatch, "noexc", stderr)
     assert len(tail) == 200
     assert tail == stderr[-200:]
+
+
+def test_rebuild_failed_tail_exact_200_char_exception_line(
+        tmp_path, monkeypatch):
+    """评审回修 P1-1(#1649):异常行正好 200 字——改前 budget=0 时
+    回填切片 [-0:] 等于 [0:],把异常行之前的整段 stderr 原样拼进尾摘,
+    「总长仍 200」破约;改后额度为 0 就不回填,尾摘恰为该行。"""
+    exc = "ValueError: " + "x" * 188        # 恰 200 字
+    stderr = ('Traceback (most recent call last):\n'
+              '  File "x.py", line 1, in f\n' + exc)
+    tail = _rc1_tail(tmp_path, monkeypatch, "exc200", stderr)
+    assert len(tail) == 200
+    assert tail == exc
+
+
+def test_rebuild_failed_tail_multiline_message_short_total(
+        tmp_path, monkeypatch):
+    """评审回修 P1-2 用例 a(#1649):多行异常消息、总共不到 200 字
+    ——改前只留异常行本身,续行在额度没用完时就被丢;改后保留块扩
+    到异常行到末尾整段,与改前末 200 字节一致。"""
+    stderr = 'Traceback (most recent call last):\nValueError: line one\nline two'
+    tail = _rc1_tail(tmp_path, monkeypatch, "mlshort", stderr)
+    assert tail == stderr[-200:]
+    assert "line two" in tail
+
+
+def test_rebuild_failed_tail_multiline_message_over_200(
+        tmp_path, monkeypatch):
+    """评审回修 P1-2 用例 b(#1649):多行异常消息、总共超 200 字——
+    保留块从异常行起到末尾,块超上限取块首 200:类名开头保住,异常
+    行后的续行也留在窗内(不再一律被丢)。"""
+    exc = "ValueError: " + "m" * 180        # 192 字
+    stderr = ('Traceback (most recent call last):\n' + exc
+              + "\ncontext: " + "n" * 30)
+    tail = _rc1_tail(tmp_path, monkeypatch, "mllong", stderr)
+    assert len(tail) == 200
+    assert tail.startswith("ValueError: ")
+    assert "\ncontext" in tail             # 续行进入窗内(截口在续行中段,可接受)
+
+
+def test_rebuild_failed_tail_last_line_class_not_in_suffix_list(
+        tmp_path, monkeypatch):
+    """评审回修 P1-2 用例 c(#1649):末行类名不在后缀表里
+    (RebuildAborted,LMDB 重建真会抛)——正则命中前面那条 ValueError,
+    改后保留块含末行,总共不到 200 字时与改前字节一致(两行都在)。"""
+    stderr = ('Traceback (most recent call last):\n'
+              '  File "x.py", line 1, in f\n'
+              'ValueError: a\n'
+              'RebuildAborted: b')
+    tail = _rc1_tail(tmp_path, monkeypatch, "rebuildaborted", stderr)
+    assert tail == stderr[-200:]
+    assert "ValueError: a" in tail
+    assert "RebuildAborted: b" in tail
