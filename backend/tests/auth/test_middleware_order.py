@@ -8,7 +8,7 @@ _SIZE_CHECKED_PATHS 两条可见接口(/api/upload/stream、/api/query/stream),
 
 本文件钉两层:
 - 结构:user_middleware 里守卫(最外)→ reject_oversized_bodies(中间)
-  → CORS(最里)的顺序;
+  → cap_login_body(#1710)→ CORS(最里)的顺序;
 - 行为:①把隐藏端点 /api/update-db 用 monkeypatch 临时加进
   _SIZE_CHECKED_PATHS(模拟「日后把隐藏端点纳入大小检查」的部署),守卫仍须
   先回 404——守卫挪回内层时大小检查先答 400,这条转红;②可见流接口的无
@@ -34,7 +34,10 @@ def test_middleware_stack_demo_guard_outermost():
     stack = main.app.user_middleware
     assert stack[0].kwargs.get("dispatch") is main.public_demo_guard
     assert stack[1].kwargs.get("dispatch") is main.reject_oversized_bodies
-    assert stack[2].cls is CORSMiddleware
+    # #1710:登录路径体帽加在 reject_oversized_bodies 内侧(CORS 外)——
+    # 守卫最外、大小检查次外的红线不变,新层只多不夺。
+    assert stack[2].kwargs.get("dispatch") is main.cap_login_body
+    assert stack[3].cls is CORSMiddleware
 
 
 def test_demo_hidden_endpoint_oversized_body_masked_404(monkeypatch):

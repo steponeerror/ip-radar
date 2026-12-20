@@ -17,9 +17,30 @@
   路径 source.query 非空的占比; 空键集 covered=None(空分母不冒充 0)。
 
 全部 fake/stub, 零网络零 DB。
+
+#1673 r3 门口径:采样类用例经 sample_face fixture 在两个采样面(旧
+正则面 / 解析器面 IP_RADAR_EVAL_PARSER_FACE=1)下各跑一遍 —— 开关
+打开不红,由门保障而非 skip。
 """
+import ipaddress
+
+import pytest
+
 from ipdb._eval.corpus import stable_seed
 from ipdb._eval.sentinel import coverage_check, sentinel_probe
+
+
+@pytest.fixture(params=["regex", "parser"])
+def sample_face(request, monkeypatch):
+    """采样面维度(#1673 r3):同一哨兵用例在两个采样面下都绿。
+    parser 参数经 PARSER_FACE_ENV 打开解析器面,regex 参数显式清掉
+    该变量(进程级带开关跑门时也能强制回旧面);monkeypatch 隔离,
+    不污染其他用例。返回参数本身供按面条件断言。"""
+    if request.param == "parser":
+        monkeypatch.setenv("IP_RADAR_EVAL_PARSER_FACE", "1")
+    else:
+        monkeypatch.delenv("IP_RADAR_EVAL_PARSER_FACE", raising=False)
+    return request.param
 
 
 def _ips(prefix: str, k: int) -> list[str]:
@@ -68,6 +89,18 @@ class _FakeSource:
     def query(self, ip):
         return self._answers.get(ip)
 
+    def member_networks(self):
+        """解析器面(#1673)成员流替身:假源文件就是纯 IP 行,与
+        IpListSource.member_networks 同口径逐行 → ip_network(strict
+        =False)→ 网段串;原始件缺失让 open() 抛 OSError(契约,
+        sample_source_ips 新面分支接住转 NO-MEMBERS)。"""
+        with open(self._path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                yield str(ipaddress.ip_network(line, strict=False))
+
 
 def _make_source(tmp_path, name, ips, category="threat", fields=(),
                  answers=None):
@@ -83,7 +116,7 @@ IPS25 = _ips("45.60.11.", 25)
 # ── threat 通道 ────────────────────────────────────────────────
 
 
-def test_threat_all_accusing_passes_20_of_20(tmp_path):
+def test_threat_all_accusing_passes_20_of_20(tmp_path, sample_face):
     src = _make_source(tmp_path, "cand", IPS25)     # 25 候选成员, 采 20
     lk = _lookup({ip: _hit("spam", "cand") for ip in IPS25})
     r = sentinel_probe(src, lk)
@@ -98,7 +131,7 @@ def test_threat_all_accusing_passes_20_of_20(tmp_path):
     assert sampled <= set(IPS25) and len(sampled) == 20   # 无放回去重
 
 
-def test_threat_partial_failures_listed_individually(tmp_path):
+def test_threat_partial_failures_listed_individually(tmp_path, sample_face):
     ips = _ips("45.60.12.", 20)                     # 恰 20, 全被探
     results = {ip: _hit("spam", "cand") for ip in ips}
     results["45.60.12.7"] = _miss()                 # 全静默
@@ -123,7 +156,7 @@ def _tor_stmt(source: str) -> dict:
                 {"source": source, "value": True, "native_type": "RELAY"}]}}
 
 
-def test_asset_channel_checks_own_statement(tmp_path):
+def test_asset_channel_checks_own_statement(tmp_path, sample_face):
     ips = _ips("45.60.13.", 5)
     src = _make_source(tmp_path, "danmeuk_tor", ips, category="asset",
                        fields=("is_tor",))
@@ -141,7 +174,7 @@ def test_asset_channel_checks_own_statement(tmp_path):
     assert all(p["actual"] == "[]@danmeuk_tor" for p in r2["probes"])
 
 
-def test_asset_multi_axis_subset_passes(tmp_path):
+def test_asset_multi_axis_subset_passes(tmp_path, sample_face):
     # ip2proxy 形态 fields=(is_proxy,is_hosting): 成员只陈述其一即过(≥1 轴)
     ips = _ips("45.60.14.", 5)
     payload = {"classifications": {},
@@ -181,7 +214,7 @@ def test_unknown_category_fails_closed(tmp_path):
     assert r["probes"] == []
 
 
-def test_no_members_fails_closed(tmp_path):
+def test_no_members_fails_closed(tmp_path, sample_face):
     src = _FakeSource("ghost", tmp_path / "missing.txt")  # 原始文件缺席
     r = sentinel_probe(src, _lookup({}))
     assert r["pass"] is False and r["probes"] == []
@@ -191,7 +224,7 @@ def test_no_members_fails_closed(tmp_path):
 # ── 采样确定性 (接口条款 2) ────────────────────────────────────
 
 
-def test_sampling_determinism_same_seed_same_result(tmp_path):
+def test_sampling_determinism_same_seed_same_result(tmp_path, sample_face):
     ips = _ips("45.60.15.", 40)              # 40 选 20
     src = _make_source(tmp_path, "cand", ips)
     lk = _lookup({ip: _hit("spam", "cand") for ip in ips})
@@ -238,12 +271,18 @@ def test_own_accusing_ctypes_missing_verdict_detail_not_counted():
         "verdict": "malicious", "details": [{"source": "s1"}]}}}
     assert _own_accusing_ctypes(all_missing, "s1") == set()
 
-def test_sentinel_failed_reason_names_ingest_face_miss(tmp_path):
+def test_sentinel_failed_reason_names_ingest_face_miss(tmp_path, sample_face):
     """#1500:失败时 reason 写清「采样到 N 个地址里 M 个不在入库面」;
-    #1509 评审 F9:措辞中性列举可能原因,不预设网段列嫌疑。"""
+    #1509 评审 F9:措辞中性列举可能原因,不预设网段列嫌疑。
+    #1673 r3:infra-noise 子句按面条件化 —— 解析器面下闸已在
+    member_networks 内部过掉(sentinel.py causes 拼接同款条件)。"""
     src = _make_source(tmp_path, "s1500", _ips("45.60.11.", 5))
     res = sentinel_probe(src, _lookup({}), n=5, seed=1)
     assert res["pass"] is False and res["status"] == "FAILED"
     assert "sampled 5 addresses, 5 not in ingest face" in res["reason"]
     assert "possible causes" in res["reason"]
     assert "network-segment" not in res["reason"]
+    if sample_face == "parser":
+        assert "infra-noise" not in res["reason"]
+    else:
+        assert "ingest-time infra-noise gate" in res["reason"]

@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 
 from .._source_base import Source, error_tail
@@ -113,16 +114,12 @@ class ChineseISPSource(Source):
         if len(failed) == len(_ISP_FILES):
             raise RuntimeError("all CN ISP files failed to download")
 
-    def rebuild(self, progress=None) -> int:
+    def _member_rows(self) -> Iterator[tuple[str, str, str]]:
+        """行级成员流:(原始网段行, country, label)(#1672,design-1506
+        §5.2):原 rebuild 读循环逐字抽出(逐 feed 文件序,坏行丢弃),
+        rebuild 消费它做「其他」让位裁决与累积;member_networks 投影网段
+        行。无噪声闸(cn_isp 基础设施开关不生效,#567)。"""
         import ipaddress as _ipa
-        from ._lmdb import commit_dual_family, raw_signature
-        from ._rebuild_tail import covered_counts
-
-        # #675 返工必改 1:先读后提交(同 blocklist_de),签名在读循环
-        # 之前预取,读窗口纳入守卫。
-        raw_sig0 = raw_signature(self._path, self._data_files)
-
-        best: dict[str, dict] = {}
         for isp_name, (country, label) in _ISP_FILES.items():
             path = self._isp_dir / f"{isp_name}.txt"
             if not path.exists():
@@ -138,10 +135,31 @@ class ChineseISPSource(Source):
                     except (ValueError, _ipa.AddressValueError,
                             _ipa.NetmaskValueError):
                         continue
-                    existing = best.get(line)
-                    if existing and existing["isp"] != "其他" and label == "其他":
-                        continue
-                    best[line] = {"country_code": country, "isp": label, "_net": line}
+                    yield line, country, label
+
+    def member_networks(self) -> Iterator[str]:
+        """成员网段生成器(#1672,design-1506 §5.2):_member_rows 的
+        网段行投影(跨 feed 重复行按文件序重复出现);rebuild 与采样共用
+        同一份「谁是成员」事实。"""
+        for line, _country, _label in self._member_rows():
+            yield line
+
+    def rebuild(self, progress=None) -> int:
+        # #1672:读循环收进 _member_rows()(经 member_networks 同一底);
+        # 本方法只剩「其他」让位裁决、累积与提交。
+        from ._lmdb import commit_dual_family, raw_signature
+        from ._rebuild_tail import covered_counts
+
+        # #675 返工必改 1:先读后提交(同 blocklist_de),签名在读循环
+        # 之前预取,读窗口纳入守卫。
+        raw_sig0 = raw_signature(self._path, self._data_files)
+
+        best: dict[str, dict] = {}
+        for line, country, label in self._member_rows():
+            existing = best.get(line)
+            if existing and existing["isp"] != "其他" and label == "其他":
+                continue
+            best[line] = {"country_code": country, "isp": label, "_net": line}
         cov4, cov6 = covered_counts(best)
         return commit_dual_family(
             self, best.items(), cov4=cov4, cov6=cov6, progress=progress,

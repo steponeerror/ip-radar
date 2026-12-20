@@ -2,7 +2,7 @@
 
 本文件由 `scripts/generate_third_party_notices.py` 生成(**勿手改**;改动锁文件 /
 constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
-重新生成的结果比对)。三面合计 471 + 297 + 72 个第三方包(去重后的包名×版本;
+重新生成的结果比对)。三面合计 471 + 297 + 64 个第三方包(去重后的包名×版本;
 frontend/ops 面含 devDependencies,backend 面只列 constraints.txt 的钉版(生产
 镜像安装集的冻版;个别钉版如 cabby 不在 requirements 闭包内,随钉版列出),
 口径不对称是有意的——backend 清单对应生产镜像分发面)。经盘点
@@ -812,12 +812,10 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | argon2-cffi | 25.1.0 | MIT |
 | argon2-cffi-bindings | 26.2.0 | MIT |
 | bcrypt | 5.0.0 | Apache-2.0 |
-| cabby | 0.1.23 | BSD License |
 | certifi | 2026.11.20 | MPL-2.0 |
 | cffi | 2.1.1 | MIT-0 |
 | charset-normalizer | 3.5.3 | MIT |
 | click | 8.5.1 | BSD-3-Clause |
-| colorlog | 6.12.0 | MIT License |
 | cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause |
 | Deprecated | 3.0.1 | MIT |
 | dnspython | 2.9.2 | ISC |
@@ -825,7 +823,6 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | fastapi | 0.168.3 | MIT |
 | fastapi-users | 15.0.5 | MIT License |
 | fastapi-users-db-sqlalchemy | 7.0.0 | MIT License |
-| furl | 2.1.4 | Unlicense |
 | greenlet | 3.5.6 | MIT AND PSF-2.0 |
 | h11 | 0.16.0 | MIT |
 | httpcore | 1.0.9 | BSD-3-Clause |
@@ -833,7 +830,6 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | httpx | 0.28.1 | BSD-3-Clause |
 | idna | 3.20 | BSD-3-Clause |
 | jiter | 0.20.1 | MIT |
-| libtaxii | 1.1.119 | BSD |
 | limits | 5.8.0 | MIT |
 | lmdb | 3.0.0 | OLDAP-2.8 |
 | lxml | 6.1.3 | BSD-3-Clause |
@@ -842,7 +838,6 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | maxminddb | 3.3.0 | Apache-2.0 |
 | oauthlib | 4.0.1 | BSD-3-Clause |
 | opentelemetry-api | 1.46.2 | Apache-2.0 |
-| orderedmultidict | 1.0.2 | Unlicense |
 | orjson | 3.11.9 | MPL-2.0 AND (Apache-2.0 OR MIT) |
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause |
 | psutil | 7.2.2 | BSD-3-Clause |
@@ -852,7 +847,6 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | pydantic_core | 2.50.5 | MIT |
 | PyJWT | 2.15.1 | MIT |
 | pymispwarninglists | 1.7.0 | BSD-3-Clause |
-| python-dateutil | 4.0.0 | BSD-3-Clause |
 | python-dotenv | 1.2.2 | BSD-3-Clause |
 | python-multipart | 0.0.32 | Apache-2.0 |
 | pytz | 2026.6 | MIT |
@@ -860,7 +854,6 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | requests | 2.34.2 | Apache-2.0 |
 | requests-oauthlib | 2.0.0 | ISC |
 | simplejson | 4.3.0 | MIT OR AFL-2.1 |
-| six | 1.17.0 | MIT |
 | slowapi | 0.1.10 | MIT |
 | SQLAlchemy | 2.0.59 | MIT |
 | starlette | 1.11.2 | BSD-3-Clause |
