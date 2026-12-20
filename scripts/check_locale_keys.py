@@ -24,7 +24,14 @@ A key counts as REFERENCED if any of the following hold (conservative — 宁少
      like t("sources.eval." + verdict) yields prefix "sources.eval.".
      Every key under a seen prefix is presumed used (variable-suffix lookups).
      The template regex only accepts identifier-shaped prefixes
-     (review-1647 P2.2) — anything else is not a key path.
+     (review-1647 P2.2) — anything else is not a key path. Two further
+     conservative filters (review-1647-r2 P1-A, owner ruling 2026-12-20; the
+     literal "dotted segment `*` → `+`" was measured to kill the real
+     single-segment families and red five keys):
+     (a) a dotless segment with no trailing dot (`h${level}`, `r${i}`) is
+         never a prefix;
+     (b) an idle prefix that no locale key starts with (`en.${k}` in
+         parity.test.ts) is a no-op by construction and is elided.
 
 Dynamic key families found during #1630 triage (covered automatically by rule
 2; listed as documentation with their build sites):
@@ -47,10 +54,11 @@ Dynamic key families found during #1630 triage (covered automatically by rule
 Scanned roots: frontend/src (including tests — deleting a key a test asserts
 on would break the suite), frontend/index.html, backend/ipdb, backend/main.py,
 ops/src, ops/e2e, scripts/ — anything that might build or consume a key string
-(backend 下发 strings, ops scripts). The gate's own file is skipped
-(review-1647 P2.2): its docstring quotes dynamic prefixes like
-`verdict.${code}` for documentation, and those quotes would otherwise keep
-whole families alive after their real build sites are refactored away.
+(backend 下发 strings, ops scripts). The gate's own file and its self-test are skipped
+(review-1647 P2.2 + r2 P1-B): their docstrings/fixtures quote dynamic
+prefixes like `verdict.${code}` for documentation, and those quotes would
+otherwise keep whole families alive after their real build sites are
+refactored away.
 Comment text in other scanned files is still counted (deliberately
 conservative; 宁少算).
 
@@ -75,6 +83,13 @@ SCAN_ROOTS = [
     REPO / "scripts",
 ]
 SKIP_PARTS = {"locales", "node_modules", ".venv", "__pycache__", "dist"}
+# review-1647-r2 P1-B: the gate's own self-test quotes template/concat prefix
+# shapes (t(`admin.${code}`), t("admin." + code)) as fixtures; scanned as a
+# plain scripts/*.py file they would resurrect whole families — skip both.
+SKIP_FILES = {
+    Path(__file__).resolve(),
+    Path(__file__).resolve().parent / "test_check_locale_keys.py",
+}
 # ops.note.breaker.*: 零代码引用但是词汇表契约键 — key set pinned to
 # BREAKER_COUNTED_CODES ∪ {"ok"} by frontend/src/__tests__/ops_vocab.test.ts
 # (T3 词表名单一致性, design §2.4); deleting them would require amending that
@@ -114,7 +129,7 @@ def load_keys() -> set[str]:
 def scan_files():
     self_path = Path(__file__).resolve()
     for root in SCAN_ROOTS:
-        if root.is_file() and root.resolve() == self_path:
+        if root.is_file() and root.resolve() in SKIP_FILES:
             continue
         if root.is_file():
             yield root
@@ -126,7 +141,7 @@ def scan_files():
                 continue
             if any(part in SKIP_PARTS for part in p.parts):
                 continue
-            if p.resolve() == self_path:
+            if p.resolve() in SKIP_FILES:
                 continue
             yield p
 
@@ -140,17 +155,34 @@ def collect_usage() -> tuple[str, set[str]]:
         chunks.append(text)
         # template-literal prefixes: t(`a.b.${k}`) and t(`a.b${K}`) — only
         # identifier-shaped paths count as key prefixes (review-1647 P2.2);
-        # a bare prefix (no trailing dot) is kept as-is: keys append directly
-        # onto it (OpsPage.tsx `ops.ledger.filter${Cap(f)}` → filterAll)
+        # keys append directly onto a bare prefix (OpsPage.tsx
+        # `ops.ledger.filter${Cap(f)}` → filterAll).
+        # review-1647-r2 P1-A (修法经所有者裁定 2026-12-20):字面「点段 * 改
+        # +」实测会把三个单段真前缀族一并杀死(verdict.${code} /
+        # hashConclusion.${code} / service.${role} 与 parity.test.ts 的
+        # en.${k} 结构全同,正则无法区分;实跑门红 verdict.benign /
+        # verdict.clean / verdict.informational / hashConclusion.benign /
+        # service.ntp 五键)。改为两条保守过滤:
+        #   (a) 无点段且无尾点(h${level} / r${i} / d${i})不是键路径,不收;
+        #   (b) 空转前缀剔除——没有任何 locale 键以它开头的前缀按构造是
+        #       no-op(en.${k}:无键以 "en" 开头 → 剔除;宁少算)。
         for m in re.finditer(
-            r"`([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\.?\$\{", text
+            r"`([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)(\.?)\$\{", text
         ):
-            prefixes.add(m.group(1))
+            seg, tail_dot = m.group(1), m.group(2)
+            if "." not in seg and not tail_dot:
+                continue
+            prefixes.add(seg)
         # string-concatenation prefixes: "a.b." + variable
         for _q, pre in re.findall(r"(['\"])([\w./\-]+)\1\s*\+", text):
             if pre.endswith("."):
                 prefixes.add(pre)
-    return "\n".join(chunks), prefixes
+    blob = "\n".join(chunks)
+    # (b) continuation: elide idle prefixes against the real key set (see the
+    # template comment above).
+    keys = load_keys()
+    prefixes = {p for p in prefixes if any(k.startswith(p) for k in keys)}
+    return blob, prefixes
 
 
 def find_dead(keys: set[str], blob: str, prefixes: set[str]) -> list[str]:
