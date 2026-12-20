@@ -265,7 +265,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         'threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十三家都没有：netapi_domains、spamdomains 与 sgitf_ai_agents 只有域名行),各自的 IP 证据一点没变。\n'
         '#1447 属性通道:芯片显示「域名注册日」;注册日来自每日新注册的域名清单;详情面板在「域名属性」区块显示。\n'
         '#1456 评审 P2-5:URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上。\n'
-        + ccs.ZH_REDLINE + '\n', encoding="utf-8")
+        + ccs.ZH_REDLINE + '\n'
+        + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
     (root / "doc/MANUAL.md").write_text(
         'empty state says "No related data found"; "Resolver not configured" is stated.\n'
         'picker: picking a source lets this key query every type it provides; one check covers them all.\n'
@@ -276,10 +277,16 @@ def _minimal_repo(tmp_path: Path) -> Path:
         'registered domain list. It says how new the domain is; it is not an accusation. The expanded detail panel '
         'shows it in a dedicated "Domain attributes" block, with the source on hover.\n'
         '#1456 review P2-5: Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host\'s domain.\n'
-        + ccs.EN_REDLINE + '\n', encoding="utf-8")
+        + ccs.EN_REDLINE + '\n'
+        + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
     # #1007 红线组的夹具(规范侧 doc/CONTEXT.md / README.md + zh 镜像
     # README.zh-CN.md;句原文与真仓一字不改)。
     (root / "doc/CONTEXT.md").write_text(ccs.ZH_REDLINE + '\n', encoding="utf-8")
+    # #1433 署名串组的夹具(镜像源模块常量,单行逐字)
+    (root / "backend/ipdb/_sources").mkdir(parents=True, exist_ok=True)
+    (root / "backend/ipdb/_sources/second_edge_intel.py").write_text(
+        'ATTRIBUTION = "' + ccs.SECOND_EDGE_ATTRIBUTION + '"\n',
+        encoding="utf-8")
     (root / "README.zh-CN.md").write_text(
         '**隐私与出网**:' + ccs.ZH_REDLINE + '\n'
         # #1487 健康轮分句(zh 落点,现措辞与真仓一致)

@@ -24,7 +24,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（91 个源中的 83 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（92 个源中的 84 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
@@ -192,7 +192,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:92 源（91 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:93 源（92 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -233,7 +233,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 91 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 92 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
@@ -616,6 +616,7 @@ docker compose up -d --build ipradar
 | blocklist_netua | [blocklist.net.ua](https://blocklist.net.ua/) | 乌克兰社区封禁清单（WAF 与滥用行为封禁；过了解封时间的行自动出库） | |
 | echelon | [Echelon Labs](https://echelonlabs.co/) | 蜜罐传感网按行为标签发布的封禁清单（61 个标签） | |
 | nerd_medconf | [CESNET NERD](https://nerd.cesnet.cz/) | 中等置信度的信誉 IP（上游由多份公开清单算出） | |
+| second_edge_intel | [Second Edge](https://www.second-edge.com/intel.html) | 蜜罐攻击源 IP，小时级再生（暴力破解 / 端口扫描 / 网页攻击三份，带 weight 与 last_seen）；CC BY 4.0 —— 署名串："Threat data from Second Edge (https://www.second-edge.com/intel.html), licensed under CC BY 4.0" | |
 | aprensec_malware | [Aprensec](https://www.aprensec.com/threat-intel-feeds/) | 恶意软件样本哈希清单（每行 sha256/sha1/md5 三键，带家族、文件类型，部分行带研究出处；每夜重建；许可 CC0-1.0 见同目录纯 sha256 版 .txt 首行——CSV 本身无头注） | |
 | honeypot_fyi | [honeypot.fyi](https://honeypot.fyi/) | 多协议蜜罐网络收集的攻击者封禁清单（2024 年起滚动更新，带逐 IP 命中数） | |
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | 多传感器蜜罐的攻击者记录（7 天窗口，带标签、ATT&CK、CVE-KEV 和置信度） | |
