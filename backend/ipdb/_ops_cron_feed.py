@@ -102,11 +102,12 @@ def main(log=print, env=None) -> int:
         pushed = _ops_notify.after_round(rid, "health")
         # 日志按实况分路径(#1712 评审 P1-1):推了 / 没推及原因 / 推失败,
         # 每条路径一行可读;发送失败(apprise False)在 evaluate_ops 侧留
-        # warning,这里如实报「推 0 条」不冒充成功。
+        # warning,这里如实报「推 0 条」不冒充成功。标记缺席时推送情况没法
+        # 从这里证(after_round 可能在推送之后才失败),只报「未证」(review-1712 r2)。
         note = _marker_note(round_dir)
         if note is None:
             log(f"[itemize-feed] round={rid} 未落标记:after_round 内部失败"
-                "或标记写败(推 0 条确证,详见 ops warning 日志)")
+                "或标记写败(推送情况未证:推送可能已发出,详见 ops warning 日志)")
         elif note == "echo":
             log(f"[itemize-feed] round={rid} 回声轮零喂(幂等闸已落)")
         elif note == "suppressed_artifact_absent":
