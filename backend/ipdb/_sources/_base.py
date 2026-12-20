@@ -239,6 +239,15 @@ class SourceBase:
     # 的源(纯单 IP 名单源只是其中一类,artex_ioc_feed 同类;首批评选
     # 见 PR #1515 正文,待所有者点头)。
     cidr_rows: bool = True
+    # CSV 指示符列名声明(#1516,退役 #1500 的模块级硬编码白名单
+    # _INDICATOR_COLUMNS):源级声明「CSV 里哪一列是指示符」(列选择,
+    # 与 cidr_rows 的行形状正交)。缺省 = 旧白名单两列名 ip / indicator,
+    # 存量零漂移;CSV 表头认出声明列时只采该列单元格(#1500 语义)。
+    # 消费面唯一:corpus.py _csv_indicator_cells(sample_source_ips 传
+    # getattr;采样比对工具 _new_face 无源对象走缺省)。
+    # artex_ioc_feed 显式声明单列 "indicator"(#1516,其余列 slash24 /
+    # announced_prefix 是派生网段列,harvest 刻意不收)。
+    indicator_columns: tuple[str, ...] = ("ip", "indicator")
     # 发布者声明(#1059):同一个发布者的几个源,打分时算一个证人。空串 =
     # 用源名(每家自成一家)。值写运营方名(threatfox / urlhaus 写
     # "abuse.ch")或另一个已登记的源名(netapi_domains 写 "netapi")。
