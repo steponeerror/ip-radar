@@ -33,6 +33,8 @@ Overlap note (#1036, 2026-12-17 owner ruling): 与 threatfox 的同型键交集�
 Domain-feed caveat (FLAG, user-approved): URLhaus URLs expire fast (taken down
 within hours/days), so the extracted IP set churns; mitigated by ``stale_days=1``
 + the tool's time-decay on ``first_seen``/``last_online``.
+
+License: abuse.ch Terms of Use — same as threatfox (see class-body note).
 """
 import csv
 import ipaddress
@@ -119,6 +121,11 @@ def _classify(tags_raw: str, unknown: Counter) -> tuple[str, str | None]:
 
 class URLhausSource(Source):
     name = "urlhaus"
+    # #1510 切片 1:同一份 abuse.ch Terms of Use,口径同 threatfox
+    # (export-repo PR #12 记录 verified 2026-12-19;条款专页 URL 没核到,
+    # 同 threatfox 注释)
+    data_license = "LicenseRef-Abusech-Nonprofit"
+    attribution = {"name": "abuse.ch URLhaus", "url": "https://urlhaus.abuse.ch"}
     category = "threat"
     # 无 key 占位形状(票 #159):v2 真实端点把 Auth-Key 作路径段插在文件名前
     # (…/v2/files/exports/<KEY>/online.csv),keyed URL 只在 download() 内拼。

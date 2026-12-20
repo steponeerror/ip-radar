@@ -278,6 +278,7 @@ else
   if [ -d "$MAIN/docs" ]; then
     ln -s "$MAIN/docs" "$TARGET/docs"
     echo "    已链接 docs -> $MAIN/docs(test_precedent_schema.py 将真跑)"
+    echo "    提醒: docs 指向主检出文档仓,别在里面删改/搬移(#1499 事故)"
   else
     echo "    主检出($MAIN)无 docs/,跳过(test_precedent_schema.py 将跳过)"
   fi
