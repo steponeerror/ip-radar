@@ -428,8 +428,10 @@ def _render_digest(now: float) -> dict:
     pending = sum(1 for it in _ops_items.list_items() if it["status"] == "active")
     return {
         "title": f"ipradar: 每日摘要 {local_now.strftime('%m-%d')}",
-        "body": (f"昨日轮次 {rounds} 轮,花费 ¥{cost:.4f};"
-                 f"{alert_line};等你裁 {pending} 条。"),
+        # 评审 review-1607 P3-1:「等你裁 N 条」放在清单前,免得粘在末行
+        # 清单条目后面(每天 Lark 可见)。
+        "body": (f"昨日轮次 {rounds} 轮,花费 ¥{cost:.4f};等你裁 {pending} 条;"
+                 f"{alert_line}。"),
     }
 
 
