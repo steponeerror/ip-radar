@@ -5,9 +5,13 @@
 描述性切分 S9/F5)。哲学 3「宁少算」: 段必须终止于最新快照, 缺席/断月
 即断连, 不插值补月; 缺证据 ≠ 清白更 ≠ 连续。
 
-键集枚举复用 corpus.sample_source_ips 同源提取法(eval 包唯一真实路径:
-Source 不暴露键迭代 API, 逐源原始文件正则抽 IP/CIDR token、去 mask、
-去重、排序)。
+键集枚举(#1673 起):缺省旧面 = 全文正则(原第二份读法逐字上收到
+corpus._fulltext_source_ips,本模块删拷贝);开关开(参数或
+PARSER_FACE_ENV,corpus.parser_face_enabled)时改调
+member_networks()(corpus.member_probe_ips,每网段一个探测地址、去重、
+排序)—— 与切了新面的 sample_source_ips 同源一致(design §9 键集
+守卫用例)。member_probe_ips 缺省只取 v4 探测地址(review-1715
+P2-c:与旧面同口径,T6 对照同口径比较)。
 """
 from __future__ import annotations
 
@@ -16,12 +20,18 @@ import json
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from .corpus import _IP_RE
+from .corpus import (
+    _fulltext_source_ips,
+    member_probe_ips,
+    parser_face_enabled,
+)
 
 
-def _source_ips(source) -> list[str]:
-    """逐源当前键集: 原始文件 IP token 去重排序(与 sample_source_ips 同款
-    提取)。目录源(§3c)经 corpus._source_raw_text 拼接全部常规文件——
+def _source_ips(source, parser_face: bool | None = None) -> list[str]:
+    """逐源当前键集: 旧面 = 原始文件 IP token 去重排序(正则全文提取,
+    逐字行为见 corpus._fulltext_source_ips);新面 = member_networks()
+    探测地址去重排序(#1673)。目录源(§3c)经 corpus._source_raw_text
+    拼接全部常规文件——
     2026-11-22 评审 P1:此前 is_file() 守卫令目录源键集恒空,gate 候选
     键集排除对目录源静默未执行(echelon 0/0 判例);修复后月轮键集快照
     开始收录 firehol/blocklist_de/echelon 目录源(行为变化注记见
@@ -34,22 +44,9 @@ def _source_ips(source) -> list[str]:
     ipaddress 解析抛 AddressValueError,`--sentinel rir_org` 整条炸(rc=1,
     物化编排 fail-closed 不进 gate)。键集的语义 = 引擎可被问到的地址,
     引擎 lookup 对这类串本就答 error,留在键集里只在消费侧炸。"""
-    import ipaddress
-    from .corpus import _source_raw_text
-    text = _source_raw_text(source)
-    if text is None:
-        return []
-    tokens = _IP_RE.findall(text)
-    ips = {t.split("/")[0] for t in tokens}          # strip CIDR mask
-    ips = {ip for ip in ips if ip.count(".") == 3}
-    valid = []
-    for ip in sorted(ips):
-        try:
-            ipaddress.ip_address(ip)
-        except ValueError:
-            continue
-        valid.append(ip)
-    return valid
+    if parser_face_enabled(parser_face):
+        return sorted(member_probe_ips(source))
+    return _fulltext_source_ips(source)
 
 
 def export_source_keysets(sources, out_dir: Path, run_id: str,
