@@ -105,6 +105,23 @@ def _error_family(error_code, error_text) -> str:
     return error_code if error_code else _FALLBACK_FAMILY
 
 
+# #1487(2026-12-19 所有者裁):「数据停更」尾巴按源分类选——caida_asorg 等
+# geo_asn 源不投威胁票,写「威胁覆盖面收缩」名不副实;尾巴表与 JS 侧
+# IMPACT_BY_BUCKET 同一套逐字文案(rulings-2026-12-19)。认不出的分类按 other。
+STOP_UPDATE_TAILS = {
+    "threat": "威胁覆盖面收缩",
+    "geo_asn": "归属与路由信息可能过期",
+    "asset": "基础设施角色信息可能过期",
+    "other": "该源提供的信息可能过期",
+}
+
+
+def _default_category_of(name):
+    """缺省分类查询:注册表共享表(build_default_registry 灌装);认不出 = other。"""
+    from ._registry import SOURCE_CATEGORIES
+    return SOURCE_CATEGORIES.get(name, "other")
+
+
 def _utc_now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -152,13 +169,16 @@ def _create_partial_items(source: str, failed: list, errors) -> None:
                           "error_signature": fam}})
 
 
-def make_download_fail_detector():
+def make_download_fail_detector(category_of=None):
     """下载失败探测器(线程安全可调用,挂 manager.on_terminal)。
 
     入参 = task.to_dict() 只读快照(state/source/error/error_code)。
     产条参数面见模块头裁记;连败计数是本闭包状态(每 manager 一实例,
     测试自建实例互不串)。
+    category_of:源名 → 分类(threat/geo_asn/asset/other)显式注入缝
+    (#1487;缺省才读注册表共享表,测试不依赖真实注册表)。
     """
+    cat_of = category_of or _default_category_of
     lock = threading.Lock()
     streaks: dict[str, int] = {}   # source → 连续下载失败数
 
@@ -216,7 +236,7 @@ def make_download_fail_detector():
                 "last_error": error_text[:300],
                 "last_failed_at": _utc_now_iso(),
             },
-            impact=f"{source} 数据停更,威胁覆盖面收缩",
+            impact=f"{source} 数据停更,{STOP_UPDATE_TAILS.get(cat_of(source), STOP_UPDATE_TAILS['other'])}",  # #1487 尾巴按分类选
             rollback="重新触发下载即可恢复;无不可逆变更",
             severity=("high" if streak >= DOWNLOAD_FAIL_HIGH_THRESHOLD
                       else "medium"),
