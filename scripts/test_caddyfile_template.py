@@ -113,7 +113,11 @@ def test_check_no_secrets_flags_non_cf_literal_ip(tmp_path):
     leaked = base.replace("{$IPRADAR_EGRESS_IP}/32", "192.0.2.123/32")
     f = tmp_path / "leaked.template"
     f.write_text(leaked, encoding="utf-8")
-    assert ctd.check_no_secrets(leaked)
+    flagged = ctd.check_no_secrets(leaked)
+    assert flagged
+    # fix2: the flagged token itself is scrubbed before it can reach stdout/stderr
+    assert "192.0.2.123" not in flagged[0]
+    assert "<REDACTED>" in flagged[0]
     assert not ctd.check_no_secrets(base)
 
 
@@ -282,4 +286,33 @@ def test_main_redacts_address_absent_from_env_file(tmp_path, monkeypatch, capsys
     out = capsys.readouterr()
     combined = out.out + out.err
     assert "198.51.100.9" not in combined
+    assert "<REDACTED>" in combined
+
+
+def test_main_two_diff_non_whitelist_literals_exit_1(tmp_path, monkeypatch, capsys):
+    # fix2 red proof: the scrub used to run BEFORE the comparison, so two lines
+    # differing only in non-whitelisted literals both collapsed to <REDACTED>
+    # and the fake-green exit 0 hid a stale env file. Reproduced through the
+    # mask-substring interaction: the admin whitelist list contains the egress
+    # value, so mask() fails to restore the second member and the template side
+    # also keeps a literal that scrubbed to <REDACTED>. Old code: exit 0.
+    # Comparison is now on masked-but-unscrubbed lines, so this must exit 1.
+    server_file, env_file, egress, admin = _live_and_env_files(tmp_path)
+    env_file.write_text(
+        f"IPRADAR_EGRESS_IP={egress}\nIPRADAR_ADMIN_IPS={egress} 203.0.113.99\n",
+        encoding="utf-8",
+    )
+    server_file.write_text(
+        server_file.read_text(encoding="utf-8").replace(admin, f"{egress} 203.0.113.98"),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        sys, "argv",
+        ["caddy_template_diff.py", "--server-file", str(server_file), "--env-file", str(env_file)],
+    )
+    assert ctd.main() == 1
+    out = capsys.readouterr()
+    combined = out.out + out.err
+    assert "203.0.113.98" not in combined
+    assert "203.0.113.99" not in combined
     assert "<REDACTED>" in combined

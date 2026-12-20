@@ -12,11 +12,12 @@ Rendering expands Caddy's native {$VAR} placeholders from --env-file. The env
 file is read in memory only; rendered output masks values back to {$VAR}, and
 after masking every line is scrubbed a second time generically: any literal
 IPv4/IPv6 token outside the Cloudflare/loopback whitelist becomes <REDACTED>,
-so a diff never prints real addresses — including values that are not in the
-env file (e.g. an allowlist address added on the server but missing from a
-stale local env file). Side effect of the scrub, accepted deliberately: two
-lines differing only in non-whitelisted literals compare equal (better an
-over-masked pass than a leaked address). Comparison rule: inside the ipradar
+so nothing printed ever shows a real address — including values that are
+not in the env file (e.g. an allowlist address added on the server but
+missing from a stale local env file). Scrubbing happens only at the output
+layer: the comparison itself runs on masked (but unscrubbed) lines, so two
+lines differing in any non-whitelisted literal still count as different —
+a stale env file is exactly what this script must catch (fix2). Comparison rule: inside the ipradar
 443 site block only, drop comment lines and blank lines, rstrip each line,
 then compare line by line (matcher-definition order matters — the live file
 order is authoritative). Exit 0 = identical, 1 = differs / error.
@@ -135,9 +136,10 @@ def mask(rendered: list[str], env: dict[str, str]) -> list[str]:
 
 
 def scrub_literals(line: str) -> str:
-    """Generic second pass after mask(): any literal v4/v6 token outside the
-    Cloudflare/loopback whitelist becomes <REDACTED>, catching values that are
-    not in the env file at all (review P1-2a)."""
+    """Generic scrub applied only at the print layer (fix2): any literal v4/v6
+    token outside the Cloudflare/loopback whitelist becomes <REDACTED>, so
+    values that are not in the env file at all never reach stdout/stderr.
+    Verdicts (exit 0/1) are decided before this runs — see main()."""
 
     def repl(m: re.Match) -> str:
         tok = m.group(0)
@@ -176,7 +178,9 @@ def check_no_secrets(template_text: str) -> list[str]:
                 except ValueError:
                     continue
                 if not _is_allowed(addr):
-                    flagged.append(f"template line with literal non-CF/loopback IP: {tok}")
+                    # scrub before print so the flagged token is redacted too
+                    flagged.append(scrub_literals(
+                        f"template line with literal non-CF/loopback IP: {tok}"))
     return flagged
 
 
@@ -212,8 +216,10 @@ def main() -> int:
         print(f"error: env file does not define: {', '.join(sorted(missing))}", file=sys.stderr)
         return 1
 
-    server_norm = normalize(scrub_literals(l) for l in mask(server_section, env))
-    template_norm = normalize(scrub_literals(l) for l in mask(rendered, env))
+    # Compare on masked (unscrubbed) lines: any non-whitelisted literal
+    # difference is a real difference (fix2). Scrub only when printing.
+    server_norm = normalize(mask(server_section, env))
+    template_norm = normalize(mask(rendered, env))
 
     if server_norm == template_norm:
         print("caddy template vs server: identical "
@@ -222,7 +228,7 @@ def main() -> int:
 
     diff = difflib.unified_diff(template_norm, server_norm,
                                 fromfile="template", tofile="server", lineterm="")
-    print("\n".join(diff), file=sys.stderr)
+    print("\n".join(scrub_literals(l) for l in diff), file=sys.stderr)
     print("caddy template vs server: DIFFERS", file=sys.stderr)
     return 1
 
