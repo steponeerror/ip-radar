@@ -290,6 +290,45 @@ def _append_partial_feed_rows(source_name, store, feeds, errors, elapsed_s):
         })
 
 
+# rc≠0 车道尾摘里的异常行形态:行首是标识符/点号串(如
+# requests.exceptions.ConnectionError),类名以这些后缀之一结尾,
+# 后面可跟 `: 消息`(#1649)。
+_EXC_LINE_RE = re.compile(
+    r"^[A-Za-z_][\w.]*?"
+    r"(?:Error|Exception|Interrupt|Exit|StopIteration|Warning)"
+    r"(?::.*)?$")
+
+
+def _keep_exception_tail(redacted: str, max_chars: int = 200) -> str:
+    """从脱敏后的 stderr 里保住最后一个异常行(及其后续行)再截
+    #1649:窗口取末 max_chars 字时,异常行自身超长会把 `类名:` 前缀
+    截掉(rc≠0 车道 status=null,类名只活在 error_tail 里;facts-1649
+    复现读数:257 字 ValueError 行改前 ValueError_kept=False)。保留块
+    = 从最后一个异常行到末尾的整段(多行异常消息、末行类名不在后缀
+    表里的行如 RebuildAborted / DownloadTruncated / RetentionBusy、
+    解释器收尾行一并保住——只留一行会比改前少证据,评审回修 P1-2,
+    2026-12-20):块 ≤ 上限时剩余额度用它前面的尾部回填(回填可能把
+    前一行切成半截,可接受——证据完整性优先于行边界),总长仍
+    max_chars 且与改前末 max_chars 字节一致;块超上限取块首 max_chars
+    (类名 + 消息开头保得住);找不到异常行(非 Python 子进程 /
+    OOM kill / 无 traceback):回落取末 max_chars。
+    """
+    lines = redacted.split("\n")
+    start = 0
+    exc_start = None
+    for ln in lines:
+        if _EXC_LINE_RE.match(ln):
+            exc_start = start
+        start += len(ln) + 1
+    if exc_start is None:
+        return redacted[-max_chars:]
+    block = redacted[exc_start:]
+    if len(block) <= max_chars:
+        budget = max_chars - len(block)
+        return redacted[max(0, exc_start - budget):exc_start] + block
+    return block[:max_chars]
+
+
 def _append_rebuild_failed_row(source_name, store, *, status, exit_code,
                                error_tail, elapsed_s):
     """#1628:建库/解析终态失败落卷 rebuild_failed 事件(挂点 =
@@ -297,8 +336,9 @@ def _append_rebuild_failed_row(source_name, store, *, status, exit_code,
     cancelled 不落行——用户动作,同下载车道口径)。字段同
     download_failed 族:status=异常类名(子进程 rc!=0 路径为 null)、
     exit_code=子进程退出码(进程内为 null)、error_tail=异常文本/
-    stderr 全文(过 redact_url_in_text 先脱敏再取末 200 字——评审回修
-    P1-2,2026-12-20:traceback 根因行在末尾,取头 200 只留调用栈头;
+    stderr 全文(过 redact_url_in_text 先脱敏,保住最后一个异常行及
+    其后续行再截 200——评审回修 P1-2,2026-12-20:traceback 根因行在
+    末尾,取头 200 只留调用栈头;
     先脱敏后截,截口不会落在打码前的 URL 上漏 token;与
     _append_partial_feed_rows 的「取头 200」口径不同,download_failed
     尾摘短、无此问题,且旧行字节不变契约钉死取头);family/host/
@@ -314,7 +354,8 @@ def _append_rebuild_failed_row(source_name, store, *, status, exit_code,
         logger.warning("rebuild-log import failed: %s", log_err)
         return
     try:
-        tail = redact_url_in_text(str(error_tail or ""))[-200:]
+        tail = _keep_exception_tail(
+            redact_url_in_text(str(error_tail or "")))
     except Exception as tail_err:  # noqa: BLE001
         logger.warning("rebuild-log tail redaction failed source=%s: %s",
                        source_name, tail_err)
@@ -1550,7 +1591,8 @@ class UpdateManager:
         # stderr 尾摘做 error_tail;status=null——无异常类)。评审回修 P1-2
         # (2026-12-20):传全量 stderr(text)不传再截过的 tail——traceback
         # 根因行在末尾,tail(末 40 行/2000 字)仍可能被 helper 的 200 字窗
-        # 截在调用栈中段;helper 侧「先脱敏后取末 200」保住异常行。
+        # 截在调用栈中段;helper 侧「先脱敏,保住最后一个异常行(及
+        # 其后续行)再截 200」。
         _append_rebuild_failed_row(
             task.source_name,
             getattr(getattr(source, "_lmdb_base", None), "name", None),

@@ -248,11 +248,11 @@ def _row(rid: int, ip: str, threat: str, tags: str) -> str:
 
 
 def test_urlhaus_unknown_keys_aggregate_into_one_summary(tmp_path, caplog):
-    """#254 主体:重建期未映射键(tags token + 无可映射 threat 值)不再
-    逐键 WARN(normalize 绊线在 urlhaus 车道不被触发),解析结束一条聚合
-    摘要 WARN(总命中 + distinct + Top-N 同键合并计数);首现 DEBUG 留痕;
-    分类结果不变。计数集 = 旧绊线触发集:malware_download 这类设计内
-    兜底值旧实现本就 WARN(每行一次),新实现照计不丢观测面。"""
+    """#254 主体:重建期未映射键(tags token)不再逐键 WARN(normalize
+    绊线在 urlhaus 车道不被触发),解析结束一条聚合摘要 WARN(总命中 +
+    distinct + Top-N 同键合并计数);首现 DEBUG 留痕;分类结果不变。
+    #1565 起 threat 列已知不映射值 malware_download 进免计名单
+    (URLHAUS_KNOWN_UNMAPPED,纯观测面),不再计入。"""
     import logging
     (tmp_path / "urlhaus.csv").write_text(
         "# id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter\n"
@@ -272,16 +272,16 @@ def test_urlhaus_unknown_keys_aggregate_into_one_summary(tmp_path, caplog):
              and r.name == "ipdb._sources.urlhaus"]
     assert len(warns) == 1
     msg = warns[0].getMessage()
-    # 总命中 = 32-bit 1 + elf 1 + coinminer 1 + malware_download 2(两行
-    # threat 同键合并)= 5;distinct = 4。
-    assert "5 unmapped-tag hit(s)" in msg
-    assert "4 distinct tag(s)" in msg
-    assert "malware_download=2" in msg
+    # 总命中 = 32-bit 1 + elf 1 + coinminer 1 = 3(#1565 起 malware_download
+    # 免计,threat 两行不再入账);distinct = 3。
+    assert "3 unmapped-tag hit(s)" in msg
+    assert "3 distinct tag(s)" in msg
+    assert "malware_download" not in msg
     # 首现 DEBUG 留痕:每 distinct 键恰一条(哲学 1,信息不灭失)
     dbg = [r for r in caplog.records
            if r.levelno == logging.DEBUG
            and r.name == "ipdb._sources.urlhaus"]
-    assert len(dbg) == 4
+    assert len(dbg) == 3
     # 分类结果不变(位等价的行为面)
     assert s.query("1.2.3.4")[0]["classification_type"] == "infected-system"
     assert s.query("5.6.7.8")[0]["classification_type"] == "malware-distribution"
@@ -370,3 +370,36 @@ def test_harvest_key_types_within_declaration(tmp_path: Path):
     seen.discard(None)
     assert seen, "harvest_keys returned no canonical keys; empty set would pass any subset check (#1371 评审 P2-2)"
     assert seen <= set(URLhausSource.key_types)
+
+
+def test_urlhaus_malware_download_known_unmapped_not_counted(tmp_path, caplog):
+    """#1565(所有者 2026-12-20 21:45 裁「按推荐」;facts-1565 §4/§6-5):
+    threat 列原值 malware_download 进「已知不映射」免计名单——纯观测面
+    改动,分类零变化(threat 无映射时照旧走 tags 兜底链路;不进
+    URLHAUS_THREAT_MAP,避免 threat 优先把 mirai 行掀回
+    malware-distribution 的真行为变化)。未映射计数与摘要不再含
+    malware_download。"""
+    import logging
+    (tmp_path / "urlhaus.csv").write_text(
+        "# id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter\n"
+        + _row(1, "1.2.3.4", "malware_download", "32-bit,elf,Mozi")
+        + _row(2, "5.6.7.8", "malware_download", "CoinMiner")
+        + _row(3, "9.10.11.12", "credential_phishing", "mirai")
+        + _row(4, "203.0.113.9", "", ""))
+    s = URLhausSource(data_dir=tmp_path)
+    with caplog.at_level(logging.DEBUG, logger="ipdb"):
+        assert s.rebuild() == 4
+    warns = [r for r in caplog.records
+             if r.levelno == logging.WARNING
+             and r.name == "ipdb._sources.urlhaus"]
+    assert len(warns) == 1
+    msg = warns[0].getMessage()
+    # malware_download 免计后:总命中 = 32-bit 1 + elf 1 + coinminer 1 = 3
+    assert "3 unmapped-tag hit(s)" in msg
+    assert "3 distinct tag(s)" in msg
+    assert "malware_download" not in msg
+    # 分类零变化(threat 兜底链路照旧)
+    assert s.query("1.2.3.4")[0]["classification_type"] == "infected-system"
+    assert s.query("5.6.7.8")[0]["classification_type"] == "malware-distribution"
+    assert s.query("9.10.11.12")[0]["classification_type"] == "phishing"
+    assert s.query("203.0.113.9")[0]["classification_type"] == "malware-distribution"
