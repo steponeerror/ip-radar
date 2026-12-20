@@ -132,9 +132,15 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                         "采样实测与带域名 / 网址 / 哈希的源池的重合与独占(只读证据索引,不跑融合,"
                         "IP 归 --exclusive)。只报数不设线,不写文件。默认排除候选自身"
                         "(已物化进池时会把自身算成覆盖方,#1449 判例);"
-                        "--include-self 保留旧行为(#1539)")
+                        "--include-self 保留旧行为(#1539)。命名约定:候选文件词干须"
+                        "等于源名,否则排除不生效(漏认时输出有提示行;派生面文件用"
+                        " --self-source 点名,#1539 评审)")
     p.add_argument("--include-self", action="store_true",
                    help="不排除候选自身(#1539):保留候选已物化进池时的旧行为")
+    p.add_argument("--self-source", action="append", metavar="NAME", default=None,
+                   help="显式点名要排除的源名(#1539 评审):候选文件词干≠源名时"
+                        "(如派生面 feed-domains.txt ↔ 源 feed),按文件名认不出,"
+                        "用本旗标点名;可重复传多个")
     p.add_argument("--keyed-scorecard", action="store_true",
                    help="域名 / 网址 / 文件哈希的证据记分卡(#1012):对池内带域名 / 网址 / 哈希的源按源×类型出重合/独占/"
                         "时效/良性清单命中读数(只读证据索引,不跑融合,不写文件,"
@@ -232,6 +238,7 @@ class EvalConfig:
     exclusive: str | None
     keyed_overlap: str | None             # --keyed-overlap(#1012 E0)
     include_self: bool                    # --include-self(#1539:关掉候选自身排除)
+    self_source: list[str] | None         # --self-source 显式点名排除的源名(#1539 评审,可重复)
     keyed_scorecard: bool                 # --keyed-scorecard(#1012 E1)
     keyed_ablation: bool                  # --keyed-ablation(#1401 E2)
     keyed_verdict_readout: bool           # --keyed-verdict-readout(#1030 E4a)

@@ -1163,8 +1163,10 @@ def main(argv=None):
             res = _ke.run_overlap_probe(_regmod, cfg.keyed_overlap,
                                         seed=cfg.seed,
                                         # #1539:缺省排除候选自身,
-                                        # --include-self 保留旧行为
-                                        exclude_self=not cfg.include_self)
+                                        # --include-self 保留旧行为;
+                                        # --self-source 显式点名(评审 P1-1)
+                                        exclude_self=not cfg.include_self,
+                                        self_sources=cfg.self_source)
         except _ke.ControlAbort as e:
             if cfg.json:
                 _json_error("control_failed", str(e), _JSON_HINT, rc=2)

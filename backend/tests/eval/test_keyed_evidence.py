@@ -508,7 +508,8 @@ def test_probe_excludes_self_materialized_candidate(tmp_path):
     clean = ke.run_overlap_probe(reg, feed, seed=7, control=control)
     r = ke.run_overlap_probe(reg_self, feed, seed=7, control=control)
     assert r["excluded_self"] == ["feed.txt"]
-    # 候选在池内(缺省排除)与不在池内:读数逐字段相同
+    # 候选在池内(缺省排除)与不在池内:重合 / 独占读数逐字段相同
+    # (评审 P3-5:pool / pool_status 按设计不同,不在此断言内)
     assert r["kinds"] == clean["kinds"]
     assert "feed.txt" not in r["pool"]
     assert "已排除自身: feed.txt" in ke.overlap_text(r)
@@ -531,6 +532,40 @@ def test_probe_excludes_self_materialized_candidate(tmp_path):
     assert r2["kinds"]["domain"]["control"]["hits"] == 8
     assert r2["excluded_self"] == ["feed.txt"]
     assert r2["kinds"]["domain"]["exclusive"] == 50
+
+
+def test_probe_self_unrecognized_notice_and_self_source(tmp_path):
+    """评审 P1-1(#1539 回修):词干≠源名时漏认自身 → excluded_self == []
+    且人读输出出提示行(不静默);--self-source 点名后排除生效;
+    .tar.gz 词干剥两层。"""
+    pool_keys = [f"pool{i}.example" for i in range(20)]
+    feed_keys = [f"feed{i}.example" for i in range(50)]
+    pb = _make_src(tmp_path / "ps_pb", "PB",
+                   [(k, _ev()) for k in pool_keys])
+    feed_src = _make_src(tmp_path / "ps_feed", "feed",
+                         [(k, _ev()) for k in feed_keys])   # 源名 feed
+    reg = _Reg([pb, feed_src])
+    # feed-domains.txt 词干 feed-domains ≠ 源名 feed → 漏认
+    feed = tmp_path / "psf"
+    feed.mkdir()
+    (feed / "feed-domains.txt").write_text(
+        "\n".join(feed_keys) + "\n", encoding="utf-8")
+    control = {"domain": pool_keys}
+    r = ke.run_overlap_probe(reg, feed / "feed-domains.txt",
+                             seed=7, control=control)
+    assert r["excluded_self"] == []
+    assert "池内无与候选文件同名的源(feed-domains)" in ke.overlap_text(r)
+    # 旧行为形态:漏认时自身把自己全盖住,独占读成 0
+    assert r["kinds"]["domain"]["exclusive"] == 0
+    # --self-source feed 显式点名 → 排除生效
+    r2 = ke.run_overlap_probe(reg, feed / "feed-domains.txt",
+                              seed=7, control=control, self_sources=["feed"])
+    assert r2["excluded_self"] == ["feed"]
+    assert r2["kinds"]["domain"]["exclusive"] == 50
+    # .tar.gz:词干剥两层(评审 P1-1)
+    assert ke._self_source_names("feed.tar.gz") == \
+        {"feed.tar.gz", "feed.tar", "feed"}
+    assert ke._self_stem("feed.tar.gz") == "feed"
 
 
 def test_t20_probe_control_gate(tmp_path):

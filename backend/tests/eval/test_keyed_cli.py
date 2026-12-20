@@ -203,6 +203,42 @@ def test_cli_overlap_text_smoke(keyed_plane, tmp_path, capsys, monkeypatch):
     assert "gate:" in out
 
 
+def test_cli_overlap_exclude_self_wiring(tmp_path, capsys,
+                                         monkeypatch):
+    """评审 P2-1(#1539 回修):--include-self 的命令行接线必须有测试 ——
+    池里放与 feed 同名的源:缺省跑出 excluded_self == ["feed.txt"];
+    带 --include-self 跑出 [] 且 coverage_sources 含自身。走 main() 入口,
+    删掉 __main__.py 的 exclude_self 实参会红。(自建三源一次整表安装:
+    install_sources 是整表替换,不能在 keyed_plane 上追加。)"""
+    import ipdb._registry as reg
+    pool_keys = [f"cli{i}.example" for i in range(20)]
+    feed_keys = [f"selfkey{i}.example" for i in range(10)]
+    src = _make_src(tmp_path / "data" / "cli", "CLIKEY",
+                    [(k, _ev()) for k in pool_keys])
+    self_src = _make_src(tmp_path / "data" / "self", "feed.txt",
+                         [(k, _ev()) for k in feed_keys])
+    reg.install_sources([src, self_src])
+    monkeypatch.setattr(ke, "load_keyed_control",
+                        lambda: {"domain": list(pool_keys)})
+    feed = tmp_path / "feed.txt"
+    feed.write_text("\n".join(feed_keys + ["made-up.example"]) + "\n",
+                    encoding="utf-8")
+    # 缺省:自身被排除,重合读数归 CLIKEY,feed.txt 不出现在的归因里
+    main(["--keyed-overlap", str(feed), "--json"])
+    res = json.loads(capsys.readouterr().out)
+    assert res["excluded_self"] == ["feed.txt"]
+    assert "feed.txt" not in res["kinds"]["domain"]["coverage_sources"]
+    # --include-self:旧行为,自身算覆盖方
+    main(["--keyed-overlap", str(feed), "--include-self", "--json"])
+    old = json.loads(capsys.readouterr().out)
+    assert old["excluded_self"] == []
+    assert "feed.txt" in old["kinds"]["domain"]["coverage_sources"]
+    # 非 json 输出:排除行 / 闸口径括号(评审 P3-3)都看得见
+    main(["--keyed-overlap", str(feed)])
+    out = capsys.readouterr().out
+    assert "[self] 已排除自身: feed.txt(对照闸仍按全池)" in out
+
+
 def test_cli_overlap_missing_file_exit2(keyed_plane, tmp_path, capsys):
     """T23 补(P1-3):候选文件不存在 → rc 2 bad_feed,不再先扫池。"""
     _data, _pk = keyed_plane
