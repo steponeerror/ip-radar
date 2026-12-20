@@ -178,6 +178,95 @@ def test_true_declarer_rebuild_wires_infra_gate():
         + ", ".join(offenders))
 
 
+# #1516 源级声明字段表:采样面消费方(corpus.py sample_source_ips /
+# _csv_indicator_cells)按 getattr 读这两个类属性,声明形式的契约在这里
+# 钉——类体字面量声明才是「源级声明」;方法体里赋值(getattr 读不到,
+# 除非实例已构造)或非字面量(依赖 import 顺序 / 运行时求值)都让声明
+# 不可静态审计,与 infra_noise_filter 契约同一判法(只认类体带值声明)。
+_DECL_FIELDS = {"cidr_rows": bool, "indicator_columns": tuple}
+
+
+def _decl_form_error(cls: ast.ClassDef):
+    """类体里 cidr_rows / indicator_columns 声明的形式检查;违例返回
+    描述串,合规返回 None。未声明不报(两字段有安全缺省,#1515/#1516)。"""
+    for st in cls.body:
+        targets = []
+        if isinstance(st, ast.Assign):
+            targets = [t for t in st.targets if isinstance(t, ast.Name)]
+        elif (isinstance(st, ast.AnnAssign)
+              and isinstance(st.target, ast.Name)
+              and st.value is not None):
+            targets = [st.target]
+        for t in targets:
+            if t.id not in _DECL_FIELDS:
+                continue
+            v = st.value
+            if _DECL_FIELDS[t.id] is bool:
+                if not (isinstance(v, ast.Constant)
+                        and isinstance(v.value, bool)):
+                    return f"cidr_rows = {ast.dump(v)}(须为 True/False 字面量)"
+            else:
+                if not (isinstance(v, ast.Tuple)
+                        and all(isinstance(e, ast.Constant)
+                                and isinstance(e.value, str) for e in v.elts)):
+                    return ("indicator_columns 非 (str, ...) 字面量元组")
+    return None
+
+
+def _method_body_assigns_decl_fields(cls: ast.ClassDef):
+    """方法体里(含 __init__)对声明字段的赋值——声明必须留在类体,
+    挪进方法体 getattr(source, ...) 在类上读不到,采样面会静默走缺省。
+    #1528 评审 P2-1:目标补 ast.Attribute(self.xxx = ...) 形,只在
+    ast.Name 上漏接 __init__ 里的实例属性赋值。"""
+    hits = []
+    for st in cls.body:
+        if not isinstance(st, ast.FunctionDef):
+            continue
+        for node in ast.walk(st):
+            if isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if ((isinstance(t, ast.Name) and t.id in _DECL_FIELDS)
+                            or (isinstance(t, ast.Attribute)
+                                and t.attr in _DECL_FIELDS)):
+                        name = t.id if isinstance(t, ast.Name) else t.attr
+                        hits.append(f"{st.name}():{node.lineno}:{name}")
+            elif isinstance(node, ast.AnnAssign) and (
+                    (isinstance(node.target, ast.Name)
+                     and node.target.id in _DECL_FIELDS)
+                    or (isinstance(node.target, ast.Attribute)
+                        and node.target.attr in _DECL_FIELDS)):
+                name = (node.target.id if isinstance(node.target, ast.Name)
+                        else node.target.attr)
+                hits.append(f"{st.name}():{node.lineno}:{name}")
+    return hits
+
+
+def test_decl_fields_are_class_body_literals():
+    """#1516 源级声明字段(cidr_rows / indicator_columns)契约:登记源类
+    若声明,必须是类体里的字面量(bool / str 元组),且不挪进方法体——
+    形式走样时此处先红(采样面 getattr 按类属性读,走样 = 静默缺省)。"""
+    offenders = []
+    for p in sorted(SOURCES_DIR.glob("*.py")):
+        if p.stem.startswith("_"):        # 与 _registered_classes 同口径
+            continue
+        tree = ast.parse(p.read_bytes())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            attrs = _class_attrs(node)
+            if not ("name" in attrs and "fields" in attrs):
+                continue                  # 非登记类
+            form = _decl_form_error(node)
+            if form:
+                offenders.append(f"{p.name}:{node.name} {form}")
+            for hit in _method_body_assigns_decl_fields(node):
+                offenders.append(f"{p.name}:{node.name} 方法体赋值 {hit}")
+    assert not offenders, (
+        "源级声明字段形式契约(#1516)违反:cidr_rows / indicator_columns "
+        "必须以字面量声明在类体里(采样面按类属性 getattr 读,形式走样 "
+        "= 静默落缺省):" + "; ".join(offenders))
+
+
 def test_ast_registration_matches_runtime_discovery():
     """登记判据漂移哨兵:AST 面找到的登记类集合与运行时发现集合一致
     (#531 时点 71)。判据变了(name/fields 之外的新登记途径)这里红。

@@ -52,15 +52,15 @@ describe("OpsPendingSection — #1218 ① digest_ignore 分 tab", () => {
   it("主树(需裁决)不含 digest_ignore;条目进「低危已消化」tab,低危 tab 无裁决两键", async () => {
     vi.mocked(getOpsItems).mockResolvedValue([mkItem(), DIGEST_ITEM]);
     renderSection();
-    expect(await screen.findByText("Source spamhaus_drop keeps failing")).toBeTruthy();
+    expect(await screen.findByText("Source spamhaus_drop needs your ruling")).toBeTruthy();
     // 主树 -1:digest 条目标题不在需裁决 tab
-    expect(screen.queryByText("Source otx keeps failing")).toBeNull();
+    expect(screen.queryByText("Source otx needs your ruling")).toBeNull();
     // 计数:需裁决 (1) / 低危已消化 (1)
     expect(screen.getByRole("button", { name: /Needs ruling \(1\)/ })).toBeTruthy();
     const digestBtn = screen.getByRole("button", { name: /Digest \(low\) \(1\)/ });
     fireEvent.click(digestBtn);
-    expect(await screen.findByText("Source otx keeps failing")).toBeTruthy();
-    expect(screen.queryByText("Source spamhaus_drop keeps failing")).toBeNull();
+    expect(await screen.findByText("Source otx needs your ruling")).toBeTruthy();
+    expect(screen.queryByText("Source spamhaus_drop needs your ruling")).toBeNull();
     // 已消化条目只留证,不给停用/观察两键(#1218 设计稿 §痛点3)
     expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Watch for/ })).toBeNull();
@@ -116,7 +116,7 @@ describe("OpsPendingSection — #1218 ③ 时间从 id 前缀派生", () => {
     try {
       vi.mocked(getOpsItems).mockResolvedValue([mkItem({ id: "2026-10-24-item-cccc000003" })]);
       renderSection();
-      await screen.findByText("Source spamhaus_drop keeps failing");
+      await screen.findByText("Source spamhaus_drop needs your ruling");
       // mtime 2026-12-15 = 1天前;创建日 2026-10-24 >30 天 → 绝对日期
       expect(screen.getByText(/^opened 2026-10-24$/)).toBeTruthy();
       expect(screen.queryByText(/^1d ago$/)).toBeNull();
@@ -132,7 +132,7 @@ describe("OpsPendingSection — #1218 ③ 时间从 id 前缀派生", () => {
     try {
       vi.mocked(getOpsItems).mockResolvedValue([mkItem({ id: "2026-12-10-item-aaaa000001" })]);
       renderSection();
-      await screen.findByText("Source spamhaus_drop keeps failing");
+      await screen.findByText("Source spamhaus_drop needs your ruling");
       // 创建日 12-10 = 6 天前;mtime 12-15 = 1 天前,不采用
       expect(screen.getByText(/^6d ago$/)).toBeTruthy();
     } finally {

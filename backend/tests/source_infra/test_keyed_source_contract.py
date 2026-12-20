@@ -20,7 +20,7 @@ SOURCES_DIR = Path(__file__).resolve().parents[2] / "ipdb" / "_sources"
 # 未来合并 #1069 netapi_domains 自动通过)
 KNOWN_KEYED_FILES = {"threatfox.py", "tweetfeed.py", "urlhaus.py",
                      "ransomware_live.py", "threatcluster.py",  # #1459
-                     "sgitf_ai_agents.py"}
+                     "sgitf_ai_agents.py", "phishdestroy.py"}
 
 
 def _class_attrs(cls: ast.ClassDef) -> set[str]:

@@ -430,9 +430,12 @@ async function waitModel(input, ck, runtime, context) {
     }
   }
   const stepUsage = { input: usage.input - stepBase.input, output: usage.output - stepBase.output, totalTokens: usage.totalTokens - stepBase.totalTokens, cost: usage.cost - stepBase.cost }; // 本步增量(P0-⑤;分母=相位起步快照,#490 批间不重置)
-  const rec = { name: def.name, status: degradedItems.length ? "degraded" : "done", attempts: 1, dur_ms: 0, usage: stepUsage };
+  // #1563:SYNTH 超行降级面——子任务 completed 结果带 synth_trimmed(重试尽仍超行裁剪降级);
+  // 相位记录改判 degraded+带 synth_trimmed 字段(信封 JSON 机读面),退出行/轮报告人读面同批出声。
+  const synthTrim = def.name === "SYNTH" ? (outcomes.find((o) => o.status === "completed")?.result?.synth_trimmed ?? null) : null;
+  const rec = { name: def.name, status: (degradedItems.length || synthTrim) ? "degraded" : "done", attempts: 1, dur_ms: 0, usage: stepUsage, ...(synthTrim ? { synth_trimmed: synthTrim } : {}) };
   // #1346:相位完成一行(TRIAGE=看了 N 条异常,提出 M 条假设;DEEP=verdict 计数;SYNTH=总结报告路径)
-  if (def.name === "SYNTH") logSynthDone({ prefix: HP, dir: ctx.dir, write: werr });
+  if (def.name === "SYNTH") logSynthDone({ prefix: HP, dir: ctx.dir, write: werr, ...(synthTrim ? { trimmed: synthTrim } : {}) });
   else logPhaseDone({ prefix: HP, name: def.name, dir: ctx.dir,
     outcome: degradedItems.length ? { status: "degraded", reason: `${def.name} 部分降级(${degradedItems.length} 项)` } : { status: "done" },
     write: werr });
