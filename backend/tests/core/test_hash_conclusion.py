@@ -35,11 +35,7 @@ from ipdb._stix_export import to_stix_bundle_for_key
 from ipdb._sources._base import CsvSource
 from ipdb._types import EvidenceObservation
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 
 class _KeySrc(CsvSource):
@@ -251,7 +247,6 @@ def _hash_result(conclusion, ctype="c2-server"):
     return res
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_malicious_hash_no_confidence():
     bundle = to_stix_bundle_for_key("hash", HASH_KEY,
                                     _hash_result("malicious"), [])
@@ -270,7 +265,6 @@ def test_stix_malicious_hash_no_confidence():
         assert "algorithm" not in block
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 @pytest.mark.parametrize("conclusion", ["not_found", "benign"])
 def test_stix_non_malicious_hash_no_indicator(conclusion):
     bundle = to_stix_bundle_for_key("hash", HASH_KEY,
@@ -280,7 +274,6 @@ def test_stix_non_malicious_hash_no_indicator(conclusion):
     assert "indicator" not in [o["type"] for o in bundle["objects"]]
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_conclusion_malicious_group_disagreement_no_indicator():
     # 双保险守卫(评审 P2-4e①/变异 M6):真实路径构造不出「结论非恶意但组
     # verdict 是指控」——守卫是给手搭的或将来漂移的不一致行准备的,这里
