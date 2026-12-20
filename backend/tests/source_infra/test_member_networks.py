@@ -55,11 +55,16 @@ def _spy_commit(monkeypatch, *modules) -> list:
 
     def _spy(source, records, cov4=0, cov6=0, progress=None, raw_sig0=None,
              **_kw):
-        # 证据 = dict 列表(行车道 [dict(insert_data)],CSV 车道 acc 值);
-        # 逐条浅拷贝让证据内容能断言(review-1708 P2-7),不止键序列;
-        # records 可能可调用(#1672 抽面后 rebuild 传生成器工厂)
+        # 证据 = dict 列表(行车道 [dict(insert_data)],CSV 车道 acc 值;
+        # review-1708 P2-7:逐条浅拷贝让证据内容能断言,不止键序列);
+        # T4 自写 rebuild 源的证据载荷是单个 dict(不是列表),归一成
+        # 单元素列表再拷贝
         recs = records() if callable(records) else records
-        captured.extend((net, [dict(e) for e in ev]) for net, ev in recs)
+        for net, ev in recs:
+            if isinstance(ev, dict):
+                captured.append((net, [dict(ev)]))
+            else:
+                captured.append((net, [dict(e) for e in ev]))
         return len(captured)
 
     monkeypatch.setattr(_lmdb_mod, "commit_dual_family", _spy)
