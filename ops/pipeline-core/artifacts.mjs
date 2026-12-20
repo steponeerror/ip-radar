@@ -48,7 +48,7 @@ export const ARTIFACTS = Object.freeze({
 // 在 finishFailed 之前原样转出)。不入 ARTIFACTS 表(同 enqueue-issues.json 判例:v2 侧单源,
 // 名表闭包/HEALTH 排除面/日报读者都不认识它;入表 = ARTIFACT_NAMES 冻结面被污染)。下游不许
 // 消费:selected.txt 点扫与 MEASURE 只认 candidates.json 语义,本件仅供人工核原文后点名。
-false
+export const DISCOVER_CANDIDATES_GATE_FAILED_JSON = "candidates-gate-failed.json";
 export const DISCOVER_CANDIDATES_GATE_FAILED_MD = "candidates-gate-failed.md";
 
 // #1563:SYNTH 摘要超行降级标记件(重试尽仍超行时由 steps.trimSynthSummary 写;trimmed/

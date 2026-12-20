@@ -210,7 +210,7 @@ export const OPS_MODEL_ROUND = defineTask({
           if (ck.attempt < def.fail.retry) {
             process.stderr.write(`[model:${input.roundId}] SYNTH 摘要超行(${e.gateRec.reason}),带「不超过 10 行」约束与上一稿重试(第 ${ck.attempt + 1} 次,#1563)\n`);
             return void await runtime.commit((_tx, cur) => ({ status: "running",
-              // attempt 即调用(旧律 budget.mjs:34):失败 attempt 的调用数随重试检查点同步入账(通用重试圈同口径)
+              // attempt 即调用(旧律 budget 检查点同款「重试同计」):失败 attempt 的调用数随重试检查点同步入账(通用重试圈同口径)
               checkpoint: { ...cur.state.checkpoint, attempt: cur.state.checkpoint.attempt + 1,
                 modelCalls: cur.state.checkpoint.modelCalls + 1, lastErrorClass: null, overlineDraft: synthDraftText } }), context);
           }
