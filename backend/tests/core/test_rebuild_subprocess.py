@@ -831,3 +831,114 @@ def test_subprocess_lane_done_row_carries_mat_s(tmp_path, monkeypatch, caplog):
     assert len(fwd) == 1, fwd
     child_mat = float(re.search(r"mat_s=([\d.]+)", fwd[0]).group(1))
     assert child_mat == pytest.approx(mat_s, abs=0.1)   # done 行 %.1f 舍入
+
+
+# ── #1727(设计件 design-1714 §4b):子进程车道失败终态进账用例 ──────
+
+def _ledger_rows():
+    """直读 alerts.db 的 failure_events(conftest autouse 已把
+    IP_RADAR_ALERTS_DB 指到本用例 tmp;绕开读面 API,断言才独立)。"""
+    import os
+    import sqlite3
+    conn = sqlite3.connect(os.environ["IP_RADAR_ALERTS_DB"])
+    rows = conn.execute(
+        "SELECT source, stage, category, exc_type, error_tail, task_id"
+        " FROM failure_events ORDER BY id").fetchall()
+    conn.close()
+    return rows
+
+
+def test_stall_failure_writes_ledger_row(tmp_path, monkeypatch):
+    """停顿线杀掉(无异常对象):failed 终态要进失败账一行——stage=rebuild
+    (2026-10-17 车道全线构建码)、exc_type 空(该路手里没有异常对象)、
+    category=memory(文字规则认「重建停顿」,本批钉死这一稳定面)、
+    error_tail 截 200 字内。若 _settle 不写账或车道失败面改掉终态码,
+    本用例红。"""
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    monkeypatch.setenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", "0.1")
+    staging = tmp_path / "greensnow.txt.lmdb.41.new.99999"
+    icpt = _PopenIntercept([
+        sys.executable, "-c",
+        f"import os, time; os.makedirs({str(staging)!r}, exist_ok=True); "
+        "time.sleep(600)"])
+    monkeypatch.setattr(subprocess, "Popen", icpt)
+    raw = tmp_path / "greensnow.txt"
+    raw.write_text("x")
+    from ipdb._sources.greensnow import GreensnowSource
+    mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
+    task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
+    try:
+        assert _wait_terminal(mgr, task, timeout=30) == "failed"
+        # _settle 在状态可见后才落账(task_state 先变、_write_failure_rows
+        # 后写),读侧带短轮询:断言的是「终态必进账」,不赌写盘时刻
+        deadline = time.monotonic() + 10
+        rows = []
+        while time.monotonic() < deadline:
+            rows = [r for r in _ledger_rows() if r[5] == task.id]
+            if rows:
+                break
+            time.sleep(0.05)
+        [row] = rows
+        assert row[0] == "greensnow" and row[1] == "rebuild"
+        assert row[2] == "memory"          # 「重建停顿」文字规则 → memory
+        assert row[3] is None              # 停顿路没有异常对象
+        assert 0 < len(row[4]) <= 200
+        assert "停顿" in row[4]
+    finally:
+        for p in icpt.procs:
+            if p.poll() is None:
+                p.kill()
+
+
+def test_rc2_failure_writes_ledger_row(tmp_path, monkeypatch):
+    """返回码非 0(无异常对象):rc!=0 → failed 也要进账一行,stage=rebuild、
+    exc_type 空、error_tail = stderr 尾部截 200 字内非空。不钉 category
+    (stderr 文字随失败原因漂,类别面本批不钉死,见 design-1714 裁 ④)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    raw = tmp_path / "greensnow.txt"
+    raw.write_text("1.2.3.4\n")
+
+    class UnknownSource:
+        name = "no_such_source_zz"
+        download_host = None
+
+        def __init__(self):
+            self._path = raw
+
+        def rebuild(self):
+            raise AssertionError("rc!=0 路径不得调用父进程 rebuild")
+
+        def load(self):
+            raise AssertionError("rc!=0 不得走到父进程 load()")
+
+    mgr = _make_manager({"no_such_source_zz": UnknownSource()})
+    task = mgr.enqueue_one_detached("no_such_source_zz", rebuild_only=True)
+    assert _wait_terminal(mgr, task) == "failed"
+    [row] = [r for r in _ledger_rows() if r[5] == task.id]
+    assert row[0] == "no_such_source_zz" and row[1] == "rebuild"
+    assert row[3] is None                  # rc!=0 路没有异常对象
+    assert 0 < len(row[4]) <= 200
+
+
+def test_spawn_failure_writes_ledger_row_with_exc_type(tmp_path, monkeypatch):
+    """起子进程失败(Popen 抛):failed 终态进账一行,exc_type 随行
+    (#1564:手里有异常对象的车道要带类名),error_tail 截 200 字内。
+    删 spawn 分支的 exc_type 赋值本用例红。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+
+    def boom(*_a, **_k):
+        raise RuntimeError("spawn boom")
+
+    monkeypatch.setattr(subprocess, "Popen", boom)
+    raw = tmp_path / "greensnow.txt"
+    raw.write_text("x")
+    from ipdb._sources.greensnow import GreensnowSource
+    mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
+    task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
+    assert _wait_terminal(mgr, task) == "failed"
+    [row] = [r for r in _ledger_rows() if r[5] == task.id]
+    assert row[0] == "greensnow" and row[1] == "rebuild"
+    assert row[3] == "RuntimeError"        # 异常类名随行
+    assert 0 < len(row[4]) <= 200

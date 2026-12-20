@@ -1163,3 +1163,58 @@ def test_after_round_no_manifest_no_marker(ops_env, delivered):
     assert _ops_notify.after_round("absent", "health", deliver=delivered) == []
     assert not (_ops_store.ops_root() / "rounds" / "absent"
                 / _ops_notify._ITEMIZE_ALERT_MARKER).exists()
+
+
+# ── #1727(design-1714 §4b):每日摘要失败面半句 ─────────────────────
+
+def _digest_ledger_stub():
+    return ("| 2026-11-30 | 1100-health | glm | in=1 out=2 total=3 "
+            "cost=0.05000000 | pipeline:2026-11-30-1100-health |\n")
+
+
+def test_daily_digest_failure_face_line(ops_env, monkeypatch, digest_on):
+    """有失败:摘要带失败面半句,逐字「近 7 天刷新失败 N 源(最多 <源>
+    <类别> M 次);」——top 行取 count_7d 最大者(改行文案或键名本断言红)。"""
+    sent: list[tuple] = []
+    monkeypatch.setattr(_alerts, "push",
+                        lambda title, body: sent.append((title, body)))
+    monkeypatch.setattr(_ops_read_mod(), "read_ledger",
+                        lambda: _digest_ledger_stub())
+    now = time.time()
+    _alerts.record_failure("foo", "download", at=now - 10,
+                           exc_type="HTTPError",
+                           error_text="HTTP Error 403: Forbidden")
+    _alerts.record_failure("foo", "download", at=now - 5,
+                           exc_type="HTTPError",
+                           error_text="HTTP Error 403: Forbidden")
+    _alerts.record_failure("bar", "rebuild", at=now - 3, error_text="boom")
+    assert _ops_notify.daily_digest_tick(_digest_now())
+    assert "近 7 天刷新失败 2 源(最多 foo http_status 2 次);" in sent[0][1]
+
+
+def test_daily_digest_failure_face_unavailable(ops_env, monkeypatch, digest_on):
+    """读账抛异常:兑成「(失败面读数不可用);」,不编数字(无证据即无话)。"""
+    sent: list[tuple] = []
+    monkeypatch.setattr(_alerts, "push",
+                        lambda title, body: sent.append((title, body)))
+    monkeypatch.setattr(_ops_read_mod(), "read_ledger",
+                        lambda: _digest_ledger_stub())
+
+    def boom(*_a, **_k):
+        raise RuntimeError("ledger boom")
+
+    monkeypatch.setattr(_alerts, "failure_summary", boom)
+    assert _ops_notify.daily_digest_tick(_digest_now())
+    assert "(失败面读数不可用);" in sent[0][1]
+
+
+def _ops_read_mod():
+    from ipdb import _ops_read
+    return _ops_read
+
+
+def _digest_now():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime(2026, 12, 1, 10, 0,
+                    tzinfo=ZoneInfo("Europe/Berlin")).timestamp()

@@ -491,7 +491,7 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **Keyed sources keep failing** — the Tasks tab failure text names the missing env (`OTX_API_KEY not set…`). Keys go in `.env.local` (gitignored), then `docker compose up -d` to apply.
 
-**A source shows `stale` for days** — look at its row's content age vs refresh period. Content age growing while refreshes "succeed" = the upstream froze (see [retire](#6-source-lifecycle-add--evaluate--tune)). Wall-clock age growing with failures = check the failure text; transient network errors retry on a backoff ladder (three consecutive real failures trip an alert if configured — [Operations](#9-operations)).
+**A source shows `stale` for days** — look at its row's content age vs refresh period. Content age growing while refreshes "succeed" = the upstream froze (see [retire](#6-source-lifecycle-add--evaluate--tune)). Wall-clock age growing with failures = check the failure text; transient network errors retry on a backoff ladder (two consecutive real failures trip an alert if configured — [Operations](#9-operations)).
 
 **Disk filling up** — every refresh builds a fresh epoch dir before flipping a pointer, so during big rebuilds both old and new copies exist. 6 GB is the floor; give it more if you enable everything including the big geo feeds on a busy box.
 

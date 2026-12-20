@@ -34,8 +34,9 @@ _scheduler.scan 的 on_scan try/except):探测面故障只 log,不反噬任务
     整源失败不另开 high 条目、也不重推(条目库在飞不双开 + 已推键
     永不重发);经典告警行(_alerts 连败 ≥3)照报,高危语义由经典
     告警承担,不由条目库重复承担;
-  * severity:连续≥3 high / 其余 medium(票 #154;≥3 门线同 _alerts
-    _FAIL_COUNT=3 判例口径)。在飞条目不升级改写(T1 无此 API,severity
+  * severity:连续≥3 high / 其余 medium(票 #154;≥3 门线是本探测器
+    独立口径,与 _alerts._FAIL_COUNT=2 不同——经典告警两连败即行,
+    条目库 high 仍取 3,#1727 订正注释,#371 旧注误写同口径)。在飞条目不升级改写(T1 无此 API,severity
     是产条时快照):升级沿复开链实现——人审处置终态后同因再犯,新条目
     按当次连败数定级,证据不灭失;
   * error_signature = 错误族(闭集,http_401/403 单列——与探测降噪刀一
@@ -65,7 +66,8 @@ from ._scheduler import RefreshScheduler, _period_of
 
 logger = logging.getLogger(__name__)
 
-# severity 门线:连续失败 ≥3 → high(票 #154;_alerts._FAIL_COUNT=3 同口径)
+# severity 门线:连续失败 ≥3 → high(票 #154;本值 3 是探测器独立口径,
+# 与 _alerts._FAIL_COUNT=2 不同,#1727 订正注释——旧注误写同口径)
 DOWNLOAD_FAIL_HIGH_THRESHOLD = 3
 # 超龄系数:内容年龄 > 2× 刷新周期(spec #152 §2)
 STALENESS_FACTOR = 2
