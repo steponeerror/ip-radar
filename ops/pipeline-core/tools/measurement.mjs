@@ -179,7 +179,9 @@ export function parseConcatJsonArrays(text) {
       depth -= 1;
       if (depth === 0 && start >= 0) {
         if (s.slice(consumed, start).trim()) throw new Error("gh api 输出页间存在无法解析的杂行(#1550 P2-5:不许静默丢)");
-        pages.push(JSON.parse(s.slice(start, i + 1))); consumed = i + 1; start = -1;
+        const page = JSON.parse(s.slice(start, i + 1));
+        if (!Array.isArray(page)) throw new Error(`gh api 第 ${pages.length + 1} 页不是 JSON 数组`); // 与快路对称:合法 JSON 但非数组 → ok:false(review-1550-r2 P3)
+        pages.push(page); consumed = i + 1; start = -1;
       }
     }
   }
@@ -190,7 +192,7 @@ export function parseConcatJsonArrays(text) {
 export async function ghIssueListTitles({} = {}, { exec = execFileP, timeoutMs = B.ghTimeoutMs, repo = "" } = {}) {
   // #1550 P2-3:OPS_GH_REPO 的 https URL 形归一成 owner/repo(去 github.com 前缀、尾部 .git 与斜杠)——
   // 本函数走路径字面量,https 形不归一路径必败(ghIssueCreate 的 --repo 两形都收,归一后两处语义一致)
-  const norm = String(repo).replace(/^https?:\/\/(www\.)?github\.com\//i, "").replace(/\.git$/i, "").replace(/\/+$/, "");
+  const norm = String(repo).replace(/^https?:\/\/(www\.)?github\.com\//i, "").replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, ""); // review-1550-r2 P3:o/r.git/ 形先去尾斜杠再剥 .git
   const path = norm ? `repos/${norm}/issues` : "repos/{owner}/{repo}/issues"; // {owner}/{repo} 占位符 gh 从 cwd remote 推导(#1547)
   const argv = ["api", "--paginate", path, "-X", "GET", "-f", "state=all", "-F", "per_page=100"]; // #1550 真仓读数发现:gh api 带 -f/-F 默认切 POST(422 "title wasn't supplied"=打到建票端点),必须显式 -X GET 才落查询串(path 保持 argv[2])
   try {

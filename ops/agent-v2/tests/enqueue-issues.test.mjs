@@ -411,6 +411,29 @@ test("#960 修批 P2-2 同轮重入:工件已记 created/exists/exists_closed �
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("#1547 review-1550-r2 P2-2:多候选行只拉一次全量清单(真仓一次 23.5 秒,逐行重拉 = N×23.5 秒);清单败照开不变", async () => {
+  const dir = tmpDir();
+  const calls = [];
+  const exec = ghExecStub(calls, { listJson: "[]" });
+  const rows = ["alpha_feed", "beta_feed", "gamma_feed"].map((candidate) => ({ candidate, name: candidate, reasons: [] }));
+  const r = await runEnqueueIssueExit({ roundId: ROUND, dir, rows, shortlist: FX_SH, measure: FX_ME,
+    modelFace: "real", env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, exec, auto: true });
+  assert.equal(r.issues_opened, 3, "清单空 → 三候选各开一张");
+  assert.equal(calls.filter((c) => c[1] === "api").length, 1, "全量清单与候选行无关,一轮只取一次");
+  assert.equal(calls.filter((c) => c[2] === "create").length, 3);
+  fs.rmSync(dir, { recursive: true, force: true });
+  // 清单败:每行仍照开(宁开不漏),败因留痕
+  const dir2 = tmpDir();
+  const calls2 = [];
+  const exec2 = ghExecStub(calls2, { listThrows: true });
+  const r2 = await runEnqueueIssueExit({ roundId: ROUND, dir: dir2, rows, shortlist: FX_SH, measure: FX_ME,
+    modelFace: "real", env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, exec: exec2, auto: true });
+  assert.equal(r2.issues_opened, 3, "清单败照开");
+  const art2 = JSON.parse(fs.readFileSync(path.join(dir2, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.ok(art2.issues.every((x) => x.status === "created" && x.exists_query_failed), "败因在 created 行留痕");
+  fs.rmSync(dir2, { recursive: true, force: true });
+});
+
 test("#958 查询失败照开(宁开不漏):created 行 exists_query_failed 留痕", async () => {
   const tmp = tmpDir();
   const opsRoot = path.join(tmp, "docs", "ops");

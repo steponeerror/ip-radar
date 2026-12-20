@@ -217,7 +217,7 @@ test("#1522:标题只差一个字 → 精确匹配不命中,照常外发", async
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("#1547/#1550 P1:分页三页共 250 张、目标票在第三页 → 跨页合并命中;第一页同标题 PR 项与一字差诱饵都不命中", async () => {
+test("#1547/#1550 P1:分页三页共 250 张、目标票在第三页 → 跨页合并命中;第二页同标题 PR 项与第一页一字差诱饵都不命中", async () => {
   const dir = mkDir();
   try {
     // 桩 gh api --paginate:stdout = 三页 JSON 数组逐段拼接(gh 多页输出的真实形状)。
