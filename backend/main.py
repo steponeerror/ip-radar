@@ -120,7 +120,10 @@ def is_healthcheck_access(client_addr: str, method: str, full_path: str) -> bool
 
 class _HealthcheckAccessFilter(logging.Filter):
     """uvicorn.access 过滤:吞健康轮的 db-status access 行;
-    5xx 保留(事故信号;warming 期 db-status 返 200,无信号损失)。"""
+    4xx/5xx 保留(事故信号;warming 期 db-status 返 200,无信号损失)。
+    边缘(#1636 评审 P3-3):开 IP_RADAR_PROXY_HEADERS=1 时,在服务器本机
+    经 Caddy(--resolve 指 127.0.0.1)人工核对 db-status,XFF 也是
+    127.0.0.1,会被当成健康轮吞掉——只影响本机人工核对。"""
 
     def filter(self, record):
         # record.args 形状 = (client_addr, method, full_path,
@@ -130,7 +133,7 @@ class _HealthcheckAccessFilter(logging.Filter):
         return not (
             isinstance(args, tuple) and len(args) == 5
             and is_healthcheck_access(args[0], args[1], args[2])
-            and args[4] < 500
+            and args[4] < 400  # 只吞 2xx/3xx;4xx(鉴权/路由变动)+5xx 保留在 access 日志(#1636 P2-1)
         )
 
 

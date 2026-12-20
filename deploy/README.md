@@ -21,3 +21,11 @@ See [the README](../README.md)'s API section for the key model.
 ## Optional recursive resolver
 
 An optional Unbound resolver ships as a compose service under the `resolver` profile — off by default, no ports published, unreachable from the host. Enable steps and the version-upgrade note (the Alpine package pin turns red when upstream ships a new release): [the manual](../doc/MANUAL.md#optional-built-in-recursive-resolver-off-by-default).
+
+## Container logging (#1626)
+
+The ipradar service turns on the json-file driver's `timestamps: "true"` (see `docker-compose.yml`). Deployment notes:
+
+- **Pre-check before the upgrade window** — an invalid log-opt prevents the container from being created, and the standard flow is stop-then-up (direct downtime). On the target host run `docker run --rm --log-driver json-file --log-opt timestamps=true alpine echo ok` once; only proceed if it prints `ok`.
+- **Archive old logs first** — recreating the container discards the previous container's json-file logs (capped at 50m × 3). Before recreating, `docker logs ipradar > /root/ipradar-logs-<date>.log 2>&1` if you may need them.
+- **Rollback** — an older image still works with the new `timestamps` option; the only difference is the absence of in-line asctime in the application lines (docker's RFC3339 prefix remains). No revert of the compose file is required.

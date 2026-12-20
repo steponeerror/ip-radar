@@ -72,7 +72,9 @@ services:
         max-size: "50m"
         max-file: "3"
         # #1626:每条落盘带 RFC3339 时间戳(容器重建时生效;导出日志/
-        # 告警正文离开 docker logs 也能对时),与应用行内 asctime 同 UTC 口径
+        # 告警正文离开 docker logs 也能对时)。注意:docker 前缀时间戳是
+        # 守护进程本地时区(生产机 Europe/Berlin),与应用行内 asctime(UTC)
+        # 钟面差一小时;对时以行内 asctime 为准(#1636 P2-3)
         timestamps: "true"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/db-status', timeout=5)"]

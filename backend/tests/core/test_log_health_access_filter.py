@@ -46,6 +46,12 @@ class TestHealthcheckAccessFilter:
         rec = _access_record("127.0.0.1:0", "GET", "/api/db-status", status=200)
         assert self._filter.filter(rec) is False
 
+    def test_keeps_healthcheck_401(self):
+        # #1636 P2-1:只吞 <400;健康轮拿 401/403/404(守卫/鉴权变动)
+        # 是事故信号,必须留在 access 日志,否则容器 unhealthy 零痕迹
+        rec = _access_record("127.0.0.1:0", "GET", "/api/db-status", status=401)
+        assert self._filter.filter(rec) is True
+
     def test_keeps_healthcheck_5xx(self):
         # 5xx 是事故信号,不吞( warming 期 db-status 返 200,无信号损失)
         rec = _access_record("127.0.0.1:0", "GET", "/api/db-status", status=503)

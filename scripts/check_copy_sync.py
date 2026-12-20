@@ -76,8 +76,8 @@ ZH_CRON_FAIL_ALERT = ("按轮号去重——补一行 `round_failed` 台账并�
 EN_CRON_FAIL_ALERT = ("deduplicates by round id — appends one `round_failed` ledger row and sends a")
 
 # #1626 容器日志读法的手册句(中英各一;ROSTER 两条与 #1578 cron-fail 同型)。
-ZH_LOG_HEALTH = ("compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（5xx 仍保留）")
-EN_LOG_HEALTH = ("those hits do not produce access-log lines (5xx are still kept)")
+ZH_LOG_HEALTH = ("compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）")
+EN_LOG_HEALTH = ("those hits do not produce access-log lines (4xx/5xx are still kept)")
 
 EN_REDLINE = ("IP Radar never fetches intelligence from online services and "
               "never hands your queries to a third party. The only outbound "
