@@ -749,3 +749,204 @@ def test_x4bnet_v4_failure_records_redacted_partial_row(tmp_path, monkeypatch):
     assert partial_row["error_tail"]          # 非 None(整段抹 <url> 兜底)
     assert "SECRET927" not in partial_row["error_tail"]
     assert "SECRET927" not in log.read_text()  # 全卷无 token 明文
+
+
+# ── #1628:建库/解析失败落卷(rebuild_failed 事件)──
+
+
+class _BuildFailSource:
+    """download 正常、rebuild 恒炸的最小源(建库/解析崩溃形态:
+    崩溃此前只活在容器日志,#1628 起任务面挂点补 rebuild_failed 行)。"""
+
+    def __init__(self, name="buildfail", exc=None):
+        self.name = name
+        self.url = "https://feeds.example.com/list.txt"
+        self.filename = f"{name}.txt"
+        self._lmdb_base = Path(f"/data/{self.filename}.lmdb")  # 名字面只读
+        self._exc = exc or RuntimeError("boom parse")
+
+    def download(self, token=None):
+        pass
+
+    def rebuild(self, progress=None):
+        raise self._exc
+
+
+def test_rebuild_failed_row_on_build_crash(tmp_path, monkeypatch):
+    """#1628 主用例:进程内车道建库崩溃 → 任务 failed/rebuild(既有
+    口径不变)+ 卷上恰一行 event=rebuild_failed,字段齐(ts/source/
+    store/family/host/status/exit_code/error_tail/retries/elapsed_s):
+    status=异常类名、exit_code=None(进程内无退出码)、尾摘 = 异常
+    文本(带 token 的 URL 过 redact_url_in_text 脱敏)、family/host/
+    retries 恒 null(同 download_failed 单家行口径)。"""
+    import threading
+
+    from ipdb._tasks import UpdateManager
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src = _BuildFailSource(
+        exc=RuntimeError("parse blew up at https://x.example/y?token=SEC1628"))
+    mgr = UpdateManager(
+        resolve_source=lambda n: src if n == src.name else None,
+        lock_for=lambda n: threading.Lock(), concurrency=1)
+    mgr.enqueue_one(src.name)
+    snap = mgr.wait_snapshot(
+        lambda s: all(tk["state"] in ("done", "failed", "cancelled")
+                      for tk in s["tasks"]), timeout=5)
+    (tk,) = snap["tasks"]
+    assert tk["state"] == "failed"
+    assert mgr.task_failure_kind(tk["id"]) == "rebuild"   # 分类口径不变
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 1)
+    (row,) = rows
+    assert row["event"] == "rebuild_failed"
+    for key in ("ts", "source", "store", "family", "host", "status",
+                "exit_code", "error_tail", "retries", "elapsed_s"):
+        assert key in row, key
+    assert row["source"] == "buildfail"
+    assert row["store"] == "buildfail.txt.lmdb"
+    assert row["family"] is None and row["host"] is None
+    assert row["status"] == "RuntimeError"
+    assert row["exit_code"] is None
+    assert row["retries"] is None
+    assert row["elapsed_s"] >= 0
+    assert row["error_tail"] == "parse blew up at https://x.example/y?q=REDACTED"
+    assert "SEC1628" not in log.read_text()               # token 不落盘
+
+
+def test_rebuild_failed_subprocess_lane_row(tmp_path, monkeypatch):
+    """#1628 子进程车道:IP_RADAR_REBUILD_SUBPROCESS=1 下,子进程对
+    未注册源名非零退出(rc!=0)→ 恰一行 rebuild_failed 且 exit_code
+    为非零整数、error_tail 非空(子进程 stderr 尾摘)、status=None
+    (无异常类);cancelled 不落行(用户动作,同 download 车道口径)。"""
+    import threading
+
+    from ipdb._tasks import UpdateManager
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    src = _BuildFailSource(name="ghostchild")
+    mgr = UpdateManager(
+        resolve_source=lambda n: src if n == src.name else None,
+        lock_for=lambda n: threading.Lock(), concurrency=1)
+    mgr.enqueue_one(src.name)
+    snap = mgr.wait_snapshot(
+        lambda s: all(tk["state"] in ("done", "failed", "cancelled")
+                      for tk in s["tasks"]), timeout=30)
+    (tk,) = snap["tasks"]
+    assert tk["state"] == "failed"
+    assert mgr.task_failure_kind(tk["id"]) == "rebuild"
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 1, timeout=10)
+    (row,) = rows
+    assert row["event"] == "rebuild_failed"
+    assert row["source"] == "ghostchild"
+    assert isinstance(row["exit_code"], int) and row["exit_code"] != 0
+    assert row["status"] is None
+    assert row["error_tail"]                              # stderr 尾摘非空
+
+
+def test_rebuild_failed_throttled_per_window(tmp_path, monkeypatch):
+    """#1628 节流:同 (source, status) 窗口内第二次建库失败不追加行
+    (键位与 download_failed 共表;status 变了 → 新键新行)。"""
+    import threading
+
+    import ipdb._rebuild_log as rl
+    from ipdb._tasks import UpdateManager
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src = _BuildFailSource()
+    mgr = UpdateManager(
+        resolve_source=lambda n: src if n == src.name else None,
+        lock_for=lambda n: threading.Lock(), concurrency=1)
+    mgr.enqueue_one(src.name)
+    mgr.wait_snapshot(
+        lambda s: all(tk["state"] in ("done", "failed", "cancelled")
+                      for tk in s["tasks"]), timeout=5)
+    log = tmp_path / LOG_NAME
+    assert len(_wait_rows(log, 1)) == 1
+    # S-4 记账在写成功之后:先等键入账,再跑第二次(否则节流检查越过
+    # 记账,多写一行;与 download_failed 用例同款理由)。
+    key = ("buildfail", "None", "RuntimeError")   # 键位 = str() 化三元组
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and key not in rl._recent_failures:
+        time.sleep(0.02)
+    assert key in rl._recent_failures
+    mgr.enqueue_one(src.name)
+    mgr.wait_snapshot(
+        lambda s: all(tk["state"] == "failed" for tk in s["tasks"]),
+        timeout=5)
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        assert len(_read_entries(log)) == 1               # 节流窗内不追加
+        time.sleep(0.05)
+    # status 变了 → 新键,新落一行。
+    src2_exc = ValueError("different boom")
+    mgr2 = UpdateManager(
+        resolve_source=lambda n: (_BuildFailSource(exc=src2_exc)
+                                  if n == "bf2" else None),
+        lock_for=lambda n: threading.Lock(), concurrency=1)
+    mgr2.enqueue_one("bf2")
+    mgr2.wait_snapshot(
+        lambda s: all(tk["state"] == "failed" for tk in s["tasks"]),
+        timeout=5)
+    rows = _wait_rows(log, 2)
+    assert len(rows) == 2
+    assert rows[-1]["status"] == "ValueError"
+
+
+def test_rebuild_failed_append_blowup_fail_soft(tmp_path, monkeypatch, caplog):
+    """#1628 fail-soft 变异钉:append_rebuild_failed 本身炸也不穿出任务
+    收尾,任务照常 failed/rebuild,warning 一行(契约同 #910)。"""
+    import threading
+
+    import ipdb._rebuild_log as rl
+    from ipdb._tasks import UpdateManager
+
+    def _boom(_entry):
+        raise ImportError("no rebuild log")
+
+    monkeypatch.setattr(rl, "append_rebuild_failed", _boom)
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src = _BuildFailSource()
+    mgr = UpdateManager(
+        resolve_source=lambda n: src if n == src.name else None,
+        lock_for=lambda n: threading.Lock(), concurrency=1)
+    with caplog.at_level(logging.WARNING):
+        mgr.enqueue_one(src.name)
+        snap = mgr.wait_snapshot(
+            lambda s: all(tk["state"] in ("done", "failed", "cancelled")
+                          for tk in s["tasks"]), timeout=5)
+    (tk,) = snap["tasks"]
+    assert mgr.task_state(tk["id"]) == "failed"
+    assert mgr.task_failure_kind(tk["id"]) == "rebuild"
+    assert any("rebuild-log append failed" in r.message
+               for r in caplog.records)
+
+
+def test_legacy_event_rows_byte_identical(tmp_path, monkeypatch):
+    """#1628 字节级一致钉(哲学 7「变起来不塌」):既有 committed 与
+    download_failed 行在定值 entry 下逐字节等于改动前输出——event 键
+    仍在行尾、键序不变;rebuild_failed 行不在此契约内(新增行型)。"""
+    import ipdb._rebuild_log as rl
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    log = tmp_path / LOG_NAME
+    rl.append_committed({
+        "ts": 1750000000.0, "source": "rl", "store": "rl.txt.lmdb",
+        "run": 1.0, "family": 4, "epoch": 3, "records": 10, "keys": 10,
+        "elapsed_s": 1.25, "build_s": 1.0, "commit_s": 0.25,
+        "commit": "abc123"})
+    rl.append_download_failed({
+        "ts": 1750000001.0, "source": "s", "store": "x.lmdb",
+        "family": None, "host": "h.example", "status": 403,
+        "retries": None, "elapsed_s": 0.5})
+    assert log.read_text().splitlines() == [
+        '{"ts": 1750000000.0, "source": "rl", "store": "rl.txt.lmdb",'
+        ' "run": 1.0, "family": 4, "epoch": 3, "records": 10, "keys": 10,'
+        ' "elapsed_s": 1.25, "build_s": 1.0, "commit_s": 0.25,'
+        ' "commit": "abc123", "event": "committed"}',
+        '{"ts": 1750000001.0, "source": "s", "store": "x.lmdb",'
+        ' "family": null, "host": "h.example", "status": 403,'
+        ' "retries": null, "elapsed_s": 0.5, "event": "download_failed"}',
+    ]

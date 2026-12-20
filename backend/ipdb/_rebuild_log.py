@@ -23,6 +23,14 @@ last_partial_failure,#916 起逐家落卷,行带 "partial": true 与
 feed 失败整体 raise 时,#920 起任务级行之后同样逐家落单家行
 (真因清单 = 源侧 last_partial_failure;读端分全挂轮/部分成功轮
 靠同轮任务级行)。InterServer 403 案例是两类行的共同动机。
+#1628 起范围扩到第四类:建库/解析**终态失败**(rebuild 抛到任务面
+或子进程车道非零退出/读事故/停顿/spawn/管道/提交后 load 失败)落
+rebuild_failed 事件(挂点 _tasks._run_task 进程内车道 except 与
+_rebuild_via_subprocess 各失败终态;cancelled 不落行——用户动作,
+同下载车道口径),行带 status(异常类名)与 exit_code(子进程退出
+码,进程内为 null)——解析崩溃不再只活在容器日志(部署 recreate
+即失,#744 探索 52 F2)。既有 committed/download_failed 行的键序与
+字节输出不变(哲学 7「变起来不塌」)。
 
 字段(任务书 #898 最少集 + 提交点在手的证据面):ts(wall clock)、
 source(注册源名,如 tor_exits;直调 rebuild_lmdb 的脚本/测试没透传
@@ -84,6 +92,36 @@ def append_committed(entry: dict) -> bool:
         return False
 
 
+def _append_throttled_event(entry: dict, event: str) -> bool:
+    """#1628 从 append_download_failed 提纯的共用写面(节流 + event 标 +
+    append_committed + 记账/清扫;#910/#916 契约逐字保留,两事件型共用
+    节流键公式与 _recent_failures 表——键含 source,互不串)。"""
+    # #916:节流键 host 位可被 feed 占位——单家失败行不带 host/status
+    # (host/status 恒 null),带 feed(家名短标签,如 "china6.txt"/"v6"
+    # /云厂商名);任务级行照旧 host/status。同源同家 10 分钟一轮只落
+    # 一行;同轮两家各自成键、各落一行。
+    key = (str(entry.get("source")),
+           str(entry.get("host") or entry.get("feed")),
+           str(entry.get("status")))
+    with _throttle_lock:
+        last = _recent_failures.get(key)
+        if last is not None and time.monotonic() - last < _THROTTLE_S:
+            return False
+    entry["event"] = event
+    if not append_committed(entry):
+        return False
+    with _throttle_lock:
+        _recent_failures[key] = time.monotonic()
+        # 顺手清窗外旧键:源数 × 状态数有界,但仍不积累陈账(方向有钉:
+        # 修批 P2-1 用例回拨陈键验证新落行 + 陌生陈键被清)。
+        now = time.monotonic()
+        stale = [k for k, t in _recent_failures.items()
+                 if now - t >= _THROTTLE_S]
+        for k in stale:
+            del _recent_failures[k]
+    return True
+
+
 def append_download_failed(entry: dict) -> bool:
     """下载失败事件落卷(#910 任务级最终失败;#916 扩部分容忍源单家
     失败——entry 带 feed 字段、partial: true,见模块头范围口径)。
@@ -98,27 +136,16 @@ def append_download_failed(entry: dict) -> bool:
     重试落卷(证据永不灭失;宁可窗内多试写,不丢行)。检查与记账两段
     各自持锁,中间窗口并发同键可能双写一行——最坏多一行重复证据,
     不做写中占位(YAGNI,fsync 不持锁)。"""
-    # #916:节流键 host 位可被 feed 占位——单家失败行不带 host/status
-    # (host/status 恒 null),带 feed(家名短标签,如 "china6.txt"/"v6"
-    # /云厂商名);任务级行照旧 host/status。同源同家 10 分钟一轮只落
-    # 一行;同轮两家各自成键、各落一行。
-    key = (str(entry.get("source")),
-           str(entry.get("host") or entry.get("feed")),
-           str(entry.get("status")))
-    with _throttle_lock:
-        last = _recent_failures.get(key)
-        if last is not None and time.monotonic() - last < _THROTTLE_S:
-            return False
-    entry["event"] = "download_failed"
-    if not append_committed(entry):
-        return False
-    with _throttle_lock:
-        _recent_failures[key] = time.monotonic()
-        # 顺手清窗外旧键:源数 × 状态数有界,但仍不积累陈账(方向有钉:
-        # 修批 P2-1 用例回拨陈键验证新落行 + 陌生陈键被清)。
-        now = time.monotonic()
-        stale = [k for k, t in _recent_failures.items()
-                 if now - t >= _THROTTLE_S]
-        for k in stale:
-            del _recent_failures[k]
-    return True
+    return _append_throttled_event(entry, "download_failed")
+
+
+def append_rebuild_failed(entry: dict) -> bool:
+    """建库/解析终态失败事件落卷(#1628;挂点 _tasks 的进程内车道
+    except 与 _rebuild_via_subprocess 失败终态)。行型字段:既有
+    download_failed 族字段 + status(异常类名,子进程 rc!=0 路径为
+    null)+ exit_code(子进程退出码,进程内路径为 null)+ error_tail
+    (异常文本/stderr 尾摘,调用方先脱敏截 200)。节流键与
+    download_failed 同公式(source, host|feed, status)——建库失败行
+    host 恒 null,同源同 status 10 分钟一轮只落一行。契约与记账语义
+    同 append_download_failed(S-4 写成功后才记账)。"""
+    return _append_throttled_event(entry, "rebuild_failed")
