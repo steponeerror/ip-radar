@@ -10,16 +10,21 @@ which are live runtime lookups.
 A key counts as REFERENCED if any of the following hold (conservative — 宁少
 算, avoid false deletions):
 
-  1. the key string appears as a plain substring of any scanned source file.
-     Substring containment on the whole file text, deliberately NOT a
-     quoted-literal extraction: naive quote-pairing regexes mis-pair adjacent
-     empty strings (`${x ?? ""}` followed by t("key") on one line) and drop
-     real references — #1630 tripped this on OpsReportView.tsx
-     (t("ops.pkgs.unknownTitle") inside a template-literal className line).
+  1. the key string appears in any scanned source file followed by a
+     non-identifier character (right boundary — review-1647 P2.1: a bare
+     substring hit would let a short key like `admin.login` pass whenever a
+     longer key like `admin.loginBadCredentials` appears anywhere).
+     Whole-file text, deliberately NOT a quoted-literal extraction: naive
+     quote-pairing regexes mis-pair adjacent empty strings (`${x ?? ""}`
+     followed by t("key") on one line) and drop real references — #1630
+     tripped this on OpsReportView.tsx (t("ops.pkgs.unknownTitle") inside a
+     template-literal className line).
   2. the key starts with a dynamic prefix — a template literal like
      t(`ops.col.${k}`) yields prefix "ops.col.", or a string concatenation
      like t("sources.eval." + verdict) yields prefix "sources.eval.".
      Every key under a seen prefix is presumed used (variable-suffix lookups).
+     The template regex only accepts identifier-shaped prefixes
+     (review-1647 P2.2) — anything else is not a key path.
 
 Dynamic key families found during #1630 triage (covered automatically by rule
 2; listed as documentation with their build sites):
@@ -35,14 +40,19 @@ Dynamic key families found during #1630 triage (covered automatically by rule
     OpsNotifySection.tsx / OpsChannelForm.tsx / OpsLarkAppCard.tsx;
     settings.sub.* — SettingsPage.tsx; sources.{sub,cat,status}.* —
     SourcesPage.tsx / KeysSection.tsx.
-  Additionally ops.note.breaker.* is a词汇表 contract: its key set is pinned
+  Additionally ops.note.breaker.* is a 词汇表 contract: its key set is pinned
   to BREAKER_COUNTED_CODES ∪ {"ok"} by frontend/src/__tests__/ops_vocab.test.ts
   (T3 词表名单一致性, design §2.4) — do not delete without amending that test.
 
 Scanned roots: frontend/src (including tests — deleting a key a test asserts
 on would break the suite), frontend/index.html, backend/ipdb, backend/main.py,
 ops/src, ops/e2e, scripts/ — anything that might build or consume a key string
-(backend 下发 strings, ops scripts).
+(backend 下发 strings, ops scripts). The gate's own file is skipped
+(review-1647 P2.2): its docstring quotes dynamic prefixes like
+`verdict.${code}` for documentation, and those quotes would otherwise keep
+whole families alive after their real build sites are refactored away.
+Comment text in other scanned files is still counted (deliberately
+conservative; 宁少算).
 
 Exit codes: 0 = all keys referenced; 1 = dead keys found (listed on stdout).
 """
@@ -69,7 +79,16 @@ SKIP_PARTS = {"locales", "node_modules", ".venv", "__pycache__", "dist"}
 # BREAKER_COUNTED_CODES ∪ {"ok"} by frontend/src/__tests__/ops_vocab.test.ts
 # (T3 词表名单一致性, design §2.4); deleting them would require amending that
 # owner-approved contract, so they are exempted here (#1630, 宁少删).
-ALLOWLIST_PREFIXES = ("ops.note.breaker.",)
+# Exact key names, not a prefix (review-1647 P2.5): a prefix would let any
+# future ops.note.breaker.<anything> key skip the gate silently.
+ALLOWLIST_KEYS = frozenset(
+    {
+        "ops.note.breaker.channel_auth",
+        "ops.note.breaker.channel_missing",
+        "ops.note.breaker.ok",
+        "ops.note.breaker.quota",
+    }
+)
 TEXT_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".py", ".html", ".sh", ".json"}
 
 
@@ -93,7 +112,10 @@ def load_keys() -> set[str]:
 
 
 def scan_files():
+    self_path = Path(__file__).resolve()
     for root in SCAN_ROOTS:
+        if root.is_file() and root.resolve() == self_path:
+            continue
         if root.is_file():
             yield root
             continue
@@ -103,6 +125,8 @@ def scan_files():
             if p.suffix not in TEXT_SUFFIXES or not p.is_file():
                 continue
             if any(part in SKIP_PARTS for part in p.parts):
+                continue
+            if p.resolve() == self_path:
                 continue
             yield p
 
@@ -114,9 +138,14 @@ def collect_usage() -> tuple[str, set[str]]:
     for p in scan_files():
         text = p.read_text(encoding="utf-8", errors="replace")
         chunks.append(text)
-        for tl in re.findall(r"`([^`]*)`", text):
-            if "${" in tl:
-                prefixes.add(tl.split("${", 1)[0])
+        # template-literal prefixes: t(`a.b.${k}`) and t(`a.b${K}`) — only
+        # identifier-shaped paths count as key prefixes (review-1647 P2.2);
+        # a bare prefix (no trailing dot) is kept as-is: keys append directly
+        # onto it (OpsPage.tsx `ops.ledger.filter${Cap(f)}` → filterAll)
+        for m in re.finditer(
+            r"`([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\.?\$\{", text
+        ):
+            prefixes.add(m.group(1))
         # string-concatenation prefixes: "a.b." + variable
         for _q, pre in re.findall(r"(['\"])([\w./\-]+)\1\s*\+", text):
             if pre.endswith("."):
@@ -124,18 +153,25 @@ def collect_usage() -> tuple[str, set[str]]:
     return "\n".join(chunks), prefixes
 
 
-def main() -> int:
-    keys = load_keys()
-    blob, prefixes = collect_usage()
+def find_dead(keys: set[str], blob: str, prefixes: set[str]) -> list[str]:
     dead = []
     for k in sorted(keys):
-        if k in blob:
+        # right boundary (review-1647 P2.1): admin.login must not be saved by
+        # admin.loginBadCredentials appearing in the same file
+        if re.search(re.escape(k) + r"(?![A-Za-z0-9_])", blob):
             continue
         if any(k.startswith(p) for p in prefixes if p):
             continue
-        if any(k.startswith(p) for p in ALLOWLIST_PREFIXES):
+        if k in ALLOWLIST_KEYS:
             continue
         dead.append(k)
+    return dead
+
+
+def main() -> int:
+    keys = load_keys()
+    blob, prefixes = collect_usage()
+    dead = find_dead(keys, blob, prefixes)
     if dead:
         print(f"locale dead keys: {len(dead)}")
         for k in dead:
