@@ -294,6 +294,10 @@ class Source(SourceBase):
         gate.flush() 挂生成器 finally(#1670 CsvSource 同款)。采样调用方
         (T5)应包 quiet_harvest_logs() 静音摘要。"""
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
+        if not self._path.exists():
+            return   # rebuild 同款缺数据护栏(#1671 门实发:镜像缺 netapi /
+                     # offensive_agency 数据文件,rebuild 返 0 而裸 harvest
+                     # 会 FileNotFoundError;成员口径 = 「这次会入库的」)
         bad_ts_both: set = set()   # 采样面不报告;丢弃即静音
         bad_ts_one: set = set()
         seen: dict = {}

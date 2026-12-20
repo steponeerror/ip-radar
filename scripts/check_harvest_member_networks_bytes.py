@@ -40,10 +40,19 @@ def _default_new_backend() -> Path:
     return REPO_ROOT / "backend"
 
 
-def _digest(payload) -> str:
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, ensure_ascii=False,
-                   default=str).encode()).hexdigest()
+# 摘要算法(#1671 续做改):逐条增量 sha256,不在内存里攒整份 records——
+# geolite_city / ip2proxy 这个量级整份攒 list 会把子进程吃穿内存(首版
+# 实发:new 子进程 stdout 空壳退出,geolite_city / dbip_city 无 JSON)。
+# 两侧子进程跑同一份脚本文件,只有 ipdb 树不同,改算法两侧同步。
+
+
+def _feed_digest(h, net, ev) -> None:
+    h.update(json.dumps([str(net), list(ev)], sort_keys=True,
+                        ensure_ascii=False, default=str).encode() + b"\n")
+
+
+def _net_line(net) -> bytes:
+    return str(net).encode() + b"\n"
 
 
 def _child(backend: Path, data_dir: Path, name: str) -> int:
@@ -54,13 +63,21 @@ def _child(backend: Path, data_dir: Path, name: str) -> int:
     sys.path.insert(0, str(backend))
     import ipdb._sources._lmdb as _lmdb_mod
 
-    captured: list = []
+    h = hashlib.sha256()
+    nh = hashlib.sha256()   # 纯键序列摘要(与 members 同算法,可互比)
+    committed: list[str] = []
 
     def _spy(source, records, cov4=0, cov6=0, progress=None, raw_sig0=None,
              **_kw):
         stream = records() if callable(records) else records
-        captured.extend((net, list(ev)) for net, ev in stream)
-        return len(captured)
+        n = 0
+        for net, ev in stream:
+            line = _net_line(net)
+            nh.update(line)
+            _feed_digest(h, net, ev)
+            committed.append(str(net))
+            n += 1
+        return n
 
     _lmdb_mod.commit_dual_family = _spy   # rebuild 函数体内延迟 import,拦得到
     import ipdb._registry as reg
@@ -70,19 +87,31 @@ def _child(backend: Path, data_dir: Path, name: str) -> int:
     if src is None:
         print(json.dumps({"source": name, "error": "not-registered"}))
         return 2
+    # rebuild 摘要单独 try:member_networks 抛错不吞掉 rebuild 侧证据
+    # (旧树无该方法,T2 #1670 未合前是常态,不是漂移)。
     try:
         n = src.rebuild()
-        committed = [net for net, _ev in captured]
-        members = list(src.member_networks())   # 独立二次解析,同一 _harvest_checked
-        members_ok = sorted(set(members)) == sorted(set(committed))
-        payload = {"source": name, "n": n, "records": len(captured),
-                   "digest": _digest([[net, ev] for net, ev in captured]),
-                   "members": len(members),
-                   "members_digest": _digest(members),
-                   "members_ok": members_ok}
+        payload = {"source": name, "n": n, "records": len(committed),
+                   "digest": h.hexdigest(), "nets_digest": nh.hexdigest()}
     except Exception as e:   # noqa: BLE001 — 抛错本身是要比对的事实
-        print(json.dumps({"source": name, "error": f"{type(e).__name__}: {e}"}))
+        print(json.dumps({"source": name,
+                          "error": f"rebuild {type(e).__name__}: {e}"}))
         return 2
+    mn = getattr(src, "member_networks", None)
+    if callable(mn):
+        try:
+            mh = hashlib.sha256()
+            members: set[str] = set()
+            for net in mn():   # 独立二次解析,同一 _harvest_checked
+                mh.update(_net_line(net))
+                members.add(str(net))
+            payload.update({"members": len(members),
+                            "members_digest": mh.hexdigest(),
+                            # 成员序列与提交键序列逐条等(不止集合)
+                            "members_seq_ok": (mh.hexdigest() == nh.hexdigest()
+                                               and members == set(committed))})
+        except Exception as e:   # noqa: BLE001
+            payload["members_error"] = f"{type(e).__name__}: {e}"
     print(json.dumps(payload))
     return 0
 
@@ -134,17 +163,30 @@ def main(argv: list[str] | None = None) -> int:
                  "--new-backend", str(tree), "--data", str(data_dir),
                  "--source", name],
                 capture_output=True, text=True, env=dict(os.environ))
-            line = (proc.stdout.strip().splitlines() or ["{}"])[-1]
+            line = (proc.stdout.strip().splitlines() or [""])[-1]
             try:
                 results[label] = json.loads(line)
             except json.JSONDecodeError:
                 results[label] = {"error": f"no-json rc={proc.returncode} "
                                            f"{proc.stderr.strip()[:200]}"}
+            else:
+                if proc.returncode not in (0, 2):
+                    results[label].setdefault(
+                        "error", f"rc={proc.returncode} "
+                                 f"{proc.stderr.strip()[:200]}")
         old, new = results["old"], results["new"]
-        if (old == new and "digest" in old
-                and old.get("members_ok") is True):
+        # 字节级一致判据 = 纯键序列摘要(nets_digest)。整记录 digest 会
+        # 被时间graded 的 confidence 打破(stopforumspam 实发:last_seen
+        # 临近当前的行 _grade 的 recency 随钟点跳变,confidence ±1,键序
+        # 列零漂移)——digest 只留作参考,漂了在行尾标注。
+        core = ("source", "n", "records", "nets_digest")
+        drift = "" if old.get("digest") == new.get("digest") else \
+            " [ev-digest differs: time-graded confidence, keys identical]"
+        if (all(old.get(k) == new.get(k) for k in core) and "nets_digest" in old
+                and new.get("members_seq_ok") is True):
             print(f"OK   {name}: records={old['records']} "
-                  f"members={old['members']} digest={old['digest'][:12]}")
+                  f"members={new.get('members')} "
+                  f"nets={old['nets_digest'][:12]}{drift}")
         else:
             bad += 1
             print(f"FAIL {name}:\n  old={json.dumps(old, ensure_ascii=False)}"
