@@ -4,15 +4,17 @@
 三面软件依赖清单,全部 stdlib,零新依赖:
 - frontend:frontend/package-lock.json 的 license 字段(lockfileVersion 3)
 - ops:ops/package-lock.json 同上
-- backend:当前解释器的 importlib.metadata(须装了 backend/requirements-dev.txt
-  的环境,本地 = backend/.venv,CI = repo_gates job 的 pip install)
+- backend:backend/constraints.txt 的 71 个精确钉版,逐个从当前环境
+  importlib.metadata 取(缺包即红)。不枚举全环境:本地 venv 与 CI 的非钉版
+  杂包不同(首跑实测本地 102 vs CI 91,逐字节比对必红),钉版集才是跨环境
+  确定的口径;未钉的传递依赖不进清单是已知已知欠账(宁少算,勿多算)。
+  venv 残留工具包(decompyle3/xdis 等,#1623)不在钉版集,天然不入清单。
 
 确定性:输出不含时间戳,按 (name, version) 排序;同数据重跑逐字节一致
 (项目哲学 6「一切声明可证伪」→ scripts/check_third_party_notices.py 闸)。
 
-排除表(#1623 待裁):backend/.venv 里有 4 个不在 requirements 的 GPL/LGPL
-残留包(decompyle3/xdis/spark-parser/pytricia,曾核实 backend/scripts/ops 零
-import、不进生产镜像),枚举时剔除,否则本地生成件与 CI 比对必不一致。
+确定性的口径来自 constraints 钉版集;venv 里不在钉版的残留工具包
+(decompyle3/xdis/spark-parser/pytricia,#1623 待裁)天然不入清单。
 
 用法:
   python scripts/generate_third_party_notices.py            # 写 doc/THIRD-PARTY-NOTICES.md
@@ -30,8 +32,43 @@ from typing import Iterable
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = REPO_ROOT / "doc" / "THIRD-PARTY-NOTICES.md"
 
-# 见模块 docstring:#1623 待裁的 venv 残留包,不属生产依赖,不进清单。
-BACKEND_EXCLUDED = {"decompyle3", "xdis", "spark-parser", "pytricia"}
+# backend 面只取 constraints.txt 的精确钉版(见模块 docstring:全环境枚举
+# 本地/CI 杂包集不同,首跑实测 102 vs 91,逐字节必红;#1623 残留包不在钉版集,
+# 天然排除)。
+def _backend_constraints() -> list[str]:
+    pins: list[str] = []
+    for line in (REPO_ROOT / "backend" / "constraints.txt").read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line or line.startswith(("-", ".")):
+            continue
+        if "==" not in line:
+            sys.exit(f"backend/constraints.txt 含非精确钉版行,拒绝生成:{line}")
+        pins.append(line)
+    return pins
+
+
+def _backend_packages() -> list[tuple[str, str, str]]:
+    by_name = {d.metadata["Name"].lower(): (d.metadata["Name"], d) for d in importlib_metadata.distributions()}
+    rows: list[tuple[str, str, str]] = []
+    unknown: list[str] = []
+    for pin in _backend_constraints():
+        name, pinned = pin.split("==", 1)
+        hit = by_name.get(name.lower())
+        if hit is None:
+            sys.exit(f"constraints 钉版 {pin} 不在当前环境,拒绝生成(请用装齐 backend 依赖的解释器跑)")
+        dist = hit[1]
+        if dist.version != pinned:
+            sys.exit(f"constraints 钉版 {pin} 与环境实际版本 {dist.version} 不一致,拒绝生成")
+        license_ = _python_license(dist)
+        if license_ == "UNKNOWN":
+            unknown.append(f"{name}=={dist.version}")
+        rows.append((name, dist.version, license_))
+    if unknown:
+        sys.exit(
+            "backend 钉版依赖有未声明许可的发行版,拒绝生成(无证据即无话):\n  "
+            + "\n  ".join(sorted(unknown))
+        )
+    return sorted(rows, key=lambda r: (r[0].lower(), r[1]))
 
 
 def _lock_packages(lock_path: Path) -> list[tuple[str, str, str]]:
@@ -77,25 +114,6 @@ def _python_license(dist: importlib_metadata.Distribution) -> str:
     return "UNKNOWN"
 
 
-def _backend_packages() -> list[tuple[str, str, str]]:
-    rows: list[tuple[str, str, str]] = []
-    unknown: list[str] = []
-    for dist in importlib_metadata.distributions():
-        name = dist.metadata["Name"] or "?"
-        if name.lower() in BACKEND_EXCLUDED:
-            continue
-        license_ = _python_license(dist)
-        if license_ == "UNKNOWN":
-            unknown.append(f"{name}=={dist.version}")
-        rows.append((name, version := dist.version, license_))
-    if unknown:
-        sys.exit(
-            "backend 依赖有未声明许可的发行版,拒绝生成(无证据即无话):\n  "
-            + "\n  ".join(sorted(unknown))
-        )
-    return sorted(rows, key=lambda r: (r[0].lower(), r[1]))
-
-
 def _face_table(title: str, source_note: str, rows: Iterable[tuple[str, str, str]]) -> str:
     lines = [
         f"## {title}",
@@ -122,8 +140,9 @@ def build_notices() -> str:
 requirements 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
 重新生成的结果逐字节比对)。三面合计 {len(fe)} + {len(ops)} + {len(be)} 个第三方包,
 经盘点(#744 探索 46,2026-12-20)全部为宽松许可,无 GPL/AGPL/LGPL/SSPL/商用限制条款;
-义务以保留声明与 NOTICE 为主。backend 面排除 {len(BACKEND_EXCLUDED)} 个不在
-requirements 的 venv 残留工具包(待 #1623 裁决)。本项目自身为 AGPL-3.0(见 LICENSE)。
+义务以保留声明与 NOTICE 为主。backend 面只列 constraints.txt 钉版(未钉的传递依赖
+不进清单,是已知欠账;venv 残留工具包待 #1623 裁决,不在钉版集天然排除)。本项目
+自身为 AGPL-3.0(见 LICENSE)。
 
 """
     parts = [header]
@@ -137,7 +156,7 @@ requirements 的 venv 残留工具包(待 #1623 裁决)。本项目自身为 AGP
         ops))
     parts.append(_face_table(
         "backend(Python 依赖)",
-        "安装环境的 `importlib.metadata`(本地 = backend/.venv;CI = requirements-dev 安装,版本由 constraints.txt 锁定)",
+        "安装环境的 `importlib.metadata`,取 backend/constraints.txt 精确钉版(跨环境确定;未钉传递依赖不列)",
         be))
     return "\n".join(parts)
 
