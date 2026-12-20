@@ -842,17 +842,19 @@ def _mask_login_id(username: str) -> str:
     """账号标识脱敏(评审 r2 P1-2 二次回修):username 是匿名端点上的
     攻击者可控输入,先过整条安全闸——含不可打印字符(控制字符/日志注入)
     或超 _LOGIN_ID_MAX_CHARS 的直接记 "<malformed>",原文一字不进日志;
-    过闸后只保留 [A-Za-z0-9._-@] 与其余可打印字符,其余替换成 "?";
-    再按 localpart 规则脱敏(长度 >2 留前 2 字符 + "***",≤2 整段打码,
-    不半泄露);域保留(运维能分辨撞的是哪个账号面)但同样过滤;最后
-    整条截到 _LOGIN_ID_MAX_CHARS 加 "…" 兜底。"""
+    过闸后只保留 [A-Za-z0-9._-@],允许集外字符(含空格/引号/分号等
+    可打印字符——否则 `x@a reason=rate_limited` 能伪造审计行字段,
+    评审 r3 P2-1)一律替换成 "?";再按 localpart 规则脱敏(长度 >2
+    留前 2 字符 + "***",≤2 整段打码,不半泄露);域保留(运维能分辨
+    撞的是哪个账号面)但同样过滤;最后整条截到 _LOGIN_ID_MAX_CHARS
+    加 "…" 兜底。"""
     if len(username) > _LOGIN_ID_MAX_CHARS or \
             any(not ch.isprintable() for ch in username):
         return "<malformed>"
 
     def _clean(s: str) -> str:
         return "".join(
-            ch if ch in _LOGIN_ID_ALLOWED or ch.isprintable() else "?"
+            ch if ch in _LOGIN_ID_ALLOWED else "?"
             for ch in s)
 
     if "@" in username:

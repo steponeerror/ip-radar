@@ -204,11 +204,19 @@ def test_mask_short_localpart_fully_masked():
     assert main._mask_login_id("short") == "sh***"        # 无 @、长度 >2 留前缀
     assert main._mask_login_id("\x01bc@x.com") == "<malformed>"  # 控制字符
     assert main._mask_login_id("longerid") == "lo***"
-    # 允许集外的可打印字符保留(仍是单行可打印面),不可打印才换 "?"
-    assert main._mask_login_id("ab c@d e") == "ab***@d e"
+    # 允许集外字符(含空格等可打印字符)一律换 "?",防 reason= 字段伪造
+    # (评审 r3 P2-1)
+    assert main._mask_login_id("ab c@d e") == "ab***@d?e"
     assert main._mask_login_id("a\tb@d\te") == "<malformed>"  # 制表符
-    assert main._mask_login_id("ab/../../etc") == "ab***"  # 路径字符可打印保留
+    assert main._mask_login_id("ab/../../etc") == "ab***"  # 路径字符换 ?
     assert main._mask_login_id("a" * 65) == "<malformed>"  # 超长(>64)
+
+
+def test_mask_no_reason_forgery(auth_client):
+    """评审 r3 P2-1:含空格与 reason= 的 username,输出不得带 ` reason=`
+    伪造段(允许集外字符已全换 ?)。"""
+    masked = main._mask_login_id("x@a reason=rate_limited")
+    assert "reason=" not in masked and " " not in masked
 
 
 def test_mask_multibyte_and_injection_single_line(auth_client, caplog):
