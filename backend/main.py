@@ -491,8 +491,12 @@ def _catchup_footprint(source) -> int:
 
 
 def _startup_warm():
-    """Warm path: load all sources from disk immediately, then refresh any stale
-    ones in the background (non-blocking — the whole point of the warm branch)."""
+    """Warm path body (#1618): load all sources from disk, then refresh any
+    stale ones (enqueue_stale stays AFTER load and the scans, same thread,
+    sequential — 不新写并发). Since #1618 this runs on the warm-start
+    background thread, not the lifespan thread; until load_db() flips
+    db_loaded() True the cold gate holds queries with a warming 503 (same
+    blocking semantics as the cold branch)."""
     from ipdb._registry import keys_rebuild_reason, sources_needing_rebuild
     load_db()
     _ensure_valve_sampler()
@@ -516,6 +520,21 @@ def _startup_warm():
         manager.enqueue_stale(merge)
 
 
+def _warm_start_background():
+    """#1618: run the warm body off the lifespan thread so uvicorn starts
+    listening before load_db finishes (measured ~1.3s saved locally; larger
+    on the production cold-disk host). Failure handling mirrors
+    _cold_start_background: log, keep serving — the gate holds (warming
+    503 / WarmupBanner) since zero sources got loaded. Deviation note:
+    previously a raise here aborted process startup entirely; now startup
+    completes and the failure surfaces as a held gate + ERROR log."""
+    try:
+        _startup_warm()
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "warm-start background thread failed")
+
+
 def _startup():
     _ipdb_update.reconcile_on_startup()  # F2:启动对账上次更新结果
     if _is_cold_start():
@@ -523,7 +542,8 @@ def _startup():
         threading.Thread(daemon=True, target=_cold_start_background,
                          name="cold-start").start()
     else:
-        _startup_warm()
+        threading.Thread(daemon=True, target=_warm_start_background,
+                         name="warm-start").start()
 
 
 def _warn_unknown_private_sources() -> None:

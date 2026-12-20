@@ -49,17 +49,104 @@ def test_startup_cold_branch_opens_window_and_starts_thread():
 
 def test_startup_warm_branch_calls_startup_warm():
     import math
+    import threading
     import main
     saved_deadline = main._cold_gate.deadline
     main._cold_gate.deadline = math.inf
+    called = threading.Event()
+
+    def _warm_recorder():
+        called.set()
     try:
         with patch.object(main, "_is_cold_start", return_value=False), \
-             patch.object(main, "_startup_warm") as warm, \
+             patch.object(main, "_startup_warm", _warm_recorder), \
              patch.object(main, "_cold_start_background") as cold_bg:
             main._startup()
-        warm.assert_called_once()
+        # #1618: warm body now runs on a background thread — wait for it
+        # instead of asserting synchronously after _startup() returns.
+        assert called.wait(timeout=10), "warm-start background thread never ran"
         cold_bg.assert_not_called()   # warm branch must not spawn a background build
         assert main._cold_gate.deadline == math.inf  # warm branch never arms the window
+    finally:
+        main._cold_gate.deadline = saved_deadline
+
+
+def test_startup_warm_branch_does_not_block_startup(tmp_path):
+    """#1618: the warm branch's load must run on a background thread —
+    _startup() (and therefore the ASGI lifespan) must return while the load
+    is still in flight. Gate semantics unchanged: until db_loaded() flips
+    True, queries take the warming 503 (same挡法 as the cold branch).
+    Warm branch forced via the PUBLIC seam ipdb._registry.enabled_sources
+    (fake source with an existing _path → _is_cold_start False); zero
+    private-name patches (patch-baseline gate is decrease-only, #557)."""
+    import math
+    import threading
+    from types import SimpleNamespace
+    import main
+    saved_deadline = main._cold_gate.deadline
+    main._cold_gate.deadline = math.inf
+    marker = tmp_path / "warm.marker"
+    marker.write_text("")
+    fake = SimpleNamespace(name="fake_src", _path=str(marker))
+    release = threading.Event()
+    entered = threading.Event()
+
+    def _blocking_load_db():
+        release.wait(timeout=10)   # blocks until the main thread releases
+        entered.set()
+
+    done = threading.Event()
+
+    def _enqueue_stub(merge):
+        done.set()   # whole warm body finished (stays inside patched scope)
+    try:
+        with patch("ipdb._registry.enabled_sources", return_value=[fake]), \
+             patch("main.load_db", _blocking_load_db), \
+             patch("main.stale_source_names", return_value=["src_a"]), \
+             patch("ipdb._registry.sources_needing_rebuild", return_value=[]), \
+             patch.object(main.manager, "enqueue_stale",
+                          side_effect=_enqueue_stub) as enqueue:
+            main._startup()   # must NOT wait for the warm body
+            assert not entered.is_set(), (
+                "_startup() blocked on the warm body (synchronous load)")
+            enqueue.assert_not_called()   # enqueue stays after load (顺序不变)
+            release.set()   # inside patched scope: thread resumes with stubs
+            assert entered.wait(timeout=5)
+            assert done.wait(timeout=5)   # body finished before patches exit
+    finally:
+        main._cold_gate.deadline = saved_deadline
+
+
+def test_startup_warm_background_failure_logged_not_raised(caplog, tmp_path):
+    """#1618: a crash in the background warm body must not kill the server
+    nor leak a bare traceback — it logs like _cold_start_background does;
+    the gate keeps holding (warming 503) since nothing got loaded. Failure
+    injected through the PUBLIC seam main.load_db (patch-baseline #557)."""
+    import logging
+    import math
+    import time
+    from types import SimpleNamespace
+    import main
+    saved_deadline = main._cold_gate.deadline
+    main._cold_gate.deadline = math.inf
+    marker = tmp_path / "warm.marker"
+    marker.write_text("")
+    fake = SimpleNamespace(name="fake_src", _path=str(marker))
+
+    def _exploding_load_db():
+        raise RuntimeError("warm load exploded")
+    try:
+        with patch("ipdb._registry.enabled_sources", return_value=[fake]), \
+             patch("main.load_db", _exploding_load_db):
+            with caplog.at_level(logging.ERROR):
+                main._startup()
+                deadline = time.time() + 5
+                while time.time() < deadline and not any(
+                        "warm-start background thread failed" in r.message
+                        for r in caplog.records):
+                    time.sleep(0.05)   # exception surfaces asynchronously
+            assert any("warm-start background thread failed" in r.message
+                       for r in caplog.records), "failure not logged"
     finally:
         main._cold_gate.deadline = saved_deadline
 
