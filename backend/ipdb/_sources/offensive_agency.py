@@ -93,9 +93,11 @@ AGENT_NAMES: dict[str, str] = {
     "decepticon": "Decepticon",
     "deepaudit": "DeepAudit",
     "hermes-agent": "Hermes Agent",
+    "heimdall": "Heimdall",            # #1565:2026-12-20 生产日志新 slug(显示名 2026-12-20 对上游 hosts.ndjson 核实一致;表值优先,入表即覆盖上游 name)
     "hexstrike": "HexStrike AI",
     "luan1aoagent": "LuaN1aoAgent",
     "muteki": "Muteki",
+    "neurosploit": "NeuroSploit",      # #1565:2026-12-20 生产日志新 slug(同上,已核实)
     "nyxstrike": "NyxStrike",
     "pentagi": "PentAGI",
     "pentestswarm": "Pentest-Swarm-AI",

@@ -1183,7 +1183,7 @@ def test_cancel_marks_round_aborted_and_next_engine_does_not_resume(
     monkeypatch.setattr(rounds, "new_round_id", lambda _rt, _now=None: next(rids))
     rid0 = "2026-11-29-1200-health"
     cins = "https://cinsscore.com/list/ci-badguys.txt"
-    bdef = "https://www.binarydefense.com/banlist.txt"
+    bdef = "https://binarydefense.com/banlist.txt"
     d = ops_env / "ops" / "rounds" / rid0
     d.mkdir(parents=True)
     (d / "01-probe-summary.json").write_text(json.dumps({
