@@ -21,7 +21,8 @@ stix2>=3.0.1
 httpx==0.28.1              # GitHub Releases 版本查询(更新通知,L1)
 # Three-tier auth: admin login (fastapi-users) + API keys (PyJWT)
 fastapi-users==15.0.5               # admin accounts + session tokens (auth tier 2)
-fastapi-users-db-sqlalchemy==7.0.0  # fastapi-users SQLAlchemy adapter (User/AccessToken)
+fastapi-users-db-sqlalchemy==7.0.0  # fastapi-users SQLAlchemy adapter (User/AccessToken); its
+                                    # `sqlalchemy[asyncio]<2.1.0` cap keeps SQLAlchemy on 2.0.x (#1583)
 aiosqlite==0.20.0                   # async sqlite driver for auth.db
 pyjwt==2.15.1                       # API key sign/verify (auth tier 3); 2.15.0→2.15.1 补丁级(#1583)
 slowapi==0.1.10                     # auth endpoint rate limiting (0.1.10: 1.0.1 not on PyPI)
