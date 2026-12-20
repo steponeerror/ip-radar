@@ -165,7 +165,10 @@ def test_parser_face_switch_resolution(monkeypatch, tmp_path):
 
 def test_empty_member_networks_parser_face_empty(tmp_path):
     """member_networks 缺省空生成器(T3/T4 未接线)→ 解析器面空集:
-    显式开新面时得空样本不炸(缺原始件是 OSError,由消费方处置)。"""
+    显式开新面时得空样本不炸。原始件缺失(review-1715 P2-b)与旧面
+    缺件同口径:member_probe_ips 仍抛 OSError(契约),sample_source_ips
+    / _with_stats 新面分支接住 → 空 + NO-MEMBERS 同款 fail-closed,
+    stats 计 face_error 留痕不静默;工件带 face 标记(P2-d)。"""
     class _Bare:
         name = "bare"
         _path = None
@@ -174,6 +177,42 @@ def test_empty_member_networks_parser_face_empty(tmp_path):
             yield from ()      # SourceBase 缺省空生成器(T3/T4 未接线)
     assert member_probe_ips(_Bare()) == []
     assert sample_source_ips(_Bare(), n=10, parser_face=True) == []
+
+    class _Missing:
+        name = "missingraw"
+        _path = tmp_path / "nope.txt"
+
+        def member_networks(self):
+            raise OSError(f"[Errno 2] {self._path} missing")
+    with pytest.raises(OSError):
+        member_probe_ips(_Missing())              # 契约:探测口仍抛
+    assert sample_source_ips(_Missing(), n=10, parser_face=True) == []
+    from ipdb._eval.corpus import sample_source_ips_with_stats
+    ips, stats = sample_source_ips_with_stats(_Missing(), n=10,
+                                              parser_face=True)
+    assert ips == []
+    assert stats["face_error"] == 1
+    assert stats["face"] == "parser"
+    ips2, stats2 = sample_source_ips_with_stats(_Bare(), n=10,
+                                                parser_face=True)
+    assert ips2 == [] and stats2["face_error"] == 0
+    # 旧面工件标 regex 面且不记 face_error
+    _, stats3 = sample_source_ips_with_stats(_Missing(), n=10,
+                                             parser_face=False)
+    assert stats3["face"] == "regex" and stats3["face_error"] == 0
+
+
+def test_member_probe_ips_family_filter():
+    """family 参数(review-1715 P2-c):缺省只取 v4(与旧面同口径,
+    T6 对照同口径比较);"6" 只取 v6;"any" 两族都取。"""
+    class _S:
+        name = "fam"
+        def member_networks(self):
+            yield "10.0.0.0/24"
+            yield "2001:db8::/32"
+    assert member_probe_ips(_S()) == ["10.0.0.0"]
+    assert member_probe_ips(_S(), family="6") == ["2001:db8::"]
+    assert member_probe_ips(_S(), family="any") == ["10.0.0.0", "2001:db8::"]
 
 
 def test_sampling_compare_source_rows(tmp_path):
@@ -199,14 +238,24 @@ def test_sampling_compare_source_rows(tmp_path):
         "ip,note\n1.2.3.4,seen near 9.9.9.9\n5.6.7.8,x\n")
     row = sc.compare_source(_Shim(d))
     assert row["family"] == "csv-row"
-    assert row["regex"] == 3                       # 1.2.3.4 / 9.9.9.9 / 5.6.7.8
+    # 正则面 = 现行旧面全量读法(review-1715 P2-e):CSV 列面只取指示
+    # 符列 ip,备注列的 9.9.9.9 不进正则面(旧手拼全文正则会算踩空)。
+    assert row["regex"] == 2                       # 1.2.3.4 / 5.6.7.8
     assert row["parser"] == 2
-    assert row["missing"] == 1                     # 9.9.9.9 只在备注列 = 踩空
-    # harvest 家族假源:member_networks 空生成器(T3 未合)→ 待T3 行
-    harvest = _FakeNetSource("harvestish", d / "shim.csv", [])
-    row3 = sc.compare_source(harvest)
+    assert row["missing"] == 0
+    # harvest 家族假源(Source 直系,T3 未合)→ 待T3 行;member_networks
+    # 空生成器的非基类家族假源(review-1715 P2-e:自写 rebuild 家族)
+    # → 待T4 行。
+    from ipdb._source_base import Source as HarvestBase
+
+    class _HarvestShim(HarvestBase):
+        name = "harvestish"
+    row3 = sc.compare_source(_HarvestShim(tmp_path))
     assert row3["family"] == "harvest" and row3["status"] == "待T3"
     assert row3["missing"] is None
+    row4 = sc.compare_source(_FakeNetSource("rebuildish", d / "shim.csv", []))
+    assert row4["family"] == "rebuild" and row4["status"] == "待T4"
+    assert row4["missing"] is None
 
 
 def test_env_parser_face_sample_matches(monkeypatch, tmp_path):

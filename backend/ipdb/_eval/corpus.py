@@ -332,18 +332,28 @@ def parser_face_enabled(explicit: bool | None = None) -> bool:
     return os.environ.get(PARSER_FACE_ENV, "").strip().lower() in ("1", "true")
 
 
-def member_probe_ips(source) -> list[str]:
+def member_probe_ips(source, family: str = "4") -> list[str]:
     """解析器面探测地址列表(#1673,design-1506 §5.2):逐个消费
     source.member_networks(),每网段取一个探测地址 —— /32(及 /128)
     网络地址即自身,其余取网络地址(确定性,不做随机主机地址,采样
     可复算)。去重保序(member_networks 契约产出可含重复,review-1708
     P2-8)。member_networks 缺省空生成器:harvest 源待 T3(#1671)、
     自写 rebuild 源待 T4(#1672),本票在那些源上得空面。原始件缺失按
-    member_networks 契约抛 OSError,调用方自行处置。
+    member_networks 契约抛 OSError,调用方自行处置(sample_source_ips
+    新面分支接住转空,其余调用方自行 fail-closed)。
+    family(review-1715 P2-c):缺省 "4" 只取 v4 探测地址 —— 与旧面
+    同口径(旧面正则只匹配点分 v4),保证 T6 翻缺省前后的对照是同
+    口径比较;"6" 只取 v6;"any" 两族都取。T6 前若要 v6 进采样面,
+    先过所有者裁决(PR 正文待人裁项)。
     """
     out: list[str] = []
     for cidr in source.member_networks():
-        out.append(str(ipaddress.ip_network(cidr).network_address))
+        addr = ipaddress.ip_network(cidr).network_address
+        if family == "4" and addr.version != 4:
+            continue
+        if family == "6" and addr.version != 6:
+            continue
+        out.append(str(addr))
     return list(dict.fromkeys(out))
 
 
@@ -409,7 +419,21 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
         rng = random.Random(run_seed)   # run 级 seed 优先于外部 rng(S36 反定向策展)
     rng = rng or random.Random()
     if parser_face_enabled(parser_face):
-        ips = member_probe_ips(source)
+        try:
+            ips = member_probe_ips(source)
+        except OSError:
+            # 新面缺原始件 / 目录源(review-1715 P2-b):与旧面缺件同
+            # 口径 fail-closed —— 返回空,调用方(satinel/哨兵月轮)按
+            # 现行 NO-MEMBERS 具名路径处理,不让 --sentinel 直接崩;
+            # stats 计 face_error 留痕,不静默。
+            if stats is not None:
+                stats["face_error"] += 1
+            return []
+        if stats is not None:
+            # 能给的计数(review-1715 P2-d):过闸后的成员探测地址数。
+            # 跳过六键在解析器面下结构性恒 0 —— 计数点都在旧面的正则
+            # /CSV token 循环里,新面旁路整段读法,不是丢了计数。
+            stats["members_after_gate"] = len(ips)
         rng.shuffle(ips)
         return ips[:n]
     tokens: list[str] = []
@@ -439,7 +463,7 @@ def sample_source_ips_with_stats(source, n: int,
                                  rng: random.Random | None = None,
                                  run_seed: int | None = None,
                                  parser_face: bool | None = None,
-                                 ) -> tuple[list[str], dict[str, int]]:
+                                 ) -> tuple[list[str], dict[str, object]]:
     """sample_source_ips + 采样跳过统计(#747:二进制文件/非法 token 的
     跳过写进该源样本工件,宁少算 + 一切声明可证伪;#754 增 .gz 流式解压
     计数 gz_files_read / gz_truncated_files;解压失败单列
@@ -447,10 +471,19 @@ def sample_source_ips_with_stats(source, n: int,
     #1509 评审 F8,非 IPv4 形单元格/声明外的网段 token 计数不再静默)。
     stats 六键恒在,无跳过时值 0(工件 schema 稳定);excluded_rows /
     exclude_rows_column_missing / exclude_rows_bypassed_fallback 三键
-    (#1536)只在声明了 exclude_rows 且相应情形发生时出现(评审 P2-4)。"""
+    (#1536)只在声明了 exclude_rows 且相应情形发生时出现(评审 P2-4)。
+    #1673 回修(review-1715 P2-d):增 face(regex|parser,面标记)、
+    face_error(解析器面缺原始件/目录源 OSError 计数)、
+    members_after_gate(解析器面过闸成员探测地址数);解析器面下旧
+    六键结构性恒 0(计数点在旧面 token 循环,新面旁路整段读法)。"""
+    # face(review-1715 P2-d):工件面标记 —— 读工件的人分得出样本来自
+    # 哪个面;解析器面下跳过计数结构性恒 0(计数点在旧面 token 循环),
+    # 能给的成员计数走 members_after_gate,缺件走 face_error。
+    face = "parser" if parser_face_enabled(parser_face) else "regex"
     stats = {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
              "gz_files_read": 0, "gz_truncated_files": 0,
-             "gz_failed_decompress_files": 0, "non_ipv4_tokens": 0}
+             "gz_failed_decompress_files": 0, "non_ipv4_tokens": 0,
+             "face_error": 0, "members_after_gate": 0, "face": face}
     ips = sample_source_ips(source, n, rng, run_seed, stats,
                             parser_face=parser_face)
     return ips, stats

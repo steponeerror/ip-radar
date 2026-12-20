@@ -10,7 +10,8 @@ corpus._fulltext_source_ips,本模块删拷贝);开关开(参数或
 PARSER_FACE_ENV,corpus.parser_face_enabled)时改调
 member_networks()(corpus.member_probe_ips,每网段一个探测地址、去重、
 排序)—— 与切了新面的 sample_source_ips 同源一致(design §9 键集
-守卫用例)。
+守卫用例)。member_probe_ips 缺省只取 v4 探测地址(review-1715
+P2-c:与旧面同口径,T6 对照同口径比较)。
 """
 from __future__ import annotations
 
