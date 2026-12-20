@@ -8,7 +8,7 @@ requirements 闭包的子集,孤儿钉 = 0,2026-12-21;未钉传递依赖不进�
 口径不对称是有意的——backend 清单只覆盖钉版集)。经盘点
 (#744 探索 46,2026-12-20)无
 GPL/AGPL/LGPL/SSPL/商用限制条款——该声明只覆盖本清单;清单之外 backend venv 里的
-4 个 GPL/LGPL 残留包(decompyle3/xdis/spark-parser/pytricia,#1623 待裁)不在清单,
+4 个 GPL/LGPL 残留包(decompyle3/xdis/spark-parser/pytricia)已于 #1623 从 backend/.venv 卸载,不在清单,
 也不在此声明范围内。弱 copyleft 仅 MPL-2.0(lightningcss / certifi / orjson,文件级,
 本项目未改其源码,义务为保留声明与源码可得);其余为宽松许可,义务以保留声明与
 NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保留名
