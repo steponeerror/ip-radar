@@ -71,7 +71,7 @@ def test_v6_excluded(tmp_path: Path) -> None:
     assert proc.returncode == 0
     assert "合计:1 / 2" in proc.stdout
     assert "IPv6 不计" in proc.stdout
-    assert "IPv6" in proc.stdout and "1" in proc.stdout
+    assert "另 1 条 IPv6 不计" in proc.stdout  # #1534 评审 P2-1:钉住 v6 计数,不再恒真
 
 
 def test_csv_second_column(tmp_path: Path) -> None:
@@ -93,3 +93,30 @@ def test_missing_edges_fails_loud(tmp_path: Path) -> None:
     proc = run(cand, tmp_path / "not-there.csv")
     assert proc.returncode != 0
     assert "没量到" in proc.stdout
+
+
+def test_csv_without_ip_column_fails_loud(tmp_path: Path) -> None:
+    """表头无 ip 列的 CSV = 没解析出地址,打「没量到」非零退出(#1534 评审 P1-1)。"""
+    cand = write(tmp_path, "cand.csv", "weight,addr\n1,not-an-ip\n2,neither\n")
+    proc = run(cand, make_edges(tmp_path))
+    assert proc.returncode != 0
+    assert "没量到" in proc.stdout
+    assert "跳过" in proc.stdout
+
+
+def test_missing_candidate_fails_loud(tmp_path: Path) -> None:
+    """候选文件不存在 = OSError 包一层,打「没量到」非零退出,不抛 traceback(#1534 评审 P1-1)。"""
+    proc = run(tmp_path / "no-such-file.txt", make_edges(tmp_path))
+    assert proc.returncode != 0
+    assert "没量到" in proc.stdout
+    assert "Traceback" not in proc.stderr
+
+
+def test_cidr_lines_counted_as_skipped(tmp_path: Path) -> None:
+    """CIDR 行不展开,计入跳过并点名条数(#1534 评审 P1-1;Phase 2 Plain IP/CIDR list 口径)。"""
+    cand = write(tmp_path, "cand.txt", "10.1.1.5\n1.2.3.0/24\nnot-an-ip\n")
+    proc = run(cand, make_edges(tmp_path))
+    assert proc.returncode == 0, proc.stderr
+    assert "合计:1 / 1" in proc.stdout
+    assert "跳过 2 行" in proc.stdout
+    assert "CIDR 行 1 条未展开" in proc.stdout
