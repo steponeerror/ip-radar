@@ -94,6 +94,101 @@ def test_after_round_echo_rows_not_fed(ops_env, delivered):
     assert delivered == []
 
 
+def test_after_round_in_flight_rows_keep_pending_without_push(
+        ops_env, delivered):
+    """#1604 ①:VERIFY 压掉的 in_flight 行按 created 喂——首见建挂起键、
+    观察期内永不推、缺席轮不再被恢复分支静默删。"""
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health", deliver=delivered)   # 首见挂起
+    # 第二轮:清单空(同签被压进抑制工件)——旧行为会把挂起键静默删掉
+    _write_manifest("r2", [], suppressed=1)
+    _write_suppressed("r2", [_sup_row("uribl", "in_flight")])
+    assert _ops_notify.after_round("r2", "health", deliver=delivered) == []
+    assert _alerts.list_ops_keys(
+        _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
+    # 第三轮:还是只有抑制行 —— 观察期内按 created 喂,继续不推
+    _write_manifest("r3", [], suppressed=1)
+    _write_suppressed("r3", [_sup_row("uribl", "in_flight")])
+    assert _ops_notify.after_round("r3", "health", deliver=delivered) == []
+    assert delivered == []   # 全程零推(created 不在要裁类 push_on 里)
+    assert _alerts.list_ops_keys(
+        _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
+
+
+def test_after_round_echo_round_zero_feed(ops_env, delivered):
+    """#1604 ②:清单含回声行的轮整轮不喂 evaluate_ops——已有挂起键
+    不被空集恢复分支删掉,也不推任何东西。"""
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health", deliver=delivered)
+    assert _alerts.list_ops_keys(
+        _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
+    _write_manifest("r2", [_row(KEYGEN, "deduped", echo=True)])
+    assert _ops_notify.after_round("r2", "health", deliver=delivered) == []
+    assert delivered == []
+    assert _alerts.list_ops_keys(
+        _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
+
+
+def test_render_event_copy_forks_on_card_leg(ops_env):
+    """#1604 ③:「 或 Lark 卡片上裁」只在飞书应用凭据齐时说;没配时
+    文本只指运营页(文本里承诺一张发不出的卡,design §2.5)。"""
+    from ipdb import _alert_channels, _ops_items
+    res = _ops_items.create_item(
+        source="uribl", probe_class="probe", error_signature="timeout",
+        action="retry_download", args={"source": "uribl"},
+        evidence={"observed_at": "2026-12-20T00:00:00Z",
+                  "error_family": "timeout"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="download_failure", summary="s\n")
+    seen: list[dict] = []
+    _ops_notify.item_created(res, {"dedup_key": {"source": "uribl",
+                                                 "probe_class": "probe",
+                                                 "error_signature": "timeout"}},
+                             deliver=lambda k, kind, msg:
+                             seen.append(msg) or None)
+    assert seen == []   # 要裁类首见不推,还没到文案面
+    seen.clear()
+    _ops_notify.item_created({"created": False},
+                             {"dedup_key": {"source": "uribl",
+                                            "probe_class": "probe",
+                                            "error_signature": "timeout"}},
+                             deliver=lambda k, kind, msg:
+                             seen.append(msg) or None)
+    assert "Lark 卡片" not in seen[0]["body"]   # 未配飞书:只指运营页
+    _alert_channels.set_lark_app({f: "x" for f in
+                                  _alert_channels.LARK_APP_FIELDS})
+    seen.clear()
+    res2 = _ops_items.create_item(
+        source="cn_isp", probe_class="probe", error_signature="timeout",
+        action="retry_download", args={"source": "cn_isp"},
+        evidence={"observed_at": "2026-12-20T00:00:00Z",
+                  "error_family": "timeout"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="download_failure", summary="s\n")
+    _ops_notify.item_created(res2, {"dedup_key": {"source": "cn_isp",
+                                                  "probe_class": "probe",
+                                                  "error_signature": "timeout"}},
+                             deliver=lambda k, kind, msg:
+                             seen.append(msg) or None)
+    seen.clear()
+    _ops_notify.item_created({"created": False},
+                             {"dedup_key": {"source": "cn_isp",
+                                            "probe_class": "probe",
+                                            "error_signature": "timeout"}},
+                             deliver=lambda k, kind, msg:
+                             seen.append(msg) or None)
+    assert "Lark 卡片上裁" in seen[0]["body"]   # 凭据齐:卡上裁照说
+
+
+def test_deliver_warns_when_text_leg_fails(ops_env, monkeypatch, caplog):
+    """#1604 ④:文本腿 False = 这条告警没出声,必须打 warning 留痕。"""
+    monkeypatch.setattr(_alerts, "push", lambda t, b: False)
+    with caplog.at_level("WARNING", logger="ipdb._ops_notify"):
+        assert _ops_notify._deliver(KEYGEN, "event",
+                                    {"title": "t", "body": "b"}) is None
+    assert "文本腿发送失败" in caplog.text
+
+
 def test_after_round_missing_key_recovers(ops_env, delivered):
     _write_manifest("r1", [_row(KEYGEN, "created")])
     _ops_notify.after_round("r1", "health", deliver=delivered)
