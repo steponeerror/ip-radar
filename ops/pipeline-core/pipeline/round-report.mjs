@@ -232,7 +232,12 @@ function healthReadings(dir) {
 // 要你裁 > 看一眼 > 不用管。导出 = 测试接缝(discoverReadings 同判例)。
 export function conclusion3Tier({ type, dir, stages }) {
   const gates = j(path.join(dir, "gates.json"));
-  const failedGates = (gates?.records ?? []).filter((r) => !r.pass).map((r) => r.name);
+  // #1573 评审 P1-1:同一道门重试后常一败一过(#1563 超行重试、TRIAGE 通用重试同面),
+  // 按门名取最后一条记录判(后面过了就算过);旧全量 filter 会把重试成功轮误判失败档
+  // (共有面行为变化:TRIAGE 重试成功轮的标题同步修正,PR 正文已声明)。
+  const lastByGate = new Map();
+  for (const r of gates?.records ?? []) lastByGate.set(r.name, r);
+  const failedGates = [...lastByGate.values()].filter((r) => !r.pass).map((r) => r.name);
   // #961 评审 P2-1:cancelled 同入相位异常口径(spec §1.1 失败档含「取消」)。
   const badStages = (stages ?? []).filter((r) => r.status === "failed" || r.status === "crashed" || r.status === "cancelled").map((r) => r.name);
   if (failedGates.length || badStages.length) {

@@ -214,8 +214,18 @@ export const OPS_MODEL_ROUND = defineTask({
               checkpoint: { ...cur.state.checkpoint, attempt: cur.state.checkpoint.attempt + 1,
                 modelCalls: cur.state.checkpoint.modelCalls + 1, lastErrorClass: null, overlineDraft: synthDraftText } }), context);
           }
-          const trimInfo = trimSynthSummary(ctx); // 裁剪+07-synth-trim.json 标记(steps.mjs 单源)
-          process.stderr.write(`[model:${input.roundId}] SYNTH 摘要重试后仍超行,降级裁到前 ${trimInfo.kept_lines} 行(原 ${trimInfo.original_lines} 行),轮继续(#1563)\n`);
+          // #1573 评审 P2-1:留痕措辞按是否真走过带约束重试分两样——attempt 1 也可能是
+          // 通用重试(attempt 0 模型面败)后首遇超行,此时没带过约束,不能说「重试仍超」。
+          const constrained = ck.overlineDraft != null;
+          const trimInfo = trimSynthSummary(ctx, constrained); // 裁剪+07-synth-trim.json 标记(steps.mjs 单源)
+          process.stderr.write(`[model:${input.roundId}] SYNTH 摘要${constrained ? "带约束重试仍超" : "通用重试后仍超行,直接降级"},降级裁到前 ${trimInfo.kept_lines} 行(原 ${trimInfo.original_lines} 行),轮继续(#1563)\n`);
+          // #1573 评审 P1-2:裁后门复核(steps.mjs 注释声称的 replay 在此落地)——裁后仍缺
+          // 计数行等=显式败不吞,按原门败失败面终态(留痕先 append,证据不灭失)。
+          const recheck = evalStageGate(def, ctx);
+          appendGate(ctx.dir, ctx.roundId, { ...recheck, reason: `裁后复核:${recheck.reason}` });
+          if (!recheck.pass)
+            return void await runtime.commit(() => ({ status: "terminal", outcome: { status: "failed",
+              error: { code: recheck.code ?? def.fail.terminal, message: `${input.stage}:门败 ${def.gate}:${recheck.reason}(裁后复核)` } } }), context);
           const trimUsage = usageSince(view, 0); // 结算面同 try 内口径(会话全量;预算 pre/post 已在门前过,不重查)
           return void await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed",
             result: { stage: input.stage, hid: input.hid ?? null, round_id: input.roundId, usage: trimUsage,

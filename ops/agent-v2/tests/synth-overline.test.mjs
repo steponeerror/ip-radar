@@ -131,6 +131,9 @@ test("#1563 测 1:摘要首回 11 行→带约束重试→次回 8 行,重试成
       // phase-log:重试行在(子任务 stderr);退出行不带「摘要被裁」
       assert.ok(errLines.some((l) => l.includes("SYNTH 摘要超行") && l.includes("重试")), `应有一行重试留痕:${JSON.stringify(errLines.filter((l) => l.includes("SYNTH")))}`);
       assert.ok(!errLines.some((l) => l.includes("总结报告") && l.includes("摘要被裁")));
+      // #1573 评审 P1-1:轮完成(重试成功)→ 标题不得再判「失败」档(按门名取最后一条记录后修正)
+      const rep1 = fs.readFileSync(path.join(w.ops, "packages", `${roundId}.md`), "utf8");
+      assert.ok(!rep1.split("\n")[0].includes("失败"), `标题不应判失败档:${rep1.split("\n")[0]}`);
     } finally { await harness.close(context); }
   } finally {
     await storage.close(context);
@@ -183,10 +186,20 @@ test("#1563 测 2:两稿都 11 行→降级裁到 10 行,轮不失败,工件/报
       // 人读面:轮报告「没做的检查」段出「摘要被裁」行并指标记件
       const rep = fs.readFileSync(path.join(w.ops, "packages", `${roundId}.md`), "utf8");
       assert.match(rep, /- SYNTH:摘要被裁[^\n]* — 07-synth-trim\.json/, "轮报告应带摘要被裁行");
-      // phase-log:重试行+降级行+总结报告行尾「摘要被裁」注
+      // phase-log:重试行+降级行+总结报告行尾「摘要被裁」注(#1573 评审 P2-1:本测 attempt 1
+      // 带上一稿,措辞应是「带约束重试仍超」而非笼统「重试仍超」)
       assert.ok(errLines.some((l) => l.includes("SYNTH 摘要超行") && l.includes("重试")), "应有一行重试留痕");
-      assert.ok(errLines.some((l) => l.includes("降级裁到前 10 行(原 11 行)")), "应有一行降级留痕");
+      assert.ok(errLines.some((l) => l.includes("带约束重试仍超") && l.includes("降级裁到前 10 行(原 11 行)")), `降级留痕应带约束措辞:${JSON.stringify(errLines.filter((l) => l.includes("降级")))}`);
       assert.ok(errLines.some((l) => l.includes("总结报告") && l.includes("摘要被裁(原 11 行,裁到 10 行")), "总结报告完成行应带被裁注");
+      assert.match(trim.reason, /带约束重试仍超/, "标记件 reason 措辞与 phase-log 同步");
+      // #1573 评审 P1-2/P2-4:裁后复核门记录(G_SYNTH 最后一条=裁后复核且过)+ 标题档位/门名不重复
+      const gsynth = jsonOf(path.join(w.roundDir, "gates.json")).records.filter((r) => r.name === "G_SYNTH");
+      const lastRec = gsynth[gsynth.length - 1];
+      assert.equal(lastRec.pass, true, `裁后复核应过:${JSON.stringify(gsynth.map((r) => r.reason))}`);
+      assert.ok(String(lastRec.reason).startsWith("裁后复核:"), `最后一条应是裁后复核:${lastRec.reason}`);
+      const headline = rep.split("\n")[0];
+      assert.ok(!headline.includes("失败"), `降级轮标题不应判失败档:${headline}`);
+      assert.ok(!headline.includes("总结报告步"), `标题不应再列已过的门名:${headline}`);
       assert.equal(jsonOf(path.join(w.roundDir, "09-budget.json")).readings.model_calls, 5, "重试 attempt 同计:TRIAGE 1+DEEP×2+SYNTH 2");
     } finally { await harness.close(context); }
   } finally {

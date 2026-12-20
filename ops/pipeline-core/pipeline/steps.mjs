@@ -802,11 +802,13 @@ function synthConsume(ctx, _item, { text }) {
 // #1563 SYNTH 摘要行数契约(= G_SYNTH 行数门同一数,提示词「≤10 行(门机检)」同源;改一须三处同改)
 export const SYNTH_SUMMARY_MAX_LINES = 10;
 // #1563 摘要超行降级裁剪(重试尽仍超行时由 model-round 调;轮不失败):
-// 「## 摘要」节裁到前 SYNTH_SUMMARY_MAX_LINES 行——契约规定四计数行/深验计数行为摘要必含行,
-// 提示词令其居首,裁后窗内天然保留(若模型把计数行写进第 10 行之后,裁后门 replay 会红=显式败,不静默);
-// 原稿全文仍在 07-synth-transcript.jsonl message 行(证据不灭失),标记件 SYNTH_TRIM 出
+// 「## 摘要」节裁到前 SYNTH_SUMMARY_MAX_LINES 行;#1573 评审 P2-1:constrained 入参选留痕措辞——
+// 真走过带约束重试 =「带约束重试仍超」,通用重试(attempt 0 模型面败)后首遇超行 =「通用重试后
+// 仍超行,直接降级」。计数行裁后由 model-round 的 evalStageGate 裁后复核兜底(缺计数行=显式败,
+// 不静默;#1573 评审 P1-2,复核留痕 reason 前缀「裁后复核」);原稿全文仍在
+// 07-synth-transcript.jsonl message 行(证据不灭失),标记件 SYNTH_TRIM 出
 // trimmed/original_lines/kept_lines/reason(轮报告「没做的检查」段读 reason 人读面同源)。
-export function trimSynthSummary(ctx) {
+export function trimSynthSummary(ctx, constrained = true) {
   const f = path.join(ctx.dir, A.SYNTH_REPORT);
   const text = fs.readFileSync(f, "utf8");
   const idx = text.indexOf("## 摘要");
@@ -815,8 +817,10 @@ export function trimSynthSummary(ctx) {
   const sectionLines = text.slice(idx).split("\n");
   const kept = sectionLines.slice(0, 1 + SYNTH_SUMMARY_MAX_LINES); // 节标题行 + 前 10 行
   fs.writeFileSync(f, text.slice(0, idx) + kept.join("\n").replace(/\n*$/, "\n"));
-  const info = { trimmed: true, original_lines: originalLines, kept_lines: SYNTH_SUMMARY_MAX_LINES,
-    reason: `摘要被裁:超行重试仍超(原 ${originalLines} 行),裁到前 ${SYNTH_SUMMARY_MAX_LINES} 行,轮继续(#1563)` };
+  // #1573 评审 P2-3:kept_lines 实测(第 10 行恰为空行时旧写死 10 会多报一行)——写盘后按门同式回算。
+  const keptLines = fs.readFileSync(f, "utf8").slice(idx).trim().split("\n").length - 1;
+  const info = { trimmed: true, original_lines: originalLines, kept_lines: keptLines,
+    reason: `摘要被裁:${constrained ? "带约束重试仍超" : "通用重试后仍超行,直接降级"}(原 ${originalLines} 行),裁到前 ${keptLines} 行,轮继续(#1563)` };
   writeJson(path.join(ctx.dir, SYNTH_TRIM), info);
   return info;
 }
