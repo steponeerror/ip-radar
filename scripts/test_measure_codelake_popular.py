@@ -90,6 +90,26 @@ def test_residual_uses_injected_snapshot():
     assert r["residual_popular_hits"] == []
 
 
+def test_reserved_domain_line_matches_production_path(tmp_path, capsys, monkeypatch):
+    # reserved-domain 线复刻(review-1501-t5-r2 P2-4):含 .test 行且主
+    # 域名不在 Tranco 的样本,脚本与 harvest_keys() 对拍仍相等——生产
+    # 路径在归一前先过 reserved_domain_reason,脚本 measure() 同序。
+    feed_text = ("# codelake Research malicious-domains\n"
+                 "# regenerated 2026-01-01T00:00Z\n"
+                 "foo.test\tpkg\t1.0\t2026-01-01\n")
+    monkeypatch.setattr(mcp, "tranco_snapshot",
+                        lambda: (frozenset({"example.com"}), "test"))
+    r = mcp.measure(feed_text, frozenset({"example.com"}))
+    assert r["accepted"] == 0
+    assert r["reasons"].get("reserved-domain:.test", 0) == 1
+    feed = tmp_path / "codelake.txt"
+    feed.write_text(feed_text, encoding="utf-8")
+    rc = mcp.main(["--feed", str(feed)])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "CROSSCHECK MISMATCH" not in out
+
+
 def test_main_void_on_empty_snapshot(tmp_path, capsys, monkeypatch):
     # 清单缺失 → VOID + 退非零,不输出读数(P2-3)。
     monkeypatch.setattr(mcp, "tranco_snapshot",

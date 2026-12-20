@@ -144,6 +144,12 @@ def measure(feed_text: str, snapshot: frozenset[str]) -> dict:
         skip = shared_infra_reason(host)
         if skip is None:
             skip = popular_host_reason(host, snapshot=snapshot)
+        if skip is None:
+            # reserved-domain 线(review-1501-t5-r2 P2-4):与生产路径
+            # harvest_keys() 同序(共享表、热门域、reserved_domain_reason、
+            # 归一、无 TLD),否则保留域桶是死桶,换含 .test/.invalid 行
+            # 且主域名不在 Tranco 的样本时对拍会退 3
+            skip = reserved_domain_reason(host)
         if skip is not None:
             reasons[skip] += 1
             buckets[_bucket(skip, host.strip().lower().rstrip("."))] += 1

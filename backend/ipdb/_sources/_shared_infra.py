@@ -42,8 +42,8 @@ threatdefence table alone applied to urlhaus URL rows would hit 400,140
 rows (>90% of the feed — ``raw.githubusercontent.com`` ×295,750). Liaison
 semantics ("a package contacted this endpoint") is only true for
 tool-observation feeds; for an accusation feed the row IS the indictment.
-Consumers today: threatdefence only (see the AST contract test that keeps
-it that way until a source declares liaison semantics in T3).
+Consumers today: threatdefence 与 codelake(都声明 reject;见 AST
+契约测试,按声明放行,直到某源声明 liaison semantics)。
 
 What gets skipped, and why (counts land in each source's harvest summary;
 nothing is filtered silently):
