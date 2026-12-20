@@ -156,11 +156,15 @@ def sentinel_probe(source, lookup_fn, n: int = 20,
     out = {**base, "pass": passed, "probes": probes, "ok": ok,
            "status": "OK" if passed else "FAILED"}
     if not passed:
-        causes = ["source makes no named accusation for these addresses",
-                  "stale library", "missing asset axis"]
-        if not parser_face_enabled():
-            causes += ["address came from a derived net-column row",
-                       "address hit the ingest-time infra-noise gate"]
+        if parser_face_enabled():
+            causes = ["source makes no named accusation for these addresses",
+                      "stale library", "missing asset axis"]
+        else:
+            # 旧面:与 master 逐字相同(「派生网段列地址」子句 master 从未有过,
+            # #1509 F9 刻意拿掉;review-1715 r2 P2-1)。
+            causes = ["source makes no named accusation for these addresses",
+                      "ingest-time infra-noise gate",
+                      "stale library", "missing asset axis"]
         out["reason"] = (
             f"sampled {len(ips)} addresses, {len(ips) - ok} not in "
             f"ingest face; possible causes: " + " / ".join(causes))
