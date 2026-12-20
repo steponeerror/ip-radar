@@ -120,6 +120,7 @@ from .._source_base import Source
 from ._popular_hosts import (
     TENANT_PLATFORM_SUFFIXES,
     popular_host_reason,
+    popular_hosts_enabled,
     tranco_snapshot,
 )
 from ._shared_infra import shared_infra_reason
@@ -359,8 +360,9 @@ class ThreatdefenceSource(Source):
         证据,urlhaus 派生规:URL 键被拒的行不产任何键);sha256 / md5 →
         哈希键,声明算法与值长度不符(前缀不符)计 ``hash-algo-mismatch``
         跳过;其余类型计数跳过。域名 / 网址行先过两道共享基础设施线
-        (``_shared_infra`` 的后缀表 + 本源第三方共享服务名单),命中的行
-        两个键都不出、原因串进分账。跑完发一条聚合 INFO(行数 / 接受 /
+        (``_shared_infra`` 的后缀表 + 本源第三方共享服务名单)+ 热门域
+        线(声明 ``reject`` 的联络型源,#1511 T3),命中的行两个键都不出、
+        原因串进分账。跑完发一条聚合 INFO(行数 / 接受 /
         丢弃 / 前三名原因),threatfox / netapi_domains 同款。
 
         已知限制(评审口径同 threatfox):键库不代戳代码版本;新拒绝原因
@@ -386,7 +388,7 @@ class ThreatdefenceSource(Source):
             if host is not None:
                 # 两道共享基础设施线(_shared_infra 后缀表在先,任务书
                 # §7:表只写一份)+ 热门域线(#1511 T3:声明 reject 的
-                # 联络型源,注册域在 Tranco 前 100 万的甲/丙形态行
+                # 联络型源,主域名在 Tranco 前 100 万的甲/丙形态行
                 # url 与派生域都不出,乙租户子域照收);命中的行
                 # 都不产键、原因串进分账。与 T1(共享排除表合一)在
                 # skip 那一行会有一行冲突,主会话合并时解。注意并集表
@@ -438,7 +440,13 @@ class ThreatdefenceSource(Source):
             else:
                 reasons[f"type:{typ or 'empty'}"] += 1
         dropped = sum(reasons.values())
-        tranco_ver = tranco_snapshot()[1]
+        # 收尾行只在本源真走热门域线时才报 tranco 版本(P3-1:开关关
+        # 或声明非 reject 时不为打一个版本串把 130 MB 载进进程,也
+        # 不让对账的人误以为排除在生效)。
+        if self.popular_hosts == "reject" and popular_hosts_enabled():
+            tranco_ver = tranco_snapshot()[1] or "none"
+        else:
+            tranco_ver = "off"
         logger.info(
             "threatdefence keys harvest: rows=%d accepted=%d dropped=%d "
             "top=%s tranco=%s tenant-suffixes=%d",

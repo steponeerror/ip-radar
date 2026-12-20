@@ -231,3 +231,40 @@ def test_popular_hosts_declarations_legal():
     assert not offenders, (
         "popular_hosts 契约(#1511)违反:声明值必须在 "
         "reject/tag/off 闭集里 —— " + ", ".join(offenders))
+
+
+def _module_calls_forbidden_reason_fns(fname: str) -> list[str]:
+    """模块源码里对 ``popular_host_reason(`` / ``shared_infra_reason(``
+    的调用点行号(AST Call 面,含嵌套)。"""
+    hits = []
+    for node in ast.walk(ast.parse((SOURCES_DIR / fname).read_bytes())):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id in ("popular_host_reason",
+                                     "shared_infra_reason")):
+            hits.append(f"{fname}:{node.lineno}:{node.func.id}")
+    return hits
+
+
+def test_non_reject_sources_never_call_popular_or_shared_reason():
+    """热门域线接线契约(#1511 评审 P2-2,设计稿 §5.1 第 13 行的本片
+    等价保证):``popular_hosts`` 声明值**不是** ``"reject"`` 的源,其
+    模块源码里不得出现 ``popular_host_reason(`` 或
+    ``shared_infra_reason(`` 调用 —— 这两道线只该由声明 reject 的
+    联络型源走;缺省 tag 的指控型源一句不写,以后谁在指控型源里
+    顺手调一个,这里红(并集表套指控型源会连坐真指控,#1511 实测
+    urlhaus 九成网址行)。判据按模块:模块内任一登记类声明 reject
+    即放行该模块(threatdefence 同款)。"""
+    offenders = []
+    for p in sorted(SOURCES_DIR.glob("*.py")):
+        if p.stem.startswith("_"):
+            continue
+        tree = ast.parse(p.read_bytes())
+        reject_declared = any(
+            _declared_popular_hosts_value(node) == "reject"
+            for node in ast.walk(tree) if isinstance(node, ast.ClassDef))
+        if not reject_declared:
+            offenders += _module_calls_forbidden_reason_fns(p.name)
+    assert not offenders, (
+        "热门域/共享线接线契约(#1511)违反:未声明 popular_hosts = "
+        "\"reject\" 的源模块里出现了排除函数调用 —— "
+        + ", ".join(offenders))

@@ -353,7 +353,7 @@ class TestPopularHostReject:
         return src, keys, msg
 
     def test_popular_bare_host_rejected(self, tmp_path, caplog):
-        # (甲)裸热门主机:注册域在 Tranco 前 100 万 → 不出键
+        # (甲)裸热门主机:主域名在 Tranco 前 100 万 → 不出键
         _, keys, msg = self._run(
             tmp_path, caplog,
             HEADER + "\n" + self._GOOD +
@@ -361,10 +361,10 @@ class TestPopularHostReject:
         assert len(keys) == 1
         assert "dropped=1 top=popular-host:nike.com=1" in msg
         assert "tranco=20250115" in msg          # §2.6 收尾行带快照版本
-        assert "tenant-suffixes=15" in msg
+        assert "tenant-suffixes=17" in msg
 
     def test_popular_www_host_rejected(self, tmp_path, caplog):
-        # (甲)www. + 注册域:Tranco 原表只有 nike.com,注册域层面命中
+        # (甲)www. + 主域名:Tranco 原表只有 nike.com,主域名层面命中
         _, keys, msg = self._run(
             tmp_path, caplog,
             HEADER + "\n" + self._GOOD +

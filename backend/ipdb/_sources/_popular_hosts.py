@@ -4,19 +4,19 @@ docs/reports/2026-12-20-1511-popular-domain-negative-list/design.md §2)。
 判定输入主机(域名行 / URL 行的 host),输出 None 或可对账原因串:
 
 - ``popular-host:<主机>``             —— (甲)热门域自己的主机(host
-  等于注册域,或 ``www.`` + 注册域)。谁都可能联系它 / 列它,「被联系
+  等于主域名,或 ``www.`` + 主域名)。谁都可能联系它 / 列它,「被联系
   过」不是指控;联络型源(声明 ``popular_hosts = "reject"``,首发
   threatdefence #1511 T3)载入期拒收这类行。#1511 实测 threatdefence
   索引里有 4 条域名行落在 Tranco 前 100 万。
-- ``popular-vendor-subdomain:<主机>`` —— (丙)厂商子域(注册域热门、
+- ``popular-vendor-subdomain:<主机>`` —— (丙)厂商子域(主域名热门、
   子域是厂商自己运营的端点,如 api.anthropic.com)。同(甲)处置。
 - None                                —— (乙)租户子域与非热门主机:
   照收(指控只针对子域本身;#1511 T4 的查询期打标也以「命中本函数」
   为打标条件,评分不动)。
 
-按「主域名(注册域)」比,不是子串:``www.nike.com`` 命中(Tranco 原表
-只有 ``nike.com``,注册域层面命中),``nike.com.evil.cn`` 不命中(注册
-域是 evil.cn)。主域名用 ``.._psl.registrable_domain``(离线,数据文件
+按「主域名」比,不是子串:``www.nike.com`` 命中(Tranco 原表
+只有 ``nike.com``,主域名层面命中),``nike.com.evil.cn`` 不命中(主域
+名是 evil.cn)。主域名用 ``.._psl.registrable_domain``(离线,数据文件
 带固定版本,零新依赖)。
 
 清单来源 = 已装的 pymispwarninglists(BSD-3-Clause;constraints.txt
@@ -28,19 +28,23 @@ codelake 命中样本里 cursor.com / shop.app / openlibrary.org 一类只在
 方向,清单缺失绝不能变成丢行,「证据永不灭失」)。
 
 租户平台补充表(#1511 设计稿 §2.1(乙)):PSL 没收全「按子域分租户」
-的平台(weebly.com 一族 15 家实测不在 PSL),手抄表收实测到租户行的
-平台;表只收实测到的,新平台按计数补(设计稿 §6 第 7 条推荐:不让
-规则随数据自动认定租户——同一条行的含义会随别的行变,详情面板解释
-不清)。候选平台由各源 harvest 日志报计数后人工补(§6 第 7 条)。
+的平台(weebly.com 一族实测不在 PSL),手抄表收实测到租户行的平台;
+表只收实测到的,新平台按计数补(设计稿 §6 第 7 条推荐:不让规则随
+数据自动认定租户——同一条行的含义会随别的行变,详情面板解释不清)。
+候选平台由各源 harvest 日志报计数后人工补(§6 第 7 条;候选计数报
+日志挪到 #1511 T5,codelake 行数才够看)。
 
 开关 IP_RADAR_POPULAR_HOST_POLICY(缺省开;"0"/"false"/"no"/"off" 关;
 设计稿 §6 第 5 条推荐),调用时读、不缓存(_infra_filter 同款);关掉
 后联络型源重建即恢复全部行,T4 的查询期打标也即时消失。
 
-内存与加载时间实测(2026-12-20,开发机 python3.12,前 100 万份 list.json
-整读 + frozenset 构建):墙钟 ≈0.4 s,进程峰值 RSS 增量 ≈130 MB
-(演示站整机 1975 MB、ipradar 容器现役 129 MiB;设计稿 §5.3 要求实测
-入注,数字出处 = 本票实现记录)。
+内存与加载时间实测(2026-12-20,开发机 python3.12,前 100 万份
+list.json 整读 + frozenset 构建;量法 = dev/measure-1511/
+measure_tranco.py:perf_counter 墙钟、getrusage maxrss 峰值、gc 后
+/proc/self/statm 常驻):墙钟 ≈0.3 s,常驻 ≈131 MB,峰值 ≈131 MB
+(常驻 = gc 后 frozenset 净增量,与峰值持平——glibc 不把释放的临时
+对象还给 OS;演示站整机 1975 MB、ipradar 容器现役
+129 MiB;设计稿 §5.3 要求实测入注,数字出处 = 本票实现记录)。
 """
 import importlib.util
 import json
@@ -80,6 +84,16 @@ TENANT_PLATFORM_SUFFIXES = (
     "backblazeb2.com",
     "sslip.io",
     "nip.io",
+    # 以下两家出自 threatdefence 真数据回修(评审 P1-1,2026-12-20):
+    # 乙被漏判成丙、真指控被丢,补表收回来。
+    # <租户>.gateway.scarf.sh:Scarf 遥测网关的按客户子域(实测
+    #   strix.gateway.scarf.sh 一行 high 置信遥测,与 workers.dev
+    #   租户同形);只收 gateway.scarf.sh 后缀,不收整个 scarf.sh
+    #   ——api.scarf.sh 这类厂商端点不是租户。
+    "gateway.scarf.sh",
+    # dnsrd.com:动态 DNS 族(实测 redhatupdating432.dnsrd.com 一行
+    #   medium 真指控),随机标签 + 固定域与 sslip.io / nip.io 同族。
+    "dnsrd.com",
 )
 
 
@@ -95,7 +109,9 @@ def load_tranco_snapshot() -> tuple[frozenset[str], str]:
     注入缝:测试与未来的数据卷快照(#1511 T7)不 patch 本名——测试把
     替身集合经 ``popular_host_reason(host, snapshot=…)`` 传入;查询侧
     换快照时换本函数体即可(lru_cache 在 tranco_snapshot 一层)。
-    包缺失 / 数据读不出 → 空集 fail-open(WARNING 一条,不炸重建)。
+    包缺失 / 数据读不出 → 空集 fail-open(WARNING 一条,不炸重建);
+    Key/TypeError = JSON 可解析但形状不对(缺 list 键等),同 fail-open
+    (评审 P3-2:与「清单缺失绝不丢行 / 不炸重建」口径一致)。
     """
     spec = importlib.util.find_spec("pymispwarninglists")
     if spec is None or not spec.submodule_search_locations:
@@ -108,7 +124,7 @@ def load_tranco_snapshot() -> tuple[frozenset[str], str]:
                  / TRANCO_LIST_DIR / "list.json")
     try:
         payload = json.loads(list_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         logger.warning(
             "popular hosts: Tranco list unreadable at %s (%s) — exclusion "
             "disabled (fail-open, no rows dropped)", list_file, exc)
@@ -118,7 +134,7 @@ def load_tranco_snapshot() -> tuple[frozenset[str], str]:
 
 @lru_cache(maxsize=1)
 def tranco_snapshot() -> tuple[frozenset[str], str]:
-    """集合加载一次、进程内复用(实测常驻 ≈130 MB,见模块头注)。"""
+    """集合加载一次、进程内复用(实测常驻 / 峰值见模块头注)。"""
     return load_tranco_snapshot()
 
 
@@ -150,5 +166,5 @@ def popular_host_reason(host: str, *,
     for suffix in TENANT_PLATFORM_SUFFIXES:
         if h == suffix or h.endswith("." + suffix):
             return None
-    # (丙)厂商子域:注册域热门、子域是厂商自己的端点(api.anthropic.com)。
+    # (丙)厂商子域:主域名热门、子域是厂商自己的端点(api.anthropic.com)。
     return f"popular-vendor-subdomain:{h}"

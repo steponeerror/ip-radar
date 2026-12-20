@@ -39,8 +39,19 @@ def test_tranco_snapshot_version_and_size_pinned(tranco):
     assert len(hosts) == 1_000_000        # 前 100 万份(§6 第 2 条推荐)
 
 
-def test_tenant_platform_table_size():
-    assert len(TENANT_PLATFORM_SUFFIXES) == 15
+def test_tenant_platform_table_contract():
+    """表契约(P3-6,取代钉死条数):无重复、全小写、无前导点;
+    设计稿 §3 列出的 15 家 ⊆ 表(补充表只增不减)。"""
+    assert len(set(TENANT_PLATFORM_SUFFIXES)) == len(TENANT_PLATFORM_SUFFIXES)
+    for entry in TENANT_PLATFORM_SUFFIXES:
+        assert entry == entry.lower() and not entry.startswith(".")
+    assert set((
+        "weebly.com", "godaddysites.com", "wordpress.com",
+        "000webhostapp.com", "teachable.com", "glitch.me",
+        "mybluehost.me", "webcindario.com", "ghost.io", "zapier.app",
+        "readme.io", "mystrikingly.com", "backblazeb2.com", "sslip.io",
+        "nip.io",
+    )) <= set(TENANT_PLATFORM_SUFFIXES)
 
 
 def test_env_switch_default_on(monkeypatch):
@@ -56,7 +67,7 @@ def test_bare_and_www_popular_host(tranco):
     hosts, _ = tranco
     assert popular_host_reason("evil.com", snapshot=hosts) == \
         "popular-host:evil.com"
-    # www.nike.com 不在 Tranco 原表,注册域层面命中(§5.1 断言 5 同款)
+    # www.nike.com 不在 Tranco 原表,主域名层面命中(§5.1 断言 5 同款)
     assert "www.nike.com" not in hosts
     assert popular_host_reason("www.nike.com", snapshot=hosts) == \
         "popular-host:www.nike.com"
@@ -165,7 +176,10 @@ class _ContactSource(Source):
         reasons: Counter[str] = Counter()
         accepted = 0
         for k in self.keys:
-            skip = popular_host_reason(k, snapshot=self.snapshot)
+            # 声明门控与 threatdefence 接线同形:只有声明 reject 的源
+            # 才走热门域线(P2-1;tag 源命中行照产键)。
+            skip = (popular_host_reason(k, snapshot=self.snapshot)
+                    if self.popular_hosts == "reject" else None)
             if skip is not None:
                 reasons[skip] += 1
                 continue
@@ -219,7 +233,46 @@ def test_contact_reject_env_off_restores_all_rows(tmp_path, monkeypatch):
 
 
 def test_psl_private_platform_in_injected_list_is_tenant(monkeypatch):
-    # PSL 私有段平台(哪怕注册域出现在替身清单里)也是租户(乙),不判丙
+    # PSL 私有段平台(哪怕主域名出现在替身清单里)也是租户(乙),不判丙
     monkeypatch.setenv(ENV_SWITCH, "1")
     assert popular_host_reason("foo.github.io",
                                snapshot=frozenset({"github.io"})) is None
+
+
+class _TagContactSource(_ContactSource):
+    """声明 tag 的联络型源桩(P2-1):命中行照产键、条数不变
+    (设计稿 §5.1 第 8 行「声明 tag(或缺省)的源」本片唯一能落测的
+    半句;查询期打标那半句归 T4)。"""
+
+    popular_hosts = "tag"
+
+
+def test_tag_source_keeps_popular_host_keys(tmp_path, monkeypatch):
+    monkeypatch.setenv(ENV_SWITCH, "1")
+    src = _TagContactSource(tmp_path, ["evil.com", "a.example"])
+    rebuild_with_keys(src)
+    key_base = keys_base(src)
+    # 开关开:两条键都出(命中行照产键),dropped=0
+    assert int(count_path(key_base).read_text()) == 2
+    assert len(read_rows(key_base, "evil.com")) == 1
+    assert len(read_rows(key_base, "a.example")) == 1
+    # 开关关:同样全量(tag 源本就不拒,零变化)
+    monkeypatch.setenv(ENV_SWITCH, "0")
+    (tmp_path / "off").mkdir()
+    src2 = _TagContactSource(tmp_path / "off", ["evil.com", "a.example"])
+    rebuild_with_keys(src2)
+    assert int(count_path(keys_base(src2)).read_text()) == 2
+
+
+def test_invalid_popular_hosts_declaration_raises():
+    """声明值闭集守卫常驻测试(P2-6,先例
+    tests/core/test_keyed_only_sources.py 的守卫配对):写错拼法在
+    类创建处 TypeError,不带病进重建。"""
+    with pytest.raises(TypeError, match="popular_hosts must be one of"):
+        class _BadDecl(Source):
+            name = "baddecl"
+            filename = "baddecl.csv"
+            url = ""
+            category = "threat"
+            fields = ("x",)
+            popular_hosts = "rejectx"
