@@ -74,7 +74,7 @@ test("ops-model-round E2E:TRIAGE 一发→03-triage-hypotheses.json 落盘→G_T
   fs.writeFileSync(path.join(roundDir, "02-verify-survivors.json"), JSON.stringify({
     survivors: [
       { signal_id: "https://cinsscore.com/list/ci-badguys.txt", source: "cinsscore", bucket: "frozen", age_days: 220, url: "https://cinsscore.com/list/ci-badguys.txt" },
-      { signal_id: "https://www.binarydefense.com/banlist.txt", source: "binarydefense", bucket: "frozen", age_days: 210, url: "https://www.binarydefense.com/banlist.txt" },
+      { signal_id: "https://binarydefense.com/banlist.txt", source: "binarydefense", bucket: "frozen", age_days: 210, url: "https://binarydefense.com/banlist.txt" },
     ], known_noise_digest: [] }, null, 2) + "\n");
   // canned 回合=旧 fixtures/pipeline/triage.json 同型(G_TRIAGE 闭集值全过);fixturesDir=同源
   // (MF3 后 faux 面 transcript 种子/fixture 必件——旧 loadFixture 同判例)
@@ -183,7 +183,7 @@ const ACC_ERR = '429: {"code":"1302","message":"您的账户已达到速率限�
 const REQ_ERR = "429: too many requests, slow down";
 const SURVIVORS = { survivors: [
   { signal_id: "https://cinsscore.com/list/ci-badguys.txt", source: "cinsscore", bucket: "frozen", age_days: 220, url: "https://cinsscore.com/list/ci-badguys.txt" },
-  { signal_id: "https://www.binarydefense.com/banlist.txt", source: "binarydefense", bucket: "frozen", age_days: 210, url: "https://www.binarydefense.com/banlist.txt" },
+  { signal_id: "https://binarydefense.com/banlist.txt", source: "binarydefense", bucket: "frozen", age_days: 210, url: "https://binarydefense.com/banlist.txt" },
 ], known_noise_digest: [] };
 
 function fixtureDirWith(tmp, turns) { // 写罐装 TRIAGE fixture;返回 fixturesDir

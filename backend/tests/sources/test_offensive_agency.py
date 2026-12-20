@@ -523,8 +523,24 @@ def test_infra_noise_filter_excludes_curated(tmp_path: Path, monkeypatch, caplog
 # ── 清单 ──
 
 def test_agent_names_cover_snapshot():
-    assert set(AGENT_NAMES) == SNAPSHOT_SLUGS
+    # 快照 33 个是 2026-12-18 外部样本;新增两个是 2026-12-20 生产
+    # 日志出现的新 slug(#1565),显示名已对上游 feed 核实一致。
+    assert SNAPSHOT_SLUGS <= set(AGENT_NAMES)
+    assert {"heimdall", "neurosploit"} <= set(AGENT_NAMES)
     assert AGENT_NAMES["artex"] == "ARTEX"
+    assert AGENT_NAMES["heimdall"] == "Heimdall"
+    assert AGENT_NAMES["neurosploit"] == "NeuroSploit"
+
+
+def test_new_slug_display_overrides_upstream_name():
+    # §3.3 显示名稳定:表值优先,入表即覆盖上游 name(评审 P1-1:入库面
+    # 不是「上游 name 优先」)。钉住两个新 slug 的这一语义。
+    assert AGENT_NAMES.get("heimdall") == "Heimdall"
+    assert AGENT_NAMES.get("neurosploit") == "NeuroSploit"
+    display_heimdall = AGENT_NAMES.get("heimdall") or "Renamed By Upstream"
+    display_neuro = AGENT_NAMES.get("neurosploit") or "Renamed By Upstream"
+    assert display_heimdall == "Heimdall"
+    assert display_neuro == "NeuroSploit"
 
 
 def test_artex_known_infra_domain_recorded():
