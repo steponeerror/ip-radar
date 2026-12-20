@@ -127,6 +127,10 @@ def _minimal_repo(tmp_path: Path) -> Path:
         # P1-1(review-1473):定稿句不含退役词子串「注册域」(「每日新注册的域名」跨词避让),keyphrase 恢复全文核
         # #1457 ONYPHE 署名许可组(attribution-license-onyphe)的规范键
         "sources.detail.attributionLicenseOnyphe": "许可：未明示；转载须署名 ONYPHE（书面确认中）",
+        # #1511 T4 热门域两组(popular-host-notice / popular-host-chip)的规范键
+        "popularHost.notice":
+            "公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。",
+        "asset.popular_host": "公共服务主机",
         # #1459:threatcluster 详情层署名许可串(专用键)
         "sources.detail.attributionLicenseThreatcluster": "许可：自用与非商业社区防御免费，须署名 ThreatCluster；作为商业产品或服务的一部分转发需授权",
     }
@@ -158,6 +162,9 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "result.observable.domainAttrsNote": "The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation.",
         "sources.detail.attributionLicenseOnyphe": "License: not stated; credit ONYPHE when redistributing (written confirmation pending)",
         "sources.detail.attributionLicenseThreatcluster": "License: free for your own environment and non-commercial community defense work with attribution to ThreatCluster; redistribution as part of a commercial product or service requires a license",
+        "popularHost.notice":
+            "Popular service host: it appears in intel because samples contacted it or a feed listed it — that does not mean the host itself is malicious.",
+        "asset.popular_host": "Popular service host",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
@@ -203,8 +210,16 @@ def _minimal_repo(tmp_path: Path) -> Path:
     )
     (root / "frontend/src/components/__tests__/assetChips.test.ts").write_text(
         '// #1447 zh 词表值「域名注册日」由 canonical-each 镜像钉在本文件\n'
-        '"asset.domain_reg_date": "Registered",\n', encoding="utf-8"
+        '"asset.domain_reg_date": "Registered",\n'
+        '// #1511 zh 词表值「公共服务主机」在本注释(canonical-each 镜像面)\n'
+        '"asset.popular_host": "Popular service host",\n', encoding="utf-8"
     )
+    # #1511 T4 热门域说明组的镜像:面板测试双语断言(与真仓同字面)
+    (root / "frontend/src/components/__tests__/ObservableDetailPanel.test.tsx").write_text(
+        'expect(screen.getByText("Popular service host: it appears in intel because samples '
+        'contacted it or a feed listed it — that does not mean the host itself is malicious."))\n'
+        'expect(screen.getByText("公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。"))\n',
+        encoding="utf-8")
     (root / "frontend/src/pages/__tests__/OpsPendingSection.test.tsx").write_text(
         'describe("一键关已恢复项 / Close recovered items")\n'
         'await user.click(await screen.findByText("Close recovered items"))\n'
@@ -264,6 +279,7 @@ def _minimal_repo(tmp_path: Path) -> Path:
         'ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster 十三个；'
         'threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十四家都没有：netapi_domains、spamdomains 与 sgitf_ai_agents 只有域名行),各自的 IP 证据一点没变。\n'
         '#1447 属性通道:芯片显示「域名注册日」;注册日来自每日新注册的域名清单;详情面板在「域名属性」区块显示。\n'
+        '#1511 热门域:查询域名/网址命中热门主域名或其厂商子域时,结果带「公共服务主机」标签——公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。\n'
         '#1456 评审 P2-5:URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上。\n'
         + ccs.ZH_REDLINE + '\n'
         + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
@@ -276,6 +292,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         '#1447 attribute channel: domain_reg_date (Registered). The registration date comes from a newly '
         'registered domain list. It says how new the domain is; it is not an accusation. The expanded detail panel '
         'shows it in a dedicated "Domain attributes" block, with the source on hover.\n'
+        '#1511 popular host: Popular service host: it appears in intel because samples '
+        'contacted it or a feed listed it — that does not mean the host itself is malicious.\n'
         '#1456 review P2-5: Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host\'s domain.\n'
         + ccs.EN_REDLINE + '\n'
         + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")

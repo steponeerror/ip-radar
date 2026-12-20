@@ -77,6 +77,8 @@
   "asset.is_vpn": "VPN",
   "asset.service": "Service",
   "cdn.notice": "Public infrastructure — banning not recommended",
+  "asset.popular_host": "Popular service host",
+  "popularHost.notice": "Popular service host: it appears in intel because samples contacted it or a feed listed it — that does not mean the host itself is malicious.",
   "cidrHint.label": "IP / CIDR / domain / URL / file hash, one per line",
   "class.abuse_reports": "Abuse reports",
   "class.scannerSelfDeclared": "Research scanning · {vendor} (self-declared range)",
