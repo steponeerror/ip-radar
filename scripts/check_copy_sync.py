@@ -80,9 +80,9 @@ ZH_LOG_HEALTH = ("compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET 
 EN_LOG_HEALTH = ("those hits do not produce access-log lines (4xx/5xx are still kept)")
 
 # #1651 加源流程 data_license 强制核对步的手册句(中英各一;#1578 同型双人组)。
-ZH_LICENSE_GATE = ("加源流程含强制的 data_license 核对步:上游许可原文核不到就写 `unknown` 并开补证票,缺省不收")
+ZH_LICENSE_GATE = ("加源流程含强制的 data_license 核对步:上游许可原文核不到就缺省不收,仅所有者例外放行时才写 `unknown` 并开补证票")
 EN_LICENSE_GATE = ("The add-source flow includes a mandatory data_license check: if the upstream license text cannot be verified, "
-                   "the value is `unknown` and a follow-up evidence ticket is opened — undeclared license is rejected by default")
+                   "the source is rejected by default, and only under an owner exception is the value `unknown` plus a follow-up evidence ticket")
 
 # #1626 热修:容器日志时间戳读法的手册句(中英各一;json-file 无时间戳
 # log-opt,生产被 `unknown log opt 'timestamps'` 拒后改写为 docker logs
@@ -122,7 +122,6 @@ ROSTER: list[dict[str, Any]] = [
                       "literal": EN_CRON_FAIL_ALERT, "text": EN_CRON_FAIL_ALERT},
         "mirrors": [],
     },
-    # #1626 容器日志加时间戳 + 健康轮降噪的手册句(中英各一,同 #1578 双人组)。
     # #1651 加源流程 data_license 核对步的手册句(中英各一,同 #1578 双人组)。
     {
         "id": "license-gate-manual-zh",
@@ -138,6 +137,7 @@ ROSTER: list[dict[str, Any]] = [
                       "literal": EN_LICENSE_GATE, "text": EN_LICENSE_GATE},
         "mirrors": [],
     },
+    # #1626 容器日志加时间戳 + 健康轮降噪的手册句(中英各一,同 #1578 双人组)。
     {
         "id": "log-health-noise-runbook-zh",
         "why": "#1626:容器日志读法手册句(zh 落点;与 en 条一起改)",

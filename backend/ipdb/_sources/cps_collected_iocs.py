@@ -20,7 +20,8 @@ class CpsCollectedIocsSource(IpListSource):
     name = "cps_collected_iocs"
     # #1622 数据许可声明;#1651 复核原文(2026-12-21,核对人 = #1651 实现者):
     # GitHub license API repos/CriticalPathSecurity/Public-Intelligence-Feeds
-    # /license → "MIT License"(LICENSE 文件)。
+    # /license → "MIT License"(LICENSE 文件 https://github.com/
+    # CriticalPathSecurity/Public-Intelligence-Feeds/blob/HEAD/LICENSE)。
     data_license = "MIT"
     attribution = {"name": "CriticalPathSecurity", "url": "https://github.com/CriticalPathSecurity/Public-Intelligence-Feeds"}
     category = "threat"

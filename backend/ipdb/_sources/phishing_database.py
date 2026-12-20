@@ -57,7 +57,8 @@ class PhishingDatabaseSource(Source):
     name = "phishing_database"
     # #1622 数据许可声明;#1651 复核原文(2026-12-21,核对人 = #1651 实现者):
     # GitHub license API repos/mitchellkrogza/Phishing.Database/license →
-    # "MIT License"(LICENSE 文件;#1622 期 README 口径一致)。
+    # "MIT License"(LICENSE 文件 https://github.com/mitchellkrogza/
+    # Phishing.Database/blob/HEAD/LICENSE;#1622 期 README 口径一致)。
     data_license = "MIT"
     attribution = {"name": "Phishing.Database", "url": "https://github.com/mitchellkrogza/Phishing.Database"}
     category = "threat"
