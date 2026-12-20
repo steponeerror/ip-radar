@@ -22,6 +22,7 @@ class TheSpeedXSource(IpListSource):
     reliability = 0.50
     authoritative_for = ()
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
 
     def parse_raw(self, raw: bytes) -> list[str]:
         """``ip:port`` → bare IPs (port is structural noise for lookups)."""
