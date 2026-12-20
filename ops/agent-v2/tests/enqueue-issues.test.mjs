@@ -395,17 +395,19 @@ test("#960 修批 P2-2 同轮重入:工件已记 created/exists/exists_closed �
       { candidate: "rdns", status: "created", title: "t", issue_url: "https://github.com/steponeerror/ip-radar/issues/1" },
       { candidate: "have_one", status: "exists", title: "t", issue_url: "https://github.com/steponeerror/ip-radar/issues/2" },
       { candidate: "was_closed", status: "exists_closed", title: "t", issue_url: "https://github.com/steponeerror/ip-radar/issues/3", state: "closed" },
+      { candidate: "roster_hit", status: "rejected_roster", title: "t", issue_number: 1435 }, // #1527 评审 P2-4:名册命中行同入短路集
       { candidate: "carrier_is_isp", status: "failed", title: "t", code: "gh_error", reason: "rate limit" },
     ] }, null, 2) + "\n");
   const calls = [];
   const exec = async (cmd, argv) => { calls.push([cmd, ...argv]); return { stdout: "https://github.com/steponeerror/ip-radar/issues/20\n" }; };
-  const rows = ["rdns", "have_one", "was_closed", "carrier_is_isp"].map((candidate) => ({ candidate, name: candidate, reasons: [] }));
+  const rows = ["rdns", "have_one", "was_closed", "roster_hit", "carrier_is_isp"].map((candidate) => ({ candidate, name: candidate, reasons: [] }));
   const r = await runEnqueueIssueExit({ roundId: ROUND, dir, rows, shortlist: FX_SH, measure: FX_ME,
     modelFace: "real", env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, exec });
   assert.equal(r.issues_opened, 1, "只有 failed 的 carrier 重试开一张");
-  assert.equal(calls.length, 1, "在案三候选零 spawn(不重发查询也不重开)");
+  assert.equal(calls.length, 1, "在案四候选零 spawn(不重发查询也不重开;名册命中行不追加重复行,#1527 评审 P2-4)");
   const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
-  assert.equal(art.issues.length, 5, "先程 4 行保留 + 重试 1 行(证据不灭失)");
+  assert.equal(art.issues.length, 6, "先程 5 行保留 + 重试 1 行(证据不灭失)");
+  assert.equal(art.issues.filter((x) => x.status === "rejected_roster").length, 1, "rejected 行不因重入翻倍");
   assert.equal(art.issues_opened, 2, "工件计数=合并 created 总数");
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -727,25 +729,54 @@ test("#1478 名册命中(无票号=人工发现轮拒收)→ 留痕一行带日�
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("#1478 名册回放:2026-12-19-0500 轮六候选走 runEnqueueIssueExit——monosans_proxy_list / scans_io 不开,其余候选行为不变", async () => {
+test("#1478 名册回放:2026-12-19-0500 轮六候选走 runEnqueueIssueExit——交付名册拒四开一(#1527 评审 P1-2:内联整份真名册)", async () => {
   const dir = tmpDir();
   const calls = [];
-  const exec = async (cmd, argv) => { calls.push([cmd, ...argv]); return { stdout: "https://github.com/steponeerror/ip-radar/issues/1\n" }; };
-  // 名册两行与 docs/ops/rounds/reject-roster.json 同值(回放钉名册内容;docs 仓不在本仓,不跨 checkout 读)
+  // 回放钉名册内容:整份 15 行与 docs/ops/rounds/reject-roster.json 同值(docs 仓不在本仓,
+  // 不跨 checkout 读;yuexuan521_honeypot_blocklist 已按 #1527 评审 P2-6 从名册删行)。
+  // 每票 wontfix 理由同源票内讨论;monosans/scans_io 带调研文档实测口径。
   const roster = [
-    { candidate: "monosans_proxy_list", date: "2026-11-30", reason: "代理轴已饱和", source: "docs/research/2026-11-30-malwareworld/crosscheck.md", issue: 1435 },
-    { candidate: "scans_io", date: "2026-12-18", reason: "非商用+登录墙+TB 级", source: "docs/reports/2026-12-18-discover-exposure/shortlist.md", issue: 1436 },
+    { candidate: "alice39s_ipinfo_csv_lite", date: "2026-12-18", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1360", issue: 1360 },
+    { candidate: "analogic_ipgeo", date: "2026-12-18", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1359", issue: 1359 },
+    { candidate: "emth361h_honeypot_iocs", date: "2026-12-18", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1356", issue: 1356 },
+    { candidate: "ercindedeoglu_proxies", date: "2026-12-19", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1438", issue: 1438 },
+    { candidate: "feodo_tracker", date: "2026-12-17", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1118", issue: 1118 },
+    { candidate: "ffraud_com_ip_fraud_database", date: "2026-12-17", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1176", issue: 1176 },
+    { candidate: "ipinfo_sample_ip_to_mobile_carri", date: "2026-12-17", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1179", issue: 1179 },
+    { candidate: "kraloveckey_threat_intelligence_", date: "2026-12-17", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1181", issue: 1181 },
+    { candidate: "monosans_proxy_list", date: "2026-11-30", reason: "2026-11-30 malwareworld 轮实测 1,518 键、排他率 7.3%,判「代理轴已饱和」拒收;12-19 又开 #1435(wontfix)", source: "docs/research/2026-11-30-malwareworld/crosscheck.md §表", issue: 1435 },
+    { candidate: "opengeoip_databases", date: "2026-12-18", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1358", issue: 1358 },
+    { candidate: "proxysx_carriers", date: "2026-12-17", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1112", issue: 1112 },
+    { candidate: "scans_io", date: "2026-12-18", reason: "Project Sonar(scans.io)REJECT:许可(非商用)+登录墙+TB 级与小机不兼容,站内托管面只剩 2020–2021 论文工件", source: "docs/reports/2026-12-18-discover-exposure/shortlist.md", issue: 1436 },
+    { candidate: "sslbl", date: "2026-12-17", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1117", issue: 1117 },
+    { candidate: "y1ng_opendata", date: "2026-12-19", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1437", issue: 1437 },
+    { candidate: "ziyadnz_threat_intel_ip_feeds", date: "2026-12-17", reason: "wontfix 关闭(理由见票内讨论); 自动开票候选人工判不收", source: "https://github.com/steponeerror/ip-radar/issues/1180", issue: 1180 },
   ];
   const rows = ["second_edge_intel", "yuexuan521_honeypot_blocklist", "monosans_proxy_list", "scans_io", "y1ng_opendata", "ercindedeoglu_proxies"]
     .map((candidate) => ({ candidate, name: candidate, reasons: [] }));
+  // stub 分面:issue list(--json)= 目标仓真实状态模型——#1434 存在且已关(所有者裁过
+  // 留短表观察,#1527 评审 P2-6),其余六候选不在仓;create 面回新票 URL。
+  const exec = async (cmd, argv) => {
+    calls.push([cmd, ...argv]);
+    if (argv.includes("--json")) return { stdout: JSON.stringify([
+      { number: 1434, title: "[source] yuexuan521_honeypot_blocklist 发现轮候选(2026-12-19-0500-discover)", url: "https://github.com/steponeerror/ip-radar/issues/1434", state: "closed" },
+    ]) };
+    return { stdout: "https://github.com/steponeerror/ip-radar/issues/new\n" };
+  };
   const r = await runEnqueueIssueExit({ roundId: "2026-12-19-0500-discover", dir, rows, shortlist: null, measure: null,
-    modelFace: "real", env: { GH_TOKEN: "ghp_test" }, exec, rejectRoster: roster });
+    modelFace: "real", env: { GH_TOKEN: "ghp_test" }, exec, rejectRoster: roster, auto: true }); // auto=true 同真轮自动面(#958:逐行先查目标仓全量票)
   const st = Object.fromEntries(r.issues.map((x) => [x.candidate, x.status]));
+  // 名册命中四条(留痕带真票号):monosans #1435 / scans_io #1436 / y1ng #1437 / ercindedeoglu #1438
+  const rejNums = r.issues.filter((x) => x.status === "rejected_roster").map((x) => x.issue_number).sort((a, b) => a - b);
+  assert.deepEqual(rejNums, [1435, 1436, 1437, 1438], "交付名册拒四(回填后比工单验收句多拒的几条都是已关 wontfix 票)");
   assert.equal(st.monosans_proxy_list, "rejected_roster");
   assert.equal(st.scans_io, "rejected_roster");
+  assert.equal(st.y1ng_opendata, "rejected_roster");
+  assert.equal(st.ercindedeoglu_proxies, "rejected_roster");
   assert.match(r.issues.find((x) => x.candidate === "monosans_proxy_list").reason, /已拒过\(#1435\)/);
-  assert.equal(st.second_edge_intel, "created", "未命中候选行为不变(照开)");
-  assert.equal(r.issues_opened, 4, "六候选开四拒二");
+  assert.equal(st.second_edge_intel, "created", "不在名册且无票的候选照开(唯一新开)");
+  assert.equal(st.yuexuan521_honeypot_blocklist, "exists_closed", "#1434 不在名册(P2-6 删行):已关票经 #958 查重拦下,不进名册口径");
+  assert.equal(r.issues_opened, 1, "六候选拒四开一(#1527 评审 P1-2 实测口径)");
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -759,10 +790,63 @@ test("#1478 loadRejectRoster:从 <opsRoot>/rounds 读文件;缺文件/坏 JSON=�
   assert.deepEqual(loadRejectRoster({ opsRoot: tmp }), [], "坏 JSON=空");
   fs.writeFileSync(path.join(rounds, REJECT_ROSTER_FILE), JSON.stringify({ rejected: [
     { candidate: "Scans_IO", date: "2026-12-18", reason: "x", source: "y", issue: 1436 },
+    { candidate: "str_issue", date: "2026-12-19", reason: "手写票号字符串", source: "z", issue: "1439" }, // #1527 评审 P3-7:字符串票号先 Number 再判
     { candidate: "", issue: 1 },
     "junk",
   ] }) );
   const rows = loadRejectRoster({ opsRoot: tmp });
-  assert.deepEqual(rows, [{ candidate: "scans_io", date: "2026-12-18", reason: "x", source: "y", issue: 1436 }], "键小写归一,无 candidate 行丢弃");
+  assert.deepEqual(rows, [
+    { candidate: "scans_io", date: "2026-12-18", reason: "x", source: "y", issue: 1436 },
+    { candidate: "str_issue", date: "2026-12-19", reason: "手写票号字符串", source: "z", issue: 1439 },
+  ], "键小写归一,无 candidate 行丢弃,字符串票号归一成数");
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+// —— #1527 评审回修 ——
+
+test("#1527 评审 P1-3/P3-8:出口工件记名册读数 reject_roster(file/status/rows_n);经 enqueueStageIssueExit 缺省读 <opsRoot>/rounds 全链命中", async () => {
+  const tmp = tmpDir();
+  const opsRoot = path.join(tmp, "docs", "ops");
+  const dir = seedCurrentRound(opsRoot);
+  // 名册文件放 <opsRoot>/rounds/(生产形态:数据卷 DOCS_ROOT/ops/rounds/,#1527 评审 P1-3)
+  fs.mkdirSync(path.join(opsRoot, "rounds"), { recursive: true });
+  fs.writeFileSync(path.join(opsRoot, "rounds", REJECT_ROSTER_FILE), JSON.stringify({ rejected: [
+    { candidate: "rdns", date: "2026-12-20", reason: "人工拒收", source: "docs/research/x.md", issue: null },
+  ] }));
+  const calls = [];
+  const exec = ghExecStub(calls);
+  // ctx.rejectRoster 不注入 → 走缺省读文件链(P3-8:接线端到端面)
+  const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real", exec, rosterRows: null };
+  const r = await enqueueStageIssueExit(ctx);
+  assert.equal(r.issues_opened, 0, "rdns 被名册拦下,零新开");
+  const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.issues[0].status, "rejected_roster", "出口工件留 rejected 行(缺省链端到端)");
+  assert.deepEqual(art.reject_roster, { file: path.join(opsRoot, "rounds", REJECT_ROSTER_FILE), status: "ok", rows_n: 1 }, "reject_roster 读数入工件(P1-3:缺位可见面)");
+  // 缺文件面:status=missing 一样留痕(生产静默失效的反面)
+  fs.rmSync(path.join(opsRoot, "rounds", REJECT_ROSTER_FILE));
+  const dir2 = seedCurrentRound(opsRoot, "2026-06-02-0400-discover"); // 另一轮目录:同轮重入会撞 prevDone 短路(非本用例面)
+  const r2 = await enqueueStageIssueExit({ dir: dir2, opsRoot, roundId: "2026-06-02-0400-discover", env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real", exec: ghExecStub([]), rosterRows: null });
+  assert.equal(r2.issues_opened, 1, "名册缺位=退回 #1478 前行为(照开)");
+  const art2 = JSON.parse(fs.readFileSync(path.join(dir2, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art2.reject_roster.status, "missing", "缺位留痕不静默");
+  assert.equal(art2.reject_roster.rows_n, 0);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("#1527 评审 P2-5:点扫面不查名册——selected.txt 点名名册内候选仍开票(点名即裁)", async () => {
+  const tmp = tmpDir();
+  const opsRoot = path.join(tmp, "docs", "ops");
+  const dir = seedPrevRound(opsRoot);
+  fs.writeFileSync(path.join(dir, SELECTED_FILE), "rDNS 主机名\n"); // 点名一个「假如在名册里」的候选
+  const calls = [];
+  // sweepSelectedRounds 不接名册参数(#1527 评审 P2-5 保留现状):即使候选与名册行同
+  // candidate 也照开——名册只拦自动面,点名即裁。
+  const exec = async (cmd, argv) => { calls.push([cmd, ...argv]); return { stdout: "https://github.com/steponeerror/ip-radar/issues/30\n" }; };
+  const env = { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" };
+  const r = await sweepSelectedRounds({ opsRoot, currentRoundId: "2026-06-02-0400-discover", modelFace: "real", env, exec });
+  assert.equal(r.issues_opened, 1, "点扫面点名即裁,名册不拦(selected.txt 是比名册更新的人裁)");
+  const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.issues[0].status, "created");
+  assert.ok(!art.issues.some((x) => x.status === "rejected_roster"), "点扫面零 rejected 行");
   fs.rmSync(tmp, { recursive: true, force: true });
 });

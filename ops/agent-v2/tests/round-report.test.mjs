@@ -153,6 +153,29 @@ test("发现轮结论判定看 issue status 集(P1-4);全 exists_closed 降「�
     assert.equal(closed.tier, "不用管");
     assert.match(closed.why, /这轮找到的 1 个候选都是你以前裁过并关掉票的,没有新事。/);
     assert.ok(!closed.why.includes("已开成工单"));
+    // #1527 评审 P1-1:全 rejected_roster(#1478 名册命中)= 所有者已拒过 → 不用管;
+    // #1478 前这些候选经 #958 记 exists_closed 是不用管,名册拦下后不能反过来要他重裁。
+    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+      status: "exists", issues: [
+        { candidate: "monosans_proxy_list", status: "rejected_roster", issue_number: 1435 },
+        { candidate: "scans_io", status: "rejected_roster", issue_number: 1436 },
+      ],
+    }));
+    const rej = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.equal(rej.tier, "不用管");
+    assert.match(rej.why, /这轮找到的 2 个候选都是你以前拒过的,没有新事。/);
+    assert.ok(!rej.why.includes("等你"));
+    // 混合轮(有 created 也有 rejected_roster):沿用要你裁,计数扣掉名册命中
+    fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a" }, { candidate: "b" }], flagged: [] }));
+    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+      status: "emitted", issues: [
+        { candidate: "rdns", status: "created", issue_url: "https://example.invalid/i/2" },
+        { candidate: "scans_io", status: "rejected_roster", issue_number: 1436 },
+      ],
+    }));
+    const mixed = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.equal(mixed.tier, "要你裁");
+    assert.match(mixed.why, /这轮找到 1 个值得加的数据源,已开成工单/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
