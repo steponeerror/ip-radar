@@ -69,6 +69,31 @@ export async function anchorSweepCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, tim
     return { ok: false, env: envelope("infra", String(e.stderr ?? e.message ?? "").slice(0, 300)), cmd, trace: { cmd, rc: c.rc } };
   }
 }
+// ── 源分类只读 CLI 单源(票 #1487;anchorSweepCli 同型先例)──────────────
+// 面向 backend/ipdb/_source_categories.py(纯导入列出 源名→分类,不实例化
+// 源、不读数据目录、不联网;分类表不得在 JS/清单手抄,2026-12-19 所有者裁)。
+// 与 anchorSweepCli 同一套 OPS_EVAL_PY 桥,现有单测的 stub 桩方式照旧可用。
+// 永不抛:失败返 {ok:false}(ITEMIZE 降级全 other + 一行 warning,健康轮不因
+// 分类命令失败而失败——#1487 裁决原文「命令失败或输出为空:全部按 other」)。
+export const SOURCE_CATEGORIES_SCRIPT = path.join(ROOT, "backend", "ipdb", "_source_categories.py");
+export async function sourceCategoriesCli({ evalPy = EVAL_PY, timeoutMs = 120_000 } = {}) {
+  const cmd = `${evalPy} ${SOURCE_CATEGORIES_SCRIPT}`;
+  try {
+    const { stdout } = await execFileP(evalPy, [SOURCE_CATEGORIES_SCRIPT],
+      { cwd: path.join(ROOT, "backend"), env: process.env, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 });
+    const map = new Map();
+    for (const line of stdout.split("\n")) {
+      const s = line.trim();
+      if (!s) continue;
+      const i = s.indexOf("\t");
+      if (i > 0) map.set(s.slice(0, i), s.slice(i + 1));
+    }
+    if (map.size === 0) return { ok: false, map, cmd, err: "empty output" };
+    return { ok: true, map, rc: 0, cmd };
+  } catch (e) {
+    return { ok: false, map: new Map(), cmd, err: String(e.stderr ?? e.message ?? "").slice(0, 300) };
+  }
+}
 // ghIssueCreate——开 gh issue(出口只写不动作两写口之一;失败永不抛,分类信封同 gh_search 四码)。
 // #479 乙:同起点审计定时腿 CLI 单源(scripts/audit_same_start.py 全量模式;零模型零网络,
 // 数据目录只读——脚本内置 spy+POOL_CHILD+投影 no-op 三重只读保证,读数即生产读数)。nice -n 10

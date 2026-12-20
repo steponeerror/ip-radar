@@ -153,6 +153,47 @@ test("发现轮结论判定看 issue status 集(P1-4);全 exists_closed 降「�
     assert.equal(closed.tier, "不用管");
     assert.match(closed.why, /这轮找到的 1 个候选都是你以前裁过并关掉票的,没有新事。/);
     assert.ok(!closed.why.includes("已开成工单"));
+    // #1527 评审 P1-1:全 rejected_roster(#1478 名册命中)= 所有者已拒过 → 不用管;
+    // #1478 前这些候选经 #958 记 exists_closed 是不用管,名册拦下后不能反过来要他重裁。
+    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+      status: "exists", issues: [
+        { candidate: "monosans_proxy_list", status: "rejected_roster", issue_number: 1435 },
+        { candidate: "scans_io", status: "rejected_roster", issue_number: 1436 },
+      ],
+    }));
+    const rej = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.equal(rej.tier, "不用管");
+    assert.match(rej.why, /这轮找到的 2 个候选都是你以前拒过的,没有新事。/);
+    assert.ok(!rej.why.includes("等你"));
+    // 混合轮(有 created 也有 rejected_roster):沿用要你裁,计数扣掉名册命中
+    fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a" }, { candidate: "b" }], flagged: [] }));
+    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+      status: "emitted", issues: [
+        { candidate: "rdns", status: "created", issue_url: "https://example.invalid/i/2" },
+        { candidate: "scans_io", status: "rejected_roster", issue_number: 1436 },
+      ],
+    }));
+    const mixed = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.equal(mixed.tier, "要你裁");
+    assert.match(mixed.why, /这轮找到 1 个值得加的数据源,已开成工单/);
+    // #1527 评审 P2-6:nNew 用 created 行数,不是 nEnq - nRej——名册命中行也可能
+    // 来自 flagged(nEnq 只数 enqueued,相减会少报)。enqueued 1 + flagged 1、
+    // created 1 + rejected 1 → 老公式 1-1=0,新口径 1。
+    fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a" }], flagged: [{ candidate: "scans_io" }] }));
+    const flaggedMix = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.equal(flaggedMix.tier, "要你裁");
+    assert.match(flaggedMix.why, /这轮找到 1 个值得加的数据源,已开成工单/);
+    // #1527 评审 P2-2:名册命中混着 failed(开票失败)的轮不判「不用管」——
+    // 事情没落地,「都是你以前拒过的」是假话。
+    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+      status: "emitted", issues: [
+        { candidate: "scans_io", status: "rejected_roster", issue_number: 1436 },
+        { candidate: "rdns", status: "failed", reason: "gh_error" },
+      ],
+    }));
+    const rejFailed = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.notEqual(rejFailed.tier, "不用管", "名册命中+failed 混轮不判不用管(P2-2)");
+    assert.equal(rejFailed.tier, "要你裁");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

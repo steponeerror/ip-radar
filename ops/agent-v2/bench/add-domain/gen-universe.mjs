@@ -64,7 +64,15 @@ for s in _registry.sources():
     host = getattr(s, "download_host", None) or (urlparse(url).hostname if url else None) or "-"
     if not urls:
         # 多端点源兜底:url attr 空串,真实地址在模块常量(firehol/malicious_ip 同款) 禁词引用:判据引用——多端点源实例名(score.mjs DUMP_URLS_SCRIPT 注释同款)
+        # #1520 判例:attribution 声明 url 不是下载端点,不许入 url 面(曾有一个商业源,
+        # 其 attribution url 与 download_host 同 host,把 sorted(urls)[0] 顶掉致
+        # universe.jsonl 勘误行字节漂移——字面量兜底排除声明值,只取源自己的 url 面;
+        # 这里不写源名,域目录 leak 闸会扫本文件)
+        attribution = getattr(s, "attribution", None) or {}
+        declared = {attribution["url"]} if isinstance(attribution.get("url"), str) else set()
         for lit in re.findall(r"https?://[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]+", src):
+            if lit in declared:
+                continue
             try:
                 lh = urlparse(lit).hostname
             except Exception:

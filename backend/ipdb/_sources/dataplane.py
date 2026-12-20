@@ -95,6 +95,9 @@ DATAPLANE_MAP = {
 
 class DataplaneSource(Source):
     name = "dataplane"
+    # #1510 切片 1:signal file header: "free for non-commercial use ONLY"; no redistribution (module note 2026-12-20; export-repo PR #12 verified 2026-12-19)
+    data_license = "LicenseRef-Dataplane-NC-Only"
+    attribution = {"name": "Dataplane", "url": "https://dataplane.org"}
     # 上游唯一时间 = 最近一次出现(#523 裁决 Q27):只写 last_seen,不写 first_seen。
     single_timestamp_means = "last_seen"
     category = "threat"
