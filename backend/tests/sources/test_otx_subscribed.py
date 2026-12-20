@@ -430,10 +430,13 @@ class TestPagingTakeAllAndDropCounting:
         pages[n + 2] = {"count": total, "results": []}
         return pages
 
-    def _run(self, monkeypatch, tmp_path, pages):
-        s = OtxSubscribedSource(tmp_path)
-        monkeypatch.setattr(s, "_fetch_json_page",
-                            lambda page, headers, token=None: pages.get(page))
+    @staticmethod
+    def _run(monkeypatch, tmp_path, pages):
+        # 子类覆写 _fetch_json_page 而非 monkeypatch 私名(#557 patch 基线只降不升,
+        # CI 实红 test_real_tree_matches_baseline assert 190 == 191 后改道)
+        s = type("_FakePagedSource", (OtxSubscribedSource,), {
+            "_fetch_json_page": lambda self, page, headers, token=None: pages.get(page),
+        })(tmp_path)
         monkeypatch.setenv("OTX_API_KEY", "test-key")
         return s
 
