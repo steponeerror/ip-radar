@@ -244,7 +244,8 @@ def test_tweetfeed_keys_unmapped_hashtag_summary(tmp_path, caplog):
     tweetfeed-keys 摘要(IP 遍在分类前就跳过非 IP 行,这些标签 IP 遍
     从未见过,不是重发)。"""
     rows = (
-        "2025-07-31 00:00:00,a,domain,evil.example.com,#valleyrat,https://x.com/1\n"
+        # #1565 后 #valleyrat 已映射 → 改用 #kimsuky(行为体类,维持不映射)
+        "2025-07-31 00:00:00,a,domain,evil.example.com,#kimsuky,https://x.com/1\n"
         "2025-07-31 00:01:00,b,url,http://evil.example.com/a,#phishing,https://x.com/2\n"
     )
     (tmp_path / "tweetfeed.csv").write_text(rows)
@@ -256,7 +257,7 @@ def test_tweetfeed_keys_unmapped_hashtag_summary(tmp_path, caplog):
     warns = [r for r in caplog.records if r.name == "ipdb._sources.tweetfeed"]
     assert len(warns) == 1
     msg = warns[0].getMessage()
-    assert "tweetfeed-keys" in msg and "#valleyrat=1" in msg
+    assert "tweetfeed-keys" in msg and "#kimsuky=1" in msg
 
 
 def test_urlhaus_keys_unmapped_tag_summary_domain_rows_only(tmp_path, caplog):

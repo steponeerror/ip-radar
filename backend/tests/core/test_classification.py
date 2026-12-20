@@ -109,3 +109,33 @@ class TestUrlhausThreatMap:
         # malware_download 本身无可映射值，走 tags 兜底（spec 决策）
         assert "malware_download" not in URLHAUS_THREAT_MAP
 
+
+
+class Test1565TagMappingRound:
+    """#1565 归类轮(2026-12-20 所有者裁「按事实包推荐」;facts-1565 §3):
+    代表键钉落点;刻意维持不映射的族钉缺席(词表对照锚 = RSIT/IntelMQ
+    子集,无 actor 域;scam≠phishing 口径不放宽;平台类不决定分类)。
+    tweetfeed reliability=0.50 → 系数恒 0,映射轮分数零变化(facts-1565 §5)。"""
+
+    def test_tweetfeed_new_keys(self):
+        assert TWEETFEED_MAP["#ransomware"] == "c2-server"   # #1307 家族塌到基础设施角色
+        assert TWEETFEED_MAP["#infostealer"] == "c2-server"
+        assert TWEETFEED_MAP["#njrat"] == "c2-server"
+        assert TWEETFEED_MAP["#clickfix"] == "phishing"
+        assert TWEETFEED_MAP["#log4shell"] == "exploit"
+        assert TWEETFEED_MAP["#opendir"] == "misconfiguration"
+        assert TWEETFEED_MAP["#trojan"] == "malware"
+        assert TWEETFEED_MAP["#magecart"] == "infected-system"
+
+    def test_deliberately_unmapped_stay_absent(self):
+        for tag in ("#kimsuky", "#dprk", "#apt", "#lazarus",     # 行为体归属类
+                    "#scam", "#cryptoscam", "#malvertising",     # scam 宽口径族
+                    "#booking", "#android"):                     # 平台类
+            assert tag not in TWEETFEED_MAP, tag
+
+    def test_urlhaus_malware_download_known_unmapped(self):
+        from ipdb._sources.urlhaus import URLHAUS_KNOWN_UNMAPPED
+        # 免计名单只含 threat 列已知不映射值;不进 URLHAUS_THREAT_MAP
+        # (threat 优先于 tags,显式映射会把 mirai 行掀回 malware-distribution)
+        assert "malware_download" in URLHAUS_KNOWN_UNMAPPED
+        assert "malware_download" not in URLHAUS_THREAT_MAP
