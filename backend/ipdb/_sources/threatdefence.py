@@ -145,7 +145,11 @@ _COLUMNS = ("type", "value", "confidence", "context", "actor", "source",
 
 class ThreatdefenceSource(Source):
     name = "threatdefence"
-    # #1622 数据许可声明(GitHub license API spdx_id: MIT + README verbatim(模块头注,2026-12 核))
+    # #1622 数据许可声明;#1651 复核原文(2026-12-21,核对人 = #1651 实现者):
+    # GitHub license API repos/ThreatDefence/agentic-attack-detections/license
+    # → "MIT License";LICENSE 文件(https://github.com/ThreatDefence/
+    # agentic-attack-detections/blob/HEAD/LICENSE)首行逐字
+    # "Copyright (c) 2026 ThreatDefence Pty Ltd and contributors"。
     data_license = "MIT"
     attribution = {"name": "ThreatDefence", "url": "https://github.com/ThreatDefence"}
     category = "threat"
