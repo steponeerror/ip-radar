@@ -551,6 +551,7 @@ export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist =
       const prev = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
       if (prev?.round_id === roundId) {
         if (prev.candidates_file) prevExtra.candidates_file = prev.candidates_file; // #563 清单件指向不丢
+        if (prev.list_truncated) prevExtra.list_truncated = true; // #1653 review-1681 P1:截断告警键带回——同轮重入/点扫重入不调 listOnce,重写工件若不带回会把上一程的 list_truncated 抹掉(已记 exists 行是按截断清单判的,证据永不灭失)
         if (Number.isFinite(prev.n_candidates)) prevExtra.n_candidates = prev.n_candidates;
         if (Array.isArray(prev.issues) && prev.issues.length) { // 先程 issues 记录保留(#563 修批:emitted 不拦后,重试/增量点扫会重写工件——不合并会把先程 created 行抹掉,下轮会重开=证据灭失)
           prevExtra.issues = prev.issues;

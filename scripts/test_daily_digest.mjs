@@ -173,6 +173,8 @@ test("renderDigest:查重命中零外发轮在日报里与零候选轮区分(#16
       ? { ...r, issue_rows: [
           { candidate: "rdns", status: "exists" },
           { candidate: "old_one", status: "exists_closed" },
+          { candidate: "net_err", status: "failed", title: "t", code: "gh_error", reason: "rate limit" },
+          { candidate: "roster_hit", status: "rejected_roster", title: "t", issue_number: 1435 }, // review-1681 P2:排除面钉住——failed / rejected_roster 不算查重命中(票面只裁 exists / exists_closed)
         ] }
       : r),
   });

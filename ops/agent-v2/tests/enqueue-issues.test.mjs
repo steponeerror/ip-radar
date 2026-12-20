@@ -453,6 +453,34 @@ test("#1653 清单分页截断:工件 list_truncated 留痕,查重照旧宁开�
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("#1653 review-1681 P1:截断轮 list_truncated 同轮重入 / 点扫重写工件后键仍在(证据永不灭失)", async () => {
+  const dir = tmpDir();
+  const env = { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" };
+  const rows = ["alpha_feed"].map((candidate) => ({ candidate, name: candidate, reasons: [] }));
+  const execTrunc = ghExecStub([], { listJson: "[]".repeat(50) });
+  await runEnqueueIssueExit({ roundId: ROUND, dir, rows, shortlist: FX_SH, measure: FX_ME,
+    modelFace: "real", env, exec: execTrunc, auto: true });
+  let art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.list_truncated, true, "前提:首轮截断已留告警键");
+  // 同轮重入(auto):候选全在 prevDone,循环全短路不调 listOnce,writeArtifact 整写不抹键
+  const calls2 = [];
+  const exec2 = ghExecStub(calls2, { listJson: "[]" });
+  await runEnqueueIssueExit({ roundId: ROUND, dir, rows, shortlist: FX_SH, measure: FX_ME,
+    modelFace: "real", env, exec: exec2, auto: true });
+  assert.equal(calls2.length, 0, "全短路重入零查询");
+  art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.list_truncated, true, "同轮重入后截断告警键仍在");
+  // 点扫面(runEnqueueIssueExit 不传 auto,同点头清扫调用形):重写工件同样不抹
+  const calls3 = [];
+  const exec3 = ghExecStub(calls3, { listJson: "[]" });
+  await runEnqueueIssueExit({ roundId: ROUND, dir, rows, shortlist: FX_SH, measure: FX_ME,
+    modelFace: "real", env, exec: exec3 });
+  assert.equal(calls3.length, 0, "点扫面短路零查询");
+  art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.list_truncated, true, "点扫重写后截断告警键仍在");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("#1653 未截断轮不带 list_truncated 键(零噪音)", async () => {
   const dir = tmpDir();
   const exec = ghExecStub([], { listJson: "[]" });
