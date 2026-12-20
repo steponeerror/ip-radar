@@ -210,7 +210,7 @@ export function discoverReadings(dir) {
   return out;
 }
 
-function healthReadings(dir) {
+function healthReadings(dir, opsRoot) {
   const out = [];
   const surv = j(path.join(dir, "02-verify-survivors.json"));
   if (surv) out.push(`- 幸存信号:${(surv.survivors ?? []).length} — 02-verify-survivors.json`);
