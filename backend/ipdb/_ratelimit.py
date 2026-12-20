@@ -39,6 +39,7 @@ KEYED_BATCH = "60/minute"  # keyed 统一桶:批量 + 单查 + stix + 反查
 LOOKUP_GET = "30/minute"   # 匿名单查(lookup + stix):按 IP
 REVERSE_ANON = "6/minute"  # 匿名反查(by-family / by-domain):按 IP,单独的桶(2026-12-10 裁决第四轮第 7 条)
 LOGIN = "5/minute"         # 登录爆破:按 IP,计所有尝试
+VERSION_REFRESH = "6/minute"  # /api/version?refresh(#1615):按 IP,桶只计带 refresh 的请求
 
 limiter = Limiter(
     key_func=get_remote_address,
@@ -95,3 +96,19 @@ def keyed_query_limit():
 def login_limit():
     """登录爆破守卫:5/min 按 IP,计所有尝试(包装在 authenticate 之前)。"""
     return limiter.limit(LOGIN)
+
+
+def _wants_refresh(request) -> bool:
+    """请求在要强制刷新(#1615;取值集与 FastAPI bool 解析的接受面一致,
+    refresh=false / 缺参 = 常规读)。"""
+    return request.query_params.get("refresh", "").lower() in ("1", "true", "yes", "on")
+
+
+def version_refresh_limit():
+    """#1615:/api/version 的 refresh 守卫。桶只计带 refresh 的请求
+    (exempt_when 豁免常规读——票面验收 2「不带 refresh 的正常读不受
+    影响」;匿名 refresh 由路由层忽略 force 后仍计入本桶,高频打者
+    6/min 后吃 429);limiter.limit 按端点路径 + 远程地址分桶,不与
+    其它桶共享预算。"""
+    return limiter.limit(VERSION_REFRESH,
+                         exempt_when=lambda r: not _wants_refresh(r))

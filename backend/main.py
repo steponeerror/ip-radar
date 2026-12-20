@@ -2486,8 +2486,17 @@ def _spawn_update() -> None:
 
 @app.get("/api/version", response_model=VersionOut,
           responses=_ERRS_422_500)
+@_ipdb_ratelimit.version_refresh_limit()
 async def api_version(request: Request, refresh: bool = False):
-    latest = await _ipdb_version.fetch_latest(force=refresh)
+    # #1615(#744 探索 45 摩擦点 2):refresh 只对带管理凭据的请求生效
+    # (口径同 _carries_admin_credentials + _is_demo_admin 旁路);匿名
+    # 请求忽略 refresh 走 1h TTL 缓存,堵「匿名 force 绕缓存驱动无上限
+    # 出站拉 GitHub release」的放大面。限流桶只计带 refresh 的请求
+    # (见 _ratelimit.version_refresh_limit),按 IP 6/min,装饰器必须
+    # 在路由装饰器之下(main.py Task 7 注:实证见 task-7-report)。
+    force = refresh and (_carries_admin_credentials(request)
+                         or _is_demo_admin(request))
+    latest = await _ipdb_version.fetch_latest(force=force)
     tag = latest["tag"] if latest else None
     demo = public_demo_enabled() and not _is_demo_admin(request)
     return {
