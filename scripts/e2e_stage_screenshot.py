@@ -52,7 +52,10 @@ def _load_playwright():
 
 def api_smoke(base: str) -> bool:
     """批量查询冒烟:双头 POST /api/query/stream,3 个公共 IP。
-    返回是否拿到 200 且 row 事件数 == 3。"""
+    返回是否拿到 200 且 row 事件数 == 3。
+    响应是 NDJSON(application/x-ndjson),每行一个 JSON 事件
+    (backend/ipdb/_stream.py 的 _row_event/_done_event):按 type=="row"
+    计数,终态读 done.error——done 无 error 才算通过。"""
     req = urllib.request.Request(
         base + "/api/query/stream",
         data=json.dumps({"ips": ["1.1.1.1", "8.8.8.8", "9.9.9.9"]}).encode(),
@@ -66,14 +69,30 @@ def api_smoke(base: str) -> bool:
     try:
         with urllib.request.urlopen(req, timeout=90) as resp:
             body = resp.read().decode()
-        rows = [ln for ln in body.splitlines() if ln.startswith("data:") and '"row"' in ln]
-        print(f"api-smoke: 200, row 事件 {len(rows)} 条")
-        return len(rows) == 3
+        rows = 0
+        done = None
+        for ln in body.splitlines():
+            if not ln.strip():
+                continue
+            evt = json.loads(ln)
+            if evt.get("type") == "row":
+                rows += 1
+            elif evt.get("type") == "done":
+                done = evt
+        if done is not None and done.get("error"):
+            print(f"api-smoke: FAIL,done.error = {done.get('error')}", file=sys.stderr)
+            return False
+        print(f"api-smoke: 200, row 事件 {rows} 条")
+        return rows == 3
     except urllib.error.HTTPError as e:
-        print(f"api-smoke: HTTP {e.code}", file=sys.stderr)
+        msg = f"api-smoke: HTTP {e.code}"
+        if e.code == 429:
+            retry_after = e.headers.get("Retry-After", "?")
+            msg += f" (Retry-After: {retry_after};匿名桶 12 次/分,等 60 秒再试)"
+        print(msg, file=sys.stderr)
         return False
-    except urllib.error.URLError as e:
-        print(f"api-smoke: 连接失败 {e.reason}", file=sys.stderr)
+    except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as e:
+        print(f"api-smoke: FAIL,{type(e).__name__}: {e}", file=sys.stderr)
         return False
 
 
@@ -139,9 +158,26 @@ def main() -> int:
                 print("FAIL: 没找到查询按钮", file=sys.stderr)
                 ok = False
             else:
-                btn.click()
-                page.wait_for_timeout(15000)
-                shot("query-results")
+                # P1-2(#1734 评审):点击后用 expect_response 抓
+                # /api/query/stream 的真实状态码,非 200 记 FAIL——
+                # 冷启窗内页面只出「预热中/查询失败」横幅,固定等待
+                # 会假绿。截图照留(失败现场也要图)。
+                try:
+                    with page.expect_response(
+                            lambda r: "/api/query/stream" in r.url,
+                            timeout=60000) as resp_info:
+                        btn.click()
+                    status = resp_info.value.status
+                    page.wait_for_timeout(3000)   # 行上屏动画
+                    shot("query-results")
+                    if status != 200:
+                        print(f"FAIL: 批量查询 HTTP {status}", file=sys.stderr)
+                        ok = False
+                except Exception as e:
+                    shot("query-results")
+                    print(f"FAIL: 批量查询无响应/异常: {type(e).__name__}: {e}",
+                          file=sys.stderr)
+                    ok = False
 
         # 管理台 /admin:演示站匿名 = 登录门;逐页签只看不改(演示守卫预期)
         for tab in ("sources", "keys", "settings"):
