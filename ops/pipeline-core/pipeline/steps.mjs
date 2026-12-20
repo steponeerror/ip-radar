@@ -324,7 +324,9 @@ export function impactTail(bucket, source, catMap) { // 导出供 steps-units �
   const tails = IMPACT_TAILS[bucket];
   if (!tails) return "";
   const cat = catMap?.get(source);
-  return tails[tails[cat] ? cat : "other"];
+  // Object.hasOwn 而非真值查找(评审 P3-2,#1533):分类名撞 Object.prototype 键
+  // (如 "toString"、"constructor")时真值查找会取到继承函数;现状分类闭集不可达,防后续开类。
+  return tails[Object.hasOwn(tails, cat) ? cat : "other"];
 }
 const IMPACT_BY_BUCKET = {
   frozen: (f, cats) => `${f.source} 情报源冻结(Last-Modified ${f.age_days} 天无更新),${impactTail("frozen", f.source, cats)}`,
