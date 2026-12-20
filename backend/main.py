@@ -185,10 +185,22 @@ def _compute_window_sec() -> float:
         psutil.virtual_memory().total / 1e9)
 
 
+# 暖加载进行中标志(#1618 评审回修 P1):load_db 逐源加载,第一个源加载完
+# registry.db_loaded() 就翻 True,而此时整库尚未可用——门若只看 registry 探针
+# 会在加载中途放行,查询拿到缺源判定且无提示(违反「无证据即无话」)。Event
+# 缺省 set(不在加载),暖支起线程前 clear、线程收尾 finally set;加载全程门
+# 按零覆盖持住,中途查询回 warming。冷支不碰它,冷启窗口/deadline 语义不动。
+_warm_load_done = threading.Event()
+_warm_load_done.set()
+# 暖支线程句柄(#1618 评审回修 P2-1):lifespan shutdown 要在 close_read_envs
+# 前 join 它——暖线程可能正在 open_env_read,与 env.close() 并发是仓内记载的
+# 段错误路径(_sources/_lmdb.close_read_envs docstring)。
+_warm_thread: threading.Thread | None = None
+
 _cold_gate = _coldstart.ColdStartGate(
     now=time.time,
     tasks_active=manager.has_active_offline_tasks,
-    db_loaded=lambda: _ipdb_registry.db_loaded(),
+    db_loaded=lambda: _warm_load_done.is_set() and _ipdb_registry.db_loaded(),
     enabled_sources=lambda: _ipdb_registry.enabled_sources(),
     compute_window_sec=_compute_window_sec)
 
@@ -494,9 +506,10 @@ def _startup_warm():
     """Warm path body (#1618): load all sources from disk, then refresh any
     stale ones (enqueue_stale stays AFTER load and the scans, same thread,
     sequential — 不新写并发). Since #1618 this runs on the warm-start
-    background thread, not the lifespan thread; until load_db() flips
-    db_loaded() True the cold gate holds queries with a warming 503 (same
-    blocking semantics as the cold branch)."""
+    background thread, not the lifespan thread; for the whole duration of
+    load_db() the cold gate holds queries with a warming 503 (same blocking
+    semantics as the cold branch; held via _warm_load_done, not the
+    per-source registry probe — 评审回修 P1,#1641)."""
     from ipdb._registry import keys_rebuild_reason, sources_needing_rebuild
     load_db()
     _ensure_valve_sampler()
@@ -522,17 +535,25 @@ def _startup_warm():
 
 def _warm_start_background():
     """#1618: run the warm body off the lifespan thread so uvicorn starts
-    listening before load_db finishes (measured ~1.3s saved locally; larger
-    on the production cold-disk host). Failure handling mirrors
-    _cold_start_background: log, keep serving — the gate holds (warming
-    503 / WarmupBanner) since zero sources got loaded. Deviation note:
-    previously a raise here aborted process startup entirely; now startup
-    completes and the failure surfaces as a held gate + ERROR log."""
+    listening before load_db finishes (local measure: non-query endpoints
+    reachable ~1.1–1.3s earlier; query-available time is NOT earlier —
+    roughly unchanged vs the synchronous build, 评审回修 P1-3; the production
+    cold-disk delta is unmeasured, explore-41 marks it as conjecture).
+    finally 释放 _warm_load_done 是门的唯一出口:无论成败,加载段结束后由
+    registry 真值接管(全成功 → ready;部分失败 → 已加载源口径,门放行)。
+    Deviation note: previously a raise here aborted process startup entirely;
+    now startup completes and the failure surfaces as an ERROR log + the
+    catch-up batch (enqueue_stale) of THIS boot being lost — load_db swallows
+    per-source failures, so a bare Exception here is only reachable in the
+    post-load steps (_ensure_valve_sampler / scans / enqueue); periodic
+    scans re-enqueue later (评审回修 P2-4 docstring correction)."""
     try:
         _startup_warm()
     except Exception:
         logging.getLogger(__name__).exception(
             "warm-start background thread failed")
+    finally:
+        _warm_load_done.set()
 
 
 def _startup():
@@ -542,8 +563,15 @@ def _startup():
         threading.Thread(daemon=True, target=_cold_start_background,
                          name="cold-start").start()
     else:
-        threading.Thread(daemon=True, target=_warm_start_background,
-                         name="warm-start").start()
+        # 暖加载全程持门(评审回修 P1)+ 有限 deadline(arm_from_now:窗锚
+        # 进程起点;正常路径线程收尾即 set Event,deadline 只在加载卡死/
+        # 失败的边沿兜底,不会因 inf 永久关)。
+        _warm_load_done.clear()
+        _cold_gate.arm_from_now()
+        global _warm_thread
+        _warm_thread = threading.Thread(daemon=True, target=_warm_start_background,
+                                        name="warm-start")
+        _warm_thread.start()
 
 
 def _warn_unknown_private_sources() -> None:
@@ -741,6 +769,11 @@ async def lifespan(app: FastAPI):
         if key_pool is not None:
             key_pool.shutdown(wait=False)
         _batch_pool.set_key_pool(None)
+        # #1618 评审回修 P2-1:先等暖加载线程收尾(上限 30s)再关读环境——
+        # 暖线程可能正握着 open_env_read 的 env,与 close 并发是
+        # _sources/_lmdb.close_read_envs docstring 记载的段错误路径。
+        if _warm_thread is not None and _warm_thread.is_alive():
+            _warm_thread.join(timeout=30)
         # #909:退出前释放查询侧只读 LMDB 句柄(open_env_read 的进程内
         # 复用表按设计不显式 close;关口定义见 _sources._lmdb.close_read_envs)。
         _ipdb_src_lmdb.close_read_envs()

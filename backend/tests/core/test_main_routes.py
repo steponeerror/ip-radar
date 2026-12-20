@@ -708,6 +708,14 @@ class TestLifespanColdStartNonBlocking:
              patch.object(main.manager, "enqueue_stale"):
             with TestClient(main.app) as client:
                 load_db()  # warm path 走 _startup_warm → load_db(后台线程已桩空)
+                # #1618 评审回修 P2-2:patch 作用域必须盖住线程整个生命周期——
+                # 暖线程在 patch 退出后恢复真函数会摸真注册表(真补账扫描/真
+                # enqueue,#1230 在飞泄漏)。离开 with 前先 join。同时 #1618
+                # 回修后暖加载全程持门(_warm_load_done),不 join 就断言
+                # warming_up 会与线程收尾赛跑。
+                for t in threading.enumerate():
+                    if t.name == "warm-start":
+                        t.join(timeout=15)
                 r = client.get("/api/db-status")
                 assert r.status_code == 200
                 assert r.json()["warming_up"] is False

@@ -66,7 +66,10 @@ def test_startup_warm_branch_calls_startup_warm():
         # instead of asserting synchronously after _startup() returns.
         assert called.wait(timeout=10), "warm-start background thread never ran"
         cold_bg.assert_not_called()   # warm branch must not spawn a background build
-        assert main._cold_gate.deadline == math.inf  # warm branch never arms the window
+        # #1618 评审回修(P1 配套,#1641):暖支现在显式臂一个有限 deadline
+        # (arm_from_now,窗锚进程起点;正常路径线程收尾即 set _warm_load_done,
+        # deadline 只在加载卡死/失败的边沿兜底,不再是 inf 永久关)。
+        assert main._cold_gate.deadline != math.inf
     finally:
         main._cold_gate.deadline = saved_deadline
 

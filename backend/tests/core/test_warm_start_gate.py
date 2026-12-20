@@ -103,3 +103,74 @@ def test_warm_load_non_query_endpoints_not_gated(monkeypatch, tmp_path):
         for t in threading.enumerate():
             if t.name == "warm-start":
                 t.join(timeout=15)
+
+
+def test_warm_load_gate_holds_until_load_db_fully_done(monkeypatch, tmp_path):
+    """证红(#1618 评审回修 P1,#1641):load_db 逐源加载,第一个源加载完
+    registry.db_loaded() 就翻 True —— 修复前门在加载中途放行,查询拿到
+    缺源判定;修复后门持到 _warm_load_done 在线程收尾 set 为止。
+
+    摆场:两个假源挂在公有缝 _ipdb_registry.enabled_sources / db_loaded
+    (实例方法,公有名,私名闸零增量),A 立即加载、B 卡在 release 上;
+    registry.db_loaded 按「任一已加载」口径翻真 —— 这正是修复前让门提前
+    放行的探针。门探针(gate.db_loaded)不打桩,走真 Event 链。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("IP_RADAR_AUTH_DB", str(tmp_path / "auth.db"))
+
+    gate = main._cold_gate
+    monkeypatch.setattr(gate, "coverage_building", lambda: False)
+    state = {"a_loaded": False, "b_loaded": False}
+
+    def _fake_health(name):
+        return SimpleNamespace(loaded=True, last_updated=None, record_count=0,
+                               is_stale=False, covered_v6_nets=0, name=name)
+
+    src_a = SimpleNamespace(name="fake_a", health=lambda: _fake_health("fake_a"))
+    src_b = SimpleNamespace(name="fake_b", health=lambda: _fake_health("fake_b"))
+
+    # 公有缝实例方法(default 单例):enabled_sources 非空(blocking_reason
+    # 否则诚实报 no-sources),db_loaded「任一已加载」= 修复前的放行口径;
+    # 门 lambda 走模块级包装函数 → default.<method>(),lookup_with_input
+    # 的守卫也走同一实例方法,一处桩两处生效。
+    monkeypatch.setattr(main._ipdb_registry.default, "enabled_sources",
+                        lambda: [src_a, src_b])
+    monkeypatch.setattr(main._ipdb_registry.default, "db_loaded",
+                        lambda: state["a_loaded"] or state["b_loaded"])
+
+    release = threading.Event()
+
+    def _staggered_load_db():
+        state["a_loaded"] = True          # 源 A 毫秒级加载完(生产=abuseipdb)
+        release.wait(timeout=15)          # 源 B 还在加载
+        state["b_loaded"] = True
+
+    _warm_branch_stub(tmp_path, monkeypatch)
+    monkeypatch.setattr(main, "load_db", _staggered_load_db)
+    monkeypatch.setattr("ipdb._registry.sources_needing_rebuild", lambda: [])
+    monkeypatch.setattr(main, "stale_source_names", lambda: [])
+    monkeypatch.setattr("ipdb._registry.keys_rebuild_reason", lambda s: None)
+    monkeypatch.setattr(main.manager, "enqueue_stale", lambda merge: None)
+
+    with TestClient(main.app, headers=SAME_ORIGIN) as client:
+        assert state["a_loaded"], "lifespan blocked on warm load_db"
+        assert not state["b_loaded"], "load_db finished too fast to observe"
+        # A 已加载、B 未完:registry 探针已翻 True,门必须仍持住(证红点:
+        # 修复前这里拿到放行,查询返回缺源判定)。
+        r = client.get("/api/db-status")
+        assert r.status_code == 200
+        assert r.json()["warming_up"] is True   # P2-3:部分加载期 db-status 如实报 warming
+        q = client.get("/api/lookup/8.8.8.8")
+        assert q.status_code == 503
+        assert q.headers["x-ipradar-reason"] == "warming"
+        release.set()
+        for t in threading.enumerate():
+            if t.name == "warm-start":
+                t.join(timeout=10)
+        # 全部加载完(线程收尾 set 了 Event)才放行:门释放信号与
+        # warming_up 共用同一扇门(现有用例同口径,不断言查询 200 ——
+        # 假源没有真 query 面,放行后的查询语义不在本用例范围)。
+        r2 = client.get("/api/db-status")
+        assert r2.status_code == 200
+        assert r2.json()["warming_up"] is False
+        # 放行后的查询语义不在本用例范围(假源没有真 query/health 面,
+        # lookup 会拿不到证据行 —— 门释放信号与 warming_up 共用同一扇门)。
