@@ -124,8 +124,18 @@ else
 fi
 
 echo "[$(date -u -Is)] ops-cron-v2: 触发 v2 生产健康轮"
+# #1590 P2-2:起轮前取起跑时刻,喂给告警模块做「本轮」绑定(轮镜像 updated_at 早于
+# 它 = stale_round 不出声;exit 16/18/2/被信号杀时最新镜像可能是上一轮,拿旧轮号发
+# 这次的退出码 = 张冠李戴)。
+ALERT_START_EPOCH=$(date -u +%s)
 # rc 透传形:先跑后取 $?;`if ! docker exec;then rc=$?` 的取反分支里 $? 恒 0,
 # 拿不到信封退出码(shadow 脚本评审轮 1 修正判例)
+# #1578:主调用过 tee 落临时件，失败时取尾 5 行喂告警正文（PIPESTATUS 取真退出码，
+# rc 透传判例不变；tee 不改 cron 日志内容，只多一份落盘）。#1590 P2-6:mktemp 失败
+# 时回退 /dev/null(照常轮询 tee 语义,PIPESTATUS[0] 仍是内层退出码;告警侧拿不到
+# 尾行按「无」处理)——不再让 mktemp 失败断管(docker exec stdout 管道断掉时
+# PIPESTATUS[0] 是 docker CLI 的码,不是轮的)。
+INNER_LOG=$(mktemp) || INNER_LOG=/dev/null   # #1578:内层输出落盘,失败时喂告警正文(下方 tee)
 docker exec "$CONTAINER" sh -c '
   set -e
   OPS='"$OPS_Q"'
@@ -164,9 +174,26 @@ docker exec "$CONTAINER" sh -c '
   # (只读查占用,被占等下一分钟重试,3 次仍占 exit 18 [round-id-busy] 留痕本日志;拿锁前
   # 算好的号会重放同分钟先跑完的手触轮,#601 票面)。轮号形状/报告件名换算律不变。
   exec node --max-old-space-size=256 ops/agent-v2/lock-proxy.mjs --round-id-template health ops/agent-v2/run-health.mjs
-'
-rc=$?
+' 2>&1 | tee "$INNER_LOG"
+rc=${PIPESTATUS[0]}
 if [ "$rc" -ne 0 ]; then
   echo "[$(date -u -Is)] ops-cron-v2: v2 健康轮退出码 $rc(信封语义见 ENVELOPE.md;1=failed/refused/parked 属业务面,留给观察面复盘)"
+  # #1578 cron 车道失败出口：轮包装层 round-fail-alert.mjs（node 面，npm test 覆盖；
+  # 本尾部只留接线）。按轮号去重，台账补 round_failed 行 + apprise CLI 外发一次；
+  # 本步任何失败都不反噬退出码（fail-open，通知面故障不得反噬轮次）。
+  LOG_TAIL=$(tail -n 5 "$INNER_LOG" 2>/dev/null || true)
+  [ "$INNER_LOG" = "/dev/null" ] || rm -f "$INNER_LOG"
+  # #1590 P3:告警这次 exec 同主调用 unset 管理密钥(apprise 子进程会继承);
+  # 外层 timeout 与主调用一致(都不设,apprise 自身 15s 超时兜底)。
+  if ! docker exec "$CONTAINER" sh -c '
+    OPS='"$OPS_Q"'
+    APP='"$APP_Q"'
+    cd "$APP" && export DOCS_ROOT="$(dirname "$OPS")" LANG=C.UTF-8
+    unset IP_RADAR_ADMIN_PASSWORD IP_RADAR_API_JWT_SECRET
+    exec node ops/agent-v2/round-fail-alert.mjs "$1" "$2" "$3"
+  ' _ "$rc" "$LOG_TAIL" "${ALERT_START_EPOCH:-}"; then
+    echo "[$(date -u -Is)] ops-cron-v2: 轮失败告警外发步骤失败（fail-open，#1578;详见容器 stderr [round-fail-alert] 行）"
+  fi
   exit "$rc"
 fi
+rm -f "$INNER_LOG"   # #1578:成功路径也清临时件(失败路径在告警尾行取完后清)
