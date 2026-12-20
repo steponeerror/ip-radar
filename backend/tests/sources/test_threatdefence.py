@@ -100,6 +100,8 @@ class TestPinnedDeclarations:
         assert s.provenance_tier == "C"
         assert s.honeypot_methodology is False
         assert s.infra_noise_filter is True
+        # #1570:刻意不收 /24 段(design-1506 §3 清点唯一漏网),声明钉 False
+        assert s.cidr_rows is False
         assert s.popular_hosts == "reject"   # #1511 T3:联络型源声明
         assert s.stale_days == 7
         assert s.authoritative_for == ()
@@ -127,6 +129,22 @@ class TestHarvestIp:
         msg = [r.getMessage() for r in caplog.records
                if r.getMessage().startswith("threatdefence ip harvest:")][-1]
         assert marker in msg, msg
+
+    def test_cidr_row_never_reaches_store(self, tmp_path):
+        """#1570 钉值:含 /24 行的合成夹具重建后,库里没有网段行 ——
+        cidr_rows=False 声明只改采样面,入库面行为与改前一致(/24 仍
+        被 harvest 的 cidr-range 跳过)。"""
+        body = (HEADER + "\n"
+                "ipv4,203.0.113.9,medium,c,,s,https://s/1,2026-12-15,,a\n"
+                "ipv4,92.255.57.0/24,high,c,,s,https://s/1,2026-12-01,,a\n"
+                # 键面给一行 domain(零键重建会触发 _strkeys 守卫退 0)
+                "domain,c2.malware-c2-lab.test,low,c,,s,https://s/2,"
+                "2026-12-15,,a\n")
+        src = _write(tmp_path, body)
+        assert rebuild_with_keys(src) == 1          # 只 IP 行入库
+        assert src.query("203.0.113.9"), "IP 行不在库"
+        assert not src.query("92.255.57.1")          # /24 覆盖地址查不到
+        assert not src.query("92.255.57.77")         # 网段内另一地址同样查不到
 
     def test_cidr_range_reason_counted(self, tmp_path, caplog):
         self._ip_log(tmp_path, HEADER + "\n"
