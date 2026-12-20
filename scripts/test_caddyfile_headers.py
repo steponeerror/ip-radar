@@ -56,6 +56,16 @@ def test_header_block_is_exactly_expected_lines():
     assert _directive_lines(block) == [HSTS_LINE, *EXPECTED_HEADERS]
 
 
+def test_login_body_cap_present():
+    # #1710:443 站点块必须带 @login 匹配器 + 两个转发块里各一个
+    # request_body @login { max_size 64KiB }(与服务器实况同形,
+    # docs/reports/2026-12-20-batch-1200/server-change-1710.md)。
+    text = TEMPLATE.read_text(encoding="utf-8")
+    assert "\t@login path /api/auth/jwt/login" in text
+    assert text.count("request_body @login {") == 2
+    assert text.count("max_size 64KiB") == 2
+
+
 def test_no_extra_x_frame_options_elsewhere():
     # X-Frame-Options must only live in the 443 header block (no stray copies);
     # comments are prose, not config, so only non-comment lines count.

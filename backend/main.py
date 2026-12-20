@@ -1160,6 +1160,48 @@ _SIZE_CHECKED_PATHS = ("/api/upload/stream", "/api/query/stream",
 _LARK_CALLBACK_MAX_BODY = 64 * 1024
 
 
+# ── #1710:登录路径请求体 64KiB 紧帽 ──
+# 正常登录表单体实测 55 字节(facts-1710);登录端点在读表单时就整读体,
+# 且读体先于 503/422/429 三道门——把体摊成 ≤1000×1MiB 字段可让 ~1GiB 进
+# 内存(单 worker 恒 N=1,RSS ≈ 已收字节,实测 950MiB 体 → +953.8MB)。
+# 声明 Content-Length 超限在此直接拒(不读体);chunked 无声明由这里带上限
+# 逐块缓冲(超过 64KiB 即拒,不许先整读再判),缓冲写回 request._body 后,
+# starlette 的 form() 解析经 stream() 复用缓冲、不再读 socket。畸形请求
+# 不计限流额度是既有口径,本票不改。前门 Caddy 已有同值局部帽(2026-12-21
+# 服务器实施,docs 仓 server-change-1710.md + Caddyfile.template),这里是
+# 绕过 Caddy 直连后端的第二道。
+_LOGIN_MAX_BODY = 64 * 1024
+
+
+@app.middleware("http")
+async def cap_login_body(request, call_next):
+    """登录路径请求体帽 #1710:64KiB,超限 413(payload_too_large)。
+    定义在 public_demo_guard 之前 = 守卫仍是最外层(test_middleware_order
+    钉「守卫先于大小检查」的次序不动)。"""
+    if request.method == "POST" and request.url.path == "/api/auth/jwt/login":
+        cl = request.headers.get("content-length")
+        over = cl and cl.isdigit() and int(cl) > _LOGIN_MAX_BODY
+        if not over and not cl:
+            # chunked / 无声明:逐块累计封顶(_read_body_capped 同剖面)
+            size = 0
+            chunks = []
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > _LOGIN_MAX_BODY:
+                    over = True
+                    break
+                chunks.append(chunk)
+            else:
+                request._body = b"".join(chunks)
+        if over:
+            return JSONResponse(
+                status_code=413,
+                content=envelope(
+                    "payload_too_large",
+                    "Login request body exceeds 64KB limit"))
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def reject_oversized_bodies(request, call_next):
     """信任边界:大 body 在被读进内存之前拒绝(未认证可打的 OOM 面)。
