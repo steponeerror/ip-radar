@@ -30,6 +30,8 @@ const j = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch 
 const txt = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return null; } };
 const eqSet = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const fail = (reason, inputs, code) => ({ pass: false, reason, inputs, code }); // code 可选:门指定终态码(闭集内,如 closure_check;缺省=定义表 fail.terminal)
+// #1563:G_SYNTH 摘要超行原因词面(门与 model-round 重试/降级旁路的单源接头;词面变两边同变)
+export const SYNTH_OVERLINE_MARK = "摘要超 10 行";
 const pass = (reason, inputs) => ({ pass: true, reason, inputs });
 
 export const GATES = {
@@ -213,9 +215,11 @@ export const GATES = {
     if (!m) return fail(`${A.ITEMIZE_MANIFEST} 不可解析`, inputs);
     for (const sec of ["## 注入判例", "## 异常清单", "## 摘要"]) if (!report.includes(sec)) return fail(`三节缺:${sec}`, inputs);
     { // 摘要行数门(审后补 P2:提示词声明「≤10 行(门机检)」,门必须真检)
+      // #1563:超行原因带 SYNTH_OVERLINE_MARK 词面——model-round 靠它把这类门败导去
+      // 「带约束重试一次→仍超行降级裁剪」旁路,不与其它门败同面终态(词面单源本常量)。
       const idx = report.indexOf("## 摘要");
       const n = report.slice(idx).trim().split("\n").length - 1;
-      if (n > 10) return fail(`摘要超 10 行(实 ${n};契约 ≤10)`, inputs);
+      if (n > 10) return fail(`${SYNTH_OVERLINE_MARK}(实 ${n};契约 ≤10)`, inputs);
     }
     for (const k of ["created", "reopened", "deduped", "suppressed"]) {
       const occ = [...report.matchAll(new RegExp(`\\b${k}=(\\d+)`, "g"))].map((x) => +x[1]);

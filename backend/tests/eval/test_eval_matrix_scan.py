@@ -12,7 +12,7 @@
   (观测与否都进,治理债可见);agreement = observed × legal;未观测格
   无话(无证据即无话);
 - 证据 ≤3 IP + 涉及源名;lookup 失败即抛(2026-10-10 假零判例);
-- CLI:--matrix-scan [--json] 退出码 0/1/2 = 干净/有 pending/有 violation。
+- CLI:--matrix-scan [--json] 退出码 0/1/2 = 干净/有 pending/有 violation;3 = 空扫(四层全 NO-LAYER,无读数,见 --allow-empty)。
 
 全部 fake/stub(合成 registry fixture + tmp 资产 + 内存裁决矩阵),
 零网络零 DB;真实扫描归控制器(Task 3),本文件只钉引擎与 CLI 契约。
@@ -295,6 +295,57 @@ def test_seed_stability_same_seed_identical_result(tmp_path):
     assert a["layers"]["truth"]["sampled"] == 300    # truth 层稳定 seed ≤300
 
 
+def test_run_matrix_scan_empty_assets_root_exit3(tmp_path):
+    """#1497:资产根为空目录 → 四层全 NO-LAYER 空扫 → 非零退出
+    (EMPTY_SCAN_EXIT_CODE=3),零违规不可当读数。"""
+    from ipdb._eval.matrix_scan import EMPTY_SCAN_EXIT_CODE
+    res = run_matrix_scan(_lookup({}), tmp_path)
+    assert res["empty_scan"] is True
+    assert res["exit_code"] == EMPTY_SCAN_EXIT_CODE == 3
+    assert res["counts"] == {"violation": 0, "pending": 0, "agreement": 0}
+
+
+def test_run_matrix_scan_empty_allow_empty_exit0(tmp_path):
+    """#1497:显式 allow_empty 放行 → 退回三桶契约(干净 = 0),
+    结果仍带 empty_scan=True 供报告头告警行。"""
+    res = run_matrix_scan(_lookup({}), tmp_path, allow_empty=True)
+    assert res["empty_scan"] is True and res["allow_empty"] is True
+    # 放行回三桶契约,不钉具体值(矩阵里有 pending 格时合法退 1)
+    from ipdb._eval.matrix_scan import exit_code
+    assert res["exit_code"] == exit_code(res["counts"])
+
+
+def test_run_matrix_scan_partial_layers_not_empty(tmp_path):
+    """#1497:只要有一层 OK 就不是空扫(缺层≠空扫,退出码契约不动)。"""
+    _save_layer(tmp_path, "infra", ["8.8.8.8"])
+    res = run_matrix_scan(_lookup({}), tmp_path)
+    assert res["empty_scan"] is False
+    assert res["exit_code"] == 0
+
+
+def test_render_md_empty_scan_warns_and_head_carries_root_members():
+    """#1497:报告头第一行 = 资产根 + 四层成员数;空扫带告警行
+    (--allow-empty 放行时告警行点名旗标)。"""
+    layers = {k: {"status": "NO-LAYER", "members": 0, "sampled": 0,
+                  "notes": ["missing"]}
+              for k in ("infra", "truth", "neutral", "consensus")}
+    base = {
+        "seed": 20261018, "sample_n": 300, "eval_env": "dev",
+        "assets_dir": "/tmp/x/assets", "layers": layers,
+        "buckets": {"violation": [], "pending": [], "agreement": []},
+        "counts": {"violation": 0, "pending": 0, "agreement": 0}}
+    md = render_md({**base, "empty_scan": True, "allow_empty": False,
+                    "exit_code": 3})
+    head = md.splitlines()
+    # 精确行:标题、空行之后 head[2] = 资产根行,head[4] = 告警行
+    assert "资产根=/tmp/x/assets" in head[2] and "infra=0(NO-LAYER)" in head[2]
+    assert "四层全 NO-LAYER" in head[4]
+    assert "--allow-empty" not in md        # 未放行时不点名旗标
+    md2 = render_md({**base, "empty_scan": True, "allow_empty": True,
+                     "exit_code": 0})
+    assert "--allow-empty" in md2
+
+
 # ── CLI wiring ────────────────────────────────────────────────
 
 
@@ -372,6 +423,24 @@ def test_cli_matrix_scan_missing_matrix_json_envelope_rc2(monkeypatch,
     assert "nope.json" in res["error"]["message"]
 
 
+def test_cli_matrix_scan_empty_assets_exit3_then_allow_empty_exit0(
+        monkeypatch, tmp_path, capsys):
+    """#1497:CLI 面空扫缺省退 3(JSON 带 empty_scan 面);--allow-empty
+    显式放行退 0 且报告头带告警行。"""
+    _install_registry(monkeypatch, _lookup({}))
+    with pytest.raises(SystemExit) as ei:
+        main(["--matrix-scan", "--assets-dir", str(tmp_path), "--json"])
+    assert ei.value.code == 3
+    res = json.loads(capsys.readouterr().out)
+    assert res["empty_scan"] is True and res["allow_empty"] is False
+    with pytest.raises(SystemExit) as ei:
+        main(["--matrix-scan", "--assets-dir", str(tmp_path), "--json",
+              "--allow-empty"])
+    assert ei.value.code == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["empty_scan"] is True and res["allow_empty"] is True
+
+
 def test_cli_matrix_scan_human_md(monkeypatch, tmp_path, capsys):
     _save_layer(tmp_path, "infra", ["8.8.8.8"])
     _install_registry(monkeypatch, _lookup({"8.8.8.8": _811}))
@@ -409,14 +478,9 @@ def test_render_md_violation_row_carries_evidence_and_pending_column():
 
 # ── stix 镜像守卫(Task 2 终审 Minor-1b) ──────────────────────
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_mirror_channel_matches_real_export():
     """channel_labels 的 stix 通道是 _stix_export 判定点的镜像(模块注释
     同步义务句):上游判定点变更而镜像未同步时,本守卫炸(Minor-1b,

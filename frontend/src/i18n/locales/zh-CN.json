@@ -77,6 +77,8 @@
   "asset.is_vpn": "VPN",
   "asset.service": "服务",
   "cdn.notice": "公共基础设施,不建议封禁",
+  "asset.popular_host": "公共服务主机",
+  "popularHost.notice": "公共服务主机:它出现在情报里,说明有样本联系过它、或清单把它列了,不等于主机本身恶意。",
   "cidrHint.label": "IP / CIDR / 域名 / URL / 文件哈希，每行一个",
   "class.abuse_reports": "滥用举报",
   "class.scannerSelfDeclared": "研究扫描 · {vendor}(自报段)",

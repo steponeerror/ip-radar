@@ -51,6 +51,12 @@ export const ARTIFACTS = Object.freeze({
 export const DISCOVER_CANDIDATES_GATE_FAILED_JSON = "candidates-gate-failed.json";
 export const DISCOVER_CANDIDATES_GATE_FAILED_MD = "candidates-gate-failed.md";
 
+// #1563:SYNTH 摘要超行降级标记件(重试尽仍超行时由 steps.trimSynthSummary 写;trimmed/
+// original_lines/kept_lines/reason)。不入 ARTIFACTS 固定表(同 enqueue-issues.json 判例:
+// 健康轮固定名位等价冻结面不得被新增键污染;消费方=轮报告 STAGE_NOT_DONE_SOURCE 与测试,
+// 全部经本常量读,禁手抄磁盘名)。只在降级轮落盘,无固定存在性契约。
+export const SYNTH_TRIM = "07-synth-trim.json";
+
 // 名表闭包面(清单遍历/闭包哨差集都用它;禁止 Object.keys 当名字用)。全量 26 名(#563 候选清单件两形 + #479 乙审计两件)。(#479 乙:健康轮定时同起点审计相位——SAME_START_AUDIT(RETRO 后 CLOSE 前,缺省关),sameStartAuditCli+开票出口(有碰撞/rc≠0→needs-triage 一张,超阈只落日志),--skip-large 降级旗,契约面同步)
 export const ARTIFACT_NAMES = Object.freeze(Object.values(ARTIFACTS));
 
