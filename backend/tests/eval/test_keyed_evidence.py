@@ -683,7 +683,8 @@ def test_same_operator_meta_statuses():
     assert "已裁" in abusech and "#1059" in abusech
     assert "#1030 Q3" in abusech and "corroborated" in abusech
     assert "待 #1030" not in abusech
-    assert "待所有者" not in abusech or "#1461" in abusech  # #1461 新成员待裁段含「待所有者裁」,与 threatfox/urlhaus 旧成员的「已裁」并存
+    # #1461 新成员待裁段与 threatfox/urlhaus 旧成员已裁段并存——两段各自点名,不得用 or 把断言放空
+    assert "已裁" in abusech and "#1461" in abusech and "待所有者裁" in abusech
     assert "已裁" in ke.SAME_OPERATOR_META[("netapi", "netapi_domains")]
 
 
