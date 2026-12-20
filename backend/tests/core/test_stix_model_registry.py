@@ -19,11 +19,7 @@ from ipdb._stix_model import (EVIDENCE_ACCUSING_DESTINATIONS,
 from ipdb._logodds import parse_ts
 from tests.core.stix_corpus import cached_bundles, corpus_meta
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 # 门 1f:新自定义属性名的形状,加八个旧名豁免(任务书 §9)
 _CUSTOM_NAME_RE = re.compile(r"^x_ipradar_[a-z0-9_]+$")
@@ -94,7 +90,6 @@ def _expected_for(field, val, dest, obs, start, end):
     return val
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_1b_registered_destinations_present_and_equal():
     """Every registered landing spot exists on the object with the right
     value; empty values follow the library's drop rule (gate 1b)."""
@@ -130,7 +125,6 @@ def test_1b_registered_destinations_present_and_equal():
         assert errors == []
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_1c_no_standard_confidence_on_evidence_objects():
     for case, bundle in cached_bundles():
         for obj in _iter_evidence_objects(bundle):
@@ -138,7 +132,6 @@ def test_1c_no_standard_confidence_on_evidence_objects():
                 f"{case.id}: evidence object {obj['id']} carries confidence"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_1d_fused_confidence_is_0_100_int():
     for case, bundle in cached_bundles():
         for obj in bundle["objects"]:
@@ -158,7 +151,6 @@ _OPINION_ALLOWED = {
 }
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_1e_opinion_has_no_name_or_labels_or_unprefixed_custom():
     for case, bundle in cached_bundles():
         for obj in bundle["objects"]:
@@ -170,7 +162,6 @@ def test_1e_opinion_has_no_name_or_labels_or_unprefixed_custom():
             assert "name" not in obj and "labels" not in obj
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_1f_custom_property_names_follow_convention():
     for case, bundle in cached_bundles():
         for obj in bundle["objects"]:
@@ -182,7 +173,6 @@ def test_1f_custom_property_names_follow_convention():
                     f"{case.id}: bad custom property name {attr!r}"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_1g_observed_data_window_ordered():
     for case, bundle in cached_bundles():
         for obj in bundle["objects"]:

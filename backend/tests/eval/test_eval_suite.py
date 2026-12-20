@@ -232,6 +232,17 @@ def test_run_suite_matrix_segment_clean_passes_no_warn(tmp_path):
     assert "warn" not in chk and "violation_cells" not in chk
 
 
+def test_run_suite_matrix_empty_scan_fails(tmp_path):
+    """#1554:空扫(四层全 NO-LAYER,#1497 已令 CLI 退 3)走套件路径
+    也不当干净 —— violation 0 不是读数。"""
+    result = run_suite(_matrix_lookup({}), _corpus(), matrix_assets=tmp_path)
+    chk = result["checks"]["MATRIX"]
+    assert chk["pass"] is False
+    assert "空扫" in chk["detail"]
+    md, js = write_model_report(result, tmp_path)
+    assert "**MATRIX: FAIL**" in md.read_text()
+
+
 def test_cli_model_wires_matrix_segment(monkeypatch, tmp_path, capsys):
     # 月度入口接线面:--model 传四层资产根(缺省 <repo>/backend/data/
     # eval/assets,--assets-dir 覆盖)→ 套件增 MATRIX 段(真 matrix.json)

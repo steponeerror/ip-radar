@@ -49,7 +49,8 @@ export const SPAWN_CONTRACT_ENV = [
   { name: "OPS_DISCOVER_AUTO_ISSUE", default: "1(开:达标候选入队即开 needs-triage 工单;=\"0\" 回清单件+点头清扫,#958)", consumer: "agent-v2/tools/enqueue-issues.mjs:326(enqueue 出口自动开票开关,票 #958)", phase: "call-time" },
   { name: "IP_RADAR_ALERT_URLS", default: "(空=webhook 出口降级跳过不报错,轮仍成功;逗号/空白分隔多 URL)", consumer: "pipeline/finding-exit.mjs(webhook 出口;与 backend _alerts.push 同 env 同 apprise 形,服务器告警钩子既有 env 双消费面)", phase: "call-time" },
   // #348 修法 A(容器快照仓无 remote,gh issue create 推不出目标仓恒败):仓址定向——设值
-  // (owner/repo 或 https URL 形,gh --repo 两形都收)→ finding-exit.mjs ghRepo 透传 ghIssueCreate
+  // (owner/repo 或 https URL 形;ghIssueCreate 的 --repo 两形都收,ghIssueListTitles 走路径字面量、
+  // #1550 P2-3 起入口归一 https 形→owner/repo 后两形都真成立)→ finding-exit.mjs ghRepo 透传 ghIssueCreate
   // 落 --repo argv;空=remote 推导照旧(本地开发零变化)。部署面=服务器 docker-compose.override.yml 一行。
   { name: "OPS_GH_REPO", default: "(空=gh 从 cwd git remote 推目标仓,本地/主检出既有路径;生产容器快照仓无 remote 须设,如 steponeerror/ip-radar)", consumer: "pipeline/finding-exit.mjs ghRepo(经 ctx.env 传导)→ tools/measurement.mjs ghIssueCreate 落 --repo argv,票 #348", phase: "call-time" },
   // P2 P0 增量(spec #161 §5.2;agent.mjs 本体零行为变化,仅契约面):pipeline.mjs 轮次状态机宿主的 2 名。
