@@ -451,6 +451,22 @@ def _render_digest(now: float) -> dict:
                 rounds += 1
     except Exception:
         logger.warning("ops digest 台账读面失败", exc_info=True)
+    # #1564(design-1564 §4.3):摘要多半句失败面 —— 近 7 天硬失败 N 源
+    # (最多 <源> <类别> M 次)。读数来自 failure_events 持久账;读失败
+    # 兑成「(失败面读数不可用)」,不编数字(无证据即无话)。
+    try:
+        fs = _alerts.failure_summary(now)
+        n = fs["failure_source_count_7d"]
+        if n:
+            top = fs["recent_failures"][0] if fs["recent_failures"] else None
+            fail_line = (f"近 7 天刷新失败 {n} 源"
+                         + (f"(最多 {top['source']} {top['category']} "
+                            f"{top['count_7d']} 次)" if top else "") + ";")
+        else:
+            fail_line = ""
+    except Exception:
+        logger.warning("ops digest 失败账读面失败", exc_info=True)
+        fail_line = "(失败面读数不可用);"
     # #1605:「异常键 N 个」计数升格成按键清单(design-1580 §4.1 变体)。
     # 数据 = ops_alert_state 快照(此刻在挂的),每行带挂起时长与推没推过;
     # 无行 = 无在挂告警(无证据即无话)。
@@ -467,7 +483,31 @@ def _render_digest(now: float) -> dict:
             for row in rows_[:_DIGEST_KEY_CAP]:
                 hours = max(0, int((now - row["active_since"]) / 3600))
                 dur = "不足 1 小时" if hours == 0 else f"{hours} 小时"
-                notified = "已推送" if row["last_notified"] else "未推送"
+                # #1658(review-1607 P3):last_notified IS NULL 在 #1589 后是两态
+                # ——首见挂起 / 发送失败退避中(后者记 meta_json.send_fail);读口
+                # 带出 send_fail_count + send_fail_at。评审 P1-A:退避只是「重发
+                # 门」不是定时器(_alerts #1579 头注),日报 09:00 发时多数行的窗
+                # 已过期——now < _send_retry_at 才称「退避中」,过期称「待重发」;
+                # 拿不到失败时刻用中性措辞,不声称在退避。措辞与 _log_send_fail
+                # 状态行同族(发送失败…退避重发)。
+                if row["last_notified"]:
+                    notified = "已推送"
+                elif row.get("send_fail_count"):
+                    fail_at = row.get("send_fail_at")
+                    retry_at = (_alerts._send_retry_at(
+                        {"at": fail_at, "count": row["send_fail_count"]})
+                        if fail_at is not None else None)
+                    if retry_at is None:
+                        notified = f"发送失败 {row['send_fail_count']} 次"
+                    elif now < retry_at:
+                        until = datetime.fromtimestamp(
+                            retry_at, tz=ZoneInfo("Europe/Berlin")).strftime("%H:%M")
+                        notified = (f"发送失败 {row['send_fail_count']} 次,"
+                                    f"退避中(至 {until})")
+                    else:
+                        notified = f"发送失败 {row['send_fail_count']} 次,待重发"
+                else:
+                    notified = "未推送"
                 lines.append(
                     f"- [{label}] {row['dedup_key']}(挂起 {dur},{notified})")
             if len(rows_) > _DIGEST_KEY_CAP:
@@ -479,7 +519,7 @@ def _render_digest(now: float) -> dict:
         "title": f"ipradar: 每日摘要 {local_now.strftime('%m-%d')}",
         # 评审 review-1607 P3-1:「等你裁 N 条」放在清单前,免得粘在末行
         # 清单条目后面(每天 Lark 可见)。
-        "body": (f"昨日轮次 {rounds} 轮,花费 ¥{cost:.4f};等你裁 {pending} 条;"
+        "body": (f"昨日轮次 {rounds} 轮,花费 ¥{cost:.4f};{fail_line}等你裁 {pending} 条;"
                  f"{alert_line}。"),
     }
 

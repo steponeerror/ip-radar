@@ -156,6 +156,10 @@ class Task:
     # _lmdb.take_lane_mat_s()。解析不到就没有(None),done 行不追加,
     # 不写 0 冒充读数。
     _mat_s: Optional[float] = None
+    # #1564:失败现场的异常类名(type(e).__name__),终态 failed 时随行
+    # 写进 failure_events.exc_type(归类与复盘靠它);诊断面,不入
+    # to_dict(前端契约不动)。子进程车道无异常对象的失败路径保持 None。
+    exc_type: Optional[str] = None
     # Idempotency guard for _settle: a terminal task can be settled from two
     # places (cancel()'s _settle and _run_task's finally _settle) when cancel
     # races dispatch. Without this flag, both calls increment batch.done (#1).
@@ -1313,6 +1317,7 @@ class UpdateManager:
         except Exception as e:
             logger.warning("rebuild subprocess spawn failed for %s: %s",
                            task.source_name, e)
+            task.exc_type = type(e).__name__   # #1564:随行 failure_events
             # 子进程车道全线 rebuild 码:构建失败就报构建失败(2026-10-17
             # 用户裁定,失败分类告警)。
             self._set_state(task, "failed", str(e), error_code="rebuild")
@@ -1446,6 +1451,7 @@ class UpdateManager:
         except Exception as e:
             logger.warning("rebuild subprocess pipe failed for %s: %s",
                            task.source_name, e)
+            task.exc_type = type(e).__name__   # #1564:随行 failure_events
             # 走到这已过 finally(子进程确认结束):按四个失败终态之一清暂存。
             self._set_state(task, "failed", str(e), error_code="rebuild")
             _append_rebuild_failed_row(
@@ -1465,6 +1471,9 @@ class UpdateManager:
             return False
         if reader_error is not None:
             # 读事故终态(必须改 1):异常文本进 error,快速失败。
+            # #1564 评审 P2-5:手里有异常对象,exc_type 随行 failure_events
+            # (同本函数其余异常路径口径;归类与复盘靠它)。
+            task.exc_type = type(reader_error).__name__
             logger.warning("rebuild stdout reader crashed for %s: %s",
                            task.source_name, reader_error)
             self._set_state(task, "failed", str(reader_error),
@@ -1504,6 +1513,7 @@ class UpdateManager:
             except Exception as e:
                 logger.warning("post-subprocess load failed for %s: %s",
                                task.source_name, e)
+                task.exc_type = type(e).__name__   # #1564:随行 failure_events
                 self._set_state(task, "failed", str(e), error_code="rebuild")
                 _append_rebuild_failed_row(
                     task.source_name,
@@ -1640,6 +1650,7 @@ class UpdateManager:
                     # 静默失败清偿(2026-10 小机事故诊断痛点):失败必须留痕。
                     logger.warning("download failed for %s: %s",
                                    task.source_name, e)
+                    task.exc_type = type(e).__name__   # #1564:随行 failure_events
                     # 失败分类(2026-10-17 用户裁定):下载相位异常记
                     # download——scheduler 按此分梯,告警渲染「下载连续失败」。
                     self._set_state(task, "failed", str(e),
@@ -1824,6 +1835,7 @@ class UpdateManager:
                     # 静默失败清偿(2026-10 小机事故诊断痛点):失败必须留痕。
                     logger.warning("in-process rebuild failed for %s: %s",
                                    task.source_name, e)
+                    task.exc_type = type(e).__name__   # #1564:随行 failure_events
                     # 失败分类(2026-10-17 用户裁定):构建相位异常记
                     # rebuild——告警渲染「构建连续失败」(子进程车道同码,
                     # 见 _rebuild_via_subprocess)。
@@ -1958,6 +1970,20 @@ class UpdateManager:
             if terminal:
                 task._settled = True
         self._maybe_finish_batch()
+        # #1564 失败账写入(唯一写点,design-1564 §3.2):_settled 旗标保证
+        # 恰好一次;锁段之外,写账失败只打警告、不碰状态机(与 on_terminal
+        # 钩子吞异常同一规矩)。硬失败 = 终态 failed;done-但部分失败 = 每个
+        # 失败清单一行(带 feed)。软失败(done 但文件未重写)在调度器
+        # _reconcile 的警告分支记(那里才知道 mtime 没动),不在送。
+        # 顺序:先落账再调钩子 —— 探测器连败数播种读账(design §5.2),
+        # 当次失败必须已在账里,重启后首败的 streak 才不含 off-by-one。
+        if task.state in TASK_STATES_TERMINAL:
+            try:
+                self._write_failure_rows(task)
+            except Exception:
+                logger.warning("failure ledger write failed for %s(%s/%s)",
+                               task.id, task.source_name, task.state,
+                               exc_info=True)
         # P1 T2 终态旁挂(票 #154):_settled 幂等保证恰好一次;快照只读
         # (dict 拷贝,不传活 task 对象),回调异常吞掉只留警告日志。
         hook = self.on_terminal
@@ -1970,8 +1996,40 @@ class UpdateManager:
                                exc_info=True)
         # #411:终态记账(b.done 递增 / _maybe_finish_batch 清槽)也唤醒
         # 谓词等待者——「全终态」为真后批释放断言不再靠时序窗口。此刻
-        # 不持任何锁(_maybe_finish_batch/hook 均已返回)。
+        # 不持任何锁(落账/hook 均已返回)。
         self._notify_lifecycle()
+
+    def _write_failure_rows(self, task: Task) -> None:
+        """#1564:任务终态 → failure_events 行(design-1564 §3.2/§3.4)。
+        失败任务的 stage 列收敛为设计口径二值 download / rebuild(#1564
+        评审 P2-6:防御码归 download,原始码走 error_code 参数);
+        done-但-部分失败按错误清单逐家一行(rebuild-only 车道跳过下载、
+        partial 两字段缺省,自然不产生行)。时间取墙钟:账的窗口/留存
+        (7 天读、90 天清)都按真实时刻算,不用 monotonic。"""
+        from . import _alerts
+        if task.source_name == "ops":
+            return   # ops 轮伪源(与探测器同口径,不进失败账)
+        now = time.time()
+        if task.state == "failed":
+            # #1564 评审 P2-6:stage 列收敛为设计口径的二值(download /
+            # rebuild)——source_not_found 等防御码发生在下载相位入队面,
+            # 归 download;原始码保留在 error_code 参数进分类器(归类走
+            # other),不丢证据(哲学 1)。
+            stage = task.error_code \
+                if task.error_code in ("download", "rebuild") else "download"
+            _alerts.record_failure(
+                task.source_name, stage, at=now,
+                error_code=task.error_code, exc_type=task.exc_type,
+                error_text=task.error or "", task_id=task.id)
+            return
+        if task.state == "done" and task.partial_failure:
+            errors = task.partial_errors or {}
+            for feed in task.partial_failure:
+                _alerts.record_failure(
+                    task.source_name, "download", at=now,
+                    error_code="download",
+                    error_text=str(errors.get(feed) or ""),
+                    feed=str(feed), task_id=task.id)
 
     # --- event bus (Task 6) ---
     def subscribe(self, loop: asyncio.AbstractEventLoop) -> "asyncio.Queue[dict]":

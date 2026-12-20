@@ -322,7 +322,29 @@ def materialize_derived_files(*, prune_stale_auth: bool = False,
         root / "web-search.json",
         json.dumps(web_cfg, ensure_ascii=False, indent=2) + "\n")
     (root / "web-search.json").chmod(0o600)  # C4 附带(#196):jinaApiKey 承载件 0600 钉住
+    # #1564:失败账派生文件(design-1564 §4.2)随物化点一起写,和
+    # web-search.json / auth.json 并排;写失败不阻塞物化主链(运营轮
+    # 报告对缺席的规矩:不写那一行,不编数字)。
+    try:
+        write_failure_summary_file()
+    except Exception:
+        (log or logger).warning("failure-summary.json 物化失败,下个触发点再试",
+                                exc_info=True)
     return env
+
+
+def write_failure_summary_file(now: float | None = None) -> str:
+    """#1564(design-1564 §4.2):把 _alerts.failure_summary 的近 7 天失败
+    汇总写成 ops 树里的 failure-summary.json(round-report.mjs 读文件,
+    不直接开 alerts.db —— 表结构只留在 _alerts.py 一处读者)。缺账 =
+    空汇总照写(报告侧缺席不写行);不设 0600(无凭据面)。返回写盘路径。"""
+    from . import _alerts
+    import time as _time
+    data = _alerts.failure_summary(now if now is not None else _time.time())
+    path = _ops_store.ops_root() / "failure-summary.json"
+    _ops_store.atomic_write_text(
+        path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    return str(path)
 
 
 def materialize_derived_files_safe(log: logging.Logger) -> dict[str, str] | None:
