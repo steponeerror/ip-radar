@@ -8,11 +8,13 @@
 /api/admin%2Ftokens 解码后落在 /api/admin/tokens,仍被 admin 依赖挡成 401;
 带 key 的合法 IP 命中正确端点(200 且查到库内值)。
 
-实测读数(uvicorn 0.34.2,#1597 实测,2026-12-20):uvicorn 把 raw_path
-unquote 成 scope["path"],%2F 变回 / 后 /api/lookup/8.8.8.8/../etc 多出段 →
-路由表 404,处理函数(含 api_key_dep)根本不跑,所以匿名格是 404 不是
-401 —— 这也是「没绕过」的证据;/api/admin%2Ftokens 匿名/同源/带 key 均
-401。演示站(Caddy + Cloudflare)现状读数见 PR 正文。
+实测逐格读数(uvicorn 0.34.2,#1597 实测 2026-12-20,18 格):
+%2f / %2F / 尾斜杠 / cidr / stix 五变体 × 匿名/同源/带 key 均 404 ——
+uvicorn 把 raw_path unquote 成 scope["path"],%2F 变回 / 后路径多出段 →
+路由表 404,处理函数(含 api_key_dep)根本不跑,即「没绕过」的证据。
+双编码 %252f 只被 unquote 一次成字面 %2f,仍是单段,命中 /api/lookup/{ip}
+(进了路由):匿名 401,同源与带 key 均 400 invalid_ip(IP 校验层挡)。/api/admin%2Ftokens 匿名/同源/带 key 均 401。演示站读数:演示模式
+下 public_demo_guard 对无凭据匿名请求回 404 面具,与路由真 404 不可区分。
 
 子进程经启动器把 main._startup 换成「只 load_db + 冷启门 reset」的暖视景
 —— 与 TestClient 夹具 patch.object(main._cold_gate, ...) 同一口径(不然
@@ -32,7 +34,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
 
-from conftest import ADMIN_EMAIL, ADMIN_PASSWORD, KEY_JWT_SECRET
+from conftest import ADMIN_PASSWORD, KEY_JWT_SECRET
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
@@ -137,16 +139,21 @@ def uvicorn_blackbox(tmp_path_factory):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
+    # 子进程输出写 tmp 文件(PIPE 不读会撑爆管道缓冲),失败时取尾 2000 字符
+    out_path = tmp / "uvicorn_out.txt"
+    out_file = open(out_path, "w+")
     proc = subprocess.Popen(
         [sys.executable, str(launcher), str(port)],
         cwd=BACKEND_DIR, env=sub_env,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        stdout=out_file, stderr=subprocess.STDOUT)
     try:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 60
         last_err = None
         while time.monotonic() < deadline:
             if proc.poll() is not None:
-                out = proc.stdout.read().decode(errors="replace")[-2000:]
+                out_file.flush()
+                out_file.seek(0)
+                out = out_file.read().decode(errors="replace")[-2000:]
                 raise RuntimeError(f"uvicorn 提前退出({proc.returncode}):{out}")
             try:
                 status, _ = _raw_get(port, "/api/version")
@@ -156,9 +163,10 @@ def uvicorn_blackbox(tmp_path_factory):
                 last_err = e
             time.sleep(0.3)
         else:
-            raise RuntimeError(f"uvicorn 30s 未就绪(最后错误 {last_err})")
+            raise RuntimeError(f"uvicorn 60s 未就绪(最后错误 {last_err})")
         yield _Server(port, token)
     finally:
+        out_file.close()
         proc.terminate()
         try:
             proc.wait(timeout=10)
@@ -167,10 +175,17 @@ def uvicorn_blackbox(tmp_path_factory):
             proc.wait(timeout=10)
 
 
-# ── 穿越格不绕过:路由表 404(处理函数不跑),绝不 200/500 ──
-# 匿名(无 Origin)实得 404 而非 401 是行为事实:api_key_dep 挂在
-# /api/lookup/{ip} 路由上,穿越路径解码后不匹配任何路由,依赖不执行 ——
-# 处理函数没跑 = 没绕过;断言钉「不 200 / 不 500」这一安全语义。
+# ── 穿越格不绕过:逐格钉死期望状态(2026-12-20 -s 实跑 18 格写死)──
+# %2f/%2F/尾斜杠/cidr/stix 变体解码后不匹配任何路由 → 三认证态均 404
+# (依赖与处理函数都不跑 = 没绕过)。双编码 %252f 只被 unquote 一次成字面
+# %2f,仍是单段命中 /api/lookup/{ip}:匿名 401(认证层挡),同源/带 key
+# 均 400 invalid_ip(进了路由、被 IP 校验层挡)—— 不是路由表 404。
+
+def _expected(path: str, label: str) -> int:
+    if "%252f" in path:
+        return {"anon": 401, "same-origin": 400, "keyed": 400}[label]
+    return 404
+
 
 @pytest.mark.parametrize("path,desc", TRAVERSAL_PATHS +
                                         [(STIX_TRAVERSAL_PATH, "stix 穿越格")])
@@ -180,8 +195,11 @@ def test_traversal_no_bypass_any_auth(uvicorn_blackbox, path, desc):
             ("same-origin", _same_origin(uvicorn_blackbox.port)),
             ("keyed", {"Authorization": f"Bearer {uvicorn_blackbox.token}"})):
         status, body = _raw_get(uvicorn_blackbox.port, path, headers)
-        assert status != 500, f"{desc}({label}):穿越格 500"
-        assert status != 200, f"{desc}({label}):穿越格竟命中某处理器"
+        assert status == _expected(path, label), \
+            f"{desc}({label}):应 {_expected(path, label)},实得 {status}: {body[:200]!r}"
+        if "%252f" in path and label in ("same-origin", "keyed"):
+            assert b"invalid_ip" in body, \
+                f"{desc}({label}):应带 invalid_ip 错误码,实得 {body[:200]!r}"
 
 
 # ── admin 穿越格:%2F 解码后落在 /api/admin/tokens,必须被 admin 依赖挡 ──
