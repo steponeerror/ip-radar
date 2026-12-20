@@ -232,13 +232,20 @@ class SourceBase:
     # 采样面丢弃并计 non_ipv4_tokens(#1509 评审 F8「跳过必须计数」)。
     # 只影响采样面挑哪些成员当考题,**不改变入库面**(证据永不灭失,
     # 哲学 1;入库三条路径照旧全收)。消费面唯一:corpus.py 采样咽喉
-    # _ips_from_tokens;缺省 True = 存量全部源采样面逐字零漂移(#1500
-    # 的列名白名单 _INDICATOR_COLUMNS 是过渡:它管 CSV 里哪一列是
-    # 指示符(列选择),本字段管网段形 token 算不算成员(行形状),
-    # 两个正交问题,#1509 评审)。该显式写 False 的源 = 刻意不收网段
-    # 的源(纯单 IP 名单源只是其中一类,artex_ioc_feed 同类;首批评选
-    # 见 PR #1515 正文,待所有者点头)。
+    # _ips_from_tokens;缺省 True = 存量全部源采样面逐字零漂移。该显式
+    # 写 False 的源 = 刻意不收网段的源(纯单 IP 名单源只是其中一类,
+    # artex_ioc_feed 同类);列选择则由下面的 indicator_columns 源级
+    # 声明承担(#1516),首批评选铺开见 PR #1515/#1516 正文。
     cidr_rows: bool = True
+    # CSV 指示符列名声明(#1516,退役 #1500 的模块级硬编码白名单
+    # _INDICATOR_COLUMNS):源级声明「CSV 里哪一列是指示符」(列选择,
+    # 与 cidr_rows 的行形状正交)。缺省 = 旧白名单两列名 ip / indicator,
+    # 存量零漂移;CSV 表头认出声明列时只采该列单元格(#1500 语义)。
+    # 消费面唯一:corpus.py _csv_indicator_cells(sample_source_ips 传
+    # getattr;采样比对工具 _new_face 无源对象走缺省)。
+    # artex_ioc_feed 显式声明单列 "indicator"(#1516,其余列 slash24 /
+    # announced_prefix 是派生网段列,harvest 刻意不收)。
+    indicator_columns: tuple[str, ...] = ("ip", "indicator")
     # 热门域处置声明(#1511,设计稿 §2.8;字段名 popular_hosts = §6 第 9
     # 条候选,命名裁决件待人裁):带域名/网址键的源声明「主域名落在热门
     # 域清单(pymispwarninglists Tranco 前 100 万,_popular_hosts)时怎么
@@ -309,6 +316,26 @@ class SourceBase:
                 raise TypeError(
                     f"{cls.__name__}: key_types {kt} out of fixed order "
                     f"domain -> url -> hash (#1371)")
+        # 指示符列声明守卫(#1528 评审 P2-2,与 key_types 守卫同款):
+        # 空元组会让 _csv_indicator_cells 对所有 CSV 返回 None(采样面
+        # 静默回退全文抽取,派生网段列重新进考题,不报错不计数);
+        # 空串项 / 重复项同理是带病声明,类创建处即炸。
+        ic = getattr(cls, "indicator_columns", ())
+        if ic != ("ip", "indicator"):   # 缺省值不重复校验(仅显式声明时)
+            if not isinstance(ic, tuple) or not ic \
+                    or not all(isinstance(c, str) for c in ic):
+                raise TypeError(
+                    f"{cls.__name__}: indicator_columns must be a "
+                    f"non-empty tuple of column names (#1516)")
+            stripped = [c.strip() for c in ic]
+            if any(not c for c in stripped):
+                raise TypeError(
+                    f"{cls.__name__}: indicator_columns {ic} has an "
+                    f"empty/whitespace-only column name (#1516)")
+            if len(set(stripped)) != len(stripped):
+                raise TypeError(
+                    f"{cls.__name__}: indicator_columns {ic} has "
+                    f"duplicate column names (#1516)")
 
     def __init__(self, data_dir: Path):
         self._data_dir = data_dir
