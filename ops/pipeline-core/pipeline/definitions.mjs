@@ -46,10 +46,10 @@ export const HEALTH_PIPELINE = [
     out: ["02-verify-survivors.json", "02-verify-suppressed.json", "02-verify-rules.json"],
     gate: "G_VERIFY", artifact: "02-verify-survivors.json",
     fail: { retry: 0, terminal: "infra" } }, // 规则文件坏=终态 infra;规则零命中=空集照常通过(降级直通);02-verify-rules.json=轮次时点版快照(#164 审 P2-6,#167)
-  { name: "TRIAGE", kind: "model", model: "health/triage",
+  { name: "TRIAGE", kind: "model", model: "health/triage", skipWhen: "no_survivors",
     out: ["03-triage-hypotheses.json", "03-triage-transcript.jsonl"],
     gate: "G_TRIAGE", artifact: "03-triage-hypotheses.json",
-    fail: { retry: 1, terminal: "model_face" } }, // schema 违例重试≤1;幸存集空=门直过(零假设合法)
+    fail: { retry: 1, terminal: "model_face" } }, // schema 违例重试≤1;幸存集空=门直过(零假设合法);#1631 空轮短路:幸存集空=canned 直落零模型调用(steps.triageCanned,health-round 派发面;非空轮字节不变)
   { name: "DISPATCH", kind: "script", model: null, skipWhen: "no_need_deep",
     out: ["04-dispatch-bundles.json"], gate: "G_DISPATCH", artifact: "04-dispatch-bundles.json",
     fail: { retry: 0, degrade: "budget_truncate", terminal: "infra" } }, // 预算不够=降级截尾(非失败);bug=infra
@@ -61,9 +61,9 @@ export const HEALTH_PIPELINE = [
   { name: "ITEMIZE", kind: "script", model: null,
     out: ["06-itemize-manifest.json"], gate: "G_ITEMIZE", artifact: "06-itemize-manifest.json",
     fail: { retry: 0, terminal: "verify_failed" } }, // 条目写败=可重入终态(条目库幂等兜底)
-  { name: "SYNTH", kind: "model", model: "health/synth",
+  { name: "SYNTH", kind: "model", model: "health/synth", skipWhen: "no_survivors",
     out: ["07-synth-report.md", "07-synth-transcript.jsonl"], gate: "G_SYNTH", artifact: "07-synth-report.md",
-    fail: { retry: 1, terminal: "empty_text" } }, // 契约违例重试≤1;条目已落库不回滚(证据不灭失)
+    fail: { retry: 1, terminal: "empty_text" } }, // 契约违例重试≤1;条目已落库不回滚(证据不灭失);#1631 空轮短路:hypotheses 空∧条目空=canned 报告直落(steps.synthCanned,同票面口径)
   { name: "ANCHOR_SWEEP", kind: "script", model: null,
     out: ["08-anchor-sweep.json", "08-anchor-sweep-exits.json"], gate: "G_ANCHOR_SWEEP", artifact: "08-anchor-sweep.json",
     fail: { retry: 0, degrade: "anchor_finding", terminal: "infra" } }, // #182(#180 首批租户,加状态经 spec 授权):
