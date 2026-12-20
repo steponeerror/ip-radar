@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Changed 变更
+- **每日摘要「异常键 N 个」升格成按作用域键清单(#1605,2026-12-20)**:design-1580 §4.1 C4 推荐变体——`_render_digest` 的「当前异常键 N 个」计数改成分作用域分组键清单(源探测器 / 健康轮条目 / 轮次失败),每行「去重键 + 挂起时长 + 推没推过」;每作用域最多 10 行,超出写「还有 N 个」(宁少算,不往 Lark 倒几百行);`ops_alert_state` 零行时写「无在挂告警」(无证据即无话)。数据走 `_alerts.list_ops_state()` 新只读读口,不改表结构、零新端点(只读 API 与卡片新节另开 T4 待问题 4 裁决)。
+- **Daily digest upgrades "N abnormal keys" to a per-scope key listing (#1605, 2026-12-20)**: design-1580 §4.1 C4 recommended variant — `_render_digest`'s "当前异常键 N 个" count becomes a grouped key listing per scope (source detectors / health-round items / round failures), one row per key with suspend duration and notified/not-notified; at most 10 rows per scope, overflow written as "还有 N 个" (count less, don't dump hundreds of lines into Lark); with zero `ops_alert_state` rows the digest says "无在挂告警" (no evidence, no claim). Data flows through the new read-only `_alerts.list_ops_state()` accessor — no schema change, zero new endpoints (the read-only API and card section are a separate T4 ticket pending question 4).
+
 ### Fixed 修复
 - **评估矩阵空扫走套件路径也判不过 + ops 摘要透出 empty_scan(#1554,2026-12-20)**:#1497 只堵了 CLI 面(空扫退 3),同一份扫描结果走套件路径(`--model` → `run_suite` → `_matrix_check`)时空扫仍 `pass=True`、结论行「MATRIX: PASS + violation 0」(#1483 判例同类破口,换了出口);现 `_matrix_check` 见 `empty_scan` 直接 `pass=False`,detail 写「四层全 NO-LAYER 空扫,无读数」;ops 侧 `steps.mjs` 的 PROBE 摘要 `matrix` 块新增 `empty_scan` 键,`measurement.mjs` 注释读数退码口径改「rc 0/1/2/3」(3=空扫)。
 - **Empty scans fail through the suite path too, and the ops summary carries empty_scan (#1554, 2026-12-20)**: #1497 only closed the CLI face (empty scan exits 3); the same scan result through the suite path (`--model` → `run_suite` → `_matrix_check`) still got `pass=True` and a "MATRIX: PASS + violation 0" verdict line (same escaped-exit class as the #1483 precedent); `_matrix_check` now returns `pass=False` on `empty_scan` with detail "四层全 NO-LAYER 空扫,无读数" (all four layers NO-LAYER, empty scan, no readings); the ops `steps.mjs` PROBE summary `matrix` block gains an `empty_scan` key, and `measurement.mjs` comments update the reading exit-code contract to "rc 0/1/2/3" (3 = empty scan).
