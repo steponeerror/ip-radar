@@ -6,6 +6,7 @@ _paths 数据目录(source_state.json 同目录,auth.db/alerts.db 同级)。
 引擎/会话工厂按解析出的路径惰性创建并缓存:生产单路径 → 单实例;
 不绑定模块导入期状态。
 """
+import logging
 import os
 import secrets
 from pathlib import Path
@@ -121,11 +122,44 @@ def admin_configured() -> bool:
     return _admin_flag
 
 
+logger = logging.getLogger(__name__)
+
 async def bootstrap_admin() -> None:
-    """无 superuser 且 IP_RADAR_ADMIN_PASSWORD 已设 → 创建 admin;已有 superuser 即跳过。"""
+    """无 superuser 且 IP_RADAR_ADMIN_PASSWORD 已设 → 创建 admin;已有 superuser 即跳过。
+
+    #1613:跳过前若 env 密码非空,与库内哈希比对一次,不一致打 WARNING——
+    env 换密码重启后此前是静默 no-op,运维会误以为已轮换。只加日志不改
+    行为:登录仍以库内密码为准(改密入口缺失,见票面)。
+    """
     global _admin_flag
     if await get_superuser_count() > 0:
         _admin_flag = True
+        env_pwd = os.environ.get("IP_RADAR_ADMIN_PASSWORD", "")
+        if env_pwd:
+            async with _session_maker()() as s:
+                stored = await s.scalar(
+                    select(User.hashed_password).where(User.is_superuser).limit(1)
+                )
+            if stored is not None:
+                # 评审 review-1637 P2:库内哈希无法识别(手工改坏 auth.db)时
+                # verify 会抛 UnknownHashError;启动段在 yield 之前,不能让
+                # 它带崩应用——改前这条路径不读哈希,坏行只影响登录。
+                try:
+                    matched = PasswordHelper().verify_and_update(env_pwd, stored)[0]
+                except Exception:
+                    matched = None
+                    logger.warning(
+                        "库内管理员密码哈希无法校验(格式不认识);"
+                        "登录可能失败,如需重置请重建 auth.db"
+                    )
+            else:
+                matched = True
+            if matched is False:
+                logger.warning(
+                    "IP_RADAR_ADMIN_PASSWORD 与库内管理员密码不一致;"
+                    "登录以库内密码为准,本次启动不会更新密码"
+                    "(改密入口尚未提供,如需轮换请重建 auth.db)"
+                )
         return
     pwd = os.environ.get("IP_RADAR_ADMIN_PASSWORD", "")
     if not pwd:

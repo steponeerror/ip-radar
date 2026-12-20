@@ -24,7 +24,9 @@ IP 侧的四输入在带域名 / URL / 文件哈希行的候选上这样取:
 - **池子现状** = `cd backend && python -m ipdb._eval --keyed-scorecard`(逐源 × 条目类型:
   不同条目数、重合矩阵、独占率、良性清单命中、对账状态)。
 - **候选文件实测** = `cd backend && python -m ipdb._eval --keyed-overlap <feed-file>`
-  (采样候选键、逐池源报已覆盖数;固定种子 + 已知阳性对照内建)。
+  (采样候选键、逐池源报已覆盖数;固定种子 + 已知阳性对照内建)。命名约定:
+  候选文件词干须等于源名,否则自身排除不生效(输出会打提示行);派生面文件
+  (如源 `feed` 的 `feed-domains.txt`)用 `--self-source NAME` 显式点名,可重复。
 - **见证读数 / 名册** = `cd backend && python -m ipdb._registry --roster` 抽带证据索引的源行,
   分类映射用 `rg -n '_MAP\s*[:=]' backend/ipdb/_sources/`(见证 = 每张映射
   `set(values())` 按条目类型计;映射与 IP 行共用同一张)。
