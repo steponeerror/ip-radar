@@ -168,13 +168,17 @@ def _make_snoozed_item(source: str, probe_class: str, error_signature: str,
 def test_item_created_snoozed_item_never_repushes(ops_env, delivered):
     """#1606(读数 2026-12-20:修复前重发):人点「继续观察」后,同键
     事件在观察期内无论来几次都不推(wake_at 未到,list_items 呈现
-    snoozed);观察期结束(惰性唤醒成 active)恢复正常口径。"""
+    snoozed);观察期结束(惰性唤醒成 active)恢复正常口径。
+
+    评审 review-1609 P2:修复前 delivered 长度 1(第二见按 deduped 推了一次);
+    「不建状态行」也要钉死——否则换成「snoozed 按 created 喂」本用例照样绿。"""
     _make_snoozed_item("uribl", "probe", "timeout")
     dk = {"dedup_key": {"source": "uribl", "probe_class": "probe",
                         "error_signature": "timeout"}}
     _ops_notify.item_created({"created": False}, dk, deliver=delivered)
     _ops_notify.item_created({"created": False}, dk, deliver=delivered)
     assert delivered == []   # 观察期内:不重发
+    assert _alerts.count_ops_state(_ops_notify.DETECTOR_SCOPE) == 0   # 不建状态行
 
 
 def test_item_created_snoozed_key_family_no_push_first(ops_env, delivered):
@@ -186,6 +190,7 @@ def test_item_created_snoozed_key_family_no_push_first(ops_env, delivered):
         {"dedup_key": {"source": "spamhaus_drop", "probe_class": "download",
                        "error_signature": "http_403"}}, deliver=delivered)
     assert delivered == []
+    assert _alerts.count_ops_state(_ops_notify.DETECTOR_SCOPE) == 0   # 不建状态行
 
 
 def test_item_created_snooze_wake_resumes_normal_flow(ops_env, delivered):
