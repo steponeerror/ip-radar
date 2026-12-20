@@ -894,3 +894,33 @@ def test_scan_reconcile_ignores_staging_file_landing(alerts_db, tmp_path):
     assert "d" in sch._baseline_mtime
     assert "d" in sch._backoff        # 在飞分支不碰退避(变异①会把它 pop 掉)
     assert len(_events_with_hash(alerts_db)) == 1   # 账本只有种子一条
+
+
+# ── #1574:重启不得对未真成功的源发假「已恢复」──
+
+def test_restart_does_not_fake_recover_fail_alert(alerts_db, tmp_path, monkeypatch):
+    """#1574:源连续两次失败、alert_state 登上 (源, 'fail') 后进程重启
+    (= 新 RefreshScheduler、内存 _backoff 归零),下一轮扫描里源没有任何
+    成功事件——不得判「已恢复」:不发恢复段通知、(源, 'fail') 仍在。"""
+    from ipdb import _alerts
+    src = _make_src("x", tmp_path, mtime=NOW - 3 * 86400)  # 久未更新:持续 due
+    sch, mgr = _make_scheduler([src])
+    pushed: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        _alerts, "push", lambda title, body, urls=None: pushed.append((title, body)))
+    sch.scan(now=NOW)                    # 种子事件 + 入队 t0
+    mgr._states["t0"] = "failed"
+    sch.scan(now=NOW + 7200.0)           # reconcile:连败 1;退避闸挡住重试
+    sch.scan(now=NOW + 14400.0)          # 退避期满:再入队 t1
+    mgr._states["t1"] = "failed"
+    sch.scan(now=NOW + 28800.0)          # reconcile:连败 2 → 登 (x, 'fail')
+    assert ("x", "fail") in _alert_state(alerts_db)
+
+    # ── 重启:同一 alerts db,新调度器,_backoff 全空 ──
+    n_pre = len(pushed)                  # 重启前登记轮的推送数
+    sch2, mgr2 = _make_scheduler([src])
+    sch2.scan(now=NOW + 36000.0)         # 无成功事件(任务未落地、mtime 未变)
+    assert ("x", "fail") in _alert_state(alerts_db), \
+        "重启后未真成功即删 fail 告警 = #1574 假恢复"
+    assert not any("已恢复" in body for _, body in pushed[n_pre:]), \
+        f"重启后发了假恢复通知: {pushed[n_pre:]}"

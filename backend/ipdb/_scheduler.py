@@ -215,6 +215,20 @@ class RefreshScheduler:
         self._last_attempt: dict[str, float] = {}
         self._baseline_mtime: dict[str, Optional[float]] = {}
         self._backoff: dict[str, _Backoff] = {}
+        # #1574:重启后内存 _backoff 归零,首个快照 fail_count=0 会把重启前
+        # 已在 alert_state 挂着的 (源, 'fail') 误判成「已恢复」——源只是还没
+        # 轮到重试,并没有真成功。启动时用持久 alert_state 播种 fail_count
+        # (= _alerts._FAIL_COUNT,告警线以上),next_attempt=0 不改重试节奏
+        # (首轮扫描照旧立即到期);此后只有真成功路径 pop 整项把计数清零,
+        # 恢复判定随之只认「重启后真有一次成功」。播种失败只 log 不拦启动
+        # (告警侧故障不碰调度,同 scan 的兑错律)。
+        try:
+            for seeded_name in _alerts.sources_in_fail_alert():
+                self._backoff[seeded_name] = _Backoff(
+                    fail_count=_alerts._FAIL_COUNT, next_attempt=0.0)
+        except Exception:
+            logger.exception(
+                "scheduler: seeding backoff from alert_state failed; continuing")
         self._last_scan_at: Optional[float] = None
         # #890:扫描循环起跑时刻(start() 入口记;直接调 scan() 的测试路径
         # 不经过 start(),恒 None)——auto_refresh_status() 的 scheduler_age_s
