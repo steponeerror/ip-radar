@@ -6,22 +6,23 @@
 凡 rebuild 仍落在两个基类上的登记源都要过「旧代码重建 vs 新代码重建」
 对拍。对拍物 = 提交期 spy(audit_same_start.py 同款思路:拦
 commit_dual_family,不建 staging、不写 ptr/sidecar,零写)截获的 records
-序列与返回值 n(cov 未单独入 payload——两车道 cov 可由 records 推出,
-review-1708 P1-A 措辞订正),sha256 摘要比对;过不了门的源不许收
+序列与返回值 n(cov 折叠进摘要——Auto 哨兵 repr 带地址,折叠成稳定名
+「Auto」后写入 sha256,#1672 起),sha256 摘要比对;过不了门的源不许收
 (#1506 §9)。
 
-门范围(「28 源」的口径,review-1708 P2-1):登记且启用的源里
+门范围(缺省 =「28 源」,review-1708 P2-1):登记且启用的源里
 `type(s).rebuild` 仍是 `IpListSource.rebuild` / `CsvSource.rebuild`
 两者的全部(20 行路径 + 8 CSV 行路径,名单见运行时 scope 行)。
-不在门内的:`rebuild` 自写的源(T4/#1672 范围);honyport 与
-infra_services 虽覆写 `rebuild` 但经 `super().rebuild()` 转调基类实现,
-按 type 过滤被排除(honyport 的 rebuild 在转调前先设 _techniques 等
-前置,直接调 member_networks() 会跳过——T4 接线时注意);运行时会
-打印「因覆写被排除」的启用源清单。
+`--scope t4` 显式指定 #1672 的 13 源清单(8 个自写 rebuild 源 +
+honyport / infra_services 两个转调基类的源 + 3 个无提交面源
+caida_asorg / insightflare_asn_blocklist / vps_providers——后三者
+rebuild 不经 commit,spy 不触发,只比 n);`--sources a,b,c` 逐名字
+指定。运行时也会打印「因覆写被排除」的启用源清单。
 
 用法:
     python scripts/check_member_networks_bytes.py --data DIR \
-        --old-backend /path/master/backend [--new-backend 本树backend]
+        --old-backend /path/master/backend [--new-backend 本树backend] \
+        [--scope t4 | --sources a,b,c]
 父进程跑在新树(枚举登记源、派子进程),子进程 --child 在指定树内
 重建单源并吐一行 JSON。退出码:0 = 全源一致;1 = 有源不一致/抛错;
 2 = 配置错误(数据目录不存在/两树同路径/子进程 import 到的 ipdb 不在
@@ -48,24 +49,41 @@ def _default_new_backend() -> Path:
 
 
 def _child(backend: Path, data_dir: Path, name: str) -> int:
-    """在指定树内重建单源,stdout 吐一行 JSON(供父进程比对)。"""
+    """在指定树内重建单源,stdout 吐一行 JSON(供父进程比对)。
+
+    #1672 起摘要比对流式递增(T4 抽面含 firehol 3.2M / ipinfo_lite
+    4.6M 级记录流,逐条 hash,不攒全量 records 在内存)。"""
     os.environ["IP_RADAR_DATA_DIR"] = str(data_dir)
     os.environ["IP_RADAR_POOL_CHILD"] = "1"
     os.environ.setdefault("PYTHONHASHSEED", "0")
     sys.path.insert(0, str(backend))
-    from ipdb._sources._lmdb import commit_dual_family as _real
     import ipdb._sources._lmdb as _lmdb_mod
     import ipdb as _ipdb
     ipdb_file = Path(_ipdb.__file__).resolve()  # review-1708 P2-3 自证
 
-    captured: list = []
-    raw_sig0_seen: list = []
+    digest = hashlib.sha256()
+    count = 0
+    raw_sig0_seen: list = []  # review-1708 P2-4:输入件指纹钉住读数
 
-    def _spy(source, records, cov4=0, cov6=0, progress=None, raw_sig0=None):
-        captured.extend((net, list(ev)) for net, ev in records)
-        if raw_sig0 is not None:  # review-1708 P2-4:输入件指纹钉住读数
+    def _spy(source, records, cov4=0, cov6=0, progress=None, raw_sig0=None,
+             **_kw):
+        nonlocal count
+        recs = records() if callable(records) else records
+        # #1672 起摘要流式递增(firehol 3.2M / ipinfo_lite 4.6M 条,
+        # 攒全量 records 会爆内存)
+        for net, ev in recs:
+            digest.update(json.dumps(
+                [str(net), ev], sort_keys=True, ensure_ascii=False,
+                default=str).encode())
+            count += 1
+        if raw_sig0 is not None:
             raw_sig0_seen.append(raw_sig0)
-        return len(captured)
+        # cov 可能是 Auto 哨兵(非 int)——repr 带内存地址,摘要必须
+        # 折叠成稳定名,否则逐轮不一致(infra_services 实测假红)
+        def _cov(v):
+            return v if isinstance(v, int) else "Auto"
+        digest.update(f"|cov={_cov(cov4)}/{_cov(cov6)}".encode())
+        return count
 
     _lmdb_mod.commit_dual_family = _spy   # rebuild 函数体内延迟 import,拦得到
     import ipdb._registry as reg
@@ -80,12 +98,8 @@ def _child(backend: Path, data_dir: Path, name: str) -> int:
     except Exception as e:   # noqa: BLE001 — 抛错本身是要比对的事实
         print(json.dumps({"source": name, "error": f"{type(e).__name__}: {e}"}))
         return 2
-    payload = [[net, ev] for net, ev in captured]
-    digest = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, ensure_ascii=False,
-                   default=str).encode()).hexdigest()
-    print(json.dumps({"source": name, "n": n, "records": len(payload),
-                      "digest": digest,
+    print(json.dumps({"source": name, "n": n, "records": count,
+                      "digest": digest.hexdigest(),
                       "ipdb_file": str(ipdb_file),
                       "raw_sig0": raw_sig0_seen[0] if raw_sig0_seen else None}))
     return 0
@@ -98,7 +112,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--new-backend", type=Path, default=_default_new_backend())
     ap.add_argument("--child", action="store_true")
     ap.add_argument("--source")
+    ap.add_argument("--scope", choices=["t4"],
+                    help="显式源清单:t4 = #1672 的 13 个自写 rebuild 源")
+    ap.add_argument("--sources",
+                    help="逗号分隔的显式源名清单(与 --scope 互斥)")
     args = ap.parse_args(argv)
+
+    if args.scope and args.sources:
+        ap.error("--scope 与 --sources 互斥")
 
     if args.child:
         return _child(args.new_backend, Path(args.data), args.source or "")
@@ -124,19 +145,50 @@ def main(argv: list[str] | None = None) -> int:
     import ipdb._registry as reg
 
     base_rebuilds = {IpListSource.rebuild, CsvSource.rebuild}
-    names = [s.name for s in reg.sources()
-             if reg.is_enabled(s.name)
-             and type(s).rebuild in base_rebuilds]
-    print(f"gate scope: {len(names)} base-rebuild sources: "
-          f"{','.join(names)}")
+    registered = {s.name: s for s in reg.sources()
+                  if reg.is_enabled(s.name)}
+    if args.scope == "t4":
+        # #1672 回修 P1-2:13 源对拍由本脚本自己跑(8 自写 rebuild +
+        # 2 转调基类 + 3 无提交面),不再依赖未入库的手工 --child 循环
+        names = ["abuseipdb", "blocklist_de", "caida_asorg", "cn_isp",
+                 "echelon", "firehol", "honyport",
+                 "infra_services", "insightflare_asn_blocklist",
+                 "ipinfo_lite", "spamhaus", "tor_exits", "vps_providers"]
+        missing = [n for n in names if n not in registered]
+        if missing:
+            print(f"error: t4 scope 源未登记/未启用: {','.join(missing)}",
+                  file=sys.stderr)
+            return 2
+        print(f"gate scope: t4 (13 hand-written-rebuild sources)")
+    elif args.sources:
+        names = [n.strip() for n in args.sources.split(",") if n.strip()]
+        missing = [n for n in names if n not in registered]
+        if missing:
+            print(f"error: 显式源未登记/未启用: {','.join(missing)}",
+                  file=sys.stderr)
+            return 2
+        print(f"gate scope: explicit --sources ({len(names)}): "
+              f"{','.join(names)}")
+    else:
+        names = [n for n, s in registered.items()
+                 if type(s).rebuild in base_rebuilds]
+        print(f"gate scope: {len(names)} base-rebuild sources: "
+              f"{','.join(names)}")
     excluded = [s.name for s in reg.sources()
                 if reg.is_enabled(s.name)
                 and type(s).rebuild not in base_rebuilds]
-    print(f"excluded (own rebuild override → T3 #1671 harvest 源 / T4 #1672 "
-          f"自写 rebuild 源;honyport / infra_services super()-delegate to base): "
-          f"{','.join(excluded)}")
+    # review-1721-r2 N1:显式范围(t4 / --sources)下这份名单是「范围外、
+    # 本次不对拍」的源,不是正在对拍的源,别和被排除的口径混在一行里
+    if args.scope or args.sources:
+        print(f"out of scope (not compared in this run): {len(excluded)} "
+              f"source(s)")
+    else:
+        print(f"excluded (own rebuild override → T3 #1671 harvest 源 / "
+              f"T4 #1672 自写 rebuild 源;honyport / infra_services "
+              f"super()-delegate to base): {','.join(excluded)}")
 
     bad = 0
+    commit_faces = 0
     for name in names:
         results = {}
         for label, tree in (("old", args.old_backend),
@@ -164,7 +216,8 @@ def main(argv: list[str] | None = None) -> int:
         # ipdb_file 是自证字段(P2-3),两树必然不同,不参与一致性比对
         core = lambda d: {k: v for k, v in d.items() if k != "ipdb_file"}
         if core(old) == core(new) and "digest" in old:
-            print(f"OK   {name}: records={old['records']} "
+            commit_faces += 1 if old["records"] else 0
+            print(f"OK   {name}: n={old['n']} records={old['records']} "
                   f"digest={old['digest'][:12]} "
                   f"raw_sig0={old.get('raw_sig0')}")
         else:
@@ -175,8 +228,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{bad} source(s) NOT byte-identical — 过不了门的源不许收"
               "(#1506 §9)")
         return 1
-    print(f"all {len(names)} sources byte-identical (n + records + digest + "
-          f"raw_sig0)")
+    # review-1721-r2 N1:records=0 的源没有提交面,只比了 n;尾句按实况说
+    if commit_faces == len(names):
+        print(f"all {len(names)} sources byte-identical (n + records + digest "
+              f"+ raw_sig0)")
+    else:
+        print(f"all {len(names)} sources identical: {commit_faces} with a "
+              f"commit face (n + records + digest + raw_sig0), "
+              f"{len(names) - commit_faces} records=0 (n only)")
     return 0
 
 

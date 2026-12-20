@@ -2,6 +2,7 @@ import gzip
 import logging
 import os
 import shutil
+from collections.abc import Iterator
 from pathlib import Path
 
 # 源底座(#248):本类原为唯一无基类源,手抄全套生命周期;现挂
@@ -115,62 +116,80 @@ class IPinfoLiteSource(SourceBase):
             if self._gz_path.exists():
                 self._gz_path.unlink(missing_ok=True)
 
+    def _member_rows(self) -> Iterator[tuple[object, dict]]:
+        """行级成员流:(已解析网络对象, 载荷 dict)(#1672,design-1506
+        §5.2):原 rebuild 读循环逐字抽出(CSV 列位拼装 → ip_network);
+        rebuild 消费它流式提交,member_networks 投影 str(net)——读循环
+        只存在一份。网络对象不转串(#658 PR3c 同由:每行 16.5µs 里解析占
+        12µs,fact-pack-impl3 §1);载荷里 _net 仍存原字符串,载荷字节
+        不变。无噪声闸(地理类源用不上,#567)。"""
+        import csv as _csv
+        import ipaddress as _ipa
+        with open(self._path, "r", encoding="utf-8") as f:
+            reader = _csv.reader(f)
+            next(reader, None)
+            for row in reader:
+                if len(row) < 8:
+                    continue
+                network, country_code, asn, as_name, as_domain = (
+                    row[0], row[2], row[5], row[6], row[7])
+                country_name = row[1].strip() if len(row) > 1 else ""
+                continent_code = row[4].strip() if len(row) > 4 else ""
+                try:
+                    net = _ipa.ip_network(network, strict=False)   # v4+v6 网络
+                except (ValueError, _ipa.AddressValueError,
+                        _ipa.NetmaskValueError):
+                    continue
+                asn_val: int | str = "N/A"
+                has_asn = False
+                if asn.startswith("AS"):
+                    try:
+                        asn_val = int(asn[2:]); has_asn = True
+                    except ValueError:
+                        pass
+                elif asn:
+                    try:
+                        asn_val = int(asn); has_asn = True
+                    except ValueError:
+                        pass
+                val = {
+                    "country_code": country_code,
+                    "asn": asn_val,
+                    "as_name": as_name or as_domain or "N/A",
+                    "has_asn": has_asn,
+                    "_net": network,
+                }
+                if continent_code:
+                    val["continent_code"] = continent_code
+                if country_name:
+                    val["country_name"] = country_name
+                if as_domain:
+                    val["as_domain"] = as_domain
+                # #658 PR3c:交出已解析的网络对象(本就在解析,别解析完
+                # 又转回字符串让写库侧再解析一遍;每行 16.5µs 里解析占
+                # 12µs,fact-pack-impl3 §1)。载荷里 _net 仍存原字符串,
+                # 载荷字节不变。
+                yield net, val
+
+    def member_networks(self) -> Iterator[str]:
+        """成员网段生成器(#1672,design-1506 §5.2):_member_rows 的
+        网段串投影;rebuild 与采样共用同一份「谁是成员」事实。"""
+        for net, _val in self._member_rows():
+            yield str(net)
+
     def rebuild(self, progress=None) -> int:
         """字典化在类属性 intern_payloads 上关(本源 = False),
         commit_dual_family 读这个属性(#658 PR3a 起 rebuild 不转传);
-        理由与数字见类属性 intern_payloads 的注释(#658/#667)。"""
-        import ipaddress as _ipa
-        import csv as _csv
+        理由与数字见类属性 intern_payloads 的注释(#658/#667)。
+
+        #1672:读循环收进 _member_rows()(经 member_networks 同一底);
+        本方法只剩流式提交包装。"""
         from ._lmdb import Auto, commit_dual_family
         if not self._path.exists():
             return 0
 
         def _records():
-            with open(self._path, "r", encoding="utf-8") as f:
-                reader = _csv.reader(f)
-                next(reader, None)
-                for row in reader:
-                    if len(row) < 8:
-                        continue
-                    network, country_code, asn, as_name, as_domain = (
-                        row[0], row[2], row[5], row[6], row[7])
-                    country_name = row[1].strip() if len(row) > 1 else ""
-                    continent_code = row[4].strip() if len(row) > 4 else ""
-                    try:
-                        net = _ipa.ip_network(network, strict=False)   # v4+v6 网络
-                    except (ValueError, _ipa.AddressValueError,
-                            _ipa.NetmaskValueError):
-                        continue
-                    asn_val: int | str = "N/A"
-                    has_asn = False
-                    if asn.startswith("AS"):
-                        try:
-                            asn_val = int(asn[2:]); has_asn = True
-                        except ValueError:
-                            pass
-                    elif asn:
-                        try:
-                            asn_val = int(asn); has_asn = True
-                        except ValueError:
-                            pass
-                    val = {
-                        "country_code": country_code,
-                        "asn": asn_val,
-                        "as_name": as_name or as_domain or "N/A",
-                        "has_asn": has_asn,
-                        "_net": network,
-                    }
-                    if continent_code:
-                        val["continent_code"] = continent_code
-                    if country_name:
-                        val["country_name"] = country_name
-                    if as_domain:
-                        val["as_domain"] = as_domain
-                    # #658 PR3c:交出已解析的网络对象(本就在解析,别解析完
-                    # 又转回字符串让写库侧再解析一遍;每行 16.5µs 里解析占
-                    # 12µs,fact-pack-impl3 §1)。载荷里 _net 仍存原字符串,
-                    # 载荷字节不变。
-                    yield net, val
+            yield from self._member_rows()
 
         # 流式双族(3.4M 行 OOM 纪律):_records 为生成器函数,每次调用
         # 返回新迭代器(#658 PR3c 起一遍分流只调一次),不物化。覆盖数经
