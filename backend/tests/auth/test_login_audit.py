@@ -55,8 +55,10 @@ def test_successful_login_not_logged(auth_client, caplog):
 
 
 def test_password_never_in_log(auth_client, caplog):
-    # 钉在 DEBUG:若密码以 INFO/DEBUG 落日志也能抓到(评审 P2 盲区)
-    with caplog.at_level(logging.DEBUG, logger=_AUDIT_LOGGER):
+    # 全 logger 抓到 DEBUG(root/uvicorn/uvicorn.access 都在 caplog 面),
+    # 若密码经任一路 logger 以 INFO/DEBUG 落日志也能抓到(评审 r2 P2:
+    # 只降审计 logger 级别是盲区)
+    with caplog.at_level(logging.DEBUG):
         auth_client.post("/api/auth/jwt/login",
                          data={"username": ADMIN_EMAIL,
                                "password": WRONG_PASSWORD})
@@ -168,13 +170,83 @@ def test_non_login_requests_not_audited(auth_client, rl_on, caplog):
     assert _audit_records(caplog) == []
 
 
+def test_non_login_429_not_audited(auth_client, rl_on, caplog):
+    """评审 r2 P2 反例:_rate_limit_handler 调用点的路径判定要有牙——
+    非登录端点的 429(/api/version refresh 桶 6/min)零审计行。"""
+    with caplog.at_level(logging.WARNING, logger=_AUDIT_LOGGER):
+        statuses = [auth_client.get("/api/version?refresh=1").status_code
+                    for _ in range(7)]
+    assert 429 in statuses
+    assert _audit_records(caplog) == []
+
+
+def test_malformed_form_400_not_bad_credentials():
+    """评审 r2 P2:体解析不了的 400(detail 不是 fastapi-users 的
+    LOGIN_* 枚举)记 malformed_form,不冒认凭据错。"""
+    assert main._login_fail_reason(
+        400, "LOGIN_BAD_CREDENTIALS") == "bad_credentials"
+    assert main._login_fail_reason(
+        400, "LOGIN_USER_NOT_VERIFIED") == "bad_credentials"
+    assert main._login_fail_reason(400, None) == "malformed_form"
+    assert main._login_fail_reason(
+        400, "something else") == "malformed_form"
+    assert main._login_fail_reason(429) == "rate_limited"
+    assert main._login_fail_reason(503) == "http_503"
+
+
 def test_mask_short_localpart_fully_masked():
-    """评审 P2:长度 ≤2 的 localpart 整段打码,不半泄露;前缀只取
-    可打印字符,控制字符不进日志。"""
+    """评审 P2:长度 ≤2 的 localpart 整段打码,不半泄露;含控制字符或
+    超长的整条记 <malformed>,原文一字不进日志(评审 r2 P1-2)。"""
     assert main._mask_login_id("a@x.com") == "***@x.com"
     assert main._mask_login_id("ab@x.com") == "***@x.com"
     assert main._mask_login_id("abc@x.com") == "ab***@x.com"
-    assert main._mask_login_id("\x01b@x.com") == "***@x.com"   # 控制字符
+    assert main._mask_login_id("\x01b@x.com") == "<malformed>"   # 控制字符
     assert main._mask_login_id("short") == "sh***"        # 无 @、长度 >2 留前缀
-    assert main._mask_login_id("\x01bc@x.com") == "b***@x.com"  # 前缀滤掉控制字符
+    assert main._mask_login_id("\x01bc@x.com") == "<malformed>"  # 控制字符
     assert main._mask_login_id("longerid") == "lo***"
+    # 允许集外的可打印字符保留(仍是单行可打印面),不可打印才换 "?"
+    assert main._mask_login_id("ab c@d e") == "ab***@d e"
+    assert main._mask_login_id("a\tb@d\te") == "<malformed>"  # 制表符
+    assert main._mask_login_id("ab/../../etc") == "ab***"  # 路径字符可打印保留
+    assert main._mask_login_id("a" * 65) == "<malformed>"  # 超长(>64)
+
+
+def test_mask_multibyte_and_injection_single_line(auth_client, caplog):
+    """评审 r2 P1-2 集成钉:换行注入、\x1b 控制字符、超长域三条攻击面
+    都只落单行且行不超预算(64 字符 id 上限 + 行框架)。"""
+    cases = [
+        # 换行注入
+        ("abc@x\n伪造行", "<malformed>", "bad_credentials"),
+        # ANSI 转义序列
+        ("\x1b[31mred@x.com", "<malformed>", "bad_credentials"),
+        # 超长但干净的输入(>64)也记 <malformed>,原文不进日志
+        ("ab@" + "x" * 65, "<malformed>", "bad_credentials"),
+    ]
+    for username, want_id, want_reason in cases:
+        with caplog.at_level(logging.WARNING, logger=_AUDIT_LOGGER):
+            r = auth_client.post("/api/auth/jwt/login",
+                                 data={"username": username,
+                                       "password": WRONG_PASSWORD})
+        assert r.status_code == 400
+        recs = _audit_records(caplog)
+        assert len(recs) == 1
+        msg = recs[0].getMessage()
+        assert "\n" not in msg, "审计行必须单行(换行注入不透)"
+        assert len(msg) <= 200, f"审计行超预算:{len(msg)} 字符"
+        assert f"id={want_id}" in msg
+        assert f"reason={want_reason}" in msg
+        caplog.clear()
+    # 1MiB 域:Starlette 每字段上限直接拒,表单解析失败 → 400 记
+    # malformed_form(评审 r2 P2),体读不出 → id=-,同样单行短行
+    with caplog.at_level(logging.WARNING, logger=_AUDIT_LOGGER):
+        r = auth_client.post("/api/auth/jwt/login",
+                             data={"username": "ab@" + "x" * (1024 * 1024),
+                                   "password": WRONG_PASSWORD})
+    assert r.status_code == 400
+    recs = _audit_records(caplog)
+    assert len(recs) == 1
+    msg = recs[0].getMessage()
+    assert "\n" not in msg and len(msg) <= 200
+    assert "id=-" in msg and "reason=malformed_form" in msg
+
+
