@@ -149,21 +149,39 @@ def test_append_pilot_batch_readout_separated(tmp_path):
 def test_committed_verdicts_file_has_exactly_the_ten_e0_rows():
     rows = [json.loads(l) for l in
             kv.VERDICTS_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
-    assert len(rows) == 10
+    # #1531 起新哈希源试运行批入仓(批号 1531-backfill-20261220,20 行);
+    # 本钉保住的是 E0 批不被后续批次污染:10 行 E0 + 20 行 #1531,总数 30。
+    assert len(rows) == 30
+    e0 = [r for r in rows if r["batch"] == "e0-20261218-seed20261218"]
+    assert len(e0) == 10
+    assert len([r for r in rows if r["batch"] == "1531-backfill-20261220"]) == 20
     latest = kv.read_latest()
-    assert set(latest) == set(EXPECTED)
+    assert set(latest) == set(EXPECTED) | {
+        r["key"] for r in rows if r["batch"] == "1531-backfill-20261220"}
     res = kv.readout()
     assert res["cells"] == {}
     assert res["pilot_cells"]["threatfox×domain"]["n"] == 10
-    for r in rows:
+    # #1531:新哈希源两格也只在试运行批面出现
+    assert res["pilot_cells"]["aprensec_malware×sha256"]["n"] == 10
+    assert res["pilot_cells"]["loldrivers×sha256"]["n"] == 10
+    for r in e0:
         assert r["schema"] == kv.SCHEMA
         assert r["pilot"] is True
         assert r["supersedes"] is None
         assert r["delegated"] is True
         assert r["judge"] == "代理 arch-explorer"
+    for r in rows:
+        if r["batch"] != "e0-20261218-seed20261218":
+            assert r["schema"] == kv.SCHEMA
+            assert r["pilot"] is True
+            assert r["supersedes"] is None
+            assert r["delegated"] is True
+            assert r["judge"] == "代理 impl"
+            assert r["mandate"] == "#1531"
     # 入仓行与转换结果逐字段比对(评审 #1424 P2-1):按 schema 的人填/
     # 抽样字段全集,read_latest() 每行 == _convert_rows() 同键行
     converted = {r["key"]: r for r in _convert_rows()}
-    for key, row in latest.items():
+    for key in EXPECTED:  # #1531 起:逐字段比对只对 E0 批的 10 键
+        row = latest[key]
         for f in (*kv._SAMPLING_FIELDS, *kv._HUMAN_FIELDS):
             assert row.get(f) == converted[key].get(f), (key, f)
