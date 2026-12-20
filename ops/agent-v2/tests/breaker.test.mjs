@@ -150,7 +150,8 @@ test("mkBreaker:persist 写败(breaker.json.tmp 被目录占用)→ record 不�
     const logs = [];
     const file = path.join(dir, "breaker.json");
     fs.mkdirSync(`${file}.tmp`); // 占 tmp 成目录:openSync(w) 对目录 EISDIR,写必败
-    const b = mkBreaker({ file, env: {}, knobs: { threshold: 1, cooldownS: 1 }, round: "discover", log: (l) => logs.push(l) });
+    // #1549:ledgerFile 显式注入临时目录——缺省回退 <仓根>/docs/ops/ledger.md,测试会往仓内 docs 落台账(#1549 根治前实证)
+    const b = mkBreaker({ file, env: {}, knobs: { threshold: 1, cooldownS: 1 }, round: "discover", ledgerFile: path.join(dir, "ops", "ledger.md"), log: (l) => logs.push(l) });
     assert.equal(b.record("web_search", { ok: false, code: "channel_auth" }), "opened", "写败吞成 false,内存态照常出转移");
     assert.ok(logs.some((l) => /状态写败/.test(l)), "log 有「状态写败」");
     assert.equal(fs.existsSync(file), false, "目标名下无半写件");
@@ -181,7 +182,8 @@ test("mkBreaker:ledger_append 卡住短帽 → timeout 被既有 catch 接住,re
     fs.chmodSync(path.join(stubDir, "bash"), 0o755);
     process.env.PATH = `${stubDir}${path.delimiter}${oldPath}`;
     const logs = [];
-    const b = mkBreaker({ file: path.join(dir, "breaker.json"), env: {}, knobs: { threshold: 1, cooldownS: 1 }, round: "discover", ledgerTimeoutMs: 300, log: (l) => logs.push(l) });
+    // #1549:同上,ledgerFile 注入临时目录(本测试 bash 是 stub,不会真写,注入为防御缺省回退)
+    const b = mkBreaker({ file: path.join(dir, "breaker.json"), env: {}, knobs: { threshold: 1, cooldownS: 1 }, round: "discover", ledgerFile: path.join(dir, "ops", "ledger.md"), ledgerTimeoutMs: 300, log: (l) => logs.push(l) });
     const t0 = Date.now();
     assert.equal(b.record("web_search", { ok: false, code: "channel_auth" }), "opened", "转移照常(台账写败不炸轮)");
     assert.ok(Date.now() - t0 < 3000, `record 应在超时帽附近返回,实际 ${Date.now() - t0}ms`);
