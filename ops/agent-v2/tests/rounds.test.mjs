@@ -107,7 +107,8 @@ test("ops-model-round E2E:TRIAGE 一发→03-triage-hypotheses.json 落盘→G_T
     // 零 registry_seed/assistant message 行;门与 DEEP 宿主回填的读面)
     const tl = fs.readFileSync(path.join(roundDir, "03-triage-transcript.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
     assert.deepEqual(tl.map((x) => x.type), ["input", "message"], "TRIAGE transcript 行型:input+message(单发步零 seed 行)");
-    assert.equal(tl[0].model, undefined, "faux 面 input 行不带 model 字段(旧行型逐字节不变)");
+    assert.equal(tl[0].model, null, "faux 面 input 行 model=null(#1656 统一形态,不再整键省略)");
+    assert.equal(tl[0].model_reason, "faux_face", "model_reason 留痕缺因(#1656)");
     assert.equal(tl[0].stage, "TRIAGE");
     assert.match(tl[0].system_sha, /^[0-9a-f]{16}$/);
     assert.equal(tl[0].meta, null, "TRIAGE 无判例注入面 meta=null(旧 input.meta ?? null 同形)");

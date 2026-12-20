@@ -1202,8 +1202,14 @@ async function modelLeg(task, runtime, context, phase) {
   // transcript(input + 本腿种子增量 + 本腿回合增量;行型=旧 faux.mjs:input/registry_seed/message)
   const sys = fs.readFileSync(addPromptPath("system.md"), "utf8"); // 会话 instructions 实际装载面(run-add 创建会话时装入,同源同字)
   const seedBase = host.seedMark ?? 0;
+  // #1656:input 行 model 字段统一 discover 同形「provider/modelId」;缺 = null + model_reason
+  // 留痕,不编造。真源 = input.modelRef(轮始冻结,run-add 用它建会话 agent——转录记的就是
+  // 实际用的模型;run-add faux 面也有缺省 modelRef,实践中恒为串)。
+  const modelField = input.modelRef
+    ? { model: `${input.modelRef.provider}/${input.modelRef.modelId}` }
+    : { model: null, model_reason: "model_ref_absent" };
   const lines = [
-    JSON.stringify({ type: "input", stage: leg.stage, system_sha: sha(sys), user_sha: sha(userMsg), meta: null }),
+    JSON.stringify({ type: "input", stage: leg.stage, ...modelField, system_sha: sha(sys), user_sha: sha(userMsg), meta: null }),
     ...host.seeds.slice(seedBase).map((sd) => JSON.stringify({ type: "registry_seed", call_id: sd.call_id, tool: sd.tool, sc: sd.sc })),
     ...messages.slice(cur.modelCalls).map((m) => JSON.stringify({ type: "message", role: m.role, content: m.content, stopReason: m.stopReason ?? null })),
   ];
