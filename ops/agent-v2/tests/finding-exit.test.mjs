@@ -122,11 +122,12 @@ test("runFindingExits:OPS_GH_REPO 透传落 gh --repo argv(#348 仓址定向)", 
   const dir = mkDir();
   const seen = [];
   try {
-    const execSpy = async (bin, argv) => { seen.push([bin, argv]); return { stdout: "", stderr: "" }; };
+    const execSpy = async (bin, argv) => { seen.push([bin, argv]);
+      return argv?.[0] === "issue" && argv?.[1] === "list" ? { stdout: "[]", stderr: "" } : { stdout: "", stderr: "" }; }; // #1522:非 dry-run 先查全量清单(空仓=照开)
     await runFindingExits({ roundId: "2026-06-01-0400-health", dir,
       env: { OPS_SWEEP_DRY_RUN: "0", OPS_GH_REPO: "steponeerror/ip-radar" }, exec: execSpy,
       sweepD: { anchors: [], results: [goodRow()], n_fail: 1 } });
-    const ghCall = seen.find(([b]) => b === "gh");
+    const ghCall = seen.find(([b, a]) => b === "gh" && a?.[1] === "create"); // #1522:首 gh 调用是查重清单,取 create 调
     assert.ok(ghCall, "dry-run=0 时 gh 真被调(spawn 面)");
     assert.deepEqual(ghCall[1].slice(0, 2), ["issue", "create"], "argv 头钉 [issue,create](写面闭集)");
     const i = ghCall[1].indexOf("--repo");
@@ -162,5 +163,75 @@ test("runFindingExits:emit 守卫——出口工件已 emitted 时重入不重�
     assert.match(rec.reason, /emit_guard/);
     assert.equal(fs.readFileSync(path.join(dir, "08-anchor-sweep-exits.json"), "utf8"), before,
       "守卫触发不改写工件(emitted 全稿存活=证据永不灭失)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ⑦ #1522:GitHub 侧查重(全量含已关,enqueue #958 同法;标题逐字精确匹配)
+const titleOf = (roundId, n) => `[anchor-sweep] ${n} finding(${roundId})`;
+const listExec = (issues) => async (bin, argv) => {
+  if (bin === "gh" && argv?.[1] === "list") return { stdout: JSON.stringify(issues), stderr: "" };
+  if (bin === "gh" && argv?.[1] === "create") return { stdout: "https://github.com/x/y/issues/99\n", stderr: "" };
+  return { stdout: "", stderr: "" };
+};
+const sweep1 = { anchors: [], results: [goodRow()], n_fail: 1 };
+
+test("#1522:同轮同 finding 已有已关票(CLOSED)→ 不外发、skip 留痕 exists:<票号>(state)、零 spawn", async () => {
+  const dir = mkDir();
+  const spawned = [];
+  try {
+    const execSpy = async (bin, argv) => { spawned.push([bin, argv?.[1]]); return { stdout: "[]", stderr: "" }; };
+    const rec = await runFindingExits({ roundId: "2026-11-29-1200-health", dir, env: { OPS_SWEEP_DRY_RUN: "0" },
+      exec: listExec([{ number: 1217, title: titleOf("2026-11-29-1200-health", 1), url: "u", state: "CLOSED" }]),
+      sweepD: sweep1 });
+    assert.equal(rec.gh_issue.status, "skip", "命中已关票=skip(信封既有合法态)");
+    assert.equal(rec.gh_issue.skip_reason, "exists:1217(CLOSED)");
+    assert.equal(rec.webhook.status, "skip");
+    assert.match(rec.reason ?? "", /exists_issue/);
+    assert.equal(rec.dedupe.status, "hit");
+    assert.equal(rec.dedupe.issue_number, 1217);
+    assert.ok(!spawned.some(([b, sub]) => b === "gh" && sub === "create"), "不外发:gh create 零 spawn");
+    assert.ok(!spawned.some(([b]) => b === "apprise"), "不外发:webhook 零 spawn");
+    const art = JSON.parse(fs.readFileSync(path.join(dir, "08-anchor-sweep-exits.json"), "utf8"));
+    assert.equal(art.phase, "skip");
+    assert.equal(art.gh_issue.skip_reason, "exists:1217(CLOSED)", "工件每条带 skip_reason(#1522 留痕)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1522:标题只差一个字 → 精确匹配不命中,照常外发", async () => {
+  const dir = mkDir();
+  try {
+    const rec = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: { OPS_SWEEP_DRY_RUN: "0" },
+      exec: listExec([{ number: 5, title: titleOf("2026-06-01-0400-health", 2), url: "u", state: "OPEN" }]), // finding 数 2≠1,标题不同
+      sweepD: sweep1 });
+    assert.equal(rec.gh_issue.status, "created", "标题逐字不匹配=照开(不模糊)");
+    assert.equal(rec.dedupe.status, "no_hit");
+    const art = JSON.parse(fs.readFileSync(path.join(dir, "08-anchor-sweep-exits.json"), "utf8"));
+    assert.equal(art.phase, "emitted");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1522:gh 清单取数失败 → fail-open 照常外发 + WARNING 留痕", async () => {
+  const dir = mkDir();
+  try {
+    const rec = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: { OPS_SWEEP_DRY_RUN: "0" },
+      exec: async (bin, argv) => { if (bin === "gh" && argv?.[1] === "list") { const e = new Error("boom"); e.code = 1; e.stderr = "rate limit"; throw e; }
+        return { stdout: "https://github.com/x/y/issues/7\n", stderr: "" }; },
+      sweepD: sweep1 });
+    assert.equal(rec.gh_issue.status, "created", "查重败不丢外发(fail-open)");
+    assert.equal(rec.dedupe.status, "query_failed");
+    assert.match(rec.dedupe.reason, /rate limit/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1522:dry-run 面不查清单(同-start 律,清单查询零 spawn)", async () => {
+  const dir = mkDir();
+  const spawned = [];
+  try {
+    const execSpy = async (bin, argv) => { spawned.push([bin, argv?.[1]]); return { stdout: "[]", stderr: "" }; };
+    const rec = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: dryEnv, exec: execSpy, sweepD: sweep1 });
+    assert.equal(rec.dry_run, true);
+    assert.equal(rec.gh_issue.status, "dry_run");
+    assert.equal(rec.dedupe, undefined, "dry-run 不查重(面行为不变)");
+    assert.ok(!spawned.some(([b, sub]) => b === "gh" && sub === "list"), "dry-run 零清单查询");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

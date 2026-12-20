@@ -24,7 +24,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
-import { ghIssueCreate } from "../tools.mjs";
+import { ghIssueCreate, ghIssueListTitles } from "../tools.mjs";
 import { ARTIFACTS } from "../artifacts.mjs";
 import { writeJsonAtomic } from "../artifact-write.mjs"; // #1352:轮工件原子写单源(tmp+rename 手写收编)
 
@@ -189,6 +189,32 @@ export async function runFindingExits({ roundId, sweepD, dir, env = process.env,
   record.dry_run = dryRun;
   const draft = findingIssueDraft({ roundId, findings, nTotal: Array.isArray(sweepD.results) ? sweepD.results.length : null });
   const lark = findingLarkDraft({ roundId, findings, nTotal: Array.isArray(sweepD.results) ? sweepD.results.length : null }); // #383:lark 面与 issue 面分稿(双面律)
+  // #1522:GitHub 侧外发前查重(enqueue #958 同法:ghIssueListTitles 全量含已关 + 客户端标题逐字
+  // 精确匹配)。动因:#1217(CLOSED)与 #1464 同轮同内容重发——emit 守卫只认本地轮目录工件,
+  // 跨 opsRoot/轮目录丢失重入全盲;finding 票会被分诊关票,查重必须含已关(open-only 拦不住
+  // #1464 形态,与 same-start-exit 的常量碰撞场景本质不同)。dry-run 不查(同-start 律);
+  // 清单取数失败 fail-open 照旧外发并记 WARNING(不因查重失败丢外发)。命中已关票也不重开
+  // (「测量建言,人裁终局」):skip 是信封既有合法态,ENVELOPE 冻结表不动。
+  if (!dryRun) {
+    const f = await ghIssueListTitles({}, { exec, repo: ghRepo });
+    if (f.ok) {
+      const hit = (f.issues ?? []).filter((x) => String(x?.title ?? "") === draft.title)
+        .sort((a, b) => (a?.number ?? 0) - (b?.number ?? 0))[0];
+      if (hit) {
+        const why = `exists_issue(GitHub 已有同标题票 #${hit.number}(state=${hit.state ?? "?"}),#1522 查重不重发——人裁过的票不重开)`;
+        record.reason = why;
+        record.dedupe = { status: "hit", issue_number: Number(hit.number), state: String(hit.state ?? "?") };
+        record.gh_issue = { status: "skip", skip_reason: `exists:${hit.number}(${hit.state ?? "?"})`, title: draft.title };
+        record.webhook = { status: "skip", reason: why };
+        writeArtifact({ phase: "skip" });
+        return record; // 零 spawn(gh create/apprise 都不碰),不计失败
+      }
+      record.dedupe = { status: "no_hit" };
+    } else {
+      record.dedupe = { status: "query_failed", reason: String(f.reason ?? "").slice(0, 200) };
+      console.warn(`[finding-exit] WARNING(#1522):gh 全量票清单取数失败,跳过查重照旧外发(宁开不漏):${record.dedupe.reason}`);
+    }
+  }
   writeArtifact({ phase: "emitting" }); // 先记意图再外发(emit 守卫的崩溃窗依据)
   const issue = await ghIssueCreate(draft, { dryRun, exec, repo: ghRepo });
   record.gh_issue = issue.ok
