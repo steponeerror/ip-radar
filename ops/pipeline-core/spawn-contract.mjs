@@ -85,6 +85,7 @@ export const SPAWN_CONTRACT_ENV = [
   // state 面=DOCS_ROOT/ops/breaker.json 由 DOCS_ROOT 行派生,不另立行。
   { name: "OPS_BREAKER_THRESHOLD", default: "3", consumer: "tools/breaker.mjs(通道连续计数码失败开断阈;计数码闭集=channel_missing/channel_auth/quota;0=停用),拦 code=channel_open", phase: "call-time" },
   { name: "OPS_BREAKER_COOLDOWN_S", default: "21600", consumer: "tools/breaker.mjs(开断冷却秒,半开探活窗口;重开=新整窗无指数退避)", phase: "call-time" },
+  { name: "OPS_BREAKER_PROBE_TIMEOUT_S", default: "600", consumer: "tools/breaker.mjs(#1632 评审 P2:half_open 探活过期秒,进程死在探活调用中间的滞留态过期后下轮重授探活;0=不检过期)", phase: "call-time" },
   // #490(第四轮评审卡 25)模型并发闸/退避旋钮:真读方=agent-v2/tasks/model-errors.mjs 两个
   // 小函数(单源;对拍扫描面同文件)。取值规则:非法值→缺省+一行 stderr 告警(model-round/
   // health-round 调函数取值,不直读 env)。

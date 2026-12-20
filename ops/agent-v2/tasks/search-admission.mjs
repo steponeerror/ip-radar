@@ -4,15 +4,18 @@
 // 路由 exa→duckduckgo→jina 三路全打空「Configured search routing exhausted」);dead-search
 // 轮(ws ok=0)4/32,这些轮 SHORTLIST 模型调用照跑白烧(~0.02 元/30d 且候选质量无证据)。
 //
-// 机制:搜索不是 SHORTLIST 前的独立步——web_search 是 SHORTLIST 模型会话内的工具
-// (discovery-host.mjs 宿主直装,#217 T3.5),「搜索步骤后判定」在会话前不可知。所以
-// 全败证据取自**跨轮通道熔断器**(breaker.json web_search 通道:只计 quota/channel_auth/
-// channel_missing 三个部署/账户级持久码,threshold=3 开断,6h 冷却,#199 交付B)——
-// 熔断 open/block = 「本槽搜索全败在案」,SHORTLIST 相位头短路:不提交模型会话,轮标记
-// search_unavailable(d2-search-health.json 工件 + d2-shortlist.json 降级空清单 + 账本
+// 机制(#1632 评审 P1-1 修后两路;搜索不是 SHORTLIST 前的独立步——web_search 是 SHORTLIST
+// 模型会话内的工具,discovery-host.mjs 宿主直装,#217 T3.5):①breaker web_search block
+// (open 未过冷却,或 half_open
+// 探活在飞)=「上一轮已全败在案」的**加速路径**,相位头直接 skip(零模型调用);②冷却到点
+// (verdict=probe,发现轮每日一跑必然走到这)不再盲放——shortlistPhase 先做一次零模型调用的
+// 确定性探活(runSearchProbe:宿主 web_search 固定查询,探活消耗探活名额并由宿主 breaker.record
+// 自然回写),classifySearchHealth= all_failed → 照样 skip(零模型调用)。这样每日节拍与 6h
+// 内补跑两种情形下票面验收「全败轮不产生 shortlist 模型调用」都成立。SHORTLIST 相位头短路时
+// 轮标记 search_unavailable(d2-search-health.json 工件 + d2-shortlist.json 降级空清单 + 账本
 // NO-SEARCH 族行),相位按 degraded 前进(门旁路 = appendGateBypass,RETRO skip_retro 同款),
-// MEASURE/ENQUEUE/RETRO/CLOSE 照走(零候选合法面,spec T1 明律)。breaker 冷却到点回 probe/
-// allow → 照常提交模型会话(自愈,零人工)。ticket 验收四条:全败轮零 shortlist 模型调用 /
+// MEASURE/ENQUEUE/RETRO/CLOSE 照走(零候选合法面,spec T1 明律)。breaker 冷却到点且探活有成
+// → 照常提交模型会话(自愈,零人工)。ticket 验收四条:全败轮零 shortlist 模型调用 /
 // 账本 NO-SEARCH 族 / 部分失败轮行为不变 / 现有 discover pipeline 测试不红(faux 轮 breaker
 // 空=闭路,零变化)。
 //
@@ -39,10 +42,11 @@ export function classifySearchHealth(calls) {
 }
 
 // 跨轮全败判定(纯读 breaker.json,零写;shortlist 相位头消费)。verdict=block(open 未过
-// 冷却,或 half_open 探活在飞)→ skip;probe(冷却到点,本槽第一调用将获探活名额)与
-// allow → 不跳(自愈面:探活真结果由宿主 breaker.record 自然回写)。读败/坏件 = 闭路放行
-// (fail-closed 重置判例,breaker.mjs「证据坏=无证据,不开断」同律:宁可白跑一轮,不因
-// 状态文件损坏停摆发现轮)。
+// 冷却,或 half_open 探活在飞且未过期)→ skip;probe(冷却到点,或 half_open 探活过期——
+// #1632 评审 P2:进程死在探活调用中间的滞留态过期后重授探活)→ 不在此直接跳,调用方
+// (shortlistPhase)先做确定性探活(runSearchProbe)再按本轮结果判;allow → 不跳(自愈面)。
+// 读败/坏件 = 闭路放行(fail-closed 重置判例,breaker.mjs「证据坏=无证据,不开断」同律:
+// 宁可白跑一轮,不因状态文件损坏停摆发现轮)。
 export function searchSkipVerdict({ breakerFile, knobs = null, nowMs = Date.now(), stderr = process.stderr }) {
   let state = emptyBreakerState();
   try {
@@ -61,3 +65,6 @@ export function searchSkipVerdict({ breakerFile, knobs = null, nowMs = Date.now(
     breaker: { state: ch.state ?? "closed", consec: ch.consec ?? 0, last_code: ch.last_code ?? null, opened_at: ch.opened_at ?? null },
   };
 }
+
+// 确定性探活查询(固定串:dup 登记表键稳定;faux 面未罐装=io_error 诚实面,测试按需罐装)
+export const SEARCH_PROBE_QUERY = "ip-radar search probe #1632";
