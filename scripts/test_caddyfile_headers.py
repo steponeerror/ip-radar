@@ -1,8 +1,9 @@
 # Pin the security response headers of the Caddy edge template (#1617).
 # caddy validate is not available on dev machines (caddy binary not installed),
-# so this test pins the header block textually instead: the three #1617 headers
-# must be present in the 443 site block's `header {` section, and the pre-existing
-# HSTS line (#761/#19) must stay byte-identical.
+# so this test pins the header block textually instead: the 443 site block's
+# `header {` section must be exactly the pre-existing HSTS line (#761/#19, byte-identical)
+# plus the three #1617 headers — compared as a stripped directive-line set
+# (#1696 review A-2: substring matching survived a commented-out header line).
 from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "deploy" / "Caddyfile.template"
@@ -36,19 +37,30 @@ def test_template_exists():
     assert TEMPLATE.is_file()
 
 
-def test_three_hardening_headers_present():
-    block = _header_block(TEMPLATE.read_text(encoding="utf-8"))
-    for line in EXPECTED_HEADERS:
-        assert line in block, f"missing header line: {line}"
+def _directive_lines(block: str) -> list[str]:
+    """Directive lines inside the header block: stripped, no comments, no braces.
+
+    Line-set comparison (#1696 review A-2): substring matching could not catch a
+    commented-out header line or a second HSTS line with a drifted value.
+    """
+    return [
+        line.strip()
+        for line in block.splitlines()
+        if line.strip() and not line.strip().startswith("#") and line.strip() not in ("header {", "}")
+    ]
 
 
-def test_hsts_unchanged():
+def test_header_block_is_exactly_expected_lines():
+    # The whole block must equal HSTS + the three #1617 headers, one per line.
     block = _header_block(TEMPLATE.read_text(encoding="utf-8"))
-    assert HSTS_LINE in block
+    assert _directive_lines(block) == [HSTS_LINE, *EXPECTED_HEADERS]
 
 
 def test_no_extra_x_frame_options_elsewhere():
-    # X-Frame-Options must only live in the 443 header block (no stray copies).
+    # X-Frame-Options must only live in the 443 header block (no stray copies);
+    # comments are prose, not config, so only non-comment lines count.
     text = TEMPLATE.read_text(encoding="utf-8")
     outside = text.replace(_header_block(text), "")
-    assert 'X-Frame-Options "DENY"' not in outside
+    assert not any(
+        "X-Frame-Options" in line for line in outside.splitlines() if line.strip() and not line.strip().startswith("#")
+    )
