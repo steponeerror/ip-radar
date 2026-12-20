@@ -45,16 +45,24 @@ class _CsvSrc(CsvSource):
         return out
 
 
-def _spy_commit(monkeypatch) -> list:
+def _spy_commit(monkeypatch, *modules) -> list:
     """拦截 commit_dual_family,截获 records 流(audit_same_start.py 同款
-    提交期 spy 思路;不建 staging、不写盘)。"""
+    提交期 spy 思路;不建 staging、不写盘)。`modules` = 以模块级
+    `from ._lmdb import commit_dual_family` 绑定的源模块(echelon),需同
+    补丁;其余源在 rebuild 函数体内延迟 import,patch _lmdb_mod 即可。"""
     captured: list = []
 
-    def _spy(source, records, cov4=0, cov6=0, progress=None, raw_sig0=None):
-        captured.extend((net, list(ev)) for net, ev in records)
+    def _spy(source, records, cov4=0, cov6=0, progress=None, raw_sig0=None,
+             **_kw):
+        recs = records() if callable(records) else records
+        captured.extend(
+            (net, [ev] if isinstance(ev, dict) else list(ev))
+            for net, ev in recs)
         return len(captured)
 
     monkeypatch.setattr(_lmdb_mod, "commit_dual_family", _spy)
+    for m in modules:
+        monkeypatch.setattr(m, "commit_dual_family", _spy)
     return captured
 
 
@@ -123,3 +131,169 @@ def test_member_networks_matches_sampling_face(tmp_path: Path):
                  for n in src.member_networks()}
         face = set(sample_source_ips(src, n=10_000, rng=random.Random(0)))
         assert probe == face
+
+
+# ── T4(#1672):自写 rebuild 的源逐个抽 member_networks() 的对齐钉子 ──
+# 口径同上:每个抽了生成器的源,member_networks() 产出的网段序列必须与
+# rebuild 实际提交的 records 键一致(design-1506 §5.2/§9;抽不出/委托的
+# 源在工作日志审计表记录,不硬凑)。
+
+import json as _json
+
+from ipdb._sources import abuseipdb as _abuseipdb_mod
+from ipdb._sources import echelon as _echelon_mod
+from ipdb._sources.abuseipdb import AbuseIPDBSource
+from ipdb._sources.blocklist_de import BlocklistDeSource
+from ipdb._sources.cn_isp import ChineseISPSource
+from ipdb._sources.echelon import EchelonSource
+from ipdb._sources.firehol import FireholBlocklistSource
+from ipdb._sources.ipinfo_lite import IPinfoLiteSource
+from ipdb._sources.spamhaus import SpamhausSource
+from ipdb._sources.tor_exits import TorExitSource
+
+
+def test_t4_abuseipdb_member_networks_matches_rebuild(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    src = AbuseIPDBSource(tmp_path)
+    src._path.write_text(_json.dumps({"data": [
+        {"ipAddress": "1.2.3.4",
+         "lastReportedAt": "2026-12-20T00:00:00Z", "totalReports": 7},
+        {"ipAddress": "", "lastReportedAt": "", "totalReports": 1},
+        {"ipAddress": "not-an-ip", "lastReportedAt": "", "totalReports": 1},
+    ]}))
+    captured = _spy_commit(monkeypatch)
+    assert src.rebuild() == 1
+    rebuilt = [net for net, _ev in captured]
+    assert list(src.member_networks()) == rebuilt == ["1.2.3.4/32"]
+    ev = captured[0][1][0]
+    assert ev["last_seen"] == "2026-12-20T00:00:00Z"
+    assert ev["reporter_count"] == 7
+
+
+def test_t4_spamhaus_member_networks_matches_rebuild(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    src = SpamhausSource(tmp_path)
+    src._path.write_text(
+        "# comment\n"
+        "1.2.3.4 ; SBL123 noise\n"
+        "5.6.7.0/24\n"
+        "not-an-ip\n"
+    )
+    captured = _spy_commit(monkeypatch)
+    assert src.rebuild() == 2
+    rebuilt = [net for net, _ev in captured]
+    assert list(src.member_networks()) == rebuilt == [
+        "1.2.3.4/32", "5.6.7.0/24"]
+    assert captured[0][1][0]["extra"]["sbl_id"] == "SBL123"
+    assert "extra" not in captured[1][1][0]   # 无 SBL 尾 → 无 extra 键
+
+
+def test_t4_tor_exits_member_networks_matches_rebuild(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    src = TorExitSource(tmp_path)
+    src._path.write_text(
+        "1.2.3.4,2026-12-01 10:00:00\n"
+        "5.6.7.8\n"
+        "bad-line\n"
+    )
+    captured = _spy_commit(monkeypatch)
+    assert src.rebuild() == 2
+    rebuilt = [net for net, _ev in captured]
+    assert list(src.member_networks()) == rebuilt == [
+        "1.2.3.4/32", "5.6.7.8/32"]
+    ev = captured[0][1][0]
+    assert ev["last_seen"] == "2026-12-01 10:00:00"   # per-row ts 保留
+    assert "last_seen" not in captured[1][1][0]   # 无 ts 行不写 last_seen
+
+
+def test_t4_blocklist_de_member_networks_matches_rebuild(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    src = BlocklistDeSource(tmp_path, selected_lists=["ssh", "all"])
+    src._path.mkdir(parents=True)
+    (src._path / "ssh.txt").write_text("1.2.3.4\n")
+    (src._path / "all.txt").write_text("1.2.3.4\n5.6.7.8\n")
+    captured = _spy_commit(monkeypatch)
+    assert src.rebuild() == 2
+    rebuilt = sorted(net for net, _ev in captured)
+    assert sorted(set(src.member_networks())) == rebuilt == [
+        "1.2.3.4/32", "5.6.7.8/32"]
+    by_net = {net: evs for net, evs in captured}
+    assert by_net["1.2.3.4/32"][0]["classification_type"] == "brute-force"
+    assert by_net["1.2.3.4/32"][0]["native_categories"] == ["ssh", "all"]
+    assert by_net["5.6.7.8/32"][0]["classification_type"] == "blacklist"
+
+
+def test_t4_echelon_member_networks_matches_rebuild(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    src = EchelonSource(tmp_path, selected_tags=["port-scan", "tls"])
+    src._path.mkdir(parents=True)
+    (src._path / "port-scan.txt").write_text("1.2.3.4\n")
+    (src._path / "tls.txt").write_text("1.2.3.4\n")
+    captured = _spy_commit(monkeypatch, _echelon_mod)
+    assert src.rebuild() == 1
+    rebuilt = sorted(net for net, _ev in captured)
+    assert sorted(set(src.member_networks())) == rebuilt == ["1.2.3.4/32"]
+    ev = captured[0][1][0]
+    assert ev["classification_type"] == "scanner"   # priority 裁决保留
+    assert ev["native_categories"] == ["port-scan", "tls"]
+
+
+def test_t4_firehol_member_networks_matches_rebuild(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    src = FireholBlocklistSource(
+        tmp_path, selected_lists=["firehol_level1", "firehol_proxies"])
+    src._path.mkdir(parents=True)
+    (src._path / "firehol_level1.netset").write_text("1.2.3.0/24\n")
+    (src._path / "firehol_proxies.netset").write_text(
+        "5.6.7.8\n1.2.3.0/24\n")
+    captured = _spy_commit(monkeypatch)
+    assert src.rebuild() == 2
+    rebuilt = sorted(str(net) for net, _ev in captured)
+    # 流式列表(proxies)直吐 + 非流式 acc 合并;成员面含跨列表重复行,
+    # 去重后 == 提交键
+    assert sorted(set(src.member_networks())) == rebuilt == [
+        "1.2.3.0/24", "5.6.7.8/32"]
+    by_net = {str(net): evs for net, evs in captured}
+    assert sorted(by_net["5.6.7.8/32"][0]["tags"]) == ["firehol_proxies"]
+    tags_12 = sorted(e["tags"] for e in by_net["1.2.3.0/24"])
+    assert ["firehol_level1"] in tags_12 and \
+        ["firehol_proxies"] in tags_12   # 异模板各成一条(convention 3)
+
+
+def test_t4_cn_isp_member_networks_matches_rebuild(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    src = ChineseISPSource(tmp_path)
+    (tmp_path / "isp").mkdir()
+    (tmp_path / "isp" / "chinatelecom.txt").write_text("1.2.3.0/24\nbad\n")
+    (tmp_path / "isp" / "othernet.txt").write_text("1.2.3.0/24\n5.6.7.8\n")
+    captured = _spy_commit(monkeypatch)
+    assert src.rebuild() == 2
+    rebuilt = sorted(net for net, _ev in captured)
+    # 成员面逐行流(含跨文件重复行),去重后 == 提交键(键 = 原始行,
+    # 非 /32 规范化——旧 rebuild 口径);优先级裁决:先到的 chinatelecom
+    # 压住 othernet 的「其他」
+    assert sorted(set(src.member_networks())) == rebuilt == [
+        "1.2.3.0/24", "5.6.7.8"]
+    ev = captured[0][1][0]
+    assert ev["isp"] == "中国电信"
+    assert ev["_net"] == "1.2.3.0/24"
+
+
+def test_t4_ipinfo_lite_member_networks_matches_rebuild(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    src = IPinfoLiteSource(tmp_path)
+    src._path.write_text(
+        "network,country_name,country_code,na,continent,asn,as_name,"
+        "as_domain\n"
+        "1.2.3.0/24,China,CN,x,AS,AS4134,Chinanet,example.cn\n"
+        "short-row\n"
+        "bad-network,China,CN,x,AS,AS4134,Chinanet,example.cn\n"
+    )
+    captured = _spy_commit(monkeypatch)
+    assert src.rebuild() == 1
+    # ipinfo_lite 交出已解析网络对象(#658 PR3c),统一转串比对
+    rebuilt = [str(net) for net, _ev in captured]
+    assert list(src.member_networks()) == rebuilt == ["1.2.3.0/24"]
+    ev = captured[0][1][0]
+    assert ev["asn"] == 4134
+    assert ev["_net"] == "1.2.3.0/24"

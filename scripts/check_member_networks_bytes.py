@@ -36,19 +36,34 @@ def _default_new_backend() -> Path:
 
 
 def _child(backend: Path, data_dir: Path, name: str) -> int:
-    """在指定树内重建单源,stdout 吐一行 JSON(供父进程比对)。"""
+    """在指定树内重建单源,stdout 吐一行 JSON(供父进程比对)。
+
+    #1672 起摘要比对流式递增(T4 抽面含 firehol 3.2M / ipinfo_lite
+    1.5M 级记录流,逐条 hash,不攒全量 records 在内存)。"""
     os.environ["IP_RADAR_DATA_DIR"] = str(data_dir)
     os.environ["IP_RADAR_POOL_CHILD"] = "1"
     os.environ.setdefault("PYTHONHASHSEED", "0")
     sys.path.insert(0, str(backend))
-    from ipdb._sources._lmdb import commit_dual_family as _real
     import ipdb._sources._lmdb as _lmdb_mod
 
-    captured: list = []
+    digest = hashlib.sha256()
+    count = 0
 
-    def _spy(source, records, cov4=0, cov6=0, progress=None, raw_sig0=None):
-        captured.extend((net, list(ev)) for net, ev in records)
-        return len(captured)
+    def _spy(source, records, cov4=0, cov6=0, progress=None, raw_sig0=None,
+             **_kw):
+        nonlocal count
+        recs = records() if callable(records) else records
+        for net, ev in recs:
+            digest.update(json.dumps(
+                [str(net), ev], sort_keys=True, ensure_ascii=False,
+                default=str).encode())
+            count += 1
+        # cov 可能是 Auto 哨兵(非 int)——repr 带内存地址,摘要必须
+        # 折叠成稳定名,否则逐轮不一致(infra_services 实测假红)
+        def _cov(v):
+            return v if isinstance(v, int) else "Auto"
+        digest.update(f"|cov={_cov(cov4)}/{_cov(cov6)}".encode())
+        return count
 
     _lmdb_mod.commit_dual_family = _spy   # rebuild 函数体内延迟 import,拦得到
     import ipdb._registry as reg
@@ -63,12 +78,8 @@ def _child(backend: Path, data_dir: Path, name: str) -> int:
     except Exception as e:   # noqa: BLE001 — 抛错本身是要比对的事实
         print(json.dumps({"source": name, "error": f"{type(e).__name__}: {e}"}))
         return 2
-    payload = [[net, ev] for net, ev in captured]
-    digest = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, ensure_ascii=False,
-                   default=str).encode()).hexdigest()
-    print(json.dumps({"source": name, "n": n, "records": len(payload),
-                      "digest": digest}))
+    print(json.dumps({"source": name, "n": n, "records": count,
+                      "digest": digest.hexdigest()}))
     return 0
 
 

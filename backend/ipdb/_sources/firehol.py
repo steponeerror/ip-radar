@@ -12,6 +12,7 @@ firehol_webserver 已退订(2026-10-19 矩阵案一裁决:8.8.8.8 权威 DNS 经
 """
 import logging
 import os
+from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -130,6 +131,49 @@ class FireholBlocklistSource(IpListSource):
             raise RuntimeError(
                 f"all firehol lists failed to download: {self._lists}")
 
+    def _member_rows(self) -> Iterator[tuple[object, str]]:
+        """行级成员流:(已解析网络对象, 列表名)(#1672,design-1506 §5.2):
+        原 rebuild 读循环逐字抽出(非流式列表先、流式列表后的固定序,
+ip_network → 噪声闸);rebuild 消费它做 acc 位掩码累积与流式直吐。
+        网络对象不转串(#658 PR3c 同由:rebuild 以对象为键,别解析完又
+        转回字符串);member_networks 投影 str(net)。噪声闸记账
+        (gate.flush)挂在生成器 finally(同 #1670 基类抽法)。"""
+        import ipaddress as _ipa
+        from ._rebuild_tail import InfraNoiseGate
+        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
+        try:
+            ordered = ([n for n in self._lists if n not in _STREAMED]
+                       + [n for n in self._lists if n in _STREAMED])
+            for list_name in ordered:
+                p = self._path / f"{list_name}.netset"
+                if not p.exists():
+                    continue
+                with open(p, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line or line.startswith("#"):
+                            continue
+                        try:
+                            parsed = _ipa.ip_network(line, strict=False)
+                        except (ValueError, _ipa.AddressValueError,
+                                _ipa.NetmaskValueError):
+                            continue
+                        # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线);
+                        # 一遍分流后工厂只过一遍(#658 PR3c),重复命中由
+                        # log 端 set 去重吸收
+                        if gate.blocks(parsed):
+                            continue
+                        yield parsed, list_name
+        finally:
+            gate.flush()   # 排除留痕(#183;A 车道同位:提交侧 finally)
+
+    def member_networks(self) -> Iterator[str]:
+        """成员网段生成器(#1672,design-1506 §5.2):_member_rows 的
+        网段串投影(跨列表重复行按文件序重复出现);rebuild 与采样共用
+        同一份「谁是成员」事实。"""
+        for net, _list_name in self._member_rows():
+            yield str(net)
+
     def rebuild(self, progress=None) -> int:
         """重建 LMDB(唯一重建入口)。新 epoch + ptr swap reader。
 
@@ -141,15 +185,14 @@ class FireholBlocklistSource(IpListSource):
         (先物化后流式的顺序是正确性要求)。
         同起止不同长度 CIDR 仍依赖同起点审计零冲突
         (scripts/audit_same_start.py,拦截 records 流;#476 起唯一审计)。
-        """
+
+        #1672:读循环收进 _member_rows()(经 member_networks 同一底);
+        本方法只剩 acc 累积、证据模板与提交。"""
         import ipaddress as _ipa
         from ._lmdb import Auto, commit_dual_family
-        from ._rebuild_tail import InfraNoiseGate
         from .._evidence import Evidence
         if not self._path.exists():
             return 0
-        # 载入期基础设施过滤(语义与接线要求见 _rebuild_tail.InfraNoiseGate docstring;#567 覆写 rebuild 接线,今天显式 False,行为不变)。
-        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
 
         def _ev(list_name: str) -> dict:
             cls, verdict, extras = _LIST_SPEC.get(
@@ -204,35 +247,20 @@ class FireholBlocklistSource(IpListSource):
                     for (cls, verdict, extra_items), names in buckets.items()
                 ]
 
-            for list_name in ordered:
-                p = self._path / f"{list_name}.netset"
-                if not p.exists():
-                    continue
+            # #1672:读循环收进 _member_rows()(design-1506 §5.2);
+            # 流式直吐与 acc 就地置位的顺序保持原样——先物化后流式是
+            # 正确性要求(见方法 docstring)。
+            for parsed, list_name in self._member_rows():
                 bit, streamed = bit_of[list_name], list_name in _STREAMED
-                with open(p, "r", encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line or line.startswith("#"):
-                            continue
-                        try:
-                            parsed = _ipa.ip_network(line, strict=False)
-                        except (ValueError, _ipa.AddressValueError,
-                                _ipa.NetmaskValueError):
-                            continue
-                        # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线);
-                        # 一遍分流后工厂只过一遍(#658 PR3c),重复命中由
-                        # log 端 set 去重吸收
-                        if gate.blocks(parsed):
-                            continue
-                        # #658 PR3c:交出已解析的网络对象(本就在解析,别
-                        # 解析完又转回字符串);acc 以网络对象为键 —— dict
-                        # 迭代序 = 首次插入序、与键的哈希无关,插入序不变,
-                        # 产物不变(评审二-6:「同散列同序」说法不对,已改)。
-                        if streamed and parsed not in acc:
-                            yield parsed, [_ev(list_name)]   # 流式直吐,不落 acc
-                        else:
-                            # 同列表重复行 |= 幂等(internal dup=0 天花板不变)
-                            acc[parsed] = acc.get(parsed, 0) | bit
+                # #658 PR3c:交出已解析的网络对象(本就在解析,别
+                # 解析完又转回字符串);acc 以网络对象为键 —— dict
+                # 迭代序 = 首次插入序、与键的哈希无关,插入序不变,
+                # 产物不变(评审二-6:「同散列同序」说法不对,已改)。
+                if streamed and parsed not in acc:
+                    yield parsed, [_ev(list_name)]   # 流式直吐,不落 acc
+                else:
+                    # 同列表重复行 |= 幂等(internal dup=0 天花板不变)
+                    acc[parsed] = acc.get(parsed, 0) | bit
             # ponytail: 两个已知天花板(均为保守方向,审计脚本可观测):
             # ① 流式文件内部重复行未设防(实测 5 文件 internal dup=0;非流
             #    式侧 |= 幂等,掩码不会重复置位);
@@ -250,7 +278,8 @@ class FireholBlocklistSource(IpListSource):
             progress=progress,
             total_est=self._count + self._count6)
         # raw / raw_files(目录签名之尺)由 commit_dual_family 从 owner 取(#675)
-        gate.flush()   # 排除留痕(#183;A 车道同位:提交后)
+        # (#1672:gate.flush 已随 _member_rows 挂生成器 finally——提交消费
+        # 完工厂时序不变,仅位置随读循环进生成器)
         return n4
 
     def _data_files(self) -> list[Path]:
