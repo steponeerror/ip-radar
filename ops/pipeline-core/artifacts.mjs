@@ -56,6 +56,12 @@ export const DISCOVER_CANDIDATES_GATE_FAILED_MD = "candidates-gate-failed.md";
 // 健康轮固定名位等价冻结面不得被新增键污染;消费方=轮报告 STAGE_NOT_DONE_SOURCE 与测试,
 // 全部经本常量读,禁手抄磁盘名)。只在降级轮落盘,无固定存在性契约。
 export const SYNTH_TRIM = "07-synth-trim.json";
+// #1632:发现轮搜索全败短路标记件(search-admission 短路时由 tasks/discover-round.mjs
+// shortlistPhase 写;state/source/breaker 证据/skipped_model_call)。不入 ARTIFACTS 固定表
+// (同 SYNTH_TRIM 判例:固定名位等价冻结面不得被新增键污染;只在 search_unavailable 轮落盘,
+// 无固定存在性契约;消费方=daily-digest discoverConversion 经 d2-shortlist.degraded 前缀与
+// 本常量,禁手抄磁盘名)。
+export const DISCOVER_SEARCH_HEALTH = "d2-search-health.json";
 
 // 名表闭包面(清单遍历/闭包哨差集都用它;禁止 Object.keys 当名字用)。全量 26 名(#563 候选清单件两形 + #479 乙审计两件)。(#479 乙:健康轮定时同起点审计相位——SAME_START_AUDIT(RETRO 后 CLOSE 前,缺省关),sameStartAuditCli+开票出口(有碰撞/rc≠0→needs-triage 一张,超阈只落日志),--skip-large 降级旗,契约面同步)
 export const ARTIFACT_NAMES = Object.freeze(Object.values(ARTIFACTS));

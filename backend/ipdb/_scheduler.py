@@ -217,21 +217,21 @@ class RefreshScheduler:
         self._backoff: dict[str, _Backoff] = {}
         # #1574:重启后内存 _backoff 归零,首个快照 fail_count=0 会把重启前
         # 已在 alert_state 挂着的 (源, 'fail') 误判成「已恢复」——源只是还没
-        # 轮到重试,并没有真成功。启动时用持久 alert_state 播种 fail_count
-        # (= _alerts._FAIL_COUNT,告警线以上),next_attempt=0 不改重试节奏
-        # (首轮扫描照旧立即到期)。恢复口径 = 文件被成功重写即恢复,不分谁
-        # 触发(调度器任务、预热、手动/批量一视同仁;scan 的槽位到期分支
-        # pop 与 _reconcile 成功 pop 同一规矩)。取舍(#1574 评审 P2-1/
-        # P2-4):重启不归零——播种 fail_count=2 是下限而非保留原高度
-        # (原已到 12h 封顶的源,重启后首次再失败落 4h 梯
-        # (_BACKOFF_SECONDS[2]=14400)而非 1h;原梯高度恢复归 design-
-        # 1564 §5.2 的 #1564 T6,#1564 落地改从 failure_events 计数时,
-        # 本播种与 _alerts.sources_in_fail_alert() 应一起撤)。播种失败只
-        # log 不拦启动(告警侧故障不碰调度,同 scan 的兑错律)。
+        # 轮到重试,并没有真成功。启动时用持久证据播种 fail_count,next_
+        # attempt=0 不改重试节奏(首轮扫描照旧立即到期)。#1564 评审 P1
+        # 回修:播种高度改按 failure_events 持久账取 max(_FAIL_COUNT,
+        # consecutive_failures(name))——只数硬失败行,软失败不撑告警线;
+        # 账为空(重启前失败行已过窗/被 prune)时维持 #1574 的下限 2。
+        # 恢复口径 = 文件被成功重写即恢复,不分谁触发(调度器任务、预热、
+        # 手动/批量一视同仁;scan 的槽位到期分支 pop 与 _reconcile 成功
+        # pop 同一规矩)。播种失败只 log 不拦启动(告警侧故障不碰调度,
+        # 同 scan 的兑错律)。
         try:
             for seeded_name in _alerts.sources_in_fail_alert():
                 self._backoff[seeded_name] = _Backoff(
-                    fail_count=_alerts._FAIL_COUNT, next_attempt=0.0)
+                    fail_count=max(_alerts._FAIL_COUNT,
+                                   _alerts.consecutive_failures(seeded_name)),
+                    next_attempt=0.0)
         except Exception:
             logger.exception(
                 "scheduler: seeding backoff from alert_state failed; continuing")
@@ -365,7 +365,7 @@ class RefreshScheduler:
                     # 局限(#1574 评审 P2-1):partial 标记(last_partial_
                     # failure)是内存态,重启后源对象重建即丢——partial
                     # 容错源重启后若文件已因落地的 feed 变新,这里会误
-                    # 判恢复;这类源不在本票覆盖,留 #1564 T6。
+                    # 判恢复;这类源不在 #1574 覆盖,另票跟进。
                     mtime = self._read_mtime(source)
                     if mtime is not None and now < _due_at(
                             name, mtime, source.stale_days,
@@ -423,6 +423,14 @@ class RefreshScheduler:
                     # mtime None(无文件)→ content_age_h None = 视为 ∞ 必触发
                     "content_age_h": None if mtime is None
                     else (now - mtime) / 3600.0,
+                    # #1564 评审 P1 回修:快照只信内存退避(它是本次失败
+                    # 现场,kind/error 都随行);没退避项 = 本进程没见过该源
+                    # 失败,照旧 0。逐轮账读(consecutive_failures)已撤——
+                    # 「上次成功」锚在 update_events 的文件重写时刻,而
+                    # rebuild-only / 键库补建车道成功不重写文件(零新证据),
+                    # 账里旧失败行会把已恢复的源钉在告警线上,恢复分支
+                    # 永不走(重启前在 alert_state 的态由 __init__ 播种兜住,
+                    # 不靠这里)。
                     "fail_count": b.fail_count if b is not None else 0,
                     # 2026-10-17 裁定:失败分类随快照交给告警渲染(缺省 ""
                     # = 旧「连续 N 次更新失败」通用文案);×N 口径 = 逐 kind 连败
@@ -448,6 +456,19 @@ class RefreshScheduler:
             if msg is not None:
                 _alerts.push(msg["title"], msg["body"])
             _alerts.prune(now)
+            # #1564:账一变(design §4.2)或文件超龄(评审 P2-1:窗口滑动
+            # 让旧失败出窗)就重写派生文件 failure-summary.json(生产定时
+            # 轮 cron 直跑不经后端,这是文件保鲜的唯一常规时机)。脏标记
+            # 只在写盘成功后清(评审 P2-2:写失败仍置位,下一轮扫描重试,
+            # 不等下一次新失败);失败只打警告,扫描零影响。
+            if _alerts.failure_summary_stale(now):
+                try:
+                    from . import _ops_rounds
+                    _ops_rounds.write_failure_summary_file(now)
+                    _alerts.mark_failure_summary_flushed()
+                except Exception:
+                    logger.warning("failure-summary.json write failed",
+                                   exc_info=True)
             from . import _ops_notify   # #741:每日摘要 09:00 Europe/Berlin 惰性判到
             _ops_notify.daily_digest_tick(now)
             # #1562:round_fail 恢复扫(轮事实驱动,cron node 直跑车道不经
@@ -568,6 +589,20 @@ class RefreshScheduler:
                     "scheduler: source %s task %s is 'done' but mtime unchanged "
                     "(theoretically unreachable); needs_rebuild will catch a stale MMDB",
                     name, task_id)
+                # #1564 软失败落账(design-1564 §3.4:任务 done、没抛异常、
+                # 数据文件没被重写——典型如没配凭据直接跳过下载的源,旧代码
+                # 只撞这句「理论上到不了」的警告)。soft=1 行,读面默认不数;
+                # 写账失败只打警告,不碰调度状态机。rebuild-only 车道在上方
+                # 分支收口,到不了这里,不误记(设计明确不算失败)。
+                try:
+                    _alerts.record_failure(
+                        name, "download", at=now, error_code="download",
+                        error_text="task done but data file not rewritten "
+                                   "(download skipped or no-op)",
+                        task_id=task_id, soft=True)
+                except Exception:
+                    logger.warning("failure ledger write failed for %s", name,
+                                   exc_info=True)
             self._last_task.pop(name, None)
             self._baseline_mtime.pop(name, None)
             return
