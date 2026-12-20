@@ -24,7 +24,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (84 of the 93 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (85 of the 93 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -233,7 +233,7 @@ The public page's top banner includes a **Check for updates** button and, when a
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 92 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 93 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
@@ -651,6 +651,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP scanning and registration brute-force list (mostly single addresses, some netblocks) | |
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | Curated list of mass-scanner addresses (research and commercial scanners), with the operator name on most rows | |
 | offensive_agency | [offensive.agency](https://www.offensive.agency/) | Exposed offensive-AI-agent consoles (ARTEX, HexStrike AI, PentAGI and 30 more; one row per agent with detection level, ports, fingerprint families, first/last seen; listing ≠ attacking, operator unknown; data by [ONYPHE](https://onyphe.io); daily NDJSON; CC BY 4.0) | |
+| phishdestroy | [PhishDestroy](https://phishdestroy.io/) | Community phishing blocklist, one domain per line (daily rebuild; ~1.23M rows 2026-12-19; ~1.1% of rows are host/path forms — the host is keyed and the verbatim line kept in `listed_as`; domain rows only; data CC0 1.0 — no attribution required) | |
 | sgitf_ai_agents | [SGITF AI agents](https://sgitf.org/agents/) | Offensive-AI-agent host domains (ONYPHE scan data, daily copy; one domain per line, no timestamps; 35% under sslip.io — single hosts, kept as domains; publisher: "a reason to look, not a verdict" → suspicious; data by ONYPHE, redistribution must credit ONYPHE, license pending written confirmation; domain rows only) | |
 | threatdefence | [ThreatDefence agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections) | Offensive-AI-agent IOC rows — IP (282 v4 + 1 v6 single addresses) + domain + URL + file-hash faces in one CSV; attacker infrastructure collected as `offensive-ai-agent` (hash rows `malware`), legitimate third-party shared-service endpoints excluded and counted, /24 ranges skipped (one observation per host); aggregator registration, MIT, no attribution required | |
 | artex_ioc_feed `*` | [Defensive Networks ARTEX IOC Feed](https://github.com/Defensive-Networks/ARTEX_IOC_FEED) | Aggregated offensive-infrastructure IOCs (machine-collected by CrowdStrike Falcon Intelligence + Shodan, human-merged 12-column CSV; operator-infrastructure categories land as `blacklist`, exposed console rows as `offensive-ai-agent` tagged `exposed-instance`; IP malicious/suspicious, domain, URL and file-hash key faces; CC BY-NC 4.0, requires attribution "Defensive Networks ARTEX IOC Feed"; non-commercial — defending your own systems is not commercial use) | |
