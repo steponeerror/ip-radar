@@ -280,7 +280,7 @@ def test_missing_or_empty_file_all_cells_awaiting(tmp_path):
         res = kv.readout(path)
         assert res["cells"] == {}
         assert res["awaiting"] == ["等人工核对"]
-        # 评审 P3-5:全库等样时,17 格全部在 awaiting_cells 里(E3 渲染要用)
+        # 评审 P3-5:全库等样时,全部网格格都在 awaiting_cells 里(E3 渲染要用)
         assert res["awaiting_cells"] == sorted(
             f"{s}\u00d7{k}" for s, k in kv.READOUT_GRID)
 
@@ -316,8 +316,38 @@ def test_awaiting_cells_synthetic_pilot_not_occupying_name(tmp_path):
     assert res["pilot_cells"]["threatfox×domain"]["n"] == 1
 
 
-def test_grid_has_17_cells():
-    assert len(kv.READOUT_GRID) == 17
+def test_grid_has_24_cells():
+    # #1556 第二波哈希源开格:17 格 + loldrivers×3 + aprensec_malware×3
+    # + certsi_hashes×1 = 24 格(键型以各源 key_types 数据形状为准)
+    assert len(kv.READOUT_GRID) == 24
+    for cell in (("loldrivers", "sha256"), ("loldrivers", "md5"),
+                 ("loldrivers", "sha1"),
+                 ("aprensec_malware", "sha256"), ("aprensec_malware", "md5"),
+                 ("aprensec_malware", "sha1"),
+                 ("certsi_hashes", "sha256")):
+        assert cell in kv.READOUT_GRID
+
+
+def test_new_hash_sources_validate_and_reject_unopened_kinds(tmp_path):
+    """#1556:三张新哈希源按已开格的键型能过 _validate/append,
+    未开格的键型仍 VerdictError(封闭集不放宽)。"""
+    out = tmp_path / "kv.jsonl"
+    for source, kind in (("loldrivers", "sha256"),
+                         ("aprensec_malware", "md5"),
+                         ("certsi_hashes", "sha256")):
+        batch = _write_batch(tmp_path, [
+            _entry(f"{source}-{kind}-a", "undetermined",
+                   undetermined_reason="no_reference",
+                   source=source, kind=kind)])
+        rows = kv.append(batch, judge="owner", out_path=out)
+        assert rows[0]["source"] == source and rows[0]["kind"] == kind
+    # 未开格:certsi_hashes 的 md5(源只产 sha256)必须拒(成对封闭)
+    bad = _write_batch(tmp_path, [
+        _entry("certsi-md5-a", "undetermined",
+               undetermined_reason="no_reference",
+               source="certsi_hashes", kind="md5")])
+    with pytest.raises(kv.VerdictError, match="不在 READOUT_GRID 网格里"):
+        kv.append(bad, judge="owner", out_path=out)
 
 
 def test_key_verdict_source_and_kind_closed_sets(tmp_path):
