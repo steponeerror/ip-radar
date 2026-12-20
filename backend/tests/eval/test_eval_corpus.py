@@ -543,3 +543,37 @@ def test_sample_source_ips_indicator_columns_declaration(tmp_path):
     other.write_text("ioc,note\n203.0.113.9,x\n")
     assert corpus_mod._csv_indicator_cells(
         other.read_text(), indicator_columns=("indicator",)) is None
+
+
+def test_sample_source_ips_exclude_rows_declaration(tmp_path):
+    """#1536:源级 exclude_rows 声明(列→值集,与 harvest 判定同口径)——
+    声明列取到声明值的行整行不进采样面并计 excluded_rows;其他档照旧;
+    缺省空声明 = 存量逐字零漂移。artex_ioc_feed 判例:tier=compromised
+    行 harvest 在 _select 整行丢弃,采样面同律(考题只取会入库的档)。"""
+    import ipdb._eval.corpus as corpus_mod
+    from ipdb._eval.corpus import sample_source_ips_with_stats
+    raw = tmp_path / "feed.csv"
+    raw.write_text(
+        "indicator,type,tier\n"
+        "203.0.113.5,ipv4,block\n"          # 入库档:照采
+        "203.0.113.6,ipv4,compromised\n"    # 不入库档:整行不采
+        "203.0.113.7,ipv4,monitor\n")       # 其他档:照采(过滤只认声明值)
+    # 缺省(无声明):三行全采 —— 零漂移
+    assert corpus_mod._csv_indicator_cells(raw.read_text()) == [
+        "203.0.113.5", "203.0.113.6", "203.0.113.7"]
+    ips, stats = sample_source_ips_with_stats(
+        _FakeSource("s", raw), n=10, rng=random.Random(0))
+    assert set(ips) == {"203.0.113.5", "203.0.113.6", "203.0.113.7"}
+    assert "excluded_rows" not in stats
+    # 声明后:compromised 行整行出局并计数,block/monitor 照采
+    src = _FakeSource("s2", raw)
+    src.exclude_rows = {"tier": frozenset({"compromised"})}
+    ips2, stats2 = sample_source_ips_with_stats(src, n=10, rng=random.Random(0))
+    assert set(ips2) == {"203.0.113.5", "203.0.113.7"}
+    assert stats2["excluded_rows"] == 1
+    # 直测:值带空白也按剥空白后比对(与 harvest 的 strip 同口径);
+    # 全部行都被排除 = 空列表(入库面就是空,不回退全文抽取,#1500 同律)
+    assert corpus_mod._csv_indicator_cells(
+        "indicator,tier\n203.0.113.6, compromised \n",
+        exclude_rows={"tier": frozenset({"compromised"})},
+        stats={}) == []

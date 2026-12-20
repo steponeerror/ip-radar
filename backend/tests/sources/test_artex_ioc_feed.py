@@ -6,6 +6,7 @@
 """
 
 import ipaddress
+import random
 from pathlib import Path
 
 import pytest
@@ -257,3 +258,20 @@ def test_validate_content_shrink_guard(tmp_path):
     boundary = "".join(
         f"203.0.113.{i},ipv4,block,artex-c2\n" for i in range(40, 43))
     assert src.validate_content(_HEADER + boundary) is None
+
+
+def test_exclude_rows_declaration_compromised_not_sampled(tmp_path):
+    """#1536:exclude_rows 声明钉住 —— tier=compromised 行(受害主机段)
+    评估采样面同 harvest 口径不采(_select 丢弃的原因串 tier:compromised
+    同一把尺子),block 档照采;声明形状 = {"tier": frozenset(
+    {"compromised"})}。端到端用真源类跑 sample_source_ips。"""
+    from ipdb._eval.corpus import sample_source_ips
+    (tmp_path / _FILENAME).write_text(_HEADER + (
+        "203.0.113.9,ipv4,block,artex-c2\n"
+        "198.51.100.20,ipv4,compromised,artex-victim\n"))
+    src = ArtexIocFeedSource(data_dir=tmp_path)
+    assert src.exclude_rows == {"tier": frozenset({"compromised"})}
+    got = set()
+    for i in range(20):                       # 采样器带洗牌,多抽几轮钉死
+        got |= set(sample_source_ips(src, n=10, rng=random.Random(i)))
+    assert got == {"203.0.113.9"}             # compromised 行永不进考题

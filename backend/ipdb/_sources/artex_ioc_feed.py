@@ -208,6 +208,13 @@ class ArtexIocFeedSource(Source):
                                         # 关 4418,差 = 27 条 cidr 行,
                                         # #1516,#1528 评审订正读数)
     publisher = "artex_ioc_feed"
+    # 采样面行排除(#1536,所有者 2026-12-20 裁「做」):compromised 档
+    # (受害主机段)在 _select 整行丢弃(原因串 tier:compromised,入库面
+    # 判定为准),评估采样面同口径不采 —— 考题只取会入库的档,否则哨兵
+    # 抽到不入库的行必然 not-accused(实发:抽 20 期望落 compromised ≈2.4
+    # 条,17/20、18/20 红即此因)。声明式过滤,不按源名硬编码;只影响
+    # 采样面,入库与查询路径零变化(证据永不灭失,原始文件原样)。
+    exclude_rows = {"tier": frozenset({"compromised"})}
     # 所有者 2026-12-20 裁 #1458 9.14:声明出版方 "Defensive Networks"
     # (照 threatfox / netapi 的声明方式,#1059 起「代码记录自己的决策」)。
     # 但 #1059 的 _apply_publishers 守卫要求单成员组的声明必须 = 源名

@@ -231,7 +231,9 @@ def _iter_source_texts(source, stats: dict[str, int] | None = None):
 
 
 def _csv_indicator_cells(text: str,
-                         indicator_columns=_INDICATOR_COLUMNS
+                         indicator_columns=_INDICATOR_COLUMNS,
+                         exclude_rows: dict[str, frozenset[str]] | None = None,
+                         stats: dict[str, int] | None = None
                          ) -> list[str] | None:
     """CSV 采样面(#1500):文本认得出「CSV 且有指示符列」时,只取
     指示符列的单元格值;列名由调用方传源级声明
@@ -255,6 +257,14 @@ def _csv_indicator_cells(text: str,
             return None
         cells: list[str] = []
         for row in reader:
+            # #1536:入库面刻意不收的行(exclude_rows 声明,列→值集,
+            # 与 harvest 判定同口径)整行不进采样面;跳过必须计数
+            # 不静默(#747)。
+            if exclude_rows and any(
+                    (row.get(col) or "").strip() in vals
+                    for col, vals in exclude_rows.items()):
+                _count_skip(stats, "excluded_rows")
+                continue
             for fn in take:
                 v = (row.get(fn) or "").strip()
                 if v:
@@ -316,7 +326,10 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
     不变(网段清单源的网段地址就在入库面里,所有者裁决 2026-12-20)。
     目录源逐文件判定 CSV 面,文本面语义与拼接版一致。
     #1506:网段形 token 按源级声明 cidr_rows 分流(True 保留剥掩码后
-    网络地址,False 丢弃并计 non_ipv4_tokens)。"""
+    网络地址,False 丢弃并计 non_ipv4_tokens)。
+    #1536:入库面刻意不收的行按源级声明 exclude_rows(列→值集,与
+    harvest 判定同口径)整行不采,计 excluded_rows —— 考题只取会入库
+    的档;缺省空 = 存量逐字零漂移。"""
     if run_seed is not None:
         rng = random.Random(run_seed)   # run 级 seed 优先于外部 rng(S36 反定向策展)
     rng = rng or random.Random()
@@ -325,7 +338,9 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
         cells = _csv_indicator_cells(
             text,
             indicator_columns=getattr(source, "indicator_columns",
-                                      _INDICATOR_COLUMNS))
+                                      _INDICATOR_COLUMNS),
+            exclude_rows=getattr(source, "exclude_rows", None) or None,
+            stats=stats)
         if cells is not None:
             tokens.extend(cells)         # CSV 面 = 指示符列(#1500/#1516)
         else:
