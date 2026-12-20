@@ -7,13 +7,17 @@ verdict is ``suspicious`` and the label survives verbatim in
 ``native_categories``. Aggregator → derived=True (lineage dedup).
 
 Format: ``#ip,ioc`` comment header, then ``<ip>,<label>`` rows.
+
+License: CC BY-NC-SA 4.0 (upstream License.md; see class-body note).
 """
 from ._base import CsvSource
 
 
 class DrbRaSource(CsvSource):
     name = "drb_ra"
-    # #1510 切片 1:repo License.md (export-repo PR #12 verified 2026-12-19)
+    # #1510 切片 1:CC BY-NC-SA 4.0,条款出处 = 仓内 License.md
+    # (https://github.com/drb-ra/C2IntelFeeds/blob/master/License.md,
+    # export-repo PR #12 记录 verified 2026-12-19)
     data_license = "CC-BY-NC-SA-4.0"
     attribution = {"name": "drb-ra C2IntelFeeds", "url": "https://github.com/drb-ra/C2IntelFeeds"}
     category = "threat"

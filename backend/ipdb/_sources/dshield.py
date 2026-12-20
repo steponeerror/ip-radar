@@ -5,6 +5,9 @@ https://feeds.dshield.org/block.txt — tab-separated:
 No last_seen upstream (attacks is a rolling count). Small feed (~20 rows,
 top-20 attacking class C subnets). Direct source replaces what firehol's
 aggregate drops (spec 2026-08-19 §4.5 D8/Q14-A).
+
+License: CC BY-NC-SA 2.5 (feed header links creativecommons.org/licenses/
+by-nc-sa/2.5/; see class-body note).
 """
 import logging
 
@@ -17,7 +20,10 @@ logger = logging.getLogger(__name__)
 
 class DshieldSource(Source):
     name = "dshield"
-    # #1510 切片 1:feed header "some rights reserved" = CC BY-NC-SA 2.5 (export-repo PR #12 verified 2026-12-19)
+    # #1510 切片 1:CC BY-NC-SA **2.5** 由 feed 头注第 3 行的许可链接直接确立
+    # (http://creativecommons.org/licenses/by-nc-sa/2.5/,2026-12-20 实读
+    # https://feeds.dshield.org/block.txt 头注;export-repo PR #12 记录 verified
+    # 2026-12-19)。PR #12 的记录只写 "some rights reserved",得不出版本号。
     data_license = "CC-BY-NC-SA-2.5"
     attribution = {"name": "DShield", "url": "https://feeds.dshield.org/block.txt"}
     category = "threat"

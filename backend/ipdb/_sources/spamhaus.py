@@ -1,4 +1,9 @@
-"""Spamhaus DROP list — IpListSource subclass."""
+"""Spamhaus DROP list — IpListSource subclass.
+
+License: free for any use, but credit to The Spamhaus Project required and
+date/© text must stay with the data (DROP page; see class-body note for
+the not-yet-implemented part).
+"""
 from ._base import IpListSource, error_tail
 from ._download import (
     CancelToken, CancelledError, atomic_write_bytes, redact_url,
@@ -7,7 +12,12 @@ from ._download import (
 
 class SpamhausSource(IpListSource):
     name = "spamhaus"
-    # #1510 切片 1:DROP page: free for any use, credit to The Spamhaus Project required and date/© text must stay with the data (export-repo PR #12 verified 2026-12-19)
+    # #1510 切片 1:DROP 页 https://www.spamhaus.org/drop/ 条款:free for
+    # any use, credit to The Spamhaus Project required and date/© text must
+    # stay with the data(export-repo PR #12 记录 verified 2026-12-19)。
+    # 残余风险(#1520 评审 P3-6):「date/© 须随数据」尚未落地 —— attribution
+    # 未填 text,导出侧(切片 2/4)消费本声明时必须把 DROP 文件自带的日期与
+    # © 行随行带出,或在此之前把 © 串补进 text;现在两处都没做。
     data_license = "LicenseRef-Spamhaus-Drop"
     attribution = {"name": "The Spamhaus Project", "url": "https://www.spamhaus.org/drop/"}
     category = "threat"

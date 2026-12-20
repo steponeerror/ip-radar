@@ -8,6 +8,9 @@ the daily scheduler under the limit. NOTE: the .txt→.csv rename orphans the
 old LMDB on upgrade — load() sweeps it; until the first download lands the
 source contributes nothing (self-heals, see _cleanup_legacy_txt).
 
+License: non-commercial use only (downloads-page terms sentence; see
+class-body note).
+
 Per-record grading (2026-09-03): last_seen within 90 days → verdict=suspicious
 (active spammer); the stale tail keeps informational (commit ffae4caf rationale
 — reputation context must not drive accusation). Advisory 0-100 score rides in
@@ -65,7 +68,9 @@ class StopForumSpamSource(Source):
     # real feed ≈15 MB; cap leaves headroom while stopping zip bombs.
     MAX_INNER_BYTES = 256 * 1024 * 1024
     name = "stopforumspam"
-    # #1510 切片 1:downloads usage page: "Your use of this data and supporting software is non-commercial." (export-repo PR #12 verified 2026-12-19)
+    # #1510 切片 1:下载页条款句 "Your use of this data and supporting software
+    # is non-commercial."(https://www.stopforumspam.com/downloads;export-repo
+    # PR #12 记录 verified 2026-12-19,记录未钉页面内锚点,逐字锚没核到)
     data_license = "LicenseRef-StopForumSpam-NC"
     attribution = {"name": "StopForumSpam", "url": "https://www.stopforumspam.com"}
     # 上游唯一时间 = 最近一次出现(#523 裁决 Q27):只写 last_seen,
