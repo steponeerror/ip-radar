@@ -563,16 +563,18 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      # #1594(F4):30 天 docker 红 6 次,其中 3 次挤在同一分钟窗(12-16
-      # 04:24–04:27),都是 Docker Hub 抖动(FROM 基镜像未缓存时 HEAD 请求
-      # 502,read: run 50588730017 「unexpected status from HEAD request to
-      # registry-1.docker.io … 502」)。Hub 属 true-external,只能重试:退避
-      # 10/30/60s 最多 3 次(与 audit.yml 的 gh_retry 同思想:网络抖动不该红门)。
-      - name: Docker build (backoff retry on Hub 502, #1594)
+      # #1594(F4):30 天 docker 红 6 次。两条证据分开记(评审 P2-3):
+      # ① 时间聚簇(探索 36 F4):3 次红挤在 12-16 04:24–04:27 同一分钟窗,
+      #   笔记未逐个翻日志,其余按真红处理——聚簇本身不是 502 实证;
+      # ② 502 日志实证(另一例):run 50588730017「unexpected status from
+      #   HEAD request to registry-1.docker.io … 502」(FROM 基镜像未缓存时)。
+      # Hub 属 true-external,只能重试:退避 10/30/60s 最多 3 次
+      # (与 audit.yml 的 gh_retry 同思想:网络抖动不该红门)。
+      - name: Docker build (backoff retry, #1594)
         run: |
           for wait in 0 10 30 60; do
             if [ "$wait" -gt 0 ]; then
-              echo "docker build 失败(疑似 Docker Hub 抖动),${wait}s 后重试" >&2
+              echo "docker build 失败(可能为外部抖动,重试不判错误类型),${wait}s 后重试" >&2
               sleep "$wait"
             fi
             if docker build -t ipradar:ci .; then
