@@ -275,6 +275,13 @@ jobs:
       - name: scripts unit tests (pytest ../scripts)
         working-directory: backend
         run: python -m pytest ../scripts -q
+      # #1541:测试没往仓内写 docs(review-1538 P3-6,#1499 事故面)。CI 检出里
+      # 没有 docs/(嵌套文档仓不入主仓且被 .gitignore 忽略),测试若写出
+      # docs/** 只会以 ignored 条目现身,必须带 --ignored 才看得到,故口径为
+      # `git status --porcelain --ignored -- docs`。本地主检出因存在真文档仓
+      # 会输出 `!! docs/`,此门只面向 CI,本地证红在净工作树里做。
+      - name: Repo gates (docs hygiene) — no files written under docs/ (#1541)
+        run: test -z "$(git status --porcelain --ignored -- docs)" || { git status --porcelain --ignored -- docs; exit 1; }
 
   contrast:
     # 2026-12-16 从 frontend job 拆出独立 job:对比度扫描实测 471s(run 49796225916),
@@ -473,6 +480,10 @@ jobs:
         working-directory: ops
         env:
           OPS_ADD_PYTHON: ${{ env.pythonLocation }}/bin/python
+      # #1541 同款 docs 卫生门:ops 测试(#1474 曾往 docs/ops/ 写台账)不得往
+      # 仓内 docs/ 落文件;口径与注释见 repo_gates job 的同名步。
+      - name: Repo gates (docs hygiene) — no files written under docs/ (#1541)
+        run: test -z "$(git status --porcelain --ignored -- docs)" || { git status --porcelain --ignored -- docs; exit 1; }
   # ② backend_toplevel:backend/tests 顶层的测试文件(backend 档自 #557/#614 起对
   #    tests/core 整目录合跑挡门,另有七个子目录(含 core 共八个);顶层文件
   #    此前只有不持门的全量参考跑会跑到。#559 票 B 评审修后实测(#609 后本地收集):
