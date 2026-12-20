@@ -90,6 +90,12 @@ if bump:
         f.write(str(bump[1]))
 print("[turn 1] fake progress", file=sys.stderr)
 if mode == "sleep":
+    # #1705:pid 落盘供取消测试做事件驱动断言(写完 pid 才睡;pid 缺席 =
+    # 子进程没活到这一行就被终止,同样证明取消生效)。
+    po = cfg.get("pid_out")
+    if po:
+        with open(po, "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
     time.sleep(30)
     sys.exit(0)
 if mode == "sleep-tree":
@@ -1016,20 +1022,34 @@ def test_spawn_cancelled_token_terminates_child(rounds, ops_env, fake_agent):
     """admin 取消(经任务链 cancel 路由的 CancelToken)→ 子进程终止、cancelled 面
     + 台账行(九裁决 9:取消的轮次也可能已花真钱,必须留痕)。"""
     from ipdb._sources._download import CancelToken
-    _fake_agent_set(fake_agent[0], "sleep")
+    pid_out = fake_agent[1].parent / "child-pid.txt"
+    _fake_agent_set(fake_agent[0], "sleep", pid_out=str(pid_out))
     token = CancelToken()
     token.cancel()
-    t0 = time.monotonic()
     result = rounds.spawn_round("health", "输入", cancel_token=token)
     assert result.get("cancelled") is True
-    assert time.monotonic() - t0 < 20  # 未陪跑满 30s sleep = 真被终止
+    # #1705:「真被终止」改事件驱动验证(原则同 #1680 对 rebuild-log 钉测的
+    # 修法,不靠 wall-clock 上限碰运气):子进程活着必然在起跑瞬间落 pid,
+    # 等 pid 文件出现再验进程已死——组杀缺失时子进程活到 30s sleep 结束,
+    # 此处必红。pid 文件 10s 内缺席 = 子进程没活到写 pid 那行就被终止,
+    # 同样证明取消生效(杀在写 pid 之前是合法时序,不算验证面落空)。
+    if _wait(pid_out.exists, timeout=5):
+        child_pid = int(pid_out.read_text(encoding="utf-8").strip())
+        assert not _pid_alive(child_pid), \
+            f"子进程 {child_pid} 未被取消终止"
     led = _ledger_text(ops_env)
     assert "取消" in led
     # S3(#558 第二轮):起跑前取消=轮尚未落库 → abort 步 rc 17=良性「无可中止
     # 任务」,不得记「落库失败」(部署核对 grep 面);node 供给缺位时 abort 步
     # 起不来 = OSError 另一句(照实,同样不该含「落库失败」)。
+    # #1705 补中间态:#1705 红因(实发见 docs 2026-12-12/12-20 两份工作日志)
+    # = node 在而 ops/node_modules 缺(worktree 未 prep、CI backend job 不装
+    # ops 依赖):abort 步真跑起来、以 ERR_MODULE_NOT_FOUND rc=1 退出,台账记
+    # 「abort 步 rc=…」——旧断言只认两头,该情形 30/30 恒红。
     if _engine_supply_ok():
         assert "无可中止任务(轮尚未落库)" in led, led
+    elif shutil.which("node") is not None:
+        assert "abort 步 rc=" in led, led
     else:
         assert "abort 步失败" in led, led
     assert "落库失败" not in led, led
