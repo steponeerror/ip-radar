@@ -552,7 +552,7 @@ The scheduler tracks every source's liveness but says nothing unless you wire a 
 - a source stops updating;
 - downloads keep failing;
 - a source database fails to load (e.g. a corrupted epoch);
-- the data directory's disk drops below the `IP_RADAR_DISK_FREE_ALERT_PCT` free-ratio line (%, default 10; non-numeric falls back; 0 = never alert; >100 = always; not checked at all when `IPRADAR_AUTO_REFRESH=0`; at most one per 24 hours);
+- the data directory's disk drops below the `IP_RADAR_DISK_FREE_ALERT_PCT` free-ratio line (%, default 10; non-numeric falls back; 0 = never alert; >100 = always; not checked at all when `IPRADAR_AUTO_REFRESH=0`; at most one per 24 hours per episode, the window restarts after recovery);
 - the container restarts (first boot, previous run ended cleanly, or previous run did not exit cleanly).
 
 Alerts take effect on restart. Per-source health stays visible under `/api/sources` regardless.
