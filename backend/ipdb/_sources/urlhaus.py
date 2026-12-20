@@ -75,10 +75,18 @@ URLHAUS_MAP = {
 }
 
 # urlhaus `threat` 列（row[5]）原值 → IntelMQ。threat 是上游显式定性字段，
-# 优先于 tags 映射；malware_download 无可映射值，落 tags 兜底链路。
+# 优先于 tags 映射；不在本表且不在免计名单的值，落 tags 兜底链路。
 URLHAUS_THREAT_MAP = {
     "credential_phishing": "phishing",
 }
+
+# #1565(2026-12-20 所有者裁「按事实包推荐」;facts-1565 §4/§6-5):threat 列
+# 已知不映射值的免计名单——纯观测面改动,分类零变化(键仍不走 threat 覆盖,
+# 照旧落 tags 兜底链路)。malware_download 每行恰一次(镜像实测 209,792 次
+# 占未映射 hits 的 23%),显式映射进 URLHAUS_THREAT_MAP 会因 threat 优先把
+# 「首个可映射 tag=mirai → infected-system」的行掀回 malware-distribution,
+# 是真行为变化,故只免计不免分类。
+URLHAUS_KNOWN_UNMAPPED = frozenset({"malware_download"})
 
 
 def _host_ip(url: str) -> str | None:
@@ -195,8 +203,9 @@ class URLhausSource(Source):
         The raw ``threat`` value is stored in ``native_categories``; reporter
         and url_status are preserved in ``extra``.
 
-        #254:本遍解析的未映射键(tags token + 无可映射 threat 值,如
-        malware_download)累积进 ``unknown`` 计数器,解析正常跑完(生成器
+        #254:本遍解析的未映射键(tags token + 无可映射 threat 值,且不在
+        URLHAUS_KNOWN_UNMAPPED 免计名单里;#1565 起 malware_download 免计,
+        原值仍存 ``native_categories``)累积进 ``unknown`` 计数器,解析正常跑完(生成器
         被完整消费)后发一条聚合摘要 WARN(总命中数 + distinct + Top-N);
         逐键 WARN 绊线不再走(消费方中途弃置生成器 = 本遍未完成,不发
         摘要,#241 契约同款)。分类返回值逐键位等价。"""
@@ -224,10 +233,10 @@ class URLhausSource(Source):
         threat = row[5].strip().strip('"')
         tags_raw = row[6].strip().strip('"')
         tag_ctype, malware_name = _classify(tags_raw, unknown)
-        # threat 是上游显式定性字段，优先于 tags 映射；
-        # malware_download 等无可映射值时走 tags 兜底。
+        # threat 是上游显式定性字段，优先于 tags 映射；免计名单内的已知
+        # 不映射值(#1565 URLHAUS_KNOWN_UNMAPPED)不计数不覆盖,走 tags 兜底。
         ctype = tag_ctype
-        if threat:
+        if threat and threat.lower() not in URLHAUS_KNOWN_UNMAPPED:
             threat_ctype = normalize_counted(
                 threat, URLHAUS_THREAT_MAP, unknown,
                 logger=logger, label="urlhaus", hits="tag")
