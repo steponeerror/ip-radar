@@ -12,7 +12,7 @@
   (观测与否都进,治理债可见);agreement = observed × legal;未观测格
   无话(无证据即无话);
 - 证据 ≤3 IP + 涉及源名;lookup 失败即抛(2026-10-10 假零判例);
-- CLI:--matrix-scan [--json] 退出码 0/1/2 = 干净/有 pending/有 violation。
+- CLI:--matrix-scan [--json] 退出码 0/1/2 = 干净/有 pending/有 violation;3 = 空扫(四层全 NO-LAYER,无读数,见 --allow-empty)。
 
 全部 fake/stub(合成 registry fixture + tmp 资产 + 内存裁决矩阵),
 零网络零 DB;真实扫描归控制器(Task 3),本文件只钉引擎与 CLI 契约。
@@ -310,7 +310,9 @@ def test_run_matrix_scan_empty_allow_empty_exit0(tmp_path):
     结果仍带 empty_scan=True 供报告头告警行。"""
     res = run_matrix_scan(_lookup({}), tmp_path, allow_empty=True)
     assert res["empty_scan"] is True and res["allow_empty"] is True
-    assert res["exit_code"] == 0
+    # 放行回三桶契约,不钉具体值(矩阵里有 pending 格时合法退 1)
+    from ipdb._eval.matrix_scan import exit_code
+    assert res["exit_code"] == exit_code(res["counts"])
 
 
 def test_run_matrix_scan_partial_layers_not_empty(tmp_path):
@@ -335,9 +337,9 @@ def test_render_md_empty_scan_warns_and_head_carries_root_members():
     md = render_md({**base, "empty_scan": True, "allow_empty": False,
                     "exit_code": 3})
     head = md.splitlines()
-    assert any("资产根=/tmp/x/assets" in ln and "infra=0(NO-LAYER)" in ln
-               for ln in head[:4])          # 第一行 = 根 + 四层成员数
-    assert any("四层全 NO-LAYER" in ln for ln in head[:6])
+    # 精确行:标题、空行之后 head[2] = 资产根行,head[4] = 告警行
+    assert "资产根=/tmp/x/assets" in head[2] and "infra=0(NO-LAYER)" in head[2]
+    assert "四层全 NO-LAYER" in head[4]
     assert "--allow-empty" not in md        # 未放行时不点名旗标
     md2 = render_md({**base, "empty_scan": True, "allow_empty": True,
                      "exit_code": 0})

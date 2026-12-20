@@ -153,7 +153,9 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
     p.add_argument("--matrix-scan", action="store_true",
                    help="语义契约矩阵现状扫描(ADR 0003 Task 2): 四层取样→"
                         "逐通道显形观测→matrix.json 裁决 diff 三桶;退出码 "
-                        "0/1/2 = 干净/有 pending/有 violation;只读不落盘")
+                        "0/1/2 = 干净/有 pending/有 violation;3 = 空扫"
+                        "(四层全 NO-LAYER,无读数,见 --allow-empty);"
+                        "只读不落盘")
     p.add_argument("--allow-empty", action="store_true",
                    help="--matrix-scan 空扫放行(#1497): 四层全 NO-LAYER 时"
                         "缺省打告警并退 3(violation 0 不是读数, #1483 判例);"
