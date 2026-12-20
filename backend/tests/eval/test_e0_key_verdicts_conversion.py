@@ -9,7 +9,7 @@ md5 一致(537010b5a130f4ad4b88d5c9248a7ea7,逐字节拷贝);表驱动的
 验收:
 - 转换脚本 map_row 对样本件 10 行的映射逐字段等于表;
 - append 后 read_latest 10 条,读数归试核格、主读数格为空;
-- 入仓文件 backend/ipdb/_eval/key_verdicts.jsonl 恰 10 行、全 pilot;
+- 入仓文件 backend/ipdb/_eval/key_verdicts.jsonl #1531 起为 30 行(E0 10 + #1531 批 20)、全 pilot(E0 逐字段比对只对 E0 十键);
 - 对不上枚举的行(map_row)报错退出,不硬塞。
 """
 
