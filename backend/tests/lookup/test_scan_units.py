@@ -213,12 +213,59 @@ def scan_env(tmp_path, monkeypatch):
            "proto": proto, "categories": categories}
 
 
+def _patch_wall_clock(monkeypatch):
+    """把 ipdb._logodds 的 datetime 换成会留痕的假钟:每次 now() 调用
+    记一笔(计数留给断言),返回假钟时刻固定在 2036 年(离夹具时间戳
+    足够远,真被调用就会把 conf 推离钉锚值)。#1519 红测的探针。"""
+    import ipdb._logodds as _lo
+    calls = []
+
+    class _FakeDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            calls.append(1)
+            return datetime(2036, 1, 1, tzinfo=tz or timezone.utc)
+
+    monkeypatch.setattr(_lo, "datetime", _FakeDateTime)
+    return calls
+
+
 def _unit_ips(sc):
     return [u.ip for u in sc]
 
 
 def _collect(sc):
     return {u.ip: u for u in sc}
+
+
+def test_scan_default_pins_clock_once(scan_env, monkeypatch):
+    """⑯缺省不传 asof:打开扫描器时把墙钟钉一次,整个扫描期共用同一
+    钟锚,衰减不再逐单元吃墙钟(#1519:各单元各自取墙钟,两跑钟差
+    几分钟就把恰好压在 round 边界上的 conf 推过 68↔67;钉锚后同一次
+    扫描内钟恒定,跨进程可比对靠 stats["asof"] 回放)。拆掉钉锚
+    (改回 asof=None 透传)即红:_age_days 的墙钟分支会在扫描期被
+    逐单元调用,假钟留痕非空。"""
+    calls = _patch_wall_clock(monkeypatch)
+    with open_unit_scanner(sources=scan_env["insts"]) as sc:
+        units = _collect(sc)
+        stats = dict(sc.stats)
+    assert calls == []              # 扫描期零墙钟调用:钟只来自钉锚
+    assert "9.9.9.9" in units       # 夹具确实产出了带衰减证据的单元
+    assert isinstance(stats["asof"], float) and stats["asof"] > 0
+
+
+def test_scan_explicit_asof_unchanged(scan_env, monkeypatch):
+    """⑰显式传 asof:行为与缺省前逐位不变——stats["asof"] 就是传入
+    值、墙钟零调用、单元 result 与 lookup(asof=同值) 同字节
+    (#1519 钉测:钉锚只接管缺省面,不动显式锚面)。"""
+    calls = _patch_wall_clock(monkeypatch)
+    with open_unit_scanner(sources=scan_env["insts"], asof=ASOF) as sc:
+        units = _collect(sc)
+        stats = dict(sc.stats)
+    assert calls == []
+    assert stats["asof"] == ASOF
+    assert orjson.dumps(units["9.9.9.9"].result.to_dict()) == \
+        orjson.dumps(scan_env["oracle"]["9.9.9.9"])
 
 
 def test_multi_source_same_address_matches_lookup(scan_env):
