@@ -467,7 +467,7 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **查询答 503 "database is warming up"**——首次构建期的常态;横幅在跟踪进度。若超过 RAM 分档窗口(15–30 分钟)仍如此,查 `docker logs` 看是否有源卡在重试循环,查磁盘——卷满了会拖死构建。`503 no-sources` 表示所有源都被禁了:去 Sources tab 重新启用。
 
-**读容器日志**——每行日志带应用级 UTC 时间戳，落盘日志由 json-file 驱动加时间戳（`docker-compose.yml` 里 ipradar 服务的 `timestamps: "true"`，容器重建时生效）。同一行会出现两枚时间戳：docker 前缀是守护进程本地时区（生产机 Europe/Berlin），行内 asctime 是 UTC；两枚都带显式偏移，对时以行内 asctime（UTC）为准。compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）；人经网关查 `/api/db-status` 照常记录。
+**读容器日志**——每行日志带应用级 UTC 时间戳（行内 asctime，对时以它为准）；json-file 驱动没有时间戳选项，要看 docker 自带的 RFC3339 时间戳用 `docker logs --timestamps`（前缀是守护进程本地时区，生产机 Europe/Berlin）。compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）；人经网关查 `/api/db-status` 照常记录。
 
 **key 源一直失败**——Tasks tab 的失败文本会点名缺的环境变量(`OTX_API_KEY not set…`)。key 放进 `.env.local`(gitignored),然后 `docker compose up -d` 生效。
 

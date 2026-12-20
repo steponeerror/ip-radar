@@ -79,6 +79,13 @@ EN_CRON_FAIL_ALERT = ("deduplicates by round id — appends one `round_failed` l
 ZH_LOG_HEALTH = ("compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）")
 EN_LOG_HEALTH = ("those hits do not produce access-log lines (4xx/5xx are still kept)")
 
+# #1626 热修:容器日志时间戳读法的手册句(中英各一;json-file 无时间戳
+# log-opt,生产被 `unknown log opt 'timestamps'` 拒后改写为 docker logs
+# --timestamps + 行内 asctime 口径)。
+ZH_LOG_TS = ("每行日志带应用级 UTC 时间戳（行内 asctime，对时以它为准）")
+EN_LOG_TS = ("every log line carries an application-level UTC timestamp "
+             "(in-line asctime; trust it for clock correlation)")
+
 EN_REDLINE = ("IP Radar never fetches intelligence from online services and "
               "never hands your queries to a third party. The only outbound "
               "traffic is DNS: the recursive resolver bundled with this "
@@ -123,6 +130,22 @@ ROSTER: list[dict[str, Any]] = [
         "why": "#1626:容器日志读法手册句(en 落点;与 zh 条一起改)",
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": EN_LOG_HEALTH, "text": EN_LOG_HEALTH},
+        "mirrors": [],
+    },
+    # #1626 热修:时间戳读法句(同上双人组;替换掉 825c18696 写错的
+    # timestamps log-opt 口径,防两本手册再漂)。
+    {
+        "id": "log-timestamps-runbook-zh",
+        "why": "#1626 热修:容器日志时间戳读法手册句(zh 落点;与 en 条一起改)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_LOG_TS, "text": ZH_LOG_TS},
+        "mirrors": [],
+    },
+    {
+        "id": "log-timestamps-runbook-en",
+        "why": "#1626 热修:容器日志时间戳读法手册句(en 落点;与 zh 条一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_LOG_TS, "text": EN_LOG_TS},
         "mirrors": [],
     },
     # 关系段空态句:#1246(5ec1ad137)把 0 结果空态统一为「未查询到关联数据」,
