@@ -19,6 +19,13 @@ SAMPLE = (
 )
 
 
+def test_binarydefense_feed_url_is_direct_apex_domain():
+    """#1565(2026-12-20 实测):www 主域对 banlist.txt 回 301 → 裸域直连 200,
+    feed 地址常量必须指向裸域,别让下载层每次吃重定向告警。"""
+    assert BinaryDefenseSource.url == "https://binarydefense.com/banlist.txt"
+    assert BinaryDefenseSource.attribution["url"] == "https://binarydefense.com/banlist.txt"
+
+
 def test_binarydefense_loads_filters_comments_and_queries(tmp_path: Path):
     (tmp_path / "binarydefense_banlist.txt").write_text(SAMPLE)
     s = BinaryDefenseSource(data_dir=tmp_path)
