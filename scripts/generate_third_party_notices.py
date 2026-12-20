@@ -221,7 +221,7 @@ def _split_sections(text: str) -> dict[str, str]:
 
 def check_committed(committed: str) -> None:
     """闸核心:分段比对。frontend/ops/头部逐字节;backend 钉版行名+版本必核,
-    许可串仅当环境装了该钉版才重验(CI 可能缺个别钉版,如 cabby)。不一致 exit 1。
+    许可串仅当环境装了该钉版才重验(环境缺某个钉版时)。不一致 exit 1。
     """
     try:
         committed_sections = _split_sections(committed)
