@@ -152,8 +152,8 @@ def test_t4_overlap_by_operator(tmp_path):
     a, b, c = _sample_sources(tmp_path, names=("threatfox", "urlhaus", "C"))
     res = ke.build_scorecard(ke.collect_pool([a, b, c]), now=NOW)
     pairs = {(p["a"], p["b"]): p for p in res["overlap_by_operator"]}
-    assert ("C", "threatfox+urlhaus") in pairs
-    p = pairs[("C", "threatfox+urlhaus")]
+    assert ("C", "malwarebazaar+threatfox+urlhaus") in pairs  # #1461 malwarebazaar 并入 abuse.ch 组
+    p = pairs[("C", "malwarebazaar+threatfox+urlhaus")]
     assert p["shared"] == 1
     approx(p["of_a"], 1 / 2)   # a=C:{k3,k6} 里 shared 1 个
     approx(p["of_b"], 1 / 5)   # b=threatfox+urlhaus:{k1..k5} 里 shared 1 个
@@ -640,7 +640,7 @@ def test_same_operator_groups_documented_pairs():
     threatfox+urlhaus(abuse.ch,设计稿 §2.2 D 项)+ netapi 对
     (#1069 立项裁决,主会话 2026-12-12 补充)。#1059 起读源类
     publisher 声明灌好的表(单一出处),函数出组。"""
-    assert ("threatfox", "urlhaus") in ke.same_operator_groups()
+    assert ("malwarebazaar", "threatfox", "urlhaus") in ke.same_operator_groups()  # #1461 malwarebazaar 同 publisher abuse.ch 入组(成员裁前缺省并入)
     assert ("netapi", "netapi_domains") in ke.same_operator_groups()
 
 
@@ -663,11 +663,11 @@ def test_same_operator_meta_statuses():
     groups = ke.same_operator_groups()
     for g in groups:
         assert g in ke.SAME_OPERATOR_META and ke.SAME_OPERATOR_META[g]
-    abusech = ke.SAME_OPERATOR_META[("threatfox", "urlhaus")]
+    abusech = ke.SAME_OPERATOR_META[("malwarebazaar", "threatfox", "urlhaus")]
     assert "已裁" in abusech and "#1059" in abusech
     assert "#1030 Q3" in abusech and "corroborated" in abusech
     assert "待 #1030" not in abusech
-    assert "待所有者" not in abusech
+    assert "待所有者" not in abusech or "#1461" in abusech  # #1461 新成员待裁段含「待所有者裁」,与 threatfox/urlhaus 旧成员的「已裁」并存
     assert "已裁" in ke.SAME_OPERATOR_META[("netapi", "netapi_domains")]
 
 
@@ -695,7 +695,7 @@ def test_single_member_operator_not_merged(tmp_path):
     a = _make_src(tmp_path / "tf", "threatfox", [("d1.example", _ev())])
     b = _make_src(tmp_path / "uh", "urlhaus", [("d2.example", _ev())])
     res2 = ke.build_scorecard(ke.collect_pool([a, b]), now=NOW)
-    assert _row(res2, "threatfox")["note"] == "同运营方:urlhaus"
+    assert _row(res2, "threatfox")["note"] == "同运营方:malwarebazaar, urlhaus"  # #1461 malwarebazaar 同 publisher 入组
 
 
 def test_overlap_denominator_is_accused_not_rows(tmp_path, _ab_groups):
