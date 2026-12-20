@@ -4,6 +4,8 @@ License: free for any use, but credit to The Spamhaus Project required and
 date/© text must stay with the data (DROP page; see class-body note for
 the not-yet-implemented part).
 """
+from collections.abc import Iterator
+
 from ._base import IpListSource, error_tail
 from ._download import (
     CancelToken, CancelledError, atomic_write_bytes, redact_url,
@@ -90,54 +92,73 @@ class SpamhausSource(IpListSource):
             v4 += b"\n"
         atomic_write_bytes(self._path, v4 + v6)
 
+    def _member_rows(self) -> Iterator[tuple[str, str]]:
+        """行级成员流:(网段串, sbl_id)(#1672,design-1506 §5.2):原
+        rebuild 读循环逐字抽出(剥 `;` 尾取 SBL 案号 → ip_network → 噪声
+        闸),rebuild 消费它装配 Evidence;member_networks 投影网段串。
+        噪声闸记账(gate.flush)挂在生成器 finally(同 #1670 基类抽法)。"""
+        import ipaddress as _ipa
+        from ._rebuild_tail import InfraNoiseGate
+        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
+        try:
+            with open(self._path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    sbl_id = ""
+                    if ";" in line:
+                        line, _, tail = line.partition(";")
+                        line = line.strip()
+                        tail = tail.strip()
+                        if tail.startswith("SBL"):
+                            sbl_id = tail.split()[0]
+                    if not line:
+                        continue
+                    try:
+                        net = _ipa.ip_network(line, strict=False)
+                    except (ValueError, _ipa.AddressValueError,
+                            _ipa.NetmaskValueError):
+                        continue
+                    # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
+                    if gate.blocks(net):
+                        continue
+                    yield str(net), sbl_id
+        finally:
+            gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
+
+    def member_networks(self) -> Iterator[str]:
+        """成员网段生成器(#1672,design-1506 §5.2):_member_rows 的
+        网段串投影;rebuild 与采样共用同一份「谁是成员」事实。"""
+        for net_str, _sbl_id in self._member_rows():
+            yield net_str
+
     def rebuild(self, progress=None) -> int:
         """重建 LMDB。覆写基类：保留 `;` 后的 SBL 案件编号 → extra.sbl_id
-        （基类直接截断丢弃）。"""
-        import ipaddress as _ipa
+        （基类直接截断丢弃）。
+
+        #1672:读循环收进 _member_rows()(经 member_networks 同一底);
+        本方法只剩证据装配与提交。"""
         from ._lmdb import commit_dual_family, raw_signature
-        from ._rebuild_tail import InfraNoiseGate, covered_counts
+        from ._rebuild_tail import covered_counts
         from .._evidence import Evidence
         if not self._path.exists():
             return 0
         # #684:先整读进 records 再提交(#675 同款读窗口缺口),读循环
         # 之前预取签名经 raw_sig0 传下去。
         raw_sig0 = raw_signature(self._path, self._data_files)
-        # 载入期基础设施过滤(语义与接线要求见 _rebuild_tail.InfraNoiseGate docstring;#567 覆写 rebuild 接线,今天显式 False,行为不变)。
-        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         records = []
         covered = []
-        with open(self._path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                sbl_id = ""
-                if ";" in line:
-                    line, _, tail = line.partition(";")
-                    line = line.strip()
-                    tail = tail.strip()
-                    if tail.startswith("SBL"):
-                        sbl_id = tail.split()[0]
-                if not line:
-                    continue
-                try:
-                    net = _ipa.ip_network(line, strict=False)
-                except (ValueError, _ipa.AddressValueError,
-                        _ipa.NetmaskValueError):
-                    continue
-                # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
-                if gate.blocks(net):
-                    continue
-                ev = Evidence(
-                    classification_type=self.classification_type,
-                    verdict=self.verdict,
-                    reliability=self.reliability,
-                    extra={"sbl_id": sbl_id} if sbl_id else None,
-                ).to_dict()
-                records.append((str(net), [ev]))
-                covered.append(str(net))
+        for net_str, sbl_id in self._member_rows():
+            ev = Evidence(
+                classification_type=self.classification_type,
+                verdict=self.verdict,
+                reliability=self.reliability,
+                extra={"sbl_id": sbl_id} if sbl_id else None,
+            ).to_dict()
+            records.append((net_str, [ev]))
+            covered.append(net_str)
         cov4, cov6 = covered_counts(covered)
-        gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
         return commit_dual_family(
             self, records, cov4=cov4, cov6=cov6, progress=progress,
             raw_sig0=raw_sig0)   # #684:读前预取签名透传

@@ -26,6 +26,7 @@ Evidence's `last_seen` (per-row values — the base class's single shared
 insert_data cannot express this).
 """
 import json
+from collections.abc import Iterator
 import logging
 import os
 
@@ -119,42 +120,71 @@ class AbuseIPDBSource(IpListSource):
         finally:
             scratch.unlink(missing_ok=True)
 
+    def _load_payload(self):
+        """JSON 载荷容错读(#1672 抽面拆出;原 rebuild 前置逐字):解析失败
+        / 顶层非 dict → None(download 已校验,此处容错)。"""
+        try:
+            data = json.loads(self._path.read_bytes())
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _member_rows(self, data) -> Iterator[tuple[str, dict]]:
+        """行级成员流:(网段串, 原始 item)(#1672,design-1506 §5.2):
+        原 rebuild 读循环逐字抽出(补 /32 → 噪声闸),rebuild 消费它装配
+        per-row Evidence;member_networks 投影网段串,读循环只存在一份。
+        data 入参 = 已容错解析的载荷(rebuild 与 member_networks 各自解析
+        一次,不双读)。噪声闸记账(gate.flush)挂在生成器 finally(同
+        #1670 基类抽法,消费方提前止住也不丢排除留痕)。"""
+        import ipaddress as _ipa
+        from ._rebuild_tail import InfraNoiseGate
+        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
+        try:
+            for item in (data.get("data") or []):
+                ip = (item.get("ipAddress") or "").strip()
+                if not ip:
+                    continue
+                try:
+                    net = _ipa.ip_network(
+                        f"{ip}/{'128' if ':' in ip else '32'}", strict=False)
+                except (ValueError, _ipa.AddressValueError,
+                        _ipa.NetmaskValueError):
+                    continue
+                # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
+                if gate.blocks(net):
+                    continue
+                yield str(net), item
+        finally:
+            gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
+
+    def member_networks(self) -> Iterator[str]:
+        """成员网段生成器(#1672,design-1506 §5.2):_member_rows 的
+        网段串投影;rebuild 与采样共用同一份「谁是成员」事实。"""
+        for net_str, _item in self._member_rows(self._load_payload() or {}):
+            yield net_str
+
     def rebuild(self, progress=None) -> int:
         """重建 LMDB。JSON 内容 → per-row Evidence（last_seen 逐 IP 不同，
-        基类单一 insert_data 不支持，故覆写）。"""
-        import ipaddress as _ipa
+        基类单一 insert_data 不支持，故覆写）。
+
+        #1672:读循环收进 _member_rows()(经 member_networks 同一底);
+        坏载荷早退 return 0 的容错语义保留在 _load_payload 判 None 上
+        (旧行为:空 records 不进提交)。"""
         from ._lmdb import commit_dual_family, raw_signature
-        from ._rebuild_tail import InfraNoiseGate, covered_counts
+        from ._rebuild_tail import covered_counts
         from .._evidence import Evidence
         if not self._path.exists():
             return 0
         # #684:先整读(read_bytes → json.loads)后提交,#675 同款读窗口
         # 缺口——读之前预取签名经 raw_sig0 传下去。
         raw_sig0 = raw_signature(self._path, self._data_files)
-        # 载入期基础设施过滤(语义与接线要求见 _rebuild_tail.InfraNoiseGate docstring;#567 覆写 rebuild 接线,今天显式 False,行为不变)。
-        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
-        try:
-            data = json.loads(self._path.read_bytes())
-        except ValueError:
+        data = self._load_payload()
+        if data is None:
             return 0                      # download 已校验；此处容错
-        if not isinstance(data, dict):
-            return 0                      # 顶层非 dict（错误 envelope 等）: 同样容错
         records = []
         covered = []
-        for item in (data.get("data") or []):
-            ip = (item.get("ipAddress") or "").strip()
+        for net_str, item in self._member_rows(data):
             last = (item.get("lastReportedAt") or "").strip()
-            if not ip:
-                continue
-            try:
-                net = _ipa.ip_network(
-                    f"{ip}/{'128' if ':' in ip else '32'}", strict=False)
-            except (ValueError, _ipa.AddressValueError,
-                    _ipa.NetmaskValueError):
-                continue
-            # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
-            if gate.blocks(net):
-                continue
             total = item.get("totalReports")
             ev = Evidence(
                 classification_type=self.classification_type,
@@ -163,10 +193,9 @@ class AbuseIPDBSource(IpListSource):
                 last_seen=last or None,   # 单时间源只写 last_seen(#523;时钟按它)
                 reporter_count=total or None,
             ).to_dict()
-            records.append((str(net), [ev]))
-            covered.append(str(net))
+            records.append((net_str, [ev]))
+            covered.append(net_str)
         cov4, cov6 = covered_counts(covered)
-        gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
         return commit_dual_family(
             self, records, cov4=cov4, cov6=cov6, progress=progress,
             raw_sig0=raw_sig0)   # #684:读前预取签名透传
