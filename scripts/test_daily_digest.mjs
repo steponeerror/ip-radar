@@ -33,6 +33,7 @@ import {
   candidateIssueFace,
   discoverCandidatesLines,
   discoverUnhandledCount,
+  searchUnavailableStreak,
   parseSshSections,
   qualityMonthlyDirs,
   readQualityFace,
@@ -537,6 +538,28 @@ test("renderDigest/renderDigestPush:发现轮转化行(最近一轮;技术面+�
   const plain3 = renderDigestPush({ dateLabel: "2026-11-20", server, local, reds: reds3 });
   assert.match(plain3.body, /已接源目录读不到\(\/app\/backend\/ipdb\/_sources\)/, "叫法统一「已接源目录」(返工评审建议 1)");
   assert.match(plain3.body, /⚠ 已接源[\s\S]*查容器里 \/app\/backend\/ipdb\/_sources 在不在/, "push 版红项两件套带下一步(#584)");
+});
+
+test("#1632 评审 P2:NO-SEARCH ⚠ 行尾 + 连续轮数汇总 + GFLEDGER 解析", () => {
+  assert.deepEqual(searchUnavailableStreak([]), 0);
+  assert.deepEqual(searchUnavailableStreak([{ family: "pass" }, { family: "search_unavailable" }, { family: "search_unavailable" }]), 2, "尾部同族连续行(与轮写侧 tailStreak 同口径)");
+  assert.deepEqual(searchUnavailableStreak([{ family: "search_unavailable" }, { family: "other" }]), 0);
+  const sample = ["__ROUNDS__", "__GFLEDGER__", '{"rows":[{"round_id":"r","family":"search_unavailable"}]}', "__LEDGER__", ""].join("\n");
+  const sec = parseSshSections(sample);
+  assert.ok(Array.isArray(sec.get("GFLEDGER")) && JSON.parse(sec.get("GFLEDGER").join("\n")).rows.length === 1, "GFLEDGER 节解析");
+  const server = greenServer();
+  const dr = server.rounds.find((r) => r.round_id.endsWith("-discover"));
+  Object.assign(dr, { discover_conv: { search: 0, reads: 0, candidates: 0, enqueued: 0, missing: [], needs_file_missing: null, sources_dir_missing: null, search_unavailable: true } });
+  const local = greenLocal();
+  const reds = collectRedItems({ server, local });
+  // 单轮:只 ⚠ 行尾,不重复报数
+  const one = renderDigest({ dateLabel: "2026-11-20", server, local, reds });
+  assert.match(one.body, /⚠ 搜索全败\(NO-SEARCH,跳过 shortlist 模型调用\)/);
+  assert.ok(!one.body.includes("已连续"), "streak<2 不出汇总行");
+  // 连续 ≥2 轮:汇总行显形
+  server.no_search_streak = 3;
+  const multi = renderDigest({ dateLabel: "2026-11-20", server, local, reds });
+  assert.match(multi.body, /已连续 3 轮 NO-SEARCH/);
 });
 
 test("plainRedItem:NEEDS.md 读不到红项大白话两件套(#528 返工建议 2)", () => {

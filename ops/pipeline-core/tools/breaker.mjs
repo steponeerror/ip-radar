@@ -29,8 +29,13 @@ export function readBreakerKnobs(env = process.env) {  // 空串/缺 undefined �
   return {
     threshold: readKnob("OPS_BREAKER_THRESHOLD", env?.OPS_BREAKER_THRESHOLD ?? process.env.OPS_BREAKER_THRESHOLD, 3), // 连续计数码失败次数→开断
     cooldownS: readKnob("OPS_BREAKER_COOLDOWN_S", env?.OPS_BREAKER_COOLDOWN_S ?? process.env.OPS_BREAKER_COOLDOWN_S, 21600), // 6h 冷却;重开=新整窗,无指数退避(spec:冷却不变)
+    probeTimeoutS: readKnob("OPS_BREAKER_PROBE_TIMEOUT_S", env?.OPS_BREAKER_PROBE_TIMEOUT_S ?? process.env.OPS_BREAKER_PROBE_TIMEOUT_S, DEFAULT_PROBE_TIMEOUT_S), // #1632 评审 P2:half_open 探活过期秒(进程死在探活网络调用中间→half_open 永久滞留,后续轮永久 block 无出口;过期=探活名额作废,下轮重授探活)
   };
 }
+
+// half_open 探活过期缺省 10 分钟:grantProbe 落盘 probe_at 后只有 record 能改状态——
+// 进程死在探活网络调用中间(部署重启/OOM)时通道永久滞留 half_open。#1632 评审 P2 判例。
+export const DEFAULT_PROBE_TIMEOUT_S = 600;
 
 export const emptyBreakerState = () => ({ version: 1, channels: {}, events: [] });
 const channelOf = (state, name) => state.channels[name] ?? { state: "closed", consec: 0 };
@@ -52,12 +57,19 @@ export function parseBreakerState(text) {
 }
 
 // 纯核判读:closed→allow;open 且冷却未到→block;open 且冷却已到→probe(半开探活恰一次);
-// half_open→block(探活在飞,余量闭——防并发第二调用蹭探活名额)。
-export function verdictFor(state, name, nowMs, { threshold, cooldownS }) {
+// half_open→block(探活在飞,余量闭——防并发第二调用蹭探活名额);#1632 评审 P2:half_open
+// 且 probe_at 过期(>probeTimeoutS,进程死在探活调用中间的滞留态)→probe 重授探活名额
+// (mkBreaker.verdict 会 grantProbe 落盘新 probe_at,通道自愈)。probe_at 缺席(旧状态件
+ // 无此键)=无证据,维持 block 不猜(无证据即无话)。
+export function verdictFor(state, name, nowMs, { threshold, cooldownS, probeTimeoutS = DEFAULT_PROBE_TIMEOUT_S }) {
   if (threshold <= 0) return { action: "allow", channel: name }; // 禁用
   const ch = channelOf(state, name);
   if (ch.state === "closed") return { action: "allow", channel: name };
-  if (ch.state === "half_open") return { action: "block", channel: name, probe_in_flight: true };
+  if (ch.state === "half_open") {
+    if (Number.isFinite(ch.probe_at) && probeTimeoutS > 0 && nowMs - ch.probe_at >= probeTimeoutS * 1000)
+      return { action: "probe", channel: name, probe_expired: true };
+    return { action: "block", channel: name, probe_in_flight: true };
+  }
   const elapsedMs = nowMs - (ch.opened_at ?? 0);
   if (elapsedMs >= cooldownS * 1000) return { action: "probe", channel: name };
   return { action: "block", channel: name, retryAfterS: Math.max(1, Math.ceil((cooldownS * 1000 - elapsedMs) / 1000)) };
