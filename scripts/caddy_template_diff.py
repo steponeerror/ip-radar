@@ -102,10 +102,18 @@ def load_env(path: Path) -> dict[str, str]:
     env: dict[str, str] = {}
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
+        # #1706 回修 3:README 让运维直接从 systemd drop-in 抽 Environment= 行
+        # 当 env 文件;systemd 里带空格的值要写成 Environment="A=a b",所以
+        # 整行或值两侧的配对引号都要剥掉,否则掩回占位符时对不上。
+        if len(line) >= 2 and line[0] == line[-1] and line[0] in "\"'":
+            line = line[1:-1].strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        env[key.strip()] = value.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        env[key.strip()] = value
     return env
 
 

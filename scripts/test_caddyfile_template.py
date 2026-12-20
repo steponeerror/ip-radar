@@ -108,6 +108,25 @@ def test_render_missing_env_reports_name():
     assert rendered == ["x {$NOPE}"]
 
 
+def test_load_env_accepts_systemd_drop_in_quoting(tmp_path):
+    # #1706 回修 3:服务器上没有现成 env 文件时,README 让运维从 systemd
+    # drop-in 抽 Environment= 行当 env 文件;systemd 里带空格的值必须加引号,
+    # 两种写法(值加引号 / 整行加引号)都要读成同一个值。
+    env_file = tmp_path / "caddy.env"
+    env_file.write_text(
+        "IPRADAR_EGRESS_IP=203.0.113.7\n"
+        "\"IPRADAR_ADMIN_IPS=203.0.113.7 203.0.113.99\"\n"
+        "IPRADAR_SPARE='198.51.100.1'\n",
+        encoding="utf-8",
+    )
+    env = ctd.load_env(env_file)
+    assert env == {
+        "IPRADAR_EGRESS_IP": "203.0.113.7",
+        "IPRADAR_ADMIN_IPS": "203.0.113.7 203.0.113.99",
+        "IPRADAR_SPARE": "198.51.100.1",
+    }
+
+
 def test_check_no_secrets_flags_non_cf_literal_ip(tmp_path):
     base = TEMPLATE.read_text(encoding="utf-8")
     leaked = base.replace("{$IPRADAR_EGRESS_IP}/32", "192.0.2.123/32")
