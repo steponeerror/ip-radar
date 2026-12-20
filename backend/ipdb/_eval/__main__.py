@@ -374,6 +374,13 @@ def run_for_source(source_name: str, registry=None, corpus_path=CORPUS_PATH,
 
     baseline, candidate_snap = run_ablation(registry.lookup, registry.toggle,
                                             source_name, corpus)
+    # 冲突事件读数件(#1593): 消融候选快照里 verdict_conflict 组逐事件
+    # 落 model/conflict-events-<source>-<ts>.ndjson(一轮一件;证据
+    # 永不灭失——conflict 指标的 detail 此前在写盘面被裁)。写盘失败
+    # 不炸轮(警告后返回 None,消融报告照常)
+    from .conflict_events import collect_conflict_events, write_conflict_events
+    write_conflict_events(collect_conflict_events(candidate_snap),
+                          Path(out_dir) / "model", source_name)
 
     total_pairs = len(pairs(candidate_snap)) or 1
     _mc = mc(baseline, candidate_snap, source_name, total_pairs)
@@ -741,6 +748,15 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     conflict_month = report_month(today)
     conflict_lines = render_anchor_conflict(
         load_anchor_conflict(ops_root(), conflict_month), conflict_month)
+    # 冲突事件节(#1593): 数据只来自 verdict_conflict 读数件(消融腿
+    # 落 model/conflict-events-*.ndjson,件先于月报落盘同律);无件 →
+    # 「本轮无读数件」哨兵,不把缺证据写成 0(哲学②)。not_before 透传
+    # (评审 P1-1): 报告目录跨月累积,只认本轮新件,旧月读数件不冒充
+    # 本轮(先例 load_keyed_evidence 同律)。
+    from .conflict_events import (load_conflict_events,
+                                  render_conflict_events_section)
+    conflict_event_lines = render_conflict_events_section(
+        load_conflict_events(Path(out_dir) / "model", not_before=not_before))
     items = compose_action_block(readout, prev_items, dispositions, today)
 
     model_dir = out_dir / "model"
@@ -776,6 +792,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
         recall_lines=recall_lines,
         same_start_lines=same_start_lines,
         conflict_lines=conflict_lines,
+        conflict_event_lines=conflict_event_lines,
         eval_excluded_names=[s.name for s in excluded_srcs],
         keyed_lines=keyed_lines)
     md_path = out_dir / f"monthly-{run_id}.md"

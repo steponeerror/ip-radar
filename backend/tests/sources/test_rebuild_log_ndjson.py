@@ -192,6 +192,20 @@ def _run_one_download_failure(tmp_path, monkeypatch, source):
     return mgr
 
 
+def _wait_log_record(caplog, needle, timeout=5):
+    """轮询等 caplog 出现含 needle 的记录(#1592):挂点的落卷与 warning
+    在 _set_state(终态)之后同线程执行(见 _wait_rows 同款理由)——
+    wait_snapshot 醒来时 worker 可能还没走到 warning,立即断言
+    caplog.records 是竞态读(CI 慢机上 run 50243741384 attempt1 的
+    assert False 实锤),必须等记录面,不拿终态当落日志信号。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if any(needle in r.message for r in caplog.records):
+            return True
+        time.sleep(0.02)
+    return any(needle in r.message for r in caplog.records)
+
+
 def _wait_rows(log, n, timeout=5):
     """轮询等 ndjson 至少 n 行。#910 挂点的落卷在 _set_state(终态)之后
     同线程执行——wait_snapshot 醒来时行可能还差半拍,不能拿终态当落卷
@@ -245,7 +259,7 @@ def test_download_failed_rows_fields_and_throttle(tmp_path, monkeypatch):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline and conn_key not in rl._recent_failures:
         time.sleep(0.02)
-    assert conn_key in rl._recent_failures
+    assert conn_key in rl._recent_failures, rl._recent_failures
 
     # 节流:同 (source, host, status) 窗口内再失败 → 不追加行。轮询
     # 1 秒确认行数保持 1、无迟到的行(修批 S-5,去 sleep(0.3) 定长窗)。
@@ -293,7 +307,7 @@ def test_download_failed_rows_fields_and_throttle(tmp_path, monkeypatch):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline and stale_key in rl._recent_failures:
         time.sleep(0.02)
-    assert stale_key not in rl._recent_failures   # 陈账被清
+    assert stale_key not in rl._recent_failures, rl._recent_failures  # 陈账被清
 
 
 def test_download_failed_append_blowup_does_not_break_task(
@@ -312,8 +326,10 @@ def test_download_failed_append_blowup_does_not_break_task(
     with caplog.at_level(logging.WARNING):
         mgr = _run_one_download_failure(
             tmp_path, monkeypatch, _FailSource(ConnectionError("refused")))
-    assert any("rebuild-log append failed" in r.message
-               for r in caplog.records)
+    # #1592:等记录面(见 _wait_log_record),不拿终态当落日志信号。
+    assert _wait_log_record(caplog, "rebuild-log append failed"), [
+        r.getMessage() for r in caplog.records
+    ]  # review-1595 P2:红时带现值,分清「没发」还是「没走到」
     # 修批 S-3:任务终态与失败分类正确(落卷炸了不改变任务面口径)。
     (tk,) = mgr.snapshot()["tasks"]
     assert mgr.task_state(tk["id"]) == "failed"
@@ -459,7 +475,7 @@ def test_partial_feed_rows_throttled_same_feed(tmp_path, monkeypatch):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline and want_key not in rl._recent_failures:
         time.sleep(0.02)
-    assert want_key in rl._recent_failures
+    assert want_key in rl._recent_failures, rl._recent_failures
     # 第二轮:同家窗内 → 不追加;轮询 1 秒行数保持 1。
     _run_one_download_failure(tmp_path, monkeypatch, src)
     deadline = time.monotonic() + 1.0
@@ -580,8 +596,8 @@ def test_wholesale_per_feed_rows_throttle_window_and_new_feed(
             task_key in rl._recent_failures
             and feed_key in rl._recent_failures):
         time.sleep(0.02)
-    assert task_key in rl._recent_failures
-    assert feed_key in rl._recent_failures
+    assert task_key in rl._recent_failures, rl._recent_failures
+    assert feed_key in rl._recent_failures, rl._recent_failures
     # 第二轮:同源同两家,窗内 → 任务级与单家都被节流,轮询 1 秒零新行。
     _run_one_download_failure(tmp_path, monkeypatch, src)
     deadline = time.monotonic() + 1.0

@@ -134,11 +134,18 @@ def anchor_sweep(lookup_fn) -> dict:
         accusers = _accuser_entries(res)
         conflict = any(ca.get("verdict_conflict")
                        for ca in (res.get("classifications") or {}).values())
+        # benign 证人归因(#1593): 冲突事件读数件与待办的良性源证据;
+        # 纯增量字段(旧轮工件无此键,replay 侧收 null 不猜)
+        benign_sources = sorted(
+            {d.get("source") for ca in (res.get("classifications") or {})
+             .values() for d in (ca.get("details") or [])
+             if d.get("verdict") == "benign" and d.get("source")})
         results.append({"ip": ip, "expect": expect, "ok": why is None,
                         "reason": why,
                         "verdict": threat.get("verdict", "unknown"),
                         "confidence": threat.get("confidence", 0),
-                        "accusers": accusers, "conflict": conflict})
+                        "accusers": accusers, "conflict": conflict,
+                        "benign_sources": benign_sources})
         if why:
             failures.append({"ip": ip, "expect": expect, "reason": why})
     return {"kind": "anchor_sweep", "anchors": [list(a) for a in ANCHORS],

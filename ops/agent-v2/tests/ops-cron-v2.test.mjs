@@ -63,11 +63,23 @@ esac
 shift 2
 exec "$@"
 `);
-  // stub node:录内层终态 env(argv 面即内层 exec node 时的进程面)+ argv;罐装 rc
+  // stub node:录内层终态 env(argv 面即内层 exec node 时的进程面)+ argv;罐装 rc。
+  // #1590 P1-3:STUB_NODE_STDOUT 非空 = stdout 罐装多行(告警接线用例对账日志尾行);
+  // STUB_NODE_RC_SEQ 指计数文件时按调用序从 STUB_NODE_RCS(逗号分隔)逐次取码——
+  // 轮 node 与告警 node 是同一个替身,分码必用此序。
   fs.writeFileSync(path.join(bin, "node"), `#!/bin/sh
 env > "\${STUB_NODE_ENV:?}"
 printf '%s' "$*" > "\${STUB_NODE_ARGV:?}"
-exit "\${STUB_NODE_RC:-0}"
+if [ -n "\${STUB_NODE_STDOUT:-}" ]; then printf '%s\n' "$STUB_NODE_STDOUT"; fi
+RC="\${STUB_NODE_RC:-0}"
+if [ -n "\${STUB_NODE_RC_SEQ:-}" ]; then
+  n=$(cat "$STUB_NODE_RC_SEQ" 2>/dev/null || echo 0)
+  n=$((n+1))
+  echo "$n" > "$STUB_NODE_RC_SEQ"
+  pick=$(printf '%s' "\${STUB_NODE_RCS:-}" | cut -d, -f"$n")
+  [ -n "$pick" ] && RC="$pick"
+fi
+exit "$RC"
 `);
   fs.chmodSync(path.join(bin, "docker"), 0o755);
   fs.chmodSync(path.join(bin, "node"), 0o755);
@@ -244,6 +256,56 @@ test("容器名 override:OPS_V2_CONTAINER 透传 docker exec 首参", () => {
     const r = sb.run({ ...w.env, OPS_V2_CONTAINER: "mock-container-xyz" });
     assert.equal(r.rc, 0, r.out);
     assert.match(r.dockerLog(), /(^|\n)exec mock-container-xyz sh -c /);
+  } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
+});
+
+// #1590 P1-3:告警接线面(此前「bash 无测试载具」的措辞不实——本文件就是载具)。
+test("轮失败告警接线(#1578/#1590):rc=1 → docker 恰四次,第四次 argv 带 round-fail-alert.mjs/退出码/日志尾行/起跑纪元", () => {
+  const sb = sandbox();
+  try {
+    const w = seededWorld(sb);
+    const r = sb.run({ ...w.env, STUB_NODE_RC: "1",
+      STUB_NODE_STDOUT: "[03:34] 步 FAILED 门红\n[03:34] 中段行\n{\"ok\":false,\"error\":{\"code\":\"model_face\"}}" });
+    assert.equal(r.rc, 1, r.out);
+    const calls = r.dockerCalls();
+    assert.equal(calls.length, 4, "docker 恰四次(logs + PSL + 轮 + 告警)");
+    // docker.calls 计数文件只记「x」(次数);argv 面从 docker.log 取(docker logs 调用会追加两行,按词面锚)
+    const alert = r.dockerLog().split("\n").find((l) => l.includes("round-fail-alert.mjs"));
+    assert.ok(alert, "告警 exec 的 argv 在 docker.log 里");
+    assert.match(alert, /round-fail-alert\.mjs/, "第四次 exec 调告警模块");
+    // 内层脚本体含字面换行,docker.log 里 argv 被折成多行:告警脚本体最后一行的下一行
+    // 起 = 位置参数段(_ 退出码 日志尾行 起跑纪元),告警 exec 是末次调用,纪元收日志尾。
+    const seg = r.dockerLog().split("\n");
+    const i = seg.findIndex((l) => l.includes("round-fail-alert.mjs"));
+    assert.ok(i >= 0, "告警 exec 的 argv 在 docker.log 里");
+    assert.match(seg[i + 1] ?? "", /_ 1 \[03:34\]/, "退出码作首参透传(后跟日志尾行首行)");
+    assert.match(r.dockerLog(), /model_face/, "内层输出尾行喂进告警 argv");
+    assert.match(r.dockerLog(), / \d{10}\n?$/, "起跑纪元秒作第三参(P2-2 stale_round 绑定)");
+    assert.match(r.dockerLog(), /unset IP_RADAR_ADMIN_PASSWORD IP_RADAR_API_JWT_SECRET/, "管理密钥在告警 exec 内层也摘(P3 对齐主调用)");
+    assert.match(r.out, /轮失败告警外发步骤失败.*fail-open/, "告警步 stub node 同退 1 → fail-open 注记,退出码不变");
+  } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
+});
+
+test("告警步自身失败不反噬(#1590):轮 node rc=1、告警 node rc=7 → wrapper rc 仍是 1", () => {
+  const sb = sandbox();
+  try {
+    const w = seededWorld(sb);
+    const seq = path.join(sb.tmp, "node.seq");
+    fs.rmSync(seq, { force: true });
+    const r = sb.run({ ...w.env, STUB_NODE_RC_SEQ: seq, STUB_NODE_RCS: "1,7" });
+    assert.equal(r.rc, 1, r.out);
+    assert.match(r.out, /轮失败告警外发步骤失败/);
+  } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
+});
+
+test("成功轮零告警接线(#1590):rc=0 → docker 恰三次(logs + PSL + 轮),告警步不存在", () => {
+  const sb = sandbox();
+  try {
+    const w = seededWorld(sb);
+    const r = sb.run({ ...w.env, STUB_NODE_RC: "0" });
+    assert.equal(r.rc, 0, r.out);
+    assert.equal(r.dockerCalls().length, 3, "rc=0 不进告警分支");
+    assert.doesNotMatch(r.out, /round-fail-alert/);
   } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
 });
 
