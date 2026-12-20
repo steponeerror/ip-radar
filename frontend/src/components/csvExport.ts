@@ -176,6 +176,24 @@ export function buildObservableCsvRow(r: ObservableResult): string {
 // ip);派生自 CSV_HEADER 单一来源,纯 IP 批仍用 CSV_HEADER 原文(字节不变)。
 export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 
+// #1488:混合批的 IP 行在 buildCsvRow 结果的 ip 字段之后插一个空 type 格,
+// 与 CSV_HEADER_WITH_TYPE 对齐。错的做法是在行首拼逗号(#678 引入提交
+// c74063942 的写法)——那会把 IP 推进 type 列、ip 列留空。csvEscape 保证
+// 字段内的逗号都被引号包裹(FORMULA_PREFIX/引号分支),行内首个裸逗号就是
+// ip 字段的分隔符,据此定位插入点。
+export function csvIpRowWithEmptyType(row: string): string {
+  const c = row.indexOf(",");
+  // 在 ip 与首个分隔逗号之间再插一个逗号(不是"、再拼分隔逗号"——那会多出一格)
+  return row.slice(0, c) + "," + row.slice(c);
+}
+
+// #1488:纯 IP 批的逆操作(流式路径行在到达时就地插入、写盘前才知道批里
+// 有无非 IP 行,故需可逆);csvIpRowWithEmptyType 恰好多出一个逗号,摘掉即还原。
+export function csvIpRowWithoutEmptyType(row: string): string {
+  const c = row.indexOf(",");
+  return row.slice(0, c) + row.slice(c + 1);
+}
+
 // Build the full CSV document for a result set. A leading UTF-8 BOM (U+FEFF) is
 // prepended so Excel detects UTF-8 instead of falling back to the system ANSI
 // code page (e.g. GBK on Chinese Windows) and garbling CJK text.
@@ -276,7 +294,8 @@ export function buildCsvContent(
   const rows = results.map((r) =>
     isObservableResult(r)
       ? buildObservableCsvRow(r)
-      : (hasObs ? "," : "") + buildCsvRow(r),
+      // #1488:IP 行的空 type 格插在 ip 之后(不是行首逗号,见 csvIpRowWithEmptyType)
+      : (hasObs ? csvIpRowWithEmptyType(buildCsvRow(r)) : buildCsvRow(r)),
   );
   const lines = attributionLines(results, attribution, csvColumnCount(header));
   // #1079:署名行同时写进文件头部(表头行之后、数据行之前)——导出文件一

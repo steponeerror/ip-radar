@@ -768,10 +768,72 @@ describe("#678 切法一 F1a:非 IP 键", () => {
       const out = await queryIpsStream(["10.0.0.0", "d41d8cd98f00b204e9800998ecf8427e"], () => {});
       expect(out.csvDownloaded).toBe(true);
       const content = await captured!.text();
-      // 头第 2 列 type(紧跟 ip);IP 行前导空字段;哈希行第 2 列 hash
+      // 头第 2 列 type(紧跟 ip);#1488:IP 行 ip 列带值、type 列留空;哈希行第 2 列 hash
       expect(content).toContain("ip,type,asn,country,as_name");
-      expect(content).toContain("\n,10.0.0.0,");
+      expect(content).toContain("\n10.0.0.0,,");
       expect(content).toContain("\nd41d8cd98f00b204e9800998ecf8427e,hash,");
+    } finally {
+      globalThis.URL.createObjectURL = URL_CREATE;
+      globalThis.URL.revokeObjectURL = REVOKE;
+      clickSpy.mockRestore();
+    }
+  });
+
+  // #1488:流式 CSV 模式同真解析器逐列断言(IP 行 ip 列带值、type 列留空;
+  // 行列数 = 表头列数)。不能用 split(","),值可含引号包裹的逗号。
+  it("csv 混合批:RFC 4180 解析器断言 IP 行第 1 列 = ip、第 2 列空(#1488)", async () => {
+    const n = TABLE_THRESHOLD + 2;
+    streamMock([
+      `{"type":"start","total":${n}}`,
+      fakeIpLine(0),
+      obsLine(1, "domain", "example.com"),
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0,"recognized":1}`,
+    ].join("\n"));
+
+    const URL_CREATE = globalThis.URL.createObjectURL;
+    const REVOKE = globalThis.URL.revokeObjectURL;
+    let captured: Blob | undefined;
+    globalThis.URL.createObjectURL = (blob: Blob | MediaSource) => {
+      captured = blob as Blob;
+      return "blob:x";
+    };
+    globalThis.URL.revokeObjectURL = () => {};
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const parseCsvLine = (line: string): string[] => {
+      const out: string[] = [];
+      let cur = "";
+      let inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (inQ) {
+          if (ch === '"') {
+            if (line[i + 1] === '"') { cur += '"'; i++; } else inQ = false;
+          } else cur += ch;
+        } else if (ch === '"') inQ = true;
+        else if (ch === ",") { out.push(cur); cur = ""; }
+        else cur += ch;
+      }
+      out.push(cur);
+      return out;
+    };
+    try {
+      const out = await queryIpsStream(["10.0.0.0", "example.com"], () => {});
+      expect(out.csvDownloaded).toBe(true);
+      const content = await captured!.text();
+      // 去 BOM(测试环境的 Blob.text() 可能丢 BOM,故有则去之);第一行后
+      // 紧跟署名段与否不影响数据行查找。
+      const lines = content.replace(/^\uFEFF/, "").split("\n");
+      const headerCols = parseCsvLine(lines[0]);
+      const ipRow = parseCsvLine(lines.find((l) => l.startsWith("10.0.0.0"))!);
+      const domRow = parseCsvLine(lines.find((l) => l.startsWith("example.com"))!);
+      expect(headerCols[0]).toBe("ip");
+      expect(headerCols[1]).toBe("type");
+      expect(ipRow[0]).toBe("10.0.0.0");
+      expect(ipRow[1]).toBe("");
+      expect(domRow[0]).toBe("example.com");
+      expect(domRow[1]).toBe("domain");
+      expect(ipRow.length).toBe(headerCols.length);
+      expect(domRow.length).toBe(headerCols.length);
     } finally {
       globalThis.URL.createObjectURL = URL_CREATE;
       globalThis.URL.revokeObjectURL = REVOKE;

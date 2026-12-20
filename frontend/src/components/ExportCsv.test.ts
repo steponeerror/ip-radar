@@ -50,7 +50,7 @@ describe("buildCsvContent (#678 切法一 F1a)", () => {
   it("混合批:头带 type 列;IP 行 type 字段留空,非 IP 行第 2 列 key_type", () => {
     const content = buildCsvContent([sampleResult, obsSample]);
     expect(content.slice(1).startsWith(CSV_HEADER_WITH_TYPE)).toBe(true);
-    expect(content).toContain("\n,1.2.3.4,");           // IP 行前导空 type 字段
+    expect(content).toContain("\n1.2.3.4,,");           // #1488:IP 行 ip 列带值,type 列留空(不是前导逗号——那会把 IP 推进 type 列)
     expect(content).toContain("\nevil.com,domain,,,,false,clean,");   // 规范键 + key_type + IP 专属列留空
   });
 
@@ -81,6 +81,50 @@ describe("buildCsvContent (#678 切法一 F1a)", () => {
     expect(obsFields[confIdx]).toBe("80");
     const tagsIdx = headerCols.indexOf("threat_tags");
     expect(obsFields[tagsIdx]).toContain("Blacklist");
+  });
+
+  // #1488:混合批 IP 行用真解析器(RFC 4180 带引号)逐列断言——不能用
+  // split(","),buildCsvRow 的值可以含引号包裹的逗号。旧断言(split 与
+  // 字面量)把错位写法钉成了预期,#1488 前门一直是绿的。
+  it("#1488 混合批:IP 行第 1 列 = ip、第 2 列空;域名行第 1 列 = 键、第 2 列 domain;两行列数 = 表头列数", () => {
+    const parseCsvLine = (line: string): string[] => {
+      const out: string[] = [];
+      let cur = "";
+      let inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (inQ) {
+          if (ch === '"') {
+            if (line[i + 1] === '"') { cur += '"'; i++; } else inQ = false;
+          } else cur += ch;
+        } else if (ch === '"') inQ = true;
+        else if (ch === ",") { out.push(cur); cur = ""; }
+        else cur += ch;
+      }
+      out.push(cur);
+      return out;
+    };
+    const lines = buildCsvContent([sampleResult, obsSample]).slice(1).split("\n");
+    const headerCols = parseCsvLine(lines[0]);
+    const ipRow = parseCsvLine(lines[1]);
+    const domRow = parseCsvLine(lines[2]);
+    expect(headerCols[0]).toBe("ip");
+    expect(headerCols[1]).toBe("type");
+    expect(ipRow[0]).toBe("1.2.3.4");
+    expect(ipRow[1]).toBe("");
+    expect(domRow[0]).toBe("evil.com");
+    expect(domRow[1]).toBe("domain");
+    expect(ipRow.length).toBe(headerCols.length);
+    expect(domRow.length).toBe(headerCols.length);
+  });
+
+  // #1488 硬约束:纯 IP 批导出逐字节不变(IP 行不插 type 格)。基线 sha
+  // (改前 master 29c3aa210,样例 = 8.8.8.8 + 1.1.1.1,org_name 含逗号引号):
+  // c70dbd3abf8c65479163d6a6425a90d2efbc8084ae2663ce457aa6df669c77d7,改后相同。
+  it("#1488 纯 IP 批:输出 = BOM + 纯 IP 表头 + buildCsvRow 逐行(不插 type 格,字节不变)", () => {
+    const r2: LookupResult = { ...sampleResult, ip: "5.6.7.8" };
+    expect(buildCsvContent([sampleResult, r2])).toBe(
+      BOM + CSV_HEADER + [buildCsvRow(sampleResult), buildCsvRow(r2)].join("\n"));
   });
 });
 
