@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from ipdb._sources._lmdb import count_path
+from ipdb._sources._popular_hosts import ENV_SWITCH
 from ipdb._sources.threatdefence import ThreatdefenceSource
 from ipdb._strkeys import rebuild_with_keys
 
@@ -44,7 +45,7 @@ SAMPLE = "\n".join([
     "ipv4,92.255.57.0/24,high,ARTEX range,Talos,ReversingLabs,"
     "https://report.example/3,2026-12-01,,artex",
     # 4: plain domain → domain key
-    "domain,evil.example.com,medium,C2 domain,,TD Research,"
+    "domain,payloads.malware-c2-lab.test,medium,C2 domain,,TD Research,"
     "https://td.example/a,2026-12-15,2027-01-14,artex",
     # 5: shared-service domain → skip both keys, count shared-service:<host>
     "domain,api.openai.com,low,Legitimate AI model API,,TD Research,"
@@ -53,7 +54,7 @@ SAMPLE = "\n".join([
     "domain,c.oast.fun,low,OOB callback,,TD Research,"
     "https://td.example/c,2026-12-10,,strix",
     # 7: plain url → url key + derived host domain key (one evidence)
-    "url,http://evil.example.com/payload.exe,medium,Payload download,"
+    "url,http://payloads.malware-c2-lab.test/payload.exe,medium,Payload download,"
     ",TD Research,https://td.example/d,2026-12-12,,artex",
     # 8: shared-service url → both keys skipped
     "url,https://raw.githubusercontent.com/evil/a.sh,low,Script hosting,"
@@ -99,6 +100,7 @@ class TestPinnedDeclarations:
         assert s.provenance_tier == "C"
         assert s.honeypot_methodology is False
         assert s.infra_noise_filter is True
+        assert s.popular_hosts == "reject"   # #1511 T3:联络型源声明
         assert s.stale_days == 7
         assert s.authoritative_for == ()
 
@@ -203,7 +205,7 @@ class TestHarvestKeys:
 
     def test_domain_key_evidence(self, tmp_path):
         src, _, _ = self._build(tmp_path)
-        got = src.query_key("evil.example.com")
+        got = src.query_key("payloads.malware-c2-lab.test")
         assert len(got) == 2        # domain 行 + url 行派生的主机域,两条证据
         ev = got[0]
         assert ev["classification_type"] == "offensive-ai-agent"
@@ -217,10 +219,10 @@ class TestHarvestKeys:
 
     def test_url_row_produces_both_keys_one_evidence(self, tmp_path):
         src, _, _ = self._build(tmp_path)
-        url_rows = src.query_key("http://evil.example.com/payload.exe")
+        url_rows = src.query_key("http://payloads.malware-c2-lab.test/payload.exe")
         assert len(url_rows) == 1
         assert url_rows[0]["first_seen"] == "2026-12-12"
-        host_rows = src.query_key("evil.example.com")
+        host_rows = src.query_key("payloads.malware-c2-lab.test")
         # 同一份证据:url 行与派生域名行 extra 逐字段相同
         assert host_rows[-1]["extra"] == url_rows[0]["extra"]
         assert host_rows[-1]["native_categories"] == url_rows[0]["native_categories"]
@@ -269,7 +271,7 @@ class TestHarvestKeyReasons:
                if r.getMessage().startswith("threatdefence keys harvest:")][-1]
         assert marker in msg, msg
 
-    _GOOD_KEY_ROW = ("domain,evil.example.com,medium,c,,s,https://s/1,"
+    _GOOD_KEY_ROW = ("domain,payloads.malware-c2-lab.test,medium,c,,s,https://s/1,"
                      "2026-12-15,,a\n")
 
     def test_shared_service_domain_reason(self, tmp_path, caplog):
@@ -329,3 +331,100 @@ class TestValidateContent:
         reason = src.validate_content(
             HEADER + "\nstring,just-a-marker\nfile_path,C:\\x\n")
         assert reason is not None and "no record-shaped row" in reason
+
+
+class TestPopularHostReject:
+    """热门域拒收线(#1511 T3):声明 popular_hosts="reject" 的联络型源,
+    甲(裸主机/www.)/丙(厂商子域)形态的行不出任何键、原因串进分账;
+    乙(租户子域)照收;环境变量关掉即恢复全量。夹具域名用 .test 伪
+    TLD(payloads.malware-c2-lab.test)——example.com 在 Tranco 前 100 万
+    里,拒绝线上线后旧夹具会被误拒(#1511 评审 P2-B 同款教训)。"""
+
+    _GOOD = ("domain,payloads.malware-c2-lab.test,medium,c,,s,"
+             "https://s/1,2026-12-15,,a\n")
+
+    def _run(self, tmp_path, caplog, body):
+        src = _write(tmp_path, body)
+        with caplog.at_level(logging.INFO,
+                             logger="ipdb._sources.threatdefence"):
+            keys = list(src.harvest_keys())
+        msg = [r.getMessage() for r in caplog.records
+               if r.getMessage().startswith("threatdefence keys harvest:")][-1]
+        return src, keys, msg
+
+    def test_popular_bare_host_rejected(self, tmp_path, caplog):
+        # (甲)裸热门主机:注册域在 Tranco 前 100 万 → 不出键
+        _, keys, msg = self._run(
+            tmp_path, caplog,
+            HEADER + "\n" + self._GOOD +
+            "domain,nike.com,low,c,,s,https://s/2,2026-12-10,,a\n")
+        assert len(keys) == 1
+        assert "dropped=1 top=popular-host:nike.com=1" in msg
+        assert "tranco=20250115" in msg          # §2.6 收尾行带快照版本
+        assert "tenant-suffixes=15" in msg
+
+    def test_popular_www_host_rejected(self, tmp_path, caplog):
+        # (甲)www. + 注册域:Tranco 原表只有 nike.com,注册域层面命中
+        _, keys, msg = self._run(
+            tmp_path, caplog,
+            HEADER + "\n" + self._GOOD +
+            "domain,www.nike.com,low,c,,s,https://s/2,2026-12-10,,a\n")
+        assert len(keys) == 1
+        assert "top=popular-host:www.nike.com=1" in msg
+
+    def test_popular_vendor_subdomain_rejected(self, tmp_path, caplog):
+        # (丙)厂商子域(api.* 不在本源共享服务名单时走热门域线)
+        _, keys, msg = self._run(
+            tmp_path, caplog,
+            HEADER + "\n" + self._GOOD +
+            "domain,shop.nike.com,low,c,,s,https://s/2,2026-12-10,,a\n")
+        assert len(keys) == 1
+        assert "top=popular-vendor-subdomain:shop.nike.com=1" in msg
+
+    def test_tenant_subdomain_accepted(self, tmp_path, caplog):
+        # (乙)租户平台子域:指控只针对子域,照收(§2.1)
+        _, keys, msg = self._run(
+            tmp_path, caplog,
+            HEADER + "\n" + self._GOOD +
+            "domain,fake-shop.weebly.com,low,c,,s,https://s/2,"
+            "2026-12-10,,a\n")
+        assert len(keys) == 2
+        assert "dropped=0" in msg
+
+    def test_env_switch_off_restores_full(self, tmp_path, caplog,
+                                          monkeypatch):
+        # §2.7:开关关掉重建即恢复全部行(证据永不灭失)
+        monkeypatch.setenv(ENV_SWITCH, "0")
+        _, keys, msg = self._run(
+            tmp_path, caplog,
+            HEADER + "\n" + self._GOOD +
+            "domain,nike.com,low,c,,s,https://s/2,2026-12-10,,a\n")
+        assert len(keys) == 2
+        assert "dropped=0" in msg
+
+    def test_url_row_popular_host_both_keys_skipped(self, tmp_path, caplog):
+        # url 行命中 → 网址键与派生域键都不出(同 shared 线口径)
+        _, keys, msg = self._run(
+            tmp_path, caplog,
+            HEADER + "\n" + self._GOOD +
+            "url,https://www.nike.com/a,low,c,,s,https://s/2,"
+            "2026-12-12,,a\n")
+        assert len(keys) == 1
+        assert "top=popular-host:www.nike.com=1" in msg
+
+    def test_debug_full_breakdown(self, tmp_path, caplog):
+        # §2.6:全量分账落 DEBUG(top=3 之外的拒绝原因可对账)
+        src = _write(tmp_path, HEADER + "\n" +
+                     "domain,api.openai.com,low,c,,s,https://s/1,"
+                     "2026-12-10,,a\n"
+                     "domain,nike.com,low,c,,s,https://s/2,"
+                     "2026-12-10,,a\n"
+                     "ipv4,203.0.113.99\n")           # 短行 → short-row
+        with caplog.at_level(logging.DEBUG,
+                             logger="ipdb._sources.threatdefence"):
+            list(src.harvest_keys())
+        debug = [r.getMessage() for r in caplog.records
+                 if "full breakdown" in r.getMessage()]
+        assert debug and "short-row=1" in debug[-1] \
+            and "shared-service:api.openai.com=1" in debug[-1] \
+            and "popular-host:nike.com=1" in debug[-1]
