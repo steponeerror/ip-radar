@@ -4,7 +4,7 @@
 
 ![IP Radar — self-hosted IP intelligence](assets/social-preview.png)
 
-**Pull 92 public sources into your own box — a full IP profile, not just a threat verdict.** Every lookup comes back with a plain-words verdict — evidence, confidence, geo · city · ASN, cloud/hosting, proxy · VPN · Tor, service identity, all at once. One command, self-hosted.
+**Pull 93 public sources into your own box — a full IP profile, not just a threat verdict.** Every lookup comes back with a plain-words verdict — evidence, confidence, geo · city · ASN, cloud/hosting, proxy · VPN · Tor, service identity, all at once. One command, self-hosted.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 ![Docker](https://img.shields.io/badge/Docker-one%20container-2496ED?logo=docker&logoColor=white)
@@ -120,10 +120,10 @@ For any instance exposed to the public internet, an opt-in guard middleware hide
 
 ## How the intelligence is kept running
 
-The data doesn't sit still after install. The project ships an automated loop that keeps its 92 sources alive — and slowly grows the list:
+The data doesn't sit still after install. The project ships an automated loop that keeps its 93 sources alive — and slowly grows the list:
 
 - **Sources refresh on their own schedule** — daily feeds 2×/day, weekly 1×/week, each at a fixed offset so nothing fights for resources.
-- **A health round checks every source** (every 8 hours on the demo site) — it probes each source; sources that keep failing land in the admin console's "pending" list with two choices for you (disable / keep watching), and lookups that disagree with known answers automatically open a ticket (a GitHub issue), plus an alert push if a notification URL is configured. What each round did and spent is reported on the admin console's "Ops" page.
+- **A health round checks every source** (every 8 hours on the demo site) — it probes each source; sources with a problem found by the check land in the admin console's "pending" list with two choices for you (disable / keep watching), and lookups that disagree with known answers automatically open a ticket (a GitHub issue), plus an alert push if a notification URL is configured. What each round did and spent is reported on the admin console's "Ops" page.
 - **A discovery round hunts for new sources daily** — candidates first, then hands-on measurement; those that pass get a ticket opened automatically (labeled `needs-triage`). Adding them is your call.
 - **Spending is capped** — model calls are budgeted per round and per month: the monthly cap defaults to ¥30, and the discovery round has its own separate ¥20 cap. Hit the cap and it stops; nothing burns money quietly.
 - **Add a source yourself** — the three-step "add → evaluate → tune" path ([manual chapter 6](doc/MANUAL.md#6-source-lifecycle-add--evaluate--tune)), or the three bundled AI skills (`.pi/skills/`) that let an agent wire a source in for you in one sentence.
@@ -144,7 +144,7 @@ The complete list, with acknowledgements, is in the manual's [appendix](doc/MANU
 
 In one line: public sources download automatically → per-source parsers classify and load them into LMDB → queries fuse many sources with weights → FastAPI + React UI.
 
-![Data pipeline in three rows — ingest: 92 public sources → download on schedule → per-source parsers; filter & store: load-time filter → LMDB store → lineage dedup; fuse & answer: time decay → log-odds fusion → verdict with confidence, served by FastAPI and the React UI](assets/diagrams/pipeline.svg)
+![Data pipeline in three rows — ingest: 93 public sources → download on schedule → per-source parsers; filter & store: load-time filter → LMDB store → lineage dedup; fuse & answer: time decay → log-odds fusion → verdict with confidence, served by FastAPI and the React UI](assets/diagrams/pipeline.svg)
 
 Stored, fused, and queried on your own machine. The only outbound traffic is the optional self-hosted resolver's daily DNS round — see **Privacy and outbound traffic** above.
 
