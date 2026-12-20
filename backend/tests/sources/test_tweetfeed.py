@@ -16,7 +16,7 @@ SAMPLE = (
     "2025-07-31 00:10:31,catnap707,ip,172.67.166.60,#phishing,https://x.com/2\n"
     "2025-07-31 01:00:00,res1,ip,1.2.3.4,#C2 #CobaltStrike,https://x.com/3\n"
     "2025-07-31 02:00:00,res2,ip,5.6.7.8,,https://x.com/4\n"                  # empty tag
-    "2025-07-31 03:00:00,res3,ip,9.10.11.12,#ransomware,https://x.com/5\n"    # unmappable
+    "2025-07-31 03:00:00,res3,ip,9.10.11.12,#kimsuky,https://x.com/5\n"       # actor tag, #1565 维持不映射
 )
 
 
@@ -43,7 +43,7 @@ def test_tweetfeed_filters_nonip_and_classifies_per_row(tmp_path: Path):
 
     unmap = s.query("9.10.11.12")[0]
     assert unmap["classification_type"] == "other"          # unmappable → other
-    assert unmap["tags"] == ["#ransomware"]   # raw still preserved
+    assert unmap["tags"] == ["#kimsuky"]      # raw still preserved
     assert "native_type" not in unmap.get("extra", {})
 
 
@@ -139,10 +139,11 @@ def test_tweetfeed_unknown_hashtags_aggregate_into_one_summary(tmp_path, caplog)
     distinct + Top-N 同 tag 合并计数);首现逐 tag DEBUG 留痕;分类结果
     不变。"""
     rows = (
-        "2025-07-31 00:00:00,a,ip,1.2.3.4,#valleyrat,https://x.com/1\n"
-        "2025-07-31 00:01:00,b,ip,5.6.7.8,#valleyrat #winos,https://x.com/2\n"
+        # #1565 后 #valleyrat 已映射 → 改用 #kimsuky(行为体类,维持不映射)
+        "2025-07-31 00:00:00,a,ip,1.2.3.4,#kimsuky,https://x.com/1\n"
+        "2025-07-31 00:01:00,b,ip,5.6.7.8,#kimsuky #winos,https://x.com/2\n"
         "2025-07-31 00:02:00,c,ip,9.10.11.12,#phishing,https://x.com/3\n"
-        "2025-07-31 00:03:00,d,ip,203.0.113.9,#c2 #valleyrat,https://x.com/4\n"
+        "2025-07-31 00:03:00,d,ip,203.0.113.9,#c2 #kimsuky,https://x.com/4\n"
     )
     (tmp_path / "tweetfeed.csv").write_text(rows)
     s = TweetFeedSource(data_dir=tmp_path)
@@ -157,11 +158,11 @@ def test_tweetfeed_unknown_hashtags_aggregate_into_one_summary(tmp_path, caplog)
              and r.name == "ipdb._sources.tweetfeed"]
     assert len(warns) == 1
     msg = warns[0].getMessage()
-    # 总命中 = valleyrat 2 + winos 1 = 3(#c2 行的 valleyrat 在首个可映射
+    # 总命中 = kimsuky 2 + winos 1 = 3(#c2 行的 kimsuky 在首个可映射
     # tag 之后不被扫描,不计入);distinct = 2;同 tag 跨行合并计数。
     assert "3 unmapped-hashtag hit(s)" in msg
     assert "2 distinct tag(s)" in msg
-    assert "#valleyrat=2" in msg
+    assert "#kimsuky=2" in msg
     assert "#winos=1" in msg
     # 首现 DEBUG 留痕:每 distinct tag 恰一条(哲学 1,信息不灭失)
     dbg = [r for r in caplog.records
@@ -227,3 +228,50 @@ def test_harvest_key_types_within_declaration(tmp_path: Path):
     seen.discard(None)
     assert seen == {"domain", "url", "hash"}
     assert seen <= set(TweetFeedSource.key_types)
+
+
+def test_tweetfeed_1565_mapping_round_families_and_actors(tmp_path):
+    """#1565 归类轮(所有者 2026-12-20 21:45 裁「按事实包推荐」;
+    facts-1565 §3a/§3b):行为/家族类 hashtag 按表收进映射——窃密/RAT/
+    勒索族 → c2-server(#1307 先例),AITM/ClickFix/假验证页 → phishing,
+    漏洞利用/Webshell → exploit,#opendir → misconfiguration,
+    #trojan → malware,#magecart → infected-system(推荐落点,语义推测
+    较强,PR 正文待人裁复核)。攻击者归属类(#kimsuky/#dprk/#apt)与
+    scam 族(#scam/#cryptoscam/#malvertising)、平台类 #android 维持
+    不映射(词表对照锚 = RSIT/IntelMQ 子集,无 actor 域;scam≠phishing
+    口径不放宽;同数据重跑比对见 work-log-1565)。"""
+    from collections import Counter
+
+    groups = {
+        "#infostealer #lumma #vidar #lummastealer #redline #lokibot "
+        "#agenttesla #raccoon #salatstealer": "c2-server",
+        "#njrat #dcrat #xworm #netsupport #netsupportrat #nanocore "
+        "#remcosrat #valleyrat #hookbot #adaptixc2": "c2-server",
+        "#ransomware #akira #incransom": "c2-server",
+        "#aitm #evilginx #tycoon2fa #clickfix #fakecaptcha #clearfake":
+            "phishing",
+        "#log4j #log4shell #wsgidav #php2shell": "exploit",
+        "#opendir": "misconfiguration",
+        "#trojan": "malware",
+        "#magecart": "infected-system",
+    }
+    for raw, expected in groups.items():
+        assert _classify_tag(raw, Counter()) == expected, raw
+
+    stay_other = ("#kimsuky", "#dprk", "#apt", "#lazarus", "#bluenoroff",
+                  "#mustangpanda", "#gamaredon",          # 行为体归属类
+                  "#scam", "#cryptoscam", "#malvertising", "#booking",
+                  "#android")                              # 宽口径/平台类
+    for tag in stay_other:
+        assert _classify_tag(tag, Counter()) == "other", tag
+
+    # 源级走通一条(行分类 = _classify_tag 同路)
+    (tmp_path / "tweetfeed.csv").write_text(
+        "2025-07-31 00:00:00,a,ip,1.2.3.4,#kimsuky #njrat,https://x.com/1\n"
+        "2025-07-31 00:00:01,b,ip,5.6.7.8,#clickfix,https://x.com/2\n"
+    )
+    s = TweetFeedSource(data_dir=tmp_path)
+    assert s.rebuild() == 2
+    # 首个可映射 hashtag 胜:行 1 的 #kimsuky 未映射,落到 #njrat
+    assert s.query("1.2.3.4")[0]["classification_type"] == "c2-server"
+    assert s.query("5.6.7.8")[0]["classification_type"] == "phishing"
