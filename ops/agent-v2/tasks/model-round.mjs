@@ -62,7 +62,8 @@ const usageSince = (view, n0) => {
 
 // transcript 工件留痕(MF3;旧引擎 faux.mjs(#559 退役) runFauxStep/runRealStep 的 transcript 写盘副作用面,
 // 行型以旧源为准字节级一致:faux.mjs:87-94(faux 面)/faux.mjs:135-139(真面)——
-//   input 行:{type:"input",stage,model(仅真面:provider/modelId),system_sha,user_sha,meta}
+//   input 行:{type:"input",stage,model(恒在场,#1656:真面=provider/modelId;faux 面/真面
+//            agent 缺 = model:null + model_reason 留痕),system_sha,user_sha,meta}
 //   registry_seed 行:faux 面=fixture seeds(call_id=sd.id);真面=微探针宿主登记行(call_id=sd.call_id)
 //   message 行:逐 assistant 消息 {type:"message",role,content,stopReason}
 // 留痕先于失败面判定与 io.consume(旧同序:faux.mjs「留痕先于失败面判定」)。DEEP 的
@@ -74,15 +75,20 @@ async function writeTranscript(def, input, item, modelInput, view, ctx, runtime,
   const seeds = face === "faux"
     ? fauxFixtureSeeds(loadFauxFixture(def, input.fixturesDir, item)) // 缺 fixture=infra(旧 loadFixture 同判例)
     : (boundProbeHost(runtime.conversationId)?.seeds ?? []); // 真面=宿主登记行(seeds 必从宿主内存取,t1-notes 结论)
-  let modelField = null;
-  if (face !== "faux") {
+  // #1656:input 行 model 字段统一「恒在场」形态(discover-round 同形):真面=会话 agent 面
+  // 「provider/modelId」;faux 面 / 真面 agent 缺 = model:null + model_reason 留痕,不再整键省略
+  // (旧三形:健康轮键省略 / 发现轮 null+model_reason / 旧轮键缺——缺与真无不可分;统一后
+  // 旧转录不回填,证据不灭失;无生产代码读该字段,门只读 meta 面)。
+  let modelField;
+  if (face === "faux") modelField = { model: null, model_reason: "faux_face" };
+  else {
     const am = (await runtime.agent(context))?.model ?? null; // 本会话 agent 面(configure 时模型真源)
-    if (am) modelField = `${am.provider}/${am.modelId}`;
+    modelField = am ? { model: `${am.provider}/${am.modelId}` } : { model: null, model_reason: "agent_model_absent" };
   }
   const tf = transcriptFile(def, item);
   if (!tf) throw Object.assign(new Error(`transcript 名未装配:${def.name}`), { code: "infra" });
   const lines = [
-    JSON.stringify({ type: "input", stage: input.stage, ...(modelField ? { model: modelField } : {}),
+    JSON.stringify({ type: "input", stage: input.stage, ...modelField,
       system_sha: sha16(modelInput.systemPrompt), user_sha: sha16(modelInput.userMsg), meta: modelInput.meta ?? null }),
     ...seeds.map((sd) => JSON.stringify({ type: "registry_seed", call_id: sd.call_id, tool: sd.tool, sc: sd.sc })),
     ...view.entries.filter((e) => e.kind === "pi.assistant").flatMap((e) => e.model ?? [])

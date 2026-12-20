@@ -41,6 +41,16 @@ const synthReport = (nLines) => {
   return `## 注入判例\n- ${PREC}\n\n## 异常清单\n- ciarm:cinsscore 冻结 220 天,深验 confirmed(GET 复测 age_days=220)· severity=high · 建议 human_ruling(复核)\n- binarydefense:banlist 冻结 210 天,深验 refuted(换 UA 复测 age_days=5,探测假象)· severity=low · 建议 digest_ignore(低危消化)\n\n抑制 1 条(规则 R1×1——明细见工件 02-verify-suppressed.json)。\n\n## 摘要\n${lines.join("\n")}`;
 };
 const synthTurn = (text) => ({ turns: [{ role: "assistant", content: [{ type: "text", text }], stopReason: "stop" }] });
+// #1657 测 3 专用稿:两行计数排在摘要第 10 行之外(11 行填充后)——降级裁剪裁掉计数行,
+// 裁后复核显式败(整轮失败,不吞);居首时计数行天然保留(测 2 同款位置是居首)。
+const synthReportLateCounts = () => {
+  const filler = Array.from({ length: 11 }, (_, i) => `- 整体面貌补充第 ${i + 1} 行。`);
+  const counts = [
+    "- 计数: created=2 reopened=0 deduped=0 suppressed=1",
+    "- 深验: confirmed=1 refuted=1 unresolved=0",
+  ];
+  return `## 注入判例\n- ${PREC}\n\n## 异常清单\n- ciarm:cinsscore 冻结 220 天,深验 confirmed(GET 复测 age_days=220)· severity=high · 建议 human_ruling(复核)\n- binarydefense:banlist 冻结 210 天,深验 refuted(换 UA 复测 age_days=5,探测假象)· severity=low · 建议 digest_ignore(低危消化)\n\n抑制 1 条(规则 R1×1——明细见工件 02-verify-suppressed.json)。\n\n## 摘要\n${[...filler, ...counts].join("\n")}`;
+};
 
 // 同 health-e2e seedWorld(本票只需要 TRIAGE→SYNTH 链路能跑绿的前置面)。
 function seedWorld({ roundId } = {}) {
@@ -201,6 +211,47 @@ test("#1563 测 2:两稿都 11 行→降级裁到 10 行,轮不失败,工件/报
       assert.ok(!headline.includes("失败"), `降级轮标题不应判失败档:${headline}`);
       assert.ok(!headline.includes("总结报告步"), `标题不应再列已过的门名:${headline}`);
       assert.equal(jsonOf(path.join(w.roundDir, "09-budget.json")).readings.model_calls, 5, "重试 attempt 同计:TRIAGE 1+DEEP×2+SYNTH 2");
+    } finally { await harness.close(context); }
+  } finally {
+    await storage.close(context);
+    w.restore();
+    fs.rmSync(w.tmp, { recursive: true, force: true });
+  }
+});
+
+// #1657 测 3:计数行不在前 10 行(排 11 行填充之后)→ 降级裁剪裁掉计数行,裁后复核显式败,
+// 整轮失败不吞(#1573 评审 P1-2 的变异证红面;提示词 #1657 起明写「计数行居首」堵这条路径)。
+test("#1657 测 3:计数行在第 10 行外→裁后复核显式败,轮 failed", async () => {
+  const roundId = "2026-12-20-0903-health";
+  const w = seedWorld({ roundId });
+  const fxDir = path.join(w.tmp, "fixtures");
+  fs.cpSync(FIXTURES, fxDir, { recursive: true });
+  fs.writeFileSync(path.join(fxDir, "synth.json"), JSON.stringify({ turns: [
+    { role: "assistant", content: [{ type: "text", text: synthReportLateCounts() }], stopReason: "stop" },
+    { role: "assistant", content: [{ type: "text", text: synthReportLateCounts() }], stopReason: "stop" },
+  ] }));
+  const storage = await openNodeSqliteStorage(path.join(w.tmp, "t.sqlite"));
+  const context = BACKGROUND_CONTEXT;
+  try {
+    const harness = await Harness.open(storage, { models: createModels(), registry: buildRegistry() }, context);
+    try {
+      harness.resume();
+      const root = await harness.root(context);
+      const taskId = await root.commit((tx) => tx.createTask(OPS_HEALTH_ROUND, {
+        roundId, fromPhase: "TRIAGE", modelFace: "faux", fixturesDir: fxDir,
+      }, { ownership: { kind: "conversation" } }), context);
+      const settled = await harness.waitForTask(taskId, context);
+      const outcome = settled.state.outcome;
+      assert.equal(outcome.status, "failed", `计数行被裁=裁后复核显式败,轮应 failed:${JSON.stringify(outcome)}`);
+      assert.ok(String(outcome.error?.message ?? "").includes("裁后复核"), `失败面应带裁后复核前缀:${outcome.error?.message}`);
+      // 门留痕:G_SYNTH 最后一条=裁后复核且不过(缺计数行,不是超行)
+      const gsynth = jsonOf(path.join(w.roundDir, "gates.json")).records.filter((r) => r.name === "G_SYNTH");
+      const lastRec = gsynth[gsynth.length - 1];
+      assert.equal(lastRec.pass, false, `裁后复核应不过:${JSON.stringify(gsynth.map((r) => r.reason))}`);
+      assert.ok(String(lastRec.reason).startsWith("裁后复核:"), `最后一条应是裁后复核:${lastRec.reason}`);
+      assert.match(String(lastRec.reason), /缺计数/, `败因应是缺计数行(被裁):${lastRec.reason}`);
+      // 裁剪标记件仍落盘(降级发生),只是复核拦下
+      assert.equal(jsonOf(path.join(w.roundDir, SYNTH_TRIM)).trimmed, true, "降级裁剪应发生(标记件在)");
     } finally { await harness.close(context); }
   } finally {
     await storage.close(context);

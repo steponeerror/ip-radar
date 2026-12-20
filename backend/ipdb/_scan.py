@@ -301,7 +301,9 @@ class UnitScanner:
     ——#515/#632);只有威胁类源的记录产生单元。sources=None →
     enabled_sources() 减私源名单;
     测试传显式实例列表。地理类的源传进来也跳过,记进 stats
-    ["skipped_geo_sources"]。
+    ["skipped_geo_sources"]。asof=None 缺省在打开时把墙钟钉一次、整个
+    扫描期共用(#1519),钉的值记进 stats["asof"];显式传 asof 则按
+    传入值。
     """
 
     def __init__(self, *, sources=None, asof=None, spill_dir=None):
@@ -315,12 +317,20 @@ class UnitScanner:
         self._skipped_geo = [s.name for s in sources
                              if getattr(s, "category", None)
                              in _GEO_CATEGORIES]
-        self._asof = asof
+        # #1519:asof=None 缺省不再透传 None(那样每个单元的衰减会在
+        # _age_days 里各自取墙钟,同一次扫描内钟在走、跨进程两跑钟差几
+        # 分钟就把恰好压在 round(p*100) 边界上的 conf 推过 68↔67);
+        # 打开扫描器时把墙钟钉一次,整个扫描期共用同一钟锚,并记进
+        # stats["asof"](证据可回算:拿这个值调 lookup/重放能重算同一
+        # 份 conf)。fuse 契约「扫描侧钉同一时刻与查询接口比对」
+        # (_registry.fuse docstring)由缺省面补齐;显式传 asof 面不变。
+        self._asof = time.time() if asof is None else asof
         self._read = list(self._sources)     # 读集(非地理类),传入顺序
         self._threat = {s.name for s in self._read if _is_threat_source(s)}
         self._fam: dict[tuple[str, int], _FamilyState] = {}
         self.epochs: dict[str, tuple[int | None, int | None]] = {}
         self.stats: dict = {
+            "asof": self._asof,     # 钟锚(#1519):显式传入或打开时钉的墙钟
             "records": {},          # 各源单地址记录数
             "cidr_records": {},     # 各源网段记录数
             "skipped_anomalies": 0, # 不恰为一个 CIDR 的网段范围
@@ -747,5 +757,6 @@ class UnitScanner:
 
 def open_unit_scanner(*, sources=None, asof=None,
                       spill_dir=None) -> UnitScanner:
-    """打开按键序扫描器(#444,规格 §4.2)。参数见 UnitScanner.__init__。"""
+    """打开按键序扫描器(#444,规格 §4.2)。参数见 UnitScanner.__init__
+    (asof=None 缺省自钉墙钟一次,#1519)。"""
     return UnitScanner(sources=sources, asof=asof, spill_dir=spill_dir)
