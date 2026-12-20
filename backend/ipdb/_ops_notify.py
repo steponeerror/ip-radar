@@ -204,6 +204,14 @@ def item_created(res: dict, fm: dict, *, deliver=None) -> list[dict]:
     try:
         key = "|".join((fm["dedup_key"]["source"], fm["dedup_key"]["probe_class"],
                         fm["dedup_key"]["error_signature"]))
+        # #1606(design-1580 §8 同族风险实测):snoozed 观察期内(wake_at
+        # 未到,_item_of_key 呈现 snoozed)同键事件不推、不建状态行——人
+        # snooze 时 close_ops_state 已删状态行,不拦则即时类首见即推、要裁
+        # 类第二见重发。观察期结束 list_items 惰性唤醒成 active,恢复正常
+        # 口径(与运营轮 ITEMIZE 腿 design §观察期保护同口径)。
+        item = _item_of_key(key)
+        if item is not None and item["status"] == "snoozed":
+            return []
         if res.get("created"):
             outcome = "reopened" if res.get("supersedes") else "created"
         else:

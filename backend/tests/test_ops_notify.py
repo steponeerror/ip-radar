@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from ipdb import _alerts, _ops_notify, _ops_store
+from ipdb import _alerts, _ops_items, _ops_notify, _ops_store
 
 KEY403 = "spamhaus_drop|download|http_403"
 KEYGEN = "uribl|probe|timeout"   # 要裁类(非缺 key 族)
@@ -150,6 +150,55 @@ def test_item_created_supersedes_is_reopened(ops_env, delivered):
         {"dedup_key": {"source": "uribl", "probe_class": "probe",
                        "error_signature": "timeout"}}, deliver=delivered)
     assert len(delivered) == 1
+
+
+# ── #1606:snoozed 观察期内同键事件不重推 ──
+
+def _make_snoozed_item(source: str, probe_class: str, error_signature: str,
+                       wake_at: str = "2099-01-01T00:00:00Z") -> str:
+    res = _ops_items.create_item(
+        source=source, probe_class=probe_class, error_signature=error_signature,
+        action="retry_download", args={"source": source},
+        evidence={"feeds": ["a"]}, impact="i", rollback="r",
+        severity="medium", cause_group="download_failure", summary="s")
+    _ops_items.snooze_item(res["item"], wake_at)
+    return res["item"]
+
+
+def test_item_created_snoozed_item_never_repushes(ops_env, delivered):
+    """#1606(读数 2026-12-20:修复前重发):人点「继续观察」后,同键
+    事件在观察期内无论来几次都不推(wake_at 未到,list_items 呈现
+    snoozed);观察期结束(惰性唤醒成 active)恢复正常口径。"""
+    _make_snoozed_item("uribl", "probe", "timeout")
+    dk = {"dedup_key": {"source": "uribl", "probe_class": "probe",
+                        "error_signature": "timeout"}}
+    _ops_notify.item_created({"created": False}, dk, deliver=delivered)
+    _ops_notify.item_created({"created": False}, dk, deliver=delivered)
+    assert delivered == []   # 观察期内:不重发
+
+
+def test_item_created_snoozed_key_family_no_push_first(ops_env, delivered):
+    """#1606:缺 key 族即时类(push_first)在观察期内同样不推——否则
+    snooze 关状态行后下一次 401/403 事件立即重发。"""
+    _make_snoozed_item("spamhaus_drop", "download", "http_403")
+    _ops_notify.item_created(
+        {"created": False},
+        {"dedup_key": {"source": "spamhaus_drop", "probe_class": "download",
+                       "error_signature": "http_403"}}, deliver=delivered)
+    assert delivered == []
+
+
+def test_item_created_snooze_wake_resumes_normal_flow(ops_env, delivered):
+    """#1606:观察期结束(wake_at 已过,list_items 惰性呈现 active)后,
+    同键事件恢复正常口径:首见不推、第二见推。"""
+    _make_snoozed_item("uribl", "probe", "timeout",
+                       wake_at="2020-01-01T00:00:00Z")
+    dk = {"dedup_key": {"source": "uribl", "probe_class": "probe",
+                        "error_signature": "timeout"}}
+    _ops_notify.item_created({"created": False}, dk, deliver=delivered)
+    assert delivered == []   # 唤醒后首见不推
+    _ops_notify.item_created({"created": False}, dk, deliver=delivered)
+    assert len(delivered) == 1   # 第二见推(正常口径)
 
 
 # ── source_recovered(done 终态定点恢复)──
