@@ -332,8 +332,9 @@ function healthToLookAt(dir) {
   const exits = j(path.join(dir, "08-anchor-sweep-exits.json"));
   for (const f of anchor?.failures ?? []) {
     // #961 评审 P2-7d:出口状态读出口件(不推断);缺席工件不写(宁少算)。
-    // #1522 回修 P3-2:skip 命中时 triggered=true 但没外发,人读面补一句防误读。
-    const exitTxt = exits == null ? "" : exits.dedupe?.status === "hit" ? ";出口已触发但已有同标题票,未重复外发" : `;出口${exits.triggered ? "已触发" : "未触发"}`;
+    // #1522 回修 P3-2 + #1547 CI 实红:skip 覆写只在 triggered=true(查重命中)时生效,
+    // 全绿轮 triggered=false 照写未触发,不冒充「已有同标题票」(review-1543-r2 P1)。
+    const exitTxt = exits == null ? "" : exits.triggered && exits.gh_issue?.status === "skip" ? ";出口已触发但已有同标题票,未重复外发" : `;出口${exits.triggered ? "已触发" : "未触发"}`;
     lines.push(`- 锚巡检不一致:${f.ip ?? "?"}(期望 ${f.expect ?? "?"}:${f.reason ?? "?"})${exitTxt} — 08-anchor-sweep.json`);
   }
   const man = j(path.join(dir, "06-itemize-manifest.json"));
@@ -389,8 +390,10 @@ function healthWhatChecked(dir) {
   const exits = j(path.join(dir, "08-anchor-sweep-exits.json"));
   if (a && typeof a.n_total === "number") {
     // #961 评审 P2-7d:出口状态读出口件(triggered 字段),不推断;缺席不写该分句。
-    // #1522 回修 P3-2:skip 命中时 triggered=true 但没外发,人读面补一句防误读。
-    const exitTxt = exits == null ? "" : exits.dedupe?.status === "hit" ? ",出口已触发但已有同标题票,未重复外发" : exits.triggered ? ",出口已触发" : ",没有触发出口";
+    // #1522 回修 P3-2:skip 命中时(triggered=true 但没外发)人读面补一句防误读;
+    // skip 覆写只在 triggered=true 时生效——全绿轮(triggered=false,gh_issue skip=
+    // findings=0)不是查重命中,不得写「已有同标题票」(review-1543-r2 P1,#1547 CI 实红)。
+    const exitTxt = exits == null ? "" : exits.triggered ? (exits.gh_issue?.status === "skip" ? ",出口已触发但已有同标题票,未重复外发" : ",出口已触发") : ",没有触发出口";
     lines.push(a.n_fail > 0
       ? `- 锚巡检(${a.n_total} 个答案已知的地段):${a.n_fail} 个不一致,见「要你看的事」${exitTxt}。 — 08-anchor-sweep.json`
       : `- 锚巡检(${a.n_total} 个答案已知的地段):全部正常${exitTxt}。 — 08-anchor-sweep.json`);
