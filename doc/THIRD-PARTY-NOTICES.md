@@ -1,8 +1,8 @@
 # THIRD-PARTY-NOTICES
 
 本文件由 `scripts/generate_third_party_notices.py` 生成(**勿手改**;改动锁文件 /
-requirements 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
-重新生成的结果逐字节比对)。三面合计 477 + 306 + 71 个第三方包,
+constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
+重新生成的结果比对)。三面合计 477 + 306 + 71 个第三方包,
 经盘点(#744 探索 46,2026-12-20)全部为宽松许可,无 GPL/AGPL/LGPL/SSPL/商用限制条款;
 义务以保留声明与 NOTICE 为主。backend 面只列 constraints.txt 钉版(未钉的传递依赖
 不进清单,是已知欠账;venv 残留工具包待 #1623 裁决,不在钉版集天然排除)。本项目
@@ -808,7 +808,7 @@ requirements 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` �
 
 ## backend(Python 依赖)
 
-来源:安装环境的 `importlib.metadata`,取 backend/constraints.txt 精确钉版(跨环境确定;未钉传递依赖不列)
+来源:backend/constraints.txt 精确钉版 × 环境许可元数据(跨环境确定;未钉传递依赖不列)
 
 | 包 | 版本 | 许可 |
 |---|---|---|

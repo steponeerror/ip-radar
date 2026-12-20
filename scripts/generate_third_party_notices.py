@@ -4,17 +4,17 @@
 三面软件依赖清单,全部 stdlib,零新依赖:
 - frontend:frontend/package-lock.json 的 license 字段(lockfileVersion 3)
 - ops:ops/package-lock.json 同上
-- backend:backend/constraints.txt 的 71 个精确钉版,逐个从当前环境
-  importlib.metadata 取(缺包即红)。不枚举全环境:本地 venv 与 CI 的非钉版
-  杂包不同(首跑实测本地 102 vs CI 91,逐字节比对必红),钉版集才是跨环境
-  确定的口径;未钉的传递依赖不进清单是已知已知欠账(宁少算,勿多算)。
-  venv 残留工具包(decompyle3/xdis 等,#1623)不在钉版集,天然不入清单。
+- backend:backend/constraints.txt 的精确钉版,许可取当前环境 importlib.metadata
+  (License-Expression > License > License classifier)。
 
-确定性:输出不含时间戳,按 (name, version) 排序;同数据重跑逐字节一致
-(项目哲学 6「一切声明可证伪」→ scripts/check_third_party_notices.py 闸)。
-
-确定性的口径来自 constraints 钉版集;venv 里不在钉版的残留工具包
-(decompyle3/xdis/spark-parser/pytricia,#1623 待裁)天然不入清单。
+确定性口径(两轮 CI 实跑换来的):
+1. backend 只列 constraints 钉版,不枚举全环境——首跑全环境枚举本地 venv 102 个
+   发行版 vs CI 91 个,杂包集不同逐字节必红;钉版集跨环境确定,未钉传递依赖不进
+   清单是已知欠账(宁少算,勿多算);venv 残留工具包(decompyle3/xdis/spark-parser/
+   pytricia,#1623 待裁)不在钉版集天然排除。
+2. 生成(写文件)要求钉版全在当前环境(本地 venv 齐 71 个),输出与环境无关;
+   校验(--check / check_third_party_notices.py)放宽:环境缺某钉版(如 CI 没有
+   cabby)时该行只核名与版本,许可串以入库件为准,其余照常逐字节比对。
 
 用法:
   python scripts/generate_third_party_notices.py            # 写 doc/THIRD-PARTY-NOTICES.md
@@ -32,43 +32,10 @@ from typing import Iterable
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = REPO_ROOT / "doc" / "THIRD-PARTY-NOTICES.md"
 
-# backend 面只取 constraints.txt 的精确钉版(见模块 docstring:全环境枚举
-# 本地/CI 杂包集不同,首跑实测 102 vs 91,逐字节必红;#1623 残留包不在钉版集,
-# 天然排除)。
-def _backend_constraints() -> list[str]:
-    pins: list[str] = []
-    for line in (REPO_ROOT / "backend" / "constraints.txt").read_text(encoding="utf-8").splitlines():
-        line = line.split("#", 1)[0].strip()
-        if not line or line.startswith(("-", ".")):
-            continue
-        if "==" not in line:
-            sys.exit(f"backend/constraints.txt 含非精确钉版行,拒绝生成:{line}")
-        pins.append(line)
-    return pins
-
-
-def _backend_packages() -> list[tuple[str, str, str]]:
-    by_name = {d.metadata["Name"].lower(): (d.metadata["Name"], d) for d in importlib_metadata.distributions()}
-    rows: list[tuple[str, str, str]] = []
-    unknown: list[str] = []
-    for pin in _backend_constraints():
-        name, pinned = pin.split("==", 1)
-        hit = by_name.get(name.lower())
-        if hit is None:
-            sys.exit(f"constraints 钉版 {pin} 不在当前环境,拒绝生成(请用装齐 backend 依赖的解释器跑)")
-        dist = hit[1]
-        if dist.version != pinned:
-            sys.exit(f"constraints 钉版 {pin} 与环境实际版本 {dist.version} 不一致,拒绝生成")
-        license_ = _python_license(dist)
-        if license_ == "UNKNOWN":
-            unknown.append(f"{name}=={dist.version}")
-        rows.append((name, dist.version, license_))
-    if unknown:
-        sys.exit(
-            "backend 钉版依赖有未声明许可的发行版,拒绝生成(无证据即无话):\n  "
-            + "\n  ".join(sorted(unknown))
-        )
-    return sorted(rows, key=lambda r: (r[0].lower(), r[1]))
+HEADER_HEAD = "# THIRD-PARTY-NOTICES"
+SECTION_FRONTEND = "## frontend(npm 依赖)"
+SECTION_OPS = "## ops(npm 依赖)"
+SECTION_BACKEND = "## backend(Python 依赖)"
 
 
 def _lock_packages(lock_path: Path) -> list[tuple[str, str, str]]:
@@ -114,7 +81,58 @@ def _python_license(dist: importlib_metadata.Distribution) -> str:
     return "UNKNOWN"
 
 
-def _face_table(title: str, source_note: str, rows: Iterable[tuple[str, str, str]]) -> str:
+def _backend_constraints() -> list[tuple[str, str]]:
+    """constraints.txt 的精确钉版 (name, version);非精确钉版行直接拒。"""
+    pins: list[tuple[str, str]] = []
+    for line in (REPO_ROOT / "backend" / "constraints.txt").read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line or line.startswith(("-", ".")):
+            continue
+        if "==" not in line:
+            sys.exit(f"backend/constraints.txt 含非精确钉版行,拒绝生成:{line}")
+        name, version = line.split("==", 1)
+        pins.append((name, version))
+    return pins
+
+
+def _backend_packages(require_full_env: bool) -> list[tuple[str, str, str]]:
+    """backend 面行:constraints 钉版 × 当前环境许可元数据。
+
+    require_full_env=True(生成写文件):钉版必须全在环境,否则拒绝——
+    保证输出字节只由 constraints 与钉版元数据决定。
+    require_full_env=False(闸校验):环境缺的钉版许可串置 None,由闸按
+    「名+版本必核、许可以入库件为准」处理。
+    """
+    by_name = {
+        d.metadata["Name"].lower(): d for d in importlib_metadata.distributions()
+    }
+    rows: list[tuple[str, str, str | None]] = []
+    unknown: list[str] = []
+    for name, pinned in _backend_constraints():
+        dist = by_name.get(name.lower())
+        if dist is None:
+            if require_full_env:
+                sys.exit(
+                    f"constraints 钉版 {name}=={pinned} 不在当前环境,拒绝生成"
+                    "(生成请用装齐 backend 依赖的解释器跑;CI 校验走 --check,缺钉版按放宽口径)"
+                )
+            rows.append((name, pinned, None))
+            continue
+        if dist.version != pinned:
+            sys.exit(f"constraints 钉版 {name}=={pinned} 与环境实际版本 {dist.version} 不一致,拒绝生成")
+        license_ = _python_license(dist)
+        if license_ == "UNKNOWN":
+            unknown.append(f"{name}=={dist.version}")
+        rows.append((name, dist.version, license_))
+    if unknown:
+        sys.exit(
+            "backend 钉版依赖有未声明许可的发行版,拒绝生成(无证据即无话):\n  "
+            + "\n  ".join(sorted(unknown))
+        )
+    return sorted(rows, key=lambda r: (r[0].lower(), r[1]))  # type: ignore[arg-type,return-value]
+
+
+def _face_table(title: str, source_note: str, rows: Iterable[tuple[str, str, str | None]]) -> str:
     lines = [
         f"## {title}",
         "",
@@ -124,70 +142,149 @@ def _face_table(title: str, source_note: str, rows: Iterable[tuple[str, str, str
         "|---|---|---|",
     ]
     for name, version, license_ in rows:
-        license_md = license_.replace("|", "\\|")
+        license_md = (license_ or "(本环境未装,许可以生成环境为准)").replace("|", "\\|")
         lines.append(f"| {name} | {version} | {license_md} |")
     lines.append("")
     return "\n".join(lines)
 
 
-def build_notices() -> str:
-    fe = _lock_packages(REPO_ROOT / "frontend" / "package-lock.json")
-    ops = _lock_packages(REPO_ROOT / "ops" / "package-lock.json")
-    be = _backend_packages()
-    header = f"""# THIRD-PARTY-NOTICES
+def _counts(fe: int, ops: int, be: int) -> str:
+    return f"""# THIRD-PARTY-NOTICES
 
 本文件由 `scripts/generate_third_party_notices.py` 生成(**勿手改**;改动锁文件 /
-requirements 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
-重新生成的结果逐字节比对)。三面合计 {len(fe)} + {len(ops)} + {len(be)} 个第三方包,
+constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
+重新生成的结果比对)。三面合计 {fe} + {ops} + {be} 个第三方包,
 经盘点(#744 探索 46,2026-12-20)全部为宽松许可,无 GPL/AGPL/LGPL/SSPL/商用限制条款;
 义务以保留声明与 NOTICE 为主。backend 面只列 constraints.txt 钉版(未钉的传递依赖
 不进清单,是已知欠账;venv 残留工具包待 #1623 裁决,不在钉版集天然排除)。本项目
 自身为 AGPL-3.0(见 LICENSE)。
 
 """
-    parts = [header]
-    parts.append(_face_table(
-        "frontend(npm 依赖)",
-        "`frontend/package-lock.json` 的 license 字段",
-        fe))
-    parts.append(_face_table(
-        "ops(npm 依赖)",
-        "`ops/package-lock.json` 的 license 字段",
-        ops))
-    parts.append(_face_table(
-        "backend(Python 依赖)",
-        "安装环境的 `importlib.metadata`,取 backend/constraints.txt 精确钉版(跨环境确定;未钉传递依赖不列)",
-        be))
+
+
+def build_notices(require_full_env: bool = True) -> str:
+    fe = _lock_packages(REPO_ROOT / "frontend" / "package-lock.json")
+    ops = _lock_packages(REPO_ROOT / "ops" / "package-lock.json")
+    be = _backend_packages(require_full_env=require_full_env)
+    parts = [
+        _counts(len(fe), len(ops), len(be)),
+        _face_table(
+            "frontend(npm 依赖)",
+            "`frontend/package-lock.json` 的 license 字段",
+            fe,
+        ),
+        _face_table(
+            "ops(npm 依赖)",
+            "`ops/package-lock.json` 的 license 字段",
+            ops,
+        ),
+        _face_table(
+            "backend(Python 依赖)",
+            "backend/constraints.txt 精确钉版 × 环境许可元数据(跨环境确定;未钉传递依赖不列)",
+            be,
+        ),
+    ]
     return "\n".join(parts)
+
+
+def _split_sections(text: str) -> dict[str, str]:
+    """按四个小节标题切块(键 = 标题行,值含标题行到下一标题前)。"""
+    markers = [HEADER_HEAD, SECTION_FRONTEND, SECTION_OPS, SECTION_BACKEND]
+    sections: dict[str, str] = {}
+    for i, marker in enumerate(markers):
+        start = text.index(marker)
+        end = text.index(markers[i + 1]) if i + 1 < len(markers) else len(text)
+        sections[marker] = text[start:end]
+    return sections
+
+
+def check_committed(committed: str) -> None:
+    """闸核心:分段比对。frontend/ops/头部逐字节;backend 钉版行名+版本必核,
+    许可串仅当环境装了该钉版才重验(CI 可能缺个别钉版,如 cabby)。不一致 exit 1。
+    """
+    try:
+        committed_sections = _split_sections(committed)
+    except ValueError:
+        sys.exit("THIRD-PARTY-NOTICES gate: 入库件小节标题缺失或次序不对,重跑生成脚本再入库")
+
+    expected_header = _counts(
+        len(_lock_packages(REPO_ROOT / "frontend" / "package-lock.json")),
+        len(_lock_packages(REPO_ROOT / "ops" / "package-lock.json")),
+        len(_backend_packages(require_full_env=False)),
+    )
+    if committed_sections[HEADER_HEAD] != expected_header:
+        sys.exit("THIRD-PARTY-NOTICES gate: 头部(含三面合计数)与重新生成不一致,重跑 python scripts/generate_third_party_notices.py 后入库新件")
+
+    for marker, lock_rel in (
+        (SECTION_FRONTEND, "frontend/package-lock.json"),
+        (SECTION_OPS, "ops/package-lock.json"),
+    ):
+        expected = _face_table(
+            marker.removeprefix("## "),
+            f"`{lock_rel}` 的 license 字段",
+            _lock_packages(REPO_ROOT / lock_rel),
+        )
+        if committed_sections[marker] != expected:
+            sys.exit(
+                f"THIRD-PARTY-NOTICES gate: {lock_rel} 面与重新生成不一致,"
+                "重跑 python scripts/generate_third_party_notices.py 后入库新件"
+            )
+
+    expected_rows = _backend_packages(require_full_env=False)
+    got = committed_sections[SECTION_BACKEND].splitlines()
+    table = [ln for ln in got if ln.startswith("| ") and not ln.startswith("| 包") and not ln.startswith("|---")]
+    if len(table) != len(expected_rows):
+        sys.exit(
+            f"THIRD-PARTY-NOTICES gate: backend 面行数 {len(table)} ≠ constraints 钉版数 {len(expected_rows)},"
+            "重跑 python scripts/generate_third_party_notices.py 后入库新件"
+        )
+    # 环境缺的钉版:许可单元以入库件为准,名+版本仍必核;重建整节后逐字节比对,
+    # 连尾部空白/多余行也能拆住。
+    missing_license = dict()
+    for row, (name, pinned, license_) in zip(table, expected_rows):
+        cells = [c.strip() for c in row.strip("|").split("|")]
+        if cells[0] != name or cells[1] != pinned:
+            sys.exit(
+                f"THIRD-PARTY-NOTICES gate: backend 行「{cells[0]}=={cells[1]}」≠ constraints 钉版「{name}=={pinned}」"
+            )
+        if license_ is None:
+            missing_license[name] = cells[2]
+        elif cells[2] != license_.replace("|", "\\|"):
+            sys.exit(
+                f"THIRD-PARTY-NOTICES gate: backend {name}=={pinned} 许可串与当前环境不一致"
+                f"(入库「{cells[2]}」vs 环境「{license_}」),重跑生成脚本后入库新件"
+            )
+    rebuilt_rows = [
+        (n, v, missing_license.get(n, lic)) for n, v, lic in expected_rows
+    ]
+    expected_backend = _face_table(
+        SECTION_BACKEND.removeprefix("## "),
+        "backend/constraints.txt 精确钉版 × 环境许可元数据(跨环境确定;未钉传递依赖不列)",
+        rebuilt_rows,
+    )
+    if committed_sections[SECTION_BACKEND] != expected_backend:
+        sys.exit(
+            "THIRD-PARTY-NOTICES gate: backend 面与重新生成不一致(含钉版行或空白差异),"
+            "重跑 python scripts/generate_third_party_notices.py 后入库新件"
+        )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="只比对不写,不一致 exit 1")
+    parser.add_argument("--check", action="store_true", help="只比对不写,不一致 exit 1(闸用)")
     args = parser.parse_args()
-    content = build_notices()
     if not args.check:
+        content = build_notices(require_full_env=True)
         OUTPUT.write_text(content, encoding="utf-8")
         print(f"written: {OUTPUT.relative_to(REPO_ROOT)}")
         return
     if not OUTPUT.exists():
         sys.exit(f"THIRD-PARTY-NOTICES gate: {OUTPUT.relative_to(REPO_ROOT)} 不存在,先跑生成脚本并入库")
-    committed = OUTPUT.read_text(encoding="utf-8")
-    if committed == content:
-        print("THIRD-PARTY-NOTICES gate: ok(入库件与重新生成逐字节一致)")
+    if build_notices(require_full_env=False) == OUTPUT.read_text(encoding="utf-8"):
+        print("THIRD-PARTY-NOTICES gate: ok(环境齐全,整件逐字节一致)")
         return
-    gen_lines, com_lines = content.splitlines(), committed.splitlines()
-    for i, (g, c) in enumerate(zip(gen_lines, com_lines), 1):
-        if g != c:
-            sys.exit(
-                f"THIRD-PARTY-NOTICES gate: 与重新生成不一致(入库件第 {i} 行)。"
-                f"重跑 python scripts/generate_third_party_notices.py 后入库新件。\n"
-                f"  生成: {g[:120]}\n  入库: {c[:120]}"
-            )
-    sys.exit(
-        "THIRD-PARTY-NOTICES gate: 与重新生成不一致(行数 "
-        f"{len(com_lines)} vs {len(gen_lines)})。重跑 python scripts/generate_third_party_notices.py 后入库新件。"
-    )
+    check_committed(OUTPUT.read_text(encoding="utf-8"))
+    print("THIRD-PARTY-NOTICES gate: ok(分段比对通过;环境缺的钉版行按放宽口径只打名+版本)")
 
 
 if __name__ == "__main__":
