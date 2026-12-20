@@ -55,6 +55,9 @@ logger = logging.getLogger(__name__)
 
 class PhishingDatabaseSource(Source):
     name = "phishing_database"
+    # #1622 数据许可声明(README License section 逐字(2026-12-19 抓,模块头注;纠正 #1011 的 CC BY 4.0 未核说法))
+    data_license = "MIT"
+    attribution = {"name": "Phishing.Database", "url": "https://github.com/mitchellkrogza/Phishing.Database"}
     category = "threat"
     url = ("https://raw.githubusercontent.com/mitchellkrogza/"
            "Phishing.Database/master/phishing-links-ACTIVE.txt")

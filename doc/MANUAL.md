@@ -249,7 +249,7 @@ Four paths, in order of effort:
 
 1. **Flip a toggle.** Sources you've disabled (or want to quiet) are one switch on the [Sources tab](#5-the-admin-console). No code, no restart.
 2. **Light up a keyed source.** The eight keyed feeds activate by adding their API keys to `.env.local` and restarting — table with key names and signup links in the README [Quick start](../README.md#quick-start).
-3. **Let an AI agent wire in a new source.** The repo ships three agent skills (`.pi/skills/`, loaded by agents that read project-level skills, e.g. [pi](https://github.com/earendil-works/pi)). One sentence each: *"Find me threat-intel sources worth adding"* (discover → scored shortlist), *"Add GreyNoise"* (implements one named source end-to-end), *"Check the health of all sources"* (manage/tune loop).
+3. **Let an AI agent wire in a new source.** The repo ships three source-lifecycle agent skills (`.pi/skills/`, loaded by agents that read project-level skills, e.g. [pi](https://github.com/earendil-works/pi)). One sentence each: *"Find me threat-intel sources worth adding"* (discover → scored shortlist), *"Add GreyNoise"* (implements one named source end-to-end), *"Check the health of all sources"* (manage/tune loop).
 
    The discover round automatically opens a needs-triage GitHub issue for each qualifying candidate at enqueue time; humans triage. The GitHub token it needs lives in [the admin console → Settings → Providers → Other credentials](#5-the-admin-console); without it the round only writes the candidate list file, and the issues are opened automatically on the next round after you fill it in. To turn auto-issuing off, set the environment variable `OPS_DISCOVER_AUTO_ISSUE=0` (back to candidate-list-only plus the selected.txt nod sweep; clearing the token in the console does not disable it — a token in the container environment still applies as a fallback).
 4. **Hand-write a source module.** A source is one Python file in `backend/ipdb/_sources/` implementing a small contract — map-first parsing into the lossless evidence record, a registry entry, tests. Reading one small existing module (e.g. [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) plus its test) is the whole onboarding; mirror the shape and the guards.
@@ -487,7 +487,7 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **Lookups answer 503 "database is warming up"** — normal during first build; the banner tracks progress. If it persists past the RAM-tiered window (15–30 min), check `docker logs` for a source stuck in retry loops, and check disk — a full volume stalls builds. `503 no-sources` means every source is disabled: re-enable on the Sources tab.
 
-**Reading container logs** — every log line carries an application-level UTC timestamp, and the json-file driver timestamps the log file itself (`timestamps: "true"` in the ipradar service of `docker-compose.yml`, effective on container recreation). Each line therefore shows two timestamps: the docker prefix uses the daemon's local timezone (Europe/Berlin on the production host), while the in-line asctime is UTC — both carry explicit offsets; for clock correlation trust the in-line asctime (UTC). The compose healthcheck hits `GET /api/db-status` every 30 seconds from inside the container (127.0.0.1); those hits do not produce access-log lines (4xx/5xx are still kept), while `/api/db-status` requests from humans through the gateway are logged as usual.
+**Reading container logs** — every log line carries an application-level UTC timestamp (in-line asctime; trust it for clock correlation). The json-file driver has no timestamp option; to read docker's own RFC3339 timestamps use `docker logs --timestamps` (the prefix uses the daemon's local timezone — Europe/Berlin on the production host). The compose healthcheck hits `GET /api/db-status` every 30 seconds from inside the container (127.0.0.1); those hits do not produce access-log lines (4xx/5xx are still kept), while `/api/db-status` requests from humans through the gateway are logged as usual.
 
 **Keyed sources keep failing** — the Tasks tab failure text names the missing env (`OTX_API_KEY not set…`). Keys go in `.env.local` (gitignored), then `docker compose up -d` to apply.
 
@@ -552,7 +552,7 @@ The scheduler tracks every source's liveness but says nothing unless you wire a 
 - a source stops updating;
 - downloads keep failing;
 - a source database fails to load (e.g. a corrupted epoch);
-- the data directory's disk drops below the `IP_RADAR_DISK_FREE_ALERT_PCT` free-ratio line (%, default 10; non-numeric falls back; 0 = never alert; >100 = always; not checked at all when `IPRADAR_AUTO_REFRESH=0`; at most one per 24 hours);
+- the data directory's disk drops below the `IP_RADAR_DISK_FREE_ALERT_PCT` free-ratio line (%, default 10; non-numeric falls back; 0 = never alert; >100 = always; not checked at all when `IPRADAR_AUTO_REFRESH=0`; at most one per 24 hours per episode, the window restarts after recovery);
 - the container restarts (first boot, previous run ended cleanly, or previous run did not exit cleanly).
 
 Alerts take effect on restart. Per-source health stays visible under `/api/sources` regardless.
@@ -637,7 +637,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | firehol `*` | [FireHOL](https://github.com/firehol/blocklist-ipsets) | Level1/2 + abusers/proxies/webserver sublists | |
 | blocklist_de `*` | [Blocklist.de](https://www.blocklist.de/) | 10 attack-type sublists + aggregate | |
 | emerging_threats | [Proofpoint ET](https://rules.emergingthreats.net/) | Provenance-curated firewall blocklist | |
-| binarydefense | [Binary Defense](https://www.binarydefense.com/banlist.txt) | Honeypot attacker banlist | |
+| binarydefense | [Binary Defense](https://binarydefense.com/banlist.txt) | Honeypot attacker banlist | |
 | bruteforce | [BruteForceBlocker](https://danger.rulez.sk/) | SSH brute-force attacker IPs | |
 | ciarm | [CINS Army](https://cinsscore.com/) | Passive-reputation bad-guys list | |
 | greensnow | [GreenSnow](https://greensnow.co/) | Compromised-host blocklist | |

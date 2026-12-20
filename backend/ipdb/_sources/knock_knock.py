@@ -13,6 +13,9 @@ from ._base import IpListSource
 
 class KnockKnockSource(IpListSource):
     name = "knock_knock"
+    # #1622 数据许可声明(上游无数据许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "Knock-Knock honeypot", "url": "https://knock-knock.net"}
     category = "threat"
     url = "https://knock-knock.net/static/ip-blocklist-month.txt"
     filename = "knock_knock.txt"
@@ -20,6 +23,9 @@ class KnockKnockSource(IpListSource):
     classification_type = "blacklist"
     verdict = "malicious"
     stale_days = 3                       # hourly regen; 3d silence = feed dead
+    # #1612:refresh_period_h = 24(#1169 旋钮)——上游 hourly regen 而旧档 3 天;
+    # 账本 unchanged 0/10(explore-51,2026-12-20),提档代价 ~2.88s 重建/天。
+    refresh_period_h = 24
     reliability = 0.70                   # measured attacks, single-network geo bias
     authoritative_for = ()               # corroboration only (SM-F1)
     honeypot_methodology = True          # 蜜罐法采集(S33):k_nonhoneypot 剔除

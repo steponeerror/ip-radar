@@ -18,6 +18,9 @@ logger = logging.getLogger(__name__)
 
 class IPinfoLiteSource(SourceBase):
     name = "ipinfo_lite"
+    # #1622 数据许可声明(ipinfo.io data 端点条款未入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "IPinfo", "url": "https://ipinfo.io"}
     category = "geo_asn"
     # 底座 __init__ 由此派生 _path/_lmdb_base/v6 族路径(与原手抄同值,
     # #248 收编;url 无类属性 — 取数走 _url property 读 IPINFO_TOKEN)

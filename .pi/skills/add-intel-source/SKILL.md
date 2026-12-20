@@ -377,13 +377,15 @@ Then run, from `backend/`:
 .venv/bin/python -m pytest -q                                     # full suite — expect the same pass/fail as before
 python3 ../scripts/check_source_counts.py && python3 -m pytest ../scripts -q   # 源数字文档门(ADR 0018):加源后 README/MANUAL/GLOSSARY 的源数必须同步改,CI 有同款门(2026-11-22 判例:九连加源没同步文档,CI 红了四天)
 python3 ../scripts/check_source_counts.py --scan-verbose               # the same gate's repo-wide layer (#457): every
-                                                                       # 闸红还有一腿:文档仓 docs/CODEMAP.md 的源总数(#1561)——
-                                                                       # 该仓不入主仓,CI 检出里没有,红了 CI 拦不住;跑闸后
-                                                                       # 对着现跑输出把 CODEMAP 的「N 个公开情报源(免钥 X / 带钥 Y)」改齐
 python3 ../scripts/render_social_preview.py   # 社会预览图重出(assets/social-preview.svg → .png):SVG 里的公开源总数被上面那道闸改过后,PNG 必须跟着重出,否则 GitHub / 社交平台拿到旧图(2026-12-05 判例,PNG 停在 11-25 的旧数)
                                                                        # '<N> sources / feeds / <N> 个源' literal in the repo must
                                                                        # match the registry; a phrase that is not a total goes
                                                                        # into the script's exception table, with a reason
+                                                                       # 闸红还有一腿:文档仓 docs/CODEMAP.md 的源总数(#1561)——
+                                                                       # 该仓不入主仓,工作树与 CI 检出里都没有,闸不扫它、绿了
+                                                                       # 也不代表对上了;只有主检出(docs/.git 在场)才会红。
+                                                                       # 跑闸后对着现跑输出把 CODEMAP 的「N 个公开情报源(免钥 X /
+                                                                       # 带钥 Y)」改齐(review-1567 P2 订正措辞)
 # GitHub social preview image (repo Settings → Social preview) is a hand-made
 # upload with the source count baked in; the repo has no script for it. When the
 # total changes, ask the owner to re-export it (2026-12-05: image still said 70

@@ -10,6 +10,9 @@ from ._base import IpListSource
 
 class TheSpeedXSource(IpListSource):
     name = "thespeedx"
+    # #1622 数据许可声明(上游仓无数据许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "TheSpeedX/PROXY-List", "url": "https://github.com/TheSpeedX/PROXY-List"}
     category = "asset"
     url = "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt"
     filename = "thespeedx.txt"

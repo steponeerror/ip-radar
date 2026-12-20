@@ -110,6 +110,10 @@ def _closed_days(today: datetime | None = None) -> list[str]:
 
 class SmetNrdSource(Source):
     name = "smet_nrd"
+    # #1622 数据许可声明(manifest.json license 字段逐字(2026-12-19,模块头注);署名串逐字)
+    data_license = "CC-BY-4.0"
+    attribution = {"name": "smet.cz (Smely & Partners vydavatelstvi s.r.o.)", "url": "https://smet.cz/nrd/",
+                      "text": "smet.cz (https://smet.cz/nrd/)"}
     category = "asset"             # 属性陈述(注册日),不是指控(asset 弃权)
     filename = "smet_nrd"          # 目录,7 个逐日档 + manifest.json(jp_mobile_carriers 同式)
     url = None                     # 多端点(滚动日期);展示面链 https://smet.cz/nrd/

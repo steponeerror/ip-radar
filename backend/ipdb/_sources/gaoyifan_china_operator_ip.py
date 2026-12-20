@@ -31,11 +31,19 @@ _V6_URL = ("https://raw.githubusercontent.com/gaoyifan/"
 
 class GaoyifanChinaOperatorIPSource(Source):
     name = "gaoyifan_china_operator_ip"
+    # #1622 数据许可声明(doc/NEEDS.md「carrier / is_isp 出中国段」行记
+    # 「gaoyifan/china-operator-ip 立项(MIT 日更…」,但上游 LICENSE 原文
+    # 未核,从严取 unknown(宁少算);待所有者核原文后定值(#1622 补证单))
+    data_license = "unknown"
+    attribution = {"name": "gaoyifan/china-operator-ip", "url": "https://github.com/gaoyifan/china-operator-ip"}
     category = "geo_asn"           # 路由与分配族(cn_isp/iptoasn 同档)
     url = _V4_URL
     filename = "gaoyifan_china_operator_ip.txt"
     fields = ("country_code", "ip_range")   # 不投任何指控字段
     stale_days = 7                  # 上游 Actions 日更;7d silence = feed dead
+    # #1612:refresh_period_h = 24(#1169 旋钮)——上游 Actions 日更而旧档 7 天,
+    # 数据最老 ~7 天;账本 unchanged 0/4(explore-51,2026-12-20),提档代价 ~0.61s 重建/天。
+    refresh_period_h = 24
     reliability = 0.85              # BGP+RIR 派生社区发布(cn_isp 同档)
     provenance_tier = "B"           # 社区
     authoritative_for = ()          # corroboration only(country_code 投票)

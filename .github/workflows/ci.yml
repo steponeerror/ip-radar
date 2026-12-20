@@ -416,6 +416,9 @@ jobs:
       - name: Source-count doc gate (ADR 0018)
         run: |
           python ../scripts/check_source_counts.py
+          # 数据许可声明闸(#1622):全源 data_license + attribution 非空、
+          # 取值在闭集内;与源数字闸同工作法(stdlib ast,秒级,零新依赖)。
+          python ../scripts/check_data_license.py
           # 行号引用门已迁到 frontend job 的「Repo gates (correct)」步
           # (#1287/T2:纯前端注释里的行号引用也要拦,backend job 对纯前端
           # PR 跳过拦不住)。scripts 单测 #1277 起在独立 repo_gates job。

@@ -57,6 +57,10 @@ NETAPI_DOMAINS_TYPE_MAP = {
 
 class NetapiDomainsSource(Source):
     name = "netapi_domains"
+    # #1622 数据许可声明(模块头注「Data license CC BY 4.0」+ 逐字署名串)
+    data_license = "CC-BY-4.0"
+    attribution = {"name": "NetAPI", "url": "https://netapi.com/compromised-urls/",
+                      "text": "NetAPI (https://netapi.com/)"}
     category = "threat"
     url = "https://netapi.com/api2/?method=compromised&dataset_type=url&format=jsonl"
     filename = "netapi_domains.jsonl"

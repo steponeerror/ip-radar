@@ -17,6 +17,9 @@ from ._base import CsvSource
 
 class F3cSystemsSource(CsvSource):
     name = "f3csystems"
+    # #1622 数据许可声明(上游无数据许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "f3cSystems", "url": "https://github.com/f3cSystems"}
     category = "threat"
     url = ("https://raw.githubusercontent.com/f3cSystems/BlockList_IP/"
            "main/blacklist.csv")

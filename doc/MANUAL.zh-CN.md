@@ -249,7 +249,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 1. **拨一个开关。**已禁用(或想静音)的源在[管理台 Sources tab](#5-管理台)是一个开关。零代码、零重启。
 2. **点亮 key 源。**八个 key 源往 `.env.local` 填上 API key、重启即激活——key 名与注册链接表在 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)。
-3. **让 AI agent 接一个新源。**仓库自带三个 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。
+3. **让 AI agent 接一个新源。**仓库自带三个源生命周期 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。
 
    发现轮(discover)入队即自动给达标候选开 needs-triage GitHub 工单,人裁终局;开票用的 GitHub token 在[管理台 设置 → 供应商 → 其他凭据](#5-管理台)填,没填只出候选清单文件、填好后下一轮自动补开。关闭自动开票:设环境变量 `OPS_DISCOVER_AUTO_ISSUE=0`(回到只出清单+selected.txt 点头清扫;清掉页面里的 token 关不掉——容器 env 有令牌时会兜底)。
 4. **手写源模块。**一个源就是 `backend/ipdb/_sources/` 里的一个 Python 文件，实现一个小约定——按固定模板(map-first)解析、原始证据原样保留存档、注册条目、测试。读一个小模块（如 [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) 加它的测试）就是全部入门；照着形状与守卫镜像即可。
@@ -467,7 +467,7 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **查询答 503 "database is warming up"**——首次构建期的常态;横幅在跟踪进度。若超过 RAM 分档窗口(15–30 分钟)仍如此,查 `docker logs` 看是否有源卡在重试循环,查磁盘——卷满了会拖死构建。`503 no-sources` 表示所有源都被禁了:去 Sources tab 重新启用。
 
-**读容器日志**——每行日志带应用级 UTC 时间戳，落盘日志由 json-file 驱动加时间戳（`docker-compose.yml` 里 ipradar 服务的 `timestamps: "true"`，容器重建时生效）。同一行会出现两枚时间戳：docker 前缀是守护进程本地时区（生产机 Europe/Berlin），行内 asctime 是 UTC；两枚都带显式偏移，对时以行内 asctime（UTC）为准。compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）；人经网关查 `/api/db-status` 照常记录。
+**读容器日志**——每行日志带应用级 UTC 时间戳（行内 asctime，对时以它为准）；json-file 驱动没有时间戳选项，要看 docker 自带的 RFC3339 时间戳用 `docker logs --timestamps`（前缀是守护进程本地时区，生产机 Europe/Berlin）。compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）；人经网关查 `/api/db-status` 照常记录。
 
 **key 源一直失败**——Tasks tab 的失败文本会点名缺的环境变量(`OTX_API_KEY not set…`)。key 放进 `.env.local`(gitignored),然后 `docker compose up -d` 生效。
 
@@ -532,7 +532,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 - 某源停止更新;
 - 持续下载失败;
 - 库加载失败(如 epoch 损坏);
-- 数据目录所在盘可用占比跌破 `IP_RADAR_DISK_FREE_ALERT_PCT` 告警线(%,缺省 10;非数回缺省;0=永不告;>100=恒告;`IPRADAR_AUTO_REFRESH=0` 时不检查;24 小时至多一条);
+- 数据目录所在盘可用占比跌破 `IP_RADAR_DISK_FREE_ALERT_PCT` 告警线(%,缺省 10;非数回缺省;0=永不告;>100=恒告;`IPRADAR_AUTO_REFRESH=0` 时不检查;每集 24 小时至多一条,恢复后重新起算);
 - 容器重启(首次启动、上次正常退出、上次未正常退出)。
 
 重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
@@ -617,7 +617,7 @@ docker compose up -d --build ipradar
 | firehol `*` | [FireHOL](https://github.com/firehol/blocklist-ipsets) | Level1/2 + abusers/proxies/webserver 子列表 | |
 | blocklist_de `*` | [Blocklist.de](https://www.blocklist.de/) | 10 attack-type sublists + aggregate | |
 | emerging_threats | [Proofpoint ET](https://rules.emergingthreats.net/) | Provenance-curated firewall blocklist | |
-| binarydefense | [Binary Defense](https://www.binarydefense.com/banlist.txt) | Honeypot attacker banlist | |
+| binarydefense | [Binary Defense](https://binarydefense.com/banlist.txt) | Honeypot attacker banlist | |
 | bruteforce | [BruteForceBlocker](https://danger.rulez.sk/) | SSH brute-force attacker IPs | |
 | ciarm | [CINS Army](https://cinsscore.com/) | Passive-reputation bad-guys list | |
 | greensnow | [GreenSnow](https://greensnow.co/) | Compromised-host blocklist | |

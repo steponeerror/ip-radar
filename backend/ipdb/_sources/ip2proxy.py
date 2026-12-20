@@ -38,6 +38,9 @@ PROXY_MAP = {}
 
 class IP2ProxySource(Source):
     name = "ip2proxy"
+    # #1622 数据许可声明(IP2Proxy PX2 LITE 免钥下载,EULA 未入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "IP2Location", "url": "https://www.ip2location.com"}
     category = "asset"
     filename = "ip2proxy_px2.csv"  # post-extraction
     fields = ("is_proxy", "is_hosting")

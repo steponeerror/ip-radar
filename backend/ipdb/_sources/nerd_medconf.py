@@ -30,6 +30,9 @@ logger = logging.getLogger(__name__)
 
 class NerdMedConfSource(IpListSource):
     name = "nerd_medconf"
+    # #1622 数据许可声明(CESNET NERD 数据许可未入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "CESNET NERD", "url": "https://nerd.cesnet.cz"}
     category = "threat"
     url = "https://nerd.cesnet.cz/nerd/data/bad_ips_med_conf.txt"
     filename = "nerd_medconf.txt"

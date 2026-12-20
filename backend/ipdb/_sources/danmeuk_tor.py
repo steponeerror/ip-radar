@@ -24,6 +24,9 @@ logger = logging.getLogger(__name__)
 
 class DanMeUkTorSource(IpListSource):
     name = "danmeuk_tor"
+    # #1622 数据许可声明(dan.me.uk torlist 无数据许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "dan.me.uk", "url": "https://www.dan.me.uk/torlist/"}
     category = "asset"
     url = "https://www.dan.me.uk/torlist/"
     filename = "danmeuk_tor.txt"

@@ -19,6 +19,9 @@ from ._base import IpListSource
 
 class GorkemgunSgbBlocklistSource(IpListSource):
     name = "gorkemgun_sgb_blocklist"
+    # #1622 数据许可声明(doc/NEEDS.md:镜像仓 MIT 已核(官方源条款未核 FLAG 同档))
+    data_license = "MIT"
+    attribution = {"name": "gorkemgun/sgb-blocklist", "url": "https://github.com/gorkemgun/sgb-blocklist"}
     category = "threat"
     url = "https://raw.githubusercontent.com/gorkemgun/sgb-blocklist/main/ipv4.txt"
     filename = "sgb_ipv4.txt"

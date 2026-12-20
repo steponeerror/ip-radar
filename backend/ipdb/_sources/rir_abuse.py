@@ -209,6 +209,9 @@ def _count_objects(p: Path) -> tuple[int, int, int]:
 
 class RirAbuseSource(Source):
     name = "rir_abuse"
+    # #1622 数据许可声明(注册局 whois 数据使用姿态见 docs/adr/0026(2026-12-06 所有者裁);各 RIR 条款不一故用 LicenseRef)
+    data_license = "LicenseRef-RIR-Whois-Terms"
+    attribution = {"name": "RIPE NCC / AFRINIC", "url": "https://www.ripe.net"}
     category = "geo_asn"          # 路由与分配族(类 3 槽位挂 geo_asn 族,caida_asorg 同例)
     filename = "rir_abuse"        # 目录名;基类靠 filename 推 _lmdb_base(P1 热修教训,rir_delegated 同款声明)
     fields = ("abuse_contact", "org_name")

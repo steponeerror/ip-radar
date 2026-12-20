@@ -92,6 +92,9 @@ def _fmt_v6(a: int, plen: int) -> str:
 
 class SapicsUserCountrySource(Source):
     name = "sapics_user_country"
+    # #1622 数据许可声明(README 逐子库声明 PDDL,原句「free use without attribution」(模块头注))
+    data_license = "PDDL-1.0"
+    attribution = {"name": "sapics/ip-location-db", "url": "https://github.com/sapics/ip-location-db"}
     category = "geo_asn"
     filename = "sapics_user_country"   # 目录,v4 / v6 各一份 CSV(目录形照 jp_mobile_carriers)
     url = None                         # 双端点先例 jp_mobile_carriers;展示面链上游 repo

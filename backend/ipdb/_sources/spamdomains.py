@@ -51,6 +51,9 @@ logger = logging.getLogger(__name__)
 
 class SpamdomainsSource(Source):
     name = "spamdomains"
+    # #1622 数据许可声明(repo LICENSE 逐字「MIT License」(2026-12-19 核,模块头注))
+    data_license = "MIT"
+    attribution = {"name": "tsirolnik/spam-domains-list", "url": "https://github.com/tsirolnik/spam-domains-list"}
     category = "threat"
     url = ("https://raw.githubusercontent.com/tsirolnik/"
            "spam-domains-list/master/spamdomains.txt")

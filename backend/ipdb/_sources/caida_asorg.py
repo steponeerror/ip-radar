@@ -31,6 +31,9 @@ _URL = "https://data.caida.org/datasets/as-organizations/latest.as-org2info.txt.
 
 class CaidaAsorgSource(Source):
     name = "caida_asorg"
+    # #1622 数据许可声明(模块头注「License: CAIDA AUA(公共,署名引用)」;非标准条款故用 LicenseRef)
+    data_license = "LicenseRef-CAIDA-AUA"
+    attribution = {"name": "CAIDA", "url": "https://www.caida.org"}
     category = "geo_asn"          # 路由与分配族(类10 组织与商业)
     filename = "as-org2info.txt"
     url = _URL
