@@ -158,6 +158,46 @@ test("ledgerReadings:窗内按轮 id 集合;当月按日期列;拒跑按窗 UTC 
   assert.equal(rdOtherMonth.refusals.length, 0);
 });
 
+// —— #1653:日报区分「查重命中零外发」与「真没开票」+ 清单截断 ⚠ 同行透出 ——
+test("summarizeServerRound:enqueue list_truncated 透传(#1653)", () => {
+  assert.equal(summarizeServerRound("r1", { records: [] }, null, { issues_opened: 0, issues: [], list_truncated: true }).list_truncated, true);
+  assert.equal(summarizeServerRound("r2", { records: [] }, null, { issues_opened: 0, issues: [] }).list_truncated, false);
+  assert.equal(summarizeServerRound("r3", { records: [] }, null, null).list_truncated, false, "缺工件 = false 不猜");
+});
+
+test("renderDigest:查重命中零外发轮在日报里与零候选轮区分(#1653 ③);截断 ⚠ 同行透出(#1653 ②)", () => {
+  const base = greenServerNoIssues();
+  // 查重命中轮:issues_opened=0 但 issue_rows 有 exists/exists_closed 行
+  const dedup = greenServerNoIssues({
+    rounds: base.rounds.map((r) => r.round_id.endsWith("-discover")
+      ? { ...r, issue_rows: [
+          { candidate: "rdns", status: "exists" },
+          { candidate: "old_one", status: "exists_closed" },
+          { candidate: "net_err", status: "failed", title: "t", code: "gh_error", reason: "rate limit" },
+          { candidate: "roster_hit", status: "rejected_roster", title: "t", issue_number: 1435 }, // review-1681 P2:排除面钉住——failed / rejected_roster 不算查重命中(票面只裁 exists / exists_closed)
+        ] }
+      : r),
+  });
+  const reds = collectRedItems({ server: dedup, local: greenLocal() });
+  const { body } = renderDigest({ dateLabel: "2026-11-20", server: dedup, local: greenLocal(), reds });
+  assert.match(body, /发现轮 issue 0 张\(查重命中 2 条:已有票\/此前裁过,未重开\)/, "技术面区分查重命中");
+  // 大白话面在 renderDigestPush(#690 起两形;technical = renderDigest)
+  const { body: push } = renderDigestPush({ dateLabel: "2026-11-20", server: dedup, local: greenLocal(), reds });
+  assert.match(push, /查重命中 2 条:这些候选已有票或此前裁过/, "大白话面区分查重命中");
+  // 截断告警:issue_rows 同样在场 + list_truncated
+  const trunc = greenServerNoIssues({
+    rounds: base.rounds.map((r) => r.round_id.endsWith("-discover")
+      ? { ...r, list_truncated: true, issue_rows: [{ candidate: "rdns", status: "exists" }] } : r),
+  });
+  const { body: body2 } = renderDigest({ dateLabel: "2026-11-20", server: trunc, local: greenLocal(), reds });
+  const { body: push2 } = renderDigestPush({ dateLabel: "2026-11-20", server: trunc, local: greenLocal(), reds });
+  assert.match(body2, /查重清单分页到上限被截断/, "技术面截断 ⚠");
+  assert.match(push2, /查重时票清单被截断/, "大白话面截断 ⚠");
+  // 对照:零候选轮(无 issue_rows)仍出旧词面,不带查重措辞
+  const { body: body3 } = renderDigest({ dateLabel: "2026-11-20", server: base, local: greenLocal(), reds });
+  assert.match(body3, /发现轮 issue 0 张(?!.*查重命中)/);
+});
+
 // —— 发现轮 issue 开票读数(#384;enqueue-issues.json 直读,字段名与轮信封 issues_opened 同名) ——
 
 test("summarizeServerRound:enqueue 工件读 issues_opened/issues_failed/候选名单;缺工件(健康轮/旧发现轮)=0", () => {

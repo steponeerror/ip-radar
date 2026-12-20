@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { aggregateThreatDepth, buildCsvContent, buildCsvRow, buildObservableCsvRow, CSV_HEADER } from "../csvExport";
+import { aggregateThreatDepth, buildCsvContent, buildCsvRow, buildObservableCsvRow, CSV_HEADER, CSV_HEADER_WITH_TYPE } from "../csvExport";
 import type { LookupResult, ObservableResult } from "../../api";
 
 const mf = (value: string) => ({
@@ -42,6 +42,16 @@ describe("aggregateThreatDepth", () => {
     const cols = CSV_HEADER.trimEnd().split(",");
     expect(cols).toHaveLength(29);
     expect(cols.slice(-2)).toEqual(["detail_families", "org_name"]);
+  });
+  // #1652:混合批表头 = 纯 IP 表头 + type(第 2 列)+ popular_host(尾列);
+  // 纯 IP 表头一字节不动(纯 IP 批字节不变契约)。
+  it("CSV_HEADER_WITH_TYPE has 31 columns ending with org_name,popular_host (#1652)", () => {
+    const cols = CSV_HEADER_WITH_TYPE.trimEnd().split(",");
+    expect(cols).toHaveLength(31);
+    expect(cols[1]).toBe("type");
+    expect(cols.slice(-2)).toEqual(["org_name", "popular_host"]);
+    // 去掉 type 与 popular_host 两列后逐列等于纯 IP 表头(单一来源派生)
+    expect([cols[0], ...cols.slice(2, -1)]).toEqual(CSV_HEADER.trimEnd().split(","));
   });
   it("org_name column reads the merged registry name; absent (old payload) keeps the empty column (#949 票 3)", () => {
     // 胜出值 + 置信度合并一格(同 as_name/city 口径)
@@ -320,23 +330,28 @@ describe("buildCsvRow hash row (#1041)", () => {
   });
 });
 
-describe("buildObservableCsvRow popular_host(#1511 T4 查询期打标)", () => {
+describe("buildObservableCsvRow popular_host(#1652 独立列;#1511 T4 查询期打标)", () => {
   const base: ObservableResult = {
     key: "nike.com", key_type: "domain", raw: "nike.com",
     classifications: {}, error: null,
   };
 
-  it("热门域陈述入 threat_tags 列(值 = 后端原因串,追加在尾)", () => {
+  it("热门域原因串落独立 popular_host 末列,threat_tags 列不再混入", () => {
     const r: ObservableResult = {
       ...base,
       attributes: { popular_host: [{ source: "popular-host", value: "popular-host:nike.com" }] },
     };
+    const header = CSV_HEADER_WITH_TYPE.trimEnd().split(",");
     const cols = buildObservableCsvRow(r).split(",");
-    expect(cols[8].endsWith("popular-host:nike.com")).toBe(true);
+    expect(cols).toHaveLength(header.length);
+    expect(cols[header.indexOf("popular_host")]).toBe("popular-host:nike.com");
+    expect(cols[header.indexOf("threat_tags")]).not.toContain("popular-host");
   });
 
-  it("无陈述:threat_tags 列不含原因串", () => {
+  it("无陈述:popular_host 列留空", () => {
+    const header = CSV_HEADER_WITH_TYPE.trimEnd().split(",");
     const cols = buildObservableCsvRow(base).split(",");
-    expect(cols[8]).not.toContain("popular-host");
+    expect(cols).toHaveLength(header.length);
+    expect(cols[header.indexOf("popular_host")]).toBe("");
   });
 });
