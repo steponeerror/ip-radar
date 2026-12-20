@@ -7,10 +7,13 @@ alerts_state.py 已纠);本文件钉编排接线:事件入口 →
 """
 import json
 import time
+from contextlib import closing
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
-from ipdb import _alerts, _ops_notify, _ops_store
+from ipdb import _alerts, _ops_items, _ops_notify, _ops_store
 
 KEY403 = "spamhaus_drop|download|http_403"
 KEYGEN = "uribl|probe|timeout"   # 要裁类(非缺 key 族)
@@ -94,6 +97,150 @@ def test_after_round_echo_rows_not_fed(ops_env, delivered):
     assert delivered == []
 
 
+def test_after_round_in_flight_rows_keep_pending_without_push(
+        ops_env, delivered):
+    """#1604 ①(评审回修后):in_flight 行在「条目 snoozed」时按 created
+    喂——挂起键保留、永不推(零推只对 snoozed/无条目成立,design §3.3)。"""
+    from ipdb import _ops_items
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health", deliver=delivered)   # 首见挂起
+    # 建条目并 snooze(未来的唤醒时间,读取面惰性回 active 不会提前翻)
+    res = _ops_items.create_item(
+        source="uribl", probe_class="probe", error_signature="timeout",
+        action="retry_download", args={"source": "uribl"},
+        evidence={"observed_at": "2026-12-20T00:00:00Z",
+                  "error_family": "timeout"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="download_failure", summary="s\n")
+    _ops_items.snooze_item(res["item"], "2099-01-01T00:00:00+00:00")
+    # 第二轮:清单空(同签被压进抑制工件)——旧行为会把挂起键静默删掉
+    _write_manifest("r2", [], suppressed=1)
+    _write_suppressed("r2", [_sup_row("uribl", "in_flight")])
+    assert _ops_notify.after_round("r2", "health", deliver=delivered) == []
+    assert _alerts.list_ops_keys(
+        _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
+    # 第三轮:还是只有抑制行 —— snoozed 按 created 喂,继续不推
+    _write_manifest("r3", [], suppressed=1)
+    _write_suppressed("r3", [_sup_row("uribl", "in_flight")])
+    assert _ops_notify.after_round("r3", "health", deliver=delivered) == []
+    assert delivered == []   # 全程零推(snoozed 按 created 喂,design §3.3)
+    assert _alerts.list_ops_keys(
+        _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
+
+
+def test_after_round_in_flight_active_item_pushes_on_second_sighting(
+        ops_env, delivered):
+    """#1604 ① 评审 P1:观察期到条目成 active 后,in_flight 抑制行按
+    deduped 喂——第 2 见推一次(不然 active 条目永远推不出,design §3.4
+    预期第二轮推「待裁 vps_geofeeds」)。"""
+    from ipdb import _ops_items
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health", deliver=delivered)   # 首见挂起
+    # 同签条目在场(active,观察期已过由第 2 见表达)
+    _ops_items.create_item(
+        source="uribl", probe_class="probe", error_signature="timeout",
+        action="retry_download", args={"source": "uribl"},
+        evidence={"observed_at": "2026-12-20T00:00:00Z",
+                  "error_family": "timeout"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="download_failure", summary="s\n")
+    _write_manifest("r2", [], suppressed=1)
+    _write_suppressed("r2", [_sup_row("uribl", "in_flight")])
+    pushed = _ops_notify.after_round("r2", "health", deliver=delivered)
+    assert [(c[0], c[1]) for c in delivered] == [(KEYGEN, "event")]
+    assert pushed[0]["dedup_key"] == KEYGEN
+    # 已推永不重发
+    _write_manifest("r3", [], suppressed=1)
+    _write_suppressed("r3", [_sup_row("uribl", "in_flight")])
+    assert _ops_notify.after_round("r3", "health", deliver=delivered) == []
+    assert len(delivered) == 1
+
+
+def test_after_round_echo_round_zero_feed(ops_env, delivered):
+    """#1604 ②:清单含回声行的轮整轮不喂 evaluate_ops——已有挂起键
+    不被空集恢复分支删掉,也不推任何东西。"""
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health", deliver=delivered)
+    assert _alerts.list_ops_keys(
+        _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
+    _write_manifest("r2", [_row(KEYGEN, "deduped", echo=True)])
+    assert _ops_notify.after_round("r2", "health", deliver=delivered) == []
+    assert delivered == []
+    assert _alerts.list_ops_keys(
+        _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
+
+
+def test_render_event_copy_forks_on_card_leg(ops_env):
+    """#1604 ③:「 或 Lark 卡片上裁」只在飞书应用凭据齐时说;没配时
+    文本只指运营页(文本里承诺一张发不出的卡,design §2.5)。"""
+    from ipdb import _alert_channels, _ops_items
+    res = _ops_items.create_item(
+        source="uribl", probe_class="probe", error_signature="timeout",
+        action="retry_download", args={"source": "uribl"},
+        evidence={"observed_at": "2026-12-20T00:00:00Z",
+                  "error_family": "timeout"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="download_failure", summary="s\n")
+    seen: list[dict] = []
+    _ops_notify.item_created(res, {"dedup_key": {"source": "uribl",
+                                                 "probe_class": "probe",
+                                                 "error_signature": "timeout"}},
+                             deliver=lambda k, kind, msg:
+                             seen.append(msg) or None)
+    assert seen == []   # 要裁类首见不推,还没到文案面
+    seen.clear()
+    _ops_notify.item_created({"created": False},
+                             {"dedup_key": {"source": "uribl",
+                                            "probe_class": "probe",
+                                            "error_signature": "timeout"}},
+                             deliver=lambda k, kind, msg:
+                             seen.append(msg) or None)
+    assert "Lark 卡片" not in seen[0]["body"]   # 未配飞书:只指运营页
+    _alert_channels.set_lark_app({f: "x" for f in
+                                  _alert_channels.LARK_APP_FIELDS})
+    seen.clear()
+    res2 = _ops_items.create_item(
+        source="cn_isp", probe_class="probe", error_signature="timeout",
+        action="retry_download", args={"source": "cn_isp"},
+        evidence={"observed_at": "2026-12-20T00:00:00Z",
+                  "error_family": "timeout"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="download_failure", summary="s\n")
+    _ops_notify.item_created(res2, {"dedup_key": {"source": "cn_isp",
+                                                  "probe_class": "probe",
+                                                  "error_signature": "timeout"}},
+                             deliver=lambda k, kind, msg:
+                             seen.append(msg) or None)
+    seen.clear()
+    _ops_notify.item_created({"created": False},
+                             {"dedup_key": {"source": "cn_isp",
+                                            "probe_class": "probe",
+                                            "error_signature": "timeout"}},
+                             deliver=lambda k, kind, msg:
+                             seen.append(msg) or None)
+    assert "Lark 卡片上裁" in seen[0]["body"]   # 凭据齐:卡上裁照说
+
+
+def test_deliver_warns_when_text_leg_fails(ops_env, monkeypatch, caplog):
+    """#1604 ④(评审 P2):文本腿 False 分两句——未配置推送地址 = 跳过
+    (不是发送失败,push 在 env 空时静默 False);已配置仍 False 才是
+    发送失败。均不落 URL。"""
+    monkeypatch.setattr(_alerts, "push", lambda t, b: False)
+    monkeypatch.setenv("IP_RADAR_ALERT_URLS", "")
+    with caplog.at_level("WARNING", logger="ipdb._ops_notify"):
+        assert _ops_notify._deliver(KEYGEN, "event",
+                                    {"title": "t", "body": "b"}) is None
+    assert "未配置推送地址" in caplog.text
+    assert "发送失败" not in caplog.text
+    caplog.clear()
+    monkeypatch.setenv("IP_RADAR_ALERT_URLS", "json://localhost/test")
+    with caplog.at_level("WARNING", logger="ipdb._ops_notify"):
+        assert _ops_notify._deliver(KEYGEN, "event",
+                                    {"title": "t", "body": "b"}) is None
+    assert "文本腿发送失败" in caplog.text
+    assert "json://localhost/test" not in caplog.text
+
+
 def test_after_round_missing_key_recovers(ops_env, delivered):
     _write_manifest("r1", [_row(KEYGEN, "created")])
     _ops_notify.after_round("r1", "health", deliver=delivered)
@@ -152,6 +299,60 @@ def test_item_created_supersedes_is_reopened(ops_env, delivered):
     assert len(delivered) == 1
 
 
+# ── #1606:snoozed 观察期内同键事件不重推 ──
+
+def _make_snoozed_item(source: str, probe_class: str, error_signature: str,
+                       wake_at: str = "2099-01-01T00:00:00Z") -> str:
+    res = _ops_items.create_item(
+        source=source, probe_class=probe_class, error_signature=error_signature,
+        action="retry_download", args={"source": source},
+        evidence={"feeds": ["a"]}, impact="i", rollback="r",
+        severity="medium", cause_group="download_failure", summary="s")
+    _ops_items.snooze_item(res["item"], wake_at)
+    return res["item"]
+
+
+def test_item_created_snoozed_item_never_repushes(ops_env, delivered):
+    """#1606(读数 2026-12-20:修复前重发):人点「继续观察」后,同键
+    事件在观察期内无论来几次都不推(wake_at 未到,list_items 呈现
+    snoozed);观察期结束(惰性唤醒成 active)恢复正常口径。
+
+    评审 review-1609 P2:修复前 delivered 长度 1(第二见按 deduped 推了一次);
+    「不建状态行」也要钉死——否则换成「snoozed 按 created 喂」本用例照样绿。"""
+    _make_snoozed_item("uribl", "probe", "timeout")
+    dk = {"dedup_key": {"source": "uribl", "probe_class": "probe",
+                        "error_signature": "timeout"}}
+    _ops_notify.item_created({"created": False}, dk, deliver=delivered)
+    _ops_notify.item_created({"created": False}, dk, deliver=delivered)
+    assert delivered == []   # 观察期内:不重发
+    assert _alerts.count_ops_state(_ops_notify.DETECTOR_SCOPE) == 0   # 不建状态行
+
+
+def test_item_created_snoozed_key_family_no_push_first(ops_env, delivered):
+    """#1606:缺 key 族即时类(push_first)在观察期内同样不推——否则
+    snooze 关状态行后下一次 401/403 事件立即重发。"""
+    _make_snoozed_item("spamhaus_drop", "download", "http_403")
+    _ops_notify.item_created(
+        {"created": False},
+        {"dedup_key": {"source": "spamhaus_drop", "probe_class": "download",
+                       "error_signature": "http_403"}}, deliver=delivered)
+    assert delivered == []
+    assert _alerts.count_ops_state(_ops_notify.DETECTOR_SCOPE) == 0   # 不建状态行
+
+
+def test_item_created_snooze_wake_resumes_normal_flow(ops_env, delivered):
+    """#1606:观察期结束(wake_at 已过,list_items 惰性呈现 active)后,
+    同键事件恢复正常口径:首见不推、第二见推。"""
+    _make_snoozed_item("uribl", "probe", "timeout",
+                       wake_at="2020-01-01T00:00:00Z")
+    dk = {"dedup_key": {"source": "uribl", "probe_class": "probe",
+                        "error_signature": "timeout"}}
+    _ops_notify.item_created({"created": False}, dk, deliver=delivered)
+    assert delivered == []   # 唤醒后首见不推
+    _ops_notify.item_created({"created": False}, dk, deliver=delivered)
+    assert len(delivered) == 1   # 第二见推(正常口径)
+
+
 # ── source_recovered(done 终态定点恢复)──
 
 def test_source_recovered_keep_keys_spares_partial_families(ops_env, delivered):
@@ -202,6 +403,35 @@ def test_partial_item_immediate_push_uses_partial_copy(ops_env):
     assert "要 key" not in msg["title"]
     assert "整源没挂" in msg["body"]
     assert msg["card"] is not None   # partial 走「要裁」卡,非纯文本指路
+
+
+def test_partial_item_copy_forks_on_card_leg(ops_env):
+    """#1604 ③ 评审 P2:partial 分支文案与通用分支同改——「 或 Lark 卡片上裁」
+    只在飞书凭据齐时说;凭据缺时 partial 文本只指运营页。"""
+    from ipdb import _alert_channels, _ops_items
+    res = _ops_items.create_item(
+        source="vps_geofeeds", probe_class="download",
+        error_signature="http_403", action="retry_download",
+        args={"source": "vps_geofeeds"},
+        evidence={"partial_feeds": ["InterServer"],
+                  "errors": {"InterServer": "HTTP Error 403: Forbidden"},
+                  "error_family": "http_403",
+                  "observed_at": "2026-12-05T00:00:00Z"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="download_failure", summary="s\n")
+    key = "vps_geofeeds|download|http_403"
+    seen: list[dict] = []
+    deliver = lambda k, kind, msg: seen.append(msg) or None  # noqa: E731
+    _ops_notify.item_created(res, {"dedup_key": {"source": "vps_geofeeds",
+                                                 "probe_class": "download",
+                                                 "error_signature": "http_403"}},
+                             deliver=deliver)
+    assert "Lark 卡片" not in seen[0]["body"]   # 未配飞书:partial 也只指运营页
+    _alert_channels.set_lark_app({f: "x" for f in
+                                  _alert_channels.LARK_APP_FIELDS})
+    seen.clear()
+    msg = _ops_notify._render_any(key, "event", None)
+    assert "Lark 卡片上裁" in msg["body"] and "InterServer" in msg["title"]
 
 
 def test_source_recovered_targeted(ops_env, delivered):
@@ -426,6 +656,8 @@ def test_daily_digest_once_per_day(ops_env, monkeypatch, digest_on):
     # 按 event 排除(修批 steering ③)也都不计(计入 5 即钉住全部排除)
     assert "昨日轮次 5 轮" in sent[0][1]
     assert "¥0.1800" in sent[0][1]  # 花费仍按当日全部有 cost 的行合计(口径不变)
+    # #1605 空态:ops_alert_state 零行时摘要写「无在挂告警」(无证据即无话)
+    assert "无在挂告警" in sent[0][1]
     assert _ops_notify.daily_digest_tick(now) is False   # 今日已发
     # 次日再判到
     now2 = now + 24 * 3600
@@ -443,6 +675,65 @@ def test_daily_digest_not_due_before_9am(ops_env, monkeypatch, digest_on):
                    tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
     assert _ops_notify.daily_digest_tick(now) is False
     assert sent == []
+
+
+# ── #1605(design-1580 §4.1 变体):摘要「异常键 N 个」→ 按作用域键清单 ──
+
+def _seed_ops_state(rows: list[tuple]) -> None:
+    """直插 ops_alert_state(#1605 只读读口测试夹具;表结构不动)。
+    rows = (scope, dedup_key, active_since, last_notified)。"""
+    with closing(_alerts._connect()) as conn, conn:
+        for scope, key, since, notified in rows:
+            conn.execute(
+                "INSERT INTO ops_alert_state"
+                " (scope, dedup_key, active_since, last_notified, meta_json)"
+                " VALUES (?,?,?,?,NULL)", (scope, key, since, notified))
+
+
+_DIGEST_NOW = datetime(2026, 12, 1, 10, 0,
+                       tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
+
+
+def test_daily_digest_lists_keys_by_scope(ops_env, monkeypatch, digest_on):
+    """有状态行 → 按作用域分组列键,带挂起时长与推没推过(#1605)。"""
+    sent: list[tuple] = []
+    monkeypatch.setattr(_alerts, "push",
+                        lambda title, body: sent.append((title, body)))
+    _seed_ops_state([
+        ("detector", "uribl|probe|timeout", _DIGEST_NOW - 3600 * 5, None),
+        ("itemize:health", "vt|feed|stale", _DIGEST_NOW - 3600 * 30,
+         _DIGEST_NOW - 3600 * 20),
+        ("round_fail:discover", "discover|model_face", _DIGEST_NOW - 600, None),
+    ])
+    assert _ops_notify.daily_digest_tick(_DIGEST_NOW) is True
+    body = sent[0][1]
+    assert "[源探测器] uribl|probe|timeout(挂起 5 小时,未推送)" in body
+    assert "[健康轮条目(health)] vt|feed|stale(挂起 30 小时,已推送)" in body
+    assert "[轮次失败(discover)] discover|model_face(挂起 不足 1 小时,未推送)" in body
+    assert "无在挂告警" not in body
+
+
+def test_daily_digest_caps_keys_per_scope(ops_env, monkeypatch, digest_on):
+    """超每作用域上限(_DIGEST_KEY_CAP=10)→ 只列 10 行 + 「还有 N 个」
+    (#1605,宁少算,不往 Lark 倒几百行)。"""
+    sent: list[tuple] = []
+    monkeypatch.setattr(_alerts, "push",
+                        lambda title, body: sent.append((title, body)))
+    _seed_ops_state([
+        ("detector", f"src{i:02d}|probe|timeout", _DIGEST_NOW - 3600, None)
+        for i in range(12)
+    ])
+    assert _ops_notify.daily_digest_tick(_DIGEST_NOW) is True
+    body = sent[0][1]
+    assert "[源探测器] src09|probe|timeout" in body      # 第 10 行还在
+    assert "src10|probe|timeout" not in body              # 超上限的不列
+    assert "[源探测器] 还有 2 个" in body
+
+
+def test_daily_digest_empty_state_says_no_alerts(ops_env):
+    """空态用例(#1605):零状态行 → 「无在挂告警」。"""
+    msg = _ops_notify._render_digest(_DIGEST_NOW)
+    assert "无在挂告警" in msg["body"]
 
 
 # ── #1218 ②B:after_round → 连续 N 轮健康自动关(轮转挂点接线)──

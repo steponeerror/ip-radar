@@ -862,8 +862,35 @@ def load_keyed_control() -> dict:
     return json.loads(CONTROL_PATH.read_text(encoding="utf-8"))
 
 
+def _self_stem(feed_path) -> str:
+    """#1539 评审回修:候选文件的「词干」用于提示行;.tar.gz 只剥一层
+    会剩 feed.tar,剥两层到 feed(评审 P1-1:Path.stem 只去最后一个
+    后缀)。"""
+    stem = Path(feed_path).stem
+    if stem.endswith(".tar"):
+        stem = Path(stem).stem
+    return stem
+
+
+def _self_source_names(feed_path) -> set[str]:
+    """#1539:候选文件可能已物化进池(镜像里带同名源),不排除就会把
+    自身算成覆盖方、独占率读成 0(#1449 phishunt 判例)。按源名 / 文件名认:
+    feed 文件名与扩展名剥掉后的词干都算(#1539);.tar.gz 给
+    feed.tar.gz / feed.tar / feed 三个候选名(评审 P1-1)。
+
+    命名约定(评审 P1-1):候选文件词干须等于源名,排除才生效;
+    词干≠源名的派生面文件(feed-domains.txt ↔ 源 feed)用
+    --self-source 显式点名,漏认时输出有提示行、不静默。"""
+    p = Path(feed_path)
+    names = {p.name, p.stem}
+    if p.stem.endswith(".tar"):
+        names.add(Path(p.stem).stem)
+    return names
+
+
 def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
-                      control=None, benign_loader=None) -> dict:
+                      control=None, benign_loader=None,
+                      exclude_self=True, self_sources=None) -> dict:
     """E0 dict(§3.9 键序)。对照闸在前,不够 → ControlAbort(rc 2,
     不打印任何读数);一个键都认不出 → ValueError(bad_feed)。
     单键查不出是编程错误,直接抛(不许 except-continue,2026-10-10
@@ -875,23 +902,52 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
     versions_only=True 只取九个版本号(不构造 100 万条 Tranco 的
     frozenset),benign_loader 可注入(测试提速用)。顶层新增
     pool_status(P1-3):逐源索引状态,人读输出对非 readable 源打印
-    醒目提醒,不再让缺索引的池静默虚高独占率。"""
+    醒目提醒,不再让缺索引的池静默虚高独占率。默认排除候选自身
+    (#1539,--include-self 保留旧行为);取数口径其它不变。"""
     text = Path(feed_path).read_text(encoding="utf-8", errors="ignore")
     kinds_keys, ip_tokens = extract_keyed_feed(text)
     total = sum(len(v) for v in kinds_keys.values())
     if total == 0:
         raise ValueError(f"feed 提取零个候选键:{feed_path}")
     states = collect_pool(pool_sources(registry), recount_raw=False)
+    # #1539:认出候选自身,但排除只作用于重合 / 独占读数,不动对照闸
+    # ——对照闸校验的是数据面读得对不对,口径必须与对照清单生成时的
+    # 全池一致;若随候选排除而缩池,恰好只有候选自己覆盖的对照键会把
+    # 闸误杀(phishunt 实测:url 对照 20 → 17/20,低于 18 门槛退 2)。
+    excluded_self: list = []
+    dropped: set = set()
+    # 评审 P1-1:词干≠源名的派生面文件(feed-domains.txt ↔ 源 feed)
+    # 按文件名认不出,--self-source NAME 显式点名(可重复)。
+    self_names = _self_source_names(feed_path) | set(self_sources or ())
+    self_stem = _self_stem(feed_path)
+    if exclude_self:
+        excluded_self = sorted(
+            s["source"] for s in states
+            if s["source"] in self_names
+            or Path(s["source"]).stem in self_names)
+        dropped = set(excluded_self)
+    gate_states = states                      # 对照闸吃全池(见上注)
+    states = [s for s in states if s["source"] not in dropped]
     if control is None:
         control = load_keyed_control()
-    kinds_accused = {s["source"]: {} for s in states}
-    for s in states:
+    # 评审 P2-b(#1551 r2):显式点名没命中要对账出声,不静默 ——
+    # 拼错名时旧行为只打「池内无同名源」提示,读起来像点名生效了。
+    pool_names = {s["source"] for s in gate_states}
+    pool_stems = {Path(n).stem for n in pool_names}
+    self_sources_missed = sorted(
+        n for n in set(self_sources or ())
+        if n not in pool_names and n not in pool_stems)
+    gate_kinds_accused = {s["source"]: {} for s in gate_states}
+    for s in gate_states:
         for kind, agg in s["kinds"].items():
-            kinds_accused[s["source"]][kind] = {
+            gate_kinds_accused[s["source"]][kind] = {
                 k for k, a in agg.items() if a["accused"]}
+    # 读数侧吃排除后的池;闸侧吃全池(同形状,只少被排除的源)
+    kinds_accused = {n: acc for n, acc in gate_kinds_accused.items()
+                     if n not in dropped}
     pool_accused: dict = {}
-    for s in states:
-        for kind, acc in kinds_accused[s["source"]].items():
+    for s in gate_states:
+        for kind, acc in gate_kinds_accused[s["source"]].items():
             pool_accused.setdefault(kind, set()).update(acc)
 
     # 对照闸(在前;候选文件里没出现的类型不查对照)
@@ -972,6 +1028,13 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
         "schema": "keyed-overlap/1",
         "feed": str(feed_path),
         "seed": seed,
+        "excluded_self": excluded_self,
+        # 评审 P1-1:exclude_self 开着而 excluded_self 为空 = 漏认自身,
+        # 人读输出出提示行(词干供人核对),不让读数虚高静默。
+        "self_stem": self_stem if exclude_self else None,
+        "self_sources": sorted(self_sources or ()),
+        # 评审 P2-b:点名里不在池内的名字,人读输出逐个列出
+        "self_sources_missed": self_sources_missed if exclude_self else [],
         "pool": sorted(s["source"] for s in states),
         "pool_status": pool_status,
         "ip_tokens": ip_tokens,
@@ -1078,6 +1141,24 @@ def overlap_text(res: dict) -> str:
     for kind, r in res["kinds"].items():
         c = r["control"]
         lines.append(f"[control] {kind} 对照 {c['hits']}/{c['n']} 池命中")
+    # #1539:候选自身被排除时明说,不让读数静默换口径;括号补一句闸
+    # 口径(评审 P3-3:与 [control] 行并排时读者会以为闸也缩了池)。
+    for name in res.get("excluded_self", []):
+        lines.append(f"[self] 已排除自身: {name}(对照闸仍按全池)")
+    # 评审 P1-1:漏认自身时出声 —— 排除开着却一个都没认出,提示词干
+    # 与约定,不让读数虚高被自身盖住这件事没有信号。点名过就不打这句:
+    # 原因要说对(评审 P2-b),没命中由下面的点名未命中行负责。
+    if (res.get("self_stem") and not res.get("excluded_self")
+            and not res.get("self_sources")):
+        lines.append(
+            f"[self] 池内无与候选文件同名的源({res['self_stem']});"
+            "候选若已物化且文件名≠源名,本读数仍含自身"
+            "(派生面文件可用 --self-source 点名)")
+    # 评审 P2-b:显式点名里不在池内的名字逐个列出,不静默。
+    missed = res.get("self_sources_missed") or []
+    if missed:
+        lines.append("[self] --self-source 点名的 " + ", ".join(missed)
+                     + " 在池内不存在(未排除)")
     # P1-3:池里有索引缺失 / 不可读的源时醒目提醒,不让独占率静默虚高。
     for st in res.get("pool_status", []):
         if st["status"] != "readable":

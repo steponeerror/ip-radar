@@ -84,6 +84,17 @@ _REQUIRED_COLUMNS = ("ip", "weight", "last_seen")
 # 腿,两条全挂 = 上游封禁 / 站挂,必须 raise 让任务级失败行落账。
 _REQUIRED_LEGS = ("bruteforce", "webattack")
 
+# webattack 腿残缺下限守卫(#1496 / review-1483-r2 P3,可选不阻塞项):
+# 新文件可解析行数低于旧件一成时按失败处理、保留旧件——上游若发一份
+# 只有几十行的合法 webattack 文件,不守卫会直接顶掉约 2,865 行的好证据,
+# 要等下一次成功拉取(最长约 12 小时)才恢复,期间本源证据大面积消失。
+# 与 malicious_ip 的 MIN_UNION_KEYS、rir_abuse 的 _MIN_NET_OBJECTS 同款
+# fail-closed 做法:200-OK 残缺载荷按 RuntimeError 拒收 → 旧文件一字节
+# 不动、leg 记 last_partial_failure / last_partial_errors(任务面提示)+
+# logger.warning(日志出声)。只护 webattack:bruteforce 实测仅百余行,
+# 一成线易误伤正常波动。
+_WEBATTACK_FLOOR_FRACTION = 0.1
+
 
 def _iso_from_epoch(raw: str) -> str | None:
     """Unix 秒 → ISO UTC 串;解析不了返回 None(调用方计数)。"""
@@ -197,6 +208,8 @@ class SecondEdgeIntelSource(Source):
                         self.name, kind)
                     continue
                 rows = self._validate_rows(kind, text)
+                if kind == "webattack":
+                    self._webattack_floor(kind, dest, rows)
                 if not rows:
                     if kind == "portscan":
                         # 只有表头(或 0 可解析数据行)的 portscan:同空件
@@ -239,6 +252,39 @@ class SecondEdgeIntelSource(Source):
                 return True
         return False
 
+    def _webattack_floor(self, kind: str, dest: Path, rows: int) -> None:
+        """#1496 残缺下限守卫:旧件存在且新件行数 < 旧件一成时抛
+        RuntimeError(调用方按失败处置,旧件不动、任务面出声)。旧件
+        不存在或读不了 = 无基线,不拦。"""
+        if not dest.exists():
+            return
+        try:
+            old = self._count_parseable_ips(
+                dest.read_text(encoding="utf-8-sig", errors="replace"))
+        except OSError:
+            return
+        if rows < old * _WEBATTACK_FLOOR_FRACTION:
+            raise RuntimeError(
+                f"{self.name}: {kind} payload has only {rows} parseable "
+                f"rows, below {_WEBATTACK_FLOOR_FRACTION:.0%} of previous "
+                f"{old} — likely truncated upstream, refusing to "
+                f"overwrite existing data")
+
+    def _count_parseable_ips(self, text: str) -> int:
+        """可解析 ip 行数(_validate_rows 的计数半身,守卫复用)。"""
+        reader = csv.DictReader(text.splitlines())
+        n = 0
+        for row in reader:
+            ip = (row.get("ip") or "").strip()
+            if not ip:
+                continue
+            try:
+                ipaddress.ip_address(ip)
+            except ValueError:
+                continue
+            n += 1
+        return n
+
     def _validate_rows(self, kind: str, text: str) -> int:
         """形状守卫:表头含 ip/weight/last_seen 三列 + 至少一行 ip 列可
         解析;不合格抛 RuntimeError(调用方转失败、旧文件不动)。
@@ -251,17 +297,7 @@ class SecondEdgeIntelSource(Source):
                 f"{self.name}: unexpected {kind} header (missing "
                 f"{missing}; upstream format may have changed) — refusing "
                 f"to overwrite existing data")
-        n = 0
-        for row in reader:
-            ip = (row.get("ip") or "").strip()
-            if not ip:
-                continue
-            try:
-                ipaddress.ip_address(ip)
-            except ValueError:
-                continue
-            n += 1
-        return n
+        return self._count_parseable_ips(text)
 
     # ── 解析(harvest → 基类 rebuild;infra gate / 时间绊线 / 提交回
     #    调全套都在基类 Source.rebuild 里,不覆写)──
