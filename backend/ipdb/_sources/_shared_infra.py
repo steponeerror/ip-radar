@@ -351,7 +351,9 @@ def reserved_domain_reason(host: str) -> Optional[str]:
     整串或 ``.test`` / ``.invalid`` / ``.localhost`` / ``.example`` 后缀
     → ``reserved-domain:<条目>``(按类计数,进各源拒绝分账);不在 →
     None。evil.com / malicious.com 这类「长得像测试但实为注册域」的名字
-    不在这里——照收为证据,待人裁(review-1501 P1-1)。"""
+    不在这里——它们随热门域线(主域名在 Tranco 前 100 万,甲/丙形态)
+    拒收(#1511 T5 起,review-1501 P2-B 裁定:包里的测试串不是恶意
+    证据,裁决前拒收);本函数只管 RFC 保留域。"""
     h = host.strip().lower().rstrip(".")
     if not h:
         return None

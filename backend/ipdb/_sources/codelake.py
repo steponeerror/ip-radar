@@ -116,10 +116,15 @@ class CodelakeSource(Source):
                                         # 的行(oast 家族)在表上被跳过
     infra_noise_filter = True           # #531 契约:显式声明;无 IP 行,IP 载入
                                         # 面无物可滤
-    popular_hosts = "reject"            # #1511 T5(原 T3 口径):联络型源——一行
-                                        # 只是「某个包联系过这台主机」,主域名在
-                                        # Tranco 前 100 万的甲(裸主机/www.)/丙
-                                        # (厂商子域)形态不出键;乙租户子域照收
+    popular_hosts = "reject"            # #1511 T5(原 T3 口径):联络型源
+                                        # ——实测依据(设计稿 §1,2026-12-19
+                                        # 样本):排除前入库行里 187 行的主域名
+                                        # 落在 Tranco 前 100 万,把本源当指控
+                                        # 型会把日常大站整列进去;一行只是
+                                        # 「某个包联系过这台主机」,主域名在
+                                        # Tranco 前 100 万的甲(裸主机/www.)/
+                                        # 丙(厂商子域)形态不出键;乙租户子域
+                                        # 照收
 
     def validate_content(self, text: str) -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交;netapi_domains #1060 同形):
