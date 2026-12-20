@@ -38,7 +38,7 @@
 
 - **One verdict, plus the evidence behind it** — every IP gets a plain-words verdict and a 0–100 confidence, with each source's say laid out; 0 means "no evidence", not innocence. How the confidence is computed: the manual's [Reading results](doc/MANUAL.md#3-reading-results).
 - **Geo and ASN** — country, city, autonomous system (ASN), and the organization registered with the RIR; China's ISP classification (incl. HK/MO/TW) is recognized too.
-- **Proxy · VPN · Tor · cloud, spotted at a glance** — live-checked proxy lists, VPN ranges (incl. NordVPN & ProtonVPN), Tor exits, the big three CDNs' edges, and eight cloud publishers' hosting ranges, all labeled; known infra also shows its service identity (8.8.8.8 → DNS · Google Public DNS).
+- **Proxy · VPN · Tor · cloud, spotted at a glance** — live-checked proxy lists, VPN ranges (incl. NordVPN & ProtonVPN), Tor exits, three CDNs' edges (Cloudflare, Fastly, CloudFront), and eight cloud publishers' hosting ranges, all labeled; known infra also shows its service identity (8.8.8.8 → DNS · Google Public DNS).
 - **IPv6 lookups too** — bare addresses and small CIDRs resolve directly; threat lists whose upstream has no v6 data say so honestly.
 - **One container, the whole stack** — all but the 8 keyed sources need zero keys and build themselves on first start; concurrency bends to host RAM, refreshes are staggered per source, and light/dark themes are one click apart.
 
@@ -126,7 +126,7 @@ The data doesn't sit still after install. The project ships an automated loop th
 - **A health round checks every source** (every 8 hours on the demo site) — it probes each source; sources that keep failing land in the admin console's "pending" list with two choices for you (disable / keep watching), and lookups that disagree with known answers automatically open a ticket (a GitHub issue), plus an alert push if a notification URL is configured. What each round did and spent is reported on the admin console's "Ops" page.
 - **A discovery round hunts for new sources daily** — candidates first, then hands-on measurement; those that pass get a ticket opened automatically (labeled `needs-triage`). Adding them is your call.
 - **Spending is capped** — model calls are budgeted per round and per month: the monthly cap defaults to ¥30, and the discovery round has its own separate ¥20 cap. Hit the cap and it stops; nothing burns money quietly.
-- **Add a source yourself** — the three-step "add → evaluate → tune" path ([manual chapter 6](doc/MANUAL.md#6-source-lifecycle-add--evaluate--tune)), or the three bundled AI skills (`.pi/skills/`) that let an agent wire a source in for you in one sentence.
+- **Add a source yourself** — the three-step "add → evaluate → tune" path ([manual chapter 6](doc/MANUAL.md#6-source-lifecycle-add--evaluate--tune)), or the three source-lifecycle skills in `.pi/skills/` (`discover-intel-sources`, `add-intel-source`, `manage-intel-source`) that let an agent wire a source in for you in one sentence.
 
 On a self-hosted instance, enter model credentials under the admin console's "Settings" first, then trigger rounds by hand from the "Ops" page; to run them on a schedule, set up cron as described in [`deploy/ops-cron.md`](deploy/ops-cron.md).
 
