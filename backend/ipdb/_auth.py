@@ -140,7 +140,21 @@ async def bootstrap_admin() -> None:
                 stored = await s.scalar(
                     select(User.hashed_password).where(User.is_superuser).limit(1)
                 )
-            if stored is not None and not PasswordHelper().verify_and_update(env_pwd, stored)[0]:
+            if stored is not None:
+                # 评审 review-1637 P2:库内哈希无法识别(手工改坏 auth.db)时
+                # verify 会抛 UnknownHashError;启动段在 yield 之前,不能让
+                # 它带崩应用——改前这条路径不读哈希,坏行只影响登录。
+                try:
+                    matched = PasswordHelper().verify_and_update(env_pwd, stored)[0]
+                except Exception:
+                    matched = None
+                    logger.warning(
+                        "库内管理员密码哈希无法校验(格式不认识);"
+                        "登录可能失败,如需重置请重建 auth.db"
+                    )
+            else:
+                matched = True
+            if matched is False:
                 logger.warning(
                     "IP_RADAR_ADMIN_PASSWORD 与库内管理员密码不一致;"
                     "登录以库内密码为准,本次启动不会更新密码"
