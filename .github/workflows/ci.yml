@@ -429,6 +429,15 @@ jobs:
       # 脚本位置算缺省,此处显式传是双保险)。红时逐条 `file:line` 点名。
       - name: Changelog structure gate (#1207)
         run: python ../scripts/check_changelog_structure.py ../doc/CHANGELOG.md
+      # #1625:THIRD-PARTY-NOTICES 同步闸——重新生成三面依赖清单(frontend/ops 锁
+      # 文件 + backend importlib.metadata,本 job 已装 requirements-dev 含生产依赖),
+      # 与入库件比对(分段口径),不一致即红。挂在 backend job,紧跟 Changelog
+      # gate;scripts 单测在 repo_gates job);
+      # 残包口径见生成脚本 docstring(#1623)。
+      # 已知缝:只改 frontend/** 的 PR 本 job 跳过,闸不跑(见 PR 描述 residual risks)。
+      - name: Third-party notices sync gate (#1625)
+        working-directory: backend
+        run: python ../scripts/check_third_party_notices.py
       - name: Bit-identity smoke (R3-F2①) — bench_lookup snapshot/compare round-trip
         run: ../scripts/ci_bitidentity_smoke.sh
       # #304③ 的全量单进程参考跑和 SKIP 计数摘要,#1172 起在独立夜间 workflow
