@@ -77,6 +77,9 @@ _MIN_TOTAL_V4 = 400
 
 class JpMobileCarriersSource(Source):
     name = "jp_mobile_carriers"
+    # #1622 数据许可声明(仓库无 LICENSE 文件(手册源表 + 模块头注,2026-12-18 所有者裁接))
+    data_license = "unknown"
+    attribution = {"name": "chromsh/japan-mobile-career-ip-address", "url": "https://github.com/chromsh/japan-mobile-career-ip-address"}
     category = "asset"             # 基础设施角色(is_mobile 移动运营商网段)
     filename = "jp_mobile_carriers"  # 目录,四家各一份 JSON(vps_geofeeds 同式)
     url = None                     # 单源多端点(cn_isp/cloud_ranges/vps_geofeeds 先例);展示面链 _REPO

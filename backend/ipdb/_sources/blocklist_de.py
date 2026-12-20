@@ -49,6 +49,9 @@ _PRIORITY = {"brute-force": 0, "infected-system": 1, "spam": 2, "scanner": 3, "b
 
 class BlocklistDeSource(IpListSource):
     name = "blocklist_de"
+    # #1622 数据许可声明(上游无数据许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "Blocklist.de", "url": "https://www.blocklist.de"}
     category = "threat"
     url = ""  # unused — custom download() handles multiple URLs
     url_exempt = True  # #253:url 有意空串(多端点走 _BASE_URL),护栏豁免

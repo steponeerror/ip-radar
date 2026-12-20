@@ -30,6 +30,9 @@ def _is_record_line(line: str) -> bool:
 
 class MetowolfIplistSource(Source):
     name = "metowolf_iplist"
+    # #1622 数据许可声明(社区维护地理表,上游无许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "metowolf/iplist", "url": "https://github.com/metowolf/iplist"}
     category = "geo_asn"
     url = ("https://raw.githubusercontent.com/metowolf/iplist/master/"
            "data/special/china.txt")

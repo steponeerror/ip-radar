@@ -40,6 +40,9 @@ _API_BASE = "https://api.abuseipdb.com/api/v2/blacklist"
 class AbuseIPDBSource(IpListSource):
     # ── required for discovery + lifecycle ──
     name = "abuseipdb"
+    # #1622 数据许可声明(黑名单端点无公开数据许可条款(仓内无证据;#1622 工作日志待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "AbuseIPDB", "url": "https://www.abuseipdb.com"}
     # 上游唯一时间 = 最近一次报告(lastReportedAt,#523 裁决 Q27):
     # 只写 last_seen,不写 first_seen(旧行为同值双填,分数不变)。
     single_timestamp_means = "last_seen"

@@ -23,6 +23,9 @@ from ._base import DEFAULT_USER_AGENT
 
 class GeoLiteCitySource(Source):
     name = "geolite_city"
+    # #1622 数据许可声明(模块头注「GeoLite2 EULA / CC BY 4.0, rehosted by P3TERX」——现行 GeoLite2 走 EULA;两说法并存,待所有者终裁)
+    data_license = "LicenseRef-MaxMind-GeoLite2-EULA"
+    attribution = {"name": "MaxMind GeoLite2", "url": "https://www.maxmind.com"}
     category = "geo_asn"
     fields = ("city", "country_code")
     url = ("https://github.com/P3TERX/GeoLite.mmdb/releases/latest/download/"

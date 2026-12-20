@@ -99,6 +99,9 @@ def _parse_ts(text: str) -> datetime:
 
 class HonyportSource(CsvSource):
     name = "honyport"
+    # #1622 数据许可声明(自建蜜罐观测(ADR 0017),本项目自有数据)
+    data_license = "LicenseRef-IPRadar-SelfCollected"
+    attribution = {"name": "IP Radar self-run honeypot", "url": "https://github.com/steponeerror/ip-radar"}
     category = "threat"
     url_exempt = True        # 本地挂载目录取件,无远端 URL(#253 护栏豁免)
     filename = "honyport_observed.csv"

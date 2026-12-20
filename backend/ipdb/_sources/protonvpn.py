@@ -13,6 +13,9 @@ from ._base import IpListSource
 
 class ProtonVPNSource(IpListSource):
     name = "protonvpn"
+    # #1622 数据许可声明(mthcht/awesome-lists 镜像面,上游无许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "mthcht/awesome-lists", "url": "https://github.com/mthcht/awesome-lists"}
     category = "asset"
     url = ("https://raw.githubusercontent.com/mthcht/awesome-lists/main/"
            "Lists/VPN/ProtonVPN/protonvpn_ip_list.csv")

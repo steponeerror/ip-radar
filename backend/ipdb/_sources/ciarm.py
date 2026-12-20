@@ -19,6 +19,9 @@ from ._base import IpListSource
 
 class CiarmSource(IpListSource):
     name = "ciarm"
+    # #1622 数据许可声明(主页无明示许可条款(2026-11-29 核,模块头注))
+    data_license = "unknown"
+    attribution = {"name": "CINS BadGuys (CINS Army)", "url": "https://cinsscore.com"}
     category = "threat"
     url = "https://cinsscore.com/list/ci-badguys.txt"
     filename = "ciarm_badguys.txt"

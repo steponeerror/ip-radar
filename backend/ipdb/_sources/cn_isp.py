@@ -32,6 +32,9 @@ _ISP_FILES = {
 
 class ChineseISPSource(Source):
     name = "cn_isp"
+    # #1622 数据许可声明(多文件聚合(国内 ISP 网段);各上游无许可声明入档)
+    data_license = "unknown"
+    attribution = {"name": "cn_isp data publishers (see module docstring)", "url": "https://github.com/gaoyifan/china-operator-ip"}
     category = "geo_asn"
     fields = ("country_code", "carrier", "is_isp", "ip_range")
     url = ""  # 多文件源:download() 迭代 _ISP_FILES,无单一权威 URL,

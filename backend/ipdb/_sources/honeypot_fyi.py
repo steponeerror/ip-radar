@@ -50,6 +50,9 @@ logger = logging.getLogger(__name__)
 
 class HoneypotFyiSource(Source):
     name = "honeypot_fyi"
+    # #1622 数据许可声明(doc/NEEDS.md:public unlicensed 注记)
+    data_license = "unknown"
+    attribution = {"name": "Honeypot.fyi", "url": "https://honeypot.fyi"}
     category = "threat"
     url = "https://honeypot.fyi/data/blocklist.csv"  # 档案 /blocklist.csv 已 404(2026-11-18),见 docstring
     filename = "honeypot_fyi.csv"

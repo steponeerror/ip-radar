@@ -35,6 +35,9 @@ _RECORD_RE = re.compile(
 
 class RootServersSource(Source):
     name = "root_servers"
+    # #1622 数据许可声明(IANA named.root 分发条款未入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "IANA", "url": "https://www.iana.org"}
     category = "asset"
     fields = ("service",)
     url = _URL

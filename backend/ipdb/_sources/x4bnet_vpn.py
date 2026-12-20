@@ -7,6 +7,9 @@ from ._download import (
 
 class X4BNetVPNSource(IpListSource):
     name = "x4bnet_vpn"
+    # #1622 数据许可声明(X4BNet/lists_vpn 无数据许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "X4BNet/lists_vpn", "url": "https://github.com/X4BNet/lists_vpn"}
     category = "asset"
     url = "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt"
     filename = "x4bnet_vpn.txt"

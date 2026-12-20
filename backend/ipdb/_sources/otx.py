@@ -144,6 +144,9 @@ def _cursor_now() -> datetime.datetime:
 
 class OtxSource(Source):
     name = "otx"
+    # #1622 数据许可声明(OTX pulses 为用户提交内容,无单一数据许可(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "AlienVault OTX", "url": "https://otx.alienvault.com"}
     category = "threat"
     url = "https://otx.alienvault.com/api/v1/pulses/activity"
     filename = "otx_ips.csv"

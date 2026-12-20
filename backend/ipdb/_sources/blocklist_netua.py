@@ -78,6 +78,9 @@ def _classify(reason: str) -> str:
 
 class BlocklistNetUaSource(Source):
     name = "blocklist_netua"
+    # #1622 数据许可声明(上游无数据许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "blocklist.net.ua", "url": "https://blocklist.net.ua"}
     category = "threat"
     url = "https://blocklist.net.ua/blocklist.csv"
     filename = "blocklist_netua.csv"

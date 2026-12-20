@@ -10,6 +10,9 @@ from ._base import IpListSource
 
 class EmergingThreatsSource(IpListSource):
     name = "emerging_threats"
+    # #1622 数据许可声明(Emerging Threats 规则面免费,数据许可未入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "Emerging Threats (Proofpoint)", "url": "https://rules.emergingthreats.net"}
     category = "threat"
     url = ("https://rules.emergingthreats.net/"
            "fwrules/emerging-Block-IPs.txt")

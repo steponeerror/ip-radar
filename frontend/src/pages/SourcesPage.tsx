@@ -998,6 +998,19 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                       </span>
                                     </DetailRow>
                                   )}
+                                  {/* 数据许可行(#1622):全源读 /api/sources 新透出的
+                                      data_license 字段(此前手写 i18n 死文案);unknown ≠ 清白
+                                      → 出「待核对」文案。下方既有署名行的许可串(licenseKey
+                                      专用文案)保持不动,人工文案作为迁移前的兜底保留 */}
+                                  {s.data_license != null && (
+                                    <DetailRow label={t("sources.detail.license")}>
+                                      <span data-detail="data-license" className="break-all text-zinc-400">
+                                        {s.data_license === "unknown"
+                                          ? t("sources.detail.licenseUnknown")
+                                          : s.data_license}
+                                      </span>
+                                    </DetailRow>
+                                  )}
                                   {/* 证据索引(#1002):仅带证据索引的源有这块;其余源零变化 */}
                                   {s.keys != null && (
                                     <DetailRow label={t("sources.detail.keys")}>

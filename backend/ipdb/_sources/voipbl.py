@@ -47,6 +47,9 @@ logger = logging.getLogger(__name__)
 
 class VoipblSource(Source):
     name = "voipbl"
+    # #1622 数据许可声明(主页免费服务 + GPL 式无担保声明,无明示数据许可(2026-11-29 核,模块头注))
+    data_license = "unknown"
+    attribution = {"name": "voipbl.org (ScopServ International)", "url": "https://www.voipbl.org"}
     category = "threat"
     url = "https://www.voipbl.org/update/"   # 直写 https(http 会 307 跳,省一跳也避开重定向告警)
     filename = "voipbl.txt"
