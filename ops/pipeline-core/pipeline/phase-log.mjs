@@ -183,12 +183,14 @@ export function logPhaseDone({ prefix, name, dir, durMs, outcome = { status: "do
   write(`${head}:${detail ?? "工件见轮目录"}${tail}\n`);
 }
 
-// SYNTH 完成行专供(brief:出打「总结报告 → <工件路径>」)
-export function logSynthDone({ prefix, dir, durMs, write }) {
+// SYNTH 完成行专供(brief:出打「总结报告 → <工件路径>」);#1563 trimmed 在场时行尾出
+// 「摘要被裁」降级注(重试尽仍超行;数字=trimSynthSummary 工件同一份,不手抄第二处)。
+export function logSynthDone({ prefix, dir, durMs, write, trimmed }) {
   const t0 = t0ByPhase.get("SYNTH");
   const dur = durMs ?? (t0 != null ? Date.now() - t0 : null);
   const tail = dur == null ? "耗时未知" : `${(dur / 1000).toFixed(1)}s`; // P2-2 同律:无 t0 不打假 0.0s
-  write(`${prefix} 总结报告 → ${path.join(dir, A.SYNTH_REPORT)},${tail}\n`); // #1346 评审 P3:名表单源 ARTIFACTS.SYNTH_REPORT,不手抄文件名
+  const cut = trimmed ? `,摘要被裁(原 ${trimmed.original_lines} 行,裁到 ${trimmed.kept_lines} 行,#1563)` : "";
+  write(`${prefix} 总结报告 → ${path.join(dir, A.SYNTH_REPORT)},${tail}${cut}\n`); // #1346 评审 P3:名表单源 ARTIFACTS.SYNTH_REPORT,不手抄文件名
 }
 
 // DEEP 逐假设深查行(k/N 序号;spawn 批面调用)。spawn 时点记模块级 Map(键 prefix:hid;

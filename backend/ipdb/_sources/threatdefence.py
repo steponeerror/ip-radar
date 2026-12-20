@@ -237,6 +237,10 @@ class ThreatdefenceSource(Source):
     provenance_tier = "C"              # 聚合派生档(同上);不计印证票
     honeypot_methodology = False       # 无蜜罐自采面
     infra_noise_filter = True          # #531 契约:显式声明
+    cidr_rows = False                  # #1570(design-1506 §3 清点唯一漏网):
+                                       # harvest 刻意不收 /24 段(cidr-range
+                                       # 跳过,宁少算),声明只改采样面列选
+                                       # 择,入库面行为不变
     popular_hosts = "reject"           # #1511 T3:联络型源,甲/丙热门
                                        # 域行不出键(乙租户子域照收)
 

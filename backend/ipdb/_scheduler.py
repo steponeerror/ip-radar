@@ -428,6 +428,9 @@ class RefreshScheduler:
             _alerts.prune(now)
             from . import _ops_notify   # #741:每日摘要 09:00 Europe/Berlin 惰性判到
             _ops_notify.daily_digest_tick(now)
+            # #1562:round_fail 恢复扫(轮事实驱动,cron node 直跑车道不经
+            # backend,由本轮扫按 rounds/<id>/state.json 最新终态判恢复)。
+            _ops_notify.sweep_round_recovery()
             # A5 磁盘将满告警(#900):数据目录所在盘可用 <阈值推一条,24h
             # 至多一条(状态面在 _alerts.check_disk_free 内;异常由本块
             # 兜底 except 吞,调度零影响)。

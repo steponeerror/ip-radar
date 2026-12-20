@@ -221,7 +221,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     开关惰性)
     + sgitf_ai_agents(#1457,2026-12-19 接入,#531 新源默认开;无 IP 面 no-op):
     哪个源没过评审就打开开关
-    (多出一个名字)、或十七个里哪个声明被删,都在这里红。新增事故源
+    (多出一个名字)、或十八个里哪个声明被删,都在这里红。新增事故源
     接入或翻开存量源时先改这里。ziyadnz(2026-10-18 初代事故源)随
     2026-12-02 撤源出列。"""
     import ipdb._registry as reg
@@ -243,6 +243,9 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "threatdefence",     # #1456 (2026-12-19,#531 新源默认开)
         "loldrivers",        # #1451 (2026-12-19) #531 新源默认开,纯键源无 IP 行无物可滤
         "artex_ioc_feed",    # #1458 (2026-12-19,#531 声明契约新源)
+        # phishdestroy 出列(评审 P2-3,2026-12-20:#1454 无 IP 行 = 无物
+        # 可滤,改与 netapi_domains / ut1_ddos 先例一致显式 False;原按
+        # wave2 任务书写 True,是否统一成「无 IP 行 = False」待人裁)
     }
 
 

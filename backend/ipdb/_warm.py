@@ -370,7 +370,7 @@ def _worker_loop() -> None:
     # 任何一次 request_round(每源 done / 每批 done 各一次)都会把定期整读
     # 概率很低,被饿死的恰是不更新的源。现在:记住下一个定期点 next_full,
     # 被唤醒只处理增量请求,没到定期点带着剩余时长回去等,到点才整读并重设。
-    # 无限推迟——自动刷新调度器 30 分钟扫一次,92 个源 2 小时内一个不更新
+    # 无限推迟——自动刷新调度器 30 分钟扫一次,93 个源 2 小时内一个不更新
     # interval 每次醒来现读(旋钮不 import 期读死的既定纪律)。
     next_full = time.monotonic() + interval_hours() * 3600
     while _stop_ev is not None and not _stop_ev.is_set():
