@@ -144,6 +144,11 @@ def sentinel_probe(source, lookup_fn, n: int = 20,
     # 人一眼分清是源解析错还是采样错(#1492 判例:派生网段列地址被当
     # 成员,12/20 假红;#1509 评审 F9:未命中≠采样面错,措辞改中性
     # 列举可能原因,不预设哪个嫌疑)。
+    # #1673(design-1506 §5.2):失败原因清单去掉「ingest-time
+    # infra-noise gate」与「采样进了网段列地址」两条 —— 解析器面下噪声
+    # 闸已在 member_networks 内部过掉、网段列不再是采样面来源,这两类
+    # 踩空不再存在;采样仍走旧面(缺省)时该条也基本是冗余嫌疑,先从
+    # 清单拿掉,T7 删旧面时随文案一并收口。
     passed = ok == len(ips)
     out = {**base, "pass": passed, "probes": probes, "ok": ok,
            "status": "OK" if passed else "FAILED"}
@@ -151,8 +156,8 @@ def sentinel_probe(source, lookup_fn, n: int = 20,
         out["reason"] = (
             f"sampled {len(ips)} addresses, {len(ips) - ok} not in "
             f"ingest face; possible causes: source makes no named "
-            f"accusation for these addresses / ingest-time infra-noise "
-            f"gate / stale library / missing asset axis")
+            f"accusation for these addresses / stale library / "
+            f"missing asset axis")
     return out
 
 

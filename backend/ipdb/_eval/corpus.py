@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import ipaddress
 import json
+import os
 import random
 import re
 import zlib
@@ -295,9 +296,65 @@ def _ips_from_tokens(tokens, stats,
     return valid
 
 
+# #1673(design-1506 §5.2 T5):采样面切换开关。缺省旧面(正则面,行为
+# 零变化);新面 = 解析器面(member_networks(),T2 落地的行路径 / CSV
+# 行路径;harvest 源待 T3、自写 rebuild 源待 T4)。显式参数优先于环境
+# 变量;环境变量值 "1"/"true"(大小写不敏感)开新面。T6 才把缺省
+# 翻到新面(design §5.3 迁移步骤)。
+PARSER_FACE_ENV = "IP_RADAR_EVAL_PARSER_FACE"
+
+
+def parser_face_enabled(explicit: bool | None = None) -> bool:
+    """解析器面是否开启(#1673):显式参数 > 环境变量 PARSER_FACE_ENV >
+    缺省关(旧面)。"""
+    if explicit is not None:
+        return explicit
+    return os.environ.get(PARSER_FACE_ENV, "").strip().lower() in ("1", "true")
+
+
+def member_probe_ips(source) -> list[str]:
+    """解析器面探测地址列表(#1673,design-1506 §5.2):逐个消费
+    source.member_networks(),每网段取一个探测地址 —— /32(及 /128)
+    网络地址即自身,其余取网络地址(确定性,不做随机主机地址,采样
+    可复算)。去重保序(member_networks 契约产出可含重复,review-1708
+    P2-8)。member_networks 缺省空生成器:harvest 源待 T3(#1671)、
+    自写 rebuild 源待 T4(#1672),本票在那些源上得空面。原始件缺失按
+    member_networks 契约抛 OSError,调用方自行处置。
+    """
+    out: list[str] = []
+    for cidr in source.member_networks():
+        out.append(str(ipaddress.ip_network(cidr).network_address))
+    return list(dict.fromkeys(out))
+
+
+def _fulltext_source_ips(source) -> list[str]:
+    """全文正则面键集(#1673:原 keysets._source_ips 旧读法逐字上收,
+    删掉 keysets 侧的第二份读法):_source_raw_text 拼接全文 → _IP_RE 抽
+    token → 剥掩码 → 四段点分 → ip_address 校验(非法丢弃,#949 票 4
+    同律)→ 去重排序。T5 过渡期 keysets._source_ips 缺省仍走本面(开关
+    缺省旧面,月轮键集快照行为零变化);T7 删旧面时随 _IP_RE 一并退役。
+    """
+    import ipaddress
+    text = _source_raw_text(source)
+    if text is None:
+        return []
+    tokens = _IP_RE.findall(text)
+    ips = {t.split("/")[0] for t in tokens}          # strip CIDR mask
+    ips = {ip for ip in ips if ip.count(".") == 3}
+    valid = []
+    for ip in sorted(ips):
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        valid.append(ip)
+    return valid
+
+
 def sample_source_ips(source, n: int, rng: random.Random | None = None,
                       run_seed: int | None = None,
-                      stats: dict[str, int] | None = None) -> list[str]:
+                      stats: dict[str, int] | None = None,
+                      parser_face: bool | None = None) -> list[str]:
     r"""Archetype-agnostic: regex-extract IP/CIDR tokens from the source's raw
     file and sample n (without replacement, capped at available).
     run_seed(S36)非 None 时覆盖 rng:run 级采样不随源名/文件内容可预测。
@@ -316,10 +373,19 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
     不变(网段清单源的网段地址就在入库面里,所有者裁决 2026-12-20)。
     目录源逐文件判定 CSV 面,文本面语义与拼接版一致。
     #1506:网段形 token 按源级声明 cidr_rows 分流(True 保留剥掩码后
-    网络地址,False 丢弃并计 non_ipv4_tokens)。"""
+    网络地址,False 丢弃并计 non_ipv4_tokens)。
+    #1673:parser_face 开(参数或 PARSER_FACE_ENV,见 parser_face_enabled)
+    时整段正则/CSV 列面逻辑旁路,改走解析器面 member_probe_ips:
+    member_networks() 每网段一个探测地址 → 去重 → 洗牌 → 取 n。噪声闸
+    在 member_networks 内部已过(design §8 问题 2 推荐:噪声闸之后才算
+    成员,已获所有者认),此处不再闸。"""
     if run_seed is not None:
         rng = random.Random(run_seed)   # run 级 seed 优先于外部 rng(S36 反定向策展)
     rng = rng or random.Random()
+    if parser_face_enabled(parser_face):
+        ips = member_probe_ips(source)
+        rng.shuffle(ips)
+        return ips[:n]
     tokens: list[str] = []
     for _p, text in _iter_source_texts(source, stats):
         cells = _csv_indicator_cells(
@@ -340,6 +406,7 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
 def sample_source_ips_with_stats(source, n: int,
                                  rng: random.Random | None = None,
                                  run_seed: int | None = None,
+                                 parser_face: bool | None = None,
                                  ) -> tuple[list[str], dict[str, int]]:
     """sample_source_ips + 采样跳过统计(#747:二进制文件/非法 token 的
     跳过写进该源样本工件,宁少算 + 一切声明可证伪;#754 增 .gz 流式解压
@@ -350,7 +417,8 @@ def sample_source_ips_with_stats(source, n: int,
     stats = {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
              "gz_files_read": 0, "gz_truncated_files": 0,
              "gz_failed_decompress_files": 0, "non_ipv4_tokens": 0}
-    ips = sample_source_ips(source, n, rng, run_seed, stats)
+    ips = sample_source_ips(source, n, rng, run_seed, stats,
+                            parser_face=parser_face)
     return ips, stats
 
 
