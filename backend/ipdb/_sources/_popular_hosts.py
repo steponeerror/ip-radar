@@ -122,14 +122,16 @@ def load_tranco_snapshot() -> tuple[frozenset[str], str]:
     base = Path(next(iter(spec.submodule_search_locations)))
     list_file = (base / "data" / "misp-warninglists" / "lists"
                  / TRANCO_LIST_DIR / "list.json")
+    # return 也进 try(评审 r2 P3-2:JSON 可解析但缺 list 键时
+    # payload["list"] 抛 KeyError,须同样 fail-open,不炸重建)。
     try:
         payload = json.loads(list_file.read_text(encoding="utf-8"))
+        return frozenset(payload["list"]), str(payload.get("version", ""))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         logger.warning(
             "popular hosts: Tranco list unreadable at %s (%s) — exclusion "
             "disabled (fail-open, no rows dropped)", list_file, exc)
         return frozenset(), ""
-    return frozenset(payload["list"]), str(payload.get("version", ""))
 
 
 @lru_cache(maxsize=1)

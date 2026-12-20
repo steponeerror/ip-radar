@@ -234,14 +234,33 @@ def test_popular_hosts_declarations_legal():
 
 
 def _module_calls_forbidden_reason_fns(fname: str) -> list[str]:
-    """模块源码里对 ``popular_host_reason(`` / ``shared_infra_reason(``
-    的调用点行号(AST Call 面,含嵌套)。"""
+    """非 reject 模块里触碰热门域 / 共享基础设施排除面的接线点行号。
+
+    四查(评审 r2 P2-2,照 review-1526 P1-1 的改法,只认 ``ast.Name``
+    完全相等的旧口径拦不住别名导入、属性调用、直接导表):① Call +
+    Name 直调;② ImportFrom.module 以 ``_popular_hosts`` /
+    ``_shared_infra`` 结尾(不管导哪个名字、有没有别名——导表常量
+    自己写循环也算接线);③ 普通及 ``import ipdb._sources._popular_hosts``
+    同查;④ ``ast.Attribute`` 调用(``_popular_hosts.popular_host_reason(h)``)。
+    """
     hits = []
     for node in ast.walk(ast.parse((SOURCES_DIR / fname).read_bytes())):
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                 and node.func.id in ("popular_host_reason",
                                      "shared_infra_reason")):
             hits.append(f"{fname}:{node.lineno}:{node.func.id}")
+        elif isinstance(node, ast.ImportFrom) and node.module and (
+                node.module.endswith(("_popular_hosts", "_shared_infra"))):
+            hits.append(f"{fname}:{node.lineno}:import-from {node.module}")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.endswith(("_popular_hosts", "_shared_infra")):
+                    hits.append(
+                        f"{fname}:{node.lineno}:import {alias.name}")
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("popular_host_reason",
+                                       "shared_infra_reason")):
+            hits.append(f"{fname}:{node.lineno}:attr {node.func.attr}")
     return hits
 
 

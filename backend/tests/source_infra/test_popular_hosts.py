@@ -140,6 +140,41 @@ def test_empty_snapshot_is_fail_open(monkeypatch):
     monkeypatch.setenv(ENV_SWITCH, "1")
     assert popular_host_reason("evil.com", snapshot=frozenset()) is None
 
+
+def test_supplementary_scarf_gateway_and_dnsrd_pinned(tranco):
+    """补充表新补两家钉测(评审 r2 P3:此前证据只在未入库的
+    measure 读数里,T1 合并改路径后无从对账):租户子域返回 None
+    (不被拒),厂商端点 api.scarf.sh 仍判丙 —— 补充表只收
+    gateway.scarf.sh 后缀,不收整个 scarf.sh。"""
+    hosts, _ = tranco
+    assert popular_host_reason("strix.gateway.scarf.sh",
+                               snapshot=hosts) is None
+    assert popular_host_reason("redhatupdating432.dnsrd.com",
+                               snapshot=hosts) is None
+    assert popular_host_reason("api.scarf.sh", snapshot=hosts) == \
+        "popular-vendor-subdomain:api.scarf.sh"
+
+
+def test_load_tranco_snapshot_missing_list_key_fails_open(
+        tmp_path, monkeypatch, caplog):
+    """JSON 可解析但缺 ``list`` 键 → 同样 fail-open(空集 + WARNING),
+    不炸重建(评审 r2 P3-2:return 挪进 try 后的行为钉测)。真身清单
+    不 patch —— 用假 spec 把包目录指到 tmp_path 里的形状坏文件。"""
+    list_file = (tmp_path / "data" / "misp-warninglists" / "lists"
+                 / "tranco" / "list.json")
+    list_file.parent.mkdir(parents=True)
+    list_file.write_text('{"version": "broken"}', encoding="utf-8")
+
+    class _FakeSpec:
+        submodule_search_locations = (str(tmp_path),)
+
+    monkeypatch.setattr("importlib.util.find_spec", lambda _: _FakeSpec())
+    with caplog.at_level(logging.WARNING,
+                         logger="ipdb._sources._popular_hosts"):
+        hosts, version = load_tranco_snapshot()
+    assert hosts == frozenset() and version == ""
+    assert "fail-open" in caplog.text
+
 # ── §5.1:联络型源拒收与 #1071 零行守卫的组合(§2.5)────────────
 
 class _Ev:

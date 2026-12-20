@@ -441,7 +441,7 @@ class ThreatdefenceSource(Source):
                 reasons[f"type:{typ or 'empty'}"] += 1
         dropped = sum(reasons.values())
         # 收尾行只在本源真走热门域线时才报 tranco 版本(P3-1:开关关
-        # 或声明非 reject 时不为打一个版本串把 130 MB 载进进程,也
+        # 或声明非 reject 时不为打一个版本串把 131 MB 载进进程,也
         # 不让对账的人误以为排除在生效)。
         if self.popular_hosts == "reject" and popular_hosts_enabled():
             tranco_ver = tranco_snapshot()[1] or "none"
@@ -452,7 +452,7 @@ class ThreatdefenceSource(Source):
             "top=%s tranco=%s tenant-suffixes=%d",
             accepted + dropped, accepted, dropped,
             ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-",
-            tranco_ver or "none", len(TENANT_PLATFORM_SUFFIXES))
+            tranco_ver, len(TENANT_PLATFORM_SUFFIXES))
         # 全量分账落 DEBUG(#1511 设计稿 §2.6,评审 P3-C:top=3 之外的
         # 拒绝原因也能对账,不用翻代码)。
         if reasons:

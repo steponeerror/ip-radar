@@ -393,7 +393,9 @@ class TestPopularHostReject:
 
     def test_env_switch_off_restores_full(self, tmp_path, caplog,
                                           monkeypatch):
-        # §2.7:开关关掉重建即恢复全部行(证据永不灭失)
+        # §2.7:开关关掉重建即恢复全部行(证据永不灭失);
+        # 收尾行报 tranco=off(r2 P3:开关关时不报快照版本,
+        # 不让对账的人误以为排除在生效)
         monkeypatch.setenv(ENV_SWITCH, "0")
         _, keys, msg = self._run(
             tmp_path, caplog,
@@ -401,6 +403,7 @@ class TestPopularHostReject:
             "domain,nike.com,low,c,,s,https://s/2,2026-12-10,,a\n")
         assert len(keys) == 2
         assert "dropped=0" in msg
+        assert "tranco=off" in msg
 
     def test_url_row_popular_host_both_keys_skipped(self, tmp_path, caplog):
         # url 行命中 → 网址键与派生域键都不出(同 shared 线口径)
