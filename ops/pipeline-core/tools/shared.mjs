@@ -121,7 +121,9 @@ export async function safeFetch(rawUrl, { method = "GET", maxBytes, timeoutMs, h
   try {
     for (;;) {
       const validated = await guardHop(url);
-      const hop = new Agent({ connections: 1, connect: { lookup: pinnedLookup(validated) } });
+      // undici 8 起缺省开 HTTP/2(#1584/#1669):本仓 Caddy 反代与直连上游两条路径均按 HTTP/1.1
+      // 实测,显式钉 allowH2: false 保持升级前后行为一致(事实包 facts-triage-4.md #1584 段)。
+      const hop = new Agent({ allowH2: false, connections: 1, connect: { lookup: pinnedLookup(validated) } });
       let r;
       try {
         r = await undiciFetch(url, {
