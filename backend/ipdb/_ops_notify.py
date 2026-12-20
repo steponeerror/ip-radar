@@ -467,7 +467,16 @@ def _render_digest(now: float) -> dict:
             for row in rows_[:_DIGEST_KEY_CAP]:
                 hours = max(0, int((now - row["active_since"]) / 3600))
                 dur = "不足 1 小时" if hours == 0 else f"{hours} 小时"
-                notified = "已推送" if row["last_notified"] else "未推送"
+                # #1658(review-1607 P3):last_notified IS NULL 在 #1589 后是两态
+                # ——首见挂起 / 发送失败退避中(后者记 meta_json.send_fail);读口已
+                # 带出 send_fail_count,退避中如实写,不再都印「未推送」。措辞与
+                # _log_send_fail 状态行同族(发送失败…退避重发)。
+                if row["last_notified"]:
+                    notified = "已推送"
+                elif row.get("send_fail_count"):
+                    notified = f"发送失败 {row['send_fail_count']} 次,退避中"
+                else:
+                    notified = "未推送"
                 lines.append(
                     f"- [{label}] {row['dedup_key']}(挂起 {dur},{notified})")
             if len(rows_) > _DIGEST_KEY_CAP:
