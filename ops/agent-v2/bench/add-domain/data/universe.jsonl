@@ -17,7 +17,7 @@
 {"split":"evolve","name":"anycast_census","url":"https://manycast.net/api/v1/export/IPv4-latest.csv.gz","category":"asset","archetype":"Source","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
 {"split":"evolve","name":"aprensec_malware","url":"https://www.aprensec.com/feeds/hashes/malware/aprensec-malware.csv","category":"threat","archetype":"Source","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
 {"split":"evolve","name":"az0_vpn_ip","url":"http://az0-vpnip-public.oooninja.com/ip.txt","category":"asset","archetype":"IpListSource","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
-{"split":"evolve","name":"binarydefense","url":"https://www.binarydefense.com/banlist.txt","category":"threat","archetype":"IpListSource","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
+{"split":"evolve","name":"binarydefense","url":"https://binarydefense.com/banlist.txt","category":"threat","archetype":"IpListSource","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
 {"split":"evolve","name":"blocklist_netua","url":"https://blocklist.net.ua/blocklist.csv","category":"threat","archetype":"Source","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
 {"split":"evolve","name":"caida_asorg","url":"https://data.caida.org/datasets/as-organizations/latest.as-org2info.txt.gz","category":"geo_asn","archetype":"Source","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
 {"split":"evolve","name":"certsi_hashes","url":"https://www.cert.si/misp/sha256/list.txt","category":"threat","archetype":"Source","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
