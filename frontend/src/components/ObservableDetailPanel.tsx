@@ -360,6 +360,14 @@ export function ObservableDetailPanel({ r, onExportStix, onRelatedKeyQuery }: {
         </div>
       )}
 
+      {/* #1511 T4 查询期打标:热门域陈述在场时补一行说明——「被联系/被列
+          不等于主机本身恶意」(#1511 设计稿 §2.4;与 CDN 面的手册说明同段)。 */}
+      {(r.attributes?.popular_host ?? []).length > 0 && (
+        <div className={SECTION}>
+          <span className="text-xs text-muted-foreground">{t("popularHost.notice")}</span>
+        </div>
+      )}
+
       {/* 情报证据:这个键自己的证据(形状同 IP 行威胁明细;IP 专属段不出现)。
           空态只说「没有证据」,不写任何等于「干净」的话(无证据≠清白) */}
       <div className={SECTION}>

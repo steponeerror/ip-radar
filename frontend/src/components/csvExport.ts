@@ -77,6 +77,11 @@ function threatTags(r: ResultEvidence): string {
       const family = ca.malware_names.length > 0 ? familyShort(ca.malware_names[0]) : null;
       return family ? `${label}·${family}` : label;
     });
+  // #1511 T4 查询期打标:热门域陈述入 threat_tags 列——值 = 后端原因串
+  // (popular-host:<主机> / popular-vendor-subdomain:<主机>),机器可过滤;
+  // IP 行永远不会带这条陈述(判定只对域名/网址键查询做)。
+  const pop = r.attributes?.popular_host?.[0]?.value;
+  if (pop) tags.push(String(pop));
   return tags.join(" | ");
 }
 

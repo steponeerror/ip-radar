@@ -18,6 +18,8 @@ const LABELS: Record<string, string> = {
   // #1447 domain_reg_date:字符串槽(值 = ISO 日期);LABELS 收 en 词表值,
   // zh 词表值「域名注册日」由 check_copy_sync 的 canonical-each 镜像钉在本文件。
   "asset.domain_reg_date": "Registered",
+  // zh 词表值「公共服务主机」在下方注释(#1511 canonical-each 镜像面)
+  "asset.popular_host": "Popular service host",
   "service.cloud": "Cloud",
   "service.cdn": "CDN",
   "service.dns": "DNS",
@@ -238,5 +240,22 @@ describe("assetChips(#486 收编:两处各一份的资产标签)", () => {
   it("空 statements / 空 attributes → 不出 chip", () => {
     expect(chipsOf({ is_tor: [] })).toEqual([]);
     expect(chipsOf(undefined)).toEqual([]);
+  });
+});
+
+describe("assetChips popular_host(#1511 T4 查询期打标)", () => {
+  it("popular_host 陈述出 chip:角色词标签、证人进悬停、值不进 vendor 段", () => {
+    const got = chipsOf({ popular_host: [stmt("popular-host", "popular-host:nike.com")] });
+    expect(keys(got)).toEqual(["popular_host"]);
+    expect(got[0].label).toBe("Popular service host");
+    expect(got[0].vendor).toBeNull();
+    expect(got[0].detail).toBe("popular-host");
+  });
+
+  it("native_type 前缀进悬停:甲/丙可分辨(评审 1540 P3-2)", () => {
+    const jia = chipsOf({ popular_host: [stmt("popular-host", "popular-host:nike.com", "popular-host")] });
+    expect(jia[0].detail).toBe("popular-host · popular-host");
+    const bing = chipsOf({ popular_host: [stmt("popular-host", "popular-vendor-subdomain:api.anthropic.com", "popular-vendor-subdomain")] });
+    expect(bing[0].detail).toBe("popular-host · popular-vendor-subdomain");
   });
 });
