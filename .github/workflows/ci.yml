@@ -695,12 +695,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # setup-python 的 toolcache 解释器只带 pip/setuptools/wheel,不带 PyYAML(#1225
-      # 评审 P0 复核:仓里其余 setup-python 后面都有装包步,这里也不能省);版本钉
-      # constraints 同款。
+      # 评审 P0 复核:仓里其余 setup-python 后面都有装包步,这里也不能省);版本由
+      # backend/constraints.txt 单源钉定(2026-12-20 #1583 评审 P2:原硬钉 6.0.4
+      # 与 constraints 脱钩,constraints 升 6.0.5 后注释失真,改经 -c 取版)。
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install "PyYAML==6.0.4"
+      - run: python -m pip install -c backend/constraints.txt "PyYAML"
       - name: Compare critical path against duration budget
         env:
           GH_TOKEN: ${{ github.token }}
@@ -745,5 +746,5 @@ jobs:
           python-version: "3.12"
       - name: PyYAML parse all workflow files
         run: |
-          python -m pip install "PyYAML==6.0.4"
+          python -m pip install -c backend/constraints.txt "PyYAML"
           python -c 'import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]' .github/workflows/*.yml

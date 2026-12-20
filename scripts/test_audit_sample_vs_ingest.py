@@ -155,3 +155,15 @@ def test_empty_data_files_after_lmdb_filter_is_unaligned(tmp_path,
     res = audit.audit_one("audit_lmdbonly", tmp_path)
     assert res["status"] == "unaligned"
     assert "自写 rebuild" in res["reason"]
+
+
+def test_regex_face_honors_exclude_rows(tmp_path):
+    """#1536 评审 P1-2:regex_face 与 corpus.sample_source_ips 同一口径
+    传 exclude_rows —— 声明行不进审计的正则面(否则 artex 会报假踩空)。"""
+    (tmp_path / FILENAME).write_text(
+        "ip,tier\n1.2.3.4,scan\n5.6.7.8,compromised\n9.9.9.9,scan\n")
+    src = _TinyCsv(data_dir=tmp_path)
+    src.exclude_rows = {"tier": frozenset({"compromised"})}
+    s_ips, stats = audit.regex_face(src)
+    assert s_ips == {"1.2.3.4", NOT_MEMBERS}  # compromised 行整行出局
+    assert stats["excluded_rows"] == 1

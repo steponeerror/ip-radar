@@ -232,7 +232,9 @@ def _iter_source_texts(source, stats: dict[str, int] | None = None):
 
 
 def _csv_indicator_cells(text: str,
-                         indicator_columns=_INDICATOR_COLUMNS
+                         indicator_columns=_INDICATOR_COLUMNS,
+                         exclude_rows: dict[str, frozenset[str]] | None = None,
+                         stats: dict[str, int] | None = None
                          ) -> list[str] | None:
     """CSV 采样面(#1500):文本认得出「CSV 且有指示符列」时,只取
     指示符列的单元格值;列名由调用方传源级声明
@@ -241,7 +243,10 @@ def _csv_indicator_cells(text: str,
     惯例,不当 CSV。有表头有指示符列但零数据行 = 空列表(入库面就是
     空,不回退 —— 空面不该被全文抽取救活)。#1509 评审 F7:csv.Error
     (如单行超 csv.field_size_limit)同样按「认不出」返 None 回退全文,
-    不让一行坏数据崩掉整条 eval 腿。"""
+    不让一行坏数据崩掉整条 eval 腿。#1536:exclude_rows 声明(列→值集,
+    与 harvest 判定同口径)过滤可枚举的丢弃档,整行不进采样面;声明列
+    不在表头时计 exclude_rows_column_missing(过滤器永不命中,不静默,
+    评审 P2-3)。"""
     try:
         lines = text.splitlines()
         header = next((ln for ln in lines if ln.strip()), "")
@@ -254,8 +259,23 @@ def _csv_indicator_cells(text: str,
                 if (fn or "").strip() in indicator_columns]
         if not take:
             return None
+        # #1536 评审 P2-3:声明列不在表头(如上游改列名)时过滤器永不
+        # 命中,静默等于没过滤 —— 计数不静默(#747);每份文本计一次。
+        if exclude_rows and any(
+                (col or "").strip() not in (reader.fieldnames or [])
+                for col in exclude_rows):
+            _count_skip(stats, "exclude_rows_column_missing")
         cells: list[str] = []
         for row in reader:
+            # #1536:入库面刻意不收的行(exclude_rows 声明,列→值集,
+            # 与 harvest 判定同口径)整行不进采样面;跳过必须计数
+            # 不静默(#747)。声明只盖得住可枚举的丢弃档,开集原因
+            # (如 unmapped category)不在声明里,见各源声明注。
+            if exclude_rows and any(
+                    (row.get(col) or "").strip() in vals
+                    for col, vals in exclude_rows.items()):
+                _count_skip(stats, "excluded_rows")
+                continue
             for fn in take:
                 v = (row.get(fn) or "").strip()
                 if v:
@@ -374,6 +394,12 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
     目录源逐文件判定 CSV 面,文本面语义与拼接版一致。
     #1506:网段形 token 按源级声明 cidr_rows 分流(True 保留剥掩码后
     网络地址,False 丢弃并计 non_ipv4_tokens)。
+    #1536:入库面刻意不收的行按源级声明 exclude_rows(列→值集,与
+    harvest 判定同口径)整行不采,计 excluded_rows —— 考题只取会入库
+    的档(可枚举档;开集丢弃原因不在声明里,见各源声明注);缺省空 =
+    存量逐字零漂移。文本认不出 CSV 面回退全文抽取时,已声明
+    exclude_rows 的源计 exclude_rows_bypassed_fallback(过滤被绕过,
+    不静默,评审 P2-3)。
     #1673:parser_face 开(参数或 PARSER_FACE_ENV,见 parser_face_enabled)
     时整段正则/CSV 列面逻辑旁路,改走解析器面 member_probe_ips:
     member_networks() 每网段一个探测地址 → 去重 → 洗牌 → 取 n。噪声闸
@@ -391,10 +417,16 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
         cells = _csv_indicator_cells(
             text,
             indicator_columns=getattr(source, "indicator_columns",
-                                      _INDICATOR_COLUMNS))
+                                      _INDICATOR_COLUMNS),
+            exclude_rows=getattr(source, "exclude_rows", None) or None,
+            stats=stats)
         if cells is not None:
             tokens.extend(cells)         # CSV 面 = 指示符列(#1500/#1516)
         else:
+            # #1536 评审 P2-3:声明了行排除却走全文正则回退 = 过滤被绕过,
+            # 计数不静默(#747)
+            if getattr(source, "exclude_rows", None):
+                _count_skip(stats, "exclude_rows_bypassed_fallback")
             tokens.extend(_IP_RE.findall(text))
     valid = _ips_from_tokens(tokens, stats,
                              cidr_rows=getattr(source, "cidr_rows", True))
@@ -413,7 +445,9 @@ def sample_source_ips_with_stats(source, n: int,
     计数 gz_files_read / gz_truncated_files;解压失败单列
     gz_failed_decompress_files,#754 修批 D;#1506 增 non_ipv4_tokens ——
     #1509 评审 F8,非 IPv4 形单元格/声明外的网段 token 计数不再静默)。
-    stats 六键恒在,无跳过时值 0(工件 schema 稳定)。"""
+    stats 六键恒在,无跳过时值 0(工件 schema 稳定);excluded_rows /
+    exclude_rows_column_missing / exclude_rows_bypassed_fallback 三键
+    (#1536)只在声明了 exclude_rows 且相应情形发生时出现(评审 P2-4)。"""
     stats = {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
              "gz_files_read": 0, "gz_truncated_files": 0,
              "gz_failed_decompress_files": 0, "non_ipv4_tokens": 0}

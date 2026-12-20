@@ -62,10 +62,12 @@ def same_operator_groups() -> tuple[tuple[str, ...], ...]:
 # publisher 归并(E1 四条小尾巴 #1402 第 1 条);netapi+netapi_domains
 # 是 #1069 立项时所有者已裁的。
 SAME_OPERATOR_META = {
-    ("threatfox", "urlhaus"):
+    ("malwarebazaar", "threatfox", "urlhaus"):
         "域名 / 网址 / 文件哈希这一侧已裁(#1059,源类声明 abuse.ch,打分算一个证人);"
         "IP 一侧和印证增益已裁(#1030 Q3,2026-12-18):读生产 "
-        "corroborated 旗,按 publisher 归并",
+        "corroborated 旗,按 publisher 归并。#1461 加 malwarebazaar"
+        "(同 publisher abuse.ch,样本哈希库):键侧算一个证人对新成员"
+        "是否照旧,待所有者裁(#1461 PR 四值节);裁前缺省并入组算一家",
     ("netapi", "netapi_domains"):
         "已裁(#1069 立项裁决,同属 NetAPI)",
     ("offensive_agency", "sgitf_ai_agents"):
