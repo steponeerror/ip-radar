@@ -925,14 +925,20 @@ def test_restart_does_not_fake_recover_fail_alert(alerts_db, tmp_path, monkeypat
     sch2.scan(now=NOW + 36000.0)         # 无成功事件(任务未落地、mtime 未变)
     assert ("x", "fail") in _alert_state(alerts_db), \
         "重启后未真成功即删 fail 告警 = #1574 假恢复"
-    assert not any("已恢复" in body for _, body in pushed[n_pre:]), \
+    assert not any("恢复" in title + body for title, body in pushed[n_pre:]), \
         f"重启后发了假恢复通知: {pushed[n_pre:]}"
 
     # ── #1574 评审 P1:重启后文件被成功重写(预热/手动/批量都算)→
     # 未到期分支 pop 退避,告警清、推「已恢复」,不等调度器自己的任务 ──
+    # 用第三个调度器:它对 x 没有在飞跟踪任务,才会走到 scan 的未到期
+    # 分支(sch2 上一段刚入队过 t0,会先走 _reconcile 成功路径,测不到
+    # 新分支);alert_state 里 fail 行还在,构造时重新播种,next_attempt=0
+    # 过得了退避闸。
     n_pre2 = len(pushed)
+    sch3, mgr3 = _make_scheduler([src])
     src.set_mtime(NOW + 36000.0 + 600.0)   # 一次真重写:文件变新、未到期
-    sch2.scan(now=NOW + 36000.0 + 600.0)
+    sch3.scan(now=NOW + 36000.0 + 600.0)
+    assert "x" not in sch3._backoff, "未到期分支未 pop 播种退避 = P1 盲区未修"
     assert ("x", "fail") not in _alert_state(alerts_db), \
         "文件被成功重写后 fail 告警仍挂着 = P1 盲区未修"
     assert any("恢复" in title + body for title, body in pushed[n_pre2:]), \
@@ -997,4 +1003,4 @@ def test_restart_then_failure_lands_on_4h_ladder(alerts_db, tmp_path, monkeypatc
     assert b.next_attempt == NOW + 36000.0 + 600.0 + _BACKOFF_SECONDS[2]
     assert ("x", "fail") in _alert_state(alerts_db), \
         "重启后再失败却清了告警 = 假恢复"
-    assert not any("已恢复" in body for _, body in pushed)
+    assert not any("恢复" in title + body for title, body in pushed)
