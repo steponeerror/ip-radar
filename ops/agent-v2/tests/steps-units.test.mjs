@@ -212,3 +212,27 @@ test("classifyEnqueue:全过=enqueued;缺判据=skipped 带 reasons;仅排他不
     "FLAG 面:仅排他单项不过+质量案声明,带排他率读数(不进 skipped)");
   assert.equal(S.ENQUEUE_EXCLUSIVITY_GATE, 0.25, "判据常量钉死(spec T1;T4 北星校准走旋钮前不动)");
 });
+
+// ⑦ #1487:impactTail 分类尾巴(文案表与 backend STOP_UPDATE_TAILS 同一套逐字
+//   文案,rulings-2026-12-19;分类经 sourceCategoriesCli 取自注册表,禁手抄)
+test("impactTail:冻结/不可达 × threat/geo_asn/asset 各按文案表;认不出的源名/分类 → other", () => {
+  const m = new Map([["abuseipdb", "threat"], ["caida_asorg", "geo_asn"],
+    ["vps_geofeeds", "asset"], ["weird_src", "weirdcls"]]);
+  assert.equal(S.impactTail("frozen", "abuseipdb", m), "威胁情报新鲜度受损");
+  assert.equal(S.impactTail("frozen", "caida_asorg", m), "归属与路由信息可能过期");
+  assert.equal(S.impactTail("frozen", "vps_geofeeds", m), "基础设施角色信息可能过期");
+  assert.equal(S.impactTail("frozen", "unknown_src", m), "该源提供的信息可能过期", "Map 里没有的源名 → other");
+  assert.equal(S.impactTail("unreachable", "abuseipdb", m), "威胁覆盖面收缩");
+  assert.equal(S.impactTail("unreachable", "caida_asorg", m), "归属与路由信息可能缺失");
+  assert.equal(S.impactTail("unreachable", "vps_geofeeds", m), "基础设施角色信息可能缺失");
+  assert.equal(S.impactTail("unreachable", "unknown_src", m), "该源提供的信息可能缺失");
+  assert.equal(S.impactTail("unreachable", "weird_src", m), "该源提供的信息可能缺失", "认不出的分类 → other");
+  assert.equal(S.impactTail("frozen", "x", null), "该源提供的信息可能过期", "无分类表(命令失败)→ 全 other");
+});
+
+test("sourceCategoriesCli:命令失败 → ok:false + 空 Map,不抛(ITEMIZE 降级全 other)", async () => {
+  const M = await import(path.join(CORE, "tools/measurement.mjs"));
+  const r = await M.sourceCategoriesCli({ evalPy: path.join(HERE, "no-such-python") });
+  assert.equal(r.ok, false);
+  assert.equal(r.map.size, 0);
+});

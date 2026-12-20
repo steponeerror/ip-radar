@@ -186,6 +186,42 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "OpsPendingSection.test.tsx 后果句断言片段须仍是现 en 文案的子串"},
         ],
     },
+    # 卡片标题中性化(#1487,2026-12-19 所有者裁:一轮探测失败就出卡,旧标题
+    # 「连续失败」名不副实):标题键中英两份 + 两个前端测试文件的断言同步。
+    {
+        "id": "ops-card-ask-title",
+        "why": "#1487:卡片标题改「等你裁决」后中英 locale 与前端测试断言同步",
+        "canonical": {"path": ZH_LOCALE, "key": "ops.pending.ask"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "ops.pending.ask"},
+            {"path": "frontend/src/pages/__tests__/OpsPendingSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "needs your ruling",
+             "fix": "OpsPendingSection.test.tsx 须仍用新标题英文现文案断言(#1487)"},
+            {"path": "frontend/src/pages/__tests__/OpsPage.test.tsx",
+             "policy": "literal", "from": "en", "text": "needs your ruling",
+             "fix": "OpsPage.test.tsx 须仍用新标题英文现文案断言(#1487)"},
+        ],
+    },
+    # README 健康轮分句(#1487):「连续失败的源会进待处理」与实际行为不符,
+    # 改「体检发现问题的源…」;中英两句登记防漂。
+    # 中英各一条独立登记(keyed-roster-sentence-zh/en 先例:非 locale 文件的
+    # 跨语言对没法用 literal 镜像的 from 语义,拆两条各空 mirrors)。
+    {
+        "id": "ops-card-readme-pending-zh",
+        "why": "#1487:README 健康轮分句改「体检发现问题」后 zh 落点登记防漂",
+        "canonical": {"path": "README.zh-CN.md",
+                      "literal": "体检发现问题的源会进管理台「待处理」",
+                      "text": "体检发现问题的源会进管理台「待处理」"},
+        "mirrors": [],
+    },
+    {
+        "id": "ops-card-readme-pending-en",
+        "why": "#1487:README 健康轮分句改「体检发现问题」后 en 落点登记防漂(与 zh 条一起改)",
+        "canonical": {"path": "README.md",
+                      "literal": "sources with a problem found by the check land in",
+                      "text": "sources with a problem found by the check land in"},
+        "mirrors": [],
+    },
     # 月报「域名 / 网址 / 文件哈希的证据」节标题(#1475,#1030 命名裁决落地):
     # 同一标题在 monthly.py(生成)、test_eval_keyed_monthly.py(落位断言)、
     # monthly_eval.sh(注释点名)三处各写一份,改一处漏多处 → 登记防漂。

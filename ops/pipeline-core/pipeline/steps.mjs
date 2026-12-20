@@ -12,7 +12,7 @@ import path from "node:path";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { FROZEN_DAYS, matrixScanCli, matrixArtifactText, resolveField, anchorSweepCli, sameStartAuditCli } from "../tools.mjs";
+import { FROZEN_DAYS, matrixScanCli, matrixArtifactText, resolveField, anchorSweepCli, sameStartAuditCli, sourceCategoriesCli } from "../tools.mjs";
 import { loadAnchors, anchorSelect, HIT_CAP } from "./anchors.mjs"; // 锚域词表×旗标选锚(B 三件②;DISPATCH 逐假设判例命中 ≤3,P4 #166)
 import { runFindingExits } from "./finding-exit.mjs"; // #184 finding 出口三件套(gh issue+webhook;RETRO 摘要行在本文件 RETRO)
 import { runSameStartExits, parseAuditStdout } from "./same-start-exit.mjs"; // #479 乙:同起点审计开票出口+stdout 解析单源(步写面/出口同源禁手抄;超阈只落日志不开票)
@@ -311,9 +311,24 @@ async function DISPATCH(def, ctx) {
 // 自动执行;refuted→digest_ignore 低危消化条目 severity=low 默认折叠(附带三小裁②);
 // unresolved→human_ruling 交人裁;watch→观察名单)。
 const ACTION_BY = { confirmed: "human_ruling", refuted: "digest_ignore", unresolved: "human_ruling", watch: "watch" };
+// #1487(2026-12-19 所有者裁):尾巴在生成条目时按源分类选,半句不动。文案表
+// 与 backend `_ops_detectors.STOP_UPDATE_TAILS` 同一套逐字文案(rulings-2026-12-19);
+// 分类经 sourceCategoriesCli(后端注册表只读命令)取,不得在本文件或任何清单手抄分类表;
+// 表里没有的分类 / Map 里没有的源名一律按 other(中性尾巴)。geo_asn 例:caida_asorg
+// 只提供 ASN→组织名,不投威胁票,旧固定尾巴「威胁覆盖面收缩」名不副实。
+const IMPACT_TAILS = {
+  frozen: { threat: "威胁情报新鲜度受损", geo_asn: "归属与路由信息可能过期", asset: "基础设施角色信息可能过期", other: "该源提供的信息可能过期" },
+  unreachable: { threat: "威胁覆盖面收缩", geo_asn: "归属与路由信息可能缺失", asset: "基础设施角色信息可能缺失", other: "该源提供的信息可能缺失" },
+};
+export function impactTail(bucket, source, catMap) { // 导出供 steps-units 单测(#1487);认不出的分类/源名 → other
+  const tails = IMPACT_TAILS[bucket];
+  if (!tails) return "";
+  const cat = catMap?.get(source);
+  return tails[tails[cat] ? cat : "other"];
+}
 const IMPACT_BY_BUCKET = {
-  frozen: (f) => `${f.source} 情报源冻结(Last-Modified ${f.age_days} 天无更新),威胁情报新鲜度受损`,
-  unreachable: (f) => `${f.source} 情报源不可达(${f.error_family ?? "未知族"}),威胁覆盖面收缩`, };
+  frozen: (f, cats) => `${f.source} 情报源冻结(Last-Modified ${f.age_days} 天无更新),${impactTail("frozen", f.source, cats)}`,
+  unreachable: (f, cats) => `${f.source} 情报源不可达(${f.error_family ?? "未知族"}),${impactTail("unreachable", f.source, cats)}` };
 async function ITEMIZE(def, ctx) {
   const hyps = j(path.join(ctx.dir, A.TRIAGE_HYPOTHESES))?.hypotheses ?? [];
   const verdictsFile = j(path.join(ctx.dir, A.DEEP_VERDICTS)) ?? { verdicts: [], degraded: [] };
@@ -328,6 +343,11 @@ async function ITEMIZE(def, ctx) {
   // replay 确定性:原轮 manifest 在场时逐 hid 回声原 outcome(审计重放不改生产条目面);
   // 缺席(原轮 ITEMIZE 半程崩溃重放)走桥内文件回声救回部分写入。
   const origByHid = new Map((ctx.state?.replay_of ? j(path.join(ctx.opsRoot, "rounds", ctx.state.replay_of, A.ITEMIZE_MANIFEST))?.rows ?? [] : []).map((r) => [r.hid, r]));
+  // #1487:分类表每轮一次(后端注册表只读命令;同 anchorSweepCli 的 OPS_EVAL_PY 桥)。
+  // 失败/空输出 → 全部按 other(中性尾巴)+ 一行 warning,健康轮不因分类命令失败而失败。
+  const catsCli = await sourceCategoriesCli();
+  const cats = catsCli.ok ? catsCli.map : null;
+  if (!catsCli.ok) ctx.log?.(`[itemize] 源分类命令失败,尾巴全部按 other:${catsCli.err ?? catsCli.cmd}`);
   let created = 0, reopened = 0, deduped = 0;
   const out = [];
   for (const r of rows) {
@@ -343,7 +363,7 @@ async function ITEMIZE(def, ctx) {
         evidence: { signal_id: r.hid, bucket: f.bucket, verdict: r.outcome, hypothesis: r.hyp.hypothesis ?? "",
           ...(f.age_days != null ? { age_days: f.age_days } : {}), ...(f.error_family ? { error_family: f.error_family } : {}),
           ...(f.annotated_rule ? { annotated_rule: f.annotated_rule } : {}), ...(r.deep_evidence.length ? { deep_evidence: r.deep_evidence } : {}) },
-        impact: (IMPACT_BY_BUCKET[f.bucket] ?? (() => `${f.source} 信号异常(${f.bucket})`))(f),
+        impact: (IMPACT_BY_BUCKET[f.bucket] ?? (() => `${f.source} 信号异常(${f.bucket})`))(f, cats),
         rollback: "复核读数后按四键处置;健康轮探测只读无副作用,无不可逆变更",
         severity, cause_group: CAUSE_GROUP_BY_BUCKET[f.bucket], round_id: ctx.roundId,
         summary: `# 待审:源 ${f.source} ${f.bucket === "frozen" ? `冻结读数 ${f.age_days} 天` : `不可达(${f.error_family ?? "?"})`} 深验 ${r.outcome}\n\n${r.one_line ?? ""};可证伪假设与深验证据见 evidence 字段;建议 ${action}(永不自动执行)。\n` },

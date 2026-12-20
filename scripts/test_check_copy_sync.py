@@ -109,6 +109,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "ops.pending.digestEmptyHint": "没有待处理条目；可用「一键关已恢复项」清理",
         "ops.pending.closeRecovered.button": "一键关已恢复项",
         "ops.pending.closeRecovered.consequence": "只关单——不停用源 does NOT disable sources；仅处理两族 tickets",
+        # #1487 卡片标题中性化(ops-card-ask-title)的规范键
+        "ops.pending.ask": "源 {source} 等你裁决",
         "result.relations.status.off": "解析器未配置",
         "csvExport.truncatedLines": "已截断 {n} 行",
         "sources.keyType.banner": "{type}查询已关闭：整站不查{type}，源和证据索引照常刷新；打开开关即恢复。",
@@ -142,6 +144,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "ops.pending.digestEmptyHint": "These items do not participate in \"Close recovered\"",
         "ops.pending.closeRecovered.button": "Close recovered items",
         "ops.pending.closeRecovered.consequence": "It only closes the tickets — it does NOT disable sources",
+        # #1487 卡片标题中性化(ops-card-ask-title)的 en 规范键
+        "ops.pending.ask": "Source {source} needs your ruling",
         "result.relations.status.off": "Resolver not configured",
         "csvExport.truncatedLines": "{n} lines truncated",
         "sources.keyType.banner": "{Type} lookups are off: the whole site skips {type} queries; sources and evidence indexes keep refreshing. Turn the switch back on to restore them.",
@@ -205,7 +209,13 @@ def _minimal_repo(tmp_path: Path) -> Path:
         'describe("一键关已恢复项 / Close recovered items")\n'
         'await user.click(await screen.findByText("Close recovered items"))\n'
         'expect(await screen.findByText(/only closes the tickets/))\n'
-        'expect(await screen.findByText(/does NOT disable sources/))\n', encoding="utf-8"
+        'expect(await screen.findByText(/does NOT disable sources/))\n'
+        '# #1487 标题断言镜像(ops-card-ask-title literal 落点,与真仓同字面)\n'
+        'expect(await screen.findByText("Source spamhaus_drop needs your ruling"))\n', encoding="utf-8"
+    )
+    (root / "frontend/src/pages/__tests__/OpsPage.test.tsx").write_text(
+        '# #1487 标题断言镜像(ops-card-ask-title literal 落点,与真仓同字面)\n'
+        'expect(screen.getByText("Source spamhaus_drop needs your ruling"));\n', encoding="utf-8"
     )
     (root / "frontend/src/LookupView.tsx").write_text(
         'const label = t("csvExport.truncatedLines", {n: truncated ?? 0});\n', encoding="utf-8"
@@ -271,9 +281,13 @@ def _minimal_repo(tmp_path: Path) -> Path:
     # README.zh-CN.md;句原文与真仓一字不改)。
     (root / "doc/CONTEXT.md").write_text(ccs.ZH_REDLINE + '\n', encoding="utf-8")
     (root / "README.zh-CN.md").write_text(
-        '**隐私与出网**:' + ccs.ZH_REDLINE + '\n', encoding="utf-8")
+        '**隐私与出网**:' + ccs.ZH_REDLINE + '\n'
+        # #1487 健康轮分句(zh 落点,现措辞与真仓一致)
+        '体检发现问题的源会进管理台「待处理」\n', encoding="utf-8")
     (root / "README.md").write_text(
-        '**Privacy and outbound traffic**: ' + ccs.EN_REDLINE + '\n', encoding="utf-8")
+        '**Privacy and outbound traffic**: ' + ccs.EN_REDLINE + '\n'
+        # #1487 health-round clause (en landing, verbatim as in the real repo)
+        'sources with a problem found by the check land in\n', encoding="utf-8")
     # #1333 同起点审计话术组的夹具(规范侧 round-report.mjs NOT_DONE_HUMAN 人话
     # 句含盘点去向短语;8 个镜像各含同一短语,与真仓同字面)。
     phrase = "同起点盘点在开发机月轮腿按月跑"
