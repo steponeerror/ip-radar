@@ -272,10 +272,17 @@ class Source(SourceBase):
     def member_networks(self) -> Iterator[str]:
         """harvest 车道成员网段流(#1671,#1506 T3,design-1506 §5.2 路 A):
         走 rebuild 同一份 _harvest_checked()(噪声闸之后才算成员),
-        按 acc 键口径去重保首现序——序列与 rebuild 提交的 records 键
-        逐条相等。脏时间戳分档只归 rebuild 报告,采样面丢弃不重复记账;
-        gate.flush() 挂生成器 finally(#1670 CsvSource 同款)。采样调用方
-        (T5)应包 quiet_harvest_logs() 静音摘要。"""
+        按 acc 键口径去重保首现序——acc 车道序列与 rebuild 提交的
+        records 键逐条相等;single_evidence 车道只有集合口径(提交序列
+        含重复,blocklist_netua 实发)。脏时间戳分档只归 rebuild 报告,
+        采样面丢弃不重复记账;gate.flush() 挂生成器 finally(#1670
+        CsvSource 同款;静音上下文里 flush 只跳日志行,记账不动)。
+        采样调用方(T5)应包 quiet_harvest_logs() 静音摘要。
+
+        契约待裁(review-1721 P2-7 / review-1723):缺数据文件本车道
+        返空(与 rebuild 护栏同口径),与基类 member_networks 说明的
+        「缺件抛 OSError」不同——「文件缺」与「真没成员」采样面分不出,
+        统一契约待所有者裁。"""
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         if not self._path.exists():
             return   # rebuild 同款缺数据护栏(#1671 门实发:镜像缺 netapi /

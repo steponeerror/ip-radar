@@ -5,12 +5,17 @@
 ``Source.rebuild`` 的 ``_harvest_checked()`` 提成方法并供
 ``member_networks()`` 使用(#1671,design-1506.md §5.2)——底座动了,凡
 rebuild 仍落在 ``Source.rebuild`` 上的启用源(harvest 家族;票面 50,
-实测 54,口径 = 注册表启用且 rebuild 未被子类覆写)都要过:
+实测 55,口径 = 注册表启用且 rebuild 未被子类覆写)都要过:
   1. 旧树 rebuild vs 新树 rebuild:提交期 spy 拦 commit_dual_family
-     (不建 staging、不写 ptr/sidecar,零写)截 records 流,sha256 摘要
-     + 返回 n 比对(与 #1670 check_member_networks_bytes.py 同款);
-  2. 新树 member_networks() 键集合 == 新树 rebuild 提交键集合
-     (single_evidence 车道提交序列含重复,集合口径比对)。
+     (不建 staging、不写 ptr/sidecar,零写)截 records 流,键序列摘要
+     (nets_digest)+ 返回 n + 条数比对(与 #1670
+     check_member_networks_bytes.py 同款);
+  2. 新树 member_networks() 成员集合 == 新树 rebuild 提交键集合
+     (single_evidence 车道提交序列含重复,集合口径比对;序列摘要不
+     作为判据——blocklist_netua 实发提交序列含一条重复键,序列相等
+     对它不成立)。
+子进程自证(照 #1670 T2 同款):输出 ``ipdb.__file__`` 且必须落在
+指定树内;``raw_sig0`` 钉住输入件指纹。
 过不了门的源不许收(#1506 §9);任何源对不上即停,写进工作日志与 PR。
 
 用法:
@@ -67,8 +72,12 @@ def _child(backend: Path, data_dir: Path, name: str) -> int:
     nh = hashlib.sha256()   # 纯键序列摘要(与 members 同算法,可互比)
     committed: list[str] = []
 
+    raw_sig0_seen: list = []
+
     def _spy(source, records, cov4=0, cov6=0, progress=None, raw_sig0=None,
              **_kw):
+        if raw_sig0 is not None:   # 输入件指纹(review-1708 P2-4 同款)
+            raw_sig0_seen.append(raw_sig0)
         stream = records() if callable(records) else records
         n = 0
         for net, ev in stream:
@@ -81,6 +90,8 @@ def _child(backend: Path, data_dir: Path, name: str) -> int:
 
     _lmdb_mod.commit_dual_family = _spy   # rebuild 函数体内延迟 import,拦得到
     import ipdb._registry as reg
+    import ipdb as _ipdb
+    ipdb_file = str(Path(_ipdb.__file__).resolve())
 
     by_name = {s.name: s for s in reg.sources()}
     src = by_name.get(name)
@@ -92,7 +103,9 @@ def _child(backend: Path, data_dir: Path, name: str) -> int:
     try:
         n = src.rebuild()
         payload = {"source": name, "n": n, "records": len(committed),
-                   "digest": h.hexdigest(), "nets_digest": nh.hexdigest()}
+                   "digest": h.hexdigest(), "nets_digest": nh.hexdigest(),
+                   "ipdb_file": ipdb_file,
+                   "raw_sig0": raw_sig0_seen[0] if raw_sig0_seen else None}
     except Exception as e:   # noqa: BLE001 — 抛错本身是要比对的事实
         print(json.dumps({"source": name,
                           "error": f"rebuild {type(e).__name__}: {e}"}))
@@ -140,7 +153,15 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
     py = sys.executable
-    # harvest 家族清点(#1671 票面 50,实测 54):启用源中 rebuild 仍落在
+
+    def _git_rev(tree: Path) -> str:
+        r = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"],
+                           capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else "(not-a-git-tree)"
+
+    print(f"old tree: {args.old_backend} @ {_git_rev(args.old_backend)}")
+    print(f"new tree: {args.new_backend} @ {_git_rev(args.new_backend)}")
+    # harvest 家族清点(#1671 票面 50,实测 55):启用源中 rebuild 仍落在
     # Source.rebuild 上的——子类覆写 rebuild 的(自写 13 源)在 T4(#1672)。
     os.environ["IP_RADAR_DATA_DIR"] = str(data_dir)
     os.environ["IP_RADAR_POOL_CHILD"] = "1"
@@ -158,7 +179,8 @@ def main(argv: list[str] | None = None) -> int:
     for name in names:
         # 逐源重试(门实发:blocklist_netua 的镜像数据文件在子进程的
         # rebuild 读与 member 二次解析之间被刷新,单轮内两读不同版本
-        # → 假 FAIL;连续 3 轮一致才判真漂,宁少算)
+        # → 假 FAIL):首个 OK 即过,最多试 3 次;重试才过的源在 OK 行
+        # 带「(attempt N 后过)」标记
         verdict = None
         for attempt in range(3):
             results = {}
@@ -181,19 +203,31 @@ def main(argv: list[str] | None = None) -> int:
                             "error", f"rc={proc.returncode} "
                                      f"{proc.stderr.strip()[:200]}")
             old, new = results["old"], results["new"]
-            # 字节级一致判据 = 纯键序列摘要(nets_digest)。整记录 digest 会
-            # 被时间graded 的 confidence 打破(stopforumspam 实发:last_seen
-            # 临近当前的行 _grade 的 recency 随钟点跳变,confidence ±1,键序
-            # 列零漂移)——digest 只留作参考,漂了在行尾标注。
+            # 子进程自证:import 必须落在指定树内(错树读数 = 假 OK)
+            for label, tree in (("old", args.old_backend),
+                                ("new", args.new_backend)):
+                f = results[label].get("ipdb_file", "")
+                if f and not f.startswith(str(tree.resolve())):
+                    results[label]["error"] = (
+                        f"ipdb import escaped tree: {f} not under {tree}")
+            # 字节级一致判据 = 纯键序列摘要(nets_digest)+ n + 条数。
+            # 整记录 digest 会随时间 graded 的 confidence 打破(stopforumspam
+            # 实发)——digest 只留作参考;行尾标注只记观察,不是判定原因。
             core = ("source", "n", "records", "nets_digest")
             drift = "" if old.get("digest") == new.get("digest") else \
-                " [ev-digest differs: time-graded confidence, keys identical]"
+                " [ev-digest differs]"
+            sig = "" if old.get("raw_sig0") == new.get("raw_sig0") \
+                else " [raw_sig0 differs]"
             if (all(old.get(k) == new.get(k) for k in core)
                     and "nets_digest" in old
-                    and new.get("members_seq_ok") is True):
+                    and new.get("members_seq_ok") is True
+                    and "error" not in old and "error" not in new):
+                retried = f" (attempt {attempt + 1} 后过)" if attempt else ""
                 verdict = (f"OK   {name}: records={old['records']} "
                            f"members={new.get('members')} "
-                           f"nets={old['nets_digest'][:12]}{drift}")
+                           f"nets={old['nets_digest'][:12]}"
+                           f" raw_sig0={str(old.get('raw_sig0'))[:12]}"
+                           f"{drift}{sig}{retried}")
                 break
             verdict = (f"FAIL {name} (attempt {attempt + 1}):\n  "
                        f"old={json.dumps(old, ensure_ascii=False)}\n  "
@@ -208,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
               "(#1506 §9)")
         return 1
     print(f"all {len(names)} sources byte-identical "
-          "(records digest + member keys)")
+          "(key-sequence digest + member set)")
     return 0
 
 

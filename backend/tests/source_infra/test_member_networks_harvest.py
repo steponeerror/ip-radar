@@ -123,3 +123,48 @@ def test_harvest_member_networks_missing_data_file_matches_rebuild(
     assert src.rebuild() == 0
     assert captured == []
     assert list(src.member_networks()) == []
+
+
+def test_real_source_trailing_info_muted_by_quiet_gate(tmp_path: Path, caplog):
+    """真源尾部 INFO 走静音闸:voipbl(真源类,#1671 接线的 9 源同形)
+    文件里混一行非全球单播网段 → harvest 尾部发「dropped N non-global」
+    INFO;闸关(重建现状)发一条,闸开(采样面)零条。"""
+    import ipdb._sources.voipbl as voipbl_mod
+    from ipdb._source_base import quiet_harvest_logs
+
+    src = voipbl_mod.VoipblSource(data_dir=tmp_path)
+    src._path = tmp_path / "voipbl.txt"
+    src._path.write_text("1.2.3.0/24\n100.64.1.0/24\n", encoding="utf-8")
+    with caplog.at_level(logging.INFO, logger=voipbl_mod.logger.name):
+        assert len(list(src.member_networks())) == 1
+        assert any("dropped 1 non-global" in r.getMessage()
+                   for r in caplog.records)
+        caplog.clear()
+        with quiet_harvest_logs():
+            assert len(list(src.member_networks())) == 1
+        assert not any(r.levelno >= logging.INFO for r in caplog.records)
+
+
+def test_infra_noise_flush_muted_on_sampling_face(tmp_path, monkeypatch,
+                                                  caplog):
+    """gate.flush() 的「infra noise filter … excluded」INFO 在静音上下文
+    跳过(记账不动);闸关照发(#1671 review-1723 采样面逐遍刷屏)。"""
+    from ipdb._classification import quiet_harvest_logs
+    from ipdb._sources._rebuild_tail import InfraNoiseGate
+
+    gate = InfraNoiseGate("mn-fixture", True)
+    net = __import__("ipaddress").ip_network("223.5.5.5/32")
+    assert gate.blocks(net) is True
+    logger = logging.getLogger("ipdb._sources._infra_filter")
+    with caplog.at_level(logging.INFO, logger=logger.name):
+        gate.flush()
+        assert any("infra noise filter" in r.getMessage()
+                   for r in caplog.records)
+        caplog.clear()
+        with quiet_harvest_logs():
+            gate2 = InfraNoiseGate("mn-fixture", True)
+            gate2.blocks(net)
+            gate2.flush()   # 记账仍在(excluded 列表),只静音日志
+        assert gate2.excluded == [str(net)]
+        assert not any("infra noise filter" in r.getMessage()
+                       for r in caplog.records)
