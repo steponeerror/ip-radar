@@ -7,8 +7,12 @@
    (第 3 区)不进 ``shared_infra_reason``——它只给 §2.1 (乙) 分类用,
    不是拒收表。
 3. 关键约束(design §3):并集表绝不能当行过滤器套进指控型源——AST 扫
-   ``_sources/``,``shared_infra_reason`` 只许出现在 ``_shared_infra``
-   本体与声明联络型语义的 ``threatdefence`` 里;第三个文件引用即红。
+   ``_sources/``,``shared_infra_reason`` 只许被声明联络型语义(类体
+   ``popular_hosts = "reject"``、继承 ``Source``)的源模块引用;第三个
+   文件引用即红。与
+   ``test_infra_noise_filter_contract.py`` 的
+   ``test_non_reject_sources_never_call_popular_or_shared_reason`` 同判
+   据的两份实现:那票拦热门域线接线,本票拦并集表常量,互为指引。
 
 测试零 patch(不做 monkeypatch 私名):全走公共常量与公共函数。
 """
@@ -91,15 +95,51 @@ def test_tenant_zone_not_a_rejection_table():
 def test_shared_infra_reason_never_called_by_accusation_sources():
     # 关键约束(design §3,实测 2026-12-20:threatdefence 40 条套 urlhaus
     # 网址行会命中 400,140 行 ≈ 九成源)。AST 扫源码:公共排除函数只许
-    # 被声明联络型语义的源(threatdefence)引用;指控型源文件出现即红。
-    # allowed 按文件名白名单是过渡:T3 的声明字段落地后改成按声明判
-    # (PR #1523 合入后再切,本票只写注释)。
-    allowed = {"_shared_infra.py", "threatdefence.py"}
+    # 被声明联络型语义的源(publishers 类体 popular_hosts = "reject",
+    # #1511 T3/#1523 已落地)引用;指控型源文件出现即红。T5(#1501)
+    # 起白名单按声明判:codelake 声明 reject 后自动放行(本测试原注释
+    # 的过渡白名单退役)。
+    allowed = {"_shared_infra.py"}
+
+    def _declared_popular_hosts_value(cls) -> str | None:
+        """类体里 ``popular_hosts`` 的声明值;没声明 → None。两种写法都
+        认(AnnAssign 不认会误判红:``_base.py`` 自己就是带注解写法,
+        review-1501-t5 P3-1);值不是字符串字面量 → "?"。"""
+        for st in cls.body:
+            target_hit = (
+                (isinstance(st, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "popular_hosts"
+                    for t in st.targets))
+                or (isinstance(st, ast.AnnAssign)
+                    and isinstance(st.target, ast.Name)
+                    and st.target.id == "popular_hosts"
+                    and st.value is not None))
+            if target_hit:
+                v = st.value
+                return v.value if isinstance(v, ast.Constant) else "?"
+        return None
+
+    def _declares_reject(tree) -> bool:
+        # 声明类必须继承 Source(辅助类带同名字面量不许当通行证,
+        # review-1501-t5 P3-1):基类名写 Source 或 ipdb._source_base 的
+        # 末段 Source 都认。
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            if _declared_popular_hosts_value(node) != "reject":
+                continue
+            for b in node.bases:
+                name = (b.attr if isinstance(b, ast.Attribute)
+                        else b.id if isinstance(b, ast.Name) else None)
+                if name == "Source":
+                    return True
+        return False
+
     offenders = []
     for p in sorted(_SOURCES_DIR.glob("*.py")):
-        if p.name in allowed:
-            continue
         tree = ast.parse(p.read_bytes())
+        if p.name in allowed or _declares_reject(tree):
+            continue
         for node in ast.walk(tree):
             # import 级拦截(review-1526 P1-1):from .._shared_infra import
             # 什么名字、有没有 as 别名都拦——别名后调用 (_skip(host)) 不再
@@ -128,5 +168,6 @@ def test_shared_infra_reason_never_called_by_accusation_sources():
                 offenders.append(f"{p.name}:{node.lineno}:ref {node.id}")
     assert not offenders, (
         "#1511 关键约束违反:并集排除表不得进指控型源(行即指控)。以下文件"
-        "引用了 shared_infra_reason,要么该源声明联络型语义并改本测试白名单,"
+        "引用了 shared_infra_reason,要么该源类(继承 Source)声明 "
+        "popular_hosts = \"reject\"(联络型语义,契约按声明判),"
         "要么移除引用:" + ", ".join(offenders))
