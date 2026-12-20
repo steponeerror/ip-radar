@@ -58,6 +58,11 @@ case "$5" in
   *psl_update_check*)
     printf '%s\\n' "old version: 2026-12-07_19-49-44_UTC" "new version: 2026-12-16_07-47-58_UTC" "ICANN: 6953 -> 6953 (delta +0)" "PRIVATE: 3615 -> 3650 (delta +35)"
     exit "\${MOCK_PSL_RC:-0}" ;;
+  # #1580 起 wrapper 成功路径尾步多一次 exec 跑 itemize 推送补喂(python3 -m
+  # ipdb._ops_cron_feed);替身罐装输出/退出码(真模块行为在 pytest 面钉)。
+  *_ops_cron_feed*)
+    printf '%s\\n' "\${MOCK_ITEMIZE_FEED_STDOUT:-[itemize-feed] round=dry-run-mock fed:推送 0 条}"
+    exit "\${MOCK_ITEMIZE_FEED_RC:-0}" ;;
 esac
 [ "$1" = "exec" ] || exit 64
 shift 2
@@ -139,8 +144,10 @@ test("凭证预检跳过(旧 ops-cron 409 判例直跑形):auth.json 缺位 → 
     assert.match(r.out, /ops-cron-v2: 触发 v2 生产健康轮/);
     assert.match(r.out, /生产 auth\.json 未物化,本轮跳过,下窗自愈/);
     assert.ok(!fs.existsSync(r.nodeEnvFile), "跳过=不到 node 面");
-    // #1187 起 docker 恰两次;#994 起恰三次:logs 计数 + exec PSL 检查 + exec 轮
-    assert.equal(r.dockerCalls().length, 3, "docker 恰三次(logs 计数 + exec PSL 检查 + exec 轮,#994)");
+    // #1187 起 docker 恰两次;#994 起恰三次:logs 计数 + exec PSL 检查 + exec 轮;
+    // #1580 起跳过窗也走成功路径尾步 = 恰四次(+ itemize 补喂;标记闸使重复窗
+    // 幂等跳过,跳过窗补喂上一轮无害且不丢证据)
+    assert.equal(r.dockerCalls().length, 4, "docker 恰四次(logs 计数 + exec PSL 检查 + exec 轮 + exec 补喂,#1580)");
     // #994 PSL 检查的内层脚本整段被替身换掉,这里钉它的原文:只读一条(cd + 脚本本体,
     // 不带任何参数);多出写文件/换表参数即红。
     assert.match(r.dockerLog(), /exec \S+ sh -c \n  APP=\S+\n  cd "\$APP" && python3 scripts\/psl_update_check\.py\n\nexec \S+ /, "PSL 检查 exec 内层固定只读一条");
@@ -298,13 +305,46 @@ test("告警步自身失败不反噬(#1590):轮 node rc=1、告警 node rc=7 →
   } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
 });
 
-test("成功轮零告警接线(#1590):rc=0 → docker 恰三次(logs + PSL + 轮),告警步不存在", () => {
+// #1580:成功轮尾步补喂接线(after_round 挂点只在 backend 车道,生产定时轮
+// 由本尾步补喂;幂等闸 = 轮目录 itemize-alert.json 标记,在 after_round 内)。
+test("成功轮 itemize 推送补喂接线(#1580):rc=0 → docker 恰四次,第四次 exec python3 -m ipdb._ops_cron_feed,内层摘管理密钥", () => {
   const sb = sandbox();
   try {
     const w = seededWorld(sb);
     const r = sb.run({ ...w.env, STUB_NODE_RC: "0" });
     assert.equal(r.rc, 0, r.out);
-    assert.equal(r.dockerCalls().length, 3, "rc=0 不进告警分支");
+    const calls = r.dockerCalls();
+    assert.equal(calls.length, 4, "docker 恰四次(logs + PSL + 轮 + 补喂)");
+    const seg = r.dockerLog().split("\n");
+    const i = seg.findIndex((l) => l.includes("_ops_cron_feed"));
+    assert.ok(i >= 0, "补喂 exec 的 argv 在 docker.log 里");
+    assert.match(r.out, /itemize 推送补喂\(#1580\)/);
+    assert.match(r.out, /\[itemize-feed\] round=dry-run-mock fed:推送 0 条/, "补喂模块 stdout 进 cron 日志(一行可读)");
+    // 内层管理密钥摘除(#1590 P3 同款对齐):docker.log 里 argv 被折行,取
+    // 补喂 exec 行及其前数行拼回内层脚本体再断言
+    const inner = seg.slice(Math.max(0, i - 5), i + 1).join("\n");
+    assert.match(inner, /exec python3 -m ipdb\._ops_cron_feed/);
+    assert.match(inner, /unset IP_RADAR_ADMIN_PASSWORD IP_RADAR_API_JWT_SECRET/);
+  } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
+});
+
+test("补喂步自身失败不反噬(#1580):轮 rc=0、补喂 exec rc=5 → wrapper rc 仍是 0 + fail-open 注记", () => {
+  const sb = sandbox();
+  try {
+    const w = seededWorld(sb);
+    const r = sb.run({ ...w.env, STUB_NODE_RC: "0", MOCK_ITEMIZE_FEED_RC: "5" });
+    assert.equal(r.rc, 0, r.out);
+    assert.match(r.out, /itemize 补喂步骤失败.*fail-open/);
+  } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
+});
+
+test("成功轮零告警接线(#1590):rc=0 → docker 恰四次(logs + PSL + 轮 + #1580 补喂),告警步不存在", () => {
+  const sb = sandbox();
+  try {
+    const w = seededWorld(sb);
+    const r = sb.run({ ...w.env, STUB_NODE_RC: "0" });
+    assert.equal(r.rc, 0, r.out);
+    assert.equal(r.dockerCalls().length, 4, "rc=0 不进告警分支,但走 #1580 补喂尾步");
     assert.doesNotMatch(r.out, /round-fail-alert/);
   } finally { fs.rmSync(sb.tmp, { recursive: true, force: true }); }
 });

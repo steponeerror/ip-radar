@@ -197,3 +197,21 @@ if [ "$rc" -ne 0 ]; then
   exit "$rc"
 fi
 rm -f "$INNER_LOG"   # #1578:成功路径也清临时件(失败路径在告警尾行取完后清)
+
+# #1580 C3(所有者 2026-12-20 裁「先补推送接定时车道」):itemize「要裁」推送
+# 补喂。after_round 挂点只挂在 backend 车道 round_ok,生产定时轮不经 backend →
+# 生产条目一次都没推过(#744 探索 33 C3);本尾步在成功窗后补喂一次:找最新已
+# 收口 health 轮调 after_round。幂等闸 = 轮目录 itemize-alert.json 标记(在
+# after_round 内,两车道共闸,重窗/跳过窗重复进不重喂不双计 streak);恒
+# exit 0 不反噬退出码(fail-open,#1578 判例);dry-run:容器 env 设
+# IP_RADAR_ITEMIZE_FEED_DRY_RUN=1 只报不喂。生效条件同 #1578(部署耦合):
+# 模块 _ops_cron_feed.py 在镜像里 + 本接线在宿主检出的本脚本里,两者都要更新。
+echo "[$(date -u -Is)] ops-cron-v2: itemize 推送补喂(#1580)"
+if ! docker exec "$CONTAINER" sh -c '
+  APP='"$APP_Q"'
+  cd "$APP" && export LANG=C.UTF-8
+  unset IP_RADAR_ADMIN_PASSWORD IP_RADAR_API_JWT_SECRET
+  exec python3 -m ipdb._ops_cron_feed
+'; then
+  echo "[$(date -u -Is)] ops-cron-v2: itemize 补喂步骤失败(fail-open,#1580;详见容器 stderr)"
+fi
