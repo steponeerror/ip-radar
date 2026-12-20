@@ -210,7 +210,7 @@ export function discoverReadings(dir) {
   return out;
 }
 
-function healthReadings(dir) {
+function healthReadings(dir, opsRoot) {
   const out = [];
   const surv = j(path.join(dir, "02-verify-survivors.json"));
   if (surv) out.push(`- 幸存信号:${(surv.survivors ?? []).length} — 02-verify-survivors.json`);
@@ -224,6 +224,20 @@ function healthReadings(dir) {
     out.push(`- 锚巡检 finding:${exits.findings_n ?? 0}(triggered=${String(exits.triggered)}${exits.reason ? `;${exits.reason}` : ""}) — 08-anchor-sweep-exits.json`);
     const gh = exits.gh_issue, wh = exits.webhook;
     if (gh || wh) out.push(`- 出口:gh_issue=${gh?.status ?? "—"}${gh?.issue_url ? ` ${gh.issue_url}` : ""}${exits.dedupe?.status ? `;dedupe=${exits.dedupe.status}${exits.dedupe.truncated ? "(truncated)" : ""}` : ""};webhook=${wh?.status ?? "—"} — 08-anchor-sweep-exits.json`);
+  }
+  // #1564:引擎侧失败面(后端写进 ops 根的派生件,账一变下一轮扫描重写)。
+  // 缺席不写该行(与现有读数行同一规矩:缺席不写,不编数字)。
+  const fsum = opsRoot ? j(path.join(String(opsRoot), "failure-summary.json")) : null;
+  if (fsum) {
+    const nSrc = fsum.failure_source_count_7d ?? 0;
+    const rows = fsum.recent_failures ?? [];
+    const nEv = rows.reduce((a, r) => a + (r.count_7d ?? 0), 0);
+    if (nSrc > 0 && rows.length) {
+      const top = rows[0];
+      out.push(`- 引擎侧近 7 天刷新失败:${nSrc} 源 / ${nEv} 次,最多 ${top.source}(${top.category},${top.count_7d} 次) — failure-summary.json`);
+    } else {
+      out.push("- 引擎侧近 7 天刷新失败:0 源 — failure-summary.json");
+    }
   }
   return out;
 }
@@ -527,7 +541,7 @@ function costLine({ stages, usage, state }) {
 // records[].inputs(页面门点开「读了哪些文件」的出处)。导出 = 测试接缝
 // (discoverReadings 同判例)。相位表前两列形「| NAME | status |」冻结
 // (v2/selftest 断言依赖,不变)。
-export function renderRoundReport({ roundId, type, engine, ctx, stages }) {
+export function renderRoundReport({ roundId, type, engine, ctx, stages, opsRoot }) {
   const st = ctx.state ?? {};
   const recs = stages ?? st.stages ?? [];
   const { tier, why } = conclusion3Tier({ type, dir: ctx.dir, stages: recs });
@@ -593,7 +607,7 @@ export function renderRoundReport({ roundId, type, engine, ctx, stages }) {
     L.push("", "## 相位", "", "| 相位 | 状态 | 用时 |", "|---|---|---|");
     for (const r of recs) L.push(`| ${r.name} | ${r.status} | ${humanDur(r.dur_ms)} |`);
   }
-  const readings = type === "discover" ? discoverReadings(ctx.dir) : healthReadings(ctx.dir);
+  const readings = type === "discover" ? discoverReadings(ctx.dir) : healthReadings(ctx.dir, opsRoot);
   if (readings.length) L.push("", "## 分型读数", "", ...readings);
   if (ctx.envelope != null) L.push("", "## 信封", "", "```json", JSON.stringify(ctx.envelope, null, 2), "```", "");
   return L.join("\n");
@@ -604,7 +618,7 @@ export function renderRoundReport({ roundId, type, engine, ctx, stages }) {
 // scriptPhase→finishFailed;v2 health runClose→既有 catch——三面同律 fail loud)。
 export function writeRoundReport({ roundId, type, engine, ctx, stages, opsRoot }) {
   const name = reportNameOf(roundId); // 形状律先行(名字=关联面,宁响不猜)
-  const text = renderRoundReport({ roundId, type, engine, ctx, stages });
+  const text = renderRoundReport({ roundId, type, engine, ctx, stages, opsRoot: String(opsRoot) });
   let p;
   try {
     const dir = path.join(String(opsRoot), "packages");
