@@ -162,6 +162,21 @@ test("转录行带 text 模型可见文本面:罐装 snippet 含双引号/反斜
   fs.rmSync(tree.tmp, { recursive: true, force: true });
 });
 
+// #1537:转录 input 行带 model(实际用的模型;真源=input.modelRef)。变异验收:写入侧去掉
+// model 字段 → 本例红;旧转录不回填(票面),读取方(门/复算)不读 model 字段=零兼容面。
+test("转录 input 行带 model 字段(健康轮 model-round.mjs 同形 provider/modelId)", async () => {
+  const tree = tmpTree("v2-disc-model-");
+  const r = await runRound(tree);
+  assert.equal(r.status, "completed", JSON.stringify(r));
+  const rows = fs.readFileSync(path.join(tree.opsRoot, "rounds", ROUND, "d2-shortlist-transcript.jsonl"), "utf8")
+    .split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const input = rows.find((o) => o.type === "input");
+  assert.ok(input, "转录有 input 行");
+  assert.equal(input.model, "faux/faux-discover-shortlist", "input 行 model=实际用的模型(run-discover-cli faux 缺省 modelRef)");
+  assert.equal("model_reason" in input, false, "modelRef 在场时不写 model_reason");
+  fs.rmSync(tree.tmp, { recursive: true, force: true });
+});
+
 test("#408 CLOSE 失败面终态:报告件写败(packages 被占为文件)→ 镜像 failed,stages 止于 RETRO(二审 B-2:stderr 断言完成行不谎、败行顶位)", async () => {
   const tree = tmpTree("v2-disc-closefail-");
   fs.mkdirSync(tree.opsRoot, { recursive: true });

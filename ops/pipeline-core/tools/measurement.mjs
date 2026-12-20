@@ -11,7 +11,7 @@ import { envelope, classifyChannelError } from "./envelope.mjs";
 // tools.mjs health_snapshot(matrix 腿)与 pipeline/steps.mjs PROBE 共用同一调用路径:
 // 位等价=同 EVAL_PY 命令+同解析+同工件序列化(matrixArtifactText);legacy 侧零行为改动
 // (runMatrixScan 只剩三分支收编的薄包装)。返回分支:
-//   {ok:true, d, rc, cmd}               读数(rc 0/1/2 都是读数,round.sh T3 判例)
+//   {ok:true, d, rc, cmd}               读数(rc 0/1/2/3 都是读数,round.sh T3 判例;3=空扫,#1497/#1554)
 //   {ok:false, env, cmd, trace:null}     stdout 带 error 键的失败信封(无 trace,同原语义)
 //   {ok:false, env, cmd, trace:{cmd,rc}} 裸失败信封(带 trace)
 export async function matrixScanCli() {
@@ -25,7 +25,7 @@ export async function matrixScanCli() {
     if (d.error) return { ok: false, env: envelope(d.error.code ?? "matrix_failed", d.error.message ?? ""), cmd, trace: null };
     return { ok: true, d, rc: 0, cmd };
   } catch (e) {
-    // rc 0/1/2 = 读数(干净/pending/violation,round.sh T3 判例);execFile 对非零退出 reject,
+    // rc 0/1/2/3 = 读数(干净/pending/violation/空扫,round.sh T3 判例 + #1497 空扫退 3);execFile 对非零退出 reject,
     // 但 stdout 携带带 exit_code 的有效 JSON 时仍是读数不是故障
     try {
       const d = JSON.parse(String(e.stdout ?? ""));
