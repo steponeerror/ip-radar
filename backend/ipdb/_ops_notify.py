@@ -44,22 +44,23 @@ def _now() -> float:
     return time.time()
 
 
-def _deliver(dedup_key: str, kind: str, msg: dict) -> str | None:
+def _deliver(dedup_key: str, kind: str, msg: dict) -> str | None | bool:
     """双腿出口(design §12):文本走既有 webhook(apprise,零改动);
     带按钮卡片走应用机器人(_lark_app 凭据,未配置 None = 单文本腿)。
     卡片发送失败 → None(状态面照记已通知,文本腿已在场,design §3.5)。
-    #1604 ④:文本腿 False(未配置 URL 或发送失败)= 这条告警实际没出声,
-    静默丢证据违反「无证据即无话」,打 warning 留痕。"""
+    #1579:文本腿失败 → False(evaluate_ops 据此不刷 last_notified,
+    保留挂起态退避重发)。
+    #1604 ④:文本腿 False = 这条告警实际没出声,静默丢证据违反
+    「无证据即无话」,打 warning 留痕;未配置(无 URL)是另一条 warning,
+    返回值语义不同(未配置 = None,不触发退避)。不落 URL(约束 5)。"""
     if not _alerts.push(msg["title"], msg["body"]):
-        # #1604 ④ 回修(评审 P2):IP_RADAR_ALERT_URLS 空 = 未配置,push
-        # 静默 False,这时不是「发送失败」;只有已配置仍 False 才是失败。
-        # 不落 URL(约束 5 等凭据不得进日志)。
         if _alerts.split_urls(os.environ.get("IP_RADAR_ALERT_URLS", "")):
             logger.warning("ops notify 文本腿发送失败(key=%s kind=%s)",
                            dedup_key, kind)
-        else:
-            logger.warning("ops notify 未配置推送地址,跳过(key=%s kind=%s)",
-                           dedup_key, kind)
+            return False   # 已配置仍 False = 发送失败(#1579)
+        logger.warning("ops notify 未配置推送地址,跳过(key=%s kind=%s)",
+                       dedup_key, kind)
+        return None   # 未配置通道 ≠ 发送失败,不进退避(#1604 契约)
     card = msg.get("card")
     if card is None:
         return None
