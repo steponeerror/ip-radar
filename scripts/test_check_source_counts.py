@@ -35,10 +35,10 @@ def test_derive_real_tree_pins_caliber():
     # 结构性口径钉死(变更须有意为之):eval_excluded 名单、带钥源名集、
     # 密钥变量数。源总数/免钥数随加源漂移,只断言口径算式不断言字面量。
     assert counts["eval_excluded"] == ["honyport"]   # 口径:公开源 = 登记 − eval_excluded
-    assert counts["keyed"] == 8
+    assert counts["keyed"] == 9
     assert len(counts["key_envs"]) == 6
     assert counts["keyed_names"] == [
-        "abuseipdb", "ip2proxy", "ipinfo_lite",
+        "abuseipdb", "ip2proxy", "ipinfo_lite", "malwarebazaar",
         "otx", "otx_subscribed", "ransomware_live", "threatfox", "urlhaus"]
     assert counts["public_total"] == len(counts["registered"]) - len(counts["eval_excluded"])
     assert counts["keyless_public"] == counts["public_total"] - len(
@@ -181,15 +181,15 @@ def test_readme_en_total_flipped_red(tmp_path):
 def test_readme_en_keyed_and_keys_flipped_red(tmp_path):
     errs = _mutated_copy(
         tmp_path, "README.md",
-        r"the 8 keyed sources \(they share 6 keys",
-        "the 7 keyed sources (they share 5 keys")
+        r"the 9 keyed sources \(they share 6 keys",
+        "the 8 keyed sources (they share 6 keys")
     assert any("带钥源数" in e for e in errs), errs
     assert any("密钥变量数" in e for e in errs), errs
 
 
 def test_readme_keyed_table_row_dropped_red(tmp_path):
     errs = _mutated_copy(tmp_path, "README.md",
-                         r"\| threatfox / urlhaus \| `ABUSECH_AUTH_KEY`[^|]*\|[^|]*\|\n",
+                         r"\| threatfox / urlhaus / malwarebazaar \| `ABUSECH_AUTH_KEY`[^|]*\|[^|]*\|\n",
                          "")
     assert any("带钥源表名集不符" in e for e in errs), errs
 
@@ -221,7 +221,7 @@ def test_manual_en_fraction_flipped_red(tmp_path):
 
 def test_manual_en_word_number_flipped_red(tmp_path):
     errs = _mutated_copy(tmp_path, "doc/MANUAL.md",
-                         r"The eight keyed sources", "The seven keyed sources")
+                         r"The nine keyed sources", "The eight keyed sources")
     assert any("(数词)" in e for e in errs), errs
 
 
@@ -236,12 +236,12 @@ def test_manual_zh_counts_flipped_red(tmp_path):
 
 def test_manual_zh_word_number_flipped_red(tmp_path):
     errs = _mutated_copy(tmp_path, "doc/MANUAL.zh-CN.md",
-                         r"八个 key 源", "七个 key 源")
+                         r"九个 key 源", "八个 key 源")
     assert any("(数词)" in e for e in errs), errs
 
 
 def test_context_token_entry_flipped_red(tmp_path):
-    errs = _mutated_copy(tmp_path, "doc/CONTEXT.md", r"共 6 key 8 行", "共 5 key 7 行")
+    errs = _mutated_copy(tmp_path, "doc/CONTEXT.md", r"共 6 key 9 行", "共 5 key 8 行")
     assert any("密钥变量数/带钥源数" in e for e in errs), errs
 
 
@@ -767,7 +767,7 @@ def test_new_legs_zh_tail_var_red(tmp_path):
     """评审 P2-1 增补腿:zh 尾句 7 🔑、五个变量(数词)。同一批的 mermaid 7 keyed 腿
     2026-12-08(#972)随图换成静态 SVG,改指 assets/diagrams/,见
     test_readme_pipeline_svg_counts_flipped_red。"""
-    errs = _mutated_copy(tmp_path, "README.zh-CN.md", r"剩下 8 个 🔑 源",
+    errs = _mutated_copy(tmp_path, "README.zh-CN.md", r"剩下 9 个 🔑 源",
                          "剩下 7 个 🔑 源")
     assert any("尾句" in e for e in errs), errs
     errs = _mutated_copy(tmp_path, "README.zh-CN.md", "六个变量", "五个变量")
@@ -1020,11 +1020,11 @@ def test_fix_word_number_write_back_stays_word(tmp_path, capsys):
     root = _fixture_root(tmp_path)
     p = root / "doc/MANUAL.md"
     p.write_text(_read(root, "doc/MANUAL.md").replace(
-        "The eight keyed sources", "The seven keyed sources"), encoding="utf-8")
+        "The nine keyed sources", "The eight keyed sources"), encoding="utf-8")
     rc = csc.main(["--fix", "--root", str(root)])
     assert rc == 0
-    assert "The eight keyed sources" in _read(root, "doc/MANUAL.md")
-    assert "The 8 keyed sources" not in _read(root, "doc/MANUAL.md")
+    assert "The nine keyed sources" in _read(root, "doc/MANUAL.md")
+    assert "The 9 keyed sources" not in _read(root, "doc/MANUAL.md")
 
 
 def test_fix_name_list_leg_report_only(tmp_path, capsys):
