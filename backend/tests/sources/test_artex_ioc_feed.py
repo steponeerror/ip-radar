@@ -55,10 +55,10 @@ _FIXTURE = _HEADER + (
     'Internet scan,victim\n'
     # 域名只取 block 档
     'monitor.example.com,domain,monitor,c2,,,,,,,Internet scan,\n'
-    # attacker-vps:brute-force(推荐,wave2-questions #21)/ monitor 档
+    # attacker-vps:brute-force(所有者 2026-12-20 裁 #1458 9.3)/ monitor 档
     '198.51.100.50,ipv4,monitor,attacker-vps,,,,,,,Internet scan,'
     '"stolen credentials + wide probing/spraying"\n'
-    # llm-reseller:推荐排除(共享服务端点,wave2-questions #23)
+    # llm-reseller:排除(共享服务端点,所有者 2026-12-20 裁 #1458 9.8)
     'xcai.pro,domain,block,llm-reseller,,,,,,,Partner threat intel,'
     'llm api reseller\n'
     # 短行(缺列)跳过不抛
@@ -99,10 +99,10 @@ def test_rebuild_with_keys_counts(tmp_path):
 
 def test_ip_row_query_and_verdict(tmp_path):
     """block 档 malicious、monitor 档 suspicious;attacker-vps →
-    brute-force(推荐,wave2-questions #21)。"""
+    brute-force(所有者 2026-12-20 裁 #1458 9.3)。"""
     src, _, _ = _build(tmp_path)
     rec = src.query("203.0.113.9")[0]
-    # 评审回修 2026-12-20 主会话裁(P1-2,待人裁 #9):artex-infrastructure
+    # artex-infrastructure(所有者 2026-12-20 裁 #1458 9.1:不扩词条):
     # 是运营者基础设施,挂 blacklist,不占 offensive-ai-agent 词条
     assert rec["classification_type"] == "blacklist"
     assert rec["verdict"] == "malicious"
@@ -113,7 +113,7 @@ def test_ip_row_query_and_verdict(tmp_path):
     mon = src.query("198.51.100.20")[0]
     assert mon["verdict"] == "suspicious"
     # artex-console 是暴露的控制台实例:保留 offensive-ai-agent 词条契约,
-    # 打 exposed-instance 标签(threatfox 同款;待人裁 #9)
+    # 打 exposed-instance 标签(threatfox 同款;所有者 2026-12-20 裁 #1458 9.2)
     assert mon["classification_type"] == "offensive-ai-agent"
     assert mon["tags"] == ["exposed-instance"]
     assert mon["native_categories"] == ["artex-console"]
