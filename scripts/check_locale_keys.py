@@ -47,9 +47,9 @@ Dynamic key families found during #1630 triage (covered automatically by rule
     OpsNotifySection.tsx / OpsChannelForm.tsx / OpsLarkAppCard.tsx;
     settings.sub.* — SettingsPage.tsx; sources.{sub,cat,status}.* —
     SourcesPage.tsx / KeysSection.tsx.
-  Additionally ops.note.breaker.* is a 词汇表 contract: its key set is pinned
-  to BREAKER_COUNTED_CODES ∪ {"ok"} by frontend/src/__tests__/ops_vocab.test.ts
-  (T3 词表名单一致性, design §2.4) — do not delete without amending that test.
+  ops.note.breaker.* was a 词汇表 contract until #1650 deleted the four dead keys
+  (channel_auth/channel_missing/ok/quota, zero runtime consumers) together with
+  their T3 pins and this gate's exemptions; the prefix is now pin-free.
 
 Scanned roots: frontend/src (including tests — deleting a key a test asserts
 on would break the suite), frontend/index.html, backend/ipdb, backend/main.py,
@@ -90,20 +90,11 @@ SKIP_FILES = {
     Path(__file__).resolve(),
     Path(__file__).resolve().parent / "test_check_locale_keys.py",
 }
-# ops.note.breaker.*: 零代码引用但是词汇表契约键 — key set pinned to
-# BREAKER_COUNTED_CODES ∪ {"ok"} by frontend/src/__tests__/ops_vocab.test.ts
-# (T3 词表名单一致性, design §2.4); deleting them would require amending that
-# owner-approved contract, so they are exempted here (#1630, 宁少删).
+# ops.note.breaker.*: the four keys (#1630-era contract pins) were deleted in
+# #1650 with their T3 assertions;
 # Exact key names, not a prefix (review-1647 P2.5): a prefix would let any
 # future ops.note.breaker.<anything> key skip the gate silently.
-ALLOWLIST_KEYS = frozenset(
-    {
-        "ops.note.breaker.channel_auth",
-        "ops.note.breaker.channel_missing",
-        "ops.note.breaker.ok",
-        "ops.note.breaker.quota",
-    }
-)
+ALLOWLIST_KEYS = frozenset()
 TEXT_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".py", ".html", ".sh", ".json"}
 
 
