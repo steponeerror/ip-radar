@@ -30,7 +30,7 @@ export const GATE_FAIL_FAMILIES = ["rewrite", "ghost-url", "partial-url"]; // �
 export const GATE_FAIL_STREAK_THRESHOLD = 3; // 同族连续 ≥3 轮 → 开票(#1129:7 连败无回路拖到普查)
 const GATE_FAIL_LEDGER_CAP = 200; // 账本只留末尾 200 行(P2-5):tailStreak 只看尾部,截断不影响计数
 
-// 失败族归类(纯函数)。#1129 起单源锚定 citation.mjs spanFailKind(同语义闭集,彼处带逐条判据
+// 失败族归类(纯函数)。#1129 起单源指向 citation.mjs spanFailKind(同语义闭集,彼处带逐条判据
 // 注释);本函数保留导出名与形参不变(gate-fail-ledger.test.mjs 与既有调用方零改动)。
 export function classifyQuoteFail(quote, faceText) {
   return spanFailKind(quote, faceText);

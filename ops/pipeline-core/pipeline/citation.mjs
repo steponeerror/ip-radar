@@ -150,7 +150,7 @@ export function stripFaceMarks(s) {
 }
 
 // 失败族归类(#1129;与 agent-v2 gate-fail-ledger.classifyQuoteFail 同语义闭集
-// rewrite/ghost-url/partial-url——彼处单源锚定此处,记账回路的归类不再自抄正则面):
+// rewrite/ghost-url/partial-url——彼处改为指向此处,记账回路的归类不再自抄正则面):
 // URL token 逐条判:不在面且面内无前缀 URL=幽灵;不在面但面内某 URL 是其前缀=半真;
 // URL 全在场(或无 URL)而整段不中=改写(含中段遗漏/拼接/#1129 回放 8 条)。
 export function spanFailKind(quote, evidenceText) {
