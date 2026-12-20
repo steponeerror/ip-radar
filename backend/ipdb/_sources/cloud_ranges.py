@@ -299,6 +299,9 @@ class CloudRangesSource(Source):
     harvest 累积,五旧源现状即如此)。"""
 
     name = "cloud_ranges"
+    # #1622 数据许可声明(五家云出版商各随其条款(Alibaba 聚合面 license unstated, user-approved 2026-09-28,模块头注);无单一许可)
+    data_license = "unknown"
+    attribution = {"name": "Cloud publishers (see module docstring)", "url": "https://www.cloudflare.com/ips/"}
     category = "asset"
     filename = "cloud_ranges"      # → _path 为目录,blocklist_de 同式
     fields = ("service", "is_hosting")

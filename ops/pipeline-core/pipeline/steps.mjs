@@ -19,7 +19,7 @@ import { runSameStartExits, parseAuditStdout } from "./same-start-exit.mjs"; // 
 import * as budget from "./budget.mjs"; // #199 A5:09-budget.json 读数面(零环:budget 只依赖 node 内置)
 import { readJsonl as jsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonl 拷贝收一份,行为逐字节一致)
 import { mkBreaker, readBreakerKnobs } from "../tools/breaker.mjs"; // #199 B:breaker 观察快照(只读零写;零环:breaker 只依赖 node 内置+lib.sh)
-import { itemSignature, fullDedupKey, createOpsItem, parseItemsTree, CAUSE_GROUP_BY_BUCKET } from "./ops-items.mjs"; // 条目库桥(P4 #166:接 _ops_items 同空间)
+import { itemSignature, fullDedupKey, createOpsItem, parseItemsTree, CAUSE_GROUP_BY_BUCKET, syncAnchorConflictItems } from "./ops-items.mjs"; // 条目库桥(P4 #166:接 _ops_items 同空间;#1593 锚冲突待办同步)
 import { ARTIFACTS as A, SYNTH_TRIM, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
 import { appendQueueRowLocked } from "../tools/queue-lock.mjs"; // #139 flock 互锁队列写口(#207 T1 ENQUEUE 消费;与 python 侧 append_queue 同构互锁)
 import { writeJsonAtomic, writeFileAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源(tmp+fsync+rename;坏件不静默)
@@ -214,7 +214,7 @@ async function PROBE(def, ctx) {
   // 管线按 §4.1 工件契约落信封进件(证据不灭失)。
   const m = await matrixScanCli();
   writeFileAtomic(path.join(ctx.dir, A.PROBE_MATRIX), m.ok ? matrixArtifactText(m.d) : JSON.stringify(m.env, null, 1));
-  const matrix = m.ok ? { ok: true, exit_code: m.d.exit_code, counts: m.d.counts } : m.env;
+  const matrix = m.ok ? { ok: true, exit_code: m.d.exit_code, counts: m.d.counts, empty_scan: m.d.empty_scan === true } : m.env;
   const buckets = { fresh: 0, frozen: 0, unreachable: 0, token_required: 0, no_lm: 0 };
   const flags = [];
   for (const line of tsv.split("\n").filter(Boolean)) {
@@ -235,7 +235,7 @@ async function PROBE(def, ctx) {
   const retention_lag = retentionLagReading(ctx.env?.OPS_DATA_DIR);
   writeJson(path.join(ctx.dir, A.PROBE_SUMMARY), { ok: true, round_id: ctx.roundId, urls_n: urls.length,
     attempted_n: tsv.split("\n").filter(Boolean).length, buckets, flags, retention_lag,
-    matrix: { ok: matrix.ok === true, exit_code: matrix.exit_code ?? null, violation_n: matrix.counts?.violation ?? null } });
+    matrix: { ok: matrix.ok === true, exit_code: matrix.exit_code ?? null, violation_n: matrix.counts?.violation ?? null, empty_scan: matrix.empty_scan === true } });
 }
 
 // 抑制规则谓词求值(纯函数,闭集键在 normalizeRules 入口拦截;首命中即停,规则序=优先级)
@@ -450,6 +450,8 @@ async function RETRO(def, ctx) {
   const usage = `in=${ctx.usage.input} out=${ctx.usage.output} total=${ctx.usage.totalTokens} cost=${ctx.usage.cost.toFixed(8)}`;
   // 幂等重入(resume #167):台账已有本轮行则零追加(crash 后恢复不双记账——回声防线)
   const ledgerTag = LEDGER_TAGS[ctx.type ?? "health"]; // #207 T1:轮型→标签单源
+  // #1631 空轮短路:台账行形状不变(review-1645 P1:行尾尾注会被 daily-digest parseLedgerRows
+  // 与后端 _ops_read._parse_ledger_line 判 unknown;canned 显形只走工件/转录/state/轮报告/gates 五处)。
   let ledgerNow = null;
   try { ledgerNow = fs.readFileSync(ctx.ledgerFile, "utf8"); } catch { /* 首轮无台账文件=正常 */ }
   if (!(ledgerNow ?? "").includes(`${ledgerTag}:${ctx.roundId}`))
@@ -590,6 +592,17 @@ async function ANCHOR_SWEEP(def, ctx) {
     r.ok ? `${JSON.stringify(r.d, null, 1)}\n` : `${JSON.stringify(r.env, null, 1)}\n`);
   ctx.state.finding_exits = await runFindingExits({ roundId: ctx.roundId, sweepD: r.ok ? r.d : null, dir: ctx.dir,
     env: ctx.env, replayOf: ctx.state?.replay_of ?? null }); // #184:信封 pipeline.finding_exits 留痕(skip/failed 同合法态)
+  // 锚冲突待办同步(#1593):conflict=true 逐 IP 产待人裁条目/恢复标 done;
+  // 写面失败不炸轮(降级留痕,08 工件里冲突证据不灭失)
+  if (r.ok && Array.isArray(r.d?.results)) {
+    try {
+      ctx.state.anchor_conflict_items = syncAnchorConflictItems(
+        ctx.itemsDir, r.d.results, ctx.roundId, { replayOf: ctx.state?.replay_of ?? null,
+          dayIso: ctx.roundId.slice(0, 10) }); // 条目日期跟轮日(评审 P3-1:回放/补跑不落墙钟文件名;ITEMIZE/RETRO 先例)
+    } catch (e) {
+      ctx.state.anchor_conflict_items = { degraded: `anchor_conflict_item_failed:${e.message}` };
+    }
+  }
   if (r.ok) return undefined; // finding 在场=读数面照常评门(不持门=门验形状不验 finding 数)
   return { degraded: `anchor_sweep_degraded:${r.env.code}(巡检面死,失败信封落件;出口三件套零触发)`, skipGate: true };
 }
@@ -819,6 +832,37 @@ export function synthInjectionBlock(injStdout, anchoredExtra, hitNames, injected
 function synthConsume(ctx, _item, { text }) {
   if (!text.trim()) throw Object.assign(new Error("SYNTH 最终文本为空"), { code: "empty_text" });
   fs.writeFileSync(path.join(ctx.dir, A.SYNTH_REPORT), text);
+}
+
+// —— #1631 空轮短路:零幸存信号的 canned 直落面(v2 模型相位放子任务前调用,health-round.mjs)——
+// 票面(#1631,源 #744 探索 42 30 天读数:99/99 健康轮幸存为零,SYNTH 占健康轮花费 70%):
+// 空轮 TRIAGE/SYNTH 输出确定(hypotheses=[];报告=计数回算样板),不再花模型钱——直落 canned
+// 工件 + 转录标记件(审计痕迹不丢),门照评照过(gates.json 留痕),台账行形状不变(canned 不进台账行);
+// DEEP 金轨迹保活回路不动(#162 裁定①)。幸存非空的轮不走本面 = 行为逐字节不变。
+export const emptyRoundSurvivors = (ctx) => { // TRIAGE canned 前置谓词:02 工件在场 ∧ 幸存集空(review-1645 P2:工件缺席=非空,不判真)
+  const sv = j(path.join(ctx.dir, A.VERIFY_SURVIVORS));
+  return sv != null && Array.isArray(sv.survivors) && sv.survivors.length === 0;
+};
+export function triageCanned(ctx) { // 前置:emptyRoundSurvivors(ctx)(调用方守卫;resume 重入同内容重写=幂等)
+  writeJson(path.join(ctx.dir, A.TRIAGE_HYPOTHESES), { hypotheses: [], digest: "本轮零筛后信号", canned: "empty_round" });
+  cannedTranscript(ctx.dir, A.TRIAGE_TRANSCRIPT, "TRIAGE", '{"hypotheses":[],"digest":"本轮零筛后信号"}');
+}
+export const synthCannedEligible = (ctx) => { // 票面口径:TRIAGE hypotheses 空 ∧ 条目(manifest rows)空(review-1645 P2:与 emptyRoundSurvivors 同口径——工件缺席/坏件按非空处理,不判真)
+  const h = j(path.join(ctx.dir, A.TRIAGE_HYPOTHESES));
+  const m = j(path.join(ctx.dir, A.ITEMIZE_MANIFEST));
+  return h != null && Array.isArray(h.hypotheses) && h.hypotheses.length === 0
+    && m != null && Array.isArray(m.rows) && m.rows.length === 0;
+};
+export function synthCanned(ctx) { // 前置:synthCannedEligible(ctx);文本 = G_SYNTH 契约同款(三节/四计数/深验三计数/摘要 ≤10 行)
+  const suppressed = (j(path.join(ctx.dir, A.VERIFY_SUPPRESSED))?.suppressed ?? []).length;
+  const text = `## 注入判例\n- 无判例(#1631 空轮短路:本轮幸存信号 0 条,TRIAGE/SYNTH 未调用模型,判例未注入)\n\n## 异常清单\n- 本轮幸存信号 0 条,无异常条目。\n抑制 ${suppressed} 条(明细见工件 02-verify-suppressed.json)。\n\n## 摘要\n- 计数: created=0 reopened=0 deduped=0 suppressed=${suppressed}\n- 深验: confirmed=0 refuted=0 unresolved=0(#1631 空轮短路,零模型调用)\n`;
+  fs.writeFileSync(path.join(ctx.dir, A.SYNTH_REPORT), text);
+  cannedTranscript(ctx.dir, A.SYNTH_TRANSCRIPT, "SYNTH", text); // input 行 meta.injected=[] 供 G_SYNTH 闭合集读面
+}
+function cannedTranscript(dir, name, stage, outputText) { // 转录标记件(input 行 type=meta 面,审计痕迹不丢)
+  fs.writeFileSync(path.join(dir, name),
+    JSON.stringify({ type: "input", stage, canned: "empty_round(#1631)", meta: { injected: [], note: "#1631 空轮短路:幸存信号 0 条,本步未调用模型,canned 直落" } }) + "\n"
+    + JSON.stringify({ type: "output", stage, canned: "empty_round(#1631)", text: outputText }) + "\n");
 }
 
 // #1563 SYNTH 摘要行数契约(= G_SYNTH 行数门同一数,提示词「≤10 行(门机检)」同源;改一须三处同改)

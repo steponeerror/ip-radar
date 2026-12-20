@@ -15,6 +15,9 @@ _TSV_URL = "https://iptoasn.com/data/ip2asn-combined.tsv.gz"
 
 class IPtoASNSource(Source):
     name = "iptoasn"
+    # #1622 数据许可声明(iptoasn.com 数据许可未入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "iptoasn.com", "url": "https://iptoasn.com"}
     category = "geo_asn"
     filename = "ip-to-asn.tsv"
     url = _TSV_URL

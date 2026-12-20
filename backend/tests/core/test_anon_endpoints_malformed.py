@@ -85,20 +85,17 @@ UPLOAD_CASES = [
     ("upload-deep", lambda: {"files": {"file": ("x.csv", b"[" * 2000)}}),
 ]
 
-# huge-field / binary 两格原标严格 xfail(#1175:csv.Error 未接,匿名
-# upload 回 500)。#1175 修复落地(csv.Error 接成 400)后摘标,
-# 两格转为正常通过(2026-12-16)。
-XFAIL_UPLOAD_CSV_ERROR = set()
-
 # GET 路径乱码矩阵(动态段 /api/lookup/{ip} 与 /{ip}/stix 共用)。
 PATH_GARBAGE = [
     ("garbage-utf8", "/api/lookup/%FF%FE"),
     ("unicode", "/api/lookup/µ¶•"),
     ("very-long", "/api/lookup/" + "9" * 5000),
-    ("traversal", "/api/lookup/8.8.8.8%2f..%2fetc"),
+    # traversal / cidr 两格(带 %2F 或原始 / 的输入)不在这张 TestClient
+    # 矩阵里:httpx/starlette 在路由前 unquote,%2F 变回 /,物理发不进去;
+    # 真实行为(含 admin 穿越格守卫)由 test_pct2f_blackbox.py 起真
+    # uvicorn 子进程黑盒覆盖(#1597,#744 探索 39),此处不留空转 skip。
     ("e400", "/api/lookup/1e400"),
     ("negative", "/api/lookup/-1"),
-    ("cidr", "/api/lookup/8.8.8.0/24"),
 ]
 
 
@@ -190,10 +187,7 @@ def test_query_stream_malformed_body(anon_client, error_log_line,
 
 
 @pytest.mark.parametrize("input_class,build", [
-    pytest.param(c, b, marks=pytest.mark.xfail(
-        strict=True, reason="#1175:csv.Error 未接,匿名 upload 回 500"))
-    if c in XFAIL_UPLOAD_CSV_ERROR else (c, b)
-    for c, b in UPLOAD_CASES
+    (c, b) for c, b in UPLOAD_CASES
 ], ids=[c for c, _ in UPLOAD_CASES])
 def test_upload_stream_malformed(anon_client, error_log_line,
                                  input_class, build):
@@ -267,14 +261,6 @@ def test_get_endpoints_malformed_query(anon_client, error_log_line,
 def test_path_ip_endpoints_malformed_path(anon_client, error_log_line,
                                           ep, input_class, path):
     ip_segment = path.split("/api/lookup/", 1)[1]
-    if "/" in ip_segment or "%2f" in ip_segment.lower():
-        # 段里带 / 的输入(cidr、traversal)TestClient 发不进去:
-        # starlette testclient 取 request.url.path 后还会 unquote,
-        # httpx 的 url.path 本身已解码,%2F 在进路由表之前就变回 /,
-        # 多出一段回框架 404,处理函数没跑(修批 #1189 P2-3 实测:
-        # 两个端点 plain/stix 都 404)。跳过,不留永远绿但什么都没
-        # 证明的空转格;线上行为未测。
-        pytest.skip("TestClient 路由前会解码,%2F 发不进去,该格空转")
     target = ep.replace("{ip}", ip_segment)
     r = anon_client.get(target)
     _expect_ok(ep, input_class, r, error_log_line.get("first"))

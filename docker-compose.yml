@@ -71,6 +71,13 @@ services:
       options:
         max-size: "50m"
         max-file: "3"
+        # #1626 热修:json-file 驱动没有时间戳 log-opt(合法项仅 max-size /
+        # max-file / compress / labels / env-regex / env / tag);merge
+        # 825c18696 写的 `timestamps: "true"` 让 2026-12-20 生产机
+        # `docker compose up -d` 报 `unknown log opt 'timestamps' for
+        # json-file log driver` 拒建容器。要看带时间戳的日志用
+        # `docker logs --timestamps`(RFC3339 前缀,守护进程本地时区);
+        # 应用行内自带 asctime(UTC),对时以它为准。
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/db-status', timeout=5)"]
       interval: 30s

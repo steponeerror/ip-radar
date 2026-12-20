@@ -18,12 +18,20 @@ from .._evidence import Evidence
 
 class MisakaioChnroutes2Source(IpListSource):
     name = "misakaio_chnroutes2"
+    # #1622 数据许可声明(doc/NEEDS.md「carrier / is_isp 出中国段」行的
+    # CC-BY-SA 版本自相矛盾注记:两说并存无从取一,保留 unknown,
+    # 待所有者人裁(#1622 补证单))
+    data_license = "unknown"
+    attribution = {"name": "misakaio/chnroutes2", "url": "https://github.com/misakaio/chnroutes2"}
     category = "geo_asn"
     url = ("https://raw.githubusercontent.com/misakaio/chnroutes2/"
            "master/chnroutes.txt")
     filename = "chnroutes.txt"
     fields = ("country_code",)
     stale_days = 7                # hourly auto-dump; 7d silence = feed dead
+    # #1612:refresh_period_h = 24(#1169 旋钮)——上游 hourly auto-dump 而旧档
+    # 7 天;账本 unchanged 0/4(explore-51,2026-12-20),提档代价 ~0.32s 重建/天。
+    refresh_period_h = 24
     reliability = 0.85            # BGP route-server dump aggregation; cn_isp peer
     authoritative_for = ()        # joins country vote, no exclusive authority
     provenance_tier = "B"         # B=community (single-curator BGP aggregation)

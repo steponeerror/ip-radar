@@ -34,6 +34,9 @@ def _is_record_line(line: str) -> bool:
 
 class BruteforceSource(Source):
     name = "bruteforce"
+    # #1622 数据许可声明(BruteForceBlocker 无数据许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "BruteForceBlocker (danger.rulez.sk)", "url": "https://danger.rulez.sk/projects/bruteforceblocker/"}
     category = "threat"
     url = "https://danger.rulez.sk/projects/bruteforceblocker/blist.php"
     filename = "bruteforce_blocker.txt"

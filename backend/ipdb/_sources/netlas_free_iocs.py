@@ -253,6 +253,9 @@ def _classify_threat(raw: str, unknown: Counter) -> str:
 
 class NetlasFreeIocsSource(Source):
     name = "netlas_free_iocs"
+    # #1622 数据许可声明(模块头注「CC0 1.0, daily」(netlas-io/netlas-free-iocs))
+    data_license = "CC0-1.0"
+    attribution = {"name": "Netlas", "url": "https://github.com/netlas-io/netlas-free-iocs"}
     category = "threat"
     url = URL
     filename = "netlas_free_iocs.csv"
@@ -260,6 +263,13 @@ class NetlasFreeIocsSource(Source):
     classification_type = "c2-server"   # class default; harvest overrides per group
     verdict = "malicious"
     stale_days = 1                      # daily regen (upstream CI, measured commits)
+    # #1611:refresh_period_h = 24(#1169 旋钮)——上游日更(daily regen via
+    # upstream GitHub Actions,模块头注),12h 档一天两拉、账本实测 66.7%(4/6,
+    # 2026-12-20 explore-51)拉回同一文件,每轮白付 94MB 下载 + 25.9s 重建
+    # (rebuild_cost.json 实测)。声明后一天一拉,上游每一版都会拉到,但发布后
+    # 拉到的滞后上限 12h → 24h(均值约 +6h;评审 #1638 P2-1 口径);stale_days=1
+    # 留作断供告警线(声明周期下超龄线 = 2×24h = 48h,_freshness 口径)。
+    refresh_period_h = 24
     reliability = 0.60                  # 见模块 docstring 声明面(2026-12-16)
     provenance_tier = "A"               # A=官方一手(S21):Netlas 扫描运营方直接发布
     authoritative_for = ()              # corroboration only (SM-F1)

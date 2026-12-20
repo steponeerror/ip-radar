@@ -88,6 +88,9 @@ def _is_ip_record_row(row: list[str]) -> bool:
 
 class TweetFeedSource(Source):
     name = "tweetfeed"
+    # #1622 数据许可声明(上游仓无数据许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "0xDanielLopez/TweetFeed", "url": "https://github.com/0xDanielLopez/TweetFeed"}
     category = "threat"
     url = "https://raw.githubusercontent.com/0xDanielLopez/TweetFeed/master/year.csv"
     filename = "tweetfeed.csv"

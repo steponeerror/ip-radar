@@ -136,6 +136,9 @@ class VpsGeofeedsSource(Source):
     rebuild 用基类 Source.rebuild(吃 harvest 累积,cloud_ranges 同式)。"""
 
     name = "vps_geofeeds"
+    # #1622 数据许可声明(各 VPS 商家官方 geofeed,条款不一且未入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "VPS providers' official geofeeds (see module docstring)", "url": "https://datatracker.ietf.org/doc/rfc8805/"}
     category = "asset"
     filename = "vps_geofeeds"     # → _path 为目录,cloud_ranges 同式
     fields = ("service",)

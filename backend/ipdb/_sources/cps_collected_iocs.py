@@ -18,6 +18,9 @@ from ._base import IpListSource
 
 class CpsCollectedIocsSource(IpListSource):
     name = "cps_collected_iocs"
+    # #1622 数据许可声明(模块头注「License: MIT(随 CPS 镜像仓)」)
+    data_license = "MIT"
+    attribution = {"name": "CriticalPathSecurity", "url": "https://github.com/CriticalPathSecurity/Public-Intelligence-Feeds"}
     category = "threat"
     url = "https://raw.githubusercontent.com/CriticalPathSecurity/Public-Intelligence-Feeds/master/cps-collected-iocs.txt"
     filename = "cps_collected_iocs.txt"

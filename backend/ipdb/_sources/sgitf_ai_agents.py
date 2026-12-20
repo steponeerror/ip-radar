@@ -55,12 +55,18 @@ ROW_CEILING = 5_000
 
 class SgitfAiAgentsSource(Source):
     name = "sgitf_ai_agents"
+    # #1622 数据许可声明(站点无明示许可;转载须署名 ONYPHE,书面确认中(模块头注 + 手册源表))
+    data_license = "LicenseRef-Sgitf-Attribution-Pending"
+    attribution = {"name": "SGITF AI agents feed (data by ONYPHE)", "url": "https://sgitf.org/agents/feeds/"}
     category = "threat"
     url = "https://sgitf.org/agents/feeds/domains.txt"
     filename = "sgitf_ai_agents.txt"
     fields = ("is_malicious",)
     classification_type = "offensive-ai-agent"   # 词表已有,不开新槽
     verdict = "suspicious"             # 出版方三句「不是结论」(见模块头注)
+    # #1612:refresh_period_h = 24(#1169 旋钮)——上游日拷贝(主页自述)而旧档
+    # 3 天,提档代价推断 <5s 重建/天(explore-51,2026-12-20,无实测读数)。
+    refresh_period_h = 24
     stale_days = 3                     # 主页「We copy the list once a day.」,
                                        # 12-19 抓时 last copied 15 Dec——与日更
                                        # 对不上,留 3 天余量(档案值)

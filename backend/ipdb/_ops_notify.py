@@ -23,6 +23,7 @@ Lark 细节在 _lark,条目读面在 _ops_items,推送文本腿在 _alerts.push�
 """
 import json
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -43,11 +44,23 @@ def _now() -> float:
     return time.time()
 
 
-def _deliver(dedup_key: str, kind: str, msg: dict) -> str | None:
+def _deliver(dedup_key: str, kind: str, msg: dict) -> str | None | bool:
     """双腿出口(design §12):文本走既有 webhook(apprise,零改动);
     带按钮卡片走应用机器人(_lark_app 凭据,未配置 None = 单文本腿)。
-    卡片发送失败 → None(状态面照记已通知,文本腿已在场,design §3.5)。"""
-    _alerts.push(msg["title"], msg["body"])
+    卡片发送失败 → None(状态面照记已通知,文本腿已在场,design §3.5)。
+    #1579:文本腿失败 → False(evaluate_ops 据此不刷 last_notified,
+    保留挂起态退避重发)。
+    #1604 ④:文本腿 False = 这条告警实际没出声,静默丢证据违反
+    「无证据即无话」,打 warning 留痕;未配置(无 URL)是另一条 warning,
+    返回值语义不同(未配置 = None,不触发退避)。不落 URL(约束 5)。"""
+    if not _alerts.push(msg["title"], msg["body"]):
+        if _alerts.split_urls(os.environ.get("IP_RADAR_ALERT_URLS", "")):
+            logger.warning("ops notify 文本腿发送失败(key=%s kind=%s)",
+                           dedup_key, kind)
+            return False   # 已配置仍 False = 发送失败(#1579)
+        logger.warning("ops notify 未配置推送地址,跳过(key=%s kind=%s)",
+                       dedup_key, kind)
+        return None   # 未配置通道 ≠ 发送失败,不进退避(#1604 契约)
     card = msg.get("card")
     if card is None:
         return None
@@ -87,18 +100,26 @@ def _render_event(key: str, kind: str, outcome: str | None) -> dict:
     分支——但「源要 key」方向说错(partial 不缺令牌,vps_geofeeds 等源
     根本没有 token 槽)也不带坏家名。先查条目 evidence.partial_feeds,
     命中走 partial 专属文案(标题带家名 +「整源没挂,只是这几家证据
-    停更」),照附 decide_card;条目不在飞(查无)才落 KEY 分支。"""
+    停更」),照附 decide_card;条目不在飞(查无)才落 KEY 分支。
+    #1604 ③:卡片腿在不在场分叉文案——「 或 Lark 卡片上裁」只在卡真
+    发得出去时说(partial 与通用两处一起改)。"""
     source = _source_of(key)
     item = _item_of_key(key)
     sig = key.split("|")[2]
+    card = _lark.decide_card(item) if item is not None else None
+    # #1604 ③:卡片腿真在场 = 条目在飞 且 飞书应用凭据齐(缺凭据
+    # _deliver 发不出卡,文案不能再承诺「Lark 卡片上裁」——文本里
+    # 承诺一张不存在的卡,design §2.5);card 本体照附,_deliver 会裁。
+    leg = card is not None and lark_app_credentials() is not None
+    tail = ":停用 / 继续观察。" if not leg else \
+        " 或 Lark 卡片上裁:停用 / 继续观察。"
     if item is not None and (item.get("evidence") or {}).get("partial_feeds"):
         feeds = ", ".join(str(f) for f in item["evidence"]["partial_feeds"])
         return {
             "title": f"ipradar: {source} 部分 feed 停更({feeds})",
             "body": (f"{source} 整源没挂,只是这几家证据停更({sig}):"
-                     f"{feeds}。去运营页→待处理 或 Lark 卡片上裁:"
-                     "停用 / 继续观察。"),
-            "card": _lark.decide_card(item),
+                     f"{feeds}。去运营页→待处理{tail}"),
+            "card": card,
         }
     if outcome is not None and sig in KEY_FAMILIES:
         return {
@@ -106,11 +127,10 @@ def _render_event(key: str, kind: str, outcome: str | None) -> dict:
             "body": (f"{source} 源连续返回 401/403(缺令牌)。"
                      "去设置→源 填 token。"),
         }
-    card = _lark.decide_card(item) if item is not None else None
     return {
         "title": f"ipradar: 待裁 {source}({sig})",
         "body": (f"{source} 源持续异常({sig}),第 2 次以上见到。"
-                 "去运营页→待处理 或 Lark 卡片上裁:停用 / 继续观察。"),
+                 f"去运营页→待处理{tail}"),
         "card": card,
     }
 
@@ -120,10 +140,10 @@ def _render_recovered(key: str, kind: str, outcome: None = None) -> dict:
             "body": f"{key} 的异常已消失,本轮起不再提醒。"}
 
 
-def _in_flight_sources(round_dir: Path) -> set[str] | None:
-    """抑制工件 02-verify-suppressed.json 里 rule_id == "in_flight" 的源名
-    集合(#1243 乙案:在飞源当坏键归零;规则命中的行不算坏键,不计入)。
-    工件读不到/不可解析 → None(调用方整轮不计数,无证据不计数)。"""
+def _in_flight_keys(round_dir: Path) -> set[str] | None:
+    """抑制工件 02-verify-suppressed.json 里 rule_id == "in_flight" 的
+    全签去重键集合(source|probe_class|sig;#1604 ①喂状态机用)。
+    工件读不到/不可解析 → None(调用方不喂不计数,无证据不计数)。"""
     try:
         data = json.loads(
             (round_dir / _VERIFY_SUPPRESSED).read_text(encoding="utf-8"))
@@ -136,16 +156,29 @@ def _in_flight_sources(round_dir: Path) -> set[str] | None:
         if not isinstance(row, dict) or row.get("rule_id") != "in_flight":
             continue
         dk = row.get("dedup_key") or ""
-        source = dk.split("|", 1)[0] if isinstance(dk, str) else \
-            (dk.get("source") or "")
-        if source:
-            out.add(source)
+        if isinstance(dk, str) and dk.count("|") == 2:
+            out.add(dk)
     return out
+
+
+def _in_flight_sources(round_dir: Path) -> set[str] | None:
+    """抑制工件 in_flight 行的源名集合(#1243 乙案:在飞源当坏键归零;
+    规则命中的行不算坏键,不计入)。工件读不到/不可解析 → None。"""
+    keys = _in_flight_keys(round_dir)
+    if keys is None:
+        return None
+    return {k.split("|", 1)[0] for k in keys if k}
 
 
 def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
     """健康轮收口后(design §2.1 推荐接线:后端读 manifest,node 侧零改动)。
-    echo 行(replay 回声)不喂(design「replay 不重推」)。"""
+    echo 行(replay 回声)不喂(design「replay 不重推」;#1604 ②收紧为
+    清单含回声行 → 整轮不喂:回声轮的坏键集不是本轮证据,空集喂进
+    evaluate_ops 等于「全体缺席」,会把挂起键当恢复证据静默删掉)。
+    #1604 ①:VERIFY 压掉的 in_flight 行也是坏信号(同签条目在飞还有
+    未决问题,#1243 乙案同口径),喂状态机——snoozed/无条目按 created
+    (挂起键保留、观察期内不推),active 条目按 deduped(第 2 见推,
+design §3.3);缺席时也不被当恢复删掉。"""
     try:
         path = Path(_ops_store.ops_root()) / "rounds" / round_id / _ITEMIZE_MANIFEST
         if not path.is_file():
@@ -153,10 +186,10 @@ def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
         manifest = (json.loads(path.read_text(encoding="utf-8")) or {})
         rows = manifest.get("rows") or []
         has_echo = any(r.get("echo") is True for r in rows)
+        if has_echo:
+            return []   # #1604 ②:回放回声轮零喂(推与恢复分支都不走)
         bad = {}
         for r in rows:
-            if r.get("echo") is True:
-                continue   # replay 回声:不喂状态机,不推(design §1.2)
             dk = r.get("dedup_key") or {}
             # steps.mjs rows 的 dedup_key 是串(source|probe_class|sig);
             # 容结构体形态(dedup_key_struct 三元)兜底
@@ -165,6 +198,16 @@ def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
                 dk.get("error_signature", "")))
             if not key.startswith("|"):
                 bad[key] = r.get("outcome", "created")
+        in_flight = _in_flight_keys(path.parent)
+        for kf in in_flight or ():
+            if kf not in bad:
+                # #1604 ① 回修(评审 P1;design §3.3):snoozed / 无条目按
+                # created 喂(挂起不推,缺席不删);观察期到条目成 active
+                # 后按 deduped 喂(要裁类第 2 见 = 推)——否则 active 条目
+                # 永远落「不在 push_on」分支,观察期结束也推不出。
+                it = _item_of_key(kf)
+                bad[kf] = "created" if (
+                    it is None or it["status"] == "snoozed") else "deduped"
         # bad 为空(本轮零坏键)= 全体缺席 → evaluate_ops 恢复分支接管
         pushed = _alerts.evaluate_ops(
             f"{ITEMIZE_SCOPE_PREFIX}{round_type}", bad, _now(),
@@ -182,13 +225,11 @@ def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
         # rule_id == "in_flight" 的源当坏键喂 tick 归零(实情 = 同签条目
         # 在飞还有未决问题,不是健康);规则命中(rule 压制)的行不算坏键,
         # 照常计健康;工件读不到/不可解析时退回整轮不计数(无证据不计数)。
-        if round_type == "health" and not has_echo:
+        if round_type == "health":
             bad_sources = {key.split("|", 1)[0] for key in bad if key}
-            in_flight = _in_flight_sources(path.parent)
             if manifest.get("suppressed", 0) and in_flight is None:
                 return pushed   # 抑制工件缺席:退回不计数(无证据不计数)
-            _ops_autoclose.round_health_tick(bad_sources | (in_flight or set()),
-                                             _now())
+            _ops_autoclose.round_health_tick(bad_sources, _now())
         return pushed
     except Exception:
         logger.warning("ops notify after_round 失败(round %s)", round_id,
@@ -204,6 +245,14 @@ def item_created(res: dict, fm: dict, *, deliver=None) -> list[dict]:
     try:
         key = "|".join((fm["dedup_key"]["source"], fm["dedup_key"]["probe_class"],
                         fm["dedup_key"]["error_signature"]))
+        # #1606(design-1580 §8 同族风险实测):snoozed 观察期内(wake_at
+        # 未到,_item_of_key 呈现 snoozed)同键事件不推、不建状态行——人
+        # snooze 时 close_ops_state 已删状态行,不拦则即时类首见即推、要裁
+        # 类第二见重发。观察期结束 list_items 惰性唤醒成 active,恢复正常
+        # 口径(与运营轮 ITEMIZE 腿 design §观察期保护同口径)。
+        item = _item_of_key(key)
+        if item is not None and item["status"] == "snoozed":
+            return []
         if res.get("created"):
             outcome = "reopened" if res.get("supersedes") else "created"
         else:
@@ -363,6 +412,21 @@ _DIGEST_ROUND_KINDS = frozenset({"round_ok", "round_failed", "spawn_failed", "ca
 # 按 event 排除——月帽拒跑留痕(budget_refused)、spawn 拒跑占号(spawn_rejected)。
 _DIGEST_NON_RUN_EVENTS = frozenset({"budget_refused", "spawn_rejected"})
 
+# #1605(design-1580 §4.1 变体):摘要键清单每作用域行数上限——宁少算,
+# 不往 Lark 里倒几百行;超出行写「还有 N 个」。
+_DIGEST_KEY_CAP = 10
+
+
+def _digest_scope_label(scope: str) -> str:
+    """#1605:ops_alert_state 的 scope → 摘要分组名(design §4.1 三组)。"""
+    if scope == DETECTOR_SCOPE:
+        return "源探测器"
+    if scope.startswith(ITEMIZE_SCOPE_PREFIX):
+        return f"健康轮条目({scope[len(ITEMIZE_SCOPE_PREFIX):]})"
+    if scope.startswith(ROUND_FAIL_SCOPE_PREFIX):
+        return f"轮次失败({scope.split(':', 1)[1]})"
+    return scope
+
 
 def _render_digest(now: float) -> dict:
     """每日摘要文案(design §1.2:昨日轮次 N 及结果/花费/坏源数/等你裁数)。
@@ -387,12 +451,36 @@ def _render_digest(now: float) -> dict:
                 rounds += 1
     except Exception:
         logger.warning("ops digest 台账读面失败", exc_info=True)
-    bad_sources = _alerts.count_ops_state()
+    # #1605:「异常键 N 个」计数升格成按键清单(design-1580 §4.1 变体)。
+    # 数据 = ops_alert_state 快照(此刻在挂的),每行带挂起时长与推没推过;
+    # 无行 = 无在挂告警(无证据即无话)。
+    from collections import defaultdict
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for row in _alerts.list_ops_state():
+        groups[row["scope"]].append(row)
+    if not groups:
+        alert_line = "无在挂告警"
+    else:
+        lines: list[str] = []
+        for scope, rows_ in sorted(groups.items()):
+            label = _digest_scope_label(scope)
+            for row in rows_[:_DIGEST_KEY_CAP]:
+                hours = max(0, int((now - row["active_since"]) / 3600))
+                dur = "不足 1 小时" if hours == 0 else f"{hours} 小时"
+                notified = "已推送" if row["last_notified"] else "未推送"
+                lines.append(
+                    f"- [{label}] {row['dedup_key']}(挂起 {dur},{notified})")
+            if len(rows_) > _DIGEST_KEY_CAP:
+                lines.append(
+                    f"- [{label}] 还有 {len(rows_) - _DIGEST_KEY_CAP} 个")
+        alert_line = "当前在挂告警:\n" + "\n".join(lines)
     pending = sum(1 for it in _ops_items.list_items() if it["status"] == "active")
     return {
         "title": f"ipradar: 每日摘要 {local_now.strftime('%m-%d')}",
-        "body": (f"昨日轮次 {rounds} 轮,花费 ¥{cost:.4f};"
-                 f"当前异常键 {bad_sources} 个,等你裁 {pending} 条。"),
+        # 评审 review-1607 P3-1:「等你裁 N 条」放在清单前,免得粘在末行
+        # 清单条目后面(每天 Lark 可见)。
+        "body": (f"昨日轮次 {rounds} 轮,花费 ¥{cost:.4f};等你裁 {pending} 条;"
+                 f"{alert_line}。"),
     }
 
 

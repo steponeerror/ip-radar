@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from ipdb._sources.cdn_edges import CdnEdgesSource
+from ipdb._scheduler import _period_of
 from ipdb._sources.netlas_free_iocs import (
     CDN_EDGES_FILE,
     NetlasFreeIocsSource,
@@ -551,3 +552,15 @@ def test_sinkhole_rule_disabled_without_x509_column(tmp_path, caplog):
     msg = "\n".join(r.getMessage() for r in caplog.records)
     assert "sinkhole domain-row skip rule disabled" in msg
     assert "sinkhole aggregation" not in msg
+
+
+# ── #1611:刷新周期钉面(上游日更,别一天拉两轮) ────────────────
+
+def test_refresh_period_declared_24h():
+    """#1611:声明 refresh_period_h=24(#1169 旋钮)——上游 daily regen,
+    旧 stale_days=1 走 12h 档一天两拉,账本 66.7%(4/6,explore-51)拉回同一
+    文件照付重建。钉两头:属性值 + _period_of 声明分支返回 86400。"""
+    assert NetlasFreeIocsSource.refresh_period_h == 24
+    assert NetlasFreeIocsSource.stale_days == 1
+    assert _period_of(NetlasFreeIocsSource.stale_days,
+                      NetlasFreeIocsSource.refresh_period_h) == 86400

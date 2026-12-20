@@ -169,7 +169,7 @@ PY_STUB = textwrap.dedent(
     ARGS="$*"  # 腿判定基准=脚本级 argv(函数内 $* 会遮蔽)
     leg() { case " $ARGS " in *" --$1 "*) return 0;; *) return 1;; esac; }
     if leg model;     then printf '{"kind":"model"}'      > "$out/model/model-$ts.json"; MODEL_RC="${MODEL_MODE:-0}"; fi
-    if leg all;       then if [ "${ALL_SKIP:-0}" != 1 ]; then printf '{"kind":"all"}' > "$out/all-$ts.json"; ALL_RC="${ALL_MODE:-0}"; fi; fi
+    if leg all;       then if [ "${ALL_SKIP:-0}" != 1 ]; then printf '{"kind":"all"}' > "$out/all-$ts.json"; ALL_RC="${ALL_MODE:-0}"; printf '' > "$out/model/conflict-events-stub-$ts.ndjson"; fi; fi  # #1593:all 腿逐源消融同腿落冲突事件读数件(空件也落,评审 P2-1)
     if leg agg-share; then printf '{"kind":"agg-share"}'  > "$out/model/agg-share-$ts.json"; fi
     if leg sinkhole-probe; then printf '{"kind":"sinkhole_probe"}' > "$out/model/sinkhole-probe-$ts.json"; SINKHOLE_PROBE_RC="${SINKHOLE_PROBE_MODE:-0}"; fi
     if leg anchor-readouts; then

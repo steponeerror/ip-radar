@@ -235,6 +235,13 @@ async function stepModelRef(def, input) {
 // 用捕获态的既有风格;相位串行,本任务 checkpoint 在 outcomes 读与本 commit 间无别写者)。
 async function spawnModelChildren(def, input, ck, runtime, context) {
   const ctx = rebuildRoundCtx(input, ck);
+  // #1631 空轮短路:skipWhen=no_survivors 的模型相位(TRIAGE/SYNTH)命中谓词时不开模
+  // 型子任务——canned 工件直落(steps.triageCanned/synthCanned)+ 门照评照过 + 相位记录
+  // done 带 canned 标记、usage=null(下游不判失败、不计模型钱);DEEP 无 skipWhen,
+  // 金轨迹保活回路不动(#162 裁定①);幸存非空的轮谓词假 = 原路径逐字节不变。
+  if (def.skipWhen === "no_survivors"
+      && (def.name === "TRIAGE" ? steps.emptyRoundSurvivors(ctx) : def.name === "SYNTH" ? steps.synthCannedEligible(ctx) : false))
+    return runCannedModelPhase(def, input, ck, runtime, context);
   const items = def.forEach ? steps.forEachItems(def, ctx) : [null]; // DEEP=bundles(零 bundle=保活回退,旧 deepItems)
   const start = ck.spawned ?? 0; // 已放出数(缺=改动前 checkpoint 恢复面,首批从 0 起)
   if (!start) logPhaseEnter({ prefix: HP, name: def.name, dir: ctx.dir, write: werr }); // #1346:相位进入一行(首批准;后续批不重复)
@@ -307,6 +314,30 @@ async function spawnModelChildren(def, input, ck, runtime, context) {
       ...(ck.stepUsage0 == null ? { stepUsage0: ck.usage ?? { input: 0, output: 0, totalTokens: 0, cost: 0 } } : {}),
     }, on: childIds, policy: "allSettled" };
   }, context);
+}
+
+// #1631 空轮短路的 canned 模型相位:工件已直落,本函数只补门(gates.json 留痕,G_TRIAGE/
+// G_SYNTH 在 canned 路径照过)+相位记录(done+canned 标记,usage=null 不计模型钱)+相位
+// 人话行(进入/完成各恰一行,与 #1346 相位行纪律同面);门败=模型相位同款终态(failTerm
+// 路由 FAILED 书挡,canned 内容确定性门败只可能是代码错,宁响不猜)。
+async function runCannedModelPhase(def, input, ck, runtime, context) {
+  const ctx = rebuildRoundCtx(input, ck);
+  logPhaseEnter({ prefix: HP, name: def.name, dir: ctx.dir, write: werr });
+  if (def.name === "TRIAGE") steps.triageCanned(ctx); else steps.synthCanned(ctx);
+  const gateRec = evalStageGate(def, ctx);
+  appendGate(ctx.dir, ctx.roundId, gateRec);
+  if (!gateRec.pass) {
+    const code = gateRec.code ?? def.fail.terminal;
+    logPhaseDone({ prefix: HP, name: def.name, dir: ctx.dir, outcome: { status: "gate_failed", gate: def.gate, reason: gateRec.reason }, write: werr });
+    return void await runtime.commit((tx, cur) => ({ status: "running", checkpoint: failTerm(cur.state.checkpoint, def.name, code, `门败 ${def.gate}:${gateRec.reason}`) }), context);
+  }
+  logPhaseDone({ prefix: HP, name: def.name, dir: ctx.dir, durMs: 0, outcome: { status: "done", reason: "canned(#1631 空轮短路,零模型调用)" }, write: werr });
+  const rec = { name: def.name, status: "done", attempts: 1, dur_ms: 0, usage: null, canned: "empty_round" };
+  const finCk = stageDone(ck, rec);
+  // toPhase 停笔(canned 相位版;与脚本相位门后停笔同位,P2-4 同笔落)
+  if (input.toPhase && input.toPhase === def.name)
+    return void await runtime.commit(() => stopOutcome(input, finCk, def), context);
+  await runtime.commit(() => ({ status: "running", checkpoint: finCk }), context);
 }
 
 // WAIT_MODEL:join 本批子任务(#490 分批:末批/截断后收口,中批放出下一批)→ usage/modelCalls/

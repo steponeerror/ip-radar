@@ -122,15 +122,11 @@ class TestDataLicenseDecls:
                 f"string (#1510)")
 
     def test_base_default_undeclared(self):
-        """基类缺省 = 本字段未录入:现役其余源零声明零行为变化。"""
+        """基类缺省 = 未登记的新源没声明;#1622 起现役源 95/95 全录 ——
+
+        #1510 时代「DECLARED_SOURCES 之外必须 None」的契约被 #1622 取代:
+        所有现役源都必须带声明(非空防漏登腿在 tests/sources/
+        test_data_license.py),这里只钉基类缺省(未登记新源在声明前
+        保持 None = 未录入 ≠ 清白)。"""
         assert SourceBase.data_license is None
         assert SourceBase.attribution is None
-        for src in _registry.default.sources():
-            if src.name not in DECLARED_SOURCES:
-                assert getattr(src, "data_license", None) is None, (
-                    f"{src.name}: declares data_license but is outside the "
-                    f"#1510 declared set — extend EXPECTED_LICENSES/闭集 first")
-                # 对称断言(#1520 评审 P3-2):attribution 同口径。
-                assert getattr(src, "attribution", None) is None, (
-                    f"{src.name}: declares attribution but is outside the "
-                    f"#1510 declared set")

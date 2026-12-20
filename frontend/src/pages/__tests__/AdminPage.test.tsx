@@ -97,7 +97,7 @@ describe("AdminPage", () => {
     // 头排:h1 品牌 + email + Sign out 同排
     expect(screen.getByRole("heading", { level: 1, name: "Admin" })).toBeTruthy();
     expect(screen.getByText("admin@ipradar.local")).toBeTruthy();
-    // 三个 tab(Sources → API Keys → Tasks),默认选中 sources
+    // 五个顶 tab(Sources → API Keys → Tasks → 运营(ops) → Settings),默认选中 sources
     const tabSources = screen.getByRole("tab", { name: "Sources" });
     const tabKeys = screen.getByRole("tab", { name: "API Keys" });
     expect(screen.getByRole("tab", { name: "Tasks" })).toBeTruthy();

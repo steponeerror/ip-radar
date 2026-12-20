@@ -11,6 +11,9 @@ from ._base import IpListSource
 
 class NordVPNSource(IpListSource):
     name = "nordvpn"
+    # #1622 数据许可声明(mthcht/awesome-lists 镜像面,上游无许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "mthcht/awesome-lists", "url": "https://github.com/mthcht/awesome-lists"}
     category = "asset"
     url = ("https://raw.githubusercontent.com/mthcht/awesome-lists/main/"
            "Lists/VPN/NordVPN/nordvpn_ips_list.csv")

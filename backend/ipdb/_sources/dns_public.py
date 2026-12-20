@@ -83,6 +83,9 @@ def _decode_stamp_ip(b64: str) -> str | None:
 
 class DnsPublicSource(Source):
     name = "dns_public"
+    # #1622 数据许可声明(上游仓无 LICENSE 文件(模块头注,2026-12 核))
+    data_license = "unknown"
+    attribution = {"name": "DNSCrypt", "url": "https://github.com/DNSCrypt/dnscrypt-resolvers"}
     category = "asset"
     fields = ("service",)
     url = _URL

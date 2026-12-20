@@ -70,6 +70,22 @@ ZH_REDLINE = ("IP Radar 不向任何线上服务要情报,也不把你要查的�
               "唯一的外发是本实例自己部署的递归解析器发出的域名查询:每天一轮,"
               "只查情报源列出的域名和 URL 的主机。每条解析记录都带着查询时间、"
               "回答的解析器和答案;原始记录原样保留,随时可以回算。")
+# #1578 cron 车道轮失败告警的手册句(中英各一;ROSTER 两条与 test_check_copy_sync
+# 的最小夹具同源单拼写,不许各自手抄)。
+ZH_CRON_FAIL_ALERT = ("按轮号去重——补一行 `round_failed` 台账并经 apprise 外发一次告警")
+EN_CRON_FAIL_ALERT = ("deduplicates by round id — appends one `round_failed` ledger row and sends a")
+
+# #1626 容器日志读法的手册句(中英各一;ROSTER 两条与 #1578 cron-fail 同型)。
+ZH_LOG_HEALTH = ("compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）")
+EN_LOG_HEALTH = ("those hits do not produce access-log lines (4xx/5xx are still kept)")
+
+# #1626 热修:容器日志时间戳读法的手册句(中英各一;json-file 无时间戳
+# log-opt,生产被 `unknown log opt 'timestamps'` 拒后改写为 docker logs
+# --timestamps + 行内 asctime 口径)。
+ZH_LOG_TS = ("每行日志带应用级 UTC 时间戳（行内 asctime，对时以它为准）")
+EN_LOG_TS = ("every log line carries an application-level UTC timestamp "
+             "(in-line asctime; trust it for clock correlation)")
+
 EN_REDLINE = ("IP Radar never fetches intelligence from online services and "
               "never hands your queries to a third party. The only outbound "
               "traffic is DNS: the recursive resolver bundled with this "
@@ -85,6 +101,53 @@ POLICIES = ("same-key", "canonical-text", "canonical-each", "literal",
 # 名单:每条 id 唯一、why 必须带 PR 号(卫生:防「待查」混入,同
 # check_source_counts 的例外须带原因)。
 ROSTER: list[dict[str, Any]] = [
+    # #1578 runbook 句:cron 车道轮失败出声点(中英手册各一句,同句多址防漂;
+    # 规范侧非 locale 键,走 csv-400/redline 的 literal 双人组同型)。
+    {
+        "id": "cron-fail-alert-runbook-zh",
+        "why": "#1590:cron 车道轮失败告警的手册句(zh 落点;跨语言对拆两条,ops-card-readme 同型)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_CRON_FAIL_ALERT, "text": ZH_CRON_FAIL_ALERT},
+        "mirrors": [],
+    },
+    {
+        "id": "cron-fail-alert-runbook-en",
+        "why": "#1590:cron 车道轮失败告警的手册句(en 落点;与 zh 条一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_CRON_FAIL_ALERT, "text": EN_CRON_FAIL_ALERT},
+        "mirrors": [],
+    },
+    # #1626 容器日志加时间戳 + 健康轮降噪的手册句(中英各一,同 #1578 双人组)。
+    {
+        "id": "log-health-noise-runbook-zh",
+        "why": "#1626:容器日志读法手册句(zh 落点;与 en 条一起改)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_LOG_HEALTH, "text": ZH_LOG_HEALTH},
+        "mirrors": [],
+    },
+    {
+        "id": "log-health-noise-runbook-en",
+        "why": "#1626:容器日志读法手册句(en 落点;与 zh 条一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_LOG_HEALTH, "text": EN_LOG_HEALTH},
+        "mirrors": [],
+    },
+    # #1626 热修:时间戳读法句(同上双人组;替换掉 825c18696 写错的
+    # timestamps log-opt 口径,防两本手册再漂)。
+    {
+        "id": "log-timestamps-runbook-zh",
+        "why": "#1626 热修:容器日志时间戳读法手册句(zh 落点;与 en 条一起改)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_LOG_TS, "text": ZH_LOG_TS},
+        "mirrors": [],
+    },
+    {
+        "id": "log-timestamps-runbook-en",
+        "why": "#1626 热修:容器日志时间戳读法手册句(en 落点;与 zh 条一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_LOG_TS, "text": EN_LOG_TS},
+        "mirrors": [],
+    },
     # 关系段空态句:#1246(5ec1ad137)把 0 结果空态统一为「未查询到关联数据」,
     # contrast 自检等待串漏同步,7971ee34e(#1249)单独一刀修;手册转述第三处
     # (doc/MANUAL*.md:130)同样漏,review-report-1249.md:29 P2-2 点名,已补齐。
@@ -628,6 +691,68 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
              "policy": "canonical-each",
              "fix": "SourcesPage.test.tsx 的 ONYPHE 许可断言须仍出现两个语种的现文案"},
+        ],
+    },
+    # #1511 T4 查询期打标:热门域说明句(「被联系/被列 ≠ 主机本身恶意」);
+    # 面板测试双语断言、手册两语与 #1490 CDN 说明合写一段。
+    {
+        "id": "popular-host-notice",
+        "why": "#1511 T4:热门域说明句定稿,防「被联系/被列≠恶意」措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "popularHost.notice"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "popularHost.notice"},
+            {"path": "frontend/src/components/__tests__/ObservableDetailPanel.test.tsx",
+             "policy": "canonical-each",
+             "fix": "ObservableDetailPanel.test.tsx 的热门域说明断言须仍出现两个语种的现文案"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "canonical-text", "from": "zh",
+             "fix": "中文手册需逐字引用现 zh 说明句(评审 1540 P3-3:转述句与词表措辞漂);与 #1490 CDN 说明同段"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册需逐字引用现 en 说明句;与 #1490 CDN note 同段"},
+        ],
+    },
+    # #1511 T4:热门域芯片文案「公共服务主机 / Popular service host」;
+    # assetChips.test.ts 双语(LABELS en + 注释 zh)。
+    {
+        "id": "popular-host-chip",
+        "why": "#1511 T4:热门域芯片文案定稿,防槽名/措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "asset.popular_host"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "asset.popular_host"},
+            {"path": "frontend/src/components/__tests__/assetChips.test.ts",
+             "policy": "canonical-each",
+             "fix": "assetChips.test.ts 文本集合须仍出现两个语种的现芯片文案(zh 在 #1511 注释,en 在 LABELS)"},
+        ],
+    },
+    # #1586:管理台 tab 数句——手册双语各一组存在性钉(跨语种两串不同文,
+    # 同组会成空 check,同 keyed-roster-sentence 判例);tab 数变动时双语两句必须一起改。
+    {
+        "id": "admin-tabs-intro-zh",
+        "why": "#1586:「登录后是三个 tab」过时改五 tab,zh 落点登记防漂",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": "登录后是五个 tab",
+                      "text": "登录后是五个 tab"},
+        "mirrors": [],
+    },
+    {
+        "id": "admin-tabs-intro-en",
+        "why": "#1586:「three tabs」过时改 five tabs,en 落点登记防漂(同 zh 组一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": "After sign-in you get five tabs",
+                      "text": "After sign-in you get five tabs"},
+        "mirrors": [],
+    },
+    # #1586:运营 tab 名(locale 键 admin.tab.ops)与手册两语转述;tab 改名时
+    # locale 与手册两语四处同步。
+    {
+        "id": "admin-tab-ops-label",
+        "why": "#1586:管理台运营 tab 名(locale+手册两语)登记防漂",
+        "canonical": {"path": ZH_LOCALE, "key": "admin.tab.ops"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "admin.tab.ops"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册「运营(Operations)」节转述需含现 tab 名「运营」"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册 Operations 节需引用现 en tab 名"},
         ],
     },
 ]
