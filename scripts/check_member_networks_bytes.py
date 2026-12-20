@@ -24,9 +24,10 @@ infra_services 虽覆写 `rebuild` 但经 `super().rebuild()` 转调基类实现
         --old-backend /path/master/backend [--new-backend 本树backend]
 父进程跑在新树(枚举登记源、派子进程),子进程 --child 在指定树内
 重建单源并吐一行 JSON。退出码:0 = 全源一致;1 = 有源不一致/抛错;
-2 = 配置错误(数据目录不存在/两树同路径)。
+2 = 配置错误(数据目录不存在/两树同路径/子进程 import 到的 ipdb 不在
+指定树内——门自证,防两树错成同一棵时恒绿)。
 
-(主仓 venv:/home/huxiao/dev/pi-ip-lookup-tool/backend/.venv/bin/python;
+(解释器用主检出的 backend/.venv/bin/python;
 数据目录只读,env 同 audit_same_start:IP_RADAR_POOL_CHILD=1。)
 """
 from __future__ import annotations
@@ -131,8 +132,9 @@ def main(argv: list[str] | None = None) -> int:
     excluded = [s.name for s in reg.sources()
                 if reg.is_enabled(s.name)
                 and type(s).rebuild not in base_rebuilds]
-    print(f"excluded (own rebuild override, T4/#1672 scope; honyport / "
-          f"infra_services super()-delegate to base): {','.join(excluded)}")
+    print(f"excluded (own rebuild override → T3 #1671 harvest 源 / T4 #1672 "
+          f"自写 rebuild 源;honyport / infra_services super()-delegate to base): "
+          f"{','.join(excluded)}")
 
     bad = 0
     for name in names:
@@ -173,7 +175,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{bad} source(s) NOT byte-identical — 过不了门的源不许收"
               "(#1506 §9)")
         return 1
-    print(f"all {len(names)} sources byte-identical (records + n)")
+    print(f"all {len(names)} sources byte-identical (n + records + digest + "
+          f"raw_sig0)")
     return 0
 
 
