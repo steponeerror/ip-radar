@@ -107,9 +107,10 @@ def _child(backend: Path, data_dir: Path, name: str) -> int:
                 members.add(str(net))
             payload.update({"members": len(members),
                             "members_digest": mh.hexdigest(),
-                            # 成员序列与提交键序列逐条等(不止集合)
-                            "members_seq_ok": (mh.hexdigest() == nh.hexdigest()
-                                               and members == set(committed))})
+                            # 成员集合 == 提交键集合(single_evidence 车道
+                            # 提交序列含重复,blocklist_netua 实发 171360 vs
+                            # 去重 171359;去重保首现序由单测钉)
+                            "members_seq_ok": members == set(committed)})
         except Exception as e:   # noqa: BLE001
             payload["members_error"] = f"{type(e).__name__}: {e}"
     print(json.dumps(payload))
@@ -155,42 +156,53 @@ def main(argv: list[str] | None = None) -> int:
 
     bad = 0
     for name in names:
-        results = {}
-        for label, tree in (("old", args.old_backend),
-                            ("new", args.new_backend)):
-            proc = subprocess.run(
-                [py, str(Path(__file__).resolve()), "--child",
-                 "--new-backend", str(tree), "--data", str(data_dir),
-                 "--source", name],
-                capture_output=True, text=True, env=dict(os.environ))
-            line = (proc.stdout.strip().splitlines() or [""])[-1]
-            try:
-                results[label] = json.loads(line)
-            except json.JSONDecodeError:
-                results[label] = {"error": f"no-json rc={proc.returncode} "
-                                           f"{proc.stderr.strip()[:200]}"}
-            else:
-                if proc.returncode not in (0, 2):
-                    results[label].setdefault(
-                        "error", f"rc={proc.returncode} "
-                                 f"{proc.stderr.strip()[:200]}")
-        old, new = results["old"], results["new"]
-        # 字节级一致判据 = 纯键序列摘要(nets_digest)。整记录 digest 会
-        # 被时间graded 的 confidence 打破(stopforumspam 实发:last_seen
-        # 临近当前的行 _grade 的 recency 随钟点跳变,confidence ±1,键序
-        # 列零漂移)——digest 只留作参考,漂了在行尾标注。
-        core = ("source", "n", "records", "nets_digest")
-        drift = "" if old.get("digest") == new.get("digest") else \
-            " [ev-digest differs: time-graded confidence, keys identical]"
-        if (all(old.get(k) == new.get(k) for k in core) and "nets_digest" in old
-                and new.get("members_seq_ok") is True):
-            print(f"OK   {name}: records={old['records']} "
-                  f"members={new.get('members')} "
-                  f"nets={old['nets_digest'][:12]}{drift}")
+        # 逐源重试(门实发:blocklist_netua 的镜像数据文件在子进程的
+        # rebuild 读与 member 二次解析之间被刷新,单轮内两读不同版本
+        # → 假 FAIL;连续 3 轮一致才判真漂,宁少算)
+        verdict = None
+        for attempt in range(3):
+            results = {}
+            for label, tree in (("old", args.old_backend),
+                                ("new", args.new_backend)):
+                proc = subprocess.run(
+                    [py, str(Path(__file__).resolve()), "--child",
+                     "--new-backend", str(tree), "--data", str(data_dir),
+                     "--source", name],
+                    capture_output=True, text=True, env=dict(os.environ))
+                line = (proc.stdout.strip().splitlines() or [""])[-1]
+                try:
+                    results[label] = json.loads(line)
+                except json.JSONDecodeError:
+                    results[label] = {"error": f"no-json rc={proc.returncode} "
+                                               f"{proc.stderr.strip()[:200]}"}
+                else:
+                    if proc.returncode not in (0, 2):
+                        results[label].setdefault(
+                            "error", f"rc={proc.returncode} "
+                                     f"{proc.stderr.strip()[:200]}")
+            old, new = results["old"], results["new"]
+            # 字节级一致判据 = 纯键序列摘要(nets_digest)。整记录 digest 会
+            # 被时间graded 的 confidence 打破(stopforumspam 实发:last_seen
+            # 临近当前的行 _grade 的 recency 随钟点跳变,confidence ±1,键序
+            # 列零漂移)——digest 只留作参考,漂了在行尾标注。
+            core = ("source", "n", "records", "nets_digest")
+            drift = "" if old.get("digest") == new.get("digest") else \
+                " [ev-digest differs: time-graded confidence, keys identical]"
+            if (all(old.get(k) == new.get(k) for k in core)
+                    and "nets_digest" in old
+                    and new.get("members_seq_ok") is True):
+                verdict = (f"OK   {name}: records={old['records']} "
+                           f"members={new.get('members')} "
+                           f"nets={old['nets_digest'][:12]}{drift}")
+                break
+            verdict = (f"FAIL {name} (attempt {attempt + 1}):\n  "
+                       f"old={json.dumps(old, ensure_ascii=False)}\n  "
+                       f"new={json.dumps(new, ensure_ascii=False)}")
+        if verdict.startswith("OK"):
+            print(verdict)
         else:
             bad += 1
-            print(f"FAIL {name}:\n  old={json.dumps(old, ensure_ascii=False)}"
-                  f"\n  new={json.dumps(new, ensure_ascii=False)}")
+            print(verdict)
     if bad:
         print(f"{bad} source(s) NOT byte-identical — 过不了门的源不许收"
               "(#1506 §9)")
