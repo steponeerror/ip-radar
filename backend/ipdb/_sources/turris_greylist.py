@@ -18,6 +18,9 @@ from ._base import CsvSource
 
 class TurrisGreylistSource(CsvSource):
     name = "turris_greylist"
+    # #1510 切片 1:LICENSE.txt at view.sentinel.turris.cz/greylist-data (module note; user-approved 2026-09-01 for self-hosted use only)
+    data_license = "CC-BY-NC-SA-4.0"
+    attribution = {"name": "Turris Sentinel Greylist", "url": "https://view.sentinel.turris.cz/greylist-data/"}
     category = "threat"
     url = "https://view.sentinel.turris.cz/greylist-data/greylist-latest.csv"
     filename = "turris_greylist.csv"
