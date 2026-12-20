@@ -108,7 +108,7 @@ async def test_other_paths_not_capped():
 
 @pytest.mark.anyio
 async def test_login_cl_plus_te_double_header_rejected_without_reading(monkeypatch):
-    # 回修 P1:CL 与 TE 并存时,h11 规范 T-E 优先于 C-L(httptools 同),
+    # 回修 P1:CL 与 TE 并存时,h11 规范 T-E 优先于 C-L;httptools 侧未核,
     # 靠解析器层挡不是本层的保证——中间件必须无视 CL 数字,按 chunked
     # 带帽缓冲,>64KiB 即 413,否则 1GiB 形状经小 CL 复活。
     calls = _spy_form(monkeypatch)
@@ -132,7 +132,7 @@ async def test_login_cl_plus_te_double_header_rejected_without_reading(monkeypat
 async def test_login_small_cl_no_te_passes_unbuffered():
     # 回修 P1 对照腿:CL 正常小体 + 无 TE 照常通过,且不触发缓冲
     # (服务器最多只交 CL 字节,多出的字节归下一条请求,h11
-    # ContentLengthReader / httptools 按帧切)。
+    # ContentLengthReader;httptools 侧未核)。
     consumed = []
 
     async def call_next(r):
@@ -217,19 +217,20 @@ async def test_cl_header_name_mixed_case_not_seen_by_lookup_buffered():
     # CL 头名大小写变体:钉版 starlette Headers 对 raw 字节对不做小写归一
     # (Headers(raw=[(b"Content-Length", …)]).get("content-length") = None),
     # 但 uvicorn 两个解析器都先把头名小写再入 scope → 真实请求里查得到。
-    # 本用例钉的是守恒面:即使查不到(变体头名),cl=None = 无声明 →
-    # 带帽缓冲,fail-closed 不直通。
-    called = []
+    # 本用例钉的是走向:查不到(变体头名)的 CL 当无声明 → 进带帽缓冲
+    # (体小,帽内放行,下游看得到回放的 _body);若查到了 CL 会是不读体 413。
+    # review-1716 r3 P2-1:原先用超限体,两条走向都是 413,钉不住走向。
+    seen = []
 
-    async def call_next(_):
-        called.append(True)
-        return PlainTextResponse("should not reach")
+    async def call_next(r):
+        seen.append("_body" in r.__dict__)
+        return PlainTextResponse("ok")
 
-    req = _login_request([b"x" * 8192] * 13,
+    req = _login_request([b"u=p"],
                          raw_headers=[(b"Content-Length", b"99999999")])
     resp = await main.cap_login_body(req, call_next)
-    assert resp.status_code == 413  # 查不到的 CL 当无声明 → 缓冲超限 413
-    assert not called
+    assert resp.status_code == 200  # 查不到的 CL 当无声明 → 缓冲;查到会是 413
+    assert seen == [True]  # 缓冲后 _body 已回放给下游
 
 
 @pytest.mark.anyio

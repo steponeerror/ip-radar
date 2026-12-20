@@ -1169,8 +1169,8 @@ _LARK_CALLBACK_MAX_BODY = 64 * 1024
 # 再判),缓冲写回 request._body 后,跨层复用靠 starlette
 # _CachedRequest.wrapped_receive 的 _body 回放交给路由的 form()——
 # 不是中间件那个 Request 自己的 stream()。CL 纯数字且 ≤ 帽时不缓冲,
-# 是因为服务器最多只交 CL 字节(h11 ContentLengthReader / httptools
-# 按帧切),多出的字节归下一条请求,不进本次体。只要出现
+# 是因为服务器最多只交 CL 字节(h11 ContentLengthReader;httptools 侧
+# 未核),多出的字节归下一条请求,不进本次体。只要出现
 # transfer-encoding 头(头名在就算,值任意)就无视 CL 的数字:h11 规范
 # T-E 优先于 C-L,首条 TE 值为空串时 get_comma_header 丢空 token 仍按
 # chunked 取帧(httptools 路径未核,靠解析器层挡不是本层的保证)。畸形请求
