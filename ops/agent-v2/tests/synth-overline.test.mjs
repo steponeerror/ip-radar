@@ -23,9 +23,9 @@ const AGENT = path.resolve(import.meta.dirname, "..", "..", "pipeline-core");
 const FIXTURES = path.join(AGENT, "fixtures", "pipeline");
 const PREC = "2026-06-01-golden-aggregator.md";
 const CINS = "https://cinsscore.com/list/ci-badguys.txt";
-const BDEF = "https://www.binarydefense.com/banlist.txt";
+const BDEF = "https://binarydefense.com/banlist.txt";
 const CINS_SLUG = "https-cinsscore.com-list-ci-badguys.txt";
-const BDEF_SLUG = "https-www.binarydefense.com-banlist.txt";
+const BDEF_SLUG = "https-binarydefense.com-banlist.txt";
 
 const PREC_BODY = `---\nid: 2026-06-01-golden-aggregator\ndate: 2026-06-01\nsubject: fixture — 聚合器候选必须实测排他率\ncontext: >\n  聚合器形状候选,上游映射推断重叠不可信。\nhuman_ruling: >\n  实测排他率 50.0%,推翻 REJECT,立项。\nreward:\n  hard_gates:\n    exclusive_rate: "50.0%"\n  ruling_agreement: overruled\n---\n\n正文检索词:聚合器 排他率 回声 冻结 违例。\n`;
 

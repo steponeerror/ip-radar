@@ -15,11 +15,7 @@ from tests.lookup.test_lookup_pipeline import (
     FakeScalarSource, FakeThreatSource,
 )
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 
 @pytest.fixture
@@ -131,7 +127,6 @@ def test_pure_benign_infra_v6(monkeypatch, infra):
     assert r.classifications["dns"].verdict == "benign"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_pure_benign_group_produces_no_stix_indicator(monkeypatch, infra):
     """良性断言不产 STIX Indicator(Indicator 语义=恶性工件断言)。"""
     from ipdb._stix_export import to_stix_bundle

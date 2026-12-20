@@ -763,6 +763,27 @@ def count_ops_state(scope: str | None = None) -> int:
         return int(row[0])
 
 
+def list_ops_state(scope: str | None = None) -> list[dict]:
+    """#1605 只读读口(design-1580 §4.1 变体):ops_alert_state 行清单,
+    scope None = 全表;每行 {scope, dedup_key, active_since, last_notified},
+    _ops_notify._render_digest 的键清单消费。只读,不改表结构。"""
+    with closing(_connect()) as conn:
+        if scope is None:
+            rows = conn.execute(
+                "SELECT scope, dedup_key, active_since, last_notified"
+                " FROM ops_alert_state ORDER BY scope, dedup_key")
+        else:
+            rows = conn.execute(
+                "SELECT scope, dedup_key, active_since, last_notified"
+                " FROM ops_alert_state WHERE scope = ?"
+                " ORDER BY dedup_key", (scope,))
+        return [
+            {"scope": r[0], "dedup_key": r[1],
+             "active_since": r[2], "last_notified": r[3]}
+            for r in rows
+        ]
+
+
 def ops_state_notified_elsewhere(scope: str, dedup_key: str) -> bool:
     """另一产源(scope)是否已推过同键(design §2.2 跨产源抑制:同一病因
     不因为两个探测器都看见就推两张卡——宁少算勿多算)。"""

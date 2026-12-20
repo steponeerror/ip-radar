@@ -223,6 +223,56 @@ def test_download_bad_payload_keeps_old_file(tmp_path: Path, monkeypatch):
     assert s.last_partial_failure == ["bruteforce"]
 
 
+def test_download_webattack_floor_keeps_old_file(tmp_path: Path, monkeypatch):
+    """#1496 残缺下限守卫:新 webattack 文件行数 = 旧件 5%(低于一成)
+    → 按失败拒收,不装新件、旧件一字节不动、任务面出声
+    (last_partial_failure/errors 同款,与 malicious_ip / rir_* 同做法)。"""
+    d = tmp_path / "second_edge_intel"
+    d.mkdir()
+    old = d / "webattack.csv"
+    # 旧件 100 行(合成 IP)
+    old_rows = "".join(
+        f'"198.51.100.{i + 1}",1,1797077920\n'
+        for i in range(100))
+    old.write_text('ip,weight,"last_seen"\n' + old_rows, encoding="utf-8")
+    truncated = 'ip,weight,"last_seen"\n"198.51.100.20",9,1797077920\n'
+    _fake_download(monkeypatch, {
+        "threatintel_bruteforce.csv.gz": BRUTEFORCE_SAMPLE.encode(),
+        "threatintel_webattack.csv.gz": truncated.encode(),
+        "threatintel_portscan.csv.gz": b"",
+    })
+    s = SecondEdgeIntelSource(data_dir=tmp_path)
+    s.download()
+    assert old.read_text(encoding="utf-8") == 'ip,weight,"last_seen"\n' + old_rows
+    assert s.last_partial_failure == ["webattack"]
+    assert "below 10%" in s.last_partial_errors["webattack"]
+
+
+def test_download_webattack_above_floor_installs(tmp_path: Path, monkeypatch):
+    """#1496:新件行数 = 旧件 90%(高于一成线)→ 照常安装。"""
+    d = tmp_path / "second_edge_intel"
+    d.mkdir()
+    old = d / "webattack.csv"
+    old.write_text(
+        'ip,weight,"last_seen"\n'
+        + "".join(f'"198.51.100.{i}",1,1797077920\n' for i in range(100)),
+        encoding="utf-8")
+    new_rows = "".join(
+        f'"203.0.113.{i + 1}",1,1797077920\n'
+        for i in range(90))
+    _fake_download(monkeypatch, {
+        "threatintel_bruteforce.csv.gz": BRUTEFORCE_SAMPLE.encode(),
+        "threatintel_webattack.csv.gz": (
+            'ip,weight,"last_seen"\n' + new_rows).encode(),
+        "threatintel_portscan.csv.gz": b"",
+    })
+    s = SecondEdgeIntelSource(data_dir=tmp_path)
+    s.download()
+    assert s.last_partial_failure == []
+    body = (d / "webattack.csv").read_text(encoding="utf-8")
+    assert body.count("203.0.113.") == 90
+
+
 def test_download_all_three_fail_raises(tmp_path: Path, monkeypatch):
     from ipdb._sources import _download as dlmod
 

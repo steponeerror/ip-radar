@@ -188,7 +188,7 @@ A summary line above the per-source rows merges what the sources said without re
 
 Point your browser at `/admin` (a separate page from the public lookup). Unlock it by setting `IP_RADAR_ADMIN_EMAIL` (default `admin@ipradar.local`) and `IP_RADAR_ADMIN_PASSWORD` in the `environment` block of `docker-compose.yml` — the account is created on next start. The login is brute-force guarded (5 attempts/minute).
 
-After sign-in you get three tabs (plus a floating task-progress pill that mirrors the Tasks tab — click it to jump there):
+After sign-in you get five tabs — Sources, API Keys, Tasks, Operations and Settings (plus a floating task-progress pill that mirrors the Tasks tab — click it to jump there):
 
 ### Sources (default tab)
 
@@ -226,6 +226,14 @@ Keys are JWTs signed with `IP_RADAR_API_JWT_SECRET`; send as `Authorization: Bea
 ![The Tasks tab: a live batch with per-source progress, failures, and controls](../assets/manual/06-admin-tasks.png)
 
 The task feed for all downloads/builds: each row is one source refresh with live state (`Queued → Downloading → Loading → Done/Failed`), byte/percent progress where the upstream reports it, and — the useful part — the **failure reason in plain text**: `OTX_API_KEY not set — register at … and add the key to .env` tells you exactly which knob is missing; `urlopen error … Connection reset by peer` is upstream flakiness and will retry on the backoff ladder. Each running task can be **canceled** (✕); a batch has **Pause / Abort / Collapse** controls at the top. This tab updates over SSE in real time — no refresh.
+
+### Operations (Ops)
+
+The maintenance cockpit for the built-in ops agent (health checks, source discovery, healing rounds — see [Operations](#9-operations) for the server-side knobs). Three sub-tabs: **Rounds** — a cockpit card with the current round's state, a trigger button, and the table of past rounds; **Pending** — items the agent flagged for a human decision, each approvable or rejectable in place (decided items land in the precedent library); **Archive** — round reports, the run ledger (every recorded step), and the precedent library with keyword search and a ZIP export. An ops round in flight shows a red dot on the tab. With Lark configured (see Settings below), pending-review cards arrive in your chat and can be acted on there via the signed callback endpoint.
+
+### Settings
+
+Configuration for the ops agent and its notifications, in three sub-tabs: **Providers** — which AI provider and model the agent runs on, the provider's API keys, and other credentials (the GitHub token that lets discover rounds auto-open triage issues lives here); **Models** — the model picker for the agent; **Notifications** — alert channels: named webhook rows plus the Lark app credentials, each channel testable with one click. Stored values live on the data volume and secrets are never echoed back — the UI shows only "configured" plus a hint.
 
 ### The update banner (public page)
 
@@ -278,7 +286,7 @@ Disabling keeps the data (re-enable is instant); deleting the module removes the
 
 ## 7. API reference
 
-The same-origin web page needs no key. Programmatic access needs an API key ([admin console → API Keys](#5-the-admin-console)) sent as `Authorization: Bearer <key>`. Errors come in one envelope, `{"error": {"code": "...", "message": "..."}}`, with machine codes (`unauthorized`, `bad_request`, `rate_limited`, `source_not_found`, `internal`, …); rate-limited responses add `retry_after` seconds. While warming, query endpoints answer `503` with header `X-IPRadar-Reason: warming`.
+The same-origin web page needs no key. Programmatic access needs an API key ([admin console → API Keys](#5-the-admin-console)) sent as `Authorization: Bearer <key>`. Errors come in one envelope, `{"error": {"code": "...", "message": "..."}}`, with machine codes (`unauthorized`, `bad_request`, `rate_limited`, `source_not_found`, `internal`, …); rate-limited responses add `retry_after` seconds. While warming, query endpoints answer `503` with header `X-IPRadar-Reason: warming`. On the public demo deployment, anonymous web reads stay key-free but must carry the browser header `x-ipradar-client: web` — requests without it are answered `403`, and `GET /api/db-status` is readable anonymously with that header alone (anonymous rate-limit buckets still apply). The header semantics live in [`deploy/README.md`](../deploy/README.md).
 
 The interactive schema lives at `/docs` / `/redoc` / `/openapi.json`, disabled by default — set `IP_RADAR_ENABLE_DOCS=1` (restart) to enable; keep it off on public deployments.
 
@@ -301,11 +309,11 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `GET /api/lookup/{ip}` | Single lookup — full fused result | key |
 | `GET /api/lookup/{ip}/stix` | Same, as a STIX 2.1 bundle (legacy shape, kept for existing plugins) | key |
 | `GET /api/lookup?q=<key>` | Single-key lookup — domain / URL / file hash; an IP works too. Returns `key` / `result` / `related` / `resolver`. `related` / `related_objects` are just the two small sections riding along in a single lookup; the full relation list lives at `GET /api/lookup/related`. Its response JSON is also the source of the `report.x_ipradar_lookup` block in `GET /api/stix/bundle?q=` | key |
-| `GET /api/lookup/related?q=<key>` | Unified relations for any query object (IP / domain / URL / hash) — one group per applicable relation kind, each with a status and one page of entries; paginate one kind with `kind=`, `offset`, `limit` (≤ 200). Entries carry direction + relation + target + source, no verdicts; every `target` can be fed straight into `GET /api/lookup?q=` | key |
+| `GET /api/lookup/related?q=<key>` | Unified relations for any query object (IP / domain / URL / hash) — one group per applicable relation kind, each with a status and one page of entries; paginate one kind with `kind=`, `offset`, `limit` (≤ 200; anonymous callers are capped at 50 per page — see [Rate limits](#rate-limits)). Entries carry direction + relation + target + source, no verdicts; every `target` can be fed straight into `GET /api/lookup?q=` | key |
 | `GET /api/stix?q=` | STIX 2.1 bundle for any key (IP / domain / URL / hash; legacy shape, kept for existing plugins; object kinds under [Exports](#4-exports)) | key |
 | `GET /api/stix/bundle?q=<key>` | STIX 2.1 bundle in the new model — the default for the UI's export, any key type (object kinds under [Exports](#4-exports)) | key |
-| `GET /api/lookup/by-domain?q=<domain or URL>` | Reverse lookup — every reported key under the registrable domain of `q`. Returns keys only; no verdicts. Paginated (`offset`, `limit` ≤ 200; `exclude` omits the key you started from) | key |
-| `GET /api/lookup/by-family?name=<family>` | Reverse lookup — every reported key that carries this malware family name, matched exactly as written. Same response shape | key |
+| `GET /api/lookup/by-domain?q=<domain or URL>` | Reverse lookup — every reported key under the registrable domain of `q`. Returns keys only; no verdicts. Paginated (`offset`, `limit` ≤ 200 — anonymous callers are capped at 50 per page; `exclude` omits the key you started from) | key |
+| `GET /api/lookup/by-family?name=<family>` | Reverse lookup — every reported key that carries this malware family name, matched exactly as written. Same response shape and pagination caps (anonymous 50 per page) | key |
 | `POST /api/query/stream` | Batch lookup, NDJSON stream (produces no STIX) | key |
 | `POST /api/upload/stream` | Batch lookup from uploaded file, NDJSON stream (produces no STIX) | key |
 | `GET /api/db-status` | Record counts, staleness, warming flag, auto-refresh state | key |
@@ -321,9 +329,24 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `GET /api/events` | SSE stream of task/batch events | admin |
 | `GET /api/eval` · `/api/eval/model` · `/api/eval/{source}` | Eval overview / pool model / per-source report | admin |
 | `POST /api/eval/{source}/run` | Trigger an eval run (202 Accepted) | admin |
+| `POST /api/eval/jobs/{job_id}/cancel` | Cancel a running eval job | admin |
+| `POST /api/ops/rounds` · `GET /api/ops/rounds/summary` | Trigger an ops round / per-round status summaries | admin |
+| `GET /api/ops/items` · `/api/ops/items/by-source` · `GET /api/ops/items/{item_id}` | Pending review items — list / by source / detail | admin |
+| `POST /api/ops/items/{item_id}/review` · `/decide` · `POST /api/ops/items/close-recovered` | Review / decide a pending item; bulk-close auto-recovered ones | admin |
+| `GET /api/ops/ledger` · `/api/ops/ledger/records` | Ops run ledger (every recorded step) | admin |
+| `GET /api/ops/packages` · `/api/ops/packages/{name}` | Round reports — list / one report | admin |
+| `GET /api/ops/precedents` · `/api/ops/precedents/{name}` · `/api/ops/precedents/export.zip` | Precedent library — keyword search / one entry / ZIP export | admin |
+| `POST /api/ops/ruling` | Record a ruling on a precedent | admin |
+| `GET /api/ops/agent-config` · `PUT` | Ops agent model / provider configuration | admin |
+| `DELETE /api/ops/agent-config/keys/{kind}/{key_id}` | Remove a stored agent credential | admin |
+| `POST /api/ops/lark/callback` | Lark card action callback (signature-verified) | Lark signature |
+| `GET /api/admin/alert-channels` · `PUT` | Alert channel list / whole-table replace (Lark app credentials ride the same PUT) | admin |
+| `PUT /api/admin/alert-channels/lark-app` · `DELETE` · `POST /api/admin/alert-channels/lark-app/test` | Lark app credentials — set / clear / test | admin |
+| `DELETE /api/admin/alert-channels/{cid}` · `POST /api/admin/alert-channels/{cid}/test` | Delete a channel / send a test message | admin |
+| `GET /api/admin/tokens` · `PUT /api/admin/tokens/{env_var}` · `DELETE /api/admin/tokens/{env_var}` | Source-key token storage — list / set / clear (values never echoed) | admin |
 | `POST /api/admin/keys` · `GET` · `PATCH /{sub}` · `DELETE /{sub}` | API key CRUD | admin |
 | `POST /api/auth/jwt/login` / `logout` | Admin session (HTTP-only cookie) | — |
-| `GET/PATCH /api/users/me` | Admin account management (fastapi-users) | admin |
+| `GET/PATCH /api/users/me` · `GET/PATCH/DELETE /api/users/{id}` | Admin account management (fastapi-users) | admin |
 | `GET /api/version` | Current vs latest release, update flag | key |
 | `POST /api/update` · `GET /api/update/status` | In-page self-update (opt-in mounts) | admin + token |
 
@@ -464,6 +487,8 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **Lookups answer 503 "database is warming up"** — normal during first build; the banner tracks progress. If it persists past the RAM-tiered window (15–30 min), check `docker logs` for a source stuck in retry loops, and check disk — a full volume stalls builds. `503 no-sources` means every source is disabled: re-enable on the Sources tab.
 
+**Reading container logs** — every log line carries an application-level UTC timestamp, and the json-file driver timestamps the log file itself (`timestamps: "true"` in the ipradar service of `docker-compose.yml`, effective on container recreation). Each line therefore shows two timestamps: the docker prefix uses the daemon's local timezone (Europe/Berlin on the production host), while the in-line asctime is UTC — both carry explicit offsets; for clock correlation trust the in-line asctime (UTC). The compose healthcheck hits `GET /api/db-status` every 30 seconds from inside the container (127.0.0.1); those hits do not produce access-log lines (4xx/5xx are still kept), while `/api/db-status` requests from humans through the gateway are logged as usual.
+
 **Keyed sources keep failing** — the Tasks tab failure text names the missing env (`OTX_API_KEY not set…`). Keys go in `.env.local` (gitignored), then `docker compose up -d` to apply.
 
 **A source shows `stale` for days** — look at its row's content age vs refresh period. Content age growing while refreshes "succeed" = the upstream froze (see [retire](#6-source-lifecycle-add--evaluate--tune)). Wall-clock age growing with failures = check the failure text; transient network errors retry on a backoff ladder (three consecutive real failures trip an alert if configured — [Operations](#9-operations)).
@@ -531,6 +556,8 @@ The scheduler tracks every source's liveness but says nothing unless you wire a 
 - the container restarts (first boot, previous run ended cleanly, or previous run did not exit cleanly).
 
 Alerts take effect on restart. Per-source health stays visible under `/api/sources` regardless.
+
+One more voice: when the cron-lane ops health round (`deploy/ops-cron-v2.sh`) fails to close, the round wrapper (`ops/agent-v2/round-fail-alert.mjs`, #1578) deduplicates by round id — appends one `round_failed` ledger row and sends a single apprise alert (body carries the exit code and the log tail); successful rounds stay silent, and an apprise failure is only logged, never failing the cron.
 
 ### Disk-cache warming (off by default)
 
@@ -610,7 +637,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | firehol `*` | [FireHOL](https://github.com/firehol/blocklist-ipsets) | Level1/2 + abusers/proxies/webserver sublists | |
 | blocklist_de `*` | [Blocklist.de](https://www.blocklist.de/) | 10 attack-type sublists + aggregate | |
 | emerging_threats | [Proofpoint ET](https://rules.emergingthreats.net/) | Provenance-curated firewall blocklist | |
-| binarydefense | [Binary Defense](https://www.binarydefense.com/banlist.txt) | Honeypot attacker banlist | |
+| binarydefense | [Binary Defense](https://binarydefense.com/banlist.txt) | Honeypot attacker banlist | |
 | bruteforce | [BruteForceBlocker](https://danger.rulez.sk/) | SSH brute-force attacker IPs | |
 | ciarm | [CINS Army](https://cinsscore.com/) | Passive-reputation bad-guys list | |
 | greensnow | [GreenSnow](https://greensnow.co/) | Compromised-host blocklist | |
