@@ -214,7 +214,7 @@ async function PROBE(def, ctx) {
   // 管线按 §4.1 工件契约落信封进件(证据不灭失)。
   const m = await matrixScanCli();
   writeFileAtomic(path.join(ctx.dir, A.PROBE_MATRIX), m.ok ? matrixArtifactText(m.d) : JSON.stringify(m.env, null, 1));
-  const matrix = m.ok ? { ok: true, exit_code: m.d.exit_code, counts: m.d.counts } : m.env;
+  const matrix = m.ok ? { ok: true, exit_code: m.d.exit_code, counts: m.d.counts, empty_scan: m.d.empty_scan === true } : m.env;
   const buckets = { fresh: 0, frozen: 0, unreachable: 0, token_required: 0, no_lm: 0 };
   const flags = [];
   for (const line of tsv.split("\n").filter(Boolean)) {
@@ -235,7 +235,7 @@ async function PROBE(def, ctx) {
   const retention_lag = retentionLagReading(ctx.env?.OPS_DATA_DIR);
   writeJson(path.join(ctx.dir, A.PROBE_SUMMARY), { ok: true, round_id: ctx.roundId, urls_n: urls.length,
     attempted_n: tsv.split("\n").filter(Boolean).length, buckets, flags, retention_lag,
-    matrix: { ok: matrix.ok === true, exit_code: matrix.exit_code ?? null, violation_n: matrix.counts?.violation ?? null } });
+    matrix: { ok: matrix.ok === true, exit_code: matrix.exit_code ?? null, violation_n: matrix.counts?.violation ?? null, empty_scan: matrix.empty_scan === true } });
 }
 
 // 抑制规则谓词求值(纯函数,闭集键在 normalizeRules 入口拦截;首命中即停,规则序=优先级)
