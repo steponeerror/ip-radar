@@ -290,6 +290,40 @@ def _append_partial_feed_rows(source_name, store, feeds, errors, elapsed_s):
         })
 
 
+# rc≠0 车道尾摘里的异常行形态:行首是标识符/点号串(如
+# requests.exceptions.ConnectionError),类名以这些后缀之一结尾,
+# 后面可跟 `: 消息`(#1649)。
+_EXC_LINE_RE = re.compile(
+    r"^[A-Za-z_][\w.]*?"
+    r"(?:Error|Exception|Interrupt|Exit|StopIteration|Warning)"
+    r"(?::.*)?$")
+
+
+def _keep_exception_tail(redacted: str, max_chars: int = 200) -> str:
+    """从脱敏后的 stderr 里保住最后一个异常行再截 #1649:窗口取末
+    max_chars 字时,异常行自身超长会把 `类名:` 前缀截掉(rc≠0 车道
+    status=null,类名只活在 error_tail 里;facts-1649 复现读数:
+    257 字 ValueError 行改前 ValueError_kept=False)。异常行 ≤ 上限:
+    整行保留,剩余额度用它前面的尾部回填,总长仍 max_chars;异常行
+    自身超上限:取该行开头(类名 + 消息开头保得住);找不到异常行
+    (非 Python 子进程 / OOM kill / 无 traceback):回落取末 max_chars。
+    """
+    lines = redacted.split("\n")
+    start = 0
+    exc_line = None
+    exc_start = 0
+    for ln in lines:
+        if _EXC_LINE_RE.match(ln):
+            exc_line, exc_start = ln, start
+        start += len(ln) + 1
+    if exc_line is None:
+        return redacted[-max_chars:]
+    if len(exc_line) > max_chars:
+        return exc_line[:max_chars]
+    budget = max_chars - len(exc_line)
+    return redacted[:exc_start][-budget:] + exc_line
+
+
 def _append_rebuild_failed_row(source_name, store, *, status, exit_code,
                                error_tail, elapsed_s):
     """#1628:建库/解析终态失败落卷 rebuild_failed 事件(挂点 =
@@ -314,7 +348,8 @@ def _append_rebuild_failed_row(source_name, store, *, status, exit_code,
         logger.warning("rebuild-log import failed: %s", log_err)
         return
     try:
-        tail = redact_url_in_text(str(error_tail or ""))[-200:]
+        tail = _keep_exception_tail(
+            redact_url_in_text(str(error_tail or "")))
     except Exception as tail_err:  # noqa: BLE001
         logger.warning("rebuild-log tail redaction failed source=%s: %s",
                        source_name, tail_err)

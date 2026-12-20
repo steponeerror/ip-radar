@@ -1116,3 +1116,56 @@ def test_throttle_key_event_and_exit_code_bits(tmp_path, monkeypatch):
               for ln in log.read_text().splitlines()]
     assert events == ["download_failed", "rebuild_failed",
                       "rebuild_failed", "rebuild_failed"]
+
+
+# --- #1649:rc≠0 行异常行超 200 字时保住异常类名 -------------------------
+
+def _rc1_tail(tmp_path, monkeypatch, source, stderr):
+    """直接调 _append_rebuild_failed_row 的 rc≠0 车道(status=None),
+    返回落卷行的 error_tail。同测试只落一行,不撞节流键。"""
+    from ipdb._tasks import _append_rebuild_failed_row
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    _append_rebuild_failed_row(source, "x.lmdb", status=None, exit_code=1,
+                               error_tail=stderr, elapsed_s=0.1)
+    log = tmp_path / LOG_NAME
+    (row,) = [json.loads(ln) for ln in log.read_text().splitlines() if ln]
+    return row["error_tail"]
+
+
+def test_rebuild_failed_tail_keeps_overlong_exception_line(
+        tmp_path, monkeypatch):
+    """用例 A(#1649):异常行自身 257 字 > 200——改前末 200 字窗口把
+    `ValueError:` 前缀截掉(facts-1649 复现读数 ValueError_kept=False);
+    改后取该行开头 200 字,类名 + 消息开头保得住,总长仍 200。"""
+    exc = "ValueError: " + "upstream feed returned malformed segment header; " * 5
+    stderr = ('Traceback (most recent call last):\n'
+              '  File "x.py", line 1, in f\n' + exc)
+    tail = _rc1_tail(tmp_path, monkeypatch, "excgt200", stderr)
+    assert len(tail) == 200
+    assert tail.startswith("ValueError: upstream feed returned malformed")
+    assert tail == exc[:200]
+
+
+def test_rebuild_failed_tail_backfills_before_short_exception_line(
+        tmp_path, monkeypatch):
+    """用例 B(#1649):异常行 47 字 + 前面长帧行——异常行完整保留,
+    剩余额度用它前面的尾部回填,总长仍 200。"""
+    frame = '  File "' + "d" * 112 + '.py", line 1, in f'
+    exc = "ValueError: rebuild blew up deep inside compact"
+    stderr = "Traceback (most recent call last):\n" + frame + "\n" + exc
+    assert len(exc) == 47
+    tail = _rc1_tail(tmp_path, monkeypatch, "exc47", stderr)
+    assert len(tail) == 200
+    assert tail.endswith(exc)              # 异常行完整在末尾
+    assert len(tail) - len(exc) == 153     # 前面还有回填
+
+
+def test_rebuild_failed_tail_without_exception_line_unchanged(
+        tmp_path, monkeypatch):
+    """用例 C(#1649):stderr 里没有异常行(OOM kill / 非 Python 子进程)
+    ——回落现行为,与改前字节相同(取末 200)。"""
+    stderr = "killed by oom-killer; " * 30   # 无 Error/Exception 行,超 200
+    tail = _rc1_tail(tmp_path, monkeypatch, "noexc", stderr)
+    assert len(tail) == 200
+    assert tail == stderr[-200:]
