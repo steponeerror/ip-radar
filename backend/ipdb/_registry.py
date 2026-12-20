@@ -1467,7 +1467,10 @@ class Registry:
                     if allowed_sources is None
                     or s.name in allowed_sources]
         in_scope = [s for s in in_scope
-                    if getattr(s, "has_keys", False)]
+                    if getattr(s, "has_keys", False)
+                    # 只出属性的源不进「被检举」反查面(#1460 评审 P1-1):
+                    # 它的键行没有指控,列出来就是无证据有话。
+                    if getattr(s, "key_accusations", True)]
         digest = _revindex.entry_digest(mode, entry)
         # 逐源取总数;count_entry 抛别的异常按 read_rows 先例:本次缺席,
         # 与「无键库」同形状,不炸查询链(#1032 §4.3 第 2 步)。

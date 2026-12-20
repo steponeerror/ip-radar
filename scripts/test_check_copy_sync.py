@@ -114,7 +114,27 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "sources.keyType.banner": "{type}查询已关闭：整站不查{type}，源和证据索引照常刷新；打开开关即恢复。",
         "sources.picker.accessNote": "按源授权：勾中一个源，这把 key 就能查它的所有类型。",
         "sources.sub.url": "URL",
+        # #1458 BY-NC 许可组(attribution-license-by-nc)的规范键
+        "sources.detail.attributionLicenseByNc":
+            "许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）",
+        # #1447 属性通道两组(attr-domain-reg-date-chip / attr-domain-reg-note)的规范键
+        "asset.domain_reg_date": "域名注册日",
+        "result.observable.domainAttrsTitle": "域名属性",
+        "result.observable.domainAttrsTitle": "域名属性",
+        "result.observable.domainAttrsNote": "注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控。",
+        # P1-1(review-1473):定稿句不含退役词子串「注册域」(「每日新注册的域名」跨词避让),keyphrase 恢复全文核
+        # #1457 ONYPHE 署名许可组(attribution-license-onyphe)的规范键
+        "sources.detail.attributionLicenseOnyphe": "许可：未明示；转载须署名 ONYPHE（书面确认中）",
+        # #1459:threatcluster 详情层署名许可串(专用键)
+        "sources.detail.attributionLicenseThreatcluster": "许可：自用与非商业社区防御免费，须署名 ThreatCluster；作为商业产品或服务的一部分转发需授权",
     }
+    (root / "frontend/src/pages/__tests__" / "SourcesPage.test.tsx").write_text(
+        "// fixture\n"
+        "expect(translate(\"zh-CN\", \"sources.detail.attributionLicenseByNc\"))"
+        ".toBe(\"许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）\");\n"
+        "expect(translate(\"en\", \"sources.detail.attributionLicenseByNc\"))"
+        ".toBe(\"License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)\");\n",
+        encoding="utf-8")
     en = {k: v for k, v in zh.items()}
     en.update({
         "result.relations.status.nonePointHere": "No related data found",
@@ -127,6 +147,13 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "sources.keyType.banner": "{Type} lookups are off: the whole site skips {type} queries; sources and evidence indexes keep refreshing. Turn the switch back on to restore them.",
         "sources.picker.accessNote": "Access is per source: picking a source lets this key query every type it provides.",
         "sources.sub.url": "URL",
+        "sources.detail.attributionLicenseByNc":
+            "License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)",
+        "asset.domain_reg_date": "Registered",
+        "result.observable.domainAttrsTitle": "Domain attributes",
+        "result.observable.domainAttrsNote": "The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation.",
+        "sources.detail.attributionLicenseOnyphe": "License: not stated; credit ONYPHE when redistributing (written confirmation pending)",
+        "sources.detail.attributionLicenseThreatcluster": "License: free for your own environment and non-commercial community defense work with attribution to ThreatCluster; redistribution as part of a commercial product or service requires a license",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
@@ -145,6 +172,35 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "frontend/src/components/RelationsSection.tsx").write_text(
         '// 段底声明:关系为推断结果，不构成恶意结论\n', encoding="utf-8"
     )
+    # #1457 ONYPHE 署名许可组:SourcesPage 测试断言镜像(zh/en 现文案都要出现)
+    (root / "frontend/src/pages/__tests__/SourcesPage.test.tsx").write_text(
+        '// #1458 BY-NC 与 #1457 ONYPHE 两组许可断言镜像(后写覆盖先写,两组并进这一次 write)\n'
+        'expect(translate("zh-CN", "sources.detail.attributionLicenseByNc"))\n'
+        '  .toBe("许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）");\n'
+        'expect(translate("en", "sources.detail.attributionLicenseByNc"))\n'
+        '  .toBe("License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)");\n'
+        'expect(translate("zh-CN", "sources.detail.attributionLicenseOnyphe"))\n'
+        '  .toBe("许可：未明示；转载须署名 ONYPHE（书面确认中）");\n'
+        'expect(translate("en", "sources.detail.attributionLicenseOnyphe"))\n'
+        '  .toBe("License: not stated; credit ONYPHE when redistributing (written confirmation pending)");\n',
+        encoding="utf-8")
+    # #1458 评审 P2-4:csv-attribution-by-nc-notice 组(literal 规范 + 测试镜像)
+    (root / "frontend/src/components/csvExport.ts").write_text(
+        'if (entry.license === "by-nc") cells.push("CC BY-NC 4.0 (non-commercial)");\n',
+        encoding="utf-8")
+    (root / "frontend/src/components/ExportCsv.test.ts").write_text(
+        'expect(line).toBe("...CC BY-NC 4.0 (non-commercial)...");\n',
+        encoding="utf-8")
+    # #1459:threatcluster 署名条目的两个 usage-shape 镜像面(csvExport.ts
+    # 的 threatcluster 条目并进下方 smet 那次 write——后写覆盖先写,#1480 并入后)
+    (root / "frontend/src/pages/SourcesPage.tsx").write_text(
+        '{t(CSV_ATTRIBUTION[s.name].licenseKey ?? "sources.detail.attributionLicense")}\n',
+        encoding="utf-8"
+    )
+    (root / "frontend/src/components/__tests__/assetChips.test.ts").write_text(
+        '// #1447 zh 词表值「域名注册日」由 canonical-each 镜像钉在本文件\n'
+        '"asset.domain_reg_date": "Registered",\n', encoding="utf-8"
+    )
     (root / "frontend/src/pages/__tests__/OpsPendingSection.test.tsx").write_text(
         'describe("一键关已恢复项 / Close recovered items")\n'
         'await user.click(await screen.findByText("Close recovered items"))\n'
@@ -160,6 +216,20 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "backend/tests/core/test_main_routes.py").write_text(
         'assert resp.json()["detail"] == "CSV could not be parsed"\n', encoding="utf-8"
     )
+    # smet-nrd-attribution-url 组(#1460 评审 P2-4)的夹具:规范侧
+    # 源头注 + 前端详情层,现措辞与真仓一致。
+    (root / "backend/ipdb/_sources").mkdir(parents=True, exist_ok=True)
+    (root / "backend/ipdb/_sources/smet_nrd.py").write_text(
+        'attribution required: "smet.cz (https://smet.cz/nrd/)"\n',
+        encoding="utf-8")
+    (root / "frontend/src/components/csvExport.ts").write_text(
+        'if (entry.licenseKey === "sources.detail.attributionLicenseByNc") '
+        'cells.push("CC BY-NC 4.0 (non-commercial)");\n'
+        'threatcluster: {\n'
+        '    licenseKey: "sources.detail.attributionLicenseThreatcluster",\n'
+        '  },\n'
+        'smet_nrd: { name: "smet.cz", url: "https://smet.cz/nrd/" },\n',
+        encoding="utf-8")
     # e4b-worklist-basis-notice 组(#1412 评审 P2-7)的夹具:规范侧
     # key_verdict_worklist.py + 测试断言镜像,现措辞与真仓一致。
     (root / "backend/ipdb/_eval").mkdir(parents=True, exist_ok=True)
@@ -180,10 +250,22 @@ def _minimal_repo(tmp_path: Path) -> Path:
     (root / "doc/MANUAL.zh-CN.md").write_text(
         '空态写「未查询到关联数据」;解析器未配置时明说。\n'
         '选择器:勾中一个源,这把 key 就能查它的所有类型;多组勾一次即可。\n'
+        '证据只来自带域名 / URL / 哈希行的源(现在 ThreatFox、tweetfeed、URLhaus、'
+        'ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster 十三个；'
+        'threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十二家都没有：netapi_domains、spamdomains 与 sgitf_ai_agents 只有域名行),各自的 IP 证据一点没变。\n'
+        '#1447 属性通道:芯片显示「域名注册日」;注册日来自每日新注册的域名清单;详情面板在「域名属性」区块显示。\n'
+        '#1456 评审 P2-5:URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上。\n'
         + ccs.ZH_REDLINE + '\n', encoding="utf-8")
     (root / "doc/MANUAL.md").write_text(
         'empty state says "No related data found"; "Resolver not configured" is stated.\n'
         'picker: picking a source lets this key query every type it provides; one check covers them all.\n'
+        'Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, '
+        'tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence and threatcluster — '
+        'threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other twelve carry none: netapi_domains, spamdomains and sgitf_ai_agents only domain rows); their IP evidence is unchanged.\n'
+        '#1447 attribute channel: domain_reg_date (Registered). The registration date comes from a newly '
+        'registered domain list. It says how new the domain is; it is not an accusation. The expanded detail panel '
+        'shows it in a dedicated "Domain attributes" block, with the source on hover.\n'
+        '#1456 review P2-5: Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host\'s domain.\n'
         + ccs.EN_REDLINE + '\n', encoding="utf-8")
     # #1007 红线组的夹具(规范侧 doc/CONTEXT.md / README.md + zh 镜像
     # README.zh-CN.md;句原文与真仓一字不改)。

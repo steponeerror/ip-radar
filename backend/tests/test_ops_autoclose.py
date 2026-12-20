@@ -237,8 +237,11 @@ def test_round_tick_streak_resets_on_bad_round(ops_env, monkeypatch):
 def test_round_tick_narrow_scope_and_snoozed(ops_env, monkeypatch):
     """窄口径(真跟踪路径:先坏键入表,再健康轮走到关单面):线上 refuted
     条目真形状 = action=digest_ignore + cause_group=staleness +
-    severity=low(二轮修批改),这类条目不在这条路上;never-bad 源不被
-    跟踪;普通 staleness 条目照关(证明不是关单面坏了);snoozed 不碰。
+    severity=low(二轮修批改),这类条目不在这条路上;普通 staleness 条目
+    照关(证明不是关单面坏了);snoozed 不碰。#1486 起:非终态条目的源
+    也入表,所以 never_bad_src 会入表并在 N=1 时照常关(旧断言「从未坏过
+    的源不建账」只对无条目的源成立,改由
+    test_round_tick_terminal_items_not_tracked 钉)。
     删 _ops_autoclose 的 action 过滤或 active 限制,本测试必红。"""
     monkeypatch.setenv("IP_RADAR_OPS_AUTO_CLOSE_STREAK", "1")
     rd = _mk(source="uribl", probe_class="staleness",
@@ -261,11 +264,85 @@ def test_round_tick_narrow_scope_and_snoozed(ops_env, monkeypatch):
     assert _ops_items.load_item(rd["item"])["status"] == "active"
     assert _ops_items.load_item(rs["item"])["status"] == "snoozed"
     assert _ops_items.load_item(rn["item"])["status"] == "done"
-    assert _ops_items.load_item(nb["item"])["status"] == "active"
+    assert _ops_items.load_item(nb["item"])["status"] == "done"  # #1486 起照常跟踪+关
     with _alerts._connect() as conn:
         tracked = {r[0] for r in conn.execute(
             "SELECT source FROM ops_health_streak")}
-    assert "never_bad_src" not in tracked   # P2:从未坏过的源不建账
+    assert "never_bad_src" in tracked   # #1486:非终态条目的源入表
+
+
+# ── ② #1486:计数表建立之前就开着的条目(非终态条目源入表跟踪)─────────
+
+def test_round_tick_tracks_legacy_item_without_bad_history(ops_env):
+    """旧条目:条目先于计数表存在(表为空),源此后一直健康 → 连续 3 轮
+    (N 缺省 3)后自动关,判例「自动关:连续 3 轮健康」。去掉
+    round_health_tick 传 also_track 的改动,本测试必红。"""
+    r1 = _mk()
+    with _alerts._connect() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ops_health_streak").fetchone()[0] == 0
+    for t in (1000.0, 2000.0):
+        assert _ops_autoclose.round_health_tick(set(), t) == []
+        assert _ops_items.load_item(r1["item"])["status"] == "active"
+    closed = _ops_autoclose.round_health_tick(set(), 3000.0)
+    assert [c["item"] for c in closed] == [r1["item"]]
+    assert _ops_items.load_item(r1["item"])["status"] == "done"
+    assert "自动关:连续 3 轮健康" in _precedents(ops_env)
+
+
+def test_round_tick_counts_during_watch_then_closes_after_wake(ops_env):
+    """观察期照常计数:条目 snoozed 且 wake_at 在未来,3 轮健康 → 条目仍
+    snoozed(没被关),表里 streak = 3;到期后的下一轮(wake_at 改到过去,
+    list_items 惰性唤醒呈现 active)→ 关。把关单循环改成也关 snoozed,
+    本测试必红。"""
+    r1 = _mk()
+    _ops_items.snooze_item(r1["item"], "2099-01-01T00:00:00+00:00")
+    for t in (1000.0, 2000.0):
+        _ops_autoclose.round_health_tick(set(), t)
+    assert _ops_items.load_item(r1["item"])["status"] == "snoozed"
+    _ops_autoclose.round_health_tick(set(), 3000.0)
+    with _alerts._connect() as conn:
+        row = conn.execute(
+            "SELECT streak FROM ops_health_streak WHERE source = ?",
+            ("spamhaus_drop",)).fetchone()
+    assert row is not None and row[0] == 3
+    assert _ops_items.load_item(r1["item"])["status"] == "snoozed"  # 观察期不动
+    _ops_items.snooze_item(r1["item"], "1970-01-01T00:00:00+00:00")  # 到期
+    closed = _ops_autoclose.round_health_tick(set(), 4000.0)
+    assert [c["item"] for c in closed] == [r1["item"]]
+    assert _ops_items.load_item(r1["item"])["status"] == "done"
+
+
+def test_round_tick_watch_reset_then_full_streak_after_wake(ops_env):
+    """观察期内复发归零:snoozed 条目 1 轮健康后一轮含坏键 → streak 归 0;
+    到期后 streak 1 < N 不关,再满 3 轮健康才关。"""
+    r1 = _mk()
+    _ops_items.snooze_item(r1["item"], "2099-01-01T00:00:00+00:00")
+    _ops_autoclose.round_health_tick(set(), 1000.0)               # streak 1
+    _ops_autoclose.round_health_tick(
+        {"spamhaus_drop"}, 2000.0)                                # 复发 → 归 0
+    _ops_items.snooze_item(r1["item"], "1970-01-01T00:00:00+00:00")  # 到期
+    assert _ops_autoclose.round_health_tick(set(), 3000.0) == []  # streak 1
+    # 惰性唤醒在 list_items 呈现面(load_item 读文件仍是 snoozed)
+    assert [it["status"] for it in _ops_items.list_items()
+            if it["id"] == r1["item"]] == ["active"]
+    _ops_autoclose.round_health_tick(set(), 4000.0)               # streak 2
+    closed = _ops_autoclose.round_health_tick(set(), 5000.0)      # streak 3 = N
+    assert [c["item"] for c in closed] == [r1["item"]]
+
+
+def test_round_tick_terminal_items_not_tracked(ops_env):
+    """只有终态(done / dismissed)条目的源,表为空时不被拉进表
+    (#1486 跟踪范围 = 非终态;终态不该因旧条目复活计数)。"""
+    r1 = _mk()
+    _ops_items.set_status(r1["item"], "done")
+    r2 = _mk(source="greensnow")
+    _ops_items.set_status(r2["item"], "dismissed")
+    _ops_autoclose.round_health_tick(set(), 1000.0)
+    with _alerts._connect() as conn:
+        tracked = {r[0] for r in conn.execute(
+            "SELECT source FROM ops_health_streak")}
+    assert tracked == set()
 
 
 def test_round_tick_zero_disables(ops_env, monkeypatch):

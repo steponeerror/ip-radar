@@ -25,9 +25,12 @@ CLASSIFICATION_TYPES = frozenset({
     "malware",              # malware sample / payload
     "offensive-ai-agent",   # 攻击型 AI 智能体:对公网开放的攻击工具实例所在地址
                             # (主机角色观测,不说攻击过谁、不说运营者;verdict malicious,
-                            # 标签 exposed-instance)。Q5 2026-12-18 所有者裁;来源三家:
+                            # 标签 exposed-instance)。Q5 2026-12-18 所有者裁;来源四家:
                             # threatbook_aiagent(已挂)、ThreatFox AI 行(#1349)、
-                            # offensive_agency(#1350)
+                            # offensive_agency(#1350)、artex_ioc_feed(#1458,
+                            # console 5 行 monitor 档按档 verdict suspicious,
+                            # 待人裁 #9:词条写 malicious,选项 = 保留 /
+                            # 升 malicious / 不收)
     "scanner",              # aggressive scanning
     "brute-force",          # credential/protocol brute force (e.g. blocklist_de ssh)
     "phishing",

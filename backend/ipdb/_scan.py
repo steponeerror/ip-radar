@@ -34,6 +34,7 @@ import logging
 import sqlite3
 import tempfile
 import time
+from array import array
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -105,12 +106,76 @@ class ScannedUnit:
     result: LookupResult
 
 
+class _HiLoInts:
+    """128 位整数的列式紧凑序列(#1517):并行 array('Q') 存高 64 位与低
+    64 位,替代 Python list(list 每条 ≈96B:纯 int 对象 + 槽位;诊断实测
+    3×100 万条 = +96MB,而 array('Q') 2×100 万条 = +22MB)。v6 族起止点
+    128 位装不进单个 'Q',拆 hi/lo 两半。实现完整序列协议(__len__ /
+    __getitem__ 重组原整数),bisect 模块对任意序列可用,find_covering_all
+    的二分调用零改动;每次二分步 __getitem__ 重组一次,每次探测 O(log n)
+    次(扫描期只有二分与按命中下标取,总重组次数可忽略)。"""
+
+    __slots__ = ("_hi", "_lo")
+
+    def __init__(self):
+        self._hi = array("Q")
+        self._lo = array("Q")
+
+    def append(self, value: int) -> None:
+        self._hi.append(value >> 64)
+        self._lo.append(value & 0xFFFFFFFFFFFFFFFF)
+
+    def __len__(self) -> int:
+        return len(self._hi)
+
+    def __getitem__(self, i):
+        if i < 0:
+            i += len(self._hi)
+        return (self._hi[i] << 64) | self._lo[i]
+
+
+class _PlenArray:
+    """每记录前缀长的紧凑序列(#1517):array('B') 存值 + bytearray 位图
+    存「该下标是 None」标记,替代 list[int | None](list 每条 ≈96B)。
+    None 的下标在位图置 1、值槽留 0;__getitem__ 按位图原样吐 None,
+    find_covering_all 的「rec_plens[i] in (plen, None)」判断语义逐字不变
+    (前缀长 ≤128,B 足够)。"""
+
+    __slots__ = ("_vals", "_none")
+
+    def __init__(self):
+        self._vals = array("B")
+        self._none = bytearray()
+
+    def append(self, value: int | None) -> None:
+        if value is None:
+            self._vals.append(0)
+            self._none.append(1)
+        else:
+            self._vals.append(value)
+            self._none.append(0)
+
+    def __len__(self) -> int:
+        return len(self._vals)
+
+    def __getitem__(self, i):
+        return None if self._none[i] else self._vals[i]
+
+
 class _FamilyState:
     """一个(源,族)的扫描期状态:只读 env、钉死的纪元、起点/终点数组。
 
     starts/ends 是规格 §4.2 规则 6 唯一允许常驻内存的东西(整数数组,
     游标序=起点升序,append 即有序);网段原文在 sqlite,不驻内存。
-    """
+    #1517 起整数数组 = 紧凑数组:v4 族(32 位)直接 array('Q');v6 族
+    128 位用 _HiLoInts(hi/lo 两个 array('Q'));每条从 ≈96B(诊断 §1.5
+    实测,三 list ×100 万条 = +96MB)降到 v4 ≈18B(8+8+1+1)与 v6
+    ≈34B(16+16+1+1);五源实测省 ≈69B/条(峰值 59.4→32.7MB ÷ 389,143
+    条网段记录)。bisect 兼容诊断已实测(array('Q') 直接可用;
+    _HiLoInts 实现序列协议,bisect 对任意序列可用)。
+    坏数据行为:v4 旧格式库若终点 ≥ 2^32,推出的前缀长为负,以前存进
+    list 静默跳过(探测面只探 0..bits),现在 array('B').append 抛
+    OverflowError;写侧 rebuild_lmdb 不会产出这种值,只在手搭库出现。"""
 
     __slots__ = ("env", "epoch", "disjoint", "bits", "starts", "ends",
                  "max_end", "plens", "plens_sorted", "anomalous",
@@ -121,14 +186,21 @@ class _FamilyState:
         self.epoch = epoch
         self.disjoint = disjoint
         self.bits = bits
-        self.starts: list[int] = []
-        self.ends: list[int] = []
+        # #1517:v4 用 array('Q')(bisect 直接可用),v6 用 hi/lo 平行
+        # 数组(128 位装不进单个 'Q');两者都是完整序列,下面所有二分与
+        # 按下标取的调用零改动。append 即有序的游标序契约不变。
+        if bits == 32:
+            self.starts = array("Q")
+            self.ends = array("Q")
+        else:
+            self.starts = _HiLoInts()
+            self.ends = _HiLoInts()
         # 与 starts/ends 平行的每记录前缀长(新格式=键尾字节;旧格式=值
         # size 推导,不对齐记录为 None)。find_covering_all 的逐前缀探测
         # 用它把「同起点组内每层探针只匹配自己的那条」钉住——数组只按起
         # 点二分,同起点多条共存(#575)时 bisect 落组首,不按记录自己的
         # plen 过滤会把组首重复算到每层探针上、自己的层反而找不到。
-        self.rec_plens: list[int | None] = []
+        self.rec_plens = _PlenArray()
         self.max_end = -1
         # 嵌套库才需要:库内出现过的前缀长集合(长到短探测用)。每条对齐
         # CIDR 记录自身的前缀长必在此集合内 ⇒「限库内前缀长」与查询路径的

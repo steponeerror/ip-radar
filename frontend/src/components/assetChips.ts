@@ -35,9 +35,19 @@ const ASSET_LABEL_KEYS: Record<string, string> = {
   is_tor: "asset.is_tor",
   is_vpn: "asset.is_vpn",
   carrier: "asset.carrier",
+  // #1447 非 IP 属性通道:domain_reg_date 是第一个「带值的字符串槽」——
+  // 值 = ISO 日期(YYYY-MM-DD,设计稿 §3.1);只出属性不出指控的源
+  // (smet_nrd 先例)填,verdict 为空,不进威胁判定。设计稿
+  // reports/2026-12-19-1431-add-wave1/attr-channel/design.md §3.4。
+  domain_reg_date: "asset.domain_reg_date",
   is_anycast: "asset.is_anycast",
   is_mobile: "asset.is_mobile",
 };
+
+// 「带值的槽」:值进 vendor 段(吃厂商名 semibold,像运营商名/日期这种
+// 主体是名词的值),拼接 label 仍是 `文案: 值`(#486 拼法,读屏分隔不变)。
+// #1447 起 domain_reg_date 入表(值 = ISO 日期),从单键 carrier 扩成小名单。
+const ASSET_VALUE_SLOTS = new Set(["carrier", "domain_reg_date"]);
 
 // Classification keys that ALSO appear as asset keys — when a classification
 // of this type exists, the asset chip is suppressed to avoid duplication
@@ -152,7 +162,7 @@ export function assetChips(r: ResultEvidence, t: TFn): AssetChip[] {
     const role = t(labelKey);
     // carrier 值进 vendor 段(#868:值是运营商名,吃「厂商名当主角」的 semibold;
     // 拼接 label 仍是 #486 定的 `文案: 值`,读屏分隔不变(#871 P2-1))
-    const vendor = key === "carrier" ? String(first.value) : null;
+    const vendor = ASSET_VALUE_SLOTS.has(key) ? String(first.value) : null;
     const label = vendor ? `${role}: ${vendor}` : role;
     out.push({ key, role, vendor, label, detail });
   }

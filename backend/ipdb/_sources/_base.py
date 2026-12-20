@@ -208,6 +208,15 @@ class SourceBase:
     # 假源验证。getattr 鸭子型消费方(lmdb_backed 同款)缺省 False =
     # 全部 IP 源零变化。
     has_keys: bool = False
+    # 反查面准入声明(#1460 评审 P1-1,2026-12-19):True = 这个带键源出
+    # 指控(键行带 verdict/classification_type),它的键可以出现在
+    # 「被检举」反查面(Registry.reverse_lookup 与按它的反查索引);
+    # False = 只出属性(asset 弃权,首例 smet_nrd)——键照样进键库、
+    # 照样出属性陈述,但不进反查面、不建反查索引:把只出属性的键挂
+    # 在「被检举」标题下违反「无证据即无话」。缺省 True = 现役全部
+    # 带键源都出指控,行为不变。getattr 鸭子型消费方
+    # (_registry.reverse_lookup / _strkeys.rebuild_with_keys)缺省 True。
+    key_accusations: bool = True
     # IP 行声明(#1069 前置,#1071,2026-12-11):True = 这个源产出 IP 行
     # (现役全部源,含 threatfox / tweetfeed / urlhaus 这种 IP 行 + 键行
     # 都有的混源);False = 只有键行(第一例是 #1069 的 NetAPI 域名源)。
@@ -216,6 +225,35 @@ class SourceBase:
     # ②状态面 —— Registry.source_info 把它带出(health.ip_rows);
     # ③验收面 —— ipdb._eval --sentinel 按它分派键探针/IP 哨兵。
     ip_rows: bool = True
+    # 网段行声明(#1506,接 #1500/#1509;#1515 评审 P2-1 订正):True =
+    # 网段形成员(带 /掩码的 token)是合法成员 —— B 家族两条行路径全收;
+    # A 家族以各源 harvest 为准,刻意不收网段的源应声明 False。
+    # False = 网段形 token 视为噪声,
+    # 采样面丢弃并计 non_ipv4_tokens(#1509 评审 F8「跳过必须计数」)。
+    # 只影响采样面挑哪些成员当考题,**不改变入库面**(证据永不灭失,
+    # 哲学 1;入库三条路径照旧全收)。消费面唯一:corpus.py 采样咽喉
+    # _ips_from_tokens;缺省 True = 存量全部源采样面逐字零漂移(#1500
+    # 的列名白名单 _INDICATOR_COLUMNS 是过渡:它管 CSV 里哪一列是
+    # 指示符(列选择),本字段管网段形 token 算不算成员(行形状),
+    # 两个正交问题,#1509 评审)。该显式写 False 的源 = 刻意不收网段
+    # 的源(纯单 IP 名单源只是其中一类,artex_ioc_feed 同类;首批评选
+    # 见 PR #1515 正文,待所有者点头)。
+    cidr_rows: bool = True
+    # 热门域处置声明(#1511,设计稿 §2.8;字段名 popular_hosts = §6 第 9
+    # 条候选,命名裁决件待人裁):带域名/网址键的源声明「主域名落在热门
+    # 域清单(pymispwarninglists Tranco 前 100 万,_popular_hosts)时怎么
+    # 处置」——
+    #   "reject" = 拒收(联络型源:「某个包联系过这台主机」不是指控;
+    #             命中(甲)裸主机 / (丙)厂商子域的行不出任何键,
+    #             (乙)租户子域照收;首发 threatdefence #1511 T3)
+    #   "tag"    = 只打标(缺省;指控型源,查询期打标 #1511 T4,评分
+    #             不动,与 #1490「CDN 照算」同律)——指控型源一行不用写
+    #   "off"    = 连标都不打(非指控源,如 smet_nrd)
+    # 缺省 "tag" 而非工单原文的布尔缺省 True(#1511 实测:布尔 True 会
+    # 让在途 phishdestroy 丢 2.7%、sgitf_ai_agents 丢 36.7% 真指控)。
+    # 值合法性在 __init_subclass__ fail-loud;契约测试扫类体声明值
+    # (tests/source_infra/test_infra_noise_filter_contract.py 扩表)。
+    popular_hosts: str = "tag"
     # 发布者声明(#1059):同一个发布者的几个源,打分时算一个证人。空串 =
     # 用源名(每家自成一家)。值写运营方名(threatfox / urlhaus 写
     # "abuse.ch")或另一个已登记的源名(netapi_domains 写 "netapi")。
@@ -249,6 +287,13 @@ class SourceBase:
             raise TypeError(
                 f"{cls.__name__}: has_keys=True requires a non-empty "
                 f"key_types declaration (#1371)")
+        # 热门域处置声明值合法性(#1511):写错拼法在类创建处炸,
+        # 不带病进重建(fail-loud,同 has_keys/key_types 守卫)。
+        ph = getattr(cls, "popular_hosts", "tag")
+        if ph not in ("reject", "tag", "off"):
+            raise TypeError(
+                f"{cls.__name__}: popular_hosts must be one of "
+                f"'reject'/'tag'/'off', got {ph!r} (#1511)")
         if kt and not getattr(cls, "has_keys", False):
             raise TypeError(
                 f"{cls.__name__}: key_types declared but has_keys is "

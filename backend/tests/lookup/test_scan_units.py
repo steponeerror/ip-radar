@@ -943,3 +943,63 @@ def test_new_format_spill_batching_keeps_same_start_pair(
         assert orjson.dumps(units[uip].result.to_dict()) == \
             orjson.dumps(oracle), uip
     assert "1.0.0.128/25" in units           # 只可能来自第二连接的插入
+
+
+def test_family_state_compact_arrays_bisect_and_none_semantics():
+    """#1517:_FamilyState 三个 list 换紧凑数组后的行为钉。v4 starts/ends
+    = array('Q');v6 = _HiLoInts(hi/lo 平行 array('Q'),128 位);rec_plens =
+    _PlenArray(array('B') + None 位图)。要求:bisect 在三种容器上语义与
+    list 一致;rec_plens[i] in (plen, None) 判断对 None 与真值两种存储逐
+    字不变(规则 6「唯一允许常驻内存的东西」的形态变了,语义不变形——
+    哲学 6 改实现过等价面)。"""
+    import bisect
+    from ipdb._scan import _FamilyState
+
+    st4 = _FamilyState(None, 1, True, 32)
+    assert type(st4.starts).__name__ == "array" \
+        and type(st4.ends).__name__ == "array"
+    assert type(st4.rec_plens).__name__ == "_PlenArray"
+    starts4 = [0x01000000, 0x01000200, 0x01010000]
+    ends4 = [0x0100FFFF, 0x010002FF, 0x0101FFFF]
+    plens4 = [16, 24, None]
+    for s, e, p in zip(starts4, ends4, plens4):
+        st4.starts.append(s)
+        st4.ends.append(e)
+        st4.rec_plens.append(p)
+    for addr, want in ((0x01000000, 1), (0x01000201, 2), (0x0101FFFF, 3),
+                       (0x01020000, 3)):
+        assert bisect.bisect_right(st4.starts, addr) == \
+            bisect.bisect_right(starts4, addr) == want, addr
+    assert st4.starts[1] == 0x01000200 and st4.ends[1] == 0x010002FF
+    assert st4.rec_plens[0] == 16 and st4.rec_plens[2] is None
+    assert st4.rec_plens[2] in (24, None)   # 逐字不变的判断面
+
+    st6 = _FamilyState(None, 1, False, 128)
+    starts6 = [1 << 127, (1 << 127) | (1 << 64), (1 << 127) | (1 << 64) | 5]
+    for s in starts6:
+        st6.starts.append(s)
+        st6.ends.append((1 << 128) - 1)
+        st6.rec_plens.append(None)
+    assert len(st6.starts) == 3 and (not st6.starts) is False
+    for addr in (0, 1 << 127, (1 << 127) | 3, (1 << 127) | (1 << 64),
+                 (1 << 128) - 1):
+        assert bisect.bisect_left(st6.starts, addr) == \
+            bisect.bisect_left(starts6, addr), addr
+        assert bisect.bisect_right(st6.starts, addr) == \
+            bisect.bisect_right(starts6, addr), addr
+    assert st6.starts[1] == starts6[1]
+    assert st6.ends[2] == (1 << 128) - 1
+    assert st6.rec_plens[1] is None
+    # P3-5(1518 评审):空容器为假值(「快速排除」分支的 not self.starts);
+    # 前缀长 0 不是 None(位图/值槽分流);带 lo 的二分分支真走到。
+    st_empty = _FamilyState(None, 1, False, 128)
+    assert not st_empty.starts and not st_empty.ends \
+        and not st_empty.rec_plens
+    st4.rec_plens.append(0)
+    assert st4.rec_plens[3] == 0 and st4.rec_plens[3] is not None
+    st6.plens = {64}
+    st6.plens_sorted = [-64]
+    st6.max_end = (1 << 128) - 1   # 快速排除分支的 max_end 由扫描期维护,手搭补上
+    assert st6.find_covering_all((1 << 127) | 5) == [0]
+    # 同起点组外:lo 落在下标 1 的带 lo 二分,命中下一条
+    assert st6.find_covering_all(((1 << 127) | (1 << 64)) | 3) == [1]

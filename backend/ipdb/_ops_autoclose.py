@@ -33,7 +33,11 @@ docs/reports/2026-12-16-ops-nag/design-1218.md(工单 #1218):
   (实情 = 条目在飞还有未决问题,不是健康),规则命中的源照常计健康
   (规则命中 = 人裁已知噪音,不是源健康,是条目清理——按健康计数只是
   让计数面继续走,关单面窄口径与「当前无在飞坏键」两条腿照挡);
-  抑制工件读不到时才整轮不计数(无证据不计数,方向是少关)。
+  抑制工件读不到时才整轮不计数(无证据不计数,方向是少关)。跟踪范围
+  (#1486,所有者 2026-12-19 裁):round_health_tick 每轮把「状态不是
+  done / dismissed 的条目」的源(_ops_items.list_items)一并传给
+  bump_ops_health_rounds 计数——计数表建立之前就开着的条目、源此后一直
+  健康的,照样计健康轮并到期自动关;观察期内只计数不碰条目。
 - ③按源聚合读面 = aggregate_by_source(真源在 _ops_items,本模块不复制)。
 
 失败语义与 _ops_review 同律:分步提交 + 幂等自愈,不吞不回滚——判例/状态
@@ -175,9 +179,21 @@ def round_health_tick(bad_sources: set[str], now: float, *,
     精确版):echo 轮整轮不调本函数(不 +1 也不归零);suppressed>0 不再
     一刀切——读同目录抑制工件,in_flight 源并入坏键归零(实情 = 条目
     在飞还有未决问题),规则命中的源不算坏键照常 +1;工件读不到时整轮
-    不计数(无证据不计数,方向是少关)。"""
+    不计数(无证据不计数,方向是少关)。跟踪范围(#1486,所有者
+    2026-12-19 裁):非终态条目的源也入表计数,计数表建立前就开着的
+    条目也能自动关。"""
     n = auto_close_streak()
-    streaks = _alerts.bump_ops_health_rounds(set(bad_sources), now)
+    # 终态 = 迁移表里没有出边的状态(_ops_items._ITEM_TRANSITIONS 推导,
+    # 不手写第二份;#1486)。跨模块取私有名因授权面不含 _ops_items.py。
+    terminal = frozenset(
+        s for s, targets in _ops_items._ITEM_TRANSITIONS.items()
+        if not targets)
+    also_track = {
+        it["dedup_key"]["source"]
+        for it in _ops_items.list_items()
+        if it["status"] not in terminal}
+    streaks = _alerts.bump_ops_health_rounds(
+        set(bad_sources), now, also_track=also_track)
     if n <= 0:
         return []
     closed: list[dict] = []

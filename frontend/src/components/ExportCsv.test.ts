@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { LookupResult, ObservableResult } from "../api";
-import { buildCsvContent, buildCsvRow, CSV_ATTRIBUTION, CSV_HEADER, CSV_HEADER_WITH_TYPE } from "./csvExport";
+import { buildCsvContent, buildCsvRow, csvAttributionLine, csvColumnCount, csvIpRowWithEmptyType, csvIpRowWithoutEmptyType, CSV_ATTRIBUTION, CSV_HEADER, CSV_HEADER_WITH_TYPE } from "./csvExport";
 
 const sampleResult: LookupResult = {
   ip: "1.2.3.4",
@@ -50,7 +50,7 @@ describe("buildCsvContent (#678 切法一 F1a)", () => {
   it("混合批:头带 type 列;IP 行 type 字段留空,非 IP 行第 2 列 key_type", () => {
     const content = buildCsvContent([sampleResult, obsSample]);
     expect(content.slice(1).startsWith(CSV_HEADER_WITH_TYPE)).toBe(true);
-    expect(content).toContain("\n,1.2.3.4,");           // IP 行前导空 type 字段
+    expect(content).toContain("\n1.2.3.4,,");           // #1488:IP 行 ip 列带值,type 列留空(不是前导逗号——那会把 IP 推进 type 列)
     expect(content).toContain("\nevil.com,domain,,,,false,clean,");   // 规范键 + key_type + IP 专属列留空
   });
 
@@ -81,6 +81,91 @@ describe("buildCsvContent (#678 切法一 F1a)", () => {
     expect(obsFields[confIdx]).toBe("80");
     const tagsIdx = headerCols.indexOf("threat_tags");
     expect(obsFields[tagsIdx]).toContain("Blacklist");
+  });
+
+  // #1488:混合批 IP 行用真解析器(RFC 4180 带引号)逐列断言——不能用
+  // split(","),buildCsvRow 的值可以含引号包裹的逗号。旧断言(split 与
+  // 字面量)把错位写法钉成了预期,#1488 前门一直是绿的。
+  it("#1488 混合批:IP 行第 1 列 = ip、第 2 列空;域名行第 1 列 = 键、第 2 列 domain;两行列数 = 表头列数", () => {
+    const parseCsvLine = (line: string): string[] => {
+      const out: string[] = [];
+      let cur = "";
+      let inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (inQ) {
+          if (ch === '"') {
+            if (line[i + 1] === '"') { cur += '"'; i++; } else inQ = false;
+          } else cur += ch;
+        } else if (ch === '"') inQ = true;
+        else if (ch === ",") { out.push(cur); cur = ""; }
+        else cur += ch;
+      }
+      out.push(cur);
+      return out;
+    };
+    const lines = buildCsvContent([sampleResult, obsSample]).slice(1).split("\n");
+    const headerCols = parseCsvLine(lines[0]);
+    const ipRow = parseCsvLine(lines[1]);
+    const domRow = parseCsvLine(lines[2]);
+    expect(headerCols[0]).toBe("ip");
+    expect(headerCols[1]).toBe("type");
+    expect(ipRow[0]).toBe("1.2.3.4");
+    expect(ipRow[1]).toBe("");
+    expect(domRow[0]).toBe("evil.com");
+    expect(domRow[1]).toBe("domain");
+    expect(ipRow.length).toBe(headerCols.length);
+    expect(domRow.length).toBe(headerCols.length);
+  });
+
+  // #1488 硬约束:纯 IP 批导出逐字节不变(IP 行不插 type 格)。基线 sha
+  // (改前 master 29c3aa210,样例 = 8.8.8.8 + 1.1.1.1,org_name 含逗号引号):
+  // c70dbd3abf8c65479163d6a6425a90d2efbc8084ae2663ce457aa6df669c77d7,改后相同。
+  // #1488 评审 P1-1:往返用例——插入与摘掉恰好互逆。夹具取 org_name /
+  // as_name 含逗号与引号的行,证明插入点不受被引号包裹的逗号干扰(IP 值
+  // 是后端解析后的地址,首个裸逗号即 ip 字段分隔符)。
+  it("#1488 纯 IP 批:输出 = BOM + 纯 IP 表头 + buildCsvRow 逐行(不插 type 格,字节不变)", () => {
+    const r2: LookupResult = { ...sampleResult, ip: "5.6.7.8" };
+    expect(buildCsvContent([sampleResult, r2])).toBe(
+      BOM + CSV_HEADER + [buildCsvRow(sampleResult), buildCsvRow(r2)].join("\n"));
+  });
+
+  // #1488 评审 P1-1:csvIpRowWithEmptyType / csvIpRowWithoutEmptyType 往返恰
+  // 好互逆。夹具取 as_name / org_name 含逗号与引号的行——插入点定位只看
+  // 行内首个裸逗号(ip 不会被 csvEscape 加引号),被引号包裹字段里的逗号
+  // 不得干扰。再用 RFC 4180 带引号解析器逐列验:插入后第 2 列(type)为
+  // 空、列数 = CSV_HEADER_WITH_TYPE 的列数(30)。
+  it("#1488 评审 P1-1:csvIpRowWithEmptyType 往返互逆;插入后第 2 列空、列数 = 30", () => {
+    const r: LookupResult = {
+      ...sampleResult,
+      as_name: { value: 'Acme, "Q" Corp', confidence: 66, algorithm: "authority", sources: [] },
+      org_name: { value: 'Foo, Inc. "HQ"', confidence: 80, algorithm: "authority", sources: [] },
+    };
+    const parseCsvLine = (line: string): string[] => {
+      const out: string[] = [];
+      let cur = "";
+      let inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (inQ) {
+          if (ch === '"') {
+            if (line[i + 1] === '"') { cur += '"'; i++; } else inQ = false;
+          } else cur += ch;
+        } else if (ch === '"') inQ = true;
+        else if (ch === ",") { out.push(cur); cur = ""; }
+        else cur += ch;
+      }
+      out.push(cur);
+      return out;
+    };
+    const row = buildCsvRow(r);
+    const withType = csvIpRowWithEmptyType(row);
+    expect(csvIpRowWithoutEmptyType(withType)).toBe(row);
+    const fields = parseCsvLine(withType);
+    expect(fields[0]).toBe(r.ip);
+    expect(fields[1]).toBe("");
+    expect(fields.length).toBe(csvColumnCount(CSV_HEADER_WITH_TYPE));
+    expect(fields.length).toBe(30);
   });
 });
 
@@ -211,6 +296,63 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
 
   it("CSV_ATTRIBUTION ships with the offensive_agency entry (#1350,offensive_agency.py 头注释署名串)", () => {
     expect(CSV_ATTRIBUTION.offensive_agency).toEqual({ name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" });
+  });
+
+  it("CSV_ATTRIBUTION ships with the sgitf_ai_agents entry (#1457,ONYPHE 署名 + licenseKey→ONYPHE 文案键)", () => {
+    expect(CSV_ATTRIBUTION.sgitf_ai_agents).toEqual({
+      name: "SGITF AI agents feed (data by ONYPHE)",
+      url: "https://sgitf.org/agents/feeds/",
+      licenseKey: "sources.detail.attributionLicenseOnyphe",
+    });
+  });
+
+  it("domain rows carrying sgitf_ai_agents evidence get the SGITF attribution line (#1457)", () => {
+    const obs: ObservableResult = {
+      ...obsSample,
+      classifications: {
+        blacklist: {
+          ...rwClassification,
+          details: [{ source: "sgitf_ai_agents", verdict: "suspicious", reliability: 0.5 }],
+        },
+      },
+    };
+    const lines = buildCsvContent([obs]).slice(1).split("\n");
+    expect(lines[lines.length - 1]).toBe(
+      `Source: SGITF AI agents feed (data by ONYPHE),https://sgitf.org/agents/feeds/${",".repeat(CSV_HEADER_WITH_TYPE.trim().split(",").length - 2)}`);
+  });
+
+  it("CSV_ATTRIBUTION ships with the artex_ioc_feed entry (#1458,licenseKey→BY-NC 文案键;artex_ioc_feed.py 头注释署名串)", () => {
+    expect(CSV_ATTRIBUTION.artex_ioc_feed).toEqual({
+      name: "Defensive Networks ARTEX IOC Feed",
+      url: "https://github.com/Defensive-Networks/ARTEX_IOC_FEED",
+      licenseKey: "sources.detail.attributionLicenseByNc",
+    });
+  });
+
+  // #1458 评审 P2-4:BY-NC 源的导出署名行在链接后补一格非商用提示,
+  // 下游拿到的不再是裸地址;列数仍与表头对齐(提示占 1 格,空补少 1)
+  it("csvAttributionLine appends the BY-NC notice cell for by-nc sources (#1458 review P2-4)", () => {
+    const cols = CSV_HEADER.trim().split(",").length;
+    const line = csvAttributionLine("artex_ioc_feed", cols);
+    expect(line).toBe(
+      `Source: Defensive Networks ARTEX IOC Feed,https://github.com/Defensive-Networks/ARTEX_IOC_FEED,CC BY-NC 4.0 (non-commercial)${",".repeat(cols - 3)}`,
+    );
+    // 非 by-nc 源不变(CC BY 4.0 无需这格)
+    expect(csvAttributionLine("ransomware_live", cols)).toBe(
+      `Source: Ransomware.live,https://www.ransomware.live${",".repeat(cols - 2)}`,
+    );
+  });
+
+  it("CSV_ATTRIBUTION ships with the threatcluster entry including licenseKey (#1459 评审 P2-6)", () => {
+    expect(CSV_ATTRIBUTION.threatcluster).toEqual({
+      name: "ThreatCluster",
+      url: "https://threatcluster.io",
+      licenseKey: "sources.detail.attributionLicenseThreatcluster",
+    });
+  });
+
+  it("CSV_ATTRIBUTION ships with the smet_nrd entry (#1460,smet_nrd.py 头注释署名串;详情层署名行渲染源)", () => {
+    expect(CSV_ATTRIBUTION.smet_nrd).toEqual({ name: "smet.cz", url: "https://smet.cz/nrd/" });
   });
 
   it("domain rows carrying netapi_domains evidence get the NetAPI attribution line (#1069)", () => {

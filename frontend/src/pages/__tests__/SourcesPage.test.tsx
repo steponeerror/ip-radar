@@ -461,7 +461,18 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
       .toBe("Ransomware.live · License: CC BY 4.0 (attribution required)");
   });
 
-  it("four keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency too)", async () => {
+  // #1458 评审 P3:artex_ioc_feed 行真的选了 BY-NC 专属文案键
+  // (CSV_ATTRIBUTION[s.name].licenseKey 的 BY-NC 专属文案键),不是缺省 CC BY 文案
+  it("artex_ioc_feed detail picks the BY-NC license key (#1458 review P3)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("artex_ioc_feed")]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("artex_ioc_feed");
+    expect(container.querySelector('[data-detail="attribution"]')!.textContent)
+      .toBe("Defensive Networks ARTEX IOC Feed · License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)");
+  });
+
+  it("keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency too)", async () => {
     vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains"), src("offensive_agency")]);
     const { container } = renderPage();
     await expandGroup();
@@ -476,11 +487,65 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
     ]);
   });
 
+  // #1457:无明示许可的源(sgitf_ai_agents)详情层走 ONYPHE 专属许可文案,
+  // 不套缺省 CC BY 4.0。
+  it("onyphe-credit source renders the dedicated license string (#1457)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("sgitf_ai_agents")]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("sgitf_ai_agents");
+    expect(container.querySelector('[data-detail="attribution"]')!.textContent)
+      .toBe("SGITF AI agents feed (data by ONYPHE) · License: not stated; credit ONYPHE when redistributing (written confirmation pending)");
+    expect(translate("zh-CN", "sources.detail.attributionLicenseOnyphe"))
+      .toBe("许可：未明示；转载须署名 ONYPHE（书面确认中）");
+    expect(translate("en", "sources.detail.attributionLicenseOnyphe"))
+      .toBe("License: not stated; credit ONYPHE when redistributing (written confirmation pending)");
+  });
+
+  it("threatcluster license note uses the per-source licenseKey (#1459 评审 P2-6)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("threatcluster")]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("threatcluster");
+    const link = container.querySelector('[data-detail="attribution-url"]');
+    expect(link).not.toBeNull();
+    expect(link!.textContent).toBe("ThreatCluster");
+    expect(link!.getAttribute("href")).toBe("https://threatcluster.io");
+    expect(link!.closest('[data-detail="attribution"]')!.textContent)
+      .toBe("ThreatCluster · License: free for your own environment and non-commercial community defense work with attribution to ThreatCluster; redistribution as part of a commercial product or service requires a license");
+  });
+
+  it("seven keys in CSV_ATTRIBUTION all get the row (netapi / netapi_domains / offensive_agency / smet_nrd / sgitf_ai_agents too)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("netapi"), src("netapi_domains"), src("offensive_agency"), src("smet_nrd"), src("threatcluster"), src("sgitf_ai_agents")]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("netapi");
+    openDetail("netapi_domains");
+    openDetail("offensive_agency");
+    openDetail("smet_nrd");
+    openDetail("sgitf_ai_agents");
+    const links = Array.from(container.querySelectorAll('[data-detail="attribution-url"]'));
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "https://netapi.com/compromised-ips/",
+      "https://netapi.com/compromised-urls/",
+      "https://www.offensive.agency",
+      "https://sgitf.org/agents/feeds/",
+      "https://smet.cz/nrd/",
+    ]);
+  });
+
   it("zh-CN verbatim 数据来源 / 许可(要求署名) (#1079)", () => {
     expect(translate("zh-CN", "sources.detail.attribution")).toBe("数据来源");
     expect(translate("en", "sources.detail.attribution")).toBe("Data source");
     expect(translate("zh-CN", "sources.detail.attributionLicense")).toBe("许可：CC BY 4.0（要求署名）");
     expect(translate("en", "sources.detail.attributionLicense")).toBe("License: CC BY 4.0 (attribution required)");
+  });
+
+  it("#1458:BY-NC 许可文案(zh/en 两语种现文案,防被缺省 CC BY 文案顶掉)", () => {
+    expect(translate("zh-CN", "sources.detail.attributionLicenseByNc"))
+      .toBe("许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）");
+    expect(translate("en", "sources.detail.attributionLicenseByNc"))
+      .toBe("License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)");
   });
 });
 
