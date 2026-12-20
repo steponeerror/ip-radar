@@ -65,6 +65,7 @@ class FakeManager:
         self._states = {}
         self._kinds = {}       # task_id -> failure kind(镜像真 manager,仅 failed 态读)
         self._errors = {}      # task_id -> failure error text(#371,仅 failed 态读)
+        self._rebuild_only = {}   # task_id -> bool(#1564 评审 P1 用例模拟收敛批)
         self._next = 0
 
     def enqueue_one_detached(self, name, rebuild_only=False):
@@ -90,6 +91,11 @@ class FakeManager:
         if self._states.get(task_id) != "failed":
             return None
         return self._errors.get(task_id)
+
+    def task_rebuild_only(self, task_id):
+        # 镜像 UpdateManager.task_rebuild_only 语义(2026-10-14 收敛批):
+        # done 态且该任务走 rebuild-only 车道(mtime 不变是预期)
+        return self._rebuild_only.get(task_id, False)
 
 
 def _make_scheduler(sources, needs_rebuild=lambda s: False):
@@ -1005,3 +1011,69 @@ def test_restart_then_failure_lands_on_4h_ladder(alerts_db, tmp_path, monkeypatc
     assert ("x", "fail") in _alert_state(alerts_db), \
         "重启后再失败却清了告警 = 假恢复"
     assert not any("恢复" in title + body for title, body in pushed)
+
+
+# ── #1564 评审 P1 回修:rebuild-only 成功后旧账行不得把源钉在告警线上 ──
+
+def test_rebuild_only_success_clears_fail_alert_despite_ledger_rows(
+        alerts_db, tmp_path, monkeypatch):
+    """下载成功 → 建库失败×2(账里两条硬失败行,alert_state 登 (x,'fail'))
+    → 退避期满 rebuild-only 成功收敛(文件不重写)→ 下一轮快照不得改读
+    持久账把旧失败行算成「还在连败」:(x,'fail') 应删、发恢复。
+    改前:快照在内存退避 pop 后读 consecutive_failures——「上次成功」锚在
+    update_events 的文件重写时刻,而 rebuild-only 成功零新证据不落事件,
+    账里仍是 2,恢复分支永不走,每 24h 重发「连续 2 次更新失败」。"""
+    from ipdb import _alerts
+    src = _make_src("x", tmp_path, mtime=NOW - 3600)   # 文件新鲜(下载已成功)
+    flag = {"needs": True}
+    sch, mgr = _make_scheduler([src], needs_rebuild=lambda s: flag["needs"])
+    pushed: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        _alerts, "push", lambda title, body, urls=None: pushed.append((title, body)))
+    sch.scan(now=NOW)                        # 种子更新事件 + 建库车道入队 t0
+    tid0 = f"t{mgr._next - 1}"
+    mgr._states[tid0] = "done"
+    mgr._rebuild_only[tid0] = True
+    _alerts.record_failure("x", "rebuild", at=NOW + 10, error_text="boom")
+    sch.scan(now=NOW + 7200)                 # 建库失败 1(rebuild-only 未收敛)
+    sch.scan(now=NOW + 14400)                # 退避期满:入队 t1
+    tid1 = f"t{mgr._next - 1}"
+    mgr._states[tid1] = "done"
+    mgr._rebuild_only[tid1] = True
+    _alerts.record_failure("x", "rebuild", at=NOW + 14500, error_text="boom")
+    sch.scan(now=NOW + 21600)                # 建库失败 2 → (x, 'fail')
+    assert ("x", "fail") in _alert_state(alerts_db)
+
+    n_pre = len(pushed)
+    flag["needs"] = False                    # rebuild 收敛 = rebuild-only 成功
+    sch.scan(now=NOW + 28800)
+    assert "x" not in sch._backoff, "收敛后未清退避"
+    assert ("x", "fail") not in _alert_state(alerts_db), \
+        "rebuild-only 成功后旧账行把源钉在告警线上 = 评审 P1 回归"
+    assert any("恢复" in title + body for title, body in pushed[n_pre:]), \
+        f"恢复后未发恢复通知: {pushed[n_pre:]}"
+
+
+def test_failure_summary_dirty_survives_failed_write(alerts_db, tmp_path, monkeypatch):
+    """评审 P2-2:派生件写盘失败不清脏标记——下一轮扫描要重试,而不是
+    等下一次新失败/物化触发点。写成功才清(P2-1 同批:无新失败但文件
+    超龄也要重写,由 failure_summary_stale 的龄期分支在账测里钉)。"""
+    from ipdb import _alerts, _ops_rounds
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "data"))
+    src = _make_src("y", tmp_path, mtime=NOW)
+    sch, mgr = _make_scheduler([src])
+    _alerts.record_failure("y", "download", at=NOW, error_text="boom")
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("disk full")
+    monkeypatch.setattr(_ops_rounds, "write_failure_summary_file", _boom)
+    sch.scan(now=NOW + 10)
+    assert _alerts.failure_summary_stale() is True, \
+        "写盘失败后脏标记被清 = 下一轮不会重试(评审 P2-2 回归)"
+
+    written = []
+    monkeypatch.setattr(_ops_rounds, "write_failure_summary_file",
+                        lambda *a, **k: written.append(a) or "p")
+    sch.scan(now=NOW + 20)
+    assert written, "脏标记在位却没重写派生件"
+    assert _alerts.failure_summary_stale() is False, "写盘成功后脏标记未清"

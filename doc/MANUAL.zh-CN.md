@@ -209,7 +209,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 **按查询类型分子页签**——Sources tab 顶部有「IP 源 / 域名 / URL / 文件哈希」四个子页签:IP 页签列带 IP 行的源(缺省);其余三页签列声明了对应类型行的源,每个页签内仍按类别分组;这三个页签标签上的数字是该页签的源数(有异常时追加「· N 异常」),IP 页签标签不带数字。地址栏可深链:`admin.html?tab=sources&sub=url` 直进 URL 页签(不带 `sub` 就是 IP 页签)。
 
-要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`smet_nrd`、`threatcluster`、`sgitf_ai_agents`——最后一家无明示许可,转载须署名 ONYPHE,书面确认中)在详情层有「数据来源 + 许可」一行。
+要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`smet_nrd`、`threatcluster`、`sgitf_ai_agents`——最后一家无明示许可,转载须署名 ONYPHE;许可原文未取得,所有者裁直接收录、不发邮件不下线(#1457 ③),无在途确认,值仅作状态标记)在详情层有「数据来源 + 许可」一行。
 
 **密钥源 token**——六个源密钥（AbuseIPDB、IPinfo、IP2Proxy、OTX ×2 共用一个 key、ThreatFox、URLhaus、MalwareBazaar 共用一个 abuse.ch key、Ransomware.live）可以就地填:token 未配置的源,行内会出现 key 字段。粘贴的 key 从下一次刷新起生效——无需重启——并持久化在数据卷（`tokens.json`,优先于 `.env.local`）。已存 key 永不回显:界面只显示*已配置*与末 4 位;清除则回落启动时 `.env` 注入的值（没有启动值就直接移除）。
 
@@ -249,7 +249,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 1. **拨一个开关。**已禁用(或想静音)的源在[管理台 Sources tab](#5-管理台)是一个开关。零代码、零重启。
 2. **点亮 key 源。**九个 key 源往 `.env.local` 填上 API key、重启即激活——key 名与注册链接表在 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)。
-3. **让 AI agent 接一个新源。**仓库自带三个源生命周期 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。
+3. **让 AI agent 接一个新源。**仓库自带三个源生命周期 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。加源流程含强制的 data_license 核对步:上游许可原文核不到就缺省不收,仅所有者例外放行时才写 `unknown` 并开补证票(#1651)。
 
    发现轮(discover)入队即自动给达标候选开 needs-triage GitHub 工单,人裁终局;开票用的 GitHub token 在[管理台 设置 → 供应商 → 其他凭据](#5-管理台)填,没填只出候选清单文件、填好后下一轮自动补开。关闭自动开票:设环境变量 `OPS_DISCOVER_AUTO_ISSUE=0`(回到只出清单+selected.txt 点头清扫;清掉页面里的 token 关不掉——容器 env 有令牌时会兜底)。
 4. **手写源模块。**一个源就是 `backend/ipdb/_sources/` 里的一个 Python 文件，实现一个小约定——按固定模板(map-first)解析、原始证据原样保留存档、注册条目、测试。读一个小模块（如 [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) 加它的测试）就是全部入门；照着形状与守卫镜像即可。
@@ -537,7 +537,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
 
-另一条出声点:cron 车道的运营健康轮(`deploy/ops-cron-v2.sh`)收口失败时,轮包装层(`ops/agent-v2/round-fail-alert.mjs`,#1578)按轮号去重——补一行 `round_failed` 台账并经 apprise 外发一次告警(正文带退出码与日志尾行);成功轮不外发,apprise 故障只记日志不拦 cron。
+另一条出声点:cron 车道的运营健康轮(`deploy/ops-cron-v2.sh`)收口失败时,轮包装层(`ops/agent-v2/round-fail-alert.mjs`,#1578)按轮号去重——补一行 `round_failed` 台账并经 apprise 外发一次告警(正文带退出码与日志尾行);失败告警之外的出声面:#1580 起 cron 成功路径尾步补喂 itemize「要裁」推送(`python3 -m ipdb._ops_cron_feed`,日志一行进 cron 日志,失败只记注记不拦 cron),apprise 故障只记日志不拦 cron。
 
 ### 缓存盘保温(默认关)
 
@@ -660,10 +660,10 @@ docker compose up -d --build ipradar
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | 大规模扫描商地址策展名单（研究型与商业扫描器），多数行带运营方名称（16,949 带 / 2,251 不带） | |
 | offensive_agency | [offensive.agency](https://www.offensive.agency/) | 公网暴露的攻击型 AI 智能体控制台（ARTEX、HexStrike AI、PentAGI 等 33 个；每个智能体一行，带检测档位、端口、指纹族、首见末见；被列出不等于在攻击，运营者未知；数据来自 [ONYPHE](https://onyphe.io)；每日 NDJSON；CC BY 4.0） | |
 | phishdestroy | [PhishDestroy](https://phishdestroy.io/) | 社区钓鱼域名清单，一行一个域名（每日重建；2026-12-19 实测约 123 万行；约 1.1% 是「主机/路径」形态——取主机入键、原串整行留在 `listed_as`；只有域名行；数据 CC0 1.0——不要求署名） | |
-| sgitf_ai_agents | [SGITF AI agents](https://sgitf.org/agents/) | 攻击型 AI 智能体主机域名（ONYPHE 扫描数据，每日拷贝；一行一个域名，无时间戳；35% 在 sslip.io 下——单台主机，照收为域名；出版方：「该去看一眼，不是结论」→ suspicious；数据来自 ONYPHE，转载须署名，许可待书面确认；只有域名行） | |
+| sgitf_ai_agents | [SGITF AI agents](https://sgitf.org/agents/) | 攻击型 AI 智能体主机域名（ONYPHE 扫描数据，每日拷贝；一行一个域名，无时间戳；35% 在 sslip.io 下——单台主机，照收为域名；出版方：「该去看一眼，不是结论」→ suspicious；数据来自 ONYPHE，转载须署名；许可原文未取得，所有者裁直接收录、不发邮件不下线（#1457 ③），无在途确认，值仅作状态标记；只有域名行） | |
 | artex_ioc_feed `*` | [Defensive Networks ARTEX IOC Feed](https://github.com/Defensive-Networks/ARTEX_IOC_FEED) | 攻击基础设施 IOC 聚合（CrowdStrike Falcon Intelligence + Shodan 机采、人工合并的 12 列 CSV；运营者基础设施类按 `blacklist` 挂、暴露的控制台行挂 `offensive-ai-agent` 并打 `exposed-instance` 标签；IP 恶意/可疑、域名、网址、文件哈希四类键面；CC BY-NC 4.0，要求署名「Defensive Networks ARTEX IOC Feed」；非商用——保护自家系统不算商用） | |
 | threatdefence | [ThreatDefence agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections) | 攻击型 AI 智能体 IOC 行——一份 CSV 同带 IP(282 个 v4 单地址 + 1 个 v6)、域名、网址、文件哈希四面;攻击者基础设施收为 `offensive-ai-agent`(哈希行 `malware`),合法第三方共享服务端点排除并计数,/24 段跳过(一台主机一个观测);聚合器登记,MIT,不要求署名 | |
-| certsi_hashes | [SI-CERT](https://www.cert.si/misp/sha256/list.txt) | 斯洛文尼亚国家 CERT(SI-CERT)的 MISP 滚动导出——恶意软件样本哈希（一行一个 sha256，无表头 / 时间戳 / 类别列；只有哈希行、没有 IP 行；每行即一条指控 → malicious；许可原文未取得——所有者裁定直接加，待书面确认） | |
+| certsi_hashes | [SI-CERT](https://www.cert.si/misp/sha256/list.txt) | 斯洛文尼亚国家 CERT(SI-CERT)的 MISP 滚动导出——恶意软件样本哈希（一行一个 sha256，无表头 / 时间戳 / 类别列；只有哈希行、没有 IP 行；每行即一条指控 → malicious；许可原文未取得——所有者裁定直接加，不发邮件不下线(#1457 ③),无在途确认,值仅作状态标记） | |
 | malwarebazaar | [abuse.ch MalwareBazaar](https://bazaar.abuse.ch/) | 恶意软件样本哈希——abuse.ch MalwareBazaar recent 导出（48h 滚动窗；每行 sha256/md5/sha1，家族 → malware_name，收首见时间；只有哈希行、没有 IP 行；表头住在 `#` 注释行里，按显式列名解析；非商用免费 + fair use 限额，商用可能要向 Spamhaus 付费——无 CC0；与 ThreatFox/URLhaus 共用 abuse.ch Auth-Key） | 🔑 |
 
 ### 地理与 ASN

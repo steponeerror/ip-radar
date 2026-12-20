@@ -92,7 +92,11 @@ def _fmt_v6(a: int, plen: int) -> str:
 
 class SapicsUserCountrySource(Source):
     name = "sapics_user_country"
-    # #1622 数据许可声明(README 逐子库声明 PDDL,原句「free use without attribution」(模块头注))
+    # #1622 数据许可声明;#1651 复核原文(2026-12-21,核对人 = #1651 实现者):
+    # 上游 README user-country 行逐字 "[PDDL](https://opendatacommons.org/
+    # licenses/pddl/1-0/)"(逐子库声明);repo 根无 LICENSE 文件(当天核对),
+    # 接的是 user-country 子库的 PDDL 条款;2026-12-18 模块头注原句
+    # "free use without attribution" 口径一致。
     data_license = "PDDL-1.0"
     attribution = {"name": "sapics/ip-location-db", "url": "https://github.com/sapics/ip-location-db"}
     category = "geo_asn"

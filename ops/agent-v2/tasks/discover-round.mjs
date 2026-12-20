@@ -48,15 +48,17 @@ import { runStage, modelIO } from "../../pipeline-core/pipeline/steps.mjs"; // �
 import * as gates from "../../pipeline-core/pipeline/gates.mjs"; // 零复制:门评估+工件(gates.json)
 import { readBreakerKnobs } from "../../pipeline-core/tools/breaker.mjs"; // 零复制(写侧经宿主适配器,见 tools/discovery-tools.mjs)
 import { preModelCall, postModelCall, stepBoundary } from "./budget-guard.mjs"; // T2 执法面(文案/界值零漂移;token/cost 之和在本文件 roundUsage 逐字段展开)
-import { ensureRoundHost, roundDupRegistries } from "../tools/discovery-tools.mjs"; // 轮级发现宿主(工具面+熔断写侧随迁)
+import { ensureRoundHost, roundDupRegistries, executeDiscoveryTool } from "../tools/discovery-tools.mjs"; // 轮级发现宿主(工具面+熔断写侧随迁);#1632 评审 P1-1:探活直调核(测试同源)
+import { breakerFileOf } from "../../pipeline-core/pipeline/discovery-host.mjs"; // #1632:breaker 文件名单源(与宿主写侧同件)
 import { enqueueStageIssueExit } from "../tools/enqueue-issues.mjs"; // ENQUEUE 出口=清单件+自动开票(#958 起入队即开,OPS_DISCOVER_AUTO_ISSUE="0" 回清单件+点头;判据分类 v1 classifyEnqueue 单源)
 import { benchScan } from "../bench/scan.mjs"; // bench SCAN 变体(票 #318:候选宇宙=仅 NEEDS 面;real 面走 runStage 旧步不受影响)
 import { writeRoundReport } from "../../pipeline-core/pipeline/round-report.mjs"; // #403:轮报告件单源(v2 零复制 import v1;bench 轮照写=沙箱 opsRoot 天然隔离)
 import { writeTerminalRoundState, writeOwnedRoundState, writeAbortRoundState } from "./round-state.mjs"; // #408:CLOSE 终态回写 state.json 镜像(与报告件同接线点);#415:失败/中止出口同写(属主校验/中止不掷错包装在内)
 import { classifyModelError } from "./model-errors.mjs"; // #777:模型失败面限流分类(账户级 429 直落终态不重试;分类判定单源在彼)
-import { recordShortlistGate } from "./gate-fail-ledger.mjs"; // #1135:SHORTLIST 门评估同族累计记账+升级开票(每轮一行含 pass/other;旁路 fail-soft)
+import { recordShortlistGate, recordSearchUnavailable } from "./gate-fail-ledger.mjs"; // #1135:SHORTLIST 门评估同族累计记账+升级开票(每轮一行含 pass/other;旁路 fail-soft);#1632:NO-SEARCH 轮家族记账
+import { searchSkipVerdict, classifySearchHealth, SEARCH_PROBE_QUERY } from "./search-admission.mjs"; // #1632:搜索全败短路面(判定真源=breaker block 加速路径 + 本轮探活相位结果;三态分类供 CLOSE/回放面)
 import { shortlistBenchPromptPath } from "../discover-round-defs.mjs"; // bench SHORTLIST 基准提示词路径(票 #319;#1346 同源迁 defs,顺带断开 run-discover↔tasks 声明面环)
-import { ARTIFACTS as A, DISCOVER_CANDIDATES_GATE_FAILED_JSON, DISCOVER_CANDIDATES_GATE_FAILED_MD } from "../../pipeline-core/artifacts.mjs"; // #1309:门败候选清单件名单源(d2 读面沿工件名表 A 面,同 enqueue-issues 判例)
+import { ARTIFACTS as A, DISCOVER_CANDIDATES_GATE_FAILED_JSON, DISCOVER_CANDIDATES_GATE_FAILED_MD, DISCOVER_SEARCH_HEALTH } from "../../pipeline-core/artifacts.mjs"; // #1309:门败候选清单件名单源(d2 读面沿工件名表 A 面,同 enqueue-issues 判例);#1632:搜索健康标记件名
 import { logPhaseEnter, logPhaseDone } from "../../pipeline-core/pipeline/phase-log.mjs"; // #1346:相位进/出一行人话(stderr 专线)
 import { readJsonLenient, writeJsonAtomic } from "../../pipeline-core/artifact-write.mjs"; // #1341:宽容读+原子写单源(坏 JSON 打一行 stderr 再回 null;轮工件 tmp+fsync+rename)
 
@@ -393,6 +395,58 @@ async function shortlistPhase(task, runtime, context) {
   }
 
   const def = defOf("SHORTLIST");
+  // #1632 搜索全败短路(步前;先于提交腿,零模型调用零花费)——评审 P1-1 修后两路判定:
+  // ①breaker web_search block = 上一轮全败在案的加速路径,直接 skip;②verdict=probe(冷却到点,
+  // 发现轮每日一跑必然走到这)不盲放——先做一次零模型调用的确定性探活(宿主 web_search 固定
+  // 查询;探活名额授予/结果回写全在宿主守卫链内 breaker.verdict/record),
+  // classifySearchHealth= all_failed → 照样 skip。两路合计票面验收「全败轮不产生 shortlist
+  // 模型调用」在每日节拍与 6h 内补跑下都成立。skip 时轮标记 search_unavailable(d2-search-health
+  // .json + d2-shortlist 降级空清单 + 账本 NO-SEARCH 族行),门旁路(RETRO skip_retro 同款)
+  // 按 degraded 前进到 MEASURE;探活有成/allow(闭路)= 放行自愈。读败按闭路放行(证据坏=
+  // 无证据,不因状态件损坏停摆发现轮);探活调用本身抛错=同无证据,放行(宁少算,会话内
+  // 宿主守卫链仍是行为真源)。
+  const sv = searchSkipVerdict({ breakerFile: breakerFileOf(ctx), knobs: ctx.breakerKnobs ?? null, stderr: (m) => dwerr(m) });
+  let skipReason = null; // 非空=短路;来源面见 d2-search-health.json source 键
+  let probeSc = null; // 本轮探活结构化结果(仅 probe 路径;skip 工件 health 分类消费)
+  if (sv.skip) {
+    skipReason = `search_unavailable:web_search breaker ${sv.breaker.state}(consec=${sv.breaker.consec},last_code=${sv.breaker.last_code ?? "?"})——跨轮搜索全败在案,跳过 SHORTLIST 模型调用(#1632)`;
+  } else if (sv.action === "probe") {
+    // 确定性探活:宿主守卫链内走 breaker verdict(grantProbe 落盘探活名额)+record(结果回写;
+    // 计数码失败=重开,后续会话内调用照旧被 channel_open 挡)。探活消耗 web_search 每轮帽 1 格
+    // (OPS_DISCOVER_WEB_SEARCH_PER_ROUND 缺省 6,余量足);call_id 前缀=宿主 content 前缀同律。
+    const probeConvId = runtime.conversationId;
+    try {
+      const host = ensureRoundHost(ctx, probeConvId); // 相位级宿主与提交腿同实例(roundHosts 缓存同键)
+      const r = await executeDiscoveryTool(host, "web_search", `search-probe-${input.roundId}`, { query: SEARCH_PROBE_QUERY });
+      probeSc = r?.structuredContent ?? null;
+    } catch (e) {
+      dwerr(`${DP} 搜索探活调用败(不炸轮,按无证据放行,会话内守卫链仍拦):${e?.message ?? e}\n`);
+    }
+    const probeHealth = classifySearchHealth(probeSc ? [probeSc] : []); // 探活抛错=零执行 no_calls,无证据不跳
+    if (probeHealth.state === "all_failed")
+      skipReason = `search_unavailable:本轮探活 web_search 全败(code=${probeSc?.code ?? "?"})——本轮搜索相位结果全败在案,跳过 SHORTLIST 模型调用(#1632)`;
+  }
+  if (skipReason) {
+    logPhaseEnter({ prefix: DP, name: def.name, dir: ctx.dir, write: dwerr }); // 进/出行契约保持(恰一行进入+恰一行退出)
+    const reason = skipReason;
+    writeJsonAtomic(path.join(ctx.dir, DISCOVER_SEARCH_HEALTH), {
+      round_id: input.roundId, state: "all_failed",
+      source: sv.skip ? "breaker" : "round_probe", breaker: sv.skip ? sv.breaker : null, // block=跨轮证据;probe 路=本轮探活相位证据
+      skipped_model_call: true, reason,
+      search_health: sv.skip ? classifySearchHealth([]) : classifySearchHealth(probeSc ? [probeSc] : []), // block 路=零执行 no_calls(证据在跨轮 breaker,不冒充本轮读数);probe 路=探活真读数
+    });
+    // d2 降级空清单 = shortlistConsume 解析降级同形(round_id/candidates/degraded;零候选合法面,
+    // 下游 MEASURE/ENQUEUE/CLOSE 与日报 discoverConversion 读同一形状,不另立第二套零候选面)
+    writeJsonAtomic(path.join(ctx.dir, A.DISCOVER_SHORTLIST), { round_id: input.roundId, candidates: [], degraded: reason });
+    gates.appendGateBypass(ctx.dir, input.roundId, def, reason); // 门旁路留痕(gates.json records 照记,pass=true 旁路面)
+    try { recordSearchUnavailable(ctx); }
+    catch (e) { ctx.log?.(`gate-fail-ledger:NO-SEARCH 记账写败(不炸轮,宁少算):${e.message}`); } // 双保险(函数内已 fail-soft;同措辞防签名漂移)
+    ctx.log?.(`[search-admission] ${reason}`);
+    logPhaseDone({ prefix: DP, name: def.name, dir: ctx.dir, outcome: { status: "degraded", reason }, write: dwerr }); // 退出行(degraded 人话面,scriptPhase rec.degraded 同款)
+    const stage = { name: def.name, status: "degraded", attempts: 1, dur_ms: 0, usage: null, reason }; // usage=null=零模型花费(脚本步同律)
+    const checkpoint = { ...cur, phase: isBench(input) ? "close" : "measure", attempt: 1, stages: [...cur.stages, stage], modelCalls: cur.modelCalls, usage: cur.usage };
+    return advance(runtime, context, checkpoint, {}, ctx);
+  }
   // #1370:重试重入(attempt≥2)改打「重试 k」一行,「开始」只打一次;失败的那次 attempt
   // 由 shortlistSubmit 的重发点留行——修前重试重入又打一次「开始」,失败的 attempt 零行
   if ((cur.attempt ?? 1) > 1) dwerr(`${DP} SHORTLIST 重试 ${cur.attempt}\n`);

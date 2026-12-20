@@ -7,6 +7,7 @@ A 家族(download/harvest/normalize),各自覆写自家基类,底座不含取数
 import logging
 import time
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import urlparse
@@ -533,6 +534,18 @@ class SourceBase:
 
     # ── shared lifecycle(两家族逐字同款,#248 收编)──
 
+    def member_networks(self) -> Iterator[str]:
+        """依次给出本源这次会入库的成员网段字符串(design-1506 §5.1 路 A,
+        #1670):IP 采样面与重建共用这一份「谁是成员」的事实。缺省空——
+        A 家族(Source/harvest)在 T3(#1671)接线、自写 rebuild 的 13 源
+        在 T4(#1672)逐个抽;本票(#1670, T2)只落行路径与 CSV 行路径
+        (见子类覆写),不切任何调用方,行为零变化。语义契约(review-1708
+        P2-8):产出可含重复(行/CSV 逐行产出,消费方自行去重,与 T3
+        `Source.member_networks()` 的按 acc 键去重不同);原始件缺失时抛
+        OSError(open() 直接抛,而 rebuild 对缺文件返回 0)——T5 采样
+        接线前先知。"""
+        yield from ()
+
     def load(self) -> int:
         """纯 mmap:加载现有 LMDB env(若有),永不重建。读 sidecar。"""
         from ._lmdb import (
@@ -799,6 +812,39 @@ class IpListSource(SourceBase):
 
     # ── Standard lifecycle ──
 
+    def member_networks(self) -> Iterator[str]:
+        """行路径成员网段生成器(#1670, design-1506 §5.2):原 rebuild 读
+        循环逐字抽出(剥注释 → ip_network → 噪声闸),rebuild 消费它再
+        提交。噪声闸记账(gate.flush)挂在生成器 finally——消费方提前
+        止住也不丢排除留痕(证据永不灭失,AGENTS 哲学 1)。行为口径:
+        成功路径(完整耗尽)与旧 rebuild 读循环零变化;失败/提前止住
+        路径比旧代码多一次排除留痕(flush 提前到 finally)。"""
+        import ipaddress as _ipa
+        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
+        try:
+            with open(self._path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    for sep in (";", "#"):
+                        if sep in line:
+                            line = line.split(sep, 1)[0].strip()
+                    if not line:
+                        continue
+                    try:
+                        net = _ipa.ip_network(line, strict=False)
+                    except (ValueError, _ipa.AddressValueError,
+                            _ipa.NetmaskValueError):
+                        continue
+                    # 载入期 infra 噪声排除(数据文件零改写,仅挡投影;issue #183;
+                    # 过滤+记账收共享 #291)
+                    if gate.blocks(net):
+                        continue
+                    yield str(net)
+        finally:
+            gate.flush()
+
     def download(self, token=None) -> None:
         """Fetch the raw list to a scratch path, parse, then install entries.
 
@@ -845,7 +891,6 @@ class IpListSource(SourceBase):
 
     def rebuild(self, progress=None) -> int:
         """重建 LMDB(唯一入口,经 manager 队列调用)。新 epoch + ptr swap。"""
-        import ipaddress as _ipa
         from ._lmdb import commit_dual_family
         if not self._path.exists():
             return 0
@@ -854,38 +899,20 @@ class IpListSource(SourceBase):
         # 读途中被换看不见。读循环之前预取签名经 raw_sig0 传下去。
         raw_sig0 = raw_signature(self._path, self._data_files)
         insert_data = self.get_insert_data()
-        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         records = []
         covered = []
-        with open(self._path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                for sep in (";", "#"):
-                    if sep in line:
-                        line = line.split(sep, 1)[0].strip()
-                if not line:
-                    continue
-                try:
-                    net = _ipa.ip_network(line, strict=False)
-                except (ValueError, _ipa.AddressValueError,
-                        _ipa.NetmaskValueError):
-                    continue
-                # 载入期 infra 噪声排除(数据文件零改写,仅挡投影;issue #183;
-                # 过滤+记账收共享 #291)
-                if gate.blocks(net):
-                    continue
-                # 每条记录独立浅拷贝:共享同一 dict 会让任一记录的 extra
-                # 变更泄漏给同源全部记录(历史动因:build 期写入钩子按记录
-                # 挂 extra 键,该机制 2026-10-07 裁决 #5 删除;拷贝保留为
-                # 防御)。注意是浅拷贝:get_insert_data 覆写方不得返回嵌套
-                # extra 已填充且共享的 dict——浅拷贝只隔离外层 dict,嵌套
-                # extra 仍被共享。
-                records.append((str(net), [dict(insert_data)]))
-                covered.append(str(net))
+        # #1670:读循环收进 member_networks()(design-1506 §5.2),重建与
+        # 采样共用同一份「谁是成员」事实;本方法只剩证据装配与提交。
+        for net_str in self.member_networks():
+            # 每条记录独立浅拷贝:共享同一 dict 会让任一记录的 extra
+            # 变更泄漏给同源全部记录(历史动因:build 期写入钩子按记录
+            # 挂 extra 键,该机制 2026-10-07 裁决 #5 删除;拷贝保留为
+            # 防御)。注意是浅拷贝:get_insert_data 覆写方不得返回嵌套
+            # extra 已填充且共享的 dict——浅拷贝只隔离外层 dict,嵌套
+            # extra 仍被共享。
+            records.append((net_str, [dict(insert_data)]))
+            covered.append(net_str)   # .cov 含重复行 = 原口径,逐字保持
         cov4, cov6 = covered_counts(covered)
-        gate.flush()
         return commit_dual_family(
             self, records, cov4=cov4, cov6=cov6, progress=progress,
             raw_sig0=raw_sig0)   # #684:读前预取签名透传
@@ -909,58 +936,80 @@ class CsvSource(IpListSource):
         """Parse one CSV row → {field: value} dict. Return None to skip."""
         raise NotImplementedError("CsvSource subclasses must implement parse_row()")
 
-    def rebuild(self, progress=None) -> int:
-        """重建 LMDB(唯一入口,经 manager 队列调用)。新 epoch + ptr swap。"""
+    def member_networks(self) -> Iterator[str]:
+        """CSV 行路径成员网段生成器(#1670, design-1506 §5.2):过
+        parse_row、补 /32(原 rebuild 读循环逐字抽出)、过噪声闸。底是
+        _member_rows() 行级流(网段串, 证据 dict)——rebuild 需要证据做
+        全证据去重(field-loss fix #6),采样面(T5)只要网段串;网段串
+        由本方法投影,读循环只存在一份。行为口径同 IpListSource:
+        成功路径零变化,失败/提前止住路径多一次排除留痕(finally flush)。"""
+        from contextlib import closing
+        # closing:外层 member_networks 被 close 时显式关掉内层
+        # _member_rows(),不靠帧释放(review-1708 P2)。
+        with closing(self._member_rows()) as rows:
+            for net_str, _parsed in rows:
+                yield net_str
+
+    def _member_rows(self) -> Iterator[tuple[str, dict]]:
+        """行级成员流:member_networks 的共同底(见上注,#1670)。"""
         import csv as _csv
         import ipaddress as _ipa
+        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
+        try:
+            with open(self._path, "r", encoding="utf-8") as f:
+                for _ in range(self.skip_lines):
+                    next(f, None)
+                reader = _csv.reader(f, delimiter=self.delimiter)
+                for row in reader:
+                    if not row:
+                        continue
+                    parsed = self.parse_row(row)
+                    if parsed is None:
+                        continue
+                    ip_str = parsed.pop("_ip", row[0].strip())
+                    cidr_str = parsed.pop("_cidr", None)
+                    try:
+                        if cidr_str:
+                            net = _ipa.ip_network(cidr_str, strict=False)
+                        elif "/" in ip_str:
+                            net = _ipa.ip_network(ip_str, strict=False)
+                        else:
+                            _ipa.ip_address(ip_str)
+                            net = _ipa.ip_network(
+                                f"{ip_str}/{'128' if ':' in ip_str else '32'}",
+                                strict=False)
+                    except (ValueError, _ipa.AddressValueError,
+                            _ipa.NetmaskValueError):
+                        continue
+                    # 载入期 infra 噪声排除(数据文件零改写,仅挡投影;issue #183;
+                    # 过滤+记账收共享 #291)
+                    if gate.blocks(net):
+                        continue
+                    yield str(net), parsed
+        finally:
+            gate.flush()
+
+    def rebuild(self, progress=None) -> int:
+        """重建 LMDB(唯一入口,经 manager 队列调用)。新 epoch + ptr swap。"""
         from ._lmdb import commit_dual_family
         if not self._path.exists():
             return 0
         # #684:先整读进 acc 再提交(同 IpListSource,读前预取签名)。
         raw_sig0 = raw_signature(self._path, self._data_files)
-        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         # cidr_str -> list[evidence dict], deduped by full-evidence equality
         acc: dict[str, list[dict]] = {}
-        with open(self._path, "r", encoding="utf-8") as f:
-            for _ in range(self.skip_lines):
-                next(f, None)
-            reader = _csv.reader(f, delimiter=self.delimiter)
-            for row in reader:
-                if not row:
-                    continue
-                parsed = self.parse_row(row)
-                if parsed is None:
-                    continue
-                ip_str = parsed.pop("_ip", row[0].strip())
-                cidr_str = parsed.pop("_cidr", None)
-                try:
-                    if cidr_str:
-                        net = _ipa.ip_network(cidr_str, strict=False)
-                    elif "/" in ip_str:
-                        net = _ipa.ip_network(ip_str, strict=False)
-                    else:
-                        _ipa.ip_address(ip_str)
-                        net = _ipa.ip_network(
-                            f"{ip_str}/{'128' if ':' in ip_str else '32'}",
-                            strict=False)
-                except (ValueError, _ipa.AddressValueError,
-                        _ipa.NetmaskValueError):
-                    continue
-                # 载入期 infra 噪声排除(数据文件零改写,仅挡投影;issue #183;
-                # 过滤+记账收共享 #291)
-                if gate.blocks(net):
-                    continue
-                key = str(net)
-                bucket = acc.setdefault(key, [])
-                # Dedup on the FULL evidence (not just 4-tuple): two rows
-                # with same classification/verdict/malware but different
-                # native_categories/confidence/first_seen/comment are distinct
-                # evidence and must both survive (field-loss fix #6).
-                if any(parsed == o for o in bucket):
-                    continue
-                bucket.append(parsed)
+        # #1670:读循环收进 _member_rows()(经 member_networks 同一底,
+        # design-1506 §5.2);本方法只剩全证据去重与提交。
+        for key, parsed in self._member_rows():
+            bucket = acc.setdefault(key, [])
+            # Dedup on the FULL evidence (not just 4-tuple): two rows
+            # with same classification/verdict/malware but different
+            # native_categories/confidence/first_seen/comment are distinct
+            # evidence and must both survive (field-loss fix #6).
+            if any(parsed == o for o in bucket):
+                continue
+            bucket.append(parsed)
         cov4, cov6 = covered_counts(acc)
-        gate.flush()
         # DQ-2:.count 语义 = LMDB 主库键数(rebuild_lmdb commit 时从 env
         # 回写);旧「count=证据数」覆写已删——同 CIDR 多证据并单键,计数
         # 不再随证据数虚增,record_count 恒等于 env 键数。
