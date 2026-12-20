@@ -204,6 +204,14 @@ def item_created(res: dict, fm: dict, *, deliver=None) -> list[dict]:
     try:
         key = "|".join((fm["dedup_key"]["source"], fm["dedup_key"]["probe_class"],
                         fm["dedup_key"]["error_signature"]))
+        # #1606(design-1580 §8 同族风险实测):snoozed 观察期内(wake_at
+        # 未到,_item_of_key 呈现 snoozed)同键事件不推、不建状态行——人
+        # snooze 时 close_ops_state 已删状态行,不拦则即时类首见即推、要裁
+        # 类第二见重发。观察期结束 list_items 惰性唤醒成 active,恢复正常
+        # 口径(与运营轮 ITEMIZE 腿 design §观察期保护同口径)。
+        item = _item_of_key(key)
+        if item is not None and item["status"] == "snoozed":
+            return []
         if res.get("created"):
             outcome = "reopened" if res.get("supersedes") else "created"
         else:
@@ -363,6 +371,21 @@ _DIGEST_ROUND_KINDS = frozenset({"round_ok", "round_failed", "spawn_failed", "ca
 # 按 event 排除——月帽拒跑留痕(budget_refused)、spawn 拒跑占号(spawn_rejected)。
 _DIGEST_NON_RUN_EVENTS = frozenset({"budget_refused", "spawn_rejected"})
 
+# #1605(design-1580 §4.1 变体):摘要键清单每作用域行数上限——宁少算,
+# 不往 Lark 里倒几百行;超出行写「还有 N 个」。
+_DIGEST_KEY_CAP = 10
+
+
+def _digest_scope_label(scope: str) -> str:
+    """#1605:ops_alert_state 的 scope → 摘要分组名(design §4.1 三组)。"""
+    if scope == DETECTOR_SCOPE:
+        return "源探测器"
+    if scope.startswith(ITEMIZE_SCOPE_PREFIX):
+        return f"健康轮条目({scope[len(ITEMIZE_SCOPE_PREFIX):]})"
+    if scope.startswith(ROUND_FAIL_SCOPE_PREFIX):
+        return f"轮次失败({scope.split(':', 1)[1]})"
+    return scope
+
 
 def _render_digest(now: float) -> dict:
     """每日摘要文案(design §1.2:昨日轮次 N 及结果/花费/坏源数/等你裁数)。
@@ -387,12 +410,36 @@ def _render_digest(now: float) -> dict:
                 rounds += 1
     except Exception:
         logger.warning("ops digest 台账读面失败", exc_info=True)
-    bad_sources = _alerts.count_ops_state()
+    # #1605:「异常键 N 个」计数升格成按键清单(design-1580 §4.1 变体)。
+    # 数据 = ops_alert_state 快照(此刻在挂的),每行带挂起时长与推没推过;
+    # 无行 = 无在挂告警(无证据即无话)。
+    from collections import defaultdict
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for row in _alerts.list_ops_state():
+        groups[row["scope"]].append(row)
+    if not groups:
+        alert_line = "无在挂告警"
+    else:
+        lines: list[str] = []
+        for scope, rows_ in sorted(groups.items()):
+            label = _digest_scope_label(scope)
+            for row in rows_[:_DIGEST_KEY_CAP]:
+                hours = max(0, int((now - row["active_since"]) / 3600))
+                dur = "不足 1 小时" if hours == 0 else f"{hours} 小时"
+                notified = "已推送" if row["last_notified"] else "未推送"
+                lines.append(
+                    f"- [{label}] {row['dedup_key']}(挂起 {dur},{notified})")
+            if len(rows_) > _DIGEST_KEY_CAP:
+                lines.append(
+                    f"- [{label}] 还有 {len(rows_) - _DIGEST_KEY_CAP} 个")
+        alert_line = "当前在挂告警:\n" + "\n".join(lines)
     pending = sum(1 for it in _ops_items.list_items() if it["status"] == "active")
     return {
         "title": f"ipradar: 每日摘要 {local_now.strftime('%m-%d')}",
-        "body": (f"昨日轮次 {rounds} 轮,花费 ¥{cost:.4f};"
-                 f"当前异常键 {bad_sources} 个,等你裁 {pending} 条。"),
+        # 评审 review-1607 P3-1:「等你裁 N 条」放在清单前,免得粘在末行
+        # 清单条目后面(每天 Lark 可见)。
+        "body": (f"昨日轮次 {rounds} 轮,花费 ¥{cost:.4f};等你裁 {pending} 条;"
+                 f"{alert_line}。"),
     }
 
 

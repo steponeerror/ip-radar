@@ -19,7 +19,7 @@ import { runSameStartExits, parseAuditStdout } from "./same-start-exit.mjs"; // 
 import * as budget from "./budget.mjs"; // #199 A5:09-budget.json 读数面(零环:budget 只依赖 node 内置)
 import { readJsonl as jsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonl 拷贝收一份,行为逐字节一致)
 import { mkBreaker, readBreakerKnobs } from "../tools/breaker.mjs"; // #199 B:breaker 观察快照(只读零写;零环:breaker 只依赖 node 内置+lib.sh)
-import { itemSignature, fullDedupKey, createOpsItem, parseItemsTree, CAUSE_GROUP_BY_BUCKET } from "./ops-items.mjs"; // 条目库桥(P4 #166:接 _ops_items 同空间)
+import { itemSignature, fullDedupKey, createOpsItem, parseItemsTree, CAUSE_GROUP_BY_BUCKET, syncAnchorConflictItems } from "./ops-items.mjs"; // 条目库桥(P4 #166:接 _ops_items 同空间;#1593 锚冲突待办同步)
 import { ARTIFACTS as A, SYNTH_TRIM, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
 import { appendQueueRowLocked } from "../tools/queue-lock.mjs"; // #139 flock 互锁队列写口(#207 T1 ENQUEUE 消费;与 python 侧 append_queue 同构互锁)
 import { writeJsonAtomic, writeFileAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源(tmp+fsync+rename;坏件不静默)
@@ -590,6 +590,17 @@ async function ANCHOR_SWEEP(def, ctx) {
     r.ok ? `${JSON.stringify(r.d, null, 1)}\n` : `${JSON.stringify(r.env, null, 1)}\n`);
   ctx.state.finding_exits = await runFindingExits({ roundId: ctx.roundId, sweepD: r.ok ? r.d : null, dir: ctx.dir,
     env: ctx.env, replayOf: ctx.state?.replay_of ?? null }); // #184:信封 pipeline.finding_exits 留痕(skip/failed 同合法态)
+  // 锚冲突待办同步(#1593):conflict=true 逐 IP 产待人裁条目/恢复标 done;
+  // 写面失败不炸轮(降级留痕,08 工件里冲突证据不灭失)
+  if (r.ok && Array.isArray(r.d?.results)) {
+    try {
+      ctx.state.anchor_conflict_items = syncAnchorConflictItems(
+        ctx.itemsDir, r.d.results, ctx.roundId, { replayOf: ctx.state?.replay_of ?? null,
+          dayIso: ctx.roundId.slice(0, 10) }); // 条目日期跟轮日(评审 P3-1:回放/补跑不落墙钟文件名;ITEMIZE/RETRO 先例)
+    } catch (e) {
+      ctx.state.anchor_conflict_items = { degraded: `anchor_conflict_item_failed:${e.message}` };
+    }
+  }
   if (r.ok) return undefined; // finding 在场=读数面照常评门(不持门=门验形状不验 finding 数)
   return { degraded: `anchor_sweep_degraded:${r.env.code}(巡检面死,失败信封落件;出口三件套零触发)`, skipGate: true };
 }
