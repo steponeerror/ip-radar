@@ -35,7 +35,9 @@ function mkRound(opsRoot, roundId, { quote, face = MARKDOWN_FACE, name = "terrar
   fs.writeFileSync(path.join(dir, "d2-shortlist-transcript.jsonl"), ""); // needs 渠道不走转录面(恒读,缺席=[])
   return GATES.G_SHORTLIST({ dir, roundId });
 }
-const mkFailRound = (opsRoot, roundId, opt = {}) => mkRound(opsRoot, roundId, { quote: "Terrarium is a daily-updated feed", ...opt });
+// #1129 起门带剥记号面层:原「剥了粗体星号」quote 会被救回(门过),记账夹具改用真改写
+// (语序改写,raw/剥记号面都不中)——记账回路考的是门败行,不是剥记号层。
+const mkFailRound = (opsRoot, roundId, opt = {}) => mkRound(opsRoot, roundId, { quote: "Terrarium is a daily feed about abusive hosts", ...opt });
 
 const mkCtx = (opsRoot, roundId, over = {}) => ({
   dir: path.join(opsRoot, "rounds", roundId), roundId, opsRoot,
@@ -47,7 +49,7 @@ const captureExec = (calls) => async (cmd, argv) => { // #184 ghIssueCreate exec
 };
 
 test("#1135 失败族归类:改写(markdown 剥离)/幽灵 URL/半真 URL 三族闭集", () => {
-  assert.equal(classifyQuoteFail("Terrarium is a daily-updated feed", MARKDOWN_FACE), "rewrite");
+  assert.equal(classifyQuoteFail("Terrarium is a daily feed about abusive hosts", MARKDOWN_FACE), "rewrite"); // 真改写(语序换;剥记号救不了的形态)
   assert.equal(classifyQuoteFail("连接复用 snippet 与正文", "face without that span"), "rewrite"); // 无 URL 的整段不等=改写(拼接落此族)
   assert.equal(classifyQuoteFail(`引了面外的 https://ghost.example.org/x`, `面内真链 ${FACE_URL}`), "ghost-url");
   assert.equal(classifyQuoteFail(`${FACE_URL}?utm=1`, `见 ${FACE_URL}`), "partial-url"); // token 不在面,但面内 URL 是它的前缀(quote 拼长了真链)=半真
@@ -60,7 +62,7 @@ test("#1135 记账回路:每轮一行含 pass/other(P1-1);三轮同族开票;同
   const calls = [];
   const rec = (roundId, gate, over = {}) => recordShortlistGate(mkCtx(tmp, roundId, over), gate, { exec: captureExec(calls) });
   try {
-    const bad = { quote: "Terrarium is a daily-updated feed" }; // 剥了粗体星号=改写族(#1129 12-06 同款)
+    const bad = { quote: "Terrarium is a daily feed about abusive hosts" }; // 真改写族(#1129 起「剥粗体星号」形态已被门救回,不能当门败夹具)
     const out1 = await rec("2026-12-20-0500-discover", mkFailRound(tmp, "2026-12-20-0500-discover", bad));
     assert.deepEqual({ recorded: out1.recorded, family: out1.family, streak: out1.streak, issued: out1.issued },
       { recorded: true, family: "rewrite", streak: 1, issued: false });
