@@ -198,7 +198,7 @@ def audit_one(name: str, scratch: Path) -> dict:
         return {"source": name, "status": "not-registered"}
     data_files = [p for p in src._data_files()
                   if not any(x in str(p) for x in (".lmdb",))]
-    if not any(p.exists() for p in data_files):
+    if data_files and not any(p.exists() for p in data_files):
         return {"source": name, "status": "mirror-missing",
                 "reason": f"镜像缺原始件 {data_files[0].name}"}
     rebuild_mod = type(src).rebuild.__module__
