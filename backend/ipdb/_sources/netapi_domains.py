@@ -57,7 +57,10 @@ NETAPI_DOMAINS_TYPE_MAP = {
 
 class NetapiDomainsSource(Source):
     name = "netapi_domains"
-    # #1622 数据许可声明(模块头注「Data license CC BY 4.0」+ 逐字署名串)
+    # #1622 数据许可声明;#1651 复核原文(2026-12-21,核对人 = #1651 实现者):
+    # https://netapi.com/compromised-urls/ 页面 meta description 逐字
+    # "...Download the list directly or via the API. Free under CC BY 4.0."
+    # + link rel="license" 指 creativecommons.org/licenses/by/4.0/。
     data_license = "CC-BY-4.0"
     attribution = {"name": "NetAPI", "url": "https://netapi.com/compromised-urls/",
                       "text": "NetAPI (https://netapi.com/)"}

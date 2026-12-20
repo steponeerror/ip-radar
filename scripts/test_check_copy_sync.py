@@ -288,7 +288,9 @@ def _minimal_repo(tmp_path: Path) -> Path:
         '#1456 评审 P2-5:URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上。\n'
         '#1576 评审 P2-1:十九个带证据索引的源一起建键库。\n'
         '#1578 cron 轮失败告警:轮包装层 ' + ccs.ZH_CRON_FAIL_ALERT + '(正文带退出码与日志尾行)。\n'
-        '#1626 容器日志:每行日志带应用级 UTC 时间戳（行内 asctime，对时以它为准）;compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）。\n'
+        '#1651 加源流程: ' + ccs.ZH_LICENSE_GATE + '(同 en 条一起改)。\n'
+        '#1651 r2 sgitf 口径: ' + ccs.ZH_SGITF_ATTR + '\n'
+        '| sgitf_ai_agents | SGITF | …' + ccs.ZH_SGITF_ROW + '；只有域名行） |\n'        '#1626 容器日志:每行日志带应用级 UTC 时间戳（行内 asctime，对时以它为准）;compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）。\n'
         + ccs.ZH_REDLINE + '\n'
         + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
     (root / "doc/MANUAL.md").write_text(
@@ -306,7 +308,9 @@ def _minimal_repo(tmp_path: Path) -> Path:
         '#1456 review P2-5: Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host\'s domain.\n'
         '#1576 review P2-1: The nineteen sources with an evidence index also build key stores.\n'
         '#1578 cron-lane failure alert: the round wrapper ' + ccs.EN_CRON_FAIL_ALERT + ' (body carries the exit code and the log tail).\n'
-        '#1626 container logs: every log line carries an application-level UTC timestamp (in-line asctime; trust it for clock correlation); the compose healthcheck hits GET /api/db-status from inside the container every 30 seconds — those hits do not produce access-log lines (4xx/5xx are still kept).\n'
+        '#1651 add-source flow: ' + ccs.EN_LICENSE_GATE + ' (#1651; change together with the zh entry).\n'
+        '#1651 r2 sgitf ruling: ' + ccs.EN_SGITF_ATTR + '\n'
+        '| sgitf_ai_agents | SGITF | …' + ccs.EN_SGITF_ROW + '\n'        '#1626 container logs: every log line carries an application-level UTC timestamp (in-line asctime; trust it for clock correlation); the compose healthcheck hits GET /api/db-status from inside the container every 30 seconds — those hits do not produce access-log lines (4xx/5xx are still kept).\n'
         + ccs.EN_REDLINE + '\n'
         + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
     # #1007 红线组的夹具(规范侧 doc/CONTEXT.md / README.md + zh 镜像
@@ -563,6 +567,19 @@ def test_cron_fail_alert_manual_drift_red(tmp_path):
     joined = "\n".join(failures)
     assert "cron-fail-alert-runbook-zh" in joined, joined
     assert "cron-fail-alert-runbook-en" in joined, joined
+
+
+def test_license_gate_manual_drift_red(tmp_path):
+    """#1651:加源流程 data_license 核对步手册句改写而名单条没跟 → 两条各自红(变异证红钉,#1578 同型)。"""
+    root = _minimal_repo(tmp_path)
+    for fname, const, entry in (("doc/MANUAL.zh-CN.md", ccs.ZH_LICENSE_GATE, "license-gate-manual-zh"),
+                                ("doc/MANUAL.md", ccs.EN_LICENSE_GATE, "license-gate-manual-en")):
+        t = (root / fname).read_text(encoding="utf-8").replace(const, "drifted copy")
+        (root / fname).write_text(t, encoding="utf-8")
+    failures = ccs.check(root)
+    joined = "\n".join(failures)
+    assert "license-gate-manual-zh" in joined, joined
+    assert "license-gate-manual-en" in joined, joined
 
 
 if __name__ == "__main__":
