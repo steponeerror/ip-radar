@@ -75,6 +75,10 @@ ZH_REDLINE = ("IP Radar 不向任何线上服务要情报,也不把你要查的�
 ZH_CRON_FAIL_ALERT = ("按轮号去重——补一行 `round_failed` 台账并经 apprise 外发一次告警")
 EN_CRON_FAIL_ALERT = ("deduplicates by round id — appends one `round_failed` ledger row and sends a")
 
+# #1626 容器日志读法的手册句(中英各一;ROSTER 两条与 #1578 cron-fail 同型)。
+ZH_LOG_HEALTH = ("compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）")
+EN_LOG_HEALTH = ("those hits do not produce access-log lines (4xx/5xx are still kept)")
+
 EN_REDLINE = ("IP Radar never fetches intelligence from online services and "
               "never hands your queries to a third party. The only outbound "
               "traffic is DNS: the recursive resolver bundled with this "
@@ -104,6 +108,21 @@ ROSTER: list[dict[str, Any]] = [
         "why": "#1590:cron 车道轮失败告警的手册句(en 落点;与 zh 条一起改)",
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": EN_CRON_FAIL_ALERT, "text": EN_CRON_FAIL_ALERT},
+        "mirrors": [],
+    },
+    # #1626 容器日志加时间戳 + 健康轮降噪的手册句(中英各一,同 #1578 双人组)。
+    {
+        "id": "log-health-noise-runbook-zh",
+        "why": "#1626:容器日志读法手册句(zh 落点;与 en 条一起改)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_LOG_HEALTH, "text": ZH_LOG_HEALTH},
+        "mirrors": [],
+    },
+    {
+        "id": "log-health-noise-runbook-en",
+        "why": "#1626:容器日志读法手册句(en 落点;与 zh 条一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_LOG_HEALTH, "text": EN_LOG_HEALTH},
         "mirrors": [],
     },
     # 关系段空态句:#1246(5ec1ad137)把 0 结果空态统一为「未查询到关联数据」,
