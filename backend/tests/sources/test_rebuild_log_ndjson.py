@@ -327,7 +327,9 @@ def test_download_failed_append_blowup_does_not_break_task(
         mgr = _run_one_download_failure(
             tmp_path, monkeypatch, _FailSource(ConnectionError("refused")))
     # #1592:等记录面(见 _wait_log_record),不拿终态当落日志信号。
-    assert _wait_log_record(caplog, "rebuild-log append failed")
+    assert _wait_log_record(caplog, "rebuild-log append failed"), [
+        r.getMessage() for r in caplog.records
+    ]  # review-1595 P2:红时带现值,分清「没发」还是「没走到」
     # 修批 S-3:任务终态与失败分类正确(落卷炸了不改变任务面口径)。
     (tk,) = mgr.snapshot()["tasks"]
     assert mgr.task_state(tk["id"]) == "failed"
