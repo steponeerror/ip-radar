@@ -121,6 +121,9 @@ def _count_ipv4_rows(text: str) -> int:
 
 class RirDelegatedSource(Source):
     name = "rir_delegated"
+    # #1622 数据许可声明(注册局 delegated-extended 使用姿态见 docs/adr/0026;各 RIR 条款不一故用 LicenseRef)
+    data_license = "LicenseRef-RIR-Whois-Terms"
+    attribution = {"name": "Regional Internet Registries (NRO)", "url": "https://www.nro.net"}
     category = "geo_asn"          # 路由与分配族(展示聚合);零投票字段
     fields = ()                   # 不投任何合并字段的票(回声禁令)
     filename = "rir_delegated"    # 目录名;P1 热修:基类靠 filename 推 _lmdb_base,缺声明则共享裸 `.lmdb`(2026-10-10 生产事故,peeringdb 同病)

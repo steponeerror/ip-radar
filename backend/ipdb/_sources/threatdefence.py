@@ -144,6 +144,9 @@ _COLUMNS = ("type", "value", "confidence", "context", "actor", "source",
 
 class ThreatdefenceSource(Source):
     name = "threatdefence"
+    # #1622 数据许可声明(GitHub license API spdx_id: MIT + README verbatim(模块头注,2026-12 核))
+    data_license = "MIT"
+    attribution = {"name": "ThreatDefence", "url": "https://github.com/ThreatDefence"}
     category = "threat"
     url = ("https://raw.githubusercontent.com/ThreatDefence/"
            "agentic-attack-detections/main/iocs/indicators.csv")

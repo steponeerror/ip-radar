@@ -11,6 +11,9 @@ from ._base import IpListSource
 
 class HookzofSource(IpListSource):
     name = "hookzof"
+    # #1622 数据许可声明(上游仓无数据许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "hookzof/socks5_list", "url": "https://github.com/hookzof/socks5_list"}
     category = "asset"
     url = "https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt"
     filename = "hookzof.txt"

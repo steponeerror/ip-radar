@@ -86,6 +86,9 @@ MIN_DATA_ROWS = 5
 
 class CodelakeSource(Source):
     name = "codelake"
+    # #1622 数据许可声明(feeds 页逐字(2026-12-19):「Free to use … commercial and non-commercial alike. Attribution … appreciated but not required」;非标准条款故用 LicenseRef)
+    data_license = "LicenseRef-Codelake-FreeUse"
+    attribution = {"name": "codelake Research", "url": "https://feeds.codelake.dev"}
     category = "threat"
     url = "https://feeds.codelake.dev/malicious-domains.txt"
     filename = "codelake.txt"

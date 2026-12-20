@@ -30,6 +30,9 @@ _URL = "https://manycast.net/api/v1/export/IPv4-latest.csv.gz"
 
 class AnycastCensusSource(Source):
     name = "anycast_census"
+    # #1622 数据许可声明(模块头注「License MPL-2.0」(manycast.net))
+    data_license = "MPL-2.0"
+    attribution = {"name": "UT-Dallas LACeS Anycast Census (manycast.net)", "url": "https://manycast.net"}
     category = "asset"             # 基础设施角色(类4 anycast)
     filename = "anycast_census.csv"
     url = _URL

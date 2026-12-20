@@ -1287,3 +1287,24 @@ describe("视觉门 D-16:页头类型开关新控件 ≥28px(#1372)", () => {
     expect(sw).toHaveClass("w-12");
   });
 });
+
+// #1622:数据许可行读 /api/sources 透出的 data_license 字段(此前是
+// _sources 死元数据);unknown ≠ 清白 → 出「待核对」文案,不出原始值。
+describe("SourcesPage detail layer data-license row (#1622)", () => {
+  it("renders declared license value; unknown renders pending-verification copy", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("feodo", { data_license: "CC-BY-4.0" }),
+      src("ciarm", { data_license: "unknown" }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("feodo");
+    openDetail("ciarm");
+    const cells = Array.from(container.querySelectorAll('[data-detail="data-license"]'));
+    // 详情面板按组序渲染,不按 openDetail 调用序 → 按集合断言
+    expect(cells.map((c) => c.textContent).sort()).toEqual([
+      "CC-BY-4.0",
+      "not stated (pending verification)",
+    ]);
+  });
+});

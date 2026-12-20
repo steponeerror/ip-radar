@@ -48,6 +48,9 @@ _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 class CertsiHashesSource(Source):
     name = "certsi_hashes"
+    # #1622 数据许可声明(手册源表:许可原文未取得,待书面确认(2026-12-18 所有者裁直接加))
+    data_license = "unknown"
+    attribution = {"name": "SI-CERT", "url": "https://www.cert.si"}
     category = "threat"
     fields = ("is_malicious",)
     classification_type = "malware"     # 每行 = 恶意软件样本指控(#1498 决定)

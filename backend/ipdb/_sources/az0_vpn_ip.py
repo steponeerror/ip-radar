@@ -19,6 +19,9 @@ from ._base import IpListSource
 
 class Az0VpnIpSource(IpListSource):
     name = "az0_vpn_ip"
+    # #1622 数据许可声明(doc/NEEDS.md 档案行(GPL-3.0;本地消费,禁对外再分发衍生))
+    data_license = "GPL-3.0"
+    attribution = {"name": "az0/vpn_ip", "url": "https://github.com/az0/vpn_ip"}
     category = "asset"
     url = "http://az0-vpnip-public.oooninja.com/ip.txt"
     filename = "az0_vpn_ip.txt"

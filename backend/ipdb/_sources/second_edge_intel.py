@@ -96,6 +96,10 @@ def _iso_from_epoch(raw: str) -> str | None:
 
 class SecondEdgeIntelSource(Source):
     name = "second_edge_intel"
+    # #1622 数据许可声明(页面 + /data/LICENSE.txt 实抓 CC BY 4.0(模块头注);署名串逐字)
+    data_license = "CC-BY-4.0"
+    attribution = {"name": "Second Edge", "url": "https://www.second-edge.com/intel.html",
+                      "text": "Threat data from Second Edge (https://www.second-edge.com/intel.html), licensed under CC BY 4.0"}
     category = "threat"
     url = ""  # unused — custom download() handles three gzip CSV endpoints
     url_exempt = True   # #253:url 有意空串(多文件端点走 _DATA_BASE),护栏豁免

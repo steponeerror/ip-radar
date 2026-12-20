@@ -53,6 +53,9 @@ logger = logging.getLogger(__name__)
 
 class PhishdestroySource(Source):
     name = "phishdestroy"
+    # #1622 数据许可声明(dataset 页逐字:「Released under CC0 1.0 Universal」(模块头注,2026-12-18))
+    data_license = "CC0-1.0"
+    attribution = {"name": "PhishDestroy", "url": "https://github.com/phishdestroy/destroylist"}
     category = "threat"
     # raw.githubusercontent.com 直连在开发机间歇 reset(2026-12-19 实测
     # rc=35 连发;全档当日经演示站中转取得);基类重试循环天然覆盖瞬时

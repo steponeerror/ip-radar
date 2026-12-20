@@ -33,6 +33,9 @@ MIN_UNION_KEYS = 500_000
 
 class MaliciousIPSource(Source):
     name = "malicious_ip"
+    # #1622 数据许可声明(romainmarcoux/malicious-ip 无数据许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "romainmarcoux/malicious-ip", "url": "https://github.com/romainmarcoux/malicious-ip"}
     category = "threat"
     url = ""  # unused — download() fetches _SHARDS from _BASE_URL (firehol 同款)
     filename = "malicious_ip.txt"
