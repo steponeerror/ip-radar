@@ -1026,6 +1026,7 @@ def test_spawn_cancelled_token_terminates_child(rounds, ops_env, fake_agent):
     _fake_agent_set(fake_agent[0], "sleep", pid_out=str(pid_out))
     token = CancelToken()
     token.cancel()
+    t0 = time.monotonic()
     result = rounds.spawn_round("health", "输入", cancel_token=token)
     assert result.get("cancelled") is True
     # #1705:「真被终止」改事件驱动验证(原则同 #1680 对 rebuild-log 钉测的
@@ -1037,6 +1038,10 @@ def test_spawn_cancelled_token_terminates_child(rounds, ops_env, fake_agent):
         child_pid = int(pid_out.read_text(encoding="utf-8").strip())
         assert not _pid_alive(child_pid), \
             f"子进程 {child_pid} 未被取消终止"
+    else:
+        # pid 文件没出现分不清「起跑慢」还是「写 pid 前就被终止」——退回原来的
+        # wall-clock 兜底:没被终止的子进程会陪跑满 30s sleep,这里必红。
+        assert time.monotonic() - t0 < 20, "子进程陪跑满 30s sleep = 没被取消终止"
     led = _ledger_text(ops_env)
     assert "取消" in led
     # S3(#558 第二轮):起跑前取消=轮尚未落库 → abort 步 rc 17=良性「无可中止
