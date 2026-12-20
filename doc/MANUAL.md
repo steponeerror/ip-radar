@@ -555,6 +555,8 @@ The scheduler tracks every source's liveness but says nothing unless you wire a 
 
 Alerts take effect on restart. Per-source health stays visible under `/api/sources` regardless.
 
+One more voice: when the cron-lane ops health round (`deploy/ops-cron-v2.sh`) fails to close, the round wrapper (`ops/agent-v2/round-fail-alert.mjs`, #1578) deduplicates by round id — appends one `round_failed` ledger row and sends a single apprise alert (body carries the exit code and the log tail); successful rounds stay silent, and an apprise failure is only logged, never failing the cron.
+
 ### Disk-cache warming (off by default)
 
 The same switch as for parallel lookups (see **Spinning-disk deployments** above), `IP_RADAR_DISK_CACHE_TIER`, also turns on warming of the v4 databases: after startup (when sources need refreshing it first waits for the refresh to settle, at most `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` seconds, default 180; set 0 = don't wait), after each source rebuild, and on a timer (`IP_RADAR_WARM_INTERVAL_H`, hours, default 2), the app reads them fully via O_DIRECT so the hot data stays pinned in the cache layer. On any other machine leave it off — it changes nothing when disabled (no thread, no reads, no hooks).

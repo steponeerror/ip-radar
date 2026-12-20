@@ -535,6 +535,8 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
 
+另一条出声点:cron 车道的运营健康轮(`deploy/ops-cron-v2.sh`)收口失败时,轮包装层(`ops/agent-v2/round-fail-alert.mjs`,#1578)按轮号去重——补一行 `round_failed` 台账并经 apprise 外发一次告警(正文带退出码与日志尾行);成功轮不外发,apprise 故障只记日志不拦 cron。
+
 ### 缓存盘保温(默认关)
 
 上面「机械盘部署」的总开关 `IP_RADAR_DISK_CACHE_TIER` 同时打开缓存盘保温:启动后(有源要刷新时先等刷新停下,最多等 `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` 秒,缺省 180;填 0 = 不等)、每个源重建后、以及定时(`IP_RADAR_WARM_INTERVAL_H`,小时,缺省 2)用 O_DIRECT 整读一遍,把热数据压在缓存层里。其他机器别开——关着时零变化(不起线程、不读文件、不装钩子)。
