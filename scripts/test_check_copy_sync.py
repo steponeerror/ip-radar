@@ -542,10 +542,6 @@ def test_every_mirror_detects_its_own_drift(tmp_path, eid, mi):
     assert mirror["path"] in joined, (mirror["path"], joined)
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q"]))
-
-
 def test_cron_fail_alert_manual_drift_red(tmp_path):
     """#1578:手册 cron 轮失败句改写而名单条没跟 → 两条各自红(变异证红钉)。"""
     root = _minimal_repo(tmp_path)
@@ -557,3 +553,9 @@ def test_cron_fail_alert_manual_drift_red(tmp_path):
     joined = "\n".join(failures)
     assert "cron-fail-alert-runbook-zh" in joined, joined
     assert "cron-fail-alert-runbook-en" in joined, joined
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))
+
+

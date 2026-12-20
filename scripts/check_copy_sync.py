@@ -94,14 +94,14 @@ ROSTER: list[dict[str, Any]] = [
     # 规范侧非 locale 键,走 csv-400/redline 的 literal 双人组同型)。
     {
         "id": "cron-fail-alert-runbook-zh",
-        "why": "#1578:cron 车道轮失败告警的手册句(zh 落点;跨语言对拆两条,ops-card-readme 同型)",
+        "why": "#1590:cron 车道轮失败告警的手册句(zh 落点;跨语言对拆两条,ops-card-readme 同型)",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
                       "literal": ZH_CRON_FAIL_ALERT, "text": ZH_CRON_FAIL_ALERT},
         "mirrors": [],
     },
     {
         "id": "cron-fail-alert-runbook-en",
-        "why": "#1578:cron 车道轮失败告警的手册句(en 落点;与 zh 条一起改)",
+        "why": "#1590:cron 车道轮失败告警的手册句(en 落点;与 zh 条一起改)",
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": EN_CRON_FAIL_ALERT, "text": EN_CRON_FAIL_ALERT},
         "mirrors": [],

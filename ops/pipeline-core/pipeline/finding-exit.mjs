@@ -136,7 +136,7 @@ export function findingLarkDraft({ roundId, findings, nTotal }) {
 }
 
 // webhook 出口(apprise CLI;永不抛)。三态 + 失败分类:ENOENT→channel_missing/超时→transient/其余→webhook_failed。
-async function webhookExit({ title, body, urls, dryRun, exec = execFileP }) {
+export async function webhookExit({ title, body, urls, dryRun, exec = execFileP }) {  // #1590 P2-4:export 单源——round-fail-alert.mjs 直接 import,不再养复制品
   if (!urls.length)
     return { status: "skip", urls_n: 0, reason: "IP_RADAR_ALERT_URLS 未配置(降级跳过,轮仍成功;_alerts 同静音律)" };
   if (dryRun)
