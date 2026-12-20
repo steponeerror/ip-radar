@@ -85,3 +85,22 @@ def test_refresh_bucket_429_from_7th(client, rl_on, fetch_spy):
                     headers=_ADMIN_AUTH)
     assert r7.status_code == 429
     assert r7.json()["error"]["code"] == "rate_limited"
+
+
+def test_refresh_t_bucket_429_from_7th(client, rl_on, fetch_spy):
+    """评审回修 P1-2:fail-closed——?refresh=t(pydantic 白名单外的真值)
+    也按要刷新计桶,第 7 次 429,不能绕桶逐次 force。"""
+    for i in range(6):
+        r = client.get("/api/version", params={"refresh": "t"},
+                       headers=_ADMIN_AUTH)
+        assert r.status_code == 200, f"volley {i}"
+    assert client.get("/api/version", params={"refresh": "t"},
+                      headers=_ADMIN_AUTH).status_code == 429
+
+
+def test_refresh_zero_exempt_from_bucket(client, rl_on, fetch_spy):
+    """评审回修 P1-2:?refresh=0 是明确假值,豁免计桶,连打 10 次全 200。"""
+    for _ in range(10):
+        r = client.get("/api/version", params={"refresh": "0"})
+        assert r.status_code == 200
+    assert fetch_spy.count(False) == 10

@@ -98,10 +98,20 @@ def login_limit():
     return limiter.limit(LOGIN)
 
 
+# 评审回修(#1635 P1-2,2026-12-20):fail-closed——pydantic 布尔的接受面
+# 含 t/y 等白名单外的真值(venv 实跑 TypeAdapter(bool).validate_python('t')
+# == True),若只认显式真值集,?refresh=t 会绕开本桶逐次 force。改为只有
+# 缺参、或值落在明确的假集时才豁免;其余一律按要刷新计桶(宁少算,勿多算)。
+_REFRESH_FALSE = frozenset(("0", "false", "no", "off", "f", "n"))
+
+
 def _wants_refresh(request) -> bool:
-    """请求在要强制刷新(#1615;取值集与 FastAPI bool 解析的接受面一致,
-    refresh=false / 缺参 = 常规读)。"""
-    return request.query_params.get("refresh", "").lower() in ("1", "true", "yes", "on")
+    """请求在要强制刷新(#1615;fail-closed:仅缺参或值 ∈ 假集 0/false/
+    no/off/f/n 视为常规读,白名单外任何值都按要刷新计桶)。"""
+    v = request.query_params.get("refresh")
+    if v is None:
+        return False
+    return v.lower() not in _REFRESH_FALSE
 
 
 def version_refresh_limit():

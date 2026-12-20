@@ -95,7 +95,8 @@ def test_update_status_shape(client_as_admin):
     assert r.json() == {"state": "failed", "error": "boom", "at": "T"}
 
 
-def test_version_refresh_param_forces_source(client):
+def test_version_refresh_param_forces_source(client_as_admin):
+    """带管理凭据时 ?refresh=1 走 force(匿名已收权,#1615)。"""
     seen = {}
 
     async def fl(force=False):
@@ -103,5 +104,5 @@ def test_version_refresh_param_forces_source(client):
         return {"tag": "v1.2.0", "summary": None, "url": "u"}
 
     with patch.object(main._ipdb_version, "fetch_latest", fl):
-        client.get("/api/version?refresh=1")
+        client_as_admin.get("/api/version?refresh=1")
     assert seen["force"] is True
