@@ -21,7 +21,6 @@ const DOMAIN_DIR = path.resolve(HERE, "..", "bench", "rrsi-domain");
 // worktree 判例:venv 只在主检出(mainCheckoutRoot 经 git common-dir 找到);
 // 推导失败(非 git 根)回落本仓根,env 变量仍可覆盖(RRSI_TEST_PYTHON / RRSI_ADAPTER_PYTHON)。
 const MAIN_CHECKOUT = mainCheckoutRoot(HERE) ?? path.resolve(HERE, "..", "..", "..");
-const MAIN_VENV_PY = path.join(MAIN_CHECKOUT, "backend", ".venv", "bin", "python");
 const RRSI_VENV_PY = path.join(MAIN_CHECKOUT, "dev", "rrsi", ".venv", "bin", "python");
 
 const read = (name) => fs.readFileSync(path.join(DOMAIN_DIR, name), "utf8");
