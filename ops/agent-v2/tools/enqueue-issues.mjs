@@ -48,8 +48,30 @@ import { parseRoster } from "../bench/roster.mjs"; // 名册 dump 行解析单�
 const execFileP = promisify(execFileCb);
 export const ENQUEUE_ISSUES_ARTIFACT = "enqueue-issues.json"; // v2 侧新工件名单源(本模块;daily-digest 经轮目录路径读)
 export const SELECTED_FILE = "selected.txt"; // 点头文件名(#563;轮目录内;#562 七件之 3 推荐入口,所有者可改)
+export const REJECT_ROSTER_FILE = "reject-roster.json"; // #1478 拒收名册文件名(单源;位置=跨轮记录同一目录,见 loadRejectRoster)
+// #1478 拒收名册(#1478 现象:票标题带轮号,人工发现轮的拒收只写在调研文档里没票,自动开票
+// 面无从知道——monosans_proxy_list 11-30 拒过、12-19 又开 #1435;scans_io 12-18 拒过、次日
+// 又开 #1436)。名册=人工拒收的机读留痕,位置沿用 sweepSelectedRounds 跨轮记录的读处
+// (<opsRoot>/rounds/,轮工件 enqueue-issues.json 同目录),文件名 REJECT_ROSTER_FILE;格式:
+// { "rejected": [{ "candidate": <候选 slug>, "date": "YYYY-MM-DD", "reason": <一句话>,
+//   "source": <调研文档路径或票号出处>, "issue": <票号或 null> }, ...] }。人工拒收(调研文档
+// REJECT / 带 wontfix 标签的 [source] 票)都记进去;命中=不开票,出口工件留「已拒过(票号)」行。
+// 所有者翻案(要收某个候选)= 从名册删该行再点头,名册也是人裁面,不搞例外白名单。
 // 三栏留空注(#563:许可/更新频率/规模不在 SHORTLIST 七键,发现轮不下载量不出——无证据即无话)
 export const UNMEASURED_NOTE = "发现轮不下载:许可/更新频率/规模由加源轮实测填";
+
+// #1478 拒收名册取数(fail-soft 同 loadRosterRows 律:读不到/坏 JSON = 空名册,不拦开票面
+// 也不炸轮——名册缺位只是退回 #1478 前行为,不制造新故障面)。键=候选 slug 小写。
+export function loadRejectRoster({ opsRoot } = {}) {
+  if (!opsRoot) return [];
+  const rows = j(path.join(opsRoot, "rounds", REJECT_ROSTER_FILE));
+  const arr = Array.isArray(rows?.rejected) ? rows.rejected : [];
+  return arr.filter((r) => r?.candidate).map((r) => ({
+    candidate: String(r.candidate).toLowerCase(),
+    date: r.date ?? null, reason: r.reason ?? null, source: r.source ?? null,
+    issue: Number.isFinite(r.issue) ? r.issue : null,
+  }));
+}
 
 const j = readJsonLenient; // #1341:坏 JSON 打一行 stderr 再回 null(返回值同旧;宽容读单源)
 const writeJson = writeJsonAtomic; // #1341:原子写单源(v1 steps.mjs writeJson 同形:pretty 2 空格+尾换行)
@@ -340,6 +362,9 @@ export async function enqueueStageIssueExit(ctx) {
   // 命中已关=exists_closed 不开,列表败=照开留痕)。
   // 不预写 base 记录:emit 守卫拦 emitting 时出口不重写工件(崩溃窗已开全稿存活=证据不灭失),
   // 预写会把全稿覆掉。candidates_file/n_candidates 走 extraArtifact 随每次出口写合入。
+  // #1478 拒收名册:ctx.rejectRoster=测试/调用缝(loadRosterRows 同先例);缺省从跨轮记录
+  // 同目录(<opsRoot>/rounds/)读,读不到=空(退回 #1478 前行为)。
+  const rejectRoster = ctx.rejectRoster !== undefined ? ctx.rejectRoster : loadRejectRoster({ opsRoot: ctx.opsRoot });
   let run = null;
   if (auto) {
     const token = String(env.GH_TOKEN ?? env.GITHUB_TOKEN ?? "").trim();
@@ -349,6 +374,7 @@ export async function enqueueStageIssueExit(ctx) {
     } else {
       run = await runEnqueueIssueExit({ roundId: ctx.roundId, dir: ctx.dir, rows, shortlist, measure,
         modelFace: ctx.modelFace ?? "real", env, exec: ctx.exec, auto: true, // 永不抛(#184 律)
+        rejectRoster,
         extraArtifact: { candidates_file: written.candidates_file, n_candidates: written.n } });
     }
   } else {
@@ -496,7 +522,8 @@ export async function sweepSelectedRounds({ opsRoot, currentRoundId = null, mode
 // 行(#960 修批 P2-2,created/exists/exists_closed 短路)。
 // 返回记录同时是 enqueue-issues.json 体。
 export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist = null, measure = null,
-  modelFace = "real", env = process.env, exec = execFileP, selectedFile = null, extraArtifact = {}, auto = false } = {}) {
+  modelFace = "real", env = process.env, exec = execFileP, selectedFile = null, extraArtifact = {}, auto = false,
+  rejectRoster = null } = {}) {
   const artifactPath = dir ? path.join(dir, ENQUEUE_ISSUES_ARTIFACT) : null;
   const record = { round_id: roundId, model_face: modelFace, status: null, reason: null, issues_opened: 0, issues_failed: 0, issues: [] };
   let prevExtra = {};
@@ -537,11 +564,25 @@ export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist =
   writeArtifact({ phase: "emitting" }); // 先记意图再外发(emit 守卫的崩溃窗依据)
   const shBy = new Map((shortlist?.candidates ?? []).map((c) => [String(c?.name ?? "").toLowerCase(), c]));
   const mBy = new Map((measure?.results ?? []).map((r) => [String(r?.candidate ?? ""), r]));
+  const rejBy = new Map((Array.isArray(rejectRoster) ? rejectRoster : []).map((r) => [String(r?.candidate ?? "").toLowerCase(), r]));
   for (const row of rows) {
     // #960 修批 P2-2:同轮重入短路——本工件已记 created/exists/exists_closed 的候选不再发
     // 查询/开票(emitted 后、检查点提交前崩溃重入:重发遇索引滞后会重复开,exists 行每重入
     // 一次追加一条);failed 不在集,重试照发(#563 修批 P1-1 同面)。
     if (prevDone?.has(String(row?.candidate))) continue;
+    // #1478 拒收名册命中:候选(不带轮号)人工拒过(调研文档 REJECT / wontfix 票)→ 不开票,
+    // 出口工件留一行 rejected_roster(「已拒过(票号)」,票号来自名册 issue 面;无票=人工
+    // 发现轮拒收,记名册出处)。放 emit 守卫/同轮短路之后:守卫/短路语义优先,名册只拦新开。
+    const rej = rejBy.get(String(row?.candidate ?? "").toLowerCase());
+    if (rej) {
+      record.issues.push({ candidate: row.candidate, status: "rejected_roster", title: candidateIssueDraft({ roundId, row }).title,
+        reason: rej.issue ? `已拒过(#${rej.issue})` : `已拒过(名册${rej.date ? ` ${rej.date}` : ""})`,
+        ...(rej.date ? { roster_date: rej.date } : {}),
+        ...(rej.reason ? { roster_reason: rej.reason } : {}),
+        ...(rej.source ? { roster_source: rej.source } : {}),
+        ...(rej.issue ? { issue_number: rej.issue } : {}) });
+      continue;
+    }
     const draft = candidateIssueDraft({ roundId, row, c: shBy.get(String(row?.name ?? "").toLowerCase()), m: mBy.get(String(row?.candidate ?? "")), selectedFile });
     // #958 修批(P1-1/P1-2/P2-4):重开防护不靠 --search——先列目标仓全量票,客户端按标题
     // 前缀 `[source] <candidate> 发现轮候选(` 精确匹配(slug 碰撞假命中、中文分词空命中

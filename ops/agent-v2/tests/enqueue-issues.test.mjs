@@ -684,3 +684,85 @@ test("#960 修批 S5 emit 守卫触发:guard_reason 追加进最终合并写的�
   assert.equal(spawned, 0);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+// #1478 拒收名册:自动开票前按候选名(不带轮号)对照人工拒收留痕,开着的不开、
+// 已拒过(含 wontfix 票)不开并留一行 rejected_roster;名册读不到=退回 #1478 前行为。
+import { loadRejectRoster, REJECT_ROSTER_FILE } from "../tools/enqueue-issues.mjs";
+
+test("#1478 跨轮同候选不重开:名册命中(带票号)→ rejected_roster 留痕,零 spawn 不开票", async () => {
+  const dir = tmpDir();
+  let spawned = 0;
+  const exec = async () => { spawned += 1; return { stdout: "" }; };
+  const roster = [{ candidate: "monosans_proxy_list", date: "2026-11-30", reason: "代理轴已饱和(排他率 7.3%)", source: "docs/research/2026-11-30-malwareworld/crosscheck.md", issue: 1435 }];
+  const r = await runEnqueueIssueExit({ roundId: ROUND, dir, rows: [{ candidate: "monosans_proxy_list", name: "monosans/proxy-list", reasons: [] }], shortlist: null, measure: null,
+    modelFace: "real", env: { GH_TOKEN: "ghp_test" }, exec, rejectRoster: roster });
+  assert.equal(spawned, 0, "命中名册零 gh spawn(不开票)");
+  assert.equal(r.issues_opened, 0);
+  assert.equal(r.status, "exists", "零新开终态=exists(#958 词表;rejected 行不计开不计败)");
+  const row = r.issues[0];
+  assert.equal(row.status, "rejected_roster");
+  assert.equal(row.reason, "已拒过(#1435)", "留痕带票号");
+  assert.equal(row.issue_number, 1435);
+  assert.equal(row.roster_date, "2026-11-30");
+  const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.equal(art.issues[0].status, "rejected_roster", "出口工件留「已拒过(票号)」行");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("#1478 名册命中(无票号=人工发现轮拒收)→ 留痕一行带日期;未命中的候选行为不变照开", async () => {
+  const dir = tmpDir();
+  const calls = [];
+  const exec = async (cmd, argv) => { calls.push([cmd, ...argv]); return { stdout: "https://github.com/steponeerror/ip-radar/issues/9\n" }; };
+  const roster = [{ candidate: "scans_io", date: "2026-12-18", reason: "非商用+登录墙+TB 级", source: "docs/reports/2026-12-18-discover-exposure/shortlist.md", issue: null }];
+  const r = await runEnqueueIssueExit({ roundId: ROUND, dir, rows: [
+    { candidate: "scans_io", name: "scans.io", reasons: [] },
+    { candidate: "rdns", name: "rDNS 主机名", reasons: [] },
+  ], shortlist: FX_SH, measure: FX_ME, modelFace: "real", env: { GH_TOKEN: "ghp_test" }, exec, rejectRoster: roster });
+  const rej = r.issues.find((x) => x.candidate === "scans_io");
+  assert.equal(rej.status, "rejected_roster");
+  assert.equal(rej.reason, "已拒过(名册 2026-12-18)", "无票号留痕带名册日期");
+  assert.equal(rej.issue_number, undefined);
+  assert.equal(r.issues_opened, 1, "未命中候选照常开票");
+  assert.equal(calls.filter((c) => c.includes("create")).length, 1, "create 恰一发(rdns)");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("#1478 名册回放:2026-12-19-0500 轮六候选走 runEnqueueIssueExit——monosans_proxy_list / scans_io 不开,其余候选行为不变", async () => {
+  const dir = tmpDir();
+  const calls = [];
+  const exec = async (cmd, argv) => { calls.push([cmd, ...argv]); return { stdout: "https://github.com/steponeerror/ip-radar/issues/1\n" }; };
+  // 名册两行与 docs/ops/rounds/reject-roster.json 同值(回放钉名册内容;docs 仓不在本仓,不跨 checkout 读)
+  const roster = [
+    { candidate: "monosans_proxy_list", date: "2026-11-30", reason: "代理轴已饱和", source: "docs/research/2026-11-30-malwareworld/crosscheck.md", issue: 1435 },
+    { candidate: "scans_io", date: "2026-12-18", reason: "非商用+登录墙+TB 级", source: "docs/reports/2026-12-18-discover-exposure/shortlist.md", issue: 1436 },
+  ];
+  const rows = ["second_edge_intel", "yuexuan521_honeypot_blocklist", "monosans_proxy_list", "scans_io", "y1ng_opendata", "ercindedeoglu_proxies"]
+    .map((candidate) => ({ candidate, name: candidate, reasons: [] }));
+  const r = await runEnqueueIssueExit({ roundId: "2026-12-19-0500-discover", dir, rows, shortlist: null, measure: null,
+    modelFace: "real", env: { GH_TOKEN: "ghp_test" }, exec, rejectRoster: roster });
+  const st = Object.fromEntries(r.issues.map((x) => [x.candidate, x.status]));
+  assert.equal(st.monosans_proxy_list, "rejected_roster");
+  assert.equal(st.scans_io, "rejected_roster");
+  assert.match(r.issues.find((x) => x.candidate === "monosans_proxy_list").reason, /已拒过\(#1435\)/);
+  assert.equal(st.second_edge_intel, "created", "未命中候选行为不变(照开)");
+  assert.equal(r.issues_opened, 4, "六候选开四拒二");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("#1478 loadRejectRoster:从 <opsRoot>/rounds 读文件;缺文件/坏 JSON=空(fail-soft);candidate 大小写归一", () => {
+  const tmp = tmpDir();
+  const rounds = path.join(tmp, "rounds");
+  fs.mkdirSync(rounds, { recursive: true });
+  assert.deepEqual(loadRejectRoster({}), [], "无 opsRoot=空");
+  assert.deepEqual(loadRejectRoster({ opsRoot: tmp }), [], "缺文件=空(退回 #1478 前行为)");
+  fs.writeFileSync(path.join(rounds, REJECT_ROSTER_FILE), "{ not json");
+  assert.deepEqual(loadRejectRoster({ opsRoot: tmp }), [], "坏 JSON=空");
+  fs.writeFileSync(path.join(rounds, REJECT_ROSTER_FILE), JSON.stringify({ rejected: [
+    { candidate: "Scans_IO", date: "2026-12-18", reason: "x", source: "y", issue: 1436 },
+    { candidate: "", issue: 1 },
+    "junk",
+  ] }) );
+  const rows = loadRejectRoster({ opsRoot: tmp });
+  assert.deepEqual(rows, [{ candidate: "scans_io", date: "2026-12-18", reason: "x", source: "y", issue: 1436 }], "键小写归一,无 candidate 行丢弃");
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
