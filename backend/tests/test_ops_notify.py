@@ -264,9 +264,10 @@ def _write_round_state(round_id: str, status: str, rtype: str = "health") -> Non
 
 
 @pytest.fixture
-def fresh_sweep_marker(monkeypatch):
-    """sweep 的进程内 marker 每测清零(模块级 dict 跨测泄漏)。"""
-    monkeypatch.setattr(_ops_notify, "_swept_terminal", {})
+def fresh_sweep_marker():
+    """sweep 的进程内 marker 每测清零(模块级 dict 跨测泄漏;原地 clear
+    不用 monkeypatch.setattr——#557 patch 基线只降不升)。"""
+    _ops_notify._swept_terminal.clear()
 
 
 def _ops_row_count(scope: str) -> int:
