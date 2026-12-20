@@ -7,6 +7,9 @@ from ._download import (
 
 class SpamhausSource(IpListSource):
     name = "spamhaus"
+    # #1510 切片 1:DROP page: free for any use, credit to The Spamhaus Project required and date/© text must stay with the data (export-repo PR #12 verified 2026-12-19)
+    data_license = "LicenseRef-Spamhaus-Drop"
+    attribution = {"name": "The Spamhaus Project", "url": "https://www.spamhaus.org/drop/"}
     category = "threat"
     url = "https://www.spamhaus.org/drop/drop.txt"
     filename = "spamhaus_drop.txt"

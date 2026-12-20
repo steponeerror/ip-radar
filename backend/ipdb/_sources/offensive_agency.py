@@ -135,6 +135,10 @@ def _parse_day(raw) -> "_dt.date | None":
 
 class OffensiveAgencySource(Source):
     name = "offensive_agency"
+    # #1510 切片 1:upstream STIX identity object verbatim (module note)
+    data_license = "CC-BY-4.0"
+    attribution = {"name": "ONYPHE via offensive.agency", "url": "https://www.offensive.agency",
+                  "text": "Data by ONYPHE (https://www.onyphe.io), published by offensive.agency. Free to use, please credit both."}
     category = "threat"
     url = "https://www.offensive.agency/api/v1/feeds/hosts.ndjson"
     filename = "offensive_agency.ndjson"

@@ -117,6 +117,9 @@ logger = logging.getLogger(__name__)
 
 class ReportedIPSource(Source):
     name = "reportedip"
+    # #1510 切片 1:module note: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), attribution required
+    data_license = "CC-BY-4.0"
+    attribution = {"name": "ReportedIP", "url": "https://reportedip.com"}
     # 上游唯一时间 = 最近一次上报(#523 裁决 Q27):只写 last_seen,
     # 不写 first_seen(旧行为是同值双填,分数不变)。
     single_timestamp_means = "last_seen"

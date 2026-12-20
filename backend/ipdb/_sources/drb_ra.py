@@ -13,6 +13,9 @@ from ._base import CsvSource
 
 class DrbRaSource(CsvSource):
     name = "drb_ra"
+    # #1510 切片 1:repo License.md (export-repo PR #12 verified 2026-12-19)
+    data_license = "CC-BY-NC-SA-4.0"
+    attribution = {"name": "drb-ra C2IntelFeeds", "url": "https://github.com/drb-ra/C2IntelFeeds"}
     category = "threat"
     url = ("https://raw.githubusercontent.com/drb-ra/C2IntelFeeds/"
            "master/feeds/IPC2s-30day.csv")

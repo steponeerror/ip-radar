@@ -97,6 +97,9 @@ def _clean(cell: str) -> str:
 
 class ThreatFoxSource(Source):
     name = "threatfox"
+    # #1510 切片 1:abuse.ch Terms of Use: free for not-for-profit purposes; commercial use may require paid subscription (export-repo PR #12 verified 2026-12-19)
+    data_license = "LicenseRef-Abusech-Nonprofit"
+    attribution = {"name": "abuse.ch ThreatFox", "url": "https://threatfox.abuse.ch"}
     category = "threat"
     # 无 key 占位形状(票 #159):v2 真实端点把 Auth-Key 作路径段插在文件名前
     # (…/v2/files/exports/<KEY>/full.csv.zip),keyed URL 只在 download() 内拼。

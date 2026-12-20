@@ -17,6 +17,9 @@ logger = logging.getLogger(__name__)
 
 class DshieldSource(Source):
     name = "dshield"
+    # #1510 切片 1:feed header "some rights reserved" = CC BY-NC-SA 2.5 (export-repo PR #12 verified 2026-12-19)
+    data_license = "CC-BY-NC-SA-2.5"
+    attribution = {"name": "DShield", "url": "https://feeds.dshield.org/block.txt"}
     category = "threat"
     url = "https://feeds.dshield.org/block.txt"
     filename = "dshield.txt"

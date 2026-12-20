@@ -65,6 +65,9 @@ class StopForumSpamSource(Source):
     # real feed ≈15 MB; cap leaves headroom while stopping zip bombs.
     MAX_INNER_BYTES = 256 * 1024 * 1024
     name = "stopforumspam"
+    # #1510 切片 1:downloads usage page: "Your use of this data and supporting software is non-commercial." (export-repo PR #12 verified 2026-12-19)
+    data_license = "LicenseRef-StopForumSpam-NC"
+    attribution = {"name": "StopForumSpam", "url": "https://www.stopforumspam.com"}
     # 上游唯一时间 = 最近一次出现(#523 裁决 Q27):只写 last_seen,
     # 时钟按它算(分数与旧双填同值);不再写 first_seen。
     single_timestamp_means = "last_seen"

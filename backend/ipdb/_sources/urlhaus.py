@@ -119,6 +119,9 @@ def _classify(tags_raw: str, unknown: Counter) -> tuple[str, str | None]:
 
 class URLhausSource(Source):
     name = "urlhaus"
+    # #1510 切片 1:same abuse.ch Terms of Use as threatfox (export-repo PR #12 verified 2026-12-19)
+    data_license = "LicenseRef-Abusech-Nonprofit"
+    attribution = {"name": "abuse.ch URLhaus", "url": "https://urlhaus.abuse.ch"}
     category = "threat"
     # 无 key 占位形状(票 #159):v2 真实端点把 Auth-Key 作路径段插在文件名前
     # (…/v2/files/exports/<KEY>/online.csv),keyed URL 只在 download() 内拼。

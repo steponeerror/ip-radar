@@ -172,6 +172,10 @@ def _probe_kind(value: str) -> str | None:
 
 class ArtexIocFeedSource(Source):
     name = "artex_ioc_feed"
+    # #1510 切片 1:LICENSE-DATA.md: CC BY-NC 4.0, verbatim attribution + link back to repo required (module note 2026-12-19)
+    data_license = "CC-BY-NC-4.0"
+    attribution = {"name": "Defensive Networks ARTEX IOC Feed", "url": "https://github.com/Defensive-Networks/ARTEX_IOC_FEED",
+                  "text": "Defensive Networks ARTEX IOC Feed"}
     category = "threat"
     url = ("https://raw.githubusercontent.com/Defensive-Networks/"
            "ARTEX_IOC_FEED/main/data/iocs.csv")

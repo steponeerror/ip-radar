@@ -10,6 +10,9 @@ from ._base import IpListSource
 
 class BinaryDefenseSource(IpListSource):
     name = "binarydefense"
+    # #1510 切片 1:ATIF feed header: may not be used for commercial resale or in products that charge fees (export-repo PR #12 verified 2026-12-19)
+    data_license = "LicenseRef-BinaryDefense-Banlist-NC"
+    attribution = {"name": "Binary Defense", "url": "https://www.binarydefense.com/banlist.txt"}
     category = "threat"
     url = "https://www.binarydefense.com/banlist.txt"
     filename = "binarydefense_banlist.txt"

@@ -93,6 +93,10 @@ def _guard_type_value_header(text: str, label: str) -> list[list[str]]:
 
 class ThreatClusterSource(CsvSource):
     name = "threatcluster"
+    # #1510 切片 1:terms page verbatim (module note 2026-12-19)
+    data_license = "LicenseRef-ThreatCluster-Community"
+    attribution = {"name": "ThreatCluster", "url": "https://threatcluster.io",
+                  "text": "Public feeds (RSS, the ransomware feed, the IOC blocklist, MISP) are free to use in your own environment and in non-commercial community defense work, with attribution to ThreatCluster. Redistributing them as part of a commercial product or service requires a license."}
     category = "threat"
     url = "https://threatcluster.io/api/iocs/public/feed.csv"
     filename = "threatcluster.csv"   # feed.csv + hashes.csv join(甲-1,见模块 docstring)

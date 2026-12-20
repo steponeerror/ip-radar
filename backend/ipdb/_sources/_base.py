@@ -252,6 +252,21 @@ class SourceBase:
     # (键照常入库,证据不灭失);③查询面 —— 按类型总开关按声明类型
     # 拦截。取值只许 domain / url / hash,顺序固定 domain → url → hash。
     key_types: ClassVar[tuple[str, ...]] = ()
+    # 数据许可声明(#1510 切片 1,design-1510 §6 问题 4 推荐采用,所有者
+    # 可改):SPDX 许可标识(CC-BY-4.0 / CC-BY-NC-4.0 / CC-BY-NC-SA-4.0
+    # 这类);非标准条款用 SPDX 的 LicenseRef-<自拟短名> 形式(仍是合法
+    # SPDX 表达式语法);None = 上游未声明许可(未声明 ≠ 清白,导出侧
+    # 处置见 #1510 切片 3/4)。写 None 的理由必须留条款出处(模块头注)。
+    # 「能否进公开导出」的推导函数在导出仓切片 4,规则只写一处,不在
+    # 引擎里再判一遍。
+    data_license: ClassVar[str | None] = None
+    # 署名声明(#1510 切片 1):形状与前端 CSV_ATTRIBUTION 条目同形
+    # ({name, url},frontend/src/components/csvExport.ts),外加可选
+    # text = 条款原文要求的逐字署名串(条款明文给出署名串时必填,
+    # 如 mirage_feed / artex_ioc_feed / offensive_agency)。None = 该源
+    # 无署名义务。消费面:#1510 切片 2/4 导出器从注册表读,消掉
+    # 第三份署名拷贝。
+    attribution: ClassVar[dict[str, str] | None] = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
