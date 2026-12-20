@@ -19,7 +19,8 @@ SOURCES_DIR = Path(__file__).resolve().parents[2] / "ipdb" / "_sources"
 # 防空转:现役带键源必须出现在 keyed_classes 里(子集而非相等,
 # 未来合并 #1069 netapi_domains 自动通过)
 KNOWN_KEYED_FILES = {"threatfox.py", "tweetfeed.py", "urlhaus.py",
-                     "ransomware_live.py"}
+                     "ransomware_live.py", "threatcluster.py",  # #1459
+                     "sgitf_ai_agents.py"}
 
 
 def _class_attrs(cls: ast.ClassDef) -> set[str]:

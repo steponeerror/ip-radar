@@ -184,10 +184,17 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 
 // 需要在导出物上署名并链回的源(发布者条款要求;键 = 源名;#1017 终审 P2-3,
 // brief-design.md:28「凡展示这一来源数据的界面和导出都写 Source 并链回」)。
-export type CsvAttribution = Readonly<Record<string, { name: string; url: string }>>;
+// licenseKey(#1459):源许可文案各不相同时,详情层署名行的许可串按源取
+// 专用 locale 键(缺省回落共享的 sources.detail.attributionLicense)。
+export type CsvAttribution = Readonly<Record<string, { name: string; url: string; licenseKey?: string }>>;
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
   netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
+  // #1460:smet.cz 新注册域名清单(backend/ipdb/_sources/smet_nrd.py 头注释
+  // 署名串;许可 CC BY 4.0,manifest.json license 字段逐字)。只出属性的源
+  // (无 classifications)不会触发 CSV 署名行,此条供 Sources 详情层
+  // 「数据来源 + 许可」一行渲染。
+  smet_nrd: { name: "smet.cz", url: "https://smet.cz/nrd/" },
   // #1079:compromised-ips 面(backend/ipdb/_sources/netapi.py 头注释署名串;
   // 页面条款已核:CC BY 4.0,需署名 + 有效链接)
   netapi: { name: "NetAPI", url: "https://netapi.com/compromised-ips/" },
@@ -196,6 +203,27 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   // offensive.agency About 页的记录,数据由 ONYPHE 得出,两家都要署名
   // ——一格放不下两个链接,数据方进手册行)
   offensive_agency: { name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" },
+  // #1457:SGITF 攻击型 AI 智能体域名清单(数据 by ONYPHE,feeds 页原句
+  // 「If you pass the data on, credit ONYPHE.」;站点无明示许可,署名
+  // 即许可、书面确认中——详情层许可串走 ONYPHE 专属文案键(licenseKey 机制)
+  sgitf_ai_agents: { name: "SGITF AI agents feed (data by ONYPHE)", url: "https://sgitf.org/agents/feeds/", licenseKey: "sources.detail.attributionLicenseOnyphe" },
+  // #1458:ARTEX IOC Feed(backend/ipdb/_sources/artex_ioc_feed.py 头注释
+  // 署名串;许可 CC BY-NC 4.0,LICENSE-DATA.md 逐字要求署名
+  // "Defensive Networks ARTEX IOC Feed" 并链回仓库;BY-NC 不是 CC BY——
+  // 详情层许可串走专属 BY-NC 文案键(licenseKey 机制,#1459 同款);
+  // 有 IP 行,黑名单导出带它的数据,故必进)
+  artex_ioc_feed: {
+    name: "Defensive Networks ARTEX IOC Feed",
+    url: "https://github.com/Defensive-Networks/ARTEX_IOC_FEED",
+    licenseKey: "sources.detail.attributionLicenseByNc",
+  },
+  // #1459:条款要求署名;非商用社区防御免费,商用转发需授权(原文见
+  // backend/ipdb/_sources/threatcluster.py 头注释)
+  threatcluster: {
+    name: "ThreatCluster",
+    url: "https://threatcluster.io",
+    licenseKey: "sources.detail.attributionLicenseThreatcluster",
+  },
 };
 
 // 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式
@@ -216,13 +244,15 @@ export function csvColumnCount(header: string): number {
 // 署名行:`Source: <name>,<url>` 后补空单元格到表头列数——pandas C 引擎
 // 这类按列数解析的工具才不会报错;再上传该文件时每个源计 2 条无效行
 // (首列 `Source: …` 进 invalid_lines,多余列进 csv_truncated_lines),
-// 已接受的取舍(修批评审 B-e,主会话裁定)。
+// 已接受的取舍(修批评审 B-e,主会话裁定)。BY-NC 源(#1458 评审 P2-4)
+// 在链接后再补一格非商用提示,下游拿到的不再是裸地址。
 export function csvAttributionLine(src: string, columns: number, attribution: CsvAttribution = CSV_ATTRIBUTION): string {
   const entry = attribution[src];
+  const cells = [`Source: ${entry.name}`, entry.url];
+  if (entry.licenseKey === "sources.detail.attributionLicenseByNc") cells.push("CC BY-NC 4.0 (non-commercial)");
   return [
-    `Source: ${entry.name}`,
-    entry.url,
-    ...Array<string>(Math.max(0, columns - 2)).fill(""),
+    ...cells,
+    ...Array<string>(Math.max(0, columns - cells.length)).fill(""),
   ].join(",");
 }
 

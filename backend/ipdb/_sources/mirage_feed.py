@@ -101,6 +101,7 @@ class MirageFeedSource(Source):
     provenance_tier = "A"           # official first-party feed (S21)
     honeypot_methodology = True     # honeypot fleet (S33; binarydefense/knock_knock precedent)
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    cidr_rows = False                  # 纯单 IP 名单源,原始文件实测零网段 token(#1506 首批示范)
     # #1443:去重率 0.996(键/载荷 3,416/3,402);两臂同输入实测纪元 v4
     # 3,076,096→2,953,216 字节(−4.0%)、v6 12,288→8,192(−33.3%)。
     # 读数:docs/reports/2026-12-19-1443-dedup-roster/readings.md
