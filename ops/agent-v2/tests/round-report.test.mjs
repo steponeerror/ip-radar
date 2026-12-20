@@ -176,6 +176,24 @@ test("发现轮结论判定看 issue status 集(P1-4);全 exists_closed 降「�
     const mixed = conclusion3Tier({ type: "discover", dir, stages: [] });
     assert.equal(mixed.tier, "要你裁");
     assert.match(mixed.why, /这轮找到 1 个值得加的数据源,已开成工单/);
+    // #1527 评审 P2-6:nNew 用 created 行数,不是 nEnq - nRej——名册命中行也可能
+    // 来自 flagged(nEnq 只数 enqueued,相减会少报)。enqueued 1 + flagged 1、
+    // created 1 + rejected 1 → 老公式 1-1=0,新口径 1。
+    fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a" }], flagged: [{ candidate: "scans_io" }] }));
+    const flaggedMix = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.equal(flaggedMix.tier, "要你裁");
+    assert.match(flaggedMix.why, /这轮找到 1 个值得加的数据源,已开成工单/);
+    // #1527 评审 P2-2:名册命中混着 failed(开票失败)的轮不判「不用管」——
+    // 事情没落地,「都是你以前拒过的」是假话。
+    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+      status: "emitted", issues: [
+        { candidate: "scans_io", status: "rejected_roster", issue_number: 1436 },
+        { candidate: "rdns", status: "failed", reason: "gh_error" },
+      ],
+    }));
+    const rejFailed = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.notEqual(rejFailed.tier, "不用管", "名册命中+failed 混轮不判不用管(P2-2)");
+    assert.equal(rejFailed.tier, "要你裁");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

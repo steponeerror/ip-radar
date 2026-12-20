@@ -402,7 +402,9 @@ test("#960 修批 P2-2 同轮重入:工件已记 created/exists/exists_closed �
   const exec = async (cmd, argv) => { calls.push([cmd, ...argv]); return { stdout: "https://github.com/steponeerror/ip-radar/issues/20\n" }; };
   const rows = ["rdns", "have_one", "was_closed", "roster_hit", "carrier_is_isp"].map((candidate) => ({ candidate, name: candidate, reasons: [] }));
   const r = await runEnqueueIssueExit({ roundId: ROUND, dir, rows, shortlist: FX_SH, measure: FX_ME,
-    modelFace: "real", env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, exec });
+    modelFace: "real", env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, exec,
+    // #1527 评审 P2-3:真传名册含 roster_hit——重入短路才直接被「rejected 行不翻倍」钉住
+    rejectRoster: [{ candidate: "roster_hit", date: "2026-12-01", reason: "人工拒收", source: "docs/research/x.md", issue: 1435 }] });
   assert.equal(r.issues_opened, 1, "只有 failed 的 carrier 重试开一张");
   assert.equal(calls.length, 1, "在案四候选零 spawn(不重发查询也不重开;名册命中行不追加重复行,#1527 评审 P2-4)");
   const art = JSON.parse(fs.readFileSync(path.join(dir, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
@@ -837,7 +839,11 @@ test("#1527 评审 P2-5:点扫面不查名册——selected.txt 点名名册内�
   const tmp = tmpDir();
   const opsRoot = path.join(tmp, "docs", "ops");
   const dir = seedPrevRound(opsRoot);
-  fs.writeFileSync(path.join(dir, SELECTED_FILE), "rDNS 主机名\n"); // 点名一个「假如在名册里」的候选
+  fs.mkdirSync(path.join(opsRoot, "rounds"), { recursive: true });
+  fs.writeFileSync(path.join(opsRoot, "rounds", REJECT_ROSTER_FILE), JSON.stringify({ rejected: [
+    { candidate: "rdns", date: "2026-06-01", reason: "人工拒收", source: "docs/research/x.md", issue: null },
+  ] })); // #1527 评审 P2-3:真放一份含 rdns 的名册——点扫面将来若开始读名册,这条立刻红
+  fs.writeFileSync(path.join(dir, SELECTED_FILE), "rDNS 主机名\n"); // 点名名册内候选 rdns
   const calls = [];
   // sweepSelectedRounds 不接名册参数(#1527 评审 P2-5 保留现状):即使候选与名册行同
   // candidate 也照开——名册只拦自动面,点名即裁。
