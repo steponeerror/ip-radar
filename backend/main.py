@@ -1168,11 +1168,12 @@ _LARK_CALLBACK_MAX_BODY = 64 * 1024
 # (任何值)或无 CL 时由这里带上限逐块缓冲(超过 64KiB 即拒,不许先整读
 # 再判),缓冲写回 request._body 后,跨层复用靠 starlette
 # _CachedRequest.wrapped_receive 的 _body 回放交给路由的 form()——
-# 不是中间件那个 Request 自己的 stream()。CL ≤ 帽时不缓冲,是因为
-# 服务器最多只交 CL 字节(h11 ContentLengthReader / httptools 按帧切),
-# 多出的字节归下一条请求,不进本次体。只要出现 transfer-encoding 头
-# 就无视 CL 的数字:h11 规范 T-E 优先于 C-L(httptools 同),两者并存
-# 不报错,靠解析器层挡不是本层的保证。畸形请求
+# 不是中间件那个 Request 自己的 stream()。CL 纯数字且 ≤ 帽时不缓冲,
+# 是因为服务器最多只交 CL 字节(h11 ContentLengthReader / httptools
+# 按帧切),多出的字节归下一条请求,不进本次体。只要出现
+# transfer-encoding 头(头名在就算,值任意)就无视 CL 的数字:h11 规范
+# T-E 优先于 C-L,首条 TE 值为空串时 get_comma_header 丢空 token 仍按
+# chunked 取帧(httptools 路径未核,靠解析器层挡不是本层的保证)。畸形请求
 # 不计限流额度是既有口径,本票不改。前门 Caddy 已有同值局部帽(2026-12-21
 # 服务器实施,docs 仓 server-change-1710.md + Caddyfile.template),这里是
 # 绕过 Caddy 直连后端的第二道。
@@ -1183,17 +1184,32 @@ _LOGIN_MAX_BODY = 64 * 1024
 async def cap_login_body(request, call_next):
     """登录路径请求体帽 #1710:64KiB,超限 413(payload_too_large)。
     定义在 public_demo_guard 之前 = 守卫仍是最外层(test_middleware_order
-    钉「守卫先于大小检查」的次序不动)。"""
+    钉「守卫先于大小检查」的次序不动)。
+
+    出口判定表(r2 回修;TE 判「头名在就算」不看值;CL 非纯数字 = 无声明):
+    | TE 头在? | CL?                    | 走向                          | why |
+    | 是       | 任意(含纯数字/逗号串) | 带帽缓冲,>64KiB 413          | h11 T-E 优先于 C-L;首条 TE 空值经 get_comma_header 丢空后仍按 chunked 取帧,「TE 空值 + chunked TE + 小 CL」是可绕过形状(r2 P1-A) |
+    | 否       | 纯数字 ≤ 帽            | 不缓冲直通                    | 服务器最多交 CL 字节(h11 ContentLengthReader 按帧切),多出字节归下一条请求 |
+    | 否       | 纯数字 > 帽            | 不读体直接 413                | 声明即超限,零读 |
+    | 否       | 非纯数字 / 缺          | 带帽缓冲,>64KiB 413          | h11 对 CL 也切逗号取第一段,单行 `99999999, 10` 按 99MB 取帧;本层不信任任何非规范 CL(r2 P1-B) |
+
+    评审确认不构成绕过、用例钉住的组合:多 CL 同值、CL 头名大小写、
+    TE identity、TE chunked+gzip、查询串 / 大小写路径
+    (backend/tests/auth/test_login_body_cap.py)。
+    """
     if request.method == "POST" and request.url.path == "/api/auth/jwt/login":
-        cl = request.headers.get("content-length")
-        te = request.headers.get("transfer-encoding")
-        # h11 规范:T-E 优先于 C-L,两者并存不报错;靠解析器层挡不是本层的
-        # 保证——有 TE 头(任何值)就无视 CL 数字,按 chunked 带帽缓冲。
+        te = "transfer-encoding" in request.headers
+        cl_raw = request.headers.get("content-length")
+        # CL 非纯数字当「无声明」:h11 get_comma_header 取逗号首段,
+        # `99999999, 10` 按第一段 99MB 取帧——本层不信任任何非规范 CL。
+        cl = cl_raw if cl_raw and cl_raw.isdigit() else None
+        # 头名在就算:starlette Headers 的 in 按头名匹配、大小写不敏感,
+        # 不取首值(空值也算 TE 在,见 docstring 判定表第①行)。
         if te:
             over = False
         else:
-            over = cl and cl.isdigit() and int(cl) > _LOGIN_MAX_BODY
-        if not over and (te or not cl):
+            over = cl is not None and int(cl) > _LOGIN_MAX_BODY
+        if not over and (te or cl is None):
             # chunked / 无声明:逐块累计封顶(_read_body_capped 同剖面)
             size = 0
             chunks = []
