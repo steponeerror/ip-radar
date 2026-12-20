@@ -1532,6 +1532,26 @@ async def db_status(request: Request):
     stale_full = status["stale_sources"]
     status["stale_source_count"] = len(stale_full)
     status["stale_sources"] = stale_full[:5]
+    # #1564:近 7 天失败面(与 stale_sources 同一道软收窄 —— allowed=
+    # scope,私源失败不向未点名者泄露;名单截前 20 条,总数单列)。读数
+    # 来自 alerts.db 的 failure_events 持久账(默认只数硬失败 soft=0)。
+    import time as _time
+    # 评审 P2-3:公开端点、前端每 5 分钟轮询,读侧撞锁/库错不降级成 500
+    # ——按「无证据即无话」回空,警告留容器日志。仅这一段兑错,其余
+    # status 面不受影响。
+    try:
+        summary = await asyncio.to_thread(
+            _ipdb_alerts.failure_summary, _time.time(), 7 * 86400, scope)
+    except Exception:
+        logging.getLogger("uvicorn.error").warning(
+            "db_status: failure_summary read failed; reporting empty",
+            exc_info=True)
+        summary = {"recent_failures": [], "failure_source_count_7d": 0,
+                   "failure_ledger_since": None}
+    status["recent_failures"] = summary["recent_failures"][:20]
+    status["failure_source_count_7d"] = summary["failure_source_count_7d"]
+    # 评审 P2-4:账的起点(部署后头几天窗口不完整,0 ≠ 满窗零失败)。
+    status["failure_ledger_since"] = summary.get("failure_ledger_since")
     # #1048 D2:解析器与折索引状态块(纯读内存;模型见 _api_models.ResolverStatusOut)
     status["resolver"] = _ipdb_dns_round.current_status_snapshot()
     return status

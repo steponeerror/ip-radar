@@ -335,6 +335,18 @@ export interface DbStatus {
   // #860:过期源名单(后端只回前 5 个)+ 总数;老后端缺省 → 回退「(stale)」
   stale_sources?: string[];
   stale_source_count?: number;
+  // #1564:近 7 天失败面(硬失败;与后端同软收窄,名单前 20 条)。老后端
+  // 缺省 → undefined,不显(状态条展示另票)。
+  recent_failures?: Array<{
+    source: string;
+    stage: string;
+    category: string;
+    count_7d: number;
+    first_failed_at: number;
+    last_failed_at: number;
+    last_error?: string;
+  }>;
+  failure_source_count_7d?: number;
   warnings?: string[];
   warming_up: boolean;
   // #478 auto_refresh 段(#890 前端接入):scheduler_age_s 与 last_scan_age_s
