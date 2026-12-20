@@ -219,6 +219,21 @@ test("健康轮链路 E2E:TRIAGE→WAIT_MODEL(join)→DEEP(evidence)→SYNTH→�
       assert.equal(mirror.round_id, roundId);
       assert.equal(mirror.pipeline_mode, "pidurable");
       assert.deepEqual(mirror.stages.map((s) => s.name), stageNames, "#408:镜像 stages 全相位含 CLOSE");
+      // #1487 评审 P3-4(#1533):永败 stub → sourceCategoriesCli 必败,ITEMIZE 降级面直接断言:
+      // 条目 impact 全落 other 中性尾巴(以「该源提供的信息可能…」结尾、不含「威胁」),
+      // stderr 有 [itemize] 源分类命令失败行;健康轮不因分类命令失败而失败(上面已断 completed)。
+      {
+        const itemFiles = fs.readdirSync(path.join(w.ops, "items")).filter((f) => f.endsWith(".md"));
+        assert.equal(itemFiles.length, 2, "两条幸存旗标各出一条目(dshield=suppressed 不出条目)");
+        for (const f of itemFiles) {
+          const text = fs.readFileSync(path.join(w.ops, "items", f), "utf8");
+          const impact = /^impact: "(.*)"$/m.exec(text)?.[1];
+          assert.ok(impact, `${f} impact 行在场`);
+          assert.match(impact, /该源提供的信息可能(过期|缺失)$/, `impact 以 other 中性尾巴结尾:${impact}`);
+          assert.ok(!impact.includes("威胁"), `other 尾巴不含「威胁」:${impact}`);
+        }
+        assert.ok(errLines.some((l) => l.startsWith("[itemize] 源分类命令失败")), "轮日志有 [itemize] 源分类命令失败行");
+      }
     } finally { await harness.close(context); }
   } finally {
     await storage.close(context);
