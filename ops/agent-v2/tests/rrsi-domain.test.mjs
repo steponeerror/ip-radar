@@ -4,15 +4,25 @@
 // 一旦漂移(丢零漂移红线/丢豁免判例/开放面越界/密钥入仓),演化轮的提案者就失去了护栏,
 // 必须红。CI 无 python/rrsi 面,adapter 逻辑不可 import——只做内容断言(与 smoke-glm 判例同律);
 // 例外(#325 F1):critic_needles.py 标准库自足,spawn python3 导入断言针形,python3 不可用则 skip。
+// 缺凭证 skip 判例(#1596,2026-12-20):ops 侧口径 = 测试内探针判定「无凭证/无解释器
+// → skip + 原因」;backend 侧口径 = env_dep marker(见 backend/pytest.ini 头注)。
+// 两套各管各的仓,不许再发明第三种。解释器路径按主检出根推导(mainCheckoutRoot,
+// 与 add-round 同算式),不写死开发机绝对路径。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { mainCheckoutRoot } from "../bench/leak-check.mjs"; // #1596:解释器路径按主检出根推导(与 add-round 同算式),不写死开发机绝对路径
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOMAIN_DIR = path.resolve(HERE, "..", "bench", "rrsi-domain");
+// worktree 判例:venv 只在主检出(mainCheckoutRoot 经 git common-dir 找到);
+// 推导失败(非 git 根)回落本仓根,env 变量仍可覆盖(RRSI_TEST_PYTHON / RRSI_ADAPTER_PYTHON)。
+const MAIN_CHECKOUT = mainCheckoutRoot(HERE) ?? path.resolve(HERE, "..", "..", "..");
+const MAIN_VENV_PY = path.join(MAIN_CHECKOUT, "backend", ".venv", "bin", "python");
+const RRSI_VENV_PY = path.join(MAIN_CHECKOUT, "dev", "rrsi", ".venv", "bin", "python");
 
 const read = (name) => fs.readFileSync(path.join(DOMAIN_DIR, name), "utf8");
 
@@ -162,7 +172,7 @@ let adapterProbe = null;
 let adapterProbeErr = null;
 try {
   adapterProbe = JSON.parse(execFileSync(
-    process.env.RRSI_ADAPTER_PYTHON ?? "/home/huxiao/dev/pi-ip-lookup-tool/dev/rrsi/.venv/bin/python",
+    process.env.RRSI_ADAPTER_PYTHON ?? RRSI_VENV_PY,
     ["-c", `
 import importlib.util, json, sys, tempfile
 from pathlib import Path
@@ -350,7 +360,7 @@ let boundaryProbe = null;
 let boundaryProbeErr = null;
 try {
   boundaryProbe = JSON.parse(execFileSync(
-    process.env.RRSI_ADAPTER_PYTHON ?? "/home/huxiao/dev/pi-ip-lookup-tool/dev/rrsi/.venv/bin/python",
+    process.env.RRSI_ADAPTER_PYTHON ?? RRSI_VENV_PY,
     ["-c", BOUNDARY_PROBE_PY, ADAPTER_PY, path.resolve(HERE, "..", "..")],
     { encoding: "utf8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } }));
 } catch (e) {
