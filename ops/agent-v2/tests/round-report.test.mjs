@@ -276,13 +276,43 @@ test("「这轮查了什么」出口分句读出口件(P2-7d/S-3):triggered=fals
     fs.writeFileSync(path.join(dir, "02-verify-suppressed.json"), JSON.stringify({ suppressed: [] }));
     fs.writeFileSync(path.join(dir, "03-triage-hypotheses.json"), JSON.stringify({ hypotheses: [] }));
     fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ n_total: 5, n_fail: 0 }));
-    fs.writeFileSync(path.join(dir, "08-anchor-sweep-exits.json"), JSON.stringify({ triggered: false }));
+    // 夹具带真实的 findings=0 skip 形(review-1543-r2 P1:只看 status === "skip" 会把全绿轮写成「已有同标题票」)
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep-exits.json"), JSON.stringify({
+      triggered: false, findings_n: 0,
+      gh_issue: { status: "skip", reason: "findings=0(全部正常)" },
+      webhook: { status: "skip", reason: "findings=0(全部正常)" },
+    }));
     const rep = renderRoundReport({
       roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
       ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
     });
     // 分句断言(现用例只做前缀匹配,S-3 补):false 原样分支
     assert.match(rep, /锚巡检\(5 个答案已知的地段\):全部正常,没有触发出口。 — 08-anchor-sweep\.json/);
+    assert.doesNotMatch(rep, /已有同标题票/, "全绿轮没有查重命中,不得写「未重复外发」(#1522 r2 回归)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1522 回修 P3-2:skip 命中轮的人读面 — dedupe=<status> 入出口行,skip 分句防误读", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-dedupe-"));
+  try {
+    fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({ records: [] }));
+    fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify({ urls_n: 5, buckets: {} }));
+    fs.writeFileSync(path.join(dir, "02-verify-survivors.json"), JSON.stringify({ survivors: [] }));
+    fs.writeFileSync(path.join(dir, "02-verify-suppressed.json"), JSON.stringify({ suppressed: [] }));
+    fs.writeFileSync(path.join(dir, "03-triage-hypotheses.json"), JSON.stringify({ hypotheses: [] }));
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ n_total: 5, n_fail: 1,
+      failures: [{ ip: "223.5.5.5", expect: "clean", reason: "accused" }] }));
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep-exits.json"), JSON.stringify({
+      triggered: true, findings_n: 1,
+      gh_issue: { status: "skip", skip_reason: "exists:1217(CLOSED)" },
+      webhook: { status: "skip", reason: "exists_issue" },
+      dedupe: { status: "hit", issue_number: 1217, truncated: true } }));
+    const rep = renderRoundReport({
+      roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
+    });
+    assert.match(rep, /dedupe=hit\(truncated\)/, "人读面看得到查重结果(#1198 判例:读不了与没登记分开)");
+    assert.match(rep, /已有同标题票,未重复外发/, "skip 命中不出裸「已触发」防误读");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
