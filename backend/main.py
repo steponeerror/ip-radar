@@ -833,17 +833,26 @@ _login_audit_logger = logging.getLogger("ipradar.admin_login")
 
 
 def _mask_login_id(username: str) -> str:
-    """账号标识脱敏:localpart 只留前 2 字符 + "***"(域保留,运维能分辨
-    撞的是哪个账号面);无 @ 的整串按敏感面处理,同规则截断。"""
+    """账号标识脱敏:localpart 长度 >2 才留前 2 字符 + "***"(前缀只取
+    可打印字符,防控制字符日志注入——username 是攻击者可控输入);长度
+    ≤2 整段打码,不半泄露(评审 P2);域保留,运维能分辨撞的是哪个账号面;
+    无 @ 的整串按敏感面处理,同规则截断。"""
+    def _prefix2(s: str) -> str:
+        head = "".join(ch for ch in s[:2] if ch.isprintable())
+        return head + "***" if head else "***"
     if "@" in username:
         local, _, domain = username.partition("@")
-        return (local[:2] or "*") + "***@" + domain
-    return (username[:2] or "*") + "***"
+        if len(local) > 2:
+            return _prefix2(local) + "@" + domain
+        return "***@" + domain
+    return _prefix2(username) if len(username) > 2 else "***"
 
 
 def _login_fail_reason(status: int) -> str:
     """失败原因闭集类别(审计检索用):400 = 凭据错,429 = 限流踢,
-    其余(503 admin 未配置等)按 http_<code> 直报。"""
+    其余状态码留 http_<code> 兑底——实际不可达:admin 未配置走 ApiError
+    handler、缺字段走校验 handler,都不经过这里(评审 P2,写明审计
+    只盖 400 / 429)。"""
     if status == 400:
         return "bad_credentials"
     if status == 429:
@@ -857,14 +866,22 @@ async def _audit_login_failure(request: Request, status: int) -> None:
     if not (request.method == "POST"
             and request.url.path == "/api/auth/jwt/login"):
         return
-    try:
-        form = await request.form()   # Starlette 缓存 _form,已消费时是复用
-        username = str(form.get("username") or "")
-    except Exception:
-        username = ""
+    username = ""
+    if status == 400:
+        # 只在 400(凭据错)读表单:该路径体已被端点消费,Starlette 缓存
+        # _form,这里是复用零成本。429 路径体未被读过(限流包装在端点上,
+        # 抛出前不碰 body),整读会成为不限速的放大面(评审 P1,2GB 小机),
+        # 故 429 不碰体,id 记 "-"。且 429 行的 id 语义只是「对方输入的串」:
+        # 限流桶计所有尝试,不代表该账号存在、不代表凭据对错;暴力探测与
+        # 管理员连错靠 ip 字段区分。
+        try:
+            form = await request.form()
+            username = str(form.get("username") or "")
+        except Exception:
+            username = ""
     _login_audit_logger.warning(
         "admin login failed: id=%s ip=%s reason=%s",
-        _mask_login_id(username),
+        _mask_login_id(username) if username else "-",
         request.client.host if request.client else "unknown",
         _login_fail_reason(status),
     )
