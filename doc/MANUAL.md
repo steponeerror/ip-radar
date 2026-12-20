@@ -24,7 +24,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (85 of the 93 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (86 of the 94 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -133,7 +133,7 @@ Click a key's row to expand its details panel. It runs, in order: the key's own 
 
 A few boundaries:
 
-- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents and certsi_hashes and phishdestroy — seventeen in total; threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fourteen carry none: netapi_domains, spamdomains and sgitf_ai_agents only domain rows, loldrivers, aprensec_malware and certsi_hashes only hash rows, phishunt and phishing_database only URL rows, and smet_nrd is attribute-only (registration dates, never votes); threatdefence's key rows and IP rows are two separate evidence segments, so its IP evidence behaves exactly like any other source's); their IP evidence is unchanged.
+- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents, certsi_hashes, phishdestroy and codelake — eighteen in total; threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fifteen carry none: netapi_domains, spamdomains, sgitf_ai_agents and codelake only domain rows, loldrivers, aprensec_malware and certsi_hashes only hash rows, phishunt and phishing_database only URL rows, and smet_nrd is attribute-only (registration dates, never votes); threatdefence's key rows and IP rows are two separate evidence segments, so its IP evidence behaves exactly like any other source's); their IP evidence is unchanged.
 - A key that is not in a key store comes back with no evidence, exactly like an IP: no evidence is not innocence.
 - Querying a file hash produces no score and no confidence number — only one of three conclusions: Malicious (at least one intel source has an accusing row for it), Not found (no intel source lists it — that is "no record", not "clean"), or Not malicious (only benign intel sources said so). The STIX export emits an indicator only for Malicious, without confidence; the CSV export writes one of the three conclusion words (`malicious` / `not_found` / `benign`) in the `verdict` column and leaves the `verdict_confidence` column empty.
 - **Retention**: rows for file hashes an intel source once listed but no longer does — we keep our own copy and keep answering queries with it (file hashes only; code name `retention`). Rows served from retention carry a "retention" mark and a "last listed" date in the details panel, and are listed after the rows from current evidence. A hash is flagged **over 5 years** when its most recent activity is at least 5 × 365.25 days ago — per source, the later of last-seen and last-listed; across sources, the latest; a hash still listed by any source is never flagged. The flag only marks the row: nothing is deleted, and a row flagged **over 5 years** still counts as an accusing row — all three conclusions can still be reached with it.
@@ -192,7 +192,7 @@ After sign-in you get three tabs (plus a floating task-progress pill that mirror
 
 ### Sources (default tab)
 
-![The admin Sources tab: 94 sources (93 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
+![The admin Sources tab: 95 sources (94 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
@@ -233,7 +233,7 @@ The public page's top banner includes a **Check for updates** button and, when a
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 93 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 94 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
@@ -532,6 +532,8 @@ The scheduler tracks every source's liveness but says nothing unless you wire a 
 
 Alerts take effect on restart. Per-source health stays visible under `/api/sources` regardless.
 
+One more voice: when the cron-lane ops health round (`deploy/ops-cron-v2.sh`) fails to close, the round wrapper (`ops/agent-v2/round-fail-alert.mjs`, #1578) deduplicates by round id — appends one `round_failed` ledger row and sends a single apprise alert (body carries the exit code and the log tail); successful rounds stay silent, and an apprise failure is only logged, never failing the cron.
+
 ### Disk-cache warming (off by default)
 
 The same switch as for parallel lookups (see **Spinning-disk deployments** above), `IP_RADAR_DISK_CACHE_TIER`, also turns on warming of the v4 databases: after startup (when sources need refreshing it first waits for the refresh to settle, at most `IP_RADAR_WARM_STARTUP_WAIT_MAX_S` seconds, default 180; set 0 = don't wait), after each source rebuild, and on a timer (`IP_RADAR_WARM_INTERVAL_H`, hours, default 2), the app reads them fully via O_DIRECT so the hot data stays pinned in the cache layer. On any other machine leave it off — it changes nothing when disabled (no thread, no reads, no hooks).
@@ -635,6 +637,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | mirage_feed | [OffSeq Mirage](https://github.com/offseq/mirage-feed) | Multi-sensor honeypot attacker records (7-day window, tags / ATT&CK / CVE-KEV / confidence) | |
 | netapi | [NetAPI](https://netapi.com/compromised-ips/) | Honeypot attacker records (48-hour window, attack types / ATT&CK / CVE; CC BY 4.0) | |
 | netapi_domains | [NetAPI](https://netapi.com/compromised-urls/) | Compromised-domain list (sinkhole and phishing, three threat_type classes, domain rows only; CC BY 4.0) | |
+| codelake | [codelake Research](https://research.codelake.dev/feeds/) | C2 / exfil domains from confirmed-malicious packages, with package + version + first-seen per row (domain rows only; free to use, attribution appreciated but not required) | |
 | spamdomains | [tsirolnik/spam-domains-list](https://github.com/tsirolnik/spam-domains-list) | Spam / temporary-email domain list (domain rows only, no IP rows; MIT) | |
 | loldrivers | [LOLDrivers](https://www.loldrivers.io/) | Known-vulnerable / malicious Windows driver sample hashes (MD5/SHA1/SHA256, hash rows only, no IP rows; vulnerable drivers flagged suspicious; Apache-2.0) | |
 | phishunt | [phishunt.io](https://phishunt.io/feed.txt) | Real-time suspicious phishing / scam-site URL feed (URL + derived-domain rows, no IP rows; publisher marks entries "suspicious", confidence not always 100%; CC0 1.0) | |

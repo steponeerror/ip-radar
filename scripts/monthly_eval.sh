@@ -672,7 +672,7 @@ echo
 # 不持门, 不另设族员):model/dsem/agg-share/sinkhole-probe/
 # anchor-readouts/truth-v2/truth-v2-readout/audit/anchors 落 model/
 # 子目录,all/temporal/readout 落报告根(monthly-*.md 缺月轮读数即缺员)。
-echo "==> 报告族齐全校验(model/all/anchors/dsem/agg-share/sinkhole-probe/anchor-readouts/truth-v2/truth-v2-readout/audit/temporal/positive-recall/same-start-audit/keyed-evidence/readout)"
+echo "==> 报告族齐全校验(model/all/anchors/dsem/agg-share/sinkhole-probe/anchor-readouts/truth-v2/truth-v2-readout/audit/temporal/positive-recall/same-start-audit/keyed-evidence/conflict-events/readout)"
 check_family model    model 'model-*.json'
 # all 腿排除: temporal-*/northstar-* 同带 ts 后缀形状但不属逐源 verdict
 # 件 —— northstar(#185 能力轨观测件)若不排除, 会顶替 all 腿满足校验
@@ -709,6 +709,9 @@ check_family same-start-audit same-start-audit 'same-start-audit-*.json'
 check_family keyed-evidence model 'keyed-scorecard-*.json'
 check_family keyed-evidence model 'keyed-ablation-*.json'
 check_family keyed-evidence model 'keyed-verdict-*.json'
+# #1593 冲突事件读数件(评审 P2-1):月报「冲突事件」节有读者;空件也落,
+# 所以缺件只可能是消融腿没跑或写盘失败——缺员即退出 1,不推心跳。
+check_family conflict-events model 'conflict-events-*.ndjson'
 check_family readout  ''     'monthly-*.md'
 
 # ── #453:评估报告推送(报告族齐全校验之后、心跳之前)──

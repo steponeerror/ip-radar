@@ -85,11 +85,6 @@ UPLOAD_CASES = [
     ("upload-deep", lambda: {"files": {"file": ("x.csv", b"[" * 2000)}}),
 ]
 
-# huge-field / binary 两格原标严格 xfail(#1175:csv.Error 未接,匿名
-# upload 回 500)。#1175 修复落地(csv.Error 接成 400)后摘标,
-# 两格转为正常通过(2026-12-16)。
-XFAIL_UPLOAD_CSV_ERROR = set()
-
 # GET 路径乱码矩阵(动态段 /api/lookup/{ip} 与 /{ip}/stix 共用)。
 PATH_GARBAGE = [
     ("garbage-utf8", "/api/lookup/%FF%FE"),
@@ -192,10 +187,7 @@ def test_query_stream_malformed_body(anon_client, error_log_line,
 
 
 @pytest.mark.parametrize("input_class,build", [
-    pytest.param(c, b, marks=pytest.mark.xfail(
-        strict=True, reason="#1175:csv.Error 未接,匿名 upload 回 500"))
-    if c in XFAIL_UPLOAD_CSV_ERROR else (c, b)
-    for c, b in UPLOAD_CASES
+    (c, b) for c, b in UPLOAD_CASES
 ], ids=[c for c, _ in UPLOAD_CASES])
 def test_upload_stream_malformed(anon_client, error_log_line,
                                  input_class, build):

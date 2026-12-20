@@ -36,7 +36,7 @@ BASIS_SET = ("publisher_link", "source_fields", "own_lookup")
 # 判「已判比例」的最小分母;不到它不出比例(宁少算,勿多算)
 JUDGED_MIN_N = 10
 
-# 设计稿 §1.5 的格 = 源 × 类型,共 17 格(够 30 条的 15 个 + ransomware_live
+# 设计稿 §1.5 的格 = 源 × 类型(#1556 起含第二波三哈希源)(够 30 条的 15 个 + ransomware_live
 # 的 sha1/domain 两格按「全取」)。读数缺样本的格写「等人工核对」。
 READOUT_GRID = tuple(sorted(
     (source, kind)
@@ -46,6 +46,14 @@ READOUT_GRID = tuple(sorted(
         ("urlhaus", ("domain", "url")),
         ("ransomware_live", ("md5", "sha256", "url", "sha1", "domain")),
         ("netapi_domains", ("domain",)),
+        # 第二波新哈希源(#1556;事实依据 docs 仓 facts-1531.md §1.4):
+        # 三源 key_types = ("hash",),实际产键按各自数据形状开格——
+        # loldrivers / aprensec_malware 带 sha256/sha1/md5 三列,
+        # certsi_hashes 单列 sha256。开格 = #1531 试核入档的前置
+        # (此前 _validate 对这些源名直接 VerdictError)。
+        ("loldrivers", ("sha256", "md5", "sha1")),
+        ("aprensec_malware", ("sha256", "md5", "sha1")),
+        ("certsi_hashes", ("sha256",)),
     )
     for kind in kinds
 ))
@@ -53,6 +61,8 @@ READOUT_GRID = tuple(sorted(
 # 读数格的封闭集(评审 P3-3/P3-5):source / kind 只许取网格里出现过的值
 _CELL_SOURCES = tuple(sorted({s for s, _ in READOUT_GRID}))
 _CELL_KINDS = tuple(sorted({k for _, k in READOUT_GRID}))
+# 源 × 键型成对封闭(#1556):开什么格才收什么格,没开的键型同源也拒
+_CELL_PAIRS = frozenset(READOUT_GRID)
 
 # 抽样填的字段(核对人不可改):append 时以清单条目为准,verdicts 里
 # 写同名键会被清单值盖回(评审 P2-3);references 同律——清单给的出处
@@ -119,6 +129,11 @@ def _validate(verdict: dict, known_keys: set) -> dict:
     if verdict.get("kind") not in _CELL_KINDS:
         raise VerdictError(
             f"kind 必须取 {' / '.join(_CELL_KINDS)} 之一: {key}")
+    if (verdict.get("source"), verdict.get("kind")) not in _CELL_PAIRS:
+        # #1556:该源没开这个键型的格,拒(宁少算,勿多算)
+        raise VerdictError(
+            f"source×kind 不在 READOUT_GRID 网格里: {key} "
+            f"({verdict.get('source')}×{verdict.get('kind')})")
     verdict_in_set = verdict.get("verdict")
     if verdict_in_set not in VERDICT_SET:
         raise VerdictError(
