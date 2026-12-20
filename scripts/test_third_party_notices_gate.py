@@ -77,3 +77,92 @@ def test_gate_reds_on_committed_file_drift():
         [sys.executable, str(CHECK)], capture_output=True, text=True, timeout=120
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _committed() -> str:
+    return OUTPUT.read_text(encoding="utf-8")
+
+
+def test_classifier_strips_osi_prefix():
+    """review-1640 P2-3:只有 classifier 的发行版,剥掉「OSI Approved :: 」前缀。"""
+    class FakeMD(dict):
+        def get_all(self, key, default=None):
+            return ["License :: OSI Approved :: BSD-3-Clause"] if key == "Classifier" else (default or [])
+
+    class FakeDist:
+        metadata = FakeMD({"Name": "x"})
+
+    assert gen._python_license(FakeDist()) == "BSD-3-Clause"
+
+
+def test_gate_reds_on_header_count_drift():
+    """review-1640 P2-2:头部三面合计数漂移,闸红(纯函数,不碰真文件)。"""
+    text = _committed().replace("个第三方包", "个第三方包x", 1)
+    with pytest.raises(SystemExit, match="头部"):
+        gen.check_committed(text)
+
+
+def test_gate_reds_on_frontend_section_drift():
+    """review-1640 P2-2:frontend 小节许可串漂移,闸红。"""
+    lines = _committed().splitlines(keepends=True)
+    start = next(i for i, ln in enumerate(lines) if ln.startswith("## frontend"))
+    for i in range(start, len(lines)):
+        if lines[i].startswith("| ") and not lines[i].startswith(("| 包", "|---")):
+            lines[i] = lines[i].replace("MIT", "MIT-or-later", 1)
+            break
+    else:
+        pytest.fail("frontend 表无行可改")
+    with pytest.raises(SystemExit, match="package-lock.json 面与重新生成不一致"):
+        gen.check_committed("".join(lines))
+
+
+def test_gate_reds_on_backend_row_mismatch():
+    """review-1640 P2-2:backend 钉版行名/版本不符,闸红。"""
+    lines = _committed().splitlines(keepends=True)
+    start = next(i for i, ln in enumerate(lines) if ln.startswith("## backend"))
+    for i in range(start, len(lines)):
+        if lines[i].startswith("| ") and not lines[i].startswith(("| 包", "|---")):
+            cells = lines[i].split("|")
+            cells[1] = f" {cells[1].strip()}-wrong "
+            lines[i] = "|".join(cells)
+            break
+    else:
+        pytest.fail("backend 表无行可改")
+    with pytest.raises(SystemExit, match="钉版"):
+        gen.check_committed("".join(lines))
+
+
+def test_gate_reds_on_backend_license_mismatch():
+    """review-1640 P2-2:backend 许可串与当前环境不符,闸红(取环境里装了的钉版行)。"""
+    lines = _committed().splitlines(keepends=True)
+    start = next(i for i, ln in enumerate(lines) if ln.startswith("## backend"))
+    changed = False
+    for i in range(start, len(lines)):
+        if lines[i].startswith("| ") and not lines[i].startswith(("| 包", "|---")):
+            cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+            if cells[2] != "(本环境未装,许可以生成环境为准)":
+                cells[2] = "NOT-A-LICENSE"
+                lines[i] = "| " + " | ".join(cells) + " |\n"
+                changed = True
+                break
+    assert changed, "backend 表全是缺钉版行,此用例不适用"
+    with pytest.raises(SystemExit, match="许可串与当前环境不一致"):
+        gen.check_committed("".join(lines))
+
+
+def test_lock_packages_rejects_missing_packages_key(tmp_path):
+    """review-1640 P2-4:lock 无 packages 键(降版/格式变更)拒绝,不放空表。"""
+    lock = tmp_path / "package-lock.json"
+    lock.write_text(json.dumps({"lockfileVersion": 1, "dependencies": {}}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="packages 键缺失或为空"):
+        gen._lock_packages(lock)
+
+
+def test_lock_packages_dedupes_installed_copies(tmp_path):
+    """review-1640 P2-1:同一 name@version 的嵌套安装副本只计一次。"""
+    lock = _write_lock(tmp_path, {
+        "node_modules/ajv": {"name": "ajv", "version": "8.20.0", "license": "MIT"},
+        "node_modules/a/node_modules/ajv": {"name": "ajv", "version": "8.20.0", "license": "MIT"},
+        "node_modules/b/node_modules/ajv": {"version": "8.20.0", "license": "MIT"},
+    })
+    assert gen._lock_packages(lock) == [("ajv", "8.20.0", "MIT")]

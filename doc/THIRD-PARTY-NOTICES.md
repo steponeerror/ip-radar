@@ -2,11 +2,14 @@
 
 本文件由 `scripts/generate_third_party_notices.py` 生成(**勿手改**;改动锁文件 /
 constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
-重新生成的结果比对)。三面合计 477 + 306 + 71 个第三方包,
-经盘点(#744 探索 46,2026-12-20)全部为宽松许可,无 GPL/AGPL/LGPL/SSPL/商用限制条款;
-义务以保留声明与 NOTICE 为主。backend 面只列 constraints.txt 钉版(未钉的传递依赖
-不进清单,是已知欠账;venv 残留工具包待 #1623 裁决,不在钉版集天然排除)。本项目
-自身为 AGPL-3.0(见 LICENSE)。
+重新生成的结果比对)。三面合计 471 + 298 + 71 个第三方包(去重后的包名×版本;
+frontend/ops 面含 devDependencies,backend 面只含生产集,口径不对称是有意的——
+backend 清单对应生产镜像分发面)。经盘点(#744 探索 46,2026-12-20)无
+GPL/AGPL/LGPL/SSPL/商用限制条款——该声明只覆盖本清单;清单之外 backend venv 里的
+4 个 GPL/LGPL 残留包(decompyle3/xdis/spark-parser/pytricia,#1623 待裁)不在清单,
+也不在此声明范围内。弱 copyleft 仅 MPL-2.0(lightningcss / certifi / orjson,文件级,
+本项目未改其源码,义务为保留声明与源码可得);其余为宽松许可,义务以保留声明与
+NOTICE 为主。本项目自身为 AGPL-3.0(见 LICENSE)。
 
 
 ## frontend(npm 依赖)
@@ -172,11 +175,9 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 | acorn-jsx | 5.3.2 | MIT |
 | ajv | 6.15.0 | MIT |
 | ajv | 8.20.0 | MIT |
-| ajv | 8.20.0 | MIT |
 | ajv-formats | 2.1.1 | MIT |
 | ansi-colors | 4.1.3 | MIT |
 | ansi-regex | 5.0.1 | MIT |
-| ansi-regex | 6.6.0 | MIT |
 | ansi-regex | 6.6.0 | MIT |
 | ansi-styles | 5.2.0 | MIT |
 | aria-query | 5.3.0 | Apache-2.0 |
@@ -198,7 +199,6 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 | cli-cursor | 5.0.0 | MIT |
 | cli-spinners | 2.9.2 | MIT |
 | clsx | 2.1.1 | MIT |
-| cn | 0.2.6 | MIT |
 | cn | 0.2.6 | MIT |
 | cn | 0.4.0 | MIT |
 | code-block-writer | 13.0.3 | MIT |
@@ -320,7 +320,6 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 | jsesc | 3.1.0 | MIT |
 | json-schema-traverse | 0.4.1 | MIT |
 | json-schema-traverse | 1.0.0 | MIT |
-| json-schema-traverse | 1.0.0 | MIT |
 | json-schema-typed | 7.0.3 | BSD-2-Clause |
 | json-stable-stringify-without-jsonify | 1.0.1 | MIT |
 | json5 | 2.2.3 | MIT |
@@ -417,7 +416,6 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 | scheduler | 0.27.0 | MIT |
 | semver | 6.3.2 | ISC |
 | semver | 7.8.6 | ISC |
-| semver | 7.8.6 | ISC |
 | shadcn | 4.23.1 | MIT |
 | shebang-command | 2.0.0 | MIT |
 | shebang-regex | 3.0.0 | MIT |
@@ -435,7 +433,6 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 | string-width | 7.2.0 | MIT |
 | stringify-object | 5.0.0 | BSD-2-Clause |
 | strip-ansi | 6.0.1 | MIT |
-| strip-ansi | 7.2.0 | MIT |
 | strip-ansi | 7.2.0 | MIT |
 | strip-bom | 3.0.0 | MIT |
 | strip-final-newline | 2.0.0 | MIT |
@@ -546,7 +543,6 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 | @smithy/fetch-http-handler | 5.8.1 | Apache-2.0 |
 | @smithy/node-http-handler | 4.12.1 | Apache-2.0 |
 | @smithy/node-http-handler | 4.14.2 | Apache-2.0 |
-| @smithy/node-http-handler | 4.14.2 | Apache-2.0 |
 | @smithy/signature-v4 | 5.7.5 | Apache-2.0 |
 | @smithy/types | 4.20.0 | Apache-2.0 |
 | @stablelib/base64 | 1.0.1 | MIT |
@@ -577,9 +573,6 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 | content-disposition | 2.0.1 | MIT |
 | content-type | 1.0.5 | MIT |
 | content-type | 2.1.0 | MIT |
-| content-type | 2.1.0 | MIT |
-| content-type | 2.1.0 | MIT |
-| content-type | 2.1.0 | MIT |
 | cookie | 0.7.2 | MIT |
 | cookie-signature | 1.2.2 | MIT |
 | cors | 2.8.6 | MIT |
@@ -604,9 +597,7 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 | dom-serializer | 3.1.1 | MIT |
 | domelementtype | 2.3.0 | BSD-2-Clause |
 | domelementtype | 3.0.0 | BSD-2-Clause |
-| domelementtype | 3.0.0 | BSD-2-Clause |
 | domhandler | 5.0.3 | BSD-2-Clause |
-| domhandler | 6.0.1 | BSD-2-Clause |
 | domhandler | 6.0.1 | BSD-2-Clause |
 | domutils | 3.2.2 | BSD-2-Clause |
 | domutils | 4.0.2 | BSD-2-Clause |
@@ -779,8 +770,6 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 | turndown | 7.2.5 | MIT |
 | type-is | 2.1.0 | MIT |
 | typebox | 1.3.27 | MIT |
-| typebox | 1.3.27 | MIT |
-| typebox | 1.3.27 | MIT |
 | typebox | 1.4.2 | MIT |
 | typed-array-buffer | 1.0.3 | MIT |
 | typed-array-byte-length | 1.0.3 | MIT |
@@ -812,7 +801,7 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 
 | 包 | 版本 | 许可 |
 |---|---|---|
-| aiosqlite | 0.20.0 | OSI Approved :: MIT License |
+| aiosqlite | 0.20.0 | MIT License |
 | annotated-doc | 0.0.7 | MIT |
 | annotated-types | 0.8.0 | MIT |
 | antlr4-python3-runtime | 4.13.2 | BSD |
@@ -832,8 +821,8 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 | dnspython | 2.9.2 | ISC |
 | email-validator | 2.3.0 | Unlicense |
 | fastapi | 0.141.1 | MIT |
-| fastapi-users | 15.0.5 | OSI Approved :: MIT License |
-| fastapi-users-db-sqlalchemy | 7.0.0 | OSI Approved :: MIT License |
+| fastapi-users | 15.0.5 | MIT License |
+| fastapi-users-db-sqlalchemy | 7.0.0 | MIT License |
 | furl | 2.1.4 | Unlicense |
 | greenlet | 3.5.6 | MIT AND PSF-2.0 |
 | h11 | 0.16.0 | MIT |
@@ -854,7 +843,7 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 | orjson | 3.11.9 | MPL-2.0 AND (Apache-2.0 OR MIT) |
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause |
 | psutil | 6.1.0 | BSD-3-Clause |
-| pwdlib | 0.3.0 | OSI Approved :: MIT License |
+| pwdlib | 0.3.0 | MIT License |
 | pycparser | 3.12 | BSD-3-Clause |
 | pydantic | 2.14.4 | MIT |
 | pydantic_core | 2.50.5 | MIT |
@@ -873,7 +862,7 @@ constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会
 | SQLAlchemy | 2.0.58 | MIT |
 | starlette | 1.6.0 | BSD-3-Clause |
 | stix2 | 3.0.2 | BSD |
-| stix2-patterns | 2.1.2 | OSI Approved :: BSD License |
+| stix2-patterns | 2.1.2 | BSD License |
 | typing-inspection | 0.4.5 | MIT |
 | typing_extensions | 4.16.0 | PSF-2.0 |
 | tzdata | 2026.6 | Apache-2.0 |

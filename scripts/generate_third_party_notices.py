@@ -44,6 +44,10 @@ def _lock_packages(lock_path: Path) -> list[tuple[str, str, str]]:
     license 缺失的包直接报错退出——宁红不放 UNKNOWN 进入库件。
     """
     data = json.loads(lock_path.read_text(encoding="utf-8"))
+    if not data.get("packages"):
+        # review-1640 P2-4:lockfile 降版或键改名时静默出「0 + 0 + N」清单且闸照样绿,
+        # 宁红不放空表进入库件。
+        sys.exit(f"{lock_path}: packages 键缺失或为空,拒绝生成(疑似 lockfile 格式变更)")
     rows: list[tuple[str, str, str]] = []
     missing: list[str] = []
     for key, pkg in data.get("packages", {}).items():
@@ -61,7 +65,9 @@ def _lock_packages(lock_path: Path) -> list[tuple[str, str, str]]:
             f"{lock_path}: {len(missing)} 个包无 license 字段,拒绝生成(宁少算,勿多算):"
             f"\n  " + "\n  ".join(sorted(missing))
         )
-    return sorted(rows, key=lambda r: (r[0].lower(), r[1]))
+    # review-1640 P2-1:同一 name@version 的嵌套安装副本各占一行,按去重后的包计
+    # (宁少算,勿多算);清单本就按 (name, version) 排序,同一包多副本行完全相同。
+    return sorted(set(rows), key=lambda r: (r[0].lower(), r[1]))
 
 
 def _python_license(dist: importlib_metadata.Distribution) -> str:
@@ -71,11 +77,14 @@ def _python_license(dist: importlib_metadata.Distribution) -> str:
         value = (md.get(field) or "").strip()
         if value:
             return value
-    classifiers = [
-        c.split("::", 1)[1].strip()
-        for c in md.get_all("Classifier", [])
-        if c.startswith("License ::")
-    ]
+    classifiers = []
+    for c in md.get_all("Classifier", []):
+        if c.startswith("License ::"):
+            value = c.split("::", 1)[1].strip()
+            # review-1640 P2-3:剥掉「OSI Approved :: 」 trove 前缀,与 SPDX 写法对齐。
+            if value.startswith("OSI Approved :: "):
+                value = value[len("OSI Approved :: "):]
+            classifiers.append(value)
     if classifiers:
         return " / ".join(classifiers)
     return "UNKNOWN"
@@ -149,15 +158,21 @@ def _face_table(title: str, source_note: str, rows: Iterable[tuple[str, str, str
 
 
 def _counts(fe: int, ops: int, be: int) -> str:
+    # 头部口径(review-1640 P1-4 改写):backend 面 = 生产镜像冻结集(constraints
+    # 钉版),开发依赖与 venv 残留 4 个 GPL/LGPL 包(#1623)不在清单、也不在下面的
+    # 「零强 copyleft」声明范围内——这才是该声明唯一的罩外之物,必须点名。
     return f"""# THIRD-PARTY-NOTICES
 
 本文件由 `scripts/generate_third_party_notices.py` 生成(**勿手改**;改动锁文件 /
 constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
-重新生成的结果比对)。三面合计 {fe} + {ops} + {be} 个第三方包,
-经盘点(#744 探索 46,2026-12-20)全部为宽松许可,无 GPL/AGPL/LGPL/SSPL/商用限制条款;
-义务以保留声明与 NOTICE 为主。backend 面只列 constraints.txt 钉版(未钉的传递依赖
-不进清单,是已知欠账;venv 残留工具包待 #1623 裁决,不在钉版集天然排除)。本项目
-自身为 AGPL-3.0(见 LICENSE)。
+重新生成的结果比对)。三面合计 {fe} + {ops} + {be} 个第三方包(去重后的包名×版本;
+frontend/ops 面含 devDependencies,backend 面只含生产集,口径不对称是有意的——
+backend 清单对应生产镜像分发面)。经盘点(#744 探索 46,2026-12-20)无
+GPL/AGPL/LGPL/SSPL/商用限制条款——该声明只覆盖本清单;清单之外 backend venv 里的
+4 个 GPL/LGPL 残留包(decompyle3/xdis/spark-parser/pytricia,#1623 待裁)不在清单,
+也不在此声明范围内。弱 copyleft 仅 MPL-2.0(lightningcss / certifi / orjson,文件级,
+本项目未改其源码,义务为保留声明与源码可得);其余为宽松许可,义务以保留声明与
+NOTICE 为主。本项目自身为 AGPL-3.0(见 LICENSE)。
 
 """
 
@@ -276,7 +291,7 @@ def main() -> None:
     args = parser.parse_args()
     if not args.check:
         content = build_notices(require_full_env=True)
-        OUTPUT.write_text(content, encoding="utf-8")
+        OUTPUT.write_text(content, encoding="utf-8", newline="\n")  # review-1640 P2-6:钉死 LF
         print(f"written: {OUTPUT.relative_to(REPO_ROOT)}")
         return
     if not OUTPUT.exists():

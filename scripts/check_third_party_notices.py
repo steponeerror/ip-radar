@@ -4,7 +4,7 @@
 薄壳:用当前解释器跑 scripts/generate_third_party_notices.py --check。
 口径(两轮 CI 实跑换来的,详见生成脚本 docstring):frontend/ops 面 +
 头部逐字节比对;backend 面 = constraints.txt 钉版行(名+版本必核),许可串
-仅当当前环境装了该钉版才重验——CI repo_gates 不装个别钉版(实测 cabby==0.1.23
+仅当当前环境装了该钉版才重验——CI backend job 环境不装个别钉版(实测 cabby==0.1.23
 缺阵),整件逐字节比对在 CI 必红。本地环境齐全时退化为整件逐字节比对。
 """
 from __future__ import annotations
