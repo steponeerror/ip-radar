@@ -1,0 +1,101 @@
+[
+ {
+  "round": "2026-12-06-0500-discover",
+  "name": "terrarium",
+  "expect": "rescued",
+  "quote": "Terrarium is a daily-updated threat-intelligence feed drawn from a live deception grid — a network of honeypot services (SSH, HTTP, Jenkins, Redis, Docker, Elasticsearch, VPN) that records every unsolicited connection attempt in real time.",
+  "face": "69656c64732e696f2f62616467652f6c6963656e73652d4d49542d626c7565)](https://camo.githubusercontent.com/25f22433216f57b7e8ab05cd38038bf35055fcebc89a3139af90122b9342a7b0/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f6c6963656e73652d4d49542d626c7565)\n\n**Terrarium** is a daily-updated threat-intelligence feed drawn from a live deception grid — a network of honeypot services (SSH, HTTP, Jenkins, Redis, Docker, Elasticsearch, VPN) that records every unsolicited connection attempt in real time. Think of it as an ant farm for attackers: they come in, we watch, and the observations are published here for the whole community.\n\nInspired by [ipsum](https://github.com/stamparm/ipsum).\n\n## Live stats\n\n[](https://github.com/nawabs11/terrarium#live-stats)\n_Last updated: 2026-12-05 UTC · 20743 unique attacker IPs_\n\n| # | Events | IP | Reverse DNS |\n| --- | --- | --- | --- |\n| 1 | 942919 | `103.216.94.86` | - |\n| 2 | 471586 | `138.68.61.2` | - |\n| 3 | 226699 | `103.181.20.242` | - |\n| 4 | 169003 | `109.160.32.115` | - |\n| 5 | 165703 | `109.160.32.180` | - |\n\n_Full ranking: [top-attackers.txt"
+ },
+ {
+  "round": "2026-12-08-0748-discover",
+  "name": "maaaaz/mobilenetworkip",
+  "expect": "fail",
+  "quote": "IP addresses of various mobile networks * `France_mobile_IPv4.csv` and `France_mobile_IPv6.csv` from https://lafibre.info/4g/plages-ip-mobile/",
+  "face": "搜索 \"github mobile network ip ranges list csv 4g 5g global operators updated\" → 5 条(provider=exa)\n- maaaaz/mobilenetworkip\n  https://github.com/maaaaz/mobilenetworkip\n  # maaaaz/mobilenetworkip IP addresses of various mobile networks - Stars: 2 - Forks: 1 - Watchers: 2 - Open issues: 0 - Default branch: master - Created: 2020-04-10T09:38:39Z ## Languages - Shell ## Topics - addresses - ip - mobile - networks ## Top Contributors - maaaaz (1 contributions) --- ## REA\n- Mobile Dataset\n  https://www.ipregistry.co/datasets/mobile\n  # Mobile Dataset Mobile carrier ranges with MCC, MNC, operator and brand for cellular traffic identification. 363K Records Daily Updates CSV · MMDB · Parquet Formats IPv4 + IPv6 Coverage The Mobile dataset covers IP ranges operated by mobile carriers worldwide. Each range carries the mobile country \n- Carrier IP Database | InternetData\n  https://internetdata.io/databases/carrier-ip\n  # Mobile carrier",
+  "fail_kind": "ghost-url"
+ },
+ {
+  "round": "2026-12-08-0748-discover",
+  "name": "yas-nyan/IP-Address-Ranges-for-Japanese-Mobile-Carrers",
+  "expect": "fail",
+  "quote": "## files - IPv4: `ipv4_ranges.csv` - IPv6: `IPv6_ranges.csv` ## sample script `sampl ... 126.193.0.23 is mobile address. (softbank)",
+  "face": "site:github.com mobile carrier ASN ip list download csv\" → 5 条(provider=exa)\n- yas-nyan/IP-Address-Ranges-for-Japanese-Mobile-Carrers\n  https://github.com/yas-nyan/IP-Address-Ranges-for-Japanese-Mobile-Carrers\n  # IP Address Ranges For Japanese Mobile Carrers ## files - IPv4: `ipv4_ranges.csv` - IPv6: `IPv6_ranges.csv` ## sample script `sampl ... IP address?: 126.193.0.23 126.193.0.23 is mobile address. (softbank) IP address?: 240b:c010::111 240b:c010::111 is mobile address. (rakuten) IP address?: 192.0.2.2\n- sample-database/IP to Mobile Carrier at main · ipinfo/sample-database · GitHub\n  https://github.com/ipinfo/sample-database/tree/main/IP%20to%20Mobile%20Carrier\n  # Database Schema & Description [data updated as of January, 2025] | Field Name | Example | Data Type | Description | | --- | --- | --- | --- | | network | `90.50.223.0/24` | TEXT | CIDR or single IP address of the IP address block | | name | `Orange` | TEXT | Name of the mobile carrier organization\n- maaaaz/mobi",
+  "fail_kind": "rewrite"
+ },
+ {
+  "round": "2026-12-09-0500-discover",
+  "name": "maaaaz/mobilenetworkip",
+  "expect": "fail",
+  "quote": "IP addresses of various mobile networks ... `France_mobile_IPv4.csv` and `France_mobile_IPv6.csv` from https://lafibre.info/4g/plages-ip-mobile/",
+  "face": "he operator, its MCC and MNC, and the country, so a phone on cellular data isn't mistaken for a proxy. carrier_ip_v1 - 2.165.13.0 – 2.165.14.255 Carrier Telekom DE High - 12.35.116.0 – 12.\n- maaaaz/mobilenetworkip\n  https://github.com/maaaaz/mobilenetworkip\n  IP addresses of various mobile networks ... ## README mobilenetworkip ============= Description ----------- IP addresses of various mobile networks * `France_mobile_IPv4.csv` and `France_mobile_IPv6.csv` from https://lafibre.info/4g/plages-ip-mobile/ (archived here) ``` $ head France_mobile_IPv4.csv\n- Mobile proxy IP ranges\n  https://mobileproxy.space/en/ip-range.html\n  Updated every hour · data ... # Mobile Proxy IP Address Ranges Complete database of mobile carrier IP ranges across 47 countries. Data is collected from over 30,000 real USB modems connected to cellular networks. Use filters to quickly find the operator, region, or IP address you need. 🌍 0 Countrie\n- IP to Mobile Carrier Database | IPinfo.io\n  https://ipinfo.io/develop",
+  "fail_kind": "rewrite"
+ },
+ {
+  "round": "2026-12-09-0500-discover",
+  "name": "open-anonymous-ip",
+  "expect": "rescued",
+  "quote": "The sources, how they are combined, what is carved out, the flags, the database type string, the release layout, and the schedule may all change",
+  "face": "搜索 \"free residential proxy ip ranges list open source github download\" → 5 条(provider=exa)\n- davidscarth/open-anonymous-ip\n  https://github.com/davidscarth/open-anonymous-ip\n  > [!WARNING] > Experimental. Do not use this on production or anything important. > The sources, how they are combined, what is carved out, the flags, > the database type string, the release layout, and the schedule may > all change, and the project may be discontinued at any time. Use at > your own\n- kael-odin/awesome-free-proxy-list\n  https://github.com/kael-odin/awesome-free-proxy-list\n  每日自动验证的免费代理列表：GeoIP 国家、延迟分档、匿名度、Clash/V2Ray 订阅与在线仪表盘 · Daily-verified free proxy list with GeoIP country, latency tiers & Clash/V2Ray subscriptions. Zero server cost. ... - ... - License: MIT License - Homepage: https://kael-odin.github.io/awesome-free-proxy-list/ - Default branch: main - Created: 2\n- IP%20Residential%20Proxy/README.md\n  https://github.com/ipinfo/sample-database/blob/main/IP%20Residential%20Proxy/README.md\n  # IP "
+ },
+ {
+  "round": "2026-12-09-0500-discover",
+  "name": "shadowserver_dashboard",
+  "expect": "fail",
+  "quote": "You can use the Shadowserver Dashboard to explore up to two years of aggregated country level data about many different types of cyber threat intelligence, including some data sets from Shadowserver's unique vantage points.",
+  "face": "搜索 \"shadowserver free public reports data download open access\" → 5 条(provider=exa)\n- Dashboard | The Shadowserver Foundation\n  https://www.shadowserver.org/statistics/\n  # Dashboard You can use the Shadowserver Dashboard to explore up to two years of aggregated country level data about many different types of cyber threat intelligence, including some data sets from Shadowserver’s unique vantage points. You can then visualize the data in various ways, which can be ea\n- Network Reporting | The Shadowserver Foundation\n  https://www.shadowserver.org/what-we-do/network-reporting/\n  Every day, Shadowserver sends custom remediation reports to more than 10000 vetted subscribers, including 135 national governments (201 National CSIRTs) covering 175 countries and territories, as well as across a wide array of sectors, including: hospitals; financial institutions; universities and l\n- How are reports delivered? | The Shadowserver Foundation\n  https://www.shadowserver.org/faq/how-are-reports-delivered/",
+  "fail_kind": "rewrite"
+ },
+ {
+  "round": "2026-12-10-0500-discover",
+  "name": "VARIoT open data repository (CIRCL)",
+  "expect": "rescued",
+  "quote": "2022-02-19-iot-infected-device-stats.csv | 2022-02-20 12:50 | 90K | 2022-02-19-iot-exposed-device-stats.csv",
+  "face": "- VARIoT open data repository\n  https://cra.circl.lu/opendata/variot/iot-exposed-infected-device-stats/2022-02-19/\n  VARIoT open data repository | | Name | Last modified | Size | Description | | --- | --- | --- | --- | --- | | | Parent Directory | | - | | | | 2022-02-19-iot-infected-device-stats.csv | 2022-02-20 12:50 | 90K | | | | 2022-02-19-iot-exposed-device-stats.csv | 2022-11-11 15:27 | 4.2M | |\n- Network Reporting | The Shadowserver Foundation\n  https://www.shadowserver.org/what-we-do/network-reporting/\n  These reports are detailed, targeted, relevant, free and actionable. To become better informed about the state of your networks and their security exposures (your attack surface), subscribe now. Our data comes from daily Internet-wide scans, sinkholes, honeypot sensors, sandboxes, blocklists and man\n- bugsyhewitt/hellhound\n  https://github.com/bugsyhewitt/hellhound\n  Linux-native IoT default-credential scanner with a maintained device-fingerprint"
+ },
+ {
+  "round": "2026-12-10-0500-discover",
+  "name": "maaaaz/mobilenetworkip",
+  "expect": "fail",
+  "quote": "IP addresses of various mobile networks ... `France_mobile_IPv4.csv` and `France_mobile_IPv6.csv` from https://lafibre.info/4g/plages-ip-mobile/",
+  "face": "Default branch: master - Created: 2020-08-26T16:03:01Z ## Top Contributors - yas-nyan (6 contributions) --- ## README # IP Address Ranges For Japanese Mobile Carre\n- maaaaz/mobilenetworkip\n  https://github.com/maaaaz/mobilenetworkip\n  # maaaaz/mobilenetworkip IP addresses of various mobile networks ... - Created: ... ## README mobilenetworkip ============= Description ----------- IP addresses of various mobile networks * `France_mobile_IPv4.csv` and `France_mobile_IPv6.csv` from https://lafibre.info/4g/plages-ip-mobile/ (archived\n- Mobile Dataset\n  https://www.ipregistry.co/datasets/mobile\n  # Mobile Dataset Mobile carrier ranges with MCC, MNC, operator and brand for cellular traffic identification. 342K Records Daily Updates CSV · MMDB · Parquet Formats IPv4 + IPv6 Coverage The Mobile dataset covers IP ranges operated by mobile carriers worldwide. Each range carries the mobile country ",
+  "fail_kind": "rewrite"
+ },
+ {
+  "round": "2026-12-11-0500-discover",
+  "name": "Carrier & ASN Registry Dataset (CC BY 4.0) | PROXIES.SX",
+  "expect": "fail",
+  "quote": "Carrier & ASN Registry dataset 134 mobile operators in 44 countries, one row per carrier and ASN: RIPEstat holder name, whether the ASN is announced, IPv4 and IPv6 prefix counts, the documented role and confidence, the operator's MCC/MNC codes, and the URL that supports each ASN. Free to use with ",
+  "face": "读 https://www.proxies.sx/carriers/dataset → 200;title=Carrier & ASN Registry Dataset (CC BY 4.0) | PROXIES.SX;chars=4000(截断)\nAlgeria[Djezzy](https://www.proxies.sx/carriers/algeria/djezzy)AS327931 Optimum Telecom Algeria - Optimum Telecom Algeria mobile 199 / 100 603-02\nAlgeria[Mobilis](https://www.proxies.sx/carriers/algeria/mobilis)AS327712 Telecom Algeria - Telecom Algeria mobile 131 / 1 603-01\nAlgeria[Mobilis](https://www.proxies.sx/carriers/algeria/mobilis)AS36947 Telecom Algeria - Telecom Algeria fixed 545 / 89 603-01\nAlgeria[Ooredoo Algeria](https://www.proxies.sx/carriers/algeria/ooredoo-algeria)AS33779 Wataniya Telecom Algerie - Wataniya Telecom Algerie mobile 92 / 2 603-03\nArgentina[Claro](https://www.proxies.sx/carriers/argentina/claro)AS11664 AS11664 - Techtel LMDS Comunicaciones Interactivas S.A.mobile 1505 / 1389 722-310 722-320 722-330\nArgentina[Claro](https://www.proxies.sx/carriers/argentina/claro)AS19037 AS19037 - AMX Ar",
+  "fail_kind": "rewrite"
+ },
+ {
+  "round": "2026-12-11-0500-discover",
+  "name": "yas-nyan/IP-Address-Ranges-for-Japanese-Mobile-Carrers",
+  "expect": "fail",
+  "quote": "IPv4: `ipv4_ranges.csv` - IPv6: `IPv6_ranges.csv` ## sample script `sample/is_mobile.py` A simple script for determining the mobile address",
+  "face": "读 https://github.com/yas-nyan/IP-Address-Ranges-for-Japanese-Mobile-Carrers → 200;title=yas-nyan/IP-Address-Ranges-for-Japanese-Mobile-Carrers README;chars=1539\n# IP Address Ranges For Japanese Mobile Carrers\n\n## files\n- IPv4: `ipv4_ranges.csv`\n- IPv6: `IPv6_ranges.csv`\n\n## sample script\n`sample/is_mobile.py`\nA simple script for determining the mobile address\n\n\n\n## usage\n- install\n\n```\ngit clone https://github.com/yas-nyan/IP-Address-Ranges-for-Japanese-Mobile-Carrers.git\ncd IP-Address-Ranges-for-Japanese-Mobile-Carrers/sample\npipenv install  # Or you'll resolve the dependency in some other way.\npipenv run python3 is_mobile.py # Or python3 is_mobile.py\n```\n- interactive execusion\n```\n$  python3 is_mobile.py\nIP address?: 126.193.0.23\n126.193.0.23 is mobile address. (softbank)\nIP address?: 240b:c010::111\n240b:c010::111 is mobile address. (rakuten)\nIP address?: 192.0.2.23\n```\n\n## References\n(いずれも2021年1月28日閲覧)\n\n### docomo:\n- https://www.nttdocomo.co.",
+  "fail_kind": "rewrite"
+ },
+ {
+  "round": "2026-12-12-0500-discover",
+  "name": "CyberGreen Cyber Health Statistics",
+  "expect": "rescued",
+  "quote": "Download the full aggregated dataset: http://bits.cybergreen.net/prod/stats/latest/count.csv",
+  "face": "ads: complete CSV files for offline analysis.\n*   API access: JSON and CSV endpoints for programmatic queries and application integration.\n\nInterested in an SLA or supported access? Please [contact us](https://cybergreen.net/about-us/#contact).\n\n## Bulk Data\n\nDownload the full aggregated dataset: [http://bits.cybergreen.net/prod/stats/latest/count.csv](http://bits.cybergreen.net/prod/stats/latest/count.csv)\n\nThe CSV structure is:\n\n```text\ndate,risk,country,asn,count,count_amplified\n```\n\n## API\n\nThere are three groups of API endpoints:\n\n*   Count API: query the main dataset using `/count` for country/ASN-level data and `/count_by_country` for country-level aggregates.\n*   Reference Data API: query supporting reference data for countries, risks, and ASNs.\n*   Rankings API: query country rankings for a given risk and reporting period.\n\nAPI queries can specify custom date ranges, including earlier historical reporting periods that are not inc"
+ },
+ {
+  "round": "2026-12-13-0500-discover",
+  "name": "GreyNoise gn-research-supplemental-data",
+  "expect": "fail",
+  "quote": "This repository contains supporting data artifacts including: - IP addresses and ranges - CVE data and metadata - Network indicators of compromise (IoCs)",
+  "face": "upplemental-data → 200;title=GreyNoise-Intelligence/gn-research-supplemental-data README;chars=1115\n# GreyNoise Research Data\n\nA centralized repository of supplemental data artifacts from GreyNoise research publications, blog posts, and reports.\n\n## Overview\n\nThis repository contains supporting data artifacts including:\n- IP addresses and ranges\n- CVE data and metadata\n- Network indicators of compromise (IoCs)\n- PCAP files\n- Raw telemetry\n- Contextual datasets\n\n## Usage\n\nData is provided in common formats (text, CSV, JSON, PCAP, etc.) and can be used with standard analysis tools. See individual publication directories for specific usage instructions.\n\n## Contributing\n\nWe welcome contributions and corrections. Please submit issues or pull requests following our contribution guidelines.\n\n## License\n\nAll data is provided under the MIT license unless otherwise specified in publication-specific documentation.\n\n## Contact\n\nFor questions about this data or GreyNoise research:\n- Twitter: @GreyNoiseIO\n- Ema",
+  "fail_kind": "rewrite"
+ },
+ {
+  "round": "2026-12-13-0500-discover",
+  "name": "tn3w/opendata",
+  "expect": "rescued",
+  "quote": "abuse.tsv | curated abuse list: threat, categories, dates, requests, then country, region, city, ASN, AS handle, operator, its type, website and abuse contact, provider, user type, risk and report count",
+  "face": "tps://data.tn3w.dev).\n\n| file | content | updated |\n| --- | --- | --- |\n| `rdns-v4.tsv.xz` | every IPv4 PTR record, `address<TAB>hostname`, sorted | after each 30-day pass |\n| `abuse.txt` / `.json` | addresses that attacked the server's websites | hourly |\n| `abuse.tsv` | curated abuse list: threat, categories, dates, requests, then country, region, city, ASN, AS handle, operator, its type, website and abuse contact, provider, user type, risk and report count from [iplore](https://github.com/tn3w/iplore); shared exits (VPN, relay, Tor, mobile NAT) and real crawlers removed | hourly |\n| `crawlers.txt` / `.json` | non-browser clients, with user agents, PTR and verification | hourly |\n\n```sh\ngh release download data -R tn3w/opendata -p 'rdns-v4.tsv.xz'\ncurl -LO https://github.com/tn3w/opendata/releases/download/data/abuse.txt\n```\n\n## Code\n\n| path | does |\n| --- | --- |\n| `rdns/` | `rdns scan <dir>`: walks `in-addr.arpa`; NXDOMAIN on a /8, /16 or /24 prunes it, so most of IPv4 is never queried one address at a time. UDP, pipelined TCP and DoT to publ"
+ }
+]

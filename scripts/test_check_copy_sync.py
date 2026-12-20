@@ -131,6 +131,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "popularHost.notice":
             "公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。",
         "asset.popular_host": "公共服务主机",
+        # #1586 运营 tab 名组(admin-tab-ops-label)的规范键
+        "admin.tab.ops": "运营",
         # #1459:threatcluster 详情层署名许可串(专用键)
         "sources.detail.attributionLicenseThreatcluster": "许可：自用与非商业社区防御免费，须署名 ThreatCluster；作为商业产品或服务的一部分转发需授权",
     }
@@ -165,6 +167,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "popularHost.notice":
             "Popular service host: it appears in intel because samples contacted it or a feed listed it — that does not mean the host itself is malicious.",
         "asset.popular_host": "Popular service host",
+        # #1586 运营 tab 名组(admin-tab-ops-label)的 en 规范键
+        "admin.tab.ops": "Operations",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
@@ -280,7 +284,9 @@ def _minimal_repo(tmp_path: Path) -> Path:
         'threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十五家都没有：netapi_domains、spamdomains 与 sgitf_ai_agents 只有域名行),各自的 IP 证据一点没变。\n'
         '#1447 属性通道:芯片显示「域名注册日」;注册日来自每日新注册的域名清单;详情面板在「域名属性」区块显示。\n'
         '#1511 热门域:查询域名/网址命中热门主域名或其厂商子域时,结果带「公共服务主机」标签——公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。\n'
+        '#1586 管理台:登录后是五个 tab——Sources、API 密钥、Tasks、运营、设置。\n'
         '#1456 评审 P2-5:URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上。\n'
+        '#1578 cron 轮失败告警:轮包装层 ' + ccs.ZH_CRON_FAIL_ALERT + '(正文带退出码与日志尾行)。\n'
         + ccs.ZH_REDLINE + '\n'
         + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
     (root / "doc/MANUAL.md").write_text(
@@ -294,7 +300,9 @@ def _minimal_repo(tmp_path: Path) -> Path:
         'shows it in a dedicated "Domain attributes" block, with the source on hover.\n'
         '#1511 popular host: Popular service host: it appears in intel because samples '
         'contacted it or a feed listed it — that does not mean the host itself is malicious.\n'
+        '#1586 admin console: After sign-in you get five tabs — Sources, API Keys, Tasks, Operations and Settings.\n'
         '#1456 review P2-5: Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host\'s domain.\n'
+        '#1578 cron-lane failure alert: the round wrapper ' + ccs.EN_CRON_FAIL_ALERT + ' (body carries the exit code and the log tail).\n'
         + ccs.EN_REDLINE + '\n'
         + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
     # #1007 红线组的夹具(规范侧 doc/CONTEXT.md / README.md + zh 镜像
@@ -540,5 +548,20 @@ def test_every_mirror_detects_its_own_drift(tmp_path, eid, mi):
     assert mirror["path"] in joined, (mirror["path"], joined)
 
 
+def test_cron_fail_alert_manual_drift_red(tmp_path):
+    """#1578:手册 cron 轮失败句改写而名单条没跟 → 两条各自红(变异证红钉)。"""
+    root = _minimal_repo(tmp_path)
+    for fname, const, entry in (("doc/MANUAL.zh-CN.md", ccs.ZH_CRON_FAIL_ALERT, "cron-fail-alert-runbook-zh"),
+                                ("doc/MANUAL.md", ccs.EN_CRON_FAIL_ALERT, "cron-fail-alert-runbook-en")):
+        t = (root / fname).read_text(encoding="utf-8").replace(const, "drifted copy")
+        (root / fname).write_text(t, encoding="utf-8")
+    failures = ccs.check(root)
+    joined = "\n".join(failures)
+    assert "cron-fail-alert-runbook-zh" in joined, joined
+    assert "cron-fail-alert-runbook-en" in joined, joined
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+

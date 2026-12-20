@@ -7,10 +7,13 @@ alerts_state.py 已纠);本文件钉编排接线:事件入口 →
 """
 import json
 import time
+from contextlib import closing
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
-from ipdb import _alerts, _ops_notify, _ops_store
+from ipdb import _alerts, _ops_items, _ops_notify, _ops_store
 
 KEY403 = "spamhaus_drop|download|http_403"
 KEYGEN = "uribl|probe|timeout"   # 要裁类(非缺 key 族)
@@ -294,6 +297,60 @@ def test_item_created_supersedes_is_reopened(ops_env, delivered):
         {"dedup_key": {"source": "uribl", "probe_class": "probe",
                        "error_signature": "timeout"}}, deliver=delivered)
     assert len(delivered) == 1
+
+
+# ── #1606:snoozed 观察期内同键事件不重推 ──
+
+def _make_snoozed_item(source: str, probe_class: str, error_signature: str,
+                       wake_at: str = "2099-01-01T00:00:00Z") -> str:
+    res = _ops_items.create_item(
+        source=source, probe_class=probe_class, error_signature=error_signature,
+        action="retry_download", args={"source": source},
+        evidence={"feeds": ["a"]}, impact="i", rollback="r",
+        severity="medium", cause_group="download_failure", summary="s")
+    _ops_items.snooze_item(res["item"], wake_at)
+    return res["item"]
+
+
+def test_item_created_snoozed_item_never_repushes(ops_env, delivered):
+    """#1606(读数 2026-12-20:修复前重发):人点「继续观察」后,同键
+    事件在观察期内无论来几次都不推(wake_at 未到,list_items 呈现
+    snoozed);观察期结束(惰性唤醒成 active)恢复正常口径。
+
+    评审 review-1609 P2:修复前 delivered 长度 1(第二见按 deduped 推了一次);
+    「不建状态行」也要钉死——否则换成「snoozed 按 created 喂」本用例照样绿。"""
+    _make_snoozed_item("uribl", "probe", "timeout")
+    dk = {"dedup_key": {"source": "uribl", "probe_class": "probe",
+                        "error_signature": "timeout"}}
+    _ops_notify.item_created({"created": False}, dk, deliver=delivered)
+    _ops_notify.item_created({"created": False}, dk, deliver=delivered)
+    assert delivered == []   # 观察期内:不重发
+    assert _alerts.count_ops_state(_ops_notify.DETECTOR_SCOPE) == 0   # 不建状态行
+
+
+def test_item_created_snoozed_key_family_no_push_first(ops_env, delivered):
+    """#1606:缺 key 族即时类(push_first)在观察期内同样不推——否则
+    snooze 关状态行后下一次 401/403 事件立即重发。"""
+    _make_snoozed_item("spamhaus_drop", "download", "http_403")
+    _ops_notify.item_created(
+        {"created": False},
+        {"dedup_key": {"source": "spamhaus_drop", "probe_class": "download",
+                       "error_signature": "http_403"}}, deliver=delivered)
+    assert delivered == []
+    assert _alerts.count_ops_state(_ops_notify.DETECTOR_SCOPE) == 0   # 不建状态行
+
+
+def test_item_created_snooze_wake_resumes_normal_flow(ops_env, delivered):
+    """#1606:观察期结束(wake_at 已过,list_items 惰性呈现 active)后,
+    同键事件恢复正常口径:首见不推、第二见推。"""
+    _make_snoozed_item("uribl", "probe", "timeout",
+                       wake_at="2020-01-01T00:00:00Z")
+    dk = {"dedup_key": {"source": "uribl", "probe_class": "probe",
+                        "error_signature": "timeout"}}
+    _ops_notify.item_created({"created": False}, dk, deliver=delivered)
+    assert delivered == []   # 唤醒后首见不推
+    _ops_notify.item_created({"created": False}, dk, deliver=delivered)
+    assert len(delivered) == 1   # 第二见推(正常口径)
 
 
 # ── source_recovered(done 终态定点恢复)──
@@ -599,6 +656,8 @@ def test_daily_digest_once_per_day(ops_env, monkeypatch, digest_on):
     # 按 event 排除(修批 steering ③)也都不计(计入 5 即钉住全部排除)
     assert "昨日轮次 5 轮" in sent[0][1]
     assert "¥0.1800" in sent[0][1]  # 花费仍按当日全部有 cost 的行合计(口径不变)
+    # #1605 空态:ops_alert_state 零行时摘要写「无在挂告警」(无证据即无话)
+    assert "无在挂告警" in sent[0][1]
     assert _ops_notify.daily_digest_tick(now) is False   # 今日已发
     # 次日再判到
     now2 = now + 24 * 3600
@@ -616,6 +675,65 @@ def test_daily_digest_not_due_before_9am(ops_env, monkeypatch, digest_on):
                    tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
     assert _ops_notify.daily_digest_tick(now) is False
     assert sent == []
+
+
+# ── #1605(design-1580 §4.1 变体):摘要「异常键 N 个」→ 按作用域键清单 ──
+
+def _seed_ops_state(rows: list[tuple]) -> None:
+    """直插 ops_alert_state(#1605 只读读口测试夹具;表结构不动)。
+    rows = (scope, dedup_key, active_since, last_notified)。"""
+    with closing(_alerts._connect()) as conn, conn:
+        for scope, key, since, notified in rows:
+            conn.execute(
+                "INSERT INTO ops_alert_state"
+                " (scope, dedup_key, active_since, last_notified, meta_json)"
+                " VALUES (?,?,?,?,NULL)", (scope, key, since, notified))
+
+
+_DIGEST_NOW = datetime(2026, 12, 1, 10, 0,
+                       tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
+
+
+def test_daily_digest_lists_keys_by_scope(ops_env, monkeypatch, digest_on):
+    """有状态行 → 按作用域分组列键,带挂起时长与推没推过(#1605)。"""
+    sent: list[tuple] = []
+    monkeypatch.setattr(_alerts, "push",
+                        lambda title, body: sent.append((title, body)))
+    _seed_ops_state([
+        ("detector", "uribl|probe|timeout", _DIGEST_NOW - 3600 * 5, None),
+        ("itemize:health", "vt|feed|stale", _DIGEST_NOW - 3600 * 30,
+         _DIGEST_NOW - 3600 * 20),
+        ("round_fail:discover", "discover|model_face", _DIGEST_NOW - 600, None),
+    ])
+    assert _ops_notify.daily_digest_tick(_DIGEST_NOW) is True
+    body = sent[0][1]
+    assert "[源探测器] uribl|probe|timeout(挂起 5 小时,未推送)" in body
+    assert "[健康轮条目(health)] vt|feed|stale(挂起 30 小时,已推送)" in body
+    assert "[轮次失败(discover)] discover|model_face(挂起 不足 1 小时,未推送)" in body
+    assert "无在挂告警" not in body
+
+
+def test_daily_digest_caps_keys_per_scope(ops_env, monkeypatch, digest_on):
+    """超每作用域上限(_DIGEST_KEY_CAP=10)→ 只列 10 行 + 「还有 N 个」
+    (#1605,宁少算,不往 Lark 倒几百行)。"""
+    sent: list[tuple] = []
+    monkeypatch.setattr(_alerts, "push",
+                        lambda title, body: sent.append((title, body)))
+    _seed_ops_state([
+        ("detector", f"src{i:02d}|probe|timeout", _DIGEST_NOW - 3600, None)
+        for i in range(12)
+    ])
+    assert _ops_notify.daily_digest_tick(_DIGEST_NOW) is True
+    body = sent[0][1]
+    assert "[源探测器] src09|probe|timeout" in body      # 第 10 行还在
+    assert "src10|probe|timeout" not in body              # 超上限的不列
+    assert "[源探测器] 还有 2 个" in body
+
+
+def test_daily_digest_empty_state_says_no_alerts(ops_env):
+    """空态用例(#1605):零状态行 → 「无在挂告警」。"""
+    msg = _ops_notify._render_digest(_DIGEST_NOW)
+    assert "无在挂告警" in msg["body"]
 
 
 # ── #1218 ②B:after_round → 连续 N 轮健康自动关(轮转挂点接线)──

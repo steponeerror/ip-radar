@@ -168,23 +168,71 @@ export async function ghIssueCreate({ title, body, labels = ["needs-triage"] } =
     return { ok: false, dry_run: false, cmd, issue_url: null, error: { code: cls.code, reason } };
   }
 }
-// 全量票清单(#958 修批 P1-1/P1-2/P2-4,评审改法 b;取代旧 ghIssueFindOpen 的 --search 面):
-// gh issue list --state all --limit 500 --json number,title,url,state,一次调用;重开防护不
-// 依赖 --search(中文标题分词/索引滞后未对真仓证伪 → 空命中=ok:true 照开不留痕;slug 碰撞
-// 假命中=静默不开),客户端按标题前缀精确匹配;--state all 含已关票(所有者关过的候选不
-// 每天重开:「测量建言,人裁终局」——命中已关由调用方记 exists_closed 留痕不开)。repo 参数
-// 同 ghIssueCreate(#348 同律)。永不抛:gh 败/JSON 坏 = {ok:false, reason}——决策面在调用方
-// (enqueue 自动开票面:宁开不漏,列表失败照开留痕,同 same-start-exit 律)。
+// 全量票清单(#958 修批 P1-1/P1-2/P2-4;#1547 分页真修,取代 #1522 的 --limit 500 单次面):
+// gh api --paginate repos/{owner}/{repo}/issues -f state=all -F per_page=100。gh issue list
+// --limit 500 单次调用无分页,工单数已超 500(2026-12-18 全量 669 张,review-1543 P1),
+// 更早的同标题票查不到而调用方拿到 ok:true——#1547 起真分页取全。REST /issues 返回含 PR,
+// 按无 pull_request 键过滤出工单(gh issue list 的过滤语义在客户端等价复刻)。--paginate
+// 多页时 gh 把各页 JSON 数组逐段拼接输出,整串 JSON.parse 解不开,用 parseConcatJsonArrays
+// 逐段拆。哨兵上限 MAX_PAGES=50(约 5,000 个项,含 PR);到上限只留痕(truncated:true + WARNING),
+// 不拦取数——argv 无 --limit,--paginate 一路翻到 Link: rel="next" 用完,50 只决定要不要标
+// truncated(哨兵语义沿 #1522/#1543:调用方告警不静默当全量;#1550 P2-4 措辞改准)。repo 为空用 gh 默认仓推导:路径用
+// {owner}/{repo} 占位符由 gh 从 cwd remote 填(gh api 官方占位符;gh api 无 --repo 旗标,
+// ghIssueCreate 的 #348 显式定向在 repo 非空时改走路径字面量)。永不抛:gh 败/JSON 坏 =
+// {ok:false, reason}——决策面在调用方(enqueue 自动开票面:宁开不漏,列表失败照开留痕,
+// 同 same-start-exit 律)。
+const GH_LIST_MAX_PAGES = 50; // #1547:哨兵上限 50 页(约 5,000 个项,含 PR);到上限只留痕,不拦取数(#1550 P2-4)
+// --paginate 输出 = 各页 JSON 数组的逐段拼接(页间无分隔符);按括号深度扫描拆段逐个 parse。
+// 单页(最常见)时整串就是一个合法 JSON,直接 parse 快路。
+export function parseConcatJsonArrays(text) {
+  const s = String(text ?? "").trim();
+  if (!s) return [];
+  try { const one = JSON.parse(s); return Array.isArray(one) ? [one] : []; } catch { /* 多页拼接,走扫描 */ }
+  const pages = [];
+  let depth = 0, inStr = false, esc = false, start = -1, consumed = 0; // consumed=已收页尾界,页间/尾部杂行用它量(#1550 P2-5)
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') { inStr = true; continue; }
+    if (c === "[" || c === "{") { if (depth === 0) start = i; depth += 1; }
+    else if (c === "]" || c === "}") {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        if (s.slice(consumed, start).trim()) throw new Error("gh api 输出页间存在无法解析的杂行(#1550 P2-5:不许静默丢)");
+        const page = JSON.parse(s.slice(start, i + 1));
+        if (!Array.isArray(page)) throw new Error(`gh api 第 ${pages.length + 1} 页不是 JSON 数组`); // 与快路对称:合法 JSON 但非数组 → ok:false(review-1550-r2 P3)
+        pages.push(page); consumed = i + 1; start = -1;
+      }
+    }
+  }
+  if (start >= 0) throw new Error("gh api 输出存在未闭合残页(#1550 P2-5:不许静默把半页当全量)");
+  if (s.slice(consumed).trim()) throw new Error("gh api 输出尾部存在无法解析的杂行(#1550 P2-5:不许静默丢)");
+  return pages;
+}
 export async function ghIssueListTitles({} = {}, { exec = execFileP, timeoutMs = B.ghTimeoutMs, repo = "" } = {}) {
-  const argv = ["issue", "list", "--state", "all", "--limit", "500", "--json", "number,title,url,state",
-    ...(repo ? ["--repo", String(repo)] : [])];
+  // #1550 P2-3:OPS_GH_REPO 的 https URL 形归一成 owner/repo(去 github.com 前缀、尾部 .git 与斜杠)——
+  // 本函数走路径字面量,https 形不归一路径必败(ghIssueCreate 的 --repo 两形都收,归一后两处语义一致)
+  const norm = String(repo).replace(/^https?:\/\/(www\.)?github\.com\//i, "").replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, ""); // review-1550-r2 P3:o/r.git/ 形先去尾斜杠再剥 .git
+  const path = norm ? `repos/${norm}/issues` : "repos/{owner}/{repo}/issues"; // {owner}/{repo} 占位符 gh 从 cwd remote 推导(#1547)
+  const argv = ["api", "--paginate", path, "-X", "GET", "-f", "state=all", "-F", "per_page=100"]; // #1550 真仓读数发现:gh api 带 -f/-F 默认切 POST(422 "title wasn't supplied"=打到建票端点),必须显式 -X GET 才落查询串(path 保持 argv[2])
   try {
-    const { stdout } = await exec("gh", argv, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
-    const arr = JSON.parse(String(stdout ?? "[]"));
-    // #1522 回修 P1:--limit 500 单次调用无分页,回满 500 条即视为截断(真实工单数已超 500,
-    // 见 docs/reports/2026-12-18-scratchpad-sweep/sweep.md);调用方据此告警,不静默当全量。
-    // 分页真修(--paginate 全量清单)连带 #958 另开票。
-    return { ok: true, issues: Array.isArray(arr) ? arr : [], ...(Array.isArray(arr) && arr.length >= 500 ? { truncated: true } : {}) };
+    const { stdout } = await exec("gh", argv, { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+    const pages = parseConcatJsonArrays(stdout);
+    if (pages.length === 0) return { ok: false, reason: "gh api 输出无可解析 JSON 页" }; // #1547:解析零页=取数失败,不冒充空仓(无证据即无话)
+    // REST /issues 混含 PR(有 pull_request 键),过滤出纯工单(#1547);state=all 含已关(#958 同律)。
+    // #1550 P2-2:归一只留四字段;url 取 html_url(REST url 字段是 api.github.com 机器地址,
+    // 消费方 enqueue 的 issue_url 审计面要网页地址;缺 html_url 回退 x.url 兼容旧形)
+    const issues = pages.flat()
+      .filter((x) => x && typeof x === "object" && !x.pull_request && x.title != null)
+      .map((x) => ({ number: x.number, title: x.title, state: x.state, url: x.html_url ?? x.url }));
+    const truncated = pages.length >= GH_LIST_MAX_PAGES; // 到页数上限=可能仍有更多,哨兵出声(#1522 语义)
+    if (truncated) console.warn(`[measurement] WARNING(#1547):gh 票清单分页到上限 ${GH_LIST_MAX_PAGES} 页,可能仍未取全(本轮查重可能漏更早票)`);
+    return { ok: true, issues, ...(truncated ? { truncated: true } : {}) };
   } catch (e) {
     return { ok: false, reason: String(e?.stderr ?? e?.message ?? "").slice(0, 200) };
   }
