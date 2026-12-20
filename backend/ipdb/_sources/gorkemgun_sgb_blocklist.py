@@ -30,6 +30,7 @@ class GorkemgunSgbBlocklistSource(IpListSource):
     provenance_tier = "B"               # community mirror of official government data
     authoritative_for = ()              # corroboration only (SM-F1)
     infra_noise_filter = True           # 2026-11-21 健康轮 114DNS 误报整改(#183/ADR 0008 杠杆)
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
     # 载入期基础设施噪声过滤 opt-in(健康轮 2026-11-21 19:00 金标锚 finding:
     # USOM 上游把 114.114.114.114(114DNS,infra_services r=0.95 断言良性 dns 服务)
     # 列入恶意单址,单源指控翻转 verdict=malicious@60 踩脏 clean 锚;上游仅此一条

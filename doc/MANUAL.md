@@ -24,7 +24,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (82 of the 90 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (83 of the 91 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -133,7 +133,7 @@ Click a key's row to expand its details panel. It runs, in order: the key's own 
 
 A few boundaries:
 
-- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed and sgitf_ai_agents — fifteen in total; threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other twelve carry none: netapi_domains, spamdomains and sgitf_ai_agents only domain rows, loldrivers and aprensec_malware only hash rows, phishunt and phishing_database only URL rows, and smet_nrd is attribute-only (registration dates, never votes); threatdefence's key rows and IP rows are two separate evidence segments, so its IP evidence behaves exactly like any other source's); their IP evidence is unchanged.
+- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents and certsi_hashes — sixteen in total; threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other thirteen carry none: netapi_domains, spamdomains and sgitf_ai_agents only domain rows, loldrivers, aprensec_malware and certsi_hashes only hash rows, phishunt and phishing_database only URL rows, and smet_nrd is attribute-only (registration dates, never votes); threatdefence's key rows and IP rows are two separate evidence segments, so its IP evidence behaves exactly like any other source's); their IP evidence is unchanged.
 - A key that is not in a key store comes back with no evidence, exactly like an IP: no evidence is not innocence.
 - Querying a file hash produces no score and no confidence number — only one of three conclusions: Malicious (at least one intel source has an accusing row for it), Not found (no intel source lists it — that is "no record", not "clean"), or Not malicious (only benign intel sources said so). The STIX export emits an indicator only for Malicious, without confidence; the CSV export writes one of the three conclusion words (`malicious` / `not_found` / `benign`) in the `verdict` column and leaves the `verdict_confidence` column empty.
 - **Retention**: rows for file hashes an intel source once listed but no longer does — we keep our own copy and keep answering queries with it (file hashes only; code name `retention`). Rows served from retention carry a "retention" mark and a "last listed" date in the details panel, and are listed after the rows from current evidence. A hash is flagged **over 5 years** when its most recent activity is at least 5 × 365.25 days ago — per source, the later of last-seen and last-listed; across sources, the latest; a hash still listed by any source is never flagged. The flag only marks the row: nothing is deleted, and a row flagged **over 5 years** still counts as an accusing row — all three conclusions can still be reached with it.
@@ -192,7 +192,7 @@ After sign-in you get three tabs (plus a floating task-progress pill that mirror
 
 ### Sources (default tab)
 
-![The admin Sources tab: 91 sources (90 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
+![The admin Sources tab: 92 sources (91 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
@@ -233,7 +233,7 @@ The public page's top banner includes a **Check for updates** button and, when a
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 90 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 91 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
@@ -264,7 +264,7 @@ python -m ipdb._eval --help           # full flag list (temporal, demand, readou
 
 The philosophy the flags encode: **measurements advise, humans decide.** Cross-source consistency (θ) is a corroboration measure — it measures independent agreement, not correctness. Nothing measured ever flows into production weights automatically; adopting a measured value is a human-reviewed PR referencing the eval report. The `--anchors` gate is the one hard failure mode — it pins known answers so refactors can't silently drift the fusion.
 
-**A source with an evidence index: a missing key store does not count as misalignment.** The fourteen sources with an evidence index (threatfox, tweetfeed, netapi_domains, ransomware_live, urlhaus, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed) also build a key store alongside their main data table, with a filename ending in `.strkeys.lmdb.ptr`. When the measurement alignment check (the measuring data directory's per-source epochs against the production mirror snapshot) finds a key store present in the mirror snapshot but never built in the measuring data directory, it lets it through — no misalignment. Three boundaries on that pass-through: when both sides have the key store, they are still compared value by value, and a key-store epoch drift is still rejected; an extra key-store pointer on the data-directory side is still rejected too (the exemption does not leak); and every key-store pointer that was let through is named in the check's `detail`. This applies only to the measurement alignment step: the mirror-versus-production alignment check has no such exemption — a leftover key-store pointer of a since-revoked source with an evidence index in the mirror is still a misalignment.
+**A source with an evidence index: a missing key store does not count as misalignment.** The fifteen sources with an evidence index (threatfox, tweetfeed, netapi_domains, ransomware_live, urlhaus, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, certsi_hashes) also build a key store alongside their main data table, with a filename ending in `.strkeys.lmdb.ptr`. When the measurement alignment check (the measuring data directory's per-source epochs against the production mirror snapshot) finds a key store present in the mirror snapshot but never built in the measuring data directory, it lets it through — no misalignment. Three boundaries on that pass-through: when both sides have the key store, they are still compared value by value, and a key-store epoch drift is still rejected; an extra key-store pointer on the data-directory side is still rejected too (the exemption does not leak); and every key-store pointer that was let through is named in the check's `detail`. This applies only to the measurement alignment step: the mirror-versus-production alignment check has no such exemption — a leftover key-store pointer of a since-revoked source with an evidence index in the mirror is still a misalignment.
 
 ### Tune
 
@@ -653,6 +653,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | sgitf_ai_agents | [SGITF AI agents](https://sgitf.org/agents/) | Offensive-AI-agent host domains (ONYPHE scan data, daily copy; one domain per line, no timestamps; 35% under sslip.io — single hosts, kept as domains; publisher: "a reason to look, not a verdict" → suspicious; data by ONYPHE, redistribution must credit ONYPHE, license pending written confirmation; domain rows only) | |
 | threatdefence | [ThreatDefence agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections) | Offensive-AI-agent IOC rows — IP (282 v4 + 1 v6 single addresses) + domain + URL + file-hash faces in one CSV; attacker infrastructure collected as `offensive-ai-agent` (hash rows `malware`), legitimate third-party shared-service endpoints excluded and counted, /24 ranges skipped (one observation per host); aggregator registration, MIT, no attribution required | |
 | artex_ioc_feed `*` | [Defensive Networks ARTEX IOC Feed](https://github.com/Defensive-Networks/ARTEX_IOC_FEED) | Aggregated offensive-infrastructure IOCs (machine-collected by CrowdStrike Falcon Intelligence + Shodan, human-merged 12-column CSV; operator-infrastructure categories land as `blacklist`, exposed console rows as `offensive-ai-agent` tagged `exposed-instance`; IP malicious/suspicious, domain, URL and file-hash key faces; CC BY-NC 4.0, requires attribution "Defensive Networks ARTEX IOC Feed"; non-commercial — defending your own systems is not commercial use) | |
+| certsi_hashes | [SI-CERT](https://www.cert.si/misp/sha256/list.txt) | SI-CERT (Slovenian national CERT) MISP rolling export — malware sample hashes (one sha256 per line, no headers/timestamps/categories; hash rows only, no IP rows; every row an accusation → malicious; license text not obtained — added on owner's call, pending written confirmation) | |
 
 ### Geo & ASN
 

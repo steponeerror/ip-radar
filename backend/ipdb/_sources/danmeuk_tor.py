@@ -42,6 +42,7 @@ class DanMeUkTorSource(IpListSource):
     # 原创 tor_exits r=.95 强于转载者 .85,同场即剔。
     republishes = ("tor_exits",)
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
 
     def _validate_raw(self, raw: bytes) -> None:
         """Content guard (add-intel-source Phase 3 step 8): the publisher's

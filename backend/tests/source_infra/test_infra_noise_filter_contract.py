@@ -178,6 +178,95 @@ def test_true_declarer_rebuild_wires_infra_gate():
         + ", ".join(offenders))
 
 
+# #1516 源级声明字段表:采样面消费方(corpus.py sample_source_ips /
+# _csv_indicator_cells)按 getattr 读这两个类属性,声明形式的契约在这里
+# 钉——类体字面量声明才是「源级声明」;方法体里赋值(getattr 读不到,
+# 除非实例已构造)或非字面量(依赖 import 顺序 / 运行时求值)都让声明
+# 不可静态审计,与 infra_noise_filter 契约同一判法(只认类体带值声明)。
+_DECL_FIELDS = {"cidr_rows": bool, "indicator_columns": tuple}
+
+
+def _decl_form_error(cls: ast.ClassDef):
+    """类体里 cidr_rows / indicator_columns 声明的形式检查;违例返回
+    描述串,合规返回 None。未声明不报(两字段有安全缺省,#1515/#1516)。"""
+    for st in cls.body:
+        targets = []
+        if isinstance(st, ast.Assign):
+            targets = [t for t in st.targets if isinstance(t, ast.Name)]
+        elif (isinstance(st, ast.AnnAssign)
+              and isinstance(st.target, ast.Name)
+              and st.value is not None):
+            targets = [st.target]
+        for t in targets:
+            if t.id not in _DECL_FIELDS:
+                continue
+            v = st.value
+            if _DECL_FIELDS[t.id] is bool:
+                if not (isinstance(v, ast.Constant)
+                        and isinstance(v.value, bool)):
+                    return f"cidr_rows = {ast.dump(v)}(须为 True/False 字面量)"
+            else:
+                if not (isinstance(v, ast.Tuple)
+                        and all(isinstance(e, ast.Constant)
+                                and isinstance(e.value, str) for e in v.elts)):
+                    return ("indicator_columns 非 (str, ...) 字面量元组")
+    return None
+
+
+def _method_body_assigns_decl_fields(cls: ast.ClassDef):
+    """方法体里(含 __init__)对声明字段的赋值——声明必须留在类体,
+    挪进方法体 getattr(source, ...) 在类上读不到,采样面会静默走缺省。
+    #1528 评审 P2-1:目标补 ast.Attribute(self.xxx = ...) 形,只在
+    ast.Name 上漏接 __init__ 里的实例属性赋值。"""
+    hits = []
+    for st in cls.body:
+        if not isinstance(st, ast.FunctionDef):
+            continue
+        for node in ast.walk(st):
+            if isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if ((isinstance(t, ast.Name) and t.id in _DECL_FIELDS)
+                            or (isinstance(t, ast.Attribute)
+                                and t.attr in _DECL_FIELDS)):
+                        name = t.id if isinstance(t, ast.Name) else t.attr
+                        hits.append(f"{st.name}():{node.lineno}:{name}")
+            elif isinstance(node, ast.AnnAssign) and (
+                    (isinstance(node.target, ast.Name)
+                     and node.target.id in _DECL_FIELDS)
+                    or (isinstance(node.target, ast.Attribute)
+                        and node.target.attr in _DECL_FIELDS)):
+                name = (node.target.id if isinstance(node.target, ast.Name)
+                        else node.target.attr)
+                hits.append(f"{st.name}():{node.lineno}:{name}")
+    return hits
+
+
+def test_decl_fields_are_class_body_literals():
+    """#1516 源级声明字段(cidr_rows / indicator_columns)契约:登记源类
+    若声明,必须是类体里的字面量(bool / str 元组),且不挪进方法体——
+    形式走样时此处先红(采样面 getattr 按类属性读,走样 = 静默缺省)。"""
+    offenders = []
+    for p in sorted(SOURCES_DIR.glob("*.py")):
+        if p.stem.startswith("_"):        # 与 _registered_classes 同口径
+            continue
+        tree = ast.parse(p.read_bytes())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            attrs = _class_attrs(node)
+            if not ("name" in attrs and "fields" in attrs):
+                continue                  # 非登记类
+            form = _decl_form_error(node)
+            if form:
+                offenders.append(f"{p.name}:{node.name} {form}")
+            for hit in _method_body_assigns_decl_fields(node):
+                offenders.append(f"{p.name}:{node.name} 方法体赋值 {hit}")
+    assert not offenders, (
+        "源级声明字段形式契约(#1516)违反:cidr_rows / indicator_columns "
+        "必须以字面量声明在类体里(采样面按类属性 getattr 读,形式走样 "
+        "= 静默落缺省):" + "; ".join(offenders))
+
+
 def test_ast_registration_matches_runtime_discovery():
     """登记判据漂移哨兵:AST 面找到的登记类集合与运行时发现集合一致
     (#531 时点 71)。判据变了(name/fields 之外的新登记途径)这里红。
@@ -190,3 +279,100 @@ def test_ast_registration_matches_runtime_discovery():
     assert ast_found == runtime, (
         f"AST 登记判据与 _discover_sources 不一致:仅 AST 有 "
         f"{sorted(ast_found - runtime)},仅运行时有 {sorted(runtime - ast_found)}")
+
+
+# ── 热门域处置声明契约(#1511,设计稿 §2.8 / §5.1)─────────────
+
+_POPULAR_HOSTS_VALUES = {"reject", "tag", "off"}
+
+
+def _declared_popular_hosts_value(cls: ast.ClassDef):
+    """类体里 ``popular_hosts`` 的声明值;没声明 → None(继承基类缺省
+    "tag" = 指控型源零声明,§2.8);值不是字符串字面量 → "?"。"""
+    for st in cls.body:
+        target_hit = (
+            (isinstance(st, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "popular_hosts"
+                for t in st.targets))
+            or (isinstance(st, ast.AnnAssign)
+                and isinstance(st.target, ast.Name)
+                and st.target.id == "popular_hosts" and st.value is not None))
+        if target_hit:
+            v = st.value
+            return v.value if isinstance(v, ast.Constant) else "?"
+    return None
+
+
+def test_popular_hosts_declarations_legal():
+    """每个类体里显式声明了 popular_hosts 的源(带域名/网址键的源类体
+    都要有合法声明值;缺省 tag = 不声明即合法,#1511 设计稿 §2.8)取值
+    必须在 reject/tag/off 闭集里 —— 写错拼法 __init_subclass__ 已炸,
+    这里钉 AST 面防鸭子值混进契约。"""
+    offenders = []
+    for fname, cls, lineno, _declared in _registered_classes():
+        v = _declared_popular_hosts_value(
+            next(node for node in ast.walk(ast.parse(
+                (SOURCES_DIR / fname).read_bytes()))
+                if isinstance(node, ast.ClassDef) and node.name == cls))
+        if v is not None and (not isinstance(v, str)
+                              or v not in _POPULAR_HOSTS_VALUES):
+            offenders.append(f"{fname}:{lineno}:{cls}={v!r}")
+    assert not offenders, (
+        "popular_hosts 契约(#1511)违反:声明值必须在 "
+        "reject/tag/off 闭集里 —— " + ", ".join(offenders))
+
+
+def _module_calls_forbidden_reason_fns(fname: str) -> list[str]:
+    """非 reject 模块里触碰热门域 / 共享基础设施排除面的接线点行号。
+
+    四查(评审 r2 P2-2,照 review-1526 P1-1 的改法,只认 ``ast.Name``
+    完全相等的旧口径拦不住别名导入、属性调用、直接导表):① Call +
+    Name 直调;② ImportFrom.module 以 ``_popular_hosts`` /
+    ``_shared_infra`` 结尾(不管导哪个名字、有没有别名——导表常量
+    自己写循环也算接线);③ 普通及 ``import ipdb._sources._popular_hosts``
+    同查;④ ``ast.Attribute`` 调用(``_popular_hosts.popular_host_reason(h)``)。
+    """
+    hits = []
+    for node in ast.walk(ast.parse((SOURCES_DIR / fname).read_bytes())):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id in ("popular_host_reason",
+                                     "shared_infra_reason")):
+            hits.append(f"{fname}:{node.lineno}:{node.func.id}")
+        elif isinstance(node, ast.ImportFrom) and node.module and (
+                node.module.endswith(("_popular_hosts", "_shared_infra"))):
+            hits.append(f"{fname}:{node.lineno}:import-from {node.module}")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.endswith(("_popular_hosts", "_shared_infra")):
+                    hits.append(
+                        f"{fname}:{node.lineno}:import {alias.name}")
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("popular_host_reason",
+                                       "shared_infra_reason")):
+            hits.append(f"{fname}:{node.lineno}:attr {node.func.attr}")
+    return hits
+
+
+def test_non_reject_sources_never_call_popular_or_shared_reason():
+    """热门域线接线契约(#1511 评审 P2-2,设计稿 §5.1 第 13 行的本片
+    等价保证):``popular_hosts`` 声明值**不是** ``"reject"`` 的源,其
+    模块源码里不得出现 ``popular_host_reason(`` 或
+    ``shared_infra_reason(`` 调用 —— 这两道线只该由声明 reject 的
+    联络型源走;缺省 tag 的指控型源一句不写,以后谁在指控型源里
+    顺手调一个,这里红(并集表套指控型源会连坐真指控,#1511 实测
+    urlhaus 九成网址行)。判据按模块:模块内任一登记类声明 reject
+    即放行该模块(threatdefence 同款)。"""
+    offenders = []
+    for p in sorted(SOURCES_DIR.glob("*.py")):
+        if p.stem.startswith("_"):
+            continue
+        tree = ast.parse(p.read_bytes())
+        reject_declared = any(
+            _declared_popular_hosts_value(node) == "reject"
+            for node in ast.walk(tree) if isinstance(node, ast.ClassDef))
+        if not reject_declared:
+            offenders += _module_calls_forbidden_reason_fns(p.name)
+    assert not offenders, (
+        "热门域/共享线接线契约(#1511)违反:未声明 popular_hosts = "
+        "\"reject\" 的源模块里出现了排除函数调用 —— "
+        + ", ".join(offenders))

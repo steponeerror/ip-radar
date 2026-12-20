@@ -10,6 +10,9 @@ from ._base import IpListSource
 
 class BinaryDefenseSource(IpListSource):
     name = "binarydefense"
+    # #1510 切片 1:ATIF feed header: may not be used for commercial resale or in products that charge fees (export-repo PR #12 verified 2026-12-19)
+    data_license = "LicenseRef-BinaryDefense-Banlist-NC"
+    attribution = {"name": "Binary Defense", "url": "https://www.binarydefense.com/banlist.txt"}
     category = "threat"
     url = "https://www.binarydefense.com/banlist.txt"
     filename = "binarydefense_banlist.txt"
@@ -21,3 +24,4 @@ class BinaryDefenseSource(IpListSource):
     authoritative_for = ()               # contributes to corroboration only (SM-F1:veto 机制不存在,措辞如实)
     honeypot_methodology = True          # 蜜罐法采集(S33):k_nonhoneypot 剔除
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
