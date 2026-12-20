@@ -12,8 +12,9 @@ rebuild 仍落在 ``Source.rebuild`` 上的启用源(harvest 家族;票面 50,
      check_member_networks_bytes.py 同款);
   2. 新树 member_networks() 成员集合 == 新树 rebuild 提交键集合
      (single_evidence 车道提交序列含重复,集合口径比对;序列摘要不
-     作为判据——blocklist_netua 实发提交序列含一条重复键,序列相等
-     对它不成立)。
+     作为判据——single_evidence 车道提交序列含重复键:rir_abuse 724,028
+     提交键对 723,976 成员、rir_org 619,618 对 618,335,gate-1671.log
+     实读)。
 子进程自证(照 #1670 T2 同款):输出 ``ipdb.__file__`` 且必须落在
 指定树内;``raw_sig0`` 钉住输入件指纹。
 过不了门的源不许收(#1506 §9);任何源对不上即停,写进工作日志与 PR。
@@ -121,8 +122,9 @@ def _child(backend: Path, data_dir: Path, name: str) -> int:
             payload.update({"members": len(members),
                             "members_digest": mh.hexdigest(),
                             # 成员集合 == 提交键集合(single_evidence 车道
-                            # 提交序列含重复,blocklist_netua 实发 171360 vs
-                            # 去重 171359;去重保首现序由单测钉)
+                            # 提交序列含重复:rir_abuse 724028 vs 723976、
+                            # rir_org 619618 vs 618335,gate-1671.log 实读;
+                            # 去重保首现序由单测钉)
                             "members_seq_ok": members == set(committed)})
         except Exception as e:   # noqa: BLE001
             payload["members_error"] = f"{type(e).__name__}: {e}"

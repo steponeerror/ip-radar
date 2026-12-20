@@ -274,7 +274,7 @@ class Source(SourceBase):
         走 rebuild 同一份 _harvest_checked()(噪声闸之后才算成员),
         按 acc 键口径去重保首现序——acc 车道序列与 rebuild 提交的
         records 键逐条相等;single_evidence 车道只有集合口径(提交序列
-        含重复,blocklist_netua 实发)。脏时间戳分档只归 rebuild 报告,
+        含重复:rir_abuse / rir_org 实发,gate-1671.log 实读)。脏时间戳分档只归 rebuild 报告,
         采样面丢弃不重复记账;gate.flush() 挂生成器 finally(#1670
         CsvSource 同款;静音上下文里 flush 只跳日志行,记账不动)。
         采样调用方(T5)应包 quiet_harvest_logs() 静音摘要。
