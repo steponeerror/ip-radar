@@ -11,7 +11,7 @@ import { envelope, classifyChannelError } from "./envelope.mjs";
 // tools.mjs health_snapshot(matrix 腿)与 pipeline/steps.mjs PROBE 共用同一调用路径:
 // 位等价=同 EVAL_PY 命令+同解析+同工件序列化(matrixArtifactText);legacy 侧零行为改动
 // (runMatrixScan 只剩三分支收编的薄包装)。返回分支:
-//   {ok:true, d, rc, cmd}               读数(rc 0/1/2 都是读数,round.sh T3 判例)
+//   {ok:true, d, rc, cmd}               读数(rc 0/1/2/3 都是读数,round.sh T3 判例;3=空扫,#1497/#1554)
 //   {ok:false, env, cmd, trace:null}     stdout 带 error 键的失败信封(无 trace,同原语义)
 //   {ok:false, env, cmd, trace:{cmd,rc}} 裸失败信封(带 trace)
 export async function matrixScanCli() {
@@ -25,7 +25,7 @@ export async function matrixScanCli() {
     if (d.error) return { ok: false, env: envelope(d.error.code ?? "matrix_failed", d.error.message ?? ""), cmd, trace: null };
     return { ok: true, d, rc: 0, cmd };
   } catch (e) {
-    // rc 0/1/2 = 读数(干净/pending/violation,round.sh T3 判例);execFile 对非零退出 reject,
+    // rc 0/1/2/3 = 读数(干净/pending/violation/空扫,round.sh T3 判例 + #1497 空扫退 3);execFile 对非零退出 reject,
     // 但 stdout 携带带 exit_code 的有效 JSON 时仍是读数不是故障
     try {
       const d = JSON.parse(String(e.stdout ?? ""));
@@ -67,6 +67,31 @@ export async function anchorSweepCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, tim
     if (["channel_missing", "channel_auth", "quota", "transient"].includes(c.code))
       return { ok: false, env: envelope(c.code, c.reason), cmd, trace: { cmd, rc: c.rc } };
     return { ok: false, env: envelope("infra", String(e.stderr ?? e.message ?? "").slice(0, 300)), cmd, trace: { cmd, rc: c.rc } };
+  }
+}
+// ── 源分类只读 CLI 单源(票 #1487;anchorSweepCli 同型先例)──────────────
+// 面向 backend/ipdb/_source_categories.py(纯导入列出 源名→分类,不实例化
+// 源、不读数据目录、不联网;分类表不得在 JS/清单手抄,2026-12-19 所有者裁)。
+// 与 anchorSweepCli 同一套 OPS_EVAL_PY 桥,现有单测的 stub 桩方式照旧可用。
+// 永不抛:失败返 {ok:false}(ITEMIZE 降级全 other + 一行 warning,健康轮不因
+// 分类命令失败而失败——#1487 裁决原文「命令失败或输出为空:全部按 other」)。
+export const SOURCE_CATEGORIES_SCRIPT = path.join(ROOT, "backend", "ipdb", "_source_categories.py");
+export async function sourceCategoriesCli({ evalPy = EVAL_PY, timeoutMs = 120_000 } = {}) {
+  const cmd = `${evalPy} ${SOURCE_CATEGORIES_SCRIPT}`;
+  try {
+    const { stdout } = await execFileP(evalPy, [SOURCE_CATEGORIES_SCRIPT],
+      { cwd: path.join(ROOT, "backend"), env: process.env, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 });
+    const map = new Map();
+    for (const line of stdout.split("\n")) {
+      const s = line.trim();
+      if (!s) continue;
+      const i = s.indexOf("\t");
+      if (i > 0) map.set(s.slice(0, i), s.slice(i + 1));
+    }
+    if (map.size === 0) return { ok: false, map, cmd, err: "empty output" };
+    return { ok: true, map, rc: 0, cmd };
+  } catch (e) {
+    return { ok: false, map: new Map(), cmd, err: String(e.stderr ?? e.message ?? "").slice(0, 300) };
   }
 }
 // ghIssueCreate——开 gh issue(出口只写不动作两写口之一;失败永不抛,分类信封同 gh_search 四码)。
@@ -156,7 +181,10 @@ export async function ghIssueListTitles({} = {}, { exec = execFileP, timeoutMs =
   try {
     const { stdout } = await exec("gh", argv, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
     const arr = JSON.parse(String(stdout ?? "[]"));
-    return { ok: true, issues: Array.isArray(arr) ? arr : [] };
+    // #1522 回修 P1:--limit 500 单次调用无分页,回满 500 条即视为截断(真实工单数已超 500,
+    // 见 docs/reports/2026-12-18-scratchpad-sweep/sweep.md);调用方据此告警,不静默当全量。
+    // 分页真修(--paginate 全量清单)连带 #958 另开票。
+    return { ok: true, issues: Array.isArray(arr) ? arr : [], ...(Array.isArray(arr) && arr.length >= 500 ? { truncated: true } : {}) };
   } catch (e) {
     return { ok: false, reason: String(e?.stderr ?? e?.message ?? "").slice(0, 200) };
   }

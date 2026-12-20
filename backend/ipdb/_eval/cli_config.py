@@ -163,7 +163,13 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
     p.add_argument("--matrix-scan", action="store_true",
                    help="语义契约矩阵现状扫描(ADR 0003 Task 2): 四层取样→"
                         "逐通道显形观测→matrix.json 裁决 diff 三桶;退出码 "
-                        "0/1/2 = 干净/有 pending/有 violation;只读不落盘")
+                        "0/1/2 = 干净/有 pending/有 violation;3 = 空扫"
+                        "(四层全 NO-LAYER,无读数,见 --allow-empty);"
+                        "只读不落盘")
+    p.add_argument("--allow-empty", action="store_true",
+                   help="--matrix-scan 空扫放行(#1497): 四层全 NO-LAYER 时"
+                        "缺省打告警并退 3(violation 0 不是读数, #1483 判例);"
+                        "显式给本旗标才退回 0/1/2 三桶契约")
     p.add_argument("--quality-contract", action="store_true",
                    help="质量要求表 runner(ADR 0021/#349):读包内 "
                         "quality_contract.json 逐腿执行现有质量读数"
@@ -205,7 +211,7 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
 
 @dataclass(frozen=True)
 class EvalConfig:
-    """评测命令的解析结果(40 字段,顺序 = parser 声明顺序,名字 = dest)。"""
+    """评测命令的解析结果(41 字段,顺序 = parser 声明顺序,名字 = dest)。"""
 
     source: str | None                    # 位置参数
     rebuild: bool
@@ -245,6 +251,7 @@ class EvalConfig:
     keyed_verdict_file: str | None        # --keyed-verdict-file 路径覆盖
     asof: int | None                      # 记分卡首见天数时钟(epoch 秒;None = 启动时刻)
     matrix_scan: bool
+    allow_empty: bool                     # --allow-empty(#1497 空扫放行旗标)
     quality_contract: bool
     contract_path: str | None
     contract_param: list[str] | None      # 可重复 K=V 原始串;拆分与报错信封留在 main if 链(动作级校验,非配置)

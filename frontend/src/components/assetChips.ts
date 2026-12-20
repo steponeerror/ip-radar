@@ -40,6 +40,10 @@ const ASSET_LABEL_KEYS: Record<string, string> = {
   // (smet_nrd 先例)填,verdict 为空,不进威胁判定。设计稿
   // reports/2026-12-19-1431-add-wave1/attr-channel/design.md §3.4。
   domain_reg_date: "asset.domain_reg_date",
+  // #1511 T4 查询期打标:热门主域名(甲)/厂商子域(丙)命中时后端在
+  // 查询期补的陈述(#1511 设计稿 §2.4),值 = 原因串(popular-host:<主机>
+  // / popular-vendor-subdomain:<主机>),chip 只出角色词,悬停见证人。
+  popular_host: "asset.popular_host",
   is_anycast: "asset.is_anycast",
   is_mobile: "asset.is_mobile",
 };

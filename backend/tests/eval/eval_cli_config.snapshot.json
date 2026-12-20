@@ -2,6 +2,7 @@
  "anchor-sweep-json": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": true,
   "anchors": false,
@@ -52,6 +53,7 @@
  "canary": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -102,6 +104,7 @@
  "defaults": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -152,6 +155,7 @@
  "exclusive-feed": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -202,6 +206,7 @@
  "exclusive-feed-seed-json": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -252,6 +257,7 @@
  "gate-cand": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -302,6 +308,7 @@
  "gate-cand-run-seed-assets": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -352,6 +359,7 @@
  "keyed-overlap-feed": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -402,6 +410,7 @@
  "keyed-overlap-feed-seed-json": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -554,6 +563,7 @@
  "keyed-scorecard": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -604,6 +614,7 @@
  "keyed-scorecard-asof-json": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -654,6 +665,7 @@
  "matrix-scan-json-assets": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -704,6 +716,7 @@
  "monthly-agg-share": {
   "agg_share": true,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -754,6 +767,7 @@
  "monthly-all": {
   "agg_share": false,
   "all": true,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -804,6 +818,7 @@
  "monthly-anchor-readouts": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": true,
   "anchor_sweep": false,
   "anchors": false,
@@ -854,6 +869,7 @@
  "monthly-anchors": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": true,
@@ -904,6 +920,7 @@
  "monthly-audit": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -954,6 +971,7 @@
  "monthly-consensus-share": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -1004,6 +1022,7 @@
  "monthly-dsem": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -1054,6 +1073,7 @@
  "monthly-model": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -1104,6 +1124,7 @@
  "monthly-quality-contract": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -1154,6 +1175,7 @@
  "monthly-readout": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -1204,6 +1226,7 @@
  "monthly-readout-not-before": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -1254,6 +1277,7 @@
  "monthly-sinkhole-probe": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -1304,6 +1328,7 @@
  "monthly-temporal": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -1354,6 +1379,7 @@
  "monthly-truth-v2": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -1407,6 +1433,7 @@
  "monthly-truth-v2-readout": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -1457,6 +1484,7 @@
  "quality-contract-params": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -1510,6 +1538,7 @@
  "sentinel-cand": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,
@@ -1560,6 +1589,7 @@
  "source-json": {
   "agg_share": false,
   "all": false,
+  "allow_empty": false,
   "anchor_readouts": false,
   "anchor_sweep": false,
   "anchors": false,

@@ -20,6 +20,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源
+import { SYNTH_TRIM } from "../artifacts.mjs"; // #1563:SYNTH 摘要被裁标记件名(单源,不手抄磁盘名)
 
 const j = (p) => readJsonLenient(p); // #1341:坏 JSON 打一行 stderr 再回 null(返回值同旧)
 // 概览金额(#420):有限数→toFixed(8) 台账同口径(0.10520580999999996 → 0.10520581);
@@ -110,7 +111,8 @@ const suppressedPhenomenon = (s) => {
 };
 
 // 「没做的检查」:相位 skipped/degraded → 从哪个工件取原因(缺席=写原始状态,不造)。
-const STAGE_NOT_DONE_SOURCE = { SAME_START_AUDIT: "08b-same-start-audit.json", DISPATCH: "04-dispatch-bundles.json" };
+const STAGE_NOT_DONE_SOURCE = { SAME_START_AUDIT: "08b-same-start-audit.json", DISPATCH: "04-dispatch-bundles.json",
+  SYNTH: SYNTH_TRIM }; // #1563:摘要超行降级标记件(常量单源 artifacts.mjs,不手抄磁盘名)
 
 // 「没做的检查」原因人话对照(#961 评审 P2-6,spec §2 示范句):映射不出的
 // 原样直出(不编译码);人话句进正文,原始原因串经「(原因原文:…)」尾注保留
@@ -220,7 +222,7 @@ function healthReadings(dir) {
   if (exits) {
     out.push(`- 锚巡检 finding:${exits.findings_n ?? 0}(triggered=${String(exits.triggered)}${exits.reason ? `;${exits.reason}` : ""}) — 08-anchor-sweep-exits.json`);
     const gh = exits.gh_issue, wh = exits.webhook;
-    if (gh || wh) out.push(`- 出口:gh_issue=${gh?.status ?? "—"}${gh?.issue_url ? ` ${gh.issue_url}` : ""};webhook=${wh?.status ?? "—"} — 08-anchor-sweep-exits.json`);
+    if (gh || wh) out.push(`- 出口:gh_issue=${gh?.status ?? "—"}${gh?.issue_url ? ` ${gh.issue_url}` : ""}${exits.dedupe?.status ? `;dedupe=${exits.dedupe.status}${exits.dedupe.truncated ? "(truncated)" : ""}` : ""};webhook=${wh?.status ?? "—"} — 08-anchor-sweep-exits.json`);
   }
   return out;
 }
@@ -230,7 +232,12 @@ function healthReadings(dir) {
 // 要你裁 > 看一眼 > 不用管。导出 = 测试接缝(discoverReadings 同判例)。
 export function conclusion3Tier({ type, dir, stages }) {
   const gates = j(path.join(dir, "gates.json"));
-  const failedGates = (gates?.records ?? []).filter((r) => !r.pass).map((r) => r.name);
+  // #1573 评审 P1-1:同一道门重试后常一败一过(#1563 超行重试、TRIAGE 通用重试同面),
+  // 按门名取最后一条记录判(后面过了就算过);旧全量 filter 会把重试成功轮误判失败档
+  // (共有面行为变化:TRIAGE 重试成功轮的标题同步修正,PR 正文已声明)。
+  const lastByGate = new Map();
+  for (const r of gates?.records ?? []) lastByGate.set(r.name, r);
+  const failedGates = [...lastByGate.values()].filter((r) => !r.pass).map((r) => r.name);
   // #961 评审 P2-1:cancelled 同入相位异常口径(spec §1.1 失败档含「取消」)。
   const badStages = (stages ?? []).filter((r) => r.status === "failed" || r.status === "crashed" || r.status === "cancelled").map((r) => r.name);
   if (failedGates.length || badStages.length) {
@@ -283,12 +290,24 @@ export function conclusion3Tier({ type, dir, stages }) {
     // 同入 issues[](候选已有工单/已被裁过),判定看 status 集不是 opened 计数。
     // #961 复审 P1-2(第三轮修批,主会话裁):exists_closed = 所有者裁过并关掉
     // 的票,没有事在等他——结论档降「不用管」,不再写「已开成工单等你处理」。
-    const sts = new Set((ei?.issues ?? []).map((it) => it.status));
+    // #1527 评审 P1-1:rejected_roster(#1478 名册命中)= 所有者已拒过,#1478 前这些候选
+    // 经 #958 记 exists_closed 是「不用管」——名册拦下后不能反过来升「要你裁」。
+    const eiIssues = ei?.issues ?? [];
+    const nRej = eiIssues.filter((it) => it?.status === "rejected_roster").length;
+    const sts = new Set(eiIssues.map((it) => it.status));
     if (sts.has("created") || sts.has("exists")) {
-      return { tier: TIER_RULING, why: `这轮找到 ${nEnq} 个值得加的数据源,已开成工单等你处理${nFlag > 0 ? `;另有 ${nFlag} 个先记下不加` : ""}。` };
+      // #1527 评审 P2-6:混合轮计数用 created 行数,不用 nEnq - nRej——nEnq 只数
+      // enqueued,名册命中行也可能来自 flagged,相减会多扣或少报;created 行数直接准。
+      const nNew = eiIssues.filter((it) => it?.status === "created").length;
+      return { tier: TIER_RULING, why: `这轮找到 ${nNew} 个值得加的数据源,已开成工单等你处理${nFlag > 0 ? `;另有 ${nFlag} 个先记下不加` : ""}。` };
     }
     if (sts.has("exists_closed")) {
       return { tier: TIER_IGNORE, why: `这轮找到的 ${nEnq} 个候选都是你以前裁过并关掉票的,没有新事。` };
+    }
+    // #1527 评审 P2-2:「不用管」只许全行都是名册命中——混着 failed(开票失败,
+    // 事情没落地)的轮不能说「都是你以前拒过的」。
+    if (sts.has("rejected_roster") && nRej === eiIssues.length) {
+      return { tier: TIER_IGNORE, why: `这轮找到的 ${nRej} 个候选都是你以前拒过的,没有新事。` };
     }
     return { tier: TIER_RULING, why: `这轮找到 ${nEnq} 个值得加的数据源,已写进候选清单等你点头${nFlag > 0 ? `;另有 ${nFlag} 个先记下不加` : ""}。` };
   }
@@ -313,7 +332,8 @@ function healthToLookAt(dir) {
   const exits = j(path.join(dir, "08-anchor-sweep-exits.json"));
   for (const f of anchor?.failures ?? []) {
     // #961 评审 P2-7d:出口状态读出口件(不推断);缺席工件不写(宁少算)。
-    const exitTxt = exits == null ? "" : `;出口${exits.triggered ? "已触发" : "未触发"}`;
+    // #1522 回修 P3-2:skip 命中时 triggered=true 但没外发,人读面补一句防误读。
+    const exitTxt = exits == null ? "" : exits.dedupe?.status === "hit" ? ";出口已触发但已有同标题票,未重复外发" : `;出口${exits.triggered ? "已触发" : "未触发"}`;
     lines.push(`- 锚巡检不一致:${f.ip ?? "?"}(期望 ${f.expect ?? "?"}:${f.reason ?? "?"})${exitTxt} — 08-anchor-sweep.json`);
   }
   const man = j(path.join(dir, "06-itemize-manifest.json"));
@@ -369,7 +389,8 @@ function healthWhatChecked(dir) {
   const exits = j(path.join(dir, "08-anchor-sweep-exits.json"));
   if (a && typeof a.n_total === "number") {
     // #961 评审 P2-7d:出口状态读出口件(triggered 字段),不推断;缺席不写该分句。
-    const exitTxt = exits == null ? "" : exits.triggered ? ",出口已触发" : ",没有触发出口";
+    // #1522 回修 P3-2:skip 命中时 triggered=true 但没外发,人读面补一句防误读。
+    const exitTxt = exits == null ? "" : exits.dedupe?.status === "hit" ? ",出口已触发但已有同标题票,未重复外发" : exits.triggered ? ",出口已触发" : ",没有触发出口";
     lines.push(a.n_fail > 0
       ? `- 锚巡检(${a.n_total} 个答案已知的地段):${a.n_fail} 个不一致,见「要你看的事」${exitTxt}。 — 08-anchor-sweep.json`
       : `- 锚巡检(${a.n_total} 个答案已知的地段):全部正常${exitTxt}。 — 08-anchor-sweep.json`);

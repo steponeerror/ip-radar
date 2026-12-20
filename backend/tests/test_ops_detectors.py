@@ -185,6 +185,35 @@ def test_error_families_observable(mod, ops_env):
                     "src_c": "timeout", "src_d": "download"}
 
 
+# ── #1487:「数据停更」尾巴按源分类选(2026-12-19 所有者裁;注入缝测试,
+#    不依赖真实注册表;文案表 STOP_UPDATE_TAILS 单源)──
+
+def test_download_failure_impact_tail_by_category(mod, ops_env):
+    cat = {"threat_src": "threat", "geo_src": "geo_asn",
+           "asset_src": "asset", "weird_src": "weird"}
+    det = mod.make_download_fail_detector(category_of=lambda n: cat[n])
+    for i, s in enumerate(cat):
+        det(_fail_td(id=f"t{i}", source=s))
+    items = {fm["dedup_key"]["source"]: fm for fm in _read_items(ops_env)}
+    assert len(items) == 4
+    assert "威胁覆盖面收缩" in items["threat_src"]["impact"]
+    assert "归属与路由信息可能过期" in items["geo_src"]["impact"]
+    assert "基础设施角色信息可能过期" in items["asset_src"]["impact"]
+    # 认不出的分类 → other 中性尾巴(宁少算勿多算)
+    assert "该源提供的信息可能过期" in items["weird_src"]["impact"]
+    assert "威胁" not in items["geo_src"]["impact"]
+    assert "威胁" not in items["weird_src"]["impact"]
+
+
+def test_download_failure_impact_tail_default_unknown_source_is_other(mod, ops_env):
+    """缺省注入(读注册表共享表):注册表里没有的源名按 other。"""
+    det = mod.make_download_fail_detector()
+    det(_fail_td(source="no_such_source_xyz"))
+    [fm] = _read_items(ops_env)
+    assert "该源提供的信息可能过期" in fm["impact"]
+    assert "威胁" not in fm["impact"]
+
+
 # ══ done-但-部分失败(#880)═══════════════════════════════════════
 
 def _done_td(source="vps_geofeeds", partial=None, errors=None, **over):

@@ -1537,13 +1537,16 @@ def main(argv=None):
         # --assets-dir 缺省同 run_readout(四层资产根, 跨 env 共享);只读
         # (lookup + 资产 + matrix.json)stdout 报告不落盘(stix 黑盒最小面
         # 同纪律);退出码 0/1/2 = 干净/有 pending/有 violation 或坏输入
-        # 信封(--exclusive 先例, violation 优先)。不写文件 → 无目录隔
-        # 离面, eval_env 只进报告头(call-time fail-loud 同族)。
+        # 信封(--exclusive 先例, violation 优先);四层全 NO-LAYER 空扫 =
+        # 退 3(#1497, violation 0 不是读数), 显式 --allow-empty 放行回
+        # 三桶契约。不写文件 → 无目录隔离面, eval_env 只进报告头
+        # (call-time fail-loud 同族)。
         from .matrix_scan import render_md, run_matrix_scan
         assets_root = (Path(cfg.assets_dir) if cfg.assets_dir
                        else _ASSETS_ROOT_DEFAULT)
         try:
-            res = run_matrix_scan(registry.lookup, assets_root, seed=cfg.seed)
+            res = run_matrix_scan(registry.lookup, assets_root, seed=cfg.seed,
+                                  allow_empty=cfg.allow_empty)
         except (ValueError, OSError) as e:
             # 坏输入族:matrix.json 缺失/坏 JSON(load_matrix →
             # FileNotFoundError/JSONDecodeError)+ 层资产损坏 → §5.2 要
