@@ -20,11 +20,7 @@ from conftest import SAME_ORIGIN
 from ipdb import _apikeys, _auth, _dns_obs, _registry
 from ipdb._sources._base import CsvSource
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 
 @pytest.fixture(autouse=True)
@@ -269,7 +265,6 @@ def test_route_shape():
     assert _chain(new.endpoint) == _chain(old.endpoint) == 2
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_bundle_passes_gates_on_endpoint_output(client, tmp_path):
     import stix2
     from ipdb._stix_model import check_against_envelope
@@ -461,7 +456,6 @@ def pub_client(tmp_path, tiny_db):
     return TestClient(main.app, headers=SAME_ORIGIN)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_publisher_objects_verbatim(pub_client):
     """新端点 bundle 里 id 属于发布者的对象,每一个与老端点 /api/stix?q=
     追加进来的同 id 对象 canonical_json 相同(一个字段不改);新端点的发布
@@ -479,7 +473,6 @@ def test_publisher_objects_verbatim(pub_client):
         assert canonical_json(obj) == canonical_json(old_pub[oid]), oid
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_our_indicates_same_id_and_text_as_old_endpoint(pub_client):
     """同一个(分类, 团伙):新端点我们产的 indicates 与老端点那条比
     id / relationship_type / target_ref / description / external_references
@@ -503,7 +496,6 @@ def test_our_indicates_same_id_and_text_as_old_endpoint(pub_client):
         and o["id"] not in set(_fx.RAW_OBJECTS))
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_fused_indicator_ids_match_old_key_endpoint(pub_client):
     """非 IP 键:新 bundle 融合 Indicator 的 id == 老端点同分类 Indicator
     的 id(A1 门 5b 的端点版)。"""

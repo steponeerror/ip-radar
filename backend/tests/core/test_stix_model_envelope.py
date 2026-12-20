@@ -1,6 +1,6 @@
 """Gates 2 and 3 — objects match the verbatim envelope blocks; the blocks
-themselves stay verbatim (task §9). These build real objects → skip when
-stix2 is missing."""
+themselves stay verbatim (task §9). These build real objects against the
+stix2 library (production dependency: import failure fails the run)."""
 import dataclasses
 import json
 
@@ -13,11 +13,7 @@ from ipdb._types import _ACCUSING
 from tests.core.stix_corpus import (build_bundle, corpus_meta, load_corpus,
                                     cached_bundles)
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 
 def _case_by_role(role):
@@ -26,7 +22,6 @@ def _case_by_role(role):
     return cases[0]
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_envelope():
     """Gate 2 (2a–2g): check_against_envelope returns no violations, and the
     sampling-time expectations hold. A2 S1 合并:单用例遍历全部样本(任务书
@@ -69,7 +64,6 @@ def test_envelope():
     assert not errors, "\n".join(errors)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_benign_only():
     """Sample 1: only infra_services benign evidence → exactly 1 opinion,
     0 fused indicators."""
@@ -81,7 +75,6 @@ def test_benign_only():
     assert len(opinions) == 1 and not fused
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_benign_with_accusation():
     """Sample 2: accusing group with verdict_conflict, and no opinion whose
     x_classification_type equals the accusing group's type."""
@@ -97,7 +90,6 @@ def test_benign_with_accusation():
                for o in opinions)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_benign_with_archive():
     """Sample 3: benign group with an archived (informational) row in it →
     the opinion carries x_ipradar_has_archive = True."""
@@ -108,7 +100,6 @@ def test_benign_with_archive():
     assert opinions[0].get("x_ipradar_has_archive") is True
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_accuse_archive_benign():
     """Sample 4: accusing + archive + benign rows on the same address →
     1 opinion and 1 fused indicator in the same bundle."""
@@ -120,7 +111,6 @@ def test_accuse_archive_benign():
     assert len(opinions) == 1 and len(fused) == 1
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_lookup_block_verbatim():
     """Gate 3a: report.x_ipradar_lookup is the passed key_out, byte-identical
     after canonical_json (values AND key order)."""
@@ -131,7 +121,6 @@ def test_lookup_block_verbatim():
                 == canonical_json(case.key_out))
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_evidence_block_verbatim():
     """Gate 3b: report.x_ipradar_evidence row count == observations; every
     row equals {"key_type":…, "key":…, **asdict(row)} with the same key

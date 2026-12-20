@@ -39,7 +39,7 @@ import path from "node:path";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { ghIssueCreate, ghIssueListTitles } from "../../pipeline-core/tools/measurement.mjs"; // #184/#348 既有 issue 通道 + #958 修批全量票清单(REST 新造面=禁)
+import { ghIssueCreate, ghIssueListTitles } from "../../pipeline-core/tools/measurement.mjs"; // #184/#348 既有 issue 通道 + #958 修批全量票清单(纪律 = 不绕开 gh 直连 api.github.com;经 gh api 走 REST 端点不算越线)
 import { ARTIFACTS as A } from "../../pipeline-core/artifacts.mjs"; // 工件名表单源(#202 C1:写出/读面禁手抄)
 import { readJsonLenient, writeJsonAtomic } from "../../pipeline-core/artifact-write.mjs"; // #1341:宽容读+原子写单源(坏 JSON 打一行 stderr 再回 null)
 import { classifyEnqueue, ENQUEUE_EXCLUSIVITY_GATE } from "../../pipeline-core/pipeline/steps.mjs"; // #384 提取:三判据分类单源
@@ -583,6 +583,10 @@ export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist =
   const shBy = new Map((shortlist?.candidates ?? []).map((c) => [String(c?.name ?? "").toLowerCase(), c]));
   const mBy = new Map((measure?.results ?? []).map((r) => [String(r?.candidate ?? ""), r]));
   const rejBy = new Map((Array.isArray(rejectRoster) ? rejectRoster : []).map((r) => [String(r?.candidate ?? "").toLowerCase(), r]));
+  // #1547 review-1550-r2 P2-2:清单与候选行无关,一轮只取一次(真仓实测一次 23.5 秒,逐行重拉
+  // = N×23.5 秒)。惰性:同轮重入全短路的轮不发查询(测试钉「零清单查询」);列表败照开不变。
+  let listP = null;
+  const listOnce = () => (listP ??= ghIssueListTitles({}, { exec, repo: ghRepo }));
   for (const row of rows) {
     // #960 修批 P2-2:同轮重入短路——本工件已记 created/exists/exists_closed/rejected_roster
     // (#1527 评审 P2-4 收名册命中行:崩溃重入不再给名册命中候选追加重复 rejected 行)的候选不再发
@@ -605,12 +609,13 @@ export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist =
     const draft = candidateIssueDraft({ roundId, row, c: shBy.get(String(row?.name ?? "").toLowerCase()), m: mBy.get(String(row?.candidate ?? "")), selectedFile });
     // #958 修批(P1-1/P1-2/P2-4):重开防护不靠 --search——先列目标仓全量票,客户端按标题
     // 前缀 `[source] <candidate> 发现轮候选(` 精确匹配(slug 碰撞假命中、中文分词空命中
-    // 两病同治);--state all 含已关票:命中未关=exists 不开,命中已关=exists_closed 不开
+    // 两病同治);清单 state=all 含已关票(REST /issues,经 gh api 取,#1547 起分页):命中未关=exists
+    // 不开,命中已关=exists_closed 不开
     // (所有者关过的候选不每天重开:「测量建言,人裁终局」);多条命中取编号最小未关,
     // 无未关取编号最小已关;列表败照开(宁开不漏,同 same-start-exit 律),败因留痕 created 行。
     let qFail = null;
     if (auto) {
-      const f = await ghIssueListTitles({}, { exec, repo: ghRepo });
+      const f = await listOnce();
       if (f.ok) {
         const prefix = `[source] ${row.candidate} 发现轮候选(`;
         const byNum = (f.issues ?? []).filter((x) => String(x?.title ?? "").startsWith(prefix))

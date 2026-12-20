@@ -520,16 +520,16 @@ ROSTER: list[dict[str, Any]] = [
         "id": "keyed-roster-sentence-zh",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 zh 漏改(五/六不一致)登记防漂",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十四家都没有",
-                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十四家都没有"},
+                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十五家都没有",
+                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十五家都没有"},
         "mirrors": [],
     },
     {
         "id": "keyed-roster-sentence-en",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 en 落点登记防漂(同 zh 组一起改)",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fourteen carry none",
-                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fourteen carry none"},
+                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fifteen carry none",
+                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fifteen carry none"},
         "mirrors": [],
     },
     # URL 证据记法句(#1456 评审 P2-5):MANUAL 双语「URL 证据的记法」句
@@ -609,6 +609,36 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
              "policy": "canonical-each",
              "fix": "SourcesPage.test.tsx 的 ONYPHE 许可断言须仍出现两个语种的现文案"},
+        ],
+    },
+    # #1511 T4 查询期打标:热门域说明句(「被联系/被列 ≠ 主机本身恶意」);
+    # 面板测试双语断言、手册两语与 #1490 CDN 说明合写一段。
+    {
+        "id": "popular-host-notice",
+        "why": "#1511 T4:热门域说明句定稿,防「被联系/被列≠恶意」措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "popularHost.notice"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "popularHost.notice"},
+            {"path": "frontend/src/components/__tests__/ObservableDetailPanel.test.tsx",
+             "policy": "canonical-each",
+             "fix": "ObservableDetailPanel.test.tsx 的热门域说明断言须仍出现两个语种的现文案"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "canonical-text", "from": "zh",
+             "fix": "中文手册需逐字引用现 zh 说明句(评审 1540 P3-3:转述句与词表措辞漂);与 #1490 CDN 说明同段"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册需逐字引用现 en 说明句;与 #1490 CDN note 同段"},
+        ],
+    },
+    # #1511 T4:热门域芯片文案「公共服务主机 / Popular service host」;
+    # assetChips.test.ts 双语(LABELS en + 注释 zh)。
+    {
+        "id": "popular-host-chip",
+        "why": "#1511 T4:热门域芯片文案定稿,防槽名/措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "asset.popular_host"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "asset.popular_host"},
+            {"path": "frontend/src/components/__tests__/assetChips.test.ts",
+             "policy": "canonical-each",
+             "fix": "assetChips.test.ts 文本集合须仍出现两个语种的现芯片文案(zh 在 #1511 注释,en 在 LABELS)"},
         ],
     },
 ]

@@ -22,11 +22,7 @@ from ipdb._stix_model import (check_against_envelope, project_related,
                               project_related_objects, publisher_objects)
 from tests.core.stix_corpus import cached_bundles
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 ASOF = 1796860800.0   # 语料同一锚
 
@@ -203,7 +199,6 @@ SUBDOM_REL = [{"type": "domain", "value": "example.com",
 
 # ── 门 4a:project_related 投影相等 ──────────────────────────────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_project_related_equals_key_related_corpus():
     """入库语料全部样本(19 个带子域名关系):project_related(bundle)
     == case.key_out["related"]。"""
@@ -216,7 +211,6 @@ def test_project_related_equals_key_related_corpus():
     assert not errors, "\n".join(errors)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 @pytest.mark.parametrize("key_type,value,related", [
     ("domain", "sub.example.com", SUBDOM_REL),
     ("url", "https://sub.example.com/login", SUBDOM_REL),
@@ -231,7 +225,6 @@ def test_project_related_equals_key_related(key_type, value, related):
 
 # ── 门 4b:project_related_objects 相等(假发布者源) ─────────────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_project_related_objects_equals_registry(tmp_path):
     reg, src = _fake_registry(tmp_path)
     result, inp, groups = reg.lookup_key_with_input(DOMAIN_WITH_EVIDENCE)
@@ -259,7 +252,6 @@ def test_project_related_objects_equals_registry(tmp_path):
 
 # ── 门 4c:悬空的发布者关系不进 bundle,引用全部可解 ────────────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_dangling_publisher_relationship_dropped(tmp_path):
     reg, src = _fake_registry(tmp_path)
     result, inp, groups = reg.lookup_key_with_input(DOMAIN_WITH_EVIDENCE)
@@ -292,7 +284,6 @@ def test_dangling_publisher_relationship_dropped(tmp_path):
 
 # ── 门 4d:derived-from 连到发布者 Indicator ─────────────────────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_derived_from_reaches_publisher_indicator(tmp_path):
     reg, src = _fake_registry(tmp_path)
     result, inp, groups = reg.lookup_key_with_input(DOMAIN_WITH_EVIDENCE)
@@ -328,7 +319,6 @@ def test_derived_from_reaches_publisher_indicator(tmp_path):
                 assert ref in {x["id"] for x in bundle_wo["objects"]}
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_bundle_for_skips_publisher_object_id_collisions(tmp_path):
     """raw_objects 里键 = 已入列对象 id 时不重复入列(修批 P2-6 5;老端点
     append_related_objects 跳过 existing_ids 同款防重)。"""
@@ -348,7 +338,6 @@ def test_bundle_for_skips_publisher_object_id_collisions(tmp_path):
     assert len(ids) == len(set(ids)), "bundle 里出现重复 id"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_shared_publisher_indicator_yields_one_derived_from(tmp_path):
     """两行指控行共用同一 indicator_stix_id:同一条 derived-from
     (同 id 种子)只出一条(修批中发现的潜伏双号:同组多行同发布者
@@ -390,7 +379,6 @@ def _corpus_case():
     raise AssertionError("corpus has no ipv4:203.0.113.66 sample")
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_family_objects_skip_publisher_rows():
     """发布者行(extra.indicator_stix_id 是串)不产我们编号的家族对象
     (同一家族不出现两个编号;A2 S4 口径,变异 M11 的红位)。"""
@@ -410,7 +398,6 @@ def test_family_objects_skip_publisher_rows():
         "家族对象只按我们的行出一份"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_evidence_roundtrip_publisher_rows_stay_out_of_evidence_objects():
     """往返无损扩到发布者对象:传手搭的 raw_objects(放它的发布者
     Indicator),逆回来的证据行集合 == 不带 indicator_stix_id 的行
@@ -431,7 +418,6 @@ def test_evidence_roundtrip_publisher_rows_stay_out_of_evidence_objects():
     assert sorted(got, key=_row_key) == sorted(rows, key=_row_key)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_envelope_publisher_sample_passes_with_publisher_ids():
     """2g 端到端:发布者 Indicator 在 bundle 里时,check_against_envelope
     (传 publisher_ids)返回空;缺 derived-from / publisher_ids 缺登记都红。"""
