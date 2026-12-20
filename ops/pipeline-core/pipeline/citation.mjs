@@ -106,14 +106,78 @@ function urlDelimited(hay, tok) {
   return false;
 }
 
-// spanMatcher(quote, evidenceText) → bool:quote 是否为证据面的合法回引。
-// 拒:幽灵 URL / 半真 URL(前缀子串、超集)/ 大小写或标点改写 / 非串或空 quote。
-export function spanMatcher(quote, evidenceText) {
-  if (typeof quote !== "string" || quote.length === 0 || typeof evidenceText !== "string") return false;
+// rawSpanOk:#208 原两律(逐字律 includes + URL 边界律)原样收拢;spanMatcher/G_SHORTLIST
+// 的 raw 面、#1129 的剥记号面共用同一对律(剥记号只换面文本,不换判定)。
+function rawSpanOk(quote, evidenceText) {
   if (!evidenceText.includes(quote)) return false; // 逐字律(第一律:includes 是必要条件)
   const toks = quote.match(URL_TOKEN_RE) ?? [];
   for (const tok of toks) if (!urlDelimited(evidenceText, tok)) return false; // URL 边界律(第二律)
   return true;
+}
+
+// spanMatcher(quote, evidenceText) → bool:quote 是否为证据面的合法回引(原始面,零规范化;
+// #1129 起生产面由 spanMatchDetail 的 raw 阶段经 rawSpanOk 消费;导出留给测试)。
+// 拒:幽灵 URL / 半真 URL(前缀子串、超集)/ 大小写或标点改写 / 非串或空 quote。
+export function spanMatcher(quote, evidenceText) {
+  if (typeof quote !== "string" || quote.length === 0 || typeof evidenceText !== "string") return false;
+  return rawSpanOk(quote, evidenceText);
+}
+
+// stripFaceMarks(#1129 建议①,2026-12-20 所有者选 B):剥掉证据面/quote 的 markdown 记号
+// 与折叠空白——固定记号闭集,纯机械、零模糊匹配(不加宽即不改判定语义,宁少算)。记号集:
+//   ① markdown 链接壳 [text](url) → text url(非嵌套;解不开的壳原样保留=不剥,宁少算)
+//   ② 行首/空白后 "> " 引块符(exa/web_read 压平后常残留在句中)
+//   ③ 行首列表符(-/*/N.)后随空白
+//   ④ **、__ 粗斜体记号与反引号
+//   ⑤ 表格行首尾竖线与空列(||、| |)
+//   ⑥ 连续空白(含换行)折叠成单个空格
+// 依据:#1129 事实包 13 条历史坏 quote 逐条实测(facts-1129.md 末「订正 2026-12-20」节):
+// 固定集可救 5 条(terrarium/VARIoT/tn3w/open-anonymous-ip/CyberGreen);其余 8 条 = 5 条
+// 中段遗漏/拼接/撇号变体/真改写 + 2 条压平后保留列表连字符(" - ",行首规则不覆盖,加宽会碰
+// 散文连字符,未做)+ 1 条幽灵 URL——继续加宽就是模糊匹配,不做。
+export function stripFaceMarks(s) {
+  if (typeof s !== "string") return s;
+  let t = s
+    .replace(/\[([^\]\n]*)\]\(([^)\n]*)\)/g, "$1 $2") // ① 链接壳
+    .replace(/(^|\s)>\s+/g, "$1") // ② 引块符
+    .replace(/(^|\n)[ \t]*(?:[-*]|\d{1,4}\.)[ \t]+/g, "$1") // ③ 行首列表符
+    .replace(/\*\*|__|`/g, ""); // ④ 粗斜体/行内码
+  let prev;
+  do { // ⑤ 表格竖线/空列到不动点(空列塌缩会再露出行尾竖线,单遍不够)
+    prev = t;
+    t = t.replace(/(^|\n)[ \t]*\|/g, "$1").replace(/\|[ \t]*$/gm, "").replace(/\|\s*\|/g, "|");
+  } while (t !== prev);
+  return t.replace(/\s+/g, " ").trim(); // ⑥ 空白折叠
+}
+
+// 失败族归类(#1129;与 agent-v2 gate-fail-ledger.classifyQuoteFail 同语义闭集
+// rewrite/ghost-url/partial-url——彼处改为指向此处,记账回路的归类不再自抄正则面):
+// URL token 逐条判:不在面且面内无前缀 URL=幽灵;不在面但面内某 URL 是其前缀=半真;
+// URL 全在场(或无 URL)而整段不中=改写(含中段遗漏/拼接/#1129 回放 8 条)。
+export function spanFailKind(quote, evidenceText) {
+  if (typeof quote !== "string" || typeof evidenceText !== "string") return "rewrite"; // 非串守卫(回修 P2,与旧实现同形)
+  const toks = quote.match(URL_TOKEN_RE) ?? [];
+  const faceUrls = evidenceText.match(URL_TOKEN_RE) ?? [];
+  for (const tok of toks) {
+    if (!evidenceText.includes(tok)) {
+      if (faceUrls.some((fu) => tok.startsWith(fu))) return "partial-url";
+      return "ghost-url";
+    }
+  }
+  return "rewrite";
+}
+
+// spanMatchDetail(#1129 两阶段比对):先原始面逐字(命中记 raw=1);败则 quote 与证据面同过
+// stripFaceMarks 再逐字(URL 边界律在剥记号面上同守;命中记 normalized=1);两者皆不中才判
+// 败,kind 给失败族(改写/幽灵 URL/半真 URL)供门 reason 与记账回路。
+export function spanMatchDetail(quote, evidenceText) {
+  if (typeof quote !== "string" || quote.length === 0 || typeof evidenceText !== "string")
+    return { ok: false, raw: 0, normalized: 0, kind: "rewrite" };
+  if (rawSpanOk(quote, evidenceText)) return { ok: true, raw: 1, normalized: 0, kind: "raw" };
+  const q = stripFaceMarks(quote);
+  const f = stripFaceMarks(evidenceText);
+  if (q.length > 0 && rawSpanOk(q, f)) return { ok: true, raw: 0, normalized: 1, kind: "normalized" };
+  return { ok: false, raw: 0, normalized: 0, kind: spanFailKind(quote, evidenceText) };
 }
 
 // canonicalJson:键序稳定序列化(容器面=text 键缺省时的确定性证据面;SCAN 确定性判例同源)
