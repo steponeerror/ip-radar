@@ -218,6 +218,7 @@ function healthReadings(dir) {
   if (sup) out.push(`- 抑制信号:${(sup.suppressed ?? []).length}(留痕降权,证据不灭失) — 02-verify-suppressed.json`);
   const h3 = j(path.join(dir, "03-triage-hypotheses.json"));
   if (h3) out.push(`- 假设:${(h3.hypotheses ?? []).length} — 03-triage-hypotheses.json`);
+  if (h3?.canned === "empty_round") out.push("- 空轮短路:幸存信号 0 条,TRIAGE/SYNTH canned 直落,零模型调用(#1631) — 03-triage-hypotheses.json");
   const exits = j(path.join(dir, "08-anchor-sweep-exits.json"));
   if (exits) {
     out.push(`- 锚巡检 finding:${exits.findings_n ?? 0}(triggered=${String(exits.triggered)}${exits.reason ? `;${exits.reason}` : ""}) — 08-anchor-sweep-exits.json`);
