@@ -33,11 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import pytest
 from fastapi.testclient import TestClient
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 import main
 from conftest import SAME_ORIGIN
@@ -387,7 +383,6 @@ def test_t10_domain_rows_have_no_retention_key(tmp_path, hr_root):
 
 # ── T11:STIX 顶层无 retention 块(§2.4 核对结论:白名单键)──────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_t11_stix_no_top_level_retention_leak(hr_root, tmp_path):
     _seed(hr_root, "keysrc", KEY, [_ev()])
     src = _KeySrc(tmp_path, {})
