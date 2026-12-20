@@ -192,6 +192,17 @@ class ArtexIocFeedSource(Source):
     honeypot_methodology = False
     infra_noise_filter = True           # 显式声明(#531 契约);monitor 五类
                                         # 共享面已在源侧丢弃,载入期过滤再兜底
+    indicator_columns = ("indicator",)  # #1516:指示符列只有 indicator;
+                                        # slash24 / announced_prefix 是派生
+                                        # 网段列,harvest 刻意不收(#1458
+                                        # type=cidr 计数弃行),采了就是把
+                                        # 非成员地址喂给 IP 哨兵(#1492 判例)
+    cidr_rows = False                   # 指示符列里的 type=cidr 行不收(#1458
+                                        # 宁少算);声明后采样面 6700 → 4418
+                                        # 键(--cidr-off 实测,冻结镜像
+                                        # dev/measure-1516/frozen;开 4445 /
+                                        # 关 4418,差 = 27 条 cidr 行,
+                                        # #1516,#1528 评审订正读数)
     # publisher 不声明(#1059 发布者声明违规:单独一家声明启动即炸——
     # 分组要两个成员以上才算;wave2-questions #18 sgitf 同款)。待将来
     # 同出版方第二面接入时一起补。同一家第二面现状:无;与

@@ -144,6 +144,7 @@ class ReportedIPSource(Source):
     # (零存量面;事故行为 2026-11-13 新增)。数据文件零改写,关
     # IP_RADAR_INFRA_NOISE_FILTER 重建即复原)。
     infra_noise_filter = True
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
 
     def validate_content(self, text: str) -> str | None:
         """#1281 形状守卫(一行声明,骨架收在

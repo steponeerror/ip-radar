@@ -94,6 +94,7 @@ class StopForumSpamSource(Source):
     # 按行计会虚增 .cov,见 test_single_evidence_dual_path_equivalence)。
     single_evidence = True
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
     # #1443:去重率 0.947(键/载荷 496,007/469,611),字典总共只省 3.3MB
     # (先例 #667 dataplane 内联 +29% 仍内联);两臂同输入实测纪元 v4
     # 96,927,744→81,600,512 字节(−15.8%)。

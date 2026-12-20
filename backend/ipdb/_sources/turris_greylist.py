@@ -32,6 +32,7 @@ class TurrisGreylistSource(CsvSource):
     authoritative_for = ()
     skip_lines = 1   # header: Address,Tags
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
 
     def parse_row(self, row: list[str]) -> dict | None:
         if len(row) < 2:

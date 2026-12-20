@@ -22,6 +22,7 @@ class SiberKapanSource(IpListSource):
     reliability = 0.60                   # sensor-sourced: automated but evidence-based
     authoritative_for = ()
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
     # 蜜罐派生声明(#796 裁 2026-12-03):本源即传感器舰队(蜜罐网 +
     # FortiGate/nginx sensor)一手采集,派生成员不计入 k_nonhoneypot
     # 证人(宁少算)。阳性锚清单 v3 采样日(2026-11-29)尚未声明,其
