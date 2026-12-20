@@ -62,6 +62,7 @@ import os
 import re
 import shutil
 import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 from typing import Callable, Sequence
@@ -112,6 +113,17 @@ CREATE TABLE IF NOT EXISTS digest_state (
 CREATE TABLE IF NOT EXISTS ops_health_streak (
   source TEXT PRIMARY KEY, streak INTEGER NOT NULL, updated_at REAL NOT NULL);
   -- #1218:连续健康轮次计数(坏键源归零,无坏键 +1;自动关判据见 _ops_autoclose)
+CREATE TABLE IF NOT EXISTS failure_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL, stage TEXT NOT NULL,     -- 相位:download / rebuild(#1564)
+  category TEXT NOT NULL, family TEXT,           -- 七类闭集 + HTTP 细分,见 _fail_classify
+  feed TEXT, exc_type TEXT, error_tail TEXT,
+  task_id TEXT, soft INTEGER NOT NULL DEFAULT 0, -- 1 = 软失败(done 但文件未重写)
+  at REAL NOT NULL);
+  -- #1564:源刷新失败持久账(每次失败一行,读时现汇总;迁移零步:
+  -- CREATE TABLE IF NOT EXISTS 单句,老库首次连接自动长表,旧行不动)
+CREATE INDEX IF NOT EXISTS ix_failure_events_source_at ON failure_events(source, at);
+CREATE INDEX IF NOT EXISTS ix_failure_events_at ON failure_events(at);
 """
 
 
@@ -155,6 +167,26 @@ def eval_heartbeat_age_h(heartbeat_path: Path | None,
 # 按路径字符串缓存连接工厂(不是连接本身):约束 3 要求每次操作新建
 # sqlite3 连接,避免跨线程复用;scheduler 线程与 API 线程互不共享句柄。
 _factories: dict[str, Callable[[], sqlite3.Connection]] = {}
+
+
+def _write_op(op: Callable[[], object]) -> object:
+    """#1564:写操作退避重试(busy/locked)。失败账把写方从「调度线程单
+    写」扩成「任务线程并发上限 3 + 调度扫描」,SQLite 回滚日志模式下
+    偶发 SQLITE_LOCKED 升级死锁(busy handler 不救的形状)是时序性的
+    —— 整操作重试即清;重试不改变语义(单条 INSERT/DELETE 幂等性由
+    BEGIN IMMEDIATE 串行化保证),重试耗尽才向外抛(调用方 fail-soft)。"""
+    last: Exception | None = None
+    for attempt in range(5):
+        try:
+            return op()
+        except sqlite3.OperationalError as e:
+            msg = str(e)
+            if "database is locked" not in msg and "database is busy" not in msg:
+                raise
+            last = e
+            time.sleep(0.05 * (attempt + 1))
+    assert last is not None
+    raise last
 
 
 def _migrate_content_hash(conn: sqlite3.Connection) -> None:
@@ -271,34 +303,42 @@ def observe_update(source: str, mtime: float,
         # 不会把写事务吊在半空。
         return content_hash_of() if content_hash_of is not None else None
 
-    with closing(_connect()) as conn, conn:
-        row = conn.execute(
-            "SELECT mtime FROM source_watermark WHERE source = ?",
-            (source,)).fetchone()
-        recorded = False
-        if row is None:
-            (n,) = conn.execute(
-                "SELECT COUNT(*) FROM update_events WHERE source = ?",
+    def _observe():
+        with closing(_connect()) as conn, conn:
+            # #1564:BEGIN IMMEDIATE(同 record_failure/prune 的锁对策)——失败账
+            # 落到任务线程后,本函数(调度线程)与多任务线程并发写同一库,
+            # deferred 升级锁在多写方下可能死锁(SHARED 互僵,busy handler 不
+            # 救);IMMEDIATE 一步拿 RESERVED 排队,单写方(生产常态)行为不变。
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT mtime FROM source_watermark WHERE source = ?",
                 (source,)).fetchone()
-            if n == 0:  # 种子:首次观测到此内容(原调度器种子逻辑)
+            recorded = False
+            if row is None:
+                (n,) = conn.execute(
+                    "SELECT COUNT(*) FROM update_events WHERE source = ?",
+                    (source,)).fetchone()
+                if n == 0:  # 种子:首次观测到此内容(原调度器种子逻辑)
+                    conn.execute(
+                        "INSERT INTO update_events (source, at, record_count,"
+                        " content_hash) VALUES (?, ?, NULL, ?)",
+                        (source, mtime, _hash_now()))
+                    recorded = True
+                conn.execute(
+                    "INSERT INTO source_watermark (source, mtime) VALUES (?, ?)",
+                    (source, mtime))
+            elif mtime > row[0]:
                 conn.execute(
                     "INSERT INTO update_events (source, at, record_count,"
-                    " content_hash) VALUES (?, ?, NULL, ?)",
-                    (source, mtime, _hash_now()))
+                    " content_hash) VALUES (?, ?, ?, ?)",
+                    (source, mtime, record_count, _hash_now()))
+                conn.execute(
+                    "UPDATE source_watermark SET mtime = ? WHERE source = ?",
+                    (mtime, source))
                 recorded = True
-            conn.execute(
-                "INSERT INTO source_watermark (source, mtime) VALUES (?, ?)",
-                (source, mtime))
-        elif mtime > row[0]:
-            conn.execute(
-                "INSERT INTO update_events (source, at, record_count,"
-                " content_hash) VALUES (?, ?, ?, ?)",
-                (source, mtime, record_count, _hash_now()))
-            conn.execute(
-                "UPDATE source_watermark SET mtime = ? WHERE source = ?",
-                (mtime, source))
-            recorded = True
-        return recorded
+            return recorded
+
+    return _write_op(_observe)
 
 
 def content_fingerprint(paths: Sequence[Path | str]) -> str | None:
@@ -398,9 +438,165 @@ def stall_threshold_h(stale_days: int, observed_h: float | None,
 
 
 def prune(now: float) -> None:
-    """90 天滚动清理(约束 2);删 at < now-90d,与窗口同界互补。"""
-    with closing(_connect()) as conn, conn:
-        conn.execute("DELETE FROM update_events WHERE at < ?", (now - _WINDOW_S,))
+    """90 天滚动清理(约束 2);删 at < now-90d,与窗口同界互补。
+    BEGIN IMMEDIATE 同 record_failure(deferred 升级锁在多写方下可能死锁)。"""
+    def _delete():
+        conn = _connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM update_events WHERE at < ?", (now - _WINDOW_S,))
+            conn.execute("DELETE FROM failure_events WHERE at < ?", (now - _WINDOW_S,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    _write_op(_delete)
+
+
+# ── #1564 失败账( failure_events )──────────────────────────
+
+# 派生文件脏标记:record_failure 置位,调度扫描尾看到就重写
+# failure-summary.json 并清位(design-1564 §4.2;生产定时轮 cron 直跑
+# 不经后端,文件只在扫描/物化时机刷新,账一变下一轮扫描就重写)。
+# #1564 评审 P2-1:无新失败时窗口照常滑动,文件里的旧失败不会自然出窗
+# ——扫描尾在文件超龄时也要重写,免得运营轮报告把已出窗的失败多算
+# (宁少算)。超龄锚 = 本进程上次落盘时刻;还没写过则看盘上文件 mtime。
+_failure_summary_dirty = False
+_failure_summary_flushed_at: float | None = None
+_FAILURE_SUMMARY_MAX_AGE_S = 6 * 3600   # 报告行按小时级粒度消费,6h 足够新鲜
+
+
+def failure_summary_stale(now: float | None = None) -> bool:
+    """failure-summary.json 要不要重写:账有新失败行(脏标记),或文件已
+    超龄(_FAILURE_SUMMARY_MAX_AGE_S)。本进程没写过时以盘上文件 mtime
+    为锚;文件也没有 = 没什么可老化,只按脏标记。"""
+    if _failure_summary_dirty:
+        return True
+    anchor = _failure_summary_flushed_at
+    if anchor is None:
+        try:
+            from ._ops_store import ops_root
+            f = ops_root() / "failure-summary.json"
+            anchor = f.stat().st_mtime if f.exists() else None
+        except Exception:
+            return False
+    if anchor is None:
+        return False
+    return (time.time() if now is None else now) - anchor > _FAILURE_SUMMARY_MAX_AGE_S
+
+
+def mark_failure_summary_flushed() -> None:
+    global _failure_summary_dirty, _failure_summary_flushed_at
+    _failure_summary_dirty = False
+    _failure_summary_flushed_at = time.time()
+
+
+def record_failure(source: str, stage: str, *, at: float,
+                   error_code: str | None = None, exc_type: str | None = None,
+                   error_text: str = "", feed: str | None = None,
+                   task_id: str | None = None, soft: bool = False) -> None:
+    """记一次源刷新失败(#1564):归类别 → 脱敏尾摘 → 插一行。
+
+    存储原语(同 record_event);调用方(_settle / 调度器软失败分支)
+    负责 try/except 吞异常——写账失败只打警告,不碰状态机(design §3.2)。
+    error_tail 入库前过 redact_url_in_text(URL query 整体打码,历史上
+    OTX 与 IP2PROXY token 各泄过一次)再把连续空白折成单空格、截 200 字。
+    """
+    from ._fail_classify import classify_failure
+    from ._sources._download import redact_url_in_text
+    category, family = classify_failure(stage, exc_type, error_code, error_text)
+    tail = " ".join(redact_url_in_text(error_text or "").split())[:200]
+    global _failure_summary_dirty
+    # BEGIN IMMEDIATE(design §6 并发风险对策):写账新落到任务线程
+    # (并发上限 3),与调度/API 线程撞锁时,deferred 升级锁路径可能死锁
+    # (两连接同持 SHARED 争 EXCLUSIVE,busy handler 不救);IMMEDIATE
+    # 一步拿 RESERVED 排队,单行 INSERT 毫秒级,忙等 5s 足够。软失败标记
+    # 在插入成功后置位(插入败不置位,下一轮扫描不白写文件)。
+    def _insert():
+        conn = _connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO failure_events (source, stage, category, family, feed,"
+                " exc_type, error_tail, task_id, soft, at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (source, stage, category, family, feed, exc_type, tail,
+                 task_id, 1 if soft else 0, at))
+            conn.commit()
+        finally:
+            conn.close()
+
+    _write_op(_insert)
+    _failure_summary_dirty = True
+
+
+def failure_summary(now: float, window_s: int = 7 * 86400,
+                    allowed: frozenset[str] | None = None,
+                    include_soft: bool = False) -> dict:
+    """近窗口失败汇总(#1564 读面,design §4.1):按 (source, stage,
+    category) 聚合,每行 count_7d / first / last / last_error(末次
+    error_tail);failure_source_count_7d = 有失败的源数,不截断——截
+    20 条归路由(同 stale_sources 名单截前几条、总数单列的做法)。默认只数硬失败(soft=0);
+    allowed 非 None 时私源收窄(公开端点 /api/db-status 同一道线)。
+    表万级行,毫秒级;每次新开连接(约束 3)。"""
+    lo = now - window_s
+    soft_clause = "" if include_soft else " AND soft = 0"
+    allowed_clause = ""
+    allowed_params: list = []
+    if allowed is not None:
+        marks = ",".join("?" for _ in allowed)
+        allowed_clause = f" AND source IN ({marks})"
+        allowed_params = sorted(allowed)
+    # 子查询出现在 SELECT 列里,占位符在外层 WHERE 之前:参数序 =
+    # [lo]+allowed(子查询)+ [lo]+allowed(外层 WHERE)。软/硬子句均无参。
+    row_params = [lo] + allowed_params + [lo] + allowed_params
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT source, stage, category, COUNT(*) AS n, MIN(at), MAX(at),"
+            " (SELECT error_tail FROM failure_events f2 WHERE f2.source = f1.source"
+            "   AND f2.stage = f1.stage AND f2.category = f1.category"
+            f"   AND f2.at >= ?{soft_clause.replace(' AND ', ' AND f2.')}{allowed_clause.replace('source', 'f2.source')}"
+            "   ORDER BY f2.at DESC, f2.id DESC LIMIT 1)"
+            " FROM failure_events f1 WHERE f1.at >= ?"
+            f"{soft_clause.replace(' AND ', ' AND f1.')}{allowed_clause.replace('source', 'f1.source')}"
+            " GROUP BY f1.source, f1.stage, f1.category"
+            " ORDER BY n DESC, f1.source",
+            row_params).fetchall()
+        nsrc = conn.execute(
+            "SELECT COUNT(DISTINCT source) FROM failure_events"
+            f" WHERE at >= ?{soft_clause}{allowed_clause}",
+            [lo] + allowed_params).fetchone()[0]
+        # #1564 评审 P2-4:账的起点标记 —— 部署后头几天 7 天窗口不完整,
+        # 0 与「满窗零失败」同形;读面用首行时间区分(无行 = None,是真零)。
+        ledger_since = conn.execute(
+            "SELECT MIN(at) FROM failure_events").fetchone()[0]
+    return {
+        "generated_at": now,
+        "window_s": window_s,
+        "failure_ledger_since": ledger_since,
+        "failure_source_count_7d": nsrc,
+        "recent_failures": [
+            {"source": r[0], "stage": r[1], "category": r[2],
+             "count_7d": r[3], "first_failed_at": r[4], "last_failed_at": r[5],
+             "last_error": r[6] or ""}
+            for r in rows],
+    }
+
+
+def consecutive_failures(source: str) -> int:
+    """上次成功以来的硬失败行数(#1564 §5.2):探测器连败数与调度快照
+    fail_count 的持久口径——进程重启后从账里数,不再归零,部署后不再出
+    假「已恢复」(§2.5)。「上次成功」= update_events 该源末行(无行 = 0,
+    从头数)。"""
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT MAX(at) FROM update_events WHERE source = ?",
+            (source,)).fetchone()
+        last_ok = row[0] if row and row[0] is not None else 0.0
+        return conn.execute(
+            "SELECT COUNT(*) FROM failure_events"
+            " WHERE source = ? AND soft = 0 AND at > ?",
+            (source, last_ok)).fetchone()[0]
 
 
 def _fmt_hours(hours: float) -> str:
