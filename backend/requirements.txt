@@ -1,7 +1,7 @@
 fastapi==0.168.3  # 0.141.1→0.168.3 次版本批量升级(#1583)
 starlette==1.11.2  # 1.6.0→1.11.2 次版本批量升级(#1583);仍高于 PYSEC-1942/249 修复线
 uvicorn[standard]==0.58.0  # 0.34.2→0.58.0 次版本批量升级(#1583)
-lmdb==2.3.0              # LMDB storage (streaming build, mmap query)
+lmdb==3.0.0              # LMDB storage (streaming build, mmap query); 3.0 双引擎捆绑、数据格式与缺省引擎不变(#1584,字节级一致+全量门+冷启读数验证)
 maxminddb>=2.0           # read-only: GeoLite.mmdb feedstock parsing (input)
 python-multipart==0.0.32   # fastapi form parsing; fastapi-users 15 requires >=0.0.22
 python-dotenv==1.2.2
