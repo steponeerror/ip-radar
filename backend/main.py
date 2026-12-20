@@ -822,6 +822,54 @@ _LOGIN_DETAIL_MESSAGE = {
     "LOGIN_USER_NOT_VERIFIED": "account email is not verified",
 }
 
+# ── #1616:admin 登录失败审计日志(票面选项 a:只加日志,不接告警)──
+# 挂在全局 HTTP 异常 handler 汇合而不是包装 login 端点:端点包装会破坏
+# test_ratelimit.test_limit_decorators_below_route_decorators 钉的「路由持有
+# 包了限流的那一层」红线(#482 的 __wrapped__ 同一性断言),而 handler 汇合
+# 天然覆盖两条失败路径(400 凭据错走 _http_error_handler,429 限流踢走
+# _rate_limit_handler);成功响应不经过任何 handler = 成功不记一行。审计行
+# 只读表单 username 字段与来源地址,credentials 其余字段(密码)永不入日志。
+_login_audit_logger = logging.getLogger("ipradar.admin_login")
+
+
+def _mask_login_id(username: str) -> str:
+    """账号标识脱敏:localpart 只留前 2 字符 + "***"(域保留,运维能分辨
+    撞的是哪个账号面);无 @ 的整串按敏感面处理,同规则截断。"""
+    if "@" in username:
+        local, _, domain = username.partition("@")
+        return (local[:2] or "*") + "***@" + domain
+    return (username[:2] or "*") + "***"
+
+
+def _login_fail_reason(status: int) -> str:
+    """失败原因闭集类别(审计检索用):400 = 凭据错,429 = 限流踢,
+    其余(503 admin 未配置等)按 http_<code> 直报。"""
+    if status == 400:
+        return "bad_credentials"
+    if status == 429:
+        return "rate_limited"
+    return f"http_{status}"
+
+
+async def _audit_login_failure(request: Request, status: int) -> None:
+    """POST /api/auth/jwt/login 的失败响应汇合点,记一条 WARNING;
+    其余路径/方法直接返回(判空先行,零开销)。"""
+    if not (request.method == "POST"
+            and request.url.path == "/api/auth/jwt/login"):
+        return
+    try:
+        form = await request.form()   # Starlette 缓存 _form,已消费时是复用
+        username = str(form.get("username") or "")
+    except Exception:
+        username = ""
+    _login_audit_logger.warning(
+        "admin login failed: id=%s ip=%s reason=%s",
+        _mask_login_id(username),
+        request.client.host if request.client else "unknown",
+        _login_fail_reason(status),
+    )
+
+
 
 def _reason_code(headers: dict | None):
     """X-IPRadar-Reason 头 → (语义码, retry_after);无头返回 None。"""
@@ -880,6 +928,7 @@ async def _http_error_handler(request, exc: StarletteHTTPException):
     else:
         message = str(exc.detail) if exc.detail else \
             HTTPStatus(exc.status_code).phrase
+    await _audit_login_failure(request, exc.status_code)
     return JSONResponse(
         status_code=exc.status_code,
         content=envelope(code, message, retry_after=retry_after),
@@ -916,6 +965,7 @@ async def _rate_limit_handler(request, exc: RateLimitExceeded):
             retry = max(int(_stats[0] - time.time()) + 1, 1)
         except Exception:
             retry = 1
+    await _audit_login_failure(request, 429)
     return JSONResponse(
         status_code=429,
         content=envelope(ErrorCode.rate_limited.value, "rate limit exceeded",
