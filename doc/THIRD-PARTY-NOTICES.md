@@ -3,13 +3,16 @@
 本文件由 `scripts/generate_third_party_notices.py` 生成(**勿手改**;改动锁文件 /
 constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
 重新生成的结果比对)。三面合计 471 + 298 + 71 个第三方包(去重后的包名×版本;
-frontend/ops 面含 devDependencies,backend 面只含生产集,口径不对称是有意的——
-backend 清单对应生产镜像分发面)。经盘点(#744 探索 46,2026-12-20)无
+frontend/ops 面含 devDependencies,backend 面只列 constraints.txt 的钉版(生产
+镜像安装集的冻版;个别钉版如 cabby 不在 requirements 闭包内,随钉版列出),
+口径不对称是有意的——backend 清单对应生产镜像分发面)。经盘点
+(#744 探索 46,2026-12-20)无
 GPL/AGPL/LGPL/SSPL/商用限制条款——该声明只覆盖本清单;清单之外 backend venv 里的
 4 个 GPL/LGPL 残留包(decompyle3/xdis/spark-parser/pytricia,#1623 待裁)不在清单,
 也不在此声明范围内。弱 copyleft 仅 MPL-2.0(lightningcss / certifi / orjson,文件级,
 本项目未改其源码,义务为保留声明与源码可得);其余为宽松许可,义务以保留声明与
-NOTICE 为主。本项目自身为 AGPL-3.0(见 LICENSE)。
+NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保留名
+义务。本项目自身为 AGPL-3.0(见 LICENSE)。
 
 
 ## frontend(npm 依赖)

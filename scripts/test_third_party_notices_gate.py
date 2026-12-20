@@ -1,8 +1,8 @@
 """THIRD-PARTY-NOTICES 生成/闸单测(工单 #1625)。
 
 覆盖:锁文件解析(license 缺失即拒)、排序确定性、闸的逐字节比对
-(改一字即红)。不真跑 backend 面(依赖环境装齐与否不确定),backend
-license 归一化逻辑单独直测。
+(改一字即红);四条用例经 check_committed 跑 backend 面(校验口径),
+backend license 归一化逻辑单独直测。
 """
 from __future__ import annotations
 
@@ -166,3 +166,16 @@ def test_lock_packages_dedupes_installed_copies(tmp_path):
         "node_modules/b/node_modules/ajv": {"version": "8.20.0", "license": "MIT"},
     })
     assert gen._lock_packages(lock) == [("ajv", "8.20.0", "MIT")]
+
+
+def test_gate_reds_on_missing_committed_file(tmp_path, monkeypatch):
+    """review-1640-r2 N-4:入库件缺失时闸必须红,消息含「不存在」。
+
+    gen.OUTPUT 临时指到 tmp_path 下不存在的路径;REPO_ROOT 同步指 tmp_path,
+    否则 main() 里 OUTPUT.relative_to(REPO_ROOT) 会先抛 ValueError。
+    """
+    monkeypatch.setattr(gen, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(gen, "OUTPUT", tmp_path / "THIRD-PARTY-NOTICES.md")
+    monkeypatch.setattr(sys, "argv", ["generate_third_party_notices.py", "--check"])
+    with pytest.raises(SystemExit, match="不存在"):
+        gen.main()

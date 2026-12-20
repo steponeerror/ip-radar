@@ -429,7 +429,7 @@ jobs:
       # #1625:THIRD-PARTY-NOTICES 同步闸——重新生成三面依赖清单(frontend/ops 锁
       # 文件 + backend importlib.metadata,本 job 已装 requirements-dev 含生产依赖),
       # 与入库件比对(分段口径),不一致即红。挂在 backend job,紧跟 Changelog
-      # gate(本 job 已装 requirements 含生产钉版;scripts 单测在 repo_gates job);
+      # gate;scripts 单测在 repo_gates job);
       # 残包口径见生成脚本 docstring(#1623)。
       # 已知缝:只改 frontend/** 的 PR 本 job 跳过,闸不跑(见 PR 描述 residual risks)。
       - name: Third-party notices sync gate (#1625)
