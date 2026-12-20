@@ -96,23 +96,61 @@ def test_after_round_echo_rows_not_fed(ops_env, delivered):
 
 def test_after_round_in_flight_rows_keep_pending_without_push(
         ops_env, delivered):
-    """#1604 ①:VERIFY 压掉的 in_flight 行按 created 喂——首见建挂起键、
-    观察期内永不推、缺席轮不再被恢复分支静默删。"""
+    """#1604 ①(评审回修后):in_flight 行在「条目 snoozed」时按 created
+    喂——挂起键保留、永不推(零推只对 snoozed/无条目成立,design §3.3)。"""
+    from ipdb import _ops_items
     _write_manifest("r1", [_row(KEYGEN, "created")])
     _ops_notify.after_round("r1", "health", deliver=delivered)   # 首见挂起
+    # 建条目并 snooze(未来的唤醒时间,读取面惰性回 active 不会提前翻)
+    res = _ops_items.create_item(
+        source="uribl", probe_class="probe", error_signature="timeout",
+        action="retry_download", args={"source": "uribl"},
+        evidence={"observed_at": "2026-12-20T00:00:00Z",
+                  "error_family": "timeout"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="download_failure", summary="s\n")
+    _ops_items.snooze_item(res["item"], "2099-01-01T00:00:00+00:00")
     # 第二轮:清单空(同签被压进抑制工件)——旧行为会把挂起键静默删掉
     _write_manifest("r2", [], suppressed=1)
     _write_suppressed("r2", [_sup_row("uribl", "in_flight")])
     assert _ops_notify.after_round("r2", "health", deliver=delivered) == []
     assert _alerts.list_ops_keys(
         _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
-    # 第三轮:还是只有抑制行 —— 观察期内按 created 喂,继续不推
+    # 第三轮:还是只有抑制行 —— snoozed 按 created 喂,继续不推
     _write_manifest("r3", [], suppressed=1)
     _write_suppressed("r3", [_sup_row("uribl", "in_flight")])
     assert _ops_notify.after_round("r3", "health", deliver=delivered) == []
-    assert delivered == []   # 全程零推(created 不在要裁类 push_on 里)
+    assert delivered == []   # 全程零推(snoozed 按 created 喂,design §3.3)
     assert _alerts.list_ops_keys(
         _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
+
+
+def test_after_round_in_flight_active_item_pushes_on_second_sighting(
+        ops_env, delivered):
+    """#1604 ① 评审 P1:观察期到条目成 active 后,in_flight 抑制行按
+    deduped 喂——第 2 见推一次(不然 active 条目永远推不出,design §3.4
+    预期第二轮推「待裁 vps_geofeeds」)。"""
+    from ipdb import _ops_items
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    _ops_notify.after_round("r1", "health", deliver=delivered)   # 首见挂起
+    # 同签条目在场(active,观察期已过由第 2 见表达)
+    _ops_items.create_item(
+        source="uribl", probe_class="probe", error_signature="timeout",
+        action="retry_download", args={"source": "uribl"},
+        evidence={"observed_at": "2026-12-20T00:00:00Z",
+                  "error_family": "timeout"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="download_failure", summary="s\n")
+    _write_manifest("r2", [], suppressed=1)
+    _write_suppressed("r2", [_sup_row("uribl", "in_flight")])
+    pushed = _ops_notify.after_round("r2", "health", deliver=delivered)
+    assert [(c[0], c[1]) for c in delivered] == [(KEYGEN, "event")]
+    assert pushed[0]["dedup_key"] == KEYGEN
+    # 已推永不重发
+    _write_manifest("r3", [], suppressed=1)
+    _write_suppressed("r3", [_sup_row("uribl", "in_flight")])
+    assert _ops_notify.after_round("r3", "health", deliver=delivered) == []
+    assert len(delivered) == 1
 
 
 def test_after_round_echo_round_zero_feed(ops_env, delivered):
@@ -181,12 +219,23 @@ def test_render_event_copy_forks_on_card_leg(ops_env):
 
 
 def test_deliver_warns_when_text_leg_fails(ops_env, monkeypatch, caplog):
-    """#1604 ④:文本腿 False = 这条告警没出声,必须打 warning 留痕。"""
+    """#1604 ④(评审 P2):文本腿 False 分两句——未配置推送地址 = 跳过
+    (不是发送失败,push 在 env 空时静默 False);已配置仍 False 才是
+    发送失败。均不落 URL。"""
     monkeypatch.setattr(_alerts, "push", lambda t, b: False)
+    monkeypatch.setenv("IP_RADAR_ALERT_URLS", "")
+    with caplog.at_level("WARNING", logger="ipdb._ops_notify"):
+        assert _ops_notify._deliver(KEYGEN, "event",
+                                    {"title": "t", "body": "b"}) is None
+    assert "未配置推送地址" in caplog.text
+    assert "发送失败" not in caplog.text
+    caplog.clear()
+    monkeypatch.setenv("IP_RADAR_ALERT_URLS", "json://localhost/test")
     with caplog.at_level("WARNING", logger="ipdb._ops_notify"):
         assert _ops_notify._deliver(KEYGEN, "event",
                                     {"title": "t", "body": "b"}) is None
     assert "文本腿发送失败" in caplog.text
+    assert "json://localhost/test" not in caplog.text
 
 
 def test_after_round_missing_key_recovers(ops_env, delivered):

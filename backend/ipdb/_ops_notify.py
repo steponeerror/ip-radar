@@ -23,6 +23,7 @@ Lark 细节在 _lark,条目读面在 _ops_items,推送文本腿在 _alerts.push�
 """
 import json
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -50,8 +51,15 @@ def _deliver(dedup_key: str, kind: str, msg: dict) -> str | None:
     #1604 ④:文本腿 False(未配置 URL 或发送失败)= 这条告警实际没出声,
     静默丢证据违反「无证据即无话」,打 warning 留痕。"""
     if not _alerts.push(msg["title"], msg["body"]):
-        logger.warning("ops notify 文本腿发送失败(key=%s kind=%s)",
-                       dedup_key, kind)
+        # #1604 ④ 回修(评审 P2):IP_RADAR_ALERT_URLS 空 = 未配置,push
+        # 静默 False,这时不是「发送失败」;只有已配置仍 False 才是失败。
+        # 不落 URL(约束 5 等凭据不得进日志)。
+        if _alerts.split_urls(os.environ.get("IP_RADAR_ALERT_URLS", "")):
+            logger.warning("ops notify 文本腿发送失败(key=%s kind=%s)",
+                           dedup_key, kind)
+        else:
+            logger.warning("ops notify 未配置推送地址,跳过(key=%s kind=%s)",
+                           dedup_key, kind)
     card = msg.get("card")
     if card is None:
         return None
@@ -167,8 +175,9 @@ def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
     清单含回声行 → 整轮不喂:回声轮的坏键集不是本轮证据,空集喂进
     evaluate_ops 等于「全体缺席」,会把挂起键当恢复证据静默删掉)。
     #1604 ①:VERIFY 压掉的 in_flight 行也是坏信号(同签条目在飞还有
-    未决问题,#1243 乙案同口径),按 created 喂——挂起键保留、观察期内
-    不推(created 不在缺省 push_on),缺席时也不被当恢复删掉。"""
+    未决问题,#1243 乙案同口径),喂状态机——snoozed/无条目按 created
+    (挂起键保留、观察期内不推),active 条目按 deduped(第 2 见推,
+design §3.3);缺席时也不被当恢复删掉。"""
     try:
         path = Path(_ops_store.ops_root()) / "rounds" / round_id / _ITEMIZE_MANIFEST
         if not path.is_file():
@@ -191,7 +200,13 @@ def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
         in_flight = _in_flight_keys(path.parent)
         for kf in in_flight or ():
             if kf not in bad:
-                bad[kf] = "created"   # #1604 ①:挂起不推,缺席不删
+                # #1604 ① 回修(评审 P1;design §3.3):snoozed / 无条目按
+                # created 喂(挂起不推,缺席不删);观察期到条目成 active
+                # 后按 deduped 喂(要裁类第 2 见 = 推)——否则 active 条目
+                # 永远落「不在 push_on」分支,观察期结束也推不出。
+                it = _item_of_key(kf)
+                bad[kf] = "created" if (
+                    it is None or it["status"] == "snoozed") else "deduped"
         # bad 为空(本轮零坏键)= 全体缺席 → evaluate_ops 恢复分支接管
         pushed = _alerts.evaluate_ops(
             f"{ITEMIZE_SCOPE_PREFIX}{round_type}", bad, _now(),
