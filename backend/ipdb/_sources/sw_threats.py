@@ -44,6 +44,9 @@ SW_THREATS_MAP = {
 
 class SWThreatsSource(CsvSource):
     name = "sw_threats"
+    # #1622 数据许可声明(模块头注「Unlicense」(2026-10-18 实测))
+    data_license = "Unlicense"
+    attribution = {"name": "ShadowWhisperer/IPs", "url": "https://github.com/ShadowWhisperer/IPs"}
     category = "threat"
     url = ("https://raw.githubusercontent.com/ShadowWhisperer/IPs/"
            "master/Lists/Threats.csv")

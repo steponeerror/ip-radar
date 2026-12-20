@@ -109,6 +109,9 @@ def _header_utc(raw: str) -> str:
 
 class ThreatbookAiAgentSource(Source):
     name = "threatbook_aiagent"
+    # #1622 数据许可声明(ThreatBook feed 条款未入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "ThreatBook", "url": "https://threatbook.io"}
     category = "threat"
     url = ""  # unused — custom download() handles the two feed endpoints
     url_exempt = True  # #253:url 有意空串(双端点走 _FEEDS),护栏豁免

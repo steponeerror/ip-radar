@@ -37,6 +37,9 @@ _MIN_IP_LINES = 100   # download 守卫(实测 3,578 行,peeringdb/dns_public �
 
 class CloudzySource(Source):
     name = "cloudzy"
+    # #1622 数据许可声明(CPS 镜像面(Cloudzy 自发布段);上游无许可声明入档)
+    data_license = "unknown"
+    attribution = {"name": "Cloudzy (via CriticalPathSecurity mirror)", "url": "https://github.com/CriticalPathSecurity/Public-Intelligence-Feeds"}
     category = "asset"
     url = ("https://raw.githubusercontent.com/CriticalPathSecurity/"
            "Public-Intelligence-Feeds/master/cloudzy.txt")

@@ -128,6 +128,9 @@ _CIDR_TOKEN_RE = re.compile(r"[0-9A-Fa-f:.]+/\d{1,3}")
 
 class ScannerRangesSource(Source):
     name = "scanner_ranges"
+    # #1622 数据许可声明(模块头注:66 个 MISP warninglists(CC0, CIRCL))
+    data_license = "CC0-1.0"
+    attribution = {"name": "MISP warninglists (CIRCL)", "url": "https://github.com/MISP/misp-warninglists"}
     category = "threat"
     filename = "scanner_ranges.csv"    # combined intermediate written by download()
     fields = ("is_malicious",)

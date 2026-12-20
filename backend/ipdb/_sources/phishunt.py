@@ -50,6 +50,9 @@ logger = logging.getLogger(__name__)
 
 class PhishuntSource(Source):
     name = "phishunt"
+    # #1622 数据许可声明(主页 JSON-LD license: creativecommons.org/publicdomain/zero/1.0/(模块头注))
+    data_license = "CC0-1.0"
+    attribution = {"name": "phishunt.io", "url": "https://phishunt.io"}
     category = "threat"
     url = "https://phishunt.io/feed.txt"
     filename = "phishunt.txt"

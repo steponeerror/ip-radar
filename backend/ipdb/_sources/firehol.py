@@ -38,6 +38,9 @@ _STREAMED = frozenset({"firehol_proxies"})
 
 class FireholBlocklistSource(IpListSource):
     name = "firehol"
+    # #1622 数据许可声明(FireHOL blocklist-ipsets 聚合 342 feed,各上游条款不一,无单一许可(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "FireHOL blocklist-ipsets", "url": "https://github.com/firehol/blocklist-ipsets"}
     category = "threat"
     url = ""  # unused — custom download() handles multiple URLs
     url_exempt = True  # #253:url 有意空串(多端点走 _BASE_URL),护栏豁免
