@@ -219,9 +219,14 @@ class RefreshScheduler:
         # 已在 alert_state 挂着的 (源, 'fail') 误判成「已恢复」——源只是还没
         # 轮到重试,并没有真成功。启动时用持久 alert_state 播种 fail_count
         # (= _alerts._FAIL_COUNT,告警线以上),next_attempt=0 不改重试节奏
-        # (首轮扫描照旧立即到期);此后只有真成功路径 pop 整项把计数清零,
-        # 恢复判定随之只认「重启后真有一次成功」。播种失败只 log 不拦启动
-        # (告警侧故障不碰调度,同 scan 的兑错律)。
+        # (首轮扫描照旧立即到期)。恢复口径 = 文件被成功重写即恢复,不分谁
+        # 触发(调度器任务、预热、手动/批量一视同仁;scan 的槽位到期分支
+        # pop 与 _reconcile 成功 pop 同一规矩)。取舍(#1574 评审 P2-1):
+        # 重启不清梯——播种 fail_count=2 后首次再失败得 3,退避从 4h 梯
+        # (_BACKOFF_SECONDS[2]=14400)起步而非 1h,贴近 design-1564 §5.2
+        # 想要的「重启不清梯」;#1564 T6 落地改从 failure_events 计数时,
+        # 本播种与 _alerts.sources_in_fail_alert() 应一起撤。播种失败只
+        # log 不拦启动(告警侧故障不碰调度,同 scan 的兑错律)。
         try:
             for seeded_name in _alerts.sources_in_fail_alert():
                 self._backoff[seeded_name] = _Backoff(
@@ -356,6 +361,15 @@ class RefreshScheduler:
                     if mtime is not None and now < _due_at(
                             name, mtime, source.stale_days,
                             getattr(source, "refresh_period_h", None)):
+                        # #1574 评审 P1:走到这里 = 文件新、未到期、无
+                        # partial、无需重建——调度器记过的失败要么文件没
+                        # 被重写(仍到期或 mtime None),要么走 partial /
+                        # needs_rebuild 车道,都到不了此分支;所以只能是一
+                        # 次真重写(预热/手动/批量落盘都算,同 observe_
+                        # update 的「谁触发的落盘都算」口径)。退避整项 pop
+                        # = 计数清零,下轮快照 fail_count=0,告警清、发恢复;
+                        # 不 pop 则播种/旧梯会把恢复挂到下个调度器自成功。
+                        self._backoff.pop(name, None)
                         continue
                 elif partial is None:
                     # needs_rebuild 立即车道(2026-10-14 收敛批):raw 已最新

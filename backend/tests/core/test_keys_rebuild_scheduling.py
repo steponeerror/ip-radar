@@ -429,20 +429,23 @@ def test_failed_keys_rebuild_preserves_one_hour_backoff_ladder(tmp_path):
     T1 = T0 + 600
     sch.scan(now=T1)
     b = sch._backoff[src.name]
-    assert b.fail_count == 1
+    # #1574:同名源在 A 路已连败 2 次登上 (源,'fail') 告警,本路新调度器
+    # 构造时从持久 alert_state 播种 fail_count=2;reconcile 再升 1 → 3,
+    # 退避落 4h 梣(_BACKOFF_SECONDS[2]=14400)=「重启不清梯」取舍。
+    assert b.fail_count == 3
     assert b.kind == "rebuild"
-    assert b.next_attempt == T1 + 3600
+    assert b.next_attempt == T1 + 14400
     # 键库指针推进到 raw 之后(重建成功),期满重排一次再收敛 → 清退避
     _utime(_keys_ptr(src), T0 + 200)
     # stale_days=7 → 周期 604800s,提前一格 43200s,护栏 3600s:raw 要
     # 老 ~7 天才必到期(first_slot 最远 = deadline + 43200)。
-    raw_old = T1 + 3600 - 700000
+    raw_old = T1 + 14400 - 700000
     _utime(src._path, raw_old)
-    sch.scan(now=T1 + 3600)
+    sch.scan(now=T1 + 14400)
     assert len(mgr.ids) == 2
     # 重排后的任务走下载车道(槽位到期 lane),落地即 mtime 前进:模拟
     # 下载+重建全收敛(raw/IP/键库三面都新)→ _reconcile 清退避。
-    raw_new = T1 + 3600 + 600
+    raw_new = T1 + 14400 + 600
     _utime(src._path, raw_new)
     _utime(ptr_path(root / "keyedsrc.csv.lmdb"), raw_new + 50)
     _utime(ptr_path(root / "keyedsrc.csv.v6.lmdb"), raw_new + 50)
