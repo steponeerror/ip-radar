@@ -9,9 +9,28 @@ Unified match semantics for zones 1 and 2 (#1511 brief, owner sign-off
 (suffix match). This deliberately WIDENS the old exact-only semantics of
 SHARED_SERVICE_HOSTS on master: same site, same verdict regardless of
 subdomain spelling (review-1501 P1-A: ``api.hyperbolic.xyz`` excluded while
-``hyperbolic.xyz`` collected was the old inconsistency). Known cost,
-accepted by owner (design §3 / §6 item 8): threatdefence drops exactly one
-more key (``ghfast.top``, 184→183) after the merge.
+``hyperbolic.xyz`` collected was the old inconsistency). Measured cost on
+the live feed (review-1526 P2-1 offline diff, 2026-12-20, per-row verdict
+master-old ``shared_infra_reason or _shared_service_reason`` vs this
+function over every domain/URL host in threatdefence.csv, 2,017 rows,
+107 distinct hosts): ZERO rows change disposition — the merge is
+verdict-neutral for threatdefence; the only change is the reason-string
+namespace (source-local ``td-shared-service:`` strings become
+``shared-service:``). The earlier "drops exactly one more key
+(``ghfast.top``, 184→183)" claim (review-1503 P2-1, pre-union table)
+did not reproduce and is retired.
+
+Subdomains now hit too — known, accepted (owner sign-off 2026-12-20,
+design §3 / §6 item 8): tenant subdomains of zone-2 entries such as
+``<bucket>.s3.amazonaws.com``, ``<uuid>.webhook.site``,
+``cdn.discordapp.com`` and other user content under ``discordapp.com``,
+``pastebin.com`` pastes, and ``cloud.langfuse.com`` tenant projects all
+match and stay OUT of the store. This replaces master's written
+per-tenant S3 guarantee ("S3 buckets are attacker-deployed content and
+stay in as evidence"): under the unified rule they no longer stay in.
+The wider surface is covered by the accusation-source constraint below
+(a row that only "contacted" the host is liaison; an accusation row is
+the indictment itself).
 
 KEY CONSTRAINT (design §3, pinned by test): this union table must NEVER be
 wired as a row filter into accusation-type sources (urlhaus / threatfox /
@@ -55,6 +74,11 @@ from typing import Optional
 
 # ── 第 1 区:共享基础设施后缀 ─────────────────────────────────────
 # 后缀比法:主机等于表项,或以「.表项」结尾。
+# 逐条计数与出处:review-1501 P1-1 全量审计(docs 仓相对路径
+# reports/2026-12-19-1431-add-wave1/review/review-1501.md 的 P1-1 段)
+# 与 design §2.1(reports/2026-12-20-1511-popular-domain-negative-list/
+# design.md);本文件只留分组级
+# 出处,逐条行数不在此复制(单一事实源)。
 # 条目与出处:master 原 7 条全部含于 codelake 工作树版 35 条(#1455
 # review-1501 P1-1 全量审计),并集即 35 条;每组的实测出处见组内注释。
 SHARED_INFRA_SUFFIXES = (
@@ -114,7 +138,12 @@ SHARED_INFRA_SUFFIXES = (
 # 口径,见模块 docstring;威胁面由「并集表不进指控型源」契约钉住)。
 # 并集 = codelake 版 222 条(review-1501 P1-1 全量审计 1,231 行)+ master
 # 原 8 条(全部含于 codelake 版)+ threatdefence 自有表 40 条(#1456,
-# 其中 10 条与 codelake 版重合)→ 252 条。分组注释 = 当初的归类与出处。
+# 其中 10 条与 codelake 版重合)→ 252 条。逐条计数与出处:review-1501
+# P1-1 报告(docs 仓相对路径 reports/2026-12-19-1431-add-wave1/review/
+# review-1501.md 的 P1-1 段)与 design §2.1(reports/2026-12-20-1511-
+# popular-domain-negative-list/design.md);本文件只留
+# 分组级出处,逐条行数不在此复制(单一事实源)。分组注释 = 当初的归
+# 类与出处。
 SHARED_SERVICE_HOSTS = frozenset({
     # ── 原 8 条(wave-2 事实包逐条核;#1503 入 master 版)──
     "checkip.amazonaws.com",
@@ -187,9 +216,10 @@ SHARED_SERVICE_HOSTS = frozenset({
     "api.dictionaryapi.dev", "api.giphy.com", "media.giphy.com",
     "api.unsplash.com", "pixabay.com", "www.7-zip.org",
     # ── 代码托管 / 包源 / 代理镜像(codelake 审计 + threatdefence 并入)──
-    "github.com",                          # threatdefence 并入(父域后缀,
-    "api.github.com", "raw.githubusercontent.com",   # 子域随统一口径同判)
-    "codeload.github.com",
+    "github.com",                          # threatdefence 并入(api.github.com
+    "api.github.com", "raw.githubusercontent.com",   # 同并;raw.
+    "codeload.github.com",                 # 是独立条目,不靠 github.com
+                                           # 后缀命中——非点分界不外溢)
     "gitee.com", "codeberg.org",
     "gitcode.com", "hub.fastgit.xyz", "ghproxy.net", "ghfast.top",
     "kkgithub.com", "github.moeyy.xyz", "bun.sh", "deno.land",

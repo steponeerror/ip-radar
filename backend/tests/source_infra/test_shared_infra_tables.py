@@ -33,9 +33,11 @@ def test_union_completeness_threatdefence_entries():
 
 
 def test_union_completeness_codelake_entries():
-    # codelake 工作树版(#1455)条目抽样
-    for host in ("raw.githubusercontent.com", "api.trongrid.io",
-                 "web.archive.org", "dnslog.cn", "xget-cfw.fireline.fun"):
+    # codelake 工作树版(#1455)独有条目抽样(raw.githubusercontent.com /
+    # dnslog.cn / xget-cfw.fireline.fun 是 threatdefence 条目,测不到
+    # codelake 完整性——review-1526 P3)。
+    for host in ("api.trongrid.io", "ghfast.top", "ko-fi.com",
+                 "az793023.vo.msecnd.net", "api.mainnet-beta.solana.com"):
         assert host in si.SHARED_SERVICE_HOSTS, host
 
 
@@ -63,6 +65,18 @@ def test_zone2_unified_suffix_match():
     assert si.shared_infra_reason("raw.githubusercontent.com") == \
         "shared-service:raw.githubusercontent.com"
     assert si.shared_infra_reason("evil.example.com") is None
+    # 非点分界反例(review-1526 P3):checkip.amazonaws.com 在表里,但
+    # evilcheckip.amazonaws.com 不是它的子域,不许外溢。
+    assert si.shared_infra_reason("evilcheckip.amazonaws.com") is None
+
+
+def test_tenant_suffixes_no_dup_no_overlap():
+    # 第 3 区自身无重复,且与第 1、2 区不相交(review-1526 P3):
+    # 三区语义互斥,重复/相交会让 §2.1 分类与拒收判定互相污染。
+    z3 = si.TENANT_PLATFORM_SUFFIXES
+    assert len(set(z3)) == len(z3)
+    assert not set(z3) & set(si.SHARED_INFRA_SUFFIXES)
+    assert not set(z3) & si.SHARED_SERVICE_HOSTS
 
 
 def test_tenant_zone_not_a_rejection_table():
@@ -78,6 +92,8 @@ def test_shared_infra_reason_never_called_by_accusation_sources():
     # 关键约束(design §3,实测 2026-12-20:threatdefence 40 条套 urlhaus
     # 网址行会命中 400,140 行 ≈ 九成源)。AST 扫源码:公共排除函数只许
     # 被声明联络型语义的源(threatdefence)引用;指控型源文件出现即红。
+    # allowed 按文件名白名单是过渡:T3 的声明字段落地后改成按声明判
+    # (PR #1523 合入后再切,本票只写注释)。
     allowed = {"_shared_infra.py", "threatdefence.py"}
     offenders = []
     for p in sorted(_SOURCES_DIR.glob("*.py")):
@@ -85,10 +101,27 @@ def test_shared_infra_reason_never_called_by_accusation_sources():
             continue
         tree = ast.parse(p.read_bytes())
         for node in ast.walk(tree):
+            # import 级拦截(review-1526 P1-1):from .._shared_infra import
+            # 什么名字、有没有 as 别名都拦——别名后调用 (_skip(host)) 不再
+            # 出现原名;import 表常量自己写循环同样拦(threatdefence 当初
+            # 正是自带一张表)。Name / Attribute 两查保留,兜运行期转发。
+            if isinstance(node, ast.ImportFrom) and node.module and \
+                    node.module.endswith("_shared_infra"):
+                offenders.append(f"{p.name}:{node.lineno}:import-from {node.module}")
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.endswith("_shared_infra") or \
+                            alias.name.startswith("ipdb._sources._shared_infra"):
+                        offenders.append(f"{p.name}:{node.lineno}:import {alias.name}")
             if isinstance(node, ast.Name) and node.id == "shared_infra_reason":
                 offenders.append(f"{p.name}:{node.lineno}")
             if isinstance(node, ast.Attribute) and node.attr == "shared_infra_reason":
                 offenders.append(f"{p.name}:{node.lineno}")
+            # 表常量直查(review-1526 P1-1 变异):引用两份表名本身也算——
+            # 拿表自己写循环等于把并集表接进本源。
+            if isinstance(node, ast.Name) and node.id in (
+                    "SHARED_SERVICE_HOSTS", "SHARED_INFRA_SUFFIXES"):
+                offenders.append(f"{p.name}:{node.lineno}:ref {node.id}")
     assert not offenders, (
         "#1511 关键约束违反:并集排除表不得进指控型源(行即指控)。以下文件"
         "引用了 shared_infra_reason,要么该源声明联络型语义并改本测试白名单,"
