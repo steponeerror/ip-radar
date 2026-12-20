@@ -801,13 +801,15 @@ def test_daily_digest_not_due_before_9am(ops_env, monkeypatch, digest_on):
 
 def _seed_ops_state(rows: list[tuple]) -> None:
     """直插 ops_alert_state(#1605 只读读口测试夹具;表结构不动)。
-    rows = (scope, dedup_key, active_since, last_notified)。"""
+    rows = (scope, dedup_key, active_since, last_notified[, meta_json])。"""
     with closing(_alerts._connect()) as conn, conn:
-        for scope, key, since, notified in rows:
+        for row in rows:
+            scope, key, since, notified = row[:4]
+            meta = row[4] if len(row) > 4 else None
             conn.execute(
                 "INSERT INTO ops_alert_state"
                 " (scope, dedup_key, active_since, last_notified, meta_json)"
-                " VALUES (?,?,?,?,NULL)", (scope, key, since, notified))
+                " VALUES (?,?,?,?,?)", (scope, key, since, notified, meta))
 
 
 _DIGEST_NOW = datetime(2026, 12, 1, 10, 0,
@@ -831,6 +833,48 @@ def test_daily_digest_lists_keys_by_scope(ops_env, monkeypatch, digest_on):
     assert "[健康轮条目(health)] vt|feed|stale(挂起 30 小时,已推送)" in body
     assert "[轮次失败(discover)] discover|model_face(挂起 不足 1 小时,未推送)" in body
     assert "无在挂告警" not in body
+
+
+def test_daily_digest_send_fail_backoff_distinct(ops_env, monkeypatch, digest_on):
+    """#1658(review-1607 P3):last_notified IS NULL 两态分清——首见挂起印
+    「未推送」,meta_json 带失败账的印「发送失败 N 次,退避中」;list_ops_state
+    带出 send_fail_count(无账/坏形态 = 0,证据不灭失)。"""
+    sent: list[tuple] = []
+    monkeypatch.setattr(_alerts, "push",
+                        lambda title, body: sent.append((title, body)))
+    fail_meta = json.dumps({"send_fail": {"at": _DIGEST_NOW - 600, "count": 3}},
+                           ensure_ascii=False)
+    # 过期样本(评审 P1-A):at 3 小时前、count 3 → 退避窗 30min×2²=2h 已过,
+    # 印「待重发」不再声称退避中
+    expired_meta = json.dumps(
+        {"send_fail": {"at": _DIGEST_NOW - 3600 * 3, "count": 3}},
+        ensure_ascii=False)
+    _seed_ops_state([
+        ("detector", "uribl|probe|timeout", _DIGEST_NOW - 3600 * 5, None),          # 首见挂起
+        ("detector", "spamhaus|probe|timeout", _DIGEST_NOW - 3600 * 2, None, fail_meta),  # 退避中(至 11:50)
+        ("detector", "zen|probe|timeout", _DIGEST_NOW - 3600, _DIGEST_NOW - 60),   # 已推送
+        ("detector", "badjson|probe|timeout", _DIGEST_NOW - 3600, None, "not-json"),  # 坏形态=无账
+        ("detector", "old|probe|timeout", _DIGEST_NOW - 3600 * 4, None, expired_meta),  # 窗已过→待重发
+    ])
+    # 读口面:send_fail_count 只在带账行为非零;send_fail_at 带出失败时刻
+    rows = {r["dedup_key"]: r for r in _alerts.list_ops_state()}
+    assert rows["spamhaus|probe|timeout"]["send_fail_count"] == 3
+    assert rows["spamhaus|probe|timeout"]["send_fail_at"] == _DIGEST_NOW - 600
+    assert rows["uribl|probe|timeout"]["send_fail_count"] == 0
+    assert rows["uribl|probe|timeout"]["send_fail_at"] is None
+    assert rows["badjson|probe|timeout"]["send_fail_at"] is None
+    assert _ops_notify.daily_digest_tick(_DIGEST_NOW) is True
+    body = sent[0][1]
+    assert "[源探测器] uribl|probe|timeout(挂起 5 小时,未推送)" in body
+    # 退避窗内:at=-10min, count=3 → retry = +110min → 11:50(Berlin)
+    assert ("[源探测器] spamhaus|probe|timeout(挂起 2 小时,"
+            "发送失败 3 次,退避中(至 11:50))") in body
+    assert "[源探测器] zen|probe|timeout(挂起 1 小时,已推送)" in body
+    # 坏 JSON 形态 = 无账 → 回落「未推送」(宁少算,不编失败次数)
+    assert "[源探测器] badjson|probe|timeout(挂起 1 小时,未推送)" in body
+    # 退避窗已过(评审 P1-A):不再声称退避中
+    assert ("[源探测器] old|probe|timeout(挂起 4 小时,"
+            "发送失败 3 次,待重发)") in body
 
 
 def test_daily_digest_caps_keys_per_scope(ops_env, monkeypatch, digest_on):

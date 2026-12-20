@@ -53,7 +53,12 @@ logger = logging.getLogger(__name__)
 
 _SUBSCRIBED_URL = "https://otx.alienvault.com/api/v1/pulses/subscribed"
 _DEFAULT_BUDGET_SECONDS = 900
-_MAX_PAGES = 100
+# #1627(2026-12-20 所有者裁「修分页取全 + 超量丢弃计数告警」):旧值 100
+# 配 limit=1 意味着订阅 >100 pulse 时帽外部分每槽静默蒸发(旧 warning 写
+# 「tail deferred to next slot」是假话——下槽从头翻页,tail 永不补取)。
+# 1000 = 十倍余量(2026-10-07 实测 83 pulse,现 >100);env 可再调,
+# 但任何早停(预算/页帽)都按丢弃 pulse 数告警,不再静默。
+_MAX_PAGES = 1000
 _TIMEOUT = 90
 
 # otx_subscribed indicator 自带 role 字段(pr0viehh 蜜罐逐 IP 角色标签,
@@ -158,22 +163,26 @@ class OtxSubscribedSource(Source):
         }
         budget = int(os.environ.get(
             "OTX_SUBSCRIBED_BUDGET_SECONDS", _DEFAULT_BUDGET_SECONDS))
+        max_pages = int(os.environ.get(
+            "OTX_SUBSCRIBED_MAX_PAGES", _MAX_PAGES))
         t0 = time.time()
 
         # (ip, ctype) -> [tag, author, pulse, created, description]:跨 pulse
         # 异分类观测各自保留(convention 3 证据不预坍缩,坍缩点在 rebuild)
         collected: dict[tuple[str, str], list] = {}
         page, empty_streak, blocked, pulses_seen = 1, 0, 0, 0
+        # #1627:OTX 每页带 count = 订阅库总 pulse 数,用它算「本槽丢弃数」
+        total_pulses: int | None = None
+        stop_reason: str | None = None   # None = 翻到订阅库尽头(取全)
 
         logger.info(f"Downloading {self.name} (REST /pulses/subscribed, limit=1 pages)")
 
-        while page <= _MAX_PAGES:
+        while page <= max_pages:
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
             if time.time() - t0 > budget:
-                logger.info(
-                    f"{self.name}: reached {budget}s budget at page {page}, "
-                    f"stopping early")
+                stop_reason = f"reached {budget}s budget at page {page}"
+                logger.info(f"{self.name}: {stop_reason}, stopping early")
                 break
 
             data = self._fetch_json_page(page, headers, token=token)
@@ -207,6 +216,10 @@ class OtxSubscribedSource(Source):
                 continue
             empty_streak = 0
             pulses_seen += 1
+            try:
+                total_pulses = int(data.get("count"))
+            except (TypeError, ValueError):
+                pass                 # 上游不给 count → 丢弃数报 unknown
 
             pulse = pulses[0]
             author = str(pulse.get("author_name") or "")
@@ -236,10 +249,22 @@ class OtxSubscribedSource(Source):
 
             page += 1
 
-        if page > _MAX_PAGES:
+        if page > max_pages and stop_reason is None:
+            stop_reason = f"hit {max_pages}-page cap at page {page - 1}"
+        if stop_reason is not None:
+            # #1627:早停必须带丢弃计数(无证据即无话——上游 count 缺席时
+            # 明写 unknown,不冒充 0)。旧文案「deferred to next slot」是
+            # 假话:下槽从头翻页,tail 永不补取。
+            if total_pulses is not None:
+                dropped = max(0, total_pulses - pulses_seen - blocked)
+                dropped_repr = str(dropped)
+            else:
+                dropped_repr = "unknown"
             logger.warning(
-                f"{self.name}: hit {_MAX_PAGES}-page cap at page {page - 1} "
-                f"before stream end — tail deferred to next slot")
+                f"{self.name}: {stop_reason} before stream end — "
+                f"dropped_pulses={dropped_repr} of {total_pulses or '?'} "
+                f"NOT harvested this slot ({pulses_seen} taken, "
+                f"{blocked} blocked pages)")
         if blocked:
             logger.warning(
                 f"{self.name}: {blocked} page(s) blocked by 504 "
