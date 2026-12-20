@@ -401,3 +401,93 @@ class TestInfraNoiseFilter:
         # 注:过滤开 + 纯 curated 行的重建会撞 _lmdb 空纪元守卫
         # (zero records parsed but previous count was 1),排除面行为
         # 由上面的双行夹具钉住,这里只钉证据永不灭失面。
+
+
+class TestPagingTakeAllAndDropCounting:
+    """#1627(2026-12-20 所有者裁「修分页取全 + 超量丢弃计数告警」):
+
+    - 多页合并:翻页直到两连空(订阅库尽头),全部 pulse 的指标入 CSV;
+    - 早停(页帽/预算)必须带丢弃 pulse 数的结构化告警(dropped_pulses=N),
+      上游 count 缺席时明写 unknown,不冒充 0;
+    - 被丢弃的 pulse 的指标不得进 CSV(旧 100-page cap 静默蒸发行为的反锚)。
+    """
+
+    @staticmethod
+    def _pulse(ip):
+        return {"author_name": "pr0viehh",
+                "name": "SSH Brute-Force Honeypot Live",
+                "modified": "2026-10-01T00:00:00+00:00",
+                "indicators": [{"type": "IPv4", "indicator": ip,
+                                "role": "bruteforce",
+                                "created": "2026-09-29T20:38:49"}]}
+
+    @staticmethod
+    def _pages(total, n):
+        # n 个有脉冲的页 + 两连空页收尾;每页带 count=total(上游总量)
+        pages = {i: {"count": total, "results": [TestPagingTakeAllAndDropCounting._pulse(f"10.0.0.{i}")]}
+                 for i in range(1, n + 1)}
+        pages[n + 1] = {"count": total, "results": []}
+        pages[n + 2] = {"count": total, "results": []}
+        return pages
+
+    def _run(self, monkeypatch, tmp_path, pages):
+        s = OtxSubscribedSource(tmp_path)
+        monkeypatch.setattr(s, "_fetch_json_page",
+                            lambda page, headers, token=None: pages.get(page))
+        monkeypatch.setenv("OTX_API_KEY", "test-key")
+        return s
+
+    def _rows(self, s):
+        return {r[0] for r in
+                csv.reader(open(s._path, newline="", encoding="utf-8"))}
+
+    def test_multi_page_merge_takes_all(self, monkeypatch, tmp_path, caplog):
+        # 5 页全取:每页一 pulse,5 个 IP 都入 CSV
+        s = self._run(monkeypatch, tmp_path, self._pages(total=5, n=5))
+        s.download()
+        assert self._rows(s) == {f"10.0.0.{i}" for i in range(1, 6)}
+        assert "dropped_pulses" not in caplog.text   # 取全无丢弃告警
+
+    def test_page_cap_stop_counts_dropped(self, monkeypatch, tmp_path, caplog):
+        # 页帽=2、订阅 5 pulse:取 2 丢 3,告警带计数,丢的 IP 不进 CSV
+        monkeypatch.setenv("OTX_SUBSCRIBED_MAX_PAGES", "2")
+        s = self._run(monkeypatch, tmp_path, self._pages(total=5, n=5))
+        s.download()
+        assert self._rows(s) == {"10.0.0.1", "10.0.0.2"}
+        assert "dropped_pulses=3 of 5" in caplog.text
+        assert "page cap" in caplog.text
+
+    def test_budget_stop_counts_dropped(self, monkeypatch, tmp_path, caplog):
+        # 预算 0s:一页都取不到 → 上游 count 无从得知,丢弃数报 unknown
+        # (0 taken;不冒充 0),仍 RuntimeError 快败
+        monkeypatch.setenv("OTX_SUBSCRIBED_BUDGET_SECONDS", "0")
+        s = self._run(monkeypatch, tmp_path, self._pages(total=3, n=3))
+        import pytest
+        with pytest.raises(RuntimeError, match="no IP indicators"):
+            s.download()
+        assert "dropped_pulses=unknown of ?" in caplog.text
+        assert "budget" in caplog.text
+        assert "0 taken" in caplog.text
+
+    def test_unknown_total_reports_unknown(self, monkeypatch, tmp_path, caplog):
+        # 上游不给 count(或非整数):丢弃数写 unknown,不冒充 0
+        monkeypatch.setenv("OTX_SUBSCRIBED_MAX_PAGES", "2")
+        pages = self._pages(total=5, n=5)
+        for p in pages.values():
+            del p["count"]
+        s = self._run(monkeypatch, tmp_path, pages)
+        s.download()
+        assert "dropped_pulses=unknown" in caplog.text
+
+    def test_blocked_pages_not_double_counted(self, monkeypatch, tmp_path, caplog):
+        # 504 挡掉的页已计入 blocked,丢弃数 = total - taken - blocked,不重复算
+        monkeypatch.setenv("OTX_SUBSCRIBED_MAX_PAGES", "3")
+        pages = self._pages(total=4, n=4)
+        pages[2] = None   # 第 2 页挡掉(重试后仍败 → blocked)
+        monkeypatch.setattr(
+            "ipdb._sources.otx_subscribed.sleep_backoff", lambda *a, **k: None)
+        s = self._run(monkeypatch, tmp_path, pages)
+        s.download()
+        assert self._rows(s) == {"10.0.0.1", "10.0.0.3"}
+        assert "dropped_pulses=1 of 4" in caplog.text
+        assert "1 blocked pages" in caplog.text
