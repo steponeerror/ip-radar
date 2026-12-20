@@ -5,11 +5,7 @@ import pytest
 
 from tests.core.stix_corpus import cached_bundles, corpus_meta, load_corpus
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 
 def _bundle_by_id(corpus_id):
@@ -54,7 +50,6 @@ ZERO_ROW_SOURCES = frozenset({
 })
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_accusing_comment():
     _, b = _one("syn-a2-accusing-comment")
     ev = _ev(b)
@@ -62,7 +57,6 @@ def test_syn_a2_accusing_comment():
     assert ev[0]["description"] == "OPS comment marker: this box phones home"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_other_comment():
     _, b = _one("syn-a2-other-comment")
     od = _bundle_objs(b, "observed-data")
@@ -71,7 +65,6 @@ def test_syn_a2_other_comment():
         "sinkhole note: resolved to benign sinkhole"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_source_refs():
     _, b = _one("syn-a2-source-refs")
     ev = _ev(b)
@@ -79,7 +72,6 @@ def test_syn_a2_source_refs():
         "url": "https://example.test/ioc/1", "report_id": "42"}
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_ts_spellings():
     _, b = _one("syn-a2-ts-spellings")
     ev = _ev(b)
@@ -91,7 +83,6 @@ def test_syn_a2_ts_spellings():
         "5 种拼写各自成对象,原串不归一(任务书原定的 Z 行同 id 对被 1b 门"
         "否决:合并对象只保首行原串,过不了 roundtrip;见 worklog 偏离)")
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_native_confidence_odd():
     _, b = _one("syn-a2-native-confidence-odd")
     ev = _ev(b)
@@ -99,7 +90,6 @@ def test_syn_a2_native_confidence_odd():
     assert all("confidence" not in o for o in ev), "证据行不该有标准 confidence"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_dup_tags():
     _, b = _one("syn-a2-dup-tags")
     ev = _ev(b)
@@ -108,7 +98,6 @@ def test_syn_a2_dup_tags():
     assert ev[0]["labels"] == ["c2", "c2"], "labels 原样保留(不去重)"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_voting_detected_false():
     _, b = _one("syn-a2-voting-detected-false")
     fused = _fused(b)
@@ -120,7 +109,6 @@ def test_syn_a2_voting_detected_false():
         "detected=False 的组要落 x_ipradar_detected=False(改成恒 True 要红)"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_error_no_rows():
     case, b = _one("syn-a2-error-no-rows")
     report = next(o for o in b["objects"] if o.get("type") == "report")
@@ -132,7 +120,6 @@ def test_syn_a2_error_no_rows():
         "object_refs 只剩被查对象"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_raw_differs():
     for cid in ("syn-a2-raw-differs-domain-upper",
                 "syn-a2-raw-differs-domain-dot",
@@ -148,7 +135,6 @@ def test_syn_a2_raw_differs():
         assert target and target[0]["x_ipradar_raw_input"] == raw
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_subdomain_attrs():
     _, b = _one("syn-a2-subdomain-attrs")
     radar = _identity_by_name(b, "ip-radar")
@@ -169,7 +155,6 @@ def _identity_by_name(b, name):
             if o.get("name") == name]
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_republish_both():
     _, b = _one("syn-a2-republish-both-ends")
     src = _identity_by_name(b, "danmeuk_tor")
@@ -182,7 +167,6 @@ def test_syn_a2_republish_both():
     assert rels, "转载两端身份齐时必须出 derived-from"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_republish_one_end():
     _, b = _one("syn-a2-republish-one-end")
     src = _identity_by_name(b, "maltrail_mass_scanner")
@@ -192,7 +176,6 @@ def test_syn_a2_republish_one_end():
         "另一端身份不在包里时不出关系(宁少算)"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_authoritative():
     _, b = _one("syn-a2-authoritative-source")
     ident = _identity_by_name(b, "rir_abuse")
@@ -200,7 +183,6 @@ def test_syn_a2_authoritative():
         "权威源身份要带非空 x_authoritative"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_no_location():
     case, b = _one("syn-a2-no-location-no-asn")
     assert not _bundle_objs(b, "location")
@@ -211,13 +193,11 @@ def test_syn_a2_no_location():
         "经纬度以真实形状( lat / lon)留在原样块里"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_asn_zero():
     _, b = _one("syn-a2-asn-zero")
     assert not _bundle_objs(b, "autonomous-system"), "ASN 0 不产 AS 对象"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_syn_a2_zero_row_sources():
     _, b = _one("syn-a2-zero-row-sources")
     names = {o.get("name") for o in _bundle_objs(b, "identity")}
@@ -225,7 +205,6 @@ def test_syn_a2_zero_row_sources():
     assert not missing, f"零行源缺身份对象: {sorted(missing)}"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_perf_samples_row_totals():
     for cid, want in (("perf-60", 60), ("perf-120", 120)):
         _, b = _one(cid)
@@ -234,7 +213,6 @@ def test_perf_samples_row_totals():
         assert total == want, f"{cid}: Σ row_count {total} != {want}"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_report_verdict_values_match_result_threat():
     """整体结论四值:report 的 x_ipradar_verdict / x_ipradar_confidence /
     x_ipradar_first_hand_source_count / x_ipradar_is_cdn 直接等于

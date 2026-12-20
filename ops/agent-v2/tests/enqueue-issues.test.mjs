@@ -251,7 +251,7 @@ function seedCurrentRound(opsRoot, roundId = ROUND) {
 function ghExecStub(calls, { listJson = "[]", createUrl = "https://github.com/steponeerror/ip-radar/issues/11\n", listThrows = false } = {}) {
   return async (cmd, argv) => {
     calls.push([cmd, ...argv]);
-    if (argv[0] === "issue" && argv[1] === "list") {
+    if (argv[0] === "api") { // #1547:ghIssueListTitles 改走 gh api --paginate
       if (listThrows) { const e = new Error("gh list 失败"); e.code = 1; e.stderr = "gh: network down"; throw e; }
       return { stdout: listJson };
     }
@@ -270,12 +270,12 @@ test("#958 自动开票:token 在场缺省开 → 逐行查未关+开工单;工�
   assert.equal(r.status, "emitted", "自动开票面出口本体=emitted(非 skip)");
   assert.equal(r.issues_opened, 1, "信封 issues_opened=自动面 1(空轮目录点扫 0,合计仍 1)");
   assert.equal(r.issues_failed, 0);
-  const list = calls.find((c) => c[1] === "issue" && c[2] === "list");
+  const list = calls.find((c) => c[1] === "api"); // #1547:gh api 分页面
   assert.ok(list, "开票前先列全量票(#960 修批 P1-2:不依赖 --search)");
   const listArgv = list.join(" ");
-  assert.match(listArgv, /--state all --limit 500 --json number,title,url,state/, "全量票一次调用(含已关,#960 修批 P2-4)");
+  assert.match(listArgv, /api --paginate repos\/steponeerror\/ip-radar\/issues -X GET -f state=all -F per_page=100/, "gh api 分页取全量票(含已关;#1547 取代 --limit 500 单次面)");
   assert.ok(!listArgv.includes("--search"), "不用 --search(中文分词空命中/slug 碰撞假命中不可证,#960 修批 P1-1/P1-2)");
-  assert.match(listArgv, /--repo steponeerror\/ip-radar/, "查询同 ghIssueCreate 的 #348 repo 定向");
+  assert.match(listArgv, /repos\/steponeerror\/ip-radar\/issues/, "repo 定向走 api 路径字面量(gh api 无 --repo 旗标;#348 同律,#1547)");
   const create = calls.find((c) => c[1] === "issue" && c[2] === "create");
   assert.ok(create, "查空 → 照开");
   assert.match(create.join(" "), /--label needs-triage/, "label 面=#563 同款");
@@ -296,7 +296,8 @@ test("#958 重开防护:未关同候选在场 → exists 不开(issue_url 留痕
   const opsRoot = path.join(tmp, "docs", "ops");
   const dir = seedCurrentRound(opsRoot);
   const calls = [];
-  const exec = ghExecStub(calls, { listJson: JSON.stringify([{ number: 9, title: `[source] rdns 发现轮候选(x)`, url: "https://github.com/steponeerror/ip-radar/issues/9" }]) });
+  // #1550 P2-2:桩供 html_url(REST 真实网页地址字段)与 url(api 机器地址),断言 issue_url 取的是网页地址
+  const exec = ghExecStub(calls, { listJson: JSON.stringify([{ number: 9, title: `[source] rdns 发现轮候选(x)`, html_url: "https://github.com/steponeerror/ip-radar/issues/9", url: "https://api.github.com/repos/steponeerror/ip-radar/issues/9" }]) });
   const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real", exec, rosterRows: null };
   const r = await enqueueStageIssueExit(ctx);
   assert.equal(r.status, "exists", "全 exists = 新终态(一张没新开没败)");
@@ -376,7 +377,7 @@ test("#960 修批 P2-3 列表败因空串兜 unknown:created 行留痕不丢", a
   const calls = [];
   const exec = async (cmd, argv) => {
     calls.push([cmd, ...argv]);
-    if (argv[0] === "issue" && argv[1] === "list") { const e = new Error(""); e.code = 1; e.stderr = ""; throw e; }
+    if (argv[0] === "api") { const e = new Error(""); e.code = 1; e.stderr = ""; throw e; } // #1547:ghIssueListTitles 改走 gh api --paginate
     return { stdout: "https://github.com/steponeerror/ip-radar/issues/11\n" };
   };
   const ctx = { dir, opsRoot, roundId: ROUND, env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, modelFace: "real", exec, rosterRows: null };
@@ -412,6 +413,29 @@ test("#960 修批 P2-2 同轮重入:工件已记 created/exists/exists_closed �
   assert.equal(art.issues.filter((x) => x.status === "rejected_roster").length, 1, "rejected 行不因重入翻倍");
   assert.equal(art.issues_opened, 2, "工件计数=合并 created 总数");
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("#1547 review-1550-r2 P2-2:多候选行只拉一次全量清单(真仓一次 23.5 秒,逐行重拉 = N×23.5 秒);清单败照开不变", async () => {
+  const dir = tmpDir();
+  const calls = [];
+  const exec = ghExecStub(calls, { listJson: "[]" });
+  const rows = ["alpha_feed", "beta_feed", "gamma_feed"].map((candidate) => ({ candidate, name: candidate, reasons: [] }));
+  const r = await runEnqueueIssueExit({ roundId: ROUND, dir, rows, shortlist: FX_SH, measure: FX_ME,
+    modelFace: "real", env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, exec, auto: true });
+  assert.equal(r.issues_opened, 3, "清单空 → 三候选各开一张");
+  assert.equal(calls.filter((c) => c[1] === "api").length, 1, "全量清单与候选行无关,一轮只取一次");
+  assert.equal(calls.filter((c) => c[2] === "create").length, 3);
+  fs.rmSync(dir, { recursive: true, force: true });
+  // 清单败:每行仍照开(宁开不漏),败因留痕
+  const dir2 = tmpDir();
+  const calls2 = [];
+  const exec2 = ghExecStub(calls2, { listThrows: true });
+  const r2 = await runEnqueueIssueExit({ roundId: ROUND, dir: dir2, rows, shortlist: FX_SH, measure: FX_ME,
+    modelFace: "real", env: { GH_TOKEN: "ghp_test", OPS_GH_REPO: "steponeerror/ip-radar" }, exec: exec2, auto: true });
+  assert.equal(r2.issues_opened, 3, "清单败照开");
+  const art2 = JSON.parse(fs.readFileSync(path.join(dir2, ENQUEUE_ISSUES_ARTIFACT), "utf8"));
+  assert.ok(art2.issues.every((x) => x.status === "created" && x.exists_query_failed), "败因在 created 行留痕");
+  fs.rmSync(dir2, { recursive: true, force: true });
 });
 
 test("#958 查询失败照开(宁开不漏):created 行 exists_query_failed 留痕", async () => {
@@ -756,11 +780,12 @@ test("#1478 名册回放:2026-12-19-0500 轮六候选走 runEnqueueIssueExit—�
   ];
   const rows = ["second_edge_intel", "yuexuan521_honeypot_blocklist", "monosans_proxy_list", "scans_io", "y1ng_opendata", "ercindedeoglu_proxies"]
     .map((candidate) => ({ candidate, name: candidate, reasons: [] }));
-  // stub 分面:issue list(--json)= 目标仓真实状态模型——#1434 存在且已关(所有者裁过
-  // 留短表观察,#1527 评审 P2-6),其余六候选不在仓;create 面回新票 URL。
+  // stub 分面:issue 清单(#1550 起 = gh api --paginate REST state=all,无 --json)=
+  // 目标仓真实状态模型——#1434 存在且已关(所有者裁过留短表观察,#1527 评审 P2-6),
+  // 其余六候选不在仓;create 面回新票 URL。
   const exec = async (cmd, argv) => {
     calls.push([cmd, ...argv]);
-    if (argv.includes("--json")) return { stdout: JSON.stringify([
+    if (argv.includes("state=all")) return { stdout: JSON.stringify([
       { number: 1434, title: "[source] yuexuan521_honeypot_blocklist 发现轮候选(2026-12-19-0500-discover)", url: "https://github.com/steponeerror/ip-radar/issues/1434", state: "closed" },
     ]) };
     return { stdout: "https://github.com/steponeerror/ip-radar/issues/new\n" };

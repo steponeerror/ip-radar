@@ -1,5 +1,6 @@
 """Gates 4 and 5 plus the round-trip checks and the `_make` ast guard
-(task §9). All build real bundles → skip when stix2 is missing."""
+(task §9). All build real bundles against the stix2 library (production
+dependency: import failure fails the run)."""
 import ast
 import dataclasses
 import pathlib
@@ -18,14 +19,9 @@ from ipdb._types import _ACCUSING
 from tests.core.stix_corpus import (corpus_meta, load_corpus,
                                     cached_bundles)
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_parses():
     """Gate 4a: every sample's bundle passes stix2.parse (allow_custom).
     A2 S1 合并:按样本参数化改成单用例遍历全部样本,违例攒列表带样本 id
@@ -40,7 +36,6 @@ def test_parses():
     assert not errors, "\n".join(errors)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_refs_resolve():
     """Gate 4b: every object_refs / source_ref / target_ref / created_by_ref
     points at an id present in the bundle (the library does not check this)."""
@@ -59,7 +54,6 @@ def test_refs_resolve():
     assert not errors, "\n".join(errors)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_parse_roundtrip_json_equal():
     """Gate 4c: parse → serialize → json.loads equals the original bundle as
     a JSON value (key order irrelevant; the library escapes non-ASCII)."""
@@ -73,7 +67,6 @@ def test_parse_roundtrip_json_equal():
     assert not errors, "\n".join(errors)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_deterministic():
     """Gate 5a: two bundle_for calls in one process with the same anchor
     produce byte-identical canonical_json (A2 S1 合并:覆盖样本数 =
@@ -92,7 +85,6 @@ def test_deterministic():
     assert not errors, "\n".join(errors)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_fused_id_matches_old_key_endpoint():
     """Gate 5b: for non-IP keys the new model's fused indicator id equals
     the id the existing key endpoint produces for the same classification."""
@@ -123,7 +115,6 @@ def _row_key(o):
     return canonical_json(dataclasses.asdict(o))
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_evidence_roundtrip():
     """evidence_from_objects(bundle) == observations (both sides minus
     publisher-indicator rows), expanded rows unordered."""
@@ -137,7 +128,6 @@ def test_evidence_roundtrip():
     assert not errors, "\n".join(errors)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_assessment_roundtrip():
     """For every group that produced an object, assessment_from_object is
     equal to the result's ClassificationAssessment — the opinion is the full
@@ -165,7 +155,6 @@ def test_assessment_roundtrip():
     assert not errors, "\n".join(errors)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_scalars_roundtrip():
     """IP samples: key-set equality FIRST (a missing read-back line can no
     longer hide — P1-2), then per-key values against the result. Non-IP
@@ -229,7 +218,6 @@ def test_scalars_roundtrip():
     assert not errors, "\n".join(errors)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_malware_objects_follow_accusing_families():
     """P2-5: family objects == distinct family names of ACCUSING rows that
     pass _has_malware_family; the placeholder `unknown` never becomes a
@@ -275,7 +263,6 @@ _REPORT_KEY_ORDER_PINNED = [
 ]
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_report_key_order_pinned():
     """P2-2: the report's key order follows brief §6.2 — labels after
     report_types, x_ipradar_error after x_ipradar_classifications, the
@@ -290,7 +277,6 @@ def test_report_key_order_pinned():
     assert not errors, "\n".join(errors)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_bundle_is_snapshot_after_json_roundtrip():
     """P2-3: the verbatim blocks are deep copies (construct → serialize →
     json.loads); mutating the caller's key_out after bundle_for returns
@@ -309,7 +295,6 @@ def test_bundle_is_snapshot_after_json_roundtrip():
     assert canonical_json(bundle) == before
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_location_asn_ids_match_existing_endpoint():
     """Fix batch H: location / autonomous-system ids reuse the existing
     endpoint's uuid5(_NS, "country-<c>" / "asn-<n>") convention
