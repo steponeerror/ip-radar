@@ -77,11 +77,9 @@ function threatTags(r: ResultEvidence): string {
       const family = ca.malware_names.length > 0 ? familyShort(ca.malware_names[0]) : null;
       return family ? `${label}·${family}` : label;
     });
-  // #1511 T4 查询期打标:热门域陈述入 threat_tags 列——值 = 后端原因串
-  // (popular-host:<主机> / popular-vendor-subdomain:<主机>),机器可过滤;
-  // IP 行永远不会带这条陈述(判定只对域名/网址键查询做)。
-  const pop = r.attributes?.popular_host?.[0]?.value;
-  if (pop) tags.push(String(pop));
+  // #1511 T4 的热门域陈述(#1652 起)不再混进 threat_tags——混合批表头
+  // 尾部有独立 popular_host 列承接(见 CSV_HEADER_WITH_TYPE);IP 行永远
+  // 不会带这条陈述(判定只对域名/网址键查询做)。
   return tags.join(" | ");
 }
 
@@ -174,12 +172,20 @@ export function buildObservableCsvRow(r: ObservableResult): string {
     csvEscape(assetVal(r, "as_domain")),
     csvEscape(depth.detail_families.join("|")),
     "",                            // org_name
+    // #1652:热门域原因串独立列(混合批表头尾部;无陈述/哈希行留空)
+    csvEscape(assetVal(r, "popular_host")),
   ].join(",");
 }
 
 // #678 切法一 F1a:混合批(出现非 IP 行)的 CSV 头多一列 type(第 2 列,紧跟
 // ip);派生自 CSV_HEADER 单一来源,纯 IP 批仍用 CSV_HEADER 原文(字节不变)。
-export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
+// #1652:混合批表头在尾部再加一列 popular_host 承接热门域原因串(此前
+// 混在 threat_tags 通道,review-1540 P2);纯 IP 批表头不动(字节不变契约,
+// IP 行永远不会带这条陈述)。非 IP 行的值落 buildObservableCsvRow 末列,
+// 混合批的 IP 行由 csvIpRowWithEmptyType 补一个空尾格对齐。
+export const CSV_HEADER_WITH_TYPE = CSV_HEADER
+  .replace("ip,", "ip,type,")
+  .replace("org_name\n", "org_name,popular_host\n");
 
 // #1488:混合批的 IP 行在 buildCsvRow 结果的 ip 字段之后插一个空 type 格,
 // 与 CSV_HEADER_WITH_TYPE 对齐。错的做法是在行首拼逗号(#678 引入提交
@@ -188,15 +194,19 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 // ip 字段分隔符,据此定位插入点。
 export function csvIpRowWithEmptyType(row: string): string {
   const c = row.indexOf(",");
-  // 在 ip 与首个分隔逗号之间再插一个逗号(不是"、再拼分隔逗号"——那会多出一格)
-  return row.slice(0, c) + "," + row.slice(c);
+  // 在 ip 与首个分隔逗号之间再插一个逗号(不是"、再拼分隔逗号"——那会多出一格);
+  // #1652:尾部再补一个空格 popular_host,与 CSV_HEADER_WITH_TYPE 的 31 列对齐。
+  return row.slice(0, c) + "," + row.slice(c) + ",";
 }
 
 // #1488:纯 IP 批的逆操作(流式路径行在到达时就地插入、写盘前才知道批里
 // 有无非 IP 行,故需可逆);csvIpRowWithEmptyType 恰好多出一个逗号,摘掉即还原。
 export function csvIpRowWithoutEmptyType(row: string): string {
   const c = row.indexOf(",");
-  return row.slice(0, c) + row.slice(c + 1);
+  const noType = row.slice(0, c) + row.slice(c + 1);
+  // #1652:摘掉 csvIpRowWithEmptyType 尾部补的空 popular_host 格,恰回原行
+  // (原行末格 org_name 可为空、自身以逗号结尾,此处只摘插入的那一个)。
+  return noType.endsWith(",") ? noType.slice(0, -1) : noType;
 }
 
 // Build the full CSV document for a result set. A leading UTF-8 BOM (U+FEFF) is
