@@ -35,6 +35,7 @@ def discover_categories():
         stub.__path__ = [str(BACKEND_DIR / "ipdb")]
         stub.__package__ = "ipdb"
         sys.modules["ipdb"] = stub
+        saved_path = list(sys.path)  # 评审 P3-1(#1533):退出时整段恢复,不残留
         sys.path.insert(0, str(BACKEND_DIR))
     try:
         rows = []
@@ -54,8 +55,12 @@ def discover_categories():
         return rows
     finally:
         if not root_already:
-            # stub 包摘除:后续若真 import ipdb,走正常包初始化
-            sys.modules.pop("ipdb", None)
+            # stub 摘除(评审 P3-1,#1533):`ipdb` 与全部 `ipdb.` 前缀子模块
+            # 统一摘除,sys.path 整段恢复——只 pop 根包会留下 ipdb._sources.*
+            # 等子模块与被 insert 的路径项,测试/工具先调一次就有残留。
+            for key in [k for k in sys.modules if k == "ipdb" or k.startswith("ipdb.")]:
+                sys.modules.pop(key, None)
+            sys.path[:] = saved_path
 
 
 if __name__ == "__main__":
