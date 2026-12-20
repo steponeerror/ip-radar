@@ -60,6 +60,10 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ZH_LOCALE = "frontend/src/i18n/locales/zh-CN.json"
 EN_LOCALE = "frontend/src/i18n/locales/en.json"
+# Second Edge CC BY 4.0 署名串(上游 intel 页逐字;#1433 许可合规文案,#1007
+# 红线同款 literal 防漂:规范侧 literal == text 整句受保护)。
+SECOND_EDGE_ATTRIBUTION = ("Threat data from Second Edge (https://www.second-edge.com/intel.html), licensed under CC BY 4.0")
+
 # #1007 红线成文句(B.1 原文,所有者 2026-12-18 定稿):单一拼写源,
 # 名单条与测试夹具都引用这里,不许各自手抄。
 ZH_REDLINE = ("IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第三方。"
@@ -186,6 +190,42 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "OpsPendingSection.test.tsx 后果句断言片段须仍是现 en 文案的子串"},
         ],
     },
+    # 卡片标题中性化(#1487,2026-12-19 所有者裁:一轮探测失败就出卡,旧标题
+    # 「连续失败」名不副实):标题键中英两份 + 两个前端测试文件的断言同步。
+    {
+        "id": "ops-card-ask-title",
+        "why": "#1487:卡片标题改「等你裁决」后中英 locale 与前端测试断言同步",
+        "canonical": {"path": ZH_LOCALE, "key": "ops.pending.ask"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "ops.pending.ask"},
+            {"path": "frontend/src/pages/__tests__/OpsPendingSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "needs your ruling",
+             "fix": "OpsPendingSection.test.tsx 须仍用新标题英文现文案断言(#1487)"},
+            {"path": "frontend/src/pages/__tests__/OpsPage.test.tsx",
+             "policy": "literal", "from": "en", "text": "needs your ruling",
+             "fix": "OpsPage.test.tsx 须仍用新标题英文现文案断言(#1487)"},
+        ],
+    },
+    # README 健康轮分句(#1487):「连续失败的源会进待处理」与实际行为不符,
+    # 改「体检发现问题的源…」;中英两句登记防漂。
+    # 中英各一条独立登记(keyed-roster-sentence-zh/en 先例:非 locale 文件的
+    # 跨语言对没法用 literal 镜像的 from 语义,拆两条各空 mirrors)。
+    {
+        "id": "ops-card-readme-pending-zh",
+        "why": "#1487:README 健康轮分句改「体检发现问题」后 zh 落点登记防漂",
+        "canonical": {"path": "README.zh-CN.md",
+                      "literal": "体检发现问题的源会进管理台「待处理」",
+                      "text": "体检发现问题的源会进管理台「待处理」"},
+        "mirrors": [],
+    },
+    {
+        "id": "ops-card-readme-pending-en",
+        "why": "#1487:README 健康轮分句改「体检发现问题」后 en 落点登记防漂(与 zh 条一起改)",
+        "canonical": {"path": "README.md",
+                      "literal": "sources with a problem found by the check land in",
+                      "text": "sources with a problem found by the check land in"},
+        "mirrors": [],
+    },
     # 月报「域名 / 网址 / 文件哈希的证据」节标题(#1475,#1030 命名裁决落地):
     # 同一标题在 monthly.py(生成)、test_eval_keyed_monthly.py(落位断言)、
     # monthly_eval.sh(注释点名)三处各写一份,改一处漏多处 → 登记防漂。
@@ -297,6 +337,22 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
              "text": "picking a source lets this key query every type it provides",
              "fix": "英文手册转述句须用词条同词 this key(#1372 评审 P3-2)"},
+        ],
+    },
+    {
+        "id": "second-edge-attribution",
+        "why": "#1433:CC BY 4.0 署名串逐字同步(许可合规文案,漂移该红)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": SECOND_EDGE_ATTRIBUTION,
+                      "text": SECOND_EDGE_ATTRIBUTION},
+        "mirrors": [
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": SECOND_EDGE_ATTRIBUTION,
+             "fix": "中文手册的 Second Edge 署名串须逐字保留英文原文(#1433)"},
+            {"path": "backend/ipdb/_sources/second_edge_intel.py",
+             "policy": "literal",
+             "text": SECOND_EDGE_ATTRIBUTION,
+             "fix": "源模块的 Second Edge 署名串常量须与手册附录逐字一致(#1433)"},
         ],
     },
     # #1007 红线成文句(所有者 2026-12-18 定稿,design.md 附录 B.1 原文):zh
@@ -464,16 +520,16 @@ ROSTER: list[dict[str, Any]] = [
         "id": "keyed-roster-sentence-zh",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 zh 漏改(五/六不一致)登记防漂",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十二家都没有",
-                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十二家都没有"},
+                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十五家都没有",
+                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十五家都没有"},
         "mirrors": [],
     },
     {
         "id": "keyed-roster-sentence-en",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 en 落点登记防漂(同 zh 组一起改)",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other twelve carry none",
-                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other twelve carry none"},
+                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fifteen carry none",
+                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fifteen carry none"},
         "mirrors": [],
     },
     # URL 证据记法句(#1456 评审 P2-5):MANUAL 双语「URL 证据的记法」句
@@ -553,6 +609,36 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
              "policy": "canonical-each",
              "fix": "SourcesPage.test.tsx 的 ONYPHE 许可断言须仍出现两个语种的现文案"},
+        ],
+    },
+    # #1511 T4 查询期打标:热门域说明句(「被联系/被列 ≠ 主机本身恶意」);
+    # 面板测试双语断言、手册两语与 #1490 CDN 说明合写一段。
+    {
+        "id": "popular-host-notice",
+        "why": "#1511 T4:热门域说明句定稿,防「被联系/被列≠恶意」措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "popularHost.notice"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "popularHost.notice"},
+            {"path": "frontend/src/components/__tests__/ObservableDetailPanel.test.tsx",
+             "policy": "canonical-each",
+             "fix": "ObservableDetailPanel.test.tsx 的热门域说明断言须仍出现两个语种的现文案"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "canonical-text", "from": "zh",
+             "fix": "中文手册需逐字引用现 zh 说明句(评审 1540 P3-3:转述句与词表措辞漂);与 #1490 CDN 说明同段"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册需逐字引用现 en 说明句;与 #1490 CDN note 同段"},
+        ],
+    },
+    # #1511 T4:热门域芯片文案「公共服务主机 / Popular service host」;
+    # assetChips.test.ts 双语(LABELS en + 注释 zh)。
+    {
+        "id": "popular-host-chip",
+        "why": "#1511 T4:热门域芯片文案定稿,防槽名/措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "asset.popular_host"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "asset.popular_host"},
+            {"path": "frontend/src/components/__tests__/assetChips.test.ts",
+             "policy": "canonical-each",
+             "fix": "assetChips.test.ts 文本集合须仍出现两个语种的现芯片文案(zh 在 #1511 注释,en 在 LABELS)"},
         ],
     },
 ]

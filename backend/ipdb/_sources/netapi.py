@@ -125,6 +125,9 @@ def _canonical(threat: dict) -> str:
 
 class NetapiSource(Source):
     name = "netapi"
+    # #1510 切片 1:module note: Data license CC BY 4.0, attribution "NetAPI (https://netapi.com/compromised-ips/)"
+    data_license = "CC-BY-4.0"
+    attribution = {"name": "NetAPI", "url": "https://netapi.com/compromised-ips/"}
     category = "threat"
     url = "https://netapi.com/api2/?method=compromised&dataset_type=ip&format=jsonl"
     filename = "netapi.jsonl"

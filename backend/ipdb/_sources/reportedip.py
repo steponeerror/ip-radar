@@ -117,6 +117,9 @@ logger = logging.getLogger(__name__)
 
 class ReportedIPSource(Source):
     name = "reportedip"
+    # #1510 切片 1:module note: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), attribution required
+    data_license = "CC-BY-4.0"
+    attribution = {"name": "ReportedIP", "url": "https://reportedip.com"}
     # 上游唯一时间 = 最近一次上报(#523 裁决 Q27):只写 last_seen,
     # 不写 first_seen(旧行为是同值双填,分数不变)。
     single_timestamp_means = "last_seen"
@@ -141,6 +144,7 @@ class ReportedIPSource(Source):
     # (零存量面;事故行为 2026-11-13 新增)。数据文件零改写,关
     # IP_RADAR_INFRA_NOISE_FILTER 重建即复原)。
     infra_noise_filter = True
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
 
     def validate_content(self, text: str) -> str | None:
         """#1281 形状守卫(一行声明,骨架收在

@@ -12,7 +12,7 @@ import path from "node:path";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { FROZEN_DAYS, matrixScanCli, matrixArtifactText, resolveField, anchorSweepCli, sameStartAuditCli } from "../tools.mjs";
+import { FROZEN_DAYS, matrixScanCli, matrixArtifactText, resolveField, anchorSweepCli, sameStartAuditCli, sourceCategoriesCli } from "../tools.mjs";
 import { loadAnchors, anchorSelect, HIT_CAP } from "./anchors.mjs"; // 锚域词表×旗标选锚(B 三件②;DISPATCH 逐假设判例命中 ≤3,P4 #166)
 import { runFindingExits } from "./finding-exit.mjs"; // #184 finding 出口三件套(gh issue+webhook;RETRO 摘要行在本文件 RETRO)
 import { runSameStartExits, parseAuditStdout } from "./same-start-exit.mjs"; // #479 乙:同起点审计开票出口+stdout 解析单源(步写面/出口同源禁手抄;超阈只落日志不开票)
@@ -20,7 +20,7 @@ import * as budget from "./budget.mjs"; // #199 A5:09-budget.json 读数面(零�
 import { readJsonl as jsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonl 拷贝收一份,行为逐字节一致)
 import { mkBreaker, readBreakerKnobs } from "../tools/breaker.mjs"; // #199 B:breaker 观察快照(只读零写;零环:breaker 只依赖 node 内置+lib.sh)
 import { itemSignature, fullDedupKey, createOpsItem, parseItemsTree, CAUSE_GROUP_BY_BUCKET } from "./ops-items.mjs"; // 条目库桥(P4 #166:接 _ops_items 同空间)
-import { ARTIFACTS as A, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
+import { ARTIFACTS as A, SYNTH_TRIM, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
 import { appendQueueRowLocked } from "../tools/queue-lock.mjs"; // #139 flock 互锁队列写口(#207 T1 ENQUEUE 消费;与 python 侧 append_queue 同构互锁)
 import { writeJsonAtomic, writeFileAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源(tmp+fsync+rename;坏件不静默)
 import { B } from "../tools/shared.mjs"; // #528 记一笔(评审):发现通道每轮帽生效值随 CLOSE 落盘(import 期值与宿主执法面同源同读数)
@@ -214,7 +214,7 @@ async function PROBE(def, ctx) {
   // 管线按 §4.1 工件契约落信封进件(证据不灭失)。
   const m = await matrixScanCli();
   writeFileAtomic(path.join(ctx.dir, A.PROBE_MATRIX), m.ok ? matrixArtifactText(m.d) : JSON.stringify(m.env, null, 1));
-  const matrix = m.ok ? { ok: true, exit_code: m.d.exit_code, counts: m.d.counts } : m.env;
+  const matrix = m.ok ? { ok: true, exit_code: m.d.exit_code, counts: m.d.counts, empty_scan: m.d.empty_scan === true } : m.env;
   const buckets = { fresh: 0, frozen: 0, unreachable: 0, token_required: 0, no_lm: 0 };
   const flags = [];
   for (const line of tsv.split("\n").filter(Boolean)) {
@@ -235,7 +235,7 @@ async function PROBE(def, ctx) {
   const retention_lag = retentionLagReading(ctx.env?.OPS_DATA_DIR);
   writeJson(path.join(ctx.dir, A.PROBE_SUMMARY), { ok: true, round_id: ctx.roundId, urls_n: urls.length,
     attempted_n: tsv.split("\n").filter(Boolean).length, buckets, flags, retention_lag,
-    matrix: { ok: matrix.ok === true, exit_code: matrix.exit_code ?? null, violation_n: matrix.counts?.violation ?? null } });
+    matrix: { ok: matrix.ok === true, exit_code: matrix.exit_code ?? null, violation_n: matrix.counts?.violation ?? null, empty_scan: matrix.empty_scan === true } });
 }
 
 // 抑制规则谓词求值(纯函数,闭集键在 normalizeRules 入口拦截;首命中即停,规则序=优先级)
@@ -311,9 +311,26 @@ async function DISPATCH(def, ctx) {
 // 自动执行;refuted→digest_ignore 低危消化条目 severity=low 默认折叠(附带三小裁②);
 // unresolved→human_ruling 交人裁;watch→观察名单)。
 const ACTION_BY = { confirmed: "human_ruling", refuted: "digest_ignore", unresolved: "human_ruling", watch: "watch" };
+// #1487(2026-12-19 所有者裁):尾巴在生成条目时按源分类选,半句不动。文案表
+// 与 backend `_ops_detectors.STOP_UPDATE_TAILS` 同一套逐字文案(rulings-2026-12-19);
+// 分类经 sourceCategoriesCli(后端注册表只读命令)取,不得在本文件或任何清单手抄分类表;
+// 表里没有的分类 / Map 里没有的源名一律按 other(中性尾巴)。geo_asn 例:caida_asorg
+// 只提供 ASN→组织名,不投威胁票,旧固定尾巴「威胁覆盖面收缩」名不副实。
+const IMPACT_TAILS = {
+  frozen: { threat: "威胁情报新鲜度受损", geo_asn: "归属与路由信息可能过期", asset: "基础设施角色信息可能过期", other: "该源提供的信息可能过期" },
+  unreachable: { threat: "威胁覆盖面收缩", geo_asn: "归属与路由信息可能缺失", asset: "基础设施角色信息可能缺失", other: "该源提供的信息可能缺失" },
+};
+export function impactTail(bucket, source, catMap) { // 导出供 steps-units 单测(#1487);认不出的分类/源名 → other
+  const tails = IMPACT_TAILS[bucket];
+  if (!tails) return "";
+  const cat = catMap?.get(source);
+  // Object.hasOwn 而非真值查找(评审 P3-2,#1533):分类名撞 Object.prototype 键
+  // (如 "toString"、"constructor")时真值查找会取到继承函数;现状分类闭集不可达,防后续开类。
+  return tails[Object.hasOwn(tails, cat) ? cat : "other"];
+}
 const IMPACT_BY_BUCKET = {
-  frozen: (f) => `${f.source} 情报源冻结(Last-Modified ${f.age_days} 天无更新),威胁情报新鲜度受损`,
-  unreachable: (f) => `${f.source} 情报源不可达(${f.error_family ?? "未知族"}),威胁覆盖面收缩`, };
+  frozen: (f, cats) => `${f.source} 情报源冻结(Last-Modified ${f.age_days} 天无更新),${impactTail("frozen", f.source, cats)}`,
+  unreachable: (f, cats) => `${f.source} 情报源不可达(${f.error_family ?? "未知族"}),${impactTail("unreachable", f.source, cats)}` };
 async function ITEMIZE(def, ctx) {
   const hyps = j(path.join(ctx.dir, A.TRIAGE_HYPOTHESES))?.hypotheses ?? [];
   const verdictsFile = j(path.join(ctx.dir, A.DEEP_VERDICTS)) ?? { verdicts: [], degraded: [] };
@@ -328,6 +345,11 @@ async function ITEMIZE(def, ctx) {
   // replay 确定性:原轮 manifest 在场时逐 hid 回声原 outcome(审计重放不改生产条目面);
   // 缺席(原轮 ITEMIZE 半程崩溃重放)走桥内文件回声救回部分写入。
   const origByHid = new Map((ctx.state?.replay_of ? j(path.join(ctx.opsRoot, "rounds", ctx.state.replay_of, A.ITEMIZE_MANIFEST))?.rows ?? [] : []).map((r) => [r.hid, r]));
+  // #1487:分类表每轮一次(后端注册表只读命令;同 anchorSweepCli 的 OPS_EVAL_PY 桥)。
+  // 失败/空输出 → 全部按 other(中性尾巴)+ 一行 warning,健康轮不因分类命令失败而失败。
+  const catsCli = await sourceCategoriesCli();
+  const cats = catsCli.ok ? catsCli.map : null;
+  if (!catsCli.ok) ctx.log?.(`[itemize] 源分类命令失败,尾巴全部按 other:${catsCli.err ?? catsCli.cmd}`);
   let created = 0, reopened = 0, deduped = 0;
   const out = [];
   for (const r of rows) {
@@ -343,7 +365,7 @@ async function ITEMIZE(def, ctx) {
         evidence: { signal_id: r.hid, bucket: f.bucket, verdict: r.outcome, hypothesis: r.hyp.hypothesis ?? "",
           ...(f.age_days != null ? { age_days: f.age_days } : {}), ...(f.error_family ? { error_family: f.error_family } : {}),
           ...(f.annotated_rule ? { annotated_rule: f.annotated_rule } : {}), ...(r.deep_evidence.length ? { deep_evidence: r.deep_evidence } : {}) },
-        impact: (IMPACT_BY_BUCKET[f.bucket] ?? (() => `${f.source} 信号异常(${f.bucket})`))(f),
+        impact: (IMPACT_BY_BUCKET[f.bucket] ?? (() => `${f.source} 信号异常(${f.bucket})`))(f, cats),
         rollback: "复核读数后按四键处置;健康轮探测只读无副作用,无不可逆变更",
         severity, cause_group: CAUSE_GROUP_BY_BUCKET[f.bucket], round_id: ctx.roundId,
         summary: `# 待审:源 ${f.source} ${f.bucket === "frozen" ? `冻结读数 ${f.age_days} 天` : `不可达(${f.error_family ?? "?"})`} 深验 ${r.outcome}\n\n${r.one_line ?? ""};可证伪假设与深验证据见 evidence 字段;建议 ${action}(永不自动执行)。\n` },
@@ -797,6 +819,32 @@ export function synthInjectionBlock(injStdout, anchoredExtra, hitNames, injected
 function synthConsume(ctx, _item, { text }) {
   if (!text.trim()) throw Object.assign(new Error("SYNTH 最终文本为空"), { code: "empty_text" });
   fs.writeFileSync(path.join(ctx.dir, A.SYNTH_REPORT), text);
+}
+
+// #1563 SYNTH 摘要行数契约(= G_SYNTH 行数门同一数,提示词「≤10 行(门机检)」同源;改一须三处同改)
+export const SYNTH_SUMMARY_MAX_LINES = 10;
+// #1563 摘要超行降级裁剪(重试尽仍超行时由 model-round 调;轮不失败):
+// 「## 摘要」节裁到前 SYNTH_SUMMARY_MAX_LINES 行;#1573 评审 P2-1:constrained 入参选留痕措辞——
+// 真走过带约束重试 =「带约束重试仍超」,通用重试(attempt 0 模型面败)后首遇超行 =「通用重试后
+// 仍超行,直接降级」。计数行裁后由 model-round 的 evalStageGate 裁后复核兜底(缺计数行=显式败,
+// 不静默;#1573 评审 P1-2,复核留痕 reason 前缀「裁后复核」);原稿全文仍在
+// 07-synth-transcript.jsonl message 行(证据不灭失),标记件 SYNTH_TRIM 出
+// trimmed/original_lines/kept_lines/reason(轮报告「没做的检查」段读 reason 人读面同源)。
+export function trimSynthSummary(ctx, constrained = true) {
+  const f = path.join(ctx.dir, A.SYNTH_REPORT);
+  const text = fs.readFileSync(f, "utf8");
+  const idx = text.indexOf("## 摘要");
+  if (idx < 0) throw Object.assign(new Error("SYNTH 裁剪:报告缺「## 摘要」节"), { code: "infra" });
+  const originalLines = text.slice(idx).trim().split("\n").length - 1; // 与 G_SYNTH 行数门同一算式
+  const sectionLines = text.slice(idx).split("\n");
+  const kept = sectionLines.slice(0, 1 + SYNTH_SUMMARY_MAX_LINES); // 节标题行 + 前 10 行
+  fs.writeFileSync(f, text.slice(0, idx) + kept.join("\n").replace(/\n*$/, "\n"));
+  // #1573 评审 P2-3:kept_lines 实测(第 10 行恰为空行时旧写死 10 会多报一行)——写盘后按门同式回算。
+  const keptLines = fs.readFileSync(f, "utf8").slice(idx).trim().split("\n").length - 1;
+  const info = { trimmed: true, original_lines: originalLines, kept_lines: keptLines,
+    reason: `摘要被裁:${constrained ? "带约束重试仍超" : "通用重试后仍超行,直接降级"}(原 ${originalLines} 行),裁到前 ${keptLines} 行,轮继续(#1563)` };
+  writeJson(path.join(ctx.dir, SYNTH_TRIM), info);
+  return info;
 }
 
 // 发现轮 SHORTLIST(#207 T1):输入=SCAN 候选宇宙;输出=结构化候选(JSON,span 级引用=T2 #208 强化)。

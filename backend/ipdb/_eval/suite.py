@@ -197,6 +197,11 @@ def _matrix_check(scan: dict) -> dict:
     报告段(write_model_report)。证据样本不进套件——全量报告归
     --matrix-scan(职责单一,套件只答过/不过)。"""
     c = scan["counts"]
+    # #1554(空扫换出口判例,#1483 同类破口):空扫(四层全 NO-LAYER)的
+    # violation 0 不当干净 —— CLI 面 #1497 已非零退 3,套件面同判不过。
+    if scan.get("empty_scan"):
+        return {"pass": False,
+                "detail": "语义矩阵扫描(ADR 0003):四层全 NO-LAYER 空扫,无读数"}
     detail = (f"语义矩阵扫描(ADR 0003):violation {c['violation']}/"
               f"pending {c['pending']}/agreement {c['agreement']};层 "
               + " ".join(f"{k}={st['status']}"

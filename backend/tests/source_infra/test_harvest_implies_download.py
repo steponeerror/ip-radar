@@ -106,6 +106,14 @@ EXEMPT: dict[str, str] = {
         "_jsonl.has_row 共享骨架),#1281 收口,没有自己的暂存-确认 "
         "download()"
     ),
+    "phishdestroy": (
+        "明文行表(一行一个域名,带路径 / scheme / 端口的行取主机入域名"
+        "键);走基类默认 download(),内容守卫走 #1164 的可覆写 "
+        "validate_content(本源覆写两关:活性探针(首条非空行取主机过 "
+        "normalize_domain)/ 缩水守卫(新字节数 × 2 < 旧字节数拒,"
+        "ransomware_live 先例)),#1454 接入,没有自己的暂存-确认 "
+        "download()"
+    ),
     "netapi_domains": (
         "JSONL 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
         " validate_content(本源覆写 JSONL 活性探针:domain 过 "
@@ -116,6 +124,12 @@ EXEMPT: dict[str, str] = {
         "纯文本行表(一行一个域名);走基类默认 download(),内容守卫走 "
         "#1164 的可覆写 validate_content(本源覆写活性探针:首条非空行过 "
         "normalize_domain),#1281 收口,没有自己的暂存-确认 download()"
+    ),
+    "certsi_hashes": (
+        "纯文本行表(一行一个 sha256);走基类默认 download(),内容守卫走 "
+        "#1164 的可覆写 validate_content(本源覆写形状探针:首条非空行恰 "
+        "64 位 hex,403 错误页/停运公告不命中),#1498 接入,没有自己的 "
+        "暂存-确认 download()"
     ),
     "aprensec_malware": (
         "CSV 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
@@ -152,6 +166,12 @@ EXEMPT: dict[str, str] = {
         " validate_content(本源覆写逐行校验:每行带必填键的 JSON、行数"
         "下限/上限/缩水守卫、日期不晚于今天 + 余量),#1350 接入,没有"
         "自己的暂存-确认 download()"
+    ),
+    "codelake": (
+        "TSV 行表(#1455,# 头注 + 四列);走基类默认 download(),内容"
+        "守卫走 #1164 的可覆写 validate_content(本源覆写形状探针:# "
+        "codelake Research 头注 + 一条四列、indicator 过 normalize_domain "
+        "的数据行),#1281 收口,没有自己的暂存-确认 download()"
     ),
 }
 

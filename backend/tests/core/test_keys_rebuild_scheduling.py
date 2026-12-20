@@ -379,7 +379,7 @@ def test_ip_family_rebuild_regression_unchanged(tmp_path, caplog):
 
 # ── 6. 必测⑥:1 小时起步退避不变 + _reconcile 两处刹车 ────────────
 
-def test_failed_keys_rebuild_preserves_one_hour_backoff_ladder(tmp_path):
+def test_failed_keys_rebuild_backoff_ladder_paths(tmp_path, monkeypatch):
     # ── A 路:rebuild 任务真失败 → 3600 起步,1800 被压,3600 期满重排,
     #    再败升 7200 ──
     root = tmp_path / "a"
@@ -408,8 +408,12 @@ def test_failed_keys_rebuild_preserves_one_hour_backoff_ladder(tmp_path):
 
     # ── B 路(_reconcile mtime-前进分支):下载落地、IP 已提交而键库落后
     #    → 升 1h 退避不清零;期满重排、键库推进 → 下轮清退避 ──
+    #    #1574 评审 P2-5:IP_RADAR_ALERTS_DB 指到新文件,不再隐式依赖 A 路
+    #    留在共用 alerts db 里的告警行——本路从零起算,1h 断言才真覆盖
+    #    mtime-前进分支自己的梯(「重启后 3/14400」由 hook 测试那条用例守)。
     root = tmp_path / "b"
     root.mkdir()
+    monkeypatch.setenv("IP_RADAR_ALERTS_DB", str(tmp_path / "b" / "alerts.db"))
     src = _KeyedSource(root)
     rebuild_with_keys(src)
     BASE = 2_000_000_000.0
@@ -429,6 +433,8 @@ def test_failed_keys_rebuild_preserves_one_hour_backoff_ladder(tmp_path):
     T1 = T0 + 600
     sch.scan(now=T1)
     b = sch._backoff[src.name]
+    # 独立 alerts db(#1574 评审 P2-5):无播种,fail_count 从零起算,
+    # reconcile mtime-前进分支升 1 → 1h 梯(3600)。
     assert b.fail_count == 1
     assert b.kind == "rebuild"
     assert b.next_attempt == T1 + 3600

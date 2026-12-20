@@ -25,26 +25,26 @@ from .truth_layer import apply_scanner_filter
 
 _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
 
-# #1500:CSV 采样面按列名收口 —— **白名单**:CSV 文件只认
-# `ip` / `indicator` 两列名的指示符列,其余列(含派生网段列如
+# #1500:CSV 采样面按列名收口 —— CSV 文件只认源级声明的指示符列名,
+# 其余列(含派生网段列如
 # slash24 / announced_prefix)一律不采。背景:发布者会从指示符地址
 # 派生网段列(如 indicator 1.12.231.91 → slash24 1.12.231.0/24),源
 # harvest 不收这些列(artex_ioc_feed 判例:刻意不收网段),采了就是把
 # 非成员地址喂给 IP 哨兵(#1492 实测 12/20 假红);评审 #1509 F1 订正:
-# 早期实现里另有列名黑名单,实为死代码(与白名单不相交、恒真),已删,
-# 机制就是白名单本身。源类上暂无现成的「CIDR 列声明」字段可查(各 CSV
-# 源 harvest 的列名硬编码,守卫面 _csv_ip_column_guard 也只按单列名判);
-# 源级行形状声明字段已落地 = SourceBase.cidr_rows(#1515,#1506)。
+# 早期实现里另有列名黑名单,实为死代码(与白名单不相交、恒真),已删。
+# #1516:#1500 的模块级硬编码白名单退役成源级声明字段
+# SourceBase.indicator_columns(缺省 = 旧白名单两列名 ip / indicator,
+# 存量零漂移);本常量退为该字段的缺省值(声明字段注释在 _base.py;
+# 消费面 sample_source_ips 传 getattr,采样比对工具 _new_face 无源对象
+# 走本缺省)。源级行形状声明字段 = SourceBase.cidr_rows(#1515,#1506)。
 # 非 CSV 面逐字维持旧行为(2026-12-20 所有者裁决,证据:.eval-gate-
 # mirror 逐源比对 spamhaus_drop 1751 / emerging-block-ips 1774 等
 # 网段清单源的成员本来就是网段、入库面收整段,排除 .0 会把采样面
 # 与入库面重新弄错,方向反了)。
 _INDICATOR_COLUMNS = ("ip", "indicator")
-# #1506 过渡语义:白名单管「CSV 里哪一列是指示符」(列选择),源级
-# 声明 cidr_rows 管「网段形 token 算不算成员」(行形状,见 _base.py
-# #1506 注)—— 两个正交问题,本白名单不因声明字段退役;指示符列里的
-# 网段 token 现按声明分流(而非一律保留网络地址)。远期若源级声明扩
-# 成「指示符列名」字段,白名单退为缺省值(推测,不承诺)。
+# 列选择(本常量 → SourceBase.indicator_columns 缺省,#1516)与行形状
+# (SourceBase.cidr_rows,#1506)正交;指示符列里的网段 token 按声明
+# 分流(而非一律保留网络地址)。
 
 # #747:二进制原始文件守卫 —— rir_abuse 的 ripe.db.gz 被 read_text(
 # errors="ignore") 当文本采样,偏移 ~4242186 处 0xFC 丢失拼出 460.0.3.4,
@@ -230,9 +230,12 @@ def _iter_source_texts(source, stats: dict[str, int] | None = None):
         yield path, _read_source_file(path, stats)
 
 
-def _csv_indicator_cells(text: str) -> list[str] | None:
+def _csv_indicator_cells(text: str,
+                         indicator_columns=_INDICATOR_COLUMNS
+                         ) -> list[str] | None:
     """CSV 采样面(#1500):文本认得出「CSV 且有指示符列」时,只取
-    指示符列(_INDICATOR_COLUMNS 白名单两列名)的单元格值;认不出
+    指示符列的单元格值;列名由调用方传源级声明
+    SourceBase.indicator_columns(#1516,缺省 = 旧白名单两列名);认不出
     返 None,调用方回退全文抽取。首非空行以 # 开头或无逗号 = 非表头
     惯例,不当 CSV。有表头有指示符列但零数据行 = 空列表(入库面就是
     空,不回退 —— 空面不该被全文抽取救活)。#1509 评审 F7:csv.Error
@@ -247,7 +250,7 @@ def _csv_indicator_cells(text: str) -> list[str] | None:
         if reader.fieldnames is None:
             return None
         take = [fn for fn in reader.fieldnames
-                if (fn or "").strip() in _INDICATOR_COLUMNS]
+                if (fn or "").strip() in indicator_columns]
         if not take:
             return None
         cells: list[str] = []
@@ -306,8 +309,9 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
     放行 460 这类超 255 八位组),非法丢弃;传 stats 时记进
     stats["invalid_ip_tokens"],不静默。
     #1500:采样面改成「源实际会入库的行形态」——CSV 文件(首非空行
-    无 # 前缀且含逗号)按列名只取指示符列单元格(白名单两列名
-    ip / indicator,其余列含派生网段列一律不采;源级行形状声明字段 =
+    无 # 前缀且含逗号)按列名只取指示符列单元格(列名 = 源级声明
+    SourceBase.indicator_columns(#1516,缺省 = ip / indicator,其余列
+    含派生网段列一律不采;源级行形状声明字段 =
     SourceBase.cidr_rows(#1515,#1506));CSV 认不出时维持全文抽取,行为逐字
     不变(网段清单源的网段地址就在入库面里,所有者裁决 2026-12-20)。
     目录源逐文件判定 CSV 面,文本面语义与拼接版一致。
@@ -318,9 +322,12 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
     rng = rng or random.Random()
     tokens: list[str] = []
     for _p, text in _iter_source_texts(source, stats):
-        cells = _csv_indicator_cells(text)
+        cells = _csv_indicator_cells(
+            text,
+            indicator_columns=getattr(source, "indicator_columns",
+                                      _INDICATOR_COLUMNS))
         if cells is not None:
-            tokens.extend(cells)         # CSV 面 = 指示符列(#1500)
+            tokens.extend(cells)         # CSV 面 = 指示符列(#1500/#1516)
         else:
             tokens.extend(_IP_RE.findall(text))
     valid = _ips_from_tokens(tokens, stats,

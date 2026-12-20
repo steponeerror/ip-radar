@@ -153,6 +153,47 @@ test("发现轮结论判定看 issue status 集(P1-4);全 exists_closed 降「�
     assert.equal(closed.tier, "不用管");
     assert.match(closed.why, /这轮找到的 1 个候选都是你以前裁过并关掉票的,没有新事。/);
     assert.ok(!closed.why.includes("已开成工单"));
+    // #1527 评审 P1-1:全 rejected_roster(#1478 名册命中)= 所有者已拒过 → 不用管;
+    // #1478 前这些候选经 #958 记 exists_closed 是不用管,名册拦下后不能反过来要他重裁。
+    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+      status: "exists", issues: [
+        { candidate: "monosans_proxy_list", status: "rejected_roster", issue_number: 1435 },
+        { candidate: "scans_io", status: "rejected_roster", issue_number: 1436 },
+      ],
+    }));
+    const rej = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.equal(rej.tier, "不用管");
+    assert.match(rej.why, /这轮找到的 2 个候选都是你以前拒过的,没有新事。/);
+    assert.ok(!rej.why.includes("等你"));
+    // 混合轮(有 created 也有 rejected_roster):沿用要你裁,计数扣掉名册命中
+    fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a" }, { candidate: "b" }], flagged: [] }));
+    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+      status: "emitted", issues: [
+        { candidate: "rdns", status: "created", issue_url: "https://example.invalid/i/2" },
+        { candidate: "scans_io", status: "rejected_roster", issue_number: 1436 },
+      ],
+    }));
+    const mixed = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.equal(mixed.tier, "要你裁");
+    assert.match(mixed.why, /这轮找到 1 个值得加的数据源,已开成工单/);
+    // #1527 评审 P2-6:nNew 用 created 行数,不是 nEnq - nRej——名册命中行也可能
+    // 来自 flagged(nEnq 只数 enqueued,相减会少报)。enqueued 1 + flagged 1、
+    // created 1 + rejected 1 → 老公式 1-1=0,新口径 1。
+    fs.writeFileSync(path.join(dir, "d4-enqueue.json"), JSON.stringify({ enqueued: [{ candidate: "a" }], flagged: [{ candidate: "scans_io" }] }));
+    const flaggedMix = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.equal(flaggedMix.tier, "要你裁");
+    assert.match(flaggedMix.why, /这轮找到 1 个值得加的数据源,已开成工单/);
+    // #1527 评审 P2-2:名册命中混着 failed(开票失败)的轮不判「不用管」——
+    // 事情没落地,「都是你以前拒过的」是假话。
+    fs.writeFileSync(path.join(dir, "enqueue-issues.json"), JSON.stringify({
+      status: "emitted", issues: [
+        { candidate: "scans_io", status: "rejected_roster", issue_number: 1436 },
+        { candidate: "rdns", status: "failed", reason: "gh_error" },
+      ],
+    }));
+    const rejFailed = conclusion3Tier({ type: "discover", dir, stages: [] });
+    assert.notEqual(rejFailed.tier, "不用管", "名册命中+failed 混轮不判不用管(P2-2)");
+    assert.equal(rejFailed.tier, "要你裁");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -235,13 +276,43 @@ test("「这轮查了什么」出口分句读出口件(P2-7d/S-3):triggered=fals
     fs.writeFileSync(path.join(dir, "02-verify-suppressed.json"), JSON.stringify({ suppressed: [] }));
     fs.writeFileSync(path.join(dir, "03-triage-hypotheses.json"), JSON.stringify({ hypotheses: [] }));
     fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ n_total: 5, n_fail: 0 }));
-    fs.writeFileSync(path.join(dir, "08-anchor-sweep-exits.json"), JSON.stringify({ triggered: false }));
+    // 夹具带真实的 findings=0 skip 形(review-1543-r2 P1:只看 status === "skip" 会把全绿轮写成「已有同标题票」)
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep-exits.json"), JSON.stringify({
+      triggered: false, findings_n: 0,
+      gh_issue: { status: "skip", reason: "findings=0(全部正常)" },
+      webhook: { status: "skip", reason: "findings=0(全部正常)" },
+    }));
     const rep = renderRoundReport({
       roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
       ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
     });
     // 分句断言(现用例只做前缀匹配,S-3 补):false 原样分支
     assert.match(rep, /锚巡检\(5 个答案已知的地段\):全部正常,没有触发出口。 — 08-anchor-sweep\.json/);
+    assert.doesNotMatch(rep, /已有同标题票/, "全绿轮没有查重命中,不得写「未重复外发」(#1522 r2 回归)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1522 回修 P3-2:skip 命中轮的人读面 — dedupe=<status> 入出口行,skip 分句防误读", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-dedupe-"));
+  try {
+    fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({ records: [] }));
+    fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify({ urls_n: 5, buckets: {} }));
+    fs.writeFileSync(path.join(dir, "02-verify-survivors.json"), JSON.stringify({ survivors: [] }));
+    fs.writeFileSync(path.join(dir, "02-verify-suppressed.json"), JSON.stringify({ suppressed: [] }));
+    fs.writeFileSync(path.join(dir, "03-triage-hypotheses.json"), JSON.stringify({ hypotheses: [] }));
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ n_total: 5, n_fail: 1,
+      failures: [{ ip: "223.5.5.5", expect: "clean", reason: "accused" }] }));
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep-exits.json"), JSON.stringify({
+      triggered: true, findings_n: 1,
+      gh_issue: { status: "skip", skip_reason: "exists:1217(CLOSED)" },
+      webhook: { status: "skip", reason: "exists_issue" },
+      dedupe: { status: "hit", issue_number: 1217, truncated: true } }));
+    const rep = renderRoundReport({
+      roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
+    });
+    assert.match(rep, /dedupe=hit\(truncated\)/, "人读面看得到查重结果(#1198 判例:读不了与没登记分开)");
+    assert.match(rep, /已有同标题票,未重复外发/, "skip 命中不出裸「已触发」防误读");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

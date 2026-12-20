@@ -115,6 +115,15 @@ CREATE TABLE IF NOT EXISTS ops_health_streak (
 """
 
 
+def sources_in_fail_alert() -> set[str]:
+    """读口(#1574):alert_state 里 condition='fail' 的源名集合。
+    RefreshScheduler 启动时给内存退避播种用——「正在坏」的证据落在
+    持久 alert_state,不随进程重启灭失(哲学 1)。"""
+    with closing(_connect()) as conn:
+        return {r[0] for r in conn.execute(
+            "SELECT source FROM alert_state WHERE condition = 'fail'")}
+
+
 def _db_path() -> Path:
     return _paths.env_path_or_state_sibling(
         "IP_RADAR_ALERTS_DB", "alerts.db")
@@ -225,8 +234,8 @@ def observe_update(source: str, mtime: float,
     新事件」的那一刻才调用一次,结果写进 update_events.content_hash。
     必须传函数而非先算好的值:记不记由本函数内部比水位决定,而平时每
     30 分钟的扫描绝大多数轮不落新事件,每次扫描白算 sha256 是纯浪费
+    且只在落新事件时算,94 个源的数据文件合计 ≈2.0GB(72 源时代实测
     (性能是预算出来的,哲学 9)。量级(主会话 2026-11-26 生产镜像实测,
-    且只在落新事件时算,90 个源的数据文件合计 ≈2.0GB(72 源时代实测
     1.52GB;rir_org 六文件 ≈450MB 加入后未另测;+loldrivers ≈1MB 未另测),最大的源是
     rir_abuse 与 rir_org(rir_abuse RIPE+AFRINIC 两文件 388MB,
     rir_org 六文件 ≈450MB),其次

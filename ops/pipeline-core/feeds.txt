@@ -43,6 +43,7 @@ https://smet.cz/nrd/data/manifest.json # smet_nrd(官方指定先读件;generate
 # ── 威胁黑名单:单文件/单端点源 ──────────────────────────────
 https://www.binarydefense.com/banlist.txt # binarydefense
 https://danger.rulez.sk/projects/bruteforceblocker/blist.php # bruteforce
+https://www.cert.si/misp/sha256/list.txt # certsi_hashes(MISP 滚动导出,单列 sha256;cert.si 对 HEAD 回 403,活性靠跨日内容变化,读数恒 NO-LM 只判不可达;#1498)
 https://cinsscore.com/list/ci-badguys.txt # ciarm
 https://raw.githubusercontent.com/CriticalPathSecurity/Public-Intelligence-Feeds/master/cps-collected-iocs.txt # cps_collected_iocs
 https://feeds.dshield.org/block.txt # dshield
@@ -84,6 +85,7 @@ https://raw.githubusercontent.com/stamparm/maltrail/master/data/mass_scanner.txt
 https://feeds.offseq.com/mirage-feed/latest/attackers-7d.csv # mirage_feed(仅全记录面;ipv4-1d/30d 同数据面不双收,#359)
 https://netapi.com/api2/?method=compromised&dataset_type=ip&format=jsonl # netapi(仅 JSON Lines 面;纯文本清单与 CSV 面同地址不双收)
 https://netapi.com/api2/?method=compromised&dataset_type=url&format=jsonl # netapi_domains(域名清单面;CC BY 4.0)
+https://raw.githubusercontent.com/phishdestroy/destroylist/main/community/blocklist.txt # phishdestroy(社区钓鱼域名清单,纯域名一行一个;数据 CC0 1.0 #1454)
 https://raw.githubusercontent.com/tsirolnik/spam-domains-list/master/spamdomains.txt # spamdomains(纯域名一行一个,spam/临时邮箱域;MIT #1448)
 https://www.loldrivers.io/api/drivers.csv # loldrivers(已知漏洞/恶意驱动样本哈希,纯键无 IP 行;Apache-2.0)
 https://phishunt.io/feed.txt # phishunt(可疑钓鱼/诈骗网址;CC0)
@@ -218,5 +220,9 @@ https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/da
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/au.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/softbank.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/rakuten.json # jp_mobile_carriers
+https://www.second-edge.com/data/threatintel_bruteforce.csv.gz # second_edge_intel(gzip CSV,ip,weight,"last_seen";公平使用 ≤1 次/文件/小时)
+https://www.second-edge.com/data/threatintel_portscan.csv.gz # second_edge_intel(gzip CSV;实测常空,两个独立再生窗口,均 0 行)
+https://www.second-edge.com/data/threatintel_webattack.csv.gz # second_edge_intel(gzip CSV;CC BY 4.0)
 https://www.aprensec.com/feeds/hashes/malware/aprensec-malware.csv # aprensec_malware(恶意软件哈希 CSV,带列版;CC0-1.0 声明与 Updated: 头注只在同目录纯 sha256 版 .txt 首行,本 CSV 无头注)
 https://raw.githubusercontent.com/Defensive-Networks/ARTEX_IOC_FEED/main/data/iocs.csv # artex_ioc_feed
+https://feeds.codelake.dev/malicious-domains.txt # codelake(codelake Research 供应链包恶意域名 TSV;当日多次再生,头注 regenerated 时间戳;条款 Free to use、署名非必须 #1455)
