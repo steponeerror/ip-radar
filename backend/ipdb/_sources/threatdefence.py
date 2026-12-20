@@ -104,9 +104,15 @@ inside 2026-12 and the file is ~750 KB — a 30-day cadence would miss most
 updates (wave-2 question #12, recommendation adopted).
 
 Shared-infrastructure skipping goes through ``_shared_infra`` (wave-2
-brief §7: the suffix/service-host table lives there ONCE — codelake
-#1455 ships it, this module imports it and adds its own third-party
-service-host list).
+brief §7, table lives there ONCE). The module's own third-party
+service-host table was absorbed into ``_shared_infra`` in #1511 T1
+(design §3 migration step 1–2): one union table, three zones, unified
+suffix match semantics — measured verdict-neutral on the live feed
+(review-1526 P2-1 offline diff: zero of 107 distinct hosts change
+disposition; reason strings byte-identical — review-1526-r2 P1: the
+earlier prefix-change claim was an artifact of the diff script
+hand-copying the old table). Keep this
+module a pure consumer: do not grow a second table here.
 """
 import csv
 import ipaddress
@@ -131,84 +137,9 @@ logger = logging.getLogger(__name__)
 _CTYPE_HOST = "offensive-ai-agent"
 _CTYPE_MALWARE = "malware"
 
-# 合法第三方共享服务端点(2026-12-19 第二波事实包 + 本会话实测;上游
-# td-services.lst 不盖这些——见模块 docstring(b) 段的覆盖核对)。匹配 =
-# 主机等于表项,或以「.表项」结尾(父域后缀匹配,任务书口径)。
-# 维护纪律:只收实测到的主机,新主机出现时按计数与 context 原文补;
-# 原始 CSV 永不改写(排除可逆:名单在此,收回即改一行)。
-# 命名辨析(#1456 评审 P3-3):与本源 imports 的
-# _shared_infra.SHARED_SERVICE_HOSTS 同名异义——那份是 codelake 的
-# 「工具自家后端」表、整串相等匹配;本表是第三方共享服务、父域后缀
-# 匹配。两份名单合源后应统一到一处或改名(挂账,见工作日志)。
-_SHARED_SERVICE_HOSTS = frozenset({
-    # 模型 API / 推理网关
-    "api.anthropic.com",
-    "api.openai.com",
-    "api.deepseek.com",
-    "api.perplexity.ai",
-    "api.x.ai",
-    "open.bigmodel.cn",
-    "openrouter.ai",
-    "integrate.api.nvidia.com",
-    "api.minimaxi.com",                    # CHYing-agent 的模型端点(实测补)
-    "api.lkeap.cloud.tencent.com",         # 同上(实测补)
-    "api.whatai.cc",                       # 公共服务(整合复审 P1-1 实测补;
-                                           # context「A public service many tools use, so only context」)
-    "api.uberllm.dev",                     # 模型市场(整合复审 P1-1 实测补;
-                                           # context「Model marketplace … context only」)
-    "api.infistar.cc",                     # 模型网关(整合复审 P1-1 实测补;
-                                           # context「Model gateway … context only」)
-    "api.keenable.ai",                     # 可选联网搜索后端(评审 P1-1 实测补;
-                                           # context「Optional web search backend")
-    "chatgpt.com",
-    "huggingface.co",                      # 公共模型托管(评审 P1-1 实测补;
-                                           # context「A popular public model, so not specific")
-    # 代码托管 / 包源 / 代理镜像
-    "github.com",
-    "api.github.com",
-    "raw.githubusercontent.com",
-    "codeload.github.com",
-    "gitee.com",
-    "pypi.org",
-    "registry.npmjs.org",
-    "gh-proxy.org",
-    "ghfast.top",                          # GitHub 下载镜像(整合复审 P1-1 实测补;
-                                           # context「GitHub download mirror … context only」)
-    "xget-cfw.fireline.fun",               # GitHub 下载加速(整合复审 P1-1 实测补;
-                                           # context「GitHub download accelerator … context only」)
-    # 遥测 / 请求收集 / 工具站
-    "models.dev",
-    "bedrock-runtime.us-east-1.amazonaws.com",
-    "cloud.langfuse.com",
-    "us.cloud.langfuse.com",
-    "eu.i.posthog.com",
-    "router.requesty.ai",
-    "api.db-ip.com",
-    "mirrors.ustc.edu.cn",
-    "dnslog.cn",                           # 合法 DNS 回调平台(评审 P1-1 实测补;
-                                           # context「Legitimate DNS callback service")
-    "webhook.site",
-    "api.typesafe.ai",
-    "html.duckduckgo.com",
-    "httpbin.org",
-    "opencode.ai",
-})
-
 # CSV 列名(表头驱动的列号映射;上游调列序不破读法)。
 _COLUMNS = ("type", "value", "confidence", "context", "actor", "source",
             "source_url", "reported", "review_by", "framework")
-
-
-def _shared_service_reason(host: str) -> str | None:
-    """主机在本源第三方共享服务名单里(等于表项或「.表项」结尾)→
-    可对账的跳过原因串 ``shared-service:<主机>``;不在 → None。"""
-    h = host.strip().lower().rstrip(".")
-    if not h:
-        return None
-    for entry in _SHARED_SERVICE_HOSTS:
-        if h == entry or h.endswith("." + entry):
-            return f"shared-service:{h}"
-    return None
 
 
 class ThreatdefenceSource(Source):
@@ -363,10 +294,12 @@ class ThreatdefenceSource(Source):
         """键面:domain → 域名键;url → 网址键 + 派生主机域键(共用同一份
         证据,urlhaus 派生规:URL 键被拒的行不产任何键);sha256 / md5 →
         哈希键,声明算法与值长度不符(前缀不符)计 ``hash-algo-mismatch``
-        跳过;其余类型计数跳过。域名 / 网址行先过两道共享基础设施线
-        (``_shared_infra`` 的后缀表 + 本源第三方共享服务名单)+ 热门域
-        线(声明 ``reject`` 的联络型源,#1511 T3),命中的行两个键都不出、
-        原因串进分账。跑完发一条聚合 INFO(行数 / 接受 /
+        跳过;其余类型计数跳过。域名 / 网址行先过共享排除表一线
+        (``_shared_infra.shared_infra_reason``,后缀区 + 服务端点区;
+        #1511 T1 起本源自有表已并入该文件,匹配口径 = 等于表项或
+        以「.表项」结尾)+ 热门域线(声明 ``reject`` 的联络型源,
+        #1511 T3),命中的行两个键都不出、原因串进分账。跑完发一条
+        聚合 INFO(行数 / 接受 /
         丢弃 / 前三名原因),threatfox / netapi_domains 同款。
 
         已知限制(评审口径同 threatfox):键库不代戳代码版本;新拒绝原因
@@ -390,15 +323,14 @@ class ThreatdefenceSource(Source):
             else:
                 host = None
             if host is not None:
-                # 两道共享基础设施线(_shared_infra 后缀表在先,任务书
-                # §7:表只写一份)+ 热门域线(#1511 T3:声明 reject 的
-                # 联络型源,主域名在 Tranco 前 100 万的甲/丙形态行
-                # url 与派生域都不出,乙租户子域照收);命中的行
-                # 都不产键、原因串进分账。与 T1(共享排除表合一)在
-                # skip 那一行会有一行冲突,主会话合并时解。注意并集表
-                # 不能当行过滤器套指控型源(#1511 实测:urlhaus 九成
-                # 网址行会被连坐)——指控型源缺省 tag,不走这段。
-                skip = shared_infra_reason(host) or _shared_service_reason(host)
+                # 共享排除表一线(#1511 T1:自有表已并入 _shared_infra,
+                # 后缀区 + 服务端点区,表只写一份)+ 热门域线(#1511 T3:
+                # 声明 reject 的联络型源,主域名在 Tranco 前 100 万的
+                # 甲/丙形态行 url 与派生域都不出,乙租户子域照收);
+                # 命中的行都不产键、原因串进分账。注意并集表不能当
+                # 行过滤器套指控型源(#1511 实测:urlhaus 九成网址行会
+                # 被连坐)——指控型源缺省 tag,不走这段。
+                skip = shared_infra_reason(host)
                 if skip is None and self.popular_hosts == "reject":
                     skip = popular_host_reason(host)
                 if skip is not None:
