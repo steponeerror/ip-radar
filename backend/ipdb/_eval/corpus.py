@@ -427,7 +427,9 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
             # 现行 NO-MEMBERS 具名路径处理,不让 --sentinel 直接崩;
             # stats 计 face_error 留痕,不静默。
             if stats is not None:
-                stats["face_error"] += 1
+                # review-1715 r2 P2:自备 stats(dict 可能只有部分键)不
+                # KeyError,与 _count_skip 同口径。
+                stats["face_error"] = stats.get("face_error", 0) + 1
             return []
         if stats is not None:
             # 能给的计数(review-1715 P2-d):过闸后的成员探测地址数。
