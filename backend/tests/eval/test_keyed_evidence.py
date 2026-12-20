@@ -642,6 +642,9 @@ def test_same_operator_groups_documented_pairs():
     publisher 声明灌好的表(单一出处),函数出组。"""
     assert ("threatfox", "urlhaus") in ke.same_operator_groups()
     assert ("netapi", "netapi_domains") in ke.same_operator_groups()
+    # #1457 ②(所有者 2026-12-20 裁):offensive_agency 与 sgitf_ai_agents
+    # 都声明 publisher = "ONYPHE",同 ONYPHE 数据归一家、评估算一个证人。
+    assert ("offensive_agency", "sgitf_ai_agents") in ke.same_operator_groups()
 
 
 def test_kind_of_mapping():

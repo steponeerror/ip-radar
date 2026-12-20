@@ -68,6 +68,8 @@ SAME_OPERATOR_META = {
         "corroborated 旗,按 publisher 归并",
     ("netapi", "netapi_domains"):
         "已裁(#1069 立项裁决,同属 NetAPI)",
+    ("offensive_agency", "sgitf_ai_agents"):
+        "已裁(所有者 2026-12-20 裁,#1457 ②):同 ONYPHE 数据,评估算一个证人",
     ("phishunt", "tweetfeed"):
         "待所有者裁,缺省按同一家算(2026-12-19 #1449 评审):"
         "两源同为 GitHub 账号 0xDanielLopez 发布,裁前合并计证人",

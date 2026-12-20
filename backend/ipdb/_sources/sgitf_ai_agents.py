@@ -33,10 +33,11 @@ per-row timestamps → ``first_seen`` / ``last_seen`` stay unset (missing
 ``first_seen`` skips decay, factor 1.0; the file mtime is never
 substituted).
 
-``publisher`` is NOT declared: the data party is ONYPHE — same publisher
-as offensive_agency — but grouping requires BOTH members to declare
-(wave-2 brief §8), and adding the line to offensive_agency is a change
-to another source, out of this ticket's scope (待人裁 #1457 Q18).
+``publisher = "ONYPHE"``: the data party is ONYPHE — same publisher as
+offensive_agency — and grouping requires BOTH members to declare
+(wave-2 brief §8). Owner ruling 2026-12-20 (#1457 ②): both sides now
+declare, so the eval counts the pair as ONE witness (same-operator
+group).
 """
 import logging
 from collections import Counter
@@ -64,12 +65,14 @@ class SgitfAiAgentsSource(Source):
     fields = ("is_malicious",)
     classification_type = "offensive-ai-agent"   # 词表已有,不开新槽
     verdict = "suspicious"             # 出版方三句「不是结论」(见模块头注)
-    # #1612:refresh_period_h = 24(#1169 旋钮)——上游日拷贝(主页自述)而旧档
-    # 3 天,提档代价推断 <5s 重建/天(explore-51,2026-12-20,无实测读数)。
-    refresh_period_h = 24
-    stale_days = 3                     # 主页「We copy the list once a day.」,
-                                       # 12-19 抓时 last copied 15 Dec——与日更
-                                       # 对不上,留 3 天余量(档案值)
+    # 刷新周期:stale_days = 1 → 不声明 refresh_period_h,_period_of 走
+    # stale_days<=1 档返回 SLOT_GRID = 12h,一天两刷(#1612 曾声明
+    # refresh_period_h = 24;2026-12-20 所有者裁 #1457 ④降到 1 天——上游停更
+    # 快一天露馅;代价 = 每天多拉几次小文件。声明分支下限 24h,要 12h 只能
+    # 不声明、回槽位网格档)。
+    stale_days = 1                     # 2026-12-20 所有者裁(#1457 ④):上游停更
+                                       # 快一天露馅;12-19 抓时 last copied
+                                       # 15 Dec,1 天窗口即把这种滞后暴露出来
     reliability = 0.5                  # 裁决 Q10「低档」= 本仓地板 0.5:证据
                                        # 系数 0,不计印证票、不动分数
                                        # (_logodds.coefficient);低于 0.5 是
@@ -77,16 +80,16 @@ class SgitfAiAgentsSource(Source):
     provenance_tier = "A"              # 与同数据方另一面 offensive_agency 保持一致
                                        # (SGITF 是获准转载方、非采集方,按定义应
                                        # 是 B;先例 offensive_agency 同形数据取 A,
-                                       # 本源跟 A 以免同一数据面两档)——待人裁
-                                       # #1457(备选 B)
-    honeypot_methodology = False       # 待人裁(任务书 #1457 四值节)
+                                       # 本源跟 A 以免同一数据面两档)——所有者
+                                       # 2026-12-20 裁(#1457 ①)取 A
+    honeypot_methodology = False       # 任务书 #1457 四值节(无蜜罐面)
     has_keys = True
     ip_rows = False                    # 第二个纯零 IP 行源(netapi_domains 后)
     key_types = ("domain",)
-    # publisher 不声明:数据方 ONYPHE 与 offensive_agency 同家,归组要两个
-    # 成员都声明(wave-2 brief §8);给 offensive_agency 补声明是改别的源,
-    # 工单范围外(#1457 Q18 待人裁)。单源声明会被 _registry 发布者声明
-    # 违规拦下(ut1_ddos 同款结论)。
+    publisher = "ONYPHE"               # 数据方与 offensive_agency 同家;归组要两个成员
+                                       # 都声明(wave-2 brief §8),offensive_agency
+                                       # 已同步声明——所有者 2026-12-20 裁(#1457 ②):
+                                       # 同 ONYPHE 数据,评估算一个证人。
     authoritative_for = ()
     infra_noise_filter = True          # 显式声明(任务书 #1457;无 IP 行,开关
                                        # 对本源是 no-op)

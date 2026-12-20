@@ -249,14 +249,14 @@ def test_class_attributes_pinned():
     s = SgitfAiAgentsSource
     assert s.name == "sgitf_ai_agents"
     assert s.filename == "sgitf_ai_agents.txt"     # filename 以源名开头
-    assert s.stale_days == 3
+    assert s.stale_days == 1                     # 2026-12-20 所有者裁(#1457 ④)
     assert s.ip_rows is False
     assert s.has_keys is True
     assert s.reliability == 0.5                    # 证据系数 0:列了但不背书
     assert s.category == "threat"
     assert s.classification_type == "offensive-ai-agent"
     assert s.verdict == "suspicious"               # 出版方三句「不是结论」
-    assert s.provenance_tier == "A"                # ONYPHE 自采扫描(待人裁)
+    assert s.provenance_tier == "A"                # 所有者 2026-12-20 裁(#1457 ①)取 A
     assert s.honeypot_methodology is False
     assert s.infra_noise_filter is True            # 显式声明(任务书 #1457)
     assert s.authoritative_for == ()
@@ -322,12 +322,14 @@ def test_harvest_key_types_within_declaration(tmp_path):
     assert seen, "harvest_keys returned no canonical keys; empty set would pass any subset check (#1371 评审 P2-2)"
     assert seen <= set(SgitfAiAgentsSource.key_types)
 
-# ── #1612:刷新周期提前到 24h 档(上游日更/小时更,旧档 3 天) ──────────────
+# ── #1457 ④(2026-12-20 所有者裁):stale_days 降到 1,回到 12h 槽位档 ──────
 
-def test_refresh_period_declared_24h():
-    """#1612:声明 refresh_period_h = 24(#1169 旋钮)——上游节拍见源内注释,
-    旧 3 天档数据最老 ~3 天,提档后最老 ≈1 天。stale_days 不动作断供告警线;
-    _period_of 走声明分支返回 86400(explore-51,2026-12-20)。"""
-    assert SgitfAiAgentsSource.refresh_period_h == 24
-    assert SgitfAiAgentsSource.stale_days == 3
-    assert _period_of(SgitfAiAgentsSource.stale_days, SgitfAiAgentsSource.refresh_period_h) == 86400
+def test_refresh_period_stale_days_1_slot_grid():
+    """#1457 ④(2026-12-20 所有者裁):stale_days 3→1,上游停更快一天露馅;
+    #1612 声明的 refresh_period_h = 24 撤下(声明分支下限 24h,要 12h 只能
+    不声明),_period_of 走 stale_days<=1 分支返回 SLOT_GRID = 43200,
+    一天两刷。stale_days = 1 同时是断供告警线(1 天不过就告警)。"""
+    assert SgitfAiAgentsSource.stale_days == 1
+    assert not hasattr(SgitfAiAgentsSource, "refresh_period_h") or \
+        SgitfAiAgentsSource.refresh_period_h is None
+    assert _period_of(SgitfAiAgentsSource.stale_days, None) == 43200
