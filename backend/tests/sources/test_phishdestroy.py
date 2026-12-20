@@ -4,7 +4,9 @@ Part of #1431 wave 2; pure domain-key source, ip_rows=False + has_keys=True).
 Covers: the 200-OK download guard (first non-empty line must yield a
 host that survives ``normalize_domain``; HTML / blank / no-record bodies
 rejected, old file byte-untouched, no .tmp residue), the shrink guard
-(new bytes × 2 < old bytes → refuse, ransomware_live precedent), the
+(new bytes × 5 < old bytes → refuse, threshold 0.2, review P2-1 —
+the 20%–50% legal-drop band is pinned positive by
+``test_shrink_guard_allows_legal_drop``), the
 row-shape disposition table (bare / uppercase / trailing-dot / host+path
 / port / scheme forms land as domain keys with ``extra.listed_as`` for
 rewritten rows; IP-literal hosts, ``normalize_domain`` rejects, blank,
@@ -148,12 +150,12 @@ def test_download_rejects_body_without_record_shaped_line(tmp_path,
     assert (tmp_path / "phishdestroy.txt").read_bytes() == old
 
 
-def test_shrink_guard_refuses_half_sized_body(tmp_path, monkeypatch):
-    """缩水守卫(ransomware_live 先例):盘上有旧文件、新字节数 × 2 <
+def test_shrink_guard_refuses_below_fifth(tmp_path, monkeypatch):
+    """缩水守卫(阈值 0.2,评审 P2-1):盘上有旧文件、新字节数 × 5 <
     旧字节数 → 拒收,旧文件字节不动;无旧文件时不设防。"""
     old = SAMPLE.encode()
     (tmp_path / "phishdestroy.txt").write_bytes(old)
-    _patch_download(monkeypatch, "a.example.com\n".encode())  # 远小于一半
+    _patch_download(monkeypatch, "a.example.com\n".encode())  # 远小于五分之一
     with pytest.raises(RuntimeError, match="shrink guard"):
         PhishdestroySource(data_dir=tmp_path).download()
     assert (tmp_path / "phishdestroy.txt").read_bytes() == old
@@ -162,6 +164,33 @@ def test_shrink_guard_refuses_half_sized_body(tmp_path, monkeypatch):
     _patch_download(monkeypatch, "a.example.com\n".encode())
     PhishdestroySource(data_dir=tmp_path).download()
     assert (tmp_path / "phishdestroy.txt").read_text() == "a.example.com\n"
+
+
+def test_shrink_guard_allows_legal_drop(tmp_path, monkeypatch):
+    """缩水守卫正向钉(评审 P2-C):新体落在旧体的 20%–50% 之间且首行
+    成形状 → 照落盘。守卫系数若回退 × 2(阈值 0.5),本用例变红——
+    「比值 0.505 的合法回落被误拒」这个方向没有其他用例盖。"""
+    old = (SAMPLE * 10).encode()
+    (tmp_path / "phishdestroy.txt").write_bytes(old)
+    new = (SAMPLE * 3).encode()   # 比值 ≈ 0.3,落在 (0.2, 0.5) 带内
+    assert len(new) * 5 >= len(old) and len(new) * 2 < len(old)
+    _patch_download(monkeypatch, new)
+    PhishdestroySource(data_dir=tmp_path).download()
+    assert (tmp_path / "phishdestroy.txt").read_bytes() == new
+
+
+def test_harvest_tolerates_non_utf8_byte(tmp_path, caplog):
+    """errors="replace" 钉死(评审 P3-1):文件里的非 UTF-8 字节不抛,
+    该行解码成替换字符后过不了 normalize_domain → 计入
+    domain-rejected,好行照收。"""
+    caplog.set_level(logging.INFO, logger="ipdb._sources.phishdestroy")
+    (tmp_path / "phishdestroy.txt").write_bytes(
+        b"ok.example.com\n\xffbad\nfine.example.org\n")
+    rows = _collect(PhishdestroySource(data_dir=tmp_path))
+    assert set(rows) == {"ok.example.com", "fine.example.org"}
+    info = next(r for r in caplog.records if "keys harvest" in r.getMessage())
+    assert "rejected=1" in info.getMessage()
+    assert "domain-rejected=1" in info.getMessage()
 
 
 def test_download_lands_valid_feed_byte_identical(tmp_path, monkeypatch):
