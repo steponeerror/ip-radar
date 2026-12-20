@@ -10,8 +10,9 @@
 #
 # 部署后手动步骤(安全响应头,HSTS 起的惯例):
 #   1. 把下面 443 站点段里的 header 块同步进 /etc/caddy/Caddyfile
-#   2. caddy validate --config /etc/caddy/Caddyfile
-#   3. systemctl restart caddy(新机 admin off,reload 不生效;openGym 同机
+#      (新文件从备份件改占位符两处而来,不整份拷模板——完整照做按
+#      deploy/README.md「Syncing the template」七步 (a)–(g),勿自创路径)
+#   2. systemctl restart caddy(新机 admin off,reload 不生效;openGym 同机
 #      会跟着抖一下,~1 秒)
 #
 # 占位符(Caddy 原生环境变量写法,适配阶段展开):
@@ -19,9 +20,10 @@
 # - {$IPRADAR_ADMIN_IPS}:演示站管理白名单直连地址,空格分隔可多值。
 # 值放宿主 systemd drop-in(/etc/systemd/system/caddy.service.d/ipradar.conf
 # 的 Environment= 行,操作步骤见 deploy/README.md「Caddy edge template」节),
-# 不进仓、不进文档。坑:变量未设时 {$…} 展开成空串,caddy validate 照样
-# Valid——忘设变量不报错,只会静默少一条放行(管理 IP 会被 403),
-# 改完务必核变量名在(README 步骤 a)。
+# 不进仓、不进文档。坑:变量未设时 {$…} 在 redir 指令里实测展开成空串、
+# caddy validate 照样 Valid(忘设变量不报错,静默少一条放行,管理 IP 会被
+# 403);remote_ip 行里 {$IPRADAR_EGRESS_IP}/32 未设的行为未实测(大概率
+# 硬报错,别赌任一方向),改完务必核变量名在(README 步骤 a)。
 #
 # 头值理由(#1617):
 # - X-Frame-Options 选 DENY:前端无自嵌框场景(frontend/src 无 iframe 引用),

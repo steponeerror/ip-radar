@@ -9,15 +9,27 @@ Runs on a dev machine (not CI — CI has no SSH precedent; see facts-1706 §3):
         --env-file dev/caddy-env.local   # KEY=VALUE, local only, never committed
 
 Rendering expands Caddy's native {$VAR} placeholders from --env-file. The env
-file is read in memory only; rendered output masks values back to {$VAR} so a
-diff never prints real addresses. Comparison rule: inside the ipradar 443 site
-block only, drop comment lines and blank lines, rstrip each line, then compare
-line by line (matcher-definition order matters — the live file order is
-authoritative). Exit 0 = identical, 1 = differs / error.
+file is read in memory only; rendered output masks values back to {$VAR}, and
+after masking every line is scrubbed a second time generically: any literal
+IPv4/IPv6 token outside the Cloudflare/loopback whitelist becomes <REDACTED>,
+so a diff never prints real addresses — including values that are not in the
+env file (e.g. an allowlist address added on the server but missing from a
+stale local env file). Side effect of the scrub, accepted deliberately: two
+lines differing only in non-whitelisted literals compare equal (better an
+over-masked pass than a leaked address). Comparison rule: inside the ipradar
+443 site block only, drop comment lines and blank lines, rstrip each line,
+then compare line by line (matcher-definition order matters — the live file
+order is authoritative). Exit 0 = identical, 1 = differs / error.
 
---check-no-secrets scans the template statically: any literal IP other than the
-public Cloudflare ranges or loopback is a red flag that a real address was
-copied back into the repo. Exit 0 clean, 1 flagged.
+Site-section extraction strips comment tails ("#" to end of line) before
+counting braces, so a brace inside a comment never skews the depth (review
+P2-1); a missing ipradar site header is a clean SystemExit, not a traceback
+(review P2-2).
+
+--check-no-secrets scans the template statically, comment lines included: any
+literal IPv4 OR IPv6 address other than the public Cloudflare ranges or
+loopback is a red flag that a real address was copied back into the repo.
+Exit 0 clean, 1 flagged.
 """
 
 from __future__ import annotations
@@ -36,6 +48,11 @@ SITE_HEADER = "https://ipradar.huxiao0207.dpdns.org:443 {"
 
 PLACEHOLDER_RE = re.compile(r"\{\$([A-Za-z_][A-Za-z0-9_]*)\}")
 IP_TOKEN_RE = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?)(?![\w.])")
+# v4 or v6 literal (with optional prefix), for the generic scrub. The v6 arm
+# needs at least two colon-separated hex groups so plain words never match.
+LITERAL_TOKEN_RE = re.compile(
+    r"(?<![\w:.])(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?:/\d{1,3})?(?![\w:.])"
+)
 
 # Literal IPs allowed in the template: public Cloudflare ranges (both the
 # @from_cf/@not_cf lists) and loopback. Anything else = a real address leaked
@@ -47,6 +64,18 @@ ALLOWED_V4 = [
     "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22", "127.0.0.0/8",
 ]
 
+# Public Cloudflare IPv6 ranges (the @from_cf/@not_cf v6 list) plus v6 loopback.
+ALLOWED_V6 = [
+    "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32",
+    "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32", "::1/128",
+]
+
+_ALLOWED_NETWORKS = [ipaddress.ip_network(c) for c in ALLOWED_V4 + ALLOWED_V6]
+
+
+def _is_allowed(net: ipaddress._BaseNetwork) -> bool:
+    return any(net.subnet_of(a) for a in _ALLOWED_NETWORKS if a.version == net.version)
+
 
 def extract_site_section(text: str) -> list[str]:
     """Return the lines of the ipradar 443 site block (braces balanced).
@@ -56,10 +85,13 @@ def extract_site_section(text: str) -> list[str]:
     ignored here.
     """
     lines = text.splitlines()
-    start = next(i for i, l in enumerate(lines) if l.strip() == SITE_HEADER)
+    start = next((i for i, l in enumerate(lines) if l.strip() == SITE_HEADER), None)
+    if start is None:
+        raise SystemExit(f"error: ipradar 443 site block not found (looking for {SITE_HEADER!r})")
     depth = 0
     for i in range(start, len(lines)):
-        depth += lines[i].count("{") - lines[i].count("}")
+        code = lines[i].split("#", 1)[0]  # comment tails never count (review P2-1)
+        depth += code.count("{") - code.count("}")
         if depth == 0:
             return lines[start : i + 1]
     raise SystemExit(f"error: unbalanced braces after {SITE_HEADER!r} in server file")
@@ -102,6 +134,24 @@ def mask(rendered: list[str], env: dict[str, str]) -> list[str]:
     return out
 
 
+def scrub_literals(line: str) -> str:
+    """Generic second pass after mask(): any literal v4/v6 token outside the
+    Cloudflare/loopback whitelist becomes <REDACTED>, catching values that are
+    not in the env file at all (review P1-2a)."""
+
+    def repl(m: re.Match) -> str:
+        tok = m.group(0)
+        try:
+            net = ipaddress.ip_network(tok, strict=False)
+        except ValueError:
+            return tok
+        if _is_allowed(net):
+            return tok
+        return "<REDACTED>"
+
+    return LITERAL_TOKEN_RE.sub(repl, line)
+
+
 def normalize(lines: list[str]) -> list[str]:
     """Drop comments and blanks, rstrip the rest — the comparison form."""
     out = []
@@ -114,15 +164,19 @@ def normalize(lines: list[str]) -> list[str]:
 
 
 def check_no_secrets(template_text: str) -> list[str]:
-    allowed = [ipaddress.ip_network(c) for c in ALLOWED_V4]
+    # Comment lines are scanned too (review P1-2b): a real address pasted into
+    # a comment is the same leak. v6 tokens covered via scrub_literals' regex.
     flagged = []
     for line_no, line in enumerate(template_text.splitlines(), 1):
-        if line.strip().startswith("#"):
-            continue
-        for tok in IP_TOKEN_RE.findall(line):
-            addr = ipaddress.ip_network(tok, strict=False)
-            if not any(addr.subnet_of(a) for a in allowed):
-                flagged.append(f"template line with literal non-CF/loopback IP: {tok}")
+        scrubbed = scrub_literals(line)
+        if scrubbed != line:
+            for tok in LITERAL_TOKEN_RE.findall(line):
+                try:
+                    addr = ipaddress.ip_network(tok, strict=False)
+                except ValueError:
+                    continue
+                if not _is_allowed(addr):
+                    flagged.append(f"template line with literal non-CF/loopback IP: {tok}")
     return flagged
 
 
@@ -158,8 +212,8 @@ def main() -> int:
         print(f"error: env file does not define: {', '.join(sorted(missing))}", file=sys.stderr)
         return 1
 
-    server_norm = normalize(mask(server_section, env))
-    template_norm = normalize(mask(rendered, env))
+    server_norm = normalize(scrub_literals(l) for l in mask(server_section, env))
+    template_norm = normalize(scrub_literals(l) for l in mask(rendered, env))
 
     if server_norm == template_norm:
         print("caddy template vs server: identical "

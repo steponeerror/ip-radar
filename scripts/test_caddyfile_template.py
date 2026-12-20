@@ -53,11 +53,13 @@ def test_from_cf_has_22_cf_ranges():
 def test_not_cf_block_exists_with_403():
     not_cf = _line_with("@not_cf not remote_ip")
     tokens = not_cf.split()[3:]
-    # 22 CF ranges + loopback + the two placeholder slots.
+    # v4 (15) + v6 (7) + loopback + the two placeholder slots = 25 tokens.
+    assert tokens[: len(CF_V4)] == CF_V4
     assert tokens[len(CF_V4) : len(CF_V4) + len(CF_V6)] == CF_V6
+    assert len(tokens) == 25
     assert tokens[22] == "127.0.0.1/32"
-    assert "{$IPRADAR_EGRESS_IP}/32" in tokens
-    assert "{$IPRADAR_ADMIN_IPS" in not_cf
+    assert tokens[23] == "{$IPRADAR_EGRESS_IP}/32"
+    assert tokens[24] == "{$IPRADAR_ADMIN_IPS}"
     lines = _directive_lines()
     idx = lines.index(not_cf)
     assert lines[idx + 1].lstrip() == "@login path /api/auth/jwt/login"
@@ -106,10 +108,178 @@ def test_render_missing_env_reports_name():
     assert rendered == ["x {$NOPE}"]
 
 
-def test_check_no_secrets_flags_private_ip(tmp_path):
+def test_check_no_secrets_flags_non_cf_literal_ip(tmp_path):
     base = TEMPLATE.read_text(encoding="utf-8")
     leaked = base.replace("{$IPRADAR_EGRESS_IP}/32", "192.0.2.123/32")
     f = tmp_path / "leaked.template"
     f.write_text(leaked, encoding="utf-8")
     assert ctd.check_no_secrets(leaked)
     assert not ctd.check_no_secrets(base)
+
+
+def test_check_no_secrets_flags_address_in_comment_line(tmp_path):
+    # review P1-2b red proof: comment lines are scanned too (a real address
+    # pasted into a comment is the same leak).
+    base = TEMPLATE.read_text(encoding="utf-8")
+    leaked = base + "# migration note: old admin addr was 192.0.2.123\n"
+    assert ctd.check_no_secrets(leaked)
+
+
+def test_check_no_secrets_flags_non_cf_ipv6(tmp_path):
+    # review P1-2b: the scan covers IPv6 literals, not just IPv4.
+    base = TEMPLATE.read_text(encoding="utf-8")
+    leaked = base.replace("2c0f:f248::/32", "2001:db8::/32")
+    assert ctd.check_no_secrets(leaked)
+
+
+GYM_BLOCK_A = [
+    "https://gym-one.example:443 {",
+    "\troot * /srv/gym",
+    "}",
+]
+GYM_BLOCK_B = [
+    "https://gym-two.example:443 {",
+    "\troot * /srv/gym2",
+    "}",
+]
+IPRADAR_BLOCK = [
+    "https://ipradar.huxiao0207.dpdns.org:443 {",
+    "\ttls internal",
+    "\t@not_cf not remote_ip 192.0.2.10/32 {$IPRADAR_ADMIN_IPS}",
+    "\thandle @not_cf {",
+    "\t\trespond 403",
+    "\t}",
+    "}",
+]
+
+
+def _ipradar_section_with_values(egress: str, admin: str) -> list[str]:
+    """The real template site section with the two placeholders filled by the
+    synthetic doc-address truths — so the e2e compare exercises the true line
+    set, not a hand-sketched block."""
+    section = ctd.extract_site_section(TEMPLATE.read_text(encoding="utf-8"))
+    return [
+        l.replace("{$IPRADAR_EGRESS_IP}/32", f"{egress}/32").replace("{$IPRADAR_ADMIN_IPS}", admin)
+        for l in section
+    ]
+
+
+def test_extract_site_section_with_gym_blocks_before_and_after():
+    text = "\n".join(GYM_BLOCK_A + IPRADAR_BLOCK + GYM_BLOCK_B)
+    assert ctd.extract_site_section(text) == IPRADAR_BLOCK
+    text_rev = "\n".join(GYM_BLOCK_B + IPRADAR_BLOCK + GYM_BLOCK_A)
+    assert ctd.extract_site_section(text_rev) == IPRADAR_BLOCK
+
+
+def test_extract_site_section_brace_in_comment_does_not_count():
+    # review P2-1 pinned behavior: comment tails are stripped before brace
+    # counting, so a lone } inside a comment does not close the block early.
+    with_comment = [
+        IPRADAR_BLOCK[0],
+        "\t# legacy rule ended here }",
+        *IPRADAR_BLOCK[1:],
+    ]
+    assert ctd.extract_site_section("\n".join(GYM_BLOCK_A + with_comment)) == with_comment
+
+
+def test_extract_site_section_missing_header_is_clean_error():
+    # review P2-2: no traceback, a clean SystemExit message.
+    try:
+        ctd.extract_site_section("https://other.example:443 {\n}\n")
+    except SystemExit as e:
+        assert "site block not found" in str(e)
+    else:
+        raise AssertionError("expected SystemExit")
+
+
+def test_extract_site_section_unbalanced_braces_message():
+    unclosed = IPRADAR_BLOCK[:-1]  # drop the closing brace
+    try:
+        ctd.extract_site_section("\n".join(unclosed))
+    except SystemExit as e:
+        assert "unbalanced braces" in str(e)
+    else:
+        raise AssertionError("expected SystemExit")
+
+
+def test_scrub_literals_redacts_unknown_literals():
+    # review P1-2a red proof: a literal not in the env file and outside the
+    # whitelist is redacted; CF/loopback literals and the placeholder survive.
+    assert "203.0.113.99" not in ctd.scrub_literals("remote_ip 203.0.113.99 2400:cb00::/32")
+    assert "<REDACTED>" in ctd.scrub_literals("remote_ip 203.0.113.99")
+    assert "2400:cb00::/32" in ctd.scrub_literals("remote_ip 2400:cb00::/32")
+    assert "2001:db8::/32" not in ctd.scrub_literals("remote_ip 2001:db8::/32")
+    assert "127.0.0.1/32" in ctd.scrub_literals("remote_ip 127.0.0.1/32")
+
+
+def _live_and_env_files(tmp_path):
+    """A synthetic 'live file' (gym blocks + migration comments + doc-address
+    truths at the two placeholder positions) and a matching env file."""
+    egress = "203.0.113.7"
+    admin = "192.0.2.123"
+    live = [
+        "# migrated 2026-11-29 from old host; admin off below is global",
+        "{",
+        "\tadmin off",
+        "}",
+        *GYM_BLOCK_A,
+        "# ipradar block below",
+        *_ipradar_section_with_values(egress, admin),
+        *GYM_BLOCK_B,
+    ]
+    server_file = tmp_path / "Caddyfile.server"
+    server_file.write_text("\n".join(live), encoding="utf-8")
+    env_file = tmp_path / "caddy-env.local"
+    env_file.write_text(f"IPRADAR_EGRESS_IP={egress}\nIPRADAR_ADMIN_IPS={admin}\n", encoding="utf-8")
+    return server_file, env_file, egress, admin
+
+
+def test_main_end_to_end_identical_then_corrupted(tmp_path, monkeypatch, capsys):
+    import pytest
+
+    server_file, env_file, egress, admin = _live_and_env_files(tmp_path)
+
+    template_tail = "127.0.0.1/32 {$IPRADAR_EGRESS_IP}/32 {$IPRADAR_ADMIN_IPS}"
+    assert template_tail in TEMPLATE.read_text(encoding="utf-8")
+
+    argv = [
+        "caddy_template_diff.py",
+        "--server-file", str(server_file),
+        "--env-file", str(env_file),
+    ]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert ctd.main() == 0
+    out = capsys.readouterr()
+    assert egress not in out.out + out.err
+    assert admin not in out.out + out.err
+
+    # Corrupt one directive on the server side → exit 1, and the diff output
+    # still never prints a real address (pytest import kept for parity with
+    # the tmp_path fixture; both fixtures are plain pytest builtins).
+    corrupt = server_file.read_text(encoding="utf-8").replace("respond 403", "respond 404")
+    server_file.write_text(corrupt, encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", argv)
+    assert ctd.main() == 1
+    out2 = capsys.readouterr()
+    assert egress not in out2.out + out2.err
+    assert admin not in out2.out + out2.err
+
+
+def test_main_redacts_address_absent_from_env_file(tmp_path, monkeypatch, capsys):
+    # review P1-2a end-to-end red proof: the server file carries an extra
+    # allowlist address that the env file does not know about — it must never
+    # reach the diff output.
+    server_file, env_file, egress, admin = _live_and_env_files(tmp_path)
+    extra = server_file.read_text(encoding="utf-8").replace(
+        "tls internal", "tls internal\n\t@extra not remote_ip 198.51.100.9"
+    )
+    server_file.write_text(extra, encoding="utf-8")
+    monkeypatch.setattr(
+        sys, "argv",
+        ["caddy_template_diff.py", "--server-file", str(server_file), "--env-file", str(env_file)],
+    )
+    assert ctd.main() == 1
+    out = capsys.readouterr()
+    combined = out.out + out.err
+    assert "198.51.100.9" not in combined
+    assert "<REDACTED>" in combined
