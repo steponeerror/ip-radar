@@ -60,7 +60,13 @@ from collections import Counter
 from .._source_base import Source
 from .._evidence import Evidence
 from .._keys import normalize_domain
+from ._popular_hosts import (
+    popular_host_reason,
+    popular_hosts_enabled,
+    tranco_snapshot,
+)
 from ._shared_infra import (
+    TENANT_PLATFORM_SUFFIXES,
     no_tld_reason,
     reserved_domain_reason,
     shared_infra_reason,
@@ -110,6 +116,10 @@ class CodelakeSource(Source):
                                         # 的行(oast 家族)在表上被跳过
     infra_noise_filter = True           # #531 契约:显式声明;无 IP 行,IP 载入
                                         # 面无物可滤
+    popular_hosts = "reject"            # #1511 T5(原 T3 口径):联络型源——一行
+                                        # 只是「某个包联系过这台主机」,主域名在
+                                        # Tranco 前 100 万的甲(裸主机/www.)/丙
+                                        # (厂商子域)形态不出键;乙租户子域照收
 
     def validate_content(self, text: str) -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交;netapi_domains #1060 同形):
@@ -171,8 +181,13 @@ class CodelakeSource(Source):
         施或共享服务端点表 / indicator 被归一函数拒收)一律计数跳过、不抛
         异常——收集证据索引先于 IP 重建跑(_strkeys.rebuild_with_keys),
         这里一抛整轮刷新跟着失败。first_seen 不是 YYYY-MM-DD 的行照收、
-        时间留空、计数 bad-date(工单口径)。跑完发一条聚合 INFO(行数 /
-        接受 / 拒绝 / 前三名原因),threatfox / netapi_domains 同款。"""
+        时间留空、计数 bad-date(工单口径)。排除线四道,顺序与原因串:
+        共享表(``shared_infra_reason``,#1511 T1 起自有表已并入)→
+        热门域(``popular_host_reason``,声明 reject 的联络型源,
+        #1511 T5)→ 保留域 / 无 TLD(并回公共版的五个符号,
+        review-1526「给 T5 的交接」)→ 归一拒收。跑完发一条聚合 INFO
+        (行数 / 接受 / 拒绝 / 前三名原因 / tranco 版本 / 租户表条数)
+        加一条 DEBUG 全量分账,threatdefence 同款。"""
         reasons: Counter[str] = Counter()
         rows = accepted = 0
         header_logged = False
@@ -195,6 +210,12 @@ class CodelakeSource(Source):
                     reasons["column-count"] += 1
                     continue
                 skip = shared_infra_reason(row[0])
+                if skip is None and self.popular_hosts == "reject":
+                    # 热门域线(#1511 T5,threatdefence T3 同形接线):主域名
+                    # 在 Tranco 前 100 万的甲/丙形态行不出键;开关
+                    # IP_RADAR_POPULAR_HOST_POLICY=0 时 popular_host_reason
+                    # 恒 None,重建即恢复全量行(证据永不灭失)
+                    skip = popular_host_reason(row[0])
                 if skip is not None:
                     reasons[skip] += 1
                     continue
@@ -219,7 +240,22 @@ class CodelakeSource(Source):
                     reasons["bad-date"] += 1
                 accepted += 1
                 yield domain, self._evidence(row, first_seen)
+        dropped = rows - accepted
+        # 收尾行只在本源真走热门域线时才报 tranco 版本(threatdefence T3
+        # 同律:开关关或声明非 reject 时不为打一个版本串把 ~131 MB 载进
+        # 进程,也不让对账的人误以为排除在生效)。
+        if self.popular_hosts == "reject" and popular_hosts_enabled():
+            tranco_ver = tranco_snapshot()[1] or "none"
+        else:
+            tranco_ver = "off"
         logger.info(
             "codelake keys harvest: rows=%d accepted=%d rejected=%d "
-            "top=%s", rows, accepted, rows - accepted,
-            ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
+            "top=%s tranco=%s tenant-suffixes=%d", rows, accepted, dropped,
+            ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-",
+            tranco_ver, len(TENANT_PLATFORM_SUFFIXES))
+        # 全量分账落 DEBUG(#1511 设计稿 §2.6,review-1501-r2 P3-C:
+        # top=3 之外的拒绝原因也能对账,不用翻代码)
+        if reasons:
+            logger.debug(
+                "codelake keys harvest full breakdown: %s",
+                ", ".join(f"{k}={v}" for k, v in sorted(reasons.items())))

@@ -36,8 +36,9 @@ SAMPLE = "\n".join([
     "247420.xyz\tagentgui\t1.0.1127\t2026-08-15",
     # good row with empty package/version columns: extra stays empty
     "evil.example.io\t\t\t2026-12-01",
-    # registered but notorious-looking domain: KEPT as evidence pending
-    # owner ruling (review-1501 P1-1 — evil.com / malicious.com 待人裁)
+    # registered but notorious-looking domain: now REJECTED by the
+    # popular-host line (#1511 T5; review-1501-r2 P2-B — 包里的测试串不是
+    # 恶意证据,裁决前拒收而不是照收;bucket pinned in the reserved test)
     "evil.com\tevilpkg\t1.0\t2026-10-01",
     # shared infrastructure: Burp Collaborator oast family
     "db1b65hgnouukn3qov9gta83zgkdao9dy.oast.me\tchess-sec-ssrf1\t1.0\t2026-07-26",
@@ -62,7 +63,8 @@ SAMPLE = "\n".join([
     "wide.example.io\tkg\t1.0\t2026-08-01\textra",
 ]) + "\n"
 
-GOOD_ROWS = 4   # 247420.xyz + evil.example.io + evil.com + the bad-date row
+GOOD_ROWS = 3   # 247420.xyz + evil.example.io + the bad-date row(evil.com
+                # 自 #1511 T5 起走热门域拒收线,不算好行)
 
 
 def _write(tmp_path: Path, body: str = SAMPLE) -> CodelakeSource:
@@ -209,16 +211,20 @@ def test_harvest_keys_counts_bad_rows_never_raises(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="ipdb._sources.codelake")
     src = _write(tmp_path)
     rows = _collect(src)
-    assert set(rows) == {"247420.xyz", "evil.example.io", "evil.com",
+    assert set(rows) == {"247420.xyz", "evil.example.io",
                          "late.example.io"}
     record = next(r for r in caplog.records
                   if "keys harvest" in r.getMessage())
     assert "rows=12" in record.getMessage()
     assert f"accepted={GOOD_ROWS}" in record.getMessage()
-    assert "rejected=8" in record.getMessage()
+    assert "rejected=9" in record.getMessage()
     assert "shared-infrastructure:oast.me=1" in record.getMessage()
     assert "shared-infrastructure:ngrok-free.app=1" in record.getMessage()
-    assert "shared-service:checkip.amazonaws.com=1" in record.getMessage()
+    # top=3 平局取舍随插入序:#1511 T5 起 evil.com 也进拒绝分账且行序
+    # 在 checkip 之前,顶掉它进前三;shared-service 桶在下面的热门域
+    # 专属夹具里钉(test_popular_* 之外另有 end-to-end 的 query_key 空)。
+    assert "top=popular-host:evil.com=1, shared-infrastructure:oast.me=1" \
+        in record.getMessage()
     # 汇总行只带 top=3(仓内同款);其余桶在下面的专属夹具里钉。top=3 的
     # 取谁在平局时依赖 Counter 插入序——这是有意的小夹具设计,桶断言都
     # 放在专属夹具里钉死,不依赖汇总行的平局取舍(review-1501 P3-6)。
@@ -248,8 +254,9 @@ def test_harvest_keys_remaining_reason_buckets(tmp_path, caplog):
 def test_reserved_and_no_tld_rows_rejected_and_counted(tmp_path, caplog):
     """RFC 2606 / 6761 保留域(example.* 整串与子域、.test / .invalid /
     .localhost / .example 后缀)按类拒收计数;无有效顶级域的名字(PSL
-    落不出注册域)拒收计数;注册域 evil.com 照收为证据(待人裁钉面,
-    review-1501 P1-1)。"""
+    落不出注册域)拒收计数;注册域 evil.com 走热门域拒收线
+    (popular-host:evil.com,#1511 T5;review-1501-r2 P2-B:包里的测试串
+    不是恶意证据,裁决前拒收而不是照收)。"""
     caplog.set_level(logging.INFO, logger="ipdb._sources.codelake")
     body = "\n".join([
         "# codelake Research — malicious-domains.txt",
@@ -259,16 +266,16 @@ def test_reserved_and_no_tld_rows_rejected_and_counted(tmp_path, caplog):
         "host.localhost\tk\t1.0\t2026-08-01",      # reserved-domain:.localhost
         "docs.example.org\tk\t1.0\t2026-08-01",    # reserved-domain:example.org
         "shop.nosuchtld\tk\t1.0\t2026-08-01",      # no-tld(PSL 默认规则)
-        "evil.com\tevilk\t1.0\t2026-08-01",        # 照收(待人裁钉面)
+        "evil.com\tevilk\t1.0\t2026-08-01",        # popular-host(甲,热门域)
     ]) + "\n"
     rows = _collect(_write(tmp_path, body))
-    assert set(rows) == {"evil.com"}
+    assert rows == {}
     info = next(r.getMessage() for r in caplog.records
                 if "keys harvest" in r.getMessage())
-    assert "accepted=1" in info
-    assert "rejected=5" in info
-    # top=3 只带前三桶(example.org / no-tld 两桶由 set(rows) == {"evil.com"}
-    # 钉:五个坏主机一个键都不出)
+    assert "accepted=0" in info
+    assert "rejected=6" in info
+    # top=3 只带前三桶(example.org / no-tld / popular-host 三桶由
+    # rows == {} 钉:六个坏主机一个键都不出)
     assert "reserved-domain:.test=1" in info
     assert "reserved-domain:.invalid=1" in info
     assert "reserved-domain:.localhost=1" in info
@@ -425,8 +432,8 @@ def test_end_to_end_rebuild_query_and_registry_lookup(tmp_path):
     assert src.query_key("checkip.amazonaws.com") == []
     assert src.query_key("discord.com") == []
     assert src.query_key("www.amazon") == []
-    # 注册域 evil.com 照收(待人裁:review-1501 P1-1)
-    assert len(src.query_key("evil.com")) == 1
+    # 注册域 evil.com 走热门域拒收线后不在索引里(#1511 T5;P2-B 销项)
+    assert src.query_key("evil.com") == []
     # 同一源重新收一遍供注册表查询(harvest_keys 是生成器,消费一次即尽)
     src2 = CodelakeSource(data_dir=tmp_path)
     reg = Registry(sources=[src2])
@@ -436,3 +443,122 @@ def test_end_to_end_rebuild_query_and_registry_lookup(tmp_path):
               for d in cls["sources"]}
     assert "codelake" in voters
     assert res["threat"] and res["threat"]["verdict"] == "malicious"
+
+
+# ── 热门域拒收线(#1511 T5;threatdefence TestPopularHostReject 同形)──
+
+from ipdb._sources._popular_hosts import ENV_SWITCH as _POPULAR_ENV_SWITCH
+from ipdb._sources._lmdb import ptr_path
+from ipdb._strkeys import keys_base as _keys_base, read_rows as _read_rows
+
+_TENANT_ROW = "fake-shop.weebly.com\ttenantpkg\t1.0\t2026-12-10"
+
+
+class TestPopularHostReject:
+    """声明 popular_hosts="reject" 的联络型源(#1511 T5):甲(裸主机/
+    www.)/丙(厂商子域)形态的行不出任何键、原因串进分账;乙(租户
+    子域)照收;环境变量关掉即恢复全量(证据永不灭失)。"""
+
+    def _run(self, tmp_path, caplog, body):
+        src = _write(tmp_path, body)
+        with caplog.at_level(logging.INFO, logger="ipdb._sources.codelake"):
+            keys = list(src.harvest_keys())
+        msg = [r.getMessage() for r in caplog.records
+               if r.getMessage().startswith("codelake keys harvest:")][-1]
+        return src, keys, msg
+
+    def test_popular_bare_host_rejected(self, tmp_path, caplog):
+        # (甲)裸热门主机:主域名在 Tranco 前 100 万 → 不出键
+        _, keys, msg = self._run(
+            tmp_path, caplog,
+            "# codelake Research\n247420.xyz\tk\t1.0\t2026-08-01\n"
+            "nike.com\tpkg\t1.0\t2026-08-01\n")
+        assert len(keys) == 1
+        assert "rejected=1 top=popular-host:nike.com=1" in msg
+        assert "tranco=20250115" in msg          # §2.6 收尾行带快照版本
+
+    def test_popular_www_host_rejected(self, tmp_path, caplog):
+        # (甲)www. + 主域名:Tranco 原表只有 nike.com,主域名层面命中
+        _, keys, msg = self._run(
+            tmp_path, caplog,
+            "# codelake Research\n247420.xyz\tk\t1.0\t2026-08-01\n"
+            "www.nike.com\tpkg\t1.0\t2026-08-01\n")
+        assert len(keys) == 1
+        assert "top=popular-host:www.nike.com=1" in msg
+
+    def test_popular_vendor_subdomain_rejected(self, tmp_path, caplog):
+        # (丙)厂商子域
+        _, keys, msg = self._run(
+            tmp_path, caplog,
+            "# codelake Research\n247420.xyz\tk\t1.0\t2026-08-01\n"
+            "shop.nike.com\tpkg\t1.0\t2026-08-01\n")
+        assert len(keys) == 1
+        assert "top=popular-vendor-subdomain:shop.nike.com=1" in msg
+
+    def test_tenant_subdomain_accepted(self, tmp_path, caplog):
+        # (乙)租户平台子域:指控只针对子域,照收(§2.1);shared-service
+        # 桶同用例钉(weebly.com 不在共享表,走不到它)
+        _, keys, msg = self._run(
+            tmp_path, caplog,
+            "# codelake Research\ncheckip.amazonaws.com\tprobe\t2.0\t2026-10-01\n"
+            + _TENANT_ROW)
+        assert "fake-shop.weebly.com" in {k for k, _ in keys}
+        assert "accepted=1" in msg
+        assert "shared-service:checkip.amazonaws.com=1" in msg
+
+    def test_env_off_restores_all_rows(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(_POPULAR_ENV_SWITCH, "0")
+        src = _write(tmp_path,
+                     "# codelake Research\nnike.com\tp\t1.0\t2026-08-01\n"
+                     "247420.xyz\tk\t1.0\t2026-08-01\n")
+        keys = list(src.harvest_keys())
+        assert {k for k, _ in keys} == {"nike.com", "247420.xyz"}
+
+    def test_debug_full_breakdown(self, tmp_path, caplog):
+        # 全量分账落 DEBUG(#1511 设计稿 §2.6;review-1501-r2 P3-C)
+        src = _write(tmp_path,
+                     "# codelake Research\nnike.com\tp\t1.0\t2026-08-01\n"
+                     "www.nike.com\tp\t1.0\t2026-08-01\n"
+                     "247420.xyz\tk\t1.0\t2026-08-01\n")
+        with caplog.at_level(logging.DEBUG, logger="ipdb._sources.codelake"):
+            list(src.harvest_keys())
+        dbg = [r.getMessage() for r in caplog.records
+               if "full breakdown" in r.getMessage()]
+        assert dbg and "popular-host:nike.com=1" in dbg[-1] \
+            and "popular-host:www.nike.com=1" in dbg[-1]
+
+
+def test_popular_reject_all_rows_zero_keys_guard_holds_epoch(
+        tmp_path, monkeypatch, caplog):
+    """#1071 守卫 × popular_hosts=\"reject\" × ip_rows=False + has_keys=True
+    组合(#1511 T5,照 T2+T3 做法):所有行都是热门域甲/丙形态的联络型
+    源重建产 0 键 → 守卫 raise、旧纪元保留(设计稿 §2.5「守卫保持原样」)。"""
+    monkeypatch.setenv(_POPULAR_ENV_SWITCH, "1")
+    src = _write(tmp_path, "# codelake Research\n"
+                           "247420.xyz\tk\t1.0\t2026-08-01\n"
+                           "evil.example.io\t\t\t2026-12-01\n"
+                           "late.example.io\tpkgx\t0.1\t2026/12/01\n")
+    rebuild_with_keys(src)
+    key_base = _keys_base(src)
+    ptr1 = int(ptr_path(key_base).read_text())
+    assert int(count_path(key_base).read_text()) == GOOD_ROWS
+
+    import time
+    time.sleep(0.02)
+    (tmp_path / "codelake.txt").write_text(
+        "# codelake Research — every row is a popular host\n"
+        "nike.com\tp\t1.0\t2026-08-01\n"
+        "www.nike.com\tp\t1.0\t2026-08-01\n"
+        "shop.nike.com\tp\t1.0\t2026-08-01\n")
+    with caplog.at_level(logging.INFO, logger="ipdb._sources.codelake"):
+        with pytest.raises(RuntimeError, match="keys harvest produced 0 rows"):
+            rebuild_with_keys(src)
+    # 旧键库原样(可对账:日志带三个热门域原因桶)
+    assert int(ptr_path(key_base).read_text()) == ptr1
+    assert int(count_path(key_base).read_text()) == GOOD_ROWS
+    assert len(_read_rows(key_base, "247420.xyz")) == 1
+    logs = [r.getMessage() for r in caplog.records
+            if r.getMessage().startswith("codelake keys harvest:")]
+    assert logs and "popular-host:nike.com=1" in logs[-1] \
+        and "popular-host:www.nike.com=1" in logs[-1] \
+        and "popular-vendor-subdomain:shop.nike.com=1" in logs[-1]

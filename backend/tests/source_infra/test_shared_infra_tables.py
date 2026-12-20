@@ -91,15 +91,29 @@ def test_tenant_zone_not_a_rejection_table():
 def test_shared_infra_reason_never_called_by_accusation_sources():
     # 关键约束(design §3,实测 2026-12-20:threatdefence 40 条套 urlhaus
     # 网址行会命中 400,140 行 ≈ 九成源)。AST 扫源码:公共排除函数只许
-    # 被声明联络型语义的源(threatdefence)引用;指控型源文件出现即红。
-    # allowed 按文件名白名单是过渡:T3 的声明字段落地后改成按声明判
-    # (PR #1523 合入后再切,本票只写注释)。
-    allowed = {"_shared_infra.py", "threatdefence.py"}
+    # 被声明联络型语义的源(publishers 类体 popular_hosts = "reject",
+    # #1511 T3/#1523 已落地)引用;指控型源文件出现即红。T5(#1501)
+    # 起白名单按声明判:codelake 声明 reject 后自动放行(本测试原注释
+    # 的过渡白名单退役)。
+    allowed = {"_shared_infra.py"}
+
+    def _declares_reject(tree) -> bool:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                for stmt in node.body:
+                    if (isinstance(stmt, ast.Assign)
+                            and any(isinstance(t, ast.Name) and t.id == "popular_hosts"
+                                    for t in stmt.targets)
+                            and isinstance(stmt.value, ast.Constant)
+                            and stmt.value.value == "reject"):
+                        return True
+        return False
+
     offenders = []
     for p in sorted(_SOURCES_DIR.glob("*.py")):
-        if p.name in allowed:
-            continue
         tree = ast.parse(p.read_bytes())
+        if p.name in allowed or _declares_reject(tree):
+            continue
         for node in ast.walk(tree):
             # import 级拦截(review-1526 P1-1):from .._shared_infra import
             # 什么名字、有没有 as 别名都拦——别名后调用 (_skip(host)) 不再
