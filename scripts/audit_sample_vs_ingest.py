@@ -24,6 +24,7 @@
 (InfraNoiseGate 排除留痕等)都在 IP_RADAR_DATA_DIR=scratch 下。
 """
 import argparse
+import datetime
 import ipaddress
 import json
 import os
@@ -66,9 +67,12 @@ def regex_face(source) -> tuple[set[str], dict[str, int]]:
     return set(valid), stats
 
 
-def parser_face(source) -> tuple[str, set[str], str | None]:
-    """真调解析器,返回 (family, 入库面网段串集合, 未对齐原因)。
-    三条基类车道逐字对应入库读循环(_sources/_base.py 两车道 +
+def parser_face(source) -> tuple[str, set[str], str | None, int]:
+    """真调解析器,返回 (family, 入库面网段串集合, 未对齐原因,
+    unparseable_cidr)。第四项 = harvest 车道解析产出里被 ip_network
+    拒掉的 cidr 个数——跳过必须计数(仓约定),真实 rebuild 里这种
+    cidr 会原样交给写库层,这里只量化不冒充。三条基类车道逐字对应
+    入库读循环(_sources/_base.py 两车道 +
     _source_base._harvest_checked),含同款 InfraNoiseGate。"""
     import ipaddress as _ipa
     from ipdb._source_base import Source as HarvestSource
@@ -78,6 +82,7 @@ def parser_face(source) -> tuple[str, set[str], str | None]:
     gate = InfraNoiseGate(source.name, source.infra_noise_filter)
     nets: set[str] = set()
     family, reason = None, None
+    unparseable = 0
 
     if isinstance(source, HarvestSource):
         family = "harvest"
@@ -86,6 +91,7 @@ def parser_face(source) -> tuple[str, set[str], str | None]:
                 net = _ipa.ip_network(str(cidr), strict=False)
             except (ValueError, _ipa.AddressValueError,
                     _ipa.NetmaskValueError):
+                unparseable += 1
                 continue
             if gate.blocks(net):
                 continue
@@ -145,7 +151,7 @@ def parser_face(source) -> tuple[str, set[str], str | None]:
         reason = (f"{type(source).__name__} 自写 rebuild(模块 "
                   f"{type(source).rebuild.__module__}),无共享生成器可真调")
     gate.flush()
-    return family or "custom-rebuild", nets, reason
+    return family or "custom-rebuild", nets, reason, unparseable
 
 
 def coverage_index(nets: set[str]):
@@ -207,13 +213,22 @@ def audit_one(name: str, scratch: Path) -> dict:
                 "reason": f"{type(src).__name__} 自写 rebuild({rebuild_mod}),"
                           "无共享生成器可真调"}
     s_ips, stats = regex_face(src)
-    family, nets, reason = parser_face(src)
+    # 声明 ip_rows=False 的源(域名/哈希键源)本就没有 IP 入库面,正则面
+    # 从键值里抓到的地址形 token 是「正则面误抓」,不算踩空,不进占比
+    # 排序(#1577 评审 P2-1);s_count 保留作误抓数。老判据(has_keys 且
+    # 两面皆空)保留兜底。
+    if getattr(src, "ip_rows", True) is False:
+        return {"source": name, "status": "key-only",
+                "s_count": len(s_ips),
+                "reason": "声明 ip_rows=False(仅键源,无 IP 入库面;"
+                          "s_count = 正则面误抓数)"}
+    family, nets, reason, unparseable = parser_face(src)
     if not nets and getattr(src, "has_keys", False) and not s_ips:
         return {"source": name, "status": "key-only",
                 "reason": "has_keys 且解析器面无 IP 行"}
     cov = coverage_index(nets)
     miss = miss_count(s_ips, cov)
-    return {
+    res = {
         "source": name,
         "status": "ok",
         "family": family,
@@ -224,6 +239,9 @@ def audit_one(name: str, scratch: Path) -> dict:
         "regex_stats": stats,
         "notes": reason,
     }
+    if unparseable:
+        res["unparseable_cidr"] = unparseable
+    return res
 
 
 # ── 布局(主进程把镜像原始件按各源期望路径符号链接进 scratch)────────
@@ -318,17 +336,24 @@ def main() -> int:
         args.json.write_text(json.dumps(results, ensure_ascii=False, indent=1))
 
     if args.out:
-        args.out.write_text(render(results, mirror))
+        run_at = datetime.datetime.now(datetime.timezone.utc)\
+            .isoformat(timespec="seconds")
+        args.out.write_text(render(results, mirror, run_at=run_at))
     return 0
 
 
-def render(results, mirror: Path) -> str:
+def render(results, mirror: Path, run_at: str | None = None) -> str:
     ok = sorted((r for r in results if r["status"] == "ok"),
                 key=lambda r: -(r["miss_ratio"] or 0.0))
     bad = [r for r in results if r["status"] != "ok"]
+    if run_at is None:
+        run_at = datetime.datetime.now(
+            datetime.timezone.utc).isoformat(timespec="seconds")
     lines = [
         "# 全源审计表:正则采样面 vs 解析器(入库)面(#1569,#1506 T0)",
         "",
+        f"- 跑的时刻:{run_at}(UTC);harvest 车道里有按当前时间过滤行的源"
+        "(如 blocklist_netua 的解封期),读数随跑的日期漂移,不保证可复现",
         f"- 镜像:`{mirror}`;量法:正则面 = corpus.sample_source_ips 现行"
         "读法全量地址;解析器面 = 真调各源解析器(子进程 + scratch 数据目录,"
         "含入库同款 infra 噪声闸);踩空 = 正则面地址不被解析器面任一网段覆盖",
@@ -337,19 +362,37 @@ def render(results, mirror: Path) -> str:
         " docs/reports/2026-12-20-batch-1200/work-log-1569.md",
         f"- ok 源 {len(ok)} 个,未对齐/镜像缺/仅键等 {len(bad)} 个",
         "",
-        "| 源 | 车道 | 正则面 |S| | 解析器面 |I| | 踩空 | 占比 |",
-        "|---|---|---|---|---|---|",
+        "| 源 | 车道 | 正则面 |S| | 解析器面 |I| | 踩空 | 占比 | 备注 |",
+        "|---|---|---|---|---|---|---|",
     ]
     for r in ok:
         ratio = (f"{r['miss_ratio']*100:.2f}%" if r["miss_ratio"] is not None
                  else "—")
         lines.append(f"| {r['source']} | {r['family']} | {r['s_count']} "
-                     f"| {r['i_count']} | {r['miss_count']} | {ratio} |")
+                     f"| {r['i_count']} | {r['miss_count']} | {ratio} "
+                     f"| {_face_notes(r)} |")
     lines += ["", "## 未真调的行", ""]
     for r in bad:
-        lines.append(f"- **{r['source']}**({r['status']})"
+        sc = (f" s_count={r['s_count']}" if r.get("status") == "key-only"
+              and "s_count" in r else "")
+        lines.append(f"- **{r['source']}**({r['status']}){sc}"
                      f"{': ' + r['reason'] if r.get('reason') else ''}")
     return "\n".join(lines) + "\n"
+
+
+def _face_notes(r: dict) -> str:
+    """备注列:正则面读数的前提缺陷(gz 只读了前 64 MiB、跳过的二进制
+    文件),非零才写——无证据即无话(#1577 评审 P1-2)。"""
+    st = r.get("regex_stats") or {}
+    notes = []
+    if st.get("gz_truncated_files"):
+        notes.append(f"gz 只读前 64 MiB(截断 "
+                     f"{st['gz_truncated_files']} 件,占比只是头部窗口读数)")
+    if st.get("skipped_binary_files"):
+        notes.append(f"跳过二进制 {st['skipped_binary_files']} 件")
+    if r.get("unparseable_cidr"):
+        notes.append(f"harvest 里 {r['unparseable_cidr']} 条 cidr 解析失败被跳过")
+    return ";".join(notes)
 
 
 if __name__ == "__main__":

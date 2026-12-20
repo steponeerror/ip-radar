@@ -12,6 +12,10 @@
   与 test_parser_face_differs_from_regex 同时钉住「踩空必须来自真解析器」。
 - coverage_index / miss_count 的网段覆盖语义:同一 /24 内地址不踩空,
   /24 外踩空。
+- ip_rows=False 的源直接判「仅键源」,s_count = 正则面误抓数,不进踩空
+  (#1577 评审 P2-1);harvest 车道 ip_network 失败的 cidr 计数不静默丢
+  (#1577 评审 P2-3);_data_files() 滤掉 .lmdb 后为空的源判「未对齐」
+  而不是 worker 崩(a40477b5a 的 guard,#1577 评审 P2-2 合成钉)。
 """
 import json
 import subprocess
@@ -57,7 +61,7 @@ def test_synthetic_miss_is_one(tiny_source):
     # 正则面 3 个地址(指示符列全收)、解析器面 2 个 → 踩空 1
     s_ips, _stats = audit.regex_face(tiny_source)
     assert s_ips == MEMBERS | {NOT_MEMBERS}
-    _family, nets, reason = audit.parser_face(tiny_source)
+    _family, nets, reason, _unparseable = audit.parser_face(tiny_source)
     assert reason is None
     import ipaddress
     assert nets == {str(ipaddress.ip_network(f"{ip}/32")) for ip in MEMBERS}
@@ -68,7 +72,7 @@ def test_synthetic_miss_is_one(tiny_source):
 def test_parser_face_differs_from_regex(tiny_source):
     """钉住「解析器面 ≠ 正则面」:变异(解析器调用换成正则)会让本测试
     与 test_synthetic_miss_is_one 双双红 —— 踩空数只能来自真解析器。"""
-    _f, nets, _r = audit.parser_face(tiny_source)
+    _f, nets, _r, _u = audit.parser_face(tiny_source)
     s_ips, _ = audit.regex_face(tiny_source)
     assert len(nets) < len(s_ips)
 
@@ -85,3 +89,69 @@ def test_coverage_cidr_contains_member():
     cov = audit.coverage_index({"10.0.0.0/24"})
     assert audit.miss_count({"10.0.0.7"}, cov) == 0
     assert audit.miss_count({"10.0.1.7"}, cov) == 1
+
+
+def test_harvest_unparseable_cidr_counted():
+    """harvest 车道 ip_network 失败的 cidr 要计数(#1577 评审 P2-3):
+    跳过必须计数,不静默丢。"""
+    import ipdb._source_base as sb
+
+    class _BadCidr(sb.Source):
+        name = "audit_bad_cidr"
+        infra_noise_filter = None
+
+        def __init__(self):
+            pass
+
+        def harvest(self):
+            yield "1.2.3.0/24", {}
+            yield "not-a-cidr", {}
+            yield "10.0.0.0/99", {}
+
+    _f, nets, reason, unparseable = audit.parser_face(_BadCidr())
+    assert reason is None
+    assert nets == {"1.2.3.0/24"}
+    assert unparseable == 2
+
+
+def test_ip_rows_false_is_key_only(tmp_path, monkeypatch):
+    """声明 ip_rows=False 的源(域名/哈希键源)直接判「仅键源」,
+    s_count = 正则面误抓数,不进踩空占比排序(#1577 评审 P2-1)。"""
+
+    class _KeyOnly(_TinyCsv):
+        name = "audit_keyonly"
+        ip_rows = False
+        has_keys = True          # 类创建守卫:ip_rows=False 必须 has_keys
+        key_types = ("domain",)  # 同上(#1371 同有同无)
+
+    (tmp_path / FILENAME).write_text(
+        "ip,type\n1.2.3.4,scan\n9.9.9.9,scan\n")
+    src = _KeyOnly(data_dir=tmp_path)
+    import ipdb._registry as reg
+    monkeypatch.setattr(reg, "_discover_sources", lambda _dd: [src])
+    res = audit.audit_one("audit_keyonly", tmp_path)
+    assert res["status"] == "key-only"
+    assert res["s_count"] == 2
+    assert "miss_ratio" not in res
+
+
+def test_empty_data_files_after_lmdb_filter_is_unaligned(tmp_path,
+                                                         monkeypatch):
+    """_data_files() 滤掉 .lmdb 后为空的源(如 vps_providers 的 lmdb-only
+    布局)判「未对齐」,worker 不崩(a40477b5a 的 guard,#1577 评审 P2-2)。"""
+
+    class _LmdbOnly(_TinyCsv):
+        name = "audit_lmdbonly"
+
+        def rebuild(self):
+            raise AssertionError("自写 rebuild 模块(本测试文件)→ 先判 unaligned")
+
+        def _data_files(self):
+            return [tmp_path / "audit_lmdbonly.lmdb"]
+
+    src = _LmdbOnly(data_dir=tmp_path)
+    import ipdb._registry as reg
+    monkeypatch.setattr(reg, "_discover_sources", lambda _dd: [src])
+    res = audit.audit_one("audit_lmdbonly", tmp_path)
+    assert res["status"] == "unaligned"
+    assert "自写 rebuild" in res["reason"]
