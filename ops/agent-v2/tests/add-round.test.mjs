@@ -161,6 +161,8 @@ test("faux 全链冒烟:六相位全绿;沙箱真产物+分支指针+台账行+0
     // IMPLEMENT transcript 行型:input + registry_seed(4 工具回合)+ message
     const tl = fs.readFileSync(path.join(dir, "a3-implement-transcript.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
     assert.deepEqual(tl.map((x) => x.type), ["input", "registry_seed", "registry_seed", "registry_seed", "registry_seed", ...Array.from({ length: 5 }, () => "message")], "实现转录=输入+四种子+五回合");
+    assert.equal(tl[0].model, "faux/faux-add-round", "input 行 model=实际用的模型(#1656 统一形态;run-add faux 缺省 modelRef)");
+    assert.equal("model_reason" in tl[0], false, "modelRef 在场时不写 model_reason");
     // 台账行 + 09-budget env 面(OPS_ADD_* 族)
     const ledger = fs.readFileSync(path.join(w.opsRoot, "ledger.md"), "utf8");
     assert.match(ledger, /pipeline-add:2026-06-01-0400-add/, "台账轮次行缺失");
