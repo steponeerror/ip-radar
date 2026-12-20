@@ -343,15 +343,17 @@ def test_new_hash_sources_validate_and_reject_unopened_kinds(tmp_path):
         assert rows[0]["source"] == source and rows[0]["kind"] == kind
     # 未开格(成对封闭):certsi_hashes 的 md5(源只产 sha256)必须拒;
     # 旧 17 格内的跨格组合同样拒(review-1559 P2:urlhaus 只开 url,md5 不在格内)
-    bad = _write_batch(tmp_path, [
-        _entry("certsi-md5-a", "undetermined",
-               undetermined_reason="no_reference",
-               source="certsi_hashes", kind="md5"),
-        _entry("urlhaus-md5-a", "undetermined",
-               undetermined_reason="no_reference",
-               source="urlhaus", kind="md5")])
-    with pytest.raises(kv.VerdictError, match="不在 READOUT_GRID 网格里"):
-        kv.append(bad, judge="owner", out_path=out)
+    # 两格各成一批:append 逐条校验、首条不合法即抛,同批会让第二条从没被校验到
+    # (review-1559-r2 P2)
+    for cell_src, cell_kind, cell_id in (
+            ("certsi_hashes", "md5", "certsi-md5-a"),
+            ("urlhaus", "md5", "urlhaus-md5-a")):
+        bad = _write_batch(tmp_path, [
+            _entry(cell_id, "undetermined",
+                   undetermined_reason="no_reference",
+                   source=cell_src, kind=cell_kind)])
+        with pytest.raises(kv.VerdictError, match="不在 READOUT_GRID 网格里"):
+            kv.append(bad, judge="owner", out_path=out)
 
 
 def test_key_verdict_source_and_kind_closed_sets(tmp_path):
