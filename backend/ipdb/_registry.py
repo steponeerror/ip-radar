@@ -14,6 +14,7 @@ import os
 import threading
 import time
 from collections import defaultdict
+from urllib.parse import urlsplit
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
@@ -26,6 +27,9 @@ from . import _logodds as _lo
 from . import _paths
 from . import _keys           # 只认键型(recognize),#1041 哈希分叉用;_keys 不回 import 本模块
 from . import _hash_conclusion  # 哈希结论(#1041);纯函数,不回 import 本模块
+# 热门域判定(#1511 T4)不走顶部 import:ipdb.__init__ 先导 _registry,
+# 再导 ipdb._sources.__init__ 会经源模块回撞半初始化的 _registry
+# (circular import,首跑实测);打标惰性导入,照 _hashretention 先例。
 from ._types import SourceHealth, LookupResult, MergedField, ClassificationAssessment, AssetStatement
 from ._merge import (
     FactualVoting,
@@ -512,6 +516,39 @@ class LookupInput:
     # 旁路 stash(#315):{旁路key: {源名: 值}},插入序保留;替代原三个
     # 局部 dict(city_zh_map/geolite_extras/rir_extras),每查一次分配
     stash: dict[str, dict]
+
+
+# ── #1511 T4 查询期打标(设计稿 §2.4 / §2.7)──────────────────────────
+# 指控型源命中热门域(甲/丙)不拒收,查询时补一条「公共服务主机」陈述;
+# 评分不动(与 #1490「CDN 可以走攻击流量,指控照算」同口径),打标在
+# 查询期算、不在载入期存,存量源零重建,开关 IP_RADAR_POPULAR_HOST_POLICY
+# 即时生效。陈述走 attributes 通道(纯陈述,不进威胁判定面);字段名
+# popular_host 与陈述 source「popular-host」沿用 T2/T3 原因串词根
+# (popular-host: / popular-vendor-subdomain:),待命名裁决(#1511 §6.9)。
+_POPULAR_HOST_ATTR = "popular_host"
+
+
+def _popular_host_statement(key: str, key_info, res) -> None:
+    """域名 / 网址键命中热门域 → 往 res.attributes 补一条陈述(IP 键与
+    哈希键不调:哈希在 lookup_key_with_input 更早分叉,本函数只被非哈希
+    键路径调到;key_info=None(认不出的串)同样跳过)。失败 fail-open:
+    判定抛错 → 不打标、一条 WARNING(设计稿硬约束 ③)。"""
+    try:
+        if key_info is None or key_info.type not in ("domain", "url"):
+            return
+        from ._sources import _popular_hosts   # 惰性:见模块顶部 import 处注
+        # URL 键取主机:键已是 normalize_url 规范形,hostname 已小写、
+        # IPv6 不带方括号——popular_host_reason 内部再做一遍归一,不依赖
+        # 这里的写法。
+        host = urlsplit(key).hostname if key_info.type == "url" else key
+        reason = _popular_hosts.popular_host_reason(host)
+        if reason is None:
+            return
+        res.attributes[_POPULAR_HOST_ATTR] = [AssetStatement(
+            source="popular-host", value=reason, native_type=None)]
+    except Exception as e:   # fail-open:打标永不打断查询
+        logger.warning(f"popular host tagging failed for {key}: "
+                       f"{type(e).__name__}: {e}")
 
 
 def new_input(ip: str, addr,
@@ -1343,6 +1380,9 @@ class Registry:
                 }
             return (result, inp, group_observations(inp.observations))
         res = self.fuse(inp, asof=asof)
+        # #1511 T4 查询期打标(设计稿 §2.4):评分/位序已定,陈述在 fuse
+        # 之后注入,不进任何判定面。
+        _popular_host_statement(key, key_info, res)
         # #1059:键侧载荷带同发布者三新键(只在真归并时写出,见
         # classification_to_dict);走到这行的只有非哈希键(哈希在上方
         # 已分叉走 _hash_conclusion.conclude,自己的序列化面另传)。
