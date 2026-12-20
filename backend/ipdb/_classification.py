@@ -12,10 +12,37 @@ IntelMQ develop@bbe452a 2026-04 — 审计 2026-09-05(官方 allowed_values
 45 型;本地取子集,方言仅剩 abuse-reports;botnet 已于 P1 2026-09-05
 迁往官方型 infected-system)。上游词表改版时重跑对照。
 """
+import contextlib as _contextlib
 import logging
 from collections import Counter
+from contextvars import ContextVar as _ContextVar
 
-from ._source_base import harvest_quiet
+# harvest 车道摘要静音闸(#1671,#1506 T3,design-1506.md §7):多数
+# harvest 跑完在生成器尾部发一条 INFO 摘要、未映射标签经本模块发 WARN;
+# eval 侧(corpus/keysets/metrics)将来经 member_networks() 对每源反复
+# 采样,摘要会逐遍刷屏。ContextVar 而非模块级 bool:采样与重建线程
+# 并存,只静音采样本线程的摘要,并发重建的证据日志零影响(哲学 1:
+# 重建侧证据永不静音)。住在本模块(叶模块,只依赖标准库)而非
+# _source_base:后者经 _sources/_base → _types → _logodds 依赖本模块,
+# 反向导入会造成 import 环(CI backend_toplevel 实发 circular import)。
+_HARVEST_QUIET: _ContextVar[bool] = _ContextVar("ipradar_harvest_quiet",
+                                                default=False)
+
+
+def harvest_quiet() -> bool:
+    """当前上下文是否要求 harvest 车道摘要静音(#1671,design-1506 §7)。"""
+    return _HARVEST_QUIET.get()
+
+
+@_contextlib.contextmanager
+def quiet_harvest_logs():
+    """采样/eval 调 member_networks() 时包住采样段:本线程内 harvest
+    尾部 INFO 摘要与未映射 WARN 静音(见 _HARVEST_QUIET 注)。"""
+    token = _HARVEST_QUIET.set(True)
+    try:
+        yield
+    finally:
+        _HARVEST_QUIET.reset(token)
 
 # IntelMQ classification.type subset relevant to IP threat intel. Extensible.
 

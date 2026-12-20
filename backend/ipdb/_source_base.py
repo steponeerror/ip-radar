@@ -18,10 +18,8 @@ mmap query, health (file-mtime staleness), HTTP get with retries + auth
 header + atomic tmp→rename write,__init__ 状态槽与 v6 双族 sidecar。
 """
 import csv as _csv
-import contextlib as _contextlib
 import ipaddress as _ipaddress
 import logging
-from contextvars import ContextVar as _ContextVar
 from pathlib import Path
 from typing import Iterator
 
@@ -46,30 +44,15 @@ from ._sources._retry import sleep_backoff as _sleep_backoff
 
 logger = logging.getLogger(__name__)
 
-# harvest 车道摘要静音闸(#1671,#1506 T3,design-1506.md §7):多数
-# harvest 跑完在生成器尾部发一条 INFO 摘要、未映射标签经 _classification
-# 发 WARN;eval 侧(corpus/keysets/metrics)将来经 member_networks() 对
-# 每源反复采样,摘要会逐遍刷屏。ContextVar 而非模块级 bool:采样与
-# 重建线程并存,只静音采样本线程的摘要,并发重建的证据日志零影响
-# (哲学 1:重建侧证据永不静音)。
-_HARVEST_QUIET: _ContextVar[bool] = _ContextVar("ipradar_harvest_quiet",
-                                                default=False)
-
-
-def harvest_quiet() -> bool:
-    """当前上下文是否要求 harvest 车道摘要静音(#1671,design-1506 §7)。"""
-    return _HARVEST_QUIET.get()
-
-
-@_contextlib.contextmanager
-def quiet_harvest_logs():
-    """采样/eval 调 member_networks() 时包住采样段:本线程内 harvest
-    尾部 INFO 摘要与未映射 WARN 静音(见 _HARVEST_QUIET 注)。"""
-    token = _HARVEST_QUIET.set(True)
-    try:
-        yield
-    finally:
-        _HARVEST_QUIET.reset(token)
+# harvest 车道摘要静音闸(#1671,#1506 T3)实现在 _classification(叶
+# 模块):本模块经 _sources/_base → _types → _logodds 依赖 _classification,
+# 反向导入会成 import 环(CI backend_toplevel 实发);这里再导出保持
+# 既有导入面(测试从 ipdb._source_base 导入)不变。
+from ._classification import (  # noqa: F401 — re-export
+    _HARVEST_QUIET,
+    harvest_quiet,
+    quiet_harvest_logs,
+)
 
 # 请求级重试帽(#491):网络类失败最多试 3 次,退避 2s/4s。#497 第一张
 # 起判据与退避收口在 _sources/_retry(与 _http_get、otx._fetch 一套);
