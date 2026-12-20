@@ -1164,9 +1164,15 @@ _LARK_CALLBACK_MAX_BODY = 64 * 1024
 # 正常登录表单体实测 55 字节(facts-1710);登录端点在读表单时就整读体,
 # 且读体先于 503/422/429 三道门——把体摊成 ≤1000×1MiB 字段可让 ~1GiB 进
 # 内存(单 worker 恒 N=1,RSS ≈ 已收字节,实测 950MiB 体 → +953.8MB)。
-# 声明 Content-Length 超限在此直接拒(不读体);chunked 无声明由这里带上限
-# 逐块缓冲(超过 64KiB 即拒,不许先整读再判),缓冲写回 request._body 后,
-# starlette 的 form() 解析经 stream() 复用缓冲、不再读 socket。畸形请求
+# 声明 Content-Length 超限在此直接拒(不读体);有 Transfer-Encoding 头
+# (任何值)或无 CL 时由这里带上限逐块缓冲(超过 64KiB 即拒,不许先整读
+# 再判),缓冲写回 request._body 后,跨层复用靠 starlette
+# _CachedRequest.wrapped_receive 的 _body 回放交给路由的 form()——
+# 不是中间件那个 Request 自己的 stream()。CL ≤ 帽时不缓冲,是因为
+# 服务器最多只交 CL 字节(h11 ContentLengthReader / httptools 按帧切),
+# 多出的字节归下一条请求,不进本次体。只要出现 transfer-encoding 头
+# 就无视 CL 的数字:h11 规范 T-E 优先于 C-L(httptools 同),两者并存
+# 不报错,靠解析器层挡不是本层的保证。畸形请求
 # 不计限流额度是既有口径,本票不改。前门 Caddy 已有同值局部帽(2026-12-21
 # 服务器实施,docs 仓 server-change-1710.md + Caddyfile.template),这里是
 # 绕过 Caddy 直连后端的第二道。
@@ -1180,8 +1186,14 @@ async def cap_login_body(request, call_next):
     钉「守卫先于大小检查」的次序不动)。"""
     if request.method == "POST" and request.url.path == "/api/auth/jwt/login":
         cl = request.headers.get("content-length")
-        over = cl and cl.isdigit() and int(cl) > _LOGIN_MAX_BODY
-        if not over and not cl:
+        te = request.headers.get("transfer-encoding")
+        # h11 规范:T-E 优先于 C-L,两者并存不报错;靠解析器层挡不是本层的
+        # 保证——有 TE 头(任何值)就无视 CL 数字,按 chunked 带帽缓冲。
+        if te:
+            over = False
+        else:
+            over = cl and cl.isdigit() and int(cl) > _LOGIN_MAX_BODY
+        if not over and (te or not cl):
             # chunked / 无声明:逐块累计封顶(_read_body_capped 同剖面)
             size = 0
             chunks = []

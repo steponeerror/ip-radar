@@ -48,10 +48,12 @@ def test_login_normal_body_still_passes(auth_client, monkeypatch):
     assert len(calls) == 1  # 帽内正常体照常走到路由读表单
 
 
-def _login_request(chunks, content_length=None):
+def _login_request(chunks, content_length=None, transfer_encoding=None):
     headers = []
     if content_length is not None:
         headers.append((b"content-length", str(content_length).encode()))
+    if transfer_encoding is not None:
+        headers.append((b"transfer-encoding", transfer_encoding.encode()))
     req = Request(scope={"type": "http", "method": "POST",
                          "path": "/api/auth/jwt/login",
                          "headers": headers})
@@ -99,6 +101,45 @@ async def test_other_paths_not_capped():
                          "headers": [(b"content-length", b"999999999")]})
     resp = await main.cap_login_body(req, call_next)
     assert resp.status_code == 200  # 登录帽对其他路径不拦(50MB 帽归另一中间件)
+
+
+@pytest.mark.anyio
+async def test_login_cl_plus_te_double_header_rejected_without_reading(monkeypatch):
+    # 回修 P1:CL 与 TE 并存时,h11 规范 T-E 优先于 C-L(httptools 同),
+    # 靠解析器层挡不是本层的保证——中间件必须无视 CL 数字,按 chunked
+    # 带帽缓冲,>64KiB 即 413,否则 1GiB 形状经小 CL 复活。
+    calls = _spy_form(monkeypatch)
+    called = []
+
+    async def call_next(_):
+        called.append(True)
+        return PlainTextResponse("should not reach")
+
+    req = _login_request([b"x" * 8192] * 13,  # 104KB 实发
+                         content_length=10,    # CL: 10 撒谎
+                         transfer_encoding="chunked")
+    resp = await main.cap_login_body(req, call_next)
+    assert resp.status_code == 413
+    assert json.loads(resp.body)["error"]["code"] == "payload_too_large"
+    assert not called
+    assert calls == []  # form() 未被调用
+
+
+@pytest.mark.anyio
+async def test_login_small_cl_no_te_passes_unbuffered():
+    # 回修 P1 对照腿:CL 正常小体 + 无 TE 照常通过,且不触发缓冲
+    # (服务器最多只交 CL 字节,多出的字节归下一条请求,h11
+    # ContentLengthReader / httptools 按帧切)。
+    consumed = []
+
+    async def call_next(r):
+        consumed.append("_body" in r.__dict__)
+        return PlainTextResponse("ok")
+
+    req = _login_request([b"u=p&x=1"], content_length=7)
+    resp = await main.cap_login_body(req, call_next)
+    assert resp.status_code == 200
+    assert consumed == [False]  # CL 小体不缓冲,直接放行
 
 
 def test_upload_stream_50mb_cap_unchanged(auth_client):
