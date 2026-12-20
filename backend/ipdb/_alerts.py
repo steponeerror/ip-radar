@@ -115,6 +115,15 @@ CREATE TABLE IF NOT EXISTS ops_health_streak (
 """
 
 
+def sources_in_fail_alert() -> set[str]:
+    """读口(#1574):alert_state 里 condition='fail' 的源名集合。
+    RefreshScheduler 启动时给内存退避播种用——「正在坏」的证据落在
+    持久 alert_state,不随进程重启灭失(哲学 1)。"""
+    with closing(_connect()) as conn:
+        return {r[0] for r in conn.execute(
+            "SELECT source FROM alert_state WHERE condition = 'fail'")}
+
+
 def _db_path() -> Path:
     return _paths.env_path_or_state_sibling(
         "IP_RADAR_ALERTS_DB", "alerts.db")
