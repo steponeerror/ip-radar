@@ -637,7 +637,8 @@ def test_t22_caveats_three_footnotes(tmp_path, _ab_groups):
 
 def test_same_operator_groups_documented_pairs():
     """钉真表:M1(清空同运营方组)红在这条。表内容 =
-    threatfox+urlhaus(abuse.ch,设计稿 §2.2 D 项)+ netapi 对
+    threatfox+urlhaus+malwarebazaar(abuse.ch,设计稿 §2.2 D 项;
+    #1461 加 malwarebazaar 成三元组)+ netapi 对
     (#1069 立项裁决,主会话 2026-12-12 补充)。#1059 起读源类
     publisher 声明灌好的表(单一出处),函数出组。"""
     assert ("malwarebazaar", "threatfox", "urlhaus") in ke.same_operator_groups()  # #1461 malwarebazaar 同 publisher abuse.ch 入组(成员裁前缺省并入)
