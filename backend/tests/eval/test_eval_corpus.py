@@ -515,3 +515,31 @@ def test_sampling_compare_cidr_off(tmp_path):
     ap.add_argument("--cidr-off", action="append", default=[])
     ns = ap.parse_args(["--cidr-off", "a", "--cidr-off", "b"])
     assert ns.cidr_off == ["a", "b"]
+
+
+def test_sample_source_ips_indicator_columns_declaration(tmp_path):
+    """#1516:CSV 指示符列名从模块级硬编码白名单退役成源级声明
+    SourceBase.indicator_columns —— 缺省 ("ip", "indicator") 行为逐字
+    不变;显式声明单列时只采声明的列(artex_ioc_feed 判例:表头里的
+    slash24 / announced_prefix 派生网段列永不采)。"""
+    import ipdb._eval.corpus as corpus_mod
+    # 缺省两列名,行为与旧白名单一致(ip + indicator 都采)
+    raw = tmp_path / "feed.csv"
+    raw.write_text("ip,indicator,slash24,announced_prefix\n"
+                   "203.0.113.5,,\n"
+                   ",203.0.113.6,203.0.113.0/24,203.0.112.0/20\n")
+    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
+    assert set(ips) == {"203.0.113.5", "203.0.113.6"}
+    # 表头有声明列时,派生网段列不进采样面(_csv_indicator_cells 直测)
+    assert corpus_mod._csv_indicator_cells(raw.read_text()) == [
+        "203.0.113.5", "203.0.113.6"]
+    # artex 判例:显式声明单列 indicator,ip 列不再采
+    src = _FakeSource("a", raw)
+    src.indicator_columns = ("indicator",)
+    ips2 = sample_source_ips(src, n=10, rng=random.Random(0))
+    assert set(ips2) == {"203.0.113.6"}
+    # 表头没有声明列 → 认不出,回退全文抽取(与旧白名单行为一致)
+    other = tmp_path / "other.csv"
+    other.write_text("ioc,note\n203.0.113.9,x\n")
+    assert corpus_mod._csv_indicator_cells(
+        other.read_text(), indicator_columns=("indicator",)) is None

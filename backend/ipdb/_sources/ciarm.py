@@ -29,4 +29,5 @@ class CiarmSource(IpListSource):
     reliability = 0.60
     authoritative_for = ()
     infra_noise_filter = True          # 2026-11-29 翻开(#641);当日本地快照里名单 ∩ curated = 0,据此推得落库不变(未做带过滤重建的实测;生产存量若有 curated 地址靠 12 小时刷新重建自愈),故不 bump HARVEST_REV(先例 #450/#514/#439,账本见 _lmdb.py HARVEST_REV 注)
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
     provenance_tier = "B"              # 社区传感器名单(#641:显式写出基类默认值)
