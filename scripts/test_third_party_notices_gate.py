@@ -179,3 +179,37 @@ def test_gate_reds_on_missing_committed_file(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["generate_third_party_notices.py", "--check"])
     with pytest.raises(SystemExit, match="不存在"):
         gen.main()
+
+
+class _FakePinnedDist:
+    """模拟 runner 系统 Python 预装的同名包(版本与 constraints 钉版不符)。"""
+
+    class _MD(dict):
+        def get_all(self, key, default=None):
+            return default or []
+
+    def __init__(self, name: str, version: str):
+        self.metadata = self._MD({"Name": name, "License-Expression": "MIT"})
+        self.version = version
+
+
+def test_backend_check_tolerates_prewinstalled_version_mismatch(monkeypatch):
+    """#1659:闸校验(require_full_env=False)下,环境同名包版本与钉版不符
+    (GitHub runner 系统 Python 预装 packaging/urllib3 等)不再拒生成,
+    按缺钉版同口径放宽:版本取钉版、许可串以入库件为准(None)。"""
+    import importlib.metadata as importlib_metadata
+
+    pins = dict(gen._backend_constraints())
+    pinned = pins["packaging"]
+    # 环境装齐全部钉版名,只有 packaging 版本漂移(模拟 runner 预装包)。
+    monkeypatch.setattr(
+        gen.importlib_metadata, "distributions",
+        lambda: [_FakePinnedDist(n, "1.2.3-preinstalled" if n == "packaging" else v)
+                 for n, v in pins.items()],
+    )
+    rows = gen._backend_packages(require_full_env=False)
+    row = next(r for r in rows if r[0] == "packaging")
+    assert row == ("packaging", pinned, None)
+    # 生成写文件口径(require_full_env=True)仍拒绝:版本漂移不许进生成面。
+    with pytest.raises(SystemExit, match="与环境实际版本"):
+        gen._backend_packages(require_full_env=True)

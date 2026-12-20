@@ -111,8 +111,11 @@ def _backend_packages(require_full_env: bool) -> list[tuple[str, str, str]]:
 
     require_full_env=True(生成写文件):钉版必须全在环境,否则拒绝——
     保证输出字节只由 constraints 与钉版元数据决定。
-    require_full_env=False(闸校验):环境缺的钉版许可串置 None,由闸按
-    「名+版本必核、许可以入库件为准」处理。
+    require_full_env=False(闸校验):环境缺的钉版,或环境装了同名包但版本
+    与钉版不符(#1659:GitHub runner 系统 Python 预装 packaging/urllib3 等
+    同名包,版本与 constraints 钉版不符曾让闸在 frontend job 上假红),
+    许可串一律置 None,由闸按「名+版本必核(版本取钉版)、许可以入库件为准」
+    处理——闸不依赖环境装的是哪一版。
     """
     by_name = {
         d.metadata["Name"].lower(): d for d in importlib_metadata.distributions()
@@ -130,7 +133,14 @@ def _backend_packages(require_full_env: bool) -> list[tuple[str, str, str]]:
             rows.append((name, pinned, None))
             continue
         if dist.version != pinned:
-            sys.exit(f"constraints 钉版 {name}=={pinned} 与环境实际版本 {dist.version} 不一致,拒绝生成")
+            if require_full_env:
+                sys.exit(
+                    f"constraints 钉版 {name}=={pinned} 与环境实际版本 {dist.version} 不一致,拒绝生成"
+                )
+            # 闸校验(#1659):环境同名包版本与钉版不符(如 runner 预装包)按
+            # 缺钉版同口径放宽——版本取钉版,许可串以入库件为准。
+            rows.append((name, pinned, None))
+            continue
         license_ = _python_license(dist)
         if license_ == "UNKNOWN":
             unknown.append(f"{name}=={dist.version}")
