@@ -3,21 +3,25 @@
 # 服务器上真正生效的是宿主 systemd Caddy 的 /etc/caddy/Caddyfile——那是
 # 服务器本地 untracked 文件,含非仓面段(admin off、openGym 站点等),改它
 # 属部署后手动步骤(见下)。本文件是 ipradar 站点段的权威模板,2026-12-02
-# 从生产 /etc/caddy/Caddyfile 实况(2026-11-29 迁机版,2026-12-02 核对)誊录,
-# 已知与实况的差异(2026-12-20 #1696 评审 A-1 核对):
-# 1. 安全响应头 header 段(HSTS 为 #761/#19 加固;X-Frame-Options /
-#    X-Content-Type-Options / Referrer-Policy 为 #1617 加固,服务器同步仍按
-#    「部署后手动步骤」执行,步骤同样覆盖新增三头);
-# 2. 2026-12-06 B8 直接在生产 Caddyfile 上改的 @from_cf 追加 7 条 v6
-#    (共 22 条)与 catch-all 前的 @not_cf … 403 块(见 docs/reports/
-#    2026-12-06-day-batch/744-tier2/apply-log.md),本模板尚未回誊
-#    (回誊另开票,白名单地址不入库)。
+# 从生产 /etc/caddy/Caddyfile 实况誊录;2026-12-06 B8 直改生产的两处
+# (@from_cf 追加 7 条 v6、catch-all 前的 @not_cf … 403 块,见 docs/
+# reports/2026-12-06-day-batch/744-tier2/apply-log.md)已于 #1706 回誊。
+# 此后模板与现网只差占位符行:现网在占位符位置上是真值,真值不入库。
 #
 # 部署后手动步骤(安全响应头,HSTS 起的惯例):
 #   1. 把下面 443 站点段里的 header 块同步进 /etc/caddy/Caddyfile
 #   2. caddy validate --config /etc/caddy/Caddyfile
 #   3. systemctl restart caddy(新机 admin off,reload 不生效;openGym 同机
 #      会跟着抖一下,~1 秒)
+#
+# 占位符(Caddy 原生环境变量写法,适配阶段展开):
+# - {$IPRADAR_EGRESS_IP}:服务器本机出口 IP(@not_cf 行内带 /32);
+# - {$IPRADAR_ADMIN_IPS}:演示站管理白名单直连地址,空格分隔可多值。
+# 值放宿主 systemd drop-in(/etc/systemd/system/caddy.service.d/ipradar.conf
+# 的 Environment= 行,操作步骤见 deploy/README.md「Caddy edge template」节),
+# 不进仓、不进文档。坑:变量未设时 {$…} 展开成空串,caddy validate 照样
+# Valid——忘设变量不报错,只会静默少一条放行(管理 IP 会被 403),
+# 改完务必核变量名在(README 步骤 a)。
 #
 # 头值理由(#1617):
 # - X-Frame-Options 选 DENY:前端无自嵌框场景(frontend/src 无 iframe 引用),
@@ -49,9 +53,8 @@ https://ipradar.huxiao0207.dpdns.org:443 {
 		Referrer-Policy "strict-origin-when-cross-origin"
 	}
 	# CF 来的连接用 CF-Connecting-IP 作 XFF(限流键真相);其他直连用真实对端。
-	@from_cf remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22
-	# 登录路径请求体帽(#1710;正常登录体实测 55B;后端 cap_login_body 同值,第二道)
-	@login path /api/auth/jwt/login
+	# CF 网段来源 www.cloudflare.com/ips-v4|ips-v6,拉取 2026-12-06 UTC;v4 15 条 + v6 7 条(原 v6 0 条,本次补齐)
+	@from_cf remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
 	handle @from_cf {
 		request_body @login {
 			max_size 64KiB
@@ -59,6 +62,14 @@ https://ipradar.huxiao0207.dpdns.org:443 {
 		reverse_proxy 127.0.0.1:8000 {
 			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
 		}
+	}
+	# 非 CF 网段 403 守卫(B8):放行环回、本机出口 IP、管理白名单地址;
+	# 后两个真值只以占位符出现,值在宿主 systemd drop-in(见 deploy/README.md)。
+	@not_cf not remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32 127.0.0.1/32 {$IPRADAR_EGRESS_IP}/32 {$IPRADAR_ADMIN_IPS}
+	# 登录路径请求体帽(#1710;正常登录体实测 55B;后端 cap_login_body 同值,第二道)
+	@login path /api/auth/jwt/login
+	handle @not_cf {
+		respond 403
 	}
 	handle {
 		request_body @login {

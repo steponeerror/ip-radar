@@ -32,4 +32,22 @@ The ipradar service rotates its json-file logs via compose (`50m` × `3`, see `d
 
 ## Caddy edge template (`Caddyfile.template`)
 
-The authoritative ipradar site-block template lives in [`Caddyfile.template`](./Caddyfile.template); the live config is the host systemd Caddy's `/etc/caddy/Caddyfile` (server-local untracked file). Known differences from the live config (checked 2026-12-20, #1696 review A-1): (1) the security response headers in the 443 `header` block — HSTS (#761/#19) plus, since #1617, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: strict-origin-when-cross-origin` (rationale in the template header comment); (2) two 2026-12-06 B8 edits made directly on the live Caddyfile that the template does not yet carry back — 7 extra IPv6 ranges appended to `@from_cf` (22 total) and an `@not_cf … respond 403` block before the catch-all (see `docs/reports/2026-12-06-day-batch/744-tier2/apply-log.md`; back-porting is tracked as a separate ticket, allowlist addresses stay out of the repo). Adding or changing headers is a post-deploy manual step: sync the header block into `/etc/caddy/Caddyfile`, `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`, then `systemctl restart caddy` (admin off, reload is a no-op; ~1s interruption). `scripts/test_caddyfile_headers.py` pins the header block textually.
+The authoritative ipradar site-block template lives in [`Caddyfile.template`](./Caddyfile.template); the live config is the host systemd Caddy's `/etc/caddy/Caddyfile` (server-local untracked file). As of #1706 the template carries back the 2026-12-06 B8 edits (7 extra IPv6 ranges in `@from_cf`, the `@not_cf … respond 403` guard; see `docs/reports/2026-12-06-day-batch/744-tier2/apply-log.md`), so **the template and the live config differ only where the template uses the two placeholders** `{$IPRADAR_EGRESS_IP}` (server egress IP) and `{$IPRADAR_ADMIN_IPS}` (demo admin allowlist, space-separated). The real values stay out of the repo. `scripts/test_caddyfile_headers.py` pins the header block textually; `scripts/caddy_template_diff.py --check-no-secrets` (run in CI) fails if any non-Cloudflare, non-loopback literal IP appears in the template.
+
+### Syncing the template to the server (post-deploy manual step)
+
+Run on the server as root. `{$VAR}` is expanded at config-parse time from the systemd environment; if a variable is unset it expands to an **empty string and `caddy validate` still passes** — a silently narrower allowlist (admin IPs would get 403), so always do step (a).
+
+1. One-time: create `/etc/systemd/system/caddy.service.d/ipradar.conf` (mode 600) with the real values (never commit them):
+   ```
+   [Service]
+   Environment=IPRADAR_EGRESS_IP=<server egress IP>
+   Environment=IPRADAR_ADMIN_IPS=<allowlist addr 1> <allowlist addr 2 …>
+   ```
+   Then `systemctl daemon-reload` and check the names (not values) are visible: `systemctl show caddy -p Environment`.
+2. Back up the live file: `cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-$(date -u +%Y%m%dT%H%M%SZ)`.
+3. Prove behavior equivalence (this is the "config mechanism changed, behavior did not" evidence): run `caddy adapt --config <file> --adapter caddyfile > out.json` on the backup and on the new file; the new file must be adapted in a shell that has the variables (`env $(systemctl show caddy -p Environment --value) caddy adapt …`). Normalize (sort/strip) and diff the two JSONs — the diff must be empty.
+4. Validate with the variables set: `env $(systemctl show caddy -p Environment --value) caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` → `Valid configuration`.
+5. `systemctl restart caddy` (admin off, reload is a no-op; ~1s interruption).
+6. Verify: on the server `curl --resolve ipradar.huxiao0207.dpdns.org:443:127.0.0.1 -k -o /dev/null -w '%{http_code}' https://ipradar.huxiao0207.dpdns.org/api/version` → 401 or 200 (demo mode); from a dev machine, a direct hit on the origin IP → 403 (non-CF guard).
+7. Diff template vs live (dev machine): pull the live file `ssh root@203.88.116.84 'cat /etc/caddy/Caddyfile' > dev/Caddyfile.server-<date>` (untracked) and run `python3 scripts/caddy_template_diff.py --server-file dev/Caddyfile.server-<date> --env-file <KEY=VALUE file, local, chmod 600>` → exit 0. The script masks placeholder values, never prints them.
