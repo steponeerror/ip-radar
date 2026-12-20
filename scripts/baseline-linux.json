@@ -1,22 +1,35 @@
 {
-  "records": 1315550,
+  "records": 1534264,
   "build": {
-    "seconds": 17.0,
-    "peak_rss_mb": 321,
-    "size_mb": 642
+    "seconds": 58.88,
+    "peak_rss_mb": 1117,
+    "size_mb": 265
   },
   "query": {
     "hit": {
-      "p50": 4.563999027595855,
-      "p99": 11.980000635958277
+      "p50": 740.4509997286368,
+      "p99": 3103.57499984093
     },
     "miss": {
-      "p50": 7.56699955672957,
-      "p99": 13.541999578592367
+      "p50": 10.530999134061858,
+      "p99": 37.73400021600537
     },
     "mix": {
-      "p50": 7.485999958589673,
-      "p99": 12.917000276502222
+      "p50": 31.00100002484396,
+      "p99": 122.26199760334566
     }
+  },
+  "_meta": {
+    "ticket": "#1610",
+    "frozen_at": "2026-12-20",
+    "machine": "开发机 huxiao-dev(16 核 / 9GB 内存 / 3GB swap,Linux;测量时后台有其他负载,load avg ≈ 6)",
+    "machine_note": "文件名里的 linux 不含机器语义;测量机器与数据规模必须留痕(票 #1610 第 4 点)",
+    "source": "ipinfo_lite",
+    "data": ".eval-gate-mirror 镜像 ipinfo_lite.csv(356,686,576 B,4,592,995 行 CSV / records 1,534,264 与镜像 .eval-gate-mirror/ipinfo_lite.csv.lmdb.count 逐字一致,证据闭合)",
+    "records_note": "bench_lmdb 只量单源 ipinfo_lite;#1610 票面的 45.7× 指全库 60,094,827 行,不适用于本单源基线",
+    "command": "python scripts/bench_lmdb.py --data <镜像 ipinfo_lite.csv 所在拷贝目录> --out scripts/baseline-linux.json",
+    "gate": "GATE = {ratio: 1.5, rss_mb: 500, build_time_x: 3.0}(scripts/bench_lmdb.py,判红逻辑未动;注意 peak_rss 实测 ~1.1GB 已超 rss_mb 500 绝对帽,见 CHANGELOG #1610)",
+    "previous": "2023cddbf(2026-09-01):records 1,315,550 / build 17.0s / rss 321MB / hit p50 4.56µs",
+    "commit": "见 git log -- scripts/baseline-linux.json"
   }
 }
