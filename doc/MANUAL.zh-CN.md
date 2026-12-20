@@ -188,7 +188,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 浏览器打开 `/admin`(与公开查询页分离的独立页面)。在 `docker-compose.yml` 的 `environment` 里设置 `IP_RADAR_ADMIN_EMAIL`(默认 `admin@ipradar.local`)与 `IP_RADAR_ADMIN_PASSWORD` 解锁——账号在下次启动时创建。登录有爆破守卫(每分钟 5 次)。
 
-登录后是三个 tab(外加一枚悬浮任务进度胶囊,点击直达 Tasks tab):
+登录后是五个 tab——Sources、API 密钥、Tasks、运营、设置(外加一枚悬浮任务进度胶囊,点击直达 Tasks tab):
 
 ### Sources(默认 tab)
 
@@ -226,6 +226,14 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 ![Tasks tab:进行中的批量任务、逐源进度、失败原因与控制](../assets/manual/06-admin-tasks.png)
 
 所有下载/构建的任务流:每行一个源刷新,实时状态(`Queued → Downloading → Loading → Done/Failed`)、上游报告时的字节/百分比进度,以及最有用的部分——**明文失败原因**:`OTX_API_KEY not set — register at … and add the key to .env` 直接告诉你缺哪个旋钮;`urlopen error … Connection reset by peer` 是上游抖动,会按逐级加长的间隔重试。运行中的任务可逐个 **取消**(✕);批量任务顶部有 **Pause / Abort / Collapse** 控制。本 tab 经 SSE 实时更新——不用刷页。
+
+### 运营(Operations)
+
+内置运营 agent 的维护驾驶舱(健康巡检、源发现、自愈轮——服务端旋钮见[运维](#9-运维))。三个子 tab:**轮次**——驾驶舱单卡显示当前轮状态、触发按钮与过往轮次表;**待审**——agent 挑出来请人裁决的条目,逐条就地通过或驳回(裁过的进判例库);**档案**——轮次报告、运行台账(每一步记录)与判例库(关键词检索 + ZIP 导出)。轮次进行中 tab 上有红点。配好 Lark(见下方设置)后,待审卡片会推送到聊天里,经签名回调端点就地处理。
+
+### 设置
+
+运营 agent 与通知的配置,三个子 tab:**Providers**——agent 用哪家 AI 供应商与模型、供应商 API key、其他凭据(discover 轮自动开分诊工单用的 GitHub token 在这里);**Models**——agent 的模型选择;**Notify**——告警渠道:命名 webhook 行 + Lark 应用凭据,每个渠道可一键测试。存储值落在数据卷上,密钥永不回显——界面只显「已配置」加提示。
 
 ### 更新横幅(公开页)
 
@@ -278,7 +286,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 
 ## 7. API 参考
 
-同源网页无需 key。程序化访问需要 API key([管理台 → API Keys](#5-管理台)),以 `Authorization: Bearer <key>` 发送。错误统一信封 `{"error": {"code": "...", "message": "..."}}`,带机器可读码(`unauthorized`、`bad_request`、`rate_limited`、`source_not_found`、`internal`…);限流响应附 `retry_after` 秒数。预热期间查询端点答 `503` 与头 `X-IPRadar-Reason: warming`。
+同源网页无需 key。程序化访问需要 API key([管理台 → API Keys](#5-管理台)),以 `Authorization: Bearer <key>` 发送。错误统一信封 `{"error": {"code": "...", "message": "..."}}`,带机器可读码(`unauthorized`、`bad_request`、`rate_limited`、`source_not_found`、`internal`…);限流响应附 `retry_after` 秒数。预热期间查询端点答 `503` 与头 `X-IPRadar-Reason: warming`。演示站部署上,匿名网页读依旧免 key,但必须带浏览器头 `x-ipradar-client: web`——缺头一律 `403`,`GET /api/db-status` 只带该头即可匿名读(匿名限流桶照算)。头的语义见 [`deploy/README.md`](../deploy/README.md)。
 
 交互式 schema 在 `/docs` / `/redoc` / `/openapi.json`,默认关闭——设 `IP_RADAR_ENABLE_DOCS=1`(重启)开启;公开部署保持关闭。
 
@@ -301,11 +309,11 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `GET /api/lookup/{ip}` | 单查——完整融合结果 | key |
 | `GET /api/lookup/{ip}/stix` | 同上,STIX 2.1 bundle(旧形状,保留兼容) | key |
 | `GET /api/lookup?q=<查询对象>` | 单查——域名 / URL / 文件哈希;IP 也可以。返回 `key` / `result` / `related` / `resolver`。`related` / `related_objects` 只是单查回应里顺带的两小段;全部关系在 `GET /api/lookup/related`。它的回应 JSON 也是 `GET /api/stix/bundle?q=` 里 `report.x_ipradar_lookup` 块的来源 | key |
-| `GET /api/lookup/related?q=<查询对象>` | 一个查询对象(IP / 域名 / URL / 文件哈希)的全部关系——每种适用的关系一组,各带状态与一页条目;翻某一种的后续页带 `kind=`、`offset`、`limit`(≤ 200)。条目 = 方向 + 动词 + 对象 + 来源,不带判定;每个 `target` 都能直接喂给 `GET /api/lookup?q=` | key |
+| `GET /api/lookup/related?q=<查询对象>` | 一个查询对象(IP / 域名 / URL / 文件哈希)的全部关系——每种适用的关系一组,各带状态与一页条目;翻某一种的后续页带 `kind=`、`offset`、`limit`(≤ 200;匿名调用方每页帽 50,见[限流](#限流))。条目 = 方向 + 动词 + 对象 + 来源,不带判定;每个 `target` 都能直接喂给 `GET /api/lookup?q=` | key |
 | `GET /api/stix?q=` | 任意查询对象(IP / 域名 / URL / 哈希)的 STIX 2.1 bundle(旧形状,保留兼容;对象种类见[导出](#4-导出)) | key |
 | `GET /api/stix/bundle?q=<查询对象>` | 新模型的 STIX 2.1 bundle——页面导出默认,任意键型(对象种类见[导出](#4-导出)) | key |
-| `GET /api/lookup/by-domain?q=<域名或 URL>` | 反查——`q` 的主域名名下被检举过的全部查询对象。只回键,不带判定。分页(`offset`、`limit` ≤ 200;`exclude` 用来排掉出发的那个键) | key |
-| `GET /api/lookup/by-family?name=<家族名>` | 反查——带着这个恶意软件家族名的全部查询对象,按原串精确匹配。回应形状同上 | key |
+| `GET /api/lookup/by-domain?q=<域名或 URL>` | 反查——`q` 的主域名名下被检举过的全部查询对象。只回键,不带判定。分页(`offset`、`limit` ≤ 200——匿名调用方每页帽 50;`exclude` 用来排掉出发的那个键) | key |
+| `GET /api/lookup/by-family?name=<家族名>` | 反查——带着这个恶意软件家族名的全部查询对象,按原串精确匹配。回应形状与分页帽同上(匿名每页 50) | key |
 | `POST /api/query/stream` | 批量查询,NDJSON 流(不生成 STIX) | key |
 | `POST /api/upload/stream` | 文件上传批量查询,NDJSON 流(不生成 STIX) | key |
 | `GET /api/db-status` | 记录数、过期、预热标志、自动刷新状态 | key |
@@ -321,9 +329,24 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `GET /api/events` | 任务/批量事件的 SSE 流 | admin |
 | `GET /api/eval` · `/api/eval/model` · `/api/eval/{source}` | 评估总览 / 整体模型 / 单源报告 | admin |
 | `POST /api/eval/{source}/run` | 触发一次评估(202 Accepted) | admin |
+| `POST /api/eval/jobs/{job_id}/cancel` | 取消一次进行中的评估 | admin |
+| `POST /api/ops/rounds` · `GET /api/ops/rounds/summary` | 触发一运营轮 / 各轮状态摘要 | admin |
+| `GET /api/ops/items` · `/api/ops/items/by-source` · `GET /api/ops/items/{item_id}` | 待审条目——列表 / 按源 / 详情 | admin |
+| `POST /api/ops/items/{item_id}/review` · `/decide` · `POST /api/ops/items/close-recovered` | 审阅 / 裁决一条待审;批量关掉已自愈项 | admin |
+| `GET /api/ops/ledger` · `/api/ops/ledger/records` | 运营轮运行台账(每一步记录) | admin |
+| `GET /api/ops/packages` · `/api/ops/packages/{name}` | 轮次报告——列表 / 单份报告 | admin |
+| `GET /api/ops/precedents` · `/api/ops/precedents/{name}` · `/api/ops/precedents/export.zip` | 判例库——关键词检索 / 单条 / ZIP 导出 | admin |
+| `POST /api/ops/ruling` | 给判例记一条裁决 | admin |
+| `GET /api/ops/agent-config` · `PUT` | 运营 agent 的模型 / 供应商配置 | admin |
+| `DELETE /api/ops/agent-config/keys/{kind}/{key_id}` | 删除一条已存的 agent 凭据 | admin |
+| `POST /api/ops/lark/callback` | Lark 卡片动作回调(验签) | Lark 签名 |
+| `GET /api/admin/alert-channels` · `PUT` | 告警渠道列表 / 整表替换(Lark 应用凭据同一次 PUT 提交) | admin |
+| `PUT /api/admin/alert-channels/lark-app` · `DELETE` · `POST /api/admin/alert-channels/lark-app/test` | Lark 应用凭据——设置 / 清除 / 测试 | admin |
+| `DELETE /api/admin/alert-channels/{cid}` · `POST /api/admin/alert-channels/{cid}/test` | 删除一个渠道 / 发一条测试消息 | admin |
+| `GET /api/admin/tokens` · `PUT /api/admin/tokens/{env_var}` · `DELETE /api/admin/tokens/{env_var}` | 带键源的 token 存储——列表 / 写入 / 清除(值永不回显) | admin |
 | `POST /api/admin/keys` · `GET` · `PATCH /{sub}` · `DELETE /{sub}` | API key 增删改查 | admin |
 | `POST /api/auth/jwt/login` / `logout` | 管理会话(HttpOnly cookie) | — |
-| `GET/PATCH /api/users/me` | 管理员账号管理（fastapi-users） | admin |
+| `GET/PATCH /api/users/me` · `GET/PATCH/DELETE /api/users/{id}` | 管理员账号管理（fastapi-users） | admin |
 | `GET /api/version` | 当前 vs 最新版本、更新标志 | key |
 | `POST /api/update` · `GET /api/update/status` | 页内自更新(选配挂载) | admin + token |
 
