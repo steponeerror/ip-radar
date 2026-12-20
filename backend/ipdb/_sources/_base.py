@@ -506,7 +506,11 @@ class SourceBase:
         #1670):IP 采样面与重建共用这一份「谁是成员」的事实。缺省空——
         A 家族(Source/harvest)在 T3(#1671)接线、自写 rebuild 的 13 源
         在 T4(#1672)逐个抽;本票(#1670, T2)只落行路径与 CSV 行路径
-        (见子类覆写),不切任何调用方,行为零变化。"""
+        (见子类覆写),不切任何调用方,行为零变化。语义契约(review-1708
+        P2-8):产出可含重复(行/CSV 逐行产出,消费方自行去重,与 T3
+        `Source.member_networks()` 的按 acc 键去重不同);原始件缺失时抛
+        OSError(open() 直接抛,而 rebuild 对缺文件返回 0)——T5 采样
+        接线前先知。"""
         yield from ()
 
     def load(self) -> int:
@@ -779,7 +783,9 @@ class IpListSource(SourceBase):
         """行路径成员网段生成器(#1670, design-1506 §5.2):原 rebuild 读
         循环逐字抽出(剥注释 → ip_network → 噪声闸),rebuild 消费它再
         提交。噪声闸记账(gate.flush)挂在生成器 finally——消费方提前
-        止住也不丢排除留痕(证据永不灭失,AGENTS 哲学 1)。"""
+        止住也不丢排除留痕(证据永不灭失,AGENTS 哲学 1)。行为口径:
+        成功路径(完整耗尽)与旧 rebuild 读循环零变化;失败/提前止住
+        路径比旧代码多一次排除留痕(flush 提前到 finally)。"""
         import ipaddress as _ipa
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         try:
@@ -902,9 +908,14 @@ class CsvSource(IpListSource):
         parse_row、补 /32(原 rebuild 读循环逐字抽出)、过噪声闸。底是
         _member_rows() 行级流(网段串, 证据 dict)——rebuild 需要证据做
         全证据去重(field-loss fix #6),采样面(T5)只要网段串;网段串
-        由本方法投影,读循环只存在一份。"""
-        for net_str, _parsed in self._member_rows():
-            yield net_str
+        由本方法投影,读循环只存在一份。行为口径同 IpListSource:
+        成功路径零变化,失败/提前止住路径多一次排除留痕(finally flush)。"""
+        from contextlib import closing
+        # closing:外层 member_networks 被 close 时显式关掉内层
+        # _member_rows(),不靠帧释放(review-1708 P2)。
+        with closing(self._member_rows()) as rows:
+            for net_str, _parsed in rows:
+                yield net_str
 
     def _member_rows(self) -> Iterator[tuple[str, dict]]:
         """行级成员流:member_networks 的共同底(见上注,#1670)。"""
