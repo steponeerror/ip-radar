@@ -28,3 +28,7 @@ pyjwt==2.15.1                       # API key sign/verify (auth tier 3); 2.15.0�
 slowapi==0.1.10                     # auth endpoint rate limiting (0.1.10: 1.0.1 not on PyPI)
 apprise>=2.0                       # 源活性告警推送出口(IP_RADAR_ALERT_URLS,空=不通知)
 cryptography>=42          # Lark 回调 AES-256-CBC 解密(#741;_lark.decrypt_payload)
+tzdata>=2026.6            # zoneinfo 真实依赖(#1688):_ops_notify/_alerts 用
+                         # ZoneInfo("Europe/Berlin");基础镜像 python:3.12-slim 的
+                         # apt 清单不含系统 tzdata,缺包时 ZoneInfoNotFoundError
+                         # (缺包时按 _alerts.py 的设计即配置错误显式失败)
