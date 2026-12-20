@@ -200,7 +200,7 @@ Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset a
 - **Covered IPs** — how much address space the loaded snapshot covers.
 - **Key-only sources** — some sources contribute only domain / URL / file-hash evidence and no IP rows: their covered address space and record count read 0, and their evidence row count is reported separately in the source status (`key_rows` in `/api/sources`). They refresh on the same schedule as every other source.
 - **Evidence index** — every source that carries domain / URL / file-hash rows shows its evidence-index three-type counts and build epoch when expanded in the list; when the raw data has updated since the index was built, the main row and the detail layer show a `1 round behind` badge.
-- **Updated** — wall-clock age of the last refresh, with content age and refresh cadence on hover (`26h · every 12h` — content age is the upstream data's internal timestamp, which is the honest one).
+- **Updated** — wall-clock age of the last refresh, with content age and refresh cadence on hover (`26h · every 12h` — this "content age" is the age of the local data file's last successful refresh (its modification time), not the upstream data's internal timestamp; whether the upstream bytes actually changed is not visible on the page yet — content-summary staleness detection is being designed, see issue #1677).
 - **Status** — `fresh` / `stale` / `off`. `stale` means the refresh slot is due or overdue — watch it across many sources to spot a stuck scheduler or a dead feed.
 - **Eval / r / cross-source consistency (θ)** — the dual reliability track. **r** is the declared, production-authoritative weight (hand-set, changed only by human-reviewed PR). **Cross-source consistency (θ)** is the *measured* corroboration estimate from the eval layer — advisory, never auto-fed into fusion. A source whose score sits far below its r is over-claiming; see [the lifecycle chapter](#6-source-lifecycle-add--evaluate--tune).
 - **Actions** — the toggle enables/disables the source (disabled sources keep their data but stop refreshing and stop contributing); the **Update** button forces an immediate single-source refresh (its state is a live button label: `Queued`, `Downloading… 42%`, `Loading…`).
@@ -278,7 +278,7 @@ The philosophy the flags encode: **measurements advise, humans decide.** Cross-s
 
 - **A source over-claims** (cross-source consistency (θ) persistently below its r): lower the declared r in a PR referencing the eval report, or disable it from the Sources tab while you decide.
 - **A source is redundant or harmful** (net-impact eval says removing it improves the pool): disable, then delete the module if you're sure.
-- **A source went quiet upstream**: the sunset detection story — feeds freeze, content age grows while wall-clock refreshes "succeed". The admission gate (`--gate`/sentinel machinery, maintainer-grade — see the module help) exists so a frozen feed can't be re-admitted by accident; the `Updated` column's content-age number is your user-level signal.
+- **A source went quiet upstream**: the sunset detection story — feeds freeze and the upstream stops publishing, yet every refresh still rewrites the local file, so the `Updated` column keeps reading "fresh". The admission gate (`--gate`/sentinel machinery, maintainer-grade — see the module help) exists so a frozen feed can't be re-admitted by accident; the page's content age is only the local file's age and currently cannot show an upstream freeze (content-summary staleness detection is being designed, see issue #1677).
 
 ### Retire
 
@@ -491,7 +491,7 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **Keyed sources keep failing** — the Tasks tab failure text names the missing env (`OTX_API_KEY not set…`). Keys go in `.env.local` (gitignored), then `docker compose up -d` to apply.
 
-**A source shows `stale` for days** — look at its row's content age vs refresh period. Content age growing while refreshes "succeed" = the upstream froze (see [retire](#6-source-lifecycle-add--evaluate--tune)). Wall-clock age growing with failures = check the failure text; transient network errors retry on a backoff ladder (three consecutive real failures trip an alert if configured — [Operations](#9-operations)).
+**A source shows `stale` for days** — look at its row's content age vs refresh period. Note that a "successful" refresh does not mean the upstream actually published new data: content age is only the age of the local file's last successful refresh, so an upstream freeze still reads "fresh" and the page cannot tell them apart yet (content-summary staleness detection is being designed, see issue #1677; the backstop for upstream freezes is the admission gate and eval, see [retire](#6-source-lifecycle-add--evaluate--tune)). Wall-clock age growing with failures = check the failure text; transient network errors retry on a backoff ladder (three consecutive real failures trip an alert if configured — [Operations](#9-operations)).
 
 **Disk filling up** — every refresh builds a fresh epoch dir before flipping a pointer, so during big rebuilds both old and new copies exist. 6 GB is the floor; give it more if you enable everything including the big geo feeds on a busy box.
 
