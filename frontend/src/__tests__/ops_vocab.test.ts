@@ -12,8 +12,9 @@ import zhCN from "../i18n/locales/zh-CN.json";
 // 断言:两份 locale 的 ops.note.code.* 键集相等,且 = ERROR_CODES(16 词闭集,
 // ops/pipeline-core/error-codes.mjs 单源)∪ {"faulted"}(台账外词面,
 // ops/agent-v2/tasks/add-round.mjs writeFaultedMirror);长句 codeHint.* 键集
-// 与短句相等;断路器通道键集 = BREAKER_CHANNELS(恰五员)、记数码键集 =
-// BREAKER_COUNTED_CODES(恰三员)∪ {"ok"}(恢复行词面,breaker.mjs ledgerNote)。
+// 与短句相等;断路器通道键集 = BREAKER_CHANNELS(恰五员)。#1650:ops.note.breaker.*
+// 四死键(记数码三码 + ok,运行时零消费方,所有者裁「不做渲染」)连同记数码断言
+// 一起删,现以「键集为空」防回流。
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
 
 // 从源码文本抓 `export const NAME = ["a", "b", …]` 的字符串成员(数组可能跨行)。
@@ -29,7 +30,6 @@ const addRoundSrc = readFileSync(join(REPO_ROOT, "ops/agent-v2/tasks/add-round.m
 
 const ERROR_CODES = exportedStringArray(errorCodesSrc, "ERROR_CODES");
 const BREAKER_CHANNELS = exportedStringArray(breakerSrc, "BREAKER_CHANNELS");
-const BREAKER_COUNTED_CODES = exportedStringArray(breakerSrc, "BREAKER_COUNTED_CODES");
 // faulted 不在 ERROR_CODES 信封闭集里(是运行框架对整轮的判死,add-round.mjs:632
 // writeFaultedMirror),台账行可带,词表必须收——正则钉住该写口仍在,写口改名时此测
 // 先红,提醒同步本名单。
@@ -52,19 +52,19 @@ describe("错误码与断路器词表名单一致性(T3,设计 §2.4)", () => {
     expect(keysWithPrefix(en, "ops.note.codeHint.")).toEqual(keysWithPrefix(en, "ops.note.code."));
   });
 
-  it("断路器通道键集 = BREAKER_CHANNELS(恰五员);记数码键集 = BREAKER_COUNTED_CODES ∪ {ok}", () => {
+  it("断路器通道键集 = BREAKER_CHANNELS(恰五员);记数码键已删(#1650),键集为空", () => {
     expect(keysWithPrefix(zhCN, "ops.note.channel.")).toEqual([...BREAKER_CHANNELS].sort());
     expect(keysWithPrefix(en, "ops.note.channel.")).toEqual([...BREAKER_CHANNELS].sort());
-    const expectedCodes = [...BREAKER_COUNTED_CODES, "ok"].sort();
-    expect(keysWithPrefix(zhCN, "ops.note.breaker.")).toEqual(expectedCodes);
-    expect(keysWithPrefix(en, "ops.note.breaker.")).toEqual(expectedCodes);
+    // #1650:ops.note.breaker.* 四死键已删,键集为空(防回流钉子)。
+    expect(keysWithPrefix(zhCN, "ops.note.breaker.")).toEqual([]);
+    expect(keysWithPrefix(en, "ops.note.breaker.")).toEqual([]);
   });
 
   it("每个词条非空字符串(parity 测试已兜底,这里只钉新加的三个前缀不踩空值)", () => {
     for (const dict of [zhCN, en]) {
       for (const [k, v] of Object.entries(dict)) {
         if (k.startsWith("ops.note.code.") || k.startsWith("ops.note.codeHint.") ||
-            k.startsWith("ops.note.channel.") || k.startsWith("ops.note.breaker.")) {
+            k.startsWith("ops.note.channel.")) {
           expect(v, `${k}`).not.toBe("");
         }
       }

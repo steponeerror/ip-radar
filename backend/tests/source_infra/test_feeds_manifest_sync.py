@@ -48,6 +48,7 @@ EXEMPT: dict[str, str] = {
     # 新鲜度由源健康 .last_updated 侧覆盖。
     "threatfox": "v2 exports 端点 Auth-Key 在路径段,匿名 404 伪报不可达(#159)",
     "urlhaus": "v2 exports 端点 Auth-Key 在路径段,匿名 404 伪报不可达(#159)",
+    "malwarebazaar": "v2 exports 端点 Auth-Key 在路径段,匿名 401 伪报不可达(#1461;同 threatfox/urlhaus 口径)",
     # 月度滚动文件名,无常驻端点。
     "dbip_city": "月度滚动 URL(dbip-city-lite-YYYY-MM.csv.gz),无常驻端点",
     # {token} 模板 URL,匿名不可探。
