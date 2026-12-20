@@ -537,6 +537,7 @@ def test_scan_tail_runs_disk_free_alert_hook(alerts_db, tmp_path, monkeypatch):
     time.time())。"""
     import ipdb._alerts as _alerts
     monkeypatch.setattr(_alerts, "check_disk_free", _REAL_CHECK_DISK_FREE)
+    monkeypatch.setattr(_alerts, "push", lambda t, b: True)   # #1579 发送成功才 mark,钉接线须真推成功
     monkeypatch.setenv("IP_RADAR_DISK_FREE_ALERT_PCT", "101")
     sch, _mgr = _make_scheduler([_make_src("hook_disk", tmp_path)])
     sch.scan(now=NOW)

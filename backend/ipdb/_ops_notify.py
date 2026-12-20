@@ -43,11 +43,14 @@ def _now() -> float:
     return time.time()
 
 
-def _deliver(dedup_key: str, kind: str, msg: dict) -> str | None:
+def _deliver(dedup_key: str, kind: str, msg: dict) -> str | None | bool:
     """双腿出口(design §12):文本走既有 webhook(apprise,零改动);
     带按钮卡片走应用机器人(_lark_app 凭据,未配置 None = 单文本腿)。
-    卡片发送失败 → None(状态面照记已通知,文本腿已在场,design §3.5)。"""
-    _alerts.push(msg["title"], msg["body"])
+    卡片发送失败 → None(状态面照记已通知,文本腿已在场,design §3.5)。
+    #1579:文本腿失败 → False(evaluate_ops 据此不刷 last_notified,
+    保留挂起态退避重发)。"""
+    if not _alerts.push(msg["title"], msg["body"]):
+        return False   # 文本腿失败 = 发送失败(#1579)
     card = msg.get("card")
     if card is None:
         return None

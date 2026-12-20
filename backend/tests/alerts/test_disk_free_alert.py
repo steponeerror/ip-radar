@@ -108,10 +108,57 @@ def test_disk_alert_bad_env_falls_back_to_default(monkeypatch):
 
 
 def test_disk_alert_no_push_without_urls(alerts_db, monkeypatch, disk_alert_on):
-    """真出口走 _alerts.push 的装配门:URL 未配 = 不出网也照记节律
-    (注释声明的行为,真断言防回退)。"""
+    """#1579 发送失败不 mark:URL 未配 = push False → 保留告警状态,
+    记失败行挡 30 分钟内重试(出处 = 调度扫描周期);退避窗后重发,
+    成功才 mark。"""
     monkeypatch.delenv("IP_RADAR_ALERT_URLS", raising=False)
     monkeypatch.delenv("IP_RADAR_DISK_FREE_ALERT_PCT", raising=False)   # 修批 S-9:低于缺省线才能判到
     assert _alerts.check_disk_free(
-        NOW, data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 5)) is True
-    assert _marked_rows(alerts_db) == 1            # push False 仍 mark(daily_digest_tick 同律)
+        NOW, data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 5)) is False
+    assert _marked_rows(alerts_db) == 0            # 发送失败不记「已推」(#1579)
+    assert _alerts.check_disk_free(                # 退避窗内不重试
+        NOW + 60, data_dir=DATA_DIR,
+        disk_usage_fn=lambda _: _usage(100, 5)) is False
+    assert _alerts.check_disk_free(                # 退避窗后重发,成功 → mark
+        NOW + 1900, data_dir=DATA_DIR,
+        disk_usage_fn=lambda _: _usage(100, 5), push_fn=lambda t, b: True) is True
+    assert _marked_rows(alerts_db) == 1
+
+
+def test_disk_alert_recovery_notice(alerts_db, monkeypatch, disk_alert_on):
+    """#1579:告警后回到线上 → 推一条「已恢复」(与其它恢复通知同款句式),
+    成功后清告警状态行;再扫不重推;无告警史不发声;恢复推送失败保留行。"""
+    monkeypatch.delenv("IP_RADAR_DISK_FREE_ALERT_PCT", raising=False)
+    pushes: list[tuple[str, str]] = []
+    # 无告警史先扫线上:不发声
+    assert _alerts.check_disk_free(
+        NOW - 1, data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 50),
+        push_fn=lambda t, b: pushes.append(("x", t)) or True) is False
+    assert _alerts.check_disk_free(
+        NOW, data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 5),
+        push_fn=lambda t, b: pushes.append(("alert", t)) or True) is True
+    # 回到线上:推「已恢复」一条,成功后清状态
+    assert _alerts.check_disk_free(
+        NOW + 2, data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 50),
+        push_fn=lambda t, b: pushes.append(("recovered", t)) or True) is True
+    assert [k for k, _ in pushes] == ["alert", "recovered"]
+    assert "已恢复" in pushes[-1][1]
+    assert _marked_rows(alerts_db) == 0   # 告警行已清
+    # 线上再扫:无告警史,不重推
+    assert _alerts.check_disk_free(
+        NOW + 3, data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 50),
+        push_fn=lambda t, b: pushes.append(("x", t)) or True) is False
+    assert len(pushes) == 2
+    # 恢复推送失败:保留告警行,下轮扫描重发
+    assert _alerts.check_disk_free(
+        NOW + 4, data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 5),
+        push_fn=lambda t, b: pushes.append(("alert", t)) or True) is True
+    assert _alerts.check_disk_free(
+        NOW + 5, data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 50),
+        push_fn=lambda t, b: False) is False          # 恢复推送失败
+    assert _marked_rows(alerts_db) == 1               # 行保留
+    assert _alerts.check_disk_free(
+        NOW + 6, data_dir=DATA_DIR, disk_usage_fn=lambda _: _usage(100, 50),
+        push_fn=lambda t, b: pushes.append(("recovered", t)) or True) is True
+    assert len(pushes) == 4 and pushes[-1][0] == "recovered"   # 下轮重发成功
+    assert _marked_rows(alerts_db) == 0

@@ -800,6 +800,49 @@ def bump_ops_health_rounds(bad_sources: set[str], now: float,
 # 「连续两轮」时间窗(design §2.3):健康轮一天 3 轮,两轮 ≈ 8h;首见后
 # 36h 内再犯才算连续,隔了一整天按新事件重记 active_since(不推不重发)。
 _OPS_REARM_S = 36 * 3600.0
+
+# ── #1579 发送失败退避(出处:#1579 验收「下次评估重发(带退避)」)──
+# 节律依据:evaluate_ops 挂点最高频 = 调度扫描尾每 30 分钟(_scheduler
+# 扫描尾),base 取一轮扫描间隔,指数翻倍封顶 8h——失败后不每轮狂发,
+# 又保证每天至少 3 次重试机会。
+_OPS_SEND_RETRY_BASE_S = 30 * 60.0
+_OPS_SEND_RETRY_MAX_S = 8 * 3600.0
+
+
+def _send_fail_state(meta) -> dict | None:
+    """meta_json 里的发送失败账(#1579):该列历史形态是 outcome 纯串,
+    失败账 = JSON 对象 {"send_fail": {"at": 时刻, "count": 已败次数}};
+    其余形态(纯串/坏 JSON/无账)一律 None。"""
+    if not isinstance(meta, str) or not meta.startswith("{"):
+        return None
+    try:
+        obj = json.loads(meta)
+    except ValueError:
+        return None
+    fail = obj.get("send_fail") if isinstance(obj, dict) else None
+    if isinstance(fail, dict) and fail.get("count"):
+        return fail
+    return None
+
+
+def _send_retry_at(fail: dict) -> float:
+    """下次允许重试的时刻:at + min(base × 2^(count-1), max)。"""
+    delay = min(_OPS_SEND_RETRY_BASE_S * 2 ** (int(fail["count"]) - 1),
+                _OPS_SEND_RETRY_MAX_S)
+    return float(fail["at"]) + delay
+
+
+def _fail_count(meta) -> int:
+    """既有失败账的次数;无账 = 0(本次失败后写 1)。"""
+    fail = _send_fail_state(meta)
+    return int(fail["count"]) if fail else 0
+
+
+def _log_send_fail(key: str, kind: str) -> None:
+    """「发送失败 + 原因」一行(#1579 验收):发送腿返回 False = 网络/
+apprise 未配置等失败,原因细节由 push 自身的 warning 落日志。"""
+    logger.warning("ops 告警发送失败(key=%s kind=%s):发送腿返回失败,"
+                   "保留挂起状态退避重发(#1579)", key, kind)
 # 运营「要裁」事件不重发(design §9 分叉 C 裁:推一次,持续状态进每日摘要)
 # ——由 evaluate_ops 的 last_notified 已置非空即跳过实现,无重发定时器。
 
@@ -826,9 +869,12 @@ def evaluate_ops(scope: str, bad_set: dict, now: float, render,
     缺席键 = 事件消失 → 推恢复并删;单键事件入口(item_created / round_failed)
     只见一钥,缺席不构成「恢复」证据(宁少算),置 False 跳过缺席分支。
     render(dedup_key, kind, outcome) -> {"title","body","card"?};
-    deliver(dedup_key, kind, msg) -> message_id|None(缺省 = push 文本腿;
+    deliver(dedup_key, kind, msg) -> message_id|None|False(缺省 = push 文本腿;
     _ops_notify 传入双腿版:文本 + 应用机器人卡片,返回卡片 message_id 供
-    回写锚)。push_on = 哪些 outcome 在挂起键再见时触发推送(缺 key 类
+    回写锚)。#1579 起返回 False = 发送失败:不刷 last_notified(保留挂起
+    态),记一行「发送失败 + 原因」,退避后下次评估重发(常量与出处见
+    _OPS_SEND_RETRY_BASE_S);None/str 视为成功(卡片腿失败退化 None,
+    design §3.5 不算发送失败)。push_on = 哪些 outcome 在挂起键再见时触发推送(缺 key 类
     即时事件传 ("created","reopened"),要裁类缺省)。返回推送清单
     [{dedup_key, kind, title, message_id}](观测面/测试断言用)。
     """
@@ -837,10 +883,10 @@ def evaluate_ops(scope: str, bad_set: dict, now: float, render,
     with closing(_connect()) as conn:
         existing = {
             row[0]: {"active_since": row[1], "last_notified": row[2],
-                     "message_id": row[3]}
+                     "message_id": row[3], "meta_json": row[4]}
             for row in conn.execute(
-                "SELECT dedup_key, active_since, last_notified, message_id"
-                " FROM ops_alert_state WHERE scope = ?", (scope,))
+                "SELECT dedup_key, active_since, last_notified, message_id,"
+                " meta_json FROM ops_alert_state WHERE scope = ?", (scope,))
         }
 
     # 先纯读定案,再在事务外推送(网络面不持写事务),最后一事务落写
@@ -854,6 +900,9 @@ def evaluate_ops(scope: str, bad_set: dict, now: float, render,
             inserts.append((scope, key, now, outcome))
             continue
         if st["last_notified"] is None:
+            fail = _send_fail_state(st["meta_json"])
+            if fail is not None and now < _send_retry_at(fail):
+                continue   # #1579 退避窗内:不发也不改状态
             if now - st["active_since"] > _OPS_REARM_S:
                 # 隔了一整天的轮没见着(中间大概率好过一轮)= 新事件,
                 # 重记首见时刻,不当连续(design §2.3)
@@ -868,7 +917,19 @@ def evaluate_ops(scope: str, bad_set: dict, now: float, render,
         if ops_state_notified_elsewhere(scope, key):
             continue   # 跨产源已推(design §2.2):只记不推
         msg = render(key, "event", outcome)
-        mid = _deliver(key, "event", msg)
+        res = _deliver(key, "event", msg)
+        if res is False:
+            # #1579 发送失败:保留挂起态(last_notified 不刷),记一行原因,
+            # 失败账写 meta_json 供退避计算(成功时该列照旧回写 outcome 串)。
+            _log_send_fail(key, "event")
+            writes.append((
+                "UPDATE ops_alert_state SET meta_json = ?"
+                " WHERE scope = ? AND dedup_key = ?",
+                (json.dumps({"send_fail": {"at": now, "count":
+                                            _fail_count(st["meta_json"]) + 1}}),
+                 scope, key)))
+            continue
+        mid = res
         writes.append((
             "UPDATE ops_alert_state SET last_notified = ?, message_id = ?,"
             " meta_json = ? WHERE scope = ? AND dedup_key = ?",
@@ -878,13 +939,19 @@ def evaluate_ops(scope: str, bad_set: dict, now: float, render,
     for key, st in existing.items() if recover_absent else ():
         if key in bad_set:
             continue
+        if st["last_notified"] is None:
+            writes.append((
+                "DELETE FROM ops_alert_state WHERE scope = ? AND dedup_key = ?",
+                (scope, key)))
+            continue   # 从未推过的挂起键:静默删(无证据不发声)
+        msg = render(key, "recovered", None)
+        if _deliver(key, "recovered", msg) is False:
+            # #1579 恢复通知发送失败:保留行,下轮评估重发恢复。
+            _log_send_fail(key, "recovered")
+            continue
         writes.append((
             "DELETE FROM ops_alert_state WHERE scope = ? AND dedup_key = ?",
             (scope, key)))
-        if st["last_notified"] is None:
-            continue   # 从未推过的挂起键:静默删(无证据不发声)
-        msg = render(key, "recovered", None)
-        _deliver(key, "recovered", msg)
         pushed.append({"dedup_key": key, "kind": "recovered",
                        "title": msg["title"], "message_id": None})
     reopen_pushes: list[tuple] = []
@@ -899,10 +966,21 @@ def evaluate_ops(scope: str, bad_set: dict, now: float, render,
             reopen_pushes.append(row)
     for row in reopen_pushes:
         msg = render(row[1], "event", "reopened")
-        mid = _deliver(row[1], "event", msg)
+        res = _deliver(row[1], "event", msg)
+        if res is False:
+            # #1579 新键首推失败:行已 INSERT(last_notified=NULL),保留挂起,
+            # 记失败账退避重发。
+            _log_send_fail(row[1], "event")
+            writes.append((
+                "UPDATE ops_alert_state SET meta_json = ?"
+                " WHERE scope = ? AND dedup_key = ?",
+                (json.dumps({"send_fail": {"at": now, "count": 1}}),
+                 row[0], row[1])))
+            continue
+        mid = res
         writes.append((
             "UPDATE ops_alert_state SET last_notified = ?, message_id = ?"
-            " WHERE scope = ? AND dedup_key = ?", (now, mid, scope, row[1])))
+            " WHERE scope = ? AND dedup_key = ?", (now, mid, row[0], row[1])))
         pushed.append({"dedup_key": row[1], "kind": "event",
                        "title": msg["title"], "message_id": mid})
     with closing(_connect()) as conn, conn:
@@ -941,6 +1019,11 @@ def digest_mark(digest_id: str, now: float) -> None:
 
 DISK_FREE_ALERT_KEY = "disk_free_alert"   # digest_state 行键(与每日摘要日期键互斥的非日期键;2026-12-05 评审 S-11 勘误:非前缀关系)
 _DISK_ALERT_MIN_INTERVAL_S = 24 * 3600.0   # 24h 至多一条(#900 任务书;状态只这一个键、不记阈值——24h 内改阈值不会重告,评审 S-3)
+# #1579 发送失败账与退避:发送成功才 mark;失败行挡重试至多每轮扫描一次。
+# 常量出处:调度扫描尾告警周期 30 分钟一轮(check_disk_free 挂点),失败后
+# 至多每轮试一次,不每轮狂发。
+_DISK_FREE_FAIL_KEY = "disk_free_alert_send_fail"   # 同表另键(与告警行互斥)
+_DISK_SEND_RETRY_S = 30 * 60.0
 _GB = 1024 ** 3   # 文案 GB 档(1024 进制,与运维语境的「磁盘大小」一致)
 
 
@@ -956,6 +1039,46 @@ def disk_free_alert_mark(now: float) -> None:
     with closing(_connect()) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO digest_state VALUES (?,?)",
                      (DISK_FREE_ALERT_KEY, now))
+
+
+def _disk_send_retry_due(now: float) -> bool:
+    """#1579 发送失败退避:无失败账或已超重试间隔 → True。"""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT sent_at FROM digest_state WHERE digest_id = ?",
+                           (_DISK_FREE_FAIL_KEY,)).fetchone()
+    return row is None or now - row[0] >= _DISK_SEND_RETRY_S
+
+
+def _disk_send_fail_mark(now: float) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO digest_state VALUES (?,?)",
+                     (_DISK_FREE_FAIL_KEY, now))
+
+
+def _disk_free_recovered_notice(now: float, d, total, thr: float,
+                                push_fn) -> bool:
+    """#1579 磁盘已恢复通知:有过告警(digest_state 有告警行)且现回到
+    告警线以上 → 推一条「已恢复」(与 round_ok 等恢复通知同款句式),
+    发送成功后清告警行(下次再满重新按 24h 节律告);发送失败保留行,
+    下轮扫描重发。无告警史 = 无证据不发声。返回是否真推了。"""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT sent_at FROM digest_state WHERE digest_id = ?",
+                           (DISK_FREE_ALERT_KEY,)).fetchone()
+    if row is None:
+        return False
+    msg = {
+        "title": "ipradar: 磁盘空间已恢复",
+        "body": (f"数据目录 {d} 所在盘可用空间回到告警线 {thr:g}% 以上"
+                 f"(共 {total / _GB:.1f} GB),磁盘将满告警解除。"),
+    }
+    if (push_fn or push)(msg["title"], msg["body"]) is False:
+        logger.warning("ops 磁盘恢复通知发送失败:推送腿返回失败,"
+                       "下轮扫描重发(#1579)")
+        return False
+    with closing(_connect()) as conn, conn:
+        conn.execute("DELETE FROM digest_state WHERE digest_id = ?",
+                     (DISK_FREE_ALERT_KEY,))
+    return True
 
 
 def disk_free_threshold_pct(env: dict | None = None) -> float:
@@ -991,8 +1114,10 @@ def check_disk_free(now: float, *, data_dir: Path | None = None,
     disk_usage_fn / push_fn:测试缝显式注入(免私有名 patch,#615 纪律;
     缺省 shutil.disk_usage / 本模块 push——push 自带装配门,
     IP_RADAR_ALERT_URLS 未配 = 纯 no-op,False)。阈值线以上不推也不记状态
-    (无证据不发声);推后即 mark——哪怕 push 因未配 URL 返回 False 也照记
-    (daily_digest_tick 同律):无通道时也按节律走,避免每 30 分钟重渲染。"""
+    (无证据不发声),改为走恢复通知(#1579:有过告警且回到线上推一条
+    「已恢复」)。#1579 起发送成功才 mark(push 返回 False = 失败:保留
+    告警状态,记失败行挡同轮重试,退避窗后重发;push_fn 注入件返回 None
+    视为成功,兼容只 append 的测试桩)。"""
     d = data_dir if data_dir is not None else _paths.data_dir()
     usage = (disk_usage_fn or shutil.disk_usage)(d)
     total = float(usage.total)
@@ -1000,9 +1125,11 @@ def check_disk_free(now: float, *, data_dir: Path | None = None,
     pct = free / total * 100.0 if total > 0 else 100.0
     thr = disk_free_threshold_pct(env)
     if pct >= thr:
-        return False
+        return _disk_free_recovered_notice(now, d, total, thr, push_fn)
     if not disk_free_alert_due(now):
         return False
+    if not _disk_send_retry_due(now):
+        return False   # #1579:上次发送失败退避窗内,不重发
     msg = {
         "title": (f"ipradar: 磁盘将满(可用 {free / _GB:.1f} GB / 共 "
                   f"{total / _GB:.1f} GB,{pct:.1f}%)"),
@@ -1010,7 +1137,13 @@ def check_disk_free(now: float, *, data_dir: Path | None = None,
                  f"{thr:g}%。下一步:清理旧镜像/数据或扩盘;本告警 "
                  "24 小时至多一条。"),
     }
-    (push_fn or push)(msg["title"], msg["body"])
+    if (push_fn or push)(msg["title"], msg["body"]) is False:
+        # #1579 发送失败:不 mark(保留告警状态,退避窗后重发),记一行原因
+        # + 失败行挡同轮狂发。
+        logger.warning("ops 磁盘告警发送失败:推送腿返回失败,%g 秒后重试"
+                       "(#1579)", _DISK_SEND_RETRY_S)
+        _disk_send_fail_mark(now)
+        return False
     disk_free_alert_mark(now)
     return True
 
@@ -1023,6 +1156,7 @@ def recover_ops_keys(scope: str, keys: list[str], now: float, render,
     _deliver = deliver if deliver is not None else (
         lambda key, kind, msg: push(msg["title"], msg["body"]) and None)
     pushed: list[dict] = []
+    delete: list[str] = []
     with closing(_connect()) as conn:
         states = {r[0]: r[1] for r in conn.execute(
             "SELECT dedup_key, last_notified FROM ops_alert_state"
@@ -1031,16 +1165,22 @@ def recover_ops_keys(scope: str, keys: list[str], now: float, render,
     for key in keys:
         if key not in states:
             continue
-        if states[key] is not None:
-            msg = render(key, "recovered", None)
-            _deliver(key, "recovered", msg)
-            pushed.append({"dedup_key": key, "kind": "recovered",
-                           "title": msg["title"], "message_id": None})
-    if states:
+        if states[key] is None:
+            delete.append(key)   # 从未推过的挂起键:静默删(无证据不发声)
+            continue
+        msg = render(key, "recovered", None)
+        if _deliver(key, "recovered", msg) is False:
+            # #1579 恢复通知发送失败:保留行,下次评估重发恢复。
+            _log_send_fail(key, "recovered")
+            continue
+        delete.append(key)
+        pushed.append({"dedup_key": key, "kind": "recovered",
+                       "title": msg["title"], "message_id": None})
+    if delete:
         with closing(_connect()) as conn, conn:
             conn.execute(
                 "DELETE FROM ops_alert_state WHERE scope = ? AND dedup_key"
-                " IN (%s)" % ",".join("?" * len(keys)), [scope, *keys])
+                " IN (%s)" % ",".join("?" * len(delete)), [scope, *delete])
     return pushed
 
 

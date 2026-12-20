@@ -328,11 +328,11 @@ def _sink(key, kind, msg):
     return "mid-1"   # 卡片腿 message_id 形(测试不真发)
 
 
-def _read_state(scope, key):
+def _read_state(scope, key, cols="active_since, last_notified"):
     import sqlite3
     with sqlite3.connect(_alerts._db_path()) as conn:
         return conn.execute(
-            "SELECT active_since, last_notified FROM ops_alert_state"
+            f"SELECT {cols} FROM ops_alert_state"
             " WHERE scope = ? AND dedup_key = ?", (scope, key)).fetchone()
 
 
@@ -384,6 +384,100 @@ def test_evaluate_ops_no_suppression_when_elsewhere_unnotified(ops_env):
                                   _rend, deliver=_sink)
     assert len(pushed) == 1
 
+
+# ── #1579 发送结果回写:成功才刷 last_notified,失败保留挂起退避重发 ──
+
+def test_evaluate_ops_send_failure_keeps_pending_and_backs_off(ops_env):
+    """发送失败(deliver 返回 False)→ 不刷 last_notified,meta 记失败账;
+    退避窗内再评估不重发;窗后重发成功才刷、失败账清。变异锚:去掉
+    evaluate_ops 的「成功才刷」分支本用例红(失败也会刷)。"""
+    key = KEYGEN
+    _alerts.evaluate_ops("detector", {key: "created"}, _T0,
+                         _rend, deliver=_sink)   # 首见挂起
+    t1 = _T0 + 3600
+    assert _alerts.evaluate_ops("detector", {key: "deduped"}, t1,
+                                _rend, deliver=lambda k, kind, m: False) == []
+    row = _read_state("detector", key, "last_notified, meta_json")
+    assert row[0] is None                       # 失败:状态保留
+    fail = json.loads(row[1])["send_fail"]
+    assert fail["count"] == 1 and fail["at"] == t1
+    # 退避窗内(30 分钟,常量出处 = 调度扫描周期):不重发、状态不动
+    assert _alerts.evaluate_ops("detector", {key: "deduped"}, t1 + 60,
+                                _rend, deliver=_sink) == []
+    assert _read_state("detector", key, "last_notified")[0] is None
+    # 退避窗后重发,成功 → 刷 last_notified、meta 回 outcome 串
+    pushed = _alerts.evaluate_ops("detector", {key: "deduped"},
+                                  t1 + _alerts._OPS_SEND_RETRY_BASE_S + 1,
+                                  _rend, deliver=_sink)
+    assert len(pushed) == 1
+    row = _read_state("detector", key, "last_notified, meta_json")
+    assert row[0] == t1 + _alerts._OPS_SEND_RETRY_BASE_S + 1
+    assert row[1] == "deduped"
+    # 已推 → 永不重发(分叉 C 不受失败账影响)
+    assert _alerts.evaluate_ops("detector", {key: "deduped"}, t1 + 99999,
+                                _rend, deliver=_sink) == []
+
+
+def test_evaluate_ops_send_failure_backoff_doubles(ops_env):
+    """退避指数翻倍:第 1 败后 30 分钟窗,窗内重发再败 → 计数 2,
+    下次窗 1 小时(base × 2)。"""
+    key = KEYGEN
+    _alerts.evaluate_ops("detector", {key: "created"}, _T0,
+                         _rend, deliver=_sink)
+    t1 = _T0 + 3600
+    _alerts.evaluate_ops("detector", {key: "deduped"}, t1,
+                         _rend, deliver=lambda k, kind, m: False)
+    t2 = t1 + _alerts._OPS_SEND_RETRY_BASE_S + 1   # 过第 1 窗
+    assert _alerts.evaluate_ops("detector", {key: "deduped"}, t2,
+                                _rend, deliver=lambda k, kind, m: False) == []
+    fail = json.loads(_read_state(
+        "detector", key, "meta_json")[0])["send_fail"]
+    assert fail["count"] == 2
+    assert _alerts.evaluate_ops("detector", {key: "deduped"},
+                                t2 + _alerts._OPS_SEND_RETRY_BASE_S + 1,
+                                _rend, deliver=_sink) == []   # 第 2 窗 = 1h,未到
+    assert _alerts.evaluate_ops("detector", {key: "deduped"},
+                                t2 + 2 * _alerts._OPS_SEND_RETRY_BASE_S + 1,
+                                _rend, deliver=_sink) != []   # 到窗重发成功
+
+
+def test_evaluate_ops_recovery_send_failure_keeps_row(ops_env):
+    """恢复通知发送失败 → 行保留,下次评估重发恢复;成功后才删行。"""
+    key = KEYGEN
+    _alerts.evaluate_ops("detector", {key: "created"}, _T0,
+                         _rend, deliver=_sink)
+    assert _alerts.evaluate_ops("detector", {key: "deduped"}, _T0 + 1,
+                                _rend, deliver=_sink) != []   # 已推
+    kinds = []
+    assert _alerts.evaluate_ops("detector", {}, _T0 + 2, _rend,
+                                deliver=lambda k, kind, m: kinds.append(kind) or False
+                                ) == []   # 恢复推送失败
+    assert kinds == ["recovered"]
+    assert _read_state("detector", key) is not None   # 行保留
+    assert _alerts.evaluate_ops("detector", {}, _T0 + 3, _rend,
+                                deliver=_sink) != []   # 重发恢复成功
+    assert _read_state("detector", key) is None       # 成功才删行
+
+
+def test_evaluate_ops_send_failure_new_key_first_push(ops_env):
+    """新键首推(push_first 即时类)失败:行已 INSERT 但不刷
+    last_notified,记失败账;退避窗内不重发,过窗重发成功才刷。"""
+    key = KEYGEN
+    assert _alerts.evaluate_ops("detector", {key: "created"}, _T0, _rend,
+                                deliver=lambda k, kind, m: False,
+                                push_first=True) == []
+    row = _read_state("detector", key, "last_notified, meta_json")
+    assert row[0] is None                       # 行已 INSERT,状态挂起
+    fail = json.loads(row[1])["send_fail"]
+    assert fail["count"] == 1 and fail["at"] == _T0
+    assert _alerts.evaluate_ops("detector", {key: "deduped"}, _T0 + 60,
+                                _rend, deliver=_sink) == []   # 退避窗内不重发
+    pushed = _alerts.evaluate_ops(
+        "detector", {key: "deduped"},
+        _T0 + _alerts._OPS_SEND_RETRY_BASE_S + 1, _rend, deliver=_sink)
+    assert len(pushed) == 1                     # 过窗重发成功才刷
+    assert _read_state("detector", key,
+                       "last_notified")[0] == _T0 + _alerts._OPS_SEND_RETRY_BASE_S + 1
 
 # ── daily_digest_tick(digest_on 重开 autouse 熄火)──
 
