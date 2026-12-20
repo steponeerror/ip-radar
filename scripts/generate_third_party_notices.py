@@ -13,9 +13,9 @@
    (宁少算,勿多算);曾残留 venv 的工具包(decompyle3/xdis/spark-parser/pytricia,
    已于 #1623 卸载)不在钉版集天然排除,入库件头部声明其不在清单也不在「零强
    copyleft」声明范围内。
-2. 生成(写文件)要求钉版全在当前环境,输出与环境无关;
-   校验(--check / check_third_party_notices.py)放宽:环境缺某钉版时该行只核名
-   与版本,许可串以入库件为准,其余照常逐字节比对。
+2. 生成(写文件)要求钉版全在当前环境(本地 venv 齐 71 个),输出与环境无关;
+   校验(--check / check_third_party_notices.py)放宽:环境缺某钉版,或同名包版本与钉版不符(#1659)时,该行只核名与版本,许可串以
+   入库件为准,其余照常逐字节比对。
 
 用法:
   python scripts/generate_third_party_notices.py            # 写 doc/THIRD-PARTY-NOTICES.md
@@ -105,13 +105,20 @@ def _backend_constraints() -> list[tuple[str, str]]:
     return pins
 
 
-def _backend_packages(require_full_env: bool) -> list[tuple[str, str, str]]:
+def _backend_packages(
+    require_full_env: bool, relaxed_out: list[str] | None = None
+) -> list[tuple[str, str, str]]:
     """backend 面行:constraints 钉版 × 当前环境许可元数据。
 
     require_full_env=True(生成写文件):钉版必须全在环境,否则拒绝——
     保证输出字节只由 constraints 与钉版元数据决定。
-    require_full_env=False(闸校验):环境缺的钉版许可串置 None,由闸按
-    「名+版本必核、许可以入库件为准」处理。
+    require_full_env=False(闸校验):环境缺的钉版,或环境装了同名包但版本
+    与钉版不符(#1659:本地 venv 装 packaging 24.2 模拟同名包版本不符的假红;修前证红 rc=1、修后 rc=0;
+    runner 上预装哪些同名包、什么版本没有量过,#1686 的 CI 只证 frontend 腿在 runner 上过),
+    许可串一律置 None,由闸按「名+版本必核(版本取钉版)、许可以入库件为准」
+    处理——闸不依赖环境装的是哪一版。放宽发生的包名(带原因与环境/钉版版本)
+    经 relaxed_out 带出,
+    供 --check 尾行打印,让跑的人知道这次许可串验得弱。
     """
     by_name = {
         d.metadata["Name"].lower(): d for d in importlib_metadata.distributions()
@@ -126,10 +133,21 @@ def _backend_packages(require_full_env: bool) -> list[tuple[str, str, str]]:
                     f"constraints 钉版 {name}=={pinned} 不在当前环境,拒绝生成"
                     "(生成请用装齐 backend 依赖的解释器跑;CI 校验走 --check,缺钉版按放宽口径)"
                 )
+            if relaxed_out is not None:
+                relaxed_out.append(f"{name}(环境缺钉版)")
             rows.append((name, pinned, None))
             continue
         if dist.version != pinned:
-            sys.exit(f"constraints 钉版 {name}=={pinned} 与环境实际版本 {dist.version} 不一致,拒绝生成")
+            if require_full_env:
+                sys.exit(
+                    f"constraints 钉版 {name}=={pinned} 与环境实际版本 {dist.version} 不一致,拒绝生成"
+                )
+            # 闸校验(#1659):环境同名包版本与钉版不符按缺钉版同口径放宽——
+            # 版本取钉版,许可串以入库件为准。
+            if relaxed_out is not None:
+                relaxed_out.append(f"{name}(环境 {dist.version}≠钉版 {pinned})")
+            rows.append((name, pinned, None))
+            continue
         license_ = _python_license(dist)
         if license_ == "UNKNOWN":
             unknown.append(f"{name}=={dist.version}")
@@ -159,9 +177,9 @@ def _face_table(title: str, source_note: str, rows: Iterable[tuple[str, str, str
 
 
 def _counts(fe: int, ops: int, be: int) -> str:
-    # 头部口径(review-1640 P1-4 改写;review-1640-r2 N-1/N-5;review-1720 P1-1
-    # 改真话):backend 面只列 constraints.txt 钉版——干净 venv 实测为 requirements
-    # 闭包的子集、孤儿钉 = 0(2026-12-21,pip freeze 对比);开发依赖
+    # 头部口径(review-1640 P1-4 改写;review-1640-r2 N-1/N-5):backend 面只列
+    # constraints.txt 钉版——生产镜像安装集的冻版,个别钉版如 cabby 不在
+    # requirements 闭包内(Dockerfile 只装 requirements),也随钉版列出;开发依赖
     # 与 venv 残留 4 个 GPL/LGPL 包(#1623)不在清单、也不在下面的「零强 copyleft」
     # 声明范围内——这才是该声明唯一的罩外之物,必须点名。
     return f"""# THIRD-PARTY-NOTICES
@@ -221,7 +239,7 @@ def _split_sections(text: str) -> dict[str, str]:
 
 def check_committed(committed: str) -> None:
     """闸核心:分段比对。frontend/ops/头部逐字节;backend 钉版行名+版本必核,
-    许可串仅当环境装了该钉版才重验(环境缺某个钉版时)。不一致 exit 1。
+    许可串仅当环境装了该钉版才重验((环境缺某个钉版时))。不一致 exit 1。
     """
     try:
         committed_sections = _split_sections(committed)
@@ -306,7 +324,14 @@ def main() -> None:
         print("THIRD-PARTY-NOTICES gate: ok(环境齐全,整件逐字节一致)")
         return
     check_committed(OUTPUT.read_text(encoding="utf-8"))
-    print("THIRD-PARTY-NOTICES gate: ok(分段比对通过;环境缺的钉版行按放宽口径只打名+版本)")
+    relaxed: list[str] = []
+    _backend_packages(require_full_env=False, relaxed_out=relaxed)
+    detail = (
+        "环境齐全"
+        if not relaxed
+        else f"{len(relaxed)} 行按放宽口径只打名+版本(许可串以入库件为准): {', '.join(sorted(relaxed))}"
+    )
+    print(f"THIRD-PARTY-NOTICES gate: ok(分段比对通过;{detail})")
 
 
 if __name__ == "__main__":
