@@ -6,4 +6,5 @@ httpx>=0.27  # fastapi.testclient.TestClient 隐式依赖, 本地被 uvicorn[sta
 pytest==9.0.3
 pytest-xdist==3.9.0  # #1172: CI backend job 七个目录那一步并行;只进开发依赖,不进 constraints.txt 与生产镜像
 execnet==2.1.2  # #1172: pytest-xdist 的传输层,钉版同上
+pip-audit==2.10.1  # #1582: 依赖漏洞审计(与 CI audit.yml 钉的同版);本地 venv 曾手工装,worktree 重建即失,故入声明
 vibium==26.11.16  # #1124:截图脚本群与对比度门 contrast_scan 的浏览器驱动(经 scripts/_browser.py 垫层);Playwright 已全摘
