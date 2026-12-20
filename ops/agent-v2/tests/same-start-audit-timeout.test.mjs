@@ -32,7 +32,9 @@ const hangPy = ({ stderr = false, noise = "", killSelf = false } = {}, cleanupDi
   if (stderr && noise) lines.push(`echo ${JSON.stringify(noise)} >&2`);
   if (stderr && !noise) lines.push("echo boom-stderr >&2");
   if (killSelf === true) lines.push("kill -9 $$");
-  if (killSelf === "maxbuffer") lines.push("head -c 34000000 /dev/zero | tr '\\0' x >&2");
+  // #1542:灌 64 MiB(maxBuffer 32 MiB 的 2 倍余量,原 34 MB 约 6% 余量满负载下必抖);
+  // 该用例只断 reason 文案不断耗时,timeoutMs 放 10 秒进一步隔离墙钟抖动。
+  if (killSelf === "maxbuffer") lines.push("head -c 67108864 /dev/zero | tr '\\0' x >&2");
   lines.push("exec sleep 60");
   fs.writeFileSync(p, `#!/bin/sh\n${lines.join("\n")}\n`);
   fs.chmodSync(p, 0o755);
@@ -97,7 +99,7 @@ test("非到帽的信号死不冒充超时:kill -9 → reason 含 SIGKILL、不�
 
 test("输出超 maxBuffer 被杀不冒充超时:reason 含 maxBuffer、不含「超时被杀」(#1330 二审 P2-2)", async () => {
   await withCleanup(async (dirs) => {
-    const r = await sameStartAuditCli({ evalPy: hangPy({ killSelf: "maxbuffer" }, dirs), timeoutMs: 2000 });
+    const r = await sameStartAuditCli({ evalPy: hangPy({ killSelf: "maxbuffer" }, dirs), timeoutMs: 10000 });
     assert.equal(r.ok, false);
     assert.equal(r.env?.code, "same_start_audit_timeout");
     assert.match(r.env?.reason, /maxBuffer/, "maxBuffer 撑爆必须明写,不得并入其他分话");
