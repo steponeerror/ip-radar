@@ -293,10 +293,14 @@ def _append_rebuild_failed_row(source_name, store, *, status, exit_code,
     cancelled 不落行——用户动作,同下载车道口径)。字段同
     download_failed 族:status=异常类名(子进程 rc!=0 路径为 null)、
     exit_code=子进程退出码(进程内为 null)、error_tail=异常文本/
-    stderr 尾摘(过 redact_url_in_text 脱敏 + 截 200,同
-    _append_partial_feed_rows 口径);family/host/retries 恒 null
-    (建库相位无单族/单家语义)。节流键 (source, null, status)——
-    rc!=0 行 status=null,同源 10 分钟一轮只落一行。fail-soft 契约
+    stderr 全文(过 redact_url_in_text 先脱敏再取末 200 字——评审回修
+    P1-2,2026-12-20:traceback 根因行在末尾,取头 200 只留调用栈头;
+    先脱敏后截,截口不会落在打码前的 URL 上漏 token;与
+    _append_partial_feed_rows 的「取头 200」口径不同,download_failed
+    尾摘短、无此问题,且旧行字节不变契约钉死取头);family/host/
+    retries 恒 null(建库相位无单族/单家语义)。节流键含 event 位与
+    exit_code 位(见 _append_throttled_event)——rc!=0 行 status=null,
+    不同退出码各自成键,同源 10 分钟一轮各只落一行。fail-soft 契约
     同 _append_partial_feed_rows:import 与组装都包 try,任何失败只
     warning、不挡任务收尾。"""
     try:
@@ -306,7 +310,7 @@ def _append_rebuild_failed_row(source_name, store, *, status, exit_code,
         logger.warning("rebuild-log import failed: %s", log_err)
         return
     try:
-        tail = redact_url_in_text(str(error_tail or ""))[:200]
+        tail = redact_url_in_text(str(error_tail or ""))[-200:]
     except Exception as tail_err:  # noqa: BLE001
         logger.warning("rebuild-log tail redaction failed source=%s: %s",
                        source_name, tail_err)
@@ -1312,15 +1316,17 @@ class UpdateManager:
             # 子进程车道全线 rebuild 码:构建失败就报构建失败(2026-10-17
             # 用户裁定,失败分类告警)。
             self._set_state(task, "failed", str(e), error_code="rebuild")
-            return False
             # #1628:spawn 失败也是建库终态失败,落卷留痕(容器日志 recreate
-            # 即失;fail-soft,见 _append_rebuild_failed_row)。
+            # 即失;fail-soft,见 _append_rebuild_failed_row)。评审回修 P1-1
+            # (2026-12-20):挂点原落在 return False 之后,是死代码——挪到
+            # return 之前;monkeypatch Popen 抛错用例钉它(改前红)。
             _append_rebuild_failed_row(
                 task.source_name,
                 getattr(getattr(source, "_lmdb_base", None), "name", None),
                 status=type(e).__name__, exit_code=None,
                 error_tail=str(e),
                 elapsed_s=round(time.monotonic() - t_lane0, 3))
+            return False
         # stderr 独立 reader 线程:子进程把 64KB stderr 管道缓冲写满而父
         # 进程只逐行读 stdout 时,子进程阻塞在 stderr 写上,OK 永远到不了
         # —— 经典双管道死锁。
@@ -1531,11 +1537,14 @@ class UpdateManager:
         self._set_state(task, "failed", tail or f"rc={rc}",
                         error_code="rebuild")
         # #1628:子进程非零退出 = 建库终态失败,落卷留痕(exit_code 在行、
-        # stderr 尾摘做 error_tail;status=null——无异常类)。
+        # stderr 尾摘做 error_tail;status=null——无异常类)。评审回修 P1-2
+        # (2026-12-20):传全量 stderr(text)不传再截过的 tail——traceback
+        # 根因行在末尾,tail(末 40 行/2000 字)仍可能被 helper 的 200 字窗
+        # 截在调用栈中段;helper 侧「先脱敏后取末 200」保住异常行。
         _append_rebuild_failed_row(
             task.source_name,
             getattr(getattr(source, "_lmdb_base", None), "name", None),
-            status=None, exit_code=rc, error_tail=tail,
+            status=None, exit_code=rc, error_tail=text,
             elapsed_s=round(time.monotonic() - t_lane0, 3))
         return False
 

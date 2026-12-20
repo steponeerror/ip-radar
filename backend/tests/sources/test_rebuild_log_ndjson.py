@@ -210,7 +210,8 @@ def test_download_failed_rows_fields_and_throttle(tmp_path, monkeypatch):
     store/family/host/status/retries/elapsed_s);url 只记主机名不落
     token 查询串(redact_url 同款红线,2026-10-08 C 批;修批 S-7:
     #159 是路径段 Auth-Key/_mask_secret,另一件事);同
-    (source, host, status) 节流窗内只一行(修批 S-5:轮询 1 秒行数
+    (event, source, host, status, exit_code) 节流窗内只一行(修批
+    S-5:轮询 1 秒行数
     保持 1,去 sleep 定长);committed 行不受影响(另行落、
     event=committed);节流过期方向(修批 P2-1):回拨陈键再跑同键 →
     新落一行,陌生陈键被顺手清掉。"""
@@ -241,13 +242,14 @@ def test_download_failed_rows_fields_and_throttle(tmp_path, monkeypatch):
     # S-4 记账在写成功之后,与行可见性差半拍:先等键入账,再跑同键失败
     # (否则 #2 的节流检查会越过 #1 的记账,多写一行重复证据 —— 生产
     # 最坏多一行可接受,测试要钉住的是节流本身)。
-    conn_key = ("failsrc", "feeds.example.com", "ConnectionError")
+    conn_key = ("download_failed", "failsrc", "feeds.example.com",
+                "ConnectionError", "None")
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline and conn_key not in rl._recent_failures:
         time.sleep(0.02)
     assert conn_key in rl._recent_failures
 
-    # 节流:同 (source, host, status) 窗口内再失败 → 不追加行。轮询
+    # 节流:同键窗口内再失败 → 不追加行。轮询
     # 1 秒确认行数保持 1、无迟到的行(修批 S-5,去 sleep(0.3) 定长窗)。
     _run_one_download_failure(tmp_path, monkeypatch,
                               _FailSource(ConnectionError("refused")))
@@ -277,10 +279,12 @@ def test_download_failed_rows_fields_and_throttle(tmp_path, monkeypatch):
     # 节流过期方向(修批 P2-1):failsrc 键回拨到窗外(直改字典,不
     # 用 setattr —— patch 基线棘轮 #557),同键再失败 → 新落一行;
     # 顺手清窗外旧键:塞一个陌生陈键,被一并清掉。
-    rl._recent_failures[("failsrc", "feeds.example.com",
-                         "ConnectionError")] = (
+    rl._recent_failures[("download_failed", "failsrc",
+                         "feeds.example.com", "ConnectionError",
+                         "None")] = (
         time.monotonic() - (rl._THROTTLE_S + 1))
-    stale_key = ("ghostsrc", "ghost.example.com", "TimeoutError")
+    stale_key = ("download_failed", "ghostsrc", "ghost.example.com",
+                 "TimeoutError", "None")
     rl._recent_failures[stale_key] = time.monotonic() - (rl._THROTTLE_S + 1)
     _run_one_download_failure(tmp_path, monkeypatch,
                               _FailSource(ConnectionError("refused")))
@@ -455,7 +459,7 @@ def test_partial_feed_rows_throttled_same_feed(tmp_path, monkeypatch):
     (row,) = _wait_rows(log, 1)
     assert row["feed"] == "f1" and row["partial"] is True
     # 等键入账(写成功后记账),再跑第二轮。
-    want_key = ("psrc", "f1", str(None))
+    want_key = ("download_failed", "psrc", "f1", str(None), "None")
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline and want_key not in rl._recent_failures:
         time.sleep(0.02)
@@ -498,7 +502,7 @@ def test_wholesale_failure_task_row_plus_per_feed_rows(
     (无 partial 键,status = 异常类名)在前 + 2 行单家(partial: true、
     feed 对、尾摘脱敏;family/host/status/retries null)。行序钉住:
     任务级行是最终收敛点,先落;单家行节流键 (source, feed, None) 与
-    任务级 (source, host, status) 互不影响。0 家成功路径不存在(13 家
+    任务级与单家行各键互不影响。0 家成功路径不存在(13 家
     全挂时都 raise,评审 #918 已核),无假用例。"""
     src = _WholesaleSource(
         ConnectionError("refused"), failing=("f1", "f2"),
@@ -558,7 +562,7 @@ def test_wholesale_malformed_url_tail_drops_only_that_feed(
 def test_wholesale_per_feed_rows_throttle_window_and_new_feed(
         tmp_path, monkeypatch):
     """#920 节流互不影响钉:同一 source 10 分钟内第二次全挂(同两家)
-    → 任务级行被节流(键 = (source, host, status))、单家行也按窗节流
+    → 任务级行被节流(键 = 下载失败五元组)、单家行也按窗节流
     (键 = (source, feed, None)),零新行 —— 同窗重试又全挂单家行去重
     是既定行为;换成不同 feed 名再挂 → 任务级仍被节流、新家的单家行
     落(键不同)。两轮之间先轮询等两类键入账(记账在写成功之后,
@@ -573,8 +577,9 @@ def test_wholesale_per_feed_rows_throttle_window_and_new_feed(
     rows = _wait_rows(log, 2)          # 任务级 1 + 单家 1
     assert len(rows) == 2
     # 等两类键都入账,再跑第二轮。
-    task_key = ("wsrc", "feeds.example.com", "ConnectionError")
-    feed_key = ("wsrc", "f1", str(None))
+    task_key = ("download_failed", "wsrc", "feeds.example.com",
+                "ConnectionError", "None")
+    feed_key = ("download_failed", "wsrc", "f1", str(None), "None")
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline and not (
             task_key in rl._recent_failures
@@ -847,8 +852,8 @@ def test_rebuild_failed_subprocess_lane_row(tmp_path, monkeypatch):
 
 
 def test_rebuild_failed_throttled_per_window(tmp_path, monkeypatch):
-    """#1628 节流:同 (source, status) 窗口内第二次建库失败不追加行
-    (键位与 download_failed 共表;status 变了 → 新键新行)。"""
+    """#1628 节流:同 (event, source, status) 窗口内第二次建库失败
+    不追加行(status 变了 → 新键新行;event 位隔开 download_failed)。"""
     import threading
 
     import ipdb._rebuild_log as rl
@@ -867,7 +872,8 @@ def test_rebuild_failed_throttled_per_window(tmp_path, monkeypatch):
     assert len(_wait_rows(log, 1)) == 1
     # S-4 记账在写成功之后:先等键入账,再跑第二次(否则节流检查越过
     # 记账,多写一行;与 download_failed 用例同款理由)。
-    key = ("buildfail", "None", "RuntimeError")   # 键位 = str() 化三元组
+    key = ("rebuild_failed", "buildfail", "None", "RuntimeError",
+           "None")   # 键位 = str() 化五元组
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline and key not in rl._recent_failures:
         time.sleep(0.02)
@@ -950,3 +956,137 @@ def test_legacy_event_rows_byte_identical(tmp_path, monkeypatch):
         ' "family": null, "host": "h.example", "status": 403,'
         ' "retries": null, "elapsed_s": 0.5, "event": "download_failed"}',
     ]
+
+
+def test_rebuild_failed_row_on_spawn_failure(tmp_path, monkeypatch):
+    """评审回修 P1-1 用例(改前红:挂点在 return False 之后是死代码):
+    spawn 失败(Popen 抛错)→ 任务 failed/rebuild + 卷上恰一行
+    event=rebuild_failed,status=异常类名、exit_code=None。只换
+    _tasks 模块命名空间里的 subprocess 为带 Popen 的桩,不动 stdlib
+    全局(TimeoutExpired 引用在未走的分支,不求值)。"""
+    import threading
+
+    import ipdb._tasks as tasks_mod
+    from ipdb._tasks import UpdateManager
+
+    def _boom_popen(*_a, **_k):
+        raise OSError("no such process")
+
+    # 只换 Popen 一个属性(monkeypatch 用毕还原);PIPE/TimeoutExpired
+    # 仍走真 subprocess,桩不缺成员。
+    monkeypatch.setattr(tasks_mod.subprocess, "Popen", _boom_popen)
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    src = _BuildFailSource(name="spawnfail")
+    mgr = UpdateManager(
+        resolve_source=lambda n: src if n == src.name else None,
+        lock_for=lambda n: threading.Lock(), concurrency=1)
+    mgr.enqueue_one(src.name)
+    snap = mgr.wait_snapshot(
+        lambda s: all(tk["state"] in ("done", "failed", "cancelled")
+                      for tk in s["tasks"]), timeout=5)
+    (tk,) = snap["tasks"]
+    assert tk["state"] == "failed"
+    assert mgr.task_failure_kind(tk["id"]) == "rebuild"
+    rows = _wait_rows(tmp_path / LOG_NAME, 1)
+    (row,) = rows
+    assert row["event"] == "rebuild_failed"
+    assert row["source"] == "spawnfail"
+    assert row["status"] == "OSError"
+    assert row["exit_code"] is None
+    assert row["error_tail"] == "no such process"
+
+
+class _FakeFailProc:
+    """假子进程:stdout 一行进度 + stderr 一段超长 traceback(rc=1)。
+    评审回修 P1-2 用例缝——不打真子进程(本地类无法跨进程注册),
+    钉的是父进程侧「全量 stderr 传 helper、先脱敏后取末 200」链路。"""
+
+    returncode = 1
+
+    def __init__(self, out: str, err: str):
+        import io
+        self.stdout = io.StringIO(out)
+        self.stderr = io.StringIO(err)
+
+    def wait(self, timeout=None):
+        return 1
+
+    def terminate(self):
+        pass
+
+    def kill(self):
+        pass
+
+
+def test_rebuild_failed_subprocess_error_tail_keeps_exception_line(
+        tmp_path, monkeypatch):
+    """评审回修 P1-2 用例:rc≠0 时父进程把全量 stderr 交给 helper,
+    error_tail = 脱敏后全文的末 200 字——traceback 根因行(ValueError:
+    …)必须在尾摘里,调用栈头(Traceback 首行)被截掉;带 token 的
+    URL 行不在末窗,且即使落在窗内也已被打码(token 不落盘)。"""
+    import threading
+
+    import ipdb._tasks as tasks_mod
+    from ipdb._tasks import UpdateManager
+
+    err = "\n".join([
+        "Traceback (most recent call last):",
+        '  File "ipdb/_rebuild_child.py", line 1, in _main',
+        '  File "ipdb/_strkeys.py", line 1, in rebuild_with_keys',
+        "fetch https://x.example/y?token=SECTAIL1628 step failed",
+        "  File " + "\"ipdb/_sources/x.py\", line 1, in rebuild",
+        "    " + "pad " * 12,
+        "ValueError: rebuild blew up deep inside compact",
+    ])
+    fake = _FakeFailProc("PROG 1 1\n", err + "\n")
+    monkeypatch.setattr(tasks_mod.subprocess, "Popen",
+                        lambda *a, **k: fake)
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    src = _BuildFailSource(name="tailchild")
+    mgr = UpdateManager(
+        resolve_source=lambda n: src if n == src.name else None,
+        lock_for=lambda n: threading.Lock(), concurrency=1)
+    mgr.enqueue_one(src.name)
+    snap = mgr.wait_snapshot(
+        lambda s: all(tk["state"] in ("done", "failed", "cancelled")
+                      for tk in s["tasks"]), timeout=10)
+    (tk,) = snap["tasks"]
+    assert tk["state"] == "failed"
+    log = tmp_path / LOG_NAME
+    rows = _wait_rows(log, 1, timeout=10)
+    (row,) = rows
+    assert row["event"] == "rebuild_failed"
+    assert row["exit_code"] == 1
+    tail = row["error_tail"]
+    assert len(tail) == 200                    # 全文超 200,取末 200
+    assert "ValueError: rebuild blew up deep inside compact" in tail
+    assert not tail.startswith("Traceback")    # 调用栈头被截掉
+    assert "SECTAIL1628" not in log.read_text()
+
+
+def test_throttle_key_event_and_exit_code_bits(tmp_path, monkeypatch):
+    """评审回修 P2 用例:节流键 event 位——同源同 status 的
+    rebuild_failed 不被先落的 download_failed 吞;exit_code 位——
+    rc≠0 行不同退出码(1 与 -9)各自落行,同键窗内重发仍被吞。"""
+    import ipdb._rebuild_log as rl
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    log = tmp_path / LOG_NAME
+    base = {"ts": 1.0, "source": "tksrc", "store": "x.lmdb",
+            "family": None, "host": None, "retries": None,
+            "elapsed_s": 0.1}
+    assert rl.append_download_failed({**base, "status": "RuntimeError"})
+    assert rl.append_rebuild_failed({**base, "status": "RuntimeError",
+                                     "exit_code": None})
+    assert rl.append_rebuild_failed({**base, "status": None,
+                                     "exit_code": 1})
+    assert rl.append_rebuild_failed({**base, "status": None,
+                                     "exit_code": -9})
+    assert not rl.append_rebuild_failed({**base, "status": None,
+                                         "exit_code": 1})   # 同键吞
+    events = [json.loads(ln)["event"]
+              for ln in log.read_text().splitlines()]
+    assert events == ["download_failed", "rebuild_failed",
+                      "rebuild_failed", "rebuild_failed"]

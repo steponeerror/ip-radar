@@ -60,12 +60,15 @@ from . import _paths
 
 LOG_NAME = "rebuild-log.ndjson"
 
-# 下载失败节流(#910;#916 键位扩):同一 (source, host 或 feed, status)
-# 10 分钟内只落一行,
-# 避免 403 持续时每轮刷新都写一行。状态纯内存,重启清零(票体明示)。
+# 下载/建库失败节流(#910;#916 键位扩;#1628 评审回修 P2 键前加 event
+# 位、status 后加 exit_code 位):同一 (event, source, host 或 feed,
+# status, exit_code) 10 分钟内只落一行,避免 403 持续时每轮刷新都写
+# 一行;event 位保证 download_failed 与 rebuild_failed 互不吞行,
+# exit_code 位保证 rc≠0 行不同退出码各自留一行。状态纯内存,重启清零
+# (票体明示)。
 _THROTTLE_S = 600
 _throttle_lock = threading.Lock()
-_recent_failures: dict[tuple[str, str, str], float] = {}
+_recent_failures: dict[tuple[str, str, str, str, str], float] = {}
 
 
 def rebuild_log_path() -> Path:
@@ -95,14 +98,21 @@ def append_committed(entry: dict) -> bool:
 def _append_throttled_event(entry: dict, event: str) -> bool:
     """#1628 从 append_download_failed 提纯的共用写面(节流 + event 标 +
     append_committed + 记账/清扫;#910/#916 契约逐字保留,两事件型共用
-    节流键公式与 _recent_failures 表——键含 source,互不串)。"""
+    节流键公式与 _recent_failures 表)。评审回修 P2(2026-12-20):键
+    前加 event 位——原键 (source, host|feed, status) 不含 event,同源
+    10 分钟内先落 download_failed 再出 rebuild_failed 会互相吞行(证据
+    不灭失);status 后加 exit_code 位——rc≠0 行 status 恒 null,不同
+    退出码(如 1 与 -9)原只留第一行。download_failed 行 exit_code
+    恒无(None),键多一位不改变其行为。"""
     # #916:节流键 host 位可被 feed 占位——单家失败行不带 host/status
     # (host/status 恒 null),带 feed(家名短标签,如 "china6.txt"/"v6"
     # /云厂商名);任务级行照旧 host/status。同源同家 10 分钟一轮只落
     # 一行;同轮两家各自成键、各落一行。
-    key = (str(entry.get("source")),
+    key = (event,
+           str(entry.get("source")),
            str(entry.get("host") or entry.get("feed")),
-           str(entry.get("status")))
+           str(entry.get("status")),
+           str(entry.get("exit_code")))
     with _throttle_lock:
         last = _recent_failures.get(key)
         if last is not None and time.monotonic() - last < _THROTTLE_S:
@@ -126,7 +136,8 @@ def append_download_failed(entry: dict) -> bool:
     """下载失败事件落卷(#910 任务级最终失败;#916 扩部分容忍源单家
     失败——entry 带 feed 字段、partial: true,见模块头范围口径)。
     契约同 append_committed(同一文件、每行一 JSON、fail-soft 写失败
-    只 warning),外加节流:同一 (source, host|feed, status) 在
+    只 warning),外加节流:同一 (event, source, host|feed, status,
+    exit_code) 在
     _THROTTLE_S 窗口内只落一行,重复调用直接返回 False(节流返回值
     与写失败同形,调用方只用于留痕不分支)。本函数内部 fail-soft(经
     append_committed),调用方无需再包一层写异常处理;但 import 本身
