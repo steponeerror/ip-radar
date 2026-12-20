@@ -52,6 +52,7 @@ const SSH_HOST = process.env.DIGEST_SSH_HOST || "root@203.88.116.84";
 const SSH_CONTAINER = process.env.DIGEST_SSH_CONTAINER || "ip-lookup-tool-ipradar-1";
 const OPS_ROUNDS = "/app/data/ops/rounds";
 const OPS_LEDGER = "/app/data/ops/ledger.md";
+const OPS_GATE_FAIL_LEDGER = "/app/data/ops/gate-fail-ledger.json"; // #1632 评审 P2:NO-SEARCH 连续轮数汇总真源(与轮写侧 gate-fail-ledger.mjs 同文件)
 const SHADOW_ROUNDS = "/app/data/ops-shadow/docs/ops/rounds";
 // 切流后影子树最后合法轮(#364 切流 2026-11-20 晚,末影子轮 1140 早于切流点;
 // 此后任何字典序更大的影子轮=影子 cron 复活,SHADOW-RUNBOOK §已切流「影子残件」清单)。
@@ -209,7 +210,18 @@ export function discoverConversion({ scan, shortlist, d4, budget } = {}) {
     needs_file_missing: typeof scan?.needs_file === "string" && scan.needs_file.startsWith("missing") ? scan.needs_file : null,
     // #584:已接源目录缺(d1-scan.json sources_dir 留痕,SCAN 步同 #528 needs_file 形;叫法 2026-11-28 返工评审建议 1 统一「已接源目录」)
     sources_dir_missing: typeof scan?.sources_dir === "string" && scan.sources_dir.startsWith("missing") ? scan.sources_dir : null,
+    // #1632:NO-SEARCH 轮家族标记(d2-shortlist.json degraded 前缀=search_unavailable,即该轮
+    // 搜索全败在案、短路跳过 SHORTLIST 模型调用;false 不出键=字段集稳定律,非短路轮逐字节不变)
+    ...(typeof shortlist?.degraded === "string" && shortlist.degraded.startsWith("search_unavailable") ? { search_unavailable: true } : {}),
   };
+}
+
+// #1632 评审 P2:连续 NO-SEARCH 轮数(纯函数;与轮写侧 gate-fail-ledger.mjs tailStreak 同口径:
+// 账本尾部同族连续行数;发现轮每日一跑,连续 N 轮≈连续 N 天)。空账本/无行=0。
+export function searchUnavailableStreak(rows) {
+  let n = 0;
+  for (let i = (rows?.length ?? 0) - 1; i >= 0 && rows[i]?.family === "search_unavailable"; i--) n++;
+  return n;
 }
 
 // #528:转化行文本(非发现轮/无读数=null;零候选轮照实出「候选 0」,不再纯绿;
@@ -225,7 +237,8 @@ export function discoverConversionLine(r) {
     : `搜 ${c.search} 次,读 ${c.reads} 页,候选 ${c.candidates} 条,入队 ${c.enqueued} 条`;
   const miss = c.needs_file_missing ? `;⚠ NEEDS.md 读不到(${missingFacePath(c.needs_file_missing)})` : "";
   const regMiss = c.sources_dir_missing ? `;⚠ 已接源目录读不到(${missingFacePath(c.sources_dir_missing)})` : ""; // #584
-  return `${head}${miss}${regMiss}`;
+  const noSearch = c.search_unavailable ? ";⚠ 搜索全败(NO-SEARCH,跳过 shortlist 模型调用)" : ""; // #1632;评审 P2:⚠ 与同类留痕(needs/sources_dir)同款醒目度
+  return `${head}${miss}${regMiss}${noSearch}`;
 }
 
 // #563:发现轮候选节(读清单件 candidates.json 直传面;#528/#563 所有者筛选用)。
@@ -484,7 +497,10 @@ export function renderDigest({ dateLabel, server, local, reds, cadence }) {
   // needs 面缺文件 ⚠ 同行留痕,镜像缺 COPY/部署残缺当场可见)
   const latestDiscover = [...discover].sort((a, b) => (a.round_id < b.round_id ? -1 : a.round_id > b.round_id ? 1 : 0)).at(-1);
   const convLine = discoverConversionLine(latestDiscover);
-  if (convLine) lines.push(`- 发现轮转化(最近一轮 ${shortId(latestDiscover.round_id)}):${convLine}`);
+  // #1632 评审 P2:连续 NO-SEARCH 汇总(≥2 轮才显形——单轮短线已是 ⚠ 行尾标记,不重复报数)
+  const noSearchStreak = (latestDiscover?.discover_conv?.search_unavailable && (server.no_search_streak ?? 0) >= 2)
+    ? `;⚠ 已连续 ${server.no_search_streak} 轮 NO-SEARCH(发现轮每日一跑≈连续 ${server.no_search_streak} 天)` : "";
+  if (convLine) lines.push(`- 发现轮转化(最近一轮 ${shortId(latestDiscover.round_id)}):${convLine}${noSearchStreak}`);
   // #563:发现轮候选节(最近一轮清单件;状态逐条见下,#958 起入队即自动开工单)
   // #563 修批评审 #18:隔天没处理的前轮候选不从日报消失——多轮有候选清单时先报轮数+最早轮
   // #960 修批 P1-3:「待筛」口径改按 issues[] 真数=有未处理候选(created/exists/exists_closed
@@ -824,6 +840,7 @@ const SSH_INNER = [
   '  echo "__BUDGET__$(cat "$p/09-budget.json" 2>/dev/null | tr -d "\\n")";',
   "done;",
   `echo __LEDGER__; cat ${OPS_LEDGER} 2>/dev/null;`,
+  `echo __GFLEDGER__; cat ${OPS_GATE_FAIL_LEDGER} 2>/dev/null;`,
   `echo __SHADOW__; ls ${SHADOW_ROUNDS} 2>/dev/null;`,
   // #550:月轮心跳 mtime(容器 /app/data/eval-heartbeat;月轮 scripts/monthly_eval.sh 写,
   // 生产 _alerts 只认 mtime 同一文件)。stat 失败=空值(读不到,不算绿)
@@ -859,7 +876,7 @@ export function parseSshSections(text) {
       if (cur?.startsWith("ROUND:")) sections.get(cur).budget = line.slice("__BUDGET__".length);
     } else if (line.startsWith("__HEARTBEAT__")) {
       sections.set("HEARTBEAT", [line.slice("__HEARTBEAT__".length)]); // #550 单行标记:值同行
-    } else if (/^__(ROUNDS|LEDGER|SHADOW)__\s*$/.test(line)) {
+    } else if (/^__(ROUNDS|LEDGER|SHADOW|GFLEDGER)__\s*$/.test(line)) {
       cur = line.slice(2, -2);
       sections.set(cur, []);
     } else if (cur && sections.has(cur) && !cur.startsWith("ROUND:")) {
@@ -898,6 +915,9 @@ async function readServerFace(nowMs) {
     else if (odIds.includes(id)) overdue_rounds.push(summarizeServerRound(id, parseJsonOrNull(body.gates), parseJsonOrNull(body.exits), parseJsonOrNull(body.enqueue), disc, parseJsonOrNull(body.state)));
   }
   const ledgerRows = parseLedgerRows((sec.get("LEDGER") ?? []).join("\n"));
+  // #1632 评审 P2:NO-SEARCH 连续轮数(账本尾部同族连续行,与轮写侧 tailStreak 同口径;缺文件/坏 JSON=0 不猜)
+  const gfRows = parseJsonOrNull((sec.get("GFLEDGER") ?? []).join("\n"))?.rows;
+  const no_search_streak = searchUnavailableStreak(Array.isArray(gfRows) ? gfRows : []);
   const shadowIds = (sec.get("SHADOW") ?? []).map((s) => s.trim()).filter(Boolean);
   const utcDate = (ms) => new Date(ms).toISOString().slice(0, 10);
   const windowDates = [utcDate(nowMs), utcDate(nowMs - WINDOW_MS)];
@@ -915,6 +935,7 @@ async function readServerFace(nowMs) {
     overdue_rounds,
     ledger,
     refusals: ledger.refusals,
+    no_search_streak, // #1632 评审 P2:连续 NO-SEARCH 轮数(renderDigest 转化行透出)
     shadow_new: shadowNewRounds(shadowIds),
     missed_note: missed.length ? `窗内轮未读到信封:${missed.join("、")}` : null,
     // #550 节拍:月轮心跳 mtime(秒→ms;读不到/非数字=null,不算绿)

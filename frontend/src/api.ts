@@ -335,6 +335,18 @@ export interface DbStatus {
   // #860:过期源名单(后端只回前 5 个)+ 总数;老后端缺省 → 回退「(stale)」
   stale_sources?: string[];
   stale_source_count?: number;
+  // #1564:近 7 天失败面(硬失败;与后端同软收窄,名单前 20 条)。老后端
+  // 缺省 → undefined,不显(状态条展示另票)。
+  recent_failures?: Array<{
+    source: string;
+    stage: string;
+    category: string;
+    count_7d: number;
+    first_failed_at: number;
+    last_failed_at: number;
+    last_error?: string;
+  }>;
+  failure_source_count_7d?: number;
   warnings?: string[];
   warming_up: boolean;
   // #478 auto_refresh 段(#890 前端接入):scheduler_age_s 与 last_scan_age_s
@@ -1757,7 +1769,7 @@ export async function closeRecoveredOpsItems(): Promise<OpsCloseRecoveredResult>
 }
 
 // ── token 界面配置(sources-redesign T3;契约见 backend/main.py admin_token_*
-// 与 ipdb/_tokens.py 冻结映射:OTX_API_KEY 与 ABUSECH_AUTH_KEY 均一 key 双源,
+// 与 ipdb/_tokens.py 冻结映射:OTX_API_KEY 与 ABUSECH_AUTH_KEY 均一 key 多源(ABUSECH_AUTH_KEY 自 #1461 起盖 ThreatFox、URLhaus、MalwareBazaar 三源),
 // 后者 2026-11-02 扩裁入表 #276)。硬约束:status 只出
 // configured + tail4,完整值永不回显 —— 前端无既有值可回填,输入框恒空。
 export interface TokenStatus {

@@ -47,7 +47,9 @@ BASE_REBUILD_MODULES = frozenset({"ipdb._source_base", "ipdb._sources._base"})
 
 def regex_face(source) -> tuple[set[str], dict[str, int]]:
     """正则采样面全量地址集:与 corpus.sample_source_ips 同一份读法
-    (corpus 内部件直接复用,不抄第二份 —— 哲学 4「融合而非权威」)。"""
+    (corpus 内部件直接复用,不抄第二份 —— 哲学 4「融合而非权威」)。
+    #1536 评审 P1-2:exclude_rows 声明同一口径传入(采样面与审计不再
+    分叉,artex 不再报假「踩空」)。"""
     from ipdb._eval.corpus import (
         _INDICATOR_COLUMNS, _IP_RE, _csv_indicator_cells, _ips_from_tokens,
         _iter_source_texts)
@@ -57,7 +59,9 @@ def regex_face(source) -> tuple[set[str], dict[str, int]]:
         cells = _csv_indicator_cells(
             text,
             indicator_columns=getattr(source, "indicator_columns",
-                                      _INDICATOR_COLUMNS))
+                                      _INDICATOR_COLUMNS),
+            exclude_rows=getattr(source, "exclude_rows", None) or None,
+            stats=stats)
         if cells is not None:
             tokens.extend(cells)
         else:

@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import ipaddress
 import json
+import os
 import random
 import re
 import zlib
@@ -231,7 +232,9 @@ def _iter_source_texts(source, stats: dict[str, int] | None = None):
 
 
 def _csv_indicator_cells(text: str,
-                         indicator_columns=_INDICATOR_COLUMNS
+                         indicator_columns=_INDICATOR_COLUMNS,
+                         exclude_rows: dict[str, frozenset[str]] | None = None,
+                         stats: dict[str, int] | None = None
                          ) -> list[str] | None:
     """CSV 采样面(#1500):文本认得出「CSV 且有指示符列」时,只取
     指示符列的单元格值;列名由调用方传源级声明
@@ -240,7 +243,10 @@ def _csv_indicator_cells(text: str,
     惯例,不当 CSV。有表头有指示符列但零数据行 = 空列表(入库面就是
     空,不回退 —— 空面不该被全文抽取救活)。#1509 评审 F7:csv.Error
     (如单行超 csv.field_size_limit)同样按「认不出」返 None 回退全文,
-    不让一行坏数据崩掉整条 eval 腿。"""
+    不让一行坏数据崩掉整条 eval 腿。#1536:exclude_rows 声明(列→值集,
+    与 harvest 判定同口径)过滤可枚举的丢弃档,整行不进采样面;声明列
+    不在表头时计 exclude_rows_column_missing(过滤器永不命中,不静默,
+    评审 P2-3)。"""
     try:
         lines = text.splitlines()
         header = next((ln for ln in lines if ln.strip()), "")
@@ -253,8 +259,23 @@ def _csv_indicator_cells(text: str,
                 if (fn or "").strip() in indicator_columns]
         if not take:
             return None
+        # #1536 评审 P2-3:声明列不在表头(如上游改列名)时过滤器永不
+        # 命中,静默等于没过滤 —— 计数不静默(#747);每份文本计一次。
+        if exclude_rows and any(
+                (col or "").strip() not in (reader.fieldnames or [])
+                for col in exclude_rows):
+            _count_skip(stats, "exclude_rows_column_missing")
         cells: list[str] = []
         for row in reader:
+            # #1536:入库面刻意不收的行(exclude_rows 声明,列→值集,
+            # 与 harvest 判定同口径)整行不进采样面;跳过必须计数
+            # 不静默(#747)。声明只盖得住可枚举的丢弃档,开集原因
+            # (如 unmapped category)不在声明里,见各源声明注。
+            if exclude_rows and any(
+                    (row.get(col) or "").strip() in vals
+                    for col, vals in exclude_rows.items()):
+                _count_skip(stats, "excluded_rows")
+                continue
             for fn in take:
                 v = (row.get(fn) or "").strip()
                 if v:
@@ -295,9 +316,75 @@ def _ips_from_tokens(tokens, stats,
     return valid
 
 
+# #1673(design-1506 §5.2 T5):采样面切换开关。缺省旧面(正则面,行为
+# 零变化);新面 = 解析器面(member_networks(),T2 落地的行路径 / CSV
+# 行路径;harvest 源待 T3、自写 rebuild 源待 T4)。显式参数优先于环境
+# 变量;环境变量值 "1"/"true"(大小写不敏感)开新面。T6 才把缺省
+# 翻到新面(design §5.3 迁移步骤)。
+PARSER_FACE_ENV = "IP_RADAR_EVAL_PARSER_FACE"
+
+
+def parser_face_enabled(explicit: bool | None = None) -> bool:
+    """解析器面是否开启(#1673):显式参数 > 环境变量 PARSER_FACE_ENV >
+    缺省关(旧面)。"""
+    if explicit is not None:
+        return explicit
+    return os.environ.get(PARSER_FACE_ENV, "").strip().lower() in ("1", "true")
+
+
+def member_probe_ips(source, family: str = "4") -> list[str]:
+    """解析器面探测地址列表(#1673,design-1506 §5.2):逐个消费
+    source.member_networks(),每网段取一个探测地址 —— /32(及 /128)
+    网络地址即自身,其余取网络地址(确定性,不做随机主机地址,采样
+    可复算)。去重保序(member_networks 契约产出可含重复,review-1708
+    P2-8)。member_networks 缺省空生成器:harvest 源待 T3(#1671)、
+    自写 rebuild 源待 T4(#1672),本票在那些源上得空面。原始件缺失按
+    member_networks 契约抛 OSError,调用方自行处置(sample_source_ips
+    新面分支接住转空,其余调用方自行 fail-closed)。
+    family(review-1715 P2-c):缺省 "4" 只取 v4 探测地址 —— 与旧面
+    同口径(旧面正则只匹配点分 v4),保证 T6 翻缺省前后的对照是同
+    口径比较;"6" 只取 v6;"any" 两族都取。T6 前若要 v6 进采样面,
+    先过所有者裁决(PR 正文待人裁项)。
+    """
+    out: list[str] = []
+    for cidr in source.member_networks():
+        addr = ipaddress.ip_network(cidr).network_address
+        if family == "4" and addr.version != 4:
+            continue
+        if family == "6" and addr.version != 6:
+            continue
+        out.append(str(addr))
+    return list(dict.fromkeys(out))
+
+
+def _fulltext_source_ips(source) -> list[str]:
+    """全文正则面键集(#1673:原 keysets._source_ips 旧读法逐字上收,
+    删掉 keysets 侧的第二份读法):_source_raw_text 拼接全文 → _IP_RE 抽
+    token → 剥掩码 → 四段点分 → ip_address 校验(非法丢弃,#949 票 4
+    同律)→ 去重排序。T5 过渡期 keysets._source_ips 缺省仍走本面(开关
+    缺省旧面,月轮键集快照行为零变化);T7 删旧面时随 _IP_RE 一并退役。
+    """
+    import ipaddress
+    text = _source_raw_text(source)
+    if text is None:
+        return []
+    tokens = _IP_RE.findall(text)
+    ips = {t.split("/")[0] for t in tokens}          # strip CIDR mask
+    ips = {ip for ip in ips if ip.count(".") == 3}
+    valid = []
+    for ip in sorted(ips):
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        valid.append(ip)
+    return valid
+
+
 def sample_source_ips(source, n: int, rng: random.Random | None = None,
                       run_seed: int | None = None,
-                      stats: dict[str, int] | None = None) -> list[str]:
+                      stats: dict[str, int] | None = None,
+                      parser_face: bool | None = None) -> list[str]:
     r"""Archetype-agnostic: regex-extract IP/CIDR tokens from the source's raw
     file and sample n (without replacement, capped at available).
     run_seed(S36)非 None 时覆盖 rng:run 级采样不随源名/文件内容可预测。
@@ -316,19 +403,56 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
     不变(网段清单源的网段地址就在入库面里,所有者裁决 2026-12-20)。
     目录源逐文件判定 CSV 面,文本面语义与拼接版一致。
     #1506:网段形 token 按源级声明 cidr_rows 分流(True 保留剥掩码后
-    网络地址,False 丢弃并计 non_ipv4_tokens)。"""
+    网络地址,False 丢弃并计 non_ipv4_tokens)。
+    #1536:入库面刻意不收的行按源级声明 exclude_rows(列→值集,与
+    harvest 判定同口径)整行不采,计 excluded_rows —— 考题只取会入库
+    的档(可枚举档;开集丢弃原因不在声明里,见各源声明注);缺省空 =
+    存量逐字零漂移。文本认不出 CSV 面回退全文抽取时,已声明
+    exclude_rows 的源计 exclude_rows_bypassed_fallback(过滤被绕过,
+    不静默,评审 P2-3)。
+    #1673:parser_face 开(参数或 PARSER_FACE_ENV,见 parser_face_enabled)
+    时整段正则/CSV 列面逻辑旁路,改走解析器面 member_probe_ips:
+    member_networks() 每网段一个探测地址 → 去重 → 洗牌 → 取 n。噪声闸
+    在 member_networks 内部已过(design §8 问题 2 推荐:噪声闸之后才算
+    成员,已获所有者认),此处不再闸。"""
     if run_seed is not None:
         rng = random.Random(run_seed)   # run 级 seed 优先于外部 rng(S36 反定向策展)
     rng = rng or random.Random()
+    if parser_face_enabled(parser_face):
+        try:
+            ips = member_probe_ips(source)
+        except OSError:
+            # 新面缺原始件 / 目录源(review-1715 P2-b):与旧面缺件同
+            # 口径 fail-closed —— 返回空,调用方(satinel/哨兵月轮)按
+            # 现行 NO-MEMBERS 具名路径处理,不让 --sentinel 直接崩;
+            # stats 计 face_error 留痕,不静默。
+            if stats is not None:
+                # review-1715 r2 P2:自备 stats(dict 可能只有部分键)不
+                # KeyError,与 _count_skip 同口径。
+                stats["face_error"] = stats.get("face_error", 0) + 1
+            return []
+        if stats is not None:
+            # 能给的计数(review-1715 P2-d):过闸后的成员探测地址数。
+            # 跳过六键在解析器面下结构性恒 0 —— 计数点都在旧面的正则
+            # /CSV token 循环里,新面旁路整段读法,不是丢了计数。
+            stats["members_after_gate"] = len(ips)
+        rng.shuffle(ips)
+        return ips[:n]
     tokens: list[str] = []
     for _p, text in _iter_source_texts(source, stats):
         cells = _csv_indicator_cells(
             text,
             indicator_columns=getattr(source, "indicator_columns",
-                                      _INDICATOR_COLUMNS))
+                                      _INDICATOR_COLUMNS),
+            exclude_rows=getattr(source, "exclude_rows", None) or None,
+            stats=stats)
         if cells is not None:
             tokens.extend(cells)         # CSV 面 = 指示符列(#1500/#1516)
         else:
+            # #1536 评审 P2-3:声明了行排除却走全文正则回退 = 过滤被绕过,
+            # 计数不静默(#747)
+            if getattr(source, "exclude_rows", None):
+                _count_skip(stats, "exclude_rows_bypassed_fallback")
             tokens.extend(_IP_RE.findall(text))
     valid = _ips_from_tokens(tokens, stats,
                              cidr_rows=getattr(source, "cidr_rows", True))
@@ -340,17 +464,30 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
 def sample_source_ips_with_stats(source, n: int,
                                  rng: random.Random | None = None,
                                  run_seed: int | None = None,
-                                 ) -> tuple[list[str], dict[str, int]]:
+                                 parser_face: bool | None = None,
+                                 ) -> tuple[list[str], dict[str, object]]:
     """sample_source_ips + 采样跳过统计(#747:二进制文件/非法 token 的
     跳过写进该源样本工件,宁少算 + 一切声明可证伪;#754 增 .gz 流式解压
     计数 gz_files_read / gz_truncated_files;解压失败单列
     gz_failed_decompress_files,#754 修批 D;#1506 增 non_ipv4_tokens ——
     #1509 评审 F8,非 IPv4 形单元格/声明外的网段 token 计数不再静默)。
-    stats 六键恒在,无跳过时值 0(工件 schema 稳定)。"""
+    stats 六键恒在,无跳过时值 0(工件 schema 稳定);excluded_rows /
+    exclude_rows_column_missing / exclude_rows_bypassed_fallback 三键
+    (#1536)只在声明了 exclude_rows 且相应情形发生时出现(评审 P2-4)。
+    #1673 回修(review-1715 P2-d):增 face(regex|parser,面标记)、
+    face_error(解析器面缺原始件/目录源 OSError 计数)、
+    members_after_gate(解析器面过闸成员探测地址数);解析器面下旧
+    六键结构性恒 0(计数点在旧面 token 循环,新面旁路整段读法)。"""
+    # face(review-1715 P2-d):工件面标记 —— 读工件的人分得出样本来自
+    # 哪个面;解析器面下跳过计数结构性恒 0(计数点在旧面 token 循环),
+    # 能给的成员计数走 members_after_gate,缺件走 face_error。
+    face = "parser" if parser_face_enabled(parser_face) else "regex"
     stats = {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
              "gz_files_read": 0, "gz_truncated_files": 0,
-             "gz_failed_decompress_files": 0, "non_ipv4_tokens": 0}
-    ips = sample_source_ips(source, n, rng, run_seed, stats)
+             "gz_failed_decompress_files": 0, "non_ipv4_tokens": 0,
+             "face_error": 0, "members_after_gate": 0, "face": face}
+    ips = sample_source_ips(source, n, rng, run_seed, stats,
+                            parser_face=parser_face)
     return ips, stats
 
 
