@@ -35,11 +35,7 @@ from ipdb._stix_build import bundle_for, canonical_json, target_object
 from ipdb._stix_model import (RELATION_DESTINATIONS, check_against_envelope,
                               identity_id)
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 ASOF = 1796860800.0   # 语料同一锚
 DOMAIN = "www.example.com"
@@ -106,7 +102,6 @@ def _assert_all_refs_resolve(bundle):
 
 # ── 1/2: A / AAAA 关系、目标对象库规范 id ─────────────────────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_resolves_to_a_record_and_target_addr_id():
     key_out = _minimal_key_out("domain", DOMAIN,
                                resolutions=_res([_rec(value="9.9.9.9")]))
@@ -131,7 +126,6 @@ def test_resolves_to_a_record_and_target_addr_id():
     _stix2.parse(bundle, allow_custom=True)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_resolves_to_aaaa_record_compressed_v6():
     key_out = _minimal_key_out(
         "domain", DOMAIN,
@@ -149,7 +143,6 @@ def test_resolves_to_aaaa_record_compressed_v6():
 
 # ── 3: CNAME 目标对象按 id 去重(与 subdomain-of 补的主域名同号) ──
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_resolves_to_cname_and_target_dedup():
     related = [{"type": "domain", "value": "example.com",
                 "relation": "subdomain-of", "first_seen": "2026-01-05",
@@ -176,7 +169,6 @@ def test_resolves_to_cname_and_target_dedup():
 
 # ── 4: stop_time 规则(历史写、单次观测省、倒置告警) ───────────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_historical_record_writes_stop_time_and_single_obs_safe(caplog):
     records = [
         _rec(value="1.1.1.1", first="2026-12-10T07:15:00Z",
@@ -211,7 +203,6 @@ def test_historical_record_writes_stop_time_and_single_obs_safe(caplog):
 
 # ── 5: NXDOMAIN / NODATA / 缺首见不产关系,记录原样留在原样块 ──────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_nxdomain_nodata_and_missing_start_time_produce_no_relation(caplog):
     records = [
         _rec(rtype="A", value=None, rcode=3, ttl=None),           # NXDOMAIN
@@ -240,7 +231,6 @@ def test_nxdomain_nodata_and_missing_start_time_produce_no_relation(caplog):
 
 # ── 6: 四个自定义属性与 resolver 真值 ─────────────────────────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_four_custom_properties_and_resolver_from_index():
     import re as _re
     rel_dest = RELATION_DESTINATIONS["domain_resolves_to"]
@@ -277,7 +267,6 @@ def test_four_custom_properties_and_resolver_from_index():
 
 # ── 7: 门 2h 两道证明 ─────────────────────────────────────────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_two_proofs_gate_2h_catches_extra_and_missing():
     from ipdb._stix_build import relationship_id, RADAR_NAME
     from ipdb import _stix_model as m  # noqa: F401  (bogus target id 种子用)
@@ -331,7 +320,6 @@ def _rel_for(bundle, value):
     return next(r for r in _rels(bundle) if r["target_ref"] == tgt["id"])
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_gate_2h_tamper_table():
     from ipdb._stix_build import relationship_id, RADAR_NAME
     from ipdb import _stix_model as m
@@ -457,7 +445,6 @@ def test_gate_2h_tamper_table():
 
 # ── 8: URL 键主机 source;零可产记录逐字节不变 ────────────────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_url_key_host_source_and_no_records_byte_identical():
     url = "https://www.example.com/login"
     key_out = _minimal_key_out("url", url,
@@ -652,7 +639,6 @@ def client(tmp_path, tiny_db):
         yield c
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_endpoint_resolutions_ninth_key_evict_and_bundle_roundtrip(client):
     look = client.get("/api/lookup", params={"q": DOMAIN}).json()
     res = look["resolutions"]
@@ -680,7 +666,6 @@ def test_endpoint_resolutions_ninth_key_evict_and_bundle_roundtrip(client):
 
 # ── 9b: 边界用例(P1-2 修批测试 9)──
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_resolves_to_duplicate_canonical_target_ttl_null_target_ids():
     # ① 同一规范目标重复出现两条记录(大小写域名 / 压缩与非压缩 IPv6):
     #   seen_resolves 与门 2h expected.setdefault 同口径保留首条,整包过门
@@ -724,7 +709,6 @@ def test_resolves_to_duplicate_canonical_target_ttl_null_target_ids():
     _stix2.parse(bundle, allow_custom=True)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_non_current_missing_or_date_only_last_seen_warns_no_stop_time(
         caplog):
     # ④ current=False 且 last_seen 缺 / 仅日期:WARNING 并省略 stop_time
@@ -757,7 +741,6 @@ def test_parse_full_ts_lowercase_t_and_z():
 
 # ── 10: 装配耗时读数(1 / 20 / 200 条;不断言上限) ─────────────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 @pytest.mark.parametrize("n", [1, 20, 200])
 def test_resolves_to_assembly_timing_1_20_200(n, capsys):
     records = [_rec(value=f"10.{i // 256}.{i % 256}.7",

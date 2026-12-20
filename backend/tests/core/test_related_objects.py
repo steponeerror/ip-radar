@@ -32,11 +32,7 @@ from ipdb import _apikeys, _auth
 from ipdb._evidence import Evidence
 from ipdb._sources._base import CsvSource
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 
 # 全部用合法 STIX id(<type>--<uuid>):stix2 会对 bundle 里的对象、
@@ -433,7 +429,6 @@ def _sorted_stripped(bundle, library_random_ids=False):
                   key=lambda o: json.dumps(o, sort_keys=True))
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_hash_key_appends_publisher_objects(client):
     """测试 9:发布者五对象原样在 bundle;我们产的 indicates 关系
     (source_ref = 该分类 Indicator,target_ref = 团伙)带署名。"""
@@ -475,7 +470,6 @@ def test_stix_hash_key_appends_publisher_objects(client):
         _uuid5(_NS, f"indicates|hash|{HASH_KEY}|c2-server|{GROUP_ID}"))
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_export_deterministic(client):
     """测试 10:同一键导出两次,剥掉库产易变字段后按 id 排序相等
     (我们产的关系 id 两次相同)。"""
@@ -493,14 +487,12 @@ def test_stix_export_deterministic(client):
     assert len(ids_a) == len(ids_b) == 1 and ids_a == ids_b
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_bundle_parses(client):
     """测试 11:导出的 bundle 是合法 STIX 2.1(往返不抛)。"""
     bundle = client.get("/api/stix", params={"q": HASH_RAW}).json()
     _stix2.parse(json.dumps(bundle), allow_custom=True)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_key_without_evidence_no_intrusion_set(client):
     """测试 12:没有该源证据的键,导出对象里没有任何 intrusion-set
     (其余输出与改前相同由 test_stix_keys.py 全绿兜住)。"""
@@ -509,7 +501,6 @@ def test_stix_key_without_evidence_no_intrusion_set(client):
     assert not any(o["type"] == "intrusion-set" for o in objs)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_append_related_objects_is_append_only(tmp_path):
     """测试 13(函数级):传入 bundle 的原有对象逐个不变、新对象接在
     尾部、传入字典没被偷改。"""
@@ -557,7 +548,6 @@ def test_append_related_objects_is_append_only(tmp_path):
     assert B2["type"] == baseline["type"] and B2["id"] == baseline["id"]
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_ip_key_new_objects_at_tail(client):
     """测试 13b(端点级):IP 键有证据时新对象都在列表尾部;老端点
     对同一地址没有 intrusion-set。"""
@@ -590,7 +580,6 @@ def test_stix_ip_key_new_objects_at_tail(client):
     _stix2.parse(json.dumps(r.json()), allow_custom=True)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_ip_key_without_evidence_endpoints_identical(client):
     """测试 14:IP 键没有该源证据时,GET /api/stix?q= 与老端点输出
     相同(stix2 库产对象的时间戳/随机 id 天然每次不同,剥掉再比,
@@ -653,7 +642,6 @@ def _our_rels(bundle):
             and o["id"] != REL_IND_ID]
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_attribution_lookup_by_source_name(client_b, caplog):
     """fix-B2 ①:证据只来自署名表之外的源 → 我们产的关系一条不发,
     导出里没有任何带 Ransomware.live 字样的对象,日志有 warning。"""
@@ -830,7 +818,6 @@ def test_related_stix_fetcher_scopes_to_request_and_dedupes(tmp_path):
         _registry.install_sources(prev)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_stix_append_failure_returns_unappended_bundle(
         client, fake_src, caplog):
     """fix-B2 ⑨:取数回调抛异常 → 200、bundle 没有追加对象、一条
