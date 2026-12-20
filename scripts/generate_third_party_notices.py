@@ -212,7 +212,8 @@ def check_committed(committed: str) -> None:
         len(_lock_packages(REPO_ROOT / "ops" / "package-lock.json")),
         len(_backend_packages(require_full_env=False)),
     )
-    if committed_sections[HEADER_HEAD] != expected_header:
+    # 小节切片含 build_notices 的 joiner("\n".join 各 part),比对侧补回同一 joiner。
+    if committed_sections[HEADER_HEAD] != expected_header + "\n":
         sys.exit("THIRD-PARTY-NOTICES gate: 头部(含三面合计数)与重新生成不一致,重跑 python scripts/generate_third_party_notices.py 后入库新件")
 
     for marker, lock_rel in (
@@ -224,7 +225,7 @@ def check_committed(committed: str) -> None:
             f"`{lock_rel}` 的 license 字段",
             _lock_packages(REPO_ROOT / lock_rel),
         )
-        if committed_sections[marker] != expected:
+        if committed_sections[marker] != expected + "\n":
             sys.exit(
                 f"THIRD-PARTY-NOTICES gate: {lock_rel} 面与重新生成不一致,"
                 "重跑 python scripts/generate_third_party_notices.py 后入库新件"
