@@ -265,6 +265,7 @@ def _minimal_repo(tmp_path: Path) -> Path:
         'threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十五家都没有：netapi_domains、spamdomains 与 sgitf_ai_agents 只有域名行),各自的 IP 证据一点没变。\n'
         '#1447 属性通道:芯片显示「域名注册日」;注册日来自每日新注册的域名清单;详情面板在「域名属性」区块显示。\n'
         '#1456 评审 P2-5:URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上。\n'
+        '#1576 评审 P2-1:十八个带证据索引的源一起建键库。\n'
         + ccs.ZH_REDLINE + '\n'
         + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
     (root / "doc/MANUAL.md").write_text(
@@ -277,6 +278,7 @@ def _minimal_repo(tmp_path: Path) -> Path:
         'registered domain list. It says how new the domain is; it is not an accusation. The expanded detail panel '
         'shows it in a dedicated "Domain attributes" block, with the source on hover.\n'
         '#1456 review P2-5: Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host\'s domain.\n'
+        '#1576 review P2-1: The eighteen sources with an evidence index also build key stores.\n'
         + ccs.EN_REDLINE + '\n'
         + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
     # #1007 红线组的夹具(规范侧 doc/CONTEXT.md / README.md + zh 镜像
