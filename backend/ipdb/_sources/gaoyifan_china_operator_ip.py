@@ -36,6 +36,9 @@ class GaoyifanChinaOperatorIPSource(Source):
     filename = "gaoyifan_china_operator_ip.txt"
     fields = ("country_code", "ip_range")   # 不投任何指控字段
     stale_days = 7                  # 上游 Actions 日更;7d silence = feed dead
+    # #1612:refresh_period_h = 24(#1169 旋钮)——上游 Actions 日更而旧档 7 天,
+    # 数据最老 ~7 天;账本 unchanged 0/4(explore-51,2026-12-20),提档代价 ~0.61s 重建/天。
+    refresh_period_h = 24
     reliability = 0.85              # BGP+RIR 派生社区发布(cn_isp 同档)
     provenance_tier = "B"           # 社区
     authoritative_for = ()          # corroboration only(country_code 投票)

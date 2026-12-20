@@ -61,6 +61,9 @@ class SgitfAiAgentsSource(Source):
     fields = ("is_malicious",)
     classification_type = "offensive-ai-agent"   # 词表已有,不开新槽
     verdict = "suspicious"             # 出版方三句「不是结论」(见模块头注)
+    # #1612:refresh_period_h = 24(#1169 旋钮)——上游日拷贝(主页自述)而旧档
+    # 3 天,提档代价推断 <5s 重建/天(explore-51,2026-12-20,无实测读数)。
+    refresh_period_h = 24
     stale_days = 3                     # 主页「We copy the list once a day.」,
                                        # 12-19 抓时 last copied 15 Dec——与日更
                                        # 对不上,留 3 天余量(档案值)

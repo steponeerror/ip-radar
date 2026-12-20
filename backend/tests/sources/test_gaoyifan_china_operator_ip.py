@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from ipdb._scheduler import _period_of
 from ipdb._sources.gaoyifan_china_operator_ip import GaoyifanChinaOperatorIPSource
 
 
@@ -168,3 +169,13 @@ def test_v4_failure_records_redacted_error_tail(tmp_path: Path, monkeypatch):
     assert "SECRET" not in tail
     assert "china.txt?token=SECRET" not in tail
     assert "?q=REDACTED" in tail
+
+# ── #1612:刷新周期提前到 24h 档(上游日更/小时更,旧档 7 天) ──────────────
+
+def test_refresh_period_declared_24h():
+    """#1612:声明 refresh_period_h = 24(#1169 旋钮)——上游节拍见源内注释,
+    旧 7 天档数据最老 ~7 天,提档后最老 ≈1 天。stale_days 不动作断供告警线;
+    _period_of 走声明分支返回 86400(explore-51,2026-12-20)。"""
+    assert GaoyifanChinaOperatorIPSource.refresh_period_h == 24
+    assert GaoyifanChinaOperatorIPSource.stale_days == 7
+    assert _period_of(GaoyifanChinaOperatorIPSource.stale_days, GaoyifanChinaOperatorIPSource.refresh_period_h) == 86400

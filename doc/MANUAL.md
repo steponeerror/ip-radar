@@ -487,6 +487,8 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **Lookups answer 503 "database is warming up"** — normal during first build; the banner tracks progress. If it persists past the RAM-tiered window (15–30 min), check `docker logs` for a source stuck in retry loops, and check disk — a full volume stalls builds. `503 no-sources` means every source is disabled: re-enable on the Sources tab.
 
+**Reading container logs** — every log line carries an application-level UTC timestamp, and the json-file driver timestamps the log file itself (`timestamps: "true"` in the ipradar service of `docker-compose.yml`, effective on container recreation). Each line therefore shows two timestamps: the docker prefix uses the daemon's local timezone (Europe/Berlin on the production host), while the in-line asctime is UTC — both carry explicit offsets; for clock correlation trust the in-line asctime (UTC). The compose healthcheck hits `GET /api/db-status` every 30 seconds from inside the container (127.0.0.1); those hits do not produce access-log lines (4xx/5xx are still kept), while `/api/db-status` requests from humans through the gateway are logged as usual.
+
 **Keyed sources keep failing** — the Tasks tab failure text names the missing env (`OTX_API_KEY not set…`). Keys go in `.env.local` (gitignored), then `docker compose up -d` to apply.
 
 **A source shows `stale` for days** — look at its row's content age vs refresh period. Content age growing while refreshes "succeed" = the upstream froze (see [retire](#6-source-lifecycle-add--evaluate--tune)). Wall-clock age growing with failures = check the failure text; transient network errors retry on a backoff ladder (three consecutive real failures trip an alert if configured — [Operations](#9-operations)).
@@ -635,7 +637,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | firehol `*` | [FireHOL](https://github.com/firehol/blocklist-ipsets) | Level1/2 + abusers/proxies/webserver sublists | |
 | blocklist_de `*` | [Blocklist.de](https://www.blocklist.de/) | 10 attack-type sublists + aggregate | |
 | emerging_threats | [Proofpoint ET](https://rules.emergingthreats.net/) | Provenance-curated firewall blocklist | |
-| binarydefense | [Binary Defense](https://www.binarydefense.com/banlist.txt) | Honeypot attacker banlist | |
+| binarydefense | [Binary Defense](https://binarydefense.com/banlist.txt) | Honeypot attacker banlist | |
 | bruteforce | [BruteForceBlocker](https://danger.rulez.sk/) | SSH brute-force attacker IPs | |
 | ciarm | [CINS Army](https://cinsscore.com/) | Passive-reputation bad-guys list | |
 | greensnow | [GreenSnow](https://greensnow.co/) | Compromised-host blocklist | |
