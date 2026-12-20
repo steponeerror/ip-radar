@@ -63,6 +63,10 @@ def api_smoke(base: str) -> bool:
             "Content-Type": "application/json",
             "x-ipradar-client": "web",
             "Origin": base,
+            # 演示站前置 Cloudflare:urllib 缺省 UA(Python-urllib/3.x)
+            # 被 CF 当 bot 回 403(2026-12-21 fix1734 实跑);带浏览器 UA 直过。
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                          "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         },
         method="POST",
     )
