@@ -837,7 +837,7 @@ def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[
     stats = {"scanned": 0, "skipped_big": 0, "skipped_binary": 0, "unreadable": 0,
              "excepted_files": 0, "excised": 0, "hits": 0, "ok": 0, "approx": 0,
              "doc_repo_penetrated": 0}
-    # 文档仓穿透可见性(#1428 评审 P2-4):主检出场景(docs 在场)白名单文件缺席 =
+    # 文档仓穿透可见性(#1428 评审 P2-4):主检出场景(docs/.git 在场,_docs_is_repo,#1474)白名单文件缺席 =
     # 比对面悄悄收缩 = 红(CI 与工作树没有 docs 目录,不触发);缺档时 GREEN 行的
     # 穿透计数 N=0 照样看得见,不再静默。
     if _docs_is_repo(root):
