@@ -12,9 +12,9 @@
 | 面 | 成功 | 失败/拒跑 |
 |---|---|---|
 | 形状 | `{ok:true, round, pkg, usage, queue_writes, verify, pipeline}` | `{ok:false, round, error:{code,message}, pkg?}` |
-| health | `round:"health"`,`pipeline:{round_id, resumed_from, replayed_of, stages, finding_exits?}` | 拒跑 `code:"budget_monthly"`;运行期失败码闭集同旧(ERROR_CODES) |
+| health | `round:"health"`,`pipeline:{round_id, resumed_from, replayed_of, stages, finding_exits?}` | 拒跑 `code:"budget_monthly"`(月帽)/ `code:"slot_taken"`(同调度窗重复轮守卫,#1633,tasks/round-slot-guard.mjs);运行期失败码闭集同旧(ERROR_CODES) |
 | discover | `round:"discover"`,六步 stages;域键 `issues_opened: N`(#384,2026-11-22 起:ENQUEUE 出口改 GH issue 的开票计数,真源=enqueue 相位 checkpoint;faux 轮恒 0——零外发律) | 同上 |
-| add | `round:"add"`,六相位 stages(VERIFY→DOSSIER→IMPLEMENT→GATE→REPORT→CLOSE;bench 形态五相位,DOSSIER 跳过不记 stage);域键 `source`+`sandbox:{root,branch,sha}`,`pkg` 恒 null,`queue_writes` 恒空(轮零队列写口,spec 2026-11-11-add-round 定案 9) | 拒跑 `code:"budget_monthly"`;运行期失败码闭集(词面见 pipeline-core/error-codes.mjs ERROR_CODES,不在此抄数)+ add 域词 `card_missing` / `card_not_approved` / `duplicate_publisher` / `freshness_gate` / `gate_failed` |
+| add | `round:"add"`,六相位 stages(VERIFY→DOSSIER→IMPLEMENT→GATE→REPORT→CLOSE;bench 形态五相位,DOSSIER 跳过不记 stage);域键 `source`+`sandbox:{root,branch,sha}`,`pkg` 恒 null,`queue_writes` 恒空(轮零队列写口,spec 2026-11-11-add-round 定案 9) | 拒跑 `code:"budget_monthly"`(月帽)/ `code:"slot_taken"`(同调度窗重复轮守卫,#1633,tasks/round-slot-guard.mjs);运行期失败码闭集(词面见 pipeline-core/error-codes.mjs ERROR_CODES,不在此抄数)+ add 域词 `card_missing` / `card_not_approved` / `duplicate_publisher` / `freshness_gate` / `gate_failed` |
 
 失败结果单差异注:旧 pipeline 轮失败结果单含 `pipeline` 字段(composeEnvelope 失败分支),v2 失败结果单无——已声明差异面(见 SHADOW-RUNBOOK §已知差异);`error.code` 语义同该闭集(词面单源=ERROR_CODES,不抄数)。
 

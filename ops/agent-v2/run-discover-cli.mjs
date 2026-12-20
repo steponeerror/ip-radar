@@ -44,7 +44,7 @@ export async function runDiscoverRound(opts) {
   // 轮 id 形状律(P2-5,旧 mkCtx:156 同律;先于准入——note-9 同序):
   if (!/^\d{4}-\d{2}-\d{2}-\d{4}-discover(-r\d+)?$/.test(roundId ?? ""))
     return { status: "failed", error: { code: "bad_round", message: `round_id 形状须 YYYY-MM-DD-HHMM-discover:${roundId}` } };
-  // 同槽守卫(#1633;先于月帽准入——拒跑零花费零台账副作用):同 UTC 日同型已有进行中/已完成
+  // 同槽守卫(#1633;先于月帽准入——拒跑零花费零台账副作用):同调度窗同型已有整轮完成
   // 轮 → refused(slot_taken);failed/aborted 补跑与 --force 显式补跑放行,同 roundId 幂等重入不拦。
   const slot = slotTaken({ roundId, opsRoot: opsRootOf(env), force: opts.force === true, stderr: opts.stderr ?? process.stderr });
   if (slot.skip) {
