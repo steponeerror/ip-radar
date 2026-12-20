@@ -442,7 +442,9 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 ## 8. 故障排查
 
-**查询答 503 "database is warming up"**——首次构建期的常态;横幅在跟踪进度。若超过 RAM 分档窗口(15–30 分钟)仍如此,查 `docker logs` 看是否有源卡在重试循环,查磁盘——卷满了会拖死构建。`503 no-sources` 表示所有源都被禁了:去 Sources tab 重新启用。
+**查询答 503 "database is warming up"**——首次构建期的常态；横幅在跟踪进度。若超过 RAM 分档窗口（15–30 分钟）仍如此，查 `docker logs` 看是否有源卡在重试循环，查磁盘——卷满了会拖死构建。`503 no-sources` 表示所有源都被禁了：去 Sources tab 重新启用。
+
+**读容器日志**——每行日志带应用级 UTC 时间戳，落盘日志由 json-file 驱动加时间戳（`docker-compose.yml` 里 ipradar 服务的 `timestamps: "true"`，容器重建时生效）。compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（5xx 仍保留）；人经网关查 `/api/db-status` 照常记录。
 
 **key 源一直失败**——Tasks tab 的失败文本会点名缺的环境变量(`OTX_API_KEY not set…`)。key 放进 `.env.local`(gitignored),然后 `docker compose up -d` 生效。
 
