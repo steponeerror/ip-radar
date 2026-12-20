@@ -24,7 +24,7 @@ MANAGED: dict[str, list[str]] = {
     "IPINFO_TOKEN": ["ipinfo_lite"],
     "IP2PROXY_TOKEN": ["ip2proxy"],
     "OTX_API_KEY": ["otx", "otx_subscribed"],
-    "ABUSECH_AUTH_KEY": ["threatfox", "urlhaus"],
+    "ABUSECH_AUTH_KEY": ["threatfox", "urlhaus", "malwarebazaar"],
     # 2026-12-09 用户扩裁 #1017:Ransomware.live TAXII 订阅(单源单 key)。
     "RANSOMWARE_LIVE_API_KEY": ["ransomware_live"],
 }

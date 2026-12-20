@@ -822,6 +822,97 @@ _LOGIN_DETAIL_MESSAGE = {
     "LOGIN_USER_NOT_VERIFIED": "account email is not verified",
 }
 
+# ── #1616:admin 登录失败审计日志(票面选项 a:只加日志,不接告警)──
+# 挂在全局 HTTP 异常 handler 汇合而不是包装 login 端点:端点包装会破坏
+# test_ratelimit.test_limit_decorators_below_route_decorators 钉的「路由持有
+# 包了限流的那一层」红线(#482 的 __wrapped__ 同一性断言),而 handler 汇合
+# 天然覆盖两条失败路径(400 凭据错走 _http_error_handler,429 限流踢走
+# _rate_limit_handler);成功响应不经过任何 handler = 成功不记一行。审计行
+# 只读表单 username 字段与来源地址,credentials 其余字段(密码)永不入日志。
+_login_audit_logger = logging.getLogger("ipradar.admin_login")
+# 账号标识的安全预算(评审 r2 P1-2):超过即记 <malformed>,原文不进日志;
+# 截断线同值,脱敏输出兜底截断。400 路径每 IP 每分钟 5 行,不限长会把
+# json-file 50m×3 的轮转预算打穿(Starlette 每字段 1MiB 缺省上限)。
+_LOGIN_ID_MAX_CHARS = 64
+_LOGIN_ID_ALLOWED = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-@")
+
+
+def _mask_login_id(username: str) -> str:
+    """账号标识脱敏(评审 r2 P1-2 二次回修):username 是匿名端点上的
+    攻击者可控输入,先过整条安全闸——含不可打印字符(控制字符/日志注入)
+    或超 _LOGIN_ID_MAX_CHARS 的直接记 "<malformed>",原文一字不进日志;
+    过闸后只保留 [A-Za-z0-9._-@],允许集外字符(含空格/引号/分号等
+    可打印字符——否则 `x@a reason=rate_limited` 能伪造审计行字段,
+    评审 r3 P2-1)一律替换成 "?";再按 localpart 规则脱敏(长度 >2
+    留前 2 字符 + "***",≤2 整段打码,不半泄露);域保留(运维能分辨
+    撞的是哪个账号面)但同样过滤;最后整条截到 _LOGIN_ID_MAX_CHARS
+    加 "…" 兜底。"""
+    if len(username) > _LOGIN_ID_MAX_CHARS or \
+            any(not ch.isprintable() for ch in username):
+        return "<malformed>"
+
+    def _clean(s: str) -> str:
+        return "".join(
+            ch if ch in _LOGIN_ID_ALLOWED else "?"
+            for ch in s)
+
+    if "@" in username:
+        local, _, domain = username.partition("@")
+        local, domain = _clean(local), _clean(domain)
+        masked = (local[:2] + "***@" + domain if len(local) > 2
+                  else "***@" + domain)
+    else:
+        whole = _clean(username)
+        masked = whole[:2] + "***" if len(whole) > 2 else "***"
+    if len(masked) > _LOGIN_ID_MAX_CHARS:
+        return masked[:_LOGIN_ID_MAX_CHARS] + "…"
+    return masked
+
+
+def _login_fail_reason(status: int, detail_name: str | None = None) -> str:
+    """失败原因闭集类别(审计检索用):400 且 detail 是 fastapi-users 的
+    LOGIN_* 枚举 = 凭据错;400 其余 detail = 表单本身解析不了
+    (malformed_form,评审 r2 P2);429 = 限流踢;其余状态码留
+    http_<code> 兑底——实际不可达:admin 未配置走 ApiError handler、
+    缺字段走校验 handler,都不经过这里(写明审计只盖 400 / 429)。"""
+    if status == 400:
+        return ("bad_credentials"
+                if detail_name and detail_name.startswith("LOGIN_")
+                else "malformed_form")
+    if status == 429:
+        return "rate_limited"
+    return f"http_{status}"
+
+
+async def _audit_login_failure(request: Request, status: int,
+                               detail_name: str | None = None) -> None:
+    """POST /api/auth/jwt/login 的失败响应汇合点,记一条 WARNING;
+    其余路径/方法直接返回(判空先行,零开销)。"""
+    if not (request.method == "POST"
+            and request.url.path == "/api/auth/jwt/login"):
+        return
+    username = ""
+    if status == 400:
+        # 400(凭据错/表单解析失败)读表单取 username:体已被 FastAPI 路由
+        # 层读过(路由签名摊平表单字段,先于限流与依赖),Starlette 缓存
+        # _form,这里再调只是缓存命中零 IO(r1 评审的「第二读」前提有误,
+        # r2 评审订正)。429 分支不碰体——不为读体,只为让 429 行不携带
+        # 攻击者输入,id 记 "-"(限流桶计所有尝试,不代表该账号存在、
+        # 不代表凭据对错;暴力探测与管理员连错靠 ip 字段区分)。
+        try:
+            form = await request.form()
+            username = str(form.get("username") or "")
+        except Exception:
+            username = ""
+    _login_audit_logger.warning(
+        "admin login failed: id=%s ip=%s reason=%s",
+        _mask_login_id(username) if username else "-",
+        request.client.host if request.client else "unknown",
+        _login_fail_reason(status, detail_name),
+    )
+
+
 
 def _reason_code(headers: dict | None):
     """X-IPRadar-Reason 头 → (语义码, retry_after);无头返回 None。"""
@@ -880,6 +971,8 @@ async def _http_error_handler(request, exc: StarletteHTTPException):
     else:
         message = str(exc.detail) if exc.detail else \
             HTTPStatus(exc.status_code).phrase
+    await _audit_login_failure(request, exc.status_code,
+                               detail_name=detail_name)
     return JSONResponse(
         status_code=exc.status_code,
         content=envelope(code, message, retry_after=retry_after),
@@ -916,6 +1009,7 @@ async def _rate_limit_handler(request, exc: RateLimitExceeded):
             retry = max(int(_stats[0] - time.time()) + 1, 1)
         except Exception:
             retry = 1
+    await _audit_login_failure(request, 429)
     return JSONResponse(
         status_code=429,
         content=envelope(ErrorCode.rate_limited.value, "rate limit exceeded",

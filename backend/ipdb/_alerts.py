@@ -266,7 +266,7 @@ def observe_update(source: str, mtime: float,
     新事件」的那一刻才调用一次,结果写进 update_events.content_hash。
     必须传函数而非先算好的值:记不记由本函数内部比水位决定,而平时每
     30 分钟的扫描绝大多数轮不落新事件,每次扫描白算 sha256 是纯浪费
-    且只在落新事件时算,94 个源的数据文件合计 ≈2.0GB(72 源时代实测
+    且只在落新事件时算,95 个源的数据文件合计 ≈2.0GB(72 源时代实测
     (性能是预算出来的,哲学 9)。量级(主会话 2026-11-26 生产镜像实测,
     1.52GB;rir_org 六文件 ≈450MB 加入后未另测;+loldrivers ≈1MB 未另测),最大的源是
     rir_abuse 与 rir_org(rir_abuse RIPE+AFRINIC 两文件 388MB,
@@ -961,21 +961,31 @@ def count_ops_state(scope: str | None = None) -> int:
 
 def list_ops_state(scope: str | None = None) -> list[dict]:
     """#1605 只读读口(design-1580 §4.1 变体):ops_alert_state 行清单,
-    scope None = 全表;每行 {scope, dedup_key, active_since, last_notified},
-    _ops_notify._render_digest 的键清单消费。只读,不改表结构。"""
+    scope None = 全表;每行 {scope, dedup_key, active_since, last_notified,
+    send_fail_count, send_fail_at}。send_fail_count = meta_json 失败账的已败
+    次数(#1579 形;
+    无账/坏形态 = 0)——#1658:#1589 后 last_notified IS NULL 同时表示「首见
+    挂起」与「发送失败退避中」,不取 meta_json 两态不可分,摘要读口带出失败账
+    供 _ops_notify._render_digest 区分文案;send_fail_at = 失败账时刻(#1658
+    评审 P1-A:摘要按 _send_retry_at 判断退避窗是否已过,无账 = None)。只读,
+    不改表结构。"""
     with closing(_connect()) as conn:
         if scope is None:
             rows = conn.execute(
-                "SELECT scope, dedup_key, active_since, last_notified"
+                "SELECT scope, dedup_key, active_since, last_notified, meta_json"
                 " FROM ops_alert_state ORDER BY scope, dedup_key")
         else:
             rows = conn.execute(
-                "SELECT scope, dedup_key, active_since, last_notified"
+                "SELECT scope, dedup_key, active_since, last_notified, meta_json"
                 " FROM ops_alert_state WHERE scope = ?"
                 " ORDER BY dedup_key", (scope,))
         return [
             {"scope": r[0], "dedup_key": r[1],
-             "active_since": r[2], "last_notified": r[3]}
+             "active_since": r[2], "last_notified": r[3],
+             "send_fail_count": _fail_count(r[4]),
+             # #1658 评审 P1-A:带出失败时刻,摘要判退避窗用(_send_retry_at)
+             "send_fail_at": (float(f["at"])
+                              if (f := _send_fail_state(r[4])) else None)}
             for r in rows
         ]
 

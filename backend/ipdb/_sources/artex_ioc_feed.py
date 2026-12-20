@@ -208,6 +208,24 @@ class ArtexIocFeedSource(Source):
                                         # 关 4418,差 = 27 条 cidr 行,
                                         # #1516,#1528 评审订正读数)
     publisher = "artex_ioc_feed"
+    # 采样面行排除(#1536,所有者 2026-12-20 裁「做」;评审 P1-1 补
+    # category 列):_select 会丢但可枚举的档全进声明 —— tier:compromised
+    # (受害主机段,原因串 tier:compromised)与 category 五类 monitor 不收
+    # + llm-reseller(这两类 _select 不看 tier 就丢,语义等价),评估采样
+    # 面同口径不采 —— 考题只取会入库的档,否则哨兵抽到不入库的行必然
+    # not-accused(实发:抽 20 期望落不入库行 ≈2.4 条,17/20、18/20 红
+    # 即此因)。声明式过滤,不按源名硬编码;只影响采样面,入库与查询路
+    # 径零变化(证据永不灭失,原始文件原样)。
+    # _select 剩余丢弃原因不在声明里,两侧对钉测试
+    # test_sampling_pool_iff_ingest_accepts 只对夹具 ipv4 行全等:
+    # type:cidr(网段形状,cidr_rows=False 已在采样面挡)、tier 空或
+    # monitor/block 之外的其他档、category-unmapped(闭集外的类目是开
+    # 集,枚举不尽 —— (列, 值集) 声明表达不了;实文件里这三类合计是
+    # 少数,残余混入风险记在这里,不静默)。
+    exclude_rows = {
+        "tier": frozenset({"compromised"}),
+        "category": _MONITOR_SKIP_CATEGORIES | {_LLM_RESELLER_CATEGORY},
+    }
     # 所有者 2026-12-20 裁 #1458 9.14:声明出版方 "Defensive Networks"
     # (照 threatfox / netapi 的声明方式,#1059 起「代码记录自己的决策」)。
     # 但 #1059 的 _apply_publishers 守卫要求单成员组的声明必须 = 源名
