@@ -2,7 +2,8 @@
 // 零幸存信号的健康轮,TRIAGE/SYNTH 不再放模型子任务——直落 canned 工件
 // (03-triage-hypotheses.json hypotheses=[] + digest「本轮零筛后信号」+ 转录标记件;
 // 07-synth-report.md 三节 + 计数契约同款 + 转录标记件),G_TRIAGE/G_SYNTH 门照评照过,
-// DEEP 金轨迹保活回路不动(#162 裁定①),ledger 行形状不变 + canned 标注。
+// DEEP 金轨迹保活回路不动(#162 裁定①),ledger 行形状不变(canned 不进台账行;review-1645 P1:
+// 行尾尾注会被 daily-digest parseLedgerRows 与后端 _ops_read 判 unknown——空轮行形与非空轮逐字同)。
 // 非空轮不变 = health-e2e.test.mjs 首测全量钉(信封相位表/工件/transcript 逐字面)。
 import "./.e2e-env.mjs"; // 首位:env 先行件(EVAL_PY=shared.mjs 加载期常量,晚设无效)
 import test from "node:test";
@@ -60,7 +61,7 @@ function seedWorldEmpty(roundId) {
 
 const jsonOf = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
 
-test("空轮短路 E2E:零幸存信号轮 TRIAGE/SYNTH canned 直落,零模型调用(DEEP 保活保留),门照过,台账带 canned 标注(#1631)", async () => {
+test("空轮短路 E2E:零幸存信号轮 TRIAGE/SYNTH canned 直落,零模型调用(DEEP 保活保留),门照过,台账行形不变(#1631)", async () => {
   const roundId = "2026-12-20-1900-health";
   const w = seedWorldEmpty(roundId);
   const storage = await openNodeSqliteStorage(path.join(w.tmp, "t.sqlite"));
@@ -92,6 +93,9 @@ test("空轮短路 E2E:零幸存信号轮 TRIAGE/SYNTH canned 直落,零模型�
       assert.equal(stage("SYNTH").usage, null, "SYNTH canned 零 usage");
       assert.equal(stage("DISPATCH").status, "skipped", "既有 no_need_deep 跳过面不变");
       assert.equal(stage("DEEP").status, "done", "DEEP 保活回路不动(#162 裁定①)");
+      // 零模型调用面(TRIAGE/SYNTH canned):唯一模型调用=DEEP 保活一次,直接钉 09-budget.json 读数(review-1645 P2)
+      const budget = jsonOf(path.join(w.roundDir, "09-budget.json"));
+      assert.equal(budget.readings.model_calls, 1, `空轮模型调用数=1(DEEP 保活;票面口径):${JSON.stringify(budget.readings)}`);
       // usage 求和律:唯一模型花费=DEEP 保活一次调用
       assert.equal(env.usage.totalTokens > 0, true, `DEEP faux usage 在:${JSON.stringify(env.usage)}`);
       const sumUsage = env.pipeline.stages.filter((s) => s.usage).reduce((a, s) => a + s.usage.totalTokens, 0);
@@ -118,9 +122,10 @@ test("空轮短路 E2E:零幸存信号轮 TRIAGE/SYNTH canned 直落,零模型�
         assert.ok(rec?.pass, `${g} 在 canned 路径过:${JSON.stringify(rec)}`);
       }
       assert.ok(!gates.records.some((r) => !r.pass), `无门败:${JSON.stringify(gates.records)}`);
-      // —— 台账:行形状不变 + canned 标注;TRIAGE/SYNTH usage=0(账面不背离)——
+      // —— 台账:行形状与非空轮逐字同(轮 id 后紧跟 |,无尾注;review-1645 P1 钉行形)——
       const ledger = fs.readFileSync(w.ops + "/ledger.md", "utf8");
-      assert.ok(ledger.includes(`${roundId} canned=TRIAGE+SYNTH`), `台账行带 canned 标注:\n${ledger}`);
+      assert.match(ledger, new RegExp(`pipeline:${roundId} \\|`), `台账行形状不变(空轮=非空轮同形):\n${ledger}`);
+      assert.ok(!ledger.includes("canned="), `台账行无 canned 尾注:\n${ledger}`);
       // —— 06 manifest:零行(ITEMIZE 空转照跑,round_health_tick 挂点不变)——
       const m = jsonOf(path.join(w.roundDir, "06-itemize-manifest.json"));
       assert.deepEqual(m.rows, []);
@@ -137,4 +142,20 @@ test("空轮短路 E2E:零幸存信号轮 TRIAGE/SYNTH canned 直落,零模型�
       assert.equal(state.stages.find((s) => s.name === "TRIAGE")?.canned, "empty_round");
     } finally { await harness.close(context); }
   } finally { w.restore(); fs.rmSync(w.tmp, { recursive: true, force: true }); }
+});
+
+test("空轮谓词工件缺席=非空口径:emptyRoundSurvivors/synthCannedEligible 都不判真(review-1645 P2 对称)", async () => {
+  const { emptyRoundSurvivors, synthCannedEligible } = await import("../tasks/health-round.mjs").then(() => import("../../pipeline-core/pipeline/steps.mjs"));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-empty-pred-"));
+  try {
+    const ctx = { dir: tmp }; // 空目录:02/03/06 工件全缺席
+    assert.equal(emptyRoundSurvivors(ctx), false, "02 缺席 → 不判空轮");
+    assert.equal(synthCannedEligible(ctx), false, "03/06 缺席 → 不判 eligible");
+    // 坏 JSON(读回 null)同口径
+    fs.writeFileSync(path.join(tmp, "02-verify-survivors.json"), "{broken");
+    fs.writeFileSync(path.join(tmp, "03-triage-hypotheses.json"), "{broken");
+    fs.writeFileSync(path.join(tmp, "06-itemize-manifest.json"), "{broken");
+    assert.equal(emptyRoundSurvivors(ctx), false, "02 坏件 → 不判空轮");
+    assert.equal(synthCannedEligible(ctx), false, "03/06 坏件 → 不判 eligible");
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
