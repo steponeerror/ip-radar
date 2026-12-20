@@ -2,7 +2,9 @@
 (#1510 切片 1, design-1510 §5 切片 1 / §6 问题 3+4).
 
 Contract:
-- ``data_license`` is either ``None`` (undeclared) or an SPDX license
+- ``data_license`` is either ``None`` (not yet recorded in this field —
+  the first batch covers only the declared set; may mean the upstream states no
+  license, or simply has not been checked) or an SPDX license
   expression identifier: a standard SPDX id (CC-BY-4.0, CC-BY-NC-4.0, …) or
   a custom ``LicenseRef-<name>`` term (SPDX allows LicenseRef- for licenses
   that have no standard id).
@@ -15,8 +17,8 @@ Contract:
 """
 import re
 
+import ipdb._registry as _registry
 from ipdb._sources._base import SourceBase
-from ipdb._registry import build_default_registry
 
 # #1510 design-1510 §1.1 的十二家受限源(明文限商用 / 禁商售 / 只给非营利 /
 # 没有授权文字)+ §5 切片 1 点名的五家(CC BY 四家 + 有署名要求的 spamhaus)。
@@ -60,8 +62,9 @@ _SPDX_RE = re.compile(r"^(LicenseRef-[A-Za-z0-9.-]+|[A-Za-z0-9][A-Za-z0-9.-]*)$"
 
 
 def _all_source_classes() -> dict:
-    reg = build_default_registry()
-    return {s.name: s for s in reg.sources()}
+    # 共享预建注册表(build_default_registry 的 docstring:只在模块 import
+    # 末尾调一次;#1520 评审 P3-1)。
+    return {s.name: s for s in _registry.default.sources()}
 
 
 class TestDataLicenseDecls:
@@ -76,7 +79,7 @@ class TestDataLicenseDecls:
 
     def test_values_are_spdx_or_none(self):
         """全部源类的 data_license 只许 SPDX 标识或 None。"""
-        for src in build_default_registry().sources():
+        for src in _registry.default.sources():
             lic = getattr(src, "data_license", None)
             assert lic is None or _SPDX_RE.match(lic), (
                 f"{src.name}: data_license {lic!r} is neither None nor an "
@@ -109,19 +112,23 @@ class TestDataLicenseDecls:
             if "text" in attr:
                 assert attr["text"], f"{name}: empty attribution text (#1510)"
         # 条款原文逐字署名串的三家必须带 text(mirage / offensive_agency
-        # 条款明文给串;artex LICENSE-DATA.md 逐字要求)。
-        for name in ("mirage_feed", "offensive_agency", "artex_ioc_feed",
-                     "threatcluster"):
+        # 条款明文给串;artex LICENSE-DATA.md 逐字要求)。threatcluster 不在
+        # 名单:条款只要 "with attribution",没给逐字串(#1520 评审 P2-1)。
+        for name in ("mirage_feed", "offensive_agency", "artex_ioc_feed"):
             assert sources[name].attribution.get("text"), (
                 f"{name}: upstream terms require a verbatim attribution "
                 f"string (#1510)")
 
     def test_base_default_undeclared(self):
-        """基类缺省 = 未声明:现役其余源零声明零行为变化。"""
+        """基类缺省 = 本字段未录入:现役其余源零声明零行为变化。"""
         assert SourceBase.data_license is None
         assert SourceBase.attribution is None
-        for src in build_default_registry().sources():
+        for src in _registry.default.sources():
             if src.name not in DECLARED_SOURCES:
                 assert getattr(src, "data_license", None) is None, (
                     f"{src.name}: declares data_license but is outside the "
                     f"#1510 declared set — extend EXPECTED_LICENSES/闭集 first")
+                # 对称断言(#1520 评审 P3-2):attribution 同口径。
+                assert getattr(src, "attribution", None) is None, (
+                    f"{src.name}: declares attribution but is outside the "
+                    f"#1510 declared set")

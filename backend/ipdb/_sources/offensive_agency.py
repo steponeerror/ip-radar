@@ -137,7 +137,8 @@ class OffensiveAgencySource(Source):
     name = "offensive_agency"
     # #1510 切片 1:upstream STIX identity object verbatim (module note)
     data_license = "CC-BY-4.0"
-    attribution = {"name": "ONYPHE via offensive.agency", "url": "https://www.offensive.agency",
+    # name 逐字对齐前端 CSV_ATTRIBUTION 同源条目(#1520 评审 P2-2)。
+    attribution = {"name": "offensive.agency (data by ONYPHE)", "url": "https://www.offensive.agency",
                   "text": "Data by ONYPHE (https://www.onyphe.io), published by offensive.agency. Free to use, please credit both."}
     category = "threat"
     url = "https://www.offensive.agency/api/v1/feeds/hosts.ndjson"

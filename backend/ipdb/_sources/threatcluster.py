@@ -95,8 +95,9 @@ class ThreatClusterSource(CsvSource):
     name = "threatcluster"
     # #1510 切片 1:terms page verbatim (module note 2026-12-19)
     data_license = "LicenseRef-ThreatCluster-Community"
-    attribution = {"name": "ThreatCluster", "url": "https://threatcluster.io",
-                  "text": "Public feeds (RSS, the ransomware feed, the IOC blocklist, MISP) are free to use in your own environment and in non-commercial community defense work, with attribution to ThreatCluster. Redistributing them as part of a commercial product or service requires a license."}
+    # 条款只要求 "with attribution to ThreatCluster",没有给出逐字署名串
+    # → 不填 text(那段许可原文不是署名串,逐字在模块头注;#1520 评审 P2-1)。
+    attribution = {"name": "ThreatCluster", "url": "https://threatcluster.io"}
     category = "threat"
     url = "https://threatcluster.io/api/iocs/public/feed.csv"
     filename = "threatcluster.csv"   # feed.csv + hashes.csv join(甲-1,见模块 docstring)
