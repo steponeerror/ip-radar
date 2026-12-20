@@ -551,6 +551,7 @@ export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist =
       const prev = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
       if (prev?.round_id === roundId) {
         if (prev.candidates_file) prevExtra.candidates_file = prev.candidates_file; // #563 清单件指向不丢
+        if (prev.list_truncated) prevExtra.list_truncated = true; // #1653 review-1681 P1:截断告警键带回——同轮重入/点扫重入不调 listOnce,重写工件若不带回会把上一程的 list_truncated 抹掉(已记 exists 行是按截断清单判的,证据永不灭失)
         if (Number.isFinite(prev.n_candidates)) prevExtra.n_candidates = prev.n_candidates;
         if (Array.isArray(prev.issues) && prev.issues.length) { // 先程 issues 记录保留(#563 修批:emitted 不拦后,重试/增量点扫会重写工件——不合并会把先程 created 行抹掉,下轮会重开=证据灭失)
           prevExtra.issues = prev.issues;
@@ -587,6 +588,11 @@ export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist =
   // = N×23.5 秒)。惰性:同轮重入全短路的轮不发查询(测试钉「零清单查询」);列表败照开不变。
   let listP = null;
   const listOnce = () => (listP ??= ghIssueListTitles({}, { exec, repo: ghRepo }));
+  // #1653(① 惰性缓存已由 #1550 落地并有测试钉「一轮只取一次」;② truncated 告警):
+  // 清单分页到上限被截断时查重照旧当全量(宁开不漏,行为不变),但出口工件留
+  // list_truncated 告警键——截断漏的是更早的票(REST /issues 按 created 倒序分页),
+  // 查重可能漏已有票而重开,日报与人工核对要知道这轮的查重不是全量面。
+  let listTruncated = false;
   for (const row of rows) {
     // #960 修批 P2-2:同轮重入短路——本工件已记 created/exists/exists_closed/rejected_roster
     // (#1527 评审 P2-4 收名册命中行:崩溃重入不再给名册命中候选追加重复 rejected 行)的候选不再发
@@ -617,6 +623,7 @@ export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist =
     if (auto) {
       const f = await listOnce();
       if (f.ok) {
+        if (f.truncated) listTruncated = true; // #1653:截断告警入工件(行为不变,查重照旧)
         const prefix = `[source] ${row.candidate} 发现轮候选(`;
         const byNum = (f.issues ?? []).filter((x) => String(x?.title ?? "").startsWith(prefix))
           .sort((a, b) => (a?.number ?? 0) - (b?.number ?? 0));
@@ -646,6 +653,7 @@ export async function runEnqueueIssueExit({ roundId, dir, rows = [], shortlist =
   // #958:全 exists/exists_closed(一张没新开没败)= status exists(与 finding-exit 词表同源的
   // 新终态;exists_closed 行同计——候选已被所有者裁过,本轮零新开);有败=partial;否则=emitted。
   // 非 auto 面 rows 非空且逐行只产 created/failed,两分支字节级同旧(status 取值不变)。
+  if (listTruncated) record.list_truncated = true; // #1653:截断轮的审计面告警键(writeArtifact 展开合入)
   const nCreated = record.issues.filter((x) => x?.status === "created").length;
   record.status = record.issues_failed ? "partial" : nCreated ? "emitted" : "exists";
   writeArtifact({ phase: "emitted" });
