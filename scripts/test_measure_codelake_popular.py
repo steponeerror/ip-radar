@@ -91,17 +91,21 @@ def test_residual_uses_injected_snapshot():
 
 
 def test_reserved_domain_line_matches_production_path(tmp_path, capsys, monkeypatch):
-    # reserved-domain 线复刻(review-1501-t5-r2 P2-4):含 .test 行且主
-    # 域名不在 Tranco 的样本,脚本与 harvest_keys() 对拍仍相等——生产
-    # 路径在归一前先过 reserved_domain_reason,脚本 measure() 同序。
+    # reserved-domain 线复刻(review-1501-t5-r2 P2-4 / r3 P2-1):含 .test 行
+    # 与 example.org 族行、主域名都不在 Tranco 的样本。.test 行少了这一步
+    # 会被无 TLD 线兜住(对拍仍相等),只有 example.org 族是「其余线都放
+    # 行、仅保留域能拒」——所以断言落在它上面,删掉那一步 accepted 变 1、
+    # 对拍退 3。生产路径在归一前先过 reserved_domain_reason,脚本同序。
     feed_text = ("# codelake Research malicious-domains\n"
                  "# regenerated 2026-01-01T00:00Z\n"
-                 "foo.test\tpkg\t1.0\t2026-01-01\n")
+                 "foo.test\tpkg\t1.0\t2026-01-01\n"
+                 "foo.example.org\tpkg\t1.0\t2026-01-01\n")
     monkeypatch.setattr(mcp, "tranco_snapshot",
                         lambda: (frozenset({"example.com"}), "test"))
     r = mcp.measure(feed_text, frozenset({"example.com"}))
     assert r["accepted"] == 0
     assert r["reasons"].get("reserved-domain:.test", 0) == 1
+    assert r["reasons"].get("reserved-domain:example.org", 0) == 1
     feed = tmp_path / "codelake.txt"
     feed.write_text(feed_text, encoding="utf-8")
     rc = mcp.main(["--feed", str(feed)])
