@@ -18,6 +18,9 @@ from ._base import CsvSource
 
 class TurrisGreylistSource(CsvSource):
     name = "turris_greylist"
+    # #1510 切片 1:LICENSE.txt at view.sentinel.turris.cz/greylist-data (module note; user-approved 2026-09-01 for self-hosted use only)
+    data_license = "CC-BY-NC-SA-4.0"
+    attribution = {"name": "Turris Sentinel Greylist", "url": "https://view.sentinel.turris.cz/greylist-data/"}
     category = "threat"
     url = "https://view.sentinel.turris.cz/greylist-data/greylist-latest.csv"
     filename = "turris_greylist.csv"
@@ -29,6 +32,7 @@ class TurrisGreylistSource(CsvSource):
     authoritative_for = ()
     skip_lines = 1   # header: Address,Tags
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
 
     def parse_row(self, row: list[str]) -> dict | None:
         if len(row) < 2:

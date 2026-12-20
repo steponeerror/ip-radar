@@ -1121,13 +1121,13 @@ describe("OpsPage — 待处理横幅与裁完即消(票 #742;视觉门 G-05)", 
     await screen.findByRole("button", { name: /1 items awaiting your ruling/ });
     goSubTab("Pending");
     expect(await screen.findByRole("heading", { name: "Pending (1)" })).toBeTruthy();
-    expect(screen.getByText("Source spamhaus_drop keeps failing")).toBeTruthy();
+    expect(screen.getByText("Source spamhaus_drop needs your ruling")).toBeTruthy();
     expect(screen.getByText(/stops downloading and disappears from lookups/)).toBeTruthy();
     expect(screen.getByText(/no reminders for 7 days/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Disable" }));
     expect(vi.mocked(decideOpsItem)).toHaveBeenCalledWith(PENDING_ITEM.id, "disable", undefined);
     expect(await screen.findByText("Disabled spamhaus_drop")).toBeTruthy();
-    expect(screen.queryByText("Source spamhaus_drop keeps failing")).toBeNull();
+    expect(screen.queryByText("Source spamhaus_drop needs your ruling")).toBeNull();
     expect(screen.getByRole("heading", { name: "Pending (0)" })).toBeTruthy();
     await waitFor(() => expect(
       screen.queryByRole("button", { name: /awaiting your ruling/ }),
@@ -1157,7 +1157,7 @@ describe("OpsPage — 待处理横幅与裁完即消(票 #742;视觉门 G-05)", 
     fireEvent.click(await screen.findByRole("button", { name: "Disable" }));
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     expect(screen.getByRole("alert").textContent).toMatch(/Action failed/);
-    expect(screen.getByText("Source spamhaus_drop keeps failing")).toBeTruthy();
+    expect(screen.getByText("Source spamhaus_drop needs your ruling")).toBeTruthy();
   });
 });
 

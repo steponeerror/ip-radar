@@ -29,6 +29,9 @@ _DENY_RE = re.compile(r"^deny\s+from\s+(\S+)$")
 
 class MyipMsSource(IpListSource):
     name = "myip_ms"
+    # #1510 切片 1:file header "Copyright 2026, Myip.ms" — no redistribution grant (module note; export-repo PR #12 verified 2026-12-19)
+    data_license = "LicenseRef-MyipMs-Copyright-Only"
+    attribution = {"name": "myip.ms", "url": "https://myip.ms"}
     category = "threat"
     url = "https://myip.ms/files/blacklist/htaccess/latest_blacklist.txt"
     filename = "myip_ms"
