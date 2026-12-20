@@ -251,4 +251,11 @@ describe("assetChips popular_host(#1511 T4 查询期打标)", () => {
     expect(got[0].vendor).toBeNull();
     expect(got[0].detail).toBe("popular-host");
   });
+
+  it("native_type 前缀进悬停:甲/丙可分辨(评审 1540 P3-2)", () => {
+    const jia = chipsOf({ popular_host: [stmt("popular-host", "popular-host:nike.com", "popular-host")] });
+    expect(jia[0].detail).toBe("popular-host · popular-host");
+    const bing = chipsOf({ popular_host: [stmt("popular-host", "popular-vendor-subdomain:api.anthropic.com", "popular-vendor-subdomain")] });
+    expect(bing[0].detail).toBe("popular-host · popular-vendor-subdomain");
+  });
 });

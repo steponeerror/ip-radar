@@ -527,14 +527,26 @@ class LookupInput:
 # (popular-host: / popular-vendor-subdomain:),待命名裁决(#1511 §6.9)。
 _POPULAR_HOST_ATTR = "popular_host"
 
+# 评审 1540 P3-1:fail-open WARNING 每进程只打一次(照
+# _retention_unavailable_warned 先例;判定持续抛错时每个域名查询一条
+# WARNING 会刷爆健康轮的 warning 计数)。
+_popular_host_statement_warned = False
 
-def _popular_host_statement(key: str, key_info, res) -> None:
+
+def _popular_host_statement(key: str, key_info, res, inp) -> None:
     """域名 / 网址键命中热门域 → 往 res.attributes 补一条陈述(IP 键与
     哈希键不调:哈希在 lookup_key_with_input 更早分叉,本函数只被非哈希
-    键路径调到;key_info=None(认不出的串)同样跳过)。失败 fail-open:
-    判定抛错 → 不打标、一条 WARNING(设计稿硬约束 ③)。"""
+    键路径调到;key_info=None(认不出的串)同样跳过)。零证据不打标
+    (评审 1540 P1-1,项目哲学 2「无证据即无话」:判据与 main.py 的
+    _result_has_evidence 同源——本查没有证据行时,说明句「它出现在
+    情报里」就是假话,CSV 也会带非空 threat_tags + 空 verdict):
+    inp.observations 为空直接 return。失败 fail-open:判定抛错 → 不打
+    标、WARNING 每进程只打一条(设计稿硬约束 ③ + 评审 1540 P3-1)。"""
+    global _popular_host_statement_warned
     try:
         if key_info is None or key_info.type not in ("domain", "url"):
+            return
+        if not inp.observations:
             return
         from ._sources import _popular_hosts   # 惰性:见模块顶部 import 处注
         # URL 键取主机:键已是 normalize_url 规范形,hostname 已小写、
@@ -544,11 +556,17 @@ def _popular_host_statement(key: str, key_info, res) -> None:
         reason = _popular_hosts.popular_host_reason(host)
         if reason is None:
             return
+        # 评审 1540 P3-2:甲 / 丙悬停可分辨——native_type 放原因串前缀
+        # (popular-host / popular-vendor-subdomain),CSV 仍读 value,
+        # 前端 assetChips 的 `· {native_type}` 细节尾注原样显示。
         res.attributes[_POPULAR_HOST_ATTR] = [AssetStatement(
-            source="popular-host", value=reason, native_type=None)]
+            source="popular-host", value=reason,
+            native_type=reason.split(":", 1)[0])]
     except Exception as e:   # fail-open:打标永不打断查询
-        logger.warning(f"popular host tagging failed for {key}: "
-                       f"{type(e).__name__}: {e}")
+        if not _popular_host_statement_warned:
+            _popular_host_statement_warned = True
+            logger.warning(f"popular host tagging failed for {key}: "
+                           f"{type(e).__name__}: {e}")
 
 
 def new_input(ip: str, addr,
@@ -1382,7 +1400,7 @@ class Registry:
         res = self.fuse(inp, asof=asof)
         # #1511 T4 查询期打标(设计稿 §2.4):评分/位序已定,陈述在 fuse
         # 之后注入,不进任何判定面。
-        _popular_host_statement(key, key_info, res)
+        _popular_host_statement(key, key_info, res, inp)
         # #1059:键侧载荷带同发布者三新键(只在真归并时写出,见
         # classification_to_dict);走到这行的只有非哈希键(哈希在上方
         # 已分叉走 _hash_conclusion.conclude,自己的序列化面另传)。

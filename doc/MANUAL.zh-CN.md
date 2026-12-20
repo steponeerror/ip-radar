@@ -174,7 +174,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ### 属性与短路
 
-`attributes` 汇集资产信号:`is_proxy`、`is_vpn`(含 NordVPN/ProtonVPN 网段)、`is_tor`、`is_hosting`/云(AWS · Google · Azure · Oracle · 阿里 · Vultr · Linode · DigitalOcean——单一融合源,逐 feed 健康)、`is_cdn`(CloudFront/Cloudflare/Fastly 边缘)、`is_anycast`、`is_mobile`(日本四大运营商移动网段)、`carrier`、`service`(DNS/NTP/根服务器身份)。私有与保留地址(`10/8`、`127/8`…)根本不进威胁源——直接短路并标记 `is_reserved: true`,某个黑名单画大圈画到 RFC1918 也不会让它「恶意」。非 IP 键也有属性槽:`domain_reg_date`(域名注册日)。注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控;展开详情面板在「域名属性」区块显示,悬停可见来源。另有两类信号不是指控:CDN/云边缘(`is_cdn`、`service=cdn`)说明流量经过共享边缘——CDN 可以被恶意利用,指控照算,但不建议封禁整个边缘;查询域名/网址命中热门主域名(如 nike.com)或其厂商子域时,结果带「公共服务主机」标签——它只说明有样本联系过这台主机、或清单把它列了,不等于主机本身恶意(环境变量 `IP_RADAR_POPULAR_HOST_POLICY=0` 可关掉该标签)。
+`attributes` 汇集资产信号:`is_proxy`、`is_vpn`(含 NordVPN/ProtonVPN 网段)、`is_tor`、`is_hosting`/云(AWS · Google · Azure · Oracle · 阿里 · Vultr · Linode · DigitalOcean——单一融合源,逐 feed 健康)、`is_cdn`(CloudFront/Cloudflare/Fastly 边缘)、`is_anycast`、`is_mobile`(日本四大运营商移动网段)、`carrier`、`service`(DNS/NTP/根服务器身份)。私有与保留地址(`10/8`、`127/8`…)根本不进威胁源——直接短路并标记 `is_reserved: true`,某个黑名单画大圈画到 RFC1918 也不会让它「恶意」。非 IP 键也有属性槽:`domain_reg_date`(域名注册日)。注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控;展开详情面板在「域名属性」区块显示,悬停可见来源。另有两类信号不是指控:CDN/云边缘(`is_cdn`、`service=cdn`)说明流量经过共享边缘——CDN 可以被恶意利用,指控照算,但不建议封禁整个边缘;查询域名/网址命中热门主域名(如 nike.com)或其厂商子域时,结果带「公共服务主机」标签(环境变量 `IP_RADAR_POPULAR_HOST_POLICY=0` 可关掉该标签)——公共服务主机:它出现在情报里,说明有样本联系过它、或清单把它列了,不等于主机本身恶意。
 
 ## 4. 导出
 
