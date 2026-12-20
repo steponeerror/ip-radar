@@ -189,7 +189,7 @@ def test_disk_alert_hysteresis_flapping(alerts_db, monkeypatch, disk_alert_on):
     for i in range(4):
         for free in (11.0, 9.5, 12.0):
             assert _alerts.check_disk_free(
-                NOW + 60 * (i * 3 + 1) + (0 if free >= 10 else 0),
+                NOW + 60 * (i * 3 + 1),
                 disk_usage_fn=lambda _, f=free: _usage(100, f), **kw) is False, \
                 f"free={free}"
     # 24h 内跌回线下:受节律挡,不重告
@@ -211,24 +211,79 @@ def test_disk_alert_hysteresis_flapping(alerts_db, monkeypatch, disk_alert_on):
     assert pushes == ["alert", "recovered", "alert"]
 
 
+def _fail_sent_at(db, key):
+    with closing(_alerts._connect()) as conn:
+        return conn.execute(
+            "SELECT sent_at FROM digest_state WHERE digest_id = ?",
+            (key,)).fetchone()[0]
+
+
 def test_disk_alert_send_fail_backoff_exponential(alerts_db, monkeypatch,
                                                   disk_alert_on):
     """1589 评审 P2:磁盘发送失败改指数退避(同 evaluate_ops 律),且发送
-    成功后失败账(两行)清掉。"""
+    成功后失败账(两行)清掉。复审 r2 P2:原用例辨不出指数——现钉住三
+    次重试间隔 30 分 / 60 分 / 120 分真翻倍(线性版会在第 2 窗断言红:
+    count 会被续写成 3、间隔断言不成立),另直接钉封顶 8h。"""
     monkeypatch.delenv("IP_RADAR_ALERT_URLS", raising=False)
     monkeypatch.delenv("IP_RADAR_DISK_FREE_ALERT_PCT", raising=False)
     ok = dict(disk_usage_fn=lambda _: _usage(100, 5))
-    assert _alerts.check_disk_free(NOW, **ok) is False          # 败 1 次
-    assert _alerts.check_disk_free(                              # 第 1 窗 = 30 分钟
+    # 败 1 次(时刻 NOW):第 1 窗 = 30 分钟
+    assert _alerts.check_disk_free(NOW, **ok) is False
+    assert _alerts.check_disk_free(          # 窗内不试
+        NOW + 1799, **ok) is False
+    assert _alerts.check_disk_free(          # 到窗重试再败 → count 2,sent_at = NOW+1800
         NOW + 1800, **ok) is False
-    assert _alerts.check_disk_free(                              # 过窗重试再败 → count 2
-        NOW + 1801, **ok) is False
-    assert _alerts.check_disk_free(                              # 第 2 窗 = 1 小时,未到
-        NOW + 1801 + 1800, **ok) is False
-    assert len(_fail_rows(alerts_db)) == 2
-    assert _alerts.check_disk_free(                              # 到窗,成功 → mark + 清失败账
-        NOW + 1801 + 3601,
+    assert _alerts._disk_send_fail_count() == 2
+    assert _fail_sent_at(alerts_db, _alerts._DISK_FREE_FAIL_KEY) == NOW + 1800
+    # 第 2 窗 = 60 分钟(指数翻倍;线性版此处已到窗 → 断言红)
+    assert _alerts.check_disk_free(          # 60 分窗未到
+        NOW + 1800 + 3599, **ok) is False
+    assert _alerts._disk_send_fail_count() == 2   # 窗内未试,账不变
+    assert _alerts.check_disk_free(          # 到窗重试三败 → count 3
+        NOW + 1800 + 3600, **ok) is False
+    assert _alerts._disk_send_fail_count() == 3
+    assert _fail_sent_at(alerts_db, _alerts._DISK_FREE_FAIL_KEY) == NOW + 5400
+    # 第 3 窗 = 120 分钟
+    assert _alerts.check_disk_free(
+        NOW + 5400 + 7199, **ok) is False
+    assert _alerts._disk_send_fail_count() == 3
+    # 到窗,成功 → mark + 清失败账
+    assert _alerts.check_disk_free(
+        NOW + 5400 + 7200,
         disk_usage_fn=lambda _: _usage(100, 5),
         push_fn=lambda t, b: True) is True
     assert _marked_rows(alerts_db) == 1
     assert _fail_rows(alerts_db) == []
+
+
+def test_disk_alert_send_fail_backoff_caps_at_8h(alerts_db, disk_alert_on):
+    """复审 r2:退避封顶 8h——失败账 count 很大时,延迟 = min(…, 8h)。"""
+    with closing(_alerts._connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO digest_state VALUES (?,?)",
+                     (_alerts._DISK_FREE_FAIL_KEY, NOW))
+        conn.execute("INSERT OR REPLACE INTO digest_state VALUES (?,?)",
+                     (_alerts._DISK_FREE_FAIL_COUNT_KEY, 10))
+    assert _alerts._disk_send_retry_due(NOW + 8 * 3600 - 1) is False
+    assert _alerts._disk_send_retry_due(NOW + 8 * 3600) is True
+
+
+def test_disk_alert_recovery_without_history_clears_fail_ledger(
+        alerts_db, disk_alert_on):
+    """复审 r2 P3:告警从未送出(只有失败账、无告警行)盘即回线上 →
+    恢复通知早退时顺手清失败账,下一集首败不从旧 count 续涨退避。"""
+    with closing(_alerts._connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO digest_state VALUES (?,?)",
+                     (_alerts._DISK_FREE_FAIL_KEY, NOW))
+        conn.execute("INSERT OR REPLACE INTO digest_state VALUES (?,?)",
+                     (_alerts._DISK_FREE_FAIL_COUNT_KEY, 2))
+    # 回到线上且无告警史:不发声,失败账清掉
+    assert _alerts.check_disk_free(
+        NOW + 1, data_dir=DATA_DIR,
+        disk_usage_fn=lambda _: _usage(100, 50)) is False
+    assert _marked_rows(alerts_db) == 0
+    assert _fail_rows(alerts_db) == []
+    # 下一集首败:count 从 1 重新起算
+    assert _alerts.check_disk_free(
+        NOW + 2, data_dir=DATA_DIR,
+        disk_usage_fn=lambda _: _usage(100, 5)) is False
+    assert _alerts._disk_send_fail_count() == 1

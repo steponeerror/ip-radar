@@ -507,7 +507,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 - 某源停止更新;
 - 持续下载失败;
 - 库加载失败(如 epoch 损坏);
-- 数据目录所在盘可用占比跌破 `IP_RADAR_DISK_FREE_ALERT_PCT` 告警线(%,缺省 10;非数回缺省;0=永不告;>100=恒告;`IPRADAR_AUTO_REFRESH=0` 时不检查;24 小时至多一条);
+- 数据目录所在盘可用占比跌破 `IP_RADAR_DISK_FREE_ALERT_PCT` 告警线(%,缺省 10;非数回缺省;0=永不告;>100=恒告;`IPRADAR_AUTO_REFRESH=0` 时不检查;每集 24 小时至多一条,恢复后重新起算);
 - 容器重启(首次启动、上次正常退出、上次未正常退出)。
 
 重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。

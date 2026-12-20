@@ -838,7 +838,9 @@ def _send_fail_reason() -> str:
     ""#1579「发送失败 + 原因」的原因半句:通道未配置与推送返回失败分开措辞。"""
     if _channel_missing():
         return "通知通道未配置(IP_RADAR_ALERT_URLS 为空)"
-    return "推送返回 False,详见上一行 push 自身的 warning"
+    # 1589 评审 P3:push 只在抛异常时打 warning,ap.add 失败是 debug、
+    # notify 返回 False 不打——「上一行」不总成立,改成泛指。
+    return "推送返回 False,详见 push / apprise 日志"
 
 
 def _send_fail_state(meta) -> dict | None:
@@ -1134,6 +1136,9 @@ def _disk_free_recovered_notice(now: float, d, total, thr: float, pct: float,
         row = conn.execute("SELECT sent_at FROM digest_state WHERE digest_id = ?",
                            (DISK_FREE_ALERT_KEY,)).fetchone()
     if row is None:
+        # 1589 评审 P3:无告警史(可能只有失败账、告警从未送出)→ 不发声,
+        # 但要清掉跨集残留的失败账,否则下一集首败从旧 count 续涨退避。
+        _disk_send_fail_clear()
         return False
     msg = {
         "title": "ipradar: 磁盘空间已恢复",
@@ -1181,6 +1186,9 @@ def check_disk_free(now: float, *, data_dir: Path | None = None,
     不是每告警一个 try——评审 S-11 勘误;#900 任务书在 _warm 心跳/
     _scheduler 扫描尾/_ops_detectors 三处候选里选此处)。返回是否真推了。
 
+    节律口径(1589 评审 P2 措辞修):每集 24 小时至多一条——恢复通知成功
+    即清行 = 新一集,24h 从恢复后重新起算;带内抖动不打穿。
+
     disk_usage_fn / push_fn:测试缝显式注入(免私有名 patch,#615 纪律;
     缺省 shutil.disk_usage / 本模块 push——push 自带装配门,
     IP_RADAR_ALERT_URLS 未配 = 纯 no-op,False)。阈值线以上不推也不记状态
@@ -1207,7 +1215,7 @@ def check_disk_free(now: float, *, data_dir: Path | None = None,
                   f"{total / _GB:.1f} GB,{pct:.1f}%)"),
         "body": (f"数据目录 {d} 所在盘可用空间只剩 {pct:.1f}%,低于告警线 "
                  f"{thr:g}%。下一步:清理旧镜像/数据或扩盘;本告警 "
-                 "24 小时至多一条。"),
+                 "每集 24 小时至多一条,恢复后重新起算。"),
     }
     if (push_fn or push)(msg["title"], msg["body"]) is False:
         # #1579 发送失败:不 mark(保留告警状态,退避窗后重发),记一行原因
