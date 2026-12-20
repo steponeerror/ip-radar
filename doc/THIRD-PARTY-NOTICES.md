@@ -2,7 +2,7 @@
 
 本文件由 `scripts/generate_third_party_notices.py` 生成(**勿手改**;改动锁文件 /
 constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
-重新生成的结果比对)。三面合计 471 + 298 + 71 个第三方包(去重后的包名×版本;
+重新生成的结果比对)。三面合计 471 + 297 + 72 个第三方包(去重后的包名×版本;
 frontend/ops 面含 devDependencies,backend 面只列 constraints.txt 的钉版(生产
 镜像安装集的冻版;个别钉版如 cabby 不在 requirements 闭包内,随钉版列出),
 口径不对称是有意的——backend 清单对应生产镜像分发面)。经盘点
@@ -780,8 +780,7 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | typed-array-length | 1.0.8 | MIT |
 | uhyphen | 0.2.0 | ISC |
 | unbox-primitive | 1.1.0 | MIT |
-| undici | 7.30.1 | MIT |
-| undici | 8.13.1 | MIT |
+| undici | 8.14.1 | MIT |
 | undici-types | 8.9.0 | MIT |
 | unpdf | 1.9.1 | MIT |
 | unpipe | 1.0.0 | MIT |
@@ -823,7 +822,7 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | Deprecated | 3.0.1 | MIT |
 | dnspython | 2.9.2 | ISC |
 | email-validator | 2.3.0 | Unlicense |
-| fastapi | 0.141.1 | MIT |
+| fastapi | 0.168.3 | MIT |
 | fastapi-users | 15.0.5 | MIT License |
 | fastapi-users-db-sqlalchemy | 7.0.0 | MIT License |
 | furl | 2.1.4 | Unlicense |
@@ -842,35 +841,36 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | Markdown | 3.11.4 | BSD-3-Clause |
 | maxminddb | 3.3.0 | Apache-2.0 |
 | oauthlib | 4.0.1 | BSD-3-Clause |
+| opentelemetry-api | 1.46.2 | Apache-2.0 |
 | orderedmultidict | 1.0.2 | Unlicense |
 | orjson | 3.11.9 | MPL-2.0 AND (Apache-2.0 OR MIT) |
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause |
-| psutil | 6.1.0 | BSD-3-Clause |
+| psutil | 7.2.2 | BSD-3-Clause |
 | pwdlib | 0.3.0 | MIT License |
 | pycparser | 3.12 | BSD-3-Clause |
 | pydantic | 2.14.4 | MIT |
 | pydantic_core | 2.50.5 | MIT |
-| PyJWT | 2.15.0 | MIT |
+| PyJWT | 2.15.1 | MIT |
 | pymispwarninglists | 1.7.0 | BSD-3-Clause |
 | python-dateutil | 4.0.0 | BSD-3-Clause |
 | python-dotenv | 1.2.2 | BSD-3-Clause |
 | python-multipart | 0.0.32 | Apache-2.0 |
 | pytz | 2026.6 | MIT |
-| PyYAML | 6.0.4 | MIT |
+| PyYAML | 6.0.5 | MIT |
 | requests | 2.34.2 | Apache-2.0 |
 | requests-oauthlib | 2.0.0 | ISC |
 | simplejson | 4.3.0 | MIT OR AFL-2.1 |
 | six | 1.17.0 | MIT |
 | slowapi | 0.1.10 | MIT |
-| SQLAlchemy | 2.0.58 | MIT |
-| starlette | 1.6.0 | BSD-3-Clause |
+| SQLAlchemy | 2.0.59 | MIT |
+| starlette | 1.11.2 | BSD-3-Clause |
 | stix2 | 3.0.2 | BSD |
 | stix2-patterns | 2.1.2 | BSD License |
 | typing-inspection | 0.4.5 | MIT |
 | typing_extensions | 4.16.0 | PSF-2.0 |
 | tzdata | 2026.6 | Apache-2.0 |
 | urllib3 | 2.8.0 | MIT |
-| uvicorn | 0.34.2 | BSD-3-Clause |
+| uvicorn | 0.58.0 | BSD-3-Clause |
 | uvloop | 0.23.0 | MIT License |
 | watchfiles | 1.3.0 | MIT |
 | websockets | 17.4 | BSD-3-Clause |
