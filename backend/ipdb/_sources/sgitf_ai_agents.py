@@ -56,7 +56,11 @@ ROW_CEILING = 5_000
 
 class SgitfAiAgentsSource(Source):
     name = "sgitf_ai_agents"
-    # #1622 数据许可声明(站点无明示许可;转载须署名 ONYPHE,书面确认中(模块头注 + 手册源表))
+    # #1622 数据许可声明;#1651 复核原文(2026-12-21,核对人 = #1651 实现者):
+    # https://sgitf.org/agents/feeds/ 无明示许可原文 —— 当天多次连接失败后
+    # 重试取得页面,逐字仅两条署名/授权句 "If you pass the data on, credit
+    # ONYPHE." 与 "Data by ONYPHE, shared here with permission."。
+    # 书面确认仍未回 → 值保持 LicenseRef-Sgitf-Attribution-Pending,待人裁。
     data_license = "LicenseRef-Sgitf-Attribution-Pending"
     attribution = {"name": "SGITF AI agents feed (data by ONYPHE)", "url": "https://sgitf.org/agents/feeds/"}
     category = "threat"
