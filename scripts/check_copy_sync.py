@@ -611,6 +611,36 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "SourcesPage.test.tsx 的 ONYPHE 许可断言须仍出现两个语种的现文案"},
         ],
     },
+    # #1511 T4 查询期打标:热门域说明句(「被联系/被列 ≠ 主机本身恶意」);
+    # 面板测试双语断言、手册两语与 #1490 CDN 说明合写一段。
+    {
+        "id": "popular-host-notice",
+        "why": "#1511 T4:热门域说明句定稿,防「被联系/被列≠恶意」措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "popularHost.notice"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "popularHost.notice"},
+            {"path": "frontend/src/components/__tests__/ObservableDetailPanel.test.tsx",
+             "policy": "canonical-each",
+             "fix": "ObservableDetailPanel.test.tsx 的热门域说明断言须仍出现两个语种的现文案"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "canonical-text", "from": "zh",
+             "fix": "中文手册需逐字引用现 zh 说明句(评审 1540 P3-3:转述句与词表措辞漂);与 #1490 CDN 说明同段"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册需逐字引用现 en 说明句;与 #1490 CDN note 同段"},
+        ],
+    },
+    # #1511 T4:热门域芯片文案「公共服务主机 / Popular service host」;
+    # assetChips.test.ts 双语(LABELS en + 注释 zh)。
+    {
+        "id": "popular-host-chip",
+        "why": "#1511 T4:热门域芯片文案定稿,防槽名/措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "asset.popular_host"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "asset.popular_host"},
+            {"path": "frontend/src/components/__tests__/assetChips.test.ts",
+             "policy": "canonical-each",
+             "fix": "assetChips.test.ts 文本集合须仍出现两个语种的现芯片文案(zh 在 #1511 注释,en 在 LABELS)"},
+        ],
+    },
 ]
 
 
