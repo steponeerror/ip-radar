@@ -670,6 +670,13 @@ def push(title: str, body: str, urls: list[str] | None = None) -> bool:
     实测 apprise 2.0 的 notify() 返回 AppriseResult 对象,不是 bool;
     bool() 取其 __bool__(status==SUCCESS),与签名 -> bool 一致。
 
+    多 URL 部分成功的语义(1589 评审,已从安装的 apprise 2.3.0 源码核实,
+    venv site-packages/apprise/dispatch.py 的 aggregate_status + result.py
+    的 AppriseResult.__bool__):混合批次(部分 URL 成功部分失败)整体状态
+    = PARTIAL,__bool__ 只对 SUCCESS 为 True——即部分成功 bool() 也是
+    False,按发送失败退避重发(宁少算方向,design §3.5);副作用是单通道
+    挂了会对健康通道重复推送,要不要按 URL 分账,另票裁。
+
     IP_RADAR_ALERT_URLS 逗号/空白分隔多个 URL;空/未设 → False 且不 import
     apprise(历史照记,只是不通知)。urls(#741 渠道测试面)非 None 时
     只发这几条,env 不参与(单渠道测试发送);既有调用不传 = 行为逐位同。单 URL add 失败仅 log.debug(经
@@ -802,11 +809,27 @@ def bump_ops_health_rounds(bad_sources: set[str], now: float,
 _OPS_REARM_S = 36 * 3600.0
 
 # ── #1579 发送失败退避(出处:#1579 验收「下次评估重发(带退避)」)──
-# 节律依据:evaluate_ops 挂点最高频 = 调度扫描尾每 30 分钟(_scheduler
-# 扫描尾),base 取一轮扫描间隔,指数翻倍封顶 8h——失败后不每轮狂发,
-# 又保证每天至少 3 次重试机会。
+# 节律依据(1589 评审 P2 勘误):退避只是「重发门」,不是定时器——重发
+# 实际发生在该键下次进 evaluate_ops 时(after_round 需下轮 manifest 再列
+# 该键;item_created / round_failed 是单键入口,需同一事件再现)。缺 key
+# 即时类 push_first 首推失败后,条目不重建就不会再评估。要不要给挂起带
+# 失败账的键加扫描尾重试扫,另票裁(评审 P2)。base 取一轮扫描间隔,
+# 指数翻倍封顶 8h。
 _OPS_SEND_RETRY_BASE_S = 30 * 60.0
 _OPS_SEND_RETRY_MAX_S = 8 * 3600.0
+
+
+def _channel_missing() -> bool:
+    """通知通道是否未配置(1589 评审 P2:未配置通道与真发送失败不分,
+    日志里唯一痕迹是固定串)。只看 IP_RADAR_ALERT_URLS 切分结果。"""
+    return not split_urls(os.environ.get("IP_RADAR_ALERT_URLS", ""))
+
+
+def _send_fail_reason() -> str:
+    ""#1579「发送失败 + 原因」的原因半句:通道未配置与推送返回失败分开措辞。"""
+    if _channel_missing():
+        return "通知通道未配置(IP_RADAR_ALERT_URLS 为空)"
+    return "推送返回 False,详见上一行 push 自身的 warning"
 
 
 def _send_fail_state(meta) -> dict | None:
@@ -839,10 +862,10 @@ def _fail_count(meta) -> int:
 
 
 def _log_send_fail(key: str, kind: str) -> None:
-    """「发送失败 + 原因」一行(#1579 验收):发送腿返回 False = 网络/
-apprise 未配置等失败,原因细节由 push 自身的 warning 落日志。"""
-    logger.warning("ops 告警发送失败(key=%s kind=%s):发送腿返回失败,"
-                   "保留挂起状态退避重发(#1579)", key, kind)
+    """「发送失败 + 原因」一行(#1579 验收;1589 评审 P2:原因按通道
+未配置 / 推送返回失败分开,不再是不变的固定串)。"""
+    logger.warning("ops 告警发送失败(key=%s kind=%s):%s,保留挂起状态"
+                   "退避重发(#1579)", key, kind, _send_fail_reason())
 # 运营「要裁」事件不重发(design §9 分叉 C 裁:推一次,持续状态进每日摘要)
 # ——由 evaluate_ops 的 last_notified 已置非空即跳过实现,无重发定时器。
 
@@ -906,8 +929,11 @@ def evaluate_ops(scope: str, bad_set: dict, now: float, render,
             if now - st["active_since"] > _OPS_REARM_S:
                 # 隔了一整天的轮没见着(中间大概率好过一轮)= 新事件,
                 # 重记首见时刻,不当连续(design §2.3)
+                # 1589 评审 P3:重记新事件时一并清旧失败账,否则 _fail_count
+                # 接旧数涨,退避一上来就是旧档。
                 writes.append((
-                    "UPDATE ops_alert_state SET active_since = ?"
+                    "UPDATE ops_alert_state SET active_since = ?,"
+                    " meta_json = NULL"
                     " WHERE scope = ? AND dedup_key = ?", (now, scope, key)))
                 continue
             if outcome not in push_on:
@@ -1019,11 +1045,18 @@ def digest_mark(digest_id: str, now: float) -> None:
 
 DISK_FREE_ALERT_KEY = "disk_free_alert"   # digest_state 行键(与每日摘要日期键互斥的非日期键;2026-12-05 评审 S-11 勘误:非前缀关系)
 _DISK_ALERT_MIN_INTERVAL_S = 24 * 3600.0   # 24h 至多一条(#900 任务书;状态只这一个键、不记阈值——24h 内改阈值不会重告,评审 S-3)
-# #1579 发送失败账与退避:发送成功才 mark;失败行挡重试至多每轮扫描一次。
-# 常量出处:调度扫描尾告警周期 30 分钟一轮(check_disk_free 挂点),失败后
-# 至多每轮试一次,不每轮狂发。
-_DISK_FREE_FAIL_KEY = "disk_free_alert_send_fail"   # 同表另键(与告警行互斥)
-_DISK_SEND_RETRY_S = 30 * 60.0
+# 恢复滞回带(1589 评审 P1):恢复线 = 告警线 + 5 个百分点,用量在阈值
+# 附近抖动时不至于每轮扫描出一对「将满 + 已恢复」把 24h 节律打穿;落在
+# [thr, thr+margin) 一律不动(既不复告也不报恢复)。
+_DISK_RECOVER_MARGIN_PP = 5.0
+# #1579 发送失败账与退避:发送成功才 mark;失败行挡重试。
+# 常量出处:调度扫描尾告警周期 30 分钟一轮(check_disk_free 挂点),base
+# 取一轮扫描间隔,指数翻倍封顶 8h(1589 评审 P2:由固定 30 分钟线性改指数,
+# 与 evaluate_ops 同律,不再「无通道部署每 30 分钟一条」)。
+_DISK_FREE_FAIL_KEY = "disk_free_alert_send_fail"       # 同表另键(与告警行互斥),sent_at = 上次失败时刻
+_DISK_FREE_FAIL_COUNT_KEY = "disk_free_alert_send_fail_count"   # sent_at 列复用存已败次数(digest_state 是通用键值对)
+_DISK_SEND_RETRY_BASE_S = 30 * 60.0   # 与 _OPS_SEND_RETRY_BASE_S 同出处
+_DISK_SEND_RETRY_MAX_S = 8 * 3600.0
 _GB = 1024 ** 3   # 文案 GB 档(1024 进制,与运维语境的「磁盘大小」一致)
 
 
@@ -1039,28 +1072,55 @@ def disk_free_alert_mark(now: float) -> None:
     with closing(_connect()) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO digest_state VALUES (?,?)",
                      (DISK_FREE_ALERT_KEY, now))
+    _disk_send_fail_clear()
+
+
+def _disk_send_fail_count() -> int:
+    """已败次数(无账 = 0);存法见 _DISK_FREE_FAIL_COUNT_KEY 注释。"""
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT sent_at FROM digest_state WHERE digest_id = ?",
+            (_DISK_FREE_FAIL_COUNT_KEY,)).fetchone()
+    return int(row[0]) if row else 0
 
 
 def _disk_send_retry_due(now: float) -> bool:
-    """#1579 发送失败退避:无失败账或已超重试间隔 → True。"""
+    """#1579 发送失败退避(1589 评审 P2 改指数):无失败账或已超
+    min(base × 2^(count-1), max) → True。"""
     with closing(_connect()) as conn:
         row = conn.execute("SELECT sent_at FROM digest_state WHERE digest_id = ?",
                            (_DISK_FREE_FAIL_KEY,)).fetchone()
-    return row is None or now - row[0] >= _DISK_SEND_RETRY_S
+    if row is None:
+        return True
+    count = max(_disk_send_fail_count(), 1)
+    delay = min(_DISK_SEND_RETRY_BASE_S * 2 ** (count - 1),
+                _DISK_SEND_RETRY_MAX_S)
+    return now - row[0] >= delay
 
 
 def _disk_send_fail_mark(now: float) -> None:
     with closing(_connect()) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO digest_state VALUES (?,?)",
                      (_DISK_FREE_FAIL_KEY, now))
+        conn.execute("INSERT OR REPLACE INTO digest_state VALUES (?,?)",
+                     (_DISK_FREE_FAIL_COUNT_KEY, _disk_send_fail_count() + 1))
 
 
-def _disk_free_recovered_notice(now: float, d, total, thr: float,
+def _disk_send_fail_clear() -> None:
+    """发送成功后清失败账(1589 评审 P3:失败行成功后原永不删,留着无害
+    但脏;顺手在 mark 成功路径删)。"""
+    with closing(_connect()) as conn, conn:
+        conn.execute("DELETE FROM digest_state WHERE digest_id IN (?,?)",
+                     (_DISK_FREE_FAIL_KEY, _DISK_FREE_FAIL_COUNT_KEY))
+
+
+def _disk_free_recovered_notice(now: float, d, total, thr: float, pct: float,
                                 push_fn) -> bool:
     """#1579 磁盘已恢复通知:有过告警(digest_state 有告警行)且现回到
-    告警线以上 → 推一条「已恢复」(与 round_ok 等恢复通知同款句式),
-    发送成功后清告警行(下次再满重新按 24h 节律告);发送失败保留行,
-    下轮扫描重发。无告警史 = 无证据不发声。返回是否真推了。"""
+    告警线 + 滞回带以上(check_disk_free 判)→ 推一条「已恢复」(与
+    round_ok 等恢复通知同款句式),发送成功后清告警行(下次再满重新按
+    24h 节律告);发送失败保留行,下轮扫描重发。无告警史 = 无证据不发声。
+    返回是否真推了。"""
     with closing(_connect()) as conn:
         row = conn.execute("SELECT sent_at FROM digest_state WHERE digest_id = ?",
                            (DISK_FREE_ALERT_KEY,)).fetchone()
@@ -1068,12 +1128,12 @@ def _disk_free_recovered_notice(now: float, d, total, thr: float,
         return False
     msg = {
         "title": "ipradar: 磁盘空间已恢复",
-        "body": (f"数据目录 {d} 所在盘可用空间回到告警线 {thr:g}% 以上"
-                 f"(共 {total / _GB:.1f} GB),磁盘将满告警解除。"),
+        "body": (f"数据目录 {d} 所在盘可用空间回到 {pct:.1f}%,高于告警线 "
+                 f"{thr:g}% 以上(共 {total / _GB:.1f} GB),磁盘将满告警解除。"),
     }
     if (push_fn or push)(msg["title"], msg["body"]) is False:
-        logger.warning("ops 磁盘恢复通知发送失败:推送腿返回失败,"
-                       "下轮扫描重发(#1579)")
+        logger.warning("ops 磁盘恢复通知发送失败:%s,下轮扫描重发(#1579)",
+                       _send_fail_reason())
         return False
     with closing(_connect()) as conn, conn:
         conn.execute("DELETE FROM digest_state WHERE digest_id = ?",
@@ -1106,7 +1166,8 @@ def check_disk_free(now: float, *, data_dir: Path | None = None,
                     env: dict | None = None) -> bool:
     """A5 磁盘将满告警(#900):数据目录所在盘可用占比低于阈值
     (IP_RADAR_DISK_FREE_ALERT_PCT,缺省 10)→ 推一条,24h 至多一条
-    (状态只一个键不记阈值,评审 S-3)。挂点 = scheduler 扫描尾告警周期
+    (状态只一个键不记阈值,评审 S-3);恢复线 = 告警线 + 滞回带
+    (1589 评审 P1,`_DISK_RECOVER_MARGIN_PP`)。挂点 = scheduler 扫描尾告警周期
     (30 分钟一扫 ≤2h,已有 push 出口;告警周期整块独立于调度循环兑错,
     不是每告警一个 try——评审 S-11 勘误;#900 任务书在 _warm 心跳/
     _scheduler 扫描尾/_ops_detectors 三处候选里选此处)。返回是否真推了。
@@ -1116,7 +1177,7 @@ def check_disk_free(now: float, *, data_dir: Path | None = None,
     IP_RADAR_ALERT_URLS 未配 = 纯 no-op,False)。阈值线以上不推也不记状态
     (无证据不发声),改为走恢复通知(#1579:有过告警且回到线上推一条
     「已恢复」)。#1579 起发送成功才 mark(push 返回 False = 失败:保留
-    告警状态,记失败行挡同轮重试,退避窗后重发;push_fn 注入件返回 None
+    告警状态,记失败行挡重试(指数退避,评审 P2);push_fn 注入件返回 None
     视为成功,兼容只 append 的测试桩)。"""
     d = data_dir if data_dir is not None else _paths.data_dir()
     usage = (disk_usage_fn or shutil.disk_usage)(d)
@@ -1124,8 +1185,10 @@ def check_disk_free(now: float, *, data_dir: Path | None = None,
     free = float(usage.free)
     pct = free / total * 100.0 if total > 0 else 100.0
     thr = disk_free_threshold_pct(env)
+    if pct >= thr + _DISK_RECOVER_MARGIN_PP:   # 滞回带出处见常量注释(评审 P1)
+        return _disk_free_recovered_notice(now, d, total, thr, pct, push_fn)
     if pct >= thr:
-        return _disk_free_recovered_notice(now, d, total, thr, push_fn)
+        return False   # 滞回带 [thr, thr+margin):不动,防阈值附近抖动狂报
     if not disk_free_alert_due(now):
         return False
     if not _disk_send_retry_due(now):
@@ -1140,8 +1203,8 @@ def check_disk_free(now: float, *, data_dir: Path | None = None,
     if (push_fn or push)(msg["title"], msg["body"]) is False:
         # #1579 发送失败:不 mark(保留告警状态,退避窗后重发),记一行原因
         # + 失败行挡同轮狂发。
-        logger.warning("ops 磁盘告警发送失败:推送腿返回失败,%g 秒后重试"
-                       "(#1579)", _DISK_SEND_RETRY_S)
+        logger.warning("ops 磁盘告警发送失败:%s,指数退避后重试(#1579)",
+                       _send_fail_reason())
         _disk_send_fail_mark(now)
         return False
     disk_free_alert_mark(now)

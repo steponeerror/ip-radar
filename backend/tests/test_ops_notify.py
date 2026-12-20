@@ -419,7 +419,7 @@ def test_evaluate_ops_send_failure_keeps_pending_and_backs_off(ops_env):
 
 
 def test_evaluate_ops_send_failure_backoff_doubles(ops_env):
-    """退避指数翻倍:第 1 败后 30 分钟窗,窗内重发再败 → 计数 2,
+    """退避指数翻倍:第 1 败后 30 分钟窗,过窗重发再败 → 计数 2,
     下次窗 1 小时(base × 2)。"""
     key = KEYGEN
     _alerts.evaluate_ops("detector", {key: "created"}, _T0,
@@ -439,6 +439,31 @@ def test_evaluate_ops_send_failure_backoff_doubles(ops_env):
     assert _alerts.evaluate_ops("detector", {key: "deduped"},
                                 t2 + 2 * _alerts._OPS_SEND_RETRY_BASE_S + 1,
                                 _rend, deliver=_sink) != []   # 到窗重发成功
+
+
+def test_send_retry_at_caps_at_max():
+    """1589 评审 P3:封顶窗。count 大时延迟恒等于 _OPS_SEND_RETRY_MAX_S。"""
+    assert _alerts._send_retry_at({"at": 0, "count": 5}) == \
+        _alerts._OPS_SEND_RETRY_MAX_S
+    assert _alerts._send_retry_at({"at": 0, "count": 50}) == \
+        _alerts._OPS_SEND_RETRY_MAX_S
+
+
+def test_evaluate_ops_beyond_window_clears_send_fail_account(ops_env):
+    """1589 评审 P3:超 36h 重记新事件时清旧失败账,否则退避接旧数涨。"""
+    key = KEYGEN
+    _alerts.evaluate_ops("detector", {key: "created"}, _T0,
+                         _rend, deliver=_sink)
+    t1 = _T0 + 3600
+    _alerts.evaluate_ops("detector", {key: "deduped"}, t1,
+                         _rend, deliver=lambda k, kind, m: False)
+    _alerts.evaluate_ops("detector", {key: "deduped"},
+                         t1 + _alerts._OPS_SEND_RETRY_BASE_S + 1,
+                         _rend, deliver=lambda k, kind, m: False)   # count=2
+    _t2 = t1 + 37 * 3600   # > 36h(active_since 仍 _T0)
+    assert _alerts.evaluate_ops("detector", {key: "deduped"}, _t2,
+                                _rend, deliver=_sink) == []   # 超窗重记不推
+    assert _read_state("detector", key, "meta_json")[0] is None   # 失败账已清
 
 
 def test_evaluate_ops_recovery_send_failure_keeps_row(ops_env):

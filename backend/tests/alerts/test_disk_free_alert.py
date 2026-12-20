@@ -162,3 +162,73 @@ def test_disk_alert_recovery_notice(alerts_db, monkeypatch, disk_alert_on):
         push_fn=lambda t, b: pushes.append(("recovered", t)) or True) is True
     assert len(pushes) == 4 and pushes[-1][0] == "recovered"   # 下轮重发成功
     assert _marked_rows(alerts_db) == 0
+
+
+def _fail_rows(db):
+    with closing(_alerts._connect()) as conn:
+        return conn.execute(
+            "SELECT digest_id FROM digest_state WHERE digest_id IN (?,?)",
+            (_alerts._DISK_FREE_FAIL_KEY,
+             _alerts._DISK_FREE_FAIL_COUNT_KEY)).fetchall()
+
+
+def test_disk_alert_hysteresis_flapping(alerts_db, monkeypatch, disk_alert_on):
+    """1589 评审 P1:用量在阈值附近抖动时,创建与恢复各至多一条——恢复线
+    = 告警线 + _DISK_RECOVER_MARGIN_PP(滞回带内不动),抖动不再打穿
+    24h 节律。"""
+    monkeypatch.delenv("IP_RADAR_ALERT_URLS", raising=False)
+    monkeypatch.delenv("IP_RADAR_DISK_FREE_ALERT_PCT", raising=False)
+    pushes: list[str] = []
+    kw = dict(data_dir=DATA_DIR,
+              push_fn=lambda t, b: pushes.append("alert" if "将满" in t
+                                                 else "recovered") or True)
+    # 低盘告警一条
+    assert _alerts.check_disk_free(
+        NOW, disk_usage_fn=lambda _: _usage(100, 5), **kw) is True
+    # 滞回带 [10, 15) 内上下抖多轮:不动,一条也不出
+    for i in range(4):
+        for free in (11.0, 9.5, 12.0):
+            assert _alerts.check_disk_free(
+                NOW + 60 * (i * 3 + 1) + (0 if free >= 10 else 0),
+                disk_usage_fn=lambda _, f=free: _usage(100, f), **kw) is False, \
+                f"free={free}"
+    # 24h 内跌回线下:受节律挡,不重告
+    assert _alerts.check_disk_free(
+        NOW + 3600, disk_usage_fn=lambda _: _usage(100, 5), **kw) is False
+    # 真、持续回到滞回带以上:恰好一条恢复,成功后清告警行
+    assert _alerts.check_disk_free(
+        NOW + 3601, disk_usage_fn=lambda _: _usage(100, 16), **kw) is True
+    assert pushes == ["alert", "recovered"]
+    assert _marked_rows(alerts_db) == 0
+    # 恢复后新一集:滞回带内/线上仍零条;真跌回线下 = 新一集,重新告
+    # (恢复已清行,24h 节律重新起算——评审修法只加恢复滞回,语义照此钉)
+    assert _alerts.check_disk_free(
+        NOW + 3602, disk_usage_fn=lambda _: _usage(100, 11), **kw) is False
+    assert _alerts.check_disk_free(
+        NOW + 3603, disk_usage_fn=lambda _: _usage(100, 16), **kw) is False
+    assert _alerts.check_disk_free(
+        NOW + 3604, disk_usage_fn=lambda _: _usage(100, 9.5), **kw) is True
+    assert pushes == ["alert", "recovered", "alert"]
+
+
+def test_disk_alert_send_fail_backoff_exponential(alerts_db, monkeypatch,
+                                                  disk_alert_on):
+    """1589 评审 P2:磁盘发送失败改指数退避(同 evaluate_ops 律),且发送
+    成功后失败账(两行)清掉。"""
+    monkeypatch.delenv("IP_RADAR_ALERT_URLS", raising=False)
+    monkeypatch.delenv("IP_RADAR_DISK_FREE_ALERT_PCT", raising=False)
+    ok = dict(disk_usage_fn=lambda _: _usage(100, 5))
+    assert _alerts.check_disk_free(NOW, **ok) is False          # 败 1 次
+    assert _alerts.check_disk_free(                              # 第 1 窗 = 30 分钟
+        NOW + 1800, **ok) is False
+    assert _alerts.check_disk_free(                              # 过窗重试再败 → count 2
+        NOW + 1801, **ok) is False
+    assert _alerts.check_disk_free(                              # 第 2 窗 = 1 小时,未到
+        NOW + 1801 + 1800, **ok) is False
+    assert len(_fail_rows(alerts_db)) == 2
+    assert _alerts.check_disk_free(                              # 到窗,成功 → mark + 清失败账
+        NOW + 1801 + 3601,
+        disk_usage_fn=lambda _: _usage(100, 5),
+        push_fn=lambda t, b: True) is True
+    assert _marked_rows(alerts_db) == 1
+    assert _fail_rows(alerts_db) == []
