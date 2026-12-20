@@ -55,3 +55,9 @@ for rel in ops/node_modules frontend/node_modules; do  # #412 单包 + #420 fron
   fi
 done
 echo "worktree 运行件就绪: $wt(主检出: $main_root)"
+# docs 符号链接提醒(#1499 事故,2026-12-20):工作树里的 docs 若指向主检出
+# 文档仓,在里面 mv/rm/清理会穿过链接把真文档仓搬走;本脚本不建这个链接,
+# 但在场就提醒一句,防后续清理动作误伤。
+if [ -e "$wt/docs" ] || [ -L "$wt/docs" ]; then
+  echo "提醒: $wt/docs 指向主检出文档仓,别在里面删改/搬移(#1499 事故)"
+fi

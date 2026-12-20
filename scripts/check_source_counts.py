@@ -817,6 +817,14 @@ def exception_table_problems() -> list[str]:
     return problems
 
 
+def _docs_is_repo(root: Path) -> bool:
+    """docs/ 是否真嵌套文档仓:docs/.git 存在才认(#1474,2026-12-20)。
+    特性工作树跑 ops 测试会凭空写出一个未跟踪的 docs/(台账/轮工件),那不是
+    文档仓——按 docs 在场就通电穿透腿会把工作树假红(#1450/#1452 回修两踩);
+    主检出与 CI(CI 没有 docs)行为不变。"""
+    return (root / "docs" / ".git").exists()
+
+
 def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[str], dict]:
     """通扫层:--root 下按后缀收受管文本文件,「N sources/feeds / N 个源」字面量的
     数字必须 ∈ 登记表派生集合;近似数与例外表命中放行。返回 (错误列表, 统计)。
@@ -832,7 +840,7 @@ def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[
     # 文档仓穿透可见性(#1428 评审 P2-4):主检出场景(docs 在场)白名单文件缺席 =
     # 比对面悄悄收缩 = 红(CI 与工作树没有 docs 目录,不触发);缺档时 GREEN 行的
     # 穿透计数 N=0 照样看得见,不再静默。
-    if (root / "docs").is_dir():
+    if _docs_is_repo(root):
         for rel in SCAN_DOC_REPO_INCLUDE:
             if not (root / rel).is_file():
                 errors.append(f"{rel}: 白名单文件缺失(文档仓穿透比对面收缩须同步改本闸)")
