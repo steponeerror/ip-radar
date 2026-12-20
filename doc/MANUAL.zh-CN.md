@@ -24,7 +24,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（94 个源中的 86 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（95 个源中的 86 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
@@ -39,7 +39,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 退出码 1 = 至少一个源的旁表缺层、纪元戳对不上、库打不开或键宽不认识;退出码 2 = 一族都没审到(多半是 `--data-dir` 指错,不给一份看起来成功的空审计)。别在后台重建还在进行时跑:重建提交瞬间跑,会把正在换代的族报成「纪元戳不一致 → 失败」,等重建完重跑即可。`--json` 输出机器可读结果,`--data-dir 目录` 可指定对副本跑而不碰线上卷。
 
-首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。八个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus、Ransomware.live——共 6 个 key:OTX 与 abuse.ch 两对源各共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
+首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。九个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus、MalwareBazaar、Ransomware.live——共 6 个 key:OTX 两个源共用一个、abuse.ch 三个源共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
 
 页面底部状态栏实时显示库的状态:
 
@@ -47,7 +47,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 22,843,201 records | 12,449,804 scalar · 6,885,171 threat · 3,508,226 asset | Updated 2026-12-05T02:49:35Z | 过期源 1(vps_geofeeds)
 ```
 
-总记录数拆为 scalar(地理/ASN/网段事实)、threat(逐类型威胁证据)、asset(代理/VPN/Tor/服务身份属性)。`8 个源过期(…)` 表示至少一个源的数据文件超过了它自己的新鲜期(或文件缺失)——错峰刷新期间的常态;把鼠标悬在词条上可看源名(至多前 5 个,另有总数)。#860 之前的老后端仍显示旧的 `(stale)` 标记。见[管理台](#5-管理台)。
+总记录数拆为 scalar(地理/ASN/网段事实)、threat(逐类型威胁证据)、asset(代理/VPN/Tor/服务身份属性)。`N 个源过期(…)` 表示至少一个源的数据文件超过了它自己的新鲜期(或文件缺失)——错峰刷新期间的常态;把鼠标悬在词条上可看源名(至多前 5 个,另有总数)。#860 之前的老后端仍显示旧的 `(stale)` 标记。见[管理台](#5-管理台)。
 
 ## 2. 查询
 
@@ -84,7 +84,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ![恶意查询:判定、逐类型标签、逐字段置信度](../assets/manual/02-result-malicious.png)
 
-**Tags** 单元格装着命中的分类类型(`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`)、指控的第一手独立源数(`14src` —— 转载别人清单的派生聚合器不重复点票;同一家发布者的几个源也只算一票,现在:abuse.ch 的 ThreatFox 和 URLhaus,只对域名、URL、文件哈希的查询生效)、有没有哪个分类组里是存档式目击(`incl. archive` = 那组里是 informational(存档式)记录——只报告目击、不作指控,只展示不计分,与新旧无关),以及源报出过的恶意软件家族。
+**Tags** 单元格装着命中的分类类型(`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`)、指控的第一手独立源数(`14src` —— 转载别人清单的派生聚合器不重复点票;同一家发布者的几个源也只算一票,现在:abuse.ch 的 ThreatFox、URLhaus 和 MalwareBazaar,只对域名、URL、文件哈希的查询生效)、有没有哪个分类组里是存档式目击(`incl. archive` = 那组里是 informational(存档式)记录——只报告目击、不作指控,只展示不计分,与新旧无关),以及源报出过的恶意软件家族。
 
 ![干净查询:benign 判定、地理/ASN 富化](../assets/manual/03-result-clean.png)
 
@@ -133,7 +133,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 几条边界:
 
-- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、phishdestroy、codelake 十八个；threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十五家都没有：netapi_domains、spamdomains、sgitf_ai_agents 与 codelake 只有域名行、loldrivers、aprensec_malware 与 certsi_hashes 只有哈希行、phishunt 与 phishing_database 只有 URL 行、smet_nrd 只出属性(注册日,不投票)；threatdefence 的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)，各自的 IP 证据一点没变。
+- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake 十九个；threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十六家都没有：netapi_domains、spamdomains、sgitf_ai_agents 与 codelake 只有域名行、loldrivers、aprensec_malware、certsi_hashes 与 malwarebazaar 只有哈希行、phishunt 与 phishing_database 只有 URL 行、smet_nrd 只出属性(注册日,不投票)；threatdefence 的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)，各自的 IP 证据一点没变。
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
@@ -192,7 +192,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:95 源（94 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:96 源（95 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -211,7 +211,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`smet_nrd`、`threatcluster`、`sgitf_ai_agents`——最后一家无明示许可,转载须署名 ONYPHE,书面确认中)在详情层有「数据来源 + 许可」一行。
 
-**密钥源 token**——六个源密钥（AbuseIPDB、IPinfo、IP2Proxy、OTX ×2 共用一个 key、ThreatFox + URLhaus 共用一个 abuse.ch key、Ransomware.live）可以就地填:token 未配置的源,行内会出现 key 字段。粘贴的 key 从下一次刷新起生效——无需重启——并持久化在数据卷（`tokens.json`,优先于 `.env.local`）。已存 key 永不回显:界面只显示*已配置*与末 4 位;清除则回落启动时 `.env` 注入的值（没有启动值就直接移除）。
+**密钥源 token**——六个源密钥（AbuseIPDB、IPinfo、IP2Proxy、OTX ×2 共用一个 key、ThreatFox、URLhaus、MalwareBazaar 共用一个 abuse.ch key、Ransomware.live）可以就地填:token 未配置的源,行内会出现 key 字段。粘贴的 key 从下一次刷新起生效——无需重启——并持久化在数据卷（`tokens.json`,优先于 `.env.local`）。已存 key 永不回显:界面只显示*已配置*与末 4 位;清除则回落启动时 `.env` 注入的值（没有启动值就直接移除）。
 
 ### API Keys
 
@@ -241,14 +241,14 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 94 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 95 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
 四条路径,按费力程度排:
 
 1. **拨一个开关。**已禁用(或想静音)的源在[管理台 Sources tab](#5-管理台)是一个开关。零代码、零重启。
-2. **点亮 key 源。**八个 key 源往 `.env.local` 填上 API key、重启即激活——key 名与注册链接表在 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)。
+2. **点亮 key 源。**九个 key 源往 `.env.local` 填上 API key、重启即激活——key 名与注册链接表在 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)。
 3. **让 AI agent 接一个新源。**仓库自带三个源生命周期 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。
 
    发现轮(discover)入队即自动给达标候选开 needs-triage GitHub 工单,人裁终局;开票用的 GitHub token 在[管理台 设置 → 供应商 → 其他凭据](#5-管理台)填,没填只出候选清单文件、填好后下一轮自动补开。关闭自动开票:设环境变量 `OPS_DISCOVER_AUTO_ISSUE=0`(回到只出清单+selected.txt 点头清扫;清掉页面里的 token 关不掉——容器 env 有令牌时会兜底)。
@@ -272,7 +272,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 
 旗标背后的哲学:**测量建言,人裁终局。**源间一致率(θ)是按各源互相印证的程度算出的参考值——量的是印证,不是正确性。任何实测值都不会自动回流生产权重;采纳一个实测值必须走人工评审 PR 并引用评估报告。`--anchors` 回归检查是唯一硬失败模式——它钉住已知答案,防止重构让融合悄悄漂移。
 
-**带证据索引的源,证据索引缺席不判失配。**十七个带证据索引的源(threatfox、tweetfeed、netapi_domains、ransomware_live、urlhaus、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、phishdestroy)除主数据表外还会随建一份证据索引,文件名以 `.strkeys.lmdb.ptr` 结尾。评估做测量对齐检查(拿测量用的数据目录逐源纪元比对生产镜像快照)时,证据索引在镜像快照里有、测量用的数据目录里没建,检查放行、不判失配。放行有三条边界:两侧都有证据索引时仍逐值比对,证据索引纪元漂移照旧拒;数据目录一侧多出证据索引指针也仍然拒(放行不外溢);被放行的证据索引指针会在检查结果的 `detail` 里点名留痕。另外这只适用于测量对齐这一步:镜像与生产快照之间的对齐检查不豁免——镜像残留着已撤证据索引源的指针,照样判失配。
+**带证据索引的源,证据索引缺席不判失配。**十九个带证据索引的源(threatfox、tweetfeed、netapi_domains、ransomware_live、urlhaus、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake)除主数据表外还会随建一份证据索引,文件名以 `.strkeys.lmdb.ptr` 结尾。评估做测量对齐检查(拿测量用的数据目录逐源纪元比对生产镜像快照)时,证据索引在镜像快照里有、测量用的数据目录里没建,检查放行、不判失配。放行有三条边界:两侧都有证据索引时仍逐值比对,证据索引纪元漂移照旧拒;数据目录一侧多出证据索引指针也仍然拒(放行不外溢);被放行的证据索引指针会在检查结果的 `detail` 里点名留痕。另外这只适用于测量对齐这一步:镜像与生产快照之间的对齐检查不豁免——镜像残留着已撤证据索引源的指针,照样判失配。
 
 ### 调(Tune)
 
@@ -537,7 +537,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
 
-另一条出声点:cron 车道的运营健康轮(`deploy/ops-cron-v2.sh`)收口失败时,轮包装层(`ops/agent-v2/round-fail-alert.mjs`,#1578)按轮号去重——补一行 `round_failed` 台账并经 apprise 外发一次告警(正文带退出码与日志尾行);成功轮不外发,apprise 故障只记日志不拦 cron。
+另一条出声点:cron 车道的运营健康轮(`deploy/ops-cron-v2.sh`)收口失败时,轮包装层(`ops/agent-v2/round-fail-alert.mjs`,#1578)按轮号去重——补一行 `round_failed` 台账并经 apprise 外发一次告警(正文带退出码与日志尾行);失败告警之外的出声面:#1580 起 cron 成功路径尾步补喂 itemize「要裁」推送(`python3 -m ipdb._ops_cron_feed`,日志一行进 cron 日志,失败只记注记不拦 cron),apprise 故障只记日志不拦 cron。
 
 ### 缓存盘保温(默认关)
 
@@ -664,6 +664,7 @@ docker compose up -d --build ipradar
 | artex_ioc_feed `*` | [Defensive Networks ARTEX IOC Feed](https://github.com/Defensive-Networks/ARTEX_IOC_FEED) | 攻击基础设施 IOC 聚合（CrowdStrike Falcon Intelligence + Shodan 机采、人工合并的 12 列 CSV；运营者基础设施类按 `blacklist` 挂、暴露的控制台行挂 `offensive-ai-agent` 并打 `exposed-instance` 标签；IP 恶意/可疑、域名、网址、文件哈希四类键面；CC BY-NC 4.0，要求署名「Defensive Networks ARTEX IOC Feed」；非商用——保护自家系统不算商用） | |
 | threatdefence | [ThreatDefence agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections) | 攻击型 AI 智能体 IOC 行——一份 CSV 同带 IP(282 个 v4 单地址 + 1 个 v6)、域名、网址、文件哈希四面;攻击者基础设施收为 `offensive-ai-agent`(哈希行 `malware`),合法第三方共享服务端点排除并计数,/24 段跳过(一台主机一个观测);聚合器登记,MIT,不要求署名 | |
 | certsi_hashes | [SI-CERT](https://www.cert.si/misp/sha256/list.txt) | 斯洛文尼亚国家 CERT(SI-CERT)的 MISP 滚动导出——恶意软件样本哈希（一行一个 sha256，无表头 / 时间戳 / 类别列；只有哈希行、没有 IP 行；每行即一条指控 → malicious；许可原文未取得——所有者裁定直接加，待书面确认） | |
+| malwarebazaar | [abuse.ch MalwareBazaar](https://bazaar.abuse.ch/) | 恶意软件样本哈希——abuse.ch MalwareBazaar recent 导出（48h 滚动窗；每行 sha256/md5/sha1，家族 → malware_name，收首见时间；只有哈希行、没有 IP 行；表头住在 `#` 注释行里，按显式列名解析；非商用免费 + fair use 限额，商用可能要向 Spamhaus 付费——无 CC0；与 ThreatFox/URLhaus 共用 abuse.ch Auth-Key） | 🔑 |
 
 ### 地理与 ASN
 

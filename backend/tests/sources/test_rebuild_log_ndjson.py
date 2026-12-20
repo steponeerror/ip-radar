@@ -942,6 +942,16 @@ def test_rebuild_failed_append_blowup_fail_soft(tmp_path, monkeypatch, caplog):
     (tk,) = snap["tasks"]
     assert mgr.task_state(tk["id"]) == "failed"
     assert mgr.task_failure_kind(tk["id"]) == "rebuild"
+    # warning 在 worker 线程收尾路径里发,可能晚于任务状态翻转到达
+    # caplog(CI 2026-12-20 run 50645009718 实发:记录已在 Captured log
+    # call 但断言读时还没进 records)。同款前科 #1592/#1595:事件驱动
+    # 等待,不许拿状态翻转当日志已发的证据。
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        if any("rebuild-log append failed" in r.message
+               for r in caplog.records):
+            break
+        time.sleep(0.05)
     assert any("rebuild-log append failed" in r.message
                for r in caplog.records)
 

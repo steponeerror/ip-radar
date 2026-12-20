@@ -24,7 +24,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (86 of the 94 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (86 of the 95 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -39,7 +39,7 @@ After `docker compose up -d --build`, the container is reachable within seconds 
 
 Exit code 1 means at least one source's table is missing a layer, its epoch stamp is stale, its store could not be opened, or its key width is unrecognized; exit code 2 means no family could be audited at all (usually a wrong `--data-dir`). Do not run it while background rebuilds are still in progress: run at the moment a rebuild commits, a family being swapped over shows up as a stamp mismatch (exit 1) — rerun once the rebuilds are done. `--json` gives machine-readable output and `--data-dir DIR` audits a copy instead of the live volume.
 
-Expect the first build to take a while and to consume disk: budget **≥ 6 GB** for the data volume. RAM-wise the build bends its concurrency to what the host has; on small boxes it will grind swap but recover. The eight keyed sources (AbuseIPDB, OTX ×2, IP2Proxy, IPinfo, ThreatFox, URLhaus, Ransomware.live — six keys: the OTX and abuse.ch pairs share one each) stay dark until you add keys to `.env.local` or paste them into the admin console's Sources-tab key fields — see the README [Quick start](../README.md#quick-start) table.
+Expect the first build to take a while and to consume disk: budget **≥ 6 GB** for the data volume. RAM-wise the build bends its concurrency to what the host has; on small boxes it will grind swap but recover. The nine keyed sources (AbuseIPDB, OTX ×2, IP2Proxy, IPinfo, ThreatFox, URLhaus, MalwareBazaar, Ransomware.live — six keys: the OTX pair and the abuse.ch trio share one each) stay dark until you add keys to `.env.local` or paste them into the admin console's Sources-tab key fields — see the README [Quick start](../README.md#quick-start) table.
 
 The status bar at the bottom of the page shows the live state of the store:
 
@@ -84,7 +84,7 @@ Every lookup returns one fused verdict — `benign`, `suspicious`, `malicious`, 
 
 ![A malicious lookup: verdict, per-type tags, per-field confidences](../assets/manual/02-result-malicious.png)
 
-The **Tags** cell carries the classification types that fired (`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`), the number of distinct first-hand accusing sources (`14src` — derived aggregators that republish other feeds are not double-counted; several sources from the same publisher also count as one vote — currently abuse.ch's ThreatFox and URLhaus, and only for domain, URL and file-hash lookups), whether any classification group holds archive-style sightings (`incl. archive` = what that group holds is informational records — sightings that accuse nothing, displayed but not scored, whatever their age), and malware families where a source named one.
+The **Tags** cell carries the classification types that fired (`Abuse reports · Spam · Blacklist · Scanner · … · C2·cobalt_strike`), the number of distinct first-hand accusing sources (`14src` — derived aggregators that republish other feeds are not double-counted; several sources from the same publisher also count as one vote — currently abuse.ch's ThreatFox, URLhaus and MalwareBazaar, and only for domain, URL and file-hash lookups), whether any classification group holds archive-style sightings (`incl. archive` = what that group holds is informational records — sightings that accuse nothing, displayed but not scored, whatever their age), and malware families where a source named one.
 
 ![A clean lookup: benign verdict, geo/ASN enrichment](../assets/manual/03-result-clean.png)
 
@@ -133,7 +133,7 @@ Click a key's row to expand its details panel. It runs, in order: the key's own 
 
 A few boundaries:
 
-- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents, certsi_hashes, phishdestroy and codelake — eighteen in total; threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other fifteen carry none: netapi_domains, spamdomains, sgitf_ai_agents and codelake only domain rows, loldrivers, aprensec_malware and certsi_hashes only hash rows, phishunt and phishing_database only URL rows, and smet_nrd is attribute-only (registration dates, never votes); threatdefence's key rows and IP rows are two separate evidence segments, so its IP evidence behaves exactly like any other source's); their IP evidence is unchanged.
+- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents, certsi_hashes, malwarebazaar, phishdestroy and codelake — nineteen in total; threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other sixteen carry none: netapi_domains, spamdomains, sgitf_ai_agents and codelake only domain rows, loldrivers, aprensec_malware, certsi_hashes and malwarebazaar only hash rows, phishunt and phishing_database only URL rows, and smet_nrd is attribute-only (registration dates, never votes); threatdefence's key rows and IP rows are two separate evidence segments, so its IP evidence behaves exactly like any other source's); their IP evidence is unchanged.
 - A key that is not in a key store comes back with no evidence, exactly like an IP: no evidence is not innocence.
 - Querying a file hash produces no score and no confidence number — only one of three conclusions: Malicious (at least one intel source has an accusing row for it), Not found (no intel source lists it — that is "no record", not "clean"), or Not malicious (only benign intel sources said so). The STIX export emits an indicator only for Malicious, without confidence; the CSV export writes one of the three conclusion words (`malicious` / `not_found` / `benign`) in the `verdict` column and leaves the `verdict_confidence` column empty.
 - **Retention**: rows for file hashes an intel source once listed but no longer does — we keep our own copy and keep answering queries with it (file hashes only; code name `retention`). Rows served from retention carry a "retention" mark and a "last listed" date in the details panel, and are listed after the rows from current evidence. A hash is flagged **over 5 years** when its most recent activity is at least 5 × 365.25 days ago — per source, the later of last-seen and last-listed; across sources, the latest; a hash still listed by any source is never flagged. The flag only marks the row: nothing is deleted, and a row flagged **over 5 years** still counts as an accusing row — all three conclusions can still be reached with it.
@@ -192,7 +192,7 @@ After sign-in you get five tabs — Sources, API Keys, Tasks, Operations and Set
 
 ### Sources (default tab)
 
-![The admin Sources tab: 95 sources (94 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
+![The admin Sources tab: 96 sources (95 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
@@ -211,7 +211,7 @@ Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset a
 
 Sources that require attribution (`ransomware_live`, `netapi`, `netapi_domains`, `smet_nrd`, `threatcluster`, `sgitf_ai_agents`; the last one has no stated license — redistribution must credit ONYPHE, written confirmation pending) carry a "Data source + license" line in their detail layer.
 
-**Keyed-source tokens** — the six source keys (AbuseIPDB, IPinfo, IP2Proxy, OTX ×2 sharing one key, ThreatFox + URLhaus sharing one abuse.ch key, Ransomware.live) can be filled right here: a source whose token is unset shows a key field in its row. A pasted key takes effect from the next refresh — no restart — and is stored on the data volume (`tokens.json`, which takes precedence over `.env.local`). Stored keys are never echoed back: the UI only ever shows *configured* plus the last 4 characters, and clearing a key falls back to the startup `.env` value (or is removed outright when there was none).
+**Keyed-source tokens** — the six source keys (AbuseIPDB, IPinfo, IP2Proxy, OTX ×2 sharing one key, ThreatFox + URLhaus + MalwareBazaar sharing one abuse.ch key, Ransomware.live) can be filled right here: a source whose token is unset shows a key field in its row. A pasted key takes effect from the next refresh — no restart — and is stored on the data volume (`tokens.json`, which takes precedence over `.env.local`). Stored keys are never echoed back: the UI only ever shows *configured* plus the last 4 characters, and clearing a key falls back to the startup `.env` value (or is removed outright when there was none).
 
 ### API Keys
 
@@ -241,14 +241,14 @@ The public page's top banner includes a **Check for updates** button and, when a
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 94 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 95 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
 Four paths, in order of effort:
 
 1. **Flip a toggle.** Sources you've disabled (or want to quiet) are one switch on the [Sources tab](#5-the-admin-console). No code, no restart.
-2. **Light up a keyed source.** The eight keyed feeds activate by adding their API keys to `.env.local` and restarting — table with key names and signup links in the README [Quick start](../README.md#quick-start).
+2. **Light up a keyed source.** The nine keyed feeds activate by adding their API keys to `.env.local` and restarting — table with key names and signup links in the README [Quick start](../README.md#quick-start).
 3. **Let an AI agent wire in a new source.** The repo ships three source-lifecycle agent skills (`.pi/skills/`, loaded by agents that read project-level skills, e.g. [pi](https://github.com/earendil-works/pi)). One sentence each: *"Find me threat-intel sources worth adding"* (discover → scored shortlist), *"Add GreyNoise"* (implements one named source end-to-end), *"Check the health of all sources"* (manage/tune loop).
 
    The discover round automatically opens a needs-triage GitHub issue for each qualifying candidate at enqueue time; humans triage. The GitHub token it needs lives in [the admin console → Settings → Providers → Other credentials](#5-the-admin-console); without it the round only writes the candidate list file, and the issues are opened automatically on the next round after you fill it in. To turn auto-issuing off, set the environment variable `OPS_DISCOVER_AUTO_ISSUE=0` (back to candidate-list-only plus the selected.txt nod sweep; clearing the token in the console does not disable it — a token in the container environment still applies as a fallback).
@@ -272,7 +272,7 @@ python -m ipdb._eval --help           # full flag list (temporal, demand, readou
 
 The philosophy the flags encode: **measurements advise, humans decide.** Cross-source consistency (θ) is a corroboration measure — it measures independent agreement, not correctness. Nothing measured ever flows into production weights automatically; adopting a measured value is a human-reviewed PR referencing the eval report. The `--anchors` gate is the one hard failure mode — it pins known answers so refactors can't silently drift the fusion.
 
-**A source with an evidence index: a missing key store does not count as misalignment.** The seventeen sources with an evidence index (threatfox, tweetfeed, netapi_domains, ransomware_live, urlhaus, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents, certsi_hashes, phishdestroy) also build a key store alongside their main data table, with a filename ending in `.strkeys.lmdb.ptr`. When the measurement alignment check (the measuring data directory's per-source epochs against the production mirror snapshot) finds a key store present in the mirror snapshot but never built in the measuring data directory, it lets it through — no misalignment. Three boundaries on that pass-through: when both sides have the key store, they are still compared value by value, and a key-store epoch drift is still rejected; an extra key-store pointer on the data-directory side is still rejected too (the exemption does not leak); and every key-store pointer that was let through is named in the check's `detail`. This applies only to the measurement alignment step: the mirror-versus-production alignment check has no such exemption — a leftover key-store pointer of a since-revoked source with an evidence index in the mirror is still a misalignment.
+**A source with an evidence index: a missing key store does not count as misalignment.** The nineteen sources with an evidence index (threatfox, tweetfeed, netapi_domains, ransomware_live, urlhaus, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents, certsi_hashes, malwarebazaar, phishdestroy, codelake) also build a key store alongside their main data table, with a filename ending in `.strkeys.lmdb.ptr`. When the measurement alignment check (the measuring data directory's per-source epochs against the production mirror snapshot) finds a key store present in the mirror snapshot but never built in the measuring data directory, it lets it through — no misalignment. Three boundaries on that pass-through: when both sides have the key store, they are still compared value by value, and a key-store epoch drift is still rejected; an extra key-store pointer on the data-directory side is still rejected too (the exemption does not leak); and every key-store pointer that was let through is named in the check's `detail`. This applies only to the measurement alignment step: the mirror-versus-production alignment check has no such exemption — a leftover key-store pointer of a since-revoked source with an evidence index in the mirror is still a misalignment.
 
 ### Tune
 
@@ -557,7 +557,7 @@ The scheduler tracks every source's liveness but says nothing unless you wire a 
 
 Alerts take effect on restart. Per-source health stays visible under `/api/sources` regardless.
 
-One more voice: when the cron-lane ops health round (`deploy/ops-cron-v2.sh`) fails to close, the round wrapper (`ops/agent-v2/round-fail-alert.mjs`, #1578) deduplicates by round id — appends one `round_failed` ledger row and sends a single apprise alert (body carries the exit code and the log tail); successful rounds stay silent, and an apprise failure is only logged, never failing the cron.
+One more voice: when the cron-lane ops health round (`deploy/ops-cron-v2.sh`) fails to close, the round wrapper (`ops/agent-v2/round-fail-alert.mjs`, #1578) deduplicates by round id — appends one `round_failed` ledger row and sends a single apprise alert (body carries the exit code and the log tail); one more voice beyond the failure alert: since #1580 the cron success path feeds itemize rulings through a tail step (`python3 -m ipdb._ops_cron_feed`, one log line into the cron log, failures only noted without failing the cron), and an apprise failure is only logged, never failing the cron.
 
 ### Disk-cache warming (off by default)
 
@@ -684,6 +684,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | threatdefence | [ThreatDefence agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections) | Offensive-AI-agent IOC rows — IP (282 v4 + 1 v6 single addresses) + domain + URL + file-hash faces in one CSV; attacker infrastructure collected as `offensive-ai-agent` (hash rows `malware`), legitimate third-party shared-service endpoints excluded and counted, /24 ranges skipped (one observation per host); aggregator registration, MIT, no attribution required | |
 | artex_ioc_feed `*` | [Defensive Networks ARTEX IOC Feed](https://github.com/Defensive-Networks/ARTEX_IOC_FEED) | Aggregated offensive-infrastructure IOCs (machine-collected by CrowdStrike Falcon Intelligence + Shodan, human-merged 12-column CSV; operator-infrastructure categories land as `blacklist`, exposed console rows as `offensive-ai-agent` tagged `exposed-instance`; IP malicious/suspicious, domain, URL and file-hash key faces; CC BY-NC 4.0, requires attribution "Defensive Networks ARTEX IOC Feed"; non-commercial — defending your own systems is not commercial use) | |
 | certsi_hashes | [SI-CERT](https://www.cert.si/misp/sha256/list.txt) | SI-CERT (Slovenian national CERT) MISP rolling export — malware sample hashes (one sha256 per line, no headers/timestamps/categories; hash rows only, no IP rows; every row an accusation → malicious; license text not obtained — added on owner's call, pending written confirmation) | |
+| malwarebazaar | [abuse.ch MalwareBazaar](https://bazaar.abuse.ch/) | Malware sample hashes — abuse.ch MalwareBazaar recent export (48h rolling window; sha256/md5/sha1 per row, family → malware_name, first_seen kept; hash rows only, no IP rows; header lives in a `#` comment line, parsed by explicit column names; free for non-commercial use, fair-use limits, commercial use may require a paid subscription — no CC0; shares the abuse.ch Auth-Key with ThreatFox/URLhaus) | 🔑 |
 
 ### Geo & ASN
 

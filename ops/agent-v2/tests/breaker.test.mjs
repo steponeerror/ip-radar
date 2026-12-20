@@ -18,13 +18,14 @@ const { BREAKER_CHANNELS, BREAKER_COUNTED_CODES, readBreakerKnobs, emptyBreakerS
 const K = { threshold: 2, cooldownS: 21600 };
 
 // ① 旋钮读面
-test("readBreakerKnobs:缺省 3/21600;空串/缺 undefined 回落;0=禁用合法;负/NaN=usage 错", () => {
-  assert.deepEqual(readBreakerKnobs({}), { threshold: 3, cooldownS: 21600 });
-  assert.deepEqual(readBreakerKnobs({ OPS_BREAKER_THRESHOLD: "", OPS_BREAKER_COOLDOWN_S: "" }), { threshold: 3, cooldownS: 21600 });
-  assert.deepEqual(readBreakerKnobs({ OPS_BREAKER_THRESHOLD: "0", OPS_BREAKER_COOLDOWN_S: "60" }), { threshold: 0, cooldownS: 60 });
+test("readBreakerKnobs:缺省 3/21600/600;空串/缺 undefined 回落;0=禁用合法;负/NaN=usage 错", () => {
+  assert.deepEqual(readBreakerKnobs({}), { threshold: 3, cooldownS: 21600, probeTimeoutS: 600 });
+  assert.deepEqual(readBreakerKnobs({ OPS_BREAKER_THRESHOLD: "", OPS_BREAKER_COOLDOWN_S: "", OPS_BREAKER_PROBE_TIMEOUT_S: "" }), { threshold: 3, cooldownS: 21600, probeTimeoutS: 600 });
+  assert.deepEqual(readBreakerKnobs({ OPS_BREAKER_THRESHOLD: "0", OPS_BREAKER_COOLDOWN_S: "60", OPS_BREAKER_PROBE_TIMEOUT_S: "30" }), { threshold: 0, cooldownS: 60, probeTimeoutS: 30 });
   for (const bad of ["-1", "abc"]) {
     assert.throws(() => readBreakerKnobs({ OPS_BREAKER_THRESHOLD: bad }), (e) => e.usage === true && /须为非负数/.test(e.message)); // #559 票 C 待定项⑥:收编 budget readKnob 单源,文案随 budget 形
     assert.throws(() => readBreakerKnobs({ OPS_BREAKER_COOLDOWN_S: bad }), (e) => e.usage === true);
+    assert.throws(() => readBreakerKnobs({ OPS_BREAKER_PROBE_TIMEOUT_S: bad }), (e) => e.usage === true); // #1632 评审 P2 新钮同形
   }
   assert.deepEqual([...BREAKER_CHANNELS].sort(), ["fetch_url", "gh_search", "rss_parse", "web_read", "web_search"]);
   assert.deepEqual([...BREAKER_COUNTED_CODES].sort(), ["channel_auth", "channel_missing", "quota"], "计数码闭集恰三员(暂态/IO 不计入)");
@@ -43,6 +44,11 @@ test("verdictFor:closed=allow;open 冷却未到=block 带 retryAfterS;冷却到=
   assert.deepEqual(probed, { action: "probe", channel: "gh_search" }, "冷却到=半开探活");
   const half = { version: 1, channels: { gh_search: { state: "half_open", consec: 2 } } };
   assert.deepEqual(verdictFor(half, "gh_search", 0, K), { action: "block", channel: "gh_search", probe_in_flight: true }, "防并发第二调用蹭探活名额");
+  // #1632 评审 P2:half_open 探活过期(probe_at 超 probeTimeoutS)→ probe 重授探活;probe_at 缺席=无证据维持 block
+  const halfDated = { version: 1, channels: { gh_search: { state: "half_open", consec: 2, probe_at: 0 } } };
+  assert.deepEqual(verdictFor(halfDated, "gh_search", 601_000, { threshold: 2, cooldownS: 21600, probeTimeoutS: 600 }), { action: "probe", channel: "gh_search", probe_expired: true }, "探活过期重授");
+  assert.deepEqual(verdictFor(halfDated, "gh_search", 599_999, { threshold: 2, cooldownS: 21600, probeTimeoutS: 600 }), { action: "block", channel: "gh_search", probe_in_flight: true }, "未过期仍 block");
+  assert.deepEqual(verdictFor(halfDated, "gh_search", 10**13, { threshold: 2, cooldownS: 21600, probeTimeoutS: 0 }), { action: "block", channel: "gh_search", probe_in_flight: true }, "probeTimeoutS=0=不检过期");
 });
 
 // ② 纯核结算 applyResult
