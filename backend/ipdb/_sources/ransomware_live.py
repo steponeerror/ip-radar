@@ -318,6 +318,9 @@ class RansomwareLiveSource(Source):
     """
 
     name = "ransomware_live"
+    # #1622 数据许可声明(已有 i18n 文案 sources.detail.attributionLicense(ransomware_live 落此键)=「CC BY 4.0(要求署名)」)
+    data_license = "CC-BY-4.0"
+    attribution = {"name": "Ransomware.live", "url": "https://www.ransomware.live"}
     category = "threat"
     fields = ("is_malicious",)
     verdict = "malicious"

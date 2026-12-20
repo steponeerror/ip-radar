@@ -207,6 +207,9 @@ def _yield_row(rng: str, org_name: str, registry: str,
 
 class RirOrgSource(Source):
     name = "rir_org"
+    # #1622 数据许可声明(注册局 whois 数据使用姿态见 docs/adr/0026(2026-12-06 所有者裁))
+    data_license = "LicenseRef-RIR-Whois-Terms"
+    attribution = {"name": "Regional Internet Registries (NRO)", "url": "https://www.nro.net"}
     category = "geo_asn"          # 路由与分配族(rir_abuse 同族挂法)
     filename = "rir_org"          # 目录名;基类靠 filename 推 _lmdb_base(rir_abuse 同款声明)
     fields = ("org_name",)

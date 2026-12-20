@@ -78,6 +78,9 @@ _PROVIDERS: dict[int, str] = {
 
 class VpsProvidersSource(Source):
     name = "vps_providers"
+    # #1622 数据许可声明(自建策展表(票 #824),项目自有)
+    data_license = "LicenseRef-IPRadar-Curated"
+    attribution = {"name": "IP Radar curated", "url": "https://github.com/steponeerror/ip-radar"}
     category = "asset"             # 基础设施角色(自建 VPS 商家表)
     # 身份锚(test_lmdb_base_uniqueness 钉 _lmdb_base 带源身份);文件永不落盘
     # ——表即代码,_path 只作派生 _lmdb_base/ptr 名字的锚,无读写面。

@@ -396,13 +396,19 @@ class SourceInfoOut(_Out):
     reverse_index: Optional[str] = None   # #1032:仅带证据索引的源有("built"/"not_built")
     keys: Optional[SourceKeysOut] = None  # #1002:仅带证据索引的源有(证据索引状态)
     key_types: Optional[list[str]] = None  # #1371:仅带证据索引的源有(键类型声明,顺序 domain→url→hash)
+    data_license: Optional[str] = None     # #1622:数据许可声明(unknown ≠ 清白)
+    attribution: Optional[dict[str, str]] = None  # #1622:署名声明 {name,url[,text]}
 
     @model_serializer(mode="wrap")
     def _omit_null_reverse_index(self, handler):
         # reverse_index / keys / key_types 只在带证据索引的源出现;模型默认值不得给其余源补成 null
         # (响应形状零变化红线,同 _omit_null_feeds 先例)。其余键照常。
         out = handler(self)
-        for _k in ("reverse_index", "keys", "key_types"):
+        for _k in ("reverse_index", "keys", "key_types",
+                   "data_license", "attribution"):
+            # #1622:data_license/attribution 同款缺席纪律(None 不补键,
+            # 保持「其余源回应形状不变」的分寸;全量补齐后 data_license
+            # 恒非 None,attribution 全源也有)。
             if out.get(_k) is None:
                 out.pop(_k, None)
         return out

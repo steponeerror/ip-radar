@@ -13,6 +13,9 @@ _EXIT_ADDR_RE = re.compile(r"^ExitAddress\s+(\S+)(?:\s+(\S+ \S+))?")
 
 class TorExitSource(IpListSource):
     name = "tor_exits"
+    # #1622 数据许可声明(Tor exit list 公开发布,分发条款未入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "The Tor Project", "url": "https://www.torproject.org"}
     # 上游唯一时间 = 最近一次出现在出口列表(#523 裁决 Q27):只写
     # last_seen,不写 first_seen(旧行为同值双填,分数不变)。
     single_timestamp_means = "last_seen"

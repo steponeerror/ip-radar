@@ -253,6 +253,9 @@ def _classify_threat(raw: str, unknown: Counter) -> str:
 
 class NetlasFreeIocsSource(Source):
     name = "netlas_free_iocs"
+    # #1622 数据许可声明(模块头注「CC0 1.0, daily」(netlas-io/netlas-free-iocs))
+    data_license = "CC0-1.0"
+    attribution = {"name": "Netlas", "url": "https://github.com/netlas-io/netlas-free-iocs"}
     category = "threat"
     url = URL
     filename = "netlas_free_iocs.csv"

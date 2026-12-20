@@ -9,7 +9,8 @@ its upstream (``source`` / ``source_url`` columns). Repo license: MIT
 (GitHub license API ``spdx_id: MIT``; README verbatim: "MIT. See LICENSE.
 Each indicator names its source in ``iocs/indicators.csv``. Use them in
 your own products and feeds.") — attribution NOT required, so this source
-does NOT join CSV_ATTRIBUTION / the detail-layer license line; the manual
+does NOT join CSV_ATTRIBUTION (no attribution required; the detail-layer
+data-license row still shows its ``data_license`` — review-1646 P3); the manual
 appendix row carries the acknowledgment.
 
 File shape: one header line (``type,value,confidence,context,actor,source,
@@ -144,6 +145,9 @@ _COLUMNS = ("type", "value", "confidence", "context", "actor", "source",
 
 class ThreatdefenceSource(Source):
     name = "threatdefence"
+    # #1622 数据许可声明(GitHub license API spdx_id: MIT + README verbatim(模块头注,2026-12 核))
+    data_license = "MIT"
+    attribution = {"name": "ThreatDefence", "url": "https://github.com/ThreatDefence"}
     category = "threat"
     url = ("https://raw.githubusercontent.com/ThreatDefence/"
            "agentic-attack-detections/main/iocs/indicators.csv")

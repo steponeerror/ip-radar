@@ -62,6 +62,9 @@ def _fmt_v6(a: int, plen: int) -> str:
 
 class DbIpCitySource(Source):
     name = "dbip_city"
+    # #1622 数据许可声明(db-ip.com Lite 月度 dump(CC BY 4.0;模块头注))
+    data_license = "CC-BY-4.0"
+    attribution = {"name": "db-ip.com", "url": "https://db-ip.com"}
     category = "geo_asn"
     filename = "dbip_city.csv.gz"
     fields = ("city", "country_code")

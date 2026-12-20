@@ -487,7 +487,7 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **Lookups answer 503 "database is warming up"** — normal during first build; the banner tracks progress. If it persists past the RAM-tiered window (15–30 min), check `docker logs` for a source stuck in retry loops, and check disk — a full volume stalls builds. `503 no-sources` means every source is disabled: re-enable on the Sources tab.
 
-**Reading container logs** — every log line carries an application-level UTC timestamp, and the json-file driver timestamps the log file itself (`timestamps: "true"` in the ipradar service of `docker-compose.yml`, effective on container recreation). Each line therefore shows two timestamps: the docker prefix uses the daemon's local timezone (Europe/Berlin on the production host), while the in-line asctime is UTC — both carry explicit offsets; for clock correlation trust the in-line asctime (UTC). The compose healthcheck hits `GET /api/db-status` every 30 seconds from inside the container (127.0.0.1); those hits do not produce access-log lines (4xx/5xx are still kept), while `/api/db-status` requests from humans through the gateway are logged as usual.
+**Reading container logs** — every log line carries an application-level UTC timestamp (in-line asctime; trust it for clock correlation). The json-file driver has no timestamp option; to read docker's own RFC3339 timestamps use `docker logs --timestamps` (the prefix uses the daemon's local timezone — Europe/Berlin on the production host). The compose healthcheck hits `GET /api/db-status` every 30 seconds from inside the container (127.0.0.1); those hits do not produce access-log lines (4xx/5xx are still kept), while `/api/db-status` requests from humans through the gateway are logged as usual.
 
 **Keyed sources keep failing** — the Tasks tab failure text names the missing env (`OTX_API_KEY not set…`). Keys go in `.env.local` (gitignored), then `docker compose up -d` to apply.
 
@@ -552,7 +552,7 @@ The scheduler tracks every source's liveness but says nothing unless you wire a 
 - a source stops updating;
 - downloads keep failing;
 - a source database fails to load (e.g. a corrupted epoch);
-- the data directory's disk drops below the `IP_RADAR_DISK_FREE_ALERT_PCT` free-ratio line (%, default 10; non-numeric falls back; 0 = never alert; >100 = always; not checked at all when `IPRADAR_AUTO_REFRESH=0`; at most one per 24 hours);
+- the data directory's disk drops below the `IP_RADAR_DISK_FREE_ALERT_PCT` free-ratio line (%, default 10; non-numeric falls back; 0 = never alert; >100 = always; not checked at all when `IPRADAR_AUTO_REFRESH=0`; at most one per 24 hours per episode, the window restarts after recovery);
 - the container restarts (first boot, previous run ended cleanly, or previous run did not exit cleanly).
 
 Alerts take effect on restart. Per-source health stays visible under `/api/sources` regardless.

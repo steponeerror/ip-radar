@@ -902,6 +902,9 @@ export interface SourceInfo {
   keys?: SourceKeys;
   // #1372:带证据索引源的类型声明(= 后端 key_types 类属性);纯 IP 源无此键。
   key_types?: SourceKeyType[];
+  // #1622:数据许可声明(闭集值;unknown ≠ 清白)+ 署名 {name,url[,text]}。
+  data_license?: string | null;
+  attribution?: { name: string; url: string; text?: string } | null;
 }
 
 // ── 取数助手(票 #257 折并)──

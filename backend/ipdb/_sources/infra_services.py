@@ -50,6 +50,9 @@ logger = logging.getLogger(__name__)
 
 class InfraServicesSource(Source):
     name = "infra_services"
+    # #1622 数据许可声明(项目策展静态表(各服务商公开文档汇编,#1622 录))
+    data_license = "LicenseRef-IPRadar-Curated"
+    attribution = {"name": "IP Radar curated", "url": "https://github.com/steponeerror/ip-radar"}
     category = "asset"
     filename = "infra_services.csv"
     fields = ("service",)
