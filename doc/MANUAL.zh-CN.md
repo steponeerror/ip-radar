@@ -343,7 +343,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `GET /api/admin/alert-channels` · `PUT` | 告警渠道列表 / 整表替换(Lark 应用凭据同一次 PUT 提交) | admin |
 | `PUT /api/admin/alert-channels/lark-app` · `DELETE` · `POST /api/admin/alert-channels/lark-app/test` | Lark 应用凭据——设置 / 清除 / 测试 | admin |
 | `DELETE /api/admin/alert-channels/{cid}` · `POST /api/admin/alert-channels/{cid}/test` | 删除一个渠道 / 发一条测试消息 | admin |
-| `GET /api/admin/tokens` · `PUT /api/admin/tokens/{env_var}` · `DELETE /api/admin/tokens/{env_var}` | 带键源的 token 存储——列表 / 写入 / 清除(值永不回显) | admin |
+| `GET /api/admin/tokens` · `PUT /api/admin/tokens/{env_var}` · `DELETE /api/admin/tokens/{env_var}` | 源密钥的 token 存储——列表 / 写入 / 清除(值永不回显) | admin |
 | `POST /api/admin/keys` · `GET` · `PATCH /{sub}` · `DELETE /{sub}` | API key 增删改查 | admin |
 | `POST /api/auth/jwt/login` / `logout` | 管理会话(HttpOnly cookie) | — |
 | `GET/PATCH /api/users/me` · `GET/PATCH/DELETE /api/users/{id}` | 管理员账号管理（fastapi-users） | admin |

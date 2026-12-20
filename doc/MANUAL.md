@@ -343,7 +343,7 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `GET /api/admin/alert-channels` · `PUT` | Alert channel list / whole-table replace (Lark app credentials ride the same PUT) | admin |
 | `PUT /api/admin/alert-channels/lark-app` · `DELETE` · `POST /api/admin/alert-channels/lark-app/test` | Lark app credentials — set / clear / test | admin |
 | `DELETE /api/admin/alert-channels/{cid}` · `POST /api/admin/alert-channels/{cid}/test` | Delete a channel / send a test message | admin |
-| `GET /api/admin/tokens` · `PUT /api/admin/tokens/{env_var}` · `DELETE /api/admin/tokens/{env_var}` | Keyed-source token storage — list / set / clear (values never echoed) | admin |
+| `GET /api/admin/tokens` · `PUT /api/admin/tokens/{env_var}` · `DELETE /api/admin/tokens/{env_var}` | Source-key token storage — list / set / clear (values never echoed) | admin |
 | `POST /api/admin/keys` · `GET` · `PATCH /{sub}` · `DELETE /{sub}` | API key CRUD | admin |
 | `POST /api/auth/jwt/login` / `logout` | Admin session (HTTP-only cookie) | — |
 | `GET/PATCH /api/users/me` · `GET/PATCH/DELETE /api/users/{id}` | Admin account management (fastapi-users) | admin |
