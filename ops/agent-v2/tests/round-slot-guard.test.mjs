@@ -1,8 +1,9 @@
 // round-slot-guard.test.mjs — 同槽重复轮准入守卫契约面(ops/agent-v2/tasks/round-slot-guard.mjs,#1633)。
 // 钉四律:①同 UTC 日同型、prior 已完成(done)→ skip 且 reason 带 prior id(#1633 票面
-// 「第二次触发被跳过且留痕」);②同槽 prior 在飞(骨架/claim 在、无终态)→ skip;
-// ③failed/aborted 补跑放行 + --force 显式补跑放行 + 同 roundId 幂等重入不拦(#1633 票面
-// 「手动补跑路径保留」);④不同 UTC 日 / 不同轮型零影响(#1633 票面「不同时间段不受影响」)。
+// 「第二次触发被跳过且留痕」);②failed/aborted 补跑与在飞/中止残件放行(--force 显式补跑
+// 同;在飞不拦=取消链续跑面,#558/#415,2026-12-20 CI test_ops_rounds 取消组实测订正);
+// ③同 roundId 幂等重入不拦(#1633 票面「手动补跑路径保留」);④不同 UTC 日 / 不同轮型零
+// 影响(#1633 票面「不同时间段不受影响」)。
 // CLI 接线面:runHealthRound/runDiscoverRound 的 slot_taken refused 早退(先于月帽准入与
 // harness 开启)各钉一条(程序面直调,opts.env 注 tmp 根)。
 import test from "node:test";
@@ -43,17 +44,15 @@ test("#1633 同日同型 prior 已完成 → skip 且 reason 留痕 prior id(第
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test("#1633 同槽 prior 在飞(claim 在/骨架无终态)→ skip(进行中)", () => {
+test("#1633 同槽 prior 在飞(claim 在/骨架无终态/running)→ 放行(取消链续跑面,#558/#415;真同时起轮由 db-lock 拒)", () => {
   const tmp = tmpDir();
   try {
     seedRound(tmp, "2026-12-20-0430-health", { claim: true });
     let r = slotTaken({ roundId: "2026-12-20-0500-health", opsRoot: tmp, stderr: fs.createWriteStream(os.devNull) });
-    assert.equal(r.skip, true);
-    assert.match(r.reason, /进行中/);
+    assert.equal(r.skip, false);
     seedRound(tmp, "2026-12-20-0330-discover", { status: "running" }); // running 镜像=在飞
     r = slotTaken({ roundId: "2026-12-20-0741-discover", opsRoot: tmp, stderr: fs.createWriteStream(os.devNull) });
-    assert.equal(r.skip, true);
-    assert.match(r.reason, /进行中/);
+    assert.equal(r.skip, false);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
@@ -98,9 +97,9 @@ test("#1633 不同 UTC 日 / 不同轮型不受影响;rounds 目录缺席=首轮
     assert.equal(r.skip, false);
     fs.rmSync(path.join(tmp, "rounds"), { recursive: true, force: true });
     fs.mkdirSync(path.join(tmp, "rounds"), { recursive: true });
-    fs.writeFileSync(path.join(tmp, "rounds", "2026-12-20-0430-health"), "not a dir"); // readdir 正常,逐轮读败=在飞残件宁少算拦(判据见模块头注)
+    fs.writeFileSync(path.join(tmp, "rounds", "2026-12-20-0430-health"), "not a dir"); // 目录残件非终态镜像 → 放行(只认 done,头注订正注)
     r = slotTaken({ roundId: "2026-12-20-1245-health", opsRoot: tmp, stderr: devnull });
-    assert.equal(r.skip, true);
+    assert.equal(r.skip, false);
     fs.rmSync(path.join(tmp, "rounds"), { recursive: true, force: true }); // 目录整体缺席=首轮
     fs.mkdirSync(path.join(tmp, "rounds"), { recursive: true });
     r = slotTaken({ roundId: "2026-12-20-1245-health", opsRoot: tmp, stderr: devnull });
