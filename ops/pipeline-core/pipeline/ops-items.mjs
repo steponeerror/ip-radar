@@ -95,6 +95,70 @@ export function parseItemsTree(itemsDir) { // 全树扫描(坏文件=infra,不�
     .map((f) => { const p = path.join(itemsDir, f); return { file: f, mtimeMs: fs.statSync(p).mtimeMs, ...parseItem(fs.readFileSync(p, "utf8"), f) }; });
 }
 
+// ── 锚冲突待办(#1593):conflict=true 锚 → 一条待人裁条目;恢复标 done ──
+// 状态迁移(镜像 _ops_items.set_status 语义):只改 frontmatter 的 status
+// 字面行,正文一字不动(哲学①);迁移闭集同 _ITEM_TRANSITIONS(active →
+// done 合法),同态幂等零写,字面行找不到 = 疑似手改损坏 → 拒改。
+export function markItemDone(itemsDir, itemId) {
+  const p = path.join(itemsDir, `${itemId}.md`);
+  const text = fs.readFileSync(p, "utf8");
+  const it = parseItem(text, `${itemId}.md`);
+  if (it.status === "done") return { item: itemId, from: "done", to: "done", changed: false };
+  if (it.status !== "active" && it.status !== "snoozed")
+    throw Object.assign(new Error(`非法迁移 ${it.status} → done(终态复开 = 新条目链指)`), { code: "verify_failed" });
+  const lines = text.split("\n");
+  // 字面行双形兼容:JS 写面双引号(yamlScalar),python 写面裸串(set_status);
+  // 改写后恒落裸形(与 python set_status 产物同字节,后续迁移两边都找得到)
+  const idx = lines.findIndex((l) => l === `status: ${it.status}`
+    || l === `status: ${JSON.stringify(it.status)}`);
+  if (idx < 0) throw Object.assign(new Error(`status 字面行缺:${itemId}(拒绝猜测改写)`), { code: "infra" });
+  lines[idx] = "status: done";
+  writeFileAtomic(p, lines.join("\n"));
+  return { item: itemId, from: it.status, to: "done", changed: true };
+}
+
+// 锚冲突 → 待办同步(#1593,#744 探索 38 票二):conflict=true 锚逐 IP
+// 产一条 human_ruling 条目(走 createOpsItem 现有通道,不新造);dedup
+// 全签 = anchor_sweep|anchor_conflict|<ip>(逐 IP 分立,同 IP 跨轮在飞
+// 不双开)。事件恢复(本轮该 IP 不再冲突)时在飞条目标 done;后续再犯
+// 由 createOpsItem 终态复开链指。replay 轮零写(审计重放不改生产条目
+// 面,ITEMIZE 回声律);写面失败抛给调用方由 ANCHOR_SWEEP 降级兜住
+// (轮仍成功,08 工件里证据不灭失)。benign_sources 缺席(旧载荷)传
+// null 不猜。返回 {items: [{ip, outcome, item}], recovered: [item_id]}。
+export function syncAnchorConflictItems(itemsDir, results, roundId, { replayOf = null, dayIso = new Date().toISOString().slice(0, 10) } = {}) {
+  const conflicts = (results ?? []).filter((r) => r && r.conflict === true);
+  const items = [];
+  if (!replayOf) {
+    for (const r of conflicts) {
+      const accusers = (r.accusers ?? []).map((a) => typeof a === "string" ? a : a.source).filter(Boolean);
+      const benign = r.benign_sources ?? null;
+      const res = createOpsItem(itemsDir, {
+        source: "anchor_sweep", probe_class: "anchor_conflict", error_signature: String(r.ip),
+        action: "human_ruling", args: { ip: String(r.ip) },
+        evidence: { ip: String(r.ip), verdict: r.verdict, confidence: r.confidence,
+          accusers, benign_sources: benign },
+        impact: `公共设施锚 ${r.ip} 同时被说坏和说干净(verdict_conflict,#1593):查询结果带 ⚠冲突徽章,待人裁(向上游举报或评估降权;不自动改分,哲学⑤)`,
+        rollback: "复核锚巡检工件(08-anchor-sweep.json)与冲突读数件后按四键处置;锚巡检只读无副作用,无不可逆变更",
+        severity: "medium", cause_group: "verdict_conflict", round_id: roundId,
+        summary: `锚冲突待人裁:${r.ip} ${r.verdict}·${r.confidence}(指控:${accusers.join("/") || "—"};良性断言:${Array.isArray(benign) ? benign.join("/") || "—" : "—"})` },
+        { dayIso });
+      items.push({ ip: String(r.ip), ...res });
+    }
+  }
+  const conflictIps = new Set(conflicts.map((r) => String(r.ip)));
+  const recovered = [];
+  for (const it of parseItemsTree(itemsDir)) {
+    if (it.dedup_key?.source !== "anchor_sweep" || it.dedup_key?.probe_class !== "anchor_conflict") continue;
+    if (it.status !== "active" && it.status !== "snoozed") continue;
+    if (replayOf && it.round_id === replayOf) continue; // 原轮产物回声防线
+    if (!conflictIps.has(it.dedup_key.error_signature)) {
+      const r2 = markItemDone(itemsDir, it.id);
+      if (r2.changed) recovered.push(it.id);
+    }
+  }
+  return { items, recovered };
+}
+
 // ── 写前校验(镜像 _ops_items.validate_item_entry 的 JS 面;写什么校什么)────────
 const SOURCE_RE = /^[a-z0-9_]{1,32}$/; // = _ops_items._SOURCE_RE(T4 冻结队列源形状,独立抄录同拼写)
 const ITEM_STATUSES = ["active", "snoozed", "done", "dismissed"];
