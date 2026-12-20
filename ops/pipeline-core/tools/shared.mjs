@@ -121,8 +121,10 @@ export async function safeFetch(rawUrl, { method = "GET", maxBytes, timeoutMs, h
   try {
     for (;;) {
       const validated = await guardHop(url);
-      // undici 8 起缺省开 HTTP/2(#1584/#1669):本仓 Caddy 反代与直连上游两条路径均按 HTTP/1.1
-      // 实测,显式钉 allowH2: false 保持升级前后行为一致(事实包 facts-triage-4.md #1584 段)。
+      // undici 8 起缺省开 HTTP/2(#1584/#1669):显式钉 allowH2: false,把 safeFetch 的出网抓取腿
+      // 逐跳钉在 HTTP/1.1(钉的是 ALPN 选项,非实测协商读数;事实包 facts-triage-4.md #1584 段)。
+      // 模型调用经各家 SDK、probeLiveness 与 pi-web-access 走 Node 内置 fetch,不经本 Agent,
+      // 不随本升级变(#1669 评审)。
       const hop = new Agent({ allowH2: false, connections: 1, connect: { lookup: pinnedLookup(validated) } });
       let r;
       try {
