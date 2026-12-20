@@ -13,6 +13,7 @@
 """
 import datetime as _dt
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -123,14 +124,15 @@ def render_conflict_events_section(rows: list[dict] | None) -> list[str]:
     lines = [header, "",
              f"- 冲突事件 {len(rows)} 例,去重 {len(ips)} 地址"
              f"({'、'.join(sorted(ips)) if ips else '无'})"]
+    ts_re = re.compile(r"(\d{8}-\d{6})\.ndjson$")
+
+    def _span(name: str) -> str:
+        m = ts_re.search(name)
+        return m.group(1) if m else name
     for ip in sorted(ips):
         arts = sorted(ips[ip])
-        span = (arts[0].rsplit("-", 1)[-1].removesuffix(".ndjson")
-                if "-" in arts[0] else arts[0])
-        span_end = (arts[-1].rsplit("-", 1)[-1].removesuffix(".ndjson")
-                    if "-" in arts[-1] else arts[-1])
-        first_last = (f"{span} → {span_end}" if len(arts) > 1
-                      else span)
+        first, last = _span(arts[0]), _span(arts[-1])
+        first_last = (f"{first} → {last}" if len(arts) > 1 else first)
         lines.append(f"  - {ip}: {len(arts)} 例(起止 {first_last})")
     if pair_counter:
         tops = ", ".join(f"{b} × {a}({n})"

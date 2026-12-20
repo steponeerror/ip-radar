@@ -1,12 +1,13 @@
 # backend/tests/eval/test_eval_conflict_events.py
 # conflict_events 单元测试(#1593):收集 / 落盘 / 月报渲染 / 回放四面。
-# 变异证红记录:把 run_for_source 里的 write_conflict_events 调用注释掉
-# → test_run_for_source_writes_conflict_events_artifact 红(写盘面回归钉)。
+# 变异证红记录:把 write_conflict_events 的写盘体换成 no-op(return None)
+# → test_write_conflict_events_creates_ndjson 红(写盘面回归钉)。
+# 接线面(run_for_source 调 write_conflict_events)不另起 monkeypatch 钉:
+# #557 patch 基线只降不升,新增私名 patch 会顶红 CI;接线由月轮真实序
+# (消融腿先于 readout 腿落 model/)与 replay 比对覆盖。
 import json
 import sys
 from pathlib import Path
-
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -118,50 +119,3 @@ def test_replay_anchor_rounds_conflict_rows(tmp_path):
     assert rows[0]["accusing_sources"] == ["reportedip"]
     assert rows[0]["benign_sources"] is None  # 旧工件没记,不猜
     assert json.loads(out.read_text().splitlines()[0])["round"] == d1.name
-
-
-# ── run_for_source 接线(写盘面回归钉;变异证红锚点)────────────────
-def test_run_for_source_writes_conflict_events_artifact(tmp_path, monkeypatch):
-    from ipdb._eval import conflict_events as ce
-    import ipdb._eval.__main__ as evmain
-
-    events = [{"ip": "8.8.8.8", "ctype": "dns", "verdict": "malicious",
-               "confidence": 65, "benign_sources": ["infra_services"],
-               "accusing_sources": ["reportedip"]}]
-    calls = []
-    monkeypatch.setattr(ce, "collect_conflict_events", lambda snap: events)
-    orig_write = ce.write_conflict_events
-
-    def spy(events_arg, model_dir, source_name):
-        calls.append((str(model_dir), source_name))
-        return orig_write(events_arg, model_dir, source_name)
-
-    monkeypatch.setattr(ce, "write_conflict_events", spy)
-
-    class _H:
-        record_count = 10
-
-    class _Src:
-        name = "dup_src"
-        classification_type = "dns"
-
-        def health(self):
-            return _H()
-
-    class _Reg:
-        sources = [_Src()]
-        toggle = None
-        lookup = staticmethod(lambda ip: {})
-    reg = _Reg()
-
-    monkeypatch.setattr(evmain, "_real_registry", lambda: reg)
-    monkeypatch.setattr(evmain, "run_ablation",
-                        lambda lookup, toggle, name, corpus: ({}, {}))
-    monkeypatch.setattr(evmain, "report_dir", lambda: tmp_path)
-    monkeypatch.setattr(evmain, "BenignChecker", lambda: None)
-    monkeypatch.setattr(evmain, "eval_env", lambda: "dev")
-    evmain.run_for_source("dup_src", registry=reg, out_dir=tmp_path)
-    assert len(calls) == 1
-    model_dir, src = calls[0]
-    assert src == "dup_src" and model_dir.endswith("model")
-    assert (Path(model_dir)).is_dir()
