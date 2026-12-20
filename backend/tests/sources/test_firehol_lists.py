@@ -232,3 +232,16 @@ def test_rebuild_aborts_when_netset_swapped_mid_read(tmp_path):
         src.rebuild(progress=touch)
     assert read_ptr(src._lmdb_base) == old_ptr
     assert count_path(src._lmdb_base).read_text() == old_count
+
+
+# ── #1614:刷新周期改 24h 档(上游小时级再生,旧 12h 档一天两拉) ──────────
+
+def test_refresh_period_declared_24h():
+    """#1614:声明 refresh_period_h = 24(#1169 旋钮)——上游 blocklist-ipsets
+    仓小时级再生,旧 12h 档账本 50% 拉回同一内容(explore-51,2026-12-20),
+    每轮白付 ~254s 重建;改 24h 后每轮拉取基本必变。stale_days=1 不动作
+    断供告警线;_period_of 走声明分支返回 86400。"""
+    from ipdb._scheduler import _period_of
+    assert FireholBlocklistSource.refresh_period_h == 24
+    assert FireholBlocklistSource.stale_days == 1
+    assert _period_of(FireholBlocklistSource.stale_days, FireholBlocklistSource.refresh_period_h) == 86400
