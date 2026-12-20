@@ -35,18 +35,26 @@ def _line_with(prefix: str) -> str:
     return matches[0]
 
 
+CF_V4 = [
+    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
+    "141.101.64.0/18", "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20",
+    "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+    "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+]
+
+
 def test_from_cf_has_22_cf_ranges():
     tokens = _line_with("@from_cf remote_ip").split()[2:]
-    assert len(tokens) == 22
-    assert all(t not in CF_V6 for t in tokens[:15])  # first 15 are v4
-    assert tokens[15:] == CF_V6
+    assert len(tokens) == len(CF_V4) + len(CF_V6)
+    assert tokens[: len(CF_V4)] == CF_V4
+    assert tokens[len(CF_V4):] == CF_V6
 
 
 def test_not_cf_block_exists_with_403():
     not_cf = _line_with("@not_cf not remote_ip")
     tokens = not_cf.split()[3:]
     # 22 CF ranges + loopback + the two placeholder slots.
-    assert tokens[:22][-7:] == CF_V6
+    assert tokens[len(CF_V4) : len(CF_V4) + len(CF_V6)] == CF_V6
     assert tokens[22] == "127.0.0.1/32"
     assert "{$IPRADAR_EGRESS_IP}/32" in tokens
     assert "{$IPRADAR_ADMIN_IPS" in not_cf
