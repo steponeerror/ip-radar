@@ -993,6 +993,11 @@ class Registry:
             "url": getattr(source, "url", None),
             "stale_days": stale_days,
             "health": health,
+            # #1622:数据许可/署名结构化声明透出(此前是 _sources 死元数据,
+            # 没有任何消费点;消费链从本端点起)。unknown ≠ 清白(#1622):
+            # 上游未声明或仓内无证据,前端展示层据此出「待核对」文案。
+            "data_license": getattr(source, "data_license", None),
+            "attribution": getattr(source, "attribution", None),
         }
         # 反查索引一格(#1032 §8):只有带证据索引的源才有这个键(其余 ~70 个源
         # 的回应一个字节不变);放顶层不进 health——health 每格都是 IP

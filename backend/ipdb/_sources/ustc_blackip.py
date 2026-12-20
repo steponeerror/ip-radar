@@ -21,6 +21,9 @@ from ._base import IpListSource
 
 class UstcBlackipSource(IpListSource):
     name = "ustc_blackip"
+    # #1622 数据许可声明(校园自保黑名单,上游无许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "USTC", "url": "https://blackip.ustc.edu.cn"}
     category = "threat"
     url = "https://blackip.ustc.edu.cn/list.php?txt"
     filename = "ustc_blackip"

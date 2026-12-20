@@ -104,6 +104,9 @@ class OtxSubscribedSource(Source):
     """
 
     name = "otx_subscribed"
+    # #1622 数据许可声明(OTX pulses 为用户提交内容,无单一数据许可(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "AlienVault OTX", "url": "https://otx.alienvault.com"}
     category = "threat"
     fields = ("is_malicious",)
     classification_type = "blacklist"   # class-level default; harvest sets per-row

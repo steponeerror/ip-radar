@@ -12,7 +12,8 @@ use" / "No key, no quota, no catch. The feeds are published as a defensive
 resource for the ecosystem — use them in commercial and non-commercial
 systems alike. Attribution to codelake Research is appreciated but not
 required." — attribution NOT required, so this source does NOT join
-CSV_ATTRIBUTION / the detail-layer license line (same call as phishdestroy
+CSV_ATTRIBUTION (no attribution required; the detail-layer data-license row
+still shows its ``data_license`` — review-1646 P3) (same call as phishdestroy
 in this wave); the manual appendix row carries the acknowledgment.
 
 File shape: a 2-line ``#`` header — the second line carries a ``regenerated``
@@ -86,6 +87,9 @@ MIN_DATA_ROWS = 5
 
 class CodelakeSource(Source):
     name = "codelake"
+    # #1622 数据许可声明(feeds 页逐字(2026-12-19):「Free to use … commercial and non-commercial alike. Attribution … appreciated but not required」;非标准条款故用 LicenseRef)
+    data_license = "LicenseRef-Codelake-FreeUse"
+    attribution = {"name": "codelake Research", "url": "https://feeds.codelake.dev"}
     category = "threat"
     url = "https://feeds.codelake.dev/malicious-domains.txt"
     filename = "codelake.txt"

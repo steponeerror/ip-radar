@@ -849,7 +849,7 @@ export interface SourceHealth {
   // 展示层负责 clamp 0(见 SourcesPage fmtHours)。
   content_age_h: number | null;
   observed_interval_h: number | null;
-  // 配置刷新周期(scheduler 档位:stale_days<=1 → 12h,否则 stale_days×24h;
+  // 配置刷新周期(scheduler 档位:声明 refresh_period_h 的按声明周期排期;未声明的 stale_days<=1 → 12h,否则 stale_days×24h;
   // backend _registry source_info 经 _scheduler._period_of 换算)。更新列第二
   // 段渲染此值(2026-10-15 裁决:实测中位数退告警侧,observed_interval_h 仍随
   // payload 下发但仅诊断用)。可选键:旧 payload 无此键 → 展示层按 null 出 "—"。
@@ -902,6 +902,9 @@ export interface SourceInfo {
   keys?: SourceKeys;
   // #1372:带证据索引源的类型声明(= 后端 key_types 类属性);纯 IP 源无此键。
   key_types?: SourceKeyType[];
+  // #1622:数据许可声明(闭集值;unknown ≠ 清白)+ 署名 {name,url[,text]}。
+  data_license?: string | null;
+  attribution?: { name: string; url: string; text?: string } | null;
 }
 
 // ── 取数助手(票 #257 折并)──

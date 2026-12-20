@@ -32,6 +32,9 @@ _FEEDS = (
 
 class CdnEdgesSource(Source):
     name = "cdn_edges"
+    # #1622 数据许可声明(三家云厂商官方 ip-ranges 各随其服务条款,无单一许可(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "AWS / Cloudflare / Google Cloud ip-ranges", "url": "https://www.cloudflare.com/ips/"}
     category = "asset"
     filename = "cdn_edges.csv"          # combined intermediate written by download()
     fields = ("service",)

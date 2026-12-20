@@ -37,6 +37,9 @@ _NATIVE_LABEL = "PeeringDB hosting"
 
 class InsightflareAsnBlocklistSource(Source):
     name = "insightflare_asn_blocklist"
+    # #1622 数据许可声明(doc/NEEDS.md:MIT(FLAG=官方条款未核,派生镜像自担 MIT))
+    data_license = "MIT"
+    attribution = {"name": "InsightFlare", "url": "https://github.com/InsightFlare/asn-blocklist"}
     category = "asset"             # 基础设施角色(hosting/datacenter ASN)
     filename = "insightflare_asn_blocklist.txt"
     url = _URL

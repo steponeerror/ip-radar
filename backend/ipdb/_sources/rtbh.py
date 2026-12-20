@@ -15,6 +15,9 @@ from ._base import IpListSource
 
 class RtbhSource(IpListSource):
     name = "rtbh"
+    # #1622 数据许可声明(feed 端点无明示许可;自托管非商用部署经用户签核 2026-10-10(模块头注 + NEEDS))
+    data_license = "LicenseRef-UserApproved-SelfHosted"
+    attribution = {"name": "RTBH.com.tr", "url": "https://rtbh.com.tr"}
     category = "threat"
     url = "https://list.rtbh.com.tr/output.txt"
     filename = "rtbh.txt"

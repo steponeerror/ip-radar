@@ -66,6 +66,9 @@ class LOLDriversSource(Source):
     """LOLDrivers 已知漏洞 / 恶意驱动样本哈希源(纯键,无 IP 行,#1451)。"""
 
     name = "loldrivers"
+    # #1622 数据许可声明(LOLDrivers 数据许可未入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "LOLDrivers", "url": "https://www.loldrivers.io"}
     category = "threat"
     fields = ("is_malicious",)
     classification_type = "malware"     # 类级缺省,逐行覆盖

@@ -10,6 +10,9 @@ from ._base import IpListSource
 
 class SiberKapanSource(IpListSource):
     name = "siberkapan"
+    # #1622 数据许可声明(上游无数据许可声明入档(#1622 待所有者补证))
+    data_license = "unknown"
+    attribution = {"name": "SiberKapan", "url": "https://siberkapan.org"}
     category = "threat"
     url = "https://siberkapan.org/api/v1/list/txt"
     filename = "siberkapan.txt"
