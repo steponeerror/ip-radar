@@ -47,9 +47,10 @@ class _CsvSrc(CsvSource):
 
 def _spy_commit(monkeypatch, *modules) -> list:
     """拦截 commit_dual_family,截获 records 流(audit_same_start.py 同款
-    提交期 spy 思路;不建 staging、不写盘)。`modules` = 以模块级
-    `from ._lmdb import commit_dual_family` 绑定的源模块(echelon),需同
-    补丁;其余源在 rebuild 函数体内延迟 import,patch _lmdb_mod 即可。"""
+    提交期 spy 思路;不建 staging、不写盘)。echelon 在 rebuild 函数体内
+    延迟 import(见 echelon.py rebuild 注释 why),patch _lmdb_mod 即可;
+    `modules` 仅在源真以模块级绑定 commit_dual_family 时才需要(防御性:
+    有才补,没有不强加)。"""
     captured: list = []
 
     def _spy(source, records, cov4=0, cov6=0, progress=None, raw_sig0=None,
@@ -62,7 +63,8 @@ def _spy_commit(monkeypatch, *modules) -> list:
 
     monkeypatch.setattr(_lmdb_mod, "commit_dual_family", _spy)
     for m in modules:
-        monkeypatch.setattr(m, "commit_dual_family", _spy)
+        if hasattr(m, "commit_dual_family"):
+            monkeypatch.setattr(m, "commit_dual_family", _spy)
     return captured
 
 
