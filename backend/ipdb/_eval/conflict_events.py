@@ -76,12 +76,27 @@ def write_conflict_events(events: list[dict], model_dir: Path,
         return None
 
 
-def load_conflict_events(model_dir: Path) -> list[dict] | None:
-    """model/ 下全部 conflict-events-*.ndjson → 事件行(含 _artifact 名,
+def load_conflict_events(model_dir: Path, *,
+                         not_before: float | None = None) -> list[dict] | None:
+    """model/ 下 conflict-events-*.ndjson → 事件行(含 _artifact 名,
     供月报起止读数);无件 → None(「本轮无读数件」哨兵的判据)。坏行
-    跳过不炸(宁少算)。"""
+    跳过不炸(宁少算)。
+
+    not_before(评审 P1-1):报告目录跨月累积,不带时间门会把历史月
+    旧件当「本轮」读数(哨兵也永远出不来);月轮传本轮起点(先例
+    monthly.load_keyed_evidence 同律),只认 mtime 晚于起点的本轮新件;
+    手工跑传 None 不设门。"""
     files = sorted(Path(model_dir).glob("conflict-events-*.ndjson")) \
         if Path(model_dir).is_dir() else []
+    if not_before is not None:
+        kept = []
+        for p in files:
+            try:
+                if p.stat().st_mtime > not_before:
+                    kept.append(p)
+            except OSError:
+                continue
+        files = kept
     if not files:
         return None
     rows: list[dict] = []
@@ -109,31 +124,55 @@ def render_conflict_events_section(rows: list[dict] | None) -> list[str]:
     header = "## 冲突事件(#1593,verdict_conflict 读数件)"
     if not isinstance(rows, list):
         return [header, "",
-                "- 本轮无读数件(月轮消融未产 conflict-events-*.ndjson"
-                ";缺读数不写成 0,哲学②)"]
-    ips = {}
-    pair_counter: Counter = Counter()
-    for r in rows:
-        ip = str(r.get("ip"))
-        art = str(r.get("_artifact", ""))
-        seen = ips.setdefault(ip, [])
-        seen.append(art)
-        for b in (r.get("benign_sources") or []):
-            for a in (r.get("accusing_sources") or []):
-                pair_counter[(b, a)] += 1
-    lines = [header, "",
-             f"- 冲突事件 {len(rows)} 例,去重 {len(ips)} 地址"
-             f"({'、'.join(sorted(ips)) if ips else '无'})"]
+                "- 本轮无读数件(月轮消融腿未产或写盘失败,见腿日志"
+                "(评审 P2-1);缺读数不写成 0,哲学②)"]
+    # 口径(评审 P1-1):只读本轮读数件(load 侧 not_before 门)、事件按
+    # 键去重计数、源列为首见工件。跨源回声:静态层(benign/reserved 等
+    # 共享层)上的冲突会进当月每个源的候选快照,逐源落件——不去重就把
+    # 同一事件算 N 次,哲学③回声不是印证。
     ts_re = re.compile(r"(\d{8}-\d{6})\.ndjson$")
+
+    def _ts(name: str) -> str:
+        m = ts_re.search(name)
+        return m.group(1) if m else ""
+    keyed = sorted(rows, key=lambda r: (_ts(str(r.get("_artifact", ""))),
+                                        str(r.get("_artifact", ""))))
+    events: dict = {}
+    for r in keyed:
+        key = (str(r.get("ip")), str(r.get("ctype")), str(r.get("verdict")),
+               str(r.get("confidence")),
+               json.dumps(r.get("benign_sources"), sort_keys=True),
+               json.dumps(r.get("accusing_sources"), sort_keys=True))
+        ev = events.setdefault(key, {"row": r, "arts": []})
+        ev["arts"].append(str(r.get("_artifact", "")))
+    ips: dict = {}
+    pair_counter: Counter = Counter()
+    for ev in events.values():
+        ip = str(ev["row"].get("ip"))
+        ips.setdefault(ip, []).append(ev)
+        for b in (ev["row"].get("benign_sources") or []):
+            for a in (ev["row"].get("accusing_sources") or []):
+                pair_counter[(b, a)] += 1  # 只按去重后事件计,不按行计
+    lines = [header, "",
+             "- 口径: 本轮读数件(月轮只认 not_before 之后新件),"
+             "事件按 (ip, ctype, verdict, confidence, 证人) 去重,"
+             "源列为首见工件",
+             f"- 冲突事件 {len(events)} 例(去重前 {len(rows)} 行),"
+             f"涉及 {len(ips)} 地址"
+             f"({'、'.join(sorted(ips)) if ips else '无'})"]
 
     def _span(name: str) -> str:
         m = ts_re.search(name)
         return m.group(1) if m else name
     for ip in sorted(ips):
-        arts = sorted(ips[ip])
-        first, last = _span(arts[0]), _span(arts[-1])
-        first_last = (f"{first} → {last}" if len(arts) > 1 else first)
-        lines.append(f"  - {ip}: {len(arts)} 例(起止 {first_last})")
+        evs = ips[ip]
+        arts = [a for ev in evs for a in ev["arts"]]
+        uniq_arts = sorted(set(arts), key=_span)  # 按件名内 ts 排序(评审 P1-1:不按件名字母序)
+        first, last = _span(uniq_arts[0]), _span(uniq_arts[-1])
+        first_last = (f"{first} → {last}" if len(uniq_arts) > 1 else first)
+        n_seen_files = len({a for ev in evs for a in ev["arts"]})
+        lines.append(f"  - {ip}: {len(evs)} 例,见于 {n_seen_files} 件读数件"
+                     f"(起止 {first_last})")
     if pair_counter:
         tops = ", ".join(f"{b} × {a}({n})"
                          for (b, a), n in pair_counter.most_common(3))
@@ -154,19 +193,27 @@ def replay_anchor_rounds(rounds_dir: Path, out_path: Path) -> list[dict]:
     infra_services)。accusers 兼收旧形(纯源名字符串)与新形
     ({source, first_seen, ref},#1258)。"""
     rows = []
+    seen_base: set[str] = set()
     for p in sorted(Path(rounds_dir).glob("*-health*/08-anchor-sweep.json")):
+        # 回放轮去重(评审 P1-2,load_anchor_conflict 同律):-rN 目录是
+        # 原轮审计复制,conflict 行原样同现——按去 -rN 尾的基轮去重,
+        # 宁少算(哲学③),round 也写基轮名。
+        base = re.sub(r"-r\d+$", "", p.parent.name)
+        if base in seen_base:
+            continue
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError, ValueError):
             continue
+        seen_base.add(base)
         for r in (d.get("results") or []):
             if not (isinstance(r, dict) and r.get("conflict") is True):
                 continue
             accusers = [a if isinstance(a, str) else str(a.get("source"))
                         for a in (r.get("accusers") or [])]
             rows.append({
-                "source": p.parent.name,
-                "round": p.parent.name,
+                "source": base,
+                "round": base,
                 "ip": str(r.get("ip")),
                 "ctype": None,
                 "verdict": r.get("verdict"),

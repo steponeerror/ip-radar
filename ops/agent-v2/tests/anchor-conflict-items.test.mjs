@@ -66,6 +66,19 @@ test("replay 轮零写(不产新条也不标恢复)", () => {
   assert.equal(fs.readdirSync(dir).sort().join(","), before);
 });
 
+test("replay 轮零写:更早轮次的在飞条目也不被标 done(评审 P1-3)", () => {
+  // 回放轮 replayOf 指向本轮 r2,r1 留下的在飞条目不在回声防线内——
+  // 修前恢复循环会把它改成 done;修后整段跳过,目录字节不变。
+  const dir = tmp();
+  const first = syncAnchorConflictItems(dir, [CONFLICT_ROW("8.8.8.8")], "r1");
+  const file = path.join(dir, `${first.items[0].item}.md`);
+  const before = fs.readFileSync(file, "utf8");
+  const replay = syncAnchorConflictItems(dir, [
+    { ip: "8.8.8.8", conflict: false }], "r2", { replayOf: "r2" });
+  assert.deepEqual(replay, { items: [], recovered: [] });
+  assert.equal(fs.readFileSync(file, "utf8"), before); // 字节不变,仍 active
+});
+
 test("benign_sources 缺席(旧载荷)传 null 不猜", () => {
   const dir = tmp();
   const row = CONFLICT_ROW("193.0.14.129");

@@ -750,11 +750,13 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
         load_anchor_conflict(ops_root(), conflict_month), conflict_month)
     # 冲突事件节(#1593): 数据只来自 verdict_conflict 读数件(消融腿
     # 落 model/conflict-events-*.ndjson,件先于月报落盘同律);无件 →
-    # 「本轮无读数件」哨兵,不把缺证据写成 0(哲学②)
+    # 「本轮无读数件」哨兵,不把缺证据写成 0(哲学②)。not_before 透传
+    # (评审 P1-1): 报告目录跨月累积,只认本轮新件,旧月读数件不冒充
+    # 本轮(先例 load_keyed_evidence 同律)。
     from .conflict_events import (load_conflict_events,
                                   render_conflict_events_section)
     conflict_event_lines = render_conflict_events_section(
-        load_conflict_events(Path(out_dir) / "model"))
+        load_conflict_events(Path(out_dir) / "model", not_before=not_before))
     items = compose_action_block(readout, prev_items, dispositions, today)
 
     model_dir = out_dir / "model"

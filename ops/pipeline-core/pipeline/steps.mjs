@@ -595,7 +595,8 @@ async function ANCHOR_SWEEP(def, ctx) {
   if (r.ok && Array.isArray(r.d?.results)) {
     try {
       ctx.state.anchor_conflict_items = syncAnchorConflictItems(
-        ctx.itemsDir, r.d.results, ctx.roundId, { replayOf: ctx.state?.replay_of ?? null });
+        ctx.itemsDir, r.d.results, ctx.roundId, { replayOf: ctx.state?.replay_of ?? null,
+          dayIso: ctx.roundId.slice(0, 10) }); // 条目日期跟轮日(评审 P3-1:回放/补跑不落墙钟文件名;ITEMIZE/RETRO 先例)
     } catch (e) {
       ctx.state.anchor_conflict_items = { degraded: `anchor_conflict_item_failed:${e.message}` };
     }

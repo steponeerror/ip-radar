@@ -126,6 +126,7 @@ export function markItemDone(itemsDir, itemId) {
 // (轮仍成功,08 工件里证据不灭失)。benign_sources 缺席(旧载荷)传
 // null 不猜。返回 {items: [{ip, outcome, item}], recovered: [item_id]}。
 export function syncAnchorConflictItems(itemsDir, results, roundId, { replayOf = null, dayIso = new Date().toISOString().slice(0, 10) } = {}) {
+  if (replayOf) return { items: [], recovered: [] }; // 回放轮零写(评审 P1-3): 不产条也不标恢复——更早轮次的在飞条目不因回放结果被 markItemDone 改成 done(整段跳过,finding-exit/same-start-exit 同款);只跳原轮自己的条目不够
   const conflicts = (results ?? []).filter((r) => r && r.conflict === true);
   const items = [];
   if (!replayOf) {
