@@ -163,6 +163,9 @@ _PRIORITY = {"exploit": 0, "brute-force": 1, "infected-system": 2,
 
 class EchelonSource(IpListSource):
     name = "echelon"
+    # #1510 切片 1:R&E free tier only, no redistribution license stated (module FLAG 2026-11-22)
+    data_license = "LicenseRef-EchelonLabs-ResearchFree"
+    attribution = {"name": "Echelon Labs", "url": "https://echelonlabs.co"}
     category = "threat"
     url = ""  # unused — custom download() handles 61 tag endpoints
     url_exempt = True  # #253:url 有意空串(多端点走 _BASE_URL),护栏豁免

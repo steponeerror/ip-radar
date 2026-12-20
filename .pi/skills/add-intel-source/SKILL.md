@@ -93,6 +93,8 @@ order / delimiter / comment style to write the parser.
 
 If the feed fails this gate, STOP — do not implement; tell the user the feed appears sunset and point them to `discover-intel-sources`'s hard-gate for the rationale. (Verification / dry-run sources — fictional feeds used to validate the pipeline — may bypass the gate with the exemption recorded in the Phase 1 output.)
 
+**CDN 边缘网段占比体检(知情项,不是门槛;#1491,2026-12-20):**在 Phase 1 拿到真实样本后,顺手跑一下 `python3 scripts/cdn_edge_share.py <样本文件> --edges <主检出>/backend/data/cdn_edges.csv`——工作树里网段文件不在缺省路径,必须加 `--edges`(#1534 评审 P1-2);样本用整份文件或至少几百行,三五行的样本量占比没有意义(#1534 评审 P2-2)。量一下样本里有多大比例的 IPv4 地址落在 CDN 边缘网段(Cloudflare / CloudFront / Fastly 三家,网段来自 cdn_edges 源)。占比高说明这个源在把 CDN 共享出口当攻击 IP 记——不是这个源错,CDN 出口确实可能承载恶意流量(#1433 所有者裁决:「cdn 是可能被恶意使用来走攻击流量的,这个没问题」,出处 docs/reports/2026-12-19-1433-second-edge-intel/rulings-2026-12-19.md);但要看的人知道这件事。所以:**占比超过 1% 不挡收录**,只要在工单里写明占比、来源与量测日期即可。判例:webattack 样本 182 / 2,865 = 6.4%,照样收录(#1433;#1483 合并待整合链)。网段文件缺失或候选文件不在/解析不出地址时它打「没量到」并非零退出——照实写,不猜数。
+
 ### 数据里有域名 / URL / 文件哈希的行(带证据索引的源)
 
 普通的 IP 源到这里为止。如果源的数据里还有域名 / URL / 文件哈希的行,下面六件事是多做的,
@@ -170,7 +172,8 @@ source, which will make city a two-source voting axis).
 
 **Output of Phase 1:** a one-paragraph decision: archetype + the class attributes
 + the env var name + whether a new classification map is needed + the per-field
-routing table. Confirm with the user before implementing if anything is ambiguous.
+routing table + the CDN edge-network share (or "not measured" and why). Confirm
+with the user before implementing if anything is ambiguous.
 
 + freshness verified (<30d internal ts OR publisher-liveness evidence recorded)
 
@@ -374,6 +377,9 @@ Then run, from `backend/`:
 .venv/bin/python -m pytest -q                                     # full suite — expect the same pass/fail as before
 python3 ../scripts/check_source_counts.py && python3 -m pytest ../scripts -q   # 源数字文档门(ADR 0018):加源后 README/MANUAL/GLOSSARY 的源数必须同步改,CI 有同款门(2026-11-22 判例:九连加源没同步文档,CI 红了四天)
 python3 ../scripts/check_source_counts.py --scan-verbose               # the same gate's repo-wide layer (#457): every
+                                                                       # 闸红还有一腿:文档仓 docs/CODEMAP.md 的源总数(#1561)——
+                                                                       # 该仓不入主仓,CI 检出里没有,红了 CI 拦不住;跑闸后
+                                                                       # 对着现跑输出把 CODEMAP 的「N 个公开情报源(免钥 X / 带钥 Y)」改齐
 python3 ../scripts/render_social_preview.py   # 社会预览图重出(assets/social-preview.svg → .png):SVG 里的公开源总数被上面那道闸改过后,PNG 必须跟着重出,否则 GitHub / 社交平台拿到旧图(2026-12-05 判例,PNG 停在 11-25 的旧数)
                                                                        # '<N> sources / feeds / <N> 个源' literal in the repo must
                                                                        # match the registry; a phrase that is not a total goes

@@ -834,7 +834,7 @@
   "ops.pending.loadFailed": "Failed to load items",
   "ops.pending.disable": "Disable",
   "ops.pending.watch": "Watch for {days} more days",
-  "ops.pending.ask": "Source {source} keeps failing",
+  "ops.pending.ask": "Source {source} needs your ruling",
   "ops.pending.consequence.disable": "Disable = the source stops downloading and disappears from lookups (re-enable any time on the Sources page)",
   "ops.pending.consequence.watch": "Watch = no reminders for {days} days; the source keeps retrying as usual",
   "ops.pending.done.disable": "Disabled {source}",
