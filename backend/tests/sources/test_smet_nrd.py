@@ -228,8 +228,7 @@ def test_download_lands_window_files_and_spaces_requests(tmp_path,
     old.write_text("stale.example\n")
     seen: dict = {}
     _patch_download(monkeypatch, _bodies({}, dates), seen)
-    src = SmetNrdSource(data_dir=tmp_path, request_gap_s=0,
-                        today=_today_from(dates))
+    src = SmetNrdSource(data_dir=tmp_path, request_gap_s=0, today=_today_from(dates))
     src.download()
     assert src.last_partial_failure == []         # 全成功:空列表(P2-1)
     d = tmp_path / "smet_nrd"
@@ -254,8 +253,7 @@ def test_download_partial_failure_recorded(tmp_path, monkeypatch):
         bodies[f"https://smet.cz/nrd/data/daily/{d}.txt"] = b"\n\n"
     seen: dict = {}
     _patch_download(monkeypatch, bodies, seen)
-    src = SmetNrdSource(data_dir=tmp_path, request_gap_s=0,
-                        today=_today_from(dates))
+    src = SmetNrdSource(data_dir=tmp_path, request_gap_s=0, today=_today_from(dates))
     src.download()                           # 只两档失败,不 raise
     assert src.last_partial_failure == dates[:2]
 
@@ -273,8 +271,7 @@ def test_download_count_floor_rejects_file_keeps_old(tmp_path, monkeypatch,
                      row_counts={dates[3]: 5})   # manifest 报 100,实际只回 5 行
     seen: dict = {}
     _patch_download(monkeypatch, bodies, seen)
-    SmetNrdSource(data_dir=tmp_path, request_gap_s=0,
-                  today=_today_from(dates)).download()
+    SmetNrdSource(data_dir=tmp_path, request_gap_s=0, today=_today_from(dates)).download()
     assert (d / f"{dates[3]}.txt").read_text() == old_body
     for date in dates:
         if date != dates[3]:
@@ -289,8 +286,7 @@ def test_download_empty_body_rejected(tmp_path, monkeypatch):
     bodies[f"https://smet.cz/nrd/data/daily/{dates[0]}.txt"] = b"\n\n"
     seen: dict = {}
     _patch_download(monkeypatch, bodies, seen)
-    SmetNrdSource(data_dir=tmp_path, request_gap_s=0,
-                  today=_today_from(dates)).download()
+    SmetNrdSource(data_dir=tmp_path, request_gap_s=0, today=_today_from(dates)).download()
     assert not (tmp_path / "smet_nrd" / f"{dates[0]}.txt").exists()
 
 
@@ -306,8 +302,7 @@ def test_download_all_days_fail_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "ipdb._sources._download.urllib.request.urlopen", fake)
     with pytest.raises(RuntimeError, match="failed to download"):
-        SmetNrdSource(data_dir=tmp_path, request_gap_s=0,
-                      today=_today_from(dates)).download()
+        SmetNrdSource(data_dir=tmp_path, request_gap_s=0, today=_today_from(dates)).download()
 
 
 def test_validate_daily_bad_date_raises():
