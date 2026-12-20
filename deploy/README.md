@@ -24,8 +24,8 @@ An optional Unbound resolver ships as a compose service under the `resolver` pro
 
 ## Container logging (#1626)
 
-The ipradar service turns on the json-file driver's `timestamps: "true"` (see `docker-compose.yml`). Deployment notes:
+The ipradar service rotates its json-file logs via compose (`50m` × `3`, see `docker-compose.yml`). The json-file driver has **no timestamp log-opt** — an earlier attempt (`timestamps: "true"`, merge 825c18696) was rejected by the daemon on the production host (`unknown log opt 'timestamps' for json-file log driver`) and was removed in the #1626 hotfix. To read logs with timestamps use `docker logs --timestamps` (RFC3339 prefix in the daemon's local timezone); application lines carry an in-line asctime in UTC — trust that for clock correlation. Deployment notes:
 
-- **Pre-check before the upgrade window** — an invalid log-opt prevents the container from being created, and the standard flow is stop-then-up (direct downtime). On the target host run `docker run --rm --log-driver json-file --log-opt timestamps=true alpine echo ok` once; only proceed if it prints `ok`.
+- **Pre-check before the upgrade window** — an invalid log-opt prevents the container from being created, and the standard flow is stop-then-up (direct downtime). After changing **any** `logging.options` entry in compose, validate the key on the target host first: `docker run --rm --log-driver json-file --log-opt <key>=<value> alpine echo ok` — only proceed if it prints `ok`. (Legal json-file opts: `max-size`, `max-file`, `compress`, `labels`, `env`, `env-regex`, `tag`.)
 - **Archive old logs first** — recreating the container discards the previous container's json-file logs (capped at 50m × 3). Before recreating, `docker logs ipradar > /root/ipradar-logs-<date>.log 2>&1` if you may need them.
-- **Rollback** — an older image still works with the new `timestamps` option; the only difference is the absence of in-line asctime in the application lines (docker's RFC3339 prefix remains). No revert of the compose file is required.
+- **Rollback** — images behave identically under the current logging options; the only visible difference from an older image is the absence of in-line asctime in the application lines (add it back with `docker logs --timestamps` if needed). No compose revert is required.

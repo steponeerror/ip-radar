@@ -29,6 +29,9 @@ class Az0VpnIpSource(IpListSource):
     classification_type = "proxy"
     verdict = "suspicious"
     stale_days = 7                     # Actions auto-update, daily-or-better cadence
+    # #1612:refresh_period_h = 24(#1169 旋钮)——上游 Actions daily-or-better
+    # 而旧档 7 天;账本 unchanged 0/4(explore-51,2026-12-20),提档代价 ~1.06s 重建/天。
+    refresh_period_h = 24
     reliability = 0.70                 # community curated, same tier as x4bnet_vpn
     authoritative_for = ()             # witness; is_vpn 展示层权威不在此
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)

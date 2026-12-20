@@ -8,7 +8,7 @@ import path from "node:path";
 
 const PREC = "2026-06-01-golden-aggregator.md";
 const CINS = "https://cinsscore.com/list/ci-badguys.txt";
-const BDEF = "https://www.binarydefense.com/banlist.txt";
+const BDEF = "https://binarydefense.com/banlist.txt";
 const CINS_SLUG = "https-cinsscore.com-list-ci-badguys.txt";
 export function seedWorld(roundId) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `v2-shadow-${roundId}-`));
