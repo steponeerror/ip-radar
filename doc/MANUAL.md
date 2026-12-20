@@ -233,7 +233,7 @@ The maintenance cockpit for the built-in ops agent (health checks, source discov
 
 ### Settings
 
-Configuration for the ops agent and its notifications, in three sub-tabs: **Providers** — which AI provider and model the agent runs on, the provider's API keys, and other credentials (the GitHub token that lets discover rounds auto-open triage issues lives here); **Models** — the model picker for the agent; **Notify** — alert channels: named webhook rows plus the Lark app credentials, each channel testable with one click. Stored values live on the data volume and secrets are never echoed back — the UI shows only "configured" plus a hint.
+Configuration for the ops agent and its notifications, in three sub-tabs: **Providers** — which AI provider and model the agent runs on, the provider's API keys, and other credentials (the GitHub token that lets discover rounds auto-open triage issues lives here); **Models** — the model picker for the agent; **Notifications** — alert channels: named webhook rows plus the Lark app credentials, each channel testable with one click. Stored values live on the data volume and secrets are never echoed back — the UI shows only "configured" plus a hint.
 
 ### The update banner (public page)
 

@@ -188,7 +188,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 浏览器打开 `/admin`(与公开查询页分离的独立页面)。在 `docker-compose.yml` 的 `environment` 里设置 `IP_RADAR_ADMIN_EMAIL`(默认 `admin@ipradar.local`)与 `IP_RADAR_ADMIN_PASSWORD` 解锁——账号在下次启动时创建。登录有爆破守卫(每分钟 5 次)。
 
-登录后是五个 tab——Sources、API 密钥、Tasks、运营、设置(外加一枚悬浮任务进度胶囊,点击直达 Tasks tab):
+登录后是五个 tab——Sources(源管理)、API 密钥、Tasks(任务)、运营、设置(外加一枚悬浮任务进度胶囊,点击直达 Tasks tab):
 
 ### Sources(默认 tab)
 
@@ -229,11 +229,11 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ### 运营(Operations)
 
-内置运营 agent 的维护驾驶舱(健康巡检、源发现、自愈轮——服务端旋钮见[运维](#9-运维))。三个子 tab:**轮次**——驾驶舱单卡显示当前轮状态、触发按钮与过往轮次表;**待审**——agent 挑出来请人裁决的条目,逐条就地通过或驳回(裁过的进判例库);**档案**——轮次报告、运行台账(每一步记录)与判例库(关键词检索 + ZIP 导出)。轮次进行中 tab 上有红点。配好 Lark(见下方设置)后,待审卡片会推送到聊天里,经签名回调端点就地处理。
+内置运营 agent 的维护驾驶舱(健康巡检、源发现、自愈轮——服务端旋钮见[运维](#9-运维))。三个子 tab:**轮次**——驾驶舱单卡显示当前轮状态、触发按钮与过往轮次表;**待处理**——agent 挑出来请人裁决的条目,逐条就地通过或驳回(裁过的进判例库);**档案**——轮次报告、运行台账(每一步记录)与判例库(关键词检索 + ZIP 导出)。轮次进行中 tab 上有红点。配好 Lark(见下方设置)后,待审卡片会推送到聊天里,经签名回调端点就地处理。
 
 ### 设置
 
-运营 agent 与通知的配置,三个子 tab:**Providers**——agent 用哪家 AI 供应商与模型、供应商 API key、其他凭据(discover 轮自动开分诊工单用的 GitHub token 在这里);**Models**——agent 的模型选择;**Notify**——告警渠道:命名 webhook 行 + Lark 应用凭据,每个渠道可一键测试。存储值落在数据卷上,密钥永不回显——界面只显「已配置」加提示。
+运营 agent 与通知的配置,三个子 tab:**供应商(Providers)**——agent 用哪家 AI 供应商与模型、供应商 API key、其他凭据(discover 轮自动开分诊工单用的 GitHub token 在这里);**模型(Models)**——agent 的模型选择;**通知(Notify)**——告警渠道:命名 webhook 行 + Lark 应用凭据,每个渠道可一键测试。存储值落在数据卷上,密钥永不回显——界面只显「已配置」加提示。
 
 ### 更新横幅(公开页)
 
