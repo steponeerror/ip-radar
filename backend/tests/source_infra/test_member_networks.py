@@ -45,12 +45,10 @@ class _CsvSrc(CsvSource):
         return out
 
 
-def _spy_commit(monkeypatch, *modules) -> list:
+def _spy_commit(monkeypatch) -> list:
     """拦截 commit_dual_family,截获 records 流(audit_same_start.py 同款
     提交期 spy 思路;不建 staging、不写盘)。echelon 在 rebuild 函数体内
-    延迟 import(见 echelon.py rebuild 注释 why),patch _lmdb_mod 即可;
-    `modules` 仅在源真以模块级绑定 commit_dual_family 时才需要(防御性:
-    有才补,没有不强加)。"""
+    延迟 import(见 echelon.py rebuild 注释 why),patch _lmdb_mod 即可)。"""
     captured: list = []
 
     def _spy(source, records, cov4=0, cov6=0, progress=None, raw_sig0=None,
@@ -68,9 +66,6 @@ def _spy_commit(monkeypatch, *modules) -> list:
         return len(captured)
 
     monkeypatch.setattr(_lmdb_mod, "commit_dual_family", _spy)
-    for m in modules:
-        if hasattr(m, "commit_dual_family"):
-            monkeypatch.setattr(m, "commit_dual_family", _spy)
     return captured
 
 
@@ -160,7 +155,6 @@ def test_member_networks_matches_sampling_face(tmp_path: Path):
 
 import json as _json
 
-from ipdb._sources import abuseipdb as _abuseipdb_mod
 from ipdb._sources.abuseipdb import AbuseIPDBSource
 from ipdb._sources.blocklist_de import BlocklistDeSource
 from ipdb._sources.cn_isp import ChineseISPSource

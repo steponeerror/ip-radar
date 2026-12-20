@@ -183,7 +183,7 @@ class FireholBlocklistSource(IpListSource):
                             continue
                         yield parsed, list_name
         finally:
-            gate.flush()   # 排除留痕(#183;A 车道同位:提交侧 finally)
+            gate.flush()   # 排除留痕(#183;先于提交,见方法说明)
 
     def member_networks(self) -> Iterator[str]:
         """成员网段生成器(#1672,design-1506 §5.2):_member_rows 的

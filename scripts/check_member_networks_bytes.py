@@ -177,11 +177,18 @@ def main(argv: list[str] | None = None) -> int:
     excluded = [s.name for s in reg.sources()
                 if reg.is_enabled(s.name)
                 and type(s).rebuild not in base_rebuilds]
-    print(f"excluded (own rebuild override → T3 #1671 harvest 源 / T4 #1672 "
-          f"自写 rebuild 源;honyport / infra_services super()-delegate to base): "
-          f"{','.join(excluded)}")
+    # review-1721-r2 N1:显式范围(t4 / --sources)下这份名单是「范围外、
+    # 本次不对拍」的源,不是正在对拍的源,别和被排除的口径混在一行里
+    if args.scope or args.sources:
+        print(f"out of scope (not compared in this run): {len(excluded)} "
+              f"source(s)")
+    else:
+        print(f"excluded (own rebuild override → T3 #1671 harvest 源 / "
+              f"T4 #1672 自写 rebuild 源;honyport / infra_services "
+              f"super()-delegate to base): {','.join(excluded)}")
 
     bad = 0
+    commit_faces = 0
     for name in names:
         results = {}
         for label, tree in (("old", args.old_backend),
@@ -209,7 +216,8 @@ def main(argv: list[str] | None = None) -> int:
         # ipdb_file 是自证字段(P2-3),两树必然不同,不参与一致性比对
         core = lambda d: {k: v for k, v in d.items() if k != "ipdb_file"}
         if core(old) == core(new) and "digest" in old:
-            print(f"OK   {name}: records={old['records']} "
+            commit_faces += 1 if old["records"] else 0
+            print(f"OK   {name}: n={old['n']} records={old['records']} "
                   f"digest={old['digest'][:12]} "
                   f"raw_sig0={old.get('raw_sig0')}")
         else:
@@ -220,8 +228,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{bad} source(s) NOT byte-identical — 过不了门的源不许收"
               "(#1506 §9)")
         return 1
-    print(f"all {len(names)} sources byte-identical (n + records + digest + "
-          f"raw_sig0)")
+    # review-1721-r2 N1:records=0 的源没有提交面,只比了 n;尾句按实况说
+    if commit_faces == len(names):
+        print(f"all {len(names)} sources byte-identical (n + records + digest "
+              f"+ raw_sig0)")
+    else:
+        print(f"all {len(names)} sources identical: {commit_faces} with a "
+              f"commit face (n + records + digest + raw_sig0), "
+              f"{len(names) - commit_faces} records=0 (n only)")
     return 0
 
 
