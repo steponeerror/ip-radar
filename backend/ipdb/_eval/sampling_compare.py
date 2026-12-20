@@ -122,21 +122,23 @@ def main() -> int:
     if not data_dir.is_dir():
         print(f"error: data dir not found: {data_dir}", file=sys.stderr)
         return 2
-    os.environ["IP_RADAR_DATA_DIR"] = str(data_dir)
     os.environ.setdefault("IP_RADAR_POOL_CHILD", "1")
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     import ipdb._registry as reg
     requested = [s.strip() for s in args.sources.split(",") if s.strip()]
-    by_name = {s.name: s for s in reg.sources()}
+    # 按指定数据目录重新发现源实例(注册表缺省实例在 import 期绑了缺省
+    # data_dir,不能直接用;禁用态仍查注册表共享 disabled 集)。
+    picked_all = reg.discover_sources(data_dir)
     if requested:
-        bad = [n for n in requested if n not in by_name]
+        bad = [n for n in requested
+               if n not in {s.name for s in picked_all}]
         if bad:
             print(f"ERROR: source not registered: {', '.join(bad)}",
                   file=sys.stderr)
             return 2
-        picked = [by_name[n] for n in requested]
+        picked = [s for s in picked_all if s.name in set(requested)]
     else:
-        picked = [s for s in reg.sources() if reg.is_enabled(s.name)]
+        picked = [s for s in picked_all if reg.is_enabled(s.name)]
     rows = [compare_source(s) for s in picked]
     table = render(rows, data_dir)
     if args.out:
