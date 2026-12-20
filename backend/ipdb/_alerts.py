@@ -219,7 +219,10 @@ def _migrate_content_hash(conn: sqlite3.Connection) -> None:
 
 def _make_factory(path: Path) -> Callable[[], sqlite3.Connection]:
     def factory() -> sqlite3.Connection:
-        conn = sqlite3.connect(str(path))
+        # busy_timeout 显式化(#1712 评审 P2):cron 补喂进程与 backend 车道
+        # 并发写 alerts.db,写锁冲突等锁重试而非立即抛错(抛错会被 after_round
+        # 外层吞掉);值 = Python sqlite3 缺省 5.0s,写明免得读者当未设。
+        conn = sqlite3.connect(str(path), timeout=5.0)
         # 惰性建表:首次使用即建,IF NOT EXISTS 幂等(空库/存量库同路径)
         conn.executescript(_SCHEMA)
         _migrate_content_hash(conn)   # #467:存量库就地补列,见函数注

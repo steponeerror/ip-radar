@@ -38,6 +38,11 @@ ITEMIZE_SCOPE_PREFIX = "itemize:"
 KEY_FAMILIES = ("http_401", "http_403")   # 缺 key 族(_error_family 单列同口径)
 _ITEMIZE_MANIFEST = "06-itemize-manifest.json"   # ops/pipeline-core/artifacts.mjs A.ITEMIZE_MANIFEST
 _VERIFY_SUPPRESSED = "02-verify-suppressed.json"   # ops/pipeline-core/artifacts.mjs A.VERIFY_SUPPRESSED
+_ITEMIZE_ALERT_MARKER = "itemize-alert.json"   # 与 _ops_cron_feed 同名常量(#1580)
+# #1580 C3 幂等闸标记(轮目录内;命名同 round-fail-alert 的 fail-alert.json
+# 不占工件编号位——它是告警自有去重标记,不是管线工件)。after_round 每轮只
+# 喂一次:backend 车道 round_ok 与 cron 尾步补喂(_ops_cron_feed,生产定时轮
+# 不经 backend)共用同一闸,防重喂把 autoclose streak 双计、状态机重复评估。
 
 
 def _now() -> float:
@@ -170,6 +175,15 @@ def _in_flight_sources(round_dir: Path) -> set[str] | None:
     return {k.split("|", 1)[0] for k in keys if k}
 
 
+def _mark_itemize_fed(round_dir: Path, note: str) -> None:
+    """落 itemize-alert.json 标记(emitted 相;原子写,#1712 评审 P2:cron
+    补喂与 backend 车道可并发读同一标记,防读侧见半截 JSON;写败随外层
+    try 吞,不反噬轮次)。"""
+    _ops_store.atomic_write_text(
+        round_dir / _ITEMIZE_ALERT_MARKER,
+        json.dumps({"phase": "emitted", "note": note}) + "\n")
+
+
 def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
     """健康轮收口后(design §2.1 推荐接线:后端读 manifest,node 侧零改动)。
     echo 行(replay 回声)不喂(design「replay 不重推」;#1604 ②收紧为
@@ -181,12 +195,18 @@ def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:
 design §3.3);缺席时也不被当恢复删掉。"""
     try:
         path = Path(_ops_store.ops_root()) / "rounds" / round_id / _ITEMIZE_MANIFEST
+        # #1580 幂等闸:标记在场 = 本轮已喂过(任何相,含回声轮),零喂。
+        # 标记在喂入口径各终态分支统一落(回声轮也落:cron 补喂面不每窗重解析
+        # 同一回声轮;清单缺席不落——清单可能晚到,晚到仍可喂)。
+        if (path.parent / _ITEMIZE_ALERT_MARKER).exists():
+            return []
         if not path.is_file():
             return []
         manifest = (json.loads(path.read_text(encoding="utf-8")) or {})
         rows = manifest.get("rows") or []
         has_echo = any(r.get("echo") is True for r in rows)
         if has_echo:
+            _mark_itemize_fed(path.parent, "echo")   # #1604 ② 零喂,但记已处理
             return []   # #1604 ②:回放回声轮零喂(推与恢复分支都不走)
         bad = {}
         for r in rows:
@@ -228,8 +248,10 @@ design §3.3);缺席时也不被当恢复删掉。"""
         if round_type == "health":
             bad_sources = {key.split("|", 1)[0] for key in bad if key}
             if manifest.get("suppressed", 0) and in_flight is None:
+                _mark_itemize_fed(path.parent, "suppressed_artifact_absent")
                 return pushed   # 抑制工件缺席:退回不计数(无证据不计数)
             _ops_autoclose.round_health_tick(bad_sources, _now())
+        _mark_itemize_fed(path.parent, f"fed:{len(pushed)}")
         return pushed
     except Exception:
         logger.warning("ops notify after_round 失败(round %s)", round_id,
