@@ -844,7 +844,7 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | orderedmultidict | 1.0.2 | Unlicense |
 | orjson | 3.11.9 | MPL-2.0 AND (Apache-2.0 OR MIT) |
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause |
-| psutil | 6.1.0 | BSD-3-Clause |
+| psutil | 7.2.2 | BSD-3-Clause |
 | pwdlib | 0.3.0 | MIT License |
 | pycparser | 3.12 | BSD-3-Clause |
 | pydantic | 2.14.4 | MIT |
