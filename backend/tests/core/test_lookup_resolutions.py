@@ -13,6 +13,7 @@ loading 态经公有入口 ipdb._dns_obs.get_default_index 注入折盘中的
 import asyncio
 import sys
 import threading
+from unittest.mock import patch
 import time
 from datetime import datetime, timezone
 
@@ -296,7 +297,13 @@ def test_loading_state(tmp_path, tiny_db, monkeypatch):
     try:
         assert entered.wait(5.0)
         monkeypatch.setattr(obs, "get_default_index", lambda: idx)
-        with TestClient(main.app, headers=SAME_ORIGIN) as c:
+        # #1618 回修后暖加载全程持门:暖支线程不收尾门不开,查询吃 503
+        # (CI run 50624768645 实红)。load_db 桩空 + join 线程后再查。
+        with patch("main.load_db", lambda: None):
+          with TestClient(main.app, headers=SAME_ORIGIN) as c:
+            for t in threading.enumerate():
+                if t.name == "warm-start":
+                    t.join(timeout=10)
             res = _lookup(c, "a.example").json()["resolutions"]
         assert res["state"] == "loading" and res["records"] == []
     finally:

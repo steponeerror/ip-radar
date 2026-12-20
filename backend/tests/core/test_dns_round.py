@@ -10,6 +10,7 @@ import socket
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import dns.message
 import dns.resolver
@@ -522,7 +523,14 @@ def test_lookup_resolver_same_source_as_db_status(tmp_path, monkeypatch):
     # 冷启积分门摆场(test_lookup_key_endpoint._hermetic_gate 同款):
     # 无在飞任务即放行,不让后台下载任务影响 503 判定
     monkeypatch.setattr(main._cold_gate, "coverage_building", lambda: False)
-    with TestClient(main.app, headers=SAME_ORIGIN) as client:
+    # #1618 回修后暖加载全程持门(_warm_load_done):本用例自己同步 load_db,
+    # 但 lifespan 的暖支线程还在真跑 → 查询先到会吃 503(CI 2026-12-20
+    # run 50624768645 实红)。load_db 桩空 + join warm-start 线程后再查。
+    with patch("main.load_db", lambda: None):
+      with TestClient(main.app, headers=SAME_ORIGIN) as client:
+        for t in threading.enumerate():
+            if t.name == "warm-start":
+                t.join(timeout=10)
         body = client.get("/api/lookup", params={"q": "8.8.8.8"}).json()
         db = client.get("/api/db-status").json()
     assert list(body) == ["key", "result", "related", "related_objects",
