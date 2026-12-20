@@ -448,7 +448,8 @@ jobs:
       # 与入库件比对(分段口径),不一致即红。挂在 backend job,紧跟 Changelog
       # gate;scripts 单测在 repo_gates job);
       # 残包口径见生成脚本 docstring(#1623)。
-      # 已知缝:只改 frontend/** 的 PR 本 job 跳过,闸不跑(见 PR 描述 residual risks)。
+      # 只改 frontend/** 的 PR 本 job 跳过:同闸另有 frontend job 腿(#1661,
+      # checkout 后、npm 前),纯前端 PR 由那条腿拦。
       - name: Third-party notices sync gate (#1625)
         working-directory: backend
         run: python ../scripts/check_third_party_notices.py
