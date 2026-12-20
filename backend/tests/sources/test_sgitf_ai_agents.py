@@ -23,6 +23,7 @@ from ipdb._registry import Registry
 from ipdb._sources._download import CancelledError
 from ipdb._sources._base import DEFAULT_USER_AGENT
 from ipdb._sources._lmdb import count_path
+from ipdb._scheduler import _period_of
 from ipdb._sources.sgitf_ai_agents import SgitfAiAgentsSource
 from ipdb._strkeys import rebuild_with_keys
 
@@ -320,3 +321,13 @@ def test_harvest_key_types_within_declaration(tmp_path):
     seen.discard(None)
     assert seen, "harvest_keys returned no canonical keys; empty set would pass any subset check (#1371 评审 P2-2)"
     assert seen <= set(SgitfAiAgentsSource.key_types)
+
+# ── #1612:刷新周期提前到 24h 档(上游日更/小时更,旧档 3 天) ──────────────
+
+def test_refresh_period_declared_24h():
+    """#1612:声明 refresh_period_h = 24(#1169 旋钮)——上游节拍见源内注释,
+    旧 3 天档数据最老 ~3 天,提档后最老 ≈1 天。stale_days 不动作断供告警线;
+    _period_of 走声明分支返回 86400(explore-51,2026-12-20)。"""
+    assert SgitfAiAgentsSource.refresh_period_h == 24
+    assert SgitfAiAgentsSource.stale_days == 3
+    assert _period_of(SgitfAiAgentsSource.stale_days, SgitfAiAgentsSource.refresh_period_h) == 86400
