@@ -239,6 +239,21 @@ class SourceBase:
     # 的源(纯单 IP 名单源只是其中一类,artex_ioc_feed 同类;首批评选
     # 见 PR #1515 正文,待所有者点头)。
     cidr_rows: bool = True
+    # 热门域处置声明(#1511,设计稿 §2.8;字段名 popular_hosts = §6 第 9
+    # 条候选,命名裁决件待人裁):带域名/网址键的源声明「主域名落在热门
+    # 域清单(pymispwarninglists Tranco 前 100 万,_popular_hosts)时怎么
+    # 处置」——
+    #   "reject" = 拒收(联络型源:「某个包联系过这台主机」不是指控;
+    #             命中(甲)裸主机 / (丙)厂商子域的行不出任何键,
+    #             (乙)租户子域照收;首发 threatdefence #1511 T3)
+    #   "tag"    = 只打标(缺省;指控型源,查询期打标 #1511 T4,评分
+    #             不动,与 #1490「CDN 照算」同律)——指控型源一行不用写
+    #   "off"    = 连标都不打(非指控源,如 smet_nrd)
+    # 缺省 "tag" 而非工单原文的布尔缺省 True(#1511 实测:布尔 True 会
+    # 让在途 phishdestroy 丢 2.7%、sgitf_ai_agents 丢 36.7% 真指控)。
+    # 值合法性在 __init_subclass__ fail-loud;契约测试扫类体声明值
+    # (tests/source_infra/test_infra_noise_filter_contract.py 扩表)。
+    popular_hosts: str = "tag"
     # 发布者声明(#1059):同一个发布者的几个源,打分时算一个证人。空串 =
     # 用源名(每家自成一家)。值写运营方名(threatfox / urlhaus 写
     # "abuse.ch")或另一个已登记的源名(netapi_domains 写 "netapi")。
@@ -272,6 +287,13 @@ class SourceBase:
             raise TypeError(
                 f"{cls.__name__}: has_keys=True requires a non-empty "
                 f"key_types declaration (#1371)")
+        # 热门域处置声明值合法性(#1511):写错拼法在类创建处炸,
+        # 不带病进重建(fail-loud,同 has_keys/key_types 守卫)。
+        ph = getattr(cls, "popular_hosts", "tag")
+        if ph not in ("reject", "tag", "off"):
+            raise TypeError(
+                f"{cls.__name__}: popular_hosts must be one of "
+                f"'reject'/'tag'/'off', got {ph!r} (#1511)")
         if kt and not getattr(cls, "has_keys", False):
             raise TypeError(
                 f"{cls.__name__}: key_types declared but has_keys is "
