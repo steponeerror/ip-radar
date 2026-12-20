@@ -566,6 +566,20 @@ def test_probe_self_unrecognized_notice_and_self_source(tmp_path):
     assert ke._self_source_names("feed.tar.gz") == \
         {"feed.tar.gz", "feed.tar", "feed"}
     assert ke._self_stem("feed.tar.gz") == "feed"
+    # 评审 P2-b(#1551 r2):多点名部分没命中也列出没命中名字,不静默
+    r3 = ke.run_overlap_probe(reg, feed / "feed-domains.txt",
+                              seed=7, control=control,
+                              self_sources=["feed", "nope"])
+    assert r3["self_sources_missed"] == ["nope"]
+    assert "--self-source 点名的 nope 在池内不存在" in ke.overlap_text(r3)
+    # 拼错名时原因要说对:不再打「可用 --self-source 点名」的误导提示
+    r4 = ke.run_overlap_probe(reg, feed / "feed-domains.txt",
+                              seed=7, control=control,
+                              self_sources=["phushunt"])
+    assert r4["self_sources_missed"] == ["phushunt"]
+    t4 = ke.overlap_text(r4)
+    assert "可用 --self-source 点名" not in t4
+    assert "--self-source 点名的 phushunt 在池内不存在" in t4
 
 
 def test_t20_probe_control_gate(tmp_path):

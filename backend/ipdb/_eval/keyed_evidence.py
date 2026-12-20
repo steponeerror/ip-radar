@@ -930,6 +930,13 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
     states = [s for s in states if s["source"] not in dropped]
     if control is None:
         control = load_keyed_control()
+    # 评审 P2-b(#1551 r2):显式点名没命中要对账出声,不静默 ——
+    # 拼错名时旧行为只打「池内无同名源」提示,读起来像点名生效了。
+    pool_names = {s["source"] for s in gate_states}
+    pool_stems = {Path(n).stem for n in pool_names}
+    self_sources_missed = sorted(
+        n for n in set(self_sources or ())
+        if n not in pool_names and n not in pool_stems)
     gate_kinds_accused = {s["source"]: {} for s in gate_states}
     for s in gate_states:
         for kind, agg in s["kinds"].items():
@@ -1026,6 +1033,8 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
         # 人读输出出提示行(词干供人核对),不让读数虚高静默。
         "self_stem": self_stem if exclude_self else None,
         "self_sources": sorted(self_sources or ()),
+        # 评审 P2-b:点名里不在池内的名字,人读输出逐个列出
+        "self_sources_missed": self_sources_missed if exclude_self else [],
         "pool": sorted(s["source"] for s in states),
         "pool_status": pool_status,
         "ip_tokens": ip_tokens,
@@ -1137,12 +1146,19 @@ def overlap_text(res: dict) -> str:
     for name in res.get("excluded_self", []):
         lines.append(f"[self] 已排除自身: {name}(对照闸仍按全池)")
     # 评审 P1-1:漏认自身时出声 —— 排除开着却一个都没认出,提示词干
-    # 与约定,不让读数虚高被自身盖住这件事没有信号。
-    if res.get("self_stem") and not res.get("excluded_self"):
+    # 与约定,不让读数虚高被自身盖住这件事没有信号。点名过就不打这句:
+    # 原因要说对(评审 P2-b),没命中由下面的点名未命中行负责。
+    if (res.get("self_stem") and not res.get("excluded_self")
+            and not res.get("self_sources")):
         lines.append(
             f"[self] 池内无与候选文件同名的源({res['self_stem']});"
             "候选若已物化且文件名≠源名,本读数仍含自身"
             "(派生面文件可用 --self-source 点名)")
+    # 评审 P2-b:显式点名里不在池内的名字逐个列出,不静默。
+    missed = res.get("self_sources_missed") or []
+    if missed:
+        lines.append("[self] --self-source 点名的 " + ", ".join(missed)
+                     + " 在池内不存在(未排除)")
     # P1-3:池里有索引缺失 / 不可读的源时醒目提醒,不让独占率静默虚高。
     for st in res.get("pool_status", []):
         if st["status"] != "readable":
