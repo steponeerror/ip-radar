@@ -85,6 +85,10 @@ MIRAGE_MAP = {
 
 class MirageFeedSource(Source):
     name = "mirage_feed"
+    # #1510 切片 1:module note: TLP:CLEAR, attribution string required verbatim
+    data_license = "CC-BY-4.0"
+    attribution = {"name": "OffSeq Mirage", "url": "https://github.com/offseq/mirage-feed",
+                  "text": "Mirage Feed by OffSeq Mirage (https://github.com/offseq/mirage-feed), CC BY 4.0"}
     category = "threat"
     url = "https://feeds.offseq.com/mirage-feed/latest/attackers-7d.csv"
     filename = "mirage_feed.csv"

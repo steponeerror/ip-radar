@@ -283,12 +283,24 @@ export function conclusion3Tier({ type, dir, stages }) {
     // 同入 issues[](候选已有工单/已被裁过),判定看 status 集不是 opened 计数。
     // #961 复审 P1-2(第三轮修批,主会话裁):exists_closed = 所有者裁过并关掉
     // 的票,没有事在等他——结论档降「不用管」,不再写「已开成工单等你处理」。
-    const sts = new Set((ei?.issues ?? []).map((it) => it.status));
+    // #1527 评审 P1-1:rejected_roster(#1478 名册命中)= 所有者已拒过,#1478 前这些候选
+    // 经 #958 记 exists_closed 是「不用管」——名册拦下后不能反过来升「要你裁」。
+    const eiIssues = ei?.issues ?? [];
+    const nRej = eiIssues.filter((it) => it?.status === "rejected_roster").length;
+    const sts = new Set(eiIssues.map((it) => it.status));
     if (sts.has("created") || sts.has("exists")) {
-      return { tier: TIER_RULING, why: `这轮找到 ${nEnq} 个值得加的数据源,已开成工单等你处理${nFlag > 0 ? `;另有 ${nFlag} 个先记下不加` : ""}。` };
+      // #1527 评审 P2-6:混合轮计数用 created 行数,不用 nEnq - nRej——nEnq 只数
+      // enqueued,名册命中行也可能来自 flagged,相减会多扣或少报;created 行数直接准。
+      const nNew = eiIssues.filter((it) => it?.status === "created").length;
+      return { tier: TIER_RULING, why: `这轮找到 ${nNew} 个值得加的数据源,已开成工单等你处理${nFlag > 0 ? `;另有 ${nFlag} 个先记下不加` : ""}。` };
     }
     if (sts.has("exists_closed")) {
       return { tier: TIER_IGNORE, why: `这轮找到的 ${nEnq} 个候选都是你以前裁过并关掉票的,没有新事。` };
+    }
+    // #1527 评审 P2-2:「不用管」只许全行都是名册命中——混着 failed(开票失败,
+    // 事情没落地)的轮不能说「都是你以前拒过的」。
+    if (sts.has("rejected_roster") && nRej === eiIssues.length) {
+      return { tier: TIER_IGNORE, why: `这轮找到的 ${nRej} 个候选都是你以前拒过的,没有新事。` };
     }
     return { tier: TIER_RULING, why: `这轮找到 ${nEnq} 个值得加的数据源,已写进候选清单等你点头${nFlag > 0 ? `;另有 ${nFlag} 个先记下不加` : ""}。` };
   }
