@@ -195,12 +195,13 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER
 export function csvIpRowWithEmptyType(row: string): string {
   const c = row.indexOf(",");
   // 在 ip 与首个分隔逗号之间再插一个逗号(不是"、再拼分隔逗号"——那会多出一格);
-  // #1652:尾部再补一个空格 popular_host,与 CSV_HEADER_WITH_TYPE 的 31 列对齐。
+  // #1652:尾部再补一个空 popular_host 格,与 CSV_HEADER_WITH_TYPE 的 31 列对齐。
   return row.slice(0, c) + "," + row.slice(c) + ",";
 }
 
 // #1488:纯 IP 批的逆操作(流式路径行在到达时就地插入、写盘前才知道批里
-// 有无非 IP 行,故需可逆);csvIpRowWithEmptyType 恰好多出一个逗号,摘掉即还原。
+// 有无非 IP 行,故需可逆);#1652 后 csvIpRowWithEmptyType 恰好多出两个逗号
+// (type 与 popular_host 两格),摘掉即还原。
 export function csvIpRowWithoutEmptyType(row: string): string {
   const c = row.indexOf(",");
   const noType = row.slice(0, c) + row.slice(c + 1);
