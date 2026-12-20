@@ -32,8 +32,9 @@ const hangPy = ({ stderr = false, noise = "", killSelf = false } = {}, cleanupDi
   if (stderr && noise) lines.push(`echo ${JSON.stringify(noise)} >&2`);
   if (stderr && !noise) lines.push("echo boom-stderr >&2");
   if (killSelf === true) lines.push("kill -9 $$");
-  // #1542:灌 64 MiB(maxBuffer 32 MiB 的 2 倍余量,原 34 MB 约 6% 余量满负载下必抖);
-  // 该用例只断 reason 文案不断耗时,timeoutMs 放 10 秒进一步隔离墙钟抖动。
+  // #1542:抖动源是 2 秒墙钟——桩每次固定灌 34,000,000 字节,对 33,554,432 字节的上限
+  // 只有 1.3% 余量,负载高时灌不完就被墙钟先杀。timeoutMs 放 10 秒(该用例只断 reason
+  // 文案不断耗时);桩改灌 64 MiB 只是防上限日后微调(review-1548 P3-1 订正归因)。
   if (killSelf === "maxbuffer") lines.push("head -c 67108864 /dev/zero | tr '\\0' x >&2");
   lines.push("exec sleep 60");
   fs.writeFileSync(p, `#!/bin/sh\n${lines.join("\n")}\n`);
