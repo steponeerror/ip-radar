@@ -176,9 +176,12 @@ def _in_flight_sources(round_dir: Path) -> set[str] | None:
 
 
 def _mark_itemize_fed(round_dir: Path, note: str) -> None:
-    """落 itemize-alert.json 标记(emitted 相;写败随外层 try 吞,不反噬轮次)。"""
-    (round_dir / _ITEMIZE_ALERT_MARKER).write_text(
-        json.dumps({"phase": "emitted", "note": note}) + "\n", encoding="utf-8")
+    """落 itemize-alert.json 标记(emitted 相;原子写,#1712 评审 P2:cron
+    补喂与 backend 车道可并发读同一标记,防读侧见半截 JSON;写败随外层
+    try 吞,不反噬轮次)。"""
+    _ops_store.atomic_write_text(
+        round_dir / _ITEMIZE_ALERT_MARKER,
+        json.dumps({"phase": "emitted", "note": note}) + "\n")
 
 
 def after_round(round_id: str, round_type: str, *, deliver=None) -> list[dict]:

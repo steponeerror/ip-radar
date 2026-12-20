@@ -61,7 +61,7 @@ case "$5" in
   # #1580 起 wrapper 成功路径尾步多一次 exec 跑 itemize 推送补喂(python3 -m
   # ipdb._ops_cron_feed);替身罐装输出/退出码(真模块行为在 pytest 面钉)。
   *_ops_cron_feed*)
-    printf '%s\\n' "\${MOCK_ITEMIZE_FEED_STDOUT:-[itemize-feed] round=dry-run-mock fed:推送 0 条}"
+    printf '%s\\n' "\${MOCK_ITEMIZE_FEED_STDOUT:-[itemize-feed] round=dry-run-mock 替身罐装输出(未喂)}"
     exit "\${MOCK_ITEMIZE_FEED_RC:-0}" ;;
 esac
 [ "$1" = "exec" ] || exit 64
@@ -319,7 +319,7 @@ test("成功轮 itemize 推送补喂接线(#1580):rc=0 → docker 恰四次,第�
     const i = seg.findIndex((l) => l.includes("_ops_cron_feed"));
     assert.ok(i >= 0, "补喂 exec 的 argv 在 docker.log 里");
     assert.match(r.out, /itemize 推送补喂\(#1580\)/);
-    assert.match(r.out, /\[itemize-feed\] round=dry-run-mock fed:推送 0 条/, "补喂模块 stdout 进 cron 日志(一行可读)");
+    assert.match(r.out, /\[itemize-feed\] round=dry-run-mock 替身罐装输出/, "补喂模块 stdout 进 cron 日志(一行可读)");
     // 内层管理密钥摘除(#1590 P3 同款对齐):docker.log 里 argv 被折行,取
     // 补喂 exec 行及其前数行拼回内层脚本体再断言
     const inner = seg.slice(Math.max(0, i - 5), i + 1).join("\n");

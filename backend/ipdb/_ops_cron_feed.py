@@ -13,8 +13,9 @@ _ops_notify.after_round);生产定时轮由 deploy/ops-cron-v2.sh 直跑 node
   只认终态镜像在场的轮;宁少算——历史积压不追喂,防首部署推送风暴);
 - 幂等闸 = 轮目录 itemize-alert.json 标记,实现在 _ops_notify.after_round 内
   (两车道共闸;本模块只读它做 skip 判定与报数,不另写第二份账);
-- dry-run:env IP_RADAR_ITEMIZE_FEED_DRY_RUN=1 → 只报将喂内容,零落盘
-  (不调 after_round、不落标记、不碰状态库)。
+- dry-run:env IP_RADAR_ITEMIZE_FEED_DRY_RUN=1 → 只报行数(rows=N echo=M),
+  零落盘(不调 after_round、不落标记、不碰状态库;#1712 评审 P2:「只报
+  将喂内容」说大了,如实改口径;dry-run 期间不落标记,每窗会重复报同一轮)。
 """
 import json
 import os
@@ -65,6 +66,17 @@ def _manifest_rows(round_dir: Path) -> tuple[int, int] | None:
     return len(rows), sum(1 for r in rows if r.get("echo") is True)
 
 
+def _marker_note(round_dir: Path) -> str | None:
+    """幂等闸标记的 note 字段(after_round 落);标记缺席/不可解析 → None
+    (#1712 评审 P1-1:after_round 返回 [] 有三条失真路径——内部异常吞掉、
+    推后标记写败、回声轮零喂——日志按标记实况分路径,不再无条件报 fed)。"""
+    try:
+        return (json.loads((round_dir / _MARKER).read_text(encoding="utf-8"))
+                or {}).get("note")
+    except (OSError, ValueError):
+        return None
+
+
 def main(log=print, env=None) -> int:
     """cron 尾步入口:恒返回 0(fail-open);一行输出经 log(cron 日志可读面;
     log= 缝给测试注入,CLI 缺省 print 进 stdout → /var/log/ipradar-ops-cron.log)。"""
@@ -88,7 +100,26 @@ def main(log=print, env=None) -> int:
             log(f"[itemize-feed] dry-run:round={rid} {face},未喂(零落盘)")
             return 0
         pushed = _ops_notify.after_round(rid, "health")
-        log(f"[itemize-feed] round={rid} fed:推送 {len(pushed)} 条(幂等闸已落)")
+        # 日志按实况分路径(#1712 评审 P1-1):推了 / 没推及原因 / 推失败,
+        # 每条路径一行可读;发送失败(apprise False)在 evaluate_ops 侧留
+        # warning,这里如实报「推 0 条」不冒充成功。
+        note = _marker_note(round_dir)
+        if note is None:
+            log(f"[itemize-feed] round={rid} 未落标记:after_round 内部失败"
+                "或标记写败(推 0 条确证,详见 ops warning 日志)")
+        elif note == "echo":
+            log(f"[itemize-feed] round={rid} 回声轮零喂(幂等闸已落)")
+        elif note == "suppressed_artifact_absent":
+            log(f"[itemize-feed] round={rid} 推 {len(pushed)} 条(抑制工件缺席,"
+                "本轮不计健康轮:无证据不计数)")
+        elif pushed:
+            log(f"[itemize-feed] round={rid} fed:推送 {len(pushed)} 条(幂等闸已落)")
+        elif note == "fed:0":
+            log(f"[itemize-feed] round={rid} fed:推 0 条(幂等闸已落;零推可能"
+                "为发送失败退避——发送失败见 ops warning 日志——或本轮真无可推项)")
+        else:
+            log(f"[itemize-feed] round={rid} fed:推送 0 条(幂等闸已落,"
+                f"标记 note={note})")
     except Exception as e:   # fail-open:补喂故障不反噬 cron 退出码(#1578 判例)
         log(f"[itemize-feed] 补喂失败(fail-open):{type(e).__name__}: {e}")
     return 0

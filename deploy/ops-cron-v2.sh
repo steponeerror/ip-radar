@@ -24,6 +24,8 @@
 #       (+agent-config 在场的 OPS_MODEL_HEALTH/OPS_MODEL_DISCOVER);
 #   unset:IP_RADAR_ADMIN_PASSWORD/IP_RADAR_API_JWT_SECRET(管理密钥,C4 判例);
 #   继承不摘:GH_TOKEN/IP_RADAR_ALERT_URLS(出口契约员)+PATH/HOME 等运行必需面。
+#   读自容器 env 不进 spawn 面(#1580):IP_RADAR_ITEMIZE_FEED_DRY_RUN=1 → 尾步
+#   补喂 dry-run(只报行数 rows/echo 计数,零落盘;生产面不设不摘)。
 #   审计面(#479 乙):IP_RADAR_SAME_START_AUDIT=1 开同起点审计相位(缺省关)。本脚本
 #   不设不摘;生产不开定时审计(12-02 #479 裁决,#1333 裁 A1 照旧执行):同起点盘点在开发机月轮腿按月跑(#755),
 #   开关只留测试/临时排查用;阈值旋钮 OPS_SAME_START_MAX_RAW_BYTES /
@@ -204,7 +206,8 @@ rm -f "$INNER_LOG"   # #1578:成功路径也清临时件(失败路径在告警�
 # 收口 health 轮调 after_round。幂等闸 = 轮目录 itemize-alert.json 标记(在
 # after_round 内,两车道共闸,重窗/跳过窗重复进不重喂不双计 streak);恒
 # exit 0 不反噬退出码(fail-open,#1578 判例);dry-run:容器 env 设
-# IP_RADAR_ITEMIZE_FEED_DRY_RUN=1 只报不喂。生效条件同 #1578(部署耦合):
+# IP_RADAR_ITEMIZE_FEED_DRY_RUN=1 只报行数(rows/echo 计数)不喂(#1712 评审 P2:
+# 「只报将喂内容」说大了,如实改口径;dry-run 不落标记,每窗重复报同一轮)。生效条件同 #1578(部署耦合):
 # 模块 _ops_cron_feed.py 在镜像里 + 本接线在宿主检出的本脚本里,两者都要更新。
 echo "[$(date -u -Is)] ops-cron-v2: itemize 推送补喂(#1580)"
 if ! docker exec "$CONTAINER" sh -c '

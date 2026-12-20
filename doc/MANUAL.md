@@ -557,7 +557,7 @@ The scheduler tracks every source's liveness but says nothing unless you wire a 
 
 Alerts take effect on restart. Per-source health stays visible under `/api/sources` regardless.
 
-One more voice: when the cron-lane ops health round (`deploy/ops-cron-v2.sh`) fails to close, the round wrapper (`ops/agent-v2/round-fail-alert.mjs`, #1578) deduplicates by round id — appends one `round_failed` ledger row and sends a single apprise alert (body carries the exit code and the log tail); successful rounds stay silent, and an apprise failure is only logged, never failing the cron.
+One more voice: when the cron-lane ops health round (`deploy/ops-cron-v2.sh`) fails to close, the round wrapper (`ops/agent-v2/round-fail-alert.mjs`, #1578) deduplicates by round id — appends one `round_failed` ledger row and sends a single apprise alert (body carries the exit code and the log tail); one more voice beyond the failure alert: since #1580 the cron success path feeds itemize rulings through a tail step (`python3 -m ipdb._ops_cron_feed`, one log line into the cron log, failures only noted without failing the cron), and an apprise failure is only logged, never failing the cron.
 
 ### Disk-cache warming (off by default)
 

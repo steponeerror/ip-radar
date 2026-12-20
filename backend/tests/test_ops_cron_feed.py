@@ -133,3 +133,50 @@ def test_main_fail_open_on_internal_error(ops_env, monkeypatch):
     rc, lines = _run_main(monkeypatch)
     assert rc == 0
     assert len(lines) == 1 and "boom" in lines[0]
+
+
+# ── 日志按标记实况分路径(#1712 评审 P1-1:不再无条件报 fed)──
+
+def test_main_reports_missing_marker_when_after_round_silent(ops_env, monkeypatch):
+    # after_round 内部异常被吞后返回 [] 且不落标记 → 日志必须报「未落标记」,
+    # 不能冒充 fed(评审给的证红路径:让 after_round 静默空返)
+    rid = "2026-12-20-0330-health"
+    _write_state(ops_env, rid, "completed")
+    _write_manifest(rid, [_row(KEYGEN, "created")])
+    monkeypatch.setattr(_ops_cron_feed._ops_notify, "after_round",
+                        lambda *a, **k: [])
+    rc, lines = _run_main(monkeypatch)
+    assert rc == 0
+    assert "未落标记" in lines[0]
+
+
+def test_main_reports_echo_round_zero_feed(ops_env, monkeypatch):
+    rid = "2026-12-20-0330-health"
+    _write_state(ops_env, rid, "completed")
+    _write_manifest(rid, [_row(KEYGEN, "created", echo=True)])
+    rc, lines = _run_main(monkeypatch)
+    assert rc == 0
+    assert "回声轮零喂" in lines[0]
+    # 标记已落(回声轮也落,后续窗 skip)
+    assert (_ops_store.ops_root() / "rounds" / rid
+            / _ops_notify._ITEMIZE_ALERT_MARKER).is_file()
+
+
+def test_main_reports_zero_push_send_fail_face(ops_env, monkeypatch):
+    # 推后标记 note=fed:0(推送 0 条:发送失败退避或真零推)→ 日志如实报
+    # 「推 0 条」并指向 warning,不写「推送 0 条(幂等闸已落)」式含混面
+    rid = "2026-12-20-0330-health"
+    _write_state(ops_env, rid, "completed")
+    _write_manifest(rid, [_row(KEYGEN, "created")])
+
+    def _fake_after_round(round_id, round_type, *, deliver=None):
+        # 模拟「推送 0 条但标记已落 fed:0」:发送失败退避/真零推都落这相
+        (_ops_store.ops_root() / "rounds" / rid
+         / _ops_notify._ITEMIZE_ALERT_MARKER).write_text(
+            '{"phase": "emitted", "note": "fed:0"}', encoding="utf-8")
+        return []
+    monkeypatch.setattr(_ops_cron_feed._ops_notify, "after_round",
+                        _fake_after_round)
+    rc, lines = _run_main(monkeypatch)
+    assert rc == 0
+    assert "推 0 条" in lines[0] and "退避" in lines[0]
