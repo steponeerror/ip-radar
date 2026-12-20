@@ -214,7 +214,7 @@ export const OPS_MODEL_ROUND = defineTask({
               checkpoint: { ...cur.state.checkpoint, attempt: cur.state.checkpoint.attempt + 1,
                 modelCalls: cur.state.checkpoint.modelCalls + 1, lastErrorClass: null, overlineDraft: synthDraftText } }), context);
           }
-          const trimInfo = steps.trimSynthSummary(ctx); // 裁剪+07-synth-trim.json 标记(steps 单源)
+          const trimInfo = trimSynthSummary(ctx); // 裁剪+07-synth-trim.json 标记(steps.mjs 单源)
           process.stderr.write(`[model:${input.roundId}] SYNTH 摘要重试后仍超行,降级裁到前 ${trimInfo.kept_lines} 行(原 ${trimInfo.original_lines} 行),轮继续(#1563)\n`);
           const trimUsage = usageSince(view, 0); // 结算面同 try 内口径(会话全量;预算 pre/post 已在门前过,不重查)
           return void await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed",
