@@ -69,10 +69,11 @@ OLD_CATEGORIES = {
     "ransomware_live": "threat",   # 2026-12-09 Ransomware.live TAXII 勒索团伙归属(#1017,自采策展非 derived)
     "threatbook_aiagent": "threat",   # 2026-12-10 ThreatBook Artex/CyberStrikeAI 主机情报(#1020,厂商策展非 derived)
     "offensive_agency": "threat",     # 2026-12-18 offensive.agency 暴露实例(#1350,第一手观测非 derived)
+    "phishdestroy": "threat",         # PhishDestroy 社区钓鱼域名清单(#1454,2026-12-19)
     "second_edge_intel": "threat",    # 2026-12-19 Second Edge 蜜罐 fleet(#1433,第一手观测非 derived)
     "sgitf_ai_agents": "threat",      # SGITF 攻击型 AI 智能体域名清单(#1457,2026-12-19,ONYPHE 数据)
     "certsi_hashes": "threat",        # SI-CERT MISP 滚动导出恶意软件样本哈希(#1498,2026-12-20)
-    "jp_mobile_carriers": "asset",   # 2026-12-18 日本四大运营商移动网段(#1178,is_mobile 轴首个生产者)
+    "jp_mobile_carriers": "asset",   # #1178(2026-12-18)   # 2026-12-18 日本四大运营商移动网段(#1178,is_mobile 轴首个生产者)
     "smet_nrd": "asset",        # 2026-12-19 smet.cz 新注册域名清单,只出属性(#1460,domain_reg_date 槽首产者)
     "spamdomains": "threat",   # 2026-12-19 spam/临时邮箱域名清单(#1448,零 IP 行带键源)
     "threatdefence": "threat",       # #1456
@@ -99,6 +100,7 @@ OLD_RELIABILITY = {
     "mirage_feed": 0.65,       # offseq/mirage-feed 多传感器蜜罐攻击真值(#359,2026-11-18;≥3 传感器≥2 网络印证,cf. reportedip 0.65)
     "netapi": 0.60,   # NetAPI honeypot attacker feed (single-operator fleet, one sensor may list; siberkapan / honeypot_fyi tier; 2026-12-11)
     "netapi_domains": 0.65,   # NetAPI 被攻陷域名清单(#1069);所有者 2026-12-11 立项时给了 0.60–0.70 范围,主会话取中:netapi IP 面 0.60 与 threatfox 0.85 之间
+    "phishdestroy": 0.50,      # PhishDestroy 社区钓鱼域名清单(#1454);档案值,0.5 = 系数 0 不计票,等所有者点头
     "phishing_database": 0.5,   # Phishing.Database 众包钓鱼网址面(#1452);档案/#1011 建议 0.4,仓内 r≥0.5 硬线取地板(融合零权重,键证据照收)
     "loldrivers": 0.85,   # LOLDrivers 已知漏洞/恶意驱动样本哈希(#1451);档案建议 0.85,待人裁
     "netlas_free_iocs": 0.60,  # Netlas SSLBL 交叉清单(#1177):扫描运营方一手发布,单源无印证,介乎 sw_threats 0.55 与 mirage_feed 0.65
