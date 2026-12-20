@@ -820,7 +820,7 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | Deprecated | 3.0.1 | MIT |
 | dnspython | 2.9.2 | ISC |
 | email-validator | 2.3.0 | Unlicense |
-| fastapi | 0.168.3 | (本环境未装,许可以生成环境为准) |
+| fastapi | 0.168.3 | MIT |
 | fastapi-users | 15.0.5 | MIT License |
 | fastapi-users-db-sqlalchemy | 7.0.0 | MIT License |
 | greenlet | 3.5.6 | MIT AND PSF-2.0 |
@@ -836,33 +836,33 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | Markdown | 3.11.4 | BSD-3-Clause |
 | maxminddb | 3.3.0 | Apache-2.0 |
 | oauthlib | 4.0.1 | BSD-3-Clause |
-| opentelemetry-api | 1.46.2 | (本环境未装,许可以生成环境为准) |
+| opentelemetry-api | 1.46.2 | Apache-2.0 |
 | orjson | 3.11.9 | MPL-2.0 AND (Apache-2.0 OR MIT) |
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause |
-| psutil | 7.2.2 | (本环境未装,许可以生成环境为准) |
+| psutil | 7.2.2 | BSD-3-Clause |
 | pwdlib | 0.3.0 | MIT License |
 | pycparser | 3.12 | BSD-3-Clause |
 | pydantic | 2.14.4 | MIT |
 | pydantic_core | 2.50.5 | MIT |
-| PyJWT | 2.15.1 | (本环境未装,许可以生成环境为准) |
+| PyJWT | 2.15.1 | MIT |
 | pymispwarninglists | 1.7.0 | BSD-3-Clause |
 | python-dotenv | 1.2.2 | BSD-3-Clause |
 | python-multipart | 0.0.32 | Apache-2.0 |
 | pytz | 2026.6 | MIT |
-| PyYAML | 6.0.5 | (本环境未装,许可以生成环境为准) |
+| PyYAML | 6.0.5 | MIT |
 | requests | 2.34.2 | Apache-2.0 |
 | requests-oauthlib | 2.0.0 | ISC |
 | simplejson | 4.3.0 | MIT OR AFL-2.1 |
 | slowapi | 0.1.10 | MIT |
-| SQLAlchemy | 2.0.59 | (本环境未装,许可以生成环境为准) |
-| starlette | 1.11.2 | (本环境未装,许可以生成环境为准) |
+| SQLAlchemy | 2.0.59 | MIT |
+| starlette | 1.11.2 | BSD-3-Clause |
 | stix2 | 3.0.2 | BSD |
 | stix2-patterns | 2.1.2 | BSD License |
 | typing-inspection | 0.4.5 | MIT |
 | typing_extensions | 4.16.0 | PSF-2.0 |
 | tzdata | 2026.6 | Apache-2.0 |
 | urllib3 | 2.8.0 | MIT |
-| uvicorn | 0.58.0 | (本环境未装,许可以生成环境为准) |
+| uvicorn | 0.58.0 | BSD-3-Clause |
 | uvloop | 0.23.0 | MIT License |
 | watchfiles | 1.3.0 | MIT |
 | websockets | 17.4 | BSD-3-Clause |
