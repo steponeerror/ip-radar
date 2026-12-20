@@ -326,7 +326,7 @@ const SPEC = {
     label: "运营闭环",
     top: [
       { n: 1, title: "源按节拍更新", detail: ["日更源每天 2 次、周更源每周 1 次，各源错峰"] },
-      { n: 2, title: "健康轮 · 每 8 小时", detail: ["逐源体检；连续失败的进「待处理」", "查询结果与已知答案对不上，自动开工单并告警"] },
+      { n: 2, title: "健康轮 · 每 8 小时", detail: ["逐源体检；体检发现问题的进「待处理」", "查询结果与已知答案对不上，自动开工单并告警"] },
       { n: 3, title: "发现轮 · 每天", detail: ["先搜候选、再实测", "达标的自动开 needs-triage 工单，加不加由你定"] },
     ],
     bottom: [
@@ -342,7 +342,7 @@ const SPEC = {
     label: "THE OPS LOOP",
     top: [
       { n: 1, title: "Refresh on schedule", detail: ["daily feeds 2×/day, weekly 1×/week, each at its own offset"] },
-      { n: 2, title: "Health round · every 8h", detail: ["probes every source; repeat failures land in \"pending\"", "lookups that miss known answers open a ticket + alert"] },
+      { n: 2, title: "Health round · every 8h", detail: ["probes every source; problem sources land in \"pending\"", "lookups that miss known answers open a ticket + alert"] },
       { n: 3, title: "Discovery round · daily", detail: ["finds candidates, then measures them", "keepers get a needs-triage ticket; adding is your call"] },
     ],
     bottom: [

@@ -832,7 +832,7 @@
   "ops.pending.loadFailed": "条目加载失败",
   "ops.pending.disable": "停用",
   "ops.pending.watch": "继续观察 {days} 天",
-  "ops.pending.ask": "源 {source} 连续失败",
+  "ops.pending.ask": "源 {source} 等你裁决",
   "ops.pending.consequence.disable": "停用 = 这个源不再下载、查询里不再有它（可随时在源页重新启用）",
   "ops.pending.consequence.watch": "继续观察 = {days} 天内不再提醒，源照常重试",
   "ops.pending.done.disable": "已停用 {source}",
