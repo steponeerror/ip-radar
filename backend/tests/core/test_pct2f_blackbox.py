@@ -96,7 +96,7 @@ def _write_launcher(path) -> None:
 def uvicorn_blackbox(tmp_path_factory):
     """真 uvicorn 子进程:随机端口、tmp LMDB 库、密钥链路齐备、用完停。
 
-    带超时与清理:就绪等待 30s 上限,终测 terminate→wait→kill;
+    带超时与清理:就绪等待 60s 上限(import main 重;review-1603 P3),终测 terminate→wait→kill;
     CI 干净检出可用(数据目录全 tmp,不读真 data/、不出网)。"""
     from ipdb import _auth, _apikeys
     from ipdb._sources._lmdb import rebuild_lmdb
