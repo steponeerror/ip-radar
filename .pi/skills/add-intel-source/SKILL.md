@@ -93,6 +93,8 @@ order / delimiter / comment style to write the parser.
 
 If the feed fails this gate, STOP — do not implement; tell the user the feed appears sunset and point them to `discover-intel-sources`'s hard-gate for the rationale. (Verification / dry-run sources — fictional feeds used to validate the pipeline — may bypass the gate with the exemption recorded in the Phase 1 output.)
 
+**CDN 边缘网段占比体检(知情项,不是门槛;#1491,2026-12-20):**在 Phase 1 拿到真实样本后,顺手跑一下 `python3 scripts/cdn_edge_share.py <样本文件>`,量一下样本里有多大比例的 IPv4 地址落在 CDN 边缘网段(Cloudflare / CloudFront / Fastly 三家,网段来自 cdn_edges 源)。占比高说明这个源在把 CDN 共享出口当攻击 IP 记——不是这个源错,CDN 出口确实可能承载恶意流量(#1433 所有者裁决:「cdn 是可能被恶意使用来走攻击流量的,这个没问题」,出处 docs/reports/2026-12-19-1433-second-edge-intel/rulings-2026-12-19.md);但要看的人知道这件事。所以:**占比超过 1% 不挡收录**,只要在工单里写明占比、来源与量测日期即可。判例:webattack 样本 182 / 2,865 = 6.4%,照样收录(#1433)。脚本文件缺失或候选文件不在时它打「没量到」并非零退出——照实写,不猜数。
+
 ### 数据里有域名 / URL / 文件哈希的行(带证据索引的源)
 
 普通的 IP 源到这里为止。如果源的数据里还有域名 / URL / 文件哈希的行,下面六件事是多做的,
