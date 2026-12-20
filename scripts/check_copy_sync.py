@@ -70,6 +70,11 @@ ZH_REDLINE = ("IP Radar 不向任何线上服务要情报,也不把你要查的�
               "唯一的外发是本实例自己部署的递归解析器发出的域名查询:每天一轮,"
               "只查情报源列出的域名和 URL 的主机。每条解析记录都带着查询时间、"
               "回答的解析器和答案;原始记录原样保留,随时可以回算。")
+# #1578 cron 车道轮失败告警的手册句(中英各一;ROSTER 两条与 test_check_copy_sync
+# 的最小夹具同源单拼写,不许各自手抄)。
+ZH_CRON_FAIL_ALERT = ("按轮号去重——补一行 `round_failed` 台账并经 apprise 外发一次告警")
+EN_CRON_FAIL_ALERT = ("deduplicates by round id — appends one `round_failed` ledger row and sends a")
+
 EN_REDLINE = ("IP Radar never fetches intelligence from online services and "
               "never hands your queries to a third party. The only outbound "
               "traffic is DNS: the recursive resolver bundled with this "
@@ -85,6 +90,22 @@ POLICIES = ("same-key", "canonical-text", "canonical-each", "literal",
 # 名单:每条 id 唯一、why 必须带 PR 号(卫生:防「待查」混入,同
 # check_source_counts 的例外须带原因)。
 ROSTER: list[dict[str, Any]] = [
+    # #1578 runbook 句:cron 车道轮失败出声点(中英手册各一句,同句多址防漂;
+    # 规范侧非 locale 键,走 csv-400/redline 的 literal 双人组同型)。
+    {
+        "id": "cron-fail-alert-runbook-zh",
+        "why": "#1578:cron 车道轮失败告警的手册句(zh 落点;跨语言对拆两条,ops-card-readme 同型)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_CRON_FAIL_ALERT, "text": ZH_CRON_FAIL_ALERT},
+        "mirrors": [],
+    },
+    {
+        "id": "cron-fail-alert-runbook-en",
+        "why": "#1578:cron 车道轮失败告警的手册句(en 落点;与 zh 条一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_CRON_FAIL_ALERT, "text": EN_CRON_FAIL_ALERT},
+        "mirrors": [],
+    },
     # 关系段空态句:#1246(5ec1ad137)把 0 结果空态统一为「未查询到关联数据」,
     # contrast 自检等待串漏同步,7971ee34e(#1249)单独一刀修;手册转述第三处
     # (doc/MANUAL*.md:130)同样漏,review-report-1249.md:29 P2-2 点名,已补齐。
