@@ -62,10 +62,17 @@ def test_not_cf_block_exists_with_403():
     assert tokens[24] == "{$IPRADAR_ADMIN_IPS}"
     lines = _directive_lines()
     idx = lines.index(not_cf)
-    assert lines[idx + 1].lstrip() == "@login path /api/auth/jwt/login"
-    assert lines[idx + 2].lstrip() == "handle @not_cf {"
-    assert lines[idx + 3].lstrip() == "respond 403"
-    assert lines[idx + 4].lstrip() == "}"
+    # 并 master 后(#1710 合入):@login 匹配器全文件恰好一次且在 @not_cf 之前,
+    # @not_cf 后面紧跟它自己的 handle 块。
+    matcher = "@login path /api/auth/jwt/login"
+    matcher_rows = [i for i, ln in enumerate(lines) if ln.strip() == matcher]
+    assert len(matcher_rows) == 1
+    assert matcher_rows[0] < idx
+    assert lines[idx + 1].lstrip() == "handle @not_cf {"
+    assert lines[idx + 2].lstrip() == "respond 403"
+    assert lines[idx + 3].lstrip() == "}"
+    # 再往后是 catch-all 的 handle(#1710 的 request_body 帽在其中)。
+    assert lines[idx + 4].lstrip() == "handle {"
 
 
 def test_exactly_two_distinct_placeholders():
