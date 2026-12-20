@@ -2109,3 +2109,18 @@ def test_rounds_route_failure_envelope_marks_task_failed(
     assert pkg.exists()
     ledger = _ledger_text(ops_env)
     assert "closure_check" in ledger and str(pkg) in ledger
+
+
+# ── #1727(design-1714 §4b):物化点带出 failure-summary.json ────────
+
+def test_materialize_writes_failure_summary(rounds, ops_env):
+    """#1564(design-1564 §4.2)物化接线随本票钉住:materialize_derived_files
+    与 web-search.json / auth.json 并排把失败账汇总写进 ops 树根
+    failure-summary.json(零失败也照写,空汇总;改掉物化点里那句接线
+    本用例红——round-report.mjs 读文件、缺席不写行,文件就永远不出现)。"""
+    env = rounds.materialize_derived_files()
+    p = ops_env / "ops" / "failure-summary.json"
+    assert p.is_file()
+    data = json.loads(p.read_text(encoding="utf-8"))
+    assert data["failure_source_count_7d"] == 0   # 零账空汇总
+    assert data["recent_failures"] == []

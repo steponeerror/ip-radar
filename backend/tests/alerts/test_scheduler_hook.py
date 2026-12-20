@@ -1077,3 +1077,53 @@ def test_failure_summary_dirty_survives_failed_write(alerts_db, tmp_path, monkey
     sch.scan(now=NOW + 20)
     assert written, "脏标记在位却没重写派生件"
     assert _alerts.failure_summary_stale() is False, "写盘成功后脏标记未清"
+
+
+# ── #1727:重启播种高度跟账走(设计件 design-1714 §1)──────────────
+
+def test_restart_seeds_height_from_failure_ledger(alerts_db, tmp_path, monkeypatch):
+    """#1727(设计件 §1):账里有 4 行硬失败 → 重启播种高度是 4(而非
+    下限 2);再败一次落 12h 封顶档,不发假恢复。既有三条重启用例的
+    FakeManager 不写账,只盖了「下限 2 + 不发假恢复」——把播种里的
+    consecutive_failures 换成恒 0(退回 #1574 写法)时本用例必红。
+    """
+    from ipdb import _alerts
+    from ipdb._scheduler import _BACKOFF_SECONDS
+    src = _make_src("x", tmp_path, mtime=NOW - 3 * 86400)  # 久未更新:持续 due
+    sch, mgr = _make_scheduler([src])
+    pushed: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        _alerts, "push", lambda title, body, urls=None: pushed.append((title, body)))
+    sch.scan(now=NOW)                    # 种子事件(水位=OLD)+ 入队 t0
+    mgr._states["t0"] = "failed"
+    sch.scan(now=NOW + 7200.0)
+    sch.scan(now=NOW + 14400.0)
+    mgr._states["t1"] = "failed"
+    sch.scan(now=NOW + 28800.0)          # 连败 2 → 登 (x, 'fail')
+    assert ("x", "fail") in _alert_state(alerts_db)
+
+    # 账里写 4 行硬失败(4 个不同 task_id,at 晚于该源最后一条
+    # update_events 的种子水位 OLD —— consecutive_failures 的「上次成功」
+    # 锚是 update_events 末行)
+    for i in range(4):
+        _alerts.record_failure("x", "rebuild", at=NOW + 100.0 + i,
+                               error_text="rebuild stalled",
+                               task_id=f"ledger-{i}")
+
+    # 重启:播种高度 = max(下限 2, 账 4 行) = 4
+    sch2, mgr2 = _make_scheduler([src])
+    b = sch2._backoff["x"]
+    assert b.fail_count == 4, \
+        f"播种高度未跟账走(得 {b.fail_count},账里 4 行)——播种读数被改回 0 时本行红"
+    assert b.next_attempt == 0.0         # 不改重试节奏:首轮立即到期
+
+    # 再败一次:5 → 落 12h 封顶档(_BACKOFF_SECONDS[-1]),告警仍在、无恢复
+    n_pre = len(pushed)
+    sch2.scan(now=NOW + 36000.0)         # 仍 due:入队 t0(新实例)
+    mgr2._states["t0"] = "failed"
+    sch2.scan(now=NOW + 36000.0 + 600.0)
+    b2 = sch2._backoff["x"]
+    assert b2.fail_count == 5
+    assert b2.next_attempt == NOW + 36000.0 + 600.0 + _BACKOFF_SECONDS[-1]
+    assert ("x", "fail") in _alert_state(alerts_db), "再失败却清了告警 = 假恢复"
+    assert not any("恢复" in title + body for title, body in pushed[n_pre:])
