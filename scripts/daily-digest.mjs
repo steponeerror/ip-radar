@@ -177,6 +177,8 @@ export function summarizeServerRound(roundId, gates, exits, enqueue, discovery =
     // #960 修批 P1-3:issues[] 全行透传(候选节逐条状态真源:created/exists/exists_closed/failed
     // 带 issue_url/matched_title/reason;健康轮/旧发现轮缺工件=空数组)
     issue_rows: Array.isArray(enqueue?.issues) ? enqueue.issues : [],
+    // #1653:清单分页截断告警透传(enqueue-issues.json list_truncated;日报同行 ⚠)
+    list_truncated: Boolean(enqueue?.list_truncated),
     // #563 修批评审 #17:点空名留痕透传(sweep 落盘该轮工件;旧轮无此键=空数组不猜)
     unmatched_selections: Array.isArray(enqueue?.unmatched_selections) ? enqueue.unmatched_selections : [],
     ...(String(roundId).endsWith("-discover") ? { discover_conv: discoverConversion(discovery),
@@ -473,9 +475,15 @@ export function renderDigest({ dateLabel, server, local, reds, cadence }) {
   const issuesOpened = (server.rounds ?? []).reduce((s, r) => s + (r.issues_opened ?? 0), 0);
   const issuesFailed = (server.rounds ?? []).reduce((s, r) => s + (r.issues_failed ?? 0), 0);
   const issueCands = (server.rounds ?? []).flatMap((r) => r.issue_candidates ?? []);
+  // #1653:①查重命中与「没开票」区分(issue_rows 里 exists/exists_closed 计数——零外发
+  // 的查重轮不再和零候选轮同词面);②清单截断 ⚠ 同行透出(enqueue-issues.json list_truncated)
+  const dedupHits = (server.rounds ?? []).reduce((s, r) => s + (Array.isArray(r.issue_rows)
+    ? r.issue_rows.filter((x) => x?.status === "exists" || x?.status === "exists_closed").length : 0), 0);
+  const truncNote = (server.rounds ?? []).some((r) => r.list_truncated)
+    ? ";⚠ 查重清单分页到上限被截断,可能漏更早票(list_truncated)" : "";
   lines.push(issuesOpened
-    ? `- 发现轮 issue ${issuesOpened} 张(needs-triage):${issueCands.join("、")}${issuesFailed ? `;⚠ 开票失败 ${issuesFailed} 条(fail-soft 留痕)` : ""}`
-    : `- 发现轮 issue 0 张${issuesFailed ? `(⚠ 开票失败 ${issuesFailed} 条,fail-soft 留痕)` : ""}`);
+    ? `- 发现轮 issue ${issuesOpened} 张(needs-triage):${issueCands.join("、")}${issuesFailed ? `;⚠ 开票失败 ${issuesFailed} 条(fail-soft 留痕)` : ""}${truncNote}`
+    : `- 发现轮 issue 0 张${dedupHits ? `(查重命中 ${dedupHits} 条:已有票/此前裁过,未重开)` : ""}${issuesFailed ? `(⚠ 开票失败 ${issuesFailed} 条,fail-soft 留痕)` : ""}${truncNote}`);
   // #528:发现轮转化行(最近一轮;四个数=搜/读/候选/入队;零候选照实出「候选 0」;
   // needs 面缺文件 ⚠ 同行留痕,镜像缺 COPY/部署残缺当场可见)
   const latestDiscover = [...discover].sort((a, b) => (a.round_id < b.round_id ? -1 : a.round_id > b.round_id ? 1 : 0)).at(-1);
@@ -710,10 +718,15 @@ export function renderDigestPush({ dateLabel, server, local, reds, cadence }) {
   const issuesOpened = (server.rounds ?? []).reduce((s, r) => s + (r.issues_opened ?? 0), 0);
   const issuesFailed = (server.rounds ?? []).reduce((s, r) => s + (r.issues_failed ?? 0), 0);
   const issueCands = (server.rounds ?? []).flatMap((r) => r.issue_candidates ?? []);
+  // #1653:同技术面——查重命中区分 + 清单截断 ⚠(大白话措辞)
+  const dedupHits = (server.rounds ?? []).reduce((s, r) => s + (Array.isArray(r.issue_rows)
+    ? r.issue_rows.filter((x) => x?.status === "exists" || x?.status === "exists_closed").length : 0), 0);
+  const truncNote = (server.rounds ?? []).some((r) => r.list_truncated)
+    ? ";⚠ 查重时票清单被截断,可能漏看更早的票" : "";
   lines.push(
     issuesOpened
-      ? `- ${issuesOpened} 个候选源提案已开 GitHub 工单等人裁决:${issueCands.join("、")}${issuesFailed ? `;另有 ${issuesFailed} 条开票失败(见技术面留痕)` : ""}`
-      : `- 没有新的候选源提案(issue 0 张${issuesFailed ? `,但有 ${issuesFailed} 条开票失败` : ""})`,
+      ? `- ${issuesOpened} 个候选源提案已开 GitHub 工单等人裁决:${issueCands.join("、")}${issuesFailed ? `;另有 ${issuesFailed} 条开票失败(见技术面留痕)` : ""}${truncNote}`
+      : `- 没有新的候选源提案(issue 0 张${dedupHits ? `,查重命中 ${dedupHits} 条:这些候选已有票或此前裁过,没有重开` : ""}${issuesFailed ? `,但有 ${issuesFailed} 条开票失败` : ""})${truncNote}`,
   );
   // #528:转化行大白话面(与技术面同源同轮;needs 缺文件同行 ⚠;#584:registry 缺目录同行 ⚠)
   const latestD = [...discover].sort((a, b) => (a.round_id < b.round_id ? -1 : a.round_id > b.round_id ? 1 : 0)).at(-1);
