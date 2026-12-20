@@ -15,6 +15,8 @@ import { OPS_HEALTH_ROUND, RUNNABLE as HEALTH_PHASES } from "./tasks/health-roun
 import { openHarness } from "./entry.mjs";
 import { withDbLock } from "./db-lock.mjs"; // #579:开库独占锁入口助手(CLI 面第一件事)
 import { admitRound } from "./tasks/budget-guard.mjs";
+import { slotTaken } from "./tasks/round-slot-guard.mjs"; // #1633:同槽重复轮守卫(先于月帽准入,拒跑零花费)
+import { opsRootOf } from "./round-id.mjs";
 
 // 轮→任务索引(session 单例 doc;run-discover.mjs RoundsDoc 同律)。创建与登记同一 commit。
 import { HealthRoundsDoc } from "./health-round-defs.mjs"; // 单源迁轻面(#1346:薄壳静态转发给 abort-round;定义与 why 见 health-round-defs.mjs)
@@ -45,6 +47,16 @@ export async function runHealthRound(opts) {
     const i = opts.model.indexOf("/");
     if (i <= 0 || i >= opts.model.length - 1) throw Object.assign(new Error(`--model 须 provider/modelId,得到:${opts.model}`), { usage: true });
     modelRef = { provider: opts.model.slice(0, i), modelId: opts.model.slice(i + 1) };
+  }
+  // 同槽守卫(#1633;先于月帽准入——拒跑零花费零台账副作用;排在用法/形状校验之后:
+  // note-9 律「非法轮次是调用方错」,不被守卫拒跑掩蔽):同调度窗同型已有整轮完成
+  // 轮 → refused(slot_taken;判据兼容镜像两形状:健康轮=记录对象数组、discover=字符串数组,
+  // 复审 r2 P0);failed/aborted 补跑与 --force 显式补跑放行,同 roundId 幂等重入不拦。
+  // 页面触发桥不带 --force:同窗已整轮 done 再起 = 拒跑(设计内,补跑走 CLI --force)。
+  const slot = slotTaken({ roundId, opsRoot: opsRootOf(env), force: opts.force === true, stderr: opts.stderr ?? process.stderr });
+  if (slot.skip) {
+    log(`[slot-skip] round=${roundId} ${slot.reason}`);
+    return { status: "refused", envelope: failEnvelope("slot_taken", slot.reason) };
   }
   const admission = await admitRound({ env, log, roundType: "health", ledgerFile: opts.ledgerFile });
   if (admission.refused)
@@ -86,7 +98,7 @@ export async function runHealthRound(opts) {
 
 // ── CLI(cron 面;stdout 末行=旧形信封,wrapper 信息走 stderr——ENVELOPE.md 冻结)──
 function usage() {
-  process.stderr.write(`用法:node run-health.mjs <YYYY-MM-DD-HHMM-health> [--fixtures DIR] [--db PATH] [--model provider/modelId] [--from-phase PHASE] [--to-phase PHASE]\n`);
+  process.stderr.write(`用法:node run-health.mjs <YYYY-MM-DD-HHMM-health> [--fixtures DIR] [--db PATH] [--model provider/modelId] [--from-phase PHASE] [--to-phase PHASE] [--force](--force=显式补跑,越过 #1633 同槽守卫)\n`);
 }
 async function cliMain() {
   const args = process.argv.slice(2);
@@ -102,6 +114,7 @@ async function cliMain() {
         fromPhase: flag("from-phase"),
         toPhase: flag("to-phase"),
         model: flag("model"),
+        force: args.includes("--force"),
       });
       process.stdout.write(`${JSON.stringify(r.envelope)}\n`); // stdout 末行单行旧形信封(唯一 stdout 内容)
       process.exitCode = r.status === "completed" ? 0 : 1;

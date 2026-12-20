@@ -537,7 +537,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 重启生效。无论是否配置,逐源健康恒可在 `/api/sources` 看到。
 
-另一条出声点:cron 车道的运营健康轮(`deploy/ops-cron-v2.sh`)收口失败时,轮包装层(`ops/agent-v2/round-fail-alert.mjs`,#1578)按轮号去重——补一行 `round_failed` 台账并经 apprise 外发一次告警(正文带退出码与日志尾行);成功轮不外发,apprise 故障只记日志不拦 cron。
+另一条出声点:cron 车道的运营健康轮(`deploy/ops-cron-v2.sh`)收口失败时,轮包装层(`ops/agent-v2/round-fail-alert.mjs`,#1578)按轮号去重——补一行 `round_failed` 台账并经 apprise 外发一次告警(正文带退出码与日志尾行);失败告警之外的出声面:#1580 起 cron 成功路径尾步补喂 itemize「要裁」推送(`python3 -m ipdb._ops_cron_feed`,日志一行进 cron 日志,失败只记注记不拦 cron),apprise 故障只记日志不拦 cron。
 
 ### 缓存盘保温(默认关)
 
