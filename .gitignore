@@ -81,3 +81,4 @@ ops/node_modules/
 
 # 一次性 eval/回放工件,放置规范定 dev/ 不入库(review #244 P2-2)
 dev/
+.venv-*

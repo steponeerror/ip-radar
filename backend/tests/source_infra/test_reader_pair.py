@@ -152,9 +152,14 @@ def test_load_swap_never_tears_query(tmp_path, fast_switch):
     # 的 _lmdb_base 名下(load() 按 filename 派生的 base 找 ptr/纪元目录)。
     EPOCHS = [101, 202, 303, 404, 505, 606, 707, 808]
     for i, ep in enumerate(EPOCHS):
-        b, _ = _build_env(tmp_path,
-                          _DISJOINT if i % 2 == 0 else _NESTED,
-                          f"swap-{i}")
+        b, env = _build_env(tmp_path,
+                            _DISJOINT if i % 2 == 0 else _NESTED,
+                            f"swap-{i}")
+        # #1584:close 后再改名——lmdb 3.0 的同进程双开守卫改按
+        # (st_dev, st_ino) 认文件(上游 py-lmdb issue #491),同一文件换路径
+        # 再开会被拒(2.3 按 realpath 认不出)。这也正是 rebuild 提交段
+        # 「rename closed env dir」不变量的要求,测试构造对齐它。
+        env.close()
         shutil.move(str(b.parent / f"{b.name}.{read_ptr(b)}"),
                     str(tmp_path / f"{base.name}.{ep}"))
     ptr, side = base.parent / f"{base.name}.ptr", disjoint_path(base)
