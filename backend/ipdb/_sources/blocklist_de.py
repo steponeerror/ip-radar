@@ -9,6 +9,7 @@ brute-force > infected-system > spam > scanner > blacklist 裁决 classification
 import logging
 import os
 import shutil
+from collections.abc import Iterator
 from pathlib import Path
 
 from ._base import DEFAULT_USER_AGENT, IpListSource, error_tail
@@ -153,12 +154,53 @@ class BlocklistDeSource(IpListSource):
             raise RuntimeError(
                 f"all blocklist_de lists failed to download: {self._lists}")
 
+    def _member_rows(self) -> Iterator[tuple[str, str, str]]:
+        """行级成员流:(网段串, classification_type, 列表名)(#1672,
+        design-1506 §5.2):原 rebuild 读循环逐字抽出(ip_network → 噪声
+        闸),rebuild 消费它做优先级裁决与累积;member_networks 投影网段
+        串。噪声闸记账(gate.flush)挂在生成器 finally(同 #1670 基类
+        抽法)。"""
+        import ipaddress as _ipa
+        from ._rebuild_tail import InfraNoiseGate
+        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
+        try:
+            for list_name in self._lists:
+                p = self._path / f"{list_name}.txt"
+                if not p.exists():
+                    continue
+                cls = BLOCKLIST_DE_MAP.get(list_name, "blacklist")
+                with open(p, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line or line.startswith("#"):
+                            continue
+                        try:
+                            parsed = _ipa.ip_network(line, strict=False)
+                        except (ValueError, _ipa.AddressValueError,
+                                _ipa.NetmaskValueError):
+                            continue
+                        # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
+                        if gate.blocks(parsed):
+                            continue
+                        yield str(parsed), cls, list_name
+        finally:
+            gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
+
+    def member_networks(self) -> Iterator[str]:
+        """成员网段生成器(#1672,design-1506 §5.2):_member_rows 的
+        网段串投影(跨列表重复行按文件序重复出现);rebuild 与采样共用
+        同一份「谁是成员」事实。"""
+        for net_str, _cls, _list_name in self._member_rows():
+            yield net_str
+
     def rebuild(self, progress=None) -> int:
         """重建 LMDB(唯一重建入口)。多列表累积:同 CIDR 按优先级裁决
-        classification_type,全部认领列表名进 native_categories。"""
-        import ipaddress as _ipa
+        classification_type,全部认领列表名进 native_categories。
+
+        #1672:读循环收进 _member_rows()(经 member_networks 同一底);
+        本方法只剩优先级裁决、累积与提交。"""
         from ._lmdb import commit_dual_family, raw_signature
-        from ._rebuild_tail import InfraNoiseGate, covered_counts
+        from ._rebuild_tail import covered_counts
         from .._evidence import Evidence
         if not self._path.exists():
             return 0
@@ -166,39 +208,19 @@ class BlocklistDeSource(IpListSource):
         # 若留在 rebuild_lmdb 入口就发生在读完之后,读窗口守卫看不见;
         # 在读循环之前预取签名经 raw_sig0 传下去,窗口从读之前起算。
         raw_sig0 = raw_signature(self._path, self._data_files)
-        # 载入期基础设施过滤(语义与接线要求见 _rebuild_tail.InfraNoiseGate docstring;#567 覆写 rebuild 接线,今天显式 False,行为不变)。
-        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
 
         # cidr -> {"classification_type": ..., "native_categories": [...]}
         acc: dict[str, dict] = {}
-        for list_name in self._lists:
-            p = self._path / f"{list_name}.txt"
-            if not p.exists():
-                continue
-            cls = BLOCKLIST_DE_MAP.get(list_name, "blacklist")
-            with open(p, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    try:
-                        parsed = _ipa.ip_network(line, strict=False)
-                    except (ValueError, _ipa.AddressValueError,
-                            _ipa.NetmaskValueError):
-                        continue
-                    net = str(parsed)
-                    # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
-                    if gate.blocks(parsed):
-                        continue
-                    if net in acc:
-                        cur = acc[net]
-                        if _PRIORITY[cls] < _PRIORITY[cur["classification_type"]]:
-                            cur["classification_type"] = cls
-                        if list_name not in cur["native_categories"]:
-                            cur["native_categories"].append(list_name)
-                    else:
-                        acc[net] = {"classification_type": cls,
-                                    "native_categories": [list_name]}
+        for net, cls, list_name in self._member_rows():
+            if net in acc:
+                cur = acc[net]
+                if _PRIORITY[cls] < _PRIORITY[cur["classification_type"]]:
+                    cur["classification_type"] = cls
+                if list_name not in cur["native_categories"]:
+                    cur["native_categories"].append(list_name)
+            else:
+                acc[net] = {"classification_type": cls,
+                            "native_categories": [list_name]}
 
         records = [
             (cidr, [Evidence(
@@ -211,7 +233,6 @@ class BlocklistDeSource(IpListSource):
         ]
 
         cov4, cov6 = covered_counts(acc)
-        gate.flush()   # 排除留痕(#183;B/C 车道同位:提交前)
         return commit_dual_family(
             self, records, cov4=cov4, cov6=cov6, progress=progress,
             raw_sig0=raw_sig0)   # #675 返工必改 1:读前预取签名透传

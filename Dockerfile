@@ -89,6 +89,10 @@ COPY .gitignore ./.gitignore
 # 缺文件时步产物留 needs_file: missing——留痕可留,证据面不能因镜像缺文件而恒缺;
 # 容器内路径与仓内 doc/ 保持一致,2026-12-08 公开文档收进 doc/ 同批)
 COPY doc/NEEDS.md ./doc/NEEDS.md
+# #1692:THIRD-PARTY-NOTICES 随镜像分发——docker save / 推 registry 等任何二进制
+# 分发路径自动合规(MIT/BSD/Apache/ISC 族要求保留许可声明;清单 31KB 可忽略);
+# 闸(scripts/check_third_party_notices.py)只比仓内文件,不涉镜像,不用改
+COPY doc/THIRD-PARTY-NOTICES.md ./doc/THIRD-PARTY-NOTICES.md
 # 版本自描述:构建上下文含 .git(.dockerignore 已放行)
 COPY .git /app/.git
 # 版本串不带 --dirty:构建树天生不完整(frontend/ 源码在最后阶段不拷入镜像、backend/tests/

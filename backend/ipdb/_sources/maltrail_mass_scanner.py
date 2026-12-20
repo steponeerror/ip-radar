@@ -77,7 +77,11 @@ def _parse_line(line: str):
 
 class MaltrailMassScannerSource(Source):
     name = "maltrail_mass_scanner"
-    # #1622 数据许可声明(模块头注:2026-11-30 核 maltrail license 原文 MIT(「Copyright (c) 2014-present Maltrail developers」))
+    # #1622 数据许可声明;#1651 复核原文(2026-12-21,核对人 = #1651 实现者):
+    # GitHub license API repos/stamparm/maltrail/license → "MIT License"
+    # (LICENSE 文件 https://github.com/stamparm/maltrail/blob/HEAD/LICENSE;
+    # 2026-11-30 模块头注引「Copyright (c) 2014-present
+    # Maltrail developers」口径一致)。
     data_license = "MIT"
     attribution = {"name": "Maltrail", "url": "https://github.com/stamparm/maltrail"}
     category = "threat"

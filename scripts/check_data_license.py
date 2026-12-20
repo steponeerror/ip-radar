@@ -9,7 +9,9 @@
      走评审加入本表,不许旁路)。
   3. `unknown` 是合法值但不是清白:表示「上游未声明或仓内无证据」,
      待所有者逐源补证(工作日志见 docs 仓 reports/2026-12-20-batch-1200/
-     work-log-1622.md)。
+     work-log-1622.md);新增源写 `unknown` 须走 add-intel-source
+     license gate 的所有者例外(#1651),本脚本不拦新增(机器闸冻结
+     现有名单未做,待人裁)。
 
 闭集维护纪律:每项要么是合法 SPDX 表达式,要么是 LicenseRef-<短名>
 (自拟非标准条款,合法 SPDX 语法);LicenseRef- 值的出处证据在各源模块

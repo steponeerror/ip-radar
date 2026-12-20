@@ -1112,3 +1112,102 @@ def test_after_round_suppressed_fixture_2026_12_05_shape(ops_env, monkeypatch):
     _ops_notify.after_round("r3", "health")   # calm_src streak=2=N → 关
     assert _ops_items.load_item(item["item"])["status"] == "active"
     assert _ops_items.load_item(it_ok["item"])["status"] == "done"
+
+
+# ── #1580:after_round 幂等闸(itemize-alert.json 标记;两车道共闸)──
+
+def test_after_round_same_round_idempotent_second_call_skips(ops_env, delivered):
+    # cron 补喂(#1580)会带着同一轮号重入:第二调不重喂(否则 autoclose
+    # streak 双计、状态机重复评估)。首调喂,落标记;重调零喂。
+    _write_manifest("r1", [_row(KEYGEN, "created")])
+    assert _ops_notify.after_round("r1", "health", deliver=delivered) == []
+    assert _ops_notify.after_round("r1", "health", deliver=delivered) == []
+    assert delivered == []   # 首见不推;同轮重调不重喂(否则 r2 会算第 2 见双计)
+    _write_manifest("r2", [_row(KEYGEN, "deduped")])
+    pushed = _ops_notify.after_round("r2", "health", deliver=delivered)
+    assert [(c[0], c[1]) for c in delivered] == [(KEYGEN, "event")]
+    assert pushed[0]["dedup_key"] == KEYGEN
+    assert _ops_notify.after_round("r2", "health", deliver=delivered) == []
+    assert len(delivered) == 1   # r2 重调:不重喂不重推
+
+
+def test_after_round_marker_gate_blocks_feed_and_tick(ops_env, delivered, monkeypatch):
+    # #1712 评审 P1-2:闸读侧能红的用例——删掉 after_round 入口的标记检查,
+    # 本用例必红(挂起键 deduped 行首见不推,推送断言挡不住;真正漏的是
+    # round_health_tick 被重喂双计)。标记在场 = 本轮已喂过:零推、零喂、零计数。
+    tick_calls = []
+    monkeypatch.setattr(_ops_notify._ops_autoclose, "round_health_tick",
+                        lambda *a, **k: tick_calls.append(a) or [])
+    _write_manifest("r1", [_row(KEYGEN, "deduped")])
+    (_ops_store.ops_root() / "rounds" / "r1"
+     / _ops_notify._ITEMIZE_ALERT_MARKER).write_text(
+        '{"phase": "emitted", "note": "fed:0"}', encoding="utf-8")
+    assert _ops_notify.after_round("r1", "health", deliver=delivered) == []
+    assert delivered == []
+    assert tick_calls == []   # 删标记检查 → 清单行喂进 tick 双计,本断言红
+
+
+def test_after_round_echo_round_also_marks_fed(ops_env, delivered):
+    # 回声轮零喂但也落标记:cron 补喂面不会每窗重解析同一回声轮(#1604 ②
+    # 「replay 不重推」口径不变,标记只记「已处理」不构成喂证据)
+    _write_manifest("r1", [_row(KEYGEN, "created", echo=True)])
+    assert _ops_notify.after_round("r1", "health", deliver=delivered) == []
+    marker = (_ops_store.ops_root() / "rounds" / "r1"
+              / _ops_notify._ITEMIZE_ALERT_MARKER)
+    assert marker.is_file()
+    assert delivered == []
+
+
+def test_after_round_no_manifest_no_marker(ops_env, delivered):
+    # 清单缺席不落标记:清单可能晚到(收口与写盘非原子),晚到仍可喂
+    assert _ops_notify.after_round("absent", "health", deliver=delivered) == []
+    assert not (_ops_store.ops_root() / "rounds" / "absent"
+                / _ops_notify._ITEMIZE_ALERT_MARKER).exists()
+
+
+# ── #1727(design-1714 §4b):每日摘要失败面半句 ─────────────────────
+
+def _digest_ledger_stub():
+    return ("| 2026-11-30 | 1100-health | glm | in=1 out=2 total=3 "
+            "cost=0.05000000 | pipeline:2026-11-30-1100-health |\n")
+
+
+def test_daily_digest_failure_face_line(ops_env, monkeypatch, digest_on):
+    """有失败:摘要带失败面半句,逐字「近 7 天刷新失败 N 源(最多 <源>
+    <类别> M 次);」——top 行取 count_7d 最大者(改行文案或键名本断言红)。"""
+    sent: list[tuple] = []
+    monkeypatch.setattr(_alerts, "push",
+                        lambda title, body: sent.append((title, body)))
+    monkeypatch.setattr(_ops_read_mod(), "read_ledger",
+                        lambda: _digest_ledger_stub())
+    now = time.time()
+    _alerts.record_failure("foo", "download", at=now - 10,
+                           exc_type="HTTPError",
+                           error_text="HTTP Error 403: Forbidden")
+    _alerts.record_failure("foo", "download", at=now - 5,
+                           exc_type="HTTPError",
+                           error_text="HTTP Error 403: Forbidden")
+    _alerts.record_failure("bar", "rebuild", at=now - 3, error_text="boom")
+    assert _ops_notify.daily_digest_tick(_DIGEST_NOW)
+    assert "近 7 天刷新失败 2 源(最多 foo http_status 2 次);" in sent[0][1]
+
+
+def test_daily_digest_failure_face_unavailable(ops_env, monkeypatch, digest_on):
+    """读账抛异常:兑成「(失败面读数不可用);」,不编数字(无证据即无话)。"""
+    sent: list[tuple] = []
+    monkeypatch.setattr(_alerts, "push",
+                        lambda title, body: sent.append((title, body)))
+    monkeypatch.setattr(_ops_read_mod(), "read_ledger",
+                        lambda: _digest_ledger_stub())
+
+    def boom(*_a, **_k):
+        raise RuntimeError("ledger boom")
+
+    monkeypatch.setattr(_alerts, "failure_summary", boom)
+    assert _ops_notify.daily_digest_tick(_DIGEST_NOW)
+    assert "(失败面读数不可用);" in sent[0][1]
+
+
+def _ops_read_mod():
+    from ipdb import _ops_read
+    return _ops_read

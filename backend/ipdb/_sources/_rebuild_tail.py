@@ -15,8 +15,10 @@ import 本模块,不再各抄一遍;#310 起五个 bespoke 预扫描源
   语义不同(后者含 owner 六态回写),接线维持原样;
 - A 车道 covered=Auto 写库循环内统计(免预扫描,流式位点口径),不经
   本模块 covered_counts;B/C 预扫描后经 covered_counts 分流;
-- 排除留痕调用点维持各车道原位:A 在提交后(与 bad_fs 告警同点),
-  B/C 在提交前(既有顺序)。
+- 排除留痕调用点(#1672 回修 P2-1 订正):firehol 的 flush 原在其自写
+  rebuild 提交后,现随读循环进 `_member_rows` 的 finally(T4 抽面),
+  发生在提交之前——留痕先于提交,崩溃时多一条留痕、不丢,可接受;
+  A 车道 flush 仍在提交后(与 bad_fs 告警同点),B/C 在提交前。
 """
 from . import _infra_filter
 from . import _lmdb as _lmdb_mod   # 经模块属性调 covered_ip_count:保留
