@@ -43,6 +43,7 @@ https://smet.cz/nrd/data/manifest.json # smet_nrd(官方指定先读件;generate
 # ── 威胁黑名单:单文件/单端点源 ──────────────────────────────
 https://www.binarydefense.com/banlist.txt # binarydefense
 https://danger.rulez.sk/projects/bruteforceblocker/blist.php # bruteforce
+https://www.cert.si/misp/sha256/list.txt # certsi_hashes(MISP 滚动导出,单列 sha256;cert.si 对 HEAD 回 403,活性靠跨日内容变化,读数恒 NO-LM 只判不可达;#1498)
 https://cinsscore.com/list/ci-badguys.txt # ciarm
 https://raw.githubusercontent.com/CriticalPathSecurity/Public-Intelligence-Feeds/master/cps-collected-iocs.txt # cps_collected_iocs
 https://feeds.dshield.org/block.txt # dshield
