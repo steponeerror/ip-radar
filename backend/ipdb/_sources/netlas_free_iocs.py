@@ -260,6 +260,12 @@ class NetlasFreeIocsSource(Source):
     classification_type = "c2-server"   # class default; harvest overrides per group
     verdict = "malicious"
     stale_days = 1                      # daily regen (upstream CI, measured commits)
+    # #1611:refresh_period_h = 24(#1169 旋钮)——上游日更(daily regen via
+    # upstream GitHub Actions,模块头注),12h 档一天两拉、账本实测 66.7%(4/6,
+    # 2026-12-20 explore-51)拉回同一文件,每轮白付 94MB 下载 + 25.9s 重建
+    # (rebuild_cost.json 实测)。声明后一天一拉,新鲜度零损失;stale_days=1
+    # 留作断供告警线(声明周期下超龄线 = 2×24h = 48h,_freshness 口径)。
+    refresh_period_h = 24
     reliability = 0.60                  # 见模块 docstring 声明面(2026-12-16)
     provenance_tier = "A"               # A=官方一手(S21):Netlas 扫描运营方直接发布
     authoritative_for = ()              # corroboration only (SM-F1)
