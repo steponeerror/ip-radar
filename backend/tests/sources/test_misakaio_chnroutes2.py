@@ -11,6 +11,7 @@ set by the source. Parser is the IpListSource base (comments skipped,
 bare IPs and CIDRs both accepted — roster convention).
 """
 from ipdb._sources import misakaio_chnroutes2 as mod
+from ipdb._scheduler import _period_of
 from ipdb._sources.misakaio_chnroutes2 import MisakaioChnroutes2Source
 
 # verbatim from https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt
@@ -97,3 +98,13 @@ class TestMisakaioChnroutes2:
         assert mod.MisakaioChnroutes2Source is main_cls
         for variant in ("Misakaiochnroutes2Source", "MisakaioCHNROUTES2Source"):
             assert variant not in dir(mod)
+
+# ── #1612:刷新周期提前到 24h 档(上游日更/小时更,旧档 7 天) ──────────────
+
+def test_refresh_period_declared_24h():
+    """#1612:声明 refresh_period_h = 24(#1169 旋钮)——上游节拍见源内注释,
+    旧 7 天档数据最老 ~7 天,提档后最老 ≈1 天。stale_days 不动作断供告警线;
+    _period_of 走声明分支返回 86400(explore-51,2026-12-20)。"""
+    assert MisakaioChnroutes2Source.refresh_period_h == 24
+    assert MisakaioChnroutes2Source.stale_days == 7
+    assert _period_of(MisakaioChnroutes2Source.stale_days, MisakaioChnroutes2Source.refresh_period_h) == 86400

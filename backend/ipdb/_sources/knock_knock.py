@@ -20,6 +20,9 @@ class KnockKnockSource(IpListSource):
     classification_type = "blacklist"
     verdict = "malicious"
     stale_days = 3                       # hourly regen; 3d silence = feed dead
+    # #1612:refresh_period_h = 24(#1169 旋钮)——上游 hourly regen 而旧档 3 天;
+    # 账本 unchanged 0/10(explore-51,2026-12-20),提档代价 ~2.88s 重建/天。
+    refresh_period_h = 24
     reliability = 0.70                   # measured attacks, single-network geo bias
     authoritative_for = ()               # corroboration only (SM-F1)
     honeypot_methodology = True          # 蜜罐法采集(S33):k_nonhoneypot 剔除

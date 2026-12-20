@@ -97,7 +97,59 @@ from ipdb._errors import (
 )
 from pathlib import Path
 
-logging.basicConfig(level=logging.INFO)
+# ── 容器日志可读性(#1626,#744 探索 44)────────────────
+# stdlib 缺省格式无 asctime(探索 44 实测容器日志整篇无时间戳,
+# 事故无法对时),补含 %(asctime)s 的 format;时区 = 容器 TZ
+# (缺省 UTC,与 ops 台账口径一致)。uvicorn 的 access/error
+# logger 自带 handler、不走 basicConfig 的 format,由
+# _apply_timestamped_logging() 逐个换 formatter(uvicorn 先配置
+# 日志再装载 app,import main 时 handlers 已在)。
+_IPRADAR_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
+_IPRADAR_LOG_DATEFMT = "%Y-%m-%dT%H:%M:%S%z"
+
+
+def is_healthcheck_access(client_addr: str, method: str, full_path: str) -> bool:
+    """compose healthcheck 的探活请求(#1626):容器内 urlopen 打
+    GET /api/db-status,Interval=30s,实测占容器日志 58% 行。健康轮
+    固定来自 127.0.0.1;人/前端查 db-status 经 Caddy 反代,uvicorn
+    看到的 client_addr 是网关地址,不命中,不会被吞。"""
+    host = client_addr.rsplit(":", 1)[0].strip("[]")
+    path = full_path.split("?", 1)[0]
+    return host == "127.0.0.1" and method == "GET" and path == "/api/db-status"
+
+
+class _HealthcheckAccessFilter(logging.Filter):
+    """uvicorn.access 过滤:吞健康轮的 db-status access 行;
+    4xx/5xx 保留(事故信号;warming 期 db-status 返 200,无信号损失)。
+    边缘(#1636 评审 P3-3):开 IP_RADAR_PROXY_HEADERS=1 时,在服务器本机
+    经 Caddy(--resolve 指 127.0.0.1)人工核对 db-status,XFF 也是
+    127.0.0.1,会被当成健康轮吞掉——只影响本机人工核对。"""
+
+    def filter(self, record):
+        # record.args 形状 = (client_addr, method, full_path,
+        # http_version, status_code),uvicorn AccessFormatter 同源;
+        # 非 access 记录(args 五元组不齐)原样放行。
+        args = record.args
+        return not (
+            isinstance(args, tuple) and len(args) == 5
+            and is_healthcheck_access(args[0], args[1], args[2])
+            and args[4] < 400  # 只吞 2xx/3xx;4xx(鉴权/路由变动)+5xx 保留在 access 日志(#1636 P2-1)
+        )
+
+
+def _apply_timestamped_logging() -> None:
+    """给 root basicConfig 与 uvicorn 自带 handler 换带时间戳的
+    formatter(uvicorn.access 另挂健康轮过滤器)。可重复调用。"""
+    fmt = logging.Formatter(_IPRADAR_LOG_FORMAT, datefmt=_IPRADAR_LOG_DATEFMT)
+    logging.basicConfig(level=logging.INFO, format=_IPRADAR_LOG_FORMAT,
+                        datefmt=_IPRADAR_LOG_DATEFMT)
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        for handler in logging.getLogger(name).handlers:
+            handler.setFormatter(fmt)
+    logging.getLogger("uvicorn.access").addFilter(_HealthcheckAccessFilter())
+
+
+_apply_timestamped_logging()
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50MB
 
@@ -2539,8 +2591,17 @@ def _spawn_update() -> None:
 
 @app.get("/api/version", response_model=VersionOut,
           responses=_ERRS_422_500)
+@_ipdb_ratelimit.version_refresh_limit()
 async def api_version(request: Request, refresh: bool = False):
-    latest = await _ipdb_version.fetch_latest(force=refresh)
+    # #1615(#744 探索 45 摩擦点 2):refresh 只对带管理凭据的请求生效
+    # (口径同 _carries_admin_credentials + _is_demo_admin 旁路);匿名
+    # 请求忽略 refresh 走 1h TTL 缓存,堵「匿名 force 绕缓存驱动无上限
+    # 出站拉 GitHub release」的放大面。限流桶只计带 refresh 的请求
+    # (见 _ratelimit.version_refresh_limit),按 IP 6/min,装饰器必须
+    # 在路由装饰器之下(main.py Task 7 注:实证见 task-7-report)。
+    force = refresh and (_carries_admin_credentials(request)
+                         or _is_demo_admin(request))
+    latest = await _ipdb_version.fetch_latest(force=force)
     tag = latest["tag"] if latest else None
     demo = public_demo_enabled() and not _is_demo_admin(request)
     return {
