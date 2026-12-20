@@ -8,13 +8,15 @@
   (License-Expression > License > License classifier)。
 
 确定性口径(两轮 CI 实跑换来的):
-1. backend 只列 constraints.txt 的钉版——首跑全环境枚举本地 venv 102 个发行版
+1. backend 只列 constraints.txt 的钉版(生产镜像安装集的冻版;个别钉版如 cabby
+   不在 requirements 闭包内,随钉版列出)——首跑全环境枚举本地 venv 102 个发行版
    vs CI 91 个,杂包集不同逐字节必红;钉版集跨环境确定,未钉传递依赖不进清单
    (宁少算,勿多算);曾残留 venv 的工具包(decompyle3/xdis/spark-parser/pytricia,
    已于 #1623 卸载)不在钉版集天然排除,入库件头部声明其不在清单也不在「零强
    copyleft」声明范围内。
 2. 生成(写文件)要求钉版全在当前环境(本地 venv 齐 71 个),输出与环境无关;
-   校验(--check / check_third_party_notices.py)放宽:环境缺某钉版,或同名包版本与钉版不符(#1659)时,该行只核名与版本,许可串以
+   校验(--check / check_third_party_notices.py)放宽:环境缺某钉版(如 CI 没有
+   cabby),或同名包版本与钉版不符(#1659)时,该行只核名与版本,许可串以
    入库件为准,其余照常逐字节比对。
 
 用法:
@@ -187,9 +189,9 @@ def _counts(fe: int, ops: int, be: int) -> str:
 本文件由 `scripts/generate_third_party_notices.py` 生成(**勿手改**;改动锁文件 /
 constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
 重新生成的结果比对)。三面合计 {fe} + {ops} + {be} 个第三方包(去重后的包名×版本;
-frontend/ops 面含 devDependencies,backend 面只列 constraints.txt 的钉版(实测为
-requirements 闭包的子集,孤儿钉 = 0,2026-12-21;未钉传递依赖不进清单,
-口径不对称是有意的——backend 清单只覆盖钉版集)。经盘点
+frontend/ops 面含 devDependencies,backend 面只列 constraints.txt 的钉版(生产
+镜像安装集的冻版;个别钉版如 cabby 不在 requirements 闭包内,随钉版列出),
+口径不对称是有意的——backend 清单对应生产镜像分发面)。经盘点
 (#744 探索 46,2026-12-20)无
 GPL/AGPL/LGPL/SSPL/商用限制条款——该声明只覆盖本清单;清单之外 backend venv 里的
 4 个 GPL/LGPL 残留包(decompyle3/xdis/spark-parser/pytricia)已于 #1623 从 backend/.venv 卸载,不在清单,
@@ -239,7 +241,7 @@ def _split_sections(text: str) -> dict[str, str]:
 
 def check_committed(committed: str) -> None:
     """闸核心:分段比对。frontend/ops/头部逐字节;backend 钉版行名+版本必核,
-    许可串仅当环境装了该钉版才重验((环境缺某个钉版时))。不一致 exit 1。
+    许可串仅当环境装了该钉版才重验(CI 可能缺个别钉版,如 cabby)。不一致 exit 1。
     """
     try:
         committed_sections = _split_sections(committed)

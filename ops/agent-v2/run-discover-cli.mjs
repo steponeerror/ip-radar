@@ -24,6 +24,8 @@ import { DISCOVER_TOOLS_EXTENSION } from "./registry.mjs";
 import { openHarness } from "./entry.mjs";
 import { withDbLock } from "./db-lock.mjs"; // #579:开库独占锁入口助手(CLI 面第一件事)
 import { admitRound } from "./tasks/budget-guard.mjs";
+import { slotTaken } from "./tasks/round-slot-guard.mjs"; // #1633:同槽重复轮守卫(先于月帽准入,拒跑零花费)
+import { opsRootOf } from "./round-id.mjs";
 import { discoverRoundTask } from "./tasks/discover-round.mjs";
 
 // 轻面单源(RoundsDoc/提示词路径/fauxBundle)迁 discover-round-defs.mjs(#1346:薄壳静态图
@@ -42,6 +44,13 @@ export async function runDiscoverRound(opts) {
   // 轮 id 形状律(P2-5,旧 mkCtx:156 同律;先于准入——note-9 同序):
   if (!/^\d{4}-\d{2}-\d{2}-\d{4}-discover(-r\d+)?$/.test(roundId ?? ""))
     return { status: "failed", error: { code: "bad_round", message: `round_id 形状须 YYYY-MM-DD-HHMM-discover:${roundId}` } };
+  // 同槽守卫(#1633;先于月帽准入——拒跑零花费零台账副作用):同调度窗同型已有整轮完成
+  // 轮 → refused(slot_taken);failed/aborted 补跑与 --force 显式补跑放行,同 roundId 幂等重入不拦。
+  const slot = slotTaken({ roundId, opsRoot: opsRootOf(env), force: opts.force === true, stderr: opts.stderr ?? process.stderr });
+  if (slot.skip) {
+    log(`[slot-skip] round=${roundId} ${slot.reason}`);
+    return { status: "refused", code: "slot_taken", message: slot.reason };
+  }
   // —— 步前准入(月度 kill switch;与 entry.runRound 同壳,budget-guard 单源)——
   const admission = await admitRound({ env, log, roundType: "discover", ledgerFile: opts.ledgerFile });
   if (admission.refused)
@@ -111,7 +120,7 @@ export async function runDiscoverRound(opts) {
 
 // ── CLI ──
 function usage() {
-  process.stderr.write(`用法:node run-discover.mjs <roundId> [--fixtures DIR] [--db PATH] [--model provider/modelId] [--crash-after-phase PHASE]\n`);
+  process.stderr.write(`用法:node run-discover.mjs <roundId> [--fixtures DIR] [--db PATH] [--model provider/modelId] [--crash-after-phase PHASE] [--force](--force=显式补跑,越过 #1633 同槽守卫)\n`);
 }
 async function cliMain() {
   const args = process.argv.slice(2);
@@ -134,6 +143,7 @@ async function cliMain() {
         fixturesDir: flag("fixtures") ? path.resolve(flag("fixtures")) : null,
         dbPath: flag("db"),
         modelRef,
+        force: args.includes("--force"),
       });
       // stdout 末行=旧形轮次信封(ENVELOPE.md 冻结面;wrapper 状态走 exit 码+stderr,不口 stdout)。
       // P0-①:任务域失败三元组的真码在 error.detail.code(finishFailed 的 scriptPhase 包装

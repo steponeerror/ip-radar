@@ -15,14 +15,37 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-test("Dockerfile:NEEDS.md COPY 行在场且在最终阶段 /app(#528 发现轮 needs 面)", () => {
+const assertCopyLineInFinalStage = (filename, ticket) => {
   const lines = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8").split("\n");
-  const copyIdx = lines.findIndex((l) => l.trim() === "COPY doc/NEEDS.md ./doc/NEEDS.md");
-  assert.notEqual(copyIdx, -1, "Dockerfile 缺 `COPY doc/NEEDS.md ./doc/NEEDS.md` 行(SCAN 读 /app/doc/NEEDS.md 会静默落空)");
+  const copyIdx = lines.findIndex((l) => l.trim() === `COPY doc/${filename} ./doc/${filename}`);
+  assert.notEqual(copyIdx, -1, `Dockerfile 缺 \`COPY doc/${filename} ./doc/${filename}\` 行(#${ticket})`);
   const lastFromIdx = lines.reduce((acc, l, i) => (/^\s*FROM\s/.test(l) ? i : acc), -1);
   const workdirAppIdx = lines.findIndex((l) => l.trim() === "WORKDIR /app");
   assert.ok(copyIdx > lastFromIdx, `COPY 行(第 ${copyIdx + 1} 行)必须在最后一个 FROM(第 ${lastFromIdx + 1} 行)之后的最终阶段`);
-  assert.ok(copyIdx > workdirAppIdx && workdirAppIdx !== -1, `COPY 行必须在 WORKDIR /app(第 ${workdirAppIdx + 1} 行)之后(落位 /app/doc/NEEDS.md)`);
+  assert.ok(copyIdx > workdirAppIdx && workdirAppIdx !== -1, `COPY 行必须在 WORKDIR /app(第 ${workdirAppIdx + 1} 行)之后(落位 /app/doc/${filename})`);
+  return { copyIdx, lines };
+};
+
+test("Dockerfile:NEEDS.md COPY 行在场且在最终阶段 /app(#528 发现轮 needs 面)", () => {
+  assertCopyLineInFinalStage("NEEDS.md", "528");
+});
+
+// #1692:THIRD-PARTY-NOTICES.md 随镜像分发——docker save / 推 registry 等二进制分发
+// 路径自动合规;与 NEEDS.md 同一钉法(文本行 + .dockerignore 不排除,build 层留给 CI docker job)。
+test("Dockerfile:THIRD-PARTY-NOTICES.md COPY 行在场且在最终阶段 /app(#1692)", () => {
+  assertCopyLineInFinalStage("THIRD-PARTY-NOTICES.md", "1692");
+});
+
+test(".dockerignore:没有任何模式能排除 THIRD-PARTY-NOTICES.md(#1692,排除=COPY 静默拷空)", () => {
+  const ig = path.join(ROOT, ".dockerignore");
+  assert.ok(fs.existsSync(ig), ".dockerignore 缺席(现状应有)");
+  const src = "doc/THIRD-PARTY-NOTICES.md";
+  const dir = "doc";
+  const globToRe = (p) => new RegExp(`^${p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+  const ignoring = fs.readFileSync(ig, "utf8").split("\n").map((l) => l.trim().replace(/^\*\*\//, ""))
+    .filter((l) => l && !l.startsWith("#") && !l.startsWith("!"))
+    .filter((l) => globToRe(l).test(src) || globToRe(l).test(dir));
+  assert.deepEqual(ignoring, [], `.dockerignore 这些模式会排除 THIRD-PARTY-NOTICES.md(整路径或目录模式,COPY 拷不到且 build 不报错):${ignoring.join("、")}`);
 });
 
 test(".dockerignore:没有任何模式能排除 NEEDS.md(排除=COPY 静默拷空,build 不报错)", () => {

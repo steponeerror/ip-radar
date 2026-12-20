@@ -27,6 +27,7 @@ ALLOWLIST = frozenset({
     "Fields",         # discover dossier 槽位词, 非代码符号
     "Cadence",        # discover dossier 槽位词, 非代码符号
     "backend/ipdb/_sources/<name>.py",  # Phase 3 "创建你的源文件" 占位符, 读取时天然不存在
+    "ALLOWED_LICENSES",  # 数据许可闭集表在 scripts/check_data_license.py(#1651), 不在 backend/ipdb
 })
 
 _BT = re.compile(r"`([^`\n]+)`")                    # 反引号标记
