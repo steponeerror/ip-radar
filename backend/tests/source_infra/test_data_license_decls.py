@@ -24,7 +24,8 @@ from ipdb._sources._base import SourceBase
 # 没有授权文字)+ §5 切片 1 点名的五家(CC BY 四家 + 有署名要求的 spamhaus)。
 RESTRICTED_SOURCES = {
     "dataplane", "binarydefense", "turris_greylist", "dshield", "drb_ra",
-    "stopforumspam", "threatfox", "urlhaus", "myip_ms", "echelon",
+    "stopforumspam", "threatfox", "urlhaus", "malwarebazaar", "myip_ms",
+    "echelon",
     "threatcluster", "artex_ioc_feed",
 }
 OPEN_CC_SOURCES = {"netapi", "reportedip", "mirage_feed", "offensive_agency"}
@@ -43,6 +44,7 @@ EXPECTED_LICENSES = {
     "drb_ra": "CC-BY-NC-SA-4.0",
     "stopforumspam": "LicenseRef-StopForumSpam-NC",
     "threatfox": "LicenseRef-Abusech-Nonprofit",
+    "malwarebazaar": "LicenseRef-Abusech-Nonprofit",  # 同 threatfox 口径(非营利免费,无 CC0;#1461,四声明值待人裁)
     "urlhaus": "LicenseRef-Abusech-Nonprofit",
     "myip_ms": "LicenseRef-MyipMs-Copyright-Only",
     "echelon": "LicenseRef-EchelonLabs-ResearchFree",

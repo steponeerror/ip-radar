@@ -205,7 +205,7 @@ def test_reviewed_sources_declare_filter():
 
 
 def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
-    """开关打开面 = 恰好这十八个源:事故源(#514 评审建议立,#531 起
+    """开关打开面 = 恰好这十九个源:事故源(#514 评审建议立,#531 起
     其余存量源显式 False 钉行为不变)+ voipbl(#642,2026-11-29 接入)
     + ciarm(#641,2026-11-29 预防性翻开——当日本地快照里名单 ∩ curated = 0,
     不是事故源)+ maltrail_mass_scanner(#685,2026-11-30 接入,#531 新源
@@ -243,6 +243,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "threatdefence",     # #1456 (2026-12-19,#531 新源默认开)
         "loldrivers",        # #1451 (2026-12-19) #531 新源默认开,纯键源无 IP 行无物可滤
         "artex_ioc_feed",    # #1458 (2026-12-19,#531 声明契约新源)
+        "malwarebazaar",     # #1461 (2026-12-20,#531 新源默认开;纯哈希键源无 IP 行无物可滤)
     }
 
 
