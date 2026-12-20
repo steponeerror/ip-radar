@@ -117,6 +117,12 @@ EXEMPT: dict[str, str] = {
         "#1164 的可覆写 validate_content(本源覆写活性探针:首条非空行过 "
         "normalize_domain),#1281 收口,没有自己的暂存-确认 download()"
     ),
+    "certsi_hashes": (
+        "纯文本行表(一行一个 sha256);走基类默认 download(),内容守卫走 "
+        "#1164 的可覆写 validate_content(本源覆写形状探针:首条非空行恰 "
+        "64 位 hex,403 错误页/停运公告不命中),#1498 接入,没有自己的 "
+        "暂存-确认 download()"
+    ),
     "aprensec_malware": (
         "CSV 行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
         " validate_content(本源覆写表头探针:首条非空行 = sha256,"
