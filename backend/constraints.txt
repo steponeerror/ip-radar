@@ -15,6 +15,12 @@
 # 装完后 `pip freeze`,照原样替换下面的包行。整表重生成 = 全量升级,只在专门的
 # 全量升级提交里做,要过全量门;平时单包升级只改一行。
 #
+# opentelemetry-api(#1583,2026-12-20):fastapi 0.168.3 的无条件核心依赖
+# (.venv-deps 里 fastapi-0.168.3.dist-info/METADATA `Requires-Dist:
+# opentelemetry-api>=1.44.0`,无 extra 条件;旧版 0.141.1 的 METADATA 无此行),
+# 不钉则镜像与 CI 各自解析到当时最新的 1.4x,违背本文件「防同一 commit 装出
+# 不同依赖集」的目的。
+#
 # 什么时候改:升级某个包 = 改这里的一行,单独一个提交,提交说明写清为什么
 # (安全更新/修缺陷/新功能需要)。本文件的每一处改动都会被镜像构建与 CI 安装步
 # 真实解析一遍——装不上即红。
@@ -45,7 +51,7 @@ cryptography==50.0.2
 Deprecated==3.0.1
 dnspython==2.9.2
 email-validator==2.3.0
-fastapi==0.141.1
+fastapi==0.168.3
 fastapi-users==15.0.5
 fastapi-users-db-sqlalchemy==7.0.0
 furl==2.1.4
@@ -65,34 +71,35 @@ maxminddb==3.3.0
 oauthlib==4.0.1
 orderedmultidict==1.0.2
 jiter==0.20.1
+opentelemetry-api==1.46.2
 orjson==3.11.9
 packaging==26.4
-psutil==6.1.0
+psutil==7.2.2
 pwdlib==0.3.0
 pycparser==3.12
 pydantic==2.14.4
 pydantic_core==2.50.5
-PyJWT==2.15.0
+PyJWT==2.15.1
 pymispwarninglists==1.7.0
 python-dateutil==4.0.0
 python-dotenv==1.2.2
 python-multipart==0.0.32
 pytz==2026.6
-PyYAML==6.0.4
+PyYAML==6.0.5
 requests==2.34.2
 requests-oauthlib==2.0.0
 simplejson==4.3.0
 six==1.17.0
 slowapi==0.1.10
-SQLAlchemy==2.0.58
-starlette==1.6.0
+SQLAlchemy==2.0.59
+starlette==1.11.2
 stix2==3.0.2
 stix2-patterns==2.1.2
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 tzdata==2026.6
 urllib3==2.8.0
-uvicorn==0.34.2
+uvicorn==0.58.0
 uvloop==0.23.0
 watchfiles==1.3.0
 websockets==17.4

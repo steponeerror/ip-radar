@@ -50,6 +50,25 @@ export function classifyShortlistGateFail(gate, { shortlist, scan, transcriptRow
   return { candidate: cand.name, family: classifyQuoteFail(cand.quote, face.text) };
 }
 
+// NO-SEARCH 轮家族记账(工单 #1632):搜索全败短路的轮在账本记 family="search_unavailable"
+// 行(闭集外新族,只记账不升级——开票条件 hit!=null 只认三 span 族;tailStreak 语义下本族
+// 与 pass/other 互斥自然断开)。同轮去重/账本帽/原子写/读败当空账本全同 recordShortlistGate;
+// 写败 fail-soft 不炸轮(短路轮本身已按 degraded 前进,记账是旁路观察面)。
+export function recordSearchUnavailable(ctx, { nowIso } = {}) {
+  const file = path.join(ctx.opsRoot, "gate-fail-ledger.json");
+  try {
+    const ledger = readGateFailLedger(file, (m) => ctx.log?.(m));
+    if (ledger.rows.some((r) => r?.round_id === ctx.roundId)) return { recorded: false, streak: 0 }; // 同轮去重(resume 重入不重记)
+    const at = nowIso ?? new Date().toISOString();
+    const rows = [...ledger.rows, { round_id: ctx.roundId, candidate: null, family: "search_unavailable", at }].slice(-GATE_FAIL_LEDGER_CAP);
+    writeGateFailLedger(file, { rows, issued: ledger.issued });
+    return { recorded: true, streak: tailStreak(rows, "search_unavailable") };
+  } catch (e) {
+    ctx.log?.(`gate-fail-ledger:NO-SEARCH 记账写败(不炸轮,宁少算):${e.message}`);
+    return { recorded: false, streak: 0 };
+  }
+}
+
 // 账本读(坏形/缺席 = 空账本,宁少算;坏 JSON 打一行日志,P2-4——无声清零排查不出来)。
 export function readGateFailLedger(file, log) {
   try {
