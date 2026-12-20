@@ -2,7 +2,7 @@
 
 本文件由 `scripts/generate_third_party_notices.py` 生成(**勿手改**;改动锁文件 /
 constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
-重新生成的结果比对)。三面合计 471 + 297 + 65 个第三方包(去重后的包名×版本;
+重新生成的结果比对)。三面合计 471 + 297 + 64 个第三方包(去重后的包名×版本;
 frontend/ops 面含 devDependencies,backend 面只列 constraints.txt 的钉版(生产
 镜像安装集的冻版;个别钉版如 cabby 不在 requirements 闭包内,随钉版列出),
 口径不对称是有意的——backend 清单对应生产镜像分发面)。经盘点
@@ -832,7 +832,6 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | jiter | 0.20.1 | MIT |
 | limits | 5.8.0 | MIT |
 | lmdb | 3.0.0 | OLDAP-2.8 |
-| lxml | 6.1.3 | BSD-3-Clause |
 | makefun | 1.16.0 | BSD 3-Clause |
 | Markdown | 3.11.4 | BSD-3-Clause |
 | maxminddb | 3.3.0 | Apache-2.0 |
