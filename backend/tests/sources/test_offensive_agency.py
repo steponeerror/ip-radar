@@ -89,7 +89,7 @@ def test_class_attributes(tmp_path: Path):
     assert s.reliability == 0.70
     assert s.provenance_tier == "A"
     assert s.infra_noise_filter is True
-    assert s.publisher == ""                  # Q23:不声明,发布者 = 源名
+    assert s.publisher == "ONYPHE"            # #1457 ②(2026-12-20 裁):与 sgitf_ai_agents 同家,评估算一个证人
     assert s.per_row_reliability is True      # Q15/#1349:probable 行 0.55 生效
     # 首见末见都有 → 不声明,取到的是基类缺省(ADR 0022;AST 契约只拦
     # 声明了 single_timestamp_means 还写 first_seen 的源)
