@@ -156,7 +156,10 @@ export async function ghIssueListTitles({} = {}, { exec = execFileP, timeoutMs =
   try {
     const { stdout } = await exec("gh", argv, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
     const arr = JSON.parse(String(stdout ?? "[]"));
-    return { ok: true, issues: Array.isArray(arr) ? arr : [] };
+    // #1522 回修 P1:--limit 500 单次调用无分页,回满 500 条即视为截断(真实工单数已超 500,
+    // 见 docs/reports/2026-12-18-scratchpad-sweep/sweep.md);调用方据此告警,不静默当全量。
+    // 分页真修(--paginate 全量清单)连带 #958 另开票。
+    return { ok: true, issues: Array.isArray(arr) ? arr : [], ...(Array.isArray(arr) && arr.length >= 500 ? { truncated: true } : {}) };
   } catch (e) {
     return { ok: false, reason: String(e?.stderr ?? e?.message ?? "").slice(0, 200) };
   }

@@ -112,6 +112,7 @@ test("runFindingExits:gh 失败不炸轮(failed 留痕),webhook 照常走(#184 �
       sweepD: { anchors: [], results: [goodRow()], n_fail: 1 } });
     assert.equal(rec.gh_issue.status, "failed", "gh 败=failed 留痕,轮照常");
     assert.ok(rec.gh_issue.code, `失败码分类在场:${rec.gh_issue.code}`);
+    assert.equal(rec.dedupe.status, "query_failed", "gh 鉴权失败面(#1522 回修 P3-4):清单败=fail-open query_failed 留痕");
     assert.equal(rec.webhook.status, "skip", "gh 失败不拦 webhook 腿(未配置=skip,腿照走)");
     const art = JSON.parse(fs.readFileSync(path.join(dir, "08-anchor-sweep-exits.json"), "utf8"));
     assert.equal(art.phase, "emitted");
@@ -132,6 +133,10 @@ test("runFindingExits:OPS_GH_REPO 透传落 gh --repo argv(#348 仓址定向)", 
     assert.deepEqual(ghCall[1].slice(0, 2), ["issue", "create"], "argv 头钉 [issue,create](写面闭集)");
     const i = ghCall[1].indexOf("--repo");
     assert.ok(i > 0 && ghCall[1][i + 1] === "steponeerror/ip-radar", "--repo 定向透传在 argv");
+    const listCall = seen.find(([b, a]) => b === "gh" && a?.[1] === "list"); // #1522 回修 P3-5:查重清单的 --repo 同样钉住
+    assert.ok(listCall, "查重清单调用在场");
+    const li = listCall[1].indexOf("--repo");
+    assert.ok(li > 0 && listCall[1][li + 1] === "steponeerror/ip-radar", "清单调的 --repo 同样透传 OPS_GH_REPO");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -179,9 +184,10 @@ test("#1522:同轮同 finding 已有已关票(CLOSED)→ 不外发、skip 留痕
   const dir = mkDir();
   const spawned = [];
   try {
-    const execSpy = async (bin, argv) => { spawned.push([bin, argv?.[1]]); return { stdout: "[]", stderr: "" }; };
+    // #1522 回修 P2:直接注入的 listExec 包一层记录器(旧的 execSpy 从未接线,spawned 恒空=断言空转)
+    const listOnly = listExec([{ number: 1217, title: titleOf("2026-11-29-1200-health", 1), url: "u", state: "CLOSED" }]);
     const rec = await runFindingExits({ roundId: "2026-11-29-1200-health", dir, env: { OPS_SWEEP_DRY_RUN: "0" },
-      exec: listExec([{ number: 1217, title: titleOf("2026-11-29-1200-health", 1), url: "u", state: "CLOSED" }]),
+      exec: async (bin, argv) => { spawned.push([bin, argv?.[1]]); return listOnly(bin, argv); },
       sweepD: sweep1 });
     assert.equal(rec.gh_issue.status, "skip", "命中已关票=skip(信封既有合法态)");
     assert.equal(rec.gh_issue.skip_reason, "exists:1217(CLOSED)");
@@ -189,8 +195,8 @@ test("#1522:同轮同 finding 已有已关票(CLOSED)→ 不外发、skip 留痕
     assert.match(rec.reason ?? "", /exists_issue/);
     assert.equal(rec.dedupe.status, "hit");
     assert.equal(rec.dedupe.issue_number, 1217);
-    assert.ok(!spawned.some(([b, sub]) => b === "gh" && sub === "create"), "不外发:gh create 零 spawn");
-    assert.ok(!spawned.some(([b]) => b === "apprise"), "不外发:webhook 零 spawn");
+    assert.equal(spawned.length, 1, "零 spawn 直接钉住:只 spawn 了那一次 gh issue list(#1522 回修 P2)");
+    assert.deepEqual(spawned[0], ["gh", "list"]);
     const art = JSON.parse(fs.readFileSync(path.join(dir, "08-anchor-sweep-exits.json"), "utf8"));
     assert.equal(art.phase, "skip");
     assert.equal(art.gh_issue.skip_reason, "exists:1217(CLOSED)", "工件每条带 skip_reason(#1522 留痕)");
@@ -210,8 +216,27 @@ test("#1522:标题只差一个字 → 精确匹配不命中,照常外发", async
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("#1522:清单回满 500 条且不含本标题 → no_hit 但 truncated=true 留痕(#1522 回修 P1 截断哨兵)", async () => {
+  const dir = mkDir();
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...a) => warns.push(a.join(" "));
+  try {
+    const full500 = Array.from({ length: 500 }, (_, i) => ({ number: i + 1, title: `旧票-${i}`, url: "u", state: "CLOSED" }));
+    const rec = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: { OPS_SWEEP_DRY_RUN: "0" },
+      exec: listExec(full500), sweepD: sweep1 });
+    assert.equal(rec.gh_issue.status, "created", "清单满页不拦外发(更早票查不到只留痕,不猜)");
+    assert.equal(rec.dedupe.status, "no_hit");
+    assert.equal(rec.dedupe.truncated, true, "回满 500 条=截断留痕,不当全量(无证据即无话)");
+    assert.ok(warns.some((w) => w.includes("截到最近 500 张")), "截断打一行 WARNING 不静默");
+  } finally { console.warn = origWarn; fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("#1522:gh 清单取数失败 → fail-open 照常外发 + WARNING 留痕", async () => {
   const dir = mkDir();
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...a) => warns.push(a.join(" "));
   try {
     const rec = await runFindingExits({ roundId: "2026-06-01-0400-health", dir, env: { OPS_SWEEP_DRY_RUN: "0" },
       exec: async (bin, argv) => { if (bin === "gh" && argv?.[1] === "list") { const e = new Error("boom"); e.code = 1; e.stderr = "rate limit"; throw e; }
@@ -220,7 +245,9 @@ test("#1522:gh 清单取数失败 → fail-open 照常外发 + WARNING 留痕", 
     assert.equal(rec.gh_issue.status, "created", "查重败不丢外发(fail-open)");
     assert.equal(rec.dedupe.status, "query_failed");
     assert.match(rec.dedupe.reason, /rate limit/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    assert.ok(warns.some((w) => /WARNING\(#1522\)/.test(w)), "WARNING 行被测试钉住(#1522 回修 P3-1)");
+    assert.ok(warns.some((w) => w.includes("本轮可能重复开票")), "文案补「本轮可能重复开票」");
+  } finally { console.warn = origWarn; fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("#1522:dry-run 面不查清单(同-start 律,清单查询零 spawn)", async () => {
