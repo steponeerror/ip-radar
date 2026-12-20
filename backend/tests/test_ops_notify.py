@@ -348,6 +348,35 @@ def test_partial_item_immediate_push_uses_partial_copy(ops_env):
     assert msg["card"] is not None   # partial 走「要裁」卡,非纯文本指路
 
 
+def test_partial_item_copy_forks_on_card_leg(ops_env):
+    """#1604 ③ 评审 P2:partial 分支文案与通用分支同改——「 或 Lark 卡片上裁」
+    只在飞书凭据齐时说;凭据缺时 partial 文本只指运营页。"""
+    from ipdb import _alert_channels, _ops_items
+    res = _ops_items.create_item(
+        source="vps_geofeeds", probe_class="download",
+        error_signature="http_403", action="retry_download",
+        args={"source": "vps_geofeeds"},
+        evidence={"partial_feeds": ["InterServer"],
+                  "errors": {"InterServer": "HTTP Error 403: Forbidden"},
+                  "error_family": "http_403",
+                  "observed_at": "2026-12-05T00:00:00Z"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="download_failure", summary="s\n")
+    key = "vps_geofeeds|download|http_403"
+    seen: list[dict] = []
+    deliver = lambda k, kind, msg: seen.append(msg) or None  # noqa: E731
+    _ops_notify.item_created(res, {"dedup_key": {"source": "vps_geofeeds",
+                                                 "probe_class": "download",
+                                                 "error_signature": "http_403"}},
+                             deliver=deliver)
+    assert "Lark 卡片" not in seen[0]["body"]   # 未配飞书:partial 也只指运营页
+    _alert_channels.set_lark_app({f: "x" for f in
+                                  _alert_channels.LARK_APP_FIELDS})
+    seen.clear()
+    msg = _ops_notify._render_any(key, "event", None)
+    assert "Lark 卡片上裁" in msg["body"] and "InterServer" in msg["title"]
+
+
 def test_source_recovered_targeted(ops_env, delivered):
     _ops_notify.item_created({"created": True},
                              {"dedup_key": {"source": "uribl",
