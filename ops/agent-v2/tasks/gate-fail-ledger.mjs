@@ -13,43 +13,32 @@
 // 同一 opsRoot 下实际撞不上;bench 轮各有自己的沙箱 opsRoot,故不加互斥。
 // 查重(P2-8 记一笔,不改):同族票还开着时不再查重、续满 3 轮会再开新票——重置后 streak 行列表
 // 不同(票内轮证据不同),算新证据;P1-1 修完后误开频率极低,不值得引入开票面查重。
-// 失败族归类(三族闭集,自 gates.mjs:457 失败行语义归类,#1129 事实包 §三):
+// 失败族归类(三族闭集,自 gates.mjs GATES.G_SHORTLIST 失败行语义归类,#1129 事实包 §三):
 //   rewrite    = 改写(URL 全部逐字在证据面、或无 URL,而整段门败——坏在 URL 周围的文字;
-//                含 markdown 剥离 / 拼接,#1129 七条门败全落此族)
+//                含中段遗漏/拼接/真改写)
 //   ghost-url  = 幽灵 URL(quote 里的 URL token 证据面完全没出现)
 //   partial-url= 半真 URL(token 不在面,但面内某 URL 是它的前缀——quote 在真链后拼了尾巴)
 import fs from "node:fs";
 import path from "node:path";
 import { ARTIFACTS as A, DISCOVER_SHORTLIST_TRANSCRIPT } from "../../pipeline-core/artifacts.mjs"; // 工件名单源
 import { readJsonl } from "../../pipeline-core/pipeline/jsonl.mjs";
-import { evidenceFace } from "../../pipeline-core/pipeline/citation.mjs";
+import { evidenceFace, spanFailKind } from "../../pipeline-core/pipeline/citation.mjs";
 import { ghIssueCreate } from "../../pipeline-core/tools.mjs"; // #184 出口件 re-export 单点(tools.mjs:15)
 import { writeJsonAtomic } from "../../pipeline-core/artifact-write.mjs"; // #1364:账本写收编共享原子写助手(tmp+fsync+rename;坏件在场改名 .corrupt.<UTC> 保留)
-
-const URL_TOKEN_RE = /https?:\/\/[^\s"'<>()[\]{},;]+/g; // citation.mjs URL_TOKEN_RE 同形(彼未导出;停集字节一致)
 
 export const GATE_FAIL_FAMILIES = ["rewrite", "ghost-url", "partial-url"]; // 三族闭集(账本校验/门过=pass、非 span=other 在闭集外)
 export const GATE_FAIL_STREAK_THRESHOLD = 3; // 同族连续 ≥3 轮 → 开票(#1129:7 连败无回路拖到普查)
 const GATE_FAIL_LEDGER_CAP = 200; // 账本只留末尾 200 行(P2-5):tailStreak 只看尾部,截断不影响计数
 
-// 失败族归类(纯函数)。quote 里的 URL token 逐条判(P1-2:门按整条 quote 判,URL 在场说明
-// URL 没问题,坏在周围文字):token 不在面且面内无前缀 URL=幽灵;token 不在面但面内某 URL 是
-// 它的前缀=半真;URL 全部逐字在场(或无 URL)而整段门败=改写(span 门两律:citation.mjs:109-117)。
+// 失败族归类(纯函数)。#1129 起单源指向 citation.mjs spanFailKind(同语义闭集,彼处带逐条判据
+// 注释);本函数保留导出名与形参不变(gate-fail-ledger.test.mjs 与既有调用方零改动)。
 export function classifyQuoteFail(quote, faceText) {
-  if (typeof quote !== "string" || typeof faceText !== "string") return "rewrite";
-  const toks = quote.match(URL_TOKEN_RE) ?? [];
-  const faceUrls = faceText.match(URL_TOKEN_RE) ?? [];
-  for (const tok of toks) {
-    if (!faceText.includes(tok)) {
-      if (faceUrls.some((fu) => tok.startsWith(fu))) return "partial-url"; // quote 拼长了面内真链(面内 URL 是前缀)
-      return "ghost-url";
-    }
-  }
-  return "rewrite";
+  return spanFailKind(quote, faceText);
 }
 
 // 门评估行 → {candidate, family} | null(纯面:输入=gate 结果 + 三工件内容)。只认 G_SHORTLIST
-// 逐字 span 失败行(gates.mjs:457);门过/其他失败行/工件不可解析 → null(无证据即无话,不硬归类)。
+// 逐字 span 失败行(gates.mjs G_SHORTLIST 的失败行,头段短语「quote 非证据面逐字 span」为归类锚);
+// 门过/其他失败行/工件不可解析 → null(无证据即无话,不硬归类)。
 export function classifyShortlistGateFail(gate, { shortlist, scan, transcriptRows } = {}) {
   if (!gate || gate.pass) return null;
   const m = /候选 (.+?):quote 非证据面逐字 span/.exec(String(gate.reason ?? ""));

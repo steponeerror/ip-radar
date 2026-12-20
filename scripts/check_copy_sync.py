@@ -662,6 +662,38 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "assetChips.test.ts 文本集合须仍出现两个语种的现芯片文案(zh 在 #1511 注释,en 在 LABELS)"},
         ],
     },
+    # #1586:管理台 tab 数句——手册双语各一组存在性钉(跨语种两串不同文,
+    # 同组会成空 check,同 keyed-roster-sentence 判例);tab 数变动时双语两句必须一起改。
+    {
+        "id": "admin-tabs-intro-zh",
+        "why": "#1586:「登录后是三个 tab」过时改五 tab,zh 落点登记防漂",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": "登录后是五个 tab",
+                      "text": "登录后是五个 tab"},
+        "mirrors": [],
+    },
+    {
+        "id": "admin-tabs-intro-en",
+        "why": "#1586:「three tabs」过时改 five tabs,en 落点登记防漂(同 zh 组一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": "After sign-in you get five tabs",
+                      "text": "After sign-in you get five tabs"},
+        "mirrors": [],
+    },
+    # #1586:运营 tab 名(locale 键 admin.tab.ops)与手册两语转述;tab 改名时
+    # locale 与手册两语四处同步。
+    {
+        "id": "admin-tab-ops-label",
+        "why": "#1586:管理台运营 tab 名(locale+手册两语)登记防漂",
+        "canonical": {"path": ZH_LOCALE, "key": "admin.tab.ops"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "admin.tab.ops"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册「运营(Operations)」节转述需含现 tab 名「运营」"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册 Operations 节需引用现 en tab 名"},
+        ],
+    },
 ]
 
 
