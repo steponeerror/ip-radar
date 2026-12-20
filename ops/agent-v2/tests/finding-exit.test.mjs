@@ -133,10 +133,9 @@ test("runFindingExits:OPS_GH_REPO 透传落 gh --repo argv(#348 仓址定向)", 
     assert.deepEqual(ghCall[1].slice(0, 2), ["issue", "create"], "argv 头钉 [issue,create](写面闭集)");
     const i = ghCall[1].indexOf("--repo");
     assert.ok(i > 0 && ghCall[1][i + 1] === "steponeerror/ip-radar", "--repo 定向透传在 argv");
-    const listCall = seen.find(([b, a]) => b === "gh" && a?.[1] === "list"); // #1522 回修 P3-5:查重清单的 --repo 同样钉住
+    const listCall = seen.find(([b, a]) => b === "gh" && a?.[0] === "api"); // #1547:gh api 分页面,repo 走路径字面量(gh api 无 --repo 旗标)
     assert.ok(listCall, "查重清单调用在场");
-    const li = listCall[1].indexOf("--repo");
-    assert.ok(li > 0 && listCall[1][li + 1] === "steponeerror/ip-radar", "清单调的 --repo 同样透传 OPS_GH_REPO");
+    assert.ok(String(listCall[1][2] ?? "").includes("repos/steponeerror/ip-radar/issues"), "清单调的 repo 定向同样透传 OPS_GH_REPO(路径字面量,#1547)");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -187,7 +186,7 @@ test("#1522:同轮同 finding 已有已关票(CLOSED)→ 不外发、skip 留痕
     // #1522 回修 P2:直接注入的 listExec 包一层记录器(旧的 execSpy 从未接线,spawned 恒空=断言空转)
     const listOnly = listExec([{ number: 1217, title: titleOf("2026-11-29-1200-health", 1), url: "u", state: "CLOSED" }]);
     const rec = await runFindingExits({ roundId: "2026-11-29-1200-health", dir, env: { OPS_SWEEP_DRY_RUN: "0" },
-      exec: async (bin, argv) => { spawned.push([bin, argv?.[1]]); return listOnly(bin, argv); },
+      exec: async (bin, argv) => { spawned.push([bin, argv?.[0]]); return listOnly(bin, argv); }, // #1547:argv[0]=api 钉分页面
       sweepD: sweep1 });
     assert.equal(rec.gh_issue.status, "skip", "命中已关票=skip(信封既有合法态)");
     assert.equal(rec.gh_issue.skip_reason, "exists:1217(CLOSED)");
