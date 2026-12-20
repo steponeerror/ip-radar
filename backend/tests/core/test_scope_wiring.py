@@ -438,3 +438,39 @@ def test_bearer_explicit_private_grant_not_filtered(scoped_registry, key_env,
                    headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 200
     assert _country_sources(r.json()) == {"pub_a"}
+
+
+# ── #1564:recent_failures 与 stale_sources 同一道软收窄 ──
+
+def test_db_status_recent_failures_private_scoped(
+        scoped_registry, key_env, monkeypatch, tmp_path):
+    """账里有私源失败:匿名 recent_failures 无私源名;带该私源凭据的
+    请求里有(证红 R6,design-1564 §4.1;变异核 = 去掉 failure_summary
+    的 allowed 过滤本例必红)。"""
+    import time
+
+    from ipdb import _alerts
+
+    monkeypatch.setenv("IP_RADAR_ALERTS_DB", str(tmp_path / "alerts.db"))
+    _alerts._factories.clear()
+    try:
+        _alerts.record_failure("priv_x", "download", at=time.time(),
+                               error_text="HTTP Error 403: Forbidden")
+        client = TestClient(main.app)
+
+        anon = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
+        assert anon.status_code == 200
+        body = anon.json()
+        assert body["failure_source_count_7d"] == 0
+        assert all(r["source"] != "priv_x" for r in body["recent_failures"])
+
+        token = _issue("fail-scoped", sources=["priv_x"])
+        authed = client.get("/api/db-status",
+                            headers={"Authorization": f"Bearer {token}"})
+        assert authed.status_code == 200
+        body = authed.json()
+        assert body["failure_source_count_7d"] == 1
+        assert [r["source"] for r in body["recent_failures"]] == ["priv_x"]
+        assert body["recent_failures"][0]["category"] == "http_status"
+    finally:
+        _alerts._factories.clear()
