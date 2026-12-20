@@ -750,6 +750,7 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                        recall_lines: list[str] | None = None,
                        same_start_lines: list[str] | None = None,
                        conflict_lines: list[str] | None = None,
+                       conflict_event_lines: list[str] | None = None,
                        eval_excluded_names: list[str] | None = None,
                        keyed_lines: list[str] | None = None) -> str:
     """组装月轮报告 v2 markdown。头块 = 环境指纹 + 语料版本/指纹逐层 +
@@ -954,6 +955,12 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
         # #575 步 2);run_readout 恒传(缺件渲染 N/A 哨兵), 直接调用
         # 方缺省 None 不出(schema-stable)
         lines += ["", *same_start_lines]
+    if conflict_event_lines:
+        # 冲突事件节(#1593): verdict_conflict 读数件 NDJSON 的渲染面,
+        # 数据只来自读数件(无件 → 「本轮无读数件」哨兵,不把缺证据
+        # 写成 0,哲学②);只测量不持门,#803 冲突地址行同律。缺省
+        # None 不出(schema-stable);run_readout 恒传
+        lines += ["", *conflict_event_lines]
 
     # 声明 r(report.py 脚注纪律同款斜体行): 测量建言, 人裁终局
     lines += ["", "_声明 r: 本报告为测量建言,人裁终局;读数不自动触发任何"
