@@ -20,6 +20,8 @@
 # 由 CI 拦(#456)。
 # ^# 全注释行 = 分组头。解析方 = lib.sh extract_feed_urls。
 #
+https://smet.cz/nrd/data/manifest.json # smet_nrd(官方指定先读件;generated_at 随轮更新。逐日档全集 = 每个已关闭 UTC 日的 daily/YYYY-MM-DD.txt,滚动 7 天窗,日期由源模块 _closed_days 现算,固定 URL 会在 90 天后 404,不列(#1460))
+
 # 刻意不收录(反面形状,勿经清单再引入):已登记源的逐源豁免(源名→缘由)
 # 机读化于 backend/tests/source_infra/test_feeds_manifest_sync.py 的 EXEMPT
 # 表(#456);速记形:auth-key 路径段(threatfox/urlhaus)、X-API-Key 请求头
@@ -41,6 +43,7 @@
 # ── 威胁黑名单:单文件/单端点源 ──────────────────────────────
 https://www.binarydefense.com/banlist.txt # binarydefense
 https://danger.rulez.sk/projects/bruteforceblocker/blist.php # bruteforce
+https://www.cert.si/misp/sha256/list.txt # certsi_hashes(MISP 滚动导出,单列 sha256;cert.si 对 HEAD 回 403,活性靠跨日内容变化,读数恒 NO-LM 只判不可达;#1498)
 https://cinsscore.com/list/ci-badguys.txt # ciarm
 https://raw.githubusercontent.com/CriticalPathSecurity/Public-Intelligence-Feeds/master/cps-collected-iocs.txt # cps_collected_iocs
 https://feeds.dshield.org/block.txt # dshield
@@ -57,10 +60,13 @@ https://www.spamhaus.org/drop/drop.txt # spamhaus
 https://www.spamhaus.org/drop/dropv6.txt # spamhaus
 https://www.stopforumspam.com/downloads/listed_ip_365_all.zip # stopforumspam
 https://threatcluster.io/api/iocs/public/feed.csv # threatcluster
+https://threatcluster.io/api/iocs/public/hashes.csv # threatcluster
 https://threatbook.cn/hubfs/Feeds/ARTEX.txt # threatbook_aiagent(双表之一;首行 # Last updated 北京时间,无 Last-Modified 头,读数恒 NO-LM 只判不可达)
 https://threatbook.cn/hubfs/Feeds/CSAI.txt # threatbook_aiagent(双表之二;同源同发布者,一个源不拆两票)
 https://raw.githubusercontent.com/0xDanielLopez/TweetFeed/master/year.csv # tweetfeed
+https://raw.githubusercontent.com/ThreatDefence/agentic-attack-detections/main/iocs/indicators.csv # threatdefence
 https://raw.githubusercontent.com/drb-ra/C2IntelFeeds/master/feeds/IPC2s-30day.csv # drb_ra
+https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/phishing-links-ACTIVE.txt # phishing_database
 https://raw.githubusercontent.com/ShadowWhisperer/IPs/master/Lists/Scanners.csv # sw_scanners
 https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/shodan-scanning/list.json # scanner_ranges(66 路 MISP 共模板收 5 头部厂商代表,全 67 路见源 _FEEDS(66 路 MISP)+ Xpanse 段;Xpanse 段官方页直读;2026-11-26 实测可达)
 https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/censys-scanning/list.json # scanner_ranges
@@ -80,7 +86,11 @@ https://feeds.offseq.com/mirage-feed/latest/attackers-7d.csv # mirage_feed(仅�
 https://netapi.com/api2/?method=compromised&dataset_type=ip&format=jsonl # netapi(仅 JSON Lines 面;纯文本清单与 CSV 面同地址不双收)
 https://netapi.com/api2/?method=compromised&dataset_type=url&format=jsonl # netapi_domains(域名清单面;CC BY 4.0)
 https://raw.githubusercontent.com/phishdestroy/destroylist/main/community/blocklist.txt # phishdestroy(社区钓鱼域名清单,纯域名一行一个;数据 CC0 1.0 #1454)
+https://raw.githubusercontent.com/tsirolnik/spam-domains-list/master/spamdomains.txt # spamdomains(纯域名一行一个,spam/临时邮箱域;MIT #1448)
+https://www.loldrivers.io/api/drivers.csv # loldrivers(已知漏洞/恶意驱动样本哈希,纯键无 IP 行;Apache-2.0)
+https://phishunt.io/feed.txt # phishunt(可疑钓鱼/诈骗网址;CC0)
 https://public.netlas.io/netlas_sslbl_malicious_hosts.csv # netlas_free_iocs(Netlas SSLBL 交叉清单,CSV+同名 .md5;只取 ip 列,host 列域名不做键 #1177)
+https://sgitf.org/agents/feeds/domains.txt # sgitf_ai_agents(SGITF 攻击型 AI 智能体域名清单,纯域名一行一个;数据 by ONYPHE,转载须署名,许可待书面确认 #1457)
 https://www.offensive.agency/api/v1/feeds/hosts.ndjson # offensive_agency(offensive.agency 暴露实例清单,NDJSON;无 Last-Modified 只判可达,有 ETag(是否每天变未核实);CC BY 4.0 #1350)
 https://nerd.cesnet.cz/nerd/data/bad_ips_med_conf.txt # nerd_medconf(CESNET NERD 中置信;上游礼貌 ≤1 次/h,健康轮日探不违)
 https://api.abuseipdb.com/api/v2/blacklist # abuseipdb(无 key 探测=401→TOKEN_REQUIRED 读数)
@@ -210,3 +220,8 @@ https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/da
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/au.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/softbank.json # jp_mobile_carriers
 https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/rakuten.json # jp_mobile_carriers
+https://www.second-edge.com/data/threatintel_bruteforce.csv.gz # second_edge_intel(gzip CSV,ip,weight,"last_seen";公平使用 ≤1 次/文件/小时)
+https://www.second-edge.com/data/threatintel_portscan.csv.gz # second_edge_intel(gzip CSV;实测常空,两个独立再生窗口,均 0 行)
+https://www.second-edge.com/data/threatintel_webattack.csv.gz # second_edge_intel(gzip CSV;CC BY 4.0)
+https://www.aprensec.com/feeds/hashes/malware/aprensec-malware.csv # aprensec_malware(恶意软件哈希 CSV,带列版;CC0-1.0 声明与 Updated: 头注只在同目录纯 sha256 版 .txt 首行,本 CSV 无头注)
+https://raw.githubusercontent.com/Defensive-Networks/ARTEX_IOC_FEED/main/data/iocs.csv # artex_ioc_feed

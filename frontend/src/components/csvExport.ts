@@ -176,6 +176,24 @@ export function buildObservableCsvRow(r: ObservableResult): string {
 // ip);派生自 CSV_HEADER 单一来源,纯 IP 批仍用 CSV_HEADER 原文(字节不变)。
 export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 
+// #1488:混合批的 IP 行在 buildCsvRow 结果的 ip 字段之后插一个空 type 格,
+// 与 CSV_HEADER_WITH_TYPE 对齐。错的做法是在行首拼逗号(#678 引入提交
+// c74063942 的写法)——那会把 IP 推进 type 列、ip 列留空。ip 值是后端解
+// 析后的地址,不含 `, " \n \r`,故不会被 csvEscape 加引号;首个裸逗号即
+// ip 字段分隔符,据此定位插入点。
+export function csvIpRowWithEmptyType(row: string): string {
+  const c = row.indexOf(",");
+  // 在 ip 与首个分隔逗号之间再插一个逗号(不是"、再拼分隔逗号"——那会多出一格)
+  return row.slice(0, c) + "," + row.slice(c);
+}
+
+// #1488:纯 IP 批的逆操作(流式路径行在到达时就地插入、写盘前才知道批里
+// 有无非 IP 行,故需可逆);csvIpRowWithEmptyType 恰好多出一个逗号,摘掉即还原。
+export function csvIpRowWithoutEmptyType(row: string): string {
+  const c = row.indexOf(",");
+  return row.slice(0, c) + row.slice(c + 1);
+}
+
 // Build the full CSV document for a result set. A leading UTF-8 BOM (U+FEFF) is
 // prepended so Excel detects UTF-8 instead of falling back to the system ANSI
 // code page (e.g. GBK on Chinese Windows) and garbling CJK text.
@@ -184,10 +202,17 @@ export const CSV_HEADER_WITH_TYPE = CSV_HEADER.replace("ip,", "ip,type,");
 
 // 需要在导出物上署名并链回的源(发布者条款要求;键 = 源名;#1017 终审 P2-3,
 // brief-design.md:28「凡展示这一来源数据的界面和导出都写 Source 并链回」)。
-export type CsvAttribution = Readonly<Record<string, { name: string; url: string }>>;
+// licenseKey(#1459):源许可文案各不相同时,详情层署名行的许可串按源取
+// 专用 locale 键(缺省回落共享的 sources.detail.attributionLicense)。
+export type CsvAttribution = Readonly<Record<string, { name: string; url: string; licenseKey?: string }>>;
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
   netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
+  // #1460:smet.cz 新注册域名清单(backend/ipdb/_sources/smet_nrd.py 头注释
+  // 署名串;许可 CC BY 4.0,manifest.json license 字段逐字)。只出属性的源
+  // (无 classifications)不会触发 CSV 署名行,此条供 Sources 详情层
+  // 「数据来源 + 许可」一行渲染。
+  smet_nrd: { name: "smet.cz", url: "https://smet.cz/nrd/" },
   // #1079:compromised-ips 面(backend/ipdb/_sources/netapi.py 头注释署名串;
   // 页面条款已核:CC BY 4.0,需署名 + 有效链接)
   netapi: { name: "NetAPI", url: "https://netapi.com/compromised-ips/" },
@@ -196,6 +221,27 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   // offensive.agency About 页的记录,数据由 ONYPHE 得出,两家都要署名
   // ——一格放不下两个链接,数据方进手册行)
   offensive_agency: { name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" },
+  // #1457:SGITF 攻击型 AI 智能体域名清单(数据 by ONYPHE,feeds 页原句
+  // 「If you pass the data on, credit ONYPHE.」;站点无明示许可,署名
+  // 即许可、书面确认中——详情层许可串走 ONYPHE 专属文案键(licenseKey 机制)
+  sgitf_ai_agents: { name: "SGITF AI agents feed (data by ONYPHE)", url: "https://sgitf.org/agents/feeds/", licenseKey: "sources.detail.attributionLicenseOnyphe" },
+  // #1458:ARTEX IOC Feed(backend/ipdb/_sources/artex_ioc_feed.py 头注释
+  // 署名串;许可 CC BY-NC 4.0,LICENSE-DATA.md 逐字要求署名
+  // "Defensive Networks ARTEX IOC Feed" 并链回仓库;BY-NC 不是 CC BY——
+  // 详情层许可串走专属 BY-NC 文案键(licenseKey 机制,#1459 同款);
+  // 有 IP 行,黑名单导出带它的数据,故必进)
+  artex_ioc_feed: {
+    name: "Defensive Networks ARTEX IOC Feed",
+    url: "https://github.com/Defensive-Networks/ARTEX_IOC_FEED",
+    licenseKey: "sources.detail.attributionLicenseByNc",
+  },
+  // #1459:条款要求署名;非商用社区防御免费,商用转发需授权(原文见
+  // backend/ipdb/_sources/threatcluster.py 头注释)
+  threatcluster: {
+    name: "ThreatCluster",
+    url: "https://threatcluster.io",
+    licenseKey: "sources.detail.attributionLicenseThreatcluster",
+  },
 };
 
 // 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式
@@ -216,13 +262,15 @@ export function csvColumnCount(header: string): number {
 // 署名行:`Source: <name>,<url>` 后补空单元格到表头列数——pandas C 引擎
 // 这类按列数解析的工具才不会报错;再上传该文件时每个源计 2 条无效行
 // (首列 `Source: …` 进 invalid_lines,多余列进 csv_truncated_lines),
-// 已接受的取舍(修批评审 B-e,主会话裁定)。
+// 已接受的取舍(修批评审 B-e,主会话裁定)。BY-NC 源(#1458 评审 P2-4)
+// 在链接后再补一格非商用提示,下游拿到的不再是裸地址。
 export function csvAttributionLine(src: string, columns: number, attribution: CsvAttribution = CSV_ATTRIBUTION): string {
   const entry = attribution[src];
+  const cells = [`Source: ${entry.name}`, entry.url];
+  if (entry.licenseKey === "sources.detail.attributionLicenseByNc") cells.push("CC BY-NC 4.0 (non-commercial)");
   return [
-    `Source: ${entry.name}`,
-    entry.url,
-    ...Array<string>(Math.max(0, columns - 2)).fill(""),
+    ...cells,
+    ...Array<string>(Math.max(0, columns - cells.length)).fill(""),
   ].join(",");
 }
 
@@ -246,7 +294,8 @@ export function buildCsvContent(
   const rows = results.map((r) =>
     isObservableResult(r)
       ? buildObservableCsvRow(r)
-      : (hasObs ? "," : "") + buildCsvRow(r),
+      // #1488:IP 行的空 type 格插在 ip 之后(不是行首逗号,见 csvIpRowWithEmptyType)
+      : (hasObs ? csvIpRowWithEmptyType(buildCsvRow(r)) : buildCsvRow(r)),
   );
   const lines = attributionLines(results, attribution, csvColumnCount(header));
   // #1079:署名行同时写进文件头部(表头行之后、数据行之前)——导出文件一

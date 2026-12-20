@@ -63,6 +63,7 @@ class HoneypotFyiSource(Source):
     authoritative_for = ()               # corroboration only(SM-F1)
     provenance_tier = "A"                # A=官方一手(S21):honeypot.fyi 运营方自有舰队直接发布
     infra_noise_filter = True            # 2026-11-18 全量实测:curated 56 员集∩块表 = 1.0.0.1/1.1.1.1/208.67.222.222/8.8.8.8/9.9.9.9 五址(ADR 0008 事故形)→ 载入期 curated 单址排除(harvest 车道,Source.rebuild 中央接线);全量回算 807,843−5=807,838 对账闭合
+    cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
     # 流式 rebuild(评审 P1-2):census 重复键=0 → single_evidence 无损
     # (-358MB 峰值 RSS,550→192MB 实测见 docstring;stopforumspam 同款
     # 声明纪律)。基类 factory 被调两次(v4/v6 族分区),harvest 重复

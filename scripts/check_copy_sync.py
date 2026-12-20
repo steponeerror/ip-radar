@@ -60,6 +60,10 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ZH_LOCALE = "frontend/src/i18n/locales/zh-CN.json"
 EN_LOCALE = "frontend/src/i18n/locales/en.json"
+# Second Edge CC BY 4.0 署名串(上游 intel 页逐字;#1433 许可合规文案,#1007
+# 红线同款 literal 防漂:规范侧 literal == text 整句受保护)。
+SECOND_EDGE_ATTRIBUTION = ("Threat data from Second Edge (https://www.second-edge.com/intel.html), licensed under CC BY 4.0")
+
 # #1007 红线成文句(B.1 原文,所有者 2026-12-18 定稿):单一拼写源,
 # 名单条与测试夹具都引用这里,不许各自手抄。
 ZH_REDLINE = ("IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第三方。"
@@ -232,6 +236,40 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "LookupView.tsx 里 truncatedLines 的插值参数必须带 `?? 0` 缺省(#991)"},
         ],
     },
+    # threatcluster 详情层署名许可串(#1459):条款是非商用 + 署名,与
+    # 共享的 CC BY 4.0 文案不同源,专用 locale 键 + SourcesPage licenseKey 回落。
+    {
+        "id": "sources-attribution-license-threatcluster",
+        "why": "#1459:threatcluster 进署名表,许可串按源专用(zh/en 同步)",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.attributionLicenseThreatcluster"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.detail.attributionLicenseThreatcluster"},
+            {"path": "frontend/src/components/csvExport.ts", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicenseThreatcluster",
+             "must_match": r"licenseKey:\s*\"sources\.detail\.attributionLicenseThreatcluster\"",
+             "fix": "csvExport.ts 的 threatcluster 署名条目必须带专用许可键 licenseKey(#1459)"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicense",
+             "must_match": r"licenseKey\s*\?\?\s*\"sources\.detail\.attributionLicense\"",
+             "fix": "SourcesPage.tsx 的许可串必须先取源条目 licenseKey 再回落共享文案(#1459)"},
+        ],
+    },
+    # Attribution 三处手抄(#1460 评审 P2-4):smet.cz 署名(name + URL)
+    # 同串落在源头注、frontend csvExport.ts 与两语手册附录;规范侧登记
+    # 源头注、镜像前端详情层,短语取 URL。literal 在规范侧是名单支持的
+    # 形状(#1007 红线两条同式)。
+    {
+        "id": "smet-nrd-attribution-url",
+        "why": "#1460 P2-4:smet.cz 署名 URL 三处手抄,登记防漂移",
+        "canonical": {"path": "backend/ipdb/_sources/smet_nrd.py",
+                      "literal": "https://smet.cz/nrd/",
+                      "text": "https://smet.cz/nrd/"},
+        "mirrors": [
+            {"path": "frontend/src/components/csvExport.ts", "policy": "literal",
+             "text": "https://smet.cz/nrd/",
+             "fix": "csvExport.ts 的 smet_nrd 署名 URL 须与源头注一致(#1460 评审 P2-4)"},
+        ],
+    },
     # URL 页签已关闭横幅(#1372):contrast_scan 的就绪自检串从 locale 取
     # (#1249 同型),调用形态由 usage-shape 钉住;手册两语没有横幅原句,
     # 不登记(P3-2,#1377 评审:原注释「手册两语转述句登记 keyphrase」与登记内容不符)。
@@ -263,6 +301,22 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
              "text": "picking a source lets this key query every type it provides",
              "fix": "英文手册转述句须用词条同词 this key(#1372 评审 P3-2)"},
+        ],
+    },
+    {
+        "id": "second-edge-attribution",
+        "why": "#1433:CC BY 4.0 署名串逐字同步(许可合规文案,漂移该红)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": SECOND_EDGE_ATTRIBUTION,
+                      "text": SECOND_EDGE_ATTRIBUTION},
+        "mirrors": [
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": SECOND_EDGE_ATTRIBUTION,
+             "fix": "中文手册的 Second Edge 署名串须逐字保留英文原文(#1433)"},
+            {"path": "backend/ipdb/_sources/second_edge_intel.py",
+             "policy": "literal",
+             "text": SECOND_EDGE_ATTRIBUTION,
+             "fix": "源模块的 Second Edge 署名串常量须与手册附录逐字一致(#1433)"},
         ],
     },
     # #1007 红线成文句(所有者 2026-12-18 定稿,design.md 附录 B.1 原文):zh
@@ -392,6 +446,133 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "frontend/src/pages/__tests__/opsReport.test.ts",
              "policy": "literal", "text": "存在性+独占率宿主复算全符",
              "fix": "opsReport 测试断言须随 gates.mjs 现行文案(#1445)"},
+        ],
+    },
+    # #1458:BY-NC 许可文案(artex_ioc_feed 接入,与缺省 attributionLicense 的
+    # CC BY 4.0 区分);zh/en 两个 locale 键 + SourcesPage 测试断言同步。
+    {
+        "id": "attribution-license-by-nc",
+        "why": "#1458:artex_ioc_feed 接入,CC BY-NC 4.0 专属许可文案,防被缺省 CC BY 文案顶掉",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.attributionLicenseByNc"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key",
+             "key": "sources.detail.attributionLicenseByNc"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的 BY-NC 许可断言须仍出现两个语种的现文案"},
+        ],
+    },
+    # CSV 导出署名行的非商用提示(#1458 评审 P2-4):csvExport.ts 生成、
+    # ExportCsv.test.ts 钉死,改一处漏多处 → 登记防漂。
+    {
+        "id": "csv-attribution-by-nc-notice",
+        "why": "#1458 评审 P2-4:BY-NC 源导出署名行带非商用提示,生成与测试断言两处各一份",
+        "canonical": {"path": "frontend/src/components/csvExport.ts",
+                      "literal": "CC BY-NC 4.0 (non-commercial)",
+                      "text": "CC BY-NC 4.0 (non-commercial)"},
+        "mirrors": [
+            {"path": "frontend/src/components/ExportCsv.test.ts", "policy": "literal",
+             "text": "CC BY-NC 4.0 (non-commercial)",
+             "fix": "ExportCsv.test.ts 的 BY-NC 提示格断言须引用现文案"},
+        ]},
+    # 带「域名 / URL / 哈希行的源」名单句(#1450 评审 P1-1):MANUAL 双语「带域名 / URL / 哈希行的
+    # 源」句——中文漏改(仍五个、英文已六个)两道门都没抓到。双语各一组:
+    # literal 策略的镜像点名短语必须仍是规范现文案子串,跨语种两串不同文
+    # 塞同一组会成空 check(2026-12-19 实踩),所以 zh/en 各自一组存在性
+    # 钉；新「带域名 / URL / 哈希行的源」源进名单时双语两句必须一起改(两闸同时红)。
+    {
+        "id": "keyed-roster-sentence-zh",
+        "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 zh 漏改(五/六不一致)登记防漂",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十三家都没有",
+                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十三家都没有"},
+        "mirrors": [],
+    },
+    {
+        "id": "keyed-roster-sentence-en",
+        "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 en 落点登记防漂(同 zh 组一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other thirteen carry none",
+                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other thirteen carry none"},
+        "mirrors": [],
+    },
+    # URL 证据记法句(#1456 评审 P2-5):MANUAL 双语「URL 证据的记法」句
+    # ——en 漏 phishunt(phishunt.py 派生主机域键)同 #1450 案。双语各一组
+    # 存在性钉,源名单变动时两句必须一起改。
+    {
+        "id": "url-evidence-filing-sentence-zh",
+        "why": "#1456 评审 P2-5:URL 证据记法句 zh 落点登记防漂",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": "URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上",
+                      "text": "URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上"},
+        "mirrors": [],
+    },
+    {
+        "id": "url-evidence-filing-sentence-en",
+        "why": "#1456 评审 P2-5:URL 证据记法句 en 补 phishunt 后落点登记防漂(同 zh 组一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": "Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host's domain",
+                      "text": "Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host's domain"},
+        "mirrors": [],
+    },
+    # #1447 非 IP 属性通道:芯片文案「域名注册日/Registered」——same-key 到
+    # en.json;assetChips.test.ts 用 canonical-each(zh 词表值在镜像注释里,
+    # en 值在 LABELS 表);手册两语「属性与短路」节各转述一处。
+    {
+        "id": "attr-domain-reg-date-chip",
+        "why": "#1447:属性槽芯片文案定稿「域名注册日/Registered」,防槽名/措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "asset.domain_reg_date"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "asset.domain_reg_date"},
+            {"path": "frontend/src/components/__tests__/assetChips.test.ts",
+             "policy": "canonical-each",
+             "fix": "assetChips.test.ts 文本集合须仍出现两个语种的现芯片文案(zh 在 #1447 注释,en 在 LABELS)"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册「属性与短路」节转述句需含现芯片文案关键短语"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册「Attributes & short-circuits」节需引用现芯片文案"},
+        ],
+    },
+    # #1447 详情面板说明句:「属性不是指控」说在明面(裁决 R2);en 手册逐字引用
+    # 现文案(canonical-text from en),zh 手册转述关键短语。
+    {
+        "id": "attr-domain-reg-note",
+        "why": "#1447:属性区块说明句定稿,防「属性≠指控」措辞漂",
+        "canonical": {"path": ZH_LOCALE, "key": "result.observable.domainAttrsNote"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "result.observable.domainAttrsNote"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册转述句需含现说明句关键短语(注册日来自);P1-1(review-1473)定稿句「每日新注册的域名」不含退役词子串「注册域」,不再需要 chars 截短"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册需逐字引用现 en 说明句"},
+        ],
+    },
+    # #1447 详情区块标题「域名属性 / Domain attributes」(P3-1,review-1473):
+    # 落两份词典、面板测试、手册两语、CHANGELOG,按「新的多处落点登记」入表。
+    {
+        "id": "attr-domain-title",
+        "why": "#1447:详情区块标题定稿「域名属性/Domain attributes」,防区块名漂",
+        "canonical": {"path": ZH_LOCALE, "key": "result.observable.domainAttrsTitle"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "result.observable.domainAttrsTitle"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册「属性与短路」节转述句需含现区块标题「域名属性」"},
+            {"path": "doc/MANUAL.md", "policy": "canonical-text", "from": "en",
+             "fix": "英文手册需逐字引用现 en 区块标题"},
+        ],
+    },
+    # #1457:ONYPHE 署名许可文案(sgitf_ai_agents 接入,站点无明示许可,
+    # 不套 CC BY 缺省文案);zh/en 两个 locale 键 + SourcesPage 测试断言同步。
+    {
+        "id": "attribution-license-onyphe",
+        "why": "#1457:sgitf_ai_agents 接入,无明示许可、转载须署名 ONYPHE,防被缺省 CC BY 文案顶掉",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.attributionLicenseOnyphe"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key",
+             "key": "sources.detail.attributionLicenseOnyphe"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的 ONYPHE 许可断言须仍出现两个语种的现文案"},
         ],
     },
 ]

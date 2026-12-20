@@ -24,3 +24,4 @@ class KnockKnockSource(IpListSource):
     authoritative_for = ()               # corroboration only (SM-F1)
     honeypot_methodology = True          # 蜜罐法采集(S33):k_nonhoneypot 剔除
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    cidr_rows = False                  # 纯单 IP 名单源,原始文件实测零网段 token(#1506 首批示范)

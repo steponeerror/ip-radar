@@ -225,9 +225,9 @@ def observe_update(source: str, mtime: float,
     新事件」的那一刻才调用一次,结果写进 update_events.content_hash。
     必须传函数而非先算好的值:记不记由本函数内部比水位决定,而平时每
     30 分钟的扫描绝大多数轮不落新事件,每次扫描白算 sha256 是纯浪费
+    且只在落新事件时算,92 个源的数据文件合计 ≈2.0GB(72 源时代实测
     (性能是预算出来的,哲学 9)。量级(主会话 2026-11-26 生产镜像实测,
-    且只在落新事件时算,82 个源的数据文件合计 ≈2.0GB(72 源时代实测
-    1.52GB;rir_org 六文件 ≈450MB 加入后未另测),最大的源是
+    1.52GB;rir_org 六文件 ≈450MB 加入后未另测;+loldrivers ≈1MB 未另测),最大的源是
     rir_abuse 与 rir_org(rir_abuse RIPE+AFRINIC 两文件 388MB,
     rir_org 六文件 ≈450MB),其次
     ipinfo_lite(310MB)、ip2proxy(173MB);开发机上 377MB 的文件算一次 sha256 用 0.73 秒(517MB/s),
@@ -767,15 +767,21 @@ def source_ops_key_count(source: str) -> int:
         return int(row[0])
 
 
-def bump_ops_health_rounds(bad_sources: set[str], now: float) -> dict[str, int]:
+def bump_ops_health_rounds(bad_sources: set[str], now: float,
+                           also_track: set[str] | None = None) -> dict[str, int]:
     """连续健康轮次步进(#1218;ops_health_streak 表,状态件轮转挂点 =
     _ops_notify.after_round):bad_sources 里的源归零(首见入表 0);已在表
-    的源本轮无坏键 → +1。只跟踪「曾出现过坏键」的源:从未坏过的源不入表
-    (无证据不建账;条目只可能在坏过之后存在,计数判据够用)。一事务落写,
+    的源本轮无坏键 → +1。跟踪范围 = 本轮坏键的源 + also_track 里的源
+    (#1486,所有者 2026-12-19 裁:调用方把「状态不是终态的条目」的源传入,
+    计数表建立之前就开着、之后源一直健康的条目也能照常计数并到期自动关;
+    不传时行为与旧口径逐位相同——只跟踪曾出现过坏键的源)。一事务落写,
     返回步进后的全表 {source: streak}(消费面 _ops_autoclose.round_health_tick)。"""
     with closing(_connect()) as conn, conn:
         tracked = {r[0]: r[1] for r in conn.execute(
             "SELECT source, streak FROM ops_health_streak")}
+        if also_track:
+            for source in also_track:
+                tracked.setdefault(source, 0)
         for source in bad_sources:
             tracked[source] = 0
         for source, streak in tracked.items():

@@ -4,6 +4,7 @@ reserved) + a frozen neutral stratum (W0 layer 2) + a dynamic candidate
 stratum. The frozen part is a curated asset tracked in git for
 reproducibility; the candidate stratum is sampled fresh per evaluation.
 """
+import csv
 import gzip
 import hashlib
 import ipaddress
@@ -23,6 +24,27 @@ from .layer_builders import scanner_ranges_prefixes
 from .truth_layer import apply_scanner_filter
 
 _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+
+# #1500:CSV 采样面按列名收口 —— CSV 文件只认源级声明的指示符列名,
+# 其余列(含派生网段列如
+# slash24 / announced_prefix)一律不采。背景:发布者会从指示符地址
+# 派生网段列(如 indicator 1.12.231.91 → slash24 1.12.231.0/24),源
+# harvest 不收这些列(artex_ioc_feed 判例:刻意不收网段),采了就是把
+# 非成员地址喂给 IP 哨兵(#1492 实测 12/20 假红);评审 #1509 F1 订正:
+# 早期实现里另有列名黑名单,实为死代码(与白名单不相交、恒真),已删。
+# #1516:#1500 的模块级硬编码白名单退役成源级声明字段
+# SourceBase.indicator_columns(缺省 = 旧白名单两列名 ip / indicator,
+# 存量零漂移);本常量退为该字段的缺省值(声明字段注释在 _base.py;
+# 消费面 sample_source_ips 传 getattr,采样比对工具 _new_face 无源对象
+# 走本缺省)。源级行形状声明字段 = SourceBase.cidr_rows(#1515,#1506)。
+# 非 CSV 面逐字维持旧行为(2026-12-20 所有者裁决,证据:.eval-gate-
+# mirror 逐源比对 spamhaus_drop 1751 / emerging-block-ips 1774 等
+# 网段清单源的成员本来就是网段、入库面收整段,排除 .0 会把采样面
+# 与入库面重新弄错,方向反了)。
+_INDICATOR_COLUMNS = ("ip", "indicator")
+# 列选择(本常量 → SourceBase.indicator_columns 缺省,#1516)与行形状
+# (SourceBase.cidr_rows,#1506)正交;指示符列里的网段 token 按声明
+# 分流(而非一律保留网络地址)。
 
 # #747:二进制原始文件守卫 —— rir_abuse 的 ripe.db.gz 被 read_text(
 # errors="ignore") 当文本采样,偏移 ~4242186 处 0xFC 丢失拼出 460.0.3.4,
@@ -186,19 +208,91 @@ def _source_raw_text(source,
     GZ_SAMPLE_BYTES,截断/计数见其注);解压后的文本仍受二进制守卫
     约束(解压体含 NUL = skipped_binary_files,修批 B;解压失败单列
     gz_failed_decompress_files,修批 D)。"""
+    chunks = [text for _p, text in _iter_source_texts(source, stats)]
+    if not chunks:
+        return None
+    return "\n".join(chunks)
+
+
+def _iter_source_texts(source, stats: dict[str, int] | None = None):
+    """逐文件原始文本(#1500 抽出):目录源逐常规文件 yield、文件源
+    yield 单文件;缺路径/异径不 yield。CSV 采样面判定必须按文件做
+    (表头属于单文件,拼接后判不了),_source_raw_text 保留拼接语义
+    供键集快照等旧调用方。"""
     path = getattr(source, "_path", None)
     if not path:
-        return None
+        return
     if path.is_dir():
-        chunks: list[str] = []
         for p in sorted(path.iterdir()):
-            if not p.is_file():
+            if p.is_file():
+                yield p, _read_source_file(p, stats)
+    elif path.is_file():
+        yield path, _read_source_file(path, stats)
+
+
+def _csv_indicator_cells(text: str,
+                         indicator_columns=_INDICATOR_COLUMNS
+                         ) -> list[str] | None:
+    """CSV 采样面(#1500):文本认得出「CSV 且有指示符列」时,只取
+    指示符列的单元格值;列名由调用方传源级声明
+    SourceBase.indicator_columns(#1516,缺省 = 旧白名单两列名);认不出
+    返 None,调用方回退全文抽取。首非空行以 # 开头或无逗号 = 非表头
+    惯例,不当 CSV。有表头有指示符列但零数据行 = 空列表(入库面就是
+    空,不回退 —— 空面不该被全文抽取救活)。#1509 评审 F7:csv.Error
+    (如单行超 csv.field_size_limit)同样按「认不出」返 None 回退全文,
+    不让一行坏数据崩掉整条 eval 腿。"""
+    try:
+        lines = text.splitlines()
+        header = next((ln for ln in lines if ln.strip()), "")
+        if header.lstrip().startswith("#") or "," not in header:
+            return None
+        reader = csv.DictReader(lines)
+        if reader.fieldnames is None:
+            return None
+        take = [fn for fn in reader.fieldnames
+                if (fn or "").strip() in indicator_columns]
+        if not take:
+            return None
+        cells: list[str] = []
+        for row in reader:
+            for fn in take:
+                v = (row.get(fn) or "").strip()
+                if v:
+                    cells.append(v)
+        return cells
+    except csv.Error:
+        return None
+
+
+def _ips_from_tokens(tokens, stats,
+                     cidr_rows: bool = True) -> list[str]:
+    """token → 合法 v4 地址(原 sample_source_ips 尾半段,#1500 抽出):
+    剥掩码、只留四段点分、过 ip_address 校验(非法记 invalid_ip_tokens)。
+    非 CSV 面缺省(True)时对网段 token 逐字维持旧行为(裁决见
+    _INDICATOR_COLUMNS 注),不排除 x.x.x.0/24 形地址。
+    #1506:cidr_rows 是源级网段行声明(缺省 True = 逐字现状):False
+    = 网段形 token 视为噪声,丢弃并计 non_ipv4_tokens(不进采样面;
+    入库面照旧全收,证据永不灭失)。#1509 评审 F8:此前 count(".")==3
+    在 ip_address 校验之前静默丢非 IPv4 单元格(v6/域名/哈希/区间形),
+    现一律计 non_ipv4_tokens —— 跳过必须计数不静默(#747)。"""
+    valid: list[str] = []
+    for t in tokens:
+        if "/" in t:                                  # CIDR-form token
+            if not cidr_rows:                         # #1506:声明 False = 噪声
+                _count_skip(stats, "non_ipv4_tokens")
                 continue
-            chunks.append(_read_source_file(p, stats))
-        return "\n".join(chunks)
-    if path.is_file():
-        return _read_source_file(path, stats)
-    return None
+            t = t.split("/")[0]                       # strip CIDR mask
+        if t.count(".") != 3:
+            # #1509 评审 F8:非 IPv4 形(v6/域名/哈希/区间形)不再静默丢
+            _count_skip(stats, "non_ipv4_tokens")
+            continue
+        try:
+            ipaddress.ip_address(t)
+        except ValueError:
+            _count_skip(stats, "invalid_ip_tokens")
+            continue
+        valid.append(t)
+    return valid
 
 
 def sample_source_ips(source, n: int, rng: random.Random | None = None,
@@ -213,24 +307,31 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
     NO-MEMBERS)。
     #747:抽出的每个 token 过 ipaddress.ip_address 校验(正则 \d{1,3}
     放行 460 这类超 255 八位组),非法丢弃;传 stats 时记进
-    stats["invalid_ip_tokens"],不静默。"""
+    stats["invalid_ip_tokens"],不静默。
+    #1500:采样面改成「源实际会入库的行形态」——CSV 文件(首非空行
+    无 # 前缀且含逗号)按列名只取指示符列单元格(列名 = 源级声明
+    SourceBase.indicator_columns(#1516,缺省 = ip / indicator,其余列
+    含派生网段列一律不采;源级行形状声明字段 =
+    SourceBase.cidr_rows(#1515,#1506));CSV 认不出时维持全文抽取,行为逐字
+    不变(网段清单源的网段地址就在入库面里,所有者裁决 2026-12-20)。
+    目录源逐文件判定 CSV 面,文本面语义与拼接版一致。
+    #1506:网段形 token 按源级声明 cidr_rows 分流(True 保留剥掩码后
+    网络地址,False 丢弃并计 non_ipv4_tokens)。"""
     if run_seed is not None:
         rng = random.Random(run_seed)   # run 级 seed 优先于外部 rng(S36 反定向策展)
     rng = rng or random.Random()
-    text = _source_raw_text(source, stats)
-    if text is None:
-        return []
-    tokens = _IP_RE.findall(text)
-    ips = [t.split("/")[0] for t in tokens]            # strip CIDR mask
-    ips = [ip for ip in ips if ip.count(".") == 3]
-    valid: list[str] = []
-    for ip in ips:
-        try:
-            ipaddress.ip_address(ip)
-        except ValueError:
-            _count_skip(stats, "invalid_ip_tokens")
-            continue
-        valid.append(ip)
+    tokens: list[str] = []
+    for _p, text in _iter_source_texts(source, stats):
+        cells = _csv_indicator_cells(
+            text,
+            indicator_columns=getattr(source, "indicator_columns",
+                                      _INDICATOR_COLUMNS))
+        if cells is not None:
+            tokens.extend(cells)         # CSV 面 = 指示符列(#1500/#1516)
+        else:
+            tokens.extend(_IP_RE.findall(text))
+    valid = _ips_from_tokens(tokens, stats,
+                             cidr_rows=getattr(source, "cidr_rows", True))
     uniq = list(dict.fromkeys(valid))
     rng.shuffle(uniq)
     return uniq[:n]
@@ -243,11 +344,12 @@ def sample_source_ips_with_stats(source, n: int,
     """sample_source_ips + 采样跳过统计(#747:二进制文件/非法 token 的
     跳过写进该源样本工件,宁少算 + 一切声明可证伪;#754 增 .gz 流式解压
     计数 gz_files_read / gz_truncated_files;解压失败单列
-    gz_failed_decompress_files,#754 修批 D)。stats 五键恒在,无跳过时
-    值 0(工件 schema 稳定)。"""
+    gz_failed_decompress_files,#754 修批 D;#1506 增 non_ipv4_tokens ——
+    #1509 评审 F8,非 IPv4 形单元格/声明外的网段 token 计数不再静默)。
+    stats 六键恒在,无跳过时值 0(工件 schema 稳定)。"""
     stats = {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
              "gz_files_read": 0, "gz_truncated_files": 0,
-             "gz_failed_decompress_files": 0}
+             "gz_failed_decompress_files": 0, "non_ipv4_tokens": 0}
     ips = sample_source_ips(source, n, rng, run_seed, stats)
     return ips, stats
 

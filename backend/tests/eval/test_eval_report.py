@@ -41,3 +41,27 @@ def test_metric_to_json_carries_dict_detail_only():
         "value": 0.5, "n": 2, "detail": {"shared_denominator": 3}}
     assert _metric_to_json(Metric(value=0.0, n=0, detail=["a", "b"])) == {
         "value": 0.0, "n": 0}
+
+
+def test_render_md_sampling_skip_line_non_ipv4_tokens():
+    """#1515 评审 P2-2:non_ipv4_tokens 进人读「采样跳过」行的开关与
+    行尾(标签「非 IPv4/声明外网段」,P3-4 —— 声明 False 的源哪天开始
+    发网段 = 报警信号,不能只在 JSON 里)。"""
+    md = render_md("tweetfeed", _verdict(), _metrics(), Corpus(),
+                   sampling_stats={"skipped_binary_files": 0,
+                                   "invalid_ip_tokens": 0,
+                                   "gz_files_read": 0,
+                                   "gz_truncated_files": 0,
+                                   "gz_failed_decompress_files": 0,
+                                   "non_ipv4_tokens": 7})
+    assert "采样跳过" in md
+    assert "非 IPv4/声明外网段 7" in md
+    # 全零(含 non_ipv4_tokens)不占行
+    md0 = render_md("tweetfeed", _verdict(), _metrics(), Corpus(),
+                    sampling_stats={"skipped_binary_files": 0,
+                                    "invalid_ip_tokens": 0,
+                                    "gz_files_read": 0,
+                                    "gz_truncated_files": 0,
+                                    "gz_failed_decompress_files": 0,
+                                    "non_ipv4_tokens": 0})
+    assert "采样跳过" not in md0

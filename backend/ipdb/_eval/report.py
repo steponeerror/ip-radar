@@ -95,15 +95,21 @@ def render_md(source: str, verdict: Verdict, metrics: dict[str, Metric],
     # 永远在 JSON 件里;行文案 = 任务书钦定 + 修批 D/G 扩:解压失败单列、
     # 头部窗口写明 —— 读者看到「截断」要知道截的是头不是随机)
     st = sampling_stats or {}
+    # #1506/#1515 评审 P2-2:开关加 non_ipv4_tokens(声明 False 的源哪天
+    # 开始发网段 = 报警信号,不能只在 JSON 里);标签「非 IPv4/声明外
+    # 网段」(#1515 评审 P3-4:声明 False 时 9.9.9.9/32 这类 v4 网段
+    # token 也计进该键)
     if (st.get("skipped_binary_files", 0) or st.get("invalid_ip_tokens", 0)
             or st.get("gz_files_read", 0) or st.get("gz_truncated_files", 0)
-            or st.get("gz_failed_decompress_files", 0)):
+            or st.get("gz_failed_decompress_files", 0)
+            or st.get("non_ipv4_tokens", 0)):
         lines += ["", f"采样跳过: 二进制 {st.get('skipped_binary_files', 0)} 文件, "
                       f"非法 token {st.get('invalid_ip_tokens', 0)};"
                       f"解压读取 {st.get('gz_files_read', 0)} 文件"
                       f"(截断 {st.get('gz_truncated_files', 0)},"
                       f"解压失败 {st.get('gz_failed_decompress_files', 0)} 文件,"
-                      f"只读解压体前 64 MiB 头部窗口)"]
+                      f"只读解压体前 64 MiB 头部窗口);"
+                      f"非 IPv4/声明外网段 {st.get('non_ipv4_tokens', 0)}"]
     lines += ["", "_Verdict gates are weight-invariant; SOURCE_RELIABILITY is not a verdict lever._",
               "_FP-proxy is a collateral-damage proxy, not absolute precision._"]
     return "\n".join(lines) + "\n"
