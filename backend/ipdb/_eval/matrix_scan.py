@@ -44,6 +44,9 @@ from .accusation import is_accusation
 SAMPLE_N = 300                            # truth/neutral/consensus 采样上限
 FULL_SCAN_LAYERS = frozenset({"infra"})   # infra 全量(计划采样契约)
 EVIDENCE_MAX = 3                          # 每格证据样本上限(裁决包引用)
+# 四层全 NO-LAYER(空扫)退出码(#1497):与 0/1/2 三桶契约区分,
+# 空扫的「violation 0」不是读数——#1483 回修曾把它当零违规写进裁决。
+EMPTY_SCAN_EXIT_CODE = 3
 # 引擎可产 verdict 四值(asset/clean 是缺省形态标签,非 verdict)
 VERDICT_LABELS = frozenset(LABELS) - {"asset", "clean"}
 
@@ -218,11 +221,23 @@ def render_md(res: dict) -> str:
     """人读 md 报告:违例格逐格证据样本 + 建议栏「待裁」;pending /
     agreement / 层注记。stdout 输出不落盘(stix 黑盒最小面同纪律)。"""
     c = res["counts"]
+    layers = res["layers"]
     lines = [
         "# 语义契约矩阵现状扫描(--matrix-scan)",
         "",
-        f"- seed={res['seed']} · eval_env={res['eval_env']} · "
-        f"资产根={res['assets_dir']}",
+        # #1497:资产根与四层成员数放报告头第一行(空扫一眼可辨,
+        # 成员数带状态——NO-LAYER 层成员恒 0 但成因要可见)
+        f"- 资产根={res['assets_dir']} · 四层成员 "
+        + " ".join(f"{k}={layers[k]['members']}({layers[k]['status']})"
+                    for k in layers),
+        f"- seed={res['seed']} · eval_env={res['eval_env']}",
+    ]
+    if res.get("empty_scan"):
+        lines.append(
+            "- **警告:四层全 NO-LAYER,本轮一格未扫——violation 0 "
+            "不是读数**"
+            + ("(--allow-empty 显式放行)" if res.get("allow_empty") else ""))
+    lines += [
         f"- 采样契约:infra 全量;truth/neutral/consensus 各稳定 seed "
         f"≤{res['sample_n']}(格语义 = 存在性,不计数)",
         f"- **violation {c['violation']} / pending {c['pending']} / "
@@ -265,7 +280,8 @@ def render_md(res: dict) -> str:
 
 def run_matrix_scan(lookup_fn, assets_root, *, matrix_path=None,
                     seed: int = DEFAULT_SEED, sample_n: int = SAMPLE_N,
-                    eval_env: str | None = None) -> dict:
+                    eval_env: str | None = None,
+                    allow_empty: bool = False) -> dict:
     """装配四层 → 取样扫描 → diff 三桶(CLI/套件共用入口,Task 3 接线点)。
 
     只读:lookup + 资产 + matrix.json,不落盘;eval_env 懒解析(仅进
@@ -281,6 +297,11 @@ def run_matrix_scan(lookup_fn, assets_root, *, matrix_path=None,
         seed=seed, sample_n=sample_n)
     buckets = diff_matrix(matrix, observations)
     counts = {b: len(buckets[b]) for b in buckets}
+    # #1497:四层全 NO-LAYER = 空扫,零违规不可当读数 → 非零退出,
+    # 显式 allow_empty(--allow-empty)才放行回 0/1/2 三桶契约。
+    empty_scan = all(st["status"] != "OK" for st in layer_stats.values())
+    code = (EMPTY_SCAN_EXIT_CODE if empty_scan and not allow_empty
+            else exit_code(counts))
     if eval_env is None:
         from .__main__ import eval_env as _env
         eval_env = _env()
@@ -292,5 +313,7 @@ def run_matrix_scan(lookup_fn, assets_root, *, matrix_path=None,
         "layers": layer_stats,
         "buckets": buckets,
         "counts": counts,
-        "exit_code": exit_code(counts),
+        "empty_scan": empty_scan,
+        "allow_empty": allow_empty,
+        "exit_code": code,
     }

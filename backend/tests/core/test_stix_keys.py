@@ -25,11 +25,7 @@ from ipdb import _apikeys, _auth
 from ipdb._stix_export import to_stix_bundle_for_key
 from ipdb._sources._base import CsvSource
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 
 def _accusing_result(value):
@@ -81,7 +77,6 @@ def _types(bundle):
 
 # ── 三种键型:对象 + Indicator pattern ──────────────────────────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_domain_bundle_objects_and_indicator_pattern():
     bundle = to_stix_bundle_for_key("domain", "www.example.com",
                                     _accusing_result("www.example.com"),
@@ -96,7 +91,6 @@ def test_domain_bundle_objects_and_indicator_pattern():
     assert ind["indicator_types"] == ["phishing"]
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_url_bundle_objects_and_indicator_pattern():
     url = "https://www.example.com/login"
     bundle = to_stix_bundle_for_key("url", url, _accusing_result(url), [])
@@ -108,7 +102,6 @@ def test_url_bundle_objects_and_indicator_pattern():
     assert ind["pattern"] == f"[url:value = '{url}']"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_hash_bundle_file_object_and_pattern():
     key = "sha256:" + "ab" * 32
     bundle = to_stix_bundle_for_key("hash", key, _accusing_result(key), [])
@@ -120,7 +113,6 @@ def test_hash_bundle_file_object_and_pattern():
     assert ind["pattern"] == f"[file:hashes.'SHA-256' = '{'ab' * 32}']"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_archive_only_group_produces_no_indicator():
     r = _accusing_result("www.example.com")
     r["classifications"]["phishing"]["verdict"] = "informational"
@@ -131,7 +123,6 @@ def test_archive_only_group_produces_no_indicator():
 
 # ── 注册域关系:related-to ─────────────────────────────────────────
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_registrable_domain_relationship():
     bundle = to_stix_bundle_for_key("domain", "www.example.com",
                                     _accusing_result("www.example.com"),
@@ -155,7 +146,6 @@ def test_registrable_domain_relationship():
 # ── 确定性 id(裁决 15:键对象用库规范确定性 id;Indicator/Relationship
 #    由本函数用项目命名空间 uuid5 播种——stix2 对 SDO 默认发随机 UUIDv4) ──
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_deterministic_ids_across_exports():
     # 缺省 related=()(fix P2-2:RELATED 不该喂给 url/hash 用例——生产
     # _key_related 对它们恒 [];域名单独带 RELATED,关系 id 的确定性仍被钉)
@@ -302,7 +292,6 @@ def _issue(name, sources):
     return token
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_endpoint_domain_key_three_object_types(stix_client):
     r = stix_client.get("/api/stix", params={"q": "www.example.com"})
     assert r.status_code == 200
@@ -314,7 +303,6 @@ def test_endpoint_domain_key_three_object_types(stix_client):
     _stix2.parse(json.dumps(r.json()), allow_custom=True)   # 往返:合法 STIX 2.1
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_endpoint_key_scope_narrows_identities(stix_client, tmp_path,
                                                monkeypatch):
     """allowed_sources 确实传进了 lookup_key:白名单外的键源不参与,
@@ -336,7 +324,6 @@ def test_endpoint_key_scope_narrows_identities(stix_client, tmp_path,
     assert "keysrc-b" not in names
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_endpoint_subdomain_has_related_to(stix_client):
     """_key_related 接线:子域域名经端点产出一条 related-to,
     目标 = 指定注册域。"""
@@ -349,7 +336,6 @@ def test_endpoint_subdomain_has_related_to(stix_client):
     assert dn_by_id[rels[0]["target_ref"]]["value"] == "example.com"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_endpoint_url_with_quote_escaped_pattern(stix_client):
     """fix P1-1:`'` 是合法 URL 字符(键准入原样收),未转义时 stix2 建
     Indicator 校验 pattern 抛 InvalidValueError → 端点 500;现 200 且
@@ -361,7 +347,6 @@ def test_endpoint_url_with_quote_escaped_pattern(stix_client):
     _stix2.parse(json.dumps(r.json()), allow_custom=True)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_backslash_in_value_escaped_pattern():
     """fix P1-1 同理:反斜杠键准入不收(_keys.normalize_url 拒),
     转义统一处理不留例外 —— 函数级直喂钉住 \\ → \\\\ 。"""
@@ -372,7 +357,6 @@ def test_backslash_in_value_escaped_pattern():
     _stix2.parse(json.dumps(bundle), allow_custom=True)
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_endpoint_hash_key_file_no_relationship(stix_client):
     r = stix_client.get("/api/stix",
                         params={"q": "sha256:" + "ab" * 32})
@@ -382,7 +366,6 @@ def test_endpoint_hash_key_file_no_relationship(stix_client):
     assert not [o for o in objs if o["type"] == "relationship"]
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_endpoint_non_subdomain_url_no_relationship(stix_client):
     r = stix_client.get("/api/stix",
                         params={"q": "https://example.com/phish"})
@@ -414,7 +397,6 @@ def _result_with_attributes(value):
     return result
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_domain_bundle_with_attributes_carries_custom_prop():
     """属性非空 → 域名对象带 x_ipradar_attributes,形状照 IP 路
     (to_stix_bundle §2);对象 id 仍由 value 决定,stix2 往返合法。"""
@@ -439,7 +421,6 @@ def test_domain_bundle_with_attributes_carries_custom_prop():
     assert dn["id"] == dn_plain["id"]
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 not installed")
 def test_domain_bundle_without_attributes_byte_identical():
     """属性为空(或缺 attributes 键)→ 不出现 x_ipradar_attributes,
     两态的键 SCO 对象逐字节相同(Identity/Bundle 的 id 与时间戳是库随机的

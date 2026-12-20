@@ -215,6 +215,26 @@ class RefreshScheduler:
         self._last_attempt: dict[str, float] = {}
         self._baseline_mtime: dict[str, Optional[float]] = {}
         self._backoff: dict[str, _Backoff] = {}
+        # #1574:重启后内存 _backoff 归零,首个快照 fail_count=0 会把重启前
+        # 已在 alert_state 挂着的 (源, 'fail') 误判成「已恢复」——源只是还没
+        # 轮到重试,并没有真成功。启动时用持久 alert_state 播种 fail_count
+        # (= _alerts._FAIL_COUNT,告警线以上),next_attempt=0 不改重试节奏
+        # (首轮扫描照旧立即到期)。恢复口径 = 文件被成功重写即恢复,不分谁
+        # 触发(调度器任务、预热、手动/批量一视同仁;scan 的槽位到期分支
+        # pop 与 _reconcile 成功 pop 同一规矩)。取舍(#1574 评审 P2-1/
+        # P2-4):重启不归零——播种 fail_count=2 是下限而非保留原高度
+        # (原已到 12h 封顶的源,重启后首次再失败落 4h 梯
+        # (_BACKOFF_SECONDS[2]=14400)而非 1h;原梯高度恢复归 design-
+        # 1564 §5.2 的 #1564 T6,#1564 落地改从 failure_events 计数时,
+        # 本播种与 _alerts.sources_in_fail_alert() 应一起撤)。播种失败只
+        # log 不拦启动(告警侧故障不碰调度,同 scan 的兑错律)。
+        try:
+            for seeded_name in _alerts.sources_in_fail_alert():
+                self._backoff[seeded_name] = _Backoff(
+                    fail_count=_alerts._FAIL_COUNT, next_attempt=0.0)
+        except Exception:
+            logger.exception(
+                "scheduler: seeding backoff from alert_state failed; continuing")
         self._last_scan_at: Optional[float] = None
         # #890:扫描循环起跑时刻(start() 入口记;直接调 scan() 的测试路径
         # 不经过 start(),恒 None)——auto_refresh_status() 的 scheduler_age_s
@@ -319,16 +339,12 @@ class RefreshScheduler:
                 # (rebuild=load)。
                 if getattr(source, "refresh_exempt", False):
                     continue
-                b = self._backoff.get(name)
-                if b is not None and now < b.next_attempt:
-                    continue  # still backing off
                 partial = self._partial_failure_of(source)
                 # #989:IP 族要重建或键库要补建,任一成立即走立即车道
-                # (rebuild-only 跳下载),仍受上方退避闸与内存阀门管束。
+                # (rebuild-only 跳下载),仍受下方退避闸与内存阀门管束。
                 ip_needs = self._needs_rebuild_of(source)
                 keys_reason = self._keys_rebuild_reason_of(source)
                 needs_any_rebuild = ip_needs or (keys_reason is not None)
-                rebuild_only = False
                 if partial is None and not needs_any_rebuild:
                     # needs_rebuild is immediate (local integrity, no quota).
                     # Otherwise: slot-based due. mtime None (download-failure
@@ -337,24 +353,44 @@ class RefreshScheduler:
                     # source: overall done, some feeds failed) is likewise due
                     # now — the slot check keys on the dir mtime, which any
                     # landed feed advances, hiding the dead one (spec
-                    # 2026-10-02 §2.3); the backoff gate above paces it.
+                    # 2026-10-02 §2.3); the backoff gate below paces it.
+                    # #1574 评审 P1:走到这里 = 文件新、未到期、无
+                    # partial、无需重建——调度器记过的失败要么文件没
+                    # 被重写(仍到期或 mtime None),要么走 partial /
+                    # needs_rebuild 车道,都到不了此分支;所以只能是一
+                    # 次真重写(预热/手动/批量落盘都算,同 observe_
+                    # update 的「谁触发的落盘都算」口径)。退避整项 pop
+                    # = 计数清零,下轮快照 fail_count=0,告警清、发恢复;
+                    # 不 pop 则播种/旧梯会把恢复挂到下个调度器自成功。
+                    # 局限(#1574 评审 P2-1):partial 标记(last_partial_
+                    # failure)是内存态,重启后源对象重建即丢——partial
+                    # 容错源重启后若文件已因落地的 feed 变新,这里会误
+                    # 判恢复;这类源不在本票覆盖,留 #1564 T6。
                     mtime = self._read_mtime(source)
                     if mtime is not None and now < _due_at(
                             name, mtime, source.stale_days,
                             getattr(source, "refresh_period_h", None)):
+                        self._backoff.pop(name, None)
                         continue
-                elif partial is None:
-                    # needs_rebuild 立即车道(2026-10-14 收敛批):raw 已最新
-                    # 只欠重建,重抓是纯浪费 → rebuild-only 跳下载。partial
-                    # 车道相反(死 feed 要重抓)、slot 车道有新内容要抓,
-                    # 均不传。needs_rebuild=True 蕴含 raw 在,故 _run_task
-                    # 的 raw 缺失回退分支在此仅是防御。
-                    rebuild_only = True
-                    if keys_reason is not None:   # #989:键库补建排程留一句日志
-                        logger.info(
-                            "scheduler: enqueueing %s for key-store rebuild "
-                            "(reason=%s, ip_needs_rebuild=%s)",
-                            name, keys_reason, ip_needs)
+                # 退避闸(#1574 评审 P2-3:挪到「文件未到期即恢复」判断
+                # 之后):运行中途手动/预热成功重写也即恢复,不等旧梯
+                # next_attempt 开闸;未到期且新鲜的源已在上面 continue,
+                # 闸只对「到期要重试 / 车道要入队」的源生效。取舍:到期
+                # 源多一次 _read_mtime stat(读盘属性,单次成本可忽略)。
+                b = self._backoff.get(name)
+                if b is not None and now < b.next_attempt:
+                    continue  # still backing off
+                # needs_rebuild 立即车道(2026-10-14 收敛批):raw 已最新
+                # 只欠重建,重抓是纯浪费 → rebuild-only 跳下载。partial
+                # 车道相反(死 feed 要重抓)、slot 车道有新内容要抓,
+                # 均不传。needs_rebuild=True 蕴含 raw 在,故 _run_task
+                # 的 raw 缺失回退分支在此仅是防御。
+                rebuild_only = partial is None and needs_any_rebuild
+                if rebuild_only and keys_reason is not None:   # #989:键库补建排程留一句日志
+                    logger.info(
+                        "scheduler: enqueueing %s for key-store rebuild "
+                        "(reason=%s, ip_needs_rebuild=%s)",
+                        name, keys_reason, ip_needs)
                 task = self._manager.enqueue_one_detached(
                     name, rebuild_only=rebuild_only)
                 self._last_task[name] = task.id
