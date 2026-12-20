@@ -766,10 +766,13 @@ def count_ops_state(scope: str | None = None) -> int:
 def list_ops_state(scope: str | None = None) -> list[dict]:
     """#1605 只读读口(design-1580 §4.1 变体):ops_alert_state 行清单,
     scope None = 全表;每行 {scope, dedup_key, active_since, last_notified,
-    send_fail_count}。send_fail_count = meta_json 失败账的已败次数(#1579 形;
+    send_fail_count, send_fail_at}。send_fail_count = meta_json 失败账的已败
+    次数(#1579 形;
     无账/坏形态 = 0)——#1658:#1589 后 last_notified IS NULL 同时表示「首见
     挂起」与「发送失败退避中」,不取 meta_json 两态不可分,摘要读口带出失败账
-    供 _ops_notify._render_digest 区分文案。只读,不改表结构。"""
+    供 _ops_notify._render_digest 区分文案;send_fail_at = 失败账时刻(#1658
+    评审 P1-A:摘要按 _send_retry_at 判断退避窗是否已过,无账 = None)。只读,
+    不改表结构。"""
     with closing(_connect()) as conn:
         if scope is None:
             rows = conn.execute(
@@ -783,7 +786,10 @@ def list_ops_state(scope: str | None = None) -> list[dict]:
         return [
             {"scope": r[0], "dedup_key": r[1],
              "active_since": r[2], "last_notified": r[3],
-             "send_fail_count": _fail_count(r[4])}
+             "send_fail_count": _fail_count(r[4]),
+             # #1658 评审 P1-A:带出失败时刻,摘要判退避窗用(_send_retry_at)
+             "send_fail_at": (float(f["at"])
+                              if (f := _send_fail_state(r[4])) else None)}
             for r in rows
         ]
 

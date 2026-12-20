@@ -468,13 +468,28 @@ def _render_digest(now: float) -> dict:
                 hours = max(0, int((now - row["active_since"]) / 3600))
                 dur = "不足 1 小时" if hours == 0 else f"{hours} 小时"
                 # #1658(review-1607 P3):last_notified IS NULL 在 #1589 后是两态
-                # ——首见挂起 / 发送失败退避中(后者记 meta_json.send_fail);读口已
-                # 带出 send_fail_count,退避中如实写,不再都印「未推送」。措辞与
-                # _log_send_fail 状态行同族(发送失败…退避重发)。
+                # ——首见挂起 / 发送失败退避中(后者记 meta_json.send_fail);读口
+                # 带出 send_fail_count + send_fail_at。评审 P1-A:退避只是「重发
+                # 门」不是定时器(_alerts #1579 头注),日报 09:00 发时多数行的窗
+                # 已过期——now < _send_retry_at 才称「退避中」,过期称「待重发」;
+                # 拿不到失败时刻用中性措辞,不声称在退避。措辞与 _log_send_fail
+                # 状态行同族(发送失败…退避重发)。
                 if row["last_notified"]:
                     notified = "已推送"
                 elif row.get("send_fail_count"):
-                    notified = f"发送失败 {row['send_fail_count']} 次,退避中"
+                    fail_at = row.get("send_fail_at")
+                    retry_at = (_alerts._send_retry_at(
+                        {"at": fail_at, "count": row["send_fail_count"]})
+                        if fail_at is not None else None)
+                    if retry_at is None:
+                        notified = f"发送失败 {row['send_fail_count']} 次"
+                    elif now < retry_at:
+                        until = datetime.fromtimestamp(
+                            retry_at, tz=ZoneInfo("Europe/Berlin")).strftime("%H:%M")
+                        notified = (f"发送失败 {row['send_fail_count']} 次,"
+                                    f"退避中(至 {until})")
+                    else:
+                        notified = f"发送失败 {row['send_fail_count']} 次,待重发"
                 else:
                     notified = "未推送"
                 lines.append(
