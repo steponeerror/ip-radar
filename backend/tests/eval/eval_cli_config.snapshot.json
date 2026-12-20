@@ -409,7 +409,6 @@
  },
  "keyed-overlap-feed-seed-json": {
   "agg_share": false,
-  "allow_empty": false,
   "all": false,
   "allow_empty": false,
   "anchor_readouts": false,
