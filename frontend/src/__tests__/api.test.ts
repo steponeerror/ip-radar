@@ -930,7 +930,7 @@ describe("#678 切法一 F1a:非 IP 键", () => {
       expect(out.csvDownloaded).toBe(true);
       const content = await captured!.text();
       const lines = content.split("\n");
-      // 末行 = 署名行(混合批 → type 列头 30 列,后补 28 个空单元格)
+      // 末行 = 署名行(混合批 → type+popular_host 列头 31 列,后补 29 个空单元格)
       const attributionLine =
         `Source: Ransomware.live,https://www.ransomware.live${",".repeat(CSV_HEADER_WITH_TYPE.trim().split(",").length - 2)}`;
       expect(lines[lines.length - 1]).toBe(attributionLine);
