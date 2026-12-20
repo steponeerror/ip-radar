@@ -130,7 +130,17 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
     p.add_argument("--keyed-overlap", metavar="FEED_FILE",
                    help="候选文件的条目重合探针(#1012):认出域名/网址/哈希,按类型对照闸+"
                         "采样实测与带域名 / 网址 / 哈希的源池的重合与独占(只读证据索引,不跑融合,"
-                        "IP 归 --exclusive)。只报数不设线,不写文件")
+                        "IP 归 --exclusive)。只报数不设线,不写文件。默认排除候选自身"
+                        "(已物化进池时会把自身算成覆盖方,#1449 判例);"
+                        "--include-self 保留旧行为(#1539)。命名约定:候选文件词干须"
+                        "等于源名,否则排除不生效(漏认时输出有提示行;派生面文件用"
+                        " --self-source 点名,#1539 评审)")
+    p.add_argument("--include-self", action="store_true",
+                   help="不排除候选自身(#1539):保留候选已物化进池时的旧行为")
+    p.add_argument("--self-source", action="append", metavar="NAME", default=None,
+                   help="显式点名要排除的源名(#1539 评审):候选文件词干≠源名时"
+                        "(如派生面 feed-domains.txt ↔ 源 feed),按文件名认不出,"
+                        "用本旗标点名;可重复传多个")
     p.add_argument("--keyed-scorecard", action="store_true",
                    help="域名 / 网址 / 文件哈希的证据记分卡(#1012):对池内带域名 / 网址 / 哈希的源按源×类型出重合/独占/"
                         "时效/良性清单命中读数(只读证据索引,不跑融合,不写文件,"
@@ -153,7 +163,13 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
     p.add_argument("--matrix-scan", action="store_true",
                    help="语义契约矩阵现状扫描(ADR 0003 Task 2): 四层取样→"
                         "逐通道显形观测→matrix.json 裁决 diff 三桶;退出码 "
-                        "0/1/2 = 干净/有 pending/有 violation;只读不落盘")
+                        "0/1/2 = 干净/有 pending/有 violation;3 = 空扫"
+                        "(四层全 NO-LAYER,无读数,见 --allow-empty);"
+                        "只读不落盘")
+    p.add_argument("--allow-empty", action="store_true",
+                   help="--matrix-scan 空扫放行(#1497): 四层全 NO-LAYER 时"
+                        "缺省打告警并退 3(violation 0 不是读数, #1483 判例);"
+                        "显式给本旗标才退回 0/1/2 三桶契约")
     p.add_argument("--quality-contract", action="store_true",
                    help="质量要求表 runner(ADR 0021/#349):读包内 "
                         "quality_contract.json 逐腿执行现有质量读数"
@@ -195,7 +211,7 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
 
 @dataclass(frozen=True)
 class EvalConfig:
-    """评测命令的解析结果(40 字段,顺序 = parser 声明顺序,名字 = dest)。"""
+    """评测命令的解析结果(41 字段,顺序 = parser 声明顺序,名字 = dest)。"""
 
     source: str | None                    # 位置参数
     rebuild: bool
@@ -227,12 +243,15 @@ class EvalConfig:
     sentinel: str | None
     exclusive: str | None
     keyed_overlap: str | None             # --keyed-overlap(#1012 E0)
+    include_self: bool                    # --include-self(#1539:关掉候选自身排除)
+    self_source: list[str] | None         # --self-source 显式点名排除的源名(#1539 评审,可重复)
     keyed_scorecard: bool                 # --keyed-scorecard(#1012 E1)
     keyed_ablation: bool                  # --keyed-ablation(#1401 E2)
     keyed_verdict_readout: bool           # --keyed-verdict-readout(#1030 E4a)
     keyed_verdict_file: str | None        # --keyed-verdict-file 路径覆盖
     asof: int | None                      # 记分卡首见天数时钟(epoch 秒;None = 启动时刻)
     matrix_scan: bool
+    allow_empty: bool                     # --allow-empty(#1497 空扫放行旗标)
     quality_contract: bool
     contract_path: str | None
     contract_param: list[str] | None      # 可重复 K=V 原始串;拆分与报错信封留在 main if 链(动作级校验,非配置)

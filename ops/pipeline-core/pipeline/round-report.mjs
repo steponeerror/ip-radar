@@ -20,6 +20,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源
+import { SYNTH_TRIM } from "../artifacts.mjs"; // #1563:SYNTH 摘要被裁标记件名(单源,不手抄磁盘名)
 
 const j = (p) => readJsonLenient(p); // #1341:坏 JSON 打一行 stderr 再回 null(返回值同旧)
 // 概览金额(#420):有限数→toFixed(8) 台账同口径(0.10520580999999996 → 0.10520581);
@@ -110,7 +111,8 @@ const suppressedPhenomenon = (s) => {
 };
 
 // 「没做的检查」:相位 skipped/degraded → 从哪个工件取原因(缺席=写原始状态,不造)。
-const STAGE_NOT_DONE_SOURCE = { SAME_START_AUDIT: "08b-same-start-audit.json", DISPATCH: "04-dispatch-bundles.json" };
+const STAGE_NOT_DONE_SOURCE = { SAME_START_AUDIT: "08b-same-start-audit.json", DISPATCH: "04-dispatch-bundles.json",
+  SYNTH: SYNTH_TRIM }; // #1563:摘要超行降级标记件(常量单源 artifacts.mjs,不手抄磁盘名)
 
 // 「没做的检查」原因人话对照(#961 评审 P2-6,spec §2 示范句):映射不出的
 // 原样直出(不编译码);人话句进正文,原始原因串经「(原因原文:…)」尾注保留
@@ -220,7 +222,7 @@ function healthReadings(dir) {
   if (exits) {
     out.push(`- 锚巡检 finding:${exits.findings_n ?? 0}(triggered=${String(exits.triggered)}${exits.reason ? `;${exits.reason}` : ""}) — 08-anchor-sweep-exits.json`);
     const gh = exits.gh_issue, wh = exits.webhook;
-    if (gh || wh) out.push(`- 出口:gh_issue=${gh?.status ?? "—"}${gh?.issue_url ? ` ${gh.issue_url}` : ""};webhook=${wh?.status ?? "—"} — 08-anchor-sweep-exits.json`);
+    if (gh || wh) out.push(`- 出口:gh_issue=${gh?.status ?? "—"}${gh?.issue_url ? ` ${gh.issue_url}` : ""}${exits.dedupe?.status ? `;dedupe=${exits.dedupe.status}${exits.dedupe.truncated ? "(truncated)" : ""}` : ""};webhook=${wh?.status ?? "—"} — 08-anchor-sweep-exits.json`);
   }
   return out;
 }
@@ -230,7 +232,12 @@ function healthReadings(dir) {
 // 要你裁 > 看一眼 > 不用管。导出 = 测试接缝(discoverReadings 同判例)。
 export function conclusion3Tier({ type, dir, stages }) {
   const gates = j(path.join(dir, "gates.json"));
-  const failedGates = (gates?.records ?? []).filter((r) => !r.pass).map((r) => r.name);
+  // #1573 评审 P1-1:同一道门重试后常一败一过(#1563 超行重试、TRIAGE 通用重试同面),
+  // 按门名取最后一条记录判(后面过了就算过);旧全量 filter 会把重试成功轮误判失败档
+  // (共有面行为变化:TRIAGE 重试成功轮的标题同步修正,PR 正文已声明)。
+  const lastByGate = new Map();
+  for (const r of gates?.records ?? []) lastByGate.set(r.name, r);
+  const failedGates = [...lastByGate.values()].filter((r) => !r.pass).map((r) => r.name);
   // #961 评审 P2-1:cancelled 同入相位异常口径(spec §1.1 失败档含「取消」)。
   const badStages = (stages ?? []).filter((r) => r.status === "failed" || r.status === "crashed" || r.status === "cancelled").map((r) => r.name);
   if (failedGates.length || badStages.length) {
@@ -325,7 +332,9 @@ function healthToLookAt(dir) {
   const exits = j(path.join(dir, "08-anchor-sweep-exits.json"));
   for (const f of anchor?.failures ?? []) {
     // #961 评审 P2-7d:出口状态读出口件(不推断);缺席工件不写(宁少算)。
-    const exitTxt = exits == null ? "" : `;出口${exits.triggered ? "已触发" : "未触发"}`;
+    // #1522 回修 P3-2 + #1547 CI 实红:skip 覆写只在 triggered=true(查重命中)时生效,
+    // 全绿轮 triggered=false 照写未触发,不冒充「已有同标题票」(review-1543-r2 P1)。
+    const exitTxt = exits == null ? "" : exits.triggered && exits.gh_issue?.status === "skip" ? ";出口已触发但已有同标题票,未重复外发" : `;出口${exits.triggered ? "已触发" : "未触发"}`;
     lines.push(`- 锚巡检不一致:${f.ip ?? "?"}(期望 ${f.expect ?? "?"}:${f.reason ?? "?"})${exitTxt} — 08-anchor-sweep.json`);
   }
   const man = j(path.join(dir, "06-itemize-manifest.json"));
@@ -381,7 +390,10 @@ function healthWhatChecked(dir) {
   const exits = j(path.join(dir, "08-anchor-sweep-exits.json"));
   if (a && typeof a.n_total === "number") {
     // #961 评审 P2-7d:出口状态读出口件(triggered 字段),不推断;缺席不写该分句。
-    const exitTxt = exits == null ? "" : exits.triggered ? ",出口已触发" : ",没有触发出口";
+    // #1522 回修 P3-2:skip 命中时(triggered=true 但没外发)人读面补一句防误读;
+    // skip 覆写只在 triggered=true 时生效——全绿轮(triggered=false,gh_issue skip=
+    // findings=0)不是查重命中,不得写「已有同标题票」(review-1543-r2 P1,#1547 CI 实红)。
+    const exitTxt = exits == null ? "" : exits.triggered ? (exits.gh_issue?.status === "skip" ? ",出口已触发但已有同标题票,未重复外发" : ",出口已触发") : ",没有触发出口";
     lines.push(a.n_fail > 0
       ? `- 锚巡检(${a.n_total} 个答案已知的地段):${a.n_fail} 个不一致,见「要你看的事」${exitTxt}。 — 08-anchor-sweep.json`
       : `- 锚巡检(${a.n_total} 个答案已知的地段):全部正常${exitTxt}。 — 08-anchor-sweep.json`);

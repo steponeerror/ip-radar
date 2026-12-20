@@ -11,7 +11,7 @@ import { normalizeRules, readInFlightItems, inFlightKeys, deepSeeds, RULE_PREDIC
 import { fullDedupKey } from "./ops-items.mjs"; // 全签同因面(P4 #166;步/门同源)
 import { parseItem } from "./ops-items.mjs"; // 条目树读回(单一解析语义)
 import { ARTIFACTS as A, DEEP_TRANSCRIPT_RE, DEEP_TRANSCRIPT_GLOB, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):门读面/inputs 声明禁手抄工件名(磁盘名字节冻结,位等价判例)
-import { scanEvidenceFace, spanMatcher, transcriptFace, evidenceFace, transcriptPtrCall } from "./citation.mjs"; // #208 T2:证据面三形解析+span 逐字回引(G_SHORTLIST/G_MEASURE 消费);#319 建面,#562 步 2 起真轮同面(evidenceFace 唯一入口)
+import { scanEvidenceFace, spanMatchDetail, transcriptFace, evidenceFace, transcriptPtrCall } from "./citation.mjs"; // #208 T2:证据面三形解析+span 逐字回引(G_SHORTLIST 经 spanMatchDetail 两阶段消费);#319 建面,#562 步 2 起真轮同面(evidenceFace 唯一入口);#1129:G_SHORTLIST 改 spanMatchDetail 两阶段(raw→剥记号面)
 import { okAccuser } from "./finding-exit.mjs"; // #1258:accusers 项形状(门/出口同源单点) // #208 T2:证据面三形解析+span 逐字回引(G_SHORTLIST/G_MEASURE 消费);#319 建面,#562 步 2 起真轮同面(evidenceFace 唯一入口)
 import { readJsonl as jsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonl 拷贝收一份,行为逐字节一致)
 import { SCAN_CHANNELS, SCAN_WEB_CHANNELS } from "./channels.mjs"; // 渠道闭集单源(#562 收尾三:原本文件两表手抄收一份;SOURCE_CHANNELS 粗类视图同源派生,见 channels.mjs)
@@ -30,6 +30,8 @@ const j = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch 
 const txt = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return null; } };
 const eqSet = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const fail = (reason, inputs, code) => ({ pass: false, reason, inputs, code }); // code 可选:门指定终态码(闭集内,如 closure_check;缺省=定义表 fail.terminal)
+// #1563:G_SYNTH 摘要超行原因词面(门与 model-round 重试/降级旁路的单源接头;词面变两边同变)
+export const SYNTH_OVERLINE_MARK = "摘要超 10 行";
 const pass = (reason, inputs) => ({ pass: true, reason, inputs });
 
 export const GATES = {
@@ -213,9 +215,11 @@ export const GATES = {
     if (!m) return fail(`${A.ITEMIZE_MANIFEST} 不可解析`, inputs);
     for (const sec of ["## 注入判例", "## 异常清单", "## 摘要"]) if (!report.includes(sec)) return fail(`三节缺:${sec}`, inputs);
     { // 摘要行数门(审后补 P2:提示词声明「≤10 行(门机检)」,门必须真检)
+      // #1563:超行原因带 SYNTH_OVERLINE_MARK 词面——model-round 靠它把这类门败导去
+      // 「带约束重试一次→仍超行降级裁剪」旁路,不与其它门败同面终态(词面单源本常量)。
       const idx = report.indexOf("## 摘要");
       const n = report.slice(idx).trim().split("\n").length - 1;
-      if (n > 10) return fail(`摘要超 10 行(实 ${n};契约 ≤10)`, inputs);
+      if (n > 10) return fail(`${SYNTH_OVERLINE_MARK}(实 ${n};契约 ≤10)`, inputs);
     }
     for (const k of ["created", "reopened", "deduped", "suppressed"]) {
       const occ = [...report.matchAll(new RegExp(`\\b${k}=(\\d+)`, "g"))].map((x) => +x[1]);
@@ -441,6 +445,7 @@ export const GATES = {
     if (!d) return fail(`${A.DISCOVER_SHORTLIST} 不可解析`, inputs);
     if (!Array.isArray(d.candidates)) return fail("candidates 非数组", inputs);
     if (d.degraded !== undefined && typeof d.degraded !== "string") return fail("degraded 留痕非字符串", inputs);
+    const spanLedger = []; // #1129:每条 quote 的比对面账({name,raw,normalized,face_src},记进门 pass 行可审计)
     const FIELDS = ["name", "url", "source_channel", "quote", "evidence_ptr", "exclusivity_estimate", "notes"]; // 七键闭集(T3 同名面;门面独立校验不 import T3 私有律)
     for (const c of d.candidates) {
       if (!c || typeof c !== "object") return fail("候选非对象", inputs);
@@ -452,14 +457,22 @@ export const GATES = {
         return fail(`候选 ${c.name} url 须 http(s) 或 null(needs 无 URL 候选合法;强造=幽灵温床)`, inputs);
       if (!(c.exclusivity_estimate === null || (typeof c.exclusivity_estimate === "number" && Number.isFinite(c.exclusivity_estimate) && c.exclusivity_estimate >= 0 && c.exclusivity_estimate <= 1)))
         return fail(`候选 ${c.name} exclusivity_estimate 须 [0,1] 数或 null(宁少算勿多算)`, inputs);
-      // span 语义门(核心):证据面解析+逐字回引(转录指针第四面真轮/bench 同路,其余三形)
+      // span 语义门(核心):证据面解析+逐字回引(转录指针第四面真轮/bench 同路,其余三形);
+      // #1129 两阶段:原始面逐字(raw)→ 败再两面同剥固定记号集(citation.mjs stripFaceMarks)后逐字
+      // (normalized)——真改写/中段遗漏/拼接/撇号变体剥后仍不中,失败族进 reason 供记账回路。
       if (!scan) return fail(`${A.DISCOVER_SCAN} 不可解析(span 对账面缺席)`, inputs);
       const tp = transcriptPtrCall(c.evidence_ptr); // 转录指针形判(#562 步 2:真轮也开第四面)
       const face = evidenceFace(scan, transcriptRows, c.evidence_ptr);
       if (!face.ok)
         return fail(`候选 ${c.name}:证据指针 ${c.evidence_ptr} ${tp !== null ? "转录行不可用" : "在 d1-scan 候选宇宙不可解析"}(${face.reason})`, inputs);
-      if (!spanMatcher(c.quote, face.text))
-        return fail(`候选 ${c.name}:quote 非证据面逐字 span(指针 ${c.evidence_ptr};改写/幽灵 URL/半真 URL=门败——spec T2 三负例)`, inputs);
+      const span = spanMatchDetail(c.quote, face.text);
+      if (!span.ok) {
+        // 失败族闭集与 agent-v2 gate-fail-ledger 三族一致;失败行头段「quote 非证据面逐字 span」
+        // 字节保留——classifyShortlistGateFail 的归类正则锚在此短语上,改文案先改彼处。
+        const KIND_CN = { rewrite: "改写(含中段遗漏/拼接;剥记号面未救)", "ghost-url": "幽灵 URL", "partial-url": "半真 URL" };
+        return fail(`候选 ${c.name}:quote 非证据面逐字 span(失败族=${KIND_CN[span.kind] ?? span.kind};指针 ${c.evidence_ptr};改写/幽灵 URL/半真 URL=门败——spec T2 三负例;#1129 两阶段比对)`, inputs);
+      }
+      spanLedger.push({ name: c.name, raw: span.raw, normalized: span.normalized, face_src: c.evidence_ptr }); // 回修 P3:带候选名,审计不用按位置对
       // 渠道互证(#562 步 2 修批,评审必改 2):声明渠道须过闭集,且与证据面渠道同源——
       // web 三员候选=证据面在转录行(第四面),声明渠道须=转录行 tool(行里就有,零成本);
       // needs/registry=扫描三形。模型自报的 source_channel 从此不是自由标签
@@ -471,7 +484,7 @@ export const GATES = {
       if (tp !== null && face.row?.tool !== c.source_channel)
         return fail(`候选 ${c.name}:声明渠道 ${c.source_channel} ≠ 转录行工具 ${face.row?.tool}(指针 ${c.evidence_ptr};渠道与证据行互证,宁拒勿假)`, inputs);
     }
-    return pass(`结构化候选 ${d.candidates.length} 条${d.degraded ? `(降级留痕:${d.degraded.slice(0, 60)})` : ""};span 逐字回引全过(#208 T2)`, inputs);
+    return pass(`结构化候选 ${d.candidates.length} 条${d.degraded ? `(降级留痕:${d.degraded.slice(0, 60)})` : ""};span 逐字回引全过(#208 T2;#1129 两阶段比对账:${JSON.stringify(spanLedger)})`, inputs);
   },
   // G_MEASURE(#208 T2 数字复算):测量面可解析+行形状;行⊆shortlist 对账+存在性宿主重算
   // (evidenceFace:#562 步 2 起转录面候选走转录行复算,不走候选宇宙)+排他率透传复算(shortlist 值??null)

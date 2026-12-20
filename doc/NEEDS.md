@@ -11,12 +11,12 @@
 | IP 的注册分配元数据(RIR/分配日期/allocated·assigned·available) | 2026-10-10 | 已立项（2026-10-10 信息维度批，新源 rir_delegated） | rir_delegated:五 RIR delegated-extended,日更免登录(census 矩阵行 2) |
 | IP 是否 IX 交换点 fabric | 2026-10-10 | 已移除(2026-11-03 源下线,需求暂无证人) | peeringdb ixpfx:开放 API 批量落地,otx 先例(census 矩阵行 4;2026-11-03 用户裁决源下线) |
 | ASN 的组织级名称(独立于 ASN 名) | 2026-10-10 | 已闭 | caida_asorg 已交付(PR #101,2026-10-10 双锚批) |
-| rDNS 主机名 | 2026-10-10 | open(2026-11-18 事实订正:当前硬件不可行) | 原文见 docs/notes/2026-12-19-needs-rdns-hostname-row.md(2026-12-19 挪出,一字未改) | 
+| rDNS 主机名 | 2026-10-10 | open(挂起;2026-11-18 事实订正:当前硬件不可行) | 原文见 docs/notes/2026-12-19-needs-rdns-hostname-row.md(2026-12-19 挪出,一字未改) | 
 | abuse contact | 2026-10-10 | 已闭 | rir_abuse 已交付(本 PR;RIPE+AFRINIC 全库 dump,RPSL 离线链 inetnum→abuse-c→role→abuse-mailbox);调研 docs/research/2026-10-18-rdns-abuse-contact-rescan.md |
 | IP 注册组织名称/描述(org_name/descr) | 2026-10-18 | 已立项(本 PR,rir_abuse 扩展) | 同 dump 增量挖掘,org 槽+descr extra;调研 docs/research/2026-10-18-rdns-abuse-contact-rescan.md |
 | carrier / is_isp 出中国段 | 2026-10-10 | 已立项(2026-11-18 用户裁「都进」) | 无免费全球批量源(2026-10-10 两轮查证);2026-11-17 复查维持商业面无门。2026-11-18 裁:gaoyifan/china-operator-ip 立项(MIT 日更,BGP 实际宣告派生=独立上游,与 cn_isp 的 APNIC 登记系互证;附带运营商 ASN 面;ispip.clang.cn 非新候选=cn_isp 上游本体,cn_isp.py:17 钉死,rrsi 聚合表命名误判防重犯);metowolf/iplist 有条件立项低优先(只取 ISP 六文件做第三链路互证,数据面许可空白注记待查人裁);chnroutes2 有条件立项低优先(CC-BY-SA 版本自相矛盾注记;补 CN 地理非 ISP 细分,BGP 双采集器互证) |
-| netlas-free-iocs 观察位 | 2026-11-17 | open(观察) | CC0、86MB、ip 列现成,但宣称日更实测停于 2026-10-28(3 周);2026-11-17 用户裁:观察两周,12-01 复查 Last-Modified,恢复且持续才立项,再停划掉 |
-| openasn 观察位(ASN 业务类型第二票) | 2026-11-18 | open(观察) | RouteViews+ipverse+人策修正派生(≠InsightFlare 的 RIPE 系),CC0,带 IP 级 verdict 面;但发布管线连红 4 周停于 2026-10-21,观察同 netlas 模式:复绿(连续 ≥2 次 nightly 成功、latest build_id 前进)即入队 |
+| netlas-free-iocs 观察位 | 2026-11-17 | 已闭(#1177 已交付:netlas_free_iocs,commit 384b1202d,2026-12-16 合入) | CC0、86MB、ip 列现成;源 netlas_free_iocs 已在池(观察期实际走了直接接源路线,原「恢复才立项/再停划掉」出口未走;宣称日更实测停于 2026-10-28,2026-11-17 用户裁观察两周) |
+| openasn 观察位(ASN 业务类型第二票) | 2026-11-18 | open(观察) | RouteViews+ipverse+人策修正派生(≠InsightFlare 的 RIPE 系),CC0,带 IP 级 verdict 面;但发布管线连红 4 周停于 2026-10-21,观察同 netlas 模式:复绿(连续 ≥2 次 nightly 成功、latest build_id 前进)即入队;2026-12-20 复查读数:待量(#744 探索 35 未带新读数),维持观察 |
 | is_mobile | 2026-10-10 | 已闭 | jp_mobile_carriers 已交付(#1178,2026-12-18;仅日本网段,全球仍无免费源) |
 | vulnerable-system / misconfiguration(词表死槽) | 2026-10-10 | open | 唯一已知路径 = 类 7 扫描数据(见下,已确认无免费源) |
 | IP 的开放端口/服务指纹/TLS | 2026-10-10 | open(无免费源确认) | 2026-10-18 重扫:Rapid7 Open Data 已转 commercial Sonar Data(个人研究者出局+禁对外派生应答);2026-11-17 全查关行:scans.io 免登录面只剩 2021 论文档,Censys/Sonar 登录墙+明文非商用+TB 级与小机不兼容——免费批量源已确认无(2026-11-17 核验,docs 仓 research);2026-12-18 定向发现复核(#1119),13 候选全不过门——boidscan 政策链过期(serial 3,2026-10-26 到期)+ 仓库停更(最后 push 2026-10-15)+ 无批量导出,Shodan InternetDB 免 key 但逐 IP 查询触纯本地红线,Sonar/Censys 登录墙 + 非商用(docs 仓 reports/2026-12-18-discover-exposure/shortlist.md);新源冒头再开新行 |
@@ -34,6 +34,7 @@
 | 土耳其政府 SGB 情报(siberguvenlik.gov.tr/api/address/index) | 2026-10-10 | 已立项(2026-11-17 用户裁) | 官方 API=在线查询红线不碰;2026-11-17 裁走 gorkemgun/sgb-blocklist 镜像(小时级,MIT,IP 按恶意类别分文件;FLAG=官方源条款未核,镜像仓 MIT 已核);bilsectr 同上游弃(TAXII 越红线且无增量优势) |
 | geo_asn/attributes 通道源的接入关读数口径(现走硬门得零信息报告) | 2026-10-13 | open | 对抗审查第1轮:读数覆盖域=threat/asset 两轴(verdict N/A-ASSET 早退+metrics 仅遍历 classifications),geo_asn 现役 7 源即此态;标量轴/排除清单覆盖率口径未裁,待用户(扩张 Q4/Q18 gate 覆盖域须裁) |
 | 测试集治理双缺口(固定复用过拟合+活测试集漂移)如何治理 | 2026-10-13 | 已立项(2026-10-14 eval 闭环 Phase 1 落地治理机制) | 对抗审查第1轮:固定测试集逐月复用×声明 r 回流(人审 PR)=未申报适应性过拟合通道;四层误报侧测试集含 dns_public 活抓取名单(seed 只冻采样不冻活列表)=尺漂移;已裁落地:测试集版本化(S12)+换版=趋势重置(S17)+run 级采样 seed(S36,月轮报告 v2 报头携带指纹变列);轮换/seed-bump 未采纳为独立机制 |
+| codelake 同站 malicious-hashes.txt 是否另立文件哈希源(#1455 只收 malicious-domains) | 2026-12-19 | open | #1455 PR 评审 P3-5;feeds.codelake.dev 同端点共五个 feed |
 | grace period(融合语义防抖) | 2026-10-12 | open | grill Q19 裁另立 NEEDS,industry 启示 5(docs/research/2026-10-12-industry-loop-practices.md) |
 | 月轮 action block 对接指针 | 2026-10-12 | open | grill Q9:每轮 action block 在此留一行指针,裁毕置已闭 |
 | 非 SSH 攻击类型(C2/DDoS/spam)的真值来源(蜜罐真值层现仅 SSH 攻击源) | 2026-10-13 | 已立项(2026-11-18 用户裁「都进」) | 对抗审查第4轮;2026-11-01 honyport 已上线出数(ADR 0017 §2/§7,永不入池)。2026-11-18 裁:offseq/mirage-feed 立项(CC BY 4.0 日更 24h 延迟发布,多台蜜罐传感器网络经完整握手验证的多协议攻击者 IP,15 列含 ATT&CK/KEV/置信度,兼送 known-scanners 面;TLP:CLEAR 署名串入档)+ honeypot.fyi 立项(日更免登录,扫描/漏洞利用/UDP 真值;public unlicensed 注记)。C2 子需求仍缺证人:Feodo Tracker 数据集被执法清空(2026-03-04 冻结,官方 FAQ 自认 Emotet/Endgame 打击致空),abuse.ch 分发已 Spamhaus 化+API 配额;intercept.sh token 门槛+样例面 503 不开;新 C2 源冒头再记;2026-11-22 NERD 播种发现轮:Bambenek c2-ipmasterlist 官方件零数据行(41 行全为许可横幅,商业需授权)+firehol 镜像存量 ~20 键且无提交史,不立项,feodo 冻结复核维持(内部 ts 2026-03-04) |

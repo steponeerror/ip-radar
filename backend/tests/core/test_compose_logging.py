@@ -23,3 +23,8 @@ def test_ipradar_logging_json_file_rotation():
     opts = log["options"]
     assert opts["max-size"] == "50m"
     assert opts["max-file"] == "3"
+
+
+def test_ipradar_logging_timestamps_enabled():
+    # #1626:json-file 落盘带时间戳,容器日志导出/进告警正文后仍可对时
+    assert _ipradar_logging()["options"]["timestamps"] == "true"

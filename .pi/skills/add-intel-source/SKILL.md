@@ -377,6 +377,9 @@ Then run, from `backend/`:
 .venv/bin/python -m pytest -q                                     # full suite — expect the same pass/fail as before
 python3 ../scripts/check_source_counts.py && python3 -m pytest ../scripts -q   # 源数字文档门(ADR 0018):加源后 README/MANUAL/GLOSSARY 的源数必须同步改,CI 有同款门(2026-11-22 判例:九连加源没同步文档,CI 红了四天)
 python3 ../scripts/check_source_counts.py --scan-verbose               # the same gate's repo-wide layer (#457): every
+                                                                       # 闸红还有一腿:文档仓 docs/CODEMAP.md 的源总数(#1561)——
+                                                                       # 该仓不入主仓,CI 检出里没有,红了 CI 拦不住;跑闸后
+                                                                       # 对着现跑输出把 CODEMAP 的「N 个公开情报源(免钥 X / 带钥 Y)」改齐
 python3 ../scripts/render_social_preview.py   # 社会预览图重出(assets/social-preview.svg → .png):SVG 里的公开源总数被上面那道闸改过后,PNG 必须跟着重出,否则 GitHub / 社交平台拿到旧图(2026-12-05 判例,PNG 停在 11-25 的旧数)
                                                                        # '<N> sources / feeds / <N> 个源' literal in the repo must
                                                                        # match the registry; a phrase that is not a total goes
@@ -426,7 +429,7 @@ bash scripts/materialize_source.sh <name>        # fetch→rebuild→sentinel;�
 
 **接入关(Q4,spec §3.1)——哨兵过了才是硬门,gate 报告必附 PR。** gate 两问分报分节作答:①candidate-stratum 自域判别力(verdict 8 态 + 去源对比指标族——候选自己行不行)②四层源池净影响(ON/OFF 同测试集同 run_seed 的配对 delta——加进源池搬动了什么);两问各答各节,可拆着下结论(演示 B 判例)。报告「强制人裁」节的每一行 mandatory_review 旗标(基础三态 NEGATIVE/MIXED/NO-DATA + S1 疑似抄答案(测试集污染) / S2 好得可疑 / S3 重合度(OC)≥0.9 / S4 层 delta 显著恶化)= PR 人裁清单项,逐项处置留痕;触发集只升旗不自动动作(声明 r:测量建言,人裁终局)。跑 gate 前镜像 epoch 失配会拒跑(rc=3,S7 fail-closed)。gate 语义全景(共识测试集装配两场景 / OC 敏感带 / 同批串行纳入)见 manage-intel-source 的 `references/eval-harness.md`(gate 语义节)。
 
-**语义矩阵闸(ADR 0003,2026-10-19 起接入关第三节)——gate 过后、PR 前,候选镜像上跑一次矩阵扫描**:`cd backend && IP_RADAR_EVAL_ENV=gate IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror python -m ipdb._eval --matrix-scan`。看的是:候选有没有把**新的残差指控**带进非法格(当前 parked 基线 = 6 格:infra×{malicious,suspicious}×{score,stix,UI},涉 tweetfeed/malicious_ip/firehol-ip2proxy/danmeuk_tor/cps_collected_iocs)。证据栏出现**候选源名** = 新违例 → PR「强制人裁」节加一行(处置 = 接受 park 或撤源;格不动——矩阵语义与源生杀分治,判例 cps_collected_iocs 波 3)。rc2 但证据栏无候选源名 = 既有 parked,不算新账。资产格与 consensus archival 已合法化(2026-10-19 案二/案三),不因候选变。
+**语义矩阵闸(ADR 0003,2026-10-19 起接入关第三节)——gate 过后、PR 前,候选镜像上跑一次矩阵扫描**:`cd backend && IP_RADAR_EVAL_ENV=gate IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror python -m ipdb._eval --matrix-scan`。看的是:候选有没有把**新的残差指控**带进非法格(当前 parked 基线 = 6 格:infra×{malicious,suspicious}×{score,stix,UI},涉 tweetfeed/malicious_ip/firehol-ip2proxy/danmeuk_tor/cps_collected_iocs)。证据栏出现**候选源名** = 新违例 → PR「强制人裁」节加一行(处置 = 接受 park 或撤源;格不动——矩阵语义与源生杀分治,判例 cps_collected_iocs 波 3)。rc2 但证据栏无候选源名 = 既有 parked,不算新账。命令不带 `--assets-dir` 时用缺省资产根 `_ASSETS_ROOT_DEFAULT`(主检出 `backend/data/eval/assets`);在工作树里跑而工作树没这份资产时四层全 NO-LAYER = **空扫退 3(#1497,violation 0 不是读数)**——带 `--assets-dir <主检出>/backend/data/eval/assets` 重跑,**不要用 `--allow-empty` 过闸**。资产格与 consensus archival 已合法化(2026-10-19 案二/案三),不因候选变。
 
 **谁跑哪些门(#1060 评审补,2026-12-11)。**上面的物化哨兵 / 接入关 / 语义矩阵闸 / `--exclusive` 重合实测这四样要同步生产镜像(ssh + rsync)和全量数据,外部贡献者与发布者本地跑不了:作者把测试、文档、数字三面做齐;维护者跑这四样,并把结果贴进 PR。PR 来自发布者本人(feed 运营方)时,PR 正文必须写披露(先例工单 #1039);许可页面、配额、UA 约定由维护者复核;评估里的同运营方归并照现有规矩(`republishes` 声明 + 评估侧 republish 闭包)。
 

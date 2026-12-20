@@ -1,6 +1,6 @@
 """Single-point rule cases (task §9): time fallback, number_observed,
 seeds — hand-built tiny inputs, no registry, no corpus. Only the two
-library-write-behavior cases need stix2 (skipif); everything else is pure
+library-write-behavior cases need stix2 (module-level import); everything else is pure
 and runs without it."""
 from datetime import datetime, timezone
 
@@ -12,11 +12,7 @@ from ipdb._stix_model import (asof_datetime, canonical_seed_ts, evidence_id,
 from ipdb._types import EvidenceObservation
 from tests.core.stix_corpus import load_corpus
 
-try:
-    import stix2 as _stix2  # noqa: F401
-    _HAS_STIX2 = True
-except ImportError:
-    _HAS_STIX2 = False
+import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
 _ASOF = 1796860800.0   # 2026-12-10T00:00:00Z
 
@@ -151,7 +147,6 @@ def test_unknown_verdict_maps_to_observed_data():
     assert evidence_id("ipv4", "1.2.3.4", obs).startswith("observed-data--")
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 def test_unknown_verdict_object_is_observed_data():
     """M9 常驻用例的对象级一半:未知判定的行构造出来是 observed-data。"""
     from ipdb._stix_build import evidence_object
@@ -162,7 +157,6 @@ def test_unknown_verdict_object_is_observed_data():
     assert obj["type"] == "observed-data"
 
 
-@pytest.mark.skipif(not _HAS_STIX2, reason="stix2 未安装")
 class TestLibraryEmptyValueRule:
     """None/[] 自定义属性库不写;""/{}/False/0 照写(任务书提醒 3)。这两条
     用例量的是库行为,需要 stix2(任务书 §9 与此略有出入,见工作日志)。"""

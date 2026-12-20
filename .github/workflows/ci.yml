@@ -477,16 +477,14 @@ jobs:
         working-directory: ops
         env:
           OPS_ADD_PYTHON: ${{ env.pythonLocation }}/bin/python
-      # #1541 同款 docs 卫生门:ops 测试(#1474 曾往 docs/ops/ 写台账)不得往
-      # 仓内 docs/ 落文件,但已知落点三个(docs/ops/ 下的 ledger.md、
-      # ledger.md.lock、queue.md.lock——npm test 写的运营台账,#1499 判例,
-      # 收窄等「测试不写盘」后续票)除外,其余 docs 落点即红。用 find 不用
-      # git status:被忽略的目录 git status 只打一行「!! docs/」,点名排除做
-      # 不出来(CI 首跑实测)。CI 检出里没有 docs/,测试写出的文件只会以
-      # ignored 条目现身;本地主检出因存在真文档仓跑这条会列出全部文件,
-      # 此门只面向 CI,本地证红在净工作树里做。repo_gates 同名步无豁免。
-      - name: Repo gates (docs hygiene) — no files written under docs/ (#1541)
-        run: test -z "$(find docs -type f ! -name ledger.md ! -name ledger.md.lock ! -name queue.md.lock 2>/dev/null)" || { find docs -type f ! -name ledger.md ! -name ledger.md.lock ! -name queue.md.lock 2>/dev/null; exit 1; }
+      # #1549:#1541 同款 docs 卫生门收窄——ops 测试已不再往 docs/ops/ 写台账
+      # (breaker.test.mjs 两处 mkBreaker 补 ledgerFile 注入),三个点名豁免删除,
+      # docs 下任何文件即红。用 find 不用 git status:被忽略的目录 git status
+      # 只打一行「!! docs/」(CI 首跑实测)。CI 检出里没有 docs/,测试写出的
+      # 文件只会以 ignored 条目现身;本地主检出因存在真文档仓跑这条会列出全部
+      # 文件,此门只面向 CI,本地证红在净工作树里做。
+      - name: Repo gates (docs hygiene) — no files written under docs/ (#1541, narrowed by #1549)
+        run: test -z "$(find docs -type f 2>/dev/null)" || { find docs -type f 2>/dev/null; exit 1; }
   # ② backend_toplevel:backend/tests 顶层的测试文件(backend 档自 #557/#614 起对
   #    tests/core 整目录合跑挡门,另有七个子目录(含 core 共八个);顶层文件
   #    此前只有不持门的全量参考跑会跑到。#559 票 B 评审修后实测(#609 后本地收集):
@@ -565,7 +563,26 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t ipradar:ci .
+      # #1594(F4):30 天 docker 红 6 次。两条证据分开记(评审 P2-3):
+      # ① 时间聚簇(探索 36 F4):3 次红挤在 12-16 04:24–04:27 同一分钟窗,
+      #   笔记未逐个翻日志,其余按真红处理——聚簇本身不是 502 实证;
+      # ② 502 日志实证(另一例):run 50588730017「unexpected status from
+      #   HEAD request to registry-1.docker.io … 502」(FROM 基镜像未缓存时)。
+      # Hub 属 true-external,只能重试:退避 10/30/60s 最多 3 次
+      # (与 audit.yml 的 gh_retry 同思想:网络抖动不该红门)。
+      - name: Docker build (backoff retry, #1594)
+        run: |
+          for wait in 0 10 30 60; do
+            if [ "$wait" -gt 0 ]; then
+              echo "docker build 失败(可能为外部抖动,重试不判错误类型),${wait}s 后重试" >&2
+              sleep "$wait"
+            fi
+            if docker build -t ipradar:ci .; then
+              exit 0
+            fi
+          done
+          echo "docker build 重试 3 次仍失败" >&2
+          exit 1
       # #712:审计脚本进镜像的存在性断言——#479 乙相位的 sameStartAuditCli
       # (ops/pipeline-core/tools/measurement.mjs)按仓库根拼
       # /app/scripts/audit_same_start.py,镜像缺该文件时乙相位一开每轮 infra 失败
