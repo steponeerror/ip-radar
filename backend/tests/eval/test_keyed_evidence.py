@@ -647,6 +647,19 @@ def test_same_operator_groups_documented_pairs():
     assert ("offensive_agency", "sgitf_ai_agents") in ke.same_operator_groups()
 
 
+def test_onyphe_pair_real_table_dedup_one_witness():
+    """review-1664 P2-B:用真表钉「同 ONYPHE 归一家 → 键侧去重只留一个
+    证人」,不只钉组成员资格。机制性备注(review-1664 P2-C):当前数值
+    零变化——sgitf 系数 0(dedup_publisher 只对系数 > 0 的成员去重),
+    offensive_agency 无键面不进键池,真打分里这个去重今天不会触发。"""
+    from ipdb._logodds import SOURCE_PUBLISHERS, dedup_publisher, publisher_of
+    assert publisher_of("sgitf_ai_agents", SOURCE_PUBLISHERS) == "ONYPHE"
+    assert publisher_of("offensive_agency", SOURCE_PUBLISHERS) == "ONYPHE"
+    assert dedup_publisher(
+        [("sgitf_ai_agents", 1.2), ("offensive_agency", 0.9)],
+        SOURCE_PUBLISHERS) == [("sgitf_ai_agents", 1.2)]
+
+
 def test_kind_of_mapping():
     assert ke.kind_of("http://a.example/x") == "url"
     assert ke.kind_of("md5:" + "a" * 32) == "md5"

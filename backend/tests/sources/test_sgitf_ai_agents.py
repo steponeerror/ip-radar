@@ -325,10 +325,13 @@ def test_harvest_key_types_within_declaration(tmp_path):
 # ── #1457 ④(2026-12-20 所有者裁):stale_days 降到 1,回到 12h 槽位档 ──────
 
 def test_refresh_period_stale_days_1_slot_grid():
-    """#1457 ④(2026-12-20 所有者裁):stale_days 3→1,上游停更快一天露馅;
-    #1612 声明的 refresh_period_h = 24 撤下(声明分支下限 24h,要 12h 只能
-    不声明),_period_of 走 stale_days<=1 分支返回 SLOT_GRID = 43200,
-    一天两刷。stale_days = 1 同时是断供告警线(1 天不过就告警)。"""
+    """#1457 ④(2026-12-20 所有者裁):stale_days 3→1;#1612 声明的
+    refresh_period_h = 24 撤下(声明分支下限 24h,要 12h 只能不声明),
+    _period_of 走 stale_days<=1 分支返回 SLOT_GRID = 43200,一天两刷。
+    stale_days=1 的实情(review-1664 P1-A):本地 24h 没成功重写即页面标
+    stale;Lark 断供线 max(24h, 实测×4),稳态约 48h —— 只在「上游报错 /
+    返回空或缩水体」形态下比 stale_days=3 更快露馅;上游 200 回同一份
+    字节时本地 mtime 照常前进,两面都不触发。"""
     assert SgitfAiAgentsSource.stale_days == 1
     assert not hasattr(SgitfAiAgentsSource, "refresh_period_h") or \
         SgitfAiAgentsSource.refresh_period_h is None

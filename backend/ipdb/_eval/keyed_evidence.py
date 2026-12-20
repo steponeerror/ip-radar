@@ -69,7 +69,9 @@ SAME_OPERATOR_META = {
     ("netapi", "netapi_domains"):
         "已裁(#1069 立项裁决,同属 NetAPI)",
     ("offensive_agency", "sgitf_ai_agents"):
-        "已裁(所有者 2026-12-20 裁,#1457 ②):同 ONYPHE 数据,评估算一个证人",
+        "已裁(所有者 2026-12-20 裁,#1457 ②):同 ONYPHE 数据,评估算一个证人"
+        "(机制性备注,review-1664 P2-C:当前数值零变化——sgitf 系数 0、"
+        "offensive_agency 无键面不进键池)",
     ("phishunt", "tweetfeed"):
         "待所有者裁,缺省按同一家算(2026-12-19 #1449 评审):"
         "两源同为 GitHub 账号 0xDanielLopez 发布,裁前合并计证人",
