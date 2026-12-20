@@ -121,7 +121,11 @@ export async function safeFetch(rawUrl, { method = "GET", maxBytes, timeoutMs, h
   try {
     for (;;) {
       const validated = await guardHop(url);
-      const hop = new Agent({ connections: 1, connect: { lookup: pinnedLookup(validated) } });
+      // undici 8 起缺省开 HTTP/2(#1584/#1669):显式钉 allowH2: false,把 safeFetch 的出网抓取腿
+      // 逐跳钉在 HTTP/1.1(钉的是 ALPN 选项,非实测协商读数;事实包 facts-triage-4.md #1584 段)。
+      // 模型调用经各家 SDK、probeLiveness 与 pi-web-access 走 Node 内置 fetch,不经本 Agent,
+      // 不随本升级变(#1669 评审)。
+      const hop = new Agent({ allowH2: false, connections: 1, connect: { lookup: pinnedLookup(validated) } });
       let r;
       try {
         r = await undiciFetch(url, {

@@ -21,7 +21,9 @@ MANAGED_VARS = ["ABUSEIPDB_API_KEY", "IPINFO_TOKEN", "IP2PROXY_TOKEN",
 # 双源共享 key 的冻结映射(env var → 两源);票 #276 ABUSECH 扩裁入表,
 # 与 OTX 同模式
 DUAL_SOURCE_VARS = {"OTX_API_KEY": ["otx", "otx_subscribed"],
-                    "ABUSECH_AUTH_KEY": ["threatfox", "urlhaus"]}
+                    "ABUSECH_AUTH_KEY": ["threatfox", "urlhaus",
+                                         "malwarebazaar"]}  # #1461 三源共用
+# 名字留旧(DUAL):OTX 两源、abuse.ch 三源(#1461 起),对账只认「>1 源」语义。
 
 
 @pytest.fixture
@@ -134,11 +136,11 @@ def test_status_reports_configured_and_tail4_only(token_env, monkeypatch):
     assert by_var["IPINFO_TOKEN"]["configured"] is False
     assert by_var["IPINFO_TOKEN"]["tail4"] is None
     assert by_var["OTX_API_KEY"]["sources"] == ["otx", "otx_subscribed"]
-    assert by_var["ABUSECH_AUTH_KEY"]["sources"] == ["threatfox", "urlhaus"]
+    assert by_var["ABUSECH_AUTH_KEY"]["sources"] == ["threatfox", "urlhaus", "malwarebazaar"]
     # 死常量复活(终审 P2):DUAL_SOURCE_VARS 与 store 冻结集对账——
     # 恰好是「一 key 双源」的 var 闭集,值也逐字对齐,漂移即红。
     assert DUAL_SOURCE_VARS == {v: list(s) for v, s in _tokens.MANAGED.items()
-                                if len(s) == 2}
+                                if len(s) > 1}
     assert "supersecret-token" not in json.dumps(out)
 
 
@@ -150,11 +152,11 @@ def test_abusech_one_key_lights_both_sources_set_once(token_env, monkeypatch):
     _tokens.set_token("ABUSECH_AUTH_KEY", "abusech-k3y")
     assert os.environ["ABUSECH_AUTH_KEY"] == "abusech-k3y"
     row = {r["env_var"]: r for r in _tokens.status()}["ABUSECH_AUTH_KEY"]
-    assert row["sources"] == ["threatfox", "urlhaus"]   # 两源共用同一行/同一 var
+    assert row["sources"] == ["threatfox", "urlhaus", "malwarebazaar"]   # 三源共用同一行/同一 var(#1461)
     assert row["configured"] is True
     assert row["tail4"] == "-k3y"   # "abusech-k3y"[-4:]
     # 照 OTX 模式:双源共享 key 在冻结映射里同表
-    assert _tokens.MANAGED["ABUSECH_AUTH_KEY"] == ["threatfox", "urlhaus"]
+    assert _tokens.MANAGED["ABUSECH_AUTH_KEY"] == ["threatfox", "urlhaus", "malwarebazaar"]
 
 
 def test_abusech_clear_once_darks_both_sources_no_boot_value(
