@@ -73,6 +73,14 @@ for s in _registry.sources():
         for lit in re.findall(r"https?://[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]+", src):
             if lit in declared:
                 continue
+            # 括号包裹字面量(#1646 回修):字符类含 RFC 子定界符 (),
+            # 「(https://host/path)」会把右括号吞进 url 面(#1520 的声明值
+            # 排除只挡裸字面量,散文括号包裹的展示链不在排除面;某多端点源
+            # 加 attribution 声明后撞出这个右括号)。字面量尾部多一个无配对
+            # 「)」时剥掉再入面 —— 只影响这种散文形状,不碰真含括号的路径;
+            # 剥后值恰等声明值时仍保留(排除判据钉在原字面量上,#1520 原义)。
+            if lit.endswith(")") and lit.count("(") < lit.count(")"):
+                lit = lit[:-1]
             try:
                 lh = urlparse(lit).hostname
             except Exception:
