@@ -693,15 +693,21 @@ class TestLifespanColdStartNonBlocking:
         # 密闭:真 _startup_warm 会 enqueue_stale 重建任务,测试环境双载
         # load_db 使个别源 unloaded → 真 _coverage_building 误判扣门。
         # 生产单载下这些源 loaded,重建不扣门。
+        # #1618:warm 分支已挪后台线程,main.load_db 必须打桩——否则后台
+        # 线程在用例结束后继续真 load/真扫描,与后续用例的在飞任务/读器
+        # 互相干扰(CI 2026-12-20 run 50617604856 实红:补账任务 60s 不收口
+        # + 查询面 503 warming)。本用例只验「暖支不显式臂窗」,load 面由
+        # 下面同步 load_db() 与 tiny_db 夹具负责。
         # enqueue_stale 打桩(#611 评审):不打桩时真 _startup_warm 会往单例
         # manager 排几十条补账任务,其中三条会真 urlopen 情报源站——与
         # pytest.ini 头注「urlopen/requests 已全数 patch/mock」相悖;
         # 卸载夹具(_drain_singleton_manager)只做保险。写法同 test_startup.py。
         with patch.object(main, "_is_cold_start", return_value=False), \
+             patch("main.load_db", lambda: None), \
              patch.object(main._cold_gate, "coverage_building", return_value=False), \
              patch.object(main.manager, "enqueue_stale"):
             with TestClient(main.app) as client:
-                load_db()  # warm path 走 _startup_warm → load_db
+                load_db()  # warm path 走 _startup_warm → load_db(后台线程已桩空)
                 r = client.get("/api/db-status")
                 assert r.status_code == 200
                 assert r.json()["warming_up"] is False
