@@ -40,7 +40,7 @@ OLD_CATEGORIES = {
     "ip2proxy": "asset", "tor_exits": "asset", "x4bnet_vpn": "asset",
     "proxyscrape": "asset", "infra_services": "asset", "cdn_edges": "asset",
     "hookzof": "asset", "thespeedx": "asset",
-    "protonvpn": "asset", "nordvpn": "asset",
+    "nordvpn": "asset",
     "cloud_ranges": "asset",
     "dbip_city": "geo_asn",
     "sapics_user_country": "geo_asn",
@@ -118,7 +118,7 @@ OLD_RELIABILITY = {
     "cloudzy": 0.90,            # 波3 T2 Cloudzy VPS 段标签(2026-10-19)
     "drb_ra": 0.50, "hookzof": 0.50, "thespeedx": 0.50,
     "honyport": 0.85,          # 蜜罐观测查询源(#272,自建直接观测无转载链)
-    "protonvpn": 0.75, "nordvpn": 0.75,
+    "nordvpn": 0.75,
     "cloud_ranges": 0.95,
     "dbip_city": 0.80,
     "sapics_user_country": 0.80,

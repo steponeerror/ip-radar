@@ -43,11 +43,12 @@ def test_merge_groups_lineage_and_republish_chains():
     gorkemgun 自成一组。"""
     srcs = (sorted(config.LINEAGE_CLUSTERS)
             + ["spamhaus", "emerging_threats", "ustc_blackip",
-               "protonvpn", "x4bnet_vpn", "tor_exits", "danmeuk_tor",
+               "x4bnet_vpn", "tor_exits", "danmeuk_tor",
                "gorkemgun_sgb_blocklist", "fake_a", "fake_b"])
     g = merge_groups(srcs)
     # 组数:家族簇+spamhaus 链(firehol→spamhaus,#665)并 1 + gorkemgun
-    # 独立 1 + protonvpn 链 + tor 链 + 两个假名各一组
+    # 独立 1 + x4bnet_vpn(原 protonvpn 链随 #1768 撤源退场)+ tor 链
+    # + 两个假名各一组
     groups = {v for v in g.values()}
     assert len(groups) == 6
     assert g["spamhaus"] == g["ustc_blackip"] == g["emerging_threats"]
@@ -56,7 +57,7 @@ def test_merge_groups_lineage_and_republish_chains():
     assert g["gorkemgun_sgb_blocklist"] == "grp:gorkemgun_sgb_blocklist"
     assert g["spamhaus"] != g["gorkemgun_sgb_blocklist"]
     assert g["firehol"] == g["ipsum"] == g["greensnow"]  # 同簇同组
-    assert g["x4bnet_vpn"] == g["protonvpn"]
+    assert g["x4bnet_vpn"] == "grp:x4bnet_vpn"
     assert g["danmeuk_tor"] == g["tor_exits"]
     assert g["fake_a"] == "grp:fake_a" and g["fake_b"] == "grp:fake_b"
     assert len(g) == len(srcs)                  # 每个源都有组名

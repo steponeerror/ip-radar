@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """数据许可声明闸(#1622,#744 探索 46)。
 
-对 backend/ipdb/_sources/*.py 的每个源类做静态检查(stdlib ast,秒级,
-零新依赖,check_source_counts.py 同款工作法):
+对 backend/ipdb/_sources/*.py 的每个源类做静态检查(stdlib ast + 声明文件读法
+PyYAML(backend/requirements.txt 已带),秒级,check_source_counts.py 同款工作法):
   1. 每个源类必须声明 `data_license`(非空 str)与 `attribution`
      (dict,含非空 name/url;条款给出逐字署名串时另有 text)。
   2. `data_license` 取值必须在闭集内(下表;新值 = 有据可查的许可名,

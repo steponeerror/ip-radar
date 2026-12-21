@@ -1040,3 +1040,56 @@ def test_merged_pull_also_calls_about_sync(
     assert cm_call[1].startswith("/main/scripts/"), \
         f"检查器脚本路径应取自主检出,实际 {cm_call[1]}"
     assert cm_call[2] == "/main", f"仓库根参数应等于主检出路径,实际 {cm_call[2]}"
+
+
+
+def test_merged_pull_structure_gate_resolved_from_main_checkout(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path,
+        capsys: pytest.CaptureFixture) -> None:
+    """(#1817)合并收尾的结构闸脚本路径必须从主检出解析:从工作树跑本脚本
+    时 REPO 是工作树,合并成功后工作树已被脚本自己删掉——旧实现用 REPO 拼
+    scripts/check_changelog_structure.py 得 No such file,误报退 1(实际已合
+    且主检出已更新)。
+
+    模拟:merge_pr.REPO 指向一个「已被删掉」的工作树目录;main_checkout 是
+    tmp 里带 scripts 桩的主检出。git 命令 mock 成功并记录;python3 命令真跑
+    ——结构闸桩写标记文件证明被调用。旧实现(从 REPO 取路径)找不到桩必红。"""
+    deleted_wt = tmp_path / "deleted-worktree"
+    deleted_wt.mkdir()  # 模拟「工作树已被删掉」:REPO 仍指这里
+    main = tmp_path / "main-checkout"
+    (main / "scripts").mkdir(parents=True)
+    marker = tmp_path / "structure-gate-called.marker"
+    (main / "scripts" / "check_changelog_structure.py").write_text(
+        "import pathlib\n"
+        f"pathlib.Path({str(marker)!r}).write_text('called')\n",
+        encoding="utf-8")
+    (main / "scripts" / "check_conflict_markers.py").write_text(
+        "print('冲突标记闸绿')\n", encoding="utf-8")
+    (main / "scripts" / "sync_github_about.py").write_text(
+        "print('已一致(About 数字与现读数相同)。')\n", encoding="utf-8")
+
+    py_calls: list[tuple[list[str], pathlib.Path | None]] = []
+    real_run = merge_pr._run
+
+    def fake_run(cmd, cwd=None):  # noqa: ANN001, ANN202
+        cmds = [str(c) for c in cmd]
+        if cmds[0] == "git":
+            # 主检出的 git 校验与 pull 全部 mock 成功(_ensure_main_on_master
+            # 读 --abbrev-ref HEAD,回 master)
+            return subprocess.CompletedProcess(cmd, 0, "master\n", "")
+        py_calls.append((cmds, cwd))
+        # python3 的桩真跑,证据落盘
+        return real_run(cmd, cwd=cwd)
+
+    monkeypatch.setattr(merge_pr, "_run", fake_run)
+    monkeypatch.setattr(merge_pr, "REPO", deleted_wt)
+    rc = merge_pr._merged_pull(main)
+    out = capsys.readouterr().out
+    assert rc == 0, f"合并收尾应退 0,实际 {rc}(输出:{out})"
+    assert marker.exists(), "结构闸桩没被调用——脚本路径没落到主检出"
+    gate_cmd, gate_cwd = next(
+        (c, w) for c, w in py_calls
+        if c[1].endswith("check_changelog_structure.py"))
+    assert gate_cmd[1] == str(main / "scripts" / "check_changelog_structure.py"), \
+        f"结构闸脚本路径应从主检出解析,实际 {gate_cmd[1]}"
+    assert str(gate_cwd) == str(main), f"结构闸应 cwd 到主检出,实际 {gate_cwd}"

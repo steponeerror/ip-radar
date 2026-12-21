@@ -4,7 +4,8 @@ NordVPN server IPs mirrored by github.com/mthcht/awesome-lists (daily).
 parse_raw flattens to bare IPs at download time; server names are
 operational metadata, dropped. ``is_vpn`` asset statement with "NordVPN"
 native label; is_vpn authority stays with x4bnet. Independent vpn witness
-(distinct upstream from protonvpn — different provider, same curator).
+(distinct upstream; different provider, same curator as the retired
+protonvpn mirror, #1768).
 """
 from ._base import IpListSource
 
