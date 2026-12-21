@@ -7,7 +7,7 @@
 全量键集输入。口径:
 
 - 收哪些源:扫描器读集 = 启用、非私、非地理(#444 同款,类别不限——
-  资产类源的断言以单元 details 出现也收,audit 的 tor_exits/protonvpn
+  资产类源的断言以单元 details 出现也收,audit 的 tor_exits/x4bnet_vpn
   对需要它们;设计稿 §9);
 - 什么算指控:detail 级 verdict ∈ _ACCUSING(ipdb/_eval/accusation.
   is_accusation;#529 裁决:缺键不算,宁少算)。与 #524 调研的「同场」
