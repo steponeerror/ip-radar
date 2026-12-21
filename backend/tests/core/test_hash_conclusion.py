@@ -2,15 +2,17 @@
 
 钉什么:
 - lookup_key 对哈希键走 _hash_conclusion.conclude:不带 threat、不出
-  0–100 置信度,结论只取 malicious / not_found / benign 三值之一
-  (所有者 2026-12-11 裁:「hash 只有惡意和非惡意不打分」「叫未查出或
-  者未知」);
+  0–100 置信度,结论只取 malicious / suspicious / not_found / benign 四值之一
+  (#1667 起:suspicious 是现成的态,指控章两档,顶层保留档位;原三值口径
+  所有者 2026-12-11 裁,方案件 design-1667.md §5 改);
 - 举报源数 = 有指控行的源去掉聚合器(名字在 _logodds.DERIVED_SOURCES);
 - 组的印证(consistent with #1041 设计稿 §4.4)= 非聚合器指控源 ≥2,
   不经过衰减、不看 reliability;
 - 证据部分与 IP 路径同一套代码(assess_evidence vs _assess_classification
   逐项相等);
-- STIX:恶意的哈希行才出 Indicator,且不带 confidence / x_algorithm /
+- STIX:Indicator 门同另一条出口(to_stix_bundle)口径 —— 看组判定词
+  ∈ _ACCUSING(#1667 方案件 Q4 裁:组门下只有可疑行的哈希 Indicator
+  逐字节不变);哈希行 Indicator 不带 confidence / x_algorithm /
   扩展块 confidence / algorithm;not_found、benign 只有 File 对象;
 - 端点与批量流:哈希行同形状、键序固定;
 - 域名、URL 键照旧带 threat、不带 conclusion(字节不变门的测试面)。
@@ -160,6 +162,32 @@ def test_informational_only_not_found():
     assert n_sources == 0
 
 
+# ── 用例 2c:只有可疑行 → suspicious(#1667 方案 a 读法乙)─────────
+
+def test_suspicious_only_suspicious(tmp_path):
+    src = _KeySrc(tmp_path, {HASH_KEY: [dict(EVIDENCE, verdict="suspicious")]})
+    reg = _registry_with(tmp_path, src)
+    res = reg.lookup_key(HASH_KEY)
+    assert res["conclusion"] == "suspicious"
+    # 举报源数照数指控章发布方(可疑档也算举报,Q3 裁)
+    assert res["reporting_source_count"] == 1
+    assert res["classifications"]["c2-server"]["verdict"] == "suspicious"
+    assert res["classifications"]["c2-server"]["confidence"] is None
+
+
+# ── 用例 2d:可疑 + 恶意 → malicious,举报源数数两家(Q2/Q3 裁)────
+
+def test_suspicious_plus_malicious_malicious(tmp_path):
+    a = _KeySrc(tmp_path, {HASH_KEY: [dict(EVIDENCE, verdict="suspicious")]})
+    b = _KeySrc(tmp_path, {HASH_KEY: [dict(EVIDENCE)]})
+    b.name = "keysrc-b"
+    b.filename = "keysrc-b.csv"
+    reg = _registry_with(tmp_path, a, b)
+    res = reg.lookup_key(HASH_KEY)
+    assert res["conclusion"] == "malicious"
+    assert res["reporting_source_count"] == 2
+
+
 # ── 用例 3:只有良性行 → benign ────────────────────────────────────
 
 def test_only_benign_row_benign(tmp_path):
@@ -239,8 +267,9 @@ def _hash_result(conclusion, ctype="c2-server"):
     obs = [EvidenceObservation(source="threatfox",
                                classification_type=ctype,
                                verdict="malicious" if conclusion == "malicious"
-                               else ("benign" if conclusion == "benign"
-                                     else "informational"))]
+                               else (conclusion if conclusion == "suspicious"
+                                     else ("benign" if conclusion == "benign"
+                                           else "informational")))]
     res = _hash_conclusion.conclude(HASH_KEY, obs, {})
     res["key_type"] = "hash"
     res["raw"] = HASH_RAW
@@ -274,16 +303,38 @@ def test_stix_non_malicious_hash_no_indicator(conclusion):
     assert "indicator" not in [o["type"] for o in bundle["objects"]]
 
 
-def test_stix_conclusion_malicious_group_disagreement_no_indicator():
-    # 双保险守卫(评审 P2-4e①/变异 M6):真实路径构造不出「结论非恶意但组
-    # verdict 是指控」——守卫是给手搭的或将来漂移的不一致行准备的,这里
-    # 手搭那种不一致形状,钉住「不出 indicator」的结果不变式。
+def test_stix_suspicious_hash_indicator_group_gate():
+    # #1667 方案件 Q4 裁:哈希行 Indicator 门看组判定词(与 to_stix_bundle
+    # 同口径),不看顶层 conclusion —— 只有可疑行的哈希(conclusion 现在是
+    # suspicious)Indicator 照出,内容与 #1667 前(conclusion 曾是 malicious)
+    # 逐字节同形状:名字带组词 /suspicious,不带 confidence。
+    bundle = to_stix_bundle_for_key("hash", HASH_KEY,
+                                    _hash_result("suspicious"), [])
+    assert bundle is not None
+    text = json.dumps(bundle)
+    _stix2.parse(text, allow_custom=True)   # 往返:合法 STIX 2.1
+    inds = [o for o in bundle["objects"] if o["type"] == "indicator"]
+    assert len(inds) == 1
+    ind = inds[0]
+    assert ind["name"] == f"{HASH_KEY} — c2-server/suspicious"
+    assert ind["x_verdict"] == "suspicious"
+    assert "confidence" not in ind
+
+
+def test_stix_group_gate_not_group_conclusion():
+    # 组门不变式(原 test_stix_conclusion_malicious_group_disagreement
+    # _no_indicator,#1667 后门语义变了):门只看组判定词,顶层 conclusion
+    # 漂成什么词都不影响 Indicator 的出与不出 —— 手搭「conclusion=benign
+    # 但组 verdict 指控」的不一致形状,现在出 indicator(组指控就出)。
+    # 真实路径里这形状今天仍构造不出:组 verdict 可疑 ⇒ conclusion 至少
+    # suspicious(test_suspicious_only_suspicious);这里钉的是门的方向。
     res = _hash_result("malicious")
     res["conclusion"] = "benign"
     bundle = to_stix_bundle_for_key("hash", HASH_KEY, res, [])
     assert bundle is not None
-    assert "file" in [o["type"] for o in bundle["objects"]]
-    assert "indicator" not in [o["type"] for o in bundle["objects"]]
+    inds = [o for o in bundle["objects"] if o["type"] == "indicator"]
+    assert len(inds) == 1
+    assert inds[0]["name"] == f"{HASH_KEY} — c2-server/malicious"
 
 
 # ── 用例 9:单键端点 ────────────────────────────────────────────────

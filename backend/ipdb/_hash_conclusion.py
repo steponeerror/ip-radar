@@ -1,7 +1,12 @@
 """文件哈希的结论层(#1041,所有者 2026-12-11 裁「hash 只有惡意和非惡意,
 不打分」;「没有源列过的叫未查出」2026-12-11 10:48 裁):查文件哈希不出
-0–100 的置信度数字,只出三个词之一的结论 —— malicious(恶意)/
-not_found(未查出)/ benign(非恶意)。
+0–100 的置信度数字,只出结论词 —— malicious(恶意)/ suspicious(可疑)/
+not_found(未查出)/ benign(非恶意)。#1667(所有者 2026-12-21 令按
+方案件推荐执行,读法乙「不新增第四态 = 不发明新词」):结论层保留指控的
+档位 —— 只有可疑行(suspicious ∈ _ACCUSING,词汇表「指控证据」)的哈希
+顶层显示 suspicious,不再说过头话显示 malicious;有恶意行仍是 malicious;
+计票、打分、_ACCUSING、域名 / 网址 / IP 一律不动(方案件
+docs/reports/2026-12-20-1667-suspicious-verdict/design-1667.md §5)。
 
 纯函数:不读盘、不 import _registry(LookupInput 定义在那里,import 会
 绕回组合根),只收 Registry.lookup_key 逐源 ingest 之后手里的两样东西
@@ -18,16 +23,22 @@ from . import _logodds as _lo
 def conclusion_of(observations: list) -> tuple[str, int]:
     """哈希行的(结论, 举报源数)。
 
-    规则(设计稿 §5.1,所有者 2026-12-11 点名三个词):有指控行
-    (verdict in _ACCUSING)→ malicious;没有指控行也没有良性行
-    (verdict == "benign")→ not_found;只有良性行 → benign。
-    举报源数 = 有指控行的源里去掉聚合器源(转载别人清单的不算举报,
-    名单单一真源 = _logodds.DERIVED_SOURCES,只对表、不碰系数运算)。
+    规则(#1667 起,原设计稿 §5.1 三词 + 可疑档):有恶意行 →
+    malicious;没有恶意行、只有可疑行 → suspicious(读法乙:suspicious
+    是现成的态,不算新词);两者都没有、有良性行 → benign;什么行都没
+    有(只有 informational)→ not_found(今天不可达,用例钉住)。
+    举报源数照旧 = 所有指控章行(两档都算,Q3 裁:举报 = 指控章)的源
+    里去掉聚合器源(转载别人清单的不算举报,名单单一真源 =
+    _logodds.DERIVED_SOURCES,只对表、不碰系数运算)。
     """
     accusing = [o for o in observations if o.verdict in _ACCUSING]
+    malicious = [o for o in observations if o.verdict == "malicious"]
     benign = [o for o in observations if o.verdict == "benign"]
-    if accusing:
+    if malicious:
         conclusion = "malicious"
+    elif accusing:
+        # 指控章里只剩可疑档(#1667):源只说可疑,顶层就说可疑。
+        conclusion = "suspicious"
     elif benign:
         conclusion = "benign"
     else:

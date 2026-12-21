@@ -707,6 +707,7 @@
   "verdict.suspicious": "可疑",
   "hashConclusion.benign": "非恶意",
   "hashConclusion.malicious": "恶意",
+  "hashConclusion.suspicious": "可疑",
   "hashConclusion.not_found": "未查出",
   "hashConclusion.notFoundNote": "没有情报源列过它，不等于它是干净的",
   "hashConclusion.reportingSources": "{n} 个情报源举报",

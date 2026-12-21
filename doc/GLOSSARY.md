@@ -91,7 +91,7 @@
 - **主域名**:一个子域名所归属的、个人或单位可以自己注册的那一级域名(`a.b.example.com` 的主域名是 `example.com`),按公共后缀列表划界;正式译名见上方「改名对照」该行的括注。出处:backend/ipdb/_psl.py(registrable_domain)
 - **公共后缀列表**:Public Suffix List——Mozilla 维护的公共后缀清单(`com.cn`、`co.uk` 这类——可以在它下面直接注册名字的后缀),判主域名时用它划界;随仓快照落盘。出处:backend/ipdb/_data/public_suffix_list.dat、backend/ipdb/_psl.py(registrable_domain)
 - **关联项**:结果里与查询对象相关、可点过去接着查的条目(详情面板现称「关系」段,#1103 起关联项段并进关系段);出处:frontend/src/api.ts(RelationRef)与 frontend/src/components/RelationsSection.tsx(RelationsSection)
-- **未查出**:查一个文件哈希时,本地情报源里没有一行列出过它——这是「没有记录」,不是「干净」;文件哈希的结论只有三种:恶意(至少一个情报源有指控行)、未查出、非恶意(只有良性情报源明确说过)。所有者 2026-12-11 点名的词。出处:backend/ipdb/_hash_conclusion.py(conclusion_of)
+- **未查出**:查一个文件哈希时,本地情报源里没有一行列出过它——这是「没有记录」,不是「干净」;文件哈希的结论只有四种:恶意(至少一个情报源有恶意行)、可疑(只有可疑行——指控分两档,顶层词保留档位,#1667 裁,读法乙「不新增第四态 = 不发明新词」)、未查出、非恶意(只有良性情报源明确说过)。原三词口径所有者 2026-12-11 点名,#1667 方案件改。出处:backend/ipdb/_hash_conclusion.py(conclusion_of)
 - **留档**:文件哈希被情报源列过的记录,源不再列出之后我们自己继续保留的那份;只给文件哈希做;代码英文 `retention`。所有者 2026-12-11 已裁的词(设计稿 §10 裁决 4)。出处:backend/ipdb/_hashretention/_layout.py(default_root)
 - **超过 5 年**:留档哈希「最近一次有活动」距今满 5 年(5 × 365.25 天)的标记;单源取末见与「最近一次被列出」(last_listed)较晚者,跨源取最晚;还列着的永不标;只在页面标出,不删。所有者 2026-12-11 已裁的词(设计稿 §6)。出处:backend/ipdb/_hashretention/_query.py(_over_5y)
 
