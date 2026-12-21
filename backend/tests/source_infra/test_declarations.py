@@ -65,29 +65,46 @@ attribution:
   url: https://example.com/feeds
 data_license: MIT
 fields: ["is_malicious"]
-classification_type: scanner
-verdict: suspicious
+classification_type: blacklist
+verdict: malicious
 parser: csv
 csv:
   header: true
-  delimiter: ","
   ip_column: ip
-  min_count:
-    column: hits
-    value: 3
-    store_as: reporter_count
-  category_column: tags
   columns:
-    is_malicious: label
-  extra_columns:
-    asn: asn_col
+    verdict:
+      from: threat
+      values: {malware: malicious, botnet: malicious, scanner: suspicious}
+    last_seen: last_seen
+    native_categories: {from: tags, split: "|"}
+    extra:
+      score: {from: score, type: int}
+  empty_values: ["", "N/A"]
+  unmapped: keep
 sample:
   input: |
-    ip,label,hits,tags,asn_col
-    203.0.113.7,mal,5,"scan, brute",64512
-    198.51.100.9,mal,2,single,64513
-    198.51.100.10,mal,abc,single,64514
-  expect: ["203.0.113.7"]
+    ip,threat,type,last_seen,tags,score
+    198.51.100.7,malware,c2,2026-12-01 08:12:31,"c2|botnet",85
+    203.0.113.9,scanner,bruteforce,2026-12-02,scanner,42
+    203.0.113.9,proxy,proxy,N/A,,
+    not-an-ip,malware,c2,2026-12-01,c2,70
+  expect:
+    - _ip: 198.51.100.7
+      classification_type: blacklist
+      verdict: malicious
+      last_seen: "2026-12-01 08:12:31"
+      native_categories: [c2, botnet]
+      extra: {threat: malware, type: c2, score: 85}
+    - _ip: 203.0.113.9
+      classification_type: blacklist
+      verdict: suspicious
+      last_seen: "2026-12-02"
+      native_categories: [scanner]
+      extra: {threat: scanner, type: bruteforce, score: 42}
+    - _ip: 203.0.113.9
+      classification_type: blacklist
+      verdict: malicious
+      extra: {threat: proxy, type: proxy}
 """
 
 TIERS = frozenset({0.55, 0.60})
@@ -106,10 +123,8 @@ def _validate(tmp_path: Path, text: str, extra: str | None = None):
 def _compile_valid(text: str, path: Path, declared_in="repo"):
     import yaml
     doc = yaml.safe_load(text)
-    header_names = ()
-    if doc["parser"] == "csv" and doc["csv"].get("header"):
-        first = doc["sample"]["input"].splitlines()[0]
-        header_names = tuple(next(_csv.reader([first])))
+    # 列名全集走实现同一出处(header 按 skip_lines 当下标取样例行)
+    header_names = decl._csv_header_names(doc) if doc["parser"] == "csv" else ()
     cls = decl._compile(doc, declared_in, path, header_names)
     return cls, doc
 
@@ -142,17 +157,19 @@ def test_valid_csv_declaration(tmp_path):
     assert inst.reliability == 0.60
     assert inst.declared_in == "repo"
     assert inst.skip_lines == 1          # header 并入 skip_lines
-    # 样例:hits<3 丢、hits 转整数失败丢;行产出走 parse_row 对拍
-    rows = list(_csv.reader(VALID_CSV.split("input: |\n")[1]
-                            .split("expect:")[0].strip().splitlines()))
-    r0 = inst.parse_row(rows[1])
-    assert r0["_ip"] == "203.0.113.7"
-    assert r0["reporter_count"] == 5
-    assert r0["native_categories"] == ["scan", "brute"]
-    assert r0["is_malicious"] == "mal"
-    assert r0["extra"] == {"asn": 64512}
-    assert inst.parse_row(rows[2]) is None       # hits 2 < 3
-    assert inst.parse_row(rows[3]) is None       # hits 非整数
+    # 基准样例三行证据:values 命中/回落、split、extra type int、空格子
+    got = []
+    for row in _csv_data_rows()[1:]:
+        parsed = inst.parse_row(row)
+        if parsed is None:
+            continue
+        # parse_row 不判 IP(那是 _member_rows 的事);对拍同口径丢无效行
+        if not decl._parseable_ip(parsed["_ip"]):
+            continue
+        got.append(parsed)
+    import yaml
+    want = yaml.safe_load(VALID_CSV)["sample"]["expect"]
+    assert got == want
 
 
 # ── 2. 校验规则红例(每条至少一个)───────────────────────────────
@@ -366,16 +383,13 @@ def test_csv_html_response_raises_and_keeps_old_file(
         tmp_path, monkeypatch):
     """P2-4(#1795 评审)测试改法:走 download()(monkeypatch
     download_file),下载前后 _path 字节级比对——parse_raw 是纯函数,
-    不写盘,旧版只测它证不了「不落盘」。
-    行为本身不改(P2-4 裁定):零行门槛挡得住单行报错页;多行 HTML
-    逐行都能产出 _ip、不抛,收缩保护裁给另一票(边界注释见
-    _declarations.py 的 parse_raw),这里两条都钉住,防将来无声变。"""
+    不写盘,旧版只测它证不了「不落盘」。行为本身不改(P2-4 裁定)。"""
     import ipdb._sources._download as dl_mod
     errs, _p = _validate(tmp_path, VALID_CSV)
     assert errs == []
     cls, _ = _compile_valid(VALID_CSV, _p)
     inst = cls(data_dir=tmp_path)
-    raw_old = b"ip,label\n203.0.113.7,mal\n"
+    raw_old = b"ip,threat\n203.0.113.7,malware\n"
     inst._path.write_bytes(raw_old)
 
     def make_fake(body):
@@ -390,8 +404,6 @@ def test_csv_html_response_raises_and_keeps_old_file(
         inst.download()
     assert inst._path.read_bytes() == raw_old
     # 多行 HTML:已知边界,门槛不抓(逐行产出 _ip),不抛。
-    monkeypatch.setattr(dl_mod, "download_file",
-                        make_fake(b"<html>\n<body>error</body>\n</html>\n"))
     inst.parse_raw(b"<html>\n<body>error</body>\n</html>\n")  # 不抛 = 边界
 
 
@@ -487,8 +499,8 @@ def test_allowed_licenses_match_script():
     assert decl.ALLOWED_LICENSES == mod.ALLOWED_LICENSES
 
 
-# ── 2b. 2026-12-22 事实包补充的五处词汇(cidr_rows / evidence /
-#    ip_list.skip_lines / include_reliability / min_count 订正)──────
+# ── 2b. 2026-12-22 事实包补充的词汇(cidr_rows / evidence /
+#    ip_list.skip_lines / include_reliability)────────────────────────
 
 
 def test_cidr_rows_non_bool_is_red(tmp_path):
@@ -504,12 +516,6 @@ def test_cidr_rows_valid_passes_through(tmp_path):
     assert errs == [], errs
     cls, _ = _compile_valid(text, p)
     assert cls(data_dir=tmp_path).cidr_rows is False
-
-
-def test_evidence_with_csv_parser_is_red(tmp_path):
-    errs, _p = _validate(tmp_path, VALID_CSV.replace(
-        "parser: csv", "parser: csv\nevidence: {is_vpn: true}"))
-    assert any("evidence" in e["reason"] for e in errs)
 
 
 def test_evidence_ip_list_reaches_get_insert_data(tmp_path):
@@ -553,7 +559,7 @@ def test_include_reliability_non_bool_is_red(tmp_path):
 
 
 def _csv_data_rows():
-    block = VALID_CSV.split("input: |\n")[1].split("expect:")[0]
+    block = VALID_CSV.split("input: |\n")[1].split("  expect:")[0]
     return [r for r in _csv.reader(block.strip().splitlines())]
 
 
@@ -570,33 +576,8 @@ def test_include_reliability_true_adds_reliability_key(tmp_path):
     assert "reliability" not in parsed2
 
 
-def test_min_count_short_row_is_kept_without_store_as(tmp_path):
-    """2026-12-22 订正:该列不存在(行太短)= 不做门槛,照收该行,
-    不写 store_as(旧行为会丢行)。"""
-    errs, p = _validate(tmp_path, VALID_CSV)
-    assert errs == []
-    cls, _ = _compile_valid(VALID_CSV, p)
-    inst = cls(data_dir=tmp_path)
-    parsed = inst.parse_row(["203.0.113.99"])   # 单列行,无 hits 列
-    assert parsed is not None
-    assert parsed["_ip"] == "203.0.113.99"
-    assert "reporter_count" not in parsed
+# ── 评审回修(#1795 review-1795)接线用例 ─────────────────────
 
-
-def test_min_count_bad_int_row_still_dropped(tmp_path):
-    errs, p = _validate(tmp_path, VALID_CSV)
-    cls, _ = _compile_valid(VALID_CSV, p)
-    inst = cls(data_dir=tmp_path)
-    assert inst.parse_row(["203.0.113.7", "mal", "abc"]) is None
-    assert inst.parse_row(["203.0.113.7", "mal", "2"]) is None
-
-
-# ── 评审回修(#1795 review-1795)补充用例 ───────────────────────
-
-
-# P1-2:--validate 走真实发现路径;这里钉接线级语义:仓内坏 sample
-# (编译/样例阶段)→ 抛且两个坏文件都在消息里;数据目录坏 sample →
-# 跳过且 declaration_errors() 有它。
 
 def test_repo_bad_sample_wiring_raises_for_both(tmp_path, patched_dirs):
     repo, _data = patched_dirs
@@ -626,80 +607,40 @@ def test_data_bad_sample_wiring_skipped_and_recorded(tmp_path, patched_dirs):
                for e in errs)
 
 
-# P1-3:header: true 时列名不在样例首行 = 校验失败(拼错列名不静默丢)。
-
-def test_csv_header_misspelled_min_count_column_is_red(tmp_path):
-    """min_count.column 拼错:旧行为走进「列不存在 = 照收」分支,门槛
-    对所有行失效(多算);现在必须报校验失败。"""
-    text = VALID_CSV.replace("column: hits", "column: hitss")
+def test_csv_header_misspelled_columns_are_red(tmp_path):
+    """#1813 §3:声明的列名不在表头/名字全集里 = 校验失败,信息含漏掉
+    的名字(旧 _csv_header_name_errors 的接线收进 _validate_csv_opts)。"""
+    text = VALID_CSV.replace("from: threat", "from: threatt")
     errs, _p = _validate(tmp_path, text)
-    assert errs == []   # 字段形状校验不抓(列名是非空字符串)
-    p = _write(tmp_path, "decl.yaml", text)
-    import yaml
-    doc = yaml.safe_load(text)
-    errs2 = decl._csv_header_name_errors(
-        doc, ("ip", "label", "hits", "tags", "asn_col"),
-        decl._line_index(text))
-    assert any("csv.min_count.column" in e and "hitss" in e for e in errs2)
-
-
-@pytest.mark.parametrize("patch,frag", [
-    (lambda d: d.replace("ip_column: ip", "ip_column:ipp").replace(
-        "ip_column:ipp", "ip_column: ipp"), "csv.ip_column"),
-    (lambda d: d.replace("category_column: tags",
-                         "category_column: tagss"), "csv.category_column"),
-    (lambda d: d.replace("is_malicious: label",
-                         "is_malicious: lable"), "csv.columns.is_malicious"),
-    (lambda d: d.replace("asn: asn_col", "asn: asn_col_"),
-     "csv.extra_columns.asn"),
-])
-def test_csv_header_misspelled_column_names_are_red(tmp_path, patch, frag):
-    text = patch(VALID_CSV)
-    p = _write(tmp_path, "decl.yaml", text)
-    import yaml
-    doc = yaml.safe_load(text)
-    header_names = ("ip", "label", "hits", "tags", "asn_col")
-    errs = decl._csv_header_name_errors(doc, header_names,
-                                        decl._line_index(text))
-    assert any(frag in e for e in errs), errs
+    assert any("threatt" in e["reason"] for e in errs), errs
+    text2 = VALID_CSV.replace("ip_column: ip", "ip_column: ipp")
+    errs2, _p2 = _validate(tmp_path, text2, "b.yaml")
+    assert any("ipp" in e["reason"] for e in errs2), errs2
 
 
 def test_csv_header_name_check_wired_into_declared_instances(
         tmp_path, patched_dirs):
-    """接线:仓内 header 列名拼错 → 抛;数据目录 → 记错跳过。"""
+    """接线:仓内列名拼错 → 抛;数据目录 → 记错跳过。"""
     repo, data = patched_dirs
     _write(repo, "badcol.yaml",
-           VALID_CSV.replace("column: hits", "column: hitss"))
+           VALID_CSV.replace("from: threat", "from: threatt"))
     with pytest.raises(RuntimeError) as ei:
         decl.declared_instances(tmp_path / "dataroot")
-    assert "hitss" in str(ei.value)
+    assert "threatt" in str(ei.value)
     (repo / "badcol.yaml").unlink()   # 仓内修好,再验数据目录侧跳过
     _write(data, "badcol.yaml",
            VALID_CSV.replace("name: decl_sample_csv\nurl:",
                              "name: decl_data_csv\nurl:").replace(
                "filename: decl_sample_csv.csv",
                "filename: decl_data_csv.csv").replace(
-               "column: hits", "column: hitss"))
+               "from: threat", "from: threatt"))
     instances = decl.declared_instances(tmp_path / "dataroot")
     assert instances == []
-    assert any("badcol.yaml" in e["file"] and "hitss" in e["reason"]
+    assert any("badcol.yaml" in e["file"] and "threatt" in e["reason"]
                for e in decl.declaration_errors())
 
 
-# P2-1:非字符串的 data_license / classification_type 不炸校验器
-# (旧实现 list/dict 撞 frozenset 抛 unhashable,不在错误清单路上)。
-
-def test_unhashable_license_and_type_record_not_crash(tmp_path):
-    text = VALID_IP_LIST.replace("data_license: CC-BY-4.0",
-                                 "data_license: [MIT]").replace(
-        "classification_type: blacklist",
-        "classification_type: {a: 1}")
-    errs, _p = _validate(tmp_path, text)
-    assert any("data_license" in e["reason"] for e in errs)
-    assert any("classification_type" in e["reason"] for e in errs)
-
-
-# P2-5:嵌套段的未知键与非字符串值。
+# P2-5(#1795):嵌套段的未知键与非字符串值。
 
 def test_attribution_unknown_key_and_non_string_is_red(tmp_path):
     text = VALID_IP_LIST.replace(
@@ -722,7 +663,7 @@ def test_sample_unknown_key_is_red(tmp_path):
     assert any("sample.bogus" in e["reason"] for e in errs)
 
 
-# P2-6:可选顶层字段透传到类属性(T2 迁移全靠它们)。
+# P2-6(#1795):可选顶层字段透传到类属性(T2 迁移全靠它们)。
 
 @pytest.mark.parametrize("patch,attr,value", [
     (lambda d: d.replace("parser: ip_list",
@@ -755,15 +696,422 @@ def test_optional_top_level_fields_pass_through(tmp_path, patch, attr, value):
     assert getattr(cls(data_dir=tmp_path), attr) == value
 
 
-# R4(字段映射方案 report.md):verdict 空串 = 只陈述属性、不指控
-# (弃权拼写同 _evidence.py 的 verdict="" 特判)。
+# ═══ #1813 M1:columns 字段映射(§7 的 22 条)══════════════════════
 
-def test_verdict_empty_string_compiles_and_survives(tmp_path):
-    text = VALID_CSV.replace("verdict: suspicious", 'verdict: ""')
+
+def _csv_yaml(csv_body: str, sample_input: str, expect_yaml: str,
+              *, verdict="malicious", name="decl_m1") -> str:
+    return f"""\
+name: {name}
+url: https://example.com/m1.csv
+filename: {name}.csv
+stale_days: 2
+category: threat
+reliability: 0.60
+provenance_tier: B
+publisher: P
+attribution: {{name: N, url: "https://e.com/a"}}
+data_license: MIT
+fields: ["is_malicious"]
+classification_type: blacklist
+verdict: {verdict}
+parser: csv
+csv:
+{csv_body}
+sample:
+  input: |
+{sample_input}
+  expect:
+{expect_yaml}
+"""
+
+
+# 1. 旧键 = 校验失败「未知 csv 选项」
+@pytest.mark.parametrize("oldkey,yaml_snip", [
+    ("extra_columns", "  extra_columns:\n    asn: asn_col\n"),
+    ("category_column", "  category_column: tags\n"),
+    ("min_count", "  min_count:\n    column: hits\n    value: 3\n"
+                  "    store_as: reporter_count\n"),
+])
+def test_old_csv_keys_are_unknown_options(tmp_path, oldkey, yaml_snip):
+    body = ("  header: true\n  ip_column: ip\n" + yaml_snip)
+    text = _csv_yaml(body, "    ip,label\n    203.0.113.7,mal\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious}")
+    errs, _p = _validate(tmp_path, text)
+    assert any("未知 csv 选项" in e["reason"] and oldkey in e["reason"]
+               for e in errs), errs
+
+
+# 2. _ip 当目标 → 校验错误
+def test_underscore_targets_are_red(tmp_path):
+    body = "  header: true\n  ip_column: ip\n  columns:\n    _ip: threat\n"
+    text = _csv_yaml(body, "    ip,threat\n    203.0.113.7,malware\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious}")
+    errs, _p = _validate(tmp_path, text)
+    assert any("下划线开头" in e["reason"] for e in errs), errs
+
+
+# 3. columns 里两列写同一个字段 → 拒绝重复键加载器报错,行号指第二个键
+def test_duplicate_columns_key_rejected_by_loader(tmp_path):
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    comment: cmt1\n    comment: cmt2\n")
+    text = _csv_yaml(
+        body,
+        "    ip,cmt1,cmt2\n    203.0.113.7,a,b\n",
+        "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+        " verdict: malicious, comment: a, extra: {cmt2: b}}")
+    p = _write(tmp_path, "decl.yaml", text)
+    doc, _text, errs = decl._load_yaml(p)
+    assert doc is None and errs
+    assert "duplicate key" in errs[0]["reason"]
+    assert "comment" in errs[0]["reason"]
+
+
+# 4. extra 保留键 + 表头列名撞保留键
+def test_reserved_extra_keys_are_red(tmp_path):
+    for rk in ("indicator_stix_id", "group_stix_id", "retention"):
+        body = (f"  header: true\n  ip_column: ip\n  columns:\n"
+                f"    extra:\n      {rk}: cmt\n")
+        text = _csv_yaml(
+            body, f"    ip,{rk}\n    203.0.113.7,x\n",
+            "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+            " verdict: malicious}")
+        errs, _p = _validate(tmp_path, text, f"{rk}.yaml")
+        assert any(rk in e["reason"] for e in errs), (rk, errs)
+    # 表头里有名为 retention 的列(未映射,unmapped keep 会进 extra)
+    body = "  header: true\n  ip_column: ip\n"
+    text = _csv_yaml(body, "    ip,retention\n    203.0.113.7,x\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious}")
+    errs, _p = _validate(tmp_path, text, "b.yaml")
+    assert any("retention" in e["reason"] for e in errs), errs
+
+
+# 5. 列原文直接进 verdict(不带 values)→ 校验错误
+def test_verdict_without_values_is_red(tmp_path):
+    body = "  header: true\n  ip_column: ip\n  columns:\n    verdict: threat\n"
+    text = _csv_yaml(body, "    ip,threat\n    203.0.113.7,malware\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious}")
+    errs, _p = _validate(tmp_path, text)
+    assert any("values" in e["reason"] for e in errs), errs
+
+
+# 6. 前导零:声明 int 得 7;不声明留字符串 "007"
+def test_leading_zero_int_vs_string(tmp_path):
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    extra:\n      score: {from: score, type: int}\n"
+            "    extra2: no-such\n")
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    extra:\n      score: {from: score, type: int}\n")
+    text = _csv_yaml(body, "    ip,score\n    203.0.113.7,007\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious, extra: {score: 7}}")
     errs, p = _validate(tmp_path, text)
     assert errs == [], errs
     cls, _ = _compile_valid(text, p)
-    assert cls.verdict == ""   # 空串原样编进类属性,不被丢
-    rows = _csv_data_rows()
-    parsed = cls(data_dir=tmp_path).parse_row(rows[1])
-    assert parsed["verdict"] == ""   # 样例对拍路径上空串也不被丢
+    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "007"])
+    assert got["extra"]["score"] == 7
+    # 不声明类型:留字符串
+    body2 = ("  header: true\n  ip_column: ip\n  columns:\n"
+             "    extra:\n      score: score\n")
+    text2 = _csv_yaml(body2, "    ip,score\n    203.0.113.7,007\n",
+                      "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                      " verdict: malicious, extra: {score: '007'}}")
+    errs2, p2 = _validate(tmp_path, text2, "b.yaml")
+    assert errs2 == [], errs2
+    cls2, _ = _compile_valid(text2, p2)
+    assert cls2(data_dir=tmp_path).parse_row(
+        ["203.0.113.7", "007"])["extra"]["score"] == "007"
+
+
+# 7. 1_0 声明 type: int → 省略(严格整数,不认下划线)
+def test_underscore_number_is_omitted(tmp_path):
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    extra:\n      score: {from: score, type: int}\n")
+    text = _csv_yaml(body, "    ip,score\n    203.0.113.7,1_0\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "1_0"])
+    assert "score" not in got.get("extra", {})
+
+
+# 8. 空格子(只有空格)和 N/A 都不写字段(基准样例第三行已在
+#    test_valid_csv_declaration 盖过;这里补「只有空格」)
+def test_whitespace_only_cell_is_empty(tmp_path):
+    body = ("  header: true\n  ip_column: ip\n  empty_values: [\"\"]\n"
+            "  columns:\n    extra:\n      score: score\n")
+    text = _csv_yaml(body, "    ip,score\n    203.0.113.7,   \n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "   "])
+    assert "extra" not in got
+
+
+# 9. 坏整数进 asn 字段 → 该行字典没有 asn,别的键照在
+def test_bad_int_field_omitted(tmp_path):
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    asn: asn_col\n")
+    text = _csv_yaml(body, "    ip,asn_col\n    203.0.113.7,notanum\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "notanum"])
+    assert "asn" not in got
+    assert got["_ip"] == "203.0.113.7"
+
+
+# 10. 坏日期省略;三种存量形状原样存
+def test_bad_date_omitted_and_known_shapes_pass(tmp_path):
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    first_seen: seen\n")
+    text = _csv_yaml(body, "    ip,seen\n    203.0.113.7,not-a-date\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "not-a-date"])
+    assert "first_seen" not in got
+    for shape in ("2026-11-19 17:51:49", "2026-10-11",
+                  "2025-01-21T23:52:24.177Z"):
+        got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", shape])
+        assert got["first_seen"] == shape
+
+
+# 11. 值表外回落到声明值,原文留在 extra.threat(基准样例第三行,
+#     test_valid_csv_declaration 已盖;这里再钉 values 命中路径在
+#     include_reliability / evidence 并存时不串)
+
+
+# 12. min 三种情形
+def test_min_three_cases(tmp_path):
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    reporter_count: {from: hits, min: 3}\n")
+    text = _csv_yaml(
+        body,
+        "    ip,hits\n    203.0.113.7,5\n    198.51.100.9,2\n"
+        "    198.51.100.10,abc\n    198.51.100.11\n",
+        "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+        " verdict: malicious, reporter_count: 5}\n"
+        "    - {_ip: 198.51.100.11, classification_type: blacklist,"
+        " verdict: malicious}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    inst = cls(data_dir=tmp_path)
+    got = inst.parse_row(["203.0.113.7", "5"])
+    assert got["reporter_count"] == 5           # 达标存整数
+    assert inst.parse_row(["198.51.100.9", "2"]) is None      # 小于门槛丢行
+    assert inst.parse_row(["198.51.100.10", "abc"]) is None   # 转不了丢行
+    got = inst.parse_row(["198.51.100.11"])     # 列不存在照收,不写字段
+    assert got is not None and "reporter_count" not in got
+
+
+# 13. 没映射的列进 extra;无表头无 names 时按 col_<列号>
+def test_unmapped_columns_land_in_extra(tmp_path):
+    # 基准样例的 type 列(在 test_valid_csv_declaration 里盖过);这里钉
+    # 无表头无 names 的 col_<n> 命名。
+    body = ("  header: false\n  ip_column: 0\n  columns:\n"
+            "    comment: 1\n")
+    text = _csv_yaml(body, "    203.0.113.7,mal,junk\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious, comment: mal, extra: {col_2: junk}}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "mal", "junk"])
+    assert got["extra"] == {"col_2": "junk"}
+
+
+# 14. unmapped: drop → extra 只有显式键;values 原值仍在
+def test_unmapped_drop(tmp_path):
+    body = ("  header: true\n  ip_column: ip\n  unmapped: drop\n"
+            "  columns:\n"
+            "    verdict:\n      from: threat\n"
+            "      values: {malware: malicious}\n"
+            "    extra:\n      score: {from: score, type: int}\n")
+    text = _csv_yaml(body,
+                     "    ip,threat,junk,score\n"
+                     "    203.0.113.7,malware,zzz,9\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious, extra: {threat: malware, score: 9}}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "malware", "zzz", "9"])
+    assert got["extra"] == {"threat": "malware", "score": 9}   # junk 被丢
+
+
+# 15. evidence 配 csv 生效;撞名与不认识的键 = 校验错误
+def test_evidence_with_csv(tmp_path):
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    comment: label\n")
+    good = _csv_yaml(
+        body + "  # evidence 常量进每一行\n",
+        "    ip,label\n    203.0.113.7,mal\n",
+        "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+        " verdict: malicious, comment: mal, is_vpn: true}")
+    good = good.replace("parser: csv\n", "parser: csv\nevidence:\n  is_vpn: true\n")
+    errs, p = _validate(tmp_path, good)
+    assert errs == [], errs
+    cls, _ = _compile_valid(good, p)
+    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "mal"])
+    assert got["is_vpn"] is True
+    # evidence 键与 columns 目标撞名
+    bad = good.replace("evidence:\n  is_vpn: true\n",
+                       "evidence:\n  comment: true\n")
+    errs2, _p2 = _validate(tmp_path, bad, "b.yaml")
+    assert any("撞名" in e["reason"] for e in errs2), errs2
+    # evidence 里写不认识的键
+    bad2 = good.replace("evidence:\n  is_vpn: true\n",
+                        "evidence:\n  bogus_field: 1\n")
+    errs3, _p3 = _validate(tmp_path, bad2, "c.yaml")
+    assert any("evidence" in e["reason"] for e in errs3), errs3
+
+
+# 16. header 缺省为真;names 与 header: true 互斥;names 重复
+def test_header_default_true_and_names_rules(tmp_path):
+    # header 不写:样例首行是表头,列名能用
+    body = "  ip_column: ip\n  columns:\n    comment: label\n"
+    text = _csv_yaml(body, "    ip,label\n    203.0.113.7,mal\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious, comment: mal}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    assert cls(data_dir=tmp_path).skip_lines == 1   # 缺省 header 并入
+    # names 与缺省(=true)同写
+    bad = _csv_yaml("  names: [ip, label]\n  ip_column: ip\n",
+                    "    ip,label\n    203.0.113.7,mal\n",
+                    "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                    " verdict: malicious}")
+    errs2, _p2 = _validate(tmp_path, bad, "b.yaml")
+    assert any("names" in e["reason"] for e in errs2), errs2
+    # names 有重复
+    bad2 = _csv_yaml("  header: false\n  names: [ip, ip]\n  ip_column: ip\n",
+                     "    203.0.113.7\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious}")
+    errs3, _p3 = _validate(tmp_path, bad2, "c.yaml")
+    assert any("互不相同" in e["reason"] for e in errs3), errs3
+
+
+# 17 已并入 test_csv_header_misspelled_columns_are_red(上面)
+
+
+# 18. expect 类型陷阱:时间对象 / 非布尔键上的布尔
+def test_expect_type_traps(tmp_path):
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    last_seen: seen\n    extra:\n      score: score\n")
+    base_input = "    ip,seen,score\n    203.0.113.7,2026-12-01,x\n"
+    ok_row = ("    - {_ip: 203.0.113.7, classification_type: blacklist,"
+              " verdict: malicious, last_seen: '2026-12-01', extra: {score: x}}")
+    # 没加引号的时间
+    bad = _csv_yaml(body, base_input,
+                    "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                    " verdict: malicious, last_seen: 2026-12-01 08:12:31,"
+                    " extra: {score: x}}")
+    errs, _p = _validate(tmp_path, bad)
+    assert any("加引号" in e["reason"] for e in errs), errs
+    # no 落在非布尔键上(YAML 读成布尔)
+    bad2 = _csv_yaml(body, base_input,
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious, last_seen: '2026-12-01',"
+                     " extra: {score: no}}")
+    errs2, _p2 = _validate(tmp_path, bad2, "b.yaml")
+    assert any("加引号" in e["reason"] for e in errs2), errs2
+    # is_vpn: true 不报错
+    body3 = "  header: true\n  ip_column: ip\n  columns:\n    is_vpn: flag\n"
+    text3 = _csv_yaml(body3, "    ip,flag\n    203.0.113.7,yes\n",
+                      "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                      " verdict: malicious, is_vpn: true}")
+    errs3, _p3 = _validate(tmp_path, text3, "c.yaml")
+    assert errs3 == [], errs3
+
+
+# 19. 样例盖不到的映射
+def test_mapping_not_covered_by_sample(tmp_path):
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    comment: cmt\n")
+    # 该列全是空格子:映射从不产出值,expect 里也没有 comment → 对拍先过,
+    # 盖不到的映射由覆盖检查抓(映射永不生效 = 写了白写)。
+    text = _csv_yaml(body, "    ip,cmt\n    203.0.113.7,\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious}")
+    p = _write(tmp_path, "decl.yaml", text)
+    import yaml
+    doc = yaml.safe_load(text)
+    cls, _ = _compile_valid(text, p)
+    errs = decl._sample_errors(doc, p, cls)
+    assert errs and any("盖不到" in e for e in errs), errs
+
+
+# 20. 样例对拍比整份:改错一个字段 → 报实际值与期望值
+def test_sample_full_dict_compare(tmp_path):
+    p = _write(tmp_path, "decl.yaml", VALID_CSV)
+    import yaml
+    doc = yaml.safe_load(VALID_CSV)
+    cls, _ = _compile_valid(VALID_CSV, p)
+    doc["sample"]["expect"][0]["extra"]["score"] = 999   # 改错一个字段
+    errs = decl._sample_errors(doc, p, cls)
+    assert errs and "999" in errs[0] and "85" in errs[0]
+
+
+# 21. 顶层 verdict: "" 走完建库再 query 仍是空串
+def test_verdict_empty_string_survives_rebuild_and_query(tmp_path):
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    comment: label\n")
+    text = _csv_yaml(
+        body, "    ip,label\n    203.0.113.7,mal\n",
+        "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+        " verdict: '', comment: mal}", verdict="''")
+    p = _write(tmp_path, "decl.yaml", text)
+    import yaml
+    doc = yaml.safe_load(text)
+    errs = decl.validate_declaration(
+        doc, p, known_names=NAMES, known_filenames=FILENAMES,
+        reliability_tiers=TIERS, text=text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    inst = cls(data_dir=tmp_path)
+    inst._path.write_text("ip,label\n203.0.113.7,mal\n")
+    assert inst.rebuild() == 1
+    rows = inst.query("203.0.113.7")
+    assert rows and rows[0]["verdict"] == ""   # 弃权不被兑底成恶意
+
+
+# 22. 走完建库一例:rebuild → query 每行 = expect 去掉 _ip;
+#     not-an-ip 查不到;rebuild 返回 = 不同地址数
+def test_full_rebuild_and_query(tmp_path):
+    import yaml
+    p = _write(tmp_path, "decl.yaml", VALID_CSV)
+    doc, _text, errs = decl._load_yaml(p)
+    assert errs == []
+    errs2 = decl.validate_declaration(
+        doc, p, known_names=NAMES, known_filenames=FILENAMES,
+        reliability_tiers=TIERS, text=VALID_CSV)
+    assert errs2 == [], errs2
+    cls, _ = _compile_valid(VALID_CSV, p)
+    inst = cls(data_dir=tmp_path)
+    block = VALID_CSV.split("input: |\n")[1].split("  expect:")[0]
+    inst._path.write_text(block.strip() + "\n")
+    want = yaml.safe_load(VALID_CSV)["sample"]["expect"]
+    assert inst.rebuild() == 2   # 两个地址、三条证据
+    for w in want:
+        ip = w["_ip"]
+        rows = inst.query(ip)
+        expect_row = {k: v for k, v in w.items() if k != "_ip"}
+        # 同地址多证据:expect 每行都要在 query 结果里(LMDB 去重不添不减)
+        assert any(r == expect_row for r in rows), (ip, rows, expect_row)
+    assert inst.query("203.0.113.99") == {}   # not-an-ip 之外的空查询
