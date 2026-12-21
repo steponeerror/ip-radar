@@ -15,8 +15,9 @@ hxxp[:] 任意混斜杠数,#1823 评审 P1-1)开头的网址、③defang 或裸 
 展名排除);另收三种实档变形:哈希标签行(`- SHA256 hash: <hex>`)、
 日期前缀子弹(`- YYYY-MM-DD: <token>`)、ip:port(端口进 extra.port)。
 散文行(Received 头、时间线、注册表路径)不匹配即跳过计数,不抛;整仓
-477 个 .txt 活动档 2026-12-22 实测(修后口径):域名 4,452 / 网址 2,951 /
-哈希 2,771 / IP 行 1,621(含 ip:port)。整仓根级条目 488 个,其中 6 个
+477 个 .txt 活动档,入库面实测(修后口径;上游逐日加档,数字只对
+计量时刻负责,2026-12-22 07:20 实测):域名 4,484 / 网址 3,071 / 哈希
+2,850(键行 10,405)/ IP 行 1,621(含 ip:port)。整仓根级条目 488 个,其中 6 个
 .md 活动档与 1 个无扩展名活动档被 `*.txt` 过滤丢弃(取舍待人裁,
 #1823 评审 P2-4;清单:2022-05-15-IOCs-for-Deadbolt-Ransomware.md 等 6 份
 + 2026-02-27-IOCs-for-Alloy-Taurus-infrastructure);档名只有年份的活动档
@@ -274,7 +275,8 @@ class Unit42TimelyIocsSource(Source):
     # artex_ioc_feed 先例:只写 last_seen,时钟按它算)。
     single_timestamp_means = "last_seen"
     has_keys = True
-    # #1371 闭集,顺序 domain → url → hash(全库实测三类都有:4,108 / 3,246 / 1,987)
+    # #1371 闭集,顺序 domain → url → hash(全库实测三类都有,2026-12-22:
+    # 4,484 / 3,071 / 2,850;上游逐日加档,见模块 docstring 计量时刻注)
     key_types = ("domain", "url", "hash")
     publisher = ""                  # 缺省 = 源名(#1059):Unit42 无同运营方第二面;
                                     # 单独声明会撞 _apply_publishers 独名 fail-loud
