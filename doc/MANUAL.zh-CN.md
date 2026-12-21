@@ -665,7 +665,7 @@ docker compose up -d --build ipradar
 | threatdefence | [ThreatDefence agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections) | 攻击型 AI 智能体 IOC 行——一份 CSV 同带 IP(282 个 v4 单地址 + 1 个 v6)、域名、网址、文件哈希四面;攻击者基础设施收为 `offensive-ai-agent`(哈希行 `malware`),合法第三方共享服务端点排除并计数,/24 段跳过(一台主机一个观测);聚合器登记,MIT,不要求署名 | |
 | certsi_hashes | [SI-CERT](https://www.cert.si/misp/sha256/list.txt) | 斯洛文尼亚国家 CERT(SI-CERT)的 MISP 滚动导出——恶意软件样本哈希（一行一个 sha256，无表头 / 时间戳 / 类别列；只有哈希行、没有 IP 行；每行即一条指控 → malicious；许可原文未取得——所有者裁定直接加，不发邮件不下线(#1457 ③),无在途确认,值仅作状态标记） | |
 | malwarebazaar | [abuse.ch MalwareBazaar](https://bazaar.abuse.ch/) | 恶意软件样本哈希——abuse.ch MalwareBazaar recent 导出（48h 滚动窗；每行 sha256/md5/sha1，家族 → malware_name，收首见时间；只有哈希行、没有 IP 行；表头住在 `#` 注释行里，按显式列名解析；非商用免费 + fair use 限额，商用可能要向 Spamhaus 付费——无 CC0；与 ThreatFox/URLhaus 共用 abuse.ch Auth-Key） | 🔑 |
-| unit42_timely_iocs | [Palo Alto Networks Unit 42](https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel) | Unit 42 研究的逐活动 IOC 报告(每篇研究一个自由文本档,家族 / 活动标注取自文件标题进 `extra.activity`;严格子弹行解析——defang 或裸的域名 / 网址 / 哈希 / IPv4 子弹行照收(scheme defang 与斜杠混排、ip:port、`SHA256 hash:` 标签行与日期前缀子弹也认),发布方参照链接、合法流量分节(含 not malicious 节;impersonating / malicious 标题不跳)、Tor .onion 与 Android 包名反向域不收;网址只出网址键不派生域名键;IP + 域名 + 网址 + 哈希四面;GPL-3.0) | |
+| unit42_timely_iocs | [Palo Alto Networks Unit 42](https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel) | Unit 42 研究的逐活动 IOC 报告(每篇研究一个自由文本档,家族 / 活动标注取自文件标题进 `extra.activity`;严格子弹行解析——defang 或裸的域名 / 网址 / 哈希 / IPv4 子弹行照收(scheme defang 与斜杠混排、ip:port、`SHA256 hash:` 标签行与日期前缀子弹也认),发布方参照链接、合法流量分节(含 not malicious 节;impersonating / malicious 标题不跳)、Tor .onion 与 Android 包名反向域不收;网址只出网址键、不再派生域名类键;IP + 域名 + 网址 + 哈希四面;GPL-3.0) | |
 
 ### 地理与 ASN
 
