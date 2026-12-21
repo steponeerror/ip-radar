@@ -30,11 +30,10 @@ from uuid import uuid5
 
 from ._detail_summary import summarize_details
 from ._merge import _has_malware_family
-from ._stix_export import (_ATTRIBUTION_BY_SOURCE,
-                           _CLASSIFICATION_INDICATOR_TYPES,
+from ._stix_export import (_CLASSIFICATION_INDICATOR_TYPES,
                            _HASH_KEY_BY_ALGO, _NS, _get_src_reliability,
                            _is_authoritative, _pattern_literal,
-                           _psl_version)
+                           _psl_version, _source_attribution)
 from ._stix_model import (asof_datetime, assessment_from_dict, bundle_id,
                           evidence_id, evidence_window_pair,
                           fused_indicator_id, identity_id, malware_id,
@@ -447,9 +446,10 @@ def publisher_indicates(key_type: str, key_value: str, classifications: dict,
     团伙归属;#1017 那条自制 indicates 的正式出口)。规则照 append_related
     _objects 的第②段(_stix_export.py,只读着照做、不调它),逐条写死:
     对每个 verdict ∈ _ACCUSING 的分类组,组里的发布者行(extra.group_stix_id
-    非空,且该行的 source 出现在 related_objects 里);署名查
-    _ATTRIBUTION_BY_SOURCE(表外的源不出这条关系,记一条 warning,每源
-    一条);团伙对象必须在 raw_objects 里;related_objects 里要有指向该
+    非空,且该行的 source 出现在 related_objects 里);署名读源类
+    attribution 声明(_stix_export._source_attribution,#1742 后单一
+    出处,缺声明的源不出这条关系,记一条 warning,每源一条);团伙对象
+    必须在 raw_objects 里;related_objects 里要有指向该
     团伙的 indicates / out 项;同一(分类, 团伙)只出一条。起点 = 融合
     Indicator(id 与老端点同式),终点 = 团伙 id;关系 id 种子与老端点逐字
     相同(uuid5(_NS, "indicates|<键型>|<键值>|<分类>|<团伙 id>")),
@@ -472,7 +472,7 @@ def publisher_indicates(key_type: str, key_value: str, classifications: dict,
             gid = (o.extra or {}).get("group_stix_id")
             if not isinstance(gid, str) or not gid:
                 continue
-            attribution = _ATTRIBUTION_BY_SOURCE.get(o.source)
+            attribution = _source_attribution(o.source)
             if attribution is None:
                 if o.source not in unattributed:
                     unattributed.add(o.source)

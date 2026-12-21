@@ -429,19 +429,31 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
 
 
 # 我们产的 indicates 关系的署名(许可第②条在导出里的落点,主会话裁定
-# 2026-12-09):按证据行的 source 查表(fix-B2 ①:选源已放宽,署名不能
-# 再写死 Ransomware.live);表里没有的源不产这条关系,记 warning(宁少
-# 算)。display 只进关系 description 的「attributed by <名>」。
-_ATTRIBUTION_BY_SOURCE = {
-    "ransomware_live": {
-        "source_name": "ransomware.live",
-        "url": "https://www.ransomware.live",
-        "display": "Ransomware.live",
-        "description": ("Source: Ransomware.live — non-commercial use only; "
-                        "commercial deployments need written permission "
-                        "from Ransomware.live"),
-    },
-}
+# 2026-12-09):按证据行的 source 读源类 attribution 声明(#1742:唯一
+# 出处 = _sources/_base.py 的 ClassVar,旧导出侧静态表已删——两份表
+# 早晚会漂,漂了是许可违规;字节级比对 dev/stix-attrib-bytecheck.py
+# 改前后 cmp 一致)。display 只进关系 description 的「attributed by
+# <名>」;source_name = 声明 name 小写(stix external_references 的
+# 自由文本名,ransomware_live 恰与旧表逐字相同);license_note 拼进
+# description(缺省只有 "Source: <名>")。缺声明的源不产这条关系、
+# 记 warning(宁少算):由 test_related_objects.py 的署名守卫测试钉死
+# (#1742 裁决 = warning 改测试红;运行侧保留跳过 + warning 是兜底
+# 可见性——导出是离线动作,但端点对 append 阶段异常本来就回 200 +
+# 不追加的 bundle,抛错并不能真正「停」,测试红才是硬闸)。
+def _source_attribution(source_name: str) -> dict | None:
+    from . import _registry   # 惰性导入:与 _psl_version 同款,压依赖图
+    src = _registry.default.find_source(source_name)
+    attr = getattr(src, "attribution", None) if src is not None else None
+    if not attr or not attr.get("name") or not attr.get("url"):
+        return None
+    note = attr.get("license_note")
+    return {
+        "source_name": attr["name"].lower(),
+        "url": attr["url"],
+        "display": attr["name"],
+        "description": "Source: " + attr["name"]
+                       + (f" — {note}" if note else ""),
+    }
 
 
 def append_related_objects(bundle: dict, key_type: str, value: str,
@@ -550,7 +562,7 @@ def append_related_objects(bundle: dict, key_type: str, value: str,
                 continue
             # 署名按证据行的 source 查表(fix-B2 ①);表外的源不产这条
             # 关系,warning 一条(宁少算)。
-            attribution = _ATTRIBUTION_BY_SOURCE.get(d.get("source"))
+            attribution = _source_attribution(d.get("source"))
             if attribution is None:
                 if d.get("source") not in unattributed:
                     unattributed.add(d.get("source"))

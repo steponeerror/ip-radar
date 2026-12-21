@@ -52,8 +52,9 @@ MARKING_ID = "marking-definition--613f2e26-407d-48c7-9eca-b8e91df99dc9"
 HASH_RAW = "d41d8cd98f00b204e9800998ecf8427e"
 HASH_KEY = "md5:" + HASH_RAW
 
-# fix-B2 用:署名表(ipdb._stix_export._ATTRIBUTION_BY_SOURCE)之外的
-# 第二个关系源 fakesource_b —— 证据与对象里都不含 Ransomware.live。
+# fix-B2 用:无 attribution 声明的(#1742 后导出从源类声明读署名,这份
+# 静态表已删)第二个关系源 fakesource_b —— 证据与对象里都不含
+# Ransomware.live。
 GROUP_B_ID = "intrusion-set--0729ca3b-0800-4fdd-ae1b-9976a872b938"
 REL_IND_B_ID = "relationship--294f6d90-b4ad-45d6-9469-fdd2590e629b"
 PUB_IND_B_ID = "indicator--0001d384-2750-4faa-8362-eb3208cc6872"
@@ -168,6 +169,13 @@ class _FakeSrc(CsvSource):
     has_keys = True
     key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
     has_related_objects = True
+    # #1742:顶真源的名,署名声明也照真源逐字(_source_attribution 读
+    # 类声明,少了它我们的 indicates 关系就发不出来,一批用例会红)。
+    attribution = {"name": "Ransomware.live",
+                   "url": "https://www.ransomware.live",
+                   "license_note": ("non-commercial use only; commercial "
+                                    "deployments need written permission "
+                                    "from Ransomware.live")}
 
     def __init__(self, data_dir, rows_by_key=None, raw=None):
         super().__init__(data_dir)
@@ -197,8 +205,9 @@ class _FakeSrc(CsvSource):
 
 
 class _FakeSrcB(CsvSource):
-    """署名表之外的关系源(fix-B2 ①):形状同 _FakeSrc,名字不在
-    _ATTRIBUTION_BY_SOURCE;证据行与对象都不含 Ransomware.live。"""
+    """无署名声明的关系源(fix-B2 ①):形状同 _FakeSrc,但没有
+    attribution 声明(#1742 后导出侧署名单一出处 = 源类声明);证据行与
+    对象都不含 Ransomware.live。"""
 
     name = "fakesource_b"
     filename = "fakesource_b.csv"
@@ -654,6 +663,25 @@ def test_stix_attribution_lookup_by_source_name(client_b, caplog):
         == {REL_IND_B_ID}
     assert any("no attribution entry" in rec.message
                for rec in caplog.records)
+
+
+def test_stix_relationship_sources_must_declare_attribution():
+    """#1742 裁决 M3:署名单一出处 = 源类 attribution 声明,导出侧静态表
+    已删;能走到「我们产的 indicates」署名路径的关系源
+    (has_related_objects=True)必须带声明 —— 拿掉任何一个源的
+    attribution 本测试即红(许可违规在测试层响,不再只靠运行时
+    warning)。缺 name / url 同判不合法(声明存在但拼不出署名)。"""
+    from ipdb import _registry
+    offenders = []
+    for s in _registry.sources():
+        if not getattr(s, "has_related_objects", False):
+            continue
+        a = getattr(s, "attribution", None)
+        if not a or not a.get("name") or not a.get("url"):
+            offenders.append(s.name)
+    assert offenders == [], (
+        "sources producing our indicates relationship must declare "
+        f"attribution {{name, url}}: {offenders}")
 
 
 def test_append_skips_our_relationship_when_group_object_missing(
