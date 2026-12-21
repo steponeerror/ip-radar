@@ -154,7 +154,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"feeds manifest 补 {len(added)} 行:")
         for url, name in added:
             print(f"  + {url} # {name}")
-    else:
+    if conflicts:
+        # 同 URL 异名只报不补(#1819):人手待办没清,退出码与 --check 对齐,不写 OK 尾行
+        return 1
+    if not added:
         print("feeds manifest: OK(声明源缺行 0,未改动)")
     return 0
 
