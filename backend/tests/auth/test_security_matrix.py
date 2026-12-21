@@ -47,6 +47,8 @@ FROZEN = {
     ("GET", "/api/stix/bundle"): "keyed",   # A2:新模型 bundle 导出(同鉴权面)
     ("GET", "/api/db-status"): "open-status",
     ("GET", "/api/sources/key-types"): "admin",   # #1371:按类型总开关读改面
+    ("POST", "/api/sources/rescan"): "admin",   # #1797:运行期重扫
+    ("DELETE", "/api/sources/{name}"): "admin",  # #1797:运行期移除数据目录源
     ("PATCH", "/api/sources/key-types"): "admin",
     ("GET", "/api/sources"): "admin",
     ("PATCH", "/api/sources/{name}"): "admin",
