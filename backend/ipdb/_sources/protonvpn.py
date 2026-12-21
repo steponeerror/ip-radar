@@ -1,12 +1,27 @@
 """ProtonVPN server list — IpListSource subclass.
 
 Proton-published VPN server IPs (entry + exit columns), mirrored by
-github.com/mthcht/awesome-lists (updated daily). parse_raw flattens the CSV
-into a deduped bare-IP list at download time; server country columns are
-left to the authoritative geo axis. ``is_vpn`` asset statement with
-"ProtonVPN" native label (x4bnet_vpn precedent); is_vpn authority stays
-with x4bnet. Second independent vpn witness → breaks the vpn corroboration
-monopoly without touching the axis authority.
+github.com/mthcht/awesome-lists. parse_raw flattens the CSV into a deduped
+bare-IP list at download time; server country columns are left to the
+authoritative geo axis. ``is_vpn`` asset statement with "ProtonVPN" native
+label (x4bnet_vpn precedent); is_vpn authority stays with x4bnet. Second
+independent vpn witness → breaks the vpn corroboration monopoly without
+touching the axis authority.
+
+#1677 撤源第一步(draft PR,待人裁 Q19,2026-12-21;处置口径 =
+doc/SOURCE-ADMISSION.md §3,只做可逆登记,不删代码、不改源数):
+上游镜像 mthcht/awesome-lists 的 ProtonVPN 名单 2025-04-10 起停更
+(gh api 实测最后一次提交 2025-04-10T00:18:12Z),根因 = Proton 给
+api.protonmail.ch/vpn/logicals 加了客户端头校验(无头 400
+"Missing x-pm-appversion header",版本校验 5003,2026-12-21 实测,
+调查全文见 docs 仓 research-1677-causes.md §2.3)——本源 2026-09
+收录时的「updated daily」声明自收录第一天起就不成立,拉进来的一直
+是静态快照。建议按 §3 停用 / 撤源;is_vpn 覆盖由 x4bnet_vpn(权威)
+/ az0_vpn_ip / nordvpn 顶着,protonvpn 只占第二证人位,撤源风险低。
+撤源五步(删代码 → 清盘 ipdb._purge_removed_source → 重冻评估考题
+→ 同步源数字与手册 → CHANGELOG 死因条)在 PR 正文逐条列为所有者
+点头后的后续;保留四样(哈希留档 / alerts.db 流水 / 死因条 / 事实包)
+按 §3.3 不受撤源影响。
 """
 from ._base import IpListSource
 
@@ -26,7 +41,7 @@ class ProtonVPNSource(IpListSource):
     classification_type = "proxy"        # no vpn vocab slot; x4bnet_vpn precedent
     verdict = "suspicious"
     stale_days = 7
-    reliability = 0.75                   # provider-official data via daily mirror
+    reliability = 0.75                   # provider-official data via mirror; mirror stalled since 2025-04-10 (#1677, module docstring)
     authoritative_for = ()
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
 
