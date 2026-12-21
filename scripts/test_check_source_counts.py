@@ -1213,3 +1213,127 @@ def test_fix_preserves_crlf(tmp_path):
     assert f"keeps its {cur} sources alive" in out
     assert out.count("\r\n") == raw.count("\r\n")   # 行数不变,CRLF 全数保留
     assert "\n" not in out.replace("\r\n", "")      # 没有裸 LF
+
+
+# ── 声明文件腿(#1796):sources.d/*.yaml 并入登记口径与 --fix 补行 ──
+
+_DECL_GOOD = """name: decl_one
+description: Declared test source
+url: https://example.com/decl.txt
+category: threat
+parser: ip_list
+attribution:
+  name: Example Org
+  url: https://example.com
+"""
+
+
+def _with_declaration(tmp_path, text=_DECL_GOOD, name="decl_one"):
+    src, tokens = _mini_tree(tmp_path, with_eval_excluded=False)
+    d = tmp_path / "sources.d"
+    d.mkdir(exist_ok=True)
+    (d / f"{name}.yaml").write_text(
+        text.replace("decl_one", name), encoding="utf-8")
+    return src, tokens, d
+
+
+def test_derive_counts_yaml_source_registered_and_public(tmp_path):
+    src, tokens, d = _with_declaration(tmp_path)
+    c = csc.derive_counts(src, tokens, d)
+    assert "decl_one" in c["registered"]
+    assert "decl_one" in c["public_names"]   # 声明没有 eval_excluded,恒公开
+    assert c["declarations"]["decl_one"]["url"] == "https://example.com/decl.txt"
+
+
+def test_derive_counts_missing_decl_dir_empty(tmp_path):
+    src, tokens = _mini_tree(tmp_path)
+    c = csc.derive_counts(src, tokens, tmp_path / "no-such-dir")
+    assert c["registered"] == ["alpha", "beta", "gamma"]
+
+
+def test_derive_counts_dup_declaration_name_red(tmp_path):
+    src, tokens, d = _with_declaration(tmp_path)
+    (d / "two.yaml").write_text(_DECL_GOOD, encoding="utf-8")
+    with pytest.raises(ValueError, match="声明源名重复"):
+        csc.derive_counts(src, tokens, d)
+
+
+def test_derive_counts_declaration_python_name_clash_red(tmp_path):
+    src, tokens, d = _with_declaration(tmp_path, name="alpha")
+    with pytest.raises(ValueError, match="声明与 Python 源重名"):
+        csc.derive_counts(src, tokens, d)
+
+
+def test_derive_counts_declaration_missing_name_red(tmp_path):
+    src, tokens, d = _with_declaration(tmp_path, text="url: https://x\n")
+    with pytest.raises(ValueError, match="缺 name"):
+        csc.derive_counts(src, tokens, d)
+
+
+def test_derive_counts_yaml_syntax_error_red(tmp_path):
+    src, tokens, d = _with_declaration(
+        tmp_path, text="name: [unclosed\n  bad: : :\n")
+    with pytest.raises(ValueError, match="YAML 语法错误"):
+        csc.derive_counts(src, tokens, d)
+
+
+def _manual_fixture(tmp_path):
+    """两份手册的最小副本:附录 + threat 节表(一行锚行),供 --fix 补行。"""
+    root = tmp_path / "repo"
+    root.mkdir()
+    en = ("## Appendix: Data sources and acknowledgements\n\n"
+          "### Threat Reputation\n\n| Source | Provider | Contributes | 🔑 |\n"
+          "|---|---|---|---|\n| anchor_src | [A](https://a.example) | x | |\n")
+    zh = ("## 附录:数据源清单与致谢\n\n"
+          "### 威胁信誉\n\n| 源 | 提供方 | 贡献 | 🔑 |\n"
+          "|---|---|---|---|\n| anchor_src | [A](https://a.example) | x | |\n")
+    (root / "doc").mkdir()
+    (root / "doc/MANUAL.md").write_text(en, encoding="utf-8")
+    (root / "doc/MANUAL.zh-CN.md").write_text(zh, encoding="utf-8")
+    return root, en, zh
+
+
+def test_fix_declared_manual_rows_inserts_both_languages(tmp_path):
+    root, en, zh = _manual_fixture(tmp_path)
+    _src, _tok, d = _with_declaration(tmp_path)
+    decls = csc.derive_declarations(d, set())
+    fixed, manual = csc.fix_declared_manual_rows(root, decls)
+    assert len(fixed) == 2 and manual == []
+    en_text = (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+    zh_text = (root / "doc/MANUAL.zh-CN.md").read_text(encoding="utf-8")
+    # 英文表用 description;中文表同一行(add-lift 同款:两表行同形)
+    assert ("| decl_one | [Example Org](https://example.com) "
+            "| Declared test source | |") in en_text
+    assert ("| decl_one | [Example Org](https://example.com) "
+            "| Declared test source | |") in zh_text
+
+
+def test_fix_declared_manual_rows_parser_fallback_text(tmp_path):
+    root, _en, _zh = _manual_fixture(tmp_path)
+    d = tmp_path / "sources.d"
+    d.mkdir()
+    doc = _DECL_GOOD.replace("description: Declared test source\n", "") \
+                   .replace("parser: ip_list", "parser: csv")
+    (d / "decl_one.yaml").write_text(doc, encoding="utf-8")
+    decls = csc.derive_declarations(d, set())
+    csc.fix_declared_manual_rows(root, decls)
+    assert "| decl_one | [Example Org](https://example.com) | CSV | |" in \
+        (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+
+
+def test_fix_declared_manual_rows_idempotent_and_other_manual(tmp_path):
+    root, _en, _zh = _manual_fixture(tmp_path)
+    d = tmp_path / "sources.d"
+    d.mkdir()
+    (d / "decl_one.yaml").write_text(_DECL_GOOD, encoding="utf-8")
+    (d / "other_cat.yaml").write_text(
+        _DECL_GOOD.replace("decl_one", "other_cat").replace(
+            "category: threat", "category: other"), encoding="utf-8")
+    decls = csc.derive_declarations(d, set())
+    fixed, manual = csc.fix_declared_manual_rows(root, decls)
+    assert len(fixed) == 2
+    assert any("other_cat" in m and "没有对应小节" in m for m in manual)
+    before = (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+    fixed2, _manual2 = csc.fix_declared_manual_rows(root, decls)
+    assert fixed2 == []
+    assert (root / "doc/MANUAL.md").read_text(encoding="utf-8") == before   # 幂等
