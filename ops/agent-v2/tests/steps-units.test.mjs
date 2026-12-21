@@ -236,3 +236,24 @@ test("sourceCategoriesCli:命令失败 → ok:false + 空 Map,不抛(ITEMIZE 降
   assert.equal(r.ok, false);
   assert.equal(r.map.size, 0);
 });
+
+// ── ⑦ ensureSandboxBaseline(#1783,review-1793 P2-3:ensure 层复用语义)────────
+// 场景:轮始已拍基线,再调 ensure(RETRO/CLOSE 重入、resume)必须复用已有件字节不变——
+// 重拍会把半程逃逸洗进基线(#167 幂等同律;lib 层同态重拍/轮中变更判红见 lib-sh §4b)。
+// 本地零真仓注入:复用语义 = existsSync 短路,用哨兵件证「重入不重拍」(真仓造脏会污染
+// 并行轮次测试的基线窗,2026-12-22 实测);首拍真落盘(真仓 git status 只读)。
+test("ensureSandboxBaseline:首拍落盘;已有件(哨兵内容)重入复用字节不变(existsSync 短路不重拍)", async (t) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipr-ensure-bl-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ctx = { dir, env: process.env };
+  const f = await S.ensureSandboxBaseline(ctx);
+  assert.equal(f, path.join(dir, "00-sandbox-baseline.txt"));
+  assert.ok(fs.existsSync(f), "首拍应落盘(真仓 git status 只读)");
+  const sentinel = "sentinel:#1783 哨兵件——存在即复用,重入不得重拍(重拍=洗掉半程逃逸)";
+  fs.writeFileSync(f, `${sentinel}\n`);
+  const again = await S.ensureSandboxBaseline(ctx);
+  assert.equal(again, f, "已有件须复用同一路径");
+  assert.equal(fs.readFileSync(f, "utf8"), `${sentinel}\n`, "重入字节不变:existsSync 短路,任何脏态变化都不会触发重拍");
+});

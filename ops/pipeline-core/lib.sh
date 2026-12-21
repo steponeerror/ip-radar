@@ -141,34 +141,65 @@ ledger_append() { # #199 A3:建头+追加全段入锁(与 python _ops_store.appe
 }
 
 # sandbox_baseline [outfile] — 轮始沙箱基线(#1783,draft 待人裁):把当下 backend/ frontend/
-# 的未提交状态落成「路径 内容hash」行(git hash-object;已删/不可 hash 记 -)。轮前就有的
-# 未提交改动(实现者半路)由此不算轮的账。无参打 stdout,带参写文件。根 = 落位推导同 sandbox_assert。
+# 的未提交状态落成「XY 路径 内容hash」行(porcelain 状态位入行——review-1793 P2-1:轮内对
+# 轮前已脏文件 git add(porcelain XY 从未跟踪双问号变 staged 大写 A)也是主检出状态变更,须判红;
+# hash = git hash-object,已删/不可 hash 记 -)。轮前就有的未提交改动(实现者半路)由此不算轮的账。无参打 stdout,
+# 带参写文件(临时件+rename 原子落盘,review-1793 P2-7,#1341 writeJsonAtomic 同律:崩溃
+# 不留半件——半件只会多判红方向虽安全,但工件面一律原子)。根 = 落位推导同 sandbox_assert。
 sandbox_baseline() {
-  local out line p h
+  local out line xy p h
   if ! out="$(git -C "$ROOT" status --porcelain -uall -- backend/ frontend/ 2>/dev/null)"; then
     echo "sandbox_baseline: git status 执行失败(worktree 根: $ROOT)" >&2
     return 1
   fi
-  local body=""
+  # 一次 git hash-object --stdin-paths 批量取 hash(review-1793 P2-8:逐文件起进程在
+  # 大未跟踪目录(如 htmlcov)下有 60s 帽超时成新假红的可能)
+  local -a paths=() marks=()
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
     p="${line:3}" # porcelain XY 前缀两字符+空格;porcelain v1 对特殊字符路径加引号(本仓面 ASCII 名,不拆引号)
     if [[ -f "$ROOT/$p" ]]; then
-      h="$(git -C "$ROOT" hash-object -- "$p" 2>/dev/null)" || h="-"
+      paths+=("$p"); marks+=("1")
     else
-      h="-" # 已删/类型变更无内容可 hash
+      marks+=("0") # 已删/类型变更无内容可 hash
     fi
-    body+="${p} ${h}"$'\n'
   done <<< "$out"
-  if [[ -n "${1:-}" ]]; then printf '%s' "$body" > "$1"; else printf '%s' "$body"; fi
+  local hashes=""
+  if (( ${#paths[@]} )); then
+    if ! hashes="$(printf '%s\n' "${paths[@]}" | git -C "$ROOT" hash-object --stdin-paths 2>/dev/null)" \
+       || [[ "$(printf '%s\n' "${paths[@]}" | grep -c .)" -ne "$(printf '%s\n' "$hashes" | grep -c .)" ]]; then
+      echo "sandbox_baseline: git hash-object --stdin-paths 执行失败或行数不齐(worktree 根: $ROOT)" >&2
+      return 1
+    fi
+  fi
+  local body="" idx=1
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    xy="${line:0:2}"; p="${line:3}"
+    if [[ "${marks[idx-1]}" == "1" ]]; then
+      h="$(sed -n "${idx}p" <<< "$hashes")"
+    else
+      h="-"
+    fi
+    body+="${xy} ${p} ${h}"$'\n'
+    (( idx++ ))
+  done <<< "$out"
+  if [[ -n "${1:-}" ]]; then
+    local tmpf="$1.tmp.$$"
+    if { printf '%s' "$body" > "$tmpf" && mv -f "$tmpf" "$1"; }; then return 0; else rm -f "$tmpf"; return 1; fi
+  fi
+  printf '%s' "$body"
   return 0
 }
 
 # sandbox_assert [baseline_file] — 沙箱红线(Review Focus 1)。根 = 本文件落位推导(worktree 根),
 # 刻意不做环境覆盖。无参 = 现状 HEAD 对拍:backend/ frontend/ 必须零改动,污染即非零退出并打印
-# 清单(向后兼容;生产服务器 cron 树恒净,语义不变)。带基线文件(#1783)= 只对「轮内新增改动」
-# 判红:新增 status 行、已脏文件内容 hash 变了、未跟踪多出新名字、基线已脏文件被删——任一即红
-# 并只打印新增清单;轮前就有的脏(基线里 hash 一致)不算轮的账。
+# 清单(向后兼容;生产服务器 cron 树恒净,语义不变;判据与退出码不变——review-1793 P2-4:
+# 无参 status 也展开 -uall,未跟踪目录清单从一行变逐文件,退出码不变)。带基线文件(#1783)=
+# 只对「轮内新增改动」判红:整行(XY+路径+hash)不在基线(review-1793 P2-1:状态位变迁也算)、
+# 未跟踪多出新名字、基线行路径在当前态消失且文件不在盘上(review-1793 P2-2:轮前已脏文件
+# 在轮中被提交/还原=受控干净态,不算轮的账,与设计件 §2B 风险③「改回干净不报」对齐)——
+# 任一即红并只打印新增清单;轮前就有的脏(基线里整行一致)不算轮的账。
 sandbox_assert() {
   local out rc baseline="${1:-}"
   if ! out="$(git -C "$ROOT" status --porcelain -uall -- backend/ frontend/ 2>/dev/null)"; then
@@ -183,20 +214,23 @@ sandbox_assert() {
     fi
     return 0
   fi
-  local cur base new="" gone="" p h
+  local cur base new="" gone="" xy p h
   cur="$(sandbox_baseline)" || return 1
   if ! base="$(cat "$baseline" 2>/dev/null)"; then
     echo "sandbox_assert: 基线件不可读: $baseline" >&2
     return 1
   fi
-  # 新增/变化 = 当前行(路径+hash)不在基线;删除 = 基线行路径在当前态无同路径行
-  while IFS=' ' read -r p h; do
+  # 新增/变化 = 当前整行(XY 路径 hash)不在基线(P2-1);删除 = 基线路径在当前态无行且文件
+  # 不在盘上(P2-2:在盘=轮内被提交/还原成受控干净态,跳过)
+  while IFS=' ' read -r xy p h; do
     [[ -z "$p" ]] && continue
-    grep -qF -- "${p} ${h}" <<< "$base" || new+="${p} ${h}"$'\n'
+    grep -qF -- "${xy} ${p} ${h}" <<< "$base" || new+="${xy} ${p} ${h}"$'\n'
   done <<< "$cur"
-  while IFS=' ' read -r p h; do
+  while IFS=' ' read -r xy p h; do
     [[ -z "$p" ]] && continue
-    grep -qF -- "${p} " <<< "$cur" || gone+="DELETED ${p}"$'\n'
+    grep -qF -- "${p} " <<< "$cur" && continue
+    [[ -f "$ROOT/$p" ]] && continue
+    gone+="DELETED ${p}"$'\n'
   done <<< "$base"
   if [[ -n "$new" || -n "$gone" ]]; then
     echo "sandbox_assert: 轮内新增改动(相对轮始基线,沙箱红线,轮次判失败):" >&2

@@ -20,7 +20,7 @@ import * as budget from "./budget.mjs"; // #199 A5:09-budget.json 读数面(零�
 import { readJsonl as jsonl } from "./jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonl 拷贝收一份,行为逐字节一致)
 import { mkBreaker, readBreakerKnobs } from "../tools/breaker.mjs"; // #199 B:breaker 观察快照(只读零写;零环:breaker 只依赖 node 内置+lib.sh)
 import { itemSignature, fullDedupKey, createOpsItem, parseItemsTree, CAUSE_GROUP_BY_BUCKET, syncAnchorConflictItems } from "./ops-items.mjs"; // 条目库桥(P4 #166:接 _ops_items 同空间;#1593 锚冲突待办同步)
-import { ARTIFACTS as A, SYNTH_TRIM, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE, DISCOVER_SHORTLIST_TRANSCRIPT } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
+import { ARTIFACTS as A, SYNTH_TRIM, deepArtifactName, deepTranscriptName, DEEP_TRANSCRIPT_RE, DISCOVER_SHORTLIST_TRANSCRIPT, SANDBOX_BASELINE_ART } from "../artifacts.mjs"; // 工件名表单源(#202 C1):步写出/读面禁手抄工件名(磁盘名字节冻结,位等价判例)
 import { appendQueueRowLocked } from "../tools/queue-lock.mjs"; // #139 flock 互锁队列写口(#207 T1 ENQUEUE 消费;与 python 侧 append_queue 同构互锁)
 import { writeJsonAtomic, writeFileAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源(tmp+fsync+rename;坏件不静默)
 import { B } from "../tools/shared.mjs"; // #528 记一笔(评审):发现通道每轮帽生效值随 CLOSE 落盘(import 期值与宿主执法面同源同读数)
@@ -456,9 +456,17 @@ async function RETRO(def, ctx) {
   try { ledgerNow = fs.readFileSync(ctx.ledgerFile, "utf8"); } catch { /* 首轮无台账文件=正常 */ }
   if (!(ledgerNow ?? "").includes(`${ledgerTag}:${ctx.roundId}`))
     try { await sh("ledger_append", [ctx.type ?? "health", ctx.state?.model_face === "real" ? "pipeline-real" : "faux-pipeline", usage, `${ledgerTag}:${ctx.roundId}`], 120_000, ctx.env); } catch (e) { throw Object.assign(new Error(`台账写败:${e.message}`), { code: "ledger_failed" }); } // 台账先记(#170 起真面记 pipeline-real;faux 面标签不变向后兼容;轮次列=轮型)
-  // 沙箱红线真执行:轮内新增改动对拍(相对轮始基线,#1783;轮前已有脏不算轮的账)
-  try { const baseline = await ensureSandboxBaseline(ctx); await sh("sandbox_assert", [baseline], 60_000, ctx.env); }
-  catch (e) { throw Object.assign(new Error(`sandbox_assert rc≠0(轮内新增改动):${e.message}`), { code: "sandbox_violation" }); }
+  // 沙箱红线真执行:轮内新增改动对拍(相对轮始基线,#1783;轮前已有脏不算轮的账)。
+  // RETRO 只读(review-1793 P1-2):基线件缺失即红不补拍——补拍会把崩溃前半程 / replay 轮
+  // (runStage 对 replay_of 在场跳过拍基线,此处无 replay 守卫)的逃逸洗成基线;「无基线宁可
+  // 红不可静默洗白」由此才可达。基线由 runStage 在首相位入口拍(非 replay 轮必在)。
+  {
+    const baseline = path.join(ctx.dir, SANDBOX_BASELINE_ART);
+    if (!fs.existsSync(baseline))
+      throw Object.assign(new Error("sandbox 基线件缺失(轮始首相位必拍;缺失=半程逃逸不可判,宁红不补拍洗白)"), { code: "sandbox_violation" });
+    try { await sh("sandbox_assert", [baseline], 60_000, ctx.env); }
+    catch (e) { throw Object.assign(new Error(`sandbox_assert rc≠0(轮内新增改动):${e.message}`), { code: "sandbox_violation" }); }
+  }
   let degraded;
   try { // 候选产出失败=降级(跳过 retro,轮仍成功);台账/sandbox 失败已先行终态(C稿 §2.2 语义序)
     fs.mkdirSync(path.dirname(ctx.retroFile), { recursive: true });
@@ -1110,11 +1118,8 @@ async function ENQUEUE(def, ctx) {
 }
 
 const SCRIPT = { PROBE, VERIFY, DISPATCH, ITEMIZE, RETRO, ANCHOR_SWEEP, SAME_START_AUDIT, CLOSE, SCAN, MEASURE, ENQUEUE };
-// #1783(draft 待人裁):轮始沙箱基线工件(00-sandbox-baseline.txt,轮目录面)。不入 ARTIFACTS
-// 固定名表(同 SYNTH_TRIM 判例:固定名位等价冻结面不被新增键污染;消费方=RETRO/CLOSE 的
-// sandbox_assert 基线对拍)。resume 复用已有件不重拍(#167 幂等同律:重拍会把崩溃前半程的
-// 逃逸洗掉);replay 轮零写(replay_of 在场即跳过,审计重放不落任何新件)。
-export const SANDBOX_BASELINE_ART = "00-sandbox-baseline.txt";
+// #1783(draft 待人裁;review-1793 P2-5:件名单源迁 artifacts.mjs,此处 re-export 兼容既有 import 面)
+export { SANDBOX_BASELINE_ART };
 export async function ensureSandboxBaseline(ctx) {
   const f = path.join(ctx.dir, SANDBOX_BASELINE_ART);
   if (fs.existsSync(f)) return f; // resume/重入:复用轮始基线,不重拍

@@ -50,9 +50,9 @@ def _zai_available() -> bool:
 
 pytestmark = [
     # env_dep(retro P1-5 首例,2026-11-03):四重环境依赖——真花钱模型
-    # (glm-5.3-flash ~$0.001/发)+ zai 凭证 + node + 干净 worktree
-    # sandbox 红线(未提交改动同批跑 = sandbox_violation 红,见模块
-    # docstring)。无环境必跳、脏 worktree 必红,均与代码回归无关;
+    # (glm-5.3-flash ~$0.001/发)+ zai 凭证 + node(#1783 回修:轮内新增未提交改动
+    # 仍判 sandbox_violation,见模块 docstring;轮前已有脏不算轮的账,
+    # 不再要求全树净)。无环境必跳,均与代码回归无关;
     # scripts/pytest_ipradar.sh --no-env-dep 可整体退场。
     pytest.mark.env_dep,
     # network(#693,2026-12-01):健康轮真跑真探测全部源 URL(2026-11-30 夜

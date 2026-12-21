@@ -36,7 +36,8 @@
 //             fixtures/add/gate.json 罐装清单,命令真执行零网络)。任一 rc≠0=门红终态。
 //   REPORT    脚本:沙箱 git 提交+分支指针(rev-parse);轮产出=沙箱分支,永不自并入
 //             master(定案 8/9 停止点;人裁并入)。
-//   CLOSE     bookend:主检出 sandbox_assert 防线(轮内新增改动对拍,相对轮始基线 #1783)+ 台账行(pipeline-add 标签,lib.sh
+//   CLOSE     bookend:主检出 sandbox_assert 防线(轮内新增改动对拍,相对轮始基线 #1783;基线在轮始
+//             VERIFY 相位拍,review-1793 P0-1)+ 台账行(pipeline-add 标签,lib.sh
 //             同锁域)+ 09-budget.json(OPS_ADD_* env 面)+ 信封(stdout 末行,ENVELOPE.md)。
 //
 // ── 错误码 ── 复用 ENVELOPE.md 闭集(bad_round/model_face/empty_text/infra/
@@ -63,6 +64,7 @@ import { preModelCall, postModelCall, stepBoundary } from "./budget-guard.mjs"; 
 import { writeTerminalRoundState, writeOwnedRoundState, writeAbortRoundState } from "./round-state.mjs"; // #415:终态镜像单源——done 出口无条件写(close 已过建轮守卫);失败/中止出口经属主校验(finishFailed 每出口带 ctx);中止经不掷错包装
 import { classifyModelError } from "./model-errors.mjs"; // #777:模型失败面限流分类(账户级 429 直落终态不重试;分类判定单源在彼)
 import { readJsonLenient, writeJsonAtomic } from "../../pipeline-core/artifact-write.mjs"; // #1341:宽容读+原子写单源(坏 JSON 打一行 stderr 再回 null;轮工件 tmp+fsync+rename)
+import { SANDBOX_BASELINE_ART } from "../../pipeline-core/artifacts.mjs"; // #1783 基线件名单源(review-1793 P2-5:禁手抄磁盘名;add 引擎不引 steps,工件名表面共享)
 import * as gates from "../../pipeline-core/pipeline/gates.mjs"; // 零复制:gates.json 留痕件(appendGate 通用面)
 import { readJsonl as jsonlOf } from "../../pipeline-core/pipeline/jsonl.mjs"; // JSONL 读面单源(#562 收尾二:原本文件内联 jsonlOf 拷贝收一份,行为逐字节一致)
 import { addPromptPath } from "../run-add.mjs"; // 提示词路径(run-add 定义面;函数声明循环安全:运行时互引,discover 同律)
@@ -98,13 +100,15 @@ const LIBSH = path.join(REPO_ROOT, "ops", "pipeline-core", "lib.sh"); // 台账/
 const sh = (fn, args = [], timeoutMs = 600_000, env = process.env) => execFileP("bash",
   ["-c", `. "$0"; ${fn} "$@"`, LIBSH, ...args], { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, env: { ...env } });
 
-// #1783(draft 待人裁):轮始沙箱基线(工件面 00-sandbox-baseline.txt;steps.ensureSandboxBaseline
-// 同律,此处零复制自分不引 steps——add 引擎与 pipeline 引擎工件面独立)。resume 复用已有件
-// 不重拍(#167 幂等同律:重拍会把崩溃前半程的逃逸洗掉)。首相位(verify)后基线必在。
+// #1783(draft 待人裁):轮始沙箱基线(工件名 SANDBOX_BASELINE_ART 单源自 artifacts.mjs;
+// steps.ensureSandboxBaseline 同律,此处零复制自分不引 steps——add 引擎与 pipeline 引擎
+// 工件面独立)。resume 复用已有件不重拍(#167 幂等同律:重拍会把崩溃前半程的逃逸洗掉)。
+// 拍点 = 轮始 VERIFY 相位首行(review-1793 P0-1:模型拿到 IMPLEMENT 编码工具之前、首个
+// 会改树的步骤之前;旧稿拍在 CLOSE=主检出防线形同虚设);CLOSE 只读不补拍(P1-2 同律)。
 async function ensureSandboxBaseline(ctx) {
-  const f = path.join(ctx.dir, "00-sandbox-baseline.txt");
+  const f = path.join(ctx.dir, SANDBOX_BASELINE_ART);
   if (fs.existsSync(f)) return f;
-  await sh("sandbox_baseline", [f], 60_000, ctx.env);
+  await sh("sandbox_baseline", [f], 60_000, ctx.env); // 失败=infra 终态(fail loud:无基线宁可红不可静默洗白)
   return f;
 }
 
@@ -775,6 +779,7 @@ function composeEnvelope(checkpoint, ctx) {
 
 // VERIFY:卡消费 + roster diff + 鲜活度(证据全落 a1;域错 card_* 先炸——无卡无可记)
 async function runVerify(ctx) {
+  await ensureSandboxBaseline(ctx); // 轮始拍主检出基线(review-1793 P0-1):模型拿到编码工具之前;bootstrapRoundDir 已建轮目录,抛错走 scriptPhase 既有 catch=infra 终态
   const text = fs.existsSync(ctx.queueFile) ? fs.readFileSync(ctx.queueFile, "utf8") : "";
   const rows = parseQueueRows(text);
   const approve = rows.find((r) => r.action === "APPROVE" && r.source === ctx.source);
@@ -1047,10 +1052,13 @@ async function runReport(ctx) {
 
 // CLOSE:主检出防线 + 台账行 + 09-budget 快照(证据先于信封)
 async function runClose(ctx, checkpoint) {
-  try { // 沙箱红线真执行:轮内新增改动对拍(相对轮始基线,#1783;轮前已有脏不算轮的账)
-    const baseline = await ensureSandboxBaseline(ctx);
-    await sh("sandbox_assert", [baseline], 60_000, ctx.env);
-  }
+  // 沙箱红线真执行:轮内新增改动对拍(相对轮始基线,#1783;轮前已有脏不算轮的账)。
+  // CLOSE 只读(review-1793 P0-1/P1-2):基线在轮始 VERIFY 相位拍,此处缺件即红——
+  // 补拍会把 IMPLEMENT 半程的逃逸洗成基线(宁红不洗白)。
+  const baseline = path.join(ctx.dir, SANDBOX_BASELINE_ART);
+  if (!fs.existsSync(baseline))
+    throw Object.assign(new Error("sandbox 基线件缺失(轮始 VERIFY 必拍;缺失=半程逃逸不可判,宁红不补拍洗白)"), { code: "sandbox_violation" });
+  try { await sh("sandbox_assert", [baseline], 60_000, ctx.env); }
   catch (e) { throw Object.assign(new Error(`sandbox_assert rc≠0(轮内新增改动):${e.message}`), { code: "sandbox_violation" }); }
   const usage = ctx.usage;
   const usageStr = `in=${usage.input} out=${usage.output} total=${usage.totalTokens} cost=${usage.cost.toFixed(8)}`;
