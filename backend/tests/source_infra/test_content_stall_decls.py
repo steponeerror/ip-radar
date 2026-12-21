@@ -1,4 +1,4 @@
-"""#1677(draft PR):停更容忍窗口声明的钉住测试。
+"""#1677:停更容忍窗口声明的钉住测试。
 
 iptoasn=21 的值与消费机制已随 #1744 合入 master(那边另有一条钉);
 本文件只钉「声明值不被误动」,每个值的出处(Last-Modified 实测日期、
@@ -15,10 +15,10 @@ def test_iptoasn_content_stall_days_pinned():
 
 
 def test_cdn_edges_content_stall_days_pinned():
-    # Q20 待裁:低频属正常(≥22 天组合 CSV 逐字节不变),60 天观察期起点。
+    # Q20 所有者裁 2026-12-21:低频属正常(≥22 天组合 CSV 逐字节不变),60 天观察期起点。
     assert CdnEdgesSource.content_stall_days == 60
 
 
 def test_root_servers_content_stall_days_pinned():
-    # Q21 待裁:IANA 一年改几次,180 天长线取代「永不」36500 原案。
+    # Q21 所有者裁 2026-12-21:IANA 一年改几次,180 天长线取代「永不」36500 原案。
     assert RootServersSource.content_stall_days == 180

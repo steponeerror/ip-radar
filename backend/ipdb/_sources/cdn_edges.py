@@ -40,12 +40,12 @@ class CdnEdgesSource(Source):
     fields = ("service",)
     authoritative_for = ("service",)
     stale_days = 7                      # bulky, slow-changing range lists (cf. ip2proxy/iptoasn)
-    # #1677(draft PR,待人裁 Q20):停更容忍窗口 60 天(design-1677 §6.2
+    # #1677(2026-12-21 所有者裁 Q20):停更容忍窗口 60 天(design-1677 §6.2
     # 原案)。出处 = 上游调查(docs 仓 research-1677-causes.md §2.4,
     # 2026-12-21 实测):按 _parse 从四条 feed 重建的组合 CSV 与
     # 2026-12-18 本地件逐字节相同(sha256 前 16 位 b723bdc788170e62),
     # 即 ≥22 天网段集一字未变属正常低频;未核到官方频率承诺,60 天先跑一个月观察期再调。消费方 = #1677 停更检测
-    # 机制(PRR #1744 在途),期间为纯类属性声明。
+    # 机制(#1744,已合入 master)。
     content_stall_days = 60
     reliability = 0.95                  # publisher-self-published edge ranges (cf. tor_exits)
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
