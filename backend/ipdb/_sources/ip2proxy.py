@@ -17,6 +17,10 @@ redistributed」+ 禁第三方 raw/bulk 查询,与公开演示站查询面相抵
 doc/SOURCE-ADMISSION.md §3.3 停用(可逆,数据留盘)的代码钉死变体进
 _registry._LICENSE_DISABLED;撤源五步或书面豁免另行裁(2026-12-21 所有者裁第一步停用/摘除)。条款
 摘录与查证过程见文档仓 facts-1741-licenses.md。
+
+#1791(2026-12-22 所有者裁):上游条款要点 = LITE Agreement 禁 CSV 再分发 +
+禁第三方 raw 查询(facts-1741-licenses.md);按 2026-12-22 所有者裁决,
+第二上游条款只记录不采取动作。本源停用系其直接上游条款所致(#1747),维持不变。
 """
 import csv
 import ipaddress

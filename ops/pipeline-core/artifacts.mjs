@@ -63,6 +63,12 @@ export const SYNTH_TRIM = "07-synth-trim.json";
 // 本常量,禁手抄磁盘名)。
 export const DISCOVER_SEARCH_HEALTH = "d2-search-health.json";
 
+// #1783(draft 待人裁,review-1793 P2-5 迁此单源):轮始沙箱基线工件(00-sandbox-baseline.txt,
+// 轮目录面)。不入 ARTIFACTS 固定名表(同 SYNTH_TRIM 判例:固定名位等价冻结面不被新增键污染;
+// 消费方 = steps RETRO 与 add-round CLOSE 的 sandbox_assert 基线对拍,两边 import 本常量,
+// 禁手抄磁盘名)。resume 复用已有件不重拍(#167 幂等同律);replay 轮零写(审计重放不落新件)。
+export const SANDBOX_BASELINE_ART = "00-sandbox-baseline.txt";
+
 // 名表闭包面(清单遍历/闭包哨差集都用它;禁止 Object.keys 当名字用)。全量 26 名(#563 候选清单件两形 + #479 乙审计两件)。(#479 乙:健康轮定时同起点审计相位——SAME_START_AUDIT(RETRO 后 CLOSE 前,缺省关),sameStartAuditCli+开票出口(有碰撞/rc≠0→needs-triage 一张,超阈只落日志),--skip-large 降级旗,契约面同步)
 export const ARTIFACT_NAMES = Object.freeze(Object.values(ARTIFACTS));
 

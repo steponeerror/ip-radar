@@ -169,8 +169,8 @@ test("§3d ledger_append:备注含换行折成空格,仍一行", (t) => {
 
 // ── §4 sandbox_assert(一次性临时拷贝仓根,不碰真仓) ──────────────────
 // 为什么不用真仓:#607 票 A 评审必须改 1——npm test 并行跑的十几个轮次测试
-// (health-e2e/health-probe-chain/add-round/discover-round 等)每轮 RETRO(steps.mjs:349)
-// 和 CLOSE(add-round.mjs:1018)都调 sandbox_assert,查到即整轮判败;旧版就地往真仓
+// (health-e2e/health-probe-chain/add-round/discover-round 等)每轮 RETRO(steps.mjs 的
+// RETRO 步)和 CLOSE(add-round.mjs 的 runClose)都调 sandbox_assert,查到即整轮判败;旧版就地往真仓
 // backend/ 放污染文件的窗口会让无关轮次红(2026-11-29 评审在 /tmp 复现机制)。
 // 改法:lib.sh 的 ROOT 是落位推导(BASH_SOURCE → ../..),把 lib.sh 拷进临时仓根的
 // ops/pipeline-core/ 下,ROOT 即指临时目录;git init + 基线提交造干净态,污染/恢复全在临时仓。
@@ -206,6 +206,89 @@ test("§4 sandbox_assert:干净态零退出/污染 backend/ 非零+打印清单/
   fs.rmSync(probe, { force: true });
   const restored = shTmp("sandbox_assert");
   assert.equal(restored.status, 0, restored.stderr); // 清理后恢复零退出
+});
+
+// ── §4b sandbox_baseline + 基线对拍(#1783,draft 待人裁)────────────────
+// 场景 = #1726 当天实红样本:轮前 backend/ipdb/_ops_config.py(生产码)已脏,现行
+// HEAD 对拍判红=假红;基线对拍只判「轮内新增改动」——轮前已脏不算轮的账,轮中
+// 新增/改 hash/新增未跟踪/删除已脏文件照抓(检测力逐项不变)。
+test("§4b 基线对拍:轮前脏不红/轮中新增文件红/轮中改 hash 红/轮中删已脏文件红/轮中提交或 add 轮前脏文件(不红/红)/无参保持现状红", (t) => {
+  const root = tmpd("sandbox-baseline");
+  t.after(() => cleanup(root));
+  const libDir = path.join(root, "ops", "pipeline-core");
+  fs.mkdirSync(libDir, { recursive: true });
+  const LIBTMP = path.join(libDir, "lib.sh");
+  fs.copyFileSync(LIB, LIBTMP);
+  fs.mkdirSync(path.join(root, "backend", "ipdb"), { recursive: true });
+  fs.mkdirSync(path.join(root, "frontend", "src"), { recursive: true });
+  fs.writeFileSync(path.join(root, "backend/.gitkeep"), "");
+  fs.writeFileSync(path.join(root, "frontend/src/app.tsx"), "export default 0;\n");
+  const git = (args) => spawnSync("git",
+    ["-c", "user.name=ipr-libsh-test", "-c", "user.email=libsh@test.invalid", "-c", "commit.gpgsign=false", ...args],
+    { encoding: "utf8", cwd: root });
+  git(["init", "-q", "-b", "main"]);
+  git(["add", "-A"]);
+  const ci = git(["commit", "-qm", "baseline"]);
+  if (ci.status !== 0) return t.skip(`临时仓基线提交失败(${(ci.stderr ?? "").trim().slice(0, 120)})→ SKIP`);
+  const prodFile = path.join(root, "backend/ipdb/_ops_config.py");
+  fs.writeFileSync(prodFile, "X = 1\n"); // #1726 场景:轮始前生产码已脏(净态提交之后)
+  const shTmp = (code) => {
+    const r = spawnSync("bash", ["-c", `. '${LIBTMP}'; ${code}`], { encoding: "utf8", cwd: root });
+    return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  };
+  const BL = path.join(root, "baseline.txt");
+
+  // ① 轮前已脏:无参 assert = 现状 HEAD 对拍,判红(行为不变);基线对拍不红(假红整类消失)
+  assert.notEqual(shTmp("sandbox_assert").status, 0, "无参保持现状:轮前脏判红");
+  const bl = shTmp(`sandbox_baseline '${BL}'`);
+  assert.equal(bl.status, 0, bl.stderr);
+  const clean = shTmp(`sandbox_assert '${BL}'`);
+  assert.equal(clean.status, 0, `轮前脏+轮中不动 → 基线对拍须零退出(假红消失),实得:${clean.stderr}`);
+  const BL2 = `${BL}.again`;
+  assert.equal(shTmp(`sandbox_baseline '${BL2}'`).status, 0);
+  assert.equal(fs.readFileSync(BL, "utf8"), fs.readFileSync(BL2, "utf8"), "同态重拍基线内容须一致");
+
+  // ② 轮中新增未跟踪文件 → 红,清单含新文件名(检测力保留)
+  fs.writeFileSync(path.join(root, "backend/ipdb/_escape.py"), "y = 2\n");
+  const added = shTmp(`sandbox_assert '${BL}'`);
+  assert.notEqual(added.status, 0, "轮中新增文件须红");
+  assert.ok(added.stderr.includes("_escape.py"), `须打印新增清单,实得:${added.stderr}`);
+
+  // ③ 轮中进一步改轮前已脏文件(hash 变)→ 红(杀掉纯文本 diff 的劣质实现)
+  fs.writeFileSync(prodFile, "X = 2\n");
+  const changed = shTmp(`sandbox_assert '${BL}'`);
+  assert.notEqual(changed.status, 0, "轮中改已脏文件内容(hash 变)须红");
+  assert.ok(changed.stderr.includes("_ops_config.py"), `清单须含被改文件,实得:${changed.stderr}`);
+
+  // ④ 轮中删除基线里已脏的文件 → 红;轮前脏文件在轮中被提交(受控干净态)→ 不红(review-1793
+  // P2-2:与设计件 §2B 风险③「改回干净不报」对齐);轮前未跟踪文件被 git add(XY 变迁)→ 红
+  // (review-1793 P2-1:状态位入基线行,整行比对)
+  fs.rmSync(path.join(root, "backend/ipdb/_escape.py"), { force: true });
+  fs.rmSync(prodFile, { force: true }); // 已跟踪脏文件删掉 → 状态变 D、hash 记 "-" → 红且含名
+  const gone = shTmp(`sandbox_assert '${BL}'`);
+  assert.notEqual(gone.status, 0, "轮中删除基线已跟踪脏文件须红");
+  assert.ok(gone.stderr.includes("_ops_config.py"), `删除清单须含文件名,实得:${gone.stderr}`);
+  const predirty2 = path.join(root, "backend/ipdb/_pre_dirty2.py");
+  fs.writeFileSync(predirty2, "w = 9\n"); // 轮前未跟踪脏(进基线 bl3)
+  const bl3 = `${BL}.third`;
+  assert.equal(shTmp(`sandbox_baseline '${bl3}'`).status, 0);
+  // 轮中提交轮前未跟踪脏文件:基线行(?? 路径 hash)消失且文件在盘 → 不红(P2-2)
+  const ci2 = git(["add", predirty2]);
+  if (ci2.status !== 0) return t.skip(`临时仓 git add 失败(${(ci2.stderr ?? "").trim().slice(0, 120)})→ SKIP`);
+  const ci3 = git(["-c", "user.name=ipr-libsh-test", "-c", "user.email=libsh@test.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "commit predirty during round"]);
+  if (ci3.status !== 0) return t.skip(`临时仓提交失败(${(ci3.stderr ?? "").trim().slice(0, 120)})→ SKIP`);
+  const committed = shTmp(`sandbox_assert '${bl3}'`);
+  assert.equal(committed.status, 0, `轮中提交轮前脏文件(受控干净态)不红,实得:${committed.stderr}`);
+  // 轮前未跟踪文件被 git add(XY 从未跟踪变 staged):hash 不变但整行不在基线 → 红(P2-1)
+  const staged = path.join(root, "backend/ipdb/_staged_during_round.py");
+  fs.writeFileSync(staged, "s = 1\n");
+  const bl4 = `${BL}.fourth`;
+  assert.equal(shTmp(`sandbox_baseline '${bl4}'`).status, 0);
+  const addrc = git(["add", staged]);
+  if (addrc.status !== 0) return t.skip(`临时仓 git add 失败(${(addrc.stderr ?? "").trim().slice(0, 120)})→ SKIP`);
+  const stagedRed = shTmp(`sandbox_assert '${bl4}'`);
+  assert.notEqual(stagedRed.status, 0, "轮中对轮前未跟踪文件 git add(XY 变迁)须红");
+  assert.ok(stagedRed.stderr.includes("_staged_during_round.py"), `清单须含文件名,实得:${stagedRed.stderr}`);
 });
 
 // ── §5 提示词拆分与语法 ───────────────────────────────────────────────
