@@ -329,6 +329,14 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
         assert task.error_code == "rebuild"
         assert "停顿" in task.error
         assert icpt.replaced and icpt.replaced[0].poll() is not None  # 子进程已不在,无残留
+        # 产品侧先 _set_state("failed") 唤醒等待者,之后才 SQLite 落账 /
+        # stderr 转发 / _drop_child_staging(盘点+rmtree);读侧短轮询等暂存
+        # 清空,不赌清扫时刻 —— 满载下窗口拉大曾致瞬时断言偶发红(#1756,
+        # 写法同 _wait_ledger_rows 的等待条件先例)
+        deadline = time.monotonic() + 30
+        while list(tmp_path.glob("*.new.*")):
+            assert time.monotonic() < deadline, "终态后 30s 暂存仍未清空"
+            time.sleep(0.05)
         assert not list(tmp_path.glob("*.new.*"))  # 暂存被定点清,无残留
     finally:
         for p in icpt.procs:                      # 不给套件留孤儿子进程
