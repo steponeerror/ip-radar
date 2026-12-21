@@ -312,3 +312,31 @@ def test_t4_ipinfo_lite_member_networks_matches_rebuild(
     ev = captured[0][1][0]
     assert ev["asn"] == 4134
     assert ev["_net"] == "1.2.3.0/24"
+
+
+# ── 缺件契约统一抛 OSError(#1674 T6 PR-B;所有者 2026-12-21 裁
+# design-1674 §6 问题 2)——四类家族各一条:行路径 / CSV 行路径 /
+# harvest(test_member_networks_harvest.py)/ 自写 rebuild(abuseipdb)。
+
+def test_iplist_member_networks_missing_file_raises_os_error(tmp_path: Path):
+    """行路径:原始件缺失抛 OSError(与基类契约一致),rebuild 车道
+    自己的 exists() 护栏不受影响(rebuild 消费前先查)。"""
+    with pytest.raises(OSError):
+        list(_ListSrc(tmp_path).member_networks())
+
+
+def test_csv_member_networks_missing_file_raises_os_error(tmp_path: Path):
+    """CSV 行路径:原始件缺失抛 OSError(open() 直接抛,#1670 起如此;
+    本条把契约钉住,T6 统一后不许再改回「返空」。"""
+    with pytest.raises(OSError):
+        list(_CsvSrc(tmp_path).member_networks())
+
+
+def test_t4_abuseipdb_missing_file_raises_os_error(tmp_path: Path):
+    """自写 rebuild 家族(abuseipdb):原始件缺失抛 OSError ——
+    member_networks 走 _load_payload,read_bytes 的 FileNotFoundError
+    不被 ValueError 容错分支吞(design §2③:T4 四源本就属「抛」派,
+    钉住防回归)。"""
+    from ipdb._sources.abuseipdb import AbuseIPDBSource
+    with pytest.raises(OSError):
+        list(AbuseIPDBSource(tmp_path).member_networks())

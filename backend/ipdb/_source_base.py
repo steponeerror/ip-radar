@@ -279,15 +279,23 @@ class Source(SourceBase):
         CsvSource 同款;静音上下文里 flush 只跳日志行,记账不动)。
         采样调用方(T5)应包 quiet_harvest_logs() 静音摘要。
 
-        契约待裁(review-1721 P2-7 / review-1723):缺数据文件本车道
-        返空(与 rebuild 护栏同口径),与基类 member_networks 说明的
-        「缺件抛 OSError」不同——「文件缺」与「真没成员」采样面分不出,
-        统一契约待所有者裁。"""
+        缺件契约已统一(#1674 T6 PR-B;所有者 2026-12-21 裁 design-1674
+        §6 问题 2 推荐案「抛 OSError」,review-1758 P2-4 收窄为
+        FileNotFoundError 子类):缺数据文件本车道抛 FileNotFoundError——
+        「文件缺」与「真没成员」采样面必须分得开(镜像缺原始件 ≠ 上游
+        发了空文件,meta.json 要能分开写);rebuild 侧自己的 exists()
+        缺数据护栏(#1671 门实发:镜像缺 netapi / offensive_agency 数据
+        文件,rebuild 返 0)不受影响,消费侧(keysets._source_ips 一处盖
+        五处)接住转空并留痕。"""
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         if not self._path.exists():
-            return   # rebuild 同款缺数据护栏(#1671 门实发:镜像缺 netapi /
-                     # offensive_agency 数据文件,rebuild 返 0 而裸 harvest
-                     # 会 FileNotFoundError;成员口径 = 「这次会入库的」)
+            # review-1758 P2-4:抛 FileNotFoundError(OSError 子类)——
+            # 「缺原始件」与「目录源未接解析器(IsADirectoryError)」靠
+            # 类型分得开,不靠消息文本;消费侧 pytest.raises(OSError) 仍成立。
+            raise FileNotFoundError(
+                f"{self.name}: raw data file missing: {self._path}")
+            # 缺件契约统一(design §2③;rebuild 车道仍走自己的护栏返 0,
+            # 成员口径 =「这次会入库的」只约束 rebuild,不再约束采样面)
         bad_ts_both: set = set()   # 采样面不报告;丢弃即静音
         bad_ts_one: set = set()
         seen: dict = {}
