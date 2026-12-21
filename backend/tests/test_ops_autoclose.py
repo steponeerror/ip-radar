@@ -367,9 +367,10 @@ class _FakeRegistry:
 
 
 def _fake_source(tmp_path, name, *, age_h, stale_days=7, refresh_exempt=False,
-                 missing=False):
+                 missing=False, refresh_period_h=None):
     """最小真实属性面:_path(真临时文件,缺失面=指向不存在路径)、
-    stale_days、refresh_exempt——均 _read_mtime / staleness 判定实读。"""
+    stale_days、refresh_exempt、refresh_period_h(可选声明,#1169 源面)
+    ——均 _read_mtime / staleness 判定实读。"""
     import types
     from pathlib import Path
     p = tmp_path / f"{name}.dat"
@@ -379,7 +380,7 @@ def _fake_source(tmp_path, name, *, age_h, stale_days=7, refresh_exempt=False,
         os.utime(p, (mtime, mtime))
     return types.SimpleNamespace(
         name=name, _path=Path(p), stale_days=stale_days,
-        refresh_exempt=refresh_exempt)
+        refresh_exempt=refresh_exempt, refresh_period_h=refresh_period_h)
 
 
 def test_stale_free_sources_real(ops_env):
@@ -388,7 +389,7 @@ def test_stale_free_sources_real(ops_env):
     now = time.time()
     reg = _FakeRegistry([
         _fake_source(ops_env, "fresh_src", age_h=1.0),
-        _fake_source(ops_env, "old_src", age_h=8 * 24.0, stale_days=7),
+        _fake_source(ops_env, "old_src", age_h=15 * 24.0, stale_days=7),
         _fake_source(ops_env, "gone_src", age_h=1.0, missing=True),
         _fake_source(ops_env, "exempt_src", age_h=1.0, refresh_exempt=True),
     ])
@@ -396,6 +397,9 @@ def test_stale_free_sources_real(ops_env):
         {"fresh_src", "old_src", "gone_src", "exempt_src", "unknown_src"},
         now=now, registry=reg)
     assert got == {"fresh_src"}
+    # old_src = 15 天旧 > #1703 回修后的线 max(7×24, 0, 2×168) = 336h
+    # (#1703 回修后三参同口径,2×stale_days 档位周期参与;8 天旧已在新线内,
+    # 与 Lark 告警线一致)
 
 
 def test_stale_free_sources_observed_interval_tightens(ops_env):
@@ -410,6 +414,24 @@ def test_stale_free_sources_observed_interval_tightens(ops_env):
         _alerts.record_event("steady_src", now - (80 - i * 10) * 86400)
     assert _ops_autoclose.stale_free_sources(
         {"steady_src"}, now=now, registry=reg) == {"steady_src"}
+
+
+def test_stale_free_sources_declared_period_matches_lark_line(ops_env):
+    """#1703 回修(facts-1747):声明 refresh_period_h 的源,自动关闭线与
+    Lark 告警线同口径——stall_threshold_h 传三参(声明周期进封顶)。
+    az0_vpn_ip 一类「声明 24h 实测 10 天」的源,Lark 线封在 72h:文件
+    8 天旧 → 自动关闭不视为健康(否则「Lark 正在报停更、工单却被自动
+    关掉」)。修前只传两参、线 = max(168, 960) = 960h,本测试必红。"""
+    now = time.time()
+    reg = _FakeRegistry([
+        _fake_source(ops_env, "declared_src", age_h=8 * 24.0,
+                     refresh_period_h=24)])
+    # 5 条间隔 10 天的更新账 → 实测中位数 240h
+    for i in range(5):
+        _alerts.record_event("declared_src", now - (80 - i * 10) * 86400)
+    # Lark 线 = max(168, min(240×4, 3×24), 48) = 72h < 文件年龄 192h
+    assert _ops_autoclose.stale_free_sources(
+        {"declared_src"}, now=now, registry=reg) == set()
 
 
 # ── 评审修批 裁决①:一键关限定族,digest_ignore 一律不碰 ──

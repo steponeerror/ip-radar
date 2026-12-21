@@ -279,6 +279,8 @@ def test_median_filtered_four_surviving_gaps_still_read(alerts_db):
 
 # ── #1169:声明 refresh_period_h 的源,stale 告警线抬到 2×周期 ──────────
 
+# ── #1703:声明源的实测×4 封顶在 3×声明周期(选项②)─────────────────
+
 def test_stall_threshold_observed_capped_at_3x_declared():
     """#1703(裁决 2026-12-21,选项②):声明了 refresh_period_h 的源,
     实测×4 封在 3×声明周期——声明 24h、实测 10 天一变的源,线不再被
@@ -290,6 +292,8 @@ def test_stall_threshold_observed_capped_at_3x_declared():
     assert _alerts.stall_threshold_h(1, 12.0, 24) == pytest.approx(48.0)
     # 无声明 → 旧口径位等价(不封顶)
     assert _alerts.stall_threshold_h(1, 240.0) == pytest.approx(960.0)
+    # 实测×4 恰等于 3×声明:封顶边界不放大(18×4 = 72 = 3×24)
+    assert _alerts.stall_threshold_h(1, 18.0, 24) == pytest.approx(72.0)
 
 
 def test_stall_threshold_declared_period_wins():
