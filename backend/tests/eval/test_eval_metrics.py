@@ -581,3 +581,29 @@ def test_di_exclusive_addresses_stay_out_of_denominator():
     assert out["DI_time_earlier_first_seen"].value == 0.0
     assert out["DI_time_later_last_seen"].value == 0.0
     assert out["DI_family"].value == 0.0
+
+
+def test_other_distribution_parser_face_samples_members(tmp_path):
+    """compute_other_distribution 接 parser_face(#1674 T6 PR-B):True
+    时采样走 member_networks(替身成员与原始件刻意不同集合,采到成员
+    面 = 参数真的透传到了 sample_source_ips)。"""
+    import random as _random
+    from ipdb._eval.metrics import compute_other_distribution
+
+    raw = tmp_path / "raw.txt"
+    raw.write_text("203.0.113.1\n")   # 只在旧正则面
+
+    class _M:
+        name = "pf"
+        _path = raw
+        classification_type = "blacklist"
+
+        def member_networks(self):
+            yield "198.51.100.7/32"   # 只在解析器面
+
+        def query(self, ip):
+            return {"classification_type": "scanner"}
+
+    counts = compute_other_distribution(_M(), rng=_random.Random(0),
+                                        parser_face=True)
+    assert counts == {"scanner": 1}

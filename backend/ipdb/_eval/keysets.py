@@ -27,7 +27,8 @@ from .corpus import (
 )
 
 
-def _source_ips(source, parser_face: bool | None = None) -> list[str]:
+def _source_ips(source, parser_face: bool | None = None,
+                errors: list[str] | None = None) -> list[str]:
     """逐源当前键集: 旧面 = 原始文件 IP token 去重排序(正则全文提取,
     逐字行为见 corpus._fulltext_source_ips);新面 = member_networks()
     探测地址去重排序(#1673)。目录源(§3c)经 corpus._source_raw_text
@@ -43,26 +44,75 @@ def _source_ips(source, parser_face: bool | None = None) -> list[str]:
     coverage_check 把这类 token 直接喂 source.query → ip_to_int 严格
     ipaddress 解析抛 AddressValueError,`--sentinel rir_org` 整条炸(rc=1,
     物化编排 fail-closed 不进 gate)。键集的语义 = 引擎可被问到的地址,
-    引擎 lookup 对这类串本就答 error,留在键集里只在消费侧炸。"""
+    引擎 lookup 对这类串本就答 error,留在键集里只在消费侧炸。
+    #1674 T6 PR-B(design §2②): 键集消费侧在这一层接缺件,一处盖五处
+    (export_source_keysets / gate 两臂 / 月轮 source_keysets /
+    哨兵 coverage_check / _resolver_ips 的 root_servers)。缺件返回空
+    键集(与旧面缺件同口径),错误经可选 errors 列表带出去(哪个源、
+    哪种错,FileNotFoundError/IsADirectoryError 类型保留);不接 errors
+    的调用方行为逐字不变。裸桩(无 member_networks 方法)照旧返空
+    (test_missing_path_keyset_empty 契约),同样留痕。
+    """
+    def _record(msg: str) -> None:
+        if errors is not None:
+            errors.append(f"{getattr(source, 'name', '?')}: {msg}")
+
     if parser_face_enabled(parser_face):
-        return sorted(member_probe_ips(source))
-    return _fulltext_source_ips(source)
+        # review-1758 P2-3:except AttributeError 收窄 —— 先判方法可调用,
+        # 真 member_networks 内部的 AttributeError 不再被误记成 bare stub 吞掉。
+        if not callable(getattr(source, "member_networks", None)):
+            _record("no member_networks() (bare stub)")
+            return []
+        # review-1758 P1-3(评估侧消费,T4 四目录源 echelon/firehol/
+        # blocklist_de/cn_isp 的 member_networks 对整目录缺席静默零产出、
+        # 不抛——改它们会动生产 rebuild 行为,属 PR-C):评估侧在这里对
+        # 根路径缺席先判,与 harvest 缺件同一契约(记 FileNotFoundError
+        # 留痕 → gate 拒跑 / 月轮 keyset_errors / catalog_excluded 计入),
+        # 不再「目录没了 = 键集真空 = 假绿」。
+        p = getattr(source, "_path", None)
+        if p is not None and not Path(p).exists():
+            _record(f"FileNotFoundError: raw root missing: {p}")
+            return []
+        try:
+            return sorted(member_probe_ips(source))
+        except OSError as e:
+            # 缺原始件(FileNotFoundError)/ 目录源未接解析器(IsADirectoryError)
+            _record(f"{type(e).__name__}: {e}")
+            return []
+    ips = _fulltext_source_ips(source)
+    if errors is not None:
+        # 旧面缺件今天也是静默空集;给了 errors 的调用方(gate 拒跑)能
+        # 看见(design §2② 门脚本领域「顺手补上」)。
+        p = getattr(source, "_path", None)
+        if p is not None and not Path(p).exists():
+            _record(f"raw file missing: {p}")
+    return ips
 
 
 def export_source_keysets(sources, out_dir: Path, run_id: str,
                           corpus_fingerprint: str | None = None,
-                          now: float | None = None) -> Path:
+                          now: float | None = None,
+                          parser_face: bool | None = None) -> Path:
     """落一轮快照到 <out_dir>/<run_id>/, 返回 run 目录。
 
     逐源 <source>.txt.gz(mtime=0 确定性 gzip: 同键集字节可复现, 冻结工件
     同款要求)+ meta.json: run_id/日期/corpus_version_fingerprint
     (S22 长记忆冻结时点绑语料版本, 缺省记 null)/逐源 count。
+    parser_face(#1674 T6 PR-B):透传 _source_ips,缺省仍跟环境开关
+    (缺省关 = 旧面,生产零变化;翻缺省属 PR-C)。缺件契约(design §2②
+    月轮口径):键集取不到的源记 0 键、错名写进 meta.json 的
+    keyset_errors(非空才加键,不炸轮、不补数;P2-7 口径统一:meta.json
+    与月报 assembly_stats 同为「非空才加键」)。
     """
     run_dir = Path(out_dir) / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     counts: dict[str, int] = {}
+    keyset_errors: dict[str, str] = {}
     for s in sources:
-        ips = _source_ips(s)
+        errs: list[str] = []
+        ips = _source_ips(s, parser_face=parser_face, errors=errs)
+        if errs:
+            keyset_errors[s.name] = errs[0]
         counts[s.name] = len(ips)
         data = ("\n".join(ips) + "\n").encode() if ips else b""
         with open(run_dir / f"{s.name}.txt.gz", "wb") as f:
@@ -77,6 +127,8 @@ def export_source_keysets(sources, out_dir: Path, run_id: str,
         "corpus_version_fingerprint": corpus_fingerprint,
         "counts": counts,
     }
+    if keyset_errors:
+        meta["keyset_errors"] = keyset_errors
     (run_dir / "meta.json").write_text(
         json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
     return run_dir

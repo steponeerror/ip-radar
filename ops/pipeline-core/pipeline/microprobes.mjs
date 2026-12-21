@@ -15,7 +15,7 @@
 // 预算闸(票面 4;研究 #46:标准由轻载端执行):≤3 次/假设由工具面拒绝,第 4 次调用返回明确拒绝
 // 信封(ok:false code=budget)且不发登记行、不执行探测——未发生测量不入登记表;G_DEEP seed 计数
 // 只数已执行探测,拒绝后模型转 unresolved 轮仍过门=与门双重执法不互相误杀。
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { safeFetch } from "../tools.mjs";
 import { dupRecord } from "./budget.mjs"; // #199 A4:同参调用哈希(零环:budget 只依赖 node 内置)
 

@@ -447,3 +447,28 @@ def test_readout_missing_keyed_artifacts_sentinel(tmp_path):
     assert "本轮域名 / 网址 / 文件哈希的证据腿没出件" in text
     rows = [ln for ln in text.splitlines() if ln.startswith("| src_a |")]
     assert rows and [c.strip() for c in rows[0].strip("|").split("|")][4] == "—"
+
+
+def test_readout_wires_keyset_errors_into_stats_and_md(tmp_path):
+    """review-1758 P2-6/P1-1 接线:run_readout 把键集错名写进
+    assembly_stats.keyset_errors(非空才加键,P2-7)、catalog_excluded
+    计入,MD 诊断行「键集取不到的源数」非 0 附错名;干净轮不加键。"""
+    assets, kdir, rep = tmp_path / "assets", tmp_path / "keysets", tmp_path / "rep"
+    sources = _build_sources(tmp_path)
+    (tmp_path / "src_b.txt").unlink()   # 威胁源原始件缺席 → 键集取不到
+    reg = _FakeRegistry(sources)
+    md, _, readout = run_readout(reg, rep, assets_dir=assets, keysets_dir=kdir,
+                                 run_seed=1, run_id="rke")
+    stats = readout["assembly_stats"]
+    assert stats["catalog_excluded"] == 1
+    assert "src_b" in stats["keyset_errors"]
+    text = md.read_text()
+    assert "键集取不到的源数: 1(src_b)" in text
+    assert "目录形排除" not in text      # P1-1: 旧标签不留
+    # 对照:干净轮 stats 不带 keyset_errors 键(P2-7 与 meta.json 同口径)
+    (tmp_path / "clean").mkdir()
+    reg2 = _FakeRegistry(_build_sources(tmp_path / "clean"))
+    _, _, readout2 = run_readout(reg2, rep, assets_dir=tmp_path / "assets2",
+                                 keysets_dir=kdir, run_seed=1, run_id="rke2")
+    assert "keyset_errors" not in readout2["assembly_stats"]
+    assert readout2["assembly_stats"]["catalog_excluded"] == 0

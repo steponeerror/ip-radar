@@ -22,6 +22,7 @@
 """
 import argparse
 import json
+import logging
 import os
 import random
 import secrets
@@ -54,6 +55,30 @@ from .pairwise import pairwise_oc, source_pair_sets
 from .report import write_report
 from .suite import run_suite, write_model_report
 from .verdict import assess
+
+
+def _warn_gate_report_in_mirror() -> None:
+    """#1754 回修评审 P1-1 第二道防线(不改行为,只提醒):gate 报告落点
+    report_dir() 若随 IP_RADAR_DATA_DIR 落进 gate 镜像工作副本
+    (.eval-gate-mirror 类目录),镜像 sync 的 --delete-after 只豁免候选名,
+    跑第二个候选的 gate / 重跑会清掉上一份 gate 报告(gate 报告必附 PR
+    的硬门证据 = 证据灭失)。命中时启动打一条 WARNING,提醒显式设
+    IP_RADAR_EVAL_DIR 把报告根指回持久目录(主检出 backend/data/eval)。
+    SKILL.md 的 gate 命令已补显式 env(第一道防线);此处只对「名字含
+    mirror 或路径在 .eval-* 下」的镜像目录形态告警。"""
+    from .._paths import data_dir   # call-time 解析,cli_config.registry_data_dir 同律
+    rd, data = report_dir(), data_dir()
+    try:
+        rd.relative_to(data)
+    except ValueError:
+        return
+    if any("mirror" in seg.lower() or seg.startswith(".eval-")
+           for seg in data.parts):
+        logging.getLogger(__name__).warning(
+            "gate 报告目录 %s 落在镜像数据目录 %s 之下:镜像 sync 的 "
+            "--delete-after 会清掉非候选文件,重跑 gate 会删掉上一份 gate "
+            "报告;请显式设 IP_RADAR_EVAL_DIR 指回持久报告根",
+            rd, data)
 
 _PKG_DIR = Path(__file__).resolve().parent              # backend/ipdb/_eval
 _REPO_ROOT = _PKG_DIR.parents[2]                        # _eval -> ipdb -> backend -> repo root
@@ -457,6 +482,13 @@ def _print_sampling_skip(js, source_name: str | None = None) -> None:
               f"非 IPv4/声明外网段 {st.get('non_ipv4_tokens', 0)}")
 
 
+def _catalog_excluded(threat_srcs: list, keyset_errors: dict) -> int:
+    """月报 catalog_excluded 口径(#1674 T6 PR-B,design-1674 §6 问题 5):
+    键集取不到的源数。原口径「_path 为目录的源数」在解析器面下恒真
+    (目录源已能枚举),计数失效。"""
+    return sum(1 for s in threat_srcs if s.name in keyset_errors)
+
+
 def _load_prev_action_block(out_dir: Path) -> tuple[list, dict]:
     """上轮 action-block.json → (ActionItem 列表, header dict); 缺文件 →
     ([], {}); 坏 JSON 直接炸 —— 静默清零会丢整月携带项, 必须响。"""
@@ -596,7 +628,17 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     threat_srcs = [s for s in evaluable
                    if getattr(s, "category", None) == "threat"]
     assets_root = (Path(assets_dir) if assets_dir else _ASSETS_ROOT_DEFAULT)
-    source_keysets = {s.name: _source_ips(s) for s in threat_srcs}
+    # #1674 T6 PR-B(design §2②): 键集消费侧在 _source_ips 一层接缺件,
+    # 月轮记 0 键、错名留痕(不炸轮、不补数);catalog_excluded 改口径
+    # 为「键集取不到的源数」(design §6 问题 5:解析器面下目录源已能
+    # 枚举,「_path 是目录」恒真计数失效)。
+    ks_errors: dict[str, str] = {}
+    source_keysets: dict[str, list[str]] = {}
+    for s in threat_srcs:
+        errs: list[str] = []
+        source_keysets[s.name] = _source_ips(s, errors=errs)
+        if errs:
+            ks_errors[s.name] = errs[0]
     metas = build_all_monthly(
         assets_root, version=run_id, run_seed=run_seed,
         cloud_ranges=_cloud_v4_ranges(srcs.get("cloud_ranges")),
@@ -644,12 +686,14 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
         "actual": actual,
         "pool": actual,
         "contributing_sources": sum(1 for v in source_keysets.values() if v),
-        # 目录形源(_path 为目录, 键集提取结构性不可行, 如 blocklist_de):
-        # 键集贡献为零是形状使然, 计数披露不虚拟补
-        "catalog_excluded": sum(1 for s in threat_srcs
-                                if Path(getattr(s, "_path", "")).is_dir()),
+        # 口径(#1674 T6 PR-B): 键集取不到的源数(原「_path 为目录」恒真
+        # 计数在解析器面下失效);错名清单非空才加键(review-1758 P2-7:
+        # 与 meta.json 同口径),随 stats 落报告件(R3 对得上)。
+        "catalog_excluded": _catalog_excluded(threat_srcs, ks_errors),
         "desync": None,
     }
+    if ks_errors:
+        stats["keyset_errors"] = ks_errors
     readout["assembly_stats"] = stats
 
     prev_items, prev_header = _load_prev_action_block(out_dir)
@@ -814,8 +858,9 @@ def main(argv=None):
     if argv and argv[0] == "mirror-sync":
         sys.exit(mirror_sync_cli(argv[1:]))
     cfg = load_config(argv)
-
-    # --temporal 只读已落盘 model 历史,不碰 registry/DB —— 前置于 load_db
+    if cfg.gate:
+        # P1-1 防线:gate 流程才看报告落点(其余子命令报告落镜像无害面另议)
+        _warn_gate_report_in_mirror()
     if cfg.temporal:
         from .temporal import temporal_report
         rep = temporal_report(REPORT_DIR / "model", out_dir=REPORT_DIR)
@@ -1597,6 +1642,7 @@ def main(argv=None):
         from .gate_mirror import (GateMirrorMisalignedError,
                                   check_measurement_alignment,
                                   ensure_gate_mirror)
+        from .gate import GateKeysetUnavailable
         # 评估禁用源拒跑(先于镜像前置,便宜失败):gate 会对候选做
         # 双口径评估且消融 finally 会 re-enable —— 恒禁用红线不允许。
         if cfg.gate in excluded:
@@ -1667,6 +1713,13 @@ def main(argv=None):
             _gate_cli_fail(1, "bad_request", str(e),
                            "gate 族命令须 IP_RADAR_EVAL_ENV=gate 或未设(S37); "
                            "源名查 GET /api/sources", cfg.json)
+        except GateKeysetUnavailable as e:
+            # review-1758 P2-1:键集拒跑走既有 gate 拒跑约定 —— rc=3 +
+            # --json 信封(与镜像失配族同档;裸 SystemExit(2) 已废)。
+            _gate_cli_fail(3, "gate_keyset_unavailable",
+                           f"S7 fail-closed: gate 拒跑 —— {e}",
+                           "候选原始件缺失/不可读:重物化进镜像后重跑",
+                           cfg.json)
         if cfg.json:
             print(json.dumps(res, ensure_ascii=False, indent=1, default=str))
         else:
@@ -1742,8 +1795,13 @@ def main(argv=None):
             cov = None
         else:
             r = sentinel_probe(src, registry.lookup, seed=cfg.run_seed)
-            cov = (coverage_check(src, _source_ips(src))
+            # #1674 T6 PR-B(design §2②): 键集取不到时 coverage 走
+            # covered=None(空分母不冒充 0),原因进信息行/json reason 键。
+            cov_errs: list[str] = []
+            cov = (coverage_check(src, _source_ips(src, errors=cov_errs))
                    if r["pass"] is None else None)
+            if cov is not None and cov_errs:
+                cov["reason"] = "; ".join(cov_errs)
             if getattr(src, "has_keys", False):
                 # 混合带域名 / 网址 / 哈希的源(#1057): IP 腿之外再跑查询对象腿 —— 即使
                 # IP 腿失败也跑完, 一次性给出全部诊断, 不遮蔽另一条腿。
@@ -1785,6 +1843,8 @@ def main(argv=None):
                 c = "—" if cov["covered"] is None else f"{cov['covered']:.2%}"
                 print(f"  coverage_check(键集口径, 信息行不改 rc): "
                       f"covered={c} (n={cov['n']}, hits={cov['hits']})")
+                if cov.get("reason"):
+                    print(f"    coverage_check: 键集取不到 — {cov['reason']}")
         sys.exit(0 if r["pass"] is not False else 1)
     if cfg.all:
         # 源清单含禁用行(验收 §6-5;真注册表 sources 已剥离,禁用行从
