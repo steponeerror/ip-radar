@@ -236,9 +236,12 @@ class TestEvalRoutes:
         # 无报告的源 → null(tiny_db 里 ipinfo_lite 有数据必在)
         assert by["ipinfo_lite"]["eval"] is None
 
-    def test_reader_default_dir_is_backend_data_eval(self, monkeypatch):
-        """默认路径回归(演练实抓):_eval_reader 无环境变量时必须指向
-        backend/data/eval;修复前 parents[2] 指向 repo/data/eval,端点恒空。"""
+    def test_reader_default_dir_derives_from_data_dir(self, monkeypatch):
+        """#1700 缺省路径回归:无 IP_RADAR_EVAL_DIR 时 _eval_reader 指向
+        <data_dir>/eval(conftest 顶部兑底的临时数据树)。旧钉
+        backend/data/eval 的演练回归(reader 根指错仓层、端点恒空)由
+        test_paths.py 的 data_dir 派生对拍继续覆盖。"""
         monkeypatch.delenv("IP_RADAR_EVAL_DIR", raising=False)
+        from ipdb import _paths
         from ipdb._eval_reader import _dir
-        assert _dir().parts[-3:] == ("backend", "data", "eval")
+        assert _dir() == _paths.data_dir() / "eval"

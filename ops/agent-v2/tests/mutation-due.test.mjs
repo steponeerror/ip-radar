@@ -72,6 +72,17 @@ test("腿坏件不算上次运行:最新件变异腿 failure/无腿 → 取旧�
   assert.equal(none.last_run, null, "坏件/无腿件不得充当上次运行");
 });
 
+test("缺省随 IP_RADAR_DATA_DIR 派生(#1700,#1754 评审 P2-2):只设 DATA_DIR 不设 EVAL_DIR → 读 <data_dir>/eval/monthly,不再分叉到 ROOT/backend/data/eval", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mut-due-"));
+  const dir = path.join(tmp, "eval", "monthly", "model");
+  fs.mkdirSync(dir, { recursive: true });
+  const now = new Date("2026-11-15T00:00:00Z");
+  seedReport(dir, "quality-report-20261110-000000.json", { generatedAt: iso(now, 5), legs: [true] });
+  const r = mutationCheckDue({ IP_RADAR_DATA_DIR: tmp }, now);
+  assert.equal(r.due, false);
+  assert.equal(r.last_run, iso(now, 5).slice(0, 10));
+});
+
 test("appendMutationCheckDue:retro 件在场补字段(writeJson 同格式);缺席静默不炸", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mut-due-"));
   const prev = process.env.IP_RADAR_EVAL_DIR;
