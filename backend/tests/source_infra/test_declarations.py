@@ -123,10 +123,18 @@ def _validate(tmp_path: Path, text: str, extra: str | None = None):
 def _compile_valid(text: str, path: Path, declared_in="repo"):
     import yaml
     doc = yaml.safe_load(text)
-    # 列名全集走实现同一出处(header 按 skip_lines 当下标取样例行)
-    header_names = decl._csv_header_names(doc) if doc["parser"] == "csv" else ()
-    cls = decl._compile(doc, declared_in, path, header_names)
+    # #1814:_compile 不再收 header_names,运行时对照来自真表头。
+    cls = decl._compile(doc, declared_in, path)
     return cls, doc
+
+
+def _bound(cls, doc, tmp_path):
+    """直接喂 parse_row 的测试用(#1814):先按样例首行(names)设列名
+    对照——运行时这条对照在 parse_raw / _member_rows 读真表头时建,
+    测试里不走盘,用与校验期同一出处。"""
+    inst = cls(data_dir=tmp_path)
+    inst._decl_bind = decl._sample_bind(doc)
+    return inst
 
 
 # ── 1. 合法声明编译 + 样例对拍 ─────────────────────────────────────
@@ -151,7 +159,7 @@ def test_valid_csv_declaration(tmp_path):
     errs, p = _validate(tmp_path, VALID_CSV)
     assert errs == []
     cls, _doc = _compile_valid(VALID_CSV, p)
-    inst = cls(data_dir=tmp_path)
+    inst = _bound(cls, _doc, tmp_path)
     assert isinstance(inst, CsvSource)
     assert inst.name == "decl_sample_csv"
     assert inst.reliability == 0.60
@@ -403,8 +411,11 @@ def test_csv_html_response_raises_and_keeps_old_file(
     with pytest.raises(RuntimeError):
         inst.download()
     assert inst._path.read_bytes() == raw_old
-    # 多行 HTML:已知边界,门槛不抓(逐行产出 _ip),不抛。
-    inst.parse_raw(b"<html>\n<body>error</body>\n</html>\n")  # 不抛 = 边界
+    # 多行 HTML:#1814 起下载期走全文,这些行全是 ip_bad、kept=0
+    # → 抛(旧「单行报错页才抛」的边界随全文走查关闭,收缩保护不再
+    # 裁给另一张票)。
+    with pytest.raises(RuntimeError):
+        inst.parse_raw(b"<html>\n<body>error</body>\n</html>\n")
 
 
 # ── 5. _discover_sources 两个目录的失败语义 ────────────────────────
@@ -568,11 +579,11 @@ def test_include_reliability_true_adds_reliability_key(tmp_path):
         "csv:\n", "csv:\n  include_reliability: true\n")
     errs, p = _validate(tmp_path, text)
     assert errs == [], errs
-    cls, _ = _compile_valid(text, p)
-    parsed = cls(data_dir=tmp_path).parse_row(_csv_data_rows()[1])
+    cls, doc = _compile_valid(text, p)
+    parsed = _bound(cls, doc, tmp_path).parse_row(_csv_data_rows()[1])
     assert parsed["reliability"] == 0.60
-    cls2, _ = _compile_valid(VALID_CSV, p)
-    parsed2 = cls2(data_dir=tmp_path).parse_row(_csv_data_rows()[1])
+    cls2, doc2 = _compile_valid(VALID_CSV, p)
+    parsed2 = _bound(cls2, doc2, tmp_path).parse_row(_csv_data_rows()[1])
     assert "reliability" not in parsed2
 
 
@@ -811,8 +822,8 @@ def test_leading_zero_int_vs_string(tmp_path):
                      " verdict: malicious, extra: {score: 7}}")
     errs, p = _validate(tmp_path, text)
     assert errs == [], errs
-    cls, _ = _compile_valid(text, p)
-    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "007"])
+    cls, doc = _compile_valid(text, p)
+    got = _bound(cls, doc, tmp_path).parse_row(["203.0.113.7", "007"])
     assert got["extra"]["score"] == 7
     # 不声明类型:留字符串
     body2 = ("  header: true\n  ip_column: ip\n  columns:\n"
@@ -822,8 +833,8 @@ def test_leading_zero_int_vs_string(tmp_path):
                       " verdict: malicious, extra: {score: '007'}}")
     errs2, p2 = _validate(tmp_path, text2, "b.yaml")
     assert errs2 == [], errs2
-    cls2, _ = _compile_valid(text2, p2)
-    assert cls2(data_dir=tmp_path).parse_row(
+    cls2, doc2 = _compile_valid(text2, p2)
+    assert _bound(cls2, doc2, tmp_path).parse_row(
         ["203.0.113.7", "007"])["extra"]["score"] == "007"
 
 
@@ -836,8 +847,8 @@ def test_underscore_number_is_omitted(tmp_path):
                      " verdict: malicious}")
     errs, p = _validate(tmp_path, text)
     assert errs == [], errs
-    cls, _ = _compile_valid(text, p)
-    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "1_0"])
+    cls, doc = _compile_valid(text, p)
+    got = _bound(cls, doc, tmp_path).parse_row(["203.0.113.7", "1_0"])
     assert "score" not in got.get("extra", {})
 
 
@@ -851,8 +862,8 @@ def test_whitespace_only_cell_is_empty(tmp_path):
                      " verdict: malicious}")
     errs, p = _validate(tmp_path, text)
     assert errs == [], errs
-    cls, _ = _compile_valid(text, p)
-    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "   "])
+    cls, doc = _compile_valid(text, p)
+    got = _bound(cls, doc, tmp_path).parse_row(["203.0.113.7", "   "])
     assert "extra" not in got
 
 
@@ -865,8 +876,8 @@ def test_bad_int_field_omitted(tmp_path):
                      " verdict: malicious}")
     errs, p = _validate(tmp_path, text)
     assert errs == [], errs
-    cls, _ = _compile_valid(text, p)
-    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "notanum"])
+    cls, doc = _compile_valid(text, p)
+    got = _bound(cls, doc, tmp_path).parse_row(["203.0.113.7", "notanum"])
     assert "asn" not in got
     assert got["_ip"] == "203.0.113.7"
 
@@ -880,12 +891,12 @@ def test_bad_date_omitted_and_known_shapes_pass(tmp_path):
                      " verdict: malicious}")
     errs, p = _validate(tmp_path, text)
     assert errs == [], errs
-    cls, _ = _compile_valid(text, p)
-    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "not-a-date"])
+    cls, doc = _compile_valid(text, p)
+    got = _bound(cls, doc, tmp_path).parse_row(["203.0.113.7", "not-a-date"])
     assert "first_seen" not in got
     for shape in ("2026-11-19 17:51:49", "2026-10-11",
                   "2025-01-21T23:52:24.177Z"):
-        got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", shape])
+        got = _bound(cls, doc, tmp_path).parse_row(["203.0.113.7", shape])
         assert got["first_seen"] == shape
 
 
@@ -908,8 +919,8 @@ def test_min_three_cases(tmp_path):
         " verdict: malicious}")
     errs, p = _validate(tmp_path, text)
     assert errs == [], errs
-    cls, _ = _compile_valid(text, p)
-    inst = cls(data_dir=tmp_path)
+    cls, doc = _compile_valid(text, p)
+    inst = _bound(cls, doc, tmp_path)
     got = inst.parse_row(["203.0.113.7", "5"])
     assert got["reporter_count"] == 5           # 达标存整数
     assert inst.parse_row(["198.51.100.9", "2"]) is None      # 小于门槛丢行
@@ -929,8 +940,8 @@ def test_unmapped_columns_land_in_extra(tmp_path):
                      " verdict: malicious, comment: mal, extra: {col_2: junk}}")
     errs, p = _validate(tmp_path, text)
     assert errs == [], errs
-    cls, _ = _compile_valid(text, p)
-    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "mal", "junk"])
+    cls, doc = _compile_valid(text, p)
+    got = _bound(cls, doc, tmp_path).parse_row(["203.0.113.7", "mal", "junk"])
     assert got["extra"] == {"col_2": "junk"}
 
 
@@ -948,8 +959,9 @@ def test_unmapped_drop(tmp_path):
                      " verdict: malicious, extra: {threat: malware, score: 9}}")
     errs, p = _validate(tmp_path, text)
     assert errs == [], errs
-    cls, _ = _compile_valid(text, p)
-    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "malware", "zzz", "9"])
+    cls, doc = _compile_valid(text, p)
+    got = _bound(cls, doc, tmp_path).parse_row(
+        ["203.0.113.7", "malware", "zzz", "9"])
     assert got["extra"] == {"threat": "malware", "score": 9}   # junk 被丢
 
 
@@ -965,8 +977,8 @@ def test_evidence_with_csv(tmp_path):
     good = good.replace("parser: csv\n", "parser: csv\nevidence:\n  is_vpn: true\n")
     errs, p = _validate(tmp_path, good)
     assert errs == [], errs
-    cls, _ = _compile_valid(good, p)
-    got = cls(data_dir=tmp_path).parse_row(["203.0.113.7", "mal"])
+    cls, doc = _compile_valid(good, p)
+    got = _bound(cls, doc, tmp_path).parse_row(["203.0.113.7", "mal"])
     assert got["is_vpn"] is True
     # evidence 键与 columns 目标撞名
     bad = good.replace("evidence:\n  is_vpn: true\n",
@@ -1265,6 +1277,7 @@ def test_csv_header_with_skip_lines_wiring(tmp_path, patched_dirs):
     assert [s.name for s in instances] == ["decl_sample_csv"]
     inst = instances[0]
     assert inst.skip_lines == 2   # skip_lines 1 + 表头 1
+    inst._decl_bind = decl._sample_bind(__import__("yaml").safe_load(text))
     got = inst.parse_row(["203.0.113.7", "malware", "c2",
                           "2026-12-01 08:12:31", "c2|botnet", "85"])
     assert got is not None and got["_ip"] == "203.0.113.7"
@@ -1304,5 +1317,184 @@ def test_explicit_null_optional_field_uses_base_default(tmp_path, null_field):
     assert getattr(inst, null_field) == getattr(base, null_field)
 
 
-# P2-6:空 YAML 文件(doc is None)两个目录都记错,不静默跳过。
+# ── #1814:真表头核对、列名运行时对照与丢行统计 ────────────────────
 
+def test_real_header_column_swap_binds_by_name(tmp_path):
+    """真文件表头把 threat 与 tags 两列对调:声明按名字写,取值仍按
+    名字对(改前按样例里的位置取,读到错的列)。"""
+    errs, p = _validate(tmp_path, VALID_CSV)
+    assert errs == []
+    cls, _doc = _compile_valid(VALID_CSV, p)
+    inst = cls(data_dir=tmp_path)
+    swapped = ("ip,tags,type,last_seen,threat,score\n"
+               "198.51.100.7,c2|botnet,c2,2026-12-01 08:12:31,malware,85\n")
+    inst.parse_raw(swapped.encode("utf-8"))
+    row = ["198.51.100.7", "c2|botnet", "c2", "2026-12-01 08:12:31",
+           "malware", "85"]
+    parsed = inst.parse_row(row)
+    assert parsed["verdict"] == "malicious"
+    assert parsed["native_categories"] == ["c2", "botnet"]
+    assert parsed["extra"]["threat"] == "malware"
+    assert parsed["extra"]["score"] == 85
+
+
+def test_declared_name_missing_in_real_header_raises_keeps_old_file(
+        tmp_path):
+    """声明的列名不在真表头 → parse_raw 抛 RuntimeError(信息含缺的
+    名字);走 download() 旧文件字节不变(照 T1 同款写法)。"""
+    import ipdb._sources._download as dl_mod
+    errs, _p = _validate(tmp_path, VALID_CSV)
+    assert errs == []
+    cls, _ = _compile_valid(VALID_CSV, _p)
+    inst = cls(data_dir=tmp_path)
+    raw_old = b"ip,threat\n203.0.113.7,malware\n"
+    inst._path.write_bytes(raw_old)
+    body = (b"ip,threat,type,last_seen,tags\n"
+            b"198.51.100.7,malware,c2,2026-12-01,c2\n")   # 缺 score 列
+
+    def fake_download(url, dest, token=None, **kw):
+        dest.write_bytes(body)
+    import pytest
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(dl_mod, "download_file", fake_download)
+    try:
+        with pytest.raises(RuntimeError, match="score"):
+            inst.download()
+    finally:
+        monkey.undo()
+    assert inst._path.read_bytes() == raw_old
+
+
+def test_int_column_absent_in_all_rows_raises(tmp_path):
+    """按列号声明的列在所有行里都不存在(所有行都太短)→ 抛,信息含
+    那个列号。"""
+    body = ("  header: false\n  ip_column: 0\n  columns:\n"
+            "    comment: 1\n")
+    text = _csv_yaml(body, "    203.0.113.7\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    raw = "203.0.113.7\n198.51.100.9\n".encode("utf-8")
+    with pytest.raises(RuntimeError) as ei:
+        cls(data_dir=tmp_path).parse_raw(raw)
+    assert "不存在" in str(ei.value) and "1" in str(ei.value)
+
+
+def test_duplicate_header_names_raise(tmp_path):
+    """表头两格同名 → 抛,信息含重复的名字。"""
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    comment: label\n")
+    text = _csv_yaml(body, "    ip,label\n    203.0.113.7,mal\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious, comment: mal}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    raw = b"ip,label,label\n203.0.113.7,mal,x\n"
+    with pytest.raises(RuntimeError) as ei:
+        cls(data_dir=tmp_path).parse_raw(raw)
+    assert "'label'" in str(ei.value)
+
+
+def test_bom_header_first_column_bindable(tmp_path):
+    """带 BOM 的表头认得出:第一列的列名能按名字取到值(纯函数一步
+    + parse_raw 一整遍)。"""
+    cells = decl._header_cells("\ufeffip,score", ",")
+    assert cells == ["ip", "score"]
+    assert decl._bind_header(cells, ("ip",)) == {"ip": 0, "score": 1}
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    extra:\n      score: score\n")
+    text = _csv_yaml(body, "    ip,score\n    203.0.113.7,5\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious, extra: {score: 5}}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    raw = "\ufeffip,score\n203.0.113.7,5\n".encode("utf-8")
+    inst = cls(data_dir=tmp_path)
+    inst.parse_raw(raw)
+    assert inst.parse_row(["203.0.113.7", "5"])["extra"]["score"] == "5"
+
+
+def test_header_cell_looking_like_address_raises(tmp_path):
+    """表头某格像地址 → 抛,信息含「header: false」。"""
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    comment: label\n")
+    text = _csv_yaml(body, "    ip,label\n    203.0.113.7,mal\n",
+                     "    - {_ip: 203.0.113.7, classification_type: blacklist,"
+                     " verdict: malicious, comment: mal}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    raw = b"ip,203.0.113.5\n203.0.113.7,mal\n"
+    with pytest.raises(RuntimeError, match="header: false"):
+        cls(data_dir=tmp_path).parse_raw(raw)
+
+
+def test_download_walk_logs_stats_and_detail_cap(tmp_path, caplog):
+    """统计与明细:6 行样例(1 空 IP、1 坏 IP、1 低于门槛、1 坏整数、
+    2 好)→ 三行统计数字对;明细 ≤ 20 行。"""
+    import logging
+    body = ("  header: true\n  ip_column: ip\n  columns:\n"
+            "    reporter_count: {from: hits, min: 3}\n"
+            "    extra:\n      score: {from: score, type: int}\n")
+    text = _csv_yaml(
+        body,
+        "    ip,hits,score\n    203.0.113.1,5,1\n",
+        "    - {_ip: 203.0.113.1, classification_type: blacklist,"
+        " verdict: malicious, reporter_count: 5, extra: {score: 1}}")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    raw = ("\n".join([
+        "ip,hits,score",
+        "203.0.113.1,5,1",          # 好
+        "203.0.113.2,5,2",          # 好
+        ",5,3",                     # IP 空
+        "not-an-ip,5,4",            # IP 坏
+        "203.0.113.5,2,5",          # 低于门槛
+        "203.0.113.6,5,zz",         # 坏整数 = 字段省略
+    ]) + "\n").encode("utf-8")
+    with caplog.at_level(logging.INFO, logger="ipdb._declarations"):
+        cls(data_dir=tmp_path).parse_raw(raw)
+    msgs = [r.getMessage() for r in caplog.records]
+    rows_line = next(m for m in msgs if m.startswith("declared csv rows:"))
+    # 坏整数那行是「字段省略」不是丢行:kept=3(含它)、omitted=1。
+    assert ("source=decl_m1 kept=3 dropped=3 field_omitted=1"
+            in rows_line)
+    drops_line = next(m for m in msgs if m.startswith("declared csv drops:"))
+    assert "ip_empty=1" in drops_line and "ip_bad=1" in drops_line \
+        and "min=1" in drops_line
+    om_line = next(m for m in msgs if m.startswith("declared csv omissions:"))
+    assert "score=0/convert=1" in om_line
+    issue_msgs = [m for m in msgs if m.startswith("declared csv row issue:")]
+    assert len(issue_msgs) == 3          # 省略不打明细,只有丢行三种
+    assert any("line=4" in m and "problem=ip_empty" in m for m in issue_msgs)
+    assert any("line=5" in m and "problem=ip_bad" in m for m in issue_msgs)
+    assert any("line=6" in m and "problem=min" in m for m in issue_msgs)
+    assert all("listed=20" not in m for m in msgs)
+
+
+def test_rebuild_checks_real_header_and_inprocess_lane(tmp_path):
+    """重建期也核对:数据文件表头列名对不上 → rebuild() 抛
+    RuntimeError(不写库);同一实例先 parse_raw 再 rebuild() 两遍都
+    正常(进程内车道,第二遍不把表头当数据)。"""
+    errs, p = _validate(tmp_path, VALID_CSV)
+    assert errs == []
+    cls, _doc = _compile_valid(VALID_CSV, p)
+    inst = cls(data_dir=tmp_path)
+    bad = ("ip,wrong,type,last_seen,tags,score\n"
+           "198.51.100.7,malware,c2,2026-12-01,c2,85\n")
+    inst._path.write_text(bad, encoding="utf-8")
+    with pytest.raises(RuntimeError, match="threat"):
+        inst.rebuild()
+    good = ("ip,threat,type,last_seen,tags,score\n"
+            "198.51.100.7,malware,c2,2026-12-01,c2,85\n")
+    inst._path.write_text(good, encoding="utf-8")
+    inst.parse_raw(good.encode("utf-8"))
+    n1 = inst.rebuild()
+    assert n1 >= 1
+    n2 = inst.rebuild()                  # 同一实例第二遍
+    assert n2 == n1                      # 表头没被当数据,计数不翻倍
