@@ -1,7 +1,7 @@
 """#1740:全局请求体帽 16MiB(facts-1740 读数:近 6 天观测合法最大体
 4.96MB,16MiB 留 3 倍余量;2026-12-21 所有者裁 16MiB)。
 证红历史:50MiB 时代 16.1MiB 不被中间层拒(首跑红),收帽后绿。
-状态码钉既有 400 bad_request 口径(换 413 属 #1769)。
+状态码钉 413 payload_too_large(#1769:从 400 bad_request 换来)。
 """
 import os
 import sys
@@ -30,12 +30,12 @@ def test_body_just_under_cap_not_size_rejected():
     assert "exceeds" not in msg
 
 
-def test_body_just_over_cap_rejected_400():
+def test_body_just_over_cap_rejected_413():
     """16.1MiB(> 16MiB 帽):声明 Content-Length 超限在中间件拒,
-    既有 400 bad_request 信封,报文含新帽数值。"""
+    413 payload_too_large 信封(#1769),报文含新帽数值。"""
     r = _client().post("/api/query/stream", content=b"",
                        headers={"Content-Length": str(161 * MIB // 10)})
-    assert r.status_code == 400
+    assert r.status_code == 413
     err = r.json()["error"]
-    assert err["code"] == "bad_request"
+    assert err["code"] == "payload_too_large"
     assert "16MB" in err["message"]

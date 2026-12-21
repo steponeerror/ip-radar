@@ -308,9 +308,10 @@ def test_login_chunked_full_stack_over_cap_413(auth_client):
     assert r.json()["error"]["code"] == "payload_too_large"
 
 
-def test_upload_stream_global_cap_400(auth_client):
+def test_upload_stream_global_cap_413(auth_client):
+    # #1769:全局上传体帽超限从 400 bad_request 换 413 payload_too_large
     r = auth_client.post("/api/upload/stream",
                          content=b"a" * 1024,
                          headers={"Content-Length": str(50 * 1024 * 1024 + 1)})
-    assert r.status_code == 400  # 全局帽(#1740 收到 16MB,50MiB+1 仍超):400 bad_request,不是 413
-    assert r.json()["error"]["code"] == "bad_request"
+    assert r.status_code == 413  # 全局帽(#1740 收到 16MB,50MiB+1 仍超)
+    assert r.json()["error"]["code"] == "payload_too_large"
