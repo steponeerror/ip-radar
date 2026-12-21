@@ -173,6 +173,12 @@ EXEMPT: dict[str, str] = {
         "codelake Research 头注 + 一条四列、indicator 过 normalize_domain "
         "的数据行),#1281 收口,没有自己的暂存-确认 download()"
     ),
+    "sapics_origin_asn": (
+        "四列 CSV(range 起止,asn,org);走基类默认 download(),内容守卫"
+        "走 #1164 的可覆写 validate_content(本源覆写形状校验:合形行数"
+        "下限 = 2026-12-22 快照 577,277 行的一半,range 同族可解析 + asn"
+        "数字 + start≤end),#1803 接入,没有自己的暂存-确认 download()"
+    ),
 }
 
 

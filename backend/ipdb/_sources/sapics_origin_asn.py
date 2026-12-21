@@ -1,0 +1,166 @@
+"""sapics/ip-location-db — origin-asn 子库(#1803,iptoasn 替身)。
+
+上游构成:五家 RIR delegated 统计 + Route Views/RIPE RIS BGP 档案的
+**独立编译**,日更(#1677 调研推荐 28/30;同仓 user-country 子库已由
+sapics_user_country 日日在生产使用,同一条 GitHub release 通道)。
+替代停更的 iptoasn(上游 2026-11-01 起字节冻结;本源不产 country_code,
+国家票由 sapics_user_country / rir_delegated 顶着)。
+
+许可:PDDL(README 逐子库声明);#1651 口径复核(2026-12-22,核对人 =
+#1803 实现者):上游 README 逐字 "`user-country`, `server-country`, and
+`origin-asn` are published under the [Public Domain Dedication and
+License v1.0](https://opendatacommons.org/licenses/pddl/1.0/) (PDDL)
+(**free use without attribution**).";repo 根无 LICENSE 文件,接的是
+origin-asn 子库的 PDDL 条款,不进 CSV_ATTRIBUTION。
+
+节奏与覆盖(均 2026-12-22 实测):commits 日更链(2026-12-17/18/19/19/20
+连续)→ stale_days 3;合并单文件 origin-asn.csv(v4+v6)38,850,261 B、
+577,277 行,守卫下限 = 快照行数的一半。
+
+字段路由:asn / as_name / ip_range 均是现成标量槽,与 iptoasn 同形减
+country(四列 CSV:ip_range_start, ip_range_end, autonomous_system_number,
+autonomous_system_organization;README 逐字);无 classification_type
+(地理证据走标量合并,不进威胁评估);不编 first_seen(无逐行时间戳,
+sapics_user_country / iptoasn 惯例)。as_name 含逗号(实测样本
+"Cloudflare, Inc."),解析必须走 csv.reader,不许裸 split。
+
+聚合器身份(照 sapics_user_country 裁决口径):当独立证人——
+republishes=()、不声明 derived;asn 轴与 ipinfo_lite(带钥)/ netapi /
+dataplane / mirage_feed 各自独立,多证人投票,展示层不设权威
+(authoritative_for=(),iptoasn 同口径)。
+"""
+import csv
+import io
+import ipaddress
+import logging
+import socket
+import struct
+
+from .._evidence import Evidence
+from .._source_base import Source
+
+logger = logging.getLogger(__name__)
+
+_RELEASE_BASE = ("https://github.com/sapics/ip-location-db/releases/"
+                 "download/latest")
+
+# 合形行数下限 = 2026-12-22 快照 577,277 行的一半,防截断 / 防端点换成
+# 别的内容;掉破下限 = 上游内容漂移,旧文件不落地(fail-closed,
+# sapics_user_country 同式)。
+_ROW_FLOOR = 288_638
+
+
+def _v4_int(s: str) -> int | None:
+    """严格 dotted-quad 解析(sapics_user_country 同式,differential-tested)。"""
+    try:
+        return struct.unpack("!I", socket.inet_pton(socket.AF_INET, s))[0]
+    except (OSError, ValueError):
+        return None
+
+
+def _v6_int(s: str) -> int | None:
+    try:
+        return int.from_bytes(socket.inet_pton(socket.AF_INET6, s), "big")
+    except (OSError, ValueError):
+        return None
+
+
+def _fmt_v4(a: int, plen: int) -> str:
+    return f"{a >> 24 & 255}.{a >> 16 & 255}.{a >> 8 & 255}.{a & 255}/{plen}"
+
+
+def _fmt_v6(a: int, plen: int) -> str:
+    # 全展开 hex(合法 IPv6Network 输入;串是瞬态,rebuild_lmdb 重解为整数键)
+    h = f"{a:032x}"
+    return (f"{h[0:4]}:{h[4:8]}:{h[8:12]}:{h[12:16]}:"
+            f"{h[16:20]}:{h[20:24]}:{h[24:28]}:{h[28:32]}/{plen}")
+
+
+def _expand(a: int, b: int, bits: int, fmt):
+    """整数 range → CIDR 串;对齐段走位运算,非对齐段 stdlib 兜底
+    (sapics_user_country 同式)。"""
+    span = b - a + 1
+    if span & (span - 1) == 0 and a & (span - 1) == 0:
+        yield fmt(a, (bits + 1) - span.bit_length())
+        return
+    cls = (ipaddress.IPv6Address if bits == 128 else ipaddress.IPv4Address)
+    for cidr in ipaddress.summarize_address_range(cls(a), cls(b)):
+        yield str(cidr)
+
+
+class SapicsOriginAsnSource(Source):
+    name = "sapics_origin_asn"
+    # #1651 数据许可声明;取证证据见模块头注(README 逐字引文,2026-12-22 复核)
+    data_license = "PDDL-1.0"
+    attribution = {"name": "sapics/ip-location-db", "url": "https://github.com/sapics/ip-location-db"}
+    category = "geo_asn"
+    filename = "sapics_origin_asn.csv"  # 合并单文件(v4+v6 一份 CSV)
+    url = f"{_RELEASE_BASE}/origin-asn.csv"
+    fields = ("asn", "as_name", "ip_range")
+    authoritative_for = ()             # 多证人投票轴,展示层不设权威(iptoasn 同口径)
+    stale_days = 3                     # 日更上游(2026-12-22 commits 链实测),基类缺省显式写
+    reliability = 0.90                 # BGP+RIR 官方公开数据自动编译,与 iptoasn 同档(#1677 调研)
+    single_evidence = True             # 57 万段级 geo 大源流式惯例(geolite_city / iptoasn 同款)
+    infra_noise_filter = False         # 只产网段的地理类源;显式声明是 #531 契约(基类默认已翻 True)
+
+    def validate_content(self, text: str) -> str | None:
+        """单文件直链 → 基类默认下载,守卫写在覆写里(#1281 规则 1):
+        合形行(range 两端同族可解析 + asn 数字 + start≤end 的四列行)数
+        ≥ _ROW_FLOOR;空白体 / HTML 错误页先走 ``super()`` 保留基类文案。"""
+        base = super().validate_content(text)
+        if base is not None:
+            return base
+        good = 0
+        for row in csv.reader(io.StringIO(text)):
+            if len(row) != 4:
+                continue
+            s, e, asn, _org = (x.strip() for x in row)
+            if ":" in s:
+                a, b, other = _v6_int(s), _v6_int(e), _v4_int
+            else:
+                a, b, other = _v4_int(s), _v4_int(e), _v6_int
+            if (a is None or b is None or a > b or other(s) is not None
+                    or other(e) is not None):
+                continue
+            if not asn.isdigit():
+                continue
+            good += 1
+        if good < _ROW_FLOOR:
+            return (f"{self.name}: only {good} well-formed rows "
+                    f"(<{_ROW_FLOOR}) — refusing to overwrite existing data")
+        return None
+
+    def harvest(self):
+        """四列 CSV 逐行 → (cidr, Evidence);坏行计数跳过,不抛。
+
+        ip_range 槽逐 CIDR 回填(iptoasn 同款);as_name 空串归 None,
+        Evidence.to_dict() 会略掉。"""
+        if not self._path.exists():
+            return
+        bad = 0
+        with self._path.open("rt", encoding="utf-8", errors="replace") as f:
+            for row in csv.reader(f):
+                if len(row) != 4:
+                    bad += 1
+                    continue
+                start, end, asn, org = (x.strip() for x in row)
+                if ":" in start or ":" in end:
+                    # 混族对(一端带冒号)在错误的一族解不动 → None
+                    a, b, bits, fmt = _v6_int(start), _v6_int(end), 128, _fmt_v6
+                else:
+                    a, b, bits, fmt = _v4_int(start), _v4_int(end), 32, _fmt_v4
+                if a is None or b is None or a > b or not asn.isdigit():
+                    bad += 1
+                    continue
+                n = int(asn)
+                if n == 0:
+                    # AS 0 是保留号,不是真实 origin(iptoasn 同款丢弃)
+                    bad += 1
+                    continue
+                for cidr in _expand(a, b, bits, fmt):
+                    yield cidr, Evidence(asn=n, as_name=org or None,
+                                         ip_range=cidr)
+        if bad:
+            # 宁少算:不合形行计数跳过,不进库;一行汇总 WARNING。
+            logger.warning(
+                f"sapics_origin_asn: skipped {bad} malformed row(s)")

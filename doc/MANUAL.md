@@ -24,7 +24,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (86 of the 95 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (87 of the 96 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -192,7 +192,7 @@ After sign-in you get five tabs — Sources, API Keys, Tasks, Operations and Set
 
 ### Sources (default tab)
 
-![The admin Sources tab: 96 sources (95 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
+![The admin Sources tab: 97 sources (96 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
@@ -241,7 +241,7 @@ The public page's top banner includes a **Check for updates** button and, when a
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 95 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 96 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
@@ -694,6 +694,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | dbip_city | [DB-IP](https://db-ip.com/db/lite.php) | City-lite — 2nd city voting source | |
 | sapics_user_country | [sapics/ip-location-db](https://github.com/sapics/ip-location-db) | user-country sub-library — independently compiled user country (five RIR delegated + Route Views/RIPE RIS BGP + operator geofeeds; IPv4 307,512 ranges / IPv6 299,142 rows, 2026-12-18 snapshot), fills `country_code`; PDDL (no attribution required) | |
 | iptoasn | [IPtoASN](https://iptoasn.com/) | ASN + AS-name ranges | |
+| sapics_origin_asn | [sapics/ip-location-db](https://github.com/sapics/ip-location-db) | origin-asn sub-library — independently compiled IP→ASN (five RIR delegated + Route Views/RIPE RIS BGP; IPv4+IPv6 577,277 rows, 2026-12-22 snapshot), fills `asn` / `as_name` / `ip_range`; PDDL (no attribution required) | |
 | cn_isp | [clang.cn ISP ranges](https://ispip.clang.cn/) | China ISP classification (mainland + HK/MO/TW) | |
 | jp_mobile_carriers | [chromsh/japan-mobile-career-ip-address](https://github.com/chromsh/japan-mobile-career-ip-address) | Japan's four major mobile carriers' mobile ranges (docomo / au / SoftBank / Rakuten; Japan-only coverage; IPv4 765 and IPv6 49 ranges, 2026-10-24 snapshot), fills `is_mobile` and `carrier`; No license file; accepted by owner ruling 2026-12-18 (public release, unlicensed) | |
 | ipinfo_lite | [IPinfo](https://ipinfo.io/) | Country / ASN / ranges enrichment | 🔑 |
