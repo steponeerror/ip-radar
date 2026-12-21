@@ -321,7 +321,7 @@ _EXPECTED_ANCHOR_PAIRS = (
     ("maltrail_mass_scanner", "scanner_ranges"),
     ("ustc_blackip", "spamhaus"),
     ("ustc_blackip", "emerging_threats"),
-    ("x4bnet_vpn", "protonvpn"),
+    # ("x4bnet_vpn", "protonvpn") 随 #1768 撤源退场
     # ziyadnz 五对(ciarm/spamhaus/ipsum/emerging_threats/gorkemgun)
     # 随 2026-12-02 撤源退场
 )

@@ -40,7 +40,7 @@ def test_independent_respects_republish_chain():
     assert not independent("ustc_blackip", "spamhaus", oc)
     assert not independent("spamhaus", "ustc_blackip", oc)       # 对称
     assert not independent("ustc_blackip", "emerging_threats", oc)
-    assert not independent("x4bnet_vpn", "protonvpn", oc)
+    # x4bnet_vpn→protonvpn 锚对随 #1768 撤源退场
     assert not independent("danmeuk_tor", "tor_exits", oc)
     assert not independent("firehol", "greensnow", oc)           # 原锚仍闭
     assert independent("ustc_blackip", "abuseipdb", oc)          # 链外仍独立
