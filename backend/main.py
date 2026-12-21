@@ -153,8 +153,8 @@ _apply_timestamped_logging()
 
 # #1740(facts-1740 读数,2026-12-21):近 6 天观测合法最大体 4.96MB
 # (/api/query/stream max,p99 482KB),16MiB 盖住全部观测合法流量留 3 倍
-# 余量,50→16 收紧 OOM 面(帽值终定待人裁;若裁 32MiB,改本常数即可,
-# 零行为变化)。状态码保持既有 400 bad_request 口径,换 413 另开票。
+# 余量,50→16 收紧 OOM 面(2026-12-21 所有者裁 16MiB)。状态码保持
+# 既有 400 bad_request 口径,换 413 属 #1769。
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024  # 16MB
 
 # eval 单槽任务管理(spec §5.2):子进程隔离,消融不碰主进程 _disabled

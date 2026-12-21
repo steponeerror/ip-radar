@@ -308,7 +308,7 @@ def test_login_chunked_full_stack_over_cap_413(auth_client):
     assert r.json()["error"]["code"] == "payload_too_large"
 
 
-def test_upload_stream_50mb_cap_unchanged(auth_client):
+def test_upload_stream_global_cap_400(auth_client):
     r = auth_client.post("/api/upload/stream",
                          content=b"a" * 1024,
                          headers={"Content-Length": str(50 * 1024 * 1024 + 1)})

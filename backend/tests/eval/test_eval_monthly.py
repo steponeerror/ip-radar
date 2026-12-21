@@ -7,6 +7,7 @@ fixtures 全 fake, 无引擎/DB 依赖: readout 手工按 T8 layered_readout 输
 快照经真实 export_source_keysets 落盘(不手造 meta.json)。
 """
 import gzip
+import os
 import json
 import tempfile
 from datetime import date, timedelta
@@ -31,6 +32,8 @@ from ipdb._eval.monthly import (
     render_scorecard,
     render_steal_parking_diag,
     report_month,
+    load_face_compare,
+    render_face_note,
 )
 
 DAY = 86400
@@ -973,3 +976,110 @@ def test_catalog_excluded_counts_keyset_error_sources():
     assert _catalog_excluded(srcs, {"a": "FileNotFoundError: x",
                                     "c": "IsADirectoryError: y"}) == 2
     assert _catalog_excluded(srcs, {}) == 0
+
+
+# ── 采样面口径节(#1674 PR-C)──────────────────────────────────
+
+
+def test_face_note_no_doc_sentinel():
+    """缺对照件 → 哨兵不静默(同 same_start 节律);本轮面如实写
+    (缺省关 = 旧面),翻缺省未做也写明。"""
+    lines = render_face_note(None)
+    md = "\n".join(lines)
+    assert lines[0].startswith("## 采样面口径")
+    # 面名随环境开关(带 IP_RADAR_EVAL_PARSER_FACE=1 跑目录门时 = 解析
+    # 器面),断言只钉「如实写明本轮面」不钉具体值;哨兵句必在。
+    assert "本轮采样面" in md and "无双面对照件" in md
+
+
+def test_face_note_with_doc_schema_and_criteria():
+    """有对照件 → n_sources/n_skip 行 + 长记忆一次性变化口径 + 对照期
+    结束判据(可触发阈值 = 非 SKIP 源两侧差键均 0;评审-1761 P1-3:
+    旧「连续一轮归零」判据结构性不可满足,不可证伪;措辞改逐源计数
+    口径,评审-1761 P2-1)。"""
+    doc = {"schema": "face-compare/1", "n_sources": 40, "n_skip": 3,
+           "sources": {}}
+    md = "\n".join(render_face_note(doc))
+    assert "40 源" in md and "SKIP 3" in md
+    assert "keyset_regex_only" in md and "keyset_parser_only" in md
+    assert "缺席即断" in md            # 长记忆出局口径
+    assert "阈值 = 差键 0" in md        # 对照期结束判据(阈值字面)
+    assert "不逐键列名" in md          # P2-1:措辞改计数与集合差规模
+
+
+def test_face_note_criteria_trigger_when_all_non_skip_comparable():
+    """判据可触发的正面样例(评审-1761 P1-3:构造一个满足条件的对照
+    件,证明它会触发):全部非 SKIP 源两侧差键均 0 → 渲染「本节可撤」
+    分支;SKIP 源不计入可比集(永不可读的源不算归零)。"""
+    doc = {"schema": "face-compare/1", "n_sources": 3, "n_skip": 1,
+           "sources": {
+               "a": {"source": "a", "status": "",
+                     "keyset_parser_only": 0, "keyset_regex_only": 0},
+               "b": {"source": "b", "status": "",
+                     "keyset_parser_only": 0, "keyset_regex_only": 0},
+               "s": {"source": "s", "status": "SKIP(NotImplementedError)"},
+           }}
+    md = "\n".join(render_face_note(doc))
+    assert "本件非 SKIP 2 源两侧差键均为 0" in md
+    assert "本节可撤" in md
+    # 阈值不满足(有差键)→ 走计数分支,不触发可撤句
+    doc["sources"]["b"]["keyset_regex_only"] = 5
+    md2 = "\n".join(render_face_note(doc))
+    assert "1/2 源可比" in md2
+    assert "本件非 SKIP 2 源两侧差键均为 0" not in md2
+
+
+def test_face_note_unreadable_doc_names_artifact():
+    md = "\n".join(render_face_note({"schema": "unreadable",
+                                     "artifact": "/x/fc.json"}))
+    assert "/x/fc.json" in md and "读不出来" in md
+
+
+def test_load_face_compare_latest_and_unreadable(tmp_path):
+    """平面布局 face-compare/face-compare-<ROUND_TS>.json(评审-1761
+    P1-1:目录层级与壳写盘路径对上);not_before 过滤旧轮件不冒充
+    当轮;坏 JSON → unreadable 信封不炸读数腿。"""
+    fc = tmp_path / "compare" / "face-compare"
+    fc.mkdir(parents=True)
+    old = fc / "face-compare-20200101T000000Z.json"
+    new = fc / "face-compare-20200102T000000Z.json"
+    old.write_text('{"schema": "face-compare/1", "n_sources": 1}')
+    new.write_text('{"schema": "face-compare/1", "n_sources": 2}')
+    os.utime(old, (1, 1))
+    os.utime(new, (2, 2))
+    rep = tmp_path / "monthly"   # loader 语义:out_dir = eval_dir()/<env>,compare 根在其父目录
+    doc = load_face_compare(rep)
+    assert doc["n_sources"] == 2
+    # not_before 滤旧轮件:P1-1(主月报不得嵌上一轮旧件)
+    assert load_face_compare(rep, not_before=1.5)["n_sources"] == 2
+    assert load_face_compare(rep, not_before=10 ** 12) is None
+    new.write_text("{broken")
+    doc = load_face_compare(rep)
+    assert doc["schema"] == "unreadable" and "face-compare-20200102T000000Z.json" in doc["artifact"]
+    assert load_face_compare(tmp_path / "nope" / "monthly") is None
+
+
+def test_load_face_compare_exact_path_wins_and_missing_is_sentinel(tmp_path):
+    """exact_path(补跑腿 IP_RADAR_FACE_COMPARE_FILE)优先:按路径精确
+    取当轮件;路径不存在 → None 哨兵,不回退 glob 读旧件(评审-1761
+    P1-1 后果二)。"""
+    fc = tmp_path / "compare" / "face-compare"
+    fc.mkdir(parents=True)
+    old = fc / "face-compare-old.json"
+    old.write_text('{"schema": "face-compare/1", "n_sources": 1}')
+    cur = tmp_path / "elsewhere" / "face-compare-cur.json"
+    cur.parent.mkdir()
+    cur.write_text('{"schema": "face-compare/1", "n_sources": 9}')
+    doc = load_face_compare(tmp_path / "monthly", exact_path=str(cur))
+    assert doc["n_sources"] == 9
+    assert load_face_compare(tmp_path / "monthly",
+                             exact_path=str(tmp_path / "missing.json")) is None
+
+
+def test_md_face_lines_appended_schema_stable():
+    """face_lines 出节;缺省 None 不出(schema-stable,既有调用方零漂移)。"""
+    md0 = compose_monthly_md(_readout(), [], [], [], [], _header_meta())
+    assert "采样面口径" not in md0
+    md = compose_monthly_md(_readout(), [], [], [], [], _header_meta(),
+                            face_lines=render_face_note(None))
+    assert "## 采样面口径(#1674)" in md
