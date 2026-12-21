@@ -7,8 +7,6 @@ import json
 import logging
 from typing import Literal
 import math
-import multiprocessing
-from concurrent.futures import ProcessPoolExecutor
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Header, Request

@@ -473,8 +473,8 @@ def get_pool() -> ProcessPoolExecutor | None:
 
 
 # ── #1197:键行批专用池(2 核机共享池 M=1 建不出来时的兜底)──
-# 背景:演示站 2 核,_split_budget 在 P<3 时 M=1,main.py 的 `if M > 1`
-# 不建池 → 键行批只能留在主进程线程,批期间拖慢同进程单查(#995 实测
+# 背景:演示站 2 核,_split_budget 在 P<3 时 M=1,build_pools 在共享池
+# M=1 时不建池 → 键行批只能留在主进程线程,批期间拖慢同进程单查(#995 实测
 # 5–8 倍)。本池 max_workers=1,只给键行批用;IP 行批行为不变。
 _KEY_POOL: ProcessPoolExecutor | None = None
 
@@ -499,7 +499,7 @@ def get_key_pool() -> ProcessPoolExecutor | None:
 def maybe_key_pool(cpu: int, ram_avail_mb: int,
                    env: dict) -> tuple[ProcessPoolExecutor | None, str]:
     """按主机形态决定要不要建键行池,返回 (pool 或 None, 原因串)。
-    lifespan 只负责调用 + set_key_pool + 打日志。建池出错只告警,
+    build_pools 负责调用它 + set_key_pool + 打日志。建池出错只告警,
     返回 (None, ...)——服务照常,键行批退回线程(main.py:645-652 同款)。"""
     if key_rows_inline(env):
         return None, f"{KEY_ROWS_INLINE_ENV}=1"

@@ -127,7 +127,7 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
     失败落回下方 done-error(线程路自己的错 executor is None 不重查)。
     不做全局清池——坏池后续提交会立刻再抛异常,被同一处
     接住(比 IP 行批的退路更宽——`_stream_lookup` 里 IP 行批那一处
-    `except BrokenProcessPool`(#1302 起等待期与提交期合一)只接崩池;复核 P2-4)。每片的 await 包
+    现在崩池与关池异常都走退路;复核 P2-4)。每片的 await 包
     try/except——出错照现有出错收尾发一条带 recognized/error/code 的
     done 后 return,不再查剩余片(P1-2:流必有终态事件,不静默截断;
     P2-4:出错后不再占线程把剩余键查完)。全部片发完 → progress{total,

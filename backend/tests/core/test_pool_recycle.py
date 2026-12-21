@@ -9,7 +9,7 @@ import asyncio
 import json
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
@@ -37,7 +37,8 @@ def _hermetic_gate(monkeypatch):
 
 
 def _mixed_pool_lines():
-    """同 test_stream_pool.py:251 项 > INLINE_THRESHOLD(200)→ 池化路径。"""
+    """同 test_stream_pool.py 的池化批做法(251 项 > INLINE_THRESHOLD(200))
+    → 池化路径;仿 test_stream_pool_broken_mid_wait_no_duplicate_idx。"""
     return (["203.0.113.%d" % i for i in range(249)]
             + ["evil.example", "9.9.9.9"])
 
@@ -115,6 +116,24 @@ def test_recycle_pools_build_failure_keeps_old(monkeypatch):
     assert old.shutdown_calls == []
 
 
+# ── 22b:只有键行池时换池——先换后关,旧键行池 shutdown(wait=False) 一次 ──
+
+def test_recycle_pools_key_only_swaps_and_shuts_old_key_pool(monkeypatch):
+    """演示站形态:只有键行池(共享池 None)。recycle_pools 也要对旧键行
+    池先换指针、再 shutdown(wait=False) 一次(该分支此前无测试)。"""
+    old_key, new_key = _FakePool(), _FakePool()
+    monkeypatch.setattr(bp, "get_pool", lambda: None)
+    monkeypatch.setattr(bp, "get_key_pool", lambda: old_key)
+    monkeypatch.setattr(bp, "build_pools", lambda *a, **kw: bp.PoolSet(
+        pool=None, key_pool=new_key, key_reason="stub", n=2, m=1,
+        layout_source="auto"))
+    result = bp.recycle_pools()
+    assert bp._KEY_POOL is new_key
+    assert result["rebuilt"] is True
+    assert result["mode"] == "key"
+    assert old_key.shutdown_calls == [False]
+
+
 # ── 24:两个池都没有——mode none,不抛 ──
 
 def test_recycle_pools_no_pools_mode_none(monkeypatch):
@@ -181,6 +200,46 @@ def test_stream_key_rows_shutdown_error_falls_back(monkeypatch):
     assert events[-1]["type"] == "done"
     assert "error" not in events[-1]
     assert fake.calls == 1   # 退回后不再往旧池送
+
+
+class _ShutdownAfterFirstChunk:
+    """第一次 submit 真算返回,第二次 submit 抛真关池异常
+    (流到一半才坏,仿 test_stream_pool_broken_mid_wait_no_duplicate_idx;
+    251 行分两片,恰好第二片才触发)。"""
+
+    def __init__(self):
+        self.calls = 0
+        self._exc = _real_shutdown_error()
+
+    def submit(self, fn, *a, **kw):
+        self.calls += 1
+        if self.calls == 1:
+            fut = Future()
+            fut.set_result(fn(*a, **kw))
+            return fut
+        raise self._exc
+
+    def shutdown(self, wait=False):
+        pass   # lifespan 停机会关它(TestClient 退出);no-op 即可
+
+
+def test_stream_ip_rows_shutdown_mid_stream_falls_back(monkeypatch):
+    """流到一半才坏:第一片经池真算发完,第二片 submit 抛关池异常 →
+    退路补查;行号全集、不重复、以无 error 的 done 收尾。"""
+    from ipdb import _registry
+    _registry.load_db()
+    fake = _ShutdownAfterFirstChunk()
+    monkeypatch.setattr(bp, "get_pool", lambda: fake)
+    monkeypatch.setattr(bp, "get_key_pool", lambda: None)
+    with TestClient(main.app, headers=SAME_ORIGIN) as client:
+        events = _drain_stream(client, _mixed_pool_lines())
+    assert fake.calls == 2   # 第一片走池,第二片 submit 才坏
+    rows = [e for e in events if e["type"] == "row"]
+    idx_values = [r["idx"] for r in rows]
+    assert len(set(idx_values)) == 251
+    assert sorted(idx_values) == list(range(251))
+    assert events[-1]["type"] == "done"
+    assert "error" not in events[-1]
 
 
 # ── 27:lifespan 换过池后停机,关的是当前(新)池 ──
