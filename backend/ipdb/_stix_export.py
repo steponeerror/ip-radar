@@ -24,7 +24,7 @@ _NS = UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
 # slug like "ip-radar-threat" is rejected by stix2's identifier validation).
 _EXT_ID = f"extension-definition--{uuid5(_NS, 'ip-radar-threat')}"
 
-# 导出面按源摘除(#1747,Q27 待裁):ipinfo_lite 条款允许向自己的终端用户
+# 导出面按源摘除(#1747,2026-12-21 所有者裁「按推荐」):ipinfo_lite 条款允许向自己的终端用户
 # 「display」,但禁止向任何第三方 reproduce/distribute 数据库 —— 查询结果
 # 里的展示不动,导出产物(STIX bundle)里不再出现该源的逐源字段(署名
 # identity、属性陈述、指标 extension 的 sources/details)。greensnow /

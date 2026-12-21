@@ -1,4 +1,4 @@
-"""#1747 许可冲突三源处置第一步的钉住测试(Q27 待裁,draft PR)。
+"""#1747 许可冲突三源处置第一步的钉住测试(2026-12-21 所有者裁「按推荐」)。
 
 - greensnow / ip2proxy:许可冲突停用(_registry._LICENSE_DISABLED,许可
   停用·代码钉死,doc/SOURCE-ADMISSION.md §3.3「停用」的代码钉死变体,

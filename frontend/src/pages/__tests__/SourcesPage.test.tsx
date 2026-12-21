@@ -1349,9 +1349,9 @@ describe("SourcesPage detail layer disabled-reason row (#1747)", () => {
     // 双语落点防漂(check_copy_sync sources-disabled-reason-* 同步)
     expect(translate("en", "sources.detail.disabledReason")).toBe("Disabled reason");
     expect(translate("en", "sources.detail.disabledReason.license"))
-      .toBe("Disabled for a license conflict (code-pinned, pending owner ruling)");
+      .toBe("Disabled for a license conflict (code-pinned, owner ruled 2026-12-21)");
     expect(translate("zh-CN", "sources.detail.disabledReason")).toBe("停用原因");
     expect(translate("zh-CN", "sources.detail.disabledReason.license"))
-      .toBe("许可冲突停用(代码钉死,待所有者裁决)");
+      .toBe("许可冲突停用(代码钉死,2026-12-21 所有者裁)");
   });
 });

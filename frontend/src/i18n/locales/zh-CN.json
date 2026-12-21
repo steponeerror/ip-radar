@@ -581,7 +581,7 @@
   "sources.cat.threat": "威胁情报",
   "sources.detail.attribution": "数据来源",
     "sources.detail.disabledReason": "停用原因",
-  "sources.detail.disabledReason.license": "许可冲突停用(代码钉死,待所有者裁决)",
+  "sources.detail.disabledReason.license": "许可冲突停用(代码钉死,2026-12-21 所有者裁)",
 "sources.detail.license": "数据许可",
   "sources.detail.licenseUnknown": "待核对（仓内暂无许可记录）",
   "sources.detail.attributionLicense": "许可：CC BY 4.0（要求署名）",

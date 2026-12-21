@@ -581,7 +581,7 @@
   "sources.cat.threat": "Threat intel",
   "sources.detail.attribution": "Data source",
     "sources.detail.disabledReason": "Disabled reason",
-  "sources.detail.disabledReason.license": "Disabled for a license conflict (code-pinned, pending owner ruling)",
+  "sources.detail.disabledReason.license": "Disabled for a license conflict (code-pinned, owner ruled 2026-12-21)",
 "sources.detail.license": "Data license",
   "sources.detail.licenseUnknown": "pending verification (no license on record)",
   "sources.detail.attributionLicense": "License: CC BY 4.0 (attribution required)",

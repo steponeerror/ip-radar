@@ -11,11 +11,11 @@ the large PX2 LITE archive), then extracts the inner CSV onto `self._path`.
 The URL is exposed as `_url` (not `url`) to avoid a property/str clash with
 the base class's `url: str` class attribute.
 
-#1747 许可停用·代码钉死(2026-12-21,待所有者裁 Q27):LITE Agreement 明文
+#1747 许可停用·代码钉死(2026-12-21 所有者裁):LITE Agreement 明文
 「Under no circumstances may the CSV, text, or database dump formats be
 redistributed」+ 禁第三方 raw/bulk 查询,与公开演示站查询面相抵 —— 已按
 doc/SOURCE-ADMISSION.md §3.3 停用(可逆,数据留盘)的代码钉死变体进
-_registry._LICENSE_DISABLED;撤源五步或书面豁免待 Q27 裁定。条款
+_registry._LICENSE_DISABLED;撤源五步或书面豁免另行裁(2026-12-21 所有者裁第一步停用/摘除)。条款
 摘录与查证过程见文档仓 facts-1741-licenses.md。
 """
 import csv
@@ -46,7 +46,7 @@ PROXY_MAP = {}
 class IP2ProxySource(Source):
     name = "ip2proxy"
     # #1622 数据许可声明;#1747:LITE Agreement 禁再分发 + 禁第三方 raw
-    # 查询(冲突,Q27 待裁),源已停用
+    # 查询(冲突,2026-12-21 所有者裁),源已停用
     data_license = "unknown"
     attribution = {"name": "IP2Location", "url": "https://www.ip2location.com"}
     category = "asset"

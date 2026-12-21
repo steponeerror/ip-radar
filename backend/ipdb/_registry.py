@@ -1127,8 +1127,8 @@ class Registry:
             raise ValueError(f"unknown source: {name}")
         if enabled and name in self._PINNED_DISABLED:
             raise LicenseDisabledError(
-                f"source {name} is license-disabled (code-pinned, #1747 "
-                f"Q27 pending); enabling is refused")
+                f"source {name} is license-disabled (code-pinned, #1747, "
+                f"owner-ruled 2026-12-21); enabling is refused")
         with self._state_lock:
             self._disabled = ((self._disabled - {name}) if enabled
                               else (self._disabled | {name}))
@@ -2013,7 +2013,7 @@ class Registry:
         return lines
 
 
-# 许可停用·代码钉死(#1747,Q27 待裁;评审 P1-1:措辞走规范 §3.3 的
+# 许可停用·代码钉死(#1747,2026-12-21 所有者裁「按推荐」;评审 P1-1:措辞走规范 §3.3 的
 # 「停用」词族,不造「隔离」新词):greensnow(站点明文「Reproduction or
 # republication strictly prohibited」,与转载发布相抵)与 ip2proxy(LITE
 # Agreement 禁 CSV/文本格式再分发 + 禁第三方 raw/bulk 查询,与公开演示站
