@@ -428,16 +428,38 @@ def run_gate(candidate: str, reg, out_dir: Path, *,
             del os.environ[_ENV_KEY]
 
 
+class GateKeysetUnavailable(RuntimeError):
+    """#1674 T6 PR-B:gate 候选键集取不到 —— 拒跑不跳过。CLI 层接住转
+    既有 gate 拒跑约定 _gate_cli_fail(rc=3, gate_keyset_unavailable)
+    (review-1758 P2-1:裸 SystemExit(2) 无 --json 信封,与 materialize_
+    source.sh 写明的「gate 以 rc=3 拒绝」不一致,已废)。"""
+
+
 def _run_gate(candidate: str, reg, out_dir, *, run_seed, assets_dir, benign):
     from .__main__ import CORPUS_PATH, run_for_source  # 懒导入避 T9 CLI 循环(见 docstring)
     out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
     # S36: run 级 seed 显式随机缺省, 两臂/自域/自举共用一个 run_seed
     run_seed = secrets.randbits(64) if run_seed is None else run_seed
     src_obj = next((s for s in reg.sources if s.name == candidate), None)
     if src_obj is None:
         raise ValueError(f"no source named {candidate!r} in reg.sources")
     corpus_path = CORPUS_PATH
+
+    # #1674 T6 PR-B(design §2② 门脚本拒跑): 键集取不到 = 候选不从共识
+    # 层剔除,两臂对比失真的假绿 —— 拒跑(不跳过),走既有 gate 拒跑约定
+    # rc=3 + gate_keyset_unavailable(review-1758 P2-1);报错文案点名源与
+    # 错误类型(非空,手测记录在案)。review-1758 P2-2:取键集只依赖
+    # src_obj,挪到 ① run_for_source 之前、mkdir 之前 —— 拒跑不留半成品
+    # 目录(旧序先写出候选自域报告再拒跑,out_dir 剩一份无 gate 报告配套
+    # 的孤儿件)。
+    ks_errors: list[str] = []
+    keyset = set(_source_ips(src_obj, errors=ks_errors))
+    if ks_errors:
+        raise GateKeysetUnavailable(
+            "candidate keyset unavailable — refusing to run "
+            "(missing raw file / unreadable members): "
+            + "; ".join(ks_errors))
+    out.mkdir(parents=True, exist_ok=True)
 
     # ① candidate-stratum 自域判别力(run_for_source 复用: 消融+8态+报告)
     _, js1, verdict = run_for_source(
@@ -446,16 +468,6 @@ def _run_gate(candidate: str, reg, out_dir, *, run_seed, assets_dir, benign):
 
     # ② 四层两臂: OFF(基线)→ON; finally 复启(run_ablation 同款纪律)
     assets_root = Path(assets_dir) if assets_dir else _DEFAULT_ASSETS
-    # #1674 T6 PR-B(design §2② 门脚本拒跑): 键集取不到 = 候选不从共识
-    # 层剔除,两臂对比失真的假绿 —— 拒跑(不跳过),rc=2 与探针失配
-    # rc=1 分开;报错文案点名源与错误类型(非空,手测记录在案)。
-    ks_errors: list[str] = []
-    keyset = set(_source_ips(src_obj, errors=ks_errors))
-    if ks_errors:
-        print("gate: candidate keyset unavailable — refusing to run "
-              "(missing raw file / unreadable members):\n  "
-              + "\n  ".join(ks_errors), file=sys.stderr)
-        raise SystemExit(2)
     ts = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
     run_id = f"gate-{candidate}-{ts}"
     try:

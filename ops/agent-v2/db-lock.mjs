@@ -1,8 +1,8 @@
 // db-lock.mjs — 引擎开库独占锁 + 拒跑诊断(票 #579;裁决=事实包 §2.3 候选1+2:锁为主,
 // 查库只作拒跑时的诊断报告,不单独立守卫)。
 //
-// 为什么锁:pi-durable 1.4.0 无任何跨进程互斥(无租约/心跳/owner 列/条件领取,
-// storage.js:588-592 领取=无条件 upsert),且第二个进程 Harness.open 会把库里全部
+// 为什么锁:pi-durable 无任何跨进程互斥(1.4.0 与现行 1.10.0 均核过:无租约/心跳/owner 列/条件领取,
+// 领取=无条件 upsert),且第二个进程 Harness.open 会把库里全部
 // running 任务改回 pending 并 restarts+1(scheduler.js:190-198,崩溃恢复语义=「开库
 // 即抢」)——cron 在跑时手触开库=两边同时跑同一轮(事实包-480-558撞窗 §2.1)。框架
 // 层无解,守卫做在 ops 层:同一库同一时刻只许一个引擎进程,锁住整个进程生命周期
@@ -102,7 +102,7 @@ export function liveTasksReport(dbPath) {
         // 730-742),不在 state 里——#600:读 state 位恒 miss。非有限数=null(不猜)。
         startedAt = typeof rec?.startedAt === "number" && Number.isFinite(rec.startedAt) ? rec.startedAt : null;
       } catch { /* record 非 JSON:字段留空,不猜 */ }
-      try { kind = JSON.parse(r.kind); } catch { /* kind 非 JSON 编码:原样(pi-durable 列面=encodeIndexedString,storage.js:10) */ }
+      try { kind = JSON.parse(r.kind); } catch { /* kind 非 JSON 编码:原样(pi-durable 1.10.0 schema v3 起 indexed string 列存纯文本;migrations.js plainIndexedStrings,try-parse 双兼容仍留) */ }
       return { id: r.id, kind, status: r.status, round, startedAt };
     });
   } catch {

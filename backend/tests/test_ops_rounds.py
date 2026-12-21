@@ -402,7 +402,7 @@ def test_scan_v2_orphans_classifies(rounds, engine_v2_world, monkeypatch):
     rows = rounds.scan_v2_orphan_rounds(scan_time)
     assert [r["round_id"] for r in rows] == [rid], rows
     row = rows[0]
-    assert row["kind"] == "ops-health-round"    # kind 列 JSON 编码串已解码
+    assert row["kind"] == "ops-health-round"    # kind 列(pi-durable 1.10.0 schema v3 起存纯文本)
     assert row["status"] in ("pending", "running", "waiting", "completing")  # 在飞态(kill 时点随缘)
     assert 16.9 < row["age_h"] < 17.2
     # 顶层毫秒数原样留痕 = 引擎 parent 行真值(非派生行的 old_ms)
@@ -834,9 +834,9 @@ def test_discover_argv_appends_model_from_config(rounds, ops_env, monkeypatch):
     不追加——命令体被整槽接管,shim 自带旗标。"""
     rid = rounds.new_round_id("discover")
     assert rounds._agent_argv("discover", rid) == DEFAULT_DISCOVER_CMD + [rid]  # 未配置:缺位
-    _plant_agent_config(ops_env, {"model_discover": "zai-coding-cn/glm-5.3-highspeed"})
+    _plant_agent_config(ops_env, {"model_discover": "zai-coding-cn/glm-5.4"})
     assert rounds._agent_argv("discover", rid) == DEFAULT_DISCOVER_CMD + [
-        rid, "--model", "zai-coding-cn/glm-5.3-highspeed"]
+        rid, "--model", "zai-coding-cn/glm-5.4"]
     assert "--model" not in rounds._agent_argv("health", rounds.new_round_id("health"))
     monkeypatch.setenv("IP_RADAR_OPS_AGENT_CMD", "python fake.py")
     assert rounds._agent_argv("discover", rid) == ["python", "fake.py", rid]
@@ -1477,23 +1477,23 @@ def _plant_agent_config(ops_env, cfg: dict) -> None:
 def test_spawn_env_injects_configured_models_and_key(rounds, ops_env, fake_agent):
     """配置三元注入:OPS_MODEL_HEALTH/OPS_MODEL_DISCOVER/ZAI_CODING_CN_API_KEY
     spawn 面可见配置值;key 配置优先于 env(ops_env fixture 已灌 env key)。"""
-    _plant_agent_config(ops_env, {"model_health": "glm-4.6v",
-                                  "model_discover": "glm-5.3-highspeed",
+    _plant_agent_config(ops_env, {"model_health": "glm-5.4",
+                                  "model_discover": "glm-5.3-flash",
                                   "zai_api_key": "cfg-key-9999"})
     rounds.spawn_round("health", "输入")
     dump = _read_dump(fake_agent[1])
-    assert dump["env"]["OPS_MODEL_HEALTH"] == "glm-4.6v"
-    assert dump["env"]["OPS_MODEL_DISCOVER"] == "glm-5.3-highspeed"
+    assert dump["env"]["OPS_MODEL_HEALTH"] == "glm-5.4"
+    assert dump["env"]["OPS_MODEL_DISCOVER"] == "glm-5.3-flash"
     assert dump["env"]["ZAI_CODING_CN_API_KEY"] == "cfg-key-9999"  # 配置赢 env
 
 
 def test_spawn_config_absent_falls_back_to_env(rounds, ops_env, fake_agent, monkeypatch):
     """未配置回落继承的 effective env:operator 灌的 OPS_MODEL_HEALTH 透传、
     zai key 吃 env 兜底链;未涉模型名不注入(models.mjs 缺省兜底)。"""
-    monkeypatch.setenv("OPS_MODEL_HEALTH", "glm-5.3-flashx")
+    monkeypatch.setenv("OPS_MODEL_HEALTH", "glm-5.4")
     rounds.spawn_round("health", "输入")
     dump = _read_dump(fake_agent[1])
-    assert dump["env"]["OPS_MODEL_HEALTH"] == "glm-5.3-flashx"
+    assert dump["env"]["OPS_MODEL_HEALTH"] == "glm-5.4"
     assert "OPS_MODEL_DISCOVER" not in dump["env"]  # 未配置不注入
     assert dump["env"]["ZAI_CODING_CN_API_KEY"] == "zai-secret-key-1234"  # env 兜底
 
@@ -1504,12 +1504,12 @@ def test_spawn_rereads_config_each_spawn(rounds, ops_env, fake_agent):
     rounds.spawn_round("health", "第一轮")
     first = _read_dump(fake_agent[1])
     fake_agent[1].unlink()
-    _plant_agent_config(ops_env, {"model_health": "glm-5.3-flashx", "zai_api_key": "v2-key-2222"})
+    _plant_agent_config(ops_env, {"model_health": "glm-5.4", "zai_api_key": "v2-key-2222"})
     rounds.spawn_round("health", "第二轮")
     second = _read_dump(fake_agent[1])
     assert first["env"]["OPS_MODEL_HEALTH"] == "glm-5.3"
     assert first["env"]["ZAI_CODING_CN_API_KEY"] == "v1-key-1111"
-    assert second["env"]["OPS_MODEL_HEALTH"] == "glm-5.3-flashx"
+    assert second["env"]["OPS_MODEL_HEALTH"] == "glm-5.4"
     assert second["env"]["ZAI_CODING_CN_API_KEY"] == "v2-key-2222"
 
 

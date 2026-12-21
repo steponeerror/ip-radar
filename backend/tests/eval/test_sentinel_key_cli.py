@@ -608,3 +608,47 @@ def test_attr_only_source_end_to_end_real_registry_with_keys(tmp_path):
     r = key_sentinel_probe(src, reg.lookup_key)
     assert r["pass"] is True and r["ok"] == 20 and r["n"] == 20
     assert r["status"] == "OK"
+
+
+class _FakeIpRegistry:
+    """IP 通道替身:lookup 恒空载荷(sentinel 探针回查面)。"""
+
+    def __init__(self, source):
+        self.sources = [source]
+        self.disabled = set()
+
+    def lookup(self, ip):
+        return {"ip": ip, "classifications": {}}
+
+    def load_db(self):
+        pass
+
+
+class _FakeGeoSourceMissingRaw:
+    """geo_asn 源原始件缺席:pass=None(geo 轴 N/A 不查引擎)+ coverage
+    键集取不到 → reason 键 + 信息行(review-1758 P2-6 接线用例;
+    covered=None 空分母不冒充 0 不变)。"""
+
+    name = "ghostgeo"
+    filename = "ghostgeo.txt"
+    category = "geo_asn"
+    _path = Path("/nonexistent/ghostgeo.txt")
+
+
+def test_sentinel_cli_coverage_keyset_unavailable_reason_wiring(
+        tmp_path, monkeypatch, capsys):
+    _gate_env(tmp_path, monkeypatch)
+    _patch_registry(monkeypatch, _FakeIpRegistry(_FakeGeoSourceMissingRaw()))
+    with pytest.raises(SystemExit) as e:
+        M.main(["--sentinel", "ghostgeo", "--json"])
+    assert e.value.code == 0                    # pass=None(N/A)→ rc 0 不变
+    payload = json.loads(capsys.readouterr().out)
+    cov = payload["coverage_check"]
+    assert cov["covered"] is None and cov["hits"] == 0
+    assert "ghostgeo" in cov["reason"]          # 错名进 json reason 键
+    # 非 json 面:同一信息行(stdout 信息行不改 rc)
+    with pytest.raises(SystemExit) as e2:
+        M.main(["--sentinel", "ghostgeo"])
+    assert e2.value.code == 0
+    out = capsys.readouterr().out
+    assert "coverage_check: 键集取不到" in out and "ghostgeo" in out

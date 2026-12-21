@@ -5,7 +5,7 @@ Q22 诊断层统计)。
 
 纯函数消费 dicts/file paths, 无引擎/DB 依赖: 四层读数(T8 layered_readout
 输出)、R10 披露行(T9)、model-*.json 历史(suite.write_model_report 形状)、
-keysets 快照目录(T5)。装配统计(池大小/贡献源/目录形排除/脱同步/池竭
+keysets 快照目录(T5)。装配统计(池大小/贡献源/键集取不到的源数/脱同步/池竭
 分子分母)由接线方(CLI wiring)以 readout["assembly_stats"] 注入, 本模块
 不自行装配。F1 禁综合分: 报告恒为表+行向量, 无任何总分列; 声明 r:
 文案不暗示自动动作, 趋势断言仅限指纹未变窗口(S12/S17)。
@@ -53,7 +53,7 @@ ANCHOR_PAIRS: tuple[tuple[str, str], ...] = tuple(
 _CONSENSUS_KEYS = (
     ("pool", "诊断层池大小"),
     ("contributing_sources", "贡献源数"),
-    ("catalog_excluded", "目录形排除"),
+    ("catalog_excluded", "键集取不到的源数"),
     ("desync", "脱同步(预期指控源不再指控)"),
 )
 
@@ -188,11 +188,21 @@ def render_scorecard(model_history: list[dict], sources, *,
 
 
 def render_consensus_diag(stats: dict) -> list[str]:
-    """Q22 诊断层统计行: 池大小/贡献源数/目录形排除/脱同步计数; 键缺席
-    渲染 "N/A", 不虚构读数(无证据即无话)。"""
+    """Q22 诊断层统计行: 池大小/贡献源数/键集取不到的源数/脱同步计数; 键缺席
+    渲染 "N/A", 不虚构读数(无证据即无话)。review-1758 P1-1:catalog_
+    excluded 的口径是「键集取不到的源数」(design §6 问题 5), 计数非 0 时
+    附错名清单(stats["keyset_errors"], 取不到时写「源名未随件」不冒充)。"""
     stats = stats or {}
-    return [f"- {label}: {stats.get(k) if stats.get(k) is not None else 'N/A'}"
-            for k, label in _CONSENSUS_KEYS]
+    lines = []
+    for k, label in _CONSENSUS_KEYS:
+        v = stats.get(k)
+        line = f"- {label}: {v if v is not None else 'N/A'}"
+        if k == "catalog_excluded" and v:
+            errs = stats.get("keyset_errors") or {}
+            names = ", ".join(sorted(errs)) if errs else "源名未随件"
+            line += f"({names})"
+        lines.append(line)
+    return lines
 
 
 def _sorted_runs(kd: Path) -> list[Path]:

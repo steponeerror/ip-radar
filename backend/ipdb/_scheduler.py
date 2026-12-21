@@ -220,11 +220,15 @@ class RefreshScheduler:
         # 轮到重试,并没有真成功。启动时用持久证据播种 fail_count,next_
         # attempt=0 不改重试节奏(首轮扫描照旧立即到期)。#1564 评审 P1
         # 回修:播种高度改按 failure_events 持久账取 max(_FAIL_COUNT,
-        # consecutive_failures(name))——只数硬失败行,软失败不撑告警线;
-        # 账为空(重启前失败行已过窗/被 prune)时维持 #1574 的下限 2。
-        # 恢复口径 = 文件被成功重写即恢复,不分谁触发(调度器任务、预热、
-        # 手动/批量一视同仁;scan 的槽位到期分支 pop 与 _reconcile 成功
-        # pop 同一规矩)。播种失败只 log 不拦启动(告警侧故障不碰调度,
+        # consecutive_failures(name))——账为空(重启前失败行已过窗/被
+        # prune)时维持 #1574 的下限 2。#1714 裁①:consecutive_failures 已
+        # 改按「一轮算一次」数(同 task_id 多行只算一次),与调度器内存梯
+        # 子同口径;剩两处已知差异,有意不抹平——手动/批量/预热触发的失
+        # 败账里有、内存梯子里没有(重启后的高度仍可能比重启前高一点);
+        # 播种项不带失败类别(首败前告警文案退旧通用口径,= #1574 起现
+        # 状)。恢复口径 = 文件被成功重写即恢复,不分谁触发(调度器任务、
+        # 预热、手动/批量一视同仁;scan 的槽位到期分支 pop 与 _reconcile
+        # 成功 pop 同一规矩)。播种失败只 log 不拦启动(告警侧故障不碰调度,
         # 同 scan 的兑错律)。
         try:
             for seeded_name in _alerts.sources_in_fail_alert():
@@ -320,9 +324,11 @@ class RefreshScheduler:
                         # #467:指纹经 content_hash_of 延迟传入——记不记由
                         # observe_update 内部比水位决定,只在要落新事件时才
                         # 调到(平时扫描不算指纹,见 observe_update 注)。
+                        # #1677:字节合计同延迟契约(纯 stat,零内容 IO)。
                         _alerts.observe_update(
                             name, obs_mtime, record_count=rc,
-                            content_hash_of=lambda: self._content_fingerprint_of(source))
+                            content_hash_of=lambda: self._content_fingerprint_of(source),
+                            size_of=lambda: self._content_size_of(source))
                 except Exception:
                     logger.exception(
                         "scheduler: update observation failed for %s; continuing",
@@ -415,6 +421,11 @@ class RefreshScheduler:
                 if getattr(source, "refresh_exempt", False):
                     continue
                 mtime = self._read_mtime(source)
+                # #1677:内容停更读数(content_status fail-soft,读败 →
+                # None/0 = frozen 恒不触发);now 用本轮扫描时刻,与
+                # content_age_h 同钟。
+                unchanged_h, same_fetches = _alerts.content_status(
+                    source.name, now)
                 b = self._backoff.get(source.name)
                 ptr = getattr(source, "_mmdb_path", None)   # ptr 文件(registry/scheduler 契约名)
                 snapshots.append({
@@ -444,6 +455,12 @@ class RefreshScheduler:
                     # 2×周期);缺省 None = 旧快照形态,位等价
                     "refresh_period_h":
                         getattr(source, "refresh_period_h", None),
+                    # #1677:内容停更三键随快照交给告警侧;声明容忍窗口
+                    # content_stall_days 随源属性透传(缺省 None = 缺省线)。
+                    "content_unchanged_h": unchanged_h,
+                    "content_same_fetches": same_fetches,
+                    "content_stall_days":
+                        getattr(source, "content_stall_days", None),
                     # OL-4:epoch 损坏不得静默缺席——ptr 在(库已建成)而
                     # reader None(load 抛)即降级告警;不触发自动 rebuild(人裁)
                     "reader_error": ptr is not None and ptr.exists()
@@ -750,6 +767,26 @@ class RefreshScheduler:
         """
         return _alerts.content_fingerprint(
             RefreshScheduler._data_files_or_legacy(source))
+
+    @staticmethod
+    def _content_size_of(source) -> Optional[int]:
+        """#1677:源数据文件字节合计(纯 stat,不读内容;随 size_of 延迟
+        传入 observe_update,只在落新事件时取一次)。输入集与指纹同走
+        _data_files_or_legacy(#501),合计口径 = 压缩后落盘字节(设计件
+        §2 已知局限:压缩件重打包会变字节,与指纹同一口径,不另设);
+        任一文件 stat 不了(OSError)或清单为空 → None(列落 NULL,
+        宁少算)。"""
+        files = RefreshScheduler._data_files_or_legacy(source)
+        if not files:
+            return None
+        total = 0
+        try:
+            from pathlib import Path
+            for p in files:
+                total += Path(p).stat().st_size
+        except OSError:
+            return None
+        return total
 
     @staticmethod
     def _read_mtime(source) -> Optional[float]:

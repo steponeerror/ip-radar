@@ -25,10 +25,11 @@ RUN node -e 'const [maj,min]=process.versions.node.split(".").map(Number);if(maj
     && npm ci ${NPM_REGISTRY:+--registry $NPM_REGISTRY}
 
 FROM python:3.12-slim
-# IP_RADAR_EVAL_DIR(#453):评估报告根定到数据卷(缺省会落在容器自身的
-# /app/backend/data/eval,重建即丢)—— 页面上手动跑的评估落卷上 dev/,
-# 读侧 _eval_reader 同根并看 monthly/dev,月轮推送面(月轮脚本)也写卷上
-# eval/monthly/。_paths.eval_dir 缺省字面量只兜 checkout,不承担生产语义。
+# IP_RADAR_EVAL_DIR(#453;#1700 起缺省随 data_dir 派生,#1754 评审 P2-1
+# 改口径):评估报告根定到数据卷 —— #1700 后容器里缺省派生值与显式值
+# 恰同,但生产语义靠显式 ENV、不靠缺省巧合,显式给值保留。页面上手动
+# 跑的评估落卷上 dev/,读侧 _eval_reader 同根并看 monthly/dev,月轮推送
+# 面(月轮脚本)也写卷上 eval/monthly/。
 ENV PYTHONUNBUFFERED=1 IP_RADAR_DATA_DIR=/app/data IP_RADAR_EVAL_DIR=/app/data/eval
 # python -m ipdb.* 在容器里任意目录可跑,如量盘命令 python -m ipdb._disk_tier(#623:
 # 容器工作目录是 /app,ipdb 包在 /app/backend,没有这个变量会 ModuleNotFoundError);

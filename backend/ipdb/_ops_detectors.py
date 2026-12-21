@@ -177,11 +177,14 @@ def make_download_fail_detector(category_of=None):
     lock = threading.Lock()
     streaks: dict[str, int] = {}   # source → 连续下载失败数
     # #1564(design §5.2):连败数持久化 —— 首次失败从持久账播种
-    # (_alerts.consecutive_failures = 上次成功以来硬失败行数,重启不归
-    # 零,部署后不再先出假「已恢复」再重新告警,R8);本轮进程内的后续
-    # 失败仍内存递增(与旧行为逐位同,钩子先于 _settle 落账,账读数是
-    # 「之前的失败」);done 清内存项(账读数口径:成功后有 update_events
-    # 新行,下次播种自然变小)。
+    # (重启不归零,部署后不再先出假「已恢复」再重新告警,R8);本轮
+    # 进程内的后续失败仍内存递增(与旧行为逐位同;_settle 先落账再调
+    # 钩子,账读数含当次失败);done 清内存项(账读数口径:成功后有
+    # update_events 新行,下次播种自然变小)。
+    # #1714 裁①+⑤(2026-12-21):播种只数「整源下载失败」行
+    # (whole_download_only)——这是下载失败探测器,建库行与逐清单行不
+    # 撑下载连败(生产判例 smet_nrd 2026-12-20:两次建库停顿 + 首次下载
+    # 失败被记成连败 3、severity=high,直接跳档)。
     def _next_streak(source: str) -> int:
         from . import _alerts
         with lock:
@@ -189,7 +192,8 @@ def make_download_fail_detector(category_of=None):
                 streaks[source] += 1
             else:
                 try:
-                    base = _alerts.consecutive_failures(source)
+                    base = _alerts.consecutive_failures(
+                        source, whole_download_only=True)
                 except Exception:
                     base = 0
                 streaks[source] = max(1, base)
