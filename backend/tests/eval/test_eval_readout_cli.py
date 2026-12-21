@@ -447,3 +447,23 @@ def test_readout_missing_keyed_artifacts_sentinel(tmp_path):
     assert "本轮域名 / 网址 / 文件哈希的证据腿没出件" in text
     rows = [ln for ln in text.splitlines() if ln.startswith("| src_a |")]
     assert rows and [c.strip() for c in rows[0].strip("|").split("|")][4] == "—"
+
+
+def test_cli_readout_keysets_dir_passthrough(tmp_path, monkeypatch):
+    """--keysets-dir 透传 run_readout(#1674 PR-C,design §3 步 5:旧面
+    补跑把键集指到对照期独立目录,长记忆新旧面不混同一目录);缺省不传
+    = None = 共享根,行为逐字不变。"""
+    import ipdb._eval.__main__ as M
+    got = {}
+
+    def _fake_run(registry, out_dir, **kw):
+        got["keysets_dir"] = kw.get("keysets_dir")
+        return out_dir / "monthly-x.md", [], {"degraded": False}
+
+    monkeypatch.setattr(M, "run_readout", _fake_run)
+    monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path))
+    kdir = tmp_path / "ks"
+    M.main(["--readout", "--keysets-dir", str(kdir)])
+    assert got["keysets_dir"] == kdir
+    M.main(["--readout"])
+    assert got["keysets_dir"] is None

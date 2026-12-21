@@ -31,6 +31,8 @@ from ipdb._eval.monthly import (
     render_scorecard,
     render_steal_parking_diag,
     report_month,
+    load_face_compare,
+    render_face_note,
 )
 
 DAY = 86400
@@ -970,3 +972,62 @@ def test_catalog_excluded_counts_keyset_error_sources():
     assert _catalog_excluded(srcs, {"a": "FileNotFoundError: x",
                                     "c": "IsADirectoryError: y"}) == 2
     assert _catalog_excluded(srcs, {}) == 0
+
+
+# ── 采样面口径节(#1674 PR-C)──────────────────────────────────
+
+
+def test_face_note_no_doc_sentinel():
+    """缺对照件 → 哨兵不静默(同 same_start 节律);本轮面如实写
+    (缺省关 = 旧面),翻缺省未做也写明。"""
+    lines = render_face_note(None)
+    md = "\n".join(lines)
+    assert lines[0].startswith("## 采样面口径")
+    # 面名随环境开关(带 IP_RADAR_EVAL_PARSER_FACE=1 跑目录门时 = 解析
+    # 器面),断言只钉「如实写明本轮面」不钉具体值;哨兵句必在。
+    assert "本轮采样面" in md and "无双面对照件" in md
+
+
+def test_face_note_with_doc_schema_and_criteria():
+    """有对照件 → n_sources/n_skip 行 + 长记忆一次性变化口径 + 对照期
+    结束判据(所有者 2026-12-21 裁 §6 问题 6「接受并在月报写明」)。"""
+    doc = {"schema": "face-compare/1", "n_sources": 40, "n_skip": 3,
+           "sources": {}}
+    md = "\n".join(render_face_note(doc))
+    assert "40 源" in md and "SKIP 3" in md
+    assert "keyset_regex_only" in md and "keyset_parser_only" in md
+    assert "缺席即断" in md            # 长记忆出局口径
+    assert "归零" in md                # 对照期结束判据
+
+
+def test_face_note_unreadable_doc_names_artifact():
+    md = "\n".join(render_face_note({"schema": "unreadable",
+                                     "artifact": "/x/fc.json"}))
+    assert "/x/fc.json" in md and "读不出来" in md
+
+
+def test_load_face_compare_latest_and_unreadable(tmp_path):
+    """按 mtime 取最新一件(run_id 目录名 = 月轮壳 ROUND_TS,与本腿
+    run_id 不同名);坏 JSON → unreadable 信封不炸读数腿。"""
+    old = tmp_path / "compare" / "r1" / "face-compare"
+    new = tmp_path / "compare" / "r2" / "face-compare"
+    old.mkdir(parents=True)
+    new.mkdir(parents=True)
+    (old / "face-compare-r1.json").write_text('{"schema": "face-compare/1", "n_sources": 1}')
+    (new / "face-compare-r2.json").write_text('{"schema": "face-compare/1", "n_sources": 2}')
+    rep = tmp_path / "monthly"   # loader 语义:out_dir = eval_dir()/<env>,compare 根在其父目录
+    doc = load_face_compare(rep)
+    assert doc["n_sources"] == 2
+    (new / "face-compare-r2.json").write_text("{broken")
+    doc = load_face_compare(rep)
+    assert doc["schema"] == "unreadable" and "face-compare-r2.json" in doc["artifact"]
+    assert load_face_compare(tmp_path / "nope" / "monthly") is None
+
+
+def test_md_face_lines_appended_schema_stable():
+    """face_lines 出节;缺省 None 不出(schema-stable,既有调用方零漂移)。"""
+    md0 = compose_monthly_md(_readout(), [], [], [], [], _header_meta())
+    assert "采样面口径" not in md0
+    md = compose_monthly_md(_readout(), [], [], [], [], _header_meta(),
+                            face_lines=render_face_note(None))
+    assert "## 采样面口径(#1674)" in md

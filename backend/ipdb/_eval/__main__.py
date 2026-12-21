@@ -580,6 +580,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
                           northstar_record, render_anchor_oc,
                           load_truth_v2_readout, load_positive_recall,
                           load_same_start_audit, load_anchor_conflict,
+                          load_face_compare, render_face_note,
                           report_month,
                           render_consensus_diag, render_leg_status,
                           render_northstar, render_scorecard,
@@ -774,6 +775,12 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
                                   render_conflict_events_section)
     conflict_event_lines = render_conflict_events_section(
         load_conflict_events(Path(out_dir) / "model", not_before=not_before))
+    # 采样面口径节(#1674 PR-C): 读最新双面对照件嵌月报(same_start 同律:
+    # 件由月轮壳 FACE_COMPARE=1 显式对照腿先于本腿落 eval_dir()/compare/
+    # ;缺省不触发 = 缺件 → 哨兵,不静默省略)。长记忆列表翻面当月的一次
+    # 性变化口径与对照期结束判据在此写明(所有者 2026-12-21 裁 design §6
+    # 问题 6「接受并在月报写明」)。
+    face_lines = render_face_note(load_face_compare(out_dir))
     items = compose_action_block(readout, prev_items, dispositions, today)
 
     model_dir = out_dir / "model"
@@ -811,7 +818,8 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
         conflict_lines=conflict_lines,
         conflict_event_lines=conflict_event_lines,
         eval_excluded_names=[s.name for s in excluded_srcs],
-        keyed_lines=keyed_lines)
+        keyed_lines=keyed_lines,
+        face_lines=face_lines)
     md_path = out_dir / f"monthly-{run_id}.md"
     md_path.write_text(md, encoding="utf-8")
     (out_dir / "action-block.json").write_text(json.dumps(
@@ -1559,8 +1567,14 @@ def main(argv=None):
                   f"(beats declared: {ff['pihat_beats_declared']})")
         return
     if cfg.readout:
+        # --keysets-dir 透传(#1674 PR-C,design §3 步 5): 旧面补跑把
+        # 键集指到对照期独立目录,长记忆列表按目录推,新旧面快照不混
+        # 同一目录(混了 = 两种口径叠在一起);不传 = 缺省共享根,行为逐字不变。
         md_path, items, res = run_readout(registry, REPORT_DIR,
                                           assets_dir=cfg.assets_dir,
+                                          keysets_dir=(Path(cfg.keysets_dir)
+                                                       if cfg.keysets_dir
+                                                       else None),
                                           not_before=cfg.not_before)
         print(f"readout: {len(items)} action items, "
               f"degraded={'yes' if res['degraded'] else 'no'}")

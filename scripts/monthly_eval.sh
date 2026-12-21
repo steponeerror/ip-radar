@@ -72,6 +72,14 @@ usage() {
   echo "  --dry-run  只打印将执行的命令,不执行"
 }
 
+# #1674 PR-C(design §3 步 4,所有者 2026-12-21 裁 §6 问题 3):双面对照
+# 显式开关。缺省 0 = 月轮 cron 步骤逐字不变;FACE_COMPARE=1 才追加:
+# ① face-compare 腿(两面各跑一次、逐源逐键差异 JSON,落 eval_dir()/
+#   compare/<run_id>/);② 旧面补跑 all+readout 两腿(IP_RADAR_EVAL_
+#   PARSER_FACE=0 = design 的开关名,EVAL_DIR 指对照目录、--keysets-dir
+#   指对照期独立键集目录,长记忆新旧面不混目录)。手工触发,不进 LEG_ORDER。
+FACE_COMPARE="${FACE_COMPARE:-0}"
+
 PROD_HOST="root@203.88.116.84"
 DRY_RUN=0
 DRY_FLAG=""    # mirror-sync 单源入口的干跑旗标(#489;空=实跑)
@@ -243,6 +251,56 @@ run_keysets_full() {  # #569 每源全量键集快照腿:keyset_snapshot.py 单�
   return "$rc"
 }
 
+# ── #1674 PR-C 双面对照腿(FACE_COMPARE=1 才跑;design §3 步 4/5)──
+
+run_face_compare() {  # 两面各跑一次、逐源逐键差异 JSON(同数据重跑比对)
+  # 解析器面 vs 正则面逐源「other 分布 / 键集快照」对照(同一轮镜像、
+  # 同一注册表实例、固定种子可复算),工件落 eval_dir()/compare/<run_id>/
+  # face-compare/face-compare-<run_id>.json。只测量不持门(观测腿律):
+  # rc 恒 0 语义照旧,红 = 崩溃(经 LEG_RC[face-compare] 外显);
+  # 不入 check_family、不进推送清单(观测件无月报读者前不持族门)。
+  # PYTHONHASHSEED=0 与 keysets-full 同底线;数据目录与其他腿同源。
+  local label=face-compare
+  local log="$LOG_DIR/$label-$ROUND_TS.log"
+  local json_dir="$COMPARE_ROOT/face-compare"
+  local rc=0
+  echo
+  echo "==> $label: PYTHONHASHSEED=0 python3 -m ipdb._eval.face_compare --data $DATA_DIR --out $json_dir/face-compare-$ROUND_TS.json"
+  if [ "$DRY_RUN" = 1 ]; then return 0; fi  # 干跑只打印不执行不建目录(#468)
+  mkdir -p "$LOG_DIR" "$json_dir"
+  ( cd "$REPO/backend" && \
+      IP_RADAR_DATA_DIR="$DATA_DIR" \
+      PYTHONHASHSEED=0 \
+      python3 -m ipdb._eval.face_compare --data "$DATA_DIR" \
+      --out "$json_dir/face-compare-$ROUND_TS.json" ) \
+      2>&1 | tee "$log" || rc=$?
+  echo "-- [$label 尾行] $(tail -n 2 "$log" | tr '\n' ' ')"
+  return "$rc"
+}
+
+run_step_face() {  # run_step <label> <ipdb._eval args...> 的旧面补跑变体
+  # 同 run_step 形(label/日志/尾行/rc),环境三处不同:旧面强制
+  # IP_RADAR_EVAL_PARSER_FACE=0(design 的开关名,显式关值;缺省翻面
+  # 后回滚也走它)+ EVAL_DIR 指对照目录(报告与月报同格式落
+  # COMPARE_ROOT/monthly/,不进 epoch 目录)+ 键集经 --keysets-dir 指
+  # 对照期独立目录(design §3 步 5:长记忆按目录推,新旧面不混目录)。
+  local label=$1; shift
+  local log="$LOG_DIR/$label-$ROUND_TS.log"
+  local rc=0
+  echo
+  echo "==> $label: IP_RADAR_EVAL_PARSER_FACE=0 IP_RADAR_EVAL_DIR=$COMPARE_ROOT python3 -m ipdb._eval $*"
+  if [ "$DRY_RUN" = 1 ]; then return 0; fi
+  mkdir -p "$LOG_DIR" "$COMPARE_ROOT"
+  ( cd "$REPO/backend" && \
+      IP_RADAR_DATA_DIR="$DATA_DIR" \
+      IP_RADAR_EVAL_DIR="$COMPARE_ROOT" \
+      IP_RADAR_EVAL_ENV=monthly \
+      IP_RADAR_EVAL_PARSER_FACE=0 \
+      python3 -m ipdb._eval "$@" ) 2>&1 | tee "$log" || rc=$?
+  echo "-- [$label 尾行] $(tail -n 2 "$log" | tr '\n' ' ')"
+  return "$rc"
+}
+
 run_keyed_evidence() {  # #1416 E3 域名 / 网址 / 文件哈希的证据腿:三步各落一份 JSON 到 model/
   # 不进 LEG_ORDER(同 scan-equiv #500:那个数组的每一项 = 一条 `python3 -m
   # ipdb._eval <旗标>` 腿,本腿是多步);rc 进 LEG_RC[keyed-evidence],
@@ -401,6 +459,10 @@ if [ "$DRY_RUN" != 1 ]; then
 fi
 
 REPORT_ROOT="$REPO/backend/data/eval/monthly"
+# #1674 PR-C:双面对照件根 = eval_dir()/compare/<run_id>(run_id = 本轮
+# ROUND_TS;不进 epoch 目录、不是 ptr;月报采样面口径节经
+# monthly.load_face_compare 读最新一件)。
+COMPARE_ROOT="$REPO/backend/data/eval/compare/$ROUND_TS"
 LOG_DIR="$REPORT_ROOT/logs"  # #468:每条腿日志目录(报告目录树下 monthly/logs/,与月轮工件同树);run_step 在此之后才首次调用,call-time 取值安全
 # ── 腿级 rc 分离(#193 C5,承 F4 anchors 判例推广到全腿):任一腿红
 # 不中止后续腿(红态记录≠管线中止),工件照写留证;缺员即死不变
@@ -453,6 +515,8 @@ LEG_RC[keysets-full]=0  # #569:非 LEG_ORDER 腿的 rc 槽(接线同 scan-equiv 
 LEG_RC[same-start-audit]=0  # #755:非 LEG_ORDER 腿的 rc 槽(接线同 scan-equiv 四处 + check_family)
 LEG_RC[rehearsal]=0  # #1213:备份恢复演练腿 rc 槽(接线同 scan-equiv 四处,不进 check_family——无报告工件消费方)
 LEG_RC[keyed-evidence]=0  # #1416 E3:域名 / 网址 / 文件哈希的证据腿 rc 槽(接线同 same-start-audit 四处 + check_family 三件)
+LEG_RC[face-compare]=0  # #1674 PR-C 双面对照腿 rc 槽(FACE_COMPARE=1 才跑;接线同 scan-equiv 四处,不入 check_family,观测件)
+LEG_RC[face-rerun]=0  # #1674 PR-C 旧面补跑 all+readout rc 槽(同上;红=崩溃或 eval 腿红,经 AGG_RC 外显)
 # #500 scan-equiv 抽样密度(--single-every 缺省)。2026-11-27 生产镜像实测
 # (dev 机 .eval-prod-data 只读,PYTHONHASHSEED=0,/usr/bin/time -v;读数全文
 # 在 docs/reports/2026-11-26-arch-r4-landing/14-月轮加扫描查询对拍腿/
@@ -527,6 +591,10 @@ write_leg_status() {  # write_leg_status <readout_rc|null> — 腿级状态件(#
   argv+=("same-start-audit" "${LEG_RC[same-start-audit]}")  # #755:同上
   argv+=("rehearsal" "${LEG_RC[rehearsal]}")  # #1213:备份演练腿同入腿级状态
   argv+=("keyed-evidence" "${LEG_RC[keyed-evidence]}")  # #1416 E3:域名 / 网址 / 文件哈希的证据腿同入腿级状态
+  if [ "$FACE_COMPARE" = 1 ]; then  # #1674 PR-C:对照腿同入腿级状态(开关关 = cron 轮 schema 与旧版逐字同)
+    argv+=("face-compare" "${LEG_RC[face-compare]}")
+    argv+=("face-rerun" "${LEG_RC[face-rerun]}")
+  fi
   python3 - "${argv[@]}" <<'PYEOF'
 import json, sys
 from datetime import datetime, timezone
@@ -591,6 +659,18 @@ write_leg_status null
 run_step readout  --readout --not-before "$START_S"   || LEG_RC[readout]=$?  # 月轮四层读数(§4.2/S26)月报+北星
 write_leg_status "${LEG_RC[readout]}"  # 定稿件(机器可读面完整)
 
+# #1674 PR-C 双面对照(FACE_COMPARE=1 显式触发,缺省零步骤变化 = 月轮
+# cron 逐字不变):同一轮镜像数据两面各跑一次 —— ① face-compare 逐源
+# 逐键差异 JSON(eval_dir()/compare/<run_id>/,月报「采样面口径」节
+# 读最新一件);② 旧面补跑 all+readout 两腿(报告同格式落对照目录;
+# 键集 --keysets-dir 指对照期独立目录,长记忆新旧面不混目录)。
+if [ "$FACE_COMPARE" = 1 ]; then
+  run_face_compare || LEG_RC[face-compare]=$?
+  run_step_face face-rerun-all --all || LEG_RC[face-rerun]=$?
+  run_step_face face-rerun-readout --readout --not-before "$START_S" \
+    --keysets-dir "$COMPARE_ROOT/keysets" || LEG_RC[face-rerun]=$?
+fi
+
 # 红态行(红腿逐个点名,输出面可见;证据在工件,此处外显不吞)
 for _leg in "${LEG_ORDER[@]}"; do
   if [ "$DRY_RUN" != 1 ] && [ "${LEG_RC[$_leg]}" != 0 ]; then
@@ -612,6 +692,15 @@ fi
 # #1416 E3 keyed-evidence 腿红态行(不在 LEG_ORDER,单列外显;工件 = model/ 三份 JSON + 腿日志)
 if [ "$DRY_RUN" != 1 ] && [ "${LEG_RC[keyed-evidence]}" != 0 ]; then
   echo "!! keyed-evidence 腿 rc=${LEG_RC[keyed-evidence]}:红态记录(工件照写留证)——红态记录≠管线中止,腿级状态入 leg-status 工件,结尾外显此 rc"
+fi
+# #1674 PR-C 双面对照两腿红态行(FACE_COMPARE=1 才可能非零;单列外显)
+if [ "$FACE_COMPARE" = 1 ]; then
+  if [ "${LEG_RC[face-compare]}" != 0 ]; then
+    echo "!! face-compare 腿 rc=${LEG_RC[face-compare]}:红态记录(工件照写留证)——明细看腿日志尾行"
+  fi
+  if [ "${LEG_RC[face-rerun]}" != 0 ]; then
+    echo "!! face-rerun 腿 rc=${LEG_RC[face-rerun]}:红态记录(工件照写留证)——明细看腿日志尾行"
+  fi
 fi
 # #1213 rehearsal 腿红态行(不在 LEG_ORDER,单列外显;无报告工件,红=退出码非零出声)
 if [ "$DRY_RUN" != 1 ] && [ "${LEG_RC[rehearsal]}" != 0 ]; then
@@ -793,6 +882,8 @@ if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[keysets-full]}" != 0 ]; then AGG_RC=${LEG_RC
 if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[same-start-audit]}" != 0 ]; then AGG_RC=${LEG_RC[same-start-audit]}; fi  # #755(序同 #569 判例:按 LEG_ORDER/单列序,不按执行序)
 if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[rehearsal]}" != 0 ]; then AGG_RC=${LEG_RC[rehearsal]}; fi  # #1213(序同 #755:按单列序)
 if [ "$AGG_RC" = 0 ] && [ "${LEG_RC[keyed-evidence]}" != 0 ]; then AGG_RC=${LEG_RC[keyed-evidence]}; fi  # #1416 E3(序同 #755:按单列序)
+if [ "$AGG_RC" = 0 ] && [ "$FACE_COMPARE" = 1 ] && [ "${LEG_RC[face-compare]}" != 0 ]; then AGG_RC=${LEG_RC[face-compare]}; fi  # #1674 PR-C(序同 #755:按单列序)
+if [ "$AGG_RC" = 0 ] && [ "$FACE_COMPARE" = 1 ] && [ "${LEG_RC[face-rerun]}" != 0 ]; then AGG_RC=${LEG_RC[face-rerun]}; fi  # #1674 PR-C(序同 #755:按单列序)
 # #453:推送红态经同一出口外显(腿级红优先;腿全绿时结尾取推送 rc)
 if [ "$AGG_RC" = 0 ] && [ "$PUSH_RC" != 0 ]; then AGG_RC="$PUSH_RC"; fi
 exit "$AGG_RC"

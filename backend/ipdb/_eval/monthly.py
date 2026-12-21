@@ -581,6 +581,62 @@ def render_same_start_section(res: dict | None) -> list[str]:
     return lines
 
 
+def load_face_compare(out_dir: Path) -> dict | None:
+    """月报「采样面口径」节工件 loader(#1674 PR-C):eval_dir()/compare/
+    <run_id>/face-compare/ 下 face-compare-*.json 取最新(月轮壳
+    FACE_COMPARE=1 显式对照腿产出;目录名 = 月轮壳 ROUND_TS,与本腿
+    run_id 不同名,故按「最新一件」取,同 _load_latest_json 口径)。
+    无件 → None(缺省不触发 = 月轮 cron 常态;渲染面出哨兵不虚构);
+    JSON 坏 → 不炸读数腿(观测件,同 keyed_bad 思路),回 unreadable
+    信封让渲染面点名件路径。"""
+    root = Path(out_dir).parent / "compare"
+    latest = None
+    if root.is_dir():
+        for p in sorted(root.glob("*/face-compare/face-compare-*.json")):
+            if latest is None or p.stat().st_mtime > latest.stat().st_mtime:
+                latest = p
+    if latest is None:
+        return None
+    try:
+        return json.loads(latest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"schema": "unreadable", "artifact": str(latest)}
+
+
+def render_face_note(compare_doc: dict | None) -> list[str]:
+    """月报「采样面口径」节渲染(#1674 PR-C,纯函数,run_readout 与
+    工件消费方同一真源)。写明三件事:本轮用的面、翻面当月长记忆列表
+    一次性变化的口径与识别法、对照期结束判据(所有者 2026-12-21 裁
+    design §6 问题 6「接受并在月报写明」)。对照件缺/读不出 → 哨兵,
+    缺读数不静默省略(同 same_start 节同律)。"""
+    from .corpus import parser_face_enabled
+    face = ("解析器面(member_networks;开关=1)"
+            if parser_face_enabled() else "旧面(正则全文;开关缺省关)")
+    header = "## 采样面口径(#1674)"
+    lines = [header, "",
+             f"- 本轮采样面: {face}(缺省仍未翻,翻缺省待所有者看过"
+             "同月对照后单独裁)"]
+    if compare_doc is None:
+        lines.append("- 本轮无双面对照件(月轮壳 FACE_COMPARE=1 才产出;"
+                     "eval_dir()/compare/<run_id>/face-compare/)——长记忆"
+                     "跨月读数按当前单面口径解读")
+        return lines
+    if compare_doc.get("schema") == "unreadable":
+        lines.append(f"- 双面对照件读不出来({compare_doc.get('artifact')};"
+                     "不冒充读数,明细看该文件)")
+        return lines
+    lines.append(f"- 双面对照件: {compare_doc.get('n_sources', 0)} 源 / "
+                 f"SKIP {compare_doc.get('n_skip', 0)}"
+                 "(解析器面 vs 正则面;逐源 other 分布与键集差见工件)")
+    lines.append("- 长记忆一次性变化口径: 翻面当月,旧面独有键(踩空)按"
+                 "「缺席即断」出局、解析器面新键进场,长记忆列表跨月可比性"
+                 "在该月断一次;识别 = 对照件逐源 keyset_regex_only(退出)"
+                 "/ keyset_parser_only(进场)")
+    lines.append("- 对照期结束判据: 连续一轮对照件两侧差键均为 0 的源,"
+                 "其长记忆跨月可比性恢复;全部源归零后本节可撤")
+    return lines
+
+
 def northstar_record(readout: dict, anchor_hist: list[dict],
                      prev_ns: dict | None, *, run_id: str, eval_env: str,
                      today: date, proposed: list[str] | None = None,
@@ -752,7 +808,8 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                        conflict_lines: list[str] | None = None,
                        conflict_event_lines: list[str] | None = None,
                        eval_excluded_names: list[str] | None = None,
-                       keyed_lines: list[str] | None = None) -> str:
+                       keyed_lines: list[str] | None = None,
+                       face_lines: list[str] | None = None) -> str:
     """组装月轮报告 v2 markdown。头块 = 环境指纹 + 语料版本/指纹逐层 +
     S12/S17 换版注记(仅稳定层指纹实变才出, F2 趋势纪律; 共识代理层=
     滚动语料豁免, 声明行交代)+ S6 年度递减计数 +
@@ -774,7 +831,9 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
     只观测不持门, 缺件渲染「巡检件缺」哨兵)/域名 / 网址 / 文件哈希的证据节(#1416 E3,
     keyed_lines 缺省 None 不出 schema-stable; 标题在本组合器出,正文行
     由 render_keyed_evidence / render_keyed_r_compare / 脚注或哨兵句
-    出,缺件不冒充读数)。F1: 无任何总分列。"""
+    出,缺件不冒充读数)/采样面口径节(#1674 PR-C,face_lines 缺省
+    None 不出 schema-stable;run_readout 恒传——本轮面、长记忆一次性
+    变化口径与对照期结束判据,缺对照件渲染哨兵)。F1: 无任何总分列。"""
     lines: list[str] = ["# 月轮读数报告 v2", ""]
     lines.append(f"- 环境指纹(eval_env): {header_meta.get('eval_env', '—')}")
     corpus = header_meta.get("corpus") or {}
@@ -961,6 +1020,10 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
         # 写成 0,哲学②);只测量不持门,#803 冲突地址行同律。缺省
         # None 不出(schema-stable);run_readout 恒传
         lines += ["", *conflict_event_lines]
+    if face_lines:
+        # 采样面口径节(#1674 PR-C): 只观测不持门;run_readout 恒传
+        # (缺对照件渲染哨兵), 直接调用方缺省 None 不出(schema-stable)
+        lines += ["", *face_lines]
 
     # 声明 r(report.py 脚注纪律同款斜体行): 测量建言, 人裁终局
     lines += ["", "_声明 r: 本报告为测量建言,人裁终局;读数不自动触发任何"
