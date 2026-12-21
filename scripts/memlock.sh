@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # memlock.sh — 本机重命令的内存锁(2026-12-21 所有者令「我需要一个内存锁来管理子 agent 的数量避免卡死 wsl」)。
 #
+# 本文件是只读副本,真身在本机 ~/.pi/agent/scripts/memlock.sh;改真身后把真身拷到这里
+# (两处字节级一致由 scripts/test_memlock_copy.py 的 cmp 检查把关;真身不在的机器上该检查自动跳过)。
+#
 # 为什么:子 agent 数量和内存不是线性关系——12 路各跑轻命令时内存很空,而 2 路同时跑全量 pytest /
 # keyed-scorecard / vitest 就能把 9.7G 打满、3G swap 用光、load 46(2026-12-21 11:22 实发)。
 # 所以限「路数」不够,要限「同时在跑的重命令数 + 起跑时的可用内存」。
@@ -12,83 +15,124 @@
 #       --min-avail M 起跑前要求 MemAvailable ≥ M MB(缺省 3500;keyed-scorecard 单进程实测 3.0G,这类要 --min-avail 4500),不够就每 10 秒再看
 #       --wait S      等锁 + 等内存的最长秒数(缺省 3600),超时退出码 75(不是命令本身的错,回主会话)
 #       --name 文本   日志里显示的名字(缺省取命令前两个词)
-# 退出码 = 被包命令的退出码;75 = 等锁/等内存超时;76 = 等锁孤儿自动退出(等锁超 orphan-exit-min 分钟
-#       且父进程已死——父死了没人读它的输出,拿到槽也是白跑,2026-12-21 13:10 手工清过 7 个);
-#       77 = 参数错。
+# 退出码 = 被包命令的退出码;75 = 等锁/等内存超时;77 = 参数错。
 # 不需要包的:git、gh、cat/grep/sed、单文件 pytest -k、小脚本、curl。拿不准就包(代价只是多等一会儿)。
 #
-# 等锁孤儿清单(2026-12-21,#memlock-orphans):
-#   ~/.pi/agent/scripts/memlock.sh --clean-orphans          # 只打印清单与判定依据
-#   ~/.pi/agent/scripts/memlock.sh --clean-orphans --kill   # 杀掉判定为孤儿的等锁进程
-# 孤儿判定 = ①还在等锁(状态文件 status=waiting,没拿到槽——在跑中的命令永不杀)且 ②其直接父进程已死
-# (kill -0 $ppid 失败;父进程死了 = 它所属的子代理会话/工具调用已经不在,机器上可验证的就是这一条)。
-# 判定依据逐条打印(ppid、父进程存活、状态、已等秒数),不猜父链上更远的会话。
-#
-# 选项(只对 --clean-orphans):--kill;--orphan-exit-min N 同时也是等锁模式的孤儿自动退出阈值(分钟,缺省 60)。
+# 等锁进程清单(2026-12-21,#memlock-orphans;评审 review-1776 P0-1 改口径):
+#   ~/.pi/agent/scripts/memlock.sh --clean-orphans               # 只列清单,不判定归属、不杀
+#   ~/.pi/agent/scripts/memlock.sh --clean-orphans --kill <pid>… # 只杀显式给出的 pid(逐条打印该 pid 包的命令行原文供人工核对)
+# 为什么不做「孤儿」判定:本项目规定的后台起法(nohup … &)里,memlock 的直接父进程(bash 工具那条
+# bash -c)从第 0 秒起就是死的,而子代理会话还活着在轮询日志——「父死 = 孤儿」恒真,按它杀会误杀活
+# 实现者的排队门。进程层面区分不了「会话死」与「会活在轮询」,归属要看票号日志(/tmp/<票号>-*.log)
+# 人工确认。清单只给证据(状态、父进程是否存活、已等秒数、命令行原文),杀不杀、杀哪条由人定,
+# 且只接受显式 pid,没有批量 kill。在跑中(状态 acquired,已拿到槽)的进程永不杀。
+# 状态文件用逐行 read + case 解析,不 source(2026-12-21 review-1776 P1-1:source 会把 name 里的
+# 第二个词当命令执行,绕开锁跑被包命令)。
 set -u
 slots=2; min_avail=3500; wait_s=3600; name=""
-orphan_exit_min=60
-clean_mode=0; kill_orphans=0
+clean_mode=0; kill_orphans=0; collecting_kill=0; kill_pids=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --slots) slots="$2"; shift 2;;
     --min-avail) min_avail="$2"; shift 2;;
     --wait) wait_s="$2"; shift 2;;
     --name) name="$2"; shift 2;;
-    --orphan-exit-min) orphan_exit_min="$2"; shift 2;;
     --clean-orphans) clean_mode=1; shift;;
-    --kill) kill_orphans=1; shift;;
+    --kill) kill_orphans=1; collecting_kill=1; shift;;
     --) shift; break;;
-    *) echo "memlock: 参数不认识: $1(选项都要放在 -- 之前)" >&2; exit 77;;
+    *)
+      if [ "$collecting_kill" -eq 1 ]; then
+        case "$1" in *[!0-9]*) echo "memlock: --kill 的参数必须是数字 pid: $1" >&2; exit 77;; esac
+        kill_pids="$kill_pids $1"; shift
+      else
+        echo "memlock: 参数不认识: $1(选项都要放在 -- 之前)" >&2; exit 77
+      fi;;
   esac
 done
+# 参数校验(review-1776 P2-6):--kill 只在 --clean-orphans 下合法
+if [ "$kill_orphans" -eq 1 ] && [ "$clean_mode" -eq 0 ]; then
+  echo "memlock: --kill 只能跟 --clean-orphans 一起用" >&2; exit 77
+fi
 
 dir=/tmp/ipradar-memlock; mkdir -p "$dir"
 log() { echo "[memlock $(date +%H:%M:%S)] $*" >&2; }
 avail_mb() { awk '/^MemAvailable:/ {printf "%d", $2/1024}' /proc/meminfo; }
 
-# ---------- 子命令:等锁孤儿清单 ----------
+# 从状态文件里按 key 取一行值(不 source:P1-1,name 字段可能含被包命令的空格分词,source 会执行它)
+state_get() { # $1=文件 $2=key → stdout:值(没有则空)
+  [ -r "$1" ] || return 0
+  while IFS='=' read -r k rest; do
+    case "$k" in
+      "$2") printf '%s' "$rest"; return 0;;
+    esac
+  done < "$1"
+}
+
+# ---------- 子命令:等锁进程清单 ----------
 if [ "$clean_mode" -eq 1 ]; then
   if [ $# -gt 0 ]; then echo "memlock: --clean-orphans 不包命令" >&2; exit 77; fi
-  # 只看「第一条 cmdline 参数以 memlock.sh 结尾」的进程——排除恰好把 memlock.sh 写进命令行文本的
-  # bash -c 调用(pgrep -f 会连它们一起匹配,把正在跑的 --clean-orphans 自己也列进来)。
+  if [ "$kill_orphans" -eq 1 ]; then
+    [ -n "$(echo "$kill_pids" | tr -d ' ')" ] || { echo "memlock: --kill 需要显式 pid(--kill <pid>…),没有批量杀(评审 review-1776 P0-1)" >&2; exit 77; }
+  fi
+  # 只看「cmdline 里前 10 个参数有以 memlock.sh 结尾」的进程——排除恰好把 memlock.sh 写进命令行
+  # 文本的 bash -c 调用(pgrep -f 会连它们一起匹配,把正在跑的 --clean-orphans 自己也列进来);
+  # 取前 10 个参数是为了连 `timeout 900 memlock.sh …`、`env X=1 memlock.sh …` 这类前缀形态也列进来
+  # (review-1776 P2-5)。
   pids=$(pgrep -f 'memlock\.sh' || true)
-  found_any=0
+  found_any=0; listed=""
   for pid in $pids; do
     [ -r /proc/$pid/cmdline ] || continue   # pgrep 与读取之间进程可能刚退出
-    first_arg=$(tr '\0' '\n' < /proc/$pid/cmdline 2>/dev/null | head -2 | grep -c 'memlock\.sh$') || first_arg=0
+    first_arg=$(tr '\0' '\n' < /proc/$pid/cmdline 2>/dev/null | head -10 | grep -c 'memlock\.sh$') || first_arg=0
     [ "$first_arg" -ge 1 ] || continue
     [ "$pid" = "$$" ] && continue
+    found_any=1; listed="$listed $pid"
     st="$dir/waiter.$pid"
-    st_status="waiting"; ppid=""; start_ep=""
-    if [ -r "$st" ]; then
-      status="waiting"; . "$st" 2>/dev/null || true; st_status=$status
-    else
-      st_status="unknown"   # 没有(还认得出的)状态文件:可能是极老版本起的进程,不判孤儿、只列出
-    fi
-    found_any=1
+    st_status=$(state_get "$st" status); [ -n "$st_status" ] || st_status="unknown"
+    ppid=$(state_get "$st" ppid)
+    start_ep=$(state_get "$st" start_ep)
+    [ -r /proc/$pid/cmdline ] && cmd=$(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null) || cmd="?"
     if [ "$st_status" = "acquired" ]; then
       verdict="在跑(已拿到槽)——永不杀"
     elif [ "$st_status" = "unknown" ]; then
-      verdict="无状态文件(老版本起的)——不判孤儿,人工看"
+      verdict="无状态文件(老版本起的)——人工看"
     else
-      if [ -n "$ppid" ] && kill -0 "$ppid" 2>/dev/null; then par="父进程 $ppid 存活"; else par="父进程 ${ppid:-?} 已死"; fi
       now=$(date +%s); el=$((now - ${start_ep:-now}))
-      if [ -n "$ppid" ] && ! kill -0 "$ppid" 2>/dev/null; then
-        verdict="孤儿(等锁中 + $par + 已等 ${el}s)"
+      if [ -n "$ppid" ] && kill -0 "$ppid" 2>/dev/null; then
+        verdict="等锁中(状态 waiting,父进程 $ppid 存活,已等 ${el}s)"
       else
-        verdict="不是孤儿(等锁中 + $par + 已等 ${el}s)"
+        # 不判「孤儿」:后台起法(nohup … &)的直接父进程从第 0 秒起就是死的,父死不代表会话死
+        verdict="等锁中(状态 waiting,父进程 ${ppid:-?} 已死——后台起法的常态,归属要看票号日志,已等 ${el}s)"
       fi
     fi
-    [ -r /proc/$pid/cmdline ] && cmd=$(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null) || cmd="?"
     echo "pid=$pid  $verdict"
     echo "    cmd: $cmd"
-    if [ "$kill_orphans" -eq 1 ] && [ "$st_status" = "waiting" ] && [ -n "$ppid" ] && ! kill -0 "$ppid" 2>/dev/null; then
-      kill "$pid" && echo "    → 已 kill" || echo "    → kill 失败"
-    fi
+    case " $kill_pids " in
+      *" $pid "*)
+        # TOCTOU 防呆(review-1776 P2-3):kill 前再读一次状态,仍为 waiting 才杀
+        now_status=$(state_get "$st" status)
+        if [ "$now_status" != "waiting" ]; then
+          echo "    → 拒绝:状态已是 $now_status(可能刚拿到槽),不杀" >&2
+          exit 77
+        fi
+        echo "    → kill(人工指定的 pid;上面 cmd 是它包的命令行原文)"
+        kill "$pid" || { echo "    → kill 失败" >&2; exit 77; }
+        ;;
+    esac
   done
   [ "$found_any" -eq 1 ] || echo "memlock: 当前没有等锁/在跑的 memlock 进程"
-  exit 0
+  # SIGKILL 杀进程组时 EXIT trap 不跑,会留下无对应进程的状态文件(review-1776 P2-2);这里只列出
+  for f in "$dir"/waiter.*; do
+    [ -e "$f" ] || continue
+    p=${f##*.}
+    case "$p" in *[!0-9]*) continue;; esac
+    [ -d "/proc/$p" ] || echo "memlock: 残留状态文件 waiter.$p(无对应进程,可能是 SIGKILL 留下;确认后可 rm)"
+  done
+  # 指定了但不在清单里的 kill pid:报出来,一个也没杀(review-1776 P2-6)
+  rc=0
+  for kp in $kill_pids; do
+    case " $listed " in *" $kp "*) ;; *) echo "memlock: --kill $kp 不在 memlock 清单里,没杀" >&2; rc=77;; esac
+  done
+  exit $rc
 fi
 
 # ---------- 等锁模式 ----------
@@ -105,7 +149,6 @@ name=$name
 EOF
 cleanup() { rm -f "$state"; }
 trap 'cleanup' EXIT
-parent_alive() { kill -0 "$PPID" 2>/dev/null; }
 
 # 1) 抢槽位(非阻塞轮询,避免 flock -w 把整段时间只花在一个槽上)
 fd=""
@@ -115,11 +158,6 @@ while :; do
     if flock -n "$newfd"; then fd=$newfd; break 2; fi
     exec {newfd}>&-
   done
-  # 防呆:等锁太久且父进程已死 → 自动退出(父死了拿到槽也是白跑,没人读输出)
-  if ! parent_alive && [ $(( $(date +%s) - start )) -ge $(( orphan_exit_min * 60 )) ]; then
-    log "$name: 等锁孤儿自动退出(父进程 $PPID 已死 + 已等 $(( $(date +%s) - start ))s > ${orphan_exit_min}min),退出 76"
-    exit 76
-  fi
   if [ "$(date +%s)" -ge "$deadline" ]; then log "$name: 等槽位超时(${wait_s}s),退出 75"; exit 75; fi
   sleep 5
 done
