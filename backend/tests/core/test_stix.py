@@ -263,6 +263,40 @@ def test_stix_identity_carries_attribution_for_declaring_sources():
     assert "x_ipradar_attribution" not in ident["feodo"]
 
 
+def test_stix_bundle_endpoint_path_carries_attribution():
+    """#1792 评审 P1-1(r3):界面实际走的 GET /api/stix/bundle(bundle_for
+    → identity_objects → _stix_build._identity)也要带署名 —— 声明源
+    (x4bnet_vpn)identity 出 x_ipradar_attribution 键,feodo 对照组不出;
+    与两条老 bundle 路径共用同一个 _identity_attribution_kw 出口。"""
+    from ipdb._stix_build import bundle_for
+    from ipdb._types import EvidenceObservation
+    key_out = {
+        "key": {"type": "ipv4", "value": "8.8.8.8", "raw": "8.8.8.8"},
+        "result": {
+            "ip": "8.8.8.8",
+            "country": {"value": "US", "confidence": 85, "sources": []},
+            "city": {"value": "N/A", "confidence": 0, "sources": []},
+            "asn": {"value": 0, "confidence": 0, "sources": []},
+            "as_name": {"value": "N/A", "confidence": 0, "sources": []},
+            "ip_range": {"value": "N/A", "confidence": 0, "sources": []},
+            "classifications": {}, "attributes": {},
+        },
+    }
+    observations = [
+        EvidenceObservation(source="x4bnet_vpn", classification_type="proxy",
+                            verdict="suspicious"),
+        EvidenceObservation(source="feodo", classification_type="c2-server",
+                            verdict="malicious"),
+    ]
+    bundle = bundle_for(key_out, observations, [], {}, asof=1.0)
+    ident = {o["name"]: o for o in bundle["objects"]
+             if o["type"] == "identity"}
+    attr = ident["x4bnet_vpn"]["x_ipradar_attribution"]
+    assert attr["url"] == "https://github.com/X4BNet/lists_vpn"
+    assert "IPLocate" in attr["description"]
+    assert "x_ipradar_attribution" not in ident["feodo"]
+
+
 def test_stix_archive_verdict_produces_no_indicator():
     """AS-1:存档/弃权章不产 STIX Indicator —— verdict ∈ 指控章
     (malicious/suspicious) 才出海;informational(存档)不产。旧守卫

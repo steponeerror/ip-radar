@@ -525,13 +525,21 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
 
   // #1791(draft 待人裁):x4bnet_vpn 详情层署名行走 CC BY-SA 专属许可文案
   // (#1792 评审 P1-1:声明要有页面出口;CSV_ATTRIBUTION 表单一点)
+  // #1792 评审 P1-2(r3):署名行再追加 IPLocate 链接与 CC deed 链接
+  // 两个 <a>(extraLinks),上游要求「where the data is used」处给链接。
   it("x4bnet_vpn detail picks the CC BY-SA license key (#1791)", async () => {
     vi.mocked(getSources).mockResolvedValueOnce([src("x4bnet_vpn")]);
     const { container } = renderPage();
     await expandGroup();
     openDetail("x4bnet_vpn");
     expect(container.querySelector('[data-detail="attribution"]')!.textContent)
-      .toBe("X4BNet/lists_vpn · License: CC BY-SA 4.0 (share-alike; attribution with link to IPLocate.io)");
+      .toBe("X4BNet/lists_vpn · License: CC BY-SA 4.0 (share-alike; attribution with link to IPLocate.io)"
+            + " · IPLocate.io · CC BY-SA 4.0");
+    const extras = [...container.querySelectorAll('[data-detail="attribution-extra-link"]')];
+    expect(extras.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["IPLocate.io", "https://iplocate.io/"],
+      ["CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/"],
+    ]);
   });
 
   it("threatcluster license note uses the per-source licenseKey (#1459 评审 P2-6)", async () => {

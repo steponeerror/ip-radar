@@ -32,9 +32,9 @@ from ._detail_summary import summarize_details
 from ._merge import _has_malware_family
 from ._stix_export import (_CLASSIFICATION_INDICATOR_TYPES,
                            _HASH_KEY_BY_ALGO, _NS, _get_src_reliability,
-                           _is_authoritative, _pattern_literal,
-                           _psl_version, _source_attribution,
-                           _strip_excluded_result)
+                           _identity_attribution_kw, _is_authoritative,
+                           _pattern_literal, _psl_version,
+                           _source_attribution, _strip_excluded_result)
 from ._stix_model import (asof_datetime, assessment_from_dict, bundle_id,
                           evidence_id, evidence_window_pair,
                           fused_indicator_id, identity_id, malware_id,
@@ -95,7 +95,11 @@ def _pattern_for(key_type: str, key_value: str) -> str:
 def _identity(name: str, anchor: datetime) -> dict:
     """Identity shape mirrors _stix_export.py §1 (x_reliability /
     x_authoritative are the two old names allowed by gate 1f); id is our
-    seeded identity_id, times are the anchor (library "now" would drift)."""
+    seeded identity_id, times are the anchor (library "now" would drift).
+    #1792 评审 P1-1:界面实际走的 GET /api/stix/bundle 经 bundle_for →
+    identity_objects 到这里 —— 署名出口与两条老 bundle 路径共用同一个
+    _identity_attribution_kw(单一出处,不复制逻辑);未声明 attribution
+    的源 kw 为空 dict,构造参数与改前逐字节相同。"""
     return _make("Identity", {
         "id": identity_id(name),
         "created": anchor,
@@ -104,6 +108,7 @@ def _identity(name: str, anchor: datetime) -> dict:
         "identity_class": "system",
         "x_reliability": _get_src_reliability(name),
         "x_authoritative": _is_authoritative(name),
+        **_identity_attribution_kw(name),
     })
 
 

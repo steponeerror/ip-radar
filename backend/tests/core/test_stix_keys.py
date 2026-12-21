@@ -77,6 +77,29 @@ def _types(bundle):
 
 # ── 三种键型:对象 + Indicator pattern ──────────────────────────────
 
+def test_key_bundle_identity_carries_attribution_for_declaring_sources():
+    """#1792 评审 P2-2:键路 to_stix_bundle_for_key 的 identity 池同样
+    接 x_ipradar_attribution(#1791 署名到输出面)—— 声明源
+    (x4bnet_vpn)identity 出键,未声明的 feodo 不出。"""
+    r = _accusing_result("www.example.com")
+    r["classifications"]["phishing"]["sources"] = [
+        {"source": "x4bnet_vpn", "value": "www.example.com",
+         "reliability": 0.7, "authoritative": False}]
+    r["classifications"]["phishing"]["details"] = [
+        {"source": "x4bnet_vpn", "verdict": "malicious", "reliability": 0.7}]
+    # feodo 进对照组的 identity 池:进池但未声明 → 不出键(不是不进池)
+    r["classifications"]["blacklist"]["sources"] = [
+        {"source": "feodo", "value": "www.example.com",
+         "reliability": 0.9, "authoritative": False}]
+    r["classifications"]["blacklist"]["details"] = [
+        {"source": "feodo", "verdict": "informational", "reliability": 0.9}]
+    bundle = to_stix_bundle_for_key("domain", "www.example.com", r, [])
+    assert bundle is not None
+    ident = {o["name"]: o for o in bundle["objects"]
+             if o["type"] == "identity"}
+    assert "x_ipradar_attribution" in ident["x4bnet_vpn"]
+    assert "x_ipradar_attribution" not in ident["feodo"]
+
 def test_domain_bundle_objects_and_indicator_pattern():
     bundle = to_stix_bundle_for_key("domain", "www.example.com",
                                     _accusing_result("www.example.com"),

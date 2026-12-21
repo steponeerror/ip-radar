@@ -13,12 +13,13 @@ class X4BNetVPNSource(IpListSource):
     # 96.9% / ipv6.txt 100% 的地址来自 IPLocate IP-to-ASN 数据库(CC BY-SA 4.0,
     # 有「相同方式共享」义务);X4BNet README 明文「Upstream sources retain their
     # own licenses」——镜像仓 MIT 不洗掉上游许可。原 MIT 标注对多数内容失真。
-    # license_note 现役消费出口(#1792 评审 P1-1 更正:声明不会「自动」
-    # 进输出面):①bundle 级 identity 的 x_ipradar_attribution
-    # (_stix_export._identity_attribution_kw,两条 bundle 路径);②
+    # license_note 现役消费出口(r3 更正:声明不会「自动」进输出面):
+    # 三条 bundle 路径的 identity x_ipradar_attribution,同一个出口
+    # _stix_export._identity_attribution_kw —— ①老 IP 路 to_stix_bundle
+    # ②键路 to_stix_bundle_for_key ③界面实际走的 GET /api/stix/bundle
+    # (新模型 bundle_for → _stix_build._identity,#1792 评审 P1-1 接上);
     # indicates 关系 external_references(_stix_export._source_attribution,
-    # #1742)——但该路径只覆盖 has_related_objects 源,x4bnet_vpn 无相关
-    # 对象,不经此路。
+    # #1742)只覆盖 has_related_objects 源,x4bnet_vpn 无相关对象,不经此路。
     data_license = "CC-BY-SA-4.0"
     attribution = {
         "name": "X4BNet/lists_vpn",

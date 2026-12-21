@@ -998,7 +998,9 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                   {/* 署名(#1079):发布者条款要求署名的源(ransomware_live /
                                       netapi / netapi_domains / #1459 起 threatcluster)在此显示一行署名;
                                       CSV 导出头部同步带同一份署名表。许可串按源取 licenseKey(#1459),
-                                      没写专用键的回落共享文案。其余源零变化 */}
+                                      没写专用键的回落共享文案。#1792 评审 P1-2(r3):extraLinks
+                                      追加 <a>(x4bnet_vpn 的 IPLocate 链接 + CC deed 链接,
+                                      上游要求「where the data is used」处给链接)。其余源零变化 */}
                                   {CSV_ATTRIBUTION[s.name] && (
                                     <DetailRow label={t("sources.detail.attribution")}>
                                       <span data-detail="attribution" className="break-all text-zinc-400">
@@ -1014,6 +1016,21 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                         </a>
                                         {" · "}
                                         {t(CSV_ATTRIBUTION[s.name].licenseKey ?? "sources.detail.attributionLicense")}
+                                        {(CSV_ATTRIBUTION[s.name].extraLinks ?? []).map((l) => (
+                                          <span key={l.url}>
+                                            {" · "}
+                                            <a
+                                              href={l.url}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              data-detail="attribution-extra-link"
+                                              title={l.url}
+                                              className="break-all text-zinc-400 transition-colors hover:text-zinc-200"
+                                            >
+                                              {l.label}
+                                            </a>
+                                          </span>
+                                        ))}
                                       </span>
                                     </DetailRow>
                                   )}

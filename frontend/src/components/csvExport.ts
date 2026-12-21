@@ -220,7 +220,14 @@ export function csvIpRowWithoutEmptyType(row: string): string {
 // brief-design.md:28「凡展示这一来源数据的界面和导出都写 Source 并链回」)。
 // licenseKey(#1459):源许可文案各不相同时,详情层署名行的许可串按源取
 // 专用 locale 键(缺省回落共享的 sources.detail.attributionLicense)。
-export type CsvAttribution = Readonly<Record<string, { name: string; url: string; licenseKey?: string }>>;
+// #1792 评审 P1-2(r3):licenseNotice = 导出署名行里跟在链接后的许可
+// 格(英文——CSV 是机器读的数据行,同 BY-NC 先例);有 licenseKey 的
+// 源都带一格,不再只限 BY-NC。extraLinks = 来源页详情层署名行里
+// 追加的 <a>(label · url);x4bnet_vpn 用它带 IPLocate 与 CC deed 链接。
+export type CsvAttribution = Readonly<Record<string, {
+  name: string; url: string; licenseKey?: string; licenseNotice?: string;
+  extraLinks?: ReadonlyArray<{ label: string; url: string }>;
+}>>;
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
   netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
@@ -240,7 +247,12 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   // #1457:SGITF 攻击型 AI 智能体域名清单(数据 by ONYPHE,feeds 页原句
   // 「If you pass the data on, credit ONYPHE.」;站点无明示许可,署名
   // 即许可、书面确认中——详情层许可串走 ONYPHE 专属文案键(licenseKey 机制)
-  sgitf_ai_agents: { name: "SGITF AI agents feed (data by ONYPHE)", url: "https://sgitf.org/agents/feeds/", licenseKey: "sources.detail.attributionLicenseOnyphe" },
+  sgitf_ai_agents: {
+    name: "SGITF AI agents feed (data by ONYPHE)",
+    url: "https://sgitf.org/agents/feeds/",
+    licenseKey: "sources.detail.attributionLicenseOnyphe",
+    licenseNotice: "data by ONYPHE; credit ONYPHE when passing on",
+  },
   // #1458:ARTEX IOC Feed(backend/ipdb/_sources/artex_ioc_feed.py 头注释
   // 署名串;许可 CC BY-NC 4.0,LICENSE-DATA.md 逐字要求署名
   // "Defensive Networks ARTEX IOC Feed" 并链回仓库;BY-NC 不是 CC BY——
@@ -250,6 +262,8 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
     name: "Defensive Networks ARTEX IOC Feed",
     url: "https://github.com/Defensive-Networks/ARTEX_IOC_FEED",
     licenseKey: "sources.detail.attributionLicenseByNc",
+    // 逐字保留 #1458 评审 P2-4 起的那格(导出契约不漂)
+    licenseNotice: "CC BY-NC 4.0 (non-commercial)",
   },
   // #1459:条款要求署名;非商用社区防御免费,商用转发需授权(原文见
   // backend/ipdb/_sources/threatcluster.py 头注释)
@@ -257,6 +271,9 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
     name: "ThreatCluster",
     url: "https://threatcluster.io",
     licenseKey: "sources.detail.attributionLicenseThreatcluster",
+    licenseNotice: ("free for your own environment and non-commercial "
+                    + "community defense with attribution; commercial "
+                    + "redistribution requires a license"),
   },
   // #1791(draft 待人裁):VPN 网段清单;数据源自 IPLocate IP-to-ASN
   // 数据库(CC BY-SA 4.0,要求署名 + 许可链接,见
@@ -266,6 +283,17 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
     name: "X4BNet/lists_vpn",
     url: "https://github.com/X4BNet/lists_vpn",
     licenseKey: "sources.detail.attributionLicenseX4bnet",
+    // #1792 评审 P1-2:上游要求「where the data is used」处给 IPLocate
+    // 链接 + CC deed 链接——许可格两个 URL 都带(无逗号,不引号)。
+    licenseNotice: ("data derived from the IPLocate IP-to-ASN database "
+                    + "(CC BY-SA 4.0): https://iplocate.io/ "
+                    + "https://creativecommons.org/licenses/by-sa/4.0/"),
+    // 来源页详情层署名行追加的两个 <a>(IPLocate 链接 + 许可 deed)
+    extraLinks: [
+      { label: "IPLocate.io", url: "https://iplocate.io/" },
+      { label: "CC BY-SA 4.0",
+        url: "https://creativecommons.org/licenses/by-sa/4.0/" },
+    ],
   },
 };
 
@@ -287,12 +315,13 @@ export function csvColumnCount(header: string): number {
 // 署名行:`Source: <name>,<url>` 后补空单元格到表头列数——pandas C 引擎
 // 这类按列数解析的工具才不会报错;再上传该文件时每个源计 2 条无效行
 // (首列 `Source: …` 进 invalid_lines,多余列进 csv_truncated_lines),
-// 已接受的取舍(修批评审 B-e,主会话裁定)。BY-NC 源(#1458 评审 P2-4)
-// 在链接后再补一格非商用提示,下游拿到的不再是裸地址。
+// 已接受的取舍(修批评审 B-e,主会话裁定)。#1792 评审 P1-2(r3):有
+// licenseNotice 的源(#1459 起全部 licenseKey 源)在链接后再补一格许可
+// 串,BY-NC 那格逐字保留(导出契约不漂),下游拿到的不再是裸地址。
 export function csvAttributionLine(src: string, columns: number, attribution: CsvAttribution = CSV_ATTRIBUTION): string {
   const entry = attribution[src];
   const cells = [`Source: ${entry.name}`, entry.url];
-  if (entry.licenseKey === "sources.detail.attributionLicenseByNc") cells.push("CC BY-NC 4.0 (non-commercial)");
+  if (entry.licenseNotice) cells.push(entry.licenseNotice);
   return [
     ...cells,
     ...Array<string>(Math.max(0, columns - cells.length)).fill(""),
