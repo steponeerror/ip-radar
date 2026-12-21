@@ -25,11 +25,13 @@ _F = "e" * 64          # 行 6:合法(重复行用)
 _G = "1" * 64          # 行 8:合法(重复行用;凑够探针下限 5 行以上)
 
 _HEADER = "# codelake research — malicious-hashes (sha256)"
-_GENERATED = "# generated 2026-12-22T02:08:47Z · 8 indicators"
+_GENERATED = "# generated 2026-12-22T02:08:47Z · 6 indicators"
 _BLANK = "#"
 
 # 行 1-2:合法;行 3:63 位;行 4:非 hex;行 5:_E(md5 长度);
 # 行 6-7:_F 重复;行 8-9:_G 重复;行 10 空行不计数。
+# (真实上游头注声明数 = 正文数据行数;夹具声明 6 = 可解析 6 行,
+# 对账守卫放行。)
 _FIXTURE = "\n".join([
     _HEADER,
     "# Attributed supply-chain IOCs. Free tier. https://research.codelake.dev",
@@ -116,16 +118,39 @@ def test_download_rejects_zero_entry_feed_keeps_old_file(tmp_path, monkeypatch):
 
 
 def test_download_rejects_half_count_drop_keeps_old_file(tmp_path, monkeypatch):
-    """条目数掉一半:新头注 indicator 计数 < 旧文件头注计数的一半
-    (= 传输截断 / 上游半成品的形状),拒收。"""
+    """缩水守卫:新正文可解析行数(6,头注如实声明)< 旧文件头注声明数
+    (100)的一半(= 上游自己把声明数改小 / 数据面缩水),拒收。"""
     old = _FIXTURE.replace(_GENERATED,
                            "# generated 2026-12-22T01:08:47Z · 100 indicators")
     (tmp_path / "codelake_hashes.txt").write_text(old)
-    body = _FIXTURE.replace(_GENERATED,
-                            "# generated 2026-12-22T02:08:47Z · 40 indicators")
+    body = _FIXTURE   # 头注声明 6,正文可解析 6;6*2 < 100
     _patch_download(monkeypatch, body.encode())
     import pytest
-    with pytest.raises(RuntimeError, match="indicator count dropped"):
+    with pytest.raises(RuntimeError, match="dropped from"):
+        CodelakeHashesSource(data_dir=tmp_path).download()
+    assert (tmp_path / "codelake_hashes.txt").read_text() == old
+
+
+def test_download_rejects_truncated_transfer_keeps_old_file(tmp_path, monkeypatch):
+    """截断传输(#1821 r2 P1-2 证红):头注完好、声明数不变(100),
+    正文只剩 5 行合法行 —— 头注对账守卫必拒。"""
+    old = _FIXTURE.replace(_GENERATED,
+                           "# generated 2026-12-22T01:08:47Z · 100 indicators")
+    (tmp_path / "codelake_hashes.txt").write_text(old)
+    body = "\n".join([
+        _HEADER,
+        "# Attributed supply-chain IOCs. Free tier. https://research.codelake.dev",
+        "# generated 2026-12-22T02:08:47Z · 100 indicators",
+        _A,
+        _B,
+        _A,
+        _G,
+        _G,
+        "",
+    ]) + "\n"
+    _patch_download(monkeypatch, body.encode())
+    import pytest
+    with pytest.raises(RuntimeError, match="header declares 100 indicators"):
         CodelakeHashesSource(data_dir=tmp_path).download()
     assert (tmp_path / "codelake_hashes.txt").read_text() == old
 
@@ -133,7 +158,7 @@ def test_download_rejects_half_count_drop_keeps_old_file(tmp_path, monkeypatch):
 def test_download_accepts_growing_feed(tmp_path, monkeypatch):
     """计数上行(常态:上游只增)照常落地,字节一致。"""
     old = _FIXTURE.replace(_GENERATED,
-                           "# generated 2026-12-22T01:08:47Z · 8 indicators")
+                           "# generated 2026-12-22T01:08:47Z · 4 indicators")
     (tmp_path / "codelake_hashes.txt").write_text(old)
     stub = _FIXTURE.encode()
     _patch_download(monkeypatch, stub)

@@ -36,10 +36,15 @@ Bad-source three-layer checks (#1806 ticket): ① zero-entry — the
 ``validate_content`` probe requires the header line plus
 ``MIN_DATA_ROWS`` parsable sha256 rows (an upstream half-written
 regeneration cannot replace the old file), and ``_strkeys``' zero-row
-guard backstops the rebuild path; ② half-count-drop — the new header's
-indicator count is compared against the previous file's header count and
-a drop below half is rejected (hourly feed only grows in the measured
-window; a halved count is a truncated transfer, not churn); ③ 200-but-HTML
+guard backstops the rebuild path; ② half-count-drop — the new body's
+parsable row count is checked two ways against declared/previous counts:
+header-vs-body mismatch (a truncated transfer keeps its intact header
+declaring the full count while the body stops early — counted in full,
+reject) and the previous-file shrink guard (a drop below half of the old
+header's declared count is rejected; hourly feed only grows in the
+measured window; a halved count is a truncated transfer, not churn;
+misfire escape = delete the old raw file on disk, phishdestroy same
+note); ③ 200-but-HTML
 — the base HTML rejection plus the header probe (an error page has no
 ``# codelake research`` line).
 
@@ -57,6 +62,7 @@ same-operator group ``(codelake, codelake_hashes)`` exists from this PR
 on, and its ``SAME_OPERATOR_META`` entry records the ruling as pending
 (owner nod, default counts-as-one, malwarebazaar #1461 same posture).
 """
+import io
 import logging
 import re
 from collections import Counter
@@ -93,7 +99,8 @@ def _header_count(text: str) -> int | None:
 
 class CodelakeHashesSource(Source):
     name = "codelake_hashes"
-    # #1622 数据许可声明(feeds 页逐字(2026-12-19 intake、2026-12-21 档案复核):
+    # #1622 数据许可声明(feeds 页逐字(2026-12-19 intake、2026-12-21 档案复核、
+    # 2026-12-22 #1821 r2 回修核对:核对人 = impl 回修会话,#1806):
     # 「Free to use … commercial and non-commercial alike. Attribution …
     # appreciated but not required」;非标准条款故用 LicenseRef;与 codelake
     # 域名面同一份条款、同一出处)
@@ -138,16 +145,29 @@ class CodelakeHashesSource(Source):
         ``# codelake research`` 头注行,且数据行(恰 64 位 hex)不少于
         ``MIN_DATA_ROWS``(零条目层:上游半成品 / 写了一半的再生文件在
         这里挡下,不替换旧文件;HTML 错误页没有头注,同关挡下——
-        第三层);再加半量层:新头注 indicator 计数低于旧文件头注计数
-        的一半 → 拒收(实测窗口内上游只增不减,2026-12-21→12-22
-        3,182,576→3,284,216;腰斩 = 截断传输,不是更新)。先自判、
-        最后 ``super()``,原因同 certsi_hashes(测试钉的是本源理由串,
-        HTML 体不落到基类的 "HTML error page")。"""
+        第三层)。
+
+        半量层两道(#1821 r2 P1-2 订正:只比头注声明数拦不住截断——
+        传输半截时头注完好、声明数不变):
+        ① 头注对账:头注 ``# generated … · N indicators`` 声明数与
+        正文实际可解析行数不等 → 拒(截断传输的形状:头注声明全量、
+        正文提前断;voipbl「解析数 ≠ 声明总数 = 截断防线」同规);
+        ② 缩水守卫:可解析行数低于旧文件头注声明数的一半 → 拒
+        (实测窗口内上游只增不减,2026-12-21→12-22
+        3,182,576→3,284,216;腰斩 = 截断传输,不是更新;误拒解脱 =
+        删盘上旧原始文件,phishdestroy 同款旁注)。
+
+        逐行流式数完(``io.StringIO`` 迭代,#1821 r2 P2-2:213 MB 文本
+        ``splitlines()`` 会物化约 328 万元素 / 400 MB 的列表,演示站
+        1975 MB 内存下不可接受;基类守卫传进来的 ``text`` 本身已在
+        内存,迭代只加行缓冲)。先自判、最后 ``super()``,原因同
+        certsi_hashes(测试钉的是本源理由串,HTML 体不落到基类的
+        "HTML error page")。"""
         has_header = False
         parsable = 0
         new_count: int | None = None
-        for line in text.splitlines():
-            stripped = line.strip()
+        for raw_line in io.StringIO(text):
+            stripped = raw_line.strip()
             if stripped.startswith("#"):
                 if stripped.startswith("# codelake research"):
                     has_header = True
@@ -157,25 +177,33 @@ class CodelakeHashesSource(Source):
                 continue
             if has_header and _SHA256_RE.match(stripped):
                 parsable += 1
-                if parsable >= MIN_DATA_ROWS:
-                    break
         if not has_header or parsable < MIN_DATA_ROWS:
             return (f"{self.name}: no codelake research header with at "
                     f"least {MIN_DATA_ROWS} parsable sha256 rows in "
                     "response (likely a 200-OK error page, a truncated "
                     "regeneration, or a format change; existing data "
                     "file kept)")
+        if new_count is not None and parsable != new_count:
+            return (f"{self.name}: header declares {new_count} indicators "
+                    f"but body has {parsable} parsable sha256 rows "
+                    "(header/body mismatch — likely a truncated transfer "
+                    "or an upstream reset; existing data file kept)")
         if new_count is not None:
             try:
-                prev_count = _header_count(
-                    self._path.read_text(encoding="utf-8", errors="replace"))
+                # 只读旧文件头部取声明数(#1821 r2 P2-2:旧文件同样
+                # 213 MB,read_text 整读只为第 3 行不可接受;头注在前
+                # 4 KB 内,窗口取 64 KB 留足余量)。
+                with open(self._path, "r", encoding="utf-8",
+                          errors="replace") as f:
+                    prev_count = _header_count(f.read(65536))
             except OSError:
                 prev_count = None          # 首建无旧文件,半量层无事可做
-            if prev_count and new_count * 2 < prev_count:
-                return (f"{self.name}: indicator count dropped from "
-                        f"{prev_count} to {new_count} (below half — "
+            if prev_count and parsable * 2 < prev_count:
+                return (f"{self.name}: parsable row count dropped from "
+                        f"{prev_count} to {parsable} (below half — "
                         "likely a truncated transfer or an upstream "
-                        "reset; existing data file kept)")
+                        "reset; existing data file kept; misfire escape "
+                        "= delete the old raw file on disk)")
         return super().validate_content(text)
 
     def harvest(self):
@@ -209,7 +237,9 @@ class CodelakeHashesSource(Source):
         reasons: Counter[str] = Counter()
         rows = accepted = 0
         header_logged = False
-        with open(self._path, "r", encoding="utf-8") as f:
+        # errors="replace":基类守卫同口径;213 MB 里出一个坏字节不该
+        # 让整轮刷新失败(#1821 r2 P2-3,caida_asorg 同款)。
+        with open(self._path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
                 stripped = line.strip()
                 if not stripped:
