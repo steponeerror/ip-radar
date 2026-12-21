@@ -17,7 +17,8 @@ agent-config.json 存取 + 动态模型目录 + 状态出参。
   (catalog_source=fallback 显式标注,不伪装动态);PUT 校验用活目录(兜底时
   即兜底目录),未知 provider/模型 422 先校验后落盘(坏入参零写);
   IP_RADAR_OPS_CATALOG_CMD 覆盖命令体(测试面,同 IP_RADAR_OPS_AGENT_CMD
-  惯例——后端 CI runner 无 node);
+  惯例——后端 CI runner 无 node);超时帽 IP_RADAR_OPS_CATALOG_TIMEOUT_S 可配
+  (缺省 30s、夹 [30,120];pi-ai 1.10.0 慢盘生产机 15s 恒超时,#1775);
 - key 纪律(逐 provider 延伸 #140 面):api_keys:{<providerId>:key} 旧
   zai_api_key 兼容读 alias(api_keys 同家赢,旧字段原样保留不清除);
   write-only:出参只 {configured, tail4},完整 key 绝不进出参、错误消息与
@@ -76,7 +77,15 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]  # 仓根(catalog.mjs 的 cwd)
 _CATALOG_SCRIPT = ("node", "ops/pipeline-core/catalog.mjs")  # 相对仓根(部署形态)
 _CATALOG_CMD_ENV = "IP_RADAR_OPS_CATALOG_CMD"
 _CATALOG_TTL_S = 300.0
-_CATALOG_TIMEOUT_S = 15.0
+# #1775:pi-ai 1.10.0 起 node_modules 236M/244 包,慢盘生产机(4K 冷读 ~25 IOPS)
+# 冷缓存下目录 dump 恒超旧 15s 帽(2026-12-21 生产日志两条超时:11:06 / 11:11 UTC;
+# 同机暖缓存实测 833/858/1139ms×3,p95≈1.14s,3×≈3.4s——但下限 30s 兜住冷盘抖动,
+# 不然下次冷盘又恒超时)。帽可配 IP_RADAR_OPS_CATALOG_TIMEOUT_S,配置值同夹
+# [30,120](非法/未设 = 缺省;超时仍走既有兜底闭集,catalog_source=fallback 显式)。
+_CATALOG_TIMEOUT_ENV = "IP_RADAR_OPS_CATALOG_TIMEOUT_S"
+_CATALOG_TIMEOUT_MIN_S = 30.0
+_CATALOG_TIMEOUT_MAX_S = 120.0
+_CATALOG_TIMEOUT_S = 30.0
 _catalog_cache: dict = {"at": None, "data": None, "source": None}
 _catalog_lock = threading.Lock()
 
@@ -141,6 +150,21 @@ def _qualified(value: str) -> str:
     return value if "/" in value else f"{_PROVIDER_ID}/{value}"
 
 
+def _catalog_timeout_s() -> float:
+    """目录 dump 超时帽(每次 dump 现读 env,改完即生效同配置面纪律;#1775)。
+
+    未设/空串/非数 = 缺省 30s;数值夹 [30,120](低于下限抬到 30,高于上限压到 120
+    ——帽只许更大不许更小,15s 时代恒超时的教训)。"""
+    raw = os.environ.get(_CATALOG_TIMEOUT_ENV, "").strip()
+    if not raw:
+        return _CATALOG_TIMEOUT_S
+    try:
+        v = float(raw)
+    except ValueError:
+        return _CATALOG_TIMEOUT_S
+    return max(_CATALOG_TIMEOUT_MIN_S, min(_CATALOG_TIMEOUT_MAX_S, v))
+
+
 def catalog() -> tuple[dict, str]:
     """可装载模型目录:(目录, 来源)。动态 dump(TTL 缓存)→ 兜底闭集。
 
@@ -157,7 +181,7 @@ def catalog() -> tuple[dict, str]:
     argv = shlex.split(override) if override else list(_CATALOG_SCRIPT)
     try:
         proc = subprocess.run(argv, cwd=str(_REPO_ROOT), capture_output=True,
-                              text=True, timeout=_CATALOG_TIMEOUT_S)
+                              text=True, timeout=_catalog_timeout_s())
         data = json.loads(proc.stdout) if proc.returncode == 0 else None
         if not isinstance(data, dict) or not data:
             raise ValueError("目录空")

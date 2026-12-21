@@ -136,6 +136,29 @@ def test_status_catalog_failure_falls_back_closed_set(cfg, ops_env, monkeypatch)
         cfg.update(model_health="anthropic/claude-x")
 
 
+def test_catalog_timeout_knob_default_clamp(cfg, monkeypatch):
+    """超时帽可配(#1775):未设/空串/非数 = 缺省 30s;数值夹 [30,120]
+    (低于下限抬到 30,高于上限压到 120——15s 时代慢盘恒超时的教训,帽只许更大)。"""
+    monkeypatch.delenv("IP_RADAR_OPS_CATALOG_TIMEOUT_S", raising=False)
+    assert cfg._catalog_timeout_s() == 30.0
+    for raw, want in (("45", 45.0), ("5", 30.0), ("999", 120.0),
+                      ("abc", 30.0), ("  ", 30.0)):
+        monkeypatch.setenv("IP_RADAR_OPS_CATALOG_TIMEOUT_S", raw)
+        assert cfg._catalog_timeout_s() == want, raw
+
+
+def test_catalog_timeout_hits_fallback_slow_dump(cfg, ops_env, monkeypatch):
+    """真实超时仍走既有兜底(#1775):dump 慢过帽(下限 30s,脚本睡 31s)
+    → 兜底闭集 + catalog_source=fallback 显式标注,与 cmd 炸同形。本用例
+    恒 ≒30s(帽下限夹住的),是全量门里最慢的一条,换真超时证据。"""
+    monkeypatch.setenv("IP_RADAR_OPS_CATALOG_TIMEOUT_S", "30")
+    monkeypatch.setenv("IP_RADAR_OPS_CATALOG_CMD",
+                       f"{sys.executable} -c 'import time; time.sleep(31)'")
+    st = cfg.status()
+    assert st["catalog"] == _fallback_shape(FALLBACK_CATALOG)
+    assert st["catalog_source"] == "fallback"
+
+
 def test_update_qualified_and_bare_roundtrip(cfg, ops_env, fake_catalog):
     """qualified 落盘回读;裸值归一为 zai qualified(盘上单拼写);跨家同名
     模型按 provider 各自可配。"""
