@@ -78,6 +78,7 @@ OLD_CATEGORIES = {
     "jp_mobile_carriers": "asset",   # #1178(2026-12-18)   # 2026-12-18 日本四大运营商移动网段(#1178,is_mobile 轴首个生产者)
     "smet_nrd": "asset",        # 2026-12-19 smet.cz 新注册域名清单,只出属性(#1460,domain_reg_date 槽首产者)
     "spamdomains": "threat",   # 2026-12-19 spam/临时邮箱域名清单(#1448,零 IP 行带键源)
+    "dnsbunker_cti": "threat",  # DNSBunker CTI 广谱恶意域名清单(#1807,2026-12-22,零 IP 行带键源)
     "threatdefence": "threat",       # #1456
 }
 OLD_RELIABILITY = {
@@ -149,6 +150,7 @@ OLD_RELIABILITY = {
     "jp_mobile_carriers": 0.85,   # 2026-12-18 docomo/au 官方清单;softbank 旧值维持;rakuten ASN 归属有误检风险(#1178 定稿)
     "smet_nrd": 0.85,           # 2026-12-19 资产源先例档(design.md §7-10 推荐;属性不计分,只影响展示,#1460 待所有者点头)
     "spamdomains": 0.5,   # 2026-12-19 社区清单建议值,等所有者点头(#1448)
+    "dnsbunker_cti": 0.6,  # DNSBunker CTI 自动化清单档案值(#1807),四声明值等所有者点头
     "threatdefence": 0.5,            # #1456 地板
 }
 OLD_AUTHORITATIVE = {

@@ -76,7 +76,7 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
         timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
     assert.equal(rr.status, 0, rr.stderr);
     // #1177:钉随真仓 README 现值走(2026-12-12 #1069 起随加源同票 bump)
-    assert.ok(fs.readFileSync(path.join(root, "assets", "diagrams", "pipeline.svg"), "utf8").includes("96 public sources"),  // #1461 malwarebazaar 接入 95→96(#1455 codelake 接入 94→95(#1502 phishdestroy 接入 93→94(2026-12-20 #1498 certsi_hashes 接入 91→92(#1457 sgitf_ai_agents 接入 90→91(#1458 artex_ioc_feed 接入 89→90(#1456 threatdefence 接入 88→89(#1460 smet_nrd 接入 87→88(#1452 phishing_database 接入 86→87(#1450 aprensec_malware 接入 85→86(#1449 phishunt 接入 84→85(#1451 loldrivers 接入 83→84(#1448 spamdomains 接入 82→83(#1355 sapics_user_country 接入 81→82(#1178 jp_mobile_carriers 接入 80→81(#1350 offensive_agency 接入 79→80
+    assert.ok(fs.readFileSync(path.join(root, "assets", "diagrams", "pipeline.svg"), "utf8").includes("97 public sources"),  // #1807 dnsbunker_cti 接入 96→97(#1461 malwarebazaar 接入 95→96(#1455 codelake 接入 94→95(#1502 phishdestroy 接入 93→94(2026-12-20 #1498 certsi_hashes 接入 91→92(#1457 sgitf_ai_agents 接入 90→91(#1458 artex_ioc_feed 接入 89→90(#1456 threatdefence 接入 88→89(#1460 smet_nrd 接入 87→88(#1452 phishing_database 接入 86→87(#1450 aprensec_malware 接入 85→86(#1449 phishunt 接入 84→85(#1451 loldrivers 接入 83→84(#1448 spamdomains 接入 82→83(#1355 sapics_user_country 接入 81→82(#1178 jp_mobile_carriers 接入 80→81(#1350 offensive_agency 接入 79→80
       "重出后的示意图吃新派生数");
     const runFix = () => spawnSync("python3", [path.join(REPO, "scripts", "check_source_counts.py"), "--fix", "--root", root],
       { encoding: "utf8", timeout: 120_000, maxBuffer: 32 * 1024 * 1024 });

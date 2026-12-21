@@ -24,7 +24,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（95 个源中的 86 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（96 个源中的 87 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
@@ -133,7 +133,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 几条边界:
 
-- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake 十九个；threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十六家都没有：netapi_domains、spamdomains、sgitf_ai_agents 与 codelake 只有域名行、loldrivers、aprensec_malware、certsi_hashes 与 malwarebazaar 只有哈希行、phishunt 与 phishing_database 只有 URL 行、smet_nrd 只出属性(注册日,不投票)；threatdefence 的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)，各自的 IP 证据一点没变。
+- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、dnsbunker_cti 二十个；threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十七家都没有：netapi_domains、spamdomains、sgitf_ai_agents、codelake 与 dnsbunker_cti 只有域名行、loldrivers、aprensec_malware、certsi_hashes 与 malwarebazaar 只有哈希行、phishunt 与 phishing_database 只有 URL 行、smet_nrd 只出属性(注册日,不投票)；threatdefence 的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)，各自的 IP 证据一点没变。
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
@@ -192,7 +192,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:96 源（95 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:97 源（96 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -241,7 +241,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 95 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 96 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
@@ -272,7 +272,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 
 旗标背后的哲学:**测量建言,人裁终局。**源间一致率(θ)是按各源互相印证的程度算出的参考值——量的是印证,不是正确性。任何实测值都不会自动回流生产权重;采纳一个实测值必须走人工评审 PR 并引用评估报告。`--anchors` 回归检查是唯一硬失败模式——它钉住已知答案,防止重构让融合悄悄漂移。
 
-**带证据索引的源,证据索引缺席不判失配。**十九个带证据索引的源(threatfox、tweetfeed、netapi_domains、ransomware_live、urlhaus、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake)除主数据表外还会随建一份证据索引,文件名以 `.strkeys.lmdb.ptr` 结尾。评估做测量对齐检查(拿测量用的数据目录逐源纪元比对生产镜像快照)时,证据索引在镜像快照里有、测量用的数据目录里没建,检查放行、不判失配。放行有三条边界:两侧都有证据索引时仍逐值比对,证据索引纪元漂移照旧拒;数据目录一侧多出证据索引指针也仍然拒(放行不外溢);被放行的证据索引指针会在检查结果的 `detail` 里点名留痕。另外这只适用于测量对齐这一步:镜像与生产快照之间的对齐检查不豁免——镜像残留着已撤证据索引源的指针,照样判失配。
+**带证据索引的源,证据索引缺席不判失配。**二十个带证据索引的源(threatfox、tweetfeed、netapi_domains、ransomware_live、urlhaus、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、dnsbunker_cti)除主数据表外还会随建一份证据索引,文件名以 `.strkeys.lmdb.ptr` 结尾。评估做测量对齐检查(拿测量用的数据目录逐源纪元比对生产镜像快照)时,证据索引在镜像快照里有、测量用的数据目录里没建,检查放行、不判失配。放行有三条边界:两侧都有证据索引时仍逐值比对,证据索引纪元漂移照旧拒;数据目录一侧多出证据索引指针也仍然拒(放行不外溢);被放行的证据索引指针会在检查结果的 `detail` 里点名留痕。另外这只适用于测量对齐这一步:镜像与生产快照之间的对齐检查不豁免——镜像残留着已撤证据索引源的指针,照样判失配。
 
 ### 调(Tune)
 
@@ -650,6 +650,7 @@ docker compose up -d --build ipradar
 | netapi | [NetAPI](https://netapi.com/compromised-ips/) | 蜜罐的攻击者记录（48 小时窗口，带攻击类型、ATT&CK 和 CVE；CC BY 4.0） | |
 | netapi_domains | [NetAPI](https://netapi.com/compromised-urls/) | 被攻陷域名清单（sinkhole 与钓鱼，三类，只有域名行；CC BY 4.0） | |
 | codelake | [codelake Research](https://research.codelake.dev/feeds/) | 供应链已确认恶意包联系过的 C2 / 回传域名，逐行带包名 + 版本 + 首见日期（只有域名行；Free to use，致谢非必须） | |
+| dnsbunker_cti | [DNSBunker/CTI](https://github.com/DNSBunker/CTI) | DNSBunker CTI 平台的广谱恶意域名清单——钓鱼 / 恶意软件 / 诈骗 / 欺诈混编不分型（每小时刷新数次，只有域名行、没有 IP 行；判定方法未公开——知情 FLAG；GPL-3.0-or-later） | |
 | spamdomains | [tsirolnik/spam-domains-list](https://github.com/tsirolnik/spam-domains-list) | 垃圾邮件 / 临时邮箱域名清单（只有域名行、没有 IP 行；MIT） | |
 | loldrivers | [LOLDrivers](https://www.loldrivers.io/) | 已知漏洞 / 恶意 Windows 驱动的样本哈希（MD5/SHA1/SHA256，只有哈希行、没有 IP 行；漏洞驱动判可疑；Apache-2.0） | |
 | phishunt | [phishunt.io](https://phishunt.io/feed.txt) | 实时可疑钓鱼 / 诈骗网址清单（URL + 派生域名行，无 IP 行；出版方口径为「suspicious」、置信不总是 100%；CC0 1.0） | |
