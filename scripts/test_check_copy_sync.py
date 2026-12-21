@@ -137,9 +137,17 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "hashConclusion.suspicious": "可疑",
         # #1677 详情层内容未变行(sources-detail-content-unchanged)的规范键
         "sources.detail.contentUnchanged": "内容未变",
+        # #1740 上传体帽(file-upload-too-large / -hint)的 zh 规范键
+        "fileUpload.tooLarge": "文件超过 16MB 限制",
+        "fileUpload.tooLargeHint": "换一个 16MB 以内的文件再试",
         # #1459:threatcluster 详情层署名许可串(专用键)
         "sources.detail.attributionLicenseThreatcluster": "许可：自用与非商业社区防御免费，须署名 ThreatCluster；作为商业产品或服务的一部分转发需授权",
     }
+    (root / "frontend/src/components/__tests__" / "FileUpload.test.tsx").write_text(
+        "// fixture\n"
+        "expect(translate(\"zh-CN\", \"fileUpload.tooLarge\")).toBe(\"文件超过 16MB 限制\");\n"
+        "expect(translate(\"zh-CN\", \"fileUpload.tooLargeHint\")).toBe(\"换一个 16MB 以内的文件再试\");\n",
+        encoding="utf-8")
     (root / "frontend/src/pages/__tests__" / "SourcesPage.test.tsx").write_text(
         "// fixture\n"
         "expect(translate(\"zh-CN\", \"sources.detail.attributionLicenseByNc\"))"
@@ -177,6 +185,9 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "hashConclusion.suspicious": "Suspicious",
         # #1677 详情层内容未变行(sources-detail-content-unchanged)的 en 同名键
         "sources.detail.contentUnchanged": "Unchanged",
+        # #1740 上传体帽(file-upload-too-large / -hint)的 en 同名键
+        "fileUpload.tooLarge": "File exceeds 16MB limit",
+        "fileUpload.tooLargeHint": "Try a file under 16MB",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
