@@ -36,7 +36,8 @@ function validateFile(file: File): { ok: true } | { ok: false; key: string; name
     // #852 评审 P2-2:第一行说事实(带文件名),第二步归提示行
     return { ok: false, key: "fileUpload.invalidType", name: file.name };
   }
-  if (file.size > 50 * 1024 * 1024) {
+  // #1740(facts-1740):全局上传体帽收到 16MiB,前端预检同值
+  if (file.size > 16 * 1024 * 1024) {
     return { ok: false, key: "fileUpload.tooLarge" };
   }
   return { ok: true };

@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 
 import main  # noqa: F401  (import 触发 app 组装)
 
-# 60MB > MAX_UPLOAD_BYTES(50MB);content=b"" 只借头,大小检查读声明值
+# 60MB > MAX_UPLOAD_BYTES(#1740 收到 16MB);content=b"" 只借头,大小检查读声明值
 OVERSIZED = {"Content-Length": str(60 * 1024 * 1024)}
 
 

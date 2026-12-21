@@ -845,6 +845,31 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "ObservableDetailPanel.test.tsx 须仍用现 en 文案断言可疑哈希详情牌(#1667)"},
         ],
     },
+    # #1740:上传体帽 50→16MiB,tooLarge / tooLargeHint 双语文案带数字,
+    # 组件阈值与测试断言同改;登记防再漂(FileUpload.test.tsx 只断 zh,
+    # 镜像走 canonical-text from zh;en 键在 same-key 策略里只核存在)。
+    {
+        "id": "file-upload-too-large",
+        "why": "#1740:上传体帽 16MiB 的 tooLarge 文案(双语 locale + 测试断言同改)",
+        "canonical": {"path": ZH_LOCALE, "key": "fileUpload.tooLarge"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "fileUpload.tooLarge"},
+            {"path": "frontend/src/components/__tests__/FileUpload.test.tsx",
+             "policy": "canonical-text",
+             "fix": "FileUpload.test.tsx 大小拒绝断言须仍用现 zh 文案(文件超过 16MB 限制)"},
+        ],
+    },
+    {
+        "id": "file-upload-too-large-hint",
+        "why": "#1740:上传体帽 16MiB 的 tooLargeHint 文案(双语 locale + 测试断言同改)",
+        "canonical": {"path": ZH_LOCALE, "key": "fileUpload.tooLargeHint"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "fileUpload.tooLargeHint"},
+            {"path": "frontend/src/components/__tests__/FileUpload.test.tsx",
+             "policy": "canonical-text",
+             "fix": "FileUpload.test.tsx 下一步提示断言须仍用现 zh 文案(换一个 16MB 以内的文件再试)"},
+        ],
+    },
     # #1747 评审 P1-2:许可停用源详情层的「停用原因」行(locale 键两个:
     # 行标签 + license 原因串;SourcesPage 详情层渲染 + 前端测试断言同步)。
     {

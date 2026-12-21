@@ -20,7 +20,7 @@ afterEach(() => {
 
 const txtFile = () => new File(["1.2.3.4\n"], "ips.txt", { type: "text/plain" });
 const exeFile = () => new File(["x"], "ips.exe", { type: "application/octet-stream" });
-// 50MB 真缓冲太重,size 只被 handler 读——桩掉即可
+// 帽值(#1740 收到 16MB)真缓冲太重,size 只被 handler 读——桩掉即可;桩值 51MB 在 16MB 帽下仍被拒,断言照常
 const bigFile = () => {
   const f = new File(["x"], "big.txt", { type: "text/plain" });
   Object.defineProperty(f, "size", { value: 51 * 1024 * 1024 });
@@ -118,7 +118,7 @@ describe("FileUpload #846 M1 in-panel rejection rows", () => {
     expect(alertSpy).not.toHaveBeenCalled();
   });
 
-  it("大小拒绝(zh):50MB 上限 + 下一步提示", () => {
+  it("大小拒绝(zh):16MB 上限 + 下一步提示", () => {
     const onUpload = vi.fn();
     const { container } = renderWithI18n(
       <FileUpload onUpload={onUpload} loading={false} progress={null} />,
@@ -127,8 +127,8 @@ describe("FileUpload #846 M1 in-panel rejection rows", () => {
     fireEvent.drop(dropZone(container), { dataTransfer: { files: [bigFile()] } });
     expect(onUpload).not.toHaveBeenCalled();
     const row = screen.getByRole("alert");
-    expect(row).toHaveTextContent("文件超过 50MB 限制");
-    expect(row).toHaveTextContent("换一个 50MB 以内的文件再试");
+    expect(row).toHaveTextContent("文件超过 16MB 限制");
+    expect(row).toHaveTextContent("换一个 16MB 以内的文件再试");
     expect(alertSpy).not.toHaveBeenCalled();
   });
 
@@ -199,14 +199,14 @@ describe("FileUpload 点选路径校验(#854 validateFile 统一)", () => {
     expect((fileInput(container) as HTMLInputElement).value).toBe("");
   });
 
-  it("点选超 50MB 被拒:不上抛,给「下一步」提示行(与拖放同键同规)", () => {
+  it("点选超 16MB 被拒:不上抛,给「下一步」提示行(与拖放同键同规)", () => {
     const onUpload = vi.fn();
     const { container } = renderWithI18n(
       <FileUpload onUpload={onUpload} loading={false} progress={null} />,
     );
     fireEvent.change(fileInput(container), { target: { files: [bigFile()] } });
     expect(onUpload).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent(/50 ?MB/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/16 ?MB/i);
     expect(alertSpy).not.toHaveBeenCalled();
   });
 

@@ -151,7 +151,11 @@ def _apply_timestamped_logging() -> None:
 
 _apply_timestamped_logging()
 
-MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50MB
+# #1740(facts-1740 读数,2026-12-21):近 6 天观测合法最大体 4.96MB
+# (/api/query/stream max,p99 482KB),16MiB 盖住全部观测合法流量留 3 倍
+# 余量,50→16 收紧 OOM 面(2026-12-21 所有者裁 16MiB)。状态码保持
+# 既有 400 bad_request 口径,换 413 属 #1769。
+MAX_UPLOAD_BYTES = 16 * 1024 * 1024  # 16MB
 
 # eval 单槽任务管理(spec §5.2):子进程隔离,消融不碰主进程 _disabled
 eval_manager = EvalManager()
@@ -1266,7 +1270,7 @@ def _carries_admin_credentials(request) -> bool:
 _SIZE_CHECKED_PATHS = ("/api/upload/stream", "/api/query/stream",
                        # S-1(修批):lark 回调验签前整读 body,匿名可打的 OOM 面
                        "/api/ops/lark/callback")
-# lark 回调体真实上限(回调卡动作 JSON ≤几 KB;>50MB 已由上面中间层拒,
+# lark 回调体真实上限(回调卡动作 JSON ≤几 KB;>16MB 已由上面中间层拒,
 # 这里再收 64KB 紧帽,验签前就拒 —— S-1 修批裁决)
 _LARK_CALLBACK_MAX_BODY = 64 * 1024
 
@@ -1536,7 +1540,7 @@ def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]
         # test_upload_csv_nul_stripped_from_first_key 钉住。
         csv_content = text.replace("\0", "")
         try:
-            # 直接迭代,不 list() 物化(#1175 修批 P1):50MB 匿名上传
+            # 直接迭代,不 list() 物化(#1175 修批 P1):16MB 匿名上传
             # 上限内全打逗号的 CSV 物化成列表会撑爆 2GB 内存;逐行处理,
             # csv.Error 抛出时已累计的计数丢弃、整单回 400。
             # 异常接住范围(#1175):csv.Error 含单字段超 131072 字符上限
@@ -3410,7 +3414,7 @@ async def ops_lark_callback(request: Request):
       (§3.5:不在 4xx/5xx 上让 Lark 反复重试;卡片保留两键可重点)。
     """
     # S-1(修批):验签前先拒超大 body —— 回调体实际 ≤几 KB,64KB 紧帽
-    # (>50MB 已被 _SIZE_CHECKED_PATHS 中间层拒,这里收紧到回调语义的真实上限)
+    # (>16MB 已被 _SIZE_CHECKED_PATHS 中间层拒,这里收紧到回调语义的真实上限)
     cl = request.headers.get("content-length")
     if cl and cl.isdigit() and int(cl) > _LARK_CALLBACK_MAX_BODY:
         raise HTTPException(413, "lark callback body too large")
