@@ -233,10 +233,13 @@ def test_scorecard_redundency_from_oc_latest_else_na():
 
 def test_consensus_diag_renders_present_and_na():
     full = render_consensus_diag({"pool": 570, "contributing_sources": 42,
-                                  "catalog_excluded": 3, "desync": 7})
+                                  "catalog_excluded": 3, "desync": 7,
+                                  "keyset_errors": {"ghost": "FileNotFoundError", "dirsrc": "IsADirectoryError"}})
     assert any("570" in l for l in full)
     assert any("42" in l for l in full)
-    assert any("目录形排除" in l and "3" in l for l in full)
+    # review-1758 P1-1:标签 = 口径原文「键集取不到的源数」,计数非 0 附错名
+    assert any("键集取不到的源数" in l and "3" in l
+               and "ghost" in l and "dirsrc" in l for l in full)
     assert any("脱同步" in l and "7" in l for l in full)
     empty = render_consensus_diag({})
     assert len(empty) == 4 and all("N/A" in l for l in empty)
@@ -955,3 +958,18 @@ def test_md_conflict_lines_after_leg_status_default_none():
     assert md2.index("腿级状态") < md2.index("冲突地址") < md2.index("HADES")
     assert "冲突地址" not in compose_monthly_md(
         _readout(), [], [], [], [], _header_meta())
+
+
+def test_catalog_excluded_counts_keyset_error_sources():
+    """catalog_excluded 口径(#1674 T6 PR-B,design §6 问题 5)= 键集
+    取不到的源数;原「_path 为目录」恒真计数在解析器面下失效。"""
+    from ipdb._eval.__main__ import _catalog_excluded
+
+    class _S:
+        def __init__(self, name):
+            self.name = name
+
+    srcs = [_S("a"), _S("b"), _S("c")]
+    assert _catalog_excluded(srcs, {"a": "FileNotFoundError: x",
+                                    "c": "IsADirectoryError: y"}) == 2
+    assert _catalog_excluded(srcs, {}) == 0

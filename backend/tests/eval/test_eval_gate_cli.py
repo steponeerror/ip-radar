@@ -445,3 +445,27 @@ def test_sentinel_cli_unknown_source(tmp_path, monkeypatch, capsys):
         M.main(["--sentinel", "zzz_no_such"])
     assert e.value.code == 2
     assert "no source named" in capsys.readouterr().err
+
+
+def test_gate_cli_keyset_unavailable_envelope(tmp_path, monkeypatch, capsys):
+    """review-1758 P2-1/P2-2:键集拒跑走既有 gate 拒跑约定 —— rc=3 +
+    --json 信封 code=gate_keyset_unavailable;拒跑先于候选自域报告落盘,
+    gate 报告目录零半成品。"""
+    _gate_env(tmp_path, monkeypatch)
+    _stub_mirror(monkeypatch, mirror_epochs={"a.txt.lmdb.ptr": "22"})
+    _reg_data(monkeypatch, tmp_path, {"a.txt.lmdb.ptr": "22"})
+    monkeypatch.setenv("IP_RADAR_GATE_PROD_HOST", "root@stub")
+    monkeypatch.setenv("IP_RADAR_GATE_MIRROR_DIR", str(tmp_path / "mirror"))
+    missing = tmp_path / "cand.txt"      # 只造路径,不落文件 → 键集取不到
+    reg = _FakeRegistry([
+        _FakeSource("cand", missing),
+        _FakeSource("a", _src_file(tmp_path, "a", _GS)),   # 对照源供测量对齐
+    ])
+    _patch_registry(monkeypatch, reg)
+    with pytest.raises(SystemExit) as e:
+        M.main(["--gate", "cand", "--json"])
+    assert e.value.code == 3
+    env = json.loads(capsys.readouterr().out)
+    assert env["error"]["code"] == "gate_keyset_unavailable"
+    assert "cand" in env["error"]["message"]
+    assert not (tmp_path / "gate").exists()   # P2-2: 不留半成品目录

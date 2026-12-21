@@ -191,3 +191,104 @@ def test_missing_path_keyset_empty(tmp_path):
     class _Bare:  # 无 _path 属性的 duck-type 源桩
         name = "bare"
     assert _source_ips(_Bare(), parser_face=False) == []
+
+
+# ── #1674 T6 PR-B:键集消费侧缺件留痕 + 导出 meta 错名 + parser_face 透传。
+
+def test_parser_face_missing_file_keyset_empty_with_error_trace(tmp_path):
+    """解析器面缺件:返空键集(不炸),错名经 errors 留痕——哪个源、
+    哪种错(FileNotFoundError 类型保留,design §2②)。"""
+    from ipdb._eval.keysets import _source_ips
+    errs: list[str] = []
+    assert _source_ips(_FakeSource("ghost", tmp_path / "nope"),
+                       parser_face=True, errors=errs) == []
+    assert errs and "ghost" in errs[0] \
+        and "FileNotFoundError" in errs[0]
+
+
+def test_parser_face_bare_stub_keyset_empty_with_error_trace():
+    """裸桩(无 member_networks 方法):新面照旧返空\n(test_missing_path_keyset_empty 契约),并留痕。"""
+    from ipdb._eval.keysets import _source_ips
+
+    class _Bare:
+        name = "bare"
+
+    errs: list[str] = []
+    assert _source_ips(_Bare(), parser_face=True, errors=errs) == []
+    assert errs and "bare" in errs[0]
+
+
+def test_old_face_missing_file_records_error_for_gate_refusal(tmp_path):
+    """旧面缺件今天也是静默空集,行为不变;接了 errors 的调用方(gate
+    拒跑)能看见(design §2②「顺手补上」)。"""
+    from ipdb._eval.keysets import _source_ips
+    errs: list[str] = []
+    assert _source_ips(_FakeSource("ghost", tmp_path / "nope"),
+                       parser_face=False, errors=errs) == []
+    assert errs and "ghost" in errs[0]
+
+
+def test_export_meta_records_keyset_errors(tmp_path):
+    """月轮口径(design §2②):键集取不到的源记 0 键、错名写进\nmeta.json 的 keyset_errors;不炸轮、不补数;干净轮不加键。"""
+    good = _make_source(tmp_path / "_raw", "ok", ["1.2.3.4"])
+    bad = _FakeSource("ghost", tmp_path / "_raw" / "missing.txt")
+    run_dir = export_source_keysets([good, bad], tmp_path / "ks", "r1",
+                                    now=BASE)
+    meta = json.loads((run_dir / "meta.json").read_text())
+    assert meta["counts"] == {"ok": 1, "ghost": 0}
+    assert "ghost" in meta["keyset_errors"]
+    clean = export_source_keysets([good], tmp_path / "ks", "r2", now=BASE)
+    clean_meta = json.loads((clean / "meta.json").read_text())
+    assert "keyset_errors" not in clean_meta
+
+
+def test_export_parser_face_true_reads_member_networks(tmp_path):
+    """export_source_keysets 接 parser_face(#1674 T6 PR-B):True 时\n逐源键集走 member_networks(与切了新面的 sample_source_ips 同源)。"""
+    import gzip
+
+    raw = tmp_path / "src.txt"
+    raw.write_text("1.2.3.4\n5.6.7.8\n")   # 原始件与成员面刻意不同集合
+
+    class _MembersOnly:
+        name = "mem"
+        _path = raw
+
+        def member_networks(self):
+            yield "9.9.9.9/32"
+
+    run_dir = export_source_keysets([_MembersOnly()], tmp_path / "ks", "r1",
+                                    now=BASE, parser_face=True)
+    with gzip.open(run_dir / "mem.txt.gz", "rt") as f:
+        assert f.read().split() == ["9.9.9.9"]
+
+
+def test_parser_face_directory_root_missing_records_error(tmp_path):
+    """review-1758 P1-3:T4 四目录源(echelon/firehol/blocklist_de/cn_isp)
+    的 member_networks 对整目录缺席静默零产出、不抛(改它们会动生产
+    rebuild 行为,属 PR-C);评估侧消费(keysets._source_ips 对根路径
+    缺席先判)接同一缺件契约 —— 记 FileNotFoundError 留痕,gate 拒跑 /
+    月轮 keyset_errors / catalog_excluded 从此看得见。"""
+    from ipdb._eval.keysets import _source_ips
+
+    class _DirSource:  # 生产 T4 形状:member_networks 对缺目录静默零产出
+        name = "echelon"
+
+        def __init__(self, p):
+            self._path = p
+
+        def member_networks(self):
+            return  # 目录没了 → 生成器零产出,不抛(判例原样)
+            yield  # noqa: unreachable - 形状说明
+
+    errs: list[str] = []
+    assert _source_ips(_DirSource(tmp_path / "no_such_dir"),
+                       parser_face=True, errors=errs) == []
+    assert errs and "echelon" in errs[0] \
+        and "FileNotFoundError" in errs[0]
+    # 目录在的对照:不记错
+    d = tmp_path / "have_dir"
+    d.mkdir()
+    errs2: list[str] = []
+    assert _source_ips(_DirSource(d), parser_face=True,
+                       errors=errs2) == []
+    assert errs2 == []

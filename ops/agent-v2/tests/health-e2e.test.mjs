@@ -793,14 +793,14 @@ function healthHarness(storage, context) { // 与既有例同装配,仅 settings
 function trackModelConcurrency(harness) { // 任一提交时点在途(非 terminal)ops-model-round 任务数峰值
   const statuses = new Map();
   let max = 0;
-  harness.subscribeCommits((publication) => {
+  harness.observeCommits({ advance: (publication) => { // pi-durable 1.10.0 subscribeCommits→observeCommits
     for (const ch of publication.changes)
       if (ch.type === "task" && ch.value?.kind === "ops-model-round")
         statuses.set(ch.value.id, ch.value.state?.status ?? "terminal");
     let n = 0;
     for (const s of statuses.values()) if (s !== "terminal") n += 1;
     max = Math.max(max, n);
-  });
+  } });
   return { get max() { return max; } };
 }
 
@@ -931,11 +931,11 @@ test("#490 缺省闸判别力:三假设 DEEP 分批 2+1(峰值 2,批间在首批
       try {
         const track = trackModelConcurrency(harness);
         const events = []; // DEEP 子任务提交轨迹(hid+status;批间接续判据)
-        harness.subscribeCommits((publication) => {
+        harness.observeCommits({ advance: (publication) => { // pi-durable 1.10.0 subscribeCommits→observeCommits
           for (const ch of publication.changes)
             if (ch.type === "task" && ch.value?.kind === "ops-model-round")
               events.push({ hid: ch.value.input?.hid ?? null, status: ch.value.state?.status });
-        });
+        } });
         harness.resume();
         const root = await harness.root(context);
         const taskId = await root.commit((tx) => tx.createTask(OPS_HEALTH_ROUND, {
