@@ -83,3 +83,45 @@ def test_closed_set_contains_1741_group2_values():
 def test_source_classes_skips_non_name_classes(tmp_path):
     _write(tmp_path, HELPER)
     assert list(source_classes(tmp_path / "sample.py")) == []
+
+
+# ── 声明文件腿(#1796):sources.d/*.yaml 同受许可与署名检查 ──
+
+GOOD_DECL = """name: decl_src
+data_license: "CC-BY-4.0"
+attribution:
+  name: X
+  url: https://example.com
+"""
+
+BAD_LICENSE_DECL = GOOD_DECL.replace('"CC-BY-4.0"', '"CC-BY-NC-SA-4.1"')
+
+
+def test_declaration_green_counts_in_tail(tmp_path, capsys):
+    import check_data_license as cdl
+    # main 的声明目录 = sources_dir 同级 sources.d:按真仓形状摆 backend/ipdb/ 两级
+    sources = tmp_path / "backend/ipdb/_sources"
+    sources.mkdir(parents=True)
+    decl_dir = tmp_path / "backend/ipdb/sources.d"
+    decl_dir.mkdir()
+    (decl_dir / "decl_src.yaml").write_text(GOOD_DECL, encoding="utf-8")
+    assert check(sources, decl_dir) == []
+    assert cdl.main(["prog", str(sources)]) == 0   # argv 按 sys.argv 形状:第 0 位是程序名
+    assert "声明文件 1 份" in capsys.readouterr().out
+
+
+def test_declaration_off_closed_set_red(tmp_path):
+    (tmp_path / "sources.d").mkdir()
+    (tmp_path / "sources.d" / "decl_src.yaml").write_text(BAD_LICENSE_DECL,
+                                                          encoding="utf-8")
+    errors = check(tmp_path, tmp_path / "sources.d")
+    assert len(errors) == 1 and "不在闭集内" in errors[0]
+    assert "decl_src.yaml" in errors[0]   # 路径是 YAML 的
+
+
+def test_declaration_missing_attribution_red(tmp_path):
+    (tmp_path / "sources.d").mkdir()
+    (tmp_path / "sources.d" / "decl_src.yaml").write_text(
+        "name: decl_src\ndata_license: MIT\n", encoding="utf-8")
+    errors = check(tmp_path, tmp_path / "sources.d")
+    assert any("attribution 未声明" in e for e in errors)
