@@ -145,7 +145,6 @@ https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.cs
 https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt # thespeedx
 https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt # hookzof
 https://raw.githubusercontent.com/mthcht/awesome-lists/main/Lists/VPN/NordVPN/nordvpn_ips_list.csv # nordvpn
-https://raw.githubusercontent.com/mthcht/awesome-lists/main/Lists/VPN/ProtonVPN/protonvpn_ip_list.csv # protonvpn
 https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt # x4bnet_vpn
 https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt # x4bnet_vpn
 https://az0-vpnip-public.oooninja.com/ip.txt # az0_vpn_ip(源 attr 走 http://,301 落 https;此为最终落点)

@@ -360,14 +360,15 @@ class TestThreatSummaryFirstHandSourceCount:
 
     def test_two_unrelated_republish_chains_each_count_one(self):
         """#576 返工:两条不相干的转载链各算一票 —— 组内 dedup_lineage
-        现行取舍把弱转载者剔掉(ET 0.85 < 锚 spamhaus 0.9;x4bnet_vpn
-        0.85 < 锚 protonvpn 0.9),强原创各留一票,合计 2(变异:
+        现行取舍把弱转载者剔掉(ET 0.85 < 锚 spamhaus 0.9;danmeuk_tor
+        0.85 < 锚 tor_exits 0.9;protonvpn 锚对随 #1768 撤源退场,换
+        tor 链),强原创各留一票,合计 2(变异:
         threat_summary 不调 first_hand_votes → 4 转红)。"""
         g = _ca("blacklist", "malicious", 90, [
             {"source": "spamhaus", "verdict": "malicious", "reliability": 0.9},
             {"source": "emerging_threats", "verdict": "malicious", "reliability": 0.85},
-            {"source": "protonvpn", "verdict": "malicious", "reliability": 0.9},
-            {"source": "x4bnet_vpn", "verdict": "malicious", "reliability": 0.85}])
+            {"source": "tor_exits", "verdict": "malicious", "reliability": 0.9},
+            {"source": "danmeuk_tor", "verdict": "malicious", "reliability": 0.85}])
         t = _lr({"blacklist": g}).threat_summary()
         assert t["first_hand_source_count"] == 2
 
