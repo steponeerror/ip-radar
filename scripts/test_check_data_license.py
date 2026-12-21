@@ -74,6 +74,12 @@ def test_closed_set_contains_known_values():
         assert v in ALLOWED_LICENSES
 
 
+def test_closed_set_contains_1741_group2_values():
+    """#1741 第二组(Q26)三个新 SPDX 值已入闭集。"""
+    for v in ("BSD-3-Clause", "Apache-2.0", "CC-BY-SA-4.0"):
+        assert v in ALLOWED_LICENSES
+
+
 def test_source_classes_skips_non_name_classes(tmp_path):
     _write(tmp_path, HELPER)
     assert list(source_classes(tmp_path / "sample.py")) == []
