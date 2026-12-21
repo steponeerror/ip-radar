@@ -257,7 +257,7 @@ def _migrate_size_bytes(conn: sqlite3.Connection) -> None:
 def _backfill_content_state(conn: sqlite3.Connection) -> None:
     """#1677 一次性回填(design-1677 §2):按现有 update_events 从新往旧
     数同哈希的尾巴,给没有 content_state 行的源补出首见与次数——上线
-    当天 protonvpn 这些「22 天没变」就直接看得见,不用再等三周。
+    当天 cdn_edges 这些「22 天没变」就直接看得见,不用再等三周。
 
     口径(verify-1677-replay 复核的两条):只认尾部**连续**同非空哈希
     的跑,中途隔一条 NULL 指纹就断(指纹读不到不算「相同」,与
