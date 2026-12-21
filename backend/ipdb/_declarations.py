@@ -26,15 +26,26 @@ IpListSource / CsvSource 动态类实例,并入发现期(_registry._discover_sou
 from __future__ import annotations
 
 import csv as _csv
+import hashlib as _hashlib
+import importlib as _importlib
+import importlib.machinery as _importlib_machinery
+import importlib.util as _importlib_util
+import os as _os
 import re as _re
+import sys as _sys
 import threading as _threading
+from datetime import datetime as _dt
+from datetime import timezone as _tz
 from pathlib import Path as _Path
+from types import ModuleType as _ModuleType
+from typing import NamedTuple as _NamedTuple
 
 import yaml as _yaml
 
 from ._classification import CLASSIFICATION_TYPES
 from ._evidence import ALL_KNOWN
 from ._sources._base import CsvSource, IpListSource
+from ._validate import metadata_problems as _metadata_problems
 
 # ── 闭集 ────────────────────────────────────────────────────────────
 
@@ -134,6 +145,225 @@ def repo_decl_dir() -> _Path:
 def data_decl_dir(data_dir: _Path) -> _Path:
     """数据目录声明目录($DATA_DIR/sources.d)。"""
     return _Path(data_dir) / "sources.d"
+
+
+# ── 数据目录 .py 源(#1797 T4a-2)────────────────────────────────────
+
+# 模块名前缀:下划线开头,仓内的清点循环(glob 后按 stem 跳过下划线)
+# 不会把它当仓内源再扫一遍,也不会和仓内模块名撞。
+_DATA_MOD_PREFIX = "ipdb._sources._data_"
+_DATA_MOD_IDENT_RE = _re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+# 我们自己放进 sys.modules 的数据目录模块名(占用检查用:同名但不是
+# 我们放的 = 真冲突,记错跳过;我们自己放的旧版 = 重载前先删)。
+_OUR_DATA_MODULES: set[str] = set()
+
+
+def _public_demo_active() -> bool:
+    """公开演示模式开关:恰好等于 "1" 才算开,与 main.public_demo_enabled
+    同一判法(那里在 FastAPI 层,这里 import 不到,两处相等由
+    tests/source_infra/test_data_py_sources.py 的判法一致性用例钉住)。"""
+    return _os.environ.get("IP_RADAR_PUBLIC_DEMO") == "1"
+
+
+def data_py_sources_enabled() -> bool:
+    """数据目录 .py 源开关(R1):IP_RADAR_DATA_PY_SOURCES 恰好等于 "0"
+    才关,缺省与其余值都开;公开演示模式一律不加载——加载 .py 就是运行
+    数据目录里的代码,权限和服务进程一样(演示站不扩大信任面)。"""
+    if _public_demo_active():
+        return False
+    return _os.environ.get("IP_RADAR_DATA_PY_SOURCES") != "0"
+
+
+class _NoCacheSourceFileLoader(_importlib_machinery.SourceFileLoader):
+    """不写字节码缓存的加载器(P2-5,#1797 评审):exec_module 经
+    SourceLoader.set_data 写 <数据目录>/sources.d/__pycache__,数据目录
+    不是我们该写文件的地方(本模块「只读」红线);覆写 set_data 为
+    no-op,每次加载都重新编译(加载只在启动期发生一次,编译开销可
+    接受)。"""
+
+    def set_data(self, path, data, *, _mode=0o666):
+        pass
+
+
+def _load_py_module(path: _Path,
+                    errors: list[dict] | None = None) -> _ModuleType | None:
+    """按模块名 ipdb._sources._data_<stem> 加载一个数据目录 .py 文件。
+
+    返回模块对象;失败返回 None,错误 dict(文件/行号/原因)追加进
+    errors(缺省记进 declaration_errors())。要点:
+    - 先 import 命名空间包 ipdb._sources,保证相对导入的锚点在
+      sys.modules(目录没有 __init__.py,仓内 102 个文件 21 种相对
+      导入写法全靠 __package__ == "ipdb._sources" 成立,源文件不改);
+    - 模块对象**先放进 sys.modules 再执行**(类定义里的 __module__、
+      dataclass 查找都靠它);
+    - exec_module 包 try/except BaseException:语法错误、类定义期抛的
+      任何异常(含 SourceBase.__init_subclass__ 守卫的 TypeError)都在
+      这里接住;手动执行不像正常 import 会自动回滚 sys.modules,必须
+      自己 pop,否则留半截模块;
+    - sys.modules 里已有不是我们放的同名模块 → 不执行,记错跳过。
+    """
+    stem = path.stem
+    name = _DATA_MOD_PREFIX + stem
+    if not _DATA_MOD_IDENT_RE.match(stem):
+        return None   # 正路在 data_python_modules 先查并记错;这里兜底
+    if name in _sys.modules and name not in _OUR_DATA_MODULES:
+        err = {"file": str(path), "line": 1,
+               "reason": f"模块名 {name} 已被其他模块占用,不加载"}
+        if errors is None:
+            record_data_error(err)
+        else:
+            errors.append(err)
+        return None
+    _importlib.import_module("ipdb._sources")
+    if name in _sys.modules:
+        # 上次加载或改文件后的重载:先删旧版再执行
+        del _sys.modules[name]
+    spec = _importlib_util.spec_from_file_location(
+        name, path,
+        loader=_NoCacheSourceFileLoader(name, str(path)))
+    if spec is None or spec.loader is None:
+        return None
+    mod = _importlib_util.module_from_spec(spec)
+    _sys.modules[name] = mod
+    _OUR_DATA_MODULES.add(name)
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException as e:
+        _sys.modules.pop(name, None)
+        line = 1
+        tb = e.__traceback__
+        while tb is not None:
+            if tb.tb_frame.f_code.co_filename == str(path):
+                line = tb.tb_lineno   # 取最里层命中帧的行号
+            tb = tb.tb_next
+        err = {"file": str(path), "line": line,
+               "reason": f".py 源模块执行失败: {type(e).__name__}: {e}"}
+        if errors is None:
+            record_data_error(err)
+        else:
+            errors.append(err)
+        return None
+    return mod
+
+
+def _data_source_classes(mod) -> list:
+    """模块里「带 name 和 fields、__module__ 等于本模块名」的源类
+    (与 _registry 清点循环同一筛选口径)。"""
+    out = []
+    for attr_name in dir(mod):
+        obj = getattr(mod, attr_name)
+        if (isinstance(obj, type) and hasattr(obj, "name")
+                and hasattr(obj, "fields")
+                and obj.__module__ == mod.__name__):
+            out.append(obj)
+    return out
+
+
+def data_python_modules(
+        data_dir: _Path, taken_names,
+) -> tuple[list, list[dict], list[dict]]:
+    """扫描并加载 $DATA_DIR/sources.d/*.py(T4a-2)。
+
+    返回 (模块列表, 错误清单, 跳过清单);不直接写 declaration_errors()
+    ——记录时机由调用方定(_discover_sources 的 .py 错误要等
+    scan_data_sources 记完 YAML 错误后并入的由 scan 自己做;循环期
+    攒的错在 scan 返回后补记,避免被它开头的清空冲掉)。
+
+    每个模块里「带 name 和 fields、__module__ 等于本模块名」的类打三个
+    类属性:declared_in="data"、declaration_path、declaration_sha256
+    (文件字节的 sha256 十六进制);源名在 taken_names(仓内 Python 源
+    名)里的 → 记错、不打标记,清点循环靠 declared_in 缺席跳过它。
+    一个文件多个源类全部认,增、改、删都以文件为单位。
+    """
+    errors: list[dict] = []
+    skipped: list[dict] = []
+    py_dir = data_decl_dir(data_dir)
+    if not py_dir.is_dir():
+        return [], errors, skipped
+    # 跳过清单按文件各一条(P2-2,#1797 评审):先 glob 出每个 .py
+    # 文件,逐文件记 {file, kind, status, reason},不再整目录一条——
+    # 运营按文件核对着陆面(哪些文件没被加载)比按目录一眼可读。
+    if not data_py_sources_enabled():
+        reason = ("公开演示模式不加载 .py 源文件" if _public_demo_active()
+                  else "开关关闭(IP_RADAR_DATA_PY_SOURCES=0)")
+        for p in sorted(py_dir.glob("*.py")):
+            skipped.append({"file": str(p), "kind": "py",
+                            "status": "skipped", "reason": reason})
+        return [], errors, skipped
+    mods: list = []
+    for p in sorted(py_dir.glob("*.py")):
+        if not _DATA_MOD_IDENT_RE.match(p.stem):
+            errors.append({
+                "file": str(p), "line": 1,
+                "reason": f"文件名去扩展名后不是合法 Python 标识符: "
+                          f"{p.stem!r}"})
+            continue
+        errs: list[dict] = []
+        mod = _load_py_module(p, errs)
+        errors.extend(errs)
+        if mod is None:
+            continue
+        mods.append(mod)
+        sha = _hashlib.sha256(p.read_bytes()).hexdigest()
+        for cls in _data_source_classes(mod):
+            if cls.name in taken_names:
+                errors.append({
+                    "file": str(p), "line": 1,
+                    "reason": f"源名 {cls.name!r} 与已加载源重名,不进名单"})
+                continue
+            cls.declared_in = "data"
+            cls.declaration_path = str(p)
+            cls.declaration_sha256 = sha
+    return mods, errors, skipped
+
+
+def _py_data_instances(mods, data_dir) -> tuple[list, list[dict]]:
+    """独立扫描入口(scan_data_sources 不带 python_modules)的 .py 类
+    实例化 + 元数据门,口径同 _registry._discover_sources 单循环的数据
+    目录分支:实例化失败、契约不过、彼此重名都记错跳过,不炸。发现期
+    不走这里——实例化在 _registry 的清点循环里做,同一份类不实例化
+    两遍。"""
+    instances, errs = [], []
+    seen: set[str] = set()
+    for mod in mods:
+        for cls in _data_source_classes(mod):
+            if getattr(cls, "declared_in", None) != "data":
+                continue   # 重名被拒打标记 → 不进名单
+            if cls.name in seen:
+                errs.append({"file": getattr(cls, "declaration_path", "?"),
+                             "line": 1,
+                             "reason": f"源名 {cls.name!r} 与数据目录 .py "
+                                       f"源重名,不进名单"})
+                continue
+            try:
+                inst = cls(data_dir=data_dir)
+            except Exception as e:
+                errs.append({"file": getattr(cls, "declaration_path", "?"),
+                             "line": 1,
+                             "reason": f"实例化失败: {type(e).__name__}: {e}"})
+                continue
+            probs = _metadata_problems(inst)
+            if probs:
+                errs.append({"file": getattr(inst, "declaration_path", "?"),
+                             "line": 1,
+                             "reason": f"metadata_problems: {probs}"})
+                continue
+            seen.add(cls.name)
+            instances.append(inst)
+    return instances, errs
+
+
+def move_data_source_aside(path, data_dir: _Path) -> _Path:
+    """把数据目录里的一份源文件搬进 sources.d.removed/(R2;调它的接口
+    在 T4a-4)。目标名带 UTC 时间戳,同一文件名多次移除不互撞。注意:
+    一个 .py 文件里有多个源时,移除其中一个等于搬走整个文件,同文件的
+    其余源一并移除。"""
+    removed = _Path(data_dir) / "sources.d.removed"
+    removed.mkdir(parents=True, exist_ok=True)
+    stamp = _dt.now(_tz.utc).strftime("%Y%m%dT%H%M%SZ")
+    target = removed / f"{stamp}-{_Path(path).name}"
+    _os.replace(path, target)
+    return target
 
 
 # ── 行号定位 ────────────────────────────────────────────────────────
@@ -659,6 +889,10 @@ def _compile(doc: dict, declared_in: str, path, header_names: tuple[str, ...]):
         # T4/T5 消费:这份源出自哪个目录、声明文件在哪。
         "declared_in": declared_in,
         "declaration_path": str(path),
+        # T4a-2:声明来源文件的字节指纹(YAML 与数据目录 .py 同款;
+        # .py 源的由 data_python_modules 打,这里是 YAML 路径的字节)。
+        "declaration_sha256": _hashlib.sha256(
+            _Path(path).read_bytes()).hexdigest(),
         "__doc__": f"Declared source {doc['name']} (#1795 declaration "
                    f"{declared_in}: {path})",
     }
@@ -839,32 +1073,49 @@ def _scan_dir(d: _Path):
     return out
 
 
-def declared_instances(data_dir: _Path,
-                       python_sources: list | None = None) -> list:
-    """发现期入口:编译两个目录的声明,返回 (源实例列表)。
+def _build_decl(doc, p, text, declared_in: str) -> tuple[list[dict], object]:
+    """编译 + P1-3 表头列名检查 + 样例校验(P2-2:仓内错误收集齐、
+    循环完再抛,不是第一个坏文件就断;样例失败与校验失败同待遇)。
+    返回 (该文件的错误 dict 清单, 编译类或 None)。
+    (原 declared_instances 内部闭包,抽出供仓内/数据目录两半共用。)"""
+    errs: list[str] = []
+    cls = None
+    header_names: tuple[str, ...] = ()
+    if doc["parser"] == "csv" and doc["csv"].get("header"):
+        sample_lines = doc["sample"]["input"].splitlines()
+        # P2-1(评审 r2):skip_lines ≥ 1 时表头在第 skip_lines 行,
+        # 不是第 0 行(编译出的类同样跳 skip_lines + 1 行,口径一致)。
+        skip = doc["csv"].get("skip_lines", 0)
+        # P1-2(评审 r2):样例为空 / 行数不够时取空串,让列名检查
+        # 报「列名不在表头里」,而不是 splitlines()[0] 抛 IndexError。
+        first = sample_lines[skip] if len(sample_lines) > skip else ""
+        rows = _csv.reader([first],
+                            delimiter=doc["csv"].get("delimiter", ","))
+        header_names = tuple(c.strip() for c in next(rows, []) or [])
+    lines = _line_index(text)
+    # P1-3:header: true 时声明里的字符串列名拼错,编译期 hdr.get
+    # 会静默丢字段/丢门槛,在校验期显式抓成错。
+    errs.extend(_csv_header_name_errors(doc, header_names, lines))
+    if not errs:
+        try:
+            cls = _compile(doc, declared_in, p, header_names)
+            errs.extend(_sample_errors(doc, p, cls))
+        except Exception as e:
+            cls = None
+            errs.append(f"编译/样例执行失败: {type(e).__name__}: {e}")
+    out = [{"file": str(p), "line": lines.get(e.split(":", 1)[0], 1),
+            "reason": e} for e in errs]
+    return out, cls
 
-    python_sources(P2-7,#1795 评审):发现期手里已有的 Python 源实例;
-    传入则重名/档位参照系直接由它们算。``--validate`` 命令行不传,
-    走 _python_source_profile() 扫描。
 
-    仓内文件任何失败(校验/编译/样例)→ 收集齐后抛一个 RuntimeError
-    (每个文件一段:路径+行号+原因,与元数据契约违规同级);
-    数据目录文件失败 → 记入 declaration_errors() 并跳过。
-    仓内 vs 数据目录、声明之间的名字/文件名冲突(P1-1):
-    数据目录侧记错跳过。
-    """
-    _record_errors([])
-    if python_sources is None:
-        known_names, known_filenames, tiers = _python_source_profile()
-    else:
-        known_names, known_filenames, tiers = _profile_from_sources(
-            python_sources)
-
-    def fmt(errs: list[dict]) -> str:
-        return "\n".join(f"  {e['file']}:{e['line']}: {e['reason']}"
-                         for e in errs)
-
-    # ① 仓内:fail-loud,错误收集齐再抛(P1-1:filename 也在声明间查重)
+def _scan_repo_yaml(data_dir: _Path, known_names, known_filenames,
+                    tiers) -> tuple[list, set[str], set[str]]:
+    """仓内声明目录(ipdb/sources.d)半边:校验 + 编译,fail-loud——任何
+    失败(校验/编译/样例)收集齐后抛一个 RuntimeError(每个文件一段:
+    路径+行号+原因,与元数据契约违规同级)。P1-1:filename 也在声明间
+    查重。返回 (实例, 仓内声明源名集, 仓内声明文件名集)——后两者给
+    数据目录半边当已占用名字(P1-1 接线,test_filename_repo_vs_data_
+    same_wiring 钉)。"""
     repo_dir = repo_decl_dir()
     repo_scanned = _scan_dir(repo_dir) if repo_dir.is_dir() else []
     repo_errs: list[dict] = []
@@ -891,9 +1142,35 @@ def declared_instances(data_dir: _Path,
     if repo_errs:
         raise RuntimeError(
             "仓内声明文件校验失败(与元数据契约违规同级,启动即炸;"
-            f"{len(repo_errs)} 处):\n{fmt(repo_errs)}")
+            f"{len(repo_errs)} 处):\n"
+            + "\n".join(f"  {e['file']}:{e['line']}: {e['reason']}"
+                         for e in repo_errs))
+    repo_build_errs: list[dict] = []
+    repo_cls: list = []
+    for doc, p, text in repo_ok:
+        build_errs, cls = _build_decl(doc, p, text, "repo")
+        if build_errs:
+            repo_build_errs.extend(build_errs)
+        else:
+            repo_cls.append(cls)
+    if repo_build_errs:
+        raise RuntimeError(
+            "仓内声明文件编译/样例失败(启动即炸):\n"
+            + "\n".join(f"  {e['file']}:{e['line']}: {e['reason']}"
+                         for e in repo_build_errs))
+    return ([cls(data_dir=data_dir) for cls in repo_cls],
+            repo_names, repo_filenames)
 
-    # ② 数据目录:记错跳过;与仓内、彼此之间查名字与文件名重名
+
+def _scan_data_yaml(data_dir: _Path, known_names, known_filenames, tiers,
+                    other_decl_names=frozenset(),
+                    other_decl_filenames=frozenset(),
+                    ) -> tuple[list, list[dict]]:
+    """数据目录声明目录($DATA_DIR/sources.d)的 YAML 半边:记错跳过;
+    返回 (实例, 错误清单),错误由调用方记录(记录时机见
+    scan_data_sources)。other_decl_* = 已占用的源名/文件名(数据目录
+    .py 源),与它们互斥;与仓内 Python 源的互斥走 known_names/
+    known_filenames。"""
     data_dir_p = data_decl_dir(data_dir)
     data_scanned = _scan_dir(data_dir_p) if data_dir_p.is_dir() else []
     data_errs: list[dict] = []
@@ -905,14 +1182,15 @@ def declared_instances(data_dir: _Path,
         if doc is None:
             continue
         if not isinstance(doc, dict):
-            # P1-1(评审 r2):顶层不是映射(list/str/int 等)在 validate_declaration
-            # 有专门错误;不判它,下面的 doc.get("name") 会 AttributeError
-            # 炸启动,违背任务书 §5「单文件失败 → 记错、跳过、继续启动」。
+            # P1-1(评审 r2):顶层不是映射(list/str/int 等)在
+            # validate_declaration 有专门错误;不判它,下面的 doc.get
+            # 会 AttributeError 炸启动,违背任务书 §5「单文件失败 →
+            # 记错、跳过、继续启动」。
             data_errs.extend(validate_declaration(doc, p, text=text))
             continue
         name = doc.get("name")
         if isinstance(name, str) and (name in known_names
-                                      or name in repo_names):
+                                      or name in other_decl_names):
             data_errs.append(
                 {"file": str(p), "line": _line_index(text).get("name", 1),
                  "reason": f"源名 {name!r} 与 Python 源或仓内声明重名"})
@@ -920,8 +1198,9 @@ def declared_instances(data_dir: _Path,
         file_errs = validate_declaration(
             doc, p, known_names=known_names, known_filenames=known_filenames,
             reliability_tiers=tiers,
-            other_decl_names=frozenset(repo_names) | frozenset(data_names),
-            other_decl_filenames=frozenset(repo_filenames)
+            other_decl_names=frozenset(other_decl_names)
+            | frozenset(data_names),
+            other_decl_filenames=frozenset(other_decl_filenames)
             | frozenset(data_filenames), text=text)
         if file_errs:
             data_errs.extend(file_errs)
@@ -931,70 +1210,87 @@ def declared_instances(data_dir: _Path,
         if isinstance(doc.get("filename"), str):
             data_filenames.add(doc["filename"])
         data_ok.append((doc, p, text))
+    instances = []
+    for doc, p, text in data_ok:
+        build_errs, cls = _build_decl(doc, p, text, "data")
+        if build_errs:
+            data_errs.extend(build_errs)
+        else:
+            instances.append(cls(data_dir=data_dir))
+    return instances, data_errs
+
+
+class DataScan(_NamedTuple):
+    """scan_data_sources 的返回:实例列表、错误清单、跳过清单(T4a-2)。"""
+    instances: list
+    errors: list[dict]
+    skipped: list[dict]
+
+
+def scan_data_sources(data_dir: _Path,
+                      python_modules: tuple | None = None) -> DataScan:
+    """统一扫描入口(T4a-2):先清错误清单 → 加载 .py → 加载 YAML。
+
+    两个目录的 YAML(仓内 fail-loud / 数据目录记错跳过)与数据目录
+    .py 源都从这里走;_registry._discover_sources 与第 3 张的重新扫描
+    只调它。python_modules:发现期已经 data_python_modules 加载好的
+    (模块, 错误, 跳过) 三元组——传进来就不再重新加载(数据目录里的
+    代码不在启动路径执行两遍),实例化也交给 _registry 的清点循环,
+    这里只并 YAML 实例;缺省(命令行自检 / 第 3 张重新扫描)自己加载
+    并实例化 + 过元数据门,instances 里含 .py 源实例。
+
+    失败语义:仓内任何失败 → 收集齐抛 RuntimeError(启动即炸);数据
+    目录失败 → 记入 declaration_errors() 并跳过;错误清单同时回到
+    DataScan.errors。
+    """
+    _record_errors([])
+    known_names, known_filenames, tiers = _python_source_profile()
+    if python_modules is None:
+        mods, py_errs, py_skips = data_python_modules(data_dir, known_names)
+        py_instances, py_inst_errs = _py_data_instances(mods, data_dir)
+    else:
+        mods, py_errs, py_skips = python_modules
+        py_instances, py_inst_errs = [], []
+    # .py 侧错误先记:仓内 YAML 半边可能 raise,数据目录的错不跟它陪葬。
+    _record_errors(py_errs + py_inst_errs)
+    instances = list(py_instances)
+    repo_insts, repo_decl_names, repo_decl_filenames = _scan_repo_yaml(
+        data_dir, known_names, known_filenames, tiers)
+    instances.extend(repo_insts)
+    # 数据目录 YAML 的已占用名字并上 .py 源的名字/文件名(互斥;
+    # .py 先扫、YAML 后扫,重名记到后扫到的 YAML 头上)。
+    marked = [c for m in mods for c in _data_source_classes(m)
+              if getattr(c, "declared_in", None) == "data"]
+    py_names = {c.name for c in marked}
+    py_filenames = {getattr(c, "filename", None) for c in marked} - {None}
+    data_insts, data_errs = _scan_data_yaml(
+        data_dir, known_names, known_filenames, tiers,
+        other_decl_names=py_names | repo_decl_names,
+        other_decl_filenames=py_filenames | repo_decl_filenames)
     if data_errs:
-        _record_errors(data_errs)
+        with _ERR_LOCK:
+            _DATA_ERRORS.extend(data_errs)
         import logging
         for e in data_errs:
             logging.getLogger(__name__).warning(
                 "declaration skipped %s:%s: %s",
                 e["file"], e["line"], e["reason"])
+    instances.extend(data_insts)
+    return DataScan(instances=instances, errors=declaration_errors(),
+                    skipped=py_skips)
 
-    # ③ 编译 + P1-3 表头列名检查 + 样例校验(P2-2:仓内错误收集齐、
-    #    循环完再抛,不是第一个坏文件就断;样例失败与校验失败同待遇)
-    instances = []
 
-    def build(doc, p, text, declared_in: str) -> tuple[list[dict], object]:
-        """编译 + 样例对拍;返回 (该文件的错误 dict 清单, 编译类或 None)。"""
-        errs: list[str] = []
-        cls = None
-        header_names: tuple[str, ...] = ()
-        if doc["parser"] == "csv" and doc["csv"].get("header"):
-            sample_lines = doc["sample"]["input"].splitlines()
-            # P2-1(评审 r2):skip_lines ≥ 1 时表头在第 skip_lines 行,
-            # 不是第 0 行(编译出的类同样跳 skip_lines + 1 行,口径一致)。
-            skip = doc["csv"].get("skip_lines", 0)
-            # P1-2(评审 r2):样例为空 / 行数不够时取空串,让列名检查
-            # 报「列名不在表头里」,而不是 splitlines()[0] 抛 IndexError。
-            first = sample_lines[skip] if len(sample_lines) > skip else ""
-            rows = _csv.reader([first],
-                                delimiter=doc["csv"].get("delimiter", ","))
-            header_names = tuple(c.strip() for c in next(rows, []) or [])
-        lines = _line_index(text)
-        # P1-3:header: true 时声明里的字符串列名拼错,编译期 hdr.get
-        # 会静默丢字段/丢门槛,在校验期显式抓成错。
-        errs.extend(_csv_header_name_errors(doc, header_names, lines))
-        if not errs:
-            try:
-                cls = _compile(doc, declared_in, p, header_names)
-                errs.extend(_sample_errors(doc, p, cls))
-            except Exception as e:
-                cls = None
-                errs.append(f"编译/样例执行失败: {type(e).__name__}: {e}")
-        out = [{"file": str(p), "line": lines.get(e.split(":", 1)[0], 1),
-                "reason": e} for e in errs]
-        return out, cls
+def declared_instances(data_dir: _Path,
+                       python_sources: list | None = None) -> list:
+    """发现期入口(薄壳,T4a-2 起主体抽到 scan_data_sources):返回源
+    实例列表。python_sources 参数保留(#1795 对外签名不变,``--validate``
+    命令行不改);名字参照系改由 _python_source_profile() 现扫,本参数
+    不再消费。
 
-    repo_build_errs: list[dict] = []
-    repo_cls: list = []
-    for doc, p, text in repo_ok:
-        build_errs, cls = build(doc, p, text, "repo")
-        if build_errs:
-            repo_build_errs.extend(build_errs)
-        else:
-            repo_cls.append(cls)
-    if repo_build_errs:
-        raise RuntimeError(
-            "仓内声明文件编译/样例失败(启动即炸):\n"
-            + fmt(repo_build_errs))
-    instances.extend(cls(data_dir=data_dir) for cls in repo_cls)
-    for doc, p, text in data_ok:
-        build_errs, cls = build(doc, p, text, "data")
-        if build_errs:
-            with _ERR_LOCK:
-                _DATA_ERRORS.extend(build_errs)
-        else:
-            instances.append(cls(data_dir=data_dir))
-    return instances
+    失败语义不变:仓内任何失败 → 收集齐抛 RuntimeError;数据目录失败
+    → 记入 declaration_errors() 并跳过。
+    """
+    return scan_data_sources(data_dir).instances
 
 
 # ── 命令行 ──────────────────────────────────────────────────────────
