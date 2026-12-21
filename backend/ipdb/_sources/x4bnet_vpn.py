@@ -1,4 +1,9 @@
-"""X4BNet VPN list source — IpListSource subclass."""
+"""X4BNet VPN list source — IpListSource subclass.
+
+#1791 许可裁决(2026-12-22 所有者裁):数据源自 IPLocate 的 IP-to-ASN 库经
+X4BNet/lists_vpn 每日构建(v4 96.9% / v6 100%,facts-q28-x4bnet.md);按
+2026-12-22 所有者裁决,许可只看直接上游 X4BNet 的声明,data_license 维持 MIT。
+"""
 from ._base import IpListSource, error_tail
 from ._download import (
     CancelToken, CancelledError, atomic_write_bytes, redact_url,
@@ -9,8 +14,8 @@ class X4BNetVPNSource(IpListSource):
     name = "x4bnet_vpn"
     # #1741 数据许可声明(MIT;证据 = X4BNet/lists_vpn README 明文「scripts, curated
     # inputs, and generated lists are licensed under MIT」;caveat:同 README 披露部分构建
-    # 混入 IPLocate 上游(CC BY-SA 4.0),现用 output/vpn/ipv4.txt 是否混入待核,混入则
-    # share-alike 传染到导出面(待人裁;facts-1741),查证 2026-12-21)
+    # 混入 IPLocate 上游(CC BY-SA 4.0),现用 output/vpn/ipv4.txt 是否混入已裁,见上句;
+    # 第二上游许可不拦收、不触发撤源(facts-1741),查证 2026-12-21)
     data_license = "MIT"
     attribution = {"name": "X4BNet/lists_vpn", "url": "https://github.com/X4BNet/lists_vpn"}
     category = "asset"
