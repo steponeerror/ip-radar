@@ -217,13 +217,13 @@ async function openModelRoundHarness(storage, context) { // 关会话层自动�
 // 收集 ops-model-round 任务记录轨迹(status/attempt/lastErrorClass/backoffUntil;观察面 #445 同法)
 function trackModelRoundCommits(harness) {
   const seen = [];
-  harness.subscribeCommits((publication) => {
+  harness.observeCommits({ advance: (publication) => { // pi-durable 1.10.0 subscribeCommits→observeCommits
     for (const ch of publication.changes)
       if (ch.type === "task" && ch.value?.kind === "ops-model-round")
         seen.push({ status: ch.value.state?.status, attempt: ch.value.state?.checkpoint?.attempt ?? null,
           lastErrorClass: ch.value.state?.checkpoint?.lastErrorClass ?? null,
           backoffUntil: ch.value.state?.checkpoint?.backoffUntil ?? null });
-  });
+  } });
   return seen;
 }
 

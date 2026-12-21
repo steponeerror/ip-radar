@@ -2,7 +2,7 @@
 
 本文件由 `scripts/generate_third_party_notices.py` 生成(**勿手改**;改动锁文件 /
 constraints 后重跑该脚本,CI 闸 `scripts/check_third_party_notices.py` 会把入库件与
-重新生成的结果比对)。三面合计 471 + 297 + 64 个第三方包(去重后的包名×版本;
+重新生成的结果比对)。三面合计 471 + 299 + 64 个第三方包(去重后的包名×版本;
 frontend/ops 面含 devDependencies,backend 面只列 constraints.txt 的钉版(生产
 镜像安装集的冻版;个别钉版如 cabby 不在 requirements 闭包内,随钉版列出),
 口径不对称是有意的——backend 清单对应生产镜像分发面)。经盘点
@@ -506,6 +506,7 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | @aws-sdk/credential-provider-http | 3.972.87 | Apache-2.0 |
 | @aws-sdk/credential-provider-ini | 3.973.31 | Apache-2.0 |
 | @aws-sdk/credential-provider-login | 3.972.93 | Apache-2.0 |
+| @aws-sdk/credential-provider-node | 3.972.82 | Apache-2.0 |
 | @aws-sdk/credential-provider-node | 3.972.98 | Apache-2.0 |
 | @aws-sdk/credential-provider-process | 3.972.85 | Apache-2.0 |
 | @aws-sdk/credential-provider-sso | 3.973.29 | Apache-2.0 |
@@ -521,12 +522,14 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | @aws-sdk/xml-builder | 3.972.43 | Apache-2.0 |
 | @aws/lambda-invoke-store | 0.3.0 | Apache-2.0 |
 | @babel/runtime | 7.29.15 | MIT |
-| @earendil-works/chord | 1.4.0 | MIT |
-| @earendil-works/pi-ai | 1.4.0 | MIT |
-| @earendil-works/pi-codemode | 1.4.0 | MIT |
-| @earendil-works/pi-durable | 1.4.0 | MIT |
-| @earendil-works/pi-telemetry | 1.4.0 | MIT |
-| @google/genai | 2.21.0 | Apache-2.0 |
+| @earendil-works/chord | 1.10.0 | MIT |
+| @earendil-works/pi-ai | 1.10.0 | MIT |
+| @earendil-works/pi-codemode | 1.10.0 | MIT |
+| @earendil-works/pi-durable | 1.10.0 | MIT |
+| @earendil-works/pi-images | 0.1.1 | MIT |
+| @earendil-works/pi-schema | 1.10.0 | MIT |
+| @earendil-works/pi-telemetry | 1.10.0 | MIT |
+| @google/genai | 3.6.1 | Apache-2.0 |
 | @hono/node-server | 2.1.11 | MIT |
 | @mixmark-io/domino | 2.2.0 | BSD-2-Clause |
 | @modelcontextprotocol/sdk | 1.32.1 | MIT |
@@ -549,7 +552,7 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | @smithy/signature-v4 | 5.7.5 | Apache-2.0 |
 | @smithy/types | 4.20.0 | Apache-2.0 |
 | @stablelib/base64 | 1.0.1 | MIT |
-| @types/node | 26.6.6 | MIT |
+| @types/node | 26.6.12 | MIT |
 | @types/retry | 0.12.0 | MIT |
 | @xmldom/xmldom | 0.9.12 | MIT |
 | accepts | 2.0.0 | MIT |
@@ -719,7 +722,7 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | object.assign | 4.1.7 | MIT |
 | on-finished | 2.4.2 | MIT |
 | once | 1.4.0 | ISC |
-| openai | 7.19.0 | Apache-2.0 |
+| openai | 7.59.0 | Apache-2.0 |
 | own-keys | 1.0.2 | MIT |
 | p-limit | 6.2.0 | MIT |
 | p-retry | 4.6.2 | MIT |
@@ -772,7 +775,6 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | tslib | 2.9.1 | 0BSD |
 | turndown | 7.2.5 | MIT |
 | type-is | 2.1.0 | MIT |
-| typebox | 1.3.27 | MIT |
 | typebox | 1.4.2 | MIT |
 | typed-array-buffer | 1.0.3 | MIT |
 | typed-array-byte-length | 1.0.3 | MIT |

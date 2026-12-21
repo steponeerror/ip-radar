@@ -112,17 +112,21 @@ def test_quiet_harvest_logs_mutes_unmapped_summary(caplog):
         assert not any(r.levelno >= logging.INFO for r in caplog.records)
 
 
-def test_harvest_member_networks_missing_data_file_matches_rebuild(
+def test_harvest_member_networks_missing_data_file_raises_os_error(
         tmp_path: Path, monkeypatch):
-    """缺数据文件:rebuild 返 0(rebuild 缺数据护栏 self._path.exists()),
-    member_networks() 同口径给空——门实发(.eval-gate-mirror 缺 netapi /
-    offensive_agency 数据文件,裸 harvest 会 FileNotFoundError),#1671。"""
+    """缺数据文件:rebuild 返 0(rebuild 缺数据护栏 self._path.exists(),
+    #1671 门实发:镜像缺 netapi / offensive_agency 数据文件);
+    member_networks() 按统一缺件契约抛 FileNotFoundError(review-1758
+    P2-4:#1674 T6 PR-B 抛 OSError 收窄为 FileNotFoundError 子类 ——
+    「缺原始件」与「目录源未接解析器(IsADirectoryError)」靠类型分得开;
+    pytest.raises(OSError) 仍成立)。"""
     captured = _spy_commit(monkeypatch)
     src = _make(_HarvestSrc, tmp_path)
     src._path.unlink()   # 数据文件缺席
     assert src.rebuild() == 0
     assert captured == []
-    assert list(src.member_networks()) == []
+    with pytest.raises(FileNotFoundError):
+        list(src.member_networks())
 
 
 def test_real_source_trailing_info_muted_by_quiet_gate(tmp_path: Path, caplog):

@@ -3,7 +3,7 @@
 // 非硬门数字,evidence 语义门不因此放宽(DESIGN §6 2026-10-24 裁定)。
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { B, guardHop, safeFetch, RSS_FRESH_DAYS } from "./shared.mjs";
 import { envelope, classifyWebStatus, classifyMcpSearchError } from "./envelope.mjs";
 

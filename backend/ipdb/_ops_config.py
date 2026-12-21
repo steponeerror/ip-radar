@@ -49,11 +49,11 @@ from . import _ops_store
 
 logger = logging.getLogger(__name__)
 
-# 兜底目录:zai-coding-cn 实测装载目录五值(裁决 2026-10-20;pi-ai 版本由
-# ops/package-lock.json 钉(#412 单包)——lockfile 升级须复测)。动态目录失败时的闭集与
-# PUT 校验面;cost 不手抄(兜底面 UI 成本提示隐去)。
-AGENT_MODEL_IDS = ("glm-4.6v", "glm-5.3", "glm-5.3-flash",
-                   "glm-5.3-highspeed", "glm-5.3-flashx")
+# 兜底目录:zai-coding-cn 实测装载目录(pi-ai 1.10.0 实测三值,2026-12-21 #1726
+# lockfile 升级复测,读 ops/node_modules/@earendil-works/pi-ai/dist/providers/data/
+# zai-coding-cn.json;lockfile 升级须复测)。动态目录失败时的闭集与 PUT 校验面;
+# cost 不手抄(兜底面 UI 成本提示隐去)。
+AGENT_MODEL_IDS = ("glm-5.3", "glm-5.3-flash", "glm-5.4")
 _FALLBACK_CATALOG: dict = {
     pid: [{"id": mid, "name": mid, "cost": None} for mid in AGENT_MODEL_IDS]
     for pid in ("zai-coding-cn",)

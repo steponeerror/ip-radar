@@ -50,15 +50,18 @@ export function rebuildRoundCtx(input, ck) {
   const env = process.env;
   const opsRoot = opsRootOf(env);
   fs.mkdirSync(path.join(opsRoot, "rounds", String(input.roundId)), { recursive: true }); // 旧 runPipeline 建轮目录对应位(工件面仍磁盘;state 面=SQLite checkpoint)
+  // pi-durable 1.10.0 起(tx 读结果为冻结对象,CHANGELOG「Read results … are frozen objects」):
+  // checkpoint 里数组/嵌套对象不得原样镜像——runClose 会 push stages、RETRO 会就地改
+  // finding_exits.retrospective_summary,冻结面一改即掷;镜像处一律浅拷贝(副本面=可变工作面)。
   const state = {
     schema: 1, round_id: input.roundId, type: "health", pipeline_mode: "pidurable",
-    status: ck.failed ? "failed" : "in_flight", stage: ck.phase, stages: ck.state?.stages ?? [],
+    status: ck.failed ? "failed" : "in_flight", stage: ck.phase, stages: [...(ck.state?.stages ?? [])],
     budget_cny: ck.budgetCny, budget_knobs: ck.budgetKnobs, fixtures_dir: input.fixturesDir ?? null,
     model_face: input.modelFace ?? "faux", prompt_hashes: ck.state?.prompt_hashes ?? {},
     started_at: ck.startedAtIso, updated_at: nowIso(), resume_count: 0, replay_of: null,
     ...(ck.state?.monthly_admission != null ? { monthly_admission: ck.state.monthly_admission } : {}),
-    ...(ck.state?.finding_exits != null ? { finding_exits: ck.state.finding_exits } : {}),
-    ...(ck.state?.same_start_audit_exits != null ? { same_start_audit_exits: ck.state.same_start_audit_exits } : {}), // 修批评审建议 4:finding_exits 同构镜像,否则 v2 路径下次 commit 即丢
+    ...(ck.state?.finding_exits != null ? { finding_exits: { ...ck.state.finding_exits } } : {}),
+    ...(ck.state?.same_start_audit_exits != null ? { same_start_audit_exits: { ...ck.state.same_start_audit_exits } } : {}), // 修批评审建议 4:finding_exits 同构镜像,否则 v2 路径下次 commit 即丢
   };
   return buildRoundCtx({
     type: "health", roundId: input.roundId, opsRoot, env, log: (l) => process.stderr.write(`${l}\n`),
@@ -488,7 +491,10 @@ export const MUTATION_LEG_ID = "mutation-selfcheck-baseline-gates";
 export const MUTATION_DUE_DAYS = 31;
 const _day = (s) => String(s).slice(0, 10);
 export function mutationCheckDue(env, now = new Date()) {
-  const base = env.IP_RADAR_EVAL_DIR ?? path.join(ROOT, "backend", "data", "eval");
+  // 缺省与后端同律随 IP_RADAR_DATA_DIR 派生(#1700,#1754 评审 P2-2):
+  // <data_dir>/eval;只设 DATA_DIR 不设 EVAL_DIR 时不再与后端报告根分叉
+  const base = env.IP_RADAR_EVAL_DIR
+    ?? path.join(env.IP_RADAR_DATA_DIR ?? path.join(ROOT, "backend", "data"), "eval");
   const dir = path.join(base, "monthly", "model");
   let names = [];
   try { names = fs.readdirSync(dir).filter((n) => /^quality-report-.*\.json$/.test(n)).sort(); } catch { /* 目录缺席=未见上次运行 */ }

@@ -146,6 +146,13 @@ class _FakeSrc(CsvSource):
     has_keys = True
     key_types = ("domain", "url", "hash")  # #1371 守卫:has_keys=True 必须声明
     has_related_objects = True
+    # #1742:顶 ransomware_live 的名,署名声明也照真源(_source_attribution
+    # 读源类声明,缺了我们产的 indicates 关系就发不出来)。
+    attribution = {"name": "Ransomware.live",
+                   "url": "https://www.ransomware.live",
+                   "license_note": ("non-commercial use only; commercial "
+                                    "deployments need written permission "
+                                    "from Ransomware.live")}
 
     def __init__(self, data_dir, rows_by_key=None, raw=None):
         super().__init__(data_dir)
