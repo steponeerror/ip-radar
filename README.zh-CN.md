@@ -4,7 +4,7 @@
 
 ![IP Radar — 自托管的 IP 情报](assets/social-preview.png)
 
-把 95 个公开情报源搬回家：查任何 IP，拿一份全面的画像——一句话结论、逐源证据、置信度，加上地理·城市·ASN、云/托管、代理/VPN/Tor、服务身份，一次看全。一条命令，自己部署。
+把 94 个公开情报源搬回家：查任何 IP，拿一份全面的画像——一句话结论、逐源证据、置信度，加上地理·城市·ASN、云/托管、代理/VPN/Tor、服务身份，一次看全。一条命令，自己部署。
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 ![Docker](https://img.shields.io/badge/Docker-one%20container-2496ED?logo=docker&logoColor=white)
@@ -38,7 +38,7 @@
 
 - **一句话结论，加上逐源证据** —— 每个 IP 给一句结论和 0–100 置信度，哪个源说了什么摊开给你看；0 表示「没有证据」，不等于清白。置信度怎么算见手册[「读懂结果」](doc/MANUAL.zh-CN.md#3-读懂结果)。
 - **地理与 ASN** —— 国家、城市、自治域（ASN）、注册局登记的组织名都查得到；中国网络的 ISP 归类（含港澳台）也认得。
-- **代理 · VPN · Tor · 云，一眼认出来** —— 实检代理列表、VPN 网段（含 NordVPN、ProtonVPN）、Tor 出口、三家 CDN（Cloudflare、Fastly、CloudFront）边缘、八家云厂商托管网段都标出来；知名基础设施还会亮出服务身份（8.8.8.8 → DNS · Google Public DNS）。
+- **代理 · VPN · Tor · 云，一眼认出来** —— 实检代理列表、VPN 网段（含 NordVPN）、Tor 出口、三家 CDN（Cloudflare、Fastly、CloudFront）边缘、八家云厂商托管网段都标出来；知名基础设施还会亮出服务身份（8.8.8.8 → DNS · Google Public DNS）。
 - **IPv6 也能查** —— 裸地址和小段网段直接查；上游本来就没有 v6 数据的威胁列表，如实显示无记录。
 - **一个容器跑全栈** —— 除 9 个密钥源外全部免密钥，首次启动自动下载构建；内存吃紧时自动调低并发，源按节拍错峰刷新；明暗主题一键切换。剩下 9 个 🔑 源想开的话，见[三分钟跑起来](#三分钟跑起来)。
 
@@ -122,7 +122,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 
 ## 情报怎么运营
 
-装好之后数据不是一潭死水。项目自带一套自动流程，让这 95 个源一直可用，并且慢慢变多：
+装好之后数据不是一潭死水。项目自带一套自动流程，让这 94 个源一直可用，并且慢慢变多：
 
 - **源按节拍自动更新** —— 日更源每天 2 次、周更源每周 1 次，各源固定时刻错开，互不抢资源。
 - **健康轮给所有源体检**（演示站每 8 小时一轮）—— 逐源探测；体检发现问题的源会进管理台「待处理」，给出「停用 / 继续观察」两个选项等你定；查询结果和已知答案对不上的，自动开一张工单（GitHub issue），配了告警通知的还会推一条。每轮做了什么、花了多少，管理台「运营」页都有报告。
@@ -138,7 +138,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 
 - **威胁信誉** —— 封禁与滥用清单（Spamhaus、DShield、Blocklist.de、FireHOL、AbuseIPDB）、蜜罐传感网（honeypot.fyi、Echelon Labs、Knock-Knock）、C2 与恶意软件情报（abuse.ch 的 ThreatFox / URLhaus、AlienVault OTX）等。
 - **地理与 ASN** —— 城市与自治域（MaxMind GeoLite2、DB-IP、IPtoASN、IPinfo）、注册局登记数据（五大 RIR 的分配文件、投诉邮箱与组织名，CAIDA 的 ASN 映射）等。
-- **网络资产** —— 代理 / VPN / Tor（ProxyScrape、NordVPN、ProtonVPN、Tor 出口名单）、云厂商与 CDN 边缘（AWS、Google、Azure、Oracle、阿里云、Cloudflare、Fastly 等）、公共 DNS 与根服务器。
+- **网络资产** —— 代理 / VPN / Tor（ProxyScrape、NordVPN、Tor 出口名单）、云厂商与 CDN 边缘（AWS、Google、Azure、Oracle、阿里云、Cloudflare、Fastly 等）、公共 DNS 与根服务器。
 
 完整清单与致谢见手册[附录](doc/MANUAL.zh-CN.md#附录数据源清单与致谢)。
 
@@ -146,7 +146,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 
 一句话：公开源自动下载 → 逐源解析分类入库（LMDB）→ 查询时多源加权融合 → FastAPI + React 界面。
 
-![数据管线，三行：采集（公开情报源 95 个 → 按节拍下载 → 逐源解析）、筛选与入库（载入期过滤 → LMDB 存储 → 转载去重）、融合与结论（按时间衰减 → log-odds 融合 → 一句话结论与置信度，交 FastAPI 和 React 界面）](assets/diagrams/pipeline.zh-CN.svg)
+![数据管线，三行：采集（公开情报源 94 个 → 按节拍下载 → 逐源解析）、筛选与入库（载入期过滤 → LMDB 存储 → 转载去重）、融合与结论（按时间衰减 → log-odds 融合 → 一句话结论与置信度，交 FastAPI 和 React 界面）](assets/diagrams/pipeline.zh-CN.svg)
 
 存储、融合、查询，全在你本地；唯一的外发是可选自带解析器的每日 DNS 轮——见上文「隐私与出网」。
 
