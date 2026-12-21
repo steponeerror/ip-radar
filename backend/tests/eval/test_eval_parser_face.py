@@ -1,8 +1,9 @@
 # backend/tests/eval/test_eval_parser_face.py
 """#1673(design-1506 §5.2/§9 T5):采样面切 member_networks() 解析器面的
-证红用例。每条先红(旧正则面,缺省)后绿(parser_face=True / PARSER_FACE_ENV):
-行过滤 / 阈值过滤 / 地址写法 / 网段行 / URL 路径假象 / 键集快照同源一致。
-假源自带 member_networks()(T2 已落的契约面;harvest 源待 T3 #1671)。"""
+证红用例。逐条证旧正则面抓错(parser_face=False)、解析器面绿
+(parser_face=True);T6(#1674)翻缺省属 PR-C,本文件只按面参数
+两态钉行为。行过滤 / 阈值过滤 / 地址写法 / 网段行 / URL 路径假象 /
+键集快照同源一致。假源自带 member_networks()(T2 已落的契约面)。"""
 import ipaddress
 import random
 
@@ -37,7 +38,8 @@ def test_row_filter_url_lines_not_members(tmp_path):
     raw = tmp_path / "feed.txt"
     raw.write_text("1.2.3.4\nhttp://5.6.7.8/payload.bin\n")
     src = _FakeNetSource("rowfilter", raw, ["1.2.3.4/32"])
-    old = sample_source_ips(src, n=10, rng=random.Random(0))
+    old = sample_source_ips(src, n=10, rng=random.Random(0),
+                            parser_face=False)
     assert "5.6.7.8" in old                       # 红:正则面抓错
     new = sample_source_ips(src, n=10, rng=random.Random(0), parser_face=True)
     assert set(new) == {"1.2.3.4"}                # 绿
@@ -50,7 +52,8 @@ def test_threshold_filter_dropped_rows_not_members(tmp_path):
     raw.write_text("1.2.3.4\n1.2.3.5\n1.2.3.6\n9.9.9.9\n")   # 9.9.9.9 只出现 1 次
     src = _FakeNetSource("thresh", raw,
                          ["1.2.3.4/32", "1.2.3.5/32", "1.2.3.6/32"])
-    old = sample_source_ips(src, n=10, rng=random.Random(0))
+    old = sample_source_ips(src, n=10, rng=random.Random(0),
+                            parser_face=False)
     assert "9.9.9.9" in old                       # 红
     new = sample_source_ips(src, n=10, rng=random.Random(0), parser_face=True)
     assert "9.9.9.9" not in new                   # 绿
@@ -66,7 +69,8 @@ def test_integer_range_addresses_parser_face_nonempty(tmp_path):
     raw.write_text(f'"{ip_int}","{ip_int}","PUB"\n')
     expected_ip = str(ipaddress.ip_address(ip_int))
     src = _FakeNetSource("ip2proxyish", raw, [f"{expected_ip}/32"])
-    old = sample_source_ips(src, n=10, rng=random.Random(0))
+    old = sample_source_ips(src, n=10, rng=random.Random(0),
+                            parser_face=False)
     assert old == []                              # 红:正则面空
     new = sample_source_ips(src, n=10, rng=random.Random(0), parser_face=True)
     assert new == [expected_ip]                   # 绿
@@ -79,7 +83,8 @@ def test_cidr_row_skipped_by_ingest_not_sampled(tmp_path):
     raw = tmp_path / "feed.txt"
     raw.write_text("1.2.3.4\n92.255.57.0/24\n")
     src = _FakeNetSource("cidrrow", raw, ["1.2.3.4/32"])
-    old = sample_source_ips(src, n=10, rng=random.Random(0))
+    old = sample_source_ips(src, n=10, rng=random.Random(0),
+                            parser_face=False)
     assert "92.255.57.0" in old                   # 红
     new = sample_source_ips(src, n=10, rng=random.Random(0), parser_face=True)
     assert set(new) == {"1.2.3.4"}                # 绿
@@ -94,7 +99,8 @@ def test_url_path_artifact_kept_as_member(tmp_path):
     raw.write_text("indicator,type\nhttp://45.86.68.64/1.ps1,url\n")
     src = _FakeNetSource("urlpath", raw, ["45.86.68.64/32"])
     src.cidr_rows = False
-    old = sample_source_ips(src, n=10, rng=random.Random(0))
+    old = sample_source_ips(src, n=10, rng=random.Random(0),
+                            parser_face=False)
     assert old == []                              # 红:网段形 token 被声明丢掉
     new = sample_source_ips(src, n=10, rng=random.Random(0), parser_face=True)
     assert new == ["45.86.68.64"]                 # 绿
@@ -127,10 +133,11 @@ def test_keyset_snapshot_same_source_agrees_with_sampling(tmp_path):
     assert set(ks) == set(sampled) == {"1.2.3.4", "5.6.7.8", "9.9.9.9"}
 
 
-def test_keysets_default_face_unchanged(tmp_path):
+def test_keysets_default_face_unchanged(monkeypatch, tmp_path):
+    monkeypatch.delenv(PARSER_FACE_ENV, raising=False)  # 钉缺省关(门可能带 env=1)
     """开关缺省关:keysets._source_ips 旧面行为逐字不变(月轮键集快照
     零变化);url 行主机按旧正则口径仍进键集(与解析器面不同,是过渡期
-    已知的两套口径,T6 翻缺省后收敛)。"""
+    已知的两套口径,T6 翻缺省后收敛;PR-C #1674 翻缺省时改钉回退开关)。"""
     raw = tmp_path / "feed.txt"
     raw.write_text("1.2.3.4\nhttp://5.6.7.8/payload.bin\n001.2.3.4\n")
     src = _FakeNetSource("ksdef", raw, ["1.2.3.4/32"])
@@ -140,7 +147,8 @@ def test_keysets_default_face_unchanged(tmp_path):
 
 
 def test_parser_face_switch_resolution(monkeypatch, tmp_path):
-    """开关解析(#1673):显式参数 > 环境变量 > 缺省关。"""
+    """开关解析(#1673):显式参数 > 环境变量 > 缺省关(翻缺省属 T6
+    PR-C #1674;显式关值 0/false 也随翻缺省一并加)。"""
     raw = tmp_path / "feed.txt"
     raw.write_text("1.2.3.4\n9.9.9.9\n")
     src = _FakeNetSource("switch", raw, ["1.2.3.4/32"])
@@ -265,3 +273,6 @@ def test_env_parser_face_sample_matches(monkeypatch, tmp_path):
     src = _FakeNetSource("envface", raw, ["1.2.3.4/32"])
     monkeypatch.setenv(PARSER_FACE_ENV, "1")
     assert sample_source_ips(src, n=10, rng=random.Random(0)) == ["1.2.3.4"]
+    monkeypatch.setenv(PARSER_FACE_ENV, "0")
+    assert sample_source_ips(src, n=10, rng=random.Random(0)) == \
+        ["1.2.3.4", "9.9.9.9"]   # 回退开关 = 旧正则面(#1674 T6)

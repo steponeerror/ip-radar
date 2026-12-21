@@ -75,7 +75,8 @@ def test_report_table_two_cohorts():
     """双列表结构 + attr 行在场(动态 attribute 键)。"""
 
     class _Src:  # fleet_ips 经 sample_source_ips 读 _path;此处直接给假 cohort
-        pass
+        def member_networks(self):  # #1674 T6:缺省解析器面;无原始件按契约抛 OSError
+            raise OSError("fake: no raw file")
 
     rep = demand_report(lambda ip: _FULL, [_Src()], per_source=0,
                         n_random=2)

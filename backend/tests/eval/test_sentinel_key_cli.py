@@ -149,6 +149,13 @@ class _FakeMixedSource:
         for k in self.keys:
             yield k, None
 
+    def member_networks(self):
+        # #1674 T6:IP 腿采样走缺省解析器面;替身原始件纯文本 IP 行。
+        import re as _re
+        pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+        for tok in pat.findall(self._path.read_text(errors="ignore")):
+            yield tok
+
 
 class _FakeMixedRegistry:
     """同时实现 lookup(IP 腿)与 lookup_key(查询对象腿)的指控替身。

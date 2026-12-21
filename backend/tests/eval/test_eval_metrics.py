@@ -315,6 +315,9 @@ class _DirFakeSource:
         self._table = table
     def query(self, ip):
         return self._table.get(ip)
+    def member_networks(self):
+        # #1674 T6 PR-A:替身表键即成员(两面同集合,快照面跟随开关)。
+        return iter(self._table.keys())
 
 
 def test_other_distribution_directory_source(tmp_path):
@@ -339,7 +342,8 @@ def test_other_distribution_missing_source_empty():
     assert compute_other_distribution(_Bare()) == {}
 
 
-def test_other_distribution_new_format_nested_payloads(tmp_path):
+def test_other_distribution_new_format_nested_payloads(tmp_path, monkeypatch):
+    monkeypatch.delenv("IP_RADAR_EVAL_PARSER_FACE", raising=False)  # 旧面读法钉住(#1674 T6 PR-A)
     """步 2 返工 5(评审,读码结论先复现红):新格式嵌套库上
     source.query(ip) 回「记录列表、每元素 = 一个载荷」,而多证据源的
     载荷本身是证据列表——逐元素 .get("classification_type") 会把类型
@@ -406,7 +410,8 @@ def test_other_distribution_uses_registry_expander(tmp_path, monkeypatch):
 
     monkeypatch.setattr(_registry, "expand_payloads", _spy)
     table = {"1.1.1.1": [[{"classification_type": "a"}], {"classification_type": "b"}]}
-    counts = compute_other_distribution(_DirFakeSource(d, table), rng=_random.Random(1))
+    counts = compute_other_distribution(_DirFakeSource(d, table),
+                                        rng=_random.Random(1))
     assert counts == {"a": 1}
     assert calls, "compute_other_distribution 没有调 _registry.expand_payloads"
 
@@ -435,7 +440,7 @@ def test_other_distribution_skips_invalid_ips_and_counts_them(tmp_path, monkeypa
             return [{"classification_type": "scanner"}]
 
     monkeypatch.setattr(corpus_mod, "sample_source_ips",
-                        lambda source, n, rng=None: ["460.0.3.4", "1.1.1.1"])
+                        lambda source, n, rng=None, **kw: ["460.0.3.4", "1.1.1.1"])
     counts = compute_other_distribution(_Q(), rng=_random.Random(1))
     assert counts == {"scanner": 1, "_invalid_ips": 1}
     assert queried == ["1.1.1.1"]          # 非法键从未到查询层
