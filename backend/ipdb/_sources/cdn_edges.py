@@ -44,8 +44,7 @@ class CdnEdgesSource(Source):
     # 原案)。出处 = 上游调查(docs 仓 research-1677-causes.md §2.4,
     # 2026-12-21 实测):按 _parse 从四条 feed 重建的组合 CSV 与
     # 2026-12-18 本地件逐字节相同(sha256 前 16 位 b723bdc788170e62),
-    # 即 ≥22 天网段集一字未变属正常低频;AWS/Cloudflare/Fastly 均无官方
-    # 更新频率承诺,60 天先跑一个月观察期再调。消费方 = #1677 停更检测
+    # 即 ≥22 天网段集一字未变属正常低频;未核到官方频率承诺,60 天先跑一个月观察期再调。消费方 = #1677 停更检测
     # 机制(PRR #1744 在途),期间为纯类属性声明。
     content_stall_days = 60
     reliability = 0.95                  # publisher-self-published edge ranges (cf. tor_exits)
