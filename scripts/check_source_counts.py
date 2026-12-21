@@ -18,7 +18,8 @@ reports/retro-p0-batch-2026-11-03.md):
 - 带钥源数/密钥变量数 = backend/ipdb/_tokens.py 的 MANAGED 冻结映射
   (env var → 消费源名)展平;免钥公开源数 = 公开总数 − 带钥(带钥源全公开)。
 
-实现纪律:stdlib-only(ast/re/os,秒级,CI backend job 零新依赖);静态解析不导入
+实现纪律:除声明文件读法用 PyYAML(backend/requirements.txt 已带)外 stdlib-only
+(ast/re/os,秒级);静态解析不导入
 ipdb(导入即实例化全部源并加载 .env,非幂等且慢)。已知镜像边界(两向漂移
 均朝红、fail-loud,不违宁少算;评审 P2 记录):静态只认类体自有赋值,registry
 用 hasattr 含继承——继承其体源类不重写 name/fields 的新增会少算误红;registry
@@ -866,14 +867,23 @@ def _decl_manual_row(name: str, doc: dict, lang: str) -> str:
     desc = doc.get("description")
     parser = doc.get("parser")
     if isinstance(desc, str) and desc:
-        fmt = desc.strip().replace("|", "\\|")[:90]
+        # 换行压空格(#1819:YAML | 块的 description 直接写会一行变两行);
+        # 转义在截断之前(#1796 口径),截断后去掉行尾孤立反斜杠(#1819:
+        # 边界落在 \| 中间时行尾留半个转义)。
+        fmt = desc.strip().replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+        fmt = fmt.replace("|", "\\|")[:90]
+        if fmt.endswith("\\") and not fmt.endswith("\\\\"):
+            fmt = fmt[:-1]
     elif parser in _DECL_FORMAT_TEXT and lang in ("en", "zh"):
         fmt = _DECL_FORMAT_TEXT[parser][0 if lang == "en" else 1]
     else:
         raise ValueError(
             f"声明源 {name}: 无 description 且 parser={parser!r} 无固定文案,"
             "补不了格式列")
-    return f"| {name} | [{attribution['name']}]({attribution['url']}) | {fmt} | |"
+    # 署名两格的 | 与 ] 同样转义(#1819),不撑破表格列/链接括号
+    att_name = attribution["name"].replace("|", "\\|").replace("]", "\\]")
+    att_url = attribution["url"].replace("|", "\\|").replace("]", "\\]")
+    return f"| {name} | [{att_name}]({att_url}) | {fmt} | |"
 
 
 def fix_declared_manual_rows(root: Path,
@@ -898,23 +908,44 @@ def fix_declared_manual_rows(root: Path,
             manual.append(str(e))
             continue
         en_title, zh_title = DECL_MANUAL_SECTION_OF[cat]
+        # 两份手册先都只算不写(#1819):任一边报错则两边都不写盘、两份都进人手
+        # 清单——英文先写盘中文抛错会留半截改动(评审 P2-2 遗留)。读写都
+        # newline=""(同 fix_doc:CRLF 文档原有行的 \r\n 字节面原样保留)。
+        planned: list[tuple[Path, str, str]] = []   # (路径, rel, 新文本)
+        ok = True
         for rel, title, row in (("doc/MANUAL.md", en_title, row_en),
                                 ("doc/MANUAL.zh-CN.md", zh_title, row_zh)):
             p = root / rel
             if not p.is_file():
                 manual.append(f"{rel}: 文件缺席,声明源 {name} 补不了行")
+                ok = False
                 continue
-            old = p.read_text(encoding="utf-8")
+            with open(p, encoding="utf-8", newline="") as f:
+                old = f.read()
+            # CRLF 文件里新行也按 CRLF 落,不跟原文件混行尾
+            if "\r\n" in old:
+                row = row + "\r"
             try:
                 new = insert_source_row(old, title, row)
             except ValueError as e:
-                # 节缺席/节内无表:报人手,不崩——两份手册要一起补,英文先写盘
-                # 中文抛 ValueError 只会留下一半改动(评审 P2-2)。
+                # 节缺席/节内无表:报人手,不崩;两边一起放弃(#1819)
                 manual.append(f"{rel}: {e}(声明源 {name})")
+                ok = False
                 continue
             if new != old:
-                p.write_text(new, encoding="utf-8")
-                fixed.append(f"{rel}: 补声明源行 {name}(节 {title})")
+                planned.append((p, rel, new))
+        if not ok:
+            # 成功的那份也改报人手(#1819):两份手册要一起补,不写半边
+            done_rels = {r for _p, r, _n in planned}
+            for rel in ("doc/MANUAL.md", "doc/MANUAL.zh-CN.md"):
+                if rel in done_rels:
+                    manual.append(
+                        f"{rel}: 另一份手册补行报错,声明源 {name} 两份一起留人手")
+            continue
+        for p, rel, new in planned:
+            with open(p, "w", encoding="utf-8", newline="") as f:
+                f.write(new)
+            fixed.append(f"{rel}: 补声明源行 {name}")
     return fixed, manual
 
 

@@ -86,6 +86,10 @@ def test_same_url_different_name_reported_not_appended(tmp_path, capsys):
                    "--check"])
     assert rc == 1   # 冲突也算红
     assert "[人手]" in capsys.readouterr().out
+    # 非 check 模式同口径(#1819):冲突没清,退 1 且尾行不写 OK
+    rc = ffm.main(["--manifest", str(manifest), "--declarations-dir", str(decls)])
+    assert rc == 1
+    assert "OK" not in capsys.readouterr().out
 
 
 def test_manifest_name_parsing_matches_libsh(tmp_path):
