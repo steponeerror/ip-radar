@@ -1,0 +1,61 @@
+#!/bin/sh
+# pre-push — 推送前三道快闸(#557 两撞 + 链 u 教训,2026-12-21)。
+#
+# 背景:同一天里两道门各撞两次才被发现——
+#   ① 私名 patch 计数门(#557):#1754、#1761 两次在 CI 才红,本地跑一遍
+#      `check_patch_baseline.py` 一秒多就能拦住;
+#   ② 分支与 origin/master 有冲突时 GitHub 不起 pull_request CI run,#1744
+#      的合并链(链 u)在 `gh pr checks --watch` 上白等到超时才发现。
+# 本钩子在 push 前把这两类问题就地拦下:红即拒推,并打印一句修法。
+#
+# 三道闸(全部跑完再统一判红,输出都在 stderr/原样透传):
+#   1. python3 scripts/check_patch_baseline.py --base-ref refs/remotes/origin/master
+#      (基线只许降不许升,#557 裁决④;与 CI backend「Private-name patch count
+#      gate」同命令)
+#   2. python3 scripts/check_changelog_structure.py doc/CHANGELOG.md
+#      (与 CI「Changelog structure gate」同命令)
+#   3. git merge-tree --write-tree <被推 sha> refs/remotes/origin/master
+#      (有冲突 → 拒推;git 不支持 --write-tree 或取不到 origin/master 时
+#      打说明跳过,不挡推)
+#
+# 限界(有意为之,不是疏漏):闸 1、2 跑在**当前检出**(HEAD / 工作树)上,
+# 不是被推的 sha——一次推多个分支时也只跑一遍;闸 3 用被推 sha 对比。
+# tags 推送与远端分支删除(全零 sha)不进闸,直接放行。推 master 时跳过
+# 闸 3(自己对自己无冲突可言;推不上去 git 本身会以 non-ff 拒)。
+#
+# 本仓判定与 post-merge / pre-commit 同口径(认文件不认目录名):
+# doc/CHANGELOG.md、scripts/resolve_changelog_conflict.py、doc/GLOSSARY.md
+# 都在才算本仓,非本仓 exit 0。
+#
+# 安装:scripts/install-git-hooks.sh pre-push(装进全局槽 ~/.config/git/hooks/,
+# 与 post-merge 同槽;依赖全局 core.hooksPath,安装器装完会核)。
+repo_toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+if [ ! -f "$repo_toplevel/doc/CHANGELOG.md" ] \
+   || [ ! -f "$repo_toplevel/scripts/resolve_changelog_conflict.py" ] \
+   || [ ! -f "$repo_toplevel/doc/GLOSSARY.md" ]; then
+  exit 0  # 不是本仓(主检出或 worktree 都算),放行
+fi
+
+ran=0
+while read -r local_ref local_sha _remote_ref _remote_sha; do
+  [ -n "$local_ref" ] || continue
+  case "$local_ref" in
+    refs/tags/*) continue ;;   # 推 tag 不进闸
+  esac
+  if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then
+    continue                   # 删远端分支不进闸
+  fi
+  if [ "$ran" -eq 1 ]; then
+    continue                   # 闸 1/2 是检出级的,一次推送只跑一遍
+  fi
+  ran=1
+  # 检出的是没有本闸的旧提交(功能合入之前的分支)时放行:闸的三份脚本
+  # 都从当前检出读,缺了跑不了;CI 里的同名门照旧兜底。
+  if [ ! -f "$repo_toplevel/scripts/check_prepush.py" ]; then
+    echo "[pre-push] 当前检出不带 check_prepush.py(旧提交),三闸跳过,放行。" >&2
+    exit 0
+  fi
+  python3 "$repo_toplevel/scripts/check_prepush.py" \
+    "$repo_toplevel" "$local_ref" "$local_sha" "$_remote_ref" "$_remote_sha" || exit 1
+done
+exit 0
