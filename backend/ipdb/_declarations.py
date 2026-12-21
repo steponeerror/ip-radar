@@ -11,7 +11,8 @@ IpListSource / CsvSource 动态类实例,并入发现期(_registry._discover_sou
 - 数据目录声明的源 = 私源(rulings Q4):build_default_registry 的
   private_names 并上它们的源名,不进匿名缺省集。
 
-词汇表 v1 见本票任务书 §3;未知字段 = 校验失败(打错字不能静默通过)。
+词汇表 v1 与逐行解析规则的用户文档 = ``ipdb/sources.d/README.md``
+(出处:本票任务书 §3);未知字段 = 校验失败(打错字不能静默通过)。
 本模块只读:不下载、不重建、不写任何文件。
 
 命令行自检(不依赖注册表)::
@@ -1072,13 +1073,16 @@ def _compile(doc: dict, declared_in: str, path, header_names: tuple[str, ...]):
         attrs["description"] = doc["description"]
     if "derived" in doc:
         attrs["derived"] = doc["derived"]
-    if "republishes" in doc:
+    # 可选字段显式写 null 时「值非 None 才设」(评审 r2 P2-5:
+    # single_timestamp_means: null 会盖掉基类缺省 "first_seen",
+    # republishes: null 会在 tuple(None) 抛 TypeError)。
+    if doc.get("republishes") is not None:
         attrs["republishes"] = tuple(doc["republishes"])
     if "refresh_period_h" in doc:
         attrs["refresh_period_h"] = doc["refresh_period_h"]
     if "honeypot_methodology" in doc:
         attrs["honeypot_methodology"] = doc["honeypot_methodology"]
-    if "single_timestamp_means" in doc:
+    if doc.get("single_timestamp_means") is not None:
         attrs["single_timestamp_means"] = doc["single_timestamp_means"]
     if "cidr_rows" in doc:
         attrs["cidr_rows"] = doc["cidr_rows"]
@@ -1296,9 +1300,11 @@ def _load_yaml(path: _Path):
 
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
+        # UnicodeDecodeError 是 ValueError 的子类,不在 OSError 里(评审 r3
+        # P1):数据目录里一份非 UTF-8 的文件不能炸启动,走记错跳过。
         return None, None, [{"file": str(path), "line": 1,
-                             "reason": f"读不了: {e}"}]
+                             "reason": f"读不了(不是合法 UTF-8 或 IO 错误): {e}"}]
     try:
         doc = _yaml.load(text, Loader=_NoDupLoader)
     except _yaml.YAMLError as e:
@@ -1307,6 +1313,11 @@ def _load_yaml(path: _Path):
         return None, text, [{"file": str(path), "line": line,
                              "reason": f"YAML 解析失败: "
                                        f"{getattr(e, 'problem', None) or e}"}]
+    if doc is None:
+        # 空文件 / 纯注释文件:两个目录都记错,不静默跳过(评审 r2 P2-6;
+        # 「无证据即无话」,静默跳过会让 --validate 对它打 OK)。
+        return None, text, [{"file": str(path), "line": 1,
+                             "reason": "文件为空或 YAML 文档为 null"}]
     return doc, text, []
 
 
@@ -1425,6 +1436,12 @@ def declared_instances(data_dir: _Path,
     for p, doc, text, load_errs in data_scanned:
         data_errs.extend(load_errs)
         if doc is None:
+            continue
+        if not isinstance(doc, dict):
+            # P1-1(评审 r2):顶层不是映射(list/str/int 等)在 validate_declaration
+            # 有专门错误;不判它,下面的 doc.get("name") 会 AttributeError
+            # 炸启动,违背任务书 §5「单文件失败 → 记错、跳过、继续启动」。
+            data_errs.extend(validate_declaration(doc, p, text=text))
             continue
         name = doc.get("name")
         if isinstance(name, str) and (name in known_names

@@ -425,14 +425,14 @@ jobs:
       # 源数字闸(ADR 0018 机器比对腿):登记表(_sources/ 目录自动发现 + _tokens.py
       # MANAGED)派生 公开源/免钥/带钥/密钥变量 四数,加 cloud_ranges._FEEDS 派生的
       # 云出版商数(#883),与 README(双语)/MANUAL(双语)/
-      # CONTEXT/GLOSSARY 文档宣称数比对,不符即红。stdlib-only,秒级,零新依赖。
+      # CONTEXT/GLOSSARY 文档宣称数比对,不符即红。标准库 + PyYAML,秒级。
       # (单测腿 #1277 起挪 repo_gates job:pytest ../scripts 不依赖 backend 测试,
       # 挂在本步曾拖长 backend 链 25–43s。)
       - name: Source-count doc gate (ADR 0018)
         run: |
           python ../scripts/check_source_counts.py
           # 数据许可声明闸(#1622):全源 data_license + attribution 非空、
-          # 取值在闭集内;与源数字闸同工作法(stdlib ast,秒级,零新依赖)。
+          # 取值在闭集内;与源数字闸同工作法(标准库 ast + PyYAML,秒级)。
           python ../scripts/check_data_license.py
           # 行号引用门已迁到 frontend job 的「Repo gates (correct)」步
           # (#1287/T2:纯前端注释里的行号引用也要拦,backend job 对纯前端

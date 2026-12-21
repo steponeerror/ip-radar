@@ -11,9 +11,8 @@ T4(#1797)。本目录任一文件校验失败 = 启动即炸(与元数据契约�
 
 数据目录侧(`$DATA_DIR/sources.d/`)是部署者自己的源:单文件失败记错
 跳过不拦启动,声明的源默认是**私源**(不进匿名缺省集,按 key 显式勾选
-才可用)。词汇表 v1 见下表;编译与逐行解析规则见
-`backend/ipdb/_declarations.py` 模块头。未知字段一律拒绝,不要自己加
-字段。
+才可用)。词汇表 v1、逐行解析规则与 csv 选项见下;校验与编译代码在
+`backend/ipdb/_declarations.py`。未知字段一律拒绝,不要自己加字段。
 
 ## 词汇表 v1(顶层字段)
 
@@ -46,7 +45,7 @@ T4(#1797)。本目录任一文件校验失败 = 启动即炸(与元数据契约�
 带注释的样例(仅示意,不放进本目录):
 
 ```yaml
-# 示例源的声明(v1 词汇表;字段详情见 _declarations.py 模块头)
+# 示例源的声明(v1 词汇表;字段详情见本 README 字段表)
 name: example_blocklist          # ^[a-z][a-z0-9_]*$,全仓唯一
 description: 示例:某黑名单聚合源
 url: https://example.com/list.txt   # 只许 http(s)
@@ -166,3 +165,42 @@ sample:
       verdict: malicious
       extra: {threat: proxy, type: proxy}
 ```
+## ip_list 逐行解析规则(五步,顺序固定)
+
+编译后的 `parse_raw` 对每行依次:
+
+1. 跳过开头 `skip_lines` 行(`ip_list.skip_lines`,整数 ≥0,缺省 0);
+2. `strip()` 去首尾空白;空行与 `#` 开头的整行注释跳过;
+3. `prefix`(可选):行不以它开头就跳过,以它开头则剥掉前缀再 strip;
+4. `split_on` + `column`(必须配对):按分隔符切列取第 `column` 列
+   (0 起),列数不够跳过该行;
+5. `strip_inline_comment`(可选,非空字符串列表):命中任一符号就剥掉
+   其后内容再 strip;剩余非空才收。
+
+不设任何 `ip_list` 选项时沿用 `IpListSource.parse_raw` 基类缺省
+(不含步骤 5 的剥行内注释)。
+
+## csv 选项(`csv:` 段,#1813 词汇 v2)
+
+列映射只写在 `columns` 一个地方;T1 的 `min_count` / `category_column` /
+`extra_columns` 三个键删除(写成旧键 = 校验失败「未知 csv 选项」)。
+完整示例见上面 `parser: csv` 的声明;要点:
+
+| 选项 | 规则 |
+|---|---|
+| `delimiter` | 单字符,缺省 `,` |
+| `header` | 布尔,缺省 `true`;`true` 时表头行 = 样例 `input` 的第 `skip_lines` 行;无表头文件用 `header: false` + `names`(与 `header: true` 互斥,`names` 各项非空且互不相同) |
+| `skip_lines` | 整数 ≥0,缺省 0;编译后与表头行一并跳过(生效值 = `skip_lines + (header ? 1 : 0)`) |
+| `ip_column` | 必填;0 起列号或列名;不许再当映射来源 |
+| `columns` | 目标 → 列(纯改名)或选项映射;目标必须是 `Evidence` 字段或 `extra:` 分组;下划线开头 / `native_types` / `extra` / `reliability` 不许当目标;`verdict` / `classification_type` 只许带 `values` 值表(表外回落声明值,原文自动留 `extra.<原列名>`);`date` 只许 `first_seen` / `last_seen` / `domain_reg_date`(strptime 格式串或 `epoch` / `epoch_ms`);`min` = 门槛(行太短照收不写,转不了整数或小于门槛丢行);`split` 用于列表字段或 extra 键;写了选项时 `from` 之外最多再一个选项 |
+| `extra:` 分组 | 键任意(`indicator_stix_id` / `group_stix_id` / `retention` 保留键除外);`type: int/float/bool` 只给这里用 |
+| `empty_values` | 字符串列表,缺省 `[""]`;格子去空白后命中算空,不写字段 |
+| `unmapped` | `keep`(缺省,没映射的列按原列名进 `extra`)/ `drop` |
+| `include_reliability` | 布尔,缺省 `false`;`true` 时每行证据多一个 `reliability` 键,值 = 声明的 `reliability` |
+
+其他硬规则:字段目标类型自动取自 `Evidence` 类型标注(严格整数,`1_0`
+不认、前导零声明后变数);列名必须在表头或 `names` 里(拼错 = 校验失败);
+顶层 `evidence` 放开给 csv(常量并进每一行,键与 columns 目标撞名 = 失败);
+`sample.expect` 是逐行证据字典,与 `parse_row` 产出整份对拍(无效 IP 行算
+丢弃),每条映射都要被样例盖到;`expect` 里时间对象与非布尔键上的布尔要
+加引号。

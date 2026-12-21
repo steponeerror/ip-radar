@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """数据许可声明闸(#1622,#744 探索 46)。
 
-对 backend/ipdb/_sources/*.py 的每个源类做静态检查(stdlib ast,秒级,
-零新依赖,check_source_counts.py 同款工作法):
+对 backend/ipdb/_sources/*.py 的每个源类做静态检查(stdlib ast + 声明文件读法
+PyYAML(backend/requirements.txt 已带),秒级,check_source_counts.py 同款工作法):
   1. 每个源类必须声明 `data_license`(非空 str)与 `attribution`
      (dict,含非空 name/url;条款给出逐字署名串时另有 text)。
   2. `data_license` 取值必须在闭集内(下表;新值 = 有据可查的许可名,
@@ -20,6 +20,8 @@
 import ast
 import sys
 from pathlib import Path
+
+import yaml   # 声明文件读法(#1796);PyYAML 在 CI 与本机都有
 
 # 闭集(#1622;新增取值先补证据再进表)
 ALLOWED_LICENSES = {
@@ -90,8 +92,47 @@ def source_classes(path: Path):
             yield node.name, attrs
 
 
-def check(sources_dir: Path) -> list[str]:
+def check_declarations(declarations_dir: Path) -> list[str]:
+    """仓内声明目录 sources.d/*.yaml 的许可与署名检查(#1796):data_license
+    必须在 ALLOWED_LICENSES 闭集内,attribution 必须含非空 name 与 url。
+    失败文案沿用 Python 侧格式,路径换成 YAML 的。目录不存在 = 空集
+    (本票合入时仓里没有 YAML,结果不变)。闭集仍是本脚本这一份
+    (T1 在 _declarations.py 放了第二份;刻意不从后端 import——本脚本只用
+    标准库+PyYAML,import ipdb 会建注册表)。"""
     errors: list[str] = []
+    if not declarations_dir.is_dir():
+        return errors
+    for path in sorted(declarations_dir.glob("*.yaml")):
+        try:
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except yaml.YAMLError as e:
+            errors.append(f"{path}: YAML 语法错误: {e}")
+            continue
+        if not isinstance(doc, dict):
+            errors.append(f"{path}: 顶层不是映射,无法当源声明读")
+            continue
+        lic = doc.get("data_license")
+        if not isinstance(lic, str) or not lic:
+            errors.append(f"{path}: data_license 未声明或非字面量")
+            continue
+        if lic not in ALLOWED_LICENSES:
+            errors.append(
+                f"{path}: data_license={lic!r} 不在闭集内"
+                "(新值先补证据进 ALLOWED_LICENSES)")
+        attr = doc.get("attribution")
+        if not isinstance(attr, dict):
+            errors.append(f"{path}: attribution 未声明")
+            continue
+        for key in ("name", "url"):
+            if not isinstance(attr.get(key), str) or not attr.get(key):
+                errors.append(f"{path}: attribution.{key} 缺失或空")
+    return errors
+
+
+def check(sources_dir: Path, declarations_dir: Path | None = None) -> list[str]:
+    if declarations_dir is None:
+        declarations_dir = sources_dir.parent / "sources.d"   # #1796:与 _sources 同级的仓内声明目录
+    errors = check_declarations(declarations_dir)
     for path in sorted(sources_dir.glob("*.py")):
         if path.name.startswith("_"):
             continue
@@ -121,20 +162,24 @@ def check(sources_dir: Path) -> list[str]:
     return errors
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     default = Path(__file__).resolve().parent.parent / "backend/ipdb/_sources"
-    sources_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else default
+    argv = sys.argv if argv is None else argv
+    sources_dir = Path(argv[1]) if len(argv) > 1 else default
     if not sources_dir.is_dir():
         print(f"sources dir not found: {sources_dir}", file=sys.stderr)
         return 2
     errors = check(sources_dir)
+    decl_dir = sources_dir.parent / "sources.d"
+    decl_count = (len(list(decl_dir.glob("*.yaml")))
+                  if decl_dir.is_dir() else 0)   # #1796:绿尾行报声明文件份数
     if errors:
         print(f"data license gate: {len(errors)} 缺陷")
         for e in errors:
             print(f"  - {e}")
         return 1
     print("data license gate: OK(全部源类已声明 data_license + attribution,"
-          "取值在闭集内)")
+          f"取值在闭集内;含声明文件 {decl_count} 份)")
     return 0
 
 
