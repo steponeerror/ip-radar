@@ -1030,6 +1030,16 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                       </span>
                                     </DetailRow>
                                   )}
+                                  {/* 停用原因(#1747 评审 P1-2):许可停用·代码钉死源
+                                      才有此键;其余源零变化。先前开关拨开会被服务端
+                                      盖回且无提示,现在详情层直接显示原因 */}
+                                  {s.disabled_reason != null && (
+                                    <DetailRow label={t("sources.detail.disabledReason")}>
+                                      <span data-detail="disabled-reason" className="break-all text-zinc-400">
+                                        {t(`sources.detail.disabledReason.${s.disabled_reason}`)}
+                                      </span>
+                                    </DetailRow>
+                                  )}
                                   {/* 证据索引(#1002):仅带证据索引的源有这块;其余源零变化 */}
                                   {s.keys != null && (
                                     <DetailRow label={t("sources.detail.keys")}>

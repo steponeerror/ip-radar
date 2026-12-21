@@ -139,6 +139,9 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "sources.detail.contentUnchanged": "内容未变",
         # #1459:threatcluster 详情层署名许可串(专用键)
         "sources.detail.attributionLicenseThreatcluster": "许可：自用与非商业社区防御免费，须署名 ThreatCluster；作为商业产品或服务的一部分转发需授权",
+        # #1747 停用原因行两组(sources-disabled-reason-label / -license)的规范键
+        "sources.detail.disabledReason": "停用原因",
+        "sources.detail.disabledReason.license": "许可冲突停用（代码钉死，2026-12-21 所有者裁）",
     }
     (root / "frontend/src/pages/__tests__" / "SourcesPage.test.tsx").write_text(
         "// fixture\n"
@@ -177,6 +180,9 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "hashConclusion.suspicious": "Suspicious",
         # #1677 详情层内容未变行(sources-detail-content-unchanged)的 en 同名键
         "sources.detail.contentUnchanged": "Unchanged",
+        # #1747 停用原因行两组(sources-disabled-reason-label / -license)的 en 同名键
+        "sources.detail.disabledReason": "Disabled reason",
+        "sources.detail.disabledReason.license": "Disabled for a license conflict (code-pinned, ruled by owner 2026-12-21)",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
@@ -205,7 +211,12 @@ def _minimal_repo(tmp_path: Path) -> Path:
         'expect(translate("zh-CN", "sources.detail.attributionLicenseOnyphe"))\n'
         '  .toBe("许可：未明示；转载须署名 ONYPHE（书面确认中）");\n'
         'expect(translate("en", "sources.detail.attributionLicenseOnyphe"))\n'
-        '  .toBe("License: not stated; credit ONYPHE when redistributing (written confirmation pending)");\n',
+        '  .toBe("License: not stated; credit ONYPHE when redistributing (written confirmation pending)");\n'
+        '// #1747 停用原因行两组断言镜像(zh/en 现文案都要出现)\n'
+        'expect(translate("zh-CN", "sources.detail.disabledReason")).toBe("停用原因");\n'
+        'expect(translate("zh-CN", "sources.detail.disabledReason.license")).toBe("许可冲突停用（代码钉死，2026-12-21 所有者裁）");\n'
+        'expect(translate("en", "sources.detail.disabledReason")).toBe("Disabled reason");\n'
+        'expect(translate("en", "sources.detail.disabledReason.license")).toBe("Disabled for a license conflict (code-pinned, ruled by owner 2026-12-21)");\n',
         encoding="utf-8")
     # #1458 评审 P2-4:csv-attribution-by-nc-notice 组(literal 规范 + 测试镜像)
     (root / "frontend/src/components/csvExport.ts").write_text(
