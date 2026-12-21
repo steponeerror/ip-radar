@@ -33,7 +33,8 @@ from ._merge import _has_malware_family
 from ._stix_export import (_CLASSIFICATION_INDICATOR_TYPES,
                            _HASH_KEY_BY_ALGO, _NS, _get_src_reliability,
                            _is_authoritative, _pattern_literal,
-                           _psl_version, _source_attribution)
+                           _psl_version, _source_attribution,
+                           _strip_excluded_result)
 from ._stix_model import (asof_datetime, assessment_from_dict, bundle_id,
                           evidence_id, evidence_window_pair,
                           fused_indicator_id, identity_id, malware_id,
@@ -869,6 +870,13 @@ def bundle_for(key_out: dict, observations, groups, source_updated, *,
     key_ref = key_out["key"]
     key_type, key_value = key_ref["type"], key_ref["value"]
 
+    # #1747:导出投影先剔掉摘除表里的源(_EXPORT_EXCLUDED_SOURCES,
+    # 现役只有 ipinfo_lite —— 条款禁再分发、允许展示)。report 的
+    # x_ipradar_lookup / x_ipradar_classifications 与各对象都从这份
+    # 副本读,整份 bundle 不再出现被摘源的逐源字段;不含被摘源时逐字节
+    # 不变。入参不改:外层浅拷贝、只替换 result 槽。
+    key_out = {**key_out,
+               "result": _strip_excluded_result(key_out["result"])}
     target = target_object(key_type, key_value, key_out)
     objects: list[dict] = [target]
     objects.extend(scalar_objects(key_out, asof=asof))

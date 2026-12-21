@@ -10,7 +10,7 @@ import pytest
 import ipdb._stix_build
 from ipdb._merge import _has_malware_family
 from ipdb._stix_build import bundle_for, canonical_json
-from ipdb._stix_export import to_stix_bundle_for_key
+from ipdb._stix_export import to_stix_bundle_for_key, _strip_excluded_result
 from ipdb._stix_model import (assessment_from_dict, assessment_from_object,
                               evidence_from_objects, evidence_id,
                               fused_indicator_id, malware_id, opinion_id,
@@ -163,7 +163,9 @@ def test_scalars_roundtrip():
     errors = []
     for case, bundle in cached_bundles():
         key_type = case.key_out["key"]["type"]
-        result = case.key_out["result"]
+        # #1747:bundle 从导出投影后的 result 装配(摘除表里的源不逐源出海),
+        # 读回对照也用同一份投影(两边界同一函数,投影即契约)。
+        result = _strip_excluded_result(case.key_out["result"])
         if key_type not in ("ipv4", "ipv6"):
             # the queried object is the only domain-name/url/file carrying the
             # scalar customs (registrable-domain objects from subdomain

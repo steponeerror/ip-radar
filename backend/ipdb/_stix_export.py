@@ -24,6 +24,58 @@ _NS = UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
 # slug like "ip-radar-threat" is rejected by stix2's identifier validation).
 _EXT_ID = f"extension-definition--{uuid5(_NS, 'ip-radar-threat')}"
 
+# 导出面按源摘除(#1747,2026-12-21 所有者裁「按推荐」):ipinfo_lite 条款允许向自己的终端用户
+# 「display」,但禁止向任何第三方 reproduce/distribute 数据库 —— 查询结果
+# 里的展示不动,导出产物(STIX bundle)里不再出现该源的逐源字段(署名
+# identity、属性陈述、指标 extension 的 sources/details)。greensnow /
+# ip2proxy 走许可停用·代码钉死(见 _registry._LICENSE_DISABLED),不在此表:
+# 停用后查询面就没有它们的证据,导出面自然不会出现。摘除的是逐源字段,
+# 融合值本身(如 country/asn 的胜出值)不可按源拆,保持不动。
+_EXPORT_EXCLUDED_SOURCES = frozenset({"ipinfo_lite"})
+
+
+def _stmt_source(stmt) -> str | None:
+    """属性陈述的源名(dict 形与对象形两算;dict 是查询接口 JSON 形)。"""
+    return stmt.get("source") if isinstance(stmt, dict) else getattr(stmt, "source", None)
+
+
+def _strip_excluded_result(result: dict) -> dict:
+    """查询结果 dict 的导出投影:剔除 _EXPORT_EXCLUDED_SOURCES 里各源的
+    逐源条目(多值字段 sources、attributes 陈述、classifications 的
+    sources/details),融合值与置信度不动。不含被摘源时返回内容等价的
+    新 dict(逐字节不变,老 bundle 契约不漂)。只读入参,不深拷贝未触及
+    的子结构 —— 调用方(bundle_for)本就只读。"""
+    out = dict(result)
+    for mf in ("asn", "country", "as_name", "ip_range"):
+        slot = out.get(mf)
+        if isinstance(slot, dict) and slot.get("sources"):
+            slot = dict(slot)
+            slot["sources"] = [s for s in slot["sources"]
+                               if s.get("source") not in _EXPORT_EXCLUDED_SOURCES]
+            out[mf] = slot
+    attrs = out.get("attributes")
+    if isinstance(attrs, dict):
+        attrs = {k: [s for s in stmts if _stmt_source(s) not in _EXPORT_EXCLUDED_SOURCES]
+                 for k, stmts in attrs.items()}
+        out["attributes"] = attrs
+    classifs = out.get("classifications")
+    if isinstance(classifs, dict):
+        classifs = dict(classifs)
+        for ctype, ca in classifs.items():
+            if not isinstance(ca, dict):
+                continue
+            ca = dict(ca)
+            if ca.get("sources"):
+                ca["sources"] = [s for s in ca["sources"]
+                                 if s.get("source") not in _EXPORT_EXCLUDED_SOURCES]
+            if ca.get("details"):
+                ca["details"] = [d for d in ca["details"]
+                                 if d.get("source") not in _EXPORT_EXCLUDED_SOURCES]
+            classifs[ctype] = ca
+        out["classifications"] = classifs
+    return out
+
+
 # 哈希键算法 → STIX file.hashes 键名(#678 B4;规范键 sha256:<hex> 的小写
 # 算法名映射到 STIX 2.1 open vocab 的规范拼写)。
 _HASH_KEY_BY_ALGO = {
@@ -71,14 +123,22 @@ def to_stix_bundle(lr: LookupResult) -> dict | None:
     from stix2 import (Bundle, IPv4Address, IPv6Address, AutonomousSystem,
                        Location, Indicator, Identity, Relationship)
 
-    # 1. Identity SCOs — one per participating source
+    # 1. Identity SCOs — one per participating source(#1747:导出摘除表
+    # 里的源不出 identity,见模块顶 _EXPORT_EXCLUDED_SOURCES 注)
     identities = {}
     seen_sources = set()
     for mf in [lr.country, lr.asn, lr.as_name, lr.ip_range]:
         for s in mf.sources:
+            if s.source in _EXPORT_EXCLUDED_SOURCES:
+                continue
             seen_sources.add(s.source)
     for ca in lr.classifications.values():
         for s in ca.sources:
+            # #1747 评审 P2-4(摘除不彻底):分类段同样不显被摘源 —— 今天
+            # 对 ipinfo_lite 无实效(它只产地理/网段标量),但属性/分类两条
+            # 摘除路径不能只做一半。
+            if s.source in _EXPORT_EXCLUDED_SOURCES:
+                continue
             seen_sources.add(s.source)
 
     # sorted before building: set iteration order varies with PYTHONHASHSEED
@@ -96,12 +156,17 @@ def to_stix_bundle(lr: LookupResult) -> dict | None:
     # 2. Address SCO — family-dispatched (PR2 spec §5.2); lr.ip is the
     # compressed canonical form end-to-end (PR1 Q5). Custom props (richness
     # spec §4.5): CDN flag always, asset-attribute bag only when non-empty.
+    # #1747 评审 P2-3:被摘后变空的属性键整个丢掉(既有「属性非空才加键」
+    # 口径;留 `{"is_vpn": []}` 会把空键钉成预期输出)。
+    _x_attrs = {}
+    for k, stmts in lr.attributes.items():
+        kept = [{"source": s.source, "value": s.value,
+                 "native_type": s.native_type} for s in stmts
+                if s.source not in _EXPORT_EXCLUDED_SOURCES]
+        if kept:
+            _x_attrs[k] = kept
+    _x_attrs = _x_attrs or None
     is_v6 = ":" in lr.ip
-    _x_attrs = {
-        k: [{"source": s.source, "value": s.value,
-             "native_type": s.native_type} for s in stmts]
-        for k, stmts in lr.attributes.items()
-    } or None
     _x_cdn = lr.threat_summary()["is_cdn"]
     _sco_kw = dict(value=lr.ip, allow_custom=True,
                    x_ipradar_is_cdn=_x_cdn,
@@ -161,7 +226,9 @@ def to_stix_bundle(lr: LookupResult) -> dict | None:
         # 任务书原写 == "malicious" 系笔窄)。过滤后为空、或汇总三键
         # 全空(有行但无家族无时间戳),则不加块、不加 labels。
         summary = summarize_details(
-            [d for d in ca.details if d.get("verdict") in _ACCUSING])
+            [d for d in ca.details
+             if d.get("verdict") in _ACCUSING
+             and d.get("source") not in _EXPORT_EXCLUDED_SOURCES])  # #1747 P2-4
         ind_kw = {}
         # labels 追加家族词元(归一并集已去重、按首现序;本适配器此前
         # 不产 labels,原 labels 恒空 —— 开放词表,下游 TIP 常按 labels
@@ -212,10 +279,12 @@ def to_stix_bundle(lr: LookupResult) -> dict | None:
                         {"source": s.source, "reliability": s.reliability,
                          "authoritative": s.authoritative, "value": s.value}
                         for s in ca.sources
+                        if s.source not in _EXPORT_EXCLUDED_SOURCES
                     ],
                     # per-source detail records (each carries its full `extra`
                     # bag, so novel fields like port/sample_hash surface here)
-                    "details": [dict(d) for d in ca.details],
+                    "details": [dict(d) for d in ca.details
+                                if d.get("source") not in _EXPORT_EXCLUDED_SOURCES],
                 }
             },
             allow_custom=True,
@@ -260,6 +329,10 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
     from stix2 import (Bundle, DomainName, URL, File, Indicator, Identity,
                        Relationship)
 
+    # #1747:导出摘除表里的源先从结果投影里剔掉(identity 池、属性袋与
+    # 指标 extension 都从这里读;不含被摘源时逐字节不变)。
+    result = _strip_excluded_result(result)
+
     # 1. Identity SCOs — one per participating source (same shape as
     # to_stix_bundle §1; key results carry no geo fields, so classifications
     # are the only source pool).
@@ -287,14 +360,17 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
     # #1447 PR A:属性非空时在键对象上加 x_ipradar_attributes(裁决待人裁 7
     # 按推荐:照 IP 路 to_stix_bundle §2 的形状;库里的键 SCO 的 id 只由
     # value/hashes 决定,加自定义属性不改 id;属性为空不加键——无属性的
-    # 键输出逐字节不变,test_stix_keys 两用例钉住)。
-    _x_attrs = {
-        k: [(s if isinstance(s, dict) else
-             {"source": s.source, "value": s.value,
-              "native_type": s.native_type})
-           for s in stmts]
-        for k, stmts in (result.get("attributes") or {}).items()
-    } or None
+    # 键输出逐字节不变,test_stix_keys 两用例钉住)。#1747 评审 P2-3:被摘
+    # 后变空的键同样丢掉(入口投影已滤语句,这里只滤空键)。
+    _x_attrs = {}
+    for k, stmts in (result.get("attributes") or {}).items():
+        kept = [(s if isinstance(s, dict) else
+                 {"source": s.source, "value": s.value,
+                  "native_type": s.native_type})
+                for s in stmts]
+        if kept:
+            _x_attrs[k] = kept
+    _x_attrs = _x_attrs or None
     _sco_kw = (dict(allow_custom=True, x_ipradar_attributes=_x_attrs)
                if _x_attrs else {})
     if key_type == "domain":

@@ -10,8 +10,12 @@ from ._base import IpListSource
 
 class EmergingThreatsSource(IpListSource):
     name = "emerging_threats"
-    # #1622 数据许可声明(Emerging Threats 规则面免费,数据许可未入档(#1622 待所有者补证))
-    data_license = "unknown"
+    # #1622/#1741 数据许可声明(Q26 第二组,2026-12-21 所有者裁「加」):数据文件头自带
+    # BSD-3-Clause 版权保留全文(实抓 2026-12-21:
+    # https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt 头注;
+    # caveat:头注自述内容来自 Spamhaus + DShield + abuse.ch,上游各自许可
+    # 受限,ET 以 BSD-3 转发布——见 facts-1741-licenses.md)
+    data_license = "BSD-3-Clause"
     attribution = {"name": "Emerging Threats (Proofpoint)", "url": "https://rules.emergingthreats.net"}
     category = "threat"
     url = ("https://rules.emergingthreats.net/"
