@@ -157,16 +157,30 @@ def test_audit_429_branch_does_not_touch_form():
     assert req400.form_calls == 1
 
 
+def _static_mount_present() -> bool:
+    """frontend/dist 存在时 main 挂 SpaStaticFiles(name="frontend"),
+    生产镜像与本地跑过 frontend 门后的检出都是这个形态(#1757)。"""
+    return any(getattr(r, "name", None) == "frontend" for r in main.app.routes)
+
+
 def test_non_login_requests_not_audited(auth_client, rl_on, caplog):
     """评审 P2 反例测试:路径/方法判定这条防误报线要有牙——
-    非登录路径的 401 与非 POST 的登录路径都不落审计行。"""
+    非登录路径的 401 与非 POST 的登录路径都不落审计行。
+
+    非 POST 登录路径的状态码:#1757 —— SpaStaticFiles 挂 `/` 时(生产镜像、
+    本地跑过 frontend 门后的检出),静态挂载的完全匹配压过 POST 路由的
+    部分匹配,GET /api/auth/jwt/login 回 404 而非 405;无 dist 的纯 API
+    检出仍回 405/422。两种形态都只断言「不写审计行」,不绑死状态码形态。"""
     with caplog.at_level(logging.WARNING, logger=_AUDIT_LOGGER):
         # 非登录路径的 401(无 key 查询端点)
         r401 = auth_client.post("/api/query/stream", json={"ips": ["1.2.3.4"]})
         assert r401.status_code in (401, 403)
-        # 登录路径但方法不是 POST(405)
+        # 登录路径但方法不是 POST:有静态挂载 = 404,无挂载 = 405/422
         r405 = auth_client.get("/api/auth/jwt/login")
-        assert r405.status_code in (405, 422)
+        if _static_mount_present():
+            assert r405.status_code == 404, r405.status_code
+        else:
+            assert r405.status_code in (405, 422), r405.status_code
     assert _audit_records(caplog) == []
 
 
