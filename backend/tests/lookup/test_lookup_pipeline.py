@@ -15,6 +15,16 @@ from ipdb._merge import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _unquarantine_fakes():
+    """#1747:ip2proxy / ipinfo_lite 在默认注册表被许可隔离停用(_LICENSE_
+    QUARANTINE_DISABLED);本文件拿同名假源做机制钉,测试里开回来(内存态,
+    conftest 的 registry_snapshot_restore 逐测还原)。"""
+    import ipdb._registry as _reg
+    _reg.set_disabled(set(_reg.disabled_names())
+                      - {"ip2proxy", "ipinfo_lite"})
+
+
 # ── Fake sources producing controlled evidence ──
 
 class FakeScalarSource:

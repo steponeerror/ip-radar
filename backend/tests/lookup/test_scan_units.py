@@ -31,6 +31,15 @@ from datetime import datetime, timezone
 
 from ipdb import _registry
 from ipdb._scan import open_unit_scanner
+
+
+@pytest.fixture(autouse=True)
+def _unquarantine_greensnow():
+    """#1747:greensnow 在默认注册表被许可隔离停用(_LICENSE_QUARANTINE_
+    DISABLED);本文件夹具刻意拿它做扫描一致性钉,测试里开回来(内存态,
+    conftest 的 registry_snapshot_restore 逐测还原)。"""
+    _registry.set_disabled(set(_registry.disabled_names())
+                           - _registry._LICENSE_QUARANTINE_DISABLED)
 from ipdb._sources._lmdb import (
     HARVEST_REV,
     detect_disjoint,
@@ -642,6 +651,11 @@ def test_keyset_snapshot_tool_on_fixture(scan_env, monkeypatch, tmp_path):
                                        [("9.9.9.9", "9.9.9.9", noverdict_ev)])
     insts = scan_env["insts"] + [info_src, noverdict_src]
     _registry.install_sources(insts)
+    # #1747:greensnow 被许可隔离停用,子进程的默认注册表照常并集停用
+    # (状态文件盖不回去),快照里不会有它的纪元/单元;对账与独立计数
+    # 都用子进程可见集(余下夹具源),greensnow 的扫描机制由上面进程内
+    # 用例(已 un-quarantine)覆盖。
+    snap_insts = [s for s in insts if s.name != "greensnow"]
 
     # 两遍快照都另起进程跑(S1):夹具库都在 tmp_path,子进程经
     # IP_RADAR_DATA_DIR 独立发现同一批库(tiny_db 夹具同款环境继承方式);
@@ -671,9 +685,9 @@ def test_keyset_snapshot_tool_on_fixture(scan_env, monkeypatch, tmp_path):
     # 子进程读集是 IP_RADAR_DATA_DIR 下发现的全部源,有数据的恰是夹具源
     # (含手搭两源);其余源无 ptr → [None, None],只对有数据源断言。
     want_epochs = {s.name: [read_ptr(s._lmdb_base), read_ptr(s._lmdb6_base)]
-                   for s in insts}
+                   for s in snap_insts}
     assert {k: v for k, v in meta["epochs"].items()
-            if v != [None, None]} == want_epochs
+            if k in want_epochs} == want_epochs
     # 指控口径:9.9.9.9 三源(abuseipdb malicious + blocklist_de malicious
     # + danmeuk_tor suspicious)各成一队;verdict 全指控 → 全进
     for src, ctype in (("abuseipdb", "abuse-reports"),
@@ -693,7 +707,7 @@ def test_keyset_snapshot_tool_on_fixture(scan_env, monkeypatch, tmp_path):
         assert "7.7.7.7" not in load_keyset(run_dir, src), src
     # 非指控明细照样产单元:7.7.7.7 在扫描单元里,units_total 与扫描器
     # 独立计数一致(M1 的「前一个地址照样算进 units_total」)。
-    with open_unit_scanner(sources=insts, asof=ASOF,
+    with open_unit_scanner(sources=snap_insts, asof=ASOF,
                            spill_dir=str(tmp_path / "spill-scan")) as sc:
         unit_ips = [u.ip for u in sc]
     assert "7.7.7.7" in unit_ips

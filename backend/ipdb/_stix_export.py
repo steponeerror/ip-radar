@@ -24,6 +24,58 @@ _NS = UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
 # slug like "ip-radar-threat" is rejected by stix2's identifier validation).
 _EXT_ID = f"extension-definition--{uuid5(_NS, 'ip-radar-threat')}"
 
+# 导出面按源摘除(#1747,Q27 待裁):ipinfo_lite 条款允许向自己的终端用户
+# 「display」,但禁止向任何第三方 reproduce/distribute 数据库 —— 查询结果
+# 里的展示不动,导出产物(STIX bundle)里不再出现该源的逐源字段(署名
+# identity、属性陈述、指标 extension 的 sources/details)。greensnow /
+# ip2proxy 走停用(见 _registry._LICENSE_QUARANTINE_DISABLED),不在此表:
+# 停用后查询面就没有它们的证据,导出面自然不会出现。摘除的是逐源字段,
+# 融合值本身(如 country/asn 的胜出值)不可按源拆,保持不动。
+_EXPORT_EXCLUDED_SOURCES = frozenset({"ipinfo_lite"})
+
+
+def _stmt_source(stmt) -> str | None:
+    """属性陈述的源名(dict 形与对象形两算;dict 是查询接口 JSON 形)。"""
+    return stmt.get("source") if isinstance(stmt, dict) else getattr(stmt, "source", None)
+
+
+def _strip_excluded_result(result: dict) -> dict:
+    """查询结果 dict 的导出投影:剔除 _EXPORT_EXCLUDED_SOURCES 里各源的
+    逐源条目(多值字段 sources、attributes 陈述、classifications 的
+    sources/details),融合值与置信度不动。不含被摘源时返回内容等价的
+    新 dict(逐字节不变,老 bundle 契约不漂)。只读入参,不深拷贝未触及
+    的子结构 —— 调用方(bundle_for)本就只读。"""
+    out = dict(result)
+    for mf in ("asn", "country", "as_name", "ip_range"):
+        slot = out.get(mf)
+        if isinstance(slot, dict) and slot.get("sources"):
+            slot = dict(slot)
+            slot["sources"] = [s for s in slot["sources"]
+                               if s.get("source") not in _EXPORT_EXCLUDED_SOURCES]
+            out[mf] = slot
+    attrs = out.get("attributes")
+    if isinstance(attrs, dict):
+        attrs = {k: [s for s in stmts if _stmt_source(s) not in _EXPORT_EXCLUDED_SOURCES]
+                 for k, stmts in attrs.items()}
+        out["attributes"] = attrs
+    classifs = out.get("classifications")
+    if isinstance(classifs, dict):
+        classifs = dict(classifs)
+        for ctype, ca in classifs.items():
+            if not isinstance(ca, dict):
+                continue
+            ca = dict(ca)
+            if ca.get("sources"):
+                ca["sources"] = [s for s in ca["sources"]
+                                 if s.get("source") not in _EXPORT_EXCLUDED_SOURCES]
+            if ca.get("details"):
+                ca["details"] = [d for d in ca["details"]
+                                 if d.get("source") not in _EXPORT_EXCLUDED_SOURCES]
+            classifs[ctype] = ca
+        out["classifications"] = classifs
+    return out
+
+
 # 哈希键算法 → STIX file.hashes 键名(#678 B4;规范键 sha256:<hex> 的小写
 # 算法名映射到 STIX 2.1 open vocab 的规范拼写)。
 _HASH_KEY_BY_ALGO = {
@@ -71,11 +123,14 @@ def to_stix_bundle(lr: LookupResult) -> dict | None:
     from stix2 import (Bundle, IPv4Address, IPv6Address, AutonomousSystem,
                        Location, Indicator, Identity, Relationship)
 
-    # 1. Identity SCOs — one per participating source
+    # 1. Identity SCOs — one per participating source(#1747:导出摘除表
+    # 里的源不出 identity,见模块顶 _EXPORT_EXCLUDED_SOURCES 注)
     identities = {}
     seen_sources = set()
     for mf in [lr.country, lr.asn, lr.as_name, lr.ip_range]:
         for s in mf.sources:
+            if s.source in _EXPORT_EXCLUDED_SOURCES:
+                continue
             seen_sources.add(s.source)
     for ca in lr.classifications.values():
         for s in ca.sources:
@@ -99,7 +154,8 @@ def to_stix_bundle(lr: LookupResult) -> dict | None:
     is_v6 = ":" in lr.ip
     _x_attrs = {
         k: [{"source": s.source, "value": s.value,
-             "native_type": s.native_type} for s in stmts]
+             "native_type": s.native_type} for s in stmts
+            if s.source not in _EXPORT_EXCLUDED_SOURCES]
         for k, stmts in lr.attributes.items()
     } or None
     _x_cdn = lr.threat_summary()["is_cdn"]
@@ -212,10 +268,12 @@ def to_stix_bundle(lr: LookupResult) -> dict | None:
                         {"source": s.source, "reliability": s.reliability,
                          "authoritative": s.authoritative, "value": s.value}
                         for s in ca.sources
+                        if s.source not in _EXPORT_EXCLUDED_SOURCES
                     ],
                     # per-source detail records (each carries its full `extra`
                     # bag, so novel fields like port/sample_hash surface here)
-                    "details": [dict(d) for d in ca.details],
+                    "details": [dict(d) for d in ca.details
+                                if d.get("source") not in _EXPORT_EXCLUDED_SOURCES],
                 }
             },
             allow_custom=True,
@@ -259,6 +317,10 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
 
     from stix2 import (Bundle, DomainName, URL, File, Indicator, Identity,
                        Relationship)
+
+    # #1747:导出摘除表里的源先从结果投影里剔掉(identity 池、属性袋与
+    # 指标 extension 都从这里读;不含被摘源时逐字节不变)。
+    result = _strip_excluded_result(result)
 
     # 1. Identity SCOs — one per participating source (same shape as
     # to_stix_bundle §1; key results carry no geo fields, so classifications

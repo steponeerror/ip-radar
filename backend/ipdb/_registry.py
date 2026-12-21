@@ -1967,6 +1967,18 @@ class Registry:
         return lines
 
 
+# 许可冲突隔离停用(#1747,Q27 待裁):greensnow(站点明文「Reproduction or
+# republication strictly prohibited」,与转载发布相抵)与 ip2proxy(LITE
+# Agreement 禁 CSV/文本格式再分发 + 禁第三方 raw/bulk 查询,与公开演示站
+# 查询面直接相抵)。处置走 doc/SOURCE-ADMISSION.md §3.5 ①停用(可逆,
+# 数据留盘)。代码钉死:每次 build_default_registry 都并进禁用集,重启后
+# 仍停用;运行期 set_source_enabled 可临时打开(内存生效,不落盘持久——
+# 落盘也会被这里的并集盖回)。所有者裁决后要么摘名转撤源五步、要么摘名
+# 转书面豁免,动本常量。ipinfo_lite 不在此表(展示允许,只在导出面摘,
+# 见 _stix_export._EXPORT_EXCLUDED_SOURCES)。
+_LICENSE_QUARANTINE_DISABLED = frozenset({"greensnow", "ip2proxy"})
+
+
 def build_default_registry() -> Registry:
     """显式初始化(#556 9b):构造缺省实例并灌装共享表。只在模块 import
     末尾调一次;测试自建的 Registry(...) 不经此工厂(不发现源、不碰
@@ -1976,7 +1988,9 @@ def build_default_registry() -> Registry:
     靠同对象,严禁重新赋值)。"""
     sources = _discover_sources(_paths.data_dir())
     state = load_state(_paths.source_state_path())
-    inst = Registry(sources=sources, disabled=state["disabled"],
+    # #1747:许可冲突隔离停用并进禁用集(见 _LICENSE_QUARANTINE_DISABLED 注)
+    inst = Registry(sources=sources,
+                    disabled=state["disabled"] | _LICENSE_QUARANTINE_DISABLED,
                     private_names=_load_private_names(),   # spec §4:registry 加载时读一次
                     key_types_enabled=state["key_types"])  # #1371:按类型总开关同源读入
     SOURCE_CATEGORIES.clear()

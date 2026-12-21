@@ -8,6 +8,15 @@ from ipdb._registry import lookup
 from ipdb._types import SourceHealth
 
 
+@pytest.fixture(autouse=True)
+def _unquarantine_fakes():
+    """#1747:ip2proxy 在默认注册表被许可隔离停用(_LICENSE_QUARANTINE_
+    DISABLED);本文件拿同名假源做机制钉,测试里开回来(内存态,conftest
+    的 registry_snapshot_restore 逐测还原)。"""
+    import ipdb._registry as _reg
+    _reg.set_disabled(set(_reg.disabled_names()) - {"ip2proxy"})
+
+
 class _Ip2ProxyFixture(CsvSource):
     """CsvSource feeding ip2proxy-shaped rows for a single CIDR."""
     name = "ip2proxy"

@@ -10,6 +10,13 @@ download() streams the ZIP atomically to a sibling .zip via the shared
 the large PX2 LITE archive), then extracts the inner CSV onto `self._path`.
 The URL is exposed as `_url` (not `url`) to avoid a property/str clash with
 the base class's `url: str` class attribute.
+
+#1747 许可冲突隔离(2026-12-21,待所有者裁 Q27):LITE Agreement 明文
+「Under no circumstances may the CSV, text, or database dump formats be
+redistributed」+ 禁第三方 raw/bulk 查询,与公开演示站查询面相抵 —— 已进
+_registry._LICENSE_QUARANTINE_DISABLED 停用(可逆,数据留盘,
+doc/SOURCE-ADMISSION.md §3.5 ①);撤源五步或书面豁免待 Q27 裁定。条款
+摘录与查证过程见文档仓 facts-1741-licenses.md。
 """
 import csv
 import ipaddress
@@ -38,7 +45,8 @@ PROXY_MAP = {}
 
 class IP2ProxySource(Source):
     name = "ip2proxy"
-    # #1622 数据许可声明(IP2Proxy PX2 LITE 免钥下载,EULA 未入档(#1622 待所有者补证))
+    # #1622 数据许可声明;#1747:LITE Agreement 禁再分发 + 禁第三方 raw
+    # 查询(冲突,Q27 待裁),源已停用
     data_license = "unknown"
     attribution = {"name": "IP2Location", "url": "https://www.ip2location.com"}
     category = "asset"
