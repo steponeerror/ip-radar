@@ -863,6 +863,13 @@ export interface SourceHealth {
   // 展示层负责 clamp 0(见 SourcesPage fmtHours)。
   content_age_h: number | null;
   observed_interval_h: number | null;
+  // #1677:内容未变三键(设计件 §4)。content_unchanged_h = now − 当前
+  // 内容首见时刻(小时);content_same_fetches = 这份内容已连续拉到的
+  // 次数;content_stalled = 是否过了内容停更线(含 ≥2 次前提)。
+  // null/undefined = 旧 payload 或无状态行(展示层出 "—",同 content_age_h)。
+  content_unchanged_h?: number | null;
+  content_same_fetches?: number | null;
+  content_stalled?: boolean;
   // 配置刷新周期(scheduler 档位:声明 refresh_period_h 的按声明周期排期;未声明的 stale_days<=1 → 12h,否则 stale_days×24h;
   // backend _registry source_info 经 _scheduler._period_of 换算)。更新列第二
   // 段渲染此值(2026-10-15 裁决:实测中位数退告警侧,observed_interval_h 仍随
