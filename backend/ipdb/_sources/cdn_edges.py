@@ -40,10 +40,6 @@ class CdnEdgesSource(Source):
     fields = ("service",)
     authoritative_for = ("service",)
     stale_days = 7                      # bulky, slow-changing range lists (cf. ip2proxy/iptoasn)
-    # #1677(design-1677 §6-2,所有者 2026-12-21 裁「按推荐」):三家 CDN
-    # 的公开网段几周不变算正常,容忍窗口声明 60 天(缺省线 7 天档 = 21 天
-    # 会点名),看一个月再调。刷新周期不变。
-    content_stall_days = 60
     reliability = 0.95                  # publisher-self-published edge ranges (cf. tor_exits)
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
 
