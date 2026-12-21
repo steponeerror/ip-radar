@@ -217,7 +217,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
     # #1459:threatcluster 署名条目的两个 usage-shape 镜像面(csvExport.ts
     # 的 threatcluster 条目并进下方 smet 那次 write——后写覆盖先写,#1480 并入后)
     (root / "frontend/src/pages/SourcesPage.tsx").write_text(
-        '{t(CSV_ATTRIBUTION[s.name].licenseKey ?? "sources.detail.attributionLicense")}\n',
+        '{t(CSV_ATTRIBUTION[s.name].licenseKey ?? "sources.detail.attributionLicense")}\n'
+        '#1677: 内容未变行 const c = t("sources.detail.contentUnchanged");\n',
         encoding="utf-8"
     )
     (root / "frontend/src/components/__tests__/assetChips.test.ts").write_text(
