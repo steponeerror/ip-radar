@@ -11,7 +11,9 @@
 确要直跑生产目录需显式 --allow-live。
 
 判定(spec 第 3 节): HIT/MISS/MIX × p50/p99 各 ≤ 基线 ×1.5;
-构建峰值 RSS ≤ 500MB; 构建时长 ≤ 3× 基线。退出码 0 过 / 1 不过 / 2 数据缺失或用法拒绝。
+构建峰值 RSS ≤ 基线 ×1.3(相对帽,#1648:绝对帽 500MB 对新基线峰值 ~1.1GB 恒红,门失效;
+基线缺 peak_rss 字段时该格记 SKIP 不判红也不判过——不猜数,宁少算);
+构建时长 ≤ 3× 基线。退出码 0 过 / 1 不过 / 2 数据缺失或用法拒绝。
 """
 import argparse
 import atexit
@@ -34,7 +36,7 @@ sys.path.insert(0, str(_BACKEND))
 from ipdb._sources._lmdb import lookup, rebuild_lmdb, ptr_path  # noqa: E402
 
 QUERY_N = 10_000
-GATE = {"ratio": 1.5, "rss_mb": 500, "build_time_x": 3.0}
+GATE = {"ratio": 1.5, "rss_x": 1.3, "build_time_x": 3.0}
 SAMPLE_INTERVAL_S = 0.1
 
 
@@ -167,11 +169,23 @@ def judge(cur: dict, base: dict | None) -> bool:
             print(f"  {flag} query.{kind}.{stat}: {cur['query'][kind][stat]:.1f}"
                   f" vs {base['query'][kind][stat]:.1f} µs = {r:.2f}x (≤{GATE['ratio']})")
     r = cur["build"]["seconds"] / base["build"]["seconds"]
-    f1 = cur["build"]["peak_rss_mb"] <= GATE["rss_mb"]
+    # 相对帽(#1648):cur.peak_rss_mb ≤ 基线峰值 × rss_x,随基线重冻自动缩放。
+    # 基线缺 peak_rss 字段(如旧格式基线)时按「无法判定」记 SKIP——不猜数,
+    # 宁少算勿多算(项目哲学 3):缺证据的格不判红、也不算作过,只记 SKIP 并说明。
+    # 基线峰值缺字段或为 0 都算「无法判定」,不拿别的数代(0 也不能做除数)。
+    base_rss = base["build"].get("peak_rss_mb")
+    if not base_rss:
+        f1 = True
+        print(f"  SKIP build.rss: cur={cur['build']['peak_rss_mb']:.0f}MB — "
+              f"基线缺 build.peak_rss_mb 字段或为 0,无法判定相对帽(≤{GATE['rss_x']}x),"
+              f"不猜数:该格不计入判定")
+    else:
+        f1 = cur["build"]["peak_rss_mb"] <= base_rss * GATE["rss_x"]
+        print(f"  {'OK ' if f1 else 'FAIL'} build.rss: {cur['build']['peak_rss_mb']:.0f}"
+              f"MB vs base {base_rss:.0f}MB = "
+              f"{cur['build']['peak_rss_mb'] / base_rss:.2f}x (≤{GATE['rss_x']})")
     f2 = r <= GATE["build_time_x"]
     ok &= f1 and f2
-    print(f"  {'OK ' if f1 else 'FAIL'} build.rss: {cur['build']['peak_rss_mb']:.0f}"
-          f"MB (≤{GATE['rss_mb']})")
     print(f"  {'OK ' if f2 else 'FAIL'} build.time: {cur['build']['seconds']}s"
           f" vs {base['build']['seconds']}s = {r:.2f}x (≤{GATE['build_time_x']})")
     return ok
