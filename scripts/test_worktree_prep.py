@@ -113,11 +113,18 @@ def test_证红_旧脚本对陈旧副本只报已在(tmp_path: Path) -> None:
     # 用 git 里的旧版脚本(origin/master 头)证红:#1751 假红根因——
     # lockfile 变了之后旧脚本对已存在副本仍只报「OK(已在)」不刷新
     repo_root = SCRIPT.resolve().parents[1]
-    old = subprocess.run(
-        ["git", "-C", str(repo_root), "show", "origin/master:scripts/worktree-prep.sh"],
-        capture_output=True, text=True, timeout=60,
-    )
-    assert old.returncode == 0
+    # CI 的 PR 检出可能没有 origin/master 引用;旧脚本在合并父提交(HEAD~1)与
+    # origin/master 都在,逐个候选试到能取到为止,取不到就跳过(证红腿本地仍可跑)
+    old = None
+    for ref in ("origin/master", "master", "HEAD~1"):
+        old = subprocess.run(
+            ["git", "-C", str(repo_root), "show", f"{ref}:scripts/worktree-prep.sh"],
+            capture_output=True, text=True, timeout=60,
+        )
+        if old.returncode == 0:
+            break
+    if old is None or old.returncode != 0:
+        pytest.skip("取不到旧版脚本(无 origin/master / HEAD~1 引用)")
     old_script = tmp_path / "worktree-prep-old.sh"
     old_script.write_text(old.stdout, encoding="utf-8")
     old_script.chmod(0o755)
