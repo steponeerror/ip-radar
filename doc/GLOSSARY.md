@@ -120,8 +120,8 @@
 - **自报段**:IP 段由扫描主体自己公布、经机构镜像(MISP warninglists,CC0;Xpanse 直读)到达的厂商声明——身份证据非行为观测;镜像同源(OpenFilters/internet-scanners)只接一路防回声,与三方自采观测面(sw_scanners)无转载关系重叠;兼作 eval 真值层排除清单(ADR 0011)与扫描段检出率探针真值层(ADR 0013;真值只取厂商自报层,镜像仅转载关系注记)。判例:scanner_ranges 接入 grill 2026-10-26。出处:backend/ipdb/_sources/scanner_ranges.py:129(下载面 _FEEDS 66+1 表在 :119,harvest 证人 :150)
 - **源底座**:全部 96 个源共享的生命周期基类 SourceBase(形态 A:抽共享底座、钩子分家,issue #248 2026-10-31 人裁):收编 Source(A 家族)与 IpListSource(B 家族)逐字重复的 __init__/load/_load_v6_side/query/_query6/health,另将 _http_get(原 A 家族单侧)与 download_host(原 B 家族单侧)上收底座(PR #250 第 1 轮审查 C 席勘正:这两者并非两家族逐字重复,原各属一家单侧);取数钩子两家族各自保留(harvest 对 parse_raw/parse_row),download 落盘契约分叉不动(A=原始字节/B=规范化明单+失败保留旧文件);ipinfo_lite 归位挂底座。出处:backend/ipdb/_sources/_base.py::SourceBase(消费者全鸭子型,注册发现不认基类)
 
-- **停更**:上游一直正常响应,但每次回的是同一份旧内容(内容哈希不动)——与「过期」(stale,文件年龄按时间排期的告警线)区分:过期是「几天没换新文件」,停更是「换了也白换、内容没变」;与「断供」(文件不再更新:下载失败、空体、缩水)成对。判定与退役线见 doc/SOURCE-ADMISSION.md(#1485 定稿,2026-12-21 所有者裁:停更连续 90 天进待退役清单)。出处:backend/ipdb/_sources/_freshness.py(freshness)、backend/ipdb/_alerts.py(stall_threshold_h)
-- 候选词(未入表,#1485,用满一个月再定):**观察期**(新源合入后按起始可靠度运行、只出读数不改权重的期间)、**待退役清单 / 退役线**(停更过线、待所有者裁处置的源名单 / 那条线)。定义见 doc/SOURCE-ADMISSION.md;转正需人裁点头(表头命名规则)。
+- **停更**:上游一直正常响应,但每次回的是同一份旧内容(内容哈希不动)——与「过期」(stale,文件年龄按时间排期的告警线)区分:过期是「几天没换新文件」,停更是「换了也白换、内容没变」;与「断供」(文件不再更新:下载失败、空体、缩水)成对。判定与退役线见 doc/SOURCE-ADMISSION.md(#1485 定稿,2026-12-21 所有者裁:停更连续 90 天进待退役清单)。出处:backend/ipdb/_alerts.py(record_event 落的 update_events.content_hash,#467;master 上还没有消费它的停更判定,待 #1677)。对照用——`_sources/_freshness.py`(freshness)与 `_alerts.py` 的 `stall_threshold_h` 是「过期 / 断供」那条文件年龄线的出处,不是本条的:既有告警文案「疑似停更」(`_alerts.py` evaluate)和 discover 技能里的「停更门」按的都是文件年龄,属本条特意区分掉的「过期」义,措辞随 #1677 订正
+- 候选词(未入表,#1485,用满一个月再定):**观察期**(新源合入后按起始可靠度运行、只出读数不改权重的期间)、**待退役清单 / 退役线**(停更过线、待所有者裁处置的源名单 / 那条线)。定义见 doc/SOURCE-ADMISSION.md;入表需人裁点头(表头命名规则)。
 
 ## 证据
 
