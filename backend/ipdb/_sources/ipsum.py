@@ -4,8 +4,10 @@ from ._base import CsvSource
 
 class IPsumSource(CsvSource):
     name = "ipsum"
-    # #1622 数据许可声明(stamparm/ipsum 仓许可未入档(#1622 待所有者补证))
-    data_license = "unknown"
+    # #1741 数据许可声明(Unlicense;证据 = stamparm/ipsum 仓 license=Unlicense(gh api
+    # repos/stamparm/ipsum/license 实核,README badge「License: The_Unlicense」;数据文件
+    # ipsum.txt 在仓内,repo 许可覆盖;facts-1741),查证 2026-12-21)
+    data_license = "Unlicense"
     attribution = {"name": "stamparm/ipsum", "url": "https://github.com/stamparm/ipsum"}
     category = "threat"
     url = "https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt"
