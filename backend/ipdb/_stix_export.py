@@ -331,14 +331,18 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
     # to_stix_bundle §5: verdict ∈ _ACCUSING 是真轴,存档/弃权章不指控;
     # detail 汇总块/labels 同 ADR 0027 决策 5 与评审 #948 S-5 的过滤口径).
     # 哈希行(#1041):认「结果行里有没有 conclusion 键」(不认 key_type ——
-    # 旧形状的手搭测试字典没有这个键,保持老行为);结论非 malicious
-    # (not_found / benign)不出 Indicator,只有 File 对象和 identity;
-    # malicious 出 Indicator 但不带 confidence 属性、不写 x_algorithm、
-    # 扩展块里不写 confidence / algorithm(哈希不打分,#1041)。
+    # 旧形状的手搭测试字典没有这个键,保持老行为);哈希行不带 confidence
+    # 属性、不写 x_algorithm、扩展块里不写 confidence / algorithm
+    # (哈希不打分,#1041)。
+    # Indicator 门(#1667 方案件 Q4 裁):哈希行与另一条出口(to_stix_bundle,
+    # 看组判定词)同口径 —— 门只看组 verdict ∈ _ACCUSING,不看顶层
+    # conclusion。#1667 前 = conclusion != "malicious" 不出;顶层结论层改为
+    # 保留档位(只有可疑行 → suspicious)后,若仍按 conclusion 门,5,731 个
+    # 只有可疑行的哈希会丢 Indicator(改显示层动了导出层)。组门下这批键的
+    # Indicator 逐字节不变(x_verdict 本来就是组词 suspicious)。
     is_hash_row = "conclusion" in result
-    skip_indicators = is_hash_row and result["conclusion"] != "malicious"
     for ctype, ca in result["classifications"].items():
-        if skip_indicators or ca["verdict"] not in _ACCUSING:
+        if ca["verdict"] not in _ACCUSING:
             continue
         summary = summarize_details(
             [d for d in ca["details"] if d.get("verdict") in _ACCUSING])

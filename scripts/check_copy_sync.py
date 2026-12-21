@@ -813,6 +813,22 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "英文手册 Operations 节需引用现 en tab 名"},
         ],
     },
+    # #1667:哈希结论第四词 hashConclusion.suspicious(locale 键 + 前端测试
+    # 断言);词面改动时 locale 与测试同步。
+    {
+        "id": "hash-conclusion-suspicious",
+        "why": "#1667:哈希结论加 suspicious 档,locale 键与前端测试断言登记防漂",
+        "canonical": {"path": ZH_LOCALE, "key": "hashConclusion.suspicious"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "hashConclusion.suspicious"},
+            {"path": "frontend/src/components/__tests__/ResultTableHash.test.tsx",
+             "policy": "literal", "from": "en", "text": "Suspicious",
+             "fix": "ResultTableHash.test.tsx 须仍用现 en 文案断言可疑哈希顶层(#1667)"},
+            {"path": "frontend/src/components/__tests__/ObservableDetailPanel.test.tsx",
+             "policy": "literal", "from": "en", "text": "Suspicious",
+             "fix": "ObservableDetailPanel.test.tsx 须仍用现 en 文案断言可疑哈希详情牌(#1667)"},
+        ],
+    },
 ]
 
 

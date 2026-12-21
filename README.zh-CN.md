@@ -155,6 +155,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 - [使用手册](doc/MANUAL.zh-CN.md)（[English](doc/MANUAL.md)）—— 查询、读懂结果、导出、管理台、API 参考、运维；[数据源清单与致谢](doc/MANUAL.zh-CN.md#附录数据源清单与致谢)在附录
 - [更新日志](doc/CHANGELOG.md)
 - [词汇表](doc/GLOSSARY.md)
+- [源准入与留存规范](doc/SOURCE-ADMISSION.md)——一份源凭什么进池、进来之后怎么盯、什么时候请它走
 - [许可证](LICENSE)
 
 ## 关于这份代码

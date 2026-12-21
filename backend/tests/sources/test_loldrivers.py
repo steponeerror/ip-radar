@@ -383,12 +383,11 @@ def test_end_to_end_rebuild_query_and_registry_lookup(tmp_path):
     reg = Registry(sources=[src2])
     res = reg.lookup_key(f"sha256:{_SHA256_V}")
     assert res["error"] is None
-    # 评审 #1470 P1-1:漏洞驱动行 verdict=suspicious 属指控章(_ACCUSING),
-    # 哈希顶层结论今天只有三词(恶意/未查出/非恶意),有指控行即显示
-    # malicious —— 现状钉住;待人裁(要显示可疑需另开票改结论层:
-    # 三词契约、STIX Indicator、键证据记分卡、独占率的指控口径都动),
-    # 不改 _hash_conclusion.py,后续票见 PR 正文。
-    assert res["conclusion"] == "malicious"
+    # #1667(所有者 2026-12-21 按方案件 design-1667.md §5 方案 a + 读法乙裁):
+    # 漏洞驱动行 verdict=suspicious 属指控章但只有可疑档,顶层结论保留档位
+    # 显示 suspicious,不再说过头话显示 malicious;计票、打分不动(举报源数
+    # 照数指控章发布方,suspicious 源在内)。
+    assert res["conclusion"] == "suspicious"
     voters = {d["source"] for cls in res["classifications"].values()
               for d in cls["sources"]}
     assert "loldrivers" in voters

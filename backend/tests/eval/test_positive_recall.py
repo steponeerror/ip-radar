@@ -346,6 +346,13 @@ class _ReadoutFakeSource:
     def query(self, ip):
         return []
 
+    def member_networks(self):
+        # #1674 T6:readout 管线采样走缺省解析器面;替身原始件纯文本 IP 行。
+        import re as _re
+        pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+        for tok in pat.findall(self._path.read_text(errors="ignore")):
+            yield tok
+
 
 class _ReadoutFakeRegistry:
     """run_readout 管线假 registry(二头真源=test_eval_readout_cli;
