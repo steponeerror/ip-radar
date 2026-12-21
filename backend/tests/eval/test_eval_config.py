@@ -35,7 +35,7 @@ def test_republishes_closure_covers_production_anchors():
     expected = {
         "emerging_threats": ("spamhaus",),
         "ustc_blackip": ("spamhaus", "emerging_threats"),
-        "x4bnet_vpn": ("protonvpn",),
+        # x4bnet_vpn→protonvpn 随 #1768 撤源退场
         "danmeuk_tor": ("tor_exits",),
         "firehol": ("greensnow", "spamhaus", "emerging_threats",
                     "ustc_blackip"),
@@ -56,7 +56,7 @@ def test_republishes_closure_covers_production_anchors():
             assert same_republish_chain(target, a), (target, a)
     # 不同链之间仍独立(闭包不把所有声明并成一簇)
     assert not same_republish_chain("spamhaus", "greensnow")
-    assert not same_republish_chain("protonvpn", "tor_exits")
+    assert not same_republish_chain("x4bnet_vpn", "tor_exits")
 
 def test_warninglists_are_ip_relevant_only():
     # provider substrings (cloud/CDN + public DNS); no domain/top-site patterns.
