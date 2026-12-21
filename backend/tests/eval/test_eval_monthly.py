@@ -955,3 +955,18 @@ def test_md_conflict_lines_after_leg_status_default_none():
     assert md2.index("腿级状态") < md2.index("冲突地址") < md2.index("HADES")
     assert "冲突地址" not in compose_monthly_md(
         _readout(), [], [], [], [], _header_meta())
+
+
+def test_catalog_excluded_counts_keyset_error_sources():
+    """catalog_excluded 口径(#1674 T6 PR-B,design §6 问题 5)= 键集
+    取不到的源数;原「_path 为目录」恒真计数在解析器面下失效。"""
+    from ipdb._eval.__main__ import _catalog_excluded
+
+    class _S:
+        def __init__(self, name):
+            self.name = name
+
+    srcs = [_S("a"), _S("b"), _S("c")]
+    assert _catalog_excluded(srcs, {"a": "FileNotFoundError: x",
+                                    "c": "IsADirectoryError: y"}) == 2
+    assert _catalog_excluded(srcs, {}) == 0

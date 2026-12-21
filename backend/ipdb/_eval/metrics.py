@@ -199,17 +199,20 @@ def dead_slot_fill(baseline: Snapshot, candidate: Snapshot) -> Metric:
     return Metric(value=len(filled), n=len(filled), detail=filled)
 
 
-def compute_other_distribution(source, rng=None) -> dict[str, int]:
+def compute_other_distribution(source, rng=None,
+                               parser_face: bool | None = None) -> dict[str, int]:
     """Count the candidate source's rows by classification_type, for other%.
     Uses the same archetype-agnostic regex sampler as corpus.sample_source_ips
-    plus a per-IP query to resolve the type."""
+    plus a per-IP query to resolve the type.
+    parser_face(#1674 T6 PR-B):透传 sample_source_ips 的面开关(None =
+    跟随缺省,现缺省关 = 旧面,生产零变化;翻缺省属 PR-C)。"""
     from .corpus import _source_raw_text, sample_source_ips
     from .._registry import expand_payloads
     if source is None or _source_raw_text(source) is None:
         return {}
     counts: dict[str, int] = {}
     invalid = 0
-    for ip in sample_source_ips(source, 200, rng):
+    for ip in sample_source_ips(source, 200, rng, parser_face=parser_face):
         # #747 查询层第二道闸(采样层守卫之外):非法键不许进
         # source.query → ip_to_int(12 月月轮 all 腿 AddressValueError:
         # Octet 460 (> 255) in '460.0.3.4' 判例);跳过计数进返回结构,

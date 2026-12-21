@@ -191,3 +191,72 @@ def test_missing_path_keyset_empty(tmp_path):
     class _Bare:  # 无 _path 属性的 duck-type 源桩
         name = "bare"
     assert _source_ips(_Bare(), parser_face=False) == []
+
+
+# ── #1674 T6 PR-B:键集消费侧缺件留痕 + 导出 meta 错名 + parser_face 透传。
+
+def test_parser_face_missing_file_keyset_empty_with_error_trace(tmp_path):
+    """解析器面缺件:返空键集(不炸),错名经 errors 留痕——哪个源、
+    哪种错(FileNotFoundError 类型保留,design §2②)。"""
+    from ipdb._eval.keysets import _source_ips
+    errs: list[str] = []
+    assert _source_ips(_FakeSource("ghost", tmp_path / "nope"),
+                       parser_face=True, errors=errs) == []
+    assert errs and "ghost" in errs[0] \
+        and "FileNotFoundError" in errs[0]
+
+
+def test_parser_face_bare_stub_keyset_empty_with_error_trace():
+    """裸桩(无 member_networks 方法):新面照旧返空\n(test_missing_path_keyset_empty 契约),并留痕。"""
+    from ipdb._eval.keysets import _source_ips
+
+    class _Bare:
+        name = "bare"
+
+    errs: list[str] = []
+    assert _source_ips(_Bare(), parser_face=True, errors=errs) == []
+    assert errs and "bare" in errs[0]
+
+
+def test_old_face_missing_file_records_error_for_gate_refusal(tmp_path):
+    """旧面缺件今天也是静默空集,行为不变;接了 errors 的调用方(gate
+    拒跑)能看见(design §2②「顺手补上」)。"""
+    from ipdb._eval.keysets import _source_ips
+    errs: list[str] = []
+    assert _source_ips(_FakeSource("ghost", tmp_path / "nope"),
+                       parser_face=False, errors=errs) == []
+    assert errs and "ghost" in errs[0]
+
+
+def test_export_meta_records_keyset_errors(tmp_path):
+    """月轮口径(design §2②):键集取不到的源记 0 键、错名写进\nmeta.json 的 keyset_errors;不炸轮、不补数;干净轮不加键。"""
+    good = _make_source(tmp_path / "_raw", "ok", ["1.2.3.4"])
+    bad = _FakeSource("ghost", tmp_path / "_raw" / "missing.txt")
+    run_dir = export_source_keysets([good, bad], tmp_path / "ks", "r1",
+                                    now=BASE)
+    meta = json.loads((run_dir / "meta.json").read_text())
+    assert meta["counts"] == {"ok": 1, "ghost": 0}
+    assert "ghost" in meta["keyset_errors"]
+    clean = export_source_keysets([good], tmp_path / "ks", "r2", now=BASE)
+    clean_meta = json.loads((clean / "meta.json").read_text())
+    assert "keyset_errors" not in clean_meta
+
+
+def test_export_parser_face_true_reads_member_networks(tmp_path):
+    """export_source_keysets 接 parser_face(#1674 T6 PR-B):True 时\n逐源键集走 member_networks(与切了新面的 sample_source_ips 同源)。"""
+    import gzip
+
+    raw = tmp_path / "src.txt"
+    raw.write_text("1.2.3.4\n5.6.7.8\n")   # 原始件与成员面刻意不同集合
+
+    class _MembersOnly:
+        name = "mem"
+        _path = raw
+
+        def member_networks(self):
+            yield "9.9.9.9/32"
+
+    run_dir = export_source_keysets([_MembersOnly()], tmp_path / "ks", "r1",
+                                    now=BASE, parser_face=True)
+    with gzip.open(run_dir / "mem.txt.gz", "rt") as f:
+        assert f.read().split() == ["9.9.9.9"]

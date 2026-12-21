@@ -44,6 +44,7 @@ import datetime as _dt
 import json
 import os
 import secrets
+import sys
 from dataclasses import asdict
 from pathlib import Path
 
@@ -445,7 +446,16 @@ def _run_gate(candidate: str, reg, out_dir, *, run_seed, assets_dir, benign):
 
     # ② 四层两臂: OFF(基线)→ON; finally 复启(run_ablation 同款纪律)
     assets_root = Path(assets_dir) if assets_dir else _DEFAULT_ASSETS
-    keyset = set(_source_ips(src_obj))
+    # #1674 T6 PR-B(design §2② 门脚本拒跑): 键集取不到 = 候选不从共识
+    # 层剔除,两臂对比失真的假绿 —— 拒跑(不跳过),rc=2 与探针失配
+    # rc=1 分开;报错文案点名源与错误类型(非空,手测记录在案)。
+    ks_errors: list[str] = []
+    keyset = set(_source_ips(src_obj, errors=ks_errors))
+    if ks_errors:
+        print("gate: candidate keyset unavailable — refusing to run "
+              "(missing raw file / unreadable members):\n  "
+              + "\n  ".join(ks_errors), file=sys.stderr)
+        raise SystemExit(2)
     ts = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
     run_id = f"gate-{candidate}-{ts}"
     try:
