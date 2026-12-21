@@ -22,12 +22,21 @@ reliability 0.85:docomo / au 官方清单(人工整理);softbank 旧值维持;
 rakuten 为 ASN 归属、有固定线路误检风险残留——取官档偏上、扣 rakuten
 不确定性。
 
-两旋钮分开(#1169):stale_days=400 是过期判据——上游更新稀疏(实测
-2023-04 → 2025-01 → 2026-10,间隔 21/22 个月,facts.md A2),400 天
-免常年琥珀;refresh_period_h=336(14 天,12h 倍数且 ≥24h 合约)管重拉
-节奏,上游真更新后两周内跟进,不必等一个 stale_days 周期(facts.md B4;
-2026-12-18 监工裁决采纳)。stale_days 长的代价:「源冻结」告警对本源
-基本静音(接受,所有者知情)。
+旋钮分开(#1169):refresh_period_h=336(14 天,12h 倍数且 ≥24h 合约)
+管重拉节奏,上游真更新后两周内跟进(facts.md B4;2026-12-18 监工裁决
+采纳)。stale_days=28 是过期判据(「漏两轮」,design-1747-blindspot
+§3.2(b) 推荐、待人裁;原 400 天档是重拉跟着 stale_days 走的年代定的,
+#1169 把节奏交给 refresh_period_h 后文件年龄平常不超 14 天,400 天线
+= 28.6 个排期周期,停摆要 400 天才有人知道)。
+
+content_stall_days=720:上游「源冻结」告警的容忍窗口(design-1747
+-blindspot §3.2(a)/§4 问题 1 推荐、待人裁)——上游实测 2023-04 →
+2025-01 → 2026-10,间隔 21/22 个月(≈640–670 天,facts.md A2),窗口
+不短于最长间隔留一个月余量,否则每个周期都会有两百多天误报;#1744
+合入后不声明则缺省线 42 天,最早 2027-01-29 起常亮。四地址都在
+raw.githubusercontent.com,不回 Last-Modified,按上游时间戳判停更走
+不通(design-1677 §3 实测)。代价:上游真停摆要 720 天才报,更早发现
+靠季度留存复查人工看上游。
 
 只提示不评分:authoritative_for=()(vps_geofeeds 同口径)——本源只覆盖
 日本,且 rakuten 段来自第三方 ASN 表;将来来了全球移动数据源,不让一个
@@ -85,8 +94,11 @@ class JpMobileCarriersSource(Source):
     url = None                     # 单源多端点(cn_isp/cloud_ranges/vps_geofeeds 先例);展示面链 _REPO
     fields = ("is_mobile", "carrier")
     authoritative_for = ()         # 只提示不评分:地区源不在展示层压全球源(vps_geofeeds 同口径)
-    stale_days = 400               # 过期判据:上游实测 21/22 个月一更(facts.md A2/B4)
+    stale_days = 28                # 过期判据「漏两轮」(design-1747-blindspot §3.2(b) 推荐,待人裁;原 400 档见模块头注)
     refresh_period_h = 336         # 14 天重拉跟进上游更新(#1169 旋钮;2026-12-18 监工裁决)
+    # 「源冻结」容忍窗口:上游 21/22 个月一更(facts.md A2),720 ≈ 最长
+    # 间隔 + 余量(design-1747-blindspot §3.2(a) 推荐,待人裁;#1744 缺省线 42 天会常亮)
+    content_stall_days = 720
     reliability = 0.85             # docomo/au 官方清单;softbank 旧值维持;rakuten ASN 归属有误检风险
     infra_noise_filter = False     # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
 
