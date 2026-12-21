@@ -69,6 +69,8 @@ contract, and the merge maps — read them alongside this skill when implementin
 
 ## Phase 1 — Research the feed (do this before writing code)
 
+**准入判据以 `doc/SOURCE-ADMISSION.md` 为准(#1485,2026-12-21 所有者采纳):**硬门、许可四类口径、新鲜度门与清单静置硬线、条目取舍表、起始可靠度、贡献与成本门槛、观察期与转正的定稿规则都在那份文档;本技能写流程,文档写判据,冲突以文档为准(改文档走所有者裁决)。
+
 **Roster diff (mandatory, first):** run `cd backend && python -m ipdb._registry --roster` and diff the candidate's feed domain against every row's `download_host` (and its sublists column if present). A match means the publisher is already integrated — STOP framing this as a new source; unconsumed same-publisher signals go through the **existing** source's `SIGNALS`/`_LISTS`/map (dataplane precedent, 2026-09-05). Record "no match" in the Phase 1 output before proceeding.
 
 Answer these about the candidate feed. The answers determine the archetype and
