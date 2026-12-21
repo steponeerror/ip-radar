@@ -140,17 +140,67 @@ ledger_append() { # #199 A3:建头+追加全段入锁(与 python _ops_store.appe
   ' _ "$LEDGER_FILE" "$round" "$model" "$usage" "$note"
 }
 
-# sandbox_assert — 沙箱红线(Review Focus 1):worktree 根 git status 的 backend/ frontend/ 必须零改动;
-# 污染即非零退出并打印清单。根 = 本文件落位推导(worktree 根),刻意不做环境覆盖。
+# sandbox_baseline [outfile] — 轮始沙箱基线(#1783,draft 待人裁):把当下 backend/ frontend/
+# 的未提交状态落成「路径 内容hash」行(git hash-object;已删/不可 hash 记 -)。轮前就有的
+# 未提交改动(实现者半路)由此不算轮的账。无参打 stdout,带参写文件。根 = 落位推导同 sandbox_assert。
+sandbox_baseline() {
+  local out line p h
+  if ! out="$(git -C "$ROOT" status --porcelain -uall -- backend/ frontend/ 2>/dev/null)"; then
+    echo "sandbox_baseline: git status 执行失败(worktree 根: $ROOT)" >&2
+    return 1
+  fi
+  local body=""
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    p="${line:3}" # porcelain XY 前缀两字符+空格;porcelain v1 对特殊字符路径加引号(本仓面 ASCII 名,不拆引号)
+    if [[ -f "$ROOT/$p" ]]; then
+      h="$(git -C "$ROOT" hash-object -- "$p" 2>/dev/null)" || h="-"
+    else
+      h="-" # 已删/类型变更无内容可 hash
+    fi
+    body+="${p} ${h}"$'\n'
+  done <<< "$out"
+  if [[ -n "${1:-}" ]]; then printf '%s' "$body" > "$1"; else printf '%s' "$body"; fi
+  return 0
+}
+
+# sandbox_assert [baseline_file] — 沙箱红线(Review Focus 1)。根 = 本文件落位推导(worktree 根),
+# 刻意不做环境覆盖。无参 = 现状 HEAD 对拍:backend/ frontend/ 必须零改动,污染即非零退出并打印
+# 清单(向后兼容;生产服务器 cron 树恒净,语义不变)。带基线文件(#1783)= 只对「轮内新增改动」
+# 判红:新增 status 行、已脏文件内容 hash 变了、未跟踪多出新名字、基线已脏文件被删——任一即红
+# 并只打印新增清单;轮前就有的脏(基线里 hash 一致)不算轮的账。
 sandbox_assert() {
-  local out rc
-  if ! out="$(git -C "$ROOT" status --porcelain -- backend/ frontend/ 2>/dev/null)"; then
+  local out rc baseline="${1:-}"
+  if ! out="$(git -C "$ROOT" status --porcelain -uall -- backend/ frontend/ 2>/dev/null)"; then
     echo "sandbox_assert: git status 执行失败(worktree 根: $ROOT)" >&2
     return 1
   fi
-  if [[ -n "$out" ]]; then
-    echo "sandbox_assert: 主仓 backend/frontend 被改动(沙箱红线,轮次判失败):" >&2
-    printf '%s\n' "$out" >&2
+  if [[ -z "$baseline" ]]; then
+    if [[ -n "$out" ]]; then
+      echo "sandbox_assert: 主仓 backend/frontend 被改动(沙箱红线,轮次判失败):" >&2
+      printf '%s\n' "$out" >&2
+      return 1
+    fi
+    return 0
+  fi
+  local cur base new="" gone="" p h
+  cur="$(sandbox_baseline)" || return 1
+  if ! base="$(cat "$baseline" 2>/dev/null)"; then
+    echo "sandbox_assert: 基线件不可读: $baseline" >&2
+    return 1
+  fi
+  # 新增/变化 = 当前行(路径+hash)不在基线;删除 = 基线行路径在当前态无同路径行
+  while IFS=' ' read -r p h; do
+    [[ -z "$p" ]] && continue
+    grep -qF -- "${p} ${h}" <<< "$base" || new+="${p} ${h}"$'\n'
+  done <<< "$cur"
+  while IFS=' ' read -r p h; do
+    [[ -z "$p" ]] && continue
+    grep -qF -- "${p} " <<< "$cur" || gone+="DELETED ${p}"$'\n'
+  done <<< "$base"
+  if [[ -n "$new" || -n "$gone" ]]; then
+    echo "sandbox_assert: 轮内新增改动(相对轮始基线,沙箱红线,轮次判失败):" >&2
+    printf '%s%s' "$new" "$gone" >&2
     return 1
   fi
   return 0

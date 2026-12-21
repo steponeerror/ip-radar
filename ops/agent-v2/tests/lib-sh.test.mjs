@@ -208,6 +208,66 @@ test("§4 sandbox_assert:干净态零退出/污染 backend/ 非零+打印清单/
   assert.equal(restored.status, 0, restored.stderr); // 清理后恢复零退出
 });
 
+// ── §4b sandbox_baseline + 基线对拍(#1783,draft 待人裁)────────────────
+// 场景 = #1726 当天实红样本:轮前 backend/ipdb/_ops_config.py(生产码)已脏,现行
+// HEAD 对拍判红=假红;基线对拍只判「轮内新增改动」——轮前已脏不算轮的账,轮中
+// 新增/改 hash/新增未跟踪/删除已脏文件照抓(检测力逐项不变)。
+test("§4b 基线对拍:轮前脏不红/轮中新增文件红/轮中改 hash 红/轮中删已脏文件红/无参保持现状红", (t) => {
+  const root = tmpd("sandbox-baseline");
+  t.after(() => cleanup(root));
+  const libDir = path.join(root, "ops", "pipeline-core");
+  fs.mkdirSync(libDir, { recursive: true });
+  const LIBTMP = path.join(libDir, "lib.sh");
+  fs.copyFileSync(LIB, LIBTMP);
+  fs.mkdirSync(path.join(root, "backend", "ipdb"), { recursive: true });
+  fs.mkdirSync(path.join(root, "frontend", "src"), { recursive: true });
+  fs.writeFileSync(path.join(root, "backend/.gitkeep"), "");
+  fs.writeFileSync(path.join(root, "frontend/src/app.tsx"), "export default 0;\n");
+  const git = (args) => spawnSync("git",
+    ["-c", "user.name=ipr-libsh-test", "-c", "user.email=libsh@test.invalid", "-c", "commit.gpgsign=false", ...args],
+    { encoding: "utf8", cwd: root });
+  git(["init", "-q", "-b", "main"]);
+  git(["add", "-A"]);
+  const ci = git(["commit", "-qm", "baseline"]);
+  if (ci.status !== 0) return t.skip(`临时仓基线提交失败(${(ci.stderr ?? "").trim().slice(0, 120)})→ SKIP`);
+  const prodFile = path.join(root, "backend/ipdb/_ops_config.py");
+  fs.writeFileSync(prodFile, "X = 1\n"); // #1726 场景:轮始前生产码已脏(净态提交之后)
+  const shTmp = (code) => {
+    const r = spawnSync("bash", ["-c", `. '${LIBTMP}'; ${code}`], { encoding: "utf8", cwd: root });
+    return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  };
+  const BL = path.join(root, "baseline.txt");
+
+  // ① 轮前已脏:无参 assert = 现状 HEAD 对拍,判红(行为不变);基线对拍不红(假红整类消失)
+  assert.notEqual(shTmp("sandbox_assert").status, 0, "无参保持现状:轮前脏判红");
+  const bl = shTmp(`sandbox_baseline '${BL}'`);
+  assert.equal(bl.status, 0, bl.stderr);
+  const clean = shTmp(`sandbox_assert '${BL}'`);
+  assert.equal(clean.status, 0, `轮前脏+轮中不动 → 基线对拍须零退出(假红消失),实得:${clean.stderr}`);
+  const BL2 = `${BL}.again`;
+  assert.equal(shTmp(`sandbox_baseline '${BL2}'`).status, 0);
+  assert.equal(fs.readFileSync(BL, "utf8"), fs.readFileSync(BL2, "utf8"), "同态重拍基线内容须一致");
+
+  // ② 轮中新增未跟踪文件 → 红,清单含新文件名(检测力保留)
+  fs.writeFileSync(path.join(root, "backend/ipdb/_escape.py"), "y = 2\n");
+  const added = shTmp(`sandbox_assert '${BL}'`);
+  assert.notEqual(added.status, 0, "轮中新增文件须红");
+  assert.ok(added.stderr.includes("_escape.py"), `须打印新增清单,实得:${added.stderr}`);
+
+  // ③ 轮中进一步改轮前已脏文件(hash 变)→ 红(杀掉纯文本 diff 的劣质实现)
+  fs.writeFileSync(prodFile, "X = 2\n");
+  const changed = shTmp(`sandbox_assert '${BL}'`);
+  assert.notEqual(changed.status, 0, "轮中改已脏文件内容(hash 变)须红");
+  assert.ok(changed.stderr.includes("_ops_config.py"), `清单须含被改文件,实得:${changed.stderr}`);
+
+  // ④ 轮中删除基线里已脏的文件 → 红
+  fs.rmSync(path.join(root, "backend/ipdb/_escape.py"), { force: true });
+  fs.rmSync(prodFile, { force: true });
+  const gone = shTmp(`sandbox_assert '${BL}'`);
+  assert.notEqual(gone.status, 0, "轮中删除基线已脏文件须红");
+  assert.ok(gone.stderr.includes("_ops_config.py"), `删除清单须含文件名,实得:${gone.stderr}`);
+});
+
 // ── §5 提示词拆分与语法 ───────────────────────────────────────────────
 test("§5 prompts:*-system.md 无占位符/旧 $p.md 已退役/bash -n lib.sh", () => {
   for (const p of ["health", "discover"]) {

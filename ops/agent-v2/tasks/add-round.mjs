@@ -36,7 +36,7 @@
 //             fixtures/add/gate.json 罐装清单,命令真执行零网络)。任一 rc≠0=门红终态。
 //   REPORT    脚本:沙箱 git 提交+分支指针(rev-parse);轮产出=沙箱分支,永不自并入
 //             master(定案 8/9 停止点;人裁并入)。
-//   CLOSE     bookend:主检出 sandbox_assert 防线 + 台账行(pipeline-add 标签,lib.sh
+//   CLOSE     bookend:主检出 sandbox_assert 防线(轮内新增改动对拍,相对轮始基线 #1783)+ 台账行(pipeline-add 标签,lib.sh
 //             同锁域)+ 09-budget.json(OPS_ADD_* env 面)+ 信封(stdout 末行,ENVELOPE.md)。
 //
 // ── 错误码 ── 复用 ENVELOPE.md 闭集(bad_round/model_face/empty_text/infra/
@@ -97,6 +97,16 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const LIBSH = path.join(REPO_ROOT, "ops", "pipeline-core", "lib.sh"); // 台账/sandbox_assert(RETRO 同款 sh 面)
 const sh = (fn, args = [], timeoutMs = 600_000, env = process.env) => execFileP("bash",
   ["-c", `. "$0"; ${fn} "$@"`, LIBSH, ...args], { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, env: { ...env } });
+
+// #1783(draft 待人裁):轮始沙箱基线(工件面 00-sandbox-baseline.txt;steps.ensureSandboxBaseline
+// 同律,此处零复制自分不引 steps——add 引擎与 pipeline 引擎工件面独立)。resume 复用已有件
+// 不重拍(#167 幂等同律:重拍会把崩溃前半程的逃逸洗掉)。首相位(verify)后基线必在。
+async function ensureSandboxBaseline(ctx) {
+  const f = path.join(ctx.dir, "00-sandbox-baseline.txt");
+  if (fs.existsSync(f)) return f;
+  await sh("sandbox_baseline", [f], 60_000, ctx.env);
+  return f;
+}
 
 // ── 纯函数面(导出=测试单源面)──────────────────────────────────────────
 
@@ -1037,8 +1047,11 @@ async function runReport(ctx) {
 
 // CLOSE:主检出防线 + 台账行 + 09-budget 快照(证据先于信封)
 async function runClose(ctx, checkpoint) {
-  try { await sh("sandbox_assert", [], 60_000, ctx.env); } // 主检出 backend/frontend 零改动防线(RETRO 同款)
-  catch (e) { throw Object.assign(new Error(`sandbox_assert rc≠0(主检出污染):${e.message}`), { code: "sandbox_violation" }); }
+  try { // 沙箱红线真执行:轮内新增改动对拍(相对轮始基线,#1783;轮前已有脏不算轮的账)
+    const baseline = await ensureSandboxBaseline(ctx);
+    await sh("sandbox_assert", [baseline], 60_000, ctx.env);
+  }
+  catch (e) { throw Object.assign(new Error(`sandbox_assert rc≠0(轮内新增改动):${e.message}`), { code: "sandbox_violation" }); }
   const usage = ctx.usage;
   const usageStr = `in=${usage.input} out=${usage.output} total=${usage.totalTokens} cost=${usage.cost.toFixed(8)}`;
   let ledgerNow = null;

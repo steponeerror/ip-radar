@@ -456,8 +456,9 @@ async function RETRO(def, ctx) {
   try { ledgerNow = fs.readFileSync(ctx.ledgerFile, "utf8"); } catch { /* 首轮无台账文件=正常 */ }
   if (!(ledgerNow ?? "").includes(`${ledgerTag}:${ctx.roundId}`))
     try { await sh("ledger_append", [ctx.type ?? "health", ctx.state?.model_face === "real" ? "pipeline-real" : "faux-pipeline", usage, `${ledgerTag}:${ctx.roundId}`], 120_000, ctx.env); } catch (e) { throw Object.assign(new Error(`台账写败:${e.message}`), { code: "ledger_failed" }); } // 台账先记(#170 起真面记 pipeline-real;faux 面标签不变向后兼容;轮次列=轮型)
-  try { await sh("sandbox_assert", [], 60_000, ctx.env); } // 沙箱红线真执行(backend/frontend 零改动)
-  catch (e) { throw Object.assign(new Error("sandbox_assert rc≠0(backend/frontend 污染)"), { code: "sandbox_violation" }); }
+  // 沙箱红线真执行:轮内新增改动对拍(相对轮始基线,#1783;轮前已有脏不算轮的账)
+  try { const baseline = await ensureSandboxBaseline(ctx); await sh("sandbox_assert", [baseline], 60_000, ctx.env); }
+  catch (e) { throw Object.assign(new Error(`sandbox_assert rc≠0(轮内新增改动):${e.message}`), { code: "sandbox_violation" }); }
   let degraded;
   try { // 候选产出失败=降级(跳过 retro,轮仍成功);台账/sandbox 失败已先行终态(C稿 §2.2 语义序)
     fs.mkdirSync(path.dirname(ctx.retroFile), { recursive: true });
@@ -1109,9 +1110,21 @@ async function ENQUEUE(def, ctx) {
 }
 
 const SCRIPT = { PROBE, VERIFY, DISPATCH, ITEMIZE, RETRO, ANCHOR_SWEEP, SAME_START_AUDIT, CLOSE, SCAN, MEASURE, ENQUEUE };
+// #1783(draft 待人裁):轮始沙箱基线工件(00-sandbox-baseline.txt,轮目录面)。不入 ARTIFACTS
+// 固定名表(同 SYNTH_TRIM 判例:固定名位等价冻结面不被新增键污染;消费方=RETRO/CLOSE 的
+// sandbox_assert 基线对拍)。resume 复用已有件不重拍(#167 幂等同律:重拍会把崩溃前半程的
+// 逃逸洗掉);replay 轮零写(replay_of 在场即跳过,审计重放不落任何新件)。
+export const SANDBOX_BASELINE_ART = "00-sandbox-baseline.txt";
+export async function ensureSandboxBaseline(ctx) {
+  const f = path.join(ctx.dir, SANDBOX_BASELINE_ART);
+  if (fs.existsSync(f)) return f; // resume/重入:复用轮始基线,不重拍
+  await sh("sandbox_baseline", [f], 60_000, ctx.env); // 失败=infra 终态(fail loud:无基线宁可红不可静默洗白)
+  return f;
+}
 export async function runStage(def, ctx) {
   const fn = SCRIPT[def.name];
   if (!fn) throw Object.assign(new Error(`脚本步未实现:${def.name}(定义表与实现漂移)`), { code: "infra" });
+  if (!ctx.state?.replay_of) await ensureSandboxBaseline(ctx); // 轮始(ctx 建好后首相位入口)拍基线;幂等,只有首相位真拍
   return fn(def, ctx);
 }
 const MODEL_IO = {
