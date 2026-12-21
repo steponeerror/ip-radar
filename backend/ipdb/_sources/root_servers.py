@@ -43,6 +43,16 @@ class RootServersSource(Source):
     url = _URL
     filename = "root_servers.cache"
     stale_days = 7
+    # #1677(2026-12-21 所有者裁 Q21):停更容忍窗口 180 天,不采 design §6.2
+    # 原案的「永不」(36500)。出处 = 上游调查(docs 仓
+    # research-1677-causes.md §2.5,2026-12-21 实测):IANA named.root 文件
+    # 头 last update 2026-11-12,内容 39 天未变;同年 2026-10-07 也有过一次
+    # 更新——一年改几次到十几次的量级,声明「永不」会在 IANA 真改之后长期
+    # 掩盖下一次真停更;180 天既容得下数月级自然间隔,又能兜住停摆半年的
+    # 真异常。另实测 HTTP Last-Modified 会被 origin 重摆(2026-12-20 时间戳
+    # 新、字节未变),停更判定必须走内容哈希不走 Last-Modified。消费方 =
+    # #1677 停更检测机制(#1744,已合入 master)。
+    content_stall_days = 180
     reliability = 0.99
     authoritative_for = ("service",)
     provenance_tier = "A"                 # A=自采策展(S21):根服务器运营方官方参数
