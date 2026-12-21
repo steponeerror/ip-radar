@@ -78,53 +78,104 @@ def _private_names_with_data_decls(base, sources) -> frozenset[str]:
 
 
 def _discover_sources(data_dir: Path) -> list:
-    """Auto-discover source classes in _sources/ directory.
+    """Auto-discover source classes in _sources/ directory, plus data-dir
+    .py sources (#1797 T4a-2) and declaration files (#1795).
 
-    Each .py file (not starting with _) is imported; classes with
-    name+fields attributes are instantiated with data_dir.
+    Repo modules and data-dir .py modules go through ONE counting loop
+    (class filter, instantiation, metadata gate all live here); classes
+    with name+fields attributes are instantiated with data_dir.
     """
+    from ._declarations import (data_python_modules, record_data_error,
+                                scan_data_sources)
+    from ._validate import validate_source, metadata_problems
     sources = []
     sources_dir = Path(__file__).parent / "_sources"
+    repo_mods = []
     for module_path in sorted(sources_dir.glob("*.py")):
         stem = module_path.stem
         if stem.startswith("_"):
             continue
-        mod = importlib.import_module(
-            f"._sources.{stem}", "ipdb")
+        repo_mods.append(importlib.import_module(
+            f"._sources.{stem}", "ipdb"))
+
+    def _classes(mod):
         for attr_name in dir(mod):
             obj = getattr(mod, attr_name)
             if (isinstance(obj, type)
                     and hasattr(obj, "name")
                     and hasattr(obj, "fields")
                     and obj.__module__ == mod.__name__):
-                try:
-                    instances = [obj(data_dir=data_dir)]
-                except Exception as e:
-                    logger.warning(
-                        f"Failed to instantiate {obj.__name__}: {e}")
+                yield obj
+
+    repo_names = {c.name for m in repo_mods for c in _classes(m)}
+    # 数据目录 .py 源(T4a-2):加载与打标记在 data_python_modules;
+    # 返回的错误/跳过清单不在这里记——scan_data_sources 开头会清错误
+    # 清单,加载期错误随 python_modules 传给它记,循环期攒的错误在它
+    # 返回后补记(评审要点 4:.py 错误不得被 YAML 那段冲掉)。
+    py_mods, py_errs, _py_skips = data_python_modules(data_dir, repo_names)
+    py_errs_late: list[dict] = []
+    # 唯一一个清点循环:仓内模块与数据目录 .py 模块同循环,不为 .py
+    # 复制一份(T4a-2 评审要点 2)。数据目录侧:实例化失败、元数据
+    # 契约不过、名字和已收的重复 → 记进 _declarations 错误清单并跳过;
+    # 仓内侧行为不变(契约不过就抛)。
+    for mod, is_data in ([(m, False) for m in repo_mods]
+                         + [(m, True) for m in py_mods]):
+        for obj in _classes(mod):
+            if is_data and getattr(obj, "declared_in", None) != "data":
+                # 重名被 data_python_modules 拒打标记 → 不进名单
+                # (错误已在它的返回清单里)。
+                continue
+            try:
+                instances = [obj(data_dir=data_dir)]
+            except Exception as e:
+                if is_data:
+                    py_errs_late.append({
+                        "file": getattr(obj, "declaration_path", "?"),
+                        "line": 1,
+                        "reason": f"实例化失败: {type(e).__name__}: {e}"})
                     continue
-                from ._validate import validate_source, metadata_problems
-                for inst in instances:
-                    # 元数据契约违规 = 启动即炸(spec §5.1,SWE-agent 式护栏);
-                    # 语法类检查(classification/field_map)维持 warning。
-                    probs = metadata_problems(inst)
-                    if probs:
-                        raise RuntimeError(
-                            f"元数据契约违规(source {inst.name}): {probs} —— "
-                            f"修复源类属性(category/reliability/authoritative_for/"
-                            f"url/filename,见 _validate.metadata_problems)")
-                    for prob in validate_source(inst):
-                        logger.warning(f"source {inst.name}: {prob}")
-                sources.extend(instances)
-    # 声明源(#1795):仓内 sources.d 失败 → 启动即炸(收集齐再抛);
+                logger.warning(
+                    f"Failed to instantiate {obj.__name__}: {e}")
+                continue
+            ok = True
+            for inst in instances:
+                # 元数据契约违规 = 启动即炸(spec §5.1,SWE-agent 式护栏);
+                # 语法类检查(classification/field_map)维持 warning。
+                probs = metadata_problems(inst)
+                if probs:
+                    if is_data:
+                        py_errs_late.append({
+                            "file": getattr(inst, "declaration_path", "?"),
+                            "line": 1,
+                            "reason": f"metadata_problems: {probs}"})
+                        ok = False
+                        break
+                    raise RuntimeError(
+                        f"元数据契约违规(source {inst.name}): {probs} —— "
+                        f"修复源类属性(category/reliability/authoritative_for/"
+                        f"url/filename,见 _validate.metadata_problems)")
+                for prob in validate_source(inst):
+                    logger.warning(f"source {inst.name}: {prob}")
+            if not ok:
+                continue
+            if is_data and obj.name in {s.name for s in sources}:
+                py_errs_late.append({
+                    "file": getattr(obj, "declaration_path", "?"), "line": 1,
+                    "reason": f"源名 {obj.name!r} 与已加载源重名,不进名单"})
+                continue
+            sources.extend(instances)
+    # 声明源(#1795)+ 数据目录 .py 加载期错误(T4a-2)统一经
+    # scan_data_sources:仓内 sources.d 失败 → 启动即炸(收集齐再抛);
     # 数据目录 sources.d 失败 → 记错跳过(declaration_errors()),
     # 源 = 私源(build_default_registry 的 private_names 并上)。
+    # python_modules 传已加载模块,避免数据目录 .py 在启动路径执行两遍。
+    scan = scan_data_sources(
+        data_dir, python_modules=(py_mods, py_errs, _py_skips))
     # P2-3(#1795 评审):声明实例并进同一条元数据契约门,不另抄一份
     # raise;数据目录侧的元数据问题记进 declaration_errors(),同
     # 「坏文件跳过不拦启动」语义。
-    from ._declarations import declared_instances, record_data_error
     from ._validate import metadata_problems as _metadata_problems
-    for inst in declared_instances(data_dir, python_sources=sources):
+    for inst in scan.instances:
         probs = _metadata_problems(inst)
         if probs:
             if getattr(inst, "declared_in", None) == "repo":
@@ -136,6 +187,9 @@ def _discover_sources(data_dir: Path) -> list:
                 "reason": f"metadata_problems: {probs}"})
             continue
         sources.append(inst)
+    # 循环期攒下的数据目录 .py 错误最后补记(scan 已记过加载期的)。
+    for e in py_errs_late:
+        record_data_error(e)
     return sources
 
 
