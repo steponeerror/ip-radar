@@ -7,6 +7,11 @@
 # (worktree 共用主仓 .git/hooks)。全局 pre-commit 往往是 ident-guard 的包装
 # (2026-12-17 曾被旧版安装器覆盖过一次,#1263),任何情况下不碰它;仓本地
 # 已有别人的 pre-commit 时只追加一段托管块(装两次只替换块,不重复追加)。
+# pre-push(#1780):装全局槽;但只能在 #1782 合入 master 之后装/刷新——
+# 安装器拷的是「跑安装器这个检出」里的版本,旧检出拷出去的旧版没有
+# fail-open(检出不带 check_prepush.py 时放行),会在别的旧检出里全部拒推
+# (2026-12-21 实发:memlock 路被迫 --no-verify)。缺省集里含它,但检出太旧
+# 没有这份钩子时跳过不报错(见循环里的 skip)。
 set -e
 
 HOOKS_DIR="${HOME}/.config/git/hooks"
@@ -18,7 +23,7 @@ BLOCK_BEGIN='# >>> ip-radar changelog-pre-commit'
 BLOCK_END='# <<< ip-radar changelog-pre-commit'
 
 if [ -z "$hook_name" ]; then
-  set -- post-merge pre-commit  # 缺省两个都装(#1263);要装别的再加参数
+  set -- post-merge pre-commit pre-push  # 缺省三个都装(#1263、#1782 评审 P2-5);要装别的再加参数
 fi
 
 install_pre_commit() {
@@ -77,6 +82,12 @@ EOF
 for h in "$@"; do
   src="$repo_hooks/$h"
   if [ ! -f "$src" ]; then
+    if [ "$h" = pre-push ] && [ -z "$hook_name" ]; then
+      # 缺省集里的 pre-push:检出太旧(早于 #1782 合入)没有这份钩子时跳过,
+      # 不让缺省安装整条退 1;也不该把旧检出的任何东西拷进全局槽。
+      echo "no $src in this checkout (commit predates the #1782 merge), skip pre-push" >&2
+      continue
+    fi
     echo "no such hook in repo: $src" >&2
     exit 1
   fi

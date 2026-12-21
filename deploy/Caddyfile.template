@@ -93,6 +93,23 @@ https://ipradar.huxiao0207.dpdns.org:443 {
 			roll_size 50MiB
 			roll_keep 8
 		}
-		format json
+		# filter encoder(Caddy ≥2.6):JSON 外套一层脱敏过滤器。#1763 首版
+		# 裸 format json 把请求头整份落盘,Cookie / Authorization(api key 值)
+		# 进了 access.log,已回滚。这四个头逐字 DELETE(不留 <redacted> 值,
+		# 免得值形状仍可猜);X-Api-Key 本仓后端入站鉴权只走 Authorization
+		# (backend/ipdb/_apikeys.py api_key_dep → _bearer),列它是纵深防御,
+		# 防未来有人引入该头名。写法核对:caddyserver.com/docs/caddyfile/directives/log
+		# 的 filter 段:wrap <encoder> 单独一行不带块;字段路径用 > 分层,
+		# delete 是跟在路径后面的过滤器名;已用 caddy adapt 实测定案
+		# (scripts/test_caddyfile_template.py 里的 docker 用例)。
+		format filter {
+			wrap json
+			fields {
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				request>headers>X-Api-Key delete
+				response>headers>Set-Cookie delete
+			}
+		}
 	}
 }
