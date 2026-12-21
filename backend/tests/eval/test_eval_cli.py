@@ -23,6 +23,13 @@ class _FakeSource:
     def health(self):
         from types import SimpleNamespace
         return SimpleNamespace(record_count=self._rc, is_stale=False)
+    def member_networks(self):
+        # #1674 T6:缺省采样面走 member_networks();替身原始件是纯文本
+        # IP 行,逐 token 产 /32 形(member_probe_ips 侧取网络地址)。
+        import re as _re
+        pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+        for tok in pat.findall(self._path.read_text(errors="ignore")):
+            yield tok
 
 
 class _FakeBenign:
@@ -123,6 +130,12 @@ class _FakeScalarSource:
         self._path = path
         self._rc = 1000
         self._ips: set[str] = set()   # 真登记表替身非空时才作答的 ip 集(空 = 恒不作答)
+    def member_networks(self):
+        # #1674 T6:同 _FakeSource.member_networks —— 替身原始件纯文本 IP 行。
+        import re as _re
+        pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+        for tok in pat.findall(self._path.read_text(errors="ignore")):
+            yield tok
     def query(self, ip):
         # 标量槽载荷:无 classification_type(不进观测/分类组);country_code
         # 在 ALL_KNOWN → route_record 保留顶层,ingest 收进 country_code 槽。

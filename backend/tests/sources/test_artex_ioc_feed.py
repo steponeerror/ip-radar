@@ -309,5 +309,6 @@ def test_exclude_rows_declaration_compromised_not_sampled(tmp_path):
     }
     got = set()
     for i in range(20):                       # 采样器带洗牌,多抽几轮钉死
-        got |= set(sample_source_ips(src, n=10, rng=random.Random(i)))
+        got |= set(sample_source_ips(src, n=10, rng=random.Random(i),
+                                     parser_face=False))
     assert got == {"203.0.113.9"}             # 不入库档永不进考题

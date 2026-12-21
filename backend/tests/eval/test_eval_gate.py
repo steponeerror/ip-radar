@@ -46,6 +46,13 @@ class _FakeSource:
     def query(self, ip):
         return []
 
+    def member_networks(self):
+        # #1674 T6:run_for_source 走缺省解析器面;替身原始件纯文本 IP 行。
+        import re as _re
+        pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+        for tok in pat.findall(self._path.read_text(errors="ignore")):
+            yield tok
+
     def health(self):
         from types import SimpleNamespace
         return SimpleNamespace(record_count=self._rc, is_stale=False)

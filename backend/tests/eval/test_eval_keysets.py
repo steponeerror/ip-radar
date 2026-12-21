@@ -3,6 +3,10 @@
 
 快照一律经真实 export_source_keysets 落盘(假源只带最小真实接口
 .name/._path), 日期控制走 now 参数; 不手造 meta.json。
+#1674 T6 起采样面缺省 = 解析器面;本文件假源只带原始件、无
+正则面读法用例显式 parser_face=False(经 keysets._source_ips 的
+既有面参数);快照导出不点名面——假源自带 member_networks 与原始件
+同键集,两面导出一致(PR-C 翻缺省前后行为不变)。
 """
 import gzip
 import json
@@ -21,6 +25,19 @@ class _FakeSource:
         self.name = name
         self._path = path
 
+    def member_networks(self):
+        # #1674 T6 PR-A:替身原始件纯文本 IP 行,两面同键集。
+        import re as _re
+        pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+        p = self._path
+        if Path(p).is_dir():
+            text = "\n".join(q.read_text(errors="ignore")
+                             for q in sorted(p.iterdir()) if q.is_file())
+        else:
+            text = Path(p).read_text(errors="ignore")
+        for tok in pat.findall(text):
+            yield tok
+
 
 def _make_source(base: Path, name: str, ips: list[str]) -> _FakeSource:
     base.mkdir(parents=True, exist_ok=True)
@@ -31,7 +48,8 @@ def _make_source(base: Path, name: str, ips: list[str]) -> _FakeSource:
 
 def _snapshot(root: Path, run_id: str, ips: list[str], day: float) -> Path:
     src = _make_source(root / "_raw", run_id, ips)
-    return export_source_keysets([src], root, run_id, now=BASE + day * DAY)
+    return export_source_keysets([src], root, run_id,
+                                 now=BASE + day * DAY)
 
 
 def test_four_monthly_snapshots_all_present_in_set(tmp_path):
@@ -96,7 +114,8 @@ def test_export_meta_records_and_sorted_dedup_gzip(tmp_path):
     src = _make_source(tmp_path / "_raw", "sA",
                        ["9.9.7.1", "1.1.1.1", "9.9.7.1"])
     run_dir = export_source_keysets([src], root, "run-x",
-                                    corpus_fingerprint="cf123", now=BASE)
+                                    corpus_fingerprint="cf123", now=BASE,
+                                    )
     assert run_dir == root / "run-x"
     meta = json.loads((run_dir / "meta.json").read_text())
     assert meta["run_id"] == "run-x"
@@ -111,13 +130,15 @@ def test_export_default_fingerprint_null_and_gzip_deterministic(tmp_path):
     root = tmp_path / "keysets"
     src1 = _make_source(tmp_path / "_d1", "sA",
                         ["9.9.7.1", "1.1.1.1", "9.9.7.1"])
-    r1 = export_source_keysets([src1], root, "run-y", now=BASE)
+    r1 = export_source_keysets([src1], root, "run-y", now=BASE,
+                               )
     assert json.loads((r1 / "meta.json").read_text())[
         "corpus_version_fingerprint"] is None  # 缺省记 null
     # 确定性 gzip: 同内容(经排序去重)另一轮字节一致(mtime=0)
     src2 = _make_source(tmp_path / "_d2", "sB",
                         ["1.1.1.1", "9.9.7.1", "1.1.1.1"])
-    r2 = export_source_keysets([src2], root, "run-z", now=BASE + 5 * DAY)
+    r2 = export_source_keysets([src2], root, "run-z", now=BASE + 5 * DAY,
+                               )
     assert (r1 / "sA.txt.gz").read_bytes() == (r2 / "sB.txt.gz").read_bytes()
 
 
@@ -131,9 +152,10 @@ def test_directory_source_keyset_union(tmp_path):
     (d / "tag-a.txt").write_text("1.1.1.1\n2.2.2.2\n")
     (d / "tag-b.txt").write_text("2.2.2.2\n# comment 3.3.3.3\n4.4.4.4\n")
     src = _FakeSource("dirsrc", d)
-    assert _source_ips(src) == ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"]
+    assert _source_ips(src, parser_face=False) == ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"]
     # 快照导出面:目录源入 counts(gzip 内同键集)
-    run_dir = export_source_keysets([src], tmp_path / "out", "run-dir", now=BASE)
+    run_dir = export_source_keysets([src], tmp_path / "out", "run-dir",
+                                    now=BASE)
     meta = json.loads((run_dir / "meta.json").read_text())
     assert meta["counts"] == {"dirsrc": 4}
 
@@ -154,15 +176,18 @@ def test_source_ips_drops_unparsable_tokens(tmp_path):
         '"B","1.178.4.0","1.178.31.255"\n'
         '"C","203.0.113.7/24","203.0.113.255"\n')
     src = _FakeSource("arinsrc", d)
-    assert _source_ips(src) == ["1.178.31.255", "1.178.4.0",
-                                "203.0.113.255", "203.0.113.7"]
+    assert _source_ips(src, parser_face=False) == [
+        "1.178.31.255", "1.178.4.0", "203.0.113.255", "203.0.113.7"]
 
 
 def test_missing_path_keyset_empty(tmp_path):
-    # 缺路径/异径:契约不变仍返空键集(与修复前一致,非目录路径不炸)
+    # 缺路径/异径:旧面契约不变仍返空键集(非目录路径不炸);解析器面
+    # 缺件抛 OSError 的消费侧接法属 PR-B(#1674)。
     from ipdb._eval.keysets import _source_ips
-    assert _source_ips(_FakeSource("ghost", tmp_path / "nope")) == []
-    assert _source_ips(_FakeSource("nopath", tmp_path)) is not None or True
+    assert _source_ips(_FakeSource("ghost", tmp_path / "nope"),
+                       parser_face=False) == []
+    assert _source_ips(_FakeSource("nopath", tmp_path),
+                       parser_face=False) is not None or True
     class _Bare:  # 无 _path 属性的 duck-type 源桩
         name = "bare"
-    assert _source_ips(_Bare()) == []
+    assert _source_ips(_Bare(), parser_face=False) == []
