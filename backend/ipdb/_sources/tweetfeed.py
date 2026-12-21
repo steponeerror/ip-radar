@@ -144,8 +144,9 @@ def _is_ip_record_row(row: list[str]) -> bool:
 
 class TweetFeedSource(Source):
     name = "tweetfeed"
-    # #1622 数据许可声明(上游仓无数据许可声明入档(#1622 待所有者补证))
-    data_license = "unknown"
+    # #1741 数据许可声明(CC0-1.0;证据 = 0xDanielLopez/TweetFeed 仓根 LICENSE 文件(CC0 v1.0
+    # Universal,gh api repos/0xDanielLopez/TweetFeed/license 实核;facts-1741),查证 2026-12-21)
+    data_license = "CC0-1.0"
     attribution = {"name": "0xDanielLopez/TweetFeed", "url": "https://github.com/0xDanielLopez/TweetFeed"}
     category = "threat"
     url = "https://raw.githubusercontent.com/0xDanielLopez/TweetFeed/master/year.csv"
