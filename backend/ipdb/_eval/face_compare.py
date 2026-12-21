@@ -4,8 +4,8 @@
 每月跑「other 分布 / 键集快照」双面对照——同一轮镜像数据、同一键集
 口令下,每个启用源各出解析器面(member_networks())与正则面
 (回退旧面,corpus.sample_source_ips parser_face=False 的全量读法)
-一份读数,差异逐源逐键落 JSON 到 eval_dir()/compare/<run_id>/
-face-compare/(不进 epoch 目录、不是 ptr;AGENTS「变起来不塌」自查)。
+一份读数,差异逐源落计数与集合差规模(不逐键列名;design §4 R3 只
+要求逐源 count)到 eval_dir()/compare/face-compare/(不进 epoch 目录、不是 ptr;AGENTS「变起来不塌」自查)。
 翻缺省当月长记忆列表的一次性变化(踩空地址按「缺席即断」出局、
 解析器面新成员进场)以此件为识别依据;月报「采样面口径」节引用
 (monthly.render_face_note)。
@@ -55,10 +55,18 @@ def compare_source(source) -> dict:
     """单源对照行:other 分布两面计数 + 键集两面计数与集合差。
     正则面与解析器面都无原始件(None)→ status SKIP,不给数(没证据
     不冒充空证据);解析器面读不出(OSError 缺件,member_probe_ips 契约;
-    NotImplementedError 无 harvest 面,caida_asorg 冒烟判例)同口径 SKIP,
-    不让单源读不出把整条对照腿崩掉。"""
+    NotImplementedError 无 harvest 面,caida_asorg 冒烟判例;AttributeError
+    裸桩无 member_networks,keysets._source_ips 对此是接住留痕的,
+    评审-1761 P2-2)同口径 SKIP,不让单源读不出把整条对照腿崩掉。装载
+    失败(main 逐源 load 的 load_error 留痕;评审-1761 P1-2:装载失败时
+    query 回空载荷,读数会伪装成干净行)→ SKIP 不给数。"""
     row: dict = {"source": source.name, "status": ""}
-    if _source_raw_text(source) is None:
+    load_err = getattr(source, "load_error", None)
+    if load_err:
+        row["status"] = f"SKIP(load_error: {load_err})"
+        return row
+    raw = _source_raw_text(source)
+    if raw is None:
         row["status"] = "SKIP(无原始件)"
         return row
     # 解析器面可读性探针(PR-B 起消费侧 _source_ips / sample_source_ips
@@ -66,38 +74,52 @@ def compare_source(source) -> dict:
     # 违反本腿的 SKIP 口径,故探针先行:读不出不给数,不冒充空面)。
     try:
         member_probe_ips(source)
-    except (OSError, NotImplementedError) as e:
+    except (OSError, NotImplementedError, AttributeError) as e:
         row["status"] = f"SKIP({type(e).__name__}: {e})"
         return row
     rng_p = random.Random(_COMPARE_SEED)
     rng_r = random.Random(_COMPARE_SEED)
     try:
-        row["other_parser"] = compute_other_distribution(source, rng_p,
-                                                         parser_face=True)
-        row["other_regex"] = compute_other_distribution(source, rng_r,
-                                                        parser_face=False)
+        # 两侧都成功才赋值(评审-1761 P2-2:抛错时行不得留半份数据)
+        other_p = compute_other_distribution(source, rng_p, parser_face=True)
+        other_r = compute_other_distribution(source, rng_r, parser_face=False)
     except (OSError, NotImplementedError) as e:
         row["status"] = f"SKIP({type(e).__name__}: {e})"
         return row
+    row["other_parser"] = other_p
+    row["other_regex"] = other_r
     # PR-B 契约:_source_ips 缺件返空 + errors 留痕;探针已过仍留痕 =
-    # 面读出在键集层有异,同口径 SKIP 不给数。
+    # 面读出在键集层有异,同口径 SKIP 不给数(正则面同接 errors,
+    # 两面留痕对称,评审-1761 P2-2)。
     errs_p: list[str] = []
     pset = set(_source_ips(source, parser_face=True, errors=errs_p))
     if errs_p:
         row["status"] = f"SKIP({errs_p[0]})"
         return row
-    rset = set(_source_ips(source, parser_face=False))
+    errs_r: list[str] = []
+    rset = set(_source_ips(source, parser_face=False, errors=errs_r))
+    if errs_r:
+        row["status"] = f"SKIP({errs_r[0]})"
+        return row
     row["keyset_parser"] = len(pset)
     row["keyset_regex"] = len(rset)
     row["keyset_parser_only"] = len(pset - rset)
     row["keyset_regex_only"] = len(rset - pset)
+    if not pset and not rset:
+        # EMPTY:原始件在场而两面键集皆 0 = 异常信号,不算正常读数;
+        # 数据照带(证据永不灭失),状态行点名并带原始件字节数
+        # (评审-1761 P2-3;design 把 ipsum 列为最大踩空源,本机两面
+        # 抽不出键是异常信号)。计入 n_skip(run_face_compare 口径)。
+        row["status"] = "EMPTY(两面 0 键)"
+        row["raw_bytes"] = len(raw.encode("utf-8"))
     return row
 
 
 def run_face_compare(sources, out_path: Path, now: float | None = None) -> Path:
     """逐源对照 → JSON 落盘(返回 out_path)。schema 版本化,新键只增
     不改义;键集计数是量,other 分布是分类桶计数 dict(含 _invalid_ips
-    跳过计数键,metrics 同口径)。"""
+    跳过计数键,metrics 同口径)。n_skip = 非空 status 行数(SKIP 与
+    EMPTY 都计入;EMPTY 行数据照带,状态行点名异常)。"""
     rows = [compare_source(s) for s in sources]
     doc = {
         "schema": SCHEMA,

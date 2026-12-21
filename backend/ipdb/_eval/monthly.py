@@ -581,22 +581,33 @@ def render_same_start_section(res: dict | None) -> list[str]:
     return lines
 
 
-def load_face_compare(out_dir: Path) -> dict | None:
+def load_face_compare(out_dir: Path, not_before: float | None = None,
+                      exact_path: str | None = None) -> dict | None:
     """月报「采样面口径」节工件 loader(#1674 PR-C):eval_dir()/compare/
-    <run_id>/face-compare/ 下 face-compare-*.json 取最新(月轮壳
-    FACE_COMPARE=1 显式对照腿产出;目录名 = 月轮壳 ROUND_TS,与本腿
-    run_id 不同名,故按「最新一件」取,同 _load_latest_json 口径)。
-    无件 → None(缺省不触发 = 月轮 cron 常态;渲染面出哨兵不虚构);
-    JSON 坏 → 不炸读数腿(观测件,同 keyed_bad 思路),回 unreadable
-    信封让渲染面点名件路径。"""
-    root = Path(out_dir).parent / "compare"
-    latest = None
-    if root.is_dir():
-        for p in sorted(root.glob("*/face-compare/face-compare-*.json")):
-            if latest is None or p.stat().st_mtime > latest.stat().st_mtime:
-                latest = p
-    if latest is None:
-        return None
+    face-compare/ 下 face-compare-*.json 取最新(月轮壳 FACE_COMPARE=1
+    显式对照腿产出;文件名 = 月轮壳 ROUND_TS)。评审-1761 P1-1:不按
+    mtime 盲取「最新一件」冒充当轮——not_before(月轮壳 START_S)过
+    滤,旧轮件不进本轮;exact_path(IP_RADAR_FACE_COMPARE_FILE,旧面
+    补跑 readout 腿壳显式传本轮件路径)优先,按路径精确取,取不到
+    返 None(哨兵)不回退读旧件。无件 → None(缺省不触发 = 月轮 cron
+    常态;渲染面出哨兵不虚构);JSON 坏 → 不炸读数腿(观测件,同
+    keyed_bad 思路),回 unreadable 信封让渲染面点名件路径。"""
+    if exact_path:
+        p = Path(exact_path)
+        if not p.is_file():
+            return None
+        latest = p
+    else:
+        root = Path(out_dir).parent / "compare" / "face-compare"
+        latest = None
+        if root.is_dir():
+            for p in sorted(root.glob("face-compare-*.json")):
+                if not_before is not None and p.stat().st_mtime < not_before:
+                    continue  # 旧轮件不冒充当轮(评审-1761 P1-1)
+                if latest is None or p.stat().st_mtime > latest.stat().st_mtime:
+                    latest = p
+        if latest is None:
+            return None
     try:
         return json.loads(latest.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -610,12 +621,14 @@ def render_face_note(compare_doc: dict | None) -> list[str]:
     design §6 问题 6「接受并在月报写明」)。对照件缺/读不出 → 哨兵,
     缺读数不静默省略(同 same_start 节同律)。"""
     from .corpus import parser_face_enabled
-    face = ("解析器面(member_networks;开关=1)"
-            if parser_face_enabled() else "旧面(正则全文;开关缺省关)")
+    # 面名随开关派生(评审-1761 P2-6:不钉「缺省仍未翻」这类时点陈述,
+    # 翻缺省提交落地后本节文案不假;显式关与缺省关同写法,值如实)
+    face = ("解析器面(member_networks;IP_RADAR_EVAL_PARSER_FACE=1)"
+            if parser_face_enabled()
+            else "旧面(正则全文;IP_RADAR_EVAL_PARSER_FACE=0)")
     header = "## 采样面口径(#1674)"
     lines = [header, "",
-             f"- 本轮采样面: {face}(缺省仍未翻,翻缺省待所有者看过"
-             "同月对照后单独裁)"]
+             f"- 本轮采样面: {face}(翻缺省待所有者看过同月对照后单独裁)"]
     if compare_doc is None:
         lines.append("- 本轮无双面对照件(月轮壳 FACE_COMPARE=1 才产出;"
                      "eval_dir()/compare/<run_id>/face-compare/)——长记忆"
@@ -627,13 +640,33 @@ def render_face_note(compare_doc: dict | None) -> list[str]:
         return lines
     lines.append(f"- 双面对照件: {compare_doc.get('n_sources', 0)} 源 / "
                  f"SKIP {compare_doc.get('n_skip', 0)}"
-                 "(解析器面 vs 正则面;逐源 other 分布与键集差见工件)")
+                 "(解析器面 vs 正则面;逐源 other 分布与键集计数及集合差"
+                 "规模见工件,不逐键列名)")
     lines.append("- 长记忆一次性变化口径: 翻面当月,旧面独有键(踩空)按"
                  "「缺席即断」出局、解析器面新键进场,长记忆列表跨月可比性"
                  "在该月断一次;识别 = 对照件逐源 keyset_regex_only(退出)"
-                 "/ keyset_parser_only(进场)")
-    lines.append("- 对照期结束判据: 连续一轮对照件两侧差键均为 0 的源,"
-                 "其长记忆跨月可比性恢复;全部源归零后本节可撤")
+                 "/ keyset_parser_only(进场)计数")
+    # 对照期结束判据(评审-1761 P1-3:要可触发的判据与阈值,不再写
+    # 「连续一轮归零」这种永不可满足的时点句):非 SKIP 源两侧差键均 0
+    # 即可比(阈值 = 差键 0);全部非 SKIP 源可比后本节可撤,撤否所有
+    # 者裁。差键是两面读法的结构差,不必预期归零——判据给的是定义,
+    # 不是归零预期。
+    srcs = compare_doc.get("sources") or {}
+    non_skip = [r for r in srcs.values() if isinstance(r, dict)
+                and not r.get("status")]
+    comparable = [r for r in non_skip
+                  if r.get("keyset_parser_only", 0) == 0
+                  and r.get("keyset_regex_only", 0) == 0]
+    if non_skip and len(comparable) == len(non_skip):
+        lines.append(f"- 对照期结束判据: 本件非 SKIP {len(non_skip)} 源两侧"
+                     "差键均为 0(全部已可比)——按判据本节可撤,撤否由"
+                     "所有者看过同月对照后裁")
+    else:
+        lines.append("- 对照期结束判据: 非 SKIP 源两侧差键(keyset_parser_only"
+                     " / keyset_regex_only)均为 0 即可比(阈值 = 差键 0;本件 "
+                     f"{len(comparable)}/{len(non_skip)} 源可比);全部可比后"
+                     "本节可撤,撤否由所有者看过同月对照后裁。差键是两面"
+                     "读法的结构差,不必预期归零")
     return lines
 
 

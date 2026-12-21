@@ -74,8 +74,9 @@ usage() {
 
 # #1674 PR-C(design §3 步 4,所有者 2026-12-21 裁 §6 问题 3):双面对照
 # 显式开关。缺省 0 = 月轮 cron 步骤逐字不变;FACE_COMPARE=1 才追加:
-# ① face-compare 腿(两面各跑一次、逐源逐键差异 JSON,落 eval_dir()/
-#   compare/<run_id>/);② 旧面补跑 all+readout 两腿(IP_RADAR_EVAL_
+# ① face-compare 腿(两面各跑一次、逐源差异计数 JSON,落 eval_dir()/
+#   compare/,执行序在主 readout 之前,评审-1761 P1-1);② 旧面补跑
+#   all+readout 两腿(IP_RADAR_EVAL_
 #   PARSER_FACE=0 = design 的开关名,EVAL_DIR 指对照目录、--keysets-dir
 #   指对照期独立键集目录,长记忆新旧面不混目录)。手工触发,不进 LEG_ORDER。
 FACE_COMPARE="${FACE_COMPARE:-0}"
@@ -253,13 +254,14 @@ run_keysets_full() {  # #569 每源全量键集快照腿:keyset_snapshot.py 单�
 
 # ── #1674 PR-C 双面对照腿(FACE_COMPARE=1 才跑;design §3 步 4/5)──
 
-run_face_compare() {  # 两面各跑一次、逐源逐键差异 JSON(同数据重跑比对)
+run_face_compare() {  # 两面各跑一次、逐源差异计数 JSON(同数据重跑比对)
   # 解析器面 vs 正则面逐源「other 分布 / 键集快照」对照(同一轮镜像、
-  # 同一注册表实例、固定种子可复算),工件落 eval_dir()/compare/<run_id>/
-  # face-compare/face-compare-<run_id>.json。只测量不持门(观测腿律):
+  # 同一注册表实例、固定种子可复算),工件落 eval_dir()/compare/
+  # face-compare/face-compare-<ROUND_TS>.json。只测量不持门(观测腿律):
   # rc 恒 0 语义照旧,红 = 崩溃(经 LEG_RC[face-compare] 外显);
   # 不入 check_family、不进推送清单(观测件无月报读者前不持族门)。
   # PYTHONHASHSEED=0 与 keysets-full 同底线;数据目录与其他腿同源。
+  # 执行序在主 readout 之前(评审-1761 P1-1:主月报渲染才读得到当轮件)。
   local label=face-compare
   local log="$LOG_DIR/$label-$ROUND_TS.log"
   local json_dir="$COMPARE_ROOT/face-compare"
@@ -279,16 +281,18 @@ run_face_compare() {  # 两面各跑一次、逐源逐键差异 JSON(同数据�
 }
 
 run_step_face() {  # run_step <label> <ipdb._eval args...> 的旧面补跑变体
-  # 同 run_step 形(label/日志/尾行/rc),环境三处不同:旧面强制
+  # 同 run_step 形(label/日志/尾行/rc),环境四处不同:旧面强制
   # IP_RADAR_EVAL_PARSER_FACE=0(design 的开关名,显式关值;缺省翻面
   # 后回滚也走它)+ EVAL_DIR 指对照目录(报告与月报同格式落
   # COMPARE_ROOT/monthly/,不进 epoch 目录)+ 键集经 --keysets-dir 指
-  # 对照期独立目录(design §3 步 5:长记忆按目录推,新旧面不混目录)。
+  # 对照期独立目录(FACE_KEYSETS_ROOT,跨轮稳定,评审-1761 P1-4)
+  # + IP_RADAR_FACE_COMPARE_FILE=本轮对照件路径(月报采样面口径节
+  # 按路径精确取当轮件,评审-1761 P1-1)。
   local label=$1; shift
   local log="$LOG_DIR/$label-$ROUND_TS.log"
   local rc=0
   echo
-  echo "==> $label: IP_RADAR_EVAL_PARSER_FACE=0 IP_RADAR_EVAL_DIR=$COMPARE_ROOT python3 -m ipdb._eval $*"
+  echo "==> $label: IP_RADAR_EVAL_PARSER_FACE=0 IP_RADAR_EVAL_DIR=$COMPARE_ROOT IP_RADAR_FACE_COMPARE_FILE=$COMPARE_ROOT/face-compare/face-compare-$ROUND_TS.json python3 -m ipdb._eval $*"
   if [ "$DRY_RUN" = 1 ]; then return 0; fi
   mkdir -p "$LOG_DIR" "$COMPARE_ROOT"
   ( cd "$REPO/backend" && \
@@ -296,6 +300,7 @@ run_step_face() {  # run_step <label> <ipdb._eval args...> 的旧面补跑变体
       IP_RADAR_EVAL_DIR="$COMPARE_ROOT" \
       IP_RADAR_EVAL_ENV=monthly \
       IP_RADAR_EVAL_PARSER_FACE=0 \
+      IP_RADAR_FACE_COMPARE_FILE="$COMPARE_ROOT/face-compare/face-compare-$ROUND_TS.json" \
       python3 -m ipdb._eval "$@" ) 2>&1 | tee "$log" || rc=$?
   echo "-- [$label 尾行] $(tail -n 2 "$log" | tr '\n' ' ')"
   return "$rc"
@@ -459,10 +464,16 @@ if [ "$DRY_RUN" != 1 ]; then
 fi
 
 REPORT_ROOT="$REPO/backend/data/eval/monthly"
-# #1674 PR-C:双面对照件根 = eval_dir()/compare/<run_id>(run_id = 本轮
-# ROUND_TS;不进 epoch 目录、不是 ptr;月报采样面口径节经
-# monthly.load_face_compare 读最新一件)。
-COMPARE_ROOT="$REPO/backend/data/eval/compare/$ROUND_TS"
+# #1674 PR-C:双面对照件根 = eval_dir()/compare(run_id = 本轮 ROUND_TS
+# 进件名;不进 epoch 目录、不是 ptr;月报采样面口径节经
+# monthly.load_face_compare 按 not_before/精确路径取本轮件,评审-1761
+# P1-1)。目录与 ROUND_TS 脱钩(评审-1761 P1-4):跨轮稳定,长记忆
+# (keysets 目录推导,要 90 天历史)不因每轮新建而结构性恒空。
+COMPARE_ROOT="$REPO/backend/data/eval/compare"
+# 对照期旧面键集目录(design §3 步 5「两面各有一份键集目录,回滚后
+# 接着用旧面那份」):跨轮稳定,首轮部署前要从共享根拷入翻面前的
+# 旧面快照作 90 天历史(写进 CHANGELOG 运行说明;评审-1761 P1-4)。
+FACE_KEYSETS_ROOT="$COMPARE_ROOT/keysets-regex-face"
 LOG_DIR="$REPORT_ROOT/logs"  # #468:每条腿日志目录(报告目录树下 monthly/logs/,与月轮工件同树);run_step 在此之后才首次调用,call-time 取值安全
 # ── 腿级 rc 分离(#193 C5,承 F4 anchors 判例推广到全腿):任一腿红
 # 不中止后续腿(红态记录≠管线中止),工件照写留证;缺员即死不变
@@ -652,24 +663,33 @@ PYEOF
 )" || QUALITY_CONTRACT_FAIL_N=0
 fi
 
+# #1674 PR-C 双面对照(FACE_COMPARE=1 显式触发,缺省零步骤变化 = 月轮
+# cron 逐字不变):同一轮镜像数据两面各跑一次 —— ① face-compare 逐源
+# 差异计数 JSON(eval_dir()/compare/,月报「采样面口径」节读当轮件);
+# ② 旧面补跑 all+readout 两腿(报告同格式落对照目录;键集 --keysets-dir
+# 指 FACE_KEYSETS_ROOT 跨轮稳定目录,长记忆新旧面不混目录)。
+# 执行序在主 readout 与腿级状态件两份写者之前(评审-1761 P1-1 后果一
+# 三:主月报渲染读当轮件;定稿件记的 face 腿 rc 是终态,不再是预填 0)。
+if [ "$FACE_COMPARE" = 1 ]; then
+  run_face_compare || LEG_RC[face-compare]=$?
+  # 腿 rc = 第一个非零(评审-1761 P2-4,与 run_keyed_evidence 同律)
+  run_step_face face-rerun-all --all || {
+    _rc=$?
+    if [ "${LEG_RC[face-rerun]}" = 0 ]; then LEG_RC[face-rerun]=$_rc; fi
+  }
+  run_step_face face-rerun-readout --readout --not-before "$START_S" \
+    --keysets-dir "$FACE_KEYSETS_ROOT" || {
+    _rc=$?
+    if [ "${LEG_RC[face-rerun]}" = 0 ]; then LEG_RC[face-rerun]=$_rc; fi
+  }
+fi
+
 # render 前件:readout 腿在飞(null)——月报 render_leg_status 读最新件嵌行
 write_leg_status null
 # #1416 E3:--readout 多传本轮起点(参数传,不给 run_step 加环境变量;
 # 先例 = quality-contract 失败计数那段 python3 - "$REPORT_ROOT/model" "$START_S")
 run_step readout  --readout --not-before "$START_S"   || LEG_RC[readout]=$?  # 月轮四层读数(§4.2/S26)月报+北星
 write_leg_status "${LEG_RC[readout]}"  # 定稿件(机器可读面完整)
-
-# #1674 PR-C 双面对照(FACE_COMPARE=1 显式触发,缺省零步骤变化 = 月轮
-# cron 逐字不变):同一轮镜像数据两面各跑一次 —— ① face-compare 逐源
-# 逐键差异 JSON(eval_dir()/compare/<run_id>/,月报「采样面口径」节
-# 读最新一件);② 旧面补跑 all+readout 两腿(报告同格式落对照目录;
-# 键集 --keysets-dir 指对照期独立目录,长记忆新旧面不混目录)。
-if [ "$FACE_COMPARE" = 1 ]; then
-  run_face_compare || LEG_RC[face-compare]=$?
-  run_step_face face-rerun-all --all || LEG_RC[face-rerun]=$?
-  run_step_face face-rerun-readout --readout --not-before "$START_S" \
-    --keysets-dir "$COMPARE_ROOT/keysets" || LEG_RC[face-rerun]=$?
-fi
 
 # 红态行(红腿逐个点名,输出面可见;证据在工件,此处外显不吞)
 for _leg in "${LEG_ORDER[@]}"; do

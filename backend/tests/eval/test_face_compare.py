@@ -116,3 +116,70 @@ def test_run_face_compare_json_schema(tmp_path):
     out2 = run_face_compare([good, bad], tmp_path / "out2" / "fc.json",
                             now=1765000000)
     assert out2.read_bytes() == out.read_bytes()
+
+
+# ── 评审-1761 回修钉子(P1-2 / P2-2 / P2-3)─────────────────────
+
+
+def test_compare_source_load_error_is_skip_not_clean_row(tmp_path):
+    """装载失败(load_error 留痕)→ SKIP 不给数,不伪装成干净读数
+    (评审-1761 P1-2:装载失败时 query 回空载荷,全部样本会记进缺省
+    blacklist 桶,与「真的全是 blacklist」不可分)。"""
+    src = _make_source(tmp_path)
+    src.load_error = "lmdb corrupted"
+    row = compare_source(src)
+    assert row["status"] == "SKIP(load_error: lmdb corrupted)"
+    assert "other_parser" not in row and "keyset_parser" not in row
+
+
+def test_compare_source_bare_stub_attribute_error_is_skip(tmp_path):
+    """裸桩(无 member_networks 方法)→ SKIP 留痕,不炸整条腿
+    (评审-1761 P2-2:keysets._source_ips 对裸桩是接住留痕的,探针
+    同口径)。"""
+    (tmp_path / "raw.txt").write_text("1.2.3.4\n")
+
+    class _Bare:
+        name = "bare"
+        _path = tmp_path / "raw.txt"
+
+        def query(self, ip):
+            return []
+
+    row = compare_source(_Bare())
+    assert row["status"].startswith("SKIP(AttributeError")
+    assert "other_parser" not in row and "keyset_parser" not in row
+
+
+def test_compare_source_regex_keyset_error_is_skip(tmp_path, monkeypatch):
+    """正则面键集读出留痕 → 同口径 SKIP(评审-1761 P2-2:两面留痕
+    对称;旧实现只接解析器面 errors)。"""
+    src = _make_source(tmp_path)
+
+    real = __import__("ipdb._eval.keysets", fromlist=["_source_ips"])._source_ips
+
+    def _two_face(source, parser_face=None, errors=None):
+        if parser_face is False and errors is not None:
+            errors.append(f"{source.name}: raw file missing (stub)")
+            return []
+        return real(source, parser_face=parser_face)
+
+    monkeypatch.setattr("ipdb._eval.face_compare._source_ips", _two_face)
+    row = compare_source(src)
+    assert row["status"] == "SKIP(fc: raw file missing (stub))"
+    assert "keyset_parser" not in row
+
+
+def test_compare_source_empty_both_faces_marked_not_clean(tmp_path):
+    """原始件在场而两面键集皆 0 → EMPTY 独立状态 + 原始件字节数,
+    不算正常读数(评审-1761 P2-3:design 把 ipsum 列为最大踩空源,
+    两面抽不出键是异常信号);计入 n_skip。"""
+    raw = tmp_path / "feed.txt"
+    raw.write_text("# 只有注释行,无任何地址\n")
+    src = _FakeSource("empty", raw, [], {})
+    row = compare_source(src)
+    assert row["status"] == "EMPTY(两面 0 键)"
+    assert row["raw_bytes"] == len("# 只有注释行,无任何地址\n".encode("utf-8"))
+    assert row["keyset_parser"] == 0 and row["keyset_regex"] == 0
+    out = run_face_compare([src], tmp_path / "out" / "fc.json", now=1765000000)
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    assert doc["n_skip"] == 1  # EMPTY 计入 n_skip(run_face_compare 口径)
