@@ -434,6 +434,23 @@ def test_stale_free_sources_declared_period_matches_lark_line(ops_env):
         {"declared_src"}, now=now, registry=reg) == set()
 
 
+def test_stale_free_sources_undeclared_period_matches_lark_line(ops_env):
+    """#1747:没声明 refresh_period_h 的源,第三参必须是 None(Lark 同款
+    getattr 口径)。#1745 回修误传 _period_of(stale_days, None)/3600
+    = stale_days×24,凭空多出 2×周期项:caida_asorg 一类「未声明周期、
+    实测为空」的源自动关闭线被放宽一倍(45 天 → 90 天),Lark 正在报
+    停更、工单却被自动关掉。修前:线 = max(1080, 0, 2160) = 2160h,
+    60 天旧的文件判健康,本测试必红;修后线 = 1080h,判不健康。"""
+    now = time.time()
+    reg = _FakeRegistry([
+        _fake_source(ops_env, "undeclared_src", age_h=60 * 24.0,
+                     stale_days=45)])
+    # 无更新账 → observed=None;Lark 线 = max(45×24, 0, 0) = 1080h
+    # < 文件年龄 1440h → 与 Lark 同判:不健康
+    assert _ops_autoclose.stale_free_sources(
+        {"undeclared_src"}, now=now, registry=reg) == set()
+
+
 # ── 评审修批 裁决①:一键关限定族,digest_ignore 一律不碰 ──
 
 def test_close_recovered_narrow_scope_digest(ops_env):

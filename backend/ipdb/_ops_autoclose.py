@@ -113,12 +113,12 @@ def stale_free_sources(sources: set[str], now: float | None = None,
             name, now, min_interval_s=source.stale_days * 86400 / 4)
         # #1703 回修(facts-1747):声明周期传第三参,与 _alerts.evaluate
         # 同口径——否则声明源在 Lark 侧封 3×声明周期、自动关闭侧无界,
-        # 会「Lark 正在报停更、工单却被自动关掉」。period 口径复用
-        # _registry health 的 _period_of(stale_days, 声明档位)/3600。
-        from ._scheduler import _period_of
-        period_h = _period_of(
-            source.stale_days,
-            getattr(source, "refresh_period_h", None)) / 3600.0
+        # 会「Lark 正在报停更、工单却被自动关掉」。period 取源声明的
+        # refresh_period_h 本身(未声明 = None,与 Lark 快照同口径;
+        # #1747:回修时误传 _period_of(stale_days, 声明档位)/3600,
+        # 未声明周期算出 stale_days×24、凭空多出 2×周期项,14 个
+        # 未声明源的自动关闭线被放宽一倍,design-1747 §5)。
+        period_h = getattr(source, "refresh_period_h", None)
         if age_h <= _alerts.stall_threshold_h(
                 source.stale_days, observed, period_h):
             healthy.add(name)
