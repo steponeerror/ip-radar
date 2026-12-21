@@ -28,6 +28,14 @@ sapics_user_country / iptoasn 惯例)。as_name 含逗号(实测样本
 republishes=()、不声明 derived;asn 轴与 ipinfo_lite(带钥)/ netapi /
 dataplane / mirage_feed 各自独立,多证人投票,展示层不设权威
 (authoritative_for=(),iptoasn 同口径)。
+
+与 iptoasn 的回声关系(2026-12-22 实测,样本 200 = 随机 150 + 有序位置
+50,分母 = 两源都有 asn 的可比对 173):asn 共现率 162/173 = 93.64%,
+低于 §1.5 的 95% 声明线,不声明 republishes;11 处不同集中在 iptoasn
+停更后(2026-11-01 起冻结)的再分配段与新路由段。同族回声风险(两源同
+属 RIR delegated + BGP 系)标注「疑似回声」:并池期 asn 轴两票会把置信
+度抬高,撤源另票(#1677 链)宜尽快。读数脚本 dev/cooccur-1803.py(工作
+树内,不入验收件口径;读数全文见 work-log-1803.md)。
 """
 import csv
 import io
@@ -98,8 +106,13 @@ class SapicsOriginAsnSource(Source):
     url = f"{_RELEASE_BASE}/origin-asn.csv"
     fields = ("asn", "as_name", "ip_range")
     authoritative_for = ()             # 多证人投票轴,展示层不设权威(iptoasn 同口径)
-    stale_days = 3                     # 日更上游(2026-12-22 commits 链实测),基类缺省显式写
-    reliability = 0.90                 # BGP+RIR 官方公开数据自动编译,与 iptoasn 同档(#1677 调研)
+    # 日更上游(2026-12-22 commits 链 2026-12-17..20 连续实测),3 天 ≈ 3 倍余量
+    # (基类缺省 7;同上游 sapics_user_country 取 7 = 7 倍余量口径)。
+    stale_days = 3
+    # doc/SOURCE-ADMISSION.md §1.4:新源起始可靠度按类型取值,本源是 RIR +
+    # BGP 混编(#1677 调研 28/30),从 0.60 档起步;是否例外提到 0.90(与
+    # iptoasn 同档)待人裁,不在此预支。
+    reliability = 0.60
     single_evidence = True             # 57 万段级 geo 大源流式惯例(geolite_city / iptoasn 同款)
     infra_noise_filter = False         # 只产网段的地理类源;显式声明是 #531 契约(基类默认已翻 True)
 
@@ -122,12 +135,27 @@ class SapicsOriginAsnSource(Source):
             if (a is None or b is None or a > b or other(s) is not None
                     or other(e) is not None):
                 continue
-            if not asn.isdigit():
+            if not (asn.isascii() and asn.isdigit()):
+                # isdigit() 对 Unicode 数字(如 "²")为真而 int() 抛
+                # ValueError,必须加 isascii()(P2-5,2026-12-22 评审)。
                 continue
             good += 1
         if good < _ROW_FLOOR:
             return (f"{self.name}: only {good} well-formed rows "
                     f"(<{_ROW_FLOOR}) — refusing to overwrite existing data")
+        # 缩水守卫(offensive_agency 同式,P2-4):盘上有旧文件时,新合形行
+        # 数 × 2 < 旧行数 → 拒收。绝对下限拦不住「丢掉整个 v6 部分」——
+        # 288,638 行下限只对合形总量生效,v6 约 11.5 MB 丢光仍过下限。
+        if self._path.exists():
+            try:
+                old = sum(1 for l in self._path.read_text(
+                    encoding="utf-8", errors="replace").splitlines() if l.strip())
+            except OSError:
+                old = 0
+            if old and good * 2 < old:
+                return (f"{self.name}: {good} rows is less than half the "
+                        f"existing {old} rows (shrink guard) — refusing to "
+                        f"overwrite existing data")
         return None
 
     def harvest(self):
@@ -149,7 +177,8 @@ class SapicsOriginAsnSource(Source):
                     a, b, bits, fmt = _v6_int(start), _v6_int(end), 128, _fmt_v6
                 else:
                     a, b, bits, fmt = _v4_int(start), _v4_int(end), 32, _fmt_v4
-                if a is None or b is None or a > b or not asn.isdigit():
+                if (a is None or b is None or a > b
+                        or not (asn.isascii() and asn.isdigit())):
                     bad += 1
                     continue
                 n = int(asn)

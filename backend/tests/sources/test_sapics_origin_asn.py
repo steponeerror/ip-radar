@@ -59,7 +59,7 @@ def test_metadata_declared_in_file():
     # netapi / dataplane / mirage_feed 同投),展示层不设权威
     assert s.authoritative_for == ()
     assert s.stale_days == 3             # 日更上游(2026-12-22 commit 链实测)
-    assert s.reliability == 0.90         # BGP+RIR 官方编译,与 iptoasn 同档
+    assert s.reliability == 0.60         # SOURCE-ADMISSION §1.4 新源起始档(例外提 0.90 待人裁)
     assert s.infra_noise_filter is False  # 只产网段的地理类源(#531 契约显式关)
     assert s.single_evidence is True     # 57 万段级 geo 大源流式惯例
     assert s.data_license == "PDDL-1.0"
@@ -208,6 +208,32 @@ def test_validate_content_accepts_real_shape(tmp_path):
         "8.8.8.0,8.8.8.255,15169,",
     ]) + "\n"
     assert s.validate_content(_fixture().decode() + extra) is None
+
+
+def test_validate_content_shrink_guard_rejects_half_loss(tmp_path):
+    """缩水守卫(P2-4):旧文件在场时,新合形行数 × 2 < 旧行数 → 拒收。
+    绝对下限拦不住「丢掉整个 v6 部分仍过下限」的形态(offensive_agency
+    同式)。旧行数取快照同量级(577,277 行),新行数恰好贴下限 288,638:
+    过下限闸、撞缩水闸。"""
+    s = _make(tmp_path, _fixture(577_277))
+    reason = s.validate_content(_fixture().decode())
+    assert reason is not None and "shrink guard" in reason
+    # 多一行就过:2 × 288,639 = 577,278 ≥ 577,277,缩水闸不再触发
+    ok = _fixture().decode() + _v4_row(ROW_FLOOR) + "\n"
+    assert s.validate_content(ok) is None
+
+
+def test_unicode_digit_asn_is_bad_row(tmp_path):
+    """"²".isdigit() 为真而 int("²") 抛 ValueError — isascii() 闸必须
+    把它挡成坏行而不是炸掉整次重建(P2-5)。"""
+    body = (b"1.0.0.0,1.0.0.255,\xc2\xb2,Bad\n"
+            b"1.0.1.0,1.0.1.255,13335,Cloudflare\n")
+    s = _make(tmp_path, body)
+    rows = list(s.harvest())
+    assert [(r[1].asn, r[1].as_name) for r in rows] == [(13335, "Cloudflare")]
+    # 守卫同口径:含 Unicode 数字 asn 的行不计入合形行数
+    guarded = _fixture(ROW_FLOOR - 1).decode() + "1.0.2.0,1.0.2.255,²,Bad\n"
+    assert s.validate_content(guarded) is not None
 
 
 @pytest.mark.parametrize("badbody,why", [

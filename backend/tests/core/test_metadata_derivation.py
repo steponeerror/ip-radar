@@ -121,7 +121,7 @@ OLD_RELIABILITY = {
     "cloud_ranges": 0.95,
     "dbip_city": 0.80,
     "sapics_user_country": 0.80,
-    "sapics_origin_asn": 0.90,
+    "sapics_origin_asn": 0.60,
     "danmeuk_tor": 0.85,
     "root_servers": 0.99,
     "dns_public": 0.90,
