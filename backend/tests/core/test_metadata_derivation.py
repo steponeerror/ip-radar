@@ -19,6 +19,7 @@ OLD_CATEGORIES = {
     "threatcluster": "threat", "drb_ra": "threat",
     "honyport": "threat",      # 蜜罐观测查询源(#272,2026-11-02,eval_excluded)
     "artex_ioc_feed": "threat",   # #1458 接入(2026-12-19)
+    "unit42_timely_iocs": "threat",  # #1805 接入(2026-12-22)
     "knock_knock": "threat", "rtbh": "threat",
     "malicious_ip": "threat",   # 波1 T2 5 片联合体(2026-10-18)
     "sw_threats": "threat",     # 波1 T3 ShadowWhisperer Threats(2026-10-18,自采策展非 derived)
@@ -92,6 +93,7 @@ OLD_RELIABILITY = {
     "siberkapan": 0.60, "turris_greylist": 0.60, "threatcluster": 0.70,
     "knock_knock": 0.70, "rtbh": 0.70,
     "artex_ioc_feed": 0.6,      # #1458 接入(2026-12-19)
+    "unit42_timely_iocs": 0.8,  # #1805 接入(2026-12-22)
     "malicious_ip": 0.50,       # 波1 T2 5 片联合体(2026-10-18)
     "sw_threats": 0.55,         # 波1 T3 ShadowWhisperer Threats(2026-10-18)
     "sw_scanners": 0.55,        # 波2 T1 ShadowWhisperer Scanners(2026-10-19)
