@@ -343,3 +343,19 @@ def test_main_two_diff_non_whitelist_literals_exit_1(tmp_path, monkeypatch, caps
     assert "203.0.113.98" not in combined
     assert "203.0.113.99" not in combined
     assert "<REDACTED>" in combined
+
+
+def test_site_block_logs_access_to_file_1749():
+    # #1749 方向 1(待人裁)443 站点块的 `log` 从裸指令改成 file 输出,
+    # 访问日志不受 journald SystemMaxUse=200M 的 ~6 天窗口限制;错误日志仍走
+    # journald(log 指令只管访问日志,Caddy 运行错误走 stderr 缺省)。
+    lines = _directive_lines()
+    log_block = [l for l in lines if l.lstrip() == "log {"]
+    assert len(log_block) == 1, "expected exactly one log { block in the site section"
+    assert _line_with("output file /var/log/caddy/access.log {") is not None
+    assert _line_with("roll_size") .lstrip() == "roll_size 50MiB"
+    assert _line_with("roll_keep").lstrip() == "roll_keep 8"
+    assert _line_with("format json").lstrip() == "format json"
+    # 裸 `log` 行不得再出现(否则访问日志仍进 journald,改动无效)。
+    bare = [l for l in lines if l.lstrip() == "log"]
+    assert bare == [], f"bare `log` directive still present: {bare}"
