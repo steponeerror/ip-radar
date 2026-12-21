@@ -90,25 +90,29 @@ def test_eval_dir_env_and_default(monkeypatch, tmp_path):
 
 def test_legacy_eval_dir_hint(monkeypatch, tmp_path):
     # #1700 迁移口径:旧缺省目录只读不动、不自动搬家,主进程启动提示一次。
-    # _APP_DIR 打桩到 tmp,不依赖检树上是否真有旧目录。
+    # 旧目录经 legacy_dir 参数缝传 tmp 路径(#1754 追加:私名 patch 计数门
+    # #557 基线只能降不能升,不再打桩 _APP_DIR)。
     from ipdb._paths import legacy_eval_dir_hint
-    fake_app = tmp_path / "backend"
-    legacy = fake_app / "data" / "eval"
-    monkeypatch.setattr(_paths, "_APP_DIR", fake_app)
+    legacy = tmp_path / "eval"
     monkeypatch.delenv("IP_RADAR_DATA_DIR", raising=False)
     monkeypatch.delenv("IP_RADAR_EVAL_DIR", raising=False)
+    # 旧目录不存在 → 无提示(先不 mkdir,缺席分支也真测)
+    assert legacy_eval_dir_hint(legacy) is None
     legacy.mkdir(parents=True, exist_ok=True)
-    # 缺省派生与旧缺省同址(派生值 = <backend>/data/eval)→ 无提示
-    # (修前 mkdir 在这条断言之后,同址分支没真测,#1754 评审 P2-3 订正)
-    assert legacy_eval_dir_hint() is None
-    # 旧目录存在且 IP_RADAR_EVAL_DIR 显式指回旧目录 → 同址归一后也无提示
-    # (#1754 评审 P2-3/P2-4:resolve() 归一,显式设回旧目录不算不同址)
+    # 同址分支无提示(resolve() 归一:#1754 评审 P2-3/P2-4,相对/符号链接
+    # 指到同一目录不算不同址,显式设回旧目录也不算):
+    # ① DATA_DIR 指 tmp → 派生值恰为 legacy(tmp/eval);
+    # ② EVAL_DIR 显式指回 legacy(恒优先,派生值不同址也归一)。
+    # (修前 mkdir 在同址断言之后,同址分支没真测,#1754 评审 P2-3 订正)
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    assert legacy_eval_dir_hint(legacy) is None
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "other-data"))
     monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(legacy))
-    assert legacy_eval_dir_hint() is None
+    assert legacy_eval_dir_hint(legacy) is None
     monkeypatch.delenv("IP_RADAR_EVAL_DIR", raising=False)
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "other-data"))
     # 旧目录存在且与新缺省不同址 → 提示含旧路径
-    hint = legacy_eval_dir_hint()
+    hint = legacy_eval_dir_hint(legacy)
     assert hint is not None and str(legacy) in hint
 
 
@@ -117,15 +121,13 @@ def test_main_startup_logs_eval_dir(monkeypatch, tmp_path, caplog):
     # (INFO 实际路径 + 旧目录不同址时 WARN 提示;行为与内联版一致)
     import logging
     import main  # noqa: F401  (cwd=backend, 与 test_ops_autoclose 同法)
-    fake_app = tmp_path / "backend"
-    legacy = fake_app / "data" / "eval"
-    monkeypatch.setattr(_paths, "_APP_DIR", fake_app)
+    legacy = tmp_path / "backend" / "data" / "eval"
     monkeypatch.delenv("IP_RADAR_DATA_DIR", raising=False)
     monkeypatch.delenv("IP_RADAR_EVAL_DIR", raising=False)
     legacy.mkdir(parents=True)
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "other-data"))
     with caplog.at_level(logging.INFO, logger="main"):
-        main._log_eval_dir_startup()
+        main._log_eval_dir_startup(legacy)
     assert any(r.levelno == logging.INFO
                and "eval report dir:" in r.getMessage()
                for r in caplog.records)
