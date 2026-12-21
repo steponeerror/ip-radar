@@ -1,7 +1,7 @@
-"""#1747(draft PR):盲区两源的停更容忍窗口声明钉住测试。
+"""#1747:盲区两源的停更容忍窗口声明钉住测试(2026-12-21 所有者裁「按推荐」)。
 
 文件名带票号,避免与 #1765 的 test_content_stall_decls.py 撞名(design
--1747-blindspot 拆票建议里本可并进 #1765,实际独立成 draft PR)。每个值
+-1747-blindspot 拆票建议里本可并进 #1765,实际独立成 PR)。每个值
 的出处写在断言旁注;调查全文见 docs 仓 design-1747-blindspot.md。
 """
 from ipdb._sources.infra_services import InfraServicesSource
@@ -9,14 +9,14 @@ from ipdb._sources.jp_mobile_carriers import JpMobileCarriersSource
 
 
 def test_jp_mobile_carriers_content_stall_days_pinned():
-    # design-1747-blindspot §3.2(a)/§4 问题 1 推荐(待人裁):上游实测
+    # design-1747-blindspot §3.2(a)/§4 问题 1 推荐(2026-12-21 所有者裁「按推荐」):上游实测
     # 21/22 个月一更(facts.md A2),720 ≈ 最长间隔 + 余量;#1744 缺省线
     # 42 天会在 2027-01-29 起常亮。
     assert JpMobileCarriersSource.content_stall_days == 720
 
 
 def test_jp_mobile_carriers_stale_days_pinned():
-    # design-1747-blindspot §3.2(b) 推荐(待人裁,重开 2026-12-18 裁决):
+    # design-1747-blindspot §3.2(b) 推荐(2026-12-21 所有者裁重开 2026-12-18 裁决):
     # 28 天 = 14 天排期周期「漏两轮」;原 400 天档 = 28.6 个周期,真盲区。
     assert JpMobileCarriersSource.stale_days == 28
 
