@@ -1213,3 +1213,280 @@ def test_fix_preserves_crlf(tmp_path):
     assert f"keeps its {cur} sources alive" in out
     assert out.count("\r\n") == raw.count("\r\n")   # 行数不变,CRLF 全数保留
     assert "\n" not in out.replace("\r\n", "")      # 没有裸 LF
+
+
+# ── 声明文件腿(#1796):sources.d/*.yaml 并入登记口径与 --fix 补行 ──
+
+_DECL_GOOD = """name: decl_one
+description: Declared test source
+url: https://example.com/decl.txt
+category: threat
+parser: ip_list
+attribution:
+  name: Example Org
+  url: https://example.com
+"""
+
+
+def _with_declaration(tmp_path, text=_DECL_GOOD, name="decl_one"):
+    src, tokens = _mini_tree(tmp_path, with_eval_excluded=False)
+    d = tmp_path / "sources.d"
+    d.mkdir(exist_ok=True)
+    (d / f"{name}.yaml").write_text(
+        text.replace("decl_one", name), encoding="utf-8")
+    return src, tokens, d
+
+
+def test_derive_counts_yaml_source_registered_and_public(tmp_path):
+    src, tokens, d = _with_declaration(tmp_path)
+    c = csc.derive_counts(src, tokens, d)
+    assert "decl_one" in c["registered"]
+    assert "decl_one" in c["public_names"]   # 声明没有 eval_excluded,恒公开
+    # 声明原文不进 counts(评审 P2-3:--json 不多键);要看原文走 derive_declarations。
+    assert "declarations" not in c
+    # python_names 只收 Python 源(声明已在 registered 里,不能回灌自比)
+    decls = csc.derive_declarations(d, set())
+    assert decls["decl_one"]["url"] == "https://example.com/decl.txt"
+
+
+def test_derive_counts_missing_decl_dir_empty(tmp_path):
+    src, tokens = _mini_tree(tmp_path)
+    c = csc.derive_counts(src, tokens, tmp_path / "no-such-dir")
+    assert c["registered"] == ["alpha", "beta", "gamma"]
+
+
+def test_derive_counts_dup_declaration_name_red(tmp_path):
+    src, tokens, d = _with_declaration(tmp_path)
+    (d / "two.yaml").write_text(_DECL_GOOD, encoding="utf-8")
+    with pytest.raises(ValueError,
+                       match=r"声明源名重复.*decl_one\.yaml 与 two\.yaml"):
+        csc.derive_counts(src, tokens, d)   # 评审 P2-4:两边文件名都点名
+
+
+def test_derive_counts_declaration_python_name_clash_red(tmp_path):
+    src, tokens, d = _with_declaration(tmp_path, name="alpha")
+    with pytest.raises(ValueError, match="声明与 Python 源重名"):
+        csc.derive_counts(src, tokens, d)
+
+
+def test_derive_counts_declaration_missing_name_red(tmp_path):
+    src, tokens, d = _with_declaration(tmp_path, text="url: https://x\n")
+    with pytest.raises(ValueError, match="缺 name"):
+        csc.derive_counts(src, tokens, d)
+
+
+def test_derive_counts_yaml_syntax_error_red(tmp_path):
+    src, tokens, d = _with_declaration(
+        tmp_path, text="name: [unclosed\n  bad: : :\n")
+    with pytest.raises(ValueError, match="YAML 语法错误"):
+        csc.derive_counts(src, tokens, d)
+
+
+def _manual_fixture(tmp_path):
+    """两份手册的最小副本:附录 + threat 节表(一行锚行),供 --fix 补行。"""
+    root = tmp_path / "repo"
+    root.mkdir()
+    en = ("## Appendix: Data sources and acknowledgements\n\n"
+          "### Threat Reputation\n\n| Source | Provider | Contributes | 🔑 |\n"
+          "|---|---|---|---|\n| anchor_src | [A](https://a.example) | x | |\n")
+    zh = ("## 附录:数据源清单与致谢\n\n"
+          "### 威胁信誉\n\n| 源 | 提供方 | 贡献 | 🔑 |\n"
+          "|---|---|---|---|\n| anchor_src | [A](https://a.example) | x | |\n")
+    (root / "doc").mkdir()
+    (root / "doc/MANUAL.md").write_text(en, encoding="utf-8")
+    (root / "doc/MANUAL.zh-CN.md").write_text(zh, encoding="utf-8")
+    return root, en, zh
+
+
+def test_fix_declared_manual_rows_inserts_both_languages(tmp_path):
+    root, en, zh = _manual_fixture(tmp_path)
+    _src, _tok, d = _with_declaration(tmp_path)
+    decls = csc.derive_declarations(d, set())
+    fixed, manual = csc.fix_declared_manual_rows(root, decls)
+    assert len(fixed) == 2 and manual == []
+    en_text = (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+    zh_text = (root / "doc/MANUAL.zh-CN.md").read_text(encoding="utf-8")
+    # 英文表用 description;中文表同一行(add-lift 同款:两表行同形)
+    assert ("| decl_one | [Example Org](https://example.com) "
+            "| Declared test source | |") in en_text
+    assert ("| decl_one | [Example Org](https://example.com) "
+            "| Declared test source | |") in zh_text
+
+
+def test_fix_declared_manual_rows_parser_fallback_text(tmp_path):
+    root, _en, _zh = _manual_fixture(tmp_path)
+    d = tmp_path / "sources.d"
+    d.mkdir()
+    doc = _DECL_GOOD.replace("description: Declared test source\n", "") \
+                   .replace("parser: ip_list", "parser: csv")
+    (d / "decl_one.yaml").write_text(doc, encoding="utf-8")
+    decls = csc.derive_declarations(d, set())
+    csc.fix_declared_manual_rows(root, decls)
+    assert "| decl_one | [Example Org](https://example.com) | CSV | |" in \
+        (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+    assert "| decl_one | [Example Org](https://example.com) | CSV | |" in \
+        (root / "doc/MANUAL.zh-CN.md").read_text(encoding="utf-8")
+
+
+def test_fix_declared_manual_rows_parser_fallback_text_zh(tmp_path):
+    """中文表的 ip_list 兜底是「纯 IP/CIDR 名单」,不是英文文案(评审 P1-1:
+    兜底文案只钉英文的漏网,中文腿坏了这条会红)。"""
+    root, _en, _zh = _manual_fixture(tmp_path)
+    d = tmp_path / "sources.d"
+    d.mkdir()
+    (d / "decl_one.yaml").write_text(
+        _DECL_GOOD.replace("description: Declared test source\n", ""),
+        encoding="utf-8")
+    decls = csc.derive_declarations(d, set())
+    csc.fix_declared_manual_rows(root, decls)
+    zh_text = (root / "doc/MANUAL.zh-CN.md").read_text(encoding="utf-8")
+    assert "| decl_one | [Example Org](https://example.com) " \
+        "| 纯 IP/CIDR 名单 | |" in zh_text
+    assert "plain IP/CIDR list" not in zh_text   # 中文手册不写英文兜底
+    en_text = (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+    assert "| decl_one | [Example Org](https://example.com) " \
+        "| plain IP/CIDR list | |" in en_text
+
+
+def test_fix_declared_manual_rows_bad_name_and_pipe_desc_manual(tmp_path):
+    """评审 P2-5:源名不合形状不写行(报人手);description 带 | 转义不撑破表格列。"""
+    root, _en, _zh = _manual_fixture(tmp_path)
+    d = tmp_path / "sources.d"
+    d.mkdir()
+    (d / "bad_name.yaml").write_text(
+        _DECL_GOOD.replace("decl_one", "Bad-Name"), encoding="utf-8")
+    (d / "pipe_desc.yaml").write_text(
+        _DECL_GOOD.replace("decl_one", "pipe_desc").replace(
+            "Declared test source", "has | pipe"), encoding="utf-8")
+    decls = csc.derive_declarations(d, set())
+    fixed, manual = csc.fix_declared_manual_rows(root, decls)
+    assert any("Bad-Name" in m and "源名不合形状" in m for m in manual)
+    assert len(fixed) == 2   # pipe_desc 照常补行
+    assert "| has \\| pipe |" in (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+    assert "| has \\| pipe |" in (root / "doc/MANUAL.zh-CN.md").read_text(encoding="utf-8")
+
+
+def test_fix_declared_manual_rows_missing_section_reported_not_crash(tmp_path):
+    """评审 P2-2 遗留(#1819):节缺席 → 两份手册都不写盘(fixed == []),两份
+    文件名都进人手清单,不抛 traceback——英文表就绪也不单独落盘,免得两份半截。"""
+    root, en, zh = _manual_fixture(tmp_path)
+    zh_text = zh.replace("### 威胁信誉\n", "")   # 中文表缺 threat 节
+    (root / "doc/MANUAL.zh-CN.md").write_text(zh_text, encoding="utf-8")
+    _src, _tok, d = _with_declaration(tmp_path)
+    decls = csc.derive_declarations(d, set())
+    fixed, manual = csc.fix_declared_manual_rows(root, decls)
+    assert fixed == []   # 任一边报错 → 两边都不写(#1819)
+    assert any("doc/MANUAL.zh-CN.md" in m and "源表节缺席" in m for m in manual)
+    assert any("doc/MANUAL.md" in m and "两份一起留人手" in m for m in manual)   # 另一份也进人手清单(#1819)
+    # 英文表也没被写:查落盘的文件,不查夹具字符串(review-1819 P2-1)
+    assert "| decl_one |" not in (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+
+
+def _decl_row_sanitize(name, desc, att_name="Example Org", att_url="https://example.com"):
+    return csc._decl_manual_row(name, {
+        "attribution": {"name": att_name, "url": att_url},
+        "description": desc,
+    }, "en")
+
+
+def test_fix_declared_manual_rows_crlf_bytes_roundtrip(tmp_path):
+    """#1819:补行腿 newline="" 读写——CRLF 手册补行后原有行的 \r\n 字节面
+    原样保留,新行也按 CRLF 落;再跑一遍幂等,字节零改动。"""
+    root, en, zh = _manual_fixture(tmp_path)
+    orig: dict[str, bytes] = {}
+    for rel in ("doc/MANUAL.md", "doc/MANUAL.zh-CN.md"):
+        p = root / rel
+        raw = p.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8")
+        orig[rel] = raw
+        p.write_bytes(raw)
+    _src, _tok, d = _with_declaration(tmp_path)
+    decls = csc.derive_declarations(d, set())
+    fixed, _manual = csc.fix_declared_manual_rows(root, decls)
+    assert len(fixed) == 2
+    after_first: dict[str, bytes] = {}
+    for rel in ("doc/MANUAL.md", "doc/MANUAL.zh-CN.md"):
+        raw = (root / rel).read_bytes()
+        after_first[rel] = raw
+        assert orig[rel] in raw   # 原有 CRLF 字节原样保留
+        assert b"| decl_one |" in raw
+        assert raw.count(b"\r\n") == orig[rel].count(b"\r\n") + 1   # 新行也是 CRLF
+    fixed2, _manual2 = csc.fix_declared_manual_rows(root, decls)
+    assert fixed2 == []
+    for rel in ("doc/MANUAL.md", "doc/MANUAL.zh-CN.md"):
+        assert (root / rel).read_bytes() == after_first[rel]   # 幂等,字节零改动
+
+
+def test_decl_manual_row_newline_flattened():
+    """#1819:description 带换行(YAML | 块)压成空格,一行还是一行。"""
+    row = _decl_row_sanitize("nl_one", "line1\nline2")
+    assert "\n" not in row
+    assert "| line1 line2 | |" in row
+
+
+def test_decl_manual_row_no_lone_trailing_backslash():
+    """#1819:转义后截断,行尾不留孤立反斜杠(截在 \| 中间的那半)。"""
+    # 转义后 = 89 个 a + "\|" + "b" 共 92 个字符,截到 90 个字符时正好落在
+    # 转义对的反斜杠上(88 个 a 时转义对完整保留,旧实现也绿——review-1819 P1 证伪过)
+    desc = "a" * 89 + "|" + "b"
+    row = _decl_row_sanitize("clip_one", desc)
+    # 取格式列文本(不能直接 split("|"),转义过的 \| 也会被切开)
+    fmt_text = row.rsplit(" | |", 1)[0].split(") | ", 1)[1]
+    assert fmt_text == "a" * 89   # 截断落在转义对中间 → 去掉孤反斜杠,只剩 a
+    assert not fmt_text.endswith("\\")
+
+
+def test_decl_manual_row_attribution_and_url_escaped():
+    """#1819:attribution.name / url 里的 | 与 ] 转义,不撑破表格列/链接。"""
+    row = _decl_row_sanitize(
+        "esc_one", "plain desc",
+        att_name="Or[g]an|ization", att_url="https://e/x|y]z")
+    assert "[Or[g\\]an\\|ization](https://e/x\\|y\\]z)" in row
+
+
+def test_fix_declared_manual_rows_idempotent_and_other_manual(tmp_path):
+    root, _en, _zh = _manual_fixture(tmp_path)
+    d = tmp_path / "sources.d"
+    d.mkdir()
+    (d / "decl_one.yaml").write_text(_DECL_GOOD, encoding="utf-8")
+    (d / "other_cat.yaml").write_text(
+        _DECL_GOOD.replace("decl_one", "other_cat").replace(
+            "category: threat", "category: other"), encoding="utf-8")
+    decls = csc.derive_declarations(d, set())
+    fixed, manual = csc.fix_declared_manual_rows(root, decls)
+    assert len(fixed) == 2
+    assert any("other_cat" in m and "没有对应小节" in m for m in manual)
+    before = (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+    fixed2, _manual2 = csc.fix_declared_manual_rows(root, decls)
+    assert fixed2 == []
+    assert (root / "doc/MANUAL.md").read_text(encoding="utf-8") == before   # 幂等
+
+
+def test_report_mode_declaration_missing_from_manual_red(tmp_path, capsys):
+    """评审 P2-7(任务书 §3.1 报告模式):声明并入公开名集后,手册源表缺
+    「decl_one」照红点名(走 check_source_tables 的缺行报错,不是新腿)。"""
+    root = _fixture_root(tmp_path)
+    d = root / "backend/ipdb/sources.d"
+    d.mkdir()
+    (d / "decl_one.yaml").write_text(_DECL_GOOD, encoding="utf-8")
+    assert csc.main(["--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "缺 ['decl_one']" in out, out[-800:]
+
+
+def test_fix_full_chain_declaration_appended(tmp_path, capsys):
+    """评审 P2-7(--fix 整链):声明源 → 补手册行 + 改数;生成物 SVG 不改写
+    (fix_doc 对 assets/diagrams 只核不改),收尾复检因 SVG 旧数红退出 1、
+    人手清单点名——补行、[人手] 汇总与收尾 _report 复检三步都被这条踩到。"""
+    root = _fixture_root(tmp_path)
+    d = root / "backend/ipdb/sources.d"
+    d.mkdir()
+    (d / "decl_one.yaml").write_text(_DECL_GOOD, encoding="utf-8")
+    rc = csc.main(["--fix", "--root", str(root)])
+    assert rc == 1   # SVG 生成物旧数不在改写面,复检红(真实加源流程要重出图)
+    out = capsys.readouterr().out
+    assert "补声明源行 decl_one" in out
+    assert "[人手]" in out and "pipeline.svg" in out
+    for rel in ("doc/MANUAL.md", "doc/MANUAL.zh-CN.md"):
+        text = (root / rel).read_text(encoding="utf-8")
+        assert "| decl_one | [Example Org](https://example.com) " \
+            "| Declared test source | |" in text
