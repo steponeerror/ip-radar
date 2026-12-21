@@ -9,6 +9,21 @@
 #   可选:--base <URL>(缺省演示站域名)、--executable-path <chrome 路径>
 #   (缺省让 Playwright 用自己管理的浏览器;`uv run --with playwright
 #   playwright install chromium` 装)。
+#   管理台登录:--admin-password 或环境变量 ADMIN_PW(stage 2g 起的三步
+#   ——模型设置页 / 来源页停用原因——都要登录后才看得到;缺密码时这三步
+#   记 FAIL 并截登录门留证,其余步骤照跑)。
+#
+# 步骤清单(每步截图;失败 = 该步截图留证 + 返回码 1):
+#   1. 首页 + 批量查询 1.1.1.1/8.8.8.8(expect_response 抓真实状态码)
+#   2. 上传超限:17MB 合成 .txt 经首页 FileUpload,前端预检(16MiB 帽,
+#      #1740)就地拒 —— role=alert 出「16MB」文案、零 /api/upload/stream
+#      请求(体被拒,不落盘、不出网;upload_file_stream 后端同帽 400)
+#   3. 管理台登录(有密码时)+ 模型设置页 /admin?tab=settings&sub=models
+#      (SettingsModels.tsx:section[aria-label=Models/模型] + 两个
+#      OpsProviderCombobox)
+#   4. 来源页 greensnow / ip2proxy 行详情展开后「停用原因」行可见
+#      (#1747 许可停用;DetailRow 文案键 sources.detail.disabledReason*)
+#   5. 管理台三页签截图(匿名 = 登录门,演示守卫预期;登录态则实页)
 #
 # 与 ops_*_screenshot.py 的关系:那些是纯前端 mock 面(共享骨架
 # ops_screenshot_common,dist 静态服务 + /api/* 拦截,不起后端,不碰网络);
@@ -23,7 +38,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -31,6 +49,10 @@ from pathlib import Path
 
 DEFAULT_BASE = "https://ipradar.huxiao0207.dpdns.org"
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# 上传预检用的合成体大小:17MB > 16MiB 全局帽(#1740),必被前端
+# validateFile 就地拒(FileUpload.tsx),不出网。
+OVERLIMIT_BYTES = 17 * 1024 * 1024
 
 
 def _load_playwright():
@@ -100,6 +122,22 @@ def api_smoke(base: str) -> bool:
         return False
 
 
+def first_visible(page, css_candidates: list[str], timeout_ms: int = 5000,
+                  state: str = "visible"):
+    """多候选选择器逐个等 state(缺省 visible;隐藏元素如 input[type=file]
+    用 attached),返回第一个命中的 locator,全落空回 None。
+    (stage 2g 教训:固定 text= 选择器在 React i18n 页上四次全落空;
+    候选从组件源码现读,EN/ZH 双语词条并列。)"""
+    for css in css_candidates:
+        loc = page.locator(css).first
+        try:
+            loc.wait_for(state=state, timeout=timeout_ms)
+            return loc
+        except Exception:
+            continue
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="部署 e2e 阶段截屏(演示站)")
     ap.add_argument("--stage", required=True, help="阶段名,如 2d;输出 assets/verification/<stage>/")
@@ -108,11 +146,14 @@ def main() -> int:
                     help="chromium 可执行文件路径(缺省用 Playwright 管理的浏览器)")
     ap.add_argument("--api-smoke", action="store_true",
                     help="先跑一次双头 /api/query/stream 冒烟,非 200/3 行记 FAIL")
+    ap.add_argument("--admin-password", default=None,
+                    help="管理台登录密码(缺省读环境变量 ADMIN_PW;无则管理台三步记 FAIL)")
     args = ap.parse_args()
 
     out = REPO_ROOT / "assets" / "verification" / args.stage
     out.mkdir(parents=True, exist_ok=True)
     ok = True
+    admin_pw = args.admin_password or os.environ.get("ADMIN_PW")
 
     if args.api_smoke and not api_smoke(args.base):
         ok = False
@@ -125,27 +166,29 @@ def main() -> int:
         browser = p.chromium.launch(**launch_kwargs)
         page = browser.new_page(viewport={"width": 1440, "height": 900})
 
+        # 步骤 2 要证明上传超限零出网:全页请求监听(在导航前挂)
+        upload_requests: list[str] = []
+        page.on("request", lambda r: upload_requests.append(r.url)
+                if "/api/upload/stream" in r.url else None)
+
         def shot(name: str) -> None:
             ts = datetime.now(timezone.utc).strftime("%H%MZ")
             path = out / f"{name}-{ts}.png"
             page.screenshot(path=str(path), full_page=True)
             print("shot:", path)
 
-        # 首页 + 批量查询 1.1.1.1 / 8.8.8.8
+        def fail(name: str, msg: str) -> None:
+            nonlocal ok
+            shot(name + "-fail")   # 失败现场留证
+            print(f"FAIL: {msg}", file=sys.stderr)
+            ok = False
+
+        # ── 步骤 1:首页 + 批量查询 ─────────────────────────────
         page.goto(args.base, wait_until="networkidle", timeout=60000)
         shot("home")
-        target = None
-        for css in ("textarea", "input[type='text']", "#ip-input"):
-            try:
-                target = page.locator(css).first
-                target.wait_for(state="visible", timeout=5000)
-                break
-            except Exception:
-                target = None
-                continue
+        target = first_visible(page, ["textarea", "input[type='text']", "#ip-input"])
         if target is None:
-            print("FAIL: 首页没找到查询输入框", file=sys.stderr)
-            ok = False
+            fail("query-input", "首页没找到查询输入框")
         else:
             target.click()
             target.fill("1.1.1.1\n8.8.8.8")
@@ -159,8 +202,7 @@ def main() -> int:
                     btn = None
                     continue
             if btn is None:
-                print("FAIL: 没找到查询按钮", file=sys.stderr)
-                ok = False
+                fail("query-button", "没找到查询按钮")
             else:
                 # P1-2(#1734 评审):点击后用 expect_response 抓
                 # /api/query/stream 的真实状态码,非 200 记 FAIL——
@@ -175,15 +217,137 @@ def main() -> int:
                     page.wait_for_timeout(3000)   # 行上屏动画
                     shot("query-results")
                     if status != 200:
-                        print(f"FAIL: 批量查询 HTTP {status}", file=sys.stderr)
-                        ok = False
+                        fail("query-status", f"批量查询 HTTP {status}")
                 except Exception as e:
                     shot("query-results")
-                    print(f"FAIL: 批量查询无响应/异常: {type(e).__name__}: {e}",
-                          file=sys.stderr)
-                    ok = False
+                    fail("query-response", f"批量查询无响应/异常: {type(e).__name__}: {e}")
 
-        # 管理台 /admin:演示站匿名 = 登录门;逐页签只看不改(演示守卫预期)
+        # ── 步骤 2:上传超限(17MB 合成体,前端预检就地拒,零出网)──
+        # 体是 17MB 的重复字节,在临时目录生成用完即删;前端 validateFile
+        # (>16MiB,#1740)拒在后端 upload_file_stream 之前,不落盘、不出网。
+        upload_alert = None
+        try:
+            with tempfile.TemporaryDirectory(prefix="e2e-overlimit-") as td:
+                big = Path(td) / "overlimit.txt"
+                with open(big, "wb") as f:
+                    f.write(b"1.1.1.1\n" * (OVERLIMIT_BYTES // 8 + 1))
+                    f.truncate(OVERLIMIT_BYTES)
+                # 输入方式切到「File Upload」页签(lookup-tab-file,LookupView
+                # 双页签;FileUpload 只在 file 页签渲染),再把 17MB 体喂给隐藏 input
+                file_tab = first_visible(page, ["#lookup-tab-file"], timeout_ms=5000)
+                if file_tab is None:
+                    fail("upload-tab", "首页没找到 File Upload 页签(#lookup-tab-file)")
+                else:
+                    file_tab.click()
+                file_input = first_visible(
+                    page, ["input[type='file'][accept='.txt,.csv']", "input[type='file']"],
+                    state="attached")   # FileUpload 的 input 是 hidden className,不能等 visible
+                if file_input is None:
+                    fail("upload-input", "首页没找到文件上传入口(input[type=file])")
+                else:
+                    file_input.set_input_files(str(big))   # 隐藏 input 也可设文件
+                    # role=alert 红条就地出「16MB」文案(EN/ZH 双语词条都含 16MB)
+                    upload_alert = first_visible(
+                        page, ["[role='alert']"], timeout_ms=5000)
+                    alert_text = upload_alert.inner_text() if upload_alert else ""
+                    page.wait_for_timeout(500)
+                    shot("upload-too-large")
+                    if upload_alert is None or not re.search(r"16\s*MB", alert_text):
+                        fail("upload-alert",
+                             f"上传超限未出 16MB 拒收文案(role=alert = {alert_text!r})")
+                    elif upload_requests:
+                        fail("upload-network",
+                             f"上传超限竟发了 {len(upload_requests)} 个 /api/upload/stream 请求(应前端预检拒)")
+                    else:
+                        print("upload-too-large: alert 命中 16MB 文案,零 /api/upload/stream 请求")
+        except Exception as e:
+            fail("upload-step", f"上传超限步骤异常: {type(e).__name__}: {e}")
+
+        # ── 管理台登录(有密码才做;2g 起三步都要登录态)────────────
+        logged_in = False
+        page.goto(args.base + "/admin", wait_until="networkidle", timeout=60000)
+        if first_visible(page, ["#admin-password"], timeout_ms=5000) is None:
+            # 登录门没出现 = 已有会话(cookie 残留),直接算登录态
+            logged_in = True
+        elif admin_pw is None:
+            fail("admin-login", "缺管理台密码(--admin-password / ADMIN_PW),登录态三步跳过")
+        else:
+            page.fill("#admin-email", "admin@ipradar.local")
+            page.fill("#admin-password", admin_pw)
+            page.click("form button[type='submit']")
+            try:
+                page.wait_for_selector("#admin-password", state="hidden", timeout=15000)
+                logged_in = True
+            except Exception:
+                fail("admin-login", "登录提交后登录门未消失(密码错或限流)")
+
+        if logged_in:
+            # ── 步骤 3:模型设置页(stage 2g 四次选择器未命中的那步)──
+            # 选择器现读 SettingsModels.tsx:section[aria-label] 用词条
+            # settings.models.title(EN=Models / ZH=模型);页内两行各是
+            # OpsProviderCombobox(带 aria-label 的 input,非 <select>——
+            # 这正是 2g 里 select 探针全落空的原因)。
+            page.goto(args.base + "/admin?tab=settings&sub=models",
+                      wait_until="networkidle", timeout=60000)
+            section = first_visible(
+                page,
+                ["section[aria-label='Models']", "section[aria-label='模型']",
+                 "section:has(h2:text-is('Models'))", "section:has(h2:text-is('模型'))"])
+            if section is None:
+                fail("admin-settings-models", "模型设置页 section 未渲染(aria-label Models/模型)")
+            else:
+                combos = section.locator("input[role='combobox'], input[aria-label]")
+                n_combo = combos.count()
+                page.wait_for_timeout(2000)   # 目录 GET 落地、成本提示补齐
+                shot("admin-settings-models")
+                if n_combo < 2:
+                    fail("admin-settings-models-combo",
+                         f"模型页 section 里只找到 {n_combo} 个下拉(应有 provider/model 两个)")
+                else:
+                    print(f"admin-settings-models: section 命中,{n_combo} 个下拉可见")
+
+            # ── 步骤 4:来源页停用源(greensnow / ip2proxy)「停用原因」行 ──
+            # SourcesPage.tsx:组头默认全收起,行按钮 id=sources-row-<源名>,
+            # 详情展开后 DetailRow label = sources.detail.disabledReason
+            # (EN=Disabled reason / ZH=停用原因),值为 disabledReason.license。
+            page.goto(args.base + "/admin?tab=sources", wait_until="networkidle",
+                      timeout=60000)
+            if first_visible(page, ["h2"], timeout_ms=10000) is None:
+                fail("sources-page", "来源页标题未渲染")
+            else:
+                # 组头点一个 React 就重渲染整列表,预收集的 handle 会失效——
+                # 每次现查第一个仍收起的组头点下去,直到全开(2h 实跑教训:
+                # .all() 一次性收集只展开了第一组,THREAT INTEL 组没开)
+                for _ in range(8):
+                    collapsed = page.locator(
+                        "button[aria-controls^='sources-group-'][aria-expanded='false']")
+                    if collapsed.count() == 0:
+                        break
+                    try:
+                        collapsed.first.click()
+                        page.wait_for_timeout(300)
+                    except Exception:
+                        break
+                for src in ("greensnow", "ip2proxy"):
+                    row = first_visible(page, [f"#sources-row-{src}"], timeout_ms=5000)
+                    if row is None:
+                        fail(f"sources-disabled-{src}", f"来源页找不到 {src} 行")
+                        continue
+                    row.click()
+                    reason = first_visible(
+                        page,
+                        ["text=Disabled reason", "text=停用原因",
+                         "text=Disabled for a license conflict",
+                         "text=许可冲突停用"])
+                    page.wait_for_timeout(500)
+                    shot(f"sources-disabled-{src}")
+                    if reason is None:
+                        fail(f"sources-disabled-{src}-reason",
+                             f"{src} 详情展开后未见「停用原因」行")
+                    else:
+                        print(f"sources-disabled-{src}: 停用原因行可见")
+
+        # ── 步骤 5:管理台页签截图(匿名 = 登录门,演示守卫预期)────
         for tab in ("sources", "keys", "settings"):
             page.goto(args.base + "/admin?tab=" + tab,
                       wait_until="networkidle", timeout=60000)
