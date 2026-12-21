@@ -57,11 +57,13 @@
   ③ 一条 quote 只摘同一处的连续文本,禁止把两处文本拼在一起(如 snippet 与 README 正文);
   ④ 拿不准就缩短引用,短到确定逐字为止;含 URL 的 quote 要么带整条 URL,要么缩到 URL 之外。
   例(证据面原文为 `**Terrarium** is a daily-updated blocklist`):正例 `**Terrarium** is a
-  daily-updated`(星号原样保留,逐字节连续);反例 `Terrarium is a daily-updated`(剥了粗体星号,
-  span 门必败)。
-  span 门对证据面逐字校验:大小写/标点改写/翻译、markdown 记号剥离、两处拼接、引工具没返回过的
-  URL(幽灵 URL)、半真 URL(前缀子串或超集串)均门败。quote 短而定位准即可(一条 snippet/一个
-  标题/一个 URL 足矣)。
+  daily-updated`(星号原样保留,逐字节连续);剥了粗体星号的 `Terrarium is a daily-updated` 也
+  放行(门会把 quote 与证据面同剥记号归一后再比对,记号剥离不再门败——照抄原文仍是首选,
+  归一命中只是兜底)。
+  span 门对证据面逐字校验:大小写/标点改写/翻译、两处拼接、引工具没返回过的
+  URL(幽灵 URL)、半真 URL(前缀子串或超集串)均门败。真实门败例(2026-12-08 生产轮):
+  quote 引了 `https://lafibre.info/4g/plages-ip-mobile/`,该 URL 不在工具返回的证据面里
+  ——幽灵 URL,门必败。quote 短而定位准即可(一条 snippet/一个标题/一个 URL 足矣)。
 - `evidence_ptr`:证据定位,两形:
   - web 搜来的候选:`d2-shortlist-transcript.jsonl:call/<call_id>`(<call_id>=工具返回
     `[call_id=…]` 前缀里的编号,逐字符照抄;你消息流里 tool_use 块的 `c-…` 形同体等效,

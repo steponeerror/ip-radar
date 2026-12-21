@@ -143,7 +143,8 @@ export interface ResultEvidence {
   attributes?: Record<string, AssetStatement[]>;
   threat?: ThreatSummary;
   // 文件哈希行(#1041)才有:后端算好的结论与举报源数,前端不自己推。
-  conclusion?: "malicious" | "not_found" | "benign";
+  // #1667:哈希结论层保留指控档位,只有可疑行的哈希顶层是 suspicious
+  conclusion?: "malicious" | "suspicious" | "not_found" | "benign";
   reporting_source_count?: number;
 }
 

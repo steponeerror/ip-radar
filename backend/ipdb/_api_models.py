@@ -519,8 +519,10 @@ class DbStatusOut(_Out):
     # 源总数单列不截断。契约只加键不减键。
     recent_failures: list[RecentFailureOut] = []
     failure_source_count_7d: int = 0
-    # #1564 评审 P2-4:账的起点(failure_events 首行时刻;无行 = None)。
-    # 部署后头几天 7 天窗口不完整,0 与「满窗零失败」同形,读面用它区分。
+    # #1564 评审 P2-4,#1714 裁②:账的起点(建表时刻,ledger_meta 一次
+    # 写入;存量库首次打开补记,取补记时刻)——零失败也是时刻,读面拿
+    # 它和 now 一比就知道 7 天窗口满没满;不再是首条失败行时刻(prune
+    # 会后移、无行与真零同形)。
     failure_ledger_since: float | None = None
     covered_v6_nets: int
     warming_up: bool

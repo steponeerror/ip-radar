@@ -220,11 +220,15 @@ class RefreshScheduler:
         # 轮到重试,并没有真成功。启动时用持久证据播种 fail_count,next_
         # attempt=0 不改重试节奏(首轮扫描照旧立即到期)。#1564 评审 P1
         # 回修:播种高度改按 failure_events 持久账取 max(_FAIL_COUNT,
-        # consecutive_failures(name))——只数硬失败行,软失败不撑告警线;
-        # 账为空(重启前失败行已过窗/被 prune)时维持 #1574 的下限 2。
-        # 恢复口径 = 文件被成功重写即恢复,不分谁触发(调度器任务、预热、
-        # 手动/批量一视同仁;scan 的槽位到期分支 pop 与 _reconcile 成功
-        # pop 同一规矩)。播种失败只 log 不拦启动(告警侧故障不碰调度,
+        # consecutive_failures(name))——账为空(重启前失败行已过窗/被
+        # prune)时维持 #1574 的下限 2。#1714 裁①:consecutive_failures 已
+        # 改按「一轮算一次」数(同 task_id 多行只算一次),与调度器内存梯
+        # 子同口径;剩两处已知差异,有意不抹平——手动/批量/预热触发的失
+        # 败账里有、内存梯子里没有(重启后的高度仍可能比重启前高一点);
+        # 播种项不带失败类别(首败前告警文案退旧通用口径,= #1574 起现
+        # 状)。恢复口径 = 文件被成功重写即恢复,不分谁触发(调度器任务、
+        # 预热、手动/批量一视同仁;scan 的槽位到期分支 pop 与 _reconcile
+        # 成功 pop 同一规矩)。播种失败只 log 不拦启动(告警侧故障不碰调度,
         # 同 scan 的兑错律)。
         try:
             for seeded_name in _alerts.sources_in_fail_alert():

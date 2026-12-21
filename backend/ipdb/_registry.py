@@ -1395,9 +1395,10 @@ class Registry:
             self.ingest(inp, source, raw)
         for akey in list(inp.attributes.keys()):
             inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
-        # 哈希键不打分(#1041,所有者 2026-12-11 裁:只有恶意和非恶意,不出
-        # 0–100 数字):在 fuse 之前分叉走 _hash_conclusion.conclude,只出三
-        # 种结论之一 + 证据部分。键型在上面已认(is_hash,即 key_info 的哈希
+        # 哈希键不打分(#1041,所有者 2026-12-11 裁:不出 0–100 数字,#1667 起
+        # 只动词不动计票):在 fuse 之前分叉走 _hash_conclusion.conclude,出
+        # malicious / suspicious / not_found / benign 四档结论之一 + 证据部分
+        # (档位映射见 _hash_conclusion.conclusion_of)。键型在上面已认(is_hash,即 key_info 的哈希
         # 判定,_keys.recognize 单一真源),不加参数——三个调用方(main.py
         # 单键/STIX、_stream.py 批量)一个不动;key_info 为 None(认不出的
         # 串)时照旧走 fuse 老路,行为与今日相同。P2-7:去掉 info = key_info

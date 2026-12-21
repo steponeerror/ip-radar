@@ -137,6 +137,11 @@ CREATE TABLE IF NOT EXISTS failure_events (
   -- CREATE TABLE IF NOT EXISTS 单句,老库首次连接自动长表,旧行不动)
 CREATE INDEX IF NOT EXISTS ix_failure_events_source_at ON failure_events(source, at);
 CREATE INDEX IF NOT EXISTS ix_failure_events_at ON failure_events(at);
+CREATE TABLE IF NOT EXISTS ledger_meta (
+  key TEXT PRIMARY KEY, value REAL NOT NULL);
+  -- #1714 裁②:账起点(建表时刻一次写入)——7 天窗口满没满零失败也
+  -- 能答,不靠「首条失败行时刻」(#1714 评审 P2-4:prune 会后移、无行
+  -- 与真零同形);存量库首次打开补记一行,取值见 _ensure_ledger_since。
 """
 
 
@@ -292,21 +297,52 @@ def _make_factory(path: Path) -> Callable[[], sqlite3.Connection]:
         # 并发写 alerts.db,写锁冲突等锁重试而非立即抛错(抛错会被 after_round
         # 外层吞掉);值 = Python sqlite3 缺省 5.0s,写明免得读者当未设。
         conn = sqlite3.connect(str(path), timeout=5.0)
-        # 惰性建表:首次使用即建,IF NOT EXISTS 幂等(空库/存量库同路径)
-        conn.executescript(_SCHEMA)
-        _migrate_content_hash(conn)   # #467:存量库就地补列,见函数注
-        _migrate_size_bytes(conn)     # #1677:存量库就地补列,做法同上
-        # #1677 一次性回填 content_state(每库每进程只跑一次;模块级集合
-        # 挡住每连接重跑——update_events 万级行全表扫不能挂在 145 次/轮的
-        # 连接工厂上。进程重启重跑一次无害:回填只给没有行的源补,有行的
-        # 不动,幂等(design-1677 §2)。)
-        if str(path) not in _backfilled_dbs:
-            _backfill_content_state(conn)
-            conn.commit()   # 回填自提交:调用方可能只读不提交,不能搭车
-            _backfilled_dbs.add(str(path))
-        return conn
+        try:
+            # 惰性建表:首次使用即建,IF NOT EXISTS 幂等(空库/存量库同路径)
+            conn.executescript(_SCHEMA)
+            _migrate_content_hash(conn)   # #467:存量库就地补列,见函数注
+            _migrate_size_bytes(conn)     # #1677:存量库就地补列,做法同上
+            _ensure_ledger_since(conn)    # #1714 裁②:账起点缺则补,见函数注
+            # #1677 一次性回填 content_state(每库每进程只跑一次;模块级集合
+            # 挡住每连接重跑——update_events 万级行全表扫不能挂在 145 次/轮的
+            # 连接工厂上。进程重启重跑一次无害:回填只给没有行的源补,有行的
+            # 不动,幂等(design-1677 §2)。)
+            if str(path) not in _backfilled_dbs:
+                _backfill_content_state(conn)
+                conn.commit()   # 回填自提交:调用方可能只读不提交,不能搭车
+                _backfilled_dbs.add(str(path))
+            return conn
+        except BaseException:
+            # #1748 评审 P2-1:工厂中途抛异常时显式关连接,不靠 traceback
+            # 释放才关(每操作新开连接,连接对象没人接手就是泄漏)。
+            conn.close()
+            raise
 
     return factory
+
+
+def _ensure_ledger_since(conn: sqlite3.Connection) -> None:
+    """#1714 裁②:账起点(ledger_meta 'since' 行)缺则补,值 = 补记那一刻。
+
+    新库:建表即补 = 账从建表开始记,精确。存量库(升级前建的):真实
+    记账起点不可考,取首次打开时刻——宁取晚不谎称更早(窗口下界取晚,
+    读面只会把窗口判得更不完整,不会把不完整判成满窗;宁少算勿多算)。
+    先读后写:只有缺行才 INSERT(每连接都写会让读路径也抢写锁);
+    INSERT OR IGNORE 兑两个线程同时首次打开的并发窗(同 _migrate_content_hash
+    的做法),幂等可重复。INSERT 前 BEGIN IMMEDIATE(同 record_failure /
+    prune / 写账的锁对策,#1748 评审 P2-1):alerts.db 无 WAL(回滚日志
+    模式),deferred 单句 INSERT 持 SHARED 等 RESERVED、先到者 commit 等
+    EXCLUSIVE,是 busy handler 不救的升级死锁形状——直接拿 RESERVED
+    串行化,后到者等 busy_timeout 重试而非互相卡死。"""
+    row = conn.execute(
+        "SELECT value FROM ledger_meta WHERE key = 'since'").fetchone()
+    if row is not None:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    conn.execute(
+        "INSERT OR IGNORE INTO ledger_meta (key, value) VALUES ('since', ?)",
+        (time.time(),))
+    conn.commit()
 
 
 def _connect() -> sqlite3.Connection:
@@ -553,23 +589,26 @@ def observed_interval_h(source: str, now: float,
 
 def stall_threshold_h(stale_days: int, observed_h: float | None,
                       period_h: float | None = None) -> float:
-    """max(stale_days×24, observed×4);observed=None → 纯 stale_days(约束 1)。
+    """max(stale_days×24, min(observed×4, 3×period_h), 2×period_h);
+    period_h=None → 不封顶;observed=None → 实测项取 0(约束 1)。
 
     #1169:声明刷新周期的源(period_h 有值)线抬到 2×声明周期——上游一天
     一发、本地一天一刷后,文件年龄常态就是 ~24h,24h 的 stale_days 线会让
     页面/告警在两轮之间闪一次 stale;漏掉一整轮才算断供。period_h=None
     (旧快照无该键)位等价。
+
+    #1703(裁决 2026-12-21,选项②):声明了 refresh_period_h 的源,实测×4
+    封在 3×声明周期,否则实测中位数一随声明周期拉长,线跟着放大(声明 24h、
+    实测 10 天一变的源线会漂到 40 天)。读数见 facts-1703(docs 仓):现役
+    94 源里三个「声明 24h 实际周更」的源从 ~26.6 天压回 7 天,另两个
+    (rtbh / knock_knock)从 11.9 天压回 3 天,部署当天
+    零源越线;min() 只在实测与声明同时有值时参与,无声明的源行为不变。
+    不设 72h 硬顶——72h 是 #1677 frozen 线的下限,两条线各管各。
     """
     declared_side = 2.0 * period_h if period_h is not None else 0.0
     observed_side = observed_h * _INTERVAL_FACTOR if observed_h is not None else 0.0
-    # #1703(所有者 2026-12-21 裁,facts-1703 选项②):声明了刷新周期的
-    # 源,实测×4 项封到 3×声明周期——声明周期一拉长(如 #1614 firehol
-    # 12h→24h),实测中位跟着迁,线从 48h 放大到约 96h,停更告警随声明
-    # 变迟;封顶后声明源的实测项最多贡献 3×周期。不设硬顶(facts-1703:
-    # 72h/7 天硬顶与真实上游节奏打架,周期性误报);未声明源位等价。
-    # 回放验收(facts-1703):部署当天零源越线。
-    if period_h is not None and observed_side > 3.0 * period_h:
-        observed_side = 3.0 * period_h
+    if period_h is not None and observed_h is not None:
+        observed_side = min(observed_side, 3.0 * period_h)
     return float(max(stale_days * 24, observed_side, declared_side))
 
 
@@ -748,10 +787,14 @@ def failure_summary(now: float, window_s: int = 7 * 86400,
             "SELECT COUNT(DISTINCT source) FROM failure_events"
             f" WHERE at >= ?{soft_clause}{allowed_clause}",
             [lo] + allowed_params).fetchone()[0]
-        # #1564 评审 P2-4:账的起点标记 —— 部署后头几天 7 天窗口不完整,
-        # 0 与「满窗零失败」同形;读面用首行时间区分(无行 = None,是真零)。
-        ledger_since = conn.execute(
-            "SELECT MIN(at) FROM failure_events").fetchone()[0]
+        # #1564 评审 P2-4,#1714 裁②改口径:账的起点标记 = 建表时刻
+        # (ledger_meta 'since' 行,_ensure_ledger_since 落)——部署后头几
+        # 天 7 天窗口不完整,0 与「满窗零失败」同形;拿它和 now 一比就知
+        # 道窗口满没满。不再取 MIN(at):prune 删最早行会把它后移,无行时
+        # 的 None 与「真零」同形,都答不了原问题。
+        row = conn.execute(
+            "SELECT value FROM ledger_meta WHERE key = 'since'").fetchone()
+        ledger_since = row[0] if row else None
     return {
         "generated_at": now,
         "window_s": window_s,
@@ -765,19 +808,36 @@ def failure_summary(now: float, window_s: int = 7 * 86400,
     }
 
 
-def consecutive_failures(source: str) -> int:
-    """上次成功以来的硬失败行数(#1564 §5.2):探测器连败数与调度快照
-    fail_count 的持久口径——进程重启后从账里数,不再归零,部署后不再出
-    假「已恢复」(§2.5)。「上次成功」= update_events 该源末行(无行 = 0,
-    从头数)。"""
+def consecutive_failures(source: str, *, whole_download_only: bool = False) -> int:
+    """上次成功以来失败的刷新任务数(#1564 §5.2,#1714 裁①改口径):
+    探测器连败数与调度快照 fail_count 的持久口径——进程重启后从账里数,
+    不再归零,部署后不再出假「已恢复」(§2.5)。「上次成功」= update_
+    events 该源末行(无行 = 0,从头数)。
+
+    #1714 裁①(2026-12-21):一轮算一次,不按行累加——同一个 task_id 的
+    几行(多清单源 done-但-部分失败逐家一行)只算一次;无 task_id 的行
+    (存量行 / 测试直写)各行各算。剩两处已知差异,代码有意不抹平:
+    手动/批量/预热触发的失败账里有、调度器内存梯子里没有(重启后的高
+    度仍可能比重启前高一点);播种项不带失败类别(首败前告警文案退旧通
+    用口径)。给人看的报告数字(failure_summary.count_7d)照旧按行——
+    那是证据面,逐清单次数正是要看的东西,不驱动自动动作。
+
+    whole_download_only(#1714 裁①+⑤):只数「整源下载失败」行(stage=
+    download 且 feed 为空)——下载失败探测器(_ops_detectors._next_streak)
+    用;建库行与逐清单行不撑下载连败,第一次下载失败不再直接跳档
+    (生产判例 smet_nrd 2026-12-20:两次建库停顿 + 首次下载失败被记成
+    连败 3、severity=high)。"""
     with closing(_connect()) as conn:
         row = conn.execute(
             "SELECT MAX(at) FROM update_events WHERE source = ?",
             (source,)).fetchone()
         last_ok = row[0] if row and row[0] is not None else 0.0
+        stage_clause = (" AND stage = 'download' AND feed IS NULL"
+                        if whole_download_only else "")
         return conn.execute(
-            "SELECT COUNT(*) FROM failure_events"
-            " WHERE source = ? AND soft = 0 AND at > ?",
+            "SELECT COUNT(DISTINCT COALESCE(task_id, 'row:' || id))"
+            " FROM failure_events"
+            " WHERE source = ? AND soft = 0 AND at > ?" + stage_clause,
             (source, last_ok)).fetchone()[0]
 
 
