@@ -73,7 +73,10 @@ ALLOWED_LICENSES = {
 
 _CATEGORIES = ("geo_asn", "threat", "asset", "other")
 _TIERS = ("A", "B", "C")
-_VERDICTS = ("malicious", "suspicious", "informational")
+# verdict 空串(R4,字段映射方案 report.md 2026-12-22 推荐)= 只陈述
+# 属性、不指控(弃权);拼写与 _evidence.py get_insert_data 里
+# 「verdict="" 特判保留」的头注口径一致(R17A-1)。
+_VERDICTS = ("malicious", "suspicious", "informational", "")
 _PARSERS = ("ip_list", "csv")
 _NAME_RE = _re.compile(r"^[a-z][a-z0-9_]*$")
 # single_timestamp_means 合法值 = SourceBase 契约(tests/source_infra/
@@ -101,6 +104,13 @@ _CSV_KEYS = {"delimiter", "header", "skip_lines", "ip_column", "min_count",
 # 数据目录声明文件的错误清单(模块级线程安全;T4 接口读)。
 _ERR_LOCK = _threading.Lock()
 _DATA_ERRORS: list[dict] = []
+
+
+def record_data_error(err: dict) -> None:
+    """追加一条数据目录声明错误(发现期之外的门用:_registry 的元数据
+    契约门对数据目录声明源不炸、只记错,#1795 评审 P2-3)。"""
+    with _ERR_LOCK:
+        _DATA_ERRORS.append(err)
 
 
 def declaration_errors() -> list[dict]:
@@ -148,10 +158,6 @@ def _line_index(text: str) -> dict[str, int]:
     return idx
 
 
-def _key(doc: dict, key: str):
-    return doc.get(key)
-
-
 def _is_int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
@@ -166,6 +172,7 @@ def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset()
                          known_filenames: frozenset[str] = frozenset(),
                          reliability_tiers: frozenset = frozenset(),
                          other_decl_names: frozenset[str] = frozenset(),
+                         other_decl_filenames: frozenset[str] = frozenset(),
                          text: str | None = None) -> list[dict]:
     """校验一份声明文档,返回错误清单 [{file, line, reason}](空 = 合法)。
 
@@ -190,7 +197,7 @@ def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset()
             err(str(k), "未知字段(词汇表 v1 之外的键一律拒绝,打错字不能静默通过)")
 
     def req_str(key: str, *, nonempty: bool = True) -> None:
-        v = _key(doc, key)
+        v = doc.get(key)
         if v is None:
             err(key, "必填字段缺失")
             return
@@ -222,6 +229,8 @@ def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset()
         err("filename", f"要不含 / 或 \\ 的文件名,拿到 {fn!r}")
     elif fn in known_filenames:
         err("filename", f"与 Python 源的数据文件重名 {fn!r}")
+    elif fn in other_decl_filenames:
+        err("filename", f"与另一份声明的数据文件重名 {fn!r}")
     sd = doc.get("stale_days")
     if sd is None:
         err("stale_days", "必填字段缺失")
@@ -250,13 +259,22 @@ def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset()
     att = doc.get("attribution")
     if att is None:
         err("attribution", "必填字段缺失")
-    elif (not isinstance(att, dict) or not att.get("name")
-          or not att.get("url")):
-        err("attribution", f"要 {{name, url}} 且都非空,拿到 {att!r}")
+    elif not isinstance(att, dict):
+        err("attribution", f"要 {{name, url}} 映射,拿到 {att!r}")
+    else:
+        for k in att:
+            if k not in ("name", "url"):
+                err(f"attribution.{k}", "未知键(只许 name / url)")
+        for k in ("name", "url"):
+            v = att.get(k)
+            if not isinstance(v, str) or not v.strip():
+                err(f"attribution.{k}", f"要非空字符串,拿到 {v!r}")
     dl = doc.get("data_license")
     if dl is None:
         err("data_license", "必填字段缺失")
-    elif dl not in ALLOWED_LICENSES:
+    elif not isinstance(dl, str) or dl not in ALLOWED_LICENSES:
+        # 先 isinstance 再查集合:闭集是 frozenset,list/dict 直接 in 会
+        # 抛 unhashable TypeError(不在错误清单路上,数据目录会炸启动)。
         err("data_license",
             f"{dl!r} 不在许可闭集里(加值走评审,见 scripts/check_data_license.py)")
     af = doc.get("authoritative_for", [])
@@ -269,9 +287,9 @@ def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset()
             if f not in ALL_KNOWN and not f.startswith("extra"):
                 err("authoritative_for",
                     f"{f!r} 不是已知字段(须在 _evidence.ALL_KNOWN 里或以 extra 开头)")
-    inf = doc.get("infra_noise_filter", True)
-    if not isinstance(inf, bool):
-        err("infra_noise_filter", f"要布尔(缺省 True),拿到 {inf!r}")
+    infra_noise = doc.get("infra_noise_filter", True)
+    if not isinstance(infra_noise, bool):
+        err("infra_noise_filter", f"要布尔(缺省 True),拿到 {infra_noise!r}")
     if "derived" in doc and not isinstance(doc["derived"], bool):
         err("derived", f"要布尔,拿到 {doc['derived']!r}")
     # cidr_rows(2026-12-22 事实包补):布尔可选,缺省同 SourceBase 现缺省
@@ -312,14 +330,19 @@ def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset()
     ct = doc.get("classification_type")
     if ct is None:
         err("classification_type", "必填字段缺失")
-    elif ct != "other" and ct not in CLASSIFICATION_TYPES:
+    elif ct == "other":
+        pass
+    elif not isinstance(ct, str) or ct not in CLASSIFICATION_TYPES:
+        # 同 data_license:先 isinstance 再查 frozenset,P2-1。
         err("classification_type",
             f"{ct!r} 不在 CLASSIFICATION_TYPES 词表里(注册走 _classification)")
     vd = doc.get("verdict")
     if vd is None:
         err("verdict", "必填字段缺失")
     elif vd not in _VERDICTS:
-        err("verdict", f"要 {'/'.join(_VERDICTS)},拿到 {vd!r}")
+        err("verdict",
+            "要 malicious/suspicious/informational 或空串(只陈述属性、"
+            f"不指控,弃权拼写同 _evidence.py),拿到 {vd!r}")
     parser = doc.get("parser")
     if parser is None:
         err("parser", "必填字段缺失")
@@ -372,11 +395,18 @@ def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset()
     sample = doc.get("sample")
     if sample is None:
         err("sample", "必填字段缺失")
-    elif not isinstance(sample, dict) or not isinstance(sample.get("input"), str) \
-            or not isinstance(sample.get("expect"), list) \
-            or not all(isinstance(x, str) for x in sample["expect"]):
+    elif not isinstance(sample, dict):
         err("sample",
             f"要 {{input: 多行字符串, expect: [IP/CIDR 串]}},拿到 {sample!r}")
+    else:
+        for k in sample:
+            if k not in ("input", "expect"):
+                err(f"sample.{k}", "未知键(只许 input / expect)")
+        if not isinstance(sample.get("input"), str) \
+                or not isinstance(sample.get("expect"), list) \
+                or not all(isinstance(x, str) for x in sample["expect"]):
+            err("sample",
+                f"要 {{input: 多行字符串, expect: [IP/CIDR 串]}},拿到 {sample!r}")
 
     return [{"file": str(path), "line": line_of(e.split(":", 1)[0]),
              "reason": e} for e in errs]
@@ -424,13 +454,13 @@ def _validate_csv_opts(opts: dict, lines: dict, err) -> None:
             for k in mc:
                 if k not in ("column", "value", "store_as"):
                     err(f"csv.min_count.{k}", "未知 min_count 键")
-            col_key_at = mc.get("column")
-            if isinstance(col_key_at, str) and not header:
-                cerr("min_count.column", f"用列名须 header: true")
-            elif not isinstance(col_key_at, str) and \
-                    (not _is_int(col_key_at) or col_key_at < 0):
+            mc_col = mc.get("column")
+            if isinstance(mc_col, str) and not header:
+                cerr("min_count.column", "用列名须 header: true")
+            elif not isinstance(mc_col, str) and \
+                    (not _is_int(mc_col) or mc_col < 0):
                 err("csv.min_count.column",
-                    f"要 0 起列号或列名,拿到 {col_key_at!r}")
+                    f"要 0 起列号或列名,拿到 {mc_col!r}")
             mv = mc.get("value")
             if not _is_int(mv):
                 err("csv.min_count.value", f"要整数,拿到 {mv!r}")
@@ -460,8 +490,34 @@ def _validate_csv_opts(opts: dict, lines: dict, err) -> None:
     ir = opts.get("include_reliability", False)
     if not isinstance(ir, bool):
         cerr("include_reliability", f"要布尔(缺省 false),拿到 {ir!r}")
-    if ipc is None and opts.get("ip_column") is None:
-        pass  # 缺失已在 col_key 里记过
+
+
+def _csv_header_name_errors(doc: dict, header_names: tuple[str, ...],
+                            lines: dict) -> list[str]:
+    """P1-3(#1795 评审):header: true 时,声明里所有字符串列名
+    (ip_column、min_count.column、category_column、columns 与
+    extra_columns 的值)必须出现在样例首行(= 文件表头)里;拼错的名字
+    编译期 ``hdr.get`` 取不到 = 静默丢字段/丢门槛(min_count.column 拼错
+    会让门槛对所有行失效 = 多算,撞哲学 3),这里在校验期抓成显式错。"""
+    errs: list[str] = []
+
+    def chk(key_path: str, v) -> None:
+        if isinstance(v, str) and v not in header_names:
+            errs.append(f"{key_path}: 列名 {v!r} 不在表头 {list(header_names)!r} 里"
+                        "(header: true 时列名拼错会静默丢字段)")
+
+    opts = doc.get("csv") or {}
+    chk("csv.ip_column", opts.get("ip_column"))
+    mc = opts.get("min_count")
+    if isinstance(mc, dict):
+        chk("csv.min_count.column", mc.get("column"))
+    chk("csv.category_column", opts.get("category_column"))
+    for key in ("columns", "extra_columns"):
+        m = opts.get(key)
+        if isinstance(m, dict):
+            for f, c in m.items():
+                chk(f"csv.{key}.{f}", c)
+    return errs
 
 
 # ── 编译 ────────────────────────────────────────────────────────────
@@ -474,7 +530,7 @@ def _compile_ip_list_parse(opts: dict | None):
     prefix = opts.get("prefix")
     split_on = opts.get("split_on")
     column = opts.get("column", 0)
-    sic = tuple(opts.get("strip_inline_comment") or ())
+    inline_syms = tuple(opts.get("strip_inline_comment") or ())
     skip = opts.get("skip_lines", 0)
 
     def parse_raw(self, raw: bytes) -> list[str]:
@@ -492,7 +548,7 @@ def _compile_ip_list_parse(opts: dict | None):
                 if column >= len(parts):
                     continue
                 line = parts[column].strip()
-            for sym in sic:
+            for sym in inline_syms:
                 if sym in line:
                     line = line.split(sym, 1)[0].strip()
             if line:
@@ -648,9 +704,13 @@ def _compile(doc: dict, declared_in: str, path, header_names: tuple[str, ...]):
         attrs["skip_lines"] = skip_lines + (1 if header else 0)
 
         def parse_raw(self, raw: bytes) -> list[str]:
-            # 一行都没解析出来就抛(多半是返回了 200 的报错页,rulings 定死
-            # 规则 5);解析得动则照 CsvSource.parse_raw 原样返回,原始字节
-            # 落盘契约不变。
+            # 一行都没解析出来就抛(rulings 定死规则 5;解析得动则照
+            # CsvSource.parse_raw 原样返回,原始字节落盘契约不变)。
+            # 边界(P2-4,#1795 评审):这个零行门槛只挡得住「整页没有一个
+            # 可解析行」的单行报错页;多行 HTML 每行都会产出 _ip 字典、
+            # 不抛,错误页会落盘、重建时静默空库——多行报错页的收缩保护
+            # (如至少一行 _ip 能被 ipaddress 解析)已裁给另一张票,这里
+            # 不扩行为。
             text = raw.decode(errors="ignore")
             parsed_any = False
             lines = text.splitlines()
@@ -671,7 +731,7 @@ def _compile(doc: dict, declared_in: str, path, header_names: tuple[str, ...]):
     return type("Declared_" + doc["name"], (base,), attrs)
 
 
-def _sample_errors(doc: dict, path, cls, declared_in: str) -> list[str]:
+def _sample_errors(doc: dict, path, cls) -> list[str]:
     """§5 sample 校验:喂 sample.input 给编译后的类,结果必须与
     sample.expect 完全相等(顺序也算)。"""
     sample = doc["sample"]
@@ -721,8 +781,9 @@ def _python_source_profile() -> tuple[frozenset, frozenset, frozenset]:
     """现有 Python 源的 (源名集, 数据文件名集, reliability 档位集)。
 
     只读类属性(dir 扫描同 _discover_sources 口径),不实例化、不建
-    注册表——--validate 命令行与启动发现共用同一份参照系。
-    """
+    注册表——仅供 ``--validate`` 命令行用(启动路径不扫:发现期已有
+    Python 源实例,declared_instances 直接收它们算同一参照系,
+    P2-7 第三份拷贝由此收掉)。"""
     import importlib
     names, filenames, tiers = set(), set(), set()
     sources_dir = _Path(__file__).parent / "_sources"
@@ -746,6 +807,18 @@ def _python_source_profile() -> tuple[frozenset, frozenset, frozenset]:
     return frozenset(names), frozenset(filenames), frozenset(tiers)
 
 
+def _profile_from_sources(sources) -> tuple[frozenset, frozenset, frozenset]:
+    """同 _python_source_profile 的三元组,但从发现期手里已有的 Python
+    源实例取(P2-7,#1795 评审:isinstance/name/fields 筛选的第三份拷贝
+    由此收掉)——启动路径用这个;扫描版只留给 ``--validate`` 命令行。"""
+    names = {s.name for s in sources}
+    filenames = {s.filename for s in sources
+                 if getattr(s, "filename", None)}
+    tiers = {s.reliability for s in sources
+             if getattr(s, "reliability", None) is not None}
+    return frozenset(names), frozenset(filenames), frozenset(tiers)
+
+
 def _scan_dir(d: _Path):
     """目录里每份 *.yaml → (path, doc, text, load_errors)。"""
     out = []
@@ -755,46 +828,38 @@ def _scan_dir(d: _Path):
     return out
 
 
-def validate_dir(d: _Path, known_names, known_filenames, tiers) -> list[dict]:
-    """校验一个目录里的全部声明(含两两重名互查);--validate 用。"""
-    scanned = _scan_dir(d)
-    errs: list[dict] = []
-    seen: set[str] = set()
-    for p, doc, text, load_errs in scanned:
-        errs.extend(load_errs)
-        if doc is None:
-            continue
-        file_errs = validate_declaration(
-            doc, p, known_names=known_names, known_filenames=known_filenames,
-            reliability_tiers=tiers,
-            other_decl_names=frozenset(seen), text=text)
-        errs.extend(file_errs)
-        if not file_errs and isinstance(doc.get("name"), str):
-            seen.add(doc["name"])
-    return errs
-
-
-def declared_instances(data_dir: _Path):
+def declared_instances(data_dir: _Path,
+                       python_sources: list | None = None) -> list:
     """发现期入口:编译两个目录的声明,返回 (源实例列表)。
+
+    python_sources(P2-7,#1795 评审):发现期手里已有的 Python 源实例;
+    传入则重名/档位参照系直接由它们算。``--validate`` 命令行不传,
+    走 _python_source_profile() 扫描。
 
     仓内文件任何失败(校验/编译/样例)→ 收集齐后抛一个 RuntimeError
     (每个文件一段:路径+行号+原因,与元数据契约违规同级);
     数据目录文件失败 → 记入 declaration_errors() 并跳过。
-    仓内 vs 数据目录的名字冲突:数据目录侧记错跳过。
+    仓内 vs 数据目录、声明之间的名字/文件名冲突(P1-1):
+    数据目录侧记错跳过。
     """
     _record_errors([])
-    known_names, known_filenames, tiers = _python_source_profile()
+    if python_sources is None:
+        known_names, known_filenames, tiers = _python_source_profile()
+    else:
+        known_names, known_filenames, tiers = _profile_from_sources(
+            python_sources)
 
     def fmt(errs: list[dict]) -> str:
         return "\n".join(f"  {e['file']}:{e['line']}: {e['reason']}"
                          for e in errs)
 
-    # ① 仓内:fail-loud,错误收集齐再抛
+    # ① 仓内:fail-loud,错误收集齐再抛(P1-1:filename 也在声明间查重)
     repo_dir = repo_decl_dir()
     repo_scanned = _scan_dir(repo_dir) if repo_dir.is_dir() else []
     repo_errs: list[dict] = []
-    repo_ok: list[tuple[dict, _Path]] = []
+    repo_ok: list[tuple[dict, _Path, str]] = []
     repo_names: set[str] = set()
+    repo_filenames: set[str] = set()
     for p, doc, text, load_errs in repo_scanned:
         repo_errs.extend(load_errs)
         if doc is None:
@@ -802,22 +867,28 @@ def declared_instances(data_dir: _Path):
         file_errs = validate_declaration(
             doc, p, known_names=known_names, known_filenames=known_filenames,
             reliability_tiers=tiers,
-            other_decl_names=frozenset(repo_names), text=text)
+            other_decl_names=frozenset(repo_names),
+            other_decl_filenames=frozenset(repo_filenames), text=text)
         if file_errs:
             repo_errs.extend(file_errs)
             continue
-        repo_names.add(doc["name"])
-        repo_ok.append((doc, p))
+        if isinstance(doc.get("name"), str):
+            repo_names.add(doc["name"])
+        if isinstance(doc.get("filename"), str):
+            repo_filenames.add(doc["filename"])
+        repo_ok.append((doc, p, text))
     if repo_errs:
         raise RuntimeError(
             "仓内声明文件校验失败(与元数据契约违规同级,启动即炸;"
             f"{len(repo_errs)} 处):\n{fmt(repo_errs)}")
 
-    # ② 数据目录:记错跳过
+    # ② 数据目录:记错跳过;与仓内、彼此之间查名字与文件名重名
     data_dir_p = data_decl_dir(data_dir)
     data_scanned = _scan_dir(data_dir_p) if data_dir_p.is_dir() else []
     data_errs: list[dict] = []
-    data_ok: list[tuple[dict, _Path]] = []
+    data_ok: list[tuple[dict, _Path, str]] = []
+    data_names: set[str] = set()
+    data_filenames: set[str] = set()
     for p, doc, text, load_errs in data_scanned:
         data_errs.extend(load_errs)
         if doc is None:
@@ -832,12 +903,17 @@ def declared_instances(data_dir: _Path):
         file_errs = validate_declaration(
             doc, p, known_names=known_names, known_filenames=known_filenames,
             reliability_tiers=tiers,
-            other_decl_names=frozenset(repo_names)
-            | frozenset(x["name"] for x, _ in data_ok), text=text)
+            other_decl_names=frozenset(repo_names) | frozenset(data_names),
+            other_decl_filenames=frozenset(repo_filenames)
+            | frozenset(data_filenames), text=text)
         if file_errs:
             data_errs.extend(file_errs)
             continue
-        data_ok.append((doc, p))
+        if isinstance(name, str):
+            data_names.add(name)
+        if isinstance(doc.get("filename"), str):
+            data_filenames.add(doc["filename"])
+        data_ok.append((doc, p, text))
     if data_errs:
         _record_errors(data_errs)
         import logging
@@ -846,42 +922,55 @@ def declared_instances(data_dir: _Path):
                 "declaration skipped %s:%s: %s",
                 e["file"], e["line"], e["reason"])
 
-    # ③ 编译 + 样例校验(样例失败与校验失败同待遇:仓内炸、数据目录跳)
+    # ③ 编译 + P1-3 表头列名检查 + 样例校验(P2-2:仓内错误收集齐、
+    #    循环完再抛,不是第一个坏文件就断;样例失败与校验失败同待遇)
     instances = []
 
-    def build(doc, p, declared_in, is_repo: bool) -> None:
+    def build(doc, p, text, declared_in: str) -> tuple[list[dict], object]:
+        """编译 + 样例对拍;返回 (该文件的错误 dict 清单, 编译类或 None)。"""
         errs: list[str] = []
+        cls = None
         header_names: tuple[str, ...] = ()
         if doc["parser"] == "csv" and doc["csv"].get("header"):
             first = doc["sample"]["input"].splitlines()[0]
-            header_names = tuple(
-                c.strip() for c in next(
-                    _csv.reader([first]),
-                    delimiter=doc["csv"].get("delimiter", ",")) or [])
-        try:
-            cls = _compile(doc, declared_in, p, header_names)
-        except TypeError as e:   # __init_subclass__ 守卫(键声明自洽等)
-            errs.append(str(e))
-        else:
+            rows = _csv.reader([first],
+                                delimiter=doc["csv"].get("delimiter", ","))
+            header_names = tuple(c.strip() for c in next(rows, []) or [])
+        lines = _line_index(text)
+        # P1-3:header: true 时声明里的字符串列名拼错,编译期 hdr.get
+        # 会静默丢字段/丢门槛,在校验期显式抓成错。
+        errs.extend(_csv_header_name_errors(doc, header_names, lines))
+        if not errs:
             try:
-                errs.extend(_sample_errors(doc, p, cls, declared_in))
+                cls = _compile(doc, declared_in, p, header_names)
+                errs.extend(_sample_errors(doc, p, cls))
             except Exception as e:
-                errs.append(f"sample 执行失败: {type(e).__name__}: {e}")
-        if errs and is_repo:
-            raise RuntimeError(
-                f"仓内声明文件编译/样例失败(启动即炸):\n"
-                f"  {p}: {errs[0]}" + "".join(f"\n  {p}: {e}" for e in errs[1:]))
-        if errs:
-            with _ERR_LOCK:
-                _DATA_ERRORS.extend(
-                    [{"file": str(p), "line": 1, "reason": e} for e in errs])
-            return
-        instances.append(cls(data_dir=data_dir))
+                cls = None
+                errs.append(f"编译/样例执行失败: {type(e).__name__}: {e}")
+        out = [{"file": str(p), "line": lines.get(e.split(":", 1)[0], 1),
+                "reason": e} for e in errs]
+        return out, cls
 
-    for doc, p in repo_ok:
-        build(doc, p, "repo", is_repo=True)
-    for doc, p in data_ok:
-        build(doc, p, "data", is_repo=False)
+    repo_build_errs: list[dict] = []
+    repo_cls: list = []
+    for doc, p, text in repo_ok:
+        build_errs, cls = build(doc, p, text, "repo")
+        if build_errs:
+            repo_build_errs.extend(build_errs)
+        else:
+            repo_cls.append(cls)
+    if repo_build_errs:
+        raise RuntimeError(
+            "仓内声明文件编译/样例失败(启动即炸):\n"
+            + fmt(repo_build_errs))
+    instances.extend(cls(data_dir=data_dir) for cls in repo_cls)
+    for doc, p, text in data_ok:
+        build_errs, cls = build(doc, p, text, "data")
+        if build_errs:
+            with _ERR_LOCK:
+                _DATA_ERRORS.extend(build_errs)
+        else:
+            instances.append(cls(data_dir=data_dir))
     return instances
 
 
@@ -902,31 +991,29 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     from ._paths import data_dir as _data_dir
     data_root = _Path(args.data_dir) if args.data_dir else _data_dir()
-    known_names, known_filenames, tiers = _python_source_profile()
-    errors = validate_dir(repo_decl_dir(), known_names, known_filenames, tiers)
+    # P1-2(#1795 评审):--validate 走真实发现路径 declared_instances
+    # (真编译 + 真对拍 sample),接住仓内启动即炸的 RuntimeError,把
+    # 里面 "  <file>:<line>: <reason>" 段解析回 ERR 行;数据目录的错
+    # 在 declaration_errors()。没进错误清单的文件打 OK。
+    # 已知边界:仓内文件有错时 RuntimeError 先抛,数据目录没轮到扫,
+    # 侧的错要修完仓内再看(自检命令,先修第一个红)。
+    errors: list[dict] = []
+    try:
+        declared_instances(data_root)
+    except RuntimeError as e:
+        for m in _re.finditer(r"^ {2}(.+):(\d+): (.*)$", str(e), _re.M):
+            errors.append({"file": m.group(1), "line": int(m.group(2)),
+                           "reason": m.group(3)})
+    errors.extend(declaration_errors())
+    scanned = _scan_dir(repo_decl_dir()) if repo_decl_dir().is_dir() else []
     d = data_decl_dir(data_root)
     if d.is_dir():
-        errors.extend(validate_dir(d, known_names, known_filenames, tiers))
-    # 两个目录互查重名(数据目录侧撞仓内 = 校验失败口径同 §5)
-    repo_names: set[str] = set()
-    for p, doc, _t, _e in (_scan_dir(repo_decl_dir())
-                           if repo_decl_dir().is_dir() else []):
-        if isinstance(doc, dict) and isinstance(doc.get("name"), str):
-            repo_names.add(doc["name"])
-    for p, doc, _t, _e in (_scan_dir(d) if d.is_dir() else []):
-        if isinstance(doc, dict) and isinstance(doc.get("name"), str) \
-                and doc["name"] in repo_names:
-            errors.append({"file": str(p), "line": 1,
-                           "reason": f"name: 与仓内声明重名 {doc['name']!r}"})
-    files = sorted(set(str(e["file"]) for e in errors))
-    for f in files:
-        for e in (x for x in errors if x["file"] == f):
-            print(f"ERR {e['file']}:{e['line']}: {e['reason']}")
-    scanned = (_scan_dir(repo_decl_dir()) if repo_decl_dir().is_dir() else []) \
-        + (_scan_dir(d) if d.is_dir() else [])
-    bad = set(str(e["file"]) for e in errors)
+        scanned.extend(_scan_dir(d))
+    seen_bad = {e["file"] for e in errors}
+    for e in sorted(errors, key=lambda x: (x["file"], x["line"])):
+        print(f"ERR {e['file']}:{e['line']}: {e['reason']}")
     for p, _doc, _t, _e in scanned:
-        if str(p) not in bad:
+        if str(p) not in seen_bad:
             print(f"OK {p}")
     return 1 if errors else 0
 

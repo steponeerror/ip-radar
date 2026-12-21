@@ -185,7 +185,7 @@ def test_sample_mismatch_is_red(tmp_path):
     p = _write(tmp_path, "decl.yaml", text)
     doc = yaml.safe_load(text)
     cls, _ = _compile_valid(text, p)
-    errs = decl._sample_errors(doc, p, cls, "repo")
+    errs = decl._sample_errors(doc, p, cls)
     assert errs and "10.9.9.9" in errs[0] and "198.51.100.9" in errs[0]
 
 
@@ -207,10 +207,85 @@ def test_two_declarations_same_name(tmp_path):
     assert any("重名" in e["reason"] for e in other)
 
 
+def test_two_repo_declarations_same_name_wiring(tmp_path, patched_dirs):
+    """接线级证红(P1-5):declared_instances 跨文件重名接线删掉会绿、
+    现在要红。两份合法但同名的仓内文件 → 抛。"""
+    repo, _data = patched_dirs
+    _write(repo, "a.yaml", VALID_IP_LIST.replace("decl_sample_list", "decl_dup"))
+    _write(repo, "b.yaml", VALID_IP_LIST.replace("decl_sample_list", "decl_dup"))
+    with pytest.raises(RuntimeError) as ei:
+        decl.declared_instances(tmp_path / "dataroot")
+    # a 先登记,b 撞名+撞 filename 都记在 b.yaml(P1-1 同刀覆盖)。
+    assert "b.yaml" in str(ei.value) and "decl_dup" in str(ei.value)
+
+
+def test_two_data_declarations_same_name_skipped_and_recorded(
+        tmp_path, patched_dirs):
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST.replace("decl_sample_list", "decl_dup"))
+    _write(data, "b.yaml", VALID_IP_LIST.replace("decl_sample_list", "decl_dup"))
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert [s.name for s in instances] == ["decl_dup"]   # a 照常编译,b 跳过
+    errs = decl.declaration_errors()
+    assert any("b.yaml" in e["file"] and "decl_dup" in e["reason"]
+               for e in errs)
+
+
 def test_filename_collides_with_python_source(tmp_path):
     text = VALID_IP_LIST.replace("decl_sample_list.txt", "ipsum.txt")
     errs, _p = _validate(tmp_path, text)
     assert any("数据文件重名" in e["reason"] for e in errs)
+
+
+# ── P1-1(#1795 评审):声明之间的 filename 查重 ───────────────
+
+VALID_IP_LIST_B = VALID_IP_LIST.replace(
+    "decl_sample_list", "decl_sample_list_b").replace(
+    "decl_sample_list.txt", "decl_sample_list_b.txt")
+
+
+def test_filename_two_repo_declarations_same(tmp_path):
+    """仓内对仓内:两份声明共用同一数据文件名 = 校验失败。"""
+    errs, _p = _validate(tmp_path, VALID_IP_LIST_B, "b.yaml")
+    assert errs == []
+    other = decl.validate_declaration(
+        __import__("yaml").safe_load(VALID_IP_LIST_B), _p,
+        known_names=NAMES, known_filenames=FILENAMES,
+        reliability_tiers=TIERS,
+        other_decl_filenames=frozenset({"decl_sample_list_b.txt"}),
+        text=VALID_IP_LIST_B)
+    assert any("另一份声明的数据文件重名" in e["reason"] for e in other)
+
+
+def test_filename_repo_vs_data_same_wiring(tmp_path, patched_dirs):
+    """仓内对数据目录:数据目录声明撞仓内 filename → 记错跳过;
+    declared_instances 不接线(other_decl_filenames 不传)会绿。"""
+    repo, data = patched_dirs
+    _write(repo, "repo.yaml", VALID_IP_LIST)
+    _write(data, "data.yaml", VALID_IP_LIST.replace(
+        "name: decl_sample_list\nurl:", "name: decl_data_list\nurl:"))
+    # filename 仍是 decl_sample_list.txt → 撞仓内,P1-1
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert [s.name for s in instances] == ["decl_sample_list"]
+    errs = decl.declaration_errors()
+    assert any("data.yaml" in e["file"]
+               and "另一份声明的数据文件重名" in e["reason"] for e in errs)
+
+
+def test_filename_two_data_declarations_same_wiring(tmp_path, patched_dirs):
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_a"))   # name/filename 都换新 → decl_a.txt
+    _write(data, "b.yaml", VALID_IP_LIST.replace(
+        "name: decl_sample_list\nurl:", "name: decl_b\nurl:").replace(
+        "filename: decl_sample_list.txt", "filename: decl_a.txt"))
+    # b 名字新但 filename 撞 a 的 decl_a.txt
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert [s.name for s in instances] == ["decl_a"]
+    assert any("b.yaml" in e["file"] for e in decl.declaration_errors())
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert [s.name for s in instances] == ["decl_a"]
+    assert any("b.yaml" in e["file"] for e in decl.declaration_errors())
 
 
 # ── 3. ip_list 选项 ────────────────────────────────────────────────
@@ -246,8 +321,14 @@ def test_ip_list_prefix_option(tmp_path):
         "    deny from 203.0.113.7\n    allow from 198.51.100.9\n"
         "    deny from 198.51.100.10",
         '["203.0.113.7", "198.51.100.10"]')
-    errs, _p = _validate(tmp_path, text)
+    errs, p = _validate(tmp_path, text)
     assert errs == [], errs
+    # 证红(P1-5):真编译后喂字节——prefix 解析删了这条会红。
+    cls, _ = _compile_valid(text, p)
+    got = cls(data_dir=tmp_path).parse_raw(
+        b"deny from 203.0.113.7\nallow from 198.51.100.9\n"
+        b"deny from 198.51.100.10\n")
+    assert got == ["203.0.113.7", "198.51.100.10"]
 
 
 def test_ip_list_split_on_column(tmp_path):
@@ -255,13 +336,20 @@ def test_ip_list_split_on_column(tmp_path):
         "  split_on: \",\"\n  column: 1",
         "    a,203.0.113.7\n    b,198.51.100.9\n    c",
         '["203.0.113.7", "198.51.100.9"]')   # 列不够的行跳过
-    errs, _p = _validate(tmp_path, text)
+    errs, p = _validate(tmp_path, text)
     assert errs == [], errs
+    # 证红(P1-5):真编译后喂字节——split_on/column 解析删了这条会红。
+    cls, _ = _compile_valid(text, p)
+    got = cls(data_dir=tmp_path).parse_raw(
+        b"a,203.0.113.7\nb,198.51.100.9\nc\n")
+    assert got == ["203.0.113.7", "198.51.100.9"]
 
 
 def test_ip_list_no_options_matches_default_parse_raw(tmp_path):
+    # P1-5(#1795 评审):skip_lines: 0 让编译路径真跑起来(_compile_ip_list_parse
+    # 对空字典返回 None 沿用基类,那是基类比自己),再和基类缺省对拍。
     text = _ip_list_opts_yaml(
-        "  {}",
+        "  skip_lines: 0",
         "    # c\n    203.0.113.7\n\n    198.51.100.9 # x",
         '["203.0.113.7", "198.51.100.9 # x"]')   # 缺省实现不剥行内注释
     errs, p = _validate(tmp_path, text)
@@ -274,17 +362,37 @@ def test_ip_list_no_options_matches_default_parse_raw(tmp_path):
 
 # ── 4. csv 声明源下载到 HTML → RuntimeError,原始文件不动 ──────────
 
-def test_csv_html_response_raises_and_keeps_old_file(tmp_path):
-    errs, p = _validate(tmp_path, VALID_CSV)
+def test_csv_html_response_raises_and_keeps_old_file(
+        tmp_path, monkeypatch):
+    """P2-4(#1795 评审)测试改法:走 download()(monkeypatch
+    download_file),下载前后 _path 字节级比对——parse_raw 是纯函数,
+    不写盘,旧版只测它证不了「不落盘」。
+    行为本身不改(P2-4 裁定):零行门槛挡得住单行报错页;多行 HTML
+    逐行都能产出 _ip、不抛,收缩保护裁给另一票(边界注释见
+    _declarations.py 的 parse_raw),这里两条都钉住,防将来无声变。"""
+    import ipdb._sources._download as dl_mod
+    errs, _p = _validate(tmp_path, VALID_CSV)
     assert errs == []
-    cls, _ = _compile_valid(VALID_CSV, p)
+    cls, _ = _compile_valid(VALID_CSV, _p)
     inst = cls(data_dir=tmp_path)
-    raw_old = b"OLDDATA-never-touch"
+    raw_old = b"ip,label\n203.0.113.7,mal\n"
     inst._path.write_bytes(raw_old)
-    html = b"<html><body>error 500</body></html>"
+
+    def make_fake(body):
+        def fake_download(url, dest, token=None, **kw):
+            dest.write_bytes(body)
+        return fake_download
+
+    # 单行报错页:零行门槛抛,旧文件字节不动。
+    monkeypatch.setattr(dl_mod, "download_file",
+                        make_fake(b"<html>error 500</html>"))
     with pytest.raises(RuntimeError):
-        inst.parse_raw(html)
+        inst.download()
     assert inst._path.read_bytes() == raw_old
+    # 多行 HTML:已知边界,门槛不抓(逐行产出 _ip),不抛。
+    monkeypatch.setattr(dl_mod, "download_file",
+                        make_fake(b"<html>\n<body>error</body>\n</html>\n"))
+    inst.parse_raw(b"<html>\n<body>error</body>\n</html>\n")  # 不抛 = 边界
 
 
 # ── 5. _discover_sources 两个目录的失败语义 ────────────────────────
@@ -319,7 +427,10 @@ def test_discover_repo_bad_file_raises_listing_each(tmp_path, patched_dirs):
 def test_discover_data_bad_file_skipped_and_recorded(tmp_path, patched_dirs):
     from ipdb import _registry
     _repo, data = patched_dirs
+    # bad 文件用独立源名(P1-5 评审:旧夹具与 good 同名,删 url 规则后
+    # 会被重名规则挡住照样绿,测不到目标规则)。
     _write(data, "bad.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_bad_list").replace(
         "url: https://", "url: gopher://"))
     _write(data, "good.yaml", VALID_IP_LIST)
     sources = _registry._discover_sources(tmp_path / "dataroot")
@@ -337,7 +448,8 @@ def test_data_declared_source_is_private(tmp_path, patched_dirs):
     sources = _registry._discover_sources(tmp_path / "dataroot")
     target = [s for s in sources if s.name == "decl_sample_list"]
     assert target and target[0].declared_in == "data"
-    private = _load_private_names_union(sources)
+    private = _registry._private_names_with_data_decls(
+        _registry._load_private_names(), sources)
     assert "decl_sample_list" in private
     from ipdb._registry import Registry
     reg = Registry(sources=sources, private_names=private)
@@ -345,11 +457,22 @@ def test_data_declared_source_is_private(tmp_path, patched_dirs):
     assert "decl_sample_list" not in allowed
 
 
-def _load_private_names_union(sources):
-    # build_default_registry 的口径:env 私源 ∪ 数据目录声明源
-    return (_registry._load_private_names()
-            | {s.name for s in sources
-               if getattr(s, "declared_in", None) == "data"})
+def test_private_names_helper_is_not_duplicated_formula(
+        tmp_path, monkeypatch):
+    """P1-5(#1795 评审):并集公式只准在 _registry 一处。把 helper 的
+    数据目录腿拆掉,build_default_registry 的私源口径就要变——这里钉
+    helper 本身:declared_in == data 的源并入、repo/无标记的不并。"""
+    from ipdb._registry import _private_names_with_data_decls
+
+    class Fake:
+        def __init__(self, name, declared_in=None):
+            self.name = name
+            self.declared_in = declared_in
+
+    out = _private_names_with_data_decls(
+        {"env_priv"},
+        [Fake("d1", "data"), Fake("r1", "repo"), Fake("plain")])
+    assert out == frozenset({"env_priv", "d1"})
 
 
 # ── 6. 许可闭集两处相等 ────────────────────────────────────────────
@@ -466,3 +589,181 @@ def test_min_count_bad_int_row_still_dropped(tmp_path):
     inst = cls(data_dir=tmp_path)
     assert inst.parse_row(["203.0.113.7", "mal", "abc"]) is None
     assert inst.parse_row(["203.0.113.7", "mal", "2"]) is None
+
+
+# ── 评审回修(#1795 review-1795)补充用例 ───────────────────────
+
+
+# P1-2:--validate 走真实发现路径;这里钉接线级语义:仓内坏 sample
+# (编译/样例阶段)→ 抛且两个坏文件都在消息里;数据目录坏 sample →
+# 跳过且 declaration_errors() 有它。
+
+def test_repo_bad_sample_wiring_raises_for_both(tmp_path, patched_dirs):
+    repo, _data = patched_dirs
+    _write(repo, "bad1.yaml", VALID_IP_LIST.replace(
+        'expect: ["203.0.113.7", "198.51.100.9"]',
+        'expect: ["10.9.9.9"]'))
+    _write(repo, "bad2.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_sample_list_b").replace(
+        "decl_sample_list.txt", "decl_sample_list_b.txt").replace(
+        'expect: ["203.0.113.7", "198.51.100.9"]',
+        'expect: ["10.9.9.8"]'))
+    with pytest.raises(RuntimeError) as ei:
+        decl.declared_instances(tmp_path / "dataroot")
+    msg = str(ei.value)
+    assert "bad1.yaml" in msg and "bad2.yaml" in msg   # P2-2:收集齐再抛
+
+
+def test_data_bad_sample_wiring_skipped_and_recorded(tmp_path, patched_dirs):
+    _repo, data = patched_dirs
+    _write(data, "badsample.yaml", VALID_IP_LIST.replace(
+        'expect: ["203.0.113.7", "198.51.100.9"]',
+        'expect: ["10.9.9.9"]'))
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert instances == []   # sample 不符 = 不生效(§5)
+    errs = decl.declaration_errors()
+    assert any("badsample.yaml" in e["file"] and "10.9.9.9" in e["reason"]
+               for e in errs)
+
+
+# P1-3:header: true 时列名不在样例首行 = 校验失败(拼错列名不静默丢)。
+
+def test_csv_header_misspelled_min_count_column_is_red(tmp_path):
+    """min_count.column 拼错:旧行为走进「列不存在 = 照收」分支,门槛
+    对所有行失效(多算);现在必须报校验失败。"""
+    text = VALID_CSV.replace("column: hits", "column: hitss")
+    errs, _p = _validate(tmp_path, text)
+    assert errs == []   # 字段形状校验不抓(列名是非空字符串)
+    p = _write(tmp_path, "decl.yaml", text)
+    import yaml
+    doc = yaml.safe_load(text)
+    errs2 = decl._csv_header_name_errors(
+        doc, ("ip", "label", "hits", "tags", "asn_col"),
+        decl._line_index(text))
+    assert any("csv.min_count.column" in e and "hitss" in e for e in errs2)
+
+
+@pytest.mark.parametrize("patch,frag", [
+    (lambda d: d.replace("ip_column: ip", "ip_column:ipp").replace(
+        "ip_column:ipp", "ip_column: ipp"), "csv.ip_column"),
+    (lambda d: d.replace("category_column: tags",
+                         "category_column: tagss"), "csv.category_column"),
+    (lambda d: d.replace("is_malicious: label",
+                         "is_malicious: lable"), "csv.columns.is_malicious"),
+    (lambda d: d.replace("asn: asn_col", "asn: asn_col_"),
+     "csv.extra_columns.asn"),
+])
+def test_csv_header_misspelled_column_names_are_red(tmp_path, patch, frag):
+    text = patch(VALID_CSV)
+    p = _write(tmp_path, "decl.yaml", text)
+    import yaml
+    doc = yaml.safe_load(text)
+    header_names = ("ip", "label", "hits", "tags", "asn_col")
+    errs = decl._csv_header_name_errors(doc, header_names,
+                                        decl._line_index(text))
+    assert any(frag in e for e in errs), errs
+
+
+def test_csv_header_name_check_wired_into_declared_instances(
+        tmp_path, patched_dirs):
+    """接线:仓内 header 列名拼错 → 抛;数据目录 → 记错跳过。"""
+    repo, data = patched_dirs
+    _write(repo, "badcol.yaml",
+           VALID_CSV.replace("column: hits", "column: hitss"))
+    with pytest.raises(RuntimeError) as ei:
+        decl.declared_instances(tmp_path / "dataroot")
+    assert "hitss" in str(ei.value)
+    (repo / "badcol.yaml").unlink()   # 仓内修好,再验数据目录侧跳过
+    _write(data, "badcol.yaml",
+           VALID_CSV.replace("name: decl_sample_csv\nurl:",
+                             "name: decl_data_csv\nurl:").replace(
+               "filename: decl_sample_csv.csv",
+               "filename: decl_data_csv.csv").replace(
+               "column: hits", "column: hitss"))
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert instances == []
+    assert any("badcol.yaml" in e["file"] and "hitss" in e["reason"]
+               for e in decl.declaration_errors())
+
+
+# P2-1:非字符串的 data_license / classification_type 不炸校验器
+# (旧实现 list/dict 撞 frozenset 抛 unhashable,不在错误清单路上)。
+
+def test_unhashable_license_and_type_record_not_crash(tmp_path):
+    text = VALID_IP_LIST.replace("data_license: CC-BY-4.0",
+                                 "data_license: [MIT]").replace(
+        "classification_type: blacklist",
+        "classification_type: {a: 1}")
+    errs, _p = _validate(tmp_path, text)
+    assert any("data_license" in e["reason"] for e in errs)
+    assert any("classification_type" in e["reason"] for e in errs)
+
+
+# P2-5:嵌套段的未知键与非字符串值。
+
+def test_attribution_unknown_key_and_non_string_is_red(tmp_path):
+    text = VALID_IP_LIST.replace(
+        "attribution:\n  name: Example Lists\n  url: https://example.com/about",
+        "attribution:\n  name: Example Lists\n  url: https://example.com/about"
+        "\n  bogus: 1")
+    errs, _p = _validate(tmp_path, text)
+    assert any("attribution.bogus" in e["reason"] for e in errs)
+    text2 = VALID_IP_LIST.replace("  name: Example Lists",
+                                  "  name: [Example]")
+    errs2, _p2 = _validate(tmp_path, text2, "b.yaml")
+    assert any("attribution.name" in e["reason"] for e in errs2)
+
+
+def test_sample_unknown_key_is_red(tmp_path):
+    text = VALID_IP_LIST.replace(
+        'expect: ["203.0.113.7", "198.51.100.9"]',
+        'expect: ["203.0.113.7", "198.51.100.9"]\n  bogus: 1')
+    errs, _p = _validate(tmp_path, text)
+    assert any("sample.bogus" in e["reason"] for e in errs)
+
+
+# P2-6:可选顶层字段透传到类属性(T2 迁移全靠它们)。
+
+@pytest.mark.parametrize("patch,attr,value", [
+    (lambda d: d.replace("parser: ip_list",
+                         "parser: ip_list\ndescription: 示例源"), "description",
+     "示例源"),
+    (lambda d: d.replace("parser: ip_list",
+                         "parser: ip_list\nderived: true"), "derived", True),
+    (lambda d: d.replace("parser: ip_list",
+                         "parser: ip_list\nrepublishes: [\"A\", \"B\"]"),
+     "republishes", ("A", "B")),
+    (lambda d: d.replace("parser: ip_list",
+                         "parser: ip_list\nrefresh_period_h: 12"),
+     "refresh_period_h", 12),
+    (lambda d: d.replace("parser: ip_list",
+                         "parser: ip_list\nhoneypot_methodology: true"),
+     "honeypot_methodology", True),
+    (lambda d: d.replace("parser: ip_list",
+                         "parser: ip_list\nsingle_timestamp_means: first_seen"),
+     "single_timestamp_means", "first_seen"),
+    (lambda d: d.replace("parser: ip_list",
+                         "parser: ip_list\nauthoritative_for:"
+                         " [\"malware_name\", \"extra:x\"]"),
+     "authoritative_for", ("malware_name", "extra:x")),
+])
+def test_optional_top_level_fields_pass_through(tmp_path, patch, attr, value):
+    text = patch(VALID_IP_LIST)
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    assert getattr(cls(data_dir=tmp_path), attr) == value
+
+
+# R4(字段映射方案 report.md):verdict 空串 = 只陈述属性、不指控
+# (弃权拼写同 _evidence.py 的 verdict="" 特判)。
+
+def test_verdict_empty_string_compiles_and_survives(tmp_path):
+    text = VALID_CSV.replace("verdict: suspicious", 'verdict: ""')
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    assert cls.verdict == ""   # 空串原样编进类属性,不被丢
+    rows = _csv_data_rows()
+    parsed = cls(data_dir=tmp_path).parse_row(rows[1])
+    assert parsed["verdict"] == ""   # 样例对拍路径上空串也不被丢

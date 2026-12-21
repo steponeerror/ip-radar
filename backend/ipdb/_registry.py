@@ -70,6 +70,13 @@ def _load_private_names() -> frozenset[str]:
     return frozenset(s.strip() for s in raw.split(",") if s.strip())
 
 
+def _private_names_with_data_decls(base, sources) -> frozenset[str]:
+    """#1795 评审 P1-5:私源并集的单一公式——env 私源 ∪ 数据目录声明
+    源(rulings Q4)。build_default_registry 与测试调同一个,公式不抄两份。"""
+    return frozenset(base) | {s.name for s in sources
+                              if getattr(s, "declared_in", None) == "data"}
+
+
 def _discover_sources(data_dir: Path) -> list:
     """Auto-discover source classes in _sources/ directory.
 
@@ -112,15 +119,22 @@ def _discover_sources(data_dir: Path) -> list:
     # 声明源(#1795):仓内 sources.d 失败 → 启动即炸(收集齐再抛);
     # 数据目录 sources.d 失败 → 记错跳过(declaration_errors()),
     # 源 = 私源(build_default_registry 的 private_names 并上)。
-    from ._declarations import declared_instances
+    # P2-3(#1795 评审):声明实例并进同一条元数据契约门,不另抄一份
+    # raise;数据目录侧的元数据问题记进 declaration_errors(),同
+    # 「坏文件跳过不拦启动」语义。
+    from ._declarations import declared_instances, record_data_error
     from ._validate import metadata_problems as _metadata_problems
-    for inst in declared_instances(data_dir):
-        # 元数据契约门对声明源同样生效(#1795 §4:不绕过不复制)。
+    for inst in declared_instances(data_dir, python_sources=sources):
         probs = _metadata_problems(inst)
         if probs:
-            raise RuntimeError(
-                f"元数据契约违规(source {inst.name}): {probs} —— "
-                f"修复声明文件 {getattr(inst, 'declaration_path', '?')}")
+            if getattr(inst, "declared_in", None) == "repo":
+                raise RuntimeError(
+                    f"元数据契约违规(source {inst.name}): {probs} —— "
+                    f"修复声明文件 {getattr(inst, 'declaration_path', '?')}")
+            record_data_error({
+                "file": getattr(inst, "declaration_path", "?"), "line": 1,
+                "reason": f"metadata_problems: {probs}"})
+            continue
         sources.append(inst)
     return sources
 
@@ -2053,9 +2067,8 @@ def build_default_registry() -> Registry:
     # #1747:许可停用(代码钉死)并进禁用集(见 _LICENSE_DISABLED 注)
     inst = Registry(sources=sources,
                     disabled=state["disabled"] | _LICENSE_DISABLED,
-                    private_names=_load_private_names()
-                    | {s.name for s in sources
-                       if getattr(s, "declared_in", None) == "data"},   # spec §4 + #1795:数据目录声明源 = 私源
+                    private_names=_private_names_with_data_decls(
+                        _load_private_names(), sources),   # spec §4 + #1795:数据目录声明源 = 私源(单一公式,P1-5 评审)
                     key_types_enabled=state["key_types"],  # #1371:按类型总开关同源读入
                     pinned_disabled=_LICENSE_DISABLED)     # #1747:拒绝启用 + 落盘剔除
     SOURCE_CATEGORIES.clear()
