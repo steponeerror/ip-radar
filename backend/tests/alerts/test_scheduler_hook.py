@@ -309,10 +309,14 @@ def test_snapshots_passed_to_evaluate(alerts_db, tmp_path, monkeypatch):
         {"name": "a", "stale_days": 3, "content_age_h": 480.0, "fail_count": 2,
          "fail_kind": "download", "fail_kind_count": 2,
          "fail_error": "HTTP 503 service unavailable",
-         "refresh_period_h": None, "reader_error": False},
+         "refresh_period_h": None, "reader_error": False,
+         "content_unchanged_h": 480.0, "content_same_fetches": 1,
+         "content_stall_days": None},
         {"name": "b", "stale_days": 1, "content_age_h": None, "fail_count": 0,
          "fail_kind": "", "fail_kind_count": 0, "fail_error": "",
-         "refresh_period_h": None, "reader_error": False},
+         "refresh_period_h": None, "reader_error": False,
+         "content_unchanged_h": None, "content_same_fetches": 0,
+         "content_stall_days": None},
     ], NOW, None)]
     assert pushes == []
     # S6 接线:env 给路径则透传给 evaluate(未设已验 None)

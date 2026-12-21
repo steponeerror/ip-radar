@@ -430,6 +430,22 @@ ROSTER: list[dict[str, Any]] = [
     # URL 页签已关闭横幅(#1372):contrast_scan 的就绪自检串从 locale 取
     # (#1249 同型),调用形态由 usage-shape 钉住;手册两语没有横幅原句,
     # 不登记(P3-2,#1377 评审:原注释「手册两语转述句登记 keyphrase」与登记内容不符)。
+    # #1677:详情层「内容未变」新行(设计件 §6-3:旧「内容年龄」行其实是
+    # 本地文件年龄,已改名「本地文件年龄 / File age」,同一键改文案;
+    # 新键内容未变 / Unchanged)zh/en 同步 + SourcesPage 引用形态钉住。
+    {
+        "id": "sources-detail-content-unchanged",
+        "why": "#1677:详情层内容未变新行 + 内容年龄改名,zh/en 同步防漂移",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.contentUnchanged"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.detail.contentUnchanged"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.contentUnchanged",
+             "must_match": r't\("sources\.detail\.contentUnchanged"\)',
+             "min_hits": 1,
+             "fix": "SourcesPage 的内容未变行必须经 sources.detail.contentUnchanged 键(#1677);手抄原文 → 零命中,红"},
+        ],
+    },
     {
         "id": "sources-keytype-banner",
         "why": "#1372:URL 页签已关闭横幅的 contrast 自检串同源登记",

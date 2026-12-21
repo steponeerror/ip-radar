@@ -43,6 +43,11 @@ class RootServersSource(Source):
     url = _URL
     filename = "root_servers.cache"
     stale_days = 7
+    # #1677(design-1677 §6-2,所有者 2026-12-21 裁「按推荐」):IANA
+    # named.root(13 台根服务器)几年才改一次却落在 7 天档(缺省线 21 天),
+    # 声明永不(36500 天)不进内容停更告警。声明写在源文件里,谁看源谁
+    # 知道(设计件 §3:不进全局豁免名单)。
+    content_stall_days = 36500
     reliability = 0.99
     authoritative_for = ("service",)
     provenance_tier = "A"                 # A=自采策展(S21):根服务器运营方官方参数

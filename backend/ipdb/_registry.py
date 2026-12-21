@@ -959,6 +959,26 @@ class Registry:
         health["refresh_period_h"] = _period_of(
             stale_days if stale_days is not None else 7,
             getattr(source, "refresh_period_h", None)) / 3600.0
+        # #1677(design-1677 §4):内容未变三键,做法同 content_age_h /
+        # observed_interval_h —— _alerts.content_status fail-soft,未知、
+        # 无状态行、读失败都是 None / 0,/api/sources 不 500。content_stalled
+        # = 是否过了内容停更线(含连续 ≥ 2 次拉取的前提;声明容忍窗口
+        # content_stall_days 同源属性取)。第一版不动状态点与排序,只加行。
+        try:
+            from . import _alerts as _alerts_mod
+            unchanged_h, same_fetches = _alerts_mod.content_status(
+                source.name, now)
+            stalled = (unchanged_h is not None and same_fetches >= 2
+                       and unchanged_h > _alerts_mod.content_stall_threshold_h(
+                           stale_days if stale_days is not None else 7,
+                           getattr(source, "refresh_period_h", None),
+                           getattr(source, "content_stall_days", None)))
+        except Exception as e:
+            logger.warning(f"{source.name} content_state 读取失败: {e}")
+            unchanged_h, same_fetches, stalled = None, 0, False
+        health["content_unchanged_h"] = unchanged_h
+        health["content_same_fetches"] = same_fetches
+        health["content_stalled"] = stalled
         # 只键源状态面(#1069 前置,#1071):key_rows = 键库证据行数
         # (库内一行一条记录,n_keys == n_rows,.count 写的就是这个数;
         # #1071 评审 P2-2);没有键库(has_keys False 或 .count 缺失/
