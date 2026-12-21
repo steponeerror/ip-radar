@@ -35,8 +35,9 @@ canned 报告引用 `2026-06-01-golden-aggregator.md`,CLOSE 的 verify_cited_pre
 不是巡检读数)。
 
 本门的已知红因(诊断随断言输出):①引擎 CLOSE 漏写报告件;②桥断——DOCS_ROOT 不再
-= `ops_root().parent`,报告件落到别处;③运营树 backend/ 或 frontend/ 有未提交改动
-→ 轮内 `sandbox_assert` 红线判轮失败(sandbox_violation;引擎按设计,先提交再跑)。
+= `ops_root().parent`,报告件落到别处;③运营树 backend/ 或 frontend/ 轮内新增未提交改动(#1783 起
+= 相对轮始基线的新增/变化;轮前已有脏不再算轮的账)→ 轮内 `sandbox_assert` 红线判轮失败
+(sandbox_violation;引擎按设计)。
 
 未覆盖(如实):resume 路径(与首轮同一 CLOSE 调用点;v2 侧由既有 node 测试盖
 agent-v2/tests/discover-round.test.mjs、health-e2e.test.mjs)。
@@ -236,8 +237,8 @@ def _diagnose(head, result, logs, reader, rounds):
     lines = [head, f"轮次信封: {json.dumps(result, ensure_ascii=False)[:1200]}"]
     err = result.get("error")
     if isinstance(err, dict) and err.get("code") == "sandbox_violation":
-        lines.append("提示: 运营树 backend/ 或 frontend/ 有未提交改动 —— 轮内 sandbox_assert "
-                     "红线按设计判轮失败(非产出契约缺陷);先提交再跑。")
+        lines.append("提示: 运营树 backend/ 或 frontend/ 有轮内新增未提交改动(#1783 起 = "
+                     "相对轮始基线的新增/变化)—— 轮内 sandbox_assert 红线按设计判轮失败(非产出契约缺陷)。")
     try:
         bridge_docs_root = rounds._spawn_env().get("DOCS_ROOT")
     except Exception as e:  # 诊断面尽力而为(如 agent 配置坏文件)

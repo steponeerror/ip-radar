@@ -12,9 +12,9 @@ skip 门(不满足即 SKIP,绝不 mock 冒充真跑——任务书纪律):
 OPS_MODEL_HEALTH env 钉 glm-5.3-flash(OPS_* 白名单透传;run-health real 面缺省
 resolve 读它)。argv 形状由 test_ops_rounds 单测钉;faux 面由
 test_ops_output_contract.py 集成门钉(零网络零花费)。
-注意:引擎 sandbox_assert(worktree 根 backend/frontend 零改动红线)要求
-worktree 干净——与本仓未提交改动同批跑会 sandbox_violation,这是红线在工作,
-非测试缺陷(先提交再跑)。
+注意:引擎 sandbox_assert(#1783 起判「轮内新增改动」= 相对轮始基线的新增/变化)
+把轮中出现的 backend/frontend 未提交改动判成 sandbox_violation,这是红线在工作,
+非测试缺陷;轮前就有的脏不算轮的账。
 断言面(桥可见的独立真源,不解析信封内部再自证):
 - 轮次信封 ok=true(stdout 单行 JSON,成功面);
 - 报告件落 <ops_root>/packages/(裁④;v2 信封 pkg 位恒 null,件名由 round_id 经
@@ -50,9 +50,9 @@ def _zai_available() -> bool:
 
 pytestmark = [
     # env_dep(retro P1-5 首例,2026-11-03):四重环境依赖——真花钱模型
-    # (glm-5.3-flash ~$0.001/发)+ zai 凭证 + node + 干净 worktree
-    # sandbox 红线(未提交改动同批跑 = sandbox_violation 红,见模块
-    # docstring)。无环境必跳、脏 worktree 必红,均与代码回归无关;
+    # (glm-5.3-flash ~$0.001/发)+ zai 凭证 + node(#1783 回修:轮内新增未提交改动
+    # 仍判 sandbox_violation,见模块 docstring;轮前已有脏不算轮的账,
+    # 不再要求全树净)。无环境必跳,均与代码回归无关;
     # scripts/pytest_ipradar.sh --no-env-dep 可整体退场。
     pytest.mark.env_dep,
     # network(#693,2026-12-01):健康轮真跑真探测全部源 URL(2026-11-30 夜
@@ -85,7 +85,7 @@ def test_health_round_real_run(rounds, tmp_path, monkeypatch):
     # input 位已退役(#558):桥忽略 input,轮号由桥生成
     result = rounds.spawn_round("health", "", on_log=logs.append)
     # 轮次信封(成功面;失败面让断言输出完整信封便于诊断)
-    assert result.get("ok") is True, {"_hint": "若 error.code=sandbox_violation 且 worktree 有未提交改动:这是红线按设计(要求 backend/frontend 零未提交改动),先提交再跑,见模块 docstring", **(result if isinstance(result, dict) else {"result": result})}
+    assert result.get("ok") is True, {"_hint": "若 error.code=sandbox_violation 且轮内有新增未提交改动:这是红线按设计(相对轮始基线的新增/变化,#1783),见模块 docstring", **(result if isinstance(result, dict) else {"result": result})}
     # 报告件:v2 信封 pkg 恒 null,件名由 round_id 经 reportNameOf 命名律换算
     round_id = result["pipeline"]["round_id"]
     m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})-(\d{4})-health", round_id)

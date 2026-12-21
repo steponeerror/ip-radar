@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile as execFileCb, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { runAddRound, AddRoundsDoc, fauxAddBundle } from "../run-add.mjs";
+import { runAddRound, AddRoundsDoc, fauxAddBundle, resolveAddPython } from "../run-add.mjs";
 import { openHarness } from "../entry.mjs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"; // #445:框架词锚(raw storage 读 outcome.status=faulted)
@@ -38,6 +38,11 @@ import { seedAuditSeam, AUDIT_FILENAME } from "./helpers/audit-seam.mjs"; // #47
 
 const execFile = promisify(execFileCb);
 const HERE = path.resolve(import.meta.dirname, "..");
+// 主检出受检路径(lib.sh ROOT 由 lib.sh 落位推导)。行为级注入用例在「隔离副本仓」子进程跑:
+// 编排用例把 ops/agent-v2 + ops/pipeline-core 拷进临时仓并指 IPR_1783_MAIN_BACKEND=副本 backend/,
+// lib.sh 副本的 ROOT 即副本仓根——注入面落在副本里,不污染并行轮次测试的真仓基线窗
+// (2026-12-22 实测:真仓注入令 #1370/#490/#1632/#1563 等并行轮 DELETED/新增误红)。
+const REPO_BACKEND = process.env.IPR_1783_MAIN_BACKEND ?? path.resolve(HERE, "../..", "backend");
 const FIXTURES = path.join(HERE, "fixtures", "add");
 const ROUND = "2026-06-01-0400-add";
 const SOURCE = "sampleblock";
@@ -173,6 +178,85 @@ test("faux 全链冒烟:六相位全绿;沙箱真产物+分支指针+台账行+0
     const q = fs.readFileSync(path.join(w.opsRoot, "queue.md"), "utf8");
     assert.equal((q.match(/\| 2026-/g) ?? []).length, 2, "轮不得写 queue.md");
   } finally { fs.rmSync(w.tmp, { recursive: true, force: true }); }
+});
+
+// ── #1783 评审 P0-1 行为级:基线拍在轮始 VERIFY 相位,非 CLOSE ─────────────────
+// 注入面 = 主检出受检路径 backend/。为不污染并行轮次测试的真仓基线窗,两条注入用例只在
+// 「隔离副本仓」子进程跑(下方编排用例:拷 ops/agent-v2 + ops/pipeline-core 到临时仓,
+// IPR_1783_MAIN_BACKEND 指副本 backend/,副本 lib.sh 的 ROOT=副本仓根);父进程里显式 skip。
+test("#1783 P0-1 行为级:轮中改主检出 backend/ → CLOSE 必红(基线在 VERIFY 轮始已拍,resume 复用)", async (t) => {
+  if (!process.env.IPR_1783_MAIN_BACKEND) return t.skip("仅在隔离副本仓子进程跑(IPR_1783_MAIN_BACKEND;见文件头注),真仓注入会污染并行轮次测试");
+  const w = seedWorld("v2-add-sbx-mid-");
+  const db = path.join(w.tmp, "v2.sqlite");
+  const escape = path.join(REPO_BACKEND, `.ipr-1783-escape-${process.pid}.py`);
+  const run = (e) => execFile(process.execPath, [path.join(HERE, "run-add.mjs"), ROUND, "--source", SOURCE, "--sandbox", w.sandbox, "--fixtures", FIXTURES, "--db", db], { env: e }).then(
+    ({ stdout }) => ({ code: 0, stdout }),
+    (er) => ({ code: er.code, stdout: er.stdout ?? "" }), // 失败终态也回传 stdout(末行 JSON 信封含 error 面)
+  );
+  try {
+    const env = { ...process.env, DOCS_ROOT: w.docsRoot, LEDGER_FILE: path.join(w.opsRoot, "ledger.md"), OPS_V2_CRASH_AFTER_PHASE: "close" }; // 崩在 CLOSE 相位头=VERIFY 基线已拍、断言未跑
+    const kill = (await run(env)).code;
+    assert.ok(kill === null || kill === 137, `期望 CLOSE 相位头 SIGKILL(实得 ${kill})`);
+    const dir = path.join(w.opsRoot, "rounds", ROUND);
+    assert.ok(fs.existsSync(path.join(dir, "00-sandbox-baseline.txt")), "轮始 VERIFY 相位基线工件应已落盘(拍在轮始,非 CLOSE)");
+    delete env.OPS_V2_CRASH_AFTER_PHASE;
+    fs.writeFileSync(escape, "z = 3\n"); // 轮中改主检出受检路径(崩溃窗注入;模型拿编码工具的那一轮的真实逃逸形)
+    const { stdout } = await run(env);
+    const r = JSON.parse(stdout.trim().split("\n").filter((l) => l.startsWith("{")).pop());
+    assert.notEqual(r.ok, true, `轮中改主检出须 CLOSE 红终态:${JSON.stringify(r.error ?? r)}`);
+    assert.equal(r.error?.code, "sandbox_violation", JSON.stringify(r.error ?? r));
+    assert.match(r.error?.message ?? "", new RegExp(`ipr-1783-escape-${process.pid}\\.py`), `红面须含逃逸文件名:${r.error?.message}`);
+  } finally { fs.rmSync(escape, { force: true }); fs.rmSync(w.tmp, { recursive: true, force: true }); }
+});
+
+test("#1783 行为级:轮前已脏(主检出 backend/ 未跟踪文件)、轮中不动 → CLOSE 不红(轮完成)", async (t) => {
+  if (!process.env.IPR_1783_MAIN_BACKEND) return t.skip("仅在隔离副本仓子进程跑(IPR_1783_MAIN_BACKEND;见文件头注),真仓注入会污染并行轮次测试");
+  const w = seedWorld("v2-add-sbx-pre-");
+  const pre = path.join(REPO_BACKEND, `.ipr-1783-predirty-${process.pid}.txt`);
+  fs.writeFileSync(pre, "pre-existing\n"); // #1726 实红样本形:轮始前生产树已有未提交脏
+  try {
+    const r = await runRound(w);
+    assert.equal(r.status, "completed", JSON.stringify(r.error ?? r));
+  } finally { fs.rmSync(pre, { force: true }); fs.rmSync(w.tmp, { recursive: true, force: true }); }
+});
+
+// 编排用例(父进程):隔离副本仓子进程跑上面两条注入用例,子进程绿=副本内注入零外溢。
+test("#1783 行为级编排:隔离副本仓子进程跑注入用例(副本 lib.sh ROOT=副本仓根,零真仓污染)", async (t) => {
+  if (process.env.IPR_1783_MAIN_BACKEND) return t.skip("子进程内不重入编排用例");
+  const os = await import("node:os");
+  const cp = await import("node:child_process");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ipr-1783-isolated-"));
+  try {
+    // 副本层级镜像真仓:repo/ops/{agent-v2,pipeline-core,node_modules(symlink)} + repo/scripts
+    // ——副本内 tests→agent-v2→ops→repo 三级上级推导与真仓一致(lib.sh ROOT、seedAuditSeam
+    // REPO_ROOT、REPO_BACKEND 缺省路径同理,全部落在副本仓根,零真仓污染)
+    const repo = path.join(tmp, "repo");
+    const opsSrc = path.resolve(HERE, ".."); // ops/agent-v2 的上级 = ops/
+    fs.mkdirSync(path.join(repo, "ops"), { recursive: true });
+    for (const d of ["agent-v2", "pipeline-core"]) fs.cpSync(path.join(opsSrc, d), path.join(repo, "ops", d), { recursive: true });
+    fs.symlinkSync(path.join(opsSrc, "node_modules"), path.join(repo, "ops", "node_modules"), "dir"); // @earendil-works 等包从副本仓解析到真 ops/node_modules
+    fs.mkdirSync(path.join(repo, "scripts"), { recursive: true });
+    fs.copyFileSync(path.resolve(opsSrc, "..", "scripts", "audit_same_start.py"), path.join(repo, "scripts", "audit_same_start.py")); // seedAuditSeam 的 REPO_ROOT=副本仓根
+    fs.mkdirSync(path.join(repo, "backend"), { recursive: true });
+    fs.writeFileSync(path.join(repo, "backend", ".gitkeep"), "");
+    // 副本仓须是 git 仓:sandbox_baseline/sandbox_assert 的 git status 与 resolveAddPython 的
+    // git-common-dir 推导都跑在副本仓根;git 起不来(极老 git 无 -b)显式 skip 不伪装绿
+    const gi = cp.spawnSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+    if (gi.status !== 0) return t.skip(`副本仓 git init 失败(${(gi.stderr ?? "").toString().trim().slice(0, 120)})`);
+    const gc = (a) => cp.spawnSync("git", ["-c", "user.name=ipr-1783-test", "-c", "user.email=1783@test.invalid", "-c", "commit.gpgsign=false", ...a], { cwd: repo, encoding: "utf8" });
+    gc(["add", "-A"]);
+    const ci = gc(["commit", "-qm", "isolated copy baseline"]);
+    if (ci.status !== 0) return t.skip(`副本仓基线提交失败(${(ci.stderr ?? "").trim().slice(0, 120)})`);
+    const r = cp.spawnSync(process.execPath,
+      ["--test", "--test-name-pattern", "#1783", "ops/agent-v2/tests/add-round.test.mjs"],
+      { cwd: repo, encoding: "utf8",
+        env: (({ NODE_TEST_CONTEXT, ...rest }) => rest)({ ...process.env, IPR_1783_MAIN_BACKEND: path.join(repo, "backend"),
+          OPS_ADD_PYTHON: resolveAddPython() }), // 副本仓无 backend/.venv(且本仓是 worktree):复用单源推导=主检出 venv;剥 NODE_TEST_CONTEXT——外层 node --test 的子上下文变量会让里层 node --test 判「递归 run」拒跑所有文件
+        timeout: 300_000, maxBuffer: 32 * 1024 * 1024 });
+    const summary = (r.stdout ?? "").split("\n").filter((l) => l.startsWith("#")).join(" | ");
+    assert.equal(r.status, 0, `隔离副本仓子进程须全绿,尾输出:${summary};stderr:${(r.stderr ?? "").slice(-400)}`);
+    assert.equal(r.status === 0 && /# pass 2/.test(r.stdout ?? ""), true, `两条注入用例都应跑且绿;status=${r.status} err=${String(r.error)} stdout_len=${(r.stdout ?? "").length} stderr_tail=${(r.stderr ?? "").slice(-300)} summary=${summary.slice(0, 200)}`);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 // ── ② bench 形态:DOSSIER 跳过(开关位接口,定案 2)──────────────────────
