@@ -27,6 +27,14 @@ class IPtoASNSource(Source):
     # 成功即清零时钟,上游停更结构性不响(#1170 事实包)——降频不影响告警,只省下载/重建。
     # 约束:必须小于 28 天(dbip_city 同款)。
     stale_days = 14
+    # #1677(draft PR,待人裁 Q17):停更容忍窗口 21 天。出处 = 上游调查
+    # (docs 仓 research-1677-causes.md §2.1,2026-12-21 实测):
+    # ip2asn-combined.tsv.gz Last-Modified 冻在 2026-11-01 09:38Z,测量时
+    # 已 50 天没换字节、官网无停更公告——14 天档的缺省停更线 42 天要等
+    # 到 2027-01-09 前后才点名,收窄到 21 天早报。消费方 = #1677 停更检测
+    # 机制(PRR #1744 在途);master 无该机制期间本声明只是类属性,
+    # 钉住测试(test_content_stall_decls.py)保护数值不被误动。
+    content_stall_days = 21
     reliability = 0.90
     single_evidence = True   # one evidence per CIDR → stream load() (OOM guard)
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
