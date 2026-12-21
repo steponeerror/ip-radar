@@ -354,6 +354,27 @@ describe("SourcesPage detail layer (expanded region)", () => {
     expect(translate("zh-CN", "sources.evalExcluded")).toBe("评估禁用");
   });
 
+  // #1677 内容未变行(评审 P2:vitest 断言)——未变时长 + 同拉次数旁证;
+  // 旧 payload 无键 / 无状态行 → “—”(缺省缺态,不造态)。
+  it("unchanged row shows hours with ×N suffix when same fetches ≥ 2 (#1677)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("feodo", {}, { content_age_h: 26, observed_interval_h: 172.8, refresh_period_h: 172.8,
+        content_unchanged_h: 480, content_same_fetches: 5 }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("feodo");
+    // fmtHours(480) = "20.0d";次数 ≥2 时附 (×5)
+    expect(container.querySelector('[data-detail="unchanged"]')!.textContent).toBe("20.0d (×5)");
+  });
+
+  it("unchanged row reads — when the payload predates #1677", async () => {
+    const { container } = renderPage();   // 缺省 mock 的 health 无 content_unchanged_h
+    await expandGroup();
+    openDetail("feodo");
+    expect(container.querySelector('[data-detail="unchanged"]')!.textContent).toBe("—");
+  });
+
   it("renders 'never' for age/period ≥1000d, zh-CN verbatim '从不'", async () => {
     vi.mocked(getSources).mockResolvedValueOnce([
       src("ancient", {}, { content_age_h: 30_000, refresh_period_h: 26_280 }),

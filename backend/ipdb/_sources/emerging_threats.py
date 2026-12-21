@@ -10,7 +10,7 @@ from ._base import IpListSource
 
 class EmergingThreatsSource(IpListSource):
     name = "emerging_threats"
-    # #1622/#1741 数据许可声明(Q26 第二组,待人裁「加」):数据文件头自带
+    # #1622/#1741 数据许可声明(Q26 第二组,2026-12-21 所有者裁「加」):数据文件头自带
     # BSD-3-Clause 版权保留全文(实抓 2026-12-21:
     # https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt 头注;
     # caveat:头注自述内容来自 Spamhaus + DShield + abuse.ch,上游各自许可

@@ -449,6 +449,24 @@ def test_readout_missing_keyed_artifacts_sentinel(tmp_path):
     assert rows and [c.strip() for c in rows[0].strip("|").split("|")][4] == "—"
 
 
+def test_cli_readout_keysets_dir_passthrough(tmp_path, monkeypatch):
+    """--keysets-dir 透传 run_readout(#1674 PR-C,design §3 步 5:旧面
+    补跑把键集指到对照期独立目录,长记忆新旧面不混同一目录);缺省不传
+    = None = 共享根,行为逐字不变。"""
+    import ipdb._eval.__main__ as M
+    got = {}
+
+    def _fake_run(registry, out_dir, **kw):
+        got["keysets_dir"] = kw.get("keysets_dir")
+        return out_dir / "monthly-x.md", [], {"degraded": False}
+
+    monkeypatch.setattr(M, "run_readout", _fake_run)
+    monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path))
+    kdir = tmp_path / "ks"
+    M.main(["--readout", "--keysets-dir", str(kdir)])
+    assert got["keysets_dir"] == kdir
+    M.main(["--readout"])
+    assert got["keysets_dir"] is None
 def test_readout_wires_keyset_errors_into_stats_and_md(tmp_path):
     """review-1758 P2-6/P1-1 接线:run_readout 把键集错名写进
     assembly_stats.keyset_errors(非空才加键,P2-7)、catalog_excluded

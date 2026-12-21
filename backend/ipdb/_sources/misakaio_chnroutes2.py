@@ -18,7 +18,7 @@ from .._evidence import Evidence
 
 class MisakaioChnroutes2Source(IpListSource):
     name = "misakaio_chnroutes2"
-    # #1622/#1741 数据许可声明(Q26 第二组,待人裁「加」):相同方式共享
+    # #1622/#1741 数据许可声明(Q26 第二组,2026-12-21 所有者裁「加」):相同方式共享
     # (CC BY-SA)按 doc/SOURCE-ADMISSION.md 口径可收,导出受相同方式共享
     # 约束。证据:gh api repos/misakaio/chnroutes2 license = CC-BY-SA-4.0
     # (查证 2026-12-21,见 facts-1741-licenses.md;#1622 时的「两说并存
