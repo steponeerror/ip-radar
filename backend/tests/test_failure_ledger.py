@@ -2,8 +2,9 @@
 
 证红用例对照 design-1564 §7:R1 下载 403 / R2 建库 RebuildAborted /
 R4 部分失败逐家一行 / R5 软失败(调度器 done-但-mtime-未变分支)/
-R7 错误文字脱敏 / R9 写账失败不碰状态机 / R8 重启不归零(探测器首败
-即 high);迁移与留存用例照 test_content_hash / test_storage 的写法;
+R7 错误文字脱敏 / R9 写账失败不碰状态机 / R8 重启不归零(#1714 后
+播种只数整源下载失败,首败不再直接跳 high,R8 口径 = 播种保留重启前
+的连败计数,不归零);迁移与留存用例照 test_content_hash / test_storage 的写法;
 并发用例照 design §7.3。归类函数表驱动(R10)也在本文件。
 """
 import sqlite3
@@ -204,7 +205,10 @@ def test_detector_streak_counts_only_whole_download_rows(alerts_env, tmp_path,
     连败 3、severity=high,见 design-1714 §5)。"""
     import ipdb._ops_detectors as det_mod
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
-    for i in range(2):
+    # 造 3 行建库失败(#1748 评审 P2-3:旧行为下 3 恰好撞
+    # DOWNLOAD_FAIL_HIGH_THRESHOLD,播种读数直接跳 high——正是生产判例
+    # smet_nrd 的形状;修后建库行不播种,当次下载首败 = 1,medium)。
+    for i in range(3):
         _alerts.record_failure("smet_nrd", "rebuild", at=100.0 + i,
                                error_text="重建停顿:最后一条输出在 60 分钟前")
     det = det_mod.make_download_fail_detector()
@@ -511,7 +515,9 @@ def test_failure_ledger_since_marks_window_completeness(alerts_env):
     _alerts.record_failure("a", "download", at=t_since - 1, error_text="boom")
     _alerts.record_failure("b", "rebuild", at=time.time(), error_text="boom")
     fs2 = _alerts.failure_summary(time.time())
-    assert fs2["failure_ledger_since"] == pytest.approx(t_since)  # 不随首行动
+    # 精确 ==(#1748 评审 P2-2):REAL 往返逐位相同;approx 的 rel=1e-6
+    # 在 epoch 秒量级容差 ±1764 秒,盖不住「每连接重写起点」这种回归。
+    assert fs2["failure_ledger_since"] == t_since  # 不随首行动
 
 
 def test_legacy_db_backfills_ledger_since_on_first_open(alerts_env):
@@ -526,10 +532,9 @@ def test_legacy_db_backfills_ledger_since_on_first_open(alerts_env):
     fs = _alerts.failure_summary(time.time())
     assert fs["failure_ledger_since"] is not None
     assert fs["failure_ledger_since"] >= t_open - 5
-    # 幂等:再开不后移
+    # 幂等:再开不后移(精确 ==,同上条;approx 盖不住每连接重写的回归)
     assert _alerts.failure_summary(
-        time.time())["failure_ledger_since"] == pytest.approx(
-        fs["failure_ledger_since"])
+        time.time())["failure_ledger_since"] == fs["failure_ledger_since"]
 
 
 # ── #1714 裁④:归类器补认生产真实错误串(design-1714 §4b 语料)──
@@ -558,9 +563,6 @@ def test_classify_production_truncated_download_is_network():
         "download", None, "download",
         "truncated download: https://example.com/ARTEX.txt"
         " — got 13731 of 16608 bytes") == ("network", None)
-
-
-# ── 任务终态写点(R1/R2/R4/R9)───────────────────────────────
 
 
 def test_failed_defensive_code_narrowed_to_download_stage(alerts_env):

@@ -228,11 +228,17 @@ def _make_factory(path: Path) -> Callable[[], sqlite3.Connection]:
         # 并发写 alerts.db,写锁冲突等锁重试而非立即抛错(抛错会被 after_round
         # 外层吞掉);值 = Python sqlite3 缺省 5.0s,写明免得读者当未设。
         conn = sqlite3.connect(str(path), timeout=5.0)
-        # 惰性建表:首次使用即建,IF NOT EXISTS 幂等(空库/存量库同路径)
-        conn.executescript(_SCHEMA)
-        _migrate_content_hash(conn)   # #467:存量库就地补列,见函数注
-        _ensure_ledger_since(conn)    # #1714 裁②:账起点缺则补,见函数注
-        return conn
+        try:
+            # 惰性建表:首次使用即建,IF NOT EXISTS 幂等(空库/存量库同路径)
+            conn.executescript(_SCHEMA)
+            _migrate_content_hash(conn)   # #467:存量库就地补列,见函数注
+            _ensure_ledger_since(conn)    # #1714 裁②:账起点缺则补,见函数注
+            return conn
+        except BaseException:
+            # #1748 评审 P2-1:工厂中途抛异常时显式关连接,不靠 traceback
+            # 释放才关(每操作新开连接,连接对象没人接手就是泄漏)。
+            conn.close()
+            raise
 
     return factory
 
@@ -245,11 +251,16 @@ def _ensure_ledger_since(conn: sqlite3.Connection) -> None:
     读面只会把窗口判得更不完整,不会把不完整判成满窗;宁少算勿多算)。
     先读后写:只有缺行才 INSERT(每连接都写会让读路径也抢写锁);
     INSERT OR IGNORE 兑两个线程同时首次打开的并发窗(同 _migrate_content_hash
-    的做法),幂等可重复。"""
+    的做法),幂等可重复。INSERT 前 BEGIN IMMEDIATE(同 record_failure /
+    prune / 写账的锁对策,#1748 评审 P2-1):alerts.db 无 WAL(回滚日志
+    模式),deferred 单句 INSERT 持 SHARED 等 RESERVED、先到者 commit 等
+    EXCLUSIVE,是 busy handler 不救的升级死锁形状——直接拿 RESERVED
+    串行化,后到者等 busy_timeout 重试而非互相卡死。"""
     row = conn.execute(
         "SELECT value FROM ledger_meta WHERE key = 'since'").fetchone()
     if row is not None:
         return
+    conn.execute("BEGIN IMMEDIATE")
     conn.execute(
         "INSERT OR IGNORE INTO ledger_meta (key, value) VALUES ('since', ?)",
         (time.time(),))
