@@ -208,7 +208,11 @@ def _stub_source(name, enabled=True):
         "stale_days": 7,
         "health": {"name": name, "loaded": True, "record_count": 1,
                    "last_updated": None, "is_stale": False, "covered_ips": 0,
-                   "covered_v6_nets": 0, "error": None},
+                   "covered_v6_nets": 0, "error": None,
+                   # #1677 内容未变三键(SourceHealthOut 已声明;fail-soft
+                   # 未知 → None / 0 / False,同 _registry.source_info 口径)
+                   "content_unchanged_h": None, "content_same_fetches": 0,
+                   "content_stalled": False},
     }
 
 
@@ -226,6 +230,11 @@ def test_get_sources_route_returns_list(monkeypatch, client_as_admin):
     # 聚合层给每项追加 eval 字段(无报告 → None,spec §5.2);桩原样透传
     body = resp.json()
     assert body == [{**stub, "eval": None}]
+    # #1677:新字段真比——内容未变三键随响应透传,不被序列化默值吞掉
+    health = body[0]["health"]
+    assert health["content_unchanged_h"] is None
+    assert health["content_same_fetches"] == 0
+    assert health["content_stalled"] is False
 
 
 def test_patch_source_route_calls_set_enabled(monkeypatch, client_as_admin):

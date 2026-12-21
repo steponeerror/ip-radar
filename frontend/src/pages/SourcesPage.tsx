@@ -743,6 +743,17 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                           const fmtDetailHours = (h: number | null | undefined) =>
                             h == null ? "—" : h >= NEVER_H ? t("sources.detail.never") : fmtHours(h);
                           const ageStr = fmtDetailHours(s.health.content_age_h);
+                          // #1677:内容未变行 —— 未变时长,拉到 ≥2 次时附次数
+                          // 旁证(与后端 frozen 前提同口径);null = 旧 payload /
+                          // 无状态行 → "—"(同 content_age_h 的缺省)。
+                          const unchanged = s.health.content_unchanged_h;
+                          const unchangedStr =
+                            unchanged == null
+                              ? "—"
+                              : fmtDetailHours(unchanged)
+                                + ((s.health.content_same_fetches ?? 0) > 1
+                                  ? ` (×${s.health.content_same_fetches})`
+                                  : "");
                           const periodStr = s.health.refresh_period_h == null
                             ? "—"
                             : s.health.refresh_period_h >= NEVER_H
@@ -951,6 +962,14 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                   <DetailRow label={t("sources.detail.contentAge")}>
                                     <span data-detail="age" className="font-mono tabular-nums">
                                       {ageStr}
+                                    </span>
+                                  </DetailRow>
+                                  {/* #1677:内容未变(设计件 §6-3:旧「内容年龄」行
+                                      其实是本地文件年龄,已改名;本行才是真内容年龄。
+                                      第一版不动状态点与排序,只加一行。) */}
+                                  <DetailRow label={t("sources.detail.contentUnchanged")}>
+                                    <span data-detail="unchanged" className="font-mono tabular-nums">
+                                      {unchangedStr}
                                     </span>
                                   </DetailRow>
                                   <DetailRow label={t("sources.detail.refreshPeriod")}>

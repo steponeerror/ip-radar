@@ -347,6 +347,11 @@ class SourceHealthOut(_Out):
     covered_v6_nets: int = 0
     error: Optional[str] = None
     feeds: Optional[list[FeedHealthOut]] = None   # 多 feed 源(如 cloud_ranges);单 feed 源不填
+    # #1677:内容未变三键(设计件 §4;None/False = 未知或未过线,
+    # 缺省默认保旧 payload 形状兼容——旧前端按可选键读)。
+    content_unchanged_h: Optional[float] = None
+    content_same_fetches: Optional[int] = None
+    content_stalled: Optional[bool] = None
 
     @model_serializer(mode="wrap")
     def _omit_null_feeds(self, handler):
