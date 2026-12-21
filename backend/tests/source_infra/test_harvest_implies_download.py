@@ -106,6 +106,14 @@ EXEMPT: dict[str, str] = {
         "_jsonl.has_row 共享骨架),#1281 收口,没有自己的暂存-确认 "
         "download()"
     ),
+    "validin_phish_feed": (
+        "明文行表(一行一个域名,带路径 / scheme / 端口的行取主机入域名"
+        "键);走基类默认 download(),内容守卫走 #1164 的可覆写 "
+        "validate_content(本源覆写两关:活性探针(首条非空非注释行取主机过 "
+        "normalize_domain)/ 缩水守卫(新字节数 × 5 < 旧字节数拒,"
+        "ransomware_live 先例)),#1804 接入,没有自己的暂存-确认 "
+        "download()"
+    ),
     "phishdestroy": (
         "明文行表(一行一个域名,带路径 / scheme / 端口的行取主机入域名"
         "键);走基类默认 download(),内容守卫走 #1164 的可覆写 "
