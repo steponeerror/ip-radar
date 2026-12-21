@@ -89,12 +89,15 @@ export async function openHarness(opts = {}) {
     settings: HARNESS_SETTINGS,
     // #445:框架判 faulted → 轮目录终态镜像(failed/faulted)。真源取 Journal(终态记录被
     // 框架去 checkpoint);Journal 空=无已提交相位证据(open 恢复面),不写(宁少算)。
-    onReport: (error, info) => {
-      if (info?.type !== "task_faulted") return;
-      const write = faultedMirrorFor(info.task?.kind);
-      const journaled = faultedTasks.get(info.task?.id);
+    // 1.10.0 起 onReport 单参:一个 Report 对象({kind, task, reason, error},harness.js safeReport
+    // `onReport({...info, error})`;旧 1.4 双参 (error, info) + info.type 存形已废——不换形则
+    // 守卫恒真 return,#445 faulted 镜像静默不写,门实测三用例红)。
+    onReport: (report) => {
+      if (report?.kind !== "task_faulted") return;
+      const write = faultedMirrorFor(report.task?.kind);
+      const journaled = faultedTasks.get(report.task?.id);
       if (!write || !journaled) return;
-      write(journaled.input, journaled.checkpoint, info.reason ?? "faulted");
+      write(journaled.input, journaled.checkpoint, report.reason ?? "faulted");
     },
   }, BACKGROUND_CONTEXT);
   harness.observeCommits({ advance: (publication) => { // #445 Journal(同步观察,不阻塞不调 Session API;pi-durable 1.10.0 subscribeCommits→observeCommits)
