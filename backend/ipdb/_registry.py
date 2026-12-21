@@ -242,9 +242,11 @@ def _apply_lineage_anchors(sources):
     _discover_sources)都启动即炸(元数据契约同款 fail-loud:
     _validate.metadata_problems 先例;宁少算的反面是不许静默漏)。
     #556 9b:状态进实例,本函数改为收 sources 参数的模块级纯函数。
-    T4a-3:计算半边拆到 _lineage_anchor_table(运行期重扫先算后写)。"""
+    T4a-3:计算半边拆到 _lineage_anchor_table(运行期重扫先算后写);
+    本函数仍是先算后清后灌,失败路径不动表(既有断言)。"""
+    anchors = _lineage_anchor_table(sources)   # 会抛,抛了表不动
     _lo.LINEAGE_ANCHORS.clear()
-    _lo.LINEAGE_ANCHORS.update(_lineage_anchor_table(sources))
+    _lo.LINEAGE_ANCHORS.update(anchors)
 
 
 def _publisher_table(sources) -> dict[str, str]:
@@ -282,9 +284,11 @@ def _apply_publishers(sources):
     是不许静默漏):①非字符串 / 空 / 带首尾空白;②与源名不同的值只有
     它自己一个源在用——同属一家的另一家没写或写岔了,这条声明不起任何
     作用。不设运营方名单(中央抄一份会漂,同 DERIVED_SOURCES 的理由)。
-    失败路径不动表。T4a-3:计算半边拆到 _publisher_table。"""
+    失败路径不动表。T4a-3:计算半边拆到 _publisher_table(先算后清后
+    灌,失败路径不动表)。"""
+    publishers = _publisher_table(sources)   # 会抛,抛了表不动
     _lo.SOURCE_PUBLISHERS.clear()
-    _lo.SOURCE_PUBLISHERS.update(_publisher_table(sources))
+    _lo.SOURCE_PUBLISHERS.update(publishers)
 
 
 def _calibrated_overrides(path=None) -> dict[str, float]:
