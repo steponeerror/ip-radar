@@ -285,8 +285,11 @@ def _backfill_content_state(conn: sqlite3.Connection) -> None:
             if h != newest_hash:
                 break
             run.append(at)
+        # OR IGNORE 兑并发窗(评审 P2):backend 与 cron 进程同时首连,
+        # have 读完后另一进程可能已插入同一源——撞 UNIQUE 静默跳过,
+        # 不从工厂抛 UNIQUE constraint(该路径不在 _write_op 重试内)。
         conn.execute(
-            "INSERT INTO content_state (source, content_hash, first_seen,"
+            "INSERT OR IGNORE INTO content_state (source, content_hash, first_seen,"
             " same_fetches, last_seen, size_bytes) VALUES (?, ?, ?, ?, ?, NULL)",
             (src, newest_hash, run[-1], len(run), events[0][0]))
 
@@ -479,7 +482,10 @@ def observe_update(source: str, mtime: float,
             # 首见/最近一次都用它(不是扫描时刻——时钟回拨不产生假首见)。
             # 哈希与上一行相同 → 次数加一、刷新「最近一次」;不同(或首次)
             # → 换行(首见 = 本条事件时刻,次数 = 1);指纹算不出(None)
-            # → 不算「相同」,状态行清空,下次拿到指纹重新起算。没落新
+            # → 不算「相同」,状态行清空,下次拿到指纹重新起算。注意:清空
+            # 后 content_unchanged_h 为 None,frozen 判否——若源此刻已有
+            # frozen 告警,会出现一次假「已恢复」(指纹读不到 = 无证据,
+            # 不把读不到当「已变」;宁少算,哲学 2)。没落新
             # 事件(扫描轮多数如此)content_state 原样不动。
             if recorded:
                 if new_hash is None:
@@ -622,9 +628,9 @@ def content_stall_threshold_h(stale_days: int,
     #1664 sgitf 的 12h 档自动跟过来);72h 下限吸收周末安静一阵的日更
     源(回放读数:48h 会多点 spamhaus,72h 历史告警 7→3 次)。声明了
     容忍窗口(content_stall_days,写在源文件里)直接用声明值×24——
-    允许收紧也允许放宽(design-1677 §3「声明值小于缺省也照声明」):
-    天然低频源(root_servers)声明永不,档位快内容天生的源(cdn_edges)
-    先声明 60 天看一个月。
+    允许收紧也允许放宽(design-1677 §3「声明值小于缺省也照声明」);
+    上面的 21 / 36500 只是示例值——逐源声明待所有者裁(2026-12-21 现状:
+    只有 iptoasn 声明 content_stall_days = 21,可撤可留)。
 
     函数内惰性 import _scheduler._period_of:顶层互导成环(同
     _registry.source_info 的 _alerts 惰性 import 缘由)。

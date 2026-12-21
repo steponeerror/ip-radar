@@ -269,6 +269,24 @@ def test_health_failure_still_records_event_without_count(
         ("x", OLD, None), ("x", NOW + 100.0, None)]
 
 
+def test_scan_same_bytes_run_grows_content_state(alerts_db, tmp_path):
+    """#1677(design §5 第 1 条必写面):sch.scan + os.utime 回同一份字节
+    ——文件被重写成同样内容、utime 推 mtime,第二轮 scan 落新事件
+    (mtime 前进)而指纹相同 → content_state 次数加一、首见不动。
+    与直调 observe_update 的用例互补:走真调度入口。"""
+    src = _make_src("x", tmp_path, mtime=OLD)
+    sch, _ = _make_scheduler([src])
+    sch.scan(now=NOW)                       # 种子(首见 = OLD)
+    src._path.write_text("x")               # 同字节重写(真重写文件)
+    src.set_mtime(OLD + 3600.0)             # os.utime 推 mtime
+    sch.scan(now=NOW + 60.0)
+    with closing(sqlite3.connect(str(alerts_db))) as conn:
+        row = conn.execute(
+            "SELECT first_seen, same_fetches FROM content_state"
+            " WHERE source = 'x'").fetchone()
+    assert row == (OLD, 2)                  # 首见不迁,次数 +1
+
+
 # ── 轮末告警周期:快照 / evaluate / push / prune ──
 
 def test_snapshots_passed_to_evaluate(alerts_db, tmp_path, monkeypatch):

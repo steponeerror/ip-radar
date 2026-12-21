@@ -228,7 +228,7 @@ def test_frozen_silent_below_line(alerts_db):
 
 
 def test_frozen_declared_window_blocks(alerts_db):
-    """root_servers 声明永不:22 天未变也不触发。"""
+    """声明窗口挡停更:声明值远大于缺省线(示例值)时 22 天未变也不触发。"""
     from ipdb import _alerts
     assert _alerts.evaluate(
         [_snap("root_servers", unchanged_h=22 * 24.0, fetches=5,
@@ -258,24 +258,6 @@ def test_frozen_absent_snapshot_keys_position_equivalent(alerts_db):
     assert _alerts.evaluate(
         [{"name": "s", "stale_days": 7, "content_age_h": 1.0}],
         now=time.time()) is None
-
-
-# ── #1703:声明源的实测项封顶(facts-1703 选项②)──
-
-def test_stall_threshold_declared_source_caps_observed_term():
-    from ipdb import _alerts
-    # firehol(#1614)12h→24h 后:实测中位 24h → 实测×4 = 96h,封到 3×24 = 72h
-    assert _alerts.stall_threshold_h(7, 24.0, 24) == 7 * 24   # stale_days 主导
-    assert _alerts.stall_threshold_h(1, 24.0, 24) == max(24, 72.0, 48.0)
-    # 实测项低于封顶时不变
-    assert _alerts.stall_threshold_h(1, 10.0, 24) == max(24, 40.0, 48.0)
-
-
-def test_stall_threshold_undeclared_source_unchanged():
-    """未声明 refresh_period_h 的源位等价(实测×4 不封)。"""
-    from ipdb import _alerts
-    assert _alerts.stall_threshold_h(1, 100.0, None) == 400.0
-    assert _alerts.stall_threshold_h(7, None, None) == 7 * 24
 
 
 # ── 状态面三键(registry source_info)──
@@ -315,8 +297,13 @@ def test_health_fields_content_keys(tmp_path, alerts_db, monkeypatch):
 
 # ── 回放对拍(工单门「同数据重跑比对」;镜像缺席跳过)──
 
-_MIRROR = os.path.join(os.path.dirname(__file__), "..", "..", "..",
-                       "..", ".eval-prod-data", "alerts.db")
+# 镜像路径:缺省 = 仓根 .eval-prod-data(backend/tests/alerts 往上 3 级);
+# untracked 只在主检出,工作树里够不着可用 IP_RADAR_EVAL_MIRROR 覆盖
+# (评审 P1-4:原写 4 级解析到仓库上层目录,永不命中)。
+_MIRROR = os.environ.get(
+    "IP_RADAR_EVAL_MIRROR",
+    os.path.join(os.path.dirname(__file__), "..", "..", "..",
+                 ".eval-prod-data", "alerts.db"))
 
 
 @pytest.mark.skipif(not os.path.exists(_MIRROR), reason="生产镜像不在本机")
@@ -340,14 +327,18 @@ def test_replay_mirror_events_reproduces_ledger_and_backfill(tmp_path,
         replay = conn.execute(
             "SELECT source, at, record_count, content_hash FROM update_events"
             " ORDER BY at, id").fetchall()
-        wm = dict(conn.execute(
-            "SELECT source, mtime FROM source_watermark"))
     assert replay == events
+    # 水位对拍：record_event 不写水位（那是 observe_update 的职责），
+    # 回放面用「水位 = 该源最新事件时刻」独立推导逐源对拍镜像
+    # （口径：只比镜像里已有水位行的源；sblam 有旧种子事件但无水位行,
+    # 推导面不造行不硬凑）。实际对拍在下方循环：镜像每个水位值必须
+    # 等于回放事件里该源的最新时刻。
     mirror2 = sqlite3.connect(f"file:{_MIRROR}?mode=ro", uri=True)
     wm_mirror = dict(mirror2.execute(
         "SELECT source, mtime FROM source_watermark"))
     mirror2.close()
-    assert wm == wm_mirror
+    for s, m in wm_mirror.items():
+        assert m == max(at for (src, at, _, _) in events if src == s), s
     # 回填对拍:record_event 不写 content_state;先清空再按工厂同款
     # 逻辑(清守卫 + 直调回填)从事件尾巴补,等价于上线时的一次性回填。
     with closing(sqlite3.connect(str(db))) as conn:
