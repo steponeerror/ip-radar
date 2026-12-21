@@ -325,8 +325,6 @@ def test_replay_mirror_events_reproduces_ledger_and_backfill(tmp_path,
     """把镜像 update_events 的 (source, at, record_count, content_hash)
     逐条经 record_event 回放进新库:事件账与水位逐行一致(改记录不改变
     现有输出,工单门);content_state 首见/次数等于独立尾巴计算
-    (内容无关)与水位逐行一致(改记录不改变
-    现有输出,工单门);content_state 首见/次数等于独立尾巴计算
     (tier_summary3 算法:尾部连续同非空哈希,verify-1677 口径)。"""
     from ipdb import _alerts
     mirror = sqlite3.connect(f"file:{_MIRROR}?mode=ro", uri=True)
