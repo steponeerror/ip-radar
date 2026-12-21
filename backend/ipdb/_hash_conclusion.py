@@ -26,7 +26,9 @@ def conclusion_of(observations: list) -> tuple[str, int]:
     规则(#1667 起,原设计稿 §5.1 三词 + 可疑档):有恶意行 →
     malicious;没有恶意行、只有可疑行 → suspicious(读法乙:suspicious
     是现成的态,不算新词);两者都没有、有良性行 → benign;什么行都没
-    有(只有 informational)→ not_found(今天不可达,用例钉住)。
+    有(只有 informational)→ not_found(今天没有源只给 informational 哈希
+    行;#1667 前带哈希行的源 verdict 恒 malicious,本 PR 起 loldrivers 会给
+    suspicious;用例钉住)。
     举报源数照旧 = 所有指控章行(两档都算,Q3 裁:举报 = 指控章)的源
     里去掉聚合器源(转载别人清单的不算举报,名单单一真源 =
     _logodds.DERIVED_SOURCES,只对表、不碰系数运算)。
@@ -43,7 +45,8 @@ def conclusion_of(observations: list) -> tuple[str, int]:
         conclusion = "benign"
     else:
         # 只有 informational 行也落这里 → not_found:设计稿 §5.1 表的字面结果,
-        # 今天不可达(三个带哈希行的源 verdict 恒 malicious);用例钉住。
+        # 今天没有源只给 informational 哈希行(带哈希行的源不是恒 malicious,
+        # loldrivers 给 suspicious);用例钉住。
         conclusion = "not_found"
     n_sources = len({_lo.publisher_of(o.source) for o in accusing
                      if o.source not in _lo.DERIVED_SOURCES})
