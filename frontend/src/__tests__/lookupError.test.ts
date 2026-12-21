@@ -40,6 +40,16 @@ describe("errorToBanner (U1 错误映射)", () => {
     expect(b).toEqual({ key: "lookup.error.bad_request" });
   });
 
+  // #1769:全局上传体帽超限 413 → 主行复用 fileUpload.tooLarge(与前端
+  // 预检同文案),信封 message 冗余不上次要行
+  it("413 payload_too_large → fileUpload.tooLarge 键,无冗余 detail", () => {
+    const b = errorToBanner(
+      apiErr({ message: "Request body exceeds 16MB limit", status: 413, code: "payload_too_large" }),
+      "lookup.queryFailed",
+    );
+    expect(b).toEqual({ key: "fileUpload.tooLarge" });
+  });
+
   it("400 invalid_ip → invalid_ip 键,保留含具体 IP 的 message 作次要行", () => {
     const b = errorToBanner(
       apiErr({ message: "not a valid IP: 999.1.1.1", status: 400, code: "invalid_ip" }),

@@ -779,8 +779,8 @@ def test_query_stream_oversized_content_length_rejected_before_body():
     r = client.post("/api/query/stream",
                     content=b"",
                     headers={"Content-Length": str(60 * 1024 * 1024)})
-    assert r.status_code == 400
-    assert "50" in r.json()["error"]["message"] or "exceed" in r.json()["error"]["message"].lower()
+    assert r.status_code == 413  # #1769:大小拒换 413
+    assert "exceed" in r.json()["error"]["message"].lower()
 
 
 def test_upload_stream_oversized_content_length_rejected_before_body():
@@ -788,7 +788,7 @@ def test_upload_stream_oversized_content_length_rejected_before_body():
     r = client.post("/api/upload/stream",
                     content=b"",
                     headers={"Content-Length": str(60 * 1024 * 1024)})
-    assert r.status_code == 400
+    assert r.status_code == 413  # #1769:大小拒换 413
 
 
 def test_query_stream_non_list_ips_returns_400_not_500():
@@ -803,7 +803,7 @@ def test_query_stream_non_list_ips_returns_400_not_500():
 
 
 def test_read_upload_capped_aborts_mid_stream():
-    """分块累计读取:超 cap 在读到第 N 块时立即 400(chunked 传输绕过
+    """分块累计读取:超 cap 在读到第 N 块时立即 413(#1769;chunked 传输绕过
     Content-Length 的洞由这条路堵住)。"""
     import asyncio
     import pytest
@@ -819,7 +819,7 @@ def test_read_upload_capped_aborts_mid_stream():
     f = _FakeFile([b"a" * 6, b"b" * 6])       # 12B 总量,cap=10
     with pytest.raises(HTTPException) as ei:
         asyncio.run(_read_upload_capped(f, cap=10))
-    assert ei.value.status_code == 400
+    assert ei.value.status_code == 413  # #1769:路由内超限同换 413
     # 未超限:全部块拼回
     f2 = _FakeFile([b"a" * 6, b"b" * 3])
     assert asyncio.run(_read_upload_capped(f2, cap=10)) == b"a" * 6 + b"b" * 3
@@ -891,7 +891,7 @@ def test_read_body_capped_allows_under_and_rejects_over():
     with pytest.raises(HTTPException) as ei:
         asyncio.run(main._read_body_capped(
             _FakeStreamRequest([b"x" * 60]), 50))
-    assert ei.value.status_code == 400
+    assert ei.value.status_code == 413  # #1769:路由内超限同换 413
 
 
 def test_query_stream_chunked_json_over_cap_rejected():
@@ -903,7 +903,7 @@ def test_query_stream_chunked_json_over_cap_rejected():
     m.MAX_UPLOAD_BYTES = 16
     try:
         r = client.post("/api/query/stream", json={"ips": ["8.8.8.8"]})
-        assert r.status_code == 400
+        assert r.status_code == 413  # #1769
         assert "exceed" in r.json()["error"]["message"].lower()
     finally:
         m.MAX_UPLOAD_BYTES = old_cap
