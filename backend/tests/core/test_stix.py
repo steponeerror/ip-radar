@@ -263,8 +263,9 @@ def test_stix_identity_carries_attribution_for_declaring_sources():
     assert "x_ipradar_attribution" not in ident["feodo"]
 
 
-def test_stix_bundle_endpoint_path_carries_attribution():
-    """#1792 评审 P1-1(r3):界面实际走的 GET /api/stix/bundle(bundle_for
+def test_stix_bundle_for_carries_attribution():
+    """#1792 评审 P1-1(r3)与 P2-1(r4):新模型 bundle_for(界面实际走的
+    GET /api/stix/bundle 的装配入口 → identity_objects → _stix_build._identity)
     → identity_objects → _stix_build._identity)也要带署名 —— 声明源
     (x4bnet_vpn)identity 出 x_ipradar_attribution 键,feodo 对照组不出;
     与两条老 bundle 路径共用同一个 _identity_attribution_kw 出口。"""

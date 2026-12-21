@@ -303,12 +303,12 @@ class SourceBase:
     # ({name, url},frontend/src/components/csvExport.ts),外加可选
     # text = 条款原文要求的逐字署名串(条款明文给出署名串时必填,
     # 如 mirage_feed / artex_ioc_feed / offensive_agency)与可选
-    # license_note = 许可限制句(STIX 导出「我们产的 indicates」关系的
-    # external_references.description 用,#1742 后署名单一出处 = 本声明,
-    # 导出侧不再有第二份静态表;现役 ransomware_live 与 x4bnet_vpn(#1791,
-    # draft 待人裁)带;x4bnet_vpn 无相关对象,它的署名出口走 bundle 级
-    # identity 的 x_ipradar_attribution,_stix_export.
-    # _identity_attribution_kw)。None = 该源
+    # license_note = 许可限制句(indicates 关系的 external_references.
+    # description 与 bundle identity 的 x_ipradar_attribution 都读它;
+    # #1742 后署名单一出处 = 本声明,导出侧不再有第二份静态表;现役
+    # ransomware_live 与 x4bnet_vpn(#1791,draft 待人裁)带;
+    # x4bnet_vpn 无相关对象,它的署名出口只走 identity 的
+    # x_ipradar_attribution(_stix_export._identity_attribution_kw)。None = 该源
     # 无署名义务。消费面:#1510 切片 2/4 导出器从注册表读,消掉
     # 第三份署名拷贝;STIX 署名由 _stix_export._source_attribution 读
     # (#1742)。

@@ -708,6 +708,24 @@ ROSTER: list[dict[str, Any]] = [
                       "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other sixteen carry none"},
         "mirrors": [],
     },
+    # CSV 署名源名单句(#1792 r4 评审 P1-1):MANUAL 双语导出章「要求署名的源」
+    # 名单句——#1450 同案防漂,源进 CSV_ATTRIBUTION 时双语两句必须一起改。
+    {
+        "id": "csv-attribution-roster-sentence-zh",
+        "why": "#1792 r4 评审 P1-1:CSV 署名源名单句登记防漂(zh 落点;与 en 组一起改)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": "导出包含要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`sgitf_ai_agents`、`threatcluster`、`artex_ioc_feed`、`x4bnet_vpn`",
+                      "text": "导出包含要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`sgitf_ai_agents`、`threatcluster`、`artex_ioc_feed`、`x4bnet_vpn`"},
+        "mirrors": [],
+    },
+    {
+        "id": "csv-attribution-roster-sentence-en",
+        "why": "#1792 r4 评审 P1-1:CSV 署名源名单句登记防漂(en 落点;与 zh 组一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": "(`ransomware_live`, `netapi`, `netapi_domains`, `sgitf_ai_agents`, `threatcluster`, `artex_ioc_feed`, `x4bnet_vpn`",
+                      "text": "(`ransomware_live`, `netapi`, `netapi_domains`, `sgitf_ai_agents`, `threatcluster`, `artex_ioc_feed`, `x4bnet_vpn`"},
+        "mirrors": [],
+    },
     # URL 证据记法句(#1456 评审 P2-5):MANUAL 双语「URL 证据的记法」句
     # ——en 漏 phishunt(phishunt.py 派生主机域键)同 #1450 案。双语各一组
     # 存在性钉,源名单变动时两句必须一起改。

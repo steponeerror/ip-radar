@@ -178,7 +178,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ## 4. 导出
 
-**CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。域名 / URL / 文件哈希的行同样进 CSV:IP 那一列放查询对象,多一列「类型」,后面的证据列与表格一致。混合批的表头尾部还多一列 `popular_host`,放「公共服务主机」原因串(IP 行不带这条陈述,该列留空);纯 IP 导出不变。导出包含要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`sgitf_ai_agents`、`threatcluster`、`artex_ioc_feed`(`offensive_agency` 是 #1350 遗留,待补)时,表头之后、数据行之前写一组 `Source: <名>,<地址>,…` 署名行,数据行之后再写同样的一组——每行后补空单元格到表头列数,打开文件就能看到出处(表格与超过 5 万行的下载两种模式都一样;重新上传该文件时每条署名行都会被计为 1 条无效行)。CC BY-NC 源(`artex_ioc_feed`)在地址之后再补一格 `CC BY-NC 4.0 (non-commercial)` 非商用提示,下游拿到的不再是裸地址。
+**CSV**——结果表上方的 `Export CSV` 按钮把当前结果全量导出,带完整证据深度:29 列,含融合判定 + 置信度、逐类型标签与恶意软件家族、去重后的家族词元(`detail_families`)、注册局登记组织名(`org_name`,RIPE/AFRINIC/APNIC/ARIN 注册数据)、聚合的 `reporter_total` / `corroborated` / `verdict_conflict`、跨源最早 `first_seen` / 最晚 `last_seen`、最高源可靠性,以及资产属性全集。可能被电子表格当公式执行的值会加前缀,恶意 feed 数据保持文本。展开超过 50,000 行时自动转为下载模式(表格模式关闭——见[查询](#2-查询))。域名 / URL / 文件哈希的行同样进 CSV:IP 那一列放查询对象,多一列「类型」,后面的证据列与表格一致。混合批的表头尾部还多一列 `popular_host`,放「公共服务主机」原因串(IP 行不带这条陈述,该列留空);纯 IP 导出不变。导出包含要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`sgitf_ai_agents`、`threatcluster`、`artex_ioc_feed`、`x4bnet_vpn`(#1350 遗留的 `offensive_agency` 仍待补)时,表头之后、数据行之前写一组 `Source: <名>,<地址>,…` 署名行,数据行之后再写同样的一组——每行后补空单元格到表头列数,打开文件就能看到出处(表格与超过 5 万行的下载两种模式都一样;重新上传该文件时每条署名行都会被计为 1 条无效行)。带许可说明的源(`artex_ioc_feed`、`sgitf_ai_agents`、`threatcluster`、`x4bnet_vpn`)在地址后各补一格许可串(`artex_ioc_feed` 仍是 `CC BY-NC 4.0 (non-commercial)` 非商用提示),下游拿到的不再是裸地址。
 
 **STIX 2.1（新端点——页面导出默认）**——`GET /api/stix/bundle?q=<查询对象>` 返回新模型 bundle,四种键型(IP / 域名 / URL / 文件哈希)都走它。页面结果表上方的 **Export STIX** 按钮(单行导出,IP 行也在内)与非 IP 详情面板里的按钮产出的都是这一形状(多行时顶栏按钮不可用:域名 / URL / 哈希行在详情面板里导出,IP 行请单独查询)。对象种类:每个贡献源一个 `identity`、查询对象本身的 `IPv4` / `IPv6` 地址对象或 `domain-name` / `url` / `file` 对象、解析得到时的 `location` 与 `autonomous system`、把这些对象连起来的 `relationship`,每条指控分类一个 `indicator`(家族名合并作 `labels`,与旧端点一致);新模型另有四类:`report` 总结对象(原样携带单查回应块 `x_ipradar_lookup`——其来源就是 `GET /api/lookup?q=` 的回应 JSON——以及原始证据行 `x_ipradar_evidence`)、非指控证据行的 `observed-data`、良性分类组的 `opinion`、指控证据里点名的恶意软件家族的 `malware`。对象 id 是确定性的(同样输入得同样 id);bundle 的 `id` 与时间戳字段(`created`、`modified`、`published`、`x_ipradar_asof`)每次请求都不同。批量接口(`/api/query/stream`、`/api/upload/stream`)不生成 STIX——要导出请按查询对象走这个端点。镜像内置 `stix2` 库,开箱即用。
 
@@ -209,7 +209,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 **按查询类型分子页签**——Sources tab 顶部有「IP 源 / 域名 / URL / 文件哈希」四个子页签:IP 页签列带 IP 行的源(缺省);其余三页签列声明了对应类型行的源,每个页签内仍按类别分组;这三个页签标签上的数字是该页签的源数(有异常时追加「· N 异常」),IP 页签标签不带数字。地址栏可深链:`admin.html?tab=sources&sub=url` 直进 URL 页签(不带 `sub` 就是 IP 页签)。
 
-要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`smet_nrd`、`threatcluster`、`sgitf_ai_agents`——最后一家无明示许可,转载须署名 ONYPHE;许可原文未取得,所有者裁直接收录、不发邮件不下线(#1457 ③),无在途确认,值仅作状态标记)在详情层有「数据来源 + 许可」一行。
+要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`smet_nrd`、`threatcluster`、`sgitf_ai_agents`、`x4bnet_vpn`——其中 sgitf_ai_agents 无明示许可,转载须署名 ONYPHE;许可原文未取得,所有者裁直接收录、不发邮件不下线(#1457 ③),无在途确认,值仅作状态标记)在详情层有「数据来源 + 许可」一行。
 
 **密钥源 token**——六个源密钥（AbuseIPDB、IPinfo、IP2Proxy、OTX ×2 共用一个 key、ThreatFox、URLhaus、MalwareBazaar 共用一个 abuse.ch key、Ransomware.live）可以就地填:token 未配置的源,行内会出现 key 字段。粘贴的 key 从下一次刷新起生效——无需重启——并持久化在数据卷（`tokens.json`,优先于 `.env.local`）。已存 key 永不回显:界面只显示*已配置*与末 4 位;清除则回落启动时 `.env` 注入的值（没有启动值就直接移除）。
 

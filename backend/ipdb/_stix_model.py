@@ -821,6 +821,9 @@ _ENVELOPE_EXEMPT_COMPUTED = {
     ("report", "x_ipradar_asof"),            # our own anchor value
     ("indicator", "x_ipradar_row_count"),    # our own merge counter
     ("observed-data", "x_ipradar_row_count"),
+    # 署名声明(#1791):值来自源类 attribution 声明(代码常量),
+    # 不出自查诔回应信封,不属「信封可追溯」检查对象。
+    ("identity", "x_ipradar_attribution"),
 }
 
 
