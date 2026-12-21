@@ -55,6 +55,11 @@ EXPECTED_LICENSES = {
     "mirage_feed": "CC-BY-4.0",
     "offensive_agency": "CC-BY-4.0",
     "spamhaus": "LicenseRef-Spamhaus-Drop",
+    # #1741 第二组(Q26,待人裁「加」;证据 facts-1741-licenses.md,
+    # 2026-12-21 查证)
+    "emerging_threats": "BSD-3-Clause",
+    "loldrivers": "Apache-2.0",
+    "misakaio_chnroutes2": "CC-BY-SA-4.0",
 }
 
 # 开放许可闭集(CC BY 4.0,允许商用):导出侧「可进公开导出」的事实基础。

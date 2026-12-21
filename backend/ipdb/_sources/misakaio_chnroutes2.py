@@ -18,10 +18,12 @@ from .._evidence import Evidence
 
 class MisakaioChnroutes2Source(IpListSource):
     name = "misakaio_chnroutes2"
-    # #1622 数据许可声明(doc/NEEDS.md「carrier / is_isp 出中国段」行的
-    # CC-BY-SA 版本自相矛盾注记:两说并存无从取一,保留 unknown,
-    # 待所有者人裁(#1622 补证单))
-    data_license = "unknown"
+    # #1622/#1741 数据许可声明(Q26 第二组,待人裁「加」):相同方式共享
+    # (CC BY-SA)按 doc/SOURCE-ADMISSION.md 口径可收,导出受相同方式共享
+    # 约束。证据:gh api repos/misakaio/chnroutes2 license = CC-BY-SA-4.0
+    # (查证 2026-12-21,见 facts-1741-licenses.md;#1622 时的「两说并存
+    # 无从取一」矛盾自此有单一答案)。
+    data_license = "CC-BY-SA-4.0"
     attribution = {"name": "misakaio/chnroutes2", "url": "https://github.com/misakaio/chnroutes2"}
     category = "geo_asn"
     url = ("https://raw.githubusercontent.com/misakaio/chnroutes2/"
