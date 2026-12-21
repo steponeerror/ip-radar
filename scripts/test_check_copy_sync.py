@@ -135,6 +135,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "admin.tab.ops": "运营",
         # #1667 哈希结论 suspicious 档(hash-conclusion-suspicious)的规范键
         "hashConclusion.suspicious": "可疑",
+        # #1677 详情层内容未变行(sources-detail-content-unchanged)的规范键
+        "sources.detail.contentUnchanged": "内容未变",
         # #1459:threatcluster 详情层署名许可串(专用键)
         "sources.detail.attributionLicenseThreatcluster": "许可：自用与非商业社区防御免费，须署名 ThreatCluster；作为商业产品或服务的一部分转发需授权",
     }
@@ -173,6 +175,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "admin.tab.ops": "Operations",
         # #1667 哈希结论 suspicious 档(hash-conclusion-suspicious)的 en 同名键
         "hashConclusion.suspicious": "Suspicious",
+        # #1677 详情层内容未变行(sources-detail-content-unchanged)的 en 同名键
+        "sources.detail.contentUnchanged": "Unchanged",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
