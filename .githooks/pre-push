@@ -19,9 +19,10 @@
 #      打说明跳过,不挡推)
 #
 # 限界(有意为之,不是疏漏):闸 1、2 跑在**当前检出**(HEAD / 工作树)上,
-# 不是被推的 sha——一次推多个分支时也只跑一遍;闸 3 用被推 sha 对比。
-# tags 推送与远端分支删除(全零 sha)不进闸,直接放行。推 master 时跳过
-# 闸 3(自己对自己无冲突可言;推不上去 git 本身会以 non-ff 拒)。
+# 不是被推的 sha——一次推多个分支时也只跑一遍;闸 3 用被推 sha,且一次推
+# 多个分支时逐条分支行各查一次(对首条之后的分支行跑 --conflict-only,
+# #1782 评审 P2-1)。tags 推送与远端分支删除(全零 sha)不进闸,直接放行。
+# 推 master 时跳过闸 3(自己对自己无冲突可言;推不上去 git 本身会以 non-ff 拒)。
 #
 # 本仓判定与 post-merge / pre-commit 同口径(认文件不认目录名):
 # doc/CHANGELOG.md、scripts/resolve_changelog_conflict.py、doc/GLOSSARY.md
@@ -29,6 +30,11 @@
 #
 # 安装:scripts/install-git-hooks.sh pre-push(装进全局槽 ~/.config/git/hooks/,
 # 与 post-merge 同槽;依赖全局 core.hooksPath,安装器装完会核)。
+# 装法前提(#1782 评审 P2-5 + 2026-12-21 实发事故):只能在 #1782 合入
+# master **之后**装/刷新全局槽——安装器拷的是「跑安装器那个检出」里的版本,
+# 旧检出拷出去的旧版钩子会全局生效:旧版没有「检出不带 check_prepush.py
+# 时放行」这条 fail-open,在旧 master 检出/其他工作树里推送会全部被拒
+# (当天 memlock 路被迫 --no-verify)。装完用 cmp 核对拷贝是新版。
 repo_toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 if [ ! -f "$repo_toplevel/doc/CHANGELOG.md" ] \
    || [ ! -f "$repo_toplevel/scripts/resolve_changelog_conflict.py" ] \
@@ -45,17 +51,20 @@ while read -r local_ref local_sha _remote_ref _remote_sha; do
   if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then
     continue                   # 删远端分支不进闸
   fi
-  if [ "$ran" -eq 1 ]; then
-    continue                   # 闸 1/2 是检出级的,一次推送只跑一遍
+  if [ "$ran" -eq 0 ]; then
+    ran=1
+    # 检出的是没有本闸的旧提交(功能合入之前的分支)时放行:闸的三份脚本
+    # 都从当前检出读,缺了跑不了;CI 里的同名门(闸 1/2 有,闸 3 没有)照旧兜底。
+    if [ ! -f "$repo_toplevel/scripts/check_prepush.py" ]; then
+      echo "[pre-push] 当前检出不带 check_prepush.py(旧提交),三闸跳过,放行。" >&2
+      continue
+    fi
+    python3 "$repo_toplevel/scripts/check_prepush.py" \
+      "$repo_toplevel" "$local_ref" "$local_sha" "$_remote_ref" "$_remote_sha" || exit 1
+  else
+    # 闸 3 按被推 sha 比对,多分支同推时每条都要查,不能只查第一条(#1782 评审 P2-1)。
+    python3 "$repo_toplevel/scripts/check_prepush.py" --conflict-only \
+      "$repo_toplevel" "$local_ref" "$local_sha" "$_remote_ref" "$_remote_sha" || exit 1
   fi
-  ran=1
-  # 检出的是没有本闸的旧提交(功能合入之前的分支)时放行:闸的三份脚本
-  # 都从当前检出读,缺了跑不了;CI 里的同名门照旧兜底。
-  if [ ! -f "$repo_toplevel/scripts/check_prepush.py" ]; then
-    echo "[pre-push] 当前检出不带 check_prepush.py(旧提交),三闸跳过,放行。" >&2
-    exit 0
-  fi
-  python3 "$repo_toplevel/scripts/check_prepush.py" \
-    "$repo_toplevel" "$local_ref" "$local_sha" "$_remote_ref" "$_remote_sha" || exit 1
 done
 exit 0
