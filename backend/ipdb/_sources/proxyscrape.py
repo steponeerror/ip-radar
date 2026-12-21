@@ -14,8 +14,10 @@ from ._base import CsvSource
 
 class ProxyScrapeSource(CsvSource):
     name = "proxyscrape"
-    # #1622 数据许可声明(ProxyScrape free list 无数据许可声明入档(#1622 待所有者补证))
-    data_license = "unknown"
+    # #1741 数据许可声明(MIT;证据 = proxyscrape/free-proxy-list 仓 license=MIT(gh api
+    # repos/proxyscrape/free-proxy-list/license 实核;data.csv 在仓内,repo 许可覆盖;
+    # facts-1741),查证 2026-12-21)
+    data_license = "MIT"
     attribution = {"name": "ProxyScrape", "url": "https://proxyscrape.com"}
     category = "asset"
     url = "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.csv"

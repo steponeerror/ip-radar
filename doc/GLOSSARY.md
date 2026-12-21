@@ -91,7 +91,7 @@
 - **主域名**:一个子域名所归属的、个人或单位可以自己注册的那一级域名(`a.b.example.com` 的主域名是 `example.com`),按公共后缀列表划界;正式译名见上方「改名对照」该行的括注。出处:backend/ipdb/_psl.py(registrable_domain)
 - **公共后缀列表**:Public Suffix List——Mozilla 维护的公共后缀清单(`com.cn`、`co.uk` 这类——可以在它下面直接注册名字的后缀),判主域名时用它划界;随仓快照落盘。出处:backend/ipdb/_data/public_suffix_list.dat、backend/ipdb/_psl.py(registrable_domain)
 - **关联项**:结果里与查询对象相关、可点过去接着查的条目(详情面板现称「关系」段,#1103 起关联项段并进关系段);出处:frontend/src/api.ts(RelationRef)与 frontend/src/components/RelationsSection.tsx(RelationsSection)
-- **未查出**:查一个文件哈希时,本地情报源里没有一行列出过它——这是「没有记录」,不是「干净」;文件哈希的结论只有三种:恶意(至少一个情报源有指控行)、未查出、非恶意(只有良性情报源明确说过)。所有者 2026-12-11 点名的词。出处:backend/ipdb/_hash_conclusion.py(conclusion_of)
+- **未查出**:查一个文件哈希时,本地情报源里没有一行列出过它——这是「没有记录」,不是「干净」;文件哈希的结论只有四种:恶意(至少一个情报源有恶意行)、可疑(只有可疑行——指控分两档,顶层词保留档位,#1667 裁,读法乙「不新增第四态 = 不发明新词」)、未查出、非恶意(只有良性情报源明确说过)。原三词口径所有者 2026-12-11 点名,#1667 方案件改。出处:backend/ipdb/_hash_conclusion.py(conclusion_of)
 - **留档**:文件哈希被情报源列过的记录,源不再列出之后我们自己继续保留的那份;只给文件哈希做;代码英文 `retention`。所有者 2026-12-11 已裁的词(设计稿 §10 裁决 4)。出处:backend/ipdb/_hashretention/_layout.py(default_root)
 - **超过 5 年**:留档哈希「最近一次有活动」距今满 5 年(5 × 365.25 天)的标记;单源取末见与「最近一次被列出」(last_listed)较晚者,跨源取最晚;还列着的永不标;只在页面标出,不删。所有者 2026-12-11 已裁的词(设计稿 §6)。出处:backend/ipdb/_hashretention/_query.py(_over_5y)
 
@@ -120,12 +120,15 @@
 - **自报段**:IP 段由扫描主体自己公布、经机构镜像(MISP warninglists,CC0;Xpanse 直读)到达的厂商声明——身份证据非行为观测;镜像同源(OpenFilters/internet-scanners)只接一路防回声,与三方自采观测面(sw_scanners)无转载关系重叠;兼作 eval 真值层排除清单(ADR 0011)与扫描段检出率探针真值层(ADR 0013;真值只取厂商自报层,镜像仅转载关系注记)。判例:scanner_ranges 接入 grill 2026-10-26。出处:backend/ipdb/_sources/scanner_ranges.py:129(下载面 _FEEDS 66+1 表在 :119,harvest 证人 :150)
 - **源底座**:全部 96 个源共享的生命周期基类 SourceBase(形态 A:抽共享底座、钩子分家,issue #248 2026-10-31 人裁):收编 Source(A 家族)与 IpListSource(B 家族)逐字重复的 __init__/load/_load_v6_side/query/_query6/health,另将 _http_get(原 A 家族单侧)与 download_host(原 B 家族单侧)上收底座(PR #250 第 1 轮审查 C 席勘正:这两者并非两家族逐字重复,原各属一家单侧);取数钩子两家族各自保留(harvest 对 parse_raw/parse_row),download 落盘契约分叉不动(A=原始字节/B=规范化明单+失败保留旧文件);ipinfo_lite 归位挂底座。出处:backend/ipdb/_sources/_base.py::SourceBase(消费者全鸭子型,注册发现不认基类)
 
+- **停更**:上游一直正常响应,但每次回的是同一份旧内容(内容哈希不动)——与「过期」(stale,文件年龄按时间排期的告警线)区分:过期是「几天没换新文件」,停更是「换了也白换、内容没变」;与「断供」(文件不再更新:下载失败、空体、缩水)成对。判定与退役线见 doc/SOURCE-ADMISSION.md(#1485 定稿,2026-12-21 所有者裁:停更连续 90 天进待退役清单)。出处:backend/ipdb/_alerts.py(record_event 落的 update_events.content_hash,#467;master 上还没有消费它的停更判定,待 #1677)。对照用——`_sources/_freshness.py`(freshness)与 `_alerts.py` 的 `stall_threshold_h` 是「过期 / 断供」那条文件年龄线的出处,不是本条的:既有告警文案「疑似停更」(`_alerts.py` evaluate)和 discover 技能里的「停更门」按的都是文件年龄,属本条特意区分掉的「过期」义,措辞随 #1677 订正
+- 候选词(未入表,#1485,用满一个月再定):**观察期**(新源合入后按起始可靠度运行、只出读数不改权重的期间)、**待退役清单 / 退役线**(停更过线、待所有者裁处置的源名单 / 那条线)。定义见 doc/SOURCE-ADMISSION.md;入表需人裁点头(表头命名规则)。
+
 ## 证据
 
 - **不丢证据**:parse→merge→types 任何一层不得丢弃证据;分类词映不上受控词表就落 other,原始标签全保。评分模型是过客,原始证据是永恒。出处:_evidence.py(route_record)
 - **契约声明器,不是过滤器**:Pydantic `_Out` 用 extra="allow" 透传多余键——模型声明响应形状,不做裁剪。出处:_api_models.py(_Out)
 - **native_type / native_categories**:源原生分类标签的保底存放处,映不上受控词表时的完整备份。出处:_classification.py
-- **指控证据 / 存档证据**:章 = 证据按「能否参与恶意计票」分的两大类;指控证据计票,存档证据只展示。ACCUSING = malicious|suspicious,有计分资格;informational 只展示不计分;benign = 弃权——不投票、也不亮存档黄灯。核心不变式:confidence 仅由 voters 决定,增删存档观测不改变数字。出处:_merge.py(_assess_classification)
+- **指控证据 / 存档证据**:章 = 证据按「能否参与恶意计票」分的两大类;指控证据计票,存档证据只展示。ACCUSING = malicious|suspicious,有计分资格;informational 只展示不计分;benign = 弃权——不投票、也不亮存档黄灯。核心不变式:confidence 仅由 voters 决定,增删存档观测不改变数字。指控分两档,顶层词保留档位:只有可疑行的键型(文件哈希,#1667)顶层出「可疑」,有恶意行仍出「恶意」。出处:_merge.py(_assess_classification)
 - **benign(两层,勿混)**:①指控缺席 = 弃权——观测级弃权拼写 verdict=""(R17A-1,序列化特判保留,勿兜底 malicious),顶层无指控观测时缺省序列化 verdict="benign"、confidence=0(_types.threat_summary);不投票、不亮黄灯,是「无证据」不是「判良性」——弃权绝不作良性背书(见「无证据≠清白」)。②良性断言 = 非指控信号源明确断言 benign(infra_services 升格为首个此类源,#188:curated 公共 DNS/NTP 单址双面 harvest——service 资产面照旧+classification_type=服务角色(dns/ntp)+verdict="benign";弃权拼写 "" 期作废);与指控同场才算真对立(verdict_conflict=True——良性断言 type-agnostic 注入每个指控组同场,注入面在 _registry.lookup);宁少算:良性证人不投票(组 conf/顶层重融合不变)、不压制指控 verdict(precedence 恒指控胜)、不产 STIX Indicator;conflict 留痕人裁不自动压制(已知答案巡检 conflict 投影/巡检发现出口 issue 标记);无指控组时以自身 ctype 成纯良性面(verdict=benign conf≈r,区别于①弃权 benign/0)。出处:_evidence.py(to_dict 弃权特判)、_types.py(threat_summary)、_merge.py(_assess_classification)、_registry.py(lookup 分组注入)、_sources/infra_services.py(harvest 双面)
 - **资产弃权**:源只陈述基础设施属性(proxy/hosting/tor),不构成滥用指控——verdict="" 不计票、不产 STIX Indicator,仅走 attributes 通道。判例:cloud_ranges(首创)→ip2proxy DCH(SM-F2)→ip2proxy VPN/PUB/TOR(ADR 0001,2026-10-12)。出处:_sources/ip2proxy.py(_proxy_evidence)
 - **行为源**:以观测到的滥用行为(扫描/爆破/C2 回连/举报)立证的源,如 bruteforce/ciarm/abuseipdb;与资产属性源相对——「挂着代理」由资产弃权陈述,「在作恶」由行为源指控。出处:_sources/bruteforce.py

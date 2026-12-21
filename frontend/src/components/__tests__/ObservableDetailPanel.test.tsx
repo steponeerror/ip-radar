@@ -26,6 +26,14 @@ const hashMalicious: ObservableResult = {
   error: null,
 };
 
+// #1667:只有可疑行的哈希(conclusion=suspicious),组 verdict 同词
+const hashSuspicious: ObservableResult = {
+  ...hashMalicious,
+  classifications: { c2_server: { ...hashGroup, verdict: "suspicious",
+    corroborated: false } },
+  conclusion: "suspicious",
+};
+
 const hashNotFound: ObservableResult = {
   ...hashMalicious,
   classifications: {},
@@ -148,6 +156,14 @@ describe("ObservableDetailPanel hash conclusion (#1041)", () => {
     // 结论牌子出现在多处(顶部结论牌 + 组判定芯片),断言 ≥1;举报源数一句唯一
     expect(screen.getAllByText("Malicious").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("reported by 1 intel source(s)")).toBeInTheDocument();
+  });
+
+  it("只有可疑行的哈希(#1667):「Suspicious」牌子 + 举报源数,无固定说明", () => {
+    renderWithI18n(<ObservableDetailPanel r={hashSuspicious} onExportStix={() => {}} />);
+    expect(screen.getAllByText("Suspicious").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("reported by 1 intel source(s)")).toBeInTheDocument();
+    // 不是 not_found,不出固定说明
+    expect(screen.queryByText("No intel source has listed it; that does not mean it is clean.")).not.toBeInTheDocument();
   });
 
   it("未查出的哈希行:固定说明(没有源列过 ≠ 干净)", () => {
