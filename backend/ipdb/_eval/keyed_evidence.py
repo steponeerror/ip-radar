@@ -77,6 +77,10 @@ SAME_OPERATOR_META = {
     ("phishunt", "tweetfeed"):
         "待所有者裁,缺省按同一家算(2026-12-19 #1449 评审):"
         "两源同为 GitHub 账号 0xDanielLopez 发布,裁前合并计证人",
+    ("codelake", "codelake_hashes"):
+        "待所有者裁,缺省按同一家算(2026-12-22 #1806):同站第二面"
+        "(域名面 + 哈希面),同 #1461 malwarebazaar 口径:键侧算一个"
+        "证人对新成员是否照旧,裁前并入组算一家",
 }
 # 走后缀比法的良性清单(P1-7 裁决:hits_via_parent 只记这几份;
 # university / public_dns_hostname 与四份哈希清单不走后缀比法,不放)。

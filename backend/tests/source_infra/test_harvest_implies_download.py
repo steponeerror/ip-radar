@@ -173,6 +173,13 @@ EXEMPT: dict[str, str] = {
         "codelake Research 头注 + 一条四列、indicator 过 normalize_domain "
         "的数据行),#1281 收口,没有自己的暂存-确认 download()"
     ),
+    "codelake_hashes": (
+        "纯文本行表(一行一个 sha256,# 头注);走基类默认 download(),"
+        "内容守卫走 #1164 的可覆写 validate_content(本源覆写三层守卫:"
+        "# codelake research 头注 + 5 行 64 位 hex 下限、头注 indicator "
+        "计数对旧文件计数减半拒收),#1806 接入,没有自己的暂存-确认 "
+        "download()"
+    ),
 }
 
 
