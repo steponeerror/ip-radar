@@ -1329,3 +1329,29 @@ describe("SourcesPage detail layer data-license row (#1622)", () => {
     ]);
   });
 });
+
+// #1747 评审 P1-2:许可停用·代码钉死源在详情层显示停用原因(此前开关
+// 拨开会被服务端盖回且无提示);其余源(无 disabled_reason 键)零变化。
+describe("SourcesPage detail layer disabled-reason row (#1747)", () => {
+  it("license-disabled source renders the reason row; plain source does not", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("greensnow", { enabled: false, disabled_reason: "license" }),
+      src("feodo", { enabled: false }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("greensnow");
+    openDetail("feodo");
+    expect(screen.getByText("Disabled reason")).toBeInTheDocument();
+    const reasons = Array.from(container.querySelectorAll('[data-detail="disabled-reason"]'));
+    expect(reasons.length).toBe(1);
+    expect(reasons[0].textContent).toBe(translate("en", "sources.detail.disabledReason.license"));
+    // 双语落点防漂(check_copy_sync sources-disabled-reason-* 同步)
+    expect(translate("en", "sources.detail.disabledReason")).toBe("Disabled reason");
+    expect(translate("en", "sources.detail.disabledReason.license"))
+      .toBe("Disabled for a license conflict (code-pinned, owner ruled 2026-12-21)");
+    expect(translate("zh-CN", "sources.detail.disabledReason")).toBe("停用原因");
+    expect(translate("zh-CN", "sources.detail.disabledReason.license"))
+      .toBe("许可冲突停用(代码钉死,2026-12-21 所有者裁)");
+  });
+});

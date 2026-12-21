@@ -666,6 +666,12 @@ class KeyTypeDisabled(Exception):
         self.key_type = key_type
 
 
+class LicenseDisabledError(ValueError):
+    """许可停用·代码钉死源被尝试启用(#1747 评审 P1-2)。继承 ValueError
+    (老调用方 except ValueError 的语义不变),路由层单独捕获换语义错误码
+    (ErrorCode.source_license_disabled,403 + 原因文案)。"""
+
+
 class Registry:
     """注册表实例(#556 9b):源表/禁用集/私源名单/策略表 + 锁与缓存。
 
@@ -690,9 +696,13 @@ class Registry:
     def __init__(self, sources=(), disabled=frozenset(),
                  private_names=frozenset(), strategies=None,
                  state_path=None, enqueue=None,
-                 key_types_enabled=None):
+                 key_types_enabled=None, pinned_disabled=frozenset()):
         self._sources = list(sources)
         self._disabled = frozenset(disabled)
+        # 许可停用·代码钉死(#1747):运行期禁止启用的源名;落盘禁用集剔除
+        # 本表成员(可逆性:豁免 = 摘常量,状态文件不残留)。测试自建实例
+        # 缺省空表 = 零行为变化。
+        self._PINNED_DISABLED = frozenset(pinned_disabled)
         # 按类型总开关(#1371,decisions.md D4/D8):None = 全开(状态文件
         # 块缺失同语义);dict 缺某类型键 = 该类型开。内存态是查询拦截的
         # 唯一真源(单查路由与批量展开都在父进程,拨动即生效;池 worker
@@ -1003,6 +1013,10 @@ class Registry:
         info = {
             "name": source.name,
             "enabled": self.is_enabled(source.name),
+            # #1747 评审 P1-2:停用原因(代码钉死的许可停用源才有;其余源
+            # 缺席,响应形状零变化红线同 reverse_index 的缺席纪律)。
+            **({"disabled_reason": "license"}
+               if source.name in self._PINNED_DISABLED else {}),
             "category": _category(source.name),
             # 全源 offline(enricher 已删, spec 2026-08-19 §4.1 D1);前端 api.ts 类型为字面量 "offline"
             "archetype": "offline",
@@ -1096,6 +1110,9 @@ class Registry:
         """Toggle a source on/off, persist the choice, and queue a rebuild when enabling.
 
         Returns the updated source info dict. Raises ValueError for unknown names.
+        Raises LicenseDisabledError for code-pinned license-disabled sources
+        (#1747 评审 P1-2):启用被拒,不落盘、不入队 —— 此前会落盘「启用」并
+        入队下载,重启后又被并集盖回(静默回弹)。
         Enabling is non-blocking: the rebuild runs asynchronously through the
         UpdateManager (memory-valve gated), so the source is not queryable until
         the task reaches `done`.
@@ -1108,15 +1125,22 @@ class Registry:
         source = self.find_source(name)
         if source is None:
             raise ValueError(f"unknown source: {name}")
+        if enabled and name in self._PINNED_DISABLED:
+            raise LicenseDisabledError(
+                f"source {name} is license-disabled (code-pinned, #1747, "
+                f"owner-ruled 2026-12-21); enabling is refused")
         with self._state_lock:
             self._disabled = ((self._disabled - {name}) if enabled
                               else (self._disabled | {name}))
             # #1371 评审 P2-4(判例,#1393 出清后守此口径):直接 save_state
             # 带内存态 key_types,不做磁盘回读——内存态才是唯一真源,盘坏/
             # 不可读时回读会把关着的类型静默写回全开。
+            # #1747 评审 P2-5(可逆性陷阱):落盘禁用集剔除代码钉死表成员
+            # ——否则任何别的源拨开关都会把两源写进状态文件,豁免时摘常量
+            # 一行不够,还得手工清状态文件。
             save_state(self._state_path if self._state_path is not None
                        else _paths.source_state_path(),
-                       disabled=set(self._disabled),
+                       disabled=set(self._disabled) - self._PINNED_DISABLED,
                        key_types=self._key_types_enabled)
         # #556 返工:重绑 _disabled 也走写门失效。指纹键 = 实例身份 +
         # _version(#556 提交 2),本方法只换 _disabled 不换表对象,漏这行
@@ -1158,7 +1182,9 @@ class Registry:
                 else _paths.source_state_path())
         with self._state_lock:
             self._key_types_enabled[key_type] = bool(enabled)
-            save_state(path, disabled=set(self._disabled),
+            # #1747 评审 P2-5:落盘禁用集剔除代码钉死表成员(同
+            # set_source_enabled;拨按类型开关同样会整文件落盘)。
+            save_state(path, disabled=set(self._disabled) - self._PINNED_DISABLED,
                        key_types=self._key_types_enabled)
         self._invalidate_caches()
         return self.key_types_state()
@@ -1987,6 +2013,21 @@ class Registry:
         return lines
 
 
+# 许可停用·代码钉死(#1747,2026-12-21 所有者裁「按推荐」;评审 P1-1:措辞走规范 §3.3 的
+# 「停用」词族,不造「隔离」新词):greensnow(站点明文「Reproduction or
+# republication strictly prohibited」,与转载发布相抵)与 ip2proxy(LITE
+# Agreement 禁 CSV/文本格式再分发 + 禁第三方 raw/bulk 查询,与公开演示站
+# 查询面直接相抵)。处置走 doc/SOURCE-ADMISSION.md §3.3 停用(可逆,
+# 数据留盘)的代码钉死变体:每次 build_default_registry 都并进禁用集,
+# 重启后仍停用;运行期 set_source_enabled 拒绝启用(带原因错误码,评审
+# P1-2),来源页经 source_info 的 disabled_reason 显示原因。落盘禁用集
+# 剔除本表成员(评审 P2-5 可逆性陷阱:别的源拨开关不会把两源写进状态
+# 文件,豁免 = 摘常量一行即恢复)。所有者裁决后要么摘名转撤源五步、
+# 要么摘名转书面豁免,动本常量。ipinfo_lite 不在此表(展示允许,只在
+# 导出面摘,见 _stix_export._EXPORT_EXCLUDED_SOURCES)。
+_LICENSE_DISABLED = frozenset({"greensnow", "ip2proxy"})
+
+
 def build_default_registry() -> Registry:
     """显式初始化(#556 9b):构造缺省实例并灌装共享表。只在模块 import
     末尾调一次;测试自建的 Registry(...) 不经此工厂(不发现源、不碰
@@ -1996,9 +2037,12 @@ def build_default_registry() -> Registry:
     靠同对象,严禁重新赋值)。"""
     sources = _discover_sources(_paths.data_dir())
     state = load_state(_paths.source_state_path())
-    inst = Registry(sources=sources, disabled=state["disabled"],
+    # #1747:许可停用(代码钉死)并进禁用集(见 _LICENSE_DISABLED 注)
+    inst = Registry(sources=sources,
+                    disabled=state["disabled"] | _LICENSE_DISABLED,
                     private_names=_load_private_names(),   # spec §4:registry 加载时读一次
-                    key_types_enabled=state["key_types"])  # #1371:按类型总开关同源读入
+                    key_types_enabled=state["key_types"],  # #1371:按类型总开关同源读入
+                    pinned_disabled=_LICENSE_DISABLED)     # #1747:拒绝启用 + 落盘剔除
     SOURCE_CATEGORIES.clear()
     SOURCE_CATEGORIES.update({s.name: s.category for s in sources})
     _merge_mod.SOURCE_RELIABILITY.clear()

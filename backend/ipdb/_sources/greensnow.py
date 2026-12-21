@@ -5,13 +5,19 @@ observed attacking). Migrated to an independent subdomain after the legacy
 ``/list`` path 404'd; plain IP list, no auth, daily cadence.
 
   https://blocklist.greensnow.co/greensnow.txt
+
+#1747 许可停用·代码钉死(2026-12-21 所有者裁):上游主页脚注明文
+「Reproduction or republication strictly prohibited.」,与本项目转载发布
+相抵 —— 已按 doc/SOURCE-ADMISSION.md §3.3 停用(可逆,数据留
+盘)的代码钉死变体进 _registry._LICENSE_DISABLED;撤源五步或书面豁免另行裁(2026-12-21 所有者裁第一步停用/摘除)。
+条款摘录与查证过程见文档仓 facts-1741-licenses.md。
 """
 from ._base import IpListSource
 
 
 class GreensnowSource(IpListSource):
     name = "greensnow"
-    # #1622 数据许可声明(上游无数据许可声明入档(#1622 待所有者补证))
+    # #1622 数据许可声明;#1747:上游明文禁转载(冲突,2026-12-21 所有者裁),源已停用
     data_license = "unknown"
     attribution = {"name": "GreenSnow", "url": "https://blocklist.greensnow.co"}
     category = "threat"

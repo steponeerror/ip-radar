@@ -66,8 +66,10 @@ class LOLDriversSource(Source):
     """LOLDrivers 已知漏洞 / 恶意驱动样本哈希源(纯键,无 IP 行,#1451)。"""
 
     name = "loldrivers"
-    # #1622 数据许可声明(LOLDrivers 数据许可未入档(#1622 待所有者补证))
-    data_license = "unknown"
+    # #1622/#1741 数据许可声明(Q26 第二组,2026-12-21 所有者裁「加」):宽松许可,
+    # 注意 NOTICE 义务。证据:gh api repos/magicsword-io/LOLDrivers
+    # license = Apache-2.0(查证 2026-12-21,见 facts-1741-licenses.md)
+    data_license = "Apache-2.0"
     attribution = {"name": "LOLDrivers", "url": "https://www.loldrivers.io"}
     category = "threat"
     fields = ("is_malicious",)

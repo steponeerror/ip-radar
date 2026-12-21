@@ -81,5 +81,18 @@ https://ipradar.huxiao0207.dpdns.org:443 {
 			header_up X-Forwarded-For {remote_host}
 		}
 	}
-	log
+	# 访问日志落文件(#1749 方向 1,待人裁):journald SystemMaxUse=200M 只能
+	# 存约 6 天访问日志(#1740 读数),读数窗口不够;落文件后不再受 journald
+	# 上限影响,错误日志仍走 journald(stderr 缺省)。滚动 50MiB × 8 份,
+	# 磁盘占用上界 ≈ 450MiB(roll_keep 8 只数已滚动的文件,加当前活跃共 9 份)。JSON 格式带全部请求头——CF 流量的真实客户端 IP
+	# 在 CF-Connecting-IP 头(reverse_proxy 那两行信任的就是它),直连流量的
+	# 对端在 request->remote_ip 字段;读数时先按 CF 网段取对应字段,别把
+	# CF 边缘地址当客户端。
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 50MiB
+			roll_keep 8
+		}
+		format json
+	}
 }
