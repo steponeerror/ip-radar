@@ -50,12 +50,15 @@ def test_report_dir_respects_env(tmp_path):
     assert Path(p.stdout.strip()) == tmp_path / "dev"
 
 
-def test_report_dir_default_is_backend_data_eval():
-    """默认落 <repo>/backend/data/eval/dev(S37 环境隔离,dev 默认,不再平铺)。"""
+def test_report_dir_default_follows_data_dir():
+    """缺省随 data_dir 派生 → <data_dir>/eval/dev(#1700 起;S37 环境隔离,
+    dev 默认,不再平铺)。IP_RADAR_DATA_DIR 未设时派生值恰为旧缺省
+    <backend>/data/eval,读写同址不变。"""
+    data_root = Path(os.environ.get("IP_RADAR_DATA_DIR") or (BACKEND / "data"))
     p = subprocess.run(
         [sys.executable, "-c", "import ipdb._eval.__main__ as m; print(m.REPORT_DIR)"],
         cwd=str(BACKEND), capture_output=True, text=True, timeout=120)
-    assert Path(p.stdout.strip()) == (BACKEND / "data" / "eval" / "dev").resolve()
+    assert Path(p.stdout.strip()) == (data_root / "eval" / "dev").resolve()
 def _declared_data_dir() -> Path:
     """happy path 显式声明的真数据目录(#606·取证发现 2)。
 
