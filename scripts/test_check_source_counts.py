@@ -1377,8 +1377,9 @@ def test_fix_declared_manual_rows_missing_section_reported_not_crash(tmp_path):
     fixed, manual = csc.fix_declared_manual_rows(root, decls)
     assert fixed == []   # 任一边报错 → 两边都不写(#1819)
     assert any("doc/MANUAL.zh-CN.md" in m and "源表节缺席" in m for m in manual)
-    assert any("doc/MANUAL.md" in m for m in manual)   # 两份都进人手清单(#1819)
-    assert "| decl_one |" not in en   # 英文表也没被写
+    assert any("doc/MANUAL.md" in m and "两份一起留人手" in m for m in manual)   # 另一份也进人手清单(#1819)
+    # 英文表也没被写:查落盘的文件,不查夹具字符串(review-1819 P2-1)
+    assert "| decl_one |" not in (root / "doc/MANUAL.md").read_text(encoding="utf-8")
 
 
 def _decl_row_sanitize(name, desc, att_name="Example Org", att_url="https://example.com"):
@@ -1424,12 +1425,14 @@ def test_decl_manual_row_newline_flattened():
 
 def test_decl_manual_row_no_lone_trailing_backslash():
     """#1819:转义后截断,行尾不留孤立反斜杠(截在 \| 中间的那半)。"""
-    desc = "a" * 88 + "|" + "b"   # 转义后第 90 字符正好落在 "\|" 的反斜杠上
+    # 转义后 = 89 个 a + "\|" + "b" = 92 字符,[:90] 正好截在 "\|" 的反斜杠上
+    # (88 个 a 时转义对完整保留,旧实现也绿——review-1819 P1 证伪过)
+    desc = "a" * 89 + "|" + "b"
     row = _decl_row_sanitize("clip_one", desc)
     # 取格式列文本(不能直接 split("|"),转义过的 \| 也会被切开)
     fmt_text = row.rsplit(" | |", 1)[0].split(") | ", 1)[1]
+    assert fmt_text == "a" * 89   # 截断落在转义对中间 → 去掉孤反斜杠,只剩 a
     assert not fmt_text.endswith("\\")
-    assert fmt_text.endswith("\\|")   # 截在转义对中间 → 去掉孤反斜杠,保完整的 \|
 
 
 def test_decl_manual_row_attribution_and_url_escaped():
