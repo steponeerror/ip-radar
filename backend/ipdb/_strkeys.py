@@ -497,6 +497,11 @@ def stage_keys(source) -> "StagedKeys | None":
     try:
         try:
             n_rows, _seqs = _write_batches(env, itertools.chain([first], rows))
+            # 反查索引从暂存 env 重读(_iter_staged),_seqs(每键一条批
+            # 序列,注释在 _write_batches:约 300 字节 / 键)此后无人消费。
+            # #1806 实测 3,295,812 键约 1 GB 白占峰值内存(rebuild_with_keys
+            # 成本三样 / SOURCE-ADMISSION §1.7 硬线 1975 MB),立刻释放。
+            del _seqs
         except BaseException:
             # #992:边收边写之后,非法键会在写了几批之后才抛(改前在收行
             # 循环里、开库之前就抛,不留暂存)。写库这一步出了任何错都删
