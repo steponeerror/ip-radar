@@ -1425,8 +1425,8 @@ def test_decl_manual_row_newline_flattened():
 
 def test_decl_manual_row_no_lone_trailing_backslash():
     """#1819:转义后截断,行尾不留孤立反斜杠(截在 \| 中间的那半)。"""
-    # 转义后 = 89 个 a + "\|" + "b" = 92 字符,[:90] 正好截在 "\|" 的反斜杠上
-    # (88 个 a 时转义对完整保留,旧实现也绿——review-1819 P1 证伪过)
+    # 转义后 = 89 个 a + "\|" + "b" 共 92 个字符,截到 90 个字符时正好落在
+    # 转义对的反斜杠上(88 个 a 时转义对完整保留,旧实现也绿——review-1819 P1 证伪过)
     desc = "a" * 89 + "|" + "b"
     row = _decl_row_sanitize("clip_one", desc)
     # 取格式列文本(不能直接 split("|"),转义过的 \| 也会被切开)
