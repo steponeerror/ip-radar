@@ -361,7 +361,15 @@ def move_data_source_aside(path, data_dir: _Path) -> _Path:
     removed = _Path(data_dir) / "sources.d.removed"
     removed.mkdir(parents=True, exist_ok=True)
     stamp = _dt.now(_tz.utc).strftime("%Y%m%dT%H%M%SZ")
-    target = removed / f"{stamp}-{_Path(path).name}"
+    # P2-7(review-1797-t4a-2):秒级时间戳同秒同名会互相覆盖(os.replace
+    # 静默盖掉备份),目标名再加文件内容短哈希;同内容同秒极端重入再加
+    # 序号兜底,反复加删不互相覆盖(design D 节)。
+    digest = _hashlib.sha256(_Path(path).read_bytes()).hexdigest()[:8]
+    target = removed / f"{stamp}-{digest}-{_Path(path).name}"
+    seq = 1
+    while target.exists():
+        target = removed / f"{stamp}-{digest}-{seq}-{_Path(path).name}"
+        seq += 1
     _os.replace(path, target)
     return target
 
@@ -1025,10 +1033,10 @@ def _load_yaml(path: _Path):
 def _python_source_profile() -> tuple[frozenset, frozenset, frozenset]:
     """现有 Python 源的 (源名集, 数据文件名集, reliability 档位集)。
 
-    只读类属性(dir 扫描同 _discover_sources 口径),不实例化、不建
-    注册表——仅供 ``--validate`` 命令行用(启动路径不扫:发现期已有
-    Python 源实例,declared_instances 直接收它们算同一参照系,
-    P2-7 第三份拷贝由此收掉)。"""
+    只读类属性,不实例化、不建注册表。调用方(2026-12-22 P2-9,
+    review-1797-t4a-2 更正):启动路径经 scan_data_sources 每次都调
+    (毫秒级实测可接受);``--validate`` 命令行也走它。类筛选共用
+    _data_source_classes(P2-10:三份同形拷贝收成一份)。"""
     import importlib
     names, filenames, tiers = set(), set(), set()
     sources_dir = _Path(__file__).parent / "_sources"
@@ -1037,30 +1045,14 @@ def _python_source_profile() -> tuple[frozenset, frozenset, frozenset]:
         if stem.startswith("_"):
             continue
         mod = importlib.import_module(f"._sources.{stem}", "ipdb")
-        for attr_name in dir(mod):
-            obj = getattr(mod, attr_name)
-            if (isinstance(obj, type) and hasattr(obj, "name")
-                    and hasattr(obj, "fields")
-                    and obj.__module__ == mod.__name__):
-                names.add(obj.name)
-                fn = getattr(obj, "filename", None)
-                if fn:
-                    filenames.add(fn)
-                rel = getattr(obj, "reliability", None)
-                if rel is not None:
-                    tiers.add(rel)
-    return frozenset(names), frozenset(filenames), frozenset(tiers)
-
-
-def _profile_from_sources(sources) -> tuple[frozenset, frozenset, frozenset]:
-    """同 _python_source_profile 的三元组,但从发现期手里已有的 Python
-    源实例取(P2-7,#1795 评审:isinstance/name/fields 筛选的第三份拷贝
-    由此收掉)——启动路径用这个;扫描版只留给 ``--validate`` 命令行。"""
-    names = {s.name for s in sources}
-    filenames = {s.filename for s in sources
-                 if getattr(s, "filename", None)}
-    tiers = {s.reliability for s in sources
-             if getattr(s, "reliability", None) is not None}
+        for cls in _data_source_classes(mod):
+            names.add(cls.name)
+            fn = getattr(cls, "filename", None)
+            if fn:
+                filenames.add(fn)
+            rel = getattr(cls, "reliability", None)
+            if rel is not None:
+                tiers.add(rel)
     return frozenset(names), frozenset(filenames), frozenset(tiers)
 
 

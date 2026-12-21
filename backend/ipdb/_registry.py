@@ -86,7 +86,7 @@ def _discover_sources(data_dir: Path) -> list:
     with name+fields attributes are instantiated with data_dir.
     """
     from ._declarations import (data_python_modules, record_data_error,
-                                scan_data_sources)
+                                scan_data_sources, _data_source_classes)
     from ._validate import validate_source, metadata_problems
     sources = []
     sources_dir = Path(__file__).parent / "_sources"
@@ -98,16 +98,10 @@ def _discover_sources(data_dir: Path) -> list:
         repo_mods.append(importlib.import_module(
             f"._sources.{stem}", "ipdb"))
 
-    def _classes(mod):
-        for attr_name in dir(mod):
-            obj = getattr(mod, attr_name)
-            if (isinstance(obj, type)
-                    and hasattr(obj, "name")
-                    and hasattr(obj, "fields")
-                    and obj.__module__ == mod.__name__):
-                yield obj
-
-    repo_names = {c.name for m in repo_mods for c in _classes(m)}
+    # 类筛选共用 _declarations._data_source_classes(P2-10,
+    # review-1797-t4a-2:三份同形拷贝收成一份,口径不再各写各的)。
+    repo_names = {c.name for m in repo_mods
+                  for c in _data_source_classes(m)}
     # 数据目录 .py 源(T4a-2):加载与打标记在 data_python_modules;
     # 返回的错误/跳过清单不在这里记——scan_data_sources 开头会清错误
     # 清单,加载期错误随 python_modules 传给它记,循环期攒的错误在它
@@ -125,7 +119,7 @@ def _discover_sources(data_dir: Path) -> list:
     # 仓内侧行为不变(契约不过就抛)。
     for mod, is_data in ([(m, False) for m in repo_mods]
                          + [(m, True) for m in py_mods]):
-        for obj in _classes(mod):
+        for obj in _data_source_classes(mod):
             if is_data and getattr(obj, "declared_in", None) != "data":
                 # 重名被 data_python_modules 拒打标记 → 不进名单
                 # (错误已在它的返回清单里)。
@@ -2381,6 +2375,17 @@ def rescan_data_sources() -> dict:
                           "kind": "py", "name": None,
                           "status": "skipped", "line": 1,
                           "reason": sk.get("reason")})
+
+        # P2-8(review-1797-t4a-2):已不在盘上的 .py 文件对应模块回收
+        # (sys.modules 与 _OUR_DATA_MODULES 去除),重扫不留常驻旧模块。
+        import sys as _sys
+        from ._declarations import _OUR_DATA_MODULES
+        for prev in old:
+            path = str(getattr(prev, "declaration_path", ""))
+            if path.endswith(".py") and not Path(path).exists():
+                modname = "ipdb._sources._data_" + Path(path).stem
+                _sys.modules.pop(modname, None)
+                _OUR_DATA_MODULES.discard(modname)
 
         changed = list(dict.fromkeys(changed))   # 去重保序(同名顶替同现)
         if not changed:

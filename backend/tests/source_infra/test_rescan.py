@@ -7,6 +7,7 @@ manager / default 用 monkeypatch 桩,不真下载;共享派生表每条用例
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -126,6 +127,54 @@ def _data_source(default, name):
 
 def _file_entry(result, name):
     return next(f for f in result["files"] if f["name"] == name)
+
+
+# ── P2-7(review-1797-t4a-2):move_data_source_aside 同一秒同名不覆盖
+
+def test_move_aside_same_second_no_overwrite(tmp_path):
+    f1 = tmp_path / "x.yaml"
+    f1.write_text("content-one", encoding="utf-8")
+    t1 = decl.move_data_source_aside(f1, tmp_path)
+    f2 = tmp_path / "x.yaml"
+    f2.write_text("content-two", encoding="utf-8")
+    t2 = decl.move_data_source_aside(f2, tmp_path)
+    assert t1 != t2
+    assert t1.exists() and t2.exists()
+    assert t1.read_text(encoding="utf-8") == "content-one"
+    assert t2.read_text(encoding="utf-8") == "content-two"
+
+
+# ── P2-8(review-1797-t4a-2):重扫回收已删 .py 文件的模块 ───────────
+
+PY_SOURCE_MODULE = '''\
+from ._base import IpListSource
+
+
+class PyRescanSample(IpListSource):
+    name = "py_rescan_sample"
+    url = "https://example.com/py-rescan.txt"
+    filename = "py_rescan_sample.txt"
+    stale_days = 3
+    category = "threat"
+    reliability = 0.55
+    fields = ("is_malicious",)
+'''
+
+
+def test_removed_py_module_unloaded(env):
+    data_root, default, stub = env
+    p = data_root / "sources.d" / "rescan_go.py"
+    p.write_text(PY_SOURCE_MODULE, encoding="utf-8")
+    result = reg.rescan_data_sources()
+    assert result["applied"] is True
+    modname = "ipdb._sources._data_rescan_go"
+    assert modname in sys.modules
+    assert modname in decl._OUR_DATA_MODULES
+    p.unlink()
+    result = reg.rescan_data_sources()
+    assert result["applied"] is True
+    assert modname not in sys.modules
+    assert modname not in decl._OUR_DATA_MODULES
 
 
 # ── 11. 加 ──────────────────────────────────────────────────────────
