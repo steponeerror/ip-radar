@@ -9,9 +9,11 @@
 #   可选:--base <URL>(缺省演示站域名)、--executable-path <chrome 路径>
 #   (缺省让 Playwright 用自己管理的浏览器;`uv run --with playwright
 #   playwright install chromium` 装)。
-#   管理台登录:--admin-password 或环境变量 ADMIN_PW(stage 2g 起的三步
-#   ——模型设置页 / 来源页停用原因——都要登录后才看得到;缺密码时这三步
-#   记 FAIL 并截登录门留证,其余步骤照跑)。
+#   管理台登录:环境变量 ADMIN_PW(不提供 --admin-password 命令行参数:
+#   密码进进程参数会被本机所有进程的 ps / /proc/<pid>/cmdline 看到,
+#   字面量敲还会进 shell 历史;stage 2g 起的三步——模型设置页 / 来源页
+#   停用原因——都要登录后才看得到;缺密码时这三步记 FAIL 并截登录门
+#   留证,其余步骤照跑)。
 #
 # 步骤清单(每步截图;失败 = 该步截图留证 + 返回码 1):
 #   1. 首页 + 批量查询 1.1.1.1/8.8.8.8(expect_response 抓真实状态码)
@@ -19,8 +21,8 @@
 #      #1740)就地拒 —— role=alert 出「16MB」文案、零 /api/upload/stream
 #      请求(体被拒,不落盘、不出网;upload_file_stream 后端同帽 400)
 #   3. 管理台登录(有密码时)+ 模型设置页 /admin?tab=settings&sub=models
-#      (SettingsModels.tsx:section[aria-label=Models/模型] + 两个
-#      OpsProviderCombobox)
+#      (SettingsModels.tsx:section[aria-label=Models/模型] + health/
+#      discover 两轮各 provider+model,共 4 个 combobox 下拉)
 #   4. 来源页 greensnow / ip2proxy 行详情展开后「停用原因」行可见
 #      (#1747 许可停用;DetailRow 文案键 sources.detail.disabledReason*)
 #   5. 管理台三页签截图(匿名 = 登录门,演示守卫预期;登录态则实页)
@@ -122,6 +124,10 @@ def api_smoke(base: str) -> bool:
         return False
 
 
+class _StepSkipped(Exception):
+    """步骤 2 内部:页签缺失时跳过后续 input 查找,避免记两条 FAIL。"""
+
+
 def first_visible(page, css_candidates: list[str], timeout_ms: int = 5000,
                   state: str = "visible"):
     """多候选选择器逐个等 state(缺省 visible;隐藏元素如 input[type=file]
@@ -146,19 +152,18 @@ def main() -> int:
                     help="chromium 可执行文件路径(缺省用 Playwright 管理的浏览器)")
     ap.add_argument("--api-smoke", action="store_true",
                     help="先跑一次双头 /api/query/stream 冒烟,非 200/3 行记 FAIL")
-    ap.add_argument("--admin-password", default=None,
-                    help="管理台登录密码(缺省读环境变量 ADMIN_PW;无则管理台三步记 FAIL)")
     args = ap.parse_args()
 
+    sync_playwright = _load_playwright()   # 在 mkdir 之前:缺 playwright 退 2 时不留空目录
     out = REPO_ROOT / "assets" / "verification" / args.stage
     out.mkdir(parents=True, exist_ok=True)
     ok = True
-    admin_pw = args.admin_password or os.environ.get("ADMIN_PW")
+    # 密码只走环境变量,不设命令行参数(--admin-password 会被 ps 看到)
+    admin_pw = os.environ.get("ADMIN_PW")
 
     if args.api_smoke and not api_smoke(args.base):
         ok = False
 
-    sync_playwright = _load_playwright()
     with sync_playwright() as p:
         launch_kwargs = {}
         if args.executable_path:
@@ -237,8 +242,8 @@ def main() -> int:
                 file_tab = first_visible(page, ["#lookup-tab-file"], timeout_ms=5000)
                 if file_tab is None:
                     fail("upload-tab", "首页没找到 File Upload 页签(#lookup-tab-file)")
-                else:
-                    file_tab.click()
+                    raise _StepSkipped()   # 页签没找到就不再找 input
+                file_tab.click()
                 file_input = first_visible(
                     page, ["input[type='file'][accept='.txt,.csv']", "input[type='file']"],
                     state="attached")   # FileUpload 的 input 是 hidden className,不能等 visible
@@ -255,11 +260,16 @@ def main() -> int:
                     if upload_alert is None or not re.search(r"16\s*MB", alert_text):
                         fail("upload-alert",
                              f"上传超限未出 16MB 拒收文案(role=alert = {alert_text!r})")
-                    elif upload_requests:
+                    else:
+                        print("upload-too-large: alert 命中 16MB 文案")
+                    # 零出网是独立判断:alert 文案没命中也要报告有没有出网
+                    if upload_requests:
                         fail("upload-network",
                              f"上传超限竟发了 {len(upload_requests)} 个 /api/upload/stream 请求(应前端预检拒)")
-                    else:
-                        print("upload-too-large: alert 命中 16MB 文案,零 /api/upload/stream 请求")
+                    elif upload_alert is not None:
+                        print("upload-too-large: 零 /api/upload/stream 请求")
+        except _StepSkipped:
+            pass
         except Exception as e:
             fail("upload-step", f"上传超限步骤异常: {type(e).__name__}: {e}")
 
@@ -267,19 +277,24 @@ def main() -> int:
         logged_in = False
         page.goto(args.base + "/admin", wait_until="networkidle", timeout=60000)
         if first_visible(page, ["#admin-password"], timeout_ms=5000) is None:
-            # 登录门没出现 = 已有会话(cookie 残留),直接算登录态
+            # 登录门没出现 ≠ 已登录:每次都是新 browser.new_page(),不
+            # 可能残留会话——真实含义是「登录门没渲染」(如 Cloudflare
+            # 502 页)。仍往下走,步骤 3/4 会 FAIL 截图留证,偏保守。
             logged_in = True
         elif admin_pw is None:
-            fail("admin-login", "缺管理台密码(--admin-password / ADMIN_PW),登录态三步跳过")
+            fail("admin-login", "缺管理台密码(环境变量 ADMIN_PW;不设命令行参数避免 ps 泄露),登录态三步跳过")
         else:
+          try:
             page.fill("#admin-email", "admin@ipradar.local")
             page.fill("#admin-password", admin_pw)
             page.click("form button[type='submit']")
-            try:
-                page.wait_for_selector("#admin-password", state="hidden", timeout=15000)
-                logged_in = True
-            except Exception:
-                fail("admin-login", "登录提交后登录门未消失(密码错或限流)")
+          except Exception as e:
+            fail("admin-login", f"登录填表/提交异常: {type(e).__name__}: {e}")
+          try:
+            page.wait_for_selector("#admin-password", state="hidden", timeout=15000)
+            logged_in = True
+          except Exception:
+            fail("admin-login", "登录提交后登录门未消失(密码错或限流)")
 
         if logged_in:
             # ── 步骤 3:模型设置页(stage 2g 四次选择器未命中的那步)──
@@ -296,15 +311,18 @@ def main() -> int:
             if section is None:
                 fail("admin-settings-models", "模型设置页 section 未渲染(aria-label Models/模型)")
             else:
-                combos = section.locator("input[role='combobox'], input[aria-label]")
-                n_combo = combos.count()
                 page.wait_for_timeout(2000)   # 目录 GET 落地、成本提示补齐
+                # count() 只数挂载节点不看可见性:等完再数,并逐个 is_visible 验。
+                # SettingsModels.tsx:health/discover 两轮各 provider+model,共 4 个
+                combos = section.locator("input[role='combobox']")
+                n_combo = combos.count()
+                n_visible = sum(1 for i in range(n_combo) if combos.nth(i).is_visible())
                 shot("admin-settings-models")
-                if n_combo < 2:
+                if n_combo != 4 or n_visible != 4:
                     fail("admin-settings-models-combo",
-                         f"模型页 section 里只找到 {n_combo} 个下拉(应有 provider/model 两个)")
+                         f"模型页 section 里 combobox = {n_combo} 挂载 / {n_visible} 可见(应 4:health/discover × provider/model)")
                 else:
-                    print(f"admin-settings-models: section 命中,{n_combo} 个下拉可见")
+                    print("admin-settings-models: section 命中,4 个 combobox 挂载且可见")
 
             # ── 步骤 4:来源页停用源(greensnow / ip2proxy)「停用原因」行 ──
             # SourcesPage.tsx:组头默认全收起,行按钮 id=sources-row-<源名>,
@@ -333,19 +351,29 @@ def main() -> int:
                     if row is None:
                         fail(f"sources-disabled-{src}", f"来源页找不到 {src} 行")
                         continue
-                    row.click()
+                    try:
+                        row.click()
+                    except Exception as e:
+                        fail(f"sources-disabled-{src}", f"{src} 行点击异常: {type(e).__name__}: {e}")
+                        continue
+                    # 断言限定到本行详情面板(#sources-detail-<源名>):全页
+                    # text= 子串匹配会命中其他仍展开着的行(openDetails 是 Set,
+                    # 同组多行可同时展开),本行点击没生效也恒绿
+                    panel = page.locator(f"#sources-detail-{src}")
                     reason = first_visible(
                         page,
-                        ["text=Disabled reason", "text=停用原因",
-                         "text=Disabled for a license conflict",
-                         "text=许可冲突停用"])
+                        [f"#sources-detail-{src} >> text=Disabled reason",
+                         f"#sources-detail-{src} >> text=停用原因",
+                         f"#sources-detail-{src} >> text=Disabled for a license conflict",
+                         f"#sources-detail-{src} >> text=许可冲突停用"])
                     page.wait_for_timeout(500)
                     shot(f"sources-disabled-{src}")
-                    if reason is None:
+                    expanded = row.get_attribute("aria-expanded")
+                    if reason is None or expanded != "true" or panel.count() == 0:
                         fail(f"sources-disabled-{src}-reason",
-                             f"{src} 详情展开后未见「停用原因」行")
+                             f"{src} 详情面板未见「停用原因」行(aria-expanded={expanded}, panel={panel.count()})")
                     else:
-                        print(f"sources-disabled-{src}: 停用原因行可见")
+                        print(f"sources-disabled-{src}: 停用原因行可见(本行详情面板内)")
 
         # ── 步骤 5:管理台页签截图(匿名 = 登录门,演示守卫预期)────
         for tab in ("sources", "keys", "settings"):

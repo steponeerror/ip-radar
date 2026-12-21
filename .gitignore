@@ -82,3 +82,6 @@ ops/node_modules/
 # 一次性 eval/回放工件,放置规范定 dev/ 不入库(review #244 P2-2)
 dev/
 .venv-*
+
+# e2e/验收截图默认不入 git(文件放置规范;报告引用时再 -f 加,#1786 评审 P2-4)
+assets/verification/
