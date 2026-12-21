@@ -83,10 +83,28 @@ def load_declared(declarations_dir: Path) -> list[tuple[str, str]]:
 
 
 def missing_rows(manifest_path: Path, declarations_dir: Path) -> list[tuple[str, str]]:
-    """声明里带 url 而清单里没有 `<url> # <name>` 行的 (url, name) 列表。"""
+    """声明里带 url 而清单里没有 `<url> # <name>` 行的 (url, name) 列表。
+    URL 已在清单但标源名不同的不在这里:自动补会追加一条重复 URL(评审
+    P2-6),那类归 name_conflicts 报给人改清单。"""
     existing = parse_manifest(manifest_path.read_text(encoding="utf-8"))
+    urls = {u for u, _n in existing}
     return [(url, name) for url, name in load_declared(declarations_dir)
-            if (url, name) not in existing]
+            if (url, name) not in existing and url not in urls]
+
+
+def name_conflicts(manifest_path: Path, declarations_dir: Path) -> list[str]:
+    """URL 在清单里但标源名与声明不同 → 逐条报给人改清单,不改文件
+    (评审 P2-6:同 URL 不同名,自动补 = 追加重复 URL;后端 test_feeds_manifest_sync
+    会红,但本工具自己也该报而不是补)。返回可读描述串。"""
+    existing = parse_manifest(manifest_path.read_text(encoding="utf-8"))
+    urls = {u for u, _n in existing}
+    out: list[str] = []
+    for url, name in load_declared(declarations_dir):
+        if url in urls and (url, name) not in existing:
+            got = sorted({n for u, n in existing if u == url and n})
+            out.append(f"{url}: 清单标源 {'/'.join(got) or '(无名)'},"
+                       f"声明叫 {name} —— 清单标源名与声明不一致,改清单")
+    return out
 
 
 def fix_manifest(manifest_path: Path, declarations_dir: Path) -> list[tuple[str, str]]:
@@ -118,12 +136,16 @@ def main(argv: list[str] | None = None) -> int:
     if not args.manifest.is_file():
         print(f"manifest not found: {args.manifest}", file=sys.stderr)
         return 2
+    conflicts = name_conflicts(args.manifest, args.declarations_dir)
+    for c in conflicts:
+        print(f"[人手] {c}")
     missing = missing_rows(args.manifest, args.declarations_dir)
     if args.check:
-        if missing:
-            print(f"feeds manifest 缺 {len(missing)} 行:")
-            for url, name in missing:
-                print(f"  - {url} # {name}")
+        if missing or conflicts:
+            if missing:
+                print(f"feeds manifest 缺 {len(missing)} 行:")
+                for url, name in missing:
+                    print(f"  - {url} # {name}")
             return 1
         print("feeds manifest: OK(声明源缺行 0)")
         return 0

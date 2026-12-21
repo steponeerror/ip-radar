@@ -42,7 +42,11 @@ def test_existing_pair_not_duplicated(tmp_path):
 def test_no_url_declaration_skipped(tmp_path):
     manifest, decls = _setup(tmp_path)
     (decls / "a.yaml").write_text("name: no_url\n", encoding="utf-8")   # 缺 url 键
-    assert ffm.missing_rows(manifest, decls) == []
+    # 正例(评审「假测试」批注):同目录带 url 的声明会被收进来——load_declared
+    # 真的在读声明目录时,下面这条才成立;实现坏成永远返回 [] 时本测试红。
+    _decl(decls, "with_url", "https://c.example/feed.txt")
+    assert ffm.missing_rows(manifest, decls) == \
+        [("https://c.example/feed.txt", "with_url")]
 
 
 def test_check_mode_reports_missing_exit_1(tmp_path, capsys):
@@ -58,10 +62,30 @@ def test_check_mode_reports_missing_exit_1(tmp_path, capsys):
 
 def test_check_mode_zero_missing_exit_0(tmp_path, capsys):
     manifest, decls = _setup(tmp_path)
+    # 正例(评审「假测试」批注):清单里已有的 (url, name) 对声明也认——
+    # load_declared/parse_manifest 真跑通时才退出 0,实现坏成永不报缺时本测试红。
+    _decl(decls, "old_src", "https://a.example/x.csv")
     rc = ffm.main(["--manifest", str(manifest), "--declarations-dir", str(decls),
                    "--check"])
     assert rc == 0
     assert "缺行 0" in capsys.readouterr().out
+
+
+def test_same_url_different_name_reported_not_appended(tmp_path, capsys):
+    """评审 P2-6:URL 已在清单、标源名与声明不同 → 不自动补(避免重复 URL 行),
+    --check 逐条报、退出 1;--fix 也不追加。"""
+    manifest, decls = _setup(tmp_path)   # 清单已有 https://a.example/x.csv # old_src
+    _decl(decls, "new_name", "https://a.example/x.csv")
+    assert ffm.missing_rows(manifest, decls) == []   # 不进补行清单
+    conflicts = ffm.name_conflicts(manifest, decls)
+    assert len(conflicts) == 1 and "old_src" in conflicts[0] \
+        and "new_name" in conflicts[0]
+    assert ffm.fix_manifest(manifest, decls) == []   # --fix 不追加重复 URL
+    assert ffm.GROUP_HEADER not in manifest.read_text(encoding="utf-8")
+    rc = ffm.main(["--manifest", str(manifest), "--declarations-dir", str(decls),
+                   "--check"])
+    assert rc == 1   # 冲突也算红
+    assert "[人手]" in capsys.readouterr().out
 
 
 def test_manifest_name_parsing_matches_libsh(tmp_path):

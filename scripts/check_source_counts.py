@@ -119,6 +119,7 @@ def derive_declarations(declarations_dir: Path,
     fail-loud(#1796):YAML 语法错、缺 name、与 Python 源重名、两份声明重名
     → raise(文案带文件名)——静默漏算会让源数闸与许可闸同时失明。"""
     decls: dict[str, dict] = {}
+    decl_paths: dict[str, str] = {}   # name → 文件名(重名报错两边都点名,评审 P2-4)
     if not declarations_dir.is_dir():
         return decls
     for path in sorted(declarations_dir.glob("*.yaml")):
@@ -132,10 +133,12 @@ def derive_declarations(declarations_dir: Path,
         if not isinstance(name, str) or not name:
             raise ValueError(f"{path.name}: 缺 name 或非字符串")
         if name in decls:
-            raise ValueError(f"声明源名重复: {name}({path.name} 与另一份声明)")
+            raise ValueError(
+                f"声明源名重复: {name}({decl_paths[name]} 与 {path.name})")
         if name in python_names:
             raise ValueError(f"声明与 Python 源重名: {name}({path.name})")
         decls[name] = doc
+        decl_paths[name] = path.name
     return decls
 
 
@@ -143,8 +146,8 @@ def derive_counts(sources_dir: Path = SOURCES_DIR,
                   tokens_path: Path = TOKENS_PATH,
                   declarations_dir: Path = DECLARATIONS_DIR) -> dict:
     """从登记表静态派生源计数。返回 registered/eval_excluded/public_names/keyed/key_envs/
-    public_total/keyless_public/keyed_names(排序后);另带 declarations
-    (sources.d 声明原文,name→doc,#1796 的 --fix 补行腿要 attribution/parser)。"""
+    public_total/keyless_public/keyed_names(排序后)。声明原文不进 counts
+    (评审 P2-3:--json 输出不多键;--fix 补行腿自己在 _run_fix 里重读声明)。"""
     registered: dict[str, bool] = {}   # name -> eval_excluded
     for mod_path in sorted(sources_dir.glob("*.py")):
         if mod_path.stem.startswith("_"):
@@ -195,7 +198,6 @@ def derive_counts(sources_dir: Path = SOURCES_DIR,
     keyed_public = [n for n in keyed_names if n in public_names]
     return {
         "registered": sorted(registered),
-        "declarations": decls,
         "eval_excluded": eval_excluded,
         "public_names": sorted(public_names),
         "public_total": len(public_names),
@@ -844,10 +846,17 @@ def insert_source_row(text: str, section_title: str, row: str) -> str:
     return "\n".join(lines)
 
 
-def _decl_manual_row(name: str, doc: dict) -> str:
+def _decl_manual_row(name: str, doc: dict, lang: str) -> str:
     """声明 → 手册源表行:add-lift 的 `| <stem> | [<dossier.name>](<dossier.url>)
-    | <format> | |` 同款。attribution 缺 name/url 或格式文字无来源 → 抛错
-    (无证据即无话,不造署名)。"""
+    | <format> | |` 同款。lang = "en"/"zh":parser 兜底文案分表取
+    _DECL_FORMAT_TEXT 的对应值(评审 P1-1:中文手册不得写英文兜底);
+    有 description 时两表同文案(同 add-lift:两表行同形)。attribution 缺
+    name/url、格式文字无来源、源名不合形状(评审 P2-5:_SOURCE_NAME_RE,
+    收尾复检红之前先拒)→ 抛错(无证据即无话,不造署名)。description 里
+    的 `|` 转义免得撑破表格列,超 90 字符截断(同 add-lift 的 clip 口径)。"""
+    if not _SOURCE_NAME_RE.fullmatch(name):
+        raise ValueError(
+            f"声明源 {name}: 源名不合形状([a-z0-9_]{{1,32}}),补不了手册行")
     attribution = doc.get("attribution")
     if not (isinstance(attribution, dict)
             and isinstance(attribution.get("name"), str) and attribution["name"]
@@ -857,14 +866,14 @@ def _decl_manual_row(name: str, doc: dict) -> str:
     desc = doc.get("description")
     parser = doc.get("parser")
     if isinstance(desc, str) and desc:
-        fmt = (desc, desc)
-    elif parser in _DECL_FORMAT_TEXT:
-        fmt = _DECL_FORMAT_TEXT[parser]
+        fmt = desc.strip().replace("|", "\\|")[:90]
+    elif parser in _DECL_FORMAT_TEXT and lang in ("en", "zh"):
+        fmt = _DECL_FORMAT_TEXT[parser][0 if lang == "en" else 1]
     else:
         raise ValueError(
             f"声明源 {name}: 无 description 且 parser={parser!r} 无固定文案,"
             "补不了格式列")
-    return f"| {name} | [{attribution['name']}]({attribution['url']}) | {fmt[0]} | |"
+    return f"| {name} | [{attribution['name']}]({attribution['url']}) | {fmt} | |"
 
 
 def fix_declared_manual_rows(root: Path,
@@ -883,19 +892,26 @@ def fix_declared_manual_rows(root: Path,
                 "补行留给人手(不自造节)")
             continue
         try:
-            row = _decl_manual_row(name, doc)
+            row_en = _decl_manual_row(name, doc, "en")
+            row_zh = _decl_manual_row(name, doc, "zh")
         except ValueError as e:
             manual.append(str(e))
             continue
         en_title, zh_title = DECL_MANUAL_SECTION_OF[cat]
-        for rel, title in (("doc/MANUAL.md", en_title),
-                           ("doc/MANUAL.zh-CN.md", zh_title)):
+        for rel, title, row in (("doc/MANUAL.md", en_title, row_en),
+                                ("doc/MANUAL.zh-CN.md", zh_title, row_zh)):
             p = root / rel
             if not p.is_file():
                 manual.append(f"{rel}: 文件缺席,声明源 {name} 补不了行")
                 continue
             old = p.read_text(encoding="utf-8")
-            new = insert_source_row(old, title, row)
+            try:
+                new = insert_source_row(old, title, row)
+            except ValueError as e:
+                # 节缺席/节内无表:报人手,不崩——两份手册要一起补,英文先写盘
+                # 中文抛 ValueError 只会留下一半改动(评审 P2-2)。
+                manual.append(f"{rel}: {e}(声明源 {name})")
+                continue
             if new != old:
                 p.write_text(new, encoding="utf-8")
                 fixed.append(f"{rel}: 补声明源行 {name}(节 {title})")
@@ -1128,8 +1144,11 @@ def _run_fix(root: Path, counts: dict, pub_total: int,
         if p.exists():
             fixed += fix_doc(p, counts, rel)
     # 声明源补行腿(#1796):仓内声明缺手册附录行就补;other 类/署名缺 → 人手。
+    # 声明原文这里自己读(评审 P2-3:不进 counts,免得 --json 多键);python_names
+    # 传空集——与 Python 源的重名 derive_counts 已经 fail-loud 拦过,这里再拦会
+    # 拿声明自己比声明(counts["registered"] 已含声明源)假红。
     decl_fixed, decl_manual = fix_declared_manual_rows(
-        root, counts.get("declarations", {}))
+        root, derive_declarations(root / "backend/ipdb/sources.d", set()))
     fixed += decl_fixed
     for line in fixed:
         print(f"[source-counts] FIX {line}")

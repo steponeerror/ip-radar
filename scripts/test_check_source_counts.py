@@ -1242,7 +1242,11 @@ def test_derive_counts_yaml_source_registered_and_public(tmp_path):
     c = csc.derive_counts(src, tokens, d)
     assert "decl_one" in c["registered"]
     assert "decl_one" in c["public_names"]   # 声明没有 eval_excluded,恒公开
-    assert c["declarations"]["decl_one"]["url"] == "https://example.com/decl.txt"
+    # 声明原文不进 counts(评审 P2-3:--json 不多键);要看原文走 derive_declarations。
+    assert "declarations" not in c
+    # python_names 只收 Python 源(声明已在 registered 里,不能回灌自比)
+    decls = csc.derive_declarations(d, set())
+    assert decls["decl_one"]["url"] == "https://example.com/decl.txt"
 
 
 def test_derive_counts_missing_decl_dir_empty(tmp_path):
@@ -1254,8 +1258,9 @@ def test_derive_counts_missing_decl_dir_empty(tmp_path):
 def test_derive_counts_dup_declaration_name_red(tmp_path):
     src, tokens, d = _with_declaration(tmp_path)
     (d / "two.yaml").write_text(_DECL_GOOD, encoding="utf-8")
-    with pytest.raises(ValueError, match="声明源名重复"):
-        csc.derive_counts(src, tokens, d)
+    with pytest.raises(ValueError,
+                       match=r"声明源名重复.*decl_one\.yaml 与 two\.yaml"):
+        csc.derive_counts(src, tokens, d)   # 评审 P2-4:两边文件名都点名
 
 
 def test_derive_counts_declaration_python_name_clash_red(tmp_path):
@@ -1319,6 +1324,58 @@ def test_fix_declared_manual_rows_parser_fallback_text(tmp_path):
     csc.fix_declared_manual_rows(root, decls)
     assert "| decl_one | [Example Org](https://example.com) | CSV | |" in \
         (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+    assert "| decl_one | [Example Org](https://example.com) | CSV | |" in \
+        (root / "doc/MANUAL.zh-CN.md").read_text(encoding="utf-8")
+
+
+def test_fix_declared_manual_rows_parser_fallback_text_zh(tmp_path):
+    """中文表的 ip_list 兜底是「纯 IP/CIDR 名单」,不是英文文案(评审 P1-1:
+    兜底文案只钉英文的漏网,中文腿坏了这条会红)。"""
+    root, _en, _zh = _manual_fixture(tmp_path)
+    d = tmp_path / "sources.d"
+    d.mkdir()
+    (d / "decl_one.yaml").write_text(
+        _DECL_GOOD.replace("description: Declared test source\n", ""),
+        encoding="utf-8")
+    decls = csc.derive_declarations(d, set())
+    csc.fix_declared_manual_rows(root, decls)
+    zh_text = (root / "doc/MANUAL.zh-CN.md").read_text(encoding="utf-8")
+    assert "| decl_one | [Example Org](https://example.com) " \
+        "| 纯 IP/CIDR 名单 | |" in zh_text
+    assert "plain IP/CIDR list" not in zh_text   # 中文手册不写英文兜底
+    en_text = (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+    assert "| decl_one | [Example Org](https://example.com) " \
+        "| plain IP/CIDR list | |" in en_text
+
+
+def test_fix_declared_manual_rows_bad_name_and_pipe_desc_manual(tmp_path):
+    """评审 P2-5:源名不合形状不写行(报人手);description 带 | 转义不撑破表格列。"""
+    root, _en, _zh = _manual_fixture(tmp_path)
+    d = tmp_path / "sources.d"
+    d.mkdir()
+    (d / "bad_name.yaml").write_text(
+        _DECL_GOOD.replace("decl_one", "Bad-Name"), encoding="utf-8")
+    (d / "pipe_desc.yaml").write_text(
+        _DECL_GOOD.replace("decl_one", "pipe_desc").replace(
+            "Declared test source", "has | pipe"), encoding="utf-8")
+    decls = csc.derive_declarations(d, set())
+    fixed, manual = csc.fix_declared_manual_rows(root, decls)
+    assert any("Bad-Name" in m and "源名不合形状" in m for m in manual)
+    assert len(fixed) == 2   # pipe_desc 照常补行
+    assert "| has \\| pipe |" in (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+    assert "| has \\| pipe |" in (root / "doc/MANUAL.zh-CN.md").read_text(encoding="utf-8")
+
+
+def test_fix_declared_manual_rows_missing_section_reported_not_crash(tmp_path):
+    """评审 P2-2:节缺席 → 逐表报人手、不抛 traceback,另一份手册已有的腿照补。"""
+    root, en, zh = _manual_fixture(tmp_path)
+    zh_text = zh.replace("### 威胁信誉\n", "")   # 中文表缺 threat 节
+    (root / "doc/MANUAL.zh-CN.md").write_text(zh_text, encoding="utf-8")
+    _src, _tok, d = _with_declaration(tmp_path)
+    decls = csc.derive_declarations(d, set())
+    fixed, manual = csc.fix_declared_manual_rows(root, decls)
+    assert len(fixed) == 1   # 英文表照补,不带栈崩
+    assert any("doc/MANUAL.zh-CN.md" in m and "源表节缺席" in m for m in manual)
 
 
 def test_fix_declared_manual_rows_idempotent_and_other_manual(tmp_path):
@@ -1337,3 +1394,34 @@ def test_fix_declared_manual_rows_idempotent_and_other_manual(tmp_path):
     fixed2, _manual2 = csc.fix_declared_manual_rows(root, decls)
     assert fixed2 == []
     assert (root / "doc/MANUAL.md").read_text(encoding="utf-8") == before   # 幂等
+
+
+def test_report_mode_declaration_missing_from_manual_red(tmp_path, capsys):
+    """评审 P2-7(任务书 §3.1 报告模式):声明并入公开名集后,手册源表缺
+    「decl_one」照红点名(走 check_source_tables 的缺行报错,不是新腿)。"""
+    root = _fixture_root(tmp_path)
+    d = root / "backend/ipdb/sources.d"
+    d.mkdir()
+    (d / "decl_one.yaml").write_text(_DECL_GOOD, encoding="utf-8")
+    assert csc.main(["--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "缺 ['decl_one']" in out, out[-800:]
+
+
+def test_fix_full_chain_declaration_appended(tmp_path, capsys):
+    """评审 P2-7(--fix 整链):声明源 → 补手册行 + 改数;生成物 SVG 不改写
+    (fix_doc 对 assets/diagrams 只核不改),收尾复检因 SVG 旧数红退出 1、
+    人手清单点名——补行、[人手] 汇总与收尾 _report 复检三步都被这条踩到。"""
+    root = _fixture_root(tmp_path)
+    d = root / "backend/ipdb/sources.d"
+    d.mkdir()
+    (d / "decl_one.yaml").write_text(_DECL_GOOD, encoding="utf-8")
+    rc = csc.main(["--fix", "--root", str(root)])
+    assert rc == 1   # SVG 生成物旧数不在改写面,复检红(真实加源流程要重出图)
+    out = capsys.readouterr().out
+    assert "补声明源行 decl_one" in out
+    assert "[人手]" in out and "pipeline.svg" in out
+    for rel in ("doc/MANUAL.md", "doc/MANUAL.zh-CN.md"):
+        text = (root / rel).read_text(encoding="utf-8")
+        assert "| decl_one | [Example Org](https://example.com) " \
+            "| Declared test source | |" in text
