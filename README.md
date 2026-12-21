@@ -153,6 +153,7 @@ Stored, fused, and queried on your own machine. The only outbound traffic is the
 - [User manual](doc/MANUAL.md) ([简体中文](doc/MANUAL.zh-CN.md)) — querying, reading results, exports, the admin console, API reference, operations; [data sources and acknowledgements](doc/MANUAL.md#appendix-data-sources-and-acknowledgements) in the appendix
 - [Changelog](doc/CHANGELOG.md)
 - [Glossary](doc/GLOSSARY.md)
+- [Source admission](doc/SOURCE-ADMISSION.md) — what a feed must pass to enter the source pool, and how it is monitored and retired
 - [License](LICENSE)
 
 ## About This Code
