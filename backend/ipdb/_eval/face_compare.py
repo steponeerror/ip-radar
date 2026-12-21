@@ -51,7 +51,7 @@ SCHEMA = "face-compare/1"
 _COMPARE_SEED = 0
 
 
-def compare_source(source) -> dict:
+def compare_source(source, keyset_reader=None) -> dict:
     """单源对照行:other 分布两面计数 + 键集两面计数与集合差。
     正则面与解析器面都无原始件(None)→ status SKIP,不给数(没证据
     不冒充空证据);解析器面读不出(OSError 缺件,member_probe_ips 契约;
@@ -59,7 +59,12 @@ def compare_source(source) -> dict:
     裸桩无 member_networks,keysets._source_ips 对此是接住留痕的,
     评审-1761 P2-2)同口径 SKIP,不让单源读不出把整条对照腿崩掉。装载
     失败(main 逐源 load 的 load_error 留痕;评审-1761 P1-2:装载失败时
-    query 回空载荷,读数会伪装成干净行)→ SKIP 不给数。"""
+    query 回空载荷,读数会伪装成干净行)→ SKIP 不给数。
+    keyset_reader(只给测试用的参数缝,#557 判例同 #1754 legacy_dir 写法):
+    键集两面读法入口,缺省 None = keysets._source_ips(生产逐字不变);
+    测试注入假读法以驱动键集层留痕路径,不再 monkeypatch 私名。"""
+    if keyset_reader is None:
+        keyset_reader = _source_ips
     row: dict = {"source": source.name, "status": ""}
     load_err = getattr(source, "load_error", None)
     if load_err:
@@ -92,12 +97,12 @@ def compare_source(source) -> dict:
     # 面读出在键集层有异,同口径 SKIP 不给数(正则面同接 errors,
     # 两面留痕对称,评审-1761 P2-2)。
     errs_p: list[str] = []
-    pset = set(_source_ips(source, parser_face=True, errors=errs_p))
+    pset = set(keyset_reader(source, parser_face=True, errors=errs_p))
     if errs_p:
         row["status"] = f"SKIP({errs_p[0]})"
         return row
     errs_r: list[str] = []
-    rset = set(_source_ips(source, parser_face=False, errors=errs_r))
+    rset = set(keyset_reader(source, parser_face=False, errors=errs_r))
     if errs_r:
         row["status"] = f"SKIP({errs_r[0]})"
         return row

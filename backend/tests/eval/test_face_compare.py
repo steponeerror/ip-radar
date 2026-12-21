@@ -150,12 +150,13 @@ def test_compare_source_bare_stub_attribute_error_is_skip(tmp_path):
     assert "other_parser" not in row and "keyset_parser" not in row
 
 
-def test_compare_source_regex_keyset_error_is_skip(tmp_path, monkeypatch):
+def test_compare_source_regex_keyset_error_is_skip(tmp_path):
     """正则面键集读出留痕 → 同口径 SKIP(评审-1761 P2-2:两面留痕
     对称;旧实现只接解析器面 errors)。"""
     src = _make_source(tmp_path)
 
-    real = __import__("ipdb._eval.keysets", fromlist=["_source_ips"])._source_ips
+    real = __import__("ipdb._eval.keysets",
+                      fromlist=["_source_ips"])._source_ips
 
     def _two_face(source, parser_face=None, errors=None):
         if parser_face is False and errors is not None:
@@ -163,8 +164,9 @@ def test_compare_source_regex_keyset_error_is_skip(tmp_path, monkeypatch):
             return []
         return real(source, parser_face=parser_face)
 
-    monkeypatch.setattr("ipdb._eval.face_compare._source_ips", _two_face)
-    row = compare_source(src)
+    # 参数缝注入(#557 判例:不 monkeypatch 私名;face_compare.compare_source
+    # 的 keyset_reader 缺省 = keysets._source_ips,生产逐字不变)。
+    row = compare_source(src, keyset_reader=_two_face)
     assert row["status"] == "SKIP(fc: raw file missing (stub))"
     assert "keyset_parser" not in row
 
