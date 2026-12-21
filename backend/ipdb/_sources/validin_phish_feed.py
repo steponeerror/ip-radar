@@ -1,19 +1,26 @@
 """Validin phish feed — Mikhail Kasimov 的钓鱼域名清单(#1804,
 Source 子类,纯域名键源;ip_rows=False + has_keys=True)。
 
-Mikhail Kasimov(个人研究者,用 Validin 威胁情报平台自产发现)在
+Mikhail Kasimov(个人研究者,用 Validin 威胁情报平台做发现)在
 GitHub 发布的 phish 域名 feed,一个主 feed 文件(validin-phish-feed.txt)
-外加 19 个分面文件;本源只接主 feed(分面文件是 DNS 记录上下文面,
-未立项,待人裁)。日更(仓 pushed_at 2026-12-20T19:18Z,gh api 实测;
-hagezi / IPFire DBL 已在消费——README「Third-party usage/integrations」
-原文)。Data license **MIT**(仓 LICENSE 逐字:「MIT License /
+外加 19+ 个分面文件;本源只接主 feed(分面文件是 DNS 记录上下文面,
+未立项,待人裁)。更新节奏 = 突发批量(清单文件自身 100 次提交
+2024-12-16..2026-10-13,gh api commits?path 实测 2026-12-23:间隔
+中位数 0.1 天 = 批内日更,90/99 个间隔 ≤14 天,但末次 2026-10-13 起
+静默 71 天;仓级 pushed_at 2026-12-20 属别的文件,不作数——
+SOURCE-ADMISSION §1.3 新鲜度看清单文件自身)。隔天两次抓取比对
+未做(软线)。hagezi / IPFire DBL 已在消费——README「Third-party
+usage/integrations」原文)。Data license **MIT**(仓 LICENSE 逐字:「MIT License /
 Copyright (c) 2024 Mikhail Kasimov」,2026-12-22 gh api license
 spdx_id=MIT 复核;边界:平台方 Validin 对「经平台发现的域名清单」
 本身无独立条款字据——待人裁项,见 PR 正文)。
 
 Full-file shape(2026-12-22 gh api raw 全量实测:2,119,050 字节,
-93,599 行,1,497 条 ``#`` 注释行——头部品牌块 + 逐条 ``# Reference:``
-可核出处行,89,459 数据行,其中 1,422 行逐字节重复;133 行含大写;
+93,599 行,1,497 条 ``#`` 注释行——头部品牌块 + 1,480 条按块出现的
+``# Reference:`` 出处行(一块域名后跟一条,非逐条;抽样前 70 条:
+Validin 自家 18 条、第三方 52 条——x.com 研究者推文 / cert.gov.ua /
+Unit42 / Qurium / VirusTotal 等),89,459 数据行,其中 1,422 行逐字节
+重复;133 行含大写;
 行形态横跨:裸域名(主体)、``host/path``、``http://IP/`` scheme+IP
 字面量、IDN 非 ASCII 同形字(如 mētamask.net,``normalize_domain``
 的 UTS-46 腿转 punycode 入键,#1001)、行尾空白)。
@@ -70,20 +77,30 @@ class ValidinPhishFeedSource(Source):
     fields = ("is_malicious",)
     classification_type = "phishing"
     verdict = "malicious"               # 整源一类(phishdestroy 同款类属性写法)
-    stale_days = 1                      # 仓 pushed 实测日级(2026-12-20 gh api)
-    refresh_period_h = 24               # #1169:上游每日更新,一天只刷一次
+    # stale_days=14 有据:清单文件自身提交间隔 90/99 个 ≤14 天(中位数
+    # 0.1 天 = 批内日更),但批间有数周到两个多月的静默(末次 2026-10-13,
+    # 读数 2026-12-23),逐日档会把源在静默期永久标 stale——噪声不是信号;
+    # #1169 的逐日重刷由 refresh_period_h=24 承担(便宜:静默期原样
+    # 重下,缩水守卫不会误拒)。要不要更激进由所有者裁(四声明值待人裁)。
+    stale_days = 14                     # 清单文件提交间隔实测(见上,gh api 2026-12-23)
+    refresh_period_h = 24               # 逐日尝试重刷(#1169);上游静默期原样重下
     reliability = 0.6                   # 档案值(dossier 2026-12-21:个人研究者
-                                        # 自产、逐条 Reference 引用纪律,无机构
+                                        # 自产、按块 Reference 出处纪律,无机构
                                         # 背书;phishing 面已有 7 源,本源按质量
                                         # 锚定位;四声明值等所有者点头)
     has_keys = True
     ip_rows = False                     # 纯域名键源,#1804
     key_types = ("domain",)             # 每行一个域名键(#1371 闭集)
     authoritative_for = ()
-    provenance_tier = "A"               # 平台自产第一手观测:作者用 Validin 平台
-                                        # 的被动 DNS 发现,每条指标要求可核出处
-                                        # (README Contributing 逐字「A verifiable
-                                        # source under a `# Reference:` header」)
+    # provenance_tier 待人裁(按 SOURCE-ADMISSION §1.4 判据,不是「个人 vs
+    # 机构」):A = 出版方自己观测或自己策展 vs B = 来源混合/转载方。实测
+    # 形状 = 作者策展的来源混合:出处按块挂(1,480 条 Reference 对
+    # 89,459 数据行),抽样前 70 条里 Validin 自家 18 / 第三方 52;部分
+    # 块(如 Unit42 CSV)是否按 §1.5 记疑似转载也待人裁。暂按 A 申报,
+    # 见 PR 正文问法。
+    provenance_tier = "A"               # 作者策展(出处按块;README Contributing
+                                        # 逐字「A verifiable source under a
+                                        # `# Reference:` header」)——A/B 判据待人裁
     honeypot_methodology = False        # 非蜜罐:被动 DNS 历史发现
     # #531 契约:显式声明。无 IP 行 → 门对 IP 证据生效,此处无物可滤、
     # 也交不出「∩ curated = 0」读数;与同形态先例 netapi_domains /
@@ -114,6 +131,10 @@ class ValidinPhishFeedSource(Source):
         old = self._path.stat().st_size if self._path.exists() else 0
         if old and len(text) * 5 < old:
             # 缩水守卫(阈值 0.2):形状对但体量蒸发八成以上 = 上游坏了。
+            # 量纲前提:len(text) 是字符数、st_size 是字节数,两口径在
+            # 纯 ASCII 体等价;本源有 IDN 非 ASCII 行(UTF-8 多字节),
+            # 字符数 < 字节数,量级影响远小于 0.2 阈值(phishdestroy
+            # 「0 非 ASCII 行等价」判例在此不成立,故记明)。
             # 误拒解脱 = 删盘上旧原始文件,下一轮刷新自动重建(证据无
             # 时间戳不衰减,旧文件无留任理由)。
             return (f"{self.name}: content shrink guard: {len(text)} bytes "

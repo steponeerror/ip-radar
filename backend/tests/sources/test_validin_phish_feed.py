@@ -165,6 +165,20 @@ def test_shrink_guard_refuses_below_fifth(tmp_path, monkeypatch):
     assert (tmp_path / "validin_phish_feed.txt").read_text() == "a.example.com\n"
 
 
+def test_shrink_guard_allows_legal_drop(tmp_path, monkeypatch):
+    """缩水守卫正向钉(评审 P2-3,phishdestroy test_shrink_guard_allows_legal_drop
+    同款):新体落在旧体的 20%–50% 带内且首行成形状 → 照落盘。守卫若
+    误扩成阈值 0.5,本用例变红——「合法回落被误拒」这个方向没有其他
+    用例盖。"""
+    old = (SAMPLE * 10).encode()
+    (tmp_path / "validin_phish_feed.txt").write_bytes(old)
+    new = (SAMPLE * 3).encode()   # 比值 ≈ 0.3,落在 (0.2, 0.5) 带内
+    assert len(new) * 5 >= len(old) and len(new) * 2 < len(old)
+    _patch_download(monkeypatch, new)
+    ValidinPhishFeedSource(data_dir=tmp_path).download()
+    assert (tmp_path / "validin_phish_feed.txt").read_bytes() == new
+
+
 def test_download_lands_valid_feed_byte_identical(tmp_path, monkeypatch):
     stub = SAMPLE.encode()
     _patch_download(monkeypatch, stub)
@@ -292,8 +306,8 @@ def test_class_attributes_pinned():
     s = ValidinPhishFeedSource
     assert s.name == "validin_phish_feed"
     assert s.filename == "validin_phish_feed.txt"  # filename 以源名开头
-    assert s.stale_days == 1                       # 仓 pushed 实测日级(2026-12-20)
-    assert s.refresh_period_h == 24                # 日更:一天只刷一次(#1169)
+    assert s.stale_days == 14                      # 清单文件提交间隔实测 90/99 ≤14d(2026-12-23 gh api)
+    assert s.refresh_period_h == 24                # 逐日尝试重刷(#1169);静默期原样重下
     assert s.ip_rows is False
     assert s.has_keys is True
     assert s.key_types == ("domain",)              # 只有域名键
@@ -301,7 +315,7 @@ def test_class_attributes_pinned():
     assert s.category == "threat"
     assert s.classification_type == "phishing"
     assert s.verdict == "malicious"
-    assert s.provenance_tier == "A"                # 平台自产第一手观测,逐条带 # Reference:
+    assert s.provenance_tier == "A"                # 作者策展申报;A/B 按 §1.4 判据待人裁(按块 Reference)
     assert s.honeypot_methodology is False
     assert s.infra_noise_filter is False           # 无 IP 行 = 无物可滤
                                                     # (netapi_domains /
