@@ -60,6 +60,10 @@ EXPECTED_LICENSES = {
     "emerging_threats": "BSD-3-Clause",
     "loldrivers": "Apache-2.0",
     "misakaio_chnroutes2": "CC-BY-SA-4.0",
+    # #1791(draft 待人裁):x4bnet_vpn MIT → CC-BY-SA-4.0;证据 = facts-q28-x4bnet.md
+    # (上游 CI 每天 --database-source iplocate,v4 96.9% / v6 100% 来自 IPLocate
+    # IP-to-ASN 数据库,CC BY-SA 4.0)
+    "x4bnet_vpn": "CC-BY-SA-4.0",
 }
 
 # 开放许可闭集(CC BY 4.0,允许商用):导出侧「可进公开导出」的事实基础。

@@ -83,6 +83,19 @@ def test_x4bnet_vpn_get_insert_data_has_is_vpn():
     assert d["_native_types"] == {"is_vpn": "VPN"}
 
 
+def test_x4bnet_vpn_license_and_attribution_pins():
+    """#1791(draft 待人裁):许可与署名声明钉子——data_license = CC-BY-SA-4.0,
+    attribution 带 license_note 写明 IPLocate(CC BY-SA 4.0)上游与镜像仓 MIT;
+    STIX 导出署名单一出处 = 本声明(_stix_export._source_attribution,#1742),
+    漂移即红。"""
+    src = X4BNetVPNSource(data_dir=Path("/tmp"))
+    assert src.data_license == "CC-BY-SA-4.0"
+    assert src.attribution["name"] == "X4BNet/lists_vpn"
+    assert src.attribution["url"] == "https://github.com/X4BNet/lists_vpn"
+    note = src.attribution["license_note"]
+    assert "IPLocate" in note and "CC BY-SA 4.0" in note and "MIT" in note
+
+
 def test_authority_axes_declared_by_real_producers(tmp_path):
     """SM-F1 权威矩阵删幻影:AUTORITATIVE_SOURCES 每轴的声明者必须是
     真正产出该键的源——四轴全部带真产出断言(修环 1 补齐 tor/service
