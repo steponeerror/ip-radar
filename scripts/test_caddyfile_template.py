@@ -355,7 +355,90 @@ def test_site_block_logs_access_to_file_1749():
     assert _line_with("output file /var/log/caddy/access.log {") is not None
     assert _line_with("roll_size").lstrip() == "roll_size 50MiB"
     assert _line_with("roll_keep").lstrip() == "roll_keep 8"
-    assert _line_with("format json").lstrip() == "format json"
     # 裸 `log` 行不得再出现(否则访问日志仍进 journald,改动无效)。
     bare = [l for l in section_lines if l.lstrip() == "log"]
     assert bare == [], f"bare `log` directive still present: {bare}"
+
+
+def test_log_block_redacts_sensitive_headers_1749():
+    # #1763 回修:format filter(Caddy ≥2.6),wrap json 单独一行,字段路径
+    # 用 > 分层、delete 是跟在路径后面的过滤器名(文档
+    # caddyserver.com/docs/caddyfile/directives/log 的 filter 段,并经真
+    # caddy adapt 定案,见下方 docker 用例)。Cookie / Authorization 入站
+    # 鉴权真实在用(api_key_dep 走 Authorization Bearer;admin 会话走
+    # Cookie);X-Api-Key 本仓后端入站不用、列作纵深防御;Set-Cookie 是
+    # 响应侧对应件。
+    section_lines = ctd.normalize(ctd.extract_site_section(_template_text()))
+    idx = section_lines.index(next(l for l in section_lines if l.lstrip() == "log {"))
+    assert section_lines[idx + 1].lstrip() == "output file /var/log/caddy/access.log {"
+    filter_idx = section_lines.index(next(l for l in section_lines if l.lstrip() == "format filter {"))
+    assert section_lines[filter_idx + 1].lstrip() == "wrap json", \
+        "`wrap json` must be a standalone line (no inline block) — the delete " \
+        "filters belong in a `fields` block, not in the wrap encoder"
+    assert any(l.lstrip() == "fields {" for l in section_lines)
+    assert not any(l.lstrip() == "format json" for l in section_lines), \
+        "bare format json still present — sensitive headers would be logged verbatim"
+    for header in (
+        "request>headers>Cookie",
+        "request>headers>Authorization",
+        "request>headers>X-Api-Key",
+        "response>headers>Set-Cookie",
+    ):
+        matches = [l.strip() for l in section_lines if l.strip() == f"{header} delete"]
+        assert matches == [f"{header} delete"], f"expected exactly one `{header} delete` line, got {matches}"
+
+
+def test_caddy_adapt_accepts_template_and_deletes_four_headers_1749():
+    """Text pins cannot prove Caddy parses the config: the #1763 first cut had
+    a textually pinned but syntactically wrong filter block. When a docker
+    engine is available, run real `caddy adapt` on the template and assert the
+    adapted logging block carries format filter / wrap json and the four
+    field paths with the delete filter."""
+    import json
+    import shutil
+    import subprocess
+
+    if shutil.which("docker") is None:
+        import pytest
+
+        pytest.skip("docker not available on this machine — textual pins only")
+    cmd = [
+        "docker", "run", "--rm",
+        "-e", "IPRADAR_EGRESS_IP=127.0.0.2",
+        "-e", "IPRADAR_ADMIN_IPS=127.0.0.3",
+        "-v", f"{TEMPLATE.parent}:/t:ro",
+        "caddy:2", "caddy", "adapt",
+        "--config", "/t/Caddyfile.template", "--adapter", "caddyfile",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        import pytest
+
+        pytest.skip("docker run caddy:2 timed out (image pull too slow?)")
+    assert proc.returncode == 0, f"caddy adapt failed:\n{proc.stderr}"
+    adapted = json.loads(proc.stdout)
+    encoders = []
+
+    def _collect(node):
+        if isinstance(node, dict):
+            if node.get("format") == "filter":
+                encoders.append(node)
+            for v in node.values():
+                _collect(v)
+        elif isinstance(node, list):
+            for v in node:
+                _collect(v)
+
+    _collect(adapted)
+    assert encoders, "no format-filter encoder found in adapted config (logging section)"
+    expected = {
+        "request>headers>Cookie": "delete",
+        "request>headers>Authorization": "delete",
+        "request>headers>X-Api-Key": "delete",
+        "response>headers>Set-Cookie": "delete",
+    }
+    for enc in encoders:
+        assert enc.get("wrap", {}).get("format") == "json", enc
+        fields = {k: v.get("filter") for k, v in enc.get("fields", {}).items()}
+        assert fields == expected, f"unexpected fields in filter encoder: {fields}"
