@@ -102,9 +102,11 @@ def legacy_eval_dir_hint() -> str | None:
     """#1700 迁移提示:旧缺省评估目录(<backend>/data/eval)存在且与
     当前 eval_dir 不同址 → 返回提示文案(旧目录只读不动,不自动搬家:
     自动搬错 = 证据灭失;要迁走由人显式设 IP_RADAR_EVAL_DIR 后自行搬),
-    主进程启动打一次。缺省派生与旧缺省同址或旧目录缺席 → None。"""
+    主进程启动打一次。缺省派生与旧缺省同址或旧目录缺席 → None。
+    (#1754 评审 P2-4:同址比较走 resolve() 归一,相对路径 / 符号链接
+    指到同一目录不算不同址,不误报。"""
     legacy = _APP_DIR / "data" / "eval"
-    if legacy.is_dir() and legacy != eval_dir():
+    if legacy.is_dir() and legacy.resolve() != eval_dir().resolve():
         return (f"旧缺省评估目录 {legacy} 仍存在(不自动迁移);如需迁移"
                 "请显式设 IP_RADAR_EVAL_DIR 并自行搬移文件")
     return None

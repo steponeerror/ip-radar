@@ -304,7 +304,8 @@ def worklist_text(res: dict) -> str:
 def run(batch, *, registry=None, out_dir=None, order=None) -> dict:
     """CLI 入口:定格 → 抽样 → 读出处 → 写清单文件,返回统计 dict。
 
-    清单不入仓(IP_RADAR_EVAL_DIR 缺省 backend/data/eval,月轮即
+    清单不入仓(IP_RADAR_EVAL_DIR 缺省随 data_dir 派生 = <data_dir>/eval,
+    #1700;checkout 上即 backend/data/eval,月轮即
     backend/data/eval/<env>;--out 覆盖)。数据目录没有能读的证据索引
     证据索引读不了(含 no_index / unreadable / raw_missing)抛
     ValueError;当月格的源不在池里 / 证据索引读不了

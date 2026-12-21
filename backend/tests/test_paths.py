@@ -76,13 +76,16 @@ def test_repo_and_compose_defaults(monkeypatch, tmp_path):
 
 def test_eval_dir_env_and_default(monkeypatch, tmp_path):
     # #1700:缺省随 data_dir 派生(多实例 / 只读拷贝不再共用同一个真目录),
-    # env 覆盖恒优先(DATA_DIR 未设时派生值恰为 <backend>/data/eval,
-    # checkout 缺省与读写同址不变)
+    # env 覆盖恒优先;两 env 都删时派生值恰为旧缺省字面量 <backend>/data/eval
+    # (checkout 读写同址不变,#1754 评审 P2-3 补对字面量的断言)
     monkeypatch.delenv("IP_RADAR_EVAL_DIR", raising=False)
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     assert _paths.eval_dir() == tmp_path / "eval"
     monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path / "custom"))
     assert _paths.eval_dir() == tmp_path / "custom"
+    monkeypatch.delenv("IP_RADAR_DATA_DIR", raising=False)
+    monkeypatch.delenv("IP_RADAR_EVAL_DIR", raising=False)
+    assert _paths.eval_dir() == _paths._APP_DIR / "data" / "eval"
 
 
 def test_legacy_eval_dir_hint(monkeypatch, tmp_path):
@@ -94,15 +97,41 @@ def test_legacy_eval_dir_hint(monkeypatch, tmp_path):
     monkeypatch.setattr(_paths, "_APP_DIR", fake_app)
     monkeypatch.delenv("IP_RADAR_DATA_DIR", raising=False)
     monkeypatch.delenv("IP_RADAR_EVAL_DIR", raising=False)
-    # 缺省派生与旧缺省同址(派生值 = <backend>/data/eval)→ 无提示
-    assert legacy_eval_dir_hint() is None
-    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "other-data"))
-    # 旧目录不存在 → 无提示
-    assert legacy_eval_dir_hint() is None
-    # 旧目录存在且与新缺省不同址 → 提示含旧路径
     legacy.mkdir(parents=True, exist_ok=True)
+    # 缺省派生与旧缺省同址(派生值 = <backend>/data/eval)→ 无提示
+    # (修前 mkdir 在这条断言之后,同址分支没真测,#1754 评审 P2-3 订正)
+    assert legacy_eval_dir_hint() is None
+    # 旧目录存在且 IP_RADAR_EVAL_DIR 显式指回旧目录 → 同址归一后也无提示
+    # (#1754 评审 P2-3/P2-4:resolve() 归一,显式设回旧目录不算不同址)
+    monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(legacy))
+    assert legacy_eval_dir_hint() is None
+    monkeypatch.delenv("IP_RADAR_EVAL_DIR", raising=False)
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "other-data"))
+    # 旧目录存在且与新缺省不同址 → 提示含旧路径
     hint = legacy_eval_dir_hint()
     assert hint is not None and str(legacy) in hint
+
+
+def test_main_startup_logs_eval_dir(monkeypatch, tmp_path, caplog):
+    # #1754 评审 P2-5:main lifespan 拆出的 _log_eval_dir_startup 接线钉住
+    # (INFO 实际路径 + 旧目录不同址时 WARN 提示;行为与内联版一致)
+    import logging
+    import main  # noqa: F401  (cwd=backend, 与 test_ops_autoclose 同法)
+    fake_app = tmp_path / "backend"
+    legacy = fake_app / "data" / "eval"
+    monkeypatch.setattr(_paths, "_APP_DIR", fake_app)
+    monkeypatch.delenv("IP_RADAR_DATA_DIR", raising=False)
+    monkeypatch.delenv("IP_RADAR_EVAL_DIR", raising=False)
+    legacy.mkdir(parents=True)
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "other-data"))
+    with caplog.at_level(logging.INFO, logger="main"):
+        main._log_eval_dir_startup()
+    assert any(r.levelno == logging.INFO
+               and "eval report dir:" in r.getMessage()
+               for r in caplog.records)
+    assert any(r.levelno == logging.WARNING
+               and "IP_RADAR_EVAL_DIR" in r.getMessage()
+               for r in caplog.records)
 
 
 def test_honyport_dir_derives_from_data_dir(monkeypatch, tmp_path):
@@ -165,7 +194,7 @@ def test_all_path_consumers_share_one_root(mode, monkeypatch, tmp_path):
     from ipdb import _ops_store
     assert _ops_store.ops_root() == root / "ops"
     assert _paths.honyport_aggregate_dir() == root / "honyport-aggregate"
-    # eval 目录:unset 档 = <backend>/data/eval(恰为 root/eval);set 档 =
+    # eval 目录:unset 档随 data_dir 派生(#1700)= root/eval;set 档 =
     # 显式 env。两档都与读侧 _eval_reader 同源。
     assert _paths.eval_dir() == root / "eval"
     from ipdb import _eval_reader

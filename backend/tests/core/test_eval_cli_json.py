@@ -52,13 +52,46 @@ def test_report_dir_respects_env(tmp_path):
 
 def test_report_dir_default_follows_data_dir():
     """缺省随 data_dir 派生 → <data_dir>/eval/dev(#1700 起;S37 环境隔离,
-    dev 默认,不再平铺)。IP_RADAR_DATA_DIR 未设时派生值恰为旧缺省
-    <backend>/data/eval,读写同址不变。"""
-    data_root = Path(os.environ.get("IP_RADAR_DATA_DIR") or (BACKEND / "data"))
+    dev 默认,不再平铺)。期望值走被测函数同源 _paths.data_dir()(#1754
+    评审 P2-6:重写公式 `or` 与实现的缺省型 get 在空串档不等,不算对拍;
+    pytest 进程与子进程同 env、同 dotenv)。"""
+    from ipdb import _paths
+    data_root = _paths.data_dir()
     p = subprocess.run(
         [sys.executable, "-c", "import ipdb._eval.__main__ as m; print(m.REPORT_DIR)"],
         cwd=str(BACKEND), capture_output=True, text=True, timeout=120)
     assert Path(p.stdout.strip()) == (data_root / "eval" / "dev").resolve()
+
+
+def test_gate_report_in_mirror_warns(monkeypatch, caplog):
+    """#1754 回修评审 P1-1 防线:gate 报告落点随 IP_RADAR_DATA_DIR 落进
+    镜像目录(名字含 mirror 或路径在 .eval-* 下)时启动打 WARNING
+    (不改行为,只提醒显式设 IP_RADAR_EVAL_DIR)。"""
+    import logging
+    import ipdb._eval.__main__ as m
+    from ipdb import _paths
+    data = tmp_mirror = Path("/tmp/x/.eval-gate-mirror")
+    rd = tmp_mirror / "eval" / "gate"
+    monkeypatch.setattr(m, "report_dir", lambda: rd)
+    # 函数内 call-time `from .._paths import data_dir`(cli_config 同律),
+    # patch 真源 _paths.data_dir 而不是 __main__ 名字
+    monkeypatch.setattr(_paths, "data_dir", lambda: data)
+    with caplog.at_level(logging.WARNING, logger="ipdb._eval.__main__"):
+        m._warn_gate_report_in_mirror()
+    assert any("IP_RADAR_EVAL_DIR" in r.getMessage() for r in caplog.records)
+    # 非镜像 data_dir 下不告警
+    caplog.clear()
+    data2 = Path("/tmp/x/plain-data")
+    monkeypatch.setattr(_paths, "data_dir", lambda: data2)
+    monkeypatch.setattr(m, "report_dir", lambda: data2 / "eval" / "gate")
+    m._warn_gate_report_in_mirror()
+    assert not any("IP_RADAR_EVAL_DIR" in r.getMessage() for r in caplog.records)
+    # 报告落点不在 data_dir 之下也不告警
+    caplog.clear()
+    monkeypatch.setattr(m, "report_dir", lambda: Path("/elsewhere/eval"))
+    monkeypatch.setattr(_paths, "data_dir", lambda: tmp_mirror)
+    m._warn_gate_report_in_mirror()
+    assert not any("IP_RADAR_EVAL_DIR" in r.getMessage() for r in caplog.records)
 def _declared_data_dir() -> Path:
     """happy path 显式声明的真数据目录(#606·取证发现 2)。
 

@@ -689,6 +689,17 @@ def _mark_service_stopped() -> None:
             "service-state.json 停机写失败", exc_info=True)
 
 
+def _log_eval_dir_startup() -> None:
+    """#1700:启动打实际评估目录路径;旧缺省目录有内容且与新缺省不同址时
+    提示一次(不自动搬家,口径见 _paths.legacy_eval_dir_hint)。失败只
+    log 不阻塞启动。独立函数(#1754 评审 P2-5:原来内联在 lifespan 里,
+    拆出后 caplog 才有缝可钉;行为不变)。"""
+    _log = logging.getLogger(__name__)
+    _log.info("eval report dir: %s", _ipdb_paths.eval_dir())
+    if (hint := _ipdb_paths.legacy_eval_dir_hint()) is not None:
+        _log.warning(hint)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _warn_unknown_private_sources()
@@ -697,10 +708,7 @@ async def lifespan(app: FastAPI):
     # #1700:启动打实际评估目录路径;旧缺省目录有内容且与新缺省不同址时
     # 提示一次(不自动搬家,口径见 _paths.legacy_eval_dir_hint)。失败只
     # log 不阻塞启动。
-    _log = logging.getLogger(__name__)
-    _log.info("eval report dir: %s", _ipdb_paths.eval_dir())
-    if (hint := _ipdb_paths.legacy_eval_dir_hint()) is not None:
-        _log.warning(hint)
+    _log_eval_dir_startup()
     _ipdb_tokens.load()   # tokens.json → env(UI 优先裁决;须先于任何下载任务)
     _ipdb_alert_channels.load()   # 渠道列表 → IP_RADAR_ALERT_URLS(UI 优先;#741)
     _startup()
