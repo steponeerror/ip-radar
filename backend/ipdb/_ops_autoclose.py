@@ -87,7 +87,8 @@ def stale_free_sources(sources: set[str], now: float | None = None,
     其中当前 staleness 未触发的源名子集。
 
     判定式与 _alerts.evaluate 的 _STALE 条件同数学(单源点 = _alerts 的
-    observed_interval_h / stall_threshold_h,不复制阈值公式);mtime 读法
+    observed_interval_h / stall_threshold_h,不复制阈值公式;#1703 回修
+    后声明周期进第三参,封顶同口径);mtime 读法
     = RefreshScheduler._read_mtime(更新账本/告警/探测器共同信号源,#509
     声明清单口径,不复制)。禁用源不在 enabled_sources 里、refresh_exempt
     表即代码源无 staleness 证据、mtime None = 数据文件缺席(完整性未恢复,
@@ -110,7 +111,16 @@ def stale_free_sources(sources: set[str], now: float | None = None,
         age_h = (now - mtime) / 3600.0
         observed = _alerts.observed_interval_h(
             name, now, min_interval_s=source.stale_days * 86400 / 4)
-        if age_h <= _alerts.stall_threshold_h(source.stale_days, observed):
+        # #1703 回修(facts-1747):声明周期传第三参,与 _alerts.evaluate
+        # 同口径——否则声明源在 Lark 侧封 3×声明周期、自动关闭侧无界,
+        # 会「Lark 正在报停更、工单却被自动关掉」。period 口径复用
+        # _registry health 的 _period_of(stale_days, 声明档位)/3600。
+        from ._scheduler import _period_of
+        period_h = _period_of(
+            source.stale_days,
+            getattr(source, "refresh_period_h", None)) / 3600.0
+        if age_h <= _alerts.stall_threshold_h(
+                source.stale_days, observed, period_h):
             healthy.add(name)
     return healthy
 

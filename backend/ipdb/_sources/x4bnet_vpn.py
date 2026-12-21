@@ -7,8 +7,11 @@ from ._download import (
 
 class X4BNetVPNSource(IpListSource):
     name = "x4bnet_vpn"
-    # #1622 数据许可声明(X4BNet/lists_vpn 无数据许可声明入档(#1622 待所有者补证))
-    data_license = "unknown"
+    # #1741 数据许可声明(MIT;证据 = X4BNet/lists_vpn README 明文「scripts, curated
+    # inputs, and generated lists are licensed under MIT」;caveat:同 README 披露部分构建
+    # 混入 IPLocate 上游(CC BY-SA 4.0),现用 output/vpn/ipv4.txt 是否混入待核,混入则
+    # share-alike 传染到导出面(待人裁;facts-1741),查证 2026-12-21)
+    data_license = "MIT"
     attribution = {"name": "X4BNet/lists_vpn", "url": "https://github.com/X4BNet/lists_vpn"}
     category = "asset"
     url = "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt"

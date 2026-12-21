@@ -6,7 +6,11 @@ Seam = 语料资产面(仓内静态资产 + provenance sidecar 双 pin)+ 纯函�
 (classifications/details);零网络(语料已固化仓内,取数一次性)。
 """
 import json
+import re
 from pathlib import Path
+
+# #1674 测试替身共用:纯文本原始件抽 IP/CIDR token(member_networks 用)
+_IP_TOKEN_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
 
 from ipdb._eval.sinkhole_probe import (
     load_sinkhole_ranges, sinkhole_match, sinkhole_probe)
@@ -182,7 +186,11 @@ def test_sinkhole_probe_cli_lands_report_and_exits_zero(
     raw.write_text("104.244.12.5\n203.0.113.7\n203.0.113.8\n")
     src = SimpleNamespace(name="a", _path=raw,
                           classification_type="blacklist",
-                          verdict="malicious")
+                          verdict="malicious",
+                          # #1674 T6:缺省采样面走 member_networks();替身
+                          # 原始件纯文本 IP 行,逐 token 产出。
+                          member_networks=lambda: iter(
+                              _IP_TOKEN_RE.findall(raw.read_text())))
     pay = _payload([("blacklist", [("abuseipdb", 0.80, "malicious")])])
     reg = SimpleNamespace(load_db=lambda: None, lookup=lambda ip: pay,
                           sources=[src])

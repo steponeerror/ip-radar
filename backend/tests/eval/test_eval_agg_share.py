@@ -8,7 +8,11 @@ corroborated 语义已改(#522,2026-11-28 丙口径:「非派生且系数非零�
 (classifications/details/corroborated)。
 """
 import json
+import re
 from pathlib import Path
+
+# #1674 测试替身共用:纯文本原始件抽 IP/CIDR token(member_networks 用)
+_IP_TOKEN_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
 
 from ipdb._eval.agg_share import corroboration_agg_share, probe_ips
 
@@ -156,6 +160,18 @@ class _FakeSource:
         self.classification_type = ctype
         self.verdict = verdict
 
+    def member_networks(self):
+        # #1674 T6:probe_ips 走缺省采样面;替身原始件纯文本 IP 行,
+        # 文件不在场按 member_networks 契约抛 OSError(sample_source_ips
+        # 接住计 face_error,非指控源不入探针语义不变)。
+        import re as _re
+        p = self._path
+        if not Path(p).exists():
+            raise OSError(f"fake: no raw file for {self.name}")
+        pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+        for tok in pat.findall(Path(p).read_text(errors="ignore")):
+            yield tok
+
 
 def test_probe_ips_samples_accusing_sources_only(tmp_path):
     """指控源入探针(容量帽截到 ≤ TOTAL_CAP),资产/弃权源不入。"""
@@ -184,7 +200,11 @@ def test_agg_share_cli_lands_report_and_exits_zero(
     raw.write_text("203.0.113.7\n203.0.113.8\n203.0.113.9\n")
     src = SimpleNamespace(name="a", _path=raw,
                           classification_type="blacklist",
-                          verdict="malicious")
+                          verdict="malicious",
+                          # #1674 T6:缺省采样面走 member_networks();替身
+                          # 原始件纯文本 IP 行,逐 token 产出。
+                          member_networks=lambda: iter(
+                              _IP_TOKEN_RE.findall(raw.read_text())))
     reg = SimpleNamespace(load_db=lambda: None, lookup=lambda ip: _MIXED,
                           sources=[src])
     monkeypatch.setattr(M, "REPORT_DIR", tmp_path)

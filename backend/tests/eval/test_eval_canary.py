@@ -34,12 +34,20 @@ _THREATFOX_IPS = [f"141.98.{i}.10" for i in range(1, 26)]
 
 
 class _FakeSource:
-    """最小真源接口: .name/._path(采样走 corpus 正则提取同款)。"""
+    """最小真源接口: .name/._path(采样走缺省解析器面 member_networks,
+    #1674 T6;旧正则面对照面走回退开关)。"""
 
     def __init__(self, name, path):
         self.name = name
         self._path = path
         self.category = "threat"
+
+    def member_networks(self):
+        # 替身原始件纯文本 IP 行,逐 token 产出(member_probe_ips 取网络地址)。
+        import re as _re
+        pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+        for tok in pat.findall(self._path.read_text(errors="ignore")):
+            yield tok
 
 
 class _FakeRegistry:

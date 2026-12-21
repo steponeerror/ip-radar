@@ -491,7 +491,10 @@ export const MUTATION_LEG_ID = "mutation-selfcheck-baseline-gates";
 export const MUTATION_DUE_DAYS = 31;
 const _day = (s) => String(s).slice(0, 10);
 export function mutationCheckDue(env, now = new Date()) {
-  const base = env.IP_RADAR_EVAL_DIR ?? path.join(ROOT, "backend", "data", "eval");
+  // 缺省与后端同律随 IP_RADAR_DATA_DIR 派生(#1700,#1754 评审 P2-2):
+  // <data_dir>/eval;只设 DATA_DIR 不设 EVAL_DIR 时不再与后端报告根分叉
+  const base = env.IP_RADAR_EVAL_DIR
+    ?? path.join(env.IP_RADAR_DATA_DIR ?? path.join(ROOT, "backend", "data"), "eval");
   const dir = path.join(base, "monthly", "model");
   let names = [];
   try { names = fs.readdirSync(dir).filter((n) => /^quality-report-.*\.json$/.test(n)).sort(); } catch { /* 目录缺席=未见上次运行 */ }

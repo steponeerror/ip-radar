@@ -707,6 +707,7 @@
   "verdict.suspicious": "Suspicious",
   "hashConclusion.benign": "Not malicious",
   "hashConclusion.malicious": "Malicious",
+  "hashConclusion.suspicious": "Suspicious",
   "hashConclusion.not_found": "Not found",
   "hashConclusion.notFoundNote": "No intel source has listed it; that does not mean it is clean.",
   "hashConclusion.reportingSources": "reported by {n} intel source(s)",
