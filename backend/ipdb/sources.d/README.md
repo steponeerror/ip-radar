@@ -36,11 +36,19 @@ classification_type: blacklist   # CLASSIFICATION_TYPES 词表或 "other"
 verdict: malicious               # malicious|suspicious|informational
 parser: ip_list                  # ip_list|csv
 # parser: csv 时改填 csv: 段(delimiter/header/skip_lines/ip_column/
-# min_count/category_column/columns/extra_columns)
-# 可选:authoritative_for / infra_noise_filter / derived / republishes /
-# refresh_period_h / honeypot_methodology / single_timestamp_means
-# ip_list 可选解析选项(逐行顺序固定:strip → 前缀 → 切列 → 剥行内注释):
+# min_count/category_column/columns/extra_columns/include_reliability;
+# min_count:该列不存在(行太短)→ 照收该行不写 store_as,存在但转整数
+# 失败或小于 value → 丢行;include_reliability: true 时每行证据多一个
+# reliability 键,值 = 声明的 reliability)
+# 可选:authoritative_for / infra_noise_filter / cidr_rows / derived /
+# republishes / refresh_period_h / honeypot_methodology /
+# single_timestamp_means;parser=ip_list 另可声明 evidence(常量字典,
+# 原样作额外关键字参数传 get_insert_data 里的 Evidence(...);parser=csv
+# 时出现 = 校验失败)
+# ip_list 可选解析选项(逐行顺序固定:先跳 skip_lines 行 → strip → 前缀
+# → 切列 → 剥行内注释):
 # ip_list:
+#   skip_lines: 1                # 先跳过开头这么多行
 #   prefix: "deny from "         # 行不以它开头就跳过
 #   split_on: ","                # 与 column 配对
 #   column: 0

@@ -362,3 +362,107 @@ def test_allowed_licenses_match_script():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert decl.ALLOWED_LICENSES == mod.ALLOWED_LICENSES
+
+
+# ── 2b. 2026-12-22 事实包补充的五处词汇(cidr_rows / evidence /
+#    ip_list.skip_lines / include_reliability / min_count 订正)──────
+
+
+def test_cidr_rows_non_bool_is_red(tmp_path):
+    errs, _p = _validate(tmp_path, VALID_IP_LIST.replace(
+        "parser: ip_list", "parser: ip_list\ncidr_rows: yes-please"))
+    assert any("cidr_rows" in e["reason"] for e in errs)
+
+
+def test_cidr_rows_valid_passes_through(tmp_path):
+    text = VALID_IP_LIST.replace(
+        "parser: ip_list", "parser: ip_list\ncidr_rows: false")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    assert cls(data_dir=tmp_path).cidr_rows is False
+
+
+def test_evidence_with_csv_parser_is_red(tmp_path):
+    errs, _p = _validate(tmp_path, VALID_CSV.replace(
+        "parser: csv", "parser: csv\nevidence: {is_vpn: true}"))
+    assert any("evidence" in e["reason"] for e in errs)
+
+
+def test_evidence_ip_list_reaches_get_insert_data(tmp_path):
+    text = VALID_IP_LIST.replace(
+        "parser: ip_list",
+        "parser: ip_list\nevidence:\n  is_vpn: true\n"
+        "  native_types:\n    is_vpn: VPN")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    data = cls(data_dir=tmp_path).get_insert_data()
+    assert data.get("is_vpn") is True
+    # Evidence.to_dict 的契约形:native_types 存为 _native_types(#1071 口径)
+    assert data.get("_native_types") == {"is_vpn": "VPN"}
+
+
+def test_ip_list_skip_lines_non_int_is_red(tmp_path):
+    errs, _p = _validate(tmp_path, _ip_list_opts_yaml(
+        "  skip_lines: -1",
+        "    203.0.113.7", '[]'))
+    assert any("skip_lines" in e["reason"] for e in errs)
+
+
+def test_ip_list_skip_lines_skips_leading_lines(tmp_path):
+    text = _ip_list_opts_yaml(
+        "  skip_lines: 2",
+        "    junk1\n    junk2\n    203.0.113.7",
+        '["203.0.113.7"]')
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    got = cls(data_dir=tmp_path).parse_raw(
+        b"junk1\njunk2\n203.0.113.7\n")
+    assert got == ["203.0.113.7"]
+
+
+def test_include_reliability_non_bool_is_red(tmp_path):
+    errs, _p = _validate(tmp_path, VALID_CSV.replace(
+        "csv:\n", "csv:\n  include_reliability: sometimes\n"))
+    assert any("include_reliability" in e["reason"] for e in errs)
+
+
+def _csv_data_rows():
+    block = VALID_CSV.split("input: |\n")[1].split("expect:")[0]
+    return [r for r in _csv.reader(block.strip().splitlines())]
+
+
+def test_include_reliability_true_adds_reliability_key(tmp_path):
+    text = VALID_CSV.replace(
+        "csv:\n", "csv:\n  include_reliability: true\n")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    parsed = cls(data_dir=tmp_path).parse_row(_csv_data_rows()[1])
+    assert parsed["reliability"] == 0.60
+    cls2, _ = _compile_valid(VALID_CSV, p)
+    parsed2 = cls2(data_dir=tmp_path).parse_row(_csv_data_rows()[1])
+    assert "reliability" not in parsed2
+
+
+def test_min_count_short_row_is_kept_without_store_as(tmp_path):
+    """2026-12-22 订正:该列不存在(行太短)= 不做门槛,照收该行,
+    不写 store_as(旧行为会丢行)。"""
+    errs, p = _validate(tmp_path, VALID_CSV)
+    assert errs == []
+    cls, _ = _compile_valid(VALID_CSV, p)
+    inst = cls(data_dir=tmp_path)
+    parsed = inst.parse_row(["203.0.113.99"])   # 单列行,无 hits 列
+    assert parsed is not None
+    assert parsed["_ip"] == "203.0.113.99"
+    assert "reporter_count" not in parsed
+
+
+def test_min_count_bad_int_row_still_dropped(tmp_path):
+    errs, p = _validate(tmp_path, VALID_CSV)
+    cls, _ = _compile_valid(VALID_CSV, p)
+    inst = cls(data_dir=tmp_path)
+    assert inst.parse_row(["203.0.113.7", "mal", "abc"]) is None
+    assert inst.parse_row(["203.0.113.7", "mal", "2"]) is None

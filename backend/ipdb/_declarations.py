@@ -85,13 +85,15 @@ _TOP_KEYS = {
     "name", "description", "url", "filename", "stale_days", "category",
     "reliability", "provenance_tier", "publisher", "attribution",
     "data_license", "authoritative_for", "infra_noise_filter", "derived",
-    "republishes", "refresh_period_h", "honeypot_methodology",
-    "single_timestamp_means", "fields", "classification_type", "verdict",
-    "parser", "ip_list", "csv", "sample",
+    "cidr_rows", "evidence", "republishes", "refresh_period_h",
+    "honeypot_methodology", "single_timestamp_means", "fields",
+    "classification_type", "verdict", "parser", "ip_list", "csv", "sample",
 }
-_IP_LIST_KEYS = {"prefix", "split_on", "column", "strip_inline_comment"}
+_IP_LIST_KEYS = {"prefix", "split_on", "column", "strip_inline_comment",
+                 "skip_lines"}
 _CSV_KEYS = {"delimiter", "header", "skip_lines", "ip_column", "min_count",
-             "category_column", "columns", "extra_columns"}
+             "category_column", "columns", "extra_columns",
+             "include_reliability"}
 
 
 # ── 错误记账 ────────────────────────────────────────────────────────
@@ -272,6 +274,19 @@ def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset()
         err("infra_noise_filter", f"要布尔(缺省 True),拿到 {inf!r}")
     if "derived" in doc and not isinstance(doc["derived"], bool):
         err("derived", f"要布尔,拿到 {doc['derived']!r}")
+    # cidr_rows(2026-12-22 事实包补):布尔可选,缺省同 SourceBase 现缺省
+    # (不声明就不设类属性,基类缺省起作用)。
+    if "cidr_rows" in doc and not isinstance(doc["cidr_rows"], bool):
+        err("cidr_rows", f"要布尔,拿到 {doc['cidr_rows']!r}")
+    # evidence(2026-12-22 事实包补):只许 parser=ip_list;常量字典原样
+    # 作额外关键字参数传给 get_insert_data 里的 Evidence(...)。
+    if "evidence" in doc:
+        if doc.get("parser") == "csv":
+            err("evidence", "只许 parser: ip_list 时声明(parser=csv 出现 = 校验失败)")
+        elif not isinstance(doc["evidence"], dict):
+            err("evidence", f"要常量字典,拿到 {doc['evidence']!r}")
+        elif not all(isinstance(k, str) and k for k in doc["evidence"]):
+            err("evidence", "键要非空字符串")
     rp = doc.get("republishes", [])
     if rp is None:
         rp = []
@@ -333,6 +348,9 @@ def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset()
             pre = ip_opts.get("prefix")
             if pre is not None and not isinstance(pre, str):
                 err("ip_list.prefix", f"要字符串,拿到 {pre!r}")
+            sl = ip_opts.get("skip_lines")
+            if sl is not None and (not _is_int(sl) or sl < 0):
+                err("ip_list.skip_lines", f"要整数 ≥0,拿到 {sl!r}")
             so = ip_opts.get("split_on")
             if so is not None and (not isinstance(so, str) or not so):
                 err("ip_list.split_on", f"要非空字符串,拿到 {so!r}")
@@ -439,7 +457,10 @@ def _validate_csv_opts(opts: dict, lines: dict, err) -> None:
                 err(f"csv.{key}.{f}", f"用列名须 header: true")
             elif not isinstance(c, str) and (not _is_int(c) or c < 0):
                 err(f"csv.{key}.{f}", f"列要 0 起列号或列名,拿到 {c!r}")
-    if ipc is None and "ip_column" in opts and opts["ip_column"] is None:
+    ir = opts.get("include_reliability", False)
+    if not isinstance(ir, bool):
+        cerr("include_reliability", f"要布尔(缺省 false),拿到 {ir!r}")
+    if ipc is None and opts.get("ip_column") is None:
         pass  # 缺失已在 col_key 里记过
 
 
@@ -454,10 +475,11 @@ def _compile_ip_list_parse(opts: dict | None):
     split_on = opts.get("split_on")
     column = opts.get("column", 0)
     sic = tuple(opts.get("strip_inline_comment") or ())
+    skip = opts.get("skip_lines", 0)
 
     def parse_raw(self, raw: bytes) -> list[str]:
         out: list[str] = []
-        for line in raw.decode(errors="ignore").splitlines():
+        for line in raw.decode(errors="ignore").splitlines()[skip:]:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -498,6 +520,7 @@ def _compile_csv_parse(opts: dict, header_names: tuple[str, ...]):
     mc_col = col(mc["column"]) if mc else None
     mc_val = mc["value"] if mc else None
     mc_as = mc["store_as"] if mc else None
+    inc_rel = opts.get("include_reliability", False)
     cc_col = col(opts["category_column"]) if "category_column" in opts else None
     cols = {f: col(c) for f, c in (opts.get("columns") or {}).items()}
     extra = {f: col(c) for f, c in (opts.get("extra_columns") or {}).items()}
@@ -516,13 +539,20 @@ def _compile_csv_parse(opts: dict, header_names: tuple[str, ...]):
                "verdict": self.verdict}
         if mc is not None:
             v = cell(row, mc_col)
-            try:
-                n = int((v or "").strip())
-            except (ValueError, TypeError):
-                return None
-            if n < mc_val:
-                return None
-            out[mc_as] = n
+            if v is None:
+                # 2026-12-22 事实包订正:该列不存在(行太短)= 不做门槛,
+                # 照收该行,不写 store_as(与 ipsum 单列行语义一致)。
+                pass
+            else:
+                try:
+                    n = int(v.strip())
+                except (ValueError, TypeError):
+                    return None
+                if n < mc_val:
+                    return None
+                out[mc_as] = n
+        if inc_rel:
+            out["reliability"] = self.reliability
         if cc_col is not None:
             cats = [t.strip() for t in (cell(row, cc_col) or "").split(",")
                     if t.strip()]
@@ -587,6 +617,22 @@ def _compile(doc: dict, declared_in: str, path, header_names: tuple[str, ...]):
         attrs["honeypot_methodology"] = doc["honeypot_methodology"]
     if "single_timestamp_means" in doc:
         attrs["single_timestamp_means"] = doc["single_timestamp_means"]
+    if "cidr_rows" in doc:
+        attrs["cidr_rows"] = doc["cidr_rows"]
+    if doc["parser"] == "ip_list" and "evidence" in doc:
+        # 2026-12-22 事实包补:常量字典原样作额外关键字参数传 Evidence(...)。
+        attrs["_declared_evidence"] = dict(doc["evidence"])
+
+        def get_insert_data(self) -> dict:
+            from ._evidence import Evidence
+            return Evidence(
+                classification_type=self.classification_type,
+                verdict=self.verdict,
+                reliability=self.reliability,
+                **self._declared_evidence,
+            ).to_dict()
+
+        attrs["get_insert_data"] = get_insert_data
     if doc["parser"] == "ip_list":
         fn = _compile_ip_list_parse(doc.get("ip_list"))
         if fn is not None:
