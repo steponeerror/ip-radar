@@ -58,6 +58,11 @@ class InfraServicesSource(Source):
     fields = ("service",)
     authoritative_for = ("service",)
     stale_days = 36500            # curated static; never stale
+    # 显式声明「永不按内容年龄告警」(design-1747-blindspot §3.2(c)):表即
+    # 代码(_curated_infra.CURATED_CSV),内容只在改码时变,停更告警本就
+    # 不适用;写明后缺省公式怎么改都不受影响。内容复查节拍 = 季度留存
+    # 复查固定条目(doc/SOURCE-ADMISSION.md §3.4),不靠告警线。
+    content_stall_days = 36500
     reliability = 0.95
     infra_noise_filter = False         # 名单源自己:数据就是 curated 名单,开着会被全滤空,必须关;显式声明是 #531 契约
     # no `url` — download() materializes the embedded CSV locally, not a fetch
