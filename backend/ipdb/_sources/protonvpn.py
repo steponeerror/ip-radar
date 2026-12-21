@@ -8,7 +8,7 @@ label (x4bnet_vpn precedent); is_vpn authority stays with x4bnet. Second
 independent vpn witness → breaks the vpn corroboration monopoly without
 touching the axis authority.
 
-#1677 撤源第一步(draft PR,待人裁 Q19,2026-12-21;处置口径 =
+#1677 撤源第一步(2026-12-21 所有者裁 Q19;处置口径 =
 doc/SOURCE-ADMISSION.md §3,只做可逆登记,不删代码、不改源数):
 上游镜像 mthcht/awesome-lists 的 ProtonVPN 名单 2025-04-10 起停更
 (gh api 实测最后一次提交 2025-04-10T00:18:12Z),根因 = Proton 给
@@ -16,11 +16,11 @@ api.protonmail.ch/vpn/logicals 加了客户端头校验(无头 400
 "Missing x-pm-appversion header",版本校验 5003,2026-12-21 实测,
 调查全文见 docs 仓 research-1677-causes.md §2.3)——本源 2026-09
 收录时的「updated daily」声明自收录第一天起就不成立,拉进来的一直
-是静态快照。建议按 §3 停用 / 撤源;is_vpn 覆盖由 x4bnet_vpn(权威)
+是静态快照。2026-12-21 所有者裁按 §3 停用 / 撤源;is_vpn 覆盖由 x4bnet_vpn(权威)
 / az0_vpn_ip / nordvpn 顶着,protonvpn 只占第二证人位,撤源风险低。
 撤源五步(删代码 → 清盘 ipdb._purge_removed_source → 重冻评估考题
-→ 同步源数字与手册 → CHANGELOG 死因条)在 PR 正文逐条列为所有者
-点头后的后续;保留四样(哈希留档 / alerts.db 流水 / 死因条 / 事实包)
+→ 同步源数字与手册 → CHANGELOG 死因条)在 #1677 工单与 docs 仓
+research-1677-causes.md §2.3 逐条列为后续;保留四样(哈希留档 / alerts.db 流水 / 死因条 / 事实包)
 按 §3.3 不受撤源影响。
 """
 from ._base import IpListSource
@@ -29,7 +29,7 @@ from ._base import IpListSource
 class ProtonVPNSource(IpListSource):
     name = "protonvpn"
     # #1741 数据许可声明(MIT,镜像面;证据 = mthcht/awesome-lists 仓 license=MIT(gh api
-    # repos/mthcht/awesome-lists/license 实核;本源数据面 = 该仓 daily mirror,facts-1741),
+    # repos/mthcht/awesome-lists/license 实核;本源数据面 = 该仓 mirror,2025-04-10 起停更(#1677),
     # 查证 2026-12-21)
     data_license = "MIT"
     attribution = {"name": "mthcht/awesome-lists", "url": "https://github.com/mthcht/awesome-lists"}

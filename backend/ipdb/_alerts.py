@@ -83,6 +83,7 @@ _RE_NOTIFY_S = 86400
 _STALE = "stale"
 _FAIL = "fail"
 _READER = "reader"   # OL-4:ptr 在(库已建成)但 reader 未加载(load 抛/epoch 损坏)
+_FROZEN = "frozen"   # #1677:上游冻结——同一份字节被连续拉到多次且超过内容停更线
 _EVAL_ROUND = "eval_round"        # S6:月轮心跳过期/缺失(阈值 35d,Q10)
 _EVAL_SOURCE = "monthly-eval"     # S6:月轮心跳在 alert_state 的伪源名
 _EVAL_ROUND_THRESHOLD_H = 35 * 24  # 阈值 35.0d:月轮周期 30d + 5d 容差
@@ -91,14 +92,26 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS update_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   source TEXT NOT NULL, at REAL NOT NULL, record_count INTEGER,
-  content_hash TEXT);  -- #467:内容指纹(sha256 hex;可空,存量库经迁移补列)
+  content_hash TEXT,   -- #467:内容指纹(sha256 hex;可空,存量库经迁移补列)
+  size_bytes INTEGER);  -- #1677:落盘字节合计(可空,存量库经迁移补列)
 CREATE INDEX IF NOT EXISTS ix_update_events_source_at ON update_events(source, at);
 CREATE TABLE IF NOT EXISTS alert_state (
-  source TEXT NOT NULL, condition TEXT NOT NULL,   -- 'stale' | 'fail' | 'reader'
+  source TEXT NOT NULL, condition TEXT NOT NULL,   -- 'stale' | 'fail' | 'reader' | 'frozen'(#1677)
   active_since REAL NOT NULL, last_notified REAL NOT NULL,
   PRIMARY KEY (source, condition));
 CREATE TABLE IF NOT EXISTS source_watermark (
   source TEXT PRIMARY KEY, mtime REAL NOT NULL);  -- #455:已记账的文件 mtime 水位
+CREATE TABLE IF NOT EXISTS content_state (
+  source TEXT PRIMARY KEY,
+  content_hash TEXT,             -- 当前内容指纹;清空 = 删行(指纹读不到不算「相同」)
+  first_seen REAL NOT NULL,      -- 这份内容首见时刻 = 换内容那条事件的 at(文件 mtime)
+  same_fetches INTEGER NOT NULL, -- 这份内容已连续拉到的次数(含首见那次)
+  last_seen REAL NOT NULL,       -- 最近一次拉到这份内容的时刻
+  size_bytes INTEGER);           -- 最近一次的字节合计(取不到 NULL)
+  -- #1677:每源一行的「当前内容」状态(方案甲,design-1677 §2)。与
+  -- update_events 同库同事务更新(observe_update),epoch 重建不碰它
+  -- (不在任何 epoch 目录,也不是 ptr)。不随 prune 修剪:内容一直不变
+  -- 首见就一直留着,这正是要用它的原因(设计件 §2)。
 CREATE TABLE IF NOT EXISTS ops_alert_state (
   scope TEXT NOT NULL, dedup_key TEXT NOT NULL,     -- scope = 产源(detector / itemize:<轮型>)
   active_since REAL NOT NULL, last_notified REAL,   -- last_notified NULL = 首见未推(第 2 见才推)
@@ -172,6 +185,7 @@ def eval_heartbeat_age_h(heartbeat_path: Path | None,
 # 按路径字符串缓存连接工厂(不是连接本身):约束 3 要求每次操作新建
 # sqlite3 连接,避免跨线程复用;scheduler 线程与 API 线程互不共享句柄。
 _factories: dict[str, Callable[[], sqlite3.Connection]] = {}
+_backfilled_dbs: set[str] = set()   # #1677:已回填过的库路径(见 _make_factory 注)
 
 
 def _write_op(op: Callable[[], object]) -> object:
@@ -222,6 +236,64 @@ def _migrate_content_hash(conn: sqlite3.Connection) -> None:
             raise
 
 
+def _migrate_size_bytes(conn: sqlite3.Connection) -> None:
+    """#1677 存量账本就地升级:update_events 缺 size_bytes 列则 ALTER 补上。
+
+    做法同 _migrate_content_hash(#467 判例):旧库 CREATE TABLE IF NOT
+    EXISTS 不生效靠这里补;新库建表已含列,pragma 查到即跳过;幂等可
+    重复;并发后到者撞 duplicate column name 吞掉。只加列不动数据——
+    旧行字节数空着(NULL),不回填历史(当时没量,无证据即无话)。
+    """
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(update_events)")}
+    if "size_bytes" in cols:
+        return
+    try:
+        conn.execute("ALTER TABLE update_events ADD COLUMN size_bytes INTEGER")
+    except sqlite3.OperationalError as e:
+        if "duplicate column name" not in str(e):
+            raise
+
+
+def _backfill_content_state(conn: sqlite3.Connection) -> None:
+    """#1677 一次性回填(design-1677 §2):按现有 update_events 从新往旧
+    数同哈希的尾巴,给没有 content_state 行的源补出首见与次数——上线
+    当天 protonvpn 这些「22 天没变」就直接看得见,不用再等三周。
+
+    口径(verify-1677-replay 复核的两条):只认尾部**连续**同非空哈希
+    的跑,中途隔一条 NULL 指纹就断(指纹读不到不算「相同」,与
+    observe_update 的实时路径同口径);NULL 尾巴的源不补行(无证据,
+    下次拿到指纹重新起算)。只给没有行的源补,有行的不动——重跑无
+    副作用(observe_update 落过状态的源不被盖掉)。早期种子事件
+    (record_count 空但带哈希,#467 前的存量)照常参与。旧事件无哈希
+    列值的源(部署 #467 之前)自然没有尾巴可比,不补。
+    """
+    have = {r[0] for r in conn.execute("SELECT source FROM content_state")}
+    rows = conn.execute(
+        "SELECT source, at, content_hash FROM update_events"
+        " ORDER BY source, at DESC, id DESC").fetchall()
+    by_source: dict[str, list[tuple[float, str | None]]] = {}
+    for src, at, h in rows:
+        by_source.setdefault(src, []).append((at, h))
+    for src, events in by_source.items():
+        if src in have:
+            continue
+        newest_hash = events[0][1]
+        if newest_hash is None:
+            continue
+        run = []
+        for at, h in events:            # 已按 at DESC 排;数到哈希不同即断
+            if h != newest_hash:
+                break
+            run.append(at)
+        # OR IGNORE 兑并发窗(评审 P2):backend 与 cron 进程同时首连,
+        # have 读完后另一进程可能已插入同一源——撞 UNIQUE 静默跳过,
+        # 不从工厂抛 UNIQUE constraint(该路径不在 _write_op 重试内)。
+        conn.execute(
+            "INSERT OR IGNORE INTO content_state (source, content_hash, first_seen,"
+            " same_fetches, last_seen, size_bytes) VALUES (?, ?, ?, ?, ?, NULL)",
+            (src, newest_hash, run[-1], len(run), events[0][0]))
+
+
 def _make_factory(path: Path) -> Callable[[], sqlite3.Connection]:
     def factory() -> sqlite3.Connection:
         # busy_timeout 显式化(#1712 评审 P2):cron 补喂进程与 backend 车道
@@ -232,7 +304,16 @@ def _make_factory(path: Path) -> Callable[[], sqlite3.Connection]:
             # 惰性建表:首次使用即建,IF NOT EXISTS 幂等(空库/存量库同路径)
             conn.executescript(_SCHEMA)
             _migrate_content_hash(conn)   # #467:存量库就地补列,见函数注
+            _migrate_size_bytes(conn)     # #1677:存量库就地补列,做法同上
             _ensure_ledger_since(conn)    # #1714 裁②:账起点缺则补,见函数注
+            # #1677 一次性回填 content_state(每库每进程只跑一次;模块级集合
+            # 挡住每连接重跑——update_events 万级行全表扫不能挂在 145 次/轮的
+            # 连接工厂上。进程重启重跑一次无害:回填只给没有行的源补,有行的
+            # 不动,幂等(design-1677 §2)。)
+            if str(path) not in _backfilled_dbs:
+                _backfill_content_state(conn)
+                conn.commit()   # 回填自提交:调用方可能只读不提交,不能搭车
+                _backfilled_dbs.add(str(path))
             return conn
         except BaseException:
             # #1748 评审 P2-1:工厂中途抛异常时显式关连接,不靠 traceback
@@ -298,7 +379,8 @@ def record_event(source: str, at: float, record_count: int | None = None,
 
 def observe_update(source: str, mtime: float,
                    record_count: int | None = None,
-                   content_hash_of: Callable[[], str | None] | None = None) -> bool:
+                   content_hash_of: Callable[[], str | None] | None = None,
+                   size_of: Callable[[], int | None] | None = None) -> bool:
     """内容更新事件记账唯一入口(#455):比水位新才记,同一文件版本至多一条。
 
     content_hash_of(#467):算指纹的零参函数,延迟到「确定要落一条
@@ -314,6 +396,17 @@ def observe_update(source: str, mtime: float,
     生产小机按 100MB/s 估,最大的源约 4 秒,所有源同一轮都落新事件的
     极端情况约 15 秒。指纹本身算不出(文件读不了 → None)时事件照记、
     指纹列落 NULL。缺省 None = 旧调用形状,行为位等价(指纹列 NULL)。
+
+    size_of(#1677):落盘字节合计的零参函数,延迟契约同 content_hash_of
+    ——只在落新事件时取一次(纯 stat,零内容 IO),随事件写进
+    update_events.size_bytes 并更新 content_state.size_bytes;取不到
+    (文件缺/OSError)→ None,列落 NULL。缺省 None = 旧调用形状,位等价。
+
+    content_state(#1677,design-1677 §2):落新事件的同一事务里更新
+    每源一行的「当前内容」状态——哈希与上一行相同 → same_fetches 加一、
+    last_seen 刷成本条事件时刻;不同/首次 → 换行(first_seen = 事件时刻,
+    次数 1);指纹 None → 状态行清空(不算「相同」,下次拿到指纹重新
+    起算)。没落新事件的扫描轮不碰这张表。
 
     调用方 = scheduler 每轮扫描,对每个启用源用 _read_mtime 比一次;谁触发
     的落盘都算(调度器任务、页面手动/批量、冷启动建库、脚本)——本函数不
@@ -342,6 +435,11 @@ def observe_update(source: str, mtime: float,
         # 不会把写事务吊在半空。
         return content_hash_of() if content_hash_of is not None else None
 
+    def _size_now() -> int | None:
+        # #1677:与指纹同延迟契约——只在落新事件时取一次字节合计;
+        # stat 文件不读内容,零额外 IO。None = 调用方没传或取不到。
+        return size_of() if size_of is not None else None
+
     def _observe():
         with closing(_connect()) as conn, conn:
             # #1564:BEGIN IMMEDIATE(同 record_failure/prune 的锁对策)——失败账
@@ -353,28 +451,61 @@ def observe_update(source: str, mtime: float,
                 "SELECT mtime FROM source_watermark WHERE source = ?",
                 (source,)).fetchone()
             recorded = False
+            new_hash = None
+            new_size = None
             if row is None:
                 (n,) = conn.execute(
                     "SELECT COUNT(*) FROM update_events WHERE source = ?",
                     (source,)).fetchone()
                 if n == 0:  # 种子:首次观测到此内容(原调度器种子逻辑)
+                    new_hash, new_size = _hash_now(), _size_now()
                     conn.execute(
                         "INSERT INTO update_events (source, at, record_count,"
-                        " content_hash) VALUES (?, ?, NULL, ?)",
-                        (source, mtime, _hash_now()))
+                        " content_hash, size_bytes) VALUES (?, ?, NULL, ?, ?)",
+                        (source, mtime, new_hash, new_size))
                     recorded = True
                 conn.execute(
                     "INSERT INTO source_watermark (source, mtime) VALUES (?, ?)",
                     (source, mtime))
             elif mtime > row[0]:
+                new_hash, new_size = _hash_now(), _size_now()
                 conn.execute(
                     "INSERT INTO update_events (source, at, record_count,"
-                    " content_hash) VALUES (?, ?, ?, ?)",
-                    (source, mtime, record_count, _hash_now()))
+                    " content_hash, size_bytes) VALUES (?, ?, ?, ?, ?)",
+                    (source, mtime, record_count, new_hash, new_size))
                 conn.execute(
                     "UPDATE source_watermark SET mtime = ? WHERE source = ?",
                     (mtime, source))
                 recorded = True
+            # #1677:content_state 与事件同事务更新(design-1677 §2「两张账
+            # 永远对得上」)。只在本轮落了新事件时动:事件时刻 = 文件 mtime,
+            # 首见/最近一次都用它(不是扫描时刻——时钟回拨不产生假首见)。
+            # 哈希与上一行相同 → 次数加一、刷新「最近一次」;不同(或首次)
+            # → 换行(首见 = 本条事件时刻,次数 = 1);指纹算不出(None)
+            # → 不算「相同」,状态行清空,下次拿到指纹重新起算。注意:清空
+            # 后 content_unchanged_h 为 None,frozen 判否——若源此刻已有
+            # frozen 告警,会出现一次假「已恢复」(指纹读不到 = 无证据,
+            # 不把读不到当「已变」;宁少算,哲学 2)。没落新
+            # 事件(扫描轮多数如此)content_state 原样不动。
+            if recorded:
+                if new_hash is None:
+                    conn.execute(
+                        "DELETE FROM content_state WHERE source = ?", (source,))
+                else:
+                    st = conn.execute(
+                        "SELECT content_hash, same_fetches FROM content_state"
+                        " WHERE source = ?", (source,)).fetchone()
+                    if st is not None and st[0] == new_hash:
+                        conn.execute(
+                            "UPDATE content_state SET same_fetches = ?,"
+                            " last_seen = ?, size_bytes = ? WHERE source = ?",
+                            (st[1] + 1, mtime, new_size, source))
+                    else:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO content_state (source,"
+                            " content_hash, first_seen, same_fetches, last_seen,"
+                            " size_bytes) VALUES (?, ?, ?, 1, ?, ?)",
+                            (source, new_hash, mtime, mtime, new_size))
             return recorded
 
     return _write_op(_observe)
@@ -485,6 +616,52 @@ def stall_threshold_h(stale_days: int, observed_h: float | None,
     if period_h is not None and observed_h is not None:
         observed_side = min(observed_side, 3.0 * period_h)
     return float(max(stale_days * 24, observed_side, declared_side))
+
+
+def content_stall_threshold_h(stale_days: int,
+                              refresh_period_h: int | None,
+                              declared_days: float | None) -> float:
+    """#1677 内容停更(frozen)判定线,小时(design-1677 §3)。
+
+    缺省 = max(3 × 刷新周期, 72h)——周期与排期、/api/sources 的
+    refresh_period_h 同一个数(_scheduler._period_of,#1639 的声明、
+    #1664 sgitf 的 12h 档自动跟过来);72h 下限吸收周末安静一阵的日更
+    源(回放读数:48h 会多点 spamhaus,72h 历史告警 7→3 次)。声明了
+    容忍窗口(content_stall_days,写在源文件里)直接用声明值×24——
+    允许收紧也允许放宽(design-1677 §3「声明值小于缺省也照声明」);
+    上面的 21 / 36500 只是示例值——逐源声明待所有者裁(2026-12-21 现状:
+    只有 iptoasn 声明 content_stall_days = 21,可撤可留)。
+
+    函数内惰性 import _scheduler._period_of:顶层互导成环(同
+    _registry.source_info 的 _alerts 惰性 import 缘由)。
+    """
+    if declared_days is not None:
+        return float(declared_days * 24)
+    from ._scheduler import _period_of
+    period_h = _period_of(
+        stale_days if stale_days is not None else 7,
+        refresh_period_h) / 3600.0
+    return float(max(3.0 * period_h, 72.0))
+
+
+def content_status(source: str, now: float) -> tuple[float | None, int]:
+    """#1677 状态面/快照读口:(内容未变时长 h, 连续拉到同一份字节的次数)。
+
+    无状态行、行内指纹为空、读失败 → (None, 0)——未知 ≠ 清白,但读面
+    fail-soft(/api/sources 与调度快照都不得因账本读问题 500 / 中断,
+    test_health_fields.py 已钉的契约同款)。刚拿到指纹的源次数 = 1,
+    frozen 前提 N ≥ 2 自然挡住误报(design-1677 §3)。
+    """
+    try:
+        with closing(_connect()) as conn:
+            row = conn.execute(
+                "SELECT first_seen, same_fetches FROM content_state"
+                " WHERE source = ?", (source,)).fetchone()
+    except Exception:
+        return None, 0
+    if row is None:
+        return None, 0
+    return (now - row[0]) / 3600.0, int(row[1])
 
 
 def prune(now: float) -> None:
@@ -751,7 +928,11 @@ def evaluate(snapshots: list[dict], now: float,
     "fail_error"(缺省 ""=#371 当次失败原因,连败行后追加原文+格式漂移
     分类标签;缺键/空 = 旧文案位等价),
     "reader_error"(缺省 False:ptr 在而 reader 未加载,
-    OL-4 epoch 损坏降级信号)}。per (source, condition) 状态机(约束 4):
+    OL-4 epoch 损坏降级信号),
+    #1677 frozen 三键:content_unchanged_h(None = 未知/无状态行)、
+    content_same_fetches(缺省 0)、content_stall_days(缺省 None = 用
+    缺省线 max(3×周期, 72h);声明了用声明值)。缺键 = 恒不触发,旧
+    快照/旧测试位等价}。per (source, condition) 状态机(约束 4):
     转入坏 → INSERT active_since/last_notified=now 并计入;持续坏且
     now-last_notified ≥ 24h → 刷新 last_notified 并计入(重发);恢复 →
     DELETE,源名入恢复段;快照中消失的源(被禁用)→ 静默 DELETE。
@@ -769,6 +950,7 @@ def evaluate(snapshots: list[dict], now: float,
     stale_lines: list[tuple[str, str]] = []  # (源名, 行)——组内按源名排序
     fail_lines: list[tuple[str, str]] = []
     reader_lines: list[tuple[str, str]] = []
+    frozen_lines: list[tuple[str, str]] = []   # #1677:上游冻结行(同上排序)
     recovered: set[str] = set()
     eval_line: str | None = None  # S6:本轮计入消息的月轮心跳行(无计入=None)
 
@@ -793,12 +975,23 @@ def evaluate(snapshots: list[dict], now: float,
                 name, now, min_interval_s=stale_days * 86400 / 4)
             thr = stall_threshold_h(stale_days, observed,
                                     snap.get("refresh_period_h"))
+            # #1677 frozen 判定(design-1677 §3):内容未变时长超线,前提
+            # 连续拉到同一份字节 ≥ 2 次(证明「又拉了一遍还是它」,内容刚
+            # 换新的源不误点)。快照缺键(旧快照/直调 evaluate 的旧测试)
+            # → unchanged None / 0 次 → 恒 False,位等价。
+            unchanged_h = snap.get("content_unchanged_h")
+            same_fetches = snap.get("content_same_fetches", 0)
+            thr_frozen = content_stall_threshold_h(
+                stale_days, snap.get("refresh_period_h"),
+                snap.get("content_stall_days"))
 
             counted = set()  # 本源本轮计入消息的条件
             for cond, bad in (
                 (_STALE, age_h is None or age_h > thr),  # None = 无文件 → ∞ 必触发
                 (_FAIL, fail_count >= _FAIL_COUNT),
                 (_READER, snap.get("reader_error", False)),
+                (_FROZEN, unchanged_h is not None and same_fetches >= 2
+                 and unchanged_h > thr_frozen),
             ):
                 key = (name, cond)
                 if bad:
@@ -853,6 +1046,12 @@ def evaluate(snapshots: list[dict], now: float,
                     (name, f"{name}: 数据库文件在,但查询端没能加载它"
                            f"(疑 epoch 损坏)——查询会静默缺这个源的数据,不报错。"
                            f"{_NEXT_READER}。"))
+            if _FROZEN in counted:
+                # #1677 文案(design-1677 §4 示例;次数是旁证,时长是主判据):
+                frozen_lines.append(
+                    (name, f"{name}: 上游冻结——连续 {same_fetches} 次拉取"
+                           f"字节完全相同,内容已 {_fmt_hours(unchanged_h)}"
+                           f"没变(线 {_fmt_hours(thr_frozen)})。{_NEXT_STALE}。"))
 
         # ── S6(Q10):月轮心跳条件 —— 伪源 "monthly-eval" 单条件状态机 ──
         # 时基独立:只认生产侧文件 mtime(eval_heartbeat_age_h),不信
@@ -903,12 +1102,14 @@ def evaluate(snapshots: list[dict], now: float,
                     (source, cond))
 
     bad_sources = ({name for name, _ in stale_lines} | {name for name, _ in fail_lines}
-                   | {name for name, _ in reader_lines})
+                   | {name for name, _ in reader_lines}
+                   | {name for name, _ in frozen_lines})
     if not bad_sources and not recovered and eval_line is None:
         return None
     lines = [line for _, line in sorted(stale_lines)] \
         + [line for _, line in sorted(fail_lines)] \
-        + [line for _, line in sorted(reader_lines)]
+        + [line for _, line in sorted(reader_lines)] \
+        + [line for _, line in sorted(frozen_lines)]
     if eval_line is not None:
         lines.append(eval_line)
     if recovered:
