@@ -144,7 +144,7 @@ describe("LookupView 503 self-correction", () => {
   });
 
   it("a no-sources 503 shows the localized message once, without retrying (F3)", async () => {
-    // 全源禁用的 503 是配置态而非瞬时门:不重试(50MB 上传不再重发),
+    // 全源禁用的 503 是配置态而非瞬时门:不重试(16MB 上传不再重发),
     // 用户看到本地化文案而非后端裸英文串。
     vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 0 } as DbStatus);
     const errNoSources = Object.assign(

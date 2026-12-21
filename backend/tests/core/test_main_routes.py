@@ -1051,7 +1051,7 @@ def test_upload_csv_field_over_131072_returns_400():
 
 def test_upload_first_cols_does_not_materialize_rows(monkeypatch):
     """#1175 修批 P1 红绿:_upload_first_cols 必须直接迭代 csv.reader,
-    不许 list() 物化——50MB 上限内全打逗号的 CSV 会被物化成巨大列表
+    不许 list() 物化——16MB 上限内全打逗号的 CSV 会被物化成巨大列表
     (演示站 2GB 内存)。行对象做成带 __del__ 的子类,统计「同一时刻
     存活行数」峰值:直接迭代时同一时刻至多「上一行 + 正在构造的
     新行」两行(有界常数);list() 物化时全部行同时存活,峰值与

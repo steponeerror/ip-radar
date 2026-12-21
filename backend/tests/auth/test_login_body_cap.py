@@ -95,7 +95,7 @@ async def test_login_chunked_within_cap_buffers_and_passes():
 
 @pytest.mark.anyio
 async def test_other_paths_not_capped():
-    # 别的路径不经登录帽;/api/upload/stream 的 50MB 帽语义不变(400 信封)
+    # 别的路径不经登录帽;/api/upload/stream 的全局帽(#1740 收到 16MB)语义不变(400 信封)
     async def call_next(_):
         return PlainTextResponse("ok")
 
@@ -103,7 +103,7 @@ async def test_other_paths_not_capped():
                          "path": "/api/upload/stream",
                          "headers": [(b"content-length", b"999999999")]})
     resp = await main.cap_login_body(req, call_next)
-    assert resp.status_code == 200  # 登录帽对其他路径不拦(50MB 帽归另一中间件)
+    assert resp.status_code == 200  # 登录帽对其他路径不拦(全局帽归另一中间件,#1740 收到 16MB)
 
 
 @pytest.mark.anyio
@@ -312,5 +312,5 @@ def test_upload_stream_50mb_cap_unchanged(auth_client):
     r = auth_client.post("/api/upload/stream",
                          content=b"a" * 1024,
                          headers={"Content-Length": str(50 * 1024 * 1024 + 1)})
-    assert r.status_code == 400  # 既有 50MB 帽:400 bad_request,不是 413
+    assert r.status_code == 400  # 全局帽(#1740 收到 16MB,50MiB+1 仍超):400 bad_request,不是 413
     assert r.json()["error"]["code"] == "bad_request"
