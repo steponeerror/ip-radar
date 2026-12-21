@@ -3,7 +3,8 @@
 
 ① 名单 schema 校验(全绿仓上 validate_schema 应零问题;坏名单应逐条点名);
 ② 对真仓跑一遍 check 应绿(红即真仓已漂,不许静默);
-③ fixture 红:PR #1249 首轮形状(zh 改、contrast 等待串没跟)+ review-1254
+③ fixture 红(夹具由 _minimal_repo 生成器按名单从真仓现值拼出,
+   新登记名单条自动带上自己的键/镜像):PR #1249 首轮形状(zh 改、contrast 等待串没跟)+ review-1254
    P1 的两个空 check 形状(digestEmptyHint 删掉按钮点名;声明改写注释没跟);
 ④ review-1254 P2-3:名单 × 每条镜像的参数化漂移矩阵——从真仓拷夹具,删掉
    那条镜像的证据,断言红且点名那个镜像(每个策略至少被自己的红测试钉住)。
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -97,326 +99,84 @@ def test_real_repo_green():
 # ---------- ③ fixture 红 ----------
 
 def _minimal_repo(tmp_path: Path) -> Path:
-    """最小夹具:双语 locale + contrast 等待串 + 测试断言 + 双语手册。"""
+    """最小夹具(生成器):按名单从真仓抽取每条需要的 locale 键与文案片段,
+    自动拼出最小仓——新登记名单条不再需要手改夹具(test_no_op 全名单绿)。
+
+    生成规则与 check() 的核法一一对应:
+    - locale 键:canon.key / same-key / canonical-each 的 zh_key+en_key,
+      值取真仓 locale 现值(漂移测试在此基础上改);
+    - canonical / literal / canonical-text / canonical-each / keyphrase:
+      把对应文案各写一行进目标路径;
+    - usage-shape:从真仓镜像文件抄「anchor 命中且 must_match 相符」的行,
+      取 min_hits 条(真仓 check 绿 ⇒ 这些行一定够数)。"""
     root = tmp_path / "repo"
-    for d in ("frontend/src/i18n/locales", "scripts",
-              "frontend/src/components/__tests__",
-              "frontend/src/pages/__tests__", "backend/tests/core", "doc"):
-        (root / d).mkdir(parents=True)
-    zh = {
-        "result.relations.status.nonePointHere": "未查询到关联数据",
-        "result.relations.note": "关系为观测到的关联线索，不构成恶意结论；对方性质以自身证据为准。",
-        "ops.pending.digestEmptyHint": "没有待处理条目；可用「一键关已恢复项」清理",
-        "ops.pending.closeRecovered.button": "一键关已恢复项",
-        "ops.pending.closeRecovered.consequence": "只关单——不停用源 does NOT disable sources；仅处理两族 tickets",
-        # #1487 卡片标题中性化(ops-card-ask-title)的规范键
-        "ops.pending.ask": "源 {source} 等你裁决",
-        "result.relations.status.off": "解析器未配置",
-        "csvExport.truncatedLines": "已截断 {n} 行",
-        "sources.keyType.banner": "{type}查询已关闭：整站不查{type}，源和证据索引照常刷新；打开开关即恢复。",
-        "sources.picker.accessNote": "按源授权：勾中一个源，这把 key 就能查它的所有类型。",
-        "sources.sub.url": "URL",
-        # #1458 BY-NC 许可组(attribution-license-by-nc)的规范键
-        "sources.detail.attributionLicenseByNc":
-            "许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）",
-        # #1447 属性通道两组(attr-domain-reg-date-chip / attr-domain-reg-note)的规范键
-        "asset.domain_reg_date": "域名注册日",
-        "result.observable.domainAttrsTitle": "域名属性",
-        "result.observable.domainAttrsTitle": "域名属性",
-        "result.observable.domainAttrsNote": "注册日来自每日新注册的域名清单，只说明这个域名有多新，不是指控。",
-        # P1-1(review-1473):定稿句不含退役词子串「注册域」(「每日新注册的域名」跨词避让),keyphrase 恢复全文核
-        # #1457 ONYPHE 署名许可组(attribution-license-onyphe)的规范键
-        "sources.detail.attributionLicenseOnyphe": "许可：未明示；转载须署名 ONYPHE（书面确认中）",
-        # #1511 T4 热门域两组(popular-host-notice / popular-host-chip)的规范键
-        "popularHost.notice":
-            "公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。",
-        "asset.popular_host": "公共服务主机",
-        # #1586 运营 tab 名组(admin-tab-ops-label)的规范键
-        "admin.tab.ops": "运营",
-        # #1667 哈希结论 suspicious 档(hash-conclusion-suspicious)的规范键
-        "hashConclusion.suspicious": "可疑",
-        # #1677 详情层内容未变行(sources-detail-content-unchanged)的规范键
-        "sources.detail.contentUnchanged": "内容未变",
-        # #1740 上传体帽(file-upload-too-large / -hint)的 zh 规范键
-        "fileUpload.tooLarge": "文件超过 16MB 限制",
-        "fileUpload.tooLargeHint": "换一个 16MB 以内的文件再试",
-        # #1459:threatcluster 详情层署名许可串(专用键)
-        "sources.detail.attributionLicenseThreatcluster": "许可：自用与非商业社区防御免费，须署名 ThreatCluster；作为商业产品或服务的一部分转发需授权",
-        # #1747 停用原因行两组(sources-disabled-reason-label / -license)的规范键
-        "sources.detail.disabledReason": "停用原因",
-        "sources.detail.disabledReason.license": "许可冲突停用（代码钉死，2026-12-21 所有者裁）",
-    }
-    (root / "frontend/src/components/__tests__" / "FileUpload.test.tsx").write_text(
-        "// fixture\n"
-        "expect(translate(\"zh-CN\", \"fileUpload.tooLarge\")).toBe(\"文件超过 16MB 限制\");\n"
-        "expect(translate(\"zh-CN\", \"fileUpload.tooLargeHint\")).toBe(\"换一个 16MB 以内的文件再试\");\n",
-        encoding="utf-8")
-    (root / "frontend/src/pages/__tests__" / "SourcesPage.test.tsx").write_text(
-        "// fixture\n"
-        "expect(translate(\"zh-CN\", \"sources.detail.attributionLicenseByNc\"))"
-        ".toBe(\"许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）\");\n"
-        "expect(translate(\"en\", \"sources.detail.attributionLicenseByNc\"))"
-        ".toBe(\"License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)\");\n",
-        encoding="utf-8")
-    en = {k: v for k, v in zh.items()}
-    en.update({
-        "result.relations.status.nonePointHere": "No related data found",
-        "result.relations.note": "Relations are observed association clues, not a conclusion of maliciousness",
-        "ops.pending.digestEmptyHint": "These items do not participate in \"Close recovered\"",
-        "ops.pending.closeRecovered.button": "Close recovered items",
-        "ops.pending.closeRecovered.consequence": "It only closes the tickets — it does NOT disable sources",
-        # #1487 卡片标题中性化(ops-card-ask-title)的 en 规范键
-        "ops.pending.ask": "Source {source} needs your ruling",
-        "result.relations.status.off": "Resolver not configured",
-        "csvExport.truncatedLines": "{n} lines truncated",
-        "sources.keyType.banner": "{Type} lookups are off: the whole site skips {type} queries; sources and evidence indexes keep refreshing. Turn the switch back on to restore them.",
-        "sources.picker.accessNote": "Access is per source: picking a source lets this key query every type it provides.",
-        "sources.sub.url": "URL",
-        "sources.detail.attributionLicenseByNc":
-            "License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)",
-        "asset.domain_reg_date": "Registered",
-        "result.observable.domainAttrsTitle": "Domain attributes",
-        "result.observable.domainAttrsNote": "The registration date comes from a newly registered domain list. It says how new the domain is; it is not an accusation.",
-        "sources.detail.attributionLicenseOnyphe": "License: not stated; credit ONYPHE when redistributing (written confirmation pending)",
-        "sources.detail.attributionLicenseThreatcluster": "License: free for your own environment and non-commercial community defense work with attribution to ThreatCluster; redistribution as part of a commercial product or service requires a license",
-        "popularHost.notice":
-            "Popular service host: it appears in intel because samples contacted it or a feed listed it — that does not mean the host itself is malicious.",
-        "asset.popular_host": "Popular service host",
-        # #1586 运营 tab 名组(admin-tab-ops-label)的 en 规范键
-        "admin.tab.ops": "Operations",
-        # #1667 哈希结论 suspicious 档(hash-conclusion-suspicious)的 en 同名键
-        "hashConclusion.suspicious": "Suspicious",
-        # #1677 详情层内容未变行(sources-detail-content-unchanged)的 en 同名键
-        "sources.detail.contentUnchanged": "Unchanged",
-        # #1740 上传体帽(file-upload-too-large / -hint)的 en 同名键
-        "fileUpload.tooLarge": "File exceeds 16MB limit",
-        "fileUpload.tooLargeHint": "Try a file under 16MB",
-        # #1747 停用原因行两组(sources-disabled-reason-label / -license)的 en 同名键
-        "sources.detail.disabledReason": "Disabled reason",
-        "sources.detail.disabledReason.license": "Disabled for a license conflict (code-pinned, ruled by owner 2026-12-21)",
-    })
-    (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
-    (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
-    (root / "scripts/contrast_scan.py").write_text(
-        'page.wait_for_text(TEXT["result.relations.status.nonePointHere"], timeout=5000)\n'
-        'page.wait_for_text(TEXT["result.relations.status.nonePointHere"], timeout=5000)\n'
-        'page.wait_for_text(TEXT["result.relations.status.off"], timeout=5000)\n'
-        'page.wait_for_text(TEXT["result.relations.status.off"], timeout=5000)\n'
-        'KEYTYPE_BANNER_URL = _text_raw["sources.keyType.banner"].replace("{type}", "URL")\n', encoding="utf-8"
-    )
-    (root / "frontend/src/components/__tests__/RelationsSection.test.tsx").write_text(
-        '// 注:关系为推断结果，不构成恶意结论\n'
-        'expect(await screen.findByText(/No related data found|未查询到关联数据/))\n'
-        'expect(await screen.findByText("Resolver not configured"))\n', encoding="utf-8"
-    )
-    (root / "frontend/src/components/RelationsSection.tsx").write_text(
-        '// 段底声明:关系为推断结果，不构成恶意结论\n', encoding="utf-8"
-    )
-    # #1457 ONYPHE 署名许可组:SourcesPage 测试断言镜像(zh/en 现文案都要出现)
-    (root / "frontend/src/pages/__tests__/SourcesPage.test.tsx").write_text(
-        '// #1458 BY-NC 与 #1457 ONYPHE 两组许可断言镜像(后写覆盖先写,两组并进这一次 write)\n'
-        'expect(translate("zh-CN", "sources.detail.attributionLicenseByNc"))\n'
-        '  .toBe("许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）");\n'
-        'expect(translate("en", "sources.detail.attributionLicenseByNc"))\n'
-        '  .toBe("License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)");\n'
-        'expect(translate("zh-CN", "sources.detail.attributionLicenseOnyphe"))\n'
-        '  .toBe("许可：未明示；转载须署名 ONYPHE（书面确认中）");\n'
-        'expect(translate("en", "sources.detail.attributionLicenseOnyphe"))\n'
-        '  .toBe("License: not stated; credit ONYPHE when redistributing (written confirmation pending)");\n'
-        '// #1747 停用原因行两组断言镜像(zh/en 现文案都要出现)\n'
-        'expect(translate("zh-CN", "sources.detail.disabledReason")).toBe("停用原因");\n'
-        'expect(translate("zh-CN", "sources.detail.disabledReason.license")).toBe("许可冲突停用（代码钉死，2026-12-21 所有者裁）");\n'
-        'expect(translate("en", "sources.detail.disabledReason")).toBe("Disabled reason");\n'
-        'expect(translate("en", "sources.detail.disabledReason.license")).toBe("Disabled for a license conflict (code-pinned, ruled by owner 2026-12-21)");\n',
-        encoding="utf-8")
-    # #1458 评审 P2-4:csv-attribution-by-nc-notice 组(literal 规范 + 测试镜像)
-    (root / "frontend/src/components/csvExport.ts").write_text(
-        'if (entry.license === "by-nc") cells.push("CC BY-NC 4.0 (non-commercial)");\n',
-        encoding="utf-8")
-    (root / "frontend/src/components/ExportCsv.test.ts").write_text(
-        'expect(line).toBe("...CC BY-NC 4.0 (non-commercial)...");\n',
-        encoding="utf-8")
-    # #1459:threatcluster 署名条目的两个 usage-shape 镜像面(csvExport.ts
-    # 的 threatcluster 条目并进下方 smet 那次 write——后写覆盖先写,#1480 并入后)
-    (root / "frontend/src/pages/SourcesPage.tsx").write_text(
-        '{t(CSV_ATTRIBUTION[s.name].licenseKey ?? "sources.detail.attributionLicense")}\n'
-        '#1677: 内容未变行 const c = t("sources.detail.contentUnchanged");\n',
-        encoding="utf-8"
-    )
-    (root / "frontend/src/components/__tests__/assetChips.test.ts").write_text(
-        '// #1447 zh 词表值「域名注册日」由 canonical-each 镜像钉在本文件\n'
-        '"asset.domain_reg_date": "Registered",\n'
-        '// #1511 zh 词表值「公共服务主机」在本注释(canonical-each 镜像面)\n'
-        '"asset.popular_host": "Popular service host",\n', encoding="utf-8"
-    )
-    # #1511 T4 热门域说明组的镜像:面板测试双语断言(与真仓同字面;
-    # #1667 suspicious 断言镜像并进同一次 write,见下方 hash-conclusion 组)
-    (root / "frontend/src/pages/__tests__/OpsPendingSection.test.tsx").write_text(
-        'describe("一键关已恢复项 / Close recovered items")\n'
-        'await user.click(await screen.findByText("Close recovered items"))\n'
-        'expect(await screen.findByText(/only closes the tickets/))\n'
-        'expect(await screen.findByText(/does NOT disable sources/))\n'
-        '# #1487 标题断言镜像(ops-card-ask-title literal 落点,与真仓同字面)\n'
-        'expect(await screen.findByText("Source spamhaus_drop needs your ruling"))\n', encoding="utf-8"
-    )
-    # #1667 哈希结论 suspicious 档(hash-conclusion-suspicious)的两个 literal 镜像面
-    (root / "frontend/src/components/__tests__/ResultTableHash.test.tsx").write_text(
-        '// #1667 可疑哈希顶层结论断言镜像(literal 落点,与真仓同字面)\n'
-        'expect(screen.getByText("Suspicious"))\n', encoding="utf-8")
-    (root / "frontend/src/components/__tests__/ObservableDetailPanel.test.tsx").write_text(
-        'expect(screen.getByText("Popular service host: it appears in intel because samples '
-        'contacted it or a feed listed it — that does not mean the host itself is malicious."))\n'
-        'expect(screen.getByText("公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。"))\n'
-        '// #1667 可疑哈希详情牌断言镜像(literal 落点,与真仓同字面)\n'
-        'expect(screen.getByText("Suspicious"))\n', encoding="utf-8")
-    (root / "frontend/src/pages/__tests__/OpsPage.test.tsx").write_text(
-        '# #1487 标题断言镜像(ops-card-ask-title literal 落点,与真仓同字面)\n'
-        'expect(screen.getByText("Source spamhaus_drop needs your ruling"));\n', encoding="utf-8"
-    )
-    (root / "frontend/src/LookupView.tsx").write_text(
-        'const label = t("csvExport.truncatedLines", {n: truncated ?? 0});\n', encoding="utf-8"
-    )
-    (root / "backend/main.py").write_text(
-        'raise HTTPException(400, "CSV could not be parsed")\n', encoding="utf-8"
-    )
-    (root / "backend/tests/core/test_main_routes.py").write_text(
-        'assert resp.json()["detail"] == "CSV could not be parsed"\n', encoding="utf-8"
-    )
-    # smet-nrd-attribution-url 组(#1460 评审 P2-4)的夹具:规范侧
-    # 源头注 + 前端详情层,现措辞与真仓一致。
-    (root / "backend/ipdb/_sources").mkdir(parents=True, exist_ok=True)
-    (root / "backend/ipdb/_sources/smet_nrd.py").write_text(
-        'attribution required: "smet.cz (https://smet.cz/nrd/)"\n',
-        encoding="utf-8")
-    (root / "frontend/src/components/csvExport.ts").write_text(
-        'if (entry.licenseKey === "sources.detail.attributionLicenseByNc") '
-        'cells.push("CC BY-NC 4.0 (non-commercial)");\n'
-        'threatcluster: {\n'
-        '    licenseKey: "sources.detail.attributionLicenseThreatcluster",\n'
-        '  },\n'
-        'smet_nrd: { name: "smet.cz", url: "https://smet.cz/nrd/" },\n',
-        encoding="utf-8")
-    # e4b-worklist-basis-notice 组(#1412 评审 P2-7)的夹具:规范侧
-    # key_verdict_worklist.py + 测试断言镜像,现措辞与真仓一致。
-    (root / "backend/ipdb/_eval").mkdir(parents=True, exist_ok=True)
-    (root / "backend/ipdb/_eval/key_verdict_worklist.py").write_text(
-        "逐条记 basis", encoding="utf-8")
-    (root / "backend/tests/eval").mkdir(parents=True, exist_ok=True)
-    (root / "backend/tests/eval/test_key_verdict_worklist.py").write_text(
-        "逐条记 basis", encoding="utf-8")
-    # monthly-keyed-evidence-heading 组(#1475)的夹具:规范侧 monthly.py
-    # 节标题 + 两个镜像(测试落位断言、月轮壳注释),现措辞与真仓一致。
-    (root / "backend/ipdb/_eval/monthly.py").write_text(
-        'lines += ["", "## 域名 / 网址 / 文件哈希的证据", "", *keyed_lines]\n',
-        encoding="utf-8")
-    (root / "backend/tests/eval/test_eval_keyed_monthly.py").write_text(
-        'assert "## 域名 / 网址 / 文件哈希的证据" in md\n', encoding="utf-8")
-    (root / "scripts/monthly_eval.sh").write_text(
-        '# 产物进月报「域名 / 网址 / 文件哈希的证据」节\n', encoding="utf-8")
-    (root / "doc/MANUAL.zh-CN.md").write_text(
-        '空态写「未查询到关联数据」;解析器未配置时明说。\n'
-        '选择器:勾中一个源,这把 key 就能查它的所有类型;多组勾一次即可。\n'
-        '证据只来自带域名 / URL / 哈希行的源(现在 ThreatFox、tweetfeed、URLhaus、'
-        'ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster 十三个；'
-        'threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十六家都没有：netapi_domains、spamdomains 与 sgitf_ai_agents 只有域名行),各自的 IP 证据一点没变。\n'
-        '#1447 属性通道:芯片显示「域名注册日」;注册日来自每日新注册的域名清单;详情面板在「域名属性」区块显示。\n'
-        '#1511 热门域:查询域名/网址命中热门主域名或其厂商子域时,结果带「公共服务主机」标签——公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。\n'
-        '#1586 管理台:登录后是五个 tab——Sources、API 密钥、Tasks、运营、设置。\n'
-        '#1456 评审 P2-5:URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上。\n'
-        '#1576 评审 P2-1:十九个带证据索引的源一起建键库。\n'
-        '#1578 cron 轮失败告警:轮包装层 ' + ccs.ZH_CRON_FAIL_ALERT + '(正文带退出码与日志尾行)。\n'
-        '#1651 加源流程: ' + ccs.ZH_LICENSE_GATE + '(同 en 条一起改)。\n'
-        '#1651 r2 sgitf 口径: ' + ccs.ZH_SGITF_ATTR + '\n'
-        '| sgitf_ai_agents | SGITF | …' + ccs.ZH_SGITF_ROW + '；只有域名行） |\n'        '#1626 容器日志:每行日志带应用级 UTC 时间戳（行内 asctime，对时以它为准）;compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）。\n'
-        + ccs.ZH_REDLINE + '\n'
-        + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
-    (root / "doc/MANUAL.md").write_text(
-        'empty state says "No related data found"; "Resolver not configured" is stated.\n'
-        'picker: picking a source lets this key query every type it provides; one check covers them all.\n'
-        'Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, '
-        'tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence and threatcluster — '
-        'threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other sixteen carry none: netapi_domains, spamdomains and sgitf_ai_agents only domain rows); their IP evidence is unchanged.\n'
-        '#1447 attribute channel: domain_reg_date (Registered). The registration date comes from a newly '
-        'registered domain list. It says how new the domain is; it is not an accusation. The expanded detail panel '
-        'shows it in a dedicated "Domain attributes" block, with the source on hover.\n'
-        '#1511 popular host: Popular service host: it appears in intel because samples '
-        'contacted it or a feed listed it — that does not mean the host itself is malicious.\n'
-        '#1586 admin console: After sign-in you get five tabs — Sources, API Keys, Tasks, Operations and Settings.\n'
-        '#1456 review P2-5: Sources differ in how URL evidence is filed: URLhaus, phishunt and threatdefence file it under both the URL key and the host\'s domain.\n'
-        '#1576 review P2-1: The nineteen sources with an evidence index also build key stores.\n'
-        '#1578 cron-lane failure alert: the round wrapper ' + ccs.EN_CRON_FAIL_ALERT + ' (body carries the exit code and the log tail).\n'
-        '#1651 add-source flow: ' + ccs.EN_LICENSE_GATE + ' (#1651; change together with the zh entry).\n'
-        '#1651 r2 sgitf ruling: ' + ccs.EN_SGITF_ATTR + '\n'
-        '| sgitf_ai_agents | SGITF | …' + ccs.EN_SGITF_ROW + '\n'        '#1626 container logs: every log line carries an application-level UTC timestamp (in-line asctime; trust it for clock correlation); the compose healthcheck hits GET /api/db-status from inside the container every 30 seconds — those hits do not produce access-log lines (4xx/5xx are still kept).\n'
-        + ccs.EN_REDLINE + '\n'
-        + ccs.SECOND_EDGE_ATTRIBUTION + '\n', encoding="utf-8")
-    # #1007 红线组的夹具(规范侧 doc/CONTEXT.md / README.md + zh 镜像
-    # README.zh-CN.md;句原文与真仓一字不改)。
-    (root / "doc/CONTEXT.md").write_text(ccs.ZH_REDLINE + '\n', encoding="utf-8")
-    # #1433 署名串组的夹具(镜像源模块常量,单行逐字)
-    (root / "backend/ipdb/_sources").mkdir(parents=True, exist_ok=True)
-    (root / "backend/ipdb/_sources/second_edge_intel.py").write_text(
-        'ATTRIBUTION = "' + ccs.SECOND_EDGE_ATTRIBUTION + '"\n',
-        encoding="utf-8")
-    (root / "README.zh-CN.md").write_text(
-        '**隐私与出网**:' + ccs.ZH_REDLINE + '\n'
-        # #1487 健康轮分句(zh 落点,现措辞与真仓一致)
-        '体检发现问题的源会进管理台「待处理」\n', encoding="utf-8")
-    (root / "README.md").write_text(
-        '**Privacy and outbound traffic**: ' + ccs.EN_REDLINE + '\n'
-        # #1487 health-round clause (en landing, verbatim as in the real repo)
-        'sources with a problem found by the check land in\n', encoding="utf-8")
-    # #1333 同起点审计话术组的夹具(规范侧 round-report.mjs NOT_DONE_HUMAN 人话
-    # 句含盘点去向短语;8 个镜像各含同一短语,与真仓同字面)。
-    phrase = "同起点盘点在开发机月轮腿按月跑"
-    (root / "ops/pipeline-core/pipeline").mkdir(parents=True, exist_ok=True)
-    (root / "ops/pipeline-core/pipeline/round-report.mjs").write_text(
-        'SAME_START_AUDIT: (reason) => (reason != null\n'
-        '    ? "同起点审计未开:IP_RADAR_SAME_START_AUDIT 未设;' + phrase + ',#1333"\n'
-        '    : null),\n', encoding="utf-8")
-    (root / "ops/pipeline-core/pipeline/steps.mjs").write_text(
-        'reason: "IP_RADAR_SAME_START_AUDIT 未设(缺省关;' + phrase + ',#1333)",\n', encoding="utf-8")
-    (root / "ops/pipeline-core").mkdir(exist_ok=True)
-    (root / "ops/pipeline-core/spawn-contract.mjs").write_text(
-        '{ name: "IP_RADAR_SAME_START_AUDIT", default: "0(缺省关;' + phrase + ',#1333)" },\n', encoding="utf-8")
-    (root / "deploy").mkdir(exist_ok=True)
-    (root / "deploy/ops-cron-v2.sh").write_text(
-        '#   不设不摘:同起点盘点在开发机月轮腿按月跑(#755/#1333)。\n', encoding="utf-8")
-    (root / "ops/agent-v2/tests/fixtures/round-report/2026-12-05-1900-health").mkdir(
-        parents=True, exist_ok=True)
-    (root / "ops/agent-v2/tests/fixtures/round-report/2026-12-05-1900-health/08b-same-start-audit.json").write_text(
-        '{"reason": "IP_RADAR_SAME_START_AUDIT 未设(缺省关;' + phrase + ',#1333)"}\n', encoding="utf-8")
-    (root / "ops/agent-v2/tests").mkdir(parents=True, exist_ok=True)
-    (root / "ops/agent-v2/tests/round-report.test.mjs").write_text(
-        'assert.match(rep, /同起点盘点在开发机月轮腿按月跑/);\n', encoding="utf-8")
-    (root / "scripts/contrast_scan.py").write_text(
-        (root / "scripts/contrast_scan.py").read_text(encoding="utf-8")
-        + 'OPS_REPORT_MD = """\n- SAME_START_AUDIT:同起点盘点在开发机月轮腿按月跑,#1333\n"""\n',
-        encoding="utf-8")
-    (root / "frontend/src/__fixtures__/ops-reports").mkdir(parents=True, exist_ok=True)
-    (root / "frontend/src/__fixtures__/ops-reports/2026-12-05-1900-health.md").write_text(
-        '- SAME_START_AUDIT:同起点盘点在开发机月轮腿按月跑,#1333。 — 08b-same-start-audit.json\n',
-        encoding="utf-8")
-    (root / "frontend/src/pages/__tests__/OpsPackagesSection.test.tsx").write_text(
-        'expect(audit?.textContent).toContain("同起点盘点在开发机月轮腿按月跑,#1333。");\n',
-        encoding="utf-8")
-    # #1445 评审 P2-3 发现轮门文案两组的夹具:规范侧 gates.mjs 门字面量 +
-    # ops 轮报 gates.json 夹具、前端报告夹具、前端页面测试三处镜像。
-    (root / "ops/pipeline-core/pipeline/gates.mjs").write_text(
-        'return pass(`测量 5 行;存在性+独占率宿主复算全符(#208 T2)`, inputs);\n'
-        'return pass(`入队 3;门槛=独占率≥0.25(常量);穷尽哨过`, inputs);\n', encoding="utf-8")
-    gate_fixture_dir = (root / "ops/agent-v2/tests/fixtures/round-report"
-                        "/2026-12-05-0500-discover")
-    gate_fixture_dir.mkdir(parents=True, exist_ok=True)
-    (gate_fixture_dir / "gates.json").write_text(
-        '{"gates": [{"gate": "G_MEASURE", "reason": "存在性+独占率宿主复算全符(#208 T2)"},\n'
-        '          {"gate": "G_ENQUEUE", "reason": "门槛=独占率≥0.25(常量)"}]}\n', encoding="utf-8")
-    (root / "frontend/src/__fixtures__/ops-reports/2026-12-05-0500-discover.md").write_text(
-        '| G_MEASURE | MEASURE | PASS | 测量 5 行;存在性+独占率宿主复算全符(#208 T2) |\n'
-        '| G_ENQUEUE | ENQUEUE | PASS | 入队 3;门槛=独占率≥0.25(常量) |\n', encoding="utf-8")
-    (root / "frontend/src/pages/__tests__/opsReport.test.ts").write_text(
-        'expect(DISCOVER_GATE_HUMAN.G_MEASURE!("测量 5 行;存在性+独占率宿主复算全符", zh))\n'
-        'expect(DISCOVER_GATE_HUMAN.G_ENQUEUE!("入队 3;门槛=独占率≥0.25(常量)", zh))\n', encoding="utf-8")
+    real_zh = json.loads(ZH.read_text(encoding="utf-8"))
+    real_en = json.loads(EN.read_text(encoding="utf-8"))
+
+    # 1) locale:名单里出现过的每个键,zh/en 各写真仓现值
+    keys: set[str] = set()
+    for e in ccs.ROSTER:
+        if e["canonical"].get("key"):
+            keys.add(e["canonical"]["key"])
+        for m in e["mirrors"]:
+            if m["policy"] == "same-key":
+                keys.add(m["key"])
+            elif m["policy"] == "canonical-each":
+                keys.add(m.get("zh_key", e["canonical"]["key"]))
+                keys.add(m.get("en_key", e["canonical"]["key"]))
+    zh = {k: real_zh[k] for k in sorted(keys)}
+    en = {k: real_en[k] for k in sorted(keys)}
+    for rel, data in ((ccs.ZH_LOCALE, zh), (ccs.EN_LOCALE, en)):
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    def canon_text(e: dict, lang: str) -> str | None:
+        c = e["canonical"]
+        if c.get("key"):
+            return (zh if lang == "zh" else en).get(c["key"])
+        return c.get("text") if lang == "zh" else None
+
+    # 2) 规范侧 / 镜像文件:按路径累积所需片段(每片段一行)
+    frags: dict[str, list[str]] = {}
+
+    def need(rel: str, line: str | None) -> None:
+        if line is not None:
+            frags.setdefault(rel, []).append(line)
+
+    for e in ccs.ROSTER:
+        c = e["canonical"]
+        need(c["path"], c.get("literal"))
+        for m in e["mirrors"]:
+            rel, pol = m["path"], m["policy"]
+            if pol == "same-key":
+                continue  # locale 键已由第 1 步覆盖
+            if pol == "canonical-text":
+                need(rel, canon_text(e, m.get("from", "zh")))
+            elif pol == "canonical-each":
+                need(rel, zh[m.get("zh_key", c["key"])])
+                need(rel, en[m.get("en_key", c["key"])])
+            elif pol == "literal":
+                need(rel, m["text"])
+            elif pol == "keyphrase":
+                t = canon_text(e, "zh")
+                limit = m.get("chars")
+                if limit is None and t is not None:
+                    limit = len(t) if len(t) <= 16 else 8
+                need(rel, t[:limit] if t is not None else None)
+            elif pol == "usage-shape":
+                lines = (REPO_ROOT / rel).read_text(
+                    encoding="utf-8", errors="replace").splitlines()
+                hits = [ln for ln in lines
+                        if m["anchor"] in ln and re.search(m["must_match"], ln)]
+                floor = m.get("min_hits", 1)
+                assert len(hits) >= floor, (e["id"], rel, len(hits), floor)
+                for ln in hits[:floor]:
+                    need(rel, ln)
+    for rel, lines in frags.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return root
 
 
