@@ -241,18 +241,69 @@ def test_switch_off_skips(tmp_path, patched_dirs, monkeypatch):
     monkeypatch.setenv("IP_RADAR_DATA_PY_SOURCES", "0")
     monkeypatch.delenv("IP_RADAR_PUBLIC_DEMO", raising=False)
     scan = decl.scan_data_sources(tmp_path / "dataroot")
-    assert any("开关关闭" in s["reason"] for s in scan.skipped)
-    assert all(s.name != "py_data_sample" for s in scan.instances)
+    # 每个被跳过的 .py 文件各一条(P2-2 评审),不再是整目录一条
+    assert len(scan.skipped) == 1
+    s = scan.skipped[0]
+    assert s["file"].endswith("sample_py.py")
+    assert s["kind"] == "py" and s["status"] == "skipped"
+    assert "开关关闭" in s["reason"]
+    assert all(x.name != "py_data_sample" for x in scan.instances)
 
 
 def test_public_demo_skips(tmp_path, patched_dirs, monkeypatch):
     _repo, data = patched_dirs
-    (data / "sample_py.py").write_text(PY_SOURCE_MODULE, encoding="utf-8")
+    (data / "a.py").write_text(PY_SOURCE_MODULE, encoding="utf-8")
+    (data / "b.py").write_text(_variant("PyB", "py_b"), encoding="utf-8")
     monkeypatch.setenv("IP_RADAR_PUBLIC_DEMO", "1")
     monkeypatch.delenv("IP_RADAR_DATA_PY_SOURCES", raising=False)
     scan = decl.scan_data_sources(tmp_path / "dataroot")
-    assert any("公开演示模式" in s["reason"] for s in scan.skipped)
-    assert all(s.name != "py_data_sample" for s in scan.instances)
+    # 每个被跳过的 .py 文件各一条(P2-2 评审)
+    assert {Path(s["file"]).name for s in scan.skipped} == {"a.py", "b.py"}
+    assert all(s["kind"] == "py" and s["status"] == "skipped"
+               and "公开演示模式" in s["reason"] for s in scan.skipped)
+    assert all(x.name not in ("py_data_sample", "py_b")
+               for x in scan.instances)
+
+
+# ── 8b. 模块体副作用:演示模式不执行、启动路径只执行一次(P2-6 评审)──
+
+def test_demo_mode_module_body_not_executed(tmp_path, patched_dirs, monkeypatch):
+    """模块体里的副作用代码(往标记文件 touch)在演示模式下绝不执行。"""
+    _repo, data = patched_dirs
+    marker = data / "marker.txt"
+    (data / "toucher.py").write_text(
+        "from pathlib import Path\n"
+        "Path(__file__).with_name('marker.txt').touch()\n\n"
+        + PY_SOURCE_MODULE, encoding="utf-8")
+    monkeypatch.setenv("IP_RADAR_PUBLIC_DEMO", "1")
+    monkeypatch.delenv("IP_RADAR_DATA_PY_SOURCES", raising=False)
+    _registry._discover_sources(tmp_path / "dataroot")
+    assert not marker.exists()
+
+
+def test_module_body_executed_exactly_once(tmp_path, patched_dirs):
+    """启动路径(._discover_sources)对同一 .py 只执行一次模块体。"""
+    _repo, data = patched_dirs
+    counter = data / "counter.txt"
+    (data / "counter_src.py").write_text(
+        "from pathlib import Path\n"
+        "with Path(__file__).with_name('counter.txt').open('a',"
+        " encoding='utf-8') as f:\n"
+        "    f.write('x\\n')\n\n"
+        + PY_SOURCE_MODULE, encoding="utf-8")
+    _registry._discover_sources(tmp_path / "dataroot")
+    assert counter.read_text(encoding="utf-8") == "x\n"
+
+
+# ── 8c. 加载不写 __pycache__(P2-5 评审)──────────────────────────
+
+def test_load_does_not_write_pycache(tmp_path, patched_dirs):
+    _repo, data = patched_dirs
+    p = data / "sample_py.py"
+    p.write_text(PY_SOURCE_MODULE, encoding="utf-8")
+    scan = decl.scan_data_sources(tmp_path / "dataroot")
+    assert any(x.name == "py_data_sample" for x in scan.instances)
+    assert not (data / "__pycache__").exists()
 
 
 def test_demo_judgment_matches_main(tmp_path, monkeypatch):

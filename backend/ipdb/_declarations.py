@@ -28,6 +28,7 @@ from __future__ import annotations
 import csv as _csv
 import hashlib as _hashlib
 import importlib as _importlib
+import importlib.machinery as _importlib_machinery
 import importlib.util as _importlib_util
 import os as _os
 import re as _re
@@ -173,6 +174,17 @@ def data_py_sources_enabled() -> bool:
     return _os.environ.get("IP_RADAR_DATA_PY_SOURCES") != "0"
 
 
+class _NoCacheSourceFileLoader(_importlib_machinery.SourceFileLoader):
+    """不写字节码缓存的加载器(P2-5,#1797 评审):exec_module 经
+    SourceLoader.set_data 写 <数据目录>/sources.d/__pycache__,数据目录
+    不是我们该写文件的地方(本模块「只读」红线);覆写 set_data 为
+    no-op,每次加载都重新编译(加载只在启动期发生一次,编译开销可
+    接受)。"""
+
+    def set_data(self, path, data, *, _mode=0o666):
+        pass
+
+
 def _load_py_module(path: _Path,
                     errors: list[dict] | None = None) -> _ModuleType | None:
     """按模块名 ipdb._sources._data_<stem> 加载一个数据目录 .py 文件。
@@ -206,7 +218,9 @@ def _load_py_module(path: _Path,
     if name in _sys.modules:
         # 上次加载或改文件后的重载:先删旧版再执行
         del _sys.modules[name]
-    spec = _importlib_util.spec_from_file_location(name, path)
+    spec = _importlib_util.spec_from_file_location(
+        name, path,
+        loader=_NoCacheSourceFileLoader(name, str(path)))
     if spec is None or spec.loader is None:
         return None
     mod = _importlib_util.module_from_spec(spec)
@@ -266,10 +280,15 @@ def data_python_modules(
     py_dir = data_decl_dir(data_dir)
     if not py_dir.is_dir():
         return [], errors, skipped
+    # 跳过清单按文件各一条(P2-2,#1797 评审):先 glob 出每个 .py
+    # 文件,逐文件记 {file, kind, status, reason},不再整目录一条——
+    # 运营按文件核对着陆面(哪些文件没被加载)比按目录一眼可读。
     if not data_py_sources_enabled():
         reason = ("公开演示模式不加载 .py 源文件" if _public_demo_active()
                   else "开关关闭(IP_RADAR_DATA_PY_SOURCES=0)")
-        skipped.append({"file": str(py_dir), "reason": reason})
+        for p in sorted(py_dir.glob("*.py")):
+            skipped.append({"file": str(p), "kind": "py",
+                            "status": "skipped", "reason": reason})
         return [], errors, skipped
     mods: list = []
     for p in sorted(py_dir.glob("*.py")):
