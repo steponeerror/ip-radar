@@ -11,7 +11,8 @@ IpListSource / CsvSource 动态类实例,并入发现期(_registry._discover_sou
 - 数据目录声明的源 = 私源(rulings Q4):build_default_registry 的
   private_names 并上它们的源名,不进匿名缺省集。
 
-词汇表 v1 见本票任务书 §3;未知字段 = 校验失败(打错字不能静默通过)。
+词汇表 v1 与逐行解析规则的用户文档 = ``ipdb/sources.d/README.md``
+(出处:本票任务书 §3);未知字段 = 校验失败(打错字不能静默通过)。
 本模块只读:不下载、不重建、不写任何文件。
 
 命令行自检(不依赖注册表)::
@@ -445,7 +446,7 @@ def _validate_csv_opts(opts: dict, lines: dict, err) -> None:
         cerr(key, f"要 0 起列号或列名(列名须 header: true),拿到 {v!r}")
         return None
 
-    ipc = col_key("ip_column")
+    col_key("ip_column")   # 只做形状校验(评审 r2 P2-5:返回值无人用)
     mc = opts.get("min_count")
     if mc is not None:
         if not isinstance(mc, dict):
@@ -665,13 +666,16 @@ def _compile(doc: dict, declared_in: str, path, header_names: tuple[str, ...]):
         attrs["description"] = doc["description"]
     if "derived" in doc:
         attrs["derived"] = doc["derived"]
-    if "republishes" in doc:
+    # 可选字段显式写 null 时「值非 None 才设」(评审 r2 P2-5:
+    # single_timestamp_means: null 会盖掉基类缺省 "first_seen",
+    # republishes: null 会在 tuple(None) 抛 TypeError)。
+    if doc.get("republishes") is not None:
         attrs["republishes"] = tuple(doc["republishes"])
     if "refresh_period_h" in doc:
         attrs["refresh_period_h"] = doc["refresh_period_h"]
     if "honeypot_methodology" in doc:
         attrs["honeypot_methodology"] = doc["honeypot_methodology"]
-    if "single_timestamp_means" in doc:
+    if doc.get("single_timestamp_means") is not None:
         attrs["single_timestamp_means"] = doc["single_timestamp_means"]
     if "cidr_rows" in doc:
         attrs["cidr_rows"] = doc["cidr_rows"]
@@ -774,6 +778,11 @@ def _load_yaml(path: _Path):
         return None, text, [{"file": str(path), "line": line,
                              "reason": f"YAML 解析失败: "
                                        f"{getattr(e, 'problem', None) or e}"}]
+    if doc is None:
+        # 空文件 / 纯注释文件:两个目录都记错,不静默跳过(评审 r2 P2-6;
+        # 「无证据即无话」,静默跳过会让 --validate 对它打 OK)。
+        return None, text, [{"file": str(path), "line": 1,
+                             "reason": "文件为空或 YAML 文档为 null"}]
     return doc, text, []
 
 
@@ -893,6 +902,12 @@ def declared_instances(data_dir: _Path,
         data_errs.extend(load_errs)
         if doc is None:
             continue
+        if not isinstance(doc, dict):
+            # P1-1(评审 r2):顶层不是映射(list/str/int 等)在 validate_declaration
+            # 有专门错误;不判它,下面的 doc.get("name") 会 AttributeError
+            # 炸启动,违背任务书 §5「单文件失败 → 记错、跳过、继续启动」。
+            data_errs.extend(validate_declaration(doc, p, text=text))
+            continue
         name = doc.get("name")
         if isinstance(name, str) and (name in known_names
                                       or name in repo_names):
@@ -932,7 +947,13 @@ def declared_instances(data_dir: _Path,
         cls = None
         header_names: tuple[str, ...] = ()
         if doc["parser"] == "csv" and doc["csv"].get("header"):
-            first = doc["sample"]["input"].splitlines()[0]
+            sample_lines = doc["sample"]["input"].splitlines()
+            # P2-1(评审 r2):skip_lines ≥ 1 时表头在第 skip_lines 行,
+            # 不是第 0 行(编译出的类同样跳 skip_lines + 1 行,口径一致)。
+            skip = doc["csv"].get("skip_lines", 0)
+            # P1-2(评审 r2):样例为空 / 行数不够时取空串,让列名检查
+            # 报「列名不在表头里」,而不是 splitlines()[0] 抛 IndexError。
+            first = sample_lines[skip] if len(sample_lines) > skip else ""
             rows = _csv.reader([first],
                                 delimiter=doc["csv"].get("delimiter", ","))
             header_names = tuple(c.strip() for c in next(rows, []) or [])

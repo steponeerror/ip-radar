@@ -767,3 +767,145 @@ def test_verdict_empty_string_compiles_and_survives(tmp_path):
     rows = _csv_data_rows()
     parsed = cls(data_dir=tmp_path).parse_row(rows[1])
     assert parsed["verdict"] == ""   # 样例对拍路径上空串也不被丢
+
+
+# ── 三修(review-1795-r2)补充用例 ─────────────────────────────────
+
+
+# P1-1:数据目录里顶层不是映射的文件(如内容 "- a")不能炸启动——
+# _load_yaml 对它返回 list,doc is None 不成立,旧实现在 doc.get("name")
+# 处 AttributeError;任务书 §5 要的是记错跳过。
+
+def test_data_dir_non_mapping_doc_skipped_and_recorded(tmp_path, patched_dirs):
+    _repo, data = patched_dirs
+    _write(data, "listish.yaml", "- a\n")
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert instances == []
+    errs = decl.declaration_errors()
+    assert any("listish.yaml" in e["file"] and "映射" in e["reason"]
+               for e in errs)
+
+
+# P1-2:header: true 配空样例(input: "" + expect: [])不能在 build()
+# 的 splitlines()[0] 抛 IndexError(不在错误清单路上);要收成正常的
+# RuntimeError(仓内语义)。
+
+def test_csv_header_true_empty_sample_is_runtime_error(tmp_path, patched_dirs):
+    repo, _data = patched_dirs
+    text = VALID_CSV.replace(
+        "sample:\n  input: |\n    ip,label,hits,tags,asn_col\n"
+        "    203.0.113.7,mal,5,\"scan, brute\",64512\n"
+        "    198.51.100.9,mal,2,single,64513\n"
+        "    198.51.100.10,mal,abc,single,64514\n"
+        '  expect: ["203.0.113.7"]',
+        'sample:\n  input: ""\n  expect: []')
+    _write(repo, "emptysample.yaml", text)
+    with pytest.raises(RuntimeError) as ei:
+        decl.declared_instances(tmp_path / "dataroot")
+    assert "emptysample.yaml" in str(ei.value)
+
+
+# P2-1:header: true + csv.skip_lines ≥ 1 时表头取自第 skip_lines 行
+# (前面是说明行),不是第 0 行;列名检查、编译与样例对拍同口径。
+
+def test_csv_header_with_skip_lines_wiring(tmp_path, patched_dirs):
+    repo, _data = patched_dirs
+    text = VALID_CSV.replace(
+        "csv:\n  header: true\n",
+        "csv:\n  header: true\n  skip_lines: 1\n").replace(
+        "sample:\n  input: |\n    ip,label,hits,tags,asn_col\n",
+        "sample:\n  input: |\n    # 前面一行说明\n"
+        "    ip,label,hits,tags,asn_col\n")
+    _write(repo, "skiphdr.yaml", text)
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert [s.name for s in instances] == ["decl_sample_csv"]
+    inst = instances[0]
+    assert inst.skip_lines == 2   # skip_lines 1 + 表头 1
+    got = inst.parse_row(["203.0.113.7", "mal", "5", "scan", "64512"])
+    assert got is not None and got["_ip"] == "203.0.113.7"
+
+
+# P2-2:仓内对仓内的 filename 撞名接线(名字不同、数据文件相同)。
+
+def test_filename_two_repo_declarations_same_wiring(tmp_path, patched_dirs):
+    repo, _data = patched_dirs
+    _write(repo, "a.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_aaa"))
+    _write(repo, "b.yaml", VALID_IP_LIST.replace(
+        "name: decl_sample_list\nurl:", "name: decl_bbb\nurl:").replace(
+        "filename: decl_sample_list.txt", "filename: decl_aaa.txt"))
+    with pytest.raises(RuntimeError) as ei:
+        decl.declared_instances(tmp_path / "dataroot")
+    assert "数据文件重名" in str(ei.value)
+
+
+# P2-5:显式写 null 的可选字段——过校验,编译时不得设类属性盖掉基类
+# 缺省(republishes: null 旧实现 tuple(None) 抛 TypeError)。
+
+@pytest.mark.parametrize("null_field", ["single_timestamp_means",
+                                        "republishes"])
+def test_explicit_null_optional_field_uses_base_default(tmp_path, null_field):
+    text = VALID_IP_LIST.replace("parser: ip_list",
+                                 f"parser: ip_list\n{null_field}:")
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls, _ = _compile_valid(text, p)
+    inst = cls(data_dir=tmp_path)
+    base = IpListSource(data_dir=tmp_path)
+    assert getattr(inst, null_field) == getattr(base, null_field)
+
+
+# P2-6:空 YAML 文件(doc is None)两个目录都记错,不静默跳过。
+
+def test_empty_yaml_file_recorded_not_silent(tmp_path, patched_dirs):
+    repo, data = patched_dirs
+    _write(repo, "empty.yaml", "")
+    with pytest.raises(RuntimeError) as ei:
+        decl.declared_instances(tmp_path / "dataroot")
+    assert "empty.yaml" in str(ei.value)
+    (repo / "empty.yaml").unlink()
+    _write(data, "empty.yaml", "")
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert instances == []
+    assert any("empty.yaml" in e["file"] for e in decl.declaration_errors())
+
+
+# P2-3:build_default_registry 调 _private_names_with_data_decls 的接线
+# (declared_in == "data" 的源进私源集合)。共享表会被工厂 clear+重灌,
+# 测完原样恢复,不污染同进程其他测试。
+
+def test_build_default_registry_includes_data_decls_in_private(
+        tmp_path, monkeypatch):
+    from ipdb import _registry as regmod
+    import ipdb._logodds as _lo
+    import ipdb._merge as merge_mod
+
+    class FakeDataDecl:
+        name = "decl_private_wire"
+        category = "threat"
+        reliability = 0.55
+        publisher = "decl_private_wire"   # 与源名相同,_apply_publishers 不炸
+        republishes = ()
+        authoritative_for = ()
+        declared_in = "data"
+
+    monkeypatch.setattr(regmod, "_discover_sources", lambda _d: [FakeDataDecl()])
+    monkeypatch.setattr(regmod._paths, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(regmod._paths, "source_state_path",
+                        lambda: tmp_path / "state.json")
+    saved = [
+        (regmod.SOURCE_CATEGORIES, dict(regmod.SOURCE_CATEGORIES)),
+        (merge_mod.SOURCE_RELIABILITY, dict(merge_mod.SOURCE_RELIABILITY)),
+        (merge_mod.AUTHORITATIVE_SOURCES,
+         dict(merge_mod.AUTHORITATIVE_SOURCES)),
+        (_lo.DERIVED_SOURCES, set(_lo.DERIVED_SOURCES)),
+        (_lo.LINEAGE_ANCHORS, dict(_lo.LINEAGE_ANCHORS)),
+        (_lo.SOURCE_PUBLISHERS, dict(_lo.SOURCE_PUBLISHERS)),
+    ]
+    try:
+        inst = regmod.build_default_registry()
+        assert "decl_private_wire" in inst.private_source_names()
+    finally:
+        for table, snapshot in saved:
+            table.clear()
+            table.update(snapshot)
