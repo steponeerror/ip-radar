@@ -269,6 +269,24 @@ def test_health_failure_still_records_event_without_count(
         ("x", OLD, None), ("x", NOW + 100.0, None)]
 
 
+def test_scan_same_bytes_run_grows_content_state(alerts_db, tmp_path):
+    """#1677(design §5 第 1 条必写面):sch.scan + os.utime 回同一份字节
+    ——文件被重写成同样内容、utime 推 mtime,第二轮 scan 落新事件
+    (mtime 前进)而指纹相同 → content_state 次数加一、首见不动。
+    与直调 observe_update 的用例互补:走真调度入口。"""
+    src = _make_src("x", tmp_path, mtime=OLD)
+    sch, _ = _make_scheduler([src])
+    sch.scan(now=NOW)                       # 种子(首见 = OLD)
+    src._path.write_text("x")               # 同字节重写(真重写文件)
+    src.set_mtime(OLD + 3600.0)             # os.utime 推 mtime
+    sch.scan(now=NOW + 60.0)
+    with closing(sqlite3.connect(str(alerts_db))) as conn:
+        row = conn.execute(
+            "SELECT first_seen, same_fetches FROM content_state"
+            " WHERE source = 'x'").fetchone()
+    assert row == (OLD, 2)                  # 首见不迁,次数 +1
+
+
 # ── 轮末告警周期:快照 / evaluate / push / prune ──
 
 def test_snapshots_passed_to_evaluate(alerts_db, tmp_path, monkeypatch):
@@ -309,10 +327,14 @@ def test_snapshots_passed_to_evaluate(alerts_db, tmp_path, monkeypatch):
         {"name": "a", "stale_days": 3, "content_age_h": 480.0, "fail_count": 2,
          "fail_kind": "download", "fail_kind_count": 2,
          "fail_error": "HTTP 503 service unavailable",
-         "refresh_period_h": None, "reader_error": False},
+         "refresh_period_h": None, "reader_error": False,
+         "content_unchanged_h": 480.0, "content_same_fetches": 1,
+         "content_stall_days": None},
         {"name": "b", "stale_days": 1, "content_age_h": None, "fail_count": 0,
          "fail_kind": "", "fail_kind_count": 0, "fail_error": "",
-         "refresh_period_h": None, "reader_error": False},
+         "refresh_period_h": None, "reader_error": False,
+         "content_unchanged_h": None, "content_same_fetches": 0,
+         "content_stall_days": None},
     ], NOW, None)]
     assert pushes == []
     # S6 接线:env 给路径则透传给 evaluate(未设已验 None)

@@ -27,6 +27,11 @@ class IPtoASNSource(Source):
     # 成功即清零时钟,上游停更结构性不响(#1170 事实包)——降频不影响告警,只省下载/重建。
     # 约束:必须小于 28 天(dbip_city 同款)。
     stale_days = 14
+    # #1677(design-1677 §6-5,所有者 2026-12-21 裁「按推荐」):上游
+    # 2026-11-01 起真停更(#1170),14 天档缺省线 42 天要等到 2027-01-09
+    # 前后才点名;容忍窗口收紧到 21 天(设计件推荐值),早报。宁少算的
+    # 方向不受影响:首见仍是下界(账本 11-28 才第一次带哈希)。
+    content_stall_days = 21
     reliability = 0.90
     single_evidence = True   # one evidence per CIDR → stream load() (OOM guard)
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
