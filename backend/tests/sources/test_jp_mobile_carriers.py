@@ -52,7 +52,8 @@ def test_metadata_declared_in_file():
     assert s.category == "asset"
     assert s.fields == ("is_mobile", "carrier")
     assert s.authoritative_for == ()          # 只提示不评分(vps_geofeeds 同口径)
-    assert s.stale_days == 400
+    assert s.stale_days == 28                 # 「漏两轮」(#1747,2026-12-21 所有者裁「按推荐」;原 400 档见模块头注)
+    assert s.content_stall_days == 720        # 容忍窗口(#1747,2026-12-21 所有者裁「按推荐」;design-1747 §3.2(a))
     assert s.refresh_period_h == 336
     assert s.reliability == 0.85
     assert s.infra_noise_filter is False
