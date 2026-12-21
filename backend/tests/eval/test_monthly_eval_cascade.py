@@ -143,6 +143,16 @@ PY_STUB = textwrap.dedent(
       esac
       exit "${KEYED_EVIDENCE_MODE:-0}"
     fi
+    # #1674 PR-C face_compare 腿桩:argv 记 FACE_COMPARE_LOG,PYTHONHASHSEED
+    # 断言同 scan-equiv;按 --out 落 face-compare JSON(真 schema 形状);
+    # rc 按 FACE_COMPARE_MODE。必须在通用腿分支之前(本腿不设
+    # IP_RADAR_EVAL_DIR,通用分支的 :? 会直接死)。
+    if [[ "$*" == *"ipdb._eval.face_compare"* ]]; then
+      printf '%s|PYTHONHASHSEED=%s\n' "$*" "${PYTHONHASHSEED:-unset}" >> "${FACE_COMPARE_LOG:?}"
+      re='--out ([^ ]+)'
+      [[ "$*" =~ $re ]] && printf '{"schema": "face-compare/1", "n_sources": 2, "n_skip": 0, "sources": {}}\n' > "${BASH_REMATCH[1]}"
+      exit "${FACE_COMPARE_MODE:-0}"
+    fi
     # #1416 E3:--readout 的 argv 记录(断言 --not-before <START_S> 进了命令行)
     if [[ "$*" == *"--not-before"* ]]; then
       printf '%s\n' "$*" >> "${READOUT_NOT_BEFORE_LOG:?}"
@@ -405,6 +415,7 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
                  quality_contract_failures: str = "0",
                  rsync_pull_mode: str = "0",
                  honyport_probe_mode: str = "1",
+                 face_compare_mode: str = "0",
                  dispatch: bool = False,
                  timeout_s: int = 120,
                  ) -> tuple[int, str]:
@@ -458,6 +469,8 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
     env["GH_LOG"] = str(tmp_path / "gh-calls.log")     # #1333:任何意外 gh 调用都记下供断言
     env["QUALITY_CONTRACT_MODE"] = quality_contract_mode          # #550 quality-contract 腿 rc
     env["QUALITY_CONTRACT_FAILURES"] = quality_contract_failures  # #550 行级失败条数(报告 failures 面)
+    env["FACE_COMPARE_MODE"] = face_compare_mode    # #1674 PR-C face-compare 腿 rc
+    env["FACE_COMPARE_LOG"] = str(tmp_path / "face-compare-calls.log")  # 桩调用记录
     if scan_equiv_single_every:  # #500 评审返工 7:覆盖抽样密度(校验在脚本侧)
         env["IP_RADAR_SCAN_EQUIV_SINGLE_EVERY"] = scan_equiv_single_every
     env["TMPDIR"] = str(tmp_path)   # #500:样本体落测试临时目录,断言「比完即删」不碰真 /tmp
@@ -1610,3 +1623,82 @@ def test_keyed_evidence_dry_run_prints_but_does_not_execute(tmp_path):
         and "--keyed-verdict-readout" in out, out
     assert not (tmp_path / "keyed-evidence-calls.log").exists(), \
         "干跑不得执行 keyed-evidence 各步"
+
+
+# ── #1674 PR-C FACE_COMPARE 壳层接线(评审-1761 P2-5 / P1-1 / P1-4)──
+
+
+def _latest_leg_status_doc(repo: Path) -> dict:
+    docs = sorted(_report_root(repo).glob("leg-status-*.json"))
+    assert docs, "无腿级状态件"
+    return json.loads(docs[-1].read_text(encoding="utf-8"))
+
+
+def test_face_legs_absent_from_shell_by_default(tmp_path):
+    """缺省(FACE_COMPARE 未设)= cron 路径逐字不变(P2-5 例一):
+    绿轮输出零 face 命令行,腿级状态件 legs 键集不含 face 两槽。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path)
+    assert rc == 0, out
+    assert "face-compare" not in out, "缺省轮不得出现 face 腿命令"
+    legs = _latest_leg_status_doc(repo)["legs"]
+    assert "face-compare" not in legs and "face-rerun" not in legs
+
+
+def test_face_compare_dry_run_three_cmds_ordered_before_readout(tmp_path,
+                                                                 monkeypatch):
+    """FACE_COMPARE=1 干跑(P2-5 例二):三条 face 命令回显;face-compare
+    腿序在主 readout 之前(P1-1:主月报渲染读当轮件);键集目录与
+    ROUND_TS 脱钩(P1-4:跨轮稳定根 compare/keysets-regex-face)。"""
+    monkeypatch.setenv("FACE_COMPARE", "1")
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, "--dry-run")
+    assert rc == 0, out
+    for frag in ("==> face-compare:", "==> face-rerun-all:",
+                 "==> face-rerun-readout:"):
+        assert frag in out, out
+    assert out.index("==> face-compare:") < out.index("==> readout:"), \
+        "face-compare 腿必须在主 readout 之前(P1-1)"
+    assert "--keysets-dir" in out
+    # P1-4:键集根不含轮次时间戳(每轮新建会让旧面长记忆结构性恒空)
+    assert "compare/keysets-regex-face" in out, out
+    assert not re.search(r"compare/\d{8}T\d{6}Z", out), \
+        "对照根不得含轮次时间戳(P1-4)"
+    # 精确件路径进补跑腿环境(P1-1 后果二)
+    assert "IP_RADAR_FACE_COMPARE_FILE=" in out, out
+
+
+def test_face_compare_green_round_leg_status_and_flat_artifact(
+        tmp_path, monkeypatch):
+    """FACE_COMPARE=1 绿轮:对照件落平面布局 compare/face-compare/(与
+    loader glob 对上,P1-1);leg-status 多 face 两键;红态传递:leg 桩
+    rc 非零经腿 rc 记进状态件(P2-4:face-rerun 槽取第一个非零)。"""
+    monkeypatch.setenv("FACE_COMPARE", "1")
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path)
+    assert rc == 0, out
+    fc = repo / "backend" / "data" / "eval" / "compare" / "face-compare"
+    artifacts = list(fc.glob("face-compare-*.json"))
+    assert artifacts, f"对照件未落平面布局: {out[-800:]}"
+    assert json.loads(artifacts[0].read_text(encoding="utf-8"))["schema"] \
+        == "face-compare/1"
+    legs = _latest_leg_status_doc(repo)["legs"]
+    assert legs["face-compare"] == 0 and legs["face-rerun"] == 0
+    calls = (tmp_path / "face-compare-calls.log").read_text(
+        encoding="utf-8").splitlines()
+    assert len(calls) == 1 and "PYTHONHASHSEED=0" in calls[0]
+
+
+def test_face_rerun_red_first_nonzero_kept(tmp_path, monkeypatch):
+    """face-rerun 槽 = 第一个非零(P2-4):rerun-all 红、readout 绿 →
+    槽记 rerun-all 的 rc;结尾退出码聚合外显。"""
+    monkeypatch.setenv("FACE_COMPARE", "1")
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, all_mode="7")
+    assert rc == 7, out
+    legs = _latest_leg_status_doc(repo)["legs"]
+    assert legs["face-rerun"] == 7
