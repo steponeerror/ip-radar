@@ -767,9 +767,11 @@ def _load_yaml(path: _Path):
     """读 + safe_load 一份声明文件;异常折成统一错误 dict。"""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
+        # UnicodeDecodeError 是 ValueError 的子类,不在 OSError 里(评审 r3
+        # P1):数据目录里一份非 UTF-8 的文件不能炸启动,走记错跳过。
         return None, None, [{"file": str(path), "line": 1,
-                             "reason": f"读不了: {e}"}]
+                             "reason": f"读不了(不是合法 UTF-8 或 IO 错误): {e}"}]
     try:
         doc = _yaml.safe_load(text)
     except _yaml.YAMLError as e:

@@ -786,6 +786,18 @@ def test_data_dir_non_mapping_doc_skipped_and_recorded(tmp_path, patched_dirs):
                for e in errs)
 
 
+def test_data_dir_non_utf8_file_skipped_and_recorded(tmp_path, patched_dirs):
+    # 评审 r3 P1:非 UTF-8 文件在 read_text 抛 UnicodeDecodeError,不在
+    # OSError 里;要记错跳过,不能炸启动。
+    _repo, data = patched_dirs
+    (data / "latin1.yaml").write_bytes(b"name: \xd6\xd0\n")
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert instances == []
+    errs = decl.declaration_errors()
+    assert any("latin1.yaml" in e["file"] and "UTF-8" in e["reason"]
+               for e in errs)
+
+
 # P1-2:header: true 配空样例(input: "" + expect: [])不能在 build()
 # 的 splitlines()[0] 抛 IndexError(不在错误清单路上);要收成正常的
 # RuntimeError(仓内语义)。
