@@ -1819,6 +1819,241 @@ def declared_instances(data_dir: _Path,
     return scan_data_sources(data_dir).instances
 
 
+# ── 草稿(--draft / --expect-for,#1815)─────────────────────────
+# 只读本地样例文件、只打印到屏幕(字段映射方案 report R7):存不存、
+# 改不改由人决定,草稿永远不自动生效、不写任何文件;治理字段全部以
+# TODO 注释给出——原样存盘会被校验器拦下,不会出现一份 publisher: TODO
+# 的声明悄悄通过。能自动填的只有分隔符、有没有表头、IP 列和样例段;
+# 语义判断(哪列是分类、哪列进 extra、值表怎么写)一律留给。
+
+_DRAFT_DELIMS = (",", ";", "|", "\t")
+# 表头判据里「只含字母数字和 _ . - / ( ) :」的格子形状。
+_DRAFT_HEADER_CHARS = _re.compile(r"^[A-Za-z0-9_.\-/():]+$")
+_DRAFT_DATA_ROWS = 5          # sample.input 带的数据行数(任务 §3.1)
+_DRAFT_DEFAULT_ROWS = 200
+
+
+class _DraftDumper(_yaml.SafeDumper):
+    """字符串一律双引号(任务 §3.3):last_seen: 2026-12-01 08:12:31
+    不加引号会被 YAML 读成时间对象,yes / no / on / off 会被读成布尔;
+    M1 的校验器会报这些错,但草稿自己不制造它们。"""
+
+
+_DraftDumper.add_representer(
+    str,
+    lambda dumper, data: dumper.represent_scalar(
+        "tag:yaml.org,2002:str", data, style='"'))
+
+
+def _draft_dump(data) -> str:
+    return _yaml.dump(data, Dumper=_DraftDumper, allow_unicode=True,
+                      sort_keys=False, default_flow_style=False,
+                      width=10 ** 6)
+
+
+def _infer_delimiter(lines: list[str]) -> tuple[str, str | None]:
+    """在逗号/分号/竖线/制表符里选「每行格数相同且不少于 2」占非空行
+    95% 以上的那个;几个都行取格数最多的(任务 §4)。判不出来 →
+    留逗号 + 原因。"""
+    import collections
+    nonempty = [ln for ln in lines if ln.strip()]
+    best: tuple[str, int] | None = None
+    for d in _DRAFT_DELIMS:
+        counts = [len(next(_csv.reader([ln], delimiter=d)))
+                  for ln in nonempty]
+        if not counts:
+            continue
+        mode, freq = collections.Counter(counts).most_common(1)[0]
+        if mode >= 2 and freq / len(counts) >= 0.95:
+            if best is None or mode > best[1]:
+                best = (d, mode)
+    if best is None:
+        return ",", "分隔符没认出来,请核对(候选拿不准时逐个试)"
+    return best[0], None
+
+
+def _infer_header(rows: list[list[str]]) -> bool:
+    """任务 §4 表头判据:首行没有任何一格是地址、各格互不相同、
+    至少一半的格子只含字母数字和 _ . - / ( ) :,且后面某行同一列里
+    有地址 → true;否则 false。"""
+    if not rows:
+        return False
+    first = [c.strip() for c in rows[0]]
+    if any(c and _parseable_ip(c) for c in first):
+        return False
+    if len(set(first)) != len(first):
+        return False
+    if sum(1 for c in first if _DRAFT_HEADER_CHARS.match(c)) * 2 < len(first):
+        return False
+    n = len(first)
+    for row in rows[1:]:
+        for c in row[:n]:
+            if c.strip() and _parseable_ip(c.strip()):
+                return True
+    return False
+
+
+def _infer_ip_column(rows: list[list[str]],
+                     header: bool) -> tuple[int | None, str | None]:
+    """任务 §4 IP 列判据:非空格子 100% 能被 ipaddress 解析的列才算;
+    多列都行取空格最少的(并列取最左)。判不出来 → (None, 列出
+    候选列的说明)。"""
+    data = rows[1:] if header else rows
+    n = len(rows[0]) if rows else 0
+    best: tuple[int, int] | None = None   # (空格数, 列号)
+    cands: list[tuple[int, int, int]] = []  # (列号, 像地址格数, 非空格数)
+    for i in range(n):
+        nonempty = parse_ok = 0
+        for row in data:
+            c = row[i].strip() if i < len(row) else ""
+            if not c:
+                continue
+            nonempty += 1
+            if _parseable_ip(c):
+                parse_ok += 1
+        if nonempty == 0:
+            continue
+        cands.append((i, parse_ok, nonempty))
+        if parse_ok == nonempty:
+            empties = len(data) - nonempty
+            if best is None or empties < best[0]:
+                best = (empties, i)
+    if best is not None:
+        return best[1], None
+    ranked = sorted(cands,
+                    key=lambda t: (-t[1] / t[2], t[0]))[:3]
+    hint = ", ".join(f"col_{i}({ok}/{nn} 格像地址)"
+                     for i, ok, nn in ranked) or "没有像地址的格子"
+    return None, f"没有认出全地址列;候选:{hint}"
+
+
+def _draft_governance_comments() -> list[str]:
+    """治理字段 scaffold:每个必填顶层字段一行 TODO 注释(任务 §3.1
+    第 2 条)。是注释不是键,原样存盘会被校验器拦下。"""
+    return [
+        "# TODO(人填) name: ^[a-z][a-z0-9_]*$,全仓唯一",
+        "# TODO(人填) url: 只许 http:// 或 https:// 开头",
+        "# TODO(人填) filename: 不含路径分隔符,全仓唯一",
+        "# TODO(人填) stale_days: 整数 ≥1",
+        "# TODO(人填) category: threat|asset|geo_asn|other",
+        "# TODO(人填) reliability: 须等于现有 Python 源已用的档位",
+        "# TODO(人填) provenance_tier: A|B|C",
+        "# TODO(人填) publisher: 非空字符串",
+        "# TODO(人填) attribution: {name, url} 都非空字符串",
+        "# TODO(人填) data_license: 许可闭集成员(sources.d/README.md)",
+        "# TODO(人填) fields: 非空字符串列表",
+    ]
+
+
+def _draft_document(path: str, n: int) -> tuple[str | None, str]:
+    """读样例文件前 n 行,生成带注释的声明草稿(任务 §3.1);
+    返回 (草稿文本, 错误)——成功时错误为空串,失败时草稿为 None。"""
+    import io
+    import types
+    try:
+        text = _Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        return None, f"读不了 {path}(IO 错误或不是合法 UTF-8): {e}"
+    lines = text.splitlines()[:max(n, 1)]
+    delim, delim_reason = _infer_delimiter(lines)
+    rows = [r for r in _csv.reader(lines, delimiter=delim) if r]
+    header = _infer_header(rows)
+    ip_idx, ip_reason = _infer_ip_column(rows, header)
+
+    take = rows[:_DRAFT_DATA_ROWS + (1 if header else 0)]
+    buf = io.StringIO()
+    # lineterminator 固定 \n:csv.writer 缺省 \r\n,会把 \r 带进
+    # sample.input(草稿示例里出现 ^M,人看着像脏数据)。
+    writer = _csv.writer(buf, delimiter=delim, lineterminator="\n")
+    for r in take:
+        writer.writerow(r)
+    sample_input = buf.getvalue().rstrip("\n")
+
+    csv_sec: dict = {"delimiter": delim, "header": header}
+    if ip_idx is not None:
+        # header 为真时用列名(与校验器的列名全集一致),为假用 0 起列号
+        # (无 names 时列名没进全集,编译期只认列号)。
+        csv_sec["ip_column"] = (rows[0][ip_idx].strip()
+                                if header else ip_idx)
+    else:
+        csv_sec["ip_column"] = ""
+    expect: list[dict] = []
+    if ip_idx is not None and len(take) > (1 if header else 0):
+        header_names = (tuple(c.strip() for c in rows[0])
+                        if header else ())
+        parse_row = _compile_csv_parse(csv_sec, header_names)[0]
+        fake = types.SimpleNamespace(
+            classification_type="other", verdict="informational",
+            reliability=0.5,   # 草稿算 expect 用的临时声明值(任务 §3.4)
+            _declared_evidence_constants={})
+        for row in take[(1 if header else 0):]:
+            parsed = parse_row(fake, row)
+            if parsed is None or not _parseable_ip(parsed["_ip"]):
+                continue
+            expect.append(parsed)
+
+    doc = {
+        "parser": "csv",
+        # 临时值:算 expect 要有这两个值;人改了就跑 --expect-for 重算
+        # 样例(任务 §3.1 第 3 条)。
+        "classification_type": "other",
+        "verdict": "informational",
+        "csv": csv_sec,
+        "sample": {"input": sample_input, "expect": expect},
+    }
+    out = [
+        "# 草稿由 --draft 自动生成(只读样例文件,不下载、不写任何文件)。",
+        "# 存不存、改不改由人决定;存进声明目录前必须过 --validate。",
+        *_draft_governance_comments(),
+    ]
+    if delim_reason:
+        out.append(f"# TODO(人填) {delim_reason}")
+    if ip_reason:
+        out.append(f"# TODO(人填) ip_column: {ip_reason}")
+    if not header:
+        names_hint = ", ".join(f"col_{i}" for i in range(len(rows[0]))) \
+            if rows else "(没有行)"
+        out.append(f"# TODO(人填) names: [{names_hint}](无表头文件给每列起名)")
+    out.append("# TODO(人填) classification_type / verdict 上面临时值,"
+               "改了就跑 --expect-for 重算样例。")
+    return "\n".join(out) + "\n" + _draft_dump(doc), ""
+
+
+def _recompute_sample(doc: dict) -> tuple[str | None, str]:
+    """--expect-for:按人改过的 csv 段 / verdict / classification_type
+    重算 sample.expect,只打印 sample 段(任务 §3.2)——通用的 YAML
+    输出会把人写的注释全丢掉,所以不整份重打。返回 (文本, 错误)。"""
+    import types
+    for key in ("csv", "verdict", "classification_type", "sample"):
+        if key not in doc:
+            return None, f"缺 {key} 段/键(补上再跑 --expect-for)"
+    if not isinstance(doc["csv"], dict) or not isinstance(doc["sample"], dict) \
+            or "input" not in doc["sample"]:
+        return None, "csv / sample 段形状不对(要映射,sample 里要有 input)"
+    opts = doc["csv"]
+    header_names = _csv_header_names(doc)
+    parse_row = _compile_csv_parse(opts, header_names)[0]
+    fake = types.SimpleNamespace(
+        classification_type=doc["classification_type"],
+        verdict=doc["verdict"],
+        reliability=doc.get("reliability"),
+        _declared_evidence_constants=doc.get("evidence") or {})
+    o = _csv_opts(opts)
+    skip = o["skip_lines"] + (1 if o["header"] else 0)
+    rows = _csv.reader(doc["sample"]["input"].splitlines()[skip:],
+                       delimiter=o["delimiter"])
+    expect: list[dict] = []
+    for row in rows:
+        if not row:
+            continue
+        parsed = parse_row(fake, row)
+        if parsed is None or not _parseable_ip(parsed["_ip"]):
+            continue   # 与样例对拍同口径:无效 IP 行算丢弃
+        expect.append(parsed)
+    return _draft_dump({"sample": {"input": doc["sample"]["input"],
+                                   "expect": expect}}), ""
+
+
 # ── 命令行 ──────────────────────────────────────────────────────────
 
 def main(argv: list[str] | None = None) -> int:
@@ -1830,7 +2065,34 @@ def main(argv: list[str] | None = None) -> int:
                     help="逐文件校验并打印 OK/ERR")
     ap.add_argument("--data-dir", default=None,
                     help="覆盖 $IP_RADAR_DATA_DIR(默认走 _paths)")
+    ap.add_argument("--draft", metavar="样例文件",
+                    help="读本地样例文件生成声明草稿(只读只打印,"
+                         "不下载、不写任何文件;存不存由人决定)")
+    ap.add_argument("--rows", type=int, default=_DRAFT_DEFAULT_ROWS,
+                    help="--draft 只读前 N 行(缺省 200)")
+    ap.add_argument("--expect-for", metavar="草稿文件",
+                    help="按草稿的 csv/verdict/classification_type 重算"
+                         "样例段,只打印 sample 段(不丢人写的注释)")
     args = ap.parse_args(argv)
+    if args.draft:
+        doc, err = _draft_document(args.draft, args.rows)
+        if doc is None:
+            print(err)
+            return 1
+        print(doc, end="")
+        return 0
+    if args.expect_for:
+        doc, _text, errs = _load_yaml(_Path(args.expect_for))
+        if errs:
+            for e in errs:
+                print(f"{e['file']}:{e['line']}: {e['reason']}")
+            return 1
+        out, err = _recompute_sample(doc)
+        if out is None:
+            print(err)
+            return 1
+        print(out, end="")   # _draft_dump 自带尾换行
+        return 0
     if not args.validate:
         ap.print_help()
         return 2
