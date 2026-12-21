@@ -236,6 +236,33 @@ def test_stix_addr_sco_carries_cdn_and_attributes():
     assert "Cloudflare" in blob and "VPN" in blob
 
 
+def test_stix_identity_carries_attribution_for_declaring_sources():
+    """#1792 评审 P1-1:#1791 的 attribution/license_note 要真正到输出面 ——
+    声明了 attribution 的源(x4bnet_vpn)identity 带 x_ipradar_attribution
+    (url + 含 IPLocate 与许可链接的 description);未声明的源(feodo 真实
+    无声明)不加键。这是 bundle 级署名出口
+    (_stix_export._identity_attribution_kw),不是 indicates 关系路径
+    (#1742,只覆盖 has_related_objects 源)。"""
+    ca = ClassificationAssessment(
+        type="proxy", verdict="suspicious", detected=True, confidence=60,
+        algorithm="corroboration",
+        sources=[SourceAttribution("x4bnet_vpn", True, 0.7, False),
+                 SourceAttribution("feodo", True, 0.7, False)],
+        corroborated=False,
+    )
+    lr = _result()
+    lr.classifications = {"proxy": ca}
+    bundle = to_stix_bundle(lr)
+    assert bundle is not None
+    ident = {o["name"]: o for o in bundle["objects"]
+             if o["type"] == "identity"}
+    attr = ident["x4bnet_vpn"]["x_ipradar_attribution"]
+    assert attr["url"] == "https://github.com/X4BNet/lists_vpn"
+    assert "IPLocate" in attr["description"]
+    assert "https://creativecommons.org/licenses/by-sa/4.0/" in attr["description"]
+    assert "x_ipradar_attribution" not in ident["feodo"]
+
+
 def test_stix_archive_verdict_produces_no_indicator():
     """AS-1:存档/弃权章不产 STIX Indicator —— verdict ∈ 指控章
     (malicious/suspicious) 才出海;informational(存档)不产。旧守卫

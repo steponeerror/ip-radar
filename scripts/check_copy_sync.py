@@ -93,6 +93,11 @@ ZH_SGITF_ROW = ("许可原文未取得，所有者裁直接收录、不发邮件
 EN_SGITF_ROW = ("license text not obtained, owner ruled direct admission with no email / no takedown "
                 "(#1457 ③), no confirmation in flight, value is a status marker only; domain rows only")
 
+# #1791 r2:x4bnet_vpn 源表行许可口径(中英各一;sgitf-row 同型双人组,
+# literal 含 IPLocate 链接 + CC BY-SA 4.0 许可链接,#1792 评审 P2-6/P1-2)。
+ZH_X4BNET_ROW = ("数据源自 [IPLocate](https://iplocate.io/) IP-to-ASN 数据库（[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)）")
+EN_X4BNET_ROW = ("data derived from the [IPLocate](https://iplocate.io/) IP-to-ASN database ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/))")
+
 # #1626 热修:容器日志时间戳读法的手册句(中英各一;json-file 无时间戳
 # log-opt,生产被 `unknown log opt 'timestamps'` 拒后改写为 docker logs
 # --timestamps + 行内 asctime 口径)。
@@ -173,6 +178,21 @@ ROSTER: list[dict[str, Any]] = [
         "why": "#1651 r2:sgitf 源表行许可口径(en 落点;与 zh 条一起改)",
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": EN_SGITF_ROW, "text": EN_SGITF_ROW},
+        "mirrors": [],
+    },
+    # #1791 r2:x4bnet_vpn 源表行许可口径(中英各一,同 sgitf-row 双人组)。
+    {
+        "id": "x4bnet-row-zh",
+        "why": "#1791 r2:x4bnet_vpn 源表行许可口径(zh 落点;与 en 条一起改)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_X4BNET_ROW, "text": ZH_X4BNET_ROW},
+        "mirrors": [],
+    },
+    {
+        "id": "x4bnet-row-en",
+        "why": "#1791 r2:x4bnet_vpn 源表行许可口径(en 落点;与 zh 条一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_X4BNET_ROW, "text": EN_X4BNET_ROW},
         "mirrors": [],
     },
     # #1626 容器日志加时间戳 + 健康轮降噪的手册句(中英各一,同 #1578 双人组)。

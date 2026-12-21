@@ -523,6 +523,17 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
       .toBe("License: not stated; credit ONYPHE when redistributing (written confirmation pending)");
   });
 
+  // #1791(draft 待人裁):x4bnet_vpn 详情层署名行走 CC BY-SA 专属许可文案
+  // (#1792 评审 P1-1:声明要有页面出口;CSV_ATTRIBUTION 表单一点)
+  it("x4bnet_vpn detail picks the CC BY-SA license key (#1791)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([src("x4bnet_vpn")]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("x4bnet_vpn");
+    expect(container.querySelector('[data-detail="attribution"]')!.textContent)
+      .toBe("X4BNet/lists_vpn · License: CC BY-SA 4.0 (share-alike; attribution with link to IPLocate.io)");
+  });
+
   it("threatcluster license note uses the per-source licenseKey (#1459 评审 P2-6)", async () => {
     vi.mocked(getSources).mockResolvedValueOnce([src("threatcluster")]);
     const { container } = renderPage();
@@ -567,6 +578,13 @@ describe("SourcesPage detail layer attribution row (#1079)", () => {
       .toBe("许可：CC BY-NC 4.0（要求署名；非商用，用于保护自家系统不算商用）");
     expect(translate("en", "sources.detail.attributionLicenseByNc"))
       .toBe("License: CC BY-NC 4.0 (attribution required; non-commercial — defending your own systems is not commercial use)");
+  });
+
+  it("#1791:CC BY-SA 许可文案(zh/en 两语种现文案,x4bnet_vpn 专用键)", () => {
+    expect(translate("zh-CN", "sources.detail.attributionLicenseX4bnet"))
+      .toBe("许可：CC BY-SA 4.0（相同方式共享；署名须附 IPLocate.io 链接）");
+    expect(translate("en", "sources.detail.attributionLicenseX4bnet"))
+      .toBe("License: CC BY-SA 4.0 (share-alike; attribution with link to IPLocate.io)");
   });
 });
 

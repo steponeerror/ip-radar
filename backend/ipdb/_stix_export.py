@@ -151,6 +151,7 @@ def to_stix_bundle(lr: LookupResult) -> dict | None:
             x_reliability=_get_src_reliability(src_name),
             x_authoritative=_is_authoritative(src_name),
             allow_custom=True,
+            **_identity_attribution_kw(src_name),
         )
 
     # 2. Address SCO — family-dispatched (PR2 spec §5.2); lr.ip is the
@@ -351,6 +352,7 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
             x_reliability=_get_src_reliability(src_name),
             x_authoritative=_is_authoritative(src_name),
             allow_custom=True,
+            **_identity_attribution_kw(src_name),
         )
 
     # 2. Key SCO — no explicit id: stix2 computes the spec's deterministic
@@ -534,6 +536,20 @@ def _source_attribution(source_name: str) -> dict | None:
         "description": "Source: " + attr["name"]
                        + (f" — {note}" if note else ""),
     }
+
+
+def _identity_attribution_kw(src_name: str) -> dict:
+    """#1792 评审 P1-1(修 #1791 声明不达输出面):bundle 级署名出口 ——
+    声明了 attribution 的源,identity 带 x_ipradar_attribution(url +
+    license_note 描述);无声明的源不加键(含该源以外的 bundle 逐字节
+    不变,#1447「属性非空才加键」同款口径)。indicates 关系路径
+    (#1742 _source_attribution)只覆盖 has_related_objects 源,这里补
+    上无相关对象源(x4bnet_vpn 等)的署名面。"""
+    attr = _source_attribution(src_name)
+    if attr is None:
+        return {}
+    return {"x_ipradar_attribution": {"url": attr["url"],
+                                      "description": attr["description"]}}
 
 
 def append_related_objects(bundle: dict, key_type: str, value: str,

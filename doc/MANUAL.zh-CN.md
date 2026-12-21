@@ -693,7 +693,7 @@ docker compose up -d --build ipradar
 | proxyscrape | [ProxyScrape](https://github.com/proxyscrape/free-proxy-list) | Open proxy IPs | |
 | tor_exits | [Tor Project](https://check.torproject.org/exit-addresses) | Tor exit node addresses | |
 | danmeuk_tor | [dan.me.uk](https://www.dan.me.uk/torlist/) | Full Tor relay list (~11k nodes) — second `is_tor` witness | |
-| x4bnet_vpn | [X4BNet](https://github.com/X4BNet/lists_vpn) | VPN ranges — 数据源自 IPLocate IP-to-ASN 数据库(CC BY-SA 4.0),经 X4BNet 每日构建;镜像仓代码 MIT | |
+| x4bnet_vpn | [X4BNet](https://github.com/X4BNet/lists_vpn) | VPN ranges — 数据源自 [IPLocate](https://iplocate.io/) IP-to-ASN 数据库（[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)），经 X4BNet 每日构建；X4BNet 自有脚本与人工策展输入为 MIT | |
 | nordvpn | [NordVPN](https://github.com/mthcht/awesome-lists) | NordVPN server ranges (mirror) | |
 | protonvpn | [ProtonVPN](https://github.com/mthcht/awesome-lists) | ProtonVPN server ranges (mirror) | |
 | hookzof | [hookzof](https://github.com/hookzof/socks5_list) | Live-checked SOCKS5 proxies | |

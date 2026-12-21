@@ -13,8 +13,12 @@ class X4BNetVPNSource(IpListSource):
     # 96.9% / ipv6.txt 100% 的地址来自 IPLocate IP-to-ASN 数据库(CC BY-SA 4.0,
     # 有「相同方式共享」义务);X4BNet README 明文「Upstream sources retain their
     # own licenses」——镜像仓 MIT 不洗掉上游许可。原 MIT 标注对多数内容失真。
-    # STIX 导出署名单一出处 = attribution 声明(_stix_export._source_attribution,
-    # #1742),license_note 自动随声明带上。
+    # license_note 现役消费出口(#1792 评审 P1-1 更正:声明不会「自动」
+    # 进输出面):①bundle 级 identity 的 x_ipradar_attribution
+    # (_stix_export._identity_attribution_kw,两条 bundle 路径);②
+    # indicates 关系 external_references(_stix_export._source_attribution,
+    # #1742)——但该路径只覆盖 has_related_objects 源,x4bnet_vpn 无相关
+    # 对象,不经此路。
     data_license = "CC-BY-SA-4.0"
     attribution = {
         "name": "X4BNet/lists_vpn",
@@ -22,10 +26,15 @@ class X4BNetVPNSource(IpListSource):
         # #1791:许可限制句(STIX 导出「我们产的 indicates」关系的
         # external_references.description 组成部分,前缀 "Source: <name>" 由
         # 导出侧拼)。
+        # #1792 评审 P1-2:署名要求给 IPLocate 链接,CC deed 要求给许可
+        # 链接——note 里两链接都带。P2-1:README 的 MIT 覆盖自有脚本与
+        # 人工策展输入,不是「镜像仓代码」。
         "license_note": ("data derived from the IPLocate IP-to-ASN database "
                          "(CC BY-SA 4.0, share-alike applies to redistributed "
-                         "derivatives) via X4BNet/lists_vpn daily builds; "
-                         "mirror repository code is MIT"),
+                         "derivatives; https://iplocate.io/ "
+                         "https://creativecommons.org/licenses/by-sa/4.0/) "
+                         "via X4BNet/lists_vpn daily builds; X4BNet's own "
+                         "scripts and curated inputs are MIT"),
     }
     category = "asset"
     url = "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt"

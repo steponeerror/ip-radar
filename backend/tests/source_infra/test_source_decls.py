@@ -85,15 +85,31 @@ def test_x4bnet_vpn_get_insert_data_has_is_vpn():
 
 def test_x4bnet_vpn_license_and_attribution_pins():
     """#1791(draft 待人裁):许可与署名声明钉子——data_license = CC-BY-SA-4.0,
-    attribution 带 license_note 写明 IPLocate(CC BY-SA 4.0)上游与镜像仓 MIT;
-    STIX 导出署名单一出处 = 本声明(_stix_export._source_attribution,#1742),
-    漂移即红。"""
+    attribution 带 license_note 写明 IPLocate(CC BY-SA 4.0)上游与链接
+    (#1792 评审 P1-2)、X4BNet 自有脚本与策展输入 MIT(P2-1);漂移即红。
+    消费出口钉在 test_stix.py 的 identity 署名测试(bundle 级
+    x_ipradar_attribution,#1792 评审 P1-1)。"""
     src = X4BNetVPNSource(data_dir=Path("/tmp"))
     assert src.data_license == "CC-BY-SA-4.0"
     assert src.attribution["name"] == "X4BNet/lists_vpn"
     assert src.attribution["url"] == "https://github.com/X4BNet/lists_vpn"
     note = src.attribution["license_note"]
-    assert "IPLocate" in note and "CC BY-SA 4.0" in note and "MIT" in note
+    assert "IPLocate" in note and "CC BY-SA 4.0" in note
+    assert "https://iplocate.io/" in note
+    assert "https://creativecommons.org/licenses/by-sa/4.0/" in note
+    assert "scripts and curated inputs are MIT" in note
+
+
+def test_x4bnet_vpn_source_attribution_assembly():
+    """#1792 评审 P1-1 诚实钉子:单一出处拼装(_stix_export.
+    _source_attribution 读本声明)——description 含 IPLocate 与许可链接。
+    钉的是拼装,不是导出效果;导出效果由 test_stix.py 的 identity
+    x_ipradar_attribution 测试钉。"""
+    from ipdb._stix_export import _source_attribution
+    attr = _source_attribution("x4bnet_vpn")
+    assert attr is not None
+    assert "IPLocate" in attr["description"]
+    assert attr["url"] == "https://github.com/X4BNet/lists_vpn"
 
 
 def test_authority_axes_declared_by_real_producers(tmp_path):

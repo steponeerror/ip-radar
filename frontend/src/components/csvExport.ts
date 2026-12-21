@@ -258,6 +258,15 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
     url: "https://threatcluster.io",
     licenseKey: "sources.detail.attributionLicenseThreatcluster",
   },
+  // #1791(draft 待人裁):VPN 网段清单;数据源自 IPLocate IP-to-ASN
+  // 数据库(CC BY-SA 4.0,要求署名 + 许可链接,见
+  // backend/ipdb/_sources/x4bnet_vpn.py attribution.license_note);
+  // 详情层许可串走 CC BY-SA 专属文案键(licenseKey 机制,#1459 同款)。
+  x4bnet_vpn: {
+    name: "X4BNet/lists_vpn",
+    url: "https://github.com/X4BNet/lists_vpn",
+    licenseKey: "sources.detail.attributionLicenseX4bnet",
+  },
 };
 
 // 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式
