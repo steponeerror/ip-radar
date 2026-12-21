@@ -31,10 +31,10 @@ _V6_URL = ("https://raw.githubusercontent.com/gaoyifan/"
 
 class GaoyifanChinaOperatorIPSource(Source):
     name = "gaoyifan_china_operator_ip"
-    # #1622 数据许可声明(doc/NEEDS.md「carrier / is_isp 出中国段」行记
-    # 「gaoyifan/china-operator-ip 立项(MIT 日更…」,但上游 LICENSE 原文
-    # 未核,从严取 unknown(宁少算);待所有者核原文后定值(#1622 补证单))
-    data_license = "unknown"
+    # #1741 数据许可声明(MIT;证据 = gaoyifan/china-operator-ip 仓 license=MIT(gh api
+    # repos/gaoyifan/china-operator-ip/license 实核;数据由 Actions 发布于同仓 ip-lists
+    # 分支,repo 许可覆盖;facts-1741,#1622 时的「从严取 unknown」自此有原文),查证 2026-12-21)
+    data_license = "MIT"
     attribution = {"name": "gaoyifan/china-operator-ip", "url": "https://github.com/gaoyifan/china-operator-ip"}
     category = "geo_asn"           # 路由与分配族(cn_isp/iptoasn 同档)
     url = _V4_URL
