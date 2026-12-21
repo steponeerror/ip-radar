@@ -431,14 +431,17 @@ def test_gate_s1_honeypot_and_s3_derived_exemptions(tmp_path, monkeypatch):
 
 def test_gate_refuses_when_keyset_unavailable(tmp_path, monkeypatch, capsys):
     """#1674 T6 PR-B(design §2② 门脚本拒跑):键集取不到(候选原始件
-    缺失)→ 拒跑不跳过,SystemExit(2) + 非空报错文案点名源。缺件那个
-    月的「两臂没差别」假绿从此出不来。"""
+    缺失)→ 拒跑不跳过,抛 GateKeysetUnavailable(review-1758 P2-1:
+    CLI 层转既有 rc=3 + gate_keyset_unavailable 信封;裸 SystemExit(2)
+    已废)。缺件那个月的「两臂没差别」假绿从此出不来。"""
     monkeypatch.delenv("IP_RADAR_EVAL_ENV", raising=False)
     reg, assets = _setup(tmp_path, truth=False)
     (tmp_path / "cand.txt").unlink()   # 候选原始件缺席 → 键集取不到
-    with pytest.raises(SystemExit) as ei:
+    from ipdb._eval.gate import GateKeysetUnavailable
+    with pytest.raises(GateKeysetUnavailable) as ei:
         run_gate("cand", reg, tmp_path / "rep", run_seed=1,
                  assets_dir=assets, benign=_FakeBenign())
-    assert ei.value.code == 2
-    err = capsys.readouterr().err
+    err = str(ei.value)
     assert "refusing to run" in err and "cand" in err and err.strip()
+    # review-1758 P2-2:拒跑先于 mkdir/run_for_source → 不留半成品目录
+    assert not (tmp_path / "rep").exists()

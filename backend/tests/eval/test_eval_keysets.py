@@ -260,3 +260,35 @@ def test_export_parser_face_true_reads_member_networks(tmp_path):
                                     now=BASE, parser_face=True)
     with gzip.open(run_dir / "mem.txt.gz", "rt") as f:
         assert f.read().split() == ["9.9.9.9"]
+
+
+def test_parser_face_directory_root_missing_records_error(tmp_path):
+    """review-1758 P1-3:T4 四目录源(echelon/firehol/blocklist_de/cn_isp)
+    的 member_networks 对整目录缺席静默零产出、不抛(改它们会动生产
+    rebuild 行为,属 PR-C);评估侧消费(keysets._source_ips 对根路径
+    缺席先判)接同一缺件契约 —— 记 FileNotFoundError 留痕,gate 拒跑 /
+    月轮 keyset_errors / catalog_excluded 从此看得见。"""
+    from ipdb._eval.keysets import _source_ips
+
+    class _DirSource:  # 生产 T4 形状:member_networks 对缺目录静默零产出
+        name = "echelon"
+
+        def __init__(self, p):
+            self._path = p
+
+        def member_networks(self):
+            return  # 目录没了 → 生成器零产出,不抛(判例原样)
+            yield  # noqa: unreachable - 形状说明
+
+    errs: list[str] = []
+    assert _source_ips(_DirSource(tmp_path / "no_such_dir"),
+                       parser_face=True, errors=errs) == []
+    assert errs and "echelon" in errs[0] \
+        and "FileNotFoundError" in errs[0]
+    # 目录在的对照:不记错
+    d = tmp_path / "have_dir"
+    d.mkdir()
+    errs2: list[str] = []
+    assert _source_ips(_DirSource(d), parser_face=True,
+                       errors=errs2) == []
+    assert errs2 == []

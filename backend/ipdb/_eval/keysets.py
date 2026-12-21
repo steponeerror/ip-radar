@@ -58,14 +58,26 @@ def _source_ips(source, parser_face: bool | None = None,
             errors.append(f"{getattr(source, 'name', '?')}: {msg}")
 
     if parser_face_enabled(parser_face):
+        # review-1758 P2-3:except AttributeError 收窄 —— 先判方法可调用,
+        # 真 member_networks 内部的 AttributeError 不再被误记成 bare stub 吞掉。
+        if not callable(getattr(source, "member_networks", None)):
+            _record("no member_networks() (bare stub)")
+            return []
+        # review-1758 P1-3(评估侧消费,T4 四目录源 echelon/firehol/
+        # blocklist_de/cn_isp 的 member_networks 对整目录缺席静默零产出、
+        # 不抛——改它们会动生产 rebuild 行为,属 PR-C):评估侧在这里对
+        # 根路径缺席先判,与 harvest 缺件同一契约(记 FileNotFoundError
+        # 留痕 → gate 拒跑 / 月轮 keyset_errors / catalog_excluded 计入),
+        # 不再「目录没了 = 键集真空 = 假绿」。
+        p = getattr(source, "_path", None)
+        if p is not None and not Path(p).exists():
+            _record(f"FileNotFoundError: raw root missing: {p}")
+            return []
         try:
             return sorted(member_probe_ips(source))
         except OSError as e:
             # 缺原始件(FileNotFoundError)/ 目录源未接解析器(IsADirectoryError)
             _record(f"{type(e).__name__}: {e}")
-            return []
-        except AttributeError:
-            _record("no member_networks() (bare stub)")
             return []
     ips = _fulltext_source_ips(source)
     if errors is not None:
@@ -89,7 +101,8 @@ def export_source_keysets(sources, out_dir: Path, run_id: str,
     parser_face(#1674 T6 PR-B):透传 _source_ips,缺省仍跟环境开关
     (缺省关 = 旧面,生产零变化;翻缺省属 PR-C)。缺件契约(design §2②
     月轮口径):键集取不到的源记 0 键、错名写进 meta.json 的
-    keyset_errors(非空才加键,不炸轮、不补数)。
+    keyset_errors(非空才加键,不炸轮、不补数;P2-7 口径统一:meta.json
+    与月报 assembly_stats 同为「非空才加键」)。
     """
     run_dir = Path(out_dir) / run_id
     run_dir.mkdir(parents=True, exist_ok=True)

@@ -662,11 +662,13 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
         "pool": actual,
         "contributing_sources": sum(1 for v in source_keysets.values() if v),
         # 口径(#1674 T6 PR-B): 键集取不到的源数(原「_path 为目录」恒真
-        # 计数在解析器面下失效);错名清单随 stats 落报告件(R3 对得上)。
+        # 计数在解析器面下失效);错名清单非空才加键(review-1758 P2-7:
+        # 与 meta.json 同口径),随 stats 落报告件(R3 对得上)。
         "catalog_excluded": _catalog_excluded(threat_srcs, ks_errors),
-        "keyset_errors": ks_errors,
         "desync": None,
     }
+    if ks_errors:
+        stats["keyset_errors"] = ks_errors
     readout["assembly_stats"] = stats
 
     prev_items, prev_header = _load_prev_action_block(out_dir)
@@ -1614,6 +1616,7 @@ def main(argv=None):
         from .gate_mirror import (GateMirrorMisalignedError,
                                   check_measurement_alignment,
                                   ensure_gate_mirror)
+        from .gate import GateKeysetUnavailable
         # 评估禁用源拒跑(先于镜像前置,便宜失败):gate 会对候选做
         # 双口径评估且消融 finally 会 re-enable —— 恒禁用红线不允许。
         if cfg.gate in excluded:
@@ -1684,6 +1687,13 @@ def main(argv=None):
             _gate_cli_fail(1, "bad_request", str(e),
                            "gate 族命令须 IP_RADAR_EVAL_ENV=gate 或未设(S37); "
                            "源名查 GET /api/sources", cfg.json)
+        except GateKeysetUnavailable as e:
+            # review-1758 P2-1:键集拒跑走既有 gate 拒跑约定 —— rc=3 +
+            # --json 信封(与镜像失配族同档;裸 SystemExit(2) 已废)。
+            _gate_cli_fail(3, "gate_keyset_unavailable",
+                           f"S7 fail-closed: gate 拒跑 —— {e}",
+                           "候选原始件缺失/不可读:重物化进镜像后重跑",
+                           cfg.json)
         if cfg.json:
             print(json.dumps(res, ensure_ascii=False, indent=1, default=str))
         else:

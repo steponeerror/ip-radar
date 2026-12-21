@@ -116,15 +116,16 @@ def test_harvest_member_networks_missing_data_file_raises_os_error(
         tmp_path: Path, monkeypatch):
     """缺数据文件:rebuild 返 0(rebuild 缺数据护栏 self._path.exists(),
     #1671 门实发:镜像缺 netapi / offensive_agency 数据文件);
-    member_networks() 按统一缺件契约抛 OSError(#1674 T6 PR-B,所有者
-    2026-12-21 裁 design-1674 §6 问题 2:「文件缺」与「真没成员」采样
-    面必须分得开;消费侧 _source_ips 一处盖五处接住转空并留痕)。"""
+    member_networks() 按统一缺件契约抛 FileNotFoundError(review-1758
+    P2-4:#1674 T6 PR-B 抛 OSError 收窄为 FileNotFoundError 子类 ——
+    「缺原始件」与「目录源未接解析器(IsADirectoryError)」靠类型分得开;
+    pytest.raises(OSError) 仍成立)。"""
     captured = _spy_commit(monkeypatch)
     src = _make(_HarvestSrc, tmp_path)
     src._path.unlink()   # 数据文件缺席
     assert src.rebuild() == 0
     assert captured == []
-    with pytest.raises(OSError):
+    with pytest.raises(FileNotFoundError):
         list(src.member_networks())
 
 
