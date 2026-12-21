@@ -37,13 +37,17 @@ import { writeFaultedMirror as healthFaultedMirror, HEALTH_TASK_NAME } from "./t
 // 旧值,测试侧轮询(health-e2e #445 用例,认领件轮询先例)。
 // 相位名单真源:终态任务记录被框架换 state(withState——memos/restarts 随终态丢弃,
 // checkpoint 不在终态记录里,实测 fault 上报时 record.state.checkpoint 缺)→ 订阅 commit
-// 出版物(Harness extends Session,observeCommits 同步观察;1.10.0 起 subscribeCommits 改名),任务记录每次提交留存最后
+// 出版物(Harness extends Session,observeCommits 观察;1.10.0 起 subscribeCommits 改名,
+// 且观察回调在出版物内部分派后一个微任务才跑——dist/session/session.js advance,
+// 不再是 1.4.0 的同步;fault 上报发生在终态 commit 落库后,同一存储调里的相邻出版物
+// 隔一个宏任务,上报时 Journal 已含上一个带 checkpoint 的提交),任务记录每次提交留存最后
 // checkpoint 与 input(#445 Journal;上报时取它=与 #415 各出口同源的面)。同步取用:不引入
 // onReport 后的异步窗(异步读会把镜像再推迟一个微任务链)。已知盲区:任务记录来自上一个
 // 进程或上一个 harness 实例时,它最后一次带 checkpoint 的提交(含开库时 running→pending
 // 的改写,scheduler.js:193-198)早于订阅,Journal 空=不写(宁少算)。此后它若被判 faulted
-// (带中止标记且撞重启上限,scheduler.js:1394-1400)→ 不写。不带中止标记的硬杀任务是
-// task_parked 不是 faulted,不在本接线面,镜像停在 running——硬杀对账已由主会话
+// (带中止标记且撞重启上限,scheduler.js:1394-1400)→ 不写。1.10.0 已无 task_parked:
+// 开库时撞重启上限的任务按 task_faulted、reason="restart_limit" 上报(scheduler.js),
+// 行为结论不变——Journal 空,不写——镜像停在 running;硬杀对账已由主会话
 // 2026-11-26 裁定不做(见工单补充说明)。条目不清理:进程生命周期=任务生命周期,entry CLI
 // 短命(长命宿主另议)。
 // 分派表即查即建:entry↔run-add↔tasks 是既有循环引用面(函数声明面运行时互引;出处:
@@ -100,7 +104,7 @@ export async function openHarness(opts = {}) {
       write(journaled.input, journaled.checkpoint, report.reason ?? "faulted");
     },
   }, BACKGROUND_CONTEXT);
-  harness.observeCommits({ advance: (publication) => { // #445 Journal(同步观察,不阻塞不调 Session API;pi-durable 1.10.0 subscribeCommits→observeCommits)
+  harness.observeCommits({ advance: (publication) => { // #445 Journal(不阻塞不调 Session API;pi-durable 1.10.0 subscribeCommits→observeCommits,回调在出版物内部分派后一个微任务才跑)
       for (const change of publication.changes ?? [])
         if (change?.type === "task" && change.value?.state?.checkpoint)
           faultedTasks.set(change.value.id, { input: change.value.input, checkpoint: change.value.state.checkpoint });

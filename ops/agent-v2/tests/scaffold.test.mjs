@@ -1,7 +1,7 @@
 // scaffold.test.mjs — v2 骨架结构面断言(零网络零模型调用;票 #225)
 // 面:①registry 红线(零工具/零自有任务;不装内建 CodingTools)②compaction 默认关
-// ③SQLite journal=WAL(t1-notes「进程崩溃 commit 安全」的落库前提)④pi-ai 单实例@1.4.0
-// (t1-notes 风险2 双实例陷阱)⑤db 落位推导。
+// ③SQLite journal=WAL(t1-notes「进程崩溃 commit 安全」的落库前提)④pi-ai 单实例@1.10.0
+// (t1-notes 风险2 双实例陷阱;1.4.0 起同面)⑤db 落位推导。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
