@@ -1090,11 +1090,13 @@ def _build_decl(doc, p, text, declared_in: str) -> tuple[list[dict], object]:
 
 
 def _scan_repo_yaml(data_dir: _Path, known_names, known_filenames,
-                    tiers) -> list:
+                    tiers) -> tuple[list, set[str], set[str]]:
     """仓内声明目录(ipdb/sources.d)半边:校验 + 编译,fail-loud——任何
     失败(校验/编译/样例)收集齐后抛一个 RuntimeError(每个文件一段:
     路径+行号+原因,与元数据契约违规同级)。P1-1:filename 也在声明间
-    查重。"""
+    查重。返回 (实例, 仓内声明源名集, 仓内声明文件名集)——后两者给
+    数据目录半边当已占用名字(P1-1 接线,test_filename_repo_vs_data_
+    same_wiring 钉)。"""
     repo_dir = repo_decl_dir()
     repo_scanned = _scan_dir(repo_dir) if repo_dir.is_dir() else []
     repo_errs: list[dict] = []
@@ -1137,7 +1139,8 @@ def _scan_repo_yaml(data_dir: _Path, known_names, known_filenames,
             "仓内声明文件编译/样例失败(启动即炸):\n"
             + "\n".join(f"  {e['file']}:{e['line']}: {e['reason']}"
                          for e in repo_build_errs))
-    return [cls(data_dir=data_dir) for cls in repo_cls]
+    return ([cls(data_dir=data_dir) for cls in repo_cls],
+            repo_names, repo_filenames)
 
 
 def _scan_data_yaml(data_dir: _Path, known_names, known_filenames, tiers,
@@ -1232,8 +1235,9 @@ def scan_data_sources(data_dir: _Path,
     # .py 侧错误先记:仓内 YAML 半边可能 raise,数据目录的错不跟它陪葬。
     _record_errors(py_errs + py_inst_errs)
     instances = list(py_instances)
-    instances.extend(_scan_repo_yaml(data_dir, known_names, known_filenames,
-                                     tiers))
+    repo_insts, repo_decl_names, repo_decl_filenames = _scan_repo_yaml(
+        data_dir, known_names, known_filenames, tiers)
+    instances.extend(repo_insts)
     # 数据目录 YAML 的已占用名字并上 .py 源的名字/文件名(互斥;
     # .py 先扫、YAML 后扫,重名记到后扫到的 YAML 头上)。
     marked = [c for m in mods for c in _data_source_classes(m)
@@ -1242,7 +1246,8 @@ def scan_data_sources(data_dir: _Path,
     py_filenames = {getattr(c, "filename", None) for c in marked} - {None}
     data_insts, data_errs = _scan_data_yaml(
         data_dir, known_names, known_filenames, tiers,
-        other_decl_names=py_names, other_decl_filenames=py_filenames)
+        other_decl_names=py_names | repo_decl_names,
+        other_decl_filenames=py_filenames | repo_decl_filenames)
     if data_errs:
         with _ERR_LOCK:
             _DATA_ERRORS.extend(data_errs)
