@@ -27,6 +27,7 @@ spawn 层钉。
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -134,6 +135,53 @@ def test_status_catalog_failure_falls_back_closed_set(cfg, ops_env, monkeypatch)
     cfg.update(model_health="glm-5.4")  # 兜底目录内 zai 裸值可配
     with pytest.raises(ValueError):
         cfg.update(model_health="anthropic/claude-x")
+
+
+def test_catalog_timeout_knob_default_clamp(cfg, monkeypatch):
+    """超时帽可配(#1775):未设/空串/非数/非有限数(nan/inf) = 缺省 30s;
+    数值夹 [30,120](低于下限抬到 30,高于上限压到 120——冷窗口恒超时的教训,
+    帽只许更大)。"""
+    monkeypatch.delenv("IP_RADAR_OPS_CATALOG_TIMEOUT_S", raising=False)
+    assert cfg._catalog_timeout_s() == 30.0
+    for raw, want in (("45", 45.0), ("5", 30.0), ("999", 120.0),
+                      ("abc", 30.0), ("  ", 30.0),
+                      ("nan", 30.0), ("inf", 30.0)):  # 评审 P2-4:非有限数不伪装 120
+        monkeypatch.setenv("IP_RADAR_OPS_CATALOG_TIMEOUT_S", raw)
+        assert cfg._catalog_timeout_s() == want, raw
+
+
+def test_catalog_timeout_expired_hits_fallback(cfg, ops_env, monkeypatch):
+    """dump 超时仍走既有兜底(#1775,评审 P1-1):假 subprocess.run 抛
+    TimeoutExpired(SubprocessError 子类,与 cmd 炸同分支)→ 兜底闭集 +
+    catalog_source=fallback 显式标注;毫秒级,不真睡。"""
+    monkeypatch.setenv("IP_RADAR_OPS_CATALOG_TIMEOUT_S", "45")
+
+    def fake_run(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(cfg.subprocess, "run", fake_run)
+    st = cfg.status()
+    assert st["catalog"] == _fallback_shape(FALLBACK_CATALOG)
+    assert st["catalog_source"] == "fallback"
+
+
+def test_catalog_timeout_value_passed_to_subprocess(cfg, ops_env, monkeypatch):
+    """旋钮真被 catalog() 消费(#1775,评审 P1-1):env 设 45 → 传给
+    subprocess.run 的 timeout 就是 45.0(接线证据;旧硬编码 15.0 时代此断言红)。
+    假 run 记下 timeout 并回成功 dump → 走动态路径。"""
+    monkeypatch.setenv("IP_RADAR_OPS_CATALOG_TIMEOUT_S", "45")
+    seen = {}
+
+    def fake_run(*args, **kwargs):
+        seen["timeout"] = kwargs["timeout"]
+        return subprocess.CompletedProcess(args[0], returncode=0,
+                                           stdout=json.dumps(FAKE_CATALOG))
+
+    monkeypatch.setattr(cfg.subprocess, "run", fake_run)
+    data, source = cfg.catalog()
+    assert seen["timeout"] == 45.0
+    assert source == "dynamic"
+    assert data == FAKE_CATALOG
 
 
 def test_update_qualified_and_bare_roundtrip(cfg, ops_env, fake_catalog):

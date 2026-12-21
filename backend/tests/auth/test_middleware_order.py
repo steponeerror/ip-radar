@@ -65,16 +65,17 @@ def test_demo_visible_endpoint_oversized_body_still_400(monkeypatch):
     client = TestClient(main.app)
     r = client.post("/api/upload/stream", content=b"",
                     headers={**OVERSIZED, "x-ipradar-client": "web"})
-    assert r.status_code == 400, f"可见端点×超大请求体应 400,实得 {r.status_code}"
-    assert r.json()["error"]["code"] == "bad_request"
+    # #1769:大小拒从 400 bad_request 换 413 payload_too_large
+    assert r.status_code == 413, f"可见端点×超大请求体应 413,实得 {r.status_code}"
+    assert r.json()["error"]["code"] == "payload_too_large"
 
 
 def test_demo_visible_stream_oversized_header_gate_order(monkeypatch):
     """对外可见的状态码变化(评审返工·必须改 2③):演示模式下,不带
     x-ipradar-client: web 的匿名超大 POST 打可见流接口(/api/query/stream),
     从 400 变成 403——守卫的头部检查排在大小检查前面,守卫外层化后这层
-    403 先于中间层 400 出现;带头过守卫后仍由大小检查回 400。两腿都是
-    拒绝,不泄漏存在性,但顺序决定状态码。"""
+    403 先于中间层 413 出现;带头过守卫后仍由大小检查回 413(#1769)。两腿
+    都是拒绝,不泄漏存在性,但顺序决定状态码。"""
     monkeypatch.setenv("IP_RADAR_PUBLIC_DEMO", "1")
     client = TestClient(main.app)
     r = client.post("/api/query/stream", content=b"", headers=OVERSIZED)
@@ -82,5 +83,5 @@ def test_demo_visible_stream_oversized_header_gate_order(monkeypatch):
     assert r.json()["error"]["code"] == "forbidden"
     r = client.post("/api/query/stream", content=b"",
                     headers={**OVERSIZED, "x-ipradar-client": "web"})
-    assert r.status_code == 400, f"带 web 头超大请求应 400,实得 {r.status_code}"
-    assert r.json()["error"]["code"] == "bad_request"
+    assert r.status_code == 413, f"带 web 头超大请求应 413,实得 {r.status_code}"
+    assert r.json()["error"]["code"] == "payload_too_large"
