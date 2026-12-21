@@ -434,9 +434,18 @@ def stall_threshold_h(stale_days: int, observed_h: float | None,
     一发、本地一天一刷后,文件年龄常态就是 ~24h,24h 的 stale_days 线会让
     页面/告警在两轮之间闪一次 stale;漏掉一整轮才算断供。period_h=None
     (旧快照无该键)位等价。
+
+    #1703(裁决 2026-12-21,选项②):声明了 refresh_period_h 的源,实测×4
+    封在 3×声明周期,否则实测中位数一随声明周期拉长,线跟着放大(声明 24h、
+    实测 10 天一变的源线会漂到 40 天)。读数见 facts-1703(docs 仓):现役
+    94 源里三个「声明 24h 实际周更」的源从 ~26.6 天压回 7 天,部署当天
+    零源越线;min() 只在实测与声明同时有值时参与,无声明的源行为不变。
+    不设 72h 硬顶——72h 是 #1677 frozen 线的下限,两条线各管各。
     """
     declared_side = 2.0 * period_h if period_h is not None else 0.0
     observed_side = observed_h * _INTERVAL_FACTOR if observed_h is not None else 0.0
+    if period_h is not None and observed_h is not None:
+        observed_side = min(observed_side, 3.0 * period_h)
     return float(max(stale_days * 24, observed_side, declared_side))
 
 
