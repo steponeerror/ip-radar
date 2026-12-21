@@ -28,11 +28,11 @@
     "data": ".eval-gate-mirror 镜像 ipinfo_lite.csv(356,686,576 B,4,592,995 行 CSV,sha256 a583ea8261c697cf7a9acd42a802629fddbe6c6a92a5972bdaa66403fde72ade / records 1,534,264 与镜像 .eval-gate-mirror/ipinfo_lite.csv.lmdb.count 逐字一致,证据闭合)",
     "records_note": "bench_lmdb 只量单源 ipinfo_lite;#1610 票面的 45.7× 指全库 60,094,827 行,不适用于本单源基线",
     "command": "python scripts/bench_lmdb.py --data <镜像 ipinfo_lite.csv 所在拷贝目录> --out scripts/baseline-linux.json",
-    "gate": "GATE = {ratio: 1.5, rss_mb: 500, build_time_x: 3.0}(scripts/bench_lmdb.py,判红逻辑未动;注意 peak_rss 实测 ~1.1GB 已超 rss_mb 500 绝对帽,放宽与否待人裁 #1648,见 CHANGELOG #1610)",
     "previous": "2023cddbf(2026-09-01):records 1,315,550 / build 17.0s / rss 321MB / hit p50 4.56µs",
     "commit": "见 git log -- scripts/baseline-linux.json",
     "code_version": "被测代码 = 本仓库 fix/1610-refreeze-bench 分支基点 485b49f72(bench_lmdb.py / rebuild_lmdb 路径代码与本 PR 相同,本 PR 只改本 JSON 与 CHANGELOG;2026-12-20 评审回修 P2-1 补录)",
     "interpreter": "/home/huxiao/dev/pi-ip-lookup-tool/backend/.venv/bin/python(Python 3.12.3;评审回修 P2-1 补录,_meta.command 里的 python 即此件)",
-    "hit_noise": "评审回修 P2-2:hit 段噪声大——两轮复测 hit p50 相差 0.76×(24%),已占 1.5× 门限预算近半;测量时后台 load avg ≈ 6,未取得空闲时段重测;以 hit 格判红前先查本注"
+    "hit_noise": "评审回修 P2-2:hit 段噪声大——两轮复测 hit p50 相差 0.76×(24%),已占 1.5× 门限预算近半;测量时后台 load avg ≈ 6,未取得空闲时段重测;以 hit 格判红前先查本注",
+    "gate": "GATE = {ratio: 1.5, rss_x: 1.3, build_time_x: 3.0}(scripts/bench_lmdb.py,#1648 起 rss 格改相对帽:cur ≤ 基线 peak_rss_mb × 1.3;本基线 peak_rss 1117MB 即帽 ~1452MB;旧绝对帽 500MB 已废)"
   }
 }
