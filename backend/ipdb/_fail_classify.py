@@ -26,6 +26,14 @@ _DRIFT_WORDS_RE = re.compile(
     r"|header|column|field|shape|mismatch|delimiter",
     re.IGNORECASE)
 
+# #1714 裁④(2026-12-21):数量下限拒收的文字形状。逐清单行(_write_
+# failure_rows 的逐 feed 段)手里没有异常对象,只能靠文字认;生产真实
+# 语料(2026-12-07 rir_org ripe/afrinic):「only 4163380 inetnum objects
+# (<5160000) — existing file kept」原落 other,把设计件要盯的 other 占比
+# 撑大。归 parse(内容检查拒收 = 解析/格式类,同 design-1564 §3.3)。
+_COUNT_FLOOR_RE = re.compile(
+    r"only \d+ \S+ objects? \(\s*<\s*\d+", re.IGNORECASE)
+
 _TIMEOUT_EXCS = {"TimeoutError", "socket.timeout", "timeout"}
 _NETWORK_EXCS = {"URLError", "ConnectionError", "DownloadTruncated"}
 _DISK_EXCS = {"OSError", "PermissionError"}
@@ -61,11 +69,17 @@ def classify_failure(stage: str, exc_type: Optional[str],
     if "timed out" in low or "timeout" in low or exc in _TIMEOUT_EXCS:
         return "timeout", None
     if ("urlopen error" in low or "connection" in low
+            # #1714 裁④:「truncated download: … got N of M bytes」= 截断
+            # 下载的文字形状(生产 2026-12-13 真实语料;DownloadTruncated
+            # 异常已有,这里是逐清单行无异常对象时的文字认法)。
+            or "truncated download" in low
             or exc in _NETWORK_EXCS):
         return "network", None
-    # 解析/格式漂移:内容检查拒收、零记录守卫、表头列形词命中。
+    # 解析/格式漂移:内容检查拒收、零记录守卫、表头列形词命中;
+    # #1714 裁④补数量下限拒收(生产 rir_org 2026-12-07 真实语料)。
     if ("empty response" in low or "no entries parsed" in low
-            or _DRIFT_WORDS_RE.search(text) is not None):
+            or _DRIFT_WORDS_RE.search(text) is not None
+            or _COUNT_FLOOR_RE.search(text) is not None):
         return "parse", None
     if (exc in _DISK_EXCS and any(t.lower() in low for t in _DISK_TEXTS)) \
             or exc == "MapFullError":
