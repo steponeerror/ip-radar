@@ -880,16 +880,14 @@ def test_build_default_registry_includes_data_decls_in_private(
     import ipdb._logodds as _lo
     import ipdb._merge as merge_mod
 
-    class FakeDataDecl:
-        name = "decl_private_wire"
-        category = "threat"
-        reliability = 0.55
-        publisher = "decl_private_wire"   # 与源名相同,_apply_publishers 不炸
-        republishes = ()
-        authoritative_for = ()
-        declared_in = "data"
-
-    monkeypatch.setattr(regmod, "_discover_sources", lambda _d: [FakeDataDecl()])
+    # 不 monkeypatch _discover_sources(pre-push 私名 patch 基线只许降,
+    # #557):走真发现路径,把数据目录指到 tmp 并放一份合法声明。
+    (tmp_path / "sources.d").mkdir()
+    # publisher 与源名相同(_apply_publishers 的单人声明要同名,否则炸)
+    decl_text = VALID_IP_LIST.replace("publisher: Example Lists",
+                                      "publisher: decl_sample_list")
+    (tmp_path / "sources.d" / "priv.yaml").write_text(decl_text,
+                                                      encoding="utf-8")
     monkeypatch.setattr(regmod._paths, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(regmod._paths, "source_state_path",
                         lambda: tmp_path / "state.json")
@@ -904,7 +902,7 @@ def test_build_default_registry_includes_data_decls_in_private(
     ]
     try:
         inst = regmod.build_default_registry()
-        assert "decl_private_wire" in inst.private_source_names()
+        assert "decl_sample_list" in inst.private_source_names()
     finally:
         for table, snapshot in saved:
             table.clear()
