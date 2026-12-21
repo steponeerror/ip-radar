@@ -74,13 +74,35 @@ def test_repo_and_compose_defaults(monkeypatch, tmp_path):
     assert _paths.compose_file() == "/x.yml"
 
 
-def test_eval_dir_env_and_checkout_default(monkeypatch, tmp_path):
-    # 缺省钉 checkout 树 <backend>/data/eval(不随 DATA_DIR 派生:
-    # 写侧 _eval.__main__.report_dir ADR 0021 冻结,读写缺省必须同址)
+def test_eval_dir_env_and_default(monkeypatch, tmp_path):
+    # #1700:缺省随 data_dir 派生(多实例 / 只读拷贝不再共用同一个真目录),
+    # env 覆盖恒优先(DATA_DIR 未设时派生值恰为 <backend>/data/eval,
+    # checkout 缺省与读写同址不变)
     monkeypatch.delenv("IP_RADAR_EVAL_DIR", raising=False)
-    assert _paths.eval_dir() == _APP_DIR / "data" / "eval"
-    monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path))
-    assert _paths.eval_dir() == tmp_path
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    assert _paths.eval_dir() == tmp_path / "eval"
+    monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path / "custom"))
+    assert _paths.eval_dir() == tmp_path / "custom"
+
+
+def test_legacy_eval_dir_hint(monkeypatch, tmp_path):
+    # #1700 迁移口径:旧缺省目录只读不动、不自动搬家,主进程启动提示一次。
+    # _APP_DIR 打桩到 tmp,不依赖检树上是否真有旧目录。
+    from ipdb._paths import legacy_eval_dir_hint
+    fake_app = tmp_path / "backend"
+    legacy = fake_app / "data" / "eval"
+    monkeypatch.setattr(_paths, "_APP_DIR", fake_app)
+    monkeypatch.delenv("IP_RADAR_DATA_DIR", raising=False)
+    monkeypatch.delenv("IP_RADAR_EVAL_DIR", raising=False)
+    # 缺省派生与旧缺省同址(派生值 = <backend>/data/eval)→ 无提示
+    assert legacy_eval_dir_hint() is None
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "other-data"))
+    # 旧目录不存在 → 无提示
+    assert legacy_eval_dir_hint() is None
+    # 旧目录存在且与新缺省不同址 → 提示含旧路径
+    legacy.mkdir(parents=True, exist_ok=True)
+    hint = legacy_eval_dir_hint()
+    assert hint is not None and str(legacy) in hint
 
 
 def test_honyport_dir_derives_from_data_dir(monkeypatch, tmp_path):

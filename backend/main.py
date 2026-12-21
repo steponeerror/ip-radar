@@ -694,6 +694,13 @@ async def lifespan(app: FastAPI):
     _warn_unknown_private_sources()
     _warn_public_demo_misconfig()
     _cleanup_orphan_tmp(_ipdb_paths.data_dir())
+    # #1700:启动打实际评估目录路径;旧缺省目录有内容且与新缺省不同址时
+    # 提示一次(不自动搬家,口径见 _paths.legacy_eval_dir_hint)。失败只
+    # log 不阻塞启动。
+    _log = logging.getLogger(__name__)
+    _log.info("eval report dir: %s", _ipdb_paths.eval_dir())
+    if (hint := _ipdb_paths.legacy_eval_dir_hint()) is not None:
+        _log.warning(hint)
     _ipdb_tokens.load()   # tokens.json → env(UI 优先裁决;须先于任何下载任务)
     _ipdb_alert_channels.load()   # 渠道列表 → IP_RADAR_ALERT_URLS(UI 优先;#741)
     _startup()

@@ -19,16 +19,18 @@
   (load_dotenv 默认),与折并前 _registry/_ops_store 两处各自加载
   的语义相同。
 
-不回落 data_dir 的两个例外:
-- eval_dir 缺省钉 <backend>/data/eval(checkout 树),不随
-  IP_RADAR_DATA_DIR 派生 —— 它有自己的 env(IP_RADAR_EVAL_DIR)与缺省
-  字面量。#453 起写侧 ipdb._eval.__main__.report_dir 同取本函数
-(读写单真源;旧注释里挂靠 ADR 0021 影子期的「两处缺省恰同值
-  才同址」冻结理由,由 #453 裁决收口);容器里读写同根不靠缺省巧合,
-  由镜像显式给值(Dockerfile ENV IP_RADAR_EVAL_DIR=/app/data/eval)保证,
-  checkout 上缺省读写天然同根。
+不回落 data_dir 的例外(仅剩一个):
 - build_version_file 缺省字面量 "/app/BUILD_VERSION" 原样保留
   (容器烤进镜像;checkout 恒 miss → 回落 IP_RADAR_VERSION/"dev")。
+
+#1700 起 eval_dir 也随 data_dir 派生(缺省 <data_dir>/eval):多实例 /
+只读拷贝环境各实例设自己的 IP_RADAR_DATA_DIR,旧缺省钉 <backend>/data
+/eval 会让全部实例共用同一个真目录。IP_RADAR_EVAL_DIR 覆盖恒优先;
+容器由 Dockerfile ENV IP_RADAR_EVAL_DIR=/app/data/eval 显式给值,
+派生值与其恰同(镜像显式给值保留,不靠缺省巧合)。旧缺省目录
+(<backend>/data/eval)只读不动、不自动搬家——评估报告是历史证据,
+自动搬错 = 证据灭失(哲学 1);主进程启动时若旧目录存在且与新缺省
+不同址,提示一次(legacy_eval_dir_hint,main lifespan 打日志)。
 """
 import os
 from pathlib import Path
@@ -89,10 +91,23 @@ def compose_file() -> str:
 
 
 def eval_dir() -> Path:
-    """$IP_RADAR_EVAL_DIR;未设 → <backend>/data/eval(不随 data_dir
-    派生,理由见模块头「不回落 data_dir 的例外」)。"""
+    """$IP_RADAR_EVAL_DIR;未设 → <data_dir>/eval(#1700 起随 data_dir
+    派生,理由与迁移口径见模块头;checkout 上 DATA_DIR 未设时派生值
+    恰为 <backend>/data/eval,读写同址不变)。"""
     return Path(os.environ.get("IP_RADAR_EVAL_DIR")
-                or (_APP_DIR / "data" / "eval"))
+                or (data_dir() / "eval"))
+
+
+def legacy_eval_dir_hint() -> str | None:
+    """#1700 迁移提示:旧缺省评估目录(<backend>/data/eval)存在且与
+    当前 eval_dir 不同址 → 返回提示文案(旧目录只读不动,不自动搬家:
+    自动搬错 = 证据灭失;要迁走由人显式设 IP_RADAR_EVAL_DIR 后自行搬),
+    主进程启动打一次。缺省派生与旧缺省同址或旧目录缺席 → None。"""
+    legacy = _APP_DIR / "data" / "eval"
+    if legacy.is_dir() and legacy != eval_dir():
+        return (f"旧缺省评估目录 {legacy} 仍存在(不自动迁移);如需迁移"
+                "请显式设 IP_RADAR_EVAL_DIR 并自行搬移文件")
+    return None
 
 
 def honyport_aggregate_dir() -> Path:
