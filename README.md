@@ -38,7 +38,7 @@
 
 - **One verdict, plus the evidence behind it** — every IP gets a plain-words verdict and a 0–100 confidence, with each source's say laid out; 0 means "no evidence", not innocence. How the confidence is computed: the manual's [Reading results](doc/MANUAL.md#3-reading-results).
 - **Geo and ASN** — country, city, autonomous system (ASN), and the organization registered with the RIR; China's ISP classification (incl. HK/MO/TW) is recognized too.
-- **Proxy · VPN · Tor · cloud, spotted at a glance** — live-checked proxy lists, VPN ranges (incl. NordVPN & ProtonVPN), Tor exits, three CDNs' edges (Cloudflare, Fastly, CloudFront), and eight cloud publishers' hosting ranges, all labeled; known infra also shows its service identity (8.8.8.8 → DNS · Google Public DNS).
+- **Proxy · VPN · Tor · cloud, spotted at a glance** — live-checked proxy lists, VPN ranges (incl. NordVPN), Tor exits, three CDNs' edges (Cloudflare, Fastly, CloudFront), and eight cloud publishers' hosting ranges, all labeled; known infra also shows its service identity (8.8.8.8 → DNS · Google Public DNS).
 - **IPv6 lookups too** — bare addresses and small CIDRs resolve directly; threat lists whose upstream has no v6 data say so honestly.
 - **One container, the whole stack** — all but the 9 keyed sources need zero keys and build themselves on first start; concurrency bends to host RAM, refreshes are staggered per source, and light/dark themes are one click apart.
 
@@ -136,7 +136,7 @@ On a self-hosted instance, enter model credentials under the admin console's "Se
 
 - **Threat reputation** — blocklists and abuse lists (Spamhaus, DShield, Blocklist.de, FireHOL, AbuseIPDB), honeypot sensor networks (honeypot.fyi, Echelon Labs, Knock-Knock), C2 and malware intel (abuse.ch's ThreatFox / URLhaus, AlienVault OTX), and more.
 - **Geo and ASN** — city and autonomous-system data (MaxMind GeoLite2, DB-IP, IPtoASN, IPinfo), registry records (the five RIRs' delegation files, abuse contacts and org names; CAIDA's ASN mapping), and more.
-- **Network assets** — proxy / VPN / Tor (ProxyScrape, NordVPN, ProtonVPN, the Tor exit list), cloud publishers and CDN edges (AWS, Google, Azure, Oracle, Alibaba Cloud, Cloudflare, Fastly, …), public DNS and the root servers.
+- **Network assets** — proxy / VPN / Tor (ProxyScrape, NordVPN, the Tor exit list), cloud publishers and CDN edges (AWS, Google, Azure, Oracle, Alibaba Cloud, Cloudflare, Fastly, …), public DNS and the root servers.
 
 The complete list, with acknowledgements, is in the manual's [appendix](doc/MANUAL.md#appendix-data-sources-and-acknowledgements).
 

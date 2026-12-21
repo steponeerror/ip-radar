@@ -38,7 +38,7 @@
 
 - **一句话结论，加上逐源证据** —— 每个 IP 给一句结论和 0–100 置信度，哪个源说了什么摊开给你看；0 表示「没有证据」，不等于清白。置信度怎么算见手册[「读懂结果」](doc/MANUAL.zh-CN.md#3-读懂结果)。
 - **地理与 ASN** —— 国家、城市、自治域（ASN）、注册局登记的组织名都查得到；中国网络的 ISP 归类（含港澳台）也认得。
-- **代理 · VPN · Tor · 云，一眼认出来** —— 实检代理列表、VPN 网段（含 NordVPN、ProtonVPN）、Tor 出口、三家 CDN（Cloudflare、Fastly、CloudFront）边缘、八家云厂商托管网段都标出来；知名基础设施还会亮出服务身份（8.8.8.8 → DNS · Google Public DNS）。
+- **代理 · VPN · Tor · 云，一眼认出来** —— 实检代理列表、VPN 网段（含 NordVPN）、Tor 出口、三家 CDN（Cloudflare、Fastly、CloudFront）边缘、八家云厂商托管网段都标出来；知名基础设施还会亮出服务身份（8.8.8.8 → DNS · Google Public DNS）。
 - **IPv6 也能查** —— 裸地址和小段网段直接查；上游本来就没有 v6 数据的威胁列表，如实显示无记录。
 - **一个容器跑全栈** —— 除 9 个密钥源外全部免密钥，首次启动自动下载构建；内存吃紧时自动调低并发，源按节拍错峰刷新；明暗主题一键切换。剩下 9 个 🔑 源想开的话，见[三分钟跑起来](#三分钟跑起来)。
 
@@ -138,7 +138,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 
 - **威胁信誉** —— 封禁与滥用清单（Spamhaus、DShield、Blocklist.de、FireHOL、AbuseIPDB）、蜜罐传感网（honeypot.fyi、Echelon Labs、Knock-Knock）、C2 与恶意软件情报（abuse.ch 的 ThreatFox / URLhaus、AlienVault OTX）等。
 - **地理与 ASN** —— 城市与自治域（MaxMind GeoLite2、DB-IP、IPtoASN、IPinfo）、注册局登记数据（五大 RIR 的分配文件、投诉邮箱与组织名，CAIDA 的 ASN 映射）等。
-- **网络资产** —— 代理 / VPN / Tor（ProxyScrape、NordVPN、ProtonVPN、Tor 出口名单）、云厂商与 CDN 边缘（AWS、Google、Azure、Oracle、阿里云、Cloudflare、Fastly 等）、公共 DNS 与根服务器。
+- **网络资产** —— 代理 / VPN / Tor（ProxyScrape、NordVPN、Tor 出口名单）、云厂商与 CDN 边缘（AWS、Google、Azure、Oracle、阿里云、Cloudflare、Fastly 等）、公共 DNS 与根服务器。
 
 完整清单与致谢见手册[附录](doc/MANUAL.zh-CN.md#附录数据源清单与致谢)。
 
