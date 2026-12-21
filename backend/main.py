@@ -154,7 +154,8 @@ _apply_timestamped_logging()
 # #1740(facts-1740 读数,2026-12-21):近 6 天观测合法最大体 4.96MB
 # (/api/query/stream max,p99 482KB),16MiB 盖住全部观测合法流量留 3 倍
 # 余量,50→16 收紧 OOM 面(2026-12-21 所有者裁 16MiB)。状态码保持
-# 既有 400 bad_request 口径,换 413 属 #1769。
+# 既有 400 bad_request 口径 → #1769 换 413 payload_too_large(文案不变,
+# 信封同形;客户端/网关对 413 处理无差异,待人裁项随 PR)。
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024  # 16MB
 
 # eval 单槽任务管理(spec §5.2):子进程隔离,消融不碰主进程 _disabled
@@ -190,8 +191,8 @@ _ADMIN_DEPS = [Depends(require_admin_configured),
 
 
 async def _read_upload_capped(file: UploadFile, cap: int) -> bytes:
-    """分块读上传体,累计超 cap 立即 400(chunked 传输不带 Content-Length,
-    中间件挡不到这条路)。"""
+    """分块读上传体,累计超 cap 立即 413(#1769,原 400;chunked 传输不带
+    Content-Length,中间件挡不到这条路)。"""
     chunks = []
     size = 0
     while True:
@@ -201,14 +202,14 @@ async def _read_upload_capped(file: UploadFile, cap: int) -> bytes:
         size += len(chunk)
         if size > cap:
             raise HTTPException(
-                400, f"File exceeds {cap // (1024*1024)}MB limit")
+                413, f"File exceeds {cap // (1024*1024)}MB limit")
         chunks.append(chunk)
     return b"".join(chunks)
 
 
 async def _read_body_capped(request: Request, cap: int) -> bytes:
     """流式读 JSON body 并封顶:chunked 传输无 Content-Length,中间件挡不到,
-    这里逐块累计、超 cap 即 400(与 _read_upload_capped 同剖面)。"""
+    这里逐块累计、超 cap 即 413(#1769,与 _read_upload_capped 同剖面)。"""
     chunks = []
     size = 0
     async for chunk in request.stream():
@@ -217,7 +218,7 @@ async def _read_body_capped(request: Request, cap: int) -> bytes:
         size += len(chunk)
         if size > cap:
             raise HTTPException(
-                400, f"Request body exceeds {cap // (1024*1024)}MB limit")
+                413, f"Request body exceeds {cap // (1024*1024)}MB limit")
         chunks.append(chunk)
     return b"".join(chunks)
 ENRICH_CHUNK = 100
@@ -1352,11 +1353,12 @@ async def reject_oversized_bodies(request, call_next):
     if request.method == "POST" and request.url.path in _SIZE_CHECKED_PATHS:
         cl = request.headers.get("content-length")
         if cl and cl.isdigit() and int(cl) > MAX_UPLOAD_BYTES:
-            # 直接响应不走 exception handler → 手写信封(与全局信封同形状)
+            # 直接响应不走 exception handler → 手写信封(与全局信封同形状);
+            # #1769:400 bad_request → 413 payload_too_large(与登录帽同码)
             return JSONResponse(
-                status_code=400,
+                status_code=413,
                 content=envelope(
-                    "bad_request",
+                    "payload_too_large",
                     f"Request body exceeds {MAX_UPLOAD_BYTES // (1024*1024)}MB limit"))
     return await call_next(request)
 
@@ -1458,7 +1460,7 @@ async def _soft_scope(request: Request) -> frozenset[str]:
           "ip_range/is_isp/threat/classifications/attributes/is_reserved,"
           "merged fields carry value+confidence+algorithm+sources). Each line "
           "is a complete lookup event; malformed input lines count as error "
-          "events (error field set). HTTP-level errors (400/503) return the "
+          "events (error field set). HTTP-level errors (400/413/503) return the "
           "JSON error envelope instead of a stream. Terminal done events that "
           "carry an error string also carry a machine-readable code field "
           "(e.g. \"internal\").")
@@ -1581,7 +1583,7 @@ def _upload_first_cols(text: str, filename: str | None) -> tuple[list[str], int]
           description="Streaming NDJSON: same per-line lookup event shape as "
           "POST /api/query/stream (one JSON object per extracted IP or "
           "recognized non-IP key line, #678 B3). "
-          "HTTP-level errors (400/503) return the JSON error envelope. "
+          "HTTP-level errors (400/413/503) return the JSON error envelope. "
           "Terminal done events that carry an error string also carry a "
           "machine-readable code field (e.g. \"internal\").")
 @_ipdb_ratelimit.keyed_query_limit()

@@ -29,6 +29,9 @@ const CODE_KEYS: Record<string, string> = {
   stream_truncated: "lookup.error.stream_truncated",
   validation_error: "lookup.error.validation_error",
   bad_request: "lookup.error.bad_request",
+  // #1769:全局上传体帽超限 413 → 复用 fileUpload.tooLarge 主行(与前端
+  // 预检同文案;信封 message 与主行重复,进 REDUNDANT_DETAIL 不再次要行)
+  payload_too_large: "fileUpload.tooLarge",
   invalid_ip: "lookup.error.invalid_ip",
   // #678 切法一(契约 §3):单键查询认不出来的键的新码;信封 message 带原串,
   // 不进 REDUNDANT_DETAIL(与 invalid_ip 同理,保留次要行)。
@@ -48,6 +51,7 @@ const REDUNDANT_DETAIL = new Set([
   "stream_truncated",
   "validation_error",
   "bad_request",
+  "payload_too_large",
 ]);
 
 /** 抛出的 ApiError / 裸 Error → 横幅形状(主行 i18n 键)。 */
