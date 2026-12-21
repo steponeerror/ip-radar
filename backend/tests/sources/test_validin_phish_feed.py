@@ -1,6 +1,6 @@
 """Validin phish feed — Source subclass tests (#1804; pure domain-key
-phishing feed, ip_rows=False + has_keys=True; Mikhail Kasimov 的 Validin
-平台自产钓鱼域名清单,MIT)。
+phishing feed, ip_rows=False + has_keys=True; Mikhail Kasimov 的作者
+策展来源混合钓鱼域名清单,MIT)。
 
 Covers: the 200-OK download guard (first non-empty line must yield a
 host that survives ``normalize_domain``; HTML / blank / no-record bodies
@@ -9,7 +9,7 @@ rejected, old file byte-untouched, no .tmp residue), the shrink guard
 先例同款), the row-shape disposition table (bare / uppercase /
 trailing-dot / IDN-Unicode / host+path / scheme+IP forms land as domain
 keys with ``extra.listed_as`` for rewritten rows; IP-literal hosts,
-``normalize_domain`` rejects, blank, ``#`` comments — 含上游逐条
+``normalize_domain`` rejects, blank, ``#`` comments — 含上游按块
 ``# Reference:`` 行 — and byte-identical duplicate lines are skipped
 AND counted), pinned class attributes, no-IP-rows, source_info slots,
 and the rebuild_with_keys end-to-end query path (including
@@ -17,7 +17,8 @@ Registry.lookup_key voting and no ``extra.native_type``).
 
 Fixture rows are synthetic in the live wire shape (full file 2026-12-22
 via gh api raw: 2,119,050 bytes / 93,599 lines / 1,497 comment lines /
-89,459 data rows; 1,422 byte-identical duplicate rows; IDN-Unicode
+89,459 data rows; 1,434 duplicate rows (stripped 后逐字节相同,聚合
+harvest 计数口径); IDN-Unicode
 homoglyph rows exist and land as punycode keys via ``normalize_domain``
 的 UTS-46 腿,#1001;#1397 判例 — minimal snippet only, never the
 2.1 MB real file; SAMPLE 只放好行 ≤ 十行,skip 桶集中在 SKIP_BODY)。
@@ -57,7 +58,7 @@ SKIP_BODY = "\n".join([
     "localhost",
     "bad_host.example.com",
     "numeric.example.123",
-    # 空行与注释行(上游头部块 + 逐条 # Reference: 行,全档 1,497 行)
+    # 空行与注释行(上游头部块 + 按块 # Reference: 行,全档 1,497 行)
     "",
     "# Reference: https://x.com/example/status/1",
 ]) + "\n"
@@ -306,7 +307,7 @@ def test_class_attributes_pinned():
     s = ValidinPhishFeedSource
     assert s.name == "validin_phish_feed"
     assert s.filename == "validin_phish_feed.txt"  # filename 以源名开头
-    assert s.stale_days == 14                      # 清单文件提交间隔实测 90/99 ≤14d(2026-12-23 gh api)
+    assert s.stale_days == 14                      # 清单文件提交间隔实测 90/99 ≤14d(2026-12-22 gh api)
     assert s.refresh_period_h == 24                # 逐日尝试重刷(#1169);静默期原样重下
     assert s.ip_rows is False
     assert s.has_keys is True

@@ -5,22 +5,23 @@ Mikhail Kasimov(个人研究者,用 Validin 威胁情报平台做发现)在
 GitHub 发布的 phish 域名 feed,一个主 feed 文件(validin-phish-feed.txt)
 外加 19+ 个分面文件;本源只接主 feed(分面文件是 DNS 记录上下文面,
 未立项,待人裁)。更新节奏 = 突发批量(清单文件自身 100 次提交
-2024-12-16..2026-10-13,gh api commits?path 实测 2026-12-23:间隔
+2024-12-16..2026-10-13,gh api commits?path 实测 2026-12-22:间隔
 中位数 0.1 天 = 批内日更,90/99 个间隔 ≤14 天,但末次 2026-10-13 起
-静默 71 天;仓级 pushed_at 2026-12-20 属别的文件,不作数——
+静默 70 天;仓级 pushed_at 2026-12-20 属别的文件,不作数——
 SOURCE-ADMISSION §1.3 新鲜度看清单文件自身)。隔天两次抓取比对
 未做(软线)。hagezi / IPFire DBL 已在消费——README「Third-party
 usage/integrations」原文)。Data license **MIT**(仓 LICENSE 逐字:「MIT License /
 Copyright (c) 2024 Mikhail Kasimov」,2026-12-22 gh api license
 spdx_id=MIT 复核;边界:平台方 Validin 对「经平台发现的域名清单」
-本身无独立条款字据——待人裁项,见 PR 正文)。
+本身无独立条款字据——按 #1791(许可只看直接上游)只记录在源注,
+不拦收;PR 正文同步记录)。
 
 Full-file shape(2026-12-22 gh api raw 全量实测:2,119,050 字节,
 93,599 行,1,497 条 ``#`` 注释行——头部品牌块 + 1,480 条按块出现的
 ``# Reference:`` 出处行(一块域名后跟一条,非逐条;抽样前 70 条:
 Validin 自家 18 条、第三方 52 条——x.com 研究者推文 / cert.gov.ua /
-Unit42 / Qurium / VirusTotal 等),89,459 数据行,其中 1,422 行逐字节
-重复;133 行含大写;
+Unit42 / Qurium / VirusTotal 等),89,459 数据行,其中 1,434 行重复
+(口径:stripped 后逐字节相同,聚合 harvest 计数);133 行含大写;
 行形态横跨:裸域名(主体)、``host/path``、``http://IP/`` scheme+IP
 字面量、IDN 非 ASCII 同形字(如 mētamask.net,``normalize_domain``
 的 UTS-46 腿转 punycode 入键,#1001)、行尾空白)。
@@ -62,7 +63,7 @@ class ValidinPhishFeedSource(Source):
     # 核对人 = #1804 实现者):「MIT License / Copyright (c) 2024
     # Mikhail Kasimov」(https://github.com/MikhailKasimov/validin-phish-feed
     # 的 LICENSE 文件)。平台方(Validin)对清单数据本身无独立条款字据
-    # ——人裁项(PR 正文)。
+    # ——按 #1791 只记录,不拦收(PR 正文同步记录)。
     data_license = "MIT"
     attribution = {"name": "Mikhail Kasimov (Validin phish feed)",
                    "url": "https://github.com/MikhailKasimov/validin-phish-feed"}
@@ -77,15 +78,18 @@ class ValidinPhishFeedSource(Source):
     fields = ("is_malicious",)
     classification_type = "phishing"
     verdict = "malicious"               # 整源一类(phishdestroy 同款类属性写法)
-    # stale_days=14 有据:清单文件自身提交间隔 90/99 个 ≤14 天(中位数
-    # 0.1 天 = 批内日更),但批间有数周到两个多月的静默(末次 2026-10-13,
-    # 读数 2026-12-23),逐日档会把源在静默期永久标 stale——噪声不是信号;
-    # #1169 的逐日重刷由 refresh_period_h=24 承担(便宜:静默期原样
-    # 重下,缩水守卫不会误拒)。要不要更激进由所有者裁(四声明值待人裁)。
-    stale_days = 14                     # 清单文件提交间隔实测(见上,gh api 2026-12-23)
+    # stale_days=14 的真实含义 = 容忍连续 14 天下载失败(开发机到
+    # raw.githubusercontent.com 间歇 reset 正是这种情形):过期线是
+    # max(stale_days×86400, 2×refresh_period_h×3600),而 download_file
+    # 每次成功重下都 os.replace 刷 mtime,静默期每天重下成功一次就不
+    # 会标 stale——上游静默(末次 2026-10-13,读数 2026-12-22,已 70
+    # 天)不由这个值承担;#1169 的逐日重刷由 refresh_period_h=24 承担
+    # (便宜:静默期原样重下,缩水守卫不会误拒)。要不要调由所有者裁
+    # (四声明值待人裁)。
+    stale_days = 14                     # 清单文件提交间隔实测(见上,gh api 2026-12-22)
     refresh_period_h = 24               # 逐日尝试重刷(#1169);上游静默期原样重下
     reliability = 0.6                   # 档案值(dossier 2026-12-21:个人研究者
-                                        # 自产、按块 Reference 出处纪律,无机构
+                                        # 策展的来源混合、按块 Reference 出处纪律,无机构
                                         # 背书;phishing 面已有 7 源,本源按质量
                                         # 锚定位;四声明值等所有者点头)
     has_keys = True

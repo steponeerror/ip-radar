@@ -75,7 +75,7 @@ OLD_CATEGORIES = {
     "certsi_hashes": "threat",        # SI-CERT MISP 滚动导出恶意软件样本哈希(#1498,2026-12-20)
     "codelake": "threat",            # codelake Research 供应链恶意域名键源(#1455,blacklist / 档案 malware-distribution 无数据支撑)
     "malwarebazaar": "threat",        # abuse.ch MalwareBazaar 恶意软件样本哈希,纯键源(#1461,2026-12-20)
-    "validin_phish_feed": "threat",   # Mikhail Kasimov 的 Validin 平台自产钓鱼域名清单,纯键源(#1804,2026-12-22)
+    "validin_phish_feed": "threat",   # Mikhail Kasimov 作者策展的来源混合钓鱼域名清单,纯键源(#1804,2026-12-22)
     "jp_mobile_carriers": "asset",   # #1178(2026-12-18)   # 2026-12-18 日本四大运营商移动网段(#1178,is_mobile 轴首个生产者)
     "smet_nrd": "asset",        # 2026-12-19 smet.cz 新注册域名清单,只出属性(#1460,domain_reg_date 槽首产者)
     "spamdomains": "threat",   # 2026-12-19 spam/临时邮箱域名清单(#1448,零 IP 行带键源)
@@ -111,7 +111,7 @@ OLD_RELIABILITY = {
     "certsi_hashes": 0.9,      # SI-CERT 国家 CERT 一手导出(#1498),四声明值等所有者点头
     "codelake": 0.50,          # codelake 供应链恶意域名键源(#1455);地板:系数 0 列了但不背书,档案 0.4 会成负系数
     "malwarebazaar": 0.85,     # abuse.ch 运营方一手发布,同 threatfox 档(#1461),四声明值等所有者点头
-    "validin_phish_feed": 0.60, # Validin 平台自产钓鱼域名清单(#1804):档案值(dossier 2026-12-21),等所有者点头
+    "validin_phish_feed": 0.60, # 作者策展的来源混合钓鱼域名清单(#1804):档案值(dossier 2026-12-21),等所有者点头
     "aprensec_malware": 0.70,  # Aprensec 恶意软件哈希 feed(#1450):双独立来源准入 + research 列具名归因,小型商业公司无第三方口碑(待人裁)
     "phishunt": 0.60,  # phishunt.io 自动管线 + suspicious 口径(#1449;等所有者点头)
     "scanner_ranges": 0.90,    # SR-T1 扫描器厂商自报段(2026-10-26,MISP 镜像一跳折档)
