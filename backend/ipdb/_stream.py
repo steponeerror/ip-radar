@@ -294,74 +294,91 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
     cur_batch: list | None = None   # 正在提交、尚未入窗的片(#1302:崩在
     # submit 上时这片已从迭代器取出,退路必须把它的行也补查,不能丢)
     try:
-        exhausted = False
-        while fut_to_chunk or not exhausted:
-            # 在途窗口:在飞片数不足 K 且迭代器还有余量才补交。提交期与
-            # 等待期合并成一个循环——发完任意一片(row 事件已 yield)后
-            # 才从迭代器补下一片,K ≥ 池 worker 数即打满吞吐。
-            while len(fut_to_chunk) < _batch_pool.STREAM_WINDOW and not exhausted:
-                batch = list(itertools.islice(it, chunk_size))
-                if not batch:
-                    exhausted = True
-                    break
-                cur_batch = batch
-                idxs = [idx for idx, _ in batch]
-                ips = [ip for _, ip in batch]
-                fut = loop.run_in_executor(pool, _batch_pool._work_chunk, ips, allowed)
-                cur_batch = None
-                fut_to_chunk[fut] = (idxs, ips)
-            if not fut_to_chunk:
-                break
-            finished, _pending = await asyncio.wait(
-                set(fut_to_chunk), return_when=asyncio.FIRST_COMPLETED)
-            for fut in finished:
-                idxs, _ = fut_to_chunk[fut]
-                dicts = fut.result()
-                for idx, d in zip(idxs, dicts):
-                    yield orjson.dumps(_row_event(idx, d)) + b"\n"
-                del fut_to_chunk[fut]   # 行发完出窗,输入侧引用随释
-                done_count += len(dicts)
-                yield orjson.dumps(
-                    _progress_event(min(done_count, total), total)) + b"\n"
-            await asyncio.sleep(0)
-    except BrokenProcessPool:
-        pool_broken = True
-        logging.getLogger(__name__).warning(
-            "stream batch pool broke; re-querying un-emitted chunks inline")
-        # (#1302)提交/等待两期崩池统一成一条退路:fut_to_chunk 里此刻
-        # 全是没发完的片(行发完的已出窗),加上迭代器里还没提交的尾部,拼成流
-        # 走 inline 补查。done_start = 已吐计数 = done_count(残局续发,
-        # 进度不回跳;旧提交期退路的「进度归零从头重流」随之消失——
-        # 所有者裁 2026-12-18 接受)。LazyExpansion.__iter__ 每次返回新
-        # 生成器,重 iter(expansion) 会从 idx 0 重查、重复已发行,所以
-        # 未提交尾部必须沿同一个 it 继续 islice。
-        def _un_emitted():
-            if cur_batch is not None:
-                yield from cur_batch
-            for idxs, ips in fut_to_chunk.values():
-                for idx, ip in zip(idxs, ips):
-                    yield (idx, ip)
-            while True:
-                batch = list(itertools.islice(it, chunk_size))
-                if not batch:
-                    return
-                yield from batch
+        # (#1797 T4a-1)换池后旧池 shutdown 再提交抛 RuntimeError
+        # (is_shutdown_error 钉 concurrent.futures 原话)——与崩池同走
+        # 这一条退路。内层 try 只接 BPP 与关池异常;其余 RuntimeError
+        # 从内层 except re-raise,由外层 except Exception 接成
+        # done-error(与改动前同一语义;嵌套一层 re-raise 才能被外层接住)。
         try:
-            async for evt in _emit_chunks(
-                    _un_emitted(), total, done_start=done_count,
-                    allowed=allowed):
-                yield evt
-        except Exception as e:
-            logging.getLogger(__name__).exception(
-                "pool-fallback stream error")
-            _log_internal("pool-fallback", route)
-            yield (orjson.dumps(_done_event(
-                expansion.invalid, expansion.ipv6,
-                recognized=expansion.recognized or None,
-                key_type_disabled=_exp_key_type_disabled(expansion),
-                error=str(e) or type(e).__name__,
-                code=ErrorCode.internal.value)) + b"\n")
-            return
+            exhausted = False
+            while fut_to_chunk or not exhausted:
+                # 在途窗口:在飞片数不足 K 且迭代器还有余量才补交。提交期与
+                # 等待期合并成一个循环——发完任意一片(row 事件已 yield)后
+                # 才从迭代器补下一片,K ≥ 池 worker 数即打满吞吐。
+                while len(fut_to_chunk) < _batch_pool.STREAM_WINDOW and not exhausted:
+                    batch = list(itertools.islice(it, chunk_size))
+                    if not batch:
+                        exhausted = True
+                        break
+                    cur_batch = batch
+                    idxs = [idx for idx, _ in batch]
+                    ips = [ip for _, ip in batch]
+                    fut = loop.run_in_executor(pool, _batch_pool._work_chunk, ips, allowed)
+                    cur_batch = None
+                    fut_to_chunk[fut] = (idxs, ips)
+                if not fut_to_chunk:
+                    break
+                finished, _pending = await asyncio.wait(
+                    set(fut_to_chunk), return_when=asyncio.FIRST_COMPLETED)
+                for fut in finished:
+                    idxs, _ = fut_to_chunk[fut]
+                    dicts = fut.result()
+                    for idx, d in zip(idxs, dicts):
+                        yield orjson.dumps(_row_event(idx, d)) + b"\n"
+                    del fut_to_chunk[fut]   # 行发完出窗,输入侧引用随释
+                    done_count += len(dicts)
+                    yield orjson.dumps(
+                            _progress_event(min(done_count, total), total)) + b"\n"
+                await asyncio.sleep(0)
+        except BrokenProcessPool:
+            pool_broken = True
+            logging.getLogger(__name__).warning(
+                "stream batch pool broke; re-querying un-emitted chunks inline")
+        except RuntimeError as pool_exc:
+            # BrokenProcessPool 是 BrokenExecutor(RuntimeError) 子类,
+            # 已被上一条接走;这里只剩关池异常(走崩池退路)与非崩池
+            # RuntimeError(re-raise 给外层 done-error,原语义)。
+            if not _batch_pool.is_shutdown_error(pool_exc):
+                raise
+            pool_broken = True
+            logging.getLogger(__name__).warning(
+                "stream batch pool broke (%s); re-querying un-emitted chunks inline",
+                type(pool_exc).__name__)
+        if pool_broken:
+            # (#1302)提交/等待两期崩池统一成一条退路:fut_to_chunk 里此刻
+            # 全是没发完的片(行发完的已出窗),加上迭代器里还没提交的尾部,拼成流
+            # 走 inline 补查。done_start = 已吐计数 = done_count(残局续发,
+            # 进度不回跳;旧提交期退路的「进度归零从头重流」随之消失——
+            # 所有者裁 2026-12-18 接受)。LazyExpansion.__iter__ 每次返回新
+            # 生成器,重 iter(expansion) 会从 idx 0 重查、重复已发行,所以
+            # 未提交尾部必须沿同一个 it 继续 islice。
+            def _un_emitted():
+                if cur_batch is not None:
+                    yield from cur_batch
+                for idxs, ips in fut_to_chunk.values():
+                    for idx, ip in zip(idxs, ips):
+                        yield (idx, ip)
+                while True:
+                    batch = list(itertools.islice(it, chunk_size))
+                    if not batch:
+                        return
+                    yield from batch
+            try:
+                async for evt in _emit_chunks(
+                        _un_emitted(), total, done_start=done_count,
+                        allowed=allowed):
+                    yield evt
+            except Exception as e:
+                logging.getLogger(__name__).exception(
+                    "pool-fallback stream error")
+                _log_internal("pool-fallback", route)
+                yield (orjson.dumps(_done_event(
+                    expansion.invalid, expansion.ipv6,
+                    recognized=expansion.recognized or None,
+                    key_type_disabled=_exp_key_type_disabled(expansion),
+                    error=str(e) or type(e).__name__,
+                    code=ErrorCode.internal.value)) + b"\n")
+                return
     except Exception as e:            # 非 BPP 异常: done-error 终态, 不静默截断
         logging.getLogger(__name__).exception("stream lookup error")
         _log_internal("pooled", route)

@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import functools
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from ipdb._types import LookupResult
@@ -516,6 +516,99 @@ def maybe_key_pool(cpu: int, ram_avail_mb: int,
     except Exception as e:
         _log.warning("key rows pool init failed: %s; inline mode", e)
         return None, "init failed"
+
+
+# ── #1797 T4a-1:建池提成函数 + 运行期换池 ──
+# 原 main.py lifespan 启动段的布局计算与建池逻辑原样搬进 build_pools
+# (lifespan 只调它 + set_pool/set_key_pool + 更新 _ACTIVE_LAYOUT)。
+class PoolSet(NamedTuple):
+    """一次建池的全部产物:两个执行器 + 布局数字。"""
+
+    pool: ProcessPoolExecutor | None
+    key_pool: ProcessPoolExecutor | None
+    key_reason: str
+    n: int
+    m: int
+    layout_source: str
+
+
+def build_pools(cpu: int, ram_avail_mb: int, env: dict) -> PoolSet:
+    """按主机形态建共享池(M>1,失败退 None)与键行池(共享池没有时
+    maybe_key_pool)。lifespan 启动与 recycle_pools 共用同一入口:#1797
+    设计要点——worker 是 spawn 的,新池启动时自己把注册表建全,换池即
+    让子进程看到新源,无需新逻辑。"""
+    n, m = resolve_layout(cpu, ram_avail_mb, env)
+    source = ("env" if (env.get("IPRADAR_WORKERS") or env.get("IPRADAR_BATCH_POOL")
+                        or env.get("IPRADAR_TOTAL_PROCS")) else "auto")
+    pool = None
+    if m > 1:
+        try:
+            import multiprocessing
+            ctx = multiprocessing.get_context("spawn")
+            pool = ProcessPoolExecutor(max_workers=m,
+                                       initializer=_init_worker,
+                                       mp_context=ctx)
+        except Exception as e:  # spawn failure -> inline mode, server still serves
+            _log.warning("batch pool init failed: %s; inline mode", e)
+            pool = None
+    if pool is not None:
+        key_pool, key_reason = None, "shared pool in use"
+    else:
+        key_pool, key_reason = maybe_key_pool(cpu, ram_avail_mb, env)
+    return PoolSet(pool=pool, key_pool=key_pool, key_reason=key_reason,
+                   n=n, m=m, layout_source=source)
+
+
+def _pools_mode(pool, key_pool) -> str:
+    if pool is not None and key_pool is not None:
+        return "both"
+    if pool is not None:
+        return "shared"
+    if key_pool is not None:
+        return "key"
+    return "none"
+
+
+def recycle_pools() -> dict:
+    """#1797 T4a-1 换池:先建新池,成功才换指针,再对旧池
+    shutdown(wait=False)。旧池上已提交的分片照常算完;关池后再往它
+    提交会抛 RuntimeError(is_shutdown_error 钉),_stream 走崩池退路。
+    build_pools 抛任何异常都不换指针、不关旧池,返回 rebuilt=False 带
+    原因(与启动建池失败退回主进程同一条退路)。两个池都没有时返回
+    mode="none"。_ACTIVE_LAYOUT 的更新留在 main.py 侧做(本模块不能
+    import main,会循环)。第 4 张的接口调本函数,返回形状勿改。"""
+    old_pool = get_pool()
+    old_key_pool = get_key_pool()
+    if old_pool is None and old_key_pool is None:
+        return {"attempted": False, "rebuilt": False, "mode": "none",
+                "reason": "no pools to recycle",
+                "n": None, "m": None, "layout_source": None}
+    cpu, ram = detect_host()
+    try:
+        fresh = build_pools(cpu, ram, os.environ)
+    except Exception as e:
+        return {"attempted": True, "rebuilt": False,
+                "mode": _pools_mode(old_pool, old_key_pool),
+                "reason": str(e),
+                "n": None, "m": None, "layout_source": None}
+    set_pool(fresh.pool)
+    set_key_pool(fresh.key_pool)
+    if old_pool is not None:
+        old_pool.shutdown(wait=False)
+    if old_key_pool is not None:
+        old_key_pool.shutdown(wait=False)
+    return {"attempted": True, "rebuilt": True,
+            "mode": _pools_mode(fresh.pool, fresh.key_pool),
+            "reason": None,
+            "n": fresh.n, "m": fresh.m, "layout_source": fresh.layout_source}
+
+
+def is_shutdown_error(exc: BaseException) -> bool:
+    """concurrent.futures 的 Executor.submit 在 shutdown 后抛
+    RuntimeError("cannot schedule new futures after shutdown")——按这句
+    原话钉匹配(测试 25 用真 ThreadPoolExecutor 的真异常;标准库改话
+    该测试先红),不手抄字符串构造异常。"""
+    return isinstance(exc, RuntimeError) and "after shutdown" in str(exc)
 
 
 # fan_out_lookup 已删(grill Q7 裁决 2026-10-11:零生产调用 + 签名丢 allowed

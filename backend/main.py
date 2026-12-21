@@ -727,10 +727,6 @@ async def lifespan(app: FastAPI):
     _ensure_ssd_cache_warm()
     cpu, ram = _batch_pool.detect_host()
     env = os.environ
-    N, M = _batch_pool.resolve_layout(cpu, ram, env)
-    source = "env" if (env.get("IPRADAR_WORKERS") or env.get("IPRADAR_BATCH_POOL")
-                       or env.get("IPRADAR_TOTAL_PROCS")) else "auto"
-    _ACTIVE_LAYOUT.update(n_workers=N, m_pool=M, source=source)
     # 公共后缀表预热(#678 B3,B1 评审 E):首次用表约 20ms 加载窗,
     # 别让它落在 fork 之前(池子是 spawn,这是零成本保险),第一个带
     # 域名的请求也不付这笔钱。数据文件缺了在 import 期就炸(_psl.py
@@ -740,29 +736,20 @@ async def lifespan(app: FastAPI):
         _ipdb_psl._load()
     except Exception as e:
         logging.getLogger(__name__).warning(f"public suffix list preload failed: {e}")
-    pool = None
-    if M > 1:
-        try:
-            ctx = multiprocessing.get_context("spawn")
-            pool = ProcessPoolExecutor(max_workers=M,
-                                       initializer=_batch_pool._init_worker,
-                                       mp_context=ctx)
-        except Exception as e:  # spawn failure -> inline mode, server still serves
-            logging.getLogger(__name__).warning(f"batch pool init failed: {e}; inline mode")
-            pool = None
-    _batch_pool.set_pool(pool)
-    # #1197:键行批执行器。共享池没建出来(M=1,如演示站 2 核)时,按
-    # 主机形态补一个 1 worker 的键行专用池;判断与建池在
-    # _batch_pool.maybe_key_pool,这里只调用、设置、打日志。
-    if pool is not None:
-        key_pool, key_reason = None, "shared pool in use"
-    else:
-        key_pool, key_reason = _batch_pool.maybe_key_pool(cpu, ram, env)
-    _batch_pool.set_key_pool(key_pool)
+    # #1797 T4a-1:建池逻辑提成 _batch_pool.build_pools(recycle_pools 共用
+    # 同一入口;换池后 worker 是 spawn 的,新池自己把注册表建全)。这里只
+    # 调用 + set_pool/set_key_pool + 更新 _ACTIVE_LAYOUT + 打日志。
+    pools = _batch_pool.build_pools(cpu, ram, env)
+    _ACTIVE_LAYOUT.update(n_workers=pools.n, m_pool=pools.m,
+                          source=pools.layout_source)
+    _batch_pool.set_pool(pools.pool)
+    # #1197:键行批执行器。共享池没建出来(M=1,如演示站 2 核)时,
+    # build_pools 内部按主机形态补一个 1 worker 的键行专用池。
+    _batch_pool.set_key_pool(pools.key_pool)
     logging.getLogger(__name__).info(
         "key rows executor: %s (%s)",
-        "process pool" if key_pool is not None else "inline threads",
-        key_reason)
+        "process pool" if pools.key_pool is not None else "inline threads",
+        pools.key_reason)
     # admin 认证层(spec 2026-09-21 §6):幂等建表 + 引导 admin(无密码环境变量
     # 则不建,路由层 fail-closed 503)。放在启动段末尾,不阻塞查询门。
     await _ipdb_auth.init_auth_db()
@@ -787,12 +774,16 @@ async def lifespan(app: FastAPI):
             _scheduler_stop.set()
         if _valve_stop is not None:
             _valve_stop.set()
-        if pool is not None:
+        # #1797 T4a-1:关停现读 get_pool()——运行期换过池后,启动时的
+        # 局部变量指的已是旧池,不能再靠它关新池(测试 27)。测试往
+        # get_pool 塞的假池没有 shutdown,只关真执行器。
+        pool = _batch_pool.get_pool()
+        if pool is not None and hasattr(pool, "shutdown"):
             pool.shutdown(wait=False)
         _batch_pool.set_pool(None)
         # #1197:键行池对称关停。
         key_pool = _batch_pool.get_key_pool()
-        if key_pool is not None:
+        if key_pool is not None and hasattr(key_pool, "shutdown"):
             key_pool.shutdown(wait=False)
         _batch_pool.set_key_pool(None)
         # #909:退出前释放查询侧只读 LMDB 句柄(open_env_read 的进程内
