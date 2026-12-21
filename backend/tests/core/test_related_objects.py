@@ -34,6 +34,10 @@ from ipdb._sources._base import CsvSource
 
 import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
 
+# #1742 署名守卫用:模块导入时(任何 fixture 换源之前)的关系源快照。
+from ipdb import _registry as _stix_guard_registry
+_STIX_REL_SRC_SNAPSHOT = list(_stix_guard_registry.sources())
+
 
 # 全部用合法 STIX id(<type>--<uuid>):stix2 会对 bundle 里的对象、
 # 我们产关系的 source_ref / target_ref 做 id 校验,假 id 会让合法性
@@ -670,10 +674,10 @@ def test_stix_relationship_sources_must_declare_attribution():
     已删;能走到「我们产的 indicates」署名路径的关系源
     (has_related_objects=True)必须带声明 —— 拿掉任何一个源的
     attribution 本测试即红(许可违规在测试层响,不再只靠运行时
-    warning)。缺 name / url 同判不合法(声明存在但拼不出署名)。"""
-    from ipdb import _registry
+    warning)。缺 name / url 同判不合法(声明存在但拼不出署名)。
+    名单在模块导入时(任何 fixture 换源之前)快照,防测试顺序漂。"""
     offenders = []
-    for s in _registry.sources():
+    for s in _STIX_REL_SRC_SNAPSHOT:
         if not getattr(s, "has_related_objects", False):
             continue
         a = getattr(s, "attribution", None)
