@@ -22,6 +22,7 @@
 """
 import argparse
 import json
+import logging
 import os
 import random
 import secrets
@@ -54,6 +55,30 @@ from .pairwise import pairwise_oc, source_pair_sets
 from .report import write_report
 from .suite import run_suite, write_model_report
 from .verdict import assess
+
+
+def _warn_gate_report_in_mirror() -> None:
+    """#1754 回修评审 P1-1 第二道防线(不改行为,只提醒):gate 报告落点
+    report_dir() 若随 IP_RADAR_DATA_DIR 落进 gate 镜像工作副本
+    (.eval-gate-mirror 类目录),镜像 sync 的 --delete-after 只豁免候选名,
+    跑第二个候选的 gate / 重跑会清掉上一份 gate 报告(gate 报告必附 PR
+    的硬门证据 = 证据灭失)。命中时启动打一条 WARNING,提醒显式设
+    IP_RADAR_EVAL_DIR 把报告根指回持久目录(主检出 backend/data/eval)。
+    SKILL.md 的 gate 命令已补显式 env(第一道防线);此处只对「名字含
+    mirror 或路径在 .eval-* 下」的镜像目录形态告警。"""
+    from .._paths import data_dir   # call-time 解析,cli_config.registry_data_dir 同律
+    rd, data = report_dir(), data_dir()
+    try:
+        rd.relative_to(data)
+    except ValueError:
+        return
+    if any("mirror" in seg.lower() or seg.startswith(".eval-")
+           for seg in data.parts):
+        logging.getLogger(__name__).warning(
+            "gate 报告目录 %s 落在镜像数据目录 %s 之下:镜像 sync 的 "
+            "--delete-after 会清掉非候选文件,重跑 gate 会删掉上一份 gate "
+            "报告;请显式设 IP_RADAR_EVAL_DIR 指回持久报告根",
+            rd, data)
 
 _PKG_DIR = Path(__file__).resolve().parent              # backend/ipdb/_eval
 _REPO_ROOT = _PKG_DIR.parents[2]                        # _eval -> ipdb -> backend -> repo root
@@ -833,8 +858,9 @@ def main(argv=None):
     if argv and argv[0] == "mirror-sync":
         sys.exit(mirror_sync_cli(argv[1:]))
     cfg = load_config(argv)
-
-    # --temporal 只读已落盘 model 历史,不碰 registry/DB —— 前置于 load_db
+    if cfg.gate:
+        # P1-1 防线:gate 流程才看报告落点(其余子命令报告落镜像无害面另议)
+        _warn_gate_report_in_mirror()
     if cfg.temporal:
         from .temporal import temporal_report
         rep = temporal_report(REPORT_DIR / "model", out_dir=REPORT_DIR)

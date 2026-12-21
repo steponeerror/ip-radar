@@ -33,9 +33,9 @@ from pathlib import Path
 import pytest
 
 # ── 冻结件期望值(独立真源)──
-# 兜底目录 = #140 时期实测闭集五值(动态目录失败时的闭集,逐字保留)
-FALLBACK_CATALOG = {"zai-coding-cn": ["glm-4.6v", "glm-5.3", "glm-5.3-flash",
-                                      "glm-5.3-highspeed", "glm-5.3-flashx"]}
+# 兜底目录 = pi-ai 1.10.0 实测闭集三值(2026-12-21 #1726 lockfile 升级复测,
+# 动态目录失败时的闭集)
+FALLBACK_CATALOG = {"zai-coding-cn": ["glm-5.3", "glm-5.3-flash", "glm-5.4"]}
 # models.mjs DEFAULTS 逐字(独立抄录,不导入被测模块;裸值归 zai)
 DEFAULT_HEALTH = "zai-coding-cn/glm-5.3-flash"
 DEFAULT_DISCOVER = "zai-coding-cn/glm-5.3"
@@ -125,13 +125,13 @@ def test_status_catalog_ttl_cache_single_dump(cfg, ops_env, fake_catalog):
 
 
 def test_status_catalog_failure_falls_back_closed_set(cfg, ops_env, monkeypatch):
-    """dump 失败(node 缺失/cmd 炸)→ 兜底 #140 五值闭集 + catalog_source=
+    """dump 失败(node 缺失/cmd 炸)→ 兜底闭集(pi-ai 1.10.0 实测三值)+ catalog_source=
     fallback;校验门同用兜底目录(zai 可配、别家 422)。"""
     monkeypatch.setenv("IP_RADAR_OPS_CATALOG_CMD", f"{sys.executable} -c 'import sys; sys.exit(3)'")
     st = cfg.status()
     assert st["catalog"] == _fallback_shape(FALLBACK_CATALOG)
     assert st["catalog_source"] == "fallback"
-    cfg.update(model_health="glm-4.6v")  # 兜底目录内 zai 裸值可配
+    cfg.update(model_health="glm-5.4")  # 兜底目录内 zai 裸值可配
     with pytest.raises(ValueError):
         cfg.update(model_health="anthropic/claude-x")
 

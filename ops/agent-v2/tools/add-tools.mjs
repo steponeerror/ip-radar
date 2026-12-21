@@ -21,7 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { defineTool } from "@earendil-works/pi-durable";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 
 const execFileP = promisify(execFileCb);
 

@@ -98,7 +98,8 @@ test("①锁冲突拒跑:库有在飞任务+锁被人持,B 另一入口 exit 16,
     const rows = ro.prepare("SELECT id, kind, record FROM tasks").all();
     ro.close();
     const task = rows.map((r) => ({ r, rec: JSON.parse(r.record) }))
-      .find(({ r, rec }) => rec?.input?.roundId === id && JSON.parse(r.kind) === "ops-health-round");
+      // pi-durable 1.10.0 schema v3 起 kind 列存纯文本(不再 JSON 字面量,migrations.js plainIndexedStrings)
+      .find(({ r, rec }) => rec?.input?.roundId === id && r.kind === "ops-health-round");
     assert.ok(task, `应找到本轮轮任务行(rows=${rows.length})`);
     // 第二步:轮任务行置回 running 态(在飞语义)。startedAt 不手写——record 原样保留
     // 引擎自己写的顶层毫秒(#600/#558 同判例:手写夹具与实现共享同一错误假设,旧版在
@@ -184,8 +185,9 @@ test("③同 requestId 双提交:同 submission id,库里该 request 恰一行,�
       ]);
       assert.equal(s1.id, s2.id, "双提交同 requestId 返回同 submission(不重复建)");
       const ro = new DatabaseSync(dbPath, { readOnly: true });
-      // request_id 列=encodeIndexedString 存形(JSON.stringify,storage.js:10、598)——同形对参
-      const rows = ro.prepare("SELECT id FROM submissions WHERE request_id = ?").all(JSON.stringify(req));
+      // request_id 列:pi-durable 1.10.0 schema v3 起存纯文本(不再 JSON 字面量,migrations.js
+      // plainIndexedStrings:UPDATE submissions SET request_id = json_extract(request_id, '$'))——同形对参
+      const rows = ro.prepare("SELECT id FROM submissions WHERE request_id = ?").all(req);
       ro.close();
       assert.equal(rows.length, 1, `该 request 恰一行 submission(实得 ${rows.length})`);
     } finally { await harness.close(context); }

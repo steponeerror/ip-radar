@@ -28,7 +28,7 @@
 // registry 红线(票 #225 判例):不装内建 CodingTools——本扩展只含上述三只自有领域工具,
 // 全只读(annotations.readOnlyHint),模型无 bash/write/edit 面。
 import { defineTool } from "@earendil-works/pi-durable";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import fs from "node:fs";
 import path from "node:path";
 import {

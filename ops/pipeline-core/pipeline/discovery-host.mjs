@@ -19,7 +19,7 @@
 //     (键名由 T1 定,构造器只出值);breaker 快照仍走既有 readings.breaker。
 import fs from "node:fs";
 import path from "node:path";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { discoveryMethods } from "../tools/discovery.mjs";
 import { BREAKER_CHANNELS, mkBreaker, readBreakerKnobs } from "../tools/breaker.mjs";
 import { B } from "../tools/shared.mjs";
