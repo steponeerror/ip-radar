@@ -320,7 +320,15 @@ class RansomwareLiveSource(Source):
     name = "ransomware_live"
     # #1622 数据许可声明(已有 i18n 文案 sources.detail.attributionLicense(ransomware_live 落此键)=「CC BY 4.0(要求署名)」)
     data_license = "CC-BY-4.0"
-    attribution = {"name": "Ransomware.live", "url": "https://www.ransomware.live"}
+    # license_note(#1742):许可限制句,STIX 导出「我们产的 indicates」关系
+    # 的 external_references.description 组成部分(前缀 "Source: <name>" 由
+    # 导出侧拼;署名单一出处 = 本声明,#1742 后导出侧不再有第二份署名表)。
+    attribution = {
+        "name": "Ransomware.live",
+        "url": "https://www.ransomware.live",
+        "license_note": ("non-commercial use only; commercial deployments "
+                         "need written permission from Ransomware.live"),
+    }
     category = "threat"
     fields = ("is_malicious",)
     verdict = "malicious"
