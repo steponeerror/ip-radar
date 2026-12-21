@@ -171,12 +171,13 @@ def judge(cur: dict, base: dict | None) -> bool:
     r = cur["build"]["seconds"] / base["build"]["seconds"]
     # 相对帽(#1648):cur.peak_rss_mb ≤ 基线峰值 × rss_x,随基线重冻自动缩放。
     # 基线缺 peak_rss 字段(如旧格式基线)时按「无法判定」记 SKIP——不猜数,
-    # 宁少算勿多算(项目哲学 3):缺证据的格不能既不判红也不当 FAIL。
-    base_rss = base.get("build", {}).get("peak_rss_mb")
-    if base_rss is None:
+    # 宁少算勿多算(项目哲学 3):缺证据的格不判红、也不算作过,只记 SKIP 并说明。
+    # 基线峰值缺字段或为 0 都算「无法判定」,不拿别的数代(0 也不能做除数)。
+    base_rss = base["build"].get("peak_rss_mb")
+    if not base_rss:
         f1 = True
         print(f"  SKIP build.rss: cur={cur['build']['peak_rss_mb']:.0f}MB — "
-              f"基线缺 build.peak_rss_mb 字段,无法判定相对帽(≤{GATE['rss_x']}x),"
+              f"基线缺 build.peak_rss_mb 字段或为 0,无法判定相对帽(≤{GATE['rss_x']}x),"
               f"不猜数:该格不计入判定")
     else:
         f1 = cur["build"]["peak_rss_mb"] <= base_rss * GATE["rss_x"]
