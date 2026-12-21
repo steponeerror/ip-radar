@@ -355,7 +355,27 @@ def test_site_block_logs_access_to_file_1749():
     assert _line_with("output file /var/log/caddy/access.log {") is not None
     assert _line_with("roll_size").lstrip() == "roll_size 50MiB"
     assert _line_with("roll_keep").lstrip() == "roll_keep 8"
-    assert _line_with("format json").lstrip() == "format json"
     # 裸 `log` 行不得再出现(否则访问日志仍进 journald,改动无效)。
     bare = [l for l in section_lines if l.lstrip() == "log"]
     assert bare == [], f"bare `log` directive still present: {bare}"
+
+
+def test_log_block_redacts_sensitive_headers_1749():
+    # #1763 回修:format filter(Caddy ≥2.6)wrap json,四个敏感头逐字
+    # DELETE。Cookie / Authorization 入站鉴权真实在用(api_key_dep 走
+    # Authorization Bearer;admin 会话走 Cookie);X-Api-Key 本仓后端入站
+    # 不用、列作纵深防御;Set-Cookie 是响应侧对应件。
+    section_lines = ctd.normalize(ctd.extract_site_section(_template_text()))
+    idx = section_lines.index(next(l for l in section_lines if l.lstrip() == "log {"))
+    assert section_lines[idx + 1].lstrip() == "output file /var/log/caddy/access.log {"
+    assert any(l.lstrip() == "format filter {" for l in section_lines)
+    assert not any(l.lstrip() == "format json" for l in section_lines), \
+        "bare format json still present — sensitive headers would be logged verbatim"
+    for header in (
+        "request.headers.Cookie",
+        "request.headers.Authorization",
+        "request.headers.X-Api-Key",
+        "response.headers.Set-Cookie",
+    ):
+        matches = [l.strip() for l in section_lines if l.strip() == f"delete {header}"]
+        assert matches == [f"delete {header}"], f"expected exactly one `delete {header}` line, got {matches}"
