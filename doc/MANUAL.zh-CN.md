@@ -650,7 +650,7 @@ docker compose up -d --build ipradar
 | netapi | [NetAPI](https://netapi.com/compromised-ips/) | 蜜罐的攻击者记录（48 小时窗口，带攻击类型、ATT&CK 和 CVE；CC BY 4.0） | |
 | netapi_domains | [NetAPI](https://netapi.com/compromised-urls/) | 被攻陷域名清单（sinkhole 与钓鱼，三类，只有域名行；CC BY 4.0） | |
 | codelake | [codelake Research](https://research.codelake.dev/feeds/) | 供应链已确认恶意包联系过的 C2 / 回传域名，逐行带包名 + 版本 + 首见日期（只有域名行；Free to use，致谢非必须） | |
-| codelake_hashes | [codelake Research](https://research.codelake.dev/feeds/) | 同一供应链已确认恶意包语料出的恶意 sha256 哈希，hourly 再生（只有哈希行；Free to use，致谢非必须） | |
+| codelake_hashes | [codelake Research](https://research.codelake.dev/feeds/) | 同一供应链已确认恶意包集合出的恶意 sha256 哈希，hourly 再生（只有哈希行；Free to use，致谢非必须） | |
 | spamdomains | [tsirolnik/spam-domains-list](https://github.com/tsirolnik/spam-domains-list) | 垃圾邮件 / 临时邮箱域名清单（只有域名行、没有 IP 行；MIT） | |
 | loldrivers | [LOLDrivers](https://www.loldrivers.io/) | 已知漏洞 / 恶意 Windows 驱动的样本哈希（MD5/SHA1/SHA256，只有哈希行、没有 IP 行；漏洞驱动判可疑；Apache-2.0） | |
 | phishunt | [phishunt.io](https://phishunt.io/feed.txt) | 实时可疑钓鱼 / 诈骗网址清单（URL + 派生域名行，无 IP 行；出版方口径为「suspicious」、置信不总是 100%；CC0 1.0） | |
