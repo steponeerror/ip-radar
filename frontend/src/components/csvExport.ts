@@ -258,6 +258,14 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
     url: "https://threatcluster.io",
     licenseKey: "sources.detail.attributionLicenseThreatcluster",
   },
+  // #1805:GPL-3.0(#1651 许可证据:repos API license.spdx_id 逐字 + 仓根
+  // LICENSE 全文);GPL 对再分发的署名与许可声明义务硬性,先照
+  // smet_nrd 同款缺省行(名字 + 链接);相同方式共享对导出面怎么落
+  // 待所有者裁(PR #1823 问题 3,#1823 评审 P1-4)
+  unit42_timely_iocs: {
+    name: "Palo Alto Networks Unit 42",
+    url: "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel",
+  },
 };
 
 // 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式

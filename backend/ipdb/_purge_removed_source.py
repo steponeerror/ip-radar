@@ -55,6 +55,12 @@ _SIDECAR_SUFFIXES = (".ptr", ".count", ".cov", ".disjoint", ".rev", ".plens")
 # (<filename>.strkeys.lmdb,与 IP 库同一套布局)。
 _FAMILY_BASE_SUFFIXES = (".lmdb", ".v6.lmdb", ".strkeys.lmdb")
 
+# 目录型源自管 download 的三族回滚/暂存件(#1823 评审 P2-9):unit42_
+# timely_iocs.download() 用 <name>.old / <name>.staging / <name>.tar.gz.dl
+# (目录/目录/文件);不认的话撤源后是永久残留(#1326 同一理由)。仍是
+# 精确名加固定后缀,不做前缀通配。
+_SIBLING_SUFFIXES = (".old", ".staging", ".tar.gz.dl")
+
 def _new_staging_re(name: str):
     """崩溃遗留暂存件:<name><族后缀>[<sidecar 后缀>].new.<pid>
     (_write_staged 的落盘形态);名字逐字拼入并转义,只认该源自己的。"""
@@ -126,6 +132,10 @@ def purge_targets(name: str, root: Path) -> list[Path]:
         targets.append(raw)
     elif raw.is_dir() and _has_family_entries(name, root):
         targets.append(raw)
+    for s in _SIBLING_SUFFIXES:
+        p = root / (name + s)
+        if p.is_file() or p.is_dir() or p.is_symlink():
+            targets.append(p)
     for suffix in _FAMILY_BASE_SUFFIXES:
         base_name = name + suffix
         for s in _SIDECAR_SUFFIXES:

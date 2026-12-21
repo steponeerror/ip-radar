@@ -9,12 +9,18 @@ NOTES / DETAILS / INDICATORS 分节),非机读表。下载 = 整仓 tarball
 的目录型源同式);原始文件逐字节保真,可随时重下(证据永不灭失)。
 
 解析口径(宁少算):只收**子弹行**(`- ` / `-- ` 开头)首 token 严格形如
-①32/40/64 位十六进制(哈希)、②`hxxp[:][:]//` 或 `http(s)://` 开头(网址,
-defang 解码)、③defang 或裸 IPv4(IP 行)、④defang 或裸域名(域名键;
-末段纯字母,可执行文件扩展名排除)。散文行(Received 头、时间线、注册表
-路径)不匹配即跳过计数,不抛;全库 488 个活动档 2026-12-22 实测:域名
-4,108 / 网址 3,246 / 哈希 1,987 / IP 57(原型脚本 /tmp/1805-unit42/proto.py
-对整仓 tarball 实测,后收参照链接与可执行名排除后入库面更小)。
+①32/40/64 位十六进制(哈希)、②`http(s)://` 或 defang scheme(hxxp /
+hxxp[:] 任意混斜杠数,#1823 评审 P1-1)开头的网址、③defang 或裸 IPv4
+(含 ip:port 形)、④defang 或裸域名(域名键;末段纯字母,可执行文件扩
+展名排除);另收三种实档变形:哈希标签行(`- SHA256 hash: <hex>`)、
+日期前缀子弹(`- YYYY-MM-DD: <token>`)、ip:port(端口进 extra.port)。
+散文行(Received 头、时间线、注册表路径)不匹配即跳过计数,不抛;整仓
+477 个 .txt 活动档 2026-12-22 实测(修后口径):域名 4,452 / 网址 2,951 /
+哈希 2,771 / IP 行 1,621(含 ip:port)。整仓根级条目 488 个,其中 6 个
+.md 活动档与 1 个无扩展名活动档被 `*.txt` 过滤丢弃(取舍待人裁,
+#1823 评审 P2-4;清单:2022-05-15-IOCs-for-Deadbolt-Ransomware.md 等 6 份
++ 2026-02-27-IOCs-for-Alloy-Taurus-infrastructure);档名只有年份的活动档
+(`2024-Boggy-…`)last_seen 不填,衰减关闭。
 
 两道参照面排除(实测 2026-12-22,见上方计数):
 - 网址参照主机闭集(linkedin / x / twitter / t.me / github / google docs /
@@ -33,8 +39,13 @@ defang 解码)、③defang 或裸 IPv4(IP 行)、④defang 或裸域名(域名�
 `extra`:activity(文件名 stem,日期前缀剥掉;家族 / 活动标注就在活动名里,
 本源的核心价值 = 「按家族 / 活动标注的域名」格)+ description(子弹行行尾
 括注,原样保留,≤200 字符)。
-网址行主机是域名时再出一个域名键共用同一份证据(urlhaus / artex 同款);
-主机是 IP 字面量时只出网址键,不拆 IP 产 IP 行。
+网址行只出网址键,**不派生域名键**(#1823 评审 P0:语料实证大量网址
+把载荷放在良性共享基建上——www.facebook.com / mega.nz / discord.com /
+api.telegram.org / raw.githubusercontent.com / www.youtube.com /
+drive.google.com / www.dropbox.com / storage.googleapis.com 均被旧实现
+派生成 malicious 域名键,宁少算被打破);域名键只在条目本身是域名类
+指标(域名子弹行)时出,threatfox 先例(#678 切法:键遍只对 ioc_type
+domain 行产域名键,url 行不派生)。
 """
 
 import logging
@@ -75,14 +86,18 @@ _BULLET_RE = re.compile(r"^\s*-{1,2}\s+(\S+)(.*)$")
 _HEX_TOKEN_RE = re.compile(
     r"^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})$", re.IGNORECASE)
 
-# 网址首 token:defang(hxxp/hxxp[:]//)或裸 http(s)://。
-_URL_TOKEN_RE = re.compile(r"^(?:h(?:xx|x)?p(?:s)?\[:\]//|https?://)",
+# 网址首 token:defang 或裸 scheme + 斜杠。斜杠数与 defang 混用形式都收
+# (#1823 评审 P1-1:语料 815 条 `hxxps://…`(scheme defang、斜杠裸)与
+# `hxxps[:]///…`(三斜杠)旧正则全漏);`[:]?` / `/+` 各自放宽,解码后
+# 统一坍缩多斜杠(见 _undefang)。
+_URL_TOKEN_RE = re.compile(r"^(?:https?://|h(?:xx|x)?p(?:s)?(?:\[:\]|:)/+)",
                            re.IGNORECASE)
 
 # IPv4:defang(`96.62[.]217[.]74`)或裸,分隔符可逐个混用(实档里常见只
-# defang 末段);八位组逐个核(999 拒)。
-_DEFANG_IP_RE = re.compile(r"^(\d{1,3}(?:(?:\[\.\]|\.)\d{1,3}){3})\.?$")
-_PLAIN_IP_RE = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){3})\.?$")
+# defang 末段);八位组逐个核(999 拒)。带端口形(`82.221.136.26:443`,
+# Emotet 档实测)也收:IP 入库,端口进 extra(#1823 评审 P2-2)。
+_DEFANG_IP_RE = re.compile(r"^(\d{1,3}(?:(?:\[\.\]|\.)\d{1,3}){3})(?::(\d{1,5}))?\.?$")
+_PLAIN_IP_RE = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?\.?$")
 
 # 域名首 token:每个标签首尾字母数字,标签间分隔符逐个混用 `[.]`(defang)
 # 或 `.`;末标签须纯字母(挡 IP 串与版本号;TLD 是可注册域的前提)。
@@ -93,17 +108,25 @@ _PLAIN_DOMAIN_RE = re.compile(
     r"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+\.?$")
 
+# 哈希标签行(`- SHA256 hash: <64hex>`,GootLoader / IcedID 档实测
+# #1823 评审 P2-2):首 token 是算法名,值在行内找。
+_HASH_LABEL_RE = re.compile(r"^(?:SHA-?(?:256|1)|MD5)$", re.IGNORECASE)
+_HEX_FIND_RE = re.compile(
+    r"(?:[0-9a-f]{64}|[0-9a-f]{40}|[0-9a-f]{32})", re.IGNORECASE)
+# 交替按长度降序:32 位在前会把 64 位值截成前 32(2026-12-22 实测踩)。
+
+# 日期前缀子弹(`- 2024-06-29: <token>`,guide-orientation 档实测
+# #1823 评审 P2-2):首 token 是日期,IOC 在冒号后。
+_DATE_TOKEN_RE = re.compile(r"^\d{4}-\d{2}-\d{2}:?$")
 # 可执行文件扩展名闭集(非可注册 gTLD):老档防御建议节列的工具名。
-# `.zip` / `.one` / `.cfd` 是真实 gTLD,刻意不在表里(攻击者在用,
-# docstring 排除段)。
 _FILE_EXTS = frozenset({
     "exe", "dll", "vbs", "ps1", "bat", "hta", "lnk", "chm", "jar", "dat",
     "bin", "sys", "ocx", "msi", "iso", "rar", "7z", "doc", "docx", "one",
     "jsp", "asp", "aspx", "tmp", "txt", "log", "json", "xml", "ini", "cfg",
 })
-# one/doc/docx:OneNote / Word 附件样本名(`doc_0322.one`);它们虽也是
-# gTLD(one),但首 token 是文件名形状时宁可少算——`03.22.2023.one` 的
-# 首标签以数字开头,已被域名标签规则挡;`x.one` 形状的裸名误收风险接受。
+# one/doc/docx:OneNote / Word 附件样本名(`doc_0322.one`);one 虽是
+# gTLD,但首 token 是文件名形状时宁可少算——`03.22.2023.one` 的首标签
+# 以数字开头,已被域名标签规则挡;`x.one` 形状的裸名误收风险接受。
 # txt/log/json/...:报告附件名(`k-15b4ea.txt` MITM kit 档名,2026-12-22
 # 实测误收判例)。
 
@@ -115,7 +138,8 @@ _ONION_TLD = "onion"
 _PACKAGE_FIRST_LABELS = frozenset({"com", "org", "edu", "net"})
 
 # 参照链接主机闭集:REFERENCES / 文内出处的发布方链接,不是攻击者基础
-# 设施(docstring 排除段;2026-12-22 整仓实测 host 计数取前 13 家)。
+# 设施(docstring 排除段;2026-12-22 整仓实测 host 计数取前 14 家;只管
+# 网址键本身,#1823 评审 P0 起网址不再派生域名键)。
 _REF_HOSTS = frozenset({
     "www.linkedin.com", "linkedin.com", "x.com", "twitter.com", "t.me",
     "github.com", "docs.google.com", "sites.google.com",
@@ -129,23 +153,32 @@ _DESC_MAX = 200
 
 # 「合法域名」分节跳过:BB08 Qakbot 档实测(2026-12-22),正文有
 # 「QAKBOT TRAFFIC TO LEGITIMATE DOMAINS:」之类的节,下面列的是观察到的
-# 良性流量(cisco.com / microsoft.com 一类),当 IOC 收入会指控 benign。
-# 规则:非子弹行以冒号结尾视为节标题;标题含 legitimate 且不含
-# 「malicious url」(该标题下的网址才是恶意:2 例 LEGITIMATE SERVICE USED
-# FOR REDIRECT / QAKBOT(C2)TRAFFIC TO LEGITIMATE DOMAINS 跳,1 例
-# MALICIOUS URLS HOSTED ON LEGITIMATE DOMAINS 不跳)→ 该节直到下个标题
-# 的子弹行全部丢弃计数。宁少算。
+# 良性流量(cisco.com / microsoft.com 一类),当 IOC 收入会指控 benign;
+# 还有「…not malicious themselves:」型节(#1823 评审 P0:Vote_to_list
+# 档的 Visitor fingerprinting APIs 节,ipapi.co / ipwho.is 是被滥用做侦
+# 察的第三方 API,不是恶意基础设施)。
+# 规则(#1823 评审 P2-1 收紧后):非子弹行以冒号结尾视为节标题;标题含
+# legitimate 或 not malicious → 默认跳,除非标题含 impersonat(「…
+# IMPERSONATING LEGITIMATE SERVICES:」下是被冒充的恶意钓鱼页,Lumma 档
+# 实测误杀判例)或含 malicious(去掉 not malicious 字样后)——2 例
+# MALICIOUS URLS HOSTED ON LEGITIMATE DOMAINS / MALICIOUS DLL … SIDE-LOADED
+# BY THE ABOVE LEGITIMATE EXE(NetSupport 档实测误杀判例)不跳。宁少算。
 _LEGIT_RE = re.compile(r"legitimate", re.IGNORECASE)
-_MALICIOUS_URL_RE = re.compile(r"malicious\s+url", re.IGNORECASE)
+_NOT_MAL_RE = re.compile(r"not\s+malicious", re.IGNORECASE)
+_KEEP_IMPERSONATE_RE = re.compile(r"impersonat", re.IGNORECASE)
+_MAL_RE = re.compile(r"malicious", re.IGNORECASE)
 
 
 def _undefang(s: str) -> str:
-    """defang 解码:`[.]` / `(.)` → `.`,`[:]` → `:`,`hxxp(s)` → `http(s)`。"""
+    """defang 解码:`[.]` / `(.)` → `.`,`[:]` → `:`,`hxxp(s)` → `http(s)`;
+    scheme 后多斜杠坍缩为一(`hxxps[:]///…` 语料实测形,#1823 评审 P1-1
+    ——urlparse 对空 netloc 会把路径当主机,坍缩后与浏览器口径一致)。"""
     s = re.sub(r"\[\.\]|\(\.\)", ".", s)
     s = re.sub(r"\[:\]", ":", s)
     s = re.sub(r"^h(?:xx|x)?p(s)?",
                lambda m: "http" + ("s" if m.group(1) else ""), s,
                flags=re.IGNORECASE)
+    s = re.sub(r"^(https?)://+", r"\1://", s, flags=re.IGNORECASE)
     return s
 
 
@@ -156,28 +189,33 @@ def _octets_ok(ip: str) -> bool:
         return False
 
 
-def _classify(token: str) -> tuple[str | None, str]:
-    """子弹行首 token → (类型, 解码值)。类型 ∈ ip / domain / url / hash /
-    None;顺序 = 哈希 → 网址 → IP → 域名(互斥形状,序无歧义)。返回值已
-    defang 解码并剥尾部标点;None = 不收(调用方计数)。"""
+def _classify(token: str) -> tuple[str | None, str, str | None]:
+    """子弹行首 token → (类型, 解码值, 端口)。类型 ∈ ip / domain / url /
+    hash / None;顺序 = 哈希 → 网址 → IP → 域名(互斥形状,序无歧义)。
+    返回值已 defang 解码并剥尾部标点;None = 不收(调用方计数);端口仅
+    ip:port 形非空(#1823 评审 P2-2)。"""
     first = token.rstrip(".")
     if _HEX_TOKEN_RE.fullmatch(first):
-        return "hash", first.lower()
+        return "hash", first.lower(), None
     if _URL_TOKEN_RE.match(first):
-        return "url", _undefang(first)
-    if _DEFANG_IP_RE.fullmatch(token):
-        ip = _undefang(first)
+        return "url", _undefang(first), None
+    m = _DEFANG_IP_RE.fullmatch(token)
+    if m:
+        ip = _undefang(m.group(1))
         if _octets_ok(ip):
-            return "ip", ip
-        return None, first
-    if _PLAIN_IP_RE.fullmatch(first) and _octets_ok(first):
-        return "ip", first
+            return "ip", ip, m.group(2)
+        return None, first, None
+    m = _PLAIN_IP_RE.fullmatch(first)
+    if m and _octets_ok(m.group(1)):
+        return "ip", m.group(1), m.group(2)
     if _DEFANG_DOMAIN_RE.fullmatch(token):
         dom = _undefang(first)
-        return _domain_gate(dom)
+        kind, dom = _domain_gate(dom)
+        return kind, dom, None
     if _PLAIN_DOMAIN_RE.fullmatch(first):
-        return _domain_gate(first)
-    return None, first
+        kind, dom = _domain_gate(first)
+        return kind, dom, None
+    return None, first, None
 
 
 def _domain_gate(dom: str) -> tuple[str | None, str]:
@@ -229,8 +267,9 @@ class Unit42TimelyIocsSource(Source):
     authoritative_for = ()
     provenance_tier = "A"           # A = 官方一手:厂商研究团队直接发布自己的分析
     honeypot_methodology = False
-    infra_noise_filter = True       # 显式声明(#531 契约);IP 行少(57 条实测)但仍是
-                                    # 指控,载入期过滤兜底
+    infra_noise_filter = True       # 显式声明(#531 契约);IP 行 1,621(2026-12-22
+                                    # 整仓修后实测,#1823 评审 P2-7 改正旧注释
+                                    # 「57 条」)仍是指控,载入期过滤兜底
     # #523 单时间戳声明:文件名日期是活动发布日 = 末见语义(reportedip /
     # artex_ioc_feed 先例:只写 last_seen,时钟按它算)。
     single_timestamp_means = "last_seen"
@@ -303,10 +342,17 @@ class Unit42TimelyIocsSource(Source):
                 old = self._data_dir / f"{self.filename}.old"
                 if old.exists():
                     shutil.rmtree(old)
-                self._path.rename(old)
-            staging.rename(self._path)
-            if old is not None:
-                shutil.rmtree(old, ignore_errors=True)
+                try:
+                    self._path.rename(old)
+                    staging.rename(self._path)
+                except OSError:
+                    # 两次 rename 之间的回滚(#1823 评审 P2-9):换入失败
+                    # 把旧目录还原,不留半个目录。
+                    if not self._path.exists() and old.exists():
+                        old.rename(self._path)
+                    raise
+                if old is not None:
+                    shutil.rmtree(old, ignore_errors=True)
             logger.info("unit42_timely_iocs: downloaded tarball, %d activity "
                         "files, %d parseable IOC rows", new_n, total_parseable)
         finally:
@@ -317,9 +363,11 @@ class Unit42TimelyIocsSource(Source):
     # ── 解析单源点:全部行经 _iter_iocs,harvest / harvest_keys 各取所需 ──
 
     def _iter_iocs(self):
-        """逐档逐子弹行 yield (类型, 值, 活动, 日期, 描述, 拒因)。
+        """逐档逐子弹行 yield (类型, 值, 活动, 日期, 描述, 拒因, 端口)。
         类型 None = 不收(拒因串可对账);散文行(非子弹)跳过不计数
-        (研究正文主体,不是 IOC 列)。"""
+        (研究正文主体,不是 IOC 列)。端口仅 ip:port 形非空(#1823 评审
+        P2-2)。哈希标签行(`- SHA256 hash: <hex>`)与日期前缀子弹
+        (`- YYYY-MM-DD: <token>`)同段处理,复用 _classify 门。"""
         for path in self._data_files():
             stem = path.stem
             m = _DATE_PREFIX_RE.match(stem)
@@ -329,31 +377,69 @@ class Unit42TimelyIocsSource(Source):
                 for line in f:
                     m = _BULLET_RE.match(line)
                     if m is None:
-                        # 节标题:非子弹行以冒号结尾;「合法」分节判定见
-                        # _LEGIT_RE 注。
+                        # 节标题:非子弹行以冒号结尾;「合法 / not malicious」
+                        # 分节判定见 _LEGIT_RE 注(#1823 评审 P0+P2-1)。
                         stripped = line.strip()
                         if stripped.endswith(":"):
-                            skip_section = bool(_LEGIT_RE.search(stripped)) \
-                                and not _MALICIOUS_URL_RE.search(stripped)
+                            skip_section = (
+                                bool(_LEGIT_RE.search(stripped))
+                                or bool(_NOT_MAL_RE.search(stripped))
+                            ) and not _KEEP_IMPERSONATE_RE.search(stripped) \
+                                and not _MAL_RE.search(
+                                    _NOT_MAL_RE.sub("", stripped))
                         continue
                     if skip_section:
                         yield None, m.group(1), activity, date, "", \
-                            "legit-section"
+                            "legit-section", None
                         continue
-                    kind, value = _classify(m.group(1))
+                    first_tok, rest = m.group(1), m.group(2)
+                    if _HASH_LABEL_RE.fullmatch(first_tok):
+                        # `- SHA256 hash: <hex>` 形:值在行内找(#1823 P2-2)
+                        hm = _HEX_FIND_RE.search(rest)
+                        if hm is None:
+                            yield None, first_tok, activity, date, "", \
+                                "no-match", None
+                            continue
+                        yield "hash", hm.group(0).lower(), activity, date, \
+                            _description(rest), None, None
+                        continue
+                    if _DATE_TOKEN_RE.fullmatch(first_tok):
+                        # `- YYYY-MM-DD: <token>` 形:IOC 在冒号后
+                        # (#1823 评审 P2-2);冒号后再套 _classify 门。
+                        inner = rest.strip()
+                        if inner.startswith(":"):
+                            inner = inner[1:].strip()
+                        im = re.match(r"\S+", inner)
+                        if im is None:
+                            yield None, first_tok, activity, date, "", \
+                                "no-match", None
+                            continue
+                        kind, value, port = _classify(im.group(0))
+                        if kind is None:
+                            yield None, first_tok, activity, date, "", \
+                                "no-match", None
+                            continue
+                        yield kind, value, activity, date, \
+                            _description(inner[im.end():]), None, port
+                        continue
+                    kind, value, port = _classify(first_tok)
                     if kind is None:
-                        yield None, m.group(1), activity, date, "", "no-match"
+                        yield None, first_tok, activity, date, "", \
+                            "no-match", None
                         continue
                     yield kind, value, activity, date, \
-                        _description(m.group(2)), None
+                        _description(rest), None, port
 
     def _evidence(self, activity: str, date: str, desc: str,
-                  ctype: str) -> Evidence:
+                  ctype: str, port: str | None = None) -> Evidence:
         """一行 → Evidence(IP 行与键行共用,#982 切法)。extra 键插入序
-        activity, description(orjson 按插入序落盘);日期空不填。"""
+        activity, description, port(orjson 按插入序落盘);日期 / 端口空不
+        填。"""
         extra: dict = {"activity": activity}
         if desc:
             extra["description"] = desc
+        if port:
+            extra["port"] = port
         return Evidence(
             classification_type=ctype,
             verdict=self.verdict,
@@ -362,15 +448,17 @@ class Unit42TimelyIocsSource(Source):
         )
 
     def harvest(self):
-        """IP 面:defang 解码后的 IPv4 子弹行。跑完发一条聚合 INFO。"""
+        """IP 面:defang 解码后的 IPv4 子弹行(含 ip:port 形,端口进
+        extra.port)。跑完发一条聚合 INFO。"""
         reasons: Counter[str] = Counter()
         rows = accepted = 0
-        for kind, value, activity, date, desc, reason in self._iter_iocs():
+        for kind, value, activity, date, desc, reason, port in \
+                self._iter_iocs():
             rows += 1
             if kind == "ip":
                 accepted += 1
                 yield value, self._evidence(activity, date, desc,
-                                            self.classification_type)
+                                            self.classification_type, port)
             elif reason:
                 reasons[reason] += 1
         if not harvest_quiet():   # 采样面静音(#1671,design-1506 §7)
@@ -381,19 +469,23 @@ class Unit42TimelyIocsSource(Source):
 
     def harvest_keys(self):
         """键面:域名 / 网址 / 哈希子弹行。域名 normalize_domain;网址
-        normalize_url 收下后主机是域名的再出一个域名键共用证据(urlhaus /
-        artex 同款;参照链接主机闭集拒收);哈希 normalize_hash(算法按
-        长度定,返回 None 计 hash-rejected)。归一失败计数跳过不抛——收集
-        证据索引先于 IP 重建,这里一抛整轮 IP 刷新跟着失败。跑完发一条
-        聚合 INFO(行数 / 接受 / 拒绝 / 前三名原因)。"""
+        normalize_url 只出网址键,主机不派生域名键(#1823 评审 P0,见
+        模块 docstring;参照链接主机闭集仍拒收网址键本身);哈希
+        normalize_hash(算法按长度定,返回 None 计 hash-rejected)。归一失败
+        计数跳过不抛——收集证据索引先于 IP 重建,这里一抛整轮 IP 刷新跟着
+        失败。跑完发一条聚合 INFO(行数 / 接受 / 拒绝 / 前三名原因)。"""
         reasons: Counter[str] = Counter()
         rows = accepted = 0
-        for kind, value, activity, date, desc, reason in self._iter_iocs():
+        shapes: Counter[str] = Counter()   # no-match 首 token 形状直方图
+        for kind, value, activity, date, desc, reason, _port in \
+                self._iter_iocs():
             rows += 1
             if kind is None:
                 # 不收行只在键遍计数一次(IP 遍对 kind=None 同样跳过不双计)
                 if reason:
                     reasons[reason] += 1
+                    if reason == "no-match":
+                        shapes[value.lower()[:40]] += 1
                 continue
             if kind == "ip":
                 continue               # IP 行由 IP 遍收,键遍不计数
@@ -423,16 +515,18 @@ class Unit42TimelyIocsSource(Source):
                     continue
             accepted += 1
             yield canonical, ev
-            if kind == "url":
-                domain_key = normalize_domain(host) if host else None
-                if domain_key is not None:
-                    yield domain_key, ev       # 同一份证据,第二个键
-                # 主机是 IP 字面量或归一失败:只出网址键(artex 同款,
-                # 不拆 IP 产 IP 行)
+            # 网址行不再派生域名键(#1823 评审 P0,threatfox 同款):主机
+            # 变量仅用于参照链接拒收;不拆 IP 主机产 IP 行。
         logger.info(
             "unit42_timely_iocs keys harvest: rows=%d accepted=%d "
             "rejected=%d top=%s", rows, accepted, sum(reasons.values()),
             ", ".join(f"{k}={v}" for k, v in reasons.most_common(3)) or "-")
+        # no-match 残留形状直方图(#1823 评审 P2-2):漏收形状的对账面。
+        if shapes:
+            logger.info(
+                "unit42_timely_iocs no-match shapes: distinct=%d top=%s",
+                len(shapes),
+                ", ".join(f"{k}={v}" for k, v in shapes.most_common(5)))
 
 
 def _count_parseable(data: bytes) -> int:
@@ -440,6 +534,18 @@ def _count_parseable(data: bytes) -> int:
     n = 0
     for line in data.decode("utf-8", errors="replace").splitlines():
         m = _BULLET_RE.match(line)
-        if m is not None and _classify(m.group(1))[0] is not None:
+        if m is None:
+            continue
+        if _HASH_LABEL_RE.fullmatch(m.group(1)):
+            n += _HEX_FIND_RE.search(m.group(2)) is not None
+            continue
+        if _DATE_TOKEN_RE.fullmatch(m.group(1)):
+            inner = m.group(2).strip()
+            inner = inner[1:].strip() if inner.startswith(":") else inner
+            im = re.match(r"\S+", inner)
+            if im is not None and _classify(im.group(0))[0] is not None:
+                n += 1
+            continue
+        if _classify(m.group(1))[0] is not None:
             n += 1
     return n
