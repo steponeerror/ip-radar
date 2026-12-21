@@ -19,7 +19,9 @@ logger = logging.getLogger(__name__)
 
 class IPinfoLiteSource(SourceBase):
     name = "ipinfo_lite"
-    # #1622 数据许可声明(ipinfo.io data 端点条款未入档(#1622 待所有者补证))
+    # #1622 数据许可声明;#1747:ipinfo.io ToS 禁向第三方 reproduce/
+    # distribute 数据库、允许向自己终端用户展示(部分冲突,2026-12-21 所有者裁)——
+    # 展示保留,导出面摘除见 _stix_export._EXPORT_EXCLUDED_SOURCES
     data_license = "unknown"
     attribution = {"name": "IPinfo", "url": "https://ipinfo.io"}
     category = "geo_asn"

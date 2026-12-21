@@ -2534,7 +2534,11 @@ async def set_key_type_route(patch: KeyTypePatchIn):
 async def set_source_enabled_route(name: str, patch: SourceEnabledPatch):
     try:
         return await asyncio.to_thread(set_source_enabled, name, patch.enabled)
-    except ValueError:
+    except ValueError as e:
+        # #1747 评审 P1-2:许可停用(代码钉死)源启用被拒,单独语义码
+        # (带原因,来源页 toast 直显;不是「源不存在」,不得回 404)。
+        if isinstance(e, _ipdb_registry.LicenseDisabledError):
+            raise ApiError(ErrorCode.source_license_disabled, str(e))
         raise ApiError(ErrorCode.source_not_found, f"unknown source: {name}")
 
 
@@ -2545,6 +2549,12 @@ async def update_source_route(name: str):
     src = _ipdb_registry.find_source(name)
     if src is None:
         raise ApiError(ErrorCode.source_not_found, f"unknown source: {name}")
+    # #1747 评审 P2-7(既有旁路,顺手拦上):停用源不再受理手动刷新 ——
+    # 刷新调度/启动预热都不碰停用源,单源刷新路由此前只查 find_source,
+    # 是唯一还能给停用源触发下载的入口。
+    if not _ipdb_registry.is_enabled(name):
+        raise ApiError(ErrorCode.source_disabled,
+                       f"source {name} is disabled; enable it first")
     try:
         t = manager.enqueue_one(name)
     except ValueError:

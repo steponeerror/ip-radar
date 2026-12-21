@@ -403,8 +403,11 @@ def _key_lists_equal(a, b):
 
 
 def test_lookup_block_equals_old_endpoint_json(client, client_v6, key_client):
-    """report.x_ipradar_lookup == GET /api/lookup?q= 的响应(解析成 JSON
-    值后相等 + 递归键序相同);IP / v6 / 域名 / URL / 哈希键各跑一遍。"""
+    """report.x_ipradar_lookup == GET /api/lookup?q= 的响应经导出投影
+    (#1747:bundle 侧 result 先剔被摘源的逐源字段,对照侧同一投影函数;
+    解析成 JSON 值后相等 + 递归键序相同);IP / v6 / 域名 / URL / 哈希键
+    各跑一遍。"""
+    from ipdb._stix_export import _strip_excluded_result
     for cl, q in ((client, "8.8.8.8"),
                   (client_v6, "2A00:1450:4001:0:0:0:0:1"),
                   (key_client, "www.example.com"),
@@ -413,9 +416,10 @@ def test_lookup_block_equals_old_endpoint_json(client, client_v6, key_client):
         b = cl.get("/api/stix/bundle", params={"q": q}).json()
         o = cl.get("/api/lookup", params={"q": q}).json()
         assert b.get("objects"), q
+        want = {**o, "result": _strip_excluded_result(o["result"])}
         block = bundle_objects_report(b)["x_ipradar_lookup"]
-        assert block == o, q
-        assert _key_lists_equal(block, o), q
+        assert block == want, q
+        assert _key_lists_equal(block, want), q
 
 
 def test_evidence_block_equals_registry_rows(key_client):

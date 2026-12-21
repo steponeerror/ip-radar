@@ -403,6 +403,7 @@ class SourceInfoOut(_Out):
     key_types: Optional[list[str]] = None  # #1371:仅带证据索引的源有(键类型声明,顺序 domain→url→hash)
     data_license: Optional[str] = None     # #1622:数据许可声明(unknown ≠ 清白)
     attribution: Optional[dict[str, str]] = None  # #1622:署名声明 {name,url[,text]}
+    disabled_reason: Optional[str] = None  # #1747:停用原因(代码钉死的许可停用源才有)
 
     @model_serializer(mode="wrap")
     def _omit_null_reverse_index(self, handler):
@@ -410,7 +411,7 @@ class SourceInfoOut(_Out):
         # (响应形状零变化红线,同 _omit_null_feeds 先例)。其余键照常。
         out = handler(self)
         for _k in ("reverse_index", "keys", "key_types",
-                   "data_license", "attribution"):
+                   "data_license", "attribution", "disabled_reason"):
             # #1622:data_license/attribution 同款缺席纪律(None 不补键,
             # 保持「其余源回应形状不变」的分寸;全量补齐后 data_license
             # 恒非 None,attribution 全源也有)。

@@ -24,6 +24,8 @@ class ErrorCode(str, Enum):
     unauthorized = "unauthorized"        # 401 未登录/凭证失效
     forbidden = "forbidden"              # 403 已登录但非超管
     key_type_disabled = "key_type_disabled"  # 403 按类型总开关关掉的键查询(#1371 decisions.md D8)
+    source_license_disabled = "source_license_disabled"  # 403 许可停用(代码钉死)源启用被拒(#1747)
+    source_disabled = "source_disabled"      # 409 停用源的手动刷新被拒(#1747 评审 P2-7)
     admin_disabled = "admin_disabled"    # 503 fail-closed:admin 未配置
     rate_limited = "rate_limited"        # 429 限流
 
@@ -40,6 +42,8 @@ _STATUS: dict = {
     ErrorCode.unauthorized: 401,
     ErrorCode.forbidden: 403,
     ErrorCode.key_type_disabled: 403,
+    ErrorCode.source_license_disabled: 403,
+    ErrorCode.source_disabled: 409,
     ErrorCode.admin_disabled: 503,
     ErrorCode.rate_limited: 429,
 }

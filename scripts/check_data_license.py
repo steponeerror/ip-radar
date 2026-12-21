@@ -26,6 +26,11 @@ ALLOWED_LICENSES = {
     # SPDX 标准标识
     "CC-BY-4.0", "CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "CC-BY-NC-SA-2.5",
     "CC0-1.0", "MIT", "Unlicense", "MPL-2.0", "PDDL-1.0", "GPL-3.0",
+    # #1741 第二组(Q26,2026-12-21 所有者裁「加」):证据见 facts-1741-licenses.md
+    # (docs 仓 reports/2026-12-20-batch-1200/,2026-12-21 查证)
+    "BSD-3-Clause",   # emerging_threats:数据文件头自带 BSD-3 全文
+    "Apache-2.0",     # loldrivers:gh api magicsword-io/LOLDrivers license
+    "CC-BY-SA-4.0",   # misakaio_chnroutes2:gh api misakaio/chnroutes2 license
     # 非标准条款:LicenseRef-<短名>(证据见各源模块注释)
     "LicenseRef-Abusech-Nonprofit",
     "LicenseRef-Spamhaus-Drop",

@@ -113,12 +113,17 @@ def test_accuse_archive_benign():
 
 def test_lookup_block_verbatim():
     """Gate 3a: report.x_ipradar_lookup is the passed key_out, byte-identical
-    after canonical_json (values AND key order)."""
+    after canonical_json (values AND key order) —— #1747 起唯一例外是导出
+    投影:被摘源(_EXPORT_EXCLUDED_SOURCES)的逐源字段在 result 里先剔
+    (key_out 入参本身不改,对照侧用同一投影函数)。"""
+    from ipdb._stix_export import _strip_excluded_result
     for case, bundle in cached_bundles():
         report = next(o for o in bundle["objects"]
                       if o.get("type") == "report")
+        want = {**case.key_out,
+                "result": _strip_excluded_result(case.key_out["result"])}
         assert (canonical_json(report["x_ipradar_lookup"])
-                == canonical_json(case.key_out))
+                == canonical_json(want))
 
 
 def test_evidence_block_verbatim():
