@@ -548,7 +548,7 @@ def append_related_objects(bundle: dict, key_type: str, value: str,
     # ② 我们产的关系(见 docstring;id 用项目命名空间 uuid5,确定性)。
     from stix2 import Relationship  # 本函数内导入:与上方两个导出函数同款
     seen_pairs: set[tuple[str, str]] = set()
-    unattributed: set = set()       # 表外源每名告警一条,不刷屏
+    unattributed: set = set()       # 无声明的源每名告警一条,不刷屏
     for ctype, ca in (result.get("classifications") or {}).items():
         if ca.get("verdict") not in _ACCUSING:
             continue
@@ -564,8 +564,8 @@ def append_related_objects(bundle: dict, key_type: str, value: str,
             gid = (d.get("extra") or {}).get("group_stix_id")
             if not isinstance(gid, str) or not gid:
                 continue
-            # 署名按证据行的 source 查表(fix-B2 ①);表外的源不产这条
-            # 关系,warning 一条(宁少算)。
+            # 署名按证据行的 source 读源类声明(fix-B2 ①,#1742 后单一
+            # 出处);无声明的源不产这条关系,warning 一条(宁少算)。
             attribution = _source_attribution(d.get("source"))
             if attribution is None:
                 if d.get("source") not in unattributed:

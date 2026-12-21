@@ -262,7 +262,7 @@ def fake_src(tmp_path):
     # 第二行给 fix-B2 ④(2001:DB8::1 两种写法同关系 id)供证据。
     csv.write_text("8.8.8.0/24\n2606:4700::/32\n")
     src.rebuild()
-    # 假源现在顶真源的名(ransomware_live,署名表内):装表时把真源
+    # 假源现在顶真源的名(ransomware_live,attribution 声明在):装源时把真源
     # 退场,避免同名双实例;fetcher / related_objects 用例同理。
     _registry.install_sources(
         [s for s in _registry.sources() if s.name != "ransomware_live"]
@@ -272,7 +272,7 @@ def fake_src(tmp_path):
 
 @pytest.fixture()
 def fake_src_b_only(tmp_path):
-    """只装 fakesource_b(先卸掉 fakesource;署名表外的关系源),
+    """只装 fakesource_b(先卸掉 fakesource;无 attribution 声明的关系源),
     测完恢复源表。"""
     from ipdb import _registry
     prev = list(_registry.sources())
@@ -656,7 +656,7 @@ def _our_rels(bundle):
 
 
 def test_stix_attribution_lookup_by_source_name(client_b, caplog):
-    """fix-B2 ①:证据只来自署名表之外的源 → 我们产的关系一条不发,
+    """fix-B2 ①:证据只来自无 attribution 声明的源 → 我们产的关系一条不发,
     导出里没有任何带 Ransomware.live 字样的对象,日志有 warning。"""
     with caplog.at_level(logging.WARNING, logger="ipdb._stix_export"):
         r = client_b.get("/api/stix", params={"q": HASH_RAW})
@@ -681,8 +681,13 @@ def test_stix_relationship_sources_must_declare_attribution():
         if not getattr(s, "has_related_objects", False):
             continue
         a = getattr(s, "attribution", None)
-        if not a or not a.get("name") or not a.get("url"):
-            offenders.append(s.name)
+        # 盲区补齐(P2-3):只查 truthy 放得过非字符串,导出侧
+        # source_name 取 name.lower() 时才炸且被端点吞掉,这里把类型
+        # 一并钉住。
+        if (not isinstance(a, dict)
+                or not isinstance(a.get("name"), str) or not a.get("name")
+                or not isinstance(a.get("url"), str) or not a.get("url")):
+            offenders.append(getattr(s, "name", s))
     assert offenders == [], (
         "sources producing our indicates relationship must declare "
         f"attribution {{name, url}}: {offenders}")

@@ -461,7 +461,7 @@ def publisher_indicates(key_type: str, key_value: str, classifications: dict,
     rel_sources = {item.get("source") for item in related_objects
                    if isinstance(item.get("source"), str)}
     seen_pairs: set[tuple[str, str]] = set()
-    unattributed: set = set()       # 表外源每名告警一条,不刷屏
+    unattributed: set = set()       # 无声明的源每名告警一条,不刷屏
     out: list[dict] = []
     for ctype, ca in (classifications or {}).items():
         if ca.get("verdict") not in _ACCUSING:
