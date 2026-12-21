@@ -1367,15 +1367,80 @@ def test_fix_declared_manual_rows_bad_name_and_pipe_desc_manual(tmp_path):
 
 
 def test_fix_declared_manual_rows_missing_section_reported_not_crash(tmp_path):
-    """评审 P2-2:节缺席 → 逐表报人手、不抛 traceback,另一份手册已有的腿照补。"""
+    """评审 P2-2 遗留(#1819):节缺席 → 两份手册都不写盘(fixed == []),两份
+    文件名都进人手清单,不抛 traceback——英文表就绪也不单独落盘,免得两份半截。"""
     root, en, zh = _manual_fixture(tmp_path)
     zh_text = zh.replace("### 威胁信誉\n", "")   # 中文表缺 threat 节
     (root / "doc/MANUAL.zh-CN.md").write_text(zh_text, encoding="utf-8")
     _src, _tok, d = _with_declaration(tmp_path)
     decls = csc.derive_declarations(d, set())
     fixed, manual = csc.fix_declared_manual_rows(root, decls)
-    assert len(fixed) == 1   # 英文表照补,不带栈崩
+    assert fixed == []   # 任一边报错 → 两边都不写(#1819)
     assert any("doc/MANUAL.zh-CN.md" in m and "源表节缺席" in m for m in manual)
+    assert any("doc/MANUAL.md" in m and "两份一起留人手" in m for m in manual)   # 另一份也进人手清单(#1819)
+    # 英文表也没被写:查落盘的文件,不查夹具字符串(review-1819 P2-1)
+    assert "| decl_one |" not in (root / "doc/MANUAL.md").read_text(encoding="utf-8")
+
+
+def _decl_row_sanitize(name, desc, att_name="Example Org", att_url="https://example.com"):
+    return csc._decl_manual_row(name, {
+        "attribution": {"name": att_name, "url": att_url},
+        "description": desc,
+    }, "en")
+
+
+def test_fix_declared_manual_rows_crlf_bytes_roundtrip(tmp_path):
+    """#1819:补行腿 newline="" 读写——CRLF 手册补行后原有行的 \r\n 字节面
+    原样保留,新行也按 CRLF 落;再跑一遍幂等,字节零改动。"""
+    root, en, zh = _manual_fixture(tmp_path)
+    orig: dict[str, bytes] = {}
+    for rel in ("doc/MANUAL.md", "doc/MANUAL.zh-CN.md"):
+        p = root / rel
+        raw = p.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8")
+        orig[rel] = raw
+        p.write_bytes(raw)
+    _src, _tok, d = _with_declaration(tmp_path)
+    decls = csc.derive_declarations(d, set())
+    fixed, _manual = csc.fix_declared_manual_rows(root, decls)
+    assert len(fixed) == 2
+    after_first: dict[str, bytes] = {}
+    for rel in ("doc/MANUAL.md", "doc/MANUAL.zh-CN.md"):
+        raw = (root / rel).read_bytes()
+        after_first[rel] = raw
+        assert orig[rel] in raw   # 原有 CRLF 字节原样保留
+        assert b"| decl_one |" in raw
+        assert raw.count(b"\r\n") == orig[rel].count(b"\r\n") + 1   # 新行也是 CRLF
+    fixed2, _manual2 = csc.fix_declared_manual_rows(root, decls)
+    assert fixed2 == []
+    for rel in ("doc/MANUAL.md", "doc/MANUAL.zh-CN.md"):
+        assert (root / rel).read_bytes() == after_first[rel]   # 幂等,字节零改动
+
+
+def test_decl_manual_row_newline_flattened():
+    """#1819:description 带换行(YAML | 块)压成空格,一行还是一行。"""
+    row = _decl_row_sanitize("nl_one", "line1\nline2")
+    assert "\n" not in row
+    assert "| line1 line2 | |" in row
+
+
+def test_decl_manual_row_no_lone_trailing_backslash():
+    """#1819:转义后截断,行尾不留孤立反斜杠(截在 \| 中间的那半)。"""
+    # 转义后 = 89 个 a + "\|" + "b" 共 92 个字符,截到 90 个字符时正好落在
+    # 转义对的反斜杠上(88 个 a 时转义对完整保留,旧实现也绿——review-1819 P1 证伪过)
+    desc = "a" * 89 + "|" + "b"
+    row = _decl_row_sanitize("clip_one", desc)
+    # 取格式列文本(不能直接 split("|"),转义过的 \| 也会被切开)
+    fmt_text = row.rsplit(" | |", 1)[0].split(") | ", 1)[1]
+    assert fmt_text == "a" * 89   # 截断落在转义对中间 → 去掉孤反斜杠,只剩 a
+    assert not fmt_text.endswith("\\")
+
+
+def test_decl_manual_row_attribution_and_url_escaped():
+    """#1819:attribution.name / url 里的 | 与 ] 转义,不撑破表格列/链接。"""
+    row = _decl_row_sanitize(
+        "esc_one", "plain desc",
+        att_name="Or[g]an|ization", att_url="https://e/x|y]z")
+    assert "[Or[g\\]an\\|ization](https://e/x\\|y\\]z)" in row
 
 
 def test_fix_declared_manual_rows_idempotent_and_other_manual(tmp_path):
