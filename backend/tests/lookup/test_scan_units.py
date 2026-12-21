@@ -31,15 +31,6 @@ from datetime import datetime, timezone
 
 from ipdb import _registry
 from ipdb._scan import open_unit_scanner
-
-
-@pytest.fixture(autouse=True)
-def _unquarantine_greensnow():
-    """#1747:greensnow 在默认注册表被许可隔离停用(_LICENSE_QUARANTINE_
-    DISABLED);本文件夹具刻意拿它做扫描一致性钉,测试里开回来(内存态,
-    conftest 的 registry_snapshot_restore 逐测还原)。"""
-    _registry.set_disabled(set(_registry.disabled_names())
-                           - _registry._LICENSE_QUARANTINE_DISABLED)
 from ipdb._sources._lmdb import (
     HARVEST_REV,
     detect_disjoint,
@@ -48,6 +39,15 @@ from ipdb._sources._lmdb import (
     encode_value,
     encode_value_ref,
 )
+
+
+@pytest.fixture(autouse=True)
+def _unquarantine_greensnow():
+    """#1747:greensnow 在默认注册表被许可停用·代码钉死(_LICENSE_DISABLED);
+    本文件夹具刻意拿它做扫描一致性钉,测试里开回来(内存态,
+    conftest 的 registry_snapshot_restore 逐测还原)。"""
+    _registry.set_disabled(set(_registry.disabled_names())
+                           - _registry._LICENSE_DISABLED)
 
 ASOF = 1_765_000_000.0
 
@@ -651,7 +651,7 @@ def test_keyset_snapshot_tool_on_fixture(scan_env, monkeypatch, tmp_path):
                                        [("9.9.9.9", "9.9.9.9", noverdict_ev)])
     insts = scan_env["insts"] + [info_src, noverdict_src]
     _registry.install_sources(insts)
-    # #1747:greensnow 被许可隔离停用,子进程的默认注册表照常并集停用
+    # #1747:greensnow 被许可停用(代码钉死),子进程的默认注册表照常并集停用
     # (状态文件盖不回去),快照里不会有它的纪元/单元;对账与独立计数
     # 都用子进程可见集(余下夹具源),greensnow 的扫描机制由上面进程内
     # 用例(已 un-quarantine)覆盖。
@@ -686,8 +686,13 @@ def test_keyset_snapshot_tool_on_fixture(scan_env, monkeypatch, tmp_path):
     # (含手搭两源);其余源无 ptr → [None, None],只对有数据源断言。
     want_epochs = {s.name: [read_ptr(s._lmdb_base), read_ptr(s._lmdb6_base)]
                    for s in snap_insts}
+    # 评审 P2-1:恢复封闭世界断言 —— 有数据的源必须恰为 want_epochs,
+    # 快照多出别的有数据源(含许可停用源)照样红;许可停用表成员豁免
+    # (子进程快照本就不含它们),并另钉 greensnow 纪元项缺席或空。
     assert {k: v for k, v in meta["epochs"].items()
-            if k in want_epochs} == want_epochs
+            if v != [None, None]
+            and k not in _registry._LICENSE_DISABLED} == want_epochs
+    assert meta["epochs"].get("greensnow") in (None, [None, None])
     # 指控口径:9.9.9.9 三源(abuseipdb malicious + blocklist_de malicious
     # + danmeuk_tor suspicious)各成一队;verdict 全指控 → 全进
     for src, ctype in (("abuseipdb", "abuse-reports"),

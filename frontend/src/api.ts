@@ -919,6 +919,8 @@ export interface SourceInfo {
   // #1622:数据许可声明(闭集值;unknown ≠ 清白)+ 署名 {name,url[,text]}。
   data_license?: string | null;
   attribution?: { name: string; url: string; text?: string } | null;
+  // #1747:停用原因(许可停用·代码钉死源才有;其余源无此键)。
+  disabled_reason?: string | null;
 }
 
 // ── 取数助手(票 #257 折并)──

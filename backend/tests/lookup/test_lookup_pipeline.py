@@ -17,9 +17,11 @@ from ipdb._merge import (
 
 @pytest.fixture(autouse=True)
 def _unquarantine_fakes():
-    """#1747:ip2proxy / ipinfo_lite 在默认注册表被许可隔离停用(_LICENSE_
-    QUARANTINE_DISABLED);本文件拿同名假源做机制钉,测试里开回来(内存态,
-    conftest 的 registry_snapshot_restore 逐测还原)。"""
+    """#1747:ip2proxy 在默认注册表被许可停用·代码钉死(_LICENSE_DISABLED);
+    本文件拿同名假源做机制钉,测试里开回来(内存态,conftest 的
+    registry_snapshot_restore 逐测还原)。ipinfo_lite 不在停用表(展示
+    允许,只在导出面摘,评审 P2-8 文字更正),同名假源顺带开是防状态
+    文件残留的兜底,不是默认态。"""
     import ipdb._registry as _reg
     _reg.set_disabled(set(_reg.disabled_names())
                       - {"ip2proxy", "ipinfo_lite"})

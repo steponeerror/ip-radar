@@ -6,10 +6,10 @@ observed attacking). Migrated to an independent subdomain after the legacy
 
   https://blocklist.greensnow.co/greensnow.txt
 
-#1747 许可冲突隔离(2026-12-21,待所有者裁 Q27):上游主页脚注明文
+#1747 许可停用·代码钉死(2026-12-21,待所有者裁 Q27):上游主页脚注明文
 「Reproduction or republication strictly prohibited.」,与本项目转载发布
-相抵 —— 已进 _registry._LICENSE_QUARANTINE_DISABLED 停用(可逆,数据留
-盘,doc/SOURCE-ADMISSION.md §3.5 ①);撤源五步或书面豁免待 Q27 裁定。
+相抵 —— 已按 doc/SOURCE-ADMISSION.md §3.3 停用(可逆,数据留
+盘)的代码钉死变体进 _registry._LICENSE_DISABLED;撤源五步或书面豁免待 Q27 裁定。
 条款摘录与查证过程见文档仓 facts-1741-licenses.md。
 """
 from ._base import IpListSource

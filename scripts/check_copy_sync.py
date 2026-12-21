@@ -829,6 +829,33 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "ObservableDetailPanel.test.tsx 须仍用现 en 文案断言可疑哈希详情牌(#1667)"},
         ],
     },
+    # #1747 评审 P1-2:许可停用源详情层的「停用原因」行(locale 键两个:
+    # 行标签 + license 原因串;SourcesPage 详情层渲染 + 前端测试断言同步)。
+    {
+        "id": "sources-disabled-reason-label",
+        "why": "#1747:停用原因行标签,zh/en locale 与前端测试登记防漂",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.disabledReason"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key",
+             "key": "sources.detail.disabledReason"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的停用原因行断言须仍出现两个语种的现文案"},
+        ],
+    },
+    {
+        "id": "sources-disabled-reason-license",
+        "why": "#1747:许可停用源的原因串,zh/en locale 与前端测试登记防漂",
+        "canonical": {"path": ZH_LOCALE,
+                      "key": "sources.detail.disabledReason.license"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key",
+             "key": "sources.detail.disabledReason.license"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的许可停用原因断言须仍出现两个语种的现文案"},
+        ],
+    },
 ]
 
 

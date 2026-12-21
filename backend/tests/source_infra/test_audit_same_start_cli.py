@@ -131,17 +131,17 @@ def test_same_start_collision_informational_rc0(tmp_path):
 
 def test_no_sources_flag_lists_all_registered(tmp_path):
     """不给 --sources:全部登记源(此处全启用,tmp 目录无
-    source_state.json;#1747 起 greensnow/ip2proxy 两个许可隔离停用源
+    source_state.json;#1747 起 greensnow/ip2proxy 两个许可停用(代码钉死)源
     被 CLI 计入 disabled skipped,不逐行列名)中,启用的都出现在输出里,
     缺席原始文件的走 SKIPPED 行。"""
-    from ipdb._registry import _LICENSE_QUARANTINE_DISABLED
+    from ipdb._registry import _LICENSE_DISABLED
     r = _run(tmp_path)
     assert r.returncode == 0
-    n_enabled = len(_sources) - len(_LICENSE_QUARANTINE_DISABLED)
+    n_enabled = len(_sources) - len(_LICENSE_DISABLED)
     assert f"auditing {n_enabled} enabled sources" in r.stdout
-    assert f"({len(_LICENSE_QUARANTINE_DISABLED)} disabled skipped" in r.stdout
+    assert f"({len(_LICENSE_DISABLED)} disabled skipped" in r.stdout
     for s in _sources:
-        if s.name in _LICENSE_QUARANTINE_DISABLED:
+        if s.name in _LICENSE_DISABLED:
             continue
         assert f"{s.name}:" in r.stdout
 

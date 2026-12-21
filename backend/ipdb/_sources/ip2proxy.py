@@ -11,11 +11,11 @@ the large PX2 LITE archive), then extracts the inner CSV onto `self._path`.
 The URL is exposed as `_url` (not `url`) to avoid a property/str clash with
 the base class's `url: str` class attribute.
 
-#1747 许可冲突隔离(2026-12-21,待所有者裁 Q27):LITE Agreement 明文
+#1747 许可停用·代码钉死(2026-12-21,待所有者裁 Q27):LITE Agreement 明文
 「Under no circumstances may the CSV, text, or database dump formats be
-redistributed」+ 禁第三方 raw/bulk 查询,与公开演示站查询面相抵 —— 已进
-_registry._LICENSE_QUARANTINE_DISABLED 停用(可逆,数据留盘,
-doc/SOURCE-ADMISSION.md §3.5 ①);撤源五步或书面豁免待 Q27 裁定。条款
+redistributed」+ 禁第三方 raw/bulk 查询,与公开演示站查询面相抵 —— 已按
+doc/SOURCE-ADMISSION.md §3.3 停用(可逆,数据留盘)的代码钉死变体进
+_registry._LICENSE_DISABLED;撤源五步或书面豁免待 Q27 裁定。条款
 摘录与查证过程见文档仓 facts-1741-licenses.md。
 """
 import csv
