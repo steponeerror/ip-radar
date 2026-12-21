@@ -124,6 +124,11 @@ CREATE TABLE IF NOT EXISTS failure_events (
   -- CREATE TABLE IF NOT EXISTS 单句,老库首次连接自动长表,旧行不动)
 CREATE INDEX IF NOT EXISTS ix_failure_events_source_at ON failure_events(source, at);
 CREATE INDEX IF NOT EXISTS ix_failure_events_at ON failure_events(at);
+CREATE TABLE IF NOT EXISTS ledger_meta (
+  key TEXT PRIMARY KEY, value REAL NOT NULL);
+  -- #1714 裁②:账起点(建表时刻一次写入)——7 天窗口满没满零失败也
+  -- 能答,不靠「首条失败行时刻」(#1714 评审 P2-4:prune 会后移、无行
+  -- 与真零同形);存量库首次打开补记一行,取值见 _ensure_ledger_since。
 """
 
 
@@ -226,9 +231,29 @@ def _make_factory(path: Path) -> Callable[[], sqlite3.Connection]:
         # 惰性建表:首次使用即建,IF NOT EXISTS 幂等(空库/存量库同路径)
         conn.executescript(_SCHEMA)
         _migrate_content_hash(conn)   # #467:存量库就地补列,见函数注
+        _ensure_ledger_since(conn)    # #1714 裁②:账起点缺则补,见函数注
         return conn
 
     return factory
+
+
+def _ensure_ledger_since(conn: sqlite3.Connection) -> None:
+    """#1714 裁②:账起点(ledger_meta 'since' 行)缺则补,值 = 补记那一刻。
+
+    新库:建表即补 = 账从建表开始记,精确。存量库(升级前建的):真实
+    记账起点不可考,取首次打开时刻——宁取晚不谎称更早(窗口下界取晚,
+    读面只会把窗口判得更不完整,不会把不完整判成满窗;宁少算勿多算)。
+    先读后写:只有缺行才 INSERT(每连接都写会让读路径也抢写锁);
+    INSERT OR IGNORE 兑两个线程同时首次打开的并发窗(同 _migrate_content_hash
+    的做法),幂等可重复。"""
+    row = conn.execute(
+        "SELECT value FROM ledger_meta WHERE key = 'since'").fetchone()
+    if row is not None:
+        return
+    conn.execute(
+        "INSERT OR IGNORE INTO ledger_meta (key, value) VALUES ('since', ?)",
+        (time.time(),))
+    conn.commit()
 
 
 def _connect() -> sqlite3.Connection:
@@ -569,10 +594,14 @@ def failure_summary(now: float, window_s: int = 7 * 86400,
             "SELECT COUNT(DISTINCT source) FROM failure_events"
             f" WHERE at >= ?{soft_clause}{allowed_clause}",
             [lo] + allowed_params).fetchone()[0]
-        # #1564 评审 P2-4:账的起点标记 —— 部署后头几天 7 天窗口不完整,
-        # 0 与「满窗零失败」同形;读面用首行时间区分(无行 = None,是真零)。
-        ledger_since = conn.execute(
-            "SELECT MIN(at) FROM failure_events").fetchone()[0]
+        # #1564 评审 P2-4,#1714 裁②改口径:账的起点标记 = 建表时刻
+        # (ledger_meta 'since' 行,_ensure_ledger_since 落)——部署后头几
+        # 天 7 天窗口不完整,0 与「满窗零失败」同形;拿它和 now 一比就知
+        # 道窗口满没满。不再取 MIN(at):prune 删最早行会把它后移,无行时
+        # 的 None 与「真零」同形,都答不了原问题。
+        row = conn.execute(
+            "SELECT value FROM ledger_meta WHERE key = 'since'").fetchone()
+        ledger_since = row[0] if row else None
     return {
         "generated_at": now,
         "window_s": window_s,
@@ -586,19 +615,36 @@ def failure_summary(now: float, window_s: int = 7 * 86400,
     }
 
 
-def consecutive_failures(source: str) -> int:
-    """上次成功以来的硬失败行数(#1564 §5.2):探测器连败数与调度快照
-    fail_count 的持久口径——进程重启后从账里数,不再归零,部署后不再出
-    假「已恢复」(§2.5)。「上次成功」= update_events 该源末行(无行 = 0,
-    从头数)。"""
+def consecutive_failures(source: str, *, whole_download_only: bool = False) -> int:
+    """上次成功以来失败的刷新任务数(#1564 §5.2,#1714 裁①改口径):
+    探测器连败数与调度快照 fail_count 的持久口径——进程重启后从账里数,
+    不再归零,部署后不再出假「已恢复」(§2.5)。「上次成功」= update_
+    events 该源末行(无行 = 0,从头数)。
+
+    #1714 裁①(2026-12-21):一轮算一次,不按行累加——同一个 task_id 的
+    几行(多清单源 done-但-部分失败逐家一行)只算一次;无 task_id 的行
+    (存量行 / 测试直写)各行各算。剩两处已知差异,代码有意不抹平:
+    手动/批量/预热触发的失败账里有、调度器内存梯子里没有(重启后的高
+    度仍可能比重启前高一点);播种项不带失败类别(首败前告警文案退旧通
+    用口径)。给人看的报告数字(failure_summary.count_7d)照旧按行——
+    那是证据面,逐清单次数正是要看的东西,不驱动自动动作。
+
+    whole_download_only(#1714 裁①+⑤):只数「整源下载失败」行(stage=
+    download 且 feed 为空)——下载失败探测器(_ops_detectors._next_streak)
+    用;建库行与逐清单行不撑下载连败,第一次下载失败不再直接跳档
+    (生产判例 smet_nrd 2026-12-20:两次建库停顿 + 首次下载失败被记成
+    连败 3、severity=high)。"""
     with closing(_connect()) as conn:
         row = conn.execute(
             "SELECT MAX(at) FROM update_events WHERE source = ?",
             (source,)).fetchone()
         last_ok = row[0] if row and row[0] is not None else 0.0
+        stage_clause = (" AND stage = 'download' AND feed IS NULL"
+                        if whole_download_only else "")
         return conn.execute(
-            "SELECT COUNT(*) FROM failure_events"
-            " WHERE source = ? AND soft = 0 AND at > ?",
+            "SELECT COUNT(DISTINCT COALESCE(task_id, 'row:' || id))"
+            " FROM failure_events"
+            " WHERE source = ? AND soft = 0 AND at > ?" + stage_clause,
             (source, last_ok)).fetchone()[0]
 
 
