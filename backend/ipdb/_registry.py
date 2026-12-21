@@ -109,6 +109,19 @@ def _discover_sources(data_dir: Path) -> list:
                     for prob in validate_source(inst):
                         logger.warning(f"source {inst.name}: {prob}")
                 sources.extend(instances)
+    # 声明源(#1795):仓内 sources.d 失败 → 启动即炸(收集齐再抛);
+    # 数据目录 sources.d 失败 → 记错跳过(declaration_errors()),
+    # 源 = 私源(build_default_registry 的 private_names 并上)。
+    from ._declarations import declared_instances
+    from ._validate import metadata_problems as _metadata_problems
+    for inst in declared_instances(data_dir):
+        # 元数据契约门对声明源同样生效(#1795 §4:不绕过不复制)。
+        probs = _metadata_problems(inst)
+        if probs:
+            raise RuntimeError(
+                f"元数据契约违规(source {inst.name}): {probs} —— "
+                f"修复声明文件 {getattr(inst, 'declaration_path', '?')}")
+        sources.append(inst)
     return sources
 
 
@@ -2040,7 +2053,9 @@ def build_default_registry() -> Registry:
     # #1747:许可停用(代码钉死)并进禁用集(见 _LICENSE_DISABLED 注)
     inst = Registry(sources=sources,
                     disabled=state["disabled"] | _LICENSE_DISABLED,
-                    private_names=_load_private_names(),   # spec §4:registry 加载时读一次
+                    private_names=_load_private_names()
+                    | {s.name for s in sources
+                       if getattr(s, "declared_in", None) == "data"},   # spec §4 + #1795:数据目录声明源 = 私源
                     key_types_enabled=state["key_types"],  # #1371:按类型总开关同源读入
                     pinned_disabled=_LICENSE_DISABLED)     # #1747:拒绝启用 + 落盘剔除
     SOURCE_CATEGORIES.clear()
