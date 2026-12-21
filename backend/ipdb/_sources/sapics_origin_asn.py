@@ -29,13 +29,18 @@ republishes=()、不声明 derived;asn 轴与 ipinfo_lite(带钥)/ netapi /
 dataplane / mirage_feed 各自独立,多证人投票,展示层不设权威
 (authoritative_for=(),iptoasn 同口径)。
 
-与 iptoasn 的回声关系(2026-12-22 实测,样本 200 = 随机 150 + 有序位置
-50,分母 = 两源都有 asn 的可比对 173):asn 共现率 162/173 = 93.64%,
-低于 §1.5 的 95% 声明线,不声明 republishes;11 处不同集中在 iptoasn
-停更后(2026-11-01 起冻结)的再分配段与新路由段。同族回声风险(两源同
-属 RIR delegated + BGP 系)标注「疑似回声」:并池期 asn 轴两票会把置信
-度抬高,撤源另票(#1677 链)宜尽快。读数脚本 dev/cooccur-1803.py(工作
-树内,不入验收件口径;读数全文见 work-log-1803.md)。
+与 iptoasn 的回声关系(2026-12-22 实测,仅 v4 面,样本 200 = 随机
+150 + 有序位置 50;分母 = 两源都有 asn 的可比对 173,其余 27/200 一方
+无覆盖或 AS 0 不入分母):asn 共现率 162/173 = 93.64%,点估计低于
+§1.5 的 95% 声明线,但 n=173 下标准误约 1.9 个百分点、单侧 95% 上界
+约 96.7%,「低于线」落在噪声带内——按 §1.5 第 3 条归「拿不准」,不
+声明 republishes。11 处不同推断集中在 iptoasn 停更后(2026-11-01 起
+冻结)的再分配段与新路由段(三对 ASN 实例见 work-log-1803.md;两份
+快照的日期口径未逐一核对,存疑)。同族回声风险(两源同属 RIR
+delegated + BGP 系)标注「疑似回声」:并池期 asn 轴两票会把置信度抬
+高,撤源另票(#1677 链)宜尽快。读数脚本与全文落 docs 仓
+reports/2026-12-20-batch-1200/cooccur-1803.py(头注带复现命令)与
+cooccur-1803-output.txt。
 """
 import csv
 import io
@@ -52,10 +57,15 @@ logger = logging.getLogger(__name__)
 _RELEASE_BASE = ("https://github.com/sapics/ip-location-db/releases/"
                  "download/latest")
 
-# 合形行数下限 = 2026-12-22 快照 577,277 行的一半,防截断 / 防端点换成
-# 别的内容;掉破下限 = 上游内容漂移,旧文件不落地(fail-closed,
-# sapics_user_country 同式)。
+# 合形行数下限 = 2026-12-22 快照 577,277 行(= v4 448,357 + v6 128,920,
+# 读数见 work-log-1803.md)的一半,防截断 / 防端点换成别的内容;掉破下限
+# = 上游内容漂移,旧文件不落地(fail-closed,sapics_user_country 同式)。
 _ROW_FLOOR = 288_638
+# 族下限(P2-1,review-1816-r2):总量下限只拦 ≥ 50% 的总量缩水,
+# 「丢掉整个 v6 部分」(22% 行)仍过总量下限与缩水闸——v4 / v6 各钉
+# 本族快照行数的一半,把族级整段丢失也关进 fail-closed。
+_V4_ROW_FLOOR = 224_178   # = 448,357 // 2
+_V6_ROW_FLOOR = 64_460    # = 128,920 // 2
 
 
 def _v4_int(s: str) -> int | None:
@@ -96,6 +106,28 @@ def _expand(a: int, b: int, bits: int, fmt):
         yield str(cidr)
 
 
+def _parse_row(row: list[str]) -> tuple[int, int, int, str, str] | None:
+    """四列行 → (a, b, bits, asn, org);不合形 → None(纯函数)。
+
+    validate_content 与 harvest 的行判据共用这一个函数(P2-7,
+    review-1816-r2:两处重复靠人维持口径,抽成单真相)。判据:四列、
+    range 两端同族可解析(任一端带冒号按 v6 解,否则按 v4;混族对在
+    错的一族解不动 → None)、start ≤ end、asn 是 ASCII 数字
+    (isdigit() 对 "²" 为真而 int() 抛 ValueError,必须 isascii,
+    P2-5)。asn == 0 不在此拦(harvest 层按保留号丢弃,守卫层不判)。"""
+    if len(row) != 4:
+        return None
+    s, e, asn, org = (x.strip() for x in row)
+    if ":" in s or ":" in e:
+        a, b, bits = _v6_int(s), _v6_int(e), 128
+    else:
+        a, b, bits = _v4_int(s), _v4_int(e), 32
+    if (a is None or b is None or a > b
+            or not (asn.isascii() and asn.isdigit())):
+        return None
+    return a, b, bits, asn, org
+
+
 class SapicsOriginAsnSource(Source):
     name = "sapics_origin_asn"
     # #1651 数据许可声明;取证证据见模块头注(README 逐字引文,2026-12-22 复核)
@@ -118,34 +150,34 @@ class SapicsOriginAsnSource(Source):
 
     def validate_content(self, text: str) -> str | None:
         """单文件直链 → 基类默认下载,守卫写在覆写里(#1281 规则 1):
-        合形行(range 两端同族可解析 + asn 数字 + start≤end 的四列行)数
-        ≥ _ROW_FLOOR;空白体 / HTML 错误页先走 ``super()`` 保留基类文案。"""
+        合形行(判据在 _parse_row,P2-7 单真相)数 ≥ _ROW_FLOOR,且
+        v4 / v6 各自 ≥ 族下限(P2-1:总量下限拦不住丢掉整个 v6 部分);
+        空白体 / HTML 错误页先走 ``super()`` 保留基类文案。"""
         base = super().validate_content(text)
         if base is not None:
             return base
-        good = 0
+        good = v4_good = v6_good = 0
         for row in csv.reader(io.StringIO(text)):
-            if len(row) != 4:
-                continue
-            s, e, asn, _org = (x.strip() for x in row)
-            if ":" in s:
-                a, b, other = _v6_int(s), _v6_int(e), _v4_int
-            else:
-                a, b, other = _v4_int(s), _v4_int(e), _v6_int
-            if (a is None or b is None or a > b or other(s) is not None
-                    or other(e) is not None):
-                continue
-            if not (asn.isascii() and asn.isdigit()):
-                # isdigit() 对 Unicode 数字(如 "²")为真而 int() 抛
-                # ValueError,必须加 isascii()(P2-5,2026-12-22 评审)。
+            parsed = _parse_row(row)
+            if parsed is None:
                 continue
             good += 1
+            if parsed[2] == 128:
+                v6_good += 1
+            else:
+                v4_good += 1
         if good < _ROW_FLOOR:
             return (f"{self.name}: only {good} well-formed rows "
                     f"(<{_ROW_FLOOR}) — refusing to overwrite existing data")
+        if v4_good < _V4_ROW_FLOOR:
+            return (f"{self.name}: v4 side only {v4_good} well-formed rows "
+                    f"(<{_V4_ROW_FLOOR}) — refusing to overwrite existing data")
+        if v6_good < _V6_ROW_FLOOR:
+            return (f"{self.name}: v6 side only {v6_good} well-formed rows "
+                    f"(<{_V6_ROW_FLOOR}) — refusing to overwrite existing data")
         # 缩水守卫(offensive_agency 同式,P2-4):盘上有旧文件时,新合形行
-        # 数 × 2 < 旧行数 → 拒收。绝对下限拦不住「丢掉整个 v6 部分」——
-        # 288,638 行下限只对合形总量生效,v6 约 11.5 MB 丢光仍过下限。
+        # 数 × 2 < 旧行数 → 拒收;只拦 ≥ 50% 的总量缩水。「丢掉整个 v6
+        # 部分」的形态由上面的 v6 族下限关掉(P2-1,review-1816-r2)。
         if self._path.exists():
             try:
                 old = sum(1 for l in self._path.read_text(
@@ -156,6 +188,7 @@ class SapicsOriginAsnSource(Source):
                 return (f"{self.name}: {good} rows is less than half the "
                         f"existing {old} rows (shrink guard) — refusing to "
                         f"overwrite existing data")
+        return None
         return None
 
     def harvest(self):
@@ -168,24 +201,17 @@ class SapicsOriginAsnSource(Source):
         bad = 0
         with self._path.open("rt", encoding="utf-8", errors="replace") as f:
             for row in csv.reader(f):
-                if len(row) != 4:
+                parsed = _parse_row(row)
+                if parsed is None:
                     bad += 1
                     continue
-                start, end, asn, org = (x.strip() for x in row)
-                if ":" in start or ":" in end:
-                    # 混族对(一端带冒号)在错误的一族解不动 → None
-                    a, b, bits, fmt = _v6_int(start), _v6_int(end), 128, _fmt_v6
-                else:
-                    a, b, bits, fmt = _v4_int(start), _v4_int(end), 32, _fmt_v4
-                if (a is None or b is None or a > b
-                        or not (asn.isascii() and asn.isdigit())):
-                    bad += 1
-                    continue
+                a, b, bits, asn, org = parsed
                 n = int(asn)
                 if n == 0:
                     # AS 0 是保留号,不是真实 origin(iptoasn 同款丢弃)
                     bad += 1
                     continue
+                fmt = _fmt_v6 if bits == 128 else _fmt_v4
                 for cidr in _expand(a, b, bits, fmt):
                     yield cidr, Evidence(asn=n, as_name=org or None,
                                          ip_range=cidr)

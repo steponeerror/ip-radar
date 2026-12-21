@@ -30,14 +30,24 @@ def _v4_row(i: int) -> str:
 
 
 def _v6_row(i: int) -> str:
-    """第 i 个对齐 /48 段(2001:db8:<hex i>::/48)。"""
-    h = f"{i % 65536:x}"
-    return (f"2001:db8:{h}::,2001:db8:{h}:ffff:ffff:ffff:ffff:ffff,"
-            f"64513,Org6 {i}")
+    """第 i 个对齐 /48 段(2001:db8:<h1>:<h2>::/48;两段十六进制拆位,
+    夹具要盖到快照量级的 128,920 行,单段 4 位十六进制只有 65,536 个)。"""
+    h1, h2 = i >> 16, i & 0xFFFF
+    start = f"2001:db8:{h1:x}:{h2:x}::"
+    # end 不用 :: 拼接(「0:0::ffff:…」inet_pton 判非法,:: 必须 ≥1 组)
+    end = f"2001:db8:{h1:x}:{h2:x}:ffff:ffff:ffff:ffff"
+    return f"{start},{end},64513,Org6 {i}"
 
 
 def _fixture(n: int = ROW_FLOOR) -> bytes:
-    return "".join(_v4_row(i) + "\n" for i in range(n)).encode()
+    """n 行夹具:v6 行数按快照口径给足(生产 v6 族下限 = 64,460,见源
+    文件 _V6_ROW_FLOOR;总量够下限的夹具必须同时够 v6 族下限才放行,
+    P2-1 review-1816-r2)。n 不足 v4 下限 + v6 下限时 v6 行为零散、
+    总量闸先红,坏体用例不受影响。"""
+    v6 = min(128_920, max(0, n - 224_178))
+    body = "".join(_v4_row(i) + "\n" for i in range(n - v6))
+    body += "".join(_v6_row(i) + "\n" for i in range(v6))
+    return body.encode()
 
 
 def _make(tmp_path, data: bytes | None = None):
@@ -211,16 +221,28 @@ def test_validate_content_accepts_real_shape(tmp_path):
 
 
 def test_validate_content_shrink_guard_rejects_half_loss(tmp_path):
-    """缩水守卫(P2-4):旧文件在场时,新合形行数 × 2 < 旧行数 → 拒收。
-    绝对下限拦不住「丢掉整个 v6 部分仍过下限」的形态(offensive_agency
-    同式)。旧行数取快照同量级(577,277 行),新行数恰好贴下限 288,638:
-    过下限闸、撞缩水闸。"""
+    """缩水守卫(P2-4,offensive_agency 同式):旧文件在场时,新合形
+    行数 × 2 < 旧行数 → 拒收;只拦 ≥ 50% 的总量缩水,「丢掉整个 v6
+    部分」的形态不归它管、由 v6 族下限另行关掉(下一测试)。旧行数取
+    快照同量级(577,277 行),新行数恰好贴下限 288,638:过下限闸、
+    撞缩水闸。"""
     s = _make(tmp_path, _fixture(577_277))
     reason = s.validate_content(_fixture().decode())
     assert reason is not None and "shrink guard" in reason
     # 多一行就过:2 × 288,639 = 577,278 ≥ 577,277,缩水闸不再触发
     ok = _fixture().decode() + _v4_row(ROW_FLOOR) + "\n"
     assert s.validate_content(ok) is None
+
+
+def test_validate_content_rejects_total_v6_loss(tmp_path):
+    """P2-1(review-1816-r2)证红后守卫:丢掉整个 v6 部分(v6 占快照
+    128,920/577,277 ≈ 22% 行)——总量 448,357 过全量下限 288,638、
+    2 × 448,357 ≥ 577,277 过缩水闸,只钉总量时放行(改前证红);靠
+    v6 族下限(快照 v6 行数 128,920 的一半 = 64,460)拒收。"""
+    s = _make(tmp_path, _fixture(577_277))
+    v4_only = "".join(_v4_row(i) + "\n" for i in range(448_357))
+    reason = s.validate_content(v4_only)
+    assert reason is not None and "v6 side" in reason
 
 
 def test_unicode_digit_asn_is_bad_row(tmp_path):
