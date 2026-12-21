@@ -44,6 +44,16 @@ from ._sources._retry import sleep_backoff as _sleep_backoff
 
 logger = logging.getLogger(__name__)
 
+# harvest 车道摘要静音闸(#1671,#1506 T3)实现在 _classification(叶
+# 模块):本模块经 _sources/_base → _types → _logodds 依赖 _classification,
+# 反向导入会成 import 环(CI backend_toplevel 实发);这里再导出保持
+# 既有导入面(测试从 ipdb._source_base 导入)不变。
+from ._classification import (  # noqa: F401 — re-export
+    _HARVEST_QUIET,
+    harvest_quiet,
+    quiet_harvest_logs,
+)
+
 # 请求级重试帽(#491):网络类失败最多试 3 次,退避 2s/4s。#497 第一张
 # 起判据与退避收口在 _sources/_retry(与 _http_get、otx._fetch 一套);
 # 本循环本体仍留在这层——#491 的桩点(_sleep_backoff 别名)与日志
@@ -224,6 +234,71 @@ class Source(SourceBase):
         """Optional per-source classification/field mapping. Default: passthrough."""
         return raw
 
+    def _harvest_checked(self, gate, bad_ts_both: set, bad_ts_one: set):
+        """harvest() 的统一检查包装(#1671 从 rebuild 内闭包提成方法):
+        infra 噪声闸 + 脏时间戳分档记账,逐条 yield (cidr, ev)。
+        rebuild 与 member_networks() 共用这一个生成器,不抄第二份
+        (design-1506 §5.2)。"""
+        import ipaddress as _ipa
+        from ._logodds import parse_ts
+        for cidr, ev in self.harvest():
+            if gate.enabled:
+                try:
+                    net = _ipa.ip_network(str(cidr), strict=False)
+                except (ValueError, _ipa.AddressValueError,
+                        _ipa.NetmaskValueError):
+                    net = None
+                if net is not None and gate.blocks(net):
+                    continue
+            fs, ls = getattr(ev, "first_seen", None), getattr(ev, "last_seen", None)
+            fs_bad = bool(fs) and parse_ts(fs) is None
+            ls_bad = bool(ls) and parse_ts(ls) is None
+            if fs_bad and ls_bad:
+                bad_ts_both.add(("first_seen", str(fs)))
+                bad_ts_both.add(("last_seen", str(ls)))
+            elif fs_bad:
+                # 另一个字段能兜住才进「退用」档;缺席/也解析不出 = 衰减已关
+                if ls and parse_ts(ls) is not None:
+                    bad_ts_one.add(("first_seen", str(fs)))
+                else:
+                    bad_ts_both.add(("first_seen", str(fs)))
+            elif ls_bad:
+                if fs and parse_ts(fs) is not None:
+                    bad_ts_one.add(("last_seen", str(ls)))
+                else:
+                    bad_ts_both.add(("last_seen", str(ls)))
+            yield cidr, ev
+
+    def member_networks(self) -> Iterator[str]:
+        """harvest 车道成员网段流(#1671,#1506 T3,design-1506 §5.2 路 A):
+        走 rebuild 同一份 _harvest_checked()(噪声闸之后才算成员),
+        按 acc 键口径去重保首现序——acc 车道序列与 rebuild 提交的
+        records 键逐条相等;single_evidence 车道只有集合口径(提交序列
+        含重复:rir_abuse / rir_org 实发,gate-1671.log 实读)。脏时间戳分档只归 rebuild 报告,
+        采样面丢弃不重复记账;gate.flush() 挂生成器 finally(#1670
+        CsvSource 同款;静音上下文里 flush 只跳日志行,记账不动)。
+        采样调用方(T5)应包 quiet_harvest_logs() 静音摘要。
+
+        契约待裁(review-1721 P2-7 / review-1723):缺数据文件本车道
+        返空(与 rebuild 护栏同口径),与基类 member_networks 说明的
+        「缺件抛 OSError」不同——「文件缺」与「真没成员」采样面分不出,
+        统一契约待所有者裁。"""
+        gate = InfraNoiseGate(self.name, self.infra_noise_filter)
+        if not self._path.exists():
+            return   # rebuild 同款缺数据护栏(#1671 门实发:镜像缺 netapi /
+                     # offensive_agency 数据文件,rebuild 返 0 而裸 harvest
+                     # 会 FileNotFoundError;成员口径 = 「这次会入库的」)
+        bad_ts_both: set = set()   # 采样面不报告;丢弃即静音
+        bad_ts_one: set = set()
+        seen: dict = {}
+        try:
+            for cidr, _ev in self._harvest_checked(gate, bad_ts_both,
+                                                   bad_ts_one):
+                seen.setdefault(cidr, None)
+            yield from seen
+        finally:
+            gate.flush()
+
     def rebuild(self, progress=None) -> int:
         """重建 LMDB(唯一入口,经 manager 队列调用)。新 epoch + ptr swap。
 
@@ -258,47 +333,19 @@ class Source(SourceBase):
         # 过滤+记账收共享 #291(InfraNoiseGate,三车道同源)。
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
 
-        def _harvest_checked():
-            import ipaddress as _ipa
-            for cidr, ev in self.harvest():
-                if gate.enabled:
-                    try:
-                        net = _ipa.ip_network(str(cidr), strict=False)
-                    except (ValueError, _ipa.AddressValueError,
-                            _ipa.NetmaskValueError):
-                        net = None
-                    if net is not None and gate.blocks(net):
-                        continue
-                fs, ls = getattr(ev, "first_seen", None), getattr(ev, "last_seen", None)
-                fs_bad = bool(fs) and parse_ts(fs) is None
-                ls_bad = bool(ls) and parse_ts(ls) is None
-                if fs_bad and ls_bad:
-                    bad_ts_both.add(("first_seen", str(fs)))
-                    bad_ts_both.add(("last_seen", str(ls)))
-                elif fs_bad:
-                    # 另一个字段能兜住才进「退用」档;缺席/也解析不出 = 衰减已关
-                    if ls and parse_ts(ls) is not None:
-                        bad_ts_one.add(("first_seen", str(fs)))
-                    else:
-                        bad_ts_both.add(("first_seen", str(fs)))
-                elif ls_bad:
-                    if fs and parse_ts(fs) is not None:
-                        bad_ts_one.add(("last_seen", str(ls)))
-                    else:
-                        bad_ts_both.add(("last_seen", str(ls)))
-                yield cidr, ev
-
         if self.single_evidence:
             # factory 零参 callable,每次调用返回新迭代器(rebuild_dual_family
             # 只调一次做一遍分流,#658 PR3c;严禁传裸生成器对象)。harvest
             # 型源的解析次数见 _harvest_checked(InfraNoiseGate 一遍 + lane
             # 一遍,评审三-3 记一笔:将来让 gate 连解析结果一起交出可再省)。
             def factory():
-                for cidr, ev in _harvest_checked():
+                for cidr, ev in self._harvest_checked(gate, bad_ts_both,
+                                                      bad_ts_one):
                     yield cidr, [self.normalize(ev).to_dict()]
         else:
             acc: dict[str, list[dict]] = {}
-            for cidr, ev in _harvest_checked():
+            for cidr, ev in self._harvest_checked(gate, bad_ts_both,
+                                                  bad_ts_one):
                 ev = self.normalize(ev)
                 d = ev.to_dict()
                 bucket = acc.setdefault(cidr, [])

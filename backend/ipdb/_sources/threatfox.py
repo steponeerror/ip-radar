@@ -52,7 +52,7 @@ import os
 import zipfile
 from collections import Counter
 
-from .._source_base import Source
+from .._source_base import Source, harvest_quiet
 from .._keys import normalize_domain, normalize_hash, normalize_url
 from ._base import DEFAULT_USER_AGENT
 from .._evidence import Evidence
@@ -229,12 +229,13 @@ class ThreatFoxSource(Source):
         # #1192(终审 P2-4):rejected 只数短行一种会误导(域名/hash 走
         # parse_row 返回 None 的行既不算 accepted 也不算 rejected),改成
         # dropped = rows - accepted 全量丢弃数 + short-row 分项。
-        logger.info(
-            "threatfox ip harvest: rows=%d accepted=%d dropped=%d short-row=%d",
-            rows, accepted, rows - accepted, reasons.get("short-row", 0))
-        # #1349(R6):AI 行另起一行计数,不混入上面的源级丢弃口径。
-        logger.info("threatfox ai rows: ai=%d echo=%d agent-name-only=%d",
-                    ai, echo, agent_only)
+        if not harvest_quiet():   # 采样面静音(#1671,design-1506 §7)
+            logger.info(
+                "threatfox ip harvest: rows=%d accepted=%d dropped=%d short-row=%d",
+                rows, accepted, rows - accepted, reasons.get("short-row", 0))
+            # #1349(R6):AI 行另起一行计数,不混入上面的源级丢弃口径。
+            logger.info("threatfox ai rows: ai=%d echo=%d agent-name-only=%d",
+                        ai, echo, agent_only)
 
     def _evidence(self, parsed: dict) -> Evidence:
         """parsed dict → Evidence(评审 P2-5:harvest / harvest_keys 两处

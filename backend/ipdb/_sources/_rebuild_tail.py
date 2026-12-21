@@ -22,6 +22,12 @@ import 本模块,不再各抄一遍;#310 起五个 bespoke 预扫描源
 """
 from . import _infra_filter
 from . import _lmdb as _lmdb_mod   # 经模块属性调 covered_ip_count:保留
+# 采样面静音闸(#1671):flush 的 INFO 留痕在静音上下文里跳过——记账
+# (excluded 列表)不动,只静音人类可读日志;选 flush 判闸而非「采样面
+# 不 flush」:排除账本身就是证据(哲学 1),不 flush 会整段丢,判闸只
+# 静音 log_exclusions 一行;且本模块是 A/B/C 三车道共享收尾,判闸一处
+# 生效三处(#1670 T2 的行/CSV 采样面同款),重建侧 quiet 恒 False 零变化
+from .._classification import harvest_quiet
 # _lmdb 缝可 patch(既有钉子 test_safe_delete_locking 每族恰一次不变量)
 
 
@@ -55,8 +61,9 @@ class InfraNoiseGate:
         return False
 
     def flush(self) -> None:
-        """排除留痕(审计面:数据文件零改写,关过滤重建即原样回算)。"""
-        if self.excluded:
+        """排除留痕(审计面:数据文件零改写,关过滤重建即原样回算)。
+        harvest 静音上下文(采样面)跳过日志行,记账不动(#1671)。"""
+        if self.excluded and not harvest_quiet():
             _infra_filter.log_exclusions(self.name, self.excluded)
 
 

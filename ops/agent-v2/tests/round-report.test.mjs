@@ -507,3 +507,53 @@ test("「这轮查了什么」:哈希留档读不了(read_error)写「读不了�
     assert.match(rep, /读不了/, "read_error 时报告文本含「读不了」(与没有登记分开)");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ── #1727(设计件 design-1714 §4b):引擎侧失败面读数行 ─────────────
+// Python 侧产键的镜像钉在 backend/tests/test_failure_ledger.py
+// (test_failure_summary_key_names_mirror_round_report_consumer):
+// failure-summary.json 的 failure_source_count_7d / recent_failures[].count_7d
+// / .source / .category 两侧同名,改任一侧必须两侧同批。
+
+test("#1727 引擎侧失败面:failure-summary.json 在场 → 读数行逐字(有失败形)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-fsum-"));
+  const opsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "v2-fsum-ops-"));
+  try {
+    fs.writeFileSync(path.join(opsRoot, "failure-summary.json"), JSON.stringify({
+      failure_source_count_7d: 2,
+      recent_failures: [
+        { source: "foo", category: "http_status", count_7d: 3 },
+        { source: "bar", category: "memory", count_7d: 1 },
+      ],
+    }));
+    const rep = renderRoundReport({
+      roundId: "2026-12-21-0500-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: {}, envelope: null },
+      stages: [], opsRoot,
+    });
+    assert.ok(rep.includes(
+      "- 引擎侧近 7 天刷新失败:2 源 / 4 次,最多 foo(http_status,3 次) — failure-summary.json"),
+      "读数行逐字(改行文案或键名本断言红):\n" + rep.split("\n").filter((l) => l.includes("引擎侧")).join("\n"));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(opsRoot, { recursive: true, force: true }); }
+});
+
+test("#1727 引擎侧失败面:零失败照写 0 源行;文件缺席不写该行(宁少算)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-fsum-"));
+  const opsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "v2-fsum-ops-"));
+  try {
+    fs.writeFileSync(path.join(opsRoot, "failure-summary.json"), JSON.stringify({
+      failure_source_count_7d: 0, recent_failures: [] }));
+    const rep = renderRoundReport({
+      roundId: "2026-12-21-0500-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: {}, envelope: null },
+      stages: [], opsRoot,
+    });
+    assert.ok(rep.includes("- 引擎侧近 7 天刷新失败:0 源 — failure-summary.json"));
+    fs.unlinkSync(path.join(opsRoot, "failure-summary.json"));
+    const repNoFile = renderRoundReport({
+      roundId: "2026-12-21-0500-health", type: "health", engine: "pipeline-v2",
+      ctx: { dir, usage: USAGE_H, state: {}, envelope: null },
+      stages: [], opsRoot,
+    });
+    assert.ok(!repNoFile.includes("引擎侧"), "文件缺席不得造行(不编数字)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(opsRoot, { recursive: true, force: true }); }
+});

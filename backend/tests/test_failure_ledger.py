@@ -515,3 +515,23 @@ def test_summary_stale_ages_out_without_new_failures(alerts_env, tmp_path,
     _alerts.mark_failure_summary_flushed()
     # 刚落盘:本进程锚接管,不超龄 → False
     assert _alerts.failure_summary_stale(now) is False
+
+
+# ── #1727(design-1714 §4b):键名跨语言镜像(运营轮报告消费方)──────
+
+def test_failure_summary_key_names_mirror_round_report_consumer(alerts_env):
+    """#1727 键名镜像(Python 产侧):failure_summary 的顶层键与
+    recent_failures 行键,与消费方 ops/pipeline-core/pipeline/round-report.mjs
+    healthReadings 读的 failure_source_count_7d / recent_failures[].count_7d
+    / .source / .category(每日摘要 _ops_notify._render_digest 读同一批键)
+    同名——任一侧改名,两侧必须同批改,先例 test_ops_mirror_literals.py。
+    JS 侧逐字行的镜像钉在 ops/agent-v2/tests/round-report.test.mjs。"""
+    now = time.time()
+    _alerts.record_failure("a", "download", at=now - 10,
+                           error_text="HTTP Error 403: Forbidden")
+    fs = _alerts.failure_summary(now)
+    assert set(fs) == {"generated_at", "window_s", "failure_ledger_since",
+                       "failure_source_count_7d", "recent_failures"}
+    [row] = fs["recent_failures"]
+    assert set(row) == {"source", "stage", "category", "count_7d",
+                        "first_failed_at", "last_failed_at", "last_error"}

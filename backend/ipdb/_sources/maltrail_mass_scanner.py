@@ -53,7 +53,7 @@ import ipaddress as _ipa
 import logging
 
 from .._evidence import Evidence
-from .._source_base import Source
+from .._source_base import Source, harvest_quiet
 
 logger = logging.getLogger(__name__)
 
@@ -164,9 +164,10 @@ class MaltrailMassScannerSource(Source):
                         verdict=self.verdict,
                         reliability=self.reliability)
         if dropped:
-            logger.info("maltrail_mass_scanner: dropped %d non-global "
-                        "addresses at load (not routable; data file "
-                        "untouched)", dropped)
+            if not harvest_quiet():   # 采样面静音(#1671,design-1506 §7)
+                logger.info("maltrail_mass_scanner: dropped %d non-global "
+                            "addresses at load (not routable; data file "
+                            "untouched)", dropped)
 
     def validate_content(self, text: str) -> str | None:
         """#1281 形状守卫(三关,理由串逐字沿用旧手写 _validate,句尾

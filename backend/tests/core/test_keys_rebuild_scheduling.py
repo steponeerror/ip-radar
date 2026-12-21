@@ -21,6 +21,7 @@
 """
 import logging
 import os
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -180,6 +181,16 @@ def _make_sched(sources, manager=None):
 
 def _utime(p, ts):
     os.utime(p, (ts, ts))
+
+
+def _alert_rows():
+    from ipdb import _alerts
+    conn = sqlite3.connect(str(_alerts._db_path()))
+    rows = conn.execute(
+        "SELECT source, condition FROM alert_state ORDER BY source, condition"
+    ).fetchall()
+    conn.close()
+    return rows
 
 
 def _install_and_patch_warm(monkeypatch, sources):
@@ -573,3 +584,54 @@ def test_ensure_refresh_scheduler_wires_keys_rebuild_reason(monkeypatch):
         main._refresh_scheduler = saved_sched
         main._scheduler_stop = saved_stop
     assert captured.get("keys_rebuild_reason_of") is keys_rebuild_reason
+
+
+# ── 10. #1727(设计件 design-1714 §3):键库补建车道恢复后清退避、
+#        删告警行、推「已恢复」三样 ─────────────────────────────────
+
+def test_keys_rebuild_success_recovers_alert_and_backoff(
+        tmp_path, monkeypatch):
+    """#1727:键库补建连败两次登 (源, 'fail') 后,第三次补建成功
+    (ptr 造出来、raw 未重写)→ 下一轮扫描三样全到位:退避整项 pop、
+    (源, 'fail') 删、推一条带「恢复」的通知。IP 族那一半的镜像用例
+    (test_rebuild_only_success_clears_fail_alert_despite_ledger_rows)
+    在 hook 测试里,键库这一半此前零覆盖。
+    证红理由:若 _reconcile 的 rebuild-only done 分支不再 pop(或
+    keys_reason 判定改坏、恢复分支不再清 alert 行),本用例三断言逐条
+    变红——三条各钉一个恢复面。"""
+    from ipdb import _alerts
+    pushed: list[tuple[str, str]] = []
+    monkeypatch.setattr(_alerts, "push",
+                        lambda title, body, urls=None: pushed.append((title, body)))
+    src = _KeyedSource(tmp_path)
+    rebuild_with_keys(src)
+    _keys_ptr(src).unlink()
+    sch, mgr = _make_sched([src])
+    T0 = time.time() + 5000
+    sch.scan(now=T0)                       # 键库缺 ptr:rebuild-only 立即车道
+    assert mgr.lanes == [True]
+    mgr._states[mgr.ids[0]] = "done"       # ptr 仍缺:补建失败第 1 次
+    sch.scan(now=T0 + 600)
+    assert sch._backoff[src.name].fail_count == 1
+    sch.scan(now=T0 + 600 + 3600)          # 退避期满:再入队
+    assert len(mgr.ids) == 2
+    mgr._states[mgr.ids[1]] = "done"       # ptr 仍缺:补建失败第 2 次 → 登告警
+    sch.scan(now=T0 + 600 + 3600 + 600)
+    assert sch._backoff[src.name].fail_count == 2
+    assert (src.name, "fail") in _alert_rows()
+    n_pre = len(pushed)
+
+    # 第三次补建成功:ptr 造出来(新于 raw),raw 未重写(needs_rebuild 假)
+    sch.scan(now=T0 + 600 + 3600 + 600 + 7200)   # 退避期满:第三个任务
+    assert len(mgr.ids) == 3
+    mgr._states[mgr.ids[2]] = "done"
+    ptr = _keys_ptr(src)
+    ptr.write_text("1\n")
+    mtime = T0 + 600 + 3600 + 600 + 7200 + 100
+    _utime(ptr, mtime)
+    sch.scan(now=mtime + 600)
+    assert src.name not in sch._backoff, "补建成功后退避未清(恢复面 1)"
+    assert (src.name, "fail") not in _alert_rows(), \
+        "补建成功后告警行未删(恢复面 2)"
+    assert any("恢复" in title + body for title, body in pushed[n_pre:]), \
+        "补建成功后未推「已恢复」(恢复面 3)"

@@ -59,7 +59,7 @@ httptools==0.9.0
 httpx==0.28.1
 idna==3.20
 limits==5.8.0
-lmdb==2.3.0
+lmdb==3.0.0
 makefun==1.16.0
 Markdown==3.11.4
 maxminddb==3.3.0

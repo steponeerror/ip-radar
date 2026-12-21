@@ -831,7 +831,7 @@ NOTICE 为主;lmdb 为 OLDAP-2.8、caniuse-lite 为 CC-BY-4.0,均含署名或保
 | idna | 3.20 | BSD-3-Clause |
 | jiter | 0.20.1 | MIT |
 | limits | 5.8.0 | MIT |
-| lmdb | 2.3.0 | OLDAP-2.8 |
+| lmdb | 3.0.0 | OLDAP-2.8 |
 | makefun | 1.16.0 | BSD 3-Clause |
 | Markdown | 3.11.4 | BSD-3-Clause |
 | maxminddb | 3.3.0 | Apache-2.0 |

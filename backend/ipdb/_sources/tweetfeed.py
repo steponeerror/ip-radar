@@ -24,8 +24,17 @@ logger = logging.getLogger(__name__)
 # TweetFeed (0xDanielLopez/TweetFeed) — infosec-X IOC feed. The `tag` field is a
 # space-separated hashtag list (e.g. "#C2 #CobaltStrike"); tweetfeed.harvest
 # splits it and applies the FIRST mappable hashtag. C2/RAT-infra tags collapse
-# to c2-server; malware-family tags without a vocab slot (#ransomware, #APT…)
-# fall to "other" with the raw tag preserved in extra.native_type (Convention 2).
+# to c2-server; family tags collapse by infra role (#1307 先例), actor/attribution
+# tags fall to "other" with the raw hashtag preserved in ``tags`` (Convention 2).
+# #1565 归类轮(2026-12-20 所有者裁「按事实包推荐」;facts-1565 §3a/§3b/§3c,
+# docs/reports/2026-12-20-batch-1200/facts-1565-tags.md):行为/家族类收进映射,
+# 落点照表;分数零变化——tweetfeed reliability=0.50 → logit(0.5)=0 → 证据
+# 系数恒 0,只换桶(同数据重跑比对 conf 逐位相等,work-log-1565 留档)。
+# 刻意维持不映射(每族一个代表,#1565 裁定):行为体归属 #kimsuky/#dprk/
+# #apt/#lazarus/#bluenoroff/#mustangpanda/#gamaredon(词表对照锚 RSIT/IntelMQ
+# 无 actor 域,硬加破坏对照性;hashtag 保留在 tags,证据不灭失);宽口径 scam 族
+# #scam/#cryptoscam/#malvertising/#booking(scam≠phishing,口径不放宽,eval
+# 读数稳定后另裁);平台类 #android(非行为,同 urlhaus arch-noise 逻辑)。
 TWEETFEED_MAP = {
     "#phishing": "phishing",
     "#c2": "c2-server",
@@ -39,6 +48,52 @@ TWEETFEED_MAP = {
     "#stealer": "c2-server",   # #1307:窃密木马,先例 #formbook(窃密族)已在此
     "#formbook": "c2-server",
     "#quasar": "c2-server",
+    # #1565 窃密族(#stealer→c2-server 的 #1307 先例直接覆盖)
+    "#infostealer": "c2-server",
+    "#lumma": "c2-server",
+    "#vidar": "c2-server",
+    "#lummastealer": "c2-server",
+    "#redline": "c2-server",
+    "#lokibot": "c2-server",
+    "#agenttesla": "c2-server",
+    "#raccoon": "c2-server",
+    "#salatstealer": "c2-server",
+    # #1565 RAT/远控族(#rat/#asyncrat 先例;#remcos 本尊已在表)
+    "#njrat": "c2-server",
+    "#dcrat": "c2-server",
+    "#xworm": "c2-server",
+    "#netsupport": "c2-server",
+    "#netsupportrat": "c2-server",
+    "#nanocore": "c2-server",
+    "#remcosrat": "c2-server",
+    "#valleyrat": "c2-server",
+    "#hookbot": "c2-server",
+    "#adaptixc2": "c2-server",
+    # #1565 勒索族:词表无 ransomware 型;按 #1307「家族塌到基础设施角色」
+    # 口径归 c2-server(勒索软件 C2/泄密站)
+    "#ransomware": "c2-server",
+    "#akira": "c2-server",
+    "#incransom": "c2-server",
+    # #1565 AITM 钓鱼工具包 / ClickFix 假验证页诱饵 = 钓鱼页面基础设施
+    "#aitm": "phishing",
+    "#evilginx": "phishing",
+    "#tycoon2fa": "phishing",
+    "#clickfix": "phishing",
+    "#fakecaptcha": "phishing",
+    "#clearfake": "phishing",
+    # #1565 利用特定漏洞 / Webshell 的攻击源(exploit 型现成)
+    "#log4j": "exploit",
+    "#log4shell": "exploit",
+    "#wsgidav": "exploit",
+    "#php2shell": "exploit",
+    # #1565 开放目录 = 配置失当暴露(推荐落点;语义亦有 malware-distribution
+    # 一说,待所有者复核)
+    "#opendir": "misconfiguration",
+    # #1565 「样本/载荷」语义
+    "#trojan": "malware",
+    # #1565 Magecart skimmer 的 tag 对象多为被插码的电商站点 = 被感染主机
+    # (推荐落点,语义推测较强,待所有者复核;若实为 skimmer 托管则 c2-server)
+    "#magecart": "infected-system",
     "#malware": "malware",
     "#botnet": "infected-system",
     "#mirai": "infected-system",
@@ -50,8 +105,9 @@ TWEETFEED_MAP = {
 def _classify_tag(raw_tag: str, unknown: Counter) -> str:
     """First mappable hashtag wins; empty / all-unmappable → ``other``.
 
-    Convention 2 (don't force-fit): an unmappable tag (#ransomware, #APT…) falls
-    to ``other`` with the raw tag preserved in ``tags``. An *empty* tag is an
+    Convention 2 (don't force-fit): an unmappable tag (#kimsuky/#dprk/#apt 等
+    行为体归属类、#scam 宽口径族、#android 平台类——#1565 裁定维持不映射)
+    falls to ``other`` with the raw tag preserved in ``tags``. An *empty* tag is an
     uncategorized-but-flagged IP → also ``other`` (the IP's signal is
     preserved; it is not dropped).
 
