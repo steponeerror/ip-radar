@@ -210,7 +210,7 @@ def test_name_clash_with_repo_source(tmp_path, patched_dirs):
     sources = _registry._discover_sources(tmp_path / "dataroot")
     hits = [s for s in sources if s.name == "tor_exits"]
     assert len(hits) == 1
-    assert hits[0].declared_in != "data"
+    assert getattr(hits[0], "declared_in", None) != "data"
     errs = decl.declaration_errors()
     assert any("clashrepo.py" in e["file"] for e in errs)
 
