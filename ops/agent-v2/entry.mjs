@@ -37,7 +37,7 @@ import { writeFaultedMirror as healthFaultedMirror, HEALTH_TASK_NAME } from "./t
 // 旧值,测试侧轮询(health-e2e #445 用例,认领件轮询先例)。
 // 相位名单真源:终态任务记录被框架换 state(withState——memos/restarts 随终态丢弃,
 // checkpoint 不在终态记录里,实测 fault 上报时 record.state.checkpoint 缺)→ 订阅 commit
-// 出版物(Harness extends Session,subscribeCommits 同步观察),任务记录每次提交留存最后
+// 出版物(Harness extends Session,observeCommits 同步观察;1.10.0 起 subscribeCommits 改名),任务记录每次提交留存最后
 // checkpoint 与 input(#445 Journal;上报时取它=与 #415 各出口同源的面)。同步取用:不引入
 // onReport 后的异步窗(异步读会把镜像再推迟一个微任务链)。已知盲区:任务记录来自上一个
 // 进程或上一个 harness 实例时,它最后一次带 checkpoint 的提交(含开库时 running→pending
@@ -97,11 +97,11 @@ export async function openHarness(opts = {}) {
       write(journaled.input, journaled.checkpoint, info.reason ?? "faulted");
     },
   }, BACKGROUND_CONTEXT);
-  harness.subscribeCommits((publication) => { // #445 Journal(同步观察,不阻塞不调 Session API)
-    for (const change of publication.changes ?? [])
-      if (change?.type === "task" && change.value?.state?.checkpoint)
-        faultedTasks.set(change.value.id, { input: change.value.input, checkpoint: change.value.state.checkpoint });
-  });
+  harness.observeCommits({ advance: (publication) => { // #445 Journal(同步观察,不阻塞不调 Session API;pi-durable 1.10.0 subscribeCommits→observeCommits)
+      for (const change of publication.changes ?? [])
+        if (change?.type === "task" && change.value?.state?.checkpoint)
+          faultedTasks.set(change.value.id, { input: change.value.input, checkpoint: change.value.state.checkpoint });
+    } });
   return { harness, models, resolve };
 }
 

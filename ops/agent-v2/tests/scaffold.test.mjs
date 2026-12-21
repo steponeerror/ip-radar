@@ -62,9 +62,9 @@ test("SQLite 落库 journal=WAL(chord 适配器缺省;断电面按 t1-notes 风�
   }
 });
 
-test("pi-ai 单实例且 =1.4.0(单包 ops/node_modules;t1-notes 风险2 双实例陷阱已由 #412 收编)", () => {
+test("pi-ai 单实例且 =1.10.0(单包 ops/node_modules;t1-notes 风险2 双实例陷阱已由 #412 收编)", () => {
   // #412 单包合并后 v1/v2 子树共用 ops/ 包根唯一 node_modules——「跨目录两份物理拷贝」
-  // 结构性消失,闸保留为:npm ls 全树 pi-ai 物理路径唯一 + 版本钉 1.4.0(两套凭证店/
+  // 结构性消失,闸保留为:npm ls 全树 pi-ai 物理路径唯一 + 版本钉 1.10.0(#1726 升)(两套凭证店/
   // 目录互不相识的旧风险面,api-map §0,防未来再分叉包根)。
   const out = execFileSync(
     "npm", ["ls", "@earendil-works/pi-ai", "--all", "--parseable"],
@@ -74,7 +74,7 @@ test("pi-ai 单实例且 =1.4.0(单包 ops/node_modules;t1-notes 风险2 双实�
   assert.ok(paths.length >= 1, `npm ls 无输出:${out}`);
   assert.equal(new Set(paths).size, 1, `pi-ai 多物理实例:${paths.join(" | ")}`);
   assert.match(paths[0], /node_modules[/]@earendil-works[/]pi-ai$/);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(paths[0], "package.json"), "utf8")).version, "1.4.0");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(paths[0], "package.json"), "utf8")).version, "1.10.0");
   // 子树不得再自带 node_modules(单包纪律;防止旧两包布局回潮)
   for (const sub of ["pipeline-core", "agent-v2"]) {
     const subNm = path.join(ROOT, "ops", sub, "node_modules");
