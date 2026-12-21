@@ -2,8 +2,9 @@
 
 证红用例对照 design-1564 §7:R1 下载 403 / R2 建库 RebuildAborted /
 R4 部分失败逐家一行 / R5 软失败(调度器 done-但-mtime-未变分支)/
-R7 错误文字脱敏 / R9 写账失败不碰状态机 / R8 重启不归零(探测器首败
-即 high);迁移与留存用例照 test_content_hash / test_storage 的写法;
+R7 错误文字脱敏 / R9 写账失败不碰状态机 / R8 重启不归零(#1714 后
+播种只数整源下载失败,首败不再直接跳 high,R8 口径 = 播种保留重启前
+的连败计数,不归零);迁移与留存用例照 test_content_hash / test_storage 的写法;
 并发用例照 design §7.3。归类函数表驱动(R10)也在本文件。
 """
 import sqlite3
@@ -176,6 +177,53 @@ def test_consecutive_failures_counts_since_last_success(alerts_env):
     assert _alerts.consecutive_failures("a") == 0   # 软失败不进连败
     _alerts.record_failure("a", "download", at=5.0)
     assert _alerts.consecutive_failures("a") == 1
+
+
+def test_consecutive_failures_counts_rounds_not_rows(alerts_env):
+    """#1714 裁①:告警连败数一轮算一次——同一个 task_id 的多行(多清单
+    源 done-但-部分失败逐家一行,#1564 §3.4 的写点形状)只算一次;无
+    task_id 的行各行各算一次(存量行 / 测试直写形状,宁少算勿多算的
+    例外:数不出轮就按行,不合并)。生产取材:rir_org 2026-12-07 两轮
+    × 两家 = 4 行 2 个 task_id(见 design-1714 §2)。"""
+    now = time.time()
+    for i, tid in enumerate(("t1", "t2")):
+        for feed in ("ripe", "afrinic"):
+            _alerts.record_failure("rir_org", "download", at=now + i * 10,
+                                   error_text="boom", feed=feed, task_id=tid)
+    assert _alerts.consecutive_failures("rir_org") == 2
+    # 无 task_id 的行(老形状)各行各算
+    _alerts.record_failure("solo", "download", at=now, error_text="boom")
+    _alerts.record_failure("solo", "download", at=now + 1, error_text="boom")
+    assert _alerts.consecutive_failures("solo") == 2
+
+
+def test_detector_streak_counts_only_whole_download_rows(alerts_env, tmp_path,
+                                                         monkeypatch):
+    """#1714 裁①+⑤:探测器腿只数「整源下载失败」行(stage=download 且
+    feed 为空)——建库失败行不撑下载连败,第一次下载失败不再直接跳 high
+    档(生产取材:smet_nrd 2026-12-20 两次建库停顿 + 首次下载失败被记成
+    连败 3、severity=high,见 design-1714 §5)。"""
+    import ipdb._ops_detectors as det_mod
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    # 造 3 行建库失败(#1748 评审 P2-3:旧行为下 3 恰好撞
+    # DOWNLOAD_FAIL_HIGH_THRESHOLD,播种读数直接跳 high——正是生产判例
+    # smet_nrd 的形状;修后建库行不播种,当次下载首败 = 1,medium)。
+    for i in range(3):
+        _alerts.record_failure("smet_nrd", "rebuild", at=100.0 + i,
+                               error_text="重建停顿:最后一条输出在 60 分钟前")
+    det = det_mod.make_download_fail_detector()
+    det({"id": "t1", "source": "smet_nrd", "host": None,
+         "state": "failed", "error": "HTTP Error 403: Forbidden",
+         "error_code": "download", "batch_id": None, "received": 0,
+         "total": 0})
+    import yaml
+    items_dir = tmp_path / "ops" / "items"
+    fms = []
+    for p in sorted(items_dir.glob("*.md")):
+        text = p.read_text()
+        fms.append(yaml.safe_load(text[4:text.find("\n---\n", 4)]))
+    assert fms and fms[0]["severity"] == "medium"   # 建库行不撑档
+    assert fms[0]["evidence"]["consecutive_failures"] == 1
 
 
 # ── 任务终态写点(R1/R2/R4/R9)───────────────────────────────
@@ -456,14 +504,65 @@ def test_write_failure_summary_file_and_report_line(alerts_env, tmp_path, monkey
 # ── 评审回修(P2-4 / P2-6)────────────────────────────────────
 
 def test_failure_ledger_since_marks_window_completeness(alerts_env):
-    """P2-4:账的起点标记——无行 = None(真零,满窗零失败),有行 =
-    首行时刻(部署后头几天 7 天窗口不完整,0 与「满窗零失败」同形)。"""
-    assert _alerts.failure_summary(time.time())["failure_ledger_since"] is None
-    t0 = time.time() - 100
-    _alerts.record_failure("a", "download", at=t0, error_text="boom")
-    _alerts.record_failure("b", "rebuild", at=t0 + 50, error_text="boom")
+    """P2-4(#1714 裁②改口径):账的起点 = 建表时刻(ledger_meta 一次
+    写入),不再是首条失败行——零失败也能答「7 天窗口满没满」:时刻早
+    于 now-7d = 满窗,晚于 = 窗口还不完整;首条失败之后起点不动(prune
+    删旧行也不再后移)。"""
+    fs = _alerts.failure_summary(time.time())
+    t_since = fs["failure_ledger_since"]
+    assert t_since is not None                    # 新库即有起点(建表时刻)
+    assert fs["failure_source_count_7d"] == 0     # 零失败,起点仍非空
+    _alerts.record_failure("a", "download", at=t_since - 1, error_text="boom")
+    _alerts.record_failure("b", "rebuild", at=time.time(), error_text="boom")
+    fs2 = _alerts.failure_summary(time.time())
+    # 精确 ==(#1748 评审 P2-2):REAL 往返逐位相同;approx 的 rel=1e-6
+    # 在 epoch 秒量级容差 ±1764 秒,盖不住「每连接重写起点」这种回归。
+    assert fs2["failure_ledger_since"] == t_since  # 不随首行动
+
+
+def test_legacy_db_backfills_ledger_since_on_first_open(alerts_env):
+    """#1714 裁②迁移:已有库(本用例用裸 sqlite3 造的无 ledger_meta 行
+    的库)第一次经 _alerts 打开时补记一行,取值 = 补记那一刻——存量库
+    真实记账起点不可考,宁取晚不谎称更早(注释口径见 _ensure_ledger_since)。"""
+    old = sqlite3.connect(str(alerts_env))
+    old.executescript(_alerts._SCHEMA)            # 建表但不写 meta(旧代码形状)
+    old.commit()
+    old.close()
+    t_open = time.time()
+    fs = _alerts.failure_summary(time.time())
+    assert fs["failure_ledger_since"] is not None
+    assert fs["failure_ledger_since"] >= t_open - 5
+    # 幂等:再开不后移(精确 ==,同上条;approx 盖不住每连接重写的回归)
     assert _alerts.failure_summary(
-        time.time())["failure_ledger_since"] == pytest.approx(t0)
+        time.time())["failure_ledger_since"] == fs["failure_ledger_since"]
+
+
+# ── #1714 裁④:归类器补认生产真实错误串(design-1714 §4b 语料)──
+
+def test_classify_production_count_floor_is_parse():
+    """生产 2026-12-07 rir_org/ripe 数量下限拒收行:原先落 other,补认
+    归 parse(逐清单行无异常对象,只能靠文字)。"""
+    assert classify_failure(
+        "download", None, "download",
+        "rir_org/ripe: only 4163380 inetnum objects (<5160000)"
+        " — existing file kept") == ("parse", None)
+
+
+def test_classify_production_count_floor_afrinic_is_parse():
+    """生产 2026-12-07 rir_org/afrinic 同形状(同一认法的第二条语料)。"""
+    assert classify_failure(
+        "download", None, "download",
+        "rir_org/afrinic: only 178751 inetnum objects (<190000)"
+        " — existing file kept") == ("parse", None)
+
+
+def test_classify_production_truncated_download_is_network():
+    """生产 2026-12-13 截断下载行(DownloadTruncated 的文字形状,逐清单
+    行无异常对象):原先落 other,补认归 network。"""
+    assert classify_failure(
+        "download", None, "download",
+        "truncated download: https://example.com/ARTEX.txt"
+        " — got 13731 of 16608 bytes") == ("network", None)
 
 
 def test_failed_defensive_code_narrowed_to_download_stage(alerts_env):

@@ -43,6 +43,14 @@ const hashNotFound: ObservableResult = {
   reporting_source_count: 0,
 };
 
+// #1667:只有可疑行的哈希(conclusion=suspicious),组 verdict 同词
+const hashSuspicious: ObservableResult = {
+  ...hashMalicious,
+  classifications: { c2_server: { ...hashGroup, verdict: "suspicious",
+    corroborated: false } },
+  conclusion: "suspicious",
+};
+
 const ipHighConf: LookupResult = {
   ip: "8.8.8.8", country: mf("US"), city: mf("Mountain View"), asn: mf(15169),
   as_name: mf("Google"), ip_range: mf("8.8.8.0/24"), is_isp: false,
@@ -87,6 +95,14 @@ describe("ResultTable hash conclusion rows (#1041)", () => {
     expect(popup).toHaveTextContent("1src");
     expect(popup).toHaveTextContent("Corroborated");
     expect(popup).not.toHaveTextContent("null");
+  });
+
+  it("①b只有可疑行的哈希(#1667):顶层「Suspicious」,无置信度数字,举报源数照出", async () => {
+    renderWithI18n(<ResultTable results={[hashSuspicious]} />);
+    const row = screen.getByText("d41d8cd98f00b204e9800998ecf8427e").closest("tr")!;
+    expect(within(row).getByText("Suspicious")).toBeInTheDocument();  // hashConclusion.suspicious
+    // 举报源数徽标照出(可疑源也算指控章举报)
+    expect(within(row).getByText(/1src/)).toBeInTheDocument();
   });
 
   it("②未查出的哈希行:显示「Not found」,固定说明在悬停里", async () => {

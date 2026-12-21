@@ -1,6 +1,8 @@
 # backend/tests/eval/test_replay_diff.py — replay_diff 快照脚本纯函数测试
 import pytest
 
+from pathlib import Path
+
 from ipdb._eval.replay_diff import _bind, main, sample_ips, snapshot_entry
 
 
@@ -8,6 +10,17 @@ class _FakeSource:
     def __init__(self, name, classification_type=None):
         self.name = name
         self.classification_type = classification_type
+
+    def member_networks(self):
+        # #1674 T6:sample_ips 走缺省采样面;替身原始件纯文本 IP 行,
+        # 缺 _path / 文件不在场按 member_networks 契约抛 OSError。
+        import re as _re
+        p = getattr(self, "_path", None)
+        if p is None or not Path(p).exists():
+            raise OSError(f"fake: no raw file for {self.name}")
+        pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+        for tok in pat.findall(Path(p).read_text(errors="ignore")):
+            yield tok
 
 
 class _FakeRegistry:

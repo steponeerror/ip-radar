@@ -246,12 +246,21 @@ def test_consensus_diag_renders_present_and_na():
 
 
 def _write_run(root: Path, run_id: str, day: float, per_source: dict):
+    class S:  # #1674 T6:export_source_keysets 缺省走解析器面
+        def __init__(self, name, p):
+            self.name, self._path = name, p
+
+        def member_networks(self):
+            import re as _re
+            pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+            for tok in pat.findall(self._path.read_text(errors="ignore")):
+                yield tok
     srcs = []
     for name, ips in per_source.items():
         p = root / "_raw" / f"{run_id}-{name}.txt"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("\n".join(ips) + "\n")
-        srcs.append(type("S", (), {"name": name, "_path": p})())
+        srcs.append(S(name, p))
     return export_source_keysets(srcs, root, run_id,
                                   now=BASE + day * DAY)
 

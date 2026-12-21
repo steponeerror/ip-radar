@@ -133,6 +133,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "asset.popular_host": "公共服务主机",
         # #1586 运营 tab 名组(admin-tab-ops-label)的规范键
         "admin.tab.ops": "运营",
+        # #1667 哈希结论 suspicious 档(hash-conclusion-suspicious)的规范键
+        "hashConclusion.suspicious": "可疑",
         # #1459:threatcluster 详情层署名许可串(专用键)
         "sources.detail.attributionLicenseThreatcluster": "许可：自用与非商业社区防御免费，须署名 ThreatCluster；作为商业产品或服务的一部分转发需授权",
     }
@@ -169,6 +171,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         "asset.popular_host": "Popular service host",
         # #1586 运营 tab 名组(admin-tab-ops-label)的 en 规范键
         "admin.tab.ops": "Operations",
+        # #1667 哈希结论 suspicious 档(hash-conclusion-suspicious)的 en 同名键
+        "hashConclusion.suspicious": "Suspicious",
     })
     (root / ccs.ZH_LOCALE).write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (root / ccs.EN_LOCALE).write_text(json.dumps(en, ensure_ascii=False), encoding="utf-8")
@@ -218,12 +222,8 @@ def _minimal_repo(tmp_path: Path) -> Path:
         '// #1511 zh 词表值「公共服务主机」在本注释(canonical-each 镜像面)\n'
         '"asset.popular_host": "Popular service host",\n', encoding="utf-8"
     )
-    # #1511 T4 热门域说明组的镜像:面板测试双语断言(与真仓同字面)
-    (root / "frontend/src/components/__tests__/ObservableDetailPanel.test.tsx").write_text(
-        'expect(screen.getByText("Popular service host: it appears in intel because samples '
-        'contacted it or a feed listed it — that does not mean the host itself is malicious."))\n'
-        'expect(screen.getByText("公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。"))\n',
-        encoding="utf-8")
+    # #1511 T4 热门域说明组的镜像:面板测试双语断言(与真仓同字面;
+    # #1667 suspicious 断言镜像并进同一次 write,见下方 hash-conclusion 组)
     (root / "frontend/src/pages/__tests__/OpsPendingSection.test.tsx").write_text(
         'describe("一键关已恢复项 / Close recovered items")\n'
         'await user.click(await screen.findByText("Close recovered items"))\n'
@@ -232,6 +232,16 @@ def _minimal_repo(tmp_path: Path) -> Path:
         '# #1487 标题断言镜像(ops-card-ask-title literal 落点,与真仓同字面)\n'
         'expect(await screen.findByText("Source spamhaus_drop needs your ruling"))\n', encoding="utf-8"
     )
+    # #1667 哈希结论 suspicious 档(hash-conclusion-suspicious)的两个 literal 镜像面
+    (root / "frontend/src/components/__tests__/ResultTableHash.test.tsx").write_text(
+        '// #1667 可疑哈希顶层结论断言镜像(literal 落点,与真仓同字面)\n'
+        'expect(screen.getByText("Suspicious"))\n', encoding="utf-8")
+    (root / "frontend/src/components/__tests__/ObservableDetailPanel.test.tsx").write_text(
+        'expect(screen.getByText("Popular service host: it appears in intel because samples '
+        'contacted it or a feed listed it — that does not mean the host itself is malicious."))\n'
+        'expect(screen.getByText("公共服务主机：它出现在情报里，说明有样本联系过它、或清单把它列了，不等于主机本身恶意。"))\n'
+        '// #1667 可疑哈希详情牌断言镜像(literal 落点,与真仓同字面)\n'
+        'expect(screen.getByText("Suspicious"))\n', encoding="utf-8")
     (root / "frontend/src/pages/__tests__/OpsPage.test.tsx").write_text(
         '# #1487 标题断言镜像(ops-card-ask-title literal 落点,与真仓同字面)\n'
         'expect(screen.getByText("Source spamhaus_drop needs your ruling"));\n', encoding="utf-8"

@@ -208,6 +208,15 @@ describe("threatSummary hash conclusion (#1041)", () => {
     expect(s.fromConclusion).toBe(true);
   });
 
+  it("suspicious: only-suspicious hash row keeps the tier (#1667)", () => {
+    const s = threatSummary(hashRow("suspicious"));
+    expect(s.verdict).toBe("suspicious");
+    expect(s.confidence).toBeNull();          // 哈希不打分,不出置信度
+    expect(s.fromConclusion).toBe(true);
+    expect(s.hasThreats).toBe(true);
+    expect(s.sourceCount).toBe(1);            // 举报源数照数指控章发布方
+  });
+
   it("non-hash rows keep fromConclusion false and numeric confidence", () => {
     const s = threatSummary(dirty);
     expect(s.fromConclusion).toBe(false);
@@ -226,6 +235,8 @@ describe("threatSummary hash conclusion (#1041)", () => {
     expect(translate("en", conclusionLabelKey("malicious"))).toBe("Malicious");
     expect(translate("en", conclusionLabelKey("not_found"))).toBe("Not found");
     expect(translate("en", conclusionLabelKey("benign"))).toBe("Not malicious");
+    expect(translate("en", conclusionLabelKey("suspicious"))).toBe("Suspicious");
     expect(translate("zh-CN", conclusionLabelKey("not_found"))).toBe("未查出");
+    expect(translate("zh-CN", conclusionLabelKey("suspicious"))).toBe("可疑");
   });
 });

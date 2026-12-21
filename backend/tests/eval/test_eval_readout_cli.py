@@ -33,6 +33,22 @@ class _FakeSource:
     def query(self, ip):
         return []
 
+    def member_networks(self):
+        # #1674 T6:run_readout 管线采样走缺省解析器面;替身原始件纯
+        # 文本(IP/CIDR 行),逐 token 产出,缺文件按契约抛 OSError。
+        import re as _re
+        pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+        p = Path(self._path)
+        if p.is_dir():
+            text = "\n".join(q.read_text(errors="ignore")
+                              for q in sorted(p.iterdir()) if q.is_file())
+        else:
+            if not p.exists():
+                raise OSError(f"fake: no raw file for {self.name}")
+            text = p.read_text(errors="ignore")
+        for tok in pat.findall(text):
+            yield tok
+
 
 class _FakeRegistry:
     """lookup: 末位 .1 的 IP 被 src_a 指控(malicious); 记录 asof 透传。

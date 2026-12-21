@@ -4,17 +4,33 @@ from pathlib import Path
 from ipdb._eval.corpus import Corpus, sample_source_ips, build_benchmark, stable_seed
 
 class _FakeSource:
-    """Stand-in for a source: has _path pointing at a temp raw file."""
+    """Stand-in for a source: has _path pointing at a temp raw file.
+    member_networks(#1673/#1674 契约面):build_benchmark 经缺省采样面
+    (T6 起解析器面)读它 —— 纯文本原始件抽 IP/CIDR token 原样产出
+    (member_probe_ips 侧取网络地址);旧正则/CSV 面行为用例一律显式
+    parser_face=False 钉住,不走本方法。"""
     def __init__(self, name, path, classification_type="blacklist"):
         self.name = name
         self._path = Path(path)
         self.classification_type = classification_type
 
+    def member_networks(self):
+        import re as _re
+        pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+        p = self._path
+        if p.is_dir():
+            text = "\n".join(q.read_text(errors="ignore")
+                              for q in sorted(p.iterdir()) if q.is_file())
+        else:
+            text = p.read_text(errors="ignore")
+        for tok in pat.findall(text):
+            yield tok
+
 def test_sample_source_ips_extracts_via_regex(tmp_path):
     raw = tmp_path / "feed.txt"
     raw.write_text("# comment\n10.0.0.1\nnot-an-ip\n192.168.1.5\n8.8.8.8\n")
     src = _FakeSource("s", raw)
-    ips = sample_source_ips(src, n=10, rng=random.Random(0))
+    ips = sample_source_ips(src, n=10, rng=random.Random(0), parser_face=False)
     assert set(ips) <= {"10.0.0.1", "192.168.1.5", "8.8.8.8"}
     assert "not-an-ip" not in ips
 
@@ -55,12 +71,12 @@ def test_sample_source_ips_directory_source_concatenates(tmp_path):
     (d / "port-scan.txt").write_text("5.6.7.8\n9.9.9.9\n")   # 5.6.7.8 跨文件重复
     (d / "tls.txt").write_text("")                           # 合法空标签文件
     src = _FakeSource("echelon", d)                          # _path is a directory
-    ips = sample_source_ips(src, n=10, rng=random.Random(0))
+    ips = sample_source_ips(src, n=10, rng=random.Random(0), parser_face=False)
     assert set(ips) == {"1.2.3.4", "5.6.7.8", "9.9.9.9"}   # 去重后全量 ≤ n
 
 def test_sample_source_ips_missing_path_returns_empty(tmp_path):
     src = _FakeSource("ghost", tmp_path / "nope.txt")       # 原始文件缺
-    assert sample_source_ips(src, n=10, rng=random.Random(0)) == []
+    assert sample_source_ips(src, n=10, rng=random.Random(0), parser_face=False) == []
 
 
 def test_stable_seed_is_deterministic_and_process_independent():
@@ -73,8 +89,10 @@ def test_sample_source_ips_seeded_is_reproducible(tmp_path):
     raw = tmp_path / "big.txt"
     raw.write_text("\n".join(f"10.0.0.{i}" for i in range(1, 201)))  # 200 IPs, sample 100
     src = _FakeSource("cand", raw, "phishing")
-    a = sample_source_ips(src, 100, random.Random(stable_seed("cand")))
-    b = sample_source_ips(src, 100, random.Random(stable_seed("cand")))
+    a = sample_source_ips(src, 100, random.Random(stable_seed("cand")),
+                          parser_face=False)
+    b = sample_source_ips(src, 100, random.Random(stable_seed("cand")),
+                          parser_face=False)
     assert a == b                       # same seed -> same sample
     assert len(a) == 100                # actually subsamples (200 available)
 
@@ -85,10 +103,13 @@ def test_sample_respects_run_seed_over_rng(tmp_path):
     raw = tmp_path / "big.txt"
     raw.write_text("\n".join(f"10.0.0.{i}" for i in range(1, 301)))  # 300 IPs, sample 100
     src = _FakeSource("cand", raw, "phishing")
-    a = sample_source_ips(src, 100, random.Random(0), run_seed=42)
-    b = sample_source_ips(src, 100, random.Random(1), run_seed=42)  # 外部 rng 被覆盖
+    a = sample_source_ips(src, 100, random.Random(0), run_seed=42,
+                          parser_face=False)
+    b = sample_source_ips(src, 100, random.Random(1), run_seed=42,
+                          parser_face=False)  # 外部 rng 被覆盖
     assert a == b
-    assert sample_source_ips(src, 100, random.Random(0), run_seed=43) != a
+    assert sample_source_ips(src, 100, random.Random(0), run_seed=43,
+                             parser_face=False) != a
 
 
 # ── SR-T2 D2: benchmark 装配侧剔除自报段(ADR 0011) ────────────
@@ -205,7 +226,7 @@ def test_sample_source_ips_skips_binary_files_and_invalid_tokens(tmp_path):
     # 无扩展名二进制:首 8 KiB 含 NUL 兜底判
     (d / "blob").write_bytes(b"7.7.7.7\x00binaryish")
     src = _FakeSource("rir", d)
-    ips, stats = sample_source_ips_with_stats(src, n=10, rng=random.Random(0))
+    ips, stats = sample_source_ips_with_stats(src, n=10, rng=random.Random(0), parser_face=False)
     assert set(ips) == {"1.2.3.4", "5.6.7.8"}   # 二进制文件里的 token 全不采
     # 修批 D:伪 gz(魔数不对)解压失败单列计数,不再混进「二进制跳过」
     assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 1,
@@ -215,7 +236,7 @@ def test_sample_source_ips_skips_binary_files_and_invalid_tokens(tmp_path):
                      "face_error": 0, "members_after_gate": 0,
                      "face": "regex"}
     # 旧签名(不带 stats)行为不变:仍回列表,守卫照常生效
-    assert sample_source_ips(src, n=10, rng=random.Random(0)) == ips
+    assert sample_source_ips(src, n=10, rng=random.Random(0), parser_face=False) == ips
 
 
 def test_sample_source_ips_single_binary_file_returns_empty(tmp_path):
@@ -227,7 +248,7 @@ def test_sample_source_ips_single_binary_file_returns_empty(tmp_path):
     raw = tmp_path / "feed.gz"
     raw.write_bytes(b"\x1f\x8b" + b"\x00" * 64)
     ips, stats = sample_source_ips_with_stats(
-        _FakeSource("s", raw), n=10, rng=random.Random(0))
+        _FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     assert ips == []
     assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
                      "gz_files_read": 0, "gz_truncated_files": 0,
@@ -248,7 +269,7 @@ def test_sample_source_ips_gz_with_nul_payload_skipped_as_binary(tmp_path):
     raw.write_bytes(_gzip.compress(
         b"1.2.3.4\n" + b"\x00" * 200 + b"5.6.7.8\n"))
     ips, stats = sample_source_ips_with_stats(
-        _FakeSource("s", raw), n=10, rng=random.Random(0))
+        _FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     assert ips == []   # NUL 件里的合法形状 token 也不采
     assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 0,
                      "gz_files_read": 0, "gz_truncated_files": 0,
@@ -268,7 +289,7 @@ def test_sample_source_ips_gz_midstream_corrupt_whole_file_not_sampled(tmp_path)
     raw.write_bytes(_gzip.compress(b"203.0.113.5\n")
                     + _gzip.compress(b"9.9.9.9\n")[:10])
     ips, stats = sample_source_ips_with_stats(
-        _FakeSource("s", raw), n=10, rng=random.Random(0))
+        _FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     assert ips == []   # 首成员已解出的 203.0.113.5 也不采
     assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
                      "gz_files_read": 0, "gz_truncated_files": 0,
@@ -288,7 +309,7 @@ def test_sample_source_ips_reads_real_gzip_streaming(tmp_path):
     raw.write_bytes(_gzip.compress(
         b"# comment\n203.0.113.5\n198.51.100.7\n"))
     ips, stats = sample_source_ips_with_stats(
-        _FakeSource("s", raw), n=10, rng=random.Random(0))
+        _FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     assert set(ips) == {"203.0.113.5", "198.51.100.7"}
     assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
                      "gz_files_read": 1, "gz_truncated_files": 0,
@@ -319,7 +340,7 @@ def test_sample_source_ips_gz_truncates_at_cap_bounded_memory(
     raw.write_bytes(_gzip.compress(data))
     tracemalloc.start()
     ips, stats = sample_source_ips_with_stats(
-        _FakeSource("s", raw), n=10, rng=random.Random(0))
+        _FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     assert stats == {"skipped_binary_files": 0, "invalid_ip_tokens": 0,
@@ -340,7 +361,7 @@ def test_bz2_still_skipped_as_binary(tmp_path):
     raw = tmp_path / "feed.bz2"
     raw.write_bytes(bz2.compress(b"203.0.113.5\n198.51.100.7\n"))
     ips, stats = sample_source_ips_with_stats(
-        _FakeSource("s", raw), n=10, rng=random.Random(0))
+        _FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     assert ips == []
     assert stats == {"skipped_binary_files": 1, "invalid_ip_tokens": 0,
                      "gz_files_read": 0, "gz_truncated_files": 0,
@@ -350,7 +371,8 @@ def test_bz2_still_skipped_as_binary(tmp_path):
                      "face": "regex"}
 
 
-def test_run_for_source_writes_sampling_stats_into_artifact(tmp_path):
+def test_run_for_source_writes_sampling_stats_into_artifact(tmp_path, monkeypatch):
+    monkeypatch.setenv("IP_RADAR_EVAL_PARSER_FACE", "0")  # 旧正则面读法钉住(翻缺省属 PR-C,#1674)
     """#747:该源的样本工件(报告 JSON)带 sampling_stats 键(键恒在,
     未采样 null;有采样时两键恒在),人读 MD 有跳过才占一行。"""
     from test_eval_cli import _FakeRegistry, _FakeBenign, _CAND_IPS
@@ -370,7 +392,7 @@ def test_run_for_source_writes_sampling_stats_into_artifact(tmp_path):
                                      "gz_failed_decompress_files": 0,
                                      "non_ipv4_tokens": 0,
                                      "face_error": 0, "members_after_gate": 0,
-                                     "face": "regex"}
+                                     "face": "regex"}  # 开关缺省关(T6 翻缺省属 PR-C,#1674)
     md = Path(js).with_suffix(".md")
     if md.exists():
         assert "采样跳过" not in md.read_text()   # 无跳过不占人读行
@@ -385,7 +407,7 @@ def test_sample_source_ips_csv_indicator_column_only(tmp_path):
         "1.2.3.4,ipv4,2026-12-01,1.2.3.0/24,1.2.0.0/16\n"
         "5.6.7.8,ipv4,2026-12-02,5.6.7.0/24,\n")
     src = _FakeSource("s", raw)
-    ips = sample_source_ips(src, n=10, rng=random.Random(0))
+    ips = sample_source_ips(src, n=10, rng=random.Random(0), parser_face=False)
     assert set(ips) == {"1.2.3.4", "5.6.7.8"}
     assert not any(ip.endswith(".0") for ip in ips)
 
@@ -397,7 +419,7 @@ def test_sample_source_ips_csv_ip_column_selected(tmp_path):
         "ip,tags,notes\n"
         "203.0.113.5,bruteforce,seen near 198.51.100.7\n"
         "203.0.113.6,,\n")
-    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
+    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     assert set(ips) == {"203.0.113.5", "203.0.113.6"}
 
 def test_sample_source_ips_cidr_rows_false_and_non_ipv4_counted(tmp_path):
@@ -415,14 +437,14 @@ def test_sample_source_ips_cidr_rows_false_and_non_ipv4_counted(tmp_path):
         "2001:db8::1,ipv6 cell\n"
         "9.9.9.9/32,cidr cell\n")
     ips, stats = sample_source_ips_with_stats(
-        _FakeSource("s", raw), n=10, rng=random.Random(0))
+        _FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     assert set(ips) == {"1.2.3.4", "9.9.9.9"}       # 缺省 True:网段剥掩码保留
     assert stats["non_ipv4_tokens"] == 3             # 域名 + 哈希 + v6,不静默
     assert stats["invalid_ip_tokens"] == 0
     # 声明 False:网段 cell 也计 non_ipv4_tokens 且不进采样面
     src_off = _FakeSource("s2", raw)
     src_off.cidr_rows = False
-    ips2, stats2 = sample_source_ips_with_stats(src_off, n=10, rng=random.Random(0))
+    ips2, stats2 = sample_source_ips_with_stats(src_off, n=10, rng=random.Random(0), parser_face=False)
     assert set(ips2) == {"1.2.3.4"}                  # 9.9.9.9/32 不再采
     assert stats2["non_ipv4_tokens"] == 4
 
@@ -438,7 +460,7 @@ def test_sample_source_ips_non_csv_face_verbatim_unchanged(tmp_path):
                    "9.9.9.9/32\n"
                    "5.6.7.8\n")
     ips, stats = sample_source_ips_with_stats(
-        _FakeSource("s", raw), n=10, rng=random.Random(0))
+        _FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     # 与改前完全一致:网段地址剥掩码后留在采样面,无新增跳过键
     assert set(ips) == {"1.2.3.0", "9.9.9.9", "5.6.7.8"}
     assert stats["invalid_ip_tokens"] == 0
@@ -456,7 +478,7 @@ def test_sample_source_ips_csv_zero_data_rows_returns_empty_not_fallback(tmp_pat
     raw = tmp_path / "feed.csv"
     raw.write_text("indicator,type\n")
     assert corpus_mod._csv_indicator_cells(raw.read_text()) == []
-    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
+    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     assert ips == []
 
 def test_sample_source_ips_dir_source_mixed_csv_and_plain(tmp_path):
@@ -466,7 +488,7 @@ def test_sample_source_ips_dir_source_mixed_csv_and_plain(tmp_path):
     d.mkdir()
     (d / "feed.csv").write_text("indicator,notes\n203.0.113.5,seen near 198.51.100.7\n")
     (d / "plain.txt").write_text("# netlist\n198.51.100.7 seen today\n")
-    ips = sample_source_ips(_FakeSource("s", d), n=10, rng=random.Random(0))
+    ips = sample_source_ips(_FakeSource("s", d), n=10, rng=random.Random(0), parser_face=False)
     assert set(ips) == {"203.0.113.5", "198.51.100.7"}
 
 def test_sample_source_ips_csv_hash_header_falls_back(tmp_path):
@@ -477,7 +499,7 @@ def test_sample_source_ips_csv_hash_header_falls_back(tmp_path):
     raw = tmp_path / "feed.csv"
     raw.write_text("# generated feed\nip,peer\n203.0.113.5,198.51.100.7\n")
     assert corpus_mod._csv_indicator_cells(raw.read_text()) is None
-    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
+    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     assert set(ips) == {"203.0.113.5", "198.51.100.7"}
 
 def test_sample_source_ips_csv_header_without_indicator_col_falls_back(tmp_path):
@@ -488,7 +510,7 @@ def test_sample_source_ips_csv_header_without_indicator_col_falls_back(tmp_path)
     raw = tmp_path / "feed.csv"
     raw.write_text("value,category\n203.0.113.5,c2\n198.51.100.7,scan\n")
     assert corpus_mod._csv_indicator_cells(raw.read_text()) is None
-    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
+    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     assert set(ips) == {"203.0.113.5", "198.51.100.7"}
 
 def test_sample_source_ips_csv_oversized_field_falls_back(tmp_path):
@@ -505,7 +527,7 @@ def test_sample_source_ips_csv_oversized_field_falls_back(tmp_path):
         # 直测函数面:超限按「认不出」返 None
         assert corpus_mod._csv_indicator_cells(raw.read_text()) is None
         # 采样面:回退全文,IP 照采
-        ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
+        ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
         assert ips == ["203.0.113.5"]
     finally:
         _csv.field_size_limit(old_limit)
@@ -522,7 +544,7 @@ def test_sample_source_ips_indicator_columns_declaration(tmp_path):
     raw.write_text("ip,indicator,slash24,announced_prefix\n"
                    "203.0.113.5,,\n"
                    ",203.0.113.6,203.0.113.0/24,203.0.112.0/20\n")
-    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0))
+    ips = sample_source_ips(_FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     assert set(ips) == {"203.0.113.5", "203.0.113.6"}
     # 表头有声明列时,派生网段列不进采样面(_csv_indicator_cells 直测)
     assert corpus_mod._csv_indicator_cells(raw.read_text()) == [
@@ -530,7 +552,7 @@ def test_sample_source_ips_indicator_columns_declaration(tmp_path):
     # artex 判例:显式声明单列 indicator,ip 列不再采
     src = _FakeSource("a", raw)
     src.indicator_columns = ("indicator",)
-    ips2 = sample_source_ips(src, n=10, rng=random.Random(0))
+    ips2 = sample_source_ips(src, n=10, rng=random.Random(0), parser_face=False)
     assert set(ips2) == {"203.0.113.6"}
     # 表头没有声明列 → 认不出,回退全文抽取(与旧白名单行为一致)
     other = tmp_path / "other.csv"
@@ -556,13 +578,13 @@ def test_sample_source_ips_exclude_rows_declaration(tmp_path):
     assert corpus_mod._csv_indicator_cells(raw.read_text()) == [
         "203.0.113.5", "203.0.113.6", "203.0.113.7"]
     ips, stats = sample_source_ips_with_stats(
-        _FakeSource("s", raw), n=10, rng=random.Random(0))
+        _FakeSource("s", raw), n=10, rng=random.Random(0), parser_face=False)
     assert set(ips) == {"203.0.113.5", "203.0.113.6", "203.0.113.7"}
     assert "excluded_rows" not in stats
     # 声明后:compromised 行整行出局并计数,block/monitor 照采
     src = _FakeSource("s2", raw)
     src.exclude_rows = {"tier": frozenset({"compromised"})}
-    ips2, stats2 = sample_source_ips_with_stats(src, n=10, rng=random.Random(0))
+    ips2, stats2 = sample_source_ips_with_stats(src, n=10, rng=random.Random(0), parser_face=False)
     assert set(ips2) == {"203.0.113.5", "203.0.113.7"}
     assert stats2["excluded_rows"] == 1
     # 直测:值带空白也按剥空白后比对(与 harvest 的 strip 同口径);
@@ -591,6 +613,6 @@ def test_exclude_rows_counts_silent_misses(tmp_path):
     raw.write_text("203.0.113.5 not a csv\n")
     src = _FakeSource("s3", raw)
     src.exclude_rows = {"tier": frozenset({"compromised"})}
-    ips, stats2 = sample_source_ips_with_stats(src, n=10, rng=random.Random(0))
+    ips, stats2 = sample_source_ips_with_stats(src, n=10, rng=random.Random(0), parser_face=False)
     assert ips == ["203.0.113.5"]
     assert stats2["exclude_rows_bypassed_fallback"] == 1

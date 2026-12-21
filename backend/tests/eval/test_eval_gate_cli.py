@@ -50,6 +50,14 @@ class _FakeSource:
     def query(self, ip):
         return self._answers.get(ip)      # None = 不可回查(coverage_check 口径)
 
+    def member_networks(self):
+        # #1674 T6:sentinel 采样 / 键集走缺省解析器面;替身原始件纯文本
+        # (IP / CIDR 行),逐 token 产出。
+        import re as _re
+        pat = _re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+        for tok in pat.findall(Path(self._path).read_text(errors="ignore")):
+            yield tok
+
     def health(self):
         from types import SimpleNamespace
         return SimpleNamespace(record_count=self._rc, is_stale=False)
