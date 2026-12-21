@@ -112,7 +112,12 @@ def _discover_sources(data_dir: Path) -> list:
     # 返回的错误/跳过清单不在这里记——scan_data_sources 开头会清错误
     # 清单,加载期错误随 python_modules 传给它记,循环期攒的错误在它
     # 返回后补记(评审要点 4:.py 错误不得被 YAML 那段冲掉)。
-    py_mods, py_errs, _py_skips = data_python_modules(data_dir, repo_names)
+    py_mods, py_errs, py_skips = data_python_modules(data_dir, repo_names)
+    # P2-1(#1797 评审):跳过的(演示模式/开关关闭)逐条打 warning,与
+    # YAML 记错跳过同律——运营从启动日志直接看见为什么源没加载。
+    for skip in py_skips:
+        logger.warning("data .py source skipped %s: %s",
+                       skip["file"], skip["reason"])
     py_errs_late: list[dict] = []
     # 唯一一个清点循环:仓内模块与数据目录 .py 模块同循环,不为 .py
     # 复制一份(T4a-2 评审要点 2)。数据目录侧:实例化失败、元数据
@@ -170,7 +175,7 @@ def _discover_sources(data_dir: Path) -> list:
     # 源 = 私源(build_default_registry 的 private_names 并上)。
     # python_modules 传已加载模块,避免数据目录 .py 在启动路径执行两遍。
     scan = scan_data_sources(
-        data_dir, python_modules=(py_mods, py_errs, _py_skips))
+        data_dir, python_modules=(py_mods, py_errs, py_skips))
     # P2-3(#1795 评审):声明实例并进同一条元数据契约门,不另抄一份
     # raise;数据目录侧的元数据问题记进 declaration_errors(),同
     # 「坏文件跳过不拦启动」语义。
