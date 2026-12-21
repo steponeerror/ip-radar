@@ -17,7 +17,8 @@ agent-config.json 存取 + 动态模型目录 + 状态出参。
   (catalog_source=fallback 显式标注,不伪装动态);PUT 校验用活目录(兜底时
   即兜底目录),未知 provider/模型 422 先校验后落盘(坏入参零写);
   IP_RADAR_OPS_CATALOG_CMD 覆盖命令体(测试面,同 IP_RADAR_OPS_AGENT_CMD
-  惯例——后端 CI runner 无 node);
+  惯例——后端 CI runner 无 node);超时帽 IP_RADAR_OPS_CATALOG_TIMEOUT_S 可配
+  (缺省 30s、夹 [30,120];pi-ai 1.10.0 慢盘生产机 15s 恒超时,#1775);
 - key 纪律(逐 provider 延伸 #140 面):api_keys:{<providerId>:key} 旧
   zai_api_key 兼容读 alias(api_keys 同家赢,旧字段原样保留不清除);
   write-only:出参只 {configured, tail4},完整 key 绝不进出参、错误消息与
@@ -37,6 +38,7 @@ agent-config.json 存取 + 动态模型目录 + 状态出参。
 
 import json
 import logging
+import math
 import os
 import re
 import shlex
@@ -76,7 +78,17 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]  # 仓根(catalog.mjs 的 cwd)
 _CATALOG_SCRIPT = ("node", "ops/pipeline-core/catalog.mjs")  # 相对仓根(部署形态)
 _CATALOG_CMD_ENV = "IP_RADAR_OPS_CATALOG_CMD"
 _CATALOG_TTL_S = 300.0
-_CATALOG_TIMEOUT_S = 15.0
+# #1775:pi-ai 1.10.0 起 node_modules 236M/244 包,慢盘生产机(4K 冷读 ~25 IOPS)
+# 部署后冷缓存窗口内两次超时(2026-12-21 生产日志 11:06 / 11:11 UTC,容器切换后
+# 13–18 分钟、由部署验证触发;非稳态——暖缓存实测 833/858/1139ms×3 ≈1s,冷首跑
+# >15s(e2e 黄项,未精确实测)。30s = 旧帽 2 倍,冷路径够不够靠旋钮兜底、由
+# dump 耗时日志证伪)。帽可配 IP_RADAR_OPS_CATALOG_TIMEOUT_S,每次 dump 现读
+# (容器部署下随 env 重建生效),配置值同夹 [30,120](非法/未设 = 缺省;
+# 超时仍走既有兜底闭集,catalog_source=fallback 显式)。
+_CATALOG_TIMEOUT_ENV = "IP_RADAR_OPS_CATALOG_TIMEOUT_S"
+_CATALOG_TIMEOUT_MIN_S = 30.0
+_CATALOG_TIMEOUT_MAX_S = 120.0
+_CATALOG_TIMEOUT_S = 30.0
 _catalog_cache: dict = {"at": None, "data": None, "source": None}
 _catalog_lock = threading.Lock()
 
@@ -141,6 +153,23 @@ def _qualified(value: str) -> str:
     return value if "/" in value else f"{_PROVIDER_ID}/{value}"
 
 
+def _catalog_timeout_s() -> float:
+    """目录 dump 超时帽(每次 dump 现读 env;容器部署下随 env 重建生效;#1775)。
+
+    未设/空串/非数/非有限数(nan/inf) = 缺省 30s;数值夹 [30,120](低于下限抬到
+    30,高于上限压到 120——帽只许更大不许更小,15s 时代冷窗口恒超时的教训)。"""
+    raw = os.environ.get(_CATALOG_TIMEOUT_ENV, "").strip()
+    if not raw:
+        return _CATALOG_TIMEOUT_S
+    try:
+        v = float(raw)
+    except ValueError:
+        return _CATALOG_TIMEOUT_S
+    if not math.isfinite(v):  # nan/inf:min(120, nan) 返回 120,会伪装成合法配置
+        return _CATALOG_TIMEOUT_S
+    return max(_CATALOG_TIMEOUT_MIN_S, min(_CATALOG_TIMEOUT_MAX_S, v))
+
+
 def catalog() -> tuple[dict, str]:
     """可装载模型目录:(目录, 来源)。动态 dump(TTL 缓存)→ 兜底闭集。
 
@@ -156,8 +185,12 @@ def catalog() -> tuple[dict, str]:
     override = os.environ.get(_CATALOG_CMD_ENV, "").strip()
     argv = shlex.split(override) if override else list(_CATALOG_SCRIPT)
     try:
+        t0 = time.monotonic()
         proc = subprocess.run(argv, cwd=str(_REPO_ROOT), capture_output=True,
-                              text=True, timeout=_CATALOG_TIMEOUT_S)
+                              text=True, timeout=_catalog_timeout_s())
+        # dump 耗时留读数(仅成功路径、每 TTL 窗一条):冷窗口首查的实测耗时靠它
+        # 积累,30s 缺省够不够才有证据可证伪(#1775 评审 P1-2)。
+        logger.info("模型目录 dump 成功,耗时 %.3fs", time.monotonic() - t0)
         data = json.loads(proc.stdout) if proc.returncode == 0 else None
         if not isinstance(data, dict) or not data:
             raise ValueError("目录空")

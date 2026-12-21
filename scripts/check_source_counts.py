@@ -63,9 +63,14 @@ import re
 import sys
 from pathlib import Path
 
+import yaml   # 声明文件读法(#1796);PyYAML 在 CI(backend job 装 requirements-dev)与本机都有
+
 REPO = Path(__file__).resolve().parent.parent
 SOURCES_DIR = REPO / "backend" / "ipdb" / "_sources"
 TOKENS_PATH = REPO / "backend" / "ipdb" / "_tokens.py"
+# 仓内声明目录(#1796):每份 *.yaml 算一个已登记源;目录不存在 = 空集
+# (本票合入时仓里还没有 YAML,所有门的结果不变)。
+DECLARATIONS_DIR = REPO / "backend" / "ipdb" / "sources.d"
 DOC_FILES = (
     "README.md",
     "README.zh-CN.md",
@@ -107,10 +112,42 @@ def _assigned_attrs(cls_node: ast.ClassDef) -> dict[str, object]:
     return out
 
 
+def derive_declarations(declarations_dir: Path,
+                        python_names: set[str]) -> dict[str, dict]:
+    """读仓内声明目录 sources.d/*.yaml(#1796):每份声明算一个已登记源,
+    名字 = name;声明没有 eval_excluded 字段,恒按 False。目录不存在 = 空集。
+    fail-loud(#1796):YAML 语法错、缺 name、与 Python 源重名、两份声明重名
+    → raise(文案带文件名)——静默漏算会让源数闸与许可闸同时失明。"""
+    decls: dict[str, dict] = {}
+    decl_paths: dict[str, str] = {}   # name → 文件名(重名报错两边都点名,评审 P2-4)
+    if not declarations_dir.is_dir():
+        return decls
+    for path in sorted(declarations_dir.glob("*.yaml")):
+        try:
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except yaml.YAMLError as e:
+            raise ValueError(f"{path.name}: YAML 语法错误: {e}")
+        if not isinstance(doc, dict):
+            raise ValueError(f"{path.name}: 顶层不是映射,无法当源声明读")
+        name = doc.get("name")
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"{path.name}: 缺 name 或非字符串")
+        if name in decls:
+            raise ValueError(
+                f"声明源名重复: {name}({decl_paths[name]} 与 {path.name})")
+        if name in python_names:
+            raise ValueError(f"声明与 Python 源重名: {name}({path.name})")
+        decls[name] = doc
+        decl_paths[name] = path.name
+    return decls
+
+
 def derive_counts(sources_dir: Path = SOURCES_DIR,
-                  tokens_path: Path = TOKENS_PATH) -> dict:
+                  tokens_path: Path = TOKENS_PATH,
+                  declarations_dir: Path = DECLARATIONS_DIR) -> dict:
     """从登记表静态派生源计数。返回 registered/eval_excluded/public_names/keyed/key_envs/
-    public_total/keyless_public/keyed_names(排序后)。"""
+    public_total/keyless_public/keyed_names(排序后)。声明原文不进 counts
+    (评审 P2-3:--json 输出不多键;--fix 补行腿自己在 _run_fix 里重读声明)。"""
     registered: dict[str, bool] = {}   # name -> eval_excluded
     for mod_path in sorted(sources_dir.glob("*.py")):
         if mod_path.stem.startswith("_"):
@@ -130,6 +167,12 @@ def derive_counts(sources_dir: Path = SOURCES_DIR,
                 registered[name] = bool(attrs.get("eval_excluded", False))
     if not registered:
         raise ValueError(f"{sources_dir} 未发现任何源类(自动发现面为空?)")
+
+    # 仓内声明源并入登记口径(#1796):eval_excluded 恒 False(声明词汇表没有
+    # 这个字段,声明源都是公开源)。重名/语法错在 derive_declarations 里 fail-loud。
+    decls = derive_declarations(declarations_dir, set(registered))
+    for name in decls:
+        registered[name] = False
 
     # MANAGED 冻结映射(Assign 或 AnnAssign 两种形态都收)
     managed: dict[str, list[str]] = {}
@@ -760,6 +803,121 @@ def derive_cloud_publishers(sources_dir: Path = SOURCES_DIR) -> int:
     return count
 
 
+# ── 声明源 --fix 补行腿(#1796)──仓内声明缺手册附录行就补 ──
+# 节映射与行格式照 ops/agent-v2/add-lift.mjs 的 MANUAL_SOURCE_SECTION_OF /
+# MANUAL_SOURCE_ZH_SECTION_OF / insertSourceRow(同款交互,不是自创);
+# other 类在现有手册里没有对应节,不自造,报红留给人手。
+DECL_MANUAL_SECTION_OF = {
+    "threat": ("Threat Reputation", "威胁信誉"),
+    "geo_asn": ("Geo & ASN", "地理与 ASN"),
+    "asset": ("Network Assets", "网络资产"),
+}
+# 格式文字:声明有 description 就用它;没有就按 parser 给固定文案
+# (英文表/中文表;同 add-lift 轮 dossier 缺失时的兜底口径)。
+_DECL_FORMAT_TEXT = {
+    "ip_list": ("plain IP/CIDR list", "纯 IP/CIDR 名单"),
+    "csv": ("CSV", "CSV"),
+}
+
+
+def insert_source_row(text: str, section_title: str, row: str) -> str:
+    """python 移植 ops/agent-v2/add-lift.mjs 的 insertSourceRow(同语义):
+    在 ### <section_title> 节的表尾插一行;节内已有同名首格行 = 原样返回
+    (幂等,#1075 修批 P1-2 同律);节缺席或节内无表格行 → 抛错(不自造节)。"""
+    lines = text.split("\n")
+    h = next((i for i, ln in enumerate(lines)
+              if ln.strip() == f"### {section_title}"), None)
+    if h is None:
+        raise ValueError(f"源表节缺席:### {section_title}")
+    stem = row.split("|")[1].strip() if row.count("|") >= 2 else ""
+    last = -1
+    for i in range(h + 1, len(lines)):
+        ln = lines[i]
+        if ln.startswith("###"):
+            break
+        if ln.startswith("|"):
+            cells = ln.split("|")
+            if stem and len(cells) > 1 and cells[1].strip() == stem:
+                return text   # 已在节内 = 不重复插(幂等)
+            last = i
+    if last < 0:
+        raise ValueError(f"源表节 ### {section_title} 无表格行")
+    lines.insert(last + 1, row)
+    return "\n".join(lines)
+
+
+def _decl_manual_row(name: str, doc: dict, lang: str) -> str:
+    """声明 → 手册源表行:add-lift 的 `| <stem> | [<dossier.name>](<dossier.url>)
+    | <format> | |` 同款。lang = "en"/"zh":parser 兜底文案分表取
+    _DECL_FORMAT_TEXT 的对应值(评审 P1-1:中文手册不得写英文兜底);
+    有 description 时两表同文案(同 add-lift:两表行同形)。attribution 缺
+    name/url、格式文字无来源、源名不合形状(评审 P2-5:_SOURCE_NAME_RE,
+    收尾复检红之前先拒)→ 抛错(无证据即无话,不造署名)。description 里
+    的 `|` 转义免得撑破表格列,超 90 字符截断(同 add-lift 的 clip 口径)。"""
+    if not _SOURCE_NAME_RE.fullmatch(name):
+        raise ValueError(
+            f"声明源 {name}: 源名不合形状([a-z0-9_]{{1,32}}),补不了手册行")
+    attribution = doc.get("attribution")
+    if not (isinstance(attribution, dict)
+            and isinstance(attribution.get("name"), str) and attribution["name"]
+            and isinstance(attribution.get("url"), str) and attribution["url"]):
+        raise ValueError(
+            f"声明源 {name}: attribution 缺非空 name/url,补不了手册署名列")
+    desc = doc.get("description")
+    parser = doc.get("parser")
+    if isinstance(desc, str) and desc:
+        fmt = desc.strip().replace("|", "\\|")[:90]
+    elif parser in _DECL_FORMAT_TEXT and lang in ("en", "zh"):
+        fmt = _DECL_FORMAT_TEXT[parser][0 if lang == "en" else 1]
+    else:
+        raise ValueError(
+            f"声明源 {name}: 无 description 且 parser={parser!r} 无固定文案,"
+            "补不了格式列")
+    return f"| {name} | [{attribution['name']}]({attribution['url']}) | {fmt} | |"
+
+
+def fix_declared_manual_rows(root: Path,
+                             decls: dict[str, dict]) -> tuple[list[str], list[str]]:
+    """--fix 声明源补行腿(#1796):对每份仓内声明(都是公开源),category 对应
+    小节在 doc/MANUAL.md 与 doc/MANUAL.zh-CN.md 缺该源名的行就各补一行(表尾)。
+    返回 (改动说明, 人手待办)。other 类无对应节 → 只报人手,不自造节。"""
+    fixed: list[str] = []
+    manual: list[str] = []
+    for name in sorted(decls):
+        doc = decls[name]
+        cat = doc.get("category")
+        if cat not in DECL_MANUAL_SECTION_OF:
+            manual.append(
+                f"声明源 {name}: category={cat!r} 在两份手册里没有对应小节,"
+                "补行留给人手(不自造节)")
+            continue
+        try:
+            row_en = _decl_manual_row(name, doc, "en")
+            row_zh = _decl_manual_row(name, doc, "zh")
+        except ValueError as e:
+            manual.append(str(e))
+            continue
+        en_title, zh_title = DECL_MANUAL_SECTION_OF[cat]
+        for rel, title, row in (("doc/MANUAL.md", en_title, row_en),
+                                ("doc/MANUAL.zh-CN.md", zh_title, row_zh)):
+            p = root / rel
+            if not p.is_file():
+                manual.append(f"{rel}: 文件缺席,声明源 {name} 补不了行")
+                continue
+            old = p.read_text(encoding="utf-8")
+            try:
+                new = insert_source_row(old, title, row)
+            except ValueError as e:
+                # 节缺席/节内无表:报人手,不崩——两份手册要一起补,英文先写盘
+                # 中文抛 ValueError 只会留下一半改动(评审 P2-2)。
+                manual.append(f"{rel}: {e}(声明源 {name})")
+                continue
+            if new != old:
+                p.write_text(new, encoding="utf-8")
+                fixed.append(f"{rel}: 补声明源行 {name}(节 {title})")
+    return fixed, manual
+
+
 def check_publisher_docs(root: Path, pub_total: int) -> list[str]:
     """出版商数腿:README*/MANUAL*/CONTEXT* 里「N cloud publishers/providers /
     N 家云厂商 / N publisher feeds / N 家各一份订阅文件」字面量的数字必须等于
@@ -985,13 +1143,20 @@ def _run_fix(root: Path, counts: dict, pub_total: int,
         p = root / rel
         if p.exists():
             fixed += fix_doc(p, counts, rel)
+    # 声明源补行腿(#1796):仓内声明缺手册附录行就补;other 类/署名缺 → 人手。
+    # 声明原文这里自己读(评审 P2-3:不进 counts,免得 --json 多键);python_names
+    # 传空集——与 Python 源的重名 derive_counts 已经 fail-loud 拦过,这里再拦会
+    # 拿声明自己比声明(counts["registered"] 已含声明源)假红。
+    decl_fixed, decl_manual = fix_declared_manual_rows(
+        root, derive_declarations(root / "backend/ipdb/sources.d", set()))
+    fixed += decl_fixed
     for line in fixed:
         print(f"[source-counts] FIX {line}")
     if any(c.startswith("assets/social-preview.svg:") for c in fixed):
         print("[source-counts] PNG 需重出:"
               "python3 scripts/render_social_preview.py(需 cairosvg)")
     # 人手腿:改写后仍红的比对错(名单/表格/出版商/数词超范围),只报不改。
-    manual: list[str] = []
+    manual: list[str] = list(decl_manual)
     for rel in DOC_FILES:
         p = root / rel
         if p.exists():
@@ -1030,7 +1195,8 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
     try:
         counts = derive_counts(root / "backend" / "ipdb" / "_sources",
-                               root / "backend" / "ipdb" / "_tokens.py")
+                               root / "backend" / "ipdb" / "_tokens.py",
+                               root / "backend" / "ipdb" / "sources.d")
     except (OSError, ValueError, SyntaxError) as e:
         print(f"[source-counts] 登记表派生失败: {e}", file=sys.stderr)
         return 1
