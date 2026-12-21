@@ -260,3 +260,33 @@ def test_patch_source_unknown_returns_404(monkeypatch, client_as_admin):
     assert resp.status_code == 404
 
 
+
+
+def test_patch_license_disabled_source_returns_403_with_reason(monkeypatch, client_as_admin):
+    """#1747 评审 P1-2:许可停用(代码钉死)源启用被拒,单独语义码 +
+    原因文案(不是 404 source_not_found —— 源存在,是启用被禁)。"""
+    import main
+    from ipdb._registry import LicenseDisabledError
+
+    def _raise(name, enabled):
+        raise LicenseDisabledError(
+            f"source {name} is license-disabled (code-pinned, #1747 "
+            f"Q27 pending); enabling is refused")
+    monkeypatch.setattr(main, "set_source_enabled", _raise)
+    resp = client_as_admin.patch("/api/sources/greensnow", json={"enabled": True})
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "source_license_disabled"
+    assert "license-disabled" in resp.json()["error"]["message"]
+
+
+def test_update_disabled_source_returns_409(monkeypatch, client_as_admin):
+    """#1747 评审 P2-7:停用源的手动单源刷新被拒(既有旁路:此前路由只查
+    find_source,是唯一还能给停用源触发下载的入口)。"""
+    import main
+
+    stub = _stub_source("spamhaus")
+    monkeypatch.setattr(main._ipdb_registry, "find_source", lambda n: stub)
+    monkeypatch.setattr(main._ipdb_registry, "is_enabled", lambda n: False)
+    resp = client_as_admin.post("/api/sources/spamhaus/update")
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "source_disabled"
