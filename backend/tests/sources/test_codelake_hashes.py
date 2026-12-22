@@ -155,6 +155,20 @@ def test_download_rejects_truncated_transfer_keeps_old_file(tmp_path, monkeypatc
     assert (tmp_path / "codelake_hashes.txt").read_text() == old
 
 
+def test_download_warns_and_degrades_on_offformat_count_line(tmp_path, monkeypatch, caplog):
+    """头注计数行格式漂移(#1821 r2 P2-9):正则不匹配 → 两道半量层
+    降级为只剩旧文件缩水守卫,不静默,打 WARN 后照常收。"""
+    (tmp_path / "codelake_hashes.txt").write_text(_FIXTURE)
+    body = _FIXTURE.replace(
+        _GENERATED,
+        "# generated 2026-12-22T02:08:47Z ~ 6 indicators")   # 分隔符漂移
+    _patch_download(monkeypatch, body.encode())
+    caplog.set_level(logging.WARNING, logger="ipdb._sources.codelake_hashes")
+    CodelakeHashesSource(data_dir=tmp_path).download()
+    assert any("off-format" in r.getMessage() for r in caplog.records)
+    assert (tmp_path / "codelake_hashes.txt").read_text() == body
+
+
 def test_download_accepts_growing_feed(tmp_path, monkeypatch):
     """计数上行(常态:上游只增)照常落地,字节一致。"""
     old = _FIXTURE.replace(_GENERATED,

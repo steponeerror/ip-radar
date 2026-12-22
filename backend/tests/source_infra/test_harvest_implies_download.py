@@ -176,8 +176,9 @@ EXEMPT: dict[str, str] = {
     "codelake_hashes": (
         "纯文本行表(一行一个 sha256,# 头注);走基类默认 download(),"
         "内容守卫走 #1164 的可覆写 validate_content(本源覆写三层守卫:"
-        "# codelake research 头注 + 5 行 64 位 hex 下限、头注 indicator "
-        "计数对旧文件计数减半拒收),#1806 接入,没有自己的暂存-确认 "
+        "# codelake research 头注 + 5 行 64 位 hex 下限、半量层两道"
+        "(头注对账严格不等即拒 + 对旧文件计数减半拒收;计数行格式"
+        "漂移降级打 WARN),#1806 接入,没有自己的暂存-确认 "
         "download()"
     ),
 }

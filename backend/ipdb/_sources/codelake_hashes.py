@@ -40,7 +40,10 @@ guard backstops the rebuild path; ② half-count-drop — the new body's
 parsable row count is checked two ways against declared/previous counts:
 header-vs-body mismatch (a truncated transfer keeps its intact header
 declaring the full count while the body stops early — counted in full,
-reject) and the previous-file shrink guard (a drop below half of the old
+reject; strict inequality, so an upstream bookkeeping off-by-one also
+rejects — same escape: delete the old raw file on disk; an off-format
+count line logs a WARN and degrades the guard to the prev-file check
+only) and the previous-file shrink guard (a drop below half of the old
 header's declared count is rejected; hourly feed only grows in the
 measured window; a halved count is a truncated transfer, not churn;
 misfire escape = delete the old raw file on disk, phishdestroy same
@@ -152,6 +155,9 @@ class CodelakeHashesSource(Source):
         ① 头注对账:头注 ``# generated … · N indicators`` 声明数与
         正文实际可解析行数不等 → 拒(截断传输的形状:头注声明全量、
         正文提前断;voipbl「解析数 ≠ 声明总数 = 截断防线」同规);
+        严格不等即拒——上游簿记差一行(如自删重复项)也会拒,误拒
+        解脱同 ②:删盘上旧原始文件,下轮重建即过;头注计数行格式
+        漂移(正则不匹配)时本道自动跳过并打 WARN,半量层只剩 ②);
         ② 缩水守卫:可解析行数低于旧文件头注声明数的一半 → 拒
         (实测窗口内上游只增不减,2026-12-21→12-22
         3,182,576→3,284,216;腰斩 = 截断传输,不是更新;误拒解脱 =
@@ -183,6 +189,14 @@ class CodelakeHashesSource(Source):
                     "response (likely a 200-OK error page, a truncated "
                     "regeneration, or a format change; existing data "
                     "file kept)")
+        if new_count is None and has_header:
+            # #1821 r2 P2-9:头注计数行格式漂移(正则不匹配)时两道
+            # 半量层都失效,打一行 WARN 不静默(拒收面退回单道半量层)。
+            logger.warning(
+                "%s: header count line missing or off-format "
+                "(expected '# generated <ISO> · <N> indicators'); "
+                "half-count guard degrades to prev-file check only",
+                self.name)
         if new_count is not None and parsable != new_count:
             return (f"{self.name}: header declares {new_count} indicators "
                     f"but body has {parsable} parsable sha256 rows "
