@@ -161,11 +161,13 @@ def test_map_full_grows_and_retries_whole_bucket(tmp_path, monkeypatch):
     ref_env.close()
 
 
-def test_out_of_order_guard_raises_and_drops_staging(tmp_path, monkeypatch):
-    monkeypatch.setattr(_strkeys, "_bucket_sort_key", lambda record: b"")
+def test_out_of_order_guard_raises_and_drops_staging(tmp_path):
+    # 乱序注入走 stage_keys / _write_sorted_buckets 的只给测试用的参数缝
+    # sort_key(缺省 None = 生产行为),不走 setattr——私名补丁计数闸
+    # (scripts/patch_baseline.json)只许降不许升。
     src = _FakeSrc(tmp_path, _rows_for(3))
     with pytest.raises(RuntimeError) as ei:
-        _strkeys.stage_keys(src)
+        _strkeys.stage_keys(src, sort_key=lambda record: b"")
     msg = str(ei.value)
     assert "record #" in msg
     assert "strictly increasing" in msg or "rejected append" in msg

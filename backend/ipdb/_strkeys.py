@@ -348,7 +348,7 @@ def _bucket_sort_key(record):
     return record[0]
 
 
-def _write_sorted_buckets(env, buckets_dir) -> int:
+def _write_sorted_buckets(env, buckets_dir, *, sort_key=None) -> int:
     """第二遍(#1865 第②步):桶号 00 → ff 逐个读回、稳定排序、序号边
     走边数(= 等摘要连续段的下标,不用字典),用 put(..., append=True)
     按升序写进主库——整个 seqs 序号表不再驻留(原型实测它一项占约
@@ -367,11 +367,15 @@ def _write_sorted_buckets(env, buckets_dir) -> int:
     重建;刻意不退回普通 put(那会把重复键静默盖成覆盖,把 bug 藏
     起来;仓内 _lmdb.py BatchedWriteMode 的退回先例不适用于这里)。
     返回写入行数。"""
+    # sort_key 是只给测试用的参数缝(缺省 None = 生产行为 _bucket_sort_key;
+    # 先例 #1754):T4 用它把排序换成恒空来证乱序守卫,不走 setattr——
+    # 私名补丁计数闸(scripts/patch_baseline.json)只许降不许升。
+    sort_key = sort_key or _bucket_sort_key
     prev_committed: bytes | None = None      # 上一个已提交事务最后一行的库键
     n_written = 0
     for bucket_no in range(256):
         records = _read_bucket(buckets_dir / f"{bucket_no:02x}")
-        records.sort(key=_bucket_sort_key)   # 稳定:按摘要,同摘要保持收割先后
+        records.sort(key=sort_key)           # 稳定:按摘要,同摘要保持收割先后
         while True:
             prev = prev_committed            # 重试从这里重起整桶
             try:
@@ -541,10 +545,13 @@ def _build_reverse_index(env, rows, source_name) -> "_revindex.IndexStats | None
     return stats
 
 
-def stage_keys(source, *, skip_zero_entry_revindex=True) -> "StagedKeys | None":
+def stage_keys(source, *, skip_zero_entry_revindex=True,
+               sort_key=None) -> "StagedKeys | None":
     """skip_zero_entry_revindex 是只给测试用的参数缝(缺省 True = 生产
     行为;先例 #1754 _paths.legacy_eval_dir_hint):A1′ 关掉后回到
-    「零条目也跑一遍归类与建索引」的旧路径,供旧新 data.mdb 对拍。"""
+    「零条目也跑一遍归类与建索引」的旧路径,供旧新 data.mdb 对拍。
+    sort_key 同为只给测试用的参数缝(缺省 None = _bucket_sort_key),
+    T4 证乱序守卫用,不走 setattr(私名补丁计数闸)。"""
     """读 source.harvest_keys(),写键库暂存;不提交。0 行返回 None。
 
     ⓪原始数据文件不存在 → 不建暂存、打一行 WARNING、返回 None(与
@@ -661,7 +668,7 @@ def stage_keys(source, *, skip_zero_entry_revindex=True) -> "StagedKeys | None":
             # 库键升序)。序号边走边数,seqs 表不存在了;append 被拒
             # (返回 False)= 排序或序号规则有 bug,在
             # _write_sorted_buckets 里就抛带收割序号的错。
-            _write_sorted_buckets(env, buckets_dir)
+            _write_sorted_buckets(env, buckets_dir, sort_key=sort_key)
         except BaseException:
             # 写库这一步出了任何错都删暂存再原样抛,同下面建索引失败那段;
             # 不删的话半截暂存要等下次重建入口的 cleanup_stale 才清。
