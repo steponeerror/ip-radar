@@ -459,6 +459,41 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "contrast_scan.py 的已关闭态自检串必须走 KEYTYPE_BANNER_URL(= locale 横幅模板替换 {type},#1372);手抄原文 → 零命中,红"},
         ],
     },
+    # 运行期加减源(#1797 T4b):三个按钮文案同时出现在两份 locale 与测试
+    # 断言里,登记防漂(zh 为 canon,en 同键镜像,测试文件双向现文案)。
+    {
+        "id": "sources-rescan-button",
+        "why": "#1797 T4b:重新扫描按钮文案三处同源登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.rescan"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的重新扫描按钮断言须仍出现两个语种的现文案"},
+        ],
+    },
+    {
+        "id": "sources-remove-button",
+        "why": "#1797 T4b:数据目录源移除按钮文案三处同源登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.remove"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.remove"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的移除按钮断言须仍出现两个语种的现文案"},
+        ],
+    },
+    {
+        "id": "sources-remove-confirm-button",
+        "why": "#1797 T4b:确认移除按钮文案三处同源登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.removeConfirm"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.removeConfirm"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的确认移除按钮断言须仍出现两个语种的现文案"},
+        ],
+    },
     # 源选择器「按源授权」句(P3-2,#1377 评审):zh 手册转述句含词条短语
     # (少「按源授权：」前缀,且标点半角化,不逐字 → literal 点名无标差短语);
     # en 手册写「the key」,词条是「this key」,手册已改同词并一并登记防漂。

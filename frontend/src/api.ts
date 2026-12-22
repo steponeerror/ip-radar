@@ -928,6 +928,40 @@ export interface SourceInfo {
   attribution?: { name: string; url: string; text?: string } | null;
   // #1747:停用原因(许可停用·代码钉死源才有;其余源无此键)。
   disabled_reason?: string | null;
+  // #1797 T4:数据目录声明源才有(后端只对 declared_in == "data" 的源写这两键);
+  // 仓内源无此键 = 没有移除入口。
+  declared_in?: "data";
+  declaration_path?: string;
+}
+
+// #1797 T4b:重新扫描 / 移除的返回(后端 RescanResultOut;两个接口共用形状)。
+// 扫描即使有文件出错也回 200:错误是结果的一部分,不是请求失败。
+export type RescanFileStatus =
+  | "added" | "updated" | "unchanged" | "error"
+  | "removed" | "superseded" | "skipped";
+
+export interface ScannedFile {
+  file: string;                 // 相对数据目录的路径(如 sources.d/foo.yaml)
+  kind: "yaml" | "py";
+  name: string | null;          // 编译出的源名;解析不了为 null
+  status: RescanFileStatus;
+  line: number | null;
+  reason: string | null;        // 面板原样显示后端原因,前端不另写一套
+}
+
+export interface PoolRecycle {
+  attempted: boolean;           // 名单变了才尝试换池
+  rebuilt: boolean;
+  mode: "shared" | "key" | "none";
+  reason: string | null;
+}
+
+export interface RescanResult {
+  applied: boolean;
+  changed: string[];
+  not_applied_reason: string | null;
+  files: ScannedFile[];
+  pool: PoolRecycle;
 }
 
 // ── 取数助手(票 #257 折并)──
@@ -984,6 +1018,16 @@ export async function setSourceEnabled(name: string, enabled: boolean): Promise<
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ enabled }),
   }, "Failed to update source");
+}
+
+// 运行期加减源(#1797 T4b):两个都走管理鉴权;失败 reject 信封错误,
+// 照 cancelTask 旁边的统一处理(status+code+message)。
+export async function rescanSources(): Promise<RescanResult> {
+  return requestJson("/api/sources/rescan", { method: "POST" }, "Failed to rescan sources");
+}
+
+export async function removeSource(name: string): Promise<RescanResult> {
+  return requestJson(`/api/sources/${encodeURIComponent(name)}`, { method: "DELETE" }, `Failed to remove ${name}`);
 }
 
 // A2 双轨展示:模型评估最新报告里的每源实测 θ(印证率,advisory)。
