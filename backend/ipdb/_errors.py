@@ -16,6 +16,7 @@ class ErrorCode(str, Enum):
     invalid_ip = "invalid_ip"
     invalid_key = "invalid_key"          # 400 GET /api/lookup 认不出的键(#678 契约 §3)
     source_not_found = "source_not_found"
+    source_not_removable = "source_not_removable"  # 409 运行期移除被拒(#1797:非数据目录源,或搬走后跨文件检查不过、文件已放回)
     api_key_not_found = "api_key_not_found"  # 404 密钥行不存在(AS-8:与源 404 分码)
     not_found = "not_found"              # 404 资源不存在(guard 伪装端点不存在等;
                                          # 与 _HTTP_FALLBACK_CODE[404] 同串)
@@ -35,6 +36,7 @@ _STATUS: dict = {
     ErrorCode.invalid_ip: 400,
     ErrorCode.invalid_key: 400,
     ErrorCode.source_not_found: 404,
+    ErrorCode.source_not_removable: 409,
     ErrorCode.api_key_not_found: 404,
     ErrorCode.not_found: 404,
     ErrorCode.eval_busy: 409,

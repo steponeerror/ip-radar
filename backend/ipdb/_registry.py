@@ -2411,17 +2411,6 @@ def rescan_data_sources() -> dict:
                           "status": "skipped", "line": 1,
                           "reason": sk.get("reason")})
 
-        # P2-8(review-1797-t4a-2):已不在盘上的 .py 文件对应模块回收
-        # (sys.modules 与 _OUR_DATA_MODULES 去除),重扫不留常驻旧模块。
-        import sys as _sys
-        from ._declarations import _OUR_DATA_MODULES
-        for prev in old:
-            path = str(getattr(prev, "declaration_path", ""))
-            if path.endswith(".py") and not Path(path).exists():
-                modname = "ipdb._sources._data_" + Path(path).stem
-                _sys.modules.pop(modname, None)
-                _OUR_DATA_MODULES.discard(modname)
-
         changed = list(dict.fromkeys(changed))   # 去重保序(同名顶替同现)
         if not changed:
             return {"applied": False, "changed": [],
@@ -2441,6 +2430,19 @@ def rescan_data_sources() -> dict:
                         f"{e} —— 盘上这个状态下次重启也起不来,"
                         f"重启前请修复或移走相干声明文件",
                     "files": files}
+
+        # P2-8(review-1797-t4a-2,二审 P2 挪位):已不在盘上的 .py 文件
+        # 对应模块回收(sys.modules 与 _OUR_DATA_MODULES 去除),重扫不留
+        # 常驻旧模块。放在派生表重算成功之后:整批不生效时旧实例的
+        # 模块还要继续用,不能提前 pop。
+        import sys as _sys
+        from ._declarations import _OUR_DATA_MODULES
+        for prev in old:
+            path = str(getattr(prev, "declaration_path", ""))
+            if path.endswith(".py") and not Path(path).exists():
+                modname = "ipdb._sources._data_" + Path(path).stem
+                _sys.modules.pop(modname, None)
+                _OUR_DATA_MODULES.discard(modname)
 
         # 在飞任务先取消(打标记,任务到自己检查点才停)。以取消之后的
         # 状态为准(P1-4,review-1797-t4a-3):已派发未翻态的任务取消前
