@@ -2192,7 +2192,8 @@ class DataScan(_NamedTuple):
 
 
 def scan_data_sources(data_dir: _Path,
-                      python_modules: tuple | None = None) -> DataScan:
+                      python_modules: tuple | None = None,
+                      python_pubs: dict | None = None) -> DataScan:
     """统一扫描入口(T4a-2):先清错误清单 → 加载 .py → 加载 YAML。
 
     两个目录的 YAML(仓内 fail-loud / 数据目录记错跳过)与数据目录
@@ -2205,7 +2206,9 @@ def scan_data_sources(data_dir: _Path,
 
     失败语义:仓内任何失败 → 收集齐抛 RuntimeError(启动即炸);数据
     目录失败 → 记入 declaration_errors() 并跳过;错误清单同时回到
-    DataScan.errors。
+    DataScan.errors。python_pubs:Python 源 publisher 表的注入缝(#557
+    私名 patch 基线只许降,测试改参数缝;缺省 None = 现扫
+    _python_publishers(),生产行为不变)。
     """
     _record_errors([])
     known_names, known_filenames, tiers = _python_source_profile()
@@ -2239,7 +2242,9 @@ def scan_data_sources(data_dir: _Path,
         other_decl_filenames=py_filenames | repo_decl_filenames,
         # #1834/Q22:单人 publisher 判定的计数底册 = Python 源 + 仓内
         # 声明 + 数据目录 .py 源的 {源名: publisher}。
-        other_pubs={**_python_publishers(), **repo_pubs, **py_data_pubs})
+        other_pubs={**(python_pubs if python_pubs is not None
+                      else _python_publishers()),
+                    **repo_pubs, **py_data_pubs})
     if data_errs:
         with _ERR_LOCK:
             _DATA_ERRORS.extend(data_errs)

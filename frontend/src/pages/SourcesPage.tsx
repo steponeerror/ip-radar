@@ -9,9 +9,11 @@ import {
   getSources,
   isUnauthorized,
   putAdminToken,
+  removeSource,
+  rescanSources,
   setSourceEnabled,
 } from "../api";
-import type { BatchState, EvalModelScore, SourceInfo, SourceKeyType, SourceKeys, TaskState, TokenStatus } from "../api";
+import type { ApiError, BatchState, EvalModelScore, RescanResult, SourceInfo, SourceKeyType, SourceKeys, TaskState, TokenStatus } from "../api";
 // #1372:类型页签(与 ops/settings 共用 SubNav)+ 查询类型站点级总开关(D4/D7)
 import SubNav from "../admin/SubNav";
 import type { SubNavItem } from "../admin/SubNav";
@@ -79,6 +81,9 @@ const NEVER_H = 24_000;
 // minmax(0,1fr) 弹性吸收剩余宽(旧 8rem 固定轨曾截断源名)。操作区
 // (Toggle+更新)是行按钮的兄弟节点 —— 控件点击永不触发行展开。
 const ROW_TEMPLATE = "grid-cols-[1rem_minmax(0,1fr)_6rem_6rem_6rem]";
+
+// #1797 T4b:页头主按钮样式,重新扫描 / 全部刷新共用(回修 P2-6:原两处整串复制)
+const HEADER_BTN = "rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-200 transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50";
 
 function formatCount(n: number): string {
   if (n <= 0) return "-";
@@ -323,6 +328,18 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
   const [tokenDialogFor, setTokenDialogFor] = useState<string | null>(null);
   const [tokenDraft, setTokenDraft] = useState("");
   const [tokenBusy, setTokenBusy] = useState(false);
+  // #1797 T4b:重新扫描结果面板(留在页上直到下次扫描/移除替换)+ 进行中标记。
+  // 两步确认只记一行名字,换行点击自动取消上一行——行内两步(第一下换标签、
+  // 第二下确认)是本页自选的交互;OpsNotifySection 的删除确认其实是 Modal,
+  // 「照它写法」的说法已在回修轮改实;行内 vs Modal 待所有者裁(评审 P2-3)。
+  const [rescan, setRescan] = useState<RescanResult | null>(null);
+  const [rescanning, setRescanning] = useState(false);
+  const [removeConfirmFor, setRemoveConfirmFor] = useState<string | null>(null);
+  // #1797 评审 P1-2:移除在途标记(DELETE 要拿重扫锁、全量重扫、可能换池,
+  // 期间确认区保留、双钮禁用,页面级扫描/刷新与该行的更新/开关一并禁用,
+  // 防止第二次移除或并发重扫把面板互相覆盖)。
+  const [removing, setRemoving] = useState<string | null>(null);
+
 
   // 401 = 会话失效 → 踢回登录页;其余错误走原错误文案路径。
   const failWith = (e: unknown, fallback: string) => {
@@ -524,6 +541,45 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
     }
   };
 
+  const handleRescan = async () => {
+    if (rescanning || removing != null) return;
+    setRescanning(true);
+    setInfo(null);
+    try {
+      setRescan(await rescanSources());
+      // 扫描结果落地后重拉列表:新源/被移除的源行在这里出现或消失。
+      await fetchSources();
+    } catch (e) {
+      failWith(e, t("sources.rescanFailed"));
+    } finally {
+      setRescanning(false);
+    }
+  };
+
+  // 两步移除(#1797 T4b):第一下只翻确认态不发请求;确认才调 DELETE。
+  // 在途(评审 P1-2)不清确认区,双钮禁用直到请求落地。
+  // 409(评审 P1-1):信封 message 只说「文件已放回」,原因在字符串 detail
+  // 里,两段一起显示;409 文案是后端英文原句,本地化另议(后端文案不在本页)。
+  const handleRemoveConfirm = async (name: string) => {
+    if (removeConfirmFor !== name || removing != null) return;
+    setRemoving(name);
+    try {
+      setRescan(await removeSource(name));
+      await fetchSources();
+    } catch (e) {
+      const apiErr = e as ApiError;
+      if (isUnauthorized(e)) { onUnauthorized(); return; }
+      if (apiErr.code === "source_not_removable" && typeof apiErr.detail === "string") {
+        setError(`${apiErr.message}：${apiErr.detail}`);
+      } else {
+        failWith(e, t("sources.removeFailed"));
+      }
+    } finally {
+      setRemoving(null);
+      setRemoveConfirmFor(null);
+    }
+  };
+
   // Batch active → global "refreshing" indicator (disables per-row Update + the
   // Refresh-all button). Derived from the batch prop, no local state.
   const refreshingAll = batch?.state === "running";
@@ -607,10 +663,18 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                 />
               </span>
             )}
+            {/* #1797 T4b:重新扫描数据目录声明源;样式照「刷新全部」 */}
+            <button
+              onClick={handleRescan}
+              disabled={rescanning || refreshingAll || loading || removing != null}
+              className={HEADER_BTN}
+            >
+              {rescanning ? t("sources.rescanning") : t("sources.rescan")}
+            </button>
             <button
               onClick={handleRefreshAll}
-              disabled={refreshingAll || loading}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-200 transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={refreshingAll || loading || removing != null}
+              className={HEADER_BTN}
             >
               {refreshingAll ? t("sources.refreshingAll") : t("sources.refreshAll")}
             </button>
@@ -655,6 +719,9 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
           {info}
         </div>
       )}
+
+      {/* #1797 T4b:扫描/移除结果面板(头部横幅区;留在页上直到下次操作替换) */}
+      {rescan && <RescanPanel result={rescan} />}
 
       {/* #1372:子页导航 + 内容(照 ops/settings 骨架:窄屏横排,md: 左导航右内容) */}
       <div className="flex flex-col gap-6 md:flex-row">
@@ -839,17 +906,45 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                   )}
                                   <Toggle
                                     on={s.enabled}
-                                    disabled={busy}
+                                    disabled={busy || removing === s.name}
                                     onChange={(v) => handleToggle(s, v)}
                                     label={t("sources.toggleAria", { name: s.name })}
                                   />
                                   <button
                                     onClick={() => handleUpdate(s.name)}
-                                    disabled={busy || refreshingAll}
+                                    disabled={busy || refreshingAll || removing === s.name}
                                     className="rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
                                   >
                                     {label ? t(label.key, label.vars) : t("sources.update")}
                                   </button>
+                                  {/* #1797 T4b:数据目录声明源的移除入口(仓内源不渲染);
+                                      两步确认,换行点击取消上一行确认态 */}
+                                  {s.declared_in === "data" && removeConfirmFor !== s.name && (
+                                    <button
+                                      onClick={() => setRemoveConfirmFor(s.name)}
+                                      className="rounded-md border border-red-400/40 px-2.5 py-1 text-xs text-red-400 transition-colors hover:bg-red-400/10"
+                                    >
+                                      {t("sources.remove")}
+                                    </button>
+                                  )}
+                                  {s.declared_in === "data" && removeConfirmFor === s.name && (
+                                    <>
+                                      <button
+                                        disabled={removing === s.name}
+                                        onClick={() => { void handleRemoveConfirm(s.name); }}
+                                        className="rounded-md border border-red-400/40 bg-red-400/10 px-2.5 py-1 text-xs font-semibold text-red-400 transition-colors hover:bg-red-400/20 disabled:cursor-not-allowed disabled:opacity-50"
+                                      >
+                                        {t("sources.removeConfirm")}
+                                      </button>
+                                      <button
+                                        disabled={removing === s.name}
+                                        onClick={() => setRemoveConfirmFor(null)}
+                                        className="rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                                      >
+                                        {t("sources.removeCancel")}
+                                      </button>
+                                    </>
+                                  )}
                                 </div>
                               </div>
                               {/* 行内简易对话框:密码型输入,保存即 PUT,成功即关;
@@ -1084,5 +1179,50 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
         </div>
       </div>
     </section>
+  );
+}
+
+// #1797 T4b:重新扫描 / 移除的结果面板。逐文件一行 = 文件名(只显最后一段,
+// 不把服务器上的完整路径露到页面)+ 状态文案 + 后端原话 reason(前端不另写
+// 一套原因文案,「skipped」的 .py 行同理)。视觉沿用本页横幅的边框/文字色。
+function RescanPanel({ result }: { result: RescanResult }) {
+  const { t } = useI18n();
+  const lastSegment = (file: string) => file.split("/").pop() ?? file;
+  return (
+    <div aria-live="polite" className="rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-2 text-sm text-zinc-200">
+      {result.applied === false && result.not_applied_reason != null && (
+        <p role="note" className="mb-2 text-amber-400">
+          {t("sources.rescan.notApplied")}
+          {result.not_applied_reason}
+        </p>
+      )}
+      {result.changed.length > 0 && (
+        <p className="mb-2 text-xs text-muted-foreground">
+          {t("sources.rescan.changed")}
+          {result.changed.join(", ")}
+        </p>
+      )}
+      {result.files.length === 0 && (
+        <p className="text-muted-foreground">{t("sources.rescan.empty")}</p>
+      )}
+      <ul className="font-mono text-xs">
+        {result.files.map((f) => (
+          <li key={f.file}>
+            <span>{lastSegment(f.file)}</span>
+            {" — "}
+            <span>{t(`sources.rescan.status.${f.status}`)}</span>
+            {f.reason != null && f.reason !== "" && (
+              <span className="text-amber-400"> ({f.reason})</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {result.pool.attempted && result.pool.rebuilt === false && result.pool.reason != null && (
+        <p role="note" className="mt-2 text-amber-400">
+          {t("sources.rescan.poolFailed")}
+          {result.pool.reason}
+        </p>
+      )}
+    </div>
   );
 }

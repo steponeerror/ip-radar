@@ -1722,13 +1722,12 @@ def test_data_publisher_shared_with_python_source_ok(
         tmp_path, patched_dirs, monkeypatch):
     """数据声明的 publisher 若已有 Python 源在用,不算单人(不误报)。"""
     repo, data = patched_dirs
-    monkeypatch.setattr(decl, "_python_publishers",
-                        lambda: {"ipsum": "acme_pub"})
     _write(data, "a.yaml", VALID_IP_LIST.replace(
         "publisher: Example Lists", "publisher: acme_pub"))
-    instances = decl.declared_instances(tmp_path / "dataroot")
-    assert [s.name for s in instances] == ["decl_sample_list"]
-    assert decl.declaration_errors() == []
+    scan = decl.scan_data_sources(tmp_path / "dataroot",
+                                  python_pubs={"ipsum": "acme_pub"})
+    assert [s.name for s in scan.instances] == ["decl_sample_list"]
+    assert scan.errors == []
 
 
 def test_data_publisher_whitespace_flagged(tmp_path, patched_dirs):
