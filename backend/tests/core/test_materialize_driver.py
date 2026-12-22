@@ -19,7 +19,12 @@ SCRIPT = REPO / "scripts" / "materialize_source.sh"
 # 逐行记进 T2_PY_LOG。
 _STUB_PY = r'''#!/usr/bin/env bash
 printf '%s\n' "$@" >> "$T2_PY_LOG"
-if [ "$1" = "-c" ]; then
+case "$*" in
+  *--segment\ sentinel*) echo "T2-SENTINEL-MARKER 20/20 sentinel report"; exit "${T2_SENTINEL_RC:-0}";;
+  *mem_budget_mb*) echo 500; exit 0;;  # 预算预读(-c)恒 500
+esac
+if [ "$1" = "-c" ] || [[ "$*" == *--segment\ driver* ]]; then
+  # 真 mem_ticket 下驱动段输出落 --stdout-file;桩直接回显(#1864 量具包裹)。
   cat "$T2_DRIVER_OUT"
   exit "${T2_DRIVER_RC:-0}"
 fi
@@ -261,3 +266,151 @@ def test_materialize_rollback_lists_strkeys_family():
     blob = SCRIPT.read_text(encoding="utf-8")
     assert '"$DATA_DIR/$FNAME".strkeys.lmdb.*' in blob       # rm -rf 行
     assert '-name "$FNAME.strkeys.lmdb.*"' in blob            # find 列举行
+
+
+def test_materialize_sentinel_output_reaches_script_stdout(tmp_path):
+    """#1868 P1-1:哨兵段输出(20/20 报告 / 失败原因)不许被量具外壳吞掉 ——
+    桩在哨兵分支打的标记必须出现在脚本 stdout 里(真实链路上是
+    mem_ticket 不传 --stdout-file 时继承调用方 stdout)。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out, sentinel_rc=1)
+    r = _run_script(env)
+    assert r.returncode == 1
+    assert "T2-SENTINEL-MARKER 20/20 sentinel report" in r.stdout
+
+
+def test_materialize_driver_over_budget_exit_4_mentions_child_rc(tmp_path):
+    """#1868 P2-3:rc=4 的 FAIL 行带 child_rc(下载失败别读成内存超预算);
+    小票不存在(桩不写)时降级为 -。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out, driver_rc=4)
+    r = _run_script(env)
+    assert r.returncode == 4
+    assert "超预算" in r.stderr
+    assert "child_rc=-" in r.stderr
+    assert "--sentinel" not in log.read_text()
+
+
+def test_materialize_driver_unmeasured_exit_5_fails_closed(tmp_path):
+    """#1868 P2-7:驱动段量不到(rc=5)在物化脚本级也有专门分支:拒绝生效、
+    不进哨兵,FAIL 行带 child_rc 与新判据措辞(非 shell 进程未被读到)。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out, driver_rc=5)
+    r = _run_script(env)
+    assert r.returncode == 5
+    blob = r.stderr
+    assert "量不到" in blob
+    assert "非 shell 进程未被读到" in blob
+    assert "child_rc=-" in blob
+    assert "--sentinel" not in log.read_text()
+
+
+def test_materialize_rc1_without_ticket_mentions_gauge_self_failure(tmp_path):
+    """#1868 P2-7:rc=1 且小票不存在时,FAIL 行要说明「也可能是量具自身
+    失败(env 非整数/参数错/traceback)」,不再一律标成驱动段失败。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out, driver_rc=1)
+    r = _run_script(env)
+    assert r.returncode == 1
+    assert "量具自身失败" in r.stderr
+
+
+def test_materialize_budget_line_labels_passthrough_tier(tmp_path):
+    """#1868 P2-6:预算行标签写明是源属性透传档,生效值按解析链,别把
+    透传值当判线值(phishdestroy 透传 500 实际生效 1290 这类误读)。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0
+    assert "源属性透传=500MB" in r.stdout
+    assert "生效值按 env > LIMITS > 透传解析" in r.stdout
+
+
+# 真量具桩(#1868 第五轮 P1-C):mem_ticket.py 的调用委托给真解释器跑
+# 真量具(缺省自适应采样周期,不设 IP_RADAR_MEM_TICKET_INTERVAL_S);
+# 被测命令(驱动段 -c / 哨兵 -m ipdb._eval)按 T2_STUB_SLEEP_S 睡满再退,
+# 模拟小源的短重建面。判据按进程身份判(comm 非 shell 即算),
+# 短命工作进程被读到 ≥1 次即量到。
+_REAL_GAUGE_STUB = r"""#!/usr/bin/env bash
+case "$*" in
+  *mem_ticket.py*) exec python3 "$@";;
+esac
+case "$*" in
+  *mem_budget_mb*) echo 500; exit 0;;  # 预算预读(-c)恒 500
+  *--sentinel*) sleep "${T2_STUB_SLEEP_S:-0.3}"; echo "T2-SENTINEL-MARKER 20/20 sentinel report"; exit "${T2_SENTINEL_RC:-0}";;
+esac
+sleep "${T2_STUB_SLEEP_S:-0.3}"
+cat "$T2_DRIVER_OUT"
+exit "${T2_DRIVER_RC:-0}"
+"""
+
+
+def _setup_real_gauge_stub(tmp_path, driver_out):
+    """同 _setup_stub,但解释器桩 = 真量具委托桩;并确保缺省周期(env 不设)。"""
+    stub = tmp_path / "real-gauge-python.sh"
+    stub.write_text(_REAL_GAUGE_STUB)
+    stub.chmod(0o755)
+    log = tmp_path / "pycalls.log"
+    log.write_text("")
+    out = tmp_path / "driver-out.txt"
+    out.write_text(driver_out)
+    env = {
+        **os.environ,
+        "IP_RADAR_PYTHON": str(stub),
+        "IP_RADAR_DATA_DIR": str(tmp_path / "data"),
+        "T2_PY_LOG": str(log),
+        "T2_DRIVER_OUT": str(out),
+        "T2_SENTINEL_RC": "0",
+        "T2_DRIVER_RC": "0",
+        "T2_STUB_SLEEP_S": "0.3",
+    }
+    env.pop("IP_RADAR_EVAL_ENV", None)
+    env.pop("IP_RADAR_MEM_TICKET_INTERVAL_S", None)   # 缺省自适应周期
+    return env, log
+
+
+def test_materialize_real_gauge_default_interval_fast_command_passes(tmp_path):
+    """#1868 第五轮 P1-C:真量具 + 缺省自适应周期(头 2 秒 0.1s 密采)下,
+    0.3s 的快命令经物化脚本驱动段与哨兵段都量得到 → rc=0。判据 = 非 shell
+    进程被读到 ≥1 次(时长不进判据),不再凑采样轮数。"""
+    out = (
+        "source: cand category=threat raw=x\n"
+        "rebuild returned: 7\n"
+        "filename=plain\n"
+        "has_keys=false\n"
+        "keys_ptr=" + str(tmp_path / "data" / "plain.strkeys.lmdb.ptr") + "\n"
+        "keys_count=" + str(tmp_path / "data" / "plain.strkeys.lmdb.count") + "\n"
+    )
+    env, _log = _setup_real_gauge_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "[mem_ticket]" in r.stdout   # 两段真量具的摘要行进了脚本 stdout
+
+
+def test_materialize_stale_driver_out_not_replayed(tmp_path):
+    """#1868 P2-11:上一轮残留的 driver.out 不许当本轮证据打印(起跑前删)。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out, driver_rc=3)
+    tickets = tmp_path / "data" / "mem-tickets"
+    tickets.mkdir(parents=True)
+    (tickets / "driver.out").write_text("STALE-1868-OUTPUT\n")
+    r = _run_script(env)
+    assert "STALE-1868-OUTPUT" not in r.stdout + r.stderr
