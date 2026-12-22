@@ -17,19 +17,19 @@ def test_bad_rows_before_first_match_are_skipped():
         '["a", "b"]',                        # 同上,列表
         '{"ip": "10.0.0.1"}',                # 首个匹配行
     ]) + "\n"
-    assert has_row(text, _ip_v4) is True
+    assert has_row(text.splitlines(), _ip_v4) is True
 
 
 def test_no_matching_row_returns_false():
     text = '{"ip": "192.168.0.1"}\n{"other": 1}\n'
-    assert has_row(text, _ip_v4) is False
+    assert has_row(text.splitlines(), _ip_v4) is False
 
 
 def test_empty_text_returns_false():
-    assert has_row("", _ip_v4) is False
-    assert has_row("\n\n", _ip_v4) is False
+    assert has_row([], _ip_v4) is False
+    assert has_row(["", ""], _ip_v4) is False
 
 
 def test_bad_rows_after_first_match_do_not_matter():
     text = '{"ip": "10.0.0.1"}\ngarbage line\n'
-    assert has_row(text, _ip_v4) is True
+    assert has_row(text.splitlines(), _ip_v4) is True

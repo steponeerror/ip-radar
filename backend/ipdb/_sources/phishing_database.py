@@ -42,6 +42,7 @@ comparison to be appended after kickoff (2026-12-19 sample: 104,996 lines,
 see PR body; 补法 documented there).
 """
 import ipaddress
+import itertools
 import logging
 from collections import Counter
 from urllib.parse import urlparse
@@ -88,22 +89,22 @@ class PhishingDatabaseSource(Source):
     authoritative_for = ()
     infra_noise_filter = True            # #531 新源显式声明;无 IP 行,实际惰性
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫:活体探针 = 至少一行以 http:// 或 https:// 开头
         (本源无表头、无列,首行就是数据)。先自判、最后 ``super()``,
         理由同 voipbl / netapi_domains:测试钉的是本源理由串。"""
-        # 惰性取前若干行(#1472 评审 P2-2):正文 ~79 万行,splitlines()
-        # 会把整份文本物化成 79 万个 str(演示站 1975MB 内存);
-        # split("\n", 64) 只产 65 片(末片是余文,首行即行首),探测窗口同
-        # _jsonl.has_row 的「前若干行」口径,不建全量行列表。
-        for line in text.split("\n", 64):
+        # 惰性取前若干行(#1472 评审 P2-2;#1865 第③步 A3 起行序列由
+        # FileLines 分块读,连整读也去掉——65 MB 原始件不再进内存):
+        # islice(lines, 65) 只消费前 65 行,探测窗口同 _jsonl.has_row
+        # 的「前若干行」口径,不建全量行列表。
+        for line in itertools.islice(lines, 65):
             line = line.strip()
             if line.startswith("http://") or line.startswith("https://"):
                 break
         else:
             return (f"phishing_database: no http(s) URL line found "
                     "(likely a 200-OK error page; existing data file kept)")
-        return super().validate_content(text)
+        return super().validate_content(lines)
 
     def harvest(self):
         """No IP rows (#1452): this source only carries url/domain keys.

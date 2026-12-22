@@ -39,7 +39,6 @@ This source has NO IP rows: ``ip_rows=False`` + ``has_keys=True`` (the
 nothing — evidence reaches the query path exclusively through
 ``harvest_keys()``.
 """
-import io
 import ipaddress
 import logging
 from collections import Counter
@@ -88,7 +87,7 @@ class PhishdestroySource(Source):
     # 无同一家第二面 → 不声明 publisher(SOURCE_PUBLISHERS 缺省落源名),
     # SAME_OPERATOR_META 无本源条目(PR 正文写「无」)。
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1164 形状守卫 + 缩水守卫(#1454;ransomware_live 先例):
         ①活性探针 = 第一条非空行取主机后能过 ``normalize_domain``,不过
         拒(``no record-shaped line``;空白体 / HTML 也落这条,自判先于
@@ -97,11 +96,12 @@ class PhishdestroySource(Source):
         重建、「指标只增不减」的 ransomware_live 前提不成立——同一天实测
         14,078,200 → 27,870,702 字节、比值 0.505,0.5 阈会永久拒收合法
         回落;评审 P2-1,2026-12-20);最后 ``super()`` 收口(#1164 契约
-        顺序:探针 → 源守卫 → 基底)。探针逐行惰性读(StringIO 迭代,
-        不 splitlines 物化 123 万行列表 —— 27 MB 文本的下载守卫峰值
-        少约 100 MB;评审 P3-1,2026-12-20)。"""
+        顺序:探针 → 源守卫 → 基底)。探针逐行惰性读(#1865 第③步 A3
+        起,行序列由调用方给、分块读连整读也去掉;历史:评审 P3-1,
+        2026-12-20,曾由 splitlines 改 StringIO 迭代,不物化 123 万行
+        列表)。"""
         shaped = False
-        for line in io.StringIO(text):
+        for line in lines:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -113,17 +113,19 @@ class PhishdestroySource(Source):
             # 兜底的合同只属于「探针过了再查空白」,本源探针在先)。
             return f"{self.name}: no record-shaped line in response"
         old = self._path.stat().st_size if self._path.exists() else 0
-        if old and len(text) * 5 < old:
+        if old and lines.size * 5 < old:
             # 缩水守卫(阈值 0.2,评审 P2-1:日更重建源不是「只增不减」,
             # 同日实测翻倍后回落不该被永久拒):形状对但体量蒸发八成以上
             # = 上游坏了,不是「变好了」。误拒解脱 = 删盘上旧原始文件,
             # 下一轮刷新自动重建(证据无时间戳不衰减,旧文件无留任理由)。
-            # 文本口径与字节口径在本源等价(实测全档 0 非 ASCII 行;
-            # decode(errors="replace") 不改长度,量纲不漂)。
-            return (f"{self.name}: content shrink guard: {len(text)} bytes "
+            # #1865 第③步 A3:量纲从字符数改为字节数(D2,裁决 R1 路 A
+            # 接受)——旧口径 len(text) 按字符数,非 ASCII 正文时偏小、
+            # 更易拒;新口径 lines.size = 文件字节数,与守卫日志口径
+            # 「bytes」一致(实测镜像 0 非 ASCII 行,真实数据等价)。
+            return (f"{self.name}: content shrink guard: {lines.size} bytes "
                     f"vs existing {old} — refusing to replace "
                     f"(suspected truncated / broken upstream)")
-        return super().validate_content(text)
+        return super().validate_content(lines)
 
     @staticmethod
     def _host_of(line: str) -> str:
