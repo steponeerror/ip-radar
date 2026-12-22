@@ -88,6 +88,13 @@ def test_add_skill_states_both_addition_routes():
         "SKILL.md 丢了声明文件工具链(--validate / --expect-for)(#1841)"
     assert "Governance parity (NOT weakened)" in text, \
         "SKILL.md 丢了「治理流程两路线同责,不许弱化」句(#1841)"
+    # P2-5(#1844 评审):再钉三个事实,防回退。
+    assert "Route B trigger" in text, \
+        "SKILL.md 丢了「带键行无声明词汇是 Route B 触发」(#1844)"
+    assert "do not enter the" in text and "public source count" in text, \
+        "SKILL.md 丢了「数据目录声明不计公开源数」(#1844)"
+    assert "they are private sources" in text, \
+        "SKILL.md 丢了「数据目录声明是私源」(#1844)"
 
 
 def test_skill_code_references_resolve():

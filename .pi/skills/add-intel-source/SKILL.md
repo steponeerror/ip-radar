@@ -35,7 +35,9 @@ contract, and the merge maps — read them alongside this skill when implementin
      "Add a source with a declaration file". In-repo copies go to
      `backend/ipdb/sources.d/` through a PR; runtime additions/removals go to
      the data directory's `sources.d/` and the Sources page "Rescan" (or
-     restart).
+     restart); removal there is the Sources page "Remove" action, which moves
+     the file into `sources.d.removed/` and rescans — direct file deletion is
+     deliberately not a supported path (ADR 0030 decision 2).
    - **Route B — Python source.** Anything the parsers above can't express
      (row filtering, 1→many expansion, nested archives, multi-file
      orchestration, non-trivial per-row classification) is one Python file in
@@ -45,7 +47,9 @@ contract, and the merge maps — read them alongside this skill when implementin
      reliability / authoritative_for, see Phase 3 step 6); discovery alone
      leaves a source silently miscategorized.** A `.py` file may also be
      dropped into the data directory's `sources.d/` without a PR (security
-     note and `IP_RADAR_DATA_PY_SOURCES` switch in the sources.d README).
+     note and `IP_RADAR_DATA_PY_SOURCES` switch in the sources.d README; the
+     switch is off whenever `IP_RADAR_PUBLIC_DEMO=1`, so demo deployments
+     never load them).
 
    **Which route (answer in order, first NO sends you to Route B):**
 
@@ -230,36 +234,67 @@ behavior of this skill apply unchanged. Steps, in order:
 
 1. **Save a real sample file** of the feed (a few hundred lines minimum — a
    3-line sample can't prove a column mapping).
-2. **Draft:** `python -m ipdb._declarations --draft <sample-file> [--rows N]`
-   reads the sample and prints an annotated YAML draft. Auto-filled: only
-   `delimiter`, `header`, `ip_column`, `sample.input`; every governance field
-   is a `# TODO(人填)` comment — a draft saved as-is fails validation, by
-   design.
+2. **Draft (csv sources only):** `python -m ipdb._declarations --draft
+   <sample-file> [--rows N]` (available once M3/#1830 merges — delete this
+   marker at that merge) reads the sample and prints an annotated YAML draft.
+   It only produces a `parser: csv` document: it can infer `delimiter`,
+   `header`, `ip_column` and fill `sample.input`/`sample.expect` by really
+   running the csv parser over the first rows; every governance field stays a
+   `# TODO(人填)` comment — a draft saved as-is fails validation, by design.
+   It cannot infer column meanings, classification values, or anything else
+   semantic, and a pure IP/CIDR list gets no draft at all (no delimiter to
+   infer collapses into a single-column csv) — hand-write those following the
+   full `ip_list` example in `backend/ipdb/sources.d/README.md` or manual §6,
+   including a hand-written `sample.expect`.
 3. **Fill the governance fields by hand** — the same values Phase 1 gathered:
    `data_license` (closed set, evidence quote next to it in your PR or ticket),
    `attribution`, `provenance_tier`, `reliability` (must equal a tier an
    existing Python source already uses), `category`, `classification_type`,
    `verdict`, `publisher` (a publisher distinct from the source name needs two
    sources using it; with one, `publisher` = `name` and the org goes in
-   `attribution.name` — `--validate` cannot catch this one, it explodes at
-   startup). Write the column mapping for csv feeds (`csv.columns`); unknown
-   fields and unknown csv options are rejected.
-4. **Validate:** `python -m ipdb._declarations --validate` — read-only, scans
-   both directories, compiles each declaration and cross-checks its `sample` against
-   the parser output. In docker:
+   `attribution.name`. Consequences differ by location since #1842: a
+   data-directory declaration with a single-publisher `publisher` gets a
+   per-file ERR from `--validate` and is skipped at rescan — the service still
+   starts; an in-repo declaration is not pre-checked by `--validate` and
+   explodes at startup, where CI's import leg goes red). Write the column
+   mapping for csv feeds (`csv.columns`); unknown fields and unknown csv
+   options are rejected.
+4. **Validate:** `cd backend && python -m ipdb._declarations --validate` —
+   read-only, scans both directories, compiles each declaration and
+   cross-checks its `sample` against the parser output. In docker:
    `docker compose exec ipradar python -m ipdb._declarations --validate`.
-5. **Regenerate the expectation after mapping edits:**
-   `python -m ipdb._declarations --expect-for <draft-file>` recomputes
+5. **Regenerate the expectation after mapping edits (csv drafts only,
+   M3/#1830):**
+   `python -m ipdb._declarations --expect-for <draft-file>` (available once
+   M3/#1830 merges — delete this marker at that merge) recomputes
    `sample.expect` from your `csv` / `verdict` / `classification_type` edits
    and prints only the `sample:` section (quote-style YAML, human comments
    kept); paste it back into the draft.
 6. **Install:** put the file in the data directory's `sources.d/` (create it
    yourself; container uid 10001 must be able to write it) for a private
    source, or into `backend/ipdb/sources.d/` through a PR for a public one.
+   **Public (in-repo) declarations owe the full registration tail** (ADR 0030
+   "cost" item 1) before merge — these registration surfaces only see in-repo
+   sources (`scripts/check_source_counts.py` and
+   `scripts/check_data_license.py` scan the repo; the roster test reads the
+   registry): the roster test + metadata
+   snapshot, a line in `ops/pipeline-core/feeds.txt` (or the test's exemption
+   table), the eval frozen artifacts (keyless sources), one row in each
+   bilingual manual appendix source table, the README / GLOSSARY /
+   docs-CODEMAP source counts plus the social preview PNG, the PR body's
+   four-knob owner sign-off section. **Data-directory declarations count
+   toward none of this:** they are private sources, they do not enter the
+   public source count, and none of those registration surfaces change.
 7. **Activate:** Sources page "Rescan" (or `POST /api/sources/rescan`; file
    watching does not exist) — the file shows "Added" in the result panel. One
    file failing records an error for that file only; a cross-file constraint
-   (`republishes`, publisher rule) failing voids the whole batch.
+   (`republishes`, and data-directory `.py` sources) failing voids the whole
+   batch — a data-directory YAML's single-publisher `publisher` is a per-file
+   ERR, not a batch void (#1842). Rescan only scans the data directory: an
+   in-repo copy loads at the next startup/deploy after its PR merges, Rescan
+   does not see it. Removing a data-directory source is the Sources page
+   "Remove" action (it moves the file into `sources.d.removed/` then rescans)
+   — never delete the file by hand (ADR 0030 decision 2).
 8. **Key opt-in (private sources):** data-directory sources are private —
    anonymous queries never see them. In Admin → API Keys, turn OFF that key's
    "all sources" switch, then tick the source (the ticked list is frozen once
@@ -270,12 +305,12 @@ behavior of this skill apply unchanged. Steps, in order:
 exception), the roster diff, uniqueness (`name` and `filename` unique repo-wide,
 checked by `--validate`) and the source-off comparison / admission gates for
 public sources are the same requirements as Route B — a declaration file is a
-packaging difference, not a compliance discount. Phase 4's pytest/materialize
-gates do not run for Route A (there is no source module to test); the built-in
-`sample` cross-check inside `--validate` is the parse-shape gate. The declared source
-downloads and rebuilds through the ordinary scheduler, so the materialization
-sentinel and eval gates apply the same way when the source is being admitted
-for public use.
+packaging difference, not a compliance discount. Route A has no source module,
+so there is no per-source pytest; the built-in `sample` cross-check inside
+`--validate` is the parse-shape gate. Separately: when an in-repo declaration
+is admitted for public use, its declared source downloads and rebuilds through
+the ordinary scheduler, so the materialization sentinel and eval gates apply
+the same way — plus the registration tail listed in step 6.
 
 ## Phase 2 — Pick the archetype (Route B)
 
@@ -445,11 +480,12 @@ the drift-aware diff you'll need it for).
 You're done implementing when the file imports cleanly and `fields`/`name` are
 set — discovery will pick it up automatically on next load.
 
-## Phase 4 — Verify (Route B only)
+## Phase 4 — Verify (Route B; Route A runs its own steps 4–7 + step 6 tail)
 
 Route A's verification is the Route A section's steps 4–7 (`--validate`,
-rescan status, header-check logs) plus the shared governance gates from
-Phase 1 — there is no source module, so no pytest here.
+rescan status, header-check logs), the shared governance gates from
+Phase 1, and — for a public in-repo declaration — the registration tail in
+Route A step 6; there is no source module, so no pytest here.
 
 **Always write a test.** Mirror the existing per-source tests in
 `backend/tests/sources/`:
