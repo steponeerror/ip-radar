@@ -156,6 +156,8 @@ def _rebuild_only_leg(name: str, info: dict, raw, raw_bytes: int,
         "dirty_kb": peaks2.get("dirty_kb"),
         "rss_kb": peaks2.get("rss_kb"), "hwm_kb": peaks2.get("hwm_kb"),
         "elapsed_s": ticket2.get("elapsed_s"),
+        "samples": peaks2.get("samples"),
+        "proc_samples": peaks2.get("proc_samples"),
         "wall_s": round(time.time() - t1, 1),
         "rc": rc2, "child_rc": ticket2.get("child_rc"),
         "driver_ok": ticket2.get("child_rc") == 0,
@@ -209,6 +211,8 @@ def measure(name: str, info: dict, work_root: Path,
         "dirty_kb": peaks.get("dirty_kb"),
         "rss_kb": peaks.get("rss_kb"), "hwm_kb": peaks.get("hwm_kb"),
         "elapsed_s": ticket.get("elapsed_s"),
+        "samples": peaks.get("samples"),
+        "proc_samples": peaks.get("proc_samples"),
         "wall_s": round(time.time() - t0, 1),
         "rc": rc, "child_rc": ticket.get("child_rc"),
         "driver_ok": driver_ok,
@@ -239,8 +243,18 @@ def append_jsonl(path: Path, recs: list) -> None:
 
 
 def write_md(path: Path, recs: list) -> None:
-    measured = [r for r in recs if r.get("k3p_kb")]
-    unmeasured = [r for r in recs if not r.get("k3p_kb")]
+    # 有效采样判读(#1868 P1-A):proc_samples < 2 = 只采到外壳 / 舜间进程
+    # 的单次采样,不冒充读数;旧记录(无量该字段的轮次)退回用 elapsed_s
+    # 判——真实重建不可能 < 1s,那批 samples=1 / elapsed 0.2–0.5 的小源
+    # 全是外壳假读数。
+    def _sampled_ok(r: dict) -> bool:
+        if r.get("proc_samples") is not None:
+            return r["proc_samples"] >= 2
+        return float(r.get("elapsed_s") or 0) >= 1.0
+
+    measured = [r for r in recs if r.get("k3p_kb") and _sampled_ok(r)]
+    unmeasured = [r for r in recs
+                  if not (r.get("k3p_kb") and _sampled_ok(r))]
     measured.sort(key=lambda r: -r["k3p_kb"])
     lines = [
         "# 全池物化内存峰值普查(mem_pool_survey,#1864)",
@@ -264,8 +278,11 @@ def write_md(path: Path, recs: list) -> None:
             f" {r.get('elapsed_s') or '-'} | {r['rc']} |"
             f" {'是' if r['has_keys'] else '否'} | {r['ts'][:16]} |")
     for r in unmeasured:
+        note = ""
+        if r.get("k3p_kb"):
+            note = "(采样欠证:proc_samples<2 或 elapsed<1s,外壳单次采样不计读数,#1868 P1-A)"
         lines.append(
-            f"| {r['source']} | 未量 | - | - | - | {r['scope']} |"
+            f"| {r['source']} | 未量{note} | - | - | - | {r['scope']} |"
             f" - | {r['rc']} | {'是' if r['has_keys'] else '否'} | {r['ts'][:16]} |")
     lines += ["", f"已量 {len(measured)} 条 / 未量 {len(unmeasured)} 条记录。"]
     path.write_text("\n".join(lines) + "\n")
@@ -295,7 +312,12 @@ def main() -> int:
     print(f"[survey] roster {len(reg)} 源", flush=True)
 
     done = {r["source"] for r in load_jsonl(jsonl)
-            if r.get("k3p_kb") and not args.force}
+            if r.get("k3p_kb")
+            # 采样欠证的记录不算「已有读数」(#1868 P1-A):重跑时这些源
+            # 照常进目标名单(旧记录:proc_samples 缺失且 elapsed<1s)。
+            and (r.get("proc_samples") is not None
+                 or float(r.get("elapsed_s") or 0) >= 1.0)
+            and not args.force}
 
     if args.only:
         targets = [s.strip() for s in args.only.split(",") if s.strip()]

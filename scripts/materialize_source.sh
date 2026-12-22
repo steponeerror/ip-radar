@@ -146,7 +146,10 @@ else
   fi
   _mb="$(printf '%s\n' "$MEMBUDGET_OUT" | sed -n 's/^mem_budget_mb=//p' | tail -n 1)"
   [ -n "$_mb" ] && MEMBUDGET="$_mb"
-  echo "mem budget(#1864): ${MEMBUDGET}MB (override: IP_RADAR_MEM_BUDGET_MB; tickets: $TICKET_DIR)"
+  # 标签写清是哪一档(#1868 P2-6):这是源属性透传值,不是生效值 ——
+  # 生效值按 env > LIMITS > 透传(清单外鏧到 ≤500)解析,以量具小票
+  # budget_mb 与它的摘要行为准(下面起跑后原样印出)。
+  echo "mem budget(#1864): 源属性透传=${MEMBUDGET}MB(生效值按 env > LIMITS > 透传解析,见小票 budget_mb;override: IP_RADAR_MEM_BUDGET_MB; tickets: $TICKET_DIR)"
   DRIVER_OUT=""
   _driver_rc=0
   # `|| _driver_rc=$?` 让 set -e 不在这一行直接退出:mem_ticket 的退出码
@@ -168,6 +171,12 @@ else
   DRIVER_OUT="$(cat "$TICKET_DIR/driver.out" 2>/dev/null || true)"
   [ -n "$DRIVER_OUT" ] || DRIVER_OUT="$_DRIVER_OUTPUT"
   printf '%s\n' "$DRIVER_OUT"
+  # 量具自己的摘要行([mem_ticket] … k3p= … budget= … rc= …,#1868 P2-6)
+  # 在 driver.out 非空时会被命令替换输出覆盖丢弃,这里补印;桩解释器
+  # (测试)不会有这行,case 不命中即静默。
+  case "$_DRIVER_OUTPUT" in
+    "[mem_ticket]"*) printf '%s\n' "$_DRIVER_OUTPUT" ;;
+  esac
   _child_rc_of() {  # 小票 JSON 里的 child_rc(#1868 P2-3):FAIL 行带上,别把下载失败读成内存超预算
     local _t="$1" _v=""
     if [ -f "$_t" ]; then
@@ -175,16 +184,30 @@ else
     fi
     printf '%s' "${_v:--}"
   }
+  _ticket_budget_of() {  # 小票里的生效预算 budget_mb(#1868 P2-6):FAIL 行报真实生效值,别把透传档当判线值
+    local _t="$1" _v=""
+    if [ -f "$_t" ]; then
+      _v="$(grep -o '"budget_mb": *[0-9]*' "$_t" 2>/dev/null | tail -n 1 | grep -o '[0-9]*$')" || true
+    fi
+    printf '%s' "${_v:--}"
+  }
   if [ "$_driver_rc" -eq 4 ]; then
-    echo "FAIL: 驱动段内存超预算(K3' = 匿名页+脏页取大 > ${MEMBUDGET}MB,见 $TICKET_DIR/driver.json;child_rc=$(_child_rc_of "$TICKET_DIR/driver.json")=被测命令自身退出码,别把命令失败读成超预算):拒绝生效(rc=4,独立超预算码 #1864);产物保留待人裁" >&2
+    echo "FAIL: 驱动段内存超预算(K3' = 匿名页+脏页取大 > 生效预算 $(_ticket_budget_of "$TICKET_DIR/driver.json")MB[预读透传 ${MEMBUDGET}MB 按解析链生效],见 $TICKET_DIR/driver.json;child_rc=$(_child_rc_of "$TICKET_DIR/driver.json")=被测命令自身退出码,别把命令失败读成超预算):拒绝生效(rc=4,独立超预算码 #1864);产物保留待人裁" >&2
     exit 4
   fi
   if [ "$_driver_rc" -eq 5 ]; then
-    echo "FAIL: 量具量不到驱动段内存(零采样或 smaps_rollup 读不到,见 $TICKET_DIR/driver.json):无证据即无话,拒绝生效(rc=5,独立未量到码 #1868 P1-2)" >&2
+    echo "FAIL: 量具量不到驱动段内存(有效采样不足两轮 / smaps_rollup 读不到,见 $TICKET_DIR/driver.json;child_rc=$(_child_rc_of "$TICKET_DIR/driver.json")=被测命令自身退出码):无证据即无话,拒绝生效(rc=5,独立未量到码 #1868 P1-2/P1-A)" >&2
     exit 5
   fi
   if [ "$_driver_rc" -ne 0 ]; then
-    echo "FAIL: 驱动段(取数 + 重建)以退出码 $_driver_rc 结束,上面是它截至失败时的输出" >&2
+    # #1868 P2-7:小票不存在时 rc 也可能是量具自身失败(env 非整数 /
+    # 参数错 / traceback,没跑到写小票)——一行里把两种可能都说清,别
+    # 一律标成驱动段失败。
+    if [ ! -f "$TICKET_DIR/driver.json" ]; then
+      echo "FAIL: 驱动段以退出码 $_driver_rc 结束(小票不存在:也可能是量具自身失败 —— env 非整数/参数错/量具 traceback;见上面输出)" >&2
+    else
+      echo "FAIL: 驱动段(取数 + 重建)以退出码 $_driver_rc 结束,上面是它截至失败时的输出" >&2
+    fi
     exit "$_driver_rc"
   fi
   _fn="$(printf '%s\n' "$DRIVER_OUT" | sed -n 's/^filename=//p' | tail -n 1)"
@@ -233,7 +256,7 @@ else
   if [ "$SENTINEL_RC" -eq 4 ]; then
     echo "FAIL: 哨兵段内存超预算(见 $TICKET_DIR/sentinel.json;child_rc=$(_child_rc_of "$TICKET_DIR/sentinel.json")):拒绝生效(rc=4,独立超预算码 #1864)" >&2
   elif [ "$SENTINEL_RC" -eq 5 ]; then
-    echo "FAIL: 量具量不到哨兵段内存(零采样或 smaps_rollup 读不到,见 $TICKET_DIR/sentinel.json):拒绝生效(rc=5,独立未量到码 #1868 P1-2)" >&2
+    echo "FAIL: 量具量不到哨兵段内存(有效采样不足两轮 / smaps_rollup 读不到,见 $TICKET_DIR/sentinel.json):拒绝生效(rc=5,独立未量到码 #1868 P1-2/P1-A)" >&2
   fi
 fi
 

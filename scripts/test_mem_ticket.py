@@ -10,8 +10,10 @@
   (#1868 P2-10)。
 - 真进程测量:子进程分配已知内存,量到的 K3' 峰在容差内;超预算以
   独立退出码 4 结束(rc=4 与哨兵红的 rc=1 分开),小票 JSON 字段齐全、
-  over 与 budget 记账一致;量不到(零采样 / degraded)以独立退出码 5
-  结束,预算 0 时不判(#1868 P1-2);不传 --stdout-file 时被测命令 stdout
+  over 与 budget 记账一致;量不到(有效采样不足 / degraded)以独立退出码 5
+  结束,预算 0 时不判(#1868 P1-2);外壳进程单次采样不算量到
+  (#1868 P1-A,MIN_EFFECTIVE_SAMPLES = 2:同一进程在相邻两轮都被读到
+  内存数据才算有效采样);不传 --stdout-file 时被测命令 stdout
   继承调用方(#1868 P1-1,哨兵 20/20 报告要进物化日志)。
 
 跑法(与 CI repo_gates 同款,cwd=backend):
@@ -96,16 +98,20 @@ def test_budget_env_non_integer_exits_with_message(monkeypatch):
 
 
 def test_gate_rc_unmeasured_fails_closed():
-    """量不到 = 独立码 5(#1868 P1-2):零采样或 degraded 都判红;预算 0
-    (关闸/普查)不判,rc 原样透传;超预算 = 4,量不到优先于超预算。"""
+    """量不到 = 独立码 5(#1868 P1-2 / P1-A):有效采样不足(proc_samples
+    < 2)或 degraded 都判红;预算 0(关闸/普查)不判,rc 原样透传;
+    超预算 = 4,量不到优先于超预算。"""
     g = mem_ticket._gate_rc
-    assert g(0, {"samples": 0, "k3p_kb": 0, "degraded": 0}, 500) == 5
-    assert g(0, {"samples": 3, "k3p_kb": 1, "degraded": 1}, 500) == 5
-    assert g(0, {"samples": 3, "k3p_kb": 600 * 1024, "degraded": 0}, 500) == 4
-    assert g(0, {"samples": 3, "k3p_kb": 1, "degraded": 0}, 500) == 0
-    assert g(7, {"samples": 0, "k3p_kb": 0, "degraded": 0}, 0) == 7
+    assert g(0, {"proc_samples": 0, "k3p_kb": 0, "degraded": 0}, 500) == 5
+    # 只采到外壳进程单轮(samples=1)不算量到(#1868 P1-A 全池假读数)。
+    assert g(0, {"proc_samples": 1, "k3p_kb": 6, "degraded": 0}, 500) == 5
+    assert g(0, {"proc_samples": 3, "k3p_kb": 1, "degraded": 1}, 500) == 5
+    assert g(0, {"proc_samples": 3, "k3p_kb": 600 * 1024, "degraded": 0}, 500) == 4
+    assert g(0, {"proc_samples": 3, "k3p_kb": 1, "degraded": 0}, 500) == 0
+    assert g(7, {"proc_samples": 0, "k3p_kb": 0, "degraded": 0}, 0) == 7
     assert mem_ticket.EXIT_UNMEASURED == 5
     assert mem_ticket.EXIT_UNMEASURED != mem_ticket.EXIT_OVER_BUDGET
+    assert mem_ticket.MIN_EFFECTIVE_SAMPLES == 2
 
 
 def test_child_stdout_inherited_without_stdout_file(tmp_path):
@@ -114,7 +120,8 @@ def test_child_stdout_inherited_without_stdout_file(tmp_path):
     r = subprocess.run(
         [sys.executable, str(SCRIPT), "--source", "fixture",
          "--budget-mb", "500", "--out", str(tmp_path / "t.json"),
-         "--", sys.executable, "-c", "print('SENTINEL-MARKER-1868')"],
+         "--", sys.executable, "-c",
+         "import sys, time; print('SENTINEL-MARKER-1868'); time.sleep(1.2)"],
         capture_output=True, text=True, timeout=60)
     assert r.returncode == 0
     assert "SENTINEL-MARKER-1868" in r.stdout
@@ -178,12 +185,56 @@ def test_budget_zero_disables_gate(tmp_path):
     assert json.loads(out.read_text())["over"] is False
 
 
-def test_child_failure_rc_passthrough(tmp_path):
-    """被测命令自己的退出码原样透传(不与超预算码混淆)。"""
+def test_dense_interval_catches_fast_command(tmp_path):
+    """加密采样(#1868 P1-A):IP_RADAR_MEM_TICKET_INTERVAL_S=0.05 下,
+    0.3s 的快命令也能凑满有效采样(proc_samples ≥ 2)正常放行 —— 小源
+    重建 0.2–0.5s 的真实工作面靠这个量到,不能永远「未量」。"""
     out = tmp_path / "ticket.json"
     cmd = [sys.executable, str(SCRIPT), "--source", "fixture",
            "--budget-mb", "500", "--out", str(out),
-           "--", sys.executable, "-c", "import sys; sys.exit(7)"]
+           "--", sys.executable, "-c",
+           "import time; time.sleep(0.3)"]
+    env = dict(os.environ, IP_RADAR_MEM_TICKET_INTERVAL_S="0.05")
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert json.loads(out.read_text())["peaks"]["proc_samples"] >= 2
+
+
+def test_interval_env_non_positive_exits_with_message(monkeypatch):
+    monkeypatch.setenv("IP_RADAR_MEM_TICKET_INTERVAL_S", "0")
+    try:
+        mem_ticket.sample_interval_s()
+        raise AssertionError("expected SystemExit")
+    except SystemExit as e:
+        assert "IP_RADAR_MEM_TICKET_INTERVAL_S" in str(e)
+
+
+def test_shell_only_single_sample_is_unmeasured(tmp_path):
+    """#1868 P1-A 钉住:舜间退出的被测命令只给外壳进程一次采样时,不算
+    量到 —— 预算 > 0 判 rc=5,小票 proc_samples=0(旧行为 samples=1 就
+    放行,全池普查 17 源因此出过假读数)。N=2 的理由见
+    MIN_EFFECTIVE_SAMPLES 注。"""
+    out = tmp_path / "ticket.json"
+    cmd = [sys.executable, str(SCRIPT), "--source", "fixture",
+           "--budget-mb", "500", "--out", str(out),
+           "--", sys.executable, "-c", "pass"]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    assert r.returncode == mem_ticket.EXIT_UNMEASURED == 5
+    ticket = json.loads(out.read_text())
+    assert ticket["peaks"]["proc_samples"] == 0
+    assert ticket["peaks"]["samples"] <= 1
+    assert ticket["child_rc"] == 0   # 被测命令自身成功,红的是量不到
+
+
+def test_child_failure_rc_passthrough(tmp_path):
+    """被测命令自己的退出码原样透传(不与超预算码混淆)。子进程睡过
+    有效采样窗(≥2 轮,#1868 P1-A)再退,否则量不到判 5 会盖住 7
+    (旧版几十毫秒就退,靠采样竞态碰巧过)。"""
+    out = tmp_path / "ticket.json"
+    cmd = [sys.executable, str(SCRIPT), "--source", "fixture",
+           "--budget-mb", "500", "--out", str(out),
+           "--", sys.executable, "-c",
+           "import sys, time; time.sleep(1.2); sys.exit(7)"]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     assert r.returncode == 7
     assert json.loads(out.read_text())["rc"] == 7

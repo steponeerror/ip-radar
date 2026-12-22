@@ -297,6 +297,50 @@ def test_materialize_driver_over_budget_exit_4_mentions_child_rc(tmp_path):
     assert "--sentinel" not in log.read_text()
 
 
+def test_materialize_driver_unmeasured_exit_5_fails_closed(tmp_path):
+    """#1868 P2-7:驱动段量不到(rc=5)在物化脚本级也有专门分支:拒绝生效、
+    不进哨兵,FAIL 行带 child_rc 与新判据措辞(有效采样不足)。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out, driver_rc=5)
+    r = _run_script(env)
+    assert r.returncode == 5
+    blob = r.stderr
+    assert "量不到" in blob
+    assert "有效采样不足两轮" in blob
+    assert "child_rc=-" in blob
+    assert "--sentinel" not in log.read_text()
+
+
+def test_materialize_rc1_without_ticket_mentions_gauge_self_failure(tmp_path):
+    """#1868 P2-7:rc=1 且小票不存在时,FAIL 行要说明「也可能是量具自身
+    失败(env 非整数/参数错/traceback)」,不再一律标成驱动段失败。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out, driver_rc=1)
+    r = _run_script(env)
+    assert r.returncode == 1
+    assert "量具自身失败" in r.stderr
+
+
+def test_materialize_budget_line_labels_passthrough_tier(tmp_path):
+    """#1868 P2-6:预算行标签写明是源属性透传档,生效值按解析链,别把
+    透传值当判线值(phishdestroy 透传 500 实际生效 1290 这类误读)。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0
+    assert "源属性透传=500MB" in r.stdout
+    assert "生效值按 env > LIMITS > 透传解析" in r.stdout
+
+
 def test_materialize_stale_driver_out_not_replayed(tmp_path):
     """#1868 P2-11:上一轮残留的 driver.out 不许当本轮证据打印(起跑前删)。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
