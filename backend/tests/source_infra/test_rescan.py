@@ -216,9 +216,9 @@ def test_bad_file_no_effect_old_object_identity(env):
     assert stub.enqueued == [("sample_a", False)]   # 只有首次 add 的那次
 
 
-# ── 13. 改:description → rebuild_only;url → 全量 ──────────────────
+# ── 13. 改:reliability → rebuild_only;url → 全量 ─────────────────
 
-def test_update_description_then_url(env):
+def test_update_reliability_then_url(env):
     data_root, default, stub = env
     p = data_root / "sources.d" / "a.yaml"
     p.write_text(VALID_YAML, encoding="utf-8")
@@ -315,10 +315,27 @@ def test_cross_file_constraint_aborts_batch(env):
                        **{"parser: ip_list": "parser: ip_list\nrepublishes: [sample_a]"}),
                 encoding="utf-8")
     reg.rescan_data_sources()
+    default.set_source_enabled("sample_a", True)   # 造出状态文件
     anchors_before = dict(_lo.LINEAGE_ANCHORS)
+    snap = {
+        "cat": dict(reg.SOURCE_CATEGORIES),
+        "rel": dict(_merge.SOURCE_RELIABILITY),
+        "der": set(_lo.DERIVED_SOURCES),
+        "lin": dict(_lo.LINEAGE_ANCHORS),
+        "pub": dict(_lo.SOURCE_PUBLISHERS),
+        "auth": dict(_merge.AUTHORITATIVE_SOURCES),
+    }
+    state_bytes = (data_root / "source_state.json").read_bytes()
     a.unlink()
     result = reg.rescan_data_sources()
     assert result["applied"] is False
+    assert stub.cancelled == []   # P2-1:整批不生效时先不取消在飞任务
+    assert dict(reg.SOURCE_CATEGORIES) == snap["cat"]
+    assert dict(_merge.SOURCE_RELIABILITY) == snap["rel"]
+    assert set(_lo.DERIVED_SOURCES) == snap["der"]
+    assert dict(_lo.SOURCE_PUBLISHERS) == snap["pub"]
+    assert dict(_merge.AUTHORITATIVE_SOURCES) == snap["auth"]
+    assert (data_root / "source_state.json").read_bytes() == state_bytes
     assert "sample_a" in result["not_applied_reason"]
     assert "sample_b" in result["not_applied_reason"]
     assert "重启前" in result["not_applied_reason"]
@@ -345,6 +362,7 @@ def test_same_name_supersede(env):
     sup = next(f for f in result["files"] if f["file"].endswith("a.yaml"))
     assert sup["status"] == "superseded"
     assert "c.yaml" in sup["reason"]
+    assert "校验错误" in sup["reason"]   # 顶替前 A 自己的校验错误也照列
     added = next(f for f in result["files"] if f["file"].endswith("c.yaml"))
     assert added["status"] == "added"
     assert result["applied"] is True
@@ -356,7 +374,15 @@ def test_tables_equivalent_to_startup_sequence(env):
     data_root, default, stub = env
     (data_root / "sources.d" / "a.yaml").write_text(VALID_YAML,
                                                     encoding="utf-8")
+    # P2-8:夹具带一份校准文件(含源名与非源名条目),校准叠加的等价
+    # 才真正被走到。
+    (data_root / "_calibrated.json").write_text(
+        json.dumps({"sample_a": {"default": 0.9},
+                    "not_a_source": {"default": 0.5}}),
+        encoding="utf-8")
     reg.rescan_data_sources()
+    assert _merge.SOURCE_RELIABILITY["sample_a"] == 0.9
+    assert _merge.SOURCE_RELIABILITY["not_a_source"] == 0.5
     snap = {
         "cat": dict(reg.SOURCE_CATEGORIES),
         "rel": dict(_merge.SOURCE_RELIABILITY),
@@ -541,3 +567,223 @@ def test_updated_running_task_cancel_no_enqueue(env):
     assert stub.enqueued == [("sample_a", False)]   # 只有首次 add 的一次
     entry = _file_entry(result, "sample_a")
     assert "已请求取消在跑的任务" in entry["reason"]
+
+
+# ── 评审回修(review-1797-t4a-3)────────────────────────────────────
+
+def test_mixed_batch_bad_file_keeps_old_object(env):
+    """P1-1 + P2-5:A 改坏 + B 新加的混合批次里,A 续用上一版好的对象
+    照常进注册表与派生表(裁决 Q5);同一坏文件只一行 error。"""
+    data_root, default, stub = env
+    (data_root / "sources.d" / "a.yaml").write_text(VALID_YAML,
+                                                    encoding="utf-8")
+    assert reg.rescan_data_sources()["applied"] is True
+    before = _data_source(default, "sample_a")
+    (data_root / "sources.d" / "b.yaml").write_text(
+        _yaml("sample_b", "sample_b.txt"), encoding="utf-8")
+    (data_root / "sources.d" / "a.yaml").write_text(
+        VALID_YAML.replace("name: sample_a\n", ""), encoding="utf-8")
+    result = reg.rescan_data_sources()
+    assert result["applied"] is True
+    assert "sample_b" in result["changed"]
+    assert _data_source(default, "sample_a") is before
+    assert reg.SOURCE_CATEGORIES.get("sample_a") == "threat"
+    rows = [f for f in result["files"]
+            if f["file"] == "sources.d/a.yaml"]
+    assert len(rows) == 1
+    assert rows[0]["status"] == "error"
+    assert rows[0]["name"] == "sample_a"
+    assert "沿用上一版" in rows[0]["reason"]
+
+
+def test_same_file_rename_gives_removed(env):
+    """P1-2:同文件内改名,旧源要有 removed 行(进 dropped,取消在飞)。"""
+    data_root, default, stub = env
+    p = data_root / "sources.d" / "a.yaml"
+    p.write_text(VALID_YAML, encoding="utf-8")
+    reg.rescan_data_sources()
+    stub._by_source["sample_a"] = "t9"
+    stub.states["t9"] = "queued"
+    p.write_text(_yaml("sample_x", "sample_a.txt",
+                       **{"publisher: sample_a": "publisher: sample_x"}),
+                encoding="utf-8")
+    result = reg.rescan_data_sources()
+    assert result["applied"] is True
+    entry = _file_entry(result, "sample_a")
+    assert entry["status"] == "removed"
+    assert entry["reason"] == "文件里已无此源的定义"
+    assert "sample_a" in result["changed"]
+    assert _data_source(default, "sample_a") is None
+    assert stub.cancelled == ["t9"]
+    added = _file_entry(result, "sample_x")
+    assert added["status"] == "added"
+    assert _data_source(default, "sample_x") is not None
+
+
+PY_SOURCE_MODULE_TWO = PY_SOURCE_MODULE + '''
+
+class PyRescanSample2(IpListSource):
+    name = "py_rescan_sample2"
+    url = "https://example.com/py-rescan2.txt"
+    filename = "py_rescan_sample2.txt"
+    stale_days = 3
+    category = "threat"
+    reliability = 0.55
+    fields = ("is_malicious",)
+'''
+
+
+def test_multiclass_py_delete_gives_removed(env):
+    """P1-2:多类 .py 删掉一个类,被删的源要有 removed 行。"""
+    data_root, default, stub = env
+    p = data_root / "sources.d" / "rescan_two.py"
+    p.write_text(PY_SOURCE_MODULE_TWO, encoding="utf-8")
+    assert reg.rescan_data_sources()["applied"] is True
+    assert _data_source(default, "py_rescan_sample2") is not None
+    p.write_text(PY_SOURCE_MODULE, encoding="utf-8")
+    result = reg.rescan_data_sources()
+    assert result["applied"] is True
+    entry = _file_entry(result, "py_rescan_sample2")
+    assert entry["status"] == "removed"
+    assert _data_source(default, "py_rescan_sample2") is None
+
+
+def test_repo_declared_source_not_treated_as_added(env, monkeypatch, tmp_path):
+    """P1-3:仓内声明的源(declared_in == "repo")不进数据目录重算。"""
+    data_root, default, stub = env
+    repo_dir = tmp_path / "repo-sources.d"
+    repo_dir.mkdir()
+    (repo_dir / "r.yaml").write_text(VALID_YAML, encoding="utf-8")
+    monkeypatch.setattr(decl, "repo_decl_dir", lambda: repo_dir)
+    result = reg.rescan_data_sources()
+    assert result["applied"] is False
+    assert result["changed"] == []
+    assert _data_source(default, "sample_a") is None
+    assert stub.enqueued == []
+
+
+def test_dispatched_queued_task_cancel_no_enqueue(env):
+    """P1-4:已派发未翻态的任务取消后仍 queued(取消只打了标记),
+    算在飞:不入队(入队会被同源去重吞掉),该行写原因。"""
+    data_root, default, stub = env
+    p = data_root / "sources.d" / "a.yaml"
+    p.write_text(VALID_YAML, encoding="utf-8")
+    reg.rescan_data_sources()
+    stub._by_source["sample_a"] = "t3"
+    stub.states["t3"] = "queued"
+    p.write_text(_yaml("sample_a", "sample_a.txt",
+                       **{"reliability: 0.55": "reliability: 0.60"}),
+                encoding="utf-8")
+    result = reg.rescan_data_sources()
+    assert stub.cancelled == ["t3"]
+    assert stub.enqueued == [("sample_a", False)]   # 只有首次 add 的一次
+    entry = _file_entry(result, "sample_a")
+    assert "已请求取消在跑的任务" in entry["reason"]
+
+
+def test_failed_py_module_not_in_our_set(env):
+    """P2-2:执行失败的 .py 模块名不留在 _OUR_DATA_MODULES。"""
+    data_root, default, stub = env
+    p = data_root / "sources.d" / "rescan_bad.py"
+    p.write_text("raise ValueError('boom')\n", encoding="utf-8")
+    result = reg.rescan_data_sources()
+    modname = "ipdb._sources._data_rescan_bad"
+    assert modname not in decl._OUR_DATA_MODULES
+    assert modname not in sys.modules
+    rows = [f for f in result["files"]
+            if f["file"].endswith("rescan_bad.py")]
+    assert rows and rows[0]["status"] == "error"
+
+
+def test_calibrated_read_failure_aborts_before_tables(env, monkeypatch):
+    """P2-3:校准文件读取炸时,派生表一个都不写(先算后写)。"""
+    data_root, default, stub = env
+    p = data_root / "sources.d" / "a.yaml"
+    p.write_text(VALID_YAML, encoding="utf-8")
+    reg.rescan_data_sources()
+    snap = dict(reg.SOURCE_CATEGORIES)
+
+    def boom(*a, **k):
+        raise OSError("disk")
+
+    monkeypatch.setattr(reg, "_calibrated_overrides", boom)
+    p.write_text(_yaml("sample_a", "sample_a.txt",
+                       **{"reliability: 0.55": "reliability: 0.60"}),
+                encoding="utf-8")
+    with pytest.raises(OSError):
+        reg.rescan_data_sources()
+    assert dict(reg.SOURCE_CATEGORIES) == snap
+
+
+def test_private_names_set_before_sources_swap(env, monkeypatch):
+    """P2-4:私源名单先换、源表后换(窗口内 resolve_allowed 不含新私源)。"""
+    data_root, default, stub = env
+    (data_root / "sources.d" / "a.yaml").write_text(VALID_YAML,
+                                                    encoding="utf-8")
+    reg.rescan_data_sources()
+    (data_root / "sources.d" / "b.yaml").write_text(
+        _yaml("sample_b", "sample_b.txt"), encoding="utf-8")
+    seen = []
+    orig = default.set_private_names
+
+    def spy(names):
+        seen.append(any(s.name == "sample_b" for s in default.sources()))
+        orig(names)
+
+    monkeypatch.setattr(default, "set_private_names", spy)
+    reg.rescan_data_sources()
+    assert seen == [False]
+
+
+def test_save_state_failure_restores_tables(env, monkeypatch):
+    """P2-4:落盘禁用态失败时,用旧名单回灌派生表再抛(表与注册表
+    保持一致)。"""
+    data_root, default, stub = env
+    p = data_root / "sources.d" / "a.yaml"
+    p.write_text(VALID_YAML, encoding="utf-8")
+    reg.rescan_data_sources()
+    default.set_source_enabled("sample_a", False)
+    p.unlink()
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(reg, "save_state", boom)
+    with pytest.raises(OSError):
+        reg.rescan_data_sources()
+    assert _data_source(default, "sample_a") is not None
+    assert "sample_a" in reg.SOURCE_CATEGORIES
+
+
+def test_move_aside_same_second_same_content_seq(tmp_path, monkeypatch):
+    """P2-8:同秒同内容搬两次,序号兜底不覆盖。"""
+    real_dt = decl._dt
+    frozen = type("_FrozenDT", (), {
+        "now": staticmethod(lambda tz=None: real_dt(
+            2026, 1, 1, tzinfo=decl._tz.utc))})
+    monkeypatch.setattr(decl, "_dt", frozen)
+    f1 = tmp_path / "x.yaml"
+    f1.write_text("same", encoding="utf-8")
+    t1 = decl.move_data_source_aside(f1, tmp_path)
+    f2 = tmp_path / "x.yaml"
+    f2.write_text("same", encoding="utf-8")
+    t2 = decl.move_data_source_aside(f2, tmp_path)
+    assert t1 != t2
+    assert t1.exists() and t2.exists()
+
+
+def test_updated_preserves_disabled(env):
+    """P2-8:updated 保留启用/禁用状态(含状态文件落盘)。"""
+    data_root, default, stub = env
+    p = data_root / "sources.d" / "a.yaml"
+    p.write_text(VALID_YAML, encoding="utf-8")
+    reg.rescan_data_sources()
+    default.set_source_enabled("sample_a", False)
+    p.write_text(_yaml("sample_a", "sample_a.txt",
+                       **{"reliability: 0.55": "reliability: 0.60"}),
+                encoding="utf-8")
+    result = reg.rescan_data_sources()
+    assert _file_entry(result, "sample_a")["status"] == "updated"
+    assert default.is_enabled("sample_a") is False
+    state = json.loads((data_root / "source_state.json").read_text())
+    assert "sample_a" in state.get("disabled", {})
