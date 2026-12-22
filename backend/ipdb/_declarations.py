@@ -1517,7 +1517,12 @@ def _sample_errors(doc: dict, path, cls) -> list[str]:
     for row in want:
         if isinstance(row.get("extra"), dict):
             for ek, ev in row["extra"].items():
-                values_covered.add((f"extra.{ek}", ev))
+                # split 产出的值是列表,不能直接进 set(Q23/task-T6 R3):
+                # 先规范成可哈希(列表/元组转 tuple),否则 --validate 在
+                # 「编译/样例执行」阶段炸 TypeError 而不是报样例错误。
+                values_covered.add((f"extra.{ek}",
+                                    tuple(ev) if isinstance(ev, (list, tuple))
+                                    else ev))
     errs: list[str] = []
     o = _csv_opts(doc.get("csv") or {})
     cols = o.get("columns") or {}
