@@ -382,7 +382,7 @@ def main() -> int:
         wt_gate = _worktree_for(branch, main_checkout)
         if wt_gate is not None and _cwd_inside(wt_gate):
             print(f"当前目录 {Path.cwd()} 在待删工作树 {wt_gate} 之内,拒绝执行(退 7)。")
-            print("先 cd 到主检出再跑本脚本。")
+            print("先 cd 到主检出再跑本脚本(可合路径会删该工作树;本脚本一律从主检出跑)。")
             return 7
 
     if args.dry_run:

@@ -23,11 +23,14 @@ if [ ! -d "$DOCS_DIR/.git" ]; then
     exit 1
 fi
 
+# 两路都不许弹凭据提示(卡住比失败贵)
+export GIT_TERMINAL_PROMPT=0
+
 # 现有 remote 名原样保留,推送按 URL 显式给(不改 remote 配置,不改正文)
 BRANCH="$(git -C "$DOCS_DIR" rev-parse --abbrev-ref HEAD)"
 
 echo "[docs_push] ssh 路线:$SSH_URL (ConnectTimeout=20)"
-if GIT_SSH_COMMAND="ssh -o ConnectTimeout=20 -o BatchMode=yes" \
+if GIT_SSH_COMMAND="ssh -o ConnectTimeout=20 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
         git -C "$DOCS_DIR" push "$SSH_URL" "$BRANCH"; then
     echo "[docs_push] OK:走 ssh 路线推上 $BRANCH"
     exit 0
