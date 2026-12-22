@@ -230,6 +230,9 @@ def _load_py_module(path: _Path,
         spec.loader.exec_module(mod)
     except BaseException as e:
         _sys.modules.pop(name, None)
+        # P2-2(review-1797-t4a-3):执行失败的模块名也从我们的集合去除,
+        # 集合只增不减会让占用检查的语义漂移。
+        _OUR_DATA_MODULES.discard(name)
         line = 1
         tb = e.__traceback__
         while tb is not None:
