@@ -26,7 +26,9 @@ pool (kovl_r2.log 2026-12-21) — an original platform, not a republisher,
 so no ``republishes`` declaration.
 
 Methodology for the verdicts is not public → recorded as a known FLAG
-(informed item, owner-ruled admissible 2026-12-22 ticket #1807); reliability
+(informed-item ruling only: the owner accepted the FLAG on 2026-12-22,
+ticket #1807; admission itself is still pending the owner's written ruling
+on the SOURCE-ADMISSION exclusivity soft-line exception); reliability
 0.6 per the discovery dossier (automated, no published methodology, FP
 feedback channel exists). Owner sign-off for reliability / provenance_tier /
 honeypot_methodology / infra_noise_filter lives in the PR body (one-read
