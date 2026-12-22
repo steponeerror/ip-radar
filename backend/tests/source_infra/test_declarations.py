@@ -1827,3 +1827,149 @@ def test_env_data_dir_bad_decl_import_ok_and_validate_err(tmp_path):
     # 仓内 sources.d 只放 README、无 yaml,OK 行只可能来自数据目录
     # 的其余声明——坏文件被跳过后,错误清单里只有它自己。
     assert [l for l in lines if l.startswith("OK")] == []
+
+
+# ── #1846:数据目录声明 republishes 引用未登记源名按文件记 ERR 跳过 ──
+# 规则本体在 _registry._lineage_anchor_table(引用未登记名抛);
+# 数据目录的声明留到注册表层才炸会让整个服务起不来——所以在 scan 期
+# 就按文件判并记错跳过(#1834/Q22 单人 publisher 同款)。
+
+
+def test_data_republishes_unknown_name_flagged_skipped_and_validate_err(
+        tmp_path, patched_dirs, capsys):
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST.replace(
+        "publisher: Example Lists", "publisher: decl_sample_list").replace(
+        "parser: ip_list", "parser: ip_list\nrepublishes: [no_such_src]"))
+    # 加载期:单文件失败记错跳过、继续启动(源不进注册表)
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert instances == []
+    errs = decl.declaration_errors()
+    assert any("a.yaml" in e["file"] and "no_such_src" in e["reason"]
+               for e in errs)
+    # --validate:退 1 且输出含该文件的 ERR 行与原因
+    rc = decl.main(["--validate"])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert any(l.startswith("ERR") and "a.yaml" in l
+               and "republishes" in l for l in out.splitlines())
+
+
+def test_data_republishes_batch_internal_mutual_ok(tmp_path, patched_dirs):
+    """两份数据目录声明互相引用(循环)都在本批,算登记:放行。"""
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_a").replace(
+        "filename: decl_sample_list.txt", "filename: decl_a.txt").replace(
+        "parser: ip_list",
+        "parser: ip_list\nrepublishes: [decl_b]"))
+    _write(data, "b.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_b").replace(
+        "filename: decl_sample_list.txt", "filename: decl_b.txt").replace(
+        "parser: ip_list",
+        "parser: ip_list\nrepublishes: [decl_a]"))
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert [s.name for s in instances] == ["decl_a", "decl_b"]
+    assert decl.declaration_errors() == []
+
+
+def test_data_republishes_python_source_ok(tmp_path, patched_dirs):
+    """引用已登记的 Python 源名不误报(计数底册含 Python 源)。"""
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST.replace(
+        "publisher: Example Lists", "publisher: decl_sample_list").replace(
+        "parser: ip_list", "parser: ip_list\nrepublishes: [greensnow]"))
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert [s.name for s in instances] == ["decl_sample_list"]
+    assert decl.declaration_errors() == []
+
+
+def test_data_republishes_referencing_skipped_batch_file_flagged(
+        tmp_path, patched_dirs):
+    """引用同批一份因单人 publisher 被跳过的文件 = 引用未登记名:
+    引用方同待遇按文件记 ERR(它本来就不会进注册表)。"""
+    repo, data = patched_dirs
+    _write(data, "anchor.yaml", VALID_IP_LIST)   # 单人 publisher,会被跳
+    _write(data, "child.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_child").replace(
+        "filename: decl_sample_list.txt", "filename: decl_child.txt").replace(
+        "publisher: Example Lists", "publisher: decl_child").replace(
+        "parser: ip_list",
+        "parser: ip_list\nrepublishes: [decl_sample_list]"))
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert instances == []
+    reasons = {e["file"]: e["reason"] for e in decl.declaration_errors()}
+    assert any("publisher" in r for f, r in reasons.items()
+               if "anchor.yaml" in f)
+    assert any("decl_sample_list" in r for f, r in reasons.items()
+               if "child.yaml" in f)
+
+
+def test_build_default_registry_survives_republishes_decl(
+        tmp_path, monkeypatch):
+    """工单复现口径:数据目录一份声明 republishes 引用未登记源名 →
+    启动成功、该源不在注册表、错误清单有它。"""
+    from ipdb import _registry as regmod
+    import ipdb._logodds as _lo
+    import ipdb._merge as merge_mod
+    (tmp_path / "sources.d").mkdir()
+    (tmp_path / "sources.d" / "priv.yaml").write_text(
+        VALID_IP_LIST.replace(
+            "publisher: Example Lists", "publisher: decl_sample_list").replace(
+            "parser: ip_list",
+            "parser: ip_list\nrepublishes: [ghost_src]"),
+        encoding="utf-8")
+    monkeypatch.setattr(regmod._paths, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(regmod._paths, "source_state_path",
+                        lambda: tmp_path / "state.json")
+    saved = [
+        (regmod.SOURCE_CATEGORIES, dict(regmod.SOURCE_CATEGORIES)),
+        (merge_mod.SOURCE_RELIABILITY, dict(merge_mod.SOURCE_RELIABILITY)),
+        (merge_mod.AUTHORITATIVE_SOURCES,
+         dict(merge_mod.AUTHORITATIVE_SOURCES)),
+        (_lo.DERIVED_SOURCES, set(_lo.DERIVED_SOURCES)),
+        (_lo.LINEAGE_ANCHORS, dict(_lo.LINEAGE_ANCHORS)),
+        (_lo.SOURCE_PUBLISHERS, dict(_lo.SOURCE_PUBLISHERS)),
+    ]
+    try:
+        inst = regmod.build_default_registry()
+        assert "decl_sample_list" not in inst.private_source_names()
+        assert any("priv.yaml" in e["file"]
+                   for e in decl.declaration_errors())
+    finally:
+        for table, snapshot in saved:
+            table.clear()
+            table.update(snapshot)
+
+
+def test_env_data_dir_bad_republishes_import_ok_and_validate_err(tmp_path):
+    """工单复现的真实部署路径(#1846,同 #1834/Q22 口径):
+    IP_RADAR_DATA_DIR 指向含坏声明的数据目录时,import ipdb(启动即
+    建注册表)不再 traceback;--validate 在同一环境退 1、打印该文件
+    的 ERR 行,其余源照常 OK。import 缓存进程内测不准,用子进程跑。"""
+    import os
+    import subprocess
+    import sys
+    import ipdb as _ipdb
+    d = tmp_path / "sources.d"
+    d.mkdir()
+    (d / "priv.yaml").write_text(
+        VALID_IP_LIST.replace(
+            "publisher: Example Lists", "publisher: decl_sample_list").replace(
+            "parser: ip_list",
+            "parser: ip_list\nrepublishes: [ghost_src]"),
+        encoding="utf-8")
+    env = dict(os.environ, IP_RADAR_DATA_DIR=str(tmp_path),
+               PYTHONPATH=str(Path(_ipdb.__file__).parent.parent))
+    r = subprocess.run([sys.executable, "-c", "import ipdb"], env=env,
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    r = subprocess.run(
+        [sys.executable, "-m", "ipdb._declarations", "--validate"],
+        env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "Traceback" not in r.stderr
+    lines = r.stdout.splitlines()
+    assert any(l.startswith("ERR") and "priv.yaml" in l
+               and "republishes" in l for l in lines)
+    assert [l for l in lines if l.startswith("OK")] == []
