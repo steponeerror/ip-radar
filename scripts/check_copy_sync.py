@@ -76,6 +76,13 @@ ZH_CRON_FAIL_ALERT = ("按轮号去重——补一行 `round_failed` 台账并�
 EN_CRON_FAIL_ALERT = ("deduplicates by round id — appends one `round_failed` ledger row and sends a")
 
 # #1626 容器日志读法的手册句(中英各一;ROSTER 两条与 #1578 cron-fail 同型)。
+# #1864 物化内存预算句(中英手册各一;README 双语各有转述,#1578 同型双人组
+# + README keyphrase 镜像)。句子改了连 literal 与两条 README 镜像一起改。
+ZH_MEM_BUDGET = ("每个源物化时有内存预算 **500 MB**(量的是不可回收内存 = 匿名页 + 脏文件页;超预算物化以独立退出码拒绝生效")
+EN_MEM_BUDGET = ("materialization memory budget of **500 MB** (measured as non-reclaimable memory = anonymous pages + dirty file pages; an over-budget materialization is rejected")
+ZH_MEM_BUDGET_README = ("每个源物化时有 500 MB 内存预算（匿名页 + 脏文件页，超线拒绝生效）")
+EN_MEM_BUDGET_README = ("every source has a 500 MB materialization memory budget (anonymous pages + dirty file pages; over-budget builds are rejected)")
+
 ZH_LOG_HEALTH = ("compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）")
 EN_LOG_HEALTH = ("those hits do not produce access-log lines (4xx/5xx are still kept)")
 
@@ -115,6 +122,23 @@ POLICIES = ("same-key", "canonical-text", "canonical-each", "literal",
 # 名单:每条 id 唯一、why 必须带 PR 号(卫生:防「待查」混入,同
 # check_source_counts 的例外须带原因)。
 ROSTER: list[dict[str, Any]] = [
+    # #1864 物化内存预算句:手册双语各一句 + README 双语转述(keyphrase)。
+    {
+        "id": "mem-budget-sentence-zh",
+        "why": "#1864:每源物化 500 MB 预算的手册句(zh 落点;README zh 转述进镜像)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_MEM_BUDGET, "text": ZH_MEM_BUDGET},
+        "mirrors": [{"path": "README.zh-CN.md", "policy": "keyphrase",
+                     "text": ZH_MEM_BUDGET_README}],
+    },
+    {
+        "id": "mem-budget-sentence-en",
+        "why": "#1864:每源物化 500 MB 预算的手册句(en 落点;与 zh 条一起改,README en 转述进镜像)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_MEM_BUDGET, "text": EN_MEM_BUDGET},
+        "mirrors": [{"path": "README.md", "policy": "keyphrase",
+                     "text": EN_MEM_BUDGET_README}],
+    },
     # #1578 runbook 句:cron 车道轮失败出声点(中英手册各一句,同句多址防漂;
     # 规范侧非 locale 键,走 csv-400/redline 的 literal 双人组同型)。
     {

@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""mem_pool_survey.py — 全池物化内存峰值普查(#1864,设计稿 §6 第 0 步)。
+
+逐源串行跑一轮 `scripts/materialize_source.sh`(它内部已把驱动段与哨兵段
+各包一层 scripts/mem_ticket.py 量进程树三个峰),读小票汇总。单源一个独立
+物化进程(IP_RADAR_DATA_DIR 指到隔离副本目录,绝不写主检出数据);每源
+物化命令过 memlock.sh(机器级重命令闸)。
+
+口径(写进台账时的判读规则,勿凭 rc 判成败):
+  - 全路径 = materialize_source.sh 全程(下载 + 重建 + 哨兵)。隔离目录里
+    哨兵对 IP 源几乎必红(他源回声、本源缺席),脚本 rc 不可用作成败信号;
+    驱动段成败看小票 child_rc == 0 或日志 `rebuild returned:`。
+  - 驱动段失败(下载要出网 / 缺凭据 / 网络抖动)→ rebuild-only 兜底:拷贝
+    原始件(backend/data ∪ .eval-gate-mirror,派生产物跳过)进隔离副本,
+    单量 `python -m ipdb._rebuild_child <源>` 重建段峰值。缺 key 的源没有
+    全路径读数,台账里口径如实标 rebuild-only,不冒充全路径;两处都拿不到
+    原始件的源记 SKIP(写明原因)。网络抖动时可用 --rebuild-only 直接走
+    兜底车道,不在下载重试上耗时间。
+  - 台账数:K3'(匿名页 + 脏文件页,判线数)、RSS(1975 硬线口径)、耗时;
+    三峰都来自 mem_ticket 小票。
+  - 预算闸在本普查里关掉(IP_RADAR_MEM_BUDGET_MB=0):普查的任务是把存量
+    越线源量出来,不是拒绝它们生效。
+
+用法(backend/.venv/bin/python 或 IP_RADAR_PYTHON 指到主检出 venv,仓根):
+  python3 scripts/mem_pool_survey.py --top 25 --all-keyed
+  python3 scripts/mem_pool_survey.py --only ipinfo_lite,urlhaus --force
+  python3 scripts/mem_pool_survey.py --only phishdestroy --rebuild-only
+
+输出(缺省 dev/mem-budget-pool/,可用 --work-dir/--jsonl/--md 改):
+  survey.jsonl  逐条记录(追加)  ·  survey.md  汇总表(K3' 降序)
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+# 解释器:backend/.venv/bin/python;worktree 里跑时无自己的 venv(untracked
+# 件只在主检出),用 IP_RADAR_PYTHON 覆盖(worktree-prep / impl-common 同口径)。
+VENV_PY = Path(os.environ.get("IP_RADAR_PYTHON")
+               or (REPO / "backend/.venv/bin/python"))
+MAIN_DATA = Path(os.environ.get("IP_RADAR_SURVEY_MAIN_DATA")
+                 or (REPO / "backend/data"))
+MIRROR = Path(os.environ.get("IP_RADAR_SURVEY_MIRROR")
+              or (REPO / ".eval-gate-mirror"))
+MEMLOCK = Path.home() / ".pi/agent/scripts/memlock.sh"
+MAT_TIMEOUT_S = 2700
+REB_TIMEOUT_S = 1800
+# 拷贝目录型原始件时跳过派生产物(lmdb 纪元/指针/暂存)
+_IGNORE = re.compile(r"(\.lmdb|\.strkeys|\.ptr$|\.count$|\.new\.|\.cmp$|\.tmp$|\.dl$)")
+
+_R_REBUILT = re.compile(r"^rebuild returned:", re.M)
+
+
+def now() -> str:
+    return _dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def roster() -> dict:
+    """注册表名册(name → filename/has_keys/url)。只读 import,数据目录指
+    向临时目录,绝不 download/rebuild/load。"""
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        env = dict(os.environ, IP_RADAR_DATA_DIR=td)
+        code = (
+            "from ipdb import _registry as reg\n"
+            "for s in reg.sources():\n"
+            "    print('\\t'.join([s.name, str(getattr(s,'filename','')),"
+            " str(bool(getattr(s,'has_keys',False))), str(getattr(s,'url','') or '')]))\n"
+        )
+        r = subprocess.run([str(VENV_PY), "-c", code], cwd=REPO / "backend",
+                           capture_output=True, text=True, timeout=300, env=env)
+        if r.returncode != 0:
+            raise SystemExit(f"roster dump failed: {r.stderr[-500:]}")
+    rows = {}
+    for ln in r.stdout.splitlines():
+        p = ln.split("\t")
+        if len(p) == 4:
+            rows[p[0]] = {"filename": p[1], "has_keys": p[2] == "True",
+                          "url": p[3]}
+    return rows
+
+
+def find_raw(filename: str):
+    for root in (MIRROR, MAIN_DATA):     # 生产镜像优先(与站点数据对齐)
+        p = root / filename
+        if p.is_file() or p.is_dir():
+            return p
+    return None
+
+
+def copy_raw(src: Path, dst_dir: Path) -> int:
+    """原始件拷进隔离副本;目录型跳过派生产物。返回拷贝字节数。"""
+    if src.is_file():
+        shutil.copy2(src, dst_dir / src.name)
+        return src.stat().st_size
+    total = 0
+    for f in sorted(src.rglob("*")):
+        if f.is_dir() or _IGNORE.search(f.name):
+            continue
+        rel = f.relative_to(src)
+        t = dst_dir / rel
+        t.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, t)
+        total += f.stat().st_size
+    return total
+
+
+def run_ticket(cmd: list[str], log_path: Path, timeout: int,
+               env_extra: dict, source: str = "",
+               cwd: Path = REPO) -> tuple[int, dict, dict]:
+    """memlock 内跑 mem_ticket 包好的命令;返回 (rc, ticket, peaks)。"""
+    env = dict(os.environ, **env_extra)
+    ticket_path = log_path.with_suffix(".ticket.json")
+    wrapped = ["bash", str(MEMLOCK), "--", sys.executable,
+               str(REPO / "scripts/mem_ticket.py"),
+               "--source", source,
+               "--budget-mb", "0",          # 普查关闸:量读数,不拒生效
+               "--out", str(ticket_path),
+               "--stdout-file", str(log_path),
+               "--timeout", str(timeout),
+               "--"] + cmd
+    r = subprocess.run(wrapped, cwd=cwd, env=env, timeout=timeout + 300,
+                       capture_output=True, text=True)
+    ticket = {}
+    if ticket_path.exists():
+        ticket = json.loads(ticket_path.read_text())
+    peaks = ticket.get("peaks", {})
+    return r.returncode, ticket, peaks
+
+
+def _rebuild_only_leg(name: str, info: dict, raw, raw_bytes: int,
+                      data_dir: Path, work_root: Path) -> dict:
+    """拷好的隔离副本上单量重建段(python -m ipdb._rebuild_child)。"""
+    t1 = time.time()
+    rc2, ticket2, peaks2 = run_ticket(
+        ["bash", "-c",
+         f'cd "{REPO}/backend" && "{VENV_PY}" -m ipdb._rebuild_child '
+         f'"{name}"'],
+        work_root / f"{name}.rebuild.log", REB_TIMEOUT_S,
+        {"IP_RADAR_DATA_DIR": str(data_dir),
+         "IP_RADAR_MEM_TICKET_DIR": str(work_root / f"tickets-{name}-reb"),
+         "IP_RADAR_MEM_BUDGET_MB": "0"}, source=name)
+    return {
+        "source": name,
+        "scope": "rebuild-only fallback (_rebuild_child; 缺 key/下载失败, 口径=只量重建段)",
+        "k3p_kb": peaks2.get("k3p_kb"), "anon_kb": peaks2.get("anon_kb"),
+        "dirty_file_kb": peaks2.get("dirty_file_kb"),
+        "rss_kb": peaks2.get("rss_kb"), "hwm_kb": peaks2.get("hwm_kb"),
+        "elapsed_s": ticket2.get("elapsed_s"),
+        "wall_s": round(time.time() - t1, 1),
+        "rc": rc2, "child_rc": ticket2.get("child_rc"),
+        "driver_ok": ticket2.get("child_rc") == 0,
+        "has_keys": info["has_keys"], "url_present": bool(info["url"]),
+        "raw_found": str(raw) if raw else None,
+        "raw_bytes_copied": raw_bytes,
+        "ts": now(),
+        "log": str(work_root / f"{name}.rebuild.log"),
+    }
+
+
+def measure(name: str, info: dict, work_root: Path,
+            rebuild_only: bool = False) -> list:
+    """单源测量;全路径 + 驱动段失败时的 rebuild-only 兜底,各一条记录。"""
+    recs: list = []
+    data_dir = work_root / f"data-{name}"
+    if data_dir.exists():
+        shutil.rmtree(data_dir)
+    data_dir.mkdir(parents=True)
+    raw = find_raw(info["filename"])
+    raw_bytes = copy_raw(raw, data_dir) if raw else 0
+    t0 = time.time()
+
+    if rebuild_only:
+        if raw is None:
+            recs.append({"source": name,
+                         "scope": "SKIP(--rebuild-only 且无原始件)",
+                         "k3p_kb": None, "rc": "skipped", "driver_ok": False,
+                         "has_keys": info["has_keys"],
+                         "url_present": bool(info["url"]),
+                         "raw_found": None, "raw_bytes_copied": 0,
+                         "ts": now()})
+            return recs
+        return [_rebuild_only_leg(name, info, raw, raw_bytes, data_dir,
+                                  work_root)]
+
+    # ── 全路径 materialize_source.sh(预算闸关)──
+    rc, ticket, peaks = run_ticket(
+        ["bash", str(REPO / "scripts/materialize_source.sh"), name],
+        work_root / f"{name}.materialize.log", MAT_TIMEOUT_S,
+        {"IP_RADAR_DATA_DIR": str(data_dir),
+         "IP_RADAR_PYTHON": str(VENV_PY),
+         "IP_RADAR_MEM_TICKET_DIR": str(work_root / f"tickets-{name}"),
+         "IP_RADAR_MEM_BUDGET_MB": "0"}, source=name)
+    log_path = work_root / f"{name}.materialize.log"
+    log_text = log_path.read_text(errors="replace") if log_path.exists() else ""
+    driver_ok = bool(_R_REBUILT.search(log_text))
+    recs.append({
+        "source": name, "scope": "full-path materialize_source.sh",
+        "k3p_kb": peaks.get("k3p_kb"), "anon_kb": peaks.get("anon_kb"),
+        "dirty_file_kb": peaks.get("dirty_file_kb"),
+        "rss_kb": peaks.get("rss_kb"), "hwm_kb": peaks.get("hwm_kb"),
+        "elapsed_s": ticket.get("elapsed_s"),
+        "wall_s": round(time.time() - t0, 1),
+        "rc": rc, "child_rc": ticket.get("child_rc"),
+        "driver_ok": driver_ok,
+        "has_keys": info["has_keys"], "url_present": bool(info["url"]),
+        "raw_found": str(raw) if raw else None,
+        "raw_bytes_copied": raw_bytes,
+        "ts": now(),
+        "log": str(log_path),
+    })
+
+    # ── 兜底:驱动段失败(下载挂/缺 key/无网)→ rebuild-only ──
+    if not driver_ok and raw is not None:
+        recs.append(_rebuild_only_leg(name, info, raw, raw_bytes,
+                                      data_dir, work_root))
+    return recs
+
+
+def load_jsonl(path: Path) -> list:
+    if not path.exists():
+        return []
+    return [json.loads(ln) for ln in path.read_text().splitlines() if ln.strip()]
+
+
+def append_jsonl(path: Path, recs: list) -> None:
+    with open(path, "a") as f:
+        for r in recs:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def write_md(path: Path, recs: list) -> None:
+    measured = [r for r in recs if r.get("k3p_kb")]
+    unmeasured = [r for r in recs if not r.get("k3p_kb")]
+    measured.sort(key=lambda r: -r["k3p_kb"])
+    lines = [
+        "# 全池物化内存峰值普查(mem_pool_survey,#1864)",
+        "",
+        f"生成:{now()} · 判线数 K3' = 匿名页 + 脏文件页 · 预算线 500 MB · 原始日志与逐条记录同目录",
+        "",
+        "| 源 | K3' MB | anon MB | 脏文件页 MB | RSS MB | 口径 | 耗时 s | rc | 带键 | 时间 |",
+        "|---|---:|---:|---:|---:|---|---:|---:|---|---|",
+    ]
+    for r in measured:
+        lines.append(
+            f"| {r['source']} | {r['k3p_kb'] / 1024:.0f} |"
+            f" {r.get('anon_kb', 0) / 1024:.0f} |"
+            f" {r.get('dirty_file_kb', 0) / 1024:.0f} |"
+            f" {r.get('rss_kb', 0) / 1024:.0f} | {r['scope']} |"
+            f" {r.get('elapsed_s') or '-'} | {r['rc']} |"
+            f" {'是' if r['has_keys'] else '否'} | {r['ts'][:16]} |")
+    for r in unmeasured:
+        lines.append(
+            f"| {r['source']} | 未量 | - | - | - | {r['scope']} |"
+            f" - | {r['rc']} | {'是' if r['has_keys'] else '否'} | {r['ts'][:16]} |")
+    lines += ["", f"已量 {len(measured)} 条 / 未量 {len(unmeasured)} 条记录。"]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--top", type=int, default=0, help="按原始件大小前 N 源")
+    ap.add_argument("--all-keyed", action="store_true", help="加全部带键源")
+    ap.add_argument("--only", type=str, default="", help="逗号分隔,只跑这些")
+    ap.add_argument("--force", action="store_true", help="已有读数也重跑")
+    ap.add_argument("--rebuild-only", action="store_true",
+                    help="跳过全路径(网络抖动时下载重试拖死一轮),直接拷原始件量重建段;台账口径如实标 rebuild-only")
+    ap.add_argument("--work-dir", type=str, default="",
+                    help="隔离副本与日志目录(缺省 dev/mem-budget-pool/)")
+    ap.add_argument("--jsonl", type=str, default="",
+                    help="逐条记录 JSONL 追加路径")
+    ap.add_argument("--md", type=str, default="", help="汇总表路径")
+    args = ap.parse_args()
+
+    work = Path(args.work_dir) if args.work_dir else REPO / "dev/mem-budget-pool"
+    work.mkdir(parents=True, exist_ok=True)
+    jsonl = Path(args.jsonl) if args.jsonl else work / "survey.jsonl"
+    md = Path(args.md) if args.md else work / "survey.md"
+
+    reg = roster()
+    print(f"[survey] roster {len(reg)} 源", flush=True)
+
+    done = {r["source"] for r in load_jsonl(jsonl)
+            if r.get("k3p_kb") and not args.force}
+
+    if args.only:
+        targets = [s.strip() for s in args.only.split(",") if s.strip()]
+        for s in targets:
+            if s not in reg:
+                raise SystemExit(f"未知源: {s}")
+    else:
+        sized = []
+        for name, info in reg.items():
+            raw = find_raw(info["filename"])
+            if raw is None:
+                continue
+            sz = raw.stat().st_size if raw.is_file() else sum(
+                f.stat().st_size for f in raw.rglob("*") if f.is_file())
+            sized.append((sz, name))
+        sized.sort(reverse=True)
+        targets = [n for _, n in sized[: args.top]] if args.top else []
+        if args.all_keyed:
+            keyed = sorted(n for n, i in reg.items() if i["has_keys"])
+            targets += [n for n in keyed if n not in targets]
+        targets = [t for t in targets if t not in done]
+        print(f"[survey] 目标 {len(targets)} 条(已有读数跳过)"
+              f" scope=top{args.top}+all-keyed={args.all_keyed}", flush=True)
+
+    for i, name in enumerate(targets, 1):
+        info = reg[name]
+        print(f"[survey] ({i}/{len(targets)}) {name} 起跑 "
+              f"(keys={info['has_keys']})", flush=True)
+        try:
+            recs = measure(name, info, work,
+                           rebuild_only=args.rebuild_only)
+        except Exception as e:   # noqa: BLE001 — 单源失败不拖垮普查
+            print(f"[survey] {name} 异常: {type(e).__name__}: {e}", flush=True)
+            append_jsonl(jsonl, [{"source": name, "scope": "error",
+                                  "k3p_kb": None, "rc": "error",
+                                  "error": f"{type(e).__name__}: {e}",
+                                  "has_keys": info["has_keys"],
+                                  "url_present": bool(info["url"]),
+                                  "raw_found": None, "ts": now()}])
+            continue
+        for r in recs:
+            k3p = (f"{r['k3p_kb'] / 1024:.0f}MB" if r.get("k3p_kb") else "未量")
+            rss = r.get("rss_kb")
+            rss_s = f"{rss / 1024:.0f}MB" if rss else "-"
+            print(f"[survey] {name} [{r['scope'][:30]}] k3p={k3p} "
+                  f"rss={rss_s} rc={r['rc']} "
+                  f"elapsed={r.get('elapsed_s')}s", flush=True)
+        append_jsonl(jsonl, recs)
+        write_md(md, load_jsonl(jsonl))
+    print("[survey] 完成", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

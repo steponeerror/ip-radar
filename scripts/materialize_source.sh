@@ -11,6 +11,14 @@
 #     接线,同分支 Task 9 落地;本脚本只引用,验证范围按计划=语法+dry-run)。
 #   - gate 只提示不代跑(测量建言,人裁终局);epoch 清理/回滚只出指引行,
 #     本脚本不自动删除任何文件(旧物化产物保留至 gate 过后再清)。
+#   - 内存预算门(#1864,所有者 2026-12-22 裁,SOURCE-ADMISSION §1.7):
+#     驱动段与哨兵段各包一层 scripts/mem_ticket.py 量进程树三个峰
+#     (匿名页 / 脏文件页 / RSS),判线数 = 匿名页 + 脏文件页(不可回收
+#     内存,rulings Q1);超预算以独立退出码 4 结束(与哨兵红的 rc=1
+#     分开),拒绝生效。预算解析:IP_RADAR_MEM_BUDGET_MB 环境变量 >
+#     mem_ticket.LIMITS 超线清单(存量越线源)> 源类属性 mem_budget_mb
+#     (缺省 500);IP_RADAR_MEM_TICKET_DIR 覆盖小票落盘目录(缺省
+#     <DATA_DIR>/mem-tickets)。
 # 自验:bash -n(语法)+ --dry-run(打印将执行的命令不执行,monthly_eval.sh
 # 同款);命令序列可用 stub PATH(假 python3 恒 0/定向失败)非 dry-run 走查。
 # 同批多候选:逐个串行跑本脚本(后者舰队含先放行者,spec §3.2)。
@@ -23,6 +31,9 @@ usage() {
   echo "  数据目录默认 <repo>/backend/data(_registry.DATA_DIR 同缺省),"
   echo "  环境变量 IP_RADAR_DATA_DIR 可覆盖;解释器默认 python3,"
   echo "  IP_RADAR_PYTHON 可覆盖(worktree 内用主仓 venv 绝对路径)"
+  echo "  内存预算(#1864):IP_RADAR_MEM_BUDGET_MB 可整体覆盖(0 = 关闸),"
+  echo "  IP_RADAR_MEM_TICKET_DIR 覆盖小票目录(缺省 <DATA_DIR>/mem-tickets);"
+  echo "  超预算独立退出码 4"
 }
 
 DRY_RUN=0
@@ -48,6 +59,7 @@ PY="${IP_RADAR_PYTHON:-python3}"
 # 绝对化:注册表缺省 = <repo>/backend/data(_registry.py DATA_DIR),显式导出
 # 使 driver 与哨兵两个子进程看到同一存储(epoch/ptr 跨进程即存储契约)。
 DATA_DIR="$(realpath -m "${IP_RADAR_DATA_DIR:-$REPO/backend/data}")"
+TICKET_DIR="${IP_RADAR_MEM_TICKET_DIR:-$DATA_DIR/mem-tickets}"
 
 echo "repo:   $REPO"
 echo "source: $SOURCE"
@@ -89,8 +101,21 @@ print("has_keys=" + ("true" if has_keys else "false"))
 print("keys_ptr=" + str(ptr_path(kb)))
 print("keys_count=" + str(count_path(kb)))
 '
+# 预算预读(#1864):驱动段开跑前先从源类属性读 mem_budget_mb(缺省 500);
+# 注册表导入顺带完成未知源具名防 typo。mem_ticket 侧的解析顺序(env >
+# LIMITS > 透传值)不动——这里透传的只是源属性那一档。
+BUDGET_PRE='
+import sys
+from ipdb import _registry as reg
+name = sys.argv[1]
+src = next((x for x in reg.sources() if x.name == name), None)
+if src is None:
+    sys.exit("unknown source: " + name + " (known: "
+             + ", ".join(sorted(x.name for x in reg.sources())) + ")")
+print("mem_budget_mb=" + str(int(getattr(src, "mem_budget_mb", 500))))
+'
 echo
-echo "==> 1/3 fetch+rebuild: $PY -c <driver> $SOURCE   # download()+rebuild_with_keys() 经 ipdb._registry"
+echo "==> 1/3 fetch+rebuild: mem_ticket -- $PY -c <driver> $SOURCE   # download()+rebuild_with_keys() 经 ipdb._registry;外包内存量具(#1864)"
 # 证据索引指针断言(#1057):带证据索引的源 rebuild_with_keys 之后必须有
 # <数据文件名>.strkeys.lmdb.ptr(整数纪元)。文件名不按源名猜 —— 由
 # 驱动段直接报 src.filename 与真实路径(ransomware_live.jsonl /
@@ -102,17 +127,44 @@ KEYS_PTR="$DATA_DIR/$FNAME.strkeys.lmdb.ptr"
 KEYS_COUNT="$DATA_DIR/$FNAME.strkeys.lmdb.count"
 KEY_PTR_RC=0
 if [ "$DRY_RUN" = 1 ]; then
+  echo "  [dry-run] 预算预读: cd backend && IP_RADAR_DATA_DIR=$DATA_DIR $PY -c <budget-pre> $SOURCE → mem_budget_mb=<源类属性 mem_budget_mb,缺省 500>"
   echo "  [dry-run] cd backend && IP_RADAR_DATA_DIR=$DATA_DIR \\"
-  echo "            $PY -c <driver> $SOURCE"
+  echo "            $PY scripts/mem_ticket.py --source $SOURCE --segment driver --budget-mb <预读值> \\"
+  echo "            --out $TICKET_DIR/driver.json --stdout-file $TICKET_DIR/driver.out --timeout 2700 \\"
+  echo "            -- $PY -c <driver> $SOURCE"
   echo "  [dry-run] 带证据索引的源驱动后校验 <filename>.strkeys.lmdb.ptr 为有效整数纪元并打印 ptr(keys) 与 count(keys);缺失或无效则跳过哨兵、先印回滚指引后以 rc=1 退出"
 else
+  MEMBUDGET="500"
+  _budget_rc=0
+  MEMBUDGET_OUT="$(cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -c "$BUDGET_PRE" "$SOURCE")" || _budget_rc=$?
+  if [ "$_budget_rc" -ne 0 ]; then
+    printf '%s\n' "$MEMBUDGET_OUT" >&2
+    echo "FAIL: 预算预读失败(退出码 $_budget_rc),上面是它的输出" >&2
+    exit "$_budget_rc"
+  fi
+  _mb="$(printf '%s\n' "$MEMBUDGET_OUT" | sed -n 's/^mem_budget_mb=//p' | tail -n 1)"
+  [ -n "$_mb" ] && MEMBUDGET="$_mb"
+  echo "mem budget(#1864): ${MEMBUDGET}MB (override: IP_RADAR_MEM_BUDGET_MB; tickets: $TICKET_DIR)"
   DRIVER_OUT=""
   _driver_rc=0
-  # `|| _driver_rc=$?` 让 set -e 不在这一行直接退出:命令替换的输出照常赋给
-  # DRIVER_OUT(#1057 评审 P2-3),下面先把它印出来,再按原退出码中止 ——
-  # 长下载 / 重建中途失败时,失败前打出的进度行不会跟着丢。
-  DRIVER_OUT="$(cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -c "$DRIVER" "$SOURCE")" || _driver_rc=$?
+  # `|| _driver_rc=$?` 让 set -e 不在这一行直接退出:mem_ticket 的退出码
+  # 照常落进变量(#1057 先例同款),下面先把它印出来,再按原退出码中止 ——
+  # 长下载 / 重建中途失败时,失败前打出的进度行不会跟着丢。mem_ticket 把
+  # 驱动段 stdout+stderr 落 --stdout-file,物化日志不受采样外壳影响(#1864)。
+  mkdir -p "$TICKET_DIR"
+  export REPO_BACKEND="$REPO/backend" MEM_DRIVER="$DRIVER" PY DATA_DIR SOURCE
+  "$PY" "$REPO/scripts/mem_ticket.py" --source "$SOURCE" --segment driver \
+    --budget-mb "$MEMBUDGET" \
+    --out "$TICKET_DIR/driver.json" \
+    --stdout-file "$TICKET_DIR/driver.out" \
+    --timeout 2700 \
+    -- bash -c 'cd "$REPO_BACKEND" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -c "$MEM_DRIVER" "$SOURCE"' || _driver_rc=$?
+  DRIVER_OUT="$(cat "$TICKET_DIR/driver.out")"
   printf '%s\n' "$DRIVER_OUT"
+  if [ "$_driver_rc" -eq 4 ]; then
+    echo "FAIL: 驱动段内存超预算(K3' = 匿名页+脏文件页 > ${MEMBUDGET}MB,见 $TICKET_DIR/driver.json):拒绝生效(rc=4,独立超预算码 #1864);产物保留待人裁" >&2
+    exit 4
+  fi
   if [ "$_driver_rc" -ne 0 ]; then
     echo "FAIL: 驱动段(取数 + 重建)以退出码 $_driver_rc 结束,上面是它截至失败时的输出" >&2
     exit "$_driver_rc"
@@ -146,16 +198,23 @@ fi
 # 必须先于退出码给出,人裁才有抓手。
 SENTINEL_RC=0
 echo
-echo "==> 2/3 sentinel: $PY -m ipdb._eval --sentinel $SOURCE   # 期望 20/20 pass=True"
+echo "==> 2/3 sentinel: mem_ticket -- $PY -m ipdb._eval --sentinel $SOURCE   # 期望 20/20 pass=True;外包内存量具(#1864)"
 if [ "$DRY_RUN" = 1 ]; then
   echo "  [dry-run] cd backend && IP_RADAR_DATA_DIR=$DATA_DIR \\"
-  echo "            $PY -m ipdb._eval --sentinel $SOURCE"
+  echo "            $PY scripts/mem_ticket.py --source $SOURCE --segment sentinel --budget-mb <预读值> \\"
+  echo "            --out $TICKET_DIR/sentinel.json -- $PY -m ipdb._eval --sentinel $SOURCE"
   echo "  [dry-run] 带证据索引的混合源(有 IP 行且有域名 / URL / 文件哈希行)同时抽 20 个 IP 与 20 个查询对象回查, 两腿都过才 rc=0"
 elif [ "$KEY_PTR_RC" != 0 ]; then
   echo "  (跳过哨兵: 证据索引指针未建出, 见 1/3 的 FAIL 行)"
 else
-  ( cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" \
-      "$PY" -m ipdb._eval --sentinel "$SOURCE" ) || SENTINEL_RC=$?
+  ( cd "$REPO" && export REPO_BACKEND="$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" \
+      "$PY" "$REPO/scripts/mem_ticket.py" --source "$SOURCE" --segment sentinel \
+        --budget-mb "$MEMBUDGET" \
+        --out "$TICKET_DIR/sentinel.json" \
+        -- bash -c 'cd "$REPO_BACKEND" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -m ipdb._eval --sentinel "$SOURCE"' ) || SENTINEL_RC=$?
+  if [ "$SENTINEL_RC" -eq 4 ]; then
+    echo "FAIL: 哨兵段内存超预算(见 $TICKET_DIR/sentinel.json):拒绝生效(rc=4,独立超预算码 #1864)" >&2
+  fi
 fi
 
 # ── 3/3 gate 提示 + epoch 清理/回滚指引(只提示;不代跑,不自动删除)──
@@ -230,6 +289,10 @@ echo
 if [ "$KEY_PTR_RC" != 0 ]; then
   echo "中止: 证据索引指针未建出, 物化产物保留待人裁(回滚见上)。"
   exit "$KEY_PTR_RC"
+fi
+if [ "$SENTINEL_RC" -eq 4 ]; then
+  echo "中止: 哨兵段内存超预算(#1864 rc=4), 物化产物保留待人裁(回滚见上)。"
+  exit 4
 fi
 if [ "$SENTINEL_RC" != 0 ]; then
   echo "中止: 哨兵未过,物化产物保留待人裁(回滚见上)。"

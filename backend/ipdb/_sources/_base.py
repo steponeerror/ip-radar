@@ -133,6 +133,14 @@ class SourceBase:
     # 消费方 _registry.needs_rebuild 为 getattr 鸭子型(默认 True),上收后
     # 由裸属性提供同值。
     lmdb_backed: bool = True
+    # 每源物化内存预算 MB(#1864,所有者 2026-12-22 裁,doc/
+    # SOURCE-ADMISSION.md §1.7「每源物化预算 500MB」条):物化时进程的
+    # 不可回收内存峰(匿名页 + 脏文件页,scripts/mem_ticket.py 量)超过
+    # 本值 → materialize_source.sh 以独立退出码拒绝生效。缺省 500;
+    # 存量越线源的显式上限在 scripts/mem_ticket.py 的 LIMITS 清单(治理
+    # 面优先于本属性,只许变小,清单内源改预算走清单评审);环境变量
+    # IP_RADAR_MEM_BUDGET_MB 可整体覆盖(0 = 关闸,全池普查量读数用)。
+    mem_budget_mb: int = 500
     # 载入期基础设施噪声过滤(issue #183):True = rebuild 载入面排除
     # infra_services curated 单址集;三条取数车道(harvest/明单行/CSV 行)
     # 各自接线本 flag。
