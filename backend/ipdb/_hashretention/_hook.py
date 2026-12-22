@@ -76,6 +76,14 @@ def archive_source_keys(source, *, root=None, round_at=None,
 
     source_name = getattr(source, "name", None) \
         or getattr(source, "filename", str(source))
+    # A5(#1865 设计稿 §2.2):不声明 hash 键型的源,证据索引里不可能有
+    # HASH_PREFIXES 开头的键,归档全表扫描必空,整段不启动。未声明
+    # key_types 的鸭子型桩源不跳(getattr None = 保持旧行为)。
+    declared = getattr(source, "key_types", None)
+    if declared is not None and "hash" not in declared:
+        _log.info("hash retention: %s declares no hash key types %s — "
+                  "skipping archive round", source_name, list(declared))
+        return None
     target_root = _retention_root(source, root)
     base = _strkeys.keys_base(source)
     epoch = _lmdb.read_ptr(base)
