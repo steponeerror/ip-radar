@@ -346,9 +346,10 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
 
 def test_stall_drop_staging_precedes_failed_write(tmp_path, monkeypatch):
     """#1759:失败车道的收尾顺序必须是「证据先行(落账/转发)→ 清暂存
-    (_drop_child_staging)→ 终态写」,即终态 failed 对外可见的那一刻
-    暂存必已清(不变量 FailedVisibleWhileStaged,verify-update-manager
-    mB 变体 9/9 绿)。确定性断言:在源对象上包一层 drop_staging 探针,
+    (_drop_child_staging)→ 终态写」,即终态 failed 对外可见之前清扫
+    已经跑过(不变量 FailedVisibleWhileStaged,verify-update-manager
+    mB 变体 9/9 绿;清扫自身失败只留 drop staging failed 日志,
+    不挡终态——本用例探针量的是调用顺序,不是清扫结果)。确定性断言:在源对象上包一层 drop_staging 探针,
     记录清扫调用那一刻的任务状态与暂存目录 —— 原顺序(failed 先写、
     清暂存后跑)下探针会看到 state 已是 failed,本用例必红(变异证红
     2026-12-22 实测)。"""
@@ -393,6 +394,8 @@ def test_stall_drop_staging_precedes_failed_write(tmp_path, monkeypatch):
             if p.poll() is None:
                 p.kill()
 
+
+def test_cancel_while_silent_within_2s(tmp_path, monkeypatch):
     """安静期取消(#478 主诉求):原实现逐行读才查取消,子进程不出声
     时取消不可达;改后主循环至多每 1 秒看一次。cancel 后 2 秒内变
     cancelled,子进程被结束。STALL_MIN 不设(缺省 60 分),停顿线绝不

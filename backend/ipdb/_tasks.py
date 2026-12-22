@@ -1495,8 +1495,9 @@ class UpdateManager:
             task.exc_type = type(e).__name__   # #1564:随行 failure_events
             # 走到这已过 finally(子进程确认结束):按四个失败终态之一清暂存。
             # #1759(2026-12-22 裁定采 mB):证据先行(落账/转发),再清暂存,
-            # 最后才写终态 —— 终态事件对外可见的那一刻暂存必已清
-            # (不变量 FailedVisibleWhileStaged,verify-update-manager 9/9)。
+            # 最后才写终态 —— 终态事件对外可见之前清扫已经跑过
+            # (不变量 FailedVisibleWhileStaged,verify-update-manager 9/9;
+            # 清扫自身失败只留 drop staging failed 日志,不挡终态)。
             _append_rebuild_failed_row(
                 task.source_name,
                 getattr(getattr(source, "_lmdb_base", None), "name", None),
@@ -1509,7 +1510,8 @@ class UpdateManager:
         if cancelled:
             # #488(2026-11-28):已 cancelled 不重写(取消写入与子进程车道收尾的窄窗口)。
             # #1759:清暂存放终态写之前(同 stall/读事故/管道异常三路的
-            # mB 口径),cancelled 对外可见时暂存必已清。
+            # mB 口径),cancelled 对外可见之前清扫已经跑过(清扫失败
+            # 只留日志,不挡终态);取消可见时刻因此晚一个 rmtree。
             _forward_stderr(committed_only=True)   # #670:已提交腿的提交行
             self._drop_child_staging(source, task)
             if task.state != "cancelled":
@@ -1542,10 +1544,13 @@ class UpdateManager:
             logger.warning("rebuild subprocess stalled for %s: %s",
                            task.source_name, error)
             # #1759:证据先行(落账+转发)→ 清暂存 → 终态写(mB):
-            # 终态事件(_set_state 内 emit + 唤醒等待者)对外可见时暂存必已清;
-            # 原顺序(failed 先写、rmtree 后跑)在满载下窗口被拉大,#1756 的
-            # stall 测试红过。代价:ops 轮最早启动时刻被 rmtree 推迟(大源
-            # 秒级,量级见 docs/reports/2026-12-20-batch-1200/work-log-1759.md)。
+            # 终态事件(_set_state 内 emit + 唤醒等待者)对外可见之前清扫
+            # 已经跑过(清扫失败只留日志,不挡终态);原顺序(failed 先写、
+            # rmtree 后跑)在满载下窗口被拉大,#1756 的 stall 测试红过。
+            # 代价(2026-12-22 开发机实测:1GB 单文件 44ms、2 万小文件
+            # 0.35s,LMDB 暂存形状典型 <0.1s;生产慢盘未实测):ops 轮最早
+            # 启动、取消可见、has_active_offline_tasks(冷启门)各晚一个
+            # rmtree。
             _append_rebuild_failed_row(
                 task.source_name,
                 getattr(getattr(source, "_lmdb_base", None), "name", None),
