@@ -471,6 +471,9 @@ def _load_py_module(path: _Path,
         spec.loader.exec_module(mod)
     except BaseException as e:
         _sys.modules.pop(name, None)
+        # P2-2(review-1797-t4a-3):执行失败的模块名也从我们的集合去除,
+        # 集合只增不减会让占用检查的语义漂移。
+        _OUR_DATA_MODULES.discard(name)
         line = 1
         tb = e.__traceback__
         while tb is not None:
@@ -594,15 +597,26 @@ def _py_data_instances(mods, data_dir) -> tuple[list, list[dict]]:
     return instances, errs
 
 
-def move_data_source_aside(path, data_dir: _Path) -> _Path:
+def move_data_source_aside(path, data_dir: _Path, *, now=None) -> _Path:
     """把数据目录里的一份源文件搬进 sources.d.removed/(R2;调它的接口
     在 T4a-4)。目标名带 UTC 时间戳,同一文件名多次移除不互撞。注意:
     一个 .py 文件里有多个源时,移除其中一个等于搬走整个文件,同文件的
-    其余源一并移除。"""
+    其余源一并移除。now:只给测试用的时钟缝(无参可调用,返回 aware
+    datetime),缺省 None = 生产 UTC now;测试据此冻结时钟,不 patch
+    模块私名(#557 私名 patch 基线门,review-1797-t4a-3 接续)。"""
     removed = _Path(data_dir) / "sources.d.removed"
     removed.mkdir(parents=True, exist_ok=True)
-    stamp = _dt.now(_tz.utc).strftime("%Y%m%dT%H%M%SZ")
-    target = removed / f"{stamp}-{_Path(path).name}"
+    stamp_dt = now() if now is not None else _dt.now(_tz.utc)
+    stamp = stamp_dt.strftime("%Y%m%dT%H%M%SZ")
+    # P2-7(review-1797-t4a-2):秒级时间戳同秒同名会互相覆盖(os.replace
+    # 静默盖掉备份),目标名再加文件内容短哈希;同内容同秒极端重入再加
+    # 序号兜底,反复加删不互相覆盖(design D 节)。
+    digest = _hashlib.sha256(_Path(path).read_bytes()).hexdigest()[:8]
+    target = removed / f"{stamp}-{digest}-{_Path(path).name}"
+    seq = 1
+    while target.exists():
+        target = removed / f"{stamp}-{digest}-{seq}-{_Path(path).name}"
+        seq += 1
     _os.replace(path, target)
     return target
 
@@ -1923,10 +1937,10 @@ def _load_yaml(path: _Path):
 def _python_source_profile() -> tuple[frozenset, frozenset, frozenset]:
     """现有 Python 源的 (源名集, 数据文件名集, reliability 档位集)。
 
-    只读类属性(dir 扫描同 _discover_sources 口径),不实例化、不建
-    注册表——仅供 ``--validate`` 命令行用(启动路径不扫:发现期已有
-    Python 源实例,declared_instances 直接收它们算同一参照系,
-    P2-7 第三份拷贝由此收掉)。"""
+    只读类属性,不实例化、不建注册表。调用方(2026-12-22 P2-9,
+    review-1797-t4a-2 更正):启动路径经 scan_data_sources 每次都调
+    (毫秒级实测可接受);``--validate`` 命令行也走它。类筛选共用
+    _data_source_classes(P2-10:三份同形拷贝收成一份)。"""
     import importlib
     names, filenames, tiers = set(), set(), set()
     sources_dir = _Path(__file__).parent / "_sources"
@@ -1935,30 +1949,14 @@ def _python_source_profile() -> tuple[frozenset, frozenset, frozenset]:
         if stem.startswith("_"):
             continue
         mod = importlib.import_module(f"._sources.{stem}", "ipdb")
-        for attr_name in dir(mod):
-            obj = getattr(mod, attr_name)
-            if (isinstance(obj, type) and hasattr(obj, "name")
-                    and hasattr(obj, "fields")
-                    and obj.__module__ == mod.__name__):
-                names.add(obj.name)
-                fn = getattr(obj, "filename", None)
-                if fn:
-                    filenames.add(fn)
-                rel = getattr(obj, "reliability", None)
-                if rel is not None:
-                    tiers.add(rel)
-    return frozenset(names), frozenset(filenames), frozenset(tiers)
-
-
-def _profile_from_sources(sources) -> tuple[frozenset, frozenset, frozenset]:
-    """同 _python_source_profile 的三元组,但从发现期手里已有的 Python
-    源实例取(P2-7,#1795 评审:isinstance/name/fields 筛选的第三份拷贝
-    由此收掉)——启动路径用这个;扫描版只留给 ``--validate`` 命令行。"""
-    names = {s.name for s in sources}
-    filenames = {s.filename for s in sources
-                 if getattr(s, "filename", None)}
-    tiers = {s.reliability for s in sources
-             if getattr(s, "reliability", None) is not None}
+        for cls in _data_source_classes(mod):
+            names.add(cls.name)
+            fn = getattr(cls, "filename", None)
+            if fn:
+                filenames.add(fn)
+            rel = getattr(cls, "reliability", None)
+            if rel is not None:
+                tiers.add(rel)
     return frozenset(names), frozenset(filenames), frozenset(tiers)
 
 
