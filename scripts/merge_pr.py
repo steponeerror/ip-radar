@@ -46,7 +46,9 @@ CHANGELOG,别的文件带标记进来它看不见;红走既有「某步执行失
 
 退出码:0 = PR 已合并且主检出已更新;1 = 某步执行失败;2 = 判定不可合;
 3 = 需先建该分支工作树;4 = 非 CHANGELOG 文件冲突(已 abort,列出文件);
-5 = 冲突已解并推送,等 CI 后重跑;6 = 工作树有未提交改动(含未跟踪文件),拒删。
+5 = 冲突已解并推送,等 CI 后重跑;6 = 工作树有未提交改动(含未跟踪文件),拒删;
+7 = 调用方 cwd 在该 PR 的工作树内,拒绝执行(先 cd 到主检出再跑;dry-run
+不拦——它不删任何东西)。
 dry-run 不执行任何操作:0 = 判定可合或已合并(打印将走的计划),其余非零同 2
 (二审 P2-2: dry-run 的退出码补进表,不再在表外自洽)。
 
@@ -319,6 +321,16 @@ def _merge_base_check(pr: dict, cwd: Path) -> tuple[bool | None, str]:
     return behind, tail
 
 
+def _cwd_inside(target: Path) -> bool:
+    """(#1854,2026-12-22)调用方 cwd 是否在 target 之下(含相等)。
+    cwd 拿不到(目录已被删)算不在,交给后续步骤自己报错。"""
+    try:
+        cwd = Path.cwd()
+    except OSError:
+        return False
+    return cwd == target or target in cwd.parents
+
+
 def _behind_master(pr: dict, cwd: Path) -> bool | None:
     """(#1383)分支头是否落后于 origin/master:origin/master 是分支头的祖先
     = 不落后(退 0);不是 = 落后(退 1);git 失败 = 算不出(退其他码)。
@@ -360,6 +372,18 @@ def main() -> int:
     branch = pr.get("headRefName", "")
     print(f"PR #{pr.get('number')} {pr.get('title', '')!r} branch={branch}")
     print(f"[判定] {reason}")
+
+    # #1854(2026-12-22):调用方 cwd 若在该 PR 的工作树里,合并成功后工作树
+    # 被删,调用方的 bash 会被钉死在已删目录(链 B 每条命令报 Working
+    # directory does not exist,#1839 只能重派)。在动任何东西之前拒绝退 7;
+    # 主检出里跑(正常路径)不受影响——主检出不是分支工作树。dry-run 不删
+    # 任何东西,不拦。
+    if not args.dry_run and cat in (CAT_OK, CAT_CONFLICT, CAT_MERGED) and branch:
+        wt_gate = _worktree_for(branch, main_checkout)
+        if wt_gate is not None and _cwd_inside(wt_gate):
+            print(f"当前目录 {Path.cwd()} 在待删工作树 {wt_gate} 之内,拒绝执行(退 7)。")
+            print("先 cd 到主检出再跑本脚本(可合路径会删该工作树;本脚本一律从主检出跑)。")
+            return 7
 
     if args.dry_run:
         # 二审 P2-2:dry-run 退出码入表——可合 / 已合并退 0(只打印计划),
