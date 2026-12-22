@@ -599,7 +599,8 @@ def _py_data_instances(mods, data_dir) -> tuple[list, list[dict]]:
 
 def move_data_source_aside(path, data_dir: _Path, *, now=None) -> _Path:
     """把数据目录里的一份源文件搬进 sources.d.removed/(R2;调它的接口
-    在 T4a-4)。目标名带 UTC 时间戳,同一文件名多次移除不互撞。注意:
+    在 T4a-4)。目标名 = `<UTC 时间戳>-<内容短哈希前 8 位>-<原文件名>`,
+    同一文件名多次移除不互撞;同秒同内容再加序号兜底。注意:
     一个 .py 文件里有多个源时,移除其中一个等于搬走整个文件,同文件的
     其余源一并移除。now:只给测试用的时钟缝(无参可调用,返回 aware
     datetime),缺省 None = 生产 UTC now;测试据此冻结时钟,不 patch

@@ -2612,19 +2612,35 @@ def _remove_data_source_locked(name: str, *,
                 "nothing to remove")
         from ipdb._declarations import move_data_source_aside
         orig = Path(getattr(src, "declaration_path", ""))
-        data_dir = _ipdb_registry._paths.data_dir()
+        data_dir = _ipdb_paths.data_dir()
+
+        def _restore():
+            """放回备份文件(P2-5,review-1797-t4a-4-r3):放回自己失败
+            只打日志,不吞原始异常/不把拒绝丢成 500——目录同盘,触发面窄。"""
+            try:
+                os.replace(aside, orig)
+            except OSError as e:
+                logging.getLogger(__name__).error(
+                    f"restore of {aside} to {orig} failed: "
+                    f"{type(e).__name__}: {e}; declaration left in "
+                    "sources.d.removed/")
+
         aside = (move_data_source_aside(orig, data_dir)
                  if orig.exists() else None)
         try:
             result = _rescan_and_recycle_locked()
         except BaseException:
             if aside is not None:
-                os.replace(aside, orig)   # 放回再抛,盘上不留半残状态
+                _restore()   # 放回再抛,盘上不留半残状态
             raise
         if not result["applied"] and result.get("not_applied_reason"):
             if aside is not None:
-                os.replace(aside, orig)   # 放回,盘上不留半残状态
+                _restore()   # 放回,盘上不留半残状态
             raise _RemovalRejected(result["not_applied_reason"])
+        elif not result["applied"] and aside is not None:
+            # P2-5 顺带:重扫说没变却不给原因时也放回,不让文件留在
+            # removed/ 里而注册表还认它。
+            _restore()
         return result
 
 

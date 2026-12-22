@@ -1315,11 +1315,6 @@ def test_data_dir_non_utf8_file_skipped_and_recorded(tmp_path, patched_dirs):
                for e in errs)
 
 
-# P1-2:header: true 配空样例(input: "" + expect: [])不能在 build()
-# 的 splitlines()[0] 抛 IndexError(不在错误清单路上);要收成正常的
-# RuntimeError(仓内语义)。
-
-
 # P2-6:空 YAML 文件(doc is None)两个目录都记错,不静默跳过。
 
 def test_empty_yaml_file_recorded_not_silent(tmp_path, patched_dirs):
@@ -1412,9 +1407,6 @@ def test_csv_header_with_skip_lines_wiring(tmp_path, patched_dirs):
     got = inst.parse_row(["203.0.113.7", "malware", "c2",
                           "2026-12-01 08:12:31", "c2|botnet", "85"])
     assert got is not None and got["_ip"] == "203.0.113.7"
-
-
-# P2-2:仓内对仓内的 filename 撞名接线(名字不同、数据文件相同)。
 
 
 # P2-2:仓内对仓内的 filename 撞名接线(名字不同、数据文件相同)。
