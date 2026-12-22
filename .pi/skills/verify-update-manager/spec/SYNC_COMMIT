@@ -1,7 +1,9 @@
 # UpdateManager model sync point. Line 1 = commit at which spec/UpdateManager.tla was last
 # confirmed to describe the covered code; then one '<path> <git blob hash>' line per file.
 # Move the commit and hashes forward ONLY after re-checking every modeled line (SKILL.md).
-1eac59de16aa5c0ef5f977340910ad945143201b
-backend/ipdb/_tasks.py d198cdeabd0b03a158fe03281220474b42fb07f4
+# Advance note 1eac59de → bf9f6b089 (#1759: 失败车道 mB 重排,spec 拆步 + FailedVisibleWhileStaged;
+# 中间 #1628/#1564/#1728 hunk 经 docs/reports/2026-12-20-batch-1200/facts-1759-tlc.md 逐 hunk 核过,模型仍忠实)。
+bf9f6b0894a3d0b37957d92d354b7600e757a0fa
+backend/ipdb/_tasks.py d6765edaff340b8ce3a971b7ce67273cc5dd5c14
 backend/ipdb/_task_state.py b9f92e8ca36bc42dfda199dfee9eb5e2e56ca442
 backend/ipdb/_memory_valve.py 35dc31aa3ae3db1561e7fc11c0f623767da0be6a
