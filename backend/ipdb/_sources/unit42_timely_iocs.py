@@ -176,8 +176,10 @@ _PACKAGE_FIRST_LABELS = frozenset({"com", "org", "edu", "net"})
 # 核过,全是厂商博客 / 权威通告 / 社区参照;普查与逐家归类件:
 # docs 仓 reports/2026-12-20-batch-1200/census-ref-links-1805-r6.md)。
 # 闭集连带拒掉 t.me / github.com / docs.google.com 这类也是常见攻击者
-# 基础设施的域(telegram 频道 / 恶意仓库 / Docs 钓鱼)属宁少算,所有者
-# 知情;反向判例也在普查件里:tinyurl.com / psee.io / api.telegram.org /
+# 基础设施的域(telegram 频道 / 恶意仓库 / Docs 钓鱼):2026-12-22 语料
+# 实测约 103 行被连带拒收(其中带 defang 指标形状 95 行,逐行清单 docs
+# 仓 reports/2026-12-20-batch-1200/refhost-dropped-1805-r7.txt),代价与
+# 「defang 行不按出处拒」取舍待人裁(PR #1823 问题 6);反向判例也在普查件里:tinyurl.com / psee.io / api.telegram.org /
 # api.groq.com / feedproxy.google.com / drive.google.com 等实档里是载荷
 # 托管或 C2 端点,不进闭集,照收。
 _REF_HOSTS = frozenset({

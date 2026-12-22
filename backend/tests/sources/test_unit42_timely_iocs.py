@@ -349,7 +349,13 @@ def test_publisher_reference_links_not_keys(tmp_path):
         # ADDITIONAL RESOURCES: 下 tenable / euvd 实测判例;Passkey 档
         # BACKGROUND: 下嵌套 okta / cloud.google 判例)。
         "NOTES:\n\n"
-        "- https://nvd.nist.gov/vuln/detail/CVE-2026-99999\n\n"
+        "- https://nvd.nist.gov/vuln/detail/CVE-2026-99999\n"
+        # r5 评审 P2-5:31 家扩容要闭集单独可证红——上面 6 家在
+        # ADDITIONAL RESOURCES / BACKGROUND 节下,分节闸先挡,把 31 家
+        # 从 _REF_HOSTS 删掉测试也绿。sentinelone 是 31 家之一(实档
+        # 2025-12-08-White-Lynx 形状),放 NOTES 节外顶层子弹,只有闭
+        # 集能拒它。
+        "- https://www.sentinelone.com/labs/white-lynx-example/\n\n"
         "ADDITIONAL RESOURCES:\n\n"
         "- https://www.tenable.com/cve/CVE-2026-102785\n"
         "- https://euvd.enisa.europa.eu/vulnerability/EUVD-2026-108161\n"
@@ -383,6 +389,8 @@ def test_publisher_reference_links_not_keys(tmp_path):
                 # RESOURCES / BACKGROUND 节的发布方出处链接——闭集单独
                 # 可证红(节闸不碰 NOTES 节外的顶层子弹)。
                 "https://nvd.nist.gov/vuln/detail/CVE-2026-99999",
+                # r5 评审 P2-5:31 家扩容的闭集单独证红样本(见夹具注)
+                "https://www.sentinelone.com/labs/white-lynx-example/",
                 "https://www.tenable.com/cve/CVE-2026-102785",
                 "https://euvd.enisa.europa.eu/vulnerability/EUVD-2026-108161",
                 "https://yootheme.com/changelog",
