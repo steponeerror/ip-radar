@@ -2342,13 +2342,18 @@ def _draft_document(path: str, n: int) -> tuple[str | None, str]:
         csv_sec["ip_column"] = ""
     expect: list[dict] = []
     if ip_idx is not None and len(take) > (1 if header else 0):
-        header_names = (tuple(c.strip() for c in rows[0])
-                        if header else ())
-        parse_row = _compile_csv_parse(csv_sec, header_names)[0]
+        parse_row = _compile_csv_parse(csv_sec)[0]
+        # M2 起 parse_row 每次查实例上的 _decl_bind;对照不走真文件,
+        # 用样例首行现算(口径同校验期 _sample_bind,任务 §3.4「复用
+        # M1/M2 的解析规则,不抄第二份」)。
         fake = types.SimpleNamespace(
+            name="(draft)",   # parse_row 建对照用 _DeclCols(self.name,…)
             classification_type="other", verdict="informational",
             reliability=0.5,   # 草稿算 expect 用的临时声明值(任务 §3.4)
-            _declared_evidence_constants={})
+            _declared_evidence_constants={},
+            _decl_bind=_sample_bind({"csv": csv_sec,
+                                     "sample": {"input": sample_input}}),
+            _decl_stats=None)
         for row in take[(1 if header else 0):]:
             parsed = parse_row(fake, row)
             if parsed is None or not _parseable_ip(parsed["_ip"]):
@@ -2394,13 +2399,17 @@ def _recompute_sample(doc: dict) -> tuple[str | None, str]:
             or "input" not in doc["sample"]:
         return None, "csv / sample 段形状不对(要映射,sample 里要有 input)"
     opts = doc["csv"]
-    header_names = _csv_header_names(doc)
-    parse_row = _compile_csv_parse(opts, header_names)[0]
+    parse_row = _compile_csv_parse(opts)[0]
     fake = types.SimpleNamespace(
+        name="(expect-for)",   # parse_row 建对照用 _DeclCols(self.name,…)
         classification_type=doc["classification_type"],
         verdict=doc["verdict"],
         reliability=doc.get("reliability"),
-        _declared_evidence_constants=doc.get("evidence") or {})
+        _declared_evidence_constants=doc.get("evidence") or {},
+        # M2:对照表在实例上;csv/sample 段已在上方核对过存在,
+        # 样例对照直接由 _sample_bind 现算(口径同校验期)。
+        _decl_bind=_sample_bind(doc),
+        _decl_stats=None)
     o = _csv_opts(opts)
     skip = o["skip_lines"] + (1 if o["header"] else 0)
     rows = _csv.reader(doc["sample"]["input"].splitlines()[skip:],
