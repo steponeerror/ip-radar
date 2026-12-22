@@ -299,7 +299,7 @@ def test_materialize_driver_over_budget_exit_4_mentions_child_rc(tmp_path):
 
 def test_materialize_driver_unmeasured_exit_5_fails_closed(tmp_path):
     """#1868 P2-7:驱动段量不到(rc=5)在物化脚本级也有专门分支:拒绝生效、
-    不进哨兵,FAIL 行带 child_rc 与新判据措辞(有效采样不足)。"""
+    不进哨兵,FAIL 行带 child_rc 与新判据措辞(非 shell 进程未被读到)。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
     ptr.parent.mkdir(parents=True)
     ptr.write_text("3")
@@ -309,7 +309,7 @@ def test_materialize_driver_unmeasured_exit_5_fails_closed(tmp_path):
     assert r.returncode == 5
     blob = r.stderr
     assert "量不到" in blob
-    assert "有效采样不足两轮" in blob
+    assert "非 shell 进程未被读到" in blob
     assert "child_rc=-" in blob
     assert "--sentinel" not in log.read_text()
 
@@ -341,10 +341,11 @@ def test_materialize_budget_line_labels_passthrough_tier(tmp_path):
     assert "生效值按 env > LIMITS > 透传解析" in r.stdout
 
 
-# 真量具桩(#1868 第四轮 P1-C):mem_ticket.py 的调用委托给真解释器跑
+# 真量具桩(#1868 第五轮 P1-C):mem_ticket.py 的调用委托给真解释器跑
 # 真量具(缺省自适应采样周期,不设 IP_RADAR_MEM_TICKET_INTERVAL_S);
 # 被测命令(驱动段 -c / 哨兵 -m ipdb._eval)按 T2_STUB_SLEEP_S 睡满再退,
-# 模拟小源 0.2–0.8s 的重建面。
+# 模拟小源的短重建面。判据按进程身份判(comm 非 shell 即算),
+# 短命工作进程被读到 ≥1 次即量到。
 _REAL_GAUGE_STUB = r"""#!/usr/bin/env bash
 case "$*" in
   *mem_ticket.py*) exec python3 "$@";;
@@ -384,9 +385,9 @@ def _setup_real_gauge_stub(tmp_path, driver_out):
 
 
 def test_materialize_real_gauge_default_interval_fast_command_passes(tmp_path):
-    """#1868 第四轮 P1-C:真量具 + 缺省自适应周期(头 2 秒 0.1s 密采)下,
-    0.3s 的快命令经物化脚本驱动段与哨兵段都量得到 → rc=0。旧缺省 0.5s
-    固定周期凑不满两轮有效采样,会把 0.2–0.8s 的健康小源判 rc=5 拒生效。"""
+    """#1868 第五轮 P1-C:真量具 + 缺省自适应周期(头 2 秒 0.1s 密采)下,
+    0.3s 的快命令经物化脚本驱动段与哨兵段都量得到 → rc=0。判据 = 非 shell
+    进程被读到 ≥1 次(时长不进判据),不再凑采样轮数。"""
     out = (
         "source: cand category=threat raw=x\n"
         "rebuild returned: 7\n"

@@ -10,15 +10,15 @@
   (#1868 P2-10)。
 - 真进程测量:子进程分配已知内存,量到的 K3' 峰在容差内;超预算以
   独立退出码 4 结束(rc=4 与哨兵红的 rc=1 分开),小票 JSON 字段齐全、
-  over 与 budget 记账一致;量不到(有效采样不足 / degraded)以独立退出码 5
-  结束,预算 0 时不判(#1868 P1-2);外壳进程单次采样不算量到
-  (#1868 P1-A,MIN_EFFECTIVE_SAMPLES = 2:同一进程在相邻两轮都被读到
-  内存数据才算有效采样);不传 --stdout-file 时被测命令 stdout
-  继承调用方(#1868 P1-1,哨兵 20/20 报告要进物化日志)。
-- 缺省自适应周期(#1868 第四轮 P1-C):不设 IP_RADAR_MEM_TICKET_INTERVAL_S
-  时头 2 秒 0.1s 密采、之后 0.5s——0.3s 快命令缺省下量得到(rc=0),
-  0.1s 级舜退外壳仍判 rc=5;物化脚本级用例在 backend/tests/core/
-  test_materialize_driver.py(真量具过脚本两段)。
+  over 与 budget 记账一致;量不到(重建子进程未被读到 / degraded)以
+  独立退出码 5 结束,预算 0 时不判(#1868 P1-2);根(外壳)采样一律
+  不算证据,只有外壳没子进程时判 rc=5(#1868 P1-A);不传 --stdout-file
+  时被测命令 stdout 继承调用方(#1868 P1-1,哨兵 20/20 报告要进物化日志)。
+- 时长矩阵(#1868 第五轮判据,所有者裁):量到 = 重建子进程被读到
+  ≥1 次,进程活多久不进判据——0.1 / 0.15 / 0.2 / 0.3 / 0.6 / 0.9 /
+  1.5 / 3 s 每格要么 rc=0 且记录指向子进程,要么 rc=5 且子进程未被读到,
+  永远不许 rc=4;其中 0.2 s 与 0.3 s 两格必须 rc=0(各跑 3 遍);
+  物化脚本级用例在 backend/tests/core/test_materialize_driver.py。
 
 跑法(与 CI repo_gates 同款,cwd=backend):
     python -m pytest ../scripts/test_mem_ticket.py -q
@@ -28,6 +28,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -102,30 +103,44 @@ def test_budget_env_non_integer_exits_with_message(monkeypatch):
 
 
 def test_gate_rc_unmeasured_fails_closed():
-    """量不到 = 独立码 5(#1868 P1-2 / P1-A):有效采样不足(proc_samples
-    < 2)或 degraded 都判红;预算 0(关闸/普查)不判,rc 原样透传;
-    超预算 = 4,量不到优先于超预算。"""
+    """量不到 = 独立码 5(#1868 P1-2 / 第五轮判据):子进程未被读到过
+    (proc_samples < 1,根/外壳采样不算)或 degraded 都判红;超预算 =
+    证据子进程 VmHWM > 预算 → 4(与轮数无关);预算 0(关闸/普查)不判,
+    rc 原样透传。"""
     g = mem_ticket._gate_rc
-    assert g(0, {"proc_samples": 0, "k3p_kb": 0, "degraded": 0}, 500) == 5
-    # 只采到外壳进程单轮(samples=1)不算量到(#1868 P1-A 全池假读数)。
-    assert g(0, {"proc_samples": 1, "k3p_kb": 6, "degraded": 0}, 500) == 5
-    assert g(0, {"proc_samples": 3, "k3p_kb": 1, "degraded": 1}, 500) == 5
-    assert g(0, {"proc_samples": 3, "k3p_kb": 600 * 1024, "degraded": 0}, 500) == 4
-    assert g(0, {"proc_samples": 3, "k3p_kb": 1, "degraded": 0}, 500) == 0
-    assert g(7, {"proc_samples": 0, "k3p_kb": 0, "degraded": 0}, 0) == 7
+    # 没读到任何子进程:proc_samples=0,measured_pid=None
+    assert g(0, {"proc_samples": 0, "measured_hwm_kb": 0,
+                 "measured_pid": None, "k3p_kb": 0, "degraded": 0}, 500) == 5
+    # 子进程被读到 1 次即量到(第五轮判据:活多久不进判据)
+    assert g(0, {"proc_samples": 1, "measured_hwm_kb": 6 * 1024,
+                 "measured_pid": 42, "k3p_kb": 6 * 1024,
+                 "degraded": 0}, 500) == 0
+    # 读了进程但 smaps_rollup 一次都没读到 → K3' 证据不全 → 5
+    assert g(0, {"proc_samples": 3, "measured_hwm_kb": 1024,
+                 "measured_pid": 42, "k3p_kb": 0, "degraded": 1}, 500) == 5
+    # VmHWM 超预算 → 4,与轮数无关(哪怕只被读到 1 次)
+    assert g(0, {"proc_samples": 1, "measured_hwm_kb": 600 * 1024,
+                 "measured_pid": 42, "k3p_kb": 600 * 1024,
+                 "degraded": 0}, 500) == 4
+    assert g(0, {"proc_samples": 9, "measured_hwm_kb": 1,
+                 "measured_pid": 42, "k3p_kb": 1, "degraded": 0}, 500) == 0
+    assert g(7, {"proc_samples": 0, "measured_hwm_kb": 0,
+                 "measured_pid": None, "k3p_kb": 0, "degraded": 0}, 0) == 7
     assert mem_ticket.EXIT_UNMEASURED == 5
     assert mem_ticket.EXIT_UNMEASURED != mem_ticket.EXIT_OVER_BUDGET
-    assert mem_ticket.MIN_EFFECTIVE_SAMPLES == 2
+    assert mem_ticket.MIN_EFFECTIVE_SAMPLES == 1
 
 
 def test_child_stdout_inherited_without_stdout_file(tmp_path):
     """不传 --stdout-file:被测命令 stdout 继承调用方(#1868 P1-1,
-    哨兵 20/20 报告与失败原因要实时进物化日志,不能掉进 /dev/null)。"""
+    哨兵 20/20 报告与失败原因要实时进物化日志,不能掉进 /dev/null)。
+    生产调用形状 = 根是外壳 bash、工作面是子进程,测试同形。"""
     r = subprocess.run(
         [sys.executable, str(SCRIPT), "--source", "fixture",
          "--budget-mb", "500", "--out", str(tmp_path / "t.json"),
-         "--", sys.executable, "-c",
-         "import sys, time; print('SENTINEL-MARKER-1868'); time.sleep(1.2)"],
+         "--", "bash", "-c",
+         f":; {shlex.quote(sys.executable)} -c "
+         "'import sys, time; print(\"SENTINEL-MARKER-1868\"); time.sleep(1.2)'"],
         capture_output=True, text=True, timeout=60)
     assert r.returncode == 0
     assert "SENTINEL-MARKER-1868" in r.stdout
@@ -139,20 +154,29 @@ _ALLOC_CHILD = (
 )
 
 
-def _run_ticket(tmp_path: Path, budget_mb: int | None) -> tuple[int, dict]:
+def _run_ticket(tmp_path: Path, budget_mb: int | None,
+                inner: str | None = None,
+                extra_env: dict[str, str] | None = None) -> tuple[int, dict]:
+    """生产调用形状:根 = 外壳 bash,工作面 = 子进程(#1868 第五轮判据:
+    根采样不算证据,直接把工作进程当根会测不到)。"""
     out = tmp_path / "ticket.json"
     cmd = [sys.executable, str(SCRIPT), "--source", "fixture",
            "--segment", "driver", "--out", str(out)]
     if budget_mb is not None:
         cmd += ["--budget-mb", str(budget_mb)]
-    cmd += ["--", sys.executable, "-c", _ALLOC_CHILD]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    code = inner if inner is not None else _ALLOC_CHILD
+    cmd += ["--", "bash", "-c",
+            f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}"]
+    env = dict(os.environ, **(extra_env or {}))
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=120,
+                       env=env)
     assert out.exists(), r.stderr
     return r.returncode, json.loads(out.read_text())
 
 
 def test_measures_known_allocation_within_tolerance(tmp_path):
-    """80 MiB 子进程:K3' 峰落在分配量 + 解释器基线的容差窗内。"""
+    """80 MiB 子进程:K3' 峰落在分配量 + 解释器基线的容差窗内;判据字段
+    指向子进程(#1868 第五轮:measured_pid / measured_hwm_kb / proc_samples)。"""
     rc, ticket = _run_ticket(tmp_path, budget_mb=None)
     assert rc == 0
     k3p_mb = ticket["peaks"]["k3p_kb"] / 1024.0
@@ -160,6 +184,9 @@ def test_measures_known_allocation_within_tolerance(tmp_path):
     # (子进程基线 ~15–25 MiB,tick 间隙波动留宽)。
     assert 80 <= k3p_mb <= 200, f"k3p={k3p_mb:.1f}MB out of tolerance"
     assert ticket["peaks"]["samples"] >= 2
+    assert ticket["peaks"]["proc_samples"] >= 1
+    assert isinstance(ticket["peaks"]["measured_pid"], int)
+    assert ticket["peaks"]["measured_hwm_kb"] >= ticket["peaks"]["k3p_kb"]
     assert ticket["source"] == "fixture"
     assert ticket["segment"] == "driver"
     assert ticket["over"] is False
@@ -175,6 +202,7 @@ def test_over_budget_independent_exit_code(tmp_path):
     assert ticket["over"] is True
     assert ticket["budget_mb"] == 20
     assert ticket["rc"] == 4
+    assert ticket["peaks"]["measured_hwm_kb"] > 20 * 1024
 
 
 def test_budget_zero_disables_gate(tmp_path):
@@ -182,26 +210,25 @@ def test_budget_zero_disables_gate(tmp_path):
     out = tmp_path / "ticket.json"
     cmd = [sys.executable, str(SCRIPT), "--source", "fixture",
            "--budget-mb", "0", "--out", str(out),
-           "--", sys.executable, "-c", _ALLOC_CHILD]
+           "--", "bash", "-c",
+           f":; {shlex.quote(sys.executable)} -c {shlex.quote(_ALLOC_CHILD)}"]
     env = dict(os.environ, IP_RADAR_MEM_BUDGET_MB="0")
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
     assert r.returncode == 0
     assert json.loads(out.read_text())["over"] is False
 
 
 def test_dense_interval_catches_fast_command(tmp_path):
-    """加密采样(#1868 P1-A):IP_RADAR_MEM_TICKET_INTERVAL_S=0.05 下,
-    0.3s 的快命令也能凑满有效采样(proc_samples ≥ 2)正常放行 —— 小源
-    重建 0.2–0.5s 的真实工作面靠这个量到,不能永远「未量」。"""
-    out = tmp_path / "ticket.json"
-    cmd = [sys.executable, str(SCRIPT), "--source", "fixture",
-           "--budget-mb", "500", "--out", str(out),
-           "--", sys.executable, "-c",
-           "import time; time.sleep(0.3)"]
-    env = dict(os.environ, IP_RADAR_MEM_TICKET_INTERVAL_S="0.05")
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert json.loads(out.read_text())["peaks"]["proc_samples"] >= 2
+    """加密采样(#1868 第五轮判据):IP_RADAR_MEM_TICKET_INTERVAL_S=0.05 下,
+    0.3s 的快命令的子进程被读到 ≥1 次即量到,正常放行 —— 小源重建的真实
+    工作面靠这个量到,不能永远「未量」。"""
+    rc, ticket = _run_ticket(
+        tmp_path, budget_mb=500,
+        inner="import time; time.sleep(0.3)",
+        extra_env={"IP_RADAR_MEM_TICKET_INTERVAL_S": "0.05"})
+    assert rc == 0, ticket
+    assert ticket["peaks"]["proc_samples"] >= 1
+    assert ticket["peaks"]["measured_pid"] is not None
 
 
 def test_interval_env_non_positive_exits_with_message(monkeypatch):
@@ -214,32 +241,104 @@ def test_interval_env_non_positive_exits_with_message(monkeypatch):
 
 
 def test_shell_only_single_sample_is_unmeasured(tmp_path):
-    """#1868 P1-A 钉住:舜间退出的被测命令只给外壳进程一次采样时,不算
-    量到 —— 预算 > 0 判 rc=5,小票 proc_samples=0(旧行为 samples=1 就
-    放行,全池普查 17 源因此出过假读数)。N=2 的理由见
-    MIN_EFFECTIVE_SAMPLES 注。"""
+    """#1868 P1-A 钉住(第五轮判据):树内只读到过 shell(纯 bash 内建
+    循环,无任何非 shell 子进程、根也不被 exec 换掉)时不算量到 —— 预算
+    > 0 判 rc=5,小票 proc_samples=0 / measured_pid=None / shell_only=1,
+    未量行写明「只读到 shell」。判据理由见 MIN_EFFECTIVE_SAMPLES 注与
+    模块头注「采样口径」。"""
     out = tmp_path / "ticket.json"
+    busy = "i=0; while [ $i -lt 20000000 ]; do i=$((i+1)); done; exit 0"
     cmd = [sys.executable, str(SCRIPT), "--source", "fixture",
            "--budget-mb", "500", "--out", str(out),
-           "--", sys.executable, "-c", "pass"]
+           "--", "bash", "-c", busy]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     assert r.returncode == mem_ticket.EXIT_UNMEASURED == 5
     ticket = json.loads(out.read_text())
-    # 契约判据是有效采样不足;机器满载时舜退命令也可能被拖过一两个采样
-    # 点,断言不比契约严(#1868 第四轮 P2-5)。
-    assert ticket["peaks"]["proc_samples"] < mem_ticket.MIN_EFFECTIVE_SAMPLES
+    peaks = ticket["peaks"]
+    assert peaks["proc_samples"] < mem_ticket.MIN_EFFECTIVE_SAMPLES
+    assert peaks["measured_pid"] is None
+    assert peaks["shell_only"] == 1
     assert ticket["child_rc"] == 0   # 被测命令自身成功,红的是量不到
 
 
-def test_child_failure_rc_passthrough(tmp_path):
-    """被测命令自己的退出码原样透传(不与超预算码混淆)。子进程睡过
-    有效采样窗(≥2 轮,#1868 P1-A)再退,否则量不到判 5 会盖住 7
-    (旧版几十毫秒就退,靠采样竞态碰巧过)。"""
+def test_exec_into_worker_root_counts_as_evidence(tmp_path):
+    """#1868 第五轮判据(按身份判,不按位置判):bash 对 -c 最后一条简单
+    命令做 exec 优化,`cd X && $PY -c …` 的根直接变成工作进程 —— 根也是
+    非 shell 进程,算证据:rc=0 且 measured_pid == root_pid。实测例子见
+    模块头注「采样口径」。"""
     out = tmp_path / "ticket.json"
+    inner = shlex.quote(sys.executable) + " -c " + shlex.quote(
+        "import time; time.sleep(0.8)")
     cmd = [sys.executable, str(SCRIPT), "--source", "fixture",
            "--budget-mb", "500", "--out", str(out),
-           "--", sys.executable, "-c",
-           "import sys, time; time.sleep(1.2); sys.exit(7)"]
+           "--", "bash", "-c", f"cd /tmp && {inner}"]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-    assert r.returncode == 7
-    assert json.loads(out.read_text())["rc"] == 7
+    assert r.returncode == 0, r.stdout + r.stderr
+    peaks = json.loads(out.read_text())["peaks"]
+    assert peaks["measured_pid"] is not None
+    assert peaks["measured_pid"] == peaks["root_pid"]
+    assert peaks["proc_samples"] >= 1
+
+
+def test_shell_root_with_worker_child_points_at_child(tmp_path):
+    """#1868 第五轮判据另一形状:尾部加 `; exit $?` 让 bash 保留为根、
+    工作进程是子节点 —— 仍量到(rc=0),判据进程指向子进程而不是根
+    (不依赖调用方怎么写命令,按 comm 身份判)。"""
+    out = tmp_path / "ticket.json"
+    inner = shlex.quote(sys.executable) + " -c " + shlex.quote(
+        "import time; time.sleep(0.8)")
+    cmd = [sys.executable, str(SCRIPT), "--source", "fixture",
+           "--budget-mb", "500", "--out", str(out),
+           "--", "bash", "-c", f"cd /tmp && {inner}; exit $?"]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    peaks = json.loads(out.read_text())["peaks"]
+    assert peaks["measured_pid"] is not None
+    assert peaks["measured_pid"] != peaks["root_pid"]
+    assert peaks["proc_samples"] >= 1
+
+
+def test_duration_matrix_child_read_criterion(tmp_path):
+    """#1868 第五轮判据矩阵:0.1 / 0.15 / 0.2 / 0.3 / 0.6 / 0.9 / 1.5 / 3 s
+    每格要么 rc=0 且记录指向非 shell 进程(measured_pid 非空、
+    proc_samples ≥ 1),要么 rc=5 且没有非 shell 进程被读到(measured_pid
+    =None);永远不许 rc=4。0.2 s 与 0.3 s 两格必须 rc=0,各跑 3 遍都成立
+    (真小源 0.2–0.3s 级重建必须量到,不能靠运气)。"""
+    matrix = [0.1, 0.15, 0.2, 0.3, 0.6, 0.9, 1.5, 3.0]
+    readings: list[str] = []
+    for dur in matrix:
+        runs = 3 if dur in (0.2, 0.3) else 1
+        for i in range(runs):
+            out = tmp_path / f"t-{dur}-{i}.json"
+            cmd = [sys.executable, str(SCRIPT), "--source", "fixture",
+                   "--budget-mb", "500", "--out", str(out),
+                   "--", "bash", "-c", f":; sleep {dur}"]
+            r = subprocess.run(cmd, capture_output=True, text=True,
+                               timeout=60)
+            peaks = json.loads(out.read_text())["peaks"]
+            readings.append(f"{dur}s run{i}: rc={r.returncode} "
+                            f"pid={peaks['measured_pid']} "
+                            f"reads={peaks['proc_samples']} "
+                            f"hwm={peaks['measured_hwm_kb']}")
+            assert r.returncode != mem_ticket.EXIT_OVER_BUDGET, readings[-1]
+            assert r.returncode in (0, mem_ticket.EXIT_UNMEASURED), readings[-1]
+            if r.returncode == 0:
+                assert peaks["measured_pid"] is not None, readings[-1]
+                assert peaks["proc_samples"] >= 1, readings[-1]
+            else:
+                assert peaks["measured_pid"] is None, readings[-1]
+            if dur in (0.2, 0.3):
+                assert r.returncode == 0, readings[-1]
+    print("\n" + "\n".join(readings))
+
+
+def test_child_failure_rc_passthrough(tmp_path):
+    """被测命令自己的退出码原样透传(不与超预算码混淆)。子进程睡过采样
+    窗(被读到 ≥1 次)再退,否则量不到判 5 会盖住 7(#1868 P2-3:门槛内
+    自己 rc=1 退出的命令会被报成未量,看 FAIL 行 child_rc 分辨)。"""
+    rc, ticket = _run_ticket(
+        tmp_path, budget_mb=500,
+        inner="import sys, time; time.sleep(1.2); sys.exit(7)")
+    assert rc == 7
+    assert ticket["rc"] == 7
+    assert ticket["child_rc"] == 7

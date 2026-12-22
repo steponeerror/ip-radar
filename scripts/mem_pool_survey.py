@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """mem_pool_survey.py — 全池物化内存峰值普查(#1864,设计稿 §6 第 0 步)。
 
-逐源串行跑一轮 `scripts/materialize_source.sh`(它内部已把驱动段与哨兵段
-各包一层 scripts/mem_ticket.py 量进程树三个峰),读小票汇总。单源一个独立
+逐源串行跑一轮 `scripts/materialize_source.sh`,读脚本自己产出的量具小票
+(驱动段 / 哨兵段各一张)汇总;#1868 第五轮起不在外层给整个脚本再套一层
+量具——外层树会把脚本的预算预读进程当证据(首轮 17 源假读数的源头)。单源一个独立
 物化进程(IP_RADAR_DATA_DIR 指到隔离副本目录,绝不写主检出数据);每源
 物化命令过 memlock.sh(机器级重命令闸)。
 
@@ -58,26 +59,33 @@ REB_TIMEOUT_S = 1800
 _IGNORE = re.compile(r"(\.lmdb|\.strkeys|\.ptr$|\.count$|\.new\.|\.cmp$|\.tmp$|\.dl$)")
 
 _R_REBUILT = re.compile(r"^rebuild returned:", re.M)
-# 重建行数(#1868 第四轮 P1-D):从重建日志尾部的 `OK <n>` 行取;0 行
-# (如数据面守卫拒)的记录按「未量」处理,不冒充读数。
+# 重建行数(#1868 第四轮 P1-D):优先取重建日志尾部的 `OK <n>` 行;全路径
+# 物化日志驱动段没有 OK 行,取 `rebuild returned: N`(P2-2:全路径行的
+# 重建行列因此不再恒为 -)。0 行(如数据面守卫拒)的记录按「未量」处理,
+# 不冒充读数。
 _R_OK_ROWS = re.compile(r"^OK (\d+)\s*$", re.M)
+_R_REB_RETURN_N = re.compile(r"^rebuild returned: (\d+)", re.M)
 
 
 def rebuild_rows_of(log_path) -> int | None:
     if not log_path or not Path(log_path).exists():
         return None
-    hits = _R_OK_ROWS.findall(Path(log_path).read_text(errors="replace"))
+    text = Path(log_path).read_text(errors="replace")
+    hits = _R_OK_ROWS.findall(text)
+    if hits:
+        return int(hits[-1])
+    hits = _R_REB_RETURN_N.findall(text)
     return int(hits[-1]) if hits else None
 
 
 def sampled_ok(r: dict) -> bool:
-    """有效读数判据(#1868 P1-A + 第四轮 P1-D):量到 ≥2 轮有效采样
-    (旧记录退回 elapsed ≥1s)且重建行数 > 0;0 行 = 数据面没建任何
-    键,量到也只是空进程的内存,不进覆盖数。"""
+    """有效读数判据(#1868 第五轮判据 + 第四轮 P1-D):重建子进程被读到
+    ≥1 次(根/外壳采样一律不算;旧记录退回 elapsed ≥1s)且重建行数 > 0;
+    0 行 = 数据面没建任何键,量到也只是空进程的内存,不进覆盖数。"""
     if r.get("rebuild_rows") == 0:
         return False
     if r.get("proc_samples") is not None:
-        return r["proc_samples"] >= 2
+        return r["proc_samples"] >= 1
     return float(r.get("elapsed_s") or 0) >= 1.0
 
 
@@ -119,7 +127,12 @@ def find_raw(filename: str):
 
 
 def copy_raw(src: Path, dst_dir: Path) -> int:
-    """原始件拷进隔离副本;目录型跳过派生产物。返回拷贝字节数。"""
+    """原始件拷进隔离副本;目录型跳过派生产物。返回拷贝字节数。
+
+    目录型源必须拷到 `dst_dir / src.name / rel`(保留目录名一层):
+    摊平到数据目录根会让 `Source.rebuild()` 看到 `self._path` 不存在
+    直接返回 0 行(rir_org / jp_mobile_carriers 兜底段两次「OK 0」的
+    真因,#1868 第五轮 P1-E)——不是数据面守卫。"""
     if src.is_file():
         shutil.copy2(src, dst_dir / src.name)
         return src.stat().st_size
@@ -128,7 +141,7 @@ def copy_raw(src: Path, dst_dir: Path) -> int:
         if f.is_dir() or _IGNORE.search(f.name):
             continue
         rel = f.relative_to(src)
-        t = dst_dir / rel
+        t = dst_dir / src.name / rel
         t.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(f, t)
         total += f.stat().st_size
@@ -158,6 +171,28 @@ def run_ticket(cmd: list[str], log_path: Path, timeout: int,
     return r.returncode, ticket, peaks
 
 
+def run_script_logged(cmd: list[str], log_path: Path, timeout: int,
+                      env_extra: dict) -> int:
+    """memlock 内跑命令,stdout+stderr 落 log_path;返回 rc(#1868 第五轮:
+    全路径车道不再在外层套量具,脚本内部驱动段/哨兵段各有一张量具票)。"""
+    env = dict(os.environ, **env_extra)
+    r = subprocess.run(["bash", str(MEMLOCK), "--"] + cmd, cwd=REPO, env=env,
+                       timeout=timeout + 300, capture_output=True, text=True)
+    log_path.write_text(r.stdout + r.stderr)
+    return r.returncode
+
+
+def _peaks_of_ticket(path: Path) -> tuple[dict, dict]:
+    """读一张量具小票;不存在返回空。"""
+    if not path.exists():
+        return {}, {}
+    try:
+        t = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}, {}
+    return t, t.get("peaks", {})
+
+
 def _rebuild_only_leg(name: str, info: dict, raw, raw_bytes: int,
                       data_dir: Path, work_root: Path) -> dict:
     """拷好的隔离副本上单量重建段(python -m ipdb._rebuild_child)。"""
@@ -179,6 +214,8 @@ def _rebuild_only_leg(name: str, info: dict, raw, raw_bytes: int,
         "elapsed_s": ticket2.get("elapsed_s"),
         "samples": peaks2.get("samples"),
         "proc_samples": peaks2.get("proc_samples"),
+        "measured_pid": peaks2.get("measured_pid"),
+        "measured_hwm_kb": peaks2.get("measured_hwm_kb"),
         "wall_s": round(time.time() - t1, 1),
         "rebuild_rows": rebuild_rows_of(work_root / f"{name}.rebuild.log"),
         "rc": rc2, "child_rc": ticket2.get("child_rc"),
@@ -216,17 +253,21 @@ def measure(name: str, info: dict, work_root: Path,
         return [_rebuild_only_leg(name, info, raw, raw_bytes, data_dir,
                                   work_root)]
 
-    # ── 全路径 materialize_source.sh(预算闸关)──
-    rc, ticket, peaks = run_ticket(
+    # ── 全路径 materialize_source.sh(预算闸关;不在外层套量具,#1868 第五轮:
+    #    外层树会把脚本自己的预算预读进程当证据(首轮 17 源假读数的源头),
+    #    脚本内部驱动段/哨兵段各有一张量具票,直接引用驱动段票的读数)──
+    ticket_dir = work_root / f"tickets-{name}"
+    rc = run_script_logged(
         ["bash", str(REPO / "scripts/materialize_source.sh"), name],
         work_root / f"{name}.materialize.log", MAT_TIMEOUT_S,
         {"IP_RADAR_DATA_DIR": str(data_dir),
          "IP_RADAR_PYTHON": str(VENV_PY),
-         "IP_RADAR_MEM_TICKET_DIR": str(work_root / f"tickets-{name}"),
-         "IP_RADAR_MEM_BUDGET_MB": "0"}, source=name)
+         "IP_RADAR_MEM_TICKET_DIR": str(ticket_dir),
+         "IP_RADAR_MEM_BUDGET_MB": "0"})
     log_path = work_root / f"{name}.materialize.log"
     log_text = log_path.read_text(errors="replace") if log_path.exists() else ""
     driver_ok = bool(_R_REBUILT.search(log_text))
+    ticket, peaks = _peaks_of_ticket(ticket_dir / "driver.json")
     recs.append({
         "source": name, "scope": "full-path materialize_source.sh",
         "k3p_kb": peaks.get("k3p_kb"), "anon_kb": peaks.get("anon_kb"),
@@ -235,6 +276,8 @@ def measure(name: str, info: dict, work_root: Path,
         "elapsed_s": ticket.get("elapsed_s"),
         "samples": peaks.get("samples"),
         "proc_samples": peaks.get("proc_samples"),
+        "measured_pid": peaks.get("measured_pid"),
+        "measured_hwm_kb": peaks.get("measured_hwm_kb"),
         "wall_s": round(time.time() - t0, 1),
         "rebuild_rows": rebuild_rows_of(log_path),
         "rc": rc, "child_rc": ticket.get("child_rc"),
@@ -274,10 +317,11 @@ def write_md(path: Path, recs: list) -> None:
         "# 全池物化内存峰值普查(mem_pool_survey,#1864)",
         "",
         f"生成:{now()} · 判线数 K3' = 匿名页与私有脏页取大 + 共享脏页 · 预算线 500 MB · 原始日志与逐条记录同目录",
-        # 外壳读数注(#1868 第四轮 P2-5):全路径段的 21/34 MB、rc=1 行是
-        # materialize_source.sh 外壳 bash 的预算预读进程被量到,非重建段
-        # 读数;真值看兜底列。
-        "「全路径 K3' ≈21 / RSS ≈34、rc=1」的行 = materialize_source.sh 外壳 bash 的预算预读进程读数,非重建段;真值看兜底列(#1868 P2-5)。",
+        # 外壳读数注(#1868 第四轮 P2-5;第五轮判据下根/外壳采样不再进
+        # 峰值与证据,新跑的记录不会再有这种行,旧记录仍见):全路径段的
+        # 21/34 MB、rc=1 行是 materialize_source.sh 外壳 bash 的预算预读
+        # 进程被量到,非重建段读数;真值看兜底列。
+        "「全路径 K3' ≈21 / RSS ≈34、rc=1」的行(仅旧记录)= materialize_source.sh 外壳 bash 的预算预读进程读数,非重建段;真值看兜底列(#1868 P2-5;第五轮判据下外壳采样不算,新记录无此行)。",
         "",
         "| 源 | K3' MB | anon MB | 私有+共享脏页 MB | RSS MB | 口径 | 重建行 | 耗时 s | rc | 带键 | 时间 |",
         "|---|---:|---:|---:|---:|---|---:|---:|---:|---|---|",
@@ -301,7 +345,7 @@ def write_md(path: Path, recs: list) -> None:
         if r.get("k3p_kb") and r.get("rebuild_rows") == 0:
             note = "(重建 0 行,数据面守卫拒/空数据,量到也不计读数,#1868 第四轮 P1-D)"
         elif r.get("k3p_kb"):
-            note = "(采样欠证:proc_samples<2 或 elapsed<1s,外壳单次采样不计读数,#1868 P1-A)"
+            note = "(采样欠证:重建子进程未被读到(根/外壳采样不算)或旧记录 elapsed<1s,#1868 第五轮判据/P1-A)"
         lines.append(
             f"| {r['source']} | 未量{note} | - | - | - | {r['scope']} |"
             f" - | {r['rc']} | {'是' if r['has_keys'] else '否'} | {r['ts'][:16]} |")
