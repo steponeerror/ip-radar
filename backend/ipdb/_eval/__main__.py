@@ -892,7 +892,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     return md_path, items, readout
 
 
-def main(argv=None):
+def main(argv=None, registry=None):
     # #489: mirror-sync 子动作先行分派(同步契约单源入口, 月轮三拉取面
     # 调用):动作词不是 source 名, 主 parser 的旗标面对它无意义;独立
     # 小 parser 免去主 parser 全家旗标的重量, 且零环境变量依赖。
@@ -1102,7 +1102,10 @@ def main(argv=None):
                 print(f"  FAILURE [{f['id']}] {f['error']}")
         return
 
-    registry = _real_registry()
+    # registry 参数缝(#1835):只给测试用,缺省 None = 生产行为不变
+    # (pre-push 私名 patch 基线只许降不许升,#557 —— 新测试不再
+    # monkeypatch M._real_registry,改传假注册表)。
+    registry = _real_registry() if registry is None else registry
 
     # ── 评估面恒禁用(spec 2026-11-02 §3,honyport #272)────────────
     # eval_excluded 源全模式启动即强制禁用:θ/消融/verdict 不测它,锚点

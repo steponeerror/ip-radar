@@ -48,10 +48,6 @@ class _FakeRegistry:
             else (self.disabled | {name})
 
 
-def _patch(monkeypatch, reg):
-    monkeypatch.setattr(M, "_real_registry", lambda: reg)
-
-
 # ── faces 三拆:私源跳过面与禁用面互斥、可评估面排除两者 ──────────
 
 
@@ -94,25 +90,23 @@ def test_force_eval_excluded_toggles_private_face_too():
 # ── CLI:--source / --gate / --sentinel 点名私源拒跑 ───────────────
 
 
-def test_cli_single_private_source_refused_json(tmp_path, monkeypatch,
-                                                capsys):
-    _patch(monkeypatch, _FakeRegistry(
+def test_cli_single_private_source_refused_json(tmp_path, capsys):
+    reg = _FakeRegistry(
         [], eval_skipped_private=[_FakeSource("aliyun_decl",
-                                              declared_in="data")]))
+                                              declared_in="data")])
     with pytest.raises(SystemExit) as ei:
-        M.main(["aliyun_decl", "--json"])
+        M.main(["aliyun_decl", "--json"], registry=reg)
     assert ei.value.code == 1
     out = json.loads(capsys.readouterr().out)
     assert out["error"]["code"] == "private_source"
     assert "aliyun_decl" in out["error"]["message"]
 
 
-def test_cli_single_private_source_refused_text(tmp_path, monkeypatch,
-                                                capsys):
-    _patch(monkeypatch, _FakeRegistry(
-        [], eval_skipped_private=[_FakeSource("secret_feed")]))
+def test_cli_single_private_source_refused_text(tmp_path, capsys):
+    reg = _FakeRegistry(
+        [], eval_skipped_private=[_FakeSource("secret_feed")])
     with pytest.raises(SystemExit) as ei:
-        M.main(["secret_feed"])
+        M.main(["secret_feed"], registry=reg)
     assert ei.value.code == 1
     assert "拒绝" in capsys.readouterr().err
 
@@ -124,19 +118,19 @@ def test_cli_gate_refused_for_private(tmp_path, monkeypatch, capsys):
         raise AssertionError("ensure_gate_mirror must not run")
 
     monkeypatch.setattr(gm, "ensure_gate_mirror", _no_mirror)
-    _patch(monkeypatch, _FakeRegistry(
-        [], eval_skipped_private=[_FakeSource("aliyun_decl")]))
+    reg = _FakeRegistry(
+        [], eval_skipped_private=[_FakeSource("aliyun_decl")])
     with pytest.raises(SystemExit) as ei:
-        M.main(["--gate", "aliyun_decl"])
+        M.main(["--gate", "aliyun_decl"], registry=reg)
     assert ei.value.code == 1
     assert "private" in capsys.readouterr().err
 
 
-def test_cli_sentinel_refused_for_private(tmp_path, monkeypatch, capsys):
-    _patch(monkeypatch, _FakeRegistry(
-        [], eval_skipped_private=[_FakeSource("secret_feed")]))
+def test_cli_sentinel_refused_for_private(tmp_path, capsys):
+    reg = _FakeRegistry(
+        [], eval_skipped_private=[_FakeSource("secret_feed")])
     with pytest.raises(SystemExit) as ei:
-        M.main(["--sentinel", "secret_feed"])
+        M.main(["--sentinel", "secret_feed"], registry=reg)
     assert ei.value.code == 1
     assert "private" in capsys.readouterr().err
 
@@ -145,10 +139,10 @@ def test_cli_sentinel_refused_for_private(tmp_path, monkeypatch, capsys):
 
 
 def test_cli_all_prints_private_row_no_eval(tmp_path, monkeypatch, capsys):
-    _patch(monkeypatch, _FakeRegistry(
+    reg = _FakeRegistry(
         [_FakeSource("turris_greylist")],
         eval_skipped_private=[_FakeSource("aliyun_decl",
-                                          declared_in="data")]))
+                                          declared_in="data")])
     calls = []
 
     def _stub_run(name, registry=None, **kw):
@@ -157,12 +151,12 @@ def test_cli_all_prints_private_row_no_eval(tmp_path, monkeypatch, capsys):
                 SimpleNamespace(state="PASS"))
 
     monkeypatch.setattr(M, "run_for_source", _stub_run)
-    M.main(["--all", "--json"])
+    M.main(["--all", "--json"], registry=reg)
     out = json.loads(capsys.readouterr().out)
     assert calls == ["turris_greylist"]      # 私源不进评估
     assert {"source": "aliyun_decl", "private": True} in out
 
-    M.main(["--all"])
+    M.main(["--all"], registry=reg)
     text = capsys.readouterr().out
     assert "aliyun_decl" in text and "private" in text
 
