@@ -78,10 +78,12 @@ EN_CRON_FAIL_ALERT = ("deduplicates by round id — appends one `round_failed` l
 # #1626 容器日志读法的手册句(中英各一;ROSTER 两条与 #1578 cron-fail 同型)。
 # #1864 物化内存预算句(中英手册各一;README 双语各有转述,#1578 同型双人组
 # + README keyphrase 镜像)。句子改了连 literal 与两条 README 镜像一起改。
-ZH_MEM_BUDGET = ("每个源物化时有内存预算 **500 MB**(量的是不可回收内存 = 匿名页 + 脏文件页;超预算物化以独立退出码拒绝生效")
-EN_MEM_BUDGET = ("materialization memory budget of **500 MB** (measured as non-reclaimable memory = anonymous pages + dirty file pages; an over-budget materialization is rejected")
-ZH_MEM_BUDGET_README = ("每个源物化时有 500 MB 内存预算（匿名页 + 脏文件页，超线拒绝生效）")
-EN_MEM_BUDGET_README = ("every source has a 500 MB materialization memory budget (anonymous pages + dirty file pages; over-budget builds are rejected)")
+ZH_MEM_BUDGET = ("每个源物化时有内存预算 **500 MB**(由离线物化脚本 `scripts/materialize_source.sh` 执行;量的是不可回收内存 = 匿名页与私有脏页取大再加共享脏页;超预算物化以独立退出码拒绝生效")
+EN_MEM_BUDGET = ("materialization memory budget of **500 MB** applied by the offline materialization script (`scripts/materialize_source.sh`; measured as non-reclaimable memory = anonymous pages and private dirty pages, taking the larger of the two, plus shared dirty pages; an over-budget materialization is rejected")
+# 与 README 逐字一致(#1868 P2-7:keyphrase 只查规范句前 8 字,查不到这
+# 个常量,它必须自己跟 README 同步)。
+ZH_MEM_BUDGET_README = ("每个源物化时有内存预算 500 MB（匿名页与私有脏页取大，超线由离线物化脚本拒绝生效）")
+EN_MEM_BUDGET_README = ("every source has a 500 MB materialization memory budget (anonymous pages and private dirty pages, taking the larger of the two, plus shared dirty pages; over-budget builds are rejected by the offline materialization script)")
 
 ZH_LOG_HEALTH = ("compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）")
 EN_LOG_HEALTH = ("those hits do not produce access-log lines (4xx/5xx are still kept)")

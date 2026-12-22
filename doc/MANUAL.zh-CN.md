@@ -39,7 +39,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 退出码 1 = 至少一个源的旁表缺层、纪元戳对不上、库打不开或键宽不认识;退出码 2 = 一族都没审到(多半是 `--data-dir` 指错,不给一份看起来成功的空审计)。别在后台重建还在进行时跑:重建提交瞬间跑,会把正在换代的族报成「纪元戳不一致 → 失败」,等重建完重跑即可。`--json` 输出机器可读结果,`--data-dir 目录` 可指定对副本跑而不碰线上卷。
 
-首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。每个源物化时有内存预算 **500 MB**(量的是不可回收内存 = 匿名页 + 脏文件页;超预算物化以独立退出码拒绝生效,判据见 `doc/SOURCE-ADMISSION.md` §1.7,#1864)。九个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus、MalwareBazaar、Ransomware.live——共 6 个 key:OTX 两个源共用一个、abuse.ch 三个源共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
+首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。每个源物化时有内存预算 **500 MB**(由离线物化脚本 `scripts/materialize_source.sh` 执行;量的是不可回收内存 = 匿名页与私有脏页取大再加共享脏页;超预算物化以独立退出码拒绝生效,判据见 `doc/SOURCE-ADMISSION.md` §1.7,#1864)。九个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus、MalwareBazaar、Ransomware.live——共 6 个 key:OTX 两个源共用一个、abuse.ch 三个源共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
 
 页面底部状态栏实时显示库的状态:
 

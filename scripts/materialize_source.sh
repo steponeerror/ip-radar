@@ -12,13 +12,15 @@
 #   - gate 只提示不代跑(测量建言,人裁终局);epoch 清理/回滚只出指引行,
 #     本脚本不自动删除任何文件(旧物化产物保留至 gate 过后再清)。
 #   - 内存预算门(#1864,所有者 2026-12-22 裁,SOURCE-ADMISSION §1.7):
-#     驱动段与哨兵段各包一层 scripts/mem_ticket.py 量进程树三个峰
-#     (匿名页 / 脏文件页 / RSS),判线数 = 匿名页 + 脏文件页(不可回收
-#     内存,rulings Q1);超预算以独立退出码 4 结束(与哨兵红的 rc=1
-#     分开),拒绝生效。预算解析:IP_RADAR_MEM_BUDGET_MB 环境变量 >
-#     mem_ticket.LIMITS 超线清单(存量越线源)> 源类属性 mem_budget_mb
-#     (缺省 500);IP_RADAR_MEM_TICKET_DIR 覆盖小票落盘目录(缺省
-#     <DATA_DIR>/mem-tickets)。
+#     驱动段与哨兵段各包一层 scripts/mem_ticket.py 量进程树三峰(树内单
+#     进程最大),判线数 = K3'(匿名页与私有脏页取大 + 共享脏页,不可回收
+#     内存,rulings Q1;内核把匿名页计入 Private_Dirty,取大不重复算);
+#     超预算以独立退出码 4 结束(与哨兵红的 rc=1 分开),拒绝生效;量具
+#     自身量不到(零采样 / smaps_rollup 读不到)以独立退出码 5 结束,
+#     fail-closed 同样拒绝生效(#1868 P1-2)。预算解析:IP_RADAR_MEM_BUDGET_MB
+#     环境变量 > mem_ticket.LIMITS 超线清单(存量越线源)> 源类属性
+#     mem_budget_mb(缺省 500,清单外钳到 ≤ 500);IP_RADAR_MEM_TICKET_DIR
+#     覆盖小票落盘目录(缺省 <DATA_DIR>/mem-tickets)。
 # 自验:bash -n(语法)+ --dry-run(打印将执行的命令不执行,monthly_eval.sh
 # 同款);命令序列可用 stub PATH(假 python3 恒 0/定向失败)非 dry-run 走查。
 # 同批多候选:逐个串行跑本脚本(后者舰队含先放行者,spec §3.2)。
@@ -33,7 +35,7 @@ usage() {
   echo "  IP_RADAR_PYTHON 可覆盖(worktree 内用主仓 venv 绝对路径)"
   echo "  内存预算(#1864):IP_RADAR_MEM_BUDGET_MB 可整体覆盖(0 = 关闸),"
   echo "  IP_RADAR_MEM_TICKET_DIR 覆盖小票目录(缺省 <DATA_DIR>/mem-tickets);"
-  echo "  超预算独立退出码 4"
+  echo "  超预算独立退出码 4;量不到(零采样 / smaps_rollup 读不到)独立退出码 5"
 }
 
 DRY_RUN=0
@@ -130,7 +132,7 @@ if [ "$DRY_RUN" = 1 ]; then
   echo "  [dry-run] 预算预读: cd backend && IP_RADAR_DATA_DIR=$DATA_DIR $PY -c <budget-pre> $SOURCE → mem_budget_mb=<源类属性 mem_budget_mb,缺省 500>"
   echo "  [dry-run] cd backend && IP_RADAR_DATA_DIR=$DATA_DIR \\"
   echo "            $PY scripts/mem_ticket.py --source $SOURCE --segment driver --budget-mb <预读值> \\"
-  echo "            --out $TICKET_DIR/driver.json --stdout-file $TICKET_DIR/driver.out --timeout 2700 \\"
+  echo "            --out $TICKET_DIR/driver.json --stdout-file $TICKET_DIR/driver.out \\"
   echo "            -- $PY -c <driver> $SOURCE"
   echo "  [dry-run] 带证据索引的源驱动后校验 <filename>.strkeys.lmdb.ptr 为有效整数纪元并打印 ptr(keys) 与 count(keys);缺失或无效则跳过哨兵、先印回滚指引后以 rc=1 退出"
 else
@@ -153,9 +155,12 @@ else
   # 驱动段 stdout+stderr 落 --stdout-file,物化日志不受采样外壳影响(#1864)。
   mkdir -p "$TICKET_DIR"
   export REPO_BACKEND="$REPO/backend" MEM_DRIVER="$DRIVER" PY DATA_DIR SOURCE
+  # 上一轮残留的 driver.out 会把旧输出当本轮证据打印与解析(#1868 P2-11),
+  # 起跑前删掉(本脚本自建的量具输出件,只删这一个字面路径)。
+  rm -f "$TICKET_DIR/driver.out"
   _mt_cmd=("$PY" "$REPO/scripts/mem_ticket.py" --source "$SOURCE" --segment driver
     --budget-mb "$MEMBUDGET" --out "$TICKET_DIR/driver.json"
-    --stdout-file "$TICKET_DIR/driver.out" --timeout 2700
+    --stdout-file "$TICKET_DIR/driver.out"
     -- bash -c 'cd "$REPO_BACKEND" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -c "$MEM_DRIVER" "$SOURCE"')
   _DRIVER_OUTPUT="$("${_mt_cmd[@]}")" && _driver_rc=0 || _driver_rc=$?
   # 驱动段输出真身落 --stdout-file;真 mem_ticket 下 stdout 为空,输出从文件取;
@@ -163,9 +168,20 @@ else
   DRIVER_OUT="$(cat "$TICKET_DIR/driver.out" 2>/dev/null || true)"
   [ -n "$DRIVER_OUT" ] || DRIVER_OUT="$_DRIVER_OUTPUT"
   printf '%s\n' "$DRIVER_OUT"
+  _child_rc_of() {  # 小票 JSON 里的 child_rc(#1868 P2-3):FAIL 行带上,别把下载失败读成内存超预算
+    local _t="$1" _v=""
+    if [ -f "$_t" ]; then
+      _v="$(grep -o '"child_rc": *[0-9]*' "$_t" 2>/dev/null | tail -n 1 | grep -o '[0-9]*$')" || true
+    fi
+    printf '%s' "${_v:--}"
+  }
   if [ "$_driver_rc" -eq 4 ]; then
-    echo "FAIL: 驱动段内存超预算(K3' = 匿名页+脏文件页 > ${MEMBUDGET}MB,见 $TICKET_DIR/driver.json):拒绝生效(rc=4,独立超预算码 #1864);产物保留待人裁" >&2
+    echo "FAIL: 驱动段内存超预算(K3' = 匿名页+脏页取大 > ${MEMBUDGET}MB,见 $TICKET_DIR/driver.json;child_rc=$(_child_rc_of "$TICKET_DIR/driver.json")=被测命令自身退出码,别把命令失败读成超预算):拒绝生效(rc=4,独立超预算码 #1864);产物保留待人裁" >&2
     exit 4
+  fi
+  if [ "$_driver_rc" -eq 5 ]; then
+    echo "FAIL: 量具量不到驱动段内存(零采样或 smaps_rollup 读不到,见 $TICKET_DIR/driver.json):无证据即无话,拒绝生效(rc=5,独立未量到码 #1868 P1-2)" >&2
+    exit 5
   fi
   if [ "$_driver_rc" -ne 0 ]; then
     echo "FAIL: 驱动段(取数 + 重建)以退出码 $_driver_rc 结束,上面是它截至失败时的输出" >&2
@@ -215,7 +231,9 @@ else
         --out "$TICKET_DIR/sentinel.json" \
         -- bash -c 'cd "$REPO_BACKEND" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -m ipdb._eval --sentinel "$SOURCE"' ) || SENTINEL_RC=$?
   if [ "$SENTINEL_RC" -eq 4 ]; then
-    echo "FAIL: 哨兵段内存超预算(见 $TICKET_DIR/sentinel.json):拒绝生效(rc=4,独立超预算码 #1864)" >&2
+    echo "FAIL: 哨兵段内存超预算(见 $TICKET_DIR/sentinel.json;child_rc=$(_child_rc_of "$TICKET_DIR/sentinel.json")):拒绝生效(rc=4,独立超预算码 #1864)" >&2
+  elif [ "$SENTINEL_RC" -eq 5 ]; then
+    echo "FAIL: 量具量不到哨兵段内存(零采样或 smaps_rollup 读不到,见 $TICKET_DIR/sentinel.json):拒绝生效(rc=5,独立未量到码 #1868 P1-2)" >&2
   fi
 fi
 

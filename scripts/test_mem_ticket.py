@@ -1,13 +1,18 @@
 """scripts/mem_ticket.py 单测(#1864,物化内存预算量具)。
 
 钉什么:
-- 超线清单 LIMITS 纪律:不许新增行(键集合冻结)、已有值不许调高
-  (值上限冻结;调低放行)。清单语义见 mem_ticket.py 模块头注。
+- 超线清单 LIMITS 纪律:不许新增行(键集合 ⊆ 冻结基线)、已有值不许调高
+  (值上限冻结;调低、删行放行,#1868 P2-6)。注意测试常数与 LIMITS 同批
+  可改——「只许变小」的最终把关仍靠评审,测试只是绊线。
 - 预算解析顺序:env IP_RADAR_MEM_BUDGET_MB > LIMITS > --budget-mb > 500
-  (LIMITS 优先于源属性:清单是治理面,清单内源改预算走清单评审)。
+  (LIMITS 优先于源属性:清单是治理面,清单内源改预算走清单评审);
+  清单外 --budget-mb 钳到 ≤ 500(#1868 P2-9),env 非整数报人话不 traceback
+  (#1868 P2-10)。
 - 真进程测量:子进程分配已知内存,量到的 K3' 峰在容差内;超预算以
   独立退出码 4 结束(rc=4 与哨兵红的 rc=1 分开),小票 JSON 字段齐全、
-  over 与 budget 记账一致。
+  over 与 budget 记账一致;量不到(零采样 / degraded)以独立退出码 5
+  结束,预算 0 时不判(#1868 P1-2);不传 --stdout-file 时被测命令 stdout
+  继承调用方(#1868 P1-1,哨兵 20/20 报告要进物化日志)。
 
 跑法(与 CI repo_gates 同款,cwd=backend):
     python -m pytest ../scripts/test_mem_ticket.py -q
@@ -37,8 +42,9 @@ _FROZEN_MAX: dict[str, int] = {"phishdestroy": 1290, "phishing_database": 1175}
 
 
 def test_limits_no_new_rows():
-    """清单不许新增行:键集合必须与冻结基线一致。"""
-    assert set(mem_ticket.LIMITS) == set(_FROZEN_KEYS)
+    """清单不许新增行:键集合必须是冻结基线的子集(删行放行,#1868 P2-6:
+    存量源修好后把行删掉是文件头注明文允许的,集合相等判会误红)。"""
+    assert set(mem_ticket.LIMITS) <= set(_FROZEN_KEYS)
 
 
 def test_limits_values_may_only_shrink():
@@ -64,6 +70,54 @@ def test_budget_resolution_precedence(monkeypatch):
     # env 0 = 关闸
     monkeypatch.setenv("IP_RADAR_MEM_BUDGET_MB", "0")
     assert mem_ticket.resolve_budget_mb("legacy", None) == 0
+
+
+def test_budget_mb_above_default_clamped_outside_limits(monkeypatch):
+    """清单外源属性透传 > 500 鉾到 500(#1868 P2-9):新源写
+    mem_budget_mb = 800 绕不过线;清单内源不受影响;env 整体覆盖是
+    所有者勘误阀,不钾。"""
+    monkeypatch.delenv("IP_RADAR_MEM_BUDGET_MB", raising=False)
+    assert mem_ticket.resolve_budget_mb("some-new-source", 800) == 500
+    assert mem_ticket.resolve_budget_mb("some-new-source", 499) == 499
+    monkeypatch.setattr(mem_ticket, "LIMITS", {"legacy": 900})
+    assert mem_ticket.resolve_budget_mb("legacy", 800) == 900
+    monkeypatch.setenv("IP_RADAR_MEM_BUDGET_MB", "800")
+    assert mem_ticket.resolve_budget_mb("some-new-source", 800) == 800
+
+
+def test_budget_env_non_integer_exits_with_message(monkeypatch):
+    """env 非整数:报人话并退出(#1868 P2-10),不 traceback。"""
+    monkeypatch.setenv("IP_RADAR_MEM_BUDGET_MB", "abc")
+    try:
+        mem_ticket.resolve_budget_mb("x", None)
+        raise AssertionError("expected SystemExit")
+    except SystemExit as e:
+        assert "IP_RADAR_MEM_BUDGET_MB" in str(e)
+
+
+def test_gate_rc_unmeasured_fails_closed():
+    """量不到 = 独立码 5(#1868 P1-2):零采样或 degraded 都判红;预算 0
+    (关闸/普查)不判,rc 原样透传;超预算 = 4,量不到优先于超预算。"""
+    g = mem_ticket._gate_rc
+    assert g(0, {"samples": 0, "k3p_kb": 0, "degraded": 0}, 500) == 5
+    assert g(0, {"samples": 3, "k3p_kb": 1, "degraded": 1}, 500) == 5
+    assert g(0, {"samples": 3, "k3p_kb": 600 * 1024, "degraded": 0}, 500) == 4
+    assert g(0, {"samples": 3, "k3p_kb": 1, "degraded": 0}, 500) == 0
+    assert g(7, {"samples": 0, "k3p_kb": 0, "degraded": 0}, 0) == 7
+    assert mem_ticket.EXIT_UNMEASURED == 5
+    assert mem_ticket.EXIT_UNMEASURED != mem_ticket.EXIT_OVER_BUDGET
+
+
+def test_child_stdout_inherited_without_stdout_file(tmp_path):
+    """不传 --stdout-file:被测命令 stdout 继承调用方(#1868 P1-1,
+    哨兵 20/20 报告与失败原因要实时进物化日志,不能掉进 /dev/null)。"""
+    r = subprocess.run(
+        [sys.executable, str(SCRIPT), "--source", "fixture",
+         "--budget-mb", "500", "--out", str(tmp_path / "t.json"),
+         "--", sys.executable, "-c", "print('SENTINEL-MARKER-1868')"],
+        capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0
+    assert "SENTINEL-MARKER-1868" in r.stdout
 
 
 _ALLOC_CHILD = (

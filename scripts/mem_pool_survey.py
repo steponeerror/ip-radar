@@ -16,8 +16,8 @@
     全路径读数,台账里口径如实标 rebuild-only,不冒充全路径;两处都拿不到
     原始件的源记 SKIP(写明原因)。网络抖动时可用 --rebuild-only 直接走
     兜底车道,不在下载重试上耗时间。
-  - 台账数:K3'(匿名页 + 脏文件页,判线数)、RSS(1975 硬线口径)、耗时;
-    三峰都来自 mem_ticket 小票。
+  - 台账数:K3'(匿名页与私有脏页取大 + 共享脏页,判线数)、RSS(1975
+    硬线口径)、耗时;三峰都来自 mem_ticket 小票。
   - 预算闸在本普查里关掉(IP_RADAR_MEM_BUDGET_MB=0):普查的任务是把存量
     越线源量出来,不是拒绝它们生效。
 
@@ -153,7 +153,7 @@ def _rebuild_only_leg(name: str, info: dict, raw, raw_bytes: int,
         "source": name,
         "scope": "rebuild-only fallback (_rebuild_child; 缺 key/下载失败, 口径=只量重建段)",
         "k3p_kb": peaks2.get("k3p_kb"), "anon_kb": peaks2.get("anon_kb"),
-        "dirty_file_kb": peaks2.get("dirty_file_kb"),
+        "dirty_kb": peaks2.get("dirty_kb"),
         "rss_kb": peaks2.get("rss_kb"), "hwm_kb": peaks2.get("hwm_kb"),
         "elapsed_s": ticket2.get("elapsed_s"),
         "wall_s": round(time.time() - t1, 1),
@@ -206,7 +206,7 @@ def measure(name: str, info: dict, work_root: Path,
     recs.append({
         "source": name, "scope": "full-path materialize_source.sh",
         "k3p_kb": peaks.get("k3p_kb"), "anon_kb": peaks.get("anon_kb"),
-        "dirty_file_kb": peaks.get("dirty_file_kb"),
+        "dirty_kb": peaks.get("dirty_kb"),
         "rss_kb": peaks.get("rss_kb"), "hwm_kb": peaks.get("hwm_kb"),
         "elapsed_s": ticket.get("elapsed_s"),
         "wall_s": round(time.time() - t0, 1),
@@ -245,16 +245,21 @@ def write_md(path: Path, recs: list) -> None:
     lines = [
         "# 全池物化内存峰值普查(mem_pool_survey,#1864)",
         "",
-        f"生成:{now()} · 判线数 K3' = 匿名页 + 脏文件页 · 预算线 500 MB · 原始日志与逐条记录同目录",
+        f"生成:{now()} · 判线数 K3' = 匿名页与私有脏页取大 + 共享脏页 · 预算线 500 MB · 原始日志与逐条记录同目录",
         "",
-        "| 源 | K3' MB | anon MB | 脏文件页 MB | RSS MB | 口径 | 耗时 s | rc | 带键 | 时间 |",
+        "| 源 | K3' MB | anon MB | 私有+共享脏页 MB | RSS MB | 口径 | 耗时 s | rc | 带键 | 时间 |",
         "|---|---:|---:|---:|---:|---|---:|---:|---|---|",
     ]
+    # dirty_kb:列名与量法一致(#1868 P1-4,= Private_Dirty + Shared_Dirty;
+    # 内核把匿名页计入 Private_Dirty,不是纯文件页分量)。旧记录用
+    # dirty_file_kb 键,读时兼容,口径不变只是改名。
+    def _dirty(r: dict) -> int:
+        return r.get("dirty_kb") or r.get("dirty_file_kb") or 0
     for r in measured:
         lines.append(
             f"| {r['source']} | {r['k3p_kb'] / 1024:.0f} |"
             f" {r.get('anon_kb', 0) / 1024:.0f} |"
-            f" {r.get('dirty_file_kb', 0) / 1024:.0f} |"
+            f" {_dirty(r) / 1024:.0f} |"
             f" {r.get('rss_kb', 0) / 1024:.0f} | {r['scope']} |"
             f" {r.get('elapsed_s') or '-'} | {r['rc']} |"
             f" {'是' if r['has_keys'] else '否'} | {r['ts'][:16]} |")

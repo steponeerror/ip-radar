@@ -7,8 +7,9 @@
   python3 scripts/mem_ticket.py --source <名> --budget-mb 500 \
       --out <小票路径> -- <命令...>
 
-判线数(rulings.md Q1,所有者 2026-12-22 裁) = **K3' = 匿名页 + 脏文件页**,
-不可回收内存;RSS 照量照记、只进台账(1975 MB 硬线口径不动)。
+判线数(rulings.md Q1,所有者 2026-12-22 裁) = **K3' = 匿名页 + 脏页取大**
+(不可回收内存;内核把匿名页计入 Private_Dirty,故取大不重复算;RSS 照量
+照记、只进台账,1975 MB 硬线口径不动)。
 
 采样口径(0.5s 一轮):
   - 每进程读 /proc/<pid>/status(RssAnon / VmRSS / VmHWM)与
@@ -16,19 +17,30 @@
   - 单进程 K3' = max(Anonymous, Private_Dirty) + Shared_Dirty
     (匿名页与私有脏页是同一批页的两种属性,取大者不重复算;
     Anonymous 不含进程间共享映射,补上共享脏页);
-  - 树值 = 树内进程求和;三个峰(RSS / K3')随时间取最大,VmHWM 取树内单进程最大。
+  - 树值 = 树内**单进程最大**(不跨进程求和:求和会把 fork 后写时复制的
+    共享匿名页算两遍,#1868 P2-1;当前重建路径无多进程,哪天有源用 worker
+    再裁求和口径);三个峰(RSS / K3')随时间取最大,VmHWM 取树内单进程最大。
 
-退出码:被测命令原样透传;唯一新增独立码 **4 = 超预算**(K3' 峰 > 预算;
-与哨兵红的 rc=1 分开,rulings.md Q8)。预算解析顺序:
+退出码:被测命令原样透传;新增两个独立码(与哨兵红的 rc=1 分开,rulings Q8):
+  **4 = 超预算**(K3' 峰 > 预算);**5 = 量不到**(预算 > 0 时零采样,或
+  采到进程却读不到 smaps_rollup → K3' 证据不全;无证据即无话,判红中止,
+  #1868 P1-2。预算 0 = 关闸,量不到不判红,普查量读数用)。预算解析顺序:
 IP_RADAR_MEM_BUDGET_MB 环境变量 > 超线清单 LIMITS(存量越线源,治理纪律
 见下)> --budget-mb(源类属性 mem_budget_mb 透传)> 500(缺省)。预算
 0 = 关闸(全池普查对越线存量源量读数用,不判红)。
 
-超线清单 LIMITS:存量越线源的显式上限(峰值向上取整,注释带票号 #1864),
-只许变小——scripts/test_mem_ticket.py 钉「不许新增行、已有值不许调高」。
+超线清单 LIMITS:存量越线源的显式上限(初值 = 匿名页轮读数向上取整,
+facts-anon-survey 2026-12-22;注释带票号 #1864)。注意 K3' 现读(匿名页 +
+脏页取大)高于这两行的匿名页初值(phishdestroy 1544 / phishing_database
+1525),清单值是否改按 K3' 口径待人裁——在此之前这两源每次物化都会 rc=4
+被拒生效,处置同 #1865 第②步(序号不驻留)修下来再收 500,不是豁免。
+只许变小——scripts/test_mem_ticket.py 钉「不许新增行、已有值不许调高;
+删行放行」(「只许变小」的最终把关仍靠评审:测试常数与 LIMITS 同批可改)。
 
 小票 JSON 字段:source / segment / budget_mb / code_version(git 短 sha)/
-ts / rc / elapsed_s / peaks{anon_kb, dirty_file_kb(参考), k3p_kb, rss_kb, hwm_kb, samples} / over。
+ts / rc / elapsed_s / peaks{anon_kb, dirty_kb(参考,= Private_Dirty +
+Shared_Dirty;内核把匿名页计入 Private_Dirty,不是纯文件页分量), k3p_kb,
+rss_kb, hwm_kb, samples, degraded} / over。
 """
 from __future__ import annotations
 
@@ -46,9 +58,10 @@ from pathlib import Path
 
 SAMPLE_INTERVAL_S = 0.5
 EXIT_OVER_BUDGET = 4
+EXIT_UNMEASURED = 5   # 量不到(零采样或 smaps_rollup 读不到):fail-closed
 DEFAULT_BUDGET_MB = 500
 
-# 存量越线源显式上限(#1864;K3' = 匿名页 + 脏文件页,峰值 MB 向上取整;
+# 存量越线源显式上限(#1864;峰值 MB 向上取整,判线数 K3' 见模块头注;
 # 初值 = docs 仓 reports/2026-12-22-mem-budget 与
 # reports/2026-12-20-batch-1200/facts-anon-survey.md 的匿名页现读,第一轮
 # 全池 32 源里匿名页 > 500 MB 的只有这两个 + 已撤源的 codelake_hashes
@@ -73,11 +86,19 @@ def resolve_budget_mb(source: str, arg_budget: int | None) -> int:
     钉),清单内源改预算 = 改清单走评审,不靠源类属性绕过。0 = 关闸。"""
     env = os.environ.get("IP_RADAR_MEM_BUDGET_MB", "").strip()
     if env:
-        return int(env)
+        try:
+            return int(env)
+        except ValueError:
+            # fail-closed 且说人话(#1868 P2-10):不 traceback,物化脚本能
+            # 把这行原样带到 FAIL 输出。
+            raise SystemExit("IP_RADAR_MEM_BUDGET_MB 不是整数: " + env)
     if source in LIMITS:
         return LIMITS[source]
     if arg_budget is not None:
-        return arg_budget
+        # 清单外钳到缺省线(#1868 P2-9):源类属性写 mem_budget_mb = 800
+        # 想绕 500 不行——抬高只走两条路:进 LIMITS(评审)或 env 整体覆盖
+        # (所有者勘误阀)。钳制只对 --budget-mb 那一档生效。
+        return min(arg_budget, DEFAULT_BUDGET_MB)
     return DEFAULT_BUDGET_MB
 
 
@@ -85,7 +106,9 @@ _STATUS_KEYS = ("RssAnon", "VmRSS", "VmHWM")
 _ROLLUP_KEYS = ("Anonymous", "Private_Dirty", "Shared_Dirty")
 
 
-def _read_kv(path: str, keys: tuple[str, ...]) -> dict[str, int]:
+def _read_kv(path: str, keys: tuple[str, ...]) -> dict[str, int] | None:
+    """读 /proc 键值;打不开(OSError)返回 None——调用方据此记 degraded
+    (#1868 P1-2):量不到不能当合格,零证据 ≠ 清白。"""
     vals: dict[str, int] = {}
     try:
         with open(path) as f:
@@ -97,7 +120,7 @@ def _read_kv(path: str, keys: tuple[str, ...]) -> dict[str, int]:
                     except (IndexError, ValueError):
                         pass
     except OSError:
-        pass
+        return None
     return vals
 
 
@@ -126,7 +149,7 @@ def _proc_tree(root_pid: int) -> set[int]:
 
 
 def _sampler(root_pid: int, stop: threading.Event, peaks: dict[str, int]) -> None:
-    """每 0.5s 采一轮;树值随时间取峰(脏文件页单独记,判线数 K3' 见下)。"""
+    """每 0.5s 采一轮;树值随时间取峰(脏页参考分量单独记,判线数 K3' 见下)。"""
     while not stop.is_set():
         try:
             tree: set[int] = set()
@@ -134,20 +157,29 @@ def _sampler(root_pid: int, stop: threading.Event, peaks: dict[str, int]) -> Non
                 tree.add(q)
                 st = _read_kv(f"/proc/{q}/status", _STATUS_KEYS)
                 roll = _read_kv(f"/proc/{q}/smaps_rollup", _ROLLUP_KEYS)
+                if roll is not None:
+                    # 成功读到过一次就算全有证据;进程退出舜间的不动读
+                    # (文件消失 → OSError)不算 degraded,否则每轮收尾
+                    # 都会误报(#1868 实测)。
+                    peaks["rollup_seen"] = 1
                 if not st and not roll:
                     continue
+                roll = roll or {}
                 priv_dirty = roll.get("Private_Dirty", 0)
                 shared_dirty = roll.get("Shared_Dirty", 0)
-                anon_page = roll.get("Anonymous", st.get("RssAnon", 0))
+                anon_page = roll.get("Anonymous", (st or {}).get("RssAnon", 0))
                 # 单进程 K3' = max(匿名页, 私有脏页) + 共享脏页:匿名页与
                 # 私有脏页是同一批页的两种属性,取大者不重复算。
                 peaks["k3p_kb"] = max(
                     peaks["k3p_kb"], max(anon_page, priv_dirty) + shared_dirty)
                 peaks["anon_kb"] = max(peaks["anon_kb"], anon_page)
-                peaks["dirty_file_kb"] = max(
-                    peaks["dirty_file_kb"], priv_dirty + shared_dirty)
-                peaks["rss_kb"] = max(peaks["rss_kb"], st.get("VmRSS", 0))
-                peaks["hwm_kb"] = max(peaks["hwm_kb"], st.get("VmHWM", 0))
+                # 脏页参考分量 = Private_Dirty + Shared_Dirty;内核把匿名页
+                # 计入 Private_Dirty,这不是纯文件页分量(真文件页 ≈
+                # dirty_kb − anon_kb,#1868 P1-4 列名订正)。
+                peaks["dirty_kb"] = max(
+                    peaks["dirty_kb"], priv_dirty + shared_dirty)
+                peaks["rss_kb"] = max(peaks["rss_kb"], (st or {}).get("VmRSS", 0))
+                peaks["hwm_kb"] = max(peaks["hwm_kb"], (st or {}).get("VmHWM", 0))
             peaks["samples"] += 1 if tree else 0
         except Exception:
             pass
@@ -166,6 +198,20 @@ def git_code_version(repo: Path) -> str:
     return "unknown"
 
 
+def _gate_rc(rc: int, peaks: dict, budget_mb: int) -> int:
+    """判线(fail-closed,#1868 P1-2):预算 > 0 时量不到 = 中止——
+    零采样(没采到一个进程)或 degraded(整轮都没成功读到过
+    smaps_rollup,K3' 证据不全)→ 独立码 5;超预算 → 独立码 4;否则
+    rc 原样透传。预算 0(关闸/普查)不判,量具读不到也放行。"""
+    if not budget_mb:
+        return rc
+    if peaks.get("samples", 0) == 0 or peaks.get("degraded"):
+        return EXIT_UNMEASURED
+    if peaks["k3p_kb"] > budget_mb * 1024:
+        return EXIT_OVER_BUDGET
+    return rc
+
+
 def run_and_measure(cmd: list[str], *, source: str, segment: str,
                     budget_mb: int, out_path: Path, cwd: Path | None = None,
                     env_extra: dict[str, str] | None = None,
@@ -174,18 +220,21 @@ def run_and_measure(cmd: list[str], *, source: str, segment: str,
     """跑 cmd 并采样;写小票 JSON;返回 (rc, peaks)。
 
     stdout_file 给出时被测命令的 stdout+stderr 落该文件(物化脚本的驱动
-    段要解析 filename=/has_keys= 等键值行);缺省继承调用方 stdout。
+    段要解析 filename=/has_keys= 等键值行);缺省继承调用方 stdout(哨兵
+    段的 20/20 报告与失败原因要实时进物化日志,#1868 P1-1)。
 
     预算 > 0 且 K3' 峰超预算时,rc 改写为 4(独立超预算码),被测进程
-    已自然结束、产物留在原地待人裁(物化脚本据此拒绝生效)。"""
+    已自然结束、产物留在原地待人裁(物化脚本据此拒绝生效);预算 > 0
+    且量不到(零采样或 smaps_rollup 读不到)时,rc 改写为 5(独立
+    「未量到」码,#1868 P1-2:无证据即无话,量具自身失败 = 中止)。"""
     env = dict(os.environ, **(env_extra or {}))
-    peaks = {"anon_kb": 0, "dirty_file_kb": 0, "k3p_kb": 0, "rss_kb": 0,
-             "hwm_kb": 0, "samples": 0}
+    peaks = {"anon_kb": 0, "dirty_kb": 0, "k3p_kb": 0, "rss_kb": 0,
+             "hwm_kb": 0, "samples": 0, "rollup_seen": 0, "degraded": 0}
     t0 = time.time()
     out_fh = open(stdout_file, "wb") if stdout_file is not None else None
     proc = subprocess.Popen(cmd, cwd=cwd, env=env,
-                            stdout=out_fh or subprocess.DEVNULL,
-                            stderr=subprocess.STDOUT,
+                            stdout=out_fh,
+                            stderr=subprocess.STDOUT if out_fh is not None else None,
                             start_new_session=True)
     stop = threading.Event()
     th = threading.Thread(target=_sampler, args=(proc.pid, stop, peaks),
@@ -201,17 +250,46 @@ def run_and_measure(cmd: list[str], *, source: str, segment: str,
             pass
         proc.wait()
         rc = 124
+    except KeyboardInterrupt:
+        # 子进程在新会话里收不到终端 SIGINT(#1868 P2-5):Ctrl-C 落在本进程,
+        # 必须显式 killpg,否则重建成为孤儿继续跑。收尾照常写小票(rc=130),
+        # 再把 KeyboardInterrupt 交回调用方。
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        proc.wait()
+        stop.set()
+        th.join(timeout=3)
+        if out_fh is not None:
+            out_fh.close()
+        elapsed = round(time.time() - t0, 1)
+        if out_path is not None:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps({
+                "child_rc": None, "source": source, "segment": segment,
+                "budget_mb": budget_mb,
+                "code_version": git_code_version(cwd or Path.cwd()),
+                "ts": _dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+                "rc": 130, "elapsed_s": elapsed, "peaks": peaks,
+                "over": False, "interrupted": True,
+            }, ensure_ascii=False) + "\n")
+        raise
     stop.set()
     th.join(timeout=3)
     if out_fh is not None:
         out_fh.close()
     elapsed = round(time.time() - t0, 1)
+    # degraded(#1868 P1-2):采到进程但整轮一次 smaps_rollup 都没读到过 →
+    # K3' 证据不全(只剩 RssAnon 兜底),预算 > 0 时判 rc=5。舜间读失败
+    # 不算(见 _sampler 内注)。
+    if peaks["samples"] and not peaks["rollup_seen"]:
+        peaks["degraded"] = 1
     over = bool(budget_mb) and peaks["k3p_kb"] > budget_mb * 1024
     child_rc = rc
-    if over:
-        # 被测命令自己的退出码留档 child_rc;对外只报独立超预算码 4
-        # (fail-closed:超预算拒绝生效,即使命令本身也失败了)。
-        rc = EXIT_OVER_BUDGET
+    # _gate_rc:量不到(rc=5)优先于超预算(rc=4);被测命令自己的退出码
+    # 留档 child_rc(#1868 P2-3 物化脚本 FAIL 行要带上它)。
+    rc = _gate_rc(rc, peaks, budget_mb)
     ticket = {
         "child_rc": child_rc,
         "source": source,
@@ -255,10 +333,16 @@ def main(argv: list[str] | None = None) -> int:
         budget_mb=budget, out_path=Path(args.out), timeout_s=args.timeout,
         stdout_file=Path(args.stdout_file) if args.stdout_file else None)
     mb = peaks["k3p_kb"] / 1024.0
+    verdict = ""
+    if rc == EXIT_OVER_BUDGET:
+        verdict = " OVER-BUDGET"
+    elif rc == EXIT_UNMEASURED:
+        verdict = (" UNMEASURED(零采样或 smaps_rollup 读不到;"
+                   "无证据即无话,fail-closed #1868 P1-2)")
     print(f"[mem_ticket] {args.source}/{args.segment} k3p={mb:.0f}MB "
           f"rss={peaks['rss_kb'] / 1024:.0f}MB budget={budget}MB "
           f"rc={rc} elapsed={peaks['samples'] * SAMPLE_INTERVAL_S:.0f}s"
-          + (" OVER-BUDGET" if rc == EXIT_OVER_BUDGET else ""), flush=True)
+          + verdict, flush=True)
     return rc
 
 

@@ -20,7 +20,7 @@ SCRIPT = REPO / "scripts" / "materialize_source.sh"
 _STUB_PY = r'''#!/usr/bin/env bash
 printf '%s\n' "$@" >> "$T2_PY_LOG"
 case "$*" in
-  *--segment\ sentinel*) exit "${T2_SENTINEL_RC:-0}";;
+  *--segment\ sentinel*) echo "T2-SENTINEL-MARKER 20/20 sentinel report"; exit "${T2_SENTINEL_RC:-0}";;
   *mem_budget_mb*) echo 500; exit 0;;  # 预算预读(-c)恒 500
 esac
 if [ "$1" = "-c" ] || [[ "$*" == *--segment\ driver* ]]; then
@@ -266,3 +266,46 @@ def test_materialize_rollback_lists_strkeys_family():
     blob = SCRIPT.read_text(encoding="utf-8")
     assert '"$DATA_DIR/$FNAME".strkeys.lmdb.*' in blob       # rm -rf 行
     assert '-name "$FNAME.strkeys.lmdb.*"' in blob            # find 列举行
+
+
+def test_materialize_sentinel_output_reaches_script_stdout(tmp_path):
+    """#1868 P1-1:哨兵段输出(20/20 报告 / 失败原因)不许被量具外壳吞掉 ——
+    桩在哨兵分支打的标记必须出现在脚本 stdout 里(真实链路上是
+    mem_ticket 不传 --stdout-file 时继承调用方 stdout)。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out, sentinel_rc=1)
+    r = _run_script(env)
+    assert r.returncode == 1
+    assert "T2-SENTINEL-MARKER 20/20 sentinel report" in r.stdout
+
+
+def test_materialize_driver_over_budget_exit_4_mentions_child_rc(tmp_path):
+    """#1868 P2-3:rc=4 的 FAIL 行带 child_rc(下载失败别读成内存超预算);
+    小票不存在(桩不写)时降级为 -。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out, driver_rc=4)
+    r = _run_script(env)
+    assert r.returncode == 4
+    assert "超预算" in r.stderr
+    assert "child_rc=-" in r.stderr
+    assert "--sentinel" not in log.read_text()
+
+
+def test_materialize_stale_driver_out_not_replayed(tmp_path):
+    """#1868 P2-11:上一轮残留的 driver.out 不许当本轮证据打印(起跑前删)。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out, driver_rc=3)
+    tickets = tmp_path / "data" / "mem-tickets"
+    tickets.mkdir(parents=True)
+    (tickets / "driver.out").write_text("STALE-1868-OUTPUT\n")
+    r = _run_script(env)
+    assert "STALE-1868-OUTPUT" not in r.stdout + r.stderr
