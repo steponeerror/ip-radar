@@ -24,6 +24,7 @@ import { useI18n } from "../i18n";
 // #1079:署名表单一点(csvExport.ts 的 CSV_ATTRIBUTION),来源页按源名查表
 // 显示署名行,不复制第二份数据。
 import { CSV_ATTRIBUTION } from "../components/csvExport";
+import ResidueSection from "../components/ResidueSection";
 
 // 源页重设计(2026-10-17 grill 裁决)三级扫读结构:组头(可收起 button)→
 // 主行(单行 6 元素)→ 详情层(点行非控件区展开的 region)。页面第一用途 =
@@ -337,8 +338,13 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
   const [removeConfirmFor, setRemoveConfirmFor] = useState<string | null>(null);
   // #1797 评审 P1-2:移除在途标记(DELETE 要拿重扫锁、全量重扫、可能换池,
   // 期间确认区保留、双钮禁用,页面级扫描/刷新与该行的更新/开关一并禁用,
-  // 防止第二次移除或并发重扫把面板互相覆盖)。
+  // 防止第二次移除;反向(重扫在途时移除)由 rescanning 守卫/禁用
+  // (P2-b,review-1797-t4b-r2),两个请求在后端仍由 _RESCAN_LOCK 串行。
   const [removing, setRemoving] = useState<string | null>(null);
+  // #1799 单元 2:移除成功后重拉残留清单并提示「数据还在盘上」;
+  // lastRemoved 只记最近一次移除的源名(下一节顶的提示行)。
+  const [residueRefreshKey, setResidueRefreshKey] = useState(0);
+  const [lastRemoved, setLastRemoved] = useState<string | null>(null);
 
 
   // 401 = 会话失效 → 踢回登录页;其余错误走原错误文案路径。
@@ -561,11 +567,14 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
   // 409(评审 P1-1):信封 message 只说「文件已放回」,原因在字符串 detail
   // 里,两段一起显示;409 文案是后端英文原句,本地化另议(后端文案不在本页)。
   const handleRemoveConfirm = async (name: string) => {
-    if (removeConfirmFor !== name || removing != null) return;
+    if (removeConfirmFor !== name || removing != null || rescanning) return;
     setRemoving(name);
     try {
       setRescan(await removeSource(name));
       await fetchSources();
+      // #1799:源已移除但库族还在盘上 → 让残留一节重拉,并提示可清盘。
+      setResidueRefreshKey((k) => k + 1);
+      setLastRemoved(name);
     } catch (e) {
       const apiErr = e as ApiError;
       if (isUnauthorized(e)) { onUnauthorized(); return; }
@@ -921,6 +930,7 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                       两步确认,换行点击取消上一行确认态 */}
                                   {s.declared_in === "data" && removeConfirmFor !== s.name && (
                                     <button
+                                      disabled={rescanning}
                                       onClick={() => setRemoveConfirmFor(s.name)}
                                       className="rounded-md border border-red-400/40 px-2.5 py-1 text-xs text-red-400 transition-colors hover:bg-red-400/10"
                                     >
@@ -930,14 +940,14 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                   {s.declared_in === "data" && removeConfirmFor === s.name && (
                                     <>
                                       <button
-                                        disabled={removing === s.name}
+                                        disabled={removing === s.name || rescanning}
                                         onClick={() => { void handleRemoveConfirm(s.name); }}
                                         className="rounded-md border border-red-400/40 bg-red-400/10 px-2.5 py-1 text-xs font-semibold text-red-400 transition-colors hover:bg-red-400/20 disabled:cursor-not-allowed disabled:opacity-50"
                                       >
                                         {t("sources.removeConfirm")}
                                       </button>
                                       <button
-                                        disabled={removing === s.name}
+                                        disabled={removing === s.name || rescanning}
                                         onClick={() => setRemoveConfirmFor(null)}
                                         className="rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
                                       >
@@ -1178,6 +1188,14 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
           )}
         </div>
       </div>
+
+      {/* #1799 单元 2:已移除源的残留清盘(design-T5 D 节衔接:移除成功后
+          重拉清单 + 节顶提示;enabled 为假或清单为空时节不渲染)。 */}
+      <ResidueSection
+        onUnauthorized={onUnauthorized}
+        refreshKey={residueRefreshKey}
+        lastName={lastRemoved}
+      />
     </section>
   );
 }

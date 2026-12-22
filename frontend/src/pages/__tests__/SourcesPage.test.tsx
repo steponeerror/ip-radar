@@ -13,6 +13,7 @@ import {
   getKeyTypes,
   getSources,
   putAdminToken,
+  getResidue,
   removeSource,
   rescanSources,
   setKeyTypeEnabled,
@@ -76,6 +77,8 @@ vi.mock("../../api", async () => {
       applied: true, changed: [], not_applied_reason: null, files: [],
       pool: { attempted: false, rebuilt: true, mode: "shared", reason: null },
     }),
+    // #1799 单元 2:残留清单(缺省关 + 空,不出节;逐用例按需覆盖)
+    getResidue: vi.fn().mockResolvedValue({ enabled: false, residue: [] }),
   };
 });
 
@@ -1530,6 +1533,27 @@ describe("SourcesPage rescan (T4b)", () => {
     expect(getSources as Mock).toHaveBeenCalledTimes(callsBefore + 1);
   });
 
+  it("#1799: after a removal succeeds ResidueSection refetches and the still-on-disk hint shows", async () => {
+    (removeSource as Mock).mockResolvedValue(rescan({
+      files: [file({ file: "sources.d/one.yaml", status: "removed" })],
+    }));
+    vi.mocked(getResidue).mockResolvedValue({
+      enabled: true,
+      residue: [{
+        name: "datadir_one.csv",
+        entries: [{ path: "datadir_one.csv.lmdb.ptr", kind: "file", bytes: 8 }],
+        total_bytes: 8,
+      }],
+    });
+    await renderWithDataSource();
+    await screen.findByRole("button", { name: "Purge" });
+    const callsBefore = (getResidue as Mock).mock.calls.length;
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm removal" }));
+    await waitFor(() => expect(getResidue as Mock).toHaveBeenCalledTimes(callsBefore + 1));
+    expect(await screen.findByText(/Data for datadir_one is still on disk/)).toBeInTheDocument();
+  });
+
   it("a 409 from removeSource shows the envelope message and the detail reason separately, then restores the button (review P1-1)", async () => {
     // message 与 detail 是两个不同的字符串(message 只说文件已放回,原因在 detail)
     (removeSource as Mock).mockRejectedValue(Object.assign(
@@ -1561,6 +1585,36 @@ describe("SourcesPage rescan (T4b)", () => {
     d.resolve(rescan({ files: [file({ file: "sources.d/one.yaml", status: "removed" })] }));
     await screen.findByText("one.yaml");
     expect(await screen.findByRole("button", { name: "Rescan" })).toBeEnabled();
+  });
+
+  it("during an in-flight removal a second confirm click does not re-call removeSource and Refresh all is disabled (review P2-a)", async () => {
+    const d = deferred<RescanResult>();
+    (removeSource as Mock).mockReturnValue(d.promise);
+    await renderWithDataSource();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    const callsBefore = (removeSource as Mock).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
+    expect(removeSource).toHaveBeenCalledTimes(callsBefore + 1);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
+    expect(removeSource).toHaveBeenCalledTimes(callsBefore + 1);
+    expect(screen.getByRole("button", { name: /Refresh all/i })).toBeDisabled();
+    d.resolve(rescan({ files: [file({ file: "sources.d/one.yaml", status: "removed" })] }));
+    await screen.findByText("one.yaml");
+  });
+
+  it("while a rescan is in flight the remove entry is disabled and a pending confirm cannot fire (review P2-b/P2-c)", async () => {
+    const d = deferred<RescanResult>();
+    (rescanSources as Mock).mockReturnValue(d.promise);
+    await renderWithDataSource();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rescan" }));
+    const callsBefore = (removeSource as Mock).mock.calls.length;
+    const confirm = screen.getByRole("button", { name: "Confirm removal" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(removeSource).toHaveBeenCalledTimes(callsBefore);
+    d.resolve(rescan());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Rescan" })).toBeEnabled());
   });
 
   it("the panel is replaced (not stacked) by the next rescan", async () => {

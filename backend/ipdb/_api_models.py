@@ -457,6 +457,41 @@ class RescanResultOut(_Out):
     pool: PoolRecycleOut
 
 
+# ── 已移除源的残留清单与清盘(#1799 T5;形状与 _purge_removed_source.
+#    residue_items / purge_residue 的返回一致,path 相对数据目录)──
+class ResidueEntryOut(_Out):
+    """将要删的一个条目;kind 是 file / dir / link。"""
+    path: str
+    kind: str
+    bytes: int
+
+
+class ResidueItemOut(_Out):
+    """一个源文件名下的全部条目与合计字节。"""
+    name: str
+    entries: list[ResidueEntryOut]
+    total_bytes: int
+
+
+class ResidueListOut(_Out):
+    """GET /api/sources/residue;enabled 为假时 residue 恒空(不扫盘)。"""
+    enabled: bool
+    residue: list[ResidueItemOut]
+
+
+class PurgeIn(_Out):
+    """清盘请求体;缺省(无体)= 只列不删,apply=true 才删。"""
+    apply: bool = False
+
+
+class PurgeOut(_Out):
+    """清盘回应;applied 只在真删了时为真(幂等空转回假)。"""
+    name: str
+    applied: bool
+    entries: list[ResidueEntryOut]
+    total_bytes: int
+
+
 class KeyTypesStateOut(_Out):
     """按类型总开关状态(#1371,decisions.md 接口约定 3):GET/PATCH
     /api/sources/key-types 同构回应;三键齐全、bool,缺块 = 全开。"""

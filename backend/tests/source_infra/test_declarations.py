@@ -1315,11 +1315,6 @@ def test_data_dir_non_utf8_file_skipped_and_recorded(tmp_path, patched_dirs):
                for e in errs)
 
 
-# P1-2:header: true 配空样例(input: "" + expect: [])不能在 build()
-# 的 splitlines()[0] 抛 IndexError(不在错误清单路上);要收成正常的
-# RuntimeError(仓内语义)。
-
-
 # P2-6:空 YAML 文件(doc is None)两个目录都记错,不静默跳过。
 
 def test_empty_yaml_file_recorded_not_silent(tmp_path, patched_dirs):
@@ -1416,9 +1411,6 @@ def test_csv_header_with_skip_lines_wiring(tmp_path, patched_dirs):
 
 # P2-2:仓内对仓内的 filename 撞名接线(名字不同、数据文件相同)。
 
-
-# P2-2:仓内对仓内的 filename 撞名接线(名字不同、数据文件相同)。
-
 def test_filename_two_repo_declarations_same_wiring(tmp_path, patched_dirs):
     repo, _data = patched_dirs
     _write(repo, "a.yaml", VALID_IP_LIST.replace(
@@ -1449,6 +1441,38 @@ def test_explicit_null_optional_field_uses_base_default(tmp_path, null_field):
 
 # ── #1814:真表头核对、列名运行时对照与丢行统计 ────────────────────
 
+
+
+# Q23(task-T6 R3):extra: 分组下的映射带 split——split 产出的列表
+# 值不能把 values_covered 这个 set 炸成 TypeError(unhashable type:
+# 'list'),--validate 要正常通过且样例对拍通过。对照:native_categories
+# 上的 split 本来就 OK(不在 extra 分组下)。
+
+def test_extra_split_mapping_extra_values_covered_hashable(tmp_path):
+    """Q23(task-T6 R3):extra: 分组下的映射带 split——split 产出的列表值
+    会进 values_covered 这个 set,不先规范成可哈希,_sample_errors 在
+    values_covered.add 上炸 TypeError(unhashable type: 'list'),校验
+    器把它整包吞成「编译/样例执行失败」而不是逐条报样例错误。对照:
+    native_categories 上的 split 本来就 OK(不在 extra 分组下)。"""
+    import yaml
+    text = VALID_CSV.replace(
+        'extra:\n      score: {from: score, type: int}',
+        'extra:\n      score: {from: score, type: int}\n'
+        '      tag: {from: tags, split: "|"}')
+    # expect 里 extra.tag 真带 split 产出的列表值,且样例要整体对上,
+    # _sample_errors 才会走到 values_covered。
+    for a, b in [
+        ('extra: {threat: malware, type: c2, score: 85}',
+         'extra: {threat: malware, type: c2, score: 85, tag: [c2, botnet]}'),
+        ('extra: {threat: scanner, type: bruteforce, score: 42}',
+         'extra: {threat: scanner, type: bruteforce, score: 42, tag: [scanner]}'),
+    ]:
+        text = text.replace(a, b)
+    p = _write(tmp_path, "decl.yaml", text)
+    doc = yaml.safe_load(text)
+    cls, _ = _compile_valid(text, p)
+    errs = decl._sample_errors(doc, p, cls)
+    assert errs == [], errs
 def test_real_header_column_swap_binds_by_name(tmp_path):
     """真文件表头把 threat 与 tags 两列对调:声明按名字写,取值仍按
     名字对(改前按样例里的位置取,读到错的列)。"""
