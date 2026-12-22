@@ -104,9 +104,9 @@ def test_budget_env_non_integer_exits_with_message(monkeypatch):
 
 
 def test_gate_rc_unmeasured_fails_closed():
-    """量不到 = 独立码 5(#1868 P1-2 / 第五轮判据):子进程未被读到过
-    (proc_samples < 1,非 shell 进程没被读到)或 degraded 都判红;超预算 =
-    证据子进程 VmHWM > 预算 → 4(与轮数无关);预算 0(关闸/普查)不判,
+    """量不到 = 独立码 5(#1868 P1-2 / 第五轮判据):树内没读到非 shell 工作进程
+    (proc_samples < 1)或 degraded 都判红;超预算 =
+    证据工作进程 VmHWM > 预算 → 4(与轮数无关);预算 0(关闸/普查)不判,
     rc 原样透传。"""
     g = mem_ticket._gate_rc
     # 没读到任何子进程:proc_samples=0,measured_pid=None

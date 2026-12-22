@@ -194,7 +194,7 @@ else
     printf '%s' "${_v:--}"
   }
   if [ "$_driver_rc" -eq 4 ]; then
-    echo "FAIL: 驱动段内存超预算(证据子进程 VmHWM > 生效预算 $(_ticket_budget_of "$TICKET_DIR/driver.json")MB[预读透传 ${MEMBUDGET}MB 按解析链生效];K3' 三分量同一时刻相加 ≤ 常驻 ≤ VmHWM,HWM 判线涵盖 K3',见 $TICKET_DIR/driver.json;child_rc=$(_child_rc_of "$TICKET_DIR/driver.json")=被测命令自身退出码,别把命令失败读成超预算):拒绝生效(rc=4,独立超预算码 #1864/#1868 第五轮判据);产物保留待人裁" >&2
+    echo "FAIL: 驱动段内存超预算(证据工作进程 VmHWM > 生效预算 $(_ticket_budget_of "$TICKET_DIR/driver.json")MB[预读透传 ${MEMBUDGET}MB 按解析链生效];K3' 三分量同一时刻相加 ≤ 常驻 ≤ VmHWM,HWM 判线涵盖 K3',见 $TICKET_DIR/driver.json;child_rc=$(_child_rc_of "$TICKET_DIR/driver.json")=被测命令自身退出码,别把命令失败读成超预算):拒绝生效(rc=4,独立超预算码 #1864/#1868 第五轮判据);产物保留待人裁" >&2
     exit 4
   fi
   if [ "$_driver_rc" -eq 5 ]; then

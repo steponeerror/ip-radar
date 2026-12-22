@@ -17,8 +17,9 @@
     全路径读数,台账里口径如实标 rebuild-only,不冒充全路径;两处都拿不到
     原始件的源记 SKIP(写明原因)。网络抖动时可用 --rebuild-only 直接走
     兜底车道,不在下载重试上耗时间。
-  - 台账数:K3'(匿名页与私有脏页取大 + 共享脏页,判线数)、RSS(1975
-    硬线口径)、耗时;三峰都来自 mem_ticket 小票。
+  - 台账数:判线数 = VmHWM(内核常驻峰值,文件映射页算在内,#1868 第六轮
+    口径,所有者 2026-12-23 裁);K3'(匿名页与私有脏页取大 + 共享脏页)、
+    RSS(1975 硬线口径)、耗时照量照记只进台账;三峰都来自 mem_ticket 小票。
   - 预算闸在本普查里关掉(IP_RADAR_MEM_BUDGET_MB=0):普查的任务是把存量
     越线源量出来,不是拒绝它们生效。
 
@@ -83,10 +84,14 @@ def sampled_ok(r: dict) -> bool:
     进程(非 shell,comm 属 shell 的不算)被读到 ≥1 次(旧记录退回
     elapsed ≥1s)、重建行数 > 0、且重建命令自身成功(child_rc 不是 0 也
     不是 None 的 = 守卫拒 / 命令失败,读到的内存只是失败进程的,不进
-    覆盖数);0 行 = 数据面没建任何键,量到也只是空进程的内存。"""
-    if r.get("rebuild_rows") == 0:
-        return False
+    覆盖数);0 行 = 数据面没建任何键,量到也只是空进程的内存——但重建
+    命令自身成功(child_rc == 0)时的 0 行不算空转:带键源的家族库本来
+    就是 0 行、键落在 strkeys 键库(实测 phishdestroy 重建 OK 0 但
+    keys=1231006 committed,#1868 第七轮),这种记录是真读数。"""
     child_rc = r.get("child_rc")
+    rebuilt_ok = child_rc == 0  # 旧记录无 child_rc 键时不算重建成功
+    if r.get("rebuild_rows") == 0 and not rebuilt_ok:
+        return False
     if child_rc is not None and child_rc != 0:
         return False
     if r.get("proc_samples") is not None:
@@ -317,7 +322,8 @@ def write_md(path: Path, recs: list) -> None:
     measured = [r for r in recs if r.get("k3p_kb") and sampled_ok(r)]
     unmeasured = [r for r in recs
                   if not (r.get("k3p_kb") and sampled_ok(r))]
-    measured.sort(key=lambda r: -r["k3p_kb"])
+    # 判线数 VmHWM(hwm_kb,#1868 第六轮 P2-3):旧记录无此列时退回 K3′ 排序。
+    measured.sort(key=lambda r: -(r.get("hwm_kb") or r["k3p_kb"]))
     lines = [
         "# 全池物化内存峰值普查(mem_pool_survey,#1864)",
         "",
@@ -328,8 +334,8 @@ def write_md(path: Path, recs: list) -> None:
         # 进程被量到,非重建段读数;真值看兜底列。
         "「全路径 K3' ≈21 / RSS ≈34、rc=1」的行(仅旧记录)= materialize_source.sh 外壳 bash 的预算预读进程读数,非重建段;真值看兜底列(#1868 P2-5;第五轮判据下 shell 采样不算,新记录无此行)。",
         "",
-        "| 源 | K3' MB | anon MB | 私有+共享脏页 MB | RSS MB | 口径 | 重建行 | 耗时 s | rc | 带键 | 时间 |",
-        "|---|---:|---:|---:|---:|---|---:|---:|---:|---|---|",
+        "| 源 | VmHWM MB | K3' MB | anon MB | 私有+共享脏页 MB | RSS MB | 口径 | 重建行 | 耗时 s | rc | 带键 | 时间 |",
+        "|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---|---|",
     ]
     # dirty_kb:列名与量法一致(#1868 P1-4,= Private_Dirty + Shared_Dirty;
     # 内核把匿名页计入 Private_Dirty,不是纯文件页分量)。旧记录用
@@ -337,8 +343,10 @@ def write_md(path: Path, recs: list) -> None:
     def _dirty(r: dict) -> int:
         return r.get("dirty_kb") or r.get("dirty_file_kb") or 0
     for r in measured:
+        # 旧记录无 hwm_kb 时该格记「-」(#1868 第六轮 P2-3)。
+        hwm_cell = (f"{r['hwm_kb'] / 1024:.0f}" if r.get("hwm_kb") else "-")
         lines.append(
-            f"| {r['source']} | {r['k3p_kb'] / 1024:.0f} |"
+            f"| {r['source']} | {hwm_cell} | {r['k3p_kb'] / 1024:.0f} |"
             f" {r.get('anon_kb', 0) / 1024:.0f} |"
             f" {_dirty(r) / 1024:.0f} |"
             f" {r.get('rss_kb', 0) / 1024:.0f} | {r['scope']} |"
@@ -347,12 +355,15 @@ def write_md(path: Path, recs: list) -> None:
             f" {'是' if r['has_keys'] else '否'} | {r['ts'][:16]} |")
     for r in unmeasured:
         note = ""
-        if r.get("k3p_kb") and r.get("rebuild_rows") == 0:
+        child_rc = r.get("child_rc")
+        if child_rc is not None and child_rc != 0:
+            note = f"(未量:被测命令自身失败 child_rc={child_rc},#1868 第六轮 P2-3)"
+        elif r.get("k3p_kb") and r.get("rebuild_rows") == 0:
             note = "(重建 0 行,数据面守卫拒/空数据,量到也不计读数,#1868 第四轮 P1-D)"
         elif r.get("k3p_kb"):
             note = "(未量:非 shell 重建进程未被读到(comm 属 shell 的不算)或旧记录 elapsed<1s,#1868 第五/六轮判据/P1-A)"
         lines.append(
-            f"| {r['source']} | 未量{note} | - | - | - | {r['scope']} |"
+            f"| {r['source']} | 未量{note} | - | - | - | - | {r['scope']} |"
             f" - | {r['rc']} | {'是' if r['has_keys'] else '否'} | {r['ts'][:16]} |")
     lines += ["", f"已量 {len(measured)} 条 / 未量 {len(unmeasured)} 条记录。"]
     path.write_text("\n".join(lines) + "\n")

@@ -92,5 +92,49 @@ def test_sampled_ok_new_criterion():
     assert not mem_pool_survey.sampled_ok({"proc_samples": 4, "rebuild_rows": None, "child_rc": 1})
     assert mem_pool_survey.sampled_ok({"proc_samples": 4, "rebuild_rows": 3, "child_rc": 0})
     assert mem_pool_survey.sampled_ok({"proc_samples": 1, "rebuild_rows": 3, "child_rc": None})
+    # 第七轮:重建命令自身成功(child_rc=0)的 0 行不算空转——带键源
+    # 家族库本来 0 行、键在 strkeys 键库(phishdestroy OK 0 keys=1231006)
+    assert mem_pool_survey.sampled_ok({"proc_samples": 1701, "rebuild_rows": 0, "child_rc": 0})
+    assert not mem_pool_survey.sampled_ok({"proc_samples": 5, "rebuild_rows": 0, "child_rc": 1})
+    assert not mem_pool_survey.sampled_ok({"proc_samples": 5, "rebuild_rows": 0})
     assert mem_pool_survey.sampled_ok({"elapsed_s": 1.5})
     assert not mem_pool_survey.sampled_ok({"elapsed_s": 0.3})
+
+
+def test_write_md_has_vmhwm_column_sorted_and_child_rc_branch(tmp_path):
+    """write_md(#1868 第六轮 P2-3):表带 VmHWM 列并按它排序;被测命令
+    自身失败(child_rc≠0)的记录有专门的未量说明,不再落进「非 shell
+    重建进程未被读到」那句(jp 兜底守卫拒那条会覆盖手改台账)。"""
+    recs = [
+        {"source": "a", "k3p_kb": 300 * 1024, "hwm_kb": 400 * 1024,
+         "anon_kb": 300 * 1024, "rss_kb": 400 * 1024, "scope": "rebuild-only",
+         "rebuild_rows": 3, "elapsed_s": 1.0, "rc": 0, "has_keys": True,
+         "ts": "2026-12-23T05:00:00", "child_rc": 0, "proc_samples": 5},
+        {"source": "b", "k3p_kb": 500 * 1024, "hwm_kb": 600 * 1024,
+         "anon_kb": 500 * 1024, "rss_kb": 600 * 1024, "scope": "rebuild-only",
+         "rebuild_rows": 3, "elapsed_s": 1.0, "rc": 0, "has_keys": True,
+         "ts": "2026-12-23T05:00:00", "child_rc": 0, "proc_samples": 5},
+        # 守卫拒:有 k3p 读数但 child_rc=1
+        {"source": "jp", "k3p_kb": 20 * 1024, "hwm_kb": 21 * 1024,
+         "scope": "rebuild-only", "rebuild_rows": None, "elapsed_s": 0.4,
+         "rc": 0, "has_keys": False, "ts": "2026-12-23T05:00:00",
+         "child_rc": 1, "proc_samples": 4},
+        # 旧记录无 hwm_kb:列记「-」
+        {"source": "old", "k3p_kb": 100 * 1024, "scope": "rebuild-only",
+         "rebuild_rows": 3, "elapsed_s": 1.0, "rc": 0, "has_keys": False,
+         "ts": "2026-12-23T05:00:00", "proc_samples": 5},
+    ]
+    out = tmp_path / "survey.md"
+    mem_pool_survey.write_md(out, recs)
+    text = out.read_text()
+    header = text.splitlines()[5]
+    assert header.index("VmHWM MB") < header.index("K3' MB")
+    rows = [ln for ln in text.splitlines() if ln.startswith("| ") and "---" not in ln]
+    order = [ln.split("|")[1].strip() for ln in rows[1:]]
+    # 按 VmHWM 降序:b(600) > a(400);old 无 hwm 记「-」
+    assert order == ["b", "a", "old", "jp"] or order[:2] == ["b", "a"]
+    old_row = next(ln for ln in text.splitlines() if ln.startswith("| old "))
+    assert "| - | 100 |" in old_row
+    jp_row = next(ln for ln in text.splitlines() if ln.startswith("| jp "))
+    assert "被测命令自身失败 child_rc=1" in jp_row
+    assert "非 shell 重建进程未被读到" not in jp_row

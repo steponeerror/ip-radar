@@ -113,7 +113,7 @@ def sample_interval_s() -> float | None:
 
 
 EXIT_OVER_BUDGET = 4
-EXIT_UNMEASURED = 5   # 量不到(有效采样不足或 smaps_rollup 读不到):fail-closed
+EXIT_UNMEASURED = 5   # 量不到(树内没读到非 shell 工作进程,或 smaps_rollup 读不到):fail-closed
 DEFAULT_BUDGET_MB = 500
 # 「量到」的判据下限(#1868 第五轮改判据):树内被读到的进程里至少有
 # 一个不是 shell(comm ∈ {bash, sh, dash, zsh, ash} 的不算),被读到
@@ -262,7 +262,7 @@ def _sampler(root_pid: int, stop: threading.Event, peaks: dict[str, int],
                 saw_any = True
                 seen_nonshell = True
                 if roll is not None:
-                    # 成功读到过一次就算全有证据;进程退出舜间的不动读
+                    # 成功读到过一次就算全有证据;进程退出瞬间的不动读
                     # (文件消失 → OSError)不算 degraded,否则每轮收尾
                     # 都会误报(#1868 实测)。
                     peaks["rollup_seen"] = 1
@@ -342,10 +342,10 @@ def run_and_measure(cmd: list[str], *, source: str, segment: str,
     段要解析 filename=/has_keys= 等键值行);缺省继承调用方 stdout(哨兵
     段的 20/20 报告与失败原因要实时进物化日志,#1868 P1-1)。
 
-    预算 > 0 且证据子进程 VmHWM 超预算时,rc 改写为 4(独立超预算码,
-    与轮数无关,#1868 第五轮判据),被测进程已自然结束、产物留在原地待人
-    裁(物化脚本据此拒绝生效);预算 > 0 且子进程一次都没被读到(或
-    smaps_rollup 读不到)时,rc 改写为 5(独立「未量到」码,#1868 P1-2 /
+    预算 > 0 且证据工作进程(树内被读到的非 shell 进程)VmHWM 超预算
+    时,rc 改写为 4(独立超预算码,与轮数无关,#1868 第五轮判据),被测
+    进程已自然结束、产物留在原地待人裁(物化脚本据此拒绝生效);预算 > 0
+    且树内一次都没读到非 shell 工作进程(或 smaps_rollup 读不到)时,rc 改写为 5(独立「未量到」码,#1868 P1-2 /
     P1-A:无证据即无话,量具自身失败 = 中止)。"""
     env = dict(os.environ, **(env_extra or {}))
     # interval_s 显式给定优先;否则 env 覆盖档,再否则 None = 自适应缺省。
@@ -409,7 +409,7 @@ def run_and_measure(cmd: list[str], *, source: str, segment: str,
     peaks["elapsed_s"] = elapsed   # 摘要行用真实墙钟(自适应周期下 samples×周期不再成立)
     # degraded(#1868 P1-2):读到过子进程但整轮一次子进程 smaps_rollup
     # 都没读到过 → K3' 证据不全(只剩 RssAnon 兜底),预算 > 0 时判 rc=5。
-    # 舜间读失败不算(见 _sampler 内注)。判据字段语义见
+    # 瞬间读失败不算(见 _sampler 内注)。判据字段语义见
     # MIN_EFFECTIVE_SAMPLES(#1868 第五轮:非 shell 进程被读到 ≥1 次即量到)。
     if peaks["proc_samples"] and not peaks["rollup_seen"]:
         peaks["degraded"] = 1

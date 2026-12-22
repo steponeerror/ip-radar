@@ -657,6 +657,11 @@ SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
     # (#1045 评审 P2-1)曾有 scripts/contrast_scan.py 的「N 个情报源举报」例外;
     # 自检串改成从夹具取数(f"{OBS_HASH['reporting_source_count']} 个情报源举报")
     # 后源码里不再有阿拉伯数字字面量命中,例外已删,免得它悄悄放过以后新写的句子。
+    "doc/SOURCE-ADMISSION.md": (
+        (r"下面 \d+ 个源实测",
+         "#1864 §1.7 每源物化预算越线源个数(实测 VmHWM ≥ 500 MB,随重测变动),"
+         "非登记表源总数(#1868 第七轮)。"),
+    ),
     "doc/GLOSSARY.md": (
         (r"≥2 个源被它包含比例",
          "eval「疑似共同上游」算法定义(≥2 是包含比例阈值),非源总数。"),
