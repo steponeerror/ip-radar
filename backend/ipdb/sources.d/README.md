@@ -1,9 +1,11 @@
 # sources.d — 源声明文件目录(#1795)
 
 一源一 YAML 文件,注册表在发现期读取并编译成与 Python 源类同构的
-`IpListSource` / `CsvSource` 实例。**本目录只放 README,不放 `.yaml`**——
-本票(T1)只交付加载器;现有源迁 YAML 是 T2(#1798),运行时热加减是
-T4(#1797)。本目录任一文件校验失败 = 启动即炸(与元数据契约违规同级)。
+`IpListSource` / `CsvSource` 实例。**本目录目前只放 README,不放
+`.yaml`**(现有源自带源不迁 YAML——T2 已砍);公开源以后也用声明
+文件,放这里走 PR;运行期加减在数据目录 `sources.d/`,见下文
+「运行期:重新扫描与移除(#1797)」。本目录任一文件校验失败 =
+启动即炸(与元数据契约违规同级)。
 
 自检命令(只读,不下载不重建):
 
@@ -26,7 +28,7 @@ T4(#1797)。本目录任一文件校验失败 = 启动即炸(与元数据契约�
 | `category` | 是 | `threat` / `asset` / `geo_asn` / `other` |
 | `reliability` | 是 | 数值,须等于现有 Python 源已用的档位(动态取,不写死) |
 | `provenance_tier` | 是 | `A` / `B` / `C` |
-| `publisher` | 是 | 非空字符串 |
+| `publisher` | 是 | 非空字符串、不带首尾空白;与源名不同的 publisher 至少要有两个源在用,只有一个源时写成与 `name` 相同(单人独占一个 publisher 名 = 发布者声明违规,`--validate` 查不出,服务启动到一半才炸;机构名放 `attribution.name`) |
 | `attribution` | 是 | `{name, url}`,都非空字符串,无其他键 |
 | `data_license` | 是 | 许可闭集成员(同 `scripts/check_data_license.py`) |
 | `authoritative_for` | 否 | 字符串列表;每项在 `_evidence.ALL_KNOWN` 里或以 `extra` 开头 |
@@ -54,7 +56,8 @@ stale_days: 1                    # 整数 ≥1
 category: threat                 # threat|asset|geo_asn|other
 reliability: 0.55                # 必须等于现有 Python 源已用的档位
 provenance_tier: C               # A|B|C
-publisher: example.org           # 非空
+publisher: example_blocklist     # 与源名不同的 publisher 至少要两个源
+                                 # 在用;只有一个源时写成与 name 相同
 attribution:                     # {name, url} 都非空
   name: Example Lists
   url: https://example.com/about
@@ -124,7 +127,7 @@ stale_days: 2
 category: threat
 reliability: 0.60
 provenance_tier: B
-publisher: Example Feeds
+publisher: example_csv_feed
 attribution: {name: Example Feeds, url: "https://example.com/feeds"}
 data_license: MIT
 fields: ["is_malicious"]
@@ -196,11 +199,31 @@ sample:
 | `header` | 布尔,缺省 `true`;`true` 时表头行 = 样例 `input` 的第 `skip_lines` 行;无表头文件用 `header: false` + `names`(与 `header: true` 互斥,`names` 各项非空且互不相同) |
 | `skip_lines` | 整数 ≥0,缺省 0;编译后与表头行一并跳过(生效值 = `skip_lines + (header ? 1 : 0)`) |
 | `ip_column` | 必填;0 起列号或列名;不许再当映射来源 |
-| `columns` | 目标 → 列(纯改名)或选项映射;目标必须是 `Evidence` 字段或 `extra:` 分组;下划线开头 / `native_types` / `extra` / `reliability` 不许当目标;`verdict` / `classification_type` 只许带 `values` 值表(表外回落声明值,原文自动留 `extra.<原列名>`);`date` 只许 `first_seen` / `last_seen` / `domain_reg_date`(strptime 格式串或 `epoch` / `epoch_ms`);`split` 用于列表字段(必写)或 extra 键;`values` / `date` 不许写在 extra 分组键上;`min` 只许整数目标(转不了整数、小于门槛或空格子丢行,行太短照收不写);写了选项时 `from` 之外最多再一个选项 |
+| `columns` | 目标 → 列(纯改名)或选项映射;目标必须是 `Evidence` 字段或 `extra:` 分组;下划线开头 / `native_types` / `extra` / `reliability` 不许当目标;`verdict` / `classification_type` 只许带 `values` 值表(表外回落声明值,原文自动留 `extra.<原列名>`);`date` 只许 `first_seen` / `last_seen` / `domain_reg_date`(strptime 格式串或 `epoch` / `epoch_ms`);`split` 用于列表字段(必写)或 extra 键——**目前只能用在原生列表字段上,写在 `extra:` 下校验会报 `TypeError: unhashable type: 'list'`**(R3,修复合入后删这半句);`values` / `date` 不许写在 extra 分组键上;`min` 只许整数目标(转不了整数、小于门槛或空格子丢行,行太短照收不写);写了选项时 `from` 之外最多再一个选项 |
 | `extra:` 分组 | 键任意(`indicator_stix_id` / `group_stix_id` / `retention` 保留键除外);`type: int/float/bool` 只给这里用 |
 | `empty_values` | 字符串列表,缺省 `[""]`;格子去空白后命中算空,不写字段 |
 | `unmapped` | `keep`(缺省,没映射的列按原列名进 `extra`)/ `drop` |
 | `include_reliability` | 布尔,缺省 `false`;`true` 时每行证据多一个 `reliability` 键,值 = 声明的 `reliability` |
+
+## 自动出草稿(#1815)
+
+写新声明前可以让命令帮你把机械的部分先填好(只读本地样例文件、只打印
+到屏幕,不下载、不写任何文件;存不存、改不改由人决定):
+
+    python -m ipdb._declarations --draft <样例文件> [--rows N]
+
+能自动填的只有分隔符、有没有表头、IP 列和 `sample` 段(表头 + 前 5 行
+数据,`expect` 是拿临时 `classification_type: "other"` /
+`verdict: "informational"` 真跑解析的结果);治理字段(name、url、许可
+等)全部是 `# TODO(人填)` 注释,原样存盘会被校验器拦下。像日期但不是
+ISO 写法的格子草稿会自动加双引号,不会变成时间对象。人改了
+`classification_type` / `verdict` / `csv` 段之后,重算样例不用重跑
+`--draft`(会冲掉人改过的注释),用:
+
+    python -m ipdb._declarations --expect-for <草稿文件>
+
+它只打印重算后的 `sample:` 段,由人贴回草稿(打印整份会丢人写的注释)。
+两个命令都只写标准输出;读不了文件 / YAML 解析不了退出码 1。
 
 其他硬规则:字段目标类型自动取自 `Evidence` 类型标注(严格整数,`1_0`
 不认、前导零声明后变数);列名必须在表头或 `names` 里(拼错 = 校验失败);
@@ -228,3 +251,44 @@ omissions`:保留多少行——是解析保留数,不等于入库数,噪声闸�
 字段省略(空格子、转不了类型)只计数不打明细;整行空白不计数、不算
 丢行;行太短导致的省略不计数。**私源到几十万行时先量一次全文走查的耗时**
 (报告没量;多走一遍的代价是每行一次 `parse_row`)。
+
+## 运行期:重新扫描与移除(#1797)
+
+运行期加减只对**数据目录** `sources.d/` 开放(容器里是数据卷
+`ipradar-data` 里的 `/app/data/sources.d/`,不走 docker 的开发机是
+`backend/data/sources.d/`;目录要自己建,容器用户 uid 10001 要能写)。
+数据目录是叠加,不替换仓内源;数据目录里的源一律按**私源**处理,匿名
+查询与 key 的缺省集合都不带它,要在管理台 API Keys 里先关掉那把 key
+的「全部源」开关(关掉才出现逐源勾选框,且关掉后这把 key 的源清单
+写死,以后新加的源要再勾一次),再勾上这个源才查得到。`.py` 源也能放数据目录:`IP_RADAR_DATA_PY_SOURCES`
+恰好等于 `0` 才关,其余值或缺省都开;`IP_RADAR_PUBLIC_DEMO` 恰好等于
+`1`(公开演示模式)一律不加载。加载 `.py` 就是运行数据目录里的代码,
+权限与服务进程相同;每个导入 `ipdb` 的进程(批查询工作进程、重建子
+进程、评估脚本、`--validate`)都会跟着加载一遍;数据目录侧不写
+`__pycache__`。
+
+- 触发:手动(来源页「重新扫描」按钮或 `POST /api/sources/rescan`),
+  不做文件监听;连点不并发,名单没变就什么都不做。
+- 结果按文件判好坏,七种状态:新增 / 已更新 / 未变 / 有错，未生效 /
+  已移除 / 被同名源顶替 / 已跳过;单文件出错只记错、不拦启动,上一版
+  好的定义继续跑;跨文件约束(`republishes`、发布者声明)不过 = 整批
+  不生效,盘上那个状态重启也起不来,先修再重启。
+- 移除(来源页「移除」或 `DELETE /api/sources/{name}`)= 把文件搬进
+  `sources.d.removed/<UTC 时间戳>-<内容 sha256 前 8 位>-<原文件名>`
+  再重新扫描;查询立刻看不到这个源,数据留盘。
+- 细节(七种状态逐条、字段映射、丢行统计、`--validate` 自检)见手册
+  第 6 章「用声明文件加源(不写代码)」与「运行期重新扫描、移除与清盘」。
+
+## 清盘(#1799)
+
+(随 #1799 合入后生效,合入时删掉这句)已移除源留在盘上的原始文件与
+库族文件(这个源建库时写出的全部数据文件),用两条管理路由显式清:`GET /api/sources/residue` 只列不删;
+`POST /api/sources/residue/<源文件名>/purge` 请求体 `{"apply": true}`
+才删,缺省只列。四种拒绝:对象还在注册表里(409)、只有裸原始文件而
+旁边没有库族文件(404)、名字不合法(400)、开关关着(403)。开关
+`IP_RADAR_SOURCE_PURGE_ENABLED`:恰好 `0` 全关,恰好 `1` 全开,不设时
+公开演示模式关、其他部署开。清盘后仍保留四样证据:`hash-retention/
+raw/<源名>/`、`alerts.db` 历史行、运营台账、评估历史。来源页只列旁边
+有库族文件的残留;只剩裸原始文件的留给命令行
+`python -m ipdb._purge_removed_source <源文件名>`(先 dry-run,再
+`--apply`)。
