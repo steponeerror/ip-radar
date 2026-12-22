@@ -24,6 +24,7 @@ import { useI18n } from "../i18n";
 // #1079:署名表单一点(csvExport.ts 的 CSV_ATTRIBUTION),来源页按源名查表
 // 显示署名行,不复制第二份数据。
 import { CSV_ATTRIBUTION } from "../components/csvExport";
+import ResidueSection from "../components/ResidueSection";
 
 // 源页重设计(2026-10-17 grill 裁决)三级扫读结构:组头(可收起 button)→
 // 主行(单行 6 元素)→ 详情层(点行非控件区展开的 region)。页面第一用途 =
@@ -339,6 +340,10 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
   // 期间确认区保留、双钮禁用,页面级扫描/刷新与该行的更新/开关一并禁用,
   // 防止第二次移除或并发重扫把面板互相覆盖)。
   const [removing, setRemoving] = useState<string | null>(null);
+  // #1799 单元 2:移除成功后重拉残留清单并提示「数据还在盘上」;
+  // lastRemoved 只记最近一次移除的源名(下一节顶的提示行)。
+  const [residueRefreshKey, setResidueRefreshKey] = useState(0);
+  const [lastRemoved, setLastRemoved] = useState<string | null>(null);
 
 
   // 401 = 会话失效 → 踢回登录页;其余错误走原错误文案路径。
@@ -566,6 +571,9 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
     try {
       setRescan(await removeSource(name));
       await fetchSources();
+      // #1799:源已移除但库族还在盘上 → 让残留一节重拉,并提示可清盘。
+      setResidueRefreshKey((k) => k + 1);
+      setLastRemoved(name);
     } catch (e) {
       const apiErr = e as ApiError;
       if (isUnauthorized(e)) { onUnauthorized(); return; }
@@ -1178,6 +1186,15 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
           )}
         </div>
       </div>
+
+      {/* #1799 单元 2:已移除源的残留清盘(design-T5 D 节衔接:移除成功后
+          重拉清单 + 节顶提示;enabled 为假或清单为空时节不渲染)。 */}
+      {lastRemoved != null && (
+        <p role="note" className="text-xs text-amber-400">
+          {t("sources.residue.stillOnDisk", { name: lastRemoved })}
+        </p>
+      )}
+      <ResidueSection onUnauthorized={onUnauthorized} refreshKey={residueRefreshKey} />
     </section>
   );
 }
