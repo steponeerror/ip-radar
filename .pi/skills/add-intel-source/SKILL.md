@@ -25,15 +25,40 @@ contract, and the merge maps — read them alongside this skill when implementin
 
 ## The 5-minute mental model
 
-1. **A source is one Python file** in `backend/ipdb/_sources/`. Drop it in, it's
-   live — discovery needs no registry list, no decorator, no import. **But correct
-   fusion/category behavior still needs in-file metadata declaration (category /
-   reliability / authoritative_for, see Phase 3 step 6); discovery alone leaves a
-   source silently miscategorized.** A plain IP/CIDR list or fixed-column CSV
-   needs no Python at all — write a declaration file instead (see
-   `backend/ipdb/sources.d/README.md`; in-repo goes through a PR, or drop it into
-   the data directory's `sources.d/` and rescan; the manual's chapter 6
-   "Add a source with a declaration file" has the flow).
+1. **There are two routes to a new source.** Pick by the shape of the feed, not
+   by preference:
+   - **Route A — declaration file (no code).** A zero-logic IP/CIDR list or a
+     fixed-column CSV (same cells per row, same column meanings) is one YAML
+     file. Vocabulary, per-line parse rules, csv column mapping and the
+     annotated examples all live in `backend/ipdb/sources.d/README.md`; the
+     step-by-step flow is in Route A below and the manual's chapter 6
+     "Add a source with a declaration file". In-repo copies go to
+     `backend/ipdb/sources.d/` through a PR; runtime additions/removals go to
+     the data directory's `sources.d/` and the Sources page "Rescan" (or
+     restart).
+   - **Route B — Python source.** Anything the parsers above can't express
+     (row filtering, 1→many expansion, nested archives, multi-file
+     orchestration, non-trivial per-row classification) is one Python file in
+     `backend/ipdb/_sources/`. Drop it in, it's live — discovery needs no
+     registry list, no decorator, no import. **But correct fusion/category
+     behavior still needs in-file metadata declaration (category /
+     reliability / authoritative_for, see Phase 3 step 6); discovery alone
+     leaves a source silently miscategorized.** A `.py` file may also be
+     dropped into the data directory's `sources.d/` without a PR (security
+     note and `IP_RADAR_DATA_PY_SOURCES` switch in the sources.d README).
+
+   **Which route (answer in order, first NO sends you to Route B):**
+
+   | Question | If yes → | If no → |
+   |---|---|---|
+   | Download needs custom logic (multi-endpoint, auth headers, gzip/ZIP unwrapping, state machine)? | Route B | next row |
+   | Parsing is a plain IP/CIDR list or a fixed-column CSV the ip_list / csv parser vocabulary can express? | **Route A** | Route B |
+   | Should the source join the public source count and the eval bench (owner decides admission)? | in-repo copy of either route, through a PR | data-directory copy, stays private |
+
+   Both routes end in the same registry shape (`IpListSource` / `CsvSource`
+   instances compiled from the declaration, or hand-written classes), and the
+   governance flow — license verification, uniqueness, source-off comparison —
+   is identical for both and is never weakened on Route A.
 2. **Auto-discovery** (`_registry._discover_sources`) imports every `.py` in
    `_sources/` (skipping `_`-prefixed), finds classes that have both a `name`
    and a `fields` attribute AND are defined in that module, and instantiates each
@@ -71,7 +96,16 @@ contract, and the merge maps — read them alongside this skill when implementin
 5. **Route every field deliberately** (the three-way rule + Evidence tiers,
    Phase 1) and keep the seven non-negotiable conventions.
 
-## Phase 1 — Research the feed (do this before writing code)
+## Phase 1 — Research the feed (do this before writing code; BOTH routes)
+
+Route A skips the implementation phases below, **not** this one: roster diff,
+freshness gate, license gate and the CDN edge-share check are admission
+requirements for every source, declared or hand-written. The Phase 1 output
+fields that name class attributes (`parse_raw` / `parse_row` / `harvest`,
+`stale_days`, `reliability`, `key_types`) instead map to declaration fields
+(`parser` + `ip_list` / `csv`, `stale_days`, `reliability`); keyed-row sources
+(domain / url / hash lines) have NO declaration vocabulary yet — that is a
+Route B trigger.
 
 **准入判据以 `doc/SOURCE-ADMISSION.md` 为准(#1485,2026-12-21 所有者采纳):**硬门、许可四类口径、新鲜度门与清单静置硬线、条目取舍表、起始可靠度、贡献与成本门槛、观察期与转正的定稿规则都在那份文档;本技能写流程,文档写判据,冲突以文档为准(改文档走所有者裁决)。
 
@@ -186,7 +220,67 @@ with the user before implementing if anything is ambiguous.
 + freshness verified (<30d internal ts OR publisher-liveness evidence recorded)
 + data_license evidence recorded (verbatim quote + terms URL + date + verifier); `unknown` only with the owner exception + follow-up ticket
 
-## Phase 2 — Pick the archetype
+## Route A — Add via a declaration file (no code)
+
+Everything here is grounded in `backend/ipdb/sources.d/README.md` (vocabulary
+tables, publisher rule, annotated ip_list / csv examples) and the manual's
+chapter 6 "Add a source with a declaration file". The compiled instance is an
+`IpListSource` / `CsvSource`, so the Evidence contract, conventions and fusion
+behavior of this skill apply unchanged. Steps, in order:
+
+1. **Save a real sample file** of the feed (a few hundred lines minimum — a
+   3-line sample can't prove a column mapping).
+2. **Draft:** `python -m ipdb._declarations --draft <sample-file> [--rows N]`
+   reads the sample and prints an annotated YAML draft. Auto-filled: only
+   `delimiter`, `header`, `ip_column`, `sample.input`; every governance field
+   is a `# TODO(人填)` comment — a draft saved as-is fails validation, by
+   design.
+3. **Fill the governance fields by hand** — the same values Phase 1 gathered:
+   `data_license` (closed set, evidence quote next to it in your PR or ticket),
+   `attribution`, `provenance_tier`, `reliability` (must equal a tier an
+   existing Python source already uses), `category`, `classification_type`,
+   `verdict`, `publisher` (a publisher distinct from the source name needs two
+   sources using it; with one, `publisher` = `name` and the org goes in
+   `attribution.name` — `--validate` cannot catch this one, it explodes at
+   startup). Write the column mapping for csv feeds (`csv.columns`); unknown
+   fields and unknown csv options are rejected.
+4. **Validate:** `python -m ipdb._declarations --validate` — read-only, scans
+   both directories, compiles each declaration and cross-checks its `sample` against
+   the parser output. In docker:
+   `docker compose exec ipradar python -m ipdb._declarations --validate`.
+5. **Regenerate the expectation after mapping edits:**
+   `python -m ipdb._declarations --expect-for <draft-file>` recomputes
+   `sample.expect` from your `csv` / `verdict` / `classification_type` edits
+   and prints only the `sample:` section (quote-style YAML, human comments
+   kept); paste it back into the draft.
+6. **Install:** put the file in the data directory's `sources.d/` (create it
+   yourself; container uid 10001 must be able to write it) for a private
+   source, or into `backend/ipdb/sources.d/` through a PR for a public one.
+7. **Activate:** Sources page "Rescan" (or `POST /api/sources/rescan`; file
+   watching does not exist) — the file shows "Added" in the result panel. One
+   file failing records an error for that file only; a cross-file constraint
+   (`republishes`, publisher rule) failing voids the whole batch.
+8. **Key opt-in (private sources):** data-directory sources are private —
+   anonymous queries never see them. In Admin → API Keys, turn OFF that key's
+   "all sources" switch, then tick the source (the ticked list is frozen once
+   you turn the switch; newly added sources must be ticked again).
+
+**Governance parity (NOT weakened):** the freshness gate, the license gate
+(original-text verification, closed-set value, `unknown` only via owner
+exception), the roster diff, uniqueness (`name` and `filename` unique repo-wide,
+checked by `--validate`) and the source-off comparison / admission gates for
+public sources are the same requirements as Route B — a declaration file is a
+packaging difference, not a compliance discount. Phase 4's pytest/materialize
+gates do not run for Route A (there is no source module to test); the built-in
+`sample` cross-check inside `--validate` is the parse-shape gate. The declared source
+downloads and rebuilds through the ordinary scheduler, so the materialization
+sentinel and eval gates apply the same way when the source is being admitted
+for public use.
+
+## Phase 2 — Pick the archetype (Route B)
+
+Route A is complete after the section above; everything from here through
+Phase 4 is the Python route.
 
 ```
 Is it a static file you download once and load into LMDB?
@@ -225,7 +319,7 @@ Minimal starting points: `binarydefense.py` (IpListSource, 20 lines),
 `ipsum.py` (CsvSource, 37 lines), `iptoasn.py` (Source subclass — the
 canonical harvest template).
 
-## Phase 3 — Implement (TDD: test first, code second)
+## Phase 3 — Implement (Route B only; TDD: test first, code second)
 
 **执行路由(2026-10-10 用户定;2026-10-20 起载体改 MP 包,原 superpowers 技能已停用)**:本 Phase 与 Phase 4 的代码改动,在具备 subagent 工具的会话里走 subagent-driven-development——每票一个全新上下文的实现者子代理 + 任务评审 + 整分支终审,实现侧技能用 MP 包(mattpocock/skills)的 implement/tdd;无 subagent 工具的会话内联执行,但保留本 Phase 的 TDD 硬序、ledger/ruling 与 Phase 4 的基线对照纪律。
 
@@ -351,7 +445,11 @@ the drift-aware diff you'll need it for).
 You're done implementing when the file imports cleanly and `fields`/`name` are
 set — discovery will pick it up automatically on next load.
 
-## Phase 4 — Verify
+## Phase 4 — Verify (Route B only)
+
+Route A's verification is the Route A section's steps 4–7 (`--validate`,
+rescan status, header-check logs) plus the shared governance gates from
+Phase 1 — there is no source module, so no pytest here.
 
 **Always write a test.** Mirror the existing per-source tests in
 `backend/tests/sources/`:

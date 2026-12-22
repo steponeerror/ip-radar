@@ -71,6 +71,25 @@ def test_guard_infrastructure_finds_references():
     assert any(_IS_CAMEL.match(t) for t in toks), "no CamelCase refs — extractor broken"
 
 
+def test_add_skill_states_both_addition_routes():
+    """#1841: add-intel-source SKILL.md 必须并列「声明文件」与「Python 源」
+    两条加源路线,并写明治理流程(许可、唯一性、去源对比)两路线同责。
+    删任一路线段、删声明文件工具链(--validate / --expect-for)或删治理
+    对等句 → 这里红。文本守卫,做法同本文件一族的漂移守卫。"""
+    text = (SKILLS / "add-intel-source" / "SKILL.md").read_text(
+        encoding="utf-8")
+    assert "Route A — declaration file" in text, \
+        "SKILL.md 丢了声明文件路线(#1841)"
+    assert "Route B — Python source" in text, \
+        "SKILL.md 丢了 Python 源路线(#1841)"
+    assert "backend/ipdb/sources.d/README.md" in text, \
+        "SKILL.md 丢了声明词汇表出处(#1841)"
+    assert "--validate" in text and "--expect-for" in text, \
+        "SKILL.md 丢了声明文件工具链(--validate / --expect-for)(#1841)"
+    assert "Governance parity (NOT weakened)" in text, \
+        "SKILL.md 丢了「治理流程两路线同责,不许弱化」句(#1841)"
+
+
 def test_skill_code_references_resolve():
     blob = _ipdb_blob()
     problems = []
