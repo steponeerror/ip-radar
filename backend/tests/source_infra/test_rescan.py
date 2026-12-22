@@ -367,10 +367,15 @@ def test_cross_file_abort_keeps_py_module_loaded(env):
     modname = "ipdb._sources._data_rescan_go"
     assert modname in sys.modules and modname in decl._OUR_DATA_MODULES
     a.unlink()
+    py.unlink()
     result = reg.rescan_data_sources()
     assert result["applied"] is False
     assert modname in sys.modules
     assert modname in decl._OUR_DATA_MODULES
+    # P2-1(review-1797-t4a-4-r3):旧实例续用,所以回收块即使被搬回
+    # 提交之前的旧位置(整批不生效也回收),这条用例也会红——旧位置
+    # 会因文件不在而 pop 模块。
+    assert _data_source(default, "py_rescan_sample") is not None
 
 
 # ── 18. 同名顶替 ────────────────────────────────────────────────────
@@ -469,7 +474,13 @@ def api_env(tmp_path, monkeypatch, tables_snapshot, client_as_admin):
                 "reason": "stub", "n": 1, "m": 1, "layout_source": "stub"}
 
     monkeypatch.setattr(bp, "recycle_pools", _fake_recycle)
-    return data_root, inst, stub, recycle_calls
+    # P2-6(review-1797-t4a-4-r3):换池桩会改 main._ACTIVE_LAYOUT,
+    # teardown 恢复,不污染同会话后面读布局的用例。
+    import main as _main_mod  # noqa: PLC0415(惰性,同 conftest 口径)
+    layout_snap = dict(_main_mod._ACTIVE_LAYOUT)
+    yield data_root, inst, stub, recycle_calls
+    _main_mod._ACTIVE_LAYOUT.clear()
+    _main_mod._ACTIVE_LAYOUT.update(layout_snap)
 
 
 def test_api_rescan_roundtrip(api_env, client_as_admin):
@@ -880,3 +891,97 @@ def test_updated_preserves_disabled(env):
     assert default.is_enabled("sample_a") is False
     state = json.loads((data_root / "source_state.json").read_text())
     assert "sample_a" in state.get("disabled", {})
+
+
+# ── 二审残留收口(review-1797-t4a-3-r2 第 5 节 / P2-6 残留)──────────
+
+def test_removed_then_readded_cancels_in_flight(env):
+    """P2-6 残留(review-1797-t4a-3-r2):跨两次扫描「删了又加」,
+    added 分支的名字也要进取消/在飞判定——否则旧任务不被取消,
+    入队会被同源去重吞掉且无原因。"""
+    data_root, default, stub = env
+    p = data_root / "sources.d" / "a.yaml"
+    p.write_text(VALID_YAML, encoding="utf-8")
+    assert reg.rescan_data_sources()["applied"] is True
+    stub._by_source["sample_a"] = "t9"
+    stub.states["t9"] = "running"
+    p.unlink()
+    assert reg.rescan_data_sources()["applied"] is True
+    p.write_text(VALID_YAML, encoding="utf-8")
+    stub.cancelled.clear()
+    result = reg.rescan_data_sources()
+    assert result["applied"] is True
+    assert "t9" in stub.cancelled
+
+
+def test_derived_sources_refill_never_clears(env):
+    """P2-9 残留:DERIVED_SOURCES 换名单不整表 clear(并发读者任何
+    时刻都不该看到空集),走删多余键再 update 的灌装写法。"""
+    data_root, default, stub = env
+    p = data_root / "sources.d" / "a.yaml"
+    p.write_text(_yaml("sample_a", "sample_a.txt",
+                       **{"parser: ip_list":
+                          "parser: ip_list\nderived: true"}),
+                 encoding="utf-8")
+    assert reg.rescan_data_sources()["applied"] is True
+    assert _data_source(default, "sample_a") is not None
+    assert {s.name for s in default.sources()
+            if getattr(s, "derived", False)} == {"sample_a"}
+    assert set(_lo.DERIVED_SOURCES) == {"sample_a"}
+
+    class _NoClearSet(set):
+        def clear(self):
+            raise AssertionError("DERIVED_SOURCES.clear() during refill")
+
+    spy = _NoClearSet(_lo.DERIVED_SOURCES)
+    orig = _lo.DERIVED_SOURCES
+    _lo.DERIVED_SOURCES = spy
+    try:
+        p.unlink()
+        result = reg.rescan_data_sources()
+        assert result["applied"] is True
+        assert spy == set()
+    finally:
+        _lo.DERIVED_SOURCES = orig
+
+
+def test_apply_disabled_rollback_on_save_failure(env, monkeypatch):
+    """P2-4 残留二:apply_data_sources 落盘禁用态抛错时,内存里的
+    _disabled 回滚(源在内存里仍是禁用,不能盘上禁用、内存启用)。"""
+    data_root, default, stub = env
+    p = data_root / "sources.d" / "a.yaml"
+    p.write_text(VALID_YAML, encoding="utf-8")
+    reg.rescan_data_sources()
+    default.set_source_enabled("sample_a", False)
+    p.unlink()
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(reg, "save_state", boom)
+    with pytest.raises(OSError):
+        reg.rescan_data_sources()
+    assert default.is_enabled("sample_a") is False
+
+
+def test_multiclass_py_all_bad_error_row_keeps_first_name(env):
+    """第 5 节:多类 .py 整文件变坏,两个续用旧源共用同一行 error,
+    name 只填一次(第一个续用名),不互相覆盖;「沿用上一版」后缀
+    不重复追加。"""
+    data_root, default, stub = env
+    p = data_root / "sources.d" / "rescan_two.py"
+    p.write_text(PY_SOURCE_MODULE_TWO, encoding="utf-8")
+    assert reg.rescan_data_sources()["applied"] is True
+    p.write_text("this is not python(", encoding="utf-8")
+    result = reg.rescan_data_sources()
+    # 名单没变(旧定义续用)→ applied False,注册表不动,旧实例还在
+    assert result["applied"] is False
+    err_rows = [f for f in result["files"] if f["status"] == "error"]
+    assert len(err_rows) == 1
+    # name 填第一个续用名(按注册表内数据源顺序),不互相覆盖
+    expected = next(s.name for s in default.sources()
+                    if getattr(s, "declared_in", None) == "data")
+    assert err_rows[0]["name"] == expected
+    assert err_rows[0]["reason"].count("沿用上一版") == 1
+    assert _data_source(default, "py_rescan_sample") is not None
+    assert _data_source(default, "py_rescan_sample2") is not None
