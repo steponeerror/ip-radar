@@ -8,16 +8,17 @@ import { getResidue, purgeResidue, isUnauthorized, type ResidueList, type Residu
 // 缺省只列不删:页面只有确认框这一道闸,服务端在执行时还会现过四道闸
 // (purge_residue),客户端传上来的条目清单不存在——删除集合永远由服务端
 // purge_targets 现算。enabled 为假或清单为空 → 整节不渲染(design-T5 E 节:
-// 页面不自己判断演示模式,只看 enabled)。
+// 页面不自己判断演示模式,只看 enabled);例外:带「已清盘/失败」提示或
+// 载入失败错误时仍出节、只退节头与列表(r2 N1/N2,见守卫处注释)。
 
 interface ResidueSectionProps {
   /** 401 = 会话失效,交给来源页踢回登录页(isUnauthorized 统一判定,#486)。 */
   onUnauthorized: () => void;
   /** 来源页改它就重拉清单(T4b 移除成功后 +1)。 */
   refreshKey: number;
-  /** 最近一次移除的源名;节不渲染时「数据还在盘上」提示行单独保留
-   *  (review-1799-u2 P1-1:提示不能挂在节外,否则开关关/清单空时页面
-   *  说「可清盘」却没有清盘钮)。 */
+  /** 最近一次移除的源名;提示行只在节内且清单有残留时出现
+   *  (review-1799-u2-r2 N1:节不渲染时什么都不渲染,否则「有提示没清盘钮」;
+   *  清单空 = 服务端说没有残留,前端没有「数据还在盘上」的证据)。 */
   lastName?: string | null;
 }
 
@@ -67,18 +68,23 @@ export default function ResidueSection({ onUnauthorized, refreshKey, lastName }:
     setError(null);
   }, [refreshKey]);
 
-  // 节不渲染的三条路(开关关/清单还没到/清单空且无提示无错误)下,只剩
-  // lastName 提示行(review P1-1);其余空清单但带提示或错误的形态也要出节,
-  // 只是节头与列表退场(review P1-2:管理员得分得清「干净」和「没拿到数据」)。
-  const hintLine = lastName == null ? null : (
+  const hasItems = list != null && list.enabled && list.residue.length > 0;
+  // 节不渲染的路(r2 N1:节不渲染就什么都不渲染,lastName 提示行不许单独出现,
+  // 否则「有提示没清盘钮」):清单还没到且无错误(r2 N2:载入失败要在节里显出来)、
+  // 开关关、清单空且无提示无错误。其余形态(空清单带提示/错误、载入失败带错误)
+  // 都出节,节头与列表退场(review P1-2:管理员得分得清「干净」和「没拿到数据」;
+  // error/info 非空就不退场,P2-C 的「开关中途关掉后清盘 403」也由此留在节里)。
+  if (
+    (list == null && error == null) ||
+    (list != null && (!list.enabled || !hasItems) && info == null && error == null)
+  ) {
+    return null;
+  }
+  const hintLine = lastName == null || !hasItems ? null : (
     <p role="note" className="text-xs text-amber-400">
       {t("sources.residue.stillOnDisk", { name: lastName })}
     </p>
   );
-  if (list == null || !list.enabled || (list.residue.length === 0 && info == null && error == null)) {
-    return hintLine;
-  }
-  const hasItems = list.residue.length > 0;
 
   const purgeConfirmed = async () => {
     if (!confirmFor || busy) return;

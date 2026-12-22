@@ -157,11 +157,11 @@ describe("#1799 ResidueSection", () => {
     await waitFor(() => expect(getResidue).toHaveBeenCalledTimes(2));
   });
 
-  it("P1-2: 清盘后清单变空 → 「已清盘」提示仍可见,节头与列表退场", async () => {
+  it("P1-2: 清盘后清单变空 → 「已清盘」提示仍可见,节头与列表退场;lastName 提示行随清单空而消失(r2 N1)", async () => {
     vi.mocked(getResidue)
       .mockResolvedValueOnce(TWO_ITEMS)
       .mockResolvedValueOnce({ enabled: true, residue: [] });
-    const { container } = renderSection();
+    const { container } = renderSection({ lastName: "foo.csv" });
     const rows = await awaitRows(container);
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Purge" }));
     const dialog = await screen.findByRole("dialog");
@@ -170,6 +170,8 @@ describe("#1799 ResidueSection", () => {
     expect(container.textContent).toContain("Purged, freed 1 MB");
     expect(screen.queryByText(/Data left by removed sources/)).toBeNull();
     expect(container.querySelectorAll("ul > li")).toHaveLength(0);
+    // r2 N1:清单空后「数据还在盘上」提示行不再与「已清盘」同时出现(两句话相反)
+    expect(screen.queryByText(/still on disk/)).toBeNull();
   });
 
   it("P1-2: refreshKey 变化清掉上一条「已清盘」提示", async () => {
@@ -188,14 +190,21 @@ describe("#1799 ResidueSection", () => {
     expect(screen.queryByText(/Purged, freed/)).toBeNull();
   });
 
-  it("P1-1: 节不渲染时 lastName 提示行单独保留(en)", async () => {
-    vi.mocked(getResidue).mockResolvedValue({ enabled: false, residue: [] });
+  it("r2 N1 正向: 清单有残留时 lastName 提示行出现在节内", async () => {
     const { container } = renderSection({ lastName: "foo.csv" });
-    await waitFor(() => expect(getResidue).toHaveBeenCalledTimes(1));
+    const rows = await awaitRows(container);
+    expect(rows.length).toBeGreaterThan(0);
     expect(
       screen.getByText("Data for foo.csv is still on disk — purge it to free the space."),
     ).toBeTruthy();
-    expect(container.querySelector("ul")).toBeNull();
+  });
+
+  it("r2 N1: 节不渲染(enabled=false)时 lastName 提示行不出现(en)", async () => {
+    vi.mocked(getResidue).mockResolvedValue({ enabled: false, residue: [] });
+    const { container } = renderSection({ lastName: "foo.csv" });
+    await waitFor(() => expect(getResidue).toHaveBeenCalledTimes(1));
+    expect(container.textContent).toBe("");
+    expect(screen.queryByText(/still on disk/)).toBeNull();
   });
 
   it("P1-4: 中文现文案双向钉住(zh locale 走一遍清盘流)", async () => {
@@ -215,11 +224,21 @@ describe("#1799 ResidueSection", () => {
     expect(await screen.findByText("已清盘，释放 1 MB")).toBeTruthy();
   });
 
-  it("P1-1/P1-4: 节不渲染时 lastName 提示行单独保留(zh)", async () => {
+  it("r2 N1: 节不渲染(enabled=false)时 lastName 提示行不出现(zh)", async () => {
     vi.mocked(getResidue).mockResolvedValue({ enabled: false, residue: [] });
-    renderSection({ lastName: "foo.csv", locale: "zh-CN" });
+    const { container } = renderSection({ lastName: "foo.csv", locale: "zh-CN" });
     await waitFor(() => expect(getResidue).toHaveBeenCalledTimes(1));
-    expect(screen.getByText("〈foo.csv〉的数据还在盘上，要释放空间点清盘。")).toBeTruthy();
+    expect(container.textContent).toBe("");
+    expect(screen.queryByText("〈foo.csv〉的数据还在盘上，要释放空间点清盘。")).toBeNull();
+  });
+
+  it("r2 N2: 首次载入失败 → 节里显示信封错误消息(role=alert),不再是空白", async () => {
+    const err = Object.assign(new Error("residue listing failed"), { status: 500, code: "internal" });
+    vi.mocked(getResidue).mockRejectedValue(err);
+    const { container } = renderSection();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("residue listing failed");
+    expect(container.querySelector("ul")).toBeNull();
   });
 
   it("401 → onUnauthorized 回调,不发清盘", async () => {
