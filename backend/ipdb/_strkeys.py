@@ -31,6 +31,7 @@ scripts/backup_rehearsal.py 的「entries 对 .count」对账天然成立。
 import hashlib
 import itertools
 import json
+import math
 import logging
 import os
 import shutil
@@ -72,8 +73,31 @@ def _digest(canonical: str) -> bytes:
     return hashlib.sha256(canonical.encode("utf-8")).digest()
 
 
+# 桶记录头(#1865 第②步,任务书 §3.2,4 字节小端值长 + 4 字节小端
+# 收割序号(第一遍里这是第几条记录,从 0 起;只用于出错时定位原始证据)
+# + 32 字节摘要;后面跟值
+# 字节。桶里不存规范键:库键只需要摘要,值里本来就带 "k":规范键(裁决
+# R3:少存一个字段;两个规范键撞出同一摘要时 D 写成两行、比普通 put 的
+# 静默覆盖多保住一行证据,读侧 read_rows 本来就按 row["k"]==key 核对)。
+_BUCKET_HEAD = struct.Struct("<II32s")
+
+# _estimate_map_size 的两个常数(#1865 第②步,任务书 §3.4):主库「已用
+# 页 / 原始字节」排序追加下实测 1.07–1.11(设计者探针,附录 A.6),留
+# 4–7 个点;反查子库「已用字节 / 行数」镜像库实测 84–129,取 192 ≈ 上限
+# × 1.5。〔实测:小样本 + 镜像库〕低估不出错:_grow_map 翻倍兜底,只多
+# 一次翻倍。
+MAP_HEADROOM = 1.15
+IDX_BYTES_PER_ROW = 192
+
+
+def _db_key_from_digest(digest: bytes, seq: int) -> bytes:
+    """库键布局的唯一出处:摘要(32B)+ NUL + >I 序号 = 37 字节。
+    _db_key 是它的规范键包装。"""
+    return digest + b"\x00" + struct.pack(">I", seq)
+
+
 def _db_key(canonical: str, seq: int) -> bytes:
-    return _digest(canonical) + b"\x00" + struct.pack(">I", seq)
+    return _db_key_from_digest(_digest(canonical), seq)
 
 
 def _db_value(canonical: str, evidence: dict) -> bytes:
@@ -238,41 +262,8 @@ def _iter_staged(env):
             yield row["k"], row["e"]
 
 
-def _write_batches(env, rows) -> tuple[int, dict]:
-    """把 (规范键, 证据 dict) 的可迭代对象写进暂存 env,可以是生成器
-    (#992:边收边写,手里只留一批)。每事务最多 BATCH_ROWS 行;
-    lmdb.MapFullError → set_map_size(当前×2, 上限 2 GiB) 后重试同一批。
-    每批先取成列表再进重试循环,重试不会回头再向源要行(同 _write_index
-    的 islice 写法)。序号按「同一规范键内写入顺序」在成功事务后记账
-    (失败事务回滚不污染)。返回 (行数, 各键序号终值)。序号表 seqs 仍随
-    不同规范键的个数增长(约 300 字节/键),本票不动。"""
-    seqs: dict[str, int] = {}
-    written = 0
-    rows = iter(rows)
-    while True:
-        batch = list(itertools.islice(rows, BATCH_ROWS))
-        if not batch:
-            break
-        while True:
-            local: dict[str, int] = {}
-            try:
-                with env.begin(write=True) as txn:
-                    for canonical, ev in batch:
-                        seq = seqs.get(canonical, 0) + local.get(canonical, 0)
-                        txn.put(_db_key(canonical, seq), _db_value(canonical, ev))
-                        local[canonical] = local.get(canonical, 0) + 1
-            except lmdb.MapFullError:
-                _grow_map(env)
-                continue        # 重试同一批(事务已整体回滚)
-            for k, v in local.items():
-                seqs[k] = seqs.get(k, 0) + v
-            written += len(batch)
-            break
-    return written, seqs
-
-
 def _grow_map(env) -> None:
-    """「写满翻倍」(#1031 从 _write_batches 原样抽出,行为不变):map
+    """「写满翻倍」(#1031 抽出,行为不变):map
     翻倍、上限 MAP_SIZE_MAX、到顶抛;lmdb 2.x(cffi)方法名 set_mapsize,
     新别名 set_map_size——两版都在时优先新名,仅老名时退老名。索引写
     入(_write_index / drop_reverse_index)遇 MapFullError 也走这里。"""
@@ -285,6 +276,137 @@ def _grow_map(env) -> None:
     if setter is None:
         setter = env.set_mapsize
     setter(new_size)
+
+
+def _estimate_map_size(n_rows: int, sum_val_bytes: int, build_index: bool) -> int:
+    """按收割到的原始字节一次给足映射(裁决 Q2 原话「库大小按预估一次
+    给足映射」;#1865 第②步任务书 §3.4)。writemap=False 下 data.mdb
+    文件长度随写入增长,映射只是地址空间预留,给足不多占盘。低估不出
+    错:_grow_map 翻倍兜底。MAP_SIZE_START 同时是下限与取整单位;
+    MAP_SIZE_MAX 是上限——估得比上限大也不在这里抛(夹到上限,真写不
+    下时 _grow_map 到顶抛现行的 exhausted 错)。函数体直接读模块级常量
+    (不写默认参数):测试要压低常数来强制低估(T3/T6/T8)。"""
+    raw = n_rows * 37 + sum_val_bytes
+    est = raw * MAP_HEADROOM + (n_rows * IDX_BYTES_PER_ROW if build_index else 0)
+    size = max(MAP_SIZE_START, math.ceil(est / MAP_SIZE_START) * MAP_SIZE_START)
+    return min(size, MAP_SIZE_MAX)
+
+
+def _spill_buckets(rows, buckets_dir) -> tuple[int, int]:
+    """第一遍(#1865 第②步):收割只跑一遍(infra 噪声闸的排除留痕不能
+    记两次),每行按「摘要首字节」写进 256 个桶文件之一。手里不留行,
+    桶文件在暂存目录 <staging>/buckets/ 里(R1 路 A:暂存目录本来就在
+    cleanup_stale / drop_staging 的名单里,崩溃残留随既有清扫走)。返回
+    (行数, 值字节总数,给 _estimate_map_size)。
+    收割序号 = 第一遍里这是第几条记录(只用于出错时定位:拿着序号
+    itertools.islice(_iter_rows(...), ordinal, None) 就能取回原始证据)。"""
+    buckets_dir.mkdir(parents=True, exist_ok=True)
+    # 256 个文件以追加方式全开(缺省 8 KiB 缓冲,合计约 2 MB);
+    # digest[0] 就是文件名(两位小写十六进制 = 库键的前 8 位,所以桶号
+    # 升序 = 库键升序,第二遍按桶号走即可)。
+    handles = [(buckets_dir / f"{i:02x}").open("ab") for i in range(256)]
+    n_rows = 0
+    sum_val_bytes = 0
+    try:
+        for canonical, ev in rows:
+            value = _db_value(canonical, ev)
+            digest = _digest(canonical)
+            handles[digest[0]].write(
+                _BUCKET_HEAD.pack(len(value), n_rows, digest) + value)
+            n_rows += 1
+            sum_val_bytes += len(value)
+    finally:
+        for h in handles:
+            h.close()
+    return n_rows, sum_val_bytes
+
+
+def _read_bucket(path) -> list[tuple[bytes, int, bytes]]:
+    """整桶读回(单桶原始字节上限约 10 MB:MAP_SIZE_MAX 2 GiB ÷ 实测
+    最小页开销系数 1.07 ÷ 256 桶,见任务书附录 A.6 的算术;不做按第二
+    字节再细分)。记录不完整 = 写到一半崩溃或代码 bug,不静默跳过。"""
+    data = path.read_bytes()
+    out: list[tuple[bytes, int, bytes]] = []
+    off = 0
+    while off < len(data):
+        if len(data) - off < _BUCKET_HEAD.size:
+            raise RuntimeError(
+                f"truncated bucket record in {path.name} at offset {off}")
+        vlen, ordinal, digest = _BUCKET_HEAD.unpack_from(data, off)
+        off += _BUCKET_HEAD.size
+        if len(data) - off < vlen:
+            raise RuntimeError(
+                f"truncated bucket record in {path.name} at offset {off}")
+        out.append((digest, ordinal, data[off:off + vlen]))
+        off += vlen
+    return out
+
+
+def _bucket_sort_key(record):
+    """桶内排序键 = 摘要;单独成函数是给 T4 的接缝(测试把它换成恒空
+    来证乱序守卫)。list.sort 稳定:同摘要保持收割先后,序号下标即
+    写入顺序。"""
+    return record[0]
+
+
+def _write_sorted_buckets(env, buckets_dir, *, sort_key=None) -> int:
+    """第二遍(#1865 第②步):桶号 00 → ff 逐个读回、稳定排序、序号边
+    走边数(= 等摘要连续段的下标,不用字典),用 put(..., append=True)
+    按升序写进主库——整个 seqs 序号表不再驻留(原型实测它一项占约
+    535 MB 匿名页,codelake 3.3M 行;乱序插入的写放大也一起消失)。
+    形状照 _write_index:上一条已提交库键跨事务保留(prev_committed),
+    MapFull → _grow_map → 整桶从 prev_committed 重写(不从被中止事务
+    的半截续写;proto-mem-variants 的批内 local 字典重放污染序号 bug
+    靠这条规避,T3 钉住)。MapFullError 必须在 with 之外接:在 with
+    里面吃掉,退出时会去提交一个必须中止的事务,报
+    lmdb.BadTxnError: MDB_BAD_TXN(设计者探针第一版踩过)。
+    append=True 被拒只有一种形态:返回 False(facts-lmdb3-gate.md 在
+    lmdb 3.0.0 上实测:乱序 / 重复键都不抛异常、不写入,同一事务可继续
+    用)——只检查返回值,不写 try/except 区分 KeyExistsError /
+    BadValsError。被拒 = 排序或序号规则有 bug:抛带收割序号的
+    RuntimeError,沿 stage_keys 现行的弃提交路径删暂存、中止本源这次
+    重建;刻意不退回普通 put(那会把重复键静默盖成覆盖,把 bug 藏
+    起来;仓内 _lmdb.py BatchedWriteMode 的退回先例不适用于这里)。
+    返回写入行数。"""
+    # sort_key 是只给测试用的参数缝(缺省 None = 生产行为 _bucket_sort_key;
+    # 先例 #1754):T4 用它把排序换成恒空来证乱序守卫,不走 setattr——
+    # 私名补丁计数闸(scripts/patch_baseline.json)只许降不许升。
+    sort_key = sort_key or _bucket_sort_key
+    prev_committed: bytes | None = None      # 上一个已提交事务最后一行的库键
+    n_written = 0
+    for bucket_no in range(256):
+        records = _read_bucket(buckets_dir / f"{bucket_no:02x}")
+        records.sort(key=sort_key)           # 稳定:按摘要,同摘要保持收割先后
+        while True:
+            prev = prev_committed            # 重试从这里重起整桶
+            try:
+                with env.begin(write=True) as txn:
+                    run_digest: bytes | None = None
+                    run_seq = 0
+                    for digest, ordinal, value in records:
+                        run_seq = run_seq + 1 if digest == run_digest else 0
+                        run_digest = digest
+                        key = _db_key_from_digest(digest, run_seq)
+                        where = (f"record #{ordinal} (bucket {bucket_no:02x}, "
+                                 f"digest {digest.hex()}, seq {run_seq})")
+                        if prev is not None and key <= prev:
+                            raise RuntimeError(
+                                "sorted key store writes must be strictly "
+                                "increasing: " + where)
+                        if not txn.put(key, value, append=True):
+                            # 契约见 facts-lmdb3-gate.md:乱序/重复键的
+                            # append 返回 False、不写入。
+                            raise RuntimeError(
+                                "lmdb rejected append (sort or sequence "
+                                "rule is broken): " + where)
+                        prev = key
+            except lmdb.MapFullError:
+                _grow_map(env)
+                continue                     # 整桶从第一行重写
+            prev_committed = prev
+            break
+        n_written += len(records)
+    return n_written
 
 
 def _write_index(env, entries) -> int:
@@ -424,10 +546,13 @@ def _build_reverse_index(env, rows, source_name) -> "_revindex.IndexStats | None
     return stats
 
 
-def stage_keys(source, *, skip_zero_entry_revindex=True) -> "StagedKeys | None":
+def stage_keys(source, *, skip_zero_entry_revindex=True,
+               sort_key=None) -> "StagedKeys | None":
     """skip_zero_entry_revindex 是只给测试用的参数缝(缺省 True = 生产
     行为;先例 #1754 _paths.legacy_eval_dir_hint):A1′ 关掉后回到
-    「零条目也跑一遍归类与建索引」的旧路径,供旧新 data.mdb 对拍。"""
+    「零条目也跑一遍归类与建索引」的旧路径,供旧新 data.mdb 对拍。
+    sort_key 同为只给测试用的参数缝(缺省 None = _bucket_sort_key),
+    T4 证乱序守卫用,不走 setattr(私名补丁计数闸)。"""
     """读 source.harvest_keys(),写键库暂存;不提交。0 行返回 None。
 
     ⓪原始数据文件不存在 → 不建暂存、打一行 WARNING、返回 None(与
@@ -444,13 +569,17 @@ def stage_keys(source, *, skip_zero_entry_revindex=True) -> "StagedKeys | None":
     T5,此前这里静默),返回 None。
     不抛异常:此时 IP 库多半已经或即将提交成功,键库为空不该把整个源的
     刷新判失败(无证据≠清白,但这是「上游这版真没有键行」的情形)。
-    #992 边收边写:行由 _iter_rows 逐行产出、_write_batches 分批落盘,手里
-    只留一批;零行靠「先取第一行」判断,时点和日志不变。反查索引的行
-    不来自收割,而是主库写完后按键序重扫暂存(_iter_staged):同一规范
-    键的多行相邻、序号即收割顺序,索引结果不变(实测 urlhaus 429,118
-    行,主库与反查索引逐字节相同);多出的开销是走一遍只读游标加解码,
-    同一时段交替两遍背靠背实测(2026-12-16):urlhaus 整段 45.4–49.1 →
-    52.5–53.4 秒,其中 classify 段 10.1 → 18.0 / 18.7 秒,多约 8 秒。
+    #992 的「边收边写」在 #1865 第②步改成两遍:第一遍收割只跑一遍
+    (infra 噪声闸的排除留痕不能记两次),逐行按「摘要首字节」落进
+    暂存目录里的 buckets/(_spill_buckets,手里不留行);第二遍逐桶
+    读回、稳定排序、用 append=True 按升序追加(_write_sorted_buckets)
+    ——整个 seqs 序号表不再存在(#1806 实测 3,295,812 键占峰值内存
+    ≈376 MB;原型实测 RssAnon 535 MB),乱序插入的写放大一起消失。
+    零行靠「先取第一行」判断,时点和日志不变。反查索引的行不来自收
+    割,而是主库写完后按键序重扫暂存(_iter_staged):同一规范键的多
+    行相邻、序号即收割顺序,索引结果不变(实测 urlhaus 429,118 行,
+    主库与反查索引逐字节相同);两遍比旧单遍多几十秒,签名二取的窗口
+    略长,如实记在这里。
     """
     base = keys_base(source)
     # keys_meta 输入在入口取(#1002):三型签名单独一把尺
@@ -469,9 +598,7 @@ def stage_keys(source, *, skip_zero_entry_revindex=True) -> "StagedKeys | None":
     # (_lmdb.cleanup_stale 的 IP_RADAR_POOL_CHILD 豁免,同 IP 库)。
     _lmdb.cleanup_stale(base)
     raw_sig = _lmdb.raw_signature(source._path, source._data_files)
-    # #992:边收边写。行不再攒成列表(实测 urlhaus 429,118 行时那个列表
-    # 占 477 MiB),由 _iter_rows 逐行产出、_write_batches 分批落盘。先取
-    # 第一行只为判零行:零行照旧在开库之前返回,下面整段不动。
+    # #992:手里不留行。先取第一行只为判零行:零行照旧在开库之前返回。
     rev_flags = {"malware_name": False, "host_key": False, "url_key": False}
     rows = _iter_rows(source, type_counts, rev_flags)
     first = next(rows, None)
@@ -508,42 +635,67 @@ def stage_keys(source, *, skip_zero_entry_revindex=True) -> "StagedKeys | None":
         shutil.rmtree(staging)
     if target.exists():
         shutil.rmtree(target)      # orphan of an aborted prior run
-    env = lmdb.open(str(staging), map_size=MAP_SIZE_START, subdir=True,
-                    writemap=False, sync=False, metasync=False, max_dbs=1)
+    # 第一遍(分桶落盘)在开库之前:此时还没有 lmdb.open。桶目录放暂存
+    # 目录里面(R1 路 A):暂存目录本来就在 cleanup_stale / drop_staging
+    # 的名单里,崩溃残留整目录随既有清扫走,两个清扫器零改动。
+    staging.mkdir(parents=True)
+    buckets_dir = staging / "buckets"
+    try:
+        n_rows, sum_val_bytes = _spill_buckets(
+            itertools.chain([first], rows), buckets_dir)
+    except BaseException:
+        # 非法键在收割过程中才抛(改前在收行循环里、开库之前)。弃暂存,
+        # 同下面写库段的现行口径。
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    # build_index 布尔只算一次(#1865 第②步 §3.4):映射估算和下面建索
+    # 引共用;skip_zero_entry_revindex 测试缝照旧参与这个布尔。三个来路
+    # 布尔在收割时填满,所以要在第一遍之后算。
+    rev_switch_on = _revindex.reverse_index_enabled() and \
+        getattr(source, "key_accusations", True)   # 关着连 classify_rows 都不跑
+    rev_flags_present = bool(
+        rev_flags["malware_name"] or rev_flags["host_key"]
+        or rev_flags["url_key"])
+    build_index = rev_switch_on and (
+        rev_flags_present or not skip_zero_entry_revindex)
+    env = lmdb.open(str(staging),
+                    map_size=_estimate_map_size(n_rows, sum_val_bytes,
+                                                build_index),
+                    subdir=True, writemap=False, sync=False, metasync=False,
+                    max_dbs=1)
     try:
         try:
-            n_rows, _seqs = _write_batches(env, itertools.chain([first], rows))
-            # 反查索引从暂存 env 重读(_iter_staged),_seqs(每键一条批
-            # 序列,注释在 _write_batches:约 300 字节 / 键)此后无人消费。
-            # #1806 实测 3,295,812 键白占峰值内存 ≈376 MB(r2 P0-1 全路径
-            # 读数:修前 2868 → 修后 2492 MB;单段 stage_keys 口径差
-            # ≈379 MB;一审「约 1 GB」是估算,已订正为实测),立刻释放。
-            del _seqs
+            # 第二遍:逐桶稳定排序、append=True 按升序追加(桶号升序 =
+            # 库键升序)。序号边走边数,seqs 表不存在了;append 被拒
+            # (返回 False)= 排序或序号规则有 bug,在
+            # _write_sorted_buckets 里就抛带收割序号的错。
+            _write_sorted_buckets(env, buckets_dir, sort_key=sort_key)
         except BaseException:
-            # #992:边收边写之后,非法键会在写了几批之后才抛(改前在收行
-            # 循环里、开库之前就抛,不留暂存)。写库这一步出了任何错都删
-            # 暂存再原样抛,同下面建索引失败那段;不删的话半截暂存要等
-            # 下次重建入口的 cleanup_stale 才清。
+            # 写库这一步出了任何错都删暂存再原样抛,同下面建索引失败那段;
+            # 不删的话半截暂存要等下次重建入口的 cleanup_stale 才清。
             shutil.rmtree(staging, ignore_errors=True)
             raise
+        finally:
+            shutil.rmtree(buckets_dir, ignore_errors=True)
         env.sync(True)
         # 行数必须在开子库之前取:开子库会让主库多一条键 = 子库名的登记
         # 记录,.count 取的就是这个数,所以 n_keys 要先取(实测 1,000 行
         # 变 1,001;设计稿 §2.3「必须改 1」)。
         n_keys = env.stat()["entries"]
+        if n_keys != n_rows:
+            raise RuntimeError(
+                f"strkeys staging wrote {n_keys} entries, expected "
+                f"{n_rows} rows")
         rev = None
         # 只出属性的源不建反查索引(#1460 评审 P1-1):key_accusations=
         # False 的键行没有指控,索引只会把它们挂到「被检举」面下。
-        if _revindex.reverse_index_enabled() and \
-                getattr(source, "key_accusations", True):  # 开关只在这一处判;关着连 classify_rows 都不跑
+        if rev_switch_on:
             # A1′(#1865 设计稿 §2.2):三个来路布尔全否 ⇒ 反查条目必为 0
             # (性质测试 test_property_flags_never_lose_entries 钉住),
             # 整段归类 + 建索引是白做的功,跳过。今天 0 条目时子库本来
             # 就不建;差异只有 revindex.json 不写、日志从 built(items=0)
             # 变下面这条 not-built 行。
-            if skip_zero_entry_revindex and not (
-                    rev_flags["malware_name"] or rev_flags["host_key"]
-                    or rev_flags["url_key"]):
+            if not rev_flags_present and skip_zero_entry_revindex:
                 logger.info(
                     "rebuild %s reverse index not built: no entry "
                     "provenance in harvested rows (no malware_name, "

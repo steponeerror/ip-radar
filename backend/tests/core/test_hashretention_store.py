@@ -1044,16 +1044,17 @@ def test_p2_6_status_lists_epoch_dirs_when_ptr_missing(tmp_path):
 
 
 def test_case_a_non_contiguous_at_batch_boundary(tmp_path):
-    """8a:两批之间同一哈希第二次出现(不连续)→ 报告 non_contiguous 计数
-    (M 把 _seen 计数整块删掉 → 本条红)。batch_rows=1:每组一批,A|B|A。"""
+    """8a:两批之间同一哈希第二次出现(不连续)→ 照常按「变了」处理、原始行
+    不丢(#1865 L2:_seen/non_contiguous 计数已删,本条只钉行为;把「组已结束
+    又来同一哈希」分支改成跳过不处理 → 本条红)。batch_rows=1:每组一批,A|B|A。"""
     root = tmp_path / "hr"
     store = RetentionStore(root, batch_rows=1)
     rows = [{"k": _k(1), "e": _ev(1)},
             {"k": _k(2), "e": _ev(2)},
             {"k": _k(1), "e": _ev(1, last_seen="2026-12-11T16:00:00Z")}]
     rep = store.apply_round("s", T1, rows)
-    assert rep.non_contiguous == 1
     assert (rep.new, rep.changed) == (2, 1)     # 第二次遇到 A 按「变了」处理
+    assert rep.rows == 3                        # 第二次遇到的那行也计入
 
 
 def test_case_c_orphan_rows_reclaimed_by_rebuild(tmp_path, monkeypatch):
