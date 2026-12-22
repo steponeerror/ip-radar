@@ -308,10 +308,14 @@ def test_g5_failure_midwrite_removes_subdb(tmp_path, monkeypatch, caplog):
 
 
 def test_g5_map_full_during_index_grows_and_retries(tmp_path, monkeypatch):
-    # P2-4 修批:起点 96 KiB(90112)时扩容两次——第一次在 _write_batches
-    # (90112 → 180224),第二次在 _write_index(→ 360448),把「索引写入
-    # 这一步真的扩过容」钉住(起点 16 KiB 时四次扩容全部来自写行)。
+    # P2-4 修批,原断言 grown == [180224, 360448](第一次来自
+    # _write_batches)在 #1865 第②步两遍化后不再成立:主库写入改
+    # 「先分桶、再按序追加」,map 由 _estimate_map_size 一次估足。改钉:
+    # 压低估算常数让估算落到下限(主库写入一定写满重试),断言扩容
+    # 发生过、首元素 == 起始 × 2,索引建成(条数对得上)。
     monkeypatch.setattr(_strkeys, "MAP_SIZE_START", 90112)
+    monkeypatch.setattr(_strkeys, "MAP_HEADROOM", 0.001)
+    monkeypatch.setattr(_strkeys, "IDX_BYTES_PER_ROW", 0)
     grown: list[int] = []
     real_open = lmdb.open
 
@@ -335,7 +339,8 @@ def test_g5_map_full_during_index_grows_and_retries(tmp_path, monkeypatch):
     monkeypatch.setattr(lmdb, "open", _spy_open)
     src = _FakeSrc(tmp_path, ROWS_G2)
     staged = _build(src)
-    assert grown == [180224, 360448], grown
+    assert grown, "估算被压到下限仍没写满(_grow_map 从未发生?)"
+    assert grown[0] == 90112 * 2
     base = _strkeys.keys_base(src)
     assert int(_db.count_path(base).read_text().strip()) == 600
     assert staged.reverse_index is not None
@@ -353,6 +358,8 @@ def test_g5_map_full_at_open_db_grows_and_retries(tmp_path, monkeypatch):
     (create=True) 自己开写事务提交时写满,旧代码把这一步当建索引失败,
     索引静默不建(reverse_index 是 None)。"""
     monkeypatch.setattr(_strkeys, "MAP_SIZE_START", 81920)
+    monkeypatch.setattr(_strkeys, "MAP_HEADROOM", 0.001)
+    monkeypatch.setattr(_strkeys, "IDX_BYTES_PER_ROW", 0)
     src = _FakeSrc(tmp_path, ROWS_G2)
     staged = _build(src)
     assert staged.reverse_index is not None
