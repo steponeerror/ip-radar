@@ -9,11 +9,20 @@
 #   可选:--base <URL>(缺省演示站域名)、--executable-path <chrome 路径>
 #   (缺省让 Playwright 用自己管理的浏览器;`uv run --with playwright
 #   playwright install chromium` 装)。
-#   管理台登录:环境变量 ADMIN_PW(不提供 --admin-password 命令行参数:
-#   密码进进程参数会被本机所有进程的 ps / /proc/<pid>/cmdline 看到,
-#   字面量敲还会进 shell 历史;stage 2g 起的三步——模型设置页 / 来源页
-#   停用原因——都要登录后才看得到;缺密码时这三步记 FAIL 并截登录门
-#   留证,其余步骤照跑)。
+#   管理台登录:环境变量 ADMIN_PW,或密码文件——ADMIN_PW_FILE 指向只
+#   含密码的文件;未设 ADMIN_PW_FILE 时试缺省路径 dev/.admin-pw(dev/
+#   整目录在 .gitignore,密码不入 git)。文件内容读后按整文件 strip
+#   (密码末尾的换行由 here-doc / echo 追加是常见污染源);权限非 0600
+#   告警不拒用。文件命中就不读环境变量;文件读不了告警后回落环境变量;
+#   两者都没有时不记 FAIL——登录态各步按「跳过」汇总,退出码 0,让
+#   无人值守跑批能把「没配密码」与「真失败」区分开。(不提供
+#   --admin-password 命令行参数:密码进进程参数会被本机所有进程的
+#   ps / /proc/<pid>/cmdline 看到,字面量敲还会进 shell 历史;stage 2g
+#   起的三步——模型设置页 / 来源页停用原因——都要登录后才看得到。
+#   ADMIN_PW_FILE 的来历(2026-12-22 stage 2j e2e):无人值守跑批
+#   (子代理 / cron)的 shell 环境带不进 ADMIN_PW,登录态三步整体 FAIL——
+#   文件通道让跑批只需把密码文件路径写进环境,密码本体不进命令行也不进
+#   父 shell 历史。)
 #
 # 步骤清单(每步截图;失败 = 该步截图留证 + 返回码 1):
 #   1. 首页 + 批量查询 1.1.1.1/8.8.8.8(expect_response 抓真实状态码)
@@ -128,6 +137,30 @@ class _StepSkipped(Exception):
     """步骤 2 内部:页签缺失时跳过后续 input 查找,避免记两条 FAIL。"""
 
 
+def resolve_admin_pw(repo_root: Path) -> str | None:
+    """管理台密码解析:密码文件优先,环境变量兜底;都缺回 None。
+
+    密码文件路径 = 环境变量 ADMIN_PW_FILE,未设时缺省 dev/.admin-pw
+    (dev/ 整目录在 .gitignore,密码不入 git);文件不存在不算错(缺省
+    路径本就常缺),读不了才告警;权限非 0600 告警不拒用——密码文件放
+    本机自己的家目录树之外时提醒收紧。文件命中就不再读 ADMIN_PW。
+    """
+    pw_path_env = os.environ.get("ADMIN_PW_FILE")
+    pw_path = Path(pw_path_env) if pw_path_env else repo_root / "dev" / ".admin-pw"
+    if pw_path.exists():
+        try:
+            mode = pw_path.stat().st_mode & 0o777
+            if mode != 0o600:
+                print(f"WARN: 密码文件 {pw_path} 权限 {oct(mode)} 非 0600,建议 chmod 600",
+                      file=sys.stderr)
+            return pw_path.read_text().strip()
+        except OSError as e:
+            print(f"WARN: 密码文件 {pw_path} 读不了({e}),回落环境变量", file=sys.stderr)
+    elif pw_path_env:
+        print(f"WARN: ADMIN_PW_FILE={pw_path_env} 不存在,回落环境变量", file=sys.stderr)
+    return os.environ.get("ADMIN_PW")
+
+
 def first_visible(page, css_candidates: list[str], timeout_ms: int = 5000,
                   state: str = "visible"):
     """多候选选择器逐个等 state(缺省 visible;隐藏元素如 input[type=file]
@@ -158,8 +191,9 @@ def main() -> int:
     out = REPO_ROOT / "assets" / "verification" / args.stage
     out.mkdir(parents=True, exist_ok=True)
     ok = True
-    # 密码只走环境变量,不设命令行参数(--admin-password 会被 ps 看到)
-    admin_pw = os.environ.get("ADMIN_PW")
+    # 密码只走环境变量 / 密码文件,不设命令行参数(--admin-password 会被 ps 看到)
+    admin_pw = resolve_admin_pw(REPO_ROOT)
+    skipped: list[str] = []   # 缺密码时整批跳过的登录态步骤(汇总报数,不记 FAIL)
 
     if args.api_smoke and not api_smoke(args.base):
         ok = False
@@ -282,7 +316,14 @@ def main() -> int:
             # 502 页)。仍往下走,步骤 3/4 会 FAIL 截图留证,偏保守。
             logged_in = True
         elif admin_pw is None:
-            fail("admin-login", "缺管理台密码(环境变量 ADMIN_PW;不设命令行参数避免 ps 泄露),登录态三步跳过")
+            # 缺密码不是站点失败:按跳过计,退出码仍 0(2026-12-22 stage 2j
+            # 教训——无人值守跑批没带密码,三步 FAIL 让整脚本退出 1,「没配」
+            # 被伪装成「坏了」)。截图登录门留证但不计入 ok。
+            shot("admin-login-skip")
+            print("SKIP: 缺管理台密码(ADMIN_PW 或 ADMIN_PW_FILE/dev/.admin-pw;"
+                  "不设命令行参数避免 ps 泄露),登录态各步跳过", file=sys.stderr)
+            skipped = ["admin-login", "admin-settings-models",
+                       "sources-disabled-greensnow", "sources-disabled-ip2proxy"]
         else:
           try:
             page.fill("#admin-email", "admin@ipradar.local")
@@ -384,7 +425,10 @@ def main() -> int:
 
         browser.close()
 
-    print("done" if ok else "done (有 FAIL 项,见上)")
+    if skipped:
+        print(f"done: 跳过 {len(skipped)} 步(缺管理台密码): " + ", ".join(skipped))
+    else:
+        print("done" if ok else "done (有 FAIL 项,见上)")
     return 0 if ok else 1
 
 
