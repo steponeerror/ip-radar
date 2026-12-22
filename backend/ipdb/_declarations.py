@@ -1573,12 +1573,11 @@ def _compile(doc: dict, declared_in: str, path):
     # to_dict 里的 verdict 缺省 malicious / classification_type / reliability
     # 不算常量——三者由声明顶层与 include_reliability 负责,去掉免得
     # 污染每一行。
+    # 常量口径抽成 _evidence_constants(#1815 P1-3),与 --expect-for
+    # 共用;to_dict 里的 verdict 缺省 malicious / classification_type /
+    # reliability 不算常量——三者由声明顶层与 include_reliability 负责。
     if "evidence" in doc:
-        from ._evidence import Evidence as _Ev
-        consts = _Ev(**doc["evidence"]).to_dict()
-        for k in ("classification_type", "verdict", "reliability"):
-            consts.pop(k, None)
-        attrs["_declared_evidence_constants"] = consts
+        attrs["_declared_evidence_constants"] = _evidence_constants(doc)
     if doc["parser"] == "csv":
         attrs.setdefault("_declared_evidence_constants", {})
     if doc["parser"] == "ip_list" and "evidence" in doc:
@@ -2187,7 +2186,7 @@ def declared_instances(data_dir: _Path,
 # 改不改由人决定,草稿永远不自动生效、不写任何文件;治理字段全部以
 # TODO 注释给出——原样存盘会被校验器拦下,不会出现一份 publisher: TODO
 # 的声明悄悄通过。能自动填的只有分隔符、有没有表头、IP 列和样例段;
-# 语义判断(哪列是分类、哪列进 extra、值表怎么写)一律留给。
+# 语义判断(哪列是分类、哪列进 extra、值表怎么写)一律留给人。
 
 _DRAFT_DELIMS = (",", ";", "|", "\t")
 # 表头判据里「只含字母数字和 _ . - / ( ) :」的格子形状。
@@ -2308,9 +2307,12 @@ def _draft_governance_comments() -> list[str]:
     ]
 
 
-def _draft_document(path: str, n: int) -> tuple[str | None, str]:
+def _draft_document(path: str, n: int,
+                    sample_bind=None) -> tuple[str | None, str]:
     """读样例文件前 n 行,生成带注释的声明草稿(任务 §3.1);
-    返回 (草稿文本, 错误)——成功时错误为空串,失败时草稿为 None。"""
+    返回 (草稿文本, 错误)——成功时错误为空串,失败时草稿为 None。
+    sample_bind:只给测试用的参数缝(#557 私名 patch 基线不许升;
+    缺省 None = 用模块级 _sample_bind,生产行为不变)。"""
     import io
     import types
     try:
@@ -2318,6 +2320,12 @@ def _draft_document(path: str, n: int) -> tuple[str | None, str]:
     except (OSError, UnicodeDecodeError) as e:
         return None, f"读不了 {path}(IO 错误或不是合法 UTF-8): {e}"
     lines = text.splitlines()[:max(n, 1)]
+    # P1-1(#1815 评审):utf-8 不去 BOM,Excel「CSV UTF-8」导出的样例
+    # 首列会带 \ufeff;str.strip() 不去 U+FEFF,ip_column 会被写成
+    # "\ufeffip" 再让 _sample_bind 报「列名不在表头里」。M2 专门支持了
+    # BOM,这里同口径去一次。
+    if lines:
+        lines[0] = lines[0].lstrip("\ufeff")
     delim, delim_reason = _infer_delimiter(lines)
     rows = [r for r in _csv.reader(lines, delimiter=delim) if r]
     header = _infer_header(rows)
@@ -2342,23 +2350,30 @@ def _draft_document(path: str, n: int) -> tuple[str | None, str]:
         csv_sec["ip_column"] = ""
     expect: list[dict] = []
     if ip_idx is not None and len(take) > (1 if header else 0):
-        parse_row = _compile_csv_parse(csv_sec)[0]
-        # M2 起 parse_row 每次查实例上的 _decl_bind;对照不走真文件,
-        # 用样例首行现算(口径同校验期 _sample_bind,任务 §3.4「复用
-        # M1/M2 的解析规则,不抄第二份」)。
-        fake = types.SimpleNamespace(
-            name="(draft)",   # parse_row 建对照用 _DeclCols(self.name,…)
-            classification_type="other", verdict="informational",
-            reliability=0.5,   # 草稿算 expect 用的临时声明值(任务 §3.4)
-            _declared_evidence_constants={},
-            _decl_bind=_sample_bind({"csv": csv_sec,
-                                     "sample": {"input": sample_input}}),
-            _decl_stats=None)
-        for row in take[(1 if header else 0):]:
-            parsed = parse_row(fake, row)
-            if parsed is None or not _parseable_ip(parsed["_ip"]):
-                continue
-            expect.append(parsed)
+        # P1-2(#1815 评审):坏形状草稿(列名不在表头等)这里会抛
+        # RuntimeError/KeyError,没人接就是一屏 traceback;包住换成
+        # 退出码 1 + 原因。
+        bind = sample_bind or _sample_bind
+        try:
+            parse_row = _compile_csv_parse(csv_sec)[0]
+            # M2 起 parse_row 每次查实例上的 _decl_bind;对照不走真文件,
+            # 用样例首行现算(口径同校验期 _sample_bind,任务 §3.4「复用
+            # M1/M2 的解析规则,不抄第二份」)。
+            fake = types.SimpleNamespace(
+                name="(draft)",   # parse_row 建对照用 _DeclCols(self.name,…)
+                classification_type="other", verdict="informational",
+                reliability=0.5,   # 草稿算 expect 用的临时声明值(任务 §3.4)
+                _declared_evidence_constants={},
+                _decl_bind=bind({"csv": csv_sec,
+                                 "sample": {"input": sample_input}}),
+                _decl_stats=None)
+            for row in take[(1 if header else 0):]:
+                parsed = parse_row(fake, row)
+                if parsed is None or not _parseable_ip(parsed["_ip"]):
+                    continue
+                expect.append(parsed)
+        except (RuntimeError, KeyError, TypeError, ValueError) as e:
+            return None, f"草稿 csv 段跑不起来: {e}"
 
     doc = {
         "parser": "csv",
@@ -2387,6 +2402,21 @@ def _draft_document(path: str, n: int) -> tuple[str | None, str]:
     return "\n".join(out) + "\n" + _draft_dump(doc), ""
 
 
+def _evidence_constants(doc: dict) -> dict:
+    """顶层 evidence 键 → 常量字典(#1815 P1-3:--expect-for 与校验期
+    _compile 共用同一口径)。Evidence(...).to_dict() 的 verdict 缺省
+    malicious / classification_type / reliability 不算常量——三者由声明
+    顶层与 include_reliability 负责,去掉免得污染每一行;native_types
+    序列化成 _native_types、空值被 to_dict 丢掉也在这里统一发生。"""
+    if "evidence" not in doc:
+        return {}
+    from ._evidence import Evidence as _Ev
+    consts = _Ev(**doc["evidence"]).to_dict()
+    for k in ("classification_type", "verdict", "reliability"):
+        consts.pop(k, None)
+    return consts
+
+
 def _recompute_sample(doc: dict) -> tuple[str | None, str]:
     """--expect-for:按人改过的 csv 段 / verdict / classification_type
     重算 sample.expect,只打印 sample 段(任务 §3.2)——通用的 YAML
@@ -2399,29 +2429,38 @@ def _recompute_sample(doc: dict) -> tuple[str | None, str]:
             or "input" not in doc["sample"]:
         return None, "csv / sample 段形状不对(要映射,sample 里要有 input)"
     opts = doc["csv"]
-    parse_row = _compile_csv_parse(opts)[0]
-    fake = types.SimpleNamespace(
-        name="(expect-for)",   # parse_row 建对照用 _DeclCols(self.name,…)
-        classification_type=doc["classification_type"],
-        verdict=doc["verdict"],
-        reliability=doc.get("reliability"),
-        _declared_evidence_constants=doc.get("evidence") or {},
-        # M2:对照表在实例上;csv/sample 段已在上方核对过存在,
-        # 样例对照直接由 _sample_bind 现算(口径同校验期)。
-        _decl_bind=_sample_bind(doc),
-        _decl_stats=None)
-    o = _csv_opts(opts)
-    skip = o["skip_lines"] + (1 if o["header"] else 0)
-    rows = _csv.reader(doc["sample"]["input"].splitlines()[skip:],
-                       delimiter=o["delimiter"])
-    expect: list[dict] = []
-    for row in rows:
-        if not row:
-            continue
-        parsed = parse_row(fake, row)
-        if parsed is None or not _parseable_ip(parsed["_ip"]):
-            continue   # 与样例对拍同口径:无效 IP 行算丢弃
-        expect.append(parsed)
+    # P1-2(#1815 评审):ip_column 列名写错 / 键被删 / 留空(--draft 判
+    # 不出时的原样输出,人忘填就跑 --expect-for)都会抛异常;包住换
+    # 成退出码 1 + 原因,与 README「退出码 1」承诺一致。
+    try:
+        parse_row = _compile_csv_parse(opts)[0]
+        fake = types.SimpleNamespace(
+            name="(expect-for)",   # parse_row 建对照用 _DeclCols(self.name,…)
+            classification_type=doc["classification_type"],
+            verdict=doc["verdict"],
+            reliability=doc.get("reliability"),
+            # P1-3(#1815 评审):常量口径同校验期 _evidence_constants
+            # (Evidence(...).to_dict() 加三键 pop),否则带顶层 evidence
+            # 的草稿重算出的 expect 贴回去 --validate 会报「实际 != 期望」。
+            _declared_evidence_constants=_evidence_constants(doc),
+            # M2:对照表在实例上;csv/sample 段已在上方核对过存在,
+            # 样例对照直接由 _sample_bind 现算(口径同校验期)。
+            _decl_bind=_sample_bind(doc),
+            _decl_stats=None)
+        o = _csv_opts(opts)
+        skip = o["skip_lines"] + (1 if o["header"] else 0)
+        rows = _csv.reader(doc["sample"]["input"].splitlines()[skip:],
+                           delimiter=o["delimiter"])
+        expect: list[dict] = []
+        for row in rows:
+            if not row:
+                continue
+            parsed = parse_row(fake, row)
+            if parsed is None or not _parseable_ip(parsed["_ip"]):
+                continue   # 与样例对拍同口径:无效 IP 行算丢弃
+            expect.append(parsed)
+    except (RuntimeError, KeyError, TypeError, ValueError) as e:
+        return None, f"草稿 csv 段跑不起来: {e}"
     return _draft_dump({"sample": {"input": doc["sample"]["input"],
                                    "expect": expect}}), ""
 

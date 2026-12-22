@@ -1466,8 +1466,6 @@ def test_extra_split_mapping_extra_values_covered_hashable(tmp_path):
          'extra: {threat: malware, type: c2, score: 85, tag: [c2, botnet]}'),
         ('extra: {threat: scanner, type: bruteforce, score: 42}',
          'extra: {threat: scanner, type: bruteforce, score: 42, tag: [scanner]}'),
-        ('extra: {threat: malware, type: c2, score: 70}',
-         'extra: {threat: malware, type: c2, score: 70, tag: [c2]}'),
     ]:
         text = text.replace(a, b)
     p = _write(tmp_path, "decl.yaml", text)

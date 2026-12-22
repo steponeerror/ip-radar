@@ -217,3 +217,73 @@ def test_draft_rows_1_does_not_crash(tmp_path):
     assert doc["sample"]["input"].strip() == "ip,threat,last_seen,score"
     assert doc["sample"]["expect"] == []
     assert "198.51.100.7" not in doc["sample"]["input"]
+
+
+def test_draft_bom_sample_ip_column_clean(tmp_path):
+    """评审 P1-1:带 BOM 的样例(Excel「CSV UTF-8」导出)→ ip_column
+    不带 \\ufeff,_sample_bind 不报「列名不在表头里」。改前 ip_column
+    被写成 "\\ufeffip",--draft 直接 traceback。"""
+    raw = "\ufeffip,threat\n198.51.100.7,malware\n203.0.113.9,scanner\n"
+    p = tmp_path / "bom.csv"
+    p.write_text(raw, encoding="utf-8")
+    rc, out = _run(["--draft", str(p)])
+    assert rc == 0, out
+    doc = yaml.safe_load(out)
+    assert doc["csv"]["ip_column"] == "ip"
+    ips = [row["_ip"] for row in doc["sample"]["expect"]]
+    assert ips == ["198.51.100.7", "203.0.113.9"]   # 整份比对(评审 P2)
+
+
+def test_expect_for_bad_shape_exits_1_no_traceback(tmp_path):
+    """评审 P1-2:ip_column 列名写错 / 键被删 / 留空三种坏形状 →
+    退出码 1 + 「跑不起来」原因,不是 traceback。"""
+    _p, _out, doc = _draft_of(tmp_path, GOOD_SAMPLE)
+    doc = _fill_governance(doc, reliability=_used_reliability())
+
+    wrong = dict(doc, csv=dict(doc["csv"], ip_column="not_a_column"))
+    missing = {k: v for k, v in doc.items() if k != "csv"}
+    missing["csv"] = {k: v for k, v in doc["csv"].items()
+                      if k != "ip_column"}
+    empty = dict(doc, csv=dict(doc["csv"], ip_column=""))
+    for label, bad in (("列名写错", wrong), ("键被删", missing),
+                       ("留空", empty)):
+        target = tmp_path / f"bad-{label}.yaml"
+        target.write_text(yaml.safe_dump(bad, allow_unicode=True),
+                          encoding="utf-8")
+        rc, out = _run(["--expect-for", str(target)])
+        assert rc == 1, (label, rc, out)
+        assert "草稿 csv 段跑不起来" in out, (label, out)
+
+
+def test_draft_bind_failure_exits_1_no_traceback(tmp_path, monkeypatch):
+    """评审 P1-2(_draft_document 侧):样例对照建不起来时 --draft 也
+    退出码 1 + 原因,不 traceback。走参数缝(#557),不 patch 私名。"""
+    def _boom(doc):
+        raise RuntimeError("声明的列名不在表头里(注入)")
+    p = _write(tmp_path, GOOD_SAMPLE)
+    doc, err = D._draft_document(str(p), 200, sample_bind=_boom)
+    assert doc is None
+    assert "草稿 csv 段跑不起来" in err
+
+
+def test_expect_for_evidence_constants_match_compile(tmp_path, monkeypatch):
+    """评审 P1-3:带顶层 evidence 的草稿重算 → expect 贴回去
+    declared_instances(真编译 + 样例对拍)不报「实际 != 期望」。
+    改前常量口径不同(native_types 不序列化、空值照写),贴回必红。"""
+    _p, _out, doc = _draft_of(tmp_path, GOOD_SAMPLE)
+    doc = _fill_governance(doc, reliability=_used_reliability())
+    doc["evidence"] = {"native_types": {"label": "botnet"}}
+    target = tmp_path / "with-ev.yaml"
+    target.write_text(yaml.safe_dump(doc, allow_unicode=True),
+                      encoding="utf-8")
+    rc, out = _run(["--expect-for", str(target)])
+    assert rc == 0, out
+    doc["sample"] = yaml.safe_load(out)["sample"]
+    decl_dir = tmp_path / "decls"
+    decl_dir.mkdir()
+    (decl_dir / "draft_ev.yaml").write_text(
+        yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
+    monkeypatch.setattr(D, "repo_decl_dir", lambda: decl_dir)
+    instances = D.declared_instances(data_dir=tmp_path / "no-data-dir")
+    assert len(instances) == 1
+    assert D.declaration_errors() == []
