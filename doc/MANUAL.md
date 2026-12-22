@@ -208,7 +208,7 @@ Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset a
 - **Refresh all** at the top enqueues a batch refresh of every enabled source — same thing `POST /api/update-db` does.
 - **Rescan** — re-reads the declaration files and `.py` sources in the data directory `sources.d/`, with one result-panel line per file; same thing `POST /api/sources/rescan` does. Details under ["Runtime: rescan, remove, purge"](#runtime-rescan-remove-purge) below.
 - Sources added from the data directory get a **Remove** button at the end of their row: the first click turns it into a two-step "Confirm removal / Cancel"; only confirming actually moves the file. Details as above.
-- The page-bottom "data left behind by removed sources" section and the **Purge** button (takes effect after #1799 merges — delete this sentence when it does) — explicitly delete a removed source's raw files and library-family files left on disk.
+- The page-bottom "data left behind by removed sources" section and the **Purge** button — explicitly delete a removed source's raw files and library-family files left on disk.
 
 **Sub-tabs by query type** — the Sources tab has four sub-tabs at the top: **IP / Domain / URL / File hash**. The IP tab lists sources with IP rows (default); the other three list sources that declare rows of that type, each still grouped by category; those three tab labels show their source count (with "· N anomalies" appended when any), the IP tab label carries no count. Deep-linkable: `admin.html?tab=sources&sub=url` opens the URL tab directly (no `sub` means the IP tab).
 
@@ -384,7 +384,7 @@ The panel header carries a "Changed sources:" list; an empty data directory rend
 
 **Remove = move the file, not destroy it.** After "Remove" → "Confirm removal", the backend moves the file into `sources.d.removed/<UTC timestamp YYYYMMDDTHHMMSSZ>-<first 8 hex of the sha256>-<original name>` (plus a sequence number for same-second same-content moves), then rescans; queries stop seeing the source immediately, data stays on disk. One `.py` file holding several sources: removing one of them moves the whole file. The source's "disabled" state is cleared too (otherwise a same-name source re-added later would be silently disabled). Left untouched after removal: the hash-retention archive `hash-retention/raw/<name>/`, historical rows in `alerts.db`, the operations ledger, and eval history. To add it back: move the file from `sources.d.removed/` back into `sources.d/` and rescan.
 
-**Data left behind by removed sources, and the purge.** (Takes effect after #1799 merges — delete this sentence when it does.) A removed source's raw files and library-family files are cleared explicitly via two admin routes: `GET /api/sources/residue` lists without deleting (the page only lists residue that still has library-family files beside it); `POST /api/sources/residue/<source filename>/purge` deletes only with request body `{"apply": true}`, list-only by default; four rejections: the object is still in the registry, only a bare raw file with no library-family files beside it, an invalid name, or the switch is off. Switch `IP_RADAR_SOURCE_PURGE_ENABLED`: exactly `0` off everywhere, exactly `1` on everywhere, unset means off in public demo mode and on elsewhere. The purge keeps four kinds of evidence: `hash-retention/raw/<name>/`, `alerts.db` history rows, the operations ledger, and eval history. Bare-raw-file-only residue is left to the command line `python -m ipdb._purge_removed_source <source filename>` (dry-run first, then `--apply`).
+**Data left behind by removed sources, and the purge.** A removed source's raw files and library-family files are cleared explicitly via two admin routes: `GET /api/sources/residue` lists without deleting (the page only lists residue that still has library-family files beside it); `POST /api/sources/residue/<source filename>/purge` deletes only with request body `{"apply": true}`, list-only by default; four rejections: the object is still in the registry, only a bare raw file with no library-family files beside it, an invalid name, or the switch is off. Switch `IP_RADAR_SOURCE_PURGE_ENABLED`: exactly `0` off everywhere, exactly `1` on everywhere, unset means off in public demo mode and on elsewhere. The purge keeps four kinds of evidence: `hash-retention/raw/<name>/`, `alerts.db` history rows, the operations ledger, and eval history. Bare-raw-file-only residue is left to the command line `python -m ipdb._purge_removed_source <source filename>` (dry-run first, then `--apply`).
 
 **The safety boundary of `.py` sources.** Loading a `.py` file is running code from the data directory, with the same permissions as the service process; a file you drop in waits for a rescan or a restart; every process that imports `ipdb` (batch-query worker processes, rebuild subprocesses, eval scripts, `--validate`) loads it too. Switch `IP_RADAR_DATA_PY_SOURCES`: only the exact value `0` turns it off, any other value or unset keeps it on; `IP_RADAR_PUBLIC_DEMO` exactly `1` (public demo mode) never loads them. Both switches go into the `environment` block of `docker-compose.yml`.
 
@@ -418,7 +418,7 @@ The philosophy the flags encode: **measurements advise, humans decide.** Cross-s
 
 ### Retire
 
-Disabling keeps the data (re-enable is instant); deleting the module removes the source from the registry on next start. Either way, re-run `--anchors` and a `--model` pass after retiring anything that carried weight — the source pool's corroboration structure changed, and the gate is cheap.
+Disabling keeps the data (re-enable is instant); deleting the module removes the source from the registry on next start. A data-directory source goes through the page's "Remove" (the file is moved away, data stays on disk) — see ["Runtime: rescan, remove, purge"](#runtime-rescan-remove-purge) above: retiring it is two steps, remove + purge, and only the purge frees the space. Either way, re-run `--anchors` and a `--model` pass after retiring anything that carried weight — the source pool's corroboration structure changed, and the gate is cheap.
 
 ## 7. API reference
 
@@ -460,6 +460,8 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `POST /api/sources/{name}/update` | Force single-source refresh → `task_id` | admin |
 | `POST /api/sources/rescan` | Rescan the data directory → `RescanResultOut` (file errors still answer 200, reported in the result; unchanged list answers `applied=false`) | admin |
 | `DELETE /api/sources/{name}` | Remove a data-directory source (moves the file away, then rescans) → `RescanResultOut`; 404 `source_not_found`, 409 `source_not_removable` (not a data-directory source, or cross-file checks failed after the move and the file was put back) | admin |
+| `GET /api/sources/residue` | List residue left on disk by removed sources (list only; with the purge switch off answers `enabled:false` with an empty list) | admin |
+| `POST /api/sources/residue/<source filename>/purge` | Purge one removed source's residue (request body `{"apply": true}` to actually delete, list-only by default); 403 purge switch off, 400 invalid source filename, 404 no such residue, 409 source still registered | admin |
 | `POST /api/update-db` | Enqueue batch refresh of all enabled sources | admin |
 | `POST /api/update-db/pause` / `resume` / `cancel` | Batch lifecycle control | admin |
 | `GET /api/tasks` | Task snapshot (states, progress, errors) | admin |
@@ -487,11 +489,6 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `GET/PATCH /api/users/me` · `GET/PATCH/DELETE /api/users/{id}` | Admin account management (fastapi-users) | admin |
 | `GET /api/version` | Current vs latest release, update flag | key |
 | `POST /api/update` · `GET /api/update/status` | In-page self-update (opt-in mounts) | admin + token |
-
-<!-- #1799 merge: uncomment and delete this note.
-| `GET /api/sources/residue` | List residue left on disk by removed sources (list only, no delete) | admin |
-| `POST /api/sources/residue/<source filename>/purge` | Purge one removed source's residue (request body `{"apply": true}` to actually delete) | admin |
--->
 
 ### Examples
 
@@ -655,6 +652,8 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 **A declaration sits in the data directory but the Sources list doesn't show it** — click "Rescan" and read that file's row in the result panel: "Error, not applied" is followed by the reason (e.g. the filename without extension isn't a valid identifier); `.py` files each show "Skipped" one by one — the reason is that public demo mode doesn't load them or the switch is off. Self-check inside the container with `docker compose exec ipradar python -m ipdb._declarations --validate`.
 
 **The panel reads "This scan did not take effect:" after a rescan** — see [chapter 6](#6-source-lifecycle-add--evaluate--tune); the gist: when two files constrain each other the whole batch is held back — fix per the reason or move the file away, then rescan.
+
+**A newly added source answers single lookups but not batch queries** — after a rescan the panel reads "The batch-query worker pool was not swapped for the new one; newly added sources only become queryable in batch mode after the next restart: " plus the backend reason; restart the container once and the source joins batch mode.
 
 ## 9. Operations
 
