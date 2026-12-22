@@ -329,10 +329,10 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
         assert task.error_code == "rebuild"
         assert "停顿" in task.error
         assert icpt.replaced and icpt.replaced[0].poll() is not None  # 子进程已不在,无残留
-        # 产品侧先 _set_state("failed") 唤醒等待者,之后才 SQLite 落账 /
-        # stderr 转发 / _drop_child_staging(盘点+rmtree);读侧短轮询等暂存
-        # 清空,不赌清扫时刻 —— 满载下窗口拉大曾致瞬时断言偶发红(#1756,
-        # 写法同 _wait_ledger_rows 的等待条件先例)
+        # 产品侧 #1759 mB 口径:证据先行(落账/stderr 转发)→ _drop_child_staging
+        # (盘点+rmtree)→ 最后才 _set_state("failed") 唤醒等待者;顺序由下方
+        # test_stall_drop_staging_precedes_failed_write 钉住。读侧短轮询等暂存
+        # 清空,不赌清扫时刻(#1756,写法同 _wait_ledger_rows 先例)
         deadline = time.monotonic() + 30
         while list(tmp_path.glob("*.new.*")):
             assert time.monotonic() < deadline, "终态后 30s 暂存仍未清空"
@@ -344,7 +344,55 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
                 p.kill()
 
 
-def test_cancel_while_silent_within_2s(tmp_path, monkeypatch):
+def test_stall_drop_staging_precedes_failed_write(tmp_path, monkeypatch):
+    """#1759:失败车道的收尾顺序必须是「证据先行(落账/转发)→ 清暂存
+    (_drop_child_staging)→ 终态写」,即终态 failed 对外可见的那一刻
+    暂存必已清(不变量 FailedVisibleWhileStaged,verify-update-manager
+    mB 变体 9/9 绿)。确定性断言:在源对象上包一层 drop_staging 探针,
+    记录清扫调用那一刻的任务状态与暂存目录 —— 原顺序(failed 先写、
+    清暂存后跑)下探针会看到 state 已是 failed,本用例必红(变异证红
+    2026-12-22 实测)。"""
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    monkeypatch.setenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", "0.1")
+    staging = tmp_path / "greensnow.txt.lmdb.41.new.99999"
+    icpt = _PopenIntercept([
+        sys.executable, "-c",
+        f"import os, time; os.makedirs({str(staging)!r}, exist_ok=True); "
+        "time.sleep(600)"])
+    monkeypatch.setattr(subprocess, "Popen", icpt)
+    raw = tmp_path / "greensnow.txt"
+    raw.write_text("x")
+    from ipdb._sources.greensnow import GreensnowSource
+    src = GreensnowSource(tmp_path)
+    mgr = _make_manager({"greensnow": src})
+    task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
+    probe = {}
+    orig_drop = src.drop_staging
+
+    def drop_spy():
+        # 清扫调用那刻:车道还在终态写之前 → 任务不得已终态,且暂存还在
+        probe["state_at_drop"] = task.state
+        probe["staging_at_drop"] = sorted(
+            p.name for p in tmp_path.glob("*.new.*"))
+        return orig_drop()
+
+    monkeypatch.setattr(src, "drop_staging", drop_spy)
+    try:
+        assert _wait_terminal(mgr, task, timeout=30) == "failed"
+        assert probe, "drop_staging 从未被调用:定点清扫被移除(顺序被改动)"
+        assert probe["state_at_drop"] == "loading", (
+            f"#1759 顺序被改回旧口径:清扫时任务已终态 "
+            f"({probe['state_at_drop']})而暂存仍在 —— "
+            f"终态可见时暂存未清")
+        assert probe["staging_at_drop"], "清扫时暂存已不存在:探针口径失真"
+        assert not list(tmp_path.glob("*.new.*")), \
+            "终态后暂存仍残留:清扫未在终态写前完成"
+        assert task.error_code == "rebuild"
+    finally:
+        for p in icpt.procs:
+            if p.poll() is None:
+                p.kill()
+
     """安静期取消(#478 主诉求):原实现逐行读才查取消,子进程不出声
     时取消不可达;改后主循环至多每 1 秒看一次。cancel 后 2 秒内变
     cancelled,子进程被结束。STALL_MIN 不设(缺省 60 分),停顿线绝不

@@ -1494,7 +1494,9 @@ class UpdateManager:
                            task.source_name, e)
             task.exc_type = type(e).__name__   # #1564:随行 failure_events
             # 走到这已过 finally(子进程确认结束):按四个失败终态之一清暂存。
-            self._set_state(task, "failed", str(e), error_code="rebuild")
+            # #1759(2026-12-22 裁定采 mB):证据先行(落账/转发),再清暂存,
+            # 最后才写终态 —— 终态事件对外可见的那一刻暂存必已清
+            # (不变量 FailedVisibleWhileStaged,verify-update-manager 9/9)。
             _append_rebuild_failed_row(
                 task.source_name,
                 getattr(getattr(source, "_lmdb_base", None), "name", None),
@@ -1502,13 +1504,16 @@ class UpdateManager:
                 error_tail=str(e),
                 elapsed_s=round(time.monotonic() - t_lane0, 3))
             self._drop_child_staging(source, task)
+            self._set_state(task, "failed", str(e), error_code="rebuild")
             return False
         if cancelled:
             # #488(2026-11-28):已 cancelled 不重写(取消写入与子进程车道收尾的窄窗口)。
-            if task.state != "cancelled":
-                self._set_state(task, "cancelled")
+            # #1759:清暂存放终态写之前(同 stall/读事故/管道异常三路的
+            # mB 口径),cancelled 对外可见时暂存必已清。
             _forward_stderr(committed_only=True)   # #670:已提交腿的提交行
             self._drop_child_staging(source, task)
+            if task.state != "cancelled":
+                self._set_state(task, "cancelled")
             return False
         if reader_error is not None:
             # 读事故终态(必须改 1):异常文本进 error,快速失败。
@@ -1517,8 +1522,7 @@ class UpdateManager:
             task.exc_type = type(reader_error).__name__
             logger.warning("rebuild stdout reader crashed for %s: %s",
                            task.source_name, reader_error)
-            self._set_state(task, "failed", str(reader_error),
-                            error_code="rebuild")
+            # #1759:证据先行(落账+转发)→ 清暂存 → 终态写,见上方 mB 注。
             _append_rebuild_failed_row(
                 task.source_name,
                 getattr(getattr(source, "_lmdb_base", None), "name", None),
@@ -1527,6 +1531,8 @@ class UpdateManager:
                 elapsed_s=round(time.monotonic() - t_lane0, 3))
             _forward_stderr(committed_only=True)   # #670:已提交腿的提交行
             self._drop_child_staging(source, task)
+            self._set_state(task, "failed", str(reader_error),
+                            error_code="rebuild")
             return False
         if stalled:
             quiet = time.monotonic() - last_output
@@ -1535,7 +1541,11 @@ class UpdateManager:
                      f"重建停顿:最后一条输出在 {quiet / 60.0:.0f} 分钟前")
             logger.warning("rebuild subprocess stalled for %s: %s",
                            task.source_name, error)
-            self._set_state(task, "failed", error, error_code="rebuild")
+            # #1759:证据先行(落账+转发)→ 清暂存 → 终态写(mB):
+            # 终态事件(_set_state 内 emit + 唤醒等待者)对外可见时暂存必已清;
+            # 原顺序(failed 先写、rmtree 后跑)在满载下窗口被拉大,#1756 的
+            # stall 测试红过。代价:ops 轮最早启动时刻被 rmtree 推迟(大源
+            # 秒级,量级见 docs/reports/2026-12-20-batch-1200/work-log-1759.md)。
             _append_rebuild_failed_row(
                 task.source_name,
                 getattr(getattr(source, "_lmdb_base", None), "name", None),
@@ -1543,6 +1553,7 @@ class UpdateManager:
                 elapsed_s=round(time.monotonic() - t_lane0, 3))
             _forward_stderr(committed_only=True)   # #670:已提交腿的提交行
             self._drop_child_staging(source, task)
+            self._set_state(task, "failed", error, error_code="rebuild")
             return False
         if rc == 0:
             # 成功路径也留痕子进程 stderr 人类可读行(如载入期 infra 排除
