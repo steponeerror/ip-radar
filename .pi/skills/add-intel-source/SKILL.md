@@ -7,7 +7,7 @@ description: Use when the user wants to **implement a specific, already-chosen i
 
 This skill encodes the established pattern for plugging a new data source into the
 backend, so every source behaves the same way the registry, fusion, and tests
-expect. The pattern already exists across every source in `backend/ipdb/_sources/` — follow it, don't invent.
+expect. The pattern already exists — plain IP lists and fixed-column CSVs as declaration files in `backend/ipdb/sources.d/`, everything else as Python sources in `backend/ipdb/_sources/` — follow it, don't invent.
 
 Everything here is grounded in the base classes, the registry, the Evidence
 contract, and the merge maps — read them alongside this skill when implementing:
@@ -22,42 +22,56 @@ contract, and the merge maps — read them alongside this skill when implementin
 - `backend/ipdb/_merge.py` — fusion + `SOURCE_RELIABILITY` / `AUTHORITATIVE_SOURCES` (**derived** from each source's `reliability` / `authoritative_for` attrs — don't edit them).
 - `backend/ipdb/_classification.py` — the controlled vocabulary + the `normalize()` lanes. Per-source `_MAP`s live in their **own source modules** (declaration surface, #409 2026-11-22).
 - `backend/ipdb/_validate.py` — load-time validator (classification_type + `field_map` checks).
+- `backend/ipdb/_declarations.py` — the declaration compiler behind Route A (`python -m ipdb._declarations` with `--validate` / `--draft` / `--expect-for`); the field vocabulary and the annotated examples live in `backend/ipdb/sources.d/README.md`.
 
 ## The 5-minute mental model
 
-1. **There are two routes to a new source.** Pick by the shape of the feed, not
-   by preference:
-   - **Route A — declaration file (no code).** A zero-logic IP/CIDR list or a
-     fixed-column CSV (same cells per row, same column meanings) is one YAML
-     file. Vocabulary, per-line parse rules, csv column mapping and the
-     annotated examples all live in `backend/ipdb/sources.d/README.md`; the
-     step-by-step flow is in Route A below and the manual's chapter 6
-     "Add a source with a declaration file". In-repo copies go to
-     `backend/ipdb/sources.d/` through a PR; runtime additions/removals go to
-     the data directory's `sources.d/` and the Sources page "Rescan" (or
-     restart); removal there is the Sources page "Remove" action, which moves
-     the file into `sources.d.removed/` and rescans — direct file deletion is
-     deliberately not a supported path (ADR 0030 decision 2).
-   - **Route B — Python source.** Anything the parsers above can't express
-     (row filtering, 1→many expansion, nested archives, multi-file
-     orchestration, non-trivial per-row classification) is one Python file in
-     `backend/ipdb/_sources/`. Drop it in, it's live — discovery needs no
-     registry list, no decorator, no import. **But correct fusion/category
-     behavior still needs in-file metadata declaration (category /
-     reliability / authoritative_for, see Phase 3 step 6); discovery alone
-     leaves a source silently miscategorized.** A `.py` file may also be
-     dropped into the data directory's `sources.d/` without a PR (security
-     note and `IP_RADAR_DATA_PY_SOURCES` switch in the sources.d README; the
-     switch is off whenever `IP_RADAR_PUBLIC_DEMO=1`, so demo deployments
-     never load them).
+1. **A new source starts as a declaration file; Python is the fallback.** Pick
+   the route by the shape of the feed, in the order of the table below — the
+   first YES decides:
+   - **Route A — declaration file (no code). This is the default.** A
+     zero-logic IP/CIDR list or a fixed-column CSV (same cells per row, same
+     column meanings), fetched with a plain download, is one YAML file.
+     Vocabulary, per-line parse rules, csv column mapping and the annotated
+     examples all live in `backend/ipdb/sources.d/README.md`; the step-by-step
+     flow is in the Route A section below and in the manual's chapter 6
+     "Add a source with a declaration file (no code)". It compiles into an
+     `IpListSource` / `CsvSource` instance — the same registry shape as a
+     hand-written source. In-repo copies go to `backend/ipdb/sources.d/`
+     through a PR; runtime additions/removals go to the data directory's
+     `sources.d/` and the Sources page "Rescan" (or restart); removal there
+     is the Sources page "Remove" action, which moves the file into
+     `sources.d.removed/` and rescans — direct file deletion is deliberately
+     not a supported path (ADR 0030 decision 2).
+   - **Route B — Python source.** Only what the declaration vocabulary cannot
+     express (the trigger list is the table's second row): custom download
+     logic, row filtering, 1→many expansion, nested archives, multi-file
+     orchestration, non-trivial per-row classification, or domain / url / hash
+     rows. It is one Python file in `backend/ipdb/_sources/`. Drop it in, it's
+     live — discovery needs no registry list, no decorator, no import. **But
+     correct fusion/category behavior still needs in-file metadata
+     declaration (category / reliability / authoritative_for, see Phase 3
+     step 6); discovery alone leaves a source silently miscategorized.** A
+     `.py` file may also be dropped into the data directory's `sources.d/`
+     without a PR (security note and `IP_RADAR_DATA_PY_SOURCES` switch in the
+     sources.d README; the switch is off whenever `IP_RADAR_PUBLIC_DEMO=1`,
+     so demo deployments never load them).
 
-   **Which route (answer in order, first NO sends you to Route B):**
+   **Which route (answer in order, first YES decides):**
 
    | Question | If yes → | If no → |
    |---|---|---|
-   | Download needs custom logic (multi-endpoint, auth headers, gzip/ZIP unwrapping, state machine)? | Route B | next row |
-   | Parsing is a plain IP/CIDR list or a fixed-column CSV the ip_list / csv parser vocabulary can express? | **Route A** | Route B |
+   | Plain download (one unauthenticated GET) **and** a plain IP/CIDR list or a fixed-column CSV the `ip_list` / `csv` vocabulary can express? | **Route A** | next row |
+   | Anything the vocabulary cannot express — download needs custom logic (multi-endpoint, auth header / API key, gzip/ZIP unwrapping, state machine), reading local files, row filtering, 1→many expansion, per-row classification with a non-trivial mapping, domain / url / hash rows? | Route B | neither route fits: stop here (per-query APIs are out of scope, see item 3 below) |
    | Should the source join the public source count and the eval bench (owner decides admission)? | in-repo copy of either route, through a PR | data-directory copy, stays private |
+
+   **Where the file lives is a separate decision from the route** (third
+   row). An in-repo file — `backend/ipdb/sources.d/*.yaml` or
+   `backend/ipdb/_sources/<name>.py` — is public: it joins the public source
+   count, the eval bench and the registration tail (Route A step 5 / Phase
+   4). A file in the data directory's `sources.d/` (YAML or `.py`) is private
+   by default: anonymous queries never see it, it counts toward nothing
+   public, and it never loads on the demo deployment.
 
    Both routes end in the same registry shape (`IpListSource` / `CsvSource`
    instances compiled from the declaration, or hand-written classes), and the
@@ -109,7 +123,7 @@ fields that name class attributes (`parse_raw` / `parse_row` / `harvest`,
 `stale_days`, `reliability`, `key_types`) instead map to declaration fields
 (`parser` + `ip_list` / `csv`, `stale_days`, `reliability`); keyed-row sources
 (domain / url / hash lines) have NO declaration vocabulary yet — that is a
-Route B trigger.
+Route B trigger. **Phase 1 ends with the route decision (the mental-model table): Route A leaves this phase straight for the Route A section and stops there; only Route B continues to Phase 2–4.**
 
 **准入判据以 `doc/SOURCE-ADMISSION.md` 为准(#1485,2026-12-21 所有者采纳):**硬门、许可四类口径、新鲜度门与清单静置硬线、条目取舍表、起始可靠度、贡献与成本门槛、观察期与转正的定稿规则都在那份文档;本技能写流程,文档写判据,冲突以文档为准(改文档走所有者裁决)。
 
@@ -161,8 +175,7 @@ If the feed fails this gate, STOP — do not implement; tell the user the feed a
    `has_keys=True`」);
    收割时超出声明的类型会在 `_strkeys` 的行收集处记 WARNING(证据不丢),各源测试钉住
    「收割类型 ⊆ 声明」。声明值同时是前端源管理子页签的成员依据(#1371)。
-3. **「一行 → 证据」只写一段。**IP 行和域名 / URL / 文件哈希的行调同一个私有函数(范本
-   `threatfox.py` 的 `_evidence` + `_fields`),不许抄第二份。
+3. **「一行 → 证据」只写一段。**IP 行和域名 / URL / 文件哈希的行调同一个私有函数,不许抄第二份。范本按数据形状挑一个通读:`threatfox.py`(`_fields` 一行 → 字段 dict,再 `_evidence` dict → Evidence;CSV,下载要密钥)、`tweetfeed.py` / `urlhaus.py`(CSV,`_evidence(row, unknown)` 同款)、`ransomware_live.py`(STIX 包,`_evidence(ind, parsed, …)`,`harvest_keys` 另写;下载要密钥)、`netapi_domains.py`(JSONL,只有域名行、`ip_rows = False`,`_row_evidence(row, ctype, threat_type)`);简单基类也能带证据索引,现成先例 `threatcluster.py`(`CsvSource` 子类,覆写 `harvest_keys`)。现役名单现场读,不背数:`rg -l "has_keys = True" backend/ipdb/_sources/`。
 4. **写 `harvest_keys()`**,产 `(标准写法, 证据)`:按声明的类型选 `normalize_domain` /
    `normalize_url` / `normalize_hash`(`_keys.py`),不按值的长相猜;归一函数回 `None` 的行跳过并
    计数;文件哈希声明算法和值长度对不上就丢;短行计数后跳过,不抛——收集证据索引先于 IP 重建,
@@ -175,9 +188,7 @@ If the feed fails this gate, STOP — do not implement; tell the user the feed a
    `--sentinel` 对同时产出 IP 行与域名 / URL / 文件哈希行的源,已同时抽 20 个 IP 与 20 个查询
    对象回查。只带域名 / URL / 文件哈希、不带 IP 行的源,接入关今天评不了,PR 里写明并请所有者裁。
 
-合入之后,除了测试与门,还有**五处要手工登记**。逐处清单与哪些自动纳入,见
-`references/keyed-source-checklist.md` 的「合入后要手工登记的五处」一节——漏一处,评估读数或
-文档门就静默缺一块。
+合入之后,除了测试与门,还有**五处要手工登记**——清单在 Phase 4 的「带证据索引的源:合入后五处」☐ 块,文件与函数都写在那一张表里(哪些会自动纳入也写在同一处)。漏一处,评估读数或文档门就静默缺一块。
 
 ### Per-field routing — the three-way rule + Evidence tiers
 
@@ -216,111 +227,126 @@ governance:** add a canonical slot only when a 2nd source needs it (`city` is
 the one sanctioned exception, added 2026-08-15 ahead of the GeoLite.mmdb city
 source, which will make city a two-source voting axis).
 
-**Output of Phase 1:** a one-paragraph decision: archetype + the class attributes
-+ the env var name + whether a new classification map is needed + the per-field
-routing table + the CDN edge-network share (or "not measured" and why). Confirm
-with the user before implementing if anything is ambiguous.
+**Output of Phase 1:** a one-paragraph decision: the route (A = declaration file, B = Python source, with the trigger that forced B) + the destination (in-repo through a PR for a public source, or the data directory for a private one) + archetype + the class attributes (on Route A: the declaration fields) + the env var name + whether a new classification map is needed + the per-field routing table + the CDN edge-network share (or "not measured" and why). Confirm with the user before implementing if anything is ambiguous.
 
 + freshness verified (<30d internal ts OR publisher-liveness evidence recorded)
 + data_license evidence recorded (verbatim quote + terms URL + date + verifier); `unknown` only with the owner exception + follow-up ticket
 
 ## Route A — Add via a declaration file (no code)
 
-Everything here is grounded in `backend/ipdb/sources.d/README.md` (vocabulary
-tables, publisher rule, annotated ip_list / csv examples) and the manual's
-chapter 6 "Add a source with a declaration file". The compiled instance is an
-`IpListSource` / `CsvSource`, so the Evidence contract, conventions and fusion
-behavior of this skill apply unchanged. Steps, in order:
+The five steps below follow the manual's chapter 6 "Add a source with a
+declaration file (no code)" and `backend/ipdb/sources.d/README.md`: those two are the
+source of truth for field meanings, per-line rules, csv options and the
+annotated examples — this section is the routing wrapper around them, and if
+the two ever disagree, the manual / README win (fix this file). The compiled
+instance is an `IpListSource` / `CsvSource`, so the Evidence contract,
+conventions and fusion behavior of this skill apply unchanged.
 
-1. **Save a real sample file** of the feed (a few hundred lines minimum — a
-   3-line sample can't prove a column mapping).
-2. **Draft (csv sources only):** `python -m ipdb._declarations --draft
-   <sample-file> [--rows N]` reads the sample and prints an annotated YAML draft.
-   It only produces a `parser: csv` document: it can infer `delimiter`,
-   `header`, `ip_column` and fill `sample.input`/`sample.expect` by really
-   running the csv parser over the first rows; every governance field stays a
-   `# TODO(人填)` comment — a draft saved as-is fails validation, by design.
-   It cannot infer column meanings, classification values, or anything else
-   semantic, and a pure IP/CIDR list gets no draft at all (no delimiter to
-   infer collapses into a single-column csv) — hand-write those following the
-   full `ip_list` example in `backend/ipdb/sources.d/README.md` or manual §6,
-   including a hand-written `sample.expect`.
-3. **Fill the governance fields by hand** — the same values Phase 1 gathered:
-   `data_license` (closed set, evidence quote next to it in your PR or ticket),
-   `attribution`, `provenance_tier`, `reliability` (must equal a tier an
-   existing Python source already uses), `category`, `classification_type`,
-   `verdict`, `publisher` (a publisher distinct from the source name needs two
-   sources using it; with one, `publisher` = `name` and the org goes in
-   `attribution.name`. Consequences differ by location since #1842: a
-   data-directory declaration with a single-publisher `publisher` gets a
-   per-file ERR from `--validate` and is skipped at rescan — the service still
-   starts; an in-repo declaration is not pre-checked by `--validate` and
-   explodes at startup, where CI's import leg goes red). Write the column
-   mapping for csv feeds (`csv.columns`); unknown fields and unknown csv
-   options are rejected.
-4. **Validate:** `cd backend && python -m ipdb._declarations --validate` —
-   read-only, scans both directories, compiles each declaration and
-   cross-checks its `sample` against the parser output. In docker:
-   `docker compose exec ipradar python -m ipdb._declarations --validate`.
-5. **Regenerate the expectation after mapping edits (csv drafts only):**
-   `python -m ipdb._declarations --expect-for <draft-file>` recomputes
-   `sample.expect` from your `csv` / `verdict` / `classification_type` edits
-   and prints only the `sample:` section (quote-style YAML, human comments
-   kept); paste it back into the draft.
-6. **Install:** put the file in the data directory's `sources.d/` (create it
-   yourself; container uid 10001 must be able to write it) for a private
-   source, or into `backend/ipdb/sources.d/` through a PR for a public one.
-   **Public (in-repo) declarations owe the full registration tail** (ADR 0030
-   "cost" item 1) before merge — these registration surfaces only see in-repo
-   sources (`scripts/check_source_counts.py` and
-   `scripts/check_data_license.py` scan the repo; the roster test reads the
-   registry): the roster test + metadata
+1. **Write the YAML and put it where it belongs** (manual step ①). Save a
+   real sample file first (a few hundred lines minimum — a 3-line sample
+   can't prove a column mapping). csv feeds: `cd backend && python -m
+   ipdb._declarations --draft <sample-file> [--rows N]` reads the sample and
+   prints an annotated draft — it fills `delimiter`, `header`, `ip_column`
+   and `sample.input` / `sample.expect`; every governance field stays a
+   `# TODO(人填)` comment, so a draft saved as-is fails validation by design,
+   and it cannot infer column meanings or classification values. A pure
+   IP/CIDR list gets no draft at all: copy the annotated `ip_list` example
+   from the README or manual §6 and hand-write `sample.expect`. Then fill
+   the governance fields with the Phase 1 answers — `data_license` (closed
+   set, evidence quote next to it in your PR or ticket), `attribution`,
+   `provenance_tier`, `reliability` (must equal a tier an existing source
+   already uses), `category`, `classification_type`, `verdict`, `publisher`
+   (a publisher distinct from the source name needs two sources using it;
+   with one, `publisher` = `name` and the organization goes in
+   `attribution.name`), and the csv column mapping (`csv.columns`; unknown
+   fields and unknown csv options are rejected). Two destinations, two
+   identities:
+   - **private (the default):** the data directory's `sources.d/` — in the
+     container `/app/data/sources.d/` (create it yourself; container uid
+     10001 must be able to write it, or the Sources page "Remove" action
+     cannot move the file later), on a non-docker dev machine
+     `backend/data/sources.d/`. Docker-only machines: `docker compose exec
+     ipradar mkdir -p /app/data/sources.d`, then `docker compose cp
+     <your-source.yaml> ipradar:/app/data/sources.d/<your-source.yaml>`.
+   - **public:** the same file in `backend/ipdb/sources.d/`, through a PR —
+     it owes the registration tail in step 5 before merge.
+2. **Validate** (manual step ②): `cd backend && python -m ipdb._declarations
+   --validate` — read-only, scans both directories, compiles each
+   declaration and cross-checks its `sample` against the parser output; one
+   `OK` or `ERR <path>:<line>: <reason>` line per file, exit code 1 on any
+   `ERR`. In docker: `docker compose exec ipradar python -m
+   ipdb._declarations --validate`. Known boundary: an in-repo file with an
+   error is reported first and the data directory is scanned only after it
+   is fixed. The single-publisher rule is enforced per location: a
+   data-directory declaration gets a per-file `ERR` here and is skipped at
+   rescan — the service still starts; an in-repo declaration is not
+   pre-checked for it by `--validate` and explodes at startup, where CI's
+   import leg goes red (#1842). After editing the csv mapping, `verdict` or
+   `classification_type`, regenerate the expectation: `python -m
+   ipdb._declarations --expect-for <draft-file>` recomputes `sample.expect`
+   and prints only the `sample:` section (human comments kept); paste it
+   back, then re-run `--validate`.
+3. **Activate** (manual step ③): Sources page "Rescan" (or
+   `POST /api/sources/rescan`; file watching does not exist) — the file shows
+   "Added" in the result panel. Each file's outcome is its own: a file with
+   an error is listed as `error` and, if an earlier good version of it was
+   loaded, that version keeps running; for data-directory YAML both the
+   `republishes` reference and the single-publisher `publisher` rule are
+   per-file errors (#1842, #1846). Only a cross-file constraint that survives
+   to the derived-table refill — today data-directory `.py` sources — voids
+   the whole batch (`applied: false` with a reason): registry, derived tables
+   and pools stay untouched. Rescan only scans the data directory: an in-repo
+   copy loads at the next startup / deploy after its PR merges, Rescan does
+   not see it. Removing a data-directory source is the Sources page "Remove"
+   action (it moves the file into `sources.d.removed/` then rescans) — never
+   delete the file by hand (ADR 0030 decision 2).
+4. **Key opt-in** (manual step ④; private sources): data-directory sources
+   are private — anonymous queries never see them. In Admin → API Keys, turn
+   OFF that key's "All sources" switch, then tick the source (the ticked list
+   is frozen once you turn the switch; newly added sources must be ticked
+   again).
+5. **Let it build, then evaluate** (manual step ⑤): the declared source
+   downloads and rebuilds through the ordinary scheduler like any other
+   source, then goes through evaluate → tune. **A public (in-repo) declaration
+   owes the full registration tail** (ADR 0030 "cost" item 1) before merge —
+   these registration surfaces only see in-repo sources
+   (`scripts/check_source_counts.py` and `scripts/check_data_license.py` scan
+   the repo; the roster test reads the registry): the roster test + metadata
    snapshot, a line in `ops/pipeline-core/feeds.txt` (or the test's exemption
    table), the eval frozen artifacts (keyless sources), one row in each
    bilingual manual appendix source table, the README / GLOSSARY /
    docs-CODEMAP source counts plus the social preview PNG, the PR body's
-   four-knob owner sign-off section. **Data-directory declarations count
-   toward none of this:** they are private sources, they do not enter the
-   public source count, and none of those registration surfaces change.
-7. **Activate:** Sources page "Rescan" (or `POST /api/sources/rescan`; file
-   watching does not exist) — the file shows "Added" in the result panel. One
-   file failing records an error for that file only; a cross-file constraint
-   (`republishes`, and data-directory `.py` sources) failing voids the whole
-   batch — a data-directory YAML's single-publisher `publisher` is a per-file
-   ERR, not a batch void (#1842). Rescan only scans the data directory: an
-   in-repo copy loads at the next startup/deploy after its PR merges, Rescan
-   does not see it. Removing a data-directory source is the Sources page
-   "Remove" action (it moves the file into `sources.d.removed/` then rescans)
-   — never delete the file by hand (ADR 0030 decision 2).
-8. **Key opt-in (private sources):** data-directory sources are private —
-   anonymous queries never see them. In Admin → API Keys, turn OFF that key's
-   "all sources" switch, then tick the source (the ticked list is frozen once
-   you turn the switch; newly added sources must be ticked again).
+   four-knob owner sign-off section; the materialization sentinel and the
+   eval gates of Phase 4 apply to it the same way. **Data-directory
+   declarations count toward none of this:** they are private sources, they
+   do not enter the public source count, and none of those registration
+   surfaces change.
 
 **Governance parity (NOT weakened):** the freshness gate, the license gate
 (original-text verification, closed-set value, `unknown` only via owner
-exception), the roster diff, uniqueness (`name` and `filename` unique repo-wide,
-checked by `--validate`) and the source-off comparison / admission gates for
-public sources are the same requirements as Route B — a declaration file is a
-packaging difference, not a compliance discount. Route A has no source module,
-so there is no per-source pytest; the built-in `sample` cross-check inside
-`--validate` is the parse-shape gate. Separately: when an in-repo declaration
-is admitted for public use, its declared source downloads and rebuilds through
-the ordinary scheduler, so the materialization sentinel and eval gates apply
-the same way — plus the registration tail listed in step 6.
+exception), the roster diff, uniqueness (`name` and `filename` unique
+repo-wide, checked by `--validate`) and the source-off comparison / admission
+gates for public sources are the same requirements as Route B — a
+declaration file is a packaging difference, not a compliance discount. Route
+A has no source module, so there is no per-source pytest; the built-in
+`sample` cross-check inside `--validate` is the parse-shape gate. What the
+declaration route does not support today (manual §6 "not yet supported"):
+API-key / authenticated downloads, reading local files, the "entry count
+halved → refuse" guard and folder watching — each one is a Route B trigger,
+not a reason to hand-wave Route A.
 
 ## Phase 2 — Pick the archetype (Route B)
 
-Route A is complete after the section above; everything from here through
-Phase 4 is the Python route.
+Route A is complete after its five steps; everything from here through Phase 4 is the Python route. **You are in Phase 2 only because Phase 1 answered "Route B"** — the feed needs something the declaration vocabulary cannot express (the trigger list is the mental-model table's second row). If it turns out to be a plain IP/CIDR list or a fixed-column CSV after all, stop and go back to Route A: a hand-written `IpListSource` / `CsvSource` for a feed a declaration can express only duplicates what the compiler already builds.
 
 ```
 Is it a static file you download once and load into LMDB?
 ├─ YES
-│  ├─ Plain IP/CIDR list (one per line, maybe comments)?
-│  │     → IpListSource            (spamhaus, tor_exits, binarydefense, ciarm…)
-│  ├─ Fixed-shape CSV/TSV columns, no row-level logic?
-│  │     → CsvSource               (ipsum, f3csystems)
+│  ├─ Plain IP/CIDR list, or fixed-shape CSV/TSV with no row-level logic?
+│  │     → NOT HERE — that is Route A (a declaration file compiles into the
+│  │       IpListSource / CsvSource; spamhaus, tor_exits, binarydefense,
+│  │       ipsum, f3csystems are the existing hand-written equivalents —
+│  │       read them, don't copy them for a new source)
 │  └─ Gray zone: any of — filter rows / conditional field routing / 1→many
 │      (range→CIDR) / nested archive (ZIP/gzip) / multi-file / REST state
 │      machine / per-row classification with non-trivial mapping (priority
@@ -346,10 +372,13 @@ many sub-lists → **directory source**.
 
 **Templates are real files, not skeletons** — pick by the criteria in
 `references/source-archetypes.md` §1–§3c, then read the cited exemplar
-end-to-end (each section names its 1–2 anchor files) and copy from it.
-Minimal starting points: `binarydefense.py` (IpListSource, 20 lines),
-`ipsum.py` (CsvSource, 37 lines), `iptoasn.py` (Source subclass — the
-canonical harvest template).
+end-to-end (each section names its 1–2 anchor files) and copy from it. For a
+new source the starting point is `iptoasn.py` (Source subclass — the canonical
+harvest template). `binarydefense.py` (IpListSource, 20 lines) and `ipsum.py`
+(CsvSource, 37 lines) predate the declaration route: read them to see what a
+declaration compiles into, but a new source of their shape goes Route A
+(upgrading one of those existing sources is a different job — §3b / §3c
+below).
 
 ## Phase 3 — Implement (Route B only; TDD: test first, code second)
 
@@ -368,7 +397,7 @@ Before writing any code, also take a full-suite baseline (Phase 4 explains
 the drift-aware diff you'll need it for).
 
 1. **Create `backend/ipdb/_sources/<name>.py`** (filename stem matches the
-   `name` attribute — house style; every existing source does).
+   `name` attribute — house style; every existing source does). That path is the public, in-repo location. A private Python source goes into the data directory's `sources.d/` instead: it is private by default, needs `IP_RADAR_DATA_PY_SOURCES` left on (the default), and never loads when `IP_RADAR_PUBLIC_DEMO=1` — read the `.py` security note in `backend/ipdb/sources.d/README.md` before dropping code into a data directory.
 2. **Define the required class attributes** (see the archetype skeleton). At
    minimum: `name`, `fields`. Downloadable sources also need `url`, `filename`,
    `stale_days`, `reliability`, `authoritative_for`. Every source also declares
@@ -423,6 +452,22 @@ the drift-aware diff you'll need it for).
    - `infra_noise_filter = True / False` — **声明契约(#531 裁决 2026-11-28):每个源必须在自己类体里显式写这个开关,不许继承缺省**(契约测试 `backend/tests/source_infra/test_infra_noise_filter_contract.py` 会红)。基类缺省已是 `True` = 新接入的源默认打开载入期基础设施地址过滤(`_curated_infra.CURATED_CSV` 单址集在 rebuild 载入面被挡,原始文件不改;名单里的地址被单一源指控是反复出现的误报形状:114DNS/ControlD/1.0.0.1)。想开写 `infra_noise_filter = True`;要关才写 `infra_noise_filter = False` 并在行旁注明理由(只产网段的地理类源、以及名单本身这类源——`infra_services` / `root_servers` / `dns_public`——写 `False`;其余新源,含单地址的代理 / VPN 名单,写 `True`)。**抄存量范例时注意它们带的是 `False`**(61 个存量源为保持行为不变都显式关着,如 `binarydefense.py`),新威胁源别把这一行照抄。自己覆写 `rebuild()` 的源必须调 `super().rebuild()` 或自己构造 `InfraNoiseGate`,否则这个开关不生效。把覆写 rebuild 的源的开关翻成 True 之后,存量数据不会自动带上过滤——族级增量判断「数据文件没比族指针新就跳过重建」(`backend/ipdb/_sources/_lmdb.py`)会把开关关着时建的族跳过,要手动更新该源或递增 `HARVEST_REV` 让它重建(判例 #450/#514/#439)。测试路径写仓根相对路径(带 `backend/`),否则 `test_skill_code_references_resolve` 报找不到文件。名单增改由所有者裁决。
    - `data_license` / `attribution` —— **数据许可声明(#1510 切片 1,#1622 全量,#1651 流程)**:每个源类必须显式声明这两个属性(闸:`scripts/check_data_license.py` 闭集 + `backend/tests/sources/test_data_license.py` 运行时腿,新源漏登必红)。`data_license` 取值只从闭集里选(标准 SPDX id 或 `LicenseRef-<出版方>-<条款短名>`;新值先带证据走评审进表);**许可不明 = 缺省不收**(#1485 准入草案 §2.2,草案待批);仅所有者例外放行才写 `unknown` 并开补证票,须留三件记录,见 Phase 1 license gate。`attribution` 至少 `name` + `url`,条款给逐字署名串时加 `text`(CC BY 源必须带逐字串,判例 #1483)。取证证据(条款逐字引文 + 链接 + 核对日期 + 核对人)写在 `data_license` 赋值行旁的注释里,格式对齐第一批(urlhaus / dataplane 等)。
    - `rebuild_write_mode` —— 重建写法,缺省 `"legacy"`。内联源(`intern_payloads = False`)实测有序或乱序都可翻 `"batched"`,不需名单,翻前旧/新写法各重建一遍逐键对拍(`scripts/epoch_diff.py --v4 --v6`);乱序流不开 `records_sorted`(追加条件「新键 > 库中最大键」对乱序无红利)。字典化源原则不翻,要翻须进 `backend/ipdb/_sources/_base.py` 的 `_BATCHED_DICTIONARY_ALLOWLIST` 并量 payloads 条数(守卫 `backend/tests/source_infra/test_batched_write_mode_guard.py`;回退时内联源直接删属性即可,白名单成员还要同步删名单条目,否则守卫规则②红)。
+   - `publisher` — the operating organization behind the feed; empty means
+     the source name. A `publisher` different from the source name must be
+     used by at least two registered sources; with only one, write it equal
+     to `name` and put the organization in `attribution.name`. A violation is
+     a startup `RuntimeError` naming the source
+     (`_registry._publisher_table`), not a warning; and when the attribute is
+     left empty on a source that shares a publisher with another one, the
+     same-publisher merges (the keyed scorecard's same-operator grouping, the
+     `same_publisher` grouping in domain / url / hash lookups) silently do
+     not happen.
+   - `has_keys` / `key_types` — only for sources whose rows also carry
+     domain / url / hash values (the 带证据索引的源 section in Phase 1).
+     Declare both together or neither: `has_keys = True` without
+     `key_types` (or the reverse) is a `TypeError` at class creation
+     (`SourceBase.__init_subclass__`, #1371); `key_types` is a subset of
+     domain / url / hash in that fixed order. IP-only sources declare neither.
    `_validate.py` enforces this contract at startup: unknown `category`, out-of-range `reliability`, or unknown `authoritative_for` field → `RuntimeError` naming the source.
    **Owner sign-off, one rule across the four declaration knobs** (#1060 review): a new source's `reliability` / `provenance_tier` / `honeypot_methodology` / `infra_noise_filter` list membership merge only after the owner signs off — the PR body carries a dedicated section listing all four values, so the sign-off is one read (point rulings: the #544 reliability note and the #531 filter-list contract above).
 7. **Per-row evidence — pick the right path (commit idiom as of `f4db2169`):**
@@ -477,12 +522,9 @@ the drift-aware diff you'll need it for).
 You're done implementing when the file imports cleanly and `fields`/`name` are
 set — discovery will pick it up automatically on next load.
 
-## Phase 4 — Verify (Route B; Route A runs its own steps 4–7 + step 6 tail)
+## Phase 4 — Verify (Route B; Route A verifies inside its own steps)
 
-Route A's verification is the Route A section's steps 4–7 (`--validate`,
-rescan status, header-check logs), the shared governance gates from
-Phase 1, and — for a public in-repo declaration — the registration tail in
-Route A step 6; there is no source module, so no pytest here.
+Route A's verification is the Route A section's steps 2–3 (`--validate`, the "Added" rescan status, the header-check and dropped-row logs), the shared governance gates from Phase 1, and — for a public in-repo declaration — the registration tail in Route A step 5; there is no source module, so no per-source pytest here.
 
 **Always write a test.** Mirror the existing per-source tests in
 `backend/tests/sources/`:
@@ -501,6 +543,34 @@ Route A step 6; there is no source module, so no pytest here.
 - ☐ **LMDB test hygiene (convention 7):** never hold two source instances open
   on the same LMDB base in one process — close the old reader
   (`s._reader.close()`) or drop the instance before constructing the next.
+- ☐ **带证据索引的源:合入后五处手工登记**(只对进仓内的公开源;数据目录的私源一处都不欠——
+  它们不计公开源数,这些登记面也看不到它们)。声明 `has_keys` 并建库后,
+  `--keyed-scorecard` / `--keyed-overlap` / `--keyed-ablation` 的池自动纳入,这三条不用登记
+  (也不进 `--demand` 和 `--exclusive`)。以下五处**不会自动发生**,逐处勾:
+  1. **`publisher` 类属性 + `SAME_OPERATOR_META`**(`backend/ipdb/_eval/keyed_evidence.py`)。
+     组来自源类的 `publisher` 声明(`_registry._apply_publishers` 灌表,`same_operator_groups()`
+     读表);同一出版方的第二个源算不算一个证人由所有者裁,裁决状态手工写进
+     `SAME_OPERATOR_META`。漏写 `publisher` = 记分卡不归并,同一家算两个证人。
+  2. **要 API 密钥才能下载的源**(与有没有域名 / URL / 文件哈希行无关):在
+     `ops/agent-v2/bench/add-domain/keyless-rules.json` 加一行(`name` / `env` / `reason`);
+     `gen-universe.mjs` 双向断言名单每条都在名册里、源文件真的读那个环境变量。只登记一次,
+     不重冻考题宇宙(所有者 2026-12-10 裁)。
+  3. **手册双语的源名单句**:每份手册两处——「带域名 / URL / 哈希行的源」名单句和「带证据
+     索引的源」句——数量与名单一起改。四句登记在 `scripts/check_copy_sync.py`
+     (`keyed-roster-sentence-zh` / `keyed-roster-sentence-en` /
+     `evidence-index-sentence-zh` / `evidence-index-sentence-en`),句子改了要连这四条的
+     `literal` 一起改,否则文案同步门红。附录源表那一行是普通登记尾(Route A 第 5 步),
+     由 `scripts/check_source_counts.py` 守。
+  4. **静态对照清单 `backend/ipdb/_eval/keyed_control.json`**:不随池自动再生。新源合入后在
+     生成它的镜像目录上重生成一份(`python -m ipdb._eval.gen_keyed_control --mirror <镜像目录>`,
+     `--check` 只比各类型清单的成员)。不重生成,池变了(撤源、改收录口径)之后对照闸
+     (`run_overlap_probe` 的对照段,`ControlAbort`)可能命中不足,`--keyed-overlap` 直接退 2、
+     不出读数。
+  5. **人工核对 `backend/ipdb/_eval/key_verdicts.jsonl`**:轮到新源那一格时,
+     `backend/ipdb/_eval/key_verdict_worklist.py` 会直接报「源 … 不在出处列小表里」——先在
+     `REFERENCE_EXTRA_FIELDS` 给它的出处字段加一项(出处不在索引证据 `extra` 里的,得照
+     threatfox 另写取法);哪个月轮到由 `DEFAULT_CELL_ORDER` 决定,`--order` 可改。裁决行走
+     `key_verdicts.append` 追加,不改旧行。
 - if your source overrides `rebuild()` and calls `rebuild_lmdb(...)`
   **directly** (rare — prefer `commit_dual_family` / `rebuild_dual_family`,
   see Phase 3 step 7), the call must carry
