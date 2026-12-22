@@ -2589,7 +2589,8 @@ class _RemovalRejected(Exception):
         self.reason = reason
 
 
-def _remove_data_source_locked(name: str) -> dict:
+def _remove_data_source_locked(name: str, *,
+                               _rescan_lock=None) -> dict:
     """移除数据目录源的同步主体,路由只 asyncio.to_thread 一次(P0-1
     review-1797-t4a-4:锁段绝不上事件循环线程——循环线程等锁会让重叠
     的 DELETE 死锁、让在飞的 POST 重扫冻结整个循环)。拿锁后对源再核
@@ -2598,7 +2599,8 @@ def _remove_data_source_locked(name: str) -> dict:
     时不再是 500,而是走重扫标 removed);搬走后的重扫抛错先放回再抛,
     不留「注册表说有、盘上没有」的半残态。拒绝时抛 _RemovalRejected,
     由路由转 409 source_not_removable。"""
-    with _RESCAN_LOCK:
+    lock = _rescan_lock if _rescan_lock is not None else _RESCAN_LOCK
+    with lock:
         src = _ipdb_registry.find_source(name)
         if src is None:
             raise ApiError(ErrorCode.source_not_found,
@@ -2626,6 +2628,12 @@ def _remove_data_source_locked(name: str) -> dict:
         return result
 
 
+def _default_rescan_lock() -> threading.Lock:
+    """依赖缺省:取当次请求的重新扫描锁(参数缝,#557:测试直接调路由时
+    传锁替身,不 patch 私名)。"""
+    return _RESCAN_LOCK
+
+
 @app.delete("/api/sources/{name}", response_model=RescanResultOut,
             dependencies=[*_ADMIN_DEPS],
             responses={**_ERRS_422_500,
@@ -2633,7 +2641,8 @@ def _remove_data_source_locked(name: str) -> dict:
                                "description": "unknown source"},
                        "409": {"model": ErrorEnvelope,
                                "description": "source not removable"}})
-async def remove_data_source_route(name: str):
+async def remove_data_source_route(name: str,
+                                   _rescan_lock=Depends(_default_rescan_lock)):
     """运行期移除数据目录源(#1797 T4a-4):把声明文件搬进
     sources.d.removed/(UTC 时间戳前缀)再走一遍重扫;文件还在的话
     下次重启又会被扫进来,所以「移除」必须动盘。跨文件约束不过 →
@@ -2642,7 +2651,8 @@ async def remove_data_source_route(name: str):
     原始数据与库)是 T5,这里不碰。锁段整体在 to_thread 线程里跑
     (P0-1 review-1797-t4a-4),拒绝经 _RemovalRejected 带 409。"""
     try:
-        return await asyncio.to_thread(_remove_data_source_locked, name)
+        return await asyncio.to_thread(_remove_data_source_locked, name,
+                                       _rescan_lock=_rescan_lock)
     except _RemovalRejected as e:
         raise ApiError(
             ErrorCode.source_not_removable,

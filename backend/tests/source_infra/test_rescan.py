@@ -595,11 +595,12 @@ def test_api_delete_missing_file_rescans_removed(api_env, client_as_admin):
     assert not any(s["name"] == "sample_a" for s in lst)
 
 
-def test_api_delete_lock_not_on_event_loop_thread(api_env, monkeypatch):
+def test_api_delete_lock_not_on_event_loop_thread(api_env):
     """P0-1(review-1797-t4a-4)回归:DELETE 的锁段必须在 to_thread 线程里
     拿锁,不许在事件循环线程上 acquire——两个 DELETE 重叠时循环线程堵在
-    acquire,先到者的续体排不回循环,整服务死锁。锁替身记录拿锁线程,
-    断言它不是调用线程(即循环线程)。"""
+    acquire,先到者的续体排不回循环,整服务死锁。锁替身走路由的
+    _rescan_lock 参数缝(#557:不 patch 私名),记录拿锁线程,断言它不是
+    调用线程(即循环线程)。"""
     import main
     data_root, default, stub, recycle_calls = api_env
     (data_root / "sources.d" / "a.yaml").write_text(VALID_YAML,
@@ -615,9 +616,9 @@ def test_api_delete_lock_not_on_event_loop_thread(api_env, monkeypatch):
         def __exit__(self, *exc):
             return False
 
-    monkeypatch.setattr(main, "_RESCAN_LOCK", _RecordingLock())
     loop_tid = threading.get_ident()
-    asyncio.run(main.remove_data_source_route("sample_a"))
+    asyncio.run(main.remove_data_source_route("sample_a",
+                                              _rescan_lock=_RecordingLock()))
     assert holders, "lock was never acquired"
     assert holders[0] != loop_tid
 
