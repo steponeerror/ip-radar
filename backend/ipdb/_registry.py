@@ -326,7 +326,7 @@ def _apply_calibrated(path=None):
         _merge_mod.SOURCE_RELIABILITY[src] = value
 
 
-def _refill_derived_tables(sources, calibrated=None):
+def _refill_derived_tables(sources):
     """按源名单重算七张派生表(T4a-3):启动(build_default_registry)
     与运行期重新扫描共用这一个函数,公式不抄两份。顺序固定:先算会抛
     的两张表(转载关系、发布者——任何一道抛错,下面的表一个都不写,
@@ -339,10 +339,7 @@ def _refill_derived_tables(sources, calibrated=None):
     publishers = _publisher_table(sources)     # 先算,会抛
     # 校准文件也先读(P2-3,review-1797-t4a-3):读盘会抛 OSError,
     # 提到最前保证「任何一道会抛的都过了才写表」。
-    # calibrated:只给测试用的参数缝(#557 私名 patch 基线只降不升),
-    # 缺省 None = 生产读 _calibrated_overrides()。
-    overrides = (_calibrated_overrides() if calibrated is None
-                 else calibrated())
+    overrides = _calibrated_overrides()
 
     def _refill_map(table, new):
         # 运行期重算有并发读者,不整表 clear(P2-9,review-1797-t4a-3):
@@ -930,8 +927,7 @@ class Registry:
         self._invalidate_caches()
 
     def apply_data_sources(self, new_data: list,
-                           dropped: set[str],
-                           save_state_fn=None) -> dict:
+                           dropped: set[str]) -> dict:
         """运行期切换数据目录源名单(T4a-3):换源表 + 清禁用残留 +
         换私源名单,一次调用完成整次切换的注册表半边(派生表由调用方
         先经 _refill_derived_tables 重算,池由接口层 recycle_pools)。
@@ -943,14 +939,11 @@ class Registry:
         运行期加进来的源一律是私源:private_source_names() 含它、
         resolve_allowed(None) 不含它。返回 dropped_disabled 清单。"""
         cleared: list[str] = []
-        # save_state_fn:只给测试用的参数缝(#557 私名 patch 基线只降不升),
-        # 缺省 None = 生产用模块级 save_state。
-        _save_state = save_state if save_state_fn is None else save_state_fn
         with self._state_lock:
             cleared = sorted(n for n in dropped if n in self._disabled)
             if cleared:
                 self._disabled = self._disabled - set(cleared)
-                _save_state(self._state_path if self._state_path is not None
+                save_state(self._state_path if self._state_path is not None
                            else _paths.source_state_path(),
                            disabled=set(self._disabled) - self._PINNED_DISABLED,
                            key_types=self._key_types_enabled)
@@ -2258,12 +2251,9 @@ def _rescan_rel_path(p, data_dir: Path) -> str:
         return str(p)
 
 
-def rescan_data_sources(calibrated_overrides=None, save_state_fn=None) -> dict:
+def rescan_data_sources() -> dict:
     """运行期重新扫描数据目录并切换注册表(#1797 T4a-3;接口触发在
     T4a-4 接线)。合并算法(design-T4 §B):
-    calibrated_overrides / save_state_fn:只给测试用的参数缝(#557
-    私名 patch 基线只降不升——失败路径用例靠它们注入会抛的替身,
-    缺省 None = 生产行为不变)。
 
     旧数据源 = 注册表里 declared_in == "data" 的源(按名、按路径索引)
     新合法源 = scan_data_sources 的实例(名字互不相同)
@@ -2421,17 +2411,6 @@ def rescan_data_sources(calibrated_overrides=None, save_state_fn=None) -> dict:
                           "status": "skipped", "line": 1,
                           "reason": sk.get("reason")})
 
-        # P2-8(review-1797-t4a-2):已不在盘上的 .py 文件对应模块回收
-        # (sys.modules 与 _OUR_DATA_MODULES 去除),重扫不留常驻旧模块。
-        import sys as _sys
-        from ._declarations import _OUR_DATA_MODULES
-        for prev in old:
-            path = str(getattr(prev, "declaration_path", ""))
-            if path.endswith(".py") and not Path(path).exists():
-                modname = "ipdb._sources._data_" + Path(path).stem
-                _sys.modules.pop(modname, None)
-                _OUR_DATA_MODULES.discard(modname)
-
         changed = list(dict.fromkeys(changed))   # 去重保序(同名顶替同现)
         if not changed:
             return {"applied": False, "changed": [],
@@ -2444,14 +2423,26 @@ def rescan_data_sources(calibrated_overrides=None, save_state_fn=None) -> dict:
                        if getattr(s, "declared_in", None) != "data"]
                       + new_data)
         try:
-            _refill_derived_tables(candidates,
-                                   calibrated=calibrated_overrides)
+            _refill_derived_tables(candidates)
         except RuntimeError as e:
             return {"applied": False, "changed": [],
                     "not_applied_reason":
                         f"{e} —— 盘上这个状态下次重启也起不来,"
                         f"重启前请修复或移走相干声明文件",
                     "files": files}
+
+        # P2-8(review-1797-t4a-2,二审 P2 挪位):已不在盘上的 .py 文件
+        # 对应模块回收(sys.modules 与 _OUR_DATA_MODULES 去除),重扫不留
+        # 常驻旧模块。放在派生表重算成功之后:整批不生效时旧实例的
+        # 模块还要继续用,不能提前 pop。
+        import sys as _sys
+        from ._declarations import _OUR_DATA_MODULES
+        for prev in old:
+            path = str(getattr(prev, "declaration_path", ""))
+            if path.endswith(".py") and not Path(path).exists():
+                modname = "ipdb._sources._data_" + Path(path).stem
+                _sys.modules.pop(modname, None)
+                _OUR_DATA_MODULES.discard(modname)
 
         # 在飞任务先取消(打标记,任务到自己检查点才停)。以取消之后的
         # 状态为准(P1-4,review-1797-t4a-3):已派发未翻态的任务取消前
@@ -2472,14 +2463,12 @@ def rescan_data_sources(calibrated_overrides=None, save_state_fn=None) -> dict:
 
         old_candidates = list(default.sources())
         try:
-            default.apply_data_sources(new_data, dropped,
-                                       save_state_fn=save_state_fn)
+            default.apply_data_sources(new_data, dropped)
         except Exception:
             # 落盘禁用态失败等(P2-4,review-1797-t4a-3):内存半边可能
             # 已变,用切换前的旧名单回灌一次派生表,保持表与注册表一致
             # 再抛。
-            _refill_derived_tables(old_candidates,
-                                   calibrated=calibrated_overrides)
+            _refill_derived_tables(old_candidates)
             raise
         for name, rebuild_only in enqueue_plan:
             if name in in_flight_running:

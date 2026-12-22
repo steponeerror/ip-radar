@@ -694,22 +694,23 @@ def test_failed_py_module_not_in_our_set(env):
     assert rows and rows[0]["status"] == "error"
 
 
-def test_calibrated_read_failure_aborts_before_tables(env, monkeypatch):
-    """P2-3:校准文件读取炸时,派生表一个都不写(先算后写)。"""
+def test_calibrated_read_failure_aborts_before_tables(env):
+    """P2-3:校准文件读取炸时,派生表一个都不写(先算后写)。读取失败
+    用公开路径制造:data_dir 下放同名目录 _calibrated.json,
+    read_text() 抛 IsADirectoryError(OSError 子类),不 patch 私名
+    (#557 私名 patch 基线门)。"""
     data_root, default, stub = env
     p = data_root / "sources.d" / "a.yaml"
     p.write_text(VALID_YAML, encoding="utf-8")
     reg.rescan_data_sources()
     snap = dict(reg.SOURCE_CATEGORIES)
 
-    def boom(*a, **k):
-        raise OSError("disk")
-
+    (data_root / "_calibrated.json").mkdir()
     p.write_text(_yaml("sample_a", "sample_a.txt",
                        **{"reliability: 0.55": "reliability: 0.60"}),
-                encoding="utf-8")
+                 encoding="utf-8")
     with pytest.raises(OSError):
-        reg.rescan_data_sources(calibrated_overrides=boom)
+        reg.rescan_data_sources()
     assert dict(reg.SOURCE_CATEGORIES) == snap
 
 
@@ -733,7 +734,7 @@ def test_private_names_set_before_sources_swap(env, monkeypatch):
     assert seen == [False]
 
 
-def test_save_state_failure_restores_tables(env):
+def test_save_state_failure_restores_tables(env, monkeypatch):
     """P2-4:落盘禁用态失败时,用旧名单回灌派生表再抛(表与注册表
     保持一致)。"""
     data_root, default, stub = env
@@ -746,22 +747,23 @@ def test_save_state_failure_restores_tables(env):
     def boom(*a, **k):
         raise OSError("disk full")
 
+    monkeypatch.setattr(reg, "save_state", boom)
     with pytest.raises(OSError):
-        reg.rescan_data_sources(save_state_fn=boom)
+        reg.rescan_data_sources()
     assert _data_source(default, "sample_a") is not None
     assert "sample_a" in reg.SOURCE_CATEGORIES
 
 
 def test_move_aside_same_second_same_content_seq(tmp_path):
-    """P2-8:同秒同内容搬两次,序号兜底不覆盖。
-    now 参数缝冻结时钟(#557 私名 patch 基线只降不升)。"""
-    frozen_now = lambda: decl._dt(2026, 1, 1, tzinfo=decl._tz.utc)  # noqa: E731
+    """P2-8:同秒同内容搬两次,序号兜底不覆盖(时钟走 now 参数缝,
+    不 patch 模块私名,#557 私名 patch 基线门)。"""
+    frozen = lambda: decl._dt(2026, 1, 1, tzinfo=decl._tz.utc)
     f1 = tmp_path / "x.yaml"
     f1.write_text("same", encoding="utf-8")
-    t1 = decl.move_data_source_aside(f1, tmp_path, now=frozen_now)
+    t1 = decl.move_data_source_aside(f1, tmp_path, now=frozen)
     f2 = tmp_path / "x.yaml"
     f2.write_text("same", encoding="utf-8")
-    t2 = decl.move_data_source_aside(f2, tmp_path, now=frozen_now)
+    t2 = decl.move_data_source_aside(f2, tmp_path, now=frozen)
     assert t1 != t2
     assert t1.exists() and t2.exists()
 
