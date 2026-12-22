@@ -20,6 +20,9 @@ export interface ApiError extends Error {
   // #1372:#1371 的 403 key_type_disabled 信封带 key_type(domain|url|hash),
   // 视图层用它选对应文案(缺省 = 通用句「该类型的查询已关闭」)。
   key_type?: string;
+  // #1797 评审 P1-1:信封 detail 原样带出(多数是对象;409 source_not_removable
+  // 的原因是字符串,视图层直接显示)。
+  detail?: unknown;
   // 过渡兼容:旧读方读 reason(曾是 X-IPRadar-Reason 头);信封化后 code 即唯一真相
   reason?: string | null;
 }
@@ -400,7 +403,7 @@ export function apiFetch(url: string, init: RequestInit = {}): Promise<Response>
 function apiError(
   res: Response,
   fallback: string,
-  env: { code?: string; message?: string; retry_after?: number; detail?: { key_type?: string } } | null,
+  env: { code?: string; message?: string; retry_after?: number; detail?: { key_type?: string } | string | null } | null,
   cause?: unknown,
 ): ApiError {
   const err = new Error(env?.message || res.statusText || fallback) as ApiError;
@@ -410,7 +413,9 @@ function apiError(
   err.retry_after = env?.retry_after;
   // 403 key_type_disabled 的类型名(#1372):信封形状 {"error":{code,message,detail?,retry_after?}},
   // key_type 在 detail 里(#1371 约定:detail={"key_type": "url"}),不在顶层。
-  err.key_type = env?.detail?.key_type;
+  err.key_type = typeof env?.detail === "object" && env.detail != null ? env.detail.key_type : undefined;
+  // #1797 评审 P1-1:detail 原样带出,409 source_not_removable 的原因在字符串 detail 里
+  err.detail = env?.detail;
   err.reason = env?.code ?? res.headers.get("x-ipradar-reason");
   if (cause !== undefined) (err as { cause?: unknown }).cause = cause;
   return err;

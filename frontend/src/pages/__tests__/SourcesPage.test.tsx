@@ -1430,6 +1430,8 @@ describe("SourcesPage rescan (T4b)", () => {
     expect(screen.getByText(/invalid field: bogus/)).toBeInTheDocument();
     expect(getSources as Mock).toHaveBeenCalledTimes(callsBefore + 1);
     expect(rescanSources).toHaveBeenCalledTimes(rescanCallsBefore + 1);
+    // 变更的源名单带标签,不是一串光秃秃的源名(评审 P2-5)
+    expect(screen.getByText(/Changed sources: fresh_one/)).toBeInTheDocument();
   });
 
   it("when applied is false with a not_applied_reason, the panel header shows the backend reason verbatim", async () => {
@@ -1439,6 +1441,24 @@ describe("SourcesPage rescan (T4b)", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Rescan" }));
     expect(await screen.findByText(/This scan did not take effect: cross-file check failed on lineage/)).toBeInTheDocument();
+  });
+
+  it("an empty data dir shows the empty-directory line instead of a blank panel (review P1-3)", async () => {
+    (rescanSources as Mock).mockResolvedValue(rescan({ files: [] }));
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Rescan" }));
+    expect(await screen.findByText(translate("en", "sources.rescan.empty"))).toBeInTheDocument();
+  });
+
+  it("a failed pool swap shows the poolFailed label plus the backend reason (review P2-2)", async () => {
+    (rescanSources as Mock).mockResolvedValue(rescan({
+      files: [file({ file: "sources.d/a.yaml" })],
+      pool: { attempted: true, rebuilt: false, mode: "key", reason: "pool workers busy" },
+    }));
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Rescan" }));
+    expect(await screen.findByText(/pool workers busy/)).toBeInTheDocument();
+    expect(screen.getByText(/pool was not swapped for the new one.*pool workers busy/)).toBeInTheDocument();
   });
 
   it("renders all seven statuses with their copy; a skipped .py row shows the backend reason", async () => {
@@ -1459,7 +1479,7 @@ describe("SourcesPage rescan (T4b)", () => {
     expect(screen.getByText("Added")).toBeInTheDocument();
     expect(screen.getByText("Updated")).toBeInTheDocument();
     expect(screen.getByText("Unchanged")).toBeInTheDocument();
-    expect(screen.getByText("Error, keeping previous version")).toBeInTheDocument();
+    expect(screen.getByText("Error, not applied")).toBeInTheDocument();
     expect(screen.getByText("Removed")).toBeInTheDocument();
     expect(screen.getByText("Superseded by a same-name source")).toBeInTheDocument();
     expect(screen.getByText("Skipped")).toBeInTheDocument();
@@ -1469,7 +1489,7 @@ describe("SourcesPage rescan (T4b)", () => {
     expect(screen.queryByText(/sources\.d\/a\.yaml/)).toBeNull();
   });
 
-  it("a 401 from rescanSources calls onUnauthorized; a 403 shows the rescanFailed copy", async () => {
+  it("a 401 from rescanSources calls onUnauthorized; a 403 shows the backend envelope message verbatim (failWith displays e.message)", async () => {
     const onUnauthorized = vi.fn();
     (rescanSources as Mock).mockRejectedValue(errWithStatus(401, "unauthorized"));
     renderPage({ onUnauthorized });
@@ -1510,13 +1530,37 @@ describe("SourcesPage rescan (T4b)", () => {
     expect(getSources as Mock).toHaveBeenCalledTimes(callsBefore + 1);
   });
 
-  it("a 409 from removeSource shows the backend detail message and restores the button", async () => {
-    (removeSource as Mock).mockRejectedValue(errWithStatus(409, "file moved back, source not removed"));
+  it("a 409 from removeSource shows the envelope message and the detail reason separately, then restores the button (review P1-1)", async () => {
+    // message 与 detail 是两个不同的字符串(message 只说文件已放回,原因在 detail)
+    (removeSource as Mock).mockRejectedValue(Object.assign(
+      new Error("removal of one rejected; declaration file restored"),
+      { status: 409, code: "source_not_removable", detail: "still referenced by other.yaml" },
+    ));
     await renderWithDataSource();
     fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
-    expect(await screen.findByText("file moved back, source not removed")).toBeInTheDocument();
+    expect(await screen.findByText(/removal of one rejected; declaration file restored/)).toBeInTheDocument();
+    expect(screen.getByText(/still referenced by other\.yaml/)).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Remove" })).toBeInTheDocument();
+  });
+
+  it("while a removal is in flight the confirm area stays with both buttons disabled, Rescan/Update are disabled, and removeSource is called once (review P1-2)", async () => {
+    const d = deferred<RescanResult>();
+    (removeSource as Mock).mockReturnValue(d.promise);
+    await renderWithDataSource();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    const callsBefore = (removeSource as Mock).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
+    expect(removeSource).toHaveBeenCalledTimes(callsBefore + 1);
+    expect(screen.getByRole("button", { name: "Confirm removal" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Rescan" })).toBeDisabled();
+    const rowLi = screen.getByRole("button", { name: "Confirm removal" }).closest("li")!;
+    expect(within(rowLi).getByRole("button", { name: "Update" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Toggle datadir_one" })).toBeDisabled();
+    d.resolve(rescan({ files: [file({ file: "sources.d/one.yaml", status: "removed" })] }));
+    await screen.findByText("one.yaml");
+    expect(await screen.findByRole("button", { name: "Rescan" })).toBeEnabled();
   });
 
   it("the panel is replaced (not stacked) by the next rescan", async () => {
@@ -1531,12 +1575,18 @@ describe("SourcesPage rescan (T4b)", () => {
     expect(screen.queryByText("a.yaml")).toBeNull();
   });
 
-  it("pins the three button strings in both locales (copy-sync roster)", () => {
+  it("pins the rescan/remove strings in both locales (copy-sync roster)", () => {
     expect(translate("zh-CN", "sources.rescan")).toBe("重新扫描");
     expect(translate("en", "sources.rescan")).toBe("Rescan");
     expect(translate("zh-CN", "sources.remove")).toBe("移除");
     expect(translate("en", "sources.remove")).toBe("Remove");
     expect(translate("zh-CN", "sources.removeConfirm")).toBe("确认移除");
     expect(translate("en", "sources.removeConfirm")).toBe("Confirm removal");
+    expect(translate("zh-CN", "sources.removeCancel")).toBe("取消");
+    expect(translate("en", "sources.removeCancel")).toBe("Cancel");
+    expect(translate("zh-CN", "sources.rescan.empty")).toBe("没有扫到任何源文件（数据目录为空）");
+    expect(translate("en", "sources.rescan.empty")).toBe("No source files were found (the data directory is empty)");
+    expect(translate("zh-CN", "sources.rescan.changed")).toBe("变更的源：");
+    expect(translate("en", "sources.rescan.changed")).toBe("Changed sources: ");
   });
 });
