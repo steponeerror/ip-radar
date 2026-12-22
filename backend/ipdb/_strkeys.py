@@ -169,11 +169,16 @@ class StagedKeys:
         shutil.rmtree(self.staging, ignore_errors=True)
 
 
-def _iter_rows(source, type_counts):
+def _iter_rows(source, type_counts, rev_flags=None):
     """逐行产出 (规范键, 证据 dict),手里不留整张表(#992)。校验、to_dict、
     三型计数和原先的收行循环逐句相同,只是把 append 换成 yield。生成器
     要被 next() 推进才跑代码,所以调用方在开库之前先取第一行:第一行
-    非法时照旧在开库之前抛 ValueError。"""
+    非法时照旧在开库之前抛 ValueError。
+    rev_flags 非 None 时顺手记反查条目的三个来路有没有出现过(A1′,
+    #1865 设计稿 §2.2):证据里的 malware_name、域名/网址键、网址键
+    (_revindex._classify_one 的三个入口)。全否 ⇒ build_entries 条目
+    必为 0,stage_keys 就不跑归类与建索引;布尔取保守超集(键型认出
+    就记,不预判 registrable 结果)——宁少跳勿错跳。"""
     # #1371(decisions.md D2):建库收到的类型超出源类 key_types 声明 →
     # 每 (源, 类型) 只记一行 WARNING,键照常入库(证据不灭失;测试面
     # 由各源「收割类型 ⊆ 声明」用例钉住)。未声明(如鸭子型桩源,
@@ -204,6 +209,13 @@ def _iter_rows(source, type_counts):
                     "rebuild %s: harvested %s keys not declared in "
                     "key_types %s (#1371, decisions.md D2) — keys kept",
                     getattr(source, "name", source), kt, list(declared))
+        if rev_flags is not None:
+            if d.get("malware_name"):
+                rev_flags["malware_name"] = True
+            if kt in ("domain", "url"):
+                rev_flags["host_key"] = True
+            if kt == "url":
+                rev_flags["url_key"] = True
 
 
 def _iter_staged(env):
@@ -412,7 +424,10 @@ def _build_reverse_index(env, rows, source_name) -> "_revindex.IndexStats | None
     return stats
 
 
-def stage_keys(source) -> "StagedKeys | None":
+def stage_keys(source, *, skip_zero_entry_revindex=True) -> "StagedKeys | None":
+    """skip_zero_entry_revindex 是只给测试用的参数缝(缺省 True = 生产
+    行为;先例 #1754 _paths.legacy_eval_dir_hint):A1′ 关掉后回到
+    「零条目也跑一遍归类与建索引」的旧路径,供旧新 data.mdb 对拍。"""
     """读 source.harvest_keys(),写键库暂存;不提交。0 行返回 None。
 
     ⓪原始数据文件不存在 → 不建暂存、打一行 WARNING、返回 None(与
@@ -457,7 +472,8 @@ def stage_keys(source) -> "StagedKeys | None":
     # #992:边收边写。行不再攒成列表(实测 urlhaus 429,118 行时那个列表
     # 占 477 MiB),由 _iter_rows 逐行产出、_write_batches 分批落盘。先取
     # 第一行只为判零行:零行照旧在开库之前返回,下面整段不动。
-    rows = _iter_rows(source, type_counts)
+    rev_flags = {"malware_name": False, "host_key": False, "url_key": False}
+    rows = _iter_rows(source, type_counts, rev_flags)
     first = next(rows, None)
     if first is None:
         cp = _lmdb.count_path(base)
@@ -520,15 +536,30 @@ def stage_keys(source) -> "StagedKeys | None":
         # False 的键行没有指控,索引只会把它们挂到「被检举」面下。
         if _revindex.reverse_index_enabled() and \
                 getattr(source, "key_accusations", True):  # 开关只在这一处判;关着连 classify_rows 都不跑
-            try:
-                rev = _build_reverse_index(
-                    env, _iter_staged(env), getattr(source, "name", source))
-            except BaseException:
-                # 建失败且连删都删不掉 → 整轮失败(异常向上)。暂存目录
-                # 跟着删(与「原始文件中途被换」的弃提交同律);取消 /
-                # 被杀同样弃,不吞、原样再抛。
-                shutil.rmtree(staging, ignore_errors=True)
-                raise
+            # A1′(#1865 设计稿 §2.2):三个来路布尔全否 ⇒ 反查条目必为 0
+            # (性质测试 test_property_flags_never_lose_entries 钉住),
+            # 整段归类 + 建索引是白做的功,跳过。今天 0 条目时子库本来
+            # 就不建;差异只有 revindex.json 不写、日志从 built(items=0)
+            # 变下面这条 not-built 行。
+            if skip_zero_entry_revindex and not (
+                    rev_flags["malware_name"] or rev_flags["host_key"]
+                    or rev_flags["url_key"]):
+                logger.info(
+                    "rebuild %s reverse index not built: no entry "
+                    "provenance in harvested rows (no malware_name, "
+                    "no domain/url key, no url key)",
+                    getattr(source, "name", source))
+            else:
+                try:
+                    rev = _build_reverse_index(
+                        env, _iter_staged(env),
+                        getattr(source, "name", source))
+                except BaseException:
+                    # 建失败且连删都删不掉 → 整轮失败（异常向上）。暂存目录
+                    # 跟着删（与「原始文件中途被换」的弃提交同律）；取消 /
+                    # 被杀同样弃，不吞、原样再抛。
+                    shutil.rmtree(staging, ignore_errors=True)
+                    raise
             if rev is not None:
                 env.sync(True)             # 索引是在上一次 sync 之后写的
     finally:
