@@ -6,8 +6,10 @@ manager / default 用 monkeypatch 桩,不真下载;共享派生表每条用例
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -47,7 +49,11 @@ sample:
 
 
 def _yaml(name: str, filename: str, **overrides: str) -> str:
+    # publisher 跟着 name 换(#1834/Q22:数据目录单人 publisher 会按
+    # 文件记 ERR 跳过,夹具不带这条与本测试无关的错;overrides 仍可
+    # 显式改 publisher,先做名字替换再应用 overrides)。
     text = (VALID_YAML.replace("name: sample_a\n", f"name: {name}\n")
+            .replace("publisher: sample_a", f"publisher: {name}")
             .replace("sample_a.txt", filename))
     for old, new in overrides.items():
         text = text.replace(old, new)
@@ -343,6 +349,30 @@ def test_cross_file_constraint_aborts_batch(env):
     assert dict(_lo.LINEAGE_ANCHORS) == anchors_before
 
 
+def test_cross_file_abort_keeps_py_module_loaded(env):
+    """P2-2(review-1797-t4a-4):整批不生效时 .py 源的模块也留在
+    sys.modules 与 _OUR_DATA_MODULES——模块回收只发生在派生表提交点
+    之后(T4a-3 二审的挪位,本用例钉住新位置)。"""
+    data_root, default, stub = env
+    a = data_root / "sources.d" / "a.yaml"
+    a.write_text(VALID_YAML, encoding="utf-8")
+    py = data_root / "sources.d" / "rescan_go.py"
+    py.write_text(PY_SOURCE_MODULE, encoding="utf-8")
+    b = data_root / "sources.d" / "b.yaml"
+    b.write_text(_yaml("sample_b", "sample_b.txt",
+                       **{"parser: ip_list":
+                          "parser: ip_list\nrepublishes: [sample_a]"}),
+                 encoding="utf-8")
+    reg.rescan_data_sources()
+    modname = "ipdb._sources._data_rescan_go"
+    assert modname in sys.modules and modname in decl._OUR_DATA_MODULES
+    a.unlink()
+    result = reg.rescan_data_sources()
+    assert result["applied"] is False
+    assert modname in sys.modules
+    assert modname in decl._OUR_DATA_MODULES
+
+
 # ── 18. 同名顶替 ────────────────────────────────────────────────────
 
 def test_same_name_supersede(env):
@@ -413,6 +443,207 @@ def test_tables_equivalent_to_startup_sequence(env):
     assert dict(_lo.LINEAGE_ANCHORS) == snap["lin"]
     assert dict(_lo.SOURCE_PUBLISHERS) == snap["pub"]
     assert dict(_merge.AUTHORITATIVE_SOURCES) == snap["auth"]
+
+
+# ── 20. 接口(#1797 T4a-4;TestClient,管理鉴权照 test_admin_keys_routes)──
+
+@pytest.fixture()
+def api_env(tmp_path, monkeypatch, tables_snapshot, client_as_admin):
+    """接口级夹具:数据目录钉 tmp,registry 换成「真实源名单的副本」
+    (GET /api/sources 里要有仓内源可逐键比对),manager 换桩不真下载;
+    recycle_pools 换桩记调用(不真建进程池)。"""
+    data_root = tmp_path / "data"
+    (data_root / "sources.d").mkdir(parents=True)
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(data_root))
+    inst = reg.Registry(sources=list(reg.default.sources()),
+                        state_path=data_root / "source_state.json")
+    monkeypatch.setattr(reg, "default", inst)
+    stub = StubManager()
+    monkeypatch.setattr(reg, "manager", stub)
+    import ipdb._batch_pool as bp
+    recycle_calls: list = []
+
+    def _fake_recycle():
+        recycle_calls.append(1)
+        return {"attempted": True, "rebuilt": True, "mode": "none",
+                "reason": "stub", "n": 1, "m": 1, "layout_source": "stub"}
+
+    monkeypatch.setattr(bp, "recycle_pools", _fake_recycle)
+    return data_root, inst, stub, recycle_calls
+
+
+def test_api_rescan_roundtrip(api_env, client_as_admin):
+    """20a:POST /api/sources/rescan 形状 + GET /api/sources 两键只在
+    数据目录源出现(仓内源逐键比对缺席);applied 再扫不动 + 池不换。"""
+    data_root, default, stub, recycle_calls = api_env
+    (data_root / "sources.d" / "a.yaml").write_text(VALID_YAML,
+                                                    encoding="utf-8")
+    r = client_as_admin.post("/api/sources/rescan")
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"applied", "changed", "not_applied_reason",
+                         "files", "pool"}
+    assert body["applied"] is True and body["changed"] == ["sample_a"]
+    entry = next(f for f in body["files"] if f["name"] == "sample_a")
+    assert set(entry) == {"file", "kind", "name", "status", "line",
+                          "reason"}
+    assert entry["file"] == "sources.d/a.yaml" and entry["kind"] == "yaml"
+    assert entry["status"] == "added"
+    # 契约四键(n/m/layout_source 是 _batch_pool 内部读数,不进接口契约)
+    assert set(body["pool"]) == {"attempted", "rebuilt", "mode", "reason"}
+    assert body["pool"] == {"attempted": True, "rebuilt": True,
+                            "mode": "none", "reason": "stub"}
+    assert recycle_calls == [1]
+
+    lst = client_as_admin.get("/api/sources").json()
+    mine = next(s for s in lst if s["name"] == "sample_a")
+    assert mine["declared_in"] == "data"
+    assert mine["declaration_path"] == str(data_root / "sources.d" / "a.yaml")
+    repo = next(s for s in lst if s["name"] != "sample_a")
+    assert "declared_in" not in repo
+    assert "declaration_path" not in repo
+
+    r2 = client_as_admin.post("/api/sources/rescan")
+    assert r2.status_code == 200
+    body2 = r2.json()
+    assert body2["applied"] is False and body2["changed"] == []
+    assert body2["pool"]["attempted"] is False
+    assert recycle_calls == [1]   # 没再换
+
+
+def test_api_delete_data_source(api_env, client_as_admin):
+    """20b:DELETE 仓内源 409;不存在的名字 404;数据目录源 200 且文件
+    搬进 sources.d.removed/(名字带时间戳前缀)。"""
+    data_root, default, stub, recycle_calls = api_env
+    assert client_as_admin.delete(
+        "/api/sources/no_such_source").status_code == 404
+    assert client_as_admin.delete(
+        "/api/sources/no_such_source").json()["error"]["code"] == \
+        "source_not_found"
+    # 仓内源(任一非数据目录源)→ 409 source_not_removable
+    repo_name = next(s.name for s in reg.default.sources()
+                     if getattr(s, "declared_in", None) != "data")
+    r = client_as_admin.delete(f"/api/sources/{repo_name}")
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "source_not_removable"
+
+    p = data_root / "sources.d" / "a.yaml"
+    p.write_text(VALID_YAML, encoding="utf-8")
+    client_as_admin.post("/api/sources/rescan")
+    r2 = client_as_admin.delete("/api/sources/sample_a")
+    assert r2.status_code == 200
+    body = r2.json()
+    assert body["applied"] is True and "sample_a" in body["changed"]
+    assert not p.exists()
+    removed = list((data_root / "sources.d.removed").iterdir())
+    assert len(removed) == 1
+    assert removed[0].name.endswith("-a.yaml")
+    removed[0].unlink()
+
+
+def test_api_delete_cross_file_constraint_restores(api_env,
+                                                   client_as_admin):
+    """20c:跨文件约束不过 → DELETE 回 409,文件回到原处。"""
+    data_root, default, stub, recycle_calls = api_env
+    a = data_root / "sources.d" / "a.yaml"
+    a.write_text(VALID_YAML, encoding="utf-8")
+    b = data_root / "sources.d" / "b.yaml"
+    b.write_text(_yaml("sample_b", "sample_b.txt",
+                       **{"parser: ip_list":
+                          "parser: ip_list\nrepublishes: [sample_a]"}),
+                 encoding="utf-8")
+    client_as_admin.post("/api/sources/rescan")
+    r = client_as_admin.delete("/api/sources/sample_a")
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "source_not_removable"
+    assert a.exists()   # 文件放回了
+    detail = r.json()["error"]["detail"]
+    assert detail and "sample_b" in detail   # P2-3:原因非空且点名冲突源
+
+
+def test_api_recycle_error_returns_200_not_rebuilt(api_env, client_as_admin,
+                                                   monkeypatch):
+    """P2-3(review-1797-t4a-4):recycle_pools 抛错仍回 200,旧池不动,
+    pool.rebuilt 为假、reason 带原因、mode 取当前池形态。"""
+    import ipdb._batch_pool as bp
+    data_root, default, stub, recycle_calls = api_env
+
+    def _boom():
+        raise RuntimeError("pool boom")
+
+    monkeypatch.setattr(bp, "recycle_pools", _boom)
+    (data_root / "sources.d" / "a.yaml").write_text(VALID_YAML,
+                                                    encoding="utf-8")
+    r = client_as_admin.post("/api/sources/rescan")
+    assert r.status_code == 200
+    pool = r.json()["pool"]
+    assert pool == {"attempted": True, "rebuilt": False, "mode": "none",
+                    "reason": "pool boom"}
+
+
+def test_api_delete_missing_file_rescans_removed(api_env, client_as_admin):
+    """P2-1(review-1797-t4a-4):源文件已被手工删掉时 DELETE 不再 500,
+    跳过搬文件直接重扫,注册表项标 removed。"""
+    data_root, default, stub, recycle_calls = api_env
+    p = data_root / "sources.d" / "a.yaml"
+    p.write_text(VALID_YAML, encoding="utf-8")
+    client_as_admin.post("/api/sources/rescan")
+    p.unlink()
+    r = client_as_admin.delete("/api/sources/sample_a")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["applied"] is True
+    entry = next(f for f in body["files"] if f["name"] == "sample_a")
+    assert entry["status"] == "removed"
+    lst = client_as_admin.get("/api/sources").json()
+    assert not any(s["name"] == "sample_a" for s in lst)
+
+
+def test_api_delete_lock_not_on_event_loop_thread(api_env):
+    """P0-1(review-1797-t4a-4)回归:DELETE 的锁段必须在 to_thread 线程里
+    拿锁,不许在事件循环线程上 acquire——两个 DELETE 重叠时循环线程堵在
+    acquire,先到者的续体排不回循环,整服务死锁。锁替身走路由的
+    _rescan_lock 参数缝(#557:不 patch 私名),记录拿锁线程,断言它不是
+    调用线程(即循环线程)。"""
+    import main
+    data_root, default, stub, recycle_calls = api_env
+    (data_root / "sources.d" / "a.yaml").write_text(VALID_YAML,
+                                                    encoding="utf-8")
+    reg.rescan_data_sources()
+    holders: list[int] = []
+
+    class _RecordingLock:
+        def __enter__(self):
+            holders.append(threading.get_ident())
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    loop_tid = threading.get_ident()
+    asyncio.run(main.remove_data_source_route("sample_a",
+                                              _rescan_lock=_RecordingLock()))
+    assert holders, "lock was never acquired"
+    assert holders[0] != loop_tid
+
+
+def test_api_demo_hidden_404(monkeypatch, tmp_path, no_background_startup):
+    """20d:IP_RADAR_PUBLIC_DEMO=1 时新路由对白名单外地址回 404
+    (隐藏机制按 _ADMIN_DEPS 自动推导,照 test_public_demo 写法;
+    _startup 打桩走 no_background_startup 夹具,#557 计数闸不涨)。"""
+    import os
+    from fastapi.testclient import TestClient
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("IP_RADAR_AUTH_DB", str(tmp_path / "auth.db"))
+    monkeypatch.setenv("IP_RADAR_PUBLIC_DEMO", "1")
+    import main
+    with TestClient(main.app) as c:
+        for method, path in (("post", "/api/sources/rescan"),
+                             ("delete", "/api/sources/sample_a")):
+            r = c.request(method.upper(), path)
+            assert r.status_code == 404, f"{method} {path} -> {r.status_code}"
+            assert r.json()["error"]["code"] == "not_found"
+    os.environ.pop("IP_RADAR_PUBLIC_DEMO", None)
 
 
 # ── 21. 改了定义的源正好有任务在跑:取消但不入队 ────────────────────
