@@ -878,6 +878,15 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                           {t("sources.keys.lagging")}
                                         </span>
                                       )}
+                                      {/* #1857:私源徽章(env 私源 ∪ 数据目录声明源;公开源不渲染) */}
+                                      {s.private && (
+                                        <span
+                                          data-private-badge="true"
+                                          className="shrink-0 rounded-md border border-zinc-500/40 bg-zinc-500/10 px-1.5 py-0.5 text-xs text-zinc-300"
+                                        >
+                                          {t("sources.privateChip")}
+                                        </span>
+                                      )}
                                     </span>
                                     {/* #1372 D5:源名下小字行——另外几类有数据的行数 */}
                                     {typeRow != null && (

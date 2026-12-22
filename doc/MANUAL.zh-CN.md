@@ -458,7 +458,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `POST /api/query/stream` | 批量查询,NDJSON 流(不生成 STIX) | key |
 | `POST /api/upload/stream` | 文件上传批量查询,NDJSON 流(不生成 STIX) | key |
 | `GET /api/db-status` | 记录数、过期、预热标志、自动刷新状态 | key |
-| `GET /api/sources` | 源目录 + 健康;带域名 / URL / 哈希行的源多一格 `reverse_index`(`built` / `not_built`)和一个 `keys` 块(状态 `ok` / `lagging` / `not_built` / `unknown`、纪元号、写入时间、总条数与三类条数)。数据目录来的源多两个键 `declared_in: "data"`、`declaration_path`,仓内源不带 | admin |
+| `GET /api/sources` | 源目录 + 健康;带域名 / URL / 哈希行的源多一格 `reverse_index`(`built` / `not_built`)和一个 `keys` 块(状态 `ok` / `lagging` / `not_built` / `unknown`、纪元号、写入时间、总条数与三类条数)。数据目录来的源多两个键 `declared_in: "data"`、`declaration_path`,仓内源不带;每个源另有 `private`(私源为 `true`,来源页给这类源加「私源」徽章)| admin |
 | `GET /api/sources/key-types` | 按类型查询总开关状态(`{"enabled":{"domain":…,"url":…,"hash":…}}`) | admin |
 | `PATCH /api/sources/key-types` | 拨按类型总开关(`{"type":"url","enabled":false}`);立刻生效、不排重建 | admin |
 | `PATCH /api/sources/{name}` | 启停源(`{"enabled": false}`) | admin |

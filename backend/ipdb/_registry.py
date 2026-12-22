@@ -1206,6 +1206,10 @@ class Registry:
         info = {
             "name": source.name,
             "enabled": self.is_enabled(source.name),
+            # #1857:私源标记——成员判定读 self._PRIVATE(单一公式
+            # _private_names_with_data_decls 灌装的同一集合,不抄第二份;
+            # env 私源与数据目录声明源都为真,公开源 False)。
+            "private": source.name in self._PRIVATE,
             # #1747 评审 P1-2:停用原因(代码钉死的许可停用源才有;其余源
             # 缺席,响应形状零变化红线同 reverse_index 的缺席纪律)。
             **({"disabled_reason": "license"}

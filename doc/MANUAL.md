@@ -458,7 +458,7 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `POST /api/query/stream` | Batch lookup, NDJSON stream (produces no STIX) | key |
 | `POST /api/upload/stream` | Batch lookup from uploaded file, NDJSON stream (produces no STIX) | key |
 | `GET /api/db-status` | Record counts, staleness, warming flag, auto-refresh state | key |
-| `GET /api/sources` | Source catalog + health; sources that carry domain / URL / hash rows also carry `reverse_index` (`built` / `not_built`) and a `keys` block (status `ok` / `lagging` / `not_built` / `unknown`, epoch, build time, total, and three-type counts). Data-directory sources carry two extra keys, `declared_in: "data"` and `declaration_path`; in-repo sources don't | admin |
+| `GET /api/sources` | Source catalog + health; sources that carry domain / URL / hash rows also carry `reverse_index` (`built` / `not_built`) and a `keys` block (status `ok` / `lagging` / `not_built` / `unknown`, epoch, build time, total, and three-type counts). Data-directory sources carry two extra keys, `declared_in: "data"` and `declaration_path`; in-repo sources don't; every source also carries `private` (`true` for private sources, which the sources page marks with a Private chip)| admin |
 | `GET /api/sources/key-types` | Per-type query switch state (`{"enabled":{"domain":…,"url":…,"hash":…}}`) | admin |
 | `PATCH /api/sources/key-types` | Flip a per-type query switch (`{"type":"url","enabled":false}`); takes effect immediately, no rebuild | admin |
 | `PATCH /api/sources/{name}` | Enable/disable a source (`{"enabled": false}`) | admin |

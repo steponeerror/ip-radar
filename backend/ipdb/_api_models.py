@@ -388,6 +388,7 @@ class SourceInfoOut(_Out):
     """GET /api/sources 单项;PATCH 返回同构(T7 后含 eval=null)。"""
     name: str
     enabled: bool
+    private: bool  # #1857:私源标记(env 私源 ∪ 数据目录声明源,注册表 _PRIVATE 同集)
     category: str
     archetype: str
     fields: list[str]
