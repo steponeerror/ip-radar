@@ -2632,6 +2632,14 @@ async def list_residue_route():
             raise _ipdb_purge.LiveSetEmpty(
                 "live source set is empty — the guard parse produced no "
                 "filenames; the residue list would be wrong")
+        # 声明错误闸与 POST 同一判法(review-1799-u1-r2 P2:坏声明下
+        # 不再列清单误导管理员去点一个永远 500 的清盘)。
+        errs = _ipdb_purge.data_decl_errors_for(root)
+        if errs:
+            raise _ipdb_purge.LiveSetEmpty(
+                f"data-dir declarations under {root} have "
+                f"{len(errs)} error(s); the residue list would be "
+                "incomplete and purge is locked — fix the declarations")
         return _ipdb_purge.residue_items(root, guard)
 
     try:

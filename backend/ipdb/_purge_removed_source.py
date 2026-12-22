@@ -305,25 +305,99 @@ def registered_filenames() -> frozenset[str]:
         for fn in (getattr(s, "filename", "") or (),) if fn)
 
 
+# 源声明文件的体积上限(review-1799-u1-r2 P2:挡 FIFO/巨文件把
+# read_text 卡死在 _purge_residue_lock 或线程池里;仓内最大的源模块
+# 远小于此,几百 KB 足够)。
+_DATA_DECL_MAX_FILE_BYTES = 512 * 1024
+
+
+def _strict_decl_filenames(mod_path: Path) -> set[str]:
+    """严格解析单个数据目录声明 .py(review-1799-u1-r2 P1:复用
+    _registered_filenames 会在拿不准的形状上静默丢弃,而开关关时这
+    份解析是 .py 源的唯一保护,丢弃 = 活源被当残留删)。口径:
+    - 不跳 ``_`` 前缀 stem(数据目录加载器只查标识符,_x.py 照常
+      加载成源,解析必须同等口径);
+    - 遍历所有 ast.ClassDef 含嵌套(加载器按 dir(mod) 收类);
+    - 凡带 name、fields 赋值的类(源类形状),filename 不是 str
+      字面量(或全 str 元组字面量)就抛 LiveSetEmpty——拼接、环境
+      变量、继承来的 filename 加载器都认,解析认不出就宁拒勿删;
+    - 没有源类形状的文件才静默放过。
+    ast.parse 的 SyntaxError 由调用方接。"""
+    names: set[str] = set()
+    tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ClassDef):
+            continue
+        assigns: dict[str, ast.expr] = {}
+        for stmt in node.body:
+            targets: list[ast.expr] = []
+            if isinstance(stmt, ast.Assign):
+                targets = stmt.targets
+            elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+                targets = [stmt.target]
+            for tgt in targets:
+                if isinstance(tgt, ast.Name) and tgt.id not in assigns:
+                    assigns[tgt.id] = stmt.value
+        if "name" not in assigns or "fields" not in assigns:
+            continue   # 不是源类形状(普通辅助类),放过
+        refuse = (
+            f"data-dir declaration {mod_path.name}::{node.name} has a "
+            "filename the purge guard cannot read statically; refusing "
+            "(the guard would miss this source's family)")
+        if "filename" not in assigns:
+            raise LiveSetEmpty(refuse + " — no filename assignment")
+        try:
+            value = ast.literal_eval(assigns["filename"])
+        except (ValueError, SyntaxError) as e:
+            raise LiveSetEmpty(f"{refuse} ({e!r})") from e
+        if isinstance(value, str):
+            names.add(value)
+        elif (isinstance(value, tuple) and value
+              and all(isinstance(v, str) for v in value)):
+            names.update(value)
+        else:
+            raise LiveSetEmpty(
+                f"{refuse} — filename is {ast.dump(assigns['filename'])}")
+    return names
+
+
 def _data_decl_filenames() -> frozenset[str]:
     """数据目录声明目录 sources.d/*.py 的静态解析(review-1799-u1
     P1:IP_RADAR_DATA_PY_SOURCES=0 / 公开演示模式跳过、执行或实例化
     失败被跳过的 .py 源不在注册表里,但库族已在盘上,只有纯 AST 解析
-    能护住它们;与仓内 _registered_filenames 同一套,不执行代码)。
-    解析失败当场抛 LiveSetEmpty——名单拿不齐就宁拒勿删,与声明错误
-    闸同一立场。"""
+    能护住它们;不执行代码)。解析失败当场抛 LiveSetEmpty——名单拿
+    不齐就宁拒勿删,与声明错误闸同一立场。进解析前逐文件查形态与
+    体积(review-1799-u1-r2 P2:FIFO 会把 read_text 永久阻塞、指向
+    /dev/zero 的符号链会读到内存耗尽,而 apply=True 时这一读在
+    _purge_residue_lock 内)。"""
     from ._declarations import data_decl_dir
     from ._paths import data_dir
     d = data_decl_dir(data_dir())
     if not d.is_dir():
         return frozenset()
+    names: set[str] = set()
     try:
-        return _registered_filenames(d)
+        for p in sorted(d.glob("*.py")):
+            if not p.is_file() or p.is_symlink():
+                raise LiveSetEmpty(
+                    f"data-dir declaration entry {p.name} under {d} is "
+                    "not a regular file; refusing to parse it and "
+                    "refusing to purge without a complete guard set")
+            if p.stat().st_size > _DATA_DECL_MAX_FILE_BYTES:
+                raise LiveSetEmpty(
+                    f"data-dir declaration {p.name} under {d} is larger "
+                    f"than {_DATA_DECL_MAX_FILE_BYTES} bytes; refusing to "
+                    "parse it and refusing to purge without a complete "
+                    "guard set")
+            names |= _strict_decl_filenames(p)
+    except LiveSetEmpty:
+        raise
     except (OSError, ValueError, SyntaxError) as e:   # 坏语法/坏编码
         raise LiveSetEmpty(
             f"data-dir declarations under {d} cannot be statically "
             f"parsed ({e!r}); the purge guard would miss sources — "
             "refusing") from e
+    return frozenset(names)
 
 
 def guard_filenames() -> frozenset[str]:
@@ -403,6 +477,21 @@ def residue_items(root: Path, live) -> list[dict]:
 _purge_residue_lock = threading.Lock()
 
 
+def data_decl_errors_for(root: Path) -> list[dict]:
+    """本数据目录的声明错误子集(review-1799-u1-r2 P2 抽出两处共用:
+    GET 清单与 POST 清盘必须同一判法,否则坏声明下清单照列、点清盘
+    永远 500)。别的目录的错误不殃及;file == "?" 的错误一律算本目录
+    (旧 `str(root) in file` 子串判法对 "?" 恒假,是碰巧成立)。"""
+    from ._declarations import data_decl_dir, declaration_errors
+    prefix = str(data_decl_dir(root))
+    errs = []
+    for e in declaration_errors():
+        f = str(e.get("file", ""))
+        if f == "?" or f.startswith(prefix):
+            errs.append(e)
+    return errs
+
+
 def purge_residue(name: str, root: Path, apply: bool = False) -> dict:
     """进程内清盘入口(#1799 A 节;review-1799-u1 回修后):四道闸
     依次是名字形状(validate_source_name)→ 保护集合空集或数据目录
@@ -434,10 +523,9 @@ def _purge_residue_gated(name: str, root: Path, apply: bool) -> dict:
             "filenames; refusing to purge anything")
     # 数据目录声明错误(坏 YAML、加载/实例化失败的 .py)非空时宁拒勿删
     # (review-1799-u1 P1):这些源不在注册表,「不在集合里」不再证明
-    # 「已撤源」。只看本数据目录的错误,别的目录的错误不殃及。
-    from ._declarations import declaration_errors
-    errs = [e for e in declaration_errors()
-            if str(root) in str(e.get("file", ""))]
+    # 「已撤源」。只看本数据目录的错误,别的目录的错误不殃及;判法与
+    # GET 清单共用(见 data_decl_errors_for)。
+    errs = data_decl_errors_for(root)
     if errs:
         raise LiveSetEmpty(
             f"data-dir declarations under {root} have "

@@ -259,8 +259,9 @@ def test_guard_includes_data_dir_py_sources_when_switch_off(
     (decl / "swap.py").write_text(
         "class Swap:\n"
         "    name = 'swap'\n"
+        "    fields = ('kind',)\n"
         "    filename = 'res_swp.txt'\n",
-        encoding="utf-8")
+        encoding="utf-8")   # 带 fields:与加载器的源类形状一致(name+fields)
     monkeypatch.setenv("IP_RADAR_DATA_PY_SOURCES", "0")  # .py 源不加载
     _family(data_root, "res_swp.txt")
     guard = purge_mod.guard_filenames()
@@ -273,6 +274,49 @@ def test_guard_refuses_unparseable_data_py(data_root, monkeypatch):
     decl = data_root / "sources.d"
     decl.mkdir()
     (decl / "broken.py").write_text("class :(\n", encoding="utf-8")
+    with pytest.raises(LiveSetEmpty):
+        purge_mod.guard_filenames()
+
+
+def test_guard_includes_underscore_prefixed_data_py(data_root):
+    """review-1799-u1-r2 P1:_under.py 不许静默不在——数据目录加载器
+    只查标识符,下划线开头的 .py 照常成源,静态解析必须同等口径
+    (仓内 _sources/ 跳 _ 前缀的规矩只属于仓内)。"""
+    decl = data_root / "sources.d"
+    decl.mkdir()
+    (decl / "_under.py").write_text(
+        "class Under:\n"
+        "    name = 'under'\n"
+        "    fields = ('kind',)\n"
+        "    filename = 'under.txt'\n",
+        encoding="utf-8")
+    assert "under.txt" in purge_mod.guard_filenames()
+
+
+def test_guard_refuses_non_literal_filename_data_py(data_root):
+    """review-1799-u1-r2 P1:filename 不是字面量(拼接/环境变量)时
+    拿不准就拒,不许静默不在。"""
+    decl = data_root / "sources.d"
+    decl.mkdir()
+    (decl / "dyn.py").write_text(
+        "import os\n"
+        "class Dyn:\n"
+        "    name = 'dyn'\n"
+        "    fields = ('kind',)\n"
+        "    filename = 'dyn_' + os.environ['SUFFIX']\n",
+        encoding="utf-8")
+    with pytest.raises(LiveSetEmpty):
+        purge_mod.guard_filenames()
+
+
+def test_guard_refuses_non_regular_data_py(data_root):
+    """review-1799-u1-r2 P2:FIFO/指向非常规文件的符号链会把
+    read_text 卡死或读爆,进解析前先拒。"""
+    decl = data_root / "sources.d"
+    decl.mkdir()
+    target = data_root / "not-a-source.txt"
+    target.write_text("x", encoding="utf-8")
+    (decl / "link.py").symlink_to(target)
     with pytest.raises(LiveSetEmpty):
         purge_mod.guard_filenames()
 
@@ -310,6 +354,24 @@ def test_api_residue_list(data_root, api):
     _family(data_root, "res_a.txt")
     body = api.get("/api/sources/residue").json()
     assert [it["name"] for it in body["residue"]] == ["res_a.txt"]
+
+
+def test_api_residue_list_refuses_on_declaration_errors(
+        data_root, api, monkeypatch):
+    """review-1799-u1-r2 P2:GET 与 POST 过同一道声明错误闸,坏声明
+    下清单不照列(不然页面出现一个点不动的清盘条目)。"""
+    _family(data_root, "res_a.txt")
+    monkeypatch.setattr(_decl_errors_mod(), "declaration_errors",
+                        lambda: [{"file": str(data_root / "sources.d" / "bad.yaml"),
+                                  "line": 3, "reason": "bad yaml"}])
+    r = api.get("/api/sources/residue")
+    assert r.status_code == 500
+    body = r.json()
+    assert body["error"]["code"] == "internal"
+    # file == "?" 的错误一律算本目录(review-r2:旁路不许有)
+    monkeypatch.setattr(_decl_errors_mod(), "declaration_errors",
+                        lambda: [{"file": "?", "line": 1, "reason": "x"}])
+    assert api.get("/api/sources/residue").status_code == 500
 
 
 def test_api_purge_route(data_root, api):
@@ -388,12 +450,12 @@ def test_api_purge_switch_tri_state(data_root, api, monkeypatch):
     r = api.get("/api/sources/residue")
     body = r.json()
     assert body == {"enabled": False, "residue": []}
+    before = _snapshot(data_root)   # 请求前快照(review-r2:原来写在 403 之后 = 恒真)
     r = api.post("/api/sources/residue/res_a.txt/purge",
                  json={"apply": True})
     assert r.status_code == 403
     assert r.json()["error"]["code"] == "forbidden"
     assert "IP_RADAR_SOURCE_PURGE_ENABLED" in r.json()["error"]["message"]
-    before = _snapshot(data_root)
     assert _snapshot(data_root) == before  # 目录未动(逐字节比对请求前快照)
     # 开关 =1 → 全开
     monkeypatch.setenv("IP_RADAR_SOURCE_PURGE_ENABLED", "1")
