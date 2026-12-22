@@ -83,7 +83,7 @@ from ipdb._api_models import (
     OpsItemOut, OpsItemsOut,
     OpsClosedItemOut, OpsCloseRecoveredOut,
     OpsSourceGroupOut, OpsSourceGroupsOut,
-    SourceInfoOut,
+    SourceInfoOut, ScannedFileOut, PoolRecycleOut, RescanResultOut,
     KeyRefOut, LookupKeyOut, RelationRefOut, ResolutionsOut, ResolverOut,
     PslVersionOut, RelatedLookupOut, ReverseGroupOut, ReverseLookupOut,
     TaskAcceptedOut,
@@ -2488,6 +2488,53 @@ async def stix_bundle_by_key(request: Request):
     return bundle
 
 
+# ── 运行期加减源(#1797 T4a-4;设计 design-T4 §E)──────────────
+# 重新扫描锁:串行化连点(同一进程内 rescan_data_sources 自带 _rescan_lock,
+# 这把锁额外把「搬文件 → 重扫 → 放回」的 DELETE 序列也圈住)。
+_RESCAN_LOCK = threading.Lock()
+
+
+def _rescan_and_recycle_locked() -> dict:
+    """重扫 + 按需换池(调用方已持 _RESCAN_LOCK)。applied 为真才调
+    recycle_pools(建新池 → 换指针 → 关旧池;新池 worker spawn 时自己
+    清点源);recycle_pools 抛错不换指针不关旧池,结果里 pool.rebuilt
+    为假带原因(旧池继续用,服务不停)。"""
+    result = _ipdb_registry.rescan_data_sources()
+    if result["applied"]:
+        try:
+            pool = _batch_pool.recycle_pools()
+        except Exception as e:
+            # P2-4(review-1797-t4a-4):抛错时旧池还在用,mode 取当前池
+            # 形态,与 recycle_pools 自己的失败分支同口径。
+            pool = {"attempted": True, "rebuilt": False,
+                    "mode": _batch_pool._pools_mode(
+                        _batch_pool.get_pool(), _batch_pool.get_key_pool()),
+                    "reason": str(e)}
+        # 只取契约四键(_batch_pool 的 n/m/layout_source 是内部读数,
+        # 不进接口契约;RescanResultOut.pool 照 design-T4 §E 定形)。
+        result["pool"] = {"attempted": pool.get("attempted", False),
+                          "rebuilt": pool.get("rebuilt", False),
+                          "mode": pool.get("mode", "none"),
+                          "reason": pool.get("reason")}
+        if pool.get("rebuilt"):
+            _ACTIVE_LAYOUT.update(n_workers=pool.get("n"),
+                                  m_pool=pool.get("m"),
+                                  source=pool.get("layout_source"))
+    else:
+        result["pool"] = {"attempted": False, "rebuilt": False,
+                          "mode": _batch_pool._pools_mode(
+                              _batch_pool.get_pool(),
+                              _batch_pool.get_key_pool()),
+                          "reason": None}
+    return result
+
+
+def _rescan_and_recycle() -> dict:
+    """拿重新扫描锁(阻塞)后重扫换池;POST /api/sources/rescan 用。"""
+    with _RESCAN_LOCK:
+        return _rescan_and_recycle_locked()
+
+
 @app.get("/api/sources", response_model=list[SourceInfoOut],
           dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)
@@ -2521,6 +2568,96 @@ async def set_key_type_route(patch: KeyTypePatchIn):
     (开关只拦查询,数据与刷新不动);回拨动后的完整状态。"""
     return {"enabled": await asyncio.to_thread(
         _ipdb_registry.set_key_type_enabled, patch.type, patch.enabled)}
+
+
+@app.post("/api/sources/rescan", response_model=RescanResultOut,
+          dependencies=[*_ADMIN_DEPS],
+          responses=_ERRS_422_500)
+async def rescan_sources_route():
+    """扫描数据目录并按合并算法切换(#1797 T4a-3 的合并算法定案):
+    文件有错也回 200(错误在 files 里逐文件一条)。声明紧挨
+    key-types、在 /{name} 动态段之前,否则被吃掉(同 key-types 注释)。"""
+    return await asyncio.to_thread(_rescan_and_recycle)
+
+
+class _RemovalRejected(Exception):
+    """DELETE 移除被跨文件约束拒绝的内部信号(reason 透传给接口的 409
+    detail,与前端 T4a-4b 的 P1-1 契约字段一致)。"""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _remove_data_source_locked(name: str, *,
+                               _rescan_lock=None) -> dict:
+    """移除数据目录源的同步主体,路由只 asyncio.to_thread 一次(P0-1
+    review-1797-t4a-4:锁段绝不上事件循环线程——循环线程等锁会让重叠
+    的 DELETE 死锁、让在飞的 POST 重扫冻结整个循环)。拿锁后对源再核
+    一次存在性与 declared_in(P2-5:等锁期间注册表可能已被别的重扫顶
+    替);orig 已不在盘上就跳过搬文件直接重扫(P2-1:源文件被手工删掉
+    时不再是 500,而是走重扫标 removed);搬走后的重扫抛错先放回再抛,
+    不留「注册表说有、盘上没有」的半残态。拒绝时抛 _RemovalRejected,
+    由路由转 409 source_not_removable。"""
+    lock = _rescan_lock if _rescan_lock is not None else _RESCAN_LOCK
+    with lock:
+        src = _ipdb_registry.find_source(name)
+        if src is None:
+            raise ApiError(ErrorCode.source_not_found,
+                           f"unknown source: {name}")
+        if getattr(src, "declared_in", None) != "data":
+            raise ApiError(
+                ErrorCode.source_not_removable,
+                f"source {name} is not a data-dir declaration; "
+                "nothing to remove")
+        from ipdb._declarations import move_data_source_aside
+        orig = Path(getattr(src, "declaration_path", ""))
+        data_dir = _ipdb_registry._paths.data_dir()
+        aside = (move_data_source_aside(orig, data_dir)
+                 if orig.exists() else None)
+        try:
+            result = _rescan_and_recycle_locked()
+        except BaseException:
+            if aside is not None:
+                os.replace(aside, orig)   # 放回再抛,盘上不留半残状态
+            raise
+        if not result["applied"] and result.get("not_applied_reason"):
+            if aside is not None:
+                os.replace(aside, orig)   # 放回,盘上不留半残状态
+            raise _RemovalRejected(result["not_applied_reason"])
+        return result
+
+
+def _default_rescan_lock() -> threading.Lock:
+    """依赖缺省:取当次请求的重新扫描锁(参数缝,#557:测试直接调路由时
+    传锁替身,不 patch 私名)。"""
+    return _RESCAN_LOCK
+
+
+@app.delete("/api/sources/{name}", response_model=RescanResultOut,
+            dependencies=[*_ADMIN_DEPS],
+            responses={**_ERRS_422_500,
+                       "404": {"model": ErrorEnvelope,
+                               "description": "unknown source"},
+                       "409": {"model": ErrorEnvelope,
+                               "description": "source not removable"}})
+async def remove_data_source_route(name: str,
+                                   _rescan_lock=Depends(_default_rescan_lock)):
+    """运行期移除数据目录源(#1797 T4a-4):把声明文件搬进
+    sources.d.removed/(UTC 时间戳前缀)再走一遍重扫;文件还在的话
+    下次重启又会被扫进来,所以「移除」必须动盘。跨文件约束不过 →
+    文件放回原处、回 409 带原因,盘上不留「重启起不来」的状态。
+    一个 .py 文件多个源时搬走整个文件,同文件源一并移除。清盘(删
+    原始数据与库)是 T5,这里不碰。锁段整体在 to_thread 线程里跑
+    (P0-1 review-1797-t4a-4),拒绝经 _RemovalRejected 带 409。"""
+    try:
+        return await asyncio.to_thread(_remove_data_source_locked, name,
+                                       _rescan_lock=_rescan_lock)
+    except _RemovalRejected as e:
+        raise ApiError(
+            ErrorCode.source_not_removable,
+            f"removal of {name} rejected; declaration file restored",
+            detail=e.reason)
 
 
 @app.patch("/api/sources/{name}", response_model=SourceInfoOut,
