@@ -13,11 +13,13 @@ import {
   getKeyTypes,
   getSources,
   putAdminToken,
+  removeSource,
+  rescanSources,
   setKeyTypeEnabled,
   setSourceEnabled,
 } from "../../api";
 import type { TokenStatus } from "../../api";
-import type { TaskState, BatchState, SourceInfo, SourceHealth } from "../../api";
+import type { TaskState, BatchState, RescanResult, SourceInfo, SourceHealth } from "../../api";
 
 // 源页重设计(2026-10-17 grill 裁决):三级扫读结构 —— 组头(可收起
 // button + aria-expanded)→ 主行(单行 6 元素:状态点/源名/字段/覆盖/更新/
@@ -65,6 +67,15 @@ vi.mock("../../api", async () => {
     // #1372:查询类型站点级开关(缺省全开;开关在 GET 完成后才渲染)
     getKeyTypes: vi.fn().mockResolvedValue({ enabled: { domain: true, url: true, hash: true } }),
     setKeyTypeEnabled: vi.fn().mockResolvedValue({ enabled: { domain: true, url: true, hash: true } }),
+    // #1797 T4b:重新扫描 / 移除(缺省回空结果;逐用例按需覆盖)
+    rescanSources: vi.fn().mockResolvedValue({
+      applied: true, changed: [], not_applied_reason: null, files: [],
+      pool: { attempted: false, rebuilt: true, mode: "shared", reason: null },
+    }),
+    removeSource: vi.fn().mockResolvedValue({
+      applied: true, changed: [], not_applied_reason: null, files: [],
+      pool: { attempted: false, rebuilt: true, mode: "shared", reason: null },
+    }),
   };
 });
 
@@ -1353,5 +1364,229 @@ describe("SourcesPage detail layer disabled-reason row (#1747)", () => {
     expect(translate("zh-CN", "sources.detail.disabledReason")).toBe("停用原因");
     expect(translate("zh-CN", "sources.detail.disabledReason.license"))
       .toBe("许可冲突停用(代码钉死,2026-12-21 所有者裁)");
+  });
+});
+
+// ── #1797 T4b:重新扫描按钮、结果面板与数据目录源移除 ──
+
+const rescan = (over: Partial<RescanResult> = {}): RescanResult => ({
+  applied: true,
+  changed: [],
+  not_applied_reason: null,
+  files: [],
+  pool: { attempted: false, rebuilt: true, mode: "shared", reason: null },
+  ...over,
+});
+
+const file = (over: Partial<RescanResult["files"][number]>): RescanResult["files"][number] => ({
+  file: "sources.d/x.yaml", kind: "yaml", name: "x", status: "added", line: null, reason: null,
+  ...over,
+});
+
+const errWithStatus = (status: number, message: string): Error =>
+  Object.assign(new Error(message), { status });
+
+const deferred = <T,>() => {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+};
+
+const renderWithDataSource = async () => {
+  const dataSrc = src("datadir_one", { declared_in: "data", declaration_path: "sources.d/one.yaml" });
+  (getSources as Mock).mockResolvedValue([dataSrc, src("feodo")]);
+  renderPage();
+  await expandGroup();
+  return dataSrc;
+};
+
+describe("SourcesPage rescan (T4b)", () => {
+  it("header has a Rescan button; while the request is in flight it is disabled and shows the scanning label", async () => {
+    const d = deferred<RescanResult>();
+    (rescanSources as Mock).mockReturnValue(d.promise);
+    renderPage();
+    const btn = await screen.findByRole("button", { name: "Rescan" });
+    fireEvent.click(btn);
+    expect(await screen.findByRole("button", { name: "Scanning…" })).toBeDisabled();
+    expect(rescanSources).toHaveBeenCalledTimes(1);
+    d.resolve(rescan());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Rescan" })).toBeEnabled());
+  });
+
+  it("clicking Rescan calls rescanSources once, lists each returned file with its status and reason, and refetches the source list", async () => {
+    (rescanSources as Mock).mockResolvedValue(rescan({
+      changed: ["fresh_one"],
+      files: [
+        file({ file: "sources.d/fresh_one.yaml", name: "fresh_one", status: "added" }),
+        file({ file: "sources.d/broken.yaml", status: "error", reason: "invalid field: bogus" }),
+      ],
+    }));
+    renderPage();
+    const btn = await screen.findByRole("button", { name: "Rescan" });
+    const callsBefore = (getSources as Mock).mock.calls.length;
+    const rescanCallsBefore = (rescanSources as Mock).mock.calls.length;
+    fireEvent.click(btn);
+    expect(await screen.findByText("fresh_one.yaml")).toBeInTheDocument();
+    expect(screen.getByText(/invalid field: bogus/)).toBeInTheDocument();
+    expect(getSources as Mock).toHaveBeenCalledTimes(callsBefore + 1);
+    expect(rescanSources).toHaveBeenCalledTimes(rescanCallsBefore + 1);
+    // 变更的源名单带标签,不是一串光秃秃的源名(评审 P2-5)
+    expect(screen.getByText(/Changed sources: fresh_one/)).toBeInTheDocument();
+  });
+
+  it("when applied is false with a not_applied_reason, the panel header shows the backend reason verbatim", async () => {
+    (rescanSources as Mock).mockResolvedValue(rescan({
+      applied: false, not_applied_reason: "cross-file check failed on lineage",
+    }));
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Rescan" }));
+    expect(await screen.findByText(/This scan did not take effect: cross-file check failed on lineage/)).toBeInTheDocument();
+  });
+
+  it("an empty data dir shows the empty-directory line instead of a blank panel (review P1-3)", async () => {
+    (rescanSources as Mock).mockResolvedValue(rescan({ files: [] }));
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Rescan" }));
+    expect(await screen.findByText(translate("en", "sources.rescan.empty"))).toBeInTheDocument();
+  });
+
+  it("a failed pool swap shows the poolFailed label plus the backend reason (review P2-2)", async () => {
+    (rescanSources as Mock).mockResolvedValue(rescan({
+      files: [file({ file: "sources.d/a.yaml" })],
+      pool: { attempted: true, rebuilt: false, mode: "key", reason: "pool workers busy" },
+    }));
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Rescan" }));
+    expect(await screen.findByText(/pool workers busy/)).toBeInTheDocument();
+    expect(screen.getByText(/pool was not swapped for the new one.*pool workers busy/)).toBeInTheDocument();
+  });
+
+  it("renders all seven statuses with their copy; a skipped .py row shows the backend reason", async () => {
+    (rescanSources as Mock).mockResolvedValue(rescan({
+      files: [
+        file({ file: "sources.d/a.yaml", status: "added" }),
+        file({ file: "sources.d/b.yaml", status: "updated" }),
+        file({ file: "sources.d/c.yaml", status: "unchanged" }),
+        file({ file: "sources.d/d.yaml", status: "error" }),
+        file({ file: "sources.d/e.yaml", status: "removed" }),
+        file({ file: "sources.d/f.yaml", status: "superseded" }),
+        file({ file: "sources.d/g.py", kind: "py", name: null, status: "skipped", reason: "switch off" }),
+      ],
+    }));
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Rescan" }));
+    await screen.findByText("a.yaml");
+    expect(screen.getByText("Added")).toBeInTheDocument();
+    expect(screen.getByText("Updated")).toBeInTheDocument();
+    expect(screen.getByText("Unchanged")).toBeInTheDocument();
+    expect(screen.getByText("Error, not applied")).toBeInTheDocument();
+    expect(screen.getByText("Removed")).toBeInTheDocument();
+    expect(screen.getByText("Superseded by a same-name source")).toBeInTheDocument();
+    expect(screen.getByText("Skipped")).toBeInTheDocument();
+    // skipped 的 .py 行:后端 reason 原样显示,前端不另写一套
+    expect(screen.getByText(/switch off/)).toBeInTheDocument();
+    // 文件只显示最后一段,不露服务器完整路径
+    expect(screen.queryByText(/sources\.d\/a\.yaml/)).toBeNull();
+  });
+
+  it("a 401 from rescanSources calls onUnauthorized; a 403 shows the backend envelope message verbatim (failWith displays e.message)", async () => {
+    const onUnauthorized = vi.fn();
+    (rescanSources as Mock).mockRejectedValue(errWithStatus(401, "unauthorized"));
+    renderPage({ onUnauthorized });
+    fireEvent.click(await screen.findByRole("button", { name: "Rescan" }));
+    await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
+
+    (rescanSources as Mock).mockRejectedValue(errWithStatus(403, "forbidden"));
+    fireEvent.click(await screen.findByRole("button", { name: "Rescan" }));
+    // failWith 照现有行为显后端信封 message 原文
+    expect(await screen.findByText("forbidden")).toBeInTheDocument();
+  });
+
+  it("only data-declared rows have a Remove button; repo sources do not", async () => {
+    await renderWithDataSource();
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+    expect(screen.getByText("feodo")).toBeInTheDocument();
+  });
+
+  it("Remove is two-step: first click only swaps the label, no request; Cancel restores; Confirm calls removeSource once and refetches the list", async () => {
+    (removeSource as Mock).mockResolvedValue(rescan({
+      files: [file({ file: "sources.d/one.yaml", status: "removed" })],
+    }));
+    await renderWithDataSource();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    expect(removeSource).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Confirm removal" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm removal" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const callsBefore = (getSources as Mock).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
+    expect(await screen.findByText("one.yaml")).toBeInTheDocument();
+    expect(removeSource).toHaveBeenCalledTimes(1);
+    expect(removeSource).toHaveBeenCalledWith("datadir_one");
+    expect(getSources as Mock).toHaveBeenCalledTimes(callsBefore + 1);
+  });
+
+  it("a 409 from removeSource shows the envelope message and the detail reason separately, then restores the button (review P1-1)", async () => {
+    // message 与 detail 是两个不同的字符串(message 只说文件已放回,原因在 detail)
+    (removeSource as Mock).mockRejectedValue(Object.assign(
+      new Error("removal of one rejected; declaration file restored"),
+      { status: 409, code: "source_not_removable", detail: "still referenced by other.yaml" },
+    ));
+    await renderWithDataSource();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
+    expect(await screen.findByText(/removal of one rejected; declaration file restored/)).toBeInTheDocument();
+    expect(screen.getByText(/still referenced by other\.yaml/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeInTheDocument();
+  });
+
+  it("while a removal is in flight the confirm area stays with both buttons disabled, Rescan/Update are disabled, and removeSource is called once (review P1-2)", async () => {
+    const d = deferred<RescanResult>();
+    (removeSource as Mock).mockReturnValue(d.promise);
+    await renderWithDataSource();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    const callsBefore = (removeSource as Mock).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
+    expect(removeSource).toHaveBeenCalledTimes(callsBefore + 1);
+    expect(screen.getByRole("button", { name: "Confirm removal" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Rescan" })).toBeDisabled();
+    const rowLi = screen.getByRole("button", { name: "Confirm removal" }).closest("li")!;
+    expect(within(rowLi).getByRole("button", { name: "Update" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Toggle datadir_one" })).toBeDisabled();
+    d.resolve(rescan({ files: [file({ file: "sources.d/one.yaml", status: "removed" })] }));
+    await screen.findByText("one.yaml");
+    expect(await screen.findByRole("button", { name: "Rescan" })).toBeEnabled();
+  });
+
+  it("the panel is replaced (not stacked) by the next rescan", async () => {
+    (rescanSources as Mock).mockResolvedValueOnce(rescan({ files: [file({ file: "sources.d/a.yaml" })] }));
+    (rescanSources as Mock).mockResolvedValueOnce(rescan({ files: [file({ file: "sources.d/b.yaml" })] }));
+    renderPage();
+    const btn = await screen.findByRole("button", { name: "Rescan" });
+    fireEvent.click(btn);
+    await screen.findByText("a.yaml");
+    fireEvent.click(btn);
+    await screen.findByText("b.yaml");
+    expect(screen.queryByText("a.yaml")).toBeNull();
+  });
+
+  it("pins the rescan/remove strings in both locales (copy-sync roster)", () => {
+    expect(translate("zh-CN", "sources.rescan")).toBe("重新扫描");
+    expect(translate("en", "sources.rescan")).toBe("Rescan");
+    expect(translate("zh-CN", "sources.remove")).toBe("移除");
+    expect(translate("en", "sources.remove")).toBe("Remove");
+    expect(translate("zh-CN", "sources.removeConfirm")).toBe("确认移除");
+    expect(translate("en", "sources.removeConfirm")).toBe("Confirm removal");
+    expect(translate("zh-CN", "sources.removeCancel")).toBe("取消");
+    expect(translate("en", "sources.removeCancel")).toBe("Cancel");
+    expect(translate("zh-CN", "sources.rescan.empty")).toBe("没有扫到任何源文件（数据目录为空）");
+    expect(translate("en", "sources.rescan.empty")).toBe("No source files were found (the data directory is empty)");
+    expect(translate("zh-CN", "sources.rescan.changed")).toBe("变更的源：");
+    expect(translate("en", "sources.rescan.changed")).toBe("Changed sources: ");
   });
 });
