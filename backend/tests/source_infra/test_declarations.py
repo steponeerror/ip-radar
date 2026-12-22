@@ -488,6 +488,36 @@ def test_data_declared_source_is_private(tmp_path, patched_dirs):
     assert "decl_sample_list" not in allowed
 
 
+def test_source_info_private_flag(tmp_path, patched_dirs, monkeypatch):
+    """#1857:source_info 的 private 标记走注册表 _PRIVATE 同一集合——
+    env 私源与数据目录声明源 True,公开源 False;响应模型带该字段。"""
+    from ipdb import _registry
+    from ipdb._api_models import SourceInfoOut
+    repo, data = patched_dirs
+    # env 私源(仓内声明,名字进 IP_RADAR_PRIVATE_SOURCES)
+    _write(repo, "envpriv.yaml", VALID_IP_LIST)
+    # 公开源(仓内声明,不在私源集合)
+    _write(repo, "pub.yaml", VALID_CSV)
+    # 数据目录声明源(rulings Q4:缺省私源)
+    _write(data, "datalist.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_data_list").replace(
+        "publisher: Example Lists", "publisher: decl_data_list").replace(
+        "decl_sample_list.txt", "decl_data_list.txt"))
+    monkeypatch.setenv("IP_RADAR_PRIVATE_SOURCES", "decl_sample_list")
+    sources = _registry._discover_sources(tmp_path / "dataroot")
+    private = _registry._private_names_with_data_decls(
+        _registry._load_private_names(), sources)
+    reg = _registry.Registry(sources=sources, private_names=private)
+    infos = {i["name"]: i for i in
+             (reg.source_info(s) for s in reg.sources())}
+    assert infos["decl_sample_list"]["private"] is True    # env 私源
+    assert infos["decl_data_list"]["private"] is True      # 数据目录声明源
+    assert infos["decl_sample_csv"]["private"] is False    # 公开源
+    # 响应模型校验(private 必填 bool)
+    out = SourceInfoOut.model_validate(infos["decl_sample_csv"])
+    assert out.private is False
+
+
 def test_private_names_helper_is_not_duplicated_formula(
         tmp_path, monkeypatch):
     """P1-5(#1795 评审):并集公式只准在 _registry 一处。把 helper 的

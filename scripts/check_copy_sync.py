@@ -461,6 +461,18 @@ ROSTER: list[dict[str, Any]] = [
     },
     # 运行期加减源(#1797 T4b):三个按钮文案同时出现在两份 locale 与测试
     # 断言里,登记防漂(zh 为 canon,en 同键镜像,测试文件双向现文案)。
+    # 私源徽章(#1857):来源页行内徽章文案,两份 locale 同步 + 页面测试断言。
+    {
+        "id": "sources-private-chip",
+        "why": "#1857:私源徽章文案 zh/en 同步防漂移",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.privateChip"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.privateChip"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的私源徽章断言须仍出现两个语种的现文案(#1857)"},
+        ],
+    },
     {
         "id": "sources-rescan-button",
         "why": "#1797 T4b:重新扫描按钮文案三处同源登记",

@@ -937,6 +937,8 @@ export interface SourceInfo {
   // 仓内源无此键 = 没有移除入口。
   declared_in?: "data";
   declaration_path?: string;
+  // #1857:私源标记(env 私源 ∪ 数据目录声明源,后端注册表 _PRIVATE 同集)。
+  private: boolean;
 }
 
 // #1797 T4b:重新扫描 / 移除的返回(后端 RescanResultOut;两个接口共用形状)。

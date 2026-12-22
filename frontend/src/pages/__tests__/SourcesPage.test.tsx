@@ -91,6 +91,7 @@ const TK = (over: Partial<TaskState>): TaskState => ({
 const src = (name: string, over: Partial<SourceInfo> = {}, h: Partial<SourceHealth> = {}): SourceInfo => ({
   name,
   enabled: true,
+  private: false,   // #1857:私源标记,私源用例逐个覆写 true
   category: "threat",
   archetype: "offline",
   fields: ["ip"],
@@ -338,6 +339,18 @@ describe("SourcesPage detail layer (expanded region)", () => {
     openDetail("alpha");
     openDetail("beta");
     expect(screen.getAllByRole("region")).toHaveLength(2);
+  });
+
+  // #1857:private=true 的源在主行渲染「私源」徽章,公开源不渲染。
+  it("renders private chip only for sources with private=true (#1857)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("pub_src"), src("priv_src", { private: true }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    const chips = container.querySelectorAll('[data-private-badge="true"]');
+    expect(chips).toHaveLength(1);
+    expect(chips[0].textContent).toBe("Private");
   });
 
   it("no eval → 'No eval report'; unscored θ → '—'; age/period render detail values", async () => {

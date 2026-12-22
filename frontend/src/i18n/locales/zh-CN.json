@@ -626,6 +626,7 @@
   "sources.keys.epoch": "纪元 #{n}",
   "sources.keys.lagging": "落后一轮",
   "sources.keys.laggingTitle": "原始数据已更新，证据索引尚未随最新数据重建",
+  "sources.privateChip": "私源",
   "sources.keys.notBuilt": "未建",
   "sources.keys.statusUnknown": "状态未知",
   "sources.keys.total": "共 {n} 条",
