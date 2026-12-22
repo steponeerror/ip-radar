@@ -533,3 +533,118 @@ def test_content_guard_html_rejected_sample_accepted(tmp_path, src_name,
         assert src._path.read_bytes() == body
     finally:
         server.close()
+
+
+# ── #1865 第③步 A3:样本表复算(F4)与「守卫不再整读」(T5)──────────
+
+import content_guard_samples as _cg
+
+_CG_SOURCE_SPECS = _cg.SOURCE_SPECS
+
+
+def _sample_source_cls(module_name: str):
+    import importlib
+    mod = importlib.import_module(f"ipdb._sources.{module_name}")
+    return next(obj for obj in vars(mod).values()
+                if isinstance(obj, type)
+                and obj.__module__ == mod.__name__
+                and obj.__name__.endswith("Source"))
+
+
+# 已裁定的差异格(R1 路 A,2026-12-23 主会话代裁):逐格与旧代码冻结表
+# 对过,全部落在 D1 / D2 两类,方向都是「旧拒 → 新收」,零反向。
+# D1 = 旧口径只认 \n(StringIO / find("\n") / split("\n")),裸 \r /
+# \x1c 分隔符当正文;新口径 splitlines 边界切行。D2 = phishdestroy 缩水
+# 守卫量纲字符数 → 字节数。真实镜像原始件(20 个)零命中(任务书附录 A.4)。
+_ALLOWED_DIFFS = {
+    ("artex_ioc_feed", "mirror_bare_cr#old_absent"): "D1",
+    ("artex_ioc_feed", "mirror_bare_cr#old_mirror"): "D1",
+    ("artex_ioc_feed", "mirror_fs_sep#old_absent"): "D1",
+    ("artex_ioc_feed", "mirror_fs_sep#old_mirror"): "D1",
+    ("codelake_hashes", "mirror_bare_cr#old_absent"): "D1",
+    ("codelake_hashes", "mirror_bare_cr#old_mirror"): "D1",
+    ("netapi_domains", "mirror_bare_cr"): "D1",
+    ("phishdestroy", "mirror_bare_cr#old_absent"): "D1",
+    ("phishdestroy", "mirror_bare_cr#old_mirror"): "D1",
+    ("phishdestroy", "mirror_fs_sep#old_absent"): "D1",
+    ("phishdestroy", "mirror_fs_sep#old_mirror"): "D1",
+    ("phishdestroy", "shrink_band_nonascii#old_1000b"): "D2",
+    ("phishing_database", "mirror_bare_cr"): "D1",
+}
+
+
+@pytest.mark.parametrize("src_name", sorted(_CG_SOURCE_SPECS))
+def test_content_guard_sample_table(tmp_path, src_name):
+    """F4:冻结期望表(content_guard_expected.json,旧代码口径生成)与
+    新代码(行序列口径)复算逐格比对;差异格必须恰为上表 13 格(D1/D2),
+    其余任何一格变了都是 bug(任务书 §3.7、§10 第 3 条)。"""
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from ipdb._sources._textlines import FileLines
+
+    expected = json.loads(_cg.EXPECTED_JSON.read_text(encoding="utf-8"))
+    cls = _sample_source_cls(_cg.SOURCE_SPECS[src_name][0])
+    samples = _cg.build_samples()[src_name]
+    diffs = {}
+    for s_name, (body, old) in samples.items():
+        exp = expected[src_name][s_name]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = cls(root / "d")
+            (root / "d").mkdir(exist_ok=True)
+            new = root / "new.bin"
+            new.write_bytes(body)
+            if old is None:
+                if src._path.exists():
+                    src._path.unlink()
+            else:
+                src._path.write_bytes(old)
+            got = src.validate_content(FileLines(new))
+        if got != exp:
+            diffs[(src_name, s_name)] = (exp, got)
+    unexpected = {k: v for k, v in diffs.items() if k not in _ALLOWED_DIFFS}
+    assert not unexpected, f"undeclared guard verdict diffs: {unexpected}"
+    declared_here = {k for k in _ALLOWED_DIFFS if k[0] == src_name
+                     and k[1] in samples}   # 镜像缺件时对应样本不建,CI 同样跳过
+    assert {k for k in diffs} == declared_here, (
+        f"declared diffs for {src_name} did not reproduce: "
+        f"expected {declared_here}, got {set(diffs)}")
+
+
+def test_content_guard_does_not_whole_read(tmp_path, monkeypatch):
+    """T5:守卫段不整读——5 MB 样本上,``Path.read_bytes`` 与
+    ``io.StringIO`` 一调用就抛,``validate_content(FileLines(...))``
+    仍返回预期结论(证红:改回整读即红;任务书 §5 T5)。"""
+    from ipdb._sources._textlines import FileLines
+
+    body = (b"http://example.com/ok\n"
+            + b"http://example.com/x\n" * (5 * 1024 * 1024 // 22))
+    p = tmp_path / "big.bin"
+    p.write_bytes(body)
+
+    import pathlib
+
+    def _boom(self, *a, **k):
+        raise AssertionError("validate_content must not read_bytes()")
+    monkeypatch.setattr(pathlib.Path, "read_bytes", _boom)
+
+    import io as _io
+    real_stringio = _io.StringIO
+
+    def _stringio_boom(*a, **k):
+        raise AssertionError("validate_content must not use io.StringIO")
+    monkeypatch.setattr(_io, "StringIO", _stringio_boom)
+
+    from ipdb._sources.phishing_database import PhishingDatabaseSource
+    from ipdb._sources.codelake_hashes import CodelakeHashesSource
+
+    assert PhishingDatabaseSource(tmp_path).validate_content(
+        FileLines(p)) is None
+    # codelake_hashes 需要 '# codelake research' 头注 + ≥5 行 sha256
+    # 才探针过;探针不过也是合法结论(拒收理由串),这里钉它照常给出
+    # 理由而非整读崩溃。
+    reason = CodelakeHashesSource(tmp_path).validate_content(FileLines(p))
+    assert reason is not None and "codelake research header" in reason
+    del real_stringio

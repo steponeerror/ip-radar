@@ -183,15 +183,15 @@ class ThreatdefenceSource(Source):
     popular_hosts = "reject"           # #1511 T3:联络型源,甲/丙热门
                                        # 域行不出键(乙租户子域照收)
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交):空白体 / HTML 错误页先走
         ``super()``(基类文案原样保留);然后表头须含 ``type`` 与 ``value``
         两列,且要有一行 ``value`` 能解析成 IP、域名或网址(一行都没有 =
         空壳/格式变更)。短行列数不够由各遍计数跳过,这里不拦。"""
-        base = super().validate_content(text)
+        base = super().validate_content(lines)
         if base is not None:
             return base
-        reader = csv.DictReader(text.splitlines())
+        reader = csv.DictReader(lines)
         if reader.fieldnames is None \
                 or "type" not in reader.fieldnames \
                 or "value" not in reader.fieldnames:

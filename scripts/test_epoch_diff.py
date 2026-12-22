@@ -320,3 +320,66 @@ def test_subprocess_exit_codes(tmp_path):
     r = subprocess.run([sys.executable, str(script), "--v4", str(a), str(c)],
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 1 and "DIFF" in r.stdout
+
+
+# ── #1865 第②步:--strkeys(键库纪元目录逐键对拍)────────────────────
+# 库的建法直接用 lmdb(照键库的真实形状:主库 37 字节证据行键 = 摘要
+# 32B + NUL + >I 序号;反查索引在 revindex 子库)。变异关系:
+# - 「值比较改成只比前 16 字节」红在 test_strkeys_value_diff(差异放在
+#   值尾部);
+# - 「子库登记项没过滤(37 字节宽度过滤删掉)」会让主库键数两边同时
+#   多计/错位,M2 同族——SAME 用例里一侧建子库(登记项只在有子库的
+#   库出现),过滤删掉时登记项进并走、计数与 only 断言红;
+# - 「一侧缺子库也算 SAME」红在 test_strkeys_index_missing_one_side。
+
+def _strkeys_row(base: bytes, seq: int, value: bytes) -> tuple[bytes, bytes]:
+    import hashlib as _h
+    digest = _h.sha256(base).digest()
+    return digest + b"\x00" + struct.pack(">I", seq), value
+
+
+def _make_strkeys_env(path, rows, with_index=False):
+    env = lmdb.open(str(path), map_size=1 << 20, subdir=True,
+                    max_dbs=2, sync=False, metasync=False)
+    with env.begin(write=True) as txn:
+        for k, v in rows:
+            txn.put(k, v)
+    if with_index:
+        db = env.open_db(b"revindex", create=True)
+        with env.begin(write=True, db=db) as txn:
+            txn.put(b"idxkey-1", b"iv1")
+            txn.put(b"idxkey-2", b"iv2")
+    env.sync(True)
+    env.close()
+
+
+def test_strkeys_same_byte_equal(tmp_path):
+    rows = [_strkeys_row(b"a.example", 0, b'{"k":"a.example","e":{}}'),
+            _strkeys_row(b"a.example", 1, b'{"k":"a.example","e":{"n":2}}'),
+            _strkeys_row(b"b.example", 0, b'{"k":"b.example","e":{}}')]
+    _make_strkeys_env(tmp_path / "A", rows, with_index=True)
+    _make_strkeys_env(tmp_path / "B", rows, with_index=True)
+    s = ed.compare_strkeys(str(tmp_path / "A"), str(tmp_path / "B"), 20)
+    assert s["same"] and s["a_keys"] == 3 and s["b_keys"] == 3
+    assert s["index_a"] == 2 and s["index_b"] == 2 and s["index_diff"] == 0
+    assert ed.main(["--strkeys", str(tmp_path / "A"), str(tmp_path / "B")]) == 0
+
+
+def test_strkeys_value_diff(tmp_path):
+    k0, v0 = _strkeys_row(b"a.example", 0, b'{"k":"a.example","e":{}}')
+    k1, _ = _strkeys_row(b"a.example", 1, b'{"k":"a.example","e":{"n":2}}')
+    _make_strkeys_env(tmp_path / "A", [(k0, v0), (k1, b'{"k":"a.example","e":{"n":2}}')])
+    # 值差异放在 16 字节之后(变异自证:只比前 16 字节的变异会漏掉)
+    _make_strkeys_env(tmp_path / "B", [(k0, v0), (k1, b'{"k":"a.example","e":{"n":3}}')])
+    s = ed.compare_strkeys(str(tmp_path / "A"), str(tmp_path / "B"), 20)
+    assert not s["same"] and s["value_diff"] == 1
+    assert ed.main(["--strkeys", str(tmp_path / "A"), str(tmp_path / "B")]) == 1
+
+
+def test_strkeys_index_missing_one_side(tmp_path):
+    rows = [_strkeys_row(b"a.example", 0, b'{"k":"a.example","e":{}}')]
+    _make_strkeys_env(tmp_path / "A", rows, with_index=True)
+    _make_strkeys_env(tmp_path / "B", rows, with_index=False)
+    s = ed.compare_strkeys(str(tmp_path / "A"), str(tmp_path / "B"), 20)
+    assert not s["same"] and s["index_side_missing"] == "B"
+    assert ed.main(["--strkeys", str(tmp_path / "A"), str(tmp_path / "B")]) == 1

@@ -38,6 +38,7 @@ data_shield 4.6% 的 /32,无任何一家整份照搬,不是转载关系;主页�
 列外部源名单——按重合读数(≤12.2%)不构成转载,故不声明 ``derived``。
 """
 import ipaddress as _ipa
+import itertools
 import logging
 
 from .._evidence import Evidence
@@ -117,7 +118,7 @@ class VoipblSource(Source):
                 logger.info("voipbl: dropped %d non-global netblocks at load "
                             "(not routable; data file untouched)", dropped)
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(四关,理由串逐字沿用旧手写 download(),句尾
         `` from <脱敏 URL>`` 由基底统一拼)。先自判、最后 ``super()``:
         测试钉的是本源理由串——空白体要 "Empty response"、HTML 错误页要
@@ -133,9 +134,11 @@ class VoipblSource(Source):
         4) ``< MIN_NETS`` 地板拒。
         四关全过 = 基底原子落原始字节(首行总数留盘,以后可离线对账);
         任一关失败旧文件一字节不动。"""
-        if not text.strip():
+        if not any(line.strip() for line in lines):
             return "Empty response"
-        first = text.splitlines()[0].strip()
+        # 「首行」= 物理第一行(空行不跳,与旧口径 splitlines()[0] 同):
+        # #1865 第③步 A3,行序列可重复迭代,四关各读各的。
+        first = next(iter(lines), "").strip()
         declared = None
         if first.startswith("# TOTAL NETBLOCK:"):
             try:
@@ -147,7 +150,7 @@ class VoipblSource(Source):
                     f"(got {first[:40]!r}) — refusing to overwrite "
                     f"existing data (200-OK error page guard)")
         count = 0
-        for line in text.splitlines()[1:]:
+        for line in itertools.islice(lines, 1, None):
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -165,4 +168,4 @@ class VoipblSource(Source):
             return (f"voipbl: parsed {count} netblocks < MIN_NETS "
                     f"{self.MIN_NETS} — refusing to overwrite existing data "
                     f"(floor guard)")
-        return super().validate_content(text)
+        return super().validate_content(lines)

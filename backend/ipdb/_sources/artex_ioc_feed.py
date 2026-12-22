@@ -93,7 +93,6 @@ ipv4 行里)。
 """
 
 import csv
-import io
 import ipaddress
 import logging
 import re
@@ -242,15 +241,15 @@ class ArtexIocFeedSource(Source):
     # #1371(decisions.md D2):域名 / 网址 / 哈希三类都产(顺序 domain→url→hash)。
     key_types = ("domain", "url", "hash")
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """下载守卫(#1164 / #1281 规则 1:走基类默认下载,探针只写这里):
         先基类空白体 / HTML;再表头须含 indicator / type / tier / category
         四列;再须有一行 indicator 能解析成 IP / 域名 / 网址 / 哈希;盘上有
         旧文件时加缩水守卫(offensive_agency / ransomware_live 先例:
         新数据行数 × 2 < 旧数据行数 → 拒收,旧文件一字节不动)。"""
-        if (reason := super().validate_content(text)):
+        if (reason := super().validate_content(lines)):
             return reason
-        reader = csv.DictReader(io.StringIO(text))
+        reader = csv.DictReader(lines)
         header = reader.fieldnames or []
         if not {"indicator", "type", "tier", "category"} <= set(header):
             return (f"{self.name}: CSV header missing required columns "
