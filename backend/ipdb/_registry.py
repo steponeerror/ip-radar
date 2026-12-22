@@ -326,7 +326,7 @@ def _apply_calibrated(path=None):
         _merge_mod.SOURCE_RELIABILITY[src] = value
 
 
-def _refill_derived_tables(sources):
+def _refill_derived_tables(sources, calibrated=None):
     """按源名单重算七张派生表(T4a-3):启动(build_default_registry)
     与运行期重新扫描共用这一个函数,公式不抄两份。顺序固定:先算会抛
     的两张表(转载关系、发布者——任何一道抛错,下面的表一个都不写,
@@ -339,7 +339,10 @@ def _refill_derived_tables(sources):
     publishers = _publisher_table(sources)     # 先算,会抛
     # 校准文件也先读(P2-3,review-1797-t4a-3):读盘会抛 OSError,
     # 提到最前保证「任何一道会抛的都过了才写表」。
-    overrides = _calibrated_overrides()
+    # calibrated:只给测试用的参数缝(#557 私名 patch 基线只降不升),
+    # 缺省 None = 生产读 _calibrated_overrides()。
+    overrides = (_calibrated_overrides() if calibrated is None
+                 else calibrated())
 
     def _refill_map(table, new):
         # 运行期重算有并发读者,不整表 clear(P2-9,review-1797-t4a-3):
@@ -927,7 +930,8 @@ class Registry:
         self._invalidate_caches()
 
     def apply_data_sources(self, new_data: list,
-                           dropped: set[str]) -> dict:
+                           dropped: set[str],
+                           save_state_fn=None) -> dict:
         """运行期切换数据目录源名单(T4a-3):换源表 + 清禁用残留 +
         换私源名单,一次调用完成整次切换的注册表半边(派生表由调用方
         先经 _refill_derived_tables 重算,池由接口层 recycle_pools)。
@@ -939,11 +943,14 @@ class Registry:
         运行期加进来的源一律是私源:private_source_names() 含它、
         resolve_allowed(None) 不含它。返回 dropped_disabled 清单。"""
         cleared: list[str] = []
+        # save_state_fn:只给测试用的参数缝(#557 私名 patch 基线只降不升),
+        # 缺省 None = 生产用模块级 save_state。
+        _save_state = save_state if save_state_fn is None else save_state_fn
         with self._state_lock:
             cleared = sorted(n for n in dropped if n in self._disabled)
             if cleared:
                 self._disabled = self._disabled - set(cleared)
-                save_state(self._state_path if self._state_path is not None
+                _save_state(self._state_path if self._state_path is not None
                            else _paths.source_state_path(),
                            disabled=set(self._disabled) - self._PINNED_DISABLED,
                            key_types=self._key_types_enabled)
@@ -2251,9 +2258,12 @@ def _rescan_rel_path(p, data_dir: Path) -> str:
         return str(p)
 
 
-def rescan_data_sources() -> dict:
+def rescan_data_sources(calibrated_overrides=None, save_state_fn=None) -> dict:
     """运行期重新扫描数据目录并切换注册表(#1797 T4a-3;接口触发在
     T4a-4 接线)。合并算法(design-T4 §B):
+    calibrated_overrides / save_state_fn:只给测试用的参数缝(#557
+    私名 patch 基线只降不升——失败路径用例靠它们注入会抛的替身,
+    缺省 None = 生产行为不变)。
 
     旧数据源 = 注册表里 declared_in == "data" 的源(按名、按路径索引)
     新合法源 = scan_data_sources 的实例(名字互不相同)
@@ -2434,7 +2444,8 @@ def rescan_data_sources() -> dict:
                        if getattr(s, "declared_in", None) != "data"]
                       + new_data)
         try:
-            _refill_derived_tables(candidates)
+            _refill_derived_tables(candidates,
+                                   calibrated=calibrated_overrides)
         except RuntimeError as e:
             return {"applied": False, "changed": [],
                     "not_applied_reason":
@@ -2461,12 +2472,14 @@ def rescan_data_sources() -> dict:
 
         old_candidates = list(default.sources())
         try:
-            default.apply_data_sources(new_data, dropped)
+            default.apply_data_sources(new_data, dropped,
+                                       save_state_fn=save_state_fn)
         except Exception:
             # 落盘禁用态失败等(P2-4,review-1797-t4a-3):内存半边可能
             # 已变,用切换前的旧名单回灌一次派生表,保持表与注册表一致
             # 再抛。
-            _refill_derived_tables(old_candidates)
+            _refill_derived_tables(old_candidates,
+                                   calibrated=calibrated_overrides)
             raise
         for name, rebuild_only in enqueue_plan:
             if name in in_flight_running:

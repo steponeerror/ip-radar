@@ -356,14 +356,17 @@ def _py_data_instances(mods, data_dir) -> tuple[list, list[dict]]:
     return instances, errs
 
 
-def move_data_source_aside(path, data_dir: _Path) -> _Path:
+def move_data_source_aside(path, data_dir: _Path, now=None) -> _Path:
     """把数据目录里的一份源文件搬进 sources.d.removed/(R2;调它的接口
     在 T4a-4)。目标名带 UTC 时间戳,同一文件名多次移除不互撞。注意:
     一个 .py 文件里有多个源时,移除其中一个等于搬走整个文件,同文件的
-    其余源一并移除。"""
+    其余源一并移除。
+    now:只给测试用的参数缝(#557 私名 patch 基线只降不升——同秒不覆盖
+    用例靠它冻结时钟,缺省 None = 生产取 _dt.now)。"""
     removed = _Path(data_dir) / "sources.d.removed"
     removed.mkdir(parents=True, exist_ok=True)
-    stamp = _dt.now(_tz.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = (now() if now is not None else _dt.now(_tz.utc)).strftime(
+        "%Y%m%dT%H%M%SZ")
     # P2-7(review-1797-t4a-2):秒级时间戳同秒同名会互相覆盖(os.replace
     # 静默盖掉备份),目标名再加文件内容短哈希;同内容同秒极端重入再加
     # 序号兜底,反复加删不互相覆盖(design D 节)。

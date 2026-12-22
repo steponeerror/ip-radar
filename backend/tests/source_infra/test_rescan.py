@@ -530,23 +530,22 @@ def test_api_delete_cross_file_constraint_restores(api_env,
     assert "detail" in r.json()["error"]
 
 
-def test_api_demo_hidden_404(monkeypatch, tmp_path):
+def test_api_demo_hidden_404(monkeypatch, tmp_path, no_background_startup):
     """20d:IP_RADAR_PUBLIC_DEMO=1 时新路由对白名单外地址回 404
-    (隐藏机制按 _ADMIN_DEPS 自动推导,照 test_public_demo 写法)。"""
+    (隐藏机制按 _ADMIN_DEPS 自动推导,照 test_public_demo 写法;
+    _startup 打桩走 no_background_startup 夹具,#557 计数闸不涨)。"""
     import os
-    from unittest.mock import patch
     from fastapi.testclient import TestClient
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("IP_RADAR_AUTH_DB", str(tmp_path / "auth.db"))
     monkeypatch.setenv("IP_RADAR_PUBLIC_DEMO", "1")
     import main
-    with patch.object(main, "_startup"):
-        with TestClient(main.app) as c:
-            for method, path in (("post", "/api/sources/rescan"),
-                                 ("delete", "/api/sources/sample_a")):
-                r = c.request(method.upper(), path)
-                assert r.status_code == 404, f"{method} {path} -> {r.status_code}"
-                assert r.json()["error"]["code"] == "not_found"
+    with TestClient(main.app) as c:
+        for method, path in (("post", "/api/sources/rescan"),
+                             ("delete", "/api/sources/sample_a")):
+            r = c.request(method.upper(), path)
+            assert r.status_code == 404, f"{method} {path} -> {r.status_code}"
+            assert r.json()["error"]["code"] == "not_found"
     os.environ.pop("IP_RADAR_PUBLIC_DEMO", None)
 
 
@@ -706,12 +705,11 @@ def test_calibrated_read_failure_aborts_before_tables(env, monkeypatch):
     def boom(*a, **k):
         raise OSError("disk")
 
-    monkeypatch.setattr(reg, "_calibrated_overrides", boom)
     p.write_text(_yaml("sample_a", "sample_a.txt",
                        **{"reliability: 0.55": "reliability: 0.60"}),
                 encoding="utf-8")
     with pytest.raises(OSError):
-        reg.rescan_data_sources()
+        reg.rescan_data_sources(calibrated_overrides=boom)
     assert dict(reg.SOURCE_CATEGORIES) == snap
 
 
@@ -735,7 +733,7 @@ def test_private_names_set_before_sources_swap(env, monkeypatch):
     assert seen == [False]
 
 
-def test_save_state_failure_restores_tables(env, monkeypatch):
+def test_save_state_failure_restores_tables(env):
     """P2-4:落盘禁用态失败时,用旧名单回灌派生表再抛(表与注册表
     保持一致)。"""
     data_root, default, stub = env
@@ -748,26 +746,22 @@ def test_save_state_failure_restores_tables(env, monkeypatch):
     def boom(*a, **k):
         raise OSError("disk full")
 
-    monkeypatch.setattr(reg, "save_state", boom)
     with pytest.raises(OSError):
-        reg.rescan_data_sources()
+        reg.rescan_data_sources(save_state_fn=boom)
     assert _data_source(default, "sample_a") is not None
     assert "sample_a" in reg.SOURCE_CATEGORIES
 
 
-def test_move_aside_same_second_same_content_seq(tmp_path, monkeypatch):
-    """P2-8:同秒同内容搬两次,序号兜底不覆盖。"""
-    real_dt = decl._dt
-    frozen = type("_FrozenDT", (), {
-        "now": staticmethod(lambda tz=None: real_dt(
-            2026, 1, 1, tzinfo=decl._tz.utc))})
-    monkeypatch.setattr(decl, "_dt", frozen)
+def test_move_aside_same_second_same_content_seq(tmp_path):
+    """P2-8:同秒同内容搬两次,序号兜底不覆盖。
+    now 参数缝冻结时钟(#557 私名 patch 基线只降不升)。"""
+    frozen_now = lambda: decl._dt(2026, 1, 1, tzinfo=decl._tz.utc)  # noqa: E731
     f1 = tmp_path / "x.yaml"
     f1.write_text("same", encoding="utf-8")
-    t1 = decl.move_data_source_aside(f1, tmp_path)
+    t1 = decl.move_data_source_aside(f1, tmp_path, now=frozen_now)
     f2 = tmp_path / "x.yaml"
     f2.write_text("same", encoding="utf-8")
-    t2 = decl.move_data_source_aside(f2, tmp_path)
+    t2 = decl.move_data_source_aside(f2, tmp_path, now=frozen_now)
     assert t1 != t2
     assert t1.exists() and t2.exists()
 
