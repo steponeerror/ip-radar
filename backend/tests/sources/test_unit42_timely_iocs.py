@@ -344,9 +344,26 @@ def test_publisher_reference_links_not_keys(tmp_path):
         "More information:\n\n"
         "- https://www.proofpoint.com/us/blog/example-report\n"
         "- https://isc.sans.edu/diary/example/12345/\n\n"
+        # r4 评审 P1-1:参照节外的发布方出处——节标题只含 resources /
+        # background 时旧分节正则不认(2026-10-26 CVE 档
+        # ADDITIONAL RESOURCES: 下 tenable / euvd 实测判例;Passkey 档
+        # BACKGROUND: 下嵌套 okta / cloud.google 判例)。
+        "NOTES:\n\n"
+        "- https://nvd.nist.gov/vuln/detail/CVE-2026-99999\n\n"
+        "ADDITIONAL RESOURCES:\n\n"
+        "- https://www.tenable.com/cve/CVE-2026-102785\n"
+        "- https://euvd.enisa.europa.eu/vulnerability/EUVD-2026-108161\n"
+        "- https://yootheme.com/changelog\n\n"
+        "BACKGROUND:\n\n"
+        "- https://www.okta.com/blog/threat-intelligence/example/\n"
+        "- https://cloud.google.com/blog/topics/threat-intelligence/example/\n\n"
         "INDICATORS:\n\n"
         "- https://malware.example.net/payload.bin (payload delivery)\n"
-        "- c2.example.com\n",
+        "- c2.example.com\n"
+        # r4 评审 P1-1 普查判例:tinyurl.com 是攻击者载荷托管(2025-05-02
+        # Unknown Loader 档实测),闭集连带拒掉同域参照属宁少算——它必须
+        # 照收,否则闭集扩容会把攻击者基础设施一起丢了。
+        "- https://tinyurl.com/26ztenjm\n",
         encoding="utf-8")
     src = Unit42TimelyIocsSource(data_dir=tmp_path)
     rebuild_with_keys(src)
@@ -361,12 +378,23 @@ def test_publisher_reference_links_not_keys(tmp_path):
                 "https://www.bleepingcomputer.com/news/security/example-campaign/",
                 "https://research.checkpoint.com/2025/example-report/",
                 "https://www.proofpoint.com/us/blog/example-report",
-                "https://isc.sans.edu/diary/example/12345/"):
+                "https://isc.sans.edu/diary/example/12345/",
+                # 参照节外(r4 评审 P1-1):NOTES 下的 nvd 与 ADDITIONAL
+                # RESOURCES / BACKGROUND 节的发布方出处链接——闭集单独
+                # 可证红(节闸不碰 NOTES 节外的顶层子弹)。
+                "https://nvd.nist.gov/vuln/detail/CVE-2026-99999",
+                "https://www.tenable.com/cve/CVE-2026-102785",
+                "https://euvd.enisa.europa.eu/vulnerability/EUVD-2026-108161",
+                "https://yootheme.com/changelog",
+                "https://www.okta.com/blog/threat-intelligence/example/",
+                "https://cloud.google.com/blog/topics/threat-intelligence/example/"):
         assert src.query_key(key) == []
         assert key not in scan_canonical_keys(kb)
-    # 指标行(节外)不丢:网址键与域名键照收
+    # 指标行(节外)不丢:网址键与域名键照收;tinyurl.com 是攻击者载荷
+    # 托管主机(整仓普查判例),不在参照闭集
     assert "https://malware.example.net/payload.bin" in scan_canonical_keys(kb)
     assert "c2.example.com" in scan_canonical_keys(kb)
+    assert "https://tinyurl.com/26ztenjm" in scan_canonical_keys(kb)
 
 
 # ── download():冷启动落地 / 换入 / 守卫(#1823 评审 r2 P0,照 smet_nrd
@@ -482,10 +510,12 @@ def test_download_file_shrink_guard_rejects_keeps_old(tmp_path, monkeypatch):
 def test_download_html_payload_rejects(tmp_path, monkeypatch, caplog):
     """r3 评审 P2-1:200-OK 换成 HTML 错误页(非 gzip 空 / HTML 体)→
     tarfile.open 抛 ReadError 拒收:守卫之前就失败,数据目录不落地、
-    不报成功、无暂存 / 下载残留。"""
+    不报成功、无暂存 / 下载残留。caplog.at_level 钉 INFO(r4 评审
+    P2-1:不设层级 INFO 不会被捕获,「不报成功」断言恒真)。"""
     _patch_download(monkeypatch, b"<html><body>502 Bad Gateway</body></html>")
     src = Unit42TimelyIocsSource(data_dir=tmp_path)
-    with pytest.raises(tarfile.TarError):
+    with pytest.raises(tarfile.TarError), caplog.at_level(
+            logging.INFO, logger="ipdb._sources.unit42_timely_iocs"):
         src.download()
     assert not (tmp_path / "unit42_timely_iocs").exists()
     assert not list(tmp_path.glob("unit42_timely_iocs*.*"))

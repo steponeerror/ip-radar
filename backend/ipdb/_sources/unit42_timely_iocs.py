@@ -18,8 +18,11 @@ hxxp[:] 任意混斜杠数,#1823 评审 P1-1)开头的网址、③defang 或裸 
 日期前缀子弹(`- YYYY-MM-DD: <token>`)、ip:port(端口进 extra.port)。
 散文行(Received 头、时间线、注册表路径)不匹配即跳过计数,不抛;整仓
 477 个 .txt 活动档,入库面实测(修后口径;上游逐日加档,数字只对
-计量时刻负责,2026-12-22 实测,r3 评审 P1-1 参照节闸后):域名 4,484 /
-网址 2,955 / 哈希 2,850(键行 10,289)/ IP 行 1,621(含 ip:port)。整仓根级文件 488 个
+计量时刻负责,2026-12-22 实测,r4 评审 P1-1 参照节闸扩 + 闭集 31 家补后):域名 4,484 /
+网址 2,906 / 哈希 2,850(键行 10,240)/ IP 行 1,621(含 ip:port)。键级差集
+(r5 头 a2c9bd542 → r6):dropped 45 distinct / 49 行 / added 0,全部为
+发布方出处(p0-derived-domain-diff-1805.txt r6 键级差集节);修后节外
+残量出处行复查 = 0(census-ref-links-1805-r6.md 普查件)。整仓根级文件 488 个
 (2026-12-22 tarball 实测),其中 477 个 .txt 活动档 + 6 个 .md 活动档 +
 1 个无扩展名活动档(这两类被 `*.txt` 过滤丢弃,取舍待人裁,#1823 评审
 P2-4;清单:2022-05-15-IOCs-for-Deadbolt-Ransomware.md 等 6 份 +
@@ -28,16 +31,28 @@ README / SUPPORT 3 个仓文件;476 个 .txt 档名带 YYYY-MM-DD 日期前缀,
 1 个只有年份(`2024-Boggy-…`)last_seen 不填,衰减关闭。
 
 三道参照面排除(r3 评审 P1-1 起三道;实测 2026-12-22,见上方计数):
-- 参照分节闸(分节闸复用):节标题含 reference 或 more info(rmation)
-  即跳——REFERENCES / ORIGINAL REFERENCES / MORE INFORMATION 节下的
+- 参照分节闸(分节闸复用):节标题含 reference / more info(rmation) /
+  resources / background 即跳——REFERENCES / ORIGINAL REFERENCES /
+  MORE INFORMATION / ADDITIONAL RESOURCES / BACKGROUND 节下的
   是发布方的出处链接,不是攻击者基础设施(修前这些节的子弹行照分类
-  口径入库,#1823 评审 r3 P1-1:修前 116 行参照网址键(distinct 37 键),修后 0);
+  口径入库,#1823 评审 r3 P1-1:修前 116 行参照网址键(distinct 37 键),
+  修后 0;r4 评审 P1-1 补 ADDITIONAL RESOURCES / BACKGROUND 后节外
+  残量降至 37 行 / 31 家;评审曾提的第三道「嵌套子弹行紧跟散文子弹行
+  时网址不出键」被整仓普查否决:全仓嵌套网址子弹 196 行 / 129 host,
+  出处与指标同构(Matanbuchus / Obfuscated-JS 档 C2 网址同样嵌在
+  散文子弹下),按结构切必误拒指标,不采,见 census-ref-links-1805-r6.md);
 - 网址参照主机闭集(linkedin / x / twitter / t.me / github / google docs /
   unit42 自站 / malware-traffic-analysis / jsdelivr / loldrivers 等 14 家
   + r3 评审 P1-1 补的发布方出处域 nvd.nist.gov / www.proofpoint.com /
-  malpedia / bazaar.abuse.ch / msrc.microsoft.com 等 25 家,逐个对过
-  原档上下文):文内出处型参照链接(不在参照节内的),挡不住的按
-  host 拒收网址键本身;
+  malpedia / bazaar.abuse.ch / msrc.microsoft.com 等 25 家
+  + r4 评审 P1-1 补的节外残量出处主机(sentinelone / fortinet / zscaler /
+  virustotal / threatfox.abuse.ch / infosec.exchange 等)31 家,逐个对过
+  原档上下文,普查与逐家归类件 census-ref-links-1805-r6.md):
+  文内出处型参照链接(不在参照节内的),挡不住的按 host 拒收网址键本身。
+  闭集连带拒掉 t.me / github.com / docs.google.com 这类也常见作攻击者
+  基础设施(telegram 频道 / 恶意仓库 / Docs 钓鱼)的域,属宁少算,所有者
+  知情;反向判例 tinyurl.com / psee.io / api.telegram.org / api.groq.com
+  实档里是载荷托管或 C2 端点,不进闭集照收;
 - 可执行文件扩展名闭集(exe / dll / vbs / jar / ps1 / bat 等,非可注册
   gTLD):老档的防御建议节列工具名(`regsvr32.exe`、`javaw.exe`),不是
   域名。`.zip` / `.cfd` 是真实 gTLD,不排除(攻击者确实在用);`.one`
@@ -157,6 +172,14 @@ _PACKAGE_FIRST_LABELS = frozenset({"com", "org", "edu", "net"})
 # P1-1 补的发布方出处域(分节闸漏网的:不在 REFERENCES 节内的文内
 # 出处、或节标题不匹配的;逐个对过原档上下文,全是厂商博客 / 权威
 # 参考 / 政府通告页)。
+# r4 评审 P1-1(r6):再补 31 家节外残量出处主机(逐家对原档上下文
+# 核过,全是厂商博客 / 权威通告 / 社区参照;普查与逐家归类件:
+# docs 仓 reports/2026-12-20-batch-1200/census-ref-links-1805-r6.md)。
+# 闭集连带拒掉 t.me / github.com / docs.google.com 这类也是常见攻击者
+# 基础设施的域(telegram 频道 / 恶意仓库 / Docs 钓鱼)属宁少算,所有者
+# 知情;反向判例也在普查件里:tinyurl.com / psee.io / api.telegram.org /
+# api.groq.com / feedproxy.google.com / drive.google.com 等实档里是载荷
+# 托管或 C2 端点,不进闭集,照收。
 _REF_HOSTS = frozenset({
     "www.linkedin.com", "linkedin.com", "x.com", "twitter.com", "t.me",
     "github.com", "docs.google.com", "sites.google.com",
@@ -180,6 +203,24 @@ _REF_HOSTS = frozenset({
     "www.resecurity.com", "www.welivesecurity.com", "securelist.com",
     "blogs.infoblox.com", "live.paloaltonetworks.com",
     "support.mozilla.org", "www.security.com", "accounts.google.com",
+    # r4 评审 P1-1(r6)残量出处主机:分节闸(ADDITIONAL RESOURCES /
+    # BACKGROUND)修后仍在键面的 37 行 / 31 家,逐家核过原档上下文
+    # (census-ref-links-1805-r6.md 普查件):厂商博客 / 权威参考
+    # (virustotal / threatfox.abuse.ch / spamhaus / cloud.google /
+    # nj.gov) / 社区参照(reddit / infosec.exchange) / 产品文档
+    # (cloudflare / localxpose / ngrok / adaptix gitbook) / 新闻
+    # (cybernews / npr)。无一是攻击者指标。
+    "threatfox.abuse.ch", "www.sentinelone.com", "about.gitlab.com",
+    "www.fortinet.com", "www.zscaler.com", "www.virustotal.com",
+    "blog.talosintelligence.com", "cyble.com", "www.npr.org",
+    "cloud.google.com", "www.malwarebytes.com", "hoxhunt.com",
+    "appomni.com", "blog.nviso.eu", "cybernews.com",
+    "developers.cloudflare.com", "it.lbl.gov", "localxpose.io",
+    "ngrok.com", "redcanary.com", "www.cyber.nj.gov",
+    "www.cybervergent.com", "www.invictus-ir.com", "www.netresec.com",
+    "www.reddit.com", "www.spamhaus.com", "infosec.exchange",
+    "reaqta.com", "labs.guard.io", "www.acronis.com",
+    "adaptix-framework.gitbook.io",
 })
 
 # 行尾描述长度帽:散文注记截断(证据在原始文件里,可回算)。
@@ -202,14 +243,22 @@ _NOT_MAL_RE = re.compile(r"not\s+malicious", re.IGNORECASE)
 _KEEP_IMPERSONATE_RE = re.compile(r"impersonat", re.IGNORECASE)
 _MAL_RE = re.compile(r"malicious", re.IGNORECASE)
 
-# 参照分节跳过(r3 评审 P1-1):标题含 reference 或 more info(rmation)
-# 的节是发布方的出处链接节(REFERENCES: 347 / REFERENCE: 134 /
-# ORIGINAL REFERENCES: 15 / MORE INFORMATION…: 4 等,整仓实档普查;
-# 普查无一处此类节下列攻击者指标),分节闸此前只认 legitimate /
-# not malicious 挡不住。无条件跳——参照节里不会出现被冒充类误杀面
-# (IMPERSONATE 覆盖只属于 legitimate 判定)。
+# 参照分节跳过(r3 评审 P1-1;r4 评审 P1-1 扩):标题含 reference /
+# more info / resources / background 的节是发布方的出处链接节
+# (REFERENCES: 347 / REFERENCE: 134 / ORIGINAL REFERENCES: 15 /
+# MORE INFORMATION…: 4 / ADDITIONAL RESOURCES: 2 / BACKGROUND: 8 +
+# BACKGROUND INFORMATION…: 1,整仓实档普查;普查无一处此类节下列
+# 攻击者指标),分节闸此前只认 legitimate / not malicious 挡不住。
+# 无条件跳——参照节里不会出现被冒充类误杀面(IMPERSONATE 覆盖只
+# 属于 legitimate 判定)。
 # 注:bullet 行 `- Reference: <url>` 不受影响(首 token 不成形,本就 no-match)。
-_REF_SECTION_RE = re.compile(r"reference|more\s+info", re.IGNORECASE)
+# 注:r4 评审曾提「嵌套子弹行紧跟散文子弹行时网址不出键」的第三道
+# 规则,整仓普查否决(census-ref-links-1805-r6.md):全仓嵌套网址子弹
+# 196 行 / 129 host,出处与指标同构(Matanbuchus / Obfuscated-JS 档的
+# C2 网址同样嵌在散文子弹下),按结构切必误拒指标,不采;残量出处
+# 主机改走闭集。
+_REF_SECTION_RE = re.compile(
+    r"reference|more\s+info|resources?|background", re.IGNORECASE)
 
 
 def _undefang(s: str) -> str:
@@ -320,7 +369,7 @@ class Unit42TimelyIocsSource(Source):
     single_timestamp_means = "last_seen"
     has_keys = True
     # #1371 闭集,顺序 domain → url → hash(全库实测三类都有,2026-12-22:
-    # 4,484 / 2,955 / 2,850;上游逐日加档,见模块 docstring 计量时刻注)
+    # 4,484 / 2,906 / 2,850;上游逐日加档,见模块 docstring 计量时刻注)
     key_types = ("domain", "url", "hash")
     publisher = ""                  # 缺省 = 源名(#1059):Unit42 无同运营方第二面;
                                     # 单独声明会撞 _apply_publishers 独名 fail-loud
