@@ -6,7 +6,9 @@ IOC 文本档,IP 行与域名 / 网址 / 哈希键行一段解析。
 `YYYY-MM-DD-<活动名>.txt`,正文为自由文本(标题 / AUTHORS / REFERENCES /
 NOTES / DETAILS / INDICATORS 分节),非机读表。下载 = 整仓 tarball
 (codeload),解包根级 `*.txt` 落成本地目录(jp_mobile_carriers / smet_nrd
-的目录型源同式);原始文件逐字节保真,可随时重下(证据永不灭失)。
+同为目录型;差异:本源每日无条件整包重下,不逐日增量——smet_nrd 按窗口
+逐日拉;tarball 本身与根级 `.md` 活动档不留存,证据可随时重下,依赖上游
+`main` 分支名);原始文件逐字节保真。
 
 解析口径(宁少算):只收**子弹行**(`- ` / `-- ` 开头)首 token 严格形如
 ①32/40/64 位十六进制(哈希)、②`http(s)://` 或 defang scheme(hxxp /
@@ -17,11 +19,13 @@ hxxp[:] 任意混斜杠数,#1823 评审 P1-1)开头的网址、③defang 或裸 
 散文行(Received 头、时间线、注册表路径)不匹配即跳过计数,不抛;整仓
 477 个 .txt 活动档,入库面实测(修后口径;上游逐日加档,数字只对
 计量时刻负责,2026-12-22 07:20 实测):域名 4,484 / 网址 3,071 / 哈希
-2,850(键行 10,405)/ IP 行 1,621(含 ip:port)。整仓根级条目 488 个,其中 6 个
-.md 活动档与 1 个无扩展名活动档被 `*.txt` 过滤丢弃(取舍待人裁,
-#1823 评审 P2-4;清单:2022-05-15-IOCs-for-Deadbolt-Ransomware.md 等 6 份
-+ 2026-02-27-IOCs-for-Alloy-Taurus-infrastructure);档名只有年份的活动档
-(`2024-Boggy-…`)last_seen 不填,衰减关闭。
+2,850(键行 10,405)/ IP 行 1,621(含 ip:port)。整仓根级文件 488 个
+(2026-12-22 tarball 实测),其中 477 个 .txt 活动档 + 6 个 .md 活动档 +
+1 个无扩展名活动档(这两类被 `*.txt` 过滤丢弃,取舍待人裁,#1823 评审
+P2-4;清单:2022-05-15-IOCs-for-Deadbolt-Ransomware.md 等 6 份 +
+2026-02-27-IOCs-for-Alloy-Taurus-infrastructure)+ 1 个 png + LICENSE /
+README / SUPPORT 3 个仓文件;476 个 .txt 档名带 YYYY-MM-DD 日期前缀,
+1 个只有年份(`2024-Boggy-…`)last_seen 不填,衰减关闭。
 
 两道参照面排除(实测 2026-12-22,见上方计数):
 - 网址参照主机闭集(linkedin / x / twitter / t.me / github / google docs /
@@ -29,12 +33,14 @@ hxxp[:] 任意混斜杠数,#1823 评审 P1-1)开头的网址、③defang 或裸 
   文章的 REFERENCES 节是发布方的出处链接,不是攻击者基础设施;
 - 可执行文件扩展名闭集(exe / dll / vbs / jar / ps1 / bat 等,非可注册
   gTLD):老档的防御建议节列工具名(`regsvr32.exe`、`javaw.exe`),不是
-  域名。`.zip` / `.one` / `.cfd` 是真实 gTLD,不排除(攻击者确实在用)。
+  域名。`.zip` / `.cfd` 是真实 gTLD,不排除(攻击者确实在用);`.one`
+  虽也是 gTLD,但实档里首 token 是 OneNote 附件名形状(`doc_0322.one`),
+  按扩展名闭集排除(见 _FILE_EXTS 注)。
 
 一行 → 证据只写一段(`_evidence`):IP 行(`harvest`)与键行
 (`harvest_keys`)共用。`classification_type`:哈希行 malware(threatcluster
 同款:哈希 = 恶意软件样本 / 载荷),域名 / 网址 / IP 行 blacklist(上游无
-类别列,不发明分类;威胁cluster 同款)。`verdict` = malicious。
+类别列,不发明分类;threatcluster 同款)。`verdict` = malicious。
 `last_seen` = 文件名日期(活动发布日;`single_timestamp_means = "last_seen"`
 — 发布日即末见,reportedip / artex_ioc_feed 先例);文件名无日期不填。
 `extra`:activity(文件名 stem,日期前缀剥掉;家族 / 活动标注就在活动名里,
@@ -258,11 +264,13 @@ class Unit42TimelyIocsSource(Source):
     }
     category = "threat"
     url = _TARBALL_URL              # codeload 整仓 tarball(下载真实端点)
-    filename = "unit42_timely_iocs"  # 目录:488 个逐活动 .txt 档(smet_nrd 同式)
+    filename = "unit42_timely_iocs"  # 目录:477 个逐活动 .txt 档(整仓根级
+    # 文件 488,6 个 .md 与 1 个无扩展名活动档被 *.txt 过滤丢弃;476 个
+    # 档名带日期、1 个只有年份——后者的 last_seen 不填,见 docstring)
     fields = ("is_malicious",)
     classification_type = "blacklist"  # 类级缺省(域名 / 网址 / IP 行);哈希行逐行 malware
     verdict = "malicious"
-    stale_days = 14                 # 研究发布不定期(近每周数篇);两周不见新档才算停更
+    stale_days = 14                 # 研究发布不定期(近每周数篇);容忍连续 14 天下载失败才判停更(#1823 评审 r2 P2 注释失实改正)
     refresh_period_h = 24           # #1169:每日一轮下载 + 重建
     reliability = 0.8               # 原型档案推荐(#1805 dossier);PR 四值节待人裁
     authoritative_for = ()
@@ -280,9 +288,11 @@ class Unit42TimelyIocsSource(Source):
     key_types = ("domain", "url", "hash")
     publisher = ""                  # 缺省 = 源名(#1059):Unit42 无同运营方第二面;
                                     # 单独声明会撞 _apply_publishers 独名 fail-loud
-    # 重合面:r2 keyed-overlap 探针 domain/url/sha256 独占均 100%(池 0 覆盖,
-    # docs 仓 2026-12-21-1431-discover-rerun/domain/dossiers),不声明
-    # republishes(被转载方向不成立)。
+    # 重合面:r2 keyed-overlap 探针只有 17 条样本(domain 12 / url 2 /
+    # sha256 3,docs 仓 2026-12-21-1431-discover-rerun/domain/dossiers),
+    # 独占比例对这个量级没有统计意义,不能当「独占均 100%」的证据
+    # (#1823 评审 r2 P2 注释说过头改正);republishes 未量、不声明,
+    # 疑似回声要不要另量待所有者裁(PR 正文问题 8)。
 
     def _data_files(self) -> list[Path]:
         """目录型源:活动档清单 = 新鲜度输入(#465 卡16 钩子)。"""
@@ -295,7 +305,9 @@ class Unit42TimelyIocsSource(Source):
 
         三层守卫(#1164 精神,自管 download 自守):非 gzip(tarfile 打不开)
         / 活动档数 < _MIN_ACTIVITY_FILES / 全库可解析 IOC 行 < _MIN_IOC_ROWS,
-        任一触发拒收,旧目录与旧键库一字节不动。现有档数腰斩(×2 < 旧)同拒。
+        任一触发拒收,旧目录与旧键库一字节不动。现有库腰斩(档数 ×2 < 旧
+        或解析行数 ×2 < 旧,#1823 评审 r2 P2 补行数面)同拒。数据目录不
+        存在(冷启动)直接把暂存换入,#1823 评审 r2 P0。
         解包失败不留半个目录:暂存目录整建整换。"""
         self._data_dir.mkdir(parents=True, exist_ok=True)
         if token is not None and token.is_cancelled():
@@ -341,6 +353,17 @@ class Unit42TimelyIocsSource(Source):
                         f"{self.name}: {new_n} activity files is less than "
                         f"half the existing {old_n} (shrink guard) — "
                         "refusing to overwrite existing data")
+                # 行数腰斩守卫(#1823 评审 r2 P2:_MIN_IOC_ROWS 只是绝对地板,
+                # 上游换格式后行数掉到几百而档数守卫照过——旧库用同一探针
+                # _count_parseable 计行,新库不足一半拒收,旧目录一字节不动)
+                old_parseable = sum(
+                    _count_parseable(p.read_bytes())
+                    for p in self._path.glob("*.txt"))
+                if old_parseable and total_parseable * 2 < old_parseable:
+                    raise RuntimeError(
+                        f"{self.name}: only {total_parseable} parseable IOC "
+                        f"rows vs {old_parseable} existing (row shrink "
+                        "guard) — refusing to overwrite existing data")
                 old = self._data_dir / f"{self.filename}.old"
                 if old.exists():
                     shutil.rmtree(old)
@@ -353,8 +376,15 @@ class Unit42TimelyIocsSource(Source):
                     if not self._path.exists() and old.exists():
                         old.rename(self._path)
                     raise
-                if old is not None:
-                    shutil.rmtree(old, ignore_errors=True)
+                shutil.rmtree(old, ignore_errors=True)
+            else:
+                # 冷启动:数据目录不存在(SourceBase.__init__ 只设 _path 不建
+                # 目录,#1823 评审 r2 P0:原实现无 else 分支——解包与守卫照
+                # 跑、换入被跳过、finally 删暂存、日志照报成功,源在首次
+                # 启动(演示站数据卷 / 自托管 / 撒源清盘后重加)永远为空且
+                # health() 显示新鲜。目录不存在就地换入(smet_nrd /
+                # jp_mobile_carriers 目录型先例:不存在就 mkdir 建目录)。
+                staging.rename(self._path)
             logger.info("unit42_timely_iocs: downloaded tarball, %d activity "
                         "files, %d parseable IOC rows", new_n, total_parseable)
         finally:
@@ -394,43 +424,15 @@ class Unit42TimelyIocsSource(Source):
                         yield None, m.group(1), activity, date, "", \
                             "legit-section", None
                         continue
-                    first_tok, rest = m.group(1), m.group(2)
-                    if _HASH_LABEL_RE.fullmatch(first_tok):
-                        # `- SHA256 hash: <hex>` 形:值在行内找(#1823 P2-2)
-                        hm = _HEX_FIND_RE.search(rest)
-                        if hm is None:
-                            yield None, first_tok, activity, date, "", \
-                                "no-match", None
-                            continue
-                        yield "hash", hm.group(0).lower(), activity, date, \
-                            _description(rest), None, None
-                        continue
-                    if _DATE_TOKEN_RE.fullmatch(first_tok):
-                        # `- YYYY-MM-DD: <token>` 形:IOC 在冒号后
-                        # (#1823 评审 P2-2);冒号后再套 _classify 门。
-                        inner = rest.strip()
-                        if inner.startswith(":"):
-                            inner = inner[1:].strip()
-                        im = re.match(r"\S+", inner)
-                        if im is None:
-                            yield None, first_tok, activity, date, "", \
-                                "no-match", None
-                            continue
-                        kind, value, port = _classify(im.group(0))
-                        if kind is None:
-                            yield None, first_tok, activity, date, "", \
-                                "no-match", None
-                            continue
-                        yield kind, value, activity, date, \
-                            _description(inner[im.end():]), None, port
-                        continue
-                    kind, value, port = _classify(first_tok)
+                    # 首 token 分型(_bullet_ioc:哈希标签行 / 日期前缀子弹
+                    # 两种实档变形同段处理,与下载守卫 _count_parseable 共用)
+                    kind, value, desc, port = _bullet_ioc(
+                        m.group(1), m.group(2))
                     if kind is None:
-                        yield None, first_tok, activity, date, "", \
+                        yield None, m.group(1), activity, date, "", \
                             "no-match", None
                         continue
-                    yield kind, value, activity, date, \
-                        _description(rest), None, port
+                    yield kind, value, activity, date, desc, None, port
 
     def _evidence(self, activity: str, date: str, desc: str,
                   ctype: str, port: str | None = None) -> Evidence:
@@ -531,23 +533,43 @@ class Unit42TimelyIocsSource(Source):
                 ", ".join(f"{k}={v}" for k, v in shapes.most_common(5)))
 
 
+def _bullet_ioc(first_tok: str, rest: str) -> tuple[str | None, str, str, str | None]:
+    """子弹行(首 token, 余文)→ (类型, 值, 描述, 端口);类型 None = 不收。
+    哈希标签行(`- SHA256 hash: <hex>`)与日期前缀子弹(`- YYYY-MM-DD:
+    <token>`)两种实档变形同段处理——解析遍(_iter_iocs)与下载守卫探针
+    (_count_parseable)共用本函数,加形状只改一处(#1823 评审 r2 P2:
+    两处分支抄两遍,加形状容易漏一半)。"""
+    if _HASH_LABEL_RE.fullmatch(first_tok):
+        # `- SHA256 hash: <hex>` 形:值在行内找(#1823 P2-2)
+        hm = _HEX_FIND_RE.search(rest)
+        if hm is None:
+            return None, first_tok, "", None
+        return "hash", hm.group(0).lower(), _description(rest), None
+    if _DATE_TOKEN_RE.fullmatch(first_tok):
+        # `- YYYY-MM-DD: <token>` 形:IOC 在冒号后(#1823 评审 P2-2);
+        # 冒号后再套 _classify 门。
+        inner = rest.strip()
+        if inner.startswith(":"):
+            inner = inner[1:].strip()
+        im = re.match(r"\S+", inner)
+        if im is None:
+            return None, first_tok, "", None
+        kind, value, port = _classify(im.group(0))
+        if kind is None:
+            return None, first_tok, "", None
+        return kind, value, _description(inner[im.end():]), port
+    kind, value, port = _classify(first_tok)
+    if kind is None:
+        return None, first_tok, "", None
+    return kind, value, _description(rest), port
+
+
 def _count_parseable(data: bytes) -> int:
-    """下载守卫的形状探针:一档里能解析出多少条 IOC 子弹行。"""
+    """下载守卫的形状探针:一档里能解析出多少条 IOC 子弹行(与解析遍
+    同一段 _bullet_ioc 门,守卫口径 = 解析口径)。"""
     n = 0
     for line in data.decode("utf-8", errors="replace").splitlines():
         m = _BULLET_RE.match(line)
-        if m is None:
-            continue
-        if _HASH_LABEL_RE.fullmatch(m.group(1)):
-            n += _HEX_FIND_RE.search(m.group(2)) is not None
-            continue
-        if _DATE_TOKEN_RE.fullmatch(m.group(1)):
-            inner = m.group(2).strip()
-            inner = inner[1:].strip() if inner.startswith(":") else inner
-            im = re.match(r"\S+", inner)
-            if im is not None and _classify(im.group(0))[0] is not None:
-                n += 1
-            continue
-        if _classify(m.group(1))[0] is not None:
+        if m is not None and _bullet_ioc(m.group(1), m.group(2))[0] is not None:
             n += 1
     return n

@@ -290,9 +290,9 @@ def test_ip_port_hash_label_and_date_prefix_shapes(tmp_path):
 
 
 def test_legit_heading_keep_and_skip_shapes(tmp_path):
-    sha64 = _SHA256
     """P2-1 + P0 评审(#1823):IMPERSONATING / MALICIOUS…LEGITIMATE 标题不跳
     (旧规则误杀),not malicious 节与纯 legitimate 观察节跳。"""
+    sha64 = _SHA256
     d = tmp_path / "unit42_timely_iocs"
     d.mkdir()
     (d / "2026-12-21-Heading-shapes.txt").write_text(
@@ -300,8 +300,7 @@ def test_legit_heading_keep_and_skip_shapes(tmp_path):
         "ACTIVE DOMAIN AND URL HOSTING PAGES IMPERSONATING LEGITIMATE SERVICES:\n\n"
         "- lumma[.]example.com (phishing page impersonating brand)\n\n"
         "MALICIOUS DLL FOR STEALC SIDE-LOADED BY THE ABOVE LEGITIMATE EXE:\n\n"
-        f"- {sha64}\n"
-        "  (side-loaded dll)\n\n".replace("  (side-loaded dll)", "(side-loaded dll)") +
+        f"- {sha64} (side-loaded dll)\n\n"
         "QAKBOT TRAFFIC TO LEGITIMATE DOMAINS:\n\n"
         "- cisco.com\n\n"
         "Visitor fingerprinting APIs (third-party, abused for recon, "
@@ -319,3 +318,131 @@ def test_legit_heading_keep_and_skip_shapes(tmp_path):
     assert "cisco.com" not in scan_canonical_keys(kb)
     assert "ipapi.co" not in scan_canonical_keys(kb)
     assert "ipwho.is" not in scan_canonical_keys(kb)
+
+
+# ── download():冷启动落地 / 换入 / 守卫(#1823 评审 r2 P0,照 smet_nrd
+#    test_smet_nrd.py 的下载测试写法;替身走模块级公开名 download_file,
+#    不碰私名 patch 基线)────────────────────────────────────────────
+
+import io
+import logging
+import tarfile
+
+import pytest
+
+
+def _tarball_bytes(files: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, body in files.items():
+            data = body.encode("utf-8")
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _corpus(n_files: int, rows_per_file: int = 6,
+            marker: str = "a") -> bytes:
+    """合成整仓 tarball:根级 `repo/YYYY-MM-DD-act-<i>.txt`,每档
+    rows_per_file 条互不相同的域名子弹行。"""
+    files = {}
+    for i in range(n_files):
+        bullets = "\n".join(
+            f"- {marker}{i}-{j}.example.com" for j in range(rows_per_file))
+        files[f"Unit42-timely-threat-intel/2026-01-01-act-{i:03d}.txt"] = \
+            f"2026-01-01 (Thursday): act {i}\n\nINDICATORS:\n\n{bullets}\n"
+    return _tarball_bytes(files)
+
+
+def _patch_download(monkeypatch, tarball: bytes) -> None:
+    def fake_download_file(url, dest, token=None, headers=None):
+        Path(dest).write_bytes(tarball)
+    monkeypatch.setattr(
+        "ipdb._sources.unit42_timely_iocs.download_file", fake_download_file)
+
+
+def test_download_cold_start_lands_directory(tmp_path, monkeypatch, caplog):
+    """P0 评审(#1823):数据目录不存在(冷启动:演示站数据卷 / 自托管
+    首次启动 / 撤源清盘后重加)时首次下载必须把活动档换入数据目录——
+    旧实现无 else 分支,解包守卫照跑、换入被跳过、finally 删暂存、日志
+    照报成功,源永远为空且 health() 显示新鲜。"""
+    assert not (tmp_path / "unit42_timely_iocs").exists()
+    _patch_download(monkeypatch, _corpus(320))
+    src = Unit42TimelyIocsSource(data_dir=tmp_path)
+    with caplog.at_level(logging.INFO,
+                         logger="ipdb._sources.unit42_timely_iocs"):
+        src.download()
+    d = tmp_path / "unit42_timely_iocs"
+    assert d.is_dir()
+    assert len(list(d.glob("*.txt"))) == 320
+    # 换入被跳过时不得报成功:成功路径只许 INFO,无 WARNING
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any("downloaded tarball" in r.message for r in caplog.records)
+    # 暂存 / 下载残留不落
+    assert not list(tmp_path.glob("unit42_timely_iocs*.*"))
+
+
+def test_download_cold_start_guard_reject_creates_no_dir(tmp_path,
+                                                         monkeypatch):
+    """冷启动 + 守卫:档数低于地板拒收,数据目录不落地(不留空壳)。"""
+    _patch_download(monkeypatch, _corpus(10))
+    src = Unit42TimelyIocsSource(data_dir=tmp_path)
+    with pytest.raises(RuntimeError, match="activity"):
+        src.download()
+    assert not (tmp_path / "unit42_timely_iocs").exists()
+    assert not list(tmp_path.glob("unit42_timely_iocs*.*"))
+
+
+def test_download_second_round_swaps_files_and_removes_old(tmp_path,
+                                                           monkeypatch):
+    """download() 在目录已存在与不存在两种形态都把文件换入:第二轮内容
+    更新、.old 清掉、无暂存残留。"""
+    _patch_download(monkeypatch, _corpus(320, marker="a"))
+    src = Unit42TimelyIocsSource(data_dir=tmp_path)
+    src.download()
+    d = tmp_path / "unit42_timely_iocs"
+    first = (d / "2026-01-01-act-000.txt").read_text()
+    _patch_download(monkeypatch, _corpus(320, marker="b"))
+    src.download()
+    second = (d / "2026-01-01-act-000.txt").read_text()
+    assert first != second
+    assert "b0-0.example.com" in second
+    assert not (tmp_path / "unit42_timely_iocs.old").exists()
+    assert not list(tmp_path.glob("unit42_timely_iocs*.*"))
+
+
+def test_download_file_shrink_guard_rejects_keeps_old(tmp_path, monkeypatch):
+    """腰斩守卫(档数):新 tarball 档数不足现有的一半 → 拒收,旧目录
+    一字节不动,无残留。"""
+    # 档数地板是 300,档数腰斩要在旧库 >600 档时才先于地板触发:
+    # 旧 650 档,新 310 档(过 300 地板、310*2 < 650 腰斩)
+    _patch_download(monkeypatch, _corpus(650, marker="a"))
+    src = Unit42TimelyIocsSource(data_dir=tmp_path)
+    src.download()
+    d = tmp_path / "unit42_timely_iocs"
+    before = {p.name: p.read_bytes() for p in d.glob("*.txt")}
+    _patch_download(monkeypatch, _corpus(310, marker="b"))
+    with pytest.raises(RuntimeError, match="less than\\s+half"):
+        src.download()
+    after = {p.name: p.read_bytes() for p in d.glob("*.txt")}
+    assert after == before
+    assert not list(tmp_path.glob("unit42_timely_iocs*.*"))
+
+
+def test_download_row_shrink_guard_rejects_keeps_old(tmp_path, monkeypatch):
+    """腰斩守卫(行数,#1823 评审 r2 P2):上游换格式后档数守卫照过、
+    可解析行数掉到原来一半以下 → 拒收,旧目录一字节不动。"""
+    _patch_download(monkeypatch, _corpus(320, rows_per_file=6, marker="a"))
+    src = Unit42TimelyIocsSource(data_dir=tmp_path)
+    src.download()
+    d = tmp_path / "unit42_timely_iocs"
+    before = {p.name: p.read_bytes() for p in d.glob("*.txt")}
+    # 档数持平(320 ≥ 300 过地板、320*2 ≥ 320 过档数腰斩),行数 320*1
+    # 不足旧 320*6 的一半 → 行数腰斩拒收
+    _patch_download(monkeypatch, _corpus(320, rows_per_file=1, marker="b"))
+    with pytest.raises(RuntimeError, match="row shrink"):
+        src.download()
+    assert {p.name: p.read_bytes()
+            for p in d.glob("*.txt")} == before
+    assert not list(tmp_path.glob("unit42_timely_iocs*.*"))

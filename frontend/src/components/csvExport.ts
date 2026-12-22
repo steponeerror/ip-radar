@@ -259,12 +259,14 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
     licenseKey: "sources.detail.attributionLicenseThreatcluster",
   },
   // #1805:GPL-3.0(#1651 许可证据:repos API license.spdx_id 逐字 + 仓根
-  // LICENSE 全文);GPL 对再分发的署名与许可声明义务硬性,先照
-  // smet_nrd 同款缺省行(名字 + 链接);相同方式共享对导出面怎么落
-  // 待所有者裁(PR #1823 问题 3,#1823 评审 P1-4)
+  // LICENSE 全文);详情页许可串走专属 GPL-3.0 文案键(licenseKey 机制,
+  // #1823 评审 P1-1:缺省回落会错显示「CC BY 4.0」);导出格只加名字
+  // + 链接(与 GPL 源 smet_nrd 同面),GPL 相同方式共享对导出面要不要
+  // 补许可串待所有者裁(PR #1823 问题 3)
   unit42_timely_iocs: {
     name: "Palo Alto Networks Unit 42",
     url: "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel",
+    licenseKey: "sources.detail.attributionLicenseGpl3",
   },
 };
 
