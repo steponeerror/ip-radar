@@ -13,6 +13,7 @@ import {
   getKeyTypes,
   getSources,
   putAdminToken,
+  getResidue,
   removeSource,
   rescanSources,
   setKeyTypeEnabled,
@@ -76,6 +77,8 @@ vi.mock("../../api", async () => {
       applied: true, changed: [], not_applied_reason: null, files: [],
       pool: { attempted: false, rebuilt: true, mode: "shared", reason: null },
     }),
+    // #1799 单元 2:残留清单(缺省关 + 空,不出节;逐用例按需覆盖)
+    getResidue: vi.fn().mockResolvedValue({ enabled: false, residue: [] }),
   };
 });
 
@@ -1528,6 +1531,27 @@ describe("SourcesPage rescan (T4b)", () => {
     expect(removeSource).toHaveBeenCalledTimes(1);
     expect(removeSource).toHaveBeenCalledWith("datadir_one");
     expect(getSources as Mock).toHaveBeenCalledTimes(callsBefore + 1);
+  });
+
+  it("#1799: after a removal succeeds ResidueSection refetches and the still-on-disk hint shows", async () => {
+    (removeSource as Mock).mockResolvedValue(rescan({
+      files: [file({ file: "sources.d/one.yaml", status: "removed" })],
+    }));
+    vi.mocked(getResidue).mockResolvedValue({
+      enabled: true,
+      residue: [{
+        name: "datadir_one.csv",
+        entries: [{ path: "datadir_one.csv.lmdb.ptr", kind: "file", bytes: 8 }],
+        total_bytes: 8,
+      }],
+    });
+    await renderWithDataSource();
+    await screen.findByRole("button", { name: "Purge" });
+    const callsBefore = (getResidue as Mock).mock.calls.length;
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm removal" }));
+    await waitFor(() => expect(getResidue as Mock).toHaveBeenCalledTimes(callsBefore + 1));
+    expect(await screen.findByText(/Data for datadir_one is still on disk/)).toBeInTheDocument();
   });
 
   it("a 409 from removeSource shows the envelope message and the detail reason separately, then restores the button (review P1-1)", async () => {
