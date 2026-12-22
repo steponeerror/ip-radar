@@ -1587,6 +1587,36 @@ describe("SourcesPage rescan (T4b)", () => {
     expect(await screen.findByRole("button", { name: "Rescan" })).toBeEnabled();
   });
 
+  it("during an in-flight removal a second confirm click does not re-call removeSource and Refresh all is disabled (review P2-a)", async () => {
+    const d = deferred<RescanResult>();
+    (removeSource as Mock).mockReturnValue(d.promise);
+    await renderWithDataSource();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    const callsBefore = (removeSource as Mock).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
+    expect(removeSource).toHaveBeenCalledTimes(callsBefore + 1);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
+    expect(removeSource).toHaveBeenCalledTimes(callsBefore + 1);
+    expect(screen.getByRole("button", { name: /Refresh all/i })).toBeDisabled();
+    d.resolve(rescan({ files: [file({ file: "sources.d/one.yaml", status: "removed" })] }));
+    await screen.findByText("one.yaml");
+  });
+
+  it("while a rescan is in flight the remove entry is disabled and a pending confirm cannot fire (review P2-b/P2-c)", async () => {
+    const d = deferred<RescanResult>();
+    (rescanSources as Mock).mockReturnValue(d.promise);
+    await renderWithDataSource();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rescan" }));
+    const callsBefore = (removeSource as Mock).mock.calls.length;
+    const confirm = screen.getByRole("button", { name: "Confirm removal" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(removeSource).toHaveBeenCalledTimes(callsBefore);
+    d.resolve(rescan());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Rescan" })).toBeEnabled());
+  });
+
   it("the panel is replaced (not stacked) by the next rescan", async () => {
     (rescanSources as Mock).mockResolvedValueOnce(rescan({ files: [file({ file: "sources.d/a.yaml" })] }));
     (rescanSources as Mock).mockResolvedValueOnce(rescan({ files: [file({ file: "sources.d/b.yaml" })] }));

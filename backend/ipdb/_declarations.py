@@ -599,7 +599,8 @@ def _py_data_instances(mods, data_dir) -> tuple[list, list[dict]]:
 
 def move_data_source_aside(path, data_dir: _Path, *, now=None) -> _Path:
     """把数据目录里的一份源文件搬进 sources.d.removed/(R2;调它的接口
-    在 T4a-4)。目标名带 UTC 时间戳,同一文件名多次移除不互撞。注意:
+    在 T4a-4)。目标名 = `<UTC 时间戳>-<内容短哈希前 8 位>-<原文件名>`,
+    同一文件名多次移除不互撞;同秒同内容再加序号兜底。注意:
     一个 .py 文件里有多个源时,移除其中一个等于搬走整个文件,同文件的
     其余源一并移除。now:只给测试用的时钟缝(无参可调用,返回 aware
     datetime),缺省 None = 生产 UTC now;测试据此冻结时钟,不 patch
@@ -2162,10 +2163,10 @@ def _scan_data_yaml(data_dir: _Path, known_names, known_filenames, tiers,
     pub_counts: Counter = Counter(other_pubs.values())
     for _cls, _doc, _p, _text, _name, pub in built:
         pub_counts[pub] += 1
-    instances = []
+    accepted: list[tuple[object, dict, _Path, str, str]] = []
     for cls, doc, p, text, name, pub in built:
         if pub == name:
-            instances.append(cls(data_dir=data_dir))
+            accepted.append((cls, doc, p, text, name))
             continue
         if not isinstance(pub, str) or not pub or pub != pub.strip():
             data_errs.append(
@@ -2183,6 +2184,32 @@ def _scan_data_yaml(data_dir: _Path, known_names, known_filenames, tiers,
                            f"一个源在用——同属一家的另一个源没写或写岔了"
                            f"(数据目录按文件记错跳过,口径同 "
                            f"_registry._publisher_table,#1834/Q22)"})
+            continue
+        accepted.append((cls, doc, p, text, name))
+    # #1846 republishes(转载关系)同款待遇:引用未登记源名在注册表层
+    # 是 _registry._lineage_anchor_table 的 RuntimeError(启动即炸,
+    # import ipdb / --validate 全 traceback),数据目录的语义是单文件
+    # 失败记错跳过、启动不挂。计数底册 = Python 源 + 仓内声明 + 数据
+    # 目录 .py 源 + 本批通过各项检查的声明名——本批内部互引(含循环
+    # 引用)都在底册里,放行;引用底册外的名字 → 该文件记 ERR 跳过,
+    # 其余源照常进注册表。publisher 检查被跳过的文件不进底册(它本
+    # 来就不会注册,引用它同模型)。校验已过 ⇒ republishes 是字符串
+    # 列表,直接比对即可。
+    roster = (frozenset(known_names)
+              | frozenset(other_decl_names or ())
+              | {name for _c, _d, _p, _t, name in accepted})
+    instances = []
+    for cls, doc, p, text, name in accepted:
+        bad = [a for a in (doc.get("republishes") or [])
+               if a not in roster]
+        if bad:
+            data_errs.append(
+                {"file": str(p),
+                 "line": _line_index(text).get("republishes", 1),
+                 "reason": f"转载声明违规: republishes 引用未登记源名 "
+                           f"{bad[0]!r} —— 拼错、源已撤、或锚源在本批"
+                           f"其他检查里被跳过(数据目录按文件记错跳过,"
+                           f"口径同 _registry._lineage_anchor_table,#1846)"})
             continue
         instances.append(cls(data_dir=data_dir))
     return instances, data_errs
