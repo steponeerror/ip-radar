@@ -1964,6 +1964,25 @@ def _python_source_profile() -> tuple[frozenset, frozenset, frozenset]:
     return frozenset(names), frozenset(filenames), frozenset(tiers)
 
 
+def _python_publishers() -> dict[str, str]:
+    """现有 Python 源的 {源名: publisher(声明了用声明,空串回落源名)}
+    (#1834/Q22):数据目录声明的单人 publisher 判定要连 Python 源一起
+    数——数据声明共用某 Python 源的 publisher 不算单人,不数会误报。
+    只读类属性,模块已缓存,毫秒级。"""
+    import importlib
+    out: dict[str, str] = {}
+    sources_dir = _Path(__file__).parent / "_sources"
+    for module_path in sorted(sources_dir.glob("*.py")):
+        stem = module_path.stem
+        if stem.startswith("_"):
+            continue
+        mod = importlib.import_module(f"._sources.{stem}", "ipdb")
+        for cls in _data_source_classes(mod):
+            pub = getattr(cls, "publisher", "")
+            out[cls.name] = pub if isinstance(pub, str) and pub else cls.name
+    return out
+
+
 def _scan_dir(d: _Path):
     """目录里每份 *.yaml → (path, doc, text, load_errors)。"""
     out = []
@@ -2046,19 +2065,39 @@ def _scan_repo_yaml(data_dir: _Path, known_names, known_filenames,
             "仓内声明文件编译/样例失败(启动即炸):\n"
             + "\n".join(f"  {e['file']}:{e['line']}: {e['reason']}"
                          for e in repo_build_errs))
+    # #1834/Q22:仓内声明的 publisher 表交给数据目录半边当计数底册
+    # (判定口径见 _scan_data_yaml 的单人 publisher 检查);仓内自己的
+    # 单人 publisher 仍由 _registry._publisher_table 启动即炸,不在这里
+    # 预判(不放松仓内源校验)。
+    repo_pubs: dict[str, str] = {}
+    for doc, _p, _text in repo_ok:
+        pub = doc.get("publisher")
+        name = doc.get("name")
+        if isinstance(name, str):
+            repo_pubs[name] = (pub if isinstance(pub, str) and pub
+                               else name)
     return ([cls(data_dir=data_dir) for cls in repo_cls],
-            repo_names, repo_filenames)
+            repo_names, repo_filenames, repo_pubs)
 
 
 def _scan_data_yaml(data_dir: _Path, known_names, known_filenames, tiers,
                     other_decl_names=frozenset(),
                     other_decl_filenames=frozenset(),
+                    other_pubs=None,
                     ) -> tuple[list, list[dict]]:
     """数据目录声明目录($DATA_DIR/sources.d)的 YAML 半边:记错跳过;
     返回 (实例, 错误清单),错误由调用方记录(记录时机见
     scan_data_sources)。other_decl_* = 已占用的源名/文件名(数据目录
     .py 源),与它们互斥;与仓内 Python 源的互斥走 known_names/
-    known_filenames。"""
+    known_filenames。other_pubs = 注册表其余成员的 {源名: publisher}
+    (Python 源 + 仓内声明 + 数据目录 .py 源,#1834/Q22)。
+
+    #1834/Q22:单人 publisher(声明值与源名不同、且全注册表只有它一个
+    源在用)在这里按文件记 ERR 跳过,而不是留到 _registry._publisher_table
+    抛 RuntimeError——数据目录的语义是「单文件失败记错跳过、启动不挂」
+    (task-T1.md §5),留到注册表层一个坏声明会让整个服务起不来。仓内
+    声明与 Python 源不受影响(仍是启动即炸,不放松校验)。带首尾空白
+    的 publisher 是 _publisher_table 的另一条抛错形状,同类问题同待遇。"""
     data_dir_p = data_decl_dir(data_dir)
     data_scanned = _scan_dir(data_dir_p) if data_dir_p.is_dir() else []
     data_errs: list[dict] = []
@@ -2098,13 +2137,54 @@ def _scan_data_yaml(data_dir: _Path, known_names, known_filenames, tiers,
         if isinstance(doc.get("filename"), str):
             data_filenames.add(doc["filename"])
         data_ok.append((doc, p, text))
-    instances = []
+    # 先编译/样例(具体原因优先),单人 publisher 检查只对编译成功的
+    # 候选做——校验或样例已红的文件报它自己的原因,不被 publisher
+    # 检查抢掉(#1834/Q22;编译失败的文件本来就不进注册表,不计数)。
+    built: list[tuple[object, dict, _Path, str, object, object]] = []
     for doc, p, text in data_ok:
         build_errs, cls = _build_decl(doc, p, text, "data")
         if build_errs:
             data_errs.extend(build_errs)
-        else:
+            continue
+        pub = doc.get("publisher")
+        name = doc.get("name")
+        if not (isinstance(pub, str) and pub):
+            pub = name   # 校验已过,publisher 是非空字符串、name 是合法标识符
+        built.append((cls, doc, p, text, name, pub))
+    # #1834/Q22 单人 publisher 检查:其余成员(other_pubs)每个
+    # publisher 先记 1 个用户,编译成功的候选再各 +1;候选的 publisher
+    # 与源名不同且总用户数 == 1 → 该文件记 ERR 跳过(跨文件计数,两份
+    # 声明共用同一 publisher = 2 个用户 = 放行)。带首尾空白的 publisher
+    # 是 _publisher_table 的另一条抛错形状,同类问题同待遇。
+    if other_pubs is None:
+        other_pubs = {}
+    from collections import Counter
+    pub_counts: Counter = Counter(other_pubs.values())
+    for _cls, _doc, _p, _text, _name, pub in built:
+        pub_counts[pub] += 1
+    instances = []
+    for cls, doc, p, text, name, pub in built:
+        if pub == name:
             instances.append(cls(data_dir=data_dir))
+            continue
+        if not isinstance(pub, str) or not pub or pub != pub.strip():
+            data_errs.append(
+                {"file": str(p),
+                 "line": _line_index(text).get("publisher", 1),
+                 "reason": f"发布者声明违规: publisher 要写成不带首尾"
+                           f"空白的非空字符串,拿到 {pub!r}"
+                           f"(口径同 _registry._publisher_table,#1834/Q22)"})
+            continue
+        if pub_counts.get(pub, 0) <= 1:
+            data_errs.append(
+                {"file": str(p),
+                 "line": _line_index(text).get("publisher", 1),
+                 "reason": f"发布者声明违规: publisher {pub!r} 只有它自己"
+                           f"一个源在用——同属一家的另一个源没写或写岔了"
+                           f"(数据目录按文件记错跳过,口径同 "
+                           f"_registry._publisher_table,#1834/Q22)"})
+            continue
+        instances.append(cls(data_dir=data_dir))
     return instances, data_errs
 
 
@@ -2116,7 +2196,8 @@ class DataScan(_NamedTuple):
 
 
 def scan_data_sources(data_dir: _Path,
-                      python_modules: tuple | None = None) -> DataScan:
+                      python_modules: tuple | None = None,
+                      python_pubs: dict | None = None) -> DataScan:
     """统一扫描入口(T4a-2):先清错误清单 → 加载 .py → 加载 YAML。
 
     两个目录的 YAML(仓内 fail-loud / 数据目录记错跳过)与数据目录
@@ -2129,7 +2210,9 @@ def scan_data_sources(data_dir: _Path,
 
     失败语义:仓内任何失败 → 收集齐抛 RuntimeError(启动即炸);数据
     目录失败 → 记入 declaration_errors() 并跳过;错误清单同时回到
-    DataScan.errors。
+    DataScan.errors。python_pubs:Python 源 publisher 表的注入缝(#557
+    私名 patch 基线只许降,测试改参数缝;缺省 None = 现扫
+    _python_publishers(),生产行为不变)。
     """
     _record_errors([])
     known_names, known_filenames, tiers = _python_source_profile()
@@ -2142,8 +2225,8 @@ def scan_data_sources(data_dir: _Path,
     # .py 侧错误先记:仓内 YAML 半边可能 raise,数据目录的错不跟它陪葬。
     _record_errors(py_errs + py_inst_errs)
     instances = list(py_instances)
-    repo_insts, repo_decl_names, repo_decl_filenames = _scan_repo_yaml(
-        data_dir, known_names, known_filenames, tiers)
+    repo_insts, repo_decl_names, repo_decl_filenames, repo_pubs = \
+        _scan_repo_yaml(data_dir, known_names, known_filenames, tiers)
     instances.extend(repo_insts)
     # 数据目录 YAML 的已占用名字并上 .py 源的名字/文件名(互斥;
     # .py 先扫、YAML 后扫,重名记到后扫到的 YAML 头上)。
@@ -2151,10 +2234,21 @@ def scan_data_sources(data_dir: _Path,
               if getattr(c, "declared_in", None) == "data"]
     py_names = {c.name for c in marked}
     py_filenames = {getattr(c, "filename", None) for c in marked} - {None}
+    # 数据目录 .py 源的 publisher 表(#1834/Q22):同一口径,空串回落源名。
+    py_data_pubs: dict[str, str] = {}
+    for c in marked:
+        pub = getattr(c, "publisher", "")
+        py_data_pubs[c.name] = (pub if isinstance(pub, str) and pub
+                                else c.name)
     data_insts, data_errs = _scan_data_yaml(
         data_dir, known_names, known_filenames, tiers,
         other_decl_names=py_names | repo_decl_names,
-        other_decl_filenames=py_filenames | repo_decl_filenames)
+        other_decl_filenames=py_filenames | repo_decl_filenames,
+        # #1834/Q22:单人 publisher 判定的计数底册 = Python 源 + 仓内
+        # 声明 + 数据目录 .py 源的 {源名: publisher}。
+        other_pubs={**(python_pubs if python_pubs is not None
+                      else _python_publishers()),
+                    **repo_pubs, **py_data_pubs})
     if data_errs:
         with _ERR_LOCK:
             _DATA_ERRORS.extend(data_errs)
