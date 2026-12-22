@@ -18,8 +18,8 @@ hxxp[:] 任意混斜杠数,#1823 评审 P1-1)开头的网址、③defang 或裸 
 日期前缀子弹(`- YYYY-MM-DD: <token>`)、ip:port(端口进 extra.port)。
 散文行(Received 头、时间线、注册表路径)不匹配即跳过计数,不抛;整仓
 477 个 .txt 活动档,入库面实测(修后口径;上游逐日加档,数字只对
-计量时刻负责,2026-12-22 07:20 实测):域名 4,484 / 网址 3,071 / 哈希
-2,850(键行 10,405)/ IP 行 1,621(含 ip:port)。整仓根级文件 488 个
+计量时刻负责,2026-12-22 实测,r3 评审 P1-1 参照节闸后):域名 4,484 /
+网址 2,955 / 哈希 2,850(键行 10,289)/ IP 行 1,621(含 ip:port)。整仓根级文件 488 个
 (2026-12-22 tarball 实测),其中 477 个 .txt 活动档 + 6 个 .md 活动档 +
 1 个无扩展名活动档(这两类被 `*.txt` 过滤丢弃,取舍待人裁,#1823 评审
 P2-4;清单:2022-05-15-IOCs-for-Deadbolt-Ransomware.md 等 6 份 +
@@ -27,10 +27,17 @@ P2-4;清单:2022-05-15-IOCs-for-Deadbolt-Ransomware.md 等 6 份 +
 README / SUPPORT 3 个仓文件;476 个 .txt 档名带 YYYY-MM-DD 日期前缀,
 1 个只有年份(`2024-Boggy-…`)last_seen 不填,衰减关闭。
 
-两道参照面排除(实测 2026-12-22,见上方计数):
+三道参照面排除(r3 评审 P1-1 起三道;实测 2026-12-22,见上方计数):
+- 参照分节闸(分节闸复用):节标题含 reference 或 more info(rmation)
+  即跳——REFERENCES / ORIGINAL REFERENCES / MORE INFORMATION 节下的
+  是发布方的出处链接,不是攻击者基础设施(修前这些节的子弹行照分类
+  口径入库,#1823 评审 r3 P1-1:修前 116 行参照网址键(distinct 37 键),修后 0);
 - 网址参照主机闭集(linkedin / x / twitter / t.me / github / google docs /
-  unit42 自站 / malware-traffic-analysis / jsdelivr / loldrivers):研究
-  文章的 REFERENCES 节是发布方的出处链接,不是攻击者基础设施;
+  unit42 自站 / malware-traffic-analysis / jsdelivr / loldrivers 等 14 家
+  + r3 评审 P1-1 补的发布方出处域 nvd.nist.gov / www.proofpoint.com /
+  malpedia / bazaar.abuse.ch / msrc.microsoft.com 等 25 家,逐个对过
+  原档上下文):文内出处型参照链接(不在参照节内的),挡不住的按
+  host 拒收网址键本身;
 - 可执行文件扩展名闭集(exe / dll / vbs / jar / ps1 / bat 等,非可注册
   gTLD):老档的防御建议节列工具名(`regsvr32.exe`、`javaw.exe`),不是
   域名。`.zip` / `.cfd` 是真实 gTLD,不排除(攻击者确实在用);`.one`
@@ -146,13 +153,33 @@ _PACKAGE_FIRST_LABELS = frozenset({"com", "org", "edu", "net"})
 
 # 参照链接主机闭集:REFERENCES / 文内出处的发布方链接,不是攻击者基础
 # 设施(docstring 排除段;2026-12-22 整仓实测 host 计数取前 14 家;只管
-# 网址键本身,#1823 评审 P0 起网址不再派生域名键)。
+# 网址键本身,#1823 评审 P0 起网址不再派生域名键)。后半是 r3 评审
+# P1-1 补的发布方出处域(分节闸漏网的:不在 REFERENCES 节内的文内
+# 出处、或节标题不匹配的;逐个对过原档上下文,全是厂商博客 / 权威
+# 参考 / 政府通告页)。
 _REF_HOSTS = frozenset({
     "www.linkedin.com", "linkedin.com", "x.com", "twitter.com", "t.me",
     "github.com", "docs.google.com", "sites.google.com",
     "unit42.paloaltonetworks.com", "www.malware-traffic-analysis.net",
     "malware-traffic-analysis.net", "cdn.jsdelivr.net",
     "www.loldrivers.io", "loldrivers.io",
+    # r3 评审 P1-1 频次表 + 整仓残量实测(每家 ≤7 行,详见差集重算):nvd.nist.gov 7 / www.proofpoint.com 7 /
+    # malpedia 6 / bazaar.abuse.ch 5 / www.microsoft.com 5 / msrc.microsoft.com 5 / www.google.com 5 /
+    # www.bleepingcomputer.com 4 / research.checkpoint.com 4 / attack.mitre.org 3;
+    # 残量单行判例:isc.sans.edu / krebsonsecurity.com / www.justice.gov / www.ftb.ca.gov / www.cisa.gov /
+    # blogs.microsoft.com / www.trendmicro.com / www.recordedfuture.com / www.resecurity.com /
+    # www.welivesecurity.com / securelist.com / blogs.infoblox.com / live.paloaltonetworks.com /
+    # support.mozilla.org / www.security.com / accounts.google.com
+    "nvd.nist.gov", "www.proofpoint.com",
+    "malpedia.caad.fkie.fraunhofer.de", "bazaar.abuse.ch",
+    "www.microsoft.com", "msrc.microsoft.com", "www.google.com",
+    "www.bleepingcomputer.com", "research.checkpoint.com",
+    "attack.mitre.org", "isc.sans.edu", "krebsonsecurity.com",
+    "www.justice.gov", "www.ftb.ca.gov", "www.cisa.gov",
+    "blogs.microsoft.com", "www.trendmicro.com", "www.recordedfuture.com",
+    "www.resecurity.com", "www.welivesecurity.com", "securelist.com",
+    "blogs.infoblox.com", "live.paloaltonetworks.com",
+    "support.mozilla.org", "www.security.com", "accounts.google.com",
 })
 
 # 行尾描述长度帽:散文注记截断(证据在原始文件里,可回算)。
@@ -174,6 +201,15 @@ _LEGIT_RE = re.compile(r"legitimate", re.IGNORECASE)
 _NOT_MAL_RE = re.compile(r"not\s+malicious", re.IGNORECASE)
 _KEEP_IMPERSONATE_RE = re.compile(r"impersonat", re.IGNORECASE)
 _MAL_RE = re.compile(r"malicious", re.IGNORECASE)
+
+# 参照分节跳过(r3 评审 P1-1):标题含 reference 或 more info(rmation)
+# 的节是发布方的出处链接节(REFERENCES: 347 / REFERENCE: 134 /
+# ORIGINAL REFERENCES: 15 / MORE INFORMATION…: 4 等,整仓实档普查;
+# 普查无一处此类节下列攻击者指标),分节闸此前只认 legitimate /
+# not malicious 挡不住。无条件跳——参照节里不会出现被冒充类误杀面
+# (IMPERSONATE 覆盖只属于 legitimate 判定)。
+# 注:bullet 行 `- Reference: <url>` 不受影响(首 token 不成形,本就 no-match)。
+_REF_SECTION_RE = re.compile(r"reference|more\s+info", re.IGNORECASE)
 
 
 def _undefang(s: str) -> str:
@@ -284,7 +320,7 @@ class Unit42TimelyIocsSource(Source):
     single_timestamp_means = "last_seen"
     has_keys = True
     # #1371 闭集,顺序 domain → url → hash(全库实测三类都有,2026-12-22:
-    # 4,484 / 3,071 / 2,850;上游逐日加档,见模块 docstring 计量时刻注)
+    # 4,484 / 2,955 / 2,850;上游逐日加档,见模块 docstring 计量时刻注)
     key_types = ("domain", "url", "hash")
     publisher = ""                  # 缺省 = 源名(#1059):Unit42 无同运营方第二面;
                                     # 单独声明会撞 _apply_publishers 独名 fail-loud
@@ -381,7 +417,7 @@ class Unit42TimelyIocsSource(Source):
                 # 冷启动:数据目录不存在(SourceBase.__init__ 只设 _path 不建
                 # 目录,#1823 评审 r2 P0:原实现无 else 分支——解包与守卫照
                 # 跑、换入被跳过、finally 删暂存、日志照报成功,源在首次
-                # 启动(演示站数据卷 / 自托管 / 撒源清盘后重加)永远为空且
+                # 启动(演示站数据卷 / 自托管 / 撤源清盘后重加)永远为空且
                 # health() 显示新鲜。目录不存在就地换入(smet_nrd /
                 # jp_mobile_carriers 目录型先例:不存在就 mkdir 建目录)。
                 staging.rename(self._path)
@@ -413,12 +449,18 @@ class Unit42TimelyIocsSource(Source):
                         # 分节判定见 _LEGIT_RE 注(#1823 评审 P0+P2-1)。
                         stripped = line.strip()
                         if stripped.endswith(":"):
+                            # 参照节先行(r3 评审 P1-1):标题含 reference /
+                            # more info 无条件跳,再走 legitimate / not
+                            # malicious 判定(带 impersonate / malicious
+                            # 覆盖;两套判据语义独立)。
                             skip_section = (
-                                bool(_LEGIT_RE.search(stripped))
-                                or bool(_NOT_MAL_RE.search(stripped))
-                            ) and not _KEEP_IMPERSONATE_RE.search(stripped) \
+                                bool(_REF_SECTION_RE.search(stripped))
+                                or (
+                                    bool(_LEGIT_RE.search(stripped))
+                                    or bool(_NOT_MAL_RE.search(stripped))
+                                ) and not _KEEP_IMPERSONATE_RE.search(stripped)
                                 and not _MAL_RE.search(
-                                    _NOT_MAL_RE.sub("", stripped))
+                                    _NOT_MAL_RE.sub("", stripped)))
                         continue
                     if skip_section:
                         yield None, m.group(1), activity, date, "", \
@@ -566,7 +608,8 @@ def _bullet_ioc(first_tok: str, rest: str) -> tuple[str | None, str, str, str | 
 
 def _count_parseable(data: bytes) -> int:
     """下载守卫的形状探针:一档里能解析出多少条 IOC 子弹行(与解析遍
-    同一段 _bullet_ioc 门,守卫口径 = 解析口径)。"""
+    同一段 _bullet_ioc 门,守卫口径 = 解析口径的超集:分节跳过与参照
+    主机拒收都发生在 _bullet_ioc 之后,#1823 评审 r3 P2)。"""
     n = 0
     for line in data.decode("utf-8", errors="replace").splitlines():
         m = _BULLET_RE.match(line)

@@ -320,6 +320,55 @@ def test_legit_heading_keep_and_skip_shapes(tmp_path):
     assert "ipwho.is" not in scan_canonical_keys(kb)
 
 
+def test_publisher_reference_links_not_keys(tmp_path):
+    """r3 评审 P1-1(#1823):REFERENCES / ORIGINAL REFERENCES /
+    More information 节下的发布方参照链接不得以 malicious 网址键入库——
+    分节闸此前只认 legitimate / not malicious,参照节标题不含这些词;
+    主机闭集只有 14 家,msrc.microsoft.com / nvd.nist.gov / www.cisa.gov /
+    attack.mitre.org 等发布方出处链接全漏(2025-07-19-Microsoft-SharePoint
+    -… 档实测误收判例)。修法:节标题含 reference / more info 即跳
+    (复用分节闸),参照主机闭集补齐整仓实测误收判例。节外的指标行照收。"""
+    d = tmp_path / "unit42_timely_iocs"
+    d.mkdir()
+    (d / "2026-12-21-Ref-links.txt").write_text(
+        "2026-12-21 (Monday): reference links test\n\n"
+        "ORIGINAL REFERENCES:\n\n"
+        "- https://msrc.microsoft.com/update-guide/vulnerability/CVE-2025-49704\n"
+        "- https://nvd.nist.gov/vuln/detail/CVE-2025-49704\n"
+        "- https://www.cisa.gov/news-events/cybersecurity-advisories/aa24-131a\n"
+        "- https://attack.mitre.org/groups/G0069/\n"
+        "- https://bazaar.abuse.ch/sample/abc/\n"
+        "- https://malpedia.caad.fkie.fraunhofer.de/details/win.agent\n"
+        "- https://www.bleepingcomputer.com/news/security/example-campaign/\n"
+        "- https://research.checkpoint.com/2025/example-report/\n\n"
+        "More information:\n\n"
+        "- https://www.proofpoint.com/us/blog/example-report\n"
+        "- https://isc.sans.edu/diary/example/12345/\n\n"
+        "INDICATORS:\n\n"
+        "- https://malware.example.net/payload.bin (payload delivery)\n"
+        "- c2.example.com\n",
+        encoding="utf-8")
+    src = Unit42TimelyIocsSource(data_dir=tmp_path)
+    rebuild_with_keys(src)
+    kb = keys_base(src)
+    # 参照链接:发布方出处,不进键库(修前 10 条全在键集 = 证红)
+    for key in ("https://msrc.microsoft.com/update-guide/vulnerability/CVE-2025-49704",
+                "https://nvd.nist.gov/vuln/detail/CVE-2025-49704",
+                "https://www.cisa.gov/news-events/cybersecurity-advisories/aa24-131a",
+                "https://attack.mitre.org/groups/G0069/",
+                "https://bazaar.abuse.ch/sample/abc/",
+                "https://malpedia.caad.fkie.fraunhofer.de/details/win.agent",
+                "https://www.bleepingcomputer.com/news/security/example-campaign/",
+                "https://research.checkpoint.com/2025/example-report/",
+                "https://www.proofpoint.com/us/blog/example-report",
+                "https://isc.sans.edu/diary/example/12345/"):
+        assert src.query_key(key) == []
+        assert key not in scan_canonical_keys(kb)
+    # 指标行(节外)不丢:网址键与域名键照收
+    assert "https://malware.example.net/payload.bin" in scan_canonical_keys(kb)
+    assert "c2.example.com" in scan_canonical_keys(kb)
+
+
 # ── download():冷启动落地 / 换入 / 守卫(#1823 评审 r2 P0,照 smet_nrd
 #    test_smet_nrd.py 的下载测试写法;替身走模块级公开名 download_file,
 #    不碰私名 patch 基线)────────────────────────────────────────────
@@ -428,6 +477,20 @@ def test_download_file_shrink_guard_rejects_keeps_old(tmp_path, monkeypatch):
     after = {p.name: p.read_bytes() for p in d.glob("*.txt")}
     assert after == before
     assert not list(tmp_path.glob("unit42_timely_iocs*.*"))
+
+
+def test_download_html_payload_rejects(tmp_path, monkeypatch, caplog):
+    """r3 评审 P2-1:200-OK 换成 HTML 错误页(非 gzip 空 / HTML 体)→
+    tarfile.open 抛 ReadError 拒收:守卫之前就失败,数据目录不落地、
+    不报成功、无暂存 / 下载残留。"""
+    _patch_download(monkeypatch, b"<html><body>502 Bad Gateway</body></html>")
+    src = Unit42TimelyIocsSource(data_dir=tmp_path)
+    with pytest.raises(tarfile.TarError):
+        src.download()
+    assert not (tmp_path / "unit42_timely_iocs").exists()
+    assert not list(tmp_path.glob("unit42_timely_iocs*.*"))
+    assert not [r for r in caplog.records
+                if "downloaded tarball" in r.message]
 
 
 def test_download_row_shrink_guard_rejects_keeps_old(tmp_path, monkeypatch):
