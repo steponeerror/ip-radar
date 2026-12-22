@@ -205,7 +205,7 @@ def _stub_source(name, enabled=True):
         "name": name, "enabled": enabled, "category": "geo_asn",
         "archetype": "offline", "fields": ["country"], "reliability": 0.5,
         "authoritative_for": [], "classification_type": None, "url": None,
-        "stale_days": 7,
+        "private": False, "stale_days": 7,
         "health": {"name": name, "loaded": True, "record_count": 1,
                    "last_updated": None, "is_stale": False, "covered_ips": 0,
                    "covered_v6_nets": 0, "error": None,
