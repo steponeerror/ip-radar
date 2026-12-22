@@ -1487,6 +1487,23 @@ def test_declared_name_missing_in_real_header_raises_keeps_old_file(
     assert inst._path.read_bytes() == raw_old
 
 
+# P1-1 二修:ip_column 也进真表头核对名单——上游把 IP 列改名时
+# 下载期就抛带列名的「声明列不在表头里」,不是走查首行的 TypeError。
+
+def test_ip_column_missing_in_real_header_raises(tmp_path):
+    """真表头把 ip 列改成 addr(其余列不变)→ parse_raw 抛
+    RuntimeError,信息含 ip_column 声明的列名 ip(与其它声明列
+    同一句式)。"""
+    errs, p = _validate(tmp_path, VALID_CSV)
+    assert errs == [], errs
+    cls, _ = _compile_valid(VALID_CSV, p)
+    raw = (b"addr,threat,type,last_seen,tags,score\n"
+           b"198.51.100.7,malware,c2,2026-12-01 08:12:31,c2|botnet,85\n")
+    with pytest.raises(RuntimeError) as ei:
+        cls(data_dir=tmp_path).parse_raw(raw)
+    assert "'ip'" in str(ei.value) and "不在表头里" in str(ei.value)
+
+
 def test_int_column_absent_in_all_rows_raises(tmp_path):
     """按列号声明的列在所有行里都不存在(所有行都太短)→ 抛,信息含
     那个列号。"""

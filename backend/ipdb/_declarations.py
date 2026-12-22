@@ -1499,8 +1499,11 @@ def _compile_csv_parse(opts: dict):
             out["extra"] = extra_out
         return out
 
+    # 真表头核对名单并上 ip_column(P1-1 二修):ip_ref 不经 build_exec,
+    # used_refs 从不含它——上游把 IP 列改名时表头核对放行、走查第一行
+    # 才抛不带列名的 TypeError;并进名单后与其它声明列同一句式一次抛齐。
     return (parse_row, o["delimiter"], o["skip_lines"], o["header"],
-            tuple(used_refs))
+            (ip_ref, *used_refs))
 
 
 def _compile(doc: dict, declared_in: str, path):
