@@ -202,6 +202,26 @@ sample:
 | `unmapped` | `keep`(缺省,没映射的列按原列名进 `extra`)/ `drop` |
 | `include_reliability` | 布尔,缺省 `false`;`true` 时每行证据多一个 `reliability` 键,值 = 声明的 `reliability` |
 
+## 自动出草稿(#1815)
+
+写新声明前可以让命令帮你把机械的部分先填好(只读本地样例文件、只打印
+到屏幕,不下载、不写任何文件;存不存、改不改由人决定):
+
+    python -m ipdb._declarations --draft <样例文件> [--rows N]
+
+能自动填的只有分隔符、有没有表头、IP 列和 `sample` 段(表头 + 前 5 行
+数据,`expect` 是拿临时 `classification_type: "other"` /
+`verdict: "informational"` 真跑解析的结果);治理字段(name、url、许可
+等)全部是 `# TODO(人填)` 注释,原样存盘会被校验器拦下。像日期但不是
+ISO 写法的格子草稿会自动加双引号,不会变成时间对象。人改了
+`classification_type` / `verdict` / `csv` 段之后,重算样例不用重跑
+`--draft`(会冲掉人改过的注释),用:
+
+    python -m ipdb._declarations --expect-for <草稿文件>
+
+它只打印重算后的 `sample:` 段,由人贴回草稿(打印整份会丢人写的注释)。
+两个命令都只写标准输出;读不了文件 / YAML 解析不了退出码 1。
+
 其他硬规则:字段目标类型自动取自 `Evidence` 类型标注(严格整数,`1_0`
 不认、前导零声明后变数);列名必须在表头或 `names` 里(拼错 = 校验失败);
 顶层 `evidence` 放开给 csv(常量并进每一行,键与 columns 目标撞名 = 失败);
