@@ -529,6 +529,108 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "SourcesPage.test.tsx 的变更源标签断言须仍出现两个语种的现文案"},
         ],
     },
+    # #1799 单元 2 回修(review-1799-u2 P1-4):残留清理一节的用户可见文案
+    # 落在两份 locale + ResidueSection.test.tsx 字面断言,逐键登记防漂。
+    # 测试断言写插值后的现文案,带占位符的键用 literal 片段点名(zh 片段从
+    # zh 现文案取,en 片段 from: en)。
+    {
+        "id": "sources-residue-title",
+        "why": "#1799 单元 2 回修(P1-4):残留一节节头键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.title"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.title"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "已移除源留下的数据",
+             "fix": "ResidueSection.test.tsx 须仍断言残留一节节头的中文现文案"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "Data left by removed sources",
+             "fix": "ResidueSection.test.tsx 须仍断言残留一节节头的英文现文案"},
+        ],
+    },
+    {
+        "id": "sources-residue-note",
+        "why": "#1799 单元 2 回修(P1-4):保留四样固定说明键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.note"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.note"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "哈希留档、告警流水、运营台账、评估历史都会保留",
+             "fix": "ResidueSection.test.tsx 须仍断言固定说明的中文现文案"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "Hash retention, alert log, ops ledger and eval history are kept",
+             "fix": "ResidueSection.test.tsx 须仍断言固定说明的英文现文案"},
+        ],
+    },
+    {
+        "id": "sources-residue-purge",
+        "why": "#1799 单元 2 回修(P1-4):清盘按钮键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.purge"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.purge"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "清盘",
+             "fix": "ResidueSection.test.tsx 须仍断言清盘按钮的中文现文案"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "Purge",
+             "fix": "ResidueSection.test.tsx 须仍断言清盘按钮的英文现文案"},
+        ],
+    },
+    {
+        "id": "sources-residue-confirm-yes",
+        "why": "#1799 单元 2 回修(P1-4):确认清盘按钮键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.confirmYes"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.confirmYes"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "确认清盘",
+             "fix": "ResidueSection.test.tsx 须仍断言确认清盘按钮的中文现文案"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "Confirm purge",
+             "fix": "ResidueSection.test.tsx 须仍断言确认清盘按钮的英文现文案"},
+        ],
+    },
+    {
+        "id": "sources-residue-confirm-body",
+        "why": "#1799 单元 2 回修(P1-4/P1-6):确认框正文键登记(不可恢复 + 服务端执行时重算)",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.confirmBody"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.confirmBody"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "不可恢复",
+             "fix": "ResidueSection.test.tsx 须仍断言确认框正文的中文现文案(不可恢复)"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "irreversible",
+             "fix": "ResidueSection.test.tsx 须仍断言确认框正文的英文现文案(irreversible)"},
+        ],
+    },
+    {
+        "id": "sources-residue-purged",
+        "why": "#1799 单元 2 回修(P1-4):清盘完成提示键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.purged"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.purged"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "已清盘，释放",
+             "fix": "ResidueSection.test.tsx 须仍断言清盘完成提示的中文现文案"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "Purged, freed",
+             "fix": "ResidueSection.test.tsx 须仍断言清盘完成提示的英文现文案"},
+        ],
+    },
+    {
+        "id": "sources-residue-still-on-disk",
+        "why": "#1799 单元 2 回修(P1-4):「数据还在盘上」提示行键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.stillOnDisk"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.stillOnDisk"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "的数据还在盘上",
+             "fix": "ResidueSection.test.tsx 须仍断言提示行的中文现文案"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "is still on disk",
+             "fix": "ResidueSection.test.tsx 须仍断言提示行的英文现文案"},
+        ],
+    },
     # 源选择器「按源授权」句(P3-2,#1377 评审):zh 手册转述句含词条短语
     # (少「按源授权：」前缀,且标点半角化,不逐字 → literal 点名无标差短语);
     # en 手册写「the key」,词条是「this key」,手册已改同词并一并登记防漂。

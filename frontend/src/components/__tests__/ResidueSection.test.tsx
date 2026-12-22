@@ -35,9 +35,16 @@ const TWO_ITEMS: ResidueList = {
   ],
 };
 
-function renderSection(props: Partial<{ onUnauthorized: () => void; refreshKey: number }> = {}) {
+function renderSection(
+  props: Partial<{ onUnauthorized: () => void; refreshKey: number; lastName: string | null; locale: "en" | "zh-CN" }> = {},
+) {
   return renderWithI18n(
-    <ResidueSection onUnauthorized={props.onUnauthorized ?? vi.fn()} refreshKey={props.refreshKey ?? 0} />,
+    <ResidueSection
+      onUnauthorized={props.onUnauthorized ?? vi.fn()}
+      refreshKey={props.refreshKey ?? 0}
+      lastName={props.lastName}
+    />,
+    { locale: props.locale },
   );
 }
 
@@ -59,8 +66,8 @@ beforeEach(() => {
 });
 
 describe("#1799 ResidueSection", () => {
-  it("F1 enabled=false → 不渲染任何东西,也不发清盘请求", async () => {
-    vi.mocked(getResidue).mockResolvedValue({ enabled: false, residue: [] });
+  it("F1 enabled=false → 不渲染任何东西,也不发清盘请求(评审 P1-5:桩带残留,守卫被删就红)", async () => {
+    vi.mocked(getResidue).mockResolvedValue({ enabled: false, residue: TWO_ITEMS.residue });
     const { container } = renderSection();
     await waitFor(() => expect(getResidue).toHaveBeenCalledTimes(1));
     expect(container.textContent).toBe("");
@@ -96,9 +103,17 @@ describe("#1799 ResidueSection", () => {
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Purge" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("ziyadnz.csv")).toBeTruthy();
+    // 评审 P2-3:焦点落标题(回车不误删)
+    expect(within(dialog).getByText("ziyadnz.csv")).toHaveFocus();
     // 正文逐条列出将删的条目和大小
     expect(within(dialog).getByText(/ziyadnz\.csv\.lmdb\.ptr/)).toBeTruthy();
     expect(within(dialog).getByText(/ziyadnz\.csv\.lmdb\.3/)).toBeTruthy();
+    // 正文说清不可恢复与「执行时服务端重算」(评审 P1-6)
+    expect(
+      within(dialog).getByText(
+        /permanently deleted.*irreversible.*recomputed by the server at execution time/s,
+      ),
+    ).toBeTruthy();
     // 取消 = Modal 关闭钮;不触发任何清盘
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(purgeResidue).not.toHaveBeenCalled();
@@ -142,11 +157,78 @@ describe("#1799 ResidueSection", () => {
     await waitFor(() => expect(getResidue).toHaveBeenCalledTimes(2));
   });
 
+  it("P1-2: 清盘后清单变空 → 「已清盘」提示仍可见,节头与列表退场", async () => {
+    vi.mocked(getResidue)
+      .mockResolvedValueOnce(TWO_ITEMS)
+      .mockResolvedValueOnce({ enabled: true, residue: [] });
+    const { container } = renderSection();
+    const rows = await awaitRows(container);
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Purge" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm purge" }));
+    expect(await screen.findByText("Purged, freed 1 MB")).toBeTruthy();
+    expect(container.textContent).toContain("Purged, freed 1 MB");
+    expect(screen.queryByText(/Data left by removed sources/)).toBeNull();
+    expect(container.querySelectorAll("ul > li")).toHaveLength(0);
+  });
+
+  it("P1-2: refreshKey 变化清掉上一条「已清盘」提示", async () => {
+    const { container, rerender } = renderSection();
+    const rows = await awaitRows(container);
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Purge" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm purge" }));
+    await screen.findByText(/Purged, freed/);
+    rerender(
+      <I18nProvider defaultLocale="en">
+        <ResidueSection onUnauthorized={vi.fn()} refreshKey={1} lastName={null} />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(getResidue).toHaveBeenCalledTimes(3)); // 清盘后重拉 1 次 + refreshKey 重拉 1 次
+    expect(screen.queryByText(/Purged, freed/)).toBeNull();
+  });
+
+  it("P1-1: 节不渲染时 lastName 提示行单独保留(en)", async () => {
+    vi.mocked(getResidue).mockResolvedValue({ enabled: false, residue: [] });
+    const { container } = renderSection({ lastName: "foo.csv" });
+    await waitFor(() => expect(getResidue).toHaveBeenCalledTimes(1));
+    expect(
+      screen.getByText("Data for foo.csv is still on disk — purge it to free the space."),
+    ).toBeTruthy();
+    expect(container.querySelector("ul")).toBeNull();
+  });
+
+  it("P1-4: 中文现文案双向钉住(zh locale 走一遍清盘流)", async () => {
+    const { container } = renderSection({ locale: "zh-CN" });
+    const rows = await awaitRows(container);
+    expect(screen.getByText("已移除源留下的数据（2 项，共 1.5 MB）")).toBeTruthy();
+    expect(screen.getByText("哈希留档、告警流水、运营台账、评估历史都会保留。")).toBeTruthy();
+    expect(within(rows[0]).getByRole("button", { name: "清盘" })).toBeTruthy();
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "清盘" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(
+        /将永久删除以下原始数据与库，不可恢复；清单来自上次拉取，执行时服务端会重算（哈希留档、告警流水、运营台账、评估历史不在其中）：/,
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认清盘" }));
+    expect(await screen.findByText("已清盘，释放 1 MB")).toBeTruthy();
+  });
+
+  it("P1-1/P1-4: 节不渲染时 lastName 提示行单独保留(zh)", async () => {
+    vi.mocked(getResidue).mockResolvedValue({ enabled: false, residue: [] });
+    renderSection({ lastName: "foo.csv", locale: "zh-CN" });
+    await waitFor(() => expect(getResidue).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("〈foo.csv〉的数据还在盘上，要释放空间点清盘。")).toBeTruthy();
+  });
+
   it("401 → onUnauthorized 回调,不发清盘", async () => {
     const err = Object.assign(new Error("unauthorized"), { status: 401 });
     vi.mocked(getResidue).mockRejectedValue(err);
     const onUnauthorized = vi.fn();
     renderSection({ onUnauthorized });
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
+    // 评审 P2-5:401 路径不发清盘
+    expect(purgeResidue).not.toHaveBeenCalled();
   });
 });

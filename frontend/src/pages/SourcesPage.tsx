@@ -1189,12 +1189,11 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
 
       {/* #1799 单元 2:已移除源的残留清盘(design-T5 D 节衔接:移除成功后
           重拉清单 + 节顶提示;enabled 为假或清单为空时节不渲染)。 */}
-      {lastRemoved != null && (
-        <p role="note" className="text-xs text-amber-400">
-          {t("sources.residue.stillOnDisk", { name: lastRemoved })}
-        </p>
-      )}
-      <ResidueSection onUnauthorized={onUnauthorized} refreshKey={residueRefreshKey} />
+      <ResidueSection
+        onUnauthorized={onUnauthorized}
+        refreshKey={residueRefreshKey}
+        lastName={lastRemoved}
+      />
     </section>
   );
 }

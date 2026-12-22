@@ -659,7 +659,7 @@
   "sources.remove": "Remove",
   "sources.removeConfirm": "Confirm removal",
   "sources.removeCancel": "Cancel",
-  "sources.residue.confirmBody": "The following entries will be deleted (computed from the data directory now; hash retention and alert log are not included):",
+  "sources.residue.confirmBody": "The following raw data and built databases will be permanently deleted; this is irreversible. The list comes from the last fetch and is recomputed by the server at execution time (hash retention, alert log, ops ledger and eval history are not included):",
   "sources.residue.confirmYes": "Confirm purge",
   "sources.residue.entries": "{n} entries",
   "sources.residue.note": "Hash retention, alert log, ops ledger and eval history are kept.",

@@ -659,7 +659,7 @@
   "sources.remove": "移除",
   "sources.removeConfirm": "确认移除",
   "sources.removeCancel": "取消",
-  "sources.residue.confirmBody": "将删除以下条目（按数据目录现算；旁边的哈希留档与告警流水不在其中）：",
+  "sources.residue.confirmBody": "将永久删除以下原始数据与库，不可恢复；清单来自上次拉取，执行时服务端会重算（哈希留档、告警流水、运营台账、评估历史不在其中）：",
   "sources.residue.confirmYes": "确认清盘",
   "sources.residue.entries": "{n} 个条目",
   "sources.residue.note": "哈希留档、告警流水、运营台账、评估历史都会保留。",

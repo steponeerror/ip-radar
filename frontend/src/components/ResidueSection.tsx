@@ -15,6 +15,10 @@ interface ResidueSectionProps {
   onUnauthorized: () => void;
   /** 来源页改它就重拉清单(T4b 移除成功后 +1)。 */
   refreshKey: number;
+  /** 最近一次移除的源名;节不渲染时「数据还在盘上」提示行单独保留
+   *  (review-1799-u2 P1-1:提示不能挂在节外,否则开关关/清单空时页面
+   *  说「可清盘」却没有清盘钮)。 */
+  lastName?: string | null;
 }
 
 // 人类可读字节(B/KB/MB/GB/TB,一位小数,整数不带 .0);F3 断言锚点。
@@ -30,7 +34,7 @@ function formatBytes(n: number): string {
   return `${s} ${units[u]}`;
 }
 
-export default function ResidueSection({ onUnauthorized, refreshKey }: ResidueSectionProps) {
+export default function ResidueSection({ onUnauthorized, refreshKey, lastName }: ResidueSectionProps) {
   const { t } = useI18n();
   const [list, setList] = useState<ResidueList | null>(null);
   const [confirmFor, setConfirmFor] = useState<ResidueItem | null>(null);
@@ -55,9 +59,26 @@ export default function ResidueSection({ onUnauthorized, refreshKey }: ResidueSe
     void fetchList();
   }, [fetchList, refreshKey]);
 
-  if (list == null || !list.enabled || list.residue.length === 0) return null;
+  // review-1799-u2 P1-2:新一次移除重拉清单时,上一轮的「已清盘/失败」提示
+  // 不许留着(否则旧提示会重新出现在新一节的顶部)。
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setInfo(null);
+    setError(null);
+  }, [refreshKey]);
 
-  const totalBytes = list.residue.reduce((a, r) => a + r.total_bytes, 0);
+  // 节不渲染的三条路(开关关/清单还没到/清单空且无提示无错误)下,只剩
+  // lastName 提示行(review P1-1);其余空清单但带提示或错误的形态也要出节,
+  // 只是节头与列表退场(review P1-2:管理员得分得清「干净」和「没拿到数据」)。
+  const hintLine = lastName == null ? null : (
+    <p role="note" className="text-xs text-amber-400">
+      {t("sources.residue.stillOnDisk", { name: lastName })}
+    </p>
+  );
+  if (list == null || !list.enabled || (list.residue.length === 0 && info == null && error == null)) {
+    return hintLine;
+  }
+  const hasItems = list.residue.length > 0;
 
   const purgeConfirmed = async () => {
     if (!confirmFor || busy) return;
@@ -79,17 +100,27 @@ export default function ResidueSection({ onUnauthorized, refreshKey }: ResidueSe
     }
   };
 
+  const totalBytes = hasItems ? list.residue.reduce((a, r) => a + r.total_bytes, 0) : 0;
   return (
     <section
-      aria-label={t("sources.residue.title", { count: list.residue.length, size: formatBytes(totalBytes) })}
+      aria-label={
+        hasItems
+          ? t("sources.residue.title", { count: list.residue.length, size: formatBytes(totalBytes) })
+          : t("sources.residue.title", { count: 0, size: formatBytes(0) })
+      }
       className="rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-sm text-zinc-200"
     >
-      <h3 className="text-base font-semibold">
-        {t("sources.residue.title", { count: list.residue.length, size: formatBytes(totalBytes) })}
-      </h3>
-      {/* 固定说明(design-T5 风险 6:哈希留档按源名存、清盘按源文件名,接口算不出
-          每行留档状态,只给一句页面用语,不抄手册原句 → 不登记 copy sync)。 */}
-      <p className="mt-1 text-xs text-muted-foreground">{t("sources.residue.note")}</p>
+      {hintLine}
+      {hasItems && (
+        <>
+          <h3 className="text-base font-semibold">
+            {t("sources.residue.title", { count: list.residue.length, size: formatBytes(totalBytes) })}
+          </h3>
+          {/* 固定说明(design-T5 风险 6:哈希留档按源名存、清盘按源文件名,接口算不出
+              每行留档状态,只给一句页面用语;键已登记 copy sync,review P1-4)。 */}
+          <p className="mt-1 text-xs text-muted-foreground">{t("sources.residue.note")}</p>
+        </>
+      )}
 
       {error != null && (
         <p role="alert" className="mt-2 text-xs text-red-400">{error}</p>
@@ -98,24 +129,26 @@ export default function ResidueSection({ onUnauthorized, refreshKey }: ResidueSe
         <p role="status" className="mt-2 text-xs text-emerald-400">{info}</p>
       )}
 
-      <ul className="mt-2 space-y-1 font-mono text-xs">
-        {list.residue.map((r) => (
-          <li key={r.name} className="flex items-center justify-between gap-3">
-            <span>{r.name}</span>
-            <span className="text-muted-foreground">
-              {t("sources.residue.entries", { n: r.entries.length })} · {formatBytes(r.total_bytes)}
-            </span>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => { setConfirmFor(r); setError(null); setInfo(null); }}
-              className="rounded-md border border-zinc-700 px-2 py-0.5 text-xs text-zinc-200 transition-colors hover:bg-zinc-800 disabled:opacity-40"
-            >
-              {t("sources.residue.purge")}
-            </button>
-          </li>
-        ))}
-      </ul>
+      {hasItems && (
+        <ul className="mt-2 space-y-1 font-mono text-xs">
+          {list.residue.map((r) => (
+            <li key={r.name} className="flex items-center justify-between gap-3">
+              <span>{r.name}</span>
+              <span className="text-muted-foreground">
+                {t("sources.residue.entries", { n: r.entries.length })} · {formatBytes(r.total_bytes)}
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => { setConfirmFor(r); setError(null); setInfo(null); }}
+                className="rounded-md border border-zinc-700 px-2 py-0.5 text-xs text-zinc-200 transition-colors hover:bg-zinc-800 disabled:opacity-40"
+              >
+                {t("sources.residue.purge")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
 
       {/* 清盘确认(design-T5 C 节):危险确认框,initialFocus="title" 焦点落标题
           (回车不误删,#839 B2);动作钮(children)在上,Modal 关闭钮收尾,
