@@ -1237,6 +1237,23 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "英文手册 API Keys 节的 All sources 开关转述需仍含现开关名"},
         ],
     },
+    # #1837 第三轮(review-1837-r2 P2-15):手册 §8 第四条转述换池失败
+    # 的面板原词;locale 改名时手册两语四处同步。
+    {
+        "id": "sources-rescan-pool-failed",
+        "why": "#1837:批查询进程池换失败的面板提示(locale+手册两语)登记防漂",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan.poolFailed"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key",
+             "key": "sources.rescan.poolFailed"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "批查询用的进程池没有换成新池，新加的源要等下次重启才能在批查询里查到：",
+             "fix": "手册换池失败条目的面板原词需仍与现 locale 一致"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "The batch-query worker pool was not swapped for the new one; newly added sources only become queryable in batch mode after the next restart: ",
+             "fix": "英文手册换池失败条目的面板原词需仍与现 locale 一致"},
+        ],
+    },
 ]
 
 

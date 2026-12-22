@@ -208,7 +208,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 - 顶部 **Refresh all** 把全部启用源排一次批量刷新——与 `POST /api/update-db` 同一件事。
 - **重新扫描**——重读数据目录 `sources.d/` 里的声明文件和 `.py` 源,结果面板逐文件一行;与 `POST /api/sources/rescan` 同一件事。细节见下文[「运行期重新扫描、移除与清盘」](#运行期重新扫描移除与清盘)。
 - 从数据目录加进来的源,行尾多一个 **移除** 按钮:点一下变成「确认移除 / 取消」两步,确认才真正搬文件。细节同上。
-- 页尾「已移除源留下的数据」一节和 **清盘** 按钮(随 #1799 合入后生效,合入时删掉这句)——把已移除源留在盘上的原始文件与库族文件显式删掉。
+- 页尾「已移除源留下的数据」一节和 **清盘** 按钮——把已移除源留在盘上的原始文件与库族文件显式删掉。
 
 **按查询类型分子页签**——Sources tab 顶部有「IP 源 / 域名 / URL / 文件哈希」四个子页签:IP 页签列带 IP 行的源(缺省);其余三页签列声明了对应类型行的源,每个页签内仍按类别分组;这三个页签标签上的数字是该页签的源数(有异常时追加「· N 异常」),IP 页签标签不带数字。地址栏可深链:`admin.html?tab=sources&sub=url` 直进 URL 页签(不带 `sub` 就是 IP 页签)。
 
@@ -384,7 +384,7 @@ csv:
 
 **移除 = 搬文件,不是销毁。**点「移除」→「确认移除」后,后端把文件搬进 `sources.d.removed/<UTC 时间戳 YYYYMMDDTHHMMSSZ>-<内容 sha256 前 8 位>-<原文件名>`(同一秒同一内容再加序号),再重新扫描;查询立刻看不到这个源,数据留盘。一个 `.py` 文件里有多个源时,移除其中一个等于搬走整个文件。这个源的「禁用」状态一并清掉(否则以后同名源重新加进来会被静默禁用)。移除后留着不动的:哈希留档 `hash-retention/raw/<源名>/`、`alerts.db` 里的历史行、运营台账、评估历史。想加回来:把文件从 `sources.d.removed/` 搬回 `sources.d/`,再点「重新扫描」。
 
-**已移除源留下的数据与清盘。**(随 #1799 合入后生效,合入时删掉这句)已移除源的原始文件与库族文件用两条管理路由显式清:`GET /api/sources/residue` 只列不删(来源页只列旁边有库族文件的残留);`POST /api/sources/residue/<源文件名>/purge` 请求体 `{"apply": true}` 才删,缺省只列;四种拒绝:对象还在注册表里、只有裸原始文件而旁边没有库族文件、名字不合法、开关关着。开关 `IP_RADAR_SOURCE_PURGE_ENABLED`:恰好 `0` 全关,恰好 `1` 全开,不设时公开演示模式关、其他部署开。清盘后仍保留四样证据:`hash-retention/raw/<源名>/`、`alerts.db` 历史行、运营台账、评估历史。只剩裸原始文件的残留留给命令行 `python -m ipdb._purge_removed_source <源文件名>`(先 dry-run,再 `--apply`)。
+**已移除源留下的数据与清盘。**已移除源的原始文件与库族文件用两条管理路由显式清:`GET /api/sources/residue` 只列不删(来源页只列旁边有库族文件的残留);`POST /api/sources/residue/<源文件名>/purge` 请求体 `{"apply": true}` 才删,缺省只列;四种拒绝:对象还在注册表里、只有裸原始文件而旁边没有库族文件、名字不合法、开关关着。开关 `IP_RADAR_SOURCE_PURGE_ENABLED`:恰好 `0` 全关,恰好 `1` 全开,不设时公开演示模式关、其他部署开。清盘后仍保留四样证据:`hash-retention/raw/<源名>/`、`alerts.db` 历史行、运营台账、评估历史。只剩裸原始文件的残留留给命令行 `python -m ipdb._purge_removed_source <源文件名>`(先 dry-run,再 `--apply`)。
 
 **`.py` 源的安全边界。**加载 `.py` 就是运行数据目录里的代码,权限和服务进程一样;文件放进去要等重新扫描或重启;每个导入 `ipdb` 的进程(批查询工作进程、重建子进程、评估脚本、`--validate`)都会跟着加载一遍。开关 `IP_RADAR_DATA_PY_SOURCES` 恰好等于 `0` 才关,其余值或缺省都开;`IP_RADAR_PUBLIC_DEMO` 恰好等于 `1`(公开演示模式)一律不加载。两个开关都写进 `docker-compose.yml` 的 `environment` 块。
 
@@ -418,7 +418,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 
 ### 退役(Retire)
 
-停用保留数据(重新启用即刻生效);删除模块则在下次启动时把源从注册表移除。无论哪种,退役任何带权重的源后重跑一遍 `--anchors` 和 `--model`——全体源的相互印证结构变了,而这个检查跑起来很快。
+停用保留数据(重新启用即刻生效);删除模块则在下次启动时把源从注册表移除。数据目录来的源走来源页的「移除」(搬走文件、数据留盘),见上文[「运行期重新扫描、移除与清盘」](#运行期重新扫描移除与清盘)——退役 = 移除加清盘两步:移除只搬文件,清盘才释放空间。无论哪种,退役任何带权重的源后重跑一遍 `--anchors` 和 `--model`——全体源的相互印证结构变了,而这个检查跑起来很快。
 
 ## 7. API 参考
 
@@ -460,6 +460,8 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `POST /api/sources/{name}/update` | 强制单源刷新 → `task_id` | admin |
 | `POST /api/sources/rescan` | 重新扫描数据目录 → `RescanResultOut`(有文件出错也回 200,错误在结果里;名单没变 `applied=false`) | admin |
 | `DELETE /api/sources/{name}` | 移除一个数据目录源(搬走文件再重新扫描)→ `RescanResultOut`;404 `source_not_found`、409 `source_not_removable`(不是数据目录源,或搬走后跨文件检查不过、文件已放回原处) | admin |
+| `GET /api/sources/residue` | 列出已移除源留在盘上的残留(只列不删;清盘开关关着回 `enabled:false` 空清单) | admin |
+| `POST /api/sources/residue/<源文件名>/purge` | 清盘一个已移除源的残留(请求体 `{"apply": true}` 才删,缺省只列);403 清盘开关关着、400 源文件名不合法、404 无此残留、409 源还在注册表里 | admin |
 | `POST /api/update-db` | 全部启用源排批量刷新 | admin |
 | `POST /api/update-db/pause` / `resume` / `cancel` | 批量生命周期控制 | admin |
 | `GET /api/tasks` | 任务快照(状态、进度、错误) | admin |
@@ -487,11 +489,6 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `GET/PATCH /api/users/me` · `GET/PATCH/DELETE /api/users/{id}` | 管理员账号管理（fastapi-users） | admin |
 | `GET /api/version` | 当前 vs 最新版本、更新标志 | key |
 | `POST /api/update` · `GET /api/update/status` | 页内自更新(选配挂载) | admin + token |
-
-<!-- #1799 合入后取消注释并删掉本注:
-| `GET /api/sources/residue` | 列出已移除源留在盘上的残留(只列不删) | admin |
-| `POST /api/sources/residue/<源文件名>/purge` | 清盘一个已移除源的残留(请求体 `{"apply": true}` 才删) | admin |
--->
 
 ### 示例
 
@@ -635,6 +632,8 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 **数据目录里放了一份声明,来源页清单里没有它**——点「重新扫描」,看结果面板里那个文件那一行:「有错，未生效」后面是原因(如文件名去扩展名后不是合法标识符);`.py` 文件逐个显示「已跳过」,原因是公开演示模式不加载或开关关闭。在容器里跑 `docker compose exec ipradar python -m ipdb._declarations --validate` 自检。
 
 **重新扫描后面板写着「这次扫描没有生效：」**——见[第 6 章](#6-源生命周期加--评--调);要点是两份文件互相牵扯时整批不换,照原因修或把文件移走再点一次。
+
+**新加的源单查能查到、批查询查不到**——重新扫描后面板写着「批查询用的进程池没有换成新池，新加的源要等下次重启才能在批查询里查到：」加后端原因;重启一次容器,新源就进批查询。
 
 ## 9. 运维
 
