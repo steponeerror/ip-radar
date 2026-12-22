@@ -49,7 +49,11 @@ sample:
 
 
 def _yaml(name: str, filename: str, **overrides: str) -> str:
+    # publisher 跟着 name 换(#1834/Q22:数据目录单人 publisher 会按
+    # 文件记 ERR 跳过,夹具不带这条与本测试无关的错;overrides 仍可
+    # 显式改 publisher,先做名字替换再应用 overrides)。
     text = (VALID_YAML.replace("name: sample_a\n", f"name: {name}\n")
+            .replace("publisher: sample_a", f"publisher: {name}")
             .replace("sample_a.txt", filename))
     for old, new in overrides.items():
         text = text.replace(old, new)
