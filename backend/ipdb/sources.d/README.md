@@ -28,7 +28,7 @@
 | `category` | 是 | `threat` / `asset` / `geo_asn` / `other` |
 | `reliability` | 是 | 数值,须等于现有 Python 源已用的档位(动态取,不写死) |
 | `provenance_tier` | 是 | `A` / `B` / `C` |
-| `publisher` | 是 | 非空字符串、不带首尾空白;与源名不同的 publisher 至少要有两个源在用,只有一个源时写成与 `name` 相同(单人独占一个 publisher 名 = 发布者声明违规,`--validate` 查不出,服务启动到一半才炸;机构名放 `attribution.name`) |
+| `publisher` | 是 | 非空字符串、不带首尾空白;与源名不同的 publisher 至少要有两个源在用,只有一个源时写成与 `name` 相同(单人独占一个 publisher 名 = 发布者声明违规:数据目录的声明 `--validate` 按文件报 `ERR`、加载期跳过这一份,服务照常启动(#1842);仓内的声明 `--validate` 不查,服务启动到一半才炸;机构名放 `attribution.name`,#1860 改准此句) |
 | `attribution` | 是 | `{name, url}`,都非空字符串,无其他键 |
 | `data_license` | 是 | 许可闭集成员(同 `scripts/check_data_license.py`) |
 | `authoritative_for` | 否 | 字符串列表;每项在 `_evidence.ALL_KNOWN` 里或以 `extra` 开头 |

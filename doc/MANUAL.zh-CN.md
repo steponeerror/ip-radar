@@ -260,7 +260,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ### 用声明文件加源(不写代码)
 
-**两个目录,两种身份。**仓内 `backend/ipdb/sources.d/` 放公开源、走 PR,任一文件校验失败 = 启动即炸;数据目录 `sources.d/` 放部署者自己的源,单个文件出错只记错、不拦启动(发布者声明、转载关系这类跨文件约束不过除外),而且是私源(匿名查不到、要点名的 key 才能用)。数据目录在哪:容器里是数据卷 `ipradar-data` 里的 `/app/data/sources.d/`(`Dockerfile` 设了 `IP_RADAR_DATA_DIR=/app/data`;目录不会自己长出来,要自己建,并保证容器用户 uid 10001 能写这个目录,否则来源页的「移除」搬不动文件;只有 docker 的机器上,建目录与放文件的命令见下面「五步加一个源」第①步);不走 docker 的开发机是 `backend/data/sources.d/`。数据目录是叠加,不替换仓内源;现有源自带的 Python 源不会迁成 YAML。
+**两个目录,两种身份。**仓内 `backend/ipdb/sources.d/` 放公开源、走 PR,任一文件校验失败 = 启动即炸;数据目录 `sources.d/` 放部署者自己的源,单个文件出错只记错、不拦启动(数据目录里 `.py` 源这类跨文件约束不过除外;YAML 声明的发布者声明、转载关系写错,自 #1842 / #1846 起按文件记错、跳过这一份),而且是私源(匿名查不到、要点名的 key 才能用)。数据目录在哪:容器里是数据卷 `ipradar-data` 里的 `/app/data/sources.d/`(`Dockerfile` 设了 `IP_RADAR_DATA_DIR=/app/data`;目录不会自己长出来,要自己建,并保证容器用户 uid 10001 能写这个目录,否则来源页的「移除」搬不动文件;只有 docker 的机器上,建目录与放文件的命令见下面「五步加一个源」第①步);不走 docker 的开发机是 `backend/data/sources.d/`。数据目录是叠加,不替换仓内源;现有源自带的 Python 源不会迁成 YAML。
 
 **五步加一个源。**①写一份 YAML(一源一文件)放进数据目录 `sources.d/`;②(推荐)自检 `docker compose exec ipradar python -m ipdb._declarations --validate`,每个文件一行 `OK` 或 `ERR <路径>:<行号>: <原因>`,有 `ERR` 退出码 1;③来源页点「重新扫描」,结果面板里那个文件是「新增」就进名单了;④数据目录源是私源:要让某把 key 查到,去管理台 API Keys 先关掉那把 key 的「全部源」开关,才会出现逐源勾选框,再勾上这个源(匿名查不到)。注意关掉后这把 key 的源清单是写死的,以后新加的源要再勾一次;⑤之后和别的源一样,等下载重建,走「评 → 调」。想放进仓里给所有人用:同一份文件放进仓内 `sources.d/` 走 PR,过源准入那套(许可证据、新鲜度门、签核)。只有 docker 的机器上,第①步的两条命令(在 compose 项目目录,即放 docker-compose.yml 的目录执行;实测 abc5ef3a,#1837):
 
@@ -301,7 +301,7 @@ sample:
 
 三句补充:`reliability` 只能是现有源已经用过的档位;`data_license` 只能取许可闭集(`scripts/check_data_license.py`);`sample` 必填,加载时拿它对拍解析结果,不符 = 校验失败。
 
-**`publisher` 怎么写(写错服务起不来)。**规则:与源名不同的 `publisher` 至少要有两个源在用;只有一个源时,`publisher` 写成与 `name` 相同,机构名放 `attribution.name`。`--validate` 目前查不出这一条(会在同一处甩 traceback),放进数据目录前自己看一眼。出错时长什么样见[第 8 章](#8-故障排查)对应条目。
+**`publisher` 怎么写(写错这一份不生效;仓内的还会让服务起不来)。**规则:与源名不同的 `publisher` 至少要有两个源在用;只有一个源时,`publisher` 写成与 `name` 相同,机构名放 `attribution.name`。放进数据目录的声明,`--validate` 按文件报 `ERR`,加载时跳过这一份,服务照常启动(#1842);放进仓内的声明 `--validate` 不查这一条,服务启动到一半才炸——放进仓内前自己看一眼。出错时长什么样见[第 8 章](#8-故障排查)对应条目。
 
 **字段映射怎么写。**
 
@@ -632,7 +632,7 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **Firefox/某客户端连吃 429**——你在以单 IP 撞匿名桶;换 API key(共享 60/分钟)或把批量摊开。
 
-**加了一份声明之后服务起不来**——日志里有 `发布者声明违规(source …)`:与源名不同的 `publisher` 至少要有两个源在用,只有一个源时把 `publisher` 写成与 `name` 相同。先把那份文件移出 `sources.d/`,改好再放回。`--validate` 查不出这一条,它会在同一处甩出 traceback。
+**加了一份仓内声明之后服务起不来**——日志里有 `发布者声明违规(source …)`:与源名不同的 `publisher` 至少要有两个源在用,只有一个源时把 `publisher` 写成与 `name` 相同。先把那份文件移出仓内 `sources.d/`,改好再放回;仓内声明这一条 `--validate` 不查,它会在同一处甩出 traceback。数据目录的声明不会走到这里:自 #1842 起 `--validate` 和加载期都按文件报错、跳过这一份,服务照常启动。
 
 **数据目录里放了一份声明,来源页清单里没有它**——点「重新扫描」,看结果面板里那个文件那一行:「有错，未生效」后面是原因(如文件名去扩展名后不是合法标识符);`.py` 文件逐个显示「已跳过」,原因是公开演示模式不加载或开关关闭。在容器里跑 `docker compose exec ipradar python -m ipdb._declarations --validate` 自检。
 
