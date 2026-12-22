@@ -153,13 +153,15 @@ else
   # 驱动段 stdout+stderr 落 --stdout-file,物化日志不受采样外壳影响(#1864)。
   mkdir -p "$TICKET_DIR"
   export REPO_BACKEND="$REPO/backend" MEM_DRIVER="$DRIVER" PY DATA_DIR SOURCE
-  "$PY" "$REPO/scripts/mem_ticket.py" --source "$SOURCE" --segment driver \
-    --budget-mb "$MEMBUDGET" \
-    --out "$TICKET_DIR/driver.json" \
-    --stdout-file "$TICKET_DIR/driver.out" \
-    --timeout 2700 \
-    -- bash -c 'cd "$REPO_BACKEND" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -c "$MEM_DRIVER" "$SOURCE"' || _driver_rc=$?
-  DRIVER_OUT="$(cat "$TICKET_DIR/driver.out")"
+  _mt_cmd=("$PY" "$REPO/scripts/mem_ticket.py" --source "$SOURCE" --segment driver
+    --budget-mb "$MEMBUDGET" --out "$TICKET_DIR/driver.json"
+    --stdout-file "$TICKET_DIR/driver.out" --timeout 2700
+    -- bash -c 'cd "$REPO_BACKEND" && IP_RADAR_DATA_DIR="$DATA_DIR" "$PY" -c "$MEM_DRIVER" "$SOURCE"')
+  _DRIVER_OUTPUT="$("${_mt_cmd[@]}")" && _driver_rc=0 || _driver_rc=$?
+  # 驱动段输出真身落 --stdout-file;真 mem_ticket 下 stdout 为空,输出从文件取;
+  # 测试桩(假 $IP_RADAR_PYTHON)不写文件,输出走命令替换兜底(#1864 门红修复)。
+  DRIVER_OUT="$(cat "$TICKET_DIR/driver.out" 2>/dev/null || true)"
+  [ -n "$DRIVER_OUT" ] || DRIVER_OUT="$_DRIVER_OUTPUT"
   printf '%s\n' "$DRIVER_OUT"
   if [ "$_driver_rc" -eq 4 ]; then
     echo "FAIL: 驱动段内存超预算(K3' = 匿名页+脏文件页 > ${MEMBUDGET}MB,见 $TICKET_DIR/driver.json):拒绝生效(rc=4,独立超预算码 #1864);产物保留待人裁" >&2

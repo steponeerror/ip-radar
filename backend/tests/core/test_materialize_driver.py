@@ -19,7 +19,12 @@ SCRIPT = REPO / "scripts" / "materialize_source.sh"
 # 逐行记进 T2_PY_LOG。
 _STUB_PY = r'''#!/usr/bin/env bash
 printf '%s\n' "$@" >> "$T2_PY_LOG"
-if [ "$1" = "-c" ]; then
+case "$*" in
+  *--segment\ sentinel*) exit "${T2_SENTINEL_RC:-0}";;
+  *mem_budget_mb*) echo 500; exit 0;;  # 预算预读(-c)恒 500
+esac
+if [ "$1" = "-c" ] || [[ "$*" == *--segment\ driver* ]]; then
+  # 真 mem_ticket 下驱动段输出落 --stdout-file;桩直接回显(#1864 量具包裹)。
   cat "$T2_DRIVER_OUT"
   exit "${T2_DRIVER_RC:-0}"
 fi
