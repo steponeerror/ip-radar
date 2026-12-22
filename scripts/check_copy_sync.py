@@ -1118,6 +1118,23 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "SourcesPage.test.tsx 的许可停用原因断言须仍出现两个语种的现文案"},
         ],
     },
+    # #1837 T6(review-1837-r2 P2-14):「全部源」开关(locale 键
+    # admin.keys.allSources)与两份手册转述;开关改名时 locale 与手册两语四处同步。
+    {
+        "id": "admin-keys-all-sources",
+        "why": "#1837:管理台 API Keys「全部源」开关(locale+手册两语)登记防漂",
+        "canonical": {"path": ZH_LOCALE, "key": "admin.keys.allSources"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key",
+             "key": "admin.keys.allSources"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "全部源",
+             "fix": "手册 §5 API Keys 的「全部源」开关转述需仍含现开关名"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "All sources",
+             "fix": "英文手册 API Keys 节的 All sources 开关转述需仍含现开关名"},
+        ],
+    },
 ]
 
 

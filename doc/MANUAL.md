@@ -220,7 +220,7 @@ Sources that require attribution (`ransomware_live`, `netapi`, `netapi_domains`,
 
 ![Creating an API key: one-time token reveal](../assets/manual/05-admin-keys.png)
 
-Programmatic access needs a key (the same-origin web page doesn't). **Create key** asks for a name, an optional expiry in days, and a scope — the *All sources* switch, or a per-source allowlist via **Edit sources** on an existing key (use this to hand a script access to, say, only the geo sources). The picker is grouped into four query-type groups (IP / Domain / URL / File hash): picking a source lets this key query every type it provides; a source with several row types appears in each of its groups, and one check covers them all. The token is shown **exactly once** — copy it then; afterwards the list only shows name/created/last-used/status and the **Revoke** (disable) / **Delete** actions. Last-used timestamps make dormant keys easy to spot and clean up.
+Programmatic access needs a key (the same-origin web page doesn't). **Create key** asks for a name, an optional expiry in days, and a scope — the "All sources" switch, or a per-source allowlist via **Edit sources** on an existing key (use this to hand a script access to, say, only the geo sources). The picker is grouped into four query-type groups (IP / Domain / URL / File hash): picking a source lets this key query every type it provides; a source with several row types appears in each of its groups, and one check covers them all. The token is shown **exactly once** — copy it then; afterwards the list only shows name/created/last-used/status and the **Revoke** (disable) / **Delete** actions. Last-used timestamps make dormant keys easy to spot and clean up.
 
 Keys are JWTs signed with `IP_RADAR_API_JWT_SECRET`; send as `Authorization: Bearer <key>`. Rate limits differ per identity — see the [API reference](#7-api-reference).
 
@@ -373,7 +373,7 @@ Seven rules: ①`ip_column` is mandatory — it names the IP column; ②each `co
 | Added (新增) | A newly added file, validation passed, source is in the list | Wait for the download/rebuild; tick it for a key in API Keys if a key needs to see it |
 | Updated (已更新) | Same file, changed content, enable/disable state kept | A changed `url` or `filename` triggers a full re-download, otherwise only a rebuild |
 | Unchanged (未变) | File content unchanged | Nothing |
-| Error, not applied (有错，未生效) | This file failed validation, followed by a line number and reason; the previous good definition keeps running (if any) | Fix the file per the reason, then rescan |
+| Error, not applied (有错，未生效) | This file failed validation; the parentheses hold the reason — the line number is in the `line` field of the API response, not shown on the page; run `--validate` if you need it; the previous good definition keeps running (if any) | Fix the file per the reason, then rescan |
 | Removed (已移除) | The file was moved away or deleted, source is off the list, data stays on disk | To free space see "Purge" below |
 | Superseded by a same-name source (被同名源顶替) | Another file holds a legal source with the same name; this file's yields | Keep only one, or rename |
 | Skipped (已跳过) | Not participating: a `.py` file is not loaded in public demo mode or when the switch is off | Read the reason on that line |
@@ -652,7 +652,7 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **The service won't start after adding a declaration** — the log carries `发布者声明违规(source …)`: a `publisher` different from the source name must be used by at least two sources; with a single source, make `publisher` identical to `name`. Move the file out of `sources.d/` first, fix it, put it back. `--validate` does not catch this one — it throws the traceback at the same spot instead.
 
-**A declaration sits in the data directory but the Sources list doesn't show it** — click "Rescan" and read that file's row in the result panel: "Error, not applied" is followed by a line number and the reason (e.g. the filename without extension isn't a valid identifier); when a `.py` file shows "Skipped" the reason is spelled out: a whole-directory "Skipped" means public demo mode doesn't load it or the switch is off. Self-check inside the container with `docker compose exec ipradar python -m ipdb._declarations --validate`.
+**A declaration sits in the data directory but the Sources list doesn't show it** — click "Rescan" and read that file's row in the result panel: "Error, not applied" is followed by the reason (e.g. the filename without extension isn't a valid identifier); `.py` files each show "Skipped" one by one — the reason is that public demo mode doesn't load them or the switch is off. Self-check inside the container with `docker compose exec ipradar python -m ipdb._declarations --validate`.
 
 **The panel reads "This scan did not take effect:" after a rescan** — see [chapter 6](#6-source-lifecycle-add--evaluate--tune); the gist: when two files constrain each other the whole batch is held back — fix per the reason or move the file away, then rescan.
 
