@@ -124,6 +124,7 @@ def test_harvest_drops_bad_rows_with_count(tmp_path, caplog):
         "1.0.3.0,1.0.3.255,not-an-asn,Bad asn",  # asn 非数字
         "1.0.4.0,1.0.4.255,0,AS zero",           # asn=0(保留段,同 iptoasn)
         "1.0.5.0,1.0.5.255,23969",               # 只 3 列 → 不足
+        "1.0.8.0,2001:200::,23969,Mixed",        # 混族对 → 两端都解不动
         "1.0.6.0,1.0.6.255,18144,",              # as_name 空 → None,保留
         "1.0.7.0,1.0.7.255,23974,Good",
     ]
@@ -132,7 +133,7 @@ def test_harvest_drops_bad_rows_with_count(tmp_path, caplog):
     assert sorted(got) == ["1.0.0.0/24", "1.0.6.0/24", "1.0.7.0/24"]
     assert got["1.0.6.0/24"].as_name is None
     assert got["1.0.7.0/24"].as_name == "Good"
-    assert any("skipped 5" in r.message for r in caplog.records)
+    assert any("skipped 6" in r.message for r in caplog.records)
 
 
 def test_harvest_missing_file_yields_nothing(tmp_path):

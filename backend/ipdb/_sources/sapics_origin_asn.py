@@ -189,7 +189,6 @@ class SapicsOriginAsnSource(Source):
                         f"existing {old} rows (shrink guard) — refusing to "
                         f"overwrite existing data")
         return None
-        return None
 
     def harvest(self):
         """四列 CSV 逐行 → (cidr, Evidence);坏行计数跳过,不抛。
