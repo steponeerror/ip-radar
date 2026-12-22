@@ -163,11 +163,10 @@ class CodelakeHashesSource(Source):
         删盘上旧原始文件,phishdestroy 同款旁注)。
 
         逐行流式数完(#1865 第③步 A3 起,行序列由调用方给、分块读不整读;
-        历史:#1821 r2 P2-2:213 MB 文本
-        ``splitlines()`` 会物化约 328 万元素 / 400 MB 的列表,演示站
-        1975 MB 内存下不可接受;改前曾用 ``io.StringIO`` 迭代,但整读
-        解码仍在内存,#1865 A3 连整读也去掉——codelake_hashes 214 MB
-        守卫段匿名页峰 1246 MB → <100 MB)。先自判、最后 ``super()``,原因同
+        历史:#1821 r2 P2-2:213 MB 文本若一次切成行列表会物化约 328 万
+        个元素 / 400 MB,演示站 1975 MB 内存下不可接受;改前曾用字符串
+        包装器迭代,但整读解码仍在内存,#1865 A3 连整读也去掉——
+        codelake_hashes 214 MB 守卫段匿名页峰 1246 MB → <100 MB)。先自判、最后 ``super()``,原因同
         certsi_hashes(测试钉的是本源理由串,HTML 体不落到基类的
         "HTML error page")。"""
         has_header = False
