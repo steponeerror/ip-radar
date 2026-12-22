@@ -341,6 +341,66 @@ def test_materialize_budget_line_labels_passthrough_tier(tmp_path):
     assert "生效值按 env > LIMITS > 透传解析" in r.stdout
 
 
+# 真量具桩(#1868 第四轮 P1-C):mem_ticket.py 的调用委托给真解释器跑
+# 真量具(缺省自适应采样周期,不设 IP_RADAR_MEM_TICKET_INTERVAL_S);
+# 被测命令(驱动段 -c / 哨兵 -m ipdb._eval)按 T2_STUB_SLEEP_S 睡满再退,
+# 模拟小源 0.2–0.8s 的重建面。
+_REAL_GAUGE_STUB = r"""#!/usr/bin/env bash
+case "$*" in
+  *mem_ticket.py*) exec python3 "$@";;
+esac
+case "$*" in
+  *mem_budget_mb*) echo 500; exit 0;;  # 预算预读(-c)恒 500
+  *--sentinel*) sleep "${T2_STUB_SLEEP_S:-0.3}"; echo "T2-SENTINEL-MARKER 20/20 sentinel report"; exit "${T2_SENTINEL_RC:-0}";;
+esac
+sleep "${T2_STUB_SLEEP_S:-0.3}"
+cat "$T2_DRIVER_OUT"
+exit "${T2_DRIVER_RC:-0}"
+"""
+
+
+def _setup_real_gauge_stub(tmp_path, driver_out):
+    """同 _setup_stub,但解释器桩 = 真量具委托桩;并确保缺省周期(env 不设)。"""
+    stub = tmp_path / "real-gauge-python.sh"
+    stub.write_text(_REAL_GAUGE_STUB)
+    stub.chmod(0o755)
+    log = tmp_path / "pycalls.log"
+    log.write_text("")
+    out = tmp_path / "driver-out.txt"
+    out.write_text(driver_out)
+    env = {
+        **os.environ,
+        "IP_RADAR_PYTHON": str(stub),
+        "IP_RADAR_DATA_DIR": str(tmp_path / "data"),
+        "T2_PY_LOG": str(log),
+        "T2_DRIVER_OUT": str(out),
+        "T2_SENTINEL_RC": "0",
+        "T2_DRIVER_RC": "0",
+        "T2_STUB_SLEEP_S": "0.3",
+    }
+    env.pop("IP_RADAR_EVAL_ENV", None)
+    env.pop("IP_RADAR_MEM_TICKET_INTERVAL_S", None)   # 缺省自适应周期
+    return env, log
+
+
+def test_materialize_real_gauge_default_interval_fast_command_passes(tmp_path):
+    """#1868 第四轮 P1-C:真量具 + 缺省自适应周期(头 2 秒 0.1s 密采)下,
+    0.3s 的快命令经物化脚本驱动段与哨兵段都量得到 → rc=0。旧缺省 0.5s
+    固定周期凑不满两轮有效采样,会把 0.2–0.8s 的健康小源判 rc=5 拒生效。"""
+    out = (
+        "source: cand category=threat raw=x\n"
+        "rebuild returned: 7\n"
+        "filename=plain\n"
+        "has_keys=false\n"
+        "keys_ptr=" + str(tmp_path / "data" / "plain.strkeys.lmdb.ptr") + "\n"
+        "keys_count=" + str(tmp_path / "data" / "plain.strkeys.lmdb.count") + "\n"
+    )
+    env, _log = _setup_real_gauge_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "[mem_ticket]" in r.stdout   # 两段真量具的摘要行进了脚本 stdout
+
+
 def test_materialize_stale_driver_out_not_replayed(tmp_path):
     """#1868 P2-11:上一轮残留的 driver.out 不许当本轮证据打印(起跑前删)。"""
     out, ptr, count = _keyed_driver_out(tmp_path)

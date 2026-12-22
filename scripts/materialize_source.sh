@@ -16,7 +16,7 @@
 #     进程最大),判线数 = K3'(匿名页与私有脏页取大 + 共享脏页,不可回收
 #     内存,rulings Q1;内核把匿名页计入 Private_Dirty,取大不重复算);
 #     超预算以独立退出码 4 结束(与哨兵红的 rc=1 分开),拒绝生效;量具
-#     自身量不到(零采样 / smaps_rollup 读不到)以独立退出码 5 结束,
+#     自身量不到(有效采样不足两轮 / smaps_rollup 读不到)以独立退出码 5 结束,
 #     fail-closed 同样拒绝生效(#1868 P1-2)。预算解析:IP_RADAR_MEM_BUDGET_MB
 #     环境变量 > mem_ticket.LIMITS 超线清单(存量越线源)> 源类属性
 #     mem_budget_mb(缺省 500,清单外钳到 ≤ 500);IP_RADAR_MEM_TICKET_DIR
@@ -35,7 +35,9 @@ usage() {
   echo "  IP_RADAR_PYTHON 可覆盖(worktree 内用主仓 venv 绝对路径)"
   echo "  内存预算(#1864):IP_RADAR_MEM_BUDGET_MB 可整体覆盖(0 = 关闸),"
   echo "  IP_RADAR_MEM_TICKET_DIR 覆盖小票目录(缺省 <DATA_DIR>/mem-tickets);"
-  echo "  超预算独立退出码 4;量不到(零采样 / smaps_rollup 读不到)独立退出码 5"
+  echo "  超预算独立退出码 4;量不到(有效采样不足两轮 / smaps_rollup 读不到)独立退出码 5"
+  echo "  采样周期(#1868 第四轮):量具缺省自适应(头 2 秒 0.1s 密采、之后 0.5s),"
+  echo "  小源 0.2–0.8s 重建也量得到;IP_RADAR_MEM_TICKET_INTERVAL_S 可覆盖为固定周期"
 }
 
 DRY_RUN=0
@@ -147,7 +149,7 @@ else
   _mb="$(printf '%s\n' "$MEMBUDGET_OUT" | sed -n 's/^mem_budget_mb=//p' | tail -n 1)"
   [ -n "$_mb" ] && MEMBUDGET="$_mb"
   # 标签写清是哪一档(#1868 P2-6):这是源属性透传值,不是生效值 ——
-  # 生效值按 env > LIMITS > 透传(清单外鏧到 ≤500)解析,以量具小票
+  # 生效值按 env > LIMITS > 透传(清单外钳到 ≤500)解析,以量具小票
   # budget_mb 与它的摘要行为准(下面起跑后原样印出)。
   echo "mem budget(#1864): 源属性透传=${MEMBUDGET}MB(生效值按 env > LIMITS > 透传解析,见小票 budget_mb;override: IP_RADAR_MEM_BUDGET_MB; tickets: $TICKET_DIR)"
   DRIVER_OUT=""

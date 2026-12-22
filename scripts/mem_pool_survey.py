@@ -58,6 +58,27 @@ REB_TIMEOUT_S = 1800
 _IGNORE = re.compile(r"(\.lmdb|\.strkeys|\.ptr$|\.count$|\.new\.|\.cmp$|\.tmp$|\.dl$)")
 
 _R_REBUILT = re.compile(r"^rebuild returned:", re.M)
+# 重建行数(#1868 第四轮 P1-D):从重建日志尾部的 `OK <n>` 行取;0 行
+# (如数据面守卫拒)的记录按「未量」处理,不冒充读数。
+_R_OK_ROWS = re.compile(r"^OK (\d+)\s*$", re.M)
+
+
+def rebuild_rows_of(log_path) -> int | None:
+    if not log_path or not Path(log_path).exists():
+        return None
+    hits = _R_OK_ROWS.findall(Path(log_path).read_text(errors="replace"))
+    return int(hits[-1]) if hits else None
+
+
+def sampled_ok(r: dict) -> bool:
+    """有效读数判据(#1868 P1-A + 第四轮 P1-D):量到 ≥2 轮有效采样
+    (旧记录退回 elapsed ≥1s)且重建行数 > 0;0 行 = 数据面没建任何
+    键,量到也只是空进程的内存,不进覆盖数。"""
+    if r.get("rebuild_rows") == 0:
+        return False
+    if r.get("proc_samples") is not None:
+        return r["proc_samples"] >= 2
+    return float(r.get("elapsed_s") or 0) >= 1.0
 
 
 def now() -> str:
@@ -159,6 +180,7 @@ def _rebuild_only_leg(name: str, info: dict, raw, raw_bytes: int,
         "samples": peaks2.get("samples"),
         "proc_samples": peaks2.get("proc_samples"),
         "wall_s": round(time.time() - t1, 1),
+        "rebuild_rows": rebuild_rows_of(work_root / f"{name}.rebuild.log"),
         "rc": rc2, "child_rc": ticket2.get("child_rc"),
         "driver_ok": ticket2.get("child_rc") == 0,
         "has_keys": info["has_keys"], "url_present": bool(info["url"]),
@@ -214,6 +236,7 @@ def measure(name: str, info: dict, work_root: Path,
         "samples": peaks.get("samples"),
         "proc_samples": peaks.get("proc_samples"),
         "wall_s": round(time.time() - t0, 1),
+        "rebuild_rows": rebuild_rows_of(log_path),
         "rc": rc, "child_rc": ticket.get("child_rc"),
         "driver_ok": driver_ok,
         "has_keys": info["has_keys"], "url_present": bool(info["url"]),
@@ -243,26 +266,21 @@ def append_jsonl(path: Path, recs: list) -> None:
 
 
 def write_md(path: Path, recs: list) -> None:
-    # 有效采样判读(#1868 P1-A):proc_samples < 2 = 只采到外壳 / 舜间进程
-    # 的单次采样,不冒充读数;旧记录(无量该字段的轮次)退回用 elapsed_s
-    # 判——真实重建不可能 < 1s,那批 samples=1 / elapsed 0.2–0.5 的小源
-    # 全是外壳假读数。
-    def _sampled_ok(r: dict) -> bool:
-        if r.get("proc_samples") is not None:
-            return r["proc_samples"] >= 2
-        return float(r.get("elapsed_s") or 0) >= 1.0
-
-    measured = [r for r in recs if r.get("k3p_kb") and _sampled_ok(r)]
+    measured = [r for r in recs if r.get("k3p_kb") and sampled_ok(r)]
     unmeasured = [r for r in recs
-                  if not (r.get("k3p_kb") and _sampled_ok(r))]
+                  if not (r.get("k3p_kb") and sampled_ok(r))]
     measured.sort(key=lambda r: -r["k3p_kb"])
     lines = [
         "# 全池物化内存峰值普查(mem_pool_survey,#1864)",
         "",
         f"生成:{now()} · 判线数 K3' = 匿名页与私有脏页取大 + 共享脏页 · 预算线 500 MB · 原始日志与逐条记录同目录",
+        # 外壳读数注(#1868 第四轮 P2-5):全路径段的 21/34 MB、rc=1 行是
+        # materialize_source.sh 外壳 bash 的预算预读进程被量到,非重建段
+        # 读数;真值看兜底列。
+        "「全路径 K3' ≈21 / RSS ≈34、rc=1」的行 = materialize_source.sh 外壳 bash 的预算预读进程读数,非重建段;真值看兜底列(#1868 P2-5)。",
         "",
-        "| 源 | K3' MB | anon MB | 私有+共享脏页 MB | RSS MB | 口径 | 耗时 s | rc | 带键 | 时间 |",
-        "|---|---:|---:|---:|---:|---|---:|---:|---|---|",
+        "| 源 | K3' MB | anon MB | 私有+共享脏页 MB | RSS MB | 口径 | 重建行 | 耗时 s | rc | 带键 | 时间 |",
+        "|---|---:|---:|---:|---:|---|---:|---:|---:|---|---|",
     ]
     # dirty_kb:列名与量法一致(#1868 P1-4,= Private_Dirty + Shared_Dirty;
     # 内核把匿名页计入 Private_Dirty,不是纯文件页分量)。旧记录用
@@ -275,11 +293,14 @@ def write_md(path: Path, recs: list) -> None:
             f" {r.get('anon_kb', 0) / 1024:.0f} |"
             f" {_dirty(r) / 1024:.0f} |"
             f" {r.get('rss_kb', 0) / 1024:.0f} | {r['scope']} |"
+            f" {r.get('rebuild_rows') if r.get('rebuild_rows') is not None else '-'} |"
             f" {r.get('elapsed_s') or '-'} | {r['rc']} |"
             f" {'是' if r['has_keys'] else '否'} | {r['ts'][:16]} |")
     for r in unmeasured:
         note = ""
-        if r.get("k3p_kb"):
+        if r.get("k3p_kb") and r.get("rebuild_rows") == 0:
+            note = "(重建 0 行,数据面守卫拒/空数据,量到也不计读数,#1868 第四轮 P1-D)"
+        elif r.get("k3p_kb"):
             note = "(采样欠证:proc_samples<2 或 elapsed<1s,外壳单次采样不计读数,#1868 P1-A)"
         lines.append(
             f"| {r['source']} | 未量{note} | - | - | - | {r['scope']} |"
@@ -311,13 +332,10 @@ def main() -> int:
     reg = roster()
     print(f"[survey] roster {len(reg)} 源", flush=True)
 
+    # 「已有读数」判据复用 sampled_ok(#1868 第四轮 P2-6:原条件只要带
+    # proc_samples 字段就算已有,采样欠证 / 0 行的记录会被误跳过)。
     done = {r["source"] for r in load_jsonl(jsonl)
-            if r.get("k3p_kb")
-            # 采样欠证的记录不算「已有读数」(#1868 P1-A):重跑时这些源
-            # 照常进目标名单(旧记录:proc_samples 缺失且 elapsed<1s)。
-            and (r.get("proc_samples") is not None
-                 or float(r.get("elapsed_s") or 0) >= 1.0)
-            and not args.force}
+            if r.get("k3p_kb") and sampled_ok(r) and not args.force}
 
     if args.only:
         targets = [s.strip() for s in args.only.split(",") if s.strip()]

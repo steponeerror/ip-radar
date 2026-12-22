@@ -15,6 +15,10 @@
   (#1868 P1-A,MIN_EFFECTIVE_SAMPLES = 2:同一进程在相邻两轮都被读到
   内存数据才算有效采样);不传 --stdout-file 时被测命令 stdout
   继承调用方(#1868 P1-1,哨兵 20/20 报告要进物化日志)。
+- 缺省自适应周期(#1868 第四轮 P1-C):不设 IP_RADAR_MEM_TICKET_INTERVAL_S
+  时头 2 秒 0.1s 密采、之后 0.5s——0.3s 快命令缺省下量得到(rc=0),
+  0.1s 级舜退外壳仍判 rc=5;物化脚本级用例在 backend/tests/core/
+  test_materialize_driver.py(真量具过脚本两段)。
 
 跑法(与 CI repo_gates 同款,cwd=backend):
     python -m pytest ../scripts/test_mem_ticket.py -q
@@ -75,9 +79,9 @@ def test_budget_resolution_precedence(monkeypatch):
 
 
 def test_budget_mb_above_default_clamped_outside_limits(monkeypatch):
-    """清单外源属性透传 > 500 鉾到 500(#1868 P2-9):新源写
+    """清单外源属性透传 > 500 钳到 500(#1868 P2-9):新源写
     mem_budget_mb = 800 绕不过线;清单内源不受影响;env 整体覆盖是
-    所有者勘误阀,不钾。"""
+    所有者勘误阀,不钳。"""
     monkeypatch.delenv("IP_RADAR_MEM_BUDGET_MB", raising=False)
     assert mem_ticket.resolve_budget_mb("some-new-source", 800) == 500
     assert mem_ticket.resolve_budget_mb("some-new-source", 499) == 499
@@ -221,8 +225,9 @@ def test_shell_only_single_sample_is_unmeasured(tmp_path):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     assert r.returncode == mem_ticket.EXIT_UNMEASURED == 5
     ticket = json.loads(out.read_text())
-    assert ticket["peaks"]["proc_samples"] == 0
-    assert ticket["peaks"]["samples"] <= 1
+    # 契约判据是有效采样不足;机器满载时舜退命令也可能被拖过一两个采样
+    # 点,断言不比契约严(#1868 第四轮 P2-5)。
+    assert ticket["peaks"]["proc_samples"] < mem_ticket.MIN_EFFECTIVE_SAMPLES
     assert ticket["child_rc"] == 0   # 被测命令自身成功,红的是量不到
 
 

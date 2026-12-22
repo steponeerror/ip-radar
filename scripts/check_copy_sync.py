@@ -82,7 +82,7 @@ ZH_MEM_BUDGET = ("每个源物化时有内存预算 **500 MB**(由离线物化�
 EN_MEM_BUDGET = ("materialization memory budget of **500 MB** applied by the offline materialization script (`scripts/materialize_source.sh`; measured as non-reclaimable memory = anonymous pages and private dirty pages, taking the larger of the two, plus shared dirty pages; an over-budget materialization is rejected")
 # 与 README 逐字一致(#1868 P2-7:keyphrase 只查规范句前 8 字,查不到这
 # 个常量,它必须自己跟 README 同步)。
-ZH_MEM_BUDGET_README = ("每个源物化时有内存预算 500 MB（匿名页与私有脏页取大，超线由离线物化脚本拒绝生效）")
+ZH_MEM_BUDGET_README = ("每个源物化时有内存预算 500 MB（匿名页与私有脏页取大再加共享脏页，超线由离线物化脚本拒绝生效）")
 EN_MEM_BUDGET_README = ("every source has a 500 MB materialization memory budget (anonymous pages and private dirty pages, taking the larger of the two, plus shared dirty pages; over-budget builds are rejected by the offline materialization script)")
 
 ZH_LOG_HEALTH = ("compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）")

@@ -11,7 +11,11 @@
 (不可回收内存;内核把匿名页计入 Private_Dirty,故取大不重复算;RSS 照量
 照记、只进台账,1975 MB 硬线口径不动)。
 
-采样口径(0.5s 一轮):
+采样口径(缺省自适应周期:起跑头 2 秒 0.1s 密采、之后 0.5s 一轮;
+IP_RADAR_MEM_TICKET_INTERVAL_S 可覆盖为固定周期。密采的理由:小源
+重建全程只有 0.2–0.8s,固定 0.5s 周期凑不满两轮有效采样会把健康小源
+判成 rc=5 拒生效(#1868 第四轮 P1-C);密采取 0.1s 不取更密,是任务
+矩阵的判据线——0.1s 级舜退外壳要判「未量」,0.2s 级真小源要量到):
   - 每进程读 /proc/<pid>/status(RssAnon / VmRSS / VmHWM)与
     /proc/<pid>/smaps_rollup(Anonymous / Private_Dirty / Shared_Dirty);
   - 单进程 K3' = max(Anonymous, Private_Dirty) + Shared_Dirty
@@ -32,11 +36,12 @@ IP_RADAR_MEM_BUDGET_MB 环境变量 > 超线清单 LIMITS(存量越线源,治理
 0 = 关闸(全池普查对越线存量源量读数用,不判红)。
 
 超线清单 LIMITS:存量越线源的显式上限(初值 = 匿名页轮读数向上取整,
-facts-anon-survey 2026-12-22;注释带票号 #1864)。注意 K3' 现读(匿名页 +
-脏页取大)高于这两行的匿名页初值(phishdestroy 1544 / phishing_database
-1525),清单值是否改按 K3' 口径待人裁——在此之前这两源每次物化都会 rc=4
-被拒生效,处置 = #1865 第②步已合入(cd26ab4b0),收数前先在 master 按新
-量具重测(#1868 P2-4),不是豁免。
+facts-anon-survey 2026-12-22;注释带票号 #1864)。K3' 口径(匿名页与私有
+脏页取大再加共享脏页)12-23 重测现读高于这两行(phishdestroy 1498 /
+phishing_database 1484,向上取整 1498 / 1485,#1868 第四轮 P2-2),清单值
+是否改按 K3' 口径待人裁——在此之前这两源每次物化都会 rc=4 被拒生效,
+处置 = #1865 第②步已合入(cd26ab4b0),重测读数见文档仓
+pool-table-1868.md,不是豁免。
 
 小票 JSON 字段:source / segment / budget_mb / code_version(git 短 sha)/
 ts / rc / elapsed_s / peaks{anon_kb, dirty_kb(参考,= Private_Dirty +
@@ -59,16 +64,20 @@ import time
 from pathlib import Path
 
 SAMPLE_INTERVAL_S = 0.5
-# 采样周期可用环境变量加密(#1868 P1-A/P2-1 实测:小源重建全程只有
-# 0.2–0.5s,缺省 0.5s 周期下最多采到一轮,永远凑不满有效采样;普查
-# 重测小源用 IP_RADAR_MEM_TICKET_INTERVAL_S=0.05)。非正数/非浮点报人话。
+DENSE_INTERVAL_S = 0.1
+DENSE_WINDOW_S = 2.0
+# 采样周期可用环境变量覆盖为固定周期(#1868 P1-A/P2-1:普查重测小源曾用
+# IP_RADAR_MEM_TICKET_INTERVAL_S=0.05)。缺省不设 = 自适应(头
+# DENSE_WINDOW_S 秒 DENSE_INTERVAL_S 密采,之后 SAMPLE_INTERVAL_S;见
+# 模块头注「采样口径」)。非正数/非浮点报人话。
 INTERVAL_ENV = "IP_RADAR_MEM_TICKET_INTERVAL_S"
 
 
-def sample_interval_s() -> float:
+def sample_interval_s() -> float | None:
+    """固定采样周期;env 未设返回 None(= 调用方走自适应周期)。"""
     raw = os.environ.get(INTERVAL_ENV, "").strip()
     if not raw:
-        return SAMPLE_INTERVAL_S
+        return None
     try:
         v = float(raw)
     except ValueError:
@@ -85,26 +94,20 @@ DEFAULT_BUDGET_MB = 500
 # 进程」——外壳 bash(或舜间退出的包装进程)活不过一个采样周期就会被算成
 # 一次读数,全池普查 17 个小源因此出现过 samples=1 / RSS 5 MB 的假读数。
 # N=2:同一进程在相邻两轮(≥0.5s 区间)都被读到内存数据,才证明被测工作
-# 存活并被持续观察到,峰值才可能是工作段的峰。代价 = 存活 <0.5s 的真命令
-# 判量不到(rc=5)——物化场景的命令都是分钟级重建,可接受;预算 0(普查)
-# 不判红,台账按 proc_samples < 2 记「未量」。
+# 存活并被持续观察到,峰值才可能是工作段的峰。缺省自适应周期(头 2 秒
+# 0.1s 密采)下凑满两轮的代价 ≈ 存活跨 3 个采样点 ≈ 0.11s——小源重建
+# 0.2–0.5s 是常态、量得到(第四轮 P1-C 任务矩阵:0.1s 判未量、0.3s 起
+# 量到),0.1s 级舜退外壳仍判 rc=5;预算 0(普查)不判红,台账按
+# proc_samples < 2 记「未量」。
 MIN_EFFECTIVE_SAMPLES = 2
 
-# 存量越线源显式上限(#1864;峰值 MB 向上取整,判线数 K3' 见模块头注;
-# 初值 = docs 仓 reports/2026-12-22-mem-budget 与
-# reports/2026-12-20-batch-1200/facts-anon-survey.md 的匿名页现读,第一轮
-# 全池 32 源里匿名页 > 500 MB 的只有这两个 + 已撤源的 codelake_hashes
-# 1286(判例,不入表);其余七个 RSS 超线源匿名页都 ≤ 475 MB。
-# 处置 = #1865 第②步已合入(cd26ab4b0),清单值是否改按 K3' 口径重测后
-# 向上取整待人裁(#1868 P2-4);裁之前这两源每次物化都 rc=4 被拒,不是豁免。
-# 纪律:只许变小不许变大——test_mem_ticket.py 钉「不许新增行、已有值
-# 不许调高」;新源不许进表(缺省 500,越线不收,SOURCE-ADMISSION §1.7)。
-# LIMITS:存量越线源的显式上限(#1864;峰值 MB 向上取整)。初值 =
-# facts-anon-survey 2026-12-22 的匿名页现读;按 K3' 口径(匿名页与私有脏页
-# 取大再加共享脏页)的全池现读高于这两行(phishdestroy 1544 /
-# phishing_database 1525,#1868 复审 P2-4):#1865 第②步已合入,清单值是否
-# 改按 K3' 口径重测后向上取整待人裁 —— 所有者裁之前这两源每次物化都会
-# rc=4 被拒生效,不是豁免。
+# 超线清单 LIMITS:存量越线源的显式上限(初值 = 匿名页轮读数向上取整,
+# facts-anon-survey 2026-12-22;注释带票号 #1864)。K3' 口径(匿名页与
+# 私有脏页取大再加共享脏页)12-23 重测现读高于这两行(phishdestroy 1498 /
+# phishing_database 1484,向上取整 1498 / 1485,#1868 第四轮 P2-2):
+# 清单值是否改按 K3' 口径待人裁——在此之前这两源每次物化都会 rc=4 被拒
+# 生效,处置 = #1865 第②步已合入(cd26ab4b0),重测读数见文档仓
+# pool-table-1868.md,不是豁免。
 # 纪律:只许变小不许变大——test_mem_ticket.py 钉「不许新增行、已有值
 # 不许调高」;新源不许进表(缺省 500,越线不收,SOURCE-ADMISSION §1.7)。
 LIMITS: dict[str, int] = {
@@ -187,12 +190,25 @@ def _proc_tree(root_pid: int) -> set[int]:
 
 
 def _sampler(root_pid: int, stop: threading.Event, peaks: dict[str, int],
-             interval_s: float) -> None:
-    """每 0.5s 采一轮;树值随时间取峰(脏页参考分量单独记,判线数 K3' 见下)。
+             interval_s: float | None) -> None:
+    """周期采样;树值随时间取峰(脏页参考分量单独记,判线数 K3' 见下)。
 
-    proc_samples(#1868 P1-A)= 「读到过内存数据的进程在相邻两轮都活着」的
-    轮数:本轮读到的 pid 与上一轮读到的 pid 有交集才计一轮。外壳 / 舜间
-    包装进程活不过两轮,单次采样不算量到(MIN_EFFECTIVE_SAMPLES 同注)。"""
+    interval_s None = 缺省自适应(头 DENSE_WINDOW_S 秒 DENSE_INTERVAL_S
+    密采、之后 SAMPLE_INTERVAL_S,见模块头注);数值 = 固定周期
+    (IP_RADAR_MEM_TICKET_INTERVAL_S 覆盖档)。"""
+    t0 = time.monotonic()
+
+    def _wait_s() -> float:
+        if interval_s is not None:
+            return interval_s
+        return (DENSE_INTERVAL_S
+                if time.monotonic() - t0 < DENSE_WINDOW_S
+                else SAMPLE_INTERVAL_S)
+
+    # proc_samples(#1868 P1-A)= 「读到过内存数据的进程在相邻两轮都活着」
+    # 的轮数:本轮读到的 pid 与上一轮读到的 pid 有交集才计一轮。外壳 /
+    # 舜间包装进程活不过两轮,单次采样不算量到(MIN_EFFECTIVE_SAMPLES
+    # 同注)。
     prev_read: set[int] = set()
     while not stop.is_set():
         try:
@@ -233,7 +249,7 @@ def _sampler(root_pid: int, stop: threading.Event, peaks: dict[str, int],
             prev_read = read_pids
         except Exception:
             pass
-        stop.wait(interval_s)
+        stop.wait(_wait_s())
 
 
 def git_code_version(repo: Path) -> str:
@@ -281,7 +297,8 @@ def run_and_measure(cmd: list[str], *, source: str, segment: str,
     且量不到(有效采样不足或 smaps_rollup 读不到)时,rc 改写为 5(独立
     「未量到」码,#1868 P1-2 / P1-A:无证据即无话,量具自身失败 = 中止)。"""
     env = dict(os.environ, **(env_extra or {}))
-    interval = interval_s or sample_interval_s()
+    # interval_s 显式给定优先;否则 env 覆盖档,再否则 None = 自适应缺省。
+    interval = interval_s if interval_s is not None else sample_interval_s()
     peaks = {"anon_kb": 0, "dirty_kb": 0, "k3p_kb": 0, "rss_kb": 0,
              "hwm_kb": 0, "samples": 0, "proc_samples": 0,
              "rollup_seen": 0, "degraded": 0}
@@ -336,6 +353,7 @@ def run_and_measure(cmd: list[str], *, source: str, segment: str,
     if out_fh is not None:
         out_fh.close()
     elapsed = round(time.time() - t0, 1)
+    peaks["elapsed_s"] = elapsed   # 摘要行用真实墙钟(自适应周期下 samples×周期不再成立)
     # degraded(#1868 P1-2):采到进程但整轮一次 smaps_rollup 都没读到过 →
     # K3' 证据不全(只剩 RssAnon 兜底),预算 > 0 时判 rc=5。舜间读失败
     # 不算(见 _sampler 内注)。proc_samples 语义见 MIN_EFFECTIVE_SAMPLES
@@ -401,7 +419,7 @@ def main(argv: list[str] | None = None) -> int:
                    "无证据即无话,fail-closed #1868 P1-2/P1-A)")
     print(f"[mem_ticket] {args.source}/{args.segment} k3p={mb:.0f}MB "
           f"rss={peaks['rss_kb'] / 1024:.0f}MB budget={budget}MB "
-          f"rc={rc} elapsed={peaks['samples'] * interval:.1f}s"
+          f"rc={rc} elapsed={peaks.get('elapsed_s', 0):.1f}s"
           + verdict, flush=True)
     return rc
 
