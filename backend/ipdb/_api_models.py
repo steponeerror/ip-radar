@@ -439,7 +439,8 @@ class ScannedFileOut(_Out):
 
 
 class PoolRecycleOut(_Out):
-    """换池结果(applied 为真才尝试);attempted=False 时 mode 是当前池形态。"""
+    """换池结果(有池可换才尝试——attempted 反映这一点,不是「名单变
+    了」);attempted=False 或 rebuilt=False 时 mode 是当前池形态。"""
     attempted: bool
     rebuilt: bool
     mode: str                      # shared / key / none

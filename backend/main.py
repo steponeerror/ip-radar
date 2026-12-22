@@ -2504,7 +2504,11 @@ def _rescan_and_recycle_locked() -> dict:
         try:
             pool = _batch_pool.recycle_pools()
         except Exception as e:
-            pool = {"attempted": True, "rebuilt": False, "mode": "none",
+            # P2-4(review-1797-t4a-4):抛错时旧池还在用,mode 取当前池
+            # 形态,与 recycle_pools 自己的失败分支同口径。
+            pool = {"attempted": True, "rebuilt": False,
+                    "mode": _batch_pool._pools_mode(
+                        _batch_pool.get_pool(), _batch_pool.get_key_pool()),
                     "reason": str(e)}
         # 只取契约四键(_batch_pool 的 n/m/layout_source 是内部读数,
         # 不进接口契约;RescanResultOut.pool 照 design-T4 §E 定形)。
@@ -2576,6 +2580,52 @@ async def rescan_sources_route():
     return await asyncio.to_thread(_rescan_and_recycle)
 
 
+class _RemovalRejected(Exception):
+    """DELETE 移除被跨文件约束拒绝的内部信号(reason 透传给接口的 409
+    detail,与前端 T4a-4b 的 P1-1 契约字段一致)。"""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _remove_data_source_locked(name: str) -> dict:
+    """移除数据目录源的同步主体,路由只 asyncio.to_thread 一次(P0-1
+    review-1797-t4a-4:锁段绝不上事件循环线程——循环线程等锁会让重叠
+    的 DELETE 死锁、让在飞的 POST 重扫冻结整个循环)。拿锁后对源再核
+    一次存在性与 declared_in(P2-5:等锁期间注册表可能已被别的重扫顶
+    替);orig 已不在盘上就跳过搬文件直接重扫(P2-1:源文件被手工删掉
+    时不再是 500,而是走重扫标 removed);搬走后的重扫抛错先放回再抛,
+    不留「注册表说有、盘上没有」的半残态。拒绝时抛 _RemovalRejected,
+    由路由转 409 source_not_removable。"""
+    with _RESCAN_LOCK:
+        src = _ipdb_registry.find_source(name)
+        if src is None:
+            raise ApiError(ErrorCode.source_not_found,
+                           f"unknown source: {name}")
+        if getattr(src, "declared_in", None) != "data":
+            raise ApiError(
+                ErrorCode.source_not_removable,
+                f"source {name} is not a data-dir declaration; "
+                "nothing to remove")
+        from ipdb._declarations import move_data_source_aside
+        orig = Path(getattr(src, "declaration_path", ""))
+        data_dir = _ipdb_registry._paths.data_dir()
+        aside = (move_data_source_aside(orig, data_dir)
+                 if orig.exists() else None)
+        try:
+            result = _rescan_and_recycle_locked()
+        except BaseException:
+            if aside is not None:
+                os.replace(aside, orig)   # 放回再抛,盘上不留半残状态
+            raise
+        if not result["applied"] and result.get("not_applied_reason"):
+            if aside is not None:
+                os.replace(aside, orig)   # 放回,盘上不留半残状态
+            raise _RemovalRejected(result["not_applied_reason"])
+        return result
+
+
 @app.delete("/api/sources/{name}", response_model=RescanResultOut,
             dependencies=[*_ADMIN_DEPS],
             responses={**_ERRS_422_500,
@@ -2589,27 +2639,15 @@ async def remove_data_source_route(name: str):
     下次重启又会被扫进来,所以「移除」必须动盘。跨文件约束不过 →
     文件放回原处、回 409 带原因,盘上不留「重启起不来」的状态。
     一个 .py 文件多个源时搬走整个文件,同文件源一并移除。清盘(删
-    原始数据与库)是 T5,这里不碰。"""
-    src = _ipdb_registry.find_source(name)
-    if src is None:
-        raise ApiError(ErrorCode.source_not_found, f"unknown source: {name}")
-    if getattr(src, "declared_in", None) != "data":
+    原始数据与库)是 T5,这里不碰。锁段整体在 to_thread 线程里跑
+    (P0-1 review-1797-t4a-4),拒绝经 _RemovalRejected 带 409。"""
+    try:
+        return await asyncio.to_thread(_remove_data_source_locked, name)
+    except _RemovalRejected as e:
         raise ApiError(
             ErrorCode.source_not_removable,
-            f"source {name} is not a data-dir declaration; nothing to remove")
-    from ipdb._declarations import move_data_source_aside
-    orig = Path(getattr(src, "declaration_path", ""))
-    data_dir = _ipdb_registry._paths.data_dir()
-    with _RESCAN_LOCK:
-        aside = await asyncio.to_thread(move_data_source_aside, orig, data_dir)
-        result = await asyncio.to_thread(_rescan_and_recycle_locked)
-        if not result["applied"] and result.get("not_applied_reason"):
-            os.replace(aside, orig)   # 放回,盘上不留半残状态
-            raise ApiError(
-                ErrorCode.source_not_removable,
-                f"removal of {name} rejected; declaration file restored",
-                detail=result["not_applied_reason"])
-    return result
+            f"removal of {name} rejected; declaration file restored",
+            detail=e.reason)
 
 
 @app.patch("/api/sources/{name}", response_model=SourceInfoOut,

@@ -6,8 +6,10 @@ manager / default 用 monkeypatch 桩,不真下载;共享派生表每条用例
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -343,6 +345,30 @@ def test_cross_file_constraint_aborts_batch(env):
     assert dict(_lo.LINEAGE_ANCHORS) == anchors_before
 
 
+def test_cross_file_abort_keeps_py_module_loaded(env):
+    """P2-2(review-1797-t4a-4):整批不生效时 .py 源的模块也留在
+    sys.modules 与 _OUR_DATA_MODULES——模块回收只发生在派生表提交点
+    之后(T4a-3 二审的挪位,本用例钉住新位置)。"""
+    data_root, default, stub = env
+    a = data_root / "sources.d" / "a.yaml"
+    a.write_text(VALID_YAML, encoding="utf-8")
+    py = data_root / "sources.d" / "rescan_go.py"
+    py.write_text(PY_SOURCE_MODULE, encoding="utf-8")
+    b = data_root / "sources.d" / "b.yaml"
+    b.write_text(_yaml("sample_b", "sample_b.txt",
+                       **{"parser: ip_list":
+                          "parser: ip_list\nrepublishes: [sample_a]"}),
+                 encoding="utf-8")
+    reg.rescan_data_sources()
+    modname = "ipdb._sources._data_rescan_go"
+    assert modname in sys.modules and modname in decl._OUR_DATA_MODULES
+    a.unlink()
+    result = reg.rescan_data_sources()
+    assert result["applied"] is False
+    assert modname in sys.modules
+    assert modname in decl._OUR_DATA_MODULES
+
+
 # ── 18. 同名顶替 ────────────────────────────────────────────────────
 
 def test_same_name_supersede(env):
@@ -527,7 +553,73 @@ def test_api_delete_cross_file_constraint_restores(api_env,
     assert r.status_code == 409
     assert r.json()["error"]["code"] == "source_not_removable"
     assert a.exists()   # 文件放回了
-    assert "detail" in r.json()["error"]
+    detail = r.json()["error"]["detail"]
+    assert detail and "sample_b" in detail   # P2-3:原因非空且点名冲突源
+
+
+def test_api_recycle_error_returns_200_not_rebuilt(api_env, client_as_admin,
+                                                   monkeypatch):
+    """P2-3(review-1797-t4a-4):recycle_pools 抛错仍回 200,旧池不动,
+    pool.rebuilt 为假、reason 带原因、mode 取当前池形态。"""
+    import ipdb._batch_pool as bp
+    data_root, default, stub, recycle_calls = api_env
+
+    def _boom():
+        raise RuntimeError("pool boom")
+
+    monkeypatch.setattr(bp, "recycle_pools", _boom)
+    (data_root / "sources.d" / "a.yaml").write_text(VALID_YAML,
+                                                    encoding="utf-8")
+    r = client_as_admin.post("/api/sources/rescan")
+    assert r.status_code == 200
+    pool = r.json()["pool"]
+    assert pool == {"attempted": True, "rebuilt": False, "mode": "none",
+                    "reason": "pool boom"}
+
+
+def test_api_delete_missing_file_rescans_removed(api_env, client_as_admin):
+    """P2-1(review-1797-t4a-4):源文件已被手工删掉时 DELETE 不再 500,
+    跳过搬文件直接重扫,注册表项标 removed。"""
+    data_root, default, stub, recycle_calls = api_env
+    p = data_root / "sources.d" / "a.yaml"
+    p.write_text(VALID_YAML, encoding="utf-8")
+    client_as_admin.post("/api/sources/rescan")
+    p.unlink()
+    r = client_as_admin.delete("/api/sources/sample_a")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["applied"] is True
+    entry = next(f for f in body["files"] if f["name"] == "sample_a")
+    assert entry["status"] == "removed"
+    lst = client_as_admin.get("/api/sources").json()
+    assert not any(s["name"] == "sample_a" for s in lst)
+
+
+def test_api_delete_lock_not_on_event_loop_thread(api_env, monkeypatch):
+    """P0-1(review-1797-t4a-4)回归:DELETE 的锁段必须在 to_thread 线程里
+    拿锁,不许在事件循环线程上 acquire——两个 DELETE 重叠时循环线程堵在
+    acquire,先到者的续体排不回循环,整服务死锁。锁替身记录拿锁线程,
+    断言它不是调用线程(即循环线程)。"""
+    import main
+    data_root, default, stub, recycle_calls = api_env
+    (data_root / "sources.d" / "a.yaml").write_text(VALID_YAML,
+                                                    encoding="utf-8")
+    reg.rescan_data_sources()
+    holders: list[int] = []
+
+    class _RecordingLock:
+        def __enter__(self):
+            holders.append(threading.get_ident())
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(main, "_RESCAN_LOCK", _RecordingLock())
+    loop_tid = threading.get_ident()
+    asyncio.run(main.remove_data_source_route("sample_a"))
+    assert holders, "lock was never acquired"
+    assert holders[0] != loop_tid
 
 
 def test_api_demo_hidden_404(monkeypatch, tmp_path, no_background_startup):
