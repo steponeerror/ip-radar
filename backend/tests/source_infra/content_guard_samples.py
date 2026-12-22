@@ -33,7 +33,7 @@ def _mirror_dir() -> Path:
 MIRROR_DIR = _mirror_dir()
 EXPECTED_JSON = Path(__file__).with_name("content_guard_expected.json")
 
-# (模块名,镜像文件名或 None,是否带缩水守卫读旧文件)。镜像缺件的 3 个源
+# (模块名,镜像文件名或 None,是否带缩水守卫读旧文件)。镜像缺件的源
 # (offensive_agency / malwarebazaar / netapi)只有构造样本,覆盖最薄,
 # 报告写明(任务书 §3.7)。
 SOURCE_SPECS = {
