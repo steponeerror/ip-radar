@@ -88,5 +88,9 @@ def test_sampled_ok_new_criterion():
     assert not mem_pool_survey.sampled_ok({"proc_samples": 0, "rebuild_rows": 3})
     assert not mem_pool_survey.sampled_ok({"proc_samples": 5, "rebuild_rows": 0})
     assert not mem_pool_survey.sampled_ok({"proc_samples": 0})
+    # 第六轮 P2-3:重建命令自身失败(守卫拒 rc=1)不算有效读数
+    assert not mem_pool_survey.sampled_ok({"proc_samples": 4, "rebuild_rows": None, "child_rc": 1})
+    assert mem_pool_survey.sampled_ok({"proc_samples": 4, "rebuild_rows": 3, "child_rc": 0})
+    assert mem_pool_survey.sampled_ok({"proc_samples": 1, "rebuild_rows": 3, "child_rc": None})
     assert mem_pool_survey.sampled_ok({"elapsed_s": 1.5})
     assert not mem_pool_survey.sampled_ok({"elapsed_s": 0.3})

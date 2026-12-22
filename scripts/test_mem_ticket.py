@@ -11,8 +11,9 @@
 - 真进程测量:子进程分配已知内存,量到的 K3' 峰在容差内;超预算以
   独立退出码 4 结束(rc=4 与哨兵红的 rc=1 分开),小票 JSON 字段齐全、
   over 与 budget 记账一致;量不到(重建子进程未被读到 / degraded)以
-  独立退出码 5 结束,预算 0 时不判(#1868 P1-2);根(外壳)采样一律
-  不算证据,只有外壳没子进程时判 rc=5(#1868 P1-A);不传 --stdout-file
+  独立退出码 5 结束,预算 0 时不判(#1868 P1-2);非 shell 进程(comm 属
+  {bash, sh, dash, zsh, ash} 的不算)被读到 ≥1 次即量到(#1868 第五/六轮
+  判据);不传 --stdout-file
   时被测命令 stdout 继承调用方(#1868 P1-1,哨兵 20/20 报告要进物化日志)。
 - 时长矩阵(#1868 第五轮判据,所有者裁):量到 = 重建子进程被读到
   ≥1 次,进程活多久不进判据——0.1 / 0.15 / 0.2 / 0.3 / 0.6 / 0.9 /
@@ -104,7 +105,7 @@ def test_budget_env_non_integer_exits_with_message(monkeypatch):
 
 def test_gate_rc_unmeasured_fails_closed():
     """量不到 = 独立码 5(#1868 P1-2 / 第五轮判据):子进程未被读到过
-    (proc_samples < 1,根/外壳采样不算)或 degraded 都判红;超预算 =
+    (proc_samples < 1,非 shell 进程没被读到)或 degraded 都判红;超预算 =
     证据子进程 VmHWM > 预算 → 4(与轮数无关);预算 0(关闸/普查)不判,
     rc 原样透传。"""
     g = mem_ticket._gate_rc
@@ -157,8 +158,8 @@ _ALLOC_CHILD = (
 def _run_ticket(tmp_path: Path, budget_mb: int | None,
                 inner: str | None = None,
                 extra_env: dict[str, str] | None = None) -> tuple[int, dict]:
-    """生产调用形状:根 = 外壳 bash,工作面 = 子进程(#1868 第五轮判据:
-    根采样不算证据,直接把工作进程当根会测不到)。"""
+    """生产调用形状:根 = 外壳 bash,工作面 = 子进程(#1868 第五/六轮判据:
+    非 shell 进程被读到 ≥1 次即算证据,直接把工作进程当根也测得到)。"""
     out = tmp_path / "ticket.json"
     cmd = [sys.executable, str(SCRIPT), "--source", "fixture",
            "--segment", "driver", "--out", str(out)]

@@ -178,11 +178,17 @@
   `IP_RADAR_MEM_BUDGET_MB` 可整体覆盖
   (0 = 关闸,全池普查量读数用)。存量越线源经所有者裁决才进超线清单
   (`scripts/mem_ticket.py` `LIMITS`,显式写当前峰值向上取整,只许变小
-  不许调高;新源不进表,越线 = 改建库方式或另裁)。现读高于线的源每次
-  物化都会被拒(rc=4):清单两源现读高于清单值(phishdestroy K3' 1498 >
-  1290、phishing_database 1484 > 1175,12-23 重测,向上取整 1498 /
-  1485),另三源超缺省线(smet_nrd 1098 / iptoasn 724 / rir_org 503(K3';VmHWM 515,12-23 第五轮 copy_raw 修后兜底密采)> 500;iptoasn 为 12-23 密采复测值,原 0.5s 读数 700 漏短峰)——清单值改按 K3' 口径与新越线源
-  处置均待人裁(#1868 P2-4/P2-5;全池读数见文档仓
+  不许调高;新源不进表,越线 = 改建库方式或另裁)。现读高于线的源(VmHWM
+  判线,≥ 500 MB,#1868 第六轮 P1 重判;K3′ 照量照记只进台账)每次
+  物化都会被拒(rc=4),共 9 源:phishing_database 1764、phishdestroy
+  1684、dbip_city 1480、smet_nrd 1232、iptoasn 973、geolite_city 801、
+  urlhaus 680(#1865 第②步合入后 master 重测)、netapi_domains 666、
+  rir_org 515(12-23 第五轮 copy_raw 修后兜底密采;全路径下限约 738 MB,
+  首轮 VmHWM 755496 kB,待全路径复测确认)。其中 phishdestroy /
+  phishing_database / netapi_domains / urlhaus / geolite_city 五源取自
+  首轮 survey.jsonl,未修后重测;iptoasn 为 12-23 密采复测,原 0.5s
+  读数 700 漏短峰。LIMITS 清单值改按 VmHWM 口径与新越线源处置均待人裁
+  (#1868 第六轮 P1;全池读数见文档仓
   `reports/2026-12-22-mem-budget/pool-table-1868.md`)。RSS 照量照记只进台账(硬线口径不动);
   全池台账 = 文档仓 `reports/2026-12-22-mem-budget/pool-table-1868.md`,
   每批加源收尾重跑。上一条 1975 MB 硬线条文不动,两条并列。

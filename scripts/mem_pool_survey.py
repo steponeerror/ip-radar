@@ -79,10 +79,15 @@ def rebuild_rows_of(log_path) -> int | None:
 
 
 def sampled_ok(r: dict) -> bool:
-    """有效读数判据(#1868 第五轮判据 + 第四轮 P1-D):重建子进程被读到
-    ≥1 次(根/外壳采样一律不算;旧记录退回 elapsed ≥1s)且重建行数 > 0;
-    0 行 = 数据面没建任何键,量到也只是空进程的内存,不进覆盖数。"""
+    """有效读数判据(#1868 第五轮判据 + 第四轮 P1-D + 第六轮 P2-3):重建
+    进程(非 shell,comm 属 shell 的不算)被读到 ≥1 次(旧记录退回
+    elapsed ≥1s)、重建行数 > 0、且重建命令自身成功(child_rc 不是 0 也
+    不是 None 的 = 守卫拒 / 命令失败,读到的内存只是失败进程的,不进
+    覆盖数);0 行 = 数据面没建任何键,量到也只是空进程的内存。"""
     if r.get("rebuild_rows") == 0:
+        return False
+    child_rc = r.get("child_rc")
+    if child_rc is not None and child_rc != 0:
         return False
     if r.get("proc_samples") is not None:
         return r["proc_samples"] >= 1
@@ -316,12 +321,12 @@ def write_md(path: Path, recs: list) -> None:
     lines = [
         "# 全池物化内存峰值普查(mem_pool_survey,#1864)",
         "",
-        f"生成:{now()} · 判线数 K3' = 匿名页与私有脏页取大 + 共享脏页 · 预算线 500 MB · 原始日志与逐条记录同目录",
-        # 外壳读数注(#1868 第四轮 P2-5;第五轮判据下根/外壳采样不再进
+        f"生成:{now()} · 判线数 VmHWM = 内核常驻峰值(文件映射页算在内,#1868 第六轮口径;K3′ 照记只进台账) · 预算线 500 MB · 原始日志与逐条记录同目录",
+        # 外壳读数注(#1868 第四轮 P2-5;第五轮判据下 shell 采样不再进
         # 峰值与证据,新跑的记录不会再有这种行,旧记录仍见):全路径段的
         # 21/34 MB、rc=1 行是 materialize_source.sh 外壳 bash 的预算预读
         # 进程被量到,非重建段读数;真值看兜底列。
-        "「全路径 K3' ≈21 / RSS ≈34、rc=1」的行(仅旧记录)= materialize_source.sh 外壳 bash 的预算预读进程读数,非重建段;真值看兜底列(#1868 P2-5;第五轮判据下外壳采样不算,新记录无此行)。",
+        "「全路径 K3' ≈21 / RSS ≈34、rc=1」的行(仅旧记录)= materialize_source.sh 外壳 bash 的预算预读进程读数,非重建段;真值看兜底列(#1868 P2-5;第五轮判据下 shell 采样不算,新记录无此行)。",
         "",
         "| 源 | K3' MB | anon MB | 私有+共享脏页 MB | RSS MB | 口径 | 重建行 | 耗时 s | rc | 带键 | 时间 |",
         "|---|---:|---:|---:|---:|---|---:|---:|---:|---|---|",
@@ -345,7 +350,7 @@ def write_md(path: Path, recs: list) -> None:
         if r.get("k3p_kb") and r.get("rebuild_rows") == 0:
             note = "(重建 0 行,数据面守卫拒/空数据,量到也不计读数,#1868 第四轮 P1-D)"
         elif r.get("k3p_kb"):
-            note = "(采样欠证:重建子进程未被读到(根/外壳采样不算)或旧记录 elapsed<1s,#1868 第五轮判据/P1-A)"
+            note = "(未量:非 shell 重建进程未被读到(comm 属 shell 的不算)或旧记录 elapsed<1s,#1868 第五/六轮判据/P1-A)"
         lines.append(
             f"| {r['source']} | 未量{note} | - | - | - | {r['scope']} |"
             f" - | {r['rc']} | {'是' if r['has_keys'] else '否'} | {r['ts'][:16]} |")
