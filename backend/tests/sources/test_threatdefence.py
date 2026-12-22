@@ -328,26 +328,26 @@ class TestHarvestKeyReasons:
 
 class TestValidateContent:
     def test_valid_fixture_passes(self, tmp_path):
-        assert _write(tmp_path).validate_content(SAMPLE) is None
+        assert _write(tmp_path).validate_content(SAMPLE.splitlines()) is None
 
     def test_html_error_page_rejected(self, tmp_path):
         src = _write(tmp_path)
-        reason = src.validate_content("<!doctype html><html>oops</html>")
+        reason = src.validate_content("<!doctype html><html>oops</html>".splitlines())
         assert reason == "HTML error page"
 
     def test_empty_rejected(self, tmp_path):
         src = _write(tmp_path)
-        assert src.validate_content("") == "Empty response"
+        assert src.validate_content([]) == "Empty response"
 
     def test_missing_columns_rejected(self, tmp_path):
         src = _write(tmp_path)
-        reason = src.validate_content("kind,indicator\nipv4,203.0.113.9\n")
+        reason = src.validate_content("kind,indicator\nipv4,203.0.113.9\n".splitlines())
         assert reason is not None and "threatdefence:" in reason
 
     def test_no_record_shaped_row_rejected(self, tmp_path):
         src = _write(tmp_path)
         reason = src.validate_content(
-            HEADER + "\nstring,just-a-marker\nfile_path,C:\\x\n")
+            (HEADER + "\nstring,just-a-marker\nfile_path,C:\\x\n").splitlines())
         assert reason is not None and "no record-shaped row" in reason
 
 

@@ -144,8 +144,8 @@ def test_reportedip_content_guard_accepts_v6_only_body(tmp_path):
     s = ReportedIPSource(data_dir=tmp_path)
     v6_only = ('ip,confidence,categories,last_reported\n'
                '2a06:6440:0:2c94::1,100,"31","2026-07-07 05:08:37"\n')
-    assert s.validate_content(v6_only) is None
+    assert s.validate_content(v6_only.splitlines()) is None
     junk = ('ip,confidence,categories,last_reported\n'
             'not-an-ip,100,"31","2026-07-07 05:08:37"\n')
-    assert s.validate_content(junk) == "no record-shaped row"
-    assert s.validate_content(SAMPLE) is None
+    assert s.validate_content(junk.splitlines()) == "no record-shaped row"
+    assert s.validate_content(SAMPLE.splitlines()) is None

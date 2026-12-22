@@ -59,15 +59,15 @@ class BruteforceSource(Source):
     # (704-pr3bprime/work-log-impl.md 对拍表)。
     rebuild_write_mode = "batched"
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1164 形状守卫(#1281 起循环骨架收在
         ``_source_base._scan_until_record``):至少一行是「合法 IPv4
         (# 后任意)」——与本类 harvest() 的行口径一致,只扫一遍、
         认出首条即过,不重跑解析;探针谓词留在本源。"""
-        reason = super().validate_content(text)
+        reason = super().validate_content(lines)
         if reason is not None:
             return reason
-        return _scan_until_record(text.splitlines(), _is_record_line,
+        return _scan_until_record(lines, _is_record_line,
                                   "no record-shaped line")
 
     def harvest(self):

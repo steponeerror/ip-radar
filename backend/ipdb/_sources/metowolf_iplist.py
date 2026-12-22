@@ -47,15 +47,15 @@ class MetowolfIplistSource(Source):
     # 读数:docs/reports/2026-12-19-1443-dedup-roster/readings.md
     intern_payloads = False
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1164 形状守卫(#1281 起循环骨架收在
         ``_source_base._scan_until_record``):至少一行是可解析的网络
         (CIDR 或裸地址,strict=False,与 harvest() 同口径);认出首条
         即过,探针谓词留在本源。"""
-        reason = super().validate_content(text)
+        reason = super().validate_content(lines)
         if reason is not None:
             return reason
-        return _scan_until_record(text.splitlines(), _is_record_line,
+        return _scan_until_record(lines, _is_record_line,
                                   "no record-shaped line")
 
     def harvest(self) -> Iterator[tuple[str, Evidence]]:
