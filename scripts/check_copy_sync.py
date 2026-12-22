@@ -476,6 +476,9 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
              "text": "Rescan",
              "fix": "英文手册引用重新扫描按钮须用 locale 原词(#1837 T6 接续)"},
+            {"path": ".pi/skills/add-intel-source/SKILL.md", "policy": "literal",
+             "from": "en", "text": "Rescan",
+             "fix": "加源技能 Route A 第 3 步引用重新扫描按钮须用 locale 原词(#1860)"},
         ],
     },
     {
@@ -493,6 +496,9 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
              "text": "Remove",
              "fix": "英文手册引用移除按钮须用 locale 原词(#1837 T6 接续)"},
+            {"path": ".pi/skills/add-intel-source/SKILL.md", "policy": "literal",
+             "from": "en", "text": "Remove",
+             "fix": "加源技能引用移除按钮须用 locale 原词(#1860)"},
         ],
     },
     {
@@ -594,6 +600,9 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
              "text": "Added",
              "fix": "英文手册引用面板新增状态须用 locale 原词(#1837 T6 接续)"},
+            {"path": ".pi/skills/add-intel-source/SKILL.md", "policy": "literal",
+             "from": "en", "text": "Added",
+             "fix": "加源技能 Route A 第 3 步引用面板新增状态须用 locale 原词(#1860)"},
         ],
     },
     {
@@ -1235,6 +1244,9 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
              "text": "All sources",
              "fix": "英文手册 API Keys 节的 All sources 开关转述需仍含现开关名"},
+            {"path": ".pi/skills/add-intel-source/SKILL.md", "policy": "literal",
+             "from": "en", "text": "All sources",
+             "fix": "加源技能 Route A 第 4 步转述「全部源」开关须用 locale 原词(#1860)"},
         ],
     },
     # #1837 第三轮(review-1837-r2 P2-15):手册 §8 第四条转述换池失败
