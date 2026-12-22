@@ -21,7 +21,7 @@ required." — attribution NOT required, so this source does NOT join
 CSV_ATTRIBUTION (same call as the domain face).
 
 Classification: ``blacklist`` (first source in the hash × blacklist cell —
-existing hash-key sources all carry ``malware``; the domain face is
+no existing hash-key source lands in ``blacklist``; the domain face is
 blacklist with the same reasoning: generic curated blocklist, upstream
 gives no per-row category and its methodology is unpublished, the feed's
 own name is the only label). ``verdict = "malicious"`` (every row is an
