@@ -256,7 +256,7 @@ omissions`:保留多少行——是解析保留数,不等于入库数,噪声闸�
 
 运行期加减只对**数据目录** `sources.d/` 开放(容器里是数据卷
 `ipradar-data` 里的 `/app/data/sources.d/`,不走 docker 的开发机是
-`backend/data/sources.d/`;目录要自己建,容器用户 uid 10001 要能写)。
+`backend/data/sources.d/`;目录要自己建,容器用户 uid 10001 要能写)。只有 docker 的机器上,建目录与放文件两条命令在 compose 项目目录执行:`docker compose exec ipradar mkdir -p /app/data/sources.d` 与 `docker compose cp <本机yaml> ipradar:/app/data/sources.d/<文件名>`(实测 abc5ef3a,#1837)。
 数据目录是叠加,不替换仓内源;数据目录里的源一律按**私源**处理,匿名
 查询与 key 的缺省集合都不带它,要在管理台 API Keys 里先关掉那把 key
 的「全部源」开关(关掉才出现逐源勾选框,且关掉后这把 key 的源清单
