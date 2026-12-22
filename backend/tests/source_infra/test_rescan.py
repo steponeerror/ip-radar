@@ -375,6 +375,30 @@ def test_cross_file_abort_keeps_py_module_loaded(env):
 
 # ── 18. 同名顶替 ────────────────────────────────────────────────────
 
+# ── #1846:republishes 引用未登记源名按文件记 ERR 跳过,其余源照常
+
+def test_republishes_unknown_name_skipped_at_rescan(env):
+    """#1846:数据目录声明 republishes 引用未登记源名在扫描期按文件
+    记 ERR 跳过(同批其余源照常应用),不留到 _lineage_anchor_table
+    炸整批。"""
+    data_root, default, stub = env
+    (data_root / "sources.d" / "a.yaml").write_text(VALID_YAML,
+                                                    encoding="utf-8")
+    (data_root / "sources.d" / "b.yaml").write_text(
+        _yaml("sample_b", "sample_b.txt",
+              **{"parser: ip_list":
+                 "parser: ip_list\nrepublishes: [ghost_src]"}),
+        encoding="utf-8")
+    result = reg.rescan_data_sources()
+    assert result["applied"] is True
+    assert _data_source(default, "sample_a") is not None
+    assert _data_source(default, "sample_b") is None
+    entry = next(f for f in result["files"]
+                 if f["file"] == "sources.d/b.yaml")
+    assert entry["status"] == "error"
+    assert "ghost_src" in entry["reason"]
+
+
 def test_same_name_supersede(env):
     data_root, default, stub = env
     a = data_root / "sources.d" / "a.yaml"
