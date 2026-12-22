@@ -128,10 +128,6 @@ _BOOL_TRUE = frozenset({"1", "true", "yes", "y", "t"})
 _BOOL_FALSE = frozenset({"0", "false", "no", "n", "f"})
 _INT_RE = _re.compile(r"^-?[0-9]+$")          # 严格整数:1_0 / +7 / 全角不认
 _FLOAT_RE = _re.compile(r"^-?[0-9]+(\.[0-9]+)?$")   # 不带指数
-# 布尔字段 = Evidence 的六个 is_*(拼写固定,#1813 附录「和报告不一样」)。
-_BOOL_FIELDS = frozenset({"is_proxy", "is_hosting", "is_tor", "is_vpn",
-                          "is_anycast", "is_mobile"})
-_LIST_FIELDS = frozenset({"native_categories", "tags"})
 
 
 def _csv_opts(opts: dict) -> dict:
@@ -148,18 +144,18 @@ def _csv_opts(opts: dict) -> dict:
 
 
 def _csv_header_names(doc: dict) -> tuple[str, ...]:
-    """csv 列名全集的唯一出处:header 为真取 sample.input 里第
-    skip_lines 行(= 文件表头;review-1795-r2 P2-1:按 skip_lines 当
-    下标,不是永远首行),否则取 names。都没有 → 空元组(编译期
-    未映射列按 col_<列号> 命名)。"""
+    """csv 列名全集出处之一(header 为真取 sample.input 里第
+    skip_lines 行 = 文件表头,review-1795-r2 P2-1:按 skip_lines 当
+    下标,不是永远首行;否则取 names;都没有 → 空元组)。切格与
+    去 BOM 与运行时同走 _header_cells(P2-4:样例带 BOM 时校验期和
+    运行期不再对列名各说各话)。"""
     opts = _csv_opts(doc.get("csv") or {})
     if opts["header"]:
         lines = (doc.get("sample") or {}).get("input", "").splitlines()
         skip = opts["skip_lines"]
         if skip >= len(lines):
             return ()
-        rows = _csv.reader([lines[skip]], delimiter=opts["delimiter"])
-        return tuple(c.strip() for c in next(rows, []) or [])
+        return tuple(_header_cells(lines[skip], opts["delimiter"]))
     names = opts.get("names") or ()
     return tuple(names)
 
@@ -197,20 +193,28 @@ def _header_cells(header_line: str, delim: str) -> list[str]:
 
 
 def _bind_header(cells: list[str],
-                 declared_names: tuple) -> dict[str, int]:
+                 declared_names: tuple,
+                 *, from_names: bool = False) -> dict[str, int]:
     """表头格子 → 列名→列号对照(#1814 §3.2 纯函数,不依赖实例)。
-    三种错收集齐一次抛 RuntimeError:格子重复列名、格子像地址或网段
-    (文件可能没有表头,改 header: false)、声明的名字引用不在表头里。"""
+    三种错收集齐一次抛 RuntimeError:格子重复列名、格子像地址或网段、
+    声明的名字引用不在表头里。空格子不入对照也不查重(P2-9:报
+    「重复列名 ''」看不出是无名列)。from_names 为真时格子来自声明
+    的 names 而不是文件表头,地址样文案不再劝人改 header: false。"""
     bind: dict[str, int] = {}
     errs: list[str] = []
     for i, c in enumerate(cells):
+        if not c:
+            continue
         if c in bind:
             errs.append(f"表头重复列名 {c!r}(第 {bind[c] + 1} 列与"
                         f"第 {i + 1} 列)")
             continue
         if _parseable_ip(c):
-            errs.append(f"表头第 {i + 1} 列 {c!r} 像地址或网段——"
-                        "文件可能没有表头,改 header: false")
+            if from_names:
+                errs.append(f"names 第 {i + 1} 格 {c!r} 像地址或网段")
+            else:
+                errs.append(f"表头第 {i + 1} 列 {c!r} 像地址或网段——"
+                            "文件可能没有表头,改 header: false")
             continue
         bind[c] = i
     missing = [n for n in declared_names if n not in bind]
@@ -227,16 +231,84 @@ def _sample_bind(doc: dict) -> dict[str, int]:
     #1813 一致);运行时对照来自真文件表头,不经过这里。"""
     opts = doc.get("csv") or {}
     o = _csv_opts(opts)
+    # header:false 无 names 时声明里的引用全是列号,名字缺失核对只对
+    # 名字引用做(列号由下载期的 int_refs 全程存在检查负责,#1814)。
+    name_refs = tuple(r for r in _csv_col_refs(opts) if isinstance(r, str))
     if o["header"]:
         lines = (doc.get("sample") or {}).get("input", "").splitlines()
         line = lines[o["skip_lines"]] if o["skip_lines"] < len(lines) else ""
-        cells = _header_cells(line, o["delimiter"])
-    else:
-        cells = list(o.get("names") or ())
-    # header:false 无 names 时声明里的引用全是列号,名字缺失核对只对
-    # 名字引用做(列号由下载期的 int_refs 全程存在检查负责,#1814)。
-    return _bind_header(
-        cells, tuple(r for r in _csv_col_refs(opts) if isinstance(r, str)))
+        return _bind_from_source(line, o.get("names") or (),
+                                 o["delimiter"], name_refs)
+    return _bind_from_source(None, o.get("names") or (),
+                             o["delimiter"], name_refs)
+
+
+def _bind_from_source(header_line: str | None, names: tuple, delim: str,
+                      name_refs: tuple) -> dict[str, int]:
+    """表头对照唯一入口(P2-4:切格 → 查重的口径只有一份,样例对照、
+    真文件对照、下载期对照都经这里)。header 为真传 header_line
+    (第 skip_lines 行文本);为假传 None,用声明的 names。"""
+    if header_line is not None:
+        cells = _header_cells(header_line, delim)
+        return _bind_header(cells, name_refs)
+    return _bind_header(list(names or ()), name_refs, from_names=True)
+
+
+def _col_index(c, hdr: dict):
+    """列引用(列名或 0 起列号)→ 列号(P2-2:校验器、编译器、样例覆盖
+    检查共用,不许各算一遍——否则按列号写 values 时撞名校验漏报,
+    运行时后写盖先写)。对照表 hdr 每次从当前文档的表头/names 算出
+    传入,不冻结列号(M2 评审的 M1 接缝:M2 的 _decl_bind 换表后直
+    接复用);列名不在表里取 None。"""
+    if isinstance(c, str):
+        return hdr.get(c)
+    if isinstance(c, int):
+        return c
+    return None
+
+
+def _col_keep_name(c, header_names: tuple[str, ...]) -> str | None:
+    """列引用 → 留档名(进 extra / 报错文案用的名字):表头名,越界时
+    col_<列号>(review-1813 P2-2 三处共用口径)。"""
+    if isinstance(c, str):
+        return c
+    if isinstance(c, int):
+        return header_names[c] if c < len(header_names) else f"col_{c}"
+    return None
+
+
+class _DeclCols:
+    """一次读文件建一次的列对照小记录(#1814 P2-3):对照表、列号 → 名、
+    名元组、已用列号集、min 门槛列号、逐映射换算结果——随对照表建一次,
+    parse_row 每行只查不再造。引用换算不了当场抛(校验期已挡,这里是
+    防线)。"""
+
+    __slots__ = ("bind", "inv", "names", "used", "min_idx", "plan",
+                 "ip_idx")
+
+    def __init__(self, name: str, bind: dict, ip_ref, maps, min_refs):
+        self.bind = bind
+        self.inv = {i: n for n, i in bind.items()}
+        self.names = tuple(n for _, n in sorted(bind.items()))
+        miss = [r for r in (ip_ref, *min_refs)
+                if _col_index(r, bind) is None]
+        if miss:
+            raise RuntimeError(
+                f"declared csv source {name}: 列引用 {miss} 不在表头对照里")
+        self.ip_idx = _col_index(ip_ref, bind)
+        plan = []
+        used = {self.ip_idx}
+        self.min_idx = {_col_index(r, bind) for r in min_refs}
+        for f, ref, run in maps:
+            idx = _col_index(ref, bind)
+            if idx is None:
+                raise RuntimeError(
+                    f"declared csv source {name}: 列引用 {ref!r} "
+                    "不在表头对照里")
+            plan.append((f, run, idx))
+            used.add(idx)
+        self.plan = tuple(plan)
+        self.used = frozenset(used)
 
 
 def _evidence_field_kinds() -> dict[str, str]:
@@ -266,6 +338,12 @@ def _evidence_field_kinds() -> dict[str, str]:
             kind = "str"
         out[f.name] = kind
     return out
+
+
+# 布尔 / 列表字段从同一张 kinds 表推(P2-5:不另抄表)。
+_FIELD_KINDS = _evidence_field_kinds()
+_BOOL_FIELDS = frozenset(f for f, k in _FIELD_KINDS.items() if k == "bool")
+_LIST_FIELDS = frozenset(f for f, k in _FIELD_KINDS.items() if k == "list")
 
 
 def _evidence_field_names() -> frozenset[str]:
@@ -767,6 +845,12 @@ def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset()
                 else frozenset()
             _validate_csv_opts(csv_opts, lines, err,
                                _csv_header_names(doc), ev_keys)
+            # P2-3:csv 下顶层 evidence 里的 extra 会被 parse_row 每行
+            # 整袋覆盖(比照 native_types 的存合约形,常量路径不放行)。
+            if isinstance(ev, dict) and "extra" in ev:
+                err("evidence.extra",
+                    "csv 下每行的 extra 由 columns 产出并整袋覆盖,"
+                    "常量 extra 会被静默盖掉,不许写")
         else:
             err("csv", f"要映射,拿到 {csv_opts!r}")
     if ip_opts is not None and parser != "ip_list":
@@ -928,14 +1012,15 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
         err(key_path, f"要 0 起列号或列名,拿到 {v!r}")
         return None
 
+    hdr = {n: i for i, n in enumerate(header_names)}
     ipc = col_ok("csv.ip_column", opts.get("ip_column"), required=True)
+    ipc_idx = _col_index(ipc, hdr) if ipc is not None else None
 
     field_names = _evidence_field_names()
     kinds = _evidence_field_kinds()
-    used_cols: set = set()          # 已被映射消耗的列(按名字或序号)
+    used_cols: set = set()          # 已被映射消耗的列(统一按列号,P2-2)
     extra_keys: dict[str, dict] = {}
     value_maps: list[tuple] = []    # (orig_key, table) 给 values 原值留档撞名检查
-    targets_seen: set = set()       # evidence 撞名检查用
 
     cols = opts.get("columns")
     if cols is not None and (not isinstance(cols, dict)):
@@ -974,9 +1059,6 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
                 err(f"csv.columns.{f}",
                     f"{f!r} 不是 Evidence 字段(目标必须是已知字段或 extra: 分组)")
                 return
-            if f in targets_seen:
-                pass   # 重复键已被拒绝重复键加载器挡住,这里不再可达
-            targets_seen.add(f)
             if f in evidence_keys:
                 err(f"csv.columns.{f}",
                     "与顶层 evidence 的键撞名(同一条证据写两次)")
@@ -986,11 +1068,19 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
                 err(f"csv.columns.{where}.{f}",
                     f"列名撞保留键 {_RESERVED_EXTRA_KEYS}")
             col_ok(f"csv.columns.{where}.{f}", c, required=True)
-            used_cols.add(c)
+            if not is_extra and kinds.get(f) == "list":
+                err(f"csv.columns.{where}.{f}",
+                    f"列表字段 {f} 必须写 split 拆分,不许整串存进列表槽")
+                return
+            used_cols.add(_col_index(c, hdr))
             return
         if isinstance(c, int):
             col_ok(f"csv.columns.{where}.{f}", c, required=True)
-            used_cols.add(c)
+            if not is_extra and kinds.get(f) == "list":
+                err(f"csv.columns.{where}.{f}",
+                    f"列表字段 {f} 必须写 split 拆分,不许整串存进列表槽")
+                return
+            used_cols.add(_col_index(c, hdr))
             return
         if not isinstance(c, dict):
             err(f"csv.columns.{where}.{f}",
@@ -1003,7 +1093,11 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
             return
         src = col_ok(f"csv.columns.{where}.{f}.from", c.get("from"),
                      required=True)
-        if src is not None and ipc is not None and src == ipc:
+        src_idx = _col_index(src, hdr) if src is not None else None
+        src_name = _col_keep_name(src, header_names) \
+            if src is not None else None
+        if src_idx is not None and ipc_idx is not None \
+                and src_idx == ipc_idx:
             err(f"csv.columns.{where}.{f}.from",
                 "ip_column 的列不许再当映射来源(同一格写两次)")
         extras = [k for k in c if k != "from"]
@@ -1012,6 +1106,10 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
                 f"from 之外最多再写一个选项,拿到 {extras}")
             return
         opt = extras[0] if extras else None
+        if not is_extra and opt != "split" and kinds.get(f) == "list":
+            err(f"csv.columns.{where}.{f}",
+                f"列表字段 {f} 必须写 split 拆分,不许整串存进列表槽")
+            return
         if opt == "type":
             if not is_extra:
                 err(f"csv.columns.{where}.{f}.type",
@@ -1027,7 +1125,11 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
                 err(f"csv.columns.{where}.{f}.split",
                     f"要非空字符串分隔符,拿到 {c['split']!r}")
         elif opt == "values":
-            if not is_extra and f not in _VALUES_TARGETS:
+            if is_extra:
+                err(f"csv.columns.{where}.{f}.values",
+                    "values 只用于顶层 verdict / classification_type,"
+                    "不许写在 extra 分组键上")
+            elif f not in _VALUES_TARGETS:
                 err(f"csv.columns.{where}.{f}.values",
                     f"values 只用于 {'/'.join(sorted(_VALUES_TARGETS))}")
             table = c["values"]
@@ -1043,23 +1145,30 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
                 if not isinstance(tv, str) or tv not in closed:
                     err(f"csv.columns.{where}.{f}.values",
                         f"目标值 {tv!r} 不在 {f} 的闭集里")
-            if src is not None:
-                orig = src if isinstance(src, str) else \
-                    f"col_{src}"   # 无 names 时按列号留档
-                value_maps.append((orig, set(table)))
+            if src_idx is not None:
+                value_maps.append((src_name, set(table)))
         elif opt == "date":
-            if not is_extra and f not in _DATE_TARGETS:
+            if is_extra:
+                err(f"csv.columns.{where}.{f}.date",
+                    "date 只用于顶层 first_seen / last_seen / "
+                    "domain_reg_date,不许写在 extra 分组键上")
+            elif f not in _DATE_TARGETS:
                 err(f"csv.columns.{where}.{f}.date",
                     f"date 只用于 {'/'.join(sorted(_DATE_TARGETS))}")
             if not isinstance(c["date"], str) or not c["date"]:
                 err(f"csv.columns.{where}.{f}.date",
                     f"要 strptime 格式串或 epoch/epoch_ms,拿到 {c['date']!r}")
         elif opt == "min":
+            if is_extra:
+                pass   # extra 数值键也可设门槛,执行器写 extra 袋
+            elif kinds.get(f) != "int":
+                err(f"csv.columns.{where}.{f}.min",
+                    f"min 只用于整数目标,拿到 {f!r}")
             if not _is_int(c["min"]):
                 err(f"csv.columns.{where}.{f}.min",
                     f"要整数门槛,拿到 {c['min']!r}")
-        if src is not None:
-            used_cols.add(src)
+        if src_idx is not None:
+            used_cols.add(src_idx)
 
     if isinstance(cols, dict):
         for f, c in cols.items():
@@ -1085,14 +1194,18 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
             err(f"csv.columns.extra.{orig}",
                 f"values 映射会自动把列原文留到 extra.{orig},与显式 extra 键撞名")
 
+    # values 映射不受 unmapped 影响、keep 缺省下没映射的列也进 extra:
+    # 两路的列名都撞保留键一律报错(P2-2 顺带:不挂在 unmapped 之下)。
+    for hn in header_names:
+        if hn in _RESERVED_EXTRA_KEYS:
+            err("csv.columns",
+                f"列名 {hn!r} 撞 extra 保留键 {_RESERVED_EXTRA_KEYS}")
     # 没映射的列(unmapped: keep 缺省)按原列名进 extra:与显式 extra
-    # 键撞名、任何列名撞保留键,都报错。
+    # 键撞名报错(按列号比,P2-2)。
     if o["unmapped"] == "keep":
         for hn in header_names:
-            if hn in _RESERVED_EXTRA_KEYS:
-                err("csv.columns",
-                    f"列名 {hn!r} 撞 extra 保留键 {_RESERVED_EXTRA_KEYS}")
-            if hn not in used_cols and hn != ipc \
+            i = hdr.get(hn)
+            if i is not None and i not in used_cols and i != ipc_idx \
                     and hn in extra_keys:
                 err(f"csv.columns.extra.{hn}",
                     f"没映射的列 {hn!r} 会按原列名进 extra,与显式 extra 键撞名")
@@ -1159,14 +1272,6 @@ def _compile_csv_parse(opts: dict):
         if st is not None:
             st.setdefault(f, [0, 0])[1] += 1
 
-    def colname(self, ref):
-        """列引用 → 展示名:名字原样;列号查对照表反向,查不到按
-        col_<列号>(#1813 同款命名)。"""
-        if isinstance(ref, str):
-            return ref
-        bind = self._decl_bind or {}
-        inv = {i: n for n, i in bind.items()}
-        return inv.get(ref, f"col_{ref}")
     cols = opts.get("columns") or {}
     extra_group = cols.get("extra") if isinstance(cols.get("extra"), dict) \
         else {}
@@ -1213,16 +1318,14 @@ def _compile_csv_parse(opts: dict):
         except (ValueError, TypeError, OverflowError, OSError):
             return None
 
-    # 编译期把每条映射定死成 (目标, 列序号, 执行器);列名 → 序号失败
-    # 不会发生(校验器已查列名在全集里)。执行器签名 run(self, v, out,
-    # xout):out 收顶层键对,xout 收 extra 键对;返回 "DROP_ROW" = 丢行
-    # (只有 min)。
-    # 编译期把每条映射定死成 (目标, 列引用, 执行器);列引用是名字的
-    # 在运行时经 _decl_bind 换成列号(#1814),列号引用原样用。执行器
-    # 签名 run(self, v, out, xout):out 收顶层键对,xout 收 extra 键对;
+    # 编译期只把每条映射定死成 (目标, 列引用, 执行器)(M2 形状,评审
+    # M1 接缝:列号不冻结);列引用在每次读文件对照建好时由 parse_row
+    # 经 _col_index 换算(P2-3:每对照换算一次,不每行重算)。执行器
+    # 签名 run(self, v, out, xout):out 收顶层键对，xout 收 extra 键对；
     # 返回 "DROP_ROW" = 丢行(只有 min)。
     maps: list = []
     used_refs: set = set()
+    min_refs: set = set()   # min 执行器的列引用:空格子也要过门槛(P1-1)
 
     def build_exec(f: str, c, *, is_extra: bool):
         src = c if isinstance(c, (str, int)) else c.get("from")
@@ -1259,48 +1362,55 @@ def _compile_csv_parse(opts: dict):
         opt = next((k for k in c if k != "from"), None)
         if opt == "split":
             sep = c["split"]
+            extra = is_extra
 
-            def run_split(self, v, out, xout):
+            def run_split(self, v, out, xout, _extra=extra):
                 items = [t.strip() for t in v.split(sep) if t.strip()]
                 if items:
-                    out.append((f, items))
+                    (xout if _extra else out).append((f, items))
                 else:
                     omit_conv(self, f)
             return (f, src, run_split)
         if opt == "values":
             table = c["values"]
             # 用了 values 的映射自动把原文留在 extra.<原列名>;按列号写
-            # 且没有 names 时留到 extra.col_<列号>(#1813 §3);原列名
-            # 在运行时查对照表反向(#1814)。
+            # 且没有 names 时留到 extra.col_<列号>(#1813 §3);留档名
+            # 在运行时按真表头对照查(#1814,口径同 _col_keep_name)。
             is_verdict = f == "verdict"
+            extra = is_extra   # P2-1:extra 键写 extra 袋
 
-            def run_values(self, v, out, xout):
+            def run_values(self, v, out, xout, _extra=extra):
+                bag = xout if _extra else out
                 if v in table:
-                    out.append((f, table[v]))
+                    bag.append((f, table[v]))
                 else:
                     # 表外回落到顶层声明值(#1813 §4);原文留档。
-                    out.append((f, self.verdict if is_verdict
+                    bag.append((f, self.verdict if is_verdict
                                 else self.classification_type))
-                xout.append((colname(self, src), v))
+                xout.append((_col_keep_name(
+                    src, self._decl_cols.names), v))
             return (f, src, run_values)
         if opt == "date":
             fmt = c["date"]
+            extra = is_extra   # P2-1:extra 键写 extra 袋
 
-            def run_date(self, v, out, xout):
+            def run_date(self, v, out, xout, _extra=extra):
                 got = conv_date(fmt, v)
                 if got is not None:
-                    out.append((f, got))
+                    (xout if _extra else out).append((f, got))
                 else:
                     omit_conv(self, f)
             return (f, src, run_date)
         if opt == "min":
             gate = c["min"]
+            min_refs.add(src)   # 空格子也要过门槛(P1-1)
+            extra = is_extra
 
-            def run_min(self, v, out, xout):
+            def run_min(self, v, out, xout, _extra=extra):
                 n = conv("int", v)
                 if n is None or n < gate:
                     return "DROP_ROW"   # 存在但转不了整数或小于门槛 → 丢行
-                out.append((f, n))
+                (xout if _extra else out).append((f, n))
             return (f, src, run_min)
         # type: int/float/bool(只 extra 分组),或无选项的 extra 键
         kind = c.get("type", "raw") if is_extra else "raw"
@@ -1336,13 +1446,13 @@ def _compile_csv_parse(opts: dict):
             raise RuntimeError(
                 f"declared csv source {self.name}: 列名对照未建立"
                 "(先经 parse_raw / _member_rows 读真表头再喂行)")
-
-        def ridx(c):
-            return c if isinstance(c, int) else bind[c]
-
-        ip_idx = ridx(ip_ref)
-        raw_ip = row[ip_idx] if ip_idx is not None and ip_idx < len(row) \
-            else None
+        cols = getattr(self, "_decl_cols", None)
+        if cols is None or cols.bind is not bind:
+            # P2-3:随对照表换算一次(列号、留档名、已用列号、min 门槛),
+            # 换了文件换了对照才重建;直接被测试喂对照的实例也走到这里。
+            cols = _DeclCols(self.name, bind, ip_ref, maps, min_refs)
+            self._decl_cols = cols
+        raw_ip = row[cols.ip_idx] if cols.ip_idx < len(row) else None
         if raw_ip is None or not raw_ip.strip():
             return None
         out = {"_ip": raw_ip.strip(),
@@ -1354,16 +1464,18 @@ def _compile_csv_parse(opts: dict):
             out["reliability"] = self.reliability
         top: list = []
         xtra: list = []
-        used: set = {ip_idx}
-        for f, ref, run in maps:
-            idx = ridx(ref)
-            used.add(idx)
-            if idx >= len(row):
+        n = len(row)
+        for f, run, idx in cols.plan:
+            if idx >= n:
                 # 行太短:格子不存在 → 省略字段;min 门槛不设(#1813 §4
                 # min 三情形之一,与 T1 订正后的行太短语义一致)。
                 continue
             v = row[idx].strip()
             if v in empty:
+                if idx in cols.min_idx:
+                    # 空格子过不了 min 门槛 → 丢行(P1-1,宁少算);
+                    # 判在计数之前,丢掉的行不记省略。
+                    return None
                 st = self._decl_stats
                 if st is not None:
                     st.setdefault(f, [0, 0])[0] += 1   # 空格子省略(#1814)
@@ -1376,14 +1488,13 @@ def _compile_csv_parse(opts: dict):
         for k, val in xtra:
             extra_out[k] = val
         if keep_unmapped:
-            inv = {i: n for n, i in bind.items()}
             for i, v in enumerate(row):
-                if i in used:
+                if i in cols.used:
                     continue
                 v = v.strip()
                 if v in empty:
                     continue
-                extra_out[inv.get(i, f"col_{i}")] = v
+                extra_out[cols.inv.get(i, f"col_{i}")] = v
         if extra_out:
             out["extra"] = extra_out
         return out
@@ -1491,14 +1602,15 @@ def _compile(doc: dict, declared_in: str, path):
             r for r in col_refs if isinstance(r, int))
         attrs["_decl_bind"] = None
         attrs["_decl_stats"] = None
+        attrs["_decl_cols"] = None   # 随对照表的换算记录(P2-3,_DeclCols)
 
         def _bind_real_header(self) -> dict[str, int]:
             """读真表头、建列名 → 列号对照(#1814 §3.2):header 为真
             打开 self._path 跳过声明的 skip_lines 读一行;header 为假
             用声明的 names。出错抛 RuntimeError = 这次读文件不生效。"""
             if not self._decl_header:
-                return _bind_header(list(self._decl_names),
-                                    self._decl_name_refs)
+                return _bind_from_source(None, self._decl_names,
+                                         self.delimiter, self._decl_name_refs)
             with open(self._path, "r", encoding="utf-8") as f:
                 for _ in range(self._decl_skip_lines):
                     if f.readline() == "":
@@ -1508,14 +1620,17 @@ def _compile(doc: dict, declared_in: str, path):
                 raise RuntimeError(
                     f"declared csv source {self.name}: "
                     f"{self._path} 读不到表头行(文件不够一行)")
-            cells = _header_cells(line, self.delimiter)
-            return _bind_header(cells, self._decl_name_refs)
+            return _bind_from_source(line, self._decl_names,
+                                     self.delimiter, self._decl_name_refs)
 
         def _member_rows(self):
             # #1814 §3.1:member_networks 与 rebuild 都经基类
             # _member_rows 进来,两条读路径在开读前先把真表头对照建
             # 好;覆写不是生成器,出错当场抛,不用等到迭代;基类行读取
-            # 逻辑一字不改。
+            # 逻辑一字不改。限制(P2-10):对照表是实例级可变状态——
+            # 同一实例上先开的采样/迭代句柄读的是旧列序,对照表却已是
+            # 新的;今天不触发(仓内无声明源、采样面缺省关),T6 翻
+            # 采样缺省之前要改成按迭代传对照。
             self._decl_bind = _bind_real_header(self)
             return CsvSource._member_rows(self)
 
@@ -1537,83 +1652,101 @@ def _compile(doc: dict, declared_in: str, path):
                     raise RuntimeError(
                         f"declared csv source {self.name}: 响应里读不到"
                         "表头行(文件不够一行)")
-                bind = _bind_header(_header_cells(line, self.delimiter),
-                                    self._decl_name_refs)
+                bind = _bind_from_source(line, self._decl_names,
+                                         self.delimiter,
+                                         self._decl_name_refs)
             else:
-                bind = _bind_header(list(self._decl_names),
-                                    self._decl_name_refs)
+                bind = _bind_from_source(None, self._decl_names,
+                                         self.delimiter,
+                                         self._decl_name_refs)
             self._decl_bind = bind
-            inv = {i: n for n, i in bind.items()}
             omit: dict[str, list[int]] = {}
             self._decl_stats = omit
-            drops = {"ip_empty": 0, "ip_bad": 0, "min": 0}
-            issues: list[tuple] = []
-            issue_total = 0
-            kept = 0
-            ip_ref = opts["ip_column"]
-            idx = ip_ref if isinstance(ip_ref, int) else bind[ip_ref]
-            int_seen = {c: False for c in self._decl_int_refs}
-            start = skip + (1 if self._decl_header else 0)
-            for lineno in range(start + 1, len(lines) + 1):
-                # 行号从文件第一行起算(含跳过的行),明细里报的是真行号。
-                row = next(_csv.reader([lines[lineno - 1]],
-                                       delimiter=self.delimiter), [])
-                if not row:
-                    continue
-                for c in int_seen:
-                    if len(row) > c:
-                        int_seen[c] = True
-                raw_ip = row[idx] if idx < len(row) else None
-                if raw_ip is None or not raw_ip.strip():
-                    drops["ip_empty"] += 1
-                    problem = "ip_empty"
-                elif not _parseable_ip(raw_ip.strip()):
-                    drops["ip_bad"] += 1
-                    problem = "ip_bad"
-                elif self.parse_row(row) is None:
-                    drops["min"] += 1
-                    problem = "min"
-                else:
-                    kept += 1
-                    continue
-                issue_total += 1
-                if len(issues) < 20:
-                    issues.append((lineno, inv.get(idx, f"col_{idx}"),
-                                   raw_ip.strip() if raw_ip is not None
-                                   else "", problem))
-            errs: list[str] = []
-            if kept == 0:
-                errs.append(
-                    "zero rows kept from response (likely an error page "
-                    "or a header mismatch), not installing")
-            missing_int = [c for c, seen in int_seen.items() if not seen]
-            if missing_int:
-                errs.append(
-                    f"按列号声明的列在所有行里都不存在: {missing_int}")
-            if errs:
-                raise RuntimeError(
-                    f"declared csv source {self.name}: " + "; ".join(errs))
-            dropped = drops["ip_empty"] + drops["ip_bad"] + drops["min"]
-            field_omitted = sum(e + c for e, c in omit.values())
-            _log.info(
-                "declared csv rows: source=%s kept=%d dropped=%d "
-                "field_omitted=%d", self.name, kept, dropped, field_omitted)
-            _log.info(
-                "declared csv drops: source=%s ip_empty=%d ip_bad=%d "
-                "min=%d", self.name, drops["ip_empty"], drops["ip_bad"],
-                drops["min"])
-            if omit or issue_total > 20:
-                pairs = " ".join(
-                    f"{t}={e}/convert={c}"
-                    for t, (e, c) in sorted(omit.items()))
-                listed = " listed=20" if issue_total > 20 else ""
-                _log.info("declared csv omissions: source=%s %s%s",
-                          self.name, pairs, listed)
-            for lineno, col, value, problem in issues:
-                _log.warning(
-                    "declared csv row issue: source=%s line=%d column=%s "
-                    "value=%s problem=%s",
-                    self.name, lineno, col, value, problem)
+            try:
+                drops = {"ip_empty": 0, "ip_bad": 0, "min": 0}
+                issues: list[tuple] = []
+                issue_total = 0
+                kept = 0
+                names = tuple(n for _, n in sorted(bind.items()))
+                ip_idx = _col_index(opts["ip_column"], bind)
+                ip_name = _col_keep_name(opts["ip_column"], names)
+                int_seen = {c: False for c in self._decl_int_refs}
+                start = skip + (1 if self._decl_header else 0)
+                # 一个 reader 走到底(P2-1):带引号的跨行字段算一格,
+                # 行号用 reader.line_num(与基类 _member_rows 同切行口
+                # 径,逐行单独喂 reader 会把跨行字段切成两段、丢行数
+                # 虚高)。
+                reader = _csv.reader(lines[start:], delimiter=self.delimiter)
+                for row in reader:
+                    lineno = reader.line_num + start
+                    # 整行空白不算丢行(P2-8):真空白行 reader 产 [],
+                    # 只剩空白格的单格行也不计,不白占明细名额。
+                    if not row or (len(row) == 1 and not row[0].strip()):
+                        continue
+                    for c in int_seen:
+                        if len(row) > c:
+                            int_seen[c] = True
+                    raw_ip = row[ip_idx] if ip_idx < len(row) else None
+                    if raw_ip is None or not raw_ip.strip():
+                        drops["ip_empty"] += 1
+                        problem = "ip_empty"
+                    elif not _parseable_ip(raw_ip.strip()):
+                        drops["ip_bad"] += 1
+                        problem = "ip_bad"
+                    elif self.parse_row(row) is None:
+                        drops["min"] += 1
+                        problem = "min"
+                    else:
+                        kept += 1
+                        continue
+                    issue_total += 1
+                    if len(issues) < 20:
+                        issues.append((lineno, ip_name,
+                                       raw_ip.strip() if raw_ip is not None
+                                       else "", problem))
+                errs: list[str] = []
+                if kept == 0:
+                    errs.append(
+                        "zero rows kept from response (likely an error page "
+                        "or a header mismatch), not installing")
+                missing_int = [c for c, seen in int_seen.items() if not seen]
+                if missing_int:
+                    errs.append(
+                        f"按列号声明的列在所有行里都不存在: {missing_int}")
+                if errs:
+                    raise RuntimeError(
+                        f"declared csv source {self.name}: " + "; ".join(errs))
+                dropped = drops["ip_empty"] + drops["ip_bad"] + drops["min"]
+                field_omitted = sum(e + c for e, c in omit.values())
+                _log.info(
+                    "declared csv rows: source=%s kept=%d dropped=%d "
+                    "field_omitted=%d", self.name, kept, dropped,
+                    field_omitted)
+                _log.info(
+                    "declared csv drops: source=%s ip_empty=%d ip_bad=%d "
+                    "min=%d", self.name, drops["ip_empty"], drops["ip_bad"],
+                    drops["min"])
+                if omit:
+                    # 没有省略就不打(P2-8,§3.5);丢了超 20 条明细时
+                    # 在这行带 listed=20 提醒。kept 是解析保留数,不等于
+                    # 入库数(噪声闸与去重在重建期)。
+                    pairs = " ".join(
+                        f"{t}={e}/convert={c}"
+                        for t, (e, c) in sorted(omit.items()))
+                    listed = " listed=20" if issue_total > 20 else ""
+                    _log.info("declared csv omissions: source=%s %s%s",
+                              self.name, pairs, listed)
+                for lineno, col, value, problem in issues:
+                    _log.warning(
+                        "declared csv row issue: source=%s line=%d column=%s "
+                        "value=%s problem=%s",
+                        self.name, lineno, col, value, problem)
+            except Exception:
+                # 失败路径复原实例状态(P2-2):被拒文件的对照与计数不
+                # 留在实例上。
+                self._decl_bind = None
+                self._decl_stats = None
+                raise
             self._decl_stats = None
             return CsvSource.parse_raw(self, raw)
 
@@ -1689,17 +1822,6 @@ def _sample_errors(doc: dict, path, cls) -> list[str]:
     cols = o.get("columns") or {}
     extra_group = cols.get("extra") if isinstance(cols.get("extra"), dict) else {}
     hdr_names = _csv_header_names(doc)
-    hdr = {n: i for i, n in enumerate(hdr_names)}
-
-    def col_ident(c):
-        if isinstance(c, str):
-            return c
-        if isinstance(c, int):
-            return hdr_names[c] if c < len(hdr_names) else f"col_{c}"
-        src = c.get("from")
-        if isinstance(src, str):
-            return src
-        return hdr_names[src] if src < len(hdr_names) else f"col_{src}"
 
     def expect_has(target: str) -> bool:
         for row in want:
@@ -1720,7 +1842,9 @@ def _sample_errors(doc: dict, path, cls) -> list[str]:
             continue
         spec = c if isinstance(c, dict) else {"from": c}
         if "values" in spec:
-            orig = col_ident(spec)
+            orig = _col_keep_name(
+                spec.get("from") if isinstance(spec, dict) else spec,
+                hdr_names)
             table = spec["values"]
             hit = any(ev in table
                       for t, ev in values_covered if t == f"extra.{orig}")
@@ -1741,7 +1865,11 @@ def _load_yaml(path: _Path):
     加载器拒绝重复键(#1813 §5):yaml.safe_load 里后一个键悄悄盖掉
     前一个(columns 里两列写同一字段就是静默丢映射),改成构造映射时
     发现同键第二次出现就抛 ConstructorError,problem_mark 指向第二个
-    键,由现有「YAML 解析失败」带行号那条路折错。"""
+    键,由现有「YAML 解析失败」带行号那条路折错。
+
+    合并键(P2-9):`<<: *anchor` 之后再写同名覆盖键也会被拒——
+    flatten_mapping 把合并来的键放在前面,覆盖键成第二个同名键。
+    拒绝比静默合并保守,可接受;要覆盖就不用锚点,直接写全。"""
     class _NoDupLoader(_yaml.SafeLoader):
         pass
 

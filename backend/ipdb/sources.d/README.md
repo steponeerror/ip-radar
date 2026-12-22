@@ -32,7 +32,7 @@ T4(#1797)。本目录任一文件校验失败 = 启动即炸(与元数据契约�
 | `authoritative_for` | 否 | 字符串列表;每项在 `_evidence.ALL_KNOWN` 里或以 `extra` 开头 |
 | `infra_noise_filter` | 否 | 布尔,缺省 `True` |
 | `cidr_rows` | 否 | 布尔;不声明不设类属性(基类缺省起作用) |
-| `evidence` | 否 | 常量字典;键 = `Evidence` 字段名(试构造来查),`classification_type` / `verdict` / `reliability` 不许写(ip_list 走 `get_insert_data`,csv 并进每行) |
+| `evidence` | 否 | 常量字典;键 = `Evidence` 字段名(试构造来查),`classification_type` / `verdict` / `reliability` 不许写(ip_list 走 `get_insert_data`,csv 并进每行);csv 下 `extra` 也不许写(每行 extra 由 columns 产出,常量会被整袋覆盖) |
 | `derived` / `republishes` / `refresh_period_h` | 否 | 布尔 / 字符串列表 / 正整数 |
 | `honeypot_methodology` / `single_timestamp_means` | 否 | 布尔 / `first_seen` 或 `last_seen` |
 | `fields` | 是 | 非空字符串列表 |
@@ -69,12 +69,16 @@ parser: ip_list                  # ip_list|csv
 # csv:
 #   header: true                # 缺省 true;无表头文件用 header: false + names
 #   skip_lines: 0               # 表头行本身不算数据,编译期并入 skip_lines
-#   names: [a, b]               # 无表头时给每列起名;与 header: true 互斥
+#   (无表头文件才写 names: [a, b];names 与 header: true 互斥,
+#   各项非空且互不相同)
 #   ip_column: ip               # 列名或 0 起列号
 #   columns:                    # 目标字段 → 列(纯改名)或一小段选项;
 #     last_seen: last_seen      # 目标必须是 Evidence 字段或 extra 分组键
-#     native_categories: {from: tags, split: "|"}   # split: 切列表
-#     reporter_count: {from: hits, min: 3}          # min: 门槛,不达标丢行
+#     native_categories: {from: tags, split: "|"}   # split: 切列表;
+#                                                   # 列表字段必须写 split
+#     reporter_count: {from: hits, min: 3}          # min: 整数目标的门槛;
+#                                                   # 转不了/小于门槛/空格子丢行,
+#                                                   # 行太短照收不写
 #     first_seen: {from: seen, date: "%Y-%m-%d"}    # date: 格式串或 epoch/epoch_ms
 #     verdict:                  # verdict/classification_type 只许带 values
 #       from: threat            # 值表:命中写目标值,表外回落声明值;
@@ -90,9 +94,9 @@ parser: ip_list                  # ip_list|csv
 # 样例对拍:parse_row 产出(无效 IP 行算丢弃)必须与 expect 整份相等。
 # 可选:authoritative_for / infra_noise_filter / cidr_rows / derived /
 # republishes / refresh_period_h / honeypot_methodology /
-# single_timestamp_means;parser=ip_list 另可声明 evidence(常量字典,
-# 原样作额外关键字参数传 get_insert_data 里的 Evidence(...);parser=csv
-# 时出现 = 校验失败)
+# single_timestamp_means;parser=ip_list 与 csv 都可声明 evidence(常量
+# 字典,键 = Evidence 字段名;csv 下并进每一行,extra / reliability /
+# classification_type / verdict 不许写)
 ip_list:                         # 可选解析选项(逐行顺序固定:先跳
   strip_inline_comment: ["#"]    # skip_lines 行 → strip → 前缀 → 切列
                                  # → 剥行内注释;不设则沿用基类缺省):
@@ -192,7 +196,7 @@ sample:
 | `header` | 布尔,缺省 `true`;`true` 时表头行 = 样例 `input` 的第 `skip_lines` 行;无表头文件用 `header: false` + `names`(与 `header: true` 互斥,`names` 各项非空且互不相同) |
 | `skip_lines` | 整数 ≥0,缺省 0;编译后与表头行一并跳过(生效值 = `skip_lines + (header ? 1 : 0)`) |
 | `ip_column` | 必填;0 起列号或列名;不许再当映射来源 |
-| `columns` | 目标 → 列(纯改名)或选项映射;目标必须是 `Evidence` 字段或 `extra:` 分组;下划线开头 / `native_types` / `extra` / `reliability` 不许当目标;`verdict` / `classification_type` 只许带 `values` 值表(表外回落声明值,原文自动留 `extra.<原列名>`);`date` 只许 `first_seen` / `last_seen` / `domain_reg_date`(strptime 格式串或 `epoch` / `epoch_ms`);`min` = 门槛(行太短照收不写,转不了整数或小于门槛丢行);`split` 用于列表字段或 extra 键;写了选项时 `from` 之外最多再一个选项 |
+| `columns` | 目标 → 列(纯改名)或选项映射;目标必须是 `Evidence` 字段或 `extra:` 分组;下划线开头 / `native_types` / `extra` / `reliability` 不许当目标;`verdict` / `classification_type` 只许带 `values` 值表(表外回落声明值,原文自动留 `extra.<原列名>`);`date` 只许 `first_seen` / `last_seen` / `domain_reg_date`(strptime 格式串或 `epoch` / `epoch_ms`);`split` 用于列表字段(必写)或 extra 键;`values` / `date` 不许写在 extra 分组键上;`min` 只许整数目标(转不了整数、小于门槛或空格子丢行,行太短照收不写);写了选项时 `from` 之外最多再一个选项 |
 | `extra:` 分组 | 键任意(`indicator_stix_id` / `group_stix_id` / `retention` 保留键除外);`type: int/float/bool` 只给这里用 |
 | `empty_values` | 字符串列表,缺省 `[""]`;格子去空白后命中算空,不写字段 |
 | `unmapped` | `keep`(缺省,没映射的列按原列名进 `extra`)/ `drop` |
@@ -212,11 +216,15 @@ csv 声明源每次读文件(下载期 `parse_raw`、重建期经 `_member_rows`
 校验期用。真表头与声明对不上(声明的列名不存在、表头两格同名、表头格
 像地址或网段 = 文件多半没有表头,这时改写 `header: false`)时这一次
 读文件不生效:下载期抛 `RuntimeError`,磁盘上旧的原始文件一个字节不动;
-重建期同样抛、不写库。
+重建期同样抛、不写库。**直接喂行的脚本与测试**要先经 `parse_raw` /
+`_member_rows` 建立对照(或先调一次 `_bind_real_header()`),拿对照表
+之前的实例直接调 `parse_row(row)` 会抛「列名对照未建立」。
 
 下载期把整个文件走一遍,打三行 INFO 统计(`declared csv rows / drops /
-omissions`:保留多少行、`ip_empty` / `ip_bad` / `min` 各丢多少、每个目
+omissions`:保留多少行——是解析保留数,不等于入库数,噪声闸与去重
+在重建期;`ip_empty` / `ip_bad` / `min` 各丢多少、每个目
 标字段省略多少次),丢行另打 WARNING 明细(文件行号、列、原文、原因),
-最多 20 行,超出在 omissions 行尾标 `listed=20`。字段省略(空格子、转
-不了类型)只计数不打明细。**私源到几十万行时先量一次全文走查的耗时**
+最多 20 行,超出在 omissions 行尾标 `listed=20`(没有省略时这行不打)。
+字段省略(空格子、转不了类型)只计数不打明细;整行空白不计数、不算
+丢行;行太短导致的省略不计数。**私源到几十万行时先量一次全文走查的耗时**
 (报告没量;多走一遍的代价是每行一次 `parse_row`)。
