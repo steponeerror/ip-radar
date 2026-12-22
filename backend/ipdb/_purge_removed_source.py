@@ -37,6 +37,7 @@ import logging
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 from shutil import rmtree
 
@@ -254,6 +255,153 @@ def live_source_filenames(sources_dir: Path) -> set[str]:
     """活源文件名集合(清盘 CLI 的活源保护入口)。公开名包一层是给
     测试替换用的:monkeypatch 私名会涨 #557 patch 计数基线(只能降)。"""
     return _registered_filenames(sources_dir)
+
+
+# ── 进程内入口与残留清单(#1799 T5;目标集合规则全在上面的现有函数,
+#    清单和清盘必须与命令行用同一套,后缀表不另抄一份)──
+
+
+class LiveSetEmpty(ValueError):
+    """保护集合解析出空集:清点出了问题,「不在集合里」不再证明
+    「已撤源」,宁拒勿删(与命令行 main() 同一拒因)。"""
+
+
+class LiveSource(ValueError):
+    """清盘对象还在注册表或仓内源表里,拒绝清盘活源。"""
+
+
+class NotResidue(ValueError):
+    """对象旁没有任何库族文件:不是撤源残留(裸文件留给命令行,R3)。"""
+
+
+# 逆推的切分规则(#1799 B 节):后缀表长的排前面(优先匹配更长的族
+# base,否则 .lmdb 会把 .v6.lmdb / .strkeys.lmdb 截成 x.v6 / x.strkeys);
+# 同一后缀取最右出现 = 名字段最长(foo.lmdb.lmdb.3 → foo.lmdb)。尾巴
+# 只许空(sidecar/new 形态都以点开头,归并进前缀形态)。
+_FAMILY_BASE_SUFFIXES_LONGEST = tuple(
+    sorted(_FAMILY_BASE_SUFFIXES, key=len, reverse=True))
+
+
+def _reverse_residue_entry(entry: str) -> str | None:
+    """单个数据目录条目 → 源文件名;不是任何族件形态返回 None。"""
+    for sfx in _FAMILY_BASE_SUFFIXES_LONGEST:
+        idx = entry.rfind(sfx)
+        while idx > 0:
+            tail = entry[idx + len(sfx):]
+            if tail == "" or tail.startswith("."):
+                return entry[:idx]
+            idx = entry.rfind(sfx, 0, idx)
+    return None
+
+
+def registered_filenames() -> frozenset[str]:
+    """注册表里每个源的 filename(#1799):数据目录声明源与 .py 源不
+    在 _sources/ 目录里,静态解析判不了,清盘保护集合必须并入注册表。
+    import 写在函数体内:命令行 main() 照旧不碰注册表(发现逻辑会碰
+    数据目录)。"""
+    from . import _registry
+    return frozenset(
+        fn for s in _registry.default.sources()
+        for fn in (getattr(s, "filename", "") or (),) if fn)
+
+
+def guard_filenames() -> frozenset[str]:
+    """清盘的保护集合 = 注册表文件名 ∪ 仓内源静态解析(#1799 A 节)。
+    并上静态解析是为挡「实例化失败被跳过、代码还在仓里」的源;空集
+    原样返回,由调用方拒(LiveSetEmpty)。"""
+    static = live_source_filenames(
+        Path(__file__).resolve().parent / "_sources")
+    return frozenset(static) | registered_filenames()
+
+
+def residue_names(root: Path) -> set[str]:
+    """数据目录顶层条目逆推成源文件名(#1799 B 节):条目形如
+    <源文件名><族 base 后缀>、再挂可选 sidecar/.new.<pid>,或以
+    <源文件名><族 base 后缀>. 开头(纪元/staging 目录)。名字段取最长
+    匹配(foo.lmdb.lmdb.3 → foo.lmdb)。裸文件/无族目录(alerts.db、
+    ops/、hash-retention/ 等)不产出名字。"""
+    names: set[str] = set()
+    if not root.is_dir():
+        return names
+    for child in root.iterdir():
+        name = _reverse_residue_entry(child.name)
+        if name:
+            names.add(name)
+    return names
+
+
+def _entry_dicts(name: str, root: Path) -> tuple[list[dict], int]:
+    """一个名字的条目清单与合计字节(path 相对数据目录;total 只累
+    加文件,口径同 _entry_kind_and_bytes 的注释)。"""
+    entries = []
+    total = 0
+    for t in sorted(purge_targets(name, root), key=lambda p: p.name):
+        kind, size = _entry_kind_and_bytes(t)
+        entries.append({"path": str(t.relative_to(root)),
+                        "kind": kind, "bytes": size})
+        total += size
+    return entries, total
+
+
+def residue_items(root: Path, live) -> list[dict]:
+    """残留清单(#1799 B 节):逆推出的名字减去保护集合,逐个用现有
+    purge_targets 列目标,目标为空的丢掉(纯裸文件不是残留,R3)。
+    返回按源文件名排序的 [{name, entries, total_bytes}]。"""
+    items = []
+    for name in sorted(residue_names(root) - set(live)):
+        entries, total = _entry_dicts(name, root)
+        if not entries:
+            continue
+        items.append({"name": name, "entries": entries,
+                      "total_bytes": total})
+    return items
+
+
+# 两次清盘不交错的模块级锁(写法照 main.py 的 _RESCAN_LOCK / T4a 的
+# 重扫锁):apply=True 的删除与复查不是原子的,并发清盘同一名字会互踩。
+_purge_residue_lock = threading.Lock()
+
+
+def purge_residue(name: str, root: Path, apply: bool = False) -> dict:
+    """进程内清盘入口(#1799 A 节):四道闸依次是名字形状(validate_
+    source_name)→ 保护集合空集(LiveSetEmpty)→ 名字在保护集合里
+    (LiveSource)→ 旁无库族文件(NotResidue);都过了才调现有的
+    purge_removed_source(删前重列、删后复查都是它现成的行为)。保护
+    集合在这里现算,不接受调用方传入——过闸到删除之间名单可能变。
+    apply=True 整段持模块级锁,防两次清盘同一个名字交错;缺省 dry-run
+    只列不删。返回 {name, applied, entries, total_bytes},形状与
+    residue_items 的单项一致。"""
+    validate_source_name(name)
+    guard = guard_filenames()
+    if not guard:
+        raise LiveSetEmpty(
+            "live source set is empty — the guard parse produced no "
+            "filenames; refusing to purge anything")
+    if name in guard:
+        raise LiveSource(
+            f"{name!r} is a live registered source filename — purge "
+            "only removed sources")
+    if not _has_family_entries(name, root):
+        raw = root / name
+        if raw.exists() or raw.is_symlink():
+            raise NotResidue(
+                f"{name!r} has no source-family entries beside it — not a "
+                "removed-source residue (bare files are the CLI's business)")
+        # 盘上同名条目一个都不在:与 purge_removed_source 的幂等语义一致
+        # (目标全空 = 静默空清单),不算「没有这样的残留」。
+        return {"name": name, "applied": False, "entries": [],
+                "total_bytes": 0}
+    # 条目清单从删前现列的 purge_targets 算(apply=True 时文件已不在,
+    # 事后重列只会得到 0 字节;冒烟实测钉住)。实际删除集合仍由
+    # purge_removed_source 在执行时自己重列,这里的清单只进回应。
+    entries, total = _entry_dicts(name, root)
+    if apply:
+        with _purge_residue_lock:
+            purge_removed_source(name, root, apply=True)
+    else:
+        purge_removed_source(name, root, apply=False)
+    return {"name": name, "applied": bool(apply) and bool(entries),
+            "entries": entries, "total_bytes": total}
 
 
 def main(argv: list[str] | None = None) -> int:
