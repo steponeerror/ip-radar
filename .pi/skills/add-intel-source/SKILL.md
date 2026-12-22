@@ -235,8 +235,7 @@ behavior of this skill apply unchanged. Steps, in order:
 1. **Save a real sample file** of the feed (a few hundred lines minimum — a
    3-line sample can't prove a column mapping).
 2. **Draft (csv sources only):** `python -m ipdb._declarations --draft
-   <sample-file> [--rows N]` (available once M3/#1830 merges — delete this
-   marker at that merge) reads the sample and prints an annotated YAML draft.
+   <sample-file> [--rows N]` reads the sample and prints an annotated YAML draft.
    It only produces a `parser: csv` document: it can infer `delimiter`,
    `header`, `ip_column` and fill `sample.input`/`sample.expect` by really
    running the csv parser over the first rows; every governance field stays a
@@ -263,10 +262,8 @@ behavior of this skill apply unchanged. Steps, in order:
    read-only, scans both directories, compiles each declaration and
    cross-checks its `sample` against the parser output. In docker:
    `docker compose exec ipradar python -m ipdb._declarations --validate`.
-5. **Regenerate the expectation after mapping edits (csv drafts only,
-   M3/#1830):**
-   `python -m ipdb._declarations --expect-for <draft-file>` (available once
-   M3/#1830 merges — delete this marker at that merge) recomputes
+5. **Regenerate the expectation after mapping edits (csv drafts only):**
+   `python -m ipdb._declarations --expect-for <draft-file>` recomputes
    `sample.expect` from your `csv` / `verdict` / `classification_type` edits
    and prints only the `sample:` section (quote-style YAML, human comments
    kept); paste it back into the draft.
