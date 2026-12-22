@@ -84,14 +84,17 @@ class DnsbunkerCtiSource(Source):
     fields = ("is_malicious",)          # decorative for typed sources
     classification_type = "blacklist"   # 广谱恶意未分型(threatcluster 同形)
     verdict = "malicious"
+    # stale_days=1 的含义 = 容忍连续 24 小时下载失败(review-1811 P2-1 同口径);
+    # 依据目前只有上游 README 自述 + 单次头部采样,合入后隔天再抓一次比对
+    # 头部 Generated 与行数回贴 PR(review-1833 P2-2)。
     stale_days = 1                      # README「refreshed several times per hour」
     reliability = 0.6                   # 档案值(自动化+方法未公开+FP 通道),PR 专节待所有者点头
     has_keys = True
     ip_rows = False                     # zero-IP-row keyed source (#1448 同形)
-    # 只调 normalize_domain,只产域名键(#1371 decisions.md D2)。
+    # 只调 normalize_domain,只产域名字段(#1371 decisions.md D2)。
     key_types = ("domain",)
     # publisher 不声明:同运营方分组(#1059)只收两个成员以上的组,
-    # dnsbunker.org 平台与本仓同一运营方一面,声明单成员会在启动面炸;
+    # dnsbunker.org 平台与仓库登记是同一运营方的两个面,声明单成员组会在启动面炸;
     # republishes 不声明:r2 overlap 独占 74.7%(300 探针,2026-12-21),
     # 自营一手清单非转载面。
     authoritative_for = ()              # corroboration only (SM-F1)
