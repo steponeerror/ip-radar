@@ -32,7 +32,7 @@ T4(#1797)。本目录任一文件校验失败 = 启动即炸(与元数据契约�
 | `authoritative_for` | 否 | 字符串列表;每项在 `_evidence.ALL_KNOWN` 里或以 `extra` 开头 |
 | `infra_noise_filter` | 否 | 布尔,缺省 `True` |
 | `cidr_rows` | 否 | 布尔;不声明不设类属性(基类缺省起作用) |
-| `evidence` | 否 | 只许 `parser: ip_list`;常量字典,原样传给 `Evidence(...)` |
+| `evidence` | 否 | 常量字典;键 = `Evidence` 字段名(试构造来查),`classification_type` / `verdict` / `reliability` 不许写(ip_list 走 `get_insert_data`,csv 并进每行);csv 下 `extra` 也不许写(每行 extra 由 columns 产出,常量会被整袋覆盖) |
 | `derived` / `republishes` / `refresh_period_h` | 否 | 布尔 / 字符串列表 / 正整数 |
 | `honeypot_methodology` / `single_timestamp_means` | 否 | 布尔 / `first_seen` 或 `last_seen` |
 | `fields` | 是 | 非空字符串列表 |
@@ -63,17 +63,40 @@ fields: ["is_malicious"]         # 非空字符串列表
 classification_type: blacklist   # CLASSIFICATION_TYPES 词表或 "other"
 verdict: malicious               # malicious|suspicious|informational
 parser: ip_list                  # ip_list|csv
-# parser: csv 时改填 csv: 段(delimiter/header/skip_lines/ip_column/
-# min_count/category_column/columns/extra_columns/include_reliability;
-# min_count:该列不存在(行太短)→ 照收该行不写 store_as,存在但转整数
-# 失败或小于 value → 丢行;include_reliability: true 时每行证据多一个
-# reliability 键,值 = 声明的 reliability;header: true 时列名列名拼错
-# = 校验失败,不会静默丢字段)
+# parser: csv 时改填 csv: 段(#1813 词汇 v2:列映射只写在 columns 一个
+# 地方,T1 的 min_count/category_column/extra_columns 三个键删除,写成
+# 旧键 = 校验失败「未知 csv 选项」),例如:
+# csv:
+#   header: true                # 缺省 true;无表头文件用 header: false + names
+#   skip_lines: 0               # 表头行本身不算数据,编译期并入 skip_lines
+#   (无表头文件才写 names: [a, b];names 与 header: true 互斥,
+#   各项非空且互不相同)
+#   ip_column: ip               # 列名或 0 起列号
+#   columns:                    # 目标字段 → 列(纯改名)或一小段选项;
+#     last_seen: last_seen      # 目标必须是 Evidence 字段或 extra 分组键
+#     native_categories: {from: tags, split: "|"}   # split: 切列表;
+#                                                   # 列表字段必须写 split
+#     reporter_count: {from: hits, min: 3}          # min: 整数目标的门槛;
+#                                                   # 转不了/小于门槛/空格子丢行,
+#                                                   # 行太短照收不写
+#     first_seen: {from: seen, date: "%Y-%m-%d"}    # date: 格式串或 epoch/epoch_ms
+#     verdict:                  # verdict/classification_type 只许带 values
+#       from: threat            # 值表:命中写目标值,表外回落声明值;
+#       values: {malware: malicious}   # 原文自动留在 extra.<原列名>
+#     extra:                    # extra 分组:键任意(保留键除外),
+#       score: {from: score, type: int}   # type: int/float/bool 只给 extra 用
+#   empty_values: ["", "N/A"]   # 缺省 [""];格子去空白后等于其中之一 = 空
+#   unmapped: keep              # 没映射的列按原列名进 extra(缺省 keep;drop 不留)
+#   include_reliability: true   # 每行证据多一个 reliability 键,值 = 声明的值
+# 约束:下划线开头/native_types/extra/reliability 不许当目标;列名必须在
+# 表头或 names 里(拼错 = 校验失败);expect 是逐行证据字典,每条映射都
+# 要被样例盖到,expect 里时间/布尔要加引号(YAML 会把裸值读成对象/布尔)。
+# 样例对拍:parse_row 产出(无效 IP 行算丢弃)必须与 expect 整份相等。
 # 可选:authoritative_for / infra_noise_filter / cidr_rows / derived /
 # republishes / refresh_period_h / honeypot_methodology /
-# single_timestamp_means;parser=ip_list 另可声明 evidence(常量字典,
-# 原样作额外关键字参数传 get_insert_data 里的 Evidence(...);parser=csv
-# 时出现 = 校验失败)
+# single_timestamp_means;parser=ip_list 与 csv 都可声明 evidence(常量
+# 字典,键 = Evidence 字段名;csv 下并进每一行,extra / reliability /
+# classification_type / verdict 不许写)
 ip_list:                         # 可选解析选项(逐行顺序固定:先跳
   strip_inline_comment: ["#"]    # skip_lines 行 → strip → 前缀 → 切列
                                  # → 剥行内注释;不设则沿用基类缺省):
@@ -89,6 +112,63 @@ sample:                          # 必填:编译后拿它对拍解析结果
   expect: ["203.0.113.7", "198.51.100.9"]
 ```
 
+parser: csv 时的一个完整示例(#1813 词汇 v2;抠出来取消缩进即可过
+`validate_declaration`,与基准样例同一份):
+
+```yaml
+name: example_csv_feed
+description: 示例:CSV 列映射
+url: https://example.com/feed.csv
+filename: example_csv_feed.csv
+stale_days: 2
+category: threat
+reliability: 0.60
+provenance_tier: B
+publisher: Example Feeds
+attribution: {name: Example Feeds, url: "https://example.com/feeds"}
+data_license: MIT
+fields: ["is_malicious"]
+classification_type: blacklist
+verdict: malicious
+parser: csv
+csv:
+  header: true
+  ip_column: ip
+  columns:
+    verdict:
+      from: threat
+      values: {malware: malicious, botnet: malicious, scanner: suspicious}
+    last_seen: last_seen
+    native_categories: {from: tags, split: "|"}
+    extra:
+      score: {from: score, type: int}
+  empty_values: ["", "N/A"]
+  unmapped: keep
+sample:
+  input: |
+    ip,threat,type,last_seen,tags,score
+    198.51.100.7,malware,c2,2026-12-01 08:12:31,"c2|botnet",85
+    203.0.113.9,scanner,bruteforce,2026-12-02,scanner,42
+    203.0.113.9,proxy,proxy,N/A,,
+    not-an-ip,malware,c2,2026-12-01,c2,70
+  expect:
+    - _ip: 198.51.100.7
+      classification_type: blacklist
+      verdict: malicious
+      last_seen: "2026-12-01 08:12:31"
+      native_categories: [c2, botnet]
+      extra: {threat: malware, type: c2, score: 85}
+    - _ip: 203.0.113.9
+      classification_type: blacklist
+      verdict: suspicious
+      last_seen: "2026-12-02"
+      native_categories: [scanner]
+      extra: {threat: scanner, type: bruteforce, score: 42}
+    - _ip: 203.0.113.9
+      classification_type: blacklist
+      verdict: malicious
+      extra: {threat: proxy, type: proxy}
+```
 ## ip_list 逐行解析规则(五步,顺序固定)
 
 编译后的 `parse_raw` 对每行依次:
@@ -104,15 +184,27 @@ sample:                          # 必填:编译后拿它对拍解析结果
 不设任何 `ip_list` 选项时沿用 `IpListSource.parse_raw` 基类缺省
 (不含步骤 5 的剥行内注释)。
 
-## csv 选项(`csv:` 段)
+## csv 选项(`csv:` 段,#1813 词汇 v2)
+
+列映射只写在 `columns` 一个地方;T1 的 `min_count` / `category_column` /
+`extra_columns` 三个键删除(写成旧键 = 校验失败「未知 csv 选项」)。
+完整示例见上面 `parser: csv` 的声明;要点:
 
 | 选项 | 规则 |
 |---|---|
 | `delimiter` | 单字符,缺省 `,` |
-| `header` | 布尔,缺省 `false`;`true` 时表头行 = 样例 `input` 的第 `skip_lines` 行,列名→列号按它解析;声明里的字符串列名不在表头里(拼错)= 校验失败,不静默丢字段 |
+| `header` | 布尔,缺省 `true`;`true` 时表头行 = 样例 `input` 的第 `skip_lines` 行;无表头文件用 `header: false` + `names`(与 `header: true` 互斥,`names` 各项非空且互不相同) |
 | `skip_lines` | 整数 ≥0,缺省 0;编译后与表头行一并跳过(生效值 = `skip_lines + (header ? 1 : 0)`) |
-| `ip_column` | 必填;0 起列号或列名(列名须 `header: true`) |
-| `min_count` | `{column, value, store_as}`;该列不存在(行太短)→ 照收该行不写 `store_as`;转整数失败或 `< value` → 丢行 |
-| `category_column` | 可选;逗号分隔多值 → `native_categories` 列表 |
-| `columns` / `extra_columns` | 非空 `{字段: 列}` 映射;`extra_columns` 的值像整数就转整数存 `extra` |
+| `ip_column` | 必填;0 起列号或列名;不许再当映射来源 |
+| `columns` | 目标 → 列(纯改名)或选项映射;目标必须是 `Evidence` 字段或 `extra:` 分组;下划线开头 / `native_types` / `extra` / `reliability` 不许当目标;`verdict` / `classification_type` 只许带 `values` 值表(表外回落声明值,原文自动留 `extra.<原列名>`);`date` 只许 `first_seen` / `last_seen` / `domain_reg_date`(strptime 格式串或 `epoch` / `epoch_ms`);`split` 用于列表字段(必写)或 extra 键;`values` / `date` 不许写在 extra 分组键上;`min` 只许整数目标(转不了整数、小于门槛或空格子丢行,行太短照收不写);写了选项时 `from` 之外最多再一个选项 |
+| `extra:` 分组 | 键任意(`indicator_stix_id` / `group_stix_id` / `retention` 保留键除外);`type: int/float/bool` 只给这里用 |
+| `empty_values` | 字符串列表,缺省 `[""]`;格子去空白后命中算空,不写字段 |
+| `unmapped` | `keep`(缺省,没映射的列按原列名进 `extra`)/ `drop` |
 | `include_reliability` | 布尔,缺省 `false`;`true` 时每行证据多一个 `reliability` 键,值 = 声明的 `reliability` |
+
+其他硬规则:字段目标类型自动取自 `Evidence` 类型标注(严格整数,`1_0`
+不认、前导零声明后变数);列名必须在表头或 `names` 里(拼错 = 校验失败);
+顶层 `evidence` 放开给 csv(常量并进每一行,键与 columns 目标撞名 = 失败);
+`sample.expect` 是逐行证据字典,与 `parse_row` 产出整份对拍(无效 IP 行算
+丢弃),每条映射都要被样例盖到;`expect` 里时间对象与非布尔键上的布尔要
+加引号。
