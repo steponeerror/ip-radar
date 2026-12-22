@@ -26,7 +26,11 @@ contract, and the merge maps — read them alongside this skill when implementin
 ## The 5-minute mental model
 
 1. **A source is one Python file** in `backend/ipdb/_sources/`. Drop it in, it's
-   live — discovery needs no registry list, no decorator, no import. **But correct
+   live — discovery needs no registry list, no decorator, no import. A plain
+   IP/CIDR list or fixed-column CSV needs no Python at all — write a declaration
+   file instead (see `backend/ipdb/sources.d/README.md`; in-repo goes through a
+   PR, or drop it into the data directory's `sources.d/` and rescan; the manual's
+   chapter 6 "Add a source with a declaration file" has the flow). **But correct
    fusion/category behavior still needs in-file metadata declaration (category /
    reliability / authoritative_for, see Phase 3 step 6); discovery alone leaves a
    source silently miscategorized.**

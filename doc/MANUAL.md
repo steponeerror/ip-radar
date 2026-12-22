@@ -245,14 +245,121 @@ The 94 shipped sources aren't a ceiling. The whole loop — grow the pool, measu
 
 ### Add
 
-Four paths, in order of effort:
+Five paths, in order of effort:
 
 1. **Flip a toggle.** Sources you've disabled (or want to quiet) are one switch on the [Sources tab](#5-the-admin-console). No code, no restart.
 2. **Light up a keyed source.** The nine keyed feeds activate by adding their API keys to `.env.local` and restarting — table with key names and signup links in the README [Quick start](../README.md#quick-start).
-3. **Let an AI agent wire in a new source.** The repo ships three source-lifecycle agent skills (`.pi/skills/`, loaded by agents that read project-level skills, e.g. [pi](https://github.com/earendil-works/pi)). One sentence each: *"Find me threat-intel sources worth adding"* (discover → scored shortlist), *"Add GreyNoise"* (implements one named source end-to-end), *"Check the health of all sources"* (manage/tune loop). The add-source flow includes a mandatory data_license check: if the upstream license text cannot be verified, the source is rejected by default, and only under an owner exception is the value `unknown` plus a follow-up evidence ticket (#1651).
+3. **Write a declaration file.** A plain IP/CIDR list or fixed-column CSV needs no code — one YAML file into the data directory `sources.d/`, then "Rescan" on the Sources page; see "Add a source with a declaration file" below. Complex formats still go through the next two paths.
+4. **Let an AI agent wire in a new source.** The repo ships three source-lifecycle agent skills (`.pi/skills/`, loaded by agents that read project-level skills, e.g. [pi](https://github.com/earendil-works/pi)). One sentence each: *"Find me threat-intel sources worth adding"* (discover → scored shortlist), *"Add GreyNoise"* (implements one named source end-to-end), *"Check the health of all sources"* (manage/tune loop). The add-source flow includes a mandatory data_license check: if the upstream license text cannot be verified, the source is rejected by default, and only under an owner exception is the value `unknown` plus a follow-up evidence ticket (#1651).
 
    The discover round automatically opens a needs-triage GitHub issue for each qualifying candidate at enqueue time; humans triage. The GitHub token it needs lives in [the admin console → Settings → Providers → Other credentials](#5-the-admin-console); without it the round only writes the candidate list file, and the issues are opened automatically on the next round after you fill it in. To turn auto-issuing off, set the environment variable `OPS_DISCOVER_AUTO_ISSUE=0` (back to candidate-list-only plus the selected.txt nod sweep; clearing the token in the console does not disable it — a token in the container environment still applies as a fallback).
-4. **Hand-write a source module.** A source is one Python file in `backend/ipdb/_sources/` implementing a small contract — map-first parsing into the lossless evidence record, a registry entry, tests. Reading one small existing module (e.g. [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) plus its test) is the whole onboarding; mirror the shape and the guards.
+5. **Hand-write a source module.** A source is one Python file in `backend/ipdb/_sources/` implementing a small contract — map-first parsing into the lossless evidence record, a registry entry, tests. Reading one small existing module (e.g. [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) plus its test) is the whole onboarding; mirror the shape and the guards. Self-hosting without going through a PR? The `.py` file can also live in the data directory `sources.d/` (see "The safety boundary of `.py` sources" below).
+
+### Add a source with a declaration file (no code)
+
+**Two directories, two identities.** The in-repo `backend/ipdb/sources.d/` holds public sources, goes through PRs, and any file failing validation = the service refuses to start; the data directory `sources.d/` holds a self-hosted deployment's own sources — a single bad file is logged and skipped without blocking startup, and such sources are private. Where is the data directory: in containers, `/app/data/sources.d/` inside the `ipradar-data` volume (the `Dockerfile` sets `IP_RADAR_DATA_DIR=/app/data`; the directory does not create itself — make it yourself and keep it writable by container user uid 10001, or the Sources page "Remove" cannot move files); on a dev machine without docker it is `backend/data/sources.d/`. The data directory is additive, not a replacement for in-repo sources; existing Python sources are not migrated to YAML.
+
+**Five steps to add one source.** ①Write one YAML (one file per source) into the data directory `sources.d/`; ②(recommended) self-check with `docker compose exec ipradar python -m ipdb._declarations --validate` — one `OK` or `ERR <path>:<line>: <reason>` line per file, exit code 1 on any `ERR`; ③click "Rescan" on the Sources page — when the file's row in the result panel reads "Added", the source is in; ④data-directory sources are private: for a key to see one, tick that source for that key in the admin console's API Keys (anonymous queries never see them); ⑤from there it behaves like any other source — wait for the download/rebuild, then "Evaluate → Tune". Want it in the repo for everyone: put the same file into the in-repo `sources.d/` via a PR through the usual source admission (license evidence, freshness gate, sign-off).
+
+**A complete example (list-type, already validated).**
+
+```yaml
+name: corp_blocklist            # 小写字母、数字、下划线;不与现有源重名
+description: 内网自维护的封禁名单
+url: https://lists.example.internal/corp.txt   # 只许 http(s)
+filename: corp_blocklist.txt    # 原始数据文件名,不含路径,全仓唯一
+stale_days: 1                   # 几天没刷新算过期
+category: threat                # threat / asset / geo_asn / other
+reliability: 0.55               # 必须是现有源已经用过的档位
+provenance_tier: C              # A / B / C
+publisher: corp_blocklist
+attribution:
+  name: 内网安全组
+  url: https://wiki.example.internal/blocklist
+data_license: CC-BY-4.0         # 许可闭集
+fields: ["is_malicious"]
+classification_type: blacklist  # 词表里的值或 "other"
+verdict: malicious              # malicious / suspicious / informational
+parser: ip_list
+ip_list:
+  strip_inline_comment: ["#"]
+sample:
+  input: |
+    # internal blocklist
+    203.0.113.7
+    198.51.100.9 # tagged
+  expect: ["203.0.113.7", "198.51.100.9"]
+```
+
+Three notes: `reliability` must be a tier some existing source already uses; `data_license` must come from the license closed set (`scripts/check_data_license.py`); `sample` is mandatory — at load time it is checked against the parsed output, and a mismatch = validation failure.
+
+**How to write `publisher` (a wrong value keeps the service from starting).** Rule: a `publisher` different from the source name must be used by at least two sources; with a single source, write `publisher` identical to `name` and put the organization in `attribution.name`. `--validate` does not currently catch this (it throws a traceback at the same spot) — eyeball it before dropping the file into the data directory. What the failure looks like: the matching entry in [chapter 8](#8-troubleshooting).
+
+**How to write field mappings.**
+
+```yaml
+name: corp_scanners
+description: 内网蜜罐汇总的扫描源
+url: https://lists.example.internal/scanners.csv
+filename: corp_scanners.csv
+stale_days: 1
+category: threat
+reliability: 0.55
+provenance_tier: C
+publisher: corp_scanners
+attribution: {name: 内网安全组, url: "https://wiki.example.internal/scanners"}
+data_license: CC0-1.0
+fields: ["is_scanner"]
+classification_type: blacklist
+verdict: suspicious
+parser: csv
+csv:
+  header: true
+  ip_column: ip
+  columns:
+    extra:
+      score: {from: score, type: int}
+    native_categories: {from: tag, split: "|"}
+    last_seen:
+      from: first_seen
+      date: "%Y-%m-%d"
+  empty_values: ["", "N/A"]
+  unmapped: keep
+"sample":
+  "input": "ip,score,tag,first_seen\n203.0.113.7,85,\"ssh|telnet\",2026-12-01\n198.51.100.9,3,web,2026-12-02\nnot-an-ip,70,ssh,N/A\n"
+  "expect":
+  - "_ip": "203.0.113.7"
+    "classification_type": "blacklist"
+    "verdict": "suspicious"
+    "native_categories":
+    - "ssh"
+    - "telnet"
+    "last_seen": "2026-12-01T00:00:00"
+    "extra":
+      "score": 85
+  - "_ip": "198.51.100.9"
+    "classification_type": "blacklist"
+    "verdict": "suspicious"
+    "native_categories":
+    - "web"
+    "last_seen": "2026-12-02T00:00:00"
+    "extra":
+      "score": 3
+```
+
+Seven rules: ①`ip_column` is mandatory — it names the IP column; ②each `columns` entry is "target: column" or "target: {from: column, options}"; a target is an `Evidence` field name (e.g. `last_seen`, `native_categories`) or a custom key under `extra:`; `reliability` may not be a target; ③at most one additional option: `type` (extra: only), `split` (currently only on native list fields), `values` (verdict / classification_type only), `date` (three timestamp fields only), `min` (integer threshold); ④unmapped columns land in `extra` under their original names with string values by default — `unmapped: drop` discards them; ⑤empty cells write nothing, so add strings like `N/A` to `empty_values`; ⑥`sample` is mandatory — don't hand-write the expected output, generate it with `--expect-for`; ⑦the full field table and row-by-row parsing rules live in [`backend/ipdb/sources.d/README.md`](../backend/ipdb/sources.d/README.md); this manual does not repeat them.
+
+**Draft first: `--draft`.** `python -m ipdb._declarations --draft <sample file> [--rows N]` (reads the first N rows, default 200; read-only, prints only, no downloads, no writes) prints an annotated draft to the screen. Only `delimiter`, `header`, `ip_column`, and `sample.input` are auto-filled; when no column looks like IPs it stays empty and offers candidates (`TODO(人填) ip_column: … 候选:col_0(2/3 格像地址)`); governance fields are all `# TODO(人填)` comment lines — saving the draft as-is gets it rejected by the validator. It works in the container too (`docker compose exec ipradar python -m ipdb._declarations --draft /app/data/<sample file>`); the sample file must already be inside the data volume.
+
+**Recompute the sample after editing mappings: `--expect-for`.** After you edit the `csv` section, `verdict`, or `classification_type`, `python -m ipdb._declarations --expect-for <draft file>` recomputes `sample.expect` from them and prints only the `sample:` block (double-quoted style; generic YAML output would drop all your comments, hence only this block) for you to paste back into the draft. The draft must already contain `sample.input`; if any of `csv` / `verdict` / `classification_type` / `sample.input` is missing it prints which one and exits 1. Sample rows with invalid IPs count as dropped and never enter `expect`.
+
+**Reading the dropped-row statistics.** After a csv declaration source downloads, three INFO lines are logged (exact format: the `declared csv` log block in `backend/ipdb/_declarations.py`): `declared csv rows: source=… kept=… dropped=… field_omitted=…` (rows kept, rows dropped, field omissions), `declared csv drops: … ip_empty=… ip_bad=… min=…` (why rows were dropped), `declared csv omissions: … <target>=<empty cells>/convert=<unconvertible>` (omitted when there are none); dropped rows additionally get WARNING detail lines `declared csv row issue: … line=… column=… value=… problem=…`, up to 20, with `listed=20` appended to the omissions line beyond that. How to use: when `kept` is far smaller than `dropped`, check drops for `ip_bad` vs `min`; when one target field is omitted a lot, check omissions for empty cells vs unconvertible values. `kept` is the parse-kept count, not the stored count (rebuilds still apply the noise gate and dedup). Reading logs: see "Reading container logs" in [chapter 8](#8-troubleshooting).
+
+**Real-header check (one sentence).** Every read first reads the real file's header and converts declared column names to column numbers against it; a changed upstream header, a missing column name, or duplicate header cells → that download does not take effect, the previous file on disk is untouched byte-for-byte, and the log line starts with `declared csv source <name>: …`. When the header looks like data, switch to `header: false` plus `names`.
+
+**Self-check: `--validate`.** Step ② of the five steps already gave the command; one addition — it scans both directories (in-repo and data directory), read-only.
+
+**Not yet supported.** Keyed sources, sources read from local files, rejecting a source whose entry count dropped by half since last time, directory auto-watching.
 
 ### Evaluate
 
@@ -507,6 +614,12 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **Firefox/other client gets repeated 429s** — you're hitting the anonymous buckets from one IP; move to an API key (60/min shared) or spread batches.
 
+**The service won't start after adding a declaration** — the log carries `发布者声明违规(source …)`: a `publisher` different from the source name must be used by at least two sources; with a single source, make `publisher` identical to `name`. Move the file out of `sources.d/` first, fix it, put it back. `--validate` does not catch this one — it throws the traceback at the same spot instead.
+
+**A declaration sits in the data directory but the Sources list doesn't show it** — click "Rescan" and read that file's row in the result panel: "Error, not applied" is followed by a line number and the reason; when a `.py` file shows "Skipped" the reason is spelled out (public demo mode doesn't load it, the switch is off, or the filename without extension isn't a valid identifier). Self-check inside the container with `docker compose exec ipradar python -m ipdb._declarations --validate`.
+
+**The panel reads "This scan did not take effect:" after a rescan** — see [chapter 6](#6-source-lifecycle-add--evaluate--tune); the gist: when two files constrain each other the whole batch is held back — fix per the reason or move the file away, then rescan.
+
 ## 9. Operations
 
 ### Upgrading
@@ -543,7 +656,7 @@ docker compose start ipradar      # never `down -v` — that deletes the volume
 
 **Restore:** copy the volume back, `docker compose up -d`, then verify the startup line `Loaded <count> <source> + …` matches `/api/db-status` from before the backup.
 
-Only `auth.db`/`alerts.db` are irreplaceable (keys, alert history); a `_calibrated.json` calibration override, if you keep one, joins that set (hand-declared reliabilities are never regenerated). Every data file re-downloads from its public feed — worst case, a lost volume costs a cold start, not your setup.
+Only `auth.db`/`alerts.db` are irreplaceable (keys, alert history), together with the data directory's `sources.d/` (your own declaration files and `.py` sources) and `sources.d.removed/` — all of these are hand-made files you'd have to rewrite; they live in the data volume and back up with it. A `_calibrated.json` calibration override, if you keep one, joins that set (hand-declared reliabilities are never regenerated). Every data file re-downloads from its public feed — worst case, a lost volume costs a cold start, not your setup.
 
 ### Source alerts (optional, silent by default)
 

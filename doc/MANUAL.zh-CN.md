@@ -245,14 +245,121 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ### 加(Add)
 
-四条路径,按费力程度排:
+五条路径,按费力程度排:
 
 1. **拨一个开关。**已禁用(或想静音)的源在[管理台 Sources tab](#5-管理台)是一个开关。零代码、零重启。
 2. **点亮 key 源。**九个 key 源往 `.env.local` 填上 API key、重启即激活——key 名与注册链接表在 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)。
-3. **让 AI agent 接一个新源。**仓库自带三个源生命周期 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。加源流程含强制的 data_license 核对步:上游许可原文核不到就缺省不收,仅所有者例外放行时才写 `unknown` 并开补证票(#1651)。
+3. **写一份声明文件。**纯 IP / 网段名单或定列 CSV 不用写代码——一份 YAML 放进数据目录 `sources.d/`、来源页点「重新扫描」即可,见下文「用声明文件加源」;复杂格式仍走后面两条。
+4. **让 AI agent 接一个新源。**仓库自带三个源生命周期 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。加源流程含强制的 data_license 核对步:上游许可原文核不到就缺省不收,仅所有者例外放行时才写 `unknown` 并开补证票(#1651)。
 
    发现轮(discover)入队即自动给达标候选开 needs-triage GitHub 工单,人裁终局;开票用的 GitHub token 在[管理台 设置 → 供应商 → 其他凭据](#5-管理台)填,没填只出候选清单文件、填好后下一轮自动补开。关闭自动开票:设环境变量 `OPS_DISCOVER_AUTO_ISSUE=0`(回到只出清单+selected.txt 点头清扫;清掉页面里的 token 关不掉——容器 env 有令牌时会兜底)。
-4. **手写源模块。**一个源就是 `backend/ipdb/_sources/` 里的一个 Python 文件，实现一个小约定——按固定模板(map-first)解析、原始证据原样保留存档、注册条目、测试。读一个小模块（如 [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) 加它的测试）就是全部入门；照着形状与守卫镜像即可。
+5. **手写源模块。**一个源就是 `backend/ipdb/_sources/` 里的一个 Python 文件，实现一个小约定——按固定模板(map-first)解析、原始证据原样保留存档、注册条目、测试。读一个小模块（如 [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) 加它的测试）就是全部入门；照着形状与守卫镜像即可。自己部署、不走 PR 的,`.py` 也可以放进数据目录 `sources.d/`(见下文「.py 源的安全边界」)。
+
+### 用声明文件加源(不写代码)
+
+**两个目录,两种身份。**仓内 `backend/ipdb/sources.d/` 放公开源、走 PR,任一文件校验失败 = 启动即炸;数据目录 `sources.d/` 放部署者自己的源,单个文件出错只记错、不拦启动,而且是私源。数据目录在哪:容器里是数据卷 `ipradar-data` 里的 `/app/data/sources.d/`(`Dockerfile` 设了 `IP_RADAR_DATA_DIR=/app/data`;目录不会自己长出来,要自己建,并保证容器用户 uid 10001 能写这个目录,否则来源页的「移除」搬不动文件);不走 docker 的开发机是 `backend/data/sources.d/`。数据目录是叠加,不替换仓内源;现有源自带的 Python 源不会迁成 YAML。
+
+**五步加一个源。**①写一份 YAML(一源一文件)放进数据目录 `sources.d/`;②(推荐)自检 `docker compose exec ipradar python -m ipdb._declarations --validate`,每个文件一行 `OK` 或 `ERR <路径>:<行号>: <原因>`,有 `ERR` 退出码 1;③来源页点「重新扫描」,结果面板里那个文件是「新增」就进名单了;④数据目录源是私源:要让某把 key 查到,去管理台 API Keys 给那把 key 勾上这个源(匿名查不到);⑤之后和别的源一样,等下载重建,走「评 → 调」。想放进仓里给所有人用:同一份文件放进仓内 `sources.d/` 走 PR,过源准入那套(许可证据、新鲜度门、签核)。
+
+**完整示例(名单类,已过校验)。**
+
+```yaml
+name: corp_blocklist            # 小写字母、数字、下划线;不与现有源重名
+description: 内网自维护的封禁名单
+url: https://lists.example.internal/corp.txt   # 只许 http(s)
+filename: corp_blocklist.txt    # 原始数据文件名,不含路径,全仓唯一
+stale_days: 1                   # 几天没刷新算过期
+category: threat                # threat / asset / geo_asn / other
+reliability: 0.55               # 必须是现有源已经用过的档位
+provenance_tier: C              # A / B / C
+publisher: corp_blocklist
+attribution:
+  name: 内网安全组
+  url: https://wiki.example.internal/blocklist
+data_license: CC-BY-4.0         # 许可闭集
+fields: ["is_malicious"]
+classification_type: blacklist  # 词表里的值或 "other"
+verdict: malicious              # malicious / suspicious / informational
+parser: ip_list
+ip_list:
+  strip_inline_comment: ["#"]
+sample:
+  input: |
+    # internal blocklist
+    203.0.113.7
+    198.51.100.9 # tagged
+  expect: ["203.0.113.7", "198.51.100.9"]
+```
+
+三句补充:`reliability` 只能是现有源已经用过的档位;`data_license` 只能取许可闭集(`scripts/check_data_license.py`);`sample` 必填,加载时拿它对拍解析结果,不符 = 校验失败。
+
+**`publisher` 怎么写(写错服务起不来)。**规则:与源名不同的 `publisher` 至少要有两个源在用;只有一个源时,`publisher` 写成与 `name` 相同,机构名放 `attribution.name`。`--validate` 目前查不出这一条(会在同一处甩 traceback),放进数据目录前自己看一眼。出错时长什么样见[第 8 章](#8-故障排查)对应条目。
+
+**字段映射怎么写。**
+
+```yaml
+name: corp_scanners
+description: 内网蜜罐汇总的扫描源
+url: https://lists.example.internal/scanners.csv
+filename: corp_scanners.csv
+stale_days: 1
+category: threat
+reliability: 0.55
+provenance_tier: C
+publisher: corp_scanners
+attribution: {name: 内网安全组, url: "https://wiki.example.internal/scanners"}
+data_license: CC0-1.0
+fields: ["is_scanner"]
+classification_type: blacklist
+verdict: suspicious
+parser: csv
+csv:
+  header: true
+  ip_column: ip
+  columns:
+    extra:
+      score: {from: score, type: int}
+    native_categories: {from: tag, split: "|"}
+    last_seen:
+      from: first_seen
+      date: "%Y-%m-%d"
+  empty_values: ["", "N/A"]
+  unmapped: keep
+"sample":
+  "input": "ip,score,tag,first_seen\n203.0.113.7,85,\"ssh|telnet\",2026-12-01\n198.51.100.9,3,web,2026-12-02\nnot-an-ip,70,ssh,N/A\n"
+  "expect":
+  - "_ip": "203.0.113.7"
+    "classification_type": "blacklist"
+    "verdict": "suspicious"
+    "native_categories":
+    - "ssh"
+    - "telnet"
+    "last_seen": "2026-12-01T00:00:00"
+    "extra":
+      "score": 85
+  - "_ip": "198.51.100.9"
+    "classification_type": "blacklist"
+    "verdict": "suspicious"
+    "native_categories":
+    - "web"
+    "last_seen": "2026-12-02T00:00:00"
+    "extra":
+      "score": 3
+```
+
+七条规则:①`ip_column` 必填,指明哪一列是 IP;②`columns` 每条是「目标: 列名」或「目标: {from: 列名, 选项}」,目标是 `Evidence` 的字段名(如 `last_seen`、`native_categories`)或 `extra:` 下的自定义键,`reliability` 不能当目标;③选项最多再写一个:`type`(只给 `extra:` 用)、`split`(目前只能用在原生列表字段上)、`values`(只给 `verdict` / `classification_type`)、`date`(只给三个时间字段)、`min`(整数门槛);④没映射的列缺省按原列名进 `extra`、值留字符串,`unmapped: drop` 丢掉;⑤空格子不写字段,`N/A` 这类要自己加进 `empty_values`;⑥`sample` 必填,期望产出别手写,用 `--expect-for` 生成;⑦完整字段表和逐行解析规则在 [`backend/ipdb/sources.d/README.md`](../backend/ipdb/sources.d/README.md),本手册不重复。
+
+**先出草稿:`--draft`。**`python -m ipdb._declarations --draft <样例文件> [--rows N]`(读前 N 行,缺省 200;只读、只打印、不下载不写文件)把带注释的草稿打到屏幕。能自动填的只有 `delimiter`、`header`、`ip_column` 和 `sample.input`;认不出哪列是 IP 时留空并给候选(`TODO(人填) ip_column: … 候选:col_0(2/3 格像地址)`);治理字段全是 `# TODO(人填)` 注释行,原样存盘会被校验器拦下。容器里也能跑(`docker compose exec ipradar python -m ipdb._declarations --draft /app/data/<样例文件>`),样例文件得先放进数据卷。
+
+**改完映射重算样例:`--expect-for`。**人改过 `csv` 段、`verdict`、`classification_type` 之后,`python -m ipdb._declarations --expect-for <草稿文件>` 按它们重算 `sample.expect`,只打印 `sample:` 段(双引号风格,通用的 YAML 输出会把人写的注释全丢掉,所以只打这一段),由人贴回草稿。草稿里要先有 `sample.input`;缺 `csv` / `verdict` / `classification_type` / `sample.input` 任一个,打印缺哪个,退出码 1。IP 无效的样例行算丢弃,不进 `expect`。
+
+**丢行统计怎么读。**csv 声明源下载完会打三行 INFO(格式以 `backend/ipdb/_declarations.py` 里打 `declared csv` 日志的那段为准):`declared csv rows: source=… kept=… dropped=… field_omitted=…`(保留多少行、丢多少行、字段省略多少次)、`declared csv drops: … ip_empty=… ip_bad=… min=…`(丢的行各因为什么)、`declared csv omissions: … <目标>=<空格子数>/convert=<转不了数>`(没有省略就不打);丢的行另打 WARNING 明细 `declared csv row issue: … line=… column=… value=… problem=…`,最多 20 行,超了在 omissions 行尾标 `listed=20`。怎么用:`kept` 比 `dropped` 小得多,先看 drops 是 `ip_bad` 还是 `min`;某个目标字段省略得多,看 omissions 是空格子还是转不了数。`kept` 是解析保留数,不等于入库数(重建期还有噪声闸和去重)。看日志的办法见[第 8 章](#8-故障排查)「读容器日志」。
+
+**真表头核对(一句话)。**每次读文件都先读真文件的表头,把声明里的列名对着它换算成列号;上游改了表头、列名不存在、表头两格同名 → 这次下载不生效,盘上旧文件一个字节不动,日志里是 `declared csv source <源名>: …` 开头的错。表头像数据时改 `header: false` 加 `names`。
+
+**自检:`--validate`。**上面五步第②条已经说了命令;补一句它扫两个目录(仓内和数据目录),只读。
+
+**暂不支持。**带密钥的源、读本机文件的源、条目数比上次掉一半就拒绝生效、文件夹自动监听。
 
 ### 评(Evaluate)
 
@@ -487,6 +594,12 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **Firefox/某客户端连吃 429**——你在以单 IP 撞匿名桶;换 API key(共享 60/分钟)或把批量摊开。
 
+**加了一份声明之后服务起不来**——日志里有 `发布者声明违规(source …)`:与源名不同的 `publisher` 至少要有两个源在用,只有一个源时把 `publisher` 写成与 `name` 相同。先把那份文件移出 `sources.d/`,改好再放回。`--validate` 查不出这一条,它会在同一处甩出 traceback。
+
+**数据目录里放了一份声明,来源页清单里没有它**——点「重新扫描」,看结果面板里那个文件那一行:「有错，未生效」后面是行号和原因;`.py` 文件显示「已跳过」时原因写得很直白(公开演示模式不加载、开关关闭、文件名去扩展名后不是合法标识符)。在容器里跑 `docker compose exec ipradar python -m ipdb._declarations --validate` 自检。
+
+**重新扫描后面板写着「这次扫描没有生效：」**——见[第 6 章](#6-源生命周期加--评--调);要点是两份文件互相牵扯时整批不换,照原因修或把文件移走再点一次。
+
 ## 9. 运维
 
 ### 升级
@@ -523,7 +636,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 **恢复:**把卷拷回去,`docker compose up -d`,然后核对启动行 `Loaded <count> <source> + …` 与备份前的 `/api/db-status` 一致。
 
-真正不可再生的只有 `auth.db`/`alerts.db`(key、告警历史);若你保有 `_calibrated.json` 校准覆盖,它同属此列(手工声明的可靠性永不自动再生)。其余数据文件都能从公共 feed 重新下载——最坏情况,丢卷的代价是一次冷启动,而不是你的配置。
+真正不可再生的只有 `auth.db`/`alerts.db`(key、告警历史)、数据目录的 `sources.d/`(你自己的声明文件和 `.py` 源)与 `sources.d.removed/`——后三样同属手工件,丢了要重写;它们在数据卷里,随卷备份。若你保有 `_calibrated.json` 校准覆盖,它同属此列(手工声明的可靠性永不自动再生)。其余数据文件都能从公共 feed 重新下载——最坏情况,丢卷的代价是一次冷启动,而不是你的配置。
 
 ### 源告警(选配,默认静默)
 
