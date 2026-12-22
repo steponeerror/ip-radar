@@ -86,7 +86,7 @@ def _discover_sources(data_dir: Path) -> list:
     with name+fields attributes are instantiated with data_dir.
     """
     from ._declarations import (data_python_modules, record_data_error,
-                                scan_data_sources)
+                                scan_data_sources, _data_source_classes)
     from ._validate import validate_source, metadata_problems
     sources = []
     sources_dir = Path(__file__).parent / "_sources"
@@ -98,16 +98,10 @@ def _discover_sources(data_dir: Path) -> list:
         repo_mods.append(importlib.import_module(
             f"._sources.{stem}", "ipdb"))
 
-    def _classes(mod):
-        for attr_name in dir(mod):
-            obj = getattr(mod, attr_name)
-            if (isinstance(obj, type)
-                    and hasattr(obj, "name")
-                    and hasattr(obj, "fields")
-                    and obj.__module__ == mod.__name__):
-                yield obj
-
-    repo_names = {c.name for m in repo_mods for c in _classes(m)}
+    # 类筛选共用 _declarations._data_source_classes(P2-10,
+    # review-1797-t4a-2:三份同形拷贝收成一份,口径不再各写各的)。
+    repo_names = {c.name for m in repo_mods
+                  for c in _data_source_classes(m)}
     # 数据目录 .py 源(T4a-2):加载与打标记在 data_python_modules;
     # 返回的错误/跳过清单不在这里记——scan_data_sources 开头会清错误
     # 清单,加载期错误随 python_modules 传给它记,循环期攒的错误在它
@@ -125,7 +119,7 @@ def _discover_sources(data_dir: Path) -> list:
     # 仓内侧行为不变(契约不过就抛)。
     for mod, is_data in ([(m, False) for m in repo_mods]
                          + [(m, True) for m in py_mods]):
-        for obj in _classes(mod):
+        for obj in _data_source_classes(mod):
             if is_data and getattr(obj, "declared_in", None) != "data":
                 # 重名被 data_python_modules 拒打标记 → 不进名单
                 # (错误已在它的返回清单里)。
@@ -210,17 +204,9 @@ def _apply_derived_sources(sources):
         {s.name for s in sources if getattr(s, "derived", False)})
 
 
-def _apply_lineage_anchors(sources):
-    """#464(卡2上半):LINEAGE_ANCHORS 改由源 class attr republishes
-    灌装(fill-in-place,与 _apply_derived_sources 同一种灌装写法;
-    _logodds 处只留空字典占名字——旧字面量种子在任何 import 后不可见,
-    评审 A2 已删)。一个转载者可声明多锚(值 = tuple);声明面 = 各源类
-    旁注实测同场共现率与口径(2026-11-26 全库扫描,归档 docs/reports/
-    2026-11-26-arch-r4-landing/#451-卡2-转载关系/verify/)。锚源名必须是
-    已登记源名,拼错/已撤/发现期实例化失败(发现期只告警跳过,见本文件
-    _discover_sources)都启动即炸(元数据契约同款 fail-loud:
-    _validate.metadata_problems 先例;宁少算的反面是不许静默漏)。
-    #556 9b:状态进实例,本函数改为收 sources 参数的模块级纯函数。"""
+def _lineage_anchor_table(sources) -> dict[str, tuple[str, ...]]:
+    """只算不写(T4a-3):返回转载关系锚表;引用未登记源名时抛
+    RuntimeError,不碰任何共享表。约束见 _apply_lineage_anchors 注。"""
     names = {s.name for s in sources}
     anchors: dict[str, tuple[str, ...]] = {}
     for s in sources:
@@ -242,18 +228,30 @@ def _apply_lineage_anchors(sources):
                     f"(发现期只告警跳过,见本文件 _discover_sources);"
                     f"声明面见 _sources/_base.SourceBase.republishes")
         anchors[s.name] = declared
+    return anchors
+
+
+def _apply_lineage_anchors(sources):
+    """#464(卡2上半):LINEAGE_ANCHORS 改由源 class attr republishes
+    灌装(fill-in-place,与 _apply_derived_sources 同一种灌装写法;
+    _logodds 处只留空字典占名字——旧字面量种子在任何 import 后不可见,
+    评审 A2 已删)。一个转载者可声明多锚(值 = tuple);声明面 = 各源类
+    旁注实测同场共现率与口径(2026-11-26 全库扫描,归档 docs/reports/
+    2026-11-26-arch-r4-landing/#451-卡2-转载关系/verify/)。锚源名必须是
+    已登记源名,拼错/已撤/发现期实例化失败(发现期只告警跳过,见本文件
+    _discover_sources)都启动即炸(元数据契约同款 fail-loud:
+    _validate.metadata_problems 先例;宁少算的反面是不许静默漏)。
+    #556 9b:状态进实例,本函数改为收 sources 参数的模块级纯函数。
+    T4a-3:计算半边拆到 _lineage_anchor_table(运行期重扫先算后写);
+    本函数仍是先算后清后灌,失败路径不动表(既有断言)。"""
+    anchors = _lineage_anchor_table(sources)   # 会抛,抛了表不动
     _lo.LINEAGE_ANCHORS.clear()
     _lo.LINEAGE_ANCHORS.update(anchors)
 
 
-def _apply_publishers(sources):
-    """#1059:SOURCE_PUBLISHERS 由源 class attr publisher 灌装(fill-in-place,
-    同 _apply_lineage_anchors)。每个已登记源都有一项:声明了用声明,没
-    声明用源名。写法错启动即炸(元数据契约同款 fail-loud;宁少算的反面
-    是不许静默漏):①非字符串 / 空 / 带首尾空白;②与源名不同的值只有
-    它自己一个源在用——同属一家的另一家没写或写岔了,这条声明不起任何
-    作用。不设运营方名单(中央抄一份会漂,同 DERIVED_SOURCES 的理由)。
-    失败路径不动表。"""
+def _publisher_table(sources) -> dict[str, str]:
+    """只算不写(T4a-3):返回发布者表;声明违规抛 RuntimeError,不碰
+    任何共享表。声明面约束(#1059)见 _apply_publishers 注。"""
     table: dict[str, str] = {}
     for s in sources:
         # 只把「没写」(空串)落回源名;()、0、None 这类假值是写岔了,要炸
@@ -276,23 +274,37 @@ def _apply_publishers(sources):
                 f"发布者声明违规(source {names[0]}): publisher {pub!r} "
                 f"只有它自己在用——同属一家的另一个源没写或写岔了;"
                 f"声明面见 _sources/_base.SourceBase.publisher")
+    return table
+
+
+def _apply_publishers(sources):
+    """#1059:SOURCE_PUBLISHERS 由源 class attr publisher 灌装(fill-in-place,
+    同 _apply_lineage_anchors)。每个已登记源都有一项:声明了用声明,没
+    声明用源名。写法错启动即炸(元数据契约同款 fail-loud;宁少算的反面
+    是不许静默漏):①非字符串 / 空 / 带首尾空白;②与源名不同的值只有
+    它自己一个源在用——同属一家的另一家没写或写岔了,这条声明不起任何
+    作用。不设运营方名单(中央抄一份会漂,同 DERIVED_SOURCES 的理由)。
+    失败路径不动表。T4a-3:计算半边拆到 _publisher_table(先算后清后
+    灌,失败路径不动表)。"""
+    publishers = _publisher_table(sources)   # 会抛,抛了表不动
     _lo.SOURCE_PUBLISHERS.clear()
-    _lo.SOURCE_PUBLISHERS.update(table)
+    _lo.SOURCE_PUBLISHERS.update(publishers)
 
 
-def _apply_calibrated(path=None):
-    """校准覆盖(spec 2026-08-29 §8):data/_calibrated.json 的 default 域
-    覆盖 class attr 先验;其余域(country/asset key/classification type)
-    为 Phase-2 Dawid-Skene 校准预留,本期不消费。"""
+def _calibrated_overrides(path=None) -> dict[str, float]:
+    """只读文件只算值(T4a-3):返回校准覆盖字典(default 域,1.0 钳
+    0.98);含非源名条目——启动路径今天就这样写进可靠度表,重算保持
+    同一行为(哲学:保留的行为不顺手修)。文件缺/坏 → 空表。"""
     import json as _json
     p = Path(path) if path else (_paths.data_dir() / "_calibrated.json")
+    out: dict[str, float] = {}
     if not p.exists():
-        return
+        return out
     try:
         data = _json.loads(p.read_text())
     except ValueError:
         logger.warning(f"malformed {p.name}, ignored")
-        return
+        return out
     for src, domains in data.items():
         r = domains.get("default") if isinstance(domains, dict) else None
         # 信任边界:仅接受 (0,1] 的有限数值(1.0 钳到 0.98 与 logit 钳一致);
@@ -301,7 +313,55 @@ def _apply_calibrated(path=None):
             if r is not None:
                 logger.warning(f"calibrated {src}.default={r!r} out of (0,1], skipped")
             continue
-        _merge_mod.SOURCE_RELIABILITY[src] = min(float(r), 0.98)
+        out[src] = min(float(r), 0.98)
+    return out
+
+
+def _apply_calibrated(path=None):
+    """校准覆盖(spec 2026-08-29 §8):data/_calibrated.json 的 default 域
+    覆盖 class attr 先验;其余域(country/asset key/classification type)
+    为 Phase-2 Dawid-Skene 校准预留,本期不消费。T4a-3:读取半边拆到
+    _calibrated_overrides。"""
+    for src, value in _calibrated_overrides(path).items():
+        _merge_mod.SOURCE_RELIABILITY[src] = value
+
+
+def _refill_derived_tables(sources):
+    """按源名单重算七张派生表(T4a-3):启动(build_default_registry)
+    与运行期重新扫描共用这一个函数,公式不抄两份。顺序固定:先算会抛
+    的两张表(转载关系、发布者——任何一道抛错,下面的表一个都不写,
+    运行期扫描据此整批不生效);都过了再依次写分类表、可靠度表(基础值
+    先并上校准覆盖得到完整字典再 clear+update,灌完即含校准叠加,与
+    启动的「先灌基础值再叠加」终态相同)、派生源表、转载表、发布者表、
+    权威字段表。全部 fill-in-place,对象身份不变(_eval/audit.py 值
+    绑定,严禁重新赋值)。"""
+    anchors = _lineage_anchor_table(sources)   # 先算,会抛
+    publishers = _publisher_table(sources)     # 先算,会抛
+    # 校准文件也先读(P2-3,review-1797-t4a-3):读盘会抛 OSError,
+    # 提到最前保证「任何一道会抛的都过了才写表」。
+    overrides = _calibrated_overrides()
+
+    def _refill_map(table, new):
+        # 运行期重算有并发读者,不整表 clear(P2-9,review-1797-t4a-3):
+        # 先删多余键再 update,任何时刻表都非空,只是新旧混见(与 Q14
+        # 接受的「前后半批名单不同」同级);启动期空表直灌,行为不变。
+        for k in [k for k in table if k not in new]:
+            del table[k]
+        table.update(new)
+
+    _refill_map(SOURCE_CATEGORIES,
+                {s.name: s.category for s in sources})
+    reliability = {s.name: s.reliability for s in sources}
+    reliability.update(overrides)
+    _refill_map(_merge_mod.SOURCE_RELIABILITY, reliability)
+    _apply_derived_sources(sources)
+    _refill_map(_lo.LINEAGE_ANCHORS, anchors)
+    _refill_map(_lo.SOURCE_PUBLISHERS, publishers)
+    inv: dict[str, list[str]] = {}
+    for s in sources:
+        for f in (s.authoritative_for or ()):
+            inv.setdefault(f, []).append(s.name)
+    _refill_map(_merge_mod.AUTHORITATIVE_SOURCES, inv)
 
 
 # --- Strategy map (scalar fields only; threats use _assess_boolean) ---
@@ -866,6 +926,39 @@ class Registry:
         self._PRIVATE = frozenset(names)
         self._invalidate_caches()
 
+    def apply_data_sources(self, new_data: list,
+                           dropped: set[str]) -> dict:
+        """运行期切换数据目录源名单(T4a-3):换源表 + 清禁用残留 +
+        换私源名单,一次调用完成整次切换的注册表半边(派生表由调用方
+        先经 _refill_derived_tables 重算,池由接口层 recycle_pools)。
+        dropped = 这次从注册表消失的名字(removed / superseded):从
+        _disabled 里拿掉并落盘(拿 _state_lock,写法照 set_source_enabled,
+        落盘剔除 _PINNED_DISABLED)——否则同名源以后重新加进来会被静默
+        禁用。enabled/disabled 状态对 updated 源保留:_disabled 不碰。
+        私源名单 = env 私源 ∪ new_data 全部名字(#1795 单一公式)。
+        运行期加进来的源一律是私源:private_source_names() 含它、
+        resolve_allowed(None) 不含它。返回 dropped_disabled 清单。"""
+        cleared: list[str] = []
+        with self._state_lock:
+            cleared = sorted(n for n in dropped if n in self._disabled)
+            if cleared:
+                self._disabled = self._disabled - set(cleared)
+                save_state(self._state_path if self._state_path is not None
+                           else _paths.source_state_path(),
+                           disabled=set(self._disabled) - self._PINNED_DISABLED,
+                           key_types=self._key_types_enabled)
+        # 整表替换(install_sources 同款写门):非数据目录旧源原样保留,
+        # 数据目录半边换成新名单(unchanged 的旧对象由调用方续用)。
+        # 私源名单先换、源表后换(P2-4,review-1797-t4a-3):反过来
+        # 先换源表会让新私源有一瞬出现在 resolve_allowed(None) 里
+        # (碰私源保密);私源集先多出几个名字无害。
+        self.set_private_names(_private_names_with_data_decls(
+            _load_private_names(), new_data))
+        self._sources = ([s for s in self._sources
+                          if getattr(s, "declared_in", None) != "data"]
+                         + list(new_data))
+        return {"dropped_disabled": cleared}
+
     def swap_strategies(self, table: dict) -> None:
         """整表替换融合策略表并重算 _ctx_slots(#556 9b:9a 评审 S2 记的
         「换进带 context_fields 的策略不生效」的坑在此填——派生槽位随表
@@ -1119,6 +1212,12 @@ class Registry:
             "data_license": getattr(source, "data_license", None),
             "attribution": getattr(source, "attribution", None),
         }
+        # T4a-3:数据目录声明源透出声明出处(声明来源与文件路径);仓内
+        # 源不写这两个键——响应一字节不变(#1069 缺席纪律同款)。数据目录
+        # 为空时没有这种源,响应不变。
+        if getattr(source, "declared_in", None) == "data":
+            info["declared_in"] = source.declared_in
+            info["declaration_path"] = getattr(source, "declaration_path", None)
         # 反查索引一格(#1032 §8):只有带证据索引的源才有这个键(其余 ~70 个源
         # 的回应一个字节不变);放顶层不进 health——health 每格都是 IP
         # 库读数,告警侧(_alerts)在读它,不混。读不了按缺席
@@ -2130,22 +2229,270 @@ def build_default_registry() -> Registry:
                         _load_private_names(), sources),   # spec §4 + #1795:数据目录声明源 = 私源(单一公式,P1-5 评审)
                     key_types_enabled=state["key_types"],  # #1371:按类型总开关同源读入
                     pinned_disabled=_LICENSE_DISABLED)     # #1747:拒绝启用 + 落盘剔除
-    SOURCE_CATEGORIES.clear()
-    SOURCE_CATEGORIES.update({s.name: s.category for s in sources})
-    _merge_mod.SOURCE_RELIABILITY.clear()
-    _merge_mod.SOURCE_RELIABILITY.update(
-        {s.name: s.reliability for s in sources})
-    _apply_derived_sources(sources)
-    _apply_lineage_anchors(sources)
-    _apply_publishers(sources)   # #1059:在 _apply_calibrated() 之前灌装
-    _apply_calibrated()
-    _inv: dict[str, list[str]] = {}
-    for s in sources:
-        for f in (s.authoritative_for or ()):
-            _inv.setdefault(f, []).append(s.name)
-    _merge_mod.AUTHORITATIVE_SOURCES.clear()
-    _merge_mod.AUTHORITATIVE_SOURCES.update(_inv)
+    # T4a-3:七张派生表的灌装序列收口到 _refill_derived_tables(与运行期
+    # 重扫共用,公式不抄两份;终态与原先的内联序列逐项相同)。
+    _refill_derived_tables(sources)
     return inst
+
+
+# ── 运行期重新扫描(T4a-3)──────────────────────────────────────
+
+# 两次扫描不交错的模块级锁(阻塞等):扫描 + 切换不是原子的,两个并
+# 发重扫会互踩合并结果。池由接口层换(applied 为真才调),不在本锁内。
+_rescan_lock = threading.Lock()
+
+
+def _rescan_rel_path(p, data_dir: Path) -> str:
+    """声明文件路径转相对数据目录的展示路径(如 sources.d/foo.yaml);
+    不在数据目录下(异常路径)原样返回,不让展示层炸。"""
+    try:
+        return str(Path(p).relative_to(data_dir))
+    except (ValueError, TypeError):
+        return str(p)
+
+
+def rescan_data_sources() -> dict:
+    """运行期重新扫描数据目录并切换注册表(#1797 T4a-3;接口触发在
+    T4a-4 接线)。合并算法(design-T4 §B):
+
+    旧数据源 = 注册表里 declared_in == "data" 的源(按名、按路径索引)
+    新合法源 = scan_data_sources 的实例(名字互不相同)
+      旧名单没这个名字        → added
+      同名同路径哈希同        → unchanged(保留旧对象:在跑的任务、
+                                  缓存都攥着旧对象,不动最省事)
+      同名同路径哈希不同      → updated(换对象;url/filename 变 →
+                                  全量重建,否则 rebuild_only——LMDB
+                                  按旧定义解析,定义改了必须重建)
+      同名不同路径            → added,旧文件记 superseded
+    剩下的旧数据源:文件还在但不合法了 → error(旧定义继续跑,裁决 Q5);
+                      文件不在了       → removed
+
+    坏文件按文件生效(记错不进名单,上一版好的照跑);跨文件约束不过
+    (转载关系/发布者声明炸)时整批不生效:注册表、派生表、池都不动,
+    applied=False 并带原因。在飞任务先取消(manager.cancel)再摘源;
+    状态还在飞的(取消是打标记,要等任务到检查点才停)不自动入队刷新,
+    原因里请人在该行点更新。禁用残留只清这次被摘的名字。返回字典形状
+    与 T4a-4 的 RescanResultOut 一致(pool 块由 main.py 填)。
+    """
+    from ._declarations import scan_data_sources
+    from ._task_state import TASK_STATES_IN_FLIGHT
+    with _rescan_lock:
+        data_dir = _paths.data_dir()
+        scan = scan_data_sources(data_dir)
+        old = [s for s in default.sources()
+               if getattr(s, "declared_in", None) == "data"]
+        old_by_name = {s.name: s for s in old}
+        files: list[dict] = []
+        new_data: list = []
+        changed: list[str] = []
+        dropped: set[str] = set()
+        superseded_paths: set[str] = set()
+        touched_names: set[str] = set()
+        enqueue_plan: list[tuple[str, bool | None]] = []   # (名, rebuild_only|None=added)
+
+        def _kind(path: str) -> str:
+            return "py" if str(path).endswith(".py") else "yaml"
+
+        for inst in scan.instances:
+            # P1-3(review-1797-t4a-3):仓内声明的源(declared_in ==
+            # "repo")不在重算范围——只重算数据目录半边,不过滤会把仓内
+            # 源当成新增,每次重扫入队一次全量下载、注册表同名两份。
+            if getattr(inst, "declared_in", None) != "data":
+                continue
+            path = str(getattr(inst, "declaration_path", "?"))
+            rel = _rescan_rel_path(path, data_dir)
+            prev = old_by_name.get(inst.name)
+            if prev is not None and \
+                    getattr(prev, "declaration_path", "") == path:
+                if getattr(prev, "declaration_sha256", None) == \
+                        getattr(inst, "declaration_sha256", None):
+                    files.append({"file": rel, "kind": _kind(path),
+                                  "name": inst.name, "status": "unchanged",
+                                  "line": 1, "reason": None})
+                    # unchanged 连源对象都不换:旧对象续用(在跑的任务、
+                    # 缓存都攥着它),照常进新名单与派生表候选。
+                    new_data.append(prev)
+                    continue
+                # 同名同路径哈希不同 = 文件改了:换对象,保留启停状态
+                status = "updated"
+                new_data.append(inst)
+                changed.append(inst.name)
+                touched_names.add(inst.name)
+                url_changed = (
+                    getattr(prev, "url", None) != getattr(inst, "url", None)
+                    or getattr(prev, "filename", None)
+                    != getattr(inst, "filename", None))
+                enqueue_plan.append((inst.name, False if url_changed else True))
+            else:
+                status = "added"
+                new_data.append(inst)
+                changed.append(inst.name)
+                enqueue_plan.append((inst.name, None))
+                if prev is not None:
+                    # 同名顶替:新文件顶掉旧文件,旧路径记 superseded
+                    old_path = str(getattr(prev, "declaration_path", ""))
+                    superseded_paths.add(old_path)
+                    dropped.add(prev.name)
+                    changed.append(prev.name)
+                    files.append({
+                        "file": _rescan_rel_path(old_path, data_dir),
+                        "kind": _kind(old_path), "name": prev.name,
+                        "status": "superseded", "line": 1,
+                        "reason": f"被 {rel} 的同名源顶替"})
+            files.append({"file": rel, "kind": _kind(path), "name": inst.name,
+                          "status": status, "line": 1, "reason": None})
+
+        err_by_file: dict[str, list[dict]] = {}
+        for e in scan.errors:
+            err_by_file.setdefault(e["file"], []).append(e)
+        # 错误按文件列(校验不过 / .py 导入失败 / 元数据门);被顶替的
+        # 旧文件错误并进那条 superseded 条目的 reason,不另开 error 条。
+        for efile, errs in err_by_file.items():
+            sup = next((f for f in files if f["status"] == "superseded"
+                        and _rescan_rel_path(efile, data_dir) == f["file"]),
+                       None)
+            first = errs[0]
+            if sup is not None:
+                sup["reason"] = (f"{sup['reason']};校验错误: "
+                                 f"{first['reason']}")
+                continue
+            files.append({"file": _rescan_rel_path(efile, data_dir),
+                          "kind": _kind(efile),
+                          "name": None, "status": "error",
+                          "line": first.get("line", 1),
+                          "reason": first["reason"]})
+
+        # 剩下的旧数据源:文件还在但不合法 → error 并续用上一版好的
+        # 对象(P1-1,裁决 Q5;错误循环已按文件写了一行 error,P2-5
+        # 只回填名字不另开一行);文件还在但已不再声明它(同文件改名 /
+        # 多类 .py 删了一个类)→ removed(P1-2);文件不在 → removed。
+        carried = {s.name for s in new_data}
+        for prev in old:
+            path = str(getattr(prev, "declaration_path", ""))
+            if prev.name in carried or path in superseded_paths:
+                continue
+            rel = _rescan_rel_path(path, data_dir)
+            if not Path(path).exists():
+                files.append({"file": rel, "kind": _kind(path),
+                              "name": prev.name, "status": "removed",
+                              "line": 1, "reason": None})
+                dropped.add(prev.name)
+                changed.append(prev.name)
+                continue
+            errs = err_by_file.get(path)
+            if not errs:
+                files.append({"file": rel, "kind": _kind(path),
+                              "name": prev.name, "status": "removed",
+                              "line": 1,
+                              "reason": "文件里已无此源的定义"})
+                dropped.add(prev.name)
+                changed.append(prev.name)
+                continue
+            first = errs[0]
+            existing = next((f for f in files
+                             if f["file"] == rel
+                             and f["status"] == "error"), None)
+            if existing is not None:
+                existing["name"] = prev.name
+                existing["reason"] = (f"{first['reason']};沿用上一版"
+                                      f"好的定义继续跑")
+            else:
+                files.append({"file": rel, "kind": _kind(path),
+                              "name": prev.name, "status": "error",
+                              "line": first.get("line", 1),
+                              "reason": (f"{first['reason']};沿用上一版"
+                                         f"好的定义继续跑")})
+            new_data.append(prev)   # 旧对象续用,进候选与注册表(P1-1)
+
+        for sk in scan.skipped:
+            files.append({"file": _rescan_rel_path(sk.get("file", "?"),
+                                                    data_dir),
+                          "kind": "py", "name": None,
+                          "status": "skipped", "line": 1,
+                          "reason": sk.get("reason")})
+
+        changed = list(dict.fromkeys(changed))   # 去重保序(同名顶替同现)
+        if not changed:
+            return {"applied": False, "changed": [],
+                    "not_applied_reason": None, "files": files}
+
+        # 先算后写:派生表重算抛错(转载关系/发布者声明自洽不过)→
+        # 整批不生效,注册表与七张表一个都不动,在飞任务也不取消
+        # (P2-1,review-1797-t4a-3:取消块在提交之前会白杀任务)。
+        candidates = ([s for s in default.sources()
+                       if getattr(s, "declared_in", None) != "data"]
+                      + new_data)
+        try:
+            _refill_derived_tables(candidates)
+        except RuntimeError as e:
+            return {"applied": False, "changed": [],
+                    "not_applied_reason":
+                        f"{e} —— 盘上这个状态下次重启也起不来,"
+                        f"重启前请修复或移走相干声明文件",
+                    "files": files}
+
+        # P2-8(review-1797-t4a-2,二审 P2 挪位):已不在盘上的 .py 文件
+        # 对应模块回收(sys.modules 与 _OUR_DATA_MODULES 去除),重扫不留
+        # 常驻旧模块。放在派生表重算成功之后:整批不生效时旧实例的
+        # 模块还要继续用,不能提前 pop。
+        import sys as _sys
+        from ._declarations import _OUR_DATA_MODULES
+        for prev in old:
+            path = str(getattr(prev, "declaration_path", ""))
+            if path.endswith(".py") and not Path(path).exists():
+                modname = "ipdb._sources._data_" + Path(path).stem
+                _sys.modules.pop(modname, None)
+                _OUR_DATA_MODULES.discard(modname)
+
+        # 在飞任务先取消(打标记,任务到自己检查点才停)。以取消之后的
+        # 状态为准(P1-4,review-1797-t4a-3):已派发未翻态的任务取消前
+        # 读到的也是 queued,取消后仍在在飞四态 = 取消只是打了标记,
+        # 不自动入队刷新(入队会被同源去重吞掉)。
+        in_flight_running: set[str] = set()
+        for name in sorted(touched_names | dropped):
+            tid = manager._by_source.get(name)
+            if not tid:
+                continue
+            manager.cancel(tid)
+            try:
+                state = manager.task_state(tid)
+            except Exception:
+                state = None
+            if state is not None and state in TASK_STATES_IN_FLIGHT:
+                in_flight_running.add(name)
+
+        old_candidates = list(default.sources())
+        try:
+            default.apply_data_sources(new_data, dropped)
+        except Exception:
+            # 落盘禁用态失败等(P2-4,review-1797-t4a-3):内存半边可能
+            # 已变,用切换前的旧名单回灌一次派生表,保持表与注册表一致
+            # 再抛。
+            _refill_derived_tables(old_candidates)
+            raise
+        for name, rebuild_only in enqueue_plan:
+            if name in in_flight_running:
+                # P2-6:顶替 / 删了又加同样可能撞上在跑任务,一样写原因
+                for f in files:
+                    if f["name"] == name and f["status"] in ("added",
+                                                             "updated"):
+                        f["reason"] = ("已请求取消在跑的任务,"
+                                       "请稍后在该行点更新")
+                continue
+            # P2-7:逐名兜底,入队失败写进该行 reason,不拖累后面的源
+            try:
+                if rebuild_only is None:
+                    manager.enqueue_one_detached(name)
+                else:
+                    manager.enqueue_one_detached(name,
+                                                 rebuild_only=rebuild_only)
+            except Exception as e:
+                for f in files:
+                    if f["name"] == name and f["status"] in ("added",
+                                                             "updated"):
+                        f["reason"] = f"入队失败: {type(e).__name__}: {e}"
+        return {"applied": True, "changed": changed,
+                "not_applied_reason": None, "files": files}
 
 
 # --- UpdateManager (Task 7) ---
