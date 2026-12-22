@@ -29,7 +29,11 @@ contract, and the merge maps — read them alongside this skill when implementin
    live — discovery needs no registry list, no decorator, no import. **But correct
    fusion/category behavior still needs in-file metadata declaration (category /
    reliability / authoritative_for, see Phase 3 step 6); discovery alone leaves a
-   source silently miscategorized.**
+   source silently miscategorized.** A plain IP/CIDR list or fixed-column CSV
+   needs no Python at all — write a declaration file instead (see
+   `backend/ipdb/sources.d/README.md`; in-repo goes through a PR, or drop it into
+   the data directory's `sources.d/` and rescan; the manual's chapter 6
+   "Add a source with a declaration file" has the flow).
 2. **Auto-discovery** (`_registry._discover_sources`) imports every `.py` in
    `_sources/` (skipping `_`-prefixed), finds classes that have both a `name`
    and a `fields` attribute AND are defined in that module, and instantiates each
