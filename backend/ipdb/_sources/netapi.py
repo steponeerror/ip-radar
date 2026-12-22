@@ -148,7 +148,7 @@ class NetapiSource(Source):
     # 页统计见 readings.md。读数:docs/reports/2026-12-19-1443-dedup-roster/readings.md
     intern_payloads = False
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交,honeypot_fyi 先例,#1060
         评审):JSONL 活性探针 = 扫到第一条「JSON dict 且 ``ip`` 字段可
         解析为 IPv4」的行就过(_jsonl.has_row 共享骨架);一条都没有 →
@@ -157,10 +157,10 @@ class NetapiSource(Source):
         载荷是本源的数据面,不是错误页。先自判、最后 ``super()``:测试
         钉的是本源的 "no valid JSON rows" 理由,HTML 错误页体先调
         super 会变成基类的 "HTML error page",拒收断言就得改。"""
-        if not _jsonl.has_row(text, _valid_ip_row):
+        if not _jsonl.has_row(lines, _valid_ip_row):
             return (f"{self.name}: no valid JSON rows in response "
                     "(likely a 200-OK error page; existing data file kept)")
-        return super().validate_content(text)
+        return super().validate_content(lines)
 
     def harvest(self):
         """Yield (ip, Evidence) per row, one Evidence per distinct canonical

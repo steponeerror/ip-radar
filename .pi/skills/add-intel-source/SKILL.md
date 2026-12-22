@@ -355,6 +355,10 @@ Is it a static file you download once and load into LMDB?
 │        → Source subclass         (threatfox, ip2proxy, otx, iptoasn…)
 │          implement download() (or at least override validate_content,
 │          #1164) + harvest() -> (cidr_str, Evidence) pairs;
+│          (validate_content takes a re-iterable line sequence since
+│          #1865 A3: `validate_content(self, lines)` — lines is a
+│          FileLines (chunked read, incremental decode, splitlines
+│          boundaries); never read the whole file in an override)
 │          inherit rebuild() (LMDB write: per-CIDR accumulate + full-evidence
 │          dedup, or single_evidence streaming) / load() (pure mmap) /
 │          query() (env with reopen-retry) / health() / _http_get().
@@ -518,6 +522,16 @@ the drift-aware diff you'll need it for).
      exemplar `voipbl.py`; a bespoke multi-file `download()` may pass its
      own `validate=` closure but must NOT override `validate_content`
      (nothing on the bespoke path calls it) — exemplar `netlas_free_iocs.py`.
+     Since #1865 (step 3, A3): `validate_content(self, lines)` receives a
+     re-iterable line sequence (`ipdb._sources._textlines.FileLines`;
+     each iteration re-reads from the file head, chunked decode, rows ==
+     `read_bytes().decode("utf-8", "replace").splitlines()`, plus
+     `lines.size` = file bytes and `lines.head(n)` for log previews).
+     Never read the whole file in an override — iterate `lines` lazily
+     (a 214 MB feed must not land in memory during the download guard);
+     `super().validate_content(lines)` re-reads from the head, which is
+     intentional (first/last ordering conventions are unchanged).
+     Exemplar: `voipbl.py`.
 
 You're done implementing when the file imports cleanly and `fields`/`name` are
 set — discovery will pick it up automatically on next load.

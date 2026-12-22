@@ -65,7 +65,6 @@ same-operator group ``(codelake, codelake_hashes)`` exists from this PR
 on, and its ``SAME_OPERATOR_META`` entry records the ruling as pending
 (owner nod, default counts-as-one, malwarebazaar #1461 same posture).
 """
-import io
 import logging
 import re
 from collections import Counter
@@ -142,7 +141,7 @@ class CodelakeHashesSource(Source):
                                         # 面无物可滤(域名面同值)
     derived = False
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫 + 坏源三层检查(200-OK 错误页拒交;
         codelake 域名面 / certsi_hashes 同形):活性探针 = 存在
         ``# codelake research`` 头注行,且数据行(恰 64 位 hex)不少于
@@ -163,16 +162,17 @@ class CodelakeHashesSource(Source):
         3,182,576→3,284,216;腰斩 = 截断传输,不是更新;误拒解脱 =
         删盘上旧原始文件,phishdestroy 同款旁注)。
 
-        逐行流式数完(``io.StringIO`` 迭代,#1821 r2 P2-2:213 MB 文本
-        ``splitlines()`` 会物化约 328 万元素 / 400 MB 的列表,演示站
-        1975 MB 内存下不可接受;基类守卫传进来的 ``text`` 本身已在
-        内存,迭代只加行缓冲)。先自判、最后 ``super()``,原因同
+        逐行流式数完(#1865 第③步 A3 起,行序列由调用方给、分块读不整读;
+        历史:#1821 r2 P2-2:213 MB 文本若一次切成行列表会物化约 328 万
+        个元素 / 400 MB,演示站 1975 MB 内存下不可接受;改前曾用字符串
+        包装器迭代,但整读解码仍在内存,#1865 A3 连整读也去掉——
+        codelake_hashes 214 MB 守卫段匿名页峰 1246 MB → <100 MB)。先自判、最后 ``super()``,原因同
         certsi_hashes(测试钉的是本源理由串,HTML 体不落到基类的
         "HTML error page")。"""
         has_header = False
         parsable = 0
         new_count: int | None = None
-        for raw_line in io.StringIO(text):
+        for raw_line in lines:
             stripped = raw_line.strip()
             if stripped.startswith("#"):
                 if stripped.startswith("# codelake research"):
@@ -218,7 +218,7 @@ class CodelakeHashesSource(Source):
                         "likely a truncated transfer or an upstream "
                         "reset; existing data file kept; misfire escape "
                         "= delete the old raw file on disk)")
-        return super().validate_content(text)
+        return super().validate_content(lines)
 
     def harvest(self):
         """No IP rows: this source only carries hash keys (ip_rows=False,

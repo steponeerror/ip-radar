@@ -169,24 +169,19 @@ class OffensiveAgencySource(Source):
     MAX_ROWS = 25_000
     DATE_TOLERANCE_DAYS = 1           # 上游时区不明,留一天余量
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """逐行守卫:每行 JSON 对象带必填键、agents 非空、日期可解析且不
         晚于今天 + 余量;行数在下限与上限之间;盘上有旧文件时加缩水守卫。
         任何一行不合格 → 整份拒收(RuntimeError 由基类 _reject_bad_content
         抛,旧文件一字节不动)。空白体与 HTML 错误页先走 ``super()``,
         基类两条文案("Empty response" / "HTML error page")原样保留。"""
-        base = super().validate_content(text)
+        base = super().validate_content(lines)
         if base is not None:
             return base
         n = 0
         today = _dt.datetime.now(_dt.timezone.utc).date()
         limit = today + _dt.timedelta(days=self.DATE_TOLERANCE_DAYS)
-        pos = 0
-        size = len(text)
-        while pos <= size:
-            nl = text.find("\n", pos)
-            line = text[pos:] if nl == -1 else text[pos:nl]
-            pos = size + 1 if nl == -1 else nl + 1
+        for line in lines:
             line = line.strip()
             if not line:
                 continue

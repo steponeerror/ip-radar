@@ -76,17 +76,17 @@ class SpamdomainsSource(Source):
     honeypot_methodology = False        # 无蜜罐方法论自述
     infra_noise_filter = False          # 无 IP 行无物可滤(netapi_domains 同)
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交;netapi_domains #1069 同形):
         活性探针 = 扫到第一条「非空行且过 ``normalize_domain``」就过;
         一条都没有 → 拒收,理由串与 netapi_domains 同形(句尾
         `` from <脱敏 URL>`` 由基底统一拼)。先自判、最后 ``super()``,
         原因同 netapi_domains(测试钉的是本源理由串,HTML 体不落到基类
         的 "HTML error page")。"""
-        for line in text.splitlines():
+        for line in lines:
             line = line.strip()
             if line and normalize_domain(line) is not None:
-                return super().validate_content(text)
+                return super().validate_content(lines)
         return (f"{self.name}: no acceptable domain rows in response "
                 "(likely a 200-OK error page; existing data file kept)")
 
