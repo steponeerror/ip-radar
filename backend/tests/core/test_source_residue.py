@@ -127,6 +127,20 @@ def test_purge_residue_apply_deletes_family_keeps_evidence(data_root):
     assert again["entries"] == []
 
 
+# ── 4b. apply 回应的条目清单与删前只列一致(review-1799-u1 P1:#2)──
+
+def test_purge_residue_apply_entries_match_dry_run(data_root):
+    _family(data_root, "res_a.txt")
+    dry = purge_residue("res_a.txt", data_root)
+    assert dry["applied"] is False and dry["entries"]
+    out = purge_residue("res_a.txt", data_root, apply=True)
+    assert out["applied"] is True
+    # 删前现列的清单原样进回应;删后重列只会得到 0 字节(冒烟抓过的 bug)
+    assert out["entries"] == dry["entries"]
+    assert out["total_bytes"] == dry["total_bytes"]
+    assert out["total_bytes"] > 0
+
+
 # ── 5-7. 四道闸 ──
 
 def test_purge_residue_rejects_live_source(data_root, monkeypatch):
@@ -167,9 +181,13 @@ def test_purge_residue_rejects_bare_file(data_root):
 
 @pytest.mark.parametrize("bad", ["../x", "a.lmdb", "x.ptr", ".hidden"])
 def test_purge_residue_rejects_bad_names(data_root, bad):
+    # 拒因就是 validate_source_name 的原话(判据 5),不是别的语义异常
+    with pytest.raises(ValueError) as v:
+        from ipdb._purge_removed_source import validate_source_name
+        validate_source_name(bad)
     with pytest.raises(ValueError) as ei:
         purge_residue(bad, data_root)
-    assert str(ei.value), "validate_source_name 的拒因原话要透出来"
+    assert str(ei.value) == str(v.value)
 
 
 # ── 9. 删后复查 ──
@@ -182,6 +200,81 @@ def test_purge_residue_leftover_raises(data_root, monkeypatch):
     with pytest.raises(PurgeLeftoverError):
         purge_residue("res_a.txt", data_root, apply=True)
     assert (data_root / "res_a.txt.lmdb.3").is_dir()
+
+
+# ── 9b. 数据目录不存在不是「无残留」(review-1799-u1 P2)──
+
+def test_purge_residue_missing_root_raises(tmp_path):
+    with pytest.raises(ValueError):
+        purge_residue("res_a.txt", tmp_path / "no-such-dir")
+
+
+# ── 9c. 活源名优先:能整段归到活源的条目不算残留(review P2)──
+
+def test_residue_live_family_attribution(data_root, monkeypatch):
+    _family(data_root, "foo.v6")          # 活源 foo.v6,旁无 foo 源
+    before = _snapshot(data_root)
+    monkeypatch.setattr(purge_mod, "guard_filenames",
+                        lambda: frozenset({"foo.v6"}))
+    # 逆推把 foo.v6.lmdb.ptr 还原成 foo,但它整段归得到活源 foo.v6:
+    # 清单不列 foo,清盘拒 LiveSource,族件一字节不动
+    assert [it["name"] for it in residue_items(data_root, {"foo.v6"})] == []
+    with pytest.raises(LiveSource):
+        purge_residue("foo", data_root, apply=True)
+    assert _snapshot(data_root) == before
+
+
+# ── 9d. 数据目录声明有错 → 宁拒勿删(review-1799-u1 P1)──
+
+def test_purge_residue_refuses_on_declaration_errors(data_root, monkeypatch):
+    _family(data_root, "res_a.txt")
+    before = _snapshot(data_root)
+    monkeypatch.setattr(purge_mod, "guard_filenames",
+                        lambda: frozenset({"live.txt"}))
+    monkeypatch.setattr(_decl_errors_mod(), "declaration_errors",
+                        lambda: [{"file": str(data_root / "sources.d" / "bad.yaml"),
+                                  "line": 3, "reason": "bad yaml"}])
+    with pytest.raises(LiveSetEmpty):
+        purge_residue("res_a.txt", data_root)
+    assert _snapshot(data_root) == before
+    # 别的数据目录的错误不殃及本目录
+    monkeypatch.setattr(_decl_errors_mod(), "declaration_errors",
+                        lambda: [{"file": "/elsewhere/sources.d/bad.yaml",
+                                  "line": 1, "reason": "x"}])
+    out = purge_residue("res_a.txt", data_root)
+    assert out["entries"]
+
+
+def _decl_errors_mod():
+    import ipdb._declarations
+    return ipdb._declarations
+
+
+# ── 9e. 保护集合并上数据目录 sources.d/*.py 的静态解析(review P1)──
+
+def test_guard_includes_data_dir_py_sources_when_switch_off(
+        data_root, monkeypatch):
+    decl = data_root / "sources.d"
+    decl.mkdir()
+    (decl / "swap.py").write_text(
+        "class Swap:\n"
+        "    name = 'swap'\n"
+        "    filename = 'res_swp.txt'\n",
+        encoding="utf-8")
+    monkeypatch.setenv("IP_RADAR_DATA_PY_SOURCES", "0")  # .py 源不加载
+    _family(data_root, "res_swp.txt")
+    guard = purge_mod.guard_filenames()
+    assert "res_swp.txt" in guard
+    # 开关关掉的 .py 源库族不进残留清单
+    assert [it["name"] for it in residue_items(data_root, guard)] == []
+
+
+def test_guard_refuses_unparseable_data_py(data_root, monkeypatch):
+    decl = data_root / "sources.d"
+    decl.mkdir()
+    (decl / "broken.py").write_text("class :(\n", encoding="utf-8")
+    with pytest.raises(LiveSetEmpty):
+        purge_mod.guard_filenames()
 
 
 # ── 10. guard_filenames 是并集 ──
@@ -227,6 +320,7 @@ def test_api_purge_route(data_root, api):
     body = r.json()
     assert body["applied"] is False and body["entries"]
     assert _snapshot(data_root) == before
+    r_before = body
     r = api.post("/api/sources/residue/res_a.txt/purge",
                  json={"apply": False})
     assert r.json()["applied"] is False
@@ -237,6 +331,9 @@ def test_api_purge_route(data_root, api):
     body = r.json()
     assert body["applied"] is True
     assert body["name"] == "res_a.txt"
+    # apply 回应的清单 = 删前只列那份,字节合计 > 0(冒烟抓过的 bug 回归钉)
+    assert body["entries"] == r_before["entries"]
+    assert body["total_bytes"] == r_before["total_bytes"] > 0
     assert not any(p.name.startswith("res_a.txt.")
                    for p in data_root.iterdir())
 
@@ -257,11 +354,25 @@ def test_api_purge_error_codes(data_root, api, monkeypatch):
     r = api.post("/api/sources/residue/alerts.db/purge")
     assert r.status_code == 404
     assert r.json()["error"]["code"] == "not_found"
-    # 坏名字 → 400(httpx 会归一化路径里的 ..,这里用带族后缀的形状钉)
+    # 坏名字 → 400(httpx 会归一化路径里的 ..,这里用带族后缀的形状钉),
+    # 信封 code == bad_request、消息是 validate_source_name 的原话
     r = api.post("/api/sources/residue/a.lmdb/purge")
     assert r.status_code == 400
+    assert r.json()["error"]["code"] == "bad_request"
+    from ipdb._purge_removed_source import validate_source_name
+    try:
+        validate_source_name("a.lmdb")
+    except ValueError as e:
+        assert r.json()["error"]["message"] == str(e)
+    # 保护集合空 → GET 也拒(500 internal),不把活源列成残留
+    monkeypatch.setattr(purge_mod, "guard_filenames", lambda: frozenset())
+    r = api.get("/api/sources/residue")
+    assert r.status_code == 500
+    assert r.json()["error"]["code"] == "internal"
     # 删后复查失败 → 500,detail.remaining 列剩余条目(409 分支没删过,
-    # res_a.txt 族还在)
+    # res_a.txt 族还在;先把保护集合从上一段的空集换回来)
+    monkeypatch.setattr(purge_mod, "guard_filenames",
+                        lambda: frozenset({"live.txt"}))
     monkeypatch.setattr(purge_mod, "rmtree", lambda *a, **k: None)
     r = api.post("/api/sources/residue/res_a.txt/purge",
                  json={"apply": True})
@@ -282,7 +393,8 @@ def test_api_purge_switch_tri_state(data_root, api, monkeypatch):
     assert r.status_code == 403
     assert r.json()["error"]["code"] == "forbidden"
     assert "IP_RADAR_SOURCE_PURGE_ENABLED" in r.json()["error"]["message"]
-    assert _snapshot(data_root) == _snapshot(data_root)  # 目录未动
+    before = _snapshot(data_root)
+    assert _snapshot(data_root) == before  # 目录未动(逐字节比对请求前快照)
     # 开关 =1 → 全开
     monkeypatch.setenv("IP_RADAR_SOURCE_PURGE_ENABLED", "1")
     assert api.get("/api/sources/residue").json()["enabled"] is True

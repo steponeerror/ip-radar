@@ -2617,13 +2617,27 @@ async def rescan_sources_route(
 async def list_residue_route():
     """列已移除源留在数据目录的库族(#1799):开关关着不扫盘,回空
     清单(页面凭 enabled 决定要不要渲染这一节);开着在线程里扫
-    (列清单是同步文件操作,不堵事件循环)。保护集合 = 注册表 ∪
-    仓内源静态解析,由 guard_filenames 现算。"""
+    (列清单是同步文件操作,不堵事件循环;保护集合的计算也进线程,
+    review-1799-u1 P2:静态解析在循环线程上跑会卡住所有请求)。
+    保护集合 = 注册表 ∪ 仓内源静态解析 ∪ 数据目录 sources.d/*.py
+    静态解析,由 guard_filenames 现算;算出空集拒 500(review P2:
+    空集会把活源列成残留)。"""
     if not source_purge_enabled():
         return {"enabled": False, "residue": []}
     root = _ipdb_paths.data_dir()   # 请求时现取,不在 import 期定死
-    items = await asyncio.to_thread(
-        _ipdb_purge.residue_items, root, _ipdb_purge.guard_filenames())
+
+    def _list_residue():
+        guard = _ipdb_purge.guard_filenames()
+        if not guard:
+            raise _ipdb_purge.LiveSetEmpty(
+                "live source set is empty — the guard parse produced no "
+                "filenames; the residue list would be wrong")
+        return _ipdb_purge.residue_items(root, guard)
+
+    try:
+        items = await asyncio.to_thread(_list_residue)
+    except _ipdb_purge.LiveSetEmpty as e:
+        raise ApiError(ErrorCode.internal, str(e))
     return {"enabled": True, "residue": items}
 
 

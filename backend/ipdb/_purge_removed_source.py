@@ -305,13 +305,35 @@ def registered_filenames() -> frozenset[str]:
         for fn in (getattr(s, "filename", "") or (),) if fn)
 
 
+def _data_decl_filenames() -> frozenset[str]:
+    """数据目录声明目录 sources.d/*.py 的静态解析(review-1799-u1
+    P1:IP_RADAR_DATA_PY_SOURCES=0 / 公开演示模式跳过、执行或实例化
+    失败被跳过的 .py 源不在注册表里,但库族已在盘上,只有纯 AST 解析
+    能护住它们;与仓内 _registered_filenames 同一套,不执行代码)。
+    解析失败当场抛 LiveSetEmpty——名单拿不齐就宁拒勿删,与声明错误
+    闸同一立场。"""
+    from ._declarations import data_decl_dir
+    from ._paths import data_dir
+    d = data_decl_dir(data_dir())
+    if not d.is_dir():
+        return frozenset()
+    try:
+        return _registered_filenames(d)
+    except (OSError, ValueError, SyntaxError) as e:   # 坏语法/坏编码
+        raise LiveSetEmpty(
+            f"data-dir declarations under {d} cannot be statically "
+            f"parsed ({e!r}); the purge guard would miss sources — "
+            "refusing") from e
+
+
 def guard_filenames() -> frozenset[str]:
-    """清盘的保护集合 = 注册表文件名 ∪ 仓内源静态解析(#1799 A 节)。
-    并上静态解析是为挡「实例化失败被跳过、代码还在仓里」的源;空集
-    原样返回,由调用方拒(LiveSetEmpty)。"""
+    """清盘的保护集合 = 注册表文件名 ∪ 仓内源静态解析 ∪ 数据目录
+    sources.d/*.py 静态解析(#1799 A 节;review-1799-u1 P1 加第三路)。
+    并上静态解析是为挡「实例化失败被跳过、代码还在」的源;空集原样
+    返回,由调用方拒(LiveSetEmpty)。"""
     static = live_source_filenames(
         Path(__file__).resolve().parent / "_sources")
-    return frozenset(static) | registered_filenames()
+    return frozenset(static) | registered_filenames() | _data_decl_filenames()
 
 
 def residue_names(root: Path) -> set[str]:
@@ -330,12 +352,13 @@ def residue_names(root: Path) -> set[str]:
     return names
 
 
-def _entry_dicts(name: str, root: Path) -> tuple[list[dict], int]:
-    """一个名字的条目清单与合计字节(path 相对数据目录;total 只累
-    加文件,口径同 _entry_kind_and_bytes 的注释)。"""
+def _entry_dicts(targets: list[Path], root: Path) -> tuple[list[dict], int]:
+    """给定目标清单(调用方先用 purge_targets 现列)的条目清单与合计
+    字节(path 相对数据目录;total 只累加文件,口径同
+    _entry_kind_and_bytes 的注释)。"""
     entries = []
     total = 0
-    for t in sorted(purge_targets(name, root), key=lambda p: p.name):
+    for t in sorted(targets, key=lambda p: p.name):
         kind, size = _entry_kind_and_bytes(t)
         entries.append({"path": str(t.relative_to(root)),
                         "kind": kind, "bytes": size})
@@ -343,15 +366,33 @@ def _entry_dicts(name: str, root: Path) -> tuple[list[dict], int]:
     return entries, total
 
 
+def _entry_belongs_to(entry: str, live) -> bool:
+    """一个数据目录条目能否**整段**归到保护集合里某个活源名(名字
+    + 族后缀 + 可选尾巴):能归到活源的条目不算残留(review-1799-u1
+    P2「活源名优先」;原语「宁少算,勿多算」——活源 foo.v6 的族件被
+    逆推成 foo 时,不该当 foo 的残留)。"""
+    for name in live:
+        for sfx in _FAMILY_BASE_SUFFIXES:
+            base = name + sfx
+            if entry.startswith(base):
+                tail = entry[len(base):]
+                if tail == "" or tail.startswith("."):
+                    return True
+    return False
+
+
 def residue_items(root: Path, live) -> list[dict]:
     """残留清单(#1799 B 节):逆推出的名字减去保护集合,逐个用现有
-    purge_targets 列目标,目标为空的丢掉(纯裸文件不是残留,R3)。
-    返回按源文件名排序的 [{name, entries, total_bytes}]。"""
+    purge_targets 列目标;目标里只要有任何一条能整段归到保护集合里
+    的活源(review-1799-u1 P2)或目标为空(纯裸文件不是残留,R3),
+    整个名字丢掉。返回按源文件名排序的 [{name, entries, total_bytes}]。"""
     items = []
     for name in sorted(residue_names(root) - set(live)):
-        entries, total = _entry_dicts(name, root)
-        if not entries:
+        targets = purge_targets(name, root)
+        if not targets or any(_entry_belongs_to(t.name, live)
+                              for t in targets):
             continue
+        entries, total = _entry_dicts(targets, root)
         items.append({"name": name, "entries": entries,
                       "total_bytes": total})
     return items
@@ -363,20 +404,45 @@ _purge_residue_lock = threading.Lock()
 
 
 def purge_residue(name: str, root: Path, apply: bool = False) -> dict:
-    """进程内清盘入口(#1799 A 节):四道闸依次是名字形状(validate_
-    source_name)→ 保护集合空集(LiveSetEmpty)→ 名字在保护集合里
-    (LiveSource)→ 旁无库族文件(NotResidue);都过了才调现有的
-    purge_removed_source(删前重列、删后复查都是它现成的行为)。保护
-    集合在这里现算,不接受调用方传入——过闸到删除之间名单可能变。
-    apply=True 整段持模块级锁,防两次清盘同一个名字交错;缺省 dry-run
+    """进程内清盘入口(#1799 A 节;review-1799-u1 回修后):四道闸
+    依次是名字形状(validate_source_name)→ 保护集合空集或数据目录
+    声明有错(LiveSetEmpty)→ 名字在保护集合里(LiveSource)→ 旁无
+    库族文件(NotResidue)→ 目标能归到活源(review P2,LiveSource);
+    都过了才调现有的 purge_removed_source。数据目录不存在抛 ValueError
+    (「不存在」不是「无残留」,review P2)。保护集合在这里现算,不
+    接受调用方传入;apply=True 整段持模块级锁、闸与清单全在锁内现算
+    (review P2:防过闸到删除之间名单变、两次清盘交错);缺省 dry-run
     只列不删。返回 {name, applied, entries, total_bytes},形状与
     residue_items 的单项一致。"""
     validate_source_name(name)
+    if not root.is_dir():
+        raise ValueError(
+            f"data root {root} does not exist or is not a directory — "
+            "a missing root is not 'no residue'")
+    if apply:
+        with _purge_residue_lock:
+            return _purge_residue_gated(name, root, apply=True)
+    return _purge_residue_gated(name, root, apply=False)
+
+
+def _purge_residue_gated(name: str, root: Path, apply: bool) -> dict:
+    """四道闸 + 清单 + (调用方决定的)删除;purge_residue 的锁内体。"""
     guard = guard_filenames()
     if not guard:
         raise LiveSetEmpty(
             "live source set is empty — the guard parse produced no "
             "filenames; refusing to purge anything")
+    # 数据目录声明错误(坏 YAML、加载/实例化失败的 .py)非空时宁拒勿删
+    # (review-1799-u1 P1):这些源不在注册表,「不在集合里」不再证明
+    # 「已撤源」。只看本数据目录的错误,别的目录的错误不殃及。
+    from ._declarations import declaration_errors
+    errs = [e for e in declaration_errors()
+            if str(root) in str(e.get("file", ""))]
+    if errs:
+        raise LiveSetEmpty(
+            f"data-dir declarations under {root} have "
+            f"{len(errs)} error(s); sources may be missing from the "
+            "guard set — refusing to purge anything")
     if name in guard:
         raise LiveSource(
             f"{name!r} is a live registered source filename — purge "
@@ -391,15 +457,18 @@ def purge_residue(name: str, root: Path, apply: bool = False) -> dict:
         # (目标全空 = 静默空清单),不算「没有这样的残留」。
         return {"name": name, "applied": False, "entries": [],
                 "total_bytes": 0}
+    # 第五道(review P2「活源名优先」):目标里有任何一条能整段归到活源
+    # 就拒——逆推会把 foo.v6 的族件还原成 foo,宁拒勿删活源的一半。
+    targets = purge_targets(name, root)
+    if any(_entry_belongs_to(t.name, guard) for t in targets):
+        raise LiveSource(
+            f"{name!r}'s family entries belong to a live source in the "
+            "guard set — refusing to purge")
     # 条目清单从删前现列的 purge_targets 算(apply=True 时文件已不在,
     # 事后重列只会得到 0 字节;冒烟实测钉住)。实际删除集合仍由
     # purge_removed_source 在执行时自己重列,这里的清单只进回应。
-    entries, total = _entry_dicts(name, root)
-    if apply:
-        with _purge_residue_lock:
-            purge_removed_source(name, root, apply=True)
-    else:
-        purge_removed_source(name, root, apply=False)
+    entries, total = _entry_dicts(targets, root)
+    purge_removed_source(name, root, apply=apply)
     return {"name": name, "applied": bool(apply) and bool(entries),
             "entries": entries, "total_bytes": total}
 
