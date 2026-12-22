@@ -110,8 +110,9 @@ class CodelakeSource(Source):
     has_keys = True
     ip_rows = False                     # 零 IP 行源(netapi_domains 同款)
     key_types = ("domain",)             # indicator 列实测全是裸域名(#1455 口径订正)
-    publisher = "codelake"              # 无同家第二面,SAME_OPERATOR_META 不登记
-                                        # (PR 写「无」)
+    publisher = "codelake"              # 同站第二面(codelake_hashes,#1806):
+                                        # SAME_OPERATOR_META 已登记,裁决状态
+                                        # 待所有者裁(缺省算一家)
     authoritative_for = ()
     provenance_tier = "B"               # 出版方自产情报(自库派生 feed),但派生
                                         # 方法学未公开、主体公开资料少(档案 FLAG)
