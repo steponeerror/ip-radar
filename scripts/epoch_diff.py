@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """纪元目录逐键对拍(#682,#658 第三张的前置)。
 
-给两个「纪元目录对」(每族 = v4 腿一个 LMDB 目录 + v6 腿一个 LMDB 目录),
+给「纪元目录对」(IP 族:每族 = v4 腿一个 LMDB 目录 + v6 腿一个 LMDB
+目录;键库族 --strkeys,#1865 第②步:主库 37 字节证据行键逐键逐值 +
+revindex 子库),
 自动认出每条腿是内联布局还是字典化布局,按键并排比,输出差异与 SAME / DIFF,
 退出码 0 = SAME、1 = DIFF。只读,不改任何库。
 
@@ -44,7 +46,8 @@ docs/reports/2026-11-29-lookup-parallel/658/dev/pr3a/gate/frozen_rebuild_child.p
 
 用法:
     backend/.venv/bin/python scripts/epoch_diff.py --v4 <目录A> <目录B> \
-        [--v6 <目录A> <目录B>] [--max-diffs 20] [--json <输出文件>]
+        [--v6 <目录A> <目录B>] [--strkeys <目录A> <目录B>] \
+        [--max-diffs 20] [--json <输出文件>]
 
 输出:每族一行摘要
     <族>: A=<键数> B=<键数> only_A=<n> only_B=<n> value_diff=<n> \
@@ -82,6 +85,12 @@ DESC_KEYS = frozenset({b"payloads", b"pidx"})
 # 数据键宽度(口径照 backend/scripts/plens_audit.py:_NEW_WIDTH/_OLD_WIDTH):
 # 新格式 = 起点 4/16B + 前缀长尾字节 = 5/17;旧格式 = 4/16。
 _DATA_WIDTHS = (4, 5, 16, 17)
+
+# 键库(#1865 第②步给 --strkeys 加的族):证据行键 = sha256 摘要 32B +
+# NUL + >I 序号 = 37 字节(backend/ipdb/_strkeys.py 头注「键的编码」);
+# 建了反查索引的源主库里另有一条子库名登记项(宽度不是 37),过滤掉。
+_STRKEYS_ROW_WIDTH = 37
+_STRKEYS_INDEX_DB = b"revindex"
 
 # 「没有 payloads 命名库」的抛法(create=False 本机实测 NotFoundError;
 # PermissionError / ReadonlyError 是旧探测写法(create=True 被只读 env
@@ -231,6 +240,127 @@ def compare_family(dir_a: str, dir_b: str, max_diffs: int) -> dict:
         b_env.close()
 
 
+def compare_strkeys(dir_a: str, dir_b: str, max_diffs: int) -> dict:
+    """键库纪元目录逐键对拍(#1865 第②步,裁决 Q3:逐键逐值字节相同;
+    data.mdb 文件字节不作判据)。比两段:主库只认 37 字节证据行键、值
+    原始字节全等(子库名登记项天然被宽度过滤);再比 revindex 子库
+    (键值字节全等),一侧没有子库 = DIFF 并说明哪侧(建库代码版本或
+    反查开关不同,不是数据差异)。流式并走,内存 O(1)。"""
+    a_env = lmdb.open(dir_a, readonly=True, lock=False, subdir=True, max_dbs=2)
+    b_env = lmdb.open(dir_b, readonly=True, lock=False, subdir=True, max_dbs=2)
+    try:
+        a_txn, b_txn = a_env.begin(), b_env.begin()
+
+        def _index_db(env, txn):
+            try:
+                return env.open_db(_STRKEYS_INDEX_DB, txn=txn, create=False)
+            except _NO_NAMED_DB:
+                return None
+
+        idx_a = _index_db(a_env, a_txn)
+        idx_b = _index_db(b_env, b_txn)
+        diffs: list[dict] = []
+
+        def _walk_main(txn):
+            for k, v in txn.cursor():
+                if len(k) != _STRKEYS_ROW_WIDTH or k[32:33] != b"\x00":
+                    continue          # 子库登记项等非证据行键
+                yield k, v
+
+        only_a = only_b = value_diff = 0
+        a_keys = b_keys = 0
+        ga, gb = _walk_main(a_txn), _walk_main(b_txn)
+        ka_va, kb_vb = next(ga, None), next(gb, None)
+        while ka_va is not None or kb_vb is not None:
+            if kb_vb is None or (ka_va is not None and ka_va[0] < kb_vb[0]):
+                only_a += 1
+                a_keys += 1
+                if len(diffs) < max_diffs:
+                    diffs.append({"type": "only_A", "key": ka_va[0].hex(),
+                                  "a": ka_va[1][:80].decode("utf-8", "replace"),
+                                  "b": ""})
+                ka_va = next(ga, None)
+            elif ka_va is None or ka_va[0] > kb_vb[0]:
+                only_b += 1
+                b_keys += 1
+                if len(diffs) < max_diffs:
+                    diffs.append({"type": "only_B", "key": kb_vb[0].hex(),
+                                  "a": "",
+                                  "b": kb_vb[1][:80].decode("utf-8", "replace")})
+                kb_vb = next(gb, None)
+            else:
+                a_keys += 1
+                b_keys += 1
+                if ka_va[1] != kb_vb[1]:
+                    value_diff += 1
+                    if len(diffs) < max_diffs:
+                        diffs.append({"type": "value_diff", "key": ka_va[0].hex(),
+                                      "a": ka_va[1][:80].decode("utf-8", "replace"),
+                                      "b": kb_vb[1][:80].decode("utf-8", "replace")})
+                ka_va = next(ga, None)
+                kb_vb = next(gb, None)
+
+        index_a = index_b = index_diff = 0
+        if idx_a is None and idx_b is None:
+            index_side_missing = None
+        elif idx_a is None:
+            index_side_missing = "A"
+        elif idx_b is None:
+            index_side_missing = "B"
+        else:
+            index_side_missing = None
+            ca, cb = a_txn.cursor(idx_a), b_txn.cursor(idx_b)
+            ia = ca.item() if ca.first() else None
+            ib = cb.item() if cb.first() else None
+            while ia is not None or ib is not None:
+                if ib is None or (ia is not None and ia[0] < ib[0]):
+                    index_a += 1
+                    index_diff += 1
+                    if len(diffs) < max_diffs:
+                        diffs.append({"type": "index_only_A", "key": ia[0].hex(),
+                                      "a": "", "b": ""})
+                    ia = ca.item() if ca.next() else None
+                elif ia is None or ia[0] > ib[0]:
+                    index_b += 1
+                    index_diff += 1
+                    if len(diffs) < max_diffs:
+                        diffs.append({"type": "index_only_B", "key": ib[0].hex(),
+                                      "a": "", "b": ""})
+                    ib = cb.item() if cb.next() else None
+                else:
+                    index_a += 1
+                    index_b += 1
+                    if ia[1] != ib[1]:
+                        index_diff += 1
+                        if len(diffs) < max_diffs:
+                            diffs.append({"type": "index_value_diff",
+                                          "key": ia[0].hex(), "a": "", "b": ""})
+                    ia = ca.item() if ca.next() else None
+                    ib = cb.item() if cb.next() else None
+        same = (only_a == 0 and only_b == 0 and value_diff == 0
+                and index_side_missing is None and index_diff == 0)
+        return {"a_dir": dir_a, "b_dir": dir_b,
+                "a_keys": a_keys, "b_keys": b_keys,
+                "only_a": only_a, "only_b": only_b, "value_diff": value_diff,
+                "index_a": index_a, "index_b": index_b,
+                "index_diff": index_diff,
+                "index_side_missing": index_side_missing,
+                "same": same, "diffs": diffs}
+    finally:
+        a_env.close()
+        b_env.close()
+
+
+def _fmt_strkeys_summary(s: dict) -> str:
+    line = (f"strkeys: A={s['a_keys']} B={s['b_keys']} only_A={s['only_a']} "
+            f"only_B={s['only_b']} value_diff={s['value_diff']} "
+            f"index_A={s['index_a']} index_B={s['index_b']} "
+            f"index_diff={s['index_diff']}")
+    if s["index_side_missing"]:
+        line += f"  子库缺失侧={s['index_side_missing']}(一侧没建 revindex)"
+    return line
+
+
 def _fmt_summary(label: str, s: dict) -> str:
     line = (f"{label}: A={s['a_keys']} B={s['b_keys']} only_A={s['only_a']} "
             f"only_B={s['only_b']} value_diff={s['value_diff']} "
@@ -248,13 +378,15 @@ def main(argv: list[str] | None = None) -> int:
                     help="v4 腿两侧纪元目录(<filename>.lmdb.<epoch>)")
     ap.add_argument("--v6", nargs=2, metavar=("DIR_A", "DIR_B"),
                     help="v6 腿两侧纪元目录(<filename>.v6.lmdb.<epoch>)")
+    ap.add_argument("--strkeys", nargs=2, metavar=("DIR_A", "DIR_B"),
+                    help="键库两侧纪元目录(#1865 第②步;<file>.strkeys.lmdb.<epoch>)")
     ap.add_argument("--max-diffs", type=int, default=20,
                     help="每族最多打印的差异行数(计数不受影响)")
     ap.add_argument("--json", metavar="FILE",
                     help="把各族摘要写成机器可读 JSON(给以后的门用)")
     args = ap.parse_args(argv)
-    if not args.v4 and not args.v6:
-        ap.error("至少给一族:--v4 或 --v6")
+    if not args.v4 and not args.v6 and not args.strkeys:
+        ap.error("至少给一族:--v4 / --v6 / --strkeys")
 
     pairs = []
     if args.v4:
@@ -264,6 +396,22 @@ def main(argv: list[str] | None = None) -> int:
 
     errored = False
     families = []
+    strkeys_summary = None
+    if args.strkeys:
+        da, db = args.strkeys
+        if os.path.realpath(da) == os.path.realpath(db):
+            print(f"ERROR strkeys: 两侧目录 realpath 相同({da}),"
+                  f"拒绝比对", file=sys.stderr)
+            errored = True
+        elif any(t in d for d in (da, db) for t in (".new.", ".cmp")):
+            print("提示 strkeys: 路径含 .new./.cmp(staging 目录);"
+                  "门只比已提交纪元", file=sys.stderr)
+        else:
+            try:
+                strkeys_summary = compare_strkeys(da, db, args.max_diffs)
+            except (lmdb.Error, OSError) as e:
+                print(f"ERROR strkeys: {e}", file=sys.stderr)
+                errored = True
     for label, (da, db) in pairs:
         if os.path.realpath(da) == os.path.realpath(db):
             # 假 SAME 守卫:同一份库(或软链到同一处)自己比自己恒 SAME。
@@ -282,7 +430,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ERROR {label}: {e}", file=sys.stderr)
             errored = True
 
-    all_same = True
+    all_same = strkeys_summary["same"] if strkeys_summary else True
+    if strkeys_summary:
+        if strkeys_summary["a_keys"] == 0 and strkeys_summary["b_keys"] == 0:
+            print("提示 strkeys: 两侧都 0 键(双空),核对目录", file=sys.stderr)
+        print(_fmt_strkeys_summary(strkeys_summary))
+        for d in strkeys_summary["diffs"]:
+            print(f"  {d['type']} key={d['key']} A={d['a']!r} B={d['b']!r}")
+        verdict = "SAME" if strkeys_summary["same"] else "DIFF"
+        print(verdict)
     for label, s in families:
         if s["a_keys"] == 0 and s["b_keys"] == 0:
             # 双空多半合法(v4-only 源的 v6 腿),但也可能是目录填错——
@@ -299,6 +455,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.json:
         payload = {"same": all_same and not errored}
+        if strkeys_summary:
+            payload["strkeys"] = strkeys_summary
         payload.update({label: s for label, s in families})
         try:
             with open(args.json, "w", encoding="utf-8") as f:

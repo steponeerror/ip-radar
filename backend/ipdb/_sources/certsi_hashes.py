@@ -76,16 +76,16 @@ class CertsiHashesSource(Source):
     infra_noise_filter = False
     derived = False
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1164 形状守卫:首条非空行必须恰为 64 位 hex(本源数据面 =
         单列 sha256 明细;403 错误页 / 停运公告页都不会命中)。先自判、
         最后 super()(理由串由本源钉,测试钉的是本源理由串)。"""
-        for line in text.splitlines():
+        for line in lines:
             line = line.strip()
             if not line:
                 continue
             if _SHA256_RE.match(line):
-                return super().validate_content(text)
+                return super().validate_content(lines)
             break
         return (f"{self.name}: no sha256-shaped row in response "
                 "(likely an error page; existing data file kept)")

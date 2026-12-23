@@ -257,7 +257,7 @@ def _migrate_size_bytes(conn: sqlite3.Connection) -> None:
 def _backfill_content_state(conn: sqlite3.Connection) -> None:
     """#1677 一次性回填(design-1677 §2):按现有 update_events 从新往旧
     数同哈希的尾巴,给没有 content_state 行的源补出首见与次数——上线
-    当天 protonvpn 这些「22 天没变」就直接看得见,不用再等三周。
+    当天 cdn_edges 这些「22 天没变」就直接看得见,不用再等三周。
 
     口径(verify-1677-replay 复核的两条):只认尾部**连续**同非空哈希
     的跑,中途隔一条 NULL 指纹就断(指纹读不到不算「相同」,与
@@ -387,7 +387,7 @@ def observe_update(source: str, mtime: float,
     新事件」的那一刻才调用一次,结果写进 update_events.content_hash。
     必须传函数而非先算好的值:记不记由本函数内部比水位决定,而平时每
     30 分钟的扫描绝大多数轮不落新事件,每次扫描白算 sha256 是纯浪费
-    且只在落新事件时算,97 个源的数据文件合计 ≈2.0GB(72 源时代实测
+    且只在落新事件时算,全池源的数据文件合计 ≈2.0GB(72 源时代实测
     (性能是预算出来的,哲学 9)。量级(主会话 2026-11-26 生产镜像实测,
     1.52GB;rir_org 六文件 ≈450MB 加入后未另测;+loldrivers ≈1MB 未另测),最大的源是
     rir_abuse 与 rir_org(rir_abuse RIPE+AFRINIC 两文件 388MB,

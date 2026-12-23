@@ -1,0 +1,294 @@
+# sources.d — 源声明文件目录(#1795)
+
+一源一 YAML 文件,注册表在发现期读取并编译成与 Python 源类同构的
+`IpListSource` / `CsvSource` 实例。**本目录目前只放 README,不放
+`.yaml`**(现有源自带源不迁 YAML——T2 已砍);公开源以后也用声明
+文件,放这里走 PR;运行期加减在数据目录 `sources.d/`,见下文
+「运行期:重新扫描与移除(#1797)」。本目录任一文件校验失败 =
+启动即炸(与元数据契约违规同级)。
+
+自检命令(只读,不下载不重建):
+
+    python -m ipdb._declarations --validate
+
+数据目录侧(`$DATA_DIR/sources.d/`)是部署者自己的源:单文件失败记错
+跳过不拦启动,声明的源默认是**私源**(不进匿名缺省集,按 key 显式勾选
+才可用)。词汇表 v1、逐行解析规则与 csv 选项见下;校验与编译代码在
+`backend/ipdb/_declarations.py`。未知字段一律拒绝,不要自己加字段。
+
+## 词汇表 v1(顶层字段)
+
+| 字段 | 必填 | 规则 |
+|---|---|---|
+| `name` | 是 | `^[a-z][a-z0-9_]*$`;不与 Python 源或另一份声明重名 |
+| `description` | 否 | 字符串 |
+| `url` | 是 | 只许 `http://` / `https://` |
+| `filename` | 是 | 不含 `/`、`\`;不与 Python 源或另一份声明的数据文件重名 |
+| `stale_days` | 是 | 整数 ≥1 |
+| `category` | 是 | `threat` / `asset` / `geo_asn` / `other` |
+| `reliability` | 是 | 数值,须等于现有 Python 源已用的档位(动态取,不写死) |
+| `provenance_tier` | 是 | `A` / `B` / `C` |
+| `publisher` | 是 | 非空字符串、不带首尾空白;与源名不同的 publisher 至少要有两个源在用,只有一个源时写成与 `name` 相同(单人独占一个 publisher 名 = 发布者声明违规:数据目录的声明 `--validate` 按文件报 `ERR`、加载期跳过这一份,服务照常启动(#1842);仓内的声明 `--validate` 不查,服务启动到一半才炸;机构名放 `attribution.name`,#1860 改准此句) |
+| `attribution` | 是 | `{name, url}`,都非空字符串,无其他键 |
+| `data_license` | 是 | 许可闭集成员(同 `scripts/check_data_license.py`) |
+| `authoritative_for` | 否 | 字符串列表;每项在 `_evidence.ALL_KNOWN` 里或以 `extra` 开头 |
+| `infra_noise_filter` | 否 | 布尔,缺省 `True` |
+| `cidr_rows` | 否 | 布尔;不声明不设类属性(基类缺省起作用) |
+| `evidence` | 否 | 常量字典;键 = `Evidence` 字段名(试构造来查),`classification_type` / `verdict` / `reliability` 不许写(ip_list 走 `get_insert_data`,csv 并进每行);csv 下 `extra` 也不许写(每行 extra 由 columns 产出,常量会被整袋覆盖) |
+| `derived` / `republishes` / `refresh_period_h` | 否 | 布尔 / 字符串列表 / 正整数 |
+| `honeypot_methodology` / `single_timestamp_means` | 否 | 布尔 / `first_seen` 或 `last_seen` |
+| `fields` | 是 | 非空字符串列表 |
+| `classification_type` | 是 | `_classification.CLASSIFICATION_TYPES` 词表或 `"other"` |
+| `verdict` | 是 | `malicious` / `suspicious` / `informational` 或空串(只陈述属性、不指控;弃权拼写同 `_evidence.py`) |
+| `parser` | 是 | `ip_list` 或 `csv` |
+| `ip_list` / `csv` | 视 parser | 解析选项,见下 |
+| `sample` | 是 | `{input, expect}`;编译后对拍,不符 = 校验失败 |
+
+带注释的样例(仅示意,不放进本目录):
+
+```yaml
+# 示例源的声明(v1 词汇表;字段详情见本 README 字段表)
+name: example_blocklist          # ^[a-z][a-z0-9_]*$,全仓唯一
+description: 示例:某黑名单聚合源
+url: https://example.com/list.txt   # 只许 http(s)
+filename: example_blocklist.txt  # 不含路径分隔符,全仓唯一
+stale_days: 1                    # 整数 ≥1
+category: threat                 # threat|asset|geo_asn|other
+reliability: 0.55                # 必须等于现有 Python 源已用的档位
+provenance_tier: C               # A|B|C
+publisher: example_blocklist     # 与源名不同的 publisher 至少要两个源
+                                 # 在用;只有一个源时写成与 name 相同
+attribution:                     # {name, url} 都非空
+  name: Example Lists
+  url: https://example.com/about
+data_license: CC-BY-4.0          # 许可闭集(scripts/check_data_license.py)
+fields: ["is_malicious"]         # 非空字符串列表
+classification_type: blacklist   # CLASSIFICATION_TYPES 词表或 "other"
+verdict: malicious               # malicious|suspicious|informational
+parser: ip_list                  # ip_list|csv
+# parser: csv 时改填 csv: 段(#1813 词汇 v2:列映射只写在 columns 一个
+# 地方,T1 的 min_count/category_column/extra_columns 三个键删除,写成
+# 旧键 = 校验失败「未知 csv 选项」),例如:
+# csv:
+#   header: true                # 缺省 true;无表头文件用 header: false + names
+#   skip_lines: 0               # 表头行本身不算数据,编译期并入 skip_lines
+#   (无表头文件才写 names: [a, b];names 与 header: true 互斥,
+#   各项非空且互不相同)
+#   ip_column: ip               # 列名或 0 起列号
+#   columns:                    # 目标字段 → 列(纯改名)或一小段选项;
+#     last_seen: last_seen      # 目标必须是 Evidence 字段或 extra 分组键
+#     native_categories: {from: tags, split: "|"}   # split: 切列表;
+#                                                   # 列表字段必须写 split
+#     reporter_count: {from: hits, min: 3}          # min: 整数目标的门槛;
+#                                                   # 转不了/小于门槛/空格子丢行,
+#                                                   # 行太短照收不写
+#     first_seen: {from: seen, date: "%Y-%m-%d"}    # date: 格式串或 epoch/epoch_ms
+#     verdict:                  # verdict/classification_type 只许带 values
+#       from: threat            # 值表:命中写目标值,表外回落声明值;
+#       values: {malware: malicious}   # 原文自动留在 extra.<原列名>
+#     extra:                    # extra 分组:键任意(保留键除外),
+#       score: {from: score, type: int}   # type: int/float/bool 只给 extra 用
+#   empty_values: ["", "N/A"]   # 缺省 [""];格子去空白后等于其中之一 = 空
+#   unmapped: keep              # 没映射的列按原列名进 extra(缺省 keep;drop 不留)
+#   include_reliability: true   # 每行证据多一个 reliability 键,值 = 声明的值
+# 约束:下划线开头/native_types/extra/reliability 不许当目标;列名必须在
+# 表头或 names 里(拼错 = 校验失败);expect 是逐行证据字典,每条映射都
+# 要被样例盖到,expect 里时间/布尔要加引号(YAML 会把裸值读成对象/布尔)。
+# 样例对拍:parse_row 产出(无效 IP 行算丢弃)必须与 expect 整份相等。
+# 可选:authoritative_for / infra_noise_filter / cidr_rows / derived /
+# republishes / refresh_period_h / honeypot_methodology /
+# single_timestamp_means;parser=ip_list 与 csv 都可声明 evidence(常量
+# 字典,键 = Evidence 字段名;csv 下并进每一行,extra / reliability /
+# classification_type / verdict 不许写)
+ip_list:                         # 可选解析选项(逐行顺序固定:先跳
+  strip_inline_comment: ["#"]    # skip_lines 行 → strip → 前缀 → 切列
+                                 # → 剥行内注释;不设则沿用基类缺省):
+#   skip_lines: 1                # 先跳过开头这么多行
+#   prefix: "deny from "         # 行不以它开头就跳过
+#   split_on: ","                # 与 column 配对
+#   column: 0
+sample:                          # 必填:编译后拿它对拍解析结果
+  input: |
+    # comment
+    203.0.113.7
+    198.51.100.9 # tagged
+  expect: ["203.0.113.7", "198.51.100.9"]
+```
+
+parser: csv 时的一个完整示例(#1813 词汇 v2;抠出来取消缩进即可过
+`validate_declaration`,与基准样例同一份):
+
+```yaml
+name: example_csv_feed
+description: 示例:CSV 列映射
+url: https://example.com/feed.csv
+filename: example_csv_feed.csv
+stale_days: 2
+category: threat
+reliability: 0.60
+provenance_tier: B
+publisher: example_csv_feed
+attribution: {name: Example Feeds, url: "https://example.com/feeds"}
+data_license: MIT
+fields: ["is_malicious"]
+classification_type: blacklist
+verdict: malicious
+parser: csv
+csv:
+  header: true
+  ip_column: ip
+  columns:
+    verdict:
+      from: threat
+      values: {malware: malicious, botnet: malicious, scanner: suspicious}
+    last_seen: last_seen
+    native_categories: {from: tags, split: "|"}
+    extra:
+      score: {from: score, type: int}
+  empty_values: ["", "N/A"]
+  unmapped: keep
+sample:
+  input: |
+    ip,threat,type,last_seen,tags,score
+    198.51.100.7,malware,c2,2026-12-01 08:12:31,"c2|botnet",85
+    203.0.113.9,scanner,bruteforce,2026-12-02,scanner,42
+    203.0.113.9,proxy,proxy,N/A,,
+    not-an-ip,malware,c2,2026-12-01,c2,70
+  expect:
+    - _ip: 198.51.100.7
+      classification_type: blacklist
+      verdict: malicious
+      last_seen: "2026-12-01 08:12:31"
+      native_categories: [c2, botnet]
+      extra: {threat: malware, type: c2, score: 85}
+    - _ip: 203.0.113.9
+      classification_type: blacklist
+      verdict: suspicious
+      last_seen: "2026-12-02"
+      native_categories: [scanner]
+      extra: {threat: scanner, type: bruteforce, score: 42}
+    - _ip: 203.0.113.9
+      classification_type: blacklist
+      verdict: malicious
+      extra: {threat: proxy, type: proxy}
+```
+## ip_list 逐行解析规则(五步,顺序固定)
+
+编译后的 `parse_raw` 对每行依次:
+
+1. 跳过开头 `skip_lines` 行(`ip_list.skip_lines`,整数 ≥0,缺省 0);
+2. `strip()` 去首尾空白;空行与 `#` 开头的整行注释跳过;
+3. `prefix`(可选):行不以它开头就跳过,以它开头则剥掉前缀再 strip;
+4. `split_on` + `column`(必须配对):按分隔符切列取第 `column` 列
+   (0 起),列数不够跳过该行;
+5. `strip_inline_comment`(可选,非空字符串列表):命中任一符号就剥掉
+   其后内容再 strip;剩余非空才收。
+
+不设任何 `ip_list` 选项时沿用 `IpListSource.parse_raw` 基类缺省
+(不含步骤 5 的剥行内注释)。
+
+## csv 选项(`csv:` 段,#1813 词汇 v2)
+
+列映射只写在 `columns` 一个地方;T1 的 `min_count` / `category_column` /
+`extra_columns` 三个键删除(写成旧键 = 校验失败「未知 csv 选项」)。
+完整示例见上面 `parser: csv` 的声明;要点:
+
+| 选项 | 规则 |
+|---|---|
+| `delimiter` | 单字符,缺省 `,` |
+| `header` | 布尔,缺省 `true`;`true` 时表头行 = 样例 `input` 的第 `skip_lines` 行;无表头文件用 `header: false` + `names`(与 `header: true` 互斥,`names` 各项非空且互不相同) |
+| `skip_lines` | 整数 ≥0,缺省 0;编译后与表头行一并跳过(生效值 = `skip_lines + (header ? 1 : 0)`) |
+| `ip_column` | 必填;0 起列号或列名;不许再当映射来源 |
+| `columns` | 目标 → 列(纯改名)或选项映射;目标必须是 `Evidence` 字段或 `extra:` 分组;下划线开头 / `native_types` / `extra` / `reliability` 不许当目标;`verdict` / `classification_type` 只许带 `values` 值表(表外回落声明值,原文自动留 `extra.<原列名>`);`date` 只许 `first_seen` / `last_seen` / `domain_reg_date`(strptime 格式串或 `epoch` / `epoch_ms`);`split` 用于列表字段(必写)或 extra 键——**目前只能用在原生列表字段上,写在 `extra:` 下校验会报 `TypeError: unhashable type: 'list'`**(R3,修复合入后删这半句);`values` / `date` 不许写在 extra 分组键上;`min` 只许整数目标(转不了整数、小于门槛或空格子丢行,行太短照收不写);写了选项时 `from` 之外最多再一个选项 |
+| `extra:` 分组 | 键任意(`indicator_stix_id` / `group_stix_id` / `retention` 保留键除外);`type: int/float/bool` 只给这里用 |
+| `empty_values` | 字符串列表,缺省 `[""]`;格子去空白后命中算空,不写字段 |
+| `unmapped` | `keep`(缺省,没映射的列按原列名进 `extra`)/ `drop` |
+| `include_reliability` | 布尔,缺省 `false`;`true` 时每行证据多一个 `reliability` 键,值 = 声明的 `reliability` |
+
+## 自动出草稿(#1815)
+
+写新声明前可以让命令帮你把机械的部分先填好(只读本地样例文件、只打印
+到屏幕,不下载、不写任何文件;存不存、改不改由人决定):
+
+    python -m ipdb._declarations --draft <样例文件> [--rows N]
+
+能自动填的只有分隔符、有没有表头、IP 列和 `sample` 段(表头 + 前 5 行
+数据,`expect` 是拿临时 `classification_type: "other"` /
+`verdict: "informational"` 真跑解析的结果);治理字段(name、url、许可
+等)全部是 `# TODO(人填)` 注释,原样存盘会被校验器拦下。像日期但不是
+ISO 写法的格子草稿会自动加双引号,不会变成时间对象。人改了
+`classification_type` / `verdict` / `csv` 段之后,重算样例不用重跑
+`--draft`(会冲掉人改过的注释),用:
+
+    python -m ipdb._declarations --expect-for <草稿文件>
+
+它只打印重算后的 `sample:` 段,由人贴回草稿(打印整份会丢人写的注释)。
+两个命令都只写标准输出;读不了文件 / YAML 解析不了退出码 1。
+
+其他硬规则:字段目标类型自动取自 `Evidence` 类型标注(严格整数,`1_0`
+不认、前导零声明后变数);列名必须在表头或 `names` 里(拼错 = 校验失败);
+顶层 `evidence` 放开给 csv(常量并进每一行,键与 columns 目标撞名 = 失败);
+`sample.expect` 是逐行证据字典,与 `parse_row` 产出整份对拍(无效 IP 行算
+丢弃),每条映射都要被样例盖到;`expect` 里时间对象与非布尔键上的布尔要
+加引号。
+
+## 表头核对与丢行统计(#1814)
+
+csv 声明源每次读文件(下载期 `parse_raw`、重建期经 `_member_rows`)都
+先读出**真文件的表头**,把声明里的列名对着它换算成列号;样例首行只在
+校验期用。真表头与声明对不上(声明的列名不存在、表头两格同名、表头格
+像地址或网段 = 文件多半没有表头,这时改写 `header: false`)时这一次
+读文件不生效:下载期抛 `RuntimeError`,磁盘上旧的原始文件一个字节不动;
+重建期同样抛、不写库。**直接喂行的脚本与测试**要先经 `parse_raw` /
+`_member_rows` 建立对照(或先调一次 `_bind_real_header()`),拿对照表
+之前的实例直接调 `parse_row(row)` 会抛「列名对照未建立」。
+
+下载期把整个文件走一遍,打三行 INFO 统计(`declared csv rows / drops /
+omissions`:保留多少行——是解析保留数,不等于入库数,噪声闸与去重
+在重建期;`ip_empty` / `ip_bad` / `min` 各丢多少、每个目
+标字段省略多少次),丢行另打 WARNING 明细(文件行号、列、原文、原因),
+最多 20 行,超出在 omissions 行尾标 `listed=20`(没有省略时这行不打)。
+字段省略(空格子、转不了类型)只计数不打明细;整行空白不计数、不算
+丢行;行太短导致的省略不计数。**私源到几十万行时先量一次全文走查的耗时**
+(报告没量;多走一遍的代价是每行一次 `parse_row`)。
+
+## 运行期:重新扫描与移除(#1797)
+
+运行期加减只对**数据目录** `sources.d/` 开放(容器里是数据卷
+`ipradar-data` 里的 `/app/data/sources.d/`,不走 docker 的开发机是
+`backend/data/sources.d/`;目录要自己建,容器用户 uid 10001 要能写)。只有 docker 的机器上,建目录与放文件两条命令在 compose 项目目录执行:`docker compose exec ipradar mkdir -p /app/data/sources.d` 与 `docker compose cp <本机yaml> ipradar:/app/data/sources.d/<文件名>`(实测 abc5ef3a,#1837)。
+数据目录是叠加,不替换仓内源;数据目录里的源一律按**私源**处理,匿名
+查询与 key 的缺省集合都不带它,要在管理台 API Keys 里先关掉那把 key
+的「全部源」开关(关掉才出现逐源勾选框,且关掉后这把 key 的源清单
+写死,以后新加的源要再勾一次),再勾上这个源才查得到。`.py` 源也能放数据目录:`IP_RADAR_DATA_PY_SOURCES`
+恰好等于 `0` 才关,其余值或缺省都开;`IP_RADAR_PUBLIC_DEMO` 恰好等于
+`1`(公开演示模式)一律不加载。加载 `.py` 就是运行数据目录里的代码,
+权限与服务进程相同;每个导入 `ipdb` 的进程(批查询工作进程、重建子
+进程、评估脚本、`--validate`)都会跟着加载一遍;数据目录侧不写
+`__pycache__`。
+
+- 触发:手动(来源页「重新扫描」按钮或 `POST /api/sources/rescan`),
+  不做文件监听;连点不并发,名单没变就什么都不做。
+- 结果按文件判好坏,七种状态:新增 / 已更新 / 未变 / 有错，未生效 /
+  已移除 / 被同名源顶替 / 已跳过;单文件出错只记错、不拦启动,上一版
+  好的定义继续跑;跨文件约束(`republishes`、发布者声明)不过 = 整批
+  不生效,盘上那个状态重启也起不来,先修再重启。
+- 移除(来源页「移除」或 `DELETE /api/sources/{name}`)= 把文件搬进
+  `sources.d.removed/<UTC 时间戳>-<内容 sha256 前 8 位>-<原文件名>`
+  再重新扫描;查询立刻看不到这个源,数据留盘。
+- 细节(七种状态逐条、字段映射、丢行统计、`--validate` 自检)见手册
+  第 6 章「用声明文件加源(不写代码)」与「运行期重新扫描、移除与清盘」。
+
+## 清盘
+
+已移除源留在盘上的原始文件与
+库族文件(这个源建库时写出的全部数据文件),用两条管理路由显式清:`GET /api/sources/residue` 只列不删;
+`POST /api/sources/residue/<源文件名>/purge` 请求体 `{"apply": true}`
+才删,缺省只列。四种拒绝:对象还在注册表里(409)、只有裸原始文件而
+旁边没有库族文件(404)、名字不合法(400)、开关关着(403)。开关
+`IP_RADAR_SOURCE_PURGE_ENABLED`:恰好 `0` 全关,恰好 `1` 全开,不设时
+公开演示模式关、其他部署开。清盘后仍保留四样证据:`hash-retention/
+raw/<源名>/`、`alerts.db` 历史行、运营台账、评估历史。来源页只列旁边
+有库族文件的残留;只剩裸原始文件的留给命令行
+`python -m ipdb._purge_removed_source <源文件名>`(先 dry-run,再
+`--apply`)。

@@ -264,12 +264,12 @@ def test_short_row_skipped_not_fatal(tmp_path):
 def test_validate_content_guards(tmp_path):
     """空体 / 缺表头 / 全无可解析行拒;表头齐 + 一行可解析过。"""
     src = ArtexIocFeedSource(data_dir=tmp_path)
-    assert src.validate_content("") is not None
-    assert src.validate_content(_HEADER + "garbage,g1,g2\n") is not None
+    assert src.validate_content([]) is not None
+    assert src.validate_content((_HEADER + "garbage,g1,g2\n").splitlines()) is not None
     assert src.validate_content(
         "wrong,header,here,and,more,cols,go,here,ok,ok,ok,ok\n"
-        "203.0.113.9,ipv4,block,artex-c2\n") is not None
-    assert src.validate_content(_FIXTURE) is None
+        "203.0.113.9,ipv4,block,artex-c2\n".splitlines()) is not None
+    assert src.validate_content(_FIXTURE.splitlines()) is None
 
 
 def test_validate_content_shrink_guard(tmp_path):
@@ -281,13 +281,13 @@ def test_validate_content_shrink_guard(tmp_path):
         f"203.0.113.{i},ipv4,block,artex-c2\n" for i in range(20, 26))
     new_rows = "".join(
         f"203.0.113.{i},ipv4,block,artex-c2\n" for i in range(30, 32))
-    assert src.validate_content(_HEADER + new_rows) is None   # 无旧文件
+    assert src.validate_content((_HEADER + new_rows).splitlines()) is None   # 无旧文件
     (tmp_path / _FILENAME).write_text(_HEADER + old_rows)
-    reason = src.validate_content(_HEADER + new_rows)
+    reason = src.validate_content((_HEADER + new_rows).splitlines())
     assert reason is not None and "shrink guard" in reason
     boundary = "".join(
         f"203.0.113.{i},ipv4,block,artex-c2\n" for i in range(40, 43))
-    assert src.validate_content(_HEADER + boundary) is None
+    assert src.validate_content((_HEADER + boundary).splitlines()) is None
 
 
 def test_exclude_rows_declaration_compromised_not_sampled(tmp_path):
@@ -312,3 +312,26 @@ def test_exclude_rows_declaration_compromised_not_sampled(tmp_path):
         got |= set(sample_source_ips(src, n=10, rng=random.Random(i),
                                      parser_face=False))
     assert got == {"203.0.113.9"}             # 不入库档永不进考题
+
+
+def test_validate_content_shrink_guard_no_full_read(tmp_path):
+    """#1870:缩水守卫数旧文件行数逐行数,不再把旧文件整读进内存
+    (codelake_hashes #1821 同类先例)。旧文件垫到 10 MB 级,tracemalloc
+    峰值必须远小于文件体积——旧实现的 read_text().splitlines() 峰值 ≥
+    文件体积的 2 倍。守卫口径不变:同样触发拒收。"""
+    import tracemalloc
+
+    src = ArtexIocFeedSource(data_dir=tmp_path)
+    pad = "x" * 41                            # 旧文件只需非空行可数,不需可解析
+    old_lines = "".join(pad + "\n" for _ in range(250_000))
+    old_path = tmp_path / _FILENAME
+    old_path.write_text(_HEADER + old_lines, encoding="ascii")
+    assert old_path.stat().st_size > 8 * 1024 * 1024   # 前置:体积够大
+
+    new_rows = "203.0.113.30,ipv4,block,artex-c2\n"
+    tracemalloc.start()
+    reason = src.validate_content((_HEADER + new_rows).splitlines())
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert reason is not None and "shrink guard" in reason   # 口径不变
+    assert peak < 4 * 1024 * 1024   # 旧实现整读 ≥ 16 MB(文件 + splitlines 列表)

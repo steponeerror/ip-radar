@@ -24,6 +24,9 @@ from pathlib import Path
 from typing import Iterator
 
 from ._evidence import Evidence
+# #1865 第③步 A3:validate_content 改吃行序列(FileLines,分块读、
+# 增量解码、splitlines 边界切行),下载守卫不再整读原始件进内存。
+from ._sources._textlines import FileLines
 # #291 三车道收尾共享件:载入期 infra 过滤+排除记账(InfraNoiseGate;
 # 覆盖数 v4/v6 分流 covered_counts 为 B/C 预扫描口径,A 车道用 covered=Auto
 # 写库循环内统计,不经该件)。namespace pkg:无 __init__ 环,模块级安全。
@@ -69,18 +72,20 @@ _DOWNLOAD_RETRIES = 3
 # 截断判别改 DownloadTruncated 类型(#497),字符串前缀判别已删。
 
 
-def _csv_ip_column_guard(text: str, column: str,
+def _csv_ip_column_guard(lines: "FileLines", column: str,
                          base_reason: str | None = None) -> str | None:
     """CSV 形状守卫(#1281 追加收口):表头含指定列 + 首条该列可解析为
     IP 即过,不限 IP 版本(reportedip 与 mirage_feed 的守卫改前逐字
     相同,都收双族清单;review-1281-r2 P1-A 所有者裁定 2026-12-18:
     回到不限版本,要收紧另开票带真理由)。理由串沿用 #1164 两源
     覆写的原文(``no <column> column in header`` / ``no record-shaped
-    row``)。``base_reason`` 传 ``super().validate_content(text)`` 的
-    结果,非 None 时原样返回——基类的空白体/HTML 错误页文案一字不动。"""
+    row``)。``base_reason`` 传 ``super().validate_content(lines)`` 的
+    结果,非 None 时原样返回——基类的空白体/HTML 错误页文案一字不动。
+    ``lines`` 是可重复迭代的行序列(#1865 A3):``DictReader`` 消费一遍,
+    super() 再从头读一遍,顺序不变。"""
     if base_reason is not None:
         return base_reason
-    reader = _csv.DictReader(text.splitlines())
+    reader = _csv.DictReader(lines)
     if reader.fieldnames is None or column not in reader.fieldnames:
         return f"no {column} column in header"
     for row in reader:
@@ -157,14 +162,11 @@ class Source(SourceBase):
             # download_file 直接原子落 self._path,校验挪进落盘前 validate
             # 口子——拒绝时 scratch 被 download_file 清掉、旧文件字节不动,
             # 无需下载前快照/失败还原。空白体的文案与旧实现一字不差。
-            raw = scratch.read_bytes()
-            size = len(raw)
-            text = raw.decode("utf-8", errors="replace")
-            # 先记字节数再放掉原始字节:大源(netapi_domains 41 MB)解码文本
-            # 已与原始字节同场,守卫通过后 raw 不再被引用,早释放省一份峰值
-            # (review-1281 P2-4,tracemalloc 快照坐实两块各 39.4 MiB 同场)。
-            del raw
-            reason = self.validate_content(text)
+            # #1865 第③步 A3:不再整读原始件(read_bytes 曾使 214 MB 的
+            # codelake_hashes 守卫段匿名页峰到 1246 MB),改交可重复迭代
+            # 的行序列;size 取 stat 不读内容,拒收正文头只读前 8 KiB。
+            lines = FileLines(scratch)
+            reason = self.validate_content(lines)
             if reason is None:
                 return
             # 拒收日志一行带源名、字节数、理由、正文前 80 字符(repr 转义,
@@ -172,7 +174,8 @@ class Source(SourceBase):
             # 同一次下载只记一行。
             logger.warning(
                 "content guard rejected download for %s (%d bytes): %s — "
-                "body head: %.80r", self.name, size, reason, text[:80])
+                "body head: %.80r", self.name, lines.size, reason,
+                lines.head(80))
             raise RuntimeError(f"{reason} from {redact_url(self.url)}")
 
         for attempt in range(1, _DOWNLOAD_RETRIES + 1):
@@ -195,17 +198,23 @@ class Source(SourceBase):
                     delay, type(e).__name__, e)
                 _sleep_backoff(delay)
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """Content guard for the default download (#1164): None = accept,
         str = rejection reason (surfaces as ``f"{reason} from <redacted
         url>"`` — keep the blank-body reason "Empty response" so the old
         message stays byte-identical). The default rejects blank bodies
         (merged from the former inline ``_reject_blank``) and HTML error
-        pages (leading whitespace trimmed, then ``<!doctype html`` or
-        ``<html`` prefix, case-insensitive). Override for a per-source
+        pages (first non-blank line starting with ``<!doctype html`` or
+        ``<html``, case-insensitive). Override for a per-source
         record-shape check. Defensive assumption (#1164): an upstream
         failure is assumed to answer 200 + an error body; not verified
         online.
+
+        入参(#1865 第③步 A3):``lines`` 是可重复迭代的行序列
+        (``ipdb._sources._textlines.FileLines``,每次迭代从文件头重读、
+        分块解码逐行产出,行 == 整读解码后 ``splitlines()`` 的行),
+        覆写里不要整读文件;``super().validate_content(lines)`` 会从头
+        再读一遍,这是有意的——先/后顺序约定(下第 3 条)不受影响。
 
         #1281 起的两条规则与顺序约定:
         - 规则 1:走基类默认下载的源,探针只写在 ``validate_content``
@@ -217,14 +226,17 @@ class Source(SourceBase):
         - 顺序两种都可以:想沿用基类空白体/HTML 文案的先调 ``super()``;
           测试钉了源自己理由串的先自判,``super()`` 放最后(HTML 体
           会落在源自己的表头/探针关,而不是基类的 "HTML error page")。"""
-        # isspace 而非 strip():strip 会在结尾空白(实测原始件以 \n 收尾)
-        # 时整篇复制一份 41 MB 串,isspace 只判内容不复制(review-1281 P2-4)。
-        if not text or text.isspace():
-            return "Empty response"
-        head = text.lstrip()[:1024].lower()
-        if head.startswith("<!doctype html") or head.startswith("<html"):
-            return "HTML error page"
-        return None
+        # 逐行找首条非空行(#1865 A3):等价于旧口径的整读 lstrip() 后
+        # 取前 1024 字符——lstrip 去掉的全部前导空白含换行,看的正是
+        # 第一条非空行的开头;逐行isspace 只判单行,不复制大串。
+        for line in lines:
+            if not line or line.isspace():
+                continue                       # 空行
+            head = line.lstrip()[:1024].lower()
+            if head.startswith("<!doctype html") or head.startswith("<html"):
+                return "HTML error page"
+            return None                       # 第一条非空行不是 HTML 就过
+        return "Empty response"
 
     def harvest(self) -> Iterator[tuple[str, Evidence]]:
         """Parse → yield (cidr_str, Evidence). Override in every concrete source."""

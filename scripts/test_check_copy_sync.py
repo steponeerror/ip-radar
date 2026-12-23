@@ -317,10 +317,13 @@ def _remove_evidence(root: Path, canon: dict, mirror: dict) -> None:
     elif policy == "literal":
         text = text.replace(mirror["text"], "[已漂移]")
     elif policy == "keyphrase":
+        # 规范条可为 locale 键(key)或 literal 双人组(text);literal 的关键短语
+        # 同样落在镜像文件里,注入即红(#1864 mem-budget 句同型)。
+        base = zh[canon["key"]] if "key" in canon else canon.get("text", "")
         limit = mirror.get("chars")
         if limit is None:
-            limit = len(zh[canon["key"]]) if len(zh[canon["key"]]) <= 16 else 8
-        text = text.replace(zh[canon["key"]][:limit], "[已漂移]")
+            limit = len(base) if len(base) <= 16 else 8
+        text = text.replace(base[:limit], "[已漂移]")
     elif policy == "usage-shape":
         if "wait_for_text" in mirror.get("must_match", ""):
             # T3 等待串镜像的漂移形状 = #1249 原样:退回写死句子(anchor 零命中)。

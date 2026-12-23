@@ -144,7 +144,6 @@ https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.cs
 https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt # thespeedx
 https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt # hookzof
 https://raw.githubusercontent.com/mthcht/awesome-lists/main/Lists/VPN/NordVPN/nordvpn_ips_list.csv # nordvpn
-https://raw.githubusercontent.com/mthcht/awesome-lists/main/Lists/VPN/ProtonVPN/protonvpn_ip_list.csv # protonvpn
 https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt # x4bnet_vpn
 https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt # x4bnet_vpn
 https://az0-vpnip-public.oooninja.com/ip.txt # az0_vpn_ip(源 attr 走 http://,301 落 https;此为最终落点)
@@ -227,3 +226,4 @@ https://www.aprensec.com/feeds/hashes/malware/aprensec-malware.csv # aprensec_ma
 https://raw.githubusercontent.com/Defensive-Networks/ARTEX_IOC_FEED/main/data/iocs.csv # artex_ioc_feed
 https://feeds.codelake.dev/malicious-domains.txt # codelake(codelake Research 供应链包恶意域名 TSV;当日多次再生,头注 regenerated 时间戳;条款 Free to use、署名非必须 #1455)
 https://raw.githubusercontent.com/MikhailKasimov/validin-phish-feed/main/validin-phish-feed.txt # validin_phish_feed(明文域名行表,#注释头 + # Reference: 出处行;MIT #1804)
+https://feeds.codelake.dev/malicious-hashes.txt # codelake_hashes(codelake Research 供应链包恶意哈希单列 sha256;hourly 再生,头注 generated 时间戳 + 条数;条款 Free to use、署名非必须 #1806)

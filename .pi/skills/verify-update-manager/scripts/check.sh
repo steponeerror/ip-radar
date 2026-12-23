@@ -53,6 +53,7 @@ BASELINE=(
   "TypeOK:PASS"
   "ValveCountMatchesWorkers:PASS"
   "SingleSourceMutex:PASS"
+  "FailedVisibleWhileStaged:PASS"
 )
 # Every invariant the model promises — checked together in ONE TLC job for
 # --all: a passing run must exhaust the full state space either way, so one
@@ -68,6 +69,7 @@ PASSING_GROUP=(
   TypeOK
   ValveCountMatchesWorkers
   SingleSourceMutex
+  FailedVisibleWhileStaged
 )
 # --quick: sync gate + these 5 only. 挑法:每条各守 #1106 五类缺陷中的一类
 # (cancel 与已派发任务的竞态 / 暂停收批卡死派发 / resume-pause 交错 / 终态

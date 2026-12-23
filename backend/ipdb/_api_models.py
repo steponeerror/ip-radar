@@ -388,6 +388,7 @@ class SourceInfoOut(_Out):
     """GET /api/sources 单项;PATCH 返回同构(T7 后含 eval=null)。"""
     name: str
     enabled: bool
+    private: bool  # #1857:私源标记(env 私源 ∪ 数据目录声明源,注册表 _PRIVATE 同集)
     category: str
     archetype: str
     fields: list[str]
@@ -404,6 +405,11 @@ class SourceInfoOut(_Out):
     data_license: Optional[str] = None     # #1622:数据许可声明(unknown ≠ 清白)
     attribution: Optional[dict[str, str]] = None  # #1622:署名声明 {name,url[,text]}
     disabled_reason: Optional[str] = None  # #1747:停用原因(代码钉死的许可停用源才有)
+    # #1797 T4a-4:声明出处(声明来源与文件路径);只在数据目录声明源上
+    # 出现(Registry.source_info 只对 declared_in == "data" 的源写这两个
+    # 键),其余源响应一字节不变(缺席纪律同 _omit_null_feeds)。
+    declared_in: Optional[str] = None
+    declaration_path: Optional[str] = None
 
     @model_serializer(mode="wrap")
     def _omit_null_reverse_index(self, handler):
@@ -411,13 +417,80 @@ class SourceInfoOut(_Out):
         # (响应形状零变化红线,同 _omit_null_feeds 先例)。其余键照常。
         out = handler(self)
         for _k in ("reverse_index", "keys", "key_types",
-                   "data_license", "attribution", "disabled_reason"):
+                   "data_license", "attribution", "disabled_reason",
+                   "declared_in", "declaration_path"):
             # #1622:data_license/attribution 同款缺席纪律(None 不补键,
             # 保持「其余源回应形状不变」的分寸;全量补齐后 data_license
             # 恒非 None,attribution 全源也有)。
             if out.get(_k) is None:
                 out.pop(_k, None)
         return out
+
+
+# ── 运行期加减源(#1797 T4a-4;名字 T4a/T4b 共用,前端照此契约接页)──
+class ScannedFileOut(_Out):
+    """数据目录里每个扫描对象一条;skipped/error 也各一条(status 与
+    reason 说明),不另开清单。"""
+    file: str                      # 相对数据目录,如 sources.d/foo.yaml
+    kind: str                      # yaml / py
+    name: Optional[str] = None     # 源名;无(坏文件/跳过)为 null
+    status: str                    # added/updated/unchanged/error/removed/superseded/skipped
+    line: Optional[int] = None
+    reason: Optional[str] = None
+
+
+class PoolRecycleOut(_Out):
+    """换池结果(有池可换才尝试——attempted 反映这一点,不是「名单变
+    了」);attempted=False 或 rebuilt=False 时 mode 是当前池形态。"""
+    attempted: bool
+    rebuilt: bool
+    mode: str                      # shared / key / none
+    reason: Optional[str] = None
+
+
+class RescanResultOut(_Out):
+    """POST /api/sources/rescan 与 DELETE /api/sources/{name} 同构回应:
+    即使有文件出错也回 200(错误是结果的一部分,不是请求失败)。"""
+    applied: bool
+    changed: list[str]
+    not_applied_reason: Optional[str] = None
+    files: list[ScannedFileOut]
+    pool: PoolRecycleOut
+
+
+# ── 已移除源的残留清单与清盘(#1799 T5;形状与 _purge_removed_source.
+#    residue_items / purge_residue 的返回一致,path 相对数据目录)──
+class ResidueEntryOut(_Out):
+    """将要删的一个条目;kind 是 file / dir / link。"""
+    path: str
+    kind: str
+    bytes: int
+
+
+class ResidueItemOut(_Out):
+    """一个源文件名下的全部条目与合计字节。"""
+    name: str
+    entries: list[ResidueEntryOut]
+    total_bytes: int
+
+
+class ResidueListOut(_Out):
+    """GET /api/sources/residue;enabled 为假时 residue 恒空(不扫盘)。"""
+    enabled: bool
+    residue: list[ResidueItemOut]
+
+
+class PurgeIn(_Out):
+    """清盘请求体;缺省(无体)= 只列不删,apply=true 才删。"""
+    apply: bool = False
+
+
+class PurgeOut(_Out):
+    """清盘回应;applied 只在真删了时为真(幂等空转回假)。"""
+    name: str
+    applied: bool
+    entries: list[ResidueEntryOut]
+    total_bytes: int
 
 
 class KeyTypesStateOut(_Out):

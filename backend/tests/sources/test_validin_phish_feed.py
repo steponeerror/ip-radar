@@ -316,7 +316,7 @@ def test_class_attributes_pinned():
     assert s.category == "threat"
     assert s.classification_type == "phishing"
     assert s.verdict == "malicious"
-    assert s.provenance_tier == "A"                # 作者策展申报;A/B 按 §1.4 判据待人裁(按块 Reference)
+    assert s.provenance_tier == "B"                # 已裁 B(所有者 2026-12-23):作者策展的来源混合(出处按块 Reference,§1.4 判据)
     assert s.honeypot_methodology is False
     assert s.infra_noise_filter is False           # 无 IP 行 = 无物可滤
                                                     # (netapi_domains /

@@ -38,9 +38,9 @@
 
 - **一句话结论，加上逐源证据** —— 每个 IP 给一句结论和 0–100 置信度，哪个源说了什么摊开给你看；0 表示「没有证据」，不等于清白。置信度怎么算见手册[「读懂结果」](doc/MANUAL.zh-CN.md#3-读懂结果)。
 - **地理与 ASN** —— 国家、城市、自治域（ASN）、注册局登记的组织名都查得到；中国网络的 ISP 归类（含港澳台）也认得。
-- **代理 · VPN · Tor · 云，一眼认出来** —— 实检代理列表、VPN 网段（含 NordVPN、ProtonVPN）、Tor 出口、三家 CDN（Cloudflare、Fastly、CloudFront）边缘、八家云厂商托管网段都标出来；知名基础设施还会亮出服务身份（8.8.8.8 → DNS · Google Public DNS）。
+- **代理 · VPN · Tor · 云，一眼认出来** —— 实检代理列表、VPN 网段（含 NordVPN）、Tor 出口、三家 CDN（Cloudflare、Fastly、CloudFront）边缘、八家云厂商托管网段都标出来；知名基础设施还会亮出服务身份（8.8.8.8 → DNS · Google Public DNS）。
 - **IPv6 也能查** —— 裸地址和小段网段直接查；上游本来就没有 v6 数据的威胁列表，如实显示无记录。
-- **一个容器跑全栈** —— 除 9 个密钥源外全部免密钥，首次启动自动下载构建；内存吃紧时自动调低并发，源按节拍错峰刷新；明暗主题一键切换。剩下 9 个 🔑 源想开的话，见[三分钟跑起来](#三分钟跑起来)。
+- **一个容器跑全栈** —— 除 9 个密钥源外全部免密钥，首次启动自动下载构建；内存吃紧时自动调低并发，源按节拍错峰刷新，每个源物化时有内存预算 500 MB，峰值超 500 MB 的离线构建不生效；少数老源本来就超过 500 MB，它们各有一条更高的上限，只超自己的上限才拒；明暗主题一键切换。剩下 9 个 🔑 源想开的话，见[三分钟跑起来](#三分钟跑起来)。
 
 ## 三分钟跑起来
 
@@ -129,6 +129,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 - **发现轮每天找新源** —— 先搜候选、再实测，达标的自动开工单（标 `needs-triage`），加不加由你定。
 - **花费有上限** —— 调用模型按轮、按月设预算：月度上限缺省 ¥30，发现轮另有 ¥20 的独立上限；超了就停，不会悄悄烧钱。
 - **想自己加源** —— 走「加 → 评 → 调」三步（手册[第 6 章](doc/MANUAL.zh-CN.md#6-源生命周期加--评--调)），或者用自带的三个源生命周期 skill（`.pi/skills/` 的 `discover-intel-sources`、`add-intel-source`、`manage-intel-source`），一句话让 agent 替你把源接进来。
+- **不写代码加源** —— 纯 IP / 网段名单或定列 CSV（每行格子数固定、列含义不变的表）不用写 Python：写一份声明文件放进数据卷的 `sources.d/`，在来源页点「重新扫描」即可（手册[第 6 章「用声明文件加源」](doc/MANUAL.zh-CN.md#6-源生命周期加--评--调)）。
 
 自托管实例先在管理台「设置」里填上模型凭据，再到「运营」页手动跑；要定时跑，照 [`deploy/ops-cron.md`](deploy/ops-cron.md) 配 cron。
 
@@ -138,7 +139,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 
 - **威胁信誉** —— 封禁与滥用清单（Spamhaus、DShield、Blocklist.de、FireHOL、AbuseIPDB）、蜜罐传感网（honeypot.fyi、Echelon Labs、Knock-Knock）、C2 与恶意软件情报（abuse.ch 的 ThreatFox / URLhaus、AlienVault OTX）等。
 - **地理与 ASN** —— 城市与自治域（MaxMind GeoLite2、DB-IP、IPtoASN、IPinfo）、注册局登记数据（五大 RIR 的分配文件、投诉邮箱与组织名，CAIDA 的 ASN 映射）等。
-- **网络资产** —— 代理 / VPN / Tor（ProxyScrape、NordVPN、ProtonVPN、Tor 出口名单）、云厂商与 CDN 边缘（AWS、Google、Azure、Oracle、阿里云、Cloudflare、Fastly 等）、公共 DNS 与根服务器。
+- **网络资产** —— 代理 / VPN / Tor（ProxyScrape、NordVPN、Tor 出口名单）、云厂商与 CDN 边缘（AWS、Google、Azure、Oracle、阿里云、Cloudflare、Fastly 等）、公共 DNS 与根服务器。
 
 完整清单与致谢见手册[附录](doc/MANUAL.zh-CN.md#附录数据源清单与致谢)。
 
@@ -156,6 +157,7 @@ curl -s http://127.0.0.1:8000/api/db-status     # 记录数与状态
 - [更新日志](doc/CHANGELOG.md)
 - [词汇表](doc/GLOSSARY.md)
 - [源准入与留存规范](doc/SOURCE-ADMISSION.md)——一份源凭什么进池、进来之后怎么盯、什么时候请它走
+- [声明文件写法](backend/ipdb/sources.d/README.md)——字段表、样例、逐行解析规则
 - [许可证](LICENSE)
 
 ## 关于这份代码

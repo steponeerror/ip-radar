@@ -38,9 +38,9 @@
 
 - **One verdict, plus the evidence behind it** — every IP gets a plain-words verdict and a 0–100 confidence, with each source's say laid out; 0 means "no evidence", not innocence. How the confidence is computed: the manual's [Reading results](doc/MANUAL.md#3-reading-results).
 - **Geo and ASN** — country, city, autonomous system (ASN), and the organization registered with the RIR; China's ISP classification (incl. HK/MO/TW) is recognized too.
-- **Proxy · VPN · Tor · cloud, spotted at a glance** — live-checked proxy lists, VPN ranges (incl. NordVPN & ProtonVPN), Tor exits, three CDNs' edges (Cloudflare, Fastly, CloudFront), and eight cloud publishers' hosting ranges, all labeled; known infra also shows its service identity (8.8.8.8 → DNS · Google Public DNS).
+- **Proxy · VPN · Tor · cloud, spotted at a glance** — live-checked proxy lists, VPN ranges (incl. NordVPN), Tor exits, three CDNs' edges (Cloudflare, Fastly, CloudFront), and eight cloud publishers' hosting ranges, all labeled; known infra also shows its service identity (8.8.8.8 → DNS · Google Public DNS).
 - **IPv6 lookups too** — bare addresses and small CIDRs resolve directly; threat lists whose upstream has no v6 data say so honestly.
-- **One container, the whole stack** — all but the 9 keyed sources need zero keys and build themselves on first start; concurrency bends to host RAM, refreshes are staggered per source, and light/dark themes are one click apart.
+- **One container, the whole stack** — all but the 9 keyed sources need zero keys and build themselves on first start; concurrency bends to host RAM, refreshes are staggered per source, and every source has a 500 MB materialization memory budget; offline builds whose peak exceeds it are rejected; a few long-standing sources are already over 500 MB and each carries a higher limit of its own — rejected only past that limit. Light/dark themes are one click apart.
 
 ## Quick start
 
@@ -127,6 +127,7 @@ The data doesn't sit still after install. The project ships an automated loop th
 - **A discovery round hunts for new sources daily** — candidates first, then hands-on measurement; those that pass get a ticket opened automatically (labeled `needs-triage`). Adding them is your call.
 - **Spending is capped** — model calls are budgeted per round and per month: the monthly cap defaults to ¥30, and the discovery round has its own separate ¥20 cap. Hit the cap and it stops; nothing burns money quietly.
 - **Add a source yourself** — the three-step "add → evaluate → tune" path ([manual chapter 6](doc/MANUAL.md#6-source-lifecycle-add--evaluate--tune)), or the three source-lifecycle skills in `.pi/skills/` (`discover-intel-sources`, `add-intel-source`, `manage-intel-source`) that let an agent wire a source in for you in one sentence.
+- **Add a source without writing code** — a plain IP/CIDR list or a fixed-column CSV (a table with a fixed number of cells per row and fixed column meanings) needs no Python: write one declaration file into `sources.d/` in the data volume, then click "Rescan" on the Sources page ([manual chapter 6, "Add a source with a declaration file"](doc/MANUAL.md#6-source-lifecycle-add--evaluate--tune)).
 
 On a self-hosted instance, enter model credentials under the admin console's "Settings" first, then trigger rounds by hand from the "Ops" page; to run them on a schedule, set up cron as described in [`deploy/ops-cron.md`](deploy/ops-cron.md).
 
@@ -136,7 +137,7 @@ On a self-hosted instance, enter model credentials under the admin console's "Se
 
 - **Threat reputation** — blocklists and abuse lists (Spamhaus, DShield, Blocklist.de, FireHOL, AbuseIPDB), honeypot sensor networks (honeypot.fyi, Echelon Labs, Knock-Knock), C2 and malware intel (abuse.ch's ThreatFox / URLhaus, AlienVault OTX), and more.
 - **Geo and ASN** — city and autonomous-system data (MaxMind GeoLite2, DB-IP, IPtoASN, IPinfo), registry records (the five RIRs' delegation files, abuse contacts and org names; CAIDA's ASN mapping), and more.
-- **Network assets** — proxy / VPN / Tor (ProxyScrape, NordVPN, ProtonVPN, the Tor exit list), cloud publishers and CDN edges (AWS, Google, Azure, Oracle, Alibaba Cloud, Cloudflare, Fastly, …), public DNS and the root servers.
+- **Network assets** — proxy / VPN / Tor (ProxyScrape, NordVPN, the Tor exit list), cloud publishers and CDN edges (AWS, Google, Azure, Oracle, Alibaba Cloud, Cloudflare, Fastly, …), public DNS and the root servers.
 
 The complete list, with acknowledgements, is in the manual's [appendix](doc/MANUAL.md#appendix-data-sources-and-acknowledgements).
 
@@ -154,6 +155,7 @@ Stored, fused, and queried on your own machine. The only outbound traffic is the
 - [Changelog](doc/CHANGELOG.md)
 - [Glossary](doc/GLOSSARY.md)
 - [Source admission](doc/SOURCE-ADMISSION.md) — what a feed must pass to enter the source pool, and how it is monitored and retired
+- [Declaration files](backend/ipdb/sources.d/README.md) — field table, samples, row-by-row parsing rules
 - [License](LICENSE)
 
 ## About This Code

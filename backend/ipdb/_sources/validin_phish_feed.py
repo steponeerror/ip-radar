@@ -45,7 +45,6 @@ This source has NO IP rows: ``ip_rows=False`` + ``has_keys=True``(the
 nothing — evidence reaches the query path exclusively through
 ``harvest_keys()``.
 """
-import io
 import ipaddress
 import logging
 from collections import Counter
@@ -96,15 +95,15 @@ class ValidinPhishFeedSource(Source):
     ip_rows = False                     # 纯域名键源,#1804
     key_types = ("domain",)             # 每行一个域名键(#1371 闭集)
     authoritative_for = ()
-    # provenance_tier 待人裁(按 SOURCE-ADMISSION §1.4 判据,不是「个人 vs
-    # 机构」):A = 出版方自己观测或自己策展 vs B = 来源混合/转载方。实测
-    # 形状 = 作者策展的来源混合:出处按块挂(1,480 条 Reference 对
-    # 89,459 数据行),抽样前 70 条里 Validin 自家 18 / 第三方 52;部分
-    # 块(如 Unit42 CSV)是否按 §1.5 记疑似转载也待人裁。暂按 A 申报,
-    # 见 PR 正文问法。
-    provenance_tier = "A"               # 作者策展(出处按块;README Contributing
-                                        # 逐字「A verifiable source under a
-                                        # `# Reference:` header」)——A/B 判据待人裁
+    # provenance_tier 已裁(所有者 2026-12-23,rulings-add-sources-20261223):
+    # B 档。按 SOURCE-ADMISSION §1.4 判据(不是「个人 vs 机构」):B = 来源
+    # 混合/转载方。实测形状 = 作者策展的来源混合:出处按块挂(1,480 条
+    # Reference 对 89,459 数据行),抽样前 70 条里 Validin 自家 18 / 第三方
+    # 52;部分块(如 Unit42 CSV)不按 §1.5 记转载——Q7 裁不声明「转载」
+    # (疑似回声记一笔)。
+    provenance_tier = "B"               # 已裁 B:作者策展的来源混合(出处按块;
+                                        # README Contributing 逐字「A verifiable
+                                        # source under a `# Reference:` header」)
     honeypot_methodology = False        # 非蜜罐:被动 DNS 历史发现
     # #531 契约:显式声明。无 IP 行 → 门对 IP 证据生效,此处无物可滤、
     # 也交不出「∩ curated = 0」读数;与同形态先例 netapi_domains /
@@ -112,7 +111,7 @@ class ValidinPhishFeedSource(Source):
     infra_noise_filter = False
     # 无同一家第二面 → 不声明 publisher(SOURCE_PUBLISHERS 缺省落源名)。
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1164 形状守卫 + 缩水守卫(phishdestroy #1454 同款两关):
         ①活性探针 = 第一条非空非注释行取主机后能过 ``normalize_domain``,
         不过拒(``no record-shaped line``;空白体 / HTML 也落这条,自判
@@ -120,9 +119,9 @@ class ValidinPhishFeedSource(Source):
         新字节数 < 旧字节数 × 20% → 拒收(阈值 0.2:#1454 评审 P2-1——
         本源日更重建、「指标只增不减」前提不成立,合法回落不该被永久
         拒);最后 ``super()`` 收口(#1164 契约顺序)。探针逐行惰性读
-        (StringIO 迭代,不 splitlines 物化 9 万行列表)。"""
+        (#1865 第③步 A3 起行序列由调用方给,不物化 9 万行列表)。"""
         shaped = False
-        for line in io.StringIO(text):
+        for line in lines:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -133,18 +132,18 @@ class ValidinPhishFeedSource(Source):
             # super(),phishdestroy 同序)。
             return f"{self.name}: no record-shaped line in response"
         old = self._path.stat().st_size if self._path.exists() else 0
-        if old and len(text) * 5 < old:
+        if old and lines.size * 5 < old:
             # 缩水守卫(阈值 0.2):形状对但体量蒸发八成以上 = 上游坏了。
-            # 量纲前提:len(text) 是字符数、st_size 是字节数,两口径在
-            # 纯 ASCII 体等价;本源有 IDN 非 ASCII 行(UTF-8 多字节),
-            # 字符数 < 字节数,量级影响远小于 0.2 阈值(phishdestroy
-            # 「0 非 ASCII 行等价」判例在此不成立,故记明)。
+            # 量纲(#1865 第③步 A3,同 phishdestroy):lines.size = 文件
+            # 字节数,与守卫日志口径「bytes」一致;旧口径 len(text) 按字
+            # 符数、本源有 IDN 非 ASCII 行会偏小更易拒,该问题随流式化
+            # 消失。
             # 误拒解脱 = 删盘上旧原始文件,下一轮刷新自动重建(证据无
             # 时间戳不衰减,旧文件无留任理由)。
-            return (f"{self.name}: content shrink guard: {len(text)} bytes "
+            return (f"{self.name}: content shrink guard: {lines.size} bytes "
                     f"vs existing {old} — refusing to replace "
                     f"(suspected truncated / broken upstream)")
-        return super().validate_content(text)
+        return super().validate_content(lines)
 
     @staticmethod
     def _host_of(line: str) -> str:

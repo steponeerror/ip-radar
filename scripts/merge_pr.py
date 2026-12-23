@@ -46,9 +46,15 @@ CHANGELOG,别的文件带标记进来它看不见;红走既有「某步执行失
 
 退出码:0 = PR 已合并且主检出已更新;1 = 某步执行失败;2 = 判定不可合;
 3 = 需先建该分支工作树;4 = 非 CHANGELOG 文件冲突(已 abort,列出文件);
-5 = 冲突已解并推送,等 CI 后重跑;6 = 工作树有未提交改动(含未跟踪文件),拒删。
+5 = 冲突已解并推送,等 CI 后重跑;6 = 工作树有未提交改动(含未跟踪文件),拒删;
+7 = 调用方 cwd 在该 PR 的工作树内,拒绝执行(先 cd 到主检出再跑;dry-run
+不拦——它不删任何东西)。
 dry-run 不执行任何操作:0 = 判定可合或已合并(打印将走的计划),其余非零同 2
 (二审 P2-2: dry-run 的退出码补进表,不再在表外自洽)。
+
+#1817(2026-12-22):合并收尾(删工作树之后的结构闸、冲突标记扫描、About
+同步)一律在主检出里执行、脚本路径从主检出根目录解析——从工作树跑本脚本
+时工作树已在收尾前被删掉,按本脚本所在目录取路径会 No such file 误报 1。
 """
 from __future__ import annotations
 
@@ -58,6 +64,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+# REPO 只在本脚本自己的检出还存在时有意义(__file__ 推出,#1817 教训:
+# 合并收尾阶段工作树可能已被脚本自己删掉,那时的脚本路径一律从
+# _merged_pull 的 main_checkout 参数解析,不得用 REPO)。
 REPO = Path(__file__).resolve().parent.parent
 CHANGELOG = "doc/CHANGELOG.md"
 # 2026-12-18 评审 P1-2:结论改白名单(失败即拒绝),不再维护坏结论黑名单
@@ -312,6 +321,16 @@ def _merge_base_check(pr: dict, cwd: Path) -> tuple[bool | None, str]:
     return behind, tail
 
 
+def _cwd_inside(target: Path) -> bool:
+    """(#1854,2026-12-22)调用方 cwd 是否在 target 之下(含相等)。
+    cwd 拿不到(目录已被删)算不在,交给后续步骤自己报错。"""
+    try:
+        cwd = Path.cwd()
+    except OSError:
+        return False
+    return cwd == target or target in cwd.parents
+
+
 def _behind_master(pr: dict, cwd: Path) -> bool | None:
     """(#1383)分支头是否落后于 origin/master:origin/master 是分支头的祖先
     = 不落后(退 0);不是 = 落后(退 1);git 失败 = 算不出(退其他码)。
@@ -353,6 +372,18 @@ def main() -> int:
     branch = pr.get("headRefName", "")
     print(f"PR #{pr.get('number')} {pr.get('title', '')!r} branch={branch}")
     print(f"[判定] {reason}")
+
+    # #1854(2026-12-22):调用方 cwd 若在该 PR 的工作树里,合并成功后工作树
+    # 被删,调用方的 bash 会被钉死在已删目录(链 B 每条命令报 Working
+    # directory does not exist,#1839 只能重派)。在动任何东西之前拒绝退 7;
+    # 主检出里跑(正常路径)不受影响——主检出不是分支工作树。dry-run 不删
+    # 任何东西,不拦。
+    if not args.dry_run and cat in (CAT_OK, CAT_CONFLICT, CAT_MERGED) and branch:
+        wt_gate = _worktree_for(branch, main_checkout)
+        if wt_gate is not None and _cwd_inside(wt_gate):
+            print(f"当前目录 {Path.cwd()} 在待删工作树 {wt_gate} 之内,拒绝执行(退 7)。")
+            print("先 cd 到主检出再跑本脚本(可合路径会删该工作树;本脚本一律从主检出跑)。")
+            return 7
 
     if args.dry_run:
         # 二审 P2-2:dry-run 退出码入表——可合 / 已合并退 0(只打印计划),
@@ -403,15 +434,20 @@ def _merged_pull(main_checkout: Path) -> int:
     if not _step("git pull --ff-only origin master(主检出)", _run(["git", "pull", "--ff-only", "origin", "master"], cwd=main_checkout)):
         print("下一步建议:主检出 pull 失败(本地领先或脏),人工处理后手动 git pull --ff-only。")
         return 1
+    # #1817(2026-12-22):结构闸脚本路径必须取 main_checkout——从工作树跑
+    # 本脚本时 REPO 是工作树,合并腿删掉工作树后这一步还活着,再用 REPO 拼
+    # 路径得 No such file,退出码误报 1(实际已合且主检出已更新)。同函数
+    # 里冲突标记扫描与 About 同步早已是 main_checkout 口径,此处补齐。
     if not _step("check_changelog_structure(主检出)", _run(
-            ["python3", str(REPO / "scripts" / "check_changelog_structure.py"), CHANGELOG], cwd=main_checkout)):
+            ["python3", str(main_checkout / "scripts" / "check_changelog_structure.py"), CHANGELOG], cwd=main_checkout)):
         print("下一步建议:合并后 CHANGELOG 结构闸红,跑 scripts/install-git-hooks.sh post-merge 的自动解流程或人工修。")
         return 1
     # #1494:合并补查加全仓冲突标记扫描(结构闸只看 CHANGELOG;#1431 里
     # 带标记的手册正是从这道盲区进 master 的)。红同走退码 1,退出码表不加新义。
     # 一审 P1-A:脚本路径与仓库根参数都必须取 main_checkout——检查器缺省用
-    # __file__ 推 REPO,cwd 不起作用,从工作树跑本脚本时会把工作树分支当成
-    # 「刚拉下来的 master」来扫(同 #1378 About 同步的先例)。
+    # __file__ 推自己的仓库根,cwd 不起作用,从工作树跑本脚本时会把工作树
+    # 分支当成「刚拉下来的 master」来扫(同 #1378 About 同步的先例;
+    # #1817 后本函数所有脚本路径统一走 main_checkout 口径)。
     cm = _run(["python3", str(main_checkout / "scripts" / "check_conflict_markers.py"),
                str(main_checkout)], cwd=main_checkout)
     if not _step("check_conflict_markers(主检出)", cm):

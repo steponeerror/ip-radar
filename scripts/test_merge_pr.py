@@ -1040,3 +1040,133 @@ def test_merged_pull_also_calls_about_sync(
     assert cm_call[1].startswith("/main/scripts/"), \
         f"检查器脚本路径应取自主检出,实际 {cm_call[1]}"
     assert cm_call[2] == "/main", f"仓库根参数应等于主检出路径,实际 {cm_call[2]}"
+
+
+
+def test_merged_pull_structure_gate_resolved_from_main_checkout(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path,
+        capsys: pytest.CaptureFixture) -> None:
+    """(#1817)合并收尾的结构闸脚本路径必须从主检出解析:从工作树跑本脚本
+    时 REPO 是工作树,合并成功后工作树已被脚本自己删掉——旧实现用 REPO 拼
+    scripts/check_changelog_structure.py 得 No such file,误报退 1(实际已合
+    且主检出已更新)。
+
+    模拟:merge_pr.REPO 指向一个「已被删掉」的工作树目录;main_checkout 是
+    tmp 里带 scripts 桩的主检出。git 命令 mock 成功并记录;python3 命令真跑
+    ——结构闸桩写标记文件证明被调用。旧实现(从 REPO 取路径)找不到桩必红。"""
+    deleted_wt = tmp_path / "deleted-worktree"
+    deleted_wt.mkdir()  # 模拟「工作树已被删掉」:REPO 仍指这里
+    main = tmp_path / "main-checkout"
+    (main / "scripts").mkdir(parents=True)
+    marker = tmp_path / "structure-gate-called.marker"
+    (main / "scripts" / "check_changelog_structure.py").write_text(
+        "import pathlib\n"
+        f"pathlib.Path({str(marker)!r}).write_text('called')\n",
+        encoding="utf-8")
+    (main / "scripts" / "check_conflict_markers.py").write_text(
+        "print('冲突标记闸绿')\n", encoding="utf-8")
+    (main / "scripts" / "sync_github_about.py").write_text(
+        "print('已一致(About 数字与现读数相同)。')\n", encoding="utf-8")
+
+    py_calls: list[tuple[list[str], pathlib.Path | None]] = []
+    real_run = merge_pr._run
+
+    def fake_run(cmd, cwd=None):  # noqa: ANN001, ANN202
+        cmds = [str(c) for c in cmd]
+        if cmds[0] == "git":
+            # 主检出的 git 校验与 pull 全部 mock 成功(_ensure_main_on_master
+            # 读 --abbrev-ref HEAD,回 master)
+            return subprocess.CompletedProcess(cmd, 0, "master\n", "")
+        py_calls.append((cmds, cwd))
+        # python3 的桩真跑,证据落盘
+        return real_run(cmd, cwd=cwd)
+
+    monkeypatch.setattr(merge_pr, "_run", fake_run)
+    monkeypatch.setattr(merge_pr, "REPO", deleted_wt)
+    rc = merge_pr._merged_pull(main)
+    out = capsys.readouterr().out
+    assert rc == 0, f"合并收尾应退 0,实际 {rc}(输出:{out})"
+    assert marker.exists(), "结构闸桩没被调用——脚本路径没落到主检出"
+    gate_cmd, gate_cwd = next(
+        (c, w) for c, w in py_calls
+        if c[1].endswith("check_changelog_structure.py"))
+    assert gate_cmd[1] == str(main / "scripts" / "check_changelog_structure.py"), \
+        f"结构闸脚本路径应从主检出解析,实际 {gate_cmd[1]}"
+    assert str(gate_cwd) == str(main), f"结构闸应 cwd 到主检出,实际 {gate_cwd}"
+
+
+# ---------- #1854:cwd 在待删工作树内,合并前拒绝(退 7) ----------
+
+def test_main_cwd_inside_worktree_refused_exit7(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
+        tmp_path: pathlib.Path) -> None:
+    """(#1854)调用方 cwd 在该 PR 的工作树里:合并收尾会把工作树删掉,
+    调用方的 bash 被钉死在已删目录。main() 在动任何东西之前拒绝退 7,
+    gh pr merge 不执行,工作树(此处为桩上的记录)不被删。"""
+    wt_dir = tmp_path / "wt"
+    wt_dir.mkdir()
+    pr = _ready_open_pr()
+    pr["headRefName"] = BRANCH
+    pr["headRefOid"] = "abc123"
+    porcelain = (f"worktree /main\nbranch refs/heads/master\n\n"
+                 f"worktree {wt_dir}\nbranch refs/heads/{BRANCH}\n")
+    runner = _ScriptedRun([
+        (lambda c: c[:3] == ["git", "rev-parse", "--git-common-dir"], subprocess.CompletedProcess([], 0, "/main/.git\n", "")),
+        (lambda c: c[:3] == ["gh", "pr", "view"], subprocess.CompletedProcess([], 0, json.dumps(pr), "")),
+        (lambda c: c[:3] == ["git", "worktree", "list"], subprocess.CompletedProcess([], 0, porcelain, "")),
+    ])
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    monkeypatch.chdir(wt_dir)
+    monkeypatch.setattr(sys, "argv", ["merge_pr.py", "1"])
+    rc = merge_pr.main()
+    assert rc == 7, f"cwd 在工作树内应拒绝退 7,实际 {rc}"
+    out = capsys.readouterr().out
+    assert "待删工作树" in out and "先 cd 到主检出" in out, out
+    assert not any(c[:2] == ["gh", "pr", "merge"] for c, _ in runner.calls), \
+        "拒绝时不应走到 gh pr merge"
+    assert wt_dir.exists(), "拒绝时工作树必须还在"
+
+
+def test_main_cwd_outside_worktree_not_refused(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
+        tmp_path: pathlib.Path) -> None:
+    """(#1854)正常路径:cwd 在主检出(不是该 PR 的工作树)不拦,流程照走。
+    用 BLOCKED+落后冲突腿(退 5)证明闸放行后行为不变;cwd 取 tmp_path,
+    与桩上的工作树路径无父子关系。"""
+    wt_dir = tmp_path / "wt"
+    porcelain = (f"worktree /main\nbranch refs/heads/master\n\n"
+                 f"worktree {wt_dir}\nbranch refs/heads/{BRANCH}\n")
+    pr = _blocked_pr()
+    pr["headRefName"] = BRANCH
+    pr["headRefOid"] = "abc123"
+    runner = _ScriptedRun([
+        (lambda c: c[:3] == ["git", "rev-parse", "--git-common-dir"], subprocess.CompletedProcess([], 0, "/main/.git\n", "")),
+        (lambda c: c[:3] == ["gh", "pr", "view"], subprocess.CompletedProcess([], 0, json.dumps(pr), "")),
+        (lambda c: c[:4] == ["git", "fetch", "origin", "master"], subprocess.CompletedProcess([], 0, "", "")),
+        (lambda c: c[:2] == ["git", "merge-base"], subprocess.CompletedProcess([], 1, "", "")),
+        (lambda c: c[:3] == ["git", "worktree", "list"], subprocess.CompletedProcess([], 0, porcelain, "")),
+        (lambda c: c[:2] == ["git", "merge"], subprocess.CompletedProcess([], 0, "", "")),
+        (lambda c: c[:2] == ["git", "push"], subprocess.CompletedProcess([], 0, "", "")),
+    ])
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["merge_pr.py", "1"])
+    rc = merge_pr.main()
+    assert rc == 5, f"cwd 在主检出应照走流程退 5,实际 {rc}"
+    out = capsys.readouterr().out
+    assert "待删工作树" not in out, f"不该出现拒闸输出:{out}"
+
+
+def test_cwd_inside_unit(tmp_path: pathlib.Path) -> None:
+    """_cwd_inside:相等、子目录、兄弟目录、cwd 取不到四种形态。"""
+    monkey = pytest.MonkeyPatch()
+    base = tmp_path / "wt"
+    base.mkdir()
+    (base / "sub").mkdir()
+    monkey.setattr(pathlib.Path, "cwd", classmethod(lambda cls: base / "sub"))
+    assert merge_pr._cwd_inside(base) is True
+    monkey.setattr(pathlib.Path, "cwd", classmethod(lambda cls: tmp_path))
+    assert merge_pr._cwd_inside(base) is False
+    monkey.setattr(pathlib.Path, "cwd", classmethod(lambda cls: base))
+    assert merge_pr._cwd_inside(base) is True
+    monkey.undo()

@@ -111,15 +111,15 @@ class MirageFeedSource(Source):
     # 读数:docs/reports/2026-12-19-1443-dedup-roster/readings.md
     intern_payloads = False
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(一行声明,骨架收在
         ``_source_base._csv_ip_column_guard``):表头含 ip 列 + 首条该列
         可解析为 IP,不限版本(比 harvest() 只收 IPv4 略宽,不会误拒
         正常文件;与 reportedip 的守卫改前逐字相同,review-1281-r2
         P1-A 后两源同参)。"""
         return _csv_ip_column_guard(
-            text, "ip",
-            base_reason=super().validate_content(text))
+            lines, "ip",
+            base_reason=super().validate_content(lines))
 
     def harvest(self):
         """Yield (ip, Evidence) per row, one Evidence per distinct canonical
