@@ -3,8 +3,9 @@
 
 Q18 物化流程 (spec 2026-10-12-eval-loop-hardening-design.md §3.2):
 fetch→rebuild→生效性哨兵 20/20→评估→epoch 清理/回滚。哨兵从候选源自身
-原始文件采样 n 个已知成员 (corpus.sample_source_ips 同款正则提取 ——
-eval 包唯一真实键集通路, 不发明新数据通路), 经注入 lookup_fn 回查引擎
+原始文件采样 n 个已知成员 (corpus.sample_source_ips,缺省解析器面 =
+按入库网段取探测地址,#1674 翻缺省;IP_RADAR_EVAL_PARSER_FACE=0 回旧面
+正则提取 —— eval 包唯一真实键集通路, 不发明新数据通路), 经注入 lookup_fn 回查引擎
 载荷 (LookupResult.to_dict() 形状, suite/ablation/layered 同约定), 按
 源 category 三通道分派 (S13):
 
@@ -150,8 +151,8 @@ def sentinel_probe(source, lookup_fn, n: int = 20,
     # 「网段列地址」与「infra 噪声闸」两条 —— 上一版在缺省路径上删
     # 串、月轮 materialize_source.sh 的失败文案就漏列了真实嫌疑;
     # 解析器面下闸已在 member_networks 内部过掉、网段列不再是采样来
-    # 源,两条不再成立,才可去掉。T6 翻缺省 / T7 删旧面时随文案一并
-    # 收口。
+    # 源,两条不再成立,才可去掉。缺省已是解析器面(#1674 翻缺省)→
+    # 新一组原因;显式关 0 → 旧一组;T7 删旧面时随文案一并收口。
     passed = ok == len(ips)
     out = {**base, "pass": passed, "probes": probes, "ok": ok,
            "status": "OK" if passed else "FAILED"}

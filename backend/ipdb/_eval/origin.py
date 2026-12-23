@@ -19,8 +19,10 @@ _EMPTY: frozenset = frozenset()
 def origin_map(sources, ips: list[str]) -> dict[str, set[str]]:
     """ip → 含该 ip 的源名集合。
 
-    源 raw 文件正则成员判定,token 口径与 corpus.sample_source_ips
-    一致(_IP_RE + CIDR 剥掩码);只对入参 ips 判定,不展开全文件宇宙。
+    源 raw 文件正则成员判定,token 口径 = 正则全文(_IP_RE + CIDR
+    剥掩码),与 corpus 旧面同款;采样面已翻到解析器面(#1674),这里
+    刻意不翻 —— 剔除面比采样面宽,方向保守(design-1674 §5 风险 4,
+    T7 #1675 清理);只对入参 ips 判定,不展开全文件宇宙。
     多文件源(firehol/blocklist_de 的 _path 是目录)读自报的 _files
     清单 —— 排除目录内 .tmp 残件;无 _path 或文件缺失 → 该源不贡献。
     """

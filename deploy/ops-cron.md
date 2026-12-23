@@ -237,11 +237,13 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 把生产数据卷 rsync 到**开发机主检出**的 `.eval-prod-data/`(经
 `backend/ipdb/_eval/gate_mirror.py` SYNC_FACES 三面:主卷 + truth-v2 周快照面
 + honyport 日 CSV 面;触发 = 开发机 systemd 用户定时器
-`ipradar-monthly-eval.timer`,每月 1 日 10:04)。在此之前它只被当评估镜像,
+`ipradar-monthly-eval.timer`,每月 1 日 10:00 随 `RandomizedDelaySec=10min`
+内随机延迟触发;镜像实际尺寸 2026-12-24 `du -sh` = 9.2G,旧注释「约
+55GB」作废)。在此之前它只被当评估镜像,
 没有被声明成备份——本节就是声明。
 
 - **备份在哪**:开发机主检出 `/home/huxiao/dev/pi-ip-lookup-tool/.eval-prod-data/`
-  (约 55GB——尺寸沿 monthly_eval.sh 旧注释,未实测;已 gitignore)。缺一档的上界
+  (2026-12-24 实测 `du -sh` = 9.2G;已 gitignore)。缺一档的上界
   = 一个月(月频同步,最多丢一个月增量)。alerts.db、ops sqlite、eval 报告都在
   生产卷里,随主卷面一起进来(SQLite 是热拷贝,可能撕裂,不在演练验证范围;
   哈希留档索引 `hash-retention/index.lmdb` 同样每轮原地写(#1046),也是热拷贝
@@ -259,6 +261,40 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
   ```sh
   backend/.venv/bin/python scripts/backup_rehearsal.py .eval-prod-data
   ```
+
+## 月轮评估的采样面开关与回滚(#1674,2026-12-24)
+
+评估侧(哨兵、`--all`、readout 的键集快照)要从源原始文件里抽一批候选地址,
+抽法叫「采样面」。2026-12 起缺省是**解析器面**(按源真正入库的网段取地址,
+`member_networks()`);此前缺省是**旧面**(正则从全文抽 IP)。
+开关 `IP_RADAR_EVAL_PARSER_FACE`:`0` / `false`(大小写不敏感)= 回旧面;
+`1` / `true` = 解析器面;不设或写成别的值 = 解析器面。定义只在
+`backend/ipdb/_eval/corpus.py` 的 `parser_face_enabled` 一处。
+
+- **跟着变的**:月轮所有腿、`python -m ipdb._eval --sentinel`(新源物化
+  `materialize_source.sh` 的哨兵步)、管理后台的单源评估端点。线上查询不读它。
+- **运行期回滚(月轮)**:给用户级单元加一个 drop-in,不改编排脚本:
+
+  ```sh
+  mkdir -p ~/.config/systemd/user/ipradar-monthly-eval.service.d
+  cat > ~/.config/systemd/user/ipradar-monthly-eval.service.d/10-parser-face-rollback.conf <<'EOF'
+  [Service]
+  Environment=IP_RADAR_EVAL_PARSER_FACE=0
+  EOF
+  systemctl --user daemon-reload
+  systemctl --user show ipradar-monthly-eval.service -p Environment | tr ' ' '\n' | grep PARSER_FACE
+  # 期望一行:IP_RADAR_EVAL_PARSER_FACE=0
+  ```
+
+  撤销回滚 = 删掉上面这一个文件(写全路径删,不用通配),再 `daemon-reload`。
+  回滚期间手敲的哨兵 / 物化命令自己带上同一个变量:
+  `IP_RADAR_EVAL_PARSER_FACE=0 bash scripts/materialize_source.sh <源名>`。
+- **和对照腿互斥**:回滚 drop-in 在的时候不要开 `FACE_COMPARE=1`——对照腿的
+  「旧面补跑」本来就设了 `IP_RADAR_EVAL_PARSER_FACE=0`,两边会变成同一个面。
+- **代码回滚**:revert 翻缺省那一个提交(缺省翻新面与显式关值在同一个提交里);
+  回滚后 `IP_RADAR_EVAL_PARSER_FACE=0` 仍然等于旧面(不认识的值走缺省)。
+- **键集目录不要混**:对照期两面各有一个键集目录(主面 `keysets/`,旧面
+  `compare/keysets-regex-face/`);长记忆列表按目录推,回滚后接着用旧面那个,不合并。
 
   脚本核对三样(#550 评审建议改7 收紧后):①每族 `<base>.lmdb.ptr` 指向的纪元
   env 只读打开成功;②随机抽 20 个地址真查(v4/v6 族都入池,`ipdb._registry.load_db`

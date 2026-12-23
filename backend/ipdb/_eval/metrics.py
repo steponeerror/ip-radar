@@ -202,10 +202,11 @@ def dead_slot_fill(baseline: Snapshot, candidate: Snapshot) -> Metric:
 def compute_other_distribution(source, rng=None,
                                parser_face: bool | None = None) -> dict[str, int]:
     """Count the candidate source's rows by classification_type, for other%.
-    Uses the same archetype-agnostic regex sampler as corpus.sample_source_ips
+    Samples candidates via corpus.sample_source_ips (default = parser face
+    since #1674; old regex face via IP_RADAR_EVAL_PARSER_FACE=0)
     plus a per-IP query to resolve the type.
     parser_face(#1674 T6 PR-B):透传 sample_source_ips 的面开关(None =
-    跟随缺省,现缺省关 = 旧面,生产零变化;翻缺省属 PR-C)。"""
+    跟随环境开关:不带 = 解析器面(#1674 翻缺省);0 = 旧面)。"""
     from .corpus import _source_raw_text, sample_source_ips
     from .._registry import expand_payloads
     if source is None or _source_raw_text(source) is None:
