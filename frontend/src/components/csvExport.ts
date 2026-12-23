@@ -218,17 +218,16 @@ export function csvIpRowWithoutEmptyType(row: string): string {
 
 // 需要在导出物上署名并链回的源(发布者条款要求;键 = 源名;#1017 终审 P2-3,
 // brief-design.md:28「凡展示这一来源数据的界面和导出都写 Source 并链回」)。
-// licenseKey(#1459):源许可文案各不相同时,详情层署名行的许可串按源取
-// 专用 locale 键(缺省回落共享的 sources.detail.attributionLicense)。
+// #1808 起本表只服务 CSV 导出的署名行;来源页详情层改读 /api/sources 的
+// attribution 字段(SourcesPage 的 ATTRIBUTION_LICENSE_KEYS 按许可 ID 取文案),
+// 「前后端不再各自维护一份署名名单」仅限来源页(#1808 回修评审 P1-1);
+// CSV 导出这份名单仍在前端。
+// licenseKey(#1459):源许可文案各不相同时,导出署名行的 BY-NC 提示格
+// 按 csvAttributionLine 里对该键的判定补格(详表见该函数)。
 export type CsvAttribution = Readonly<Record<string, { name: string; url: string; licenseKey?: string }>>;
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
   netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
-  // #1460:smet.cz 新注册域名清单(backend/ipdb/_sources/smet_nrd.py 头注释
-  // 署名串;许可 CC BY 4.0,manifest.json license 字段逐字)。只出属性的源
-  // (无 classifications)不会触发 CSV 署名行,此条供 Sources 详情层
-  // 「数据来源 + 许可」一行渲染。
-  smet_nrd: { name: "smet.cz", url: "https://smet.cz/nrd/" },
   // #1079:compromised-ips 面(backend/ipdb/_sources/netapi.py 头注释署名串;
   // 页面条款已核:CC BY 4.0,需署名 + 有效链接)
   netapi: { name: "NetAPI", url: "https://netapi.com/compromised-ips/" },
@@ -239,12 +238,13 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
   offensive_agency: { name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" },
   // #1457:SGITF 攻击型 AI 智能体域名清单(数据 by ONYPHE,feeds 页原句
   // 「If you pass the data on, credit ONYPHE.」;站点无明示许可,署名
-  // 即许可、书面确认中——详情层许可串走 ONYPHE 专属文案键(licenseKey 机制)
+  // 即许可、书面确认中。本表 licenseKey 现只服务 CSV 的 BY-NC 提示格
+  // (详情层改读后端声明后,许可串文案在 SourcesPage 按许可 ID 取)
   sgitf_ai_agents: { name: "SGITF AI agents feed (data by ONYPHE)", url: "https://sgitf.org/agents/feeds/", licenseKey: "sources.detail.attributionLicenseOnyphe" },
   // #1458:ARTEX IOC Feed(backend/ipdb/_sources/artex_ioc_feed.py 头注释
   // 署名串;许可 CC BY-NC 4.0,LICENSE-DATA.md 逐字要求署名
   // "Defensive Networks ARTEX IOC Feed" 并链回仓库;BY-NC 不是 CC BY——
-  // 详情层许可串走专属 BY-NC 文案键(licenseKey 机制,#1459 同款);
+  // CSV 导出的非商用提示格走 BY-NC 专属文案键(#1459 同款);
   // 有 IP 行,黑名单导出带它的数据,故必进)
   artex_ioc_feed: {
     name: "Defensive Networks ARTEX IOC Feed",

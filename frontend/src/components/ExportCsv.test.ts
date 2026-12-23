@@ -351,10 +351,8 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     });
   });
 
-  it("CSV_ATTRIBUTION ships with the smet_nrd entry (#1460,smet_nrd.py 头注释署名串;详情层署名行渲染源)", () => {
-    expect(CSV_ATTRIBUTION.smet_nrd).toEqual({ name: "smet.cz", url: "https://smet.cz/nrd/" });
-  });
-
+  // #1808 回修:smet_nrd 条目已从 CSV_ATTRIBUTION 删除(该源无 classifications
+  // 不触发 CSV 署名行,来源页改读后端声明后此条两头都不服务;评审 1878 P2-2)。
   it("domain rows carrying netapi_domains evidence get the NetAPI attribution line (#1069)", () => {
     const obs: ObservableResult = {
       ...obsSample,

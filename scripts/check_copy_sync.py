@@ -93,14 +93,15 @@ ZH_LICENSE_GATE = ("加源流程含强制的 data_license 核对步:上游许可
 EN_LICENSE_GATE = ("The add-source flow includes a mandatory data_license check: if the upstream license text cannot be verified, "
                    "the source is rejected by default, and only under an owner exception is the value `unknown` plus a follow-up evidence ticket")
 
-# #1651 r2:sgitf_ai_agents #1457 ③ 裁决口径句(手册署名段 + 源表行,中英四人组;
-# zh 源表行用全角标点,与署名段半角变体分开各钉一条)。
-ZH_SGITF_ATTR = ("许可原文未取得,所有者裁直接收录、不发邮件不下线(#1457 ③),无在途确认,值仅作状态标记")
-EN_SGITF_ATTR = ("license text not obtained, owner ruled direct admission with no email / no takedown "
-                 "(#1457 ③), no confirmation in flight, value is a status marker only")
+# #1651 r2:sgitf_ai_agents #1457 ③ 裁决口径句(#1808 回修 P1-2 起手册署名段
+# 改按许可判行、名单删除,#1457 ③ 裁决句只剩源表行落点,中英两人组;
+# zh 源表行用全角标点)。
 ZH_SGITF_ROW = ("许可原文未取得，所有者裁直接收录、不发邮件不下线（#1457 ③），无在途确认，值仅作状态标记")
 EN_SGITF_ROW = ("license text not obtained, owner ruled direct admission with no email / no takedown "
                 "(#1457 ③), no confirmation in flight, value is a status marker only; domain rows only")
+# #1808 回修:署名段不再带裁决句 → 段落钉条改指源表行同串(见各登记条 why)。
+ZH_SGITF_ATTR = ZH_SGITF_ROW
+EN_SGITF_ATTR = EN_SGITF_ROW
 
 # #1626 热修:容器日志时间戳读法的手册句(中英各一;json-file 无时间戳
 # log-opt,生产被 `unknown log opt 'timestamps'` 拒后改写为 docker logs
@@ -175,14 +176,14 @@ ROSTER: list[dict[str, Any]] = [
     # #1651 r2:sgitf_ai_agents #1457 ③ 裁决口径句(手册署名段 + 源表行,中英四人组)。
     {
         "id": "sgitf-attribution-manual-zh",
-        "why": "#1651 r2:sgitf 署名段许可口径句(zh 落点;与 en 条一起改)",
+        "why": "#1651 r2:sgitf 源表行许可口径句 zh 别名落点(#1808 回修后署名段不再带裁决句)",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
                       "literal": ZH_SGITF_ATTR, "text": ZH_SGITF_ATTR},
         "mirrors": [],
     },
     {
         "id": "sgitf-attribution-manual-en",
-        "why": "#1651 r2:sgitf 署名段许可口径句(en 落点;与 zh 条一起改)",
+        "why": "#1651 r2:sgitf 源表行许可口径句 en 别名落点(#1808 回修后署名段不再带裁决句)",
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": EN_SGITF_ATTR, "text": EN_SGITF_ATTR},
         "mirrors": [],
@@ -419,8 +420,9 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "LookupView.tsx 里 truncatedLines 的插值参数必须带 `?? 0` 缺省(#991)"},
         ],
     },
-    # threatcluster 详情层署名许可串(#1459):条款是非商用 + 署名,与
-    # 共享的 CC BY 4.0 文案不同源,专用 locale 键 + SourcesPage licenseKey 回落。
+    # threatcluster 署名许可串(#1459):条款是非商用 + 署名,与共享的
+    # CC BY 4.0 文案不同源,专用 locale 键;csvExport 侧仍按 licenseKey
+    # 出 BY-NC 提示格,SourcesPage 侧(#1808 回修)按 data_license 映射取串。
     {
         "id": "sources-attribution-license-threatcluster",
         "why": "#1459:threatcluster 进署名表,许可串按源专用(zh/en 同步)",
@@ -432,14 +434,37 @@ ROSTER: list[dict[str, Any]] = [
              "must_match": r"licenseKey:\s*\"sources\.detail\.attributionLicenseThreatcluster\"",
              "fix": "csvExport.ts 的 threatcluster 署名条目必须带专用许可键 licenseKey(#1459)"},
             {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
-             "anchor": "sources.detail.attributionLicense",
-             "must_match": r"licenseKey\s*\?\?\s*\"sources\.detail\.attributionLicense\"",
-             "fix": "SourcesPage.tsx 的许可串必须先取源条目 licenseKey 再回落共享文案(#1459)"},
+             "anchor": "sources.detail.attributionLicenseThreatcluster",
+             "must_match": r'"sources\.detail\.attributionLicenseThreatcluster"',
+             "fix": "SourcesPage.tsx 的许可串映射表必须保留 threatcluster 专用键(#1459;#1808 起按 data_license 映射)"},
         ],
     },
-    # Attribution 三处手抄(#1460 评审 P2-4):smet.cz 署名(name + URL)
-    # 同串落在源头注、frontend csvExport.ts 与两语手册附录;规范侧登记
-    # 源头注、镜像前端详情层,短语取 URL。literal 在规范侧是名单支持的
+    # #1808:来源页署名行改读后端 attribution 声明后,四个许可 locale 键
+    # 以 data_license 映射表的形态在 SourcesPage 齐备(缺省 CC BY + 三个专用;
+    # Onyphe 键 #1457、BY-NC 键 #1458 各自的既有登记组不动,本条只钉映射表)。
+    {
+        "id": "sources-attribution-license-map",
+        "why": "#1808:署名行许可串改按 data_license 映射,映射表四键在 SourcesPage 齐备防漂移",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.attributionLicense"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.detail.attributionLicense"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicense",
+             "must_match": r'"sources\.detail\.attributionLicense\w*"',
+             "fix": "SourcesPage.tsx 的 ATTRIBUTION_LICENSE_KEYS 映射表必须保留缺省 CC BY 键(#1808)"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicenseOnyphe",
+             "must_match": r'"sources\.detail\.attributionLicenseOnyphe"',
+             "fix": "SourcesPage.tsx 的 ATTRIBUTION_LICENSE_KEYS 映射表必须保留 ONYPHE 专用键(#1457;#1808)"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicenseByNc",
+             "must_match": r'"sources\.detail\.attributionLicenseByNc"',
+             "fix": "SourcesPage.tsx 的 ATTRIBUTION_LICENSE_KEYS 映射表必须保留 BY-NC 专用键(#1458;#1808)"},
+        ],
+    },
+    # Attribution 手抄(#1460 评审 P2-4):smet.cz 署名 URL 同串落在源头注
+    # 与手册附录(#1808 回修后 csvExport 的 smet_nrd 条目已删,评审 1878
+    # P2-2);规范侧登记源头注,短语取 URL。literal 在规范侧是名单支持的
     # 形状(#1007 红线两条同式)。
     {
         "id": "smet-nrd-attribution-url",
@@ -448,9 +473,8 @@ ROSTER: list[dict[str, Any]] = [
                       "literal": "https://smet.cz/nrd/",
                       "text": "https://smet.cz/nrd/"},
         "mirrors": [
-            {"path": "frontend/src/components/csvExport.ts", "policy": "literal",
-             "text": "https://smet.cz/nrd/",
-             "fix": "csvExport.ts 的 smet_nrd 署名 URL 须与源头注一致(#1460 评审 P2-4)"},
+            # #1808 回修:csvExport 的 smet_nrd 条目已删(两头都不服务,
+            # 评审 1878 P2-2),镜像只剩两语手册;此处不再钉 csvExport.ts。
         ],
     },
     # URL 页签已关闭横幅(#1372):contrast_scan 的就绪自检串从 locale 取
