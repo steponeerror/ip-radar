@@ -158,6 +158,15 @@ def test_key_types_problems_agrees_with_guard_invalid(kt):
         _cls_with(kt)
 
 
+@pytest.mark.parametrize("kt", [
+    [["domain"], ["domain"]],      # 元素是列表:重复项进集合会炸
+    [1, 1, "x", "x"],             # 重复项混型:sorted 会炸
+])
+def test_key_types_problems_odd_values_report_not_raise(kt):
+    # #1859 评审 P1-1:数据目录里的怪写法只能记 ERR,不能把启动炸掉。
+    assert decl._key_types_problems(kt), kt
+
+
 # ── T-A3:编译类键属性 + 建库 + 查询 ────────────────────────────────
 
 def test_compiled_class_attrs_and_key_store(tmp_path):

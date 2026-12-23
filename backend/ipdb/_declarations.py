@@ -681,13 +681,19 @@ def _key_types_problems(value) -> list[str]:
     if unknown:
         out.append("键类型取值越界(只许 domain/url/hash),"
                    f"拿到 {unknown!r}")
-    dups = sorted({t for t in value if value.count(t) > 1})
-    if dups:
-        out.append(f"键类型重复: {', '.join(dups)}")
-    ordered = tuple(t for t in KEY_TYPES if t in value)
-    if not unknown and not dups and tuple(value) != ordered:
-        out.append("键类型要按 domain → url → hash 固定序声明"
-                   f"(必须是其子序列),拿到 {value!r}")
+    if not unknown:
+        # 重复与顺序检查只在元素全是闭集里的字符串时做(可哈希、可排序)。
+        # 越界的元素(嵌套列表、整数)进集合或 sorted 会抛 TypeError,而
+        # _scan_data_yaml 不包异常——数据目录里别人的一份文件就能把启动
+        # 炸掉(#1859 评审 P1-1;同函数里 data_license / classification_type
+        # 修过同类问题)。越界已在上面报过,这里不再算。
+        dups = sorted({t for t in value if value.count(t) > 1})
+        if dups:
+            out.append(f"键类型重复: {', '.join(dups)}")
+        ordered = tuple(t for t in KEY_TYPES if t in value)
+        if not dups and tuple(value) != ordered:
+            out.append("键类型要按 domain → url → hash 固定序声明"
+                       f"(必须是其子序列),拿到 {value!r}")
     return out
 
 
