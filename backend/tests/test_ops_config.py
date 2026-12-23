@@ -168,6 +168,27 @@ def test_catalog_timeout_expired_hits_fallback(cfg, ops_env, monkeypatch):
     assert st["catalog_source"] == "fallback"
 
 
+def test_catalog_negative_cache_counts_from_failure_not_from_start(cfg, ops_env, monkeypatch):
+    """负缓存从失败那一刻起算(PR #1903 评审 P1-1):假 dump 睡 0.3 秒后超时,
+    负缓存 TTL 调到 0.2 秒;失败后 0.25 秒再来一查必须命中负缓存、不起第二个
+    dump。旧实现拿进锁前的时刻当起点 → 写入即过期 → 第二个 dump(此断言红)。"""
+    monkeypatch.setattr(cfg, "_CATALOG_FALLBACK_TTL_S", 0.2)
+    calls = []
+
+    def fake_run(*args, **kwargs):
+        calls.append(1)
+        time.sleep(0.3)
+        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(cfg.subprocess, "run", fake_run)
+    t0 = 1000.0
+    data, source = cfg.catalog(now=t0)
+    assert source == "fallback" and len(calls) == 1
+    data, source = cfg.catalog(now=t0 + 0.25)
+    assert source == "fallback" and data == _fallback_shape(FALLBACK_CATALOG)
+    assert len(calls) == 1  # 命中负缓存:失败后 0.25 秒 < 0.3 秒起点偏移 + TTL 之外
+
+
 def test_catalog_timeout_value_passed_to_subprocess(cfg, ops_env, monkeypatch):
     """旋钮真被 catalog() 消费(#1775,评审 P1-1):env 设 45 → 传给
     subprocess.run 的 timeout 就是 45.0(接线证据;旧硬编码 15.0 时代此断言红)。
@@ -207,13 +228,67 @@ def test_catalog_single_flight_concurrent_calls_one_dump(cfg, ops_env, tmp_path,
     def call():
         results.append(cfg.catalog())
 
-    threads = [threading.Thread(target=call) for _ in range(8)]
+    gate = threading.Barrier(8)  # 8 路真相遇(评审 P2-1:不靠时序碰运气)
+
+    def call_gated():
+        gate.wait(timeout=10)
+        call()
+
+    threads = [threading.Thread(target=call_gated) for _ in range(8)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
     assert hits.read_text(encoding="utf-8") == "x"  # 只调起 1 个子进程
     assert results == [(FAKE_CATALOG, "dynamic")] * 8  # 同一份结果
+
+
+def test_catalog_followers_get_fallback_after_first_fails(cfg, ops_env, monkeypatch):
+    """首个调用方失败后,锁上排队的跟随者拿到兜底、不起 dump(评审 P2-1):
+    假 dump 睡 0.2s 后抛 OSError;3 路在 barrier 相遇,只起 1 个 dump、3 路
+    都是 fallback。"""
+    calls = []
+
+    def fake_run(*args, **kwargs):
+        calls.append(1)
+        time.sleep(0.2)
+        raise OSError("disk")
+
+    monkeypatch.setattr(cfg.subprocess, "run", fake_run)
+    results: list = []
+    gate = threading.Barrier(3)
+
+    def call():
+        gate.wait(timeout=10)
+        results.append(cfg.catalog())
+
+    threads = [threading.Thread(target=call) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(calls) == 1
+    assert all(src == "fallback" for _, src in results) and len(results) == 3
+
+
+def test_catalog_uncaught_exception_releases_lock(cfg, ops_env, monkeypatch):
+    """首个调用方抛未捕获异常(非 OSError/SubprocessError/ValueError)后锁已
+    释放、下一路能继续(评审 P2-1):第一路 RuntimeError 穿出 with 放锁;
+    第二路 dump 成功走动态。"""
+    state = {"boom": True}
+
+    def fake_run(*args, **kwargs):
+        if state["boom"]:
+            raise RuntimeError("boom")
+        return subprocess.CompletedProcess(args[0], returncode=0,
+                                           stdout=json.dumps(FAKE_CATALOG))
+
+    monkeypatch.setattr(cfg.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError):
+        cfg.catalog()
+    state["boom"] = False
+    data, source = cfg.catalog()
+    assert source == "dynamic" and data == FAKE_CATALOG
 
 
 def test_catalog_failure_negative_cache_retries_after_ttl(cfg, ops_env, tmp_path, monkeypatch):

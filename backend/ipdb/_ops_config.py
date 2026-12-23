@@ -14,6 +14,7 @@ agent-config.json 存取 + 动态模型目录 + 状态出参。
   (env 兜底链不动,override 灌 key 保持兜底语义);
 - 动态目录:node 子调用 ops/pipeline-core/catalog.mjs(离线 dump,pi-ai builtin 全家
   + 用户两层);结果缓存 TTL 300s;失败/超时/形状坏 → 兜底 #140 五值闭集
+    (#1789:锁护穿 dump = single-flight;兜底结果负缓存 30s,从失败那刻起算)
   (catalog_source=fallback 显式标注,不伪装动态);PUT 校验用活目录(兜底时
   即兜底目录),未知 provider/模型 422 先校验后落盘(坏入参零写);
   IP_RADAR_OPS_CATALOG_CMD 覆盖命令体(测试面,同 IP_RADAR_OPS_AGENT_CMD
@@ -187,6 +188,7 @@ def catalog(now: float | None = None) -> tuple[dict, str]:
     不再重试、过 TTL 重新 dump。now 参数是测试缝(注入时钟;None =
     time.monotonic(),生产行为不变;避免测试 patch 私名,patch 基线纪律)。"""
     t = time.monotonic() if now is None else now
+    t_real = time.monotonic()  # dump 实耗的量尺(now 是测试缝,不拿它量耗)
     ttl_by_source = {"dynamic": _CATALOG_TTL_S,
                      "fallback": _CATALOG_FALLBACK_TTL_S}
     with _catalog_lock:  # #1789:护穿 dump,并发跟随者在锁上等首个结果
@@ -215,8 +217,12 @@ def catalog(now: float | None = None) -> tuple[dict, str]:
                         raise ValueError(f"provider {pid!r} 模型条目形状坏")
         except (OSError, subprocess.SubprocessError, ValueError) as e:
             logger.warning("模型目录 dump 失败,兜底闭集: %s", e)  # 消息面零密钥
-            _catalog_cache.update(at=t, data=_FALLBACK_CATALOG,
-                                  source="fallback")  # #1789:兜底进负缓存,短 TTL 窗内不重试
+            # #1789:兜底进负缓存,短 TTL 窗内不重试。起算点 = 失败那一刻
+            # (进锁前时刻 + dump 实耗):超时失败时 dump 已占满整个帽,拿进锁前
+            # 的时刻当起点,缓存写入即过期、撞帽后的新请求照旧各等一个帽
+            # (PR #1903 评审 P1-1;生产两次失败 #1775 都是超时,不是快速失败)。
+            _catalog_cache.update(at=t + (time.monotonic() - t_real), data=_FALLBACK_CATALOG,
+                                  source="fallback")
             return _FALLBACK_CATALOG, "fallback"
         _catalog_cache.update(at=t, data=data, source="dynamic")
         return data, "dynamic"
