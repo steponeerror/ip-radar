@@ -87,7 +87,8 @@ def main() -> int:
     cairosvg.svg2png(url=str(SVG), write_to=str(PNG), output_width=1280, output_height=640)
     size = PNG.stat().st_size
     print(f"已导出 {PNG}({size} 字节,1280×640)")
-    print("上传到 GitHub 仓库 Settings → Social preview 需所有者亲手操作(脚本无权限)。")
+    print("上传到 GitHub 仓库 Settings → Social preview:跑 scripts/upload_social_preview.py"
+          "(第一次会弹窗口由所有者登录一次,之后全自动)。")
     return 0
 
 
