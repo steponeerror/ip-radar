@@ -24,7 +24,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（95 个源中的 86 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（96 个源中的 87 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
@@ -39,7 +39,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 退出码 1 = 至少一个源的旁表缺层、纪元戳对不上、库打不开或键宽不认识;退出码 2 = 一族都没审到(多半是 `--data-dir` 指错,不给一份看起来成功的空审计)。别在后台重建还在进行时跑:重建提交瞬间跑,会把正在换代的族报成「纪元戳不一致 → 失败」,等重建完重跑即可。`--json` 输出机器可读结果,`--data-dir 目录` 可指定对副本跑而不碰线上卷。
 
-首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。九个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus、MalwareBazaar、Ransomware.live——共 6 个 key:OTX 两个源共用一个、abuse.ch 三个源共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
+首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。每个源物化时有内存预算 **500 MB**(由离线物化脚本 `scripts/materialize_source.sh` 执行;峰值超线的离线构建不生效,本来就超过 500 MB 的老源在超线清单里各有自己的上限、超自己的上限才拒,判据见 `doc/SOURCE-ADMISSION.md` §1.7,#1864)。九个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus、MalwareBazaar、Ransomware.live——共 6 个 key:OTX 两个源共用一个、abuse.ch 三个源共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
 
 页面底部状态栏实时显示库的状态:
 
@@ -133,7 +133,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 几条边界:
 
-- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、dnsbunker_cti 二十个；threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十七家都没有：netapi_domains、spamdomains、sgitf_ai_agents、codelake 与 dnsbunker_cti 只有域名行、loldrivers、aprensec_malware、certsi_hashes 与 malwarebazaar 只有哈希行、phishunt 与 phishing_database 只有 URL 行、smet_nrd 只出属性(注册日,不投票)；threatdefence 的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)，各自的 IP 证据一点没变。
+- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、codelake_hashes、dnsbunker_cti 二十一个；threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十八家都没有：netapi_domains、spamdomains、sgitf_ai_agents、codelake 与 dnsbunker_cti 只有域名行、loldrivers、aprensec_malware、certsi_hashes、malwarebazaar 与 codelake_hashes 只有哈希行、phishunt 与 phishing_database 只有 URL 行、smet_nrd 只出属性(注册日,不投票)；threatdefence 的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)，各自的 IP 证据一点没变。
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
@@ -192,7 +192,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:96 源（95 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:97 源（96 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -206,10 +206,13 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 - **Actions**——开关启停源(停用的源保留数据,但不再刷新、不再贡献);**Update** 按钮立即强制单源刷新(按钮标签就是实时状态:`Queued`、`Downloading… 42%`、`Loading…`)。
 - **按类型总开关(#1371/#1372)**——域名 / URL / 文件哈希三个页签的页头各有一个站点级开关(IP 页签没有):关掉某一类,整站不再接受该类查询——单查与按键的接口回 403 `key_type_disabled`,批量里这类行只计数不发结果(`done` 事件的 `key_type_disabled`),且单查与批量都会明确回「该类型查询已关闭」,不会误报「无证据」;源与证据索引照常刷新,打开开关立刻恢复,无需重建。关闭时页头有一条中性色横幅、页签上有「已关闭」标记,页签里的源照常可操作(启停 / 更新不受影响)。开关只管按键查询(单查 / 批量 / 按键 STIX / 按域名反查 / 关系查询),按家族名列键(`GET /api/lookup/by-family`)不受影响。
 - 顶部 **Refresh all** 把全部启用源排一次批量刷新——与 `POST /api/update-db` 同一件事。
+- **重新扫描**——重读数据目录 `sources.d/` 里的声明文件和 `.py` 源,结果面板逐文件一行;与 `POST /api/sources/rescan` 同一件事。细节见下文[「运行期重新扫描、移除与清盘」](#运行期重新扫描移除与清盘)。
+- 从数据目录加进来的源,行尾多一个 **移除** 按钮:点一下变成「确认移除 / 取消」两步,确认才真正搬文件。细节同上。
+- 页尾「已移除源留下的数据」一节和 **清盘** 按钮——把已移除源留在盘上的原始文件与库族文件显式删掉。
 
 **按查询类型分子页签**——Sources tab 顶部有「IP 源 / 域名 / URL / 文件哈希」四个子页签:IP 页签列带 IP 行的源(缺省);其余三页签列声明了对应类型行的源,每个页签内仍按类别分组;这三个页签标签上的数字是该页签的源数(有异常时追加「· N 异常」),IP 页签标签不带数字。地址栏可深链:`admin.html?tab=sources&sub=url` 直进 URL 页签(不带 `sub` 就是 IP 页签)。
 
-要求署名的源(`ransomware_live`、`netapi`、`netapi_domains`、`smet_nrd`、`threatcluster`、`sgitf_ai_agents`——最后一家无明示许可,转载须署名 ONYPHE;许可原文未取得,所有者裁直接收录、不发邮件不下线(#1457 ③),无在途确认,值仅作状态标记)在详情层有「数据来源 + 许可」一行。
+后端声明了署名、且许可要求署名的源(#1808),在详情层有「数据来源」一行(名字链回出处);许可 ID 有对应文案的(CC BY 4.0、CC BY-NC 4.0、ThreatCluster、SGITF/ONYPHE 四类)再补「许可」半句,其余许可只出名字 + 链接(许可原文见同一详情层的「数据许可」行)。免署名许可(CC0-1.0、MIT、Unlicense、PDDL-1.0)的源不出这一行。
 
 **密钥源 token**——六个源密钥（AbuseIPDB、IPinfo、IP2Proxy、OTX ×2 共用一个 key、ThreatFox、URLhaus、MalwareBazaar 共用一个 abuse.ch key、Ransomware.live）可以就地填:token 未配置的源,行内会出现 key 字段。粘贴的 key 从下一次刷新起生效——无需重启——并持久化在数据卷（`tokens.json`,优先于 `.env.local`）。已存 key 永不回显:界面只显示*已配置*与末 4 位;清除则回落启动时 `.env` 注入的值（没有启动值就直接移除）。
 
@@ -217,7 +220,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ![创建 API key:一次性令牌揭示](../assets/manual/05-admin-keys.png)
 
-程序化访问需要 key(同源网页不需要)。**Create key** 要求名字、可选的有效期(天)、作用域——*All sources* 开关,或对已有 key 用 **Edit sources** 做逐源白名单(比如只给某个脚本开放地理源)。选择器按查询类型分四组(IP 源 / 域名 / URL / 文件哈希):勾中一个源,这把 key 就能查它的所有类型;一个源同时出多类行时会在多组出现,勾一次即可。令牌**只展示一次**——当场复制;之后列表只剩名字/创建时间/最近使用/状态,以及 **Revoke**(停用)/ **Delete** 操作。最近使用时间戳让休眠 key 一眼可见、便于清理。
+程序化访问需要 key(同源网页不需要)。**Create key** 要求名字、可选的有效期(天)、作用域——「全部源」开关,或对已有 key 用 **Edit sources** 做逐源白名单(比如只给某个脚本开放地理源)。选择器按查询类型分四组(IP 源 / 域名 / URL / 文件哈希):勾中一个源,这把 key 就能查它的所有类型;一个源同时出多类行时会在多组出现,勾一次即可。令牌**只展示一次**——当场复制;之后列表只剩名字/创建时间/最近使用/状态,以及 **Revoke**(停用)/ **Delete** 操作。最近使用时间戳让休眠 key 一眼可见、便于清理。
 
 Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <key>` 发送。不同身份限流不同——见 [API 参考](#7-api-参考)。
 
@@ -241,18 +244,156 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 95 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 96 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
-四条路径,按费力程度排:
+五条路径,按费力程度排:
 
 1. **拨一个开关。**已禁用(或想静音)的源在[管理台 Sources tab](#5-管理台)是一个开关。零代码、零重启。
 2. **点亮 key 源。**九个 key 源往 `.env.local` 填上 API key、重启即激活——key 名与注册链接表在 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)。
-3. **让 AI agent 接一个新源。**仓库自带三个源生命周期 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。加源流程含强制的 data_license 核对步:上游许可原文核不到就缺省不收,仅所有者例外放行时才写 `unknown` 并开补证票(#1651)。
+3. **写一份声明文件。**纯 IP / 网段名单或定列 CSV(每行格子数固定、列含义不变的表)不用写代码——一份 YAML 放进数据目录 `sources.d/`、来源页点「重新扫描」即可,见下文「用声明文件加源」;复杂格式仍走后面两条。
+4. **让 AI agent 接一个新源。**仓库自带三个源生命周期 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。加源流程含强制的 data_license 核对步:上游许可原文核不到就缺省不收,仅所有者例外放行时才写 `unknown` 并开补证票(#1651)。
 
    发现轮(discover)入队即自动给达标候选开 needs-triage GitHub 工单,人裁终局;开票用的 GitHub token 在[管理台 设置 → 供应商 → 其他凭据](#5-管理台)填,没填只出候选清单文件、填好后下一轮自动补开。关闭自动开票:设环境变量 `OPS_DISCOVER_AUTO_ISSUE=0`(回到只出清单+selected.txt 点头清扫;清掉页面里的 token 关不掉——容器 env 有令牌时会兜底)。
-4. **手写源模块。**一个源就是 `backend/ipdb/_sources/` 里的一个 Python 文件，实现一个小约定——按固定模板(map-first)解析、原始证据原样保留存档、注册条目、测试。读一个小模块（如 [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) 加它的测试）就是全部入门；照着形状与守卫镜像即可。
+5. **手写源模块。**一个源就是 `backend/ipdb/_sources/` 里的一个 Python 文件，实现一个小约定——按固定模板(map-first)解析、原始证据原样保留存档、注册条目、测试。读一个小模块（如 [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) 加它的测试）就是全部入门；照着形状与守卫镜像即可。自己部署、不走 PR 的,`.py` 也可以放进数据目录 `sources.d/`(见下文「.py 源的安全边界」)。
+
+### 用声明文件加源(不写代码)
+
+**两个目录,两种身份。**仓内 `backend/ipdb/sources.d/` 放公开源、走 PR,任一文件校验失败 = 启动即炸;数据目录 `sources.d/` 放部署者自己的源,单个文件出错只记错、不拦启动(数据目录里 `.py` 源这类跨文件约束不过除外;YAML 声明的发布者声明、转载关系写错,自 #1842 / #1846 起按文件记错、跳过这一份),而且是私源(匿名查不到、要点名的 key 才能用)。数据目录在哪:容器里是数据卷 `ipradar-data` 里的 `/app/data/sources.d/`(`Dockerfile` 设了 `IP_RADAR_DATA_DIR=/app/data`;目录不会自己长出来,要自己建,并保证容器用户 uid 10001 能写这个目录,否则来源页的「移除」搬不动文件;只有 docker 的机器上,建目录与放文件的命令见下面「五步加一个源」第①步);不走 docker 的开发机是 `backend/data/sources.d/`。数据目录是叠加,不替换仓内源;现有源自带的 Python 源不会迁成 YAML。
+
+**五步加一个源。**①写一份 YAML(一源一文件)放进数据目录 `sources.d/`;②(推荐)自检 `docker compose exec ipradar python -m ipdb._declarations --validate`,每个文件一行 `OK` 或 `ERR <路径>:<行号>: <原因>`,有 `ERR` 退出码 1;③来源页点「重新扫描」,结果面板里那个文件是「新增」就进名单了;④数据目录源是私源:要让某把 key 查到,去管理台 API Keys 先关掉那把 key 的「全部源」开关,才会出现逐源勾选框,再勾上这个源(匿名查不到)。注意关掉后这把 key 的源清单是写死的,以后新加的源要再勾一次;⑤之后和别的源一样,等下载重建,走「评 → 调」。想放进仓里给所有人用:同一份文件放进仓内 `sources.d/` 走 PR,过源准入那套(许可证据、新鲜度门、签核)。只有 docker 的机器上,第①步的两条命令(在 compose 项目目录,即放 docker-compose.yml 的目录执行;实测 abc5ef3a,#1837):
+
+    docker compose exec ipradar mkdir -p /app/data/sources.d
+    docker compose cp /宿主机上的路径/你的源.yaml ipradar:/app/data/sources.d/你的源.yaml
+
+自检就用第②步的 `--validate` 命令。
+
+**完整示例(名单类,已过校验)。**
+
+```yaml
+name: corp_blocklist            # 小写字母、数字、下划线;不与现有源重名
+description: 内网自维护的封禁名单
+url: https://lists.example.internal/corp.txt   # 只许 http(s)
+filename: corp_blocklist.txt    # 原始数据文件名,不含路径,全仓唯一
+stale_days: 1                   # 几天没刷新算过期
+category: threat                # threat / asset / geo_asn / other
+reliability: 0.55               # 必须是现有源已经用过的档位
+provenance_tier: C              # A / B / C
+publisher: corp_blocklist
+attribution:
+  name: 内网安全组
+  url: https://wiki.example.internal/blocklist
+data_license: CC-BY-4.0         # 许可闭集
+fields: ["is_malicious"]
+classification_type: blacklist  # 词表里的值或 "other"
+verdict: malicious              # malicious / suspicious / informational
+parser: ip_list
+ip_list:
+  strip_inline_comment: ["#"]
+sample:
+  input: |
+    # internal blocklist
+    203.0.113.7
+    198.51.100.9 # tagged
+  expect: ["203.0.113.7", "198.51.100.9"]
+```
+
+三句补充:`reliability` 只能是现有源已经用过的档位;`data_license` 只能取许可闭集(`scripts/check_data_license.py`);`sample` 必填,加载时拿它对拍解析结果,不符 = 校验失败。
+
+**`publisher` 怎么写(写错这一份不生效;仓内的还会让服务起不来)。**规则:与源名不同的 `publisher` 至少要有两个源在用;只有一个源时,`publisher` 写成与 `name` 相同,机构名放 `attribution.name`。放进数据目录的声明,`--validate` 按文件报 `ERR`,加载时跳过这一份,服务照常启动(#1842);放进仓内的声明 `--validate` 不查这一条,服务启动到一半才炸——放进仓内前自己看一眼。出错时长什么样见[第 8 章](#8-故障排查)对应条目。
+
+**字段映射怎么写。**
+
+```yaml
+name: corp_scanners
+description: 内网蜜罐汇总的扫描源
+url: https://lists.example.internal/scanners.csv
+filename: corp_scanners.csv
+stale_days: 1
+category: threat
+reliability: 0.55
+provenance_tier: C
+publisher: corp_scanners
+attribution: {name: 内网安全组, url: "https://wiki.example.internal/scanners"}
+data_license: CC0-1.0
+fields: ["is_scanner"]
+classification_type: blacklist
+verdict: suspicious
+parser: csv
+csv:
+  header: true
+  ip_column: ip
+  columns:
+    extra:
+      score: {from: score, type: int}
+    native_categories: {from: tag, split: "|"}
+    last_seen:
+      from: first_seen
+      date: "%Y-%m-%d"
+  empty_values: ["", "N/A"]
+  unmapped: keep
+"sample":
+  "input": "ip,score,tag,first_seen\n203.0.113.7,85,\"ssh|telnet\",2026-12-01\n198.51.100.9,3,web,2026-12-02\nnot-an-ip,70,ssh,N/A\n"
+  "expect":
+  - "_ip": "203.0.113.7"
+    "classification_type": "blacklist"
+    "verdict": "suspicious"
+    "native_categories":
+    - "ssh"
+    - "telnet"
+    "last_seen": "2026-12-01T00:00:00"
+    "extra":
+      "score": 85
+  - "_ip": "198.51.100.9"
+    "classification_type": "blacklist"
+    "verdict": "suspicious"
+    "native_categories":
+    - "web"
+    "last_seen": "2026-12-02T00:00:00"
+    "extra":
+      "score": 3
+```
+
+七条规则:①`ip_column` 必填,指明哪一列是 IP;②`columns` 每条是「目标: 列名」或「目标: {from: 列名, 选项}」,目标是证据记录(`Evidence`)的字段名(如 `last_seen`、`native_categories`)或 `extra:` 下的自定义键,`reliability` 不能当目标;③选项最多再写一个:`type`(只给 `extra:` 用)、`split`(只能用在原生列表字段上)、`values`(只给 `verdict` / `classification_type`)、`date`(只给三个时间字段)、`min`(整数门槛);④没映射的列缺省按原列名进 `extra`、值留字符串,`unmapped: drop` 丢掉;⑤空格子不写字段,`N/A` 这类要自己加进 `empty_values`;⑥`sample` 必填,期望产出可先照示例手写、再用 `--expect-for` 生成;⑦完整字段表和逐行解析规则在 [`backend/ipdb/sources.d/README.md`](../backend/ipdb/sources.d/README.md),本手册不重复。
+
+**先出草稿:`--draft`。**`python -m ipdb._declarations --draft <样例文件> [--rows N]`(读前 N 行,缺省 200;只读、只打印、不下载不写文件)把带注释的草稿打到屏幕。能自动填的只有 `delimiter`、`header`、`ip_column` 和 `sample.input`;认不出哪列是 IP 时留空并给候选(`TODO(人填) ip_column: … 候选:col_0(2/3 格像地址)`);治理字段全是 `# TODO(人填)` 注释行,原样存盘会被校验器拦下。容器里也能跑(`docker compose exec ipradar python -m ipdb._declarations --draft /app/data/<样例文件>`),样例文件得先放进数据卷。
+
+**改完映射重算样例:`--expect-for`。**人改过 `csv` 段、`verdict`、`classification_type` 之后,`python -m ipdb._declarations --expect-for <草稿文件>` 按它们重算 `sample.expect`,只打印 `sample:` 段(双引号风格,通用的 YAML 输出会把人写的注释全丢掉,所以只打这一段),由人贴回草稿。草稿里要先有 `sample.input`;缺 `csv` / `verdict` / `classification_type` / `sample.input` 任一个,打印缺哪个,退出码 1。IP 无效的样例行算丢弃,不进 `expect`。
+
+**丢行统计怎么读。**csv 声明源下载完会打三行 INFO:`declared csv rows: source=… kept=… dropped=… field_omitted=…`(保留多少行、丢多少行、字段省略多少次)、`declared csv drops: … ip_empty=… ip_bad=… min=…`(丢的行各因为什么)、`declared csv omissions: … <目标>=<空格子数>/convert=<转不了数>`(没有省略就不打);丢的行另打 WARNING 明细 `declared csv row issue: … line=… column=… value=… problem=…`,最多 20 行,超了在 omissions 行尾标 `listed=20`。怎么用:`kept` 比 `dropped` 小得多,先看 drops 是 `ip_bad` 还是 `min`;某个目标字段省略得多,看 omissions 是空格子还是转不了数。`kept` 是解析保留数,不等于入库数(重建期还有噪声闸——丢掉纯噪声行的过滤——和去重)。看日志的办法见[第 8 章](#8-故障排查)「读容器日志」。
+
+**真表头核对。**每次读文件都先读真文件的表头,把声明里的列名对着它换算成列号;上游改了表头、列名不存在、表头两格同名 → 这次下载不生效,盘上旧文件一个字节不动,日志里是 `declared csv source <源名>: …` 开头的错。表头像数据时改 `header: false` 加 `names`。
+
+**自检:`--validate`。**上面五步第②条已经说了命令;补一句它扫两个目录(仓内和数据目录),只读。
+
+**暂不支持。**带密钥的源、读本机文件的源、条目数比上次掉一半就拒绝生效、文件夹自动监听。
+
+### 运行期重新扫描、移除与清盘
+
+**重新扫描看什么。**不做文件监听:文件放进去要等点「重新扫描」或下次重启;连点不并发,名单没变就什么都不做。结果面板逐文件一行,七种状态:
+
+| 面板状态(en) | 意思 | 要做什么 |
+|---|---|---|
+| 新增(Added) | 新放进来的文件,校验通过,源已进名单 | 等下载重建;要让某把 key 查到,去 API Keys 勾上 |
+| 已更新(Updated) | 同一个文件内容变了,启停状态保留 | 改了 `url` 或 `filename` 会重新下载,否则只重建 |
+| 未变(Unchanged) | 文件内容没变 | 不用管 |
+| 有错，未生效(Error, not applied) | 这个文件没过校验,后面括号里是原因;行号在接口返回的 `line` 字段里,页面不显示,要行号跑 `--validate`;上一版好的定义继续跑(有的话) | 照原因改文件,再点一次「重新扫描」 |
+| 已移除(Removed) | 文件被搬走或删了,源从名单里去掉,数据留盘 | 想释放空间见下文「清盘」 |
+| 被同名源顶替(Superseded by a same-name source) | 另一个文件里有同名且合法的源,这个文件里的让位 | 只留一份,或改名 |
+| 已跳过(Skipped) | 没参与:`.py` 在公开演示模式或开关关闭时不加载 | 看那一行给的原因 |
+
+面板头部带「变更的源：」名单;数据目录为空时出「没有扫到任何源文件(数据目录为空)」。
+
+**面板写着「这次扫描没有生效：」怎么办。**整批没换:多半是两份文件互相牵扯(一份的 `republishes` 还写着已经删掉的另一份,或 `publisher` 声明不自洽)。注册表、派生表、查询池都没动;照原因修文件或把它移出 `sources.d/`,再点一次。面板还会提醒:盘上这个状态下次重启也起不来——别绕过面板直接重启,先修。
+
+**移除 = 搬文件,不是销毁。**点「移除」→「确认移除」后,后端把文件搬进 `sources.d.removed/<UTC 时间戳 YYYYMMDDTHHMMSSZ>-<内容 sha256 前 8 位>-<原文件名>`(同一秒同一内容再加序号),再重新扫描;查询立刻看不到这个源,数据留盘。一个 `.py` 文件里有多个源时,移除其中一个等于搬走整个文件。这个源的「禁用」状态一并清掉(否则以后同名源重新加进来会被静默禁用)。移除后留着不动的:哈希留档 `hash-retention/raw/<源名>/`、`alerts.db` 里的历史行、运营台账、评估历史。想加回来:把文件从 `sources.d.removed/` 搬回 `sources.d/`,再点「重新扫描」。
+
+**已移除源留下的数据与清盘。**已移除源的原始文件与库族文件用两条管理路由显式清:`GET /api/sources/residue` 只列不删(来源页只列旁边有库族文件的残留);`POST /api/sources/residue/<源文件名>/purge` 请求体 `{"apply": true}` 才删,缺省只列;四种拒绝:对象还在注册表里、只有裸原始文件而旁边没有库族文件、名字不合法、开关关着。开关 `IP_RADAR_SOURCE_PURGE_ENABLED`:恰好 `0` 全关,恰好 `1` 全开,不设时公开演示模式关、其他部署开。清盘后仍保留四样证据:`hash-retention/raw/<源名>/`、`alerts.db` 历史行、运营台账、评估历史。只剩裸原始文件的残留留给命令行 `python -m ipdb._purge_removed_source <源文件名>`(先 dry-run,再 `--apply`)。
+
+**`.py` 源的安全边界。**加载 `.py` 就是运行数据目录里的代码,权限和服务进程一样;文件放进去要等重新扫描或重启;每个导入 `ipdb` 的进程(批查询工作进程、重建子进程、评估脚本、`--validate`)都会跟着加载一遍。开关 `IP_RADAR_DATA_PY_SOURCES` 恰好等于 `0` 才关,其余值或缺省都开;`IP_RADAR_PUBLIC_DEMO` 恰好等于 `1`(公开演示模式)一律不加载。两个开关都写进 `docker-compose.yml` 的 `environment` 块。
+
+**数据目录源是私源,怎么让 key 查到。**匿名查询、key 的缺省集合都不带它;在管理台 API Keys 里对那把 key 勾上这个源才查得到(先关「全部源」开关再勾,见上文五步④)。
 
 ### 评(Evaluate)
 
@@ -272,7 +413,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 
 旗标背后的哲学:**测量建言,人裁终局。**源间一致率(θ)是按各源互相印证的程度算出的参考值——量的是印证,不是正确性。任何实测值都不会自动回流生产权重;采纳一个实测值必须走人工评审 PR 并引用评估报告。`--anchors` 回归检查是唯一硬失败模式——它钉住已知答案,防止重构让融合悄悄漂移。
 
-**带证据索引的源,证据索引缺席不判失配。**二十个带证据索引的源(threatfox、tweetfeed、netapi_domains、ransomware_live、urlhaus、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、dnsbunker_cti)除主数据表外还会随建一份证据索引,文件名以 `.strkeys.lmdb.ptr` 结尾。评估做测量对齐检查(拿测量用的数据目录逐源纪元比对生产镜像快照)时,证据索引在镜像快照里有、测量用的数据目录里没建,检查放行、不判失配。放行有三条边界:两侧都有证据索引时仍逐值比对,证据索引纪元漂移照旧拒;数据目录一侧多出证据索引指针也仍然拒(放行不外溢);被放行的证据索引指针会在检查结果的 `detail` 里点名留痕。另外这只适用于测量对齐这一步:镜像与生产快照之间的对齐检查不豁免——镜像残留着已撤证据索引源的指针,照样判失配。
+**带证据索引的源,证据索引缺席不判失配。**二十个带证据索引的源(threatfox、tweetfeed、netapi_domains、ransomware_live、urlhaus、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、codelake_hashes)除主数据表外还会随建一份证据索引,文件名以 `.strkeys.lmdb.ptr` 结尾。评估做测量对齐检查(拿测量用的数据目录逐源纪元比对生产镜像快照)时,证据索引在镜像快照里有、测量用的数据目录里没建,检查放行、不判失配。放行有三条边界:两侧都有证据索引时仍逐值比对,证据索引纪元漂移照旧拒;数据目录一侧多出证据索引指针也仍然拒(放行不外溢);被放行的证据索引指针会在检查结果的 `detail` 里点名留痕。另外这只适用于测量对齐这一步:镜像与生产快照之间的对齐检查不豁免——镜像残留着已撤证据索引源的指针,照样判失配。
 
 ### 调(Tune)
 
@@ -282,7 +423,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 
 ### 退役(Retire)
 
-停用保留数据(重新启用即刻生效);删除模块则在下次启动时把源从注册表移除。无论哪种,退役任何带权重的源后重跑一遍 `--anchors` 和 `--model`——全体源的相互印证结构变了,而这个检查跑起来很快。
+停用保留数据(重新启用即刻生效);删除模块则在下次启动时把源从注册表移除。数据目录来的源走来源页的「移除」(搬走文件、数据留盘),见上文[「运行期重新扫描、移除与清盘」](#运行期重新扫描移除与清盘)——退役 = 移除加清盘两步:移除只搬文件,清盘才释放空间。无论哪种,退役任何带权重的源后重跑一遍 `--anchors` 和 `--model`——全体源的相互印证结构变了,而这个检查跑起来很快。
 
 ## 7. API 参考
 
@@ -317,11 +458,15 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 | `POST /api/query/stream` | 批量查询,NDJSON 流(不生成 STIX) | key |
 | `POST /api/upload/stream` | 文件上传批量查询,NDJSON 流(不生成 STIX) | key |
 | `GET /api/db-status` | 记录数、过期、预热标志、自动刷新状态 | key |
-| `GET /api/sources` | 源目录 + 健康;带域名 / URL / 哈希行的源多一格 `reverse_index`(`built` / `not_built`)和一个 `keys` 块(状态 `ok` / `lagging` / `not_built` / `unknown`、纪元号、写入时间、总条数与三类条数) | admin |
+| `GET /api/sources` | 源目录 + 健康;带域名 / URL / 哈希行的源多一格 `reverse_index`(`built` / `not_built`)和一个 `keys` 块(状态 `ok` / `lagging` / `not_built` / `unknown`、纪元号、写入时间、总条数与三类条数)。数据目录来的源多两个键 `declared_in: "data"`、`declaration_path`,仓内源不带;每个源另有 `private`(私源为 `true`,来源页给这类源加「私源」徽章)| admin |
 | `GET /api/sources/key-types` | 按类型查询总开关状态(`{"enabled":{"domain":…,"url":…,"hash":…}}`) | admin |
 | `PATCH /api/sources/key-types` | 拨按类型总开关(`{"type":"url","enabled":false}`);立刻生效、不排重建 | admin |
 | `PATCH /api/sources/{name}` | 启停源(`{"enabled": false}`) | admin |
 | `POST /api/sources/{name}/update` | 强制单源刷新 → `task_id` | admin |
+| `POST /api/sources/rescan` | 重新扫描数据目录 → `RescanResultOut`(有文件出错也回 200,错误在结果里;名单没变 `applied=false`) | admin |
+| `DELETE /api/sources/{name}` | 移除一个数据目录源(搬走文件再重新扫描)→ `RescanResultOut`;404 `source_not_found`、409 `source_not_removable`(不是数据目录源,或搬走后跨文件检查不过、文件已放回原处) | admin |
+| `GET /api/sources/residue` | 列出已移除源留在盘上的残留(只列不删;清盘开关关着回 `enabled:false` 空清单) | admin |
+| `POST /api/sources/residue/<源文件名>/purge` | 清盘一个已移除源的残留(请求体 `{"apply": true}` 才删,缺省只列);403 清盘开关关着、400 源文件名不合法、404 无此残留、409 源还在注册表里 | admin |
 | `POST /api/update-db` | 全部启用源排批量刷新 | admin |
 | `POST /api/update-db/pause` / `resume` / `cancel` | 批量生命周期控制 | admin |
 | `GET /api/tasks` | 任务快照(状态、进度、错误) | admin |
@@ -487,6 +632,14 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **Firefox/某客户端连吃 429**——你在以单 IP 撞匿名桶;换 API key(共享 60/分钟)或把批量摊开。
 
+**加了一份仓内声明之后服务起不来**——日志里有 `发布者声明违规(source …)`:与源名不同的 `publisher` 至少要有两个源在用,只有一个源时把 `publisher` 写成与 `name` 相同。先把那份文件移出仓内 `sources.d/`,改好再放回;仓内声明这一条 `--validate` 不查,它会在同一处甩出 traceback。数据目录的声明不会走到这里:自 #1842 起 `--validate` 和加载期都按文件报错、跳过这一份,服务照常启动。
+
+**数据目录里放了一份声明,来源页清单里没有它**——点「重新扫描」,看结果面板里那个文件那一行:「有错，未生效」后面是原因(如文件名去扩展名后不是合法标识符);`.py` 文件逐个显示「已跳过」,原因是公开演示模式不加载或开关关闭。在容器里跑 `docker compose exec ipradar python -m ipdb._declarations --validate` 自检。
+
+**重新扫描后面板写着「这次扫描没有生效：」**——见[第 6 章](#6-源生命周期加--评--调);要点是两份文件互相牵扯时整批不换,照原因修或把文件移走再点一次。
+
+**新加的源单查能查到、批查询查不到**——重新扫描后面板写着「批查询用的进程池没有换成新池，新加的源要等下次重启才能在批查询里查到：」加后端原因;重启一次容器,新源就进批查询。
+
 ## 9. 运维
 
 ### 升级
@@ -523,7 +676,7 @@ docker compose start ipradar      # 永远不要 `down -v` ——那会删卷
 
 **恢复:**把卷拷回去,`docker compose up -d`,然后核对启动行 `Loaded <count> <source> + …` 与备份前的 `/api/db-status` 一致。
 
-真正不可再生的只有 `auth.db`/`alerts.db`(key、告警历史);若你保有 `_calibrated.json` 校准覆盖,它同属此列(手工声明的可靠性永不自动再生)。其余数据文件都能从公共 feed 重新下载——最坏情况,丢卷的代价是一次冷启动,而不是你的配置。
+真正不可再生的只有 `auth.db`/`alerts.db`(key、告警历史)、数据目录的 `sources.d/`(你自己的声明文件和 `.py` 源)与 `sources.d.removed/`——后两样同属手工件,丢了要重写;它们在数据卷里,随卷备份。若你保有 `_calibrated.json` 校准覆盖,它同属此列(手工声明的可靠性永不自动再生)。其余数据文件都能从公共 feed 重新下载——最坏情况,丢卷的代价是一次冷启动,而不是你的配置。
 
 ### 源告警(选配,默认静默)
 
@@ -650,6 +803,7 @@ docker compose up -d --build ipradar
 | netapi | [NetAPI](https://netapi.com/compromised-ips/) | 蜜罐的攻击者记录（48 小时窗口，带攻击类型、ATT&CK 和 CVE；CC BY 4.0） | |
 | netapi_domains | [NetAPI](https://netapi.com/compromised-urls/) | 被攻陷域名清单（sinkhole 与钓鱼，三类，只有域名行；CC BY 4.0） | |
 | codelake | [codelake Research](https://research.codelake.dev/feeds/) | 供应链已确认恶意包联系过的 C2 / 回传域名，逐行带包名 + 版本 + 首见日期（只有域名行；Free to use，致谢非必须） | |
+| codelake_hashes | [codelake Research](https://research.codelake.dev/feeds/) | 同一供应链已确认恶意包集合出的恶意 sha256 哈希，hourly 再生（只有哈希行；Free to use，致谢非必须） | |
 | dnsbunker_cti | [DNSBunker/CTI](https://github.com/DNSBunker/CTI) | DNSBunker CTI 平台的广谱恶意域名清单——钓鱼 / 恶意软件 / 诈骗 / 欺诈混编不分型（每小时刷新数次，只有域名行、没有 IP 行；判定方法未公开——知情 FLAG；GPL-3.0-or-later） | |
 | spamdomains | [tsirolnik/spam-domains-list](https://github.com/tsirolnik/spam-domains-list) | 垃圾邮件 / 临时邮箱域名清单（只有域名行、没有 IP 行；MIT） | |
 | loldrivers | [LOLDrivers](https://www.loldrivers.io/) | 已知漏洞 / 恶意 Windows 驱动的样本哈希（MD5/SHA1/SHA256，只有哈希行、没有 IP 行；漏洞驱动判可疑；Apache-2.0） | |

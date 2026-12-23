@@ -847,6 +847,12 @@ const SKIP_RECOMPUTE = rosterText && RECOMPUTE_PY
 const SANCTIONED_SAME_HOST_SIBLINGS = {
   netapi: ["netapi_domains"],
   netapi_domains: ["netapi"],
+  // CodeLake 两面(#1806,所有者 2026-12-22 合并放行裁决):IP 面 codelake
+  // (恶意域名清单)与哈希面 codelake_hashes(恶意哈希清单)—— 键空间不同
+  // (域名 vs 文件哈希),任何一次查询里两面不会同时出现,同主机撞卡是
+  // 豁免而非泄漏;豁免逻辑同 netapi 对。
+  codelake: ["codelake_hashes"],
+  codelake_hashes: ["codelake"],
 };
 
 test("撞卡复算零红(#338 勘误后):每题候选 url 对 roster−本题行 + 修后 dump 证据零红", { skip: SKIP_RECOMPUTE }, () => {

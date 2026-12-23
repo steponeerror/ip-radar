@@ -156,7 +156,9 @@ EmptyTask == [
     state          |-> "none",
     batch          |-> 0,
     tokenCancelled |-> FALSE,
-    settled        |-> FALSE
+    settled        |-> FALSE,
+    stg            |-> FALSE,
+    laneDrop       |-> FALSE
 ]
 
 WorkerPCs == {
@@ -167,6 +169,8 @@ WorkerPCs == {
     "downloading",
     "to_loading",
     "loading",
+    "failing_drop",
+    "failing_terminal",
     "release_and_settle",
     "worker_finally"
 }
@@ -264,7 +268,9 @@ EnqueueOneLockBody(src, attachActive) ==
                        state          |-> "queued",
                        batch          |-> bid,
                        tokenCancelled |-> FALSE,
-                       settled        |-> FALSE
+                       settled        |-> FALSE,
+                       stg            |-> FALSE,
+                       laneDrop       |-> FALSE
                    ]
                    nextPend == pendingEnqueue \cup {tid}
                    evicted == [i \in TaskIds |->
@@ -643,17 +649,49 @@ WorkerDownloadFinish(w, outcome) ==
 (* _run_task entering loading/rebuild phase (_tasks.py:1657). *)
 WorkerEnterLoading(w) ==
     /\ wPc[w] = "to_loading"
-    /\ ApplyTaskWrite(wTid[w], "loading")
+    /\ tasks' = [tasks EXCEPT ![wTid[w]].state = "loading",
+                    ![wTid[w]].stg = TRUE]
     /\ wPc' = [wPc EXCEPT ![w] = "loading"]
     /\ UNCHANGED <<nextTid, bySource,
+                   hadIllegalTransition,
                    nextBid, activeBatch, batchState, batchTotal, batchDone, popRem, popPc,
                    pendingEnqueue, queue, dispatched, go, opsActive,
                    activeRebuilds, wTid, srcLockHolder, cPc, cTid>>
 
+(* #1759: subprocess-lane failure ordering -----------------
+ * TerminalWriteKeepLane(t, s): record-mode terminal write, marks the lane as
+ *   owing a staging drop (the four in-lane terminals: cancelled / stalled /
+ *   reader-error / pipe-exception all end with _drop_child_staging).
+ * LaneDropMark(t): mark the owing flag without writing state (mB pre-drop).
+ * FailedVisibleWhileStaged: no task may be terminal AND still have staging
+ *   when its lane owes a drop -- the #1759 window as a state predicate.
+ *   Holds under the shipped mB order (drop staging BEFORE the terminal write);
+ *   under the pre-#1759 order TLC reaches the window in 8 steps
+ *   (facts-1759-tlc.md, variant mA). *)
+
+TerminalWriteKeepLane(t, newState) ==
+    LET oldState == tasks[t].state
+        legal == LegalSourceTransition(oldState, newState)
+        allowWrite == legal \/ (oldState \notin NO_WRITE_FROM)
+    IN /\ tasks' = [tasks EXCEPT ![t].state = (IF allowWrite THEN newState ELSE @),
+                    ![t].laneDrop = TRUE]
+       /\ hadIllegalTransition' = (hadIllegalTransition \/ ~legal)
+
+LaneDropMark(t) ==
+    /\ tasks' = [tasks EXCEPT ![t].laneDrop = TRUE]
+    /\ hadIllegalTransition' = hadIllegalTransition
+
+FailedVisibleWhileStaged ==
+    ~\E t \in TaskIds:
+        tasks[t].present /\ tasks[t].laneDrop
+        /\ tasks[t].stg
+        /\ tasks[t].state \in TASK_STATES_TERMINAL
+
 (* _run_task finishing rebuild (_tasks.py:1657-1755 area).
- * #1106 fix B: same cancelled-wins guard as the download phase (:1700-1710) —
- * a plain exception with the token set settles "cancelled", not "failed".
- * The "cancelled" outcome also covers the post-rebuild token check (:1723). *)
+ * #1759 (shipped mB order): drop staging FIRST, then the terminal write.
+ * The failure decision is fixed when the lane breaks out of the read loop;
+ * the state write happens only after the staging step. failed_rc unchanged
+ * (terminal write only, staging left for later cleanup). *)
 WorkerLoadingFinish(w, outcome) ==
     /\ wPc[w] = "loading"
     /\ LET t == wTid[w]
@@ -663,20 +701,44 @@ WorkerLoadingFinish(w, outcome) ==
               /\ wPc' = [wPc EXCEPT ![w] = "release_and_settle"])
           \/ (/\ outcome = "cancelled"
               /\ tasks[t].tokenCancelled
-              /\ IF tasks[t].state # "cancelled"
-                 THEN ApplyTaskWrite(t, "cancelled")
-                 ELSE UNCHANGED <<tasks, hadIllegalTransition>>
-              /\ wPc' = [wPc EXCEPT ![w] = "release_and_settle"])
+              /\ LaneDropMark(t)
+              /\ wPc' = [wPc EXCEPT ![w] = "failing_drop"])
           \/ (/\ outcome = "failed"
               /\ ~tasks[t].tokenCancelled
-              /\ ApplyTaskWrite(t, "failed")
-              /\ wPc' = [wPc EXCEPT ![w] = "release_and_settle"])
+              /\ LaneDropMark(t)
+              /\ wPc' = [wPc EXCEPT ![w] = "failing_drop"])
           \/ (/\ outcome = "failed"
               /\ tasks[t].tokenCancelled
-              /\ IF tasks[t].state # "cancelled"
-                 THEN ApplyTaskWrite(t, "cancelled")
-                 ELSE UNCHANGED <<tasks, hadIllegalTransition>>
+              /\ LaneDropMark(t)
+              /\ wPc' = [wPc EXCEPT ![w] = "failing_drop"])
+          \/ (/\ outcome = "failed_rc"
+              /\ ApplyTaskWrite(t, "failed")
               /\ wPc' = [wPc EXCEPT ![w] = "release_and_settle"])
+    /\ UNCHANGED <<nextTid, bySource,
+                   nextBid, activeBatch, batchState, batchTotal, batchDone, popRem, popPc,
+                   pendingEnqueue, queue, dispatched, go, opsActive,
+                   activeRebuilds, wTid, srcLockHolder, cPc, cTid>>
+
+(* mB step 1: _drop_child_staging while the task is still "loading" --
+ * cancel() on a dispatched task can only set the token here, never write
+ * state (#1106 fix A), so the worker still owns the terminal write. *)
+WorkerFailCleanup(w) ==
+    /\ wPc[w] = "failing_drop"
+    /\ tasks' = [tasks EXCEPT ![wTid[w]].stg = FALSE]
+    /\ wPc' = [wPc EXCEPT ![w] = "failing_terminal"]
+    /\ UNCHANGED <<nextTid, bySource,
+                   nextBid, activeBatch, batchState, batchTotal, batchDone, popRem, popPc,
+                   pendingEnqueue, queue, dispatched, go, opsActive,
+                   activeRebuilds, wTid, srcLockHolder, cPc, cTid,
+                   hadIllegalTransition>>
+
+(* mB step 2: the terminal write, after staging is gone. *)
+WorkerFailTerminal(w) ==
+    /\ wPc[w] = "failing_terminal"
+    /\ LET t == wTid[w]
+           newState == IF tasks[t].tokenCancelled THEN "cancelled" ELSE "failed"
+       IN ApplyTaskWrite(t, newState)
+    /\ wPc' = [wPc EXCEPT ![w] = "release_and_settle"]
     /\ UNCHANGED <<nextTid, bySource,
                    nextBid, activeBatch, batchState, batchTotal, batchDone, popRem, popPc,
                    pendingEnqueue, queue, dispatched, go, opsActive,
@@ -734,7 +796,9 @@ Next ==
            \/ WorkerEnterDownloading(w)
            \/ \E o \in {"ok", "cancelled", "failed"}: WorkerDownloadFinish(w, o)
            \/ WorkerEnterLoading(w)
-           \/ \E o \in {"done", "cancelled", "failed"}: WorkerLoadingFinish(w, o)
+           \/ \E o \in {"done", "cancelled", "failed", "failed_rc"}: WorkerLoadingFinish(w, o)
+           \/ WorkerFailCleanup(w)
+           \/ WorkerFailTerminal(w)
            \/ WorkerReleaseAndSettle(w)
            \/ WorkerFinally(w)
 

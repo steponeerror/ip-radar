@@ -71,6 +71,54 @@ def test_guard_infrastructure_finds_references():
     assert any(_IS_CAMEL.match(t) for t in toks), "no CamelCase refs — extractor broken"
 
 
+def test_add_skill_states_both_addition_routes():
+    """#1841: add-intel-source SKILL.md 必须并列「声明文件」与「Python 源」
+    两条加源路线,并写明治理流程(许可、唯一性、去源对比)两路线同责。
+    删任一路线段、删声明文件工具链(--validate / --expect-for)或删治理
+    对等句 → 这里红。文本守卫,做法同本文件一族的漂移守卫。"""
+    text = (SKILLS / "add-intel-source" / "SKILL.md").read_text(
+        encoding="utf-8")
+    assert "Route A — declaration file" in text, \
+        "SKILL.md 丢了声明文件路线(#1841)"
+    assert "Route B — Python source" in text, \
+        "SKILL.md 丢了 Python 源路线(#1841)"
+    assert "backend/ipdb/sources.d/README.md" in text, \
+        "SKILL.md 丢了声明词汇表出处(#1841)"
+    assert "--validate" in text and "--expect-for" in text, \
+        "SKILL.md 丢了声明文件工具链(--validate / --expect-for)(#1841)"
+    assert "Governance parity (NOT weakened)" in text, \
+        "SKILL.md 丢了「治理流程两路线同责,不许弱化」句(#1841)"
+    # P2-5(#1844 评审):再钉三个事实,防回退。
+    assert "Route B trigger" in text, \
+        "SKILL.md 丢了「带键行无声明词汇是 Route B 触发」(#1844)"
+    assert "do not enter the" in text and "public source count" in text, \
+        "SKILL.md 丢了「数据目录声明不计公开源数」(#1844)"
+    assert "they are private sources" in text, \
+        "SKILL.md 丢了「数据目录声明是私源」(#1844)"
+
+
+def test_add_skill_defaults_to_declaration_route():
+    """#1860:流程 = 声明文件优先、Python 兜底,并带进 #1431 的三样。
+    钉句子事实:路线缺省句、Phase 2 把纯名单指回 Route A、Phase 3 属性清单
+    含 has_keys / key_types、范本点齐两个新名字、合入后五处的文件名都在
+    SKILL.md 正文(不只躲在 reference 里)。"""
+    text = (SKILLS / "add-intel-source" / "SKILL.md").read_text(
+        encoding="utf-8")
+    assert "A new source starts as a declaration file; Python is the fallback" \
+        in text, "SKILL.md 丢了「声明文件优先、Python 兜底」缺省句(#1860)"
+    assert "NOT HERE — that is Route A" in text, \
+        "SKILL.md 的 Phase 2 决策树没把纯名单 / 定列 CSV 指回 Route A(#1860)"
+    assert "`has_keys` / `key_types`" in text, \
+        "SKILL.md 的 Phase 3 属性清单没列 has_keys / key_types(#1431 三样之一)"
+    for name in ("ransomware_live.py", "netapi_domains.py", "threatcluster.py"):
+        assert name in text, f"SKILL.md 正文范本缺 {name}(#1431 三样之二)"
+    for surface in ("keyless-rules.json", "keyed_control.json",
+                    "key_verdicts.jsonl", "SAME_OPERATOR_META",
+                    "check_copy_sync.py"):
+        assert surface in text, \
+            f"SKILL.md 正文合入后五处清单缺 {surface}(#1431 三样之三)"
+
+
 def test_skill_code_references_resolve():
     blob = _ipdb_blob()
     problems = []

@@ -169,24 +169,19 @@ class OffensiveAgencySource(Source):
     MAX_ROWS = 25_000
     DATE_TOLERANCE_DAYS = 1           # 上游时区不明,留一天余量
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """逐行守卫:每行 JSON 对象带必填键、agents 非空、日期可解析且不
         晚于今天 + 余量;行数在下限与上限之间;盘上有旧文件时加缩水守卫。
         任何一行不合格 → 整份拒收(RuntimeError 由基类 _reject_bad_content
         抛,旧文件一字节不动)。空白体与 HTML 错误页先走 ``super()``,
         基类两条文案("Empty response" / "HTML error page")原样保留。"""
-        base = super().validate_content(text)
+        base = super().validate_content(lines)
         if base is not None:
             return base
         n = 0
         today = _dt.datetime.now(_dt.timezone.utc).date()
         limit = today + _dt.timedelta(days=self.DATE_TOLERANCE_DAYS)
-        pos = 0
-        size = len(text)
-        while pos <= size:
-            nl = text.find("\n", pos)
-            line = text[pos:] if nl == -1 else text[pos:nl]
-            pos = size + 1 if nl == -1 else nl + 1
+        for line in lines:
             line = line.strip()
             if not line:
                 continue
@@ -228,10 +223,13 @@ class OffensiveAgencySource(Source):
                     f"addresses; endpoint likely changed) — refusing to "
                     f"overwrite existing data")
         # 缩水守卫(ransomware_live 先例):新行数 × 2 < 旧行数 → 拒收
+        # (#1870:逐行数非空行,旧文件不整读进内存;codelake_hashes #1821
+        # 同类先例。口径不变:数的仍是非空行,与 splitlines 后过滤一致)
         if self._path.exists():
             try:
-                old = sum(1 for l in self._path.read_text(
-                    encoding="utf-8", errors="replace").splitlines() if l.strip())
+                old = sum(
+                    1 for line in open(self._path, "r", encoding="utf-8",
+                                       errors="replace") if line.strip())
             except OSError:
                 old = 0
             if old and n * 2 < old:

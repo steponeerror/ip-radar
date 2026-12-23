@@ -110,8 +110,9 @@ class CodelakeSource(Source):
     has_keys = True
     ip_rows = False                     # 零 IP 行源(netapi_domains 同款)
     key_types = ("domain",)             # indicator 列实测全是裸域名(#1455 口径订正)
-    publisher = "codelake"              # 无同家第二面,SAME_OPERATOR_META 不登记
-                                        # (PR 写「无」)
+    publisher = "codelake"              # 同站第二面(codelake_hashes,#1806):
+                                        # SAME_OPERATOR_META 已登记,裁决状态
+                                        # 待所有者裁(缺省算一家)
     authoritative_for = ()
     provenance_tier = "B"               # 出版方自产情报(自库派生 feed),但派生
                                         # 方法学未公开、主体公开资料少(档案 FLAG)
@@ -130,7 +131,7 @@ class CodelakeSource(Source):
                                         # 丙(厂商子域)形态不出键;乙租户子域
                                         # 照收
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交;netapi_domains #1060 同形):
         活性探针 = 存在 ``# codelake Research`` 头注行,且数据行
         (四列、indicator 能过 ``normalize_domain``)不少于 ``MIN_DATA_ROWS``
@@ -141,7 +142,7 @@ class CodelakeSource(Source):
         是本源理由串,HTML 体不落到基类的 "HTML error page")。"""
         has_header = False
         parsable = 0
-        for line in text.splitlines():
+        for line in lines:
             stripped = line.strip()
             if stripped.startswith("#"):
                 if stripped.startswith("# codelake Research"):
@@ -151,7 +152,7 @@ class CodelakeSource(Source):
             if len(cols) == 4 and normalize_domain(cols[0]) is not None:
                 parsable += 1
                 if has_header and parsable >= MIN_DATA_ROWS:
-                    return super().validate_content(text)
+                    return super().validate_content(lines)
         return (f"{self.name}: no codelake Research header with at least "
                 f"{MIN_DATA_ROWS} parsable data rows in response (likely a "
                 "200-OK error page, a truncated regeneration, or a format "

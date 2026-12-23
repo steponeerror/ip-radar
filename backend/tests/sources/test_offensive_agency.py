@@ -380,33 +380,33 @@ def _valid_body() -> str:
 
 def test_validate_accepts_valid_body(tmp_path: Path):
     s = _small_thresholds(OffensiveAgencySource(data_dir=tmp_path))
-    assert s.validate_content(_valid_body()) is None
+    assert s.validate_content(_valid_body().splitlines()) is None
 
 
 def test_validate_blank_and_html_use_base_messages(tmp_path: Path):
     """基类两条文案保留:空白体 / HTML 错误页先走 super() 再自判。"""
     s = _small_thresholds(OffensiveAgencySource(data_dir=tmp_path))
-    assert s.validate_content("") == "Empty response"
-    assert s.validate_content("<html><body>err</body></html>") == "HTML error page"
+    assert s.validate_content([]) == "Empty response"
+    assert s.validate_content("<html><body>err</body></html>".splitlines()) == "HTML error page"
 
 
 def test_validate_rejects_no_valid_row(tmp_path: Path):
     s = _small_thresholds(OffensiveAgencySource(data_dir=tmp_path))
-    reason = s.validate_content('{"foo": 1}\n')
+    reason = s.validate_content('{"foo": 1}\n'.splitlines())
     assert reason is not None and "offensive_agency" in reason
 
 
 def test_validate_rejects_bad_line_midstream(tmp_path: Path):
     s = _small_thresholds(OffensiveAgencySource(data_dir=tmp_path))
     body = _valid_body() + "not-json\n" + _valid_body()
-    reason = s.validate_content(body)
+    reason = s.validate_content(body.splitlines())
     assert reason is not None and "line 8" in reason and "JSON" in reason
 
 
 def test_validate_missing_required_key(tmp_path: Path):
     s = _small_thresholds(OffensiveAgencySource(data_dir=tmp_path))
     body = _valid_body() + '{"ip": "192.0.2.9"}\n'
-    reason = s.validate_content(body)
+    reason = s.validate_content(body.splitlines())
     assert reason is not None and "required key" in reason
 
 
@@ -414,17 +414,17 @@ def test_validate_row_floor_ceiling_shrink(tmp_path: Path):
     s = _small_thresholds(OffensiveAgencySource(data_dir=tmp_path))
     body = _valid_body()
     s.MIN_ROWS = 100
-    assert "below the floor" in s.validate_content(body)
+    assert "below the floor" in s.validate_content(body.splitlines())
     s.MIN_ROWS, s.MAX_ROWS = 1, 3
-    assert "above the ceiling" in s.validate_content(body)
+    assert "above the ceiling" in s.validate_content(body.splitlines())
     # 缩水守卫:盘上有 7 行旧文件,新文件 3 行,3×2 < 7 → 拒收
     _write_feed(tmp_path, KEEP_ROWS)
     s.MAX_ROWS = 50
     assert "shrink guard" in s.validate_content(
-        "".join(l + "\n" for l in KEEP_ROWS[:3]))
+        ("".join(l + "\n" for l in KEEP_ROWS[:3])).splitlines())
     # 边界:新行数 × 2 == 旧行数 → 放行(守卫是严格小于才拒)
     assert s.validate_content(
-        "".join(l + "\n" for l in KEEP_ROWS[:4])) is None
+        ("".join(l + "\n" for l in KEEP_ROWS[:4])).splitlines()) is None
 
 
 def test_validate_date_tolerance(tmp_path: Path):
@@ -435,9 +435,9 @@ def test_validate_date_tolerance(tmp_path: Path):
     bad = json.loads(R_ARTEX); bad["first_seen"] = str(today + _dt.timedelta(days=2))
     bad["last_seen"] = str(today + _dt.timedelta(days=2))    # 后天:拒
     body = "".join(json.dumps(r) + "\n" for r in (ok, bad))
-    assert "future first_seen" in s.validate_content(body)
+    assert "future first_seen" in s.validate_content(body.splitlines())
     body_ok = json.dumps(ok) + "\n"
-    assert s.validate_content(body_ok) is None
+    assert s.validate_content(body_ok.splitlines()) is None
 
 
 # ── 下载守卫(公开缝;patch ipdb._source_base.download_file)──
@@ -550,3 +550,27 @@ def test_artex_known_infra_domain_recorded():
     from ipdb._sources import offensive_agency as mod
     src_text = inspect.getsource(mod)
     assert "artex.lol" in src_text
+
+
+def test_shrink_guard_no_full_read_of_old_file(tmp_path: Path):
+    """#1870:缩水守卫数旧文件行数逐行数,不再把旧文件整读进内存
+    (codelake_hashes #1821 同类先例)。旧文件垫到 10 MB 级,tracemalloc
+    峰值必须远小于文件体积——旧实现的 read_text().splitlines() 峰值 ≥
+    文件体积的 2 倍。守卫口径不变:同样触发拒收。"""
+    import tracemalloc
+
+    s = _small_thresholds(OffensiveAgencySource(data_dir=tmp_path))
+    pad = "x" * 41                            # 旧文件只需非空行可数,不需可解析
+    old_path = tmp_path / "offensive_agency.ndjson"
+    with open(old_path, "w", encoding="ascii") as f:
+        for _ in range(250_000):
+            f.write(pad + "\n")
+    assert old_path.stat().st_size > 8 * 1024 * 1024   # 前置:体积够大
+
+    body = "".join(l + "\n" for l in KEEP_ROWS[:3])
+    tracemalloc.start()
+    reason = s.validate_content(body.splitlines())
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert reason is not None and "shrink guard" in reason   # 口径不变
+    assert peak < 4 * 1024 * 1024   # 旧实现整读 ≥ 16 MB(文件 + splitlines 列表)

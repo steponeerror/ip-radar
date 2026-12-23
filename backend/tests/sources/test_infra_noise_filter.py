@@ -244,6 +244,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "loldrivers",        # #1451 (2026-12-19) #531 新源默认开,纯键源无 IP 行无物可滤
         "artex_ioc_feed",    # #1458 (2026-12-19,#531 声明契约新源)
         "codelake",          # #1455 (2026-12-19) — #531 新源默认开
+        "codelake_hashes",   # #1806 (2026-12-22) — #531 声明契约新源,纯键源无 IP 行无物可滤(同 codelake 域名面写 True)
         # phishdestroy 出列(评审 P2-3,2026-12-20:#1454 无 IP 行 = 无物
         # 可滤,改与 netapi_domains / ut1_ddos 先例一致显式 False;原按
         # wave2 任务书写 True,是否统一成「无 IP 行 = False」待人裁)

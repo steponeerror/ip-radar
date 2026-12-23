@@ -169,7 +169,7 @@ class MaltrailMassScannerSource(Source):
                             "addresses at load (not routable; data file "
                             "untouched)", dropped)
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(三关,理由串逐字沿用旧手写 _validate,句尾
         `` from <脱敏 URL>`` 由基底统一拼):拒绝时基底清 scratch、旧文件
         字节不动(「失败删好文件」P1 回归 2026-09-28 不复发)。先自判、
@@ -183,17 +183,17 @@ class MaltrailMassScannerSource(Source):
            过不了这一条(fail-closed,首行版权行 = 实抓快照首行);
         3) 与 harvest 同一套解析(_parse_line 共用)数出的条目数
            < MIN_ENTRIES 地板。"""
-        if not text.strip():
+        if not any(line.strip() for line in lines):
             return "Empty response — existing data file kept"
-        first = text.splitlines()[0]
+        first = next(iter(lines), "")
         if "Maltrail developers" not in first:
             return (f"maltrail_mass_scanner: first line does not carry the "
                     f"'Maltrail developers' list header (got "
                     f"{first[:60]!r}) — existing data file kept")
-        count = sum(1 for line in text.splitlines()
+        count = sum(1 for line in lines
                     if _parse_line(line) is not None)
         if count < self.MIN_ENTRIES:
             return (f"maltrail_mass_scanner: parsed {count} entries < "
                     f"MIN_ENTRIES {self.MIN_ENTRIES} — existing data file "
                     f"kept (floor guard)")
-        return super().validate_content(text)
+        return super().validate_content(lines)

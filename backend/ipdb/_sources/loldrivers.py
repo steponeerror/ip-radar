@@ -93,17 +93,17 @@ class LOLDriversSource(Source):
     # RuntimeError)——magicsword-io 在池内没有第二面,「无」由缺省
     # (publisher 回落源名)表达,SAME_OPERATOR_META 无条目(PR 写明)。
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交;netapi_domains 同形):表头
         探针 = 首行同时含 ``Category`` 与 ``KnownVulnerableSamples_SHA256``
         两列名。先自判、最后 ``super()``(测试钉本源理由串,HTML 体不落
         基类的 "HTML error page")。"""
-        head = text.split("\n", 1)[0] if text else ""
+        head = next(iter(lines), "")
         if not ("Category" in head
                 and "KnownVulnerableSamples_SHA256" in head):
             return (f"{self.name}: no drivers.csv header in response "
                     "(likely a 200-OK error page; existing data file kept)")
-        return super().validate_content(text)
+        return super().validate_content(lines)
 
     def harvest(self):
         """No IP rows: this source only carries hash keys (ip_rows=False,

@@ -313,9 +313,24 @@ def _real_registry():
     # (记分卡行/注脚/拒跑集仍可用,不丢谱系信息)。
     _excluded = [s for s in reg.sources() if getattr(s, "eval_excluded", False)]
     _excluded_names = {s.name for s in _excluded}
+    # Q27(#1835,rulings Q4/Q27):数据目录源与私源不进评估基准。私源名集
+    # 读注册表现成属性 private_source_names()(env ∪ 数据目录声明,单一
+    # 公式 _private_names_with_data_decls 在 _registry 侧已并好,公式不抄
+    # 第二份);声明标记 declared_in=="data" 再兜一道防运行期换源后的
+    # 名单漂移。被剥源经 eval_skipped_private 透出(记分卡行/注脚/
+    # 拒跑集照 eval_excluded 同款消费,谱系不丢)。
+    _private_names = set(reg.private_source_names())
+    _skipped = [s for s in reg.sources()
+                if s.name not in _excluded_names
+                and (s.name in _private_names
+                     or getattr(s, "declared_in", None) == "data")]
+    _skipped_names = {s.name for s in _skipped}
     return SimpleNamespace(
-        sources=[s for s in reg.sources() if s.name not in _excluded_names],
+        sources=[s for s in reg.sources()
+                 if s.name not in _excluded_names
+                 and s.name not in _skipped_names],
         eval_excluded_sources=_excluded,
+        eval_skipped_private=_skipped,
         load_db=reg.load_db,
         lookup=lookup,
         lookup_key=lookup_key,
@@ -344,13 +359,15 @@ def combine_sentinel_results(ip_res: dict, key_res: dict) -> dict:
     return out
 
 
-def _eval_source_faces(registry) -> tuple[list, list]:
-    """评估面源双拆(恒禁用红线,spec 2026-11-02 §3)→ (可评估面, 禁用面)。
+def _eval_source_faces(registry) -> tuple[list, list, list]:
+    """评估面源三拆(恒禁用红线 spec 2026-11-02 §3 + Q27 私源跳过
+    #1835)→ (可评估面, 禁用面, 私源跳过面)。
 
-    真注册表经 _real_registry 已剥离并携拆面 eval_excluded_sources;
-    lookup-only 测试替身可能把禁用源直接放 .sources(无拆面属性)—— 按
-    类属性兜一道,两种形状归一(名字互斥)。记分卡禁用行/导语注脚/
-    --all 禁用行都吃禁用面。"""
+    真注册表经 _real_registry 已剥离并携拆面 eval_excluded_sources /
+    eval_skipped_private;lookup-only 测试替身可能把禁用源直接放
+    .sources(无拆面属性)—— 按类属性兜一道,两种形状归一(三面名字
+    互斥:私源跳过只收非 eval_excluded 的源)。记分卡禁用行/导语注脚/
+    --all 禁用行吃禁用面;私源跳过行/注脚/拒跑集吃跳过面(#1835)。"""
     srcs = list(getattr(registry, "sources", ()))
     excluded = list(getattr(registry, "eval_excluded_sources", ()))
     ex_names = {s.name for s in excluded}
@@ -358,8 +375,11 @@ def _eval_source_faces(registry) -> tuple[list, list]:
         if getattr(s, "eval_excluded", False) and s.name not in ex_names:
             excluded.append(s)
             ex_names.add(s.name)
-    evaluable = [s for s in srcs if s.name not in ex_names]
-    return evaluable, excluded
+    skipped = [s for s in getattr(registry, "eval_skipped_private", ())
+               if s.name not in ex_names]
+    skip_names = {s.name for s in skipped} | ex_names
+    evaluable = [s for s in srcs if s.name not in skip_names]
+    return evaluable, excluded, skipped
 
 
 def force_eval_excluded(registry) -> set[str]:
@@ -371,7 +391,12 @@ def force_eval_excluded(registry) -> set[str]:
     面另由 _real_registry 剥离(两道都拦,缺一即漏)。返回禁用名集
     (空 = 无此类源,现有行为零变化)。sources/toggle 宽容缺席:
     lookup-only 测试替身不携源面(真 _real_registry 全模式恒有)。"""
-    _, excluded = _eval_source_faces(registry)
+    _, excluded, skipped = _eval_source_faces(registry)
+    # 私源跳过面同通道禁用(#1835):剥离只拦读原始文件的面,消融
+    # baseline/融合级 lookup 投票仍会含它 → 与 eval_excluded 同一
+    # in-memory toggle 拦掉(评估基准不掺私源证据, rulings Q27)。
+    for name in sorted(s.name for s in skipped):
+        registry.toggle(name, False)
     for name in sorted(s.name for s in excluded):
         registry.toggle(name, False)
     return {s.name for s in excluded}
@@ -624,7 +649,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
 
     # 恒禁用源双拆(spec 2026-11-02 §3):读原始文件的面(键集/consensus
     # 层/记分卡)全走可评估面;替身形状把禁用源内联在 .sources 也能归一。
-    evaluable, excluded_srcs = _eval_source_faces(registry)
+    evaluable, excluded_srcs, private_srcs = _eval_source_faces(registry)
     srcs = {s.name: s for s in evaluable}
     threat_srcs = [s for s in evaluable
                    if getattr(s, "category", None) == "threat"]
@@ -834,9 +859,11 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
             f"run_seed={run_seed}(S36: 采样 seed 逐字节可复现, 逐资产真值在"
             " meta.params.run_seed —— infra 输入指纹未变时沿用前轮 seed,"
             " 冻结采样防指纹噪声)"]),
-        items, render_scorecard(history, evaluable + excluded_srcs,
+        items, render_scorecard(history,
+                                evaluable + excluded_srcs + private_srcs,
                                 oc_latest=_oc_latest(out_dir),
-                                keyed_counts=keyed_counts),
+                                keyed_counts=keyed_counts,
+                                skip_private_names=[s.name for s in private_srcs]),
         render_consensus_diag(stats) + render_anchor_oc(keysets_root),
         {"eval_env": eval_env(), "corpus": corpus,
          "prev_fingerprints": prev_fp,
@@ -851,6 +878,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
         conflict_lines=conflict_lines,
         conflict_event_lines=conflict_event_lines,
         eval_excluded_names=[s.name for s in excluded_srcs],
+        skip_private_names=[s.name for s in private_srcs],
         keyed_lines=keyed_lines,
         face_lines=face_lines)
     md_path = out_dir / f"monthly-{run_id}.md"
@@ -864,7 +892,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     return md_path, items, readout
 
 
-def main(argv=None):
+def main(argv=None, registry=None):
     # #489: mirror-sync 子动作先行分派(同步契约单源入口, 月轮三拉取面
     # 调用):动作词不是 source 名, 主 parser 的旗标面对它无意义;独立
     # 小 parser 免去主 parser 全家旗标的重量, 且零环境变量依赖。
@@ -1074,7 +1102,10 @@ def main(argv=None):
                 print(f"  FAILURE [{f['id']}] {f['error']}")
         return
 
-    registry = _real_registry()
+    # registry 参数缝(#1835):只给测试用,缺省 None = 生产行为不变
+    # (pre-push 私名 patch 基线只许降不许升,#557 —— 新测试不再
+    # monkeypatch M._real_registry,改传假注册表)。
+    registry = _real_registry() if registry is None else registry
 
     # ── 评估面恒禁用(spec 2026-11-02 §3,honyport #272)────────────
     # eval_excluded 源全模式启动即强制禁用:θ/消融/verdict 不测它,锚点
@@ -1084,9 +1115,21 @@ def main(argv=None):
     # --gate/--sentinel 对禁用源 fail-loud 拒跑(消融 finally 会 re-enable
     # 候选,恒禁用红线不允许该路径存在)。
     excluded = force_eval_excluded(registry)
-    if excluded:
-        print(f"eval: eval-excluded sources force-disabled: "
-              f"{', '.join(sorted(excluded))}", file=sys.stderr)
+    # 私源跳过面(#1835):拒跑集照 eval_excluded 同口径,逐点位点名拒。
+    _p_excl, _p_skip = set(excluded), {
+        s.name for s in _eval_source_faces(registry)[2]}
+    if _p_skip:
+        print(f"eval: private/data-directory sources skipped from "
+              f"benchmark: {', '.join(sorted(_p_skip))}", file=sys.stderr)
+
+    def _refuse_private(name, json_hint):
+        msg = (f"{name} is a private/data-directory source — excluded from "
+               f"the evaluation benchmark (rulings Q27, #1835)")
+        if cfg.json:
+            _json_error("private_source", msg, json_hint)
+        print(f"拒绝: {msg}", file=sys.stderr)
+        sys.exit(1)
+
     if cfg.source is not None and cfg.source in excluded:
         msg = (f"{cfg.source} is eval-excluded — evaluation is permanently "
                f"disabled for this source (spec 2026-11-02 §3)")
@@ -1095,6 +1138,13 @@ def main(argv=None):
                         "评估禁用源不进 θ/消融/verdict;查月报记分卡「评估禁用源」行")
         print(f"拒绝: {msg}", file=sys.stderr)
         sys.exit(1)
+    if cfg.source is not None and cfg.source in _p_skip:
+        _refuse_private(cfg.source,
+                        "私源不进评估基准;查询面用 admin key 点名集合访问")
+    if cfg.gate is not None and cfg.gate in _p_skip:
+        _refuse_private(cfg.gate, "私源不进评估基准,接入关不收")
+    if cfg.sentinel is not None and cfg.sentinel in _p_skip:
+        _refuse_private(cfg.sentinel, "私源不进评估基准,哨兵探针不跑")
 
     # ── --exclusive 排他率探针(2026-10-18 malicious-ip 82.7%/ziyadnz 44.7%
     # 两起翻案 /tmp 探针产品化;协议逐字见 exclusive.py 模块注释)────────
@@ -1869,7 +1919,7 @@ def main(argv=None):
     if cfg.all:
         # 源清单含禁用行(验收 §6-5;真注册表 sources 已剥离,禁用行从
         # 禁用面补;替身形状禁用源内联 .sources,faces 归一)
-        _evaluable, _excluded_srcs = _eval_source_faces(registry)
+        _evaluable, _excluded_srcs, _private_srcs = _eval_source_faces(registry)
         if cfg.json:
             results = []
             for s in _evaluable:
@@ -1883,6 +1933,9 @@ def main(argv=None):
             for s in _excluded_srcs:
                 # 评估禁用源:不评估,只出禁用行(无 θ/消融/verdict 记录)
                 results.append({"source": s.name, "eval_excluded": True})
+            for s in _private_srcs:
+                # 私源跳过行(#1835):不评估,只出标记行
+                results.append({"source": s.name, "private": True})
             print(json.dumps(results, ensure_ascii=False))
             return
         for s in _evaluable:
@@ -1892,6 +1945,8 @@ def main(argv=None):
             _print_sampling_skip(js, source_name=s.name)   # #747:有跳过才占一行
         for s in _excluded_srcs:
             print(f"{s.name:<20} eval-excluded(评估面恒禁用)")
+        for s in _private_srcs:
+            print(f"{s.name:<20} private(私源/数据目录源,评估基准跳过)")
         return
     if not cfg.source:
         if cfg.json:

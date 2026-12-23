@@ -249,6 +249,11 @@ def test_map_full_grows_and_retries(tmp_path, monkeypatch):
     打不了 spy——包公开缝 lmdb.open,给返回的 env 套一层只记录
     set_mapsize 调用的透传壳,断言扩容序列;数据无损。"""
     monkeypatch.setattr(_strkeys, "MAP_SIZE_START", 16 * 1024)
+    # #1865 第②步:map_size 由 _estimate_map_size 估出;不压低它会一次
+    # 给足(估算含索引余量),MapFull 永不触发、grown 为空。把两个估算
+    # 常数都压到 ~0,估算被夹到下限 16 KiB,一定写满。
+    monkeypatch.setattr(_strkeys, "MAP_HEADROOM", 0.001)
+    monkeypatch.setattr(_strkeys, "IDX_BYTES_PER_ROW", 0)
     grown: list[int] = []
     real_open = lmdb.open
 
@@ -562,8 +567,9 @@ print(f"{peak / 1048576:.2f}")
 def test_stage_keys_heap_peak_bounded_with_streaming(tmp_path):
     """#992:stage_keys 期间 tracemalloc 堆峰值不随行数线性增长。
 
-    20,000 行 × ≈2 KiB 证据、批 2,000:改前收行列表整张在手,
-    实测 46.4 MiB;边收边写后手里只留一批。界线 24 MiB 不动。
+    20,000 行 × ≈2 KiB 证据:改前收行列表整张在手,实测 46.4 MiB;
+    #992 边收边写后手里只留一批;#1865 第②步两遍化后手里只留一个桶
+    (单桶原始字节上限约 10 MB)。界线 24 MiB 不动(预期更宽松)。
 
     量法(#1223):峰值在干净子进程里量。tracemalloc 量的是本进程
     堆峰,xdist 同 worker 前面测试的前置负载会把读数抬高——CI 三次
@@ -588,13 +594,13 @@ def test_stage_keys_heap_peak_bounded_with_streaming(tmp_path):
 
 def test_invalid_key_in_later_batch_raises_and_drops_staging(
         tmp_path, monkeypatch):
-    """#992:非法键在第 N 批之后才抛(改前在收行循环、开库之前抛)。
-    抛错后暂存目录必须已删,不留半截 .new.<pid>。"""
+    """#992:非法键在第 N 行之后才抛(改前在收行循环、开库之前抛;
+    #1865 第②步两遍化后在第一遍分桶落盘的中途抛)。抛错后暂存目录
+    必须已删,不留半截 .new.<pid>。"""
     def rows():
         yield from _big_fake_rows(5_000, 64)
-        yield ("a\x00b", _Ev({}))          # 非法键:第 3 批(批 2,000)中途
+        yield ("a\x00b", _Ev({}))          # 非法键:收割中途(第 5,001 行)
     src = _LazySrc(tmp_path, rows())
-    monkeypatch.setattr(_strkeys, "BATCH_ROWS", 2_000)
     base = _strkeys.keys_base(src)
     with pytest.raises(ValueError):
         _strkeys.stage_keys(src)
