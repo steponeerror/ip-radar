@@ -221,9 +221,9 @@ def test_class_attributes_pinned():
     assert s.ip_rows is False
     assert s.has_keys is True
     assert s.key_types == ("domain",)              # 钉宽声明,防改宽不红
-    assert s.reliability == 0.6                    # 档案值(自动化+方法未公开),PR 专节待裁
+    assert s.reliability == 0.5                    # 2026-12-23 所有者裁决(rulings-add-sources-20261223 Q4,观察期三轮)
     assert s.category == "threat"
-    assert s.provenance_tier == "B"                # 自动化自营清单(等所有者点头)
+    assert s.provenance_tier == "B"                # 自动化自营清单(2026-12-23 裁决收录)
     assert s.infra_noise_filter is False           # 显式声明:无 IP 行无物可滤
     assert s.honeypot_methodology is False
     assert s.authoritative_for == ()
@@ -233,7 +233,7 @@ def test_class_attributes_pinned():
     assert s.url == ("https://raw.githubusercontent.com/"
                      "DNSBunker/CTI/main/domains.txt")
     assert not hasattr(s, "publisher") or not s.publisher  # 无第二面,不声明
-    assert not getattr(s, "republishes", ())       # 独占 74.7%,非转载面
+    assert not getattr(s, "republishes", ())       # 独占率全量 78.0%(2026-12-23);疑似回声,拿不准不声明转载
 
 
 # ── 状态面两格 + 端到端 ────────────────────────────────────────

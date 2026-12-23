@@ -20,19 +20,24 @@ Sample 2026-12-21 (dossier dnsbunker_cti.md): domains.txt 763,908 lines /
 16.1 MB, one domain per line after nine ``#`` comment header lines
 (Title / Description / Format / Generated / Entries / Project /
 Repository / False positives / License). Header lines are counted (not
-silently dropped) by ``harvest_keys``. Discovery-hour overlap read:
-74.7% of 300 probes were exclusive to this feed vs the 15-source domain
-pool (kovl_r2.log 2026-12-21) — an original platform, not a republisher,
-so no ``republishes`` declaration.
+silently dropped) by ``harvest_keys``. Exclusive rate, full-set read 2026-12-23 (owner ruling Q2: full set
+where computable): 78.0% of the feed's keys are exclusive to this source
+against the whole domain pool — the discovery-hour figure (74.7% of 300
+probes, kovl_r2.log 2026-12-21) is superseded. Suspected echo is recorded:
+overlapping entries are scattered across several other feeds, but a
+reprint relationship is unconfirmed, so ``republishes`` stays undeclared
+(宁少算,勿多算).
 
 Methodology for the verdicts is not public → recorded as a known FLAG
-(informed-item ruling only: the owner accepted the FLAG on 2026-12-22,
-ticket #1807; admission itself is still pending the owner's written ruling
-on the SOURCE-ADMISSION exclusivity soft-line exception); reliability
-0.6 per the discovery dossier (automated, no published methodology, FP
-feedback channel exists). Owner sign-off for reliability / provenance_tier /
-honeypot_methodology / infra_noise_filter lives in the PR body (one-read
-section, #1060 review rule).
+(informed: the owner accepted the FLAG 2026-12-22, ticket #1807; intake
+itself ruled by the owner 2026-12-23 — rulings record docs repo
+reports/2026-12-20-batch-1200/rulings-add-sources-20261223.md: intake yes,
+reliability 0.5 with a three-round observation period, full-set exclusive
+rate 78.0%, license judged on the direct upstream only, Q8). reliability
+0.5 per that ruling (automated, no published methodology, FP feedback
+channel exists); the discovery dossier's 0.6 is superseded. Owner
+sign-off for provenance_tier / honeypot_methodology / infra_noise_filter
+lives in the PR body (one-read section, #1060 review rule).
 
 Freshness: the feed header carries ``# Generated: <UTC>`` refreshed several
 times per hour (README verbatim; badge + repo pushed_at same-day at
@@ -75,7 +80,7 @@ class DnsbunkerCtiSource(Source):
     name = "dnsbunker_cti"
     # #1622/#1651 数据许可声明(LICENSE.md 逐字「either version 3 of the
     # License, or (at your option) any later version」= SPDX GPL-3.0-or-later;
-    # gh api 核对 2026-12-22,#1807 实现轮;闭集值按 az0_vpn_ip 判例写 GPL-3.0
+    # gh api 核对 2026-12-22,#1807 实现轮;GPL 按所有者 2026-12-23 裁决 Q8「只看直接上游」收
     # 同族,or-later 差异记此处)
     data_license = "GPL-3.0"
     attribution = {"name": "DNSBunker/CTI", "url": "https://github.com/DNSBunker/CTI"}
@@ -90,17 +95,17 @@ class DnsbunkerCtiSource(Source):
     # 依据目前只有上游 README 自述 + 单次头部采样,合入后隔天再抓一次比对
     # 头部 Generated 与行数回贴 PR(review-1833 P2-2)。
     stale_days = 1                      # README「refreshed several times per hour」
-    reliability = 0.6                   # 档案值(自动化+方法未公开+FP 通道),PR 专节待所有者点头
+    reliability = 0.5                   # 2026-12-23 所有者裁决(rulings-add-sources-20261223 Q4,观察期三轮);档案 0.6 作废
     has_keys = True
     ip_rows = False                     # zero-IP-row keyed source (#1448 同形)
     # 只调 normalize_domain,只产域名字段(#1371 decisions.md D2)。
     key_types = ("domain",)
     # publisher 不声明:同运营方分组(#1059)只收两个成员以上的组,
     # dnsbunker.org 平台与仓库登记是同一运营方的两个面,声明单成员组会在启动面炸;
-    # republishes 不声明:r2 overlap 独占 74.7%(300 探针,2026-12-21),
-    # 自营一手清单非转载面。
+    # republishes 不声明:独占率全量 78.0%(2026-12-23,取代 300 探针 74.7%);
+    # 记一笔疑似回声——重复分散在几家,拿不准不声明转载(2026-12-23 裁决 Q7)。
     authoritative_for = ()              # corroboration only (SM-F1)
-    provenance_tier = "B"               # 自动化自营清单(等所有者点头;方法未公开 FLAG)
+    provenance_tier = "B"               # 自动化自营清单(方法未公开 FLAG,2026-12-23 裁决收录)
     honeypot_methodology = False        # 无蜜罐方法论自述(方法未公开 = FLAG 知情项)
     infra_noise_filter = False          # 无 IP 行无物可滤(spamdomains 同)
 
