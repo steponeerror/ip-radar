@@ -793,8 +793,10 @@ def cleanup_stale(base: Path) -> None:
     # 做)。判据 = 属主暂存(name 去 ".cmp" 后缀)在不在本轮快照里:
     # 在(活的在途重写)→ 不碰;不在(进程已死)→ 崩溃残留,删。先
     # 判后删,避免同一轮里先清掉属主暂存、又据已删状态把 .cmp 误判成
-    # 残留的顺序依赖。drop_staging(车道失败终态、子进程确认结束后)
-    # 不受此限,见那边的注释。
+    # 残留的顺序依赖。崩溃残留跨一轮:本轮暂存照删、.cmp 留到该 base
+    # 的下一次 cleanup_stale(load() / load_v6_side_state / 启动注册表 /
+    # face_compare)才清,期间多占一份盘(评审 P2-4)。drop_staging
+    # (车道失败终态、子进程确认结束后)不受此限,见那边的注释。
     cmp_keep = {n for n in names if n.endswith(".cmp")
                 and n[:-len(".cmp")] in names}
     for child in children:
@@ -818,8 +820,9 @@ def cleanup_stale(base: Path) -> None:
 def drop_staging(base: Path) -> int:
     """定点暂存清扫(#478 返工裁决,评审建议 6 延伸):只删 crash-leftover
     形态的 ``.new.<pid>`` 暂存与 ``.cmp`` 临时目录,永不动纪元目录与
-    ptr/sidecar —— 与 cleanup_stale 的前半段同一判定(字面同式,防止两处
-    判定漂移),区别在不碰 ``parts[0].isdigit()`` 的纪元分支。.cmp 这里
+    ptr/sidecar —— 只 ``.new.<pid>`` 一段与 cleanup_stale 同判定(字面
+    同式,防止两处判定漂移),``.cmp`` 与纪元分支的判定不同(见下),
+    区别在不碰 ``parts[0].isdigit()`` 的纪元分支。.cmp 这里
     无条件删(评审 P2-6 与 cleanup_stale 的差异是有意的):调用方 =
     子进程重建车道在取消/停顿/读事故/管道异常四个失败终态、确认子进程
     结束后调用(SourceBase.drop_staging),确认结束 = 没有在途重写,

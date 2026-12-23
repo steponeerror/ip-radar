@@ -170,8 +170,10 @@ def test_compact_fallback_rename_failure_chains_both_exceptions(tmp_path):
     格式化 traceback 里两个异常文本都必须可见(raise … from 显式成链;
     原写法只有隐式 __context__,且日志层面原始异常被整个吞掉——2026-11-29
     线上第一次重建 FileNotFoundError 根因因此不可考)。复现事故形状:
-    第一次 os.rename(cmp_dir, target) 抛(compact 段),回退
-    os.rename(staging, target) 前 staging 已被 rmtree → FileNotFoundError。
+    注入两次 rename 都抛——第一次 os.rename(cmp_dir, target) 抛(重写
+    段),回退 os.rename(staging, target) 也注入抛 → FileNotFoundError
+    (r2 评审 P2-2:收尾删暂存已挪到改名成功之后,回退改名失败不再
+    依赖「暂存先被删」,原「staging 已被 rmtree」的说法过时)。
     注:显式链断言(__cause__ is not None)是本用例对 M5 变异的真正刀口
     ——隐式 __context__ 在旧写法下也会让两段文本出现在 traceback 里。"""
     import os as _os
@@ -235,8 +237,10 @@ def test_compact_fallback_success_logs_compact_error(tmp_path, caplog):
 # ── #478 返工必须改 5:drop_staging 定点暂存清扫 ──
 
 def test_drop_staging_narrow_deletes_only_temp_dirs(tmp_path, monkeypatch):
-    """_lmdb.drop_staging 只删 .new.<pid> 暂存与 .cmp 临时目录(与
-    cleanup_stale 前半段同判定),永不动纪元目录、ptr、sidecar;返回
+    """_lmdb.drop_staging 只删 .new.<pid> 暂存与 .cmp 临时目录(只
+    .new.<pid> 一段与 cleanup_stale 同判定,.cmp 这里无条件删、与
+    cleanup_stale 的「属主暂存在则留」有意不同),永不动纪元目录、
+    ptr、sidecar;返回
     真删掉的目录数;IP_RADAR_POOL_CHILD 下不做(同 cleanup_stale:pool
     worker 看到的暂存可能是主进程在途重建)。"""
     import os

@@ -312,6 +312,8 @@ def test_rewrite_raises_when_pidx_still_present(tmp_path):
         _seal_sorted_rewrite(staging, target, None)
     assert PIDX_NAME.decode() in str(ei.value)
     assert not list(tmp_path.glob("x.lmdb.new.1.cmp"))
+    assert staging.is_dir()          # 暂存未被提前删(评审 P2-3)
+    assert not target.exists()       # target 未生成(评审 P2-3)
 
 
 def test_rewrite_raises_on_unknown_key_width(tmp_path):
@@ -330,47 +332,69 @@ def test_rewrite_raises_on_unknown_key_width(tmp_path):
         _seal_sorted_rewrite(staging, target, None)
     assert "key width" in str(ei.value)
     assert not list(tmp_path.glob("x.lmdb.new.1.cmp"))
+    assert staging.is_dir()          # 暂存未被提前删(评审 P2-3)
+    assert not target.exists()       # target 未生成(评审 P2-3)
 
 
 def test_rewrite_midway_failure_cleans_cmp_keeps_staging(tmp_path):
-    """T11(评审 P2-5):重写中途异常(stage 回调在 rewrite 阶段抛,
-    不用私有名 patch)→ .cmp 被清、暂存原样保留(回退改名靠它)。"""
+    """T11(评审 P2-5,r2):写完数据之后再抛——r1 版在 stage("rewrite")
+    就炸,第一批还没写;本版改在 stage("rename") 段抛(主库与载荷各
+    批都已写进 .cmp,严格在第一批之后;批与批之间无 stage 回调缝,
+    不为测试加生产参数)→ 写了内容的 .cmp 被清、暂存原样保留(回退
+    改名靠它)、target 未生成。"""
     from ipdb._sources._lmdb import _seal_sorted_rewrite
     staging, target = _make_staging(tmp_path)
+    calls = []
 
     def explode(name):
-        raise RuntimeError("stage sink exploded on purpose")
+        calls.append(name)
+        if name == "rename":
+            raise RuntimeError("stage sink exploded on purpose")
 
     with pytest.raises(RuntimeError, match="stage sink exploded"):
         _seal_sorted_rewrite(staging, target, explode)
+    assert calls == ["rewrite", "rename"]   # 数据已写完(过第一批)才炸
     assert not list(tmp_path.glob("x.lmdb.new.1.cmp"))
     assert staging.is_dir()          # 暂存未被提前删:回退改名仍可用
+    assert not target.exists()
 
 
 def test_rename_failure_keeps_staging_and_old_epoch(tmp_path, monkeypatch):
-    """T12(评审 P1-1):.cmp → target 改名失败(注入:只拒 .cmp 源的
-    改名)→ seal 回退 os.rename(staging, target) 成功,暂存已被
-    消费、.cmp 不残留、旁边旧纪元不坏——先删暂存再改名的旧顺序下,
-    回退改名必然 FileNotFoundError(#658 F1 同形)。"""
+    """T12(评审 P1-1,r2):.cmp → target 改名失败(注入:只拒 .cmp
+    源的改名,staging → target 的回退那次放行)→ 真走一遍
+    _seal_sorted_rewrite(不走 rewrite 测试缝),seal 回退
+    os.rename(staging, target) 成功:target 就是旧暂存那份内容、旧
+    纪元与 ptr 不动、.cmp 不残留。自证钉顺序:回退改名发生的那一刻
+    staging 还在(成功后自然被换名走)——把 rmtree(staging) 挪回改名
+    之前时,回退改名必然 FileNotFoundError(#658 F1 同形),本测试红。"""
     import os as _os
     real_rename = _os.rename
+    fallback_saw_staging = []
 
     def fail_cmp_rename(src, dst, **kw):
         if str(src).endswith(".cmp"):
             raise OSError("cmp rename failed on purpose")
+        if str(src).endswith(".new.1"):
+            fallback_saw_staging.append(_os.path.exists(src))
         return real_rename(src, dst, **kw)
 
     monkeypatch.setattr(_os, "rename", fail_cmp_rename)
-    # 旁边一个「旧纪元」:改名失败不能伤到它。
+    # 旁边一个「旧纪元」+ ptr:改名失败不能伤到它们。
     old = tmp_path / "x.lmdb.8"
     old.mkdir()
     (old / "marker").write_bytes(b"old")
+    (tmp_path / "x.lmdb.ptr").write_text("8")
     staging, target = _make_staging(tmp_path)
-    LegacyWriteMode().seal(staging, target, None,
-                           rewrite=lambda s, t, st: (_ for _ in ()).throw(
-                               RuntimeError("rewrite exploded")))
+    LegacyWriteMode().seal(staging, target, None)
+    assert fallback_saw_staging == [True]   # 回退时暂存还在(顺序钉死)
     assert target.is_dir()           # 回退改名成功 = 暂存被换名成 target
+    env = open_env_read(target)
+    try:
+        assert env.stat()["entries"] == 2   # 主库 1 + payloads 描述符 1
+    finally:
+        env.close()
     assert (target / "data.mdb").exists()
     assert old.is_dir() and (old / "marker").read_bytes() == b"old"
+    assert (tmp_path / "x.lmdb.ptr").read_text() == "8"   # 旧纪元 ptr 没动
     assert not list(tmp_path.glob("*.cmp"))
     assert not staging.exists()
