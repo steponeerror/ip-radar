@@ -14,7 +14,16 @@ from pathlib import Path
 import pytest
 
 from ipdb._evidence import SCALAR_SLOTS
+from ipdb._sources._textlines import FileLines
 from ipdb._sources.sapics_origin_asn import SapicsOriginAsnSource
+
+
+def _lines(tmp_path, text: str) -> FileLines:
+    """守卫直调测试的行序列包装(#1865 第③步 A3 起 validate_content
+    收 FileLines;真下载路径由 download 用例覆盖)。"""
+    f = tmp_path / "body.csv"
+    f.write_text(text, encoding="utf-8")
+    return FileLines(f)
 
 ROW_FLOOR = 288_638    # 生产守卫下限(2026-12-22 快照 577,277 行的一半)
 
@@ -218,7 +227,7 @@ def test_validate_content_accepts_real_shape(tmp_path):
         '9.9.9.0,9.9.9.255,19281,"Quad9, org"',
         "8.8.8.0,8.8.8.255,15169,",
     ]) + "\n"
-    assert s.validate_content(_fixture().decode() + extra) is None
+    assert s.validate_content(_lines(tmp_path, _fixture().decode() + extra)) is None
 
 
 def test_validate_content_shrink_guard_rejects_half_loss(tmp_path):
@@ -228,11 +237,11 @@ def test_validate_content_shrink_guard_rejects_half_loss(tmp_path):
     快照同量级(577,277 行),新行数恰好贴下限 288,638:过下限闸、
     撞缩水闸。"""
     s = _make(tmp_path, _fixture(577_277))
-    reason = s.validate_content(_fixture().decode())
+    reason = s.validate_content(_lines(tmp_path, _fixture().decode()))
     assert reason is not None and "shrink guard" in reason
     # 多一行就过:2 × 288,639 = 577,278 ≥ 577,277,缩水闸不再触发
     ok = _fixture().decode() + _v4_row(ROW_FLOOR) + "\n"
-    assert s.validate_content(ok) is None
+    assert s.validate_content(_lines(tmp_path, ok)) is None
 
 
 def test_validate_content_rejects_total_v6_loss(tmp_path):
@@ -242,7 +251,7 @@ def test_validate_content_rejects_total_v6_loss(tmp_path):
     v6 族下限(快照 v6 行数 128,920 的一半 = 64,460)拒收。"""
     s = _make(tmp_path, _fixture(577_277))
     v4_only = "".join(_v4_row(i) + "\n" for i in range(448_357))
-    reason = s.validate_content(v4_only)
+    reason = s.validate_content(_lines(tmp_path, v4_only))
     assert reason is not None and "v6 side" in reason
 
 
@@ -256,7 +265,7 @@ def test_unicode_digit_asn_is_bad_row(tmp_path):
     assert [(r[1].asn, r[1].as_name) for r in rows] == [(13335, "Cloudflare")]
     # 守卫同口径:含 Unicode 数字 asn 的行不计入合形行数
     guarded = _fixture(ROW_FLOOR - 1).decode() + "1.0.2.0,1.0.2.255,²,Bad\n"
-    assert s.validate_content(guarded) is not None
+    assert s.validate_content(_lines(tmp_path, guarded)) is not None
 
 
 @pytest.mark.parametrize("badbody,why", [

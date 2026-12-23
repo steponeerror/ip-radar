@@ -43,7 +43,6 @@ reports/2026-12-20-batch-1200/cooccur-1803.py(头注带复现命令)与
 cooccur-1803-output.txt。
 """
 import csv
-import io
 import ipaddress
 import logging
 import socket
@@ -133,6 +132,8 @@ class SapicsOriginAsnSource(Source):
     # #1651 数据许可声明;取证证据见模块头注(README 逐字引文,2026-12-22 复核)
     data_license = "PDDL-1.0"
     attribution = {"name": "sapics/ip-location-db", "url": "https://github.com/sapics/ip-location-db"}
+    # 同发布者显式声明(#1059;与 sapics_user_country 同家;#1803 签核裁 2026-12-23)
+    publisher = "sapics"
     category = "geo_asn"
     filename = "sapics_origin_asn.csv"  # 合并单文件(v4+v6 一份 CSV)
     url = f"{_RELEASE_BASE}/origin-asn.csv"
@@ -142,22 +143,31 @@ class SapicsOriginAsnSource(Source):
     # (基类缺省 7;同上游 sapics_user_country 取 7 = 7 倍余量口径)。
     stale_days = 3
     # doc/SOURCE-ADMISSION.md §1.4:新源起始可靠度按类型取值,本源是 RIR +
-    # BGP 混编(#1677 调研 28/30),从 0.60 档起步;是否例外提到 0.90(与
-    # iptoasn 同档)待人裁,不在此预支。
+    # BGP 混编(#1677 调研 28/30),从 0.60 档起步;2026-12-23 所有者签核:
+    # 0.60 不批例外(裁决见 docs 仓 rulings-add-sources-20261223.md)。
     reliability = 0.60
+    # 出处档 = B(来源混合,RIR delegated + BGP 编译非官方直采;基类缺省即
+    # B,显式写出防漂移;签核裁 2026-12-23)。
+    provenance_tier = "B"
     single_evidence = True             # 57 万段级 geo 大源流式惯例(geolite_city / iptoasn 同款)
     infra_noise_filter = False         # 只产网段的地理类源;显式声明是 #531 契约(基类默认已翻 True)
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """单文件直链 → 基类默认下载,守卫写在覆写里(#1281 规则 1):
         合形行(判据在 _parse_row,P2-7 单真相)数 ≥ _ROW_FLOOR,且
         v4 / v6 各自 ≥ 族下限(P2-1:总量下限拦不住丢掉整个 v6 部分);
-        空白体 / HTML 错误页先走 ``super()`` 保留基类文案。"""
-        base = super().validate_content(text)
+        空白体 / HTML 错误页先走 ``super()`` 保留基类文案。
+        #1865 第③步 A3 起行序列由调用方给(FileLines 分块读不整读,
+        38.8 MB 原始件不进内存),逐行流式数完;旧行数同改逐行流式
+        (#1879 同款)。"""
+        base = super().validate_content(lines)
         if base is not None:
             return base
         good = v4_good = v6_good = 0
-        for row in csv.reader(io.StringIO(text)):
+        for line in lines:
+            row = next(csv.reader([line]), None)
+            if row is None:
+                continue
             parsed = _parse_row(row)
             if parsed is None:
                 continue
@@ -180,8 +190,12 @@ class SapicsOriginAsnSource(Source):
         # 部分」的形态由上面的 v6 族下限关掉(P2-1,review-1816-r2)。
         if self._path.exists():
             try:
-                old = sum(1 for l in self._path.read_text(
-                    encoding="utf-8", errors="replace").splitlines() if l.strip())
+                old = 0
+                with open(self._path, "r", encoding="utf-8",
+                          errors="replace") as f:
+                    for l in f:
+                        if l.strip():
+                            old += 1
             except OSError:
                 old = 0
             if old and good * 2 < old:
