@@ -47,6 +47,7 @@ import logging
 import os
 import shutil
 import stat
+import struct
 import threading
 import weakref
 from pathlib import Path
@@ -311,11 +312,65 @@ def encode_value_ref(end_int: int, ref_id: int) -> bytes:
     return orjson.dumps([end_int, ref_id])
 
 
-def decode_value(raw: bytes) -> tuple[int, Any]:
+# ── 行值布局(全仓唯一一份说明;#1866 PR-3 I-P1,ADR 0031 决策二)──
+# 行值首字节 = 版本号兼族标识:
+#   ``[`` (0x5B) = 现行 JSON 行 ``[end, 证据或引用号]``(end 为无符号整
+#       数,>64-bit 的 v6 端点为带引号字符串);引用号是载荷子库 8 字节
+#       大端键的整数值。
+#   0x01 / 0x02 = 二进制 IPv4 / IPv6 族行。首字节之后:
+#       end(4 / 16 字节大端整数)
+#       + 载荷,二选一:
+#           字典化行 = 载荷引用号(4 字节大端,= 载荷子库 8 字节键的
+#               低 4 字节);
+#           内联行 = 载荷长度(u16)+ 载荷(orjson 字节)。
+#       + 可选「可推导字段尾部」(两类行都可以跟;见 _restore_derivable):
+#           掩码(u16,第 i 位 = 第 i 个可推导字段带了原串)+ 按置位
+#           顺序的 [长度 u8 + 原串 UTF-8]。
+#   两种二进制载荷形态在字节上不自判别(end 后剩 4 字节时两种解读都
+#   结构合法),判别靠纪元:一个纪元里行格式均匀(intern_payloads=True
+#   的写侧一律写引用行、False 一律写内联行),读侧用「该纪元有无
+#   payloads 子库」(_payloads_db)判定。不许「先试内联再回退引用」的
+#   启发式:ref_id 顺序分配,162683 = 0x00027B7B 后两字节恰是 ``{}``、
+#   154973 = 0x00025D5D 恰是 ``[]``,启发式会把这两行静默解成空证据
+#   (test_lmdb_binary_codec.py::test_binary_ref_collision_ids_decode_as_refs
+#   钉死;任务书 §5.2 缺口 + 主会话裁决 A,2026-12-24 03:50)。验收工具
+#   scripts/epoch_diff.py 自带独立解码器,按源属性传 interned,规则与
+#   此处一致(裁决 R-A2:验收工具不能拿被验收的代码当尺子)。
+ROW_JSON_FIRST = 0x5B   # ord("[")
+ROW_BIN_V4 = 0x01
+ROW_BIN_V6 = 0x02
+
+
+def decode_value(raw: bytes, *, interned: "bool | None" = None) -> tuple[int, Any]:
     """第二元素自 interning 起可能是 int(ref_id)而非 inline 证据 — int 不得
-    直接当证据用,须先经 resolve_evidence(txn, ev, pay_db) 解引用。"""
-    end, evidence = orjson.loads(raw)
-    return int(end), evidence
+    直接当证据用,须先经 resolve_evidence(txn, ev, pay_db) 解引用。
+    JSON 行(首字节 ``[``)行为不变;二进制行只在显式给 interned 时解
+    (True = 字典化行返回引用号 int,False = 内联行返回 orjson.loads 的
+    载荷),不给就抛 —— 判别靠纪元上下文,布局见 ROW_* 常量组注释。"""
+    first = raw[0]
+    if first == ROW_JSON_FIRST:
+        end, evidence = orjson.loads(raw)
+        return int(end), evidence
+    if first not in (ROW_BIN_V4, ROW_BIN_V6):
+        raise ValueError(f"unknown row-value format byte {first:#04x}")
+    if interned is None:
+        raise ValueError("binary row needs explicit interned flag "
+                         "(epoch payloads-db presence); use read_row")
+    width = 4 if first == ROW_BIN_V4 else 16
+    end = int.from_bytes(raw[1:1 + width], "big")
+    pos = 1 + width
+    if interned:
+        if pos + 4 > len(raw):
+            raise ValueError("binary interned row truncated (payload ref)")
+        return end, struct.unpack_from(">I", raw, pos)[0]
+    if pos + 2 > len(raw):
+        raise ValueError("binary inline row truncated (payload length)")
+    n = struct.unpack_from(">H", raw, pos)[0]
+    pos += 2
+    payload = raw[pos:pos + n]
+    if len(payload) != n:
+        raise ValueError("binary inline row truncated (payload bytes)")
+    return end, orjson.loads(payload)
 
 
 def resolve_evidence(txn, ev: Any, pay_db) -> Any:
@@ -331,15 +386,149 @@ def resolve_evidence(txn, ev: Any, pay_db) -> Any:
     return orjson.loads(raw)
 
 
+def _row_tail(raw: bytes, *, interned: bool) -> bytes:
+    """二进制行里载荷之后的剩余字节(可推导字段尾部);JSON 行恒 b""。
+    载荷长度按 interned 判定(布局见 ROW_* 常量组注释)。"""
+    first = raw[0]
+    if first == ROW_JSON_FIRST:
+        return b""
+    width = 4 if first == ROW_BIN_V4 else 16
+    pos = 1 + width
+    if interned:
+        return raw[pos + 4:]
+    if pos + 2 > len(raw):
+        raise ValueError("binary inline row truncated (payload length)")
+    n = struct.unpack_from(">H", raw, pos)[0]
+    pos += 2 + n
+    if pos > len(raw):
+        raise ValueError("binary inline row truncated (payload bytes)")
+    return raw[pos:]
+
+
+def _canonical_net(key: bytes) -> str:
+    """库键 → 规范网段串 str(ip_network((起点, 前缀长)),strict=False)。
+    5 字节键 = IPv4Network(起点, 前缀长);17 字节键 = IPv6Network;
+    4 / 16 字节旧格式键按 /32、/128。其余宽度 = 键不是数据键,抛。
+    规则与 scripts/epoch_diff.py 的 _canonical_net 同一份(#1866 PR-3)。"""
+    n = len(key)
+    if n == 5:
+        return str(ipaddress.IPv4Network(
+            (int.from_bytes(key[:4], "big"), key[4]), strict=False))
+    if n == 17:
+        return str(ipaddress.IPv6Network(
+            (int.from_bytes(key[:16], "big"), key[16]), strict=False))
+    if n == 4:
+        return str(ipaddress.IPv4Network(
+            (int.from_bytes(key, "big"), 32), strict=False))
+    if n == 16:
+        return str(ipaddress.IPv6Network(
+            (int.from_bytes(key, "big"), 128), strict=False))
+    raise ValueError(f"unknown data key width {n}")
+
+
+def _restore_derivable(ev: dict, tail: bytes, key: bytes,
+                       derivable: tuple) -> dict:
+    """把「可推导字段尾部」还原进证据(#1866 PR-3,规则与
+    scripts/epoch_diff.py 的 _restore_derivable 同一份):置位字段填
+    尾部原串;没置位而证据里是 None 的填按键算的规范串。尾部为空时,
+    derivable 里值为 None 的字段都填规范串。只做 ev[名] = 值 的赋值,
+    不删键、不重建 dict —— 键序必须和写侧剥字段前逐字节相同。尾部
+    非空而 derivable 为空 = 字段名未知,抛 ValueError(静默按无尾部
+    解会解错);掩码位超出字段个数、长度越界、尾部字节没读完,同样抛。"""
+    if not tail:
+        if derivable:
+            for name in derivable:
+                if ev.get(name) is None:
+                    ev[name] = _canonical_net(key)
+        return ev
+    if not derivable:
+        raise ValueError("row has derivable tail but field names unknown")
+    mask = struct.unpack_from(">H", tail, 0)[0]
+    if mask >> len(derivable):
+        raise ValueError(f"derivable tail mask {mask:#06x} has bits beyond "
+                         f"{len(derivable)} known fields")
+    cur = 2
+    for i, name in enumerate(derivable):
+        if mask & (1 << i):
+            if cur >= len(tail):
+                raise ValueError("derivable tail truncated (length byte)")
+            n = tail[cur]
+            chunk = tail[cur + 1:cur + 1 + n]
+            if len(chunk) != n:
+                raise ValueError("derivable tail truncated (string bytes)")
+            ev[name] = chunk.decode("utf-8")
+            cur += 1 + n
+        elif ev.get(name) is None:
+            ev[name] = _canonical_net(key)
+    if cur != len(tail):
+        raise ValueError(f"derivable tail has {len(tail) - cur} unread bytes")
+    return ev
+
+
+def _read_hit(txn, env, key: bytes, raw: bytes, derivable: tuple) -> Any:
+    """lookup 命中后的取证据件(#1866 PR-3):JSON 行保持旧的惰性——
+    _payloads_db 仅在真要解引用时取(小 max_dbs 的测试 env 上无谓
+    open_db 会撞 DbsFullError);二进制行必须先判纪元(pay_db 有无),
+    交给 read_row。"""
+    if raw[0] == ROW_JSON_FIRST:
+        ev = decode_value(raw)[1]
+        if isinstance(ev, int):     # 惰性:_payloads_db 仅在解引用时取
+            ev = resolve_evidence(txn, ev, _payloads_db(env, txn))
+        return ev
+    _, ev = read_row(txn, key, raw, derivable=derivable,
+                     pay_db=_payloads_db(env, txn))
+    return ev
+
+
+def read_row(txn, key: bytes, raw: bytes, *, derivable: tuple = (),
+             pay_db=None) -> tuple[int, Any]:
+    """读证据的唯一入口(#1866 PR-3 I-P1)。JSON 行原样返回:解码 +
+    引用解引用(字典化 JSON 纪元),不做可推导字段还原(旧纪元的
+    证据里存的就是原始值,还原反而改写历史字节)。二进制行:解码 →
+    引用号经 pay_db 解引用(pay_db 没给抛 TypeError)→ 还原可推导
+    字段。interned(引用行 vs 内联行)按纪元判定 = pay_db 是否为
+    None(布局与裁决出处见 ROW_* 常量组注释)。"""
+    first = raw[0]
+    if first == ROW_JSON_FIRST:
+        end, ev = decode_value(raw)
+        if isinstance(ev, int):
+            if pay_db is None:
+                raise TypeError("read_row needs pay_db to resolve "
+                                "interned payload refs")
+            ev = resolve_evidence(txn, ev, pay_db)
+        return end, ev
+    if first not in (ROW_BIN_V4, ROW_BIN_V6):
+        raise ValueError(f"unknown row-value format byte {first:#04x}")
+    interned = pay_db is not None
+    end, ev = decode_value(raw, interned=interned)
+    if isinstance(ev, int):
+        if pay_db is None:
+            raise TypeError("read_row needs pay_db to resolve "
+                            "interned payload refs")
+        ev = resolve_evidence(txn, ev, pay_db)
+    if isinstance(ev, dict):
+        ev = _restore_derivable(ev, _row_tail(raw, interned=interned),
+                                key, derivable)
+    return end, ev
+
+
 def _end_int(raw: bytes) -> int:
-    """Backscan 快路径:value 布局固定为 ``[end, evidence]`` 且 end 是无符号
-    整数或其字符串形式(>64-bit 的 v6 端点),首个 ``,`` 前的内容即 end —
-    免去每步 JSON 解码(嵌套回退时一步步解码曾把 miss p50 从 ~3µs 拖到
-    ~40µs)。"""
-    s = raw[1:raw.index(b",")]
-    if s[:1] == b'"':
-        s = s[1:-1]
-    return int(s)
+    """Backscan 快路径。行值首字节兼族/格式标识(布局见 ROW_* 常量组):
+    JSON 行仍走「首个 ``,`` 前即 end」的免解码读(嵌套回退时逐步解码曾
+    把 miss p50 从 ~3µs 拖到 ~40µs);二进制行 end 是定宽大端整数,直接
+    切片。其余首字节抛 ValueError(旧镜像读新行就是这个错,回滚负例
+    依它;见 ADR 0031「上线与回滚」)。"""
+    first = raw[0]
+    if first == ROW_JSON_FIRST:
+        s = raw[1:raw.index(b",")]
+        if s[:1] == b'"':
+            s = s[1:-1]
+        return int(s)
+    if first == ROW_BIN_V4:
+        return int.from_bytes(raw[1:5], "big")
+    if first == ROW_BIN_V6:
+        return int.from_bytes(raw[1:17], "big")
+    raise ValueError(f"unknown row-value format byte {first:#04x}")
 
 
 _PAYLOAD_DB_CACHE: dict[str, Any] = {}
@@ -395,7 +584,7 @@ def _prev_record(cur) -> bool:
 
 
 def lookup(env, ip_int: int, *, disjoint: bool = False,
-          ip_version: int = 4) -> Any:
+          ip_version: int = 4, derivable_fields: tuple = ()) -> Any:
     """Per-query read txn (LMDB read txns are not thread-safe to share).
 
     disjoint=True (sidecar epoch 绑定背书): 首候选(greatest start ≤ ip)
@@ -425,6 +614,10 @@ def lookup(env, ip_int: int, *, disjoint: bool = False,
 
     族必须显式声明:小 v6 整数(::,::1,::2)数值上落在 v4 范围,按数值
     分派会错编 4 字节 key(16 字节 key 环境下排序错乱→假命中/假漏,F1)
+
+    derivable_fields(#1866 PR-3):可推导字段名元组,交给 read_row 做
+    尾部还原(二进制行);JSON 行原样返回、不还原。空元组(缺省)=
+    行为与 #1866 前逐字节相同。
     """
     key_enc = (encode_key6 if ip_version == 6 else encode_key)
     bits = 128 if ip_version == 6 else 32
@@ -447,10 +640,11 @@ def lookup(env, ip_int: int, *, disjoint: bool = False,
                     return None
             # cursor 现在位于 greatest start ≤ ip(或 exact start)
             if ip_int <= _end_int(cur.value()):
-                ev = decode_value(cur.value())[1]
-                if isinstance(ev, int):     # 惰性:_payloads_db 仅在解引用时取
-                    ev = resolve_evidence(txn, ev, _payloads_db(env, txn))
-                return ev
+                # #1866 PR-3:两条命中路径都经 read_row(二进制行解码 +
+                # 解引用 + 可推导字段还原;JSON 行原样)。不相交库的可
+                # 推导字段源多数在这里命中,不还原 ip_range 会变空。
+                return _read_hit(txn, env, cur.key(), cur.value(),
+                                 derivable_fields)
             return None
         # 嵌套库前缀探测。#575 步 1 起按键长分支:旧格式(键宽 key_w)行为
         # 逐字节不变——该前缀层起点精确命中即返回;新格式(键宽 key_w+1,
@@ -486,15 +680,11 @@ def lookup(env, ip_int: int, *, disjoint: bool = False,
                 exact = key + bytes((plen,))
                 if cur.set_range(exact) and cur.key() == exact \
                         and ip_int <= _end_int(cur.value()):
-                    ev = decode_value(cur.value())[1]
-                    if isinstance(ev, int):
-                        ev = resolve_evidence(txn, ev, _payloads_db(env, txn))
-                    hits.append(ev)
+                    hits.append(_read_hit(txn, env, cur.key(), cur.value(),
+                                          derivable_fields))
             elif k == key and ip_int <= _end_int(cur.value()):  # 旧格式(原样)
-                ev = decode_value(cur.value())[1]
-                if isinstance(ev, int):     # 惰性:_payloads_db 仅在解引用时取
-                    ev = resolve_evidence(txn, ev, _payloads_db(env, txn))
-                return ev
+                return _read_hit(txn, env, cur.key(), cur.value(),
+                                 derivable_fields)
         return hits or None
 
 
