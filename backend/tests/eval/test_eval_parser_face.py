@@ -1,8 +1,8 @@
 # backend/tests/eval/test_eval_parser_face.py
 """#1673(design-1506 §5.2/§9 T5):采样面切 member_networks() 解析器面的
-证红用例。逐条证旧正则面抓错(parser_face=False)、解析器面绿
-(parser_face=True);T6(#1674)翻缺省属 PR-C,本文件只按面参数
-两态钉行为。行过滤 / 阈值过滤 / 地址写法 / 网段行 / URL 路径假象 /
+证红用例。逐条证旧正则面抓错(parser_face=False / 环境开关
+IP_RADAR_EVAL_PARSER_FACE=0)、解析器面绿(parser_face=True / 缺省,
+#1674 T6 已翻缺省,本文件含缺省态钉行为的用例)。行过滤 / 阈值过滤 / 地址写法 / 网段行 / URL 路径假象 /
 键集快照同源一致。假源自带 member_networks()(T2 已落的契约面)。"""
 import ipaddress
 import random

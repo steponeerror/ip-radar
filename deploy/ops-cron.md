@@ -233,8 +233,8 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 ## 备份 = 月轮镜像同步(#550,2026-11-28)
 
 全项目唯一的自动异地副本(范围 = LMDB 源数据;SQLite 热拷贝可能撕裂,
-不在验证范围,#550 评审建议改7)= 月轮 `scripts/monthly_eval.sh` 每月一次
-把生产数据卷 rsync 到**开发机主检出**的 `.eval-prod-data/`(经
+不在验证范围,#550 评审建议改7)= 月轮 `scripts/monthly_eval.sh`
+定期把生产数据卷 rsync 到**开发机主检出**的 `.eval-prod-data/`(经
 `backend/ipdb/_eval/gate_mirror.py` SYNC_FACES 三面:主卷 + truth-v2 周快照面
 + honyport 日 CSV 面;触发 = 开发机 systemd 用户定时器
 `ipradar-monthly-eval.timer`,每月 1 日 10:00 随 `RandomizedDelaySec=10min`
@@ -244,7 +244,8 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 
 - **备份在哪**:开发机主检出 `/home/huxiao/dev/pi-ip-lookup-tool/.eval-prod-data/`
   (2026-12-24 实测 `du -sh` = 9.2G;已 gitignore)。缺一档的上界
-  = 一个月(月频同步,最多丢一个月增量)。alerts.db、ops sqlite、eval 报告都在
+  = 一周:镜像同步已从月轮拆出(用户级 `ipradar-mirror-sync.timer`,
+  每周一 03:30,#752;月轮本体每月 1 日仍全量跑一轮三面),最多丢一周增量。alerts.db、ops sqlite、eval 报告都在
   生产卷里,随主卷面一起进来(SQLite 是热拷贝,可能撕裂,不在演练验证范围;
   哈希留档索引 `hash-retention/index.lmdb` 同样每轮原地写(#1046),也是热拷贝
   可能撕裂——演练对它只做对账,读不出时报具名失败行,不算恢复路断)。
@@ -261,6 +262,34 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
   ```sh
   backend/.venv/bin/python scripts/backup_rehearsal.py .eval-prod-data
   ```
+
+  脚本核对三样(#550 评审建议改7 收紧后):①每族 `<base>.lmdb.ptr` 指向的纪元
+  env 只读打开成功;②随机抽 20 个地址真查(v4/v6 族都入池,`ipdb._registry.load_db`
+  + lookup,只读,全程 `IP_RADAR_POOL_CHILD=1`;查到的地址全不带证人/陈述判失败);
+  ③每族 `.count` 旁证与 LMDB env 实际键数逐一对账。哈希留档索引族
+  (`hash-retention/index.lmdb`,#1046)算一族:对账数 `stats` 子库条数
+  与 `.count` 对,排除出随机抽样(它的键是哈希不是地址)。另打印一行
+  「注册表 LMDB 源数 ↔ 镜像族数」供人比对。尾行 `REHEARSAL ok` = 恢复路通;
+  非零退出 = 不达标项逐条具名,或演练腿自己起不来(腿日志尾行是 Python 报错栈)。
+- **怎么恢复**:已验证的只有演练脚本的进程内查询(上面的脚本);容器级启动
+  **没演练过**——要验证先把镜像目录拷一份、去掉只读再试(SQLite `:ro` 挂载下
+  打不开,见 MANUAL「备份与恢复」):
+
+  ```sh
+  docker run -e IP_RADAR_DATA_DIR=/data -e IP_RADAR_POOL_CHILD=1 \
+      -v /path/to/.eval-prod-data:/data:ro <镜像> # 只读验证;转正时去 :ro
+  ```
+
+  注意(#550 评审必须改4 措辞):镜像只读使用时**除两处条件写外零写**——
+  `IP_RADAR_POOL_CHILD=1` 只挡 `cleanup_stale`/`drop_staging`(`_lmdb.py:466`、
+  `:504`);`infra_services` 投影 csv 内容与代码不一致会重物化
+  (`backend/ipdb/_sources/infra_services.py:88-94`),`stopforumspam` 会删旧 .txt
+  (`backend/ipdb/_sources/stopforumspam.py:83-106`)。**转正为生产数据目录时必须
+  去掉只读挂载**(引擎 rebuild 要建新纪元目录)。不写服务器操作步骤以外的承诺:
+  恢复到哪台机器、用什么镜像 tag,届时人裁。
+
+另:`scripts/fusion_replay_gate.py` 是没有节拍的手动工具(融合回放门,按需手动
+跑;无 cron/timer,#550 评审裁决保留)。
 
 ## 月轮评估的采样面开关与回滚(#1674,2026-12-24)
 
@@ -295,34 +324,6 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
   回滚后 `IP_RADAR_EVAL_PARSER_FACE=0` 仍然等于旧面(不认识的值走缺省)。
 - **键集目录不要混**:对照期两面各有一个键集目录(主面 `keysets/`,旧面
   `compare/keysets-regex-face/`);长记忆列表按目录推,回滚后接着用旧面那个,不合并。
-
-  脚本核对三样(#550 评审建议改7 收紧后):①每族 `<base>.lmdb.ptr` 指向的纪元
-  env 只读打开成功;②随机抽 20 个地址真查(v4/v6 族都入池,`ipdb._registry.load_db`
-  + lookup,只读,全程 `IP_RADAR_POOL_CHILD=1`;查到的地址全不带证人/陈述判失败);
-  ③每族 `.count` 旁证与 LMDB env 实际键数逐一对账。哈希留档索引族
-  (`hash-retention/index.lmdb`,#1046)算一族:对账数 `stats` 子库条数
-  与 `.count` 对,排除出随机抽样(它的键是哈希不是地址)。另打印一行
-  「注册表 LMDB 源数 ↔ 镜像族数」供人比对。尾行 `REHEARSAL ok` = 恢复路通;
-  非零退出 = 不达标项逐条具名,或演练腿自己起不来(腿日志尾行是 Python 报错栈)。
-- **怎么恢复**:已验证的只有演练脚本的进程内查询(上面的脚本);容器级启动
-  **没演练过**——要验证先把镜像目录拷一份、去掉只读再试(SQLite `:ro` 挂载下
-  打不开,见 MANUAL「备份与恢复」):
-
-  ```sh
-  docker run -e IP_RADAR_DATA_DIR=/data -e IP_RADAR_POOL_CHILD=1 \
-      -v /path/to/.eval-prod-data:/data:ro <镜像> # 只读验证;转正时去 :ro
-  ```
-
-  注意(#550 评审必须改4 措辞):镜像只读使用时**除两处条件写外零写**——
-  `IP_RADAR_POOL_CHILD=1` 只挡 `cleanup_stale`/`drop_staging`(`_lmdb.py:466`、
-  `:504`);`infra_services` 投影 csv 内容与代码不一致会重物化
-  (`backend/ipdb/_sources/infra_services.py:88-94`),`stopforumspam` 会删旧 .txt
-  (`backend/ipdb/_sources/stopforumspam.py:83-106`)。**转正为生产数据目录时必须
-  去掉只读挂载**(引擎 rebuild 要建新纪元目录)。不写服务器操作步骤以外的承诺:
-  恢复到哪台机器、用什么镜像 tag,届时人裁。
-
-另:`scripts/fusion_replay_gate.py` 是没有节拍的手动工具(融合回放门,按需手动
-跑;无 cron/timer,#550 评审裁决保留)。
 
 ## 不在本仓里的节拍(#550,2026-11-28)
 

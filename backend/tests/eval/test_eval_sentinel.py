@@ -18,9 +18,9 @@
 
 全部 fake/stub, 零网络零 DB。
 
-#1673 r3 门口径:采样类用例经 sample_face fixture 在两个采样面(旧
-正则面 / 解析器面 IP_RADAR_EVAL_PARSER_FACE=1)下各跑一遍 —— 开关
-打开不红,由门保障而非 skip。
+#1673 r3 门口径:采样类用例经 sample_face fixture 在两个采样面(缺省
+解析器面 / 旧正则面,显式关 IP_RADAR_EVAL_PARSER_FACE=0)下各跑一遍
+—— 两个面都不红,由门保障而非 skip。
 """
 import ipaddress
 
