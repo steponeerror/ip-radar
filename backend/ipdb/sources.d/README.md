@@ -1,8 +1,11 @@
 # sources.d — 源声明文件目录(#1795)
 
 一源一 YAML 文件,注册表在发现期读取并编译成与 Python 源类同构的
-`IpListSource` / `CsvSource` 实例。**本目录目前只放 README,不放
-`.yaml`**(现有源自带源不迁 YAML——T2 已砍);公开源以后也用声明
+`IpListSource` / `CsvSource` 实例。**#1798 T2 批 1 起,10 个完全不改写
+解析的 IP 名单源已由 Python 类迁为本目录声明**(binarydefense /
+knock_knock / rtbh / siberkapan / ciarm / greensnow / emerging_threats /
+cps_collected_iocs / ustc_blackip / gorkemgun_sgb_blocklist;逐字节一致
+对拍工单 #1798;misakaio_chnroutes2 表达不了,留代码);公开源以后也用声明
 文件,放这里走 PR;运行期加减在数据目录 `sources.d/`,见下文
 「运行期:重新扫描与移除(#1797)」。本目录任一文件校验失败 =
 启动即炸(与元数据契约违规同级)。

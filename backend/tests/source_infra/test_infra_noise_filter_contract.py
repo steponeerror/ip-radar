@@ -276,6 +276,13 @@ def test_ast_registration_matches_runtime_discovery():
     with tempfile.TemporaryDirectory() as td:
         runtime = {type(s).__name__ for s in reg._discover_sources(Path(td))}
     ast_found = {cls for _, cls, _, _ in _registered_classes()}
+    # #1798 T2 批 1:仓内 sources.d 声明编译类也是运行时发现面(名字
+    # Declared_<name>),并进 AST 面一起比。
+    import ipdb._declarations as _d
+    for _p, doc, _text, _errs in _d._scan_dir(_d.repo_decl_dir()):
+        if doc is None:
+            continue
+        ast_found.add(f"Declared_{doc['name']}")
     assert ast_found == runtime, (
         f"AST 登记判据与 _discover_sources 不一致:仅 AST 有 "
         f"{sorted(ast_found - runtime)},仅运行时有 {sorted(runtime - ast_found)}")

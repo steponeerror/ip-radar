@@ -838,7 +838,11 @@ def insert_source_row(text: str, section_title: str, row: str) -> str:
             break
         if ln.startswith("|"):
             cells = ln.split("|")
-            if stem and len(cells) > 1 and cells[1].strip() == stem:
+            # 首格同名判定去掉 `` `*` `` 之类尾注(#1798 T2 批 1:存量源迁声明
+            # 后,手册行还带着 python 时代的脚注星号,按裸名比对才幂等)
+            cell = cells[1].strip().split("`")[0].strip() \
+                if len(cells) > 1 else ""
+            if stem and cell == stem.split("`")[0].strip():
                 return text   # 已在节内 = 不重复插(幂等)
             last = i
     if last < 0:
