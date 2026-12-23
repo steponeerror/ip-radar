@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from ipdb._sources._lmdb import rebuild_lmdb, ptr_path
+from ipdb._sources._lmdb import (decode_value, read_row, rebuild_lmdb,
+                                 ptr_path)
 
 
 def test_ipinfo_lite_load_pure_mmap(tmp_path):
@@ -61,8 +62,9 @@ def test_ipinfo_lite_rebuild_inline_form_and_keywise_equal(tmp_path):
             env.open_db(b"pidx", create=False)
         assert env.stat()["entries"] == expect_keys
         with env.begin() as txn:
-            for _, v in txn.cursor():
-                end, ev = _orjson.loads(v)
+            for k, v in txn.cursor():
+                # #1866 PR-3:产物是二进制内联行,经 read_row 读逻辑值
+                end, ev = read_row(txn, k, v)
                 assert isinstance(ev, dict)       # 内联证据,非 int ref
 
     _check_inline_form(s._reader, 2)
@@ -107,8 +109,10 @@ def test_ipinfo_lite_rebuild_inline_form_and_keywise_equal(tmp_path):
                     kb, vb = cb.item() if cb.next() else (None, None)
                     continue
                 assert ka == kb, (ka, kb)
-                end_a, ev_a = _orjson.loads(va)
-                end_b, ref_b = _orjson.loads(vb)
+                # #1866 PR-3:两侧行值都是二进制(内联 / 字典化引用),
+                # 各按纪元形态解码比逻辑值(字节本不相同)
+                end_a, ev_a = read_row(ta, ka, va)
+                end_b, ref_b = decode_value(vb, interned=True)
                 raw = tb.get(ref_b.to_bytes(8, "big"), db=pay)
                 assert int(end_a) == int(end_b)
                 assert ev_a == _orjson.loads(raw)

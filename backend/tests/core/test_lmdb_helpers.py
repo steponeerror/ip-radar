@@ -281,7 +281,8 @@ def test_ref_ids_dense_after_map_growth_retry(tmp_path):
         for k, v in txn.cursor():            # 主库:跳过命名库描述符键
             if k == PAYLOADS_NAME:
                 continue
-            _, ref = orjson.loads(v)
+            # #1866 PR-3:字典化产物是二进制引用行,按 interned=True 解
+            _, ref = decode_value(v, interned=True)
             assert isinstance(ref, int) and ref in ref_ids
     env.close()
 

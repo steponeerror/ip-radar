@@ -39,7 +39,7 @@ def test_rebuild_inline_no_intern_dbs_and_count_exact(tmp_path):
     主库值第二元素是内联证据(dict,非 int ref);.count 与主库键数精确
     相等(无描述符键,entries 不再减 1)。"""
     from ipdb._sources._lmdb import (rebuild_lmdb, lookup, ip_to_int,
-                                     count_path)
+                                     count_path, read_row)
     recs = [(f"10.{i}.0.0/24", [{"u": i}]) for i in range(1, 20)]
     envs = []
     n = rebuild_lmdb(recs, tmp_path / "i.lmdb", lambda e, d: envs.append(e),
@@ -53,7 +53,9 @@ def test_rebuild_inline_no_intern_dbs_and_count_exact(tmp_path):
     assert env.stat()["entries"] == len(recs)   # 无描述符键:entries 即键数
     with env.begin() as txn:
         for k, v in txn.cursor():
-            end, ev = orjson.loads(v)
+            # #1866 PR-3 起产物是二进制行:经 read_row 读(双格式兼容),
+            # 不再直接 orjson.loads 行值字节
+            end, ev = read_row(txn, k, v)
             assert isinstance(ev, list) and isinstance(ev[0], dict)
             assert isinstance(end, int)
     assert int(count_path(tmp_path / "i.lmdb").read_text()) == len(recs)
@@ -81,7 +83,8 @@ def test_rebuild_inline_v6_wide_endpoint_roundtrip(tmp_path):
         assert cur.first()
         raw = cur.value()
     assert _end_int(raw) == want_end          # 回扫快路径(字符串端点剥离引号)
-    assert decode_value(raw) == (want_end, [ev])
+    # #1866 PR-3:产物是二进制内联行,interned=False 解码(读侧双格式兼容)
+    assert decode_value(raw, interned=False) == (want_end, [ev])
     assert lookup(env, ip_to_int6("2001:db8::5"), disjoint=True,
                   ip_version=6) == [ev]
     env.close()

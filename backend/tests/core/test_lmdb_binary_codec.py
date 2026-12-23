@@ -413,23 +413,34 @@ def test_lookup_disjoint_path_restores_derivable(tmp_path):
 # ── T22 旧 JSON 纪元的可推导源读侧不变 ──────────────────────
 
 def test_old_json_epoch_of_derivable_source_unchanged(tmp_path):
-    """同一个源类(derivable_fields 非空)读 JSON 纪元:query 证据里
-    ip_range 原样(含裸地址原串、None 恒 None),不按规范串改写。"""
+    """同一个源类(derivable_fields 非空)读 .rev = "3" 的旧 JSON 纪元:
+    query 证据里 ip_range 原样(含裸地址原串、None 恒 None),不按规范
+    串改写(I-P2 起 rebuild 产物是二进制行,旧 JSON 纪元改手搭)。"""
     derivable = ("ip_range",)
     records = [("1.2.3.0/24", {"ip_range": "1.2.3.0/24", "v": 1}),
                ("1.2.3.4", {"ip_range": "1.2.3.4", "v": 2}),
                ("5.6.7.0/24", {"ip_range": None, "v": 3})]
-    envs = []
+    from ipdb._sources._lmdb import encode_value
+    items = []
+    for cidr, ev in records:
+        net = ipaddress.ip_network(cidr, strict=False)
+        items.append((encode_key(int(net.network_address), net.prefixlen),
+                      encode_value(int(net.broadcast_address), ev)))
     base = tmp_path / "oldjson.lmdb"
-    rebuild_lmdb(iter(records), base, on_commit=lambda e, d: envs.append(e))
-    env = envs[0]
-    for cidr, expect in (("1.2.3.9", "1.2.3.0/24"), ("1.2.3.4", "1.2.3.4"),
-                         ("5.6.7.8", None)):
-        ip_int = _int4(cidr)
-        got = lookup(env, ip_int, derivable_fields=derivable)
-        got = got[0] if isinstance(got, list) else got
-        assert got["ip_range"] == expect, cidr
-    env.close()
+    _write_env(tmp_path / "oldjson.lmdb.1", items)
+    (base.parent / f"{base.name}.ptr").write_text("1")
+    (base.parent / f"{base.name}.count").write_text(str(len(items)))
+    (base.parent / f"{base.name}.rev").write_text("3")   # 旧纪元版本戳
+    env = _open(tmp_path / "oldjson.lmdb.1")
+    try:
+        for cidr, expect in (("1.2.3.9", "1.2.3.0/24"), ("1.2.3.4", "1.2.3.4"),
+                             ("5.6.7.8", None)):
+            ip_int = _int4(cidr)
+            got = lookup(env, ip_int, derivable_fields=derivable)
+            got = got[0] if isinstance(got, list) else got
+            assert got["ip_range"] == expect, cidr
+    finally:
+        env.close()
 
 
 # ── T9 扫描溢写路径还原 ─────────────────────────────────────
@@ -495,3 +506,133 @@ def test_scan_restores_spilled_rows(tmp_path):
     assert got == "1.0.1.0/24"
     got2 = units["2.0.0.0/16"]["ip_range"]["sources"][0]["value"]
     assert got2 == "2.0.3.7/24", got2
+
+
+# ── I-P2 写侧(T10 / T11 / T18;任务书 §5.2 / §5.3)──────────────
+
+def _product_rows(env_dir):
+    """纪元目录主库数据行 [(键, 行值)](跳过子库登记键,按键序)。"""
+    env = _open(env_dir)
+    try:
+        with env.begin() as txn:
+            return [(k, v) for k, v in txn.cursor() if len(k) in (5, 17)]
+    finally:
+        env.close()
+
+
+def test_rebuild_writes_binary_rows(tmp_path):
+    """T10:rebuild_lmdb 建完读首行,首字节 0x01(v4)/ 0x02(v6);.count
+    与改前同口径(键数);同一批记录的手工 JSON 库(字典化形态)与产物
+    经 read_row 逐键逻辑值相同(两侧字节本来就不一样)。"""
+    records = [("1.2.3.0/24", {"v": "a"}), ("5.6.7.0/24", {"v": "a"}),
+               ("9.10.11.0/24", {"v": "b"})]
+    base = tmp_path / "t.lmdb"
+    n = rebuild_lmdb(list(records), base, lambda env, d: None)
+    rows = _product_rows(Path(f"{base}.1"))
+    assert rows, "empty product"
+    assert all(raw[0] == ROW_BIN_V4 for _k, raw in rows)
+    assert n == 3
+    assert int(Path(f"{base}.count").read_text()) == 3
+
+    # v6 腿:首字节 0x02
+    base6 = tmp_path / "t.lmdb6"
+    rebuild_lmdb([("2001:db8::/32", {"v": 1})], base6,
+                 lambda env, d: None, ip_version=6)
+    rows6 = _product_rows(Path(f"{base6}.1"))
+    assert rows6[0][1][0] == ROW_BIN_V6
+
+    # 手工 JSON 库(字典化形态:encode_value_ref + payloads 子库)对拍:
+    # 逐键 read_row 比逻辑值。载荷去重照写侧语义:同 payload 共享 ref_id。
+    from ipdb._sources._lmdb import encode_value_ref
+    json_dir = _write_env(
+        tmp_path / "j.lmdb.1",
+        [(encode_key(_int4(cidr.split("/")[0]), int(cidr.split("/")[1])),
+          encode_value_ref(_end_of(cidr), 1 if v == "a" else 2))
+         for cidr, v in [(c, e["v"]) for c, e in records]],
+        pay_items=[(1 .to_bytes(8, "big"), orjson.dumps({"v": "a"})),
+                   (2 .to_bytes(8, "big"), orjson.dumps({"v": "b"}))])
+    jenv = open_env_read(json_dir)
+    benv = open_env_read(Path(f"{base}.1"))
+    try:
+        jpay = jenv.open_db(b"payloads", create=False)
+        bpay = benv.open_db(b"payloads", create=False)
+        with jenv.begin() as jt, benv.begin() as bt:
+            for k, bv in rows:
+                jv = jt.get(k)
+                assert jv is not None, k
+                _je, jev = read_row(jt, k, jv, pay_db=jpay)
+                _be, bev = read_row(bt, k, bv, pay_db=bpay)
+                assert _je == _be
+                assert orjson.dumps(jev) == orjson.dumps(bev), k
+    finally:
+        jenv.close()
+        benv.close()
+
+
+def test_harvest_rev_bump_rebuilds_rev3_epoch(tmp_path):
+    """T11:`.rev` = "3" 的纪元 needs_convert 为真、"4" 为假;
+    HARVEST_REV == 4(行值改二进制,ADR 0031 决策二;#450/#514/#641
+    挂账兑付)。"""
+    from ipdb._sources._lmdb import needs_convert, ptr_path, rev_path
+    assert HARVEST_REV == 4
+    raw = tmp_path / "raw.csv"
+    raw.write_text("1.2.3.0/24\n")
+    base = tmp_path / "t.lmdb"
+    base.mkdir()
+    ptr_path(base).write_text("1")      # ptr 在,mtime 新于 raw
+    rev_path(base).write_text("3")
+    assert needs_convert(raw, base) is True
+    rev_path(base).write_text("4")
+    assert needs_convert(raw, base) is False
+
+
+def test_rewrite_putmulti_out_of_order_raises_on_binary_rows(tmp_path):
+    """T18(a):二进制行的乱序批喂 _rewrite_put_batch → RuntimeError,
+    消息带三个数(消费/新增/期望;与 JSON 行同门槛,值格式无关)。
+    (b)一座二进制纪元收尾按键序重写后,主库行数 = .count =
+    scripts/backup_rehearsal.py 的对账数(所有者门槛在 PR-3 上的硬验收)。"""
+    import sys
+    from ipdb._sources._lmdb import _rewrite_put_batch, encode_row_ref
+
+    class _Cur:
+        def putmulti(self, batch, append=False, **kw):
+            assert append
+            return (3, 2)               # 乱序静默丢一行
+
+    class _Txn:
+        def cursor(self, db=None):
+            return _Cur()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class _Env:
+        def begin(self, write=False):
+            return _Txn()
+
+    batch = [(encode_key(i), encode_row_ref(i + 10, 1, ip_version=4))
+             for i in range(3)]
+    with pytest.raises(RuntimeError) as ei:
+        _rewrite_put_batch(_Env(), batch, None,
+                           what="main", base_name="t.lmdb", batch_no=1)
+    msg = str(ei.value)
+    assert "consumed=3" in msg and "added=2" in msg
+    assert "expected=(3, 3)" in msg
+
+    # (b) 二进制纪元:rebuild 的收尾即按键序重写(_seal_sorted_rewrite),
+    # backup_rehearsal.check_envs 零失败 = 主库实键数 = .count。
+    records = [(f"10.{i}.0.0/24", {"v": f"p{i}"}) for i in range(5)]
+    n = rebuild_lmdb(records, tmp_path / "t.lmdb", lambda env, d: None)
+    script_dir = Path(__file__).resolve().parents[3] / "scripts"
+    sys_path = list(sys.path)
+    sys.path.insert(0, str(script_dir))
+    try:
+        import backup_rehearsal as br
+    finally:
+        sys.path[:] = sys_path
+    opened, fails = br.check_envs(tmp_path)
+    assert fails == [], fails
+    assert opened[0]["entries"] == 5 == n

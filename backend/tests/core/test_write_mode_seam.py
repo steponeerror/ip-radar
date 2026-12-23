@@ -55,7 +55,7 @@ def test_write_mode_adapter_drives_writes(tmp_path, monkeypatch):
             return env, None, None
 
         def put_batch(self, txn, batch, pidx_db, pay_db, next_id, *,
-                      sorted_input=False):
+                      sorted_input=False, ip_version=4):
             self.batch_sizes.append(len(batch))
             self.rows += len(batch)
             return next_id
@@ -340,7 +340,7 @@ def test_batched_mapfull_not_swallowed():
     不许被回退分支吞掉。"""
     from ipdb._sources._lmdb import BatchedWriteMode
     mode = BatchedWriteMode()
-    batch = [(b"\x01", 10, b"e")]
+    batch = [(b"\x01", 10, b"e", b"", None)]   # 五元组(#1866 PR-3)
     with pytest.raises(lmdb.MapFullError):
         mode.put_batch(_AppendMapFullTxn(), batch, None, None, 1,
                        sorted_input=True)

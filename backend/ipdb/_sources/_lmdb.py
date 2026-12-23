@@ -312,6 +312,48 @@ def encode_value_ref(end_int: int, ref_id: int) -> bytes:
     return orjson.dumps([end_int, ref_id])
 
 
+def _bin_row_first(ip_version: int) -> int:
+    """二进制行首字节(v6 = ROW_BIN_V6,v4 = ROW_BIN_V4)。布局见 ROW_*
+    常量组注释(全仓唯一一份)。"""
+    return ROW_BIN_V6 if ip_version == 6 else ROW_BIN_V4
+
+
+def encode_row_ref(end_int: int, ref_id: int, *, ip_version: int,
+                   tail: bytes = b"") -> bytes:
+    """二进制字典化行(#1866 PR-3 I-P2):首字节 + end(定宽大端)
+    + 载荷引用号(u32 大端,= payloads 子库 8 字节键的低 4 字节)
+    + 可推导字段尾部。ref_id ≥ 2**32 抛 RuntimeError(引用号是 u32;
+    现最大字典 dbip_city v4 418,860 条,到不了)。布局见 ROW_* 常量组
+    注释。"""
+    if ref_id >= 2 ** 32:
+        raise RuntimeError(
+            f"payload ref_id {ref_id} exceeds u32 row encoding")
+    first = _bin_row_first(ip_version)
+    width = 16 if ip_version == 6 else 4
+    return (bytes([first]) + end_int.to_bytes(width, "big")
+            + struct.pack(">I", ref_id) + tail)
+
+
+def encode_row_inline(end_int: int, payload_bytes: bytes, *, ip_version: int,
+                      tail: bytes = b"",
+                      full_payload_bytes: "bytes | None" = None) -> bytes:
+    """二进制内联行(#1866 PR-3 I-P2):首字节 + end(定宽大端)
+    + 载荷长度(u16)+ 载荷(orjson 字节)+ 可推导字段尾部。载荷 +
+    尾部超 u16(65535)时回落 JSON 行(_encode_value_inline 同构):
+    回落行是 JSON,读侧不还原可推导字段,必须用**没剥过的**载荷
+    full_payload_bytes(给了就用;没给用 payload_bytes)——否则回落行
+    读回来丢了原串。布局见 ROW_* 常量组注释。"""
+    if len(payload_bytes) + len(tail) > 0xFFFF:
+        full = (full_payload_bytes if full_payload_bytes is not None
+                else payload_bytes)
+        return _encode_value_inline(end_int, full)
+    first = _bin_row_first(ip_version)
+    width = 16 if ip_version == 6 else 4
+    return (bytes([first]) + end_int.to_bytes(width, "big")
+            + struct.pack(">H", len(payload_bytes))
+            + payload_bytes + tail)
+
+
 # ── 行值布局(全仓唯一一份说明;#1866 PR-3 I-P1,ADR 0031 决策二)──
 # 行值首字节 = 版本号兼族标识:
 #   ``[`` (0x5B) = 现行 JSON 行 ``[end, 证据或引用号]``(end 为无符号整
@@ -746,7 +788,14 @@ def plens_path(base: Path) -> Path:
 # 字节 5/17B,同起点异长 CIDR 两条都存。旧 .rev=2 数据按 needs_convert
 # 版本戳腿判定不匹配 → 部署后全部族一次全量重建(ADR 0009 预期自愈,
 # 无迁移脚本;原始数据文件全程未动,哲学 1)。
-HARVEST_REV = 3
+# 4(#1866 PR-3,ADR 0031 决策二):行值改二进制(IP 行 = 首字节族标识
+# + end 定宽大端 + 载荷引用号 / 内联载荷,布局见 ROW_* 常量组注释)并
+# 剥可推导字段进行尾。旧 .rev=3 数据按 needs_convert 版本戳腿判定不匹
+# 配 → 部署后全部 IP 族一次全量重建(重建期间旧纪元照常答查询;部署
+# 注记见 doc/CHANGELOG.md)。同批兑付三笔「开了载入期过滤但没升版本戳」
+# 的挂账:#450 otx、#514 nerd_medconf、#641 ciarm——它们的赎回条件就
+# 是「下次升版本戳」(源文件注释已划账)。
+HARVEST_REV = 4
 # gen-2 兑付(issue #240 判例执行,2026-11-15):#239 tweetfeed 接入
 # infra_noise_filter 未 bump 的欠账,与 #347 reportedip 同款接入同批在
 # gen-2 到位(单调 +1:1→2)。存量族 .rev=1/缺失 = 不匹配 → 首跑一次
@@ -1343,17 +1392,21 @@ class LegacyWriteMode:
         return env, pidx_db, pay_db
 
     def put_batch(self, txn, batch, pidx_db, pay_db, next_id: int, *,
-                  sorted_input: bool = False) -> int:
+                  sorted_input: bool = False, ip_version: int = 4) -> int:
         """写完一批,返回 ref_id 分配器新值(字典化分支会推进)。
 
         sorted_input(#658 PR3b):调用方声明输入按键有序。本写法是
         writemap 随机插入,对键序不敏感,忽略该声明——参数只为与
         WriteMode 协议(两个实现经同一接缝可换)签名对齐。
+        ip_version(#1866 PR-3):行值首字节兼族标识,二进制行需要;
+        JSON 时代行格式族无关,此参缺省 4。批记录 = 五元组
+        (键, end_int, 载荷, 可推导尾部, 未剥载荷)——尾部/未剥载荷
+        由写库循环给(I-P3 起 _strip_derivable 产物;空尾 = b""/None)。
         """
         # 分支条件 pidx_db 非 None ⇔ intern_payloads(由 open 两个命名库
         # 同开同 None 保证),与搬出前的闭包变量同判。
         if pidx_db is not None:
-            for k, end_int, payload in batch:
+            for k, end_int, payload, tail, _full in batch:
                 # 字典化:payload 首见入典(pidx 反查 + payloads 本体),
                 # 已见则复用其 ref_id;写入值一律 encode_value_ref
                 # 编码(写侧无裸标量 evidence,天然隔离读侧判定)
@@ -1366,13 +1419,16 @@ class LegacyWriteMode:
                             db=pidx_db)
                     txn.put(pid, payload, db=pay_db)
                     next_id += 1
-                txn.put(k, encode_value_ref(
-                    end_int, int.from_bytes(pid, "big")))
+                txn.put(k, encode_row_ref(
+                    end_int, int.from_bytes(pid, "big"),
+                    ip_version=ip_version, tail=tail))
         else:
             # 不字典化(#658):证据内联进主库值,pidx 随机序
             # 反查树零写入;键序插入使写盘 ≈ 产物(放大 ≈ 1)。
-            for k, end_int, payload in batch:
-                txn.put(k, _encode_value_inline(end_int, payload))
+            for k, end_int, payload, tail, full in batch:
+                txn.put(k, encode_row_inline(
+                    end_int, payload, ip_version=ip_version,
+                    tail=tail, full_payload_bytes=full))
         return next_id
 
     def sync(self, env) -> None:
@@ -1494,10 +1550,12 @@ class BatchedWriteMode:
             txn.put(k, val)
 
     def put_batch(self, txn, batch, pidx_db, pay_db, next_id: int, *,
-                  sorted_input: bool = False) -> int:
-        """写完一批,返回 ref_id 分配器新值(字典化分支会推进)。"""
+                  sorted_input: bool = False, ip_version: int = 4) -> int:
+        """写完一批,返回 ref_id 分配器新值(字典化分支会推进)。
+        批记录与 ip_version 参的形状见 LegacyWriteMode.put_batch
+        (#1866 PR-3 起两实现同形)。"""
         if pidx_db is not None:
-            for k, end_int, payload in batch:
+            for k, end_int, payload, tail, _full in batch:
                 hit = txn.get(_pidx_key(payload), db=pidx_db)
                 if hit is not None and hit[8:] == payload:
                     pid = hit[:8]
@@ -1507,13 +1565,16 @@ class BatchedWriteMode:
                             db=pidx_db)          # 反查树乱序:普通 put
                     txn.put(pid, payload, db=pay_db)
                     next_id += 1
-                self._put_main(txn, k, encode_value_ref(
-                    end_int, int.from_bytes(pid, "big")), sorted_input)
+                self._put_main(txn, k, encode_row_ref(
+                    end_int, int.from_bytes(pid, "big"),
+                    ip_version=ip_version, tail=tail), sorted_input)
         else:
             # 不字典化(#658):证据内联进主库值;有序声明时走追加。
-            for k, end_int, payload in batch:
+            for k, end_int, payload, tail, full in batch:
                 self._put_main(txn, k,
-                               _encode_value_inline(end_int, payload),
+                               encode_row_inline(
+                                   end_int, payload, ip_version=ip_version,
+                                   tail=tail, full_payload_bytes=full),
                                sorted_input)
         return next_id
 
@@ -1712,11 +1773,12 @@ class _Lane:
                  "pidx_db", "pay_db", "intern_payloads", "batch", "next_id",
                  "n", "cov", "track_cov", "ip_version", "key_enc",
                  "plens_seen", "disjoint_ok", "max_end", "companions",
-                 "records_sorted")
+                 "records_sorted", "derivable_fields")
 
     def __init__(self, mode, base: Path, *, ip_version: int,
                  intern_payloads: bool, map_size: "int | None" = None,
-                 track_cov: bool = False, records_sorted: bool = False):
+                 track_cov: bool = False, records_sorted: bool = False,
+                 derivable_fields: tuple = ()):
         if ip_version not in (4, 6):
             raise ValueError(f"ip_version must be 4 or 6, got {ip_version!r}")
         self.mode = mode
@@ -1726,6 +1788,9 @@ class _Lane:
         self.track_cov = track_cov        # covered=Auto ⇒ 写库循环内统计覆盖数
         self.companions = []
         self.records_sorted = records_sorted   # #658 PR3b:透传 put_batch 的 sorted_input
+        # 可推导字段名(#1866 PR-3;I-P2 先接线,I-P3 起写库循环经
+        # _strip_derivable 消费 —— 空元组 = 今天行为,载荷不剥不置尾)。
+        self.derivable_fields = derivable_fields
         self.epoch = next_epoch(base)
         self.target = env_dir(base, self.epoch)
         self.staging = base.parent / f"{self.target.name}.new.{os.getpid()}"
@@ -1751,8 +1816,11 @@ class _Lane:
         self.disjoint_ok = True
         self.max_end = -1
 
-    def add(self, net, payload: bytes) -> None:
-        """一条已解析记录入批(net = IPv4/IPv6Network,payload = 载荷字节)。"""
+    def add(self, net, payload: bytes, tail: bytes = b"",
+            full_payload_bytes: "bytes | None" = None) -> None:
+        """一条已解析记录入批(net = IPv4/IPv6Network,payload = 载荷字节;
+        tail / full_payload_bytes = 可推导字段尾部与未剥载荷,#1866 PR-3
+        I-P3 起由写库循环给,缺省 = 不剥不置尾)。"""
         if self.track_cov:
             if self.ip_version == 6:
                 self.cov += 1             # count-as-1 (与 covered_ip_count(v6) 同构)
@@ -1769,7 +1837,8 @@ class _Lane:
         # 的绊线已删(#575 步 2,grill Q5,2026-10-11):新键格式下不再
         # 丢失,WARNING 会刷屏,scripts/audit_same_start.py 降级为信息性
         # 盘点、退出码恒 0。
-        self.batch.append((self.key_enc(s, net.prefixlen), e, payload))
+        self.batch.append((self.key_enc(s, net.prefixlen), e, payload,
+                           tail, full_payload_bytes))
         self.plens_seen.add(net.prefixlen)
         self.n += 1
 
@@ -1779,7 +1848,8 @@ class _Lane:
                 with self.env.begin(write=True) as txn:
                     self.next_id = self.mode.put_batch(
                         txn, self.batch, self.pidx_db, self.pay_db,
-                        self.next_id, sorted_input=self.records_sorted)
+                        self.next_id, sorted_input=self.records_sorted,
+                        ip_version=self.ip_version)
                 self.batch = []
             except lmdb.MapFullError:
                 self.env.set_mapsize(self.env.info()["map_size"] * 2)
@@ -2146,7 +2216,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                  records_sorted: bool = False,
                  raw_files: "Callable[[], list[Path]] | None" = None,
                  raw_sig0: tuple | None = None,
-                 source_name: "str | None" = None) -> int:
+                 source_name: "str | None" = None,
+                 derivable_fields: tuple = ()) -> int:
     """Stream-build a fresh epoch env, then atomically swap via ptr.
 
     Commit order (crash invariant): rename closed env dir → sidecars (staged
@@ -2191,11 +2262,13 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     v4 主族永不传,守卫保持严格(feed 改格式仍拒绝空重建)。
 
     intern_payloads:字典化开关(缺省 True = 现状)。True:载荷首见入
-    payloads 值字典(pidx 反查 + payloads 本体),主库值 [end, ref_id],
+    payloads 值字典(pidx 反查 + payloads 本体),主库值为字典化行(引
+    用号;#1866 PR-3 起写二进制行,布局见 ROW_* 常量组注释),
     提交前 drop pidx,读侧经 resolve_evidence 解引用。False(#658):
     pidx/payloads 两个命名库**一个都不打开**(打开即留命名库描述符键,
-    .count 与逐键对拍都会差 1),主库值直接写 [end, evidence] 内联
-    证据;读侧 encode_value/resolve_evidence/lookup 双形态兼容,零改动。
+    .count 与逐键对拍都会差 1),主库值直接写内联行(#1866 PR-3 起
+    二进制;旧格式对照 = _encode_value_inline 的 JSON 行;布局见
+    ROW_* 常量组注释)内联;读侧 encode_value/resolve_evidence/lookup 双形态兼容,零改动。
     哪些源关:由底座属性 SourceBase.intern_payloads(_base.py,含门槛
     与代价口径)与名册规则(离线体检
     backend/tests/sources/test_dedup_ratio_inline_gate.py)决定——
@@ -2271,7 +2344,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     lane = _Lane(mode, base, ip_version=ip_version,
                  intern_payloads=intern_payloads, map_size=map_size,
                  track_cov=covered is Auto,   # 单族一遍 = 一个 lane(#658 PR3c)
-                 records_sorted=records_sorted)   # #658 PR3b:有序声明入 lane
+                 records_sorted=records_sorted,   # #658 PR3b:有序声明入 lane
+                 derivable_fields=derivable_fields)   # #1866 PR-3:I-P3 剥字段用
     # 无 __len__ 的流式 records(mmdb 迭代等):total 未知时用调用方的
     # 上一轮计数估计(total_est,刷新场景下极准);仍无则 0(UI --%)。
     total = len(records) if hasattr(records, "__len__") else total_est
@@ -2352,6 +2426,7 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                         write_mode: "WriteMode | None" = None,
                         records_sorted: bool = False,
                         source_name: "str | None" = None,
+                        derivable_fields: tuple = (),
                         ) -> tuple[int, int]:
     """One records source → both family envs (spec §3).
 
@@ -2414,6 +2489,7 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
             intern_payloads=intern_payloads, stage=stage,
             write_mode=write_mode,             # #658 PR3b 透传一遍分流
             records_sorted=records_sorted,     # #658 PR3b 透传一遍分流
+            derivable_fields=derivable_fields, # #1866 PR-3 透传一遍分流
             source_name=source_name,           # #898 修批 P2-1:源名透传 ndjson
             raw=raw, raw_files=raw_files, raw_sig0=raw_sig0)
     if callable(records):
@@ -2436,6 +2512,7 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           intern_payloads=intern_payloads, stage=stage,
                           write_mode=write_mode,             # #658 PR3b 透传两腿
                           records_sorted=records_sorted,     # #658 PR3b 透传两腿
+                          derivable_fields=derivable_fields, # #1866 PR-3 透传两腿
                           source_name=source_name,           # #898 修批 P2-1
                           raw=raw,                       # #669 混代守卫透传
                           raw_files=raw_files,           # #675 目录清单透传
@@ -2458,6 +2535,7 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           intern_payloads=intern_payloads, stage=stage,
                           write_mode=write_mode,             # #658 PR3b 透传两腿
                           records_sorted=records_sorted,     # #658 PR3b 透传两腿
+                          derivable_fields=derivable_fields, # #1866 PR-3 透传两腿
                           source_name=source_name,           # #898 修批 P2-1
                           raw=raw,                       # #669 混代守卫透传
                           raw_files=raw_files,           # #675 目录清单透传
@@ -2472,6 +2550,7 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
                            write_mode: "WriteMode | None" = None,
                            records_sorted: bool = False,
                            source_name: "str | None" = None,
+                           derivable_fields: tuple = (),
                            raw, raw_files, raw_sig0) -> tuple[int, int]:
     """两族一遍分流(#658 PR3c,设计草案 658-第三张定稿 §5)。
 
@@ -2507,10 +2586,12 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
         records = records()
     lane4 = _Lane(mode, v4_base, ip_version=4,
                   intern_payloads=intern_payloads, track_cov=covered4 is Auto,
-                  records_sorted=records_sorted)   # #658 PR3b
+                  records_sorted=records_sorted,   # #658 PR3b
+                  derivable_fields=derivable_fields)   # #1866 PR-3:I-P3 剥字段用
     lane6 = _Lane(mode, v6_base, ip_version=6,
                   intern_payloads=intern_payloads, track_cov=covered6 is Auto,
-                  records_sorted=records_sorted)   # #658 PR3b
+                  records_sorted=records_sorted,   # #658 PR3b
+                  derivable_fields=derivable_fields)   # #1866 PR-3:I-P3 剥字段用
     lane4.companions.append(lane6)   # 构建段任一 lane 中止,兄弟一起善后
     lane6.companions.append(lane4)
     total = len(records) if hasattr(records, "__len__") else total_est
@@ -2632,6 +2713,10 @@ def commit_dual_family(owner, records, *,
             f"owner {type(owner).__name__}.rebuild_write_mode must be "
             f"'legacy' or 'batched', got {wm_name!r}")
     records_sorted = bool(getattr(owner, "records_sorted", False))
+    # #1866 PR-3:可推导字段名同从 owner 属性读(与 intern_payloads /
+    # rebuild_write_mode / records_sorted 同一读法;I-P2 只接线,I-P3 起
+    # 写库循环消费)。
+    derivable_fields = tuple(getattr(owner, "derivable_fields", ()) or ())
     auto4, auto6 = cov4 is Auto, cov6 is Auto
     n4, n6 = rebuild_dual_family(
         records, owner._lmdb_base, owner._lmdb6_base,
@@ -2647,6 +2732,7 @@ def commit_dual_family(owner, records, *,
         intern_payloads=intern_payloads,
         write_mode=write_mode,          # #658 PR3b:写法从 owner 属性选
         records_sorted=records_sorted,  # #658 PR3b:有序声明从 owner 属性读
+        derivable_fields=derivable_fields,  # #1866 PR-3:同从 owner 属性读
         raw=owner._path,      # 族级增量:raw 已收敛的族跳过(两基类契约 _path=原始数据)
         raw_files=owner._data_files,   # #675:目录型源清单钩子,目录签名之尺
         raw_sig0=raw_sig0)             # 返工必改 1:源侧读前预取签名透传
