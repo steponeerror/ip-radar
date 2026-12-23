@@ -12,7 +12,11 @@
 - 代戳 .rev 在 .count 之后、.ptr 之前盖,内容是 KEYS_FORMAT_REV(T11);
 - 第二遍 orjson 解析失败的证据 = 整源重建失败并报收割序号,不静默写
   格式 1、不跳行(#1883 评审 P2-5,与「模板缺号必炸」同口径);
-  失败不落 `.rev` / `.count`,已落的旧纪元原样保留(#1883 二评 P2-3)。
+  失败不落 `.rev` / `.count`,已落的旧纪元原样保留(#1883 二评 P2-3);
+- 非有限浮点(NaN / ±Infinity)第一遍就地拒:格式 1 与格式 2 同一句
+  报错,带收割序号与坏值种类(#1890,丙档代裁);格式 2 第二遍解析
+  失败的报文附模板注脚;模板查号失败的报文不再误诊为 bug,带坏值
+  描述(64 位外整数)。
 """
 import json
 import os
@@ -317,9 +321,8 @@ def test_template_missing_on_second_pass_fails_with_ordinal(tmp_path):
     try:
         with pytest.raises(
                 RuntimeError,
-                match=r"template id missing on second pass "
-                      r"\(first/second pass disagree — bug\): "
-                      r"record #\d+"):
+                match=r"template lookup failed .*record #\d+ "
+                      r"\(bucket [0-9a-f]{2}\)"):
             _strkeys._write_sorted_buckets(env, buckets, value_format=2,
                                            template_ids={})
         assert env.stat()["entries"] == 0
@@ -343,7 +346,9 @@ def test_orjson_unparsable_evidence_fails_whole_source(tmp_path):
                 "marker": shared, "score": float("nan")})  # json.dumps 写
                                                            # NaN,orjson 拒
     src = _FakeSrc(tmp_path, rows)
-    with pytest.raises(RuntimeError, match="could not parse evidence JSON"):
+    with pytest.raises(RuntimeError,
+                       match=r"non-finite float in evidence JSON .*"
+                             r"record #0 .*NaN at evidence\.score"):
         _strkeys.stage_keys(src)
     assert [p.name for p in tmp_path.iterdir() if ".new." in p.name] == []
     assert not _db.ptr_path(_strkeys.keys_base(src)).exists()
@@ -370,7 +375,9 @@ def test_orjson_failure_preserves_old_epoch(tmp_path):
               {"classification_type": "bot", "verdict": "malicious",
                "marker": shared, "score": float("nan")})
     src = _FakeSrc(tmp_path, bad)
-    with pytest.raises(RuntimeError, match="could not parse evidence JSON"):
+    with pytest.raises(RuntimeError,
+                       match=r"non-finite float in evidence JSON .*"
+                             r"record #0 .*NaN"):
         _strkeys.stage_keys(src)
     assert _db.read_ptr(base) == old_epoch
     assert int(_db.count_path(base).read_text().strip()) == old_count
@@ -381,5 +388,116 @@ def test_orjson_failure_preserves_old_epoch(tmp_path):
         rows_ = _main_rows(env)
         assert len(rows_) == 200
         assert all(v[:1] == b"\x01" for _k, v in rows_)
+    finally:
+        env.close()
+
+
+def test_format1_nonfinite_rejected_same_message(tmp_path):
+    """#1890(丙档代裁,2026-12-23):格式 1 写入路径遇到非有限浮点同样
+    拒——旧况是 json.dumps 把 NaN 静默存进键库还能读出。同一假源去掉
+    坏值判回格式 1(先证 value_format == 1),加一行 NaN 后 stage_keys
+    报错与格式 2 同一句:带收割序号与坏值种类;暂存无残渣、.ptr 不落。
+    整源连同 IP 腿不重建(#1883 P2-5:不丢行、不清洗)。"""
+    marker_base = "distinct"
+    good = [(f"k{i}.example",
+             {"classification_type": "bot", "verdict": "malicious",
+              "marker": f"{marker_base}-{i}"}) for i in range(50)]
+    src = _FakeSrc(tmp_path, good)
+    staged = _strkeys.stage_keys(src)
+    assert staged.value_format == 1
+    _db.drop_staging(staged.base)
+
+    bad = list(good)
+    bad[3] = ("k3.example",
+              {"classification_type": "bot", "verdict": "malicious",
+               "marker": f"{marker_base}-3", "score": float("nan")})
+    src = _FakeSrc(tmp_path, bad)
+    with pytest.raises(RuntimeError,
+                       match=r"non-finite float in evidence JSON .*"
+                             r"record #3 .*NaN at evidence\.score"):
+        _strkeys.stage_keys(src)
+    assert [p.name for p in tmp_path.iterdir() if ".new." in p.name] == []
+    assert not _db.ptr_path(_strkeys.keys_base(src)).exists()
+
+
+@pytest.mark.parametrize("bad_value,kind", [
+    (float("inf"), "Infinity"),
+    (float("-inf"), "-Infinity"),
+])
+def test_format1_infinity_kinds_named(tmp_path, bad_value, kind):
+    """#1890:±Infinity 同 NaN 一句报错,值种类写明(Infinity /
+    -Infinity),字段路径带证据键名。"""
+    good = [(f"k{i}.example",
+             {"classification_type": "bot", "verdict": "malicious",
+              "marker": f"d-{i}"}) for i in range(50)]
+    bad = list(good)
+    bad[7] = ("k7.example",
+              {"classification_type": "bot", "verdict": "malicious",
+               "marker": "d-7", "score": bad_value})
+    src = _FakeSrc(tmp_path, bad)
+    with pytest.raises(RuntimeError,
+                       match=rf"record #7 .*{kind} at evidence\.score"):
+        _strkeys.stage_keys(src)
+
+
+def test_format2_second_pass_parse_failure_names_template(tmp_path):
+    """#1890:格式 2 第二遍解析失败(防御兜底:生产在第一遍已拦,此
+    分支用手工构造的桶记录触达)的报文 = 同一句 + 模板注脚,带收割
+    序号、桶号与坏值种类。"""
+    marker = "same-marker" * 24
+    value = json.dumps(
+        {"k": "k0.example",
+         "e": {"classification_type": "bot", "verdict": "malicious",
+               "marker": marker, "score": float("nan")}},
+        sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+    ).encode("utf-8")
+    digest = _strkeys._digest("k0.example")
+    buckets = tmp_path / "buckets"
+    buckets.mkdir()
+    for i in range(256):                  # 桶文件全集(_spill_buckets 同款)
+        (buckets / f"{i:02x}").touch()
+    with (buckets / f"{digest[0]:02x}").open("ab") as fh:
+        fh.write(_strkeys._BUCKET_HEAD.pack(len(value), 0, digest) + value)
+    env = lmdb.open(str(tmp_path / "d"), map_size=1 << 28, subdir=True,
+                    writemap=False, sync=False, metasync=False, max_dbs=1)
+    try:
+        with pytest.raises(
+                RuntimeError,
+                match=r"non-finite float in evidence JSON .*record #0 .*"
+                      r"NaN at evidence\.score .*template id unassigned"):
+            _strkeys._write_sorted_buckets(env, buckets, value_format=2,
+                                           template_ids={})
+        assert env.stat()["entries"] == 0
+    finally:
+        env.close()
+
+
+def test_template_missing_names_big_int_value(tmp_path):
+    """#1890:64 位外整数 orjson 照收、不拒,但格式 2 模板查号会因
+    重序列化分歧落空——报文不再误诊「bug」,带收割序号、桶号与坏值
+    描述(integer out of 64-bit range)。"""
+    marker = "same-marker" * 24
+    value = json.dumps(
+        {"k": "k0.example",
+         "e": {"classification_type": "bot", "verdict": "malicious",
+               "marker": marker, "score": 2 ** 70}},
+        sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+    ).encode("utf-8")
+    digest = _strkeys._digest("k0.example")
+    buckets = tmp_path / "buckets"
+    buckets.mkdir()
+    for i in range(256):                  # 桶文件全集(_spill_buckets 同款)
+        (buckets / f"{i:02x}").touch()
+    with (buckets / f"{digest[0]:02x}").open("ab") as fh:
+        fh.write(_strkeys._BUCKET_HEAD.pack(len(value), 0, digest) + value)
+    env = lmdb.open(str(tmp_path / "d"), map_size=1 << 28, subdir=True,
+                    writemap=False, sync=False, metasync=False, max_dbs=1)
+    try:
+        with pytest.raises(
+                RuntimeError,
+                match=r"template lookup failed .*record #0 .*"
+                      r"integer beyond 64-bit range .*at evidence\.score"):
+            _strkeys._write_sorted_buckets(env, buckets, value_format=2,
+                                           template_ids={})
     finally:
         env.close()

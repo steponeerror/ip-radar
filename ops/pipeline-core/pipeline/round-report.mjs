@@ -287,10 +287,16 @@ export function conclusion3Tier({ type, dir, stages }) {
       return { tier: TIER_LOOK, why: `有新事等你过目:${parts.join("、")}。` };
     }
     const rows = CONCLUSION_SOURCES["02-verify-suppressed.json"].suppressed ?? [];
+    // #1897 回修(P2-5):API key 功能被关(#1892 事故面)在手上就是新事,结论档
+    // 至少降「看一眼」,不随空信号面落「不用管」。
+    const akDisabled = j(path.join(dir, "01-probe-summary.json"))?.api_keys?.disabled === true;
     const allInFlight = rows.length > 0 && rows.every((s) => (s.in_flight_items ?? []).length > 0);
-    const tail = rows.length > 0
+    const tail = akDisabled
+      ? "API key 功能被关(鉴权探针 503),详见「要你看的事」"
+      : rows.length > 0
       ? `这轮没有需要你看的新事;${rows.length} 条信号都是老问题,${allInFlight ? "已挂在处理中的工单里" : "已按规则降权留痕"}`
       : "这轮没有信号";
+    if (akDisabled) return { tier: TIER_LOOK, why: `${tail}。` };
     return { tier: TIER_IGNORE, why: `${tail}。` };
   }
   // discover(spec §3 所有者裁:有排队候选 = 要你裁,一个都没有 = 不用管)
@@ -358,6 +364,14 @@ function healthToLookAt(dir) {
     // S-5:one_line 用 ||(steps.mjs 兜底是空串,?? 接不住 → 出「source: → 开新工单」)
     lines.push(`- 工单动作:${r.source ?? "?"}:${r.one_line || "?"} → ${outcome} ${r.item_id ?? "?"} — 06-itemize-manifest.json`);
   }
+  // #1892:API key 功能被关(鉴权探针 503 = 2026-12-23 事故形态)要人当场看,进首段清单。
+  // #1897 回修(P2-4 + P0-1):探针换 /api/lookup/1.1.1.1 + junk key(/api/keys 不是路由);
+  // JWT 密钥句按手上的 jwt_p1 实况写,不再固定写「很可能没进容器」。
+  const ak = j(path.join(dir, "01-probe-summary.json"))?.api_keys;
+  if (ak?.disabled) {
+    const jc = ak.jwt_p1?.read_error ? "JWT 密钥计数读不了" : `容器 JWT 密钥计数 ${ak.jwt_p1?.count ?? "—"}`;
+    lines.push(`- API key 功能被关:/api/lookup 鉴权探针回 503(${jc};部署 override 丢失事故面)。 — 01-probe-summary.json`);
+  }
   return lines;
 }
 
@@ -399,6 +413,18 @@ function healthWhatChecked(dir) {
       const old = rl.oldest_at ? `(最老登记 ${rl.oldest_at})` : "";
       // #1141 措辞:判法已改「连着失败或首败超 24 小时」(键名 over_24h 不动,工单裁决 3)
       lines.push(`- 哈希留档落后(连着失败或超过 24 小时):${rl.over_24h.join("、")}${old}。 — 01-probe-summary.json`);
+    }
+    // #1892:API key 功能探针行(缺席工件不写 = 宁少算;disabled 的详情在「要你看的事」)
+    // #1897 回修(P0-1):探针已换 /api/lookup 鉴权面,措辞同步(401 = 鉴权门正常)
+    const ak = p.api_keys;
+    if (ak?.disabled) {
+      const jc = ak.jwt_p1?.read_error ? "JWT 密钥计数读不了" : `容器 JWT 密钥计数 ${ak.jwt_p1?.count ?? "—"}`;
+      lines.push(`- API key 功能被关:/api/lookup 鉴权探针回 503(${jc})。 — 01-probe-summary.json`);
+    } else if (ak && !ak.reachable) {
+      lines.push("- API key 探针没探到(站点不可达/超时),这轮不判关。 — 01-probe-summary.json");
+    } else if (ak) {
+      const jc = ak.jwt_p1?.read_error ? "JWT 密钥计数读不了" : `JWT 密钥计数 ${ak.jwt_p1?.count ?? "—"}`;
+      lines.push(`- API key 探针:/api/lookup 鉴权探针回 ${ak.http_status ?? "—"}(401 = 鉴权门正常),${jc}。 — 01-probe-summary.json`);
     }
   }
   const a = j(path.join(dir, "08-anchor-sweep.json"));

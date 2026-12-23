@@ -48,8 +48,16 @@ _log = _logging.getLogger(__name__)
 
 from ._classification import CLASSIFICATION_TYPES
 from ._evidence import ALL_KNOWN
+# 键归一函数(#1859 票 A):声明键名单的归一与基类同源,不抄第二份。
+from ._keys import normalize_domain, normalize_hash, normalize_url
 from ._sources._base import CsvSource, IpListSource
+from ._source_state import KEY_TYPES   # 闭集只写一处(#1371 decisions D2)
 from ._validate import metadata_problems as _metadata_problems
+
+# 声明键类型 → 归一函数(#1859 票 A;键名单逐行取词后按声明的唯一
+# 类型归一,不按值的长相猜——add-intel-source 技能键规则第 4 条)。
+_KEY_NORMALIZERS = {"domain": normalize_domain, "url": normalize_url,
+                    "hash": normalize_hash}
 
 # ── 闭集 ────────────────────────────────────────────────────────────
 
@@ -107,6 +115,9 @@ _TOP_KEYS = {
     "cidr_rows", "evidence", "republishes", "refresh_period_h",
     "honeypot_methodology", "single_timestamp_means", "fields",
     "classification_type", "verdict", "parser", "ip_list", "csv", "sample",
+    # #1859 票 A:键类型声明(#1371 KEY_TYPES 的子集,固定序;写了 =
+    # 这个源有键行)。词汇是公开接口(ADR 0030),拼写与取值不许自创。
+    "key_types",
 }
 _IP_LIST_KEYS = {"prefix", "split_on", "column", "strip_inline_comment",
                  "skip_lines"}
@@ -655,6 +666,37 @@ def _is_num(v) -> bool:
 
 # ── 校验(纯函数,不依赖注册表)──────────────────────────────────────
 
+def _key_types_problems(value) -> list[str]:
+    """key_types 取值规则(#1859 票 A),与 SourceBase.__init_subclass__
+    的守卫同款(对拍钉在 test_declarations_keys_list.py):必须是非空
+    列表、取值在 KEY_TYPES 里、不重复、等于它在 domain → url → hash
+    固定序上的子序列。返回原因清单(空 = 合法);文案每条规则一行,
+    带字段名由 validate_declaration 的 err 统一拼。"""
+    if not isinstance(value, list):
+        return [f"要键类型列表,拿到 {value!r}"]
+    if not value:
+        return ["键类型列表不能为空(不声明键就整个键删掉)"]
+    out: list[str] = []
+    unknown = [t for t in value if t not in KEY_TYPES]
+    if unknown:
+        out.append("键类型取值越界(只许 domain/url/hash),"
+                   f"拿到 {unknown!r}")
+    if not unknown:
+        # 重复与顺序检查只在元素全是闭集里的字符串时做(可哈希、可排序)。
+        # 越界的元素(嵌套列表、整数)进集合或 sorted 会抛 TypeError,而
+        # _scan_data_yaml 不包异常——数据目录里别人的一份文件就能把启动
+        # 炸掉(#1859 评审 P1-1;同函数里 data_license / classification_type
+        # 修过同类问题)。越界已在上面报过,这里不再算。
+        dups = sorted({t for t in value if value.count(t) > 1})
+        if dups:
+            out.append(f"键类型重复: {', '.join(dups)}")
+        ordered = tuple(t for t in KEY_TYPES if t in value)
+        if not dups and tuple(value) != ordered:
+            out.append("键类型要按 domain → url → hash 固定序声明"
+                       f"(必须是其子序列),拿到 {value!r}")
+    return out
+
+
 def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset(),
                          known_filenames: frozenset[str] = frozenset(),
                          reliability_tiers: frozenset = frozenset(),
@@ -848,6 +890,21 @@ def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset()
         err("parser", "必填字段缺失")
     elif parser not in _PARSERS:
         err("parser", f"要 {'/'.join(_PARSERS)},拿到 {parser!r}")
+
+    # key_types(#1859 票 A):取值规则先报;再按解析器形状报两条:
+    # ip_list 键名单一次只许一个类型;csv 的键列要写 csv.keys 小节
+    # (票 B 落地前 csv + key_types 一律拒,防止人误以为已支持)。
+    if "key_types" in doc:
+        for p in _key_types_problems(doc["key_types"]):
+            err("key_types", p)
+        kt = doc["key_types"]
+        if isinstance(kt, list) and kt:
+            if parser == "ip_list" and len(kt) > 1:
+                err("key_types", f"parser=ip_list 的键名单一次只许一个"
+                                 f"类型,拿到 {kt!r}")
+            if parser == "csv":
+                err("key_types", "parser=csv 的键行要写 csv.keys 小节"
+                                 "(键列词汇还没落地,顶层 key_types 暂不收)")
 
     # 解析器选项
     ip_opts = doc.get("ip_list")
@@ -1228,40 +1285,104 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
 
 # ── 编译 ────────────────────────────────────────────────────────────
 
-def _compile_ip_list_parse(opts: dict | None):
-    """按 ip_list 选项生成 parse_raw;不设任何选项时返回 None =
-    沿用 IpListSource.parse_raw 缺省(逐字相同)。"""
-    if not opts:
+class _IpListParsePlan(_NamedTuple):
+    """_compile_ip_list_parse 的返回形状(#1859 票 A):token_of_line
+    = 一行取一个词(五步规则),parse_raw = 下载期整段解析,
+    harvest_keys = 建库期流式收割键行(仅带键名单编译)。"""
+    token_of_line: object
+    parse_raw: object
+    harvest_keys: object
+
+
+def _compile_ip_list_parse(opts: dict | None,
+                           key_type: str | None = None):
+    """按 ip_list 选项生成解析件;不设选项且不带键时返回 None =
+    沿用 IpListSource.parse_raw 缺省(逐字相同)。
+
+    带键名单(#1859 票 A:key_type 非 None)时三个闭包共享同一份
+    token_of_line——download 把取出的原词逐行落盘(IpListSource 契约
+    不变),harvest_keys 读回同一份文件再归一,样例对拍(
+    _sample_errors)用同一把尺,三处规则只写一份。键名单的 parse_raw
+    保留 csv 那条现成规则的名单版:一个词都归一不了 = 错误页,抛
+    RuntimeError,旧文件一字不动。"""
+    if not opts and key_type is None:
         return None
-    prefix = opts.get("prefix")
-    split_on = opts.get("split_on")
-    column = opts.get("column", 0)
-    inline_syms = tuple(opts.get("strip_inline_comment") or ())
-    skip = opts.get("skip_lines", 0)
+    prefix = (opts or {}).get("prefix")
+    split_on = (opts or {}).get("split_on")
+    column = (opts or {}).get("column", 0)
+    inline_syms = tuple((opts or {}).get("strip_inline_comment") or ())
+    skip = (opts or {}).get("skip_lines", 0)
+
+    def token_of_line(line: str):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            return None
+        if prefix is not None:
+            if not line.startswith(prefix):
+                return None
+            line = line[len(prefix):].strip()
+        if split_on is not None:
+            parts = line.split(split_on)
+            if column >= len(parts):
+                return None
+            line = parts[column].strip()
+        for sym in inline_syms:
+            if sym in line:
+                line = line.split(sym, 1)[0].strip()
+        return line or None
 
     def parse_raw(self, raw: bytes) -> list[str]:
         out: list[str] = []
+        kept = 0
+        normalize = _KEY_NORMALIZERS[key_type] if key_type else None
         for line in raw.decode(errors="ignore").splitlines()[skip:]:
-            line = line.strip()
-            if not line or line.startswith("#"):
+            tok = token_of_line(line)
+            if tok is None:
                 continue
-            if prefix is not None:
-                if not line.startswith(prefix):
-                    continue
-                line = line[len(prefix):].strip()
-            if split_on is not None:
-                parts = line.split(split_on)
-                if column >= len(parts):
-                    continue
-                line = parts[column].strip()
-            for sym in inline_syms:
-                if sym in line:
-                    line = line.split(sym, 1)[0].strip()
-            if line:
-                out.append(line)
+            if normalize is not None and normalize(tok) is not None:
+                kept += 1
+            out.append(tok)
+        if normalize is not None and kept == 0:
+            # 与 csv 的「zero rows kept」同一契约搬到名单这一路(#1859
+            # 票 A 细节 3):一个词都归一不了 = 错误页,不落盘。
+            raise RuntimeError(
+                f"{self.name}: zero keys kept from response (likely an "
+                "error page), not installing")
         return out
 
-    return parse_raw
+    if key_type is None:
+        # 不带键:行为与改前逐字相同(旧 parse_raw 逐字等价);
+        # token_of_line / harvest_keys 对 IP 名单无意义。
+        return _IpListParsePlan(token_of_line, parse_raw, None)
+
+    normalize = _KEY_NORMALIZERS[key_type]
+
+    def harvest_keys(self):
+        """流式读盘上文件(不调 parse_raw——那份带着零键拒落盘的判断,
+        那是下载期的事,#1859 票 A 细节 2);逐行取词 → 按声明的唯一
+        类型归一,归一失败的行计数 key_bad 后跳过,不抛;汇总日志放
+        finally,调用方提前止住也不丢。"""
+        accepted = key_bad = 0
+        try:
+            with open(self._path, "r", encoding="utf-8") as f:
+                for _ in range(skip):
+                    if not f.readline():
+                        break
+                for line in f:
+                    tok = token_of_line(line)
+                    if tok is None:
+                        continue
+                    canonical = normalize(tok)
+                    if canonical is None:
+                        key_bad += 1
+                        continue
+                    accepted += 1
+                    yield canonical, self._decl_key_evidence()
+        finally:
+            _log.info("declared key list harvest: source=%s accepted=%d "
+                      "key_bad=%d", self.name, accepted, key_bad)
+
+    return _IpListParsePlan(token_of_line, parse_raw, harvest_keys)
 
 
 def _compile_csv_parse(opts: dict):
@@ -1596,9 +1717,42 @@ def _compile(doc: dict, declared_in: str, path):
 
         attrs["get_insert_data"] = get_insert_data
     if doc["parser"] == "ip_list":
-        fn = _compile_ip_list_parse(doc.get("ip_list"))
-        if fn is not None:
-            attrs["parse_raw"] = fn
+        kt = doc.get("key_types") or []
+        plan = _compile_ip_list_parse(doc.get("ip_list"), kt[0] if kt else None)
+        if plan is not None:
+            attrs["parse_raw"] = plan.parse_raw
+        if kt:
+            # 带键名单(#1859 票 A):整份文件都是键,IP 库恒空 ——
+            # member_networks 覆写成空迭代(IP 腿 rebuild 零记录提交,
+            # 只键源守卫见 _strkeys.rebuild_with_keys)。
+            attrs["has_keys"] = True
+            attrs["key_types"] = (kt[0],)
+            attrs["ip_rows"] = False
+
+            def member_networks(self):
+                return iter(())
+
+            attrs["member_networks"] = member_networks
+
+            def _decl_key_evidence(self) -> dict:
+                # 与 get_insert_data 里那次 Evidence(...) 调用逐字同参;
+                # 不写 Evidence(**self.get_insert_data()):to_dict 会把
+                # native_types 改名成 _native_types,反过来喂构造函数
+                # 会炸(#1859 票 A 细节 1)。
+                from ._evidence import Evidence
+                return Evidence(
+                    classification_type=self.classification_type,
+                    verdict=self.verdict,
+                    reliability=self.reliability,
+                    **getattr(self, "_declared_evidence", {}),
+                ).to_dict()
+
+            attrs["_decl_key_evidence"] = _decl_key_evidence
+            attrs["harvest_keys"] = plan.harvest_keys
+            # 样例对拍的缝(_sample_errors 同一把尺,不经私有状态);
+            # staticmethod:token_of_line 不吃 self,别让它变绑方法。
+            attrs["_decl_token_of_line"] = staticmethod(plan.token_of_line)
+            attrs["_decl_key_normalize"] = staticmethod(_KEY_NORMALIZERS[kt[0]])
     else:
         opts = doc["csv"]
         parse_row, delim, skip_lines, header, col_refs = _compile_csv_parse(
@@ -1792,6 +1946,23 @@ def _sample_errors(doc: dict, path, cls) -> list[str]:
     sample = doc["sample"]
     data_dir = _Path(path).parent   # 只读用途;实例化不碰盘内容
     inst = cls(data_dir=data_dir)
+    if doc["parser"] == "ip_list" and doc.get("key_types"):
+        # 带键名单(#1859 票 A):逐行走 token_of_line + 同一个归一函数,
+        # 产出标准写法列表与 expect 整份比(顺序也算)。expect 每项必须
+        # 是字符串(校验器已拦非字符串,这里再对拍一次)。
+        skip = (doc.get("ip_list") or {}).get("skip_lines", 0)
+        got: list[str] = []
+        for line in sample["input"].splitlines()[skip:]:
+            tok = inst._decl_token_of_line(line)
+            if tok is None:
+                continue
+            canonical = inst._decl_key_normalize(tok)
+            if canonical is not None:
+                got.append(canonical)
+        want = sample["expect"]
+        if got != want:
+            return [f"sample: 键名单产出 {got!r} != expect {want!r}"]
+        return []
     if doc["parser"] == "ip_list":
         got = inst.parse_raw(sample["input"].encode("utf-8"))
         want = sample["expect"]
@@ -2543,6 +2714,11 @@ def _recompute_sample(doc: dict) -> tuple[str | None, str]:
     重算 sample.expect,只打印 sample 段(任务 §3.2)——通用的 YAML
     输出会把人写的注释全丢掉,所以不整份重打。返回 (文本, 错误)。"""
     import types
+    if doc.get("key_types"):
+        # R4 路 a(#1859 票 A):带键草稿的 expect 还不会重算,硬算会
+        # 缺键行,贴回去 --validate 必红。拒绝并指路,可逆。
+        return None, ("带键声明的 sample.expect 还不会重算,键行请手写,"
+                      "写法见 README「带域名 / URL / 文件哈希行的声明」")
     for key in ("csv", "verdict", "classification_type", "sample"):
         if key not in doc:
             return None, f"缺 {key} 段/键(补上再跑 --expect-for)"

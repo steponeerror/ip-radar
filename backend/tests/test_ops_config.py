@@ -15,7 +15,8 @@
   env 有 GH_TOKEN 时回 env 只读行 from="env"——Q18 先例;沿 TokenStatus 先例);响应/错误消息绝无完整 key;api_keys 空串/缺省 = 保持
   不改(无清除面);tool_keys 值非空校验(空串 422;槽闭集 {jina},PR3a);
 - 优先级链:配置 > 进程 effective env > models.mjs 缺省(env 兜底链不动);
-- 目录缓存 TTL:同窗两次 status 只 dump 一次;
+- 目录缓存 TTL:同窗两次 status 只 dump 一次;single-flight(冷窗并发只起
+  一个 dump,#1789)与失败兜底负缓存(TTL 30s,时钟经 catalog(now=) 注入);
 - 坏文件显式报错不静默(非法 JSON/非映射/字段非 str/api_keys 非映射 →
   RuntimeError → GET/PUT 500;无证据≠清白,不伪装成未配置);
 - admin 鉴权沿 P2/P3 _ADMIN_DEPS 惯例(匿名 401)。
@@ -29,6 +30,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -165,6 +168,26 @@ def test_catalog_timeout_expired_hits_fallback(cfg, ops_env, monkeypatch):
     assert st["catalog_source"] == "fallback"
 
 
+def test_catalog_negative_cache_counts_from_failure_not_from_start(cfg, ops_env, monkeypatch):
+    """负缓存从失败那一刻起算(PR #1903 评审 P1-1):假 dump 睡 0.3 秒后超时,
+    负缓存 TTL 调到 0.2 秒;失败后 0.25 秒再来一查必须命中负缓存、不起第二个
+    dump。旧实现拿进锁前的时刻当起点 → 写入即过期 → 第二个 dump(此断言红)。"""
+    calls = []
+
+    def fake_run(*args, **kwargs):
+        calls.append(1)
+        time.sleep(0.3)
+        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(cfg.subprocess, "run", fake_run)
+    t0 = 1000.0
+    data, source = cfg.catalog(now=t0, fallback_ttl=0.2)  # 参数缝,不 patch 私名(#557)
+    assert source == "fallback" and len(calls) == 1
+    data, source = cfg.catalog(now=t0 + 0.25, fallback_ttl=0.2)
+    assert source == "fallback" and data == _fallback_shape(FALLBACK_CATALOG)
+    assert len(calls) == 1  # 命中负缓存:失败后 0.25 秒 < 0.3 秒起点偏移 + TTL 之外
+
+
 def test_catalog_timeout_value_passed_to_subprocess(cfg, ops_env, monkeypatch):
     """旋钮真被 catalog() 消费(#1775,评审 P1-1):env 设 45 → 传给
     subprocess.run 的 timeout 就是 45.0(接线证据;旧硬编码 15.0 时代此断言红)。
@@ -182,6 +205,116 @@ def test_catalog_timeout_value_passed_to_subprocess(cfg, ops_env, monkeypatch):
     assert seen["timeout"] == 45.0
     assert source == "dynamic"
     assert data == FAKE_CATALOG
+
+
+# ── #1789:冷窗口 single-flight + 兜底负缓存 ──────────────────────────
+
+
+def test_catalog_single_flight_concurrent_calls_one_dump(cfg, ops_env, tmp_path, monkeypatch):
+    """冷窗口 N 路并发 catalog() 只起 1 个 dump 子进程、N 路拿到同一份结果
+    (#1789):假 dump 会睡 0.5s(模拟慢盘冷读);single-flight = 锁护到
+    subprocess.run 之后,并发跟随者等首个结果、命中暖缓存。"""
+    script = tmp_path / "slow-catalog.py"
+    script.write_text(
+        "import time, sys\n"
+        "open(sys.argv[1], 'a').write('x')\n"
+        "time.sleep(0.5)\n"
+        f"print({json.dumps(json.dumps(FAKE_CATALOG))})\n", encoding="utf-8")
+    hits = tmp_path / "catalog-hits"
+    monkeypatch.setenv("IP_RADAR_OPS_CATALOG_CMD", f"{sys.executable} {script} {hits}")
+    results: list = []
+
+    def call():
+        results.append(cfg.catalog())
+
+    gate = threading.Barrier(8)  # 8 路真相遇(评审 P2-1:不靠时序碰运气)
+
+    def call_gated():
+        gate.wait(timeout=10)
+        call()
+
+    threads = [threading.Thread(target=call_gated) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert hits.read_text(encoding="utf-8") == "x"  # 只调起 1 个子进程
+    assert results == [(FAKE_CATALOG, "dynamic")] * 8  # 同一份结果
+
+
+def test_catalog_followers_get_fallback_after_first_fails(cfg, ops_env, monkeypatch):
+    """首个调用方失败后,锁上排队的跟随者拿到兜底、不起 dump(评审 P2-1):
+    假 dump 睡 0.2s 后抛 OSError;3 路在 barrier 相遇,只起 1 个 dump、3 路
+    都是 fallback。"""
+    calls = []
+
+    def fake_run(*args, **kwargs):
+        calls.append(1)
+        time.sleep(0.2)
+        raise OSError("disk")
+
+    monkeypatch.setattr(cfg.subprocess, "run", fake_run)
+    results: list = []
+    gate = threading.Barrier(3)
+
+    def call():
+        gate.wait(timeout=10)
+        results.append(cfg.catalog())
+
+    threads = [threading.Thread(target=call) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(calls) == 1
+    assert all(src == "fallback" for _, src in results) and len(results) == 3
+
+
+def test_catalog_uncaught_exception_releases_lock(cfg, ops_env, monkeypatch):
+    """首个调用方抛未捕获异常(非 OSError/SubprocessError/ValueError)后锁已
+    释放、下一路能继续(评审 P2-1):第一路 RuntimeError 穿出 with 放锁;
+    第二路 dump 成功走动态。"""
+    state = {"boom": True}
+
+    def fake_run(*args, **kwargs):
+        if state["boom"]:
+            raise RuntimeError("boom")
+        return subprocess.CompletedProcess(args[0], returncode=0,
+                                           stdout=json.dumps(FAKE_CATALOG))
+
+    monkeypatch.setattr(cfg.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError):
+        cfg.catalog()
+    state["boom"] = False
+    data, source = cfg.catalog()
+    assert source == "dynamic" and data == FAKE_CATALOG
+
+
+def test_catalog_failure_negative_cache_retries_after_ttl(cfg, ops_env, tmp_path, monkeypatch):
+    """dump 失败的兜底结果进负缓存(TTL 30s,#1789):窗内再调不起子进程
+    (PUT 校验门经 catalog() 同吃负缓存);过 TTL 后重试。时钟经 catalog()
+    的 now 参数注入(测试缝,缺省 None = time.monotonic(),生产行为不变;
+    不 patch 私名,patch 基线不涨)。"""
+    script = tmp_path / "fail-catalog.py"
+    script.write_text(
+        "import sys\n"
+        "open(sys.argv[1], 'a').write('x')\n"
+        "sys.exit(3)\n", encoding="utf-8")
+    hits = tmp_path / "catalog-hits"
+    monkeypatch.setenv("IP_RADAR_OPS_CATALOG_CMD", f"{sys.executable} {script} {hits}")
+    t0 = time.monotonic()
+    cat, src = cfg.catalog(now=t0)
+    assert (cat, src) == (_fallback_shape(FALLBACK_CATALOG), "fallback")
+    assert hits.read_text(encoding="utf-8") == "x"
+    # 30 秒窗内:不再起子进程;PUT(update→catalog)路径行为不变、同吃负缓存
+    # (update 走真实时钟,此刻 ≈ t0,仍在窗内)
+    assert cfg.catalog(now=t0 + 29.9)[1] == "fallback"
+    assert hits.read_text(encoding="utf-8") == "x"
+    cfg.update(model_health="glm-5.4")
+    assert hits.read_text(encoding="utf-8") == "x"
+    # 过 TTL:重试(又起一个子进程)
+    assert cfg.catalog(now=t0 + 30.5)[1] == "fallback"
+    assert hits.read_text(encoding="utf-8") == "xx"
 
 
 def test_update_qualified_and_bare_roundtrip(cfg, ops_env, fake_catalog):
