@@ -43,22 +43,20 @@ mem_ticket = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mem_ticket)
 
 # 清单冻结基线(2026-12-23 所有者裁,rulings.md 第三轮 Q1,#1864):
-# 九行,口径 = 实测峰值(VmHWM,#1865 第②步合入后重测,pool-table-1868;
+# 八行(iptoasn 行随 #1845 撤源出列),口径 = 实测峰值(VmHWM,#1865 第②步合入后重测,pool-table-1868;
 # 上浮 5% 向上取整。新增一行 = 所有者裁决一个新源进限额表(SOURCE-ADMISSION §1.7「合并前量内存」;
 # #1884 批条文);新增越线源不许走这里——走 SOURCE-ADMISSION 准入;
 # 存量源修好后把行删掉或调低(只许变小)。测试常数与 LIMITS 同批可改,
 # 改动须带裁决出处。
 _FROZEN_KEYS: frozenset[str] = frozenset({
     "dbip_city", "phishdestroy", "phishing_database", "smet_nrd",
-    "iptoasn", "geolite_city", "urlhaus", "rir_org",
-    "sapics_origin_asn",
+    "geolite_city", "urlhaus", "rir_org", "sapics_origin_asn",
 })
 _FROZEN_MAX: dict[str, int] = {
     "dbip_city": 1554,
     "phishdestroy": 1344,
     "phishing_database": 1305,
     "smet_nrd": 1294,
-    "iptoasn": 1022,
     "geolite_city": 842,
     "urlhaus": 549,
     "rir_org": 543,
@@ -81,10 +79,10 @@ def test_limits_no_new_rows():
 
 
 def test_limits_row_count():
-    """钉行数:当前口径正好九行(rulings 第三轮 Q1,#1864;rir_org 第八行
+    """钉行数:当前口径正好八行(rulings 第三轮 Q1,#1864;rir_org 第八行
     按 12-23 全路径读数同批加;sapics_origin_asn 第九行按所有者 2026-12-23
-    Q17 裁、rulings-add-sources-20261223.md);再加行须同批改这里的基线并带
-    裁决出处。"""
+    Q17 裁、rulings-add-sources-20261223.md;iptoasn 行随 #1845 撤源出列
+    ——撤源减行同批改这里的基线);再加行须同批改这里的基线并带裁决出处。"""
     assert len(mem_ticket.LIMITS) == len(_FROZEN_KEYS)
 
 

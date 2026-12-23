@@ -6,7 +6,7 @@ import ipdb._merge as m
 import ipdb._registry as r
 
 OLD_CATEGORIES = {
-    "ipinfo_lite": "geo_asn", "iptoasn": "geo_asn", "cn_isp": "geo_asn",
+    "ipinfo_lite": "geo_asn", "cn_isp": "geo_asn",   # iptoasn 随 #1845 撤源出列
     "geolite_city": "geo_asn",
     "threatfox": "threat", "otx": "threat", "otx_subscribed": "threat", "spamhaus": "threat",
     "blocklist_de": "threat", "emerging_threats": "threat", "ipsum": "threat",
@@ -84,7 +84,7 @@ OLD_CATEGORIES = {
     "threatdefence": "threat",       # #1456
 }
 OLD_RELIABILITY = {
-    "ipinfo_lite": 0.95, "iptoasn": 0.90, "cn_isp": 0.85, "geolite_city": 0.85,
+    "ipinfo_lite": 0.95, "cn_isp": 0.85, "geolite_city": 0.85,   # iptoasn 0.90 随 #1845 撤源出列
     "ip2proxy": 0.80, "tor_exits": 0.95, "x4bnet_vpn": 0.70, "ipsum": 0.55,
     "firehol": 0.50, "spamhaus": 0.90, "threatfox": 0.85, "blocklist_de": 0.65,
     "emerging_threats": 0.85, "otx": 0.55, "otx_subscribed": 0.6, "abuseipdb": 0.65,

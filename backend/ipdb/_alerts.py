@@ -630,8 +630,8 @@ def content_stall_threshold_h(stale_days: int,
     容忍窗口(content_stall_days,写在源文件里)直接用声明值×24——
     允许收紧也允许放宽(design-1677 §3「声明值小于缺省也照声明」);
     上面的 21 / 36500 只是示例值——逐源声明经所有者裁(2026-12-21 现状:
-    iptoasn=21 已随 #1744 合入;cdn_edges=60 / root_servers=180 由
-    #1677 声明,可撤可留)。
+    iptoasn=21 曾随 #1744 合入,源已随 #1845 撤出;cdn_edges=60 /
+    root_servers=180 由 #1677 声明,可撤可留)。
 
     函数内惰性 import _scheduler._period_of:顶层互导成环(同
     _registry.source_info 的 _alerts 惰性 import 缘由)。

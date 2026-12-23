@@ -354,7 +354,7 @@ Is it a static file you download once and load into LMDB?
 │      machine / per-row classification with non-trivial mapping (priority
 │      fallback, tag filtering — plain per-row columns fit CsvSource §2) /
 │      .mmdb binary input?
-│        → Source subclass         (threatfox, ip2proxy, otx, iptoasn…)
+│        → Source subclass         (threatfox, ip2proxy, otx, sapics_origin_asn…)
 │          implement download() (or at least override validate_content,
 │          #1164) + harvest() -> (cidr_str, Evidence) pairs;
 │          (validate_content takes a re-iterable line sequence since
@@ -379,8 +379,8 @@ many sub-lists → **directory source**.
 **Templates are real files, not skeletons** — pick by the criteria in
 `references/source-archetypes.md` §1–§3c, then read the cited exemplar
 end-to-end (each section names its 1–2 anchor files) and copy from it. For a
-new source the starting point is `iptoasn.py` (Source subclass — the canonical
-harvest template). `binarydefense.py` (IpListSource, 20 lines) and `ipsum.py`
+new source the starting point is `sapics_origin_asn.py` (Source subclass — the
+canonical harvest template; #1845 retired iptoasn, the former exemplar). `binarydefense.py` (IpListSource, 20 lines) and `ipsum.py`
 (CsvSource, 37 lines) predate the declaration route: read them to see what a
 declaration compiles into, but a new source of their shape goes Route A
 (upgrading one of those existing sources is a different job — §3b / §3c

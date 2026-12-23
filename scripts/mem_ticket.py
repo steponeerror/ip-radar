@@ -143,9 +143,7 @@ LIMITS: dict[str, int] = {
     "phishing_database": 1305,
     # smet_nrd:VmHWM 峰 1232 MB(#1868 第七轮)
     "smet_nrd": 1294,
-    # iptoasn:VmHWM 峰 973 MB(12-23 密采复测;原 0.5s 读数 700 漏短峰;
-    # 全路径未量)
-    "iptoasn": 1022,
+    # iptoasn 行随 #1845 撤源出列(原 1022 = 峰 973 上浮 5%)
     # geolite_city:VmHWM 峰 801 MB(量具修好之前量的,还没重测)
     "geolite_city": 842,
     # urlhaus:VmHWM 峰 522 MB(urlhaus-after-step2.md 三次 521/500/522,

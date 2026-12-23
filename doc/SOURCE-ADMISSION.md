@@ -203,10 +203,11 @@
   各有自己的线(2026-12-23 所有者裁,rulings 第三轮 Q1,#1864:
   每行 = 实测峰值 VmHWM 上浮 5% 向上取整;不 +1 MB 是因为同日 urlhaus
   三次 500 / 521 / 522、数据每天在长,+1 MB 会误拒),超各自线才拒
-  (退出码 4),不再是统一 500**。现表九行,对应实测峰值 VmHWM
+  (退出码 4),不再是统一 500**。现表八行(iptoasn 行随 #1845 撤源
+  出列,原 973 / 线 1022),对应实测峰值 VmHWM
   (#1868 第七轮重测后,K3′ 照量照记只进台账):dbip_city 1480(线
   1554)、phishdestroy 1280(线 1344)、phishing_database 1242(线
-  1305)、smet_nrd 1232(线 1294)、iptoasn 973(线 1022)、
+  1305)、smet_nrd 1232(线 1294)、
   geolite_city 801(线 842)、urlhaus 522(线 549)、rir_org 517(线
   543)。sapics_origin_asn 峰 833(线 875,所有者 2026-12-23 裁,
 rulings-add-sources-20261223.md Q17,合并前实跑
@@ -216,8 +217,8 @@ rulings-add-sources-20261223.md Q17,合并前实跑
   合入后 master 重测(两遍写键库使 VmHWM 大降:1684→1280、
   1764→1242、666→425;netapi_domains 落回线内移出本表);urlhaus 用
   urlhaus-after-step2.md 三次读数;geolite_city 为量具修好之前量的,
-  还没重测;iptoasn 为 12-23 密采复测(原 0.5s 读数 700 漏短峰);
-  dbip_city / iptoasn 只有重建段读数,全路径未量。rir_org 为 12-23 全路径
+  还没重测(iptoasn 为 12-23 密采复测 973、dbip_city 只有重建段读数,
+  两行现况照记;iptoasn 行已随 #1845 撤源出列)。rir_org 为 12-23 全路径
   密采(下载段三路上游超时、改读镜像原始件,解析与重建段照常;量具修好
   前的 738 作废),全池读数见文档仓
   `reports/2026-12-22-mem-budget/pool-table-1868.md`。第二阶段

@@ -67,7 +67,7 @@ comment 的两行是两条独立证据，都必须存活（convention 3）。
 |---|---|
 | 行过滤（按值/阈值丢弃） | `ip2proxy.py`（SES/WEB 丢弃） |
 | 条件字段路由 | `reportedip.py`（per-code 分组） |
-| 1→多：一行 → 多 CIDR | `iptoasn.py`、`ip2proxy.py` |
+| 1→多：一行 → 多 CIDR | `sapics_origin_asn.py`、`ip2proxy.py` |
 | 嵌套归档（ZIP/gzip） | `threatfox.py`、`stopforumspam.py` |
 | REST 状态机（游标/分页） | `otx.py` |
 | 多文件加载（一个源多文件） | `cn_isp.py` |
@@ -76,7 +76,7 @@ comment 的两行是两条独立证据，都必须存活（convention 3）。
 
 无任何命中 → 留在 IpListSource / CsvSource。
 **实现面：** 覆写 `download()` + `harvest()`（yield `(cidr_str, Evidence)`），
-继承其余。**写之前通读 `iptoasn.py` 全文**——canonical 最小模板。
+继承其余。**写之前通读 `sapics_origin_asn.py` 全文**——canonical 最小模板(iptoasn 已随 #1845 撤源)。
 **继承表（不要重实现）：** `grep "def " backend/ipdb/_source_base.py`
 逐个看：`load()` 纯 mmap、`rebuild()` 唯一写路径（分组/流式 +
 `rebuild_lmdb` + `on_commit=self._set_reader4`——一对值由必填回调一次交出，
