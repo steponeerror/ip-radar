@@ -322,9 +322,11 @@ def _spill_buckets(rows, buckets_dir) -> tuple[int, int]:
 
 
 def _read_bucket(path) -> list[tuple[bytes, int, bytes]]:
-    """整桶读回(单桶原始字节上限约 10 MB:MAP_SIZE_MAX 2 GiB ÷ 实测
-    最小页开销系数 1.07 ÷ 256 桶,见任务书附录 A.6 的算术;不做按第二
-    字节再细分)。记录不完整 = 写到一半崩溃或代码 bug,不静默跳过。"""
+    """整桶读回(值连同摘要一起拿)。摘要均匀时单桶原始字节约 10 MB,
+    但 urlhaus 这类少数主机占多数行的源实测一桶可以到 148,707 条
+    (全源 36%),所以生产路径(#1865 第③步起)改用
+    _read_bucket_table + os.pread 不整读;本函数保留给截断记录测试与
+    小桶。记录不完整 = 写到一半崩溃或代码 bug,不静默跳过。"""
     data = path.read_bytes()
     out: list[tuple[bytes, int, bytes]] = []
     off = 0
@@ -342,10 +344,38 @@ def _read_bucket(path) -> list[tuple[bytes, int, bytes]]:
     return out
 
 
+def _read_bucket_table(path) -> list[tuple[bytes, int, int, int]]:
+    """桶只读头和摘要,不读值(R3 路 A,#1865 第③步第二个提交):
+    返回 [(摘要, 收割序号, 值偏移, 值长)]。不 read_bytes() 整桶:
+    urlhaus 实测 20 号桶 148,707 条,整读时匿名页 22 → 173 MB;按偏移
+    pread 后手里只剩这张表。与反查侧 _read_rev_bucket_table 的表形状
+    不同:主库的库键只有摘要(排序不需要值),也没有名次。记录不完整
+    = 写到一半崩溃或代码 bug,不静默跳过。"""
+    table: list[tuple[bytes, int, int, int]] = []
+    size = path.stat().st_size
+    off = 0
+    with open(path, "rb", buffering=0) as fd:
+        fdno = fd.fileno()
+        while off < size:
+            if size - off < _BUCKET_HEAD.size:
+                raise RuntimeError(
+                    f"truncated bucket record in {path.name} at offset {off}")
+            vlen, ordinal, digest = _BUCKET_HEAD.unpack(
+                os.pread(fdno, _BUCKET_HEAD.size, off))
+            off += _BUCKET_HEAD.size
+            if size - off < vlen:
+                raise RuntimeError(
+                    f"truncated bucket record in {path.name} at offset {off}")
+            table.append((digest, ordinal, off, vlen))
+            off += vlen
+    return table
+
+
 def _bucket_sort_key(record):
     """桶内排序键 = 摘要;单独成函数是给 T4 的接缝(测试把它换成恒空
-    来证乱序守卫)。list.sort 稳定:同摘要保持收割先后,序号下标即
-    写入顺序。"""
+    来证乱序守卫)。入参形状(#1865 第③步起)= (摘要, 收割序号) 二元
+    (值不再随行传入,排序不需要它)。list.sort 稳定:同摘要保持收割
+    先后,序号下标即写入顺序。"""
     return record[0]
 
 
@@ -375,37 +405,42 @@ def _write_sorted_buckets(env, buckets_dir, *, sort_key=None) -> int:
     prev_committed: bytes | None = None      # 上一个已提交事务最后一行的库键
     n_written = 0
     for bucket_no in range(256):
-        records = _read_bucket(buckets_dir / f"{bucket_no:02x}")
-        records.sort(key=sort_key)           # 稳定:按摘要,同摘要保持收割先后
-        while True:
-            prev = prev_committed            # 重试从这里重起整桶
-            try:
-                with env.begin(write=True) as txn:
-                    run_digest: bytes | None = None
-                    run_seq = 0
-                    for digest, ordinal, value in records:
-                        run_seq = run_seq + 1 if digest == run_digest else 0
-                        run_digest = digest
-                        key = _db_key_from_digest(digest, run_seq)
-                        where = (f"record #{ordinal} (bucket {bucket_no:02x}, "
-                                 f"digest {digest.hex()}, seq {run_seq})")
-                        if prev is not None and key <= prev:
-                            raise RuntimeError(
-                                "sorted key store writes must be strictly "
-                                "increasing: " + where)
-                        if not txn.put(key, value, append=True):
-                            # 契约见 facts-lmdb3-gate.md:乱序/重复键的
-                            # append 返回 False、不写入。
-                            raise RuntimeError(
-                                "lmdb rejected append (sort or sequence "
-                                "rule is broken): " + where)
-                        prev = key
-            except lmdb.MapFullError:
-                _grow_map(env)
-                continue                     # 整桶从第一行重写
-            prev_committed = prev
-            break
-        n_written += len(records)
+        fname = f"{bucket_no:02x}"
+        table = _read_bucket_table(buckets_dir / fname)
+        table.sort(key=lambda t: sort_key((t[0], t[1])))   # 稳定:按摘要,同摘要保持收割先后
+        with open(buckets_dir / fname, "rb", buffering=0) as fd:
+            fdno = fd.fileno()
+            while True:
+                prev = prev_committed        # 重试从这里重起整桶
+                try:
+                    with env.begin(write=True) as txn:
+                        run_digest: bytes | None = None
+                        run_seq = 0
+                        for digest, ordinal, v_off, v_len in table:
+                            # 值按偏移逐条 pread,不整读(任务书 §3.4)。
+                            value = os.pread(fdno, v_len, v_off)
+                            run_seq = run_seq + 1 if digest == run_digest else 0
+                            run_digest = digest
+                            key = _db_key_from_digest(digest, run_seq)
+                            where = (f"record #{ordinal} (bucket {bucket_no:02x}, "
+                                     f"digest {digest.hex()}, seq {run_seq})")
+                            if prev is not None and key <= prev:
+                                raise RuntimeError(
+                                    "sorted key store writes must be strictly "
+                                    "increasing: " + where)
+                            if not txn.put(key, value, append=True):
+                                # 契约见 facts-lmdb3-gate.md:乱序/重复键的
+                                # append 返回 False、不写入。
+                                raise RuntimeError(
+                                    "lmdb rejected append (sort or sequence "
+                                    "rule is broken): " + where)
+                            prev = key
+                except lmdb.MapFullError:
+                    _grow_map(env)
+                    continue                 # 整桶从第一行重写(fd 与表都还在)
+                prev_committed = prev
+                break
+        n_written += len(table)
     return n_written
 
 

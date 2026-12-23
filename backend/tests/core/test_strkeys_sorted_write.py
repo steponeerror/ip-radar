@@ -200,6 +200,15 @@ def test_buckets_cleaned_and_truncated_record(tmp_path):
         _strkeys._read_bucket(next(buckets.iterdir()))
     shutil.rmtree(buckets)
 
+    # _read_bucket_table(#1865 第③步第二个提交)同样的截断记录文案。
+    buckets2 = tmp_path / "bt3"
+    _strkeys._spill_buckets(iter(_rows_for(7)), buckets2)
+    v2 = max(buckets2.iterdir(), key=lambda p: p.stat().st_size)
+    v2.write_bytes(v2.read_bytes()[:-5])
+    with pytest.raises(RuntimeError, match="truncated bucket record"):
+        _strkeys._read_bucket_table(v2)
+    shutil.rmtree(buckets2)
+
     # ValueError(非法键)路径:暂存目录整个不存在。
     (tmp_path / "bad").mkdir()
     bad = _FakeSrc(tmp_path / "bad", [("a\x00b", {})])
