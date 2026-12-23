@@ -65,7 +65,8 @@ KEYS_META_NAME = "keys_meta.json"
 
 # 行值格式(ADR 0031 的 T1866-b 张)。格式 1 = JSON {"e":证据,"k":规范键}
 # (现行);格式 2 = 0x01 + 模板号 >I + 规范键 UTF-8,证据驻 templates 子库(键 = 模板号
-# >I,值 = 证据的紧凑 JSON)。解码唯一出处 decode_row;写侧用不用格式 2
+# >I,值 = 证据的紧凑 JSON)。解码两处出处:要 (规范键, 证据) 对的 decode_row、
+# 只要规范键的 decode_row_key(#1889);写侧用不用格式 2
 # 由 _decide_value_format 按规则自动判(不设名单,数据自己说话)。
 TEMPLATES_DB_NAME = b"templates"
 _FMT1_FIRST = b"{"        # 0x7B:格式 1 行值首字节
@@ -225,8 +226,9 @@ def _templates_db(env, txn):
     """templates 子库句柄(格式 2 行值的证据解引用用),无此子库(格式 1
     纪元)返回 None。只捕 lmdb.NotFoundError。
     #1883 评审 P2-3:先前这里有一份按 env.path() 缓存的 (weakref, db)
-    句柄缓存(照 _sources._lmdb._payloads_db 的做法)加一把锁,但五个
-    调用方全部在事务内传 txn,生产永远走不到「无 txn 才缓存」那条
+    句柄缓存(照 _sources._lmdb._payloads_db 的做法)加一把锁,但四个
+    调用方(read_rows / iter_rows / _iter_staged / keyed_evidence,#1889
+    起全扫口只解规范键不再调它)全部在事务内传 txn,生产永远走不到「无 txn 才缓存」那条
     分支——缓存 / weakref / 锁是不可达路径(Speculative Generality),
     删。代价原本是三个全扫口每行一次 env.open_db,现在由调用方每个
     事务解析一次句柄、经 decode_row 的 tpl_db 形参往下传,open_db 每
@@ -240,7 +242,7 @@ def _templates_db(env, txn):
 
 
 def decode_row(env, txn, key: bytes, value: bytes, tpl_db) -> tuple:
-    """键库行值的唯一解码出处(ADR 0031,T1866-b K1):认格式 1(首字节
+    """要 (规范键, 证据) 对的行值唯一解码出处(ADR 0031,T1866-b K1):认格式 1(首字节
     0x7B,JSON {"e":证据,"k":规范键})和格式 2(首字节 0x01,模板号
     >I + 规范键 UTF-8,证据在 templates 子库),返回 (规范键, 证据)。
     四处读(read_rows / iter_rows / _iter_staged /
@@ -297,7 +299,10 @@ def decode_row_key(value: bytes) -> str:
     证据——收集名字(scan_canonical_keys)用不到证据。和 decode_row 相邻、共用
     _fmt1_parts / _fmt2_parts:出格式 3 时两个函数各加一个分支,
     test_strkeys_format2_read.py 钉住两者同答案。行值自己坏了(截断 / 非 UTF-8 /
-    缺 k / 未知首字节)照 decode_row 抛 ValueError;模板缺号在这里遇不到。"""
+    缺 k / 未知首字节)照 decode_row 抛 ValueError;模板缺号在这里遇不到。
+    注意格式 1 行 k 非字符串时返回值不是 str(#1908 评审 P2-5):全扫口靠
+    isinstance(key, str) 兜住;返回标注按任务书 §3.3 保留 -> str,泛化留给
+    所有者裁。"""
     first = value[:1]
     if first == _FMT1_FIRST:
         return _fmt1_parts(value)[0]
@@ -1554,8 +1559,10 @@ def iter_rows(base: Path):
     close 复现 lmdb.Error: Attempt to operate on closed/deleted/dropped
     object);换纪元 / 用完一律 env = None 释放局部引用。
 
-    键过滤与坏行口径同 scan_canonical_keys(非 37 字节键跳过;JSON 解
-    崩 / k 非字符串 / e 非字典计 bad 打汇总 WARNING)。库键以
+    键过滤同 scan_canonical_keys(非 37 字节键跳过);坏行口径与它不同
+    (#1908 评审 P2-2):这里 JSON 解崩 / k 非字符串 / e 非字典 / 模板缺号 /
+    模板坏 JSON 都计 bad 打汇总 WARNING,而 scan_canonical_keys 对格式 2
+    行只解自带部分(decode_row_key),模板问题不拦、照收规范键。库键以
     sha256(canonical) + b"\\x00" + 序号排序,同一规范键的多条证据天
     然相邻——直接满足 RetentionStore.apply_round 的连续分组前提。"""
     epoch = _lmdb.read_ptr(base)

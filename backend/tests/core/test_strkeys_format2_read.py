@@ -10,8 +10,6 @@ TemplateMissingError(ValueError 子类);伪造行(值里的规范键 ≠ 查询�
 """
 import hashlib
 import re
-import hashlib
-import re
 import struct
 from pathlib import Path
 
@@ -229,7 +227,9 @@ def test_decode_row_key_agrees_with_decode_row_on_every_row(pair):
      "ünïcode.example"),
     (b"\x01" + struct.pack(">I", 0), ""),  # 正好 5 字节:空规范键,与 decode_row 同答案
     (b"\x01\x00\x00", ("truncated format-2 strkeys row",)),
-    (b"\x01" + struct.pack(">I", 0) + b"\xff\xfe", ("",)),  # 非 UTF-8 → UnicodeDecodeError(ValueError 子类)
+    # 非 UTF-8 → UnicodeDecodeError(ValueError 子类);expected 写 ("",) 哨兵 =
+    # match 串为空,经 re.escape("") or None 变 match=None,只断言抛 ValueError、不断文案。
+    (b"\x01" + struct.pack(">I", 0) + b"\xff\xfe", ("",)),
     (b'[1,2]', ("unknown strkeys row format",)),  # 首字节不是 { / 0x01,先进格式判定
     (b'{"e":{}}', ("strkeys row JSON missing 'k'",)),
     (b'{"e":{},"k":null}', ("strkeys row JSON missing 'k'",)),
