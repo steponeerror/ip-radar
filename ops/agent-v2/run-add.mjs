@@ -139,6 +139,7 @@ export async function runAddRound(opts) {
           modelRef,
           bench,
           dossier: bench ? opts.dossier : undefined, // bench 预填交接单(定案 2 开关位)
+          deliverable: opts.deliverable === "declared" ? "declared" : "python", // #1910:题型交付形态(declared = sources.d YAML)
         }, { ownership: { kind: "conversation" }, conversationId: conv.id });
         const doc = await tx.doc(AddRoundsDoc);
         doc.rounds[roundId] = { taskId: id, conversationId: conv.id };

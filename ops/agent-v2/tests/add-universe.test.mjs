@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { parseRoster } from "../bench/roster.mjs";
 import { largestRemainder } from "../bench/rrsi-domain/split-lib.mjs";
 import { loadRosterText, runLeakCheck, EXEMPT_MARKER } from "../bench/leak-check.mjs";
-import { buildUniverse, renderUniverseJsonl, heldoutSeatsFor, DUMP_META_SCRIPT } from "../bench/add-domain/gen-universe.mjs";
+import { buildUniverse, renderUniverseJsonl, heldoutSeatsFor, DUMP_META_SCRIPT, DUMP_DECLARED_SCRIPT } from "../bench/add-domain/gen-universe.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOMAIN_DIR = path.resolve(HERE, "..", "bench", "add-domain");
@@ -24,7 +24,7 @@ const UNIVERSE_PATH = path.join(DOMAIN_DIR, "data", "universe.jsonl");
 const KEYLESS_PATH = path.join(DOMAIN_DIR, "keyless-rules.json");
 const EXAM_RULES_PATH = path.resolve(HERE, "..", "bench", "exam-rules.json");
 
-// ── fixture 树:roster 9 行(6 考题 + 免考1 + 无key1 + 无测试1)──
+// ── fixture 树:roster 9 行(6 考题 = 5 逐源测试型 + 1 声明型 + 免考1 + 无key1 + 无测试1)──
 function makeFixtureTree() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "add-universe-"));
   const roster = [
@@ -67,8 +67,12 @@ function makeFixtureTree() {
       ? "import os\nkey = os.environ.get(\"KEYLESS_SRC_API_KEY\", \"\")\n"
       : "# plain fixture source\nVALUE = 1\n";
     fs.writeFileSync(path.join(srcDir, `${n}.py`), body);
-    if (n !== "notest_src") fs.writeFileSync(path.join(testDir, `test_${n}.py`), "def test_fixture():\n    assert True\n");
+    if (n !== "notest_src" && n !== "eps_feed")
+      fs.writeFileSync(path.join(testDir, `test_${n}.py`), "def test_fixture():\n    assert True\n");
   }
+  // #1910 声明型假题:eps_feed 无逐源测试,靠声明基线表名单(declaredPinned)入宇宙
+  fs.mkdirSync(path.join(tmp, "backend", "ipdb", "sources.d"), { recursive: true });
+  fs.writeFileSync(path.join(tmp, "backend", "ipdb", "sources.d", "eps_feed.yaml"), "name: eps_feed\n");
   return { tmp, rosterPath: path.join(tmp, "roster.txt"), metaPath: path.join(tmp, "meta.json"),
     keylessPath: path.join(tmp, "keyless.json"), rulesPath: path.join(tmp, "exam-rules.json"),
     backendDir: path.join(tmp, "backend") };
@@ -82,6 +86,7 @@ function buildFromFixture(fx, overrides = {}) {
     keylessRules: JSON.parse(fs.readFileSync(fx.keylessPath, "utf8")),
     backendDir: fx.backendDir,
     seed: 20261111,
+    declaredPinned: ["eps_feed"],
     ...overrides,
   });
 }
@@ -182,9 +187,12 @@ test("buildUniverse:免考判据交叉断言 + meta dump 单源纪律", () => {
 
 test("gen-universe.mjs CLI:确定性双跑字节级一致;冻结件拒绝覆盖;未冻结件正常覆写", () => {
   const fx = makeFixtureTree();
+  const declaredPath = path.join(fx.tmp, "declared.json");
+  fs.writeFileSync(declaredPath, JSON.stringify(["eps_feed"]));
   const run = (out) => execFileSync(process.execPath, [
     GEN_PATH, "--roster-file", fx.rosterPath, "--meta-file", fx.metaPath,
-    "--exam-rules", fx.rulesPath, "--keyless", fx.keylessPath, "--backend", fx.backendDir,
+    "--exam-rules", fx.rulesPath, "--keyless", fx.keylessPath, "--declared-file", declaredPath,
+    "--backend", fx.backendDir,
     "--out", out,
   ]);
   const a = path.join(fx.tmp, "a.jsonl");
@@ -264,10 +272,16 @@ test("universe.jsonl 名单 ⊆ 真 roster 考题宇宙(免考/无key/无逐源�
   const byName = new Map(roster.map((r) => [r.name, r]));
   for (const e of [...exempt, ...keyless])
     assert.ok(byName.has(e), `剔除名单源不在 roster:${e}`);
-  // 独立重导考题宇宙:roster − 免考 − 无key − 无 test_<name>.py(判据独立重述,防生成器自洽谎言)
+  // 独立重导考题宇宙(#1910 新判据;判据独立重述,防生成器自洽谎言):
+  // 逐源测试文件在场 → test 型;否则声明 YAML 在场且基线表文本含该名键 → declared 型;
+  // 两条路都不在 → 剔。与生成器的 Python 导出(declared_pinned_names)是两条路。
   const backendDir = path.resolve(DOMAIN_DIR, "..", "..", "..", "..", "backend");
+  let declTableText = "";
+  try { declTableText = fs.readFileSync(path.join(backendDir, "tests", "source_infra", "test_source_decls.py"), "utf8"); } catch { /* 表不在 = 零声明型 */ }
+  const declaredPin = (name) => fs.existsSync(path.join(backendDir, "ipdb", "sources.d", `${name}.yaml`))
+    && declTableText.includes(`"${name}": (`);
   const eligible = roster.filter((r) => !exempt.has(r.name) && !keyless.has(r.name)
-    && fs.existsSync(path.join(backendDir, "tests", "sources", `test_${r.name}.py`)));
+    && (fs.existsSync(path.join(backendDir, "tests", "sources", `test_${r.name}.py`)) || declaredPin(r.name)));
   const eligibleNames = new Set(eligible.map((r) => r.name));
   assert.equal(eligibleNames.size, loadUniverse().meta.total,
     `考题宇宙漂移:${eligibleNames.size} ≠ ${loadUniverse().meta.total}——冻结名单须重裁`);
@@ -346,8 +360,9 @@ test("universe.jsonl 勘误一致性(#338):修后 dump 重导 = 名序列/劈分
   const metaDump = dumpMeta();
   const examRules = JSON.parse(fs.readFileSync(EXAM_RULES_PATH, "utf8"));
   const keylessRules = JSON.parse(fs.readFileSync(KEYLESS_PATH, "utf8"));
+  const declaredPinned = JSON.parse(execFileSync(DUMP_PY, ["-c", DUMP_DECLARED_SCRIPT], { cwd: BACKEND_DIR, encoding: "utf8" }));
   const { meta, rows } = buildUniverse({
-    rosterText, metaDump, examRules, keylessRules, backendDir: BACKEND_DIR, seed: 20261111,
+    rosterText, metaDump, examRules, keylessRules, backendDir: BACKEND_DIR, seed: 20261111, declaredPinned,
   });
   const rendered = renderUniverseJsonl({ meta, rows }).split("\n").filter(Boolean);
   const diskLines = fs.readFileSync(UNIVERSE_PATH, "utf8").split("\n").filter(Boolean);
@@ -360,4 +375,63 @@ test("universe.jsonl 勘误一致性(#338):修后 dump 重导 = 名序列/劈分
   assert.deepEqual({ ...JSON.parse(rendered[0]), frozen: loadUniverse().meta.frozen }, loadUniverse().meta,
     "meta 漂移:种子/计数/席位面与入仓件不一致(名单钉死,漂移须重裁)");
   assert.equal(loadUniverse().meta.frozen, true, "勘误后 frozen=true 维持(#333 冻结律)");
+});
+
+// ── #1910 声明型宇宙判据:declaredPinned 名单 + key 字段 ──────────────────
+
+test("buildUniverse 声明型:无逐源测试但在名单里 → 入宇宙 key=declared;有测试 → key=test;两样都没有 → 照旧剔", () => {
+  const fx = makeFixtureTree();
+  const { meta, rows } = buildFromFixture(fx);
+  const byName = Object.fromEntries(rows.map((r) => [r.name, r]));
+  // ① eps_feed 无测试、在名单 → 入宇宙且 declared
+  assert.equal(byName.eps_feed.key, "declared");
+  // ② alpha_feed 有逐源测试 → test
+  assert.equal(byName.alpha_feed.key, "test");
+  // ③ notest_src 两样都没有 → 照旧剔出(不在 rows)
+  assert.ok(!byName.notest_src);
+  assert.equal(meta.total, 6);
+  assert.equal(meta.noTestTotal, 1, "noTestTotal 语义不变:两样都没有的才计");
+  // ④ meta.pinnedTotal = 声明型题数
+  assert.equal(meta.pinnedTotal, 1);
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+test("buildUniverse:declaredPinned 缺席或非数组 → throw(fail-closed)", () => {
+  const fx = makeFixtureTree();
+  assert.throws(() => buildFromFixture(fx, { declaredPinned: undefined }), /declaredPinned|声明/);
+  assert.throws(() => buildFromFixture(fx, { declaredPinned: "eps_feed" }), /数组|declaredPinned/);
+  assert.throws(() => buildFromFixture(fx, { declaredPinned: {} }), /数组|declaredPinned/);
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+test("buildUniverse:名单里有 roster 外的名字 → 仍剔(不造题,P2-2 面)", () => {
+  const fx = makeFixtureTree();
+  const { meta, rows } = buildFromFixture(fx, { declaredPinned: ["eps_feed", "ghost_decl_feed"] });
+  assert.equal(meta.total, 6, "roster 外的名字不得入宇宙");
+  assert.ok(!rows.some((r) => r.name === "ghost_decl_feed"));
+  assert.equal(meta.pinnedTotal, 1);
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+test("buildUniverse:名单空数组 → throw(读空 = 分母坏,CLI/构造面双拦)", () => {
+  const fx = makeFixtureTree();
+  assert.throws(() => buildFromFixture(fx, { declaredPinned: [] }), /读空/);
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+test("gen-universe CLI:--declared-file 缺席且无 python 导出 → 报「声明基线表读空」exit 1", () => {
+  const fx = makeFixtureTree();
+  let rc = 0, stderr = "";
+  try {
+    execFileSync(process.execPath, [
+      GEN_PATH, "--roster-file", fx.rosterPath, "--meta-file", fx.metaPath,
+      "--exam-rules", fx.rulesPath, "--keyless", fx.keylessPath,
+      // python 指到不存在的解释器:导出面必败(夹具零 python 依赖的判例同律)
+      "--python", path.join(fx.tmp, "no-such-python"), "--backend", fx.backendDir,
+      "--out", path.join(fx.tmp, "x.jsonl"),
+    ], { encoding: "utf8" });
+  } catch (e) { rc = e.status ?? 0; stderr = String(e.stderr ?? ""); }
+  assert.equal(rc, 1, `须 exit 1:${stderr}`);
+  assert.ok(stderr.includes("声明基线表读空"), stderr);
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
 });

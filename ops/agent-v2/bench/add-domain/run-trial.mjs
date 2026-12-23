@@ -34,7 +34,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildSandbox } from "./build-sandbox.mjs";
-import { scoreQuestion } from "./score.mjs";
+import { scoreQuestion, loadUniverse } from "./score.mjs";
 import { checkRoundDiffLeak, mainCheckoutRoot } from "../leak-check.mjs";
 // 加载序锚(同 gen-exam-cards.mjs):tasks/add-round ↔ run-add ↔ registry ↔ tasks/index
 // 有环;先拉 run-add 侧再拉 add-round(与 P1 测试/启动器同序),倒序撞 addRoundTask TDZ。
@@ -177,6 +177,13 @@ export async function runTrial(opts) {
     throw Object.assign(new Error(`stem 契约红:slugify(card.name)=${slugify(card.name)} ≠ 题名 ${name}(打分器钥匙面 test_${name}.py 对不上)`), { usage: true });
   const python = opts.python ?? resolveAddPython();
   const repo = opts.repo ? path.resolve(opts.repo) : ROOT;
+  // 题型(#1910):宇宙行的 key 字段单源——declared → 钥匙由基线表渲染、交付
+  // 形态 sources.d YAML;行里没 key(老冻结件)照 test 型。
+  const uniPath = opts.universePath ?? path.join(import.meta.dirname, "data", "universe.jsonl");
+  // 宇宙解析单源(#1910 评审 P2-3):loadUniverse(frozen 闸内建)替手写版——手写版把
+  // 坏行静默映射成 null、key 缺席当 test 型,静默面不可要。
+  const key = loadUniverse(uniPath).find((r) => r.name === name)?.key === "declared" ? "declared" : "test";
+  const deliverable = key === "declared" ? "declared" : "python";
 
   // ⓪ F3 花费帽准入(真实面;拒跑双面:STOP 文件/台账累计超帽)——在开沙箱前拦,
   // 拒跑零建面零花费;faux 面零花费,不查帽不记账(#337)。env 覆写缝(#357):帽解析
@@ -210,6 +217,7 @@ export async function runTrial(opts) {
       fixturesDir: opts.fixturesDir ? path.resolve(opts.fixturesDir) : null,
       dbPath: opts.dbPath ?? path.join(path.resolve(runDir), name, "bench.sqlite"),
       bench: true, dossier: card,
+      deliverable,
       modelRef: opts.modelRef ?? null,
       python, env: { ...process.env },
       ledgerFile: path.join(opsDir, "ledger.md"),
@@ -240,11 +248,11 @@ export async function runTrial(opts) {
   });
 
   // ④ 真钥匙装回打分(失败/拒跑轮照打:剥净沙箱跑真钥匙=确定性 0,分母不静默缺题)
-  const score = scoreQuestion({ name, sandbox, repo, python, timeoutMs: opts.timeoutMs ?? 600000 });
+  const score = scoreQuestion({ name, sandbox, repo, python, timeoutMs: opts.timeoutMs ?? 600000, key });
 
   const ok = round.status === "completed" && leak.ok && score.pass === 1;
   const result = {
-    ok, name, roundId,
+    ok, name, roundId, key, deliverable,
     round: {
       status: round.status,
       ...(round.error ? { error: round.error } : {}),
