@@ -374,16 +374,113 @@ def test_indicator_columns_decl_guard_rejects_bad_values():
 # ── #1798 T2 批 1:迁 sources.d 的源,原类文件已删;类属性面钉在声明
 # 编译类上(注册表取),语义与原 Python 类逐字节一致(工单对拍)。
 
-def _declared_cls(name: str):
-    from ipdb._registry import sources as _reg_sources
-    return type(next(s for s in _reg_sources() if s.name == name))
+from tests._declared_helpers import declared_cls as _declared_cls  # P2-6:单点取类
 
 
 def test_emerging_threats_declared_source_decls_pinned():
     cls = _declared_cls("emerging_threats")
     assert cls.classification_type == "blacklist"
     assert cls.verdict == "malicious"
-    assert cls.reliability >= 0.85
+    assert cls.reliability == 0.85   # 评审 P2-5:钉具体值,不再放宽
+
+
+# ── 评审 review-1907 P1-4:迁移后唯一长期钉子。原 10 个类测试文件
+# 已删,等价对拍是一次性验证;这里用基线类体的值(原 Python 类逐字
+# 抄录,出处 git show c47668376:backend/ipdb/_sources/<name>.py)表
+# 驱动钉住编译类的属性面,谁改声明谁这里红。行为级钉子(ustc v6
+# 族、cps 去重键数、gorkemgun 表头跳过)不在此表:解析走基类车道,
+# 声明面无差。
+_DECL_BASELINE = {
+    # name: (ctype, verdict, r, stale, refresh_h|None, infra, tier,
+    #        derived, honeypot, cidr_rows, license, republishes)
+    "emerging_threats": ("blacklist", "malicious", 0.85, 1, None,
+                         False, "A", False, None, None,
+                         "BSD-3-Clause", ("spamhaus",)),
+    "ustc_blackip": ("blacklist", "malicious", 0.55, 3, None,
+                     False, "B", False, False, None,
+                     "unknown", ("spamhaus", "emerging_threats")),
+    "cps_collected_iocs": ("blacklist", "malicious", 0.50, 7, None,
+                           True, "C", True, None, None,
+                           "MIT", ()),
+    "rtbh": ("ddos", "malicious", 0.70, 3, 24,
+             False, "B", False, None, None,
+             "LicenseRef-UserApproved-SelfHosted", ()),
+    "ciarm": ("blacklist", "malicious", 0.60, 1, None,
+              True, "B", False, None, False,
+              "unknown", ()),
+    "gorkemgun_sgb_blocklist": ("blacklist", "malicious", 0.60, 1, None,
+                                True, "B", False, None, False,
+                                "MIT", ()),
+    "binarydefense": ("blacklist", "malicious", 0.65, 1, None,
+                      False, "B", False, True, False,
+                      "LicenseRef-BinaryDefense-Banlist-NC", ()),
+    "greensnow": ("blacklist", "malicious", 0.60, 1, 24,
+                  False, "C", True, None, False,
+                  "unknown", ()),
+    "knock_knock": ("blacklist", "malicious", 0.70, 3, 24,
+                    False, "B", False, True, False,
+                    "unknown", ()),
+    "siberkapan": ("blacklist", "malicious", 0.60, 1, 24,
+                   False, "B", False, True, False,
+                   "unknown", ()),
+}
+_BASE_URL_FILENAME = {
+    # binarydefense 裸域 URL(#1565:www 回 301,改裸域直连 200)
+    "binarydefense": ("https://binarydefense.com/banlist.txt",
+                      "binarydefense_banlist.txt"),
+    "emerging_threats": ("https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt",
+                         "emerging-block-ips.txt"),
+    "ustc_blackip": ("https://blackip.ustc.edu.cn/list.php?txt",
+                     "ustc_blackip"),
+    "cps_collected_iocs": ("https://raw.githubusercontent.com/CriticalPathSecurity/"
+                           "Public-Intelligence-Feeds/master/cps-collected-iocs.txt",
+                           "cps_collected_iocs.txt"),
+    "rtbh": ("https://list.rtbh.com.tr/output.txt", "rtbh.txt"),
+    "ciarm": ("https://cinsscore.com/list/ci-badguys.txt",
+              "ciarm_badguys.txt"),
+    "gorkemgun_sgb_blocklist": ("https://raw.githubusercontent.com/gorkemgun/"
+                                "sgb-blocklist/main/ipv4.txt", "sgb_ipv4.txt"),
+    "greensnow": ("https://blocklist.greensnow.co/greensnow.txt",
+                  "greensnow.txt"),
+    "knock_knock": ("https://knock-knock.net/static/ip-blocklist-month.txt",
+                    "knock_knock.txt"),
+    "siberkapan": ("https://siberkapan.org/api/v1/list/txt",
+                   "siberkapan.txt"),
+}
+
+
+def test_declared_sources_baseline_attr_table():
+    import ipdb._scheduler as _sched
+    for name, (ctype, verdict, r, stale, refresh_h, infra, tier,
+               derived, honeypot, cidr_rows, license_, repubs) \
+            in _DECL_BASELINE.items():
+        cls = _declared_cls(name)
+        assert cls.classification_type == ctype, name
+        assert cls.verdict == verdict, name
+        assert cls.reliability == r, name          # P2-5 同刀:钉具体值
+        assert cls.stale_days == stale, name
+        assert cls.infra_noise_filter is infra, name
+        assert cls.provenance_tier == tier, name
+        assert getattr(cls, "derived", False) is derived, name
+        if honeypot is None:
+            assert not getattr(cls, "honeypot_methodology", False), name
+        else:
+            assert cls.honeypot_methodology is honeypot, name
+        if cidr_rows is None:
+            assert cls.cidr_rows is True, name     # 基类缺省 = True
+        else:
+            assert cls.cidr_rows is cidr_rows, name
+        assert cls.data_license == license_, name
+        assert cls.republishes == repubs, name
+        url, fname = _BASE_URL_FILENAME[name]
+        assert cls.url == url, name
+        assert cls.filename == fname, name
+        if refresh_h is None:
+            assert getattr(cls, "refresh_period_h", None) in (None, 0), name
+        else:
+            assert cls.refresh_period_h == refresh_h, name
+            assert _sched._period_of(cls.stale_days,
+                                     cls.refresh_period_h) == 86400, name
 
 
 def test_greensnow_declared_derived_flag():

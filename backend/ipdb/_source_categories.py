@@ -2,11 +2,12 @@
 分类来源 = 后端源注册表,JS / feeds.txt / 任何清单不得手抄分类表)。
 
 用法(python 任意解释器,cwd 任意;stdout 每行 `源名<TAB>分类`,覆盖
-_sources/ 全部已声明源类,顺序 = 目录字典序):
+_sources/ 与 sources.d/ 全部已声明源类(#1798 T2 起含声明源),顺序 = 源名排序):
 
     python backend/ipdb/_source_categories.py
 
-纯导入即列出:不实例化源、不读数据目录、不联网(运营 cron 与测试都能跑)。
+纯导入即列出:不读数据目录、不联网(运营 cron 与测试都能跑);声明源(#1798 T2)
+会实例化 10 个声明实例(与注册表同律,仍不碰网络)。
 实现绕开 `ipdb/__init__` 的 import 链——`_registry` 模块体在 import 期就
 `default = build_default_registry()`(实例化全部源、读数据目录),而这里
 只需要每个源类上的 `name` / `category` / `fields` 类属性。做法:先往

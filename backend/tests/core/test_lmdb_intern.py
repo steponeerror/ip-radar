@@ -5,13 +5,11 @@ import orjson
 import pytest
 
 
-from ipdb._registry import sources as _decl_sources
+from tests._declared_helpers import declared_cls
 
-
-# #1798 T2 批 1:greensnow 迁 sources.d/greensnow.yaml(声明编译类),
-# 原类文件已删;类属性面与声明编译类同构,从注册表取编译类。
-GreensnowSource = type(next(s for s in _decl_sources()
-                            if s.name == "greensnow"))
+# #1798 T2 批 1:原类文件已删;类属性面钉在声明编译类上,
+# 取法收进 tests/_declared_helpers.declared_cls(P2-6 单点同律)。
+GreensnowSource = declared_cls("greensnow")
 lmdb = pytest.importorskip("lmdb")
 
 def test_rebuild_interns_duplicate_payloads(tmp_path):

@@ -183,11 +183,7 @@ def test_explicit_off_still_opt_out(tmp_path):
 
 
 def test_reviewed_sources_declare_filter():
-    from ipdb._registry import sources as _decl_sources
-
-
-    def _declared(name):
-        return type(next(s for s in _decl_sources() if s.name == name))
+    from tests._declared_helpers import declared_cls as _declared
     from ipdb._sources.dataplane import DataplaneSource
     from ipdb._sources.myip_ms import MyipMsSource
     from ipdb._sources.nerd_medconf import NerdMedConfSource

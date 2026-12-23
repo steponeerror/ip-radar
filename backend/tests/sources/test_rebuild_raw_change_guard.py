@@ -536,8 +536,8 @@ def test_iplist_base_rebuild_aborts_when_raw_swapped_mid_read(tmp_path, monkeypa
     """IpListSource.rebuild(基类;ciarm 等 21 个单文件行式源共用):
     逐行整读进 records 才调 commit_dual_family,预取把守卫窗口盖住读。"""
     # #1798 T2 批 1:ciarm 迁 sources.d,基类行为钉到声明编译类。
-    from ipdb._registry import sources as _decl_sources
-    CiarmSource = type(next(s for s in _decl_sources() if s.name == "ciarm"))
+    from tests._declared_helpers import declared_cls
+    CiarmSource = declared_cls("ciarm")
     raw = tmp_path / "ciarm_badguys.txt"
     raw.write_text("203.0.113.5\n203.0.113.6\n")
     s = CiarmSource(data_dir=tmp_path)

@@ -413,9 +413,14 @@ export const GATES = {
         if (typeof c.text !== "string" || !c.text.trim())
           return fail(`needs 条目 ${c.name} 缺 text 原文面(#208:span 回引对账面须入轮工件)`, inputs);
       } else if (c.source_channel === "source_registry") {
-      const stem = /^backend\/ipdb\/_sources\/([A-Za-z0-9_-]+)\.py$/.exec(c.evidence_ptr);
-      if (!stem || stem[1] !== c.name)
-        return fail(`registry 条目指针形不自洽:${c.evidence_ptr}(须 backend/ipdb/_sources/<name>.py 且 name=文件词干)`, inputs);
+      // #1798 T2 批 1 评审 P1-1:Python 源面(_sources/<name>.py,name=词干)
+      // 与声明源面(sources.d/<file>.yaml,名在 YAML 体里,只对路径形)两形放行
+      const py = /^backend\/ipdb\/_sources\/([A-Za-z0-9_-]+)\.py$/.exec(c.evidence_ptr);
+      const yml = /^backend\/ipdb\/sources\.d\/[A-Za-z0-9_-]+\.yaml$/.exec(c.evidence_ptr);
+      if (!py && !yml)
+        return fail(`registry 条目指针形不自洽:${c.evidence_ptr}(须 backend/ipdb/_sources/<name>.py 或 backend/ipdb/sources.d/<file>.yaml)`, inputs);
+      if (py && py[1] !== c.name)
+        return fail(`registry 条目指针形不自洽:${c.evidence_ptr}(name ≠ 文件词干)`, inputs);
       }
     }
     const webStatus = d.channels?.web?.status;

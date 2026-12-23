@@ -7,12 +7,11 @@ from ipdb._sources.ip2proxy import IP2ProxySource
 from ipdb._sources.threatfox import ThreatFoxSource
 
 
-from ipdb._registry import sources as _decl_sources
+from tests._declared_helpers import declared_cls
 
-
-# #1798 T2 批 1:emerging_threats 迁 sources.d(声明编译类),注册表取。
-EmergingThreatsSource = type(next(s for s in _decl_sources()
-                                  if s.name == "emerging_threats"))
+# #1798 T2 批 1:原类文件已删;类属性面钉在声明编译类上,
+# 取法收进 tests/_declared_helpers.declared_cls(P2-6 单点同律)。
+EmergingThreatsSource = declared_cls("emerging_threats")
 
 EVIDENCE_SOURCES = [
     FireholBlocklistSource,

@@ -3,21 +3,31 @@
 name: binarydefense
 description: "Binary Defense banlist (ATIF) — honeypot-network attacker IP banlist"
 url: https://binarydefense.com/banlist.txt
+# #1565(2026-12-20 实测):www 主域对 banlist.txt 回 301 → 裸域直连
+# 200(text/plain),去掉 www 前缀消掉下载层的重定向告警(feed URL rot
+# 早期信号)
 filename: binarydefense_banlist.txt
 stale_days: 1
 category: threat
+# honeypot-sourced: automated but evidence-based;蜜罐法采集(S33):
+# k_nonhoneypot 剔除
 reliability: 0.65
 provenance_tier: B
 publisher: binarydefense
 attribution:
   name: "Binary Defense"
   url: https://binarydefense.com/banlist.txt
+# #1510 切片 1:ATIF feed header: may not be used for commercial resale
+# or in products that charge fees(export-repo PR #12 verified 2026-12-19)
 data_license: LicenseRef-BinaryDefense-Banlist-NC
 fields: ["is_malicious"]
 classification_type: blacklist
 verdict: malicious
 honeypot_methodology: true
+# 显式关:存量源行为不变(#531;基类默认已翻 True)
 infra_noise_filter: false
+# 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token +
+# sampling_compare --cidr-off 零漂移实测
 cidr_rows: false
 parser: ip_list
 sample:

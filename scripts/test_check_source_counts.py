@@ -1514,3 +1514,24 @@ def test_decl_manual_row_keyed_without_description_raises():
     row = csc._decl_manual_row("keyed_two", {**base, "description": "带键名单"},
                                "zh")
     assert "带键名单" in row
+
+
+def test_insert_source_row_tail_note_idempotent():
+    """评审 review-1907 P2-9:手册行首格带 `` `*` `` 尾注时,同名判定按
+    裸名比对(从第一个反引号起截断)——已有尾注行不重复插(幂等);
+    无尾注时正常插到表尾。"""
+    text = (
+        "### Sources 源表\n"
+        "| 源 | 署名 | 格式 | 键 |\n"
+        "| --- | --- | --- | --- |\n"
+        "| `old_src` `*` | [Org](https://example.com) | ip |  |\n"
+        "| other_src | [Org2](https://example.com) | ip |  |\n"
+    )
+    row = "| old_src | [Org](https://example.com) | ip |  |"
+    # 已有 `old_src` `*` 尾注行 → 幂等,原样返回,不插第二行
+    assert csc.insert_source_row(text, "Sources 源表", row) == text
+    # 新源无尾注 → 插到节内表尾
+    row2 = "| new_src | [Org](https://example.com) | ip |  |"
+    out = csc.insert_source_row(text, "Sources 源表", row2)
+    assert out.count("new_src") == 1
+    assert out.splitlines()[-1].startswith("| new_src")

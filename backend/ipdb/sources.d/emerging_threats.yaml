@@ -7,16 +7,31 @@ filename: emerging-block-ips.txt
 stale_days: 1
 category: threat
 reliability: 0.85
+# A=官方一手(S21):Proofpoint ET 规则发布;is_malicious 无证据键生产
+# 者(幻影轴),authoritative_for 不声明(SM-F1,走基类缺省)
 provenance_tier: A
 publisher: emerging_threats
 attribution:
   name: "Emerging Threats (Proofpoint)"
   url: https://rules.emergingthreats.net
+# 数据许可声明(#1622/#1741,2026-12-21 所有者裁「加」):数据文件头自带
+# BSD-3-Clause 版权保留全文(实抓 2026-12-21:数据文件头注;caveat:
+# 头注自述内容来自 Spamhaus + DShield + abuse.ch,上游各自许可受限,
+# ET 以 BSD-3 转发布——见文档仓 facts-1741-licenses.md)
 data_license: "BSD-3-Clause"
 fields: ["is_malicious"]
 classification_type: blacklist
 verdict: malicious
+# 转载声明(卡2上半,#464;实测 2026-11-26 生产镜像全库扫描,归档
+# docs/reports/2026-11-26-arch-r4-landing/#451-卡2-转载关系/verify/scan_step3.json):
+# ⊇ spamhaus 106,275/106,278(100.0%)。口径:镜像内 IPv4 单地址单元——
+# 分母 = 被 spamhaus 覆盖且作 IPv4 单地址单元出现的地址,非 spamhaus
+# 全表(扫描只数 v4 单地址 5,341,414 个;v4 网段 177,090 与 v6 不计)。
+# 「同场共现」非逐字照搬之证(评审 B3:共现亦可能同上游/各自独立封同一
+# 批地址;判式只在同场地址起作用,方向不受影响)。/12 巨块回声审计实证
+# (DQ-1,2026-10-06):在场且系数不低即剔,宁少算。
 republishes: [spamhaus]
+# 显式关:存量源行为不变(#531;基类默认已翻 True)
 infra_noise_filter: false
 parser: ip_list
 sample:

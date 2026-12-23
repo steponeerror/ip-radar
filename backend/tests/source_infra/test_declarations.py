@@ -1768,10 +1768,7 @@ def test_data_publisher_matching_name_ok(tmp_path, patched_dirs):
     _write(data, "a.yaml", VALID_IP_LIST.replace(
         "publisher: Example Lists", "publisher: decl_sample_list"))
     instances = decl.declared_instances(tmp_path / "dataroot")
-    # #1798 T2 批 1 起仓内 sources.d 有声明实例,断言只看数据目录侧。
-    assert [s.name for s in instances
-            if s.name != "decl_sample_list"] == []
-    assert "decl_sample_list" in [s.name for s in instances]
+    assert [s.name for s in instances] == ["decl_sample_list"]
     assert decl.declaration_errors() == []
 
 
@@ -1918,10 +1915,7 @@ def test_data_republishes_python_source_ok(tmp_path, patched_dirs):
         "publisher: Example Lists", "publisher: decl_sample_list").replace(
         "parser: ip_list", "parser: ip_list\nrepublishes: [spamhaus]"))
     instances = decl.declared_instances(tmp_path / "dataroot")
-    # #1798 T2 批 1 起仓内 sources.d 有声明实例,断言只看数据目录侧。
-    assert [s.name for s in instances
-            if s.name != "decl_sample_list"] == []
-    assert "decl_sample_list" in [s.name for s in instances]
+    assert [s.name for s in instances] == ["decl_sample_list"]
     assert decl.declaration_errors() == []
 
 

@@ -4,19 +4,30 @@ name: cps_collected_iocs
 description: "CriticalPathSecurity Public-Intelligence-Feeds cps-collected-iocs aggregator"
 url: https://raw.githubusercontent.com/CriticalPathSecurity/Public-Intelligence-Feeds/master/cps-collected-iocs.txt
 filename: cps_collected_iocs.txt
+# 无内部 ts;CPS bulk commit 节奏不明,保守 7d(brief 2026-10-19)
 stale_days: 7
 category: threat
+# aggregator floor: no per-row attribution(Q6b;malicious_ip 判例)
 reliability: 0.50
+# C=聚合派生(S21)
 provenance_tier: C
 publisher: cps_collected_iocs
 attribution:
   name: "CriticalPathSecurity"
   url: https://github.com/CriticalPathSecurity/Public-Intelligence-Feeds
 data_license: "MIT"
+# #1622 数据许可声明;#1651 复核原文(2026-12-21,核对人 = #1651 实现者):
+# GitHub license API repos/CriticalPathSecurity/Public-Intelligence-Feeds
+# /license → "MIT License"(LICENSE 文件 https://github.com/
+# CriticalPathSecurity/Public-Intelligence-Feeds/blob/HEAD/LICENSE)
 fields: ["is_malicious"]
 classification_type: blacklist
 verdict: malicious
+# 聚合器:谱系去重用(registry derived-set,data_shield 同款)
 derived: true
+# 载入期排除 infra_services curated 集(issue #183/ADR 0008 事故整改:
+# 2026-10-24 114.114.114.114 与 ziyadnz 互证假印证惡意55;数据文件
+# 零改写,关 IP_RADAR_INFRA_NOISE_FILTER 重建即复原)
 infra_noise_filter: true
 parser: ip_list
 sample:

@@ -21,13 +21,11 @@ import pytest
 from ipdb._tasks import UpdateManager, _parse_committed_timings, _parse_materialized_timing
 
 
-from ipdb._registry import sources as _decl_sources
+from tests._declared_helpers import declared_cls
 
-
-# #1798 T2 批 1:greensnow 迁 sources.d/greensnow.yaml(声明编译类),
-# 原类文件已删;类属性面与声明编译类同构,从注册表取编译类。
-GreensnowSource = type(next(s for s in _decl_sources()
-                            if s.name == "greensnow"))
+# #1798 T2 批 1:原类文件已删;类属性面钉在声明编译类上,
+# 取法收进 tests/_declared_helpers.declared_cls(P2-6 单点同律)。
+GreensnowSource = declared_cls("greensnow")
 
 # done 汇总行的四段 + elapsed(_tasks._run_task 唯一格式点);mat_s
 # (#913)可有可无(只在有读数时追加,排在 prep_s 与 build_s 之间),

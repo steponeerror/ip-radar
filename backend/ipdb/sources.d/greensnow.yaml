@@ -12,13 +12,23 @@ publisher: greensnow
 attribution:
   name: "GreenSnow"
   url: https://blocklist.greensnow.co
+# 数据许可声明:#1747 上游明文禁转载(冲突,2026-12-21 所有者裁),
+# 源已停用(代码钉死进 _registry._LICENSE_DISABLED;条款摘录与查证
+# 过程见文档仓 facts-1741-licenses.md;#1791 2026-12-22 所有者裁:
+# 第二上游条款只记录不采取动作)
 data_license: "unknown"
 fields: ["is_malicious"]
 classification_type: blacklist
 verdict: malicious
+# #1169:上游 daily cadence 日更,声明刷新周期后一天只刷一次
 refresh_period_h: 24
+# 聚合器:谱系去重用(spec 2026-08-29 §3.3);C=聚合派生(S21):
+# OC=1.0 w/ firehol
 derived: true
+# 显式关:存量源行为不变(#531;基类默认已翻 True)
 infra_noise_filter: false
+# 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token +
+# sampling_compare --cidr-off 零漂移实测
 cidr_rows: false
 parser: ip_list
 sample:

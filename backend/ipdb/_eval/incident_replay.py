@@ -128,6 +128,7 @@ def replay_dns114_false_corroboration() -> dict:
         stale_days = 7
         reliability = 0.50
         derived = True
+        provenance_tier = "C"      # C=聚合派生(S21)(评审 P2-7:同形夹具补齐)
         authoritative_for = ()
         infra_noise_filter = True
     fs = None                      # first_seen=None → 衰减系数 1.0,纯形状
@@ -176,7 +177,7 @@ def replay_dns114_false_corroboration() -> dict:
         "#183/ADR 0008 事故②)——转载回声被算独立印证;ziyadnz 撤源后"
         "回放夹具换同形状的 cps+otx(2026-12-02)",
         "载入面:两源 infra_noise_filter=True(otx.py/"
-        "cps_collected_iocs.py);评分面:_logodds.dedup_lineage"
+        "cps_collected_iocs.yaml);评分面:_logodds.dedup_lineage"
         "(DERIVED_SOURCES 派生剔除)",
         checks,
         known_gap="旧缺口「纯 derived 组互证仍算 corroborated」(grill Q2 "
