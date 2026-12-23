@@ -1,6 +1,7 @@
 """_index:文件锁、等锁超时、映射翻倍、压缩整理(H1 用例 15–18;任务书 §9)。"""
 import fcntl
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -279,7 +280,12 @@ def test_1891_busy_message_carries_owner(tmp_path):
         took = time.monotonic() - t0
         msg = str(ei.value)
         assert "pid=424242" in msg
-        assert "since=" in msg and "已持" in msg and "waited 0.5s" in msg
+        assert "since=" in msg and "已持" in msg
+        # P2-5(评审 1898):「等了多少秒」报实测且全文只出现一次;轮询步长
+        # 0.2s,实测应接近 wait_s 但不再重复写一遍配置值
+        m = re.search(r"after (\d+\.\d)s:", msg)
+        assert m and 0.4 <= float(m.group(1)) < 1.5
+        assert "waited" not in msg
         assert took < 2.0            # 小步轮询,不等缺省值
     finally:
         os.ftruncate(fd, 0)
@@ -300,7 +306,8 @@ def test_1891_busy_message_owner_unknown_when_unreadable(tmp_path):
             with index_mod.exclusive(root, wait_s=0.3):
                 pass
         assert "未知" in str(ei.value)
-        assert "waited 0.3s" in str(ei.value)
+        # P2-4(评审 1898):钉紧到具体文案,与「登记解不出」区分开
+        assert "未知(锁文件空)" in str(ei.value)
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
@@ -314,7 +321,57 @@ def test_1891_busy_message_owner_unknown_when_unreadable(tmp_path):
         with pytest.raises(index_mod.RetentionBusy) as ei2:
             with index_mod.exclusive(root2, wait_s=0.3):
                 pass
-        assert "未知" in str(ei2.value)
+        assert "未知(登记解不出" in str(ei2.value)
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
+
+
+def test_1891_timeout_must_not_erase_holder_registration(tmp_path):
+    """评审 1898 P1-1:超时方不许清持锁者登记。持有者真持锁,等待方超时后
+    锁文件仍含持有者 pid;第二个等待方的异常文本也仍能认出持有者——票面
+    场景是两个先后到的等待者,只有第一个能看到持锁者。"""
+    import ipdb._hashretention._index as index_mod
+    root = tmp_path / "hr"
+    root.mkdir(parents=True)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def holder():
+        with exclusive(root, wait_s=5.0):
+            entered.set()
+            release.wait(10.0)
+
+    t = threading.Thread(target=holder, name="p11-holder")
+    t.start()
+    assert entered.wait(5.0)
+    try:
+        # 第一个等待方:超时,不许动锁文件内容
+        with pytest.raises(index_mod.RetentionBusy):
+            with exclusive(root, wait_s=0.3):
+                pass
+        text = (root / "lock").read_text()
+        assert f"pid={os.getpid()}" in text
+        assert "thread=p11-holder" in text
+        # 第二个等待方:异常文本仍带持有者登记,不是「锁文件空」
+        with pytest.raises(index_mod.RetentionBusy) as ei:
+            with exclusive(root, wait_s=0.3):
+                pass
+        assert f"pid={os.getpid()}" in str(ei.value)
+        assert "未知(锁文件空)" not in str(ei.value)
+    finally:
+        release.set()
+        t.join(10)
+
+
+def test_1891_owner_field_carries_caller_identity(tmp_path):
+    """评审 1898 P2-2:exclusive(owner=…) 把调用方可识别身份写进登记;
+    不传时登记与旧行为一致(只有 pid / 线程名)。"""
+    root = tmp_path / "hr"
+    root.mkdir(parents=True)
+    with exclusive(root, wait_s=5.0, owner="source=tweetfeed"):
+        text = (root / "lock").read_text()
+        assert "owner=source=tweetfeed" in text
+    assert (root / "lock").read_text() == ""
+    with exclusive(root, wait_s=5.0):
+        assert "owner=" not in (root / "lock").read_text()
