@@ -234,3 +234,87 @@ def test_p2_7_exclusive_enolck_raises_immediately(tmp_path, monkeypatch):
     assert "errno" in str(ei.value) or "37" in str(ei.value)
     assert str(root) in str(ei.value)
     assert took < 1.0                                          # 没空等
+
+
+def test_1891_lock_owner_registered_while_held(tmp_path):
+    """#1891:exclusive 拿到锁后把持锁者(pid / 线程名 / since)写进锁文件,
+    持锁期间内容可读出;释放后登记清空(flock 语义零改动)。"""
+    root = tmp_path / "hr"
+    root.mkdir(parents=True)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def holder():
+        with exclusive(root, wait_s=5.0):
+            entered.set()
+            release.wait(5.0)
+
+    t = threading.Thread(target=holder, name="reg-holder")
+    t.start()
+    assert entered.wait(5.0)
+    lock_text = (root / "lock").read_text(encoding="utf-8")
+    release.set()
+    t.join(10)
+    assert f"pid={os.getpid()}" in lock_text
+    assert "thread=reg-holder" in lock_text
+    assert "since=" in lock_text
+    assert (root / "lock").read_text(encoding="utf-8") == ""   # 释放后清空
+
+
+def test_1891_busy_message_carries_owner(tmp_path):
+    """#1891:等锁超时抛 RetentionBusy,异常文本带持锁者与已持时长;
+    wait_s 计入缺省 600(本条用小 wait_s 直调 exclusive,不真等 600 秒)。"""
+    import ipdb._hashretention._index as index_mod
+    root = tmp_path / "hr"
+    root.mkdir(parents=True)
+    fd = os.open(root / "lock", os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.write(fd, f"owner pid=424242 thread=ext since="
+                     f'{time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}'.encode())
+        t0 = time.monotonic()
+        with pytest.raises(index_mod.RetentionBusy) as ei:
+            with index_mod.exclusive(root, wait_s=0.5):
+                pass
+        took = time.monotonic() - t0
+        msg = str(ei.value)
+        assert "pid=424242" in msg
+        assert "since=" in msg and "已持" in msg and "waited 0.5s" in msg
+        assert took < 2.0            # 小步轮询,不等缺省值
+    finally:
+        os.ftruncate(fd, 0)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def test_1891_busy_message_owner_unknown_when_unreadable(tmp_path):
+    """#1891:登记缺失 / 垃圾内容 → 异常仍抛,持锁者标「未知」,不因登记炸。"""
+    import ipdb._hashretention._index as index_mod
+    # ① 锁文件空(旧版写手 / 手工建):登记读不出 → 未知(锁文件空)
+    root = tmp_path / "hr1"
+    root.mkdir(parents=True)
+    fd = os.open(root / "lock", os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        with pytest.raises(index_mod.RetentionBusy) as ei:
+            with index_mod.exclusive(root, wait_s=0.3):
+                pass
+        assert "未知" in str(ei.value)
+        assert "waited 0.3s" in str(ei.value)
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    # ② 内容是垃圾:仍抛 Busy,标「解不出」,异常不是别的类型
+    root2 = tmp_path / "hr2"
+    root2.mkdir(parents=True)
+    fd = os.open(root2 / "lock", os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.write(fd, b"\xff\xfe not-a-registration \x00")
+        with pytest.raises(index_mod.RetentionBusy) as ei2:
+            with index_mod.exclusive(root2, wait_s=0.3):
+                pass
+        assert "未知" in str(ei2.value)
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
