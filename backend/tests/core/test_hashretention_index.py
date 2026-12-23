@@ -375,3 +375,24 @@ def test_1891_owner_field_carries_caller_identity(tmp_path):
     assert (root / "lock").read_text() == ""
     with exclusive(root, wait_s=5.0):
         assert "owner=" not in (root / "lock").read_text()
+
+
+def test_1891_lock_registration_write_failure_does_not_block_lock(tmp_path, monkeypatch):
+    """评审 1898 复审 P2-2:登记写不进去(这里让 os.write 抛 OSError)只打 debug,
+    with exclusive(...) 的函数体照常执行,释放后还能再拿。"""
+    import ipdb._hashretention._index as idx
+
+    root = tmp_path / "hr"
+    root.mkdir(parents=True)
+
+    def _boom(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(idx.os, "write", _boom)
+    ran = []
+    with exclusive(root, wait_s=5.0, owner="source=tweetfeed"):
+        ran.append(True)
+    assert ran == [True]
+    monkeypatch.undo()
+    with exclusive(root, wait_s=5.0):
+        pass
