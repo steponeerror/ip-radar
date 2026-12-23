@@ -138,7 +138,8 @@ def compose_action_block(readout: dict, prev_items: list[ActionItem],
 def render_scorecard(model_history: list[dict], sources, *,
                      oc_latest: dict[str, float] | None = None,
                      today: date | None = None,
-                     keyed_counts: dict | None = None) -> list[tuple]:
+                     keyed_counts: dict | None = None,
+                     skip_private_names: list[str] | None = None) -> list[tuple]:
     """S28 记分卡行 (source, θ 档, 冗余度%, 90d 均分, IP 占比, provenance)。
 
     IP 占比(#1416 E3): keyed_counts(源名 → (ip_keys, key_index_rows),
@@ -153,6 +154,8 @@ def render_scorecard(model_history: list[dict], sources, *,
     --all verdict JSON metrics.oc.value, 接线方装配)缺 → "N/A"。
     评估禁用源(eval_excluded,spec 2026-11-02 §3):不进 θ/冗余度/均分
     行,单列一行「评估禁用源: <name>」(源清单含禁用行,验收 §6-5)。
+    私源跳过源(#1835,skip_private_names 点名):同律单列一行
+    「私源跳过: <name>」(评估基准不含,rulings Q27)。
     """
     today = today or date.today()
     hist = sorted(model_history, key=lambda r: r.get("generated_at", ""))
@@ -165,12 +168,19 @@ def render_scorecard(model_history: list[dict], sources, *,
     band = ({name: "ABCD"[min(3, 4 * i // len(ranked))]
              for i, (name, _) in enumerate(ranked)} if ranked else {})
     cutoff = (today - timedelta(days=90)).isoformat()
+    skip_private = set(skip_private_names or ())
     rows = []
     for s in sources:
         if getattr(s, "eval_excluded", False):
             # 评估面恒禁用: 无任何 θ/消融/verdict 记录, 档位三列不适用;
             # provenance 列如实(自采 A/社区 B/聚合 C), 谱系信息不因禁用丢失
             rows.append((f"评估禁用源: {s.name}", "—", "—", "—", "—",
+                         getattr(s, "provenance_tier", "—")))
+            continue
+        if s.name in skip_private:
+            # 私源跳过(#1835): 无任何 θ/消融/verdict 记录, 三列不适用;
+            # provenance 列如实, 谱系信息不因跳过丢失
+            rows.append((f"私源跳过: {s.name}", "—", "—", "—", "—",
                          getattr(s, "provenance_tier", "—")))
             continue
         ths = [sc.get("theta")
@@ -851,6 +861,7 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                        conflict_lines: list[str] | None = None,
                        conflict_event_lines: list[str] | None = None,
                        eval_excluded_names: list[str] | None = None,
+                       skip_private_names: list[str] | None = None,
                        keyed_lines: list[str] | None = None,
                        face_lines: list[str] | None = None) -> str:
     """组装月轮报告 v2 markdown。头块 = 环境指纹 + 语料版本/指纹逐层 +
@@ -944,6 +955,13 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                      f"({', '.join(eval_excluded_names)}), 系统性低于线上;")
         lines.append(f"  逐源行见记分卡「评估禁用源」(查询面正常出证, "
                      "评估面恒禁用)")
+    # 私源跳过导语注脚(#1835, rulings Q27): 数据目录源与私源不进评估
+    # 基准;缺省 None/空 → 不出行(schema-stable)。
+    if skip_private_names:
+        lines.append(f"- 注脚: 评估基准不含私源/数据目录源"
+                     f"({', '.join(skip_private_names)}), "
+                     "查询面凭 admin key 点名集合访问;")
+        lines.append("  逐源行见记分卡「私源跳过」")
 
     layers = readout.get("layers", {})
     lines += ["", "## 分层读数(T8)", "",

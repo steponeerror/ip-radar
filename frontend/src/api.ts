@@ -20,6 +20,9 @@ export interface ApiError extends Error {
   // #1372:#1371 的 403 key_type_disabled 信封带 key_type(domain|url|hash),
   // 视图层用它选对应文案(缺省 = 通用句「该类型的查询已关闭」)。
   key_type?: string;
+  // #1797 评审 P1-1:信封 detail 原样带出(多数是对象;409 source_not_removable
+  // 的原因是字符串,视图层直接显示)。
+  detail?: unknown;
   // 过渡兼容:旧读方读 reason(曾是 X-IPRadar-Reason 头);信封化后 code 即唯一真相
   reason?: string | null;
 }
@@ -400,7 +403,7 @@ export function apiFetch(url: string, init: RequestInit = {}): Promise<Response>
 function apiError(
   res: Response,
   fallback: string,
-  env: { code?: string; message?: string; retry_after?: number; detail?: { key_type?: string } } | null,
+  env: { code?: string; message?: string; retry_after?: number; detail?: { key_type?: string } | string | null } | null,
   cause?: unknown,
 ): ApiError {
   const err = new Error(env?.message || res.statusText || fallback) as ApiError;
@@ -410,7 +413,9 @@ function apiError(
   err.retry_after = env?.retry_after;
   // 403 key_type_disabled 的类型名(#1372):信封形状 {"error":{code,message,detail?,retry_after?}},
   // key_type 在 detail 里(#1371 约定:detail={"key_type": "url"}),不在顶层。
-  err.key_type = env?.detail?.key_type;
+  err.key_type = typeof env?.detail === "object" && env.detail != null ? env.detail.key_type : undefined;
+  // #1797 评审 P1-1:detail 原样带出,409 source_not_removable 的原因在字符串 detail 里
+  err.detail = env?.detail;
   err.reason = env?.code ?? res.headers.get("x-ipradar-reason");
   if (cause !== undefined) (err as { cause?: unknown }).cause = cause;
   return err;
@@ -928,6 +933,42 @@ export interface SourceInfo {
   attribution?: { name: string; url: string; text?: string } | null;
   // #1747:停用原因(许可停用·代码钉死源才有;其余源无此键)。
   disabled_reason?: string | null;
+  // #1797 T4:数据目录声明源才有(后端只对 declared_in == "data" 的源写这两键);
+  // 仓内源无此键 = 没有移除入口。
+  declared_in?: "data";
+  declaration_path?: string;
+  // #1857:私源标记(env 私源 ∪ 数据目录声明源,后端注册表 _PRIVATE 同集)。
+  private: boolean;
+}
+
+// #1797 T4b:重新扫描 / 移除的返回(后端 RescanResultOut;两个接口共用形状)。
+// 扫描即使有文件出错也回 200:错误是结果的一部分,不是请求失败。
+export type RescanFileStatus =
+  | "added" | "updated" | "unchanged" | "error"
+  | "removed" | "superseded" | "skipped";
+
+export interface ScannedFile {
+  file: string;                 // 相对数据目录的路径(如 sources.d/foo.yaml)
+  kind: "yaml" | "py";
+  name: string | null;          // 编译出的源名;解析不了为 null
+  status: RescanFileStatus;
+  line: number | null;
+  reason: string | null;        // 面板原样显示后端原因,前端不另写一套
+}
+
+export interface PoolRecycle {
+  attempted: boolean;           // 名单变了才尝试换池
+  rebuilt: boolean;
+  mode: "shared" | "key" | "none";
+  reason: string | null;
+}
+
+export interface RescanResult {
+  applied: boolean;
+  changed: string[];
+  not_applied_reason: string | null;
+  files: ScannedFile[];
+  pool: PoolRecycle;
 }
 
 // ── 取数助手(票 #257 折并)──
@@ -984,6 +1025,51 @@ export async function setSourceEnabled(name: string, enabled: boolean): Promise<
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ enabled }),
   }, "Failed to update source");
+}
+
+// 运行期加减源(#1797 T4b):两个都走管理鉴权;失败 reject 信封错误,
+// 照 cancelTask 旁边的统一处理(status+code+message)。
+export async function rescanSources(): Promise<RescanResult> {
+  return requestJson("/api/sources/rescan", { method: "POST" }, "Failed to rescan sources");
+}
+
+export async function removeSource(name: string): Promise<RescanResult> {
+  return requestJson(`/api/sources/${encodeURIComponent(name)}`, { method: "DELETE" }, `Failed to remove ${name}`);
+}
+
+// 已移除源的残留清盘(#1799 单元 2,design-T5 B/C 节):GET 列清单、POST 两段式
+// —— 只有 apply=true 才删,缺省只列不删;错误照信封(status+code)抛。
+export interface ResidueEntry {
+  path: string;
+  kind: string; // "file" | "dir" | "link"
+  bytes: number;
+}
+export interface ResidueItem {
+  name: string;
+  entries: ResidueEntry[];
+  total_bytes: number;
+}
+export interface ResidueList {
+  enabled: boolean;
+  residue: ResidueItem[];
+}
+export interface PurgeResult {
+  name: string;
+  applied: boolean;
+  entries: ResidueEntry[];
+  total_bytes: number;
+}
+
+export async function getResidue(): Promise<ResidueList> {
+  return requestJson("/api/sources/residue", undefined, "Failed to load residue list");
+}
+
+export async function purgeResidue(name: string, apply: boolean): Promise<PurgeResult> {
+  return requestJson(`/api/sources/residue/${encodeURIComponent(name)}/purge`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ apply }),
+  }, `Failed to purge ${name}`);
 }
 
 // A2 双轨展示:模型评估最新报告里的每源实测 θ(印证率,advisory)。

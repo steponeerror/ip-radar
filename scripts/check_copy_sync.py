@@ -76,6 +76,15 @@ ZH_CRON_FAIL_ALERT = ("按轮号去重——补一行 `round_failed` 台账并�
 EN_CRON_FAIL_ALERT = ("deduplicates by round id — appends one `round_failed` ledger row and sends a")
 
 # #1626 容器日志读法的手册句(中英各一;ROSTER 两条与 #1578 cron-fail 同型)。
+# #1864 物化内存预算句(中英手册各一;README 双语各有转述,#1578 同型双人组
+# + README keyphrase 镜像)。句子改了连 literal 与两条 README 镜像一起改。
+ZH_MEM_BUDGET = ("每个源物化时有内存预算 **500 MB**(由离线物化脚本 `scripts/materialize_source.sh` 执行;峰值超线的离线构建不生效,本来就超过 500 MB 的老源在超线清单里各有自己的上限、超自己的上限才拒")
+EN_MEM_BUDGET = ("materialization memory budget of **500 MB** applied by the offline materialization script (`scripts/materialize_source.sh`; offline builds over the line are rejected; the few long-standing sources already over 500 MB each carry a higher limit in the over-line list — rejected only past their own limit")
+# 与 README 逐字一致(#1868 P2-7:keyphrase 只查规范句前 8 字,查不到这
+# 个常量,它必须自己跟 README 同步)。
+ZH_MEM_BUDGET_README = ("每个源物化时有内存预算 500 MB，峰值超 500 MB 的离线构建不生效；少数老源本来就超过 500 MB，它们各有一条更高的上限，只超自己的上限才拒")
+EN_MEM_BUDGET_README = ("every source has a 500 MB materialization memory budget; offline builds whose peak exceeds it are rejected; a few long-standing sources are already over 500 MB and each carries a higher limit of its own — rejected only past that limit")
+
 ZH_LOG_HEALTH = ("compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）")
 EN_LOG_HEALTH = ("those hits do not produce access-log lines (4xx/5xx are still kept)")
 
@@ -84,14 +93,15 @@ ZH_LICENSE_GATE = ("加源流程含强制的 data_license 核对步:上游许可
 EN_LICENSE_GATE = ("The add-source flow includes a mandatory data_license check: if the upstream license text cannot be verified, "
                    "the source is rejected by default, and only under an owner exception is the value `unknown` plus a follow-up evidence ticket")
 
-# #1651 r2:sgitf_ai_agents #1457 ③ 裁决口径句(手册署名段 + 源表行,中英四人组;
-# zh 源表行用全角标点,与署名段半角变体分开各钉一条)。
-ZH_SGITF_ATTR = ("许可原文未取得,所有者裁直接收录、不发邮件不下线(#1457 ③),无在途确认,值仅作状态标记")
-EN_SGITF_ATTR = ("license text not obtained, owner ruled direct admission with no email / no takedown "
-                 "(#1457 ③), no confirmation in flight, value is a status marker only")
+# #1651 r2:sgitf_ai_agents #1457 ③ 裁决口径句(#1808 回修 P1-2 起手册署名段
+# 改按许可判行、名单删除,#1457 ③ 裁决句只剩源表行落点,中英两人组;
+# zh 源表行用全角标点)。
 ZH_SGITF_ROW = ("许可原文未取得，所有者裁直接收录、不发邮件不下线（#1457 ③），无在途确认，值仅作状态标记")
 EN_SGITF_ROW = ("license text not obtained, owner ruled direct admission with no email / no takedown "
                 "(#1457 ③), no confirmation in flight, value is a status marker only; domain rows only")
+# #1808 回修:署名段不再带裁决句 → 段落钉条改指源表行同串(见各登记条 why)。
+ZH_SGITF_ATTR = ZH_SGITF_ROW
+EN_SGITF_ATTR = EN_SGITF_ROW
 
 # #1626 热修:容器日志时间戳读法的手册句(中英各一;json-file 无时间戳
 # log-opt,生产被 `unknown log opt 'timestamps'` 拒后改写为 docker logs
@@ -115,6 +125,23 @@ POLICIES = ("same-key", "canonical-text", "canonical-each", "literal",
 # 名单:每条 id 唯一、why 必须带 PR 号(卫生:防「待查」混入,同
 # check_source_counts 的例外须带原因)。
 ROSTER: list[dict[str, Any]] = [
+    # #1864 物化内存预算句:手册双语各一句 + README 双语转述(keyphrase)。
+    {
+        "id": "mem-budget-sentence-zh",
+        "why": "#1864:每源物化 500 MB 预算的手册句(zh 落点;README zh 转述进镜像)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_MEM_BUDGET, "text": ZH_MEM_BUDGET},
+        "mirrors": [{"path": "README.zh-CN.md", "policy": "keyphrase",
+                     "text": ZH_MEM_BUDGET_README}],
+    },
+    {
+        "id": "mem-budget-sentence-en",
+        "why": "#1864:每源物化 500 MB 预算的手册句(en 落点;与 zh 条一起改,README en 转述进镜像)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_MEM_BUDGET, "text": EN_MEM_BUDGET},
+        "mirrors": [{"path": "README.md", "policy": "keyphrase",
+                     "text": EN_MEM_BUDGET_README}],
+    },
     # #1578 runbook 句:cron 车道轮失败出声点(中英手册各一句,同句多址防漂;
     # 规范侧非 locale 键,走 csv-400/redline 的 literal 双人组同型)。
     {
@@ -149,14 +176,14 @@ ROSTER: list[dict[str, Any]] = [
     # #1651 r2:sgitf_ai_agents #1457 ③ 裁决口径句(手册署名段 + 源表行,中英四人组)。
     {
         "id": "sgitf-attribution-manual-zh",
-        "why": "#1651 r2:sgitf 署名段许可口径句(zh 落点;与 en 条一起改)",
+        "why": "#1651 r2:sgitf 源表行许可口径句 zh 别名落点(#1808 回修后署名段不再带裁决句)",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
                       "literal": ZH_SGITF_ATTR, "text": ZH_SGITF_ATTR},
         "mirrors": [],
     },
     {
         "id": "sgitf-attribution-manual-en",
-        "why": "#1651 r2:sgitf 署名段许可口径句(en 落点;与 zh 条一起改)",
+        "why": "#1651 r2:sgitf 源表行许可口径句 en 别名落点(#1808 回修后署名段不再带裁决句)",
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": EN_SGITF_ATTR, "text": EN_SGITF_ATTR},
         "mirrors": [],
@@ -393,8 +420,9 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "LookupView.tsx 里 truncatedLines 的插值参数必须带 `?? 0` 缺省(#991)"},
         ],
     },
-    # threatcluster 详情层署名许可串(#1459):条款是非商用 + 署名,与
-    # 共享的 CC BY 4.0 文案不同源,专用 locale 键 + SourcesPage licenseKey 回落。
+    # threatcluster 署名许可串(#1459):条款是非商用 + 署名,与共享的
+    # CC BY 4.0 文案不同源,专用 locale 键;csvExport 侧仍按 licenseKey
+    # 出 BY-NC 提示格,SourcesPage 侧(#1808 回修)按 data_license 映射取串。
     {
         "id": "sources-attribution-license-threatcluster",
         "why": "#1459:threatcluster 进署名表,许可串按源专用(zh/en 同步)",
@@ -406,14 +434,37 @@ ROSTER: list[dict[str, Any]] = [
              "must_match": r"licenseKey:\s*\"sources\.detail\.attributionLicenseThreatcluster\"",
              "fix": "csvExport.ts 的 threatcluster 署名条目必须带专用许可键 licenseKey(#1459)"},
             {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
-             "anchor": "sources.detail.attributionLicense",
-             "must_match": r"licenseKey\s*\?\?\s*\"sources\.detail\.attributionLicense\"",
-             "fix": "SourcesPage.tsx 的许可串必须先取源条目 licenseKey 再回落共享文案(#1459)"},
+             "anchor": "sources.detail.attributionLicenseThreatcluster",
+             "must_match": r'"sources\.detail\.attributionLicenseThreatcluster"',
+             "fix": "SourcesPage.tsx 的许可串映射表必须保留 threatcluster 专用键(#1459;#1808 起按 data_license 映射)"},
         ],
     },
-    # Attribution 三处手抄(#1460 评审 P2-4):smet.cz 署名(name + URL)
-    # 同串落在源头注、frontend csvExport.ts 与两语手册附录;规范侧登记
-    # 源头注、镜像前端详情层,短语取 URL。literal 在规范侧是名单支持的
+    # #1808:来源页署名行改读后端 attribution 声明后,四个许可 locale 键
+    # 以 data_license 映射表的形态在 SourcesPage 齐备(缺省 CC BY + 三个专用;
+    # Onyphe 键 #1457、BY-NC 键 #1458 各自的既有登记组不动,本条只钉映射表)。
+    {
+        "id": "sources-attribution-license-map",
+        "why": "#1808:署名行许可串改按 data_license 映射,映射表四键在 SourcesPage 齐备防漂移",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.attributionLicense"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.detail.attributionLicense"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicense",
+             "must_match": r'"sources\.detail\.attributionLicense\w*"',
+             "fix": "SourcesPage.tsx 的 ATTRIBUTION_LICENSE_KEYS 映射表必须保留缺省 CC BY 键(#1808)"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicenseOnyphe",
+             "must_match": r'"sources\.detail\.attributionLicenseOnyphe"',
+             "fix": "SourcesPage.tsx 的 ATTRIBUTION_LICENSE_KEYS 映射表必须保留 ONYPHE 专用键(#1457;#1808)"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicenseByNc",
+             "must_match": r'"sources\.detail\.attributionLicenseByNc"',
+             "fix": "SourcesPage.tsx 的 ATTRIBUTION_LICENSE_KEYS 映射表必须保留 BY-NC 专用键(#1458;#1808)"},
+        ],
+    },
+    # Attribution 手抄(#1460 评审 P2-4):smet.cz 署名 URL 同串落在源头注
+    # 与手册附录(#1808 回修后 csvExport 的 smet_nrd 条目已删,评审 1878
+    # P2-2);规范侧登记源头注,短语取 URL。literal 在规范侧是名单支持的
     # 形状(#1007 红线两条同式)。
     {
         "id": "smet-nrd-attribution-url",
@@ -422,9 +473,8 @@ ROSTER: list[dict[str, Any]] = [
                       "literal": "https://smet.cz/nrd/",
                       "text": "https://smet.cz/nrd/"},
         "mirrors": [
-            {"path": "frontend/src/components/csvExport.ts", "policy": "literal",
-             "text": "https://smet.cz/nrd/",
-             "fix": "csvExport.ts 的 smet_nrd 署名 URL 须与源头注一致(#1460 评审 P2-4)"},
+            # #1808 回修:csvExport 的 smet_nrd 条目已删(两头都不服务,
+            # 评审 1878 P2-2),镜像只剩两语手册;此处不再钉 csvExport.ts。
         ],
     },
     # URL 页签已关闭横幅(#1372):contrast_scan 的就绪自检串从 locale 取
@@ -457,6 +507,350 @@ ROSTER: list[dict[str, Any]] = [
              "must_match": r'KEYTYPE_BANNER_URL(?::\s*str)?\s*=\s*_text_raw\["sources\.keyType\.banner"\]\.replace',
              "min_hits": 1,
              "fix": "contrast_scan.py 的已关闭态自检串必须走 KEYTYPE_BANNER_URL(= locale 横幅模板替换 {type},#1372);手抄原文 → 零命中,红"},
+        ],
+    },
+    # 运行期加减源(#1797 T4b):三个按钮文案同时出现在两份 locale 与测试
+    # 断言里,登记防漂(zh 为 canon,en 同键镜像,测试文件双向现文案)。
+    # 私源徽章(#1857):来源页行内徽章文案,两份 locale 同步 + 页面测试断言。
+    {
+        "id": "sources-private-chip",
+        "why": "#1857:私源徽章文案 zh/en 同步防漂移",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.privateChip"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.privateChip"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的私源徽章断言须仍出现两个语种的现文案(#1857)"},
+        ],
+    },
+    {
+        "id": "sources-rescan-button",
+        "why": "#1797 T4b:重新扫描按钮文案三处同源登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.rescan"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的重新扫描按钮断言须仍出现两个语种的现文案"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "重新扫描",
+             "fix": "中文手册引用重新扫描按钮须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "Rescan",
+             "fix": "英文手册引用重新扫描按钮须用 locale 原词(#1837 T6 接续)"},
+            {"path": ".pi/skills/add-intel-source/SKILL.md", "policy": "literal",
+             "from": "en", "text": "Rescan",
+             "fix": "加源技能 Route A 第 3 步引用重新扫描按钮须用 locale 原词(#1860)"},
+        ],
+    },
+    {
+        "id": "sources-remove-button",
+        "why": "#1797 T4b:数据目录源移除按钮文案三处同源登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.remove"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.remove"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的移除按钮断言须仍出现两个语种的现文案"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "移除",
+             "fix": "中文手册引用移除按钮须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "Remove",
+             "fix": "英文手册引用移除按钮须用 locale 原词(#1837 T6 接续)"},
+            {"path": ".pi/skills/add-intel-source/SKILL.md", "policy": "literal",
+             "from": "en", "text": "Remove",
+             "fix": "加源技能引用移除按钮须用 locale 原词(#1860)"},
+        ],
+    },
+    {
+        "id": "sources-remove-confirm-button",
+        "why": "#1797 T4b:确认移除按钮文案三处同源登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.removeConfirm"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.removeConfirm"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的确认移除按钮断言须仍出现两个语种的现文案"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "确认移除",
+             "fix": "中文手册引用确认移除按钮须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "Confirm removal",
+             "fix": "英文手册引用确认移除按钮须用 locale 原词(#1837 T6 接续)"},
+        ],
+    },
+    # #1797 T4b 回修(P2-5):取消按钮 / 空目录提示行 / 变更源标签,同上三处落点
+    # 登记(zh canon + en 同键 + 测试双向现文案)。
+    {
+        "id": "sources-remove-cancel-button",
+        "why": "#1797 T4b 回修:移除取消按钮文案三处同源登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.removeCancel"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.removeCancel"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的取消按钮断言须仍出现两个语种的现文案"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "取消",
+             "fix": "中文手册引用移除确认的取消按钮须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "Cancel",
+             "fix": "英文手册引用移除确认的取消按钮须用 locale 原词(#1837 T6 接续)"},
+        ],
+    },
+    {
+        "id": "sources-rescan-empty",
+        "why": "#1797 T4b 回修(P1-3):数据目录为空时面板空框的提示行登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan.empty"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.rescan.empty"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的空目录提示行断言须仍出现两个语种的现文案"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "没有扫到任何源文件",
+             "fix": "中文手册引用空目录提示须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "No source files were found",
+             "fix": "英文手册引用空目录提示须用 locale 原词(#1837 T6 接续)"},
+        ],
+    },
+    {
+        "id": "sources-rescan-changed",
+        "why": "#1797 T4b 回修(P2-5):变更源名单的标签键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan.changed"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.rescan.changed"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的变更源标签断言须仍出现两个语种的现文案"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "变更的源",
+             "fix": "中文手册引用变更源标签须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "Changed sources",
+             "fix": "英文手册引用变更源标签须用 locale 原词(#1837 T6 接续)"},
+        ],
+    },
+    # #1837 T6 接续轮:手册引用的 12 个来源页原词各登记一份手册镜像
+    # (zh 手册 literal 用 zh 原词,en 手册 literal from en 用 en 原词;
+    # 已有组追加镜像,没有的组在此新建,一个原词只登记一处)。
+    {
+        "id": "sources-rescan-notapplied-manual",
+        "why": "#1837 T6 接续:面板整批未生效提示词的手册镜像登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan.notApplied"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.rescan.notApplied"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "这次扫描没有生效",
+             "fix": "中文手册引用整批未生效提示须用 locale 原词(不带冒号,#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "This scan did not take effect",
+             "fix": "英文手册引用整批未生效提示须用 locale 原词(不带冒号,#1837 T6 接续)"},
+        ],
+    },
+    {
+        "id": "sources-rescan-status-added-manual",
+        "why": "#1837 T6 接续:面板状态「新增」的手册镜像登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan.status.added"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.rescan.status.added"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "新增",
+             "fix": "中文手册引用面板新增状态须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "Added",
+             "fix": "英文手册引用面板新增状态须用 locale 原词(#1837 T6 接续)"},
+            {"path": ".pi/skills/add-intel-source/SKILL.md", "policy": "literal",
+             "from": "en", "text": "Added",
+             "fix": "加源技能 Route A 第 3 步引用面板新增状态须用 locale 原词(#1860)"},
+        ],
+    },
+    {
+        "id": "sources-rescan-status-updated-manual",
+        "why": "#1837 T6 接续:面板状态「已更新」的手册镜像登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan.status.updated"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.rescan.status.updated"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "已更新",
+             "fix": "中文手册引用面板已更新状态须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "Updated",
+             "fix": "英文手册引用面板已更新状态须用 locale 原词(#1837 T6 接续)"},
+        ],
+    },
+    {
+        "id": "sources-rescan-status-unchanged-manual",
+        "why": "#1837 T6 接续:面板状态「未变」的手册镜像登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan.status.unchanged"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.rescan.status.unchanged"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "未变",
+             "fix": "中文手册引用面板未变状态须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "Unchanged",
+             "fix": "英文手册引用面板未变状态须用 locale 原词(#1837 T6 接续)"},
+        ],
+    },
+    {
+        "id": "sources-rescan-status-error-manual",
+        "why": "#1837 T6 接续:面板状态「有错，未生效」的手册镜像登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan.status.error"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.rescan.status.error"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "有错，未生效",
+             "fix": "中文手册引用面板有错状态须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "Error, not applied",
+             "fix": "英文手册引用面板有错状态须用 locale 原词(#1837 T6 接续)"},
+        ],
+    },
+    {
+        "id": "sources-rescan-status-removed-manual",
+        "why": "#1837 T6 接续:面板状态「已移除」的手册镜像登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan.status.removed"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.rescan.status.removed"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "已移除",
+             "fix": "中文手册引用面板已移除状态须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "Removed",
+             "fix": "英文手册引用面板已移除状态须用 locale 原词(#1837 T6 接续)"},
+        ],
+    },
+    {
+        "id": "sources-rescan-status-superseded-manual",
+        "why": "#1837 T6 接续:面板状态「被同名源顶替」的手册镜像登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan.status.superseded"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.rescan.status.superseded"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "被同名源顶替",
+             "fix": "中文手册引用面板顶替状态须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "Superseded by a same-name source",
+             "fix": "英文手册引用面板顶替状态须用 locale 原词(#1837 T6 接续)"},
+        ],
+    },
+    {
+        "id": "sources-rescan-status-skipped-manual",
+        "why": "#1837 T6 接续:面板状态「已跳过」的手册镜像登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan.status.skipped"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.rescan.status.skipped"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "已跳过",
+             "fix": "中文手册引用面板已跳过状态须用 locale 原词(#1837 T6 接续)"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "Skipped",
+             "fix": "英文手册引用面板已跳过状态须用 locale 原词(#1837 T6 接续)"},
+        ],
+    },
+    # #1799 单元 2 回修(review-1799-u2 P1-4):残留清理一节的用户可见文案
+    # 落在两份 locale + ResidueSection.test.tsx 字面断言,逐键登记防漂。
+    # 测试断言写插值后的现文案,带占位符的键用 literal 片段点名(zh 片段从
+    # zh 现文案取,en 片段 from: en)。
+    {
+        "id": "sources-residue-title",
+        "why": "#1799 单元 2 回修(P1-4):残留一节节头键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.title"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.title"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "已移除源留下的数据",
+             "fix": "ResidueSection.test.tsx 须仍断言残留一节节头的中文现文案"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "Data left by removed sources",
+             "fix": "ResidueSection.test.tsx 须仍断言残留一节节头的英文现文案"},
+        ],
+    },
+    {
+        "id": "sources-residue-note",
+        "why": "#1799 单元 2 回修(P1-4):保留四样固定说明键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.note"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.note"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "哈希留档、告警流水、运营台账、评估历史都会保留",
+             "fix": "ResidueSection.test.tsx 须仍断言固定说明的中文现文案"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "Hash retention, alert log, ops ledger and eval history are kept",
+             "fix": "ResidueSection.test.tsx 须仍断言固定说明的英文现文案"},
+        ],
+    },
+    {
+        "id": "sources-residue-purge",
+        "why": "#1799 单元 2 回修(P1-4):清盘按钮键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.purge"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.purge"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "清盘",
+             "fix": "ResidueSection.test.tsx 须仍断言清盘按钮的中文现文案"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "Purge",
+             "fix": "ResidueSection.test.tsx 须仍断言清盘按钮的英文现文案"},
+        ],
+    },
+    {
+        "id": "sources-residue-confirm-yes",
+        "why": "#1799 单元 2 回修(P1-4):确认清盘按钮键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.confirmYes"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.confirmYes"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "确认清盘",
+             "fix": "ResidueSection.test.tsx 须仍断言确认清盘按钮的中文现文案"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "Confirm purge",
+             "fix": "ResidueSection.test.tsx 须仍断言确认清盘按钮的英文现文案"},
+        ],
+    },
+    {
+        "id": "sources-residue-confirm-body",
+        "why": "#1799 单元 2 回修(P1-4/P1-6):确认框正文键登记(不可恢复 + 服务端执行时重算)",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.confirmBody"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.confirmBody"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "不可恢复",
+             "fix": "ResidueSection.test.tsx 须仍断言确认框正文的中文现文案(不可恢复)"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "irreversible",
+             "fix": "ResidueSection.test.tsx 须仍断言确认框正文的英文现文案(irreversible)"},
+        ],
+    },
+    {
+        "id": "sources-residue-purged",
+        "why": "#1799 单元 2 回修(P1-4):清盘完成提示键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.purged"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.purged"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "已清盘，释放",
+             "fix": "ResidueSection.test.tsx 须仍断言清盘完成提示的中文现文案"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "Purged, freed",
+             "fix": "ResidueSection.test.tsx 须仍断言清盘完成提示的英文现文案"},
+        ],
+    },
+    {
+        "id": "sources-residue-still-on-disk",
+        "why": "#1799 单元 2 回修(P1-4):「数据还在盘上」提示行键登记",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.residue.stillOnDisk"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.residue.stillOnDisk"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "text": "的数据还在盘上",
+             "fix": "ResidueSection.test.tsx 须仍断言提示行的中文现文案"},
+            {"path": "frontend/src/components/__tests__/ResidueSection.test.tsx",
+             "policy": "literal", "from": "en", "text": "is still on disk",
+             "fix": "ResidueSection.test.tsx 须仍断言提示行的英文现文案"},
         ],
     },
     # 源选择器「按源授权」句(P3-2,#1377 评审):zh 手册转述句含词条短语
@@ -657,8 +1051,8 @@ ROSTER: list[dict[str, Any]] = [
         "id": "keyed-roster-sentence-zh",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 zh 漏改(五/六不一致)登记防漂",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十六家都没有",
-                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十六家都没有"},
+                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十七家都没有",
+                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十七家都没有"},
         "mirrors": [],
     },
     # 证据索引句(#1576 评审 P2-1):MANUAL 双语「带证据索引的源」句
@@ -668,24 +1062,24 @@ ROSTER: list[dict[str, Any]] = [
         "id": "evidence-index-sentence-zh",
         "why": "#1576 评审 P2-1:「带证据索引的源」句登记防漂(en 曾 16/17 不一致)",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "十九个带证据索引的源",
-                      "text": "十九个带证据索引的源"},
+                      "literal": "二十个带证据索引的源",
+                      "text": "二十个带证据索引的源"},
         "mirrors": [],
     },
     {
         "id": "evidence-index-sentence-en",
         "why": "#1576 评审 P2-1:「带证据索引的源」句 en 落点登记防漂",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "The nineteen sources with an evidence index",
-                      "text": "The nineteen sources with an evidence index"},
+                      "literal": "The twenty sources with an evidence index",
+                      "text": "The twenty sources with an evidence index"},
         "mirrors": [],
     },
     {
         "id": "keyed-roster-sentence-en",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 en 落点登记防漂(同 zh 组一起改)",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other sixteen carry none",
-                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other sixteen carry none"},
+                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other seventeen carry none",
+                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other seventeen carry none"},
         "mirrors": [],
     },
     # URL 证据记法句(#1456 评审 P2-5):MANUAL 双语「URL 证据的记法」句
@@ -895,6 +1289,43 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
              "policy": "canonical-each",
              "fix": "SourcesPage.test.tsx 的许可停用原因断言须仍出现两个语种的现文案"},
+        ],
+    },
+    # #1837 T6(review-1837-r2 P2-14):「全部源」开关(locale 键
+    # admin.keys.allSources)与两份手册转述;开关改名时 locale 与手册两语四处同步。
+    {
+        "id": "admin-keys-all-sources",
+        "why": "#1837:管理台 API Keys「全部源」开关(locale+手册两语)登记防漂",
+        "canonical": {"path": ZH_LOCALE, "key": "admin.keys.allSources"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key",
+             "key": "admin.keys.allSources"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "全部源",
+             "fix": "手册 §5 API Keys 的「全部源」开关转述需仍含现开关名"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "All sources",
+             "fix": "英文手册 API Keys 节的 All sources 开关转述需仍含现开关名"},
+            {"path": ".pi/skills/add-intel-source/SKILL.md", "policy": "literal",
+             "from": "en", "text": "All sources",
+             "fix": "加源技能 Route A 第 4 步转述「全部源」开关须用 locale 原词(#1860)"},
+        ],
+    },
+    # #1837 第三轮(review-1837-r2 P2-15):手册 §8 第四条转述换池失败
+    # 的面板原词;locale 改名时手册两语四处同步。
+    {
+        "id": "sources-rescan-pool-failed",
+        "why": "#1837:批查询进程池换失败的面板提示(locale+手册两语)登记防漂",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.rescan.poolFailed"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key",
+             "key": "sources.rescan.poolFailed"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "literal",
+             "text": "批查询用的进程池没有换成新池，新加的源要等下次重启才能在批查询里查到：",
+             "fix": "手册换池失败条目的面板原词需仍与现 locale 一致"},
+            {"path": "doc/MANUAL.md", "policy": "literal", "from": "en",
+             "text": "The batch-query worker pool was not swapped for the new one; newly added sources only become queryable in batch mode after the next restart: ",
+             "fix": "英文手册换池失败条目的面板原词需仍与现 locale 一致"},
         ],
     },
 ]

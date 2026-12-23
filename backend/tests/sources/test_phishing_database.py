@@ -95,13 +95,13 @@ def test_class_attributes():
 
 def test_validate_content_accepts_url_lines(tmp_path):
     s = _write(tmp_path)
-    assert s.validate_content(SAMPLE) is None
+    assert s.validate_content(SAMPLE.splitlines()) is None
 
 
 def test_validate_content_rejects_html_error_page(tmp_path):
     s = _write(tmp_path)
     assert "phishing_database" in s.validate_content(
-        "<html><body>404: Not Found</body></html>")
+        "<html><body>404: Not Found</body></html>".splitlines())
 
 
 def test_download_rejects_error_page_keeps_old_file(tmp_path, monkeypatch):

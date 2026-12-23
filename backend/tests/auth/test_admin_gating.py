@@ -29,6 +29,8 @@ import main  # noqa: F401  (import 触发 app 组装)
 # 2026-09-22 审计 F2/F5:eval×3 + GET /api/sources 收编(公开 SPA 已不用)。
 _MANAGEMENT = [
     ("get", "/api/sources", None),
+    ("post", "/api/sources/rescan", None),      # #1797:运行期重扫
+    ("delete", "/api/sources/firehol", None),   # #1797:运行期移除(仓内源;本用例只验匿名 401)
     ("patch", "/api/sources/firehol", {"enabled": False}),
     ("post", "/api/sources/firehol/update", None),
     ("post", "/api/update-db", None),

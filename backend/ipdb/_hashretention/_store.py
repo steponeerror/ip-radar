@@ -94,7 +94,6 @@ class RoundReport:
     raw_lines: int = 0
     raw_bytes: int = 0
     truncated_tail_bytes: int = 0
-    non_contiguous: int = 0
     skipped: int = 0
     compacted: bool = False
     elapsed_s: float = 0.0
@@ -127,14 +126,15 @@ def _valid_row(row) -> tuple[str, dict] | tuple[None, None]:
 class _Grouper:
     """把输入行按「连着的同一个哈希」分组(证据索引按键的摘要排序,天然连着)。
 
-    组已结束又来同一哈希 = 第二次遇到:照常处理,non_contiguous 计数,不报错
-    (任务书 §7)。坏行跳过并计入 skipped,不打断组。"""
+    组已结束又来同一哈希 = 第二次遇到:照常处理(同一哈希在行源里天然
+    相邻;不再记账,#1865 L2)。坏行跳过并计入 skipped,不打断组。
+
+    旧实现为 non_contiguous 计数攒了本轮见过的全部规范键(_seen,330 万
+    键 ≈ 128 MB 常驻);该计数全仓无人读,已整块删。"""
 
     def __init__(self, rows):
         self._rows = rows
         self.skipped = 0
-        self.non_contiguous = 0
-        self._seen: set = set()
 
     def groups(self):
         cur_k = None
@@ -150,9 +150,6 @@ class _Grouper:
             if cur:
                 yield cur_k, cur
                 cur = []
-            if k in self._seen:
-                self.non_contiguous += 1
-            self._seen.add(k)
             cur_k = k
             cur = [(k, e)]
         if cur:
@@ -164,7 +161,7 @@ class _Writer:
     重开、重放本批(任务书 §6「内存映射大小」;起始大小经构造参数传)。
 
     get 看得到本事务之前已 put 的内容:同一轮里同一(哈希, 源)第二次出现
-    (non_contiguous)读到的是本轮刚写的值,按「变了/没变」处理(任务书 §14)。"""
+    (组已结束又来同一哈希)读到的是本轮刚写的值,按「变了/没变」处理(任务书 §14)。"""
 
     def __init__(self, root: Path, epoch_dir: Path, map_size: int, meta: dict,
                  *, batch_rows: int = BATCH_ROWS, persist_meta: bool = True):
@@ -424,7 +421,6 @@ class RetentionStore:
             if writer is not None:
                 report.raw_lines = writer.lines
                 report.raw_bytes = raw_file.stat().st_size - raw_start
-            report.non_contiguous = grouper.non_contiguous
             report.skipped = grouper.skipped
             meta["sources"][source] = {"epoch": epoch, "round_at": round_s}
             write_meta(root, meta)

@@ -47,6 +47,10 @@ FROZEN = {
     ("GET", "/api/stix/bundle"): "keyed",   # A2:新模型 bundle 导出(同鉴权面)
     ("GET", "/api/db-status"): "open-status",
     ("GET", "/api/sources/key-types"): "admin",   # #1371:按类型总开关读改面
+    ("POST", "/api/sources/rescan"): "admin",   # #1797:运行期重扫
+    ("GET", "/api/sources/residue"): "admin",   # #1799:已移除源残留清单
+    ("POST", "/api/sources/residue/{name}/purge"): "admin",   # #1799:清盘
+    ("DELETE", "/api/sources/{name}"): "admin",  # #1797:运行期移除数据目录源
     ("PATCH", "/api/sources/key-types"): "admin",
     ("GET", "/api/sources"): "admin",
     ("PATCH", "/api/sources/{name}"): "admin",
@@ -173,6 +177,8 @@ _ADMIN_PROBES = [
     ("POST", "/api/update-db/resume", None),
     ("PATCH", "/api/sources/x", {"enabled": False}),
     ("POST", "/api/sources/x/update", None),
+    ("GET", "/api/sources/residue", None),   # #1799:残留清单
+    ("POST", "/api/sources/residue/x/purge", {"apply": True}),   # #1799:清盘
     ("POST", "/api/eval/x/run", None),
     ("POST", "/api/eval/jobs/x/cancel", None),  # 票 #778:eval job 取消
     ("GET", "/api/eval", None),

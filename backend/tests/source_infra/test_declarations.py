@@ -247,8 +247,12 @@ def test_two_repo_declarations_same_name_wiring(tmp_path, patched_dirs):
 def test_two_data_declarations_same_name_skipped_and_recorded(
         tmp_path, patched_dirs):
     repo, data = patched_dirs
-    _write(data, "a.yaml", VALID_IP_LIST.replace("decl_sample_list", "decl_dup"))
-    _write(data, "b.yaml", VALID_IP_LIST.replace("decl_sample_list", "decl_dup"))
+    # publisher 跟着换新(#1834/Q22:数据目录单人 publisher 会按文件
+    # 记 ERR 跳过,夹具不带这条与本测试无关的错)
+    _dup = (VALID_IP_LIST.replace("decl_sample_list", "decl_dup")
+            .replace("publisher: Example Lists", "publisher: decl_dup"))
+    _write(data, "a.yaml", _dup)
+    _write(data, "b.yaml", _dup)
     instances = decl.declared_instances(tmp_path / "dataroot")
     assert [s.name for s in instances] == ["decl_dup"]   # a 照常编译,b 跳过
     errs = decl.declaration_errors()
@@ -300,7 +304,8 @@ def test_filename_repo_vs_data_same_wiring(tmp_path, patched_dirs):
 def test_filename_two_data_declarations_same_wiring(tmp_path, patched_dirs):
     repo, data = patched_dirs
     _write(data, "a.yaml", VALID_IP_LIST.replace(
-        "decl_sample_list", "decl_a"))   # name/filename 都换新 → decl_a.txt
+        "decl_sample_list", "decl_a").replace(
+        "publisher: Example Lists", "publisher: decl_a"))   # name/filename/publisher 都换新
     _write(data, "b.yaml", VALID_IP_LIST.replace(
         "name: decl_sample_list\nurl:", "name: decl_b\nurl:").replace(
         "filename: decl_sample_list.txt", "filename: decl_a.txt"))
@@ -454,8 +459,10 @@ def test_discover_data_bad_file_skipped_and_recorded(tmp_path, patched_dirs):
     # 会被重名规则挡住照样绿,测不到目标规则)。
     _write(data, "bad.yaml", VALID_IP_LIST.replace(
         "decl_sample_list", "decl_bad_list").replace(
+        "publisher: Example Lists", "publisher: decl_bad_list").replace(
         "url: https://", "url: gopher://"))
-    _write(data, "good.yaml", VALID_IP_LIST)
+    _write(data, "good.yaml", VALID_IP_LIST.replace(
+        "publisher: Example Lists", "publisher: decl_sample_list"))
     sources = _registry._discover_sources(tmp_path / "dataroot")
     names = {s.name for s in sources}
     assert "decl_sample_list" in names
@@ -467,7 +474,8 @@ def test_data_declared_source_is_private(tmp_path, patched_dirs):
     """数据目录合法声明的源进私源集合;匿名 resolve_allowed 不含它。"""
     from ipdb import _registry
     _repo, data = patched_dirs
-    _write(data, "priv.yaml", VALID_IP_LIST)
+    _write(data, "priv.yaml", VALID_IP_LIST.replace(
+        "publisher: Example Lists", "publisher: decl_sample_list"))
     sources = _registry._discover_sources(tmp_path / "dataroot")
     target = [s for s in sources if s.name == "decl_sample_list"]
     assert target and target[0].declared_in == "data"
@@ -478,6 +486,36 @@ def test_data_declared_source_is_private(tmp_path, patched_dirs):
     reg = Registry(sources=sources, private_names=private)
     allowed = set(reg.resolve_allowed(None))
     assert "decl_sample_list" not in allowed
+
+
+def test_source_info_private_flag(tmp_path, patched_dirs, monkeypatch):
+    """#1857:source_info 的 private 标记走注册表 _PRIVATE 同一集合——
+    env 私源与数据目录声明源 True,公开源 False;响应模型带该字段。"""
+    from ipdb import _registry
+    from ipdb._api_models import SourceInfoOut
+    repo, data = patched_dirs
+    # env 私源(仓内声明,名字进 IP_RADAR_PRIVATE_SOURCES)
+    _write(repo, "envpriv.yaml", VALID_IP_LIST)
+    # 公开源(仓内声明,不在私源集合)
+    _write(repo, "pub.yaml", VALID_CSV)
+    # 数据目录声明源(rulings Q4:缺省私源)
+    _write(data, "datalist.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_data_list").replace(
+        "publisher: Example Lists", "publisher: decl_data_list").replace(
+        "decl_sample_list.txt", "decl_data_list.txt"))
+    monkeypatch.setenv("IP_RADAR_PRIVATE_SOURCES", "decl_sample_list")
+    sources = _registry._discover_sources(tmp_path / "dataroot")
+    private = _registry._private_names_with_data_decls(
+        _registry._load_private_names(), sources)
+    reg = _registry.Registry(sources=sources, private_names=private)
+    infos = {i["name"]: i for i in
+             (reg.source_info(s) for s in reg.sources())}
+    assert infos["decl_sample_list"]["private"] is True    # env 私源
+    assert infos["decl_data_list"]["private"] is True      # 数据目录声明源
+    assert infos["decl_sample_csv"]["private"] is False    # 公开源
+    # 响应模型校验(private 必填 bool)
+    out = SourceInfoOut.model_validate(infos["decl_sample_csv"])
+    assert out.private is False
 
 
 def test_private_names_helper_is_not_duplicated_formula(
@@ -1307,11 +1345,6 @@ def test_data_dir_non_utf8_file_skipped_and_recorded(tmp_path, patched_dirs):
                for e in errs)
 
 
-# P1-2:header: true 配空样例(input: "" + expect: [])不能在 build()
-# 的 splitlines()[0] 抛 IndexError(不在错误清单路上);要收成正常的
-# RuntimeError(仓内语义)。
-
-
 # P2-6:空 YAML 文件(doc is None)两个目录都记错,不静默跳过。
 
 def test_empty_yaml_file_recorded_not_silent(tmp_path, patched_dirs):
@@ -1408,9 +1441,6 @@ def test_csv_header_with_skip_lines_wiring(tmp_path, patched_dirs):
 
 # P2-2:仓内对仓内的 filename 撞名接线(名字不同、数据文件相同)。
 
-
-# P2-2:仓内对仓内的 filename 撞名接线(名字不同、数据文件相同)。
-
 def test_filename_two_repo_declarations_same_wiring(tmp_path, patched_dirs):
     repo, _data = patched_dirs
     _write(repo, "a.yaml", VALID_IP_LIST.replace(
@@ -1441,6 +1471,38 @@ def test_explicit_null_optional_field_uses_base_default(tmp_path, null_field):
 
 # ── #1814:真表头核对、列名运行时对照与丢行统计 ────────────────────
 
+
+
+# Q23(task-T6 R3):extra: 分组下的映射带 split——split 产出的列表
+# 值不能把 values_covered 这个 set 炸成 TypeError(unhashable type:
+# 'list'),--validate 要正常通过且样例对拍通过。对照:native_categories
+# 上的 split 本来就 OK(不在 extra 分组下)。
+
+def test_extra_split_mapping_extra_values_covered_hashable(tmp_path):
+    """Q23(task-T6 R3):extra: 分组下的映射带 split——split 产出的列表值
+    会进 values_covered 这个 set,不先规范成可哈希,_sample_errors 在
+    values_covered.add 上炸 TypeError(unhashable type: 'list'),校验
+    器把它整包吞成「编译/样例执行失败」而不是逐条报样例错误。对照:
+    native_categories 上的 split 本来就 OK(不在 extra 分组下)。"""
+    import yaml
+    text = VALID_CSV.replace(
+        'extra:\n      score: {from: score, type: int}',
+        'extra:\n      score: {from: score, type: int}\n'
+        '      tag: {from: tags, split: "|"}')
+    # expect 里 extra.tag 真带 split 产出的列表值,且样例要整体对上,
+    # _sample_errors 才会走到 values_covered。
+    for a, b in [
+        ('extra: {threat: malware, type: c2, score: 85}',
+         'extra: {threat: malware, type: c2, score: 85, tag: [c2, botnet]}'),
+        ('extra: {threat: scanner, type: bruteforce, score: 42}',
+         'extra: {threat: scanner, type: bruteforce, score: 42, tag: [scanner]}'),
+    ]:
+        text = text.replace(a, b)
+    p = _write(tmp_path, "decl.yaml", text)
+    doc = yaml.safe_load(text)
+    cls, _ = _compile_valid(text, p)
+    errs = decl._sample_errors(doc, p, cls)
+    assert errs == [], errs
 def test_real_header_column_swap_binds_by_name(tmp_path):
     """真文件表头把 threat 与 tags 两列对调:声明按名字写,取值仍按
     名字对(改前按样例里的位置取,读到错的列)。"""
@@ -1662,3 +1724,282 @@ def test_rebuild_checks_real_header_and_inprocess_lane(tmp_path):
     assert n1 >= 1
     n2 = inst.rebuild()                  # 同一实例第二遍
     assert n2 == n1                      # 表头没被当数据,计数不翻倍
+
+
+# ── #1834/Q22:数据目录声明的单人 publisher 按文件记 ERR 跳过 ─────────
+# 规则本体在 _registry._publisher_table(len==1 且 pub != name 抛);数据
+# 目录的声明若留到注册表层才炸,一个坏文件会让整个服务起不来——所以在
+# scan 期就按文件判并记错跳过(坏文件 warn + skip、启动不挂)。
+
+def test_data_single_publisher_flagged_skipped_and_validate_err(
+        tmp_path, patched_dirs, capsys):
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST)   # publisher Example Lists ≠ name
+    # 加载期:单文件失败记错跳过、继续启动(源不进注册表)
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert instances == []
+    errs = decl.declaration_errors()
+    assert any("a.yaml" in e["file"] and "publisher" in e["reason"]
+               for e in errs)
+    # --validate:退 1 且输出含该文件的 ERR 行与原因
+    rc = decl.main(["--validate"])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert any(l.startswith("ERR") and "a.yaml" in l
+               and "publisher" in l for l in out.splitlines())
+
+
+def test_data_two_declarations_shared_publisher_ok(tmp_path, patched_dirs):
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_a").replace(
+        "publisher: Example Lists", "publisher: shared_pub"))
+    _write(data, "b.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_b").replace(
+        "filename: decl_sample_list.txt", "filename: decl_b.txt").replace(
+        "publisher: Example Lists", "publisher: shared_pub"))
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert [s.name for s in instances] == ["decl_a", "decl_b"]
+    assert decl.declaration_errors() == []
+
+
+def test_data_publisher_matching_name_ok(tmp_path, patched_dirs):
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST.replace(
+        "publisher: Example Lists", "publisher: decl_sample_list"))
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert [s.name for s in instances] == ["decl_sample_list"]
+    assert decl.declaration_errors() == []
+
+
+def test_data_publisher_shared_with_python_source_ok(
+        tmp_path, patched_dirs, monkeypatch):
+    """数据声明的 publisher 若已有 Python 源在用,不算单人(不误报)。"""
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST.replace(
+        "publisher: Example Lists", "publisher: acme_pub"))
+    scan = decl.scan_data_sources(tmp_path / "dataroot",
+                                  python_pubs={"ipsum": "acme_pub"})
+    assert [s.name for s in scan.instances] == ["decl_sample_list"]
+    assert scan.errors == []
+
+
+def test_data_publisher_whitespace_flagged(tmp_path, patched_dirs):
+    """带首尾空白的 publisher 是 _publisher_table 的另一条抛错形状,
+    同类问题同待遇:scan 期按文件记 ERR,不留到注册表层炸启动。"""
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST.replace(
+        "publisher: Example Lists", 'publisher: " spaced_pub "'))
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert instances == []
+    assert any("a.yaml" in e["file"] and "首尾空白" in e["reason"]
+               for e in decl.declaration_errors())
+
+
+def test_build_default_registry_survives_single_publisher_decl(
+        tmp_path, monkeypatch):
+    """工单复现口径:数据目录一份声明 publisher 与 name 不同且只有它
+    一家在用 → 启动成功、该源不在注册表、错误清单有它。"""
+    from ipdb import _registry as regmod
+    import ipdb._logodds as _lo
+    import ipdb._merge as merge_mod
+    (tmp_path / "sources.d").mkdir()
+    (tmp_path / "sources.d" / "priv.yaml").write_text(
+        VALID_IP_LIST, encoding="utf-8")
+    monkeypatch.setattr(regmod._paths, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(regmod._paths, "source_state_path",
+                        lambda: tmp_path / "state.json")
+    saved = [
+        (regmod.SOURCE_CATEGORIES, dict(regmod.SOURCE_CATEGORIES)),
+        (merge_mod.SOURCE_RELIABILITY, dict(merge_mod.SOURCE_RELIABILITY)),
+        (merge_mod.AUTHORITATIVE_SOURCES,
+         dict(merge_mod.AUTHORITATIVE_SOURCES)),
+        (_lo.DERIVED_SOURCES, set(_lo.DERIVED_SOURCES)),
+        (_lo.LINEAGE_ANCHORS, dict(_lo.LINEAGE_ANCHORS)),
+        (_lo.SOURCE_PUBLISHERS, dict(_lo.SOURCE_PUBLISHERS)),
+    ]
+    try:
+        inst = regmod.build_default_registry()
+        assert "decl_sample_list" not in inst.private_source_names()
+        assert any("priv.yaml" in e["file"]
+                   for e in decl.declaration_errors())
+    finally:
+        for table, snapshot in saved:
+            table.clear()
+            table.update(snapshot)
+
+
+def test_env_data_dir_bad_decl_import_ok_and_validate_err(tmp_path):
+    """工单复现的真实部署路径(#1834/Q22):IP_RADAR_DATA_DIR 指向含坏
+    声明的数据目录时,import ipdb(启动即建注册表)不再 traceback;
+    --validate 在同一环境退 1、打印该文件的 ERR 行,其余源照常 OK。
+    import 缓存进程内测不准,用子进程跑。"""
+    import os
+    import subprocess
+    import sys
+    import ipdb as _ipdb
+    d = tmp_path / "sources.d"
+    d.mkdir()
+    (d / "priv.yaml").write_text(VALID_IP_LIST, encoding="utf-8")
+    env = dict(os.environ, IP_RADAR_DATA_DIR=str(tmp_path),
+               PYTHONPATH=str(Path(_ipdb.__file__).parent.parent))
+    r = subprocess.run([sys.executable, "-c", "import ipdb"], env=env,
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    r = subprocess.run(
+        [sys.executable, "-m", "ipdb._declarations", "--validate"],
+        env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "Traceback" not in r.stderr
+    lines = r.stdout.splitlines()
+    assert any(l.startswith("ERR") and "priv.yaml" in l
+               and "publisher" in l for l in lines)
+    # 仓内 sources.d 只放 README、无 yaml,OK 行只可能来自数据目录
+    # 的其余声明——坏文件被跳过后,错误清单里只有它自己。
+    assert [l for l in lines if l.startswith("OK")] == []
+
+
+# ── #1846:数据目录声明 republishes 引用未登记源名按文件记 ERR 跳过 ──
+# 规则本体在 _registry._lineage_anchor_table(引用未登记名抛);
+# 数据目录的声明留到注册表层才炸会让整个服务起不来——所以在 scan 期
+# 就按文件判并记错跳过(#1834/Q22 单人 publisher 同款)。
+
+
+def test_data_republishes_unknown_name_flagged_skipped_and_validate_err(
+        tmp_path, patched_dirs, capsys):
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST.replace(
+        "publisher: Example Lists", "publisher: decl_sample_list").replace(
+        "parser: ip_list", "parser: ip_list\nrepublishes: [no_such_src]"))
+    # 加载期:单文件失败记错跳过、继续启动(源不进注册表)
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert instances == []
+    errs = decl.declaration_errors()
+    assert any("a.yaml" in e["file"] and "no_such_src" in e["reason"]
+               for e in errs)
+    # --validate:退 1 且输出含该文件的 ERR 行与原因
+    rc = decl.main(["--validate"])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert any(l.startswith("ERR") and "a.yaml" in l
+               and "republishes" in l for l in out.splitlines())
+
+
+def test_data_republishes_batch_internal_mutual_ok(tmp_path, patched_dirs):
+    """两份数据目录声明互相引用(循环)都在本批,算登记:放行。"""
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_a").replace(
+        "filename: decl_sample_list.txt", "filename: decl_a.txt").replace(
+        "parser: ip_list",
+        "parser: ip_list\nrepublishes: [decl_b]"))
+    _write(data, "b.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_b").replace(
+        "filename: decl_sample_list.txt", "filename: decl_b.txt").replace(
+        "parser: ip_list",
+        "parser: ip_list\nrepublishes: [decl_a]"))
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert [s.name for s in instances] == ["decl_a", "decl_b"]
+    assert decl.declaration_errors() == []
+
+
+def test_data_republishes_python_source_ok(tmp_path, patched_dirs):
+    """引用已登记的 Python 源名不误报(计数底册含 Python 源)。"""
+    repo, data = patched_dirs
+    _write(data, "a.yaml", VALID_IP_LIST.replace(
+        "publisher: Example Lists", "publisher: decl_sample_list").replace(
+        "parser: ip_list", "parser: ip_list\nrepublishes: [greensnow]"))
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert [s.name for s in instances] == ["decl_sample_list"]
+    assert decl.declaration_errors() == []
+
+
+def test_data_republishes_referencing_skipped_batch_file_flagged(
+        tmp_path, patched_dirs):
+    """引用同批一份因单人 publisher 被跳过的文件 = 引用未登记名:
+    引用方同待遇按文件记 ERR(它本来就不会进注册表)。"""
+    repo, data = patched_dirs
+    _write(data, "anchor.yaml", VALID_IP_LIST)   # 单人 publisher,会被跳
+    _write(data, "child.yaml", VALID_IP_LIST.replace(
+        "decl_sample_list", "decl_child").replace(
+        "filename: decl_sample_list.txt", "filename: decl_child.txt").replace(
+        "publisher: Example Lists", "publisher: decl_child").replace(
+        "parser: ip_list",
+        "parser: ip_list\nrepublishes: [decl_sample_list]"))
+    instances = decl.declared_instances(tmp_path / "dataroot")
+    assert instances == []
+    reasons = {e["file"]: e["reason"] for e in decl.declaration_errors()}
+    assert any("publisher" in r for f, r in reasons.items()
+               if "anchor.yaml" in f)
+    assert any("decl_sample_list" in r for f, r in reasons.items()
+               if "child.yaml" in f)
+
+
+def test_build_default_registry_survives_republishes_decl(
+        tmp_path, monkeypatch):
+    """工单复现口径:数据目录一份声明 republishes 引用未登记源名 →
+    启动成功、该源不在注册表、错误清单有它。"""
+    from ipdb import _registry as regmod
+    import ipdb._logodds as _lo
+    import ipdb._merge as merge_mod
+    (tmp_path / "sources.d").mkdir()
+    (tmp_path / "sources.d" / "priv.yaml").write_text(
+        VALID_IP_LIST.replace(
+            "publisher: Example Lists", "publisher: decl_sample_list").replace(
+            "parser: ip_list",
+            "parser: ip_list\nrepublishes: [ghost_src]"),
+        encoding="utf-8")
+    monkeypatch.setattr(regmod._paths, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(regmod._paths, "source_state_path",
+                        lambda: tmp_path / "state.json")
+    saved = [
+        (regmod.SOURCE_CATEGORIES, dict(regmod.SOURCE_CATEGORIES)),
+        (merge_mod.SOURCE_RELIABILITY, dict(merge_mod.SOURCE_RELIABILITY)),
+        (merge_mod.AUTHORITATIVE_SOURCES,
+         dict(merge_mod.AUTHORITATIVE_SOURCES)),
+        (_lo.DERIVED_SOURCES, set(_lo.DERIVED_SOURCES)),
+        (_lo.LINEAGE_ANCHORS, dict(_lo.LINEAGE_ANCHORS)),
+        (_lo.SOURCE_PUBLISHERS, dict(_lo.SOURCE_PUBLISHERS)),
+    ]
+    try:
+        inst = regmod.build_default_registry()
+        assert "decl_sample_list" not in inst.private_source_names()
+        assert any("priv.yaml" in e["file"]
+                   for e in decl.declaration_errors())
+    finally:
+        for table, snapshot in saved:
+            table.clear()
+            table.update(snapshot)
+
+
+def test_env_data_dir_bad_republishes_import_ok_and_validate_err(tmp_path):
+    """工单复现的真实部署路径(#1846,同 #1834/Q22 口径):
+    IP_RADAR_DATA_DIR 指向含坏声明的数据目录时,import ipdb(启动即
+    建注册表)不再 traceback;--validate 在同一环境退 1、打印该文件
+    的 ERR 行,其余源照常 OK。import 缓存进程内测不准,用子进程跑。"""
+    import os
+    import subprocess
+    import sys
+    import ipdb as _ipdb
+    d = tmp_path / "sources.d"
+    d.mkdir()
+    (d / "priv.yaml").write_text(
+        VALID_IP_LIST.replace(
+            "publisher: Example Lists", "publisher: decl_sample_list").replace(
+            "parser: ip_list",
+            "parser: ip_list\nrepublishes: [ghost_src]"),
+        encoding="utf-8")
+    env = dict(os.environ, IP_RADAR_DATA_DIR=str(tmp_path),
+               PYTHONPATH=str(Path(_ipdb.__file__).parent.parent))
+    r = subprocess.run([sys.executable, "-c", "import ipdb"], env=env,
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    r = subprocess.run(
+        [sys.executable, "-m", "ipdb._declarations", "--validate"],
+        env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "Traceback" not in r.stderr
+    lines = r.stdout.splitlines()
+    assert any(l.startswith("ERR") and "priv.yaml" in l
+               and "republishes" in l for l in lines)
+    assert [l for l in lines if l.startswith("OK")] == []

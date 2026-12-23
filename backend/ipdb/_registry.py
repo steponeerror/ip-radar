@@ -199,9 +199,12 @@ def _apply_derived_sources(sources):
     #556 9b:状态进实例,本函数改为收 sources 参数的模块级纯函数;
     唯一调用方 = build_default_registry(测试 test_source_decls 重跑验证
     同步时传 reg.sources())。"""
-    _lo.DERIVED_SOURCES.clear()
-    _lo.DERIVED_SOURCES.update(
-        {s.name for s in sources if getattr(s, "derived", False)})
+    # P2-9 残留(review-1797-t4a-3-r2):不整表 clear——并发读者任何
+    # 时刻都不该看到空集;先删多余键再 update(与 _refill_map 同口径)。
+    names = {s.name for s in sources if getattr(s, "derived", False)}
+    _lo.DERIVED_SOURCES.difference_update(
+        k for k in set(_lo.DERIVED_SOURCES) - names)
+    _lo.DERIVED_SOURCES.update(names)
 
 
 def _lineage_anchor_table(sources) -> dict[str, tuple[str, ...]]:
@@ -942,11 +945,18 @@ class Registry:
         with self._state_lock:
             cleared = sorted(n for n in dropped if n in self._disabled)
             if cleared:
+                prev_disabled = self._disabled
                 self._disabled = self._disabled - set(cleared)
-                save_state(self._state_path if self._state_path is not None
-                           else _paths.source_state_path(),
-                           disabled=set(self._disabled) - self._PINNED_DISABLED,
-                           key_types=self._key_types_enabled)
+                try:
+                    save_state(self._state_path if self._state_path is not None
+                               else _paths.source_state_path(),
+                               disabled=set(self._disabled) - self._PINNED_DISABLED,
+                               key_types=self._key_types_enabled)
+                except BaseException:
+                    # P2-4 残留二(review-1797-t4a-3-r2):落盘失败回滚内存
+                    # 禁用集——否则源在内存里变成启用而状态文件仍是禁用。
+                    self._disabled = prev_disabled
+                    raise
         # 整表替换(install_sources 同款写门):非数据目录旧源原样保留,
         # 数据目录半边换成新名单(unchanged 的旧对象由调用方续用)。
         # 私源名单先换、源表后换(P2-4,review-1797-t4a-3):反过来
@@ -957,6 +967,10 @@ class Registry:
         self._sources = ([s for s in self._sources
                           if getattr(s, "declared_in", None) != "data"]
                          + list(new_data))
+        # 第 5 节(review-1797-t4a-3-r2):换表后再失效一次。上面
+        # set_private_names 已 bump 过 _version,但那在源表替换之前——
+        # 换表与失效之间读者可能拿旧版本号配新表算指纹,补一次收窄窗口。
+        self._invalidate_caches()
         return {"dropped_disabled": cleared}
 
     def swap_strategies(self, table: dict) -> None:
@@ -1192,6 +1206,10 @@ class Registry:
         info = {
             "name": source.name,
             "enabled": self.is_enabled(source.name),
+            # #1857:私源标记——成员判定读 self._PRIVATE(单一公式
+            # _private_names_with_data_decls 灌装的同一集合,不抄第二份;
+            # env 私源与数据目录声明源都为真,公开源 False)。
+            "private": source.name in self._PRIVATE,
             # #1747 评审 P1-2:停用原因(代码钉死的许可停用源才有;其余源
             # 缺席,响应形状零变化红线同 reverse_index 的缺席纪律)。
             **({"disabled_reason": "license"}
@@ -2327,6 +2345,10 @@ def rescan_data_sources() -> dict:
                 status = "added"
                 new_data.append(inst)
                 changed.append(inst.name)
+                # P2-6 残留(review-1797-t4a-3-r2):added 名字也要进取消/
+                # 在飞判定——跨两次扫描「删了又加」时旧任务不被取消,
+                # 入队会被同源去重吞掉;全新名字在 _by_source 查不到,自然空转。
+                touched_names.add(inst.name)
                 enqueue_plan.append((inst.name, None))
                 if prev is not None:
                     # 同名顶替:新文件顶掉旧文件,旧路径记 superseded
@@ -2393,7 +2415,11 @@ def rescan_data_sources() -> dict:
                              if f["file"] == rel
                              and f["status"] == "error"), None)
             if existing is not None:
-                existing["name"] = prev.name
+                # 第 5 节(review-1797-t4a-3-r2):多类 .py 整文件变坏时
+                # 多个续用旧源共用这一行,name 只填一次,不互相覆盖;
+                # reason 从 first['reason'] 重建,后缀天然不重复追加。
+                if existing["name"] is None:
+                    existing["name"] = prev.name
                 existing["reason"] = (f"{first['reason']};沿用上一版"
                                       f"好的定义继续跑")
             else:
@@ -2410,17 +2436,6 @@ def rescan_data_sources() -> dict:
                           "kind": "py", "name": None,
                           "status": "skipped", "line": 1,
                           "reason": sk.get("reason")})
-
-        # P2-8(review-1797-t4a-2):已不在盘上的 .py 文件对应模块回收
-        # (sys.modules 与 _OUR_DATA_MODULES 去除),重扫不留常驻旧模块。
-        import sys as _sys
-        from ._declarations import _OUR_DATA_MODULES
-        for prev in old:
-            path = str(getattr(prev, "declaration_path", ""))
-            if path.endswith(".py") and not Path(path).exists():
-                modname = "ipdb._sources._data_" + Path(path).stem
-                _sys.modules.pop(modname, None)
-                _OUR_DATA_MODULES.discard(modname)
 
         changed = list(dict.fromkeys(changed))   # 去重保序(同名顶替同现)
         if not changed:
@@ -2441,6 +2456,19 @@ def rescan_data_sources() -> dict:
                         f"{e} —— 盘上这个状态下次重启也起不来,"
                         f"重启前请修复或移走相干声明文件",
                     "files": files}
+
+        # P2-8(review-1797-t4a-2,二审 P2 挪位):已不在盘上的 .py 文件
+        # 对应模块回收(sys.modules 与 _OUR_DATA_MODULES 去除),重扫不留
+        # 常驻旧模块。放在派生表重算成功之后:整批不生效时旧实例的
+        # 模块还要继续用,不能提前 pop。
+        import sys as _sys
+        from ._declarations import _OUR_DATA_MODULES
+        for prev in old:
+            path = str(getattr(prev, "declaration_path", ""))
+            if path.endswith(".py") and not Path(path).exists():
+                modname = "ipdb._sources._data_" + Path(path).stem
+                _sys.modules.pop(modname, None)
+                _OUR_DATA_MODULES.discard(modname)
 
         # 在飞任务先取消(打标记,任务到自己检查点才停)。以取消之后的
         # 状态为准(P1-4,review-1797-t4a-3):已派发未翻态的任务取消前
