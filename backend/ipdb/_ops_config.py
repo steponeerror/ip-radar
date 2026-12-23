@@ -78,6 +78,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]  # 仓根(catalog.mjs 的 cwd)
 _CATALOG_SCRIPT = ("node", "ops/pipeline-core/catalog.mjs")  # 相对仓根(部署形态)
 _CATALOG_CMD_ENV = "IP_RADAR_OPS_CATALOG_CMD"
 _CATALOG_TTL_S = 300.0
+# #1789(裁决 2026-12-23,rulings-20261223-delegated.md):兜底结果也进缓存但
+# 短 TTL(30s 负缓存)——冷窗口内 dump 失败不再每个 GET 各撞一次帽(旧设计
+# 兜底不进缓存,#1784 评审 P2-5)。dynamic / fallback 各自的 TTL 见 catalog()。
+_CATALOG_FALLBACK_TTL_S = 30.0
 # #1775:pi-ai 1.10.0 起 node_modules 236M/244 包,慢盘生产机(4K 冷读 ~25 IOPS)
 # 部署后冷缓存窗口内两次超时(2026-12-21 生产日志 11:06 / 11:11 UTC,容器切换后
 # 13–18 分钟、由部署验证触发;非稳态——暖缓存实测 833/858/1139ms×3 ≈1s,冷首跑
@@ -170,43 +174,52 @@ def _catalog_timeout_s() -> float:
     return max(_CATALOG_TIMEOUT_MIN_S, min(_CATALOG_TIMEOUT_MAX_S, v))
 
 
-def catalog() -> tuple[dict, str]:
+def catalog(now: float | None = None) -> tuple[dict, str]:
     """可装载模型目录:(目录, 来源)。动态 dump(TTL 缓存)→ 兜底闭集。
 
     目录形状 {providerId: [{id, name, cost}, …]}(catalog.mjs dump 逐字);
     任何失败(OSError/超时/exit≠0/JSON 坏/形状坏/空)→ 兜底 + source=
-    "fallback"(显式,不伪装动态)。子调用离线零 key,catalog 面无密可泄。"""
-    now = time.monotonic()
-    with _catalog_lock:
-        if _catalog_cache["data"] is not None \
-                and _catalog_cache["at"] is not None \
-                and now - _catalog_cache["at"] < _CATALOG_TTL_S:
+    "fallback"(显式,不伪装动态)。子调用离线零 key,catalog 面无密可泄。
+
+    #1789:single-flight——锁护到 subprocess.run 之后(而非只护缓存检查),
+    同窗并发的跟随者等首个结果、命中暖缓存,冷窗口只起一个 dump 子进程;
+    失败兜底结果也进缓存但短 TTL(_CATALOG_FALLBACK_TTL_S,负缓存),窗内
+    不再重试、过 TTL 重新 dump。now 参数是测试缝(注入时钟;None =
+    time.monotonic(),生产行为不变;避免测试 patch 私名,patch 基线纪律)。"""
+    t = time.monotonic() if now is None else now
+    ttl_by_source = {"dynamic": _CATALOG_TTL_S,
+                     "fallback": _CATALOG_FALLBACK_TTL_S}
+    with _catalog_lock:  # #1789:护穿 dump,并发跟随者在锁上等首个结果
+        at = _catalog_cache["at"]
+        if _catalog_cache["data"] is not None and at is not None \
+                and t - at < ttl_by_source[_catalog_cache["source"]]:
             return _catalog_cache["data"], _catalog_cache["source"]
-    override = os.environ.get(_CATALOG_CMD_ENV, "").strip()
-    argv = shlex.split(override) if override else list(_CATALOG_SCRIPT)
-    try:
-        t0 = time.monotonic()
-        proc = subprocess.run(argv, cwd=str(_REPO_ROOT), capture_output=True,
-                              text=True, timeout=_catalog_timeout_s())
-        # dump 耗时留读数(仅成功路径、每 TTL 窗一条):冷窗口首查的实测耗时靠它
-        # 积累,30s 缺省够不够才有证据可证伪(#1775 评审 P1-2)。
-        logger.info("模型目录 dump 成功,耗时 %.3fs", time.monotonic() - t0)
-        data = json.loads(proc.stdout) if proc.returncode == 0 else None
-        if not isinstance(data, dict) or not data:
-            raise ValueError("目录空")
-        for pid, entries in data.items():
-            if not isinstance(pid, str) or not _PROVIDER_ID_RE.match(pid) \
-                    or not isinstance(entries, list) or not entries:
-                raise ValueError(f"provider {pid!r} 条目形状坏")
-            for e in entries:
-                if not isinstance(e, dict) or not isinstance(e.get("id"), str):
-                    raise ValueError(f"provider {pid!r} 模型条目形状坏")
-    except (OSError, subprocess.SubprocessError, ValueError) as e:
-        logger.warning("模型目录 dump 失败,兜底闭集: %s", e)  # 消息面零密钥
-        return _FALLBACK_CATALOG, "fallback"
-    with _catalog_lock:
-        _catalog_cache.update(at=now, data=data, source="dynamic")
-    return data, "dynamic"
+        override = os.environ.get(_CATALOG_CMD_ENV, "").strip()
+        argv = shlex.split(override) if override else list(_CATALOG_SCRIPT)
+        try:
+            t0 = time.monotonic()
+            proc = subprocess.run(argv, cwd=str(_REPO_ROOT), capture_output=True,
+                                  text=True, timeout=_catalog_timeout_s())
+            # dump 耗时留读数(仅成功路径、每 TTL 窗一条):冷窗口首查的实测耗时靠它
+            # 积累,30s 缺省够不够才有证据可证伪(#1775 评审 P1-2)。
+            logger.info("模型目录 dump 成功,耗时 %.3fs", time.monotonic() - t0)
+            data = json.loads(proc.stdout) if proc.returncode == 0 else None
+            if not isinstance(data, dict) or not data:
+                raise ValueError("目录空")
+            for pid, entries in data.items():
+                if not isinstance(pid, str) or not _PROVIDER_ID_RE.match(pid) \
+                        or not isinstance(entries, list) or not entries:
+                    raise ValueError(f"provider {pid!r} 条目形状坏")
+                for e in entries:
+                    if not isinstance(e, dict) or not isinstance(e.get("id"), str):
+                        raise ValueError(f"provider {pid!r} 模型条目形状坏")
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            logger.warning("模型目录 dump 失败,兜底闭集: %s", e)  # 消息面零密钥
+            _catalog_cache.update(at=t, data=_FALLBACK_CATALOG,
+                                  source="fallback")  # #1789:兜底进负缓存,短 TTL 窗内不重试
+            return _FALLBACK_CATALOG, "fallback"
+        _catalog_cache.update(at=t, data=data, source="dynamic")
+        return data, "dynamic"
 
 
 def _validate_model(field: str, value: str, cat: dict) -> None:
