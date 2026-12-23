@@ -80,6 +80,9 @@ def _run_child_session(child_test_src: str) -> subprocess.CompletedProcess:
         env["CHILD_DATA_DIR"] = str(data)
         env["PYTHONPATH"] = str(_BACKEND_DIR)  # conftest 里的 autouse 夹具 import ipdb
         env.pop("IP_RADAR_ACCEPT_REAL_DATA", None)
+        # P2-1(review-1906-r2):钩子开关不继承——子会话必须照常装钩子,
+        # 否则外部带着 =0 的环境跑全量时三条必红测试假红。
+        env.pop("IP_RADAR_WRITE_AUDIT_HOOK", None)
         return subprocess.run(
             [sys.executable, "-m", "pytest", str(tests), "-q",
              "-p", "no:cacheprovider"],
@@ -112,3 +115,24 @@ def test_lmdb_write_still_fails_session():
     assert result.returncode != 0, out
     assert "被盯数据目录在测试会话期间被本会话改动" in out
     assert "leakdb/data.mdb" in out
+
+
+# P1-1(review-1906-r2)证红:Path 对象写入。CPython 3.12.3 实测 open
+# 事件参数已是 str,但 _record_write_target 仍 os.fspath 统一——这条测试
+# 钉住「无论 io.open 内部怎么传,Path 写入必归本会话必红」。
+_PATHLIB_WRITE_TEST = """
+import os
+from pathlib import Path
+
+def test_pathlib_write_into_data_dir():
+    Path(os.environ["CHILD_DATA_DIR"], "leaked_by_pathlib.ptr").write_text("x")
+"""
+
+
+def test_pathlib_write_still_fails_session():
+    """本会话用 Path 对象 write_text 往被盯目录写,收尾清点必红(P1-1)。"""
+    result = _run_child_session(_PATHLIB_WRITE_TEST)
+    out = result.stdout + result.stderr
+    assert result.returncode != 0, out
+    assert "被盯数据目录在测试会话期间被本会话改动" in out
+    assert "leaked_by_pathlib.ptr" in out

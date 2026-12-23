@@ -91,9 +91,20 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
   LMDB 也会新建它)。外部并发写入者(别的会话 / 脚本同时写共享真
   目录)造成的差异降为 warning,不再算本会话的错(#1904);
   本会话自己的写入含收集期导入、daemon 线程、经 `lmdb.open` 写库,
-  照旧必红。已知盲区(审计钩子是进程级的):经子进程泄漏出去的写入、
+  照旧必红(Path 对象写入也一样:review-1906-r2 P1-1 实测 CPython
+  3.12.3 的 open 事件参数已是 str,conftest 仍 os.fspath 统一一次)。
+  已知盲区(审计钩子是进程级的):经子进程泄漏出去的写入、
   重建子进程车道(`IP_RADAR_REBUILD_SUBPROCESS=1`)与
-  `_batch_pool` spawn worker 都看不见,由 #909 顶部兜底拦。
+  `_batch_pool` spawn worker 都看不见,由 #909 顶部兜底拦;
+  另有(review-1906-r2 P2-3)三类:④os.* 经 `dir_fd` 传裸文件名
+  (如 `backend/ipdb/_ops_store.py` 的 `atomic_write_text`,审计参数
+  不含目录、按 cwd 解析匹配不上);⑤sqlite3 在 C 层开文件不发
+  open 事件(`backend/ipdb/_alerts.py`、`_scan.py`,只有
+  `IP_RADAR_ACCEPT_REAL_DATA=1` 或 `SOURCE_STATE_PATH` 指真目录才
+  碰得到);⑥会话中途才出现的被盯目录不按归因过滤,直接全量判
+  本会话(宁多算勿漏算,#1151 修批 P2-a 场景)。开关
+  `IP_RADAR_WRITE_AUDIT_HOOK=0` 时整钩子不装,收尾所有差异只
+  warning(sessionstart 会打一条 warning,不会静默)。
 - `backend/tests/conftest.py` `_default_data_dirs_off_real_checkout`
   (会话级 autouse):`IP_RADAR_AUTH_DB` 未设时兜底指到 pytest 临时目录
   并告警一次(lifespan 运行期才落点,不涉导入期冻结,session 级够用)。
