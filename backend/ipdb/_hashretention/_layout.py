@@ -56,7 +56,7 @@ class RetentionError(Exception):
 
 
 class RetentionBusy(RetentionError):
-    """文件锁等不到(缺省 120 秒)。"""
+    """文件锁等不到(缺省 600 秒,#1891 起)。"""
 
 
 class RetentionUnavailable(RetentionError):
