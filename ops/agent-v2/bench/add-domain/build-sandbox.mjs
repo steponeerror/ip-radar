@@ -304,8 +304,8 @@ export function stripDeclaredTableRows(text, name) {
       const expect = beforeKeys[table].filter((k) => k !== name);
       if (after.length !== expect.length || after.some((k, idx) => k !== expect[idx]))
         throw new Error(`基线表剥后漂移:${table} 键序变了(重扫验端,须人裁)`);
-      // 注:块内值位置仍可能出现该名——合法(如 ustc_blackip 的 republishes
-      // 引 emerging_threats);键序相等已证行剥净,子串检查只会误伤,不做。
+      // 注:块内值位置仍可能出现该名——合法(某源的 republishes 引另一源);
+      // 键序相等已证行剥净,子串检查只会误伤,不做。
     }
   }
   return { text: out, removed };
@@ -367,7 +367,7 @@ export function buildSandbox(opts) {
     fs.writeFileSync(tableAbs, stripped.text);
     tableRows = stripped.removed;
     // 姊妹件计数钉松绑(#1910 e2e 实錶):test_declared_bench_key.py 把
-    // 「名单恰 10 个 / 含 siberkapan」绝对钉死在 repo 世界;沙箱剥掉本题两表
+    // 「名单恰 10 个 / 含特定源名」绝对钉死在 repo 世界;沙箱剥掉本题两表
     // 行后这两条永远红 → GATE 第二条对声明型题必红。沙箱内把计数改相对
     // (len == len(_DECL_BASELINE)),含名钉只在本题名字被剥时才摘(repo 件不动,
     // 设计 D3 的 repo 面断言原样保留)。
@@ -377,8 +377,8 @@ export function buildSandbox(opts) {
       let kt = fs.readFileSync(keyTestAbs, "utf8");
       const ktBefore = kt;
       kt = kt.replace("assert len(names) == 10", "assert len(names) == len(td._DECL_BASELINE)");
-      if (name === "siberkapan")
-        kt = kt.replace(/^[ \t]*assert "siberkapan" in names\n/m, ""); // 行有缩进(函数体内)
+      if (name === "siberkapan") // 禁词引用:钥匙姊妹件的含名钉按名摘除,缺名字面量无从下手
+        kt = kt.replace(/^[ \t]*assert "siberkapan" in names\n/m, ""); // 禁词引用:同上,含名钉的字面量;行有缩进(函数体内)
       if (kt !== ktBefore) fs.writeFileSync(keyTestAbs, kt);
     }
     // 跨源转载引用清后(#1910 e2e 实錶):剥 X 后其他源 republishes 里的 X
