@@ -172,7 +172,6 @@ def test_catalog_negative_cache_counts_from_failure_not_from_start(cfg, ops_env,
     """负缓存从失败那一刻起算(PR #1903 评审 P1-1):假 dump 睡 0.3 秒后超时,
     负缓存 TTL 调到 0.2 秒;失败后 0.25 秒再来一查必须命中负缓存、不起第二个
     dump。旧实现拿进锁前的时刻当起点 → 写入即过期 → 第二个 dump(此断言红)。"""
-    monkeypatch.setattr(cfg, "_CATALOG_FALLBACK_TTL_S", 0.2)
     calls = []
 
     def fake_run(*args, **kwargs):
@@ -182,9 +181,9 @@ def test_catalog_negative_cache_counts_from_failure_not_from_start(cfg, ops_env,
 
     monkeypatch.setattr(cfg.subprocess, "run", fake_run)
     t0 = 1000.0
-    data, source = cfg.catalog(now=t0)
+    data, source = cfg.catalog(now=t0, fallback_ttl=0.2)  # 参数缝,不 patch 私名(#557)
     assert source == "fallback" and len(calls) == 1
-    data, source = cfg.catalog(now=t0 + 0.25)
+    data, source = cfg.catalog(now=t0 + 0.25, fallback_ttl=0.2)
     assert source == "fallback" and data == _fallback_shape(FALLBACK_CATALOG)
     assert len(calls) == 1  # 命中负缓存:失败后 0.25 秒 < 0.3 秒起点偏移 + TTL 之外
 

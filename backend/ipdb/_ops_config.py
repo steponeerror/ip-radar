@@ -175,7 +175,7 @@ def _catalog_timeout_s() -> float:
     return max(_CATALOG_TIMEOUT_MIN_S, min(_CATALOG_TIMEOUT_MAX_S, v))
 
 
-def catalog(now: float | None = None) -> tuple[dict, str]:
+def catalog(now: float | None = None, fallback_ttl: float | None = None) -> tuple[dict, str]:
     """可装载模型目录:(目录, 来源)。动态 dump(TTL 缓存)→ 兜底闭集。
 
     目录形状 {providerId: [{id, name, cost}, …]}(catalog.mjs dump 逐字);
@@ -186,11 +186,13 @@ def catalog(now: float | None = None) -> tuple[dict, str]:
     同窗并发的跟随者等首个结果、命中暖缓存,冷窗口只起一个 dump 子进程;
     失败兜底结果也进缓存但短 TTL(_CATALOG_FALLBACK_TTL_S,负缓存),窗内
     不再重试、过 TTL 重新 dump。now 参数是测试缝(注入时钟;None =
-    time.monotonic(),生产行为不变;避免测试 patch 私名,patch 基线纪律)。"""
+    time.monotonic(),生产行为不变;避免测试 patch 私名,patch 基线纪律)。
+    fallback_ttl 同为测试缝(负缓存 TTL;None = _CATALOG_FALLBACK_TTL_S)。"""
     t = time.monotonic() if now is None else now
     t_real = time.monotonic()  # dump 实耗的量尺(now 是测试缝,不拿它量耗)
     ttl_by_source = {"dynamic": _CATALOG_TTL_S,
-                     "fallback": _CATALOG_FALLBACK_TTL_S}
+                     "fallback": _CATALOG_FALLBACK_TTL_S if fallback_ttl is None
+                     else fallback_ttl}
     with _catalog_lock:  # #1789:护穿 dump,并发跟随者在锁上等首个结果
         at = _catalog_cache["at"]
         if _catalog_cache["data"] is not None and at is not None \
