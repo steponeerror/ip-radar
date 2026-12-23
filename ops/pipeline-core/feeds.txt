@@ -211,6 +211,7 @@ https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt # mis
 https://raw.githubusercontent.com/InsightFlare/asn-blocklist/main/dist/hosting.txt # insightflare_asn_blocklist(ASN 键资产源,hosting_for_asn join 面)
 https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.csv # sapics_user_country
 https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv6.csv # sapics_user_country
+https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.csv # sapics_origin_asn
 
 # ── DNS / 根域 ──────────────────────────────────────────────
 https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md # dns_public

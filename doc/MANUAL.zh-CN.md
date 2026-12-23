@@ -24,7 +24,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（95 个源中的 86 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（96 个源中的 87 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
@@ -39,7 +39,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 退出码 1 = 至少一个源的旁表缺层、纪元戳对不上、库打不开或键宽不认识;退出码 2 = 一族都没审到(多半是 `--data-dir` 指错,不给一份看起来成功的空审计)。别在后台重建还在进行时跑:重建提交瞬间跑,会把正在换代的族报成「纪元戳不一致 → 失败」,等重建完重跑即可。`--json` 输出机器可读结果,`--data-dir 目录` 可指定对副本跑而不碰线上卷。
 
-首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。每个源物化时有内存预算 **500 MB**(由离线物化脚本 `scripts/materialize_source.sh` 执行;峰值超线的离线构建不生效,本来就超过 500 MB 的老源在超线清单里各有自己的上限、超自己的上限才拒,判据见 `doc/SOURCE-ADMISSION.md` §1.7,#1864)。九个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus、MalwareBazaar、Ransomware.live——共 6 个 key:OTX 两个源共用一个、abuse.ch 三个源共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
+首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。每个源物化时有内存预算 **500 MB**(由离线物化脚本 `scripts/materialize_source.sh` 执行;峰值超线的离线构建不生效,少数源在限额表里各有自己的上限、超自己的上限才拒,判据见 `doc/SOURCE-ADMISSION.md` §1.7,#1864)。九个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus、MalwareBazaar、Ransomware.live——共 6 个 key:OTX 两个源共用一个、abuse.ch 三个源共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
 
 页面底部状态栏实时显示库的状态:
 
@@ -192,7 +192,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:96 源（95 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:97 源（96 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -244,7 +244,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 95 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 96 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
@@ -828,6 +828,7 @@ docker compose up -d --build ipradar
 | dbip_city | [DB-IP](https://db-ip.com/db/lite.php) | City-lite — 2nd city voting source | |
 | sapics_user_country | [sapics/ip-location-db](https://github.com/sapics/ip-location-db) | user-country 子库——独立编译的用户所在国（五 RIR delegated + Route Views/RIPE RIS BGP + 运营商 geofeed;IPv4 307,512 段 / IPv6 299,142 行,2026-12-18 快照）,填 `country_code`;PDDL 免署名 | |
 | iptoasn | [IPtoASN](https://iptoasn.com/) | ASN + AS-name ranges | |
+| sapics_origin_asn | [sapics/ip-location-db](https://github.com/sapics/ip-location-db) | origin-asn 子库——独立编译的源 ASN + AS 名（五 RIR delegated + Route Views/RIPE RIS BGP;合并单文件 v4+v6 CSV,577,277 行,2026-12-22 快照）,填 `asn` / `as_name` / `ip_range`;PDDL 免署名 | |
 | cn_isp | [clang.cn ISP ranges](https://ispip.clang.cn/) | China ISP classification (mainland + HK/MO/TW) | |
 | jp_mobile_carriers | [chromsh/japan-mobile-career-ip-address](https://github.com/chromsh/japan-mobile-career-ip-address) | 日本四大运营商移动网段（docomo / au / SoftBank / Rakuten；仅日本网段；IPv4 765 段、IPv6 49 段，2026-10-24 快照），填 `is_mobile` 与 `carrier`；许可未声明（仓库无 LICENSE），2026-12-18 所有者裁接 | |
 | ipinfo_lite | [IPinfo](https://ipinfo.io/) | Country / ASN / ranges enrichment | 🔑 |

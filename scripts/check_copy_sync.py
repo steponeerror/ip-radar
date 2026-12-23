@@ -78,8 +78,8 @@ EN_CRON_FAIL_ALERT = ("deduplicates by round id — appends one `round_failed` l
 # #1626 容器日志读法的手册句(中英各一;ROSTER 两条与 #1578 cron-fail 同型)。
 # #1864 物化内存预算句(中英手册各一;README 双语各有转述,#1578 同型双人组
 # + README keyphrase 镜像)。句子改了连 literal 与两条 README 镜像一起改。
-ZH_MEM_BUDGET = ("每个源物化时有内存预算 **500 MB**(由离线物化脚本 `scripts/materialize_source.sh` 执行;峰值超线的离线构建不生效,本来就超过 500 MB 的老源在超线清单里各有自己的上限、超自己的上限才拒")
-EN_MEM_BUDGET = ("materialization memory budget of **500 MB** applied by the offline materialization script (`scripts/materialize_source.sh`; offline builds over the line are rejected; the few long-standing sources already over 500 MB each carry a higher limit in the over-line list — rejected only past their own limit")
+ZH_MEM_BUDGET = ("每个源物化时有内存预算 **500 MB**(由离线物化脚本 `scripts/materialize_source.sh` 执行;峰值超线的离线构建不生效,少数源在限额表里各有自己的上限、超自己的上限才拒")
+EN_MEM_BUDGET = ("materialization memory budget of **500 MB** applied by the offline materialization script (`scripts/materialize_source.sh`; offline builds over the line are rejected; a few sources each carry a higher limit of their own in the limit table — rejected only past their own limit")
 # 与 README 逐字一致(#1868 P2-7:keyphrase 只查规范句前 8 字,查不到这
 # 个常量,它必须自己跟 README 同步)。
 ZH_MEM_BUDGET_README = ("每个源物化时有内存预算 500 MB，峰值超 500 MB 的离线构建不生效；少数老源本来就超过 500 MB，它们各有一条更高的上限，只超自己的上限才拒")

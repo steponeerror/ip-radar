@@ -123,7 +123,7 @@ class SourceBase:
     # 常驻峰值 VmHWM(文件映射页算在内,#1868 第六轮判线口径,
     # scripts/mem_ticket.py 量;K3' 照量照记只进台账)超过
     # 本值 → materialize_source.sh 以独立退出码拒绝生效。缺省 500;
-    # 存量越线源的显式上限在 scripts/mem_ticket.py 的 LIMITS 清单(治理
+    # 存量越线源的显式上限在 scripts/mem_ticket.py 的 LIMITS 限额表(治理
     # 面优先于本属性,只许变小,清单内源改预算走清单评审);环境变量
     # IP_RADAR_MEM_BUDGET_MB 可整体覆盖(0 = 关闸,全池普查量读数用)。
     mem_budget_mb: int = 500
