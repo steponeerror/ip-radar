@@ -185,7 +185,6 @@ https://api.fastly.com/public-ip-list # cdn_edges(Fastly)
 # ── 地理 / ASN / RIR ────────────────────────────────────────
 https://manycast.net/api/v1/export/IPv4-latest.csv.gz # anycast_census
 https://data.caida.org/datasets/as-organizations/latest.as-org2info.txt.gz # caida_asorg
-https://iptoasn.com/data/ip2asn-combined.tsv.gz # iptoasn
 https://github.com/P3TERX/GeoLite.mmdb/releases/latest/download/GeoLite2-City.mmdb # geolite_city
 https://ftp.afrinic.net/pub/stats/afrinic/delegated-afrinic-extended-latest # rir_delegated
 https://ftp.apnic.net/stats/apnic/delegated-apnic-extended-latest # rir_delegated
