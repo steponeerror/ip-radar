@@ -69,6 +69,27 @@ def test_every_registered_source_declares_infra_noise_filter():
         + ", ".join(missing))
 
 
+# #1798 T2 批 1 评审 P1-2:#531 契约对声明源同样强制——仓内 sources.d
+# 每份 YAML 顶层也必须显式写 infra_noise_filter(校验器允许省略
+# (缺省 True),省略 = 源静默翻 True,契约不许;SKILL.md 要求新名单
+# 源走 Route A 时「必须显式声明,不许继承缺省」同律)。
+
+def test_every_repo_yaml_declares_infra_noise_filter():
+    import yaml
+    decl_dir = SOURCES_DIR.parent / "sources.d"
+    files = sorted(decl_dir.glob("*.yaml"))
+    assert files, "仓内声明目录空了?发现面变了这里先红"
+    missing = []
+    for p in files:
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict) or "infra_noise_filter" not in doc:
+            missing.append(p.name)
+    assert not missing, (
+        "infra_noise_filter 契约(#531)对声明源违反:以下 YAML 顶层缺 "
+        "infra_noise_filter 显式声明(校验器缺省 True,省略 = 静默翻开):"
+        + ", ".join(missing))
+
+
 def _declared_infra_value(cls: ast.ClassDef):
     """类体里 ``infra_noise_filter`` 的声明值(True/False);没声明 → None。
     值不是字面常量(名字引用等)→ "?"(当非 True 处理,不误伤)。"""
@@ -276,6 +297,13 @@ def test_ast_registration_matches_runtime_discovery():
     with tempfile.TemporaryDirectory() as td:
         runtime = {type(s).__name__ for s in reg._discover_sources(Path(td))}
     ast_found = {cls for _, cls, _, _ in _registered_classes()}
+    # #1798 T2 批 1:仓内 sources.d 声明编译类也是运行时发现面(名字
+    # Declared_<name>),并进 AST 面一起比。
+    import ipdb._declarations as _d
+    for _p, doc, _text, _errs in _d._scan_dir(_d.repo_decl_dir()):
+        if doc is None:
+            continue
+        ast_found.add(f"Declared_{doc['name']}")
     assert ast_found == runtime, (
         f"AST 登记判据与 _discover_sources 不一致:仅 AST 有 "
         f"{sorted(ast_found - runtime)},仅运行时有 {sorted(runtime - ast_found)}")

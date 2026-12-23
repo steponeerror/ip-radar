@@ -49,6 +49,9 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
     fs.mkdirSync(path.join(root, "backend", "ipdb"), { recursive: true });
     fs.cpSync(path.join(REPO, "backend", "ipdb", "_sources"), path.join(root, "backend", "ipdb", "_sources"), { recursive: true });
     fs.cpSync(path.join(REPO, "backend", "ipdb", "_tokens.py"), path.join(root, "backend", "ipdb", "_tokens.py"));
+    // #1798 T2 批 1:10 源已迁 sources.d 声明,登记表面 = _sources/*.py + sources.d/*.yaml;
+    // 夹具不拷声明目录则派生公开数少 10,SVG 钉值与 --fix 计数全歪。
+    fs.cpSync(path.join(REPO, "backend", "ipdb", "sources.d"), path.join(root, "backend", "ipdb", "sources.d"), { recursive: true });
     for (const rel of DOC_FILES_FIXTURE) {
       const dst = path.join(root, rel);
       fs.mkdirSync(path.dirname(dst), { recursive: true });

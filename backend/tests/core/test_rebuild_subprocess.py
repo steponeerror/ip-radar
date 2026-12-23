@@ -24,6 +24,13 @@ import pytest
 from ipdb._sources._lmdb import read_ptr
 from ipdb._tasks import TASK_STATES_IN_FLIGHT, UpdateManager
 
+
+from tests._declared_helpers import declared_cls
+
+# #1798 T2 批 1:原类文件已删;类属性面钉在声明编译类上,
+# 取法收进 tests/_declared_helpers.declared_cls(P2-6 单点同律)。
+GreensnowSource = declared_cls("greensnow")
+
 BACKEND = Path(__file__).resolve().parents[2]
 
 
@@ -119,7 +126,6 @@ def test_manager_subprocess_lane_done_ptr_advances_and_rc2_fails(
     侧不存在的源名 → rc 2 → failed 且 error 非空。"""
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
-    from ipdb._sources.greensnow import GreensnowSource
     raw = tmp_path / "greensnow.txt"
     raw.write_text("1.2.3.4\n5.6.7.8\n")
     src = GreensnowSource(tmp_path)
@@ -303,7 +309,6 @@ def test_stall_timeout_fails_silent_child_and_cleans_staging(
     monkeypatch.setattr(subprocess, "Popen", icpt)
     raw = tmp_path / "greensnow.txt"
     raw.write_text("x")
-    from ipdb._sources.greensnow import GreensnowSource
     mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
     t0 = time.monotonic()   # 下界基线:车道起点不早于 enqueue 之前
     task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
@@ -363,7 +368,6 @@ def test_stall_drop_staging_precedes_failed_write(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", icpt)
     raw = tmp_path / "greensnow.txt"
     raw.write_text("x")
-    from ipdb._sources.greensnow import GreensnowSource
     src = GreensnowSource(tmp_path)
     mgr = _make_manager({"greensnow": src})
     task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
@@ -713,7 +717,6 @@ def test_cancel_with_staging_left_logs_inventory(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(subprocess, "Popen", icpt)
     raw = tmp_path / "greensnow.txt"
     raw.write_text("x")
-    from ipdb._sources.greensnow import GreensnowSource
     mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
     task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
     try:
@@ -773,7 +776,6 @@ def test_subprocess_lane_forwards_committed_and_done_summary(
     import logging
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
-    from ipdb._sources.greensnow import GreensnowSource
     raw = tmp_path / "greensnow.txt"
     raw.write_text("1.2.3.4\n5.6.7.8\n")
     src = GreensnowSource(tmp_path)
@@ -825,7 +827,6 @@ def test_failed_lane_still_forwards_committed_lines(
     monkeypatch.setattr(subprocess, "Popen", icpt)
     raw = tmp_path / "greensnow.txt"
     raw.write_text("x")
-    from ipdb._sources.greensnow import GreensnowSource
     mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
     try:
         with caplog.at_level(logging.INFO, logger="ipdb._tasks"):
@@ -869,7 +870,6 @@ def test_subprocess_lane_done_row_carries_mat_s(tmp_path, monkeypatch, caplog):
     import re
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
-    from ipdb._sources.greensnow import GreensnowSource
     raw = tmp_path / "greensnow.txt"
     raw.write_text("1.2.3.4\n5.6.7.8\n")
     mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
@@ -943,7 +943,6 @@ def test_stall_failure_writes_ledger_row(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", icpt)
     raw = tmp_path / "greensnow.txt"
     raw.write_text("x")
-    from ipdb._sources.greensnow import GreensnowSource
     mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
     task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
     try:
@@ -1004,7 +1003,6 @@ def test_spawn_failure_writes_ledger_row_with_exc_type(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", boom)
     raw = tmp_path / "greensnow.txt"
     raw.write_text("x")
-    from ipdb._sources.greensnow import GreensnowSource
     mgr = _make_manager({"greensnow": GreensnowSource(tmp_path)})
     task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
     assert _wait_terminal(mgr, task) == "failed"

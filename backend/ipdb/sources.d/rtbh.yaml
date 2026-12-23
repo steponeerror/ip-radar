@@ -1,0 +1,33 @@
+# rtbh（#1798 T2 批 1:由 backend/ipdb/_sources/rtbh.py 迁来,epoch_diff 逐字节一致;
+# 解析走 IpListSource 缺省 parse_raw,零改写）
+name: rtbh
+description: "RTBH.com.tr national RTBH attacker list"
+url: https://list.rtbh.com.tr/output.txt
+filename: rtbh.txt
+stale_days: 3
+category: threat
+reliability: 0.70
+provenance_tier: B
+publisher: rtbh
+attribution:
+  name: "RTBH.com.tr"
+  url: https://rtbh.com.tr
+# #1622 数据许可声明(feed 端点无明示许可;自托管非商用部署经用户
+# 签核 2026-10-10(模块头注 + NEEDS))
+data_license: "LicenseRef-UserApproved-SelfHosted"
+fields: ["is_malicious"]
+classification_type: ddos
+verdict: malicious
+# #1612:refresh_period_h = 24(#1169 旋钮)——上游 intraday updates
+# 而旧档 3 天;账本 unchanged 0/10(explore-51,2026-12-20),
+# 提档代价 ~2.88s 重建/天。reliability 注:54-sensor algorithmic
+# detection, no per-entry attribution
+refresh_period_h: 24
+infra_noise_filter: false
+parser: ip_list
+sample:
+  input: |
+    1.0.168.9
+    1.1.176.212
+    1.1.220.166
+  expect: ["1.0.168.9", "1.1.176.212", "1.1.220.166"]

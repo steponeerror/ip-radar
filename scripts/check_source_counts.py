@@ -839,7 +839,15 @@ def insert_source_row(text: str, section_title: str, row: str) -> str:
             break
         if ln.startswith("|"):
             cells = ln.split("|")
-            if stem and len(cells) > 1 and cells[1].strip() == stem:
+            # 首格同名判定剥 `` `*` `` 之类尾注(#1798 T2 批 1:存量源迁声明
+            # 后,手册行还带着 python 时代的脚注星号;首格写成 `` `名` `*` ``
+            # 形时取第一个反引号段里的裸名(评审 P2-9:split("`")[0] 对
+            # 开头就是反引号的首格取到空串),无反引号按裸名比对)才幂等;
+            # stem(待插行的源名)恒为裸名,不另处理
+            raw = cells[1].strip() if len(cells) > 1 else ""
+            m = re.match(r"`([^`]+)`", raw)
+            cell = m.group(1).strip() if m else raw.split("`")[0].strip()
+            if stem and cell == stem:
                 return text   # 已在节内 = 不重复插(幂等)
             last = i
     if last < 0:

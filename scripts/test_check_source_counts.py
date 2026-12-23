@@ -125,7 +125,7 @@ def _mini_tree(tmp_path, *, with_eval_excluded=True, keyed_private=False):
 
 def test_derive_synthetic(tmp_path):
     src, tokens = _mini_tree(tmp_path)
-    c = csc.derive_counts(src, tokens)
+    c = csc.derive_counts(src, tokens, tmp_path / "no-decls")
     assert c["registered"] == ["alpha", "beta", "gamma"]
     assert c["public_total"] == 2          # beta eval_excluded 不入公开口径
     assert c["keyed"] == 1
@@ -135,7 +135,7 @@ def test_derive_synthetic(tmp_path):
 def test_derive_keyed_eval_excluded_overlap(tmp_path):
     """带钥源同时 eval_excluded → 免钥公开数只扣公开侧的带钥源。"""
     src, tokens = _mini_tree(tmp_path, keyed_private=True)
-    c = csc.derive_counts(src, tokens)
+    c = csc.derive_counts(src, tokens, tmp_path / "no-decls")
     assert c["public_total"] == 2
     assert c["keyed"] == 2                 # keyed 名单 = MANAGED 全展平(gamma+beta)
     assert c["keyless_public"] == 1        # 公开侧带钥只 gamma;beta 不在公开侧
@@ -145,7 +145,7 @@ def test_derive_managed_ghost_fails_loud(tmp_path):
     src, tokens = _mini_tree(tmp_path)
     tokens.write_text("MANAGED = {'G_KEY': ['ghost']}\n")
     with pytest.raises(ValueError, match="未注册源"):
-        csc.derive_counts(src, tokens)
+        csc.derive_counts(src, tokens, tmp_path / "no-decls")
 
 
 def test_derive_duplicate_name_fails_loud(tmp_path):
@@ -153,7 +153,7 @@ def test_derive_duplicate_name_fails_loud(tmp_path):
     (src / "dup.py").write_text(
         "class Dup:\n    name = 'alpha'\n    fields = ('x',)\n")
     with pytest.raises(ValueError, match="重复注册"):
-        csc.derive_counts(src, tokens)
+        csc.derive_counts(src, tokens, tmp_path / "no-decls")
 
 
 # ── 比对面:改坏必红(fixture 副本,不动真文件) ─────────────────
@@ -247,12 +247,19 @@ def test_context_token_entry_flipped_red(tmp_path):
 
 # ── 通扫层(#457):全部受管文本文件里的源数字面量 ─────────────
 
-def _fixture_root(tmp_path):
-    """真仓受管面最小副本:登记表 + 全部 DOC_FILES(子目录腿要父目录)。"""
+def _fixture_root(tmp_path, *, with_declarations=True):
+    """真仓受管面最小副本:登记表 + 全部 DOC_FILES(子目录腿要父目录)。
+
+    #1798 T2 批 1:仓内 sources.d 声明也是登记面,缺省一起拷,
+    _fixture_counts 才与真仓派生同底册;声明腿测试自建 sources.d,
+    传 with_declarations=False 维持「sources.d 由测试自管」的原假设。"""
     root = tmp_path / "repo"
     (root / "backend/ipdb/_sources").mkdir(parents=True)
     shutil.copytree(REPO / "backend/ipdb/_sources",
                     root / "backend/ipdb/_sources", dirs_exist_ok=True)
+    if with_declarations and (REPO / "backend/ipdb/sources.d").is_dir():
+        shutil.copytree(REPO / "backend/ipdb/sources.d",
+                        root / "backend/ipdb/sources.d", dirs_exist_ok=True)
     shutil.copy(REPO / "backend/ipdb/_tokens.py",
                 root / "backend/ipdb/_tokens.py")
     for rel in csc.DOC_FILES:
@@ -264,7 +271,8 @@ def _fixture_root(tmp_path):
 
 def _fixture_counts(root):
     return csc.derive_counts(root / "backend/ipdb/_sources",
-                             root / "backend/ipdb/_tokens.py")
+                             root / "backend/ipdb/_tokens.py",
+                             root / "backend/ipdb/sources.d")
 
 
 def test_scan_svg_digit_flip_red_on_both_layers(tmp_path):
@@ -1464,7 +1472,7 @@ def test_fix_declared_manual_rows_idempotent_and_other_manual(tmp_path):
 def test_report_mode_declaration_missing_from_manual_red(tmp_path, capsys):
     """评审 P2-7(任务书 §3.1 报告模式):声明并入公开名集后,手册源表缺
     「decl_one」照红点名(走 check_source_tables 的缺行报错,不是新腿)。"""
-    root = _fixture_root(tmp_path)
+    root = _fixture_root(tmp_path, with_declarations=False)
     d = root / "backend/ipdb/sources.d"
     d.mkdir()
     (d / "decl_one.yaml").write_text(_DECL_GOOD, encoding="utf-8")
@@ -1477,7 +1485,7 @@ def test_fix_full_chain_declaration_appended(tmp_path, capsys):
     """评审 P2-7(--fix 整链):声明源 → 补手册行 + 改数;生成物 SVG 不改写
     (fix_doc 对 assets/diagrams 只核不改),收尾复检因 SVG 旧数红退出 1、
     人手清单点名——补行、[人手] 汇总与收尾 _report 复检三步都被这条踩到。"""
-    root = _fixture_root(tmp_path)
+    root = _fixture_root(tmp_path, with_declarations=False)
     d = root / "backend/ipdb/sources.d"
     d.mkdir()
     (d / "decl_one.yaml").write_text(_DECL_GOOD, encoding="utf-8")
@@ -1506,3 +1514,24 @@ def test_decl_manual_row_keyed_without_description_raises():
     row = csc._decl_manual_row("keyed_two", {**base, "description": "带键名单"},
                                "zh")
     assert "带键名单" in row
+
+
+def test_insert_source_row_tail_note_idempotent():
+    """评审 review-1907 P2-9:手册行首格带 `` `*` `` 尾注时,同名判定按
+    裸名比对(从第一个反引号起截断)——已有尾注行不重复插(幂等);
+    无尾注时正常插到表尾。"""
+    text = (
+        "### Sources 源表\n"
+        "| 源 | 署名 | 格式 | 键 |\n"
+        "| --- | --- | --- | --- |\n"
+        "| `old_src` `*` | [Org](https://example.com) | ip |  |\n"
+        "| other_src | [Org2](https://example.com) | ip |  |\n"
+    )
+    row = "| old_src | [Org](https://example.com) | ip |  |"
+    # 已有 `old_src` `*` 尾注行 → 幂等,原样返回,不插第二行
+    assert csc.insert_source_row(text, "Sources 源表", row) == text
+    # 新源无尾注 → 插到节内表尾
+    row2 = "| new_src | [Org](https://example.com) | ip |  |"
+    out = csc.insert_source_row(text, "Sources 源表", row2)
+    assert out.count("new_src") == 1
+    assert out.splitlines()[-1].startswith("| new_src")
