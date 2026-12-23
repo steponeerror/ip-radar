@@ -39,6 +39,7 @@ import stat
 import struct
 import threading
 import time
+import weakref
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -61,6 +62,14 @@ MAX_KEY_CHARS = 2048
 # 证据索引记录件(#1002):每纪元一份,写进纪元目录(与 revindex.json 同
 # 目录),随 .ptr 一起原子切换;三型条数在写入时数好落盘,请求期只读它。
 KEYS_META_NAME = "keys_meta.json"
+
+# 行值格式(ADR 0031,T1866-b):1 = JSON {"e":证据,"k":规范键}(现行);
+# 2 = 0x01 + 模板号 >I + 规范键 UTF-8,证据驻 templates 子库(键 = 模板号
+# >I,值 = 证据的紧凑 JSON)。解码唯一出处 decode_row;写侧用不用格式 2
+# 由 _decide_value_format 按规则自动判(不设名单,数据自己说话)。
+TEMPLATES_DB_NAME = b"templates"
+_FMT1_FIRST = b"{"        # 0x7B:格式 1 行值首字节
+_FMT2_FIRST = b"\x01"     # 格式 2 行值首字节
 
 
 def keys_base(source) -> Path:
@@ -105,6 +114,97 @@ def _db_value(canonical: str, evidence: dict) -> bytes:
         {"k": canonical, "e": evidence},
         sort_keys=True, ensure_ascii=False, separators=(",", ":"),
     ).encode("utf-8")
+
+
+def _e_segment(evidence) -> bytes:
+    """证据段的唯一出处:_db_value 里 "e" 那一段的逐字节形状(同一对
+    参数,sort_keys + 紧凑 + ensure_ascii=False)。格式 2 的模板字节、
+    第一遍收割的模板统计、第二遍写行的模板号查表都用它;测试钉住
+    b'{"e":' + _e_segment(e) + ... == _db_value(k, e)(T10)。"""
+    return json.dumps(
+        evidence,
+        sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+    ).encode("utf-8")
+
+
+class TemplateMissingError(ValueError):
+    """格式 2 行值解引用的模板缺号(ADR 0031):证据字典缺失是库损坏,
+    必炸不降级(词汇表 interning 词条;无证据≠清白——静默空返回会把
+    「查不到」伪装成「没有证据」)。decode_row 抛它;read_rows 不当坏
+    行吞,按键查询面直接向上炸。是 ValueError 子类:批量扫描口
+    (scan_canonical_keys / iter_rows / _iter_staged / scan_keyset)现行
+    的坏行计数口径不变,按坏行跳过。"""
+
+
+# templates 子库句柄缓存(照 _sources._lmdb._payloads_db 的做法):按
+# env.path() 缓存 (env 弱引用, db 句柄);env 关闭重开后旧句柄作废,
+# 弱引用对不上就重开。NotFound 的 None 也缓存(open_db 每次都是真调用)。
+# DbsFullError 原样向外抛(静默吞 = 解引用静默失败,词汇表 interning 词条
+# 「解引用 miss 必炸不降级」同律)。txn 内首开必须把 txn 传给 open_db
+# (py-lmdb 不传事务走隐式独立事务,句柄对当前事务不可见;_payloads_db
+# 的注释写了这条),txn 句柄仅本事务有效,不缓存。
+_TEMPLATES_DB_CACHE: dict = {}
+_TEMPLATES_DB_LOCK = threading.Lock()
+
+
+def _templates_db(env, txn=None):
+    """templates 子库句柄(格式 2 行值的证据解引用用),无此子库(格式 1
+    纪元)返回 None。只捕 lmdb.NotFoundError。"""
+    key = env.path()
+    with _TEMPLATES_DB_LOCK:
+        cached = _TEMPLATES_DB_CACHE.get(key)
+        if cached is not None and cached[0]() is env:
+            return cached[1]
+    if txn is not None:
+        try:
+            return env.open_db(TEMPLATES_DB_NAME, create=False, txn=txn)
+        except lmdb.NotFoundError:
+            return None
+    try:
+        db = env.open_db(TEMPLATES_DB_NAME, create=False)
+    except lmdb.NotFoundError:
+        db = None
+    with _TEMPLATES_DB_LOCK:
+        _TEMPLATES_DB_CACHE[key] = (weakref.ref(env), db)
+    return db
+
+
+def decode_row(env, txn, key: bytes, value: bytes) -> tuple:
+    """键库行值的唯一解码出处(ADR 0031,T1866-b K1):认格式 1(首字节
+    0x7B,JSON {"e":证据,"k":规范键})和格式 2(首字节 0x01,模板号
+    >I + 规范键 UTF-8,证据在 templates 子库),返回 (规范键, 证据)。
+    五处读(read_rows / scan_canonical_keys / iter_rows / _iter_staged /
+    keyed_evidence.scan_keyset)一律经它——格式 3 出现时只改这一处。
+    解析不了(未知首字节 / 缺 k / 模板缺号 / 截断 / 非 UTF-8)抛
+    ValueError:调用方按各自现行的坏行口径处理(计数跳过或核键跳过),
+    解引用缺失必炸不降级(词汇表 interning 词条)。
+    key 形参 = 查询键,解码本身不用;防摘要碰撞的 canonical == key 核对
+    留在调用方(read_rows,宁少算),签名统一收在这里只是让五处调用形状
+    一致。env 形参:模板句柄按 env 缓存(_templates_db),比设计稿多收一个。"""
+    first = value[:1]
+    if first == _FMT1_FIRST:
+        row = json.loads(value.decode("utf-8"))
+        if not isinstance(row, dict):
+            raise ValueError("strkeys row JSON is not an object")
+        canonical = row.get("k")
+        if canonical is None:
+            raise ValueError("strkeys row JSON missing 'k'")
+        return canonical, row.get("e")
+    if first == _FMT2_FIRST:
+        if len(value) < 5:
+            raise ValueError("truncated format-2 strkeys row")
+        tpl_id = struct.unpack_from(">I", value, 1)[0]
+        canonical = value[5:].decode("utf-8")
+        tpl_db = _templates_db(env, txn)
+        if tpl_db is None:
+            raise TemplateMissingError(
+                f"format-2 strkeys row but no templates sub-db (env {env.path()})")
+        raw_tpl = txn.get(struct.pack(">I", tpl_id), db=tpl_db)
+        if raw_tpl is None:
+            raise TemplateMissingError(
+                f"strkeys template {tpl_id} missing (env {env.path()})")
+        return canonical, json.loads(raw_tpl.decode("utf-8"))
+    raise ValueError("unknown strkeys row format")
 
 
 class StagedKeys:
@@ -258,8 +358,7 @@ def _iter_staged(env):
         for k, v in txn.cursor():
             if len(k) != 37 or k[32:33] != b"\x00":
                 continue
-            row = orjson.loads(v)
-            yield row["k"], row["e"]
+            yield decode_row(env, txn, k, v)
 
 
 def _grow_map(env) -> None:
@@ -774,12 +873,14 @@ def read_rows(base: Path, key: str) -> list[dict]:
                 if not k.startswith(prefix):
                     break
                 try:
-                    row = json.loads(v.decode("utf-8"))
+                    canonical, ev = decode_row(env, txn, key, v)
+                except TemplateMissingError:
+                    raise                # 模板缺号必炸不降级(类注)
                 except (ValueError, UnicodeDecodeError):
                     continue
-                if row.get("k") != key:
+                if canonical != key:
                     continue
-                out.append(row["e"])
+                out.append(ev)
         return out
     logger.warning(
         "read_rows %s: ptr kept changing (last=%s) — key store skipped "
@@ -827,11 +928,10 @@ def scan_canonical_keys(base: Path) -> set[str]:
                 if len(k) != 37 or k[32:33] != b"\x00":
                     continue  # 反查子库登记项等非证据行键
                 try:
-                    row = orjson.loads(v)
+                    key = decode_row(env, txn, k, v)[0]
                 except ValueError:
                     bad += 1
                     continue
-                key = row.get("k")
                 if isinstance(key, str):
                     out.add(key)
                 else:
@@ -899,15 +999,10 @@ def iter_rows(base: Path):
                     if len(k) != 37 or k[32:33] != b"\x00":
                         continue  # 反查子库登记项等非证据行键
                     try:
-                        row = orjson.loads(v)
+                        key, ev = decode_row(env, txn, k, v)
                     except ValueError:
                         bad += 1
                         continue
-                    if not isinstance(row, dict):
-                        bad += 1
-                        continue
-                    key = row.get("k")
-                    ev = row.get("e")
                     if not isinstance(key, str) or not isinstance(ev, dict):
                         bad += 1
                         continue

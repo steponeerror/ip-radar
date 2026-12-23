@@ -719,7 +719,7 @@ def open_env_read(path: Path):
         # backfill_disjoint 一次性 CLI 全键扫描,非生产热路径,可承受。
         env = lmdb.open(key, readonly=True, lock=False, subdir=True,
                         readahead=False,
-                        max_dbs=2)                  # pidx + payloads sub-dbs
+                        max_dbs=2)   # pidx + payloads;键库这边 = revindex + templates(ADR 0031)
         _OPEN_ENVS[key] = env
         # 新 handle 必失效旧句柄缓存:同路径旧 env 实例(已显式 close 或被
         # GC)名下的 payloads 句柄绑旧实例,跨实例使用报 "belongs to another

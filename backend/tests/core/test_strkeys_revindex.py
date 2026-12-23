@@ -51,7 +51,10 @@ def _assert_no_index_record(base: Path) -> None:
     env = open_readonly(_active_env_dir(base))
     try:
         assert not has_index(env)
-        assert sum(1 for k in dump_main(env) if len(k) != 37) == 0
+        # 排除 templates 字面(T1866-b:格式 2 键库的子库登记键也是非 37
+        # 字节,先改好免得 K2 红得莫名其妙)
+        assert sum(1 for k in dump_main(env)
+                   if len(k) != 37 and k != b"templates") == 0
     finally:
         env.close()
 
@@ -82,8 +85,10 @@ def test_g1_main_db_identical_switch_off_vs_on(tmp_path, monkeypatch):
         assert set(off_main) == {k for k in on_main
                                  if k != _revindex.REVINDEX_DB_NAME}
         assert all(on_main[k] == off_main[k] for k in off_main)
-        # 开的那个主库里「长度不是 37 字节的键」恰好一条
-        assert sum(1 for k in on_main if len(k) != 37) == 1
+        # 开的那个主库里「长度不是 37 字节的键」恰好一条(排除 templates
+        # 登记,同上)
+        assert sum(1 for k in on_main
+                   if len(k) != 37 and k != b"templates") == 1
         assert on_staged.n_keys == on_staged.n_rows == len(rows)
         assert off_staged.n_keys == off_staged.n_rows == len(rows)
     finally:
