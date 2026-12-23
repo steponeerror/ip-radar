@@ -2,9 +2,12 @@
 // build-sandbox.mjs — 加源重实现基准剥答案沙箱构建器(票 #333 P2a;spec
 // docs/superpowers/specs/2026-11-11-add-round-reimplementation-bench-design.md
 // §重实现基准协议「剥答案沙箱(防泄漏三件套)」前两条):
-//   1. 剥离清单:backend/ipdb/_sources/<name>.py、backend/tests/sources/test_<name>.py、
+//   1. 剥离清单:backend/ipdb/_sources/<name>.py 或 sources.d/<name>.yaml(#1910
+//      声明型;都不在 = 名单与现实分叉红)、backend/tests/sources/test_<name>.py、
 //      _classification.py 内该源的顶层赋值块(机械派生 = 源文件 import 的 _classification
 //      名单——含 <SRC>_MAP 与同源辅助表;有则剥,紧邻判据注释随块剥:注释即答案面);
+//      声明型另剥 sources.d/<name>.yaml 本体 + 基线表(test_source_decls.py)里该源的
+//      两行(stripDeclaredTableRows,括号深度扫描);
 //   2. 无历史检出:剥答案树 git init + 压缩单根提交——防 git log/git show 考古真实现
 //      (工作树剥离挡不住历史面)。提交信息不含考题名。
 // 第三件(轮提示词禁令)属加源轮(P2b)提示词面,不在本件。
@@ -100,6 +103,145 @@ export function stripClassificationMaps(text, names) {
   return { text: out, stripped, absent, indented };
 }
 
+// ── 声明基线表行剥离(#1910)──
+// 声明型题的答案面 = sources.d/<name>.yaml + 基线表里该源的两行。剥法 = 括号
+// 深度扫描(先例 stripClassificationMaps):字符串字面量与 # 注释跳过(字符串
+// 里的 # 与 ) 不误判),顶层逗号分条目,紧邻键上方的注释/空行随条目剥。
+// 剥后自验:重扫键集合 = 原集合去掉该名且顺序不变;该名在两表各恰好命中 1
+// 次(少或多 = 名单与现实分叉,抛)。写端与验端共用同一套扫描函数。
+
+const skipString = (text, i) => {
+  const q = text[i];
+  i += 1;
+  while (i < text.length) {
+    if (text[i] === "\\") { i += 2; continue; }
+    if (text[i] === q) return i + 1;
+    if (text[i] === "\n") return i + 1; // 未闭合串:行界兜底,不让扫描器跑飞
+    i += 1;
+  }
+  return i;
+};
+
+const skipComment = (text, i) => {
+  while (i < text.length && text[i] !== "\n") i += 1;
+  return i + 1;
+};
+
+// 找 `NAME = {` 赋值块,返回 { openIdx, closeIdx };找不到 = null。
+function scanTableBlock(text, tableName) {
+  const m = new RegExp(`\\b${tableName}\\s*=\\s*\\{`).exec(text);
+  if (!m) return null;
+  const openIdx = m.index + m[0].length - 1;
+  let i = openIdx + 1;
+  let depth = 1;
+  while (i < text.length && depth > 0) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'") { i = skipString(text, i); continue; }
+    if (ch === "#") { i = skipComment(text, i); continue; }
+    if (ch === "{" || ch === "(" || ch === "[") depth += 1;
+    else if (ch === "}" || ch === ")" || ch === "]") depth -= 1;
+    i += 1;
+  }
+  if (depth !== 0) throw new Error(`基线表形状坏:${tableName} 括号不配对(须人裁)`);
+  return { openIdx, closeIdx: i - 1 };
+}
+
+// 块内顶层(深度 0)逗号切条目;返回条目段数组 [{start,end}](end 含尾逗号除末条)。
+function tableEntrySpans(text, block) {
+  const commas = [];
+  let depth = 0;
+  for (let i = block.openIdx + 1; i < block.closeIdx; i++) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'") { i = skipString(text, i) - 1; continue; }
+    if (ch === "#") { i = skipComment(text, i) - 1; continue; }
+    if (ch === "{" || ch === "(" || ch === "[") depth += 1;
+    else if (ch === "}" || ch === ")" || ch === "]") depth -= 1;
+    else if (ch === "," && depth === 0) commas.push(i);
+  }
+  const bounds = [block.openIdx + 1, ...commas.map((c) => c + 1), block.closeIdx];
+  const spans = [];
+  for (let k = 0; k + 1 < bounds.length; k++) spans.push({ start: bounds[k], end: bounds[k + 1] });
+  return spans;
+}
+
+// 条目段 → 键名(剥掉前导空白与注释行后须是 "key": 形);非条目段 = null。
+function entryKey(text, span) {
+  let i = span.start;
+  while (i < span.end) {
+    const ch = text[i];
+    if (ch === " " || ch === "\t" || ch === "\n") { i += 1; continue; }
+    if (ch === "#") { i = skipComment(text, i); continue; }
+    break;
+  }
+  const m = /^["']([A-Za-z0-9_]+)["']\s*:/.exec(text.slice(i, span.end));
+  return m ? m[1] : null;
+}
+
+// 条目段起点向前扩到紧邻的注释/空行(注释即答案面,先例 stripClassificationMaps)。
+function extendOverComments(text, start, floor) {
+  let s = start;
+  while (s > floor) {
+    let lineStart = text.lastIndexOf("\n", s - 2) + 1;
+    const line = text.slice(lineStart, text.indexOf("\n", lineStart) < 0 ? text.length : text.indexOf("\n", lineStart));
+    const t = line.trim();
+    if (t === "" || t.startsWith("#")) s = lineStart;
+    else break;
+  }
+  return s;
+}
+
+// 读表:返回该表键序数组(只认 "key": 形条目;形状不对抛)。
+function tableKeyOrder(text, tableName) {
+  const block = scanTableBlock(text, tableName);
+  if (!block) throw new Error(`基线表缺失:${tableName} 赋值块不在场(名单与现实分叉,须人裁)`);
+  return tableEntrySpans(text, block)
+    .map((sp) => ({ key: entryKey(text, sp), sp }))
+    .filter((e) => e.key !== null)
+    .map((e) => e.key);
+}
+
+// 剥两张基线表里该名的条目。返回 { text, removed: { decl, base } }。
+// 自验不过就抛,不写文件。found 计数 = 剥前该名在两表各恰好 1 次(否则分叉)。
+export function stripDeclaredTableRows(text, name) {
+  const removed = { decl: false, base: false };
+  let out = text;
+  const beforeKeys = {};
+  for (const [table, flag] of [["_DECL_BASELINE", "decl"], ["_BASE_URL_FILENAME", "base"]]) {
+    const block = scanTableBlock(out, table);
+    if (!block) continue; // 表不在场:removed 记 false,分叉由调用方按标志判
+    const inner = out.slice(block.openIdx, block.closeIdx + 1);
+    const hits = inner.split(new RegExp(`["']${name}["']\\s*:`)).length - 1;
+    if (hits > 1)
+      throw new Error(`名单与现实分叉:${name} 在 ${table} 出现 ${hits} 次(须恰 1 次),须人裁`);
+    if (hits === 1) beforeKeys[table] = tableKeyOrder(out, table);
+  }
+  for (const [table, flag] of [["_DECL_BASELINE", "decl"], ["_BASE_URL_FILENAME", "base"]]) {
+    const block = scanTableBlock(out, table);
+    if (!block) continue;
+    const spans = tableEntrySpans(out, block)
+      .map((sp) => ({ key: entryKey(out, sp), sp }))
+      .filter((e) => e.key !== null);
+    const hit = spans.find((e) => e.key === name);
+    if (!hit) continue; // 表里没有该名(文件型常态)= 不剥
+    const start = extendOverComments(out, hit.sp.start, block.openIdx);
+    out = out.slice(0, start) + out.slice(hit.sp.end);
+    removed[flag] = true;
+  }
+  if (removed.decl || removed.base) {
+    // 验端:重扫键集合 = 原集合去掉该名且顺序不变;该名不再出现
+    for (const table of ["_DECL_BASELINE", "_BASE_URL_FILENAME"]) {
+      if (!(table in beforeKeys)) continue; // 该表不在场或该名不在表:验端跳过
+      const after = tableKeyOrder(out, table);
+      const expect = beforeKeys[table].filter((k) => k !== name);
+      if (after.length !== expect.length || after.some((k, idx) => k !== expect[idx]))
+        throw new Error(`基线表剥后漂移:${table} 键序变了(重扫验端,须人裁)`);
+    }
+    if (out.includes(name))
+      throw new Error(`剥后基线表仍含 ${name}(剥离不净,禁用)`);
+  }
+  return { text: out, removed };
+}
+
 // ── 沙箱构建 ──
 // opts: { repo, ref=HEAD, name, outDir?|runDir?, universePath, python? }
 // 返回 { sandbox, name, stripped: {source, test, maps} }
@@ -128,12 +270,44 @@ export function buildSandbox(opts) {
   execFileSync("tar", ["-C", sandbox, "-xf", tarTmp]);
   fs.rmSync(path.dirname(tarTmp), { recursive: true, force: true });
 
-  // 剥离清单 1/2:源文件(必须存在——不在即名单与现实分叉,红)+ 逐源测试(有则剥)
+  // 剥离清单 1/2:交付物(#1910:.py 或 sources.d/<name>.yaml 至少一个在场,
+  // 都不在 = 名单与现实分叉红)+ 逐源测试(有则剥)。声明型多剥两样:声明
+  // YAML 本体 + 基线表(test_source_decls.py)里该源的两行。
   const srcRel = path.join("backend", "ipdb", "_sources", `${name}.py`);
   const srcAbs = path.join(sandbox, srcRel);
-  if (!fs.existsSync(srcAbs)) throw new Error(`源文件缺失:${srcRel}(repo=${repo} ref=${ref})——名单与现实分叉,须人裁`);
-  const sourceText = fs.readFileSync(srcAbs, "utf8");
-  fs.rmSync(srcAbs);
+  const declRel = path.join("backend", "ipdb", "sources.d", `${name}.yaml`);
+  const declAbs = path.join(sandbox, declRel);
+  const isDeclared = !fs.existsSync(srcAbs) && fs.existsSync(declAbs);
+  if (!fs.existsSync(srcAbs) && !fs.existsSync(declAbs))
+    throw new Error(`源文件缺失:${srcRel}(repo=${repo} ref=${ref})——名单与现实分叉,须人裁`);
+  let sourceText = "";
+  let declaration = false;
+  let tableRows = { decl: false, base: false };
+  if (isDeclared) {
+    // 声明型:YAML 本体剥出沙箱;基线表两行剥净 + py_compile
+    fs.rmSync(declAbs);
+    declaration = true;
+    const tableRel = path.join("backend", "tests", "source_infra", "test_source_decls.py");
+    const tableAbs = path.join(sandbox, tableRel);
+    if (!fs.existsSync(tableAbs))
+      throw new Error(`名单与现实分叉:声明源 ${name} 的基线表 ${tableRel} 不在树内,须人裁`);
+    const stripped = stripDeclaredTableRows(fs.readFileSync(tableAbs, "utf8"), name);
+    if (!stripped.removed.decl || !stripped.removed.base)
+      throw new Error(`名单与现实分叉:${name} 在基线表缺行(decl=${stripped.removed.decl} base=${stripped.removed.base}),须人裁`);
+    fs.writeFileSync(tableAbs, stripped.text);
+    tableRows = stripped.removed;
+    // 语法面:python 可用则 py_compile(剥坏文件当场红,不留给打分器)
+    const python = opts.python;
+    if (python) {
+      const r = spawnSync(python, ["-m", "py_compile", tableAbs], { encoding: "utf8" });
+      if (r.error) { /* 解释器缺场:文本断言已做,跳过编译面 */ }
+      else if (r.status !== 0)
+        throw new Error(`剥后基线表编译失败:${String(r.stderr ?? "").slice(0, 400)}`);
+    }
+  } else {
+    sourceText = fs.readFileSync(srcAbs, "utf8");
+    fs.rmSync(srcAbs);
+  }
   const testRel = path.join("backend", "tests", "sources", `test_${name}.py`);
   const testAbs = path.join(sandbox, testRel);
   const hadTest = fs.existsSync(testAbs);
@@ -143,7 +317,7 @@ export function buildSandbox(opts) {
   let maps = [];
   const clsRel = path.join("backend", "ipdb", "_classification.py");
   const clsAbs = path.join(sandbox, clsRel);
-  const wanted = extractClassificationImports(sourceText);
+  const wanted = sourceText ? extractClassificationImports(sourceText) : [];
   if (wanted.length && fs.existsSync(clsAbs)) {
     const cls = fs.readFileSync(clsAbs, "utf8");
     // 只剥顶层赋值名:import 面里的共享函数(normalize 等)不形如赋值,自然保留
@@ -173,7 +347,7 @@ export function buildSandbox(opts) {
   execFileSync("git", ["-C", sandbox, "-c", "user.name=ipradar-bench", "-c", "user.email=bench@ipradar.local",
     "-c", "commit.gpgsign=false", "commit", "-q", "-m", "基准沙箱基线(剥答案单根提交,#333 P2a)"]);
 
-  return { sandbox, name, stripped: { source: true, test: hadTest, maps } };
+  return { sandbox, name, stripped: { source: true, test: hadTest, maps, declaration, tableRows } };
 }
 
 // ── CLI ──
