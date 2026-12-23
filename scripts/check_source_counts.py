@@ -598,6 +598,7 @@ SCAN_EXCLUDE_DIRS = frozenset({
     "node_modules",     # 第三方依赖安装面
     ".worktrees",       # 并行工作树(其他分支的检出副本)
     "dev",              # 本地 eval 输入/输出(gitignore 兜底,非受管)
+    ".full-gate-data",   # 本地全量门过程数据(untracked,门自己的中间产物;#1807)
     ".venv",             # 本地虚拟环境(第三方库代码)
     "__pycache__",      # 字节码缓存
     ".playwright-mcp",   # 本地浏览器会话快照(gitignore 兜底)
