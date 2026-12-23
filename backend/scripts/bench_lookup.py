@@ -11,6 +11,12 @@ missing generated_at.
 Gate semantics (#1122): same instant + same data -> same output. The
 snapshot records generated_at and both sides compute with asof=generated_at,
 so time decay cannot cross a rounding boundary between snapshot and compare.
+
+--allow-epoch-change (#1866 phase a): one-shot migration switch — lets
+"source epochs differ" through so per-IP output is still compared across a
+storage-format migration (epochs change because the store is rewritten).
+Bring it only for that manual migration compare; day-to-day acceptance
+runs without it (behavior identical to before when absent).
 """
 import argparse
 import os
@@ -71,6 +77,10 @@ def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--snapshot", metavar="OUT")
     p.add_argument("--compare", metavar="BASE")
+    p.add_argument("--allow-epoch-change", action="store_true",
+                   help="migration mode: let source-epoch differences through "
+                        "and still compare per-IP output (#1866 phase a; only "
+                        "for the one-shot storage-format migration)")
     args = p.parse_args()
     load_db()
 
@@ -96,10 +106,16 @@ def main() -> int:
         if age_days > SNAPSHOT_MAX_AGE_DAYS:
             print(f"WARNING: snapshot is {age_days:.1f} days old "
                   f"(> {SNAPSHOT_MAX_AGE_DAYS}); data may have drifted")
-        if source_epochs() != base["epochs"]:
-            print("DATA DRIFT: source epochs differ from snapshot; "
-                  "re-run --snapshot on the pre-optimization commit")
-            return 1
+        now_epochs = source_epochs()
+        if now_epochs != base["epochs"]:
+            if not args.allow_epoch_change:
+                print("DATA DRIFT: source epochs differ from snapshot; "
+                      "re-run --snapshot on the pre-optimization commit")
+                return 1
+            n = sum(1 for k in set(now_epochs) | set(base["epochs"])
+                    if now_epochs.get(k) != base["epochs"].get(k))
+            print(f"EPOCH CHANGE ALLOWED: {n} source(s) differ; "
+                  "per-IP output still compared")
         diffs = [ip for ip in IPS
                  if orjson.dumps(lookup(ip, asof=generated_at).to_dict())
                  != orjson.dumps(base["results"][ip])]

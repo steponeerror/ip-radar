@@ -17,7 +17,7 @@
 - [ ] 估域名 / URL / 文件哈希各多少行;超过百万行在 Phase 1 输出里点名——收集证据索引时
   全部行先放在内存里(`backend/ipdb/_strkeys.py` 的 `stage_keys`)。
 - [ ] 写明这个源有没有 IP 行。没有的,提前告诉所有者:接入关今天评不了,PR 里写明并请
-  所有者裁。
+  所有者裁;地理类源两关书面免(`doc/SOURCE-ADMISSION.md` §1.9)。
 - [ ] 带密钥的源照普通源做:自己的环境变量 + 进 `backend/ipdb/_tokens.py` 的 `MANAGED`。
 
 ## 2. 声明 `has_keys = True` 与 `key_types`
@@ -99,8 +99,8 @@ IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror bash scripts/materialize_source.sh <n
 - [ ] 哨兵照跑:同时产出 IP 行与域名 / URL / 文件哈希行的源,`--sentinel` 已同时抽
   20 个 IP 与 20 个查询对象回查(输出里 `sentinel:` 与 `sentinel-keys:` 两行都要
   20/20 pass=True);只带域名 / URL / 文件哈希、不带 IP 行的源走查询对象腿。
-- [ ] 接入关与矩阵闸照普通源跑(命令见 `SKILL.md` Phase 4);独占率探针只认 IP,纯
-  域名 / URL / 文件哈希的源在报告里写「不适用」,不拿 0 当读数。
+- [ ] 接入关与矩阵闸照普通源跑(命令见 `SKILL.md` Phase 4;地理类源两关书面免,PR 正文写一行,见 `doc/SOURCE-ADMISSION.md` §1.9)。独占率:IP 行用 `--exclusive`,域名 / 网址 / 文件哈希行用 `--keyed-overlap`(它同时算全量数);两个都量不出来的才在报告里写「不适用」,不拿 0 当读数。
+- [ ] 独占率按量法量(`doc/SOURCE-ADMISSION.md` §1.7「独占率量法」):能算全量的报全量数;只能抽样的抽到 95% 置信误差 ≤ ±2 个点(拿不准比例按 2401 个抽),PR 里写明全量还是抽样、样本数、比例。
 - [ ] 给现有源补 `has_keys` 的(全新源没有「改前」,跳过):改前改后各重建一次,逐键逐值
   比 + `backend/scripts/bench_lookup.py` 逐字节比,证明 IP 证据没变。
 
