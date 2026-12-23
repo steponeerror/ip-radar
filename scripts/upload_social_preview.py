@@ -111,12 +111,17 @@ def _safe_close(page_or_ctx) -> None:
         pass
 
 
-def _looks_logged_out(page) -> bool:
-    """匿名访问仓库设置页 GitHub 不跳 /login,而是原地回 404(公开仓实测,
-    2026-12-23):登录态判定不能看 URL,要看页面是不是「Page not found」。
-    已登录的管理员看同一 URL 是 General 设置页,不会 404。"""
-    title = page.query_selector("title")
-    return title is not None and "Page not found" in (title.inner_text() or "")
+def _is_logged_in(page) -> bool:
+    """登录态看 GitHub 首页的 <meta name="user-login">:登录了才有,值是登录名。
+    不能看设置页标题(私有仓匿名访问原地 404,而且 domcontentloaded 那一刻
+    <title> 可能还是上一页的,主会话 2026-12-23 实测误判过)。"""
+    try:
+        if not page.url.startswith("https://github.com/"):
+            page.goto("https://github.com/", wait_until="domcontentloaded", timeout=45000)
+        meta = page.query_selector('meta[name="user-login"]')
+    except Exception:
+        return False
+    return meta is not None and bool((meta.get_attribute("content") or "").strip())
 
 
 def _login_headed(p, profile_dir: str):
@@ -132,14 +137,15 @@ def _login_headed(p, profile_dir: str):
         flush=True,
     )
     while time.monotonic() < deadline:
+        # 登录可能要过两步验证,中间会停在 /sessions/… 或 /login;每轮回首页看
+        # user-login meta 出没出现(登录成功后 GitHub 会自己跳回首页)。
         try:
-            url = page.url
+            if _is_logged_in(page):
+                print("检测到登录完成,回到设置页。", flush=True)
+                page.goto(SETTINGS_URL, wait_until="domcontentloaded")
+                return page
         except Exception:
-            url = ""
-        if url.startswith("https://github.com/") and "/login" not in url and "/session" not in url:
-            print("检测到登录完成,回到设置页。", flush=True)
-            page.goto(SETTINGS_URL, wait_until="domcontentloaded")
-            return page
+            pass
         time.sleep(LOGIN_POLL_SECONDS)
     print("登录等待超时。", flush=True)
     try:
@@ -220,13 +226,13 @@ def main(argv: list[str] | None = None) -> int:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
 
         print(f"[1/5] 打开设置页 {SETTINGS_URL}", flush=True)
-        page.goto(SETTINGS_URL, wait_until="domcontentloaded")
-        if _looks_logged_out(page):
-            # 匿名设置页原地 404(不跳 /login):关掉无头实例,同一档重开有头窗口等人登录。
+        if not _is_logged_in(page):
+            # 未登录:关掉无头实例,同一档重开有头窗口等人登录。
             _safe_close(ctx)
             page = _login_headed(p, str(PROFILE_DIR))
             if page is None:
                 return 6
+        page.goto(SETTINGS_URL, wait_until="domcontentloaded")
 
         print("[2/5] 找上传表单,读上传前图 URL", flush=True)
         try:
@@ -245,21 +251,19 @@ def main(argv: list[str] | None = None) -> int:
 
         print(f"[3/5] 匿名读首页 og:image 作参考: {_read_anon_og_image(p)}", flush=True)
 
-        print("[4/5] 填 PNG,等表单 POST", flush=True)
-        # GitHub 的 file-attachment 选中文件即自动 POST(无独立提交按钮);
-        # 逮住发往 upload_social_preview 的响应判上传完成,等不到就靠 URL 比对兜底。
-        try:
-            with page.expect_response(
-                lambda r: UPLOAD_POST_MARKER in r.url, timeout=UPLOAD_WAIT_SECONDS * 1000
-            ) as resp_info:
-                file_input.set_input_files(str(png_path))
-            print(f"      表单响应: HTTP {resp_info.value.status}", flush=True)
-            page.wait_for_load_state("domcontentloaded")
-        except Exception as exc:
-            print(f"      没逮到表单 POST 响应({exc}),以图 URL 比对为准。", flush=True)
+        print("[4/5] 填 PNG(选中即自动 POST),重开设置页等图 URL 变化", flush=True)
+        # 主会话 2026-12-23 实测:上传的 POST 逮不到响应事件,上传后原地 DOM 被替换、
+        # 容器读不到;每次上传 GitHub 都给新 URL(同字节也是),所以重开设置页读 URL
+        # 和上传前比,变了就是成功。
+        file_input.set_input_files(str(png_path))
+        after = None
+        deadline = time.monotonic() + UPLOAD_WAIT_SECONDS
+        while time.monotonic() < deadline:
             time.sleep(5)
-
-        after = _read_preview_url(page)
+            page.goto(SETTINGS_URL, wait_until="domcontentloaded")
+            after = _read_preview_url(page)
+            if after and after != before:
+                break
         print(f"      after  = {after}", flush=True)
         _safe_close(page.context)
 
