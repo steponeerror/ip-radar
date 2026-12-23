@@ -695,11 +695,15 @@ def _compare_strkeys_sidecars(dir_a: str, dir_b: str) -> dict:
         else:
             ja = json.loads(pa.read_text(encoding="utf-8"))
             jb = json.loads(pb.read_text(encoding="utf-8"))
+            # 旧纪元(本票 b 之前)keys_meta 没有 value_format:缺 = 格式 1。
+            def _kv(j, k):
+                return j.get(k, 1 if k == "value_format" else 0)
+
             disp = [k for k in ("value_format", "templates")
-                    if ja.get(k) != jb.get(k)]
+                    if _kv(ja, k) != _kv(jb, k)]
             if disp:
-                da_disp = {k: ja[k] for k in disp}
-                db_disp = {k: jb[k] for k in disp}
+                da_disp = {k: ja.get(k) for k in disp}
+                db_disp = {k: jb.get(k) for k in disp}
                 details.append(
                     f"{suffix}: 展示字段不同(不判): {disp} A={da_disp} B={db_disp}")
             for k in ("built_at", "raw_sig", "value_format", "templates"):
