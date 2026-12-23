@@ -37,7 +37,7 @@ function countsBy(rows, key) {
   return m;
 }
 
-test("split.jsonl 结构不变式:65 演化 + 20 留出,类别分层覆盖,名单行全带行级豁免标记", () => {
+test("split.jsonl 结构不变式:64 演化 + 21 留出,类别分层覆盖,名单行全带行级豁免标记", () => {
   const { meta, rows, nameLines } = loadSplit();
   assert.equal(meta.kind, "ipradar-rrsi-split");
   assert.equal(meta.frozen, true, "名单钉死:meta.frozen 必须为真(重生成须重走裁决)");
@@ -47,8 +47,8 @@ test("split.jsonl 结构不变式:65 演化 + 20 留出,类别分层覆盖,名�
   assert.equal(rows.length, 85, "考题总数 = 85(97 源 − 12 免考;2026-12-22 #1804 validin_phish_feed 接入重冻 84→85;2026-12-20 #1461 malwarebazaar 接入重冻 83→84;2026-12-19 #1448 spamdomains 接入重冻 +1;2026-12-12 #1069 netapi_domains 接入重冻 +1;2026-12-10 #1020 threatbook_aiagent 接入重冻 +1;2026-12-11 合并 master 后重冻 65→66:#1039 与 #1017 两题并存;2026-12-11 #1039 netapi 接入重冻 +1;2026-12-09 #1017 ransomware_live 接入重冻 +1;2026-12-07 #949 接入重冻 +1;#829 vps_geofeeds 免考重裁 9→10,主会话裁 2026-12-04 多 host 源同 cloud_ranges 先例;#824 vps_providers 免考重裁 8→9,主会话裁 2026-12-04;2026-12-02 撤源 data_shield/ziyadnz 重冻:−2;2026-11-30 #685 maltrail_mass_scanner 接入重冻:+1;2026-11-29 #642 voipbl 接入重冻:+1;2026-11-22 #414 再冻结:撤 sblam #404 − 1,echelon/blocklist_netua/nerd_medconf #397 + 3;2026-12-16 再冻结;2026-12-18 再冻结;2026-12-18 再冻结;2026-12-18 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-19 再冻结;2026-12-20 再冻结;2026-12-20 再冻结;2026-12-20 再冻结;2026-12-20 再冻结;2026-12-20 再冻结;2026-12-20 再冻结;2026-12-20 再冻结)");
   const evolve = rows.filter((r) => r.set === "evolve");
   const heldout = rows.filter((r) => r.set === "heldout");
-  assert.equal(evolve.length, 65);  // #1804 重冻 64→65
-  assert.equal(heldout.length, 20);
+  assert.equal(evolve.length, 64);  // 2026-12-23 #1804 并 master 重冻 63→64
+  assert.equal(heldout.length, 21);  // 2026-12-22 #1806 重冻 20→21
   for (const r of rows) assert.ok(r.set === "evolve" || r.set === "heldout");
 
   const names = rows.map((r) => r.name);
