@@ -82,6 +82,11 @@ SAME_OPERATOR_META = {
         "但两面键型不相交(域名 vs 哈希),记分卡只在同组 ≥2 成员对同"
         "一键型都有指控时才归并,这组实际不会触发归并;裁决状态待"
         "所有者裁",
+    ("sapics_origin_asn", "sapics_user_country"):
+        "已裁(所有者 2026-12-23 签核 Q9,rulings-add-sources-20261223):"
+        "两源 publisher = \"sapics\" 显式成组(#1059 口径);ASN 面与"
+        "国家面键型不相交,归并不实际触发;两源与 iptoasn 各记一笔"
+        "疑似回声、不声明转载(Q7)",
 }
 # 走后缀比法的良性清单(P1-7 裁决:hits_via_parent 只记这几份;
 # university / public_dns_hostname 与四份哈希清单不走后缀比法,不放)。
