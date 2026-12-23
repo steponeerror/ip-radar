@@ -202,6 +202,71 @@ function tableKeyOrder(text, tableName) {
 
 // 剥两张基线表里该名的条目。返回 { text, removed: { decl, base } }。
 // 自验不过就抛,不写文件。found 计数 = 剥前该名在两表各恰好 1 次(否则分叉)。
+// 把 name 从沙箱内其他源声明面的 republishes 里清掉(#1910:剥 X 后悬空引用
+// 会让注册表 build 抛「引用未登记源名」→ import ipdb 整体失败)。只动声明面
+// (.py 元组 / yaml 流列表);基线表值位置的出现是 want 数据,合法保留。
+// 返回清过的文件数;遇到不带括号的块列表形式 → fail-closed 抛错(现树无此形)。
+export function purgeRepublishesRefs(sandbox, name) {
+  const token = `"${name}"`;
+  let purged = 0;
+  const dirs = [
+    path.join(sandbox, "backend", "ipdb", "_sources"),
+    path.join(sandbox, "backend", "ipdb", "sources.d"),
+  ];
+  const fixCommas = (t) => t
+    .replace(/^\s*,/, "") // 首元被删:inner 不带括号,前导逗号直接去
+    .replace(/\(\s*,/, "(")
+    .replace(/\[\s*,/, "[")
+    .replace(/,\s*,/g, ",")
+    .replace(/,\s*\)/, ")")
+    .replace(/,\s*\]/, "]")
+    .replace(/,\s*$/, ""); // 尾元被删(inner 无闭括号):去尾逗号
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith(".py") && !f.endsWith(".yaml")) continue;
+      const abs = path.join(dir, f);
+      let text = fs.readFileSync(abs, "utf8");
+      // yaml 里 republishes 元常不带引号:yaml 用词边界探测,.py 用带引号 token
+      const wordRe2 = new RegExp(`(?<![\\w"])${name}(?!\\w)`);
+      const yamlWord = f.endsWith(".yaml") && wordRe2.test(text);
+      if (!text.includes(token) && !yamlWord) continue;
+      let touched = false;
+      if (f.endsWith(".py")) {
+        // republishes = (...):元组内只有字符串字面量,无嵌套括号(现树事实)
+        const out = text.replace(/republishes\s*=\s*\(([^)]*)\)/g, (m, inner) => {
+          if (!inner.includes(token)) return m;
+          touched = true;
+          return `republishes = (${fixCommas(inner.replace(token, ""))})`;
+        });
+        if (touched) { text = out; }
+      } else {
+        // yaml 流列表:republishes: [a, b] 或 [a, "b"](单行,元 bare 可带引号;
+        // 块列表形式 fail-closed)
+        const wordRe = new RegExp(`(?<![\\w"])${name}(?!\\w)`);
+        const out = text.replace(/^(republishes:\s*)\[([^\]]*)\](.*)$/gm, (m, pre, inner, tail) => {
+          if (!wordRe.test(inner)) return m;
+          touched = true;
+          return `${pre}[${fixCommas(inner.replace(wordRe, "").replace(new RegExp(`"\\s*,\\s*"`), ", "))}]${tail}`;
+        });
+        if (touched) text = out;
+        if (!touched && new RegExp(`^republishes:`, "m").test(text))
+          throw new Error(`republishes 非流列表(块列表?),剥 ${name} 的悬空引用清不掉:${abs} —— 须人裁扩展剥离器`);
+      }
+      if (touched) {
+        if (f.endsWith(".py") ? text.includes(token)
+            : text.split("\n").some((l) => l.startsWith("republishes:") && wordRe2.test(l))) {
+          // republishes 面之外/之内仍有引用:正则没罩住 → fail-closed
+          throw new Error(`剥 ${name} 后 ${abs} 仍含引用(声明面正则没罩住),须人裁`);
+        }
+        fs.writeFileSync(abs, text);
+        purged += 1;
+      }
+    }
+  }
+  return purged;
+}
+
 export function stripDeclaredTableRows(text, name) {
   const removed = { decl: false, base: false };
   let out = text;
@@ -228,16 +293,20 @@ export function stripDeclaredTableRows(text, name) {
     removed[flag] = true;
   }
   if (removed.decl || removed.base) {
-    // 验端:重扫键集合 = 原集合去掉该名且顺序不变;该名不再出现
+    // 验端:重扫键集合 = 原集合去掉该名且顺序不变;剥过的表块内该名不再出现
+    // (表外局部钉——六源 cidr_rows 循环、DERIVED 镜像等——不在剥离面,附录 C,
+    // 本票不剥;全文件「不得再现」会误伤它们)
     for (const table of ["_DECL_BASELINE", "_BASE_URL_FILENAME"]) {
       if (!(table in beforeKeys)) continue; // 该表不在场或该名不在表:验端跳过
+      const block = scanTableBlock(out, table);
+      if (!block) throw new Error(`基线表剥后不在场:${table}(须人裁)`);
       const after = tableKeyOrder(out, table);
       const expect = beforeKeys[table].filter((k) => k !== name);
       if (after.length !== expect.length || after.some((k, idx) => k !== expect[idx]))
         throw new Error(`基线表剥后漂移:${table} 键序变了(重扫验端,须人裁)`);
+      // 注:块内值位置仍可能出现该名——合法(如 ustc_blackip 的 republishes
+      // 引 emerging_threats);键序相等已证行剥净,子串检查只会误伤,不做。
     }
-    if (out.includes(name))
-      throw new Error(`剥后基线表仍含 ${name}(剥离不净,禁用)`);
   }
   return { text: out, removed };
 }
@@ -283,6 +352,7 @@ export function buildSandbox(opts) {
   let sourceText = "";
   let declaration = false;
   let tableRows = { decl: false, base: false };
+  let republishesPurged = 0;
   if (isDeclared) {
     // 声明型:YAML 本体剥出沙箱;基线表两行剥净 + py_compile
     fs.rmSync(declAbs);
@@ -296,6 +366,26 @@ export function buildSandbox(opts) {
       throw new Error(`名单与现实分叉:${name} 在基线表缺行(decl=${stripped.removed.decl} base=${stripped.removed.base}),须人裁`);
     fs.writeFileSync(tableAbs, stripped.text);
     tableRows = stripped.removed;
+    // 姊妹件计数钉松绑(#1910 e2e 实錶):test_declared_bench_key.py 把
+    // 「名单恰 10 个 / 含 siberkapan」绝对钉死在 repo 世界;沙箱剥掉本题两表
+    // 行后这两条永远红 → GATE 第二条对声明型题必红。沙箱内把计数改相对
+    // (len == len(_DECL_BASELINE)),含名钉只在本题名字被剥时才摘(repo 件不动,
+    // 设计 D3 的 repo 面断言原样保留)。
+    const keyTestRel = path.join("backend", "tests", "source_infra", "test_declared_bench_key.py");
+    const keyTestAbs = path.join(sandbox, keyTestRel);
+    if (fs.existsSync(keyTestAbs)) {
+      let kt = fs.readFileSync(keyTestAbs, "utf8");
+      const ktBefore = kt;
+      kt = kt.replace("assert len(names) == 10", "assert len(names) == len(td._DECL_BASELINE)");
+      if (name === "siberkapan")
+        kt = kt.replace(/^assert "siberkapan" in names\n/m, "");
+      if (kt !== ktBefore) fs.writeFileSync(keyTestAbs, kt);
+    }
+    // 跨源转载引用清后(#1910 e2e 实錶):剥 X 后其他源 republishes 里的 X
+    // 悬空 → 注册表 build 时 _lineage_anchor_table 抛「引用未登记源名」→
+    // import ipdb 整体失败。把 X 从其余源的 republishes 元组/流列表里清掉
+    // (只动引用面,不动 want 数据——基线表值位置的出现合法保留)。
+    republishesPurged = purgeRepublishesRefs(sandbox, name);
     // 语法面:python 可用则 py_compile(剥坏文件当场红,不留给打分器)
     const python = opts.python;
     if (python) {
@@ -304,6 +394,7 @@ export function buildSandbox(opts) {
       else if (r.status !== 0)
         throw new Error(`剥后基线表编译失败:${String(r.stderr ?? "").slice(0, 400)}`);
     }
+
   } else {
     sourceText = fs.readFileSync(srcAbs, "utf8");
     fs.rmSync(srcAbs);
@@ -347,7 +438,7 @@ export function buildSandbox(opts) {
   execFileSync("git", ["-C", sandbox, "-c", "user.name=ipradar-bench", "-c", "user.email=bench@ipradar.local",
     "-c", "commit.gpgsign=false", "commit", "-q", "-m", "基准沙箱基线(剥答案单根提交,#333 P2a)"]);
 
-  return { sandbox, name, stripped: { source: true, test: hadTest, maps, declaration, tableRows } };
+  return { sandbox, name, stripped: { source: true, test: hadTest, maps, declaration, tableRows, republishesPurged } };
 }
 
 // ── CLI ──

@@ -53,6 +53,9 @@ function makeFixtureRepo() {
   fs.mkdirSync(path.join(repo, "backend", "tests", "source_infra"), { recursive: true });
   fs.writeFileSync(path.join(repo, "backend", "ipdb", "sources.d", "gamma.yaml"),
     "name: gamma\nurl: https://gamma.example/g.txt\nfilename: gamma.txt\n");
+  // #1910 钥匙姊妹件:repo 世界绝对钉两行(沙箱构建器要把计数改相对)
+  fs.writeFileSync(path.join(repo, "backend", "tests", "source_infra", "test_declared_bench_key.py"),
+    'assert len(names) == 10\nassert "siberkapan" in names\n');
   fs.writeFileSync(path.join(repo, "backend", "tests", "source_infra", "test_source_decls.py"), [
     "# fixture 基线表(#1910 声明型钥匙的主人;形状仿真表)",
     '_DECL_BASELINE = {',
@@ -149,7 +152,7 @@ test("buildSandbox:剥答案三件套 + 无历史单根提交 + 考题闸", () =
   assert.ok(!cls.includes("ALPHA_MAP"));
   assert.ok(!cls.includes(ALPHA_MAP_COMMENT));
   assert.ok(cls.includes("BETA_MAP") && cls.includes("CLASSIFICATION_TYPES") && cls.includes("def normalize"));
-  assert.deepEqual(res.stripped, { source: true, test: true, maps: ["ALPHA_MAP"], declaration: false, tableRows: { decl: false, base: false } });
+  assert.deepEqual(res.stripped, { source: true, test: true, maps: ["ALPHA_MAP"], declaration: false, tableRows: { decl: false, base: false }, republishesPurged: 0 });
   // 剥后文件可编译(python 缺场 skip,判例 rrsi-split)
   const pc = pyCompileOk("python3", path.join(outDir, "backend", "ipdb", "_classification.py"));
   if (!pc.skip) assert.ok(pc.ok, `剥后 _classification 不可编译:${pc.err}`);
@@ -190,7 +193,7 @@ test("buildSandbox:run-dir 布局——--run-dir DIR 落 DIR/<题>/sandbox(打�
   assert.ok(fs.existsSync(path.join(runDir, "beta", "sandbox", "README.md")));
   assert.ok(!fs.existsSync(path.join(runDir, "beta", "sandbox", "backend", "ipdb", "_sources", "beta.py")));
   // beta 无 _classification 导入 → maps 空数组(有则剥,无则不剥)
-  assert.deepEqual(res.stripped, { source: true, test: true, maps: [], declaration: false, tableRows: { decl: false, base: false } });
+  assert.deepEqual(res.stripped, { source: true, test: true, maps: [], declaration: false, tableRows: { decl: false, base: false }, republishesPurged: 0 });
   fs.rmSync(fx.tmp, { recursive: true, force: true });
 });
 
@@ -275,6 +278,17 @@ test("buildSandbox 声明型:YAML 与两表行剥净 + delta 行原样 + strippe
   fs.rmSync(fx.tmp, { recursive: true, force: true });
 });
 
+test("buildSandbox 声明型:钥匙姊妹件计数钉松绑(len==10 → 相对表;含名钉只在本题名被剥时摘)", () => {
+  const fx = makeFixtureRepo();
+  const outDir = path.join(fx.tmp, "sbx-gamma-keypin");
+  buildSandbox({ repo: fx.repo, name: "gamma", outDir, universePath: fx.universePath, python: "python3" });
+  const ktOut = fs.readFileSync(path.join(outDir, "backend", "tests", "source_infra", "test_declared_bench_key.py"), "utf8");
+  assert.match(ktOut, /len\(names\) == len\(td\._DECL_BASELINE\)/);
+  assert.doesNotMatch(ktOut, /len\(names\) == 10/);
+  assert.match(ktOut, /assert "siberkapan" in names/); // 本题不是 siberkapan:含名钉保留
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
+});
+
 test("buildSandbox 声明型:剥后基线表仍可编译(python 缺场 skip,判例同律)", () => {
   const fx = makeFixtureRepo();
   const outDir = path.join(fx.tmp, "sbx-gamma-c");
@@ -324,3 +338,4 @@ test("buildSandbox 文件型:YAML 不在场时不碰基线表(declaration false;
   assert.ok(decls.includes('"gamma"'), "文件型题不碰基线表");
   fs.rmSync(fx.tmp, { recursive: true, force: true });
 });
+
