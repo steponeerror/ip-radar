@@ -477,7 +477,9 @@ def _feed_file(dir_path, keys):
     return p
 
 
-def test_t19_probe_sampling_and_readings(tmp_path):
+def test_t19_probe_full_and_readings(tmp_path):
+    """§1.7(#1886):100 键 ≤ 2401 全量口径——seed 不参与键选取,
+    换 seed 读数逐字段相同;margin = 0(无抽样误差)。"""
     reg, feed_keys, pool_keys = _probe_reg(tmp_path / "pr1")
     control = {"domain": pool_keys}
     feed = _feed_file(tmp_path / "pr1f",
@@ -485,14 +487,16 @@ def test_t19_probe_sampling_and_readings(tmp_path):
     r1 = ke.run_overlap_probe(reg, feed, seed=7, control=control)
     d = r1["kinds"]["domain"]
     assert (d["feed_keys"], d["sampled"]) == (100, 100)
+    assert d["method"] == "full"
     assert d["exclusive"] == 50
     assert d["exclusive_rate"] == pytest.approx(0.5)
+    assert d["exclusive_rate_margin"] == 0.0
     assert d["coverage_sources"] == {"PB": 50}
     assert d["control"]["hits"] == 20 and d["control"]["required"] == 18
     r2 = ke.run_overlap_probe(reg, feed, seed=7, control=control)
     assert r1["kinds"]["domain"] == r2["kinds"]["domain"]   # 同 seed 同序
     r3 = ke.run_overlap_probe(reg, feed, seed=8, control=control)
-    assert r1["kinds"]["domain"] != r3["kinds"]["domain"]   # 换种子序不同
+    assert r1["kinds"]["domain"] == r3["kinds"]["domain"]   # 全量口径,seed 无关
 
 
 def test_probe_excludes_self_materialized_candidate(tmp_path):
@@ -788,8 +792,8 @@ def test_probe_skips_raw_recount(tmp_path, monkeypatch):
 
 
 def test_probe_over_300_full_rate_exact(tmp_path):
-    """P2-6:>300 条候选采样截断到 300,exclusive_rate_full 按全量算
-    (350 条、池指控 50 → 全量独占率精确 = 300/350)。"""
+    """§1.7(#1886):350 键 ≤ 2401 → 全量逐点查池,sampled = feed_keys
+    全量,exclusive_rate 与 exclusive_rate_full 同为精确值(300/350)。"""
     feed_keys = [f"feed{i}.example" for i in range(350)]
     src = _make_src(tmp_path / "big", "BIG",
                     [(k, _ev()) for k in feed_keys[:50]])
@@ -798,9 +802,12 @@ def test_probe_over_300_full_rate_exact(tmp_path):
     r = ke.run_overlap_probe(reg, feed, seed=7,
                              control={"domain": feed_keys[:20]})
     d = r["kinds"]["domain"]
-    assert (d["feed_keys"], d["sampled"]) == (350, 300)
+    assert (d["feed_keys"], d["sampled"]) == (350, 350)
+    assert d["method"] == "full"
     assert d["exclusive_rate_full"] == pytest.approx(300 / 350)
-    assert d["coverage_sources"] == {"BIG": 300 - d["exclusive"]}
+    assert d["exclusive_rate"] == d["exclusive_rate_full"]
+    assert d["exclusive_rate_margin"] == 0.0
+    assert d["coverage_sources"] == {"BIG": 350 - d["exclusive"]}
 
 
 def test_probe_sha512_no_control(tmp_path):
