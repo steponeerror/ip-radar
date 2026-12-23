@@ -1498,3 +1498,19 @@ def test_fix_full_chain_declaration_appended(tmp_path, capsys):
         text = (root / rel).read_text(encoding="utf-8")
         assert "| decl_one | [Example Org](https://example.com) " \
             "| Declared test source | |" in text
+
+
+def test_decl_manual_row_keyed_without_description_raises():
+    """#1859 票 A:带键声明(key_types)无 description → 抛 ValueError,
+    不许落到「纯 IP/CIDR 名单」兜底文案;有 description 用 description。"""
+    base = {
+        "parser": "ip_list",
+        "key_types": ["domain"],
+        "attribution": {"name": "Example Org", "url": "https://example.com"},
+    }
+    with pytest.raises(ValueError) as ei:
+        csc._decl_manual_row("keyed_one", base, "zh")
+    assert "留给人手" in str(ei.value)
+    row = csc._decl_manual_row("keyed_two", {**base, "description": "带键名单"},
+                               "zh")
+    assert "带键名单" in row

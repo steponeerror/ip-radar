@@ -1059,6 +1059,7 @@ class OpsAgentConfigOut(_Out):
     有效值（配置 > env > models.mjs 缺省，qualified "provider/model" 归一，
     优先级链见 _ops_config 模块头）；api_keys = 逐 provider key 状态；catalog =
     动态目录（node 子调用 dump，TTL 缓存，失败兜底闭集），catalog_source 显式
+    动态/兜底；兜底结果也缓存 30 秒（#1789），这期间 PUT 的模型校验用兜底闭集
     dynamic|fallback；前端双下拉单一真相源（裁决 2026-10-20）。"""
     model_health: str
     model_discover: str

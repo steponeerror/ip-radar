@@ -172,7 +172,7 @@ def test_backfill_idempotent_and_never_overwrites_live_state(tmp_path,
     (3, None, 216.0),    # 3 天档
     (4, None, 288.0),    # myip_ms
     (7, None, 504.0),    # 7 天档(protonvpn/cdn_edges/root_servers)
-    (14, None, 1008.0),  # 14 天档(iptoasn)
+    (14, None, 1008.0),   # 14 天档(原 iptoasn,源随 #1845 撤出)
 ])
 def test_default_threshold_tiers(alerts_db, stale_days, period_h, expect_h):
     from ipdb import _alerts
