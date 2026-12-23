@@ -119,6 +119,72 @@ def _inventory_diff(before, after):
     return added, removed, changed
 
 
+# ── #1904:写入归因(sys.addaudithook)──
+# 清点比对盯的是共享真目录,同一台机器上别的会话 / 脚本(ops 门、另一条
+# 车道的全量门)同时在写时,差异会被记到本会话头上误报 error(2026-12-23
+# #1859 票 A 的门实测 7516 passed, 1 error)。修法:sessionstart 装一条
+# 审计钩子,只记录「本进程自己」往被盯目录的写类 open / 删改路径;收尾
+# 比对时只把「本进程写过/删过的路径」判红,没归到本进程头上的差异降为
+# warning(证据不灭失:外部写入者仍在,只是不再算本会话的错)。原本要
+# 拦的事不变:本会话任何测试(含收集期导入、daemon 线程、ACCEPT_REAL_DATA
+# 下的后台重建)写真目录,收尾必红。已知盲区:经子进程泄漏出去的写入
+# (env 泄给 child pytest)审计钩子看不见——这类漏网原来也主要靠
+# #909 顶部兜底拦住,清点层不再重复兜。
+_session_write_targets: set[str] = set()
+_watched_prefixes: tuple[str, ...] = ()
+
+
+def _abspath(s: str) -> str:
+    return os.path.abspath(s) if not os.path.isabs(s) else s
+
+
+def _record_write_target(path) -> None:
+    """路径落在被盯目录前缀内就记入本会话写入台账。绝不抛(审计钩子
+    里抛异常会炸掉正常 IO)。"""
+    try:
+        s = path.decode() if isinstance(path, bytes) else path
+        if not isinstance(s, str):
+            return
+        s = _abspath(s)
+        if s.startswith(_watched_prefixes):
+            _session_write_targets.add(s)
+    except Exception:
+        pass
+
+
+def _install_write_audithook(watched_dirs: list[Path]) -> None:
+    """装 #1904 写入归因审计钩子;不装则收尾比对全量判红(旧语义)。"""
+    global _watched_prefixes
+    _watched_prefixes = tuple(sorted({os.path.abspath(str(d)) + os.sep
+                                      for d in watched_dirs}))
+    if not _watched_prefixes:
+        return
+    _WRITE_OPEN_MODE_CHARS = "wax+"
+    _WRITE_OPEN_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC
+
+    def _hook(event, args):
+        try:
+            if event == "open":
+                path, mode, flags = (args + (None, None, None))[:3]
+                is_write = (
+                    isinstance(mode, str) and
+                    any(c in mode for c in _WRITE_OPEN_MODE_CHARS)
+                ) or (
+                    isinstance(flags, int) and flags & _WRITE_OPEN_FLAGS
+                )
+                if is_write:
+                    _record_write_target(path)
+            elif event in ("os.remove", "os.rmdir", "os.truncate", "os.mkdir",
+                           "os.rename", "os.replace", "os.link", "os.symlink"):
+                for a in args:
+                    if isinstance(a, (str, bytes)):
+                        _record_write_target(a)
+        except Exception:
+            pass
+
+    sys.addaudithook(_hook)
+
+
 def _watched_real_data_dirs(ambient: str | None = None) -> list[Path]:
     """要清点比对的目录,按解析后路径去重。一个都没有(CI/容器)就
     返回空表 → 会话钩子什么都不做、不告警。ambient 缺省回落到
@@ -158,8 +224,26 @@ _session_dir_inventory: dict[str, dict] = {}
 
 
 def pytest_sessionstart(session):
-    for d in _watched_real_data_dirs():
+    watched = _watched_real_data_dirs()
+    for d in watched:
         _session_dir_inventory[str(d)] = _dir_inventory(d)
+    _install_write_audithook(watched)
+
+
+def _own_changes(d: Path):
+    """收尾清点差异里「归到本进程头上」的部分(#1904):diff 条目的绝对
+    路径必须出现在审计钩子记录的本会话写入台账里才判红;外部写入者
+    (别的会话 / 脚本同时写共享真目录)造成的差异不在此列。返回
+    (新增, 删除, 改动),同 _inventory_diff 口径、各自排好序。"""
+    added, removed, changed = _session_dir_diff(d)
+    prefix = os.path.abspath(str(d))
+
+    def _owned(rel: str) -> bool:
+        return os.path.abspath(os.path.join(prefix, rel)) in _session_write_targets
+
+    return (sorted(r for r in added if _owned(r)),
+            sorted(r for r in removed if _owned(r)),
+            sorted(r for r in changed if _owned(r)))
 
 
 def _session_dir_diff(d: Path):
@@ -177,21 +261,31 @@ def _real_data_dir_inventory_check(request):
     pytest 内部错误)。"""
     yield
     for d in _watched_real_data_dirs():
-        added, removed, changed = _session_dir_diff(d)
+        added, removed, changed = _own_changes(d)
         if added or removed or changed:
-            lines = [f"被盯数据目录在测试会话期间被改动:{d}"]
+            lines = [f"被盯数据目录在测试会话期间被本会话改动:{d}"]
             for label, items in (("新增", added), ("删除", removed), ("改动", changed)):
                 if items:
                     lines.append(f"  {label}({len(items)}):")
                     lines += [f"    {n}" for n in items[:20]]
             lines.append(
-                "  本机同时有服务或脚本在写这个目录时也会红,"
-                "先看改动的是不是真实的源文件和纪元(#1151)。")
+                "  这些路径都被本会话的写入审计钩子(#1904)记录在案。")
             if _ACCEPT_REAL_DATA:
                 lines.append(
                     "  本会话设了 IP_RADAR_ACCEPT_REAL_DATA=1,"
                     "运行记录文件被写属预期,按设计必红。")
             raise AssertionError("\n".join(lines))
+        # 外部写入者的差异不再判红,但也不灭失:降为 warning 提一句
+        # (#1904;证据还在,只是不算本会话的错)。
+        ext_added, ext_removed, ext_changed = _session_dir_diff(d)
+        ext_total = len(ext_added) + len(ext_removed) + len(ext_changed) \
+            - len(added) - len(removed) - len(changed)
+        if ext_total:
+            warnings.warn(
+                f"被盯数据目录在本会话期间有 {ext_total} 处非本会话写入的变动"
+                f"(目录:{d},例:{(ext_added + ext_removed + ext_changed)[0]});"
+                "别的会话 / 脚本在写同一个真目录,不计入本会话(#1904)。",
+                stacklevel=1)
 
 
 def build_lmdb(records, base):
