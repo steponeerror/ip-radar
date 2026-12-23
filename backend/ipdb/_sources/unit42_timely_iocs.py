@@ -24,7 +24,7 @@ hxxp[:] 任意混斜杠数,#1823 评审 P1-1)开头的网址、③defang 或裸 
 发布方出处(p0-derived-domain-diff-1805.txt r6 键级差集节);修后节外
 残量出处行复查 = 0(census-ref-links-1805-r6.md 普查件)。整仓根级文件 488 个
 (2026-12-22 tarball 实测),其中 477 个 .txt 活动档 + 6 个 .md 活动档 +
-1 个无扩展名活动档(这两类被 `*.txt` 过滤丢弃,取舍待人裁,#1823 评审
+1 个无扩展名活动档(这两类被 `*.txt` 过滤丢弃,已裁维持不收,2026-12-23;#1823 评审
 P2-4;清单:2022-05-15-IOCs-for-Deadbolt-Ransomware.md 等 6 份 +
 2026-02-27-IOCs-for-Alloy-Taurus-infrastructure)+ 1 个 png + LICENSE /
 README / SUPPORT 3 个仓文件;476 个 .txt 档名带 YYYY-MM-DD 日期前缀,
@@ -379,7 +379,11 @@ class Unit42TimelyIocsSource(Source):
     # sha256 3,docs 仓 2026-12-21-1431-discover-rerun/domain/dossiers),
     # 独占比例对这个量级没有统计意义,不能当「独占均 100%」的证据
     # (#1823 评审 r2 P2 注释说过头改正);republishes 未量、不声明,
-    # 疑似回声要不要另量待所有者裁(PR 正文问题 8)。
+    # 疑似回声要不要另量待所有者裁(PR 正文问题 8)。所有者 2026-12-23 裁
+    # (Q7):不声明转载,此处记一笔疑似回声——与 ransomware_live 的关系量不了
+    # (RANSOMWARE_LIVE_API_KEY 空无法量),拿不准不声明。另(同日签核):
+    # 取舍待人裁的 .md / 无扩展名档维持不收(Q7 问答维持只收根级 .txt);
+    # reliability 0.8 → 0.60(Q4,新源一律 0.60 起步);闭集连带拒收维持(6a 甲)。
 
     def _data_files(self) -> list[Path]:
         """目录型源:活动档清单 = 新鲜度输入(#465 卡16 钩子)。"""
