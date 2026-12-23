@@ -201,6 +201,7 @@ sample:
 |---|---|
 | `delimiter` | 单字符,缺省 `,` |
 | `header` | 布尔,缺省 `true`;`true` 时表头行 = 样例 `input` 的第 `skip_lines` 行;无表头文件用 `header: false` + `names`(与 `header: true` 互斥,`names` 各项非空且互不相同) |
+| `names` | 只许与 `header: false` 同写:无表头文件的列名列表,各项非空且互不相同,与 `header: true` 互斥 |
 | `skip_lines` | 整数 ≥0,缺省 0;编译后与表头行一并跳过(生效值 = `skip_lines + (header ? 1 : 0)`) |
 | `ip_column` | 有 `keys` 时可省(省 = 没有 IP 行),否则必填;0 起列号或列名;不许再当映射来源;不得与 `keys` 的 `column` / `type_column` 同列 |
 | `keys` | 键列小节(#1859):`column` 必填(合法列引用);类型二选一——`type`(整列同类型,domain / url / hash)或 `type_column` + `type_values`(类型列取值 → 类型的非空映射,值在闭集);顶层 `key_types` 必须等于 keys 能产出的类型集合;细节见「带域名 / URL / 文件哈希行的声明」 |
@@ -247,7 +248,7 @@ sample:
 `sample.expect` 是逐行字典、按文件顺序:IP 行带 `_ip`,域名 / URL / 文件哈希的行带 `_key`(标准
 写法),同一行两样都有时 IP 条目在前;其余字段就是那一行的证据。**这类行的条目
 不带下划线开头的内部键**(映射结果里的 `_ip` 等内部键剥掉才当这类行的证据),
-IP 行条目在声明了含原生列表字段的顶层 `evidence` 常量时会带 `_native_types`
+IP 行条目在顶层 `evidence` 常量里写了 `native_types` 时会带 `_native_types`
 这类内部键而这类行不带——形状目前不对称,见 `doc/NEEDS.md`。
 
 ```yaml
@@ -305,7 +306,8 @@ sha256、128 = sha512,写成 `算法:小写十六进制`),声明不核对算法�
 
 收割与下载期的行为:归一失败(`key_bad`)、类型列取值不在
 `type_values`(`key_type_unknown`)、门槛不达标(`min`)的行不带键;只带键
-的声明第二轮喂零键文件会被只键源守卫拒提交(见手册「真表头核对」)。名单
+的声明第二轮喂零键文件会被只键源守卫拒提交(`_strkeys.rebuild_with_keys`:
+旧证据索引有行而这次零行就抛错、两族停在旧纪元)。名单
 这一路下载期一个词都归一不了 = 错误页,报 `zero keys kept … not installing`、
 旧文件一个字节不动;csv 与名单相同,`kept == 0 且 key_rows == 0` 才拒落盘。
 

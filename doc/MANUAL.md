@@ -261,7 +261,7 @@ Five paths, in order of effort:
 
 **Two directories, two identities.** The in-repo `backend/ipdb/sources.d/` holds public sources, goes through PRs, and any file failing validation = the service refuses to start; the data directory `sources.d/` holds a self-hosted deployment's own sources — a single bad file is logged and skipped without blocking startup (except for cross-file constraints that still span files — today data-directory `.py` sources — which do block; a wrong `publisher` or `republishes` in a YAML declaration has been a per-file error, skipped without blocking startup, since #1842 / #1846), and such sources are private (invisible to anonymous queries, usable only by explicitly named keys). Where is the data directory: in containers, `/app/data/sources.d/` inside the `ipradar-data` volume (the `Dockerfile` sets `IP_RADAR_DATA_DIR=/app/data`; the directory does not create itself — make it yourself and keep it writable by container user uid 10001, or the Sources page "Remove" cannot move files; on a docker-only machine, the commands for creating the directory and copying files in are in step ① of the five-step recipe below); on a dev machine without docker it is `backend/data/sources.d/`. The data directory is additive, not a replacement for in-repo sources; existing Python sources are not migrated to YAML.
 
-**Five steps to add one source.** ①Write one YAML (one file per source) into the data directory `sources.d/`; ②(recommended) self-check with `docker compose exec ipradar python -m ipdb._declarations --validate` — one `OK` or `ERR <path>:<line>: <reason>` line per file, exit code 1 on any `ERR`; ③click "Rescan" on the Sources page — when the file's row in the result panel reads "Added", the source is in; ④data-directory sources are private: for a key to see one, go to the admin console's API Keys and first turn off that key's "All sources" switch — only then do the per-source checkboxes appear — then tick that source (anonymous queries never see them). Note that once the switch is off, the key's source list is frozen; sources added later must be ticked again; ⑤from there it behaves like any other source — wait for the download/rebuild, then "Evaluate → Tune". A keyed declaration (top-level `key_types`) owes one more action after its first build: run `python -m ipdb._eval --keyed-overlap <data file>` for the key-overlap readings (report-only, a human decides) and attach them to the PR. Want it in the repo for everyone: put the same file into the in-repo `sources.d/` via a PR through the usual source admission (license evidence, freshness gate, sign-off). On a docker-only machine, step ① is these two commands (run in the compose project directory, i.e. the one holding docker-compose.yml; tested on abc5ef3a, #1837):
+**Five steps to add one source.** ①Write one YAML (one file per source) into the data directory `sources.d/`; ②(recommended) self-check with `docker compose exec ipradar python -m ipdb._declarations --validate` — one `OK` or `ERR <path>:<line>: <reason>` line per file, exit code 1 on any `ERR`; ③click "Rescan" on the Sources page — when the file's row in the result panel reads "Added", the source is in; ④data-directory sources are private: for a key to see one, go to the admin console's API Keys and first turn off that key's "All sources" switch — only then do the per-source checkboxes appear — then tick that source (anonymous queries never see them). Note that once the switch is off, the key's source list is frozen; sources added later must be ticked again; ⑤from there it behaves like any other source — wait for the download/rebuild, then "Evaluate → Tune". A keyed declaration (top-level `key_types`) owes one more action **only when you intend to submit it to the repo** (a self-hosted private source may skip it): after its first build, run `docker compose exec ipradar python -m ipdb._eval --keyed-overlap /app/data/<data file>` for the key-overlap readings (report-only, a human decides; the probe exits 2 when its control gate fails) and attach them to the PR. Want it in the repo for everyone: put the same file into the in-repo `sources.d/` via a PR through the usual source admission (license evidence, freshness gate, sign-off). On a docker-only machine, step ① is these two commands (run in the compose project directory, i.e. the one holding docker-compose.yml; tested on abc5ef3a, #1837):
 
     docker compose exec ipradar mkdir -p /app/data/sources.d
     docker compose cp /path/on/host/your-source.yaml ipradar:/app/data/sources.d/your-source.yaml
@@ -356,39 +356,9 @@ csv:
 
 Seven rules: ①`ip_column` is mandatory — it names the IP column (optional when the declaration carries `csv.keys`; omitting it means the source has no IP rows); ②each `columns` entry is "target: column" or "target: {from: column, options}"; a target is the field name of the evidence record (`Evidence`) (e.g. `last_seen`, `native_categories`) or a custom key under `extra:`; `reliability` may not be a target; ③at most one additional option: `type` (extra: only), `split` (native list fields only), `values` (verdict / classification_type only), `date` (three timestamp fields only), `min` (integer threshold); ④unmapped columns land in `extra` under their original names with string values by default — `unmapped: drop` discards them; ⑤empty cells write nothing, so add strings like `N/A` to `empty_values`; ⑥`sample` is mandatory — hand-write the expected output following the example, then generate it with `--expect-for`; ⑦the full field table and row-by-row parsing rules live in [`backend/ipdb/sources.d/README.md`](../backend/ipdb/sources.d/README.md); this manual does not repeat them.
 
-**Declarations with domain / URL / file-hash rows (#1859).** Two shapes are expressible: one key per line (`parser: ip_list` + `key_types`, a single type only, the IP store stays empty) and a CSV with a key column (the `csv.keys` section: `column` plus either a whole-column `type` or `type_column` + `type_values`; with it, `ip_column` becomes optional; a row whose IP cell and key cell are both non-empty is recorded in both stores). Top-level `key_types` is a subset of domain / url / hash in fixed order; a file hash's algorithm follows the value's length, the declaration does not verify it. Example (mixed; full examples in the sources.d README section "带域名 / URL / 文件哈希行的声明"):
+**Declarations with domain / URL / file-hash rows (#1859).** Two shapes are expressible: one key per line (`parser: ip_list` + `key_types`, a single type only, the IP store stays empty) and a CSV with a key column (the `csv.keys` section: `column` plus either a whole-column `type` or `type_column` + `type_values`; with it, `ip_column` becomes optional; a row whose IP cell and key cell are both non-empty is recorded in both stores). Top-level `key_types` is a subset of domain / url / hash in fixed order; a file hash's algorithm follows the value's length, the declaration does not verify it. The worked example (a mixed CSV with `sample.input` and the full per-row `sample.expect`) lives once, in the sources.d README section "带域名 / URL / 文件哈希行的声明" — this manual deliberately does not repeat the YAML so the two cannot drift; read it there before hand-writing your own.
 
-```yaml
-key_types: [domain, url, hash]
-parser: csv
-csv:
-  header: true
-  ip_column: ip
-  keys:
-    column: ioc
-    type_column: ioc_type
-    type_values: {domain: domain, url: url, md5: hash, sha256: hash}
-sample:
-  input: |
-    ip,ioc,ioc_type
-    198.51.100.7,evil.example.com,domain
-    ,http://evil.example.com/a.exe,url
-  expect:
-    - _ip: 198.51.100.7
-      classification_type: blacklist
-      verdict: malicious
-      extra: {ioc: evil.example.com, ioc_type: domain}
-    - _key: evil.example.com
-      classification_type: blacklist
-      verdict: malicious
-      extra: {ioc: evil.example.com, ioc_type: domain}
-    - _key: http://evil.example.com/a.exe
-      classification_type: blacklist
-      verdict: malicious
-      extra: {ioc: "http://evil.example.com/a.exe", ioc_type: url}
-```
-
-A key-row `expect` entry carries `_key` (the canonical form) and no underscore-prefixed internal keys; after a keyed declaration builds, run `python -m ipdb._eval --keyed-overlap <data file>` for the key-overlap readings (report-only, a human decides) — the materialization script's `1b/3` step runs it automatically.
+A key-row `expect` entry carries `_key` (the canonical form) and no underscore-prefixed internal keys; after a keyed declaration builds, run `python -m ipdb._eval --keyed-overlap <data file>` (in the container: `docker compose exec ipradar python -m ipdb._eval --keyed-overlap /app/data/<data file>`) for the key-overlap readings (report-only, a human decides) — the materialization script's `1b/3` step runs it automatically.
 
 **Draft first: `--draft`.** `python -m ipdb._declarations --draft <sample file> [--rows N]` (reads the first N rows, default 200; read-only, prints only, no downloads, no writes) prints an annotated draft to the screen. Only `delimiter`, `header`, `ip_column`, and `sample.input` are auto-filled; when no column looks like IPs it stays empty and offers candidates (`TODO(人填) ip_column: … 候选:col_0(2/3 格像地址)`); governance fields are all `# TODO(人填)` comment lines — saving the draft as-is gets it rejected by the validator. It works in the container too (`docker compose exec ipradar python -m ipdb._declarations --draft /app/data/<sample file>`); the sample file must already be inside the data volume.
 

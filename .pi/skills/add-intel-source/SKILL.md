@@ -165,7 +165,7 @@ If the feed fails this gate, STOP — do not implement; tell the user the feed a
 普通的 IP 源到这里为止。**先看能不能走 Route A**:一行一个键(`parser: ip_list`
 + `key_types`)和 CSV 一列是键(`csv.keys`)两种形状今天声明得出来,写法见
 `backend/ipdb/sources.d/README.md` 的「带域名 / URL / 文件哈希行的声明」一节,
-Route A 的第 1、2、5 步各有键的注意事项。其余的(一行同时记 URL 和主机域名、
+Route A 的第 2、5 步各有键的注意事项(第 1 步的草稿命令不认键列)。其余的(一行同时记 URL 和主机域名、
 按值长度核对算法、每行分类复杂)才走下面的 Python 路线。如果源的数据里还有
 域名 / URL / 文件哈希的行,下面六件事是多做的,
 逐项清单在 `references/keyed-source-checklist.md`,接之前照着勾。
@@ -259,7 +259,10 @@ conventions and fusion behavior of this skill apply unchanged.
    prints an annotated draft — it fills `delimiter`, `header`, `ip_column`
    and `sample.input` / `sample.expect`; every governance field stays a
    `# TODO(人填)` comment, so a draft saved as-is fails validation by design,
-   and it cannot infer column meanings or classification values. A pure
+   and it cannot infer column meanings or classification values; it does not
+   recognize key columns either — `key_types` and `csv.keys` are hand-written,
+   and key-row `expect` entries are hand-written (`--expect-for` exits 1 on
+   keyed drafts). A pure
    IP/CIDR list gets no draft at all: copy the annotated `ip_list` example
    from the README or manual §6 and hand-write `sample.expect`. Then fill
    the governance fields with the Phase 1 answers — `data_license` (closed

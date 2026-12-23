@@ -261,7 +261,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 **两个目录,两种身份。**仓内 `backend/ipdb/sources.d/` 放公开源、走 PR,任一文件校验失败 = 启动即炸;数据目录 `sources.d/` 放部署者自己的源,单个文件出错只记错、不拦启动(数据目录里 `.py` 源这类跨文件约束不过除外;YAML 声明的发布者声明、转载关系写错,自 #1842 / #1846 起按文件记错、跳过这一份),而且是私源(匿名查不到、要点名的 key 才能用)。数据目录在哪:容器里是数据卷 `ipradar-data` 里的 `/app/data/sources.d/`(`Dockerfile` 设了 `IP_RADAR_DATA_DIR=/app/data`;目录不会自己长出来,要自己建,并保证容器用户 uid 10001 能写这个目录,否则来源页的「移除」搬不动文件;只有 docker 的机器上,建目录与放文件的命令见下面「五步加一个源」第①步);不走 docker 的开发机是 `backend/data/sources.d/`。数据目录是叠加,不替换仓内源;现有源自带的 Python 源不会迁成 YAML。
 
-**五步加一个源。**①写一份 YAML(一源一文件)放进数据目录 `sources.d/`;②(推荐)自检 `docker compose exec ipradar python -m ipdb._declarations --validate`,每个文件一行 `OK` 或 `ERR <路径>:<行号>: <原因>`,有 `ERR` 退出码 1;③来源页点「重新扫描」,结果面板里那个文件是「新增」就进名单了;④数据目录源是私源:要让某把 key 查到,去管理台 API Keys 先关掉那把 key 的「全部源」开关,才会出现逐源勾选框,再勾上这个源(匿名查不到)。注意关掉后这把 key 的源清单是写死的,以后新加的源要再勾一次;⑤之后和别的源一样,等下载重建,走「评 → 调」。带键声明(顶层 `key_types`)建库后还要跑一次 `python -m ipdb._eval --keyed-overlap <数据文件>` 看域名 / URL / 文件哈希的重合读数(键级重合探针)(只报数,由人判),读数附 PR。想放进仓里给所有人用:同一份文件放进仓内 `sources.d/` 走 PR,过源准入那套(许可证据、新鲜度门、签核)。只有 docker 的机器上,第①步的两条命令(在 compose 项目目录,即放 docker-compose.yml 的目录执行;实测 abc5ef3a,#1837):
+**五步加一个源。**①写一份 YAML(一源一文件)放进数据目录 `sources.d/`;②(推荐)自检 `docker compose exec ipradar python -m ipdb._declarations --validate`,每个文件一行 `OK` 或 `ERR <路径>:<行号>: <原因>`,有 `ERR` 退出码 1;③来源页点「重新扫描」,结果面板里那个文件是「新增」就进名单了;④数据目录源是私源:要让某把 key 查到,去管理台 API Keys 先关掉那把 key 的「全部源」开关,才会出现逐源勾选框,再勾上这个源(匿名查不到)。注意关掉后这把 key 的源清单是写死的,以后新加的源要再勾一次;⑤之后和别的源一样,等下载重建,走「评 → 调」。带键声明(顶层 `key_types`)只有**要把源提进仓时**才多一步(自用的私源可以不跑):建库后跑 `docker compose exec ipradar python -m ipdb._eval --keyed-overlap /app/data/<数据文件>` 看域名 / URL / 文件哈希的重合读数(键级重合探针)(只报数,由人判;探针对照闸没过退 2),读数附 PR。想放进仓里给所有人用:同一份文件放进仓内 `sources.d/` 走 PR,过源准入那套(许可证据、新鲜度门、签核)。只有 docker 的机器上,第①步的两条命令(在 compose 项目目录,即放 docker-compose.yml 的目录执行;实测 abc5ef3a,#1837):
 
     docker compose exec ipradar mkdir -p /app/data/sources.d
     docker compose cp /宿主机上的路径/你的源.yaml ipradar:/app/data/sources.d/你的源.yaml
@@ -356,39 +356,9 @@ csv:
 
 七条规则:①`ip_column` 必填,指明哪一列是 IP(带 `csv.keys` 时可省,省 = 没有 IP 行);②`columns` 每条是「目标: 列名」或「目标: {from: 列名, 选项}」,目标是证据记录(`Evidence`)的字段名(如 `last_seen`、`native_categories`)或 `extra:` 下的自定义键,`reliability` 不能当目标;③选项最多再写一个:`type`(只给 `extra:` 用)、`split`(只能用在原生列表字段上)、`values`(只给 `verdict` / `classification_type`)、`date`(只给三个时间字段)、`min`(整数门槛);④没映射的列缺省按原列名进 `extra`、值留字符串,`unmapped: drop` 丢掉;⑤空格子不写字段,`N/A` 这类要自己加进 `empty_values`;⑥`sample` 必填,期望产出可先照示例手写、再用 `--expect-for` 生成;⑦完整字段表和逐行解析规则在 [`backend/ipdb/sources.d/README.md`](../backend/ipdb/sources.d/README.md),本手册不重复。
 
-**带域名 / URL / 文件哈希行的声明(#1859)。**声明侧有两种形状:一行一个键(`parser: ip_list` + `key_types`,只许一个类型、IP 库恒空)和 CSV 里有一列是键(`csv.keys` 小节:`column` + 整列 `type` 或 `type_column` + `type_values`;带它时 `ip_column` 可省;同一行 IP 格子和键格子都有值时两处各记一条)。顶层 `key_types` 写 domain / url / hash 的子集、顺序固定;文件哈希算法按值的长度定,声明不核对算法。样例(混合型,完整样例见 sources.d README「带域名 / URL / 文件哈希行的声明」):
+**带域名 / URL / 文件哈希行的声明(#1859)。**声明侧有两种形状:一行一个键(`parser: ip_list` + `key_types`,只许一个类型、IP 库恒空)和 CSV 里有一列是键(`csv.keys` 小节:`column` + 整列 `type` 或 `type_column` + `type_values`;带它时 `ip_column` 可省;同一行 IP 格子和键格子都有值时两处各记一条)。顶层 `key_types` 写 domain / url / hash 的子集、顺序固定;文件哈希算法按值的长度定,声明不核对算法。完整的样例(混合型 CSV,含 `sample.input` 与逐行 `sample.expect`)只在 sources.d README「带域名 / URL / 文件哈希行的声明」一节留一份主人——本手册刻意不复刻 YAML,免得两处漂移;手写自己的样例前先去那里读。
 
-```yaml
-key_types: [domain, url, hash]
-parser: csv
-csv:
-  header: true
-  ip_column: ip
-  keys:
-    column: ioc
-    type_column: ioc_type
-    type_values: {domain: domain, url: url, md5: hash, sha256: hash}
-sample:
-  input: |
-    ip,ioc,ioc_type
-    198.51.100.7,evil.example.com,domain
-    ,http://evil.example.com/a.exe,url
-  expect:
-    - _ip: 198.51.100.7
-      classification_type: blacklist
-      verdict: malicious
-      extra: {ioc: evil.example.com, ioc_type: domain}
-    - _key: evil.example.com
-      classification_type: blacklist
-      verdict: malicious
-      extra: {ioc: evil.example.com, ioc_type: domain}
-    - _key: http://evil.example.com/a.exe
-      classification_type: blacklist
-      verdict: malicious
-      extra: {ioc: "http://evil.example.com/a.exe", ioc_type: url}
-```
-
-域名 / URL / 文件哈希的行的 `expect` 条目带 `_key`(标准写法)、不带下划线开头的内部键;带键声明建库后跑 `python -m ipdb._eval --keyed-overlap <数据文件>` 看域名 / URL / 文件哈希的重合读数(键级重合探针)(只报数,由人判),物化脚本的 `1b/3` 步会自动跑。
+域名 / URL / 文件哈希的行的 `expect` 条目带 `_key`(标准写法)、不带下划线开头的内部键;带键声明建库后跑 `python -m ipdb._eval --keyed-overlap <数据文件>`(容器里:`docker compose exec ipradar python -m ipdb._eval --keyed-overlap /app/data/<数据文件>`)看域名 / URL / 文件哈希的重合读数(键级重合探针)(只报数,由人判),物化脚本的 `1b/3` 步会自动跑。
 
 **先出草稿:`--draft`。**`python -m ipdb._declarations --draft <样例文件> [--rows N]`(读前 N 行,缺省 200;只读、只打印、不下载不写文件)把带注释的草稿打到屏幕。能自动填的只有 `delimiter`、`header`、`ip_column` 和 `sample.input`;认不出哪列是 IP 时留空并给候选(`TODO(人填) ip_column: … 候选:col_0(2/3 格像地址)`);治理字段全是 `# TODO(人填)` 注释行,原样存盘会被校验器拦下。容器里也能跑(`docker compose exec ipradar python -m ipdb._declarations --draft /app/data/<样例文件>`),样例文件得先放进数据卷。
 
