@@ -251,13 +251,16 @@ fi
 OVERLAP_RC=0
 if [ "$DRY_RUN" = 1 ]; then
   echo "  [dry-run] 1b/3 键级重合(只报数,#1859 票 C): has_keys=true 且指针校验过才跑 → "
-  echo "            cd backend && IP_RADAR_DATA_DIR=$DATA_DIR $PY -m ipdb._eval --keyed-overlap $DATA_DIR/$FNAME"
+  echo "            cd backend && IP_RADAR_DATA_DIR=$DATA_DIR $PY -m ipdb._eval --keyed-overlap --self-source $SOURCE $DATA_DIR/$FNAME"
   echo "            (只报数不淘汰,读数由人判;退出码不是 0 = 没出数,跳过哨兵按探针 rc 退出)"
 elif [ "$HAS_KEYS" = "true" ] && [ "$KEY_PTR_RC" -eq 0 ]; then
   echo
-  echo "==> 1b/3 键级重合(只报数): $PY -m ipdb._eval --keyed-overlap $DATA_DIR/$FNAME   # GATE_NOTE 口径,读数由人判"
+  # --self-source 显式点名自身(review-1909 P2-4):探针默认按候选文件名
+  # 词干认自身,filename≠源名的候选物化进池后读数会含自身、独占率读成 0;
+  # 显式点名按「宁少算,回声不是印证」扣掉。不在池内时探针自己打提示行。
+  echo "==> 1b/3 键级重合(只报数): $PY -m ipdb._eval --keyed-overlap --self-source $SOURCE $DATA_DIR/$FNAME   # GATE_NOTE 口径,读数由人判"
   ( cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" \
-      "$PY" -m ipdb._eval --keyed-overlap "$DATA_DIR/$FNAME" ) || OVERLAP_RC=$?
+      "$PY" -m ipdb._eval --keyed-overlap --self-source "$SOURCE" "$DATA_DIR/$FNAME" ) || OVERLAP_RC=$?
 fi
 
 # ── 2/3 生效性哨兵(spec §3.2「哨兵 20/20」;T9 CLI,geo_asn 标量轴=N/A,
@@ -299,6 +302,7 @@ if [ "$DRY_RUN" = 1 ]; then
   echo "  [dry-run] 指引块: 清理(保留至 gate 过;rebuild 自 prune)/"
   echo "            回滚(停用 PATCH enabled=false 或 IP_RADAR_PRIVATE_SOURCES / 摘除 rm)"
   echo "  [dry-run] 证据索引指针缺失分支: 不进哨兵也不进 gate, 打印回滚指引后以 rc=1 退出"
+  echo "  [dry-run] 键级重合没出数分支: 不进哨兵也不进 gate, 打印回滚指引后以探针 rc 退出"
   echo "  [dry-run] 哨兵未过分支: 不进 gate,打印回滚指引后以哨兵 rc 退出"
   echo
   echo "完成(dry-run)。"
@@ -312,7 +316,7 @@ if [ "$KEY_PTR_RC" != 0 ]; then
 elif [ "$OVERLAP_RC" -ne 0 ]; then
   echo "==> 3/3 键级重合没出数(rc=$OVERLAP_RC): 不进 gate"
   echo "    fail-closed 语义: 探针没出数不能读成「通过」, 没有读数就拒绝生效"
-  echo "FAIL: 键级重合没出数(rc=$OVERLAP_RC;rc=2 = 对照闸没过或源池证据索引缺失,见上面输出)" >&2
+  echo "FAIL: 键级重合没出数(rc=$OVERLAP_RC;rc=2 = 对照闸没过(含源池证据索引缺失)或候选文件认不出键 / 读不到,见上面输出)" >&2
 elif [ "$SENTINEL_RC" != 0 ]; then
   echo "==> 3/3 哨兵未过(rc=$SENTINEL_RC): 不进 gate"
   echo "    fail-closed 语义见哨兵输出:not-accused=引擎全静默 /"
@@ -327,12 +331,10 @@ else
   if [ "$IP_ROWS" = "false" ]; then
     echo "    本源没有 IP 行:IP 接入关评不了;键级重合读数见 1b,附 PR 请所有者裁"
   fi
+  # 走到哨兵通过分支即 OVERLAP_RC=0(≠0 已被前面 elif 截走),所以只写
+  # 「已跑」一条,不设不可达的「未出数」臂(review-1909 P2-1)。
   if [ "$HAS_KEYS" = "true" ]; then
-    if [ "$OVERLAP_RC" -eq 0 ]; then
-      echo "    键级重合(1b): --keyed-overlap 已跑, 读数见上面 keyed-overlap 输出(只报数, 由人判)"
-    else
-      echo "    键级重合(1b): --keyed-overlap 未出数(rc=$OVERLAP_RC), 物化到此为止"
-    fi
+    echo "    键级重合(1b): --keyed-overlap 已跑, 读数见上面 keyed-overlap 输出(只报数, 由人判)"
   fi
   echo "    gate 实跑协议: 测量数据目录须指向 .eval-gate-mirror 同步出的镜像目录"
   echo "    (monthly_eval.sh run_step 同款接线) —— 本脚本应以"
@@ -359,7 +361,7 @@ cat <<EOF
              "$DATA_DIR/$FNAME".strkeys.lmdb.* "$DATA_DIR/$FNAME"
       (匹配的文件族: $FNAME.lmdb.* / $FNAME.v6.lmdb.* / $FNAME.strkeys.lmdb.*)
     未合入的候选: 移除 backend/ipdb/_sources/$SOURCE.py 即回滚。
-    声明源: 把 YAML 移出 sources.d/ 即回滚(数据目录的点「重新扫描」, 仓内的撤下 PR)。
+    声明源: 来源页「移除」即回滚(搬进 sources.d.removed/ 并重扫, 仓内的撤下 PR)。
   修复/迭代后重跑本脚本即可(rebuild 自 prune 上一轮 epoch)。
   当前物化产物(只读列出):
 EOF

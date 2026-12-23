@@ -310,10 +310,15 @@ conventions and fusion behavior of this skill apply unchanged.
 5. **Let it build, then evaluate** (manual step ⑤): the declared source
    downloads and rebuilds through the ordinary scheduler like any other
    source, then goes through evaluate → tune. A keyed declaration (with
-   `key_types`) also gets the key-overlap probe after its first build —
-   `scripts/materialize_source.sh` runs it automatically as its `1b/3`
-   step (`python -m ipdb._eval --keyed-overlap`, report-only, human
-   decides); attach the readings to the PR. A declaration without IP rows
+   `key_types`) owes an explicit action after its first build: run
+   `bash scripts/materialize_source.sh <name>` with
+   `IP_RADAR_DATA_DIR` pointing at the mirror data directory — this is
+   what triggers the key-overlap probe; nothing runs it automatically for
+   scheduler-built sources. The script's `1b/3` step runs
+   `python -m ipdb._eval --keyed-overlap` (report-only, human decides);
+   attach the readings to the PR. (Data-directory declarations are
+   rejected at the script's sentinel step per #1835; the probe readings
+   still come out of the `1b` step before that.) A declaration without IP rows
    cannot be judged by the IP admission gate — the key-overlap readings
    are what the owner reviews. **A public (in-repo) declaration
    owes the full registration tail** (ADR 0030 "cost" item 1) before merge —

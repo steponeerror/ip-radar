@@ -120,7 +120,7 @@ def test_driver_emits_key_metadata_via_keys_base():
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }
-    for prefix in ("filename=", "has_keys=", "keys_ptr=", "keys_count="):
+    for prefix in ("filename=", "has_keys=", "keys_ptr=", "keys_count=", "ip_rows="):
         assert any(p.startswith(prefix) for p in printed), \
             f"driver must print {prefix!r} metadata line"
 
@@ -438,8 +438,9 @@ def test_materialize_non_keyed_skips_keyed_overlap_probe(tmp_path):
 
 def test_materialize_overlap_probe_fail_stops_before_sentinel_with_rollback(
         tmp_path):
-    """T-C3:探针退出码不是 0 = 没出数,fail-closed:跳过哨兵、回滚指引
-    先于 FAIL/退出码给出、按探针 rc 退出。"""
+    """T-C3:探针退出码不是 0 = 没出数,fail-closed:跳过哨兵、按真实时序
+    FAIL 行 → 回滚指引 → 中止 → 按探针 rc 退出(回滚指引与中止同在
+    stdout,先后序用 stdout 内 index 比,#1057 同款)。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
     ptr.parent.mkdir(parents=True)
     ptr.write_text("3")
@@ -451,9 +452,9 @@ def test_materialize_overlap_probe_fail_stops_before_sentinel_with_rollback(
     assert "--sentinel" not in log.read_text()   # 探针没出数就不进哨兵
     blob = r.stdout + r.stderr
     assert "键级重合没出数" in r.stderr
-    assert "rc=2 = 对照闸没过或源池证据索引缺失" in blob
+    assert "rc=2 = 对照闸没过(含源池证据索引缺失)或候选文件认不出键 / 读不到" in blob
     assert "rm -rf" in blob                       # 回滚指引仍在退出前给出
-    assert blob.index("rm -rf") < blob.index("FAIL: 键级重合没出数")
+    assert r.stdout.index("rm -rf") < r.stdout.index("中止")
 
 
 def test_materialize_keyed_missing_ptr_skips_overlap_probe(tmp_path):
