@@ -1,5 +1,6 @@
 """K1 读侧(T1866-b,ADR 0031):格式 2 行值(0x01 + 模板号 >I + 规范键
-UTF-8,证据在 templates 子库)的五处读全部经 decode_row,解出的
+UTF-8,证据在 templates 子库)的四处读经 decode_row,全扫口经
+decode_row_key(#1889),解出的
 (规范键, 证据) 和同一行格式 1 逐字节相同;模板缺号 → read_rows 抛
 TemplateMissingError(ValueError 子类);伪造行(值里的规范键 ≠ 查询键)
 被 read_rows 跳过;反查索引从格式 2 暂存库建出的结果和格式 1 孪生库相同。

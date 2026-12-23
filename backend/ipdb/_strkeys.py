@@ -217,8 +217,8 @@ class TemplateMissingError(ValueError):
     行吞,一直向上抛到 Registry.lookup_key 为止,由它记 WARNING 后跳过
     该源(不炸查询链;实际表现 = 每次查询一行告警、该源本次缺席)。
     是 ValueError 子类:批量扫描口
-    (scan_canonical_keys / iter_rows / _iter_staged / scan_keyset)现行
-    的坏行计数口径不变,按坏行跳过。"""
+    (iter_rows / _iter_staged / scan_keyset)现行的坏行计数口径不变,按坏
+    行跳过;scan_canonical_keys 只解规范键、不查模板,遇不到它(#1889)。"""
 
 
 def _templates_db(env, txn):
@@ -243,13 +243,16 @@ def decode_row(env, txn, key: bytes, value: bytes, tpl_db) -> tuple:
     """键库行值的唯一解码出处(ADR 0031,T1866-b K1):认格式 1(首字节
     0x7B,JSON {"e":证据,"k":规范键})和格式 2(首字节 0x01,模板号
     >I + 规范键 UTF-8,证据在 templates 子库),返回 (规范键, 证据)。
-    五处读(read_rows / scan_canonical_keys / iter_rows / _iter_staged /
-    keyed_evidence.scan_keyset)一律经它——格式 3 出现时只改这一处。
+    四处读(read_rows / iter_rows / _iter_staged /
+    keyed_evidence.scan_keyset)经它;只要规范键的 scan_canonical_keys 走
+    decode_row_key。两个函数共用 _fmt1_parts / _fmt2_parts,格式 3 出现时
+    改这一小节(两个函数各加一个分支),test_strkeys_format2_read.py 钉住
+    两者同答案。
     解析不了(未知首字节 / 缺 k / 模板缺号 / 截断 / 非 UTF-8)抛
     ValueError:调用方按各自现行的坏行口径处理(计数跳过或核键跳过),
     解引用缺失必炸不降级(词汇表 interning 词条)。
     key 形参 = 查询键,解码本身不用;防摘要碰撞的 canonical == key 核对
-    留在调用方(read_rows,宁少算),签名统一收在这里只是让五处调用形状
+    留在调用方(read_rows,宁少算),签名统一收在这里只是让四处调用形状
     一致。tpl_db 形参 = 调用方在本事务内用 _templates_db(env, txn)
     预解析好的 templates 子库句柄(#1883 评审 P2-3:每事务一次 open_db,
     不在逐行路径里;格式 1 行用不到,传 None 也行)。"""
