@@ -159,6 +159,57 @@ def _e_segment(evidence) -> bytes:
     ).encode("utf-8")
 
 
+def _bad_value_desc(node, path="evidence", *, big_ints=False):
+    """#1890:逐值扫证据,返回第一个坏值的「种类 + 字段路径」一句描述,
+    干净返回 None。非有限浮点(NaN / Infinity / -Infinity)恒报——
+    json.dumps 写得出、orjson 拒收,两遍口径必分歧;64 位外整数仅
+    big_ints=True 时报(orjson 照收它们,不拒,丙档只拒非有限浮点;
+    该旗标给格式 2 模板查号失败的定位描述用)。"""
+    if isinstance(node, bool):
+        return None
+    if isinstance(node, float):
+        if math.isnan(node):
+            return f"NaN at {path}"
+        if math.isinf(node):
+            kind = "Infinity" if node > 0 else "-Infinity"
+            return f"{kind} at {path}"
+        # 本机 orjson 实测(#1890):超过 64 位的整数它照收但转成 float,
+        # 重序列化后与第一遍模板对不上——模板查号失败的定位描述用。
+        if big_ints and node.is_integer() and abs(node) >= 2 ** 63:
+            return (f"integer beyond 64-bit range (orjson re-parses it "
+                    f"as float {node!r}) at {path}")
+    elif isinstance(node, int):
+        if big_ints and not (-2 ** 63 <= node < 2 ** 64):
+            return f"integer out of 64-bit range at {path}"
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            d = _bad_value_desc(v, f"{path}.{k}", big_ints=big_ints)
+            if d is not None:
+                return d
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            d = _bad_value_desc(v, f"{path}[{i}]", big_ints=big_ints)
+            if d is not None:
+                return d
+    return None
+
+
+def _nonfinite_error_text(ordinal, desc, bucket_no, template_note=None):
+    """#1890 统一报错句(丙档,所有者 2026-12-23 代裁;裁决件
+    docs/reports/2026-12-20-batch-1200/rulings-20261223-delegated.md):
+    非有限浮点整源重建失败、不丢行,文案同一句,带收割序号(第几行)、
+    坏值种类与字段路径、桶号;格式 2 的第二遍解析失败再补模板注脚。
+    取代旧「could not parse evidence JSON (json/orjson divergence…)」
+    与误导性的「template id missing…bug」(那是脏值,不是代码 bug)。"""
+    text = (
+        "non-finite float in evidence JSON (json.dumps writes it, orjson "
+        "rejects it — rebuild fails for this source, no row dropped): "
+        f"record #{ordinal} (bucket {bucket_no:02x}): {desc}")
+    if template_note:
+        text += f" ({template_note})"
+    return text
+
+
 class TemplateMissingError(ValueError):
     """格式 2 行值解引用的模板缺号(ADR 0031):证据字典缺失是库损坏,
     必炸不降级(词汇表 interning 词条;无证据≠清白——静默空返回会把
@@ -521,8 +572,16 @@ def _spill_buckets(rows, buckets_dir) -> tuple[int, int, _TemplateStats]:
     stats = _TemplateStats()
     try:
         for canonical, ev in rows:
-            value = _db_value(canonical, ev)
             digest = _digest(canonical)
+            # #1890(丙档):第一遍就地拒非有限浮点——格式 1 的库值就是
+            # 这里写下的 JSON 原文(第二遍格式 1 原样落库),格式 2 同值
+            # 原先要到第二遍 orjson 才炸;两路现在同一句报错、同一时点
+            # 整源失败(#1883 评审 P2-5:不丢行,不清洗——清洗甲档挂账)。
+            desc = _bad_value_desc(ev)
+            if desc is not None:
+                raise RuntimeError(
+                    _nonfinite_error_text(n_rows, desc, digest[0]))
+            value = _db_value(canonical, ev)
             handles[digest[0]].write(
                 _BUCKET_HEAD.pack(len(value), n_rows, digest) + value)
             n_rows += 1
@@ -644,12 +703,14 @@ def _write_sorted_buckets(env, buckets_dir, *, sort_key=None,
     起来;仓内 _lmdb.py BatchedWriteMode 的退回先例不适用于这里)。
     value_format=2(ADR 0031)时,每个桶记录的 JSON 值先解出证据段,
     用 template_ids 查模板号,行值改写 b"\x01" + 模板号 >I + 规范键
-    UTF-8;查不到模板号(第二遍算出的模板字节和第一遍不一样)是 bug,
-    抛 RuntimeError 带收割序号,不静默写成格式 1、不跳行。第二遍解析
-    也要 orjson 拒收的值(json.dumps 能写出 NaN / Infinity / 64 位外
-    整数):同样抛带收割序号的 RuntimeError、整源重建失败(#1883 评审
-    P2-5 的测试钉)。桶记录格式不变(头 + JSON 值),转换只在写的
-    那一刻做。
+    UTF-8;查不到模板号(第二遍算出的模板字节和第一遍不一样)不再叫
+    bug——多半是脏值(#1890:64 位外整数 json.dumps 写得出、orjson
+    照收但重序列化后与第一遍模板对不上),报文带收割序号、桶号与坏值
+    描述,不静默写成格式 1、不跳行。第二遍解析被 orjson 拒的值
+    (json.dumps 能写出的 NaN / Infinity):生产已在第一遍被
+    _spill_buckets 拦下(#1890),此分支是防御兜底,报文同句、附
+    模板注脚;整源重建失败、不丢行(#1883 评审 P2-5 的测试钉)。
+    桶记录格式不变(头 + JSON 值),转换只在写的那一刻做。
     返回写入行数。"""
     # sort_key 是只给测试用的参数缝(缺省 None = 生产行为 _bucket_sort_key;
     # 先例 #1754):T4 用它把排序换成恒空来证乱序守卫,不走 setattr——
@@ -685,23 +746,39 @@ def _write_sorted_buckets(env, buckets_dir, *, sort_key=None,
                                     row = orjson.loads(value)
                                 except ValueError as exc:   # orjson.JSONDecodeError
                                     # json.dumps 能写出、orjson 拒收的证据
-                                    # (NaN / Infinity / 64 位外整数)在此处
-                                    # 整源重建失败并报收割序号(#1883 评审
-                                    # P2-5):不静默写格式 1、不跳行。
+                                    # (NaN / Infinity)在此处整源重建失败
+                                    # (#1883 评审 P2-5):不静默写格式 1、
+                                    # 不跳行。生产在第一遍已拦(#1890),
+                                    # 这里用标准库解析回读定位坏值,报文
+                                    # 同句 + 模板注脚。
+                                    try:
+                                        desc = _bad_value_desc(
+                                            json.loads(value)["e"]) \
+                                            or "unparsable evidence JSON"
+                                    except (ValueError, KeyError, TypeError):
+                                        desc = "unparsable evidence JSON"
                                     raise RuntimeError(
-                                        "format-2 second pass could not parse "
-                                        "evidence JSON (json/orjson divergence "
-                                        "— rebuild fails for this source): "
-                                        f"record #{ordinal} (bucket "
-                                        f"{bucket_no:02x})") from exc
+                                        _nonfinite_error_text(
+                                            ordinal, desc, bucket_no,
+                                            template_note=
+                                            "template id unassigned")) from exc
                                 tpl_id = template_ids.get(
                                     hashlib.sha256(
                                         _e_segment(row["e"])).digest())
                                 if tpl_id is None:
+                                    desc = _bad_value_desc(
+                                        row["e"], big_ints=True) \
+                                        or "evidence re-serialization " \
+                                        "mismatch (no anomalous value found)"
                                     raise RuntimeError(
-                                        "format-2 template id missing on second "
-                                        "pass (first/second pass disagree — bug): "
-                                        + f"record #{ordinal}")
+                                        "format-2 second pass template lookup "
+                                        "failed (first-pass template table has "
+                                        "no id for this row's evidence; usually "
+                                        "a value json.dumps writes but orjson "
+                                        "round-trips differently — rebuild "
+                                        f"fails for this source): record "
+                                        f"#{ordinal} (bucket {bucket_no:02x}): "
+                                        f"{desc}")
                                 value = (b"\x01" + struct.pack(">I", tpl_id)
                                          + row["k"].encode("utf-8"))
                             run_seq = run_seq + 1 if digest == run_digest else 0
