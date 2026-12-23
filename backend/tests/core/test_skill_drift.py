@@ -119,6 +119,33 @@ def test_add_skill_defaults_to_declaration_route():
             f"SKILL.md 正文合入后五处清单缺 {surface}(#1431 三样之三)"
 
 
+def test_add_skill_keyed_rows_go_route_a():
+    """#1859 票 D:键行的词汇已落地,SKILL.md 不得再把键行整体列为只能
+    走 Python;Route A 一节要提到 key_types 与 --keyed-overlap(票 C 接的
+    1b/3 步)。「Route B trigger」字样仍要在(复杂键行仍是触发),由
+    test_add_skill_states_both_addition_routes 钉住。"""
+    text = (SKILLS / "add-intel-source" / "SKILL.md").read_text(
+        encoding="utf-8")
+    assert "NO declaration vocabulary yet" not in text, \
+        "SKILL.md 仍说键行没有声明词汇(#1859 已落地)"
+    route_a = text.split("## Route A")[1].split("## Phase 2")[0]
+    assert "key_types" in route_a, "SKILL.md 的 Route A 一节没提 key_types(#1859)"
+    assert "--keyed-overlap" in route_a, \
+        "SKILL.md 的 Route A 一节没提键级重合探针(#1859 票 C)"
+    assert "csv.keys" in route_a, "SKILL.md 的 Route A 一节没提 csv.keys(#1859)"
+
+
+def test_sources_d_readme_vocabulary_matches_top_keys():
+    """#1859 票 D(review-1901 P2-4):sources.d/README.md 的「词汇表 v1」
+    表必须盖住编译器词汇闭集的每个顶层键,防词汇加键、文档漏行。"""
+    from ipdb import _declarations
+    readme = (IPDB / "sources.d" / "README.md").read_text(encoding="utf-8")
+    table = readme.split("## 词汇表 v1")[1].split("## ")[0]
+    missing = [k for k in _declarations._TOP_KEYS
+               if f"`{k}`" not in table]
+    assert not missing, f"词汇表 v1 缺顶层键: {missing}"
+
+
 def test_skill_code_references_resolve():
     blob = _ipdb_blob()
     problems = []

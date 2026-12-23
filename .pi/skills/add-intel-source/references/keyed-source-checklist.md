@@ -1,6 +1,7 @@
 # 带证据索引的源接入清单(keyed source checklist)
 
 配合 `SKILL.md` 的「数据里有域名 / URL / 文件哈希的行(带证据索引的源)」一节使用;每项接完勾一格。
+**先定路线(#1859)**:两种形状今天声明得出来,先看能不能走声明文件(Route A)——一行一个键(`parser: ip_list` + `key_types`,只许一个类型)和 CSV 一列是键(`csv.keys`,`ip_column` 可省;同一行 IP 与键两处各记一条),写法见 `backend/ipdb/sources.d/README.md` 的「带域名 / URL / 文件哈希行的声明」一节。下面的清单其余六条仍只对 Python 路线(Route B)适用。
 适用对象:数据里除 IP 行以外还有域名 / URL / 文件哈希的行、要接进证据索引的源。
 范本按数据形状挑一个通读:`backend/ipdb/_sources/threatfox.py`(CSV,下载要密钥)、`tweetfeed.py` / `urlhaus.py`(CSV)、`ransomware_live.py`(STIX 包)、`netapi_domains.py`(JSONL,只有域名行);简单基类带证据索引的先例是 `threatcluster.py`(`CsvSource` 子类)。现役名单现场读,不背数:`rg -l "has_keys = True" backend/ipdb/_sources/`。
 出处:设计稿 `docs/reports/2026-12-11-678-design-backlog/add-keyed-source/design.md`(文档仓)。

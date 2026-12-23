@@ -103,6 +103,12 @@ EN_SGITF_ROW = ("license text not obtained, owner ruled direct admission with no
 ZH_SGITF_ATTR = ZH_SGITF_ROW
 EN_SGITF_ATTR = EN_SGITF_ROW
 
+# #1859 票 D:手册「暂不支持」句(review-1901 发现中英两句不一致——英文句
+# 里有「Keyed sources」,键行词汇落地后这句必须去掉,两边都改成同样四项)。
+ZH_MANUAL_NOT_SUPPORTED = ("**暂不支持。**带密钥的源、读本机文件的源、条目数比上次掉一半就拒绝生效、文件夹自动监听。")
+EN_MANUAL_NOT_SUPPORTED = ("**Not yet supported.** Sources that need an API key, sources read from local files, "
+                           "rejecting a source whose entry count dropped by half since last time, directory auto-watching.")
+
 # #1626 热修:容器日志时间戳读法的手册句(中英各一;json-file 无时间戳
 # log-opt,生产被 `unknown log opt 'timestamps'` 拒后改写为 docker logs
 # --timestamps + 行内 asctime 口径)。
@@ -200,6 +206,22 @@ ROSTER: list[dict[str, Any]] = [
         "why": "#1651 r2:sgitf 源表行许可口径(en 落点;与 zh 条一起改)",
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": EN_SGITF_ROW, "text": EN_SGITF_ROW},
+        "mirrors": [],
+    },
+    # #1859 票 D:手册「暂不支持」句中英各一(review-1901:英文句多
+    # 「Keyed sources」一项,词汇落地后两边改齐)。
+    {
+        "id": "manual-not-supported-zh",
+        "why": "#1859:手册「暂不支持」句(zh 落点;与 en 条一起改,review-1901 P2 记的不一致已在票 D 改齐)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_MANUAL_NOT_SUPPORTED, "text": ZH_MANUAL_NOT_SUPPORTED},
+        "mirrors": [],
+    },
+    {
+        "id": "manual-not-supported-en",
+        "why": "#1859:手册「Not yet supported」句(en 落点;与 zh 条一起改,去掉 Keyed sources 换成 API key 口径)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_MANUAL_NOT_SUPPORTED, "text": EN_MANUAL_NOT_SUPPORTED},
         "mirrors": [],
     },
     # #1626 容器日志加时间戳 + 健康轮降噪的手册句(中英各一,同 #1578 双人组)。
