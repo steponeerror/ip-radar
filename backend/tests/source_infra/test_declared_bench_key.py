@@ -104,7 +104,7 @@ def test_attr_mismatches_equivalences():
 
 
 def test_table_test_still_passes():
-    """表测试循环改调对拍函数后,10 个源逐名空失配(等价规则只有一份的
+    """表测试循环改调对拍函数后,全部声明源逐名空失配(等价规则只有一份的
     回归锚:对拍函数改坏,这里先红)。"""
     for name in td.declared_pinned_names():
         bad = td.declared_attr_mismatches(declared_cls(name),
