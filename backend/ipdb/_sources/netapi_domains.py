@@ -105,20 +105,21 @@ class NetapiDomainsSource(Source):
     infra_noise_filter = False          # no IP rows → nothing to filter (see
                                         # module docstring)
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交;netapi IP 面 #1060 同形):
         JSONL 活性探针 = 扫到第一条「JSON dict 且 ``domain`` 过
         ``normalize_domain`` 非 None」的行就过(_jsonl.has_row 共享
-        骨架);一条都没有 → 拒收,理由串与 netapi 逐字相同(句尾
+        骨架,行序列由调用方给——#1865 第③步 A3);一条都没有 →
+        拒收,理由串与 netapi 逐字相同(句尾
         `` from <脱敏 URL>`` 由基底统一拼)。先自判、最后 ``super()``,
         原因同 netapi(测试钉的是本源理由串,HTML 体不落到基类的
         "HTML error page")。"""
         if not _jsonl.has_row(
-                text, lambda row: normalize_domain(
+                lines, lambda row: normalize_domain(
                     str(row.get("domain") or "")) is not None):
             return (f"{self.name}: no valid JSON rows in response "
                     "(likely a 200-OK error page; existing data file kept)")
-        return super().validate_content(text)
+        return super().validate_content(lines)
 
     def harvest(self):
         """No IP rows: this source only carries domain keys (ip_rows=False,

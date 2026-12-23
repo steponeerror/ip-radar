@@ -146,7 +146,7 @@ class ReportedIPSource(Source):
     infra_noise_filter = True
     cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(一行声明,骨架收在
         ``_source_base._csv_ip_column_guard``):表头含 ip 列 + 首条该列
         可解析为 IP,不限版本——与改前逐字相同(review-1281-r2 P1-A
@@ -154,8 +154,8 @@ class ReportedIPSource(Source):
         的任务书范围):第一轮收紧到 IPv4 的理由不成立,harvest 的 IPv6
         行也收,本票验收是行为不变,回退)。"""
         return _csv_ip_column_guard(
-            text, "ip",
-            base_reason=super().validate_content(text))
+            lines, "ip",
+            base_reason=super().validate_content(lines))
 
     def harvest(self):
         """Yield (ip, Evidence) per IPv4 row, one Evidence per distinct canonical

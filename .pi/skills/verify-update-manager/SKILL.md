@@ -91,6 +91,7 @@ Model bounds in `spec/UpdateManager.cfg`:
 | `PauseHonorsGo` | While the active batch is `paused`, worker dispatch is disabled (`_go.is_set()` is `False`). | The admin UI shows the batch as paused while workers keep draining the queue. | **PASS (guards #1106 fix C)** |
 | `NoIllegalStateTransitions` | No transition triggers `enforce_task_transition` / `enforce_batch_transition` violation. | In strict mode (tests), worker thread crashes; in record mode (prod), `_illegal_count` climbs and state/work diverge. | **PASS (guards #1106 fixes A+B)** |
 | `BatchAccountingSound` | Every batch satisfies `done <= total`; a `done` batch has `done == total` and zero unsettled member tasks. | Batch finishes early (firing premature full SSD-cache warmups via `on_batch_done`) and later reports `done > total`. | **PASS (guards #1106 fix D)** |
+| `FailedVisibleWhileStaged` | A subprocess-lane failure that owes a `_drop_child_staging` runs the staging drop before its terminal write (#1759 mB order: evidence/ledger → staging drop → terminal write; the real code is best-effort — a failed drop only logs `drop staging failed` and never blocks the terminal state). | `failed` becomes visible to SSE/waiters before the staging dir is removed — the load-spike race behind the flaky stall test (#1756). | **PASS (guards #1759 mB reorder)** |
 
 ## The 5 findings TLC caught, and their fixes (all closed at `00d4d391`)
 

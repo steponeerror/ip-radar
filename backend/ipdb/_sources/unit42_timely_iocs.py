@@ -359,7 +359,7 @@ class Unit42TimelyIocsSource(Source):
     verdict = "malicious"
     stale_days = 14                 # 研究发布不定期(近每周数篇);容忍连续 14 天下载失败才判停更(#1823 评审 r2 P2 注释失实改正)
     refresh_period_h = 24           # #1169:每日一轮下载 + 重建
-    reliability = 0.8               # 原型档案推荐(#1805 dossier);PR 四值节待人裁
+    reliability = 0.60              # 所有者 2026-12-23 裁:新源一律 0.60 起步,不批 0.8 例外(rulings-add-sources-20261223 Q4)
     authoritative_for = ()
     provenance_tier = "A"           # A = 官方一手:厂商研究团队直接发布自己的分析
     honeypot_methodology = False

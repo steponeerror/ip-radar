@@ -646,6 +646,10 @@ def test_same_operator_groups_documented_pairs():
     # #1457 ②(所有者 2026-12-20 裁):offensive_agency 与 sgitf_ai_agents
     # 都声明 publisher = "ONYPHE",同 ONYPHE 数据归一家、评估算一个证人。
     assert ("offensive_agency", "sgitf_ai_agents") in ke.same_operator_groups()
+    # #1806(2026-12-22):codelake 同站第二面(域名面 + 哈希面)成组,
+    # 裁决状态待所有者裁(缺省算一家),SAME_OPERATOR_META 已登记。
+    assert ("codelake", "codelake_hashes") in ke.same_operator_groups()
+    assert "待所有者裁" in ke.SAME_OPERATOR_META[("codelake", "codelake_hashes")]
 
 
 def test_onyphe_pair_real_table_dedup_one_witness():

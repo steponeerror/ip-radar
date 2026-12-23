@@ -2,7 +2,7 @@
 
 配合 `SKILL.md` 的「数据里有域名 / URL / 文件哈希的行(带证据索引的源)」一节使用;每项接完勾一格。
 适用对象:数据里除 IP 行以外还有域名 / URL / 文件哈希的行、要接进证据索引的源。
-五个现役带证据索引的源(范本):`backend/ipdb/_sources/threatfox.py`、`tweetfeed.py`、`urlhaus.py`、`ransomware_live.py`、`netapi_domains.py`。
+范本按数据形状挑一个通读:`backend/ipdb/_sources/threatfox.py`(CSV,下载要密钥)、`tweetfeed.py` / `urlhaus.py`(CSV)、`ransomware_live.py`(STIX 包)、`netapi_domains.py`(JSONL,只有域名行);简单基类带证据索引的先例是 `threatcluster.py`(`CsvSource` 子类)。现役名单现场读,不背数:`rg -l "has_keys = True" backend/ipdb/_sources/`。
 出处:设计稿 `docs/reports/2026-12-11-678-design-backlog/add-keyed-source/design.md`(文档仓)。
 
 ## 1. 研究阶段:类型取值表
@@ -26,14 +26,13 @@
   `has_keys` 属性)。不写 = `harvest_keys()` 永远不被调用,这些行只在 `harvest()` 里被
   跳过,不报错、不留痕。
 - [ ] 同处声明 `key_types`(子集、顺序固定;规则与守卫见 `SKILL.md` 带证据索引的源一节第 2 条)。
-- [ ] 不新增原型:五个现役带证据索引的源都是 `Source` 子类、自己写 `harvest()`;
-  `IpListSource` / `CsvSource` 没有覆写 `harvest_keys` 的先例,不第一个这么接。
+- [ ] 基类照数据形状选:`IpListSource` / `CsvSource` 也能带证据索引(现成先例 `threatcluster.py`,`CsvSource` 子类,覆写 `harvest_keys()`);拿不准就照范本走 `Source` 子类、自己写 `harvest()`。
 
 ## 3. 「一行 → 证据」只写一段
 
 - [ ] 把列映射提成一个私有函数,`harvest()` 的 IP 行和 `harvest_keys()` 的其他行都调它;
   不许抄第二份——两份会漂。范本:`threatfox.py` 的 `_fields`(一行 → 字段 dict)+
-  `_evidence`(dict → Evidence);`tweetfeed.py` / `urlhaus.py` 同款。
+  `_evidence`(dict → Evidence);`tweetfeed.py` / `urlhaus.py` 同款;`ransomware_live.py` 的 `_evidence(ind, parsed, …)`(STIX 指标 → Evidence)与 `netapi_domains.py` 的 `_row_evidence(row, ctype, threat_type)`(JSONL 行 → Evidence)是另外两种形状。
 
 ## 4. 写 `harvest_keys()`
 
@@ -113,23 +112,6 @@ IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror bash scripts/materialize_source.sh <n
 - 查询侧对证据索引的缓存:#996。
 - 源管理页 / 健康检查对证据索引的可见性:#1002。
 
-## 合入后要手工登记的五处(#1431,2026-12-19)
+## 合入后要手工登记的五处
 
-自动纳入面:声明 `has_keys` 并建库即进 `--keyed-scorecard` / `--keyed-overlap` /
-`--keyed-ablation` 的池,这三条不用重复登记(不进 `--demand` 和 `--exclusive`)。
-以下五处**不会自动发生**,逐处勾:
-
-- [ ] `publisher` 类属性 + `SAME_OPERATOR_META`(`backend/ipdb/_eval/keyed_evidence.py`,
-  记分卡脚注③的「哪几个源算同一家」登记表):同一出版方的第二面要不要算一个证人由
-  所有者裁,裁决状态手工写进该表。漏写 `SAME_OPERATOR_META` 的裁决状态只影响脚注③;
-  漏写 `publisher` 则记分卡不归并,同一家算两个证人(`same_operator_groups()` 读源类
-  `publisher` 声明成组)。
-- [ ] 源需要 API 密钥才能下载时(与带键无关),登记进 `ops/agent-v2/bench/add-domain/keyless-rules.json`
-  (这类源不进考题宇宙,但要在规则文件里登记一行)。
-- [ ] 手册三张附录表各加一行 + 「带域名 / URL / 哈希行的源」名单句同步
-  (`scripts/check_source_counts.py` 与 `backend/tests/core/test_manual_contract.py`
-  两道门守着;漏改 CI 红)。
-- [ ] 静态对照清单 `backend/ipdb/_eval/keyed_control.json` 不随池自动再生——新源合入后
-  在生成它的镜像目录上重生成一份,否则池变了对照闸在别的数据目录上退 2。
-- [ ] 人工核对 `backend/ipdb/_eval/key_verdicts.jsonl`:新源的域名 / 网址 / 文件哈希的证据行按需补试运行批
-  (转换脚本的例外表也要人工扩)。
+清单在 `SKILL.md` Phase 4 的「带证据索引的源:合入后五处」☐ 块——文件、函数、哪几条会自动纳入,都只写在那一处;这里不重复。

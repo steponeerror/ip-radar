@@ -93,7 +93,6 @@ ipv4 行里)。
 """
 
 import csv
-import io
 import ipaddress
 import logging
 import re
@@ -242,15 +241,15 @@ class ArtexIocFeedSource(Source):
     # #1371(decisions.md D2):域名 / 网址 / 哈希三类都产(顺序 domain→url→hash)。
     key_types = ("domain", "url", "hash")
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """下载守卫(#1164 / #1281 规则 1:走基类默认下载,探针只写这里):
         先基类空白体 / HTML;再表头须含 indicator / type / tier / category
         四列;再须有一行 indicator 能解析成 IP / 域名 / 网址 / 哈希;盘上有
         旧文件时加缩水守卫(offensive_agency / ransomware_live 先例:
         新数据行数 × 2 < 旧数据行数 → 拒收,旧文件一字节不动)。"""
-        if (reason := super().validate_content(text)):
+        if (reason := super().validate_content(lines)):
             return reason
-        reader = csv.DictReader(io.StringIO(text))
+        reader = csv.DictReader(lines)
         header = reader.fieldnames or []
         if not {"indicator", "type", "tier", "category"} <= set(header):
             return (f"{self.name}: CSV header missing required columns "
@@ -264,11 +263,13 @@ class ArtexIocFeedSource(Source):
             return (f"{self.name}: no parseable indicator rows "
                     "(likely a 200-OK error page; existing data file kept)")
         # 缩水守卫:上游换面 / 200-OK 空壳时行数腰斩,宁少算不整库清空
+        # (#1870:逐行数非空行,旧文件不整读进内存;codelake_hashes #1821
+        # 同类先例。口径不变:数的仍是非空行,与 splitlines 后过滤一致)
         if self._path.exists():
             try:
-                old_lines = sum(1 for l in self._path.read_text(
-                    encoding="utf-8", errors="replace").splitlines()
-                    if l.strip())
+                old_lines = sum(
+                    1 for line in open(self._path, "r", encoding="utf-8",
+                                       errors="replace") if line.strip())
             except OSError:
                 old_lines = 0
             old = max(old_lines - 1, 0)         # 减表头行

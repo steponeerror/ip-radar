@@ -103,13 +103,13 @@ class SgitfAiAgentsSource(Source):
     infra_noise_filter = True          # 显式声明(任务书 #1457;无 IP 行,开关
                                        # 对本源是 no-op)
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交):空体 / 首条非空行过不了
         ``normalize_domain`` → 拒收;数据行(非空、非 ``#`` 注释)数出界
         (ROW_FLOOR / ROW_CEILING)也拒收并报行数。理由串句尾
         `` from <脱敏 URL>`` 由基底统一拼(netapi_domains 同形)。"""
         rows: list[str] = []
-        for line in text.splitlines():
+        for line in lines:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -122,7 +122,7 @@ class SgitfAiAgentsSource(Source):
                     f"expected {ROW_FLOOR}-{ROW_CEILING} band "
                     "(upstream may have switched to the full global list; "
                     "existing data file kept)")
-        return super().validate_content(text)
+        return super().validate_content(lines)
 
     def harvest(self):
         """No IP rows: this source only carries domain keys (ip_rows=False,

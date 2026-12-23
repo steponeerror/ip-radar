@@ -21,9 +21,7 @@ import { Switch } from "../components/ui/switch";
 import { useKeyTypes } from "../admin/useKeyTypes";
 import { isIndeterminate, isTaskActive, isTaskTerminal, stagedFrac } from "../tasks/progress";
 import { useI18n } from "../i18n";
-// #1079:署名表单一点(csvExport.ts 的 CSV_ATTRIBUTION),来源页按源名查表
-// 显示署名行,不复制第二份数据。
-import { CSV_ATTRIBUTION } from "../components/csvExport";
+import ResidueSection from "../components/ResidueSection";
 
 // 源页重设计(2026-10-17 grill 裁决)三级扫读结构:组头(可收起 button)→
 // 主行(单行 6 元素)→ 详情层(点行非控件区展开的 region)。页面第一用途 =
@@ -166,6 +164,39 @@ const EVAL_EXCLUDED_SOURCES = new Set(["honyport"]);
 // 死源红,不得用告警色)。
 const EVAL_EXCLUDED_BADGE =
   "rounded-md border border-zinc-700 bg-zinc-800/50 px-2 py-0.5 text-muted-foreground";
+
+// 署名行许可串的文案映射(#1808):键 = 后端 data_license 字段的许可 ID
+// (单一出处 = 源类 data_license ClassVar),值 = locale 键。四个键 =
+// 旧 CSV_ATTRIBUTION 的缺省 CC BY 与三个专用键(#1457/#1458/#1459)按
+// 许可 ID 重排,不是按源名——新增受限源只要后端 data_license 落在表里
+// 就自动拿到对应文案,不在表里的许可(如 CC-BY-SA、EULA)不出许可串,
+// 只出名字+链接。用 Map 不用普通对象:#1808 回修评审 P2-4,普通对象查表
+// 会命中原型链键(constructor 等;data_license 是闭集当前不可达,防呆)。
+const ATTRIBUTION_LICENSE_KEYS: ReadonlyMap<string, string> = new Map([
+  ["CC-BY-4.0", "sources.detail.attributionLicense"],
+  ["CC-BY-NC-4.0", "sources.detail.attributionLicenseByNc"],
+  ["LicenseRef-ThreatCluster-Community", "sources.detail.attributionLicenseThreatcluster"],
+  ["LicenseRef-Sgitf-Attribution-Pending", "sources.detail.attributionLicenseOnyphe"],
+]);
+
+// #1808 回修(评审 1878 P1 主裁决):票面要解决的是「许可受限的源没有
+// 署名行」,不是「所有源都加一行」——改后全源出行会在页面多出约 88 行
+// 噪音(自建源、CC0/MIT 源、许可停用源都在内)。规则:只有许可要求
+// 署名的源才出「数据来源」行;许可落在免署名名单的不出行。名单按后端
+// 各源类 data_license 实测枚举(2026-12-23,backend/ipdb/_sources 全量:
+// 声明 attribution 的 96 源里 CC0-1.0 六家、MIT 十一家、Unlicense 三家、
+// PDDL-1.0 一家共 21 家免署名 → 出行 75 / 不出行 21);拿不准的许可
+// (unknown ≠ 清白,全部 LicenseRef-*、GPL/MPL/BSD/Apache 族)一律
+// 出行——宁可多出。新增免署名许可要先进 check_data_license.py 的闭集,
+// 再进这份名单。
+const ATTRIBUTION_EXEMPT_LICENSES: ReadonlySet<string> = new Set([
+  "CC0-1.0",
+  "MIT",
+  "Unlicense",
+  "PDDL-1.0",
+]);
+const attributionRequired = (s: SourceInfo): boolean =>
+  s.data_license == null || !ATTRIBUTION_EXEMPT_LICENSES.has(s.data_license);
 
 function loadExpandedGroups(key: string): Record<string, boolean> {
   try {
@@ -337,8 +368,13 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
   const [removeConfirmFor, setRemoveConfirmFor] = useState<string | null>(null);
   // #1797 评审 P1-2:移除在途标记(DELETE 要拿重扫锁、全量重扫、可能换池,
   // 期间确认区保留、双钮禁用,页面级扫描/刷新与该行的更新/开关一并禁用,
-  // 防止第二次移除或并发重扫把面板互相覆盖)。
+  // 防止第二次移除;反向(重扫在途时移除)由 rescanning 守卫/禁用
+  // (P2-b,review-1797-t4b-r2),两个请求在后端仍由 _RESCAN_LOCK 串行。
   const [removing, setRemoving] = useState<string | null>(null);
+  // #1799 单元 2:移除成功后重拉残留清单并提示「数据还在盘上」;
+  // lastRemoved 只记最近一次移除的源名(下一节顶的提示行)。
+  const [residueRefreshKey, setResidueRefreshKey] = useState(0);
+  const [lastRemoved, setLastRemoved] = useState<string | null>(null);
 
 
   // 401 = 会话失效 → 踢回登录页;其余错误走原错误文案路径。
@@ -561,11 +597,14 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
   // 409(评审 P1-1):信封 message 只说「文件已放回」,原因在字符串 detail
   // 里,两段一起显示;409 文案是后端英文原句,本地化另议(后端文案不在本页)。
   const handleRemoveConfirm = async (name: string) => {
-    if (removeConfirmFor !== name || removing != null) return;
+    if (removeConfirmFor !== name || removing != null || rescanning) return;
     setRemoving(name);
     try {
       setRescan(await removeSource(name));
       await fetchSources();
+      // #1799:源已移除但库族还在盘上 → 让残留一节重拉,并提示可清盘。
+      setResidueRefreshKey((k) => k + 1);
+      setLastRemoved(name);
     } catch (e) {
       const apiErr = e as ApiError;
       if (isUnauthorized(e)) { onUnauthorized(); return; }
@@ -869,6 +908,15 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                           {t("sources.keys.lagging")}
                                         </span>
                                       )}
+                                      {/* #1857:私源徽章(env 私源 ∪ 数据目录声明源;公开源不渲染) */}
+                                      {s.private && (
+                                        <span
+                                          data-private-badge="true"
+                                          className="shrink-0 rounded-md border border-zinc-500/40 bg-zinc-500/10 px-1.5 py-0.5 text-xs text-zinc-300"
+                                        >
+                                          {t("sources.privateChip")}
+                                        </span>
+                                      )}
                                     </span>
                                     {/* #1372 D5:源名下小字行——另外几类有数据的行数 */}
                                     {typeRow != null && (
@@ -921,6 +969,7 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                       两步确认,换行点击取消上一行确认态 */}
                                   {s.declared_in === "data" && removeConfirmFor !== s.name && (
                                     <button
+                                      disabled={rescanning}
                                       onClick={() => setRemoveConfirmFor(s.name)}
                                       className="rounded-md border border-red-400/40 px-2.5 py-1 text-xs text-red-400 transition-colors hover:bg-red-400/10"
                                     >
@@ -930,14 +979,14 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                   {s.declared_in === "data" && removeConfirmFor === s.name && (
                                     <>
                                       <button
-                                        disabled={removing === s.name}
+                                        disabled={removing === s.name || rescanning}
                                         onClick={() => { void handleRemoveConfirm(s.name); }}
                                         className="rounded-md border border-red-400/40 bg-red-400/10 px-2.5 py-1 text-xs font-semibold text-red-400 transition-colors hover:bg-red-400/20 disabled:cursor-not-allowed disabled:opacity-50"
                                       >
                                         {t("sources.removeConfirm")}
                                       </button>
                                       <button
-                                        disabled={removing === s.name}
+                                        disabled={removing === s.name || rescanning}
                                         onClick={() => setRemoveConfirmFor(null)}
                                         className="rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
                                       >
@@ -1090,32 +1139,43 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                       <span data-detail="url" className="text-muted-foreground">—</span>
                                     )}
                                   </DetailRow>
-                                  {/* 署名(#1079):发布者条款要求署名的源(ransomware_live /
-                                      netapi / netapi_domains / #1459 起 threatcluster)在此显示一行署名;
-                                      CSV 导出头部同步带同一份署名表。许可串按源取 licenseKey(#1459),
-                                      没写专用键的回落共享文案。其余源零变化 */}
-                                  {CSV_ATTRIBUTION[s.name] && (
+                                  {/* 署名(#1079;#1808 起改读后端声明,回修后按许可判行):
+                                      源类声明了 attribution(#1742 后单一出处 = 源类
+                                      ClassVar,经 /api/sources 透出)且许可要求署名
+                                      (attributionRequired:免署名名单 = CC0/MIT/
+                                      Unlicense/PDDL,拿不准一律出行)的源在此显示
+                                      一行署名。许可串按 data_license 查
+                                      ATTRIBUTION_LICENSE_KEYS;没有对应文案键的源只
+                                      出名字+链接(无证据即无话,不拿缺省 CC BY 文案
+                                      顶到 SA/EULA 源头上;许可串本身在下方数据许可
+                                      行)。CSV 导出署名表仍在 csvExport.ts,导出文件
+                                      字节不变 */}
+                                  {s.attribution && attributionRequired(s) && (
                                     <DetailRow label={t("sources.detail.attribution")}>
                                       <span data-detail="attribution" className="break-all text-zinc-400">
                                         <a
-                                          href={CSV_ATTRIBUTION[s.name].url}
+                                          href={s.attribution.url}
                                           target="_blank"
                                           rel="noreferrer"
                                           data-detail="attribution-url"
-                                          title={CSV_ATTRIBUTION[s.name].url}
+                                          title={s.attribution.url}
                                           className="break-all text-zinc-400 transition-colors hover:text-zinc-200"
                                         >
-                                          {CSV_ATTRIBUTION[s.name].name}
+                                          {s.attribution.name}
                                         </a>
-                                        {" · "}
-                                        {t(CSV_ATTRIBUTION[s.name].licenseKey ?? "sources.detail.attributionLicense")}
+                                        {ATTRIBUTION_LICENSE_KEYS.get(s.data_license ?? "") && (
+                                          <>
+                                            {" · "}
+                                            {t(ATTRIBUTION_LICENSE_KEYS.get(s.data_license ?? "")!)}
+                                          </>
+                                        )}
                                       </span>
                                     </DetailRow>
                                   )}
-                                  {/* 数据许可行(#1622):全源读 /api/sources 新透出的
+                                  {/* 数据许可行(#1622):全源读 /api/sources 透出的
                                       data_license 字段(此前手写 i18n 死文案);unknown ≠ 清白
-                                      → 出「待核对」文案。下方既有署名行的许可串(licenseKey
-                                      专用文案)保持不动,人工文案作为迁移前的兜底保留 */}
+                                      → 出「待核对」文案。上方署名行的许可串(#1808 起)按
+                                      本字段的映射键取文案 */}
                                   {s.data_license != null && (
                                     <DetailRow label={t("sources.detail.license")}>
                                       <span data-detail="data-license" className="break-all text-zinc-400">
@@ -1178,6 +1238,14 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
           )}
         </div>
       </div>
+
+      {/* #1799 单元 2:已移除源的残留清盘(design-T5 D 节衔接:移除成功后
+          重拉清单 + 节顶提示;enabled 为假或清单为空时节不渲染)。 */}
+      <ResidueSection
+        onUnauthorized={onUnauthorized}
+        refreshKey={residueRefreshKey}
+        lastName={lastRemoved}
+      />
     </section>
   );
 }

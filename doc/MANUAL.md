@@ -24,7 +24,7 @@ All examples below assume the default deployment: one container on `http://127.0
 
 ## 1. First run
 
-After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (86 of the 95 sources) into millions of records. What you will see:
+After `docker compose up -d --build`, the container is reachable within seconds — but it is not finished yet. On first start it downloads and builds every keyless feed (87 of the 96 sources) into millions of records. What you will see:
 
 - **A progress banner at the top** tracks the download/build progress of the keyless feeds, live. It disappears (or goes quiet) once the build settles.
 - **Queries hold until the keyless build settles.** Until then, lookups answer `503` with `X-IPRadar-Reason: warming` — the tool refuses to serve verdicts on a half-built dataset. This is deliberate: never a verdict on partial evidence.
@@ -39,7 +39,7 @@ After `docker compose up -d --build`, the container is reachable within seconds 
 
 Exit code 1 means at least one source's table is missing a layer, its epoch stamp is stale, its store could not be opened, or its key width is unrecognized; exit code 2 means no family could be audited at all (usually a wrong `--data-dir`). Do not run it while background rebuilds are still in progress: run at the moment a rebuild commits, a family being swapped over shows up as a stamp mismatch (exit 1) — rerun once the rebuilds are done. `--json` gives machine-readable output and `--data-dir DIR` audits a copy instead of the live volume.
 
-Expect the first build to take a while and to consume disk: budget **≥ 6 GB** for the data volume. RAM-wise the build bends its concurrency to what the host has; on small boxes it will grind swap but recover. The nine keyed sources (AbuseIPDB, OTX ×2, IP2Proxy, IPinfo, ThreatFox, URLhaus, MalwareBazaar, Ransomware.live — six keys: the OTX pair and the abuse.ch trio share one each) stay dark until you add keys to `.env.local` or paste them into the admin console's Sources-tab key fields — see the README [Quick start](../README.md#quick-start) table.
+Expect the first build to take a while and to consume disk: budget **≥ 6 GB** for the data volume. RAM-wise the build bends its concurrency to what the host has; on small boxes it will grind swap but recover. Each source also carries a materialization memory budget of **500 MB** applied by the offline materialization script (`scripts/materialize_source.sh`; offline builds over the line are rejected; the few long-standing sources already over 500 MB each carry a higher limit in the over-line list — rejected only past their own limit; criteria in `doc/SOURCE-ADMISSION.md` §1.7, #1864). The nine keyed sources (AbuseIPDB, OTX ×2, IP2Proxy, IPinfo, ThreatFox, URLhaus, MalwareBazaar, Ransomware.live — six keys: the OTX pair and the abuse.ch trio share one each) stay dark until you add keys to `.env.local` or paste them into the admin console's Sources-tab key fields — see the README [Quick start](../README.md#quick-start) table.
 
 The status bar at the bottom of the page shows the live state of the store:
 
@@ -133,7 +133,7 @@ Click a key's row to expand its details panel. It runs, in order: the key's own 
 
 A few boundaries:
 
-- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents, certsi_hashes, malwarebazaar, phishdestroy, codelake and unit42_timely_iocs — twenty in total; threatdefence, threatcluster, artex_ioc_feed and unit42_timely_iocs also carry IP rows, the other sixteen carry none: netapi_domains, spamdomains, sgitf_ai_agents and codelake only domain rows, loldrivers, aprensec_malware, certsi_hashes and malwarebazaar only hash rows, phishunt and phishing_database only URL rows, smet_nrd is attribute-only (registration dates, never votes), and unit42_timely_iocs all three key faces (domain, URL and hash) alongside its IP rows; threatdefence's key rows and IP rows are two separate evidence segments, so its IP evidence behaves exactly like any other source's); their IP evidence is unchanged.
+- Evidence comes only from sources that carry domain / URL / hash rows (today ThreatFox, tweetfeed, URLhaus, ransomware_live, netapi_domains, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents, certsi_hashes, malwarebazaar, phishdestroy, codelake, codelake_hashes and unit42_timely_iocs — twenty-one in total; threatdefence, threatcluster, artex_ioc_feed and unit42_timely_iocs also carry IP rows, the other seventeen carry none: netapi_domains, spamdomains, sgitf_ai_agents and codelake only domain rows, loldrivers, aprensec_malware, certsi_hashes, malwarebazaar and codelake_hashes only hash rows, phishunt and phishing_database only URL rows, smet_nrd is attribute-only (registration dates, never votes), and unit42_timely_iocs all three key faces (domain, URL and hash) alongside its IP rows; threatdefence's key rows and IP rows are two separate evidence segments, so its IP evidence behaves exactly like any other source's); their IP evidence is unchanged.
 - A key that is not in a key store comes back with no evidence, exactly like an IP: no evidence is not innocence.
 - Querying a file hash produces no score and no confidence number — only one of four conclusions: Malicious (at least one intel source has a malicious row for it), Suspicious (no malicious row, but at least one source lists it as suspicious — the top level keeps the accusation tier, #1667), Not found (no intel source lists it — that is "no record", not "clean"), or Not malicious (only benign intel sources said so). The STIX export emits an indicator for any hash with an accusing (malicious or suspicious) classification row, without confidence; the CSV export writes one of the four conclusion words (`malicious` / `suspicious` / `not_found` / `benign`) in the `verdict` column and leaves the `verdict_confidence` column empty.
 - **Retention**: rows for file hashes an intel source once listed but no longer does — we keep our own copy and keep answering queries with it (file hashes only; code name `retention`). Rows served from retention carry a "retention" mark and a "last listed" date in the details panel, and are listed after the rows from current evidence. A hash is flagged **over 5 years** when its most recent activity is at least 5 × 365.25 days ago — per source, the later of last-seen and last-listed; across sources, the latest; a hash still listed by any source is never flagged. The flag only marks the row: nothing is deleted, and a row flagged **over 5 years** still counts as an accusing row — all four conclusions can still be reached with it.
@@ -192,7 +192,7 @@ After sign-in you get five tabs — Sources, API Keys, Tasks, Operations and Set
 
 ### Sources (default tab)
 
-![The admin Sources tab: 96 sources (95 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
+![The admin Sources tab: 97 sources (96 public + 1 private honeypot), health, r/consistency (θ) side by side, toggles (screenshot pending update)](../assets/manual/04-admin-sources.png)
 
 Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset attributes**, with columns:
 
@@ -206,10 +206,13 @@ Every source in one list, grouped into **Geo & ASN data / Threat intel / Asset a
 - **Actions** — the toggle enables/disables the source (disabled sources keep their data but stop refreshing and stop contributing); the **Update** button forces an immediate single-source refresh (its state is a live button label: `Queued`, `Downloading… 42%`, `Loading…`).
 - **Per-type query switches (#1371/#1372)** — each of the Domain / URL / File hash tabs carries a site-wide switch in its page header (the IP tab has none). Turning a type off makes the whole site refuse that kind of query: single-key endpoints return 403 `key_type_disabled`, batch rows of that type are only counted and never emit results (the `key_type_disabled` field on the `done` event) — single lookups and batches explicitly answer "this query type is disabled", never a misleading "no evidence"; sources and evidence indexes keep refreshing, and turning the switch back on restores queries immediately, no rebuild needed. While off, a neutral banner shows in the header and the tab label carries an "off" mark, and the sources in the tab remain fully operable (enable / update untouched). The switches only govern key-based queries (single lookup / batch / key STIX / reverse lookup by domain / relations); listing by family name (`GET /api/lookup/by-family`) is unaffected.
 - **Refresh all** at the top enqueues a batch refresh of every enabled source — same thing `POST /api/update-db` does.
+- **Rescan** — re-reads the declaration files and `.py` sources in the data directory `sources.d/`, with one result-panel line per file; same thing `POST /api/sources/rescan` does. Details under ["Runtime: rescan, remove, purge"](#runtime-rescan-remove-purge) below.
+- Sources added from the data directory get a **Remove** button at the end of their row: the first click turns it into a two-step "Confirm removal / Cancel"; only confirming actually moves the file. Details as above.
+- The page-bottom "data left behind by removed sources" section and the **Purge** button — explicitly delete a removed source's raw files and library-family files left on disk.
 
 **Sub-tabs by query type** — the Sources tab has four sub-tabs at the top: **IP / Domain / URL / File hash**. The IP tab lists sources with IP rows (default); the other three list sources that declare rows of that type, each still grouped by category; those three tab labels show their source count (with "· N anomalies" appended when any), the IP tab label carries no count. Deep-linkable: `admin.html?tab=sources&sub=url` opens the URL tab directly (no `sub` means the IP tab).
 
-Sources that require attribution (`ransomware_live`, `netapi`, `netapi_domains`, `smet_nrd`, `threatcluster`, `sgitf_ai_agents`; the last one has no stated license — redistribution must credit ONYPHE; license text not obtained, owner ruled direct admission with no email / no takedown (#1457 ③), no confirmation in flight, value is a status marker only) carry a "Data source + license" line in their detail layer.
+Sources with a backend attribution declaration whose license requires attribution (#1808) carry a "Data source" line in their detail layer (the name links back); when the license ID has dedicated copy (CC BY 4.0, CC BY-NC 4.0, ThreatCluster, SGITF/ONYPHE), a license phrase follows; other licenses render name + link only (the license text itself sits in the same detail layer's "Data license" line). Sources under attribution-free licenses (CC0-1.0, MIT, Unlicense, PDDL-1.0) get no such line.
 
 **Keyed-source tokens** — the six source keys (AbuseIPDB, IPinfo, IP2Proxy, OTX ×2 sharing one key, ThreatFox + URLhaus + MalwareBazaar sharing one abuse.ch key, Ransomware.live) can be filled right here: a source whose token is unset shows a key field in its row. A pasted key takes effect from the next refresh — no restart — and is stored on the data volume (`tokens.json`, which takes precedence over `.env.local`). Stored keys are never echoed back: the UI only ever shows *configured* plus the last 4 characters, and clearing a key falls back to the startup `.env` value (or is removed outright when there was none).
 
@@ -217,7 +220,7 @@ Sources that require attribution (`ransomware_live`, `netapi`, `netapi_domains`,
 
 ![Creating an API key: one-time token reveal](../assets/manual/05-admin-keys.png)
 
-Programmatic access needs a key (the same-origin web page doesn't). **Create key** asks for a name, an optional expiry in days, and a scope — the *All sources* switch, or a per-source allowlist via **Edit sources** on an existing key (use this to hand a script access to, say, only the geo sources). The picker is grouped into four query-type groups (IP / Domain / URL / File hash): picking a source lets this key query every type it provides; a source with several row types appears in each of its groups, and one check covers them all. The token is shown **exactly once** — copy it then; afterwards the list only shows name/created/last-used/status and the **Revoke** (disable) / **Delete** actions. Last-used timestamps make dormant keys easy to spot and clean up.
+Programmatic access needs a key (the same-origin web page doesn't). **Create key** asks for a name, an optional expiry in days, and a scope — the "All sources" switch, or a per-source allowlist via **Edit sources** on an existing key (use this to hand a script access to, say, only the geo sources). The picker is grouped into four query-type groups (IP / Domain / URL / File hash): picking a source lets this key query every type it provides; a source with several row types appears in each of its groups, and one check covers them all. The token is shown **exactly once** — copy it then; afterwards the list only shows name/created/last-used/status and the **Revoke** (disable) / **Delete** actions. Last-used timestamps make dormant keys easy to spot and clean up.
 
 Keys are JWTs signed with `IP_RADAR_API_JWT_SECRET`; send as `Authorization: Bearer <key>`. Rate limits differ per identity — see the [API reference](#7-api-reference).
 
@@ -241,18 +244,156 @@ The public page's top banner includes a **Check for updates** button and, when a
 
 ## 6. Source lifecycle: add → evaluate → tune
 
-The 95 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
+The 96 shipped sources aren't a ceiling. The whole loop — grow the pool, measure whether a source actually helps, adjust or retire it — is designed to be run by the self-hoster, with a human deciding at every step that matters.
 
 ### Add
 
-Four paths, in order of effort:
+Five paths, in order of effort:
 
 1. **Flip a toggle.** Sources you've disabled (or want to quiet) are one switch on the [Sources tab](#5-the-admin-console). No code, no restart.
 2. **Light up a keyed source.** The nine keyed feeds activate by adding their API keys to `.env.local` and restarting — table with key names and signup links in the README [Quick start](../README.md#quick-start).
-3. **Let an AI agent wire in a new source.** The repo ships three source-lifecycle agent skills (`.pi/skills/`, loaded by agents that read project-level skills, e.g. [pi](https://github.com/earendil-works/pi)). One sentence each: *"Find me threat-intel sources worth adding"* (discover → scored shortlist), *"Add GreyNoise"* (implements one named source end-to-end), *"Check the health of all sources"* (manage/tune loop). The add-source flow includes a mandatory data_license check: if the upstream license text cannot be verified, the source is rejected by default, and only under an owner exception is the value `unknown` plus a follow-up evidence ticket (#1651).
+3. **Write a declaration file.** A plain IP/CIDR list or fixed-column CSV (a table with a fixed number of cells per row and fixed column meanings) needs no code — one YAML file into the data directory `sources.d/`, then "Rescan" on the Sources page; see "Add a source with a declaration file" below. Complex formats still go through the next two paths.
+4. **Let an AI agent wire in a new source.** The repo ships three source-lifecycle agent skills (`.pi/skills/`, loaded by agents that read project-level skills, e.g. [pi](https://github.com/earendil-works/pi)). One sentence each: *"Find me threat-intel sources worth adding"* (discover → scored shortlist), *"Add GreyNoise"* (implements one named source end-to-end), *"Check the health of all sources"* (manage/tune loop). The add-source flow includes a mandatory data_license check: if the upstream license text cannot be verified, the source is rejected by default, and only under an owner exception is the value `unknown` plus a follow-up evidence ticket (#1651).
 
    The discover round automatically opens a needs-triage GitHub issue for each qualifying candidate at enqueue time; humans triage. The GitHub token it needs lives in [the admin console → Settings → Providers → Other credentials](#5-the-admin-console); without it the round only writes the candidate list file, and the issues are opened automatically on the next round after you fill it in. To turn auto-issuing off, set the environment variable `OPS_DISCOVER_AUTO_ISSUE=0` (back to candidate-list-only plus the selected.txt nod sweep; clearing the token in the console does not disable it — a token in the container environment still applies as a fallback).
-4. **Hand-write a source module.** A source is one Python file in `backend/ipdb/_sources/` implementing a small contract — map-first parsing into the lossless evidence record, a registry entry, tests. Reading one small existing module (e.g. [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) plus its test) is the whole onboarding; mirror the shape and the guards.
+5. **Hand-write a source module.** A source is one Python file in `backend/ipdb/_sources/` implementing a small contract — map-first parsing into the lossless evidence record, a registry entry, tests. Reading one small existing module (e.g. [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) plus its test) is the whole onboarding; mirror the shape and the guards. Self-hosting without going through a PR? The `.py` file can also live in the data directory `sources.d/` (see "The safety boundary of `.py` sources" below).
+
+### Add a source with a declaration file (no code)
+
+**Two directories, two identities.** The in-repo `backend/ipdb/sources.d/` holds public sources, goes through PRs, and any file failing validation = the service refuses to start; the data directory `sources.d/` holds a self-hosted deployment's own sources — a single bad file is logged and skipped without blocking startup (except for cross-file constraints that still span files — today data-directory `.py` sources — which do block; a wrong `publisher` or `republishes` in a YAML declaration has been a per-file error, skipped without blocking startup, since #1842 / #1846), and such sources are private (invisible to anonymous queries, usable only by explicitly named keys). Where is the data directory: in containers, `/app/data/sources.d/` inside the `ipradar-data` volume (the `Dockerfile` sets `IP_RADAR_DATA_DIR=/app/data`; the directory does not create itself — make it yourself and keep it writable by container user uid 10001, or the Sources page "Remove" cannot move files; on a docker-only machine, the commands for creating the directory and copying files in are in step ① of the five-step recipe below); on a dev machine without docker it is `backend/data/sources.d/`. The data directory is additive, not a replacement for in-repo sources; existing Python sources are not migrated to YAML.
+
+**Five steps to add one source.** ①Write one YAML (one file per source) into the data directory `sources.d/`; ②(recommended) self-check with `docker compose exec ipradar python -m ipdb._declarations --validate` — one `OK` or `ERR <path>:<line>: <reason>` line per file, exit code 1 on any `ERR`; ③click "Rescan" on the Sources page — when the file's row in the result panel reads "Added", the source is in; ④data-directory sources are private: for a key to see one, go to the admin console's API Keys and first turn off that key's "All sources" switch — only then do the per-source checkboxes appear — then tick that source (anonymous queries never see them). Note that once the switch is off, the key's source list is frozen; sources added later must be ticked again; ⑤from there it behaves like any other source — wait for the download/rebuild, then "Evaluate → Tune". Want it in the repo for everyone: put the same file into the in-repo `sources.d/` via a PR through the usual source admission (license evidence, freshness gate, sign-off). On a docker-only machine, step ① is these two commands (run in the compose project directory, i.e. the one holding docker-compose.yml; tested on abc5ef3a, #1837):
+
+    docker compose exec ipradar mkdir -p /app/data/sources.d
+    docker compose cp /path/on/host/your-source.yaml ipradar:/app/data/sources.d/your-source.yaml
+
+For the self-check use the `--validate` command from step ②.
+
+**A complete example (list-type, already validated).**
+
+```yaml
+name: corp_blocklist            # 小写字母、数字、下划线;不与现有源重名
+description: 内网自维护的封禁名单
+url: https://lists.example.internal/corp.txt   # 只许 http(s)
+filename: corp_blocklist.txt    # 原始数据文件名,不含路径,全仓唯一
+stale_days: 1                   # 几天没刷新算过期
+category: threat                # threat / asset / geo_asn / other
+reliability: 0.55               # 必须是现有源已经用过的档位
+provenance_tier: C              # A / B / C
+publisher: corp_blocklist
+attribution:
+  name: 内网安全组
+  url: https://wiki.example.internal/blocklist
+data_license: CC-BY-4.0         # 许可闭集
+fields: ["is_malicious"]
+classification_type: blacklist  # 词表里的值或 "other"
+verdict: malicious              # malicious / suspicious / informational
+parser: ip_list
+ip_list:
+  strip_inline_comment: ["#"]
+sample:
+  input: |
+    # internal blocklist
+    203.0.113.7
+    198.51.100.9 # tagged
+  expect: ["203.0.113.7", "198.51.100.9"]
+```
+
+Three notes: `reliability` must be a tier some existing source already uses; `data_license` must come from the license closed set (`scripts/check_data_license.py`); `sample` is mandatory — at load time it is checked against the parsed output, and a mismatch = validation failure.
+
+**How to write `publisher` (a wrong value keeps that file from loading — and, in-repo, the service from starting).** Rule: a `publisher` different from the source name must be used by at least two sources; with a single source, write `publisher` identical to `name` and put the organization in `attribution.name`. For a data-directory declaration `--validate` reports a per-file `ERR` and loading skips that file — the service still starts (#1842); for an in-repo declaration `--validate` does not check this and the service blows up at startup — eyeball it before opening the PR. What the failure looks like: the matching entry in [chapter 8](#8-troubleshooting).
+
+**How to write field mappings.**
+
+```yaml
+name: corp_scanners
+description: 内网蜜罐汇总的扫描源
+url: https://lists.example.internal/scanners.csv
+filename: corp_scanners.csv
+stale_days: 1
+category: threat
+reliability: 0.55
+provenance_tier: C
+publisher: corp_scanners
+attribution: {name: 内网安全组, url: "https://wiki.example.internal/scanners"}
+data_license: CC0-1.0
+fields: ["is_scanner"]
+classification_type: blacklist
+verdict: suspicious
+parser: csv
+csv:
+  header: true
+  ip_column: ip
+  columns:
+    extra:
+      score: {from: score, type: int}
+    native_categories: {from: tag, split: "|"}
+    last_seen:
+      from: first_seen
+      date: "%Y-%m-%d"
+  empty_values: ["", "N/A"]
+  unmapped: keep
+"sample":
+  "input": "ip,score,tag,first_seen\n203.0.113.7,85,\"ssh|telnet\",2026-12-01\n198.51.100.9,3,web,2026-12-02\nnot-an-ip,70,ssh,N/A\n"
+  "expect":
+  - "_ip": "203.0.113.7"
+    "classification_type": "blacklist"
+    "verdict": "suspicious"
+    "native_categories":
+    - "ssh"
+    - "telnet"
+    "last_seen": "2026-12-01T00:00:00"
+    "extra":
+      "score": 85
+  - "_ip": "198.51.100.9"
+    "classification_type": "blacklist"
+    "verdict": "suspicious"
+    "native_categories":
+    - "web"
+    "last_seen": "2026-12-02T00:00:00"
+    "extra":
+      "score": 3
+```
+
+Seven rules: ①`ip_column` is mandatory — it names the IP column; ②each `columns` entry is "target: column" or "target: {from: column, options}"; a target is the field name of the evidence record (`Evidence`) (e.g. `last_seen`, `native_categories`) or a custom key under `extra:`; `reliability` may not be a target; ③at most one additional option: `type` (extra: only), `split` (native list fields only), `values` (verdict / classification_type only), `date` (three timestamp fields only), `min` (integer threshold); ④unmapped columns land in `extra` under their original names with string values by default — `unmapped: drop` discards them; ⑤empty cells write nothing, so add strings like `N/A` to `empty_values`; ⑥`sample` is mandatory — hand-write the expected output following the example, then generate it with `--expect-for`; ⑦the full field table and row-by-row parsing rules live in [`backend/ipdb/sources.d/README.md`](../backend/ipdb/sources.d/README.md); this manual does not repeat them.
+
+**Draft first: `--draft`.** `python -m ipdb._declarations --draft <sample file> [--rows N]` (reads the first N rows, default 200; read-only, prints only, no downloads, no writes) prints an annotated draft to the screen. Only `delimiter`, `header`, `ip_column`, and `sample.input` are auto-filled; when no column looks like IPs it stays empty and offers candidates (`TODO(人填) ip_column: … 候选:col_0(2/3 格像地址)`); governance fields are all `# TODO(人填)` comment lines — saving the draft as-is gets it rejected by the validator. It works in the container too (`docker compose exec ipradar python -m ipdb._declarations --draft /app/data/<sample file>`); the sample file must already be inside the data volume.
+
+**Recompute the sample after editing mappings: `--expect-for`.** After you edit the `csv` section, `verdict`, or `classification_type`, `python -m ipdb._declarations --expect-for <draft file>` recomputes `sample.expect` from them and prints only the `sample:` block (double-quoted style; generic YAML output would drop all your comments, hence only this block) for you to paste back into the draft. The draft must already contain `sample.input`; if any of `csv` / `verdict` / `classification_type` / `sample.input` is missing it prints which one and exits 1. Sample rows with invalid IPs count as dropped and never enter `expect`.
+
+**Reading the dropped-row statistics.** After a csv declaration source downloads, three INFO lines are logged: `declared csv rows: source=… kept=… dropped=… field_omitted=…` (rows kept, rows dropped, field omissions), `declared csv drops: … ip_empty=… ip_bad=… min=…` (why rows were dropped), `declared csv omissions: … <target>=<empty cells>/convert=<unconvertible>` (omitted when there are none); dropped rows additionally get WARNING detail lines `declared csv row issue: … line=… column=… value=… problem=…`, up to 20, with `listed=20` appended to the omissions line beyond that. How to use: when `kept` is far smaller than `dropped`, check drops for `ip_bad` vs `min`; when one target field is omitted a lot, check omissions for empty cells vs unconvertible values. `kept` is the parse-kept count, not the stored count (rebuilds still apply the noise gate — the filter that drops pure-noise rows — and dedup). Reading logs: see "Reading container logs" in [chapter 8](#8-troubleshooting).
+
+**Real-header check.** Every read first reads the real file's header and converts declared column names to column numbers against it; a changed upstream header, a missing column name, or duplicate header cells → that download does not take effect, the previous file on disk is untouched byte-for-byte, and the log line starts with `declared csv source <name>: …`. When the header looks like data, switch to `header: false` plus `names`.
+
+**Self-check: `--validate`.** Step ② of the five steps already gave the command; one addition — it scans both directories (in-repo and data directory), read-only.
+
+**Not yet supported.** Keyed sources, sources read from local files, rejecting a source whose entry count dropped by half since last time, directory auto-watching.
+
+### Runtime: rescan, remove, purge
+
+**What a rescan shows.** No file watching: a file you drop in waits until you click "Rescan" or the next restart; rescans do not run concurrently, and an unchanged list does nothing. The result panel is one line per file, seven statuses:
+
+| Panel status (en) | Meaning | What to do |
+|---|---|---|
+| Added (新增) | A newly added file, validation passed, source is in the list | Wait for the download/rebuild; tick it for a key in API Keys if a key needs to see it |
+| Updated (已更新) | Same file, changed content, enable/disable state kept | A changed `url` or `filename` triggers a full re-download, otherwise only a rebuild |
+| Unchanged (未变) | File content unchanged | Nothing |
+| Error, not applied (有错，未生效) | This file failed validation; the parentheses hold the reason — the line number is in the `line` field of the API response, not shown on the page; run `--validate` if you need it; the previous good definition keeps running (if any) | Fix the file per the reason, then rescan |
+| Removed (已移除) | The file was moved away or deleted, source is off the list, data stays on disk | To free space see "Purge" below |
+| Superseded by a same-name source (被同名源顶替) | Another file holds a legal source with the same name; this file's yields | Keep only one, or rename |
+| Skipped (已跳过) | Not participating: a `.py` file is not loaded in public demo mode or when the switch is off | Read the reason on that line |
+
+The panel header carries a "Changed sources:" list; an empty data directory renders "No source files were found (the data directory is empty)".
+
+**The panel reads "This scan did not take effect:" — what now.** The whole batch was held: most likely two files constrain each other (one's `republishes` still names a file you deleted, or the publisher declarations are inconsistent). The registry, derived tables, and query pools are all untouched; fix the file per the reason or move it out of `sources.d/`, then rescan. The panel also warns: this on-disk state will not survive a restart either — don't bypass the panel and restart directly; fix first.
+
+**Remove = move the file, not destroy it.** After "Remove" → "Confirm removal", the backend moves the file into `sources.d.removed/<UTC timestamp YYYYMMDDTHHMMSSZ>-<first 8 hex of the sha256>-<original name>` (plus a sequence number for same-second same-content moves), then rescans; queries stop seeing the source immediately, data stays on disk. One `.py` file holding several sources: removing one of them moves the whole file. The source's "disabled" state is cleared too (otherwise a same-name source re-added later would be silently disabled). Left untouched after removal: the hash-retention archive `hash-retention/raw/<name>/`, historical rows in `alerts.db`, the operations ledger, and eval history. To add it back: move the file from `sources.d.removed/` back into `sources.d/` and rescan.
+
+**Data left behind by removed sources, and the purge.** A removed source's raw files and library-family files are cleared explicitly via two admin routes: `GET /api/sources/residue` lists without deleting (the page only lists residue that still has library-family files beside it); `POST /api/sources/residue/<source filename>/purge` deletes only with request body `{"apply": true}`, list-only by default; four rejections: the object is still in the registry, only a bare raw file with no library-family files beside it, an invalid name, or the switch is off. Switch `IP_RADAR_SOURCE_PURGE_ENABLED`: exactly `0` off everywhere, exactly `1` on everywhere, unset means off in public demo mode and on elsewhere. The purge keeps four kinds of evidence: `hash-retention/raw/<name>/`, `alerts.db` history rows, the operations ledger, and eval history. Bare-raw-file-only residue is left to the command line `python -m ipdb._purge_removed_source <source filename>` (dry-run first, then `--apply`).
+
+**The safety boundary of `.py` sources.** Loading a `.py` file is running code from the data directory, with the same permissions as the service process; a file you drop in waits for a rescan or a restart; every process that imports `ipdb` (batch-query worker processes, rebuild subprocesses, eval scripts, `--validate`) loads it too. Switch `IP_RADAR_DATA_PY_SOURCES`: only the exact value `0` turns it off, any other value or unset keeps it on; `IP_RADAR_PUBLIC_DEMO` exactly `1` (public demo mode) never loads them. Both switches go into the `environment` block of `docker-compose.yml`.
+
+**Data-directory sources are private — how a key sees one.** Anonymous queries and keys' default sets never include them; tick the source for that key in the admin console's API Keys (turn off the "All sources" switch first — see step ④ above).
 
 ### Evaluate
 
@@ -272,7 +413,7 @@ python -m ipdb._eval --help           # full flag list (temporal, demand, readou
 
 The philosophy the flags encode: **measurements advise, humans decide.** Cross-source consistency (θ) is a corroboration measure — it measures independent agreement, not correctness. Nothing measured ever flows into production weights automatically; adopting a measured value is a human-reviewed PR referencing the eval report. The `--anchors` gate is the one hard failure mode — it pins known answers so refactors can't silently drift the fusion.
 
-**A source with an evidence index: a missing key store does not count as misalignment.** The twenty sources with an evidence index (threatfox, tweetfeed, netapi_domains, ransomware_live, urlhaus, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents, certsi_hashes, malwarebazaar, phishdestroy, codelake, unit42_timely_iocs) also build a key store alongside their main data table, with a filename ending in `.strkeys.lmdb.ptr`. When the measurement alignment check (the measuring data directory's per-source epochs against the production mirror snapshot) finds a key store present in the mirror snapshot but never built in the measuring data directory, it lets it through — no misalignment. Three boundaries on that pass-through: when both sides have the key store, they are still compared value by value, and a key-store epoch drift is still rejected; an extra key-store pointer on the data-directory side is still rejected too (the exemption does not leak); and every key-store pointer that was let through is named in the check's `detail`. This applies only to the measurement alignment step: the mirror-versus-production alignment check has no such exemption — a leftover key-store pointer of a since-revoked source with an evidence index in the mirror is still a misalignment.
+**A source with an evidence index: a missing key store does not count as misalignment.** The twenty-one sources with an evidence index (threatfox, tweetfeed, netapi_domains, ransomware_live, urlhaus, spamdomains, loldrivers, phishunt, aprensec_malware, phishing_database, smet_nrd, threatdefence, threatcluster, artex_ioc_feed, sgitf_ai_agents, certsi_hashes, malwarebazaar, phishdestroy, codelake, codelake_hashes, unit42_timely_iocs) also build a key store alongside their main data table, with a filename ending in `.strkeys.lmdb.ptr`. When the measurement alignment check (the measuring data directory's per-source epochs against the production mirror snapshot) finds a key store present in the mirror snapshot but never built in the measuring data directory, it lets it through — no misalignment. Three boundaries on that pass-through: when both sides have the key store, they are still compared value by value, and a key-store epoch drift is still rejected; an extra key-store pointer on the data-directory side is still rejected too (the exemption does not leak); and every key-store pointer that was let through is named in the check's `detail`. This applies only to the measurement alignment step: the mirror-versus-production alignment check has no such exemption — a leftover key-store pointer of a since-revoked source with an evidence index in the mirror is still a misalignment.
 
 ### Tune
 
@@ -282,7 +423,7 @@ The philosophy the flags encode: **measurements advise, humans decide.** Cross-s
 
 ### Retire
 
-Disabling keeps the data (re-enable is instant); deleting the module removes the source from the registry on next start. Either way, re-run `--anchors` and a `--model` pass after retiring anything that carried weight — the source pool's corroboration structure changed, and the gate is cheap.
+Disabling keeps the data (re-enable is instant); deleting the module removes the source from the registry on next start. A data-directory source goes through the page's "Remove" (the file is moved away, data stays on disk) — see ["Runtime: rescan, remove, purge"](#runtime-rescan-remove-purge) above: retiring it is two steps, remove + purge, and only the purge frees the space. Either way, re-run `--anchors` and a `--model` pass after retiring anything that carried weight — the source pool's corroboration structure changed, and the gate is cheap.
 
 ## 7. API reference
 
@@ -317,11 +458,15 @@ Disable entirely with `IP_RADAR_RATELIMIT=0` (not recommended on anything reacha
 | `POST /api/query/stream` | Batch lookup, NDJSON stream (produces no STIX) | key |
 | `POST /api/upload/stream` | Batch lookup from uploaded file, NDJSON stream (produces no STIX) | key |
 | `GET /api/db-status` | Record counts, staleness, warming flag, auto-refresh state | key |
-| `GET /api/sources` | Source catalog + health; sources that carry domain / URL / hash rows also carry `reverse_index` (`built` / `not_built`) and a `keys` block (status `ok` / `lagging` / `not_built` / `unknown`, epoch, build time, total, and three-type counts) | admin |
+| `GET /api/sources` | Source catalog + health; sources that carry domain / URL / hash rows also carry `reverse_index` (`built` / `not_built`) and a `keys` block (status `ok` / `lagging` / `not_built` / `unknown`, epoch, build time, total, and three-type counts). Data-directory sources carry two extra keys, `declared_in: "data"` and `declaration_path`; in-repo sources don't; every source also carries `private` (`true` for private sources, which the sources page marks with a Private chip)| admin |
 | `GET /api/sources/key-types` | Per-type query switch state (`{"enabled":{"domain":…,"url":…,"hash":…}}`) | admin |
 | `PATCH /api/sources/key-types` | Flip a per-type query switch (`{"type":"url","enabled":false}`); takes effect immediately, no rebuild | admin |
 | `PATCH /api/sources/{name}` | Enable/disable a source (`{"enabled": false}`) | admin |
 | `POST /api/sources/{name}/update` | Force single-source refresh → `task_id` | admin |
+| `POST /api/sources/rescan` | Rescan the data directory → `RescanResultOut` (file errors still answer 200, reported in the result; unchanged list answers `applied=false`) | admin |
+| `DELETE /api/sources/{name}` | Remove a data-directory source (moves the file away, then rescans) → `RescanResultOut`; 404 `source_not_found`, 409 `source_not_removable` (not a data-directory source, or cross-file checks failed after the move and the file was put back) | admin |
+| `GET /api/sources/residue` | List residue left on disk by removed sources (list only; with the purge switch off answers `enabled:false` with an empty list) | admin |
+| `POST /api/sources/residue/<source filename>/purge` | Purge one removed source's residue (request body `{"apply": true}` to actually delete, list-only by default); 403 purge switch off, 400 invalid source filename, 404 no such residue, 409 source still registered | admin |
 | `POST /api/update-db` | Enqueue batch refresh of all enabled sources | admin |
 | `POST /api/update-db/pause` / `resume` / `cancel` | Batch lifecycle control | admin |
 | `GET /api/tasks` | Task snapshot (states, progress, errors) | admin |
@@ -507,6 +652,14 @@ curl -s -b jar.txt -N http://127.0.0.1:8000/api/events
 
 **Firefox/other client gets repeated 429s** — you're hitting the anonymous buckets from one IP; move to an API key (60/min shared) or spread batches.
 
+**The service won't start after adding an in-repo declaration** — the log carries `发布者声明违规(source …)`: a `publisher` different from the source name must be used by at least two sources; with a single source, make `publisher` identical to `name`. Move the file out of the in-repo `sources.d/` first, fix it, put it back; for in-repo declarations `--validate` does not check this one and throws the traceback at the same spot instead. A data-directory declaration never gets here: since #1842 both `--validate` and loading report it per file and skip that file, and the service still starts.
+
+**A declaration sits in the data directory but the Sources list doesn't show it** — click "Rescan" and read that file's row in the result panel: "Error, not applied" is followed by the reason (e.g. the filename without extension isn't a valid identifier); `.py` files each show "Skipped" one by one — the reason is that public demo mode doesn't load them or the switch is off. Self-check inside the container with `docker compose exec ipradar python -m ipdb._declarations --validate`.
+
+**The panel reads "This scan did not take effect:" after a rescan** — see [chapter 6](#6-source-lifecycle-add--evaluate--tune); the gist: when two files constrain each other the whole batch is held back — fix per the reason or move the file away, then rescan.
+
+**A newly added source answers single lookups but not batch queries** — after a rescan the panel reads "The batch-query worker pool was not swapped for the new one; newly added sources only become queryable in batch mode after the next restart: " plus the backend reason; restart the container once and the source joins batch mode.
+
 ## 9. Operations
 
 ### Upgrading
@@ -543,7 +696,7 @@ docker compose start ipradar      # never `down -v` — that deletes the volume
 
 **Restore:** copy the volume back, `docker compose up -d`, then verify the startup line `Loaded <count> <source> + …` matches `/api/db-status` from before the backup.
 
-Only `auth.db`/`alerts.db` are irreplaceable (keys, alert history); a `_calibrated.json` calibration override, if you keep one, joins that set (hand-declared reliabilities are never regenerated). Every data file re-downloads from its public feed — worst case, a lost volume costs a cold start, not your setup.
+Only `auth.db`/`alerts.db` are irreplaceable (keys, alert history), together with the data directory's `sources.d/` (your own declaration files and `.py` sources) and `sources.d.removed/` — the last two are hand-made files you'd have to rewrite; they live in the data volume and back up with it. A `_calibrated.json` calibration override, if you keep one, joins that set (hand-declared reliabilities are never regenerated). Every data file re-downloads from its public feed — worst case, a lost volume costs a cold start, not your setup.
 
 ### Source alerts (optional, silent by default)
 
@@ -663,6 +816,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | netapi | [NetAPI](https://netapi.com/compromised-ips/) | Honeypot attacker records (48-hour window, attack types / ATT&CK / CVE; CC BY 4.0) | |
 | netapi_domains | [NetAPI](https://netapi.com/compromised-urls/) | Compromised-domain list (sinkhole and phishing, three threat_type classes, domain rows only; CC BY 4.0) | |
 | codelake | [codelake Research](https://research.codelake.dev/feeds/) | C2 / exfil domains from confirmed-malicious packages, with package + version + first-seen per row (domain rows only; free to use, attribution appreciated but not required) | |
+| codelake_hashes | [codelake Research](https://research.codelake.dev/feeds/) | Malicious sha256 hashes from the same confirmed-malicious package corpus, hourly regenerated (hash rows only; free to use, attribution appreciated but not required) | |
 | spamdomains | [tsirolnik/spam-domains-list](https://github.com/tsirolnik/spam-domains-list) | Spam / temporary-email domain list (domain rows only, no IP rows; MIT) | |
 | loldrivers | [LOLDrivers](https://www.loldrivers.io/) | Known-vulnerable / malicious Windows driver sample hashes (MD5/SHA1/SHA256, hash rows only, no IP rows; vulnerable drivers flagged suspicious; Apache-2.0) | |
 | phishunt | [phishunt.io](https://phishunt.io/feed.txt) | Real-time suspicious phishing / scam-site URL feed (URL + derived-domain rows, no IP rows; publisher marks entries "suspicious", confidence not always 100%; CC0 1.0) | |

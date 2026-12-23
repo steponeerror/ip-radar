@@ -179,17 +179,17 @@ class TweetFeedSource(Source):
     # 不一致即不符)。
     _HASH_TYPES = ("md5", "sha1", "sha256")
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1164 形状守卫(#1281 起循环骨架收在
         ``_source_base._scan_until_record``):至少一行是「≥5 列、
         第 3 列 == 'ip'、第 4 列是合法 IP」的 tweetfeed 行(csv.reader
         扫一遍,与 harvest() 的行口径一致;键行/URL 行不算记录),探针
         谓词留在本源。"""
         import csv as _csv
-        reason = super().validate_content(text)
+        reason = super().validate_content(lines)
         if reason is not None:
             return reason
-        return _scan_until_record(_csv.reader(text.splitlines()),
+        return _scan_until_record(_csv.reader(lines),
                                   _is_ip_record_row,
                                   "no record-shaped row")
 

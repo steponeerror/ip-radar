@@ -76,11 +76,11 @@ class PhishuntSource(Source):
     honeypot_methodology = False        # 非蜜罐型:自有检测管线(#1449 档案)
     infra_noise_filter = False          # 无 IP 行 → 无物可滤(netapi_domains 同款)
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交;netapi_domains 同形):
         活性探针 = 扫到第一条「非空非注释行过 ``normalize_url``」就过;
         一条都没有 → 拒收,旧数据文件一字不动。"""
-        for line in text.splitlines():
+        for line in lines:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue

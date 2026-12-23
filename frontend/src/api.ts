@@ -937,6 +937,8 @@ export interface SourceInfo {
   // 仓内源无此键 = 没有移除入口。
   declared_in?: "data";
   declaration_path?: string;
+  // #1857:私源标记(env 私源 ∪ 数据目录声明源,后端注册表 _PRIVATE 同集)。
+  private: boolean;
 }
 
 // #1797 T4b:重新扫描 / 移除的返回(后端 RescanResultOut;两个接口共用形状)。
@@ -1033,6 +1035,41 @@ export async function rescanSources(): Promise<RescanResult> {
 
 export async function removeSource(name: string): Promise<RescanResult> {
   return requestJson(`/api/sources/${encodeURIComponent(name)}`, { method: "DELETE" }, `Failed to remove ${name}`);
+}
+
+// 已移除源的残留清盘(#1799 单元 2,design-T5 B/C 节):GET 列清单、POST 两段式
+// —— 只有 apply=true 才删,缺省只列不删;错误照信封(status+code)抛。
+export interface ResidueEntry {
+  path: string;
+  kind: string; // "file" | "dir" | "link"
+  bytes: number;
+}
+export interface ResidueItem {
+  name: string;
+  entries: ResidueEntry[];
+  total_bytes: number;
+}
+export interface ResidueList {
+  enabled: boolean;
+  residue: ResidueItem[];
+}
+export interface PurgeResult {
+  name: string;
+  applied: boolean;
+  entries: ResidueEntry[];
+  total_bytes: number;
+}
+
+export async function getResidue(): Promise<ResidueList> {
+  return requestJson("/api/sources/residue", undefined, "Failed to load residue list");
+}
+
+export async function purgeResidue(name: string, apply: boolean): Promise<PurgeResult> {
+  return requestJson(`/api/sources/residue/${encodeURIComponent(name)}/purge`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ apply }),
+  }, `Failed to purge ${name}`);
 }
 
 // A2 双轨展示:模型评估最新报告里的每源实测 θ(印证率,advisory)。
