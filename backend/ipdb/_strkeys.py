@@ -1016,11 +1016,9 @@ def _build_reverse_index(env, rows, source_name) -> "_revindex.IndexStats | None
     try:
         _rev_pass1(rows, work, counters)
         t1 = time.perf_counter()
-        # 行级恒等式第一遍结束先对一遍,错了早报(此时入口 / 条目计数
-        # 全 0,对账的第 3、4 条平凡成立,第 1、2、5 条是真检查)。
-        # 第一遍结束时入口 / 条目计数全 0,partial 与最终 stats 用同一
-        # 个构造(P2-1);对账的第 3、4 条此处平凡成立,第 1、2、5 条
-        # 是真检查。
+        # 行级恒等式第一遍结束先对一遍,错了早报;partial 与最终 stats
+        # 用同一个构造(P2-1),此时入口 / 条目计数全 0,对账的第 3、4
+        # 条平凡成立,第 1、2、5 条是真检查。
         partial = _stats_from_counters(counters)
         problems = _revindex.reconcile(partial)
         if problems:

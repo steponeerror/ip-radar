@@ -153,6 +153,29 @@ def test_stage_output_matches_reference_model(tmp_path, monkeypatch, seed):
     assert not (staged.staging / _strkeys._REV_WORK).exists()
 
 
+def test_format2_streaming_reverse_index_matches_reference(tmp_path):
+    """格式 2 × 流式反查(#1888 评审 P2-2):同证据 200 行,写库规则
+    判 value_format=2;stage_keys 流式建出的反查索引与现行逐条参照
+    (classify_rows + build_entries)逐键逐值相同,IndexStats 相等。
+    真数据 F2 的 epoch_diff 覆盖了这一层,这里把单测钉上。"""
+    marker = "same-marker" * 24
+    rows = [(f"k{i}.example",
+             {"classification_type": "bot", "verdict": "malicious",
+              "marker": marker}) for i in range(200)]
+    src = _FakeSrc(tmp_path, rows)
+    staged = _strkeys.stage_keys(src)
+    assert staged is not None and staged.value_format == 2
+    assert staged.reverse_index is not None
+    staged.commit()
+    _entries, stats = _reference_entries(rows)
+    assert staged.reverse_index == stats
+    env = open_readonly(_active_env_dir(_strkeys.keys_base(src)))
+    try:
+        _assert_index_matches(env, rows)
+    finally:
+        env.close()
+
+
 def test_stream_direct_env_matches_reference_incl_bad_keys(tmp_path):
     """bad_key / 非 ASCII 规范键不经 stage_keys(stage_keys 会拒),直调
     _build_reverse_index 与参照模型比;行集里另有非 ASCII 路径的网址键
