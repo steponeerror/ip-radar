@@ -287,3 +287,22 @@ def test_expect_for_evidence_constants_match_compile(tmp_path, monkeypatch):
     instances = D.declared_instances(data_dir=tmp_path / "no-data-dir")
     assert len(instances) == 1
     assert D.declaration_errors() == []
+
+
+def test_expect_for_refuses_keyed_draft(tmp_path):
+    """#1859 票 A(R4 路 a):草稿带 key_types → 退出码 1、输出说明、
+    不写任何文件。"""
+    import textwrap
+    doc = {
+        "name": "decl_keyed_draft", "parser": "ip_list",
+        "key_types": ["domain"],
+        "sample": {"input": "evil.example.com\n", "expect": []},
+    }
+    target = tmp_path / "keyed.yaml"
+    target.write_text(yaml.safe_dump(doc, allow_unicode=True),
+                      encoding="utf-8")
+    before = sorted(p.name for p in tmp_path.iterdir())
+    rc, out = _run(["--expect-for", str(target)])
+    assert rc == 1
+    assert "还不会重算" in out
+    assert sorted(p.name for p in tmp_path.iterdir()) == before

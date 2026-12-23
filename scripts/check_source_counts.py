@@ -866,6 +866,11 @@ def _decl_manual_row(name: str, doc: dict, lang: str) -> str:
             f"声明源 {name}: attribution 缺非空 name/url,补不了手册署名列")
     desc = doc.get("description")
     parser = doc.get("parser")
+    if not (isinstance(desc, str) and desc) and doc.get("key_types"):
+        # #1859 票 A:带键声明不是「纯 IP/CIDR 名单」,格式列兜底文案会
+        # 写错——留给人手。
+        raise ValueError(
+            f"声明源 {name}: 带键声明无 description,格式列留给人手")
     if isinstance(desc, str) and desc:
         # 换行压空格(#1819:YAML | 块的 description 直接写会一行变两行);
         # 转义在截断之前(#1796 口径),截断后去掉行尾孤立反斜杠(#1819:
