@@ -4,8 +4,12 @@
 // §重实现基准协议 + §定案 6)。
 //
 // 考题宇宙 = roster − 免考8(exam-rules.json 单源,判据 download_host='-')− 无 key
-// 无法真跑下载的源(keyless-rules.json 名单 + 机械断言)− 无逐源测试的源
-// (backend/tests/sources/test_<name>.py 不存在)。劈分沿 #322 的 40/13 形状
+// 无法真跑下载的源(keyless-rules.json 名单 + 机械断言)− 无钥匙的源。
+// 钥匙两型(#1910):逐源测试文件(backend/tests/sources/test_<name>.py,在 → key
+// "test")或声明基线表钉住(declared_pinned_names 导出名单,在 → key "declared",
+// 钥匙由后端按表渲染);两样都没有 → 照旧剔出。名单只来自 Python 导出——读空或
+// 两表不一致由 declared_pinned_names 抛错,CLI 侧非空数组校验,正则读表已整段删除
+// (review-1907 P1-3:读 Python 的表只有 Python 一个读者)。劈分沿 #322 的 40/13 形状
 // (heldout = round(N×13/53)),类别分层最大余数法分席 + 类内 mulberry32(seed)
 // 洗牌取留出——算法与 rrsi-domain/gen-split.mjs 同源(split-lib.mjs 单源)。
 //
@@ -93,6 +97,14 @@ for s in _registry.sources():
 print(json.dumps(out))
 `;
 
+// 声明型名单机械 dump(#1910):declared_pinned_names 在表空/两表不一致/缺 YAML 时
+// 自己抛错(fail-loud);本件只搬运 JSON。cwd=backend,与 DUMP_META_SCRIPT 同做法。
+export const DUMP_DECLARED_SCRIPT = `
+import json
+from tests.source_infra import test_source_decls as _tsd
+print(json.dumps(_tsd.declared_pinned_names()))
+`;
+
 // heldout 席位换算:沿 #322 的 40/13 形状(13/53 ≈ 24.5%)按考题数 N 缩放。
 export function heldoutSeatsFor(n) {
   return Math.round((n * 13) / 53);
@@ -136,7 +148,11 @@ function assertKeylessRules({ roster, keylessRules, backendDir, examNames }) {
 }
 
 // ── 核心构建(纯函数,CLI 与测试共用)──
-export function buildUniverse({ rosterText, metaDump, examRules, keylessRules, backendDir, seed = DEFAULT_SEED }) {
+export function buildUniverse({ rosterText, metaDump, examRules, keylessRules, backendDir, declaredPinned, seed = DEFAULT_SEED }) {
+  if (!Array.isArray(declaredPinned))
+    throw new Error(`declaredPinned 须是非空字符串数组(声明基线表导出面),得到:${typeof declaredPinned}(fail-closed,禁静默空集)`);
+  if (!declaredPinned.length)
+    throw new Error("declaredPinned 读空(声明基线表导出面)——名单与现实分叉,须人裁");
   const roster = parseRoster(rosterText);
   // 免考面单源 = exam-rules.json exempt[].name;判据交叉断言(download_host='-',
   // gen-split.mjs 同律)
@@ -150,9 +166,14 @@ export function buildUniverse({ rosterText, metaDump, examRules, keylessRules, b
   // 无 key 名单断言(在免考剔除后的面上做:免考源无下载面,不参与考题)
   const keylessNames = assertKeylessRules({ roster, keylessRules, backendDir, examNames: afterExempt.map((r) => r.name) });
   const afterKeyless = afterExempt.filter((r) => !keylessNames.has(r.name));
-  // 无逐源测试剔除:打分钥匙 = 真测试文件装回,无测试即无钥匙,不入考题
-  const noTestNames = new Set(afterKeyless.filter((r) => !fs.existsSync(path.join(backendDir, "tests", "sources", `test_${r.name}.py`))).map((r) => r.name));
+  // 无逐源测试剔除(#1910 判据):钥匙两型——逐源测试文件(test 型)或声明基线表
+  // 钉住(declared 型,名单来自 Python 导出);两样都没有 = 无钥匙,不入考题
+  const hasTest = (name) => fs.existsSync(path.join(backendDir, "tests", "sources", `test_${name}.py`));
+  const declaredSet = new Set(declaredPinned);
+  const noTestNames = new Set(afterKeyless.filter((r) => !hasTest(r.name) && !declaredSet.has(r.name)).map((r) => r.name));
   const exam = afterKeyless.filter((r) => !noTestNames.has(r.name));
+  const keyOf = (name) => (hasTest(name) ? "test" : "declared");
+  const pinnedTotal = exam.filter((r) => keyOf(r.name) === "declared").length;
   // meta dump 单源纪律:names 与 roster 全等(禁第二份清单静默漂移,score.mjs 答案表同律)
   const dumpNames = new Set(Object.keys(metaDump));
   for (const r of roster) if (!dumpNames.has(r.name)) throw new Error(`meta dump 缺 roster 源:${r.name}`);
@@ -184,6 +205,7 @@ export function buildUniverse({ rosterText, metaDump, examRules, keylessRules, b
   ].map((r) => ({
     split: r.split,
     name: r.name,
+    key: keyOf(r.name),
     url: metaDump[r.name].urls[0],
     category: r.category,
     archetype: metaDump[r.name].archetype,
@@ -193,7 +215,7 @@ export function buildUniverse({ rosterText, metaDump, examRules, keylessRules, b
     kind: "ipradar-add-universe",
     version: 1,
     seed,
-    rule: "roster − exam-rules 免考 − keyless-rules 无key − 无逐源测试;heldout = round(N×13/53)(沿 #322 40/13 形状);类别分层最大余数法分席(split-lib.largestRemainder)+ 类内 mulberry32(seed) 洗牌取留出;类别/名字双字典序为 RNG 消费序",
+    rule: "roster − exam-rules 免考 − keyless-rules 无key − 无钥匙(逐源测试文件或声明基线表钉住,#1910 两型);heldout = round(N×13/53)(沿 #322 40/13 形状);类别分层最大余数法分席(split-lib.largestRemainder)+ 类内 mulberry32(seed) 洗牌取留出;类别/名字双字典序为 RNG 消费序",
     total: exam.length,
     evolve: exam.length - H,
     heldout: H,
@@ -202,6 +224,7 @@ export function buildUniverse({ rosterText, metaDump, examRules, keylessRules, b
     exemptTotal: roster.length - afterExempt.length,
     keylessTotal: afterExempt.length - afterKeyless.length,
     noTestTotal: afterKeyless.length - exam.length,
+    pinnedTotal,
     frozen: false, // 生成器只产未冻结件;入仓冻结 = 人工检查后手改 true(名单钉死,重生成须重裁)
     ticket: "#333",
   };
@@ -214,7 +237,7 @@ export function renderUniverseJsonl({ meta, rows }) {
 
 // ── CLI ──
 function parseArgs(argv) {
-  const out = { rosterFile: null, metaFile: null, examRules: null, keyless: null, backend: null, out: null, seed: DEFAULT_SEED, python: null };
+  const out = { rosterFile: null, metaFile: null, examRules: null, keyless: null, declaredFile: null, backend: null, out: null, seed: DEFAULT_SEED, python: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => argv[++i];
@@ -222,6 +245,7 @@ function parseArgs(argv) {
     else if (a === "--meta-file") out.metaFile = next();
     else if (a === "--exam-rules") out.examRules = next();
     else if (a === "--keyless") out.keyless = next();
+    else if (a === "--declared-file") out.declaredFile = next();
     else if (a === "--backend") out.backend = next();
     else if (a === "--out") out.out = next();
     else if (a === "--seed") out.seed = Number(next());
@@ -243,7 +267,7 @@ function resolvePython(flagged) {
 export function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   if (args.help) {
-    console.error("用法:node gen-universe.mjs [--roster-file PATH] [--meta-file PATH] [--exam-rules PATH] [--keyless PATH] [--backend DIR] [--out PATH] [--seed N] [--python BIN]");
+    console.error("用法:node gen-universe.mjs [--roster-file PATH] [--meta-file PATH] [--exam-rules PATH] [--keyless PATH] [--declared-file PATH] [--backend DIR] [--out PATH] [--seed N] [--python BIN]");
     return 0;
   }
   const backend = args.backend ?? path.resolve(import.meta.dirname, "..", "..", "..", "..", "backend");
@@ -254,9 +278,25 @@ export function main(argv = process.argv.slice(2)) {
   const metaDump = args.metaFile
     ? JSON.parse(fs.readFileSync(args.metaFile, "utf8"))
     : JSON.parse(execFileSync(python, ["-c", DUMP_META_SCRIPT], { cwd: backend, encoding: "utf8" }));
+  // 声明型名单(#1910):Python 导出单源;读空/非数组 = 分母坏,exit 1(禁静默空集)
+  let declaredPinned;
+  if (args.declaredFile) {
+    declaredPinned = JSON.parse(fs.readFileSync(args.declaredFile, "utf8"));
+  } else {
+    try {
+      declaredPinned = JSON.parse(execFileSync(python, ["-c", DUMP_DECLARED_SCRIPT], { cwd: backend, encoding: "utf8" }));
+    } catch (e) {
+      console.error(`声明基线表读空:declared_pinned_names 导出失败(${String(e.stderr ?? e.message ?? "").trim().slice(0, 200)})——读空/两表不一致=分母坏,须人裁`);
+      process.exit(1);
+    }
+  }
+  if (!Array.isArray(declaredPinned) || !declaredPinned.length) {
+    console.error("声明基线表读空:declared_pinned_names 导出非空数组失败(读空/两表不一致=分母坏,须人裁)");
+    process.exit(1);
+  }
   const examRules = JSON.parse(fs.readFileSync(args.examRules ?? path.join(import.meta.dirname, "..", "exam-rules.json"), "utf8"));
   const keylessRules = JSON.parse(fs.readFileSync(args.keyless ?? path.join(import.meta.dirname, "keyless-rules.json"), "utf8"));
-  const { meta, rows } = buildUniverse({ rosterText, metaDump, examRules, keylessRules, backendDir: backend, seed: args.seed });
+  const { meta, rows } = buildUniverse({ rosterText, metaDump, examRules, keylessRules, backendDir: backend, declaredPinned, seed: args.seed });
   const outPath = args.out ?? path.join(import.meta.dirname, "data", "universe.jsonl");
   // 冻结件拒绝覆盖(#325 F2 同律):名单是答案分发面,已冻结禁被静默重写
   if (fs.existsSync(outPath)) {
@@ -275,7 +315,7 @@ export function main(argv = process.argv.slice(2)) {
     for (const r of rows.filter((r) => r.split === s)) m.set(r.category, (m.get(r.category) ?? 0) + 1);
     return [...m.entries()].map(([c, n]) => `${c}:${n}`).join(" ");
   };
-  console.log(`考题宇宙 ${meta.total}(roster ${meta.rosterTotal} − 免考 ${meta.exemptTotal} − 无key ${meta.keylessTotal} − 无测试 ${meta.noTestTotal})`);
+  console.log(`考题宇宙 ${meta.total}(roster ${meta.rosterTotal} − 免考 ${meta.exemptTotal} − 无key ${meta.keylessTotal} − 无测试 ${meta.noTestTotal};声明型 ${meta.pinnedTotal})`);
   console.log(`劈分 evolve ${meta.evolve} [${stat("evolve")}] / heldout ${meta.heldout} [${stat("heldout")}] → ${outPath}`);
 }
 
