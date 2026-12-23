@@ -806,7 +806,7 @@ docker compose up -d --build ipradar
 | spamdomains | [tsirolnik/spam-domains-list](https://github.com/tsirolnik/spam-domains-list) | 垃圾邮件 / 临时邮箱域名清单（只有域名行、没有 IP 行；MIT） | |
 | loldrivers | [LOLDrivers](https://www.loldrivers.io/) | 已知漏洞 / 恶意 Windows 驱动的样本哈希（MD5/SHA1/SHA256，只有哈希行、没有 IP 行；漏洞驱动判可疑；Apache-2.0） | |
 | phishunt | [phishunt.io](https://phishunt.io/feed.txt) | 实时可疑钓鱼 / 诈骗网址清单（URL + 派生域名行，无 IP 行；出版方口径为「suspicious」、置信不总是 100%；CC0 1.0） | |
-| phishing_database | [Phishing.Database](https://github.com/mitchellkrogza/Phishing.Database) | 社区众包钓鱼网址清单（ACTIVE 表;每行产网址 + 派生的主机域名两个查询对象,无时间戳;MIT） | |
+| phishing_database | [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) | 社区众包钓鱼网址清单（ACTIVE 表;每行产网址 + 派生的主机域名两个查询对象,无时间戳;MIT） | |
 | smet_nrd | [smet.cz](https://smet.cz/nrd/) | 每日新注册的域名清单（每个已关闭 UTC 日一份，收最近 7 天）：只出属性——每行陈述该域名的注册日期，不作指控（CC BY 4.0） | |
 | netlas_free_iocs | [Netlas Free IOCs](https://github.com/netlas-io/netlas-free-iocs) | Netlas 扫描与 abuse.ch SSLBL 证书黑名单的交叉清单——在跑且挂着已知恶意证书的主机（C2 族标签，日更，CSV + md5 校验；CC0 1.0） | |
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP 扫描与注册暴破名单（单地址为主，含少量网段） | |

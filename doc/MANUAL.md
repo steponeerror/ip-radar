@@ -819,7 +819,7 @@ Every dataset below belongs to its provider — thank you for keeping them open 
 | spamdomains | [tsirolnik/spam-domains-list](https://github.com/tsirolnik/spam-domains-list) | Spam / temporary-email domain list (domain rows only, no IP rows; MIT) | |
 | loldrivers | [LOLDrivers](https://www.loldrivers.io/) | Known-vulnerable / malicious Windows driver sample hashes (MD5/SHA1/SHA256, hash rows only, no IP rows; vulnerable drivers flagged suspicious; Apache-2.0) | |
 | phishunt | [phishunt.io](https://phishunt.io/feed.txt) | Real-time suspicious phishing / scam-site URL feed (URL + derived-domain rows, no IP rows; publisher marks entries "suspicious", confidence not always 100%; CC0 1.0) | |
-| phishing_database | [Phishing.Database](https://github.com/mitchellkrogza/Phishing.Database) | Community-crowdsourced phishing URLs (ACTIVE list; URL key + derived host-domain key per row, no timestamps; MIT) | |
+| phishing_database | [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) | Community-crowdsourced phishing URLs (ACTIVE list; URL key + derived host-domain key per row, no timestamps; MIT) | |
 | smet_nrd | [smet.cz](https://smet.cz/nrd/) | Newly registered domains, one file per closed UTC day (7-day window): attribute only — each row states the domain's registration date, never an accusation (CC BY 4.0) | |
 | netlas_free_iocs | [Netlas Free IOCs](https://github.com/netlas-io/netlas-free-iocs) | Netlas scan cross of the abuse.ch SSLBL cert blacklist — live hosts serving known-malicious certs (C2 family labels, daily, CSV + md5; CC0 1.0) | |
 | honeypot_fyi | [honeypot.fyi](https://honeypot.fyi/) | Multi-protocol honeypot-fleet attacker blocklist (rolling since 2024, per-IP hit counts) | |
