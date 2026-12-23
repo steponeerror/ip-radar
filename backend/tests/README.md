@@ -86,8 +86,14 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
   autouse,#1151):会话开始(`pytest_sessionstart`)前后各清点一遍被盯
   目录(显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 时的环境预设目录、本检出
   `<backend>/data`、#999 两条门向上找到
-  的目录),有新增/删除/改动就红并点名文件;只跳过 `lock.mdb`(只读打开
-  LMDB 也会新建它)。本机真服务在跑时也会红,红文里有分辨提示。
+  的目录),收尾只把「本会话自己写过/删过的路径」的差异判红并点名
+  文件(#1904 写入归因审计钩子;只跳过 `lock.mdb`,只读打开
+  LMDB 也会新建它)。外部并发写入者(别的会话 / 脚本同时写共享真
+  目录)造成的差异降为 warning,不再算本会话的错(#1904);
+  本会话自己的写入含收集期导入、daemon 线程、经 `lmdb.open` 写库,
+  照旧必红。已知盲区(审计钩子是进程级的):经子进程泄漏出去的写入、
+  重建子进程车道(`IP_RADAR_REBUILD_SUBPROCESS=1`)与
+  `_batch_pool` spawn worker 都看不见,由 #909 顶部兜底拦。
 - `backend/tests/conftest.py` `_default_data_dirs_off_real_checkout`
   (会话级 autouse):`IP_RADAR_AUTH_DB` 未设时兜底指到 pytest 临时目录
   并告警一次(lifespan 运行期才落点,不涉导入期冻结,session 级够用)。

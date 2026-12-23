@@ -47,6 +47,20 @@ def test_this_session_leaks_into_data_dir():
         f.write("x")
 """
 
+# P1-1 证红:py-lmdb 在 C 层直接 open(),审计钩子看不见;conftest 包了
+# 公开名 lmdb.open 后,经 lmdb 写被盯目录的库也要归到本会话头上必红。
+_LMDB_WRITE_TEST = """
+import os
+import lmdb
+
+def test_lmdb_write_into_data_dir():
+    env = lmdb.open(os.path.join(os.environ["CHILD_DATA_DIR"], "leakdb"),
+                    map_size=1 << 20)
+    with env.begin(write=True) as txn:
+        txn.put(b"k", b"v")
+    env.close()
+"""
+
 
 def _run_child_session(child_test_src: str) -> subprocess.CompletedProcess:
     """子会话:tmp 假 repo + 真 conftest 拷贝 + 一条注入用例。
@@ -87,3 +101,14 @@ def test_own_write_still_fails_session():
     out = result.stdout + result.stderr
     assert result.returncode != 0, out
     assert "被盯数据目录在测试会话期间被本会话改动" in out
+
+
+def test_lmdb_write_still_fails_session():
+    """本会话经 py-lmdb 写被盯目录的库(data.mdb),必红(P1-1)。
+    修前(未包 lmdb.open)该差异无归因 → 降为 warning → 会话绿;
+    修后 lmdb.open 包装把 <path>/data.mdb 记入台账 → error。"""
+    result = _run_child_session(_LMDB_WRITE_TEST)
+    out = result.stdout + result.stderr
+    assert result.returncode != 0, out
+    assert "被盯数据目录在测试会话期间被本会话改动" in out
+    assert "leakdb/data.mdb" in out

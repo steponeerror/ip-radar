@@ -127,25 +127,51 @@ def _inventory_diff(before, after):
 # 比对时只把「本进程写过/删过的路径」判红,没归到本进程头上的差异降为
 # warning(证据不灭失:外部写入者仍在,只是不再算本会话的错)。原本要
 # 拦的事不变:本会话任何测试(含收集期导入、daemon 线程、ACCEPT_REAL_DATA
-# 下的后台重建)写真目录,收尾必红。已知盲区:经子进程泄漏出去的写入
-# (env 泄给 child pytest)审计钩子看不见——这类漏网原来也主要靠
-# #909 顶部兜底拦住,清点层不再重复兜。
+# 下的后台重建)写真目录,收尾必红。py-lmdb 在 C 层直接 open()、不发审计
+# 事件(CPython 审计只覆盖 Python 层),所以装钩子时把公开名 lmdb.open
+# 包一层:非 readonly 打开把 <path>/data.mdb(subdir=False 时是 path 本身)
+# 记入台账(只包公开名,不碰私名,#557 patch 基线门)。已知盲区(审计
+# 钩子是进程级的,以下三类都看不见):①经子进程泄漏出去的写入(env 泄
+# 给 child pytest)——这类漏网原来也主要靠 #909 顶部兜底拦住;②重建
+# 子进程车道(backend/ipdb/_tasks.py,IP_RADAR_REBUILD_SUBPROCESS=1,
+# 缺省关)在独立进程里建库;③_batch_pool 的 spawn worker
+# (backend/ipdb/_batch_pool.py)同样在独立进程里。②③缺省分支不触发,
+# 且 conftest 顶部已把数据目录钉进 tmp,子进程泄出去写的也是 tmp。
+# 性能开关:IP_RADAR_WRITE_AUDIT_HOOK=0 整个不装(台账与 lmdb 包装都不
+# 生效,收尾比对退回「外部写入也全量 warning」)——仅供量钩子开销用
+# (P2-1 读数),正常跑门不要设。
 _session_write_targets: set[str] = set()
 _watched_prefixes: tuple[str, ...] = ()
+_write_audit_hook_installed = False
+# open 事件的写判据(模块级常量,P2-1:原 8 元组每次事件重建,改常量)。
+_WRITE_OPEN_MODE_CHARS = frozenset("wax+")
+_WRITE_OPEN_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC
+_WRITE_PATH_EVENTS = frozenset({
+    "os.remove", "os.rmdir", "os.truncate", "os.mkdir",
+    "os.rename", "os.replace", "os.link", "os.symlink",
+    # P2-4:只拨 mtime 的写(os.utime)也会让清点条目变「改动」,
+    # chmod/chown 同理改变元数据,一并记台账。
+    "os.utime", "os.chmod", "os.chown",
+})
 
 
-def _abspath(s: str) -> str:
-    return os.path.abspath(s) if not os.path.isabs(s) else s
+def _realpath(s: str) -> str:
+    # P2-5:符号链接两边统一。被盯目录去重用 resolve()(= realpath),
+    # 记台账这边也解析,否则测试进程经解析后的路径写时匹配不上未解析
+    # 前缀,自有写入被降级(macOS /tmp 是链接会假红)。
+    return os.path.realpath(s)
 
 
 def _record_write_target(path) -> None:
     """路径落在被盯目录前缀内就记入本会话写入台账。绝不抛(审计钩子
     里抛异常会炸掉正常 IO)。"""
     try:
+        if not _watched_prefixes:  # P2-3:半装状态不记账
+            return
         s = path.decode() if isinstance(path, bytes) else path
         if not isinstance(s, str):
             return
-        s = _abspath(s)
+        s = _realpath(s)
         if s.startswith(_watched_prefixes):
             _session_write_targets.add(s)
     except Exception:
@@ -154,13 +180,15 @@ def _record_write_target(path) -> None:
 
 def _install_write_audithook(watched_dirs: list[Path]) -> None:
     """装 #1904 写入归因审计钩子;不装则收尾比对全量判红(旧语义)。"""
-    global _watched_prefixes
-    _watched_prefixes = tuple(sorted({os.path.abspath(str(d)) + os.sep
-                                      for d in watched_dirs}))
-    if not _watched_prefixes:
+    global _watched_prefixes, _write_audit_hook_installed
+    if _write_audit_hook_installed or \
+            os.environ.get("IP_RADAR_WRITE_AUDIT_HOOK") == "0":
         return
-    _WRITE_OPEN_MODE_CHARS = "wax+"
-    _WRITE_OPEN_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC
+    _watched_prefixes = tuple(sorted({_realpath(str(d)) + os.sep
+                                      for d in watched_dirs}))
+    if not _watched_prefixes:  # P2-3:先判空再置状态,不留半装
+        return
+    _write_audit_hook_installed = True
 
     def _hook(event, args):
         try:
@@ -174,8 +202,7 @@ def _install_write_audithook(watched_dirs: list[Path]) -> None:
                 )
                 if is_write:
                     _record_write_target(path)
-            elif event in ("os.remove", "os.rmdir", "os.truncate", "os.mkdir",
-                           "os.rename", "os.replace", "os.link", "os.symlink"):
+            elif event in _WRITE_PATH_EVENTS:
                 for a in args:
                     if isinstance(a, (str, bytes)):
                         _record_write_target(a)
@@ -183,6 +210,29 @@ def _install_write_audithook(watched_dirs: list[Path]) -> None:
             pass
 
     sys.addaudithook(_hook)
+
+    # P1-1:py-lmdb 在 C 里直接调 libc open(),CPython 不发审计事件。
+    # 包公开名 lmdb.open(不碰私名,#557 patch 基线门):非 readonly 的
+    # 打开把主库文件记入台账。readonly 取关键字参数(py-lmdb 的 open
+    # 签名 readonly 为关键字带缺省 False;仓内三处调用全走关键字)。
+    try:
+        import lmdb as _lmdb_mod
+        _orig_lmdb_open = _lmdb_mod.open
+
+        def _patched_lmdb_open(path, *args, **kwargs):
+            try:
+                if not kwargs.get("readonly", False):
+                    base = path.decode() if isinstance(path, bytes) else path
+                    db_file = base if kwargs.get("subdir", True) is False \
+                        else os.path.join(base, "data.mdb")
+                    _record_write_target(db_file)
+            except Exception:
+                pass
+            return _orig_lmdb_open(path, *args, **kwargs)
+
+        _lmdb_mod.open = _patched_lmdb_open
+    except Exception:
+        pass  # 没有 lmdb 的环境照旧纯审计钩子
 
 
 def _watched_real_data_dirs(ambient: str | None = None) -> list[Path]:
@@ -236,10 +286,10 @@ def _own_changes(d: Path):
     (别的会话 / 脚本同时写共享真目录)造成的差异不在此列。返回
     (新增, 删除, 改动),同 _inventory_diff 口径、各自排好序。"""
     added, removed, changed = _session_dir_diff(d)
-    prefix = os.path.abspath(str(d))
+    prefix = _realpath(str(d))
 
     def _owned(rel: str) -> bool:
-        return os.path.abspath(os.path.join(prefix, rel)) in _session_write_targets
+        return _realpath(os.path.join(prefix, rel)) in _session_write_targets
 
     return (sorted(r for r in added if _owned(r)),
             sorted(r for r in removed if _owned(r)),
@@ -274,6 +324,16 @@ def _real_data_dir_inventory_check(request):
                 lines.append(
                     "  本会话设了 IP_RADAR_ACCEPT_REAL_DATA=1,"
                     "运行记录文件被写属预期,按设计必红。")
+            # P2-2(证据永不灭失):自有写入判红时,外部同时写的也不隐——
+            # 条数与首个例子附在错误文本里。
+            ext_added, ext_removed, ext_changed = _session_dir_diff(d)
+            ext_n = len(ext_added) + len(ext_removed) + len(ext_changed) \
+                - len(added) - len(removed) - len(changed)
+            if ext_n > 0:
+                ext_first = (ext_added + ext_removed + ext_changed)[0]
+                lines.append(
+                    f"  另有 {ext_n} 处非本会话写入的变动未列出,"
+                    f"例:{ext_first}(别的会话 / 脚本在写同一目录,#1904)。")
             raise AssertionError("\n".join(lines))
         # 外部写入者的差异不再判红,但也不灭失:降为 warning 提一句
         # (#1904;证据还在,只是不算本会话的错)。
