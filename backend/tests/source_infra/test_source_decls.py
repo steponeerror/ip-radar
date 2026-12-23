@@ -322,8 +322,6 @@ def test_cidr_rows_false_decls_pinned():
     cidr 行)。"""
     from ipdb._sources.mirage_feed import MirageFeedSource
     from ipdb._sources.abuseipdb import AbuseIPDBSource
-    from ipdb._sources.hookzof import HookzofSource
-    from ipdb._sources.thespeedx import TheSpeedXSource
     from ipdb._sources.turris_greylist import TurrisGreylistSource
     from ipdb._sources.stopforumspam import StopForumSpamSource
     from ipdb._sources.reportedip import ReportedIPSource
@@ -338,7 +336,6 @@ def test_cidr_rows_false_decls_pinned():
     from ipdb._sources.artex_ioc_feed import ArtexIocFeedSource
     false_sources = [
         MirageFeedSource, AbuseIPDBSource,
-        HookzofSource, TheSpeedXSource,
         TurrisGreylistSource, StopForumSpamSource, ReportedIPSource,
         ProxyScrapeSource, BruteforceSource,
         DanMeUkTorSource, TorExitSource,
@@ -385,6 +382,7 @@ from tests._declared_helpers import declared_cls as _declared_cls  # P2-6:单点
 # evidence 的声明源在这里钉 get_insert_data 的整份字典(出处同基线表)。
 _DECL_EVIDENCE = {
     "az0_vpn_ip": {"is_vpn": True, "native_types": {"is_vpn": "VPN"}},
+    "hookzof": {"is_proxy": True, "native_types": {"is_proxy": "SOCKS5"}},
 }
 
 
@@ -458,6 +456,9 @@ _DECL_BASELINE = {
     "az0_vpn_ip": ("proxy", "suspicious", 0.70, 7, 24,
                    False, "B", False, None, None,
                    "GPL-3.0", ()),
+    "hookzof": ("proxy", "suspicious", 0.50, 1, None,
+                False, "B", False, None, False,
+                "unknown", ()),
 }
 _BASE_URL_FILENAME = {
     # binarydefense 裸域 URL(#1565:www 回 301,改裸域直连 200)
@@ -482,6 +483,7 @@ _BASE_URL_FILENAME = {
     "siberkapan": ("https://siberkapan.org/api/v1/list/txt",
                    "siberkapan.txt"),
     "az0_vpn_ip": ("http://az0-vpnip-public.oooninja.com/ip.txt", "az0_vpn_ip.txt"),
+    "hookzof": ("https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt", "hookzof.txt"),
 }
 
 

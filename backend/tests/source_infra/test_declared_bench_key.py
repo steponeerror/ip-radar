@@ -19,9 +19,10 @@ import tests.source_infra.test_source_decls as td
 
 def test_declared_pinned_names_is_complete():
     names = td.declared_pinned_names()
-    assert len(names) == 11
+    assert len(names) == 12
     assert "siberkapan" in names
     assert set(names) == set(td._DECL_BASELINE) == set(td._BASE_URL_FILENAME)
+    assert "hookzof" in names
     assert names == list(td._DECL_BASELINE)  # 顺序即文件顺序
 
 
