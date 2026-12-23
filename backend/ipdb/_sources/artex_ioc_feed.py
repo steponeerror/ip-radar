@@ -263,11 +263,13 @@ class ArtexIocFeedSource(Source):
             return (f"{self.name}: no parseable indicator rows "
                     "(likely a 200-OK error page; existing data file kept)")
         # 缩水守卫:上游换面 / 200-OK 空壳时行数腰斩,宁少算不整库清空
+        # (#1870:逐行数非空行,旧文件不整读进内存;codelake_hashes #1821
+        # 同类先例。口径不变:数的仍是非空行,与 splitlines 后过滤一致)
         if self._path.exists():
             try:
-                old_lines = sum(1 for l in self._path.read_text(
-                    encoding="utf-8", errors="replace").splitlines()
-                    if l.strip())
+                old_lines = sum(
+                    1 for line in open(self._path, "r", encoding="utf-8",
+                                       errors="replace") if line.strip())
             except OSError:
                 old_lines = 0
             old = max(old_lines - 1, 0)         # 减表头行

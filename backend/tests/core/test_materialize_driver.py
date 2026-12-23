@@ -329,7 +329,7 @@ def test_materialize_rc1_without_ticket_mentions_gauge_self_failure(tmp_path):
 
 def test_materialize_budget_line_labels_passthrough_tier(tmp_path):
     """#1868 P2-6:预算行标签写明是源属性透传档,生效值按解析链,别把
-    透传值当判线值(phishdestroy 透传 500 实际生效 1290 这类误读)。"""
+    透传值当判线值(phishdestroy 透传 500、实际生效的是清单值 1344 这类误读)。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
     ptr.parent.mkdir(parents=True)
     ptr.write_text("3")
