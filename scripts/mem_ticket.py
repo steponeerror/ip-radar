@@ -61,7 +61,8 @@ IP_RADAR_MEM_BUDGET_MB 环境变量 > 超线清单 LIMITS(存量越线源,治理
 超线清单 LIMITS:存量越线源的显式上限,口径 = 实测峰值(VmHWM)上浮
 5% 向上取整(2026-12-23 所有者裁,rulings.md 第三轮 Q1,#1864;读数
 基准 = #1865 第②步合入后的 pool-table-1868.md)。不 +1 MB 的理由:
-同日 urlhaus 三次 500 / 521 / 522、数据每天在长,+1 MB 会误拒。
+同日 urlhaus 三次 500 / 521 / 522、数据每天在长,+1 MB 会误拒;日涨幅
+没量过,第二阶段做完重量再下调。
 
 小票 JSON 字段:source / segment / budget_mb / code_version(git 短 sha)/
 ts / rc / elapsed_s / peaks{anon_kb, dirty_kb(参考,= Private_Dirty +
@@ -127,10 +128,11 @@ _SHELL_COMMS = frozenset({"bash", "sh", "dash", "zsh", "ash"})
 # rulings.md 第三轮 Q1,#1864):**每行 = 实测峰值(VmHWM)上浮 5% 向上
 # 取整**,读数基准 = #1865 第②步合入后 master 的全池量测
 # (pool-table-1868.md,2026-12-23)。不按 +1 MB 给余量:同日 urlhaus
-# 三次实测 500 / 521 / 522 且数据每天在长,+1 MB 会误拒;5% 覆盖正常
-# 日涨,第二阶段(#1866)做完重量一遍再下调。
-# 纪律:只许变小不许变大——test_mem_ticket.py 钉「不许新增行、已有值
-# 不许调高」;新源不许进表(缺省 500,越线不收,SOURCE-ADMISSION §1.7)。
+# 三次实测 500 / 521 / 522(同日波动 22 MB,约 4.4%),+1 MB 会误拒;
+# 日涨幅没量过,5% 够不够看第二阶段(#1866)做完的重量,届时再下调。
+# 纪律:平时只许变小;加行或调高必须带所有者裁决出处(如 rulings 第三轮
+# Q1)——test_mem_ticket.py 钉行数和精确值,任何变动都会红、走评审;
+# 新源不许进表(缺省 500,越线不收,SOURCE-ADMISSION §1.7)。
 # 各源列在表里即各有自己的线,超各自线才拒(rc=4),不再是统一 500。
 LIMITS: dict[str, int] = {
     # dbip_city:VmHWM 峰 1480 MB(#1868 第七轮;全路径未量)
@@ -148,7 +150,11 @@ LIMITS: dict[str, int] = {
     "geolite_city": 842,
     # urlhaus:VmHWM 峰 522 MB(urlhaus-after-step2.md 三次 521/500/522,
     # 贴线——这正是 +1 MB 不够、按上浮 5% 口径给的直接理由)
-    "urlhaus": 548,
+    "urlhaus": 549,
+    # rir_org:VmHWM 峰 517 MB(12-23 全路径 0.05 s 密采,venv-lmdb-upgrade.md;
+    # 下载段三路上游超时、改读镜像原始件,解析与重建段照常;量具修好前的
+    # 738 作废)
+    "rir_org": 543,
 }
 
 

@@ -1,9 +1,9 @@
 """scripts/mem_ticket.py 单测(#1864,物化内存预算量具)。
 
 钉什么:
-- 超线清单 LIMITS 纪律:不许新增行(键集合 ⊆ 冻结基线)、已有值不许调高
-  (值上限冻结;调低、删行放行,#1868 P2-6)。注意测试常数与 LIMITS 同批
-  可改——「只许变小」的最终把关仍靠评审,测试只是绊线。
+- 超线清单 LIMITS 纪律:钉行数与精确值(全等)——加行、删行、调高、调低
+  都会红;改动须带所有者裁决出处(加行、调高)或重量读数(调低、删行)。
+  注意测试常数与 LIMITS 同批可改——最终把关靠评审,测试是绊线。
 - 预算解析顺序:env IP_RADAR_MEM_BUDGET_MB > LIMITS > --budget-mb > 500
   (LIMITS 优先于源属性:清单是治理面,清单内源改预算走清单评审);
   清单外 --budget-mb 钳到 ≤ 500(#1868 P2-9),env 非整数报人话不 traceback
@@ -43,13 +43,13 @@ mem_ticket = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mem_ticket)
 
 # 清单冻结基线(2026-12-23 所有者裁,rulings.md 第三轮 Q1,#1864):
-# 七行,口径 = 实测峰值(VmHWM,#1865 第②步合入后重测,pool-table-1868)
+# 八行,口径 = 实测峰值(VmHWM,#1865 第②步合入后重测,pool-table-1868;
 # 上浮 5% 向上取整。新增越线源不许走这里——走 SOURCE-ADMISSION 准入;
 # 存量源修好后把行删掉或调低(只许变小)。测试常数与 LIMITS 同批可改,
 # 改动须带裁决出处。
 _FROZEN_KEYS: frozenset[str] = frozenset({
     "dbip_city", "phishdestroy", "phishing_database", "smet_nrd",
-    "iptoasn", "geolite_city", "urlhaus",
+    "iptoasn", "geolite_city", "urlhaus", "rir_org",
 })
 _FROZEN_MAX: dict[str, int] = {
     "dbip_city": 1554,
@@ -58,19 +58,20 @@ _FROZEN_MAX: dict[str, int] = {
     "smet_nrd": 1294,
     "iptoasn": 1022,
     "geolite_city": 842,
-    "urlhaus": 548,
+    "urlhaus": 549,
+    "rir_org": 543,
 }
 
 
 def test_limits_no_new_rows():
-    """清单不许新增行:键集合必须是冻结基线的子集(删行放行,#1868 P2-6:
-    存量源修好后把行删掉是文件头注明文允许的,集合相等判会误红)。"""
+    """清单不许新增行:键集合必须是冻结基线的子集(存量源修好后删行时,
+    这条仍绿,由行数那条和精确值那条负责变红)。"""
     assert set(mem_ticket.LIMITS) <= set(_FROZEN_KEYS)
 
 
 def test_limits_row_count():
-    """钉行数:当前口径正好七行(rulings 第三轮 Q1,#1864);加 rir_org
-    等第八行须同批改这里的基线并带裁决出处。"""
+    """钉行数:当前口径正好八行(rulings 第三轮 Q1,#1864;rir_org 第八行
+    按 12-23 全路径读数同批加);再加行须同批改这里的基线并带裁决出处。"""
     assert len(mem_ticket.LIMITS) == len(_FROZEN_KEYS)
 
 
