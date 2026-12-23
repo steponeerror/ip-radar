@@ -110,10 +110,19 @@ def test_rebuild_zero_guard_cleans_staging_and_cmp(tmp_path):
     with pytest.raises(RuntimeError, match="zero records"):
         rebuild_lmdb([], base, lambda e, d: envs.append(e))
     boot_cmp = tmp_path / "z.lmdb.1.new.999.cmp"
-    boot_cmp.mkdir()       # 启动残留 .cmp:cleanup_stale 后缀匹配兜底
+    boot_cmp.mkdir()       # 启动残留 .cmp:属主暂存不在 → cleanup_stale 清
+    inflight = tmp_path / "z.lmdb.1.new.777"
+    inflight.mkdir()       # 在途重写:属主暂存还在
+    inflight_cmp = tmp_path / "z.lmdb.1.new.777.cmp"
+    inflight_cmp.mkdir()   # 它的 .cmp:cleanup_stale 不碰(#1866 评审 P2-6)
     cleanup_stale(base)
     assert not boot_cmp.exists()
-    leftovers = [p.name for p in tmp_path.iterdir() if ".new." in p.name or ".cmp" in p.name]
+    assert inflight_cmp.exists()      # 属主本轮快照里还在 → 保留
+    assert not inflight.exists()      # 属主暂存本身仍按旧语义清(.new.<pid>)
+    cleanup_stale(base)
+    assert not inflight_cmp.exists()  # 下一轮属主已不在 → 按 crash 残留清
+    leftovers = [p.name for p in tmp_path.iterdir()
+                 if ".new." in p.name or ".cmp" in p.name]
     assert leftovers == []
 
 def test_rebuild_empty_env_compact_writes_ptr(tmp_path):

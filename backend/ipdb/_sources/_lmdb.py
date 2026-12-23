@@ -785,15 +785,29 @@ def cleanup_stale(base: Path) -> None:
         return
     live = read_ptr(base)
     prefix = base.name + "."
-    for child in parent.iterdir():
+    children = [c for c in parent.iterdir()
+                if c.is_dir() and c.name.startswith(prefix)]
+    names = {c.name for c in children}
+    # .cmp 的去留先在快照上判(评审 P2-6,#1866:收尾从几秒的压实拷贝
+    # 换成几分钟的按键序重写,在途重写的 .cmp 被这里误删 = 整次重建白
+    # 做)。判据 = 属主暂存(name 去 ".cmp" 后缀)在不在本轮快照里:
+    # 在(活的在途重写)→ 不碰;不在(进程已死)→ 崩溃残留,删。先
+    # 判后删,避免同一轮里先清掉属主暂存、又据已删状态把 .cmp 误判成
+    # 残留的顺序依赖。drop_staging(车道失败终态、子进程确认结束后)
+    # 不受此限,见那边的注释。
+    cmp_keep = {n for n in names if n.endswith(".cmp")
+                and n[:-len(".cmp")] in names}
+    for child in children:
         name = child.name
-        if not (child.is_dir() and name.startswith(prefix)):
-            continue
         tail = name[len(prefix):]
         parts = tail.split(".")
-        if tail.endswith(".cmp") or (
-                parts[-1].isdigit() and len(parts) >= 2 and parts[-2] == "new"):
-            shutil.rmtree(child, ignore_errors=True)   # .new.<pid> / .new.<pid>.cmp
+        if parts[-1].isdigit() and len(parts) >= 2 and parts[-2] == "new":
+            shutil.rmtree(child, ignore_errors=True)   # .new.<pid> 暂存
+            continue
+        if tail.endswith(".cmp"):
+            if name in cmp_keep:
+                continue
+            shutil.rmtree(child, ignore_errors=True)
             continue
         if parts[0].isdigit():
             epoch = int(parts[0])
@@ -805,9 +819,11 @@ def drop_staging(base: Path) -> int:
     """定点暂存清扫(#478 返工裁决,评审建议 6 延伸):只删 crash-leftover
     形态的 ``.new.<pid>`` 暂存与 ``.cmp`` 临时目录,永不动纪元目录与
     ptr/sidecar —— 与 cleanup_stale 的前半段同一判定(字面同式,防止两处
-    判定漂移),区别在不碰 ``parts[0].isdigit()`` 的纪元分支。调用方:
+    判定漂移),区别在不碰 ``parts[0].isdigit()`` 的纪元分支。.cmp 这里
+    无条件删(评审 P2-6 与 cleanup_stale 的差异是有意的):调用方 =
     子进程重建车道在取消/停顿/读事故/管道异常四个失败终态、确认子进程
-    结束后调用(SourceBase.drop_staging);反复停顿会每次换 pid 留一个大
+    结束后调用(SourceBase.drop_staging),确认结束 = 没有在途重写,
+    它的 .cmp 必是残留。反复停顿会每次换 pid 留一个大
     暂存,原口径要等下次成功重建后的 load() 或重启才清,小机 40G 盘会
     被占满。IP_RADAR_POOL_CHILD 下不做(同 cleanup_stale 的理由:pool
     worker 懒孵化看到的暂存可能是主进程在途重建)。返回删除的目录数
@@ -899,8 +915,8 @@ Auto = object()  # covered=Auto 哨兵:写库循环内统计覆盖数(见 rebuil
 # 搬过去的半满叶页 35–74%);新环境只装活数据,drop 掉的 pidx 空页不
 # 存在;payloads 登记键最后才入库,不再挡住首字节比它小的键。于是
 # legacy 不再需要压实拷贝,batched 不再把 pidx 空页留在文件里——
-# 「字典化源不许用 batched」的前提消失,_BATCHED_DICTIONARY_ALLOWLIST
-# 退役。批接口用 putmulti 而不是逐行 put 是为了速度(816 万行逐条调
+# 「字典化源不许用 batched」的前提消失,#704 时代的字典化白名单
+# 退役(名字已随常量删除,不再出现在代码里;历史见 _base.py 淘汰注释)。批接口用 putmulti 而不是逐行 put 是为了速度(816 万行逐条调
 # Python 接口慢一倍以上);代价是 lmdb 3.0.0 的 putmulti 遇乱序会静默
 # 丢行、只让返回的两个数不相等,所以返回值断言 + 行数核对 + .count
 # 对账(audit-lmdb-writes.md 门槛)三道都要在。
@@ -1063,10 +1079,14 @@ def _seal_sorted_rewrite(staging: Path, target: Path, stage) -> None:
         src = None
         dst.close()
         dst = None
-        shutil.rmtree(staging, ignore_errors=True)
+        # 删暂存必须在改名成功之后(评审 P1-1,#658 F1 同形):先删
+        # staging 再改名,改名一失败 except 把核过行数的 .cmp 一并删掉,
+        # 调用方回退的 os.rename(staging, target) 必然 FileNotFoundError
+        # ——两份都没了。改名成功后暂存才成垃圾,删掉安全。
         if stage is not None:
             stage("rename")
         os.rename(cmp_dir, target)
+        shutil.rmtree(staging, ignore_errors=True)
     except Exception:
         # 任何异常:关环境、删半成品 .cmp,再往外抛(退路在调用方)。
         if src is not None:
@@ -1735,7 +1755,7 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
     disjoint = True if lane.disjoint_ok else detect_disjoint(lane.env)
     lane.env.close()                  # closed BEFORE rename — Windows-safe
     lane.mode.seal(lane.staging, lane.target, stage)
-    # #669 签名二取(兜底):任务书定的抛点窗口 = compact/rename 之后、
+    # #669 签名二取(兜底):任务书定的抛点窗口 = rewrite/rename 之后、
     # 写 sidecar 和换 .ptr 之前,取窗口内最早点(距 .ptr 换名只剩毫秒级
     # 的 sidecar 写入 + 换名,残留 TOCTOU 窗口最小)。中取是经济主查
     # (调用方循环结束后),此处保留当兜底。不同即弃提交:抛前先 rmtree
@@ -1997,7 +2017,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     _rebuild_child 以 `STAGE <name>` 行上报,父进程的停顿计时见任何
     输出行即重置、阶段名落任务记录与日志(#658:提交段天然无 PROG,
     2026-11-29 线上 v6 腿静默 60 分钟被停顿线杀,死在 sync 还是
-    compact 只能靠 .cmp 目录在不在反推)。
+    rewrite 只能靠 .cmp 目录在不在反推)。
 
     raw:原始数据路径(#669 混代守卫,2026-11-30)。重建是一条流:读
     原始文件 → 建暂存库 → 换 .ptr,读文件与换指针之间隔了整个建库时间

@@ -1,6 +1,6 @@
 """批量写法守卫(#1866 后的新规则):两种写法收尾统一成按键序重写
 (_seal_sorted_rewrite),字典化源可以直接用 batched——旧规则
-「字典化源须进 _BATCHED_DICTIONARY_ALLOWLIST」及其三条理由的前提
+「字典化源须进白名单才能用 batched」及其三条理由的前提
 (pidx 空页留文件、压实拷贝保半满叶页)随收尾重写消失,#1866 退役
 名单(ADR 0031 决策三;历史读数出处见
 docs/reports/2026-11-29-lookup-parallel/658/ 与 _sources/_base.py

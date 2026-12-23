@@ -53,7 +53,7 @@ def error_tail(e) -> str:
     return " ".join(str(e).split())[:200]
 
 # (#1866 淘汰:第二阶段收尾统一成按键序重写 _seal_sorted_rewrite 后,
-# 旧名单 _BATCHED_DICTIONARY_ALLOWLIST 及其三条理由的前提消失——
+# 旧名单(#704 时代限制字典化源用 batched 的常量,已删)及其三条理由的前提消失——
 # 字典化源翻 batched 的膨胀(pidx 空页留文件)由重写收尾回收,
 # ADR 0031 决策三;历史读数出处见
 # docs/reports/2026-11-29-lookup-parallel/658/。)
