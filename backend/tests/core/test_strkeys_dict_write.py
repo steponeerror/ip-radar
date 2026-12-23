@@ -301,6 +301,32 @@ def test_rev_stamped_between_count_and_ptr(tmp_path):
     assert _db.ptr_path(staged.base).exists()
 
 
+def test_template_missing_on_second_pass_fails_with_ordinal(tmp_path):
+    """格式 2 第二遍模板缺号 = 两遍不一致(#1888 评审 P2-1):直调
+    _write_sorted_buckets 走格式 2 路径、template_ids 里没有这份证据
+    的模板号(等同第一遍后模板子库被篡改),必须抛带收割序号的
+    RuntimeError,不静默写格式 1、不跳行;被拒行之前不落任何库键。"""
+    marker = "same-marker" * 24
+    rows = [(f"k{i}.example",
+             {"classification_type": "bot", "verdict": "malicious",
+              "marker": marker}) for i in range(3)]
+    buckets = tmp_path / "buckets"
+    _strkeys._spill_buckets(iter(rows), buckets)
+    env = lmdb.open(str(tmp_path / "d"), map_size=1 << 28, subdir=True,
+                    writemap=False, sync=False, metasync=False, max_dbs=1)
+    try:
+        with pytest.raises(
+                RuntimeError,
+                match=r"template id missing on second pass "
+                      r"\(first/second pass disagree — bug\): "
+                      r"record #\d+"):
+            _strkeys._write_sorted_buckets(env, buckets, value_format=2,
+                                           template_ids={})
+        assert env.stat()["entries"] == 0
+    finally:
+        env.close()
+
+
 def test_orjson_unparsable_evidence_fails_whole_source(tmp_path):
     """#1883 评审 P2-5:格式 2 下第二遍每行都要 orjson.loads;json.dumps
     能写出、orjson 拒收的证据(NaN/Infinity/64 位外整数)不能再像改前
@@ -317,7 +343,7 @@ def test_orjson_unparsable_evidence_fails_whole_source(tmp_path):
                 "marker": shared, "score": float("nan")})  # json.dumps 写
                                                            # NaN,orjson 拒
     src = _FakeSrc(tmp_path, rows)
-    with pytest.raises(RuntimeError, match="record #"):
+    with pytest.raises(RuntimeError, match="could not parse evidence JSON"):
         _strkeys.stage_keys(src)
     assert [p.name for p in tmp_path.iterdir() if ".new." in p.name] == []
     assert not _db.ptr_path(_strkeys.keys_base(src)).exists()
@@ -344,7 +370,7 @@ def test_orjson_failure_preserves_old_epoch(tmp_path):
               {"classification_type": "bot", "verdict": "malicious",
                "marker": shared, "score": float("nan")})
     src = _FakeSrc(tmp_path, bad)
-    with pytest.raises(RuntimeError, match="record #"):
+    with pytest.raises(RuntimeError, match="could not parse evidence JSON"):
         _strkeys.stage_keys(src)
     assert _db.read_ptr(base) == old_epoch
     assert int(_db.count_path(base).read_text().strip()) == old_count

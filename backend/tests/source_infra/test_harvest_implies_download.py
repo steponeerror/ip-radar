@@ -120,6 +120,12 @@ EXEMPT: dict[str, str] = {
         "#1164 的可覆写 validate_content(本源覆写活性探针:首条非空行过 "
         "normalize_domain),#1281 收口,没有自己的暂存-确认 download()"
     ),
+    "dnsbunker_cti": (
+        "纯文本行表(一行一个域名,前面带 ``#`` 头注释);走基类默认 "
+        "download(),内容守卫走 #1164 的可覆写 validate_content(本源覆写 "
+        "活性探针:首条非空、非头注释行过 normalize_domain),#1807 接入,"
+        "没有自己的暂存-确认 download()"
+    ),
     "certsi_hashes": (
         "纯文本行表(一行一个 sha256);走基类默认 download(),内容守卫走 "
         "#1164 的可覆写 validate_content(本源覆写形状探针:首条非空行恰 "
