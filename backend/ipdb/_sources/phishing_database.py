@@ -19,12 +19,29 @@ ACTIVE 清单放进目录 ``phishing-links-ACTIVE/``,拆成编号分片
 ``.manifest.txt`` 列分片名;上游 README「File Sources」节原文:"The links
 below will direct you to the latest data files for this project." 表内
 还提供 phish.co.za 官方镜像单文件)。本源逐分片顺序拉取到首个 404 为止
-(上限 _MAX_CHUNKS),合并去重后落单个原始件(filename 不变,rebuild 与
-harvest_keys 的单文件契约零改动)。行数对照:旧单文件 2026-12-19 采样
-104,996 行;新分片 2026-12-23 实拉 ACTIVE1 = 60,665 行——差额不是拆到
-别处,是上游 PyFunceble 复测后把下线链接移去 INACTIVE 面(同日
-phishing-links-INACTIVE/ 也有自己的分片),按线 triage 属上游口径变化,
-不挡换址。
+(上限 _MAX_CHUNKS),原始件 = 各分片**字节原样**顺序拼接(不去重、
+不 strip、不改行,行序 = 上游分片序;去重交给 harvest 后的键库按键
+去重——证据索引本来就不去重,test_duplicate_rows_are_separate_evidence
+钉死),落单个原始件(filename 不变,rebuild 与 harvest_keys 的单文件
+契约零改动)。每个分片落地前先过 validate_content 分片级守卫
+(200 + HTML 错误页 / 空体在分片层就拒,不让坏片混进原始件)。
+终止假设:首个 404 当分片末尾(编号分片耗尽),临时性 404 会被当成
+正常终点——manifest.txt 格式只观测过一次,暂不依赖,这条假设记在
+源注与 break 处的 INFO 日志。行数对照与归因(#1894 回修集合差读数,
+2026-12-23,证据 = 服务器数据卷旧原始件 /app/data/phishing_database.txt
+mtime 2026-12-21 05:23,789,054 行;md5 与主检出 dev/phishing-links-ACTIVE.txt
+接入时留档一致,vs 新 ACTIVE1 60,665 行 + INACTIVE1
+26,321 行;工件 dev/mem-budget/1894/):行级集合差(去空白、精确匹配)
+旧有新无 789,054 / 新有旧无 60,665 / 交集 0——几乎全换,含上游把路径
+大小写改写(c1aimn0w 段 …/atb/ → …/ATB/);按小写归一后旧有新无仍
+722,558 行,其中仅 5,409 行落在 INACTIVE;按主机归一,旧主机 436,843
+中不在新 ACTIVE 的 430,737,其中仅 2,122 在 INACTIVE,随机抽 2,000 个
+旧主机全文检索只有 62 个出现在新 ACTIVE、37 个在 INACTIVE。结论:
+**「差额 = 移去 INACTIVE」不成立,主因未核实**——上游把 ACTIVE 面大
+幅重建(含改写与清除),INACTIVE 只能解释小部分;换址本身不依赖此
+归因(旧 URL 已死链),后续刷新观察 rejected_rows 与上游口径再补。
+(另注:旧原始件 789,054 行远大于 2026-12-19 采样的 104,996 行,
+12-19 采样口径与全量不一致,存疑待观察。)
 
 License: MIT (README License section, fetched verbatim 2026-12-19;
 corrects #1011's "CC BY 4.0 (unverified)"). MIT requires no attribution,
@@ -63,6 +80,7 @@ import ipaddress
 import itertools
 import logging
 import os
+import shutil
 import urllib.error
 from collections import Counter
 from urllib.parse import urlparse
@@ -75,6 +93,28 @@ from ._retry import with_retries
 from ._textlines import FileLines
 
 logger = logging.getLogger(__name__)
+
+class _OffsetProgress:
+    """P2-6 回修:单片进度平移到跨片累计坐标的只读壳。download_file 只
+    getattr(token, "on_progress")(外加 is_cancelled / wait),套一个带
+    同名成员的小对象即可,不碰共享 CancelToken 自身。received 与 total
+    同加 done_bytes 偏移,进度单调前进、多片间不清零(局限:分片总数
+    与尾片大小未知,这不是真实总量的百分比,download() docstring 已写)。
+    """
+
+    def __init__(self, inner, offset: int):
+        self._inner = inner
+        self._offset = offset
+        self.on_progress = self._report
+
+    def _report(self, received: int, total: int) -> None:
+        self._inner.on_progress(received + self._offset, total + self._offset)
+
+    def is_cancelled(self) -> bool:
+        return self._inner.is_cancelled()
+
+    def wait(self, timeout: float) -> bool:
+        return self._inner.wait(timeout)
 
 # #1894 换址(2026-12-23):上游 ACTIVE 清单目录与分片命名(见模块
 # docstring);分片上限防上游异常无限循环(现网只有 ACTIVE1 一个分片,
@@ -123,34 +163,53 @@ class PhishingDatabaseSource(Source):
     infra_noise_filter = True            # #531 新源显式声明;无 IP 行,实际惰性
 
     def download(self, token=None) -> None:
-        """#1894(2026-12-23):逐分片拉取 + 合并去重 + 内容守卫 + 原子落地。
+        """#1894(2026-12-23):逐分片拉取 + 字节原样拼接 + 双层内容守卫 +
+        原子落地。
 
         上游 ACTIVE 清单拆成 ``phishing-links-ACTIVE<N>.txt`` 编号分片
         (见模块 docstring 换址记录)。从 1 号顺序拉到首个 404 为止
         (上限 _MAX_CHUNKS;404 是 urllib 的确定性 4xx,with_retries 不
         重试,直接进这里当分片终点)。1 号分片就 404 = 布局又变了,按
-        内容守卫同款契约抛 RuntimeError、旧原始件一字不动。分片间逐行
-        去重(证据索引不去重——test_duplicate_rows_are_separate_evidence
-        钉死——重复行会翻倍计证据;宁少算)。合并件先过 validate_content
-        再 os.replace,旧文件契约与基类 download 一致:任何拒绝都保旧。
-        每个分片的行数记一条 INFO(任务书要求「记每个文件的行数」)。
+        内容守卫同款契约抛 RuntimeError、旧原始件一字不动。分片级守卫
+        (P1-2 回修):每片落盘后先过 validate_content,拒了整次失败
+        保旧——合并件守卫只看前 65 行,挡不住第 2 片起的 200 错误页 /
+        空体。拼接 = 字节原样顺序 copyfileobj(P2-7 所有者裁决:原始
+        证据不加工,「证据永不灭失」),去重交给 harvest 后的键库。
+        拼接件再过 validate_content 后 os.replace,任何拒绝都保旧。
+        每个分片的行数记一条 INFO。进度条(P2-6):total 上游不分片前
+        不可知,改为跨片累计 received(total = 已收完各片字节 + 当前片
+        total),进度单调前进不清零——局限是分子分母都含未知尾片,
+        不是真实总量的百分比。
         """
         self._data_dir.mkdir(parents=True, exist_ok=True)
         merged = self._path.with_name(self._path.name + ".dl")
         chunks: list[str] = []       # 已落盘分片 scratch 路径
+        done_bytes = 0               # P2-6:已收完分片的累计字节
+        hit_limit = False
         try:
             for i in range(1, _MAX_CHUNKS + 1):
                 chunk_url = f"{_LINKS_DIR}/phishing-links-ACTIVE{i}.txt"
                 scratch = merged.with_name(f"{merged.name}.c{i}")
+                # P2-6:包装 token 的 on_progress,把单片进度平移到跨片
+                # 累计坐标(token 是共享对象,不能改它的回调,套只读壳)。
+                dl_token = token
+                if token is not None and token.on_progress is not None:
+                    dl_token = _OffsetProgress(token, done_bytes)
                 try:
                     with_retries(
-                        lambda u=chunk_url, s=scratch: download_file(
-                            u, s, token=token, timeout=120,
+                        lambda u=chunk_url, s=scratch, t=dl_token: download_file(
+                            u, s, token=t, timeout=120,
                             headers={"User-Agent": DEFAULT_USER_AGENT}),
                         what=f"{self.name}:chunk{i}", token=token, log=logger)
                 except urllib.error.HTTPError as e:
                     scratch.unlink(missing_ok=True)
                     if e.code == 404 and i > 1:
+                        # P2-1:首个 404 当末尾是假设不是事实(临时性
+                        # 404 会被当正常终点),记带片号的 INFO 佐证排查。
+                        logger.info(
+                            "phishing_database: chunk %d 404 = assumed end "
+                            "of chunk sequence (first-404-as-end "
+                            "assumption)", i)
                         break            # 编号分片耗尽 = 正常收尾
                     if e.code == 404:
                         raise RuntimeError(
@@ -158,43 +217,49 @@ class PhishingDatabaseSource(Source):
                             f"({redact_url(chunk_url)}); upstream layout "
                             "changed again? existing data file kept")
                     raise
+                # P1-2:分片级内容守卫(200 + HTML / 空体在这里就拒)
+                reason = self.validate_content(FileLines(scratch))
+                if reason is not None:
+                    logger.warning(
+                        "content guard rejected chunk %d for %s (%d bytes): "
+                        "%s", i, self.name, scratch.stat().st_size, reason)
+                    raise RuntimeError(
+                        f"{reason} (chunk {i}; "
+                        f"{redact_url(chunk_url)}); existing data file kept")
                 chunks.append(str(scratch))
-            if not chunks:
-                raise RuntimeError(
-                    "phishing_database: no chunks downloaded; "
-                    "existing data file kept")
-            seen: set[str] = set()
-            total_rows = 0
-            with open(merged, "w", encoding="utf-8", newline="\n") as out:
-                for c in chunks:
-                    n = 0
-                    with open(c, "r", encoding="utf-8", errors="replace") as f:
-                        for raw in f:
-                            line = raw.strip()
-                            if not line or line in seen:
-                                continue
-                            seen.add(line)
-                            out.write(line + "\n")
-                            n += 1
-                    total_rows += n
-                    logger.info("phishing_database chunk %s: %d unique rows "
-                                "(cumulative %d)", os.path.basename(c), n,
-                                total_rows)
-            lines = FileLines(merged)
-            reason = self.validate_content(lines)
-            if reason is not None:
+                with open(scratch, "rb") as f:
+                    n = f.read().count(b"\n")
+                done_bytes += scratch.stat().st_size
+                logger.info("phishing_database chunk %d: %d rows, %d bytes "
+                            "(done_bytes %d)", i, n,
+                            scratch.stat().st_size, done_bytes)
+            else:
+                # P2-2:循环耗尽没遇到 404 = 分片数 ≥ _MAX_CHUNKS,
+                # 上游超量会被无声截掉,必须告警。
+                hit_limit = True
                 logger.warning(
-                    "content guard rejected download for %s (%d bytes): %s",
-                    self.name, lines.size, reason)
-                raise RuntimeError(
-                    f"{reason} from {redact_url(self.url)}")
+                    "phishing_database: hit _MAX_CHUNKS=%d without a 404; "
+                    "upstream may have more chunks — merged file truncated",
+                    _MAX_CHUNKS)
+            total_rows = 0
+            with open(merged, "wb") as out:
+                for c in chunks:
+                    with open(c, "rb") as f:
+                        shutil.copyfileobj(f, out)
+                    with open(c, "rb") as f:
+                        total_rows += f.read().count(b"\n")
             os.replace(str(merged), str(self._path))
-            logger.info("phishing_database: %d chunk(s) merged, %d unique "
-                        "rows", len(chunks), total_rows)
+            logger.info("phishing_database: %d chunk(s) concatenated byte-"
+                        "exact (%d rows), limit_hit=%s", len(chunks),
+                        total_rows, hit_limit)
         finally:
             merged.unlink(missing_ok=True)
             for i in range(1, _MAX_CHUNKS + 1):
                 (self._data_dir / f"{self.filename}.dl.c{i}").unlink(
+                    missing_ok=True)
+                # P2-3:download_file 被硬杀留下的 .tmp 也要清,否则下次
+                # 只拉 1 片时旧片残件永远留在数据目录。
+                (self._data_dir / f"{self.filename}.dl.c{i}.tmp").unlink(
                     missing_ok=True)
 
     def validate_content(self, lines: "FileLines") -> str | None:

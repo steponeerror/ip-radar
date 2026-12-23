@@ -125,7 +125,10 @@ def test_download_sends_default_user_agent(tmp_path, monkeypatch):
     def _fake(req, timeout=120):
         seen["ua"] = req.headers.get("User-agent") or req.headers.get(
             "User-Agent")
-        return _Resp(SAMPLE.encode())
+        if req.full_url.endswith("ACTIVE1.txt"):
+            return _Resp(SAMPLE.encode())
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", None,
+                                     None)
 
     monkeypatch.setattr(
         "ipdb._sources._download.urllib.request.urlopen", _fake)
@@ -137,8 +140,10 @@ def test_download_sends_default_user_agent(tmp_path, monkeypatch):
 # ── #1894 换址:逐分片拉取 + 合并去重 ─────────────────────────
 
 def test_download_merges_chunks_and_dedupes(tmp_path, monkeypatch, caplog):
-    """分片 1/2 拉到内容、分片 3 的 404 = 正常终点;跨分片重复行去重,
-    旧文件被合并件原子替换,scratch 清干净,每个分片的行数落 INFO。"""
+    """分片 1/2 拉到内容、分片 3 的 404 = 正常终点(记带片号 INFO);
+    拼接 = 字节原样顺序(P2-7 裁决:不去重、不 strip,重复行留在原始
+    件,去重交给键库),旧文件被原子替换,scratch 清干净,每个分片的
+    行数落 INFO。"""
     a = "http://a.example.com/x\nhttp://b.example.com/y\n"
     b = "http://b.example.com/y\nhttp://c.example.com/z\n"   # y 与分片1重复
 
@@ -156,13 +161,149 @@ def test_download_merges_chunks_and_dedupes(tmp_path, monkeypatch, caplog):
     with caplog.at_level(logging.INFO,
                          logger="ipdb._sources.phishing_database"):
         src.download()
-    # 合并序 = 分片序,重复行只留首次出现
-    assert (tmp_path / "phishing_database.txt").read_text() == \
-        a + "http://c.example.com/z\n"
+    # 原始件 = 各分片字节原样拼接,行序 = 上游分片序(重复行不删)
+    assert (tmp_path / "phishing_database.txt").read_bytes() == \
+        a.encode() + b.encode()
     assert not list(tmp_path.glob("*.dl*"))       # scratch 清干净
-    counts = {r.message for r in caplog.records if "unique rows" in r.message}
-    assert any("c1: 2 unique rows" in m for m in counts)
-    assert any("c2: 1 unique rows" in m for m in counts)
+    msgs = [r.getMessage() for r in caplog.records
+            if "phishing_database chunk" in r.getMessage()]
+    assert any("chunk 1: 2 rows" in m for m in msgs)
+    assert any("chunk 2: 2 rows" in m for m in msgs)
+    assert any("404 = assumed end" in r.getMessage()
+               for r in caplog.records)   # P2-1:假设带片号落日志
+
+
+def test_download_second_chunk_error_page_rejected_keeps_old_file(
+        tmp_path, monkeypatch):
+    """P1-2 回修:首片好、次片是 200 错误页 → 分片级守卫拒收、整次失败
+    保旧、scratch 清净(合并件守卫只看前 65 行,挡不住次片坏体)。"""
+    a = "http://a.example.com/x\n"
+
+    def fake(req, timeout=120):
+        url = req.full_url
+        if url.endswith("ACTIVE1.txt"):
+            return _Resp(a.encode())
+        return _Resp(b"<html><body>502 Bad Gateway</body></html>")
+
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen", fake)
+    old = SAMPLE.encode()
+    (tmp_path / "phishing_database.txt").write_bytes(old)
+    with pytest.raises(RuntimeError, match="no http\\(s\\) URL line"):
+        PhishingDatabaseSource(data_dir=tmp_path).download()
+    assert (tmp_path / "phishing_database.txt").read_bytes() == old
+    assert not list(tmp_path.glob("*.dl*"))
+
+
+def test_download_second_chunk_empty_rejected_keeps_old_file(
+        tmp_path, monkeypatch):
+    """P1-2 回修:次片 0 字节空体(200)同样在分片层拒收保旧。"""
+    a = "http://a.example.com/x\n"
+
+    def fake(req, timeout=120):
+        if req.full_url.endswith("ACTIVE1.txt"):
+            return _Resp(a.encode())
+        return _Resp(b"")
+
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen", fake)
+    old = SAMPLE.encode()
+    (tmp_path / "phishing_database.txt").write_bytes(old)
+    with pytest.raises(RuntimeError, match="no http\\(s\\) URL line"):
+        PhishingDatabaseSource(data_dir=tmp_path).download()
+    assert (tmp_path / "phishing_database.txt").read_bytes() == old
+    assert not list(tmp_path.glob("*.dl*"))
+
+
+def test_download_mid_chunk_403_propagates_keeps_old_file_cleans_scratch(
+        tmp_path, monkeypatch):
+    """P2-5 回修:中途非 404 失败(403)原样上抛(with_retries 耗尽后)、
+    旧文件保旧、scratch(含 .cN 与 .cN.tmp)清净。"""
+
+    def fake(req, timeout=120):
+        url = req.full_url
+        if url.endswith("ACTIVE1.txt"):
+            return _Resp(b"http://a.example.com/x\n")
+        raise urllib.error.HTTPError(url, 403, "Forbidden", None, None)
+
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen", fake)
+    old = SAMPLE.encode()
+    (tmp_path / "phishing_database.txt").write_bytes(old)
+    with pytest.raises(urllib.error.HTTPError):
+        PhishingDatabaseSource(data_dir=tmp_path).download()
+    assert (tmp_path / "phishing_database.txt").read_bytes() == old
+    assert not list(tmp_path.glob("*.dl*"))
+
+
+def test_download_leftover_scratch_tmp_cleaned(tmp_path, monkeypatch):
+    """P2-3 回修:先前硬杀留下的 .dl.cN / .dl.cN.tmp 残件在 finally 清掉。"""
+    (tmp_path / "phishing_database.txt.dl.c5").write_bytes(b"junk")
+    (tmp_path / "phishing_database.txt.dl.c5.tmp").write_bytes(b"junk")
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen",
+        lambda req, timeout=120: _Resp(SAMPLE.encode()))
+    PhishingDatabaseSource(data_dir=tmp_path).download()
+    assert not list(tmp_path.glob("*.dl*"))
+
+
+def test_download_chunk_limit_hits_warning(tmp_path, monkeypatch, caplog):
+    """P2-2 回修:全 16 片都在(无 404)→ 撞 _MAX_CHUNKS 必须告警,
+    不许无声截尾。"""
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen",
+        lambda req, timeout=120: _Resp(b"http://a.example.com/x\n"))
+    with caplog.at_level(logging.WARNING,
+                         logger="ipdb._sources.phishing_database"):
+        PhishingDatabaseSource(data_dir=tmp_path).download()
+    assert any("_MAX_CHUNKS=16 without a 404" in r.getMessage()
+               for r in caplog.records)
+
+
+def test_download_cancel_keeps_old_file(tmp_path, monkeypatch):
+    """P2-5 回修:下载中途取消 → CancelledError 穿透、旧文件保旧、
+    scratch 清净。"""
+    from ipdb._sources._download import CancelToken
+
+    tok = CancelToken()
+
+    def fake(req, timeout=120):
+        tok.cancel()
+        return _Resp(b"http://a.example.com/x\n")
+
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen", fake)
+    old = SAMPLE.encode()
+    (tmp_path / "phishing_database.txt").write_bytes(old)
+    with pytest.raises(Exception):
+        PhishingDatabaseSource(data_dir=tmp_path).download(token=tok)
+    assert (tmp_path / "phishing_database.txt").read_bytes() == old
+    assert not list(tmp_path.glob("*.dl*"))
+
+
+def test_download_progress_accumulates_across_chunks(tmp_path, monkeypatch):
+    """P2-6 回修:多片时 on_progress 的 received/total 跨片累计,不清零。"""
+    from ipdb._sources._download import CancelToken
+
+    tok = CancelToken()
+    seen: list[tuple[int, int]] = []
+    tok.on_progress = lambda rec, tot: seen.append((rec, tot))
+
+    def fake(req, timeout=120):
+        url = req.full_url
+        if url.endswith("ACTIVE1.txt"):
+            return _Resp(b"http://a.example.com/x\n")
+        if url.endswith("ACTIVE2.txt"):
+            return _Resp(b"http://b.example.com/y\n")
+        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen", fake)
+    PhishingDatabaseSource(data_dir=tmp_path).download(token=tok)
+    assert seen
+    recs = [r for r, _ in seen]
+    assert recs == sorted(recs)          # 单调不减,单片间不清零
+    assert max(recs) > max(len(l) for l in [b"http://a.example.com/x\n"])
 
 
 def test_download_first_chunk_404_keeps_old_file(tmp_path, monkeypatch):
@@ -183,7 +324,7 @@ def test_download_first_chunk_404_keeps_old_file(tmp_path, monkeypatch):
 
 def test_download_all_chunks_empty_rejected_keeps_old_file(
         tmp_path, monkeypatch):
-    """分片全空体(上游异常)→ 合并件过不了形状守卫:拒收、旧文件保留。"""
+    """分片空体(上游异常)→ P1-2 分片级守卫在 1 号片就拒收:旧文件保留。"""
     monkeypatch.setattr(
         "ipdb._sources._download.urllib.request.urlopen",
         lambda req, timeout=120: _Resp(b"\n\n"))
