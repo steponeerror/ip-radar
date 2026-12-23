@@ -383,6 +383,7 @@ from tests._declared_helpers import declared_cls as _declared_cls  # P2-6:单点
 _DECL_EVIDENCE = {
     "az0_vpn_ip": {"is_vpn": True, "native_types": {"is_vpn": "VPN"}},
     "hookzof": {"is_proxy": True, "native_types": {"is_proxy": "SOCKS5"}},
+    "thespeedx": {"is_proxy": True, "native_types": {"is_proxy": "HTTP"}},
 }
 
 
@@ -459,6 +460,9 @@ _DECL_BASELINE = {
     "hookzof": ("proxy", "suspicious", 0.50, 1, None,
                 False, "B", False, None, False,
                 "unknown", ()),
+    "thespeedx": ("proxy", "suspicious", 0.50, 1, 24,
+                  False, "B", False, None, False,
+                  "unknown", ()),
 }
 _BASE_URL_FILENAME = {
     # binarydefense 裸域 URL(#1565:www 回 301,改裸域直连 200)
@@ -484,6 +488,7 @@ _BASE_URL_FILENAME = {
                    "siberkapan.txt"),
     "az0_vpn_ip": ("http://az0-vpnip-public.oooninja.com/ip.txt", "az0_vpn_ip.txt"),
     "hookzof": ("https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt", "hookzof.txt"),
+    "thespeedx": ("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt", "thespeedx.txt"),
 }
 
 
