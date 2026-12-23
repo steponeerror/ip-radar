@@ -90,7 +90,7 @@ def test_add_skill_states_both_addition_routes():
         "SKILL.md 丢了「治理流程两路线同责,不许弱化」句(#1841)"
     # P2-5(#1844 评审):再钉三个事实,防回退。
     assert "Route B trigger" in text, \
-        "SKILL.md 丢了「带键行无声明词汇是 Route B 触发」(#1844)"
+        "SKILL.md 丢了「Route B trigger」字样(#1844;#1859 后两种简单键形状已归 Route A,复杂键行仍是触发)"
     assert "do not enter the" in text and "public source count" in text, \
         "SKILL.md 丢了「数据目录声明不计公开源数」(#1844)"
     assert "they are private sources" in text, \
@@ -117,6 +117,57 @@ def test_add_skill_defaults_to_declaration_route():
                     "check_copy_sync.py"):
         assert surface in text, \
             f"SKILL.md 正文合入后五处清单缺 {surface}(#1431 三样之三)"
+
+
+def test_add_skill_keyed_rows_go_route_a():
+    """#1859 票 D:键行的词汇已落地,SKILL.md 不得再把键行整体列为只能
+    走 Python;Route A 一节要提到 key_types 与 --keyed-overlap(票 C 接的
+    1b/3 步)。「Route B trigger」字样仍要在(复杂键行仍是触发),由
+    test_add_skill_states_both_addition_routes 钉住。"""
+    text = (SKILLS / "add-intel-source" / "SKILL.md").read_text(
+        encoding="utf-8")
+    assert "NO declaration vocabulary yet" not in text, \
+        "SKILL.md 仍说键行没有声明词汇(#1859 已落地)"
+    route_a = text.split("## Route A")[1].split("## Phase 2")[0]
+    assert "key_types" in route_a, "SKILL.md 的 Route A 一节没提 key_types(#1859)"
+    assert "--keyed-overlap" in route_a, \
+        "SKILL.md 的 Route A 一节没提键级重合探针(#1859 票 C)"
+    assert "csv.keys" in route_a, "SKILL.md 的 Route A 一节没提 csv.keys(#1859)"
+
+
+def test_sources_d_readme_vocabulary_matches_top_keys():
+    """#1859 票 D(review-1901 P2-4):sources.d/README.md 的「词汇表 v1」
+    表必须盖住编译器词汇闭集的每个顶层键,csv 选项表要盖住 `_CSV_KEYS`、
+    keys 小节子键表盖住 `_CSV_KEYS_SECTION_KEYS`,防词汇加键、文档漏行
+    (review-1913 P2-7 收紧:只认表格行,样例与行文里的反引号名不算)。"""
+    from ipdb import _declarations
+    readme = (IPDB / "sources.d" / "README.md").read_text(encoding="utf-8")
+
+    def _cell_keys(table_text):
+        found = set()
+        for ln in table_text.splitlines():
+            if not ln.startswith("| `"):
+                continue
+            cell = ln.split("|")[1]
+            for token in cell.split("/"):
+                token = token.strip()
+                if token.startswith("`") and token.endswith("`"):
+                    found.add(token.strip("`"))
+        return found
+
+    table = readme.split("## 词汇表 v1")[1].split("## ")[0]
+    missing = [k for k in _declarations._TOP_KEYS
+               if k not in _cell_keys(table)]
+    assert not missing, f"词汇表 v1 缺顶层键: {missing}"
+    csv_table = readme.split("## csv 选项")[1].split("## ")[0]
+    miss_csv = [k for k in _declarations._CSV_KEYS
+                if k not in _cell_keys(csv_table)]
+    assert not miss_csv, f"csv 选项表缺键: {miss_csv}"
+    keys_row = next(ln for ln in csv_table.splitlines()
+                    if ln.startswith("| `keys`"))
+    miss_sub = [k for k in _declarations._CSV_KEYS_SECTION_KEYS
+                if f"`{k}`" not in keys_row]
+    assert not miss_sub, f"csv 选项表 keys 行缺子键: {miss_sub}"
 
 
 def test_skill_code_references_resolve():
