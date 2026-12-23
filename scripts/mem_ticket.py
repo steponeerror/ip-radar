@@ -155,6 +155,11 @@ LIMITS: dict[str, int] = {
     # 下载段三路上游超时、改读镜像原始件,解析与重建段照常;量具修好前的
     # 738 作废)
     "rir_org": 543,
+    # sapics_origin_asn:VmHWM 峰 833 MB(tickets-1803/driver.json,实测
+    # 833,176 KB;上浮 5% 取整 = 875。所有者 2026-12-23 裁,
+    # rulings-add-sources-20261223.md Q17;与 geolite_city / dbip_city
+    # 同类地理源,#1865 第二阶段 IP 两步合入后重量,降了就往低调)
+    "sapics_origin_asn": 875,
 }
 
 
