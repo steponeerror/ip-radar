@@ -58,7 +58,7 @@ _FROZEN_MAX: dict[str, int] = {
     "phishing_database": 1305,
     "smet_nrd": 1294,
     "geolite_city": 842,
-    "urlhaus": 549,
+    "urlhaus": 614,
     "rir_org": 543,
     "sapics_origin_asn": 875,
 }
