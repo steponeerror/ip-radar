@@ -109,18 +109,19 @@ class DnsbunkerCtiSource(Source):
     honeypot_methodology = False        # 无蜜罐方法论自述(方法未公开 = FLAG 知情项)
     infra_noise_filter = False          # 无 IP 行无物可滤(spamdomains 同)
 
-    def validate_content(self, text: str) -> str | None:
+    def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫(200-OK 错误页拒交;spamdomains #1448 同形,加
         头注释一线):活性探针 = 扫到第一条「非空、非 ``#`` 头注释行且过
         ``normalize_domain``」就过;一条都没有 → 拒收,理由串与 spamdomains
         同形(句尾 `` from <脱敏 URL>`` 由基底统一拼)。先自判、最后
         ``super()``,原因同 spamdomains(测试钉的是本源理由串,HTML 体不落
-        到基类的 "HTML error page")。"""
-        for line in text.splitlines():
+        到基类的 "HTML error page")。入参 = 基类 #1865 A3 起的
+        ``FileLines`` 行序列(可重复迭代,super() 与覆写各读各的)。"""
+        for line in lines:
             line = line.strip()
             if line and not line.startswith("#") \
                     and normalize_domain(line) is not None:
-                return super().validate_content(text)
+                return super().validate_content(lines)
         return (f"{self.name}: no acceptable domain rows in response "
                 "(likely a 200-OK error page; existing data file kept)")
 
