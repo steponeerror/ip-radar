@@ -184,10 +184,10 @@ Exclusive contribution
 `Uniq_A = |A \ ⋃ other pool sources| / |A|` (Li et al. 2019) is the fraction of a
 candidate's own keys that no existing pool source answers on the target field —
 measured, not eyeballed, via `cd backend && python -m ipdb._eval --exclusive
-<feed-file> [--field f]` (N=300 candidate-side sample, stable seed,
+<feed-file> [--field f]` (full count first; sampling only when a full pass is impractical, then enough keys for a ±2-point margin at 95% confidence — about 1800–2400; stable seed,
 known-positive control, named covering sources — the two 2026-10-10 probe
 incidents are why the control and attribution live in code, not in discipline).
-Anchors: 5 = dead slot/thin axis OR Uniq ≥50% (floor: ≥300 sampleable keys;
+Anchors: 5 = dead slot/thin axis OR Uniq ≥50% (floor: ≥300 sampleable keys — a size floor, not a sample size;
 below the floor a niche feed caps at 3 with a dossier note — small-universe
 sources score via the axis anchor); 3 = Uniq ~25% or a 1-witness field's second
 vote; 1 = Uniq <10% on a saturated axis. Threat-axis clause: exclusivity scores

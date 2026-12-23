@@ -1,7 +1,7 @@
 """scripts/mem_ticket.py 单测(#1864,物化内存预算量具)。
 
 钉什么:
-- 超线清单 LIMITS 纪律:钉行数与精确值(全等)——加行、删行、调高、调低
+- 限额表 LIMITS 纪律:钉行数与精确值(全等)——加行、删行、调高、调低
   都会红;改动须带所有者裁决出处(加行、调高)或重量读数(调低、删行)。
   注意测试常数与 LIMITS 同批可改——最终把关靠评审,测试是绊线。
 - 预算解析顺序:env IP_RADAR_MEM_BUDGET_MB > LIMITS > --budget-mb > 500
@@ -44,7 +44,7 @@ _spec.loader.exec_module(mem_ticket)
 
 # 清单冻结基线(2026-12-23 所有者裁,rulings.md 第三轮 Q1,#1864):
 # 八行,口径 = 实测峰值(VmHWM,#1865 第②步合入后重测,pool-table-1868;
-# 上浮 5% 向上取整。新增越线源不许走这里——走 SOURCE-ADMISSION 准入;
+# 上浮 5% 向上取整。新增一行 = 所有者裁决一个新源进限额表(SOURCE-ADMISSION §1.7「合并前量内存」);
 # 存量源修好后把行删掉或调低(只许变小)。测试常数与 LIMITS 同批可改,
 # 改动须带裁决出处。
 _FROZEN_KEYS: frozenset[str] = frozenset({
@@ -64,7 +64,7 @@ _FROZEN_MAX: dict[str, int] = {
 
 
 def test_limits_no_new_rows():
-    """清单不许新增行:键集合必须是冻结基线的子集(存量源修好后删行时,
+    """限额表不许新增行(新源进表 = 所有者裁决,同批改这里的基线并带裁决出处):键集合必须是冻结基线的子集(存量源修好后删行时,
     这条仍绿,由行数那条和精确值那条负责变红)。"""
     assert set(mem_ticket.LIMITS) <= set(_FROZEN_KEYS)
 

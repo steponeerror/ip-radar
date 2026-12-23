@@ -197,7 +197,7 @@
 ## 治理
 
 - **sunset 门**:冻结/已死的 feed 不许再准入;数据内部时间戳检测。出处:tests/core/test_no_feodo_residue.py;详设(本机私有 docs):docs/superpowers/specs/2026-08-04-source-triage-and-sunset-gate-design.md
-- **独占率**(两词条 2026-10-31 合一,旧名见「改名对照」):一个候选源有多少内容是池内其他源都没有的。eval 实测面:候选 feed 采样键中,池内无任何指控的份额——候选自有增量的实测度量(协议:N=300 稳定 seed、阳性对照、归因到覆盖源、不吞异常;重叠类 REJECT 必须附此实测数,上游映射推断不得替代;动态孪生=unique_share)。discover 评审面:候选自有键中,池内无任何既有源在目标字段作答的比例 Uniq_A=|A\⋃其他源|/|A|(Li et al., "Reading the Tea Leaves", USENIX Sec'19),rubric 覆盖价值双锚之一(与轴新颖度取 max),≥300 可抽样键地板、niche 封顶 3、threat 轴独占不豁免 quality 闸(新键≠真阳性)。判例:malicious-ip(82.7%)/ziyadnz(44.7%)两连翻案(2026-10-18);2026-10-10 grill 五问;独占梯度反向于源间一致率——多源印证段=回声段,单源段=增量段。出处:backend/ipdb/_eval/exclusive.py(`python -m ipdb._eval --exclusive <feed> [--seed] [--json]`)、CONTEXT.md(源发现)、.pi/skills/discover-intel-sources/SKILL.md(rubric)
+- **独占率**(两词条 2026-10-31 合一,旧名见「改名对照」):一个候选源有多少内容是池内其他源都没有的。eval 实测面:候选 feed 采样键中,池内无任何指控的份额——候选自有增量的实测度量(协议:全量优先,算不动才抽样,抽样抽到 95% 置信误差 ≤ ±2 个点——约 1800–2400 个键,2026-12-23 所有者裁,量法见 doc/SOURCE-ADMISSION.md §1.7;稳定 seed、阳性对照、归因到覆盖源、不吞异常;重叠类 REJECT 必须附此实测数,上游映射推断不得替代;动态孪生=unique_share)。discover 评审面:候选自有键中,池内无任何既有源在目标字段作答的比例 Uniq_A=|A\⋃其他源|/|A|(Li et al., "Reading the Tea Leaves", USENIX Sec'19),rubric 覆盖价值双锚之一(与轴新颖度取 max),≥300 可抽样键地板、niche 封顶 3、threat 轴独占不豁免 quality 闸(新键≠真阳性)。判例:malicious-ip(82.7%)/ziyadnz(44.7%)两连翻案(2026-10-18);2026-10-10 grill 五问;独占梯度反向于源间一致率——多源印证段=回声段,单源段=增量段。出处:backend/ipdb/_eval/exclusive.py(`python -m ipdb._eval --exclusive <feed> [--seed] [--json]`)、CONTEXT.md(源发现)、.pi/skills/discover-intel-sources/SKILL.md(rubric)
 - **聚合器候选**:上游为多个池内已知出版的聚合列表的候选源;此类候选的映射直觉最不可靠(『出版方都有了』推不出回声),是独占率实测的强制适用域。接入时一律 `derived=True`(转载去重,与主源同现自动折叠)。出处:CONTEXT.md(源发现)、_logodds.py(DERIVED_SOURCES)
 
 ## 运营 agent(ops)
