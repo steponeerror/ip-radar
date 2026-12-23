@@ -22,6 +22,19 @@ See [the README](../README.md)'s API section for the key model.
 
 An optional Unbound resolver ships as a compose service under the `resolver` profile — off by default, no ports published, unreachable from the host. Enable steps and the version-upgrade note (the Alpine package pin turns red when upstream ships a new release): [the manual](../doc/MANUAL.md#optional-built-in-recursive-resolver-off-by-default).
 
+## Post-deploy verification (#1892)
+
+Every deploy ends with `scripts/verify_deploy.sh <domain> <expected-sha>` run on the server, read-only, one PASS/FAIL line per check, non-zero exit on any FAIL (exit 2 = usage error). It pins the 2026-12-23 incident face (a deploy subagent passed an explicit `-f` to compose, so `docker-compose.override.yml` was never loaded and the container lost `IP_RADAR_API_JWT_SECRET` — API keys answered 503 for 2h17m with no automated signal):
+
+1. compose config-files label lists **two** files (base + override; one = the override never loaded, the incident root cause);
+2. `IP_RADAR_API_JWT_SECRET` count inside the container = 1 (counted, never printed);
+3. `/api/version`'s `current` tail sha matches the expected deploy sha (argument);
+4. anonymous `/api/keys` answers 404 (management gate) — 503 means API keys are disabled and is a hard FAIL;
+5. `docker logs` traceback count = 0;
+6. container health = `healthy`.
+
+The health-round probe (ops `01-probe-summary.json` `api_keys` reading, surfaced in the round report's "这轮查了什么" and, on 503, in "要你看的事") keeps watching between deploys: anonymous `/api/keys` 404 = normal, 503 = disabled → flagged; anything else / unreachable is reported but never judged "disabled" (under-count, never over). `OPS_HEALTH_SITE_URL` overrides the probed site; the JWT count reads PID 1's environ count-only (the cron env deliberately unsets admin secrets, so the process env cannot see it).
+
 ## Container logging (#1626)
 
 The ipradar service rotates its json-file logs via compose (`50m` × `3`, see `docker-compose.yml`). The json-file driver has **no timestamp log-opt** — an earlier attempt (`timestamps: "true"`, merge 825c18696) was rejected by the daemon on the production host (`unknown log opt 'timestamps' for json-file log driver`) and was removed in the #1626 hotfix. To read logs with timestamps use `docker logs --timestamps` (RFC3339 prefix in the daemon's local timezone); application lines carry an in-line asctime in UTC — trust that for clock correlation. Deployment notes:

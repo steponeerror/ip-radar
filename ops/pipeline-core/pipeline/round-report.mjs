@@ -358,6 +358,9 @@ function healthToLookAt(dir) {
     // S-5:one_line 用 ||(steps.mjs 兜底是空串,?? 接不住 → 出「source: → 开新工单」)
     lines.push(`- 工单动作:${r.source ?? "?"}:${r.one_line || "?"} → ${outcome} ${r.item_id ?? "?"} — 06-itemize-manifest.json`);
   }
+  // #1892:API key 功能被关(/api/keys 503 = 2026-12-23 事故形态)要人当场看,进首段清单。
+  const ak = j(path.join(dir, "01-probe-summary.json"))?.api_keys;
+  if (ak?.disabled) lines.push("- API key 功能被关:匿名 /api/keys 回 503(JWT 密钥很可能没进容器,部署 override 丢失事故面)。 — 01-probe-summary.json");
   return lines;
 }
 
@@ -399,6 +402,17 @@ function healthWhatChecked(dir) {
       const old = rl.oldest_at ? `(最老登记 ${rl.oldest_at})` : "";
       // #1141 措辞:判法已改「连着失败或首败超 24 小时」(键名 over_24h 不动,工单裁决 3)
       lines.push(`- 哈希留档落后(连着失败或超过 24 小时):${rl.over_24h.join("、")}${old}。 — 01-probe-summary.json`);
+    }
+    // #1892:API key 功能探针行(缺席工件不写 = 宁少算;disabled 的详情在「要你看的事」)
+    const ak = p.api_keys;
+    if (ak?.disabled) {
+      const jc = ak.jwt_p1?.read_error ? "JWT 密钥计数读不了" : `容器 JWT 密钥计数 ${ak.jwt_p1?.count ?? "—"}`;
+      lines.push(`- API key 功能被关:匿名 /api/keys 回 503(${jc})。 — 01-probe-summary.json`);
+    } else if (ak && !ak.reachable) {
+      lines.push("- API key 探针没探到(站点不可达/超时),这轮不判关。 — 01-probe-summary.json");
+    } else if (ak) {
+      const jc = ak.jwt_p1?.read_error ? "JWT 密钥计数读不了" : `JWT 密钥计数 ${ak.jwt_p1?.count ?? "—"}`;
+      lines.push(`- API key 探针:匿名 /api/keys 回 ${ak.http_status ?? "—"}(404 = 管理门正常),${jc}。 — 01-probe-summary.json`);
     }
   }
   const a = j(path.join(dir, "08-anchor-sweep.json"));
