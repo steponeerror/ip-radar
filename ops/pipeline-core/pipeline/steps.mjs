@@ -973,8 +973,8 @@ export function modelItemComplete(def, ctx, item) {
 }
 
 // ── 发现轮四步(#207 T1;spec /tmp/discover-pipeline-spec.md T1 节;ADR 0010 六步骨架)──────────
-// SCAN:确定性候选宇宙快照(零模型零网络):两面=已接源注册表(backend/ipdb/_sources/*.py,下划线
-// 前缀=内部模块非源)+ NEEDS.md 缺口行(AGENTS.md:NEEDS=「想问而无槽」index;状态 open/候选=缺口)。
+// SCAN:确定性候选宇宙快照(零模型零网络):两面=已接源注册表(backend/ipdb/_sources/*.py
+// + sources.d/*.yaml 声明源,#1798 T2 评审 P1-1;下划线前缀=内部模块非源)+ NEEDS.md 缺口行(AGENTS.md:NEEDS=「想问而无槽」index;状态 open/候选=缺口)。
 // web 渠道=T3 #209 接线占位(留痕不炸轮)。证据永不灭失:registry 面指针=repo 相对模块路径,
 // needs 面=NEEDS.md 行锚——候选可原样回算。同 commit 重扫逐字节同(确定性,无网络无时钟入候选面)。
 const NEEDS_STATUS = ["open", "候选"]; // 缺口行状态闭集(已立项/已闭不入候选宇宙)
@@ -988,6 +988,17 @@ export function scanRegistryFace(repoRoot) {
   if (!fs.existsSync(dir)) return { rows: [], missing: `missing (${dir})` };
   const rows = fs.readdirSync(dir).filter((f) => f.endsWith(".py") && !f.startsWith("_")).sort()
     .map((f) => ({ name: f.replace(/\.py$/, ""), url: null, evidence_ptr: `backend/ipdb/_sources/${f}`, source_channel: "source_registry", status: "integrated" }));
+  // #1798 T2 批 1 评审 P1-1:sources.d/*.yaml 声明源也是已接注册表面(候选
+  // 宇宙少 10 条 = 同名候选被当新源)。声明名在 YAML 体里,evidence_ptr 写
+  // YAML 路径;与 Python 面合流后按源名排序(与后端注册表同律)。
+  const declDir = path.join(repoRoot, "backend", "ipdb", "sources.d");
+  if (fs.existsSync(declDir)) {
+    for (const f of fs.readdirSync(declDir).filter((f) => f.endsWith(".yaml")).sort()) {
+      const m = /^name:\s*(\S+)/m.exec(fs.readFileSync(path.join(declDir, f), "utf8"));
+      if (m) rows.push({ name: m[1], url: null, evidence_ptr: `backend/ipdb/sources.d/${f}`, source_channel: "source_registry", status: "integrated" });
+    }
+  }
+  rows.sort((a, b) => (a.name < b.name ? -1 : 1));
   return { rows, missing: null };
 }
 

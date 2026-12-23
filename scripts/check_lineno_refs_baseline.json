@@ -252,7 +252,6 @@
    "_registry.py:632": 1,
    "backend/ipdb/_sources/scanner_ranges.py:129": 1,
    "backend/ipdb/_sources/scanner_ranges.py:150-161": 1,
-   "cps_collected_iocs.py:29": 1,
    "malicious_ip.py:44": 1,
    "tasks/discover-round.mjs:16-24": 1,
    "verdict.py:2-10": 1,

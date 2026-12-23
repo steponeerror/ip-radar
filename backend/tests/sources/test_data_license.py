@@ -33,7 +33,13 @@ def _real_source_classes():
 
 def test_every_real_source_declares_data_license_and_attribution():
     classes = _real_source_classes()
-    # 防呆:发现器一旦找不到源(目录移动/谓词漂移)要红,不许静默过
+    # 防呆:发现器一旦找不到源(目录移动/谓词漂移)要红,不许静默过。
+    # #1798 T2 批 1:仓内 sources.d 声明也算已登记源,计入防呆分母。
+    import ipdb._declarations as _d
+    decl_classes = [(p.stem, _d._compile(doc, "repo", str(p)))
+                    for p, doc, _text, _errs in _d._scan_dir(_d.repo_decl_dir())
+                    if doc is not None and not _errs]
+    classes = classes + decl_classes
     assert len(classes) >= 90, f"unexpectedly few source classes: {len(classes)}"
     missing = []
     for stem, cls in classes:

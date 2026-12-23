@@ -70,8 +70,9 @@ export async function anchorSweepCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, tim
   }
 }
 // ── 源分类只读 CLI 单源(票 #1487;anchorSweepCli 同型先例)──────────────
-// 面向 backend/ipdb/_source_categories.py(纯导入列出 源名→分类,不实例化
-// 源、不读数据目录、不联网;分类表不得在 JS/清单手抄,2026-12-19 所有者裁)。
+// 面向 backend/ipdb/_source_categories.py(纯导入列出 源名→分类,不读数据目录、
+// 不联网;#1798 T2 起含 sources.d 声明源(会实例化声明实例),按源名排序;
+// 分类表不得在 JS/清单手抄,2026-12-19 所有者裁)。
 // 与 anchorSweepCli 同一套 OPS_EVAL_PY 桥,现有单测的 stub 桩方式照旧可用。
 // 永不抛:失败返 {ok:false}(ITEMIZE 降级全 other + 一行 warning,健康轮不因
 // 分类命令失败而失败——#1487 裁决原文「命令失败或输出为空:全部按 other」)。
