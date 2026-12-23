@@ -407,6 +407,53 @@ def test_materialize_real_gauge_default_interval_fast_command_passes(tmp_path):
 # ── #1859 票 C:键级重合(只报数)排进声明流程 ──
 
 
+def _overlap_invocations(log):
+    """从桩调用日志取 1b 探针的实参序列:桩逐行记 $@,-m 起头为一条调用,
+    下一条调用以 -m / -c / mem_ticket.py 路径起头。"""
+    calls, cur = [], None
+    for line in log.read_text().splitlines():
+        if cur is None and line == "-m":
+            cur = [line]
+        elif cur is not None:
+            if line in ("-m", "-c") or line.endswith("mem_ticket.py"):
+                calls.append(cur)
+                cur = [line] if line == "-m" else None
+            else:
+                cur.append(line)
+    if cur is not None:
+        calls.append(cur)
+    return [c for c in calls if "--keyed-overlap" in c]
+
+
+def test_materialize_keyed_overlap_arg_order(tmp_path):
+    """T-#1914:探针实参顺序必须是 --keyed-overlap <文件> --self-source <源名>。
+    --keyed-overlap 自己要紧跟 FEED_FILE(cli_config.py 的 argparse 定义);
+    旧顺序 --keyed-overlap --self-source <源名> <文件> 真跑必报
+    "error: argument --keyed-overlap: expected one argument"(#1859 C.2
+    演练断在 1b/3 的实证),桩测试只盖「调了这条命令」盖不住顺序,故对
+    整条命令行逐词断言把错误顺序当红例钉住。提示行(dry-run 与 1b 回显)
+    同序,直接对脚本源码钉。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0, r.stderr
+    invocations = _overlap_invocations(log)
+    assert len(invocations) == 1, log.read_text()
+    probe = invocations[0]
+    assert probe[:3] == ["-m", "ipdb._eval", "--keyed-overlap"]
+    feed = str(tmp_path / "data" / "cand.jsonl")
+    assert probe[3] == feed
+    assert probe[4:6] == ["--self-source", "cand"]
+    # 提示行(两处 echo)与实跑同序:先 --keyed-overlap 后 --self-source。
+    text = SCRIPT.read_text(encoding="utf-8")
+    for line in text.splitlines():
+        if "--keyed-overlap" in line and "--self-source" in line:
+            assert line.index("--keyed-overlap") < line.index("--self-source"), line
+
+
 def test_materialize_keyed_runs_keyed_overlap_probe(tmp_path):
     """T-C1:has_keys=true 且指针校验过 → 1b 步真跑 --keyed-overlap。"""
     out, ptr, count = _keyed_driver_out(tmp_path)

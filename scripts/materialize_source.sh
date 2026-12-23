@@ -251,16 +251,19 @@ fi
 OVERLAP_RC=0
 if [ "$DRY_RUN" = 1 ]; then
   echo "  [dry-run] 1b/3 键级重合(只报数,#1859 票 C): has_keys=true 且指针校验过才跑 → "
-  echo "            cd backend && IP_RADAR_DATA_DIR=$DATA_DIR $PY -m ipdb._eval --keyed-overlap --self-source $SOURCE $DATA_DIR/$FNAME"
+  echo "            cd backend && IP_RADAR_DATA_DIR=$DATA_DIR $PY -m ipdb._eval --keyed-overlap $DATA_DIR/$FNAME --self-source $SOURCE"
   echo "            (只报数不淘汰,读数由人判;退出码不是 0 = 没出数,跳过哨兵按探针 rc 退出)"
 elif [ "$HAS_KEYS" = "true" ] && [ "$KEY_PTR_RC" -eq 0 ]; then
   echo
   # --self-source 显式点名自身(review-1909 P2-4):探针默认按候选文件名
   # 词干认自身,filename≠源名的候选物化进池后读数会含自身、独占率读成 0;
   # 显式点名按「宁少算,回声不是印证」扣掉。不在池内时探针自己打提示行。
-  echo "==> 1b/3 键级重合(只报数): $PY -m ipdb._eval --keyed-overlap --self-source $SOURCE $DATA_DIR/$FNAME   # GATE_NOTE 口径,读数由人判"
+  echo "==> 1b/3 键级重合(只报数): $PY -m ipdb._eval --keyed-overlap $DATA_DIR/$FNAME --self-source $SOURCE   # GATE_NOTE 口径,读数由人判"
+  # #1914:--keyed-overlap 自要紧跟 FEED_FILE(cli_config.py argparse),
+  # 旧顺序 --keyed-overlap --self-source $SOURCE $FNAME 真跑报
+  # "expected one argument"(#1859 C.2 演练断在 1b/3 的实证)。
   ( cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" \
-      "$PY" -m ipdb._eval --keyed-overlap --self-source "$SOURCE" "$DATA_DIR/$FNAME" ) || OVERLAP_RC=$?
+      "$PY" -m ipdb._eval --keyed-overlap "$DATA_DIR/$FNAME" --self-source "$SOURCE" ) || OVERLAP_RC=$?
 fi
 
 # ── 2/3 生效性哨兵(spec §3.2「哨兵 20/20」;T9 CLI,geo_asn 标量轴=N/A,
