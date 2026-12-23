@@ -69,6 +69,8 @@ _ARGV_CASES: list[tuple[str, list[str]]] = [
     ("sentinel-cand", ["--sentinel", "cand"]),
     # 候选 feed 排他率探针(enqueue-issues / quality_contract.json 覆盖面)
     ("exclusive-feed", ["--exclusive", "/tmp/x/feed.txt"]),
+    ("exclusive-feed-sample-n-zero", ["--exclusive", "/tmp/x/feed.txt",
+                                      "--sample-n", "0"]),   # #1905 P1-1
     ("exclusive-feed-seed-json", ["--exclusive", "/tmp/x/feed.txt",
                                   "--seed", "7", "--json"]),
     # 条目重合探针 / 域名 / 网址 / 文件哈希的证据记分卡(#1012 E0/E1)
