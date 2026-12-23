@@ -30,8 +30,9 @@ from .. import _logodds as _lo
 from .._paths import data_dir as _data_dir
 from .._sources import _lmdb
 from .accusation import is_accusation
-from .exclusive import (CONTROL_MIN_HITS, DEFAULT_SEED, SAMPLE_N, ControlAbort,
-                        pick_sample, rate_margin_95)
+from .exclusive import (CONTROL_MIN_HITS, DEFAULT_SEED, METHOD_FULL,
+                        METHOD_SAMPLED, SAMPLE_N, ControlAbort,
+                        margin_for, pick_sample)
 
 KIND_ORDER = ("domain", "url", "md5", "sha1", "sha256", "sha512")
 
@@ -992,7 +993,9 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
         if kind in no_control or not kinds_keys.get(kind):
             continue
         feed_keys = list(kinds_keys[kind])
-        # IP 腿同走 §1.7 全量优先(exclusive.pick_sample 单一口径,#1886)
+        # 各键型(domain/url/哈希…)采样腿同走 §1.7 全量优先
+        # (exclusive.pick_sample 单一口径,#1886);IP 词在本探针里只计数、
+        # 归 --exclusive,不进本腿(#1905 评审 P2-2:旧注释误写「IP 腿」)
         sampled, method = pick_sample(sorted(feed_keys), seed, SAMPLE_N)
         exclusive_sampled = []
         coverage: dict = {}
@@ -1018,10 +1021,10 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
             "covered": len(sampled) - len(exclusive_sampled),
             "exclusive_rate": (len(exclusive_sampled) / len(sampled)
                                if sampled else None),
-            "exclusive_rate_margin": (
-                0.0 if method == "full"
-                else rate_margin_95(len(exclusive_sampled) / len(sampled),
-                                    len(sampled)) if sampled else 0.0),
+            "exclusive_rate_margin": margin_for(
+                method,
+                len(exclusive_sampled) / len(sampled) if sampled else 0.0,
+                len(sampled)),
             "exclusive_rate_full": (exclusive_full / len(feed_keys)
                                     if feed_keys else None),
             "coverage_sources": cov_sorted,
@@ -1193,7 +1196,7 @@ def overlap_text(res: dict) -> str:
     for kind, r in res["kinds"].items():
         rate = r["exclusive_rate"]
         # 口径标注(§1.7,#1886):全量无抽样误差;抽样带 95% 半宽
-        if r["method"] == "full":
+        if r["method"] == METHOD_FULL:
             note = "口径: 全量"
         else:
             note = (f"口径: 抽样 n={r['sampled']},"

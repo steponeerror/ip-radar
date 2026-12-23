@@ -791,7 +791,7 @@ def test_probe_skips_raw_recount(tmp_path, monkeypatch):
     assert r["kinds"]["domain"]["feed_keys"] == 10
 
 
-def test_probe_over_300_full_rate_exact(tmp_path):
+def test_probe_under_cap_full_rate_exact(tmp_path):
     """§1.7(#1886):350 键 ≤ 2401 → 全量逐点查池,sampled = feed_keys
     全量,exclusive_rate 与 exclusive_rate_full 同为精确值(300/350)。"""
     feed_keys = [f"feed{i}.example" for i in range(350)]
@@ -808,6 +808,27 @@ def test_probe_over_300_full_rate_exact(tmp_path):
     assert d["exclusive_rate"] == d["exclusive_rate_full"]
     assert d["exclusive_rate_margin"] == 0.0
     assert d["coverage_sources"] == {"BIG": 350 - d["exclusive"]}
+
+
+def test_probe_sampled_branch_above_cap(tmp_path):
+    """#1905 评审 P1-3:2500 键 > 2401 → 抽样分支(此前零测试):
+    method = sampled、sampled = 2401、0 < margin < 0.05,人读
+    overlap_text 带口「口径: 抽样 n=2401」与 95% ± 半宽。"""
+    feed_keys = [f"feed{i}.example" for i in range(2500)]
+    src = _make_src(tmp_path / "big", "BIG",
+                    [(k, _ev()) for k in feed_keys[:50]])
+    reg = _Reg([src])
+    feed = _feed_file(tmp_path / "bigf", feed_keys)
+    r = ke.run_overlap_probe(reg, feed, seed=7,
+                             control={"domain": feed_keys[:20]})
+    d = r["kinds"]["domain"]
+    assert (d["feed_keys"], d["sampled"]) == (2500, 2401)
+    assert d["method"] == "sampled"
+    assert 0.0 < d["exclusive_rate_margin"] < 0.05
+    assert d["exclusive_rate_full"] == pytest.approx(2450 / 2500)  # 全量腿照算
+    text = ke.overlap_text(r)
+    assert "口径: 抽样 n=2401" in text
+    assert "95% ±" in text
 
 
 def test_probe_sha512_no_control(tmp_path):

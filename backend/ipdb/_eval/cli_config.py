@@ -20,7 +20,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .exclusive import DEFAULT_SEED
+from .exclusive import DEFAULT_SEED, SAMPLE_N
 
 
 def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,旗标面唯一构建点
@@ -127,11 +127,13 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                         "阳性对照闸(binarydefense 前 20 bare IP 池命中 ≥18,否则 "
                         "exit 2)→ 全量优先(doc/SOURCE-ADMISSION.md §1.7):候选 ≤2401 键全量"
                         "逐点查池,超过才稳定 seed 抽 2401(95%% 置信误差 ≤ ±2 点的最坏情况"
-                        "样本数);独占 = 池内无任何"
+                        "样本数;候选远超 2401 时可 --sample-n 0 强制全量逐点,"
+                        "#1905 评审 P1-1);独占 = 池内无任何"
                         "指控 detail。只读装载(不动数据面)")
     p.add_argument("--keyed-overlap", metavar="FEED_FILE",
                    help="候选文件的条目重合探针(#1012):认出域名/网址/哈希,按类型对照闸+"
-                        "采样实测与带域名 / 网址 / 哈希的源池的重合与独占(只读证据索引,不跑融合,"
+                        "全量优先实测(§1.7,#1886)与带域名 / 网址 / 哈希的源池的重合与独占"
+                        "(只读证据索引,不跑融合,"
                         "IP 归 --exclusive)。只报数不设线,不写文件。默认排除候选自身"
                         "(已物化进池时会把自身算成覆盖方,#1449 判例);"
                         "--include-self 保留旧行为(#1539)。命名约定:候选文件词干须"
@@ -188,6 +190,10 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
                    help="oracle argv 占位符绑定(可重复,如 FEED_FILE=/tmp/"
                         "feed.txt;内置缺省 DATA_DIR/MANIFEST;未绑定占位"
                         "符 → 该腿无读数,不虚构)")
+    p.add_argument("--sample-n", type=int, default=SAMPLE_N,
+                   help="--exclusive 抽样帽(默认 2401 = 95%% ±2 点最坏情况样本数;"
+                        "0 = 全量逐点查池,候选远超 2401 时按 §1.7 第 1 条"
+                        "拿全量数,#1905 评审 P1-1)")
     p.add_argument("--seed", type=int, default=DEFAULT_SEED,
                    help="--exclusive/--matrix-scan 采样 seed(默认 20261018 = "
                         "翻案探针同口径;同 seed 逐字节可复现)")
@@ -258,6 +264,7 @@ class EvalConfig:
     contract_path: str | None
     contract_param: list[str] | None      # 可重复 K=V 原始串;拆分与报错信封留在 main if 链(动作级校验,非配置)
     seed: int                             # 缺省 = DEFAULT_SEED(只住 parser)
+    sample_n: int                         # --sample-n 抽样帽;0 = 全量(#1905 P1-1)
     run_seed: int | None
     json: bool                            # 名字 = dest(--json);字段名与模块名(import json)分属两个命名空间,本票不改
     keyed_verdict_worklist: bool          # --keyed-verdict-worklist(#1404 E4b)

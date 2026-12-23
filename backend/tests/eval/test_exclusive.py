@@ -19,7 +19,8 @@ import pytest
 from ipdb._eval.__main__ import main
 from ipdb._eval.exclusive import (DEFAULT_SEED, SAMPLE_N, ControlAbort,
                                   extract_feed_keys, flagged_sources,
-                                  pick_sample, rate_margin_95, run, sample_keys)
+                                  margin_for, pick_sample, rate_margin_95,
+                                  run, sample_keys)
 
 
 @pytest.fixture(autouse=True)
@@ -91,7 +92,7 @@ def test_sample_keys_same_seed_same_order():
 
 
 def test_sample_keys_caps_at_n():
-    uniq = [f"198.51.100.{i % 256}.{i // 256}" for i in range(SAMPLE_N + 100)]
+    uniq = [f"203.0.{i // 256}.{i % 256}" for i in range(SAMPLE_N + 100)]
     assert len(sample_keys(uniq, DEFAULT_SEED)) == SAMPLE_N
 
 
@@ -115,6 +116,44 @@ def test_rate_margin_95_worst_case_is_two_points():
     assert rate_margin_95(0.5, 0) == 0.0
 
 
+def test_rate_margin_95_floor_near_zero_or_one():
+    """#1905 评审 P2-3:比例靠近 0/1 时 Wald 项塌成 0,下限
+    1.96·√(0.25/n) 顶着,不印 ±0.0% 伪装零误差。"""
+    assert rate_margin_95(0.0, 2401) == pytest.approx(0.02, abs=1e-3)
+    assert rate_margin_95(1.0, 100) == pytest.approx(1.96 * 0.05)
+
+
+def test_margin_for_dispatch():
+    """#1905 评审 P2-5:半宽单一出口 —— full = 0,sampled 走
+    rate_margin_95,exclusive.run 与 keyed_evidence 共用。"""
+    assert margin_for("full", 0.5, 2401) == 0.0
+    assert margin_for("sampled", 0.5, 2401) == rate_margin_95(0.5, 2401)
+
+
+def test_run_sample_n_zero_forces_full(tmp_path):
+    """#1905 评审 P1-1:--sample-n 0 逃生 —— 候选远超 2401 也全量
+    逐点查池,margin = 0;缺省(2401)同 feed 仍是抽样口径。"""
+    ctrl = tmp_path / "bd.txt"
+    ctrl.write_text("\n".join(f"192.0.2.{i}" for i in range(1, 21)))
+    feed = tmp_path / "feed.txt"
+    feed.write_text("\n".join(f"203.0.{i // 256}.{i % 256}"
+                              for i in range(2500)))
+
+    def lookup(ip, asof=None):
+        if ip.startswith("192.0.2."):
+            return _payload(ip, ["binarydefense"])
+        tail = int(ip.rsplit(".", 1)[1])
+        return _payload(ip, ["x"] if tail % 2 else [])
+
+    res = run(feed, lookup, control_path=ctrl, seed=7, sample_n=0)
+    assert res["method"] == "full"
+    assert res["feed_unique_keys"] == res["sampled"] == 2500
+    assert res["exclusive_rate_margin"] == 0.0
+    assert res["exclusive_rate"] == pytest.approx(0.5)   # 逐键手算同值
+    default = run(feed, lookup, control_path=ctrl, seed=7)
+    assert default["method"] == "sampled"
+
+
 def test_cli_exclusive_smoke_json(monkeypatch, tmp_path, capsys):
     feed = _install_plane(monkeypatch, tmp_path, covered_control=True)
     main(["--exclusive", str(feed), "--json"])
@@ -130,6 +169,37 @@ def test_cli_exclusive_smoke_json(monkeypatch, tmp_path, capsys):
     assert res["exclusive_sample"] == ["203.0.113.0"]
     assert res["seed"] == DEFAULT_SEED
     assert res["control"]["hits"] == 20
+
+
+def test_cli_exclusive_sampled_line_and_sample_n_zero(monkeypatch, tmp_path, capsys):
+    """#1905 评审 P1-3/P1-1:人读 [sample]/[result] 行的抽样文案有断言
+    (此前只有 JSON 面);--sample-n 0 强制全量,同一行换「全量 2500」。"""
+    import ipdb._registry as reg
+    ctrl = tmp_path / "binarydefense_banlist.txt"
+    ctrl.write_text("\n".join(f"192.0.2.{i}" for i in range(1, 21)))
+    reg.install_sources([SimpleNamespace(name="binarydefense", _path=ctrl)])
+    monkeypatch.setattr(reg, "load_db", lambda: None)
+
+    def fake_lookup(ip, allowed_sources=None, *, asof=None):
+        srcs = (["binarydefense"] if ip.startswith("192.0.2.")
+                else (["cisa"] if int(ip.rsplit(".", 1)[1]) % 2 else []))
+        return _Result(_payload(ip, srcs))
+    monkeypatch.setattr(reg, "lookup", fake_lookup)
+    feed = tmp_path / "big.txt"
+    feed.write_text("\n".join(f"203.0.{i // 256}.{i % 256}"
+                              for i in range(2500)))
+
+    main(["--exclusive", str(feed)])
+    out = capsys.readouterr().out
+    assert "[sample] feed 2500 uniq → 抽样 2401" in out
+    assert "口径=sampled" in out
+    assert "± " in out                      # [result] 行抽样带半宽
+
+    main(["--exclusive", str(feed), "--sample-n", "0"])
+    out = capsys.readouterr().out
+    assert "[sample] feed 2500 uniq → 全量 2500" in out
+    assert "口径=full" in out
+    assert "± " not in out                  # 全量无半宽
 
 
 def test_cli_control_abort_json_exit2(monkeypatch, tmp_path, capsys):
