@@ -255,18 +255,10 @@ def decode_row(env, txn, key: bytes, value: bytes, tpl_db) -> tuple:
     不在逐行路径里;格式 1 行用不到,传 None 也行)。"""
     first = value[:1]
     if first == _FMT1_FIRST:
-        row = json.loads(value.decode("utf-8"))
-        if not isinstance(row, dict):
-            raise ValueError("strkeys row JSON is not an object")
-        canonical = row.get("k")
-        if canonical is None:
-            raise ValueError("strkeys row JSON missing 'k'")
+        canonical, row = _fmt1_parts(value)
         return canonical, row.get("e")
     if first == _FMT2_FIRST:
-        if len(value) < 5:
-            raise ValueError("truncated format-2 strkeys row")
-        tpl_id = struct.unpack_from(">I", value, 1)[0]
-        canonical = value[5:].decode("utf-8")
+        tpl_id, canonical = _fmt2_parts(value)
         if tpl_db is None:
             raise TemplateMissingError(
                 f"format-2 strkeys row but no templates sub-db (env {env.path()})")
@@ -275,6 +267,39 @@ def decode_row(env, txn, key: bytes, value: bytes, tpl_db) -> tuple:
             raise TemplateMissingError(
                 f"strkeys template {tpl_id} missing (env {env.path()})")
         return canonical, json.loads(raw_tpl.decode("utf-8"))
+    raise ValueError("unknown strkeys row format")
+
+
+def _fmt1_parts(value: bytes) -> tuple:
+    """格式 1 行值自带的部分:整行 JSON → (规范键, 整行 dict);证据 = row["e"]。
+    decode_row 与 decode_row_key 共用(#1889):格式 1 的三条检查只写这一份。"""
+    row = json.loads(value.decode("utf-8"))
+    if not isinstance(row, dict):
+        raise ValueError("strkeys row JSON is not an object")
+    canonical = row.get("k")
+    if canonical is None:
+        raise ValueError("strkeys row JSON missing 'k'")
+    return canonical, row
+
+
+def _fmt2_parts(value: bytes) -> tuple:
+    """格式 2 行值自带的部分:(模板号, 规范键)。证据不在行里,在 templates 子库。"""
+    if len(value) < 5:
+        raise ValueError("truncated format-2 strkeys row")
+    return struct.unpack_from(">I", value, 1)[0], value[5:].decode("utf-8")
+
+
+def decode_row_key(value: bytes) -> str:
+    """只解规范键(#1889):行值里自带什么就解什么,不碰 templates 子库、不解析
+    证据——收集名字(scan_canonical_keys)用不到证据。和 decode_row 相邻、共用
+    _fmt1_parts / _fmt2_parts:出格式 3 时两个函数各加一个分支,
+    test_strkeys_format2_read.py 钉住两者同答案。行值自己坏了(截断 / 非 UTF-8 /
+    缺 k / 未知首字节)照 decode_row 抛 ValueError;模板缺号在这里遇不到。"""
+    first = value[:1]
+    if first == _FMT1_FIRST:
+        return _fmt1_parts(value)[0]
+    if first == _FMT2_FIRST:
+        return _fmt2_parts(value)[1]
     raise ValueError("unknown strkeys row format")
 
 
