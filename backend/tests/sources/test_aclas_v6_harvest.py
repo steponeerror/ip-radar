@@ -42,31 +42,8 @@ def test_geolite_harvest_yields_v6(tmp_path, monkeypatch):
     assert "8.8.4.0/24" in got                      # v4 不回归
 
 
-# ── iptoasn:真文件直测 ──
-
-def test_iptoasn_v6_harvest(tmp_path):
-    from ipdb._sources.iptoasn import IPtoASNSource
-    src = IPtoASNSource(tmp_path)
-    (tmp_path / "ip-to-asn.tsv").write_text(
-        "1.0.0.0\t1.0.0.255\t13335\tAU\tCLOUDFLARENET\n"
-        "2001:200::\t2001:200:ffff:ffff:ffff:ffff:ffff:ffff\t2500\tJP\tWIDE Internet\n")
-    got = {c: ev for c, ev in src.harvest()}
-    assert "2001:200::/32" in got
-    assert got["2001:200::/32"].asn == 2500
-    assert got["2001:200::/32"].as_name == "WIDE Internet"
-    assert got["2001:200::/32"].country_code == "JP"
-    assert got["2001:200::/32"].ip_range == "2001:200::/32"
-    assert "1.0.0.0/24" in got                     # v4 不回归
-
-
-def test_iptoasn_mixed_family_row_skipped(tmp_path):
-    """start/end 跨族的畸形行按 brief 跳过,不 raise。"""
-    from ipdb._sources.iptoasn import IPtoASNSource
-    src = IPtoASNSource(tmp_path)
-    (tmp_path / "ip-to-asn.tsv").write_text(
-        "1.0.0.0\t2001:db8::ffff\t64512\tXX\tMIXED\n")
-    assert list(src.harvest()) == []
-
+# iptoasn 两测(v6 harvest / 跨族畸形行跳过)随 #1845 撤源出列;
+# 替身源 sapics_origin_asn 的同口径行为在其逐源测试里钉。
 
 # ── dataplane:pipe 格式真文件 ──
 
