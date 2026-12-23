@@ -46,8 +46,10 @@ contract, and the merge maps — read them alongside this skill when implementin
    - **Route B — Python source.** Only what the declaration vocabulary cannot
      express (the trigger list is the table's second row): custom download
      logic, row filtering, 1→many expansion, nested archives, multi-file
-     orchestration, non-trivial per-row classification, or domain / url / hash
-     rows. It is one Python file in `backend/ipdb/_sources/`. Drop it in, it's
+     orchestration, non-trivial per-row classification. Simple key rows —
+     one key per line, or a CSV with a key column — are expressible and stay
+     on Route A (see the 带证据索引的源 section below). It is one Python file
+     in `backend/ipdb/_sources/`. Drop it in, it's
      live — discovery needs no registry list, no decorator, no import. **But
      correct fusion/category behavior still needs in-file metadata
      declaration (category / reliability / authoritative_for, see Phase 3
@@ -61,8 +63,8 @@ contract, and the merge maps — read them alongside this skill when implementin
 
    | Question | If yes → | If no → |
    |---|---|---|
-   | Plain download (one unauthenticated GET) **and** a plain IP/CIDR list or a fixed-column CSV the `ip_list` / `csv` vocabulary can express? | **Route A** | next row |
-   | Anything the vocabulary cannot express — download needs custom logic (multi-endpoint, auth header / API key, gzip/ZIP unwrapping, state machine), reading local files, row filtering, 1→many expansion, per-row classification with a non-trivial mapping, domain / url / hash rows? | Route B | neither route fits: stop here (per-query APIs are out of scope, see item 3 below) |
+   | Plain download (one unauthenticated GET) **and** a plain IP/CIDR list, a fixed-column CSV, a one-key-per-line list (`ip_list` + `key_types`), or a CSV with a key column (`csv.keys`) the declaration vocabulary can express? | **Route A** | next row |
+   | Anything the vocabulary cannot express — download needs custom logic (multi-endpoint, auth header / API key, gzip/ZIP unwrapping, state machine), reading local files, row filtering, 1→many expansion, per-row classification with a non-trivial mapping, key rows beyond the two declarable shapes (a line recorded as both URL and host domain, algorithm verified per value, complex per-row classification)? | Route B | neither route fits: stop here (per-query APIs are out of scope, see item 3 below) |
    | Should the source join the public source count and the eval bench (owner decides admission)? | in-repo copy of either route, through a PR | data-directory copy, stays private |
 
    **Where the file lives is a separate decision from the route** (third
@@ -121,8 +123,11 @@ freshness gate, license gate and the CDN edge-share check are admission
 requirements for every source, declared or hand-written. The Phase 1 output
 fields that name class attributes (`parse_raw` / `parse_row` / `harvest`,
 `stale_days`, `reliability`, `key_types`) instead map to declaration fields
-(`parser` + `ip_list` / `csv`, `stale_days`, `reliability`); keyed-row sources
-(domain / url / hash lines) have NO declaration vocabulary yet — that is a
+(`parser` + `ip_list` / `csv` + `key_types` / `csv.keys`, `stale_days`,
+`reliability`): simple keyed rows — one key per line, or a CSV with a key
+column — go Route A (vocabulary in `backend/ipdb/sources.d/README.md`,
+section "带域名 / URL / 文件哈希行的声明"); key rows beyond those two shapes
+are still a
 Route B trigger. **Phase 1 ends with the route decision (the mental-model table): Route A leaves this phase straight for the Route A section and stops there; only Route B continues to Phase 2–4.**
 
 **准入判据以 `doc/SOURCE-ADMISSION.md` 为准(#1485,2026-12-21 所有者采纳):**硬门、许可四类口径、新鲜度门与清单静置硬线、条目取舍表、起始可靠度、贡献与成本门槛、观察期与转正的定稿规则都在那份文档;本技能写流程,文档写判据,冲突以文档为准(改文档走所有者裁决)。
@@ -140,7 +145,7 @@ API once) rather than guessing from docs.
 | Auth: none, API key, or licensed? | Sources read their **own** env var in `__init__` | `__init__` + `.env` |
 | Update cadence (hourly / daily / weekly)? | Sets staleness threshold | `stale_days` |
 | What fields does a row carry? | Drives `fields`, classification map, routing | class attrs + in-module `_MAP` declaration |
-| Key types: which of domain / url / hash does a row carry? | Keyed rows go to the evidence index (`has_keys` / `key_types` / `harvest_keys`, see the 带证据索引的源 section) | `key_types` class attr — subset of domain/url/hash in fixed order; IP-only candidates have no such declaration |
+| Key types: which of domain / url / hash does a row carry? | Keyed rows go to the evidence index (`has_keys` / `key_types` / `harvest_keys`, see the 带证据索引的源 section) | Route A: `key_types` + `csv.keys` (or a keyed `ip_list`). Route B: `key_types` class attr — subset of domain/url/hash in fixed order; IP-only candidates have no such declaration |
 | How trustworthy / authoritative is this feed? | Weight in fusion | `reliability` (a new source starts at 0.60; 0.5 only for the no-vote cases listed in `doc/SOURCE-ADMISSION.md` §1.4) |
 | License / attribution / rate limit / quota? | Compliance + quota handling (license gate below — mandatory) | `data_license` / `attribution` class attrs + module header evidence note |
 
@@ -157,7 +162,12 @@ If the feed fails this gate, STOP — do not implement; tell the user the feed a
 
 ### 数据里有域名 / URL / 文件哈希的行(带证据索引的源)
 
-普通的 IP 源到这里为止。如果源的数据里还有域名 / URL / 文件哈希的行,下面六件事是多做的,
+普通的 IP 源到这里为止。**先看能不能走 Route A**:一行一个键(`parser: ip_list`
++ `key_types`)和 CSV 一列是键(`csv.keys`)两种形状今天声明得出来,写法见
+`backend/ipdb/sources.d/README.md` 的「带域名 / URL / 文件哈希行的声明」一节,
+Route A 的第 2、5 步各有键的注意事项(第 1 步的草稿命令不认键列)。其余的(一行同时记 URL 和主机域名、
+按值长度核对算法、每行分类复杂)才走下面的 Python 路线。如果源的数据里还有
+域名 / URL / 文件哈希的行,下面六件事是多做的,
 逐项清单在 `references/keyed-source-checklist.md`,接之前照着勾。
 
 1. **研究阶段先把「类型」那一列的取值数出来。**拿真实样本,对声明类型的列去重计数,每个取值写上
@@ -186,7 +196,7 @@ If the feed fails this gate, STOP — do not implement; tell the user the feed a
 6. **验证阶段核对两项。**`scripts/materialize_source.sh` 已自动走 `rebuild_with_keys` 建证据索引,
    并断言 `<数据文件名>.strkeys.lmdb.ptr` 存在、打印 `ptr(keys)` 纪元与 `count(keys)` 行数;哨兵
    `--sentinel` 对同时产出 IP 行与域名 / URL / 文件哈希行的源,已同时抽 20 个 IP 与 20 个查询
-   对象回查。只带域名 / URL / 文件哈希、不带 IP 行的源,接入关今天评不了,PR 里写明并请所有者裁。地理类源(`category = "geo_asn"`,不指控任何地址)免接入关和语义矩阵闸,PR 正文书面写一行;建库、哨兵、覆盖率、独占率照旧(`doc/SOURCE-ADMISSION.md` §1.9)。
+   对象回查。只带域名 / URL / 文件哈希、不带 IP 行的源,接入关今天评不了,PR 里写明并请所有者裁;声明源的键级重合读数由物化脚本 `1b/3` 步自动跑(`--keyed-overlap`,只报数)。地理类源(`category = "geo_asn"`,不指控任何地址)免接入关和语义矩阵闸,PR 正文书面写一行;建库、哨兵、覆盖率、独占率照旧(`doc/SOURCE-ADMISSION.md` §1.9)。
 
 合入之后,除了测试与门,还有**五处要手工登记**——清单在 Phase 4 的「带证据索引的源:合入后五处」☐ 块,文件与函数都写在那一张表里(哪些会自动纳入也写在同一处)。漏一处,评估读数或文档门就静默缺一块。
 
@@ -249,7 +259,10 @@ conventions and fusion behavior of this skill apply unchanged.
    prints an annotated draft — it fills `delimiter`, `header`, `ip_column`
    and `sample.input` / `sample.expect`; every governance field stays a
    `# TODO(人填)` comment, so a draft saved as-is fails validation by design,
-   and it cannot infer column meanings or classification values. A pure
+   and it cannot infer column meanings or classification values; it does not
+   recognize key columns either — `key_types` and `csv.keys` are hand-written,
+   and key-row `expect` entries are hand-written (`--expect-for` exits 1 on
+   keyed drafts). A pure
    IP/CIDR list gets no draft at all: copy the annotated `ip_list` example
    from the README or manual §6 and hand-write `sample.expect`. Then fill
    the governance fields with the Phase 1 answers — `data_license` (closed
@@ -287,7 +300,10 @@ conventions and fusion behavior of this skill apply unchanged.
    `classification_type`, regenerate the expectation: `python -m
    ipdb._declarations --expect-for <draft-file>` recomputes `sample.expect`
    and prints only the `sample:` section (human comments kept); paste it
-   back, then re-run `--validate`.
+   back, then re-run `--validate`. Keyed declarations (`key_types` or
+   `csv.keys`) are an exception: `--expect-for` does not recompute key rows
+   today — it exits 1 and you hand-write the key-row entries (shapes in the
+   README section "带域名 / URL / 文件哈希行的声明").
 3. **Activate** (manual step ③): Sources page "Rescan" (or
    `POST /api/sources/rescan`; file watching does not exist) — the file shows
    "Added" in the result panel. Each file's outcome is its own: a file with
