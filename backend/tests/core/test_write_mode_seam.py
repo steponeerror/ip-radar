@@ -9,6 +9,15 @@ import inspect
 from pathlib import Path
 
 import pytest
+
+
+from ipdb._registry import sources as _decl_sources
+
+
+# #1798 T2 批 1:greensnow 迁 sources.d/greensnow.yaml(声明编译类),
+# 原类文件已删;类属性面与声明编译类同构,从注册表取编译类。
+GreensnowSource = type(next(s for s in _decl_sources()
+                            if s.name == "greensnow"))
 lmdb = pytest.importorskip("lmdb")
 
 
@@ -388,7 +397,6 @@ def test_selection_switch_via_greensnow(tmp_path, caplog):
     提交段无 compact 段),产物可查询。变异 M6(commit_dual_family 恒选
     legacy)红。"""
     import logging
-    from ipdb._sources.greensnow import GreensnowSource
 
     class _BatchedGreensnow(GreensnowSource):
         rebuild_write_mode = "batched"       # 临时翻属性,原类不动

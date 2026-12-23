@@ -1,0 +1,29 @@
+# knock_knock（#1798 T2 批 1:由 backend/ipdb/_sources/knock_knock.py 迁来,epoch_diff 逐字节一致;
+# 解析走 IpListSource 缺省 parse_raw,零改写）
+name: knock_knock
+description: "Knock-Knock honeypot attacker blocklist (month window)"
+url: https://knock-knock.net/static/ip-blocklist-month.txt
+filename: knock_knock.txt
+stale_days: 3
+category: threat
+reliability: 0.70
+provenance_tier: B
+publisher: knock_knock
+attribution:
+  name: "Knock-Knock honeypot"
+  url: https://knock-knock.net
+data_license: "unknown"
+fields: ["is_malicious"]
+classification_type: blacklist
+verdict: malicious
+refresh_period_h: 24
+honeypot_methodology: true
+infra_noise_filter: false
+cidr_rows: false
+parser: ip_list
+sample:
+  input: |
+    177.104.136.183
+    77.239.124.238
+    77.239.124.246
+  expect: ["177.104.136.183", "77.239.124.238", "77.239.124.246"]

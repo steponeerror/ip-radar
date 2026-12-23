@@ -1,0 +1,29 @@
+# siberkapan（#1798 T2 批 1:由 backend/ipdb/_sources/siberkapan.py 迁来,epoch_diff 逐字节一致;
+# 解析走 IpListSource 缺省 parse_raw,零改写）
+name: siberkapan
+description: "SiberKapan threat feed (honeypot + FortiGate/nginx sensors)"
+url: https://siberkapan.org/api/v1/list/txt
+filename: siberkapan.txt
+stale_days: 1
+category: threat
+reliability: 0.60
+provenance_tier: B
+publisher: siberkapan
+attribution:
+  name: "SiberKapan"
+  url: https://siberkapan.org
+data_license: "unknown"
+fields: ["is_malicious"]
+classification_type: blacklist
+verdict: malicious
+refresh_period_h: 24
+honeypot_methodology: true
+infra_noise_filter: false
+cidr_rows: false
+parser: ip_list
+sample:
+  input: |
+    103.179.240.227
+    203.160.9.182
+    222.127.152.103
+  expect: ["103.179.240.227", "203.160.9.182", "222.127.152.103"]

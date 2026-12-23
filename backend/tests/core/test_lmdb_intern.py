@@ -3,6 +3,15 @@ import traceback
 
 import orjson
 import pytest
+
+
+from ipdb._registry import sources as _decl_sources
+
+
+# #1798 T2 批 1:greensnow 迁 sources.d/greensnow.yaml(声明编译类),
+# 原类文件已删;类属性面与声明编译类同构,从注册表取编译类。
+GreensnowSource = type(next(s for s in _decl_sources()
+                            if s.name == "greensnow"))
 lmdb = pytest.importorskip("lmdb")
 
 def test_rebuild_interns_duplicate_payloads(tmp_path):
@@ -277,7 +286,6 @@ def test_drop_staging_narrow_deletes_only_temp_dirs(tmp_path, monkeypatch):
 def test_source_base_drop_staging_spans_both_families(tmp_path):
     """SourceBase.drop_staging 两族 base 各清一遍(v4 + v6),返回总数;
     车道经此公开方法清暂存,不得摸 source 私有名(返工裁决)。"""
-    from ipdb._sources.greensnow import GreensnowSource
     src = GreensnowSource(tmp_path)
     s4 = tmp_path / "greensnow.txt.lmdb.9.new.111"
     s6 = tmp_path / "greensnow.txt.v6.lmdb.4.new.222"

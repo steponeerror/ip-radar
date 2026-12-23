@@ -183,10 +183,12 @@ def test_explicit_off_still_opt_out(tmp_path):
 
 
 def test_reviewed_sources_declare_filter():
-    from ipdb._sources.ciarm import CiarmSource
-    from ipdb._sources.cps_collected_iocs import CpsCollectedIocsSource
+    from ipdb._registry import sources as _decl_sources
+
+
+    def _declared(name):
+        return type(next(s for s in _decl_sources() if s.name == name))
     from ipdb._sources.dataplane import DataplaneSource
-    from ipdb._sources.gorkemgun_sgb_blocklist import GorkemgunSgbBlocklistSource
     from ipdb._sources.myip_ms import MyipMsSource
     from ipdb._sources.nerd_medconf import NerdMedConfSource
     from ipdb._sources.otx import OtxSource
@@ -196,12 +198,16 @@ def test_reviewed_sources_declare_filter():
     from ipdb._sources.maltrail_mass_scanner import MaltrailMassScannerSource
     from ipdb._sources.ransomware_live import RansomwareLiveSource
     from ipdb._sources.offensive_agency import OffensiveAgencySource
-    for cls in (MyipMsSource, CpsCollectedIocsSource,
+    for cls in (MyipMsSource,
                 TweetFeedSource, DataplaneSource, ReportedIPSource,
-                GorkemgunSgbBlocklistSource, OtxSource, NerdMedConfSource,
-                VoipblSource, CiarmSource, MaltrailMassScannerSource,
+                OtxSource, NerdMedConfSource,
+                VoipblSource, MaltrailMassScannerSource,
                 RansomwareLiveSource, OffensiveAgencySource):
         assert cls.infra_noise_filter is True, cls.__name__
+    # #1798 T2 批 1:cps_collected_iocs / gorkemgun_sgb_blocklist / ciarm
+    # 迁 sources.d(声明编译类),同钉编译类。
+    for name in ("cps_collected_iocs", "gorkemgun_sgb_blocklist", "ciarm"):
+        assert _declared(name).infra_noise_filter is True, name
 
 
 def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):

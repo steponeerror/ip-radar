@@ -2,7 +2,6 @@ import pytest
 
 from ipdb._sources.threatfox import ThreatFoxSource
 from ipdb._sources.spamhaus import SpamhausSource
-from ipdb._sources.emerging_threats import EmergingThreatsSource
 from ipdb._sources.blocklist_de import BlocklistDeSource
 from ipdb._sources.tor_exits import TorExitSource
 from ipdb._sources.x4bnet_vpn import X4BNetVPNSource
@@ -16,7 +15,6 @@ DECLS = [
     (ThreatFoxSource, "c2-server", "malicious", 0.85),
     (OtxSource, "scanner", "malicious", 0.55),
     (SpamhausSource, "blacklist", "malicious", 0.90),
-    (EmergingThreatsSource, "blacklist", "malicious", 0.85),
     (BlocklistDeSource, "blacklist", "malicious", 0.65),
     # ip2proxy 已移出:ADR 0001(2026-10-12)全量资产弃权,类级不再声明
     # 指控章(缺席形状由 test_ip2proxy_proxytype 钉住;r=0.80 由
@@ -140,10 +138,10 @@ def test_reliability_floor_and_derived_flags():
     fill-in-place),此处钉镜像——attr 面与集合面不得再漂移。"""
     import ipdb._registry as reg
     import ipdb._logodds as lo
-    from ipdb._sources.greensnow import GreensnowSource
     for s in reg.sources():
         assert getattr(s, "reliability", 0.5) >= 0.5, f"{s.name} below r floor"
-    assert GreensnowSource.derived is True  # R1-F1:补齐 attr 面漂移
+    # #1798 T2 批 1:greensnow 迁声明,钉编译类(独立钉子在文件尾)。
+    assert _declared_cls("greensnow").derived is True
     derived = {s.name for s in reg.sources() if getattr(s, "derived", False)}
     assert derived == set(lo.DERIVED_SOURCES)
 
@@ -319,21 +317,15 @@ def test_cidr_rows_false_decls_pinned():
     后写 False;artex_ioc_feed 同票(漂移 6700 → 4418 键,刻意不收;
     #1528 评审 P1-1 冻结镜像重测复核:开 4445 / 关 4418,差 = 27 条
     cidr 行)。"""
-    from ipdb._sources.knock_knock import KnockKnockSource
     from ipdb._sources.mirage_feed import MirageFeedSource
     from ipdb._sources.abuseipdb import AbuseIPDBSource
-    from ipdb._sources.ciarm import CiarmSource
-    from ipdb._sources.greensnow import GreensnowSource
     from ipdb._sources.hookzof import HookzofSource
-    from ipdb._sources.siberkapan import SiberKapanSource
     from ipdb._sources.thespeedx import TheSpeedXSource
     from ipdb._sources.turris_greylist import TurrisGreylistSource
     from ipdb._sources.stopforumspam import StopForumSpamSource
     from ipdb._sources.reportedip import ReportedIPSource
     from ipdb._sources.proxyscrape import ProxyScrapeSource
     from ipdb._sources.bruteforce import BruteforceSource
-    from ipdb._sources.gorkemgun_sgb_blocklist import GorkemgunSgbBlocklistSource
-    from ipdb._sources.binarydefense import BinaryDefenseSource
     from ipdb._sources.danmeuk_tor import DanMeUkTorSource
     from ipdb._sources.tor_exits import TorExitSource
     from ipdb._sources.honeypot_fyi import HoneypotFyiSource
@@ -342,15 +334,20 @@ def test_cidr_rows_false_decls_pinned():
     from ipdb._sources.f3csystems import F3cSystemsSource
     from ipdb._sources.artex_ioc_feed import ArtexIocFeedSource
     false_sources = [
-        KnockKnockSource, MirageFeedSource, AbuseIPDBSource, CiarmSource,
-        GreensnowSource, HookzofSource, SiberKapanSource, TheSpeedXSource,
+        MirageFeedSource, AbuseIPDBSource,
+        HookzofSource, TheSpeedXSource,
         TurrisGreylistSource, StopForumSpamSource, ReportedIPSource,
-        ProxyScrapeSource, BruteforceSource, GorkemgunSgbBlocklistSource,
-        BinaryDefenseSource, DanMeUkTorSource, TorExitSource,
+        ProxyScrapeSource, BruteforceSource,
+        DanMeUkTorSource, TorExitSource,
         HoneypotFyiSource, SWThreatsSource, SWScannersSource,
         F3cSystemsSource, ArtexIocFeedSource]
     for cls in false_sources:
         assert cls.cidr_rows is False, cls.__name__
+    # #1798 T2 批 1:knock_knock / ciarm / greensnow / siberkapan /
+    # gorkemgun_sgb_blocklist / binarydefense 已迁声明,钉到编译类。
+    for name in ("knock_knock", "ciarm", "greensnow", "siberkapan",
+                 "gorkemgun_sgb_blocklist", "binarydefense"):
+        assert _declared_cls(name).cidr_rows is False, name
     # #1516:artex 指示符列显式声明单列 indicator(其余列是派生网段列)
     assert ArtexIocFeedSource.indicator_columns == ("indicator",)
     # #1528 评审 P3-2:缺省值两份字面量的等价钉——改一处漏一处时此处先红
@@ -373,3 +370,21 @@ def test_indicator_columns_decl_guard_rejects_bad_values():
                 "url": "https://example.invalid/x", "filename": "x.csv",
                 "fields": ("is_malicious",),
                 "indicator_columns": bad})
+
+# ── #1798 T2 批 1:迁 sources.d 的源,原类文件已删;类属性面钉在声明
+# 编译类上(注册表取),语义与原 Python 类逐字节一致(工单对拍)。
+
+def _declared_cls(name: str):
+    from ipdb._registry import sources as _reg_sources
+    return type(next(s for s in _reg_sources() if s.name == name))
+
+
+def test_emerging_threats_declared_source_decls_pinned():
+    cls = _declared_cls("emerging_threats")
+    assert cls.classification_type == "blacklist"
+    assert cls.verdict == "malicious"
+    assert cls.reliability >= 0.85
+
+
+def test_greensnow_declared_derived_flag():
+    assert _declared_cls("greensnow").derived is True  # R1-F1:补齐 attr 面漂移

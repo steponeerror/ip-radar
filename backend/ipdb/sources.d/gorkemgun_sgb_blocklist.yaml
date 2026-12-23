@@ -1,0 +1,27 @@
+# gorkemgun_sgb_blocklist（#1798 T2 批 1:由 backend/ipdb/_sources/gorkemgun_sgb_blocklist.py 迁来,epoch_diff 逐字节一致;
+# 解析走 IpListSource 缺省 parse_raw,零改写）
+name: gorkemgun_sgb_blocklist
+description: "gorkemgun/sgb-blocklist hourly mirror of T.C. Siber Guvenlik Baskanligi malicious address API"
+url: https://raw.githubusercontent.com/gorkemgun/sgb-blocklist/main/ipv4.txt
+filename: sgb_ipv4.txt
+stale_days: 1
+category: threat
+reliability: 0.60
+provenance_tier: B
+publisher: gorkemgun_sgb_blocklist
+attribution:
+  name: "gorkemgun/sgb-blocklist"
+  url: https://github.com/gorkemgun/sgb-blocklist
+data_license: "MIT"
+fields: ["is_malicious"]
+classification_type: blacklist
+verdict: malicious
+infra_noise_filter: true
+cidr_rows: false
+parser: ip_list
+sample:
+  input: |
+    1.12.37.113
+    1.12.231.91
+    1.13.102.222
+  expect: ["1.12.37.113", "1.12.231.91", "1.13.102.222"]

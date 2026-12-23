@@ -94,15 +94,38 @@ def _build_universe(d: Path, *, ipsum_rows: list[str],
     均显式 infra_noise_filter = False(#531)——缺陷须能到达门面,过滤车道是 #351 回放面)。
     落 raw → 实例化 → rebuild(提交 LMDB 家族 sidecar,manifest 真实形)。
     """
-    from .._sources.binarydefense import BinaryDefenseSource
+    # 夹具源注(#1798 T2 批 1):binarydefense 已迁 sources.d/binarydefense.yaml
+    # (声明编译类),eval 沙箱不依赖注册表发现,这里按原类属性形状就地
+    # 定义同形夹具(先例:incident_replay 的 ziyadnz→otx 换形,机制形状
+    # 不钉具体源名)。仍显式 infra_noise_filter = False(#531),缺陷须能
+    # 到达门面。
+    from .._sources._base import IpListSource
     from .._sources.ipsum import IPsumSource
+
+    class _BinaryDefenseLike(IpListSource):
+        name = "binarydefense"
+        data_license = "LicenseRef-BinaryDefense-Banlist-NC"
+        attribution = {"name": "Binary Defense",
+                       "url": "https://binarydefense.com/banlist.txt"}
+        category = "threat"
+        url = "https://binarydefense.com/banlist.txt"
+        filename = "binarydefense_banlist.txt"
+        fields = ("is_malicious",)
+        classification_type = "blacklist"
+        verdict = "malicious"
+        stale_days = 1
+        reliability = 0.65
+        authoritative_for = ()
+        honeypot_methodology = True
+        infra_noise_filter = False
+        cidr_rows = False
 
     d.mkdir(parents=True, exist_ok=True)
     (d / "ipsum.txt").write_text("\n".join(ipsum_rows) + "\n",
                                  encoding="utf-8")
     (d / "binarydefense_banlist.txt").write_text(
         "\n".join(bd_lines) + "\n", encoding="utf-8")
-    srcs = [IPsumSource(data_dir=d), BinaryDefenseSource(data_dir=d)]
+    srcs = [IPsumSource(data_dir=d), _BinaryDefenseLike(data_dir=d)]
     counts = {s.name: s.rebuild() for s in srcs}
     return srcs, counts
 

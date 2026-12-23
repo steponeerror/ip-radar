@@ -1,0 +1,27 @@
+# emerging_threats（#1798 T2 批 1:由 backend/ipdb/_sources/emerging_threats.py 迁来,epoch_diff 逐字节一致;
+# 解析走 IpListSource 缺省 parse_raw,零改写）
+name: emerging_threats
+description: "Emerging Threats firewall block-list"
+url: https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt
+filename: emerging-block-ips.txt
+stale_days: 1
+category: threat
+reliability: 0.85
+provenance_tier: A
+publisher: emerging_threats
+attribution:
+  name: "Emerging Threats (Proofpoint)"
+  url: https://rules.emergingthreats.net
+data_license: "BSD-3-Clause"
+fields: ["is_malicious"]
+classification_type: blacklist
+verdict: malicious
+republishes: [spamhaus]
+infra_noise_filter: false
+parser: ip_list
+sample:
+  input: |
+    162.243.103.246
+    178.62.3.223
+    27.133.154.218
+  expect: ["162.243.103.246", "178.62.3.223", "27.133.154.218"]

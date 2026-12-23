@@ -105,8 +105,31 @@ def replay_dns114_false_corroboration() -> dict:
     + infra_noise_filter=True 的聚合器(r 均 0.55),机制形状不变,
     防线钉的仍是「双聚合器互证」这个形状而非具体源名。
     """
-    from .._sources.cps_collected_iocs import CpsCollectedIocsSource
+    # 夹具源注(#1798 T2 批 1):cps_collected_iocs 已迁 sources.d/
+    # cps_collected_iocs.yaml(声明编译类),回放沙箱按原类属性形状就地
+    # 定义同形夹具(ziyadnz→otx 同款先例,机制形状不钉具体源名):
+    # derived=True + infra_noise_filter=True 的聚合器。
+    from .._sources._base import IpListSource
     from .._sources.otx import OtxSource
+
+    class _CpsCollectedIocsLike(IpListSource):
+        name = "cps_collected_iocs"
+        data_license = "MIT"
+        attribution = {"name": "CriticalPathSecurity",
+                       "url": "https://github.com/CriticalPathSecurity/"
+                              "Public-Intelligence-Feeds"}
+        category = "threat"
+        url = ("https://raw.githubusercontent.com/CriticalPathSecurity/"
+               "Public-Intelligence-Feeds/master/cps-collected-iocs.txt")
+        filename = "cps_collected_iocs.txt"
+        fields = ("is_malicious",)
+        classification_type = "blacklist"
+        verdict = "malicious"
+        stale_days = 7
+        reliability = 0.50
+        derived = True
+        authoritative_for = ()
+        infra_noise_filter = True
     fs = None                      # first_seen=None → 衰减系数 1.0,纯形状
     pool_alone = accuser_pool([(_INDEPENDENT, 0.80, fs)])
     pool_echo = accuser_pool(
@@ -124,7 +147,7 @@ def replay_dns114_false_corroboration() -> dict:
         (d / "cps_collected_iocs.txt").write_text(
             f"114.114.114.114\n{_CTRL}24\n", encoding="utf-8")
         os_ = OtxSource(data_dir=d)
-        cs = CpsCollectedIocsSource(data_dir=d)
+        cs = _CpsCollectedIocsLike(data_dir=d)
         nz, nc = os_.rebuild(), cs.rebuild()
         checks = [
             _chk("echo_cannot_form_at_load",

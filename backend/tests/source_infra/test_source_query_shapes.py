@@ -5,8 +5,14 @@ from ipdb._source_base import Source
 from ipdb._sources.firehol import FireholBlocklistSource
 from ipdb._sources.ip2proxy import IP2ProxySource
 from ipdb._sources.threatfox import ThreatFoxSource
-from ipdb._sources.emerging_threats import EmergingThreatsSource
 
+
+from ipdb._registry import sources as _decl_sources
+
+
+# #1798 T2 批 1:emerging_threats 迁 sources.d(声明编译类),注册表取。
+EmergingThreatsSource = type(next(s for s in _decl_sources()
+                                  if s.name == "emerging_threats"))
 
 EVIDENCE_SOURCES = [
     FireholBlocklistSource,
