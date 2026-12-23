@@ -550,3 +550,27 @@ def test_artex_known_infra_domain_recorded():
     from ipdb._sources import offensive_agency as mod
     src_text = inspect.getsource(mod)
     assert "artex.lol" in src_text
+
+
+def test_shrink_guard_no_full_read_of_old_file(tmp_path: Path):
+    """#1870:缩水守卫数旧文件行数逐行数,不再把旧文件整读进内存
+    (codelake_hashes #1821 同类先例)。旧文件垫到 10 MB 级,tracemalloc
+    峰值必须远小于文件体积——旧实现的 read_text().splitlines() 峰值 ≥
+    文件体积的 2 倍。守卫口径不变:同样触发拒收。"""
+    import tracemalloc
+
+    s = _small_thresholds(OffensiveAgencySource(data_dir=tmp_path))
+    pad = "x" * 41                            # 旧文件只需非空行可数,不需可解析
+    old_path = tmp_path / "offensive_agency.ndjson"
+    with open(old_path, "w", encoding="ascii") as f:
+        for _ in range(250_000):
+            f.write(pad + "\n")
+    assert old_path.stat().st_size > 8 * 1024 * 1024   # 前置:体积够大
+
+    body = "".join(l + "\n" for l in KEEP_ROWS[:3])
+    tracemalloc.start()
+    reason = s.validate_content(body.splitlines())
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert reason is not None and "shrink guard" in reason   # 口径不变
+    assert peak < 4 * 1024 * 1024   # 旧实现整读 ≥ 16 MB(文件 + splitlines 列表)
