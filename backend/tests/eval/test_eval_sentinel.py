@@ -18,9 +18,9 @@
 
 全部 fake/stub, 零网络零 DB。
 
-#1673 r3 门口径:采样类用例经 sample_face fixture 在两个采样面(旧
-正则面 / 解析器面 IP_RADAR_EVAL_PARSER_FACE=1)下各跑一遍 —— 开关
-打开不红,由门保障而非 skip。
+#1673 r3 门口径:采样类用例经 sample_face fixture 在两个采样面(缺省
+解析器面 / 旧正则面,显式关 IP_RADAR_EVAL_PARSER_FACE=0)下各跑一遍
+—— 两个面都不红,由门保障而非 skip。
 """
 import ipaddress
 
@@ -33,13 +33,14 @@ from ipdb._eval.sentinel import coverage_check, sentinel_probe
 @pytest.fixture(params=["regex", "parser"])
 def sample_face(request, monkeypatch):
     """采样面维度(#1673 r3):同一哨兵用例在两个采样面下都绿。
-    parser 参数经 PARSER_FACE_ENV 打开解析器面,regex 参数显式清掉
-    该变量(进程级带开关跑门时也能强制回旧面);monkeypatch 隔离,
+    parser 参数经 PARSER_FACE_ENV 打开解析器面,regex 参数显式关到
+    旧面(缺省已随 #1674 翻到解析器面,清掉变量回不了旧面);
+    monkeypatch 隔离,
     不污染其他用例。返回参数本身供按面条件断言。"""
     if request.param == "parser":
         monkeypatch.setenv("IP_RADAR_EVAL_PARSER_FACE", "1")
     else:
-        monkeypatch.delenv("IP_RADAR_EVAL_PARSER_FACE", raising=False)
+        monkeypatch.setenv("IP_RADAR_EVAL_PARSER_FACE", "0")
     return request.param
 
 
@@ -286,3 +287,19 @@ def test_sentinel_failed_reason_names_ingest_face_miss(tmp_path, sample_face):
         assert "infra-noise" not in res["reason"]
     else:
         assert "ingest-time infra-noise gate" in res["reason"]
+
+
+def test_sentinel_failed_reason_follows_default_face(monkeypatch, tmp_path):
+    """#1674 T6 翻缺省:不带开关 = 缺省解析器面,失败原因里不再列
+    「ingest-time infra-noise gate」;显式 `IP_RADAR_EVAL_PARSER_FACE=0`
+    = 旧面,原因里仍列。假源与 test_sentinel_failed_reason_names_ingest_face_miss
+    同款(纯 IP 行,lookup 全空)。"""
+    src = _make_source(tmp_path, "s1674", _ips("45.60.12.", 5))
+    monkeypatch.delenv("IP_RADAR_EVAL_PARSER_FACE", raising=False)
+    res = sentinel_probe(src, _lookup({}), n=5, seed=1)
+    assert res["pass"] is False and res["status"] == "FAILED"
+    assert "ingest-time infra-noise gate" not in res["reason"]
+    monkeypatch.setenv("IP_RADAR_EVAL_PARSER_FACE", "0")
+    res2 = sentinel_probe(src, _lookup({}), n=5, seed=1)
+    assert res2["pass"] is False and res2["status"] == "FAILED"
+    assert "ingest-time infra-noise gate" in res2["reason"]

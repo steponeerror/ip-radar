@@ -1,8 +1,8 @@
 # backend/tests/eval/test_eval_parser_face.py
 """#1673(design-1506 §5.2/§9 T5):采样面切 member_networks() 解析器面的
-证红用例。逐条证旧正则面抓错(parser_face=False)、解析器面绿
-(parser_face=True);T6(#1674)翻缺省属 PR-C,本文件只按面参数
-两态钉行为。行过滤 / 阈值过滤 / 地址写法 / 网段行 / URL 路径假象 /
+证红用例。逐条证旧正则面抓错(parser_face=False / 环境开关
+IP_RADAR_EVAL_PARSER_FACE=0)、解析器面绿(parser_face=True / 缺省,
+#1674 T6 已翻缺省,本文件含缺省态钉行为的用例)。行过滤 / 阈值过滤 / 地址写法 / 网段行 / URL 路径假象 /
 键集快照同源一致。假源自带 member_networks()(T2 已落的契约面)。"""
 import ipaddress
 import random
@@ -133,27 +133,36 @@ def test_keyset_snapshot_same_source_agrees_with_sampling(tmp_path):
     assert set(ks) == set(sampled) == {"1.2.3.4", "5.6.7.8", "9.9.9.9"}
 
 
-def test_keysets_default_face_unchanged(monkeypatch, tmp_path):
-    monkeypatch.delenv(PARSER_FACE_ENV, raising=False)  # 钉缺省关(门可能带 env=1)
-    """开关缺省关:keysets._source_ips 旧面行为逐字不变(月轮键集快照
-    零变化);url 行主机按旧正则口径仍进键集(与解析器面不同,是过渡期
-    已知的两套口径,T6 翻缺省后收敛;PR-C #1674 翻缺省时改钉回退开关)。"""
+def test_keysets_default_face_flipped(monkeypatch, tmp_path):
+    monkeypatch.delenv(PARSER_FACE_ENV, raising=False)  # 钉新缺省(门可能带 env)
+    """开关缺省已翻(#1674 T6):不带变量 = 解析器面,url 行主机不进
+    键集;显式 `0` / `false` = 旧面,url 主机按旧正则口径进键集;显式
+    `1` = 解析器面(与缺省同)。"""
     raw = tmp_path / "feed.txt"
     raw.write_text("1.2.3.4\nhttp://5.6.7.8/payload.bin\n001.2.3.4\n")
     src = _FakeNetSource("ksdef", raw, ["1.2.3.4/32"])
+    assert _source_ips(src) == _source_ips(src, parser_face=True)
+    assert set(_source_ips(src)) == {"1.2.3.4"}
+    monkeypatch.setenv(PARSER_FACE_ENV, "0")
     assert _source_ips(src) == _source_ips(src, parser_face=False)
-    assert set(_source_ips(src)) == {"1.2.3.4", "5.6.7.8"}   # 001.2.3.4 非法丢弃
-    assert "5.6.7.8" not in _source_ips(src, parser_face=True)
+    assert set(_source_ips(src)) == {"1.2.3.4", "5.6.7.8"}  # 001.2.3.4 非法丢弃
+    monkeypatch.setenv(PARSER_FACE_ENV, "false")
+    assert set(_source_ips(src)) == {"1.2.3.4", "5.6.7.8"}
+    monkeypatch.setenv(PARSER_FACE_ENV, "1")
+    assert set(_source_ips(src)) == {"1.2.3.4"}
 
 
 def test_parser_face_switch_resolution(monkeypatch, tmp_path):
-    """开关解析(#1673):显式参数 > 环境变量 > 缺省关(翻缺省属 T6
-    PR-C #1674;显式关值 0/false 也随翻缺省一并加)。"""
+    """开关解析(#1674 T6 翻缺省后):显式参数 > 环境变量 > 缺省
+    解析器面;环境变量 `0` / `false`(大小写、首尾空白不敏感)= 旧面;
+    `1` / `true` = 解析器面;其他值(如写错的 `off`)走缺省解析器面
+    ——与翻缺省前「写错的值也走缺省」镜像,不另加严格校验(design-1674
+    §3 步骤 1;月报写明本轮实际用的面)。"""
     raw = tmp_path / "feed.txt"
     raw.write_text("1.2.3.4\n9.9.9.9\n")
     src = _FakeNetSource("switch", raw, ["1.2.3.4/32"])
     monkeypatch.delenv(PARSER_FACE_ENV, raising=False)
-    assert parser_face_enabled() is False
+    assert parser_face_enabled() is True
     assert parser_face_enabled(False) is False
     assert parser_face_enabled(True) is True
     monkeypatch.setenv(PARSER_FACE_ENV, "1")
@@ -165,8 +174,13 @@ def test_parser_face_switch_resolution(monkeypatch, tmp_path):
     # 显式参数 False 压回旧面
     assert sample_source_ips(src, n=10, rng=random.Random(0),
                              parser_face=False) == ["1.2.3.4", "9.9.9.9"]
-    monkeypatch.delenv(PARSER_FACE_ENV, raising=False)
-    assert "9.9.9.9" in sample_source_ips(src, n=10, rng=random.Random(0))
+    for off_value in ("0", "false", " FALSE "):
+        monkeypatch.setenv(PARSER_FACE_ENV, off_value)
+        assert parser_face_enabled() is False, off_value
+        assert "9.9.9.9" in sample_source_ips(src, n=10, rng=random.Random(0))
+    monkeypatch.setenv(PARSER_FACE_ENV, "off")     # 写错的值走缺省(解析器面)
+    assert parser_face_enabled() is True
+    assert sample_source_ips(src, n=10, rng=random.Random(0)) == ["1.2.3.4"]
     monkeypatch.setenv(PARSER_FACE_ENV, "true")
     assert sample_source_ips(src, n=10, rng=random.Random(0)) == ["1.2.3.4"]
 

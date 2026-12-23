@@ -316,20 +316,22 @@ def _ips_from_tokens(tokens, stats,
     return valid
 
 
-# #1673(design-1506 §5.2 T5):采样面切换开关。缺省旧面(正则面,行为
-# 零变化);新面 = 解析器面(member_networks(),T2 落地的行路径 / CSV
-# 行路径;harvest 源待 T3、自写 rebuild 源待 T4)。显式参数优先于环境
-# 变量;环境变量值 "1"/"true"(大小写不敏感)开新面。T6 才把缺省
-# 翻到新面(design §5.3 迁移步骤)。
+# #1673(design-1506 §5.2 T5):采样面切换开关;#1674 T6(design-1674
+# §3 步骤 1;所有者 2026-12-21 裁「T6 做,翻缺省放最后」)缺省翻到解析
+# 器面。显式参数 > 环境变量 > 缺省;环境变量值 "0"/"false"(大小写、
+# 首尾空白不敏感)= 旧面,"1"/"true" = 解析器面;其他值(比如写错的
+# "off")走缺省 —— 这是翻缺省前行为的镜像(今天写错的值也走缺省),
+# 不另加严格校验;月报「采样面口径」节如实写出本轮用的面,写错值能
+# 从月报看出来。
 PARSER_FACE_ENV = "IP_RADAR_EVAL_PARSER_FACE"
 
 
 def parser_face_enabled(explicit: bool | None = None) -> bool:
-    """解析器面是否开启(#1673):显式参数 > 环境变量 PARSER_FACE_ENV >
-    缺省关(旧面)。"""
+    """解析器面是否开启(#1674 T6 翻缺省):显式参数 > 环境变量
+    PARSER_FACE_ENV > 缺省开(解析器面);"0"/"false" = 旧面。"""
     if explicit is not None:
         return explicit
-    return os.environ.get(PARSER_FACE_ENV, "").strip().lower() in ("1", "true")
+    return os.environ.get(PARSER_FACE_ENV, "").strip().lower() not in ("0", "false")
 
 
 def member_probe_ips(source, family: str = "4") -> list[str]:
@@ -361,8 +363,8 @@ def _fulltext_source_ips(source) -> list[str]:
     """全文正则面键集(#1673:原 keysets._source_ips 旧读法逐字上收,
     删掉 keysets 侧的第二份读法):_source_raw_text 拼接全文 → _IP_RE 抽
     token → 剥掩码 → 四段点分 → ip_address 校验(非法丢弃,#949 票 4
-    同律)→ 去重排序。T5 过渡期 keysets._source_ips 缺省仍走本面(开关
-    缺省旧面,月轮键集快照行为零变化);T7 删旧面时随 _IP_RE 一并退役。
+    同律)→ 去重排序。#1674 T6 起本面为显式旧面分支:`IP_RADAR_EVAL_PARSER_FACE=0`
+    或 parser_face=False 才走;T7 删旧面时随 _IP_RE 一并退役。
     """
     import ipaddress
     text = _source_raw_text(source)

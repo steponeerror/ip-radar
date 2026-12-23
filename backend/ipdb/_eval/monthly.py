@@ -642,13 +642,13 @@ def render_face_note(compare_doc: dict | None) -> list[str]:
     缺读数不静默省略(同 same_start 节同律)。"""
     from .corpus import parser_face_enabled
     # 面名随开关派生(评审-1761 P2-6:不钉「缺省仍未翻」这类时点陈述,
-    # 翻缺省提交落地后本节文案不假;显式关与缺省关同写法,值如实)
-    face = ("解析器面(member_networks;IP_RADAR_EVAL_PARSER_FACE=1)"
+    # 缺省已随 #1674 翻到解析器面;显式关写法,值如实)
+    face = ("解析器面(member_networks;#1674 起为缺省;回旧面设 IP_RADAR_EVAL_PARSER_FACE=0)"
             if parser_face_enabled()
-            else "旧面(正则全文;IP_RADAR_EVAL_PARSER_FACE=0)")
+            else "旧面(正则全文;IP_RADAR_EVAL_PARSER_FACE=0 显式关)")
     header = "## 采样面口径(#1674)"
     lines = [header, "",
-             f"- 本轮采样面: {face}(翻缺省待所有者看过同月对照后单独裁)"]
+             f"- 本轮采样面: {face}"]
     if compare_doc is None:
         lines.append("- 本轮无双面对照件(月轮壳 FACE_COMPARE=1 才产出;"
                      "eval_dir()/compare/<run_id>/face-compare/)——长记忆"
