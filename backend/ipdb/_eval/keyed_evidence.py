@@ -178,7 +178,9 @@ def scan_keyset(base: Path, epoch: int):
     (_strkeys.py 头注释),建了反查子库的纪元主库多一条 b"revindex"
     登记记录 —— 先滤非行记录再数行,绝不用 env.stat()["entries"] 当行数。
     env 走 _lmdb.open_env_read(仓里唯一只读打开入口;按路径复用,不许
-    close,不许自己 lmdb.open,坑 8)。"""
+    close,不许自己 lmdb.open,坑 8)。行值解码走 _strkeys.decode_row
+    (K1 唯一出处;惰性导入防环)。"""
+    from .. import _strkeys
     for _attempt in range(3):
         cur_ptr = _lmdb.read_ptr(base)
         if cur_ptr is None:
@@ -195,12 +197,12 @@ def scan_keyset(base: Path, epoch: int):
             agg: dict = {}
             index_rows = bad = 0
             with env.begin() as txn:
+                tpl_db = _strkeys._templates_db(env, txn)  # 每事务一次(#1883 P2-3)
                 for k, v in txn.cursor():
                     if len(k) != 37 or k[32:33] != b"\x00":
                         continue     # revindex 登记记录等非行记录
                     try:
-                        obj = json.loads(v)
-                        canonical = obj["k"]
+                        canonical, ev = _strkeys.decode_row(env, txn, k, v, tpl_db)
                     except Exception:
                         bad += 1
                         continue
@@ -208,7 +210,6 @@ def scan_keyset(base: Path, epoch: int):
                         bad += 1
                         continue
                     index_rows += 1
-                    ev = obj.get("e")
                     if not isinstance(ev, dict):
                         ev = {}
                     a = agg.get(canonical)

@@ -38,6 +38,7 @@ from ipdb._registry import (
 from ipdb._scheduler import RefreshScheduler
 from ipdb._source_base import Source
 from ipdb._sources._lmdb import ptr_path
+from ipdb import _strkeys
 from ipdb._strkeys import keys_base, rebuild_with_keys
 
 
@@ -272,6 +273,49 @@ def test_stale_keys_ptr_older_than_raw_triggers_rebuild(
         main._startup_warm()
     assert captured == [[src.name]]
     assert "stale_ptr" in caplog.text
+
+
+# ── 2b. 必测②b(ADR 0031):键库自己的代码代戳 .rev 缺失/不等 ────────
+
+def test_stale_keys_rev_triggers_rebuild(tmp_path):
+    """键库代戳第三腿:.rev 缺失 / 不等 KEYS_FORMAT_REV → "stale_rev";
+    相等 → None(排程与暖启动两个入口都会因此排后台重建)。"""
+    src = _KeyedSource(tmp_path)
+    rebuild_with_keys(src)
+    assert keys_rebuild_reason(src) is None          # 刚提交,戳 == 现行
+    rev = tmp_path / "keyedsrc.csv.strkeys.lmdb.rev"
+    assert rev.read_text().strip() == str(_strkeys.KEYS_FORMAT_REV)
+    # 缺失(存量库形态:部署后第一次启动)
+    rev.unlink()
+    assert keys_rebuild_reason(src) == "stale_rev"
+    assert keys_need_rebuild_of(src) is True
+    assert _needs_rebuild_of(src) is False
+    # 不等
+    rebuild_with_keys(src)
+    rev.write_text(str(_strkeys.KEYS_FORMAT_REV + 1) + "\n")
+    assert keys_rebuild_reason(src) == "stale_rev"
+    # 相等恢复 None
+    rev.write_text(str(_strkeys.KEYS_FORMAT_REV) + "\n")
+    assert keys_rebuild_reason(src) is None
+
+
+def test_stale_keys_rev_triggers_scheduler_and_warm(
+        tmp_path, monkeypatch, caplog):
+    """stale_rev 走与 missing_ptr / stale_ptr 同一排程与暖启动入口。"""
+    src = _KeyedSource(tmp_path)
+    rebuild_with_keys(src)
+    (tmp_path / "keyedsrc.csv.strkeys.lmdb.rev").unlink()
+    NOW = time.time()
+    sch, mgr = _make_sched([src])
+    with caplog.at_level(logging.INFO):
+        sch.scan(now=NOW)
+    assert mgr.lanes == [True]
+    assert "stale_rev" in caplog.text
+    main, captured = _install_and_patch_warm(monkeypatch, [src])
+    with caplog.at_level(logging.INFO):
+        main._startup_warm()
+    assert captured == [[src.name]]
+    assert "stale_rev" in caplog.text
 
 
 # ── 3. 必测③:半截暂存目录不算信号 ────────────────────────────────

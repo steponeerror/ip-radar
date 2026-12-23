@@ -50,6 +50,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_SEED = 20261128          # 固定 seed:同镜像重跑抽到同一组地址(可复现)
+# 主库里的命名子库登记键(T1866-b:templates = ADR 0031 格式 2 键库的
+# 模板子库,与 payloads / revindex 同法排除;.count 对账不算它们)。
+NON_ROW_KEYS = (b"payloads", b"revindex", b"templates")
 
 import lmdb  # noqa: E402  (backend venv;用法行见模块 docstring)
 
@@ -144,7 +147,11 @@ def check_envs(data_dir: Path) -> tuple[list[dict], list[str]]:
                 with env.begin() as txn:
                     cur = txn.cursor()
                     for k, _ in cur:
-                        if k != b"payloads" and k != b"revindex":
+                        # templates 登记键(ADR 0031 格式 2 键库的子库,
+                        # 键字面 b"templates")与 payloads / revindex 同法排除;
+                        # 引用常量 NON_ROW_KEYS(#1883 评审 P2-2:行内字面
+                        # 元组是死常量,名单漏掉 templates 时变异不红)
+                        if k not in NON_ROW_KEYS:
                             n_keys += 1
         finally:
             env.close()
