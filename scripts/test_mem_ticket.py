@@ -42,17 +42,42 @@ _spec = importlib.util.spec_from_file_location("mem_ticket", SCRIPT)
 mem_ticket = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mem_ticket)
 
-# 清单冻结基线(#1864 落地时的初版 = facts-anon-survey 的两行)。新增越线
-# 源不许走这里——走 SOURCE-ADMISSION 准入;存量源修好后把行删掉或调低
-# (只许变小)。
-_FROZEN_KEYS: frozenset[str] = frozenset({"phishdestroy", "phishing_database"})
-_FROZEN_MAX: dict[str, int] = {"phishdestroy": 1290, "phishing_database": 1175}
+# 清单冻结基线(2026-12-23 所有者裁,rulings.md 第三轮 Q1,#1864):
+# 七行,口径 = 实测峰值(VmHWM,#1865 第②步合入后重测,pool-table-1868)
+# 上浮 5% 向上取整。新增越线源不许走这里——走 SOURCE-ADMISSION 准入;
+# 存量源修好后把行删掉或调低(只许变小)。测试常数与 LIMITS 同批可改,
+# 改动须带裁决出处。
+_FROZEN_KEYS: frozenset[str] = frozenset({
+    "dbip_city", "phishdestroy", "phishing_database", "smet_nrd",
+    "iptoasn", "geolite_city", "urlhaus",
+})
+_FROZEN_MAX: dict[str, int] = {
+    "dbip_city": 1554,
+    "phishdestroy": 1344,
+    "phishing_database": 1305,
+    "smet_nrd": 1294,
+    "iptoasn": 1022,
+    "geolite_city": 842,
+    "urlhaus": 548,
+}
 
 
 def test_limits_no_new_rows():
     """清单不许新增行:键集合必须是冻结基线的子集(删行放行,#1868 P2-6:
     存量源修好后把行删掉是文件头注明文允许的,集合相等判会误红)。"""
     assert set(mem_ticket.LIMITS) <= set(_FROZEN_KEYS)
+
+
+def test_limits_row_count():
+    """钉行数:当前口径正好七行(rulings 第三轮 Q1,#1864);加 rir_org
+    等第八行须同批改这里的基线并带裁决出处。"""
+    assert len(mem_ticket.LIMITS) == len(_FROZEN_KEYS)
+
+
+def test_limits_exact_values():
+    """钉当前口径下的精确值(VmHWM × 1.05 向上取整),漂一即红——清单是
+    治理面,任何变动都该被测试看见、走评审。"""
+    assert mem_ticket.LIMITS == _FROZEN_MAX
 
 
 def test_limits_values_may_only_shrink():

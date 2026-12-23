@@ -40,7 +40,7 @@
 - **Geo and ASN** — country, city, autonomous system (ASN), and the organization registered with the RIR; China's ISP classification (incl. HK/MO/TW) is recognized too.
 - **Proxy · VPN · Tor · cloud, spotted at a glance** — live-checked proxy lists, VPN ranges (incl. NordVPN), Tor exits, three CDNs' edges (Cloudflare, Fastly, CloudFront), and eight cloud publishers' hosting ranges, all labeled; known infra also shows its service identity (8.8.8.8 → DNS · Google Public DNS).
 - **IPv6 lookups too** — bare addresses and small CIDRs resolve directly; threat lists whose upstream has no v6 data say so honestly.
-- **One container, the whole stack** — all but the 9 keyed sources need zero keys and build themselves on first start; concurrency bends to host RAM, refreshes are staggered per source, and every source has a 500 MB materialization memory budget; offline builds over the line are rejected. Light/dark themes are one click apart.
+- **One container, the whole stack** — all but the 9 keyed sources need zero keys and build themselves on first start; concurrency bends to host RAM, refreshes are staggered per source, and every source has a 500 MB materialization memory budget; offline builds over the line are rejected, and legacy over-line sources each carry their own line and are rejected only past it. Light/dark themes are one click apart.
 
 ## Quick start
 

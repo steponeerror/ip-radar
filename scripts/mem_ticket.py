@@ -58,13 +58,10 @@ IP_RADAR_MEM_BUDGET_MB 环境变量 > 超线清单 LIMITS(存量越线源,治理
 见下)> --budget-mb(源类属性 mem_budget_mb 透传)> 500(缺省)。预算
 0 = 关闸(全池普查对越线存量源量读数用,不判红)。
 
-超线清单 LIMITS:存量越线源的显式上限(初值 = 匿名页轮读数向上取整,
-facts-anon-survey 2026-12-22;注释带票号 #1864)。现读高于这两行
-(phishdestroy / phishing_database,#1868 第四轮 P2-2 起多次重测),清单
-值待裁改按 VmHWM 口径(全池表 VmHWM 列 1684 / 1764,文件映射页算在
-内,#1868 第六轮 P1)——在此之前这两源每次物化都会 rc=4 被拒生效,
-处置 = #1865 第②步已合入(cd26ab4b0),重测读数见文档仓
-pool-table-1868.md,不是豁免。
+超线清单 LIMITS:存量越线源的显式上限,口径 = 实测峰值(VmHWM)上浮
+5% 向上取整(2026-12-23 所有者裁,rulings.md 第三轮 Q1,#1864;读数
+基准 = #1865 第②步合入后的 pool-table-1868.md)。不 +1 MB 的理由:
+同日 urlhaus 三次 500 / 521 / 522、数据每天在长,+1 MB 会误拒。
 
 小票 JSON 字段:source / segment / budget_mb / code_version(git 短 sha)/
 ts / rc / elapsed_s / peaks{anon_kb, dirty_kb(参考,= Private_Dirty +
@@ -126,22 +123,32 @@ MIN_EFFECTIVE_SAMPLES = 1
 # 与峰值。可执行的名字就这五个,不够用再按实测补。
 _SHELL_COMMS = frozenset({"bash", "sh", "dash", "zsh", "ash"})
 
-# 超线清单 LIMITS:存量越线源的显式上限(初值 = 匿名页轮读数向上取整,
-# facts-anon-survey 2026-12-22;注释带票号 #1864)。现读高于这两行
-# (phishdestroy / phishing_database,#1868 第四轮 P2-2 起多次重测):
-# 清单值待裁改按 VmHWM 口径(全池表 VmHWM 列 1684 / 1764,文件映射页
-# 算在内,#1868 第六轮 P1)——在此之前这两源每次物化都会 rc=4 被拒生效,
-# 处置 = #1865 第②步已合入(cd26ab4b0),重测读数见文档仓
-# pool-table-1868.md,不是豁免。
+# 超线清单 LIMITS:存量越线源的显式上限。口径(2026-12-23 所有者裁,
+# rulings.md 第三轮 Q1,#1864):**每行 = 实测峰值(VmHWM)上浮 5% 向上
+# 取整**,读数基准 = #1865 第②步合入后 master 的全池量测
+# (pool-table-1868.md,2026-12-23)。不按 +1 MB 给余量:同日 urlhaus
+# 三次实测 500 / 521 / 522 且数据每天在长,+1 MB 会误拒;5% 覆盖正常
+# 日涨,第二阶段(#1866)做完重量一遍再下调。
 # 纪律:只许变小不许变大——test_mem_ticket.py 钉「不许新增行、已有值
 # 不许调高」;新源不许进表(缺省 500,越线不收,SOURCE-ADMISSION §1.7)。
+# 各源列在表里即各有自己的线,超各自线才拒(rc=4),不再是统一 500。
 LIMITS: dict[str, int] = {
-    # phishdestroy:匿名页峰 1290 MB(facts-anon-survey,2026-12-22;
-    # 带 123 万域名键行,反查归类驻留是大头)
-    "phishdestroy": 1290,
-    # phishing_database:匿名页峰 1175 MB(facts-anon-survey,2026-12-22;
-    # 域名 + 网址 157 万键行,反查索引 122 万条目)
-    "phishing_database": 1175,
+    # dbip_city:VmHWM 峰 1480 MB(#1868 第七轮;全路径未量)
+    "dbip_city": 1554,
+    # phishdestroy:VmHWM 峰 1280 MB(两遍写键库后重测,原 1684)
+    "phishdestroy": 1344,
+    # phishing_database:VmHWM 峰 1242 MB(两遍写键库后重测,原 1764)
+    "phishing_database": 1305,
+    # smet_nrd:VmHWM 峰 1232 MB(#1868 第七轮)
+    "smet_nrd": 1294,
+    # iptoasn:VmHWM 峰 973 MB(12-23 密采复测;原 0.5s 读数 700 漏短峰;
+    # 全路径未量)
+    "iptoasn": 1022,
+    # geolite_city:VmHWM 峰 801 MB(量具修好之前量的,还没重测)
+    "geolite_city": 842,
+    # urlhaus:VmHWM 峰 522 MB(urlhaus-after-step2.md 三次 521/500/522,
+    # 贴线——这正是 +1 MB 不够、按上浮 5% 口径给的直接理由)
+    "urlhaus": 548,
 }
 
 
