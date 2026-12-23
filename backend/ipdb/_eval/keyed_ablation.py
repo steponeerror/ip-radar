@@ -30,8 +30,9 @@ from .keyed_evidence import (KIND_ORDER, SAME_OPERATOR_META, NoKeyStore,
                              same_operator_groups)
 from .metrics import pairs
 
-PER_SOURCE_N = 300     # 每格抽样帽(设计稿 §1.3;exclusive.SAMPLE_N 同值,
-                       # 不复用那边的常量——那边语义是「排他探针样本」)
+PER_SOURCE_N = 300     # 每格抽样帽(设计稿 §1.3;与 exclusive.SAMPLE_N 脱钩——
+                       # 那边已改 2401 + 全量优先,#1886/#1905 评审 P2-1;语义也不同:
+                       # 这边是「每格条目抽样」,那边是「排他探针样本」)
 
 _UNCALIBRATED_NOTE = (
     "声明 r 是给 IP 证据定的,按类型照搬,未校准(不按类型拆,"
