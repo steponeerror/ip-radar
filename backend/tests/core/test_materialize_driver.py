@@ -431,8 +431,10 @@ def test_materialize_keyed_overlap_arg_order(tmp_path):
     旧顺序 --keyed-overlap --self-source <源名> <文件> 真跑必报
     "error: argument --keyed-overlap: expected one argument"(#1859 C.2
     演练断在 1b/3 的实证),桩测试只盖「调了这条命令」盖不住顺序,故对
-    整条命令行逐词断言把错误顺序当红例钉住。提示行(dry-run 与 1b 回显)
-    同序,直接对脚本源码钉。"""
+    整条命令行逐词断言把错误顺序当红例钉住。两处 echo 提示行(dry-run
+    提示与 1b 回显;实跑行不在其列)是给人照抄的命令,对脚本源码按整段
+    子串钉,并要求命中数恰为 2(review-1915 P1:只比两个旗标先后对旧顺序
+    同样成立,盖不住「文件夹在两个旗标之间」)。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
     ptr.parent.mkdir(parents=True)
     ptr.write_text("3")
@@ -447,11 +449,20 @@ def test_materialize_keyed_overlap_arg_order(tmp_path):
     feed = str(tmp_path / "data" / "cand.jsonl")
     assert probe[3] == feed
     assert probe[4:6] == ["--self-source", "cand"]
-    # 提示行(两处 echo)与实跑同序:先 --keyed-overlap 后 --self-source。
+    # 两处 echo 提示行(dry-run 提示、1b 回显)与实跑同序:整段子串钉,命中数恰为 2;
+    # 只看 echo 起头的行,注释里引用的旧顺序不算(review-1915 P1)。
     text = SCRIPT.read_text(encoding="utf-8")
-    for line in text.splitlines():
-        if "--keyed-overlap" in line and "--self-source" in line:
-            assert line.index("--keyed-overlap") < line.index("--self-source"), line
+    needle = "--keyed-overlap $DATA_DIR/$FNAME --self-source $SOURCE"
+    hits = [
+        line
+        for line in text.splitlines()
+        if line.lstrip().startswith("echo")
+        and "--keyed-overlap" in line
+        and "--self-source" in line
+    ]
+    assert len(hits) == 2, hits
+    for line in hits:
+        assert needle in line, line
 
 
 def test_materialize_keyed_runs_keyed_overlap_probe(tmp_path):

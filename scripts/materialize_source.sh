@@ -259,7 +259,7 @@ elif [ "$HAS_KEYS" = "true" ] && [ "$KEY_PTR_RC" -eq 0 ]; then
   # 词干认自身,filename≠源名的候选物化进池后读数会含自身、独占率读成 0;
   # 显式点名按「宁少算,回声不是印证」扣掉。不在池内时探针自己打提示行。
   echo "==> 1b/3 键级重合(只报数): $PY -m ipdb._eval --keyed-overlap $DATA_DIR/$FNAME --self-source $SOURCE   # GATE_NOTE 口径,读数由人判"
-  # #1914:--keyed-overlap 自要紧跟 FEED_FILE(cli_config.py argparse),
+  # #1914:--keyed-overlap 自己要紧跟 FEED_FILE(cli_config.py argparse),
   # 旧顺序 --keyed-overlap --self-source $SOURCE $FNAME 真跑报
   # "expected one argument"(#1859 C.2 演练断在 1b/3 的实证)。
   ( cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" \
