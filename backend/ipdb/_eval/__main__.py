@@ -1173,7 +1173,8 @@ def main(argv=None, registry=None):
             registry.load_db()
         try:
             res = exclusive_run(cfg.exclusive, registry.lookup,
-                                seed=cfg.seed, control_path=cpath)
+                                seed=cfg.seed, control_path=cpath,
+                                sample_n=cfg.sample_n)
             # 外部阳性对照(#1357):并列池内对照(binarydefense,自证
             # 循环)之外加一组独立对照;取不到 → 报告写明,不当成 0 条
             # 覆盖。探针主流程不因外部对照失败而挂。
@@ -1198,10 +1199,18 @@ def main(argv=None, registry=None):
         else:
             c = res["control"]
             print(f"[control] binarydefense {c['hits']}/{c['n']} 池命中")
+            # 口径标注(§1.7,#1886):全量无抽样误差;抽样带 95% 半宽
+            manner = ("全量" if res["method"] == "full" else "抽样")
+            # #1905 评审 P1-3:[sample] 行的抽样文案与全量一样有断言钉
+            # (test_cli_exclusive_sampled_line / _sample_n_zero_full)
             print(f"[sample] feed {res['feed_unique_keys']} uniq → "
-                  f"采样 {res['sampled']} (seed={res['seed']})")
+                  f"{manner} {res['sampled']} (seed={res['seed']}, "
+                  f"口径={res['method']})")
+            rate_txt = f"{res['exclusive_rate']:.1%}"
+            if res["method"] != "full":
+                rate_txt += f" ± {res['exclusive_rate_margin']:.1%}"
             print(f"[result] 独占(池无任何指控)= {res['exclusive']}/{res['sampled']} "
-                  f"= {res['exclusive_rate']:.1%}   池已覆盖 = "
+                  f"= {rate_txt}   池已覆盖 = "
                   f"{res['covered']}/{res['sampled']}")
             print("[coverers] 覆盖源归因:")
             for s, k in res["coverage_sources"].items():
