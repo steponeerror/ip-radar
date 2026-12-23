@@ -25,7 +25,9 @@ import hashlib
 import ipaddress
 import os
 import struct
+from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Iterable, Mapping
 from urllib.parse import urlsplit
 
@@ -290,10 +292,70 @@ def classify_row(canonical: str, evidence: Mapping) -> RowEntries:
 
 def classify_rows(rows: Iterable[tuple[str, dict]]) -> list[RowEntries]:
     """逐行归类。单独成函数是为了能单独量「算主域名」的耗时;主域名
-    按 (键型, 主机名) 做函数内记忆化(修批 J)。"""
-    cache: dict[tuple[str, str], tuple[str | None, str]] = {}
+    按 (键型, 主机名) 做函数内记忆化(修批 J),缓存有上限
+    (ClassifyCache,#1865 第③步 R2)。生产路径已改流式
+    (_strkeys._build_reverse_index),这个函数与 build_entries 留给测试
+    当参照模型。"""
+    cache = ClassifyCache(CLASSIFY_CACHE_MAX)
     return [_classify_one(canonical, evidence, cache)
             for canonical, evidence in rows]
+
+
+# ── #1865 第③步(R2 / R1a):有上限的记忆化缓存 + 名次编码 ──────
+
+# 主域名记忆化缓存的条数上限(R2,按推荐路)取 65,536 条 × 约 150 字节
+# ≈ 10 MB 匿名页,封顶;帽满后同主机的 registrable_of 可能重算,只是
+# 耗时,结果确定,不影响产物。帽的大小是〔推算〕,实测读数见第③步
+# 实现报告 F3。
+CLASSIFY_CACHE_MAX = 1 << 16
+
+
+class ClassifyCache:
+    """有上限的 LRU 记忆化缓存(R2):_classify_one 的 cache 入参只用
+    .get 和 [k] = v 两处,functools.lru_cache 包不了显式入参的缓存,
+    所以单写一个小类。get 命中续命(move_to_end),满员挤最久没用的
+    一条。get 缺失返回 None(与 dict.get 同形,_classify_one 不用改)。"""
+
+    def __init__(self, max_items: int) -> None:
+        self._max = max_items
+        self._d: OrderedDict = OrderedDict()
+
+    def get(self, key):
+        hit = self._d.get(key)
+        if hit is not None:
+            self._d.move_to_end(key)
+        return hit
+
+    def __setitem__(self, key, value) -> None:
+        self._d[key] = value
+        if len(self._d) > self._max:
+            self._d.popitem(last=False)
+
+    def __len__(self) -> int:
+        return len(self._d)
+
+
+# 名次编码(R1a 路 A,唯一主人 rank_of)。可解析 = 距 1970 的整数微秒
+# 数(必须整数除法:int(dt.timestamp() * 1e6) 在 2^53 以上丢微秒——
+# 9999-12-31T23:59:59.999999 实测差 1 微秒,见任务书附录 A.3);解析
+# 不了 = i8 最小值。任何可解析微秒数(约 −6.2e16 到 +2.5e17)都严格
+# 大于它,不需要 +1(1970 前一微秒 = −1,+1 会撞上 0)。整数序与现行
+# build_entries 的 (1, ts) / (0, None) 元组序相同(test_revindex_stream
+# ::test_rank_of_matches_tuple_order 钉住)。
+_RANK_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_RANK_MICROS = timedelta(microseconds=1)
+RANK_UNPARSED = -(2 ** 63)
+
+
+def rank_of(last_seen: str) -> int:
+    """last_seen 的胜负名次(R1a 路 A,#1865 第③步):可解析 = 距 1970
+    的整数微秒数,解析不了 = RANK_UNPARSED。parse_ts 把 naive 当 UTC,
+    差值无歧义。整数序与 build_entries 现行的 (1, ts)/(0, None) 元组序
+    相同(同一微秒名次相等,>= 取靠后那条,语义不变)。"""
+    dt = _logodds.parse_ts(last_seen)
+    if dt is None:
+        return RANK_UNPARSED
+    return (dt - _RANK_EPOCH) // _RANK_MICROS
 
 
 def build_entries(classified: Iterable[RowEntries]
@@ -304,7 +366,9 @@ def build_entries(classified: Iterable[RowEntries]
     entry_digest 字节序升序,入口内按规范键码点序升序——这个顺序就是
     之后写库的顺序(乱序写盘上体积是 3 倍,设计稿 §2.3)。同一入口下
     每个规范键只出一条(规则七),多行归到同一条时末见取最晚:解析
-    不了的排最前,名次相同取输入里靠后的那一行。不改入参。"""
+    不了的排最前,名次相同取输入里靠后的那一行。不改入参。
+    生产路径已改流式(_strkeys._build_reverse_index),这个函数与
+    classify_rows 留给测试当参照模型(#1865 第③步)。"""
     rows_list = list(classified)
     # (kind, name, canonical) → (名次, IndexItem);名次 = parse_ts 时刻,
     # None 排最前;>= 才替换 = 名次相同取靠后的行。
