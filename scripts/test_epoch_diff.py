@@ -620,6 +620,29 @@ def test_strkeys_sidecar_display_fields_not_judged(tmp_path):
     assert payload["strkeys"]["sidecars_skipped"]
 
 
+def test_strkeys_sidecar_legacy_keys_meta_without_value_format(tmp_path):
+    """旧纪元(b 之前)的 keys_meta 没有 value_format / templates 键:
+    不炸(KeyError),缺 = 格式 1,只在展示字段里记不判(#1866 验收
+    F4 实际撞到的坑:参照侧是起点提交现建,旁表无新键)。"""
+    e0 = {"classification_type": "blacklist", "comment": "x"}
+    rows = [_fmt1_row("c.example", 0, e0)]
+    for tag in ("A", "B"):
+        d = tmp_path / f"{tag}.lmdb.7"
+        _make_strkeys_env(d, rows)
+        (tmp_path / f"{tag}.lmdb.count").write_text("1\n")
+        meta = {"format": 1, "built_at": f"2026-{tag}", "raw_sig": tag,
+                "sources": ["c.example"]}
+        if tag == "B":
+            # 新侧带新键,旧侧不带 → 展示字段不同,不判
+            meta["value_format"] = 2
+            meta["templates"] = 1
+        (d / "keys_meta.json").write_text(json.dumps(meta))
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                                  str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 0
+    assert payload["strkeys"]["sidecars_same"] is True
+
+
 def test_strkeys_sidecar_count_same_file_is_not_compared(tmp_path):
     """两个纪元同父目录同 base 时 .count 是同一份文件(每 base 一份,
     回修评审 P1-2 附带):打「同一份文件,未比」,不判 DIFF。"""
