@@ -378,7 +378,7 @@ export function buildSandbox(opts) {
       const ktBefore = kt;
       kt = kt.replace("assert len(names) == 10", "assert len(names) == len(td._DECL_BASELINE)");
       if (name === "siberkapan")
-        kt = kt.replace(/^assert "siberkapan" in names\n/m, "");
+        kt = kt.replace(/^[ \t]*assert "siberkapan" in names\n/m, ""); // 行有缩进(函数体内)
       if (kt !== ktBefore) fs.writeFileSync(keyTestAbs, kt);
     }
     // 跨源转载引用清后(#1910 e2e 实錶):剥 X 后其他源 republishes 里的 X
