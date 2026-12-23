@@ -19,7 +19,7 @@ import tests.source_infra.test_source_decls as td
 
 def test_declared_pinned_names_is_complete():
     names = td.declared_pinned_names()
-    assert len(names) == 13
+    assert len(names) == 14
     assert "siberkapan" in names
     assert set(names) == set(td._DECL_BASELINE) == set(td._BASE_URL_FILENAME)
     assert "hookzof" in names

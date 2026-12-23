@@ -10,7 +10,6 @@ from ipdb._sources.tor_exits import TorExitSource
 from ipdb._sources.x4bnet_vpn import X4BNetVPNSource
 from ipdb._sources.otx import OtxSource
 from ipdb._sources.firehol import FireholBlocklistSource
-from ipdb._sources.ipsum import IPsumSource
 
 
 # (source_cls, expected_type, expected_verdict, min_reliability)
@@ -25,7 +24,6 @@ DECLS = [
     (TorExitSource, "tor", "suspicious", 0.95),
     (X4BNetVPNSource, "proxy", "suspicious", 0.70),
     (FireholBlocklistSource, "blacklist", "malicious", 0.50),
-    (IPsumSource, "blacklist", "malicious", 0.55),
 ]
 
 
@@ -463,6 +461,9 @@ _DECL_BASELINE = {
     "thespeedx": ("proxy", "suspicious", 0.50, 1, 24,
                   False, "B", False, None, False,
                   "unknown", ()),
+    "ipsum": ("blacklist", "malicious", 0.55, 1, None,
+              False, "C", True, None, None,
+              "Unlicense", ()),
 }
 _BASE_URL_FILENAME = {
     # binarydefense 裸域 URL(#1565:www 回 301,改裸域直连 200)
@@ -489,6 +490,7 @@ _BASE_URL_FILENAME = {
     "az0_vpn_ip": ("http://az0-vpnip-public.oooninja.com/ip.txt", "az0_vpn_ip.txt"),
     "hookzof": ("https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt", "hookzof.txt"),
     "thespeedx": ("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt", "thespeedx.txt"),
+    "ipsum": ("https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt", "ipsum.txt"),
 }
 
 

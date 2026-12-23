@@ -917,7 +917,7 @@ class IpListSource(SourceBase):
 
 
 class CsvSource(IpListSource):
-    """Base for CSV-format sources (ipsum, ip2proxy, threatfox).
+    """Base for CSV-format sources (proxyscrape, ip2proxy, threatfox).
 
     Subclasses must implement: parse_row(row: list[str]) -> dict | None.
     Optionally override: skip_lines, delimiter.
