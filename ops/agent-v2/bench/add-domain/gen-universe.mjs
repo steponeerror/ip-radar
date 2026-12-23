@@ -135,24 +135,6 @@ function assertKeylessRules({ roster, keylessRules, backendDir, examNames }) {
   return new Set(entries.map((e) => e.name));
 }
 
-// ── 逐源钉住判据(#1798 扩口径,2026-12-24 读数裁定)──
-// 「有逐源测试」= test_<name>.py 存在 **或** 被 backend/tests/source_infra/
-// test_source_decls.py 的声明源属性表(_DECL_BASELINE)逐源钉住。#1798 T2 批 1
-// 把 10 个迁移源(名单见该表)迁 sources.d 并删各自 test_<name>.py,
-// 换成表驱动 test_declared_sources_baseline_attr_table(10 源 × 12 属性)——
-// 属性面仍逐源钉住,可考性(打分钥匙)没变;若只认文件存在,这 9 个宇宙内源
-// 会被误剔出考题宇宙(65→56 的假缩水,不收;判据正路重冻真值 66 = 50/16——
-// 第 10 个表源在旧判据下同样因无逐源测试文件从未入宇宙,迁 sources.d 入表后
-// 与另外 9 个同理由可考,主会话裁 2026-12-24 一并收)。表源名单从测试文件
-// 本体读(_DECL_BASELINE 块的键),ops 侧不抄第二份十源名单。
-export function declaredTablePinnedNames(backendDir) {
-  const p = path.join(backendDir, "tests", "source_infra", "test_source_decls.py");
-  if (!fs.existsSync(p)) return new Set();
-  const m = fs.readFileSync(p, "utf8").match(/_DECL_BASELINE[^=]*=\s*\{([\s\S]*?)\n\}/);
-  if (!m) return new Set();
-  return new Set([...m[1].matchAll(/^\s{4}"([a-z0-9_]+)": \(/gm)].map((x) => x[1]));
-}
-
 // ── 核心构建(纯函数,CLI 与测试共用)──
 export function buildUniverse({ rosterText, metaDump, examRules, keylessRules, backendDir, seed = DEFAULT_SEED }) {
   const roster = parseRoster(rosterText);
@@ -168,10 +150,8 @@ export function buildUniverse({ rosterText, metaDump, examRules, keylessRules, b
   // 无 key 名单断言(在免考剔除后的面上做:免考源无下载面,不参与考题)
   const keylessNames = assertKeylessRules({ roster, keylessRules, backendDir, examNames: afterExempt.map((r) => r.name) });
   const afterKeyless = afterExempt.filter((r) => !keylessNames.has(r.name));
-  // 无逐源钉住剔除:打分钥匙 = 真测试文件装回或声明属性表逐源钉(见
-  // declaredTablePinnedNames why,#1798);两样都没有 = 无钥匙,不入考题
-  const pinnedNames = declaredTablePinnedNames(backendDir);
-  const noTestNames = new Set(afterKeyless.filter((r) => !fs.existsSync(path.join(backendDir, "tests", "sources", `test_${r.name}.py`)) && !pinnedNames.has(r.name)).map((r) => r.name));
+  // 无逐源测试剔除:打分钥匙 = 真测试文件装回,无测试即无钥匙,不入考题
+  const noTestNames = new Set(afterKeyless.filter((r) => !fs.existsSync(path.join(backendDir, "tests", "sources", `test_${r.name}.py`))).map((r) => r.name));
   const exam = afterKeyless.filter((r) => !noTestNames.has(r.name));
   // meta dump 单源纪律:names 与 roster 全等(禁第二份清单静默漂移,score.mjs 答案表同律)
   const dumpNames = new Set(Object.keys(metaDump));
@@ -213,7 +193,7 @@ export function buildUniverse({ rosterText, metaDump, examRules, keylessRules, b
     kind: "ipradar-add-universe",
     version: 1,
     seed,
-    rule: "roster − exam-rules 免考 − keyless-rules 无key − 无逐源钉住(逐源测试文件或声明属性表 _DECL_BASELINE 逐源钉,#1798 扩口径);heldout = round(N×13/53)(沿 #322 40/13 形状);类别分层最大余数法分席(split-lib.largestRemainder)+ 类内 mulberry32(seed) 洗牌取留出;类别/名字双字典序为 RNG 消费序",
+    rule: "roster − exam-rules 免考 − keyless-rules 无key − 无逐源测试;heldout = round(N×13/53)(沿 #322 40/13 形状);类别分层最大余数法分席(split-lib.largestRemainder)+ 类内 mulberry32(seed) 洗牌取留出;类别/名字双字典序为 RNG 消费序",
     total: exam.length,
     evolve: exam.length - H,
     heldout: H,

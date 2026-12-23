@@ -1,6 +1,6 @@
 // add-universe.test.mjs — #333 P2a 红绿面:加源重实现基准宇宙构建器(gen-universe.mjs)。
 // 契约 = spec docs/superpowers/specs/2026-11-11-add-round-reimplementation-bench-design.md
-// §重实现基准协议 + 定案 6:roster − 免考8 − 无key − 无逐源钉住(测试文件或声明属性表,#1798 扩口径) → 劈分沿 40/13 形状
+// §重实现基准协议 + 定案 6:roster − 免考8 − 无key − 无逐源测试 → 劈分沿 40/13 形状
 // (类别分层、固定种子、名单钉死)。fixture 全走临时目录,零 python 依赖(CI 供不起
 // 解释器;判例 rrsi-split.test.mjs);真 roster 交叉面条件 skip。
 // fixture 源名避开 leak-check.test.mjs 的 fixture roster 名字针(不同文件不互扫,
@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { parseRoster } from "../bench/roster.mjs";
 import { largestRemainder } from "../bench/rrsi-domain/split-lib.mjs";
 import { loadRosterText, runLeakCheck, EXEMPT_MARKER } from "../bench/leak-check.mjs";
-import { buildUniverse, renderUniverseJsonl, heldoutSeatsFor, DUMP_META_SCRIPT, declaredTablePinnedNames } from "../bench/add-domain/gen-universe.mjs";
+import { buildUniverse, renderUniverseJsonl, heldoutSeatsFor, DUMP_META_SCRIPT } from "../bench/add-domain/gen-universe.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOMAIN_DIR = path.resolve(HERE, "..", "bench", "add-domain");
@@ -130,23 +130,6 @@ test("buildUniverse:确定性——同输入双跑字节级同 JSONL(固定种�
   // 不同种子 → 名单允许漂移(种子是劈分自由度)
   const c = renderUniverseJsonl(buildFromFixture(fx, { seed: 999 }));
   assert.notEqual(a, c);
-  fs.rmSync(fx.tmp, { recursive: true, force: true });
-});
-
-test("buildUniverse:声明属性表逐源钉 = 可考(#1798 扩口径):无逐源测试文件但被 _DECL_BASELINE 钉住的源不剔除", () => {
-  const fx = makeFixtureTree();
-  // fixture 声明属性表:只钉 notest_src(它无逐源测试文件,原判据必剔)
-  fs.mkdirSync(path.join(fx.backendDir, "tests", "source_infra"), { recursive: true });
-  fs.writeFileSync(path.join(fx.backendDir, "tests", "source_infra", "test_source_decls.py"),
-    "_DECL_BASELINE = {\n    \"notest_src\": (\"blacklist\", \"malicious\", 0.6, 1, 24,\n                   False, \"B\", False, True, False,\n                   \"unknown\", ()),\n}\n");
-  const { meta, rows } = buildFromFixture(fx);
-  assert.equal(meta.noTestTotal, 0, "被属性表钉住的源不再按无测试剔除");
-  assert.ok(rows.some((r) => r.name === "notest_src"), "属性表钉住的源应在考题宇宙");
-  // 表缺文件 / 块缺 → 钉集为空,行为回退到纯文件判据(notest_src 回到被剔)
-  fs.rmSync(path.join(fx.backendDir, "tests", "source_infra", "test_source_decls.py"));
-  const { meta: meta2, rows: rows2 } = buildFromFixture(fx);
-  assert.equal(meta2.noTestTotal, 1);
-  assert.ok(!rows2.some((r) => r.name === "notest_src"));
   fs.rmSync(fx.tmp, { recursive: true, force: true });
 });
 
@@ -281,11 +264,10 @@ test("universe.jsonl 名单 ⊆ 真 roster 考题宇宙(免考/无key/无逐源�
   const byName = new Map(roster.map((r) => [r.name, r]));
   for (const e of [...exempt, ...keyless])
     assert.ok(byName.has(e), `剔除名单源不在 roster:${e}`);
-  // 独立重导考题宇宙:roster − 免考 − 无key − 无逐源钉住(逐源测试文件或声明属性表钉,#1798 扩口径同律;判据独立重述,防生成器自洽谎言)
+  // 独立重导考题宇宙:roster − 免考 − 无key − 无 test_<name>.py(判据独立重述,防生成器自洽谎言)
   const backendDir = path.resolve(DOMAIN_DIR, "..", "..", "..", "..", "backend");
-  const pinned = declaredTablePinnedNames(backendDir);
   const eligible = roster.filter((r) => !exempt.has(r.name) && !keyless.has(r.name)
-    && (fs.existsSync(path.join(backendDir, "tests", "sources", `test_${r.name}.py`)) || pinned.has(r.name)));
+    && fs.existsSync(path.join(backendDir, "tests", "sources", `test_${r.name}.py`)));
   const eligibleNames = new Set(eligible.map((r) => r.name));
   assert.equal(eligibleNames.size, loadUniverse().meta.total,
     `考题宇宙漂移:${eligibleNames.size} ≠ ${loadUniverse().meta.total}——冻结名单须重裁`);
