@@ -243,6 +243,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "threatdefence",     # #1456 (2026-12-19,#531 新源默认开)
         "loldrivers",        # #1451 (2026-12-19) #531 新源默认开,纯键源无 IP 行无物可滤
         "artex_ioc_feed",    # #1458 (2026-12-19,#531 声明契约新源)
+        "unit42_timely_iocs",  # #1805 (2026-12-22,#531 新源默认开)
         "codelake",          # #1455 (2026-12-19) — #531 新源默认开
         "codelake_hashes",   # #1806 (2026-12-22) — #531 声明契约新源,纯键源无 IP 行无物可滤(同 codelake 域名面写 True)
         # phishdestroy 出列(评审 P2-3,2026-12-20:#1454 无 IP 行 = 无物

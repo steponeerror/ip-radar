@@ -146,6 +146,20 @@ def test_read_rows_missing_ptr_empty(tmp_path):
 
 # ── 提交 / 弃提交协议 ──────────────────────────────────────
 
+def test_commit_stamps_keys_rev(tmp_path):
+    # 键库自己的代码代戳(ADR 0031,T1866-b):commit 之后 .rev 在、
+    # 内容是 KEYS_FORMAT_REV;顺序(.count → .rev → .ptr)由
+    # test_strkeys_dict_write.py::test_rev_stamped_between_count_and_ptr
+    # 拦 os.replace 钉,这里只钉终态。
+    src = _FakeSrc(tmp_path, [("a.example", _Ev({}))])
+    staged = _strkeys.stage_keys(src)
+    staged.commit()
+    base = _strkeys.keys_base(src)
+    rev = _strkeys.rev_path(base)
+    assert rev.exists()
+    assert int(rev.read_text().strip()) == _strkeys.KEYS_FORMAT_REV
+
+
 def test_commit_swaps_ptr_count_prunes(tmp_path):
     src = _FakeSrc(tmp_path, [("a.example", _Ev({}))])
     (tmp_path / "fake.csv.strkeys.lmdb.0").mkdir()    # 旧纪元目录,commit 后必须被 prune
@@ -519,14 +533,17 @@ def test_key_env_evicts_old_epochs_of_same_base(tmp_path):
 
 # ── #992 边收边写(stage_keys 不再把全部键行攒进内存)────────────
 
-def _big_fake_rows(n, evidence_pad):
+def _big_fake_rows(n, evidence_pad, uniform=False):
     """产 n 行的生成器,每行证据里带 evidence_pad 字符的填充串
     (≈2 KiB)。每行的串各自独立分配——共享一个串对象的话
-    tracemalloc 只记一份,量不出收行列表的真实占用。"""
+    tracemalloc 只记一份,量不出收行列表的真实占用。
+    uniform=True:证据内容逐行相同(T1866-b 模板表只驻一条,量
+    「行本身不被保留」的口径;缺省 distinct = 模板表按每行一条驻留)。"""
     for i in range(n):
+        blob = ("x" * evidence_pad if uniform
+                else f"{i:06d}" + "x" * (evidence_pad - 6))
         yield (f"k{i:06d}.example",
-               _Ev({"classification_type": "malicious",
-                    "blob": f"{i:06d}" + "x" * (evidence_pad - 6)}))
+               _Ev({"classification_type": "malicious", "blob": blob}))
 
 
 class _LazySrc(_FakeSrc):
@@ -554,7 +571,8 @@ t._strkeys.BATCH_ROWS = 2_000
 tracemalloc.start()
 assert tracemalloc.is_tracing()  # 防未来有人删 start:没 start 时峰值恒 0 会假绿
 try:
-    src = t._LazySrc(tmp, t._big_fake_rows(20_000, 2048))
+    src = t._LazySrc(tmp, t._big_fake_rows(20_000, 2048,
+                                           uniform=sys.argv[3] == "uniform"))
     staged = t._strkeys.stage_keys(src)
     peak = tracemalloc.get_traced_memory()[1]
 finally:
@@ -584,12 +602,26 @@ def test_stage_keys_heap_peak_bounded_with_streaming(tmp_path):
     backend_dir = Path(__file__).resolve().parents[2]
     core_dir = str(Path(__file__).resolve().parent)
     proc = subprocess.run(
-        [sys.executable, "-c", _HEAP_PROBE_CHILD, core_dir, str(tmp_path)],
+        [sys.executable, "-c", _HEAP_PROBE_CHILD, core_dir, str(tmp_path),
+         "uniform"],
         cwd=str(backend_dir), capture_output=True, text=True, timeout=120,
         env=os.environ.copy())
     assert proc.returncode == 0, proc.stderr[-2000:]
     peak_mib = float(proc.stdout.strip().splitlines()[-1])
     assert peak_mib < 24, f"heap peak {peak_mib:.1f} MiB >= 24"
+
+    # T1866-b(ADR 0031):第一遍收割顺手驻留模板表——distinct 证据时
+    # 每种证据一条(本探针 20k 条 × 2 KiB ≈ 45 MiB,受 MAX_TEMPLATES 上限
+    # 约束,不随行数无限涨),行本身依旧不驻留:uniform 证据变体仍过
+    # 24 MiB 原线,两条合起来把「涨的是模板表、不是行」钉死。
+    proc = subprocess.run(
+        [sys.executable, "-c", _HEAP_PROBE_CHILD, core_dir, str(tmp_path),
+         "distinct"],
+        cwd=str(backend_dir), capture_output=True, text=True, timeout=120,
+        env=os.environ.copy())
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    peak_mib = float(proc.stdout.strip().splitlines()[-1])
+    assert peak_mib < 80, f"heap peak {peak_mib:.1f} MiB >= 80 (templates table)"
 
 
 def test_invalid_key_in_later_batch_raises_and_drops_staging(

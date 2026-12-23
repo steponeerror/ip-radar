@@ -108,7 +108,7 @@ def _write_reference(rows, path):
 def test_sorted_write_matches_reference(tmp_path, seed):
     rows = _rows_for(seed)
     buckets = tmp_path / "buckets"
-    n_rows, sum_bytes = _strkeys._spill_buckets(iter(rows), buckets)
+    n_rows, sum_bytes, _stats = _strkeys._spill_buckets(iter(rows), buckets)
     assert n_rows == len(rows)
     d_env = lmdb.open(str(tmp_path / "d"), map_size=1 << 28, subdir=True,
                       writemap=False, sync=False, metasync=False, max_dbs=1)

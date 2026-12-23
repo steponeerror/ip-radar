@@ -329,6 +329,25 @@ describe("buildCsvContent (#1017 P2-3 source attribution)", () => {
     });
   });
 
+  // #1805(Q12 所有者裁 2026-12-23):GPL-3.0 源的导出署名行在链接后补一格
+  // copyleft 提示,写法与 BY-NC 提示格同判定(csvAttributionLine)
+  it("CSV_ATTRIBUTION ships with the unit42_timely_iocs entry (#1805,licenseKey→GPL-3.0 文案键)", () => {
+    expect(CSV_ATTRIBUTION.unit42_timely_iocs).toEqual({
+      name: "Palo Alto Networks Unit 42",
+      url: "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel",
+      licenseKey: "sources.detail.attributionLicenseGpl3",
+    });
+  });
+
+  it("csvAttributionLine appends the GPL-3.0 notice cell for GPL sources (#1805 Q12)", () => {
+    const cols = CSV_HEADER.trim().split(",").length;
+    const line = csvAttributionLine("unit42_timely_iocs", cols);
+    expect(line).toBe(
+      `Source: Palo Alto Networks Unit 42,https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel,GPL-3.0 (redistribution must include the license text and attribution)${",".repeat(cols - 3)}`,
+    );
+  });
+
+
   // #1458 评审 P2-4:BY-NC 源的导出署名行在链接后补一格非商用提示,
   // 下游拿到的不再是裸地址;列数仍与表头对齐(提示占 1 格,空补少 1)
   it("csvAttributionLine appends the BY-NC notice cell for by-nc sources (#1458 review P2-4)", () => {

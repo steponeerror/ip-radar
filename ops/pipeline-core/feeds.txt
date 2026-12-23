@@ -211,6 +211,7 @@ https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt # mis
 https://raw.githubusercontent.com/InsightFlare/asn-blocklist/main/dist/hosting.txt # insightflare_asn_blocklist(ASN 键资产源,hosting_for_asn join 面)
 https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.csv # sapics_user_country
 https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv6.csv # sapics_user_country
+https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.csv # sapics_origin_asn
 
 # ── DNS / 根域 ──────────────────────────────────────────────
 https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md # dns_public
@@ -225,4 +226,5 @@ https://www.second-edge.com/data/threatintel_webattack.csv.gz # second_edge_inte
 https://www.aprensec.com/feeds/hashes/malware/aprensec-malware.csv # aprensec_malware(恶意软件哈希 CSV,带列版;CC0-1.0 声明与 Updated: 头注只在同目录纯 sha256 版 .txt 首行,本 CSV 无头注)
 https://raw.githubusercontent.com/Defensive-Networks/ARTEX_IOC_FEED/main/data/iocs.csv # artex_ioc_feed
 https://feeds.codelake.dev/malicious-domains.txt # codelake(codelake Research 供应链包恶意域名 TSV;当日多次再生,头注 regenerated 时间戳;条款 Free to use、署名非必须 #1455)
+https://codeload.github.com/PaloAltoNetworks/Unit42-timely-threat-intel/tar.gz/refs/heads/main # unit42_timely_iocs(整仓 tarball,每活动一个 .txt 档;GPL-3.0 #1805)
 https://feeds.codelake.dev/malicious-hashes.txt # codelake_hashes(codelake Research 供应链包恶意哈希单列 sha256;hourly 再生,头注 generated 时间戳 + 条数;条款 Free to use、署名非必须 #1806)

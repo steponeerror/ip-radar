@@ -1042,6 +1042,20 @@ ROSTER: list[dict[str, Any]] = [
              "text": "CC BY-NC 4.0 (non-commercial)",
              "fix": "ExportCsv.test.ts 的 BY-NC 提示格断言须引用现文案"},
         ]},
+    # CSV 导出署名行的 GPL-3.0 提示格(#1805 Q12,所有者裁 2026-12-23):
+    # csvExport.ts 生成、ExportCsv.test.ts 钉死,改一处漏多处 → 登记防漂
+    # (写法与上一组 BY-NC 提示格同;措辞与详情层 en 文案 attributionLicenseGpl3 同源)。
+    {
+        "id": "csv-attribution-gpl-notice",
+        "why": "#1805 Q12:GPL-3.0 源导出署名行带 copyleft 提示,生成与测试断言两处各一份",
+        "canonical": {"path": "frontend/src/components/csvExport.ts",
+                      "literal": "GPL-3.0 (redistribution must include the license text and attribution)",
+                      "text": "GPL-3.0 (redistribution must include the license text and attribution)"},
+        "mirrors": [
+            {"path": "frontend/src/components/ExportCsv.test.ts", "policy": "literal",
+             "text": "GPL-3.0 (redistribution must include the license text and attribution)",
+             "fix": "ExportCsv.test.ts 的 GPL 提示格断言须引用现文案"},
+        ]},
     # 带「域名 / URL / 哈希行的源」名单句(#1450 评审 P1-1):MANUAL 双语「带域名 / URL / 哈希行的
     # 源」句——中文漏改(仍五个、英文已六个)两道门都没抓到。双语各一组:
     # literal 策略的镜像点名短语必须仍是规范现文案子串,跨语种两串不同文
@@ -1051,8 +1065,8 @@ ROSTER: list[dict[str, Any]] = [
         "id": "keyed-roster-sentence-zh",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 zh 漏改(五/六不一致)登记防漂",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十七家都没有",
-                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十七家都没有"},
+                      "literal": "threatdefence、threatcluster、artex_ioc_feed 与 unit42_timely_iocs 自己也有 IP 行,其余十七家都没有",
+                      "text": "threatdefence、threatcluster、artex_ioc_feed 与 unit42_timely_iocs 自己也有 IP 行,其余十七家都没有"},
         "mirrors": [],
     },
     # 证据索引句(#1576 评审 P2-1):MANUAL 双语「带证据索引的源」句
@@ -1062,24 +1076,24 @@ ROSTER: list[dict[str, Any]] = [
         "id": "evidence-index-sentence-zh",
         "why": "#1576 评审 P2-1:「带证据索引的源」句登记防漂(en 曾 16/17 不一致)",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "二十个带证据索引的源",
-                      "text": "二十个带证据索引的源"},
+                      "literal": "二十一个带证据索引的源",
+                      "text": "二十一个带证据索引的源"},
         "mirrors": [],
     },
     {
         "id": "evidence-index-sentence-en",
         "why": "#1576 评审 P2-1:「带证据索引的源」句 en 落点登记防漂",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "The twenty sources with an evidence index",
-                      "text": "The twenty sources with an evidence index"},
+                      "literal": "The twenty-one sources with an evidence index",
+                      "text": "The twenty-one sources with an evidence index"},
         "mirrors": [],
     },
     {
         "id": "keyed-roster-sentence-en",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 en 落点登记防漂(同 zh 组一起改)",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other seventeen carry none",
-                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other seventeen carry none"},
+                      "literal": "threatdefence, threatcluster, artex_ioc_feed and unit42_timely_iocs also carry IP rows, the other seventeen carry none",
+                      "text": "threatdefence, threatcluster, artex_ioc_feed and unit42_timely_iocs also carry IP rows, the other seventeen carry none"},
         "mirrors": [],
     },
     # URL 证据记法句(#1456 评审 P2-5):MANUAL 双语「URL 证据的记法」句

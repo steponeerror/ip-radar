@@ -82,6 +82,11 @@ SAME_OPERATOR_META = {
         "但两面键型不相交(域名 vs 哈希),记分卡只在同组 ≥2 成员对同"
         "一键型都有指控时才归并,这组实际不会触发归并;裁决状态待"
         "所有者裁",
+    ("sapics_origin_asn", "sapics_user_country"):
+        "已裁(所有者 2026-12-23 签核 Q9,rulings-add-sources-20261223):"
+        "两源 publisher = \"sapics\" 显式成组(#1059 口径);ASN 面与"
+        "国家面键型不相交,归并不实际触发;两源与 iptoasn 各记一笔"
+        "疑似回声、不声明转载(Q7)",
 }
 # 走后缀比法的良性清单(P1-7 裁决:hits_via_parent 只记这几份;
 # university / public_dns_hostname 与四份哈希清单不走后缀比法,不放)。
@@ -173,7 +178,9 @@ def scan_keyset(base: Path, epoch: int):
     (_strkeys.py 头注释),建了反查子库的纪元主库多一条 b"revindex"
     登记记录 —— 先滤非行记录再数行,绝不用 env.stat()["entries"] 当行数。
     env 走 _lmdb.open_env_read(仓里唯一只读打开入口;按路径复用,不许
-    close,不许自己 lmdb.open,坑 8)。"""
+    close,不许自己 lmdb.open,坑 8)。行值解码走 _strkeys.decode_row
+    (K1 唯一出处;惰性导入防环)。"""
+    from .. import _strkeys
     for _attempt in range(3):
         cur_ptr = _lmdb.read_ptr(base)
         if cur_ptr is None:
@@ -190,12 +197,12 @@ def scan_keyset(base: Path, epoch: int):
             agg: dict = {}
             index_rows = bad = 0
             with env.begin() as txn:
+                tpl_db = _strkeys._templates_db(env, txn)  # 每事务一次(#1883 P2-3)
                 for k, v in txn.cursor():
                     if len(k) != 37 or k[32:33] != b"\x00":
                         continue     # revindex 登记记录等非行记录
                     try:
-                        obj = json.loads(v)
-                        canonical = obj["k"]
+                        canonical, ev = _strkeys.decode_row(env, txn, k, v, tpl_db)
                     except Exception:
                         bad += 1
                         continue
@@ -203,7 +210,6 @@ def scan_keyset(base: Path, epoch: int):
                         bad += 1
                         continue
                     index_rows += 1
-                    ev = obj.get("e")
                     if not isinstance(ev, dict):
                         ev = {}
                     a = agg.get(canonical)
