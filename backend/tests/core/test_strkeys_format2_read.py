@@ -1,5 +1,6 @@
 """K1 读侧(T1866-b,ADR 0031):格式 2 行值(0x01 + 模板号 >I + 规范键
-UTF-8,证据在 templates 子库)的五处读全部经 decode_row,解出的
+UTF-8,证据在 templates 子库)的四处读经 decode_row,全扫口经
+decode_row_key(#1889),解出的
 (规范键, 证据) 和同一行格式 1 逐字节相同;模板缺号 → read_rows 抛
 TemplateMissingError(ValueError 子类);伪造行(值里的规范键 ≠ 查询键)
 被 read_rows 跳过;反查索引从格式 2 暂存库建出的结果和格式 1 孪生库相同。
@@ -7,6 +8,8 @@ TemplateMissingError(ValueError 子类);伪造行(值里的规范键 ≠ 查询�
 两个库都手工拼(不走写侧):写侧用不用格式 2 由规则自动判,本文件钉的
 是「读得出」,不能依赖写侧的判定结果。
 """
+import hashlib
+import re
 import struct
 from pathlib import Path
 
@@ -196,3 +199,170 @@ def test_format1_epoch_still_reads(tmp_path):
         _ROWS[0][1], _ROWS[1][1]]
     assert _strkeys.scan_canonical_keys(base) == {
         c for c, _e in _ROWS}
+
+
+# ---- #1889:只解规范键的兄弟纯函数 decode_row_key ----
+
+def test_decode_row_key_agrees_with_decode_row_on_every_row(pair):
+    """#1889 T1:全库每一行,decode_row_key 的键与 decode_row 的键逐行相等。"""
+    b1, b2 = pair
+    for b in (b1, b2):
+        env = _db.open_env_read(_db.env_dir(b, _db.read_ptr(b)))
+        try:
+            with env.begin() as txn:
+                tpl_db = _strkeys._templates_db(env, txn)
+                for k, v in txn.cursor():
+                    if len(k) != 37 or k[32:33] != b"\x00":
+                        continue
+                    assert _strkeys.decode_row_key(v) == \
+                        _strkeys.decode_row(env, txn, k, v, tpl_db)[0], k
+        finally:
+            env = None
+
+
+@pytest.mark.parametrize("value,expected", [
+    (b'{"e":{"a":1},"k":"x.example"}', "x.example"),
+    ('{"e":{},"k":"ünïcode.example"}'.encode(), "ünïcode.example"),
+    (b"\x01" + struct.pack(">I", 7) + "ünïcode.example".encode(),
+     "ünïcode.example"),
+    (b"\x01" + struct.pack(">I", 0), ""),  # 正好 5 字节:空规范键,与 decode_row 同答案
+    (b"\x01\x00\x00", ("truncated format-2 strkeys row",)),
+    # 非 UTF-8 → UnicodeDecodeError(ValueError 子类);expected 写 ("",) 哨兵 =
+    # match 串为空,经 re.escape("") or None 变 match=None,只断言抛 ValueError、不断文案。
+    (b"\x01" + struct.pack(">I", 0) + b"\xff\xfe", ("",)),
+    (b'[1,2]', ("unknown strkeys row format",)),  # 首字节不是 { / 0x01,先进格式判定
+    (b'{"e":{}}', ("strkeys row JSON missing 'k'",)),
+    (b'{"e":{},"k":null}', ("strkeys row JSON missing 'k'",)),
+    (b"\x02junk", ("unknown strkeys row format",)),
+])
+def test_decode_row_key_byte_cases(value, expected):
+    """#1889 T2:纯字节用例表(不开库)。expected 是元组时断言抛
+    ValueError 且文案匹配(match 串可截前缀)。"""
+    if isinstance(expected, tuple):
+        match = expected[0]
+        with pytest.raises(ValueError, match=re.escape(match) or None):
+            _strkeys.decode_row_key(value)
+    else:
+        assert _strkeys.decode_row_key(value) == expected
+
+
+def _write_raw_store(base: Path, values: list[bytes], templates: dict[int, bytes]) -> None:
+    """手拼键库:直接写原始行值(不走 _db_value)。templates: 模板号 → 行值。"""
+    epoch_dir = base.parent / f"{base.name}.1"
+    env = lmdb.open(str(epoch_dir), map_size=1 << 22, subdir=True, max_dbs=2)
+    entries = []
+    for i, v in enumerate(values):
+        entries.append((hashlib.sha256(str(i).encode()).digest()
+                        + b"\x00" + struct.pack(">I", 0), v))
+    entries.sort(key=lambda e: e[0])
+    with env.begin(write=True) as txn:
+        for k, v in entries:
+            assert txn.put(k, v, append=True)
+    if templates:
+        tpl_db = env.open_db(_strkeys.TEMPLATES_DB_NAME, create=True)
+        with env.begin(write=True, db=tpl_db) as txn:
+            for tid, raw in sorted(templates.items()):
+                assert txn.put(struct.pack(">I", tid), raw)
+    env.sync(True)
+    env.close()
+    (base.parent / f"{base.name}.ptr").write_text("1\n")
+    (base.parent / f"{base.name}.count").write_text(f"{len(values)}\n")
+
+
+def _outcome(fn):
+    """结果归一:键,或 (异常类名, 文案)——坏行对拍用。"""
+    try:
+        return fn()
+    except ValueError as exc:  # 含 UnicodeDecodeError / JSONDecodeError / TemplateMissingError
+        return (type(exc).__name__, str(exc))
+
+
+def test_decode_row_key_agrees_with_decode_row_on_bad_rows(tmp_path):
+    """#1889 T3:行值自己坏掉的行,两个函数的结果(键或异常类名+文案)
+    逐行相等;NaN 行钉住「格式 1 分支用标准库 json」。"""
+    b1 = tmp_path / "bad1.csv.strkeys.lmdb"
+    b2 = tmp_path / "bad2.csv.strkeys.lmdb"
+    _write_raw_store(b1, [
+        b'{"e":{"a":1},"k":"good.example"}',
+        b'[1,2]',
+        b'{"e":{}}',
+        b'{"e":{},"k":null}',
+        b'{"e":{},"k":5}',
+        b'{"e":NaN,"k":"nan.example"}',
+        b'not json',
+        b'\x02junk',
+    ], {})
+    _write_raw_store(b2, [
+        b'\x01' + struct.pack(">I", 0) + b'good.example',
+        b'\x01\x00\x00',
+        b'\x01' + struct.pack(">I", 0),          # 正好 5 字节,空规范键
+        b'\x01' + struct.pack(">I", 0) + b'\xff\xfe',  # 非 UTF-8
+    ], {0: b'{"e":{}}'})
+    for b in (b1, b2):
+        env = _db.open_env_read(_db.env_dir(b, _db.read_ptr(b)))
+        try:
+            with env.begin() as txn:
+                tpl_db = _strkeys._templates_db(env, txn)
+                for k, v in txn.cursor():
+                    if len(k) != 37 or k[32:33] != b"\x00":
+                        continue
+                    a = _outcome(lambda: _strkeys.decode_row(
+                        env, txn, k, v, tpl_db)[0])
+                    r = _outcome(lambda: _strkeys.decode_row_key(v))
+                    assert a == r, (k.hex()[:16], a, r)
+        finally:
+            env = None
+
+
+@pytest.mark.parametrize("mode", ["drop", "badjson"])
+def test_scan_collects_keys_when_templates_are_broken(pair, mode):
+    """#1889 T4(证红,钉 R1 路 A):模板子库整张删掉 / 每个模板值都是坏
+    JSON 时,全扫口照收全部规范键(模板缺号不算坏行,证据缺失由点查报);
+    点查那条路的行为不变。"""
+    b1, b2 = pair
+    epoch_dir = _db.env_dir(b2, _db.read_ptr(b2))
+    env = lmdb.open(str(epoch_dir), map_size=1 << 22, subdir=True, max_dbs=2)
+    try:
+        if mode == "drop":
+            # (a) templates 子库整张删掉
+            tpl_db = env.open_db(_strkeys.TEMPLATES_DB_NAME, create=False)
+            with env.begin(write=True) as txn:
+                txn.drop(tpl_db, delete=True)
+        else:
+            # (b) 每一个模板值都改成坏 JSON
+            tpl_db = env.open_db(_strkeys.TEMPLATES_DB_NAME, create=False)
+            with env.begin(write=True, db=tpl_db) as txn:
+                for k, _v in list(txn.cursor()):
+                    assert txn.put(k, b"{not json")
+    finally:
+        env.close()
+    # 点查那条路的行为不变:(a) 删子库 → 抛 TemplateMissingError;(b) 坏模板 → 空列表
+    if mode == "drop":
+        with pytest.raises(_strkeys.TemplateMissingError):
+            _strkeys.read_rows(b2, "dup.example")
+    else:
+        assert _strkeys.read_rows(b2, "dup.example") == []
+        assert _strkeys.read_rows(b2, "third.example") == []
+    # 全扫口照收全部规范键(模板缺失不计坏行)
+    assert _strkeys.scan_canonical_keys(b2) == {c for c, _e in _ROWS}
+    assert _strkeys.scan_canonical_keys(b1) == {c for c, _e in _ROWS}
+
+
+def test_scan_still_counts_row_level_bad_rows(tmp_path, caplog):
+    """#1889 T5(守护,改前改后都绿):行值自己坏了(截断 / 非 UTF-8 /
+    未知首字节)仍计坏行、扫完打一条汇总 WARNING。"""
+    import logging as _logging
+    base = tmp_path / "badrows.csv.strkeys.lmdb"
+    _write_raw_store(base, [
+        b'\x01' + struct.pack(">I", 0) + b'good1.example',
+        b'\x01' + struct.pack(">I", 0) + b'good2.example',
+        b'\x01\x00\x00',                                  # 截断
+        b'\x01' + struct.pack(">I", 0) + b'\xff\xfe',     # 非 UTF-8
+        b'\x02junk',                                      # 未知首字节
+    ], {0: b'{"e":{}}'})
+    with caplog.at_level(_logging.WARNING, logger="ipdb._strkeys"):
+        out = _strkeys.scan_canonical_keys(base)
+    assert out == {"good1.example", "good2.example"}
+    warns = [r for r in caplog.records
+             if "bad row(s) skipped" in r.getMessage()]
+    assert len(warns) == 1 and "3 bad row(s) skipped" in warns[0].getMessage()

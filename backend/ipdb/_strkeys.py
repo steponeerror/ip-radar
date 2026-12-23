@@ -65,7 +65,8 @@ KEYS_META_NAME = "keys_meta.json"
 
 # 行值格式(ADR 0031 的 T1866-b 张)。格式 1 = JSON {"e":证据,"k":规范键}
 # (现行);格式 2 = 0x01 + 模板号 >I + 规范键 UTF-8,证据驻 templates 子库(键 = 模板号
-# >I,值 = 证据的紧凑 JSON)。解码唯一出处 decode_row;写侧用不用格式 2
+# >I,值 = 证据的紧凑 JSON)。解码两处出处:要 (规范键, 证据) 对的 decode_row、
+# 只要规范键的 decode_row_key(#1889);写侧用不用格式 2
 # 由 _decide_value_format 按规则自动判(不设名单,数据自己说话)。
 TEMPLATES_DB_NAME = b"templates"
 _FMT1_FIRST = b"{"        # 0x7B:格式 1 行值首字节
@@ -217,16 +218,17 @@ class TemplateMissingError(ValueError):
     行吞,一直向上抛到 Registry.lookup_key 为止,由它记 WARNING 后跳过
     该源(不炸查询链;实际表现 = 每次查询一行告警、该源本次缺席)。
     是 ValueError 子类:批量扫描口
-    (scan_canonical_keys / iter_rows / _iter_staged / scan_keyset)现行
-    的坏行计数口径不变,按坏行跳过。"""
+    (iter_rows / _iter_staged / scan_keyset)现行的坏行计数口径不变,按坏
+    行跳过;scan_canonical_keys 只解规范键、不查模板,遇不到它(#1889)。"""
 
 
 def _templates_db(env, txn):
     """templates 子库句柄(格式 2 行值的证据解引用用),无此子库(格式 1
     纪元)返回 None。只捕 lmdb.NotFoundError。
     #1883 评审 P2-3:先前这里有一份按 env.path() 缓存的 (weakref, db)
-    句柄缓存(照 _sources._lmdb._payloads_db 的做法)加一把锁,但五个
-    调用方全部在事务内传 txn,生产永远走不到「无 txn 才缓存」那条
+    句柄缓存(照 _sources._lmdb._payloads_db 的做法)加一把锁,但四个
+    调用方(read_rows / iter_rows / _iter_staged / keyed_evidence,#1889
+    起全扫口只解规范键不再调它)全部在事务内传 txn,生产永远走不到「无 txn 才缓存」那条
     分支——缓存 / weakref / 锁是不可达路径(Speculative Generality),
     删。代价原本是三个全扫口每行一次 env.open_db,现在由调用方每个
     事务解析一次句柄、经 decode_row 的 tpl_db 形参往下传,open_db 每
@@ -240,33 +242,28 @@ def _templates_db(env, txn):
 
 
 def decode_row(env, txn, key: bytes, value: bytes, tpl_db) -> tuple:
-    """键库行值的唯一解码出处(ADR 0031,T1866-b K1):认格式 1(首字节
+    """要 (规范键, 证据) 对的行值唯一解码出处(ADR 0031,T1866-b K1):认格式 1(首字节
     0x7B,JSON {"e":证据,"k":规范键})和格式 2(首字节 0x01,模板号
     >I + 规范键 UTF-8,证据在 templates 子库),返回 (规范键, 证据)。
-    五处读(read_rows / scan_canonical_keys / iter_rows / _iter_staged /
-    keyed_evidence.scan_keyset)一律经它——格式 3 出现时只改这一处。
+    四处读(read_rows / iter_rows / _iter_staged /
+    keyed_evidence.scan_keyset)经它;只要规范键的 scan_canonical_keys 走
+    decode_row_key。两个函数共用 _fmt1_parts / _fmt2_parts,格式 3 出现时
+    改这一小节(两个函数各加一个分支),test_strkeys_format2_read.py 钉住
+    两者同答案。
     解析不了(未知首字节 / 缺 k / 模板缺号 / 截断 / 非 UTF-8)抛
     ValueError:调用方按各自现行的坏行口径处理(计数跳过或核键跳过),
     解引用缺失必炸不降级(词汇表 interning 词条)。
     key 形参 = 查询键,解码本身不用;防摘要碰撞的 canonical == key 核对
-    留在调用方(read_rows,宁少算),签名统一收在这里只是让五处调用形状
+    留在调用方(read_rows,宁少算),签名统一收在这里只是让四处调用形状
     一致。tpl_db 形参 = 调用方在本事务内用 _templates_db(env, txn)
     预解析好的 templates 子库句柄(#1883 评审 P2-3:每事务一次 open_db,
     不在逐行路径里;格式 1 行用不到,传 None 也行)。"""
     first = value[:1]
     if first == _FMT1_FIRST:
-        row = json.loads(value.decode("utf-8"))
-        if not isinstance(row, dict):
-            raise ValueError("strkeys row JSON is not an object")
-        canonical = row.get("k")
-        if canonical is None:
-            raise ValueError("strkeys row JSON missing 'k'")
+        canonical, row = _fmt1_parts(value)
         return canonical, row.get("e")
     if first == _FMT2_FIRST:
-        if len(value) < 5:
-            raise ValueError("truncated format-2 strkeys row")
-        tpl_id = struct.unpack_from(">I", value, 1)[0]
-        canonical = value[5:].decode("utf-8")
+        tpl_id, canonical = _fmt2_parts(value)
         if tpl_db is None:
             raise TemplateMissingError(
                 f"format-2 strkeys row but no templates sub-db (env {env.path()})")
@@ -275,6 +272,42 @@ def decode_row(env, txn, key: bytes, value: bytes, tpl_db) -> tuple:
             raise TemplateMissingError(
                 f"strkeys template {tpl_id} missing (env {env.path()})")
         return canonical, json.loads(raw_tpl.decode("utf-8"))
+    raise ValueError("unknown strkeys row format")
+
+
+def _fmt1_parts(value: bytes) -> tuple:
+    """格式 1 行值自带的部分:整行 JSON → (规范键, 整行 dict);证据 = row["e"]。
+    decode_row 与 decode_row_key 共用(#1889):格式 1 的三条检查只写这一份。"""
+    row = json.loads(value.decode("utf-8"))
+    if not isinstance(row, dict):
+        raise ValueError("strkeys row JSON is not an object")
+    canonical = row.get("k")
+    if canonical is None:
+        raise ValueError("strkeys row JSON missing 'k'")
+    return canonical, row
+
+
+def _fmt2_parts(value: bytes) -> tuple:
+    """格式 2 行值自带的部分:(模板号, 规范键)。证据不在行里,在 templates 子库。"""
+    if len(value) < 5:
+        raise ValueError("truncated format-2 strkeys row")
+    return struct.unpack_from(">I", value, 1)[0], value[5:].decode("utf-8")
+
+
+def decode_row_key(value: bytes) -> str:
+    """只解规范键(#1889):行值里自带什么就解什么,不碰 templates 子库、不解析
+    证据——收集名字(scan_canonical_keys)用不到证据。和 decode_row 相邻、共用
+    _fmt1_parts / _fmt2_parts:出格式 3 时两个函数各加一个分支,
+    test_strkeys_format2_read.py 钉住两者同答案。行值自己坏了(截断 / 非 UTF-8 /
+    缺 k / 未知首字节)照 decode_row 抛 ValueError;模板缺号在这里遇不到。
+    注意格式 1 行 k 非字符串时返回值不是 str(#1908 评审 P2-5):全扫口靠
+    isinstance(key, str) 兜住;返回标注按任务书 §3.3 保留 -> str,泛化留给
+    所有者裁。"""
+    first = value[:1]
+    if first == _FMT1_FIRST:
+        return _fmt1_parts(value)[0]
+    if first == _FMT2_FIRST:
+        return _fmt2_parts(value)[1]
     raise ValueError("unknown strkeys row format")
 
 
@@ -1456,9 +1489,11 @@ def scan_canonical_keys(base: Path) -> set[str]:
     换纪元重试照 read_rows 同款:读 ptr → 取 env → 开事务前再读一次
     ptr,变了 / env 开不了就按新 ptr 重来,上限 2 次;ptr 缺失或连续
     2 次追不上纪元换代返回空集(打 WARNING;证据索引落后于原始文件的
-    源本次不贡献名字,#989 管指针何时跟上,这里只读指针)。值侧用
-    orjson.loads(与 _sources._lmdb / _stream 同款)取 row["k"];坏行计数
-    并打一条汇总 WARNING 跳过(宁少算,勿多算)。
+    源本次不贡献名字,#989 管指针何时跟上,这里只读指针)。行值只解规
+    范键,走 decode_row_key(#1889):格式 2 行不查模板、不解析证据,
+    收集名字用不到证据。行值自己坏了(截断 / 非 UTF-8 / 缺 k / 未知首
+    字节)计坏行,扫完打一条汇总 WARNING 跳过(宁少算,勿多算);模板
+    缺号不算坏行,证据缺失由点查那条路报(TemplateMissingError 类注)。
     """
     epoch = _lmdb.read_ptr(base)
     for _ in range(2):
@@ -1478,12 +1513,11 @@ def scan_canonical_keys(base: Path) -> set[str]:
         out: set[str] = set()
         bad = 0
         with env.begin() as txn:
-            tpl_db = _templates_db(env, txn)   # 每事务解析一次(#1883 P2-3)
             for k, v in txn.cursor():
                 if len(k) != 37 or k[32:33] != b"\x00":
                     continue  # 反查子库登记项等非证据行键
                 try:
-                    key = decode_row(env, txn, k, v, tpl_db)[0]
+                    key = decode_row_key(v)
                 except ValueError:
                     bad += 1
                     continue
@@ -1525,8 +1559,10 @@ def iter_rows(base: Path):
     close 复现 lmdb.Error: Attempt to operate on closed/deleted/dropped
     object);换纪元 / 用完一律 env = None 释放局部引用。
 
-    键过滤与坏行口径同 scan_canonical_keys(非 37 字节键跳过;JSON 解
-    崩 / k 非字符串 / e 非字典计 bad 打汇总 WARNING)。库键以
+    键过滤同 scan_canonical_keys(非 37 字节键跳过);坏行口径与它不同
+    (#1908 评审 P2-2):这里 JSON 解崩 / k 非字符串 / e 非字典 / 模板缺号 /
+    模板坏 JSON 都计 bad 打汇总 WARNING,而 scan_canonical_keys 对格式 2
+    行只解自带部分(decode_row_key),模板问题不拦、照收规范键。库键以
     sha256(canonical) + b"\\x00" + 序号排序,同一规范键的多条证据天
     然相邻——直接满足 RetentionStore.apply_round 的连续分组前提。"""
     epoch = _lmdb.read_ptr(base)
