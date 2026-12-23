@@ -148,8 +148,10 @@ def check_envs(data_dir: Path) -> tuple[list[dict], list[str]]:
                     cur = txn.cursor()
                     for k, _ in cur:
                         # templates 登记键(ADR 0031 格式 2 键库的子库,
-                        # 键字面 b"templates")与 payloads / revindex 同法排除
-                        if k not in (b"payloads", b"revindex", b"templates"):
+                        # 键字面 b"templates")与 payloads / revindex 同法排除;
+                        # 引用常量 NON_ROW_KEYS(#1883 评审 P2-2:行内字面
+                        # 元组是死常量,名单漏掉 templates 时变异不红)
+                        if k not in NON_ROW_KEYS:
                             n_keys += 1
         finally:
             env.close()

@@ -192,11 +192,12 @@ def scan_keyset(base: Path, epoch: int):
             agg: dict = {}
             index_rows = bad = 0
             with env.begin() as txn:
+                tpl_db = _strkeys._templates_db(env, txn)  # 每事务一次(#1883 P2-3)
                 for k, v in txn.cursor():
                     if len(k) != 37 or k[32:33] != b"\x00":
                         continue     # revindex 登记记录等非行记录
                     try:
-                        canonical, ev = _strkeys.decode_row(env, txn, k, v)
+                        canonical, ev = _strkeys.decode_row(env, txn, k, v, tpl_db)
                     except Exception:
                         bad += 1
                         continue

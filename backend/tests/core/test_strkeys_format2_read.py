@@ -68,15 +68,8 @@ def _make_store(base: Path, fmt: int) -> None:
         for k, v in entries:
             assert txn.put(k, v, append=True)
     if fmt == 2:
-        tpl_rows = []
-        tpl_ids: dict[bytes, int] = {}
-        for canonical, ev in _ROWS:
-            seg = _strkeys._e_segment(ev)
-            tid = tpl_ids.get(seg)
-            if tid is None:
-                tid = len(tpl_ids)
-                tpl_ids[seg] = tid
-                tpl_rows.append((struct.pack(">I", tid), seg))
+        # 模板表已在上面逐行循环时攒好(tpl_ids / tpl_rows),这里直接写
+        # (#1883 评审 P2-7:原稿第一遍算完即弃、写前又重建一遍)
         tpl_db = env.open_db(_strkeys.TEMPLATES_DB_NAME, create=True)
         with env.begin(write=True, db=tpl_db) as txn:
             ok = txn.cursor().putmulti(tpl_rows)
@@ -150,7 +143,7 @@ def test_missing_template_raises(pair, tmp_path):
             txn.drop(tpl_db, delete=True)
     finally:
         env.close()
-    _strkeys._TEMPLATES_DB_CACHE.pop(str(epoch_dir), None)
+    # 模板句柄不再有缓存(#1883 评审 P2-3),删子库即刻对下次 read_rows 生效
     with pytest.raises(_strkeys.TemplateMissingError):
         _strkeys.read_rows(b2, "dup.example")
 

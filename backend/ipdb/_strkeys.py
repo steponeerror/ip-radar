@@ -40,7 +40,6 @@ import stat
 import struct
 import threading
 import time
-import weakref
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -164,45 +163,32 @@ class TemplateMissingError(ValueError):
     """格式 2 行值解引用的模板缺号(ADR 0031):证据字典缺失是库损坏,
     必炸不降级(词汇表 interning 词条;无证据≠清白——静默空返回会把
     「查不到」伪装成「没有证据」)。decode_row 抛它;read_rows 不当坏
-    行吞,按键查询面直接向上炸。是 ValueError 子类:批量扫描口
+    行吞,一直向上抛到 Registry.lookup_key 为止,由它记 WARNING 后跳过
+    该源(不炸查询链;实际表现 = 每次查询一行告警、该源本次缺席)。
+    是 ValueError 子类:批量扫描口
     (scan_canonical_keys / iter_rows / _iter_staged / scan_keyset)现行
     的坏行计数口径不变,按坏行跳过。"""
 
 
-# templates 子库句柄缓存(照 _sources._lmdb._payloads_db 的做法):按
-# env.path() 缓存 (env 弱引用, db 句柄);env 关闭重开后旧句柄作废,
-# 弱引用对不上就重开。NotFound 的 None 也缓存(open_db 每次都是真调用)。
-# DbsFullError 原样向外抛(静默吞 = 解引用静默失败,词汇表 interning 词条
-# 「解引用 miss 必炸不降级」同律)。txn 内首开必须把 txn 传给 open_db
-# (py-lmdb 不传事务走隐式独立事务,句柄对当前事务不可见;_payloads_db
-# 的注释写了这条),txn 句柄仅本事务有效,不缓存。
-_TEMPLATES_DB_CACHE: dict = {}
-_TEMPLATES_DB_LOCK = threading.Lock()
-
-
-def _templates_db(env, txn=None):
+def _templates_db(env, txn):
     """templates 子库句柄(格式 2 行值的证据解引用用),无此子库(格式 1
-    纪元)返回 None。只捕 lmdb.NotFoundError。"""
-    key = env.path()
-    with _TEMPLATES_DB_LOCK:
-        cached = _TEMPLATES_DB_CACHE.get(key)
-        if cached is not None and cached[0]() is env:
-            return cached[1]
-    if txn is not None:
-        try:
-            return env.open_db(TEMPLATES_DB_NAME, create=False, txn=txn)
-        except lmdb.NotFoundError:
-            return None
+    纪元)返回 None。只捕 lmdb.NotFoundError。
+    #1883 评审 P2-3:先前这里有一份按 env.path() 缓存的 (weakref, db)
+    句柄缓存(照 _sources._lmdb._payloads_db 的做法)加一把锁,但五个
+    调用方全部在事务内传 txn,生产永远走不到「无 txn 才缓存」那条
+    分支——缓存 / weakref / 锁是不可达路径(Speculative Generality),
+    删。代价原本是三个全扫口每行一次 env.open_db,现在由调用方每个
+    事务解析一次句柄、经 decode_row 的 tpl_db 形参往下传,open_db 每
+    事务一次。txn 内开子库必须把 txn 传给 open_db(py-lmdb 不传事务
+    走隐式独立事务,句柄对当前事务不可见;_payloads_db 的注释写了
+    这条),所以 txn 是必填形参。"""
     try:
-        db = env.open_db(TEMPLATES_DB_NAME, create=False)
+        return env.open_db(TEMPLATES_DB_NAME, create=False, txn=txn)
     except lmdb.NotFoundError:
-        db = None
-    with _TEMPLATES_DB_LOCK:
-        _TEMPLATES_DB_CACHE[key] = (weakref.ref(env), db)
-    return db
+        return None
 
 
-def decode_row(env, txn, key: bytes, value: bytes) -> tuple:
+def decode_row(env, txn, key: bytes, value: bytes, tpl_db) -> tuple:
     """键库行值的唯一解码出处(ADR 0031,T1866-b K1):认格式 1(首字节
     0x7B,JSON {"e":证据,"k":规范键})和格式 2(首字节 0x01,模板号
     >I + 规范键 UTF-8,证据在 templates 子库),返回 (规范键, 证据)。
@@ -213,7 +199,9 @@ def decode_row(env, txn, key: bytes, value: bytes) -> tuple:
     解引用缺失必炸不降级(词汇表 interning 词条)。
     key 形参 = 查询键,解码本身不用;防摘要碰撞的 canonical == key 核对
     留在调用方(read_rows,宁少算),签名统一收在这里只是让五处调用形状
-    一致。env 形参:模板句柄按 env 缓存(_templates_db),比设计稿多收一个。"""
+    一致。tpl_db 形参 = 调用方在本事务内用 _templates_db(env, txn)
+    预解析好的 templates 子库句柄(#1883 评审 P2-3:每事务一次 open_db,
+    不在逐行路径里;格式 1 行用不到,传 None 也行)。"""
     first = value[:1]
     if first == _FMT1_FIRST:
         row = json.loads(value.decode("utf-8"))
@@ -228,7 +216,6 @@ def decode_row(env, txn, key: bytes, value: bytes) -> tuple:
             raise ValueError("truncated format-2 strkeys row")
         tpl_id = struct.unpack_from(">I", value, 1)[0]
         canonical = value[5:].decode("utf-8")
-        tpl_db = _templates_db(env, txn)
         if tpl_db is None:
             raise TemplateMissingError(
                 f"format-2 strkeys row but no templates sub-db (env {env.path()})")
@@ -402,10 +389,13 @@ def _iter_staged(env):
     _revindex.classify_rows 会把它读成一个列表,所以这里的读事务在
     _write_index 开子库写之前一定已经结束;n_keys 在此之前已取,不受影响。"""
     with env.begin() as txn:
+        # 模板句柄每事务解析一次往下传(#1883 评审 P2-3);暂存环境格式 2
+        # 时子库必在(_write_templates 在回扫之前跑),None = 格式 1。
+        tpl_db = _templates_db(env, txn)
         for k, v in txn.cursor():
             if len(k) != 37 or k[32:33] != b"\x00":
                 continue
-            yield decode_row(env, txn, k, v)
+            yield decode_row(env, txn, k, v, tpl_db)
 
 
 def _grow_map(env) -> None:
@@ -580,8 +570,9 @@ def _write_templates(env, tpl_bytes: list[bytes]) -> None:
     读侧解引用必炸。MapFullError 在 with 块之外接(与 _write_sorted_buckets
     同律:with 里吃掉会提交半截必须中止的事务)→ _grow_map → 整批重写。
     模板号编号即首见序,升序写不撞 append 语义(putmulti 缺省 overwrite,
-    不用 append,断言兜底)。写完 env.sync(True) 由调用方统一做也可以,
-    这里自己 sync:子库登记记录已经落在主库,行数守卫之后不再有主库写。"""
+    不用 append,断言兜底)。sync 由调用方在返回后统一做(stage_keys 里
+    env.sync(True);#1883 评审 P2-1,任务书 §3.2 第 5 步:这里不自己
+    sync 的话,反查索引未建的库提交前没有任何显式 sync)。"""
     tpl_db = env.open_db(TEMPLATES_DB_NAME, create=True)
     n = len(tpl_bytes)
     while True:
@@ -623,8 +614,11 @@ def _write_sorted_buckets(env, buckets_dir, *, sort_key=None,
     value_format=2(ADR 0031)时,每个桶记录的 JSON 值先解出证据段,
     用 template_ids 查模板号,行值改写 b"\x01" + 模板号 >I + 规范键
     UTF-8;查不到模板号(第二遍算出的模板字节和第一遍不一样)是 bug,
-    抛 RuntimeError 带收割序号,不静默写成格式 1、不跳行。桶记录格式
-    不变(头 + JSON 值),转换只在写的那一刻做。
+    抛 RuntimeError 带收割序号,不静默写成格式 1、不跳行。第二遍解析
+    也要 orjson 拒收的值(json.dumps 能写出 NaN / Infinity / 64 位外
+    整数):同样抛带收割序号的 RuntimeError、整源重建失败(#1883 评审
+    P2-5 的测试钉)。桶记录格式不变(头 + JSON 值),转换只在写的
+    那一刻做。
     返回写入行数。"""
     # sort_key 是只给测试用的参数缝(缺省 None = 生产行为 _bucket_sort_key;
     # 先例 #1754):T4 用它把排序换成恒空来证乱序守卫,不走 setattr——
@@ -645,7 +639,19 @@ def _write_sorted_buckets(env, buckets_dir, *, sort_key=None,
                         run_seq = run_seq + 1 if digest == run_digest else 0
                         run_digest = digest
                         if value_format == 2:
-                            row = orjson.loads(value)
+                            try:
+                                row = orjson.loads(value)
+                            except ValueError as exc:   # orjson.JSONDecodeError
+                                # json.dumps 能写出、orjson 拒收的证据
+                                # (NaN / Infinity / 64 位外整数)在此处
+                                # 整源重建失败并报收割序号(#1883 评审
+                                # P2-5):不静默写格式 1、不跳行。
+                                raise RuntimeError(
+                                    "format-2 second pass could not parse "
+                                    "evidence JSON (json/orjson divergence "
+                                    "— rebuild fails for this source): "
+                                    f"record #{ordinal} (bucket "
+                                    f"{bucket_no:02x})") from exc
                             tpl_id = template_ids.get(
                                 hashlib.sha256(
                                     _e_segment(row["e"])).digest())
@@ -980,6 +986,10 @@ def stage_keys(source, *, skip_zero_entry_revindex=True,
         # 纪元也能建反查索引。
         if value_format == 2:
             _write_templates(env, tpl_stats.tpl_bytes)
+            env.sync(True)   # 模板子库写完必须落盘再继续(#1883 评审 P2-1,
+                             # 任务书 §3.2 第 5 步):反查索引未建的库
+                             # (key_accusations=False,如 smet_nrd)这是
+                             # 提交前最后一次 sync,不能只靠 rev 分支。
         rev = None
         # 只出属性的源不建反查索引(#1460 评审 P1-1):key_accusations=
         # False 的键行没有指控,索引只会把它们挂到「被检举」面下。
@@ -1064,6 +1074,7 @@ def read_rows(base: Path, key: str) -> list[dict]:
         prefix = _digest(key) + b"\x00"
         out: list[dict] = []
         with env.begin() as txn:
+            tpl_db = _templates_db(env, txn)   # 每事务解析一次(#1883 P2-3)
             cur = txn.cursor()
             if not cur.set_range(prefix):
                 return out
@@ -1071,13 +1082,18 @@ def read_rows(base: Path, key: str) -> list[dict]:
                 if not k.startswith(prefix):
                     break
                 try:
-                    canonical, ev = decode_row(env, txn, key, v)
+                    canonical, ev = decode_row(env, txn, key, v, tpl_db)
                 except TemplateMissingError:
-                    raise                # 模板缺号必炸不降级(类注)
+                    raise                # 模板缺号必炸不降级(类注:到
+                                         # Registry.lookup_key 为止,由它
+                                         # 记警告跳过该源)
                 except (ValueError, UnicodeDecodeError):
                     continue
                 if canonical != key:
                     continue
+                if not isinstance(ev, dict):
+                    continue             # 证据不是字典 = 库损坏或历史脏
+                                         # 行,宁少算(#1883 评审 P2-4)
                 out.append(ev)
         return out
     logger.warning(
@@ -1122,11 +1138,12 @@ def scan_canonical_keys(base: Path) -> set[str]:
         out: set[str] = set()
         bad = 0
         with env.begin() as txn:
+            tpl_db = _templates_db(env, txn)   # 每事务解析一次(#1883 P2-3)
             for k, v in txn.cursor():
                 if len(k) != 37 or k[32:33] != b"\x00":
                     continue  # 反查子库登记项等非证据行键
                 try:
-                    key = decode_row(env, txn, k, v)[0]
+                    key = decode_row(env, txn, k, v, tpl_db)[0]
                 except ValueError:
                     bad += 1
                     continue
@@ -1193,11 +1210,12 @@ def iter_rows(base: Path):
         bad = 0
         try:
             with env.begin() as txn:
+                tpl_db = _templates_db(env, txn)  # 每事务一次(#1883 P2-3)
                 for k, v in txn.cursor():
                     if len(k) != 37 or k[32:33] != b"\x00":
                         continue  # 反查子库登记项等非证据行键
                     try:
-                        key, ev = decode_row(env, txn, k, v)
+                        key, ev = decode_row(env, txn, k, v, tpl_db)
                     except ValueError:
                         bad += 1
                         continue

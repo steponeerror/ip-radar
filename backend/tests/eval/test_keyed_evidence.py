@@ -350,11 +350,13 @@ def test_t15_reconcile_states(tmp_path):
     # 坑 8)
     epoch = _lmdb.read_ptr(base)
     env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
-    # T1866-b:格式 2 纪元多一个 templates 子库登记键;登记键个数按
-    # 主库非 37 字节键现数(37 字节键 == .count,恒等由行数守卫钉)。
-    with env.begin() as txn:
-        n_reg = sum(1 for k, _v in txn.cursor() if len(k) != 37)
-    assert env.stat()["entries"] == count + n_reg
+    # T1866-b:格式 2 纪元多一个 templates 子库登记键(#1883 评审 P2-7:
+    # 按格式钉死总数——恰多两条(fmt 2,revindex + templates 登记键)或
+    # 恰多一条(fmt 1,只有 revindex),不再拿主库现数自证恒等)
+    fmt2 = json.loads(
+        (_lmdb.env_dir(base, epoch) / "keys_meta.json").read_text()
+    ).get("value_format") == 2
+    assert env.stat()["entries"] == count + (2 if fmt2 else 1)
     st = ke.collect_pool([src])[0]
     assert st["index_rows"] == count and st["recount_rows"] == count
     assert st["reconcile"] == "complete"

@@ -9,7 +9,9 @@
 - 模板超 2^20 收顶:templates 表真的清空(T8);
 - putmulti 返回值必须断言 (n, n),少一个就抛(T9);
 - _e_segment 与 _db_value 的 "e" 段逐字节相同(T10);
-- 代戳 .rev 在 .count 之后、.ptr 之前盖,内容是 KEYS_FORMAT_REV(T11)。
+- 代戳 .rev 在 .count 之后、.ptr 之前盖,内容是 KEYS_FORMAT_REV(T11);
+- 第二遍 orjson 解析失败的证据 = 整源重建失败并报收割序号,不静默写
+  格式 1、不跳行(#1883 评审 P2-5,与「模板缺号必炸」同口径)。
 """
 import json
 import os
@@ -110,8 +112,8 @@ def test_all_distinct_evidence_falls_back_to_json(tmp_path):
     """T6:证据全不同(threatfox 形状)→ JSON、无 templates 子库。"""
     rows = [(f"k{i}.example",
              {"classification_type": "bot", "verdict": "malicious",
-              "marker": f"unique-{i}", "payload": os.urandom(8).hex()})
-            for i in range(20)]
+              "marker": f"unique-{i}", "payload": f"{i:016x}"})
+            for i in range(20)]   # 定值不用 urandom:数据可复现(#1883 P2-7)
     staged = _stage_commit(tmp_path, rows)
     assert staged.value_format == 1 and staged.n_templates == 0
     meta = json.loads(
@@ -140,17 +142,21 @@ def _stats_with(n_templates: int) -> _strkeys._TemplateStats:
     return s
 
 
-def test_decision_rule_boundaries():
-    """T7:T == 2^20 用字典;T = 2^20 + 1 判回;pred_dict 恰等于
-    0.9 × pred_json 用字典,略大判回。"""
+def test_decision_rule_boundaries(monkeypatch):
+    """T7:T == 上限用字典;T = 上限 + 1 判回;pred_dict 恰等于
+    0.9 × pred_json 用字典,略大判回。上限经 monkeypatch 压小(#1883
+    评审 P2-7:不真构造 2^20 项的字典;_decide_value_format 读模块级
+    常量,压小等价)。"""
+    cap = 64
+    monkeypatch.setattr(_strkeys, "MAX_TEMPLATES", cap)
     n = 1_000_000
     # T 上限:2^20 恰好用、2^20+1 判回(体积项给足,让 T 上限成为唯一
     # 不满足的腿)
     fmt, ids = _strkeys._decide_value_format(
-        n, 50_000_000, _stats_with(_strkeys.MAX_TEMPLATES))
-    assert fmt == 2 and len(ids) == _strkeys.MAX_TEMPLATES
+        n, 50_000_000, _stats_with(cap))
+    assert fmt == 2 and len(ids) == cap
     fmt, _ids = _strkeys._decide_value_format(
-        n, 50_000_000, _stats_with(_strkeys.MAX_TEMPLATES + 1))
+        n, 50_000_000, _stats_with(cap + 1))
     assert fmt == 1
     # 体积边界:固定 n、K、B,反解出 pred_dict == 0.9 × pred_json 的
     # sum_val_bytes,取略小/略大两档。
@@ -170,13 +176,14 @@ def test_decision_rule_boundaries():
     assert fmt == 2
 
 
-def test_template_cap_frees_table():
-    """T8:第 2^20 + 1 种不同证据到达 → capped 置真、templates 清空
-    (表真的释放,不是只立标志)。"""
+def test_template_cap_frees_table(monkeypatch):
+    """T8:第上限 + 1 种不同证据到达 → capped 置真、templates 清空
+    (表真的释放,不是只立标志;上限压小同 T7,#1883 评审 P2-7)。"""
+    cap = 64
+    monkeypatch.setattr(_strkeys, "MAX_TEMPLATES", cap)
     s = _strkeys._TemplateStats()
-    s.templates = {i.to_bytes(32, "big"): i
-                   for i in range(_strkeys.MAX_TEMPLATES)}
-    s.tpl_bytes = [b"x"] * _strkeys.MAX_TEMPLATES
+    s.templates = {i.to_bytes(32, "big"): i for i in range(cap)}
+    s.tpl_bytes = [b"x"] * cap
     assert not s.capped
     s.note("k.example", {"fresh": 1})
     assert s.capped
@@ -291,3 +298,25 @@ def test_rev_stamped_between_count_and_ptr(tmp_path):
         f"{staged.base.name}.count", f"{staged.base.name}.rev",
         f"{staged.base.name}.ptr"]
     assert _db.ptr_path(staged.base).exists()
+
+
+def test_orjson_unparsable_evidence_fails_whole_source(tmp_path):
+    """#1883 评审 P2-5:格式 2 下第二遍每行都要 orjson.loads;json.dumps
+    能写出、orjson 拒收的证据(NaN/Infinity/64 位外整数)不能再像改前
+    那样「坏行跳过」——钉死:第二遍解析失败 = 抛带收割序号的
+    RuntimeError → stage_keys 弃暂存原样向上(整源重建失败),不静默写
+    格式 1、不跳行;暂存残渣不剩、.ptr 不落。与「模板缺号必炸不降级」
+    同一口径。"""
+    shared = "same-marker" * 24   # 大头共享证据把规则推到格式 2(T5 同法)
+    rows = [(f"k{i}.example",
+             {"classification_type": "bot", "verdict": "malicious",
+              "marker": shared}) for i in range(200)]
+    rows[0] = ("k0.example",
+               {"classification_type": "bot", "verdict": "malicious",
+                "marker": shared, "score": float("nan")})  # json.dumps 写
+                                                           # NaN,orjson 拒
+    src = _FakeSrc(tmp_path, rows)
+    with pytest.raises(RuntimeError, match="record #"):
+        _strkeys.stage_keys(src)
+    assert [p.name for p in tmp_path.iterdir() if ".new." in p.name] == []
+    assert not _db.ptr_path(_strkeys.keys_base(src)).exists()
