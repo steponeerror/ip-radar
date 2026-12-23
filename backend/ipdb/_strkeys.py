@@ -246,14 +246,15 @@ def _iter_staged(env):
     """主库写完后按键序重扫暂存 env,逐行产出 (规范键, 证据 dict),给反查
     索引当行来源(#992;键过滤同 iter_rows,只认 37 字节的证据行键)。
     库键 = sha256(规范键) + NUL + 序号,序号就是收割顺序,所以同一规范
-    键的多行在这里相邻、先后不变;_revindex.build_entries「名次相同取
-    靠后一行」因此和吃收割顺序的列表时结果相同(urlhaus 429,118 行
-    实测:主库和反查索引逐字节相同)。只读游标 + 解码的代价:同一时段
-    改前改后交替各跑两遍背靠背(2026-12-16,同一台开发机),urlhaus 的
-    classify 段 10.1 秒 → 18.0 / 18.7 秒,多约 8 秒(暂存文件刚写完,
-    文件页还在内存里)。消费方
-    _revindex.classify_rows 会把它读成一个列表,所以这里的读事务在
-    _write_index 开子库写之前一定已经结束;n_keys 在此之前已取,不受影响。"""
+    键的多行在这里相邻、先后不变。本生成器不再喂 classify_rows /
+    build_entries(它们留给测试当参照模型),而是直接被
+    _build_reverse_index 的第一遍 _rev_pass1 消费:名次在第一遍用
+    _revindex.rank_of 算好落进桶记录,第二遍 _entry_items 按
+    「名次高者胜、名次相同取靠后一行」选胜者——与旧 build_entries
+    吃收割顺序列表时的名次规则逐条等价(urlhaus / phishdestroy /
+    phishing_database 真数据对拍 SAME,见 #1865 第③步实现报告 F2)。
+    这里的读事务在第一遍写桶文件期间就结束,不在第二遍 _write_index
+    开子库写的时候持有;n_keys 在此之前已取,不受影响。"""
     with env.begin() as txn:
         for k, v in txn.cursor():
             if len(k) != 37 or k[32:33] != b"\x00":
@@ -417,8 +418,14 @@ def _write_sorted_buckets(env, buckets_dir, *, sort_key=None) -> int:
                         run_digest: bytes | None = None
                         run_seq = 0
                         for digest, ordinal, v_off, v_len in table:
-                            # 值按偏移逐条 pread,不整读(任务书 §3.4)。
+                            # 值按偏移逐条 pread,不整读(任务书 §3.4);
+                            # 短读 = 截断的行值,不静默写进库(P2-5)。
                             value = os.pread(fdno, v_len, v_off)
+                            if len(value) != v_len:
+                                raise RuntimeError(
+                                    f"short read in {bucket_no:02x} at "
+                                    f"offset {v_off}: want {v_len}, "
+                                    f"got {len(value)}")
                             run_seq = run_seq + 1 if digest == run_digest else 0
                             run_digest = digest
                             key = _db_key_from_digest(digest, run_seq)
@@ -445,9 +452,10 @@ def _write_sorted_buckets(env, buckets_dir, *, sort_key=None) -> int:
 
 
 def _write_index(env, entries) -> int:
-    """把 build_entries 给的条目按顺序写进 revindex 子库,返回条数。
+    """把 (入口摘要, 条目) 序列按顺序写进 revindex 子库,返回条数。
 
-    传入顺序就是库键的字节序(入口摘要升序、入口内规范键升序),不在
+    流式版(#1865 第③步)传入的是 _iter_entry_buckets 产出的生成器;
+    参照路径(测试)仍传 build_entries 给的列表。传入顺序就是库键的字节序(入口摘要升序、入口内规范键升序),不在
     事务里跳着写;写入时自检库键严格递增(P1-2 修批:乱序是编程错误,
     盘上体积会膨胀 3 倍,设计稿 §2.3)——上一条库键跨事务保留,重试
     同一批时从事务外的 prev_committed 重起,不污染。每事务最多
@@ -606,14 +614,15 @@ def _read_rev_bucket_table(path) -> list[tuple[bytes, int, int, int]]:
     with open(path, "rb", buffering=0) as fd:
         fdno = fd.fileno()
         while off < size:
-            if (size - off < _REV_HEAD.size
-                    or size - off < _REV_HEAD.size + 32):
+            if size - off < _REV_HEAD.size:
                 raise RuntimeError(
                     f"truncated revindex bucket record in {path.name} "
                     f"at offset {off}")
             vlen, klen, rank = _REV_HEAD.unpack(
                 os.pread(fdno, _REV_HEAD.size, off))
-            if vlen == 0 or klen == 0:
+            # 排序键 = 32 字节入口摘要 + 规范键 UTF-8,最短 32;
+            # vlen == 0 同样只可能来自写一半的残页。
+            if vlen == 0 or klen < 32:
                 raise RuntimeError(
                     f"truncated revindex bucket record in {path.name} "
                     f"at offset {off}")
@@ -644,8 +653,13 @@ def _entry_items(fd, table, i, j, counters):
         for t in range(a, b):
             if table[t][3] >= rank:          # >= = 名次相同取靠后
                 rank, idx = table[t][3], t
-        item = _revindex.decode_value(
-            os.pread(fd.fileno(), table[idx][2], table[idx][1]))
+        # 短读 = 截断的桶值(P2-5):不静默截短 last_seen,抛。
+        value = os.pread(fd.fileno(), table[idx][2], table[idx][1])
+        if len(value) != table[idx][2]:
+            raise RuntimeError(
+                f"short read in revindex bucket at offset {table[idx][1]}: "
+                f"want {table[idx][2]}, got {len(value)}")
+        item = _revindex.decode_value(value)
         counters["items"] += 1
         counters[item.kind + "_items"] += 1
         if first:                            # 本入口第一条:类别按首条算
@@ -678,6 +692,30 @@ def _iter_entry_buckets(work, counters):
         del table
 
 
+def _stats_from_counters(counters) -> "_revindex.IndexStats":
+    """计数器字典 → IndexStats(键见 _build_reverse_index)。第一遍结束
+    时入口 / 条目各项为 0、第二遍后为实数,前后用同一个构造(P2-1:
+    两段手写 23 字段是逐字段相同的重复)。"""
+    return _revindex.IndexStats(
+        rows=counters["rows"], entries=counters["entries"],
+        items=counters["items"],
+        family_entries=counters["family_entries"],
+        family_items=counters["family_items"],
+        family_rows=counters["family_rows"],
+        domain_entries=counters["domain_entries"],
+        domain_items=counters["domain_items"],
+        domain_rows=counters["domain_rows"],
+        ip_host_entries=counters["ip_host_entries"],
+        ip_host_items=counters["ip_host_items"],
+        ip_host_rows=counters["ip_host_rows"],
+        ip_host_scoped=counters["ip_host_scoped"],
+        no_name=counters["no_name"], excluded=counters["excluded"],
+        bad_name=counters["bad_name"], bad_key=counters["bad_key"],
+        hash_rows=counters["hash_rows"], ip_host=counters["ip_host"],
+        numeric_host=counters["numeric_host"],
+        no_domain=counters["no_domain"])
+
+
 def _build_reverse_index(env, rows, source_name) -> "_revindex.IndexStats | None":
     """建反查索引,两遍流式(#1865 第③步):第一遍逐行归类、写桶文件
     (_rev_pass1);第二遍逐桶读回、按现行规则去重选胜者、按序交给没改
@@ -702,20 +740,10 @@ def _build_reverse_index(env, rows, source_name) -> "_revindex.IndexStats | None
         t1 = time.perf_counter()
         # 行级恒等式第一遍结束先对一遍,错了早报(此时入口 / 条目计数
         # 全 0,对账的第 3、4 条平凡成立,第 1、2、5 条是真检查)。
-        partial = _revindex.IndexStats(
-            rows=counters["rows"], entries=0, items=0,
-            family_entries=0, family_items=0,
-            family_rows=counters["family_rows"],
-            domain_entries=0, domain_items=0,
-            domain_rows=counters["domain_rows"],
-            ip_host_entries=0, ip_host_items=0,
-            ip_host_rows=counters["ip_host_rows"],
-            ip_host_scoped=counters["ip_host_scoped"],
-            no_name=counters["no_name"], excluded=counters["excluded"],
-            bad_name=counters["bad_name"], bad_key=counters["bad_key"],
-            hash_rows=counters["hash_rows"], ip_host=counters["ip_host"],
-            numeric_host=counters["numeric_host"],
-            no_domain=counters["no_domain"])
+        # 第一遍结束时入口 / 条目计数全 0,partial 与最终 stats 用同一
+        # 个构造(P2-1);对账的第 3、4 条此处平凡成立,第 1、2、5 条
+        # 是真检查。
+        partial = _stats_from_counters(counters)
         problems = _revindex.reconcile(partial)
         if problems:
             raise RuntimeError("reverse index reconcile failed: "
@@ -725,24 +753,7 @@ def _build_reverse_index(env, rows, source_name) -> "_revindex.IndexStats | None
             raise RuntimeError(
                 f"reverse index wrote {n} items, expected {counters['items']}")
         t2 = time.perf_counter()
-        stats = _revindex.IndexStats(
-            rows=counters["rows"], entries=counters["entries"],
-            items=counters["items"],
-            family_entries=counters["family_entries"],
-            family_items=counters["family_items"],
-            family_rows=counters["family_rows"],
-            domain_entries=counters["domain_entries"],
-            domain_items=counters["domain_items"],
-            domain_rows=counters["domain_rows"],
-            ip_host_entries=counters["ip_host_entries"],
-            ip_host_items=counters["ip_host_items"],
-            ip_host_rows=counters["ip_host_rows"],
-            ip_host_scoped=counters["ip_host_scoped"],
-            no_name=counters["no_name"], excluded=counters["excluded"],
-            bad_name=counters["bad_name"], bad_key=counters["bad_key"],
-            hash_rows=counters["hash_rows"], ip_host=counters["ip_host"],
-            numeric_host=counters["numeric_host"],
-            no_domain=counters["no_domain"])
+        stats = _stats_from_counters(counters)
         problems = _revindex.reconcile(stats)
         if problems:
             raise RuntimeError("reverse index reconcile failed: "

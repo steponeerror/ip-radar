@@ -386,7 +386,9 @@ def test_write_index_rejects_non_increasing_keys(tmp_path):
     """P1-2 修批:_write_index 写入时自检库键严格递增。流式版(#1865
     第③步)不再调 build_entries,原注入点(把 build_entries 换成返回
     倒序条目)会变成假绿;改为直调 _write_index 喂倒序条目,断言意图
-    不变:乱序是编程错误,RuntimeError(文案 strictly increasing)。"""
+    不变:乱序是编程错误,RuntimeError(文案 strictly increasing)。
+    端到端形态(RuntimeError 走 not_built 路而不逃出去、行照常提交、
+    无索引记录、带 WARNING)见下一条。"""
     rows = [(f"k{i}.example", {"malware_name": "mozi"}) for i in range(5)]
     entries, _stats = _revindex.build_entries(_revindex.classify_rows(rows))
     env = lmdb.open(str(tmp_path / "env"), map_size=1 << 24, subdir=True,
@@ -396,6 +398,39 @@ def test_write_index_rejects_non_increasing_keys(tmp_path):
             _strkeys._write_index(env, list(reversed(entries)))
     finally:
         env.close()
+
+
+def test_rebuild_rejects_non_increasing_keys_end_to_end(tmp_path, monkeypatch,
+                                                        caplog):
+    """#1888 评审 P2-2:直调版丢了原端到端断言,这里补回。注入点用公开
+    名 _revindex.encode_db_key(私名补丁闸只数带下划线的名字):让它按
+    调用次序递减,第二个库键必然 <= 第一个,_write_index 的严格递增
+    自检在第二个键即抛;异常走「建索引失败」路而不逃出去——行照常
+    提交、现役纪元没有索引记录、一行 WARNING 同时含
+    reverse index build failed 与 strictly increasing。"""
+    rows = [(f"k{i}.example", _Ev({"i": i})) for i in range(5)]
+    src = _RebuildingSrc(tmp_path, rows)
+    calls = {"n": 0}
+
+    def _decreasing(digest, seq):
+        calls["n"] += 1
+        return bytes([0xFF - calls["n"]]) + b"\x00" * 36
+
+    monkeypatch.setattr(_revindex, "encode_db_key", _decreasing)
+    with caplog.at_level("WARNING"):
+        n = _strkeys.rebuild_with_keys(src)
+    assert n == 1 and src.rebuild_calls == 1       # IP 库照常建
+    base = _strkeys.keys_base(src)
+    assert _db.read_ptr(base) is not None
+    assert int(_db.count_path(base).read_text().strip()) == len(rows)
+    _assert_no_index_record(base)
+    for i in range(5):
+        assert _strkeys.read_rows(base, f"k{i}.example") == [{"i": i}]
+    assert calls["n"] >= 2                          # 真写到了第二个键才红
+    assert any(r.levelname == "WARNING"
+               and "reverse index build failed" in r.message
+               and "strictly increasing" in r.message
+               for r in caplog.records)
 
 
 # ── G9:两条硬要求 ────────────────────────────────────────

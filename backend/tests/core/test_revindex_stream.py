@@ -8,10 +8,11 @@
   同键多行名次各态(可解析高低、同名次取靠后、解析不了排最前)、
   ip_host 入口、bad_key 行(不经 stage_keys,直喂 _revindex 层)都有
   覆盖;
-- 排序键等价:入口内按规范键码点序 == 按排序键 UTF-8 字节序
-  (任务书 §3.1 的等价性;规范键过 key_type_of 的门,非 ASCII 串进
-  不了条目,所以在排序键层直接钉等价,另有一条非 ASCII 行 = bad_key
-  的一致性);
+- 排序键等价:入口内按规范键码点序 == 按排序键 UTF-8 字节序。域名侧
+  非 ASCII 串过 key_type_of 的门会被 punycode 化 / 落 bad_key,进不了
+  条目,所以在排序键层钉等价;网址侧 normalize_url 对路径和查询串
+  原样保留,http://x.example/路径 这样的非 ASCII 网址键会进条目,由
+  直调对拍行集整行覆盖(T1,#1888 评审 P2-3 改准);
 - T2 名次编码:_revindex.rank_of 的整数序 == build_entries 现行的
   (1, ts)/(0, None) 元组序;
 - T3 缓存帽:ClassifyCache 满员挤最久没用、get 命中续命;
@@ -86,7 +87,17 @@ def _direct_rows():
                                       "last_seen": ""}),
              ("a\x00b.example", {"malware_name": "fam.bad2"}),
              ("é.example", {"malware_name": "fam.bad3",
-                            "last_seen": "2026-07-01T00:00:00Z"})]
+                            "last_seen": "2026-07-01T00:00:00Z"}),
+             # 非 ASCII 网址键(normalize_url 对路径 / 查询串原样保留,
+             # 不做百分号编码):能过键检查、进条目。同一家族两条、
+             # last_seen 各异,入口内规范键序(UTF-8 字节序 == 码点序)
+             # 在对拍里可观测(#1888 评审 P2-3)。
+             ("http://x.example/路径?名=値", {"malware_name": "fam.url",
+                                             "last_seen":
+                                             "2026-08-01T00:00:00Z"}),
+             ("http://x.example/路径", {"malware_name": "fam.url",
+                                        "last_seen":
+                                        "2026-08-02T00:00:00Z"})]
     return rows
 
 
@@ -144,7 +155,8 @@ def test_stage_output_matches_reference_model(tmp_path, monkeypatch, seed):
 
 def test_stream_direct_env_matches_reference_incl_bad_keys(tmp_path):
     """bad_key / 非 ASCII 规范键不经 stage_keys(stage_keys 会拒),直调
-    _build_reverse_index 与参照模型比。"""
+    _build_reverse_index 与参照模型比;行集里另有非 ASCII 路径的网址键
+    (normalize_url 原样保留路径,会进条目)。"""
     rows = _direct_rows()
     env = lmdb.open(str(tmp_path / "env"), map_size=1 << 26, subdir=True,
                     writemap=False, sync=False, metasync=False, max_dbs=1)
@@ -159,17 +171,24 @@ def test_stream_direct_env_matches_reference_incl_bad_keys(tmp_path):
 
 def test_utf8_sortkey_order_matches_codepoint_order():
     """排序键 = 摘要 + 规范键 UTF-8:同一入口内按排序键字节排 == 按规范
-    键码点排(UTF-8 保持码点序)。非 ASCII 串过不了 key_type_of 的门,
-    所以在排序键层直接钉这条等价。"""
+    键码点排(UTF-8 保持码点序)。域名键过 key_type_of 的门会被
+    punycode 化,非 ASCII 串进不了条目,等价在排序键层钉;网址键的
+    路径 / 查询串 normalize_url 原样保留,非 ASCII 网址键会进条目,
+    整行等价由 test_stream_direct_env_matches_reference_incl_bad_keys
+    的行集覆盖(两处钉法合起来 = T1 的「真实行里放非 ASCII 规范键」)。"""
     names = ["a.example", "ab.example", "z.example",
              "é.example", "ü.example", "中.example"]
+    urls = ["http://x.example/路径?名=値", "http://x.example/路径",
+            "http://x.example/a", "http://x.example/中"]
     digest = b"\x01" * 32
-    pairs = [(digest + n.encode("utf-8"), n) for n in names]
+    pairs = ([(digest + n.encode("utf-8"), n) for n in names]
+             + [(digest + u.encode("utf-8"), u) for u in urls])
     by_bytes = [n for _k, n in sorted(pairs, key=lambda t: t[0])]
-    assert by_bytes == sorted(names)
-    # 顺带:非 ASCII 规范键在归类层落 bad_key(进不了条目,所以等价性
-    # 只需在排序键层成立)。
+    assert by_bytes == sorted(names + urls)
+    # 顺带:非 ASCII 域名键在归类层落 bad_key(进不了条目,所以域名侧
+    # 等价性只需在排序键层成立);非 ASCII 网址键过键检查、判成 url。
     assert _revindex.key_type_of("é.example") is None
+    assert _revindex.key_type_of("http://x.example/路径") == "url"
 
 
 # ── T2:名次编码等价(R1a)────────────────────────────────
