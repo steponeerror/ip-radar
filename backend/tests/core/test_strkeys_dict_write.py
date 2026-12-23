@@ -11,7 +11,8 @@
 - _e_segment 与 _db_value 的 "e" 段逐字节相同(T10);
 - 代戳 .rev 在 .count 之后、.ptr 之前盖,内容是 KEYS_FORMAT_REV(T11);
 - 第二遍 orjson 解析失败的证据 = 整源重建失败并报收割序号,不静默写
-  格式 1、不跳行(#1883 评审 P2-5,与「模板缺号必炸」同口径)。
+  格式 1、不跳行(#1883 评审 P2-5,与「模板缺号必炸」同口径);
+  失败不落 `.rev` / `.count`,已落的旧纪元原样保留(#1883 二评 P2-3)。
 """
 import json
 import os
@@ -320,3 +321,39 @@ def test_orjson_unparsable_evidence_fails_whole_source(tmp_path):
         _strkeys.stage_keys(src)
     assert [p.name for p in tmp_path.iterdir() if ".new." in p.name] == []
     assert not _db.ptr_path(_strkeys.keys_base(src)).exists()
+    # .rev / .count 不落(#1883 二评 P2-3):提交只发生在 commit 里,
+    # 失败路径到不了,代戳与行数文件都不该出现
+    assert not _db.count_path(_strkeys.keys_base(src)).exists()
+    assert not _strkeys.rev_path(_strkeys.keys_base(src)).exists()
+
+
+def test_orjson_failure_preserves_old_epoch(tmp_path):
+    """#1883 二评 P2-3:失败必须「旧库保留」——先落一版好纪元,第二版
+    解析失败后 .ptr 仍指旧纪元、旧键库逐行可读(还是格式 2 行);
+    .count / .rev 不被失败的那一遍改写,内容仍是旧纪元的值。"""
+    shared = "same-marker" * 24
+    good = [(f"k{i}.example",
+             {"classification_type": "bot", "verdict": "malicious",
+              "marker": shared}) for i in range(200)]
+    staged = _stage_commit(tmp_path, good)
+    base = staged.base
+    old_epoch = _db.read_ptr(base)
+    old_count = int(_db.count_path(base).read_text().strip())
+    bad = list(good)
+    bad[0] = ("k0.example",
+              {"classification_type": "bot", "verdict": "malicious",
+               "marker": shared, "score": float("nan")})
+    src = _FakeSrc(tmp_path, bad)
+    with pytest.raises(RuntimeError, match="record #"):
+        _strkeys.stage_keys(src)
+    assert _db.read_ptr(base) == old_epoch
+    assert int(_db.count_path(base).read_text().strip()) == old_count
+    assert (_strkeys.rev_path(base).read_text().strip()
+            == str(_strkeys.KEYS_FORMAT_REV))
+    env = _active_env(base)
+    try:
+        rows_ = _main_rows(env)
+        assert len(rows_) == 200
+        assert all(v[:1] == b"\x01" for _k, v in rows_)
+    finally:
+        env.close()
