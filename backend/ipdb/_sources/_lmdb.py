@@ -715,7 +715,7 @@ def open_env_read(path: Path):
         # disjoint 库 196.5KB→5.3KB;生产 964MB 小机冷查 15-30ms/IP、
         # 盘读 1-2MB/IP 即此根因)。只关查询侧:rebuild_lmdb 写侧 staging
         # 的 lmdb.open(rebuild 期 detect_disjoint 自检扫描同 env)与提交前
-        # compact 重开的 lmdb.open 是顺序读,预读有益,保留默认;连带面
+        # rewrite 重开的 lmdb.open 是顺序读,预读有益,保留默认;连带面
         # backfill_disjoint 一次性 CLI 全键扫描,非生产热路径,可承受。
         env = lmdb.open(key, readonly=True, lock=False, subdir=True,
                         readahead=False,
@@ -892,6 +892,191 @@ def _write_staged(path: Path, text: str) -> Path:
 Auto = object()  # covered=Auto 哨兵:写库循环内统计覆盖数(见 rebuild_lmdb docstring)
 
 
+# ── 收尾统一:按键序重写(#1866,R9 / ADR 0031 决策三)──────────────
+# 两种写法(legacy 乱序插入 / batched 追加)的收尾统一成同一个实现:
+# 游标按键序读暂存环境 → putmulti(append=True) 写进新环境。游标给出
+# 的顺序就是有序,追加写落到新环境里叶页是满的(87–93%,今天压实拷贝
+# 搬过去的半满叶页 35–74%);新环境只装活数据,drop 掉的 pidx 空页不
+# 存在;payloads 登记键最后才入库,不再挡住首字节比它小的键。于是
+# legacy 不再需要压实拷贝,batched 不再把 pidx 空页留在文件里——
+# 「字典化源不许用 batched」的前提消失,_BATCHED_DICTIONARY_ALLOWLIST
+# 退役。批接口用 putmulti 而不是逐行 put 是为了速度(816 万行逐条调
+# Python 接口慢一倍以上);代价是 lmdb 3.0.0 的 putmulti 遇乱序会静默
+# 丢行、只让返回的两个数不相等,所以返回值断言 + 行数核对 + .count
+# 对账(audit-lmdb-writes.md 门槛)三道都要在。
+_REWRITE_BATCH_ROWS = 100_000
+# 批上限同时按行数和字节数卡:行值有大到 3 万多字节的(offensive_
+# agency 实测 36,954 字节,设计稿 §3.3),只按行数卡会把一批撑到几个 GB。
+_REWRITE_BATCH_BYTES = 32 << 20
+# 新环境映射一次给足:暂存环境实际占用页 × 页大小上浮 15%;低估靠
+# _rewrite_grow_map 翻倍重试(本票不加上限,_lmdb.py 今天也没有映射
+# 上限常量)。
+_REWRITE_MAP_HEADROOM = 1.15
+
+
+def _rewrite_grow_map(env) -> None:
+    """重写收尾的「写满翻倍」:与 _strkeys._grow_map 同形但无上限——
+    要装的数据刚核过行数,翻倍总会够。lmdb 2.x(cffi)方法名
+    set_mapsize,新别名 set_map_size,两版都在时优先新名。"""
+    setter = getattr(env, "set_map_size", None)
+    if setter is None:
+        setter = env.set_mapsize
+    setter(env.info()["map_size"] * 2)
+
+
+def _rewrite_put_batch(dst, batch, db, *, what: str, base_name: str,
+                       batch_no: int) -> None:
+    """一批追加写 + 两道纪律(audit-lmdb-writes.md 门槛):
+    ① 返回值断言:putmulti 返回的 (consumed, added) 必须 = (批条数,
+    批条数),不等 = 乱序静默丢行,抛(带源名、批号、三个数);
+    ② MapFullError 在 with 块**外面**接:事务随 with 块中止,不能从被
+    中止的事务里续写,_rewrite_grow_map 翻倍后同一批从头重写。"""
+    while True:
+        try:
+            with dst.begin(write=True) as dtxn:
+                dcur = dtxn.cursor(db=db)
+                consumed, added = dcur.putmulti(batch, append=True)
+            break
+        except lmdb.MapFullError:
+            _rewrite_grow_map(dst)
+    if (consumed, added) != (len(batch), len(batch)):
+        raise RuntimeError(
+            f"sorted rewrite {base_name}: {what} batch #{batch_no} "
+            f"putmulti consumed={consumed} added={added} "
+            f"expected=({len(batch)}, {len(batch)})")
+
+
+def _assert_entry_counts(src, dst, src_pay, dst_pay, base_name: str) -> None:
+    """行数核对:新环境行数 = 暂存环境行数(两侧含描述符键的口径一致),
+    字典化时载荷条数相等;不等 = 有行被静默丢,抛。"""
+    if dst.stat()["entries"] != src.stat()["entries"]:
+        raise RuntimeError(
+            f"sorted rewrite {base_name}: entry count mismatch "
+            f"dst={dst.stat()['entries']} src={src.stat()['entries']}")
+    if src_pay is not None:
+        with src.begin() as t:
+            src_n = t.stat(db=src_pay)["entries"]
+        with dst.begin() as t:
+            dst_n = t.stat(db=dst_pay)["entries"]
+        if dst_n != src_n:
+            raise RuntimeError(
+                f"sorted rewrite {base_name}: payloads count mismatch "
+                f"dst={dst_n} src={src_n}")
+
+
+def _seal_sorted_rewrite(staging: Path, target: Path, stage) -> None:
+    """收尾统一实现(#1866):按键序把暂存环境重写进 .cmp 新环境,再
+    改名。两个清扫器认 .cmp 后缀(prune 与 cleanup_stale),拼法与
+    压实拷贝时代一致。行值原样拷、一个字节不改;正确性由批返回值
+    断言 + 行数核对保证;失败退路(R-C1 路 A)在调用方 seal。
+    .cmp 目录在成功、失败两条路径上都不残留:成功被 rename 走,失败
+    在 except 里删。"""
+    cmp_dir = staging.parent / (staging.name + ".cmp")
+    base_name = target.name.rsplit(".", 1)[0]   # 剥纯数字纪元尾段回源名
+    src = dst = None
+    try:
+        shutil.rmtree(cmp_dir, ignore_errors=True)
+        cmp_dir.mkdir(parents=True)
+        src = lmdb.open(str(staging), readonly=True, lock=False,
+                        subdir=True, max_dbs=2)
+        used = (src.info()["last_pgno"] + 1) * src.stat()["psize"]
+        map_size = max(DEFAULT_MAP_SIZE, int(used * _REWRITE_MAP_HEADROOM))
+        dst = lmdb.open(str(cmp_dir), map_size=map_size, subdir=True,
+                        writemap=False, sync=False, metasync=False,
+                        max_dbs=2)
+        if stage is not None:
+            stage("rewrite")
+        # 主库行:一个只读事务、一个游标,按键序走。只拷数据行——键是
+        # PAYLOADS_NAME / PIDX_NAME 的跳过(它们是子库登记键,不是数据;
+        # 拷过去会把子库的登记项写成普通数据),其余键宽必须在
+        # _DATA_KEY_WIDTHS 里,不认识的东西不能静默拷。
+        batch: list = []
+        batch_bytes = 0
+        batch_no = 0
+        with src.begin() as stxn:
+            scur = stxn.cursor()
+            for k, v in scur:
+                if k in (PAYLOADS_NAME, PIDX_NAME):
+                    continue
+                if len(k) not in _DATA_KEY_WIDTHS:
+                    raise RuntimeError(
+                        f"sorted rewrite {base_name}: unexpected main-db "
+                        f"key width {len(k)}")
+                batch.append((k, v))
+                batch_bytes += len(k) + len(v)
+                if (len(batch) >= _REWRITE_BATCH_ROWS
+                        or batch_bytes >= _REWRITE_BATCH_BYTES):
+                    batch_no += 1
+                    _rewrite_put_batch(dst, batch, None, what="main",
+                                       base_name=base_name,
+                                       batch_no=batch_no)
+                    batch = []
+                    batch_bytes = 0
+        if batch:
+            batch_no += 1
+            _rewrite_put_batch(dst, batch, None, what="main",
+                               base_name=base_name, batch_no=batch_no)
+            batch = []
+        # pidx 子库在 _commit_lane 第一步已 drop,收尾时不该有;还在 =
+        # drop 没生效,抛而不是默默拷过去。
+        try:
+            src.open_db(PIDX_NAME, create=False)
+        except lmdb.NotFoundError:
+            pass
+        else:
+            raise RuntimeError(
+                f"sorted rewrite {base_name}: staging still has a pidx "
+                f"sub-db (drop in _commit_lane did not take effect)")
+        # 载荷子库:主库行全写完之后再 open_db(create=True) 登记——
+        # 登记键最后才入库,不再挡住首字节比它小的键。源无 payloads 库
+        # (NotFoundError)= 内联族,跳过。
+        try:
+            src_pay = src.open_db(PAYLOADS_NAME, create=False)
+        except lmdb.NotFoundError:
+            src_pay = None
+        if src_pay is not None:
+            dst_pay = dst.open_db(PAYLOADS_NAME, create=True)
+            pay_no = 0
+            with src.begin(db=src_pay) as stxn:
+                for k, v in stxn.cursor():
+                    batch.append((k, v))
+                    batch_bytes += len(k) + len(v)
+                    if (len(batch) >= _REWRITE_BATCH_ROWS
+                            or batch_bytes >= _REWRITE_BATCH_BYTES):
+                        pay_no += 1
+                        _rewrite_put_batch(dst, batch, dst_pay,
+                                           what="payloads",
+                                           base_name=base_name,
+                                           batch_no=pay_no)
+                        batch = []
+                        batch_bytes = 0
+            if batch:
+                pay_no += 1
+                _rewrite_put_batch(dst, batch, dst_pay, what="payloads",
+                                   base_name=base_name, batch_no=pay_no)
+        # 行数核对:不等 = 有行被静默丢,抛(见 _assert_entry_counts)。
+        _assert_entry_counts(src, dst, src_pay,
+                             dst_pay if src_pay is not None else None,
+                             base_name)
+        dst.sync(True)
+        src.close()
+        src = None
+        dst.close()
+        dst = None
+        shutil.rmtree(staging, ignore_errors=True)
+        if stage is not None:
+            stage("rename")
+        os.rename(cmp_dir, target)
+    except Exception:
+        # 任何异常:关环境、删半成品 .cmp,再往外抛(退路在调用方)。
+        if src is not None:
+            src.close()
+        if dst is not None:
+            dst.close()
+        shutil.rmtree(cmp_dir, ignore_errors=True)
+        raise
+
+
 class WriteMode(Protocol):
     """写法接缝的显式接口(#658 PR3b):两个实现(LegacyWriteMode /
     BatchedWriteMode)= 真接缝,接口面必须显式(评审 PR3a 记一笔第 3 条)。
@@ -991,43 +1176,30 @@ class LegacyWriteMode:
         # (#658:减了会让 .count 恒少 1,test_count_sidecar_invariant 红)。
         return env.stat()["entries"] - (1 if intern_payloads else 0)
 
-    def seal(self, staging: Path, target: Path, stage) -> None:
-        # 提交前 compact:staging 以 writemap 免刷盘建库,文件尺寸是 map 预分配
-        # 而非真实数据量——close 后只读重开再 copy(compact=True)才回收;失败
-        # 退回直 rename(只少回收磁盘,不伤正确性)。残留 .cmp 由 prune 与
-        # cleanup_stale 兜底。
-        cmp_dir = staging.parent / (staging.name + ".cmp")
-        if stage is not None:
-            stage("compact")
-        shutil.rmtree(cmp_dir, ignore_errors=True)
-        cmp_dir.mkdir(parents=True)
+    def seal(self, staging: Path, target: Path, stage, *,
+             rewrite=None) -> None:
+        # 收尾 = 按键序重写(#1866,R9 / ADR 0031 决策三,与
+        # BatchedWriteMode.seal 共用 _seal_sorted_rewrite):替代压实拷贝
+        # ——压实按页原样搬,乱序插入留下的半满叶页搬过去还是半满;重写
+        # 让新环境叶页是满的。失败退路(R-C1 路 A):重写只省盘、不是
+        # 正确性门槛(正确性由行数核对与 .count 对账保证),删半成品
+        # .cmp、WARNING 带源名和异常全文、退回直接改名(产物与旧 batched
+        # 产物一样正确只是大,下次重建自然再走重写);改名再失败则
+        # raise from 成链,两个 traceback 都可见(F1 #658 同纪律)。
+        # rewrite 参数 = 测试缝(#1754 先例):缺省 None = 生产行为不变。
+        base_name = target.name.rsplit(".", 1)[0]   # 剥纯数字纪元尾段回源名
         try:
-            renv = lmdb.open(str(staging), readonly=True, lock=False, subdir=True)
-            renv.copy(str(cmp_dir), compact=True)
-            renv.close()
-            shutil.rmtree(staging, ignore_errors=True)
-            if stage is not None:
-                stage("rename")
-            os.rename(cmp_dir, target)
-        except Exception as compact_err:
-            # F1(#658):原写法 `except Exception: os.rename(...)` 把 compact
-            # 段的原始异常整个吞掉——2026-11-29 线上 ipinfo_lite 第一次重建
-            # 死在本分支回退 rename 的 FileNotFoundError,根因(谁删了 staging
-            # 与 .cmp)至今未定位,原始 traceback 已不可考。现在:回退 rename
-            # 成功也要把 compact 异常全文记进日志;回退也失败则两个异常一起抛
-            # (raise from 成链,traceback 两段都可见)。
+            (rewrite or _seal_sorted_rewrite)(staging, target, stage)
+        except Exception as rewrite_err:
+            logger.warning("rebuild %s: sorted rewrite failed, fell back to "
+                           "plain rename: %s", base_name, rewrite_err,
+                           exc_info=rewrite_err)   # 带栈,只文本不知错在哪行
             try:
                 if stage is not None:
                     stage("rename")
-                os.rename(staging, target)   # compact 失败退回直 rename(只少回收,不伤正确性)
+                os.rename(staging, target)   # 重写失败退回直改名(只少省盘,不伤正确性)
             except Exception as rename_err:
-                raise rename_err from compact_err
-            # 日志文案与搬出前逐字节一致:rebuild_lmdb 传 base.name,而
-            # target.name = base.name + "." + epoch(epoch 是纯数字),剥尾段即回。
-            base_name = target.name.rsplit(".", 1)[0]
-            logger.warning("rebuild %s: compact copy failed, fell back to plain "
-                           "rename: %s", base_name, compact_err,
-                           exc_info=compact_err)  # 带栈,只文本不知错在哪行(返工建议 7)
+                raise rename_err from rewrite_err
 
     def abort(self, env, staging: Path) -> None:
         """弃提交善后:关 env、删 staging(旧 epoch/ptr 原样)。"""
@@ -1036,12 +1208,14 @@ class LegacyWriteMode:
 
 
 class BatchedWriteMode:
-    """第二种写法(#658 PR3b):小批量提交、不预映射、有序输入走追加、
-    不压实。经 WriteMode 接缝与 LegacyWriteMode 可互换。开法规则
-    (#704 起五源已翻缺省):缺省 legacy;内联源可翻 batched(无需
-    名单);字典化源须进 _sources/_base.py 的
-    _BATCHED_DICTIONARY_ALLOWLIST,守卫
-    backend/tests/source_infra/test_batched_write_mode_guard.py。
+    """第二种写法(#658 PR3b):小批量提交、不预映射、有序输入走追加。
+    经 WriteMode 接缝与 LegacyWriteMode 可互换;收尾(#1866 起)与
+    legacy 共用按键序重写(_seal_sorted_rewrite),两种写法从此只差
+    「暂存环境怎么写」。开法规则(#1866 起,#704 规则作废):内联源
+    与字典化源都可翻 batched——字典化源膨胀的前提是旧收尾只 rename、
+    pidx 空页留文件里(2.3–4.1×,出处见下),重写收尾把它清掉;
+    守卫 backend/tests/source_infra/test_batched_write_mode_guard.py
+    改钉「两种写法收尾后布局相同」。
 
     出发点(服务器原型读数 README-pr3b-proto.md,2026-11-30/12-01,
     新机 203.88.116.84):不用 writemap + 有序追加 + 不压实,ipinfo_lite
@@ -1065,9 +1239,10 @@ class BatchedWriteMode:
        整批重试」——在事务内吞掉继续写会崩 MDB_BAD_TXN(服务器原型
        教训,README-pr3b-proto.md 末段)。字典化分支 pidx/payloads 保持
        普通 put(反查树天然乱序),主库按有序与否决定追加。
-    ③ seal:不压实,直接 rename(staging 文件本就 ≈ 真实数据量,
-       no-writemap 下压实只增不减,见上);stage("rename") 心跳照旧,
-       不创建 .cmp。回退次数(append_fallback)落一行日志,进 PR 报数。
+    ③ seal(#1866 改):与 legacy 共用按键序重写(_seal_sorted_rewrite
+       → .cmp 新环境 → rename);append_fallback 日志移到重写成功后。
+       「no writemap, no compact」日志行文案保留(staging 文件本就 ≈
+       真实数据量的读数结论仍成立,重写只把叶页填满、清 pidx 空页)。
     ④ count_keys/sync/abort:与 LegacyWriteMode 同(继承语义,代码
        各自独立,便于两实现各自演进互不牵连)。
     """
@@ -1137,13 +1312,26 @@ class BatchedWriteMode:
         # 描述符键,内联不减);口径论证见彼处。
         return env.stat()["entries"] - (1 if intern_payloads else 0)
 
-    def seal(self, staging: Path, target: Path, stage) -> None:
-        # 不压实直接 rename(类 docstring ③):stage("rename") 心跳照旧
-        # (#658 提交段停顿计时靠任何一行输出重置)。
+    def seal(self, staging: Path, target: Path, stage, *,
+             rewrite=None) -> None:
+        # 收尾与 LegacyWriteMode.seal 同一实现(#1866):按键序重写回收
+        # drop 掉的 pidx 空页,「batched 字典化膨胀 2.3–4.1×」的前提消失。
+        # append_fallback 日志移到重写成功之后;失败退路同 Legacy
+        # (R-C1 路 A)。rewrite 参数 = 测试缝,缺省 None = 生产行为不变。
         base_name = target.name.rsplit(".", 1)[0]   # 同 Legacy.seal:剥纯数字纪元尾段回源名
-        if stage is not None:
-            stage("rename")
-        os.rename(staging, target)
+        try:
+            (rewrite or _seal_sorted_rewrite)(staging, target, stage)
+        except Exception as rewrite_err:
+            logger.warning("rebuild %s: sorted rewrite failed, fell back to "
+                           "plain rename: %s", base_name, rewrite_err,
+                           exc_info=rewrite_err)
+            try:
+                if stage is not None:
+                    stage("rename")
+                os.rename(staging, target)
+            except Exception as rename_err:
+                raise rename_err from rewrite_err
+            return
         logger.info("rebuild %s: batched write mode (no writemap, no compact) "
                     "append_fallback=%d", base_name, self.append_fallbacks)
 
@@ -1515,8 +1703,9 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
                  build_end: "float | None" = None,
                  source_name: "str | None" = None) -> int:
     """一个 lane 的提交尾(#658 PR3c 从 rebuild_lmdb 提出,单族/双族共用;
-    顺序不变量照旧:drop-pidx → sync → compact/rename → raw 二取 →
-    sidecars → ptr LAST → on_commit → covered_setter → prune)。
+    顺序不变量照旧(#1866 起 compact 段 = 按键序重写 rewrite):drop-pidx
+    → sync → rewrite/rename → raw 二取 → sidecars → ptr LAST →
+    on_commit → covered_setter → prune)。
 
     build_end = 构建循环结束点(评审二-2):一遍路径传,#670 行的
     build_s 量到它为止,不再把兄弟 lane 的提交尾灌进去;单族路径不传,
@@ -1801,7 +1990,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     内联;数字出处见属性注释(#658/#667)。
 
     stage:可选 (name) 回调,提交段每一步开始前调一次:"drop-pidx"(仅
-    字典化时)、"sync"、"compact"、"rename";`None` 时回落到模块级
+    字典化时)、"sync"、"rewrite"(#1866 起收尾统一成按键序重写;阶段
+    名只是心跳,没有消费方按名字分派)、"rename";`None` 时回落到模块级
     `_STAGE_SINK`(子进程车道经 `_lmdb.set_stage_sink` 注册,#658 PR3a)。
     子进程车道经
     _rebuild_child 以 `STAGE <name>` 行上报,父进程的停顿计时见任何

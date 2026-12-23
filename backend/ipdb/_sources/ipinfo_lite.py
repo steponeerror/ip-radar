@@ -62,9 +62,9 @@ class IPinfoLiteSource(SourceBase):
     # 建完、RSS 峰值 anon 170MB + file 13MB(现行写法本机峰值 844MB)、
     # 产物不比压实后大、接口看护最慢 78ms(README-pr3b-proto.md);
     # ③追加回退逐行安全,回退次数落日志 append_fallback=N。开法规则
-    # (#704 起五源已翻缺省):缺省 legacy;内联源可翻 batched(无需
-    # 名单);字典化源须进 _BATCHED_DICTIONARY_ALLOWLIST,守卫
-    # backend/tests/source_infra/test_batched_write_mode_guard.py。
+    # (#1866 起):字典化源也可直接翻 batched(收尾按键序重写,pidx
+    # 空页不再留在文件里;#704 时代的 _BATCHED_DICTIONARY_ALLOWLIST
+    # 名单已退役)。
     rebuild_write_mode = "batched"
     records_sorted = True
     # eval 元数据(S21/S33):默认 B/False 随源底座继承(原手抄同款值)。
