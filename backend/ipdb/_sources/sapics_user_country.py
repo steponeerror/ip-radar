@@ -99,6 +99,8 @@ class SapicsUserCountrySource(Source):
     # "free use without attribution" 口径一致。
     data_license = "PDDL-1.0"
     attribution = {"name": "sapics/ip-location-db", "url": "https://github.com/sapics/ip-location-db"}
+    # 同发布者显式声明(#1059;与 sapics_origin_asn 同家,#1803 签核裁 2026-12-23)
+    publisher = "sapics"
     category = "geo_asn"
     filename = "sapics_user_country"   # 目录,v4 / v6 各一份 CSV(目录形照 jp_mobile_carriers)
     url = None                         # 双端点先例 jp_mobile_carriers;展示面链上游 repo

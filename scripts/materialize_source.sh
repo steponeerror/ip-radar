@@ -18,7 +18,7 @@
 #     超预算以独立退出码 4 结束(与哨兵红的 rc=1 分开),拒绝生效;量具
 #     自身量不到(非 shell 进程未被读到过 / smaps_rollup 读不到)以独立退出码 5 结束,
 #     fail-closed 同样拒绝生效(#1868 P1-2)。预算解析:IP_RADAR_MEM_BUDGET_MB
-#     环境变量 > mem_ticket.LIMITS 超线清单(存量越线源)> 源类属性
+#     环境变量 > mem_ticket.LIMITS 限额表 > 源类属性
 #     mem_budget_mb(缺省 500,清单外钳到 ≤ 500);IP_RADAR_MEM_TICKET_DIR
 #     覆盖小票落盘目录(缺省 <DATA_DIR>/mem-tickets)。
 # 自验:bash -n(语法)+ --dry-run(打印将执行的命令不执行,monthly_eval.sh

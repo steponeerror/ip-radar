@@ -6,7 +6,7 @@
 <text x="55" y="68.86" font-size="13.5" font-weight="600" fill="#f4f4f5">97 public sources</text>
 <text x="31" y="91.5" font-size="12.5" font-weight="400" fill="#a1a1aa">threat reputation, geo &amp; ASN,</text>
 <text x="31" y="109.5" font-size="12.5" font-weight="400" fill="#a1a1aa">network assets</text>
-<text x="31" y="127.5" font-size="12.5" font-weight="400" fill="#a1a1aa">87 keyless, 9 keyed</text>
+<text x="31" y="127.5" font-size="12.5" font-weight="400" fill="#a1a1aa">88 keyless, 9 keyed</text>
 <rect x="292" y="44" width="236" height="118" rx="8" fill="#18181b" stroke="#3f3f46" stroke-width="1"/>
 <circle cx="311" cy="64" r="8" fill="#27272a"/>
 <text x="311" y="68.14" font-size="11.5" font-weight="600" fill="#f4f4f5" text-anchor="middle">2</text>

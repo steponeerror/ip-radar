@@ -142,3 +142,42 @@ def test_bench_lookup_compare_diff_exits_1(bench_env, bench_lookup):
          "results": {"1.2.3.4": {"asof": 1797334163, "other": 1}}}))
     rc = _run(bench_lookup, ["--compare", str(base)])
     assert rc == 1
+
+
+# ── #1866 第二阶段 a:--allow-epoch-change(迁移模式开关)──────────────
+
+
+def test_compare_epoch_change_requires_switch(bench_env, bench_lookup,
+                                              capsys, monkeypatch):
+    """纪元不同且不带开关 → 照旧 DATA DRIFT、退 1(行为不退)。"""
+    _calls, tmp_path = bench_env
+    monkeypatch.setattr(bench_lookup, "source_epochs", lambda: {"e": 2})
+    base = tmp_path / "base.json"
+    base.write_bytes(orjson.dumps(
+        {"generated_at": 1797334163, "epochs": {"e": 1},
+         "results": {"1.2.3.4": {"asof": 1797334163}}}))
+    rc = _run(bench_lookup, ["--compare", str(base)])
+    assert rc == 1
+    assert "DATA DRIFT" in capsys.readouterr().out
+
+
+def test_compare_allow_epoch_change_still_compares_ips(bench_env, bench_lookup,
+                                                       capsys, monkeypatch):
+    """带开关:纪元不同放行,逐 IP 输出照比——结果相同 → 0;不同 → 1 + DIFF。"""
+    _calls, tmp_path = bench_env
+    monkeypatch.setattr(bench_lookup, "source_epochs", lambda: {"e": 2})
+    good = tmp_path / "good.json"
+    good.write_bytes(orjson.dumps(
+        {"generated_at": 1797334163, "epochs": {"e": 1},
+         "results": {"1.2.3.4": {"asof": 1797334163}}}))
+    rc = _run(bench_lookup, ["--compare", str(good), "--allow-epoch-change"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "EPOCH CHANGE ALLOWED" in out
+    bad = tmp_path / "bad.json"
+    bad.write_bytes(orjson.dumps(
+        {"generated_at": 1797334163, "epochs": {"e": 1},
+         "results": {"1.2.3.4": {"asof": 1797334163, "other": 1}}}))
+    rc = _run(bench_lookup, ["--compare", str(bad), "--allow-epoch-change"])
+    out = capsys.readouterr().out
+    assert rc == 1 and "DIFF" in out

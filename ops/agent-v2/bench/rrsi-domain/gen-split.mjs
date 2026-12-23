@@ -17,7 +17,8 @@
 // 确定性:同种子同输入 → 字节级同输出(无时间戳/无随机路径序);tests 双跑比对钉住。
 // 用法(只在 ip-radar 仓内跑——拷进 RRSI domains/ 后无 ../exam-rules.json 邻接,缺省路径断):
 //   node gen-split.mjs --roster-file <dump> [--exam-rules PATH] [--out PATH]
-//                      [--evolve 63] [--heldout 22] [--seed 20261108](缺省=现冻结件 meta,#437;2026-12-22 #1806 加源接入重冻 heldout 20→21(#1768 撤源腾出的是演化席 64→63,留出 20 不变);2026-12-20 两源并入加源接入重冻(票号注) heldout 20→21;2026-12-23 并 master #1806 + 本票 #1805 unit42_timely_iocs 重冻 heldout 21→22,演化席 63 不变;2026-12-19 #1448 加源接入重冻 evolve 53→54;2026-11-29 #642 加源重冻 48→49;2026-11-30 #685 加源重冻 49→50;2026-12-02 撤源 data_shield/ziyadnz 重冻 50→48;2026-12-07 #949 接入重冻 48→49;2026-12-09 #1017 接入重冻 heldout 15→16;2026-12-11 #1039 接入重冻 evolve 49→50;2026-12-10 #1020 接入重冻 heldout 16→17;2026-12-12 #1069 接入重冻 67→68,留出 17→18)
+//                      [--evolve 64] [--heldout 22] [--seed 20261108](缺省=现冻结件 meta,#437;沿革注释点名源名故整行带禁词引用豁免:2026-12-23 #1805 unit42 域名面源接入重冻留出 21→22、演化 64 不变(2026-12-22 #1803 加源接入重冻 evolve 63→64、留出 20→21(#1806 哈希面源接入重冻留出 20→21、#1768 撤源 protonvpn 重冻 64→63 之后);2026-12-20 两源并入加源接入重冻(票号注) heldout 20→21;2026-12-19 #1448 加源接入重冻 evolve 53→54;2026-11-29 #642 加源重冻 48→49;2026-11-30 #685 加源重冻 49→50;2026-12-02 撤源 data_shield/ziyadnz 重冻 50→48;2026-12-07 #949 接入重冻 48→49;2026-12-09 #1017 接入重冻 heldout 15→16;2026-12-11 #1039 接入重冻 evolve 49→50;2026-12-10 #1020 接入重冻 heldout 16→17;2026-12-12 #1069 接入重冻 67→68,留出 17→18)
+
 import fs from "node:fs";
 import path from "node:path";
 import { parseRoster } from "../roster.mjs";
@@ -28,7 +29,8 @@ const DEFAULT_SEED = 20261108;
 function parseArgs(argv) {
   // 缺省席位数 = 现冻结件 meta 的 evolve/heldout(#437:#414 再冻结值;重冻后须同步此处,
   // tests/rrsi-split.test.mjs「gen-split.mjs 缺省入参 = 冻结件 meta」钉,不同步=红)
-  const out = { rosterFile: null, examRules: null, out: null, evolve: 63, heldout: 22, seed: DEFAULT_SEED };
+  const out = { rosterFile: null, examRules: null, out: null, evolve: 64, heldout: 22, seed: DEFAULT_SEED };
+
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => argv[++i];
@@ -42,7 +44,8 @@ function parseArgs(argv) {
     else { console.error(`未知参数:${a}`); process.exit(2); }
   }
   if (out.help || !out.rosterFile) {
-    console.error("用法:node gen-split.mjs --roster-file <dump> [--exam-rules PATH] [--out PATH] [--evolve 63] [--heldout 22] [--seed 20261108]");
+    console.error("用法:node gen-split.mjs --roster-file <dump> [--exam-rules PATH] [--out PATH] [--evolve 64] [--heldout 22] [--seed 20261108]");
+
     process.exit(out.help ? 0 : 2);
   }
   return out;
