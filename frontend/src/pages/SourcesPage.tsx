@@ -21,9 +21,6 @@ import { Switch } from "../components/ui/switch";
 import { useKeyTypes } from "../admin/useKeyTypes";
 import { isIndeterminate, isTaskActive, isTaskTerminal, stagedFrac } from "../tasks/progress";
 import { useI18n } from "../i18n";
-// #1079:署名表单一点(csvExport.ts 的 CSV_ATTRIBUTION),来源页按源名查表
-// 显示署名行,不复制第二份数据。
-import { CSV_ATTRIBUTION } from "../components/csvExport";
 import ResidueSection from "../components/ResidueSection";
 
 // 源页重设计(2026-10-17 grill 裁决)三级扫读结构:组头(可收起 button)→
@@ -167,6 +164,19 @@ const EVAL_EXCLUDED_SOURCES = new Set(["honyport"]);
 // 死源红,不得用告警色)。
 const EVAL_EXCLUDED_BADGE =
   "rounded-md border border-zinc-700 bg-zinc-800/50 px-2 py-0.5 text-muted-foreground";
+
+// 署名行许可串的文案映射(#1808):键 = 后端 data_license 字段的许可 ID
+// (单一出处 = 源类 data_license ClassVar),值 = locale 键。四个键 =
+// 旧 CSV_ATTRIBUTION 的缺省 CC BY 与三个专用键(#1457/#1458/#1459)按
+// 许可 ID 重排,不是按源名——新增受限源只要后端 data_license 落在表里
+// 就自动拿到对应文案,不在表里的许可(如 CC-BY-SA、EULA)不出许可串,
+// 只出名字+链接。
+const ATTRIBUTION_LICENSE_KEYS: Readonly<Record<string, string>> = {
+  "CC-BY-4.0": "sources.detail.attributionLicense",
+  "CC-BY-NC-4.0": "sources.detail.attributionLicenseByNc",
+  "LicenseRef-ThreatCluster-Community": "sources.detail.attributionLicenseThreatcluster",
+  "LicenseRef-Sgitf-Attribution-Pending": "sources.detail.attributionLicenseOnyphe",
+};
 
 function loadExpandedGroups(key: string): Record<string, boolean> {
   try {
@@ -1109,32 +1119,40 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                       <span data-detail="url" className="text-muted-foreground">—</span>
                                     )}
                                   </DetailRow>
-                                  {/* 署名(#1079):发布者条款要求署名的源(ransomware_live /
-                                      netapi / netapi_domains / #1459 起 threatcluster)在此显示一行署名;
-                                      CSV 导出头部同步带同一份署名表。许可串按源取 licenseKey(#1459),
-                                      没写专用键的回落共享文案。其余源零变化 */}
-                                  {CSV_ATTRIBUTION[s.name] && (
+                                  {/* 署名(#1079;#1808 起改读后端声明):凡源类声明了
+                                      attribution(#1742 后单一出处 = 源类 ClassVar,经
+                                      /api/sources 透出)的源在此显示一行署名。许可串按
+                                      data_license 查 ATTRIBUTION_LICENSE_KEYS;没有对应
+                                      文案键的源只出名字+链接(无证据即无话,不拿缺省
+                                      CC BY 文案顶到 SA/EULA 源头上;许可串本身在下方
+                                      数据许可行)。CSV 导出署名表仍在 csvExport.ts,
+                                      导出文件字节不变 */}
+                                  {s.attribution && (
                                     <DetailRow label={t("sources.detail.attribution")}>
                                       <span data-detail="attribution" className="break-all text-zinc-400">
                                         <a
-                                          href={CSV_ATTRIBUTION[s.name].url}
+                                          href={s.attribution.url}
                                           target="_blank"
                                           rel="noreferrer"
                                           data-detail="attribution-url"
-                                          title={CSV_ATTRIBUTION[s.name].url}
+                                          title={s.attribution.url}
                                           className="break-all text-zinc-400 transition-colors hover:text-zinc-200"
                                         >
-                                          {CSV_ATTRIBUTION[s.name].name}
+                                          {s.attribution.name}
                                         </a>
-                                        {" · "}
-                                        {t(CSV_ATTRIBUTION[s.name].licenseKey ?? "sources.detail.attributionLicense")}
+                                        {ATTRIBUTION_LICENSE_KEYS[s.data_license ?? ""] && (
+                                          <>
+                                            {" · "}
+                                            {t(ATTRIBUTION_LICENSE_KEYS[s.data_license ?? ""])}
+                                          </>
+                                        )}
                                       </span>
                                     </DetailRow>
                                   )}
-                                  {/* 数据许可行(#1622):全源读 /api/sources 新透出的
+                                  {/* 数据许可行(#1622):全源读 /api/sources 透出的
                                       data_license 字段(此前手写 i18n 死文案);unknown ≠ 清白
-                                      → 出「待核对」文案。下方既有署名行的许可串(licenseKey
-                                      专用文案)保持不动,人工文案作为迁移前的兜底保留 */}
+                                      → 出「待核对」文案。上方署名行的许可串(#1808 起)按
+                                      本字段的映射键取文案 */}
                                   {s.data_license != null && (
                                     <DetailRow label={t("sources.detail.license")}>
                                       <span data-detail="data-license" className="break-all text-zinc-400">

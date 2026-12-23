@@ -432,9 +432,32 @@ ROSTER: list[dict[str, Any]] = [
              "must_match": r"licenseKey:\s*\"sources\.detail\.attributionLicenseThreatcluster\"",
              "fix": "csvExport.ts 的 threatcluster 署名条目必须带专用许可键 licenseKey(#1459)"},
             {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicenseThreatcluster",
+             "must_match": r'"sources\.detail\.attributionLicenseThreatcluster"',
+             "fix": "SourcesPage.tsx 的许可串映射表必须保留 threatcluster 专用键(#1459;#1808 起按 data_license 映射)"},
+        ],
+    },
+    # #1808:来源页署名行改读后端 attribution 声明后,四个许可 locale 键
+    # 以 data_license 映射表的形态在 SourcesPage 齐备(缺省 CC BY + 三个专用;
+    # Onyphe 键 #1457、BY-NC 键 #1458 各自的既有登记组不动,本条只钉映射表)。
+    {
+        "id": "sources-attribution-license-map",
+        "why": "#1808:署名行许可串改按 data_license 映射,映射表四键在 SourcesPage 齐备防漂移",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.detail.attributionLicense"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.detail.attributionLicense"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
              "anchor": "sources.detail.attributionLicense",
-             "must_match": r"licenseKey\s*\?\?\s*\"sources\.detail\.attributionLicense\"",
-             "fix": "SourcesPage.tsx 的许可串必须先取源条目 licenseKey 再回落共享文案(#1459)"},
+             "must_match": r'"sources\.detail\.attributionLicense\w*"',
+             "fix": "SourcesPage.tsx 的 ATTRIBUTION_LICENSE_KEYS 映射表必须保留缺省 CC BY 键(#1808)"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicenseOnyphe",
+             "must_match": r'"sources\.detail\.attributionLicenseOnyphe"',
+             "fix": "SourcesPage.tsx 的 ATTRIBUTION_LICENSE_KEYS 映射表必须保留 ONYPHE 专用键(#1457;#1808)"},
+            {"path": "frontend/src/pages/SourcesPage.tsx", "policy": "usage-shape",
+             "anchor": "sources.detail.attributionLicenseByNc",
+             "must_match": r'"sources\.detail\.attributionLicenseByNc"',
+             "fix": "SourcesPage.tsx 的 ATTRIBUTION_LICENSE_KEYS 映射表必须保留 BY-NC 专用键(#1458;#1808)"},
         ],
     },
     # Attribution 三处手抄(#1460 评审 P2-4):smet.cz 署名(name + URL)

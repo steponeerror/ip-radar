@@ -218,16 +218,18 @@ export function csvIpRowWithoutEmptyType(row: string): string {
 
 // 需要在导出物上署名并链回的源(发布者条款要求;键 = 源名;#1017 终审 P2-3,
 // brief-design.md:28「凡展示这一来源数据的界面和导出都写 Source 并链回」)。
-// licenseKey(#1459):源许可文案各不相同时,详情层署名行的许可串按源取
-// 专用 locale 键(缺省回落共享的 sources.detail.attributionLicense)。
+// #1808 起本表只服务 CSV 导出的署名行;来源页详情层改读 /api/sources 的
+// attribution 字段(SourcesPage 的 ATTRIBUTION_LICENSE_KEYS 按许可 ID 取文案),
+// 前后端不再各自维护一份署名名单。
+// licenseKey(#1459):源许可文案各不相同时,导出署名行的 BY-NC 提示格
+// 按 csvAttributionLine 里对该键的判定补格(详表见该函数)。
 export type CsvAttribution = Readonly<Record<string, { name: string; url: string; licenseKey?: string }>>;
 export const CSV_ATTRIBUTION: CsvAttribution = {
   ransomware_live: { name: "Ransomware.live", url: "https://www.ransomware.live" },
   netapi_domains: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" },
   // #1460:smet.cz 新注册域名清单(backend/ipdb/_sources/smet_nrd.py 头注释
   // 署名串;许可 CC BY 4.0,manifest.json license 字段逐字)。只出属性的源
-  // (无 classifications)不会触发 CSV 署名行,此条供 Sources 详情层
-  // 「数据来源 + 许可」一行渲染。
+  // (无 classifications)不会触发 CSV 署名行。
   smet_nrd: { name: "smet.cz", url: "https://smet.cz/nrd/" },
   // #1079:compromised-ips 面(backend/ipdb/_sources/netapi.py 头注释署名串;
   // 页面条款已核:CC BY 4.0,需署名 + 有效链接)
