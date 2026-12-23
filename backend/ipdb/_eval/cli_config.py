@@ -125,7 +125,9 @@ def build_parser() -> argparse.ArgumentParser:  # #726:自 __main__ 纯移动,�
     p.add_argument("--exclusive", metavar="FEED_FILE",
                    help="候选 feed 实测独占率探针(2026-10-18 两起翻案探针产品化): "
                         "阳性对照闸(binarydefense 前 20 bare IP 池命中 ≥18,否则 "
-                        "exit 2)→ 稳定 seed 采样 300 逐点查池;独占 = 池内无任何"
+                        "exit 2)→ 全量优先(doc/SOURCE-ADMISSION.md §1.7):候选 ≤2401 键全量"
+                        "逐点查池,超过才稳定 seed 抽 2401(95%% 置信误差 ≤ ±2 点的最坏情况"
+                        "样本数);独占 = 池内无任何"
                         "指控 detail。只读装载(不动数据面)")
     p.add_argument("--keyed-overlap", metavar="FEED_FILE",
                    help="候选文件的条目重合探针(#1012):认出域名/网址/哈希,按类型对照闸+"

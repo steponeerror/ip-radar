@@ -17,8 +17,9 @@ from types import SimpleNamespace
 import pytest
 
 from ipdb._eval.__main__ import main
-from ipdb._eval.exclusive import (DEFAULT_SEED, ControlAbort, extract_feed_keys,
-                                  flagged_sources, run, sample_keys)
+from ipdb._eval.exclusive import (DEFAULT_SEED, SAMPLE_N, ControlAbort,
+                                  extract_feed_keys, flagged_sources,
+                                  pick_sample, rate_margin_95, run, sample_keys)
 
 
 @pytest.fixture(autouse=True)
@@ -90,8 +91,28 @@ def test_sample_keys_same_seed_same_order():
 
 
 def test_sample_keys_caps_at_n():
-    uniq = [f"198.51.100.{i}" for i in range(400)]
-    assert len(sample_keys(uniq, DEFAULT_SEED)) == 300
+    uniq = [f"198.51.100.{i % 256}.{i // 256}" for i in range(SAMPLE_N + 100)]
+    assert len(sample_keys(uniq, DEFAULT_SEED)) == SAMPLE_N
+
+
+def test_pick_sample_full_first():
+    """§1.7(#1886):候选键数 ≤ 2401 全量,不抽样、无抽样误差;
+    超过才抽 2401,同 seed 逐字节可复现。"""
+    under = [f"203.0.113.{i}" for i in range(1, 2402)]
+    keys, method = pick_sample(under, DEFAULT_SEED)
+    assert method == "full" and keys == under      # 保序,不 shuffle
+    over = [f"203.0.{i // 256}.{i % 256}" for i in range(2500)]
+    a, method_a = pick_sample(over, DEFAULT_SEED)
+    b, method_b = pick_sample(over, DEFAULT_SEED)
+    assert method_a == method_b == "sampled"
+    assert a == b and len(a) == SAMPLE_N           # 同 seed 同序同封顶
+    assert a != pick_sample(over, DEFAULT_SEED + 1)[0]
+
+
+def test_rate_margin_95_worst_case_is_two_points():
+    """§1.7 依据自证:比例 50% 抽 2401,95% 半宽 ≈ ±2.0 点。"""
+    assert rate_margin_95(0.5, 2401) == pytest.approx(0.02, abs=1e-3)
+    assert rate_margin_95(0.5, 0) == 0.0
 
 
 def test_cli_exclusive_smoke_json(monkeypatch, tmp_path, capsys):
@@ -100,9 +121,11 @@ def test_cli_exclusive_smoke_json(monkeypatch, tmp_path, capsys):
     res = json.loads(capsys.readouterr().out)
     # .1/.2 去重 + .0(剥 /24 mask)= 3 唯一键;.1/.2 被 cisa 覆盖
     assert res["feed_unique_keys"] == 3
+    assert res["method"] == "full"                 # ≤2401 全量(§1.7)
     assert res["sampled"] == 3
     assert res["exclusive"] == 1 and res["covered"] == 2
     assert res["exclusive_rate"] == pytest.approx(1 / 3)
+    assert res["exclusive_rate_margin"] == 0.0     # 全量无抽样误差
     assert res["coverage_sources"] == {"cisa": 2}
     assert res["exclusive_sample"] == ["203.0.113.0"]
     assert res["seed"] == DEFAULT_SEED
@@ -168,8 +191,10 @@ def test_cli_empty_feed_stderr_nonjson(monkeypatch, tmp_path, capsys):
 def test_run_same_seed_reproducible(tmp_path):
     ctrl = tmp_path / "bd.txt"
     ctrl.write_text("\n".join(f"192.0.2.{i}" for i in range(1, 21)))
+    # >2401 键 → 抽样口径,seed 才真的参与键选取
     feed = tmp_path / "feed.txt"
-    feed.write_text("\n".join(f"203.0.113.{i}" for i in range(1, 40)))
+    feed.write_text("\n".join(f"203.0.{i // 256}.{i % 256}"
+                              for i in range(2500)))
 
     def lookup(ip, asof=None):
         if ip.startswith("192.0.2."):       # 对照 20 IP 全覆盖(闸过)
@@ -179,8 +204,31 @@ def test_run_same_seed_reproducible(tmp_path):
 
     a = run(feed, lookup, control_path=ctrl, seed=7)
     assert a == run(feed, lookup, control_path=ctrl, seed=7)
+    assert a["method"] == "sampled" and a["sampled"] == SAMPLE_N
+    assert 0.0 < a["exclusive_rate_margin"] < 0.05   # 抽样带 95% 半宽
     assert a["exclusive_sample"] != run(
         feed, lookup, control_path=ctrl, seed=8)["exclusive_sample"]
+
+
+def test_run_full_under_cap_no_margin(tmp_path):
+    """≤2401 键全量逐点查池;结果与逐键手算一致,误差字段 = 0。"""
+    ctrl = tmp_path / "bd.txt"
+    ctrl.write_text("\n".join(f"192.0.2.{i}" for i in range(1, 21)))
+    feed = tmp_path / "feed.txt"
+    feed.write_text("\n".join(f"203.0.113.{i}" for i in range(1, 101)))
+
+    def lookup(ip, asof=None):
+        if ip.startswith("192.0.2."):
+            return _payload(ip, ["binarydefense"])
+        tail = int(ip.rsplit(".", 1)[1])
+        return _payload(ip, ["x"] if tail % 3 == 0 else [])
+
+    res = run(feed, lookup, control_path=ctrl, seed=7)
+    assert res["method"] == "full"
+    assert res["feed_unique_keys"] == res["sampled"] == 100
+    assert res["exclusive"] == sum(1 for i in range(1, 101)
+                                    if i % 3 != 0)
+    assert res["exclusive_rate_margin"] == 0.0
 
 
 def test_lookup_failure_raises(tmp_path):

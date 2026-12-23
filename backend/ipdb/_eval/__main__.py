@@ -1198,10 +1198,16 @@ def main(argv=None, registry=None):
         else:
             c = res["control"]
             print(f"[control] binarydefense {c['hits']}/{c['n']} 池命中")
+            # 口径标注(§1.7,#1886):全量无抽样误差;抽样带 95% 半宽
+            manner = ("全量" if res["method"] == "full" else "抽样")
             print(f"[sample] feed {res['feed_unique_keys']} uniq → "
-                  f"采样 {res['sampled']} (seed={res['seed']})")
+                  f"{manner} {res['sampled']} (seed={res['seed']}, "
+                  f"口径={res['method']})")
+            rate_txt = f"{res['exclusive_rate']:.1%}"
+            if res["method"] != "full":
+                rate_txt += f" ± {res['exclusive_rate_margin']:.1%}"
             print(f"[result] 独占(池无任何指控)= {res['exclusive']}/{res['sampled']} "
-                  f"= {res['exclusive_rate']:.1%}   池已覆盖 = "
+                  f"= {rate_txt}   池已覆盖 = "
                   f"{res['covered']}/{res['sampled']}")
             print("[coverers] 覆盖源归因:")
             for s, k in res["coverage_sources"].items():
