@@ -498,9 +498,12 @@ def test_strkeys_format2_equals_format1(tmp_path):
 
 
 def test_strkeys_format2_evidence_tamper_is_diff(tmp_path):
-    """B 侧模板里改一个值 → 共用该模板的行全部 value_diff(=3)、退 1。"""
+    """B 侧模板里改一个值 → 共用该模板的行全部 value_diff(=3)、退 1。
+    规范键按各自键写(回修评审 P2:曾全写成同一规范键,证据比较被删也
+    会因规范键不同而退 1,钉不住模板内容比较)。"""
     e0 = {"classification_type": "blacklist", "comment": "x"}
-    rows1 = [_fmt1_row(f"s{i}.example", 0, e0) for i in range(3)]
+    names = [f"s{i}.example" for i in range(3)]
+    rows1 = [_fmt1_row(n, 0, e0) for n in names]
     _make_strkeys_env(tmp_path / "A.lmdb.7", rows1)
     env = lmdb.open(str(tmp_path / "B.lmdb.7"), map_size=1 << 20,
                     subdir=True, max_dbs=4, sync=False, metasync=False)
@@ -511,14 +514,42 @@ def test_strkeys_format2_evidence_tamper_is_diff(tmp_path):
             sort_keys=True, ensure_ascii=False,
             separators=(",", ":")).encode("utf-8"))
     with env.begin(write=True) as txn:
-        for k, _v in rows1:
-            txn.put(k, _fmt2_row(0, "s.example"))
+        for n, (k, _v) in zip(names, rows1):
+            txn.put(k, _fmt2_row(0, n))
     env.sync(True)
     env.close()
     rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
                                   str(tmp_path / "B.lmdb.7"), "--json", ""])
     assert rc == 1
     assert payload["strkeys"]["value_diff"] == 3
+
+
+def test_strkeys_format2_same_bytes_tampered_template_is_diff(tmp_path):
+    """回修评审 P1-1:两侧都是格式 2、行字节完全相同、B 侧模板内容改一个
+    值 → value_diff、退 1(字节捷径只留给格式 1;格式 2 必须解码比模板
+    内容)。变异自证:捷径条件若放宽回「字节相等即过」,本用例红。"""
+    e0 = {"classification_type": "blacklist", "comment": "x"}
+    key, _v = _strkeys_row("d.example".encode("utf-8"), 0, b"")
+    row = _fmt2_row(0, "d.example")     # 两侧行字节完全相同
+    for tag, comment in (("A", "x"), ("B", "TAMPERED")):
+        env = lmdb.open(str(tmp_path / f"{tag}.lmdb.7"), map_size=1 << 20,
+                        subdir=True, max_dbs=4, sync=False, metasync=False)
+        tdb = env.open_db(b"templates", create=True)
+        with env.begin(write=True, db=tdb) as txn:
+            txn.put(struct.pack(">I", 0), json.dumps(
+                {"classification_type": "blacklist", "comment": comment},
+                sort_keys=True, ensure_ascii=False,
+                separators=(",", ":")).encode("utf-8"))
+        with env.begin(write=True) as txn:
+            txn.put(key, row)
+        env.sync(True)
+        env.close()
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                                  str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 1
+    assert payload["strkeys"]["value_diff"] == 1
+    assert payload["strkeys"]["decode_errors_a"] == 0
+    assert payload["strkeys"]["decode_errors_b"] == 0
 
 
 def test_strkeys_format2_template_missing_is_diff_not_crash(tmp_path):
@@ -541,43 +572,74 @@ def test_strkeys_format2_template_missing_is_diff_not_crash(tmp_path):
 
 
 def test_strkeys_sidecar_display_fields_not_judged(tmp_path):
-    """旁表:built_at / raw_sig / value_format / templates 不同不判;.count
-    字节不同判 DIFF;两侧都缺 → skipped 不判。"""
+    """旁表(真实布局:keys_meta.json / revindex.json 在纪元目录里面,
+    回修评审 P1-2):built_at / raw_sig / value_format / templates 不同
+    不判;.count 字节不同判 DIFF;判定字段不同判 DIFF;两侧都缺 →
+    skipped 不判。"""
     e0 = {"classification_type": "blacklist", "comment": "x"}
     rows = [_fmt1_row("c.example", 0, e0)]
     for tag in ("A", "B"):
         d = tmp_path / f"{tag}.lmdb.7"
         _make_strkeys_env(d, rows)
         (tmp_path / f"{tag}.lmdb.count").write_text("1\n")
-        (tmp_path / f"{tag}.lmdb.keys_meta.json").write_text(json.dumps({
+        (d / "keys_meta.json").write_text(json.dumps({
             "format": 1, "built_at": f"2026-{tag}" if tag == "A" else "2026-X",
             "raw_sig": tag, "value_format": 1 if tag == "A" else 2,
             "templates": 0 if tag == "A" else 3, "sources": ["c.example"]}))
-        (tmp_path / f"{tag}.lmdb.revindex.json").write_text(json.dumps(
+        (d / "revindex.json").write_text(json.dumps(
             {"built_at": tag, "raw_sig": tag, "rows": 1}))
     rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
                                   str(tmp_path / "B.lmdb.7"), "--json", ""])
     assert rc == 0
     assert payload["strkeys"]["sidecars_same"] is True
+    # 真实布局下的旁表不再 skipped(回修评审 P1-2 的证明)
+    assert payload["strkeys"]["sidecars_skipped"] == []
     # .count 不同 → DIFF
     (tmp_path / "B.lmdb.count").write_text("2\n")
     rc, _ = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
                             str(tmp_path / "B.lmdb.7"), "--json", ""])
     assert rc == 1
+    # keys_meta.json 判定字段(counts)不同 → DIFF(展示字段不同不判,
+    # 这条钉「判定字段」真的参与判定)
+    (tmp_path / "B.lmdb.count").write_text("1\n")
+    meta = json.loads((tmp_path / "B.lmdb.7" / "keys_meta.json").read_text())
+    meta["total"] = 99
+    (tmp_path / "B.lmdb.7" / "keys_meta.json").write_text(json.dumps(meta))
+    rc, _ = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                            str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 1
     # 两侧都缺旁表 → skipped,不判
     import os as _os
-    for suffix in ("count", "keys_meta.json", "revindex.json"):
-        for tag in ("A", "B"):
-            _os.remove(tmp_path / f"{tag}.lmdb.{suffix}")
+    for tag in ("A", "B"):
+        _os.remove(tmp_path / f"{tag}.lmdb.count")
+        _os.remove(tmp_path / f"{tag}.lmdb.7" / "keys_meta.json")
+        _os.remove(tmp_path / f"{tag}.lmdb.7" / "revindex.json")
     rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
                                   str(tmp_path / "B.lmdb.7"), "--json", ""])
     assert rc == 0
     assert payload["strkeys"]["sidecars_skipped"]
 
 
+def test_strkeys_sidecar_count_same_file_is_not_compared(tmp_path):
+    """两个纪元同父目录同 base 时 .count 是同一份文件(每 base 一份,
+    回修评审 P1-2 附带):打「同一份文件,未比」,不判 DIFF。"""
+    e0 = {"classification_type": "blacklist", "comment": "x"}
+    rows = [_fmt1_row("c.example", 0, e0)]
+    _make_strkeys_env(tmp_path / "x.lmdb.1", rows)
+    _make_strkeys_env(tmp_path / "x.lmdb.2", rows)
+    (tmp_path / "x.lmdb.count").write_text("1\n")
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "x.lmdb.1"),
+                                  str(tmp_path / "x.lmdb.2"), "--json", ""])
+    assert rc == 0
+    assert payload["strkeys"]["sidecars_same"] is True
+
+
 def test_strkeys_unreadable_is_not_same_as_empty(tmp_path, capsys):
     """空库与读不出来分得开(ADR 0031 回滚坑):A 空库 + B 三行 0x02 →
-    UNREADABLE B=3 + EMPTY A + 退 1;两侧都空 → SAME 但 EMPTY 都打出来。"""
+    UNREADABLE B=3 + EMPTY A + 退 1;两侧都空 → SAME 但 EMPTY 都打出来。
+    另:两侧字节相同的未知首字节行 → 也退 1、UNREADABLE A=3/B=3
+    (回修评审 P2:decode_errors 进 same 的条款要有隔离用例,不能只靠
+    only_B 顺带红)。"""
     _make_strkeys_env(tmp_path / "A.lmdb.7", [], with_index=True)
     bad = [(struct.pack(">32sBI", b"x", 0, i), b"\x02unknown-format")
            for i in range(3)]
@@ -595,6 +657,16 @@ def test_strkeys_unreadable_is_not_same_as_empty(tmp_path, capsys):
                             str(tmp_path / "C.lmdb.7"), "--json", ""])
     out = capsys.readouterr().out
     assert rc == 0 and "EMPTY A" in out and "EMPTY B" in out
+    # 两侧字节相同的未知首字节行:decode_errors 两侧各 3、退 1
+    _make_strkeys_env(tmp_path / "D.lmdb.7", bad)
+    _make_strkeys_env(tmp_path / "E.lmdb.7", bad)
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "D.lmdb.7"),
+                                  str(tmp_path / "E.lmdb.7"), "--json", ""])
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "UNREADABLE A=3/B=3" in out
+    assert payload["strkeys"]["decode_errors_a"] == 3
+    assert payload["strkeys"]["decode_errors_b"] == 3
 
 
 # ── T2 IP 侧(JSON 对二进制)──────────────────────────────────────────
@@ -652,14 +724,16 @@ def test_ip_binary_ref_u32_equals_json_ref8(tmp_path):
 
 
 def test_ip_json_fallback_row_in_binary_epoch(tmp_path):
-    """二进制纪元里混一行 JSON 行(超长载荷回落,设计稿 §3.3)→ SAME。"""
+    """二进制纪元里混一行 JSON 行(超长载荷回落,设计稿 §3.3)→ SAME。
+    回修评审 P2:此前 B 侧两行都是二进制,没走「同一纪元内混格式」
+    这条路;现在 B 侧第二行保留 JSON(任务书 T2 #8)。"""
     ev = _ev_json("fallback")
     end = 0x090909FF
-    # fmt 取各侧第一行的格式 → bin 行放最低键位
+    # fmt 取各侧第一行的格式 → bin 行放最低键位,B 侧末键留 JSON 行
     a_rows = [(_v4_key("5.6.7.0/24"), orjson.dumps([0x050607FF, _ev_json("json")])),
               (_v4_key("9.9.9.0/24"), orjson.dumps([end, ev]))]
     b_rows = [(_v4_key("5.6.7.0/24"), _bin_inline(0x050607FF, 4, orjson.dumps(_ev_json("json")))),
-              (_v4_key("9.9.9.0/24"), _bin_inline(end, 4, orjson.dumps(ev)))]
+              (_v4_key("9.9.9.0/24"), orjson.dumps([end, ev]))]
     _raw_ip_env(tmp_path / "a", a_rows)
     _raw_ip_env(tmp_path / "b", b_rows)
     rc, payload = _run(tmp_path, ["--v4", str(tmp_path / "a"),

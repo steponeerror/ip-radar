@@ -8,8 +8,10 @@ revindex 子库),
 退出码 0 = SAME、1 = DIFF。只读,不改任何库。
 
 两种行值格式各自解码(#1866 第二阶段 a;ADR 0031):
-  原始字节全等即过(任何格式都成立);否则两侧各按行值首字节独立解码
-  后比逻辑值——键库格式 1 是 JSON(0x7B 起)、格式 2 是「模板号 u32 +
+  字节捷径只在「两侧同格式且字节 = 逻辑值本身」的行上成立(IP = 内联;
+  键库 = 格式 1 JSON 整行;回修评审 P1-1:格式 2 行字节只有模板号 +
+  规范键,证据在 templates 子库,字节相等不代表证据相等);其余行两侧
+  各按行值首字节独立解码后比逻辑值——键库格式 1 是 JSON(0x7B 起)、格式 2 是「模板号 u32 +
   规范键」(0x01 起,证据在该侧 templates 子库);IP 行值 0x5B 走现行
   JSON、0x01/0x02 走二进制(设计稿 §3.3 字节布局)。解码器是本脚本
   自带的独立实现,不调产品 _strkeys/_lmdb 的解码函数——「写的人和读
@@ -160,18 +162,21 @@ def _canonical_net(key: bytes) -> str:
     「被剥字段按键算规范串原位填回」用的就是它);旧格式键宽 4/16(无
     前缀长字节)按 /32、/128。其余宽度 = 键不是数据键,抛给上层记差异。"""
     n = len(key)
+    # strict=False(回修评审 P2:写侧 d 票 §3.3 公式同款;键带主机位时
+    # strict 会抛 ValueError 被记成 decode error 假 DIFF,不静默解错但
+    # 也没必要——写侧本来就按非严格归一)。
     if n == 5:
         return str(ipaddress.IPv4Network(
-            (int.from_bytes(key[:4], "big"), key[4])))
+            (int.from_bytes(key[:4], "big"), key[4]), strict=False))
     if n == 17:
         return str(ipaddress.IPv6Network(
-            (int.from_bytes(key[:16], "big"), key[16])))
+            (int.from_bytes(key[:16], "big"), key[16]), strict=False))
     if n == 4:
         return str(ipaddress.IPv4Network(
-            (int.from_bytes(key, "big"), 32)))
+            (int.from_bytes(key, "big"), 32), strict=False))
     if n == 16:
         return str(ipaddress.IPv6Network(
-            (int.from_bytes(key, "big"), 128)))
+            (int.from_bytes(key, "big"), 128), strict=False))
     raise ValueError(f"unknown data key width {n}")
 
 
@@ -221,6 +226,8 @@ def _decode_ip_row(txn, raw: bytes, interned: bool, pay_db, key: bytes,
     行(首字节 0x01/0x02)= end(4/16B 大端)+ 载荷(字典化 = 引用号 u32(载荷子库键
     8B 大端的低 4 字节,d 票钉死后两边同读)/内联 = 长度 u16 + orjson
     字节)+ 可选可推导字段尾部。引用缺失照 _resolve 记 None 不抛。"""
+    if not raw:
+        raise ValueError("empty row value")
     first = raw[0]
     if first == _IP_JSON_FIRST:
         return _resolve(txn, raw, interned, pay_db)
@@ -278,7 +285,10 @@ def _display(raw: bytes | None, resolved, raw_compare: bool) -> bytes:
 
 
 def _fmt_of_row(raw: bytes) -> str:
-    """摘要里 fmt=A…/B… 用的行值格式名(首行首字节;#1866 a)。"""
+    """摘要里 fmt=A…/B… 用的行值格式名(首行首字节;#1866 a)。空值
+    返回 "empty"(坏字节照实进摘要,不让摘要本身崩)。"""
+    if not raw:
+        return "empty"
     first = raw[0]
     if first == _IP_JSON_FIRST:
         return "json"
@@ -352,7 +362,7 @@ def compare_family(dir_a: str, dir_b: str, max_diffs: int,
                     try:
                         ra = _decode_ip_row(a_txn, va, lay_a == _INTERNED,
                                             pay_a, ka, derivable)
-                    except ValueError as e:
+                    except (ValueError, struct.error) as e:
                         if "field names unknown" in str(e):
                             raise   # 尾部非空而字段名未知:不静默,退 2(main 接)
                         ra = None
@@ -360,7 +370,7 @@ def compare_family(dir_a: str, dir_b: str, max_diffs: int,
                     try:
                         rb = _decode_ip_row(b_txn, vb, lay_b == _INTERNED,
                                             pay_b, kb, derivable)
-                    except ValueError as e:
+                    except (ValueError, struct.error) as e:
                         if "field names unknown" in str(e):
                             raise
                         rb = None
@@ -428,6 +438,8 @@ def _decode_strkeys_row(txn, raw: bytes, tpl_db) -> tuple[str, dict]:
     首字节 = 未知格式,同样抛——回滚到旧镜像时旧代码读新格式不报错、
     只是查不到(ADR 0031「上线与回滚」第 1 点),量具必须把这种行报
     UNREADABLE,不能当成没事。"""
+    if not raw:
+        raise ValueError("empty row value")
     first = raw[0]
     if first == _KEYS_FMT1_FIRST:
         row = json.loads(raw)
@@ -445,9 +457,10 @@ def _decode_strkeys_row(txn, raw: bytes, tpl_db) -> tuple[str, dict]:
 
 
 def compare_strkeys(dir_a: str, dir_b: str, max_diffs: int) -> dict:
-    """键库纪元目录逐键对拍(#1865 第②步,裁决 Q3:逐键逐值字节相同;
-    data.mdb 文件字节不作判据)。比两段:主库只认 37 字节证据行键、值
-    原始字节全等,不等则两侧各按首字节解码后比规范键与证据序列化字节
+    """键库纪元目录逐键对拍(#1865 第②步,裁决 Q3:逐键逐值;
+    data.mdb 文件字节不作判据)。比两段:主库只认 37 字节证据行键;两侧
+    同为格式 1(JSON 整行)且字节全等 = 捷径直过,其余(含两侧字节相等
+    但都是格式 2)一律两侧各按首字节解码后比规范键与证据序列化字节
     (键序在内;#1866 a,格式 1 对格式 2 的迁移口径);再比 revindex 子库
     (键值字节全等),一侧没有子库 = DIFF 并说明哪侧。流式并走,内存
     O(1)。「空」与「读不出来」分开报:解不出来的行报 UNREADABLE(退
@@ -486,7 +499,7 @@ def compare_strkeys(dir_a: str, dir_b: str, max_diffs: int) -> dict:
                 a_keys += 1
                 if fmt_a is None:
                     fmt_a = _fmt_of_strkeys_row(ka_va[1])
-                if ka_va[1][0] not in (_KEYS_FMT1_FIRST, _KEYS_FMT2_FIRST):
+                if not ka_va[1] or ka_va[1][0] not in (_KEYS_FMT1_FIRST, _KEYS_FMT2_FIRST):
                     decode_errors_a += 1   # 未知首字节 = UNREADABLE(各侧独立)
                 if len(diffs) < max_diffs:
                     diffs.append({"type": "only_A", "key": ka_va[0].hex(),
@@ -498,7 +511,7 @@ def compare_strkeys(dir_a: str, dir_b: str, max_diffs: int) -> dict:
                 b_keys += 1
                 if fmt_b is None:
                     fmt_b = _fmt_of_strkeys_row(kb_vb[1])
-                if kb_vb[1][0] not in (_KEYS_FMT1_FIRST, _KEYS_FMT2_FIRST):
+                if not kb_vb[1] or kb_vb[1][0] not in (_KEYS_FMT1_FIRST, _KEYS_FMT2_FIRST):
                     decode_errors_b += 1
                 if len(diffs) < max_diffs:
                     diffs.append({"type": "only_B", "key": kb_vb[0].hex(),
@@ -511,12 +524,14 @@ def compare_strkeys(dir_a: str, dir_b: str, max_diffs: int) -> dict:
                 if fmt_a is None:
                     fmt_a = _fmt_of_strkeys_row(ka_va[1])
                     fmt_b = _fmt_of_strkeys_row(kb_vb[1])
-                if ka_va[1] == kb_vb[1]:
-                    # 字节相等:跳过解码,但首字节谁也不认 = 两侧都 UNREADABLE,
-                    # 不能因为「字节一样」就把读不出来的库当成没事。
-                    if ka_va[1][0] not in (_KEYS_FMT1_FIRST, _KEYS_FMT2_FIRST):
-                        decode_errors_a += 1
-                        decode_errors_b += 1
+                if ka_va[1] == kb_vb[1] and ka_va[1][:1] == b"{":
+                    # 字节捷径只留给格式 1(JSON 整行,字节 = 逻辑值本身;
+                    # 回修评审 P1-1:格式 2 行字节只有模板号 + 规范键,证据
+                    # 在各侧 templates 子库,字节相等不代表模板内容相等,必须
+                    # 走下面的解码比较)。首字节谁也不认的行也走解码路:两侧
+                    # 都解不出,decode_errors 各计一次、判 DIFF,不能因为
+                    # 「字节一样」就把读不出来的库当成没事。
+                    pass
                 else:
                     # 原始字节不等:两侧各解码后比规范键 + 证据序列化字节
                     # (Python 字典 == 不看键序,所以比 dumps 字节;键序在
@@ -527,12 +542,14 @@ def compare_strkeys(dir_a: str, dir_b: str, max_diffs: int) -> dict:
                     dec_a = dec_b = None
                     try:
                         dec_a = _decode_strkeys_row(a_txn, ka_va[1], tpl_a)
-                    except (ValueError, UnicodeDecodeError) as e:
+                    except (ValueError, KeyError, UnicodeDecodeError,
+                            struct.error, IndexError) as e:
                         err_a = f"decode error (A): {e}"
                         decode_errors_a += 1
                     try:
                         dec_b = _decode_strkeys_row(b_txn, kb_vb[1], tpl_b)
-                    except (ValueError, UnicodeDecodeError) as e:
+                    except (ValueError, KeyError, UnicodeDecodeError,
+                            struct.error, IndexError) as e:
                         err_b = f"decode error (B): {e}"
                         decode_errors_b += 1
                     if err_a or err_b:
@@ -617,7 +634,10 @@ def compare_strkeys(dir_a: str, dir_b: str, max_diffs: int) -> dict:
 
 
 def _fmt_of_strkeys_row(raw: bytes) -> int | None:
-    """键库行值格式号(首字节;1 = JSON、2 = 模板行;其他 = None,#1866 a)。"""
+    """键库行值格式号(首字节;1 = JSON、2 = 模板行;其他含空值 = None,
+    #1866 a)。"""
+    if not raw:
+        return None
     first = raw[0]
     if first == _KEYS_FMT1_FIRST:
         return 1
@@ -627,11 +647,19 @@ def _fmt_of_strkeys_row(raw: bytes) -> int | None:
 
 
 def _compare_strkeys_sidecars(dir_a: str, dir_b: str) -> dict:
-    """键库旁表比较(#1866 a):.count 两侧逐字节相等;keys_meta.json /
-    revindex.json 各自去掉 built_at、raw_sig(时刻/签名,必不同)后
-    JSON 相等。value_format / templates 是 b 票加的展示字段,两侧本来就
-    不同(1 对 2),只打印不判。两侧都没有某个文件 = skipped 不判;
-    一侧有一侧没有 = DIFF。"""
+    """键库旁表比较(#1866 a;回修评审 P1-2 按真实布局定位):.count 是
+    每 base 一份,落在 base 的父目录(_lmdb.count_path;<base>.count,
+    base 不含纪元号);keys_meta.json / revindex.json 在纪元目录里面
+    (_strkeys.write_keys_meta / write_index_meta 都写 Path(env_dir) /
+    名字;头注明写「每纪元一份」)。keys_meta.json 全字段 = format /
+    counts / total / built_at / raw_sig,revindex.json = format / source /
+    psl_version / built_at / entries——随重建必变而必须剥的只有 built_at
+    (时刻)与 raw_sig(raw_files_signature 带 mtime_ns,同数据重跑也不同);
+    counts / total / entries / psl_version 都是数据派生,该参与判定。
+    value_format / templates 是 b 票加的展示字段,两侧本来就不同(1 对
+    2),只打印不判。两侧都没有某个文件 = skipped 不判;一侧有一侧没有
+    = DIFF。两个纪元在同一父目录下时 .count 是同一份文件,打一行
+    「同一份文件,未比」。"""
     names = (".count", "keys_meta.json", "revindex.json")
     base_a = Path(dir_a).name.rsplit(".", 1)[0]
     base_b = Path(dir_b).name.rsplit(".", 1)[0]
@@ -641,8 +669,15 @@ def _compare_strkeys_sidecars(dir_a: str, dir_b: str) -> dict:
     skipped: list[str] = []
     details: list[str] = []
     for suffix in names:
-        pa = parent_a / (base_a + suffix)
-        pb = parent_b / (base_b + suffix)
+        if suffix == ".count":
+            pa = parent_a / (base_a + suffix)
+            pb = parent_b / (base_b + suffix)
+            if pa.exists() and pb.exists() and os.path.realpath(pa) == os.path.realpath(pb):
+                details.append(f"{suffix}: 同一父目录同一 base,两侧是同一份文件,未比")
+                continue
+        else:
+            pa = Path(dir_a) / suffix
+            pb = Path(dir_b) / suffix
         ea, eb = pa.exists(), pb.exists()
         if not ea and not eb:
             skipped.append(suffix)

@@ -98,15 +98,18 @@ def test_compare_allow_epoch_change_still_replays(key_replay, tmp_path, capsys):
 
 
 def test_compare_key_store_empty_is_drift(key_replay, tmp_path, capsys):
-    """快照 5 键、现在 0 键 → key store empty + 退 1(迁移模式下也判,
-    这里不带开关即红,证明与开关无关)。"""
+    """快照 5 键、现在 0 键 → key store empty + 退 1;带 --allow-epoch-change
+    且纪元也变了仍判(回修评审 P2:「迁移模式下也判」此前没有用例钉住,
+    空库用例不带开关,走的只是无开关路径;空库检查在纪元放行之前,
+    直接退 1,不放行)。"""
     base = _snapshot(tmp_path, key_replay)
     rc = key_replay.main(
-        ["--compare", str(base)],
+        ["--compare", str(base), "--allow-epoch-change"],
         sources=[_FakeSrc("s1")],
-        epochs={"s1": 1},
+        epochs={"s1": 2},
         keysets={"s1": set()},
         replay=_fake_replay)
     out = capsys.readouterr().out
     assert rc == 1
     assert "key store empty for s1" in out
+    assert "epochs changed (allowed)" not in out

@@ -157,7 +157,10 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
     replay = replay if replay is not None else _registry.lookup_key_with_input
 
     if args.snapshot:
-        sample, _pair = _sample(sources, keysets)
+        # 键集只扫一次(回修评审 P2:--snapshot 曾把全部键库扫两遍——
+        # _sample 里一次、sizes_now 逐源又一次),算好传两处。
+        ks = keysets if keysets is not None else _keysets(sources)
+        sample, _pair = _sample(sources, ks)
         t0 = time.perf_counter()
         results = {}
         for k in sample:
@@ -167,9 +170,7 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
                 k, asof=ASOF, enforce_key_types=False)
             results[k] = payload
         elapsed = time.perf_counter() - t0
-        sizes_now = ({name: len(ks) for name, ks in keysets.items()}
-                     if keysets is not None
-                     else {s.name: len(_keysets([s])[s.name]) for s in sources})
+        sizes_now = {name: len(kset) for name, kset in ks.items()}
         snap = {
             "asof": ASOF,
             "epochs": dict(sorted(epochs.items())),
@@ -226,7 +227,6 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         for k in keys:
             payload, _inp, _g = replay(
                 k, asof=base["asof"], enforce_key_types=False)
-            live[k] = payload
             live[k] = payload
         elapsed = time.perf_counter() - t0
 
