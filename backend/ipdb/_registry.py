@@ -452,7 +452,11 @@ def _needs_rebuild_of(source) -> bool:
 def keys_rebuild_reason(source) -> str | None:
     """Per-source key-store lag signal (#989, B2c): "missing_ptr" when the
     key-store pointer file (<raw>.strkeys.lmdb.ptr) is absent, "stale_ptr"
-    when its mtime is older than the raw file, else None.
+    when its mtime is older than the raw file, "stale_rev" (ADR 0031)
+    when the key-store's own code-revision stamp (<base>.rev, written by
+    StagedKeys.commit between .count and .ptr) is missing or not equal to
+    KEYS_FORMAT_REV — existing stores without a stamp rebuild once on
+    first startup after deploy — else None.
 
     只读判定,与 IP 族的 _needs_rebuild_of 并行不改它(mtime 比较与
     needs_convert 的 ptr 腿同口径)。三道防线沿用:不带证据索引的源(has_keys
@@ -486,6 +490,11 @@ def keys_rebuild_reason(source) -> str | None:
         return None
     if ptr_mtime < raw_mtime:
         return "stale_ptr"
+    # 第三腿(ADR 0031):键库自己的代码代戳。存量库没有 .rev(读出
+    # None)或代号不等于现行 KEYS_FORMAT_REV → 下次启动排一次后台重建。
+    from ._strkeys import KEYS_FORMAT_REV, read_keys_rev
+    if read_keys_rev(keys_base(source)) != KEYS_FORMAT_REV:
+        return "stale_rev"
     return None
 
 

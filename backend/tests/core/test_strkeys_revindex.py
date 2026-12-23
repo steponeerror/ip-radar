@@ -192,7 +192,11 @@ def test_g4_old_style_reader_sees_same_rows(tmp_path, monkeypatch):
         old_env.close()
     off_env = open_readonly(_active_env_dir(_strkeys.keys_base(off_src)))
     try:
-        assert old_main == dump_main(off_env)
+        # 证据行(37 字节键)逐字节比对;非 37 字节的命名子库登记键
+        # (revindex / templates,T1866-b)不在比对面
+        off_rows = {k: v for k, v in dump_main(off_env).items()
+                    if len(k) == 37}
+        assert old_main == off_rows
     finally:
         off_env.close()
     # ②_lmdb.open_env_read(max_dbs=2) 在带子库的库上不报错,能开事务走游标

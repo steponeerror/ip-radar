@@ -16,7 +16,7 @@
 | θ | 源间一致率(θ) |
 | 消融 | 去源对比 |
 | 回放闸门 | 同数据重跑比对 |
-| 位等价 | 字节级一致(bench 验收门, backend/scripts/bench_lookup.py; 非「同数据重跑比对」判据)。备注(#1864,所有者 2026-12-22 裁):键库侧的验收 = 逐键逐值字节相同(现成门 `backend/tests/core/test_strkeys_revindex.py` G1 口径),`data.mdb` 整个文件的字节不作判据——换写法(先排序再顺序插入)后页布局合法地不同,键值不变 |
+| 位等价 | 字节级一致(bench 验收门, backend/scripts/bench_lookup.py; 非「同数据重跑比对」判据)。备注(#1864,所有者 2026-12-22 裁):键库侧的验收 = 逐键逐值字节相同(现成门 `backend/tests/core/test_strkeys_revindex.py` G1 口径),`data.mdb` 整个文件的字节不作判据——换写法(先排序再顺序插入)后页布局合法地不同,键值不变。再补(ADR 0031):换行值格式时(同一行新旧两份的字节合法地不同),验收改为**逐键逐值相同**——新旧纪元各按自己的格式解码后,逐键比键、证据和证据里的键序,文件字节照旧不作判据;查询输出仍要过字节级一致门,只是那一次放行纪元号不同 |
 | 对照对打 | 同数据重跑比对(放宽版,并入) |
 | 锚点 / anchor / 锚巡检等「锚」族(仅已知答案义;「锚点范例/锚点文件」=范例代码义,不在本批) | 已知答案 IP / 已知答案(巡检/门/读数/集) |
 | 谓词限定锚 / 干净锚误报率 / 扫描锚召回 / 属性真值锚 / 活性锚 / 锚镜像 | 已知答案IP / 干净IP误报率 / 扫描段检出率 / 厂商自报段真值 / 存活证明列表 / 答案集镜像 |
@@ -105,7 +105,7 @@
 
 - **epoch**:一次 rebuild 产出的不可变数据目录(`<base>.<n>`),建后永不原地写。出处:backend/ipdb/_sources/_lmdb.py(epoch helpers)
 - **重建判定规则**:判断一份数据要不要整族重建的固定规则。族是否必须重物化的判定 `needs_convert(raw, base)`,三腿(三个条件,任一成立即触发):ptr 缺失 ∨ harvest 版本戳不匹配 ∨ ptr mtime < raw mtime;数据未变+代码未变 = False(增量跳写),任一腿触发 = True(真重建)。出处:_lmdb.py:372(needs_convert,ADR 0009)
-- **harvest 版本戳**:`.rev` sidecar 里存的 harvest 代码代号(rebuild 原子盖章),对照 `HARVEST_REV` 常量;任何 harvest 语义改动必须 bump 常量,否则代码演进静默休眠(2026-10-10/2026-10-25 两起事故判例;存量族缺 .rev = 不匹配 → 首跑自愈重建)。出处:_lmdb.py:337(HARVEST_REV)、:325(rev_path,ADR 0009)
+- **harvest 版本戳**:`.rev` sidecar 里存的 harvest 代码代号(rebuild 原子盖章),对照 `HARVEST_REV` 常量;任何 harvest 语义改动必须 bump 常量,否则代码演进静默休眠(2026-10-10/2026-10-25 两起事故判例;存量族缺 .rev = 不匹配 → 首跑自愈重建)。带证据索引的源的小库(`<原始文件名>.strkeys.lmdb`)自 ADR 0031 走同一套:重建提交时在 `.count` 之后、`.ptr` 之前盖自己的代号 `KEYS_FORMAT_REV`;代号缺失或不等的小库,下次启动时排一次后台重建。出处:_lmdb.py:337(HARVEST_REV)、:325(rev_path,ADR 0009)、_strkeys.py(KEYS_FORMAT_REV)、_registry.py(keys_rebuild_reason,ADR 0031)
 - **ptr**:指向当前 live epoch 的指针文件,唯一事实源;写侧换 ptr 即原子切换,读侧跟随,读者永不见半状态。出处:_lmdb.py(read_ptr)
 - **族**:v4/v6 双套平行 LMDB 存储(base/ptr/reader/disjoint 全套独立);族必须显式声明——小 v6 整数数值上落在 v4 范围,按数值分派会错编 key。出处:_lmdb.py(lookup)、_source_base.py
 - **disjoint 快路径**:排序区间两两不相交的库可走 O(1) 回扫;前提经 detect_disjoint O(n) 验证才许走,否则保守退到逐前缀 LPM 探测(嵌套库)。算法按数据形状选择,前提显式验证。出处:_lmdb.py(lookup/detect_disjoint)

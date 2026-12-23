@@ -350,7 +350,11 @@ def test_t15_reconcile_states(tmp_path):
     # 坑 8)
     epoch = _lmdb.read_ptr(base)
     env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
-    assert env.stat()["entries"] == count + 1
+    # T1866-b:格式 2 纪元多一个 templates 子库登记键;登记键个数按
+    # 主库非 37 字节键现数(37 字节键 == .count,恒等由行数守卫钉)。
+    with env.begin() as txn:
+        n_reg = sum(1 for k, _v in txn.cursor() if len(k) != 37)
+    assert env.stat()["entries"] == count + n_reg
     st = ke.collect_pool([src])[0]
     assert st["index_rows"] == count and st["recount_rows"] == count
     assert st["reconcile"] == "complete"

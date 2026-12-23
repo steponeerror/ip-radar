@@ -23,10 +23,11 @@ _sources._lmdb(只 import,一个字不改它)。
 .count = env 主库 entries = 证据行数(每行一条证据;同一键多条证据算多行),
 scripts/backup_rehearsal.py 的「entries 对 .count」对账天然成立。
 
-已知限制(不在本票解决,已记需求台账):键库没有自己的「代码代」戳
-(.rev):源的 harvest_keys() 以后改了归一化规则,只能靠删 <base>.ptr 或
-数据文件更新来触发重建。键库提交不写 rebuild-log.ndjson(它的行以 IP 族
-4/6 为字段前提),只进容器日志。
+行值格式见 decode_row(格式 1 = JSON;格式 2 = 模板号 + 规范键,证据驻
+templates 子库,用不用由 _decide_value_format 按预测公式自动判,ADR 0031);
+代戳 KEYS_FORMAT_REV 在 StagedKeys.commit 里盖(.count 之后、.ptr 之前)。
+键库提交不写 rebuild-log.ndjson(它的行以 IP 族 4/6 为字段前提),只进
+容器日志。
 """
 import hashlib
 import itertools
@@ -63,13 +64,28 @@ MAX_KEY_CHARS = 2048
 # 目录),随 .ptr 一起原子切换;三型条数在写入时数好落盘,请求期只读它。
 KEYS_META_NAME = "keys_meta.json"
 
-# 行值格式(ADR 0031,T1866-b):1 = JSON {"e":证据,"k":规范键}(现行);
-# 2 = 0x01 + 模板号 >I + 规范键 UTF-8,证据驻 templates 子库(键 = 模板号
+# 行值格式(ADR 0031 的 T1866-b 张)。格式 1 = JSON {"e":证据,"k":规范键}
+# (现行);格式 2 = 0x01 + 模板号 >I + 规范键 UTF-8,证据驻 templates 子库(键 = 模板号
 # >I,值 = 证据的紧凑 JSON)。解码唯一出处 decode_row;写侧用不用格式 2
 # 由 _decide_value_format 按规则自动判(不设名单,数据自己说话)。
 TEMPLATES_DB_NAME = b"templates"
 _FMT1_FIRST = b"{"        # 0x7B:格式 1 行值首字节
 _FMT2_FIRST = b"\x01"     # 格式 2 行值首字节
+
+# 键库自己的代码代戳(ADR 0031;同构 IP 族 HARVEST_REV,ADR 0009):commit
+# 在 .count 之后、.ptr 之前盖 <base>.rev。1 留给「没有戳的旧纪元」——存量
+# 缺戳 = 不匹配 → 首跑自愈重建(keys_rebuild_reason 第三腿 stale_rev);
+# 改行值格式或写法时升它。
+KEYS_FORMAT_REV = 2
+# 字典模板表上限(不同证据数):超过 = 白养一张驻留内存的表,判回 JSON。
+MAX_TEMPLATES = 1 << 20
+# 预测判比线:pred_dict <= DICT_WIN_RATIO × pred_json 才用字典(宁少算:
+# 贴平线不用)。
+DICT_WIN_RATIO = 0.9
+# 预测公式的每行/每模板开销常数(设计稿附录 B:LMDB 页开销实测拟合)。
+_ROW_OVERHEAD_JSON = 14.5   # 格式 1:JSON 行值 + 页开销的每行常数
+_ROW_OVERHEAD_DICT = 12     # 格式 2:0x01 + 4B 模板号 + 页开销的每行常数
+_TEMPLATE_OVERHEAD = 26     # templates 子库每模板的键 + 页开销常数
 
 
 def keys_base(source) -> Path:
@@ -80,6 +96,23 @@ def keys_base(source) -> Path:
 
 def _digest(canonical: str) -> bytes:
     return hashlib.sha256(canonical.encode("utf-8")).digest()
+
+
+def rev_path(base: Path) -> Path:
+    """键库自己的代码代戳文件(`<base>.rev`;同 IP 族 _lmdb.rev_path 形状)。"""
+    return base.parent / (base.name + ".rev")
+
+
+def read_keys_rev(base: Path) -> int | None:
+    """读键库代戳:缺文件或不是整数 → None(同 _lmdb.read_ptr 口径:
+    存量缺戳 = 不匹配 → 首跑自愈重建)。"""
+    p = rev_path(base)
+    if not p.exists():
+        return None
+    try:
+        return int(p.read_text().strip())
+    except (ValueError, OSError):
+        return None
 
 
 # 桶记录头(#1865 第②步,任务书 §3.2,4 字节小端值长 + 4 字节小端
@@ -221,7 +254,8 @@ class StagedKeys:
                  n_keys: int, n_rows: int, raw_sig,
                  reverse_index: "_revindex.IndexStats | None" = None,
                  type_counts: "dict[str, int] | None" = None,
-                 raw_files_sig: "list[dict] | None" = None):
+                 raw_files_sig: "list[dict] | None" = None,
+                 value_format: int = 1, n_templates: int = 0):
         self.base = base
         self.epoch = epoch
         self.target = target
@@ -237,6 +271,10 @@ class StagedKeys:
         # 记录件(向后兼容,读侧按 unknown 如实报)。
         self.type_counts = type_counts
         self.raw_files_sig = raw_files_sig
+        # 行值格式与模板条数(ADR 0031):keys_meta.json 记账用;格式 1
+        # 时 n_templates 恒 0。
+        self.value_format = value_format
+        self.n_templates = n_templates
 
     def commit(self) -> None:
         """提交:rename 暂存 → .count → .ptr LAST → prune 旧纪元。
@@ -258,6 +296,10 @@ class StagedKeys:
                 "built_at": datetime.now(timezone.utc).strftime(
                     "%Y-%m-%dT%H:%M:%SZ"),
                 "raw_sig": self.raw_files_sig,
+                # 行值格式与模板条数(ADR 0031);format 仍是 1(记录件
+                # 顶层版本,校验 _validate_keys_meta 不动,多键不拒)。
+                "value_format": self.value_format,
+                "templates": self.n_templates,
             }
             try:
                 write_keys_meta(self.staging, meta)
@@ -271,6 +313,11 @@ class StagedKeys:
         os.rename(self.staging, self.target)
         count = _lmdb.count_path(self.base)
         os.replace(_lmdb._write_staged(count, str(self.n_keys)), count)
+        # 键库自己的代码代戳(ADR 0031,KEYS_FORMAT_REV):.count 之后、
+        # .ptr 之前——.ptr 仍是最后一个落盘的文件;戳缺失或不等 =
+        # keys_rebuild_reason 第三腿 stale_rev,启动自愈重建。
+        rev = rev_path(self.base)
+        os.replace(_lmdb._write_staged(rev, str(KEYS_FORMAT_REV)), rev)
         ptr = _lmdb.ptr_path(self.base)
         os.replace(_lmdb._write_staged(ptr, str(self.epoch)), ptr)   # ptr LAST
         if self.base.parent.exists():                                # best-effort prune older epochs
@@ -377,26 +424,100 @@ def _grow_map(env) -> None:
     setter(new_size)
 
 
-def _estimate_map_size(n_rows: int, sum_val_bytes: int, build_index: bool) -> int:
+def _estimate_map_size(n_rows: int, sum_val_bytes: int, build_index: bool,
+                       value_format: int = 1, sum_key_bytes: int = 0,
+                       tpl_bytes_total: int = 0, tpl_count: int = 0) -> int:
     """按收割到的原始字节一次给足映射(裁决 Q2 原话「库大小按预估一次
     给足映射」;#1865 第②步任务书 §3.4)。writemap=False 下 data.mdb
     文件长度随写入增长,映射只是地址空间预留,给足不多占盘。低估不出
     错:_grow_map 翻倍兜底。MAP_SIZE_START 同时是下限与取整单位;
     MAP_SIZE_MAX 是上限——估得比上限大也不在这里抛(夹到上限,真写不
     下时 _grow_map 到顶抛现行的 exhausted 错)。函数体直接读模块级常量
-    (不写默认参数):测试要压低常数来强制低估(T3/T6/T8)。"""
-    raw = n_rows * 37 + sum_val_bytes
+    (不写默认参数):测试要压低常数来强制低估(T3/T6/T8)。
+    value_format=2(ADR 0031):行值缩成 5 + 规范键字节,模板表另计
+    T × (4 + 模板均值);判格式在开库之前,四个数这里都已在手里。
+    templates 子库登记记录那几十字节由余量覆盖。"""
+    if value_format == 2:
+        raw = (n_rows * (37 + 5) + sum_key_bytes
+               + tpl_count * 4 + tpl_bytes_total)
+    else:
+        raw = n_rows * 37 + sum_val_bytes
     est = raw * MAP_HEADROOM + (n_rows * IDX_BYTES_PER_ROW if build_index else 0)
     size = max(MAP_SIZE_START, math.ceil(est / MAP_SIZE_START) * MAP_SIZE_START)
     return min(size, MAP_SIZE_MAX)
 
 
-def _spill_buckets(rows, buckets_dir) -> tuple[int, int]:
+class _TemplateStats:
+    """第一遍收割顺手统计的模板表(_spill_buckets 填,判格式与第二遍
+    写行共用)。len(templates) 一超过 MAX_TEMPLATES 置 capped 并清空两个
+    容器(保内存:表不再驻留),之后只数行数和键字节。"""
+
+    def __init__(self):
+        self.templates: dict[bytes, int] = {}   # sha256(模板字节) → 编号
+        self.tpl_bytes: list[bytes] = []        # 编号 → 模板字节(首见序)
+        self.sum_key_bytes = 0                  # 规范键 UTF-8 字节总数
+        self.sum_tpl_bytes = 0                  # 模板字节总数(未封顶时)
+        self.n_rows = 0
+        self.capped = False
+
+    def note(self, canonical: str, ev) -> None:
+        self.n_rows += 1
+        self.sum_key_bytes += len(canonical.encode("utf-8"))
+        if self.capped:
+            return
+        seg = _e_segment(ev)
+        h = hashlib.sha256(seg).digest()
+        tid = self.templates.get(h)
+        if tid is not None:
+            return
+        if len(self.templates) >= MAX_TEMPLATES:
+            self.capped = True
+            self.templates = {}
+            self.tpl_bytes = []
+            return
+        self.templates[h] = len(self.templates)
+        self.tpl_bytes.append(seg)
+        self.sum_tpl_bytes += len(seg)
+
+
+def _decide_value_format(n_rows: int, sum_val_bytes: int,
+                         stats: _TemplateStats) -> tuple[int, dict | None]:
+    """用不用字典不设名单,数据自己说话(ADR 0031 决策五):预测公式
+    (设计稿附录 B)两侧算完比一下——pred_dict ≤ 0.9 × pred_json 且
+    不同证据数 ≤ 2^20 且没收顶才用格式 2,否则判回 JSON(threatfox
+    行行不同的源省的是内存,不是盘)。返回 (value_format, template_ids);
+    template_ids 只有格式 2 才非 None(sha256(模板字节) → 编号)。
+    n_rows == 0 不会到这里(零行守卫在前)。预测数字单出一把尺
+    _predict_bytes(stage_keys 的日志与这里共用,防两处漂移)。"""
+    pred_json, pred_dict = _predict_bytes(n_rows, sum_val_bytes, stats)
+    if (not stats.capped and len(stats.templates) <= MAX_TEMPLATES
+            and pred_dict <= DICT_WIN_RATIO * pred_json):
+        return 2, dict(stats.templates)
+    return 1, None
+
+
+def _predict_bytes(n_rows: int, sum_val_bytes: int,
+                   stats: _TemplateStats) -> tuple[float, float]:
+    """预测公式(设计稿附录 B):格式 1 = n × (37 + 值字节均值 + 14.5);
+    格式 2 = n × (37 + 5 + 规范键均值 + 12) + T × (4 + 模板均值 + 26)。
+    返回 (pred_json, pred_dict)。"""
+    t = len(stats.templates)
+    pred_json = n_rows * (37 + sum_val_bytes / n_rows + _ROW_OVERHEAD_JSON)
+    # t == 0(封顶清空或全部行同证据之外的情况)模板项为 0,不除零
+    tpl_term = (t * (4 + stats.sum_tpl_bytes / t + _TEMPLATE_OVERHEAD)
+                if t else 0.0)
+    pred_dict = (n_rows * (37 + 5 + stats.sum_key_bytes / n_rows
+                           + _ROW_OVERHEAD_DICT) + tpl_term)
+    return pred_json, pred_dict
+
+
+def _spill_buckets(rows, buckets_dir) -> tuple[int, int, _TemplateStats]:
     """第一遍(#1865 第②步):收割只跑一遍(infra 噪声闸的排除留痕不能
     记两次),每行按「摘要首字节」写进 256 个桶文件之一。手里不留行,
     桶文件在暂存目录 <staging>/buckets/ 里(R1 路 A:暂存目录本来就在
     cleanup_stale / drop_staging 的名单里,崩溃残留随既有清扫走)。返回
-    (行数, 值字节总数,给 _estimate_map_size)。
+    (行数, 值字节总数, 模板统计,给 _estimate_map_size /
+    _decide_value_format)。
     收割序号 = 第一遍里这是第几条记录(只用于出错时定位:拿着序号
     itertools.islice(_iter_rows(...), ordinal, None) 就能取回原始证据)。"""
     buckets_dir.mkdir(parents=True, exist_ok=True)
@@ -406,6 +527,7 @@ def _spill_buckets(rows, buckets_dir) -> tuple[int, int]:
     handles = [(buckets_dir / f"{i:02x}").open("ab") for i in range(256)]
     n_rows = 0
     sum_val_bytes = 0
+    stats = _TemplateStats()
     try:
         for canonical, ev in rows:
             value = _db_value(canonical, ev)
@@ -414,10 +536,11 @@ def _spill_buckets(rows, buckets_dir) -> tuple[int, int]:
                 _BUCKET_HEAD.pack(len(value), n_rows, digest) + value)
             n_rows += 1
             sum_val_bytes += len(value)
+            stats.note(canonical, ev)
     finally:
         for h in handles:
             h.close()
-    return n_rows, sum_val_bytes
+    return n_rows, sum_val_bytes, stats
 
 
 def _read_bucket(path) -> list[tuple[bytes, int, bytes]]:
@@ -448,7 +571,38 @@ def _bucket_sort_key(record):
     return record[0]
 
 
-def _write_sorted_buckets(env, buckets_dir, *, sort_key=None) -> int:
+def _write_templates(env, tpl_bytes: list[bytes]) -> None:
+    """templates 子库整表写进暂存 env(ADR 0031;格式 2 才有,调用方在
+    n_keys 守卫之后、反查索引之前调)。键 = 模板号 >I 大端,按编号升序
+    一批 cursor.putmulti;putmulti 返回的 (consumed, added) 必须断言等于
+    (条数, 条数)——lmdb 3.0.0 的 putmulti 遇乱序静默丢行
+    (audit-lmdb-writes.md、ADR 0031 附录探针),不断言 = 丢行变缺号,
+    读侧解引用必炸。MapFullError 在 with 块之外接(与 _write_sorted_buckets
+    同律:with 里吃掉会提交半截必须中止的事务)→ _grow_map → 整批重写。
+    模板号编号即首见序,升序写不撞 append 语义(putmulti 缺省 overwrite,
+    不用 append,断言兜底)。写完 env.sync(True) 由调用方统一做也可以,
+    这里自己 sync:子库登记记录已经落在主库,行数守卫之后不再有主库写。"""
+    tpl_db = env.open_db(TEMPLATES_DB_NAME, create=True)
+    n = len(tpl_bytes)
+    while True:
+        try:
+            with env.begin(write=True, db=tpl_db) as txn:
+                cur = txn.cursor()
+                consumed, added = cur.putmulti(
+                    [(struct.pack(">I", i), b) for i, b in enumerate(tpl_bytes)])
+                if (consumed, added) != (n, n):
+                    raise RuntimeError(
+                        f"templates putmulti consumed={consumed} added={added}, "
+                        f"expected ({n}, {n}) — lmdb silently dropped rows")
+        except lmdb.MapFullError:
+            _grow_map(env)
+            continue                     # 整批重写
+        break
+
+
+def _write_sorted_buckets(env, buckets_dir, *, sort_key=None,
+                          value_format: int = 1,
+                          template_ids: "dict[bytes, int] | None" = None) -> int:
     """第二遍(#1865 第②步):桶号 00 → ff 逐个读回、稳定排序、序号边
     走边数(= 等摘要连续段的下标,不用字典),用 put(..., append=True)
     按升序写进主库——整个 seqs 序号表不再驻留(原型实测它一项占约
@@ -466,6 +620,11 @@ def _write_sorted_buckets(env, buckets_dir, *, sort_key=None) -> int:
     RuntimeError,沿 stage_keys 现行的弃提交路径删暂存、中止本源这次
     重建;刻意不退回普通 put(那会把重复键静默盖成覆盖,把 bug 藏
     起来;仓内 _lmdb.py BatchedWriteMode 的退回先例不适用于这里)。
+    value_format=2(ADR 0031)时,每个桶记录的 JSON 值先解出证据段,
+    用 template_ids 查模板号,行值改写 b"\x01" + 模板号 >I + 规范键
+    UTF-8;查不到模板号(第二遍算出的模板字节和第一遍不一样)是 bug,
+    抛 RuntimeError 带收割序号,不静默写成格式 1、不跳行。桶记录格式
+    不变(头 + JSON 值),转换只在写的那一刻做。
     返回写入行数。"""
     # sort_key 是只给测试用的参数缝(缺省 None = 生产行为 _bucket_sort_key;
     # 先例 #1754):T4 用它把排序换成恒空来证乱序守卫,不走 setattr——
@@ -485,6 +644,18 @@ def _write_sorted_buckets(env, buckets_dir, *, sort_key=None) -> int:
                     for digest, ordinal, value in records:
                         run_seq = run_seq + 1 if digest == run_digest else 0
                         run_digest = digest
+                        if value_format == 2:
+                            row = orjson.loads(value)
+                            tpl_id = template_ids.get(
+                                hashlib.sha256(
+                                    _e_segment(row["e"])).digest())
+                            if tpl_id is None:
+                                raise RuntimeError(
+                                    "format-2 template id missing on second "
+                                    "pass (first/second pass disagree — bug): "
+                                    + f"record #{ordinal}")
+                            value = (b"\x01" + struct.pack(">I", tpl_id)
+                                     + row["k"].encode("utf-8"))
                         key = _db_key_from_digest(digest, run_seq)
                         where = (f"record #{ordinal} (bucket {bucket_no:02x}, "
                                  f"digest {digest.hex()}, seq {run_seq})")
@@ -740,7 +911,7 @@ def stage_keys(source, *, skip_zero_entry_revindex=True,
     staging.mkdir(parents=True)
     buckets_dir = staging / "buckets"
     try:
-        n_rows, sum_val_bytes = _spill_buckets(
+        n_rows, sum_val_bytes, tpl_stats = _spill_buckets(
             itertools.chain([first], rows), buckets_dir)
     except BaseException:
         # 非法键在收割过程中才抛(改前在收行循环里、开库之前)。弃暂存,
@@ -757,18 +928,36 @@ def stage_keys(source, *, skip_zero_entry_revindex=True,
         or rev_flags["url_key"])
     build_index = rev_switch_on and (
         rev_flags_present or not skip_zero_entry_revindex)
+    # 用不用字典(格式 2)在这里判(ADR 0031 决策五):第一遍收割顺手
+    # 统计的模板数与字节都在手里,判完再开库,映射大小按新格式估准。
+    value_format, template_ids = _decide_value_format(
+        n_rows, sum_val_bytes, tpl_stats)
+    pred_json, pred_dict = _predict_bytes(n_rows, sum_val_bytes, tpl_stats)
+    logger.info(
+        "strkeys format decision: source=%s rows=%d templates=%s fmt=%d "
+        "pred_json=%.1fMB pred_dict=%.1fMB",
+        getattr(source, "name", source), n_rows,
+        ("capped" if tpl_stats.capped else len(tpl_stats.templates)),
+        value_format,
+        pred_json / 1e6, pred_dict / 1e6)
     env = lmdb.open(str(staging),
-                    map_size=_estimate_map_size(n_rows, sum_val_bytes,
-                                                build_index),
+                    map_size=_estimate_map_size(
+                        n_rows, sum_val_bytes, build_index,
+                        value_format=value_format,
+                        sum_key_bytes=tpl_stats.sum_key_bytes,
+                        tpl_bytes_total=tpl_stats.sum_tpl_bytes,
+                        tpl_count=len(tpl_stats.templates)),
                     subdir=True, writemap=False, sync=False, metasync=False,
-                    max_dbs=1)
+                    max_dbs=2)
     try:
         try:
             # 第二遍:逐桶稳定排序、append=True 按升序追加(桶号升序 =
             # 库键升序)。序号边走边数,seqs 表不存在了;append 被拒
             # (返回 False)= 排序或序号规则有 bug,在
             # _write_sorted_buckets 里就抛带收割序号的错。
-            _write_sorted_buckets(env, buckets_dir, sort_key=sort_key)
+            _write_sorted_buckets(env, buckets_dir, sort_key=sort_key,
+                                  value_format=value_format,
+                                  template_ids=template_ids)
         except BaseException:
             # 写库这一步出了任何错都删暂存再原样抛,同下面建索引失败那段;
             # 不删的话半截暂存要等下次重建入口的 cleanup_stale 才清。
@@ -785,6 +974,12 @@ def stage_keys(source, *, skip_zero_entry_revindex=True,
             raise RuntimeError(
                 f"strkeys staging wrote {n_keys} entries, expected "
                 f"{n_rows} rows")
+        # 模板子库在行数守卫之后、反查索引之前写(ADR 0031):open_db 的
+        # 登记记录落在主库,行数守卫必须先取(n_keys 上面已经取过,这里
+        # 再开子库不破坏恒等);_iter_staged 回扫经 decode_row,格式 2 的
+        # 纪元也能建反查索引。
+        if value_format == 2:
+            _write_templates(env, tpl_stats.tpl_bytes)
         rev = None
         # 只出属性的源不建反查索引(#1460 评审 P1-1):key_accusations=
         # False 的键行没有指控,索引只会把它们挂到「被检举」面下。
@@ -832,7 +1027,10 @@ def stage_keys(source, *, skip_zero_entry_revindex=True,
                       n_keys=n_keys, n_rows=n_rows, raw_sig=raw_sig,
                       reverse_index=rev,
                       type_counts=type_counts,
-                      raw_files_sig=raw_files_sig)
+                      raw_files_sig=raw_files_sig,
+                      value_format=value_format,
+                      n_templates=(len(tpl_stats.tpl_bytes)
+                                   if value_format == 2 else 0))
 
 
 def read_rows(base: Path, key: str) -> list[dict]:
