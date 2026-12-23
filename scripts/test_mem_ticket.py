@@ -274,7 +274,9 @@ def test_shell_only_single_sample_is_unmeasured(tmp_path):
     未量行写明「只读到 shell」。判据理由见 MIN_EFFECTIVE_SAMPLES 注与
     模块头注「采样口径」。"""
     out = tmp_path / "ticket.json"
-    busy = "i=0; while [ $i -lt 20000000 ]; do i=$((i+1)); done; exit 0"
+    # 按时长空转(bash 内建 SECONDS),不按迭代次数:机器慢时 2000 万次循环
+    # 会撑过 60 秒超时(2026-12-23 CI runner 实发 subprocess.TimeoutExpired)。
+    busy = "end=$((SECONDS+3)); while [ $SECONDS -lt $end ]; do :; done; exit 0"
     cmd = [sys.executable, str(SCRIPT), "--source", "fixture",
            "--budget-mb", "500", "--out", str(out),
            "--", "bash", "-c", busy]
