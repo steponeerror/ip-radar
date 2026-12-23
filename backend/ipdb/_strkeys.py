@@ -1481,9 +1481,11 @@ def scan_canonical_keys(base: Path) -> set[str]:
     换纪元重试照 read_rows 同款:读 ptr → 取 env → 开事务前再读一次
     ptr,变了 / env 开不了就按新 ptr 重来,上限 2 次;ptr 缺失或连续
     2 次追不上纪元换代返回空集(打 WARNING;证据索引落后于原始文件的
-    源本次不贡献名字,#989 管指针何时跟上,这里只读指针)。值侧用
-    orjson.loads(与 _sources._lmdb / _stream 同款)取 row["k"];坏行计数
-    并打一条汇总 WARNING 跳过(宁少算,勿多算)。
+    源本次不贡献名字,#989 管指针何时跟上,这里只读指针)。行值只解规
+    范键,走 decode_row_key(#1889):格式 2 行不查模板、不解析证据,
+    收集名字用不到证据。行值自己坏了(截断 / 非 UTF-8 / 缺 k / 未知首
+    字节)计坏行,扫完打一条汇总 WARNING 跳过(宁少算,勿多算);模板
+    缺号不算坏行,证据缺失由点查那条路报(TemplateMissingError 类注)。
     """
     epoch = _lmdb.read_ptr(base)
     for _ in range(2):
@@ -1503,12 +1505,11 @@ def scan_canonical_keys(base: Path) -> set[str]:
         out: set[str] = set()
         bad = 0
         with env.begin() as txn:
-            tpl_db = _templates_db(env, txn)   # 每事务解析一次(#1883 P2-3)
             for k, v in txn.cursor():
                 if len(k) != 37 or k[32:33] != b"\x00":
                     continue  # 反查子库登记项等非证据行键
                 try:
-                    key = decode_row(env, txn, k, v, tpl_db)[0]
+                    key = decode_row_key(v)
                 except ValueError:
                     bad += 1
                     continue

@@ -239,7 +239,7 @@ def test_decode_row_key_byte_cases(value, expected):
     ValueError 且文案匹配(match 串可截前缀)。"""
     if isinstance(expected, tuple):
         match = expected[0]
-        with pytest.raises(ValueError, match=re.escape(match) if match else ""):
+        with pytest.raises(ValueError, match=re.escape(match) or None):
             _strkeys.decode_row_key(value)
     else:
         assert _strkeys.decode_row_key(value) == expected
@@ -311,3 +311,57 @@ def test_decode_row_key_agrees_with_decode_row_on_bad_rows(tmp_path):
                     assert a == r, (k.hex()[:16], a, r)
         finally:
             env = None
+
+
+@pytest.mark.parametrize("mode", ["drop", "badjson"])
+def test_scan_collects_keys_when_templates_are_broken(pair, mode):
+    """#1889 T4(证红,钉 R1 路 A):模板子库整张删掉 / 每个模板值都是坏
+    JSON 时,全扫口照收全部规范键(模板缺号不算坏行,证据缺失由点查报);
+    点查那条路的行为不变。"""
+    b1, b2 = pair
+    epoch_dir = _db.env_dir(b2, _db.read_ptr(b2))
+    env = lmdb.open(str(epoch_dir), map_size=1 << 22, subdir=True, max_dbs=2)
+    try:
+        if mode == "drop":
+            # (a) templates 子库整张删掉
+            tpl_db = env.open_db(_strkeys.TEMPLATES_DB_NAME, create=False)
+            with env.begin(write=True) as txn:
+                txn.drop(tpl_db, delete=True)
+        else:
+            # (b) 每一个模板值都改成坏 JSON
+            tpl_db = env.open_db(_strkeys.TEMPLATES_DB_NAME, create=False)
+            with env.begin(write=True, db=tpl_db) as txn:
+                for k, _v in list(txn.cursor()):
+                    assert txn.put(k, b"{not json")
+    finally:
+        env.close()
+    # 点查那条路的行为不变:(a) 删子库 → 抛 TemplateMissingError;(b) 坏模板 → 空列表
+    if mode == "drop":
+        with pytest.raises(_strkeys.TemplateMissingError):
+            _strkeys.read_rows(b2, "dup.example")
+    else:
+        assert _strkeys.read_rows(b2, "dup.example") == []
+        assert _strkeys.read_rows(b2, "third.example") == []
+    # 全扫口照收全部规范键(模板缺失不计坏行)
+    assert _strkeys.scan_canonical_keys(b2) == {c for c, _e in _ROWS}
+    assert _strkeys.scan_canonical_keys(b1) == {c for c, _e in _ROWS}
+
+
+def test_scan_still_counts_row_level_bad_rows(tmp_path, caplog):
+    """#1889 T5(守护,改前改后都绿):行值自己坏了(截断 / 非 UTF-8 /
+    未知首字节)仍计坏行、扫完打一条汇总 WARNING。"""
+    import logging as _logging
+    base = tmp_path / "badrows.csv.strkeys.lmdb"
+    _write_raw_store(base, [
+        b'\x01' + struct.pack(">I", 0) + b'good1.example',
+        b'\x01' + struct.pack(">I", 0) + b'good2.example',
+        b'\x01\x00\x00',                                  # 截断
+        b'\x01' + struct.pack(">I", 0) + b'\xff\xfe',     # 非 UTF-8
+        b'\x02junk',                                      # 未知首字节
+    ], {0: b'{"e":{}}'})
+    with caplog.at_level(_logging.WARNING, logger="ipdb._strkeys"):
+        out = _strkeys.scan_canonical_keys(base)
+    assert out == {"good1.example", "good2.example"}
+    warns = [r for r in caplog.records
+             if "bad row(s) skipped" in r.getMessage()]
+    assert len(warns) == 1 and "3 bad row(s) skipped" in warns[0].getMessage()
