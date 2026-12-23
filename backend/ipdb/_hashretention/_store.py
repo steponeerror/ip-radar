@@ -342,7 +342,9 @@ class RetentionStore:
         round_s = fmt_round(round_at)
         report = RoundReport(source=source, round_at=round_at)
         root = self.root
-        with exclusive(root, wait_s=self.wait_s):
+        # P2-2(评审 1898):登记带上调用方可识别身份——源名,运维读锁文件 /
+        # 超时文本能直接认出是哪个源在归档
+        with exclusive(root, wait_s=self.wait_s, owner=f"source={source}"):
             base = index_base(root)
             _lmdb.cleanup_stale(base)
             raw_file = raw_path(root, source, day)
@@ -896,7 +898,7 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
     if not raw_root.is_dir():
         raise RetentionUnavailable(f"no raw dir {raw_root}")
     t0 = time.monotonic()
-    with exclusive(root, wait_s=wait_s):
+    with exclusive(root, wait_s=wait_s, owner="rebuild_from_raw"):
         base = index_base(root)
         _lmdb.cleanup_stale(base)
         # 修批 P2-7①:原始目录不在 sources.json → 拒绝重建。旧行为只打一行
