@@ -29,6 +29,7 @@ import {
   implementSummaryShape,
   gateCommandsFor,
   slugify,
+  deliverablePaths,
 } from "../tasks/add-round.mjs";
 import { roundKnobs, knobNames } from "../tasks/budget-guard.mjs";
 import { loadRosterText } from "../bench/leak-check.mjs"; // #338 复算面:真 roster 取数(条件 skip 同 add-universe 律)
@@ -105,6 +106,7 @@ async function runRound(world, opts = {}) {
       dbPath: opts.dbPath ?? path.join(world.tmp, "v2.sqlite"),
       bench: opts.bench ?? false,
       dossier: opts.dossier ?? null,
+      deliverable: opts.deliverable,
       env: { ...process.env },
       stderr: { write: () => true },
     });
@@ -874,4 +876,50 @@ test("撞卡复算零红(#338 勘误后):每题候选 url 对 roster−本题行
     if (hits.length) reds.push(`${row.name}(${row.url})→${hits.join(", ")}`);
   }
   assert.deepEqual(reds, [], `结构性红复现 ${reds.length}/${rows.length}:${reds.join("; ")}`);
+});
+
+// ── #1910 声明型交付路径契约:deliverablePaths + 声明型 faux 端到端 ─────────
+
+test("deliverablePaths:python 型 = 今天两条路径;declared 型 source_file = sources.d YAML", () => {
+  assert.deepEqual(deliverablePaths("x", "python"), {
+    test_file: "backend/tests/sources/test_x.py",
+    source_file: "backend/ipdb/_sources/x.py",
+  });
+  assert.deepEqual(deliverablePaths("x", "declared"), {
+    test_file: "backend/tests/sources/test_x.py",
+    source_file: "backend/ipdb/sources.d/x.yaml",
+  });
+  assert.throws(() => deliverablePaths("x", "other"), /deliverable/);
+});
+
+test("#1910 faux 端到端:声明型题摘要写 sources.d YAML 路径 → G_IMPLEMENT 绿;写 .py 路径 → 路径契约红", async () => {
+  // 绿面:declared 交付形态 + 摘要写 YAML 路径 + 该文件在沙箱在场
+  const w = seedWorld("v2-add-decl-green-");
+  fs.mkdirSync(path.join(w.sandbox, "backend", "ipdb", "sources.d"), { recursive: true });
+  fs.writeFileSync(path.join(w.sandbox, "backend", "ipdb", "sources.d", "sample_block_list.yaml"),
+    "name: sample_block_list\n", { flag: "ax" });
+  const fxDir = path.join(w.tmp, "fixtures");
+  fs.cpSync(FIXTURES, fxDir, { recursive: true });
+  const turnsPath = path.join(fxDir, "turns.json");
+  const turns = JSON.parse(fs.readFileSync(turnsPath, "utf8"));
+  const block = turns.turns.at(-1).content[0];
+  const text = typeof block === "string" ? block : block.text;
+  const needle = '"source_file": "backend/ipdb/_sources/sample_block_list.py"';
+  assert.equal(text.split(needle).length - 1, 1, "夹具手术前提:source_file 恰一处");
+  const next = text.replace(needle, '"source_file": "backend/ipdb/sources.d/sample_block_list.yaml"');
+  if (typeof block === "string") turns.turns.at(-1).content[0] = next; else block.text = next;
+  fs.writeFileSync(turnsPath, JSON.stringify(turns));
+  try {
+    const r = await runRound(w, { deliverable: "declared", fixturesDir: fxDir });
+    assert.equal(r.status, "completed", JSON.stringify(r));
+  } finally { fs.rmSync(w.tmp, { recursive: true, force: true }); }
+  // 红面:declared 交付形态但摘要仍写 .py 路径(照旧拷的夹具,无手术)→ G_IMPLEMENT 路径契约红
+  const w2 = seedWorld("v2-add-decl-red-");
+  fs.mkdirSync(path.join(w2.sandbox, "backend", "ipdb", "sources.d"), { recursive: true });
+  try {
+    const r = await runRound(w2, { deliverable: "declared" });
+    assert.equal(r.status, "failed", JSON.stringify(r));
+    assert.equal(r.error.detail?.stage, "IMPLEMENT", JSON.stringify(r.error));
+    assert.match(r.error.message, /路径契约:/, `失败面 = G_IMPLEMENT 路径契约:${r.error.message}`);
+  } finally { fs.rmSync(w2.tmp, { recursive: true, force: true }); }
 });
