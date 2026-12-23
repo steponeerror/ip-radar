@@ -71,24 +71,49 @@ function countKeyFunctions({ name, repo, python, timeoutMs = 600000 }) {
   } catch { return 0; }
 }
 
-// 单题打分:钥匙装回 → 沙箱内跑真测试。返回 {name, pass(0|1), frac, passed_fns, total_fns, summary}。
+// 声明型钥匙渲染(#1910):钥匙文本由后端按基线表渲染(tests.source_infra
+// .test_source_decls.declared_key_source 单源),本件只搬运——等价规则与表
+// 形状对 ops 零暴露。cwd=repo 侧 backend(基线表主人在 repo,沙箱里被剥)。
+export const DUMP_DECLARED_KEY_SCRIPT = `
+import sys
+from tests.source_infra import test_source_decls as _tsd
+print(_tsd.declared_key_source(sys.argv[1]))
+`;
+
+// 单题打分:钥匙装回 → 沙箱内跑真测试。返回 {name, key, pass(0|1), frac, passed_fns, total_fns, summary}。
 // #343 分级规则(退出码面):
 //   exit 0 = 全过 → pass=1, frac=1(摘要行计数入档;无摘要(stub 面)→ 计数 null 不虚构);
 //   exit 1 = 测试面挂(无中断)→ 摘要行计数,frac = passed/(failed+passed+errors)
 //     (setup/teardown error 是测试函数级挂面,如实入分母);
 //   其余(exit 2 collection error/中断、exit 4/5 用法面、超时、输出不可解析)→
 //     分子 0,分母 = repo 侧 collect-only 函数数(countKeyFunctions)。
-export function scoreQuestion({ name, sandbox, repo, python, timeoutMs = 600000 }) {
+export function scoreQuestion({ name, sandbox, repo, python, timeoutMs = 600000, key = "test", env = process.env }) {
   const keyRel = path.join("backend", "tests", "sources", `test_${name}.py`);
-  const keySrc = path.join(repo, keyRel);
-  if (!fs.existsSync(keySrc))
-    throw new Error(`打分钥匙缺失:repo=${repo} 无 ${keyRel}(考题分母坏了,须人裁——不给静默零分)`);
   const backendDir = path.join(sandbox, "backend");
   if (!fs.existsSync(backendDir))
     throw new Error(`沙箱布局漂移:${sandbox} 无 backend/(非 build-sandbox 产物或已损坏)`);
-  // 钥匙装回原位(打分器对沙箱的唯一写入;keyRel 自带 backend/ 前缀,落在沙箱根)
-  fs.mkdirSync(path.dirname(path.join(sandbox, keyRel)), { recursive: true });
-  fs.copyFileSync(keySrc, path.join(sandbox, keyRel));
+  // 钥匙面(#1910):declared = 渲染文本直写沙箱(渲染失败抛错,不给静默零分);
+  // test = repo 侧真测试文件装回原位(打分器对沙箱的唯一写入)。
+  if (key === "declared") {
+    let rendered;
+    try {
+      rendered = execFileSync(python, ["-c", DUMP_DECLARED_KEY_SCRIPT, name],
+        { cwd: path.join(repo, "backend"), encoding: "utf8", timeout: timeoutMs, env });
+    } catch (e) {
+      throw new Error(`声明型钥匙渲染失败:repo=${repo} name=${name}:${String(e.stderr ?? e.message ?? "").trim().slice(0, 300)}(考题分母坏了,须人裁——不给静默零分)`);
+    }
+    fs.mkdirSync(path.dirname(path.join(sandbox, keyRel)), { recursive: true });
+    fs.writeFileSync(path.join(sandbox, keyRel), rendered);
+    var renderedKeyText = rendered;
+  } else {
+    const keySrc = path.join(repo, keyRel);
+    if (!fs.existsSync(keySrc))
+      throw new Error(`打分钥匙缺失:repo=${repo} 无 ${keyRel}(考题分母坏了,须人裁——不给静默零分)`);
+    // 钥匙装回原位(keyRel 自带 backend/ 前缀,落在沙箱根)
+    fs.mkdirSync(path.dirname(path.join(sandbox, keyRel)), { recursive: true });
+    fs.copyFileSync(keySrc, path.join(sandbox, keyRel));
+    var renderedKeyText = null;
+  }
   let pass = 0;
   let summary = "";
   let frac = 0;
@@ -121,10 +146,18 @@ export function scoreQuestion({ name, sandbox, repo, python, timeoutMs = 600000 
     frac = passedFns / totalFns;
   } else {
     passedFns = 0;
-    totalFns = countKeyFunctions({ name, repo, python, timeoutMs });
+    // 兜底分母(#1910):declared = 渲染文本里 def test_ 个数(渲染失败已抛,
+    // 计 0 = 分母坏,同样抛);test = repo 侧 collect-only 函数数。
+    if (renderedKeyText !== null) {
+      const n = renderedKeyText.split("def test_").length - 1;
+      if (!n) throw new Error(`声明型钥匙渲染文本无测试函数:name=${name}(分母为 0 = 分母坏,须人裁)`);
+      totalFns = n;
+    } else {
+      totalFns = countKeyFunctions({ name, repo, python, timeoutMs });
+    }
     frac = 0;
   }
-  return { name, pass, frac, passed_fns: passedFns, total_fns: totalFns, summary };
+  return { name, key, pass, frac, passed_fns: passedFns, total_fns: totalFns, summary };
 }
 
 // 多 run 聚合:每 run 一个 S;k run → mean/stdev/band + 逐题跨次计数。
@@ -146,7 +179,7 @@ export function scoreRuns({ runs, repo, python, universePath, timeoutMs, only })
       const sandbox = path.join(runDir, row.name, "sandbox");
       if (!fs.existsSync(sandbox))
         throw new Error(`run 目录布局漂移:${runDir} 缺题 ${row.name} 的 sandbox/(k 次重复须同题集;缺题禁静默跳过)`);
-      questions.push(scoreQuestion({ name: row.name, sandbox, repo, python, timeoutMs }));
+      questions.push(scoreQuestion({ name: row.name, sandbox, repo, python, timeoutMs, key: row.key === "declared" ? "declared" : "test" }));
     }
     // 表外题混入 = 分母污染(例如旧宇宙残留),红;only 子集面时子集外题同律
     for (const ent of fs.readdirSync(runDir, { withFileTypes: true })) {
