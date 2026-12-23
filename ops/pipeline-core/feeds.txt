@@ -87,6 +87,7 @@ https://netapi.com/api2/?method=compromised&dataset_type=ip&format=jsonl # netap
 https://netapi.com/api2/?method=compromised&dataset_type=url&format=jsonl # netapi_domains(域名清单面;CC BY 4.0)
 https://raw.githubusercontent.com/phishdestroy/destroylist/main/community/blocklist.txt # phishdestroy(社区钓鱼域名清单,纯域名一行一个;数据 CC0 1.0 #1454)
 https://raw.githubusercontent.com/tsirolnik/spam-domains-list/master/spamdomains.txt # spamdomains(纯域名一行一个,spam/临时邮箱域;MIT #1448)
+https://raw.githubusercontent.com/DNSBunker/CTI/main/domains.txt # dnsbunker_cti(纯域名一行一个,#头注释带 Generated/Entries;GPL-3.0 #1807)
 https://www.loldrivers.io/api/drivers.csv # loldrivers(已知漏洞/恶意驱动样本哈希,纯键无 IP 行;Apache-2.0)
 https://phishunt.io/feed.txt # phishunt(可疑钓鱼/诈骗网址;CC0)
 https://public.netlas.io/netlas_sslbl_malicious_hosts.csv # netlas_free_iocs(Netlas SSLBL 交叉清单,CSV+同名 .md5;只取 ip 列,host 列域名不做键 #1177)
