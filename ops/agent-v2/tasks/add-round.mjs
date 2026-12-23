@@ -1177,7 +1177,7 @@ function buildUserMsg(phase, ctx, checkpoint) {
   const stem = slugify(dossier.name ?? "");
   const paths = deliverablePaths(stem, ctx.deliverable ?? "python");
   const declaredPart = (ctx.deliverable === "declared") ? `\n\n${DECLARED_APPENDIX}` : "";
-  return `${prompt}\n\n---\n\n交接单:\n${JSON.stringify(dossier, null, 2)}\n\n源文件名 stem(钉死):${stem}\n期望路径:${paths.test_file} 与 ${paths.source_file}\n沙箱根:${ctx.sandboxRoot}\n沙箱 backend 目录:${path.join(ctx.sandboxRoot, "backend")}\npytest 解释器(绝对路径):${ctx.python}\n${declaredPart}\n终答契约:单条 JSON {name,test_file,source_file,red_observed,green_observed,notes}(路径相对沙箱根;不得夹其他文本)。`;
+  return `${prompt}\n\n---\n\n交接单:\n${JSON.stringify(dossier, null, 2)}\n\n源文件名 stem(钉死):${stem}\n期望路径:${paths.test_file} 与 ${paths.source_file}\n沙箱根:${ctx.sandboxRoot}\n沙箱 backend 目录:${path.join(ctx.sandboxRoot, "backend")}\npytest 解释器(绝对路径):${ctx.python}\n${declaredPart}\n\n终答契约:单条 JSON {name,test_file,source_file,red_observed,green_observed,notes}(路径相对沙箱根;不得夹其他文本)。`;
 }
 
 function consumeModelText(phase, text) {

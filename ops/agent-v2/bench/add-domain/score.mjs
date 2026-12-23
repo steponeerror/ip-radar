@@ -94,6 +94,7 @@ export function scoreQuestion({ name, sandbox, repo, python, timeoutMs = 600000,
     throw new Error(`沙箱布局漂移:${sandbox} 无 backend/(非 build-sandbox 产物或已损坏)`);
   // 钥匙面(#1910):declared = 渲染文本直写沙箱(渲染失败抛错,不给静默零分);
   // test = repo 侧真测试文件装回原位(打分器对沙箱的唯一写入)。
+  let renderedKeyText = null; // #1910 评审 P2-7:let 声明替两处 var(块作用域内赋值)
   if (key === "declared") {
     let rendered;
     try {
@@ -104,7 +105,7 @@ export function scoreQuestion({ name, sandbox, repo, python, timeoutMs = 600000,
     }
     fs.mkdirSync(path.dirname(path.join(sandbox, keyRel)), { recursive: true });
     fs.writeFileSync(path.join(sandbox, keyRel), rendered);
-    var renderedKeyText = rendered;
+    renderedKeyText = rendered;
   } else {
     const keySrc = path.join(repo, keyRel);
     if (!fs.existsSync(keySrc))
@@ -112,7 +113,7 @@ export function scoreQuestion({ name, sandbox, repo, python, timeoutMs = 600000,
     // 钥匙装回原位(keyRel 自带 backend/ 前缀,落在沙箱根)
     fs.mkdirSync(path.dirname(path.join(sandbox, keyRel)), { recursive: true });
     fs.copyFileSync(keySrc, path.join(sandbox, keyRel));
-    var renderedKeyText = null;
+
   }
   let pass = 0;
   let summary = "";

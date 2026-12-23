@@ -208,13 +208,17 @@ function tableKeyOrder(text, tableName) {
 // 返回清过的文件数;遇到不带括号的块列表形式 → fail-closed 抛错(现树无此形)。
 export function purgeRepublishesRefs(sandbox, name) {
   const token = `"${name}"`;
+  // 名字匹配(#1910 评审 P2-4):bare 与带引号("name")元素都要命中——只认 bare 会
+  // 让带引号元素的流列表静默漏清(漏清后由 import 闸兜底抛,但检测就该命中)。
+  // lookbehind 挡前缀粘连(gammafeed 不算 gamma),可选括号消费引号。
+  const nameRe = () => new RegExp(`(?<![\\w-])["']?${name}["']?(?![-\\w])`);
   let purged = 0;
   const dirs = [
     path.join(sandbox, "backend", "ipdb", "_sources"),
     path.join(sandbox, "backend", "ipdb", "sources.d"),
   ];
   const fixCommas = (t) => t
-    .replace(/^\s*,/, "") // 首元被删:inner 不带括号,前导逗号直接去
+    .replace(/^[\s,]+/, "") // 首元被删:inner 不带括号,前导空白+逗号直接去
     .replace(/\(\s*,/, "(")
     .replace(/\[\s*,/, "[")
     .replace(/,\s*,/g, ",")
@@ -227,36 +231,41 @@ export function purgeRepublishesRefs(sandbox, name) {
       if (!f.endsWith(".py") && !f.endsWith(".yaml")) continue;
       const abs = path.join(dir, f);
       let text = fs.readFileSync(abs, "utf8");
-      // yaml 里 republishes 元常不带引号:yaml 用词边界探测,.py 用带引号 token
-      const wordRe2 = new RegExp(`(?<![\\w"])${name}(?!\\w)`);
+      const wordRe2 = nameRe();
       const yamlWord = f.endsWith(".yaml") && wordRe2.test(text);
       if (!text.includes(token) && !yamlWord) continue;
       let touched = false;
       if (f.endsWith(".py")) {
-        // republishes = (...):元组内只有字符串字面量,无嵌套括号(现树事实)
-        const out = text.replace(/republishes\s*=\s*\(([^)]*)\)/g, (m, inner) => {
-          if (!inner.includes(token)) return m;
+        // republishes = (...):元组内只有字符串字面量,无嵌套括号(现树事实)。
+        // 行首锚(#1910 评审 P2-4):只动非注释赋值行——注释掉的 republishes(仓内
+        // 某源有此形)是死代码,改它没有意义,还会误触 touched。
+        const out = text.replace(/^([ \t]*)(republishes\s*=\s*\()([^)]*)\)/gm, (m, ind, pre, inner) => {
+          if (!inner.includes(token) && !nameRe().test(inner)) return m;
           touched = true;
-          return `republishes = (${fixCommas(inner.replace(token, ""))})`;
+          return `${ind}${pre}${fixCommas(inner.replace(nameRe(), "").replace(new RegExp(`['"]\\s*,\\s*['"]`), ", "))})`;
         });
         if (touched) { text = out; }
       } else {
-        // yaml 流列表:republishes: [a, b] 或 [a, "b"](单行,元 bare 可带引号;
+        // yaml 流列表:republishes: [a, b] 或 [a, "b"](单行,元 bare/带引号都认;
         // 块列表形式 fail-closed)
-        const wordRe = new RegExp(`(?<![\\w"])${name}(?!\\w)`);
+        const wordRe = nameRe();
         const out = text.replace(/^(republishes:\s*)\[([^\]]*)\](.*)$/gm, (m, pre, inner, tail) => {
           if (!wordRe.test(inner)) return m;
           touched = true;
-          return `${pre}[${fixCommas(inner.replace(wordRe, "").replace(new RegExp(`"\\s*,\\s*"`), ", "))}]${tail}`;
+          return `${pre}[${fixCommas(inner.replace(wordRe, "").replace(new RegExp(`["']\\s*,\\s*["']`), ", "))}]${tail}`;
         });
         if (touched) text = out;
         if (!touched && new RegExp(`^republishes:`, "m").test(text))
           throw new Error(`republishes 非流列表(块列表?),剥 ${name} 的悬空引用清不掉:${abs} —— 须人裁扩展剥离器`);
       }
       if (touched) {
-        if (f.endsWith(".py") ? text.includes(token)
-            : text.split("\n").some((l) => l.startsWith("republishes:") && wordRe2.test(l))) {
-          // republishes 面之外/之内仍有引用:正则没罩住 → fail-closed
+        // 残面自验(#1910 评审 P2-4):只扫 republishes 面(非注释赋值行/流列表行)——
+        // 全文 token 子串会把文档串/注释里的同名字面量误判成漏清。
+        if (f.endsWith(".py")
+          ? [...text.matchAll(/^[ \t]*republishes\s*=\s*\(([^)]*)\)/gm)].some((mm) => mm[1].includes(token) || nameRe().test(mm[1]))
+          : text.split("\n").some((l) => l.startsWith("republishes:") && wordRe2.test(l))) {
+          // republishes 面之内仍有引用:正则没罩住 → fail-closed;面之外(文档串等)
+          // 不是悬空引用,由 import 闸兜底真断言
           throw new Error(`剥 ${name} 后 ${abs} 仍含引用(声明面正则没罩住),须人裁`);
         }
         fs.writeFileSync(abs, text);
@@ -366,21 +375,13 @@ export function buildSandbox(opts) {
       throw new Error(`名单与现实分叉:${name} 在基线表缺行(decl=${stripped.removed.decl} base=${stripped.removed.base}),须人裁`);
     fs.writeFileSync(tableAbs, stripped.text);
     tableRows = stripped.removed;
-    // 姊妹件计数钉松绑(#1910 e2e 实錶):test_declared_bench_key.py 把
-    // 「名单恰 10 个 / 含特定源名」绝对钉死在 repo 世界;沙箱剥掉本题两表
-    // 行后这两条永远红 → GATE 第二条对声明型题必红。沙箱内把计数改相对
-    // (len == len(_DECL_BASELINE)),含名钉只在本题名字被剥时才摘(repo 件不动,
-    // 设计 D3 的 repo 面断言原样保留)。
-    const keyTestRel = path.join("backend", "tests", "source_infra", "test_declared_bench_key.py");
-    const keyTestAbs = path.join(sandbox, keyTestRel);
-    if (fs.existsSync(keyTestAbs)) {
-      let kt = fs.readFileSync(keyTestAbs, "utf8");
-      const ktBefore = kt;
-      kt = kt.replace("assert len(names) == 10", "assert len(names) == len(td._DECL_BASELINE)");
-      if (name === "siberkapan") // 禁词引用:钥匙姊妹件的含名钉按名摘除,缺名字面量无从下手
-        kt = kt.replace(/^[ \t]*assert "siberkapan" in names\n/m, ""); // 禁词引用:同上,含名钉的字面量;行有缩进(函数体内)
-      if (kt !== ktBefore) fs.writeFileSync(keyTestAbs, kt);
-    }
+    // 姊妹件(#1910 评审 P1-2):test_declared_bench_key.py 测的是钥匙渲染器(repo
+    // 世界绝对钉:名单恰 N 个/含特定源名),不是候选人交付物;沙箱剥掉本题两表行后它
+    // 必红 → GATE 第二条对声明型题必红。直接从沙箱删掉,不做字符串手术——replace 找
+    // 不到模式不抛、含名钉需要名字面量(每进一个声明源都要改+加 leak 豁免),都脆。
+    // repo 件不动(设计 D3 的 repo 面断言原样保留)。
+    const keyTestAbs = path.join(sandbox, "backend", "tests", "source_infra", "test_declared_bench_key.py");
+    if (fs.existsSync(keyTestAbs)) fs.rmSync(keyTestAbs);
     // 跨源转载引用清后(#1910 e2e 实錶):剥 X 后其他源 republishes 里的 X
     // 悬空 → 注册表 build 时 _lineage_anchor_table 抛「引用未登记源名」→
     // import ipdb 整体失败。把 X 从其余源的 republishes 元组/流列表里清掉
@@ -393,6 +394,15 @@ export function buildSandbox(opts) {
       if (r.error) { /* 解释器缺场:文本断言已做,跳过编译面 */ }
       else if (r.status !== 0)
         throw new Error(`剥后基线表编译失败:${String(r.stderr ?? "").slice(0, 400)}`);
+      // import 闸(#1910 评审 P1-1 最小修法②):剥后沙箱能 import ipdb 并建出注册表 =
+      // 悬空 republishes/表剥离残留被机械面真断言(十沙箱手检变常设门)。无 ipdb 包的
+      // fixture 世界跳过——闸只认真包(与 py_compile 的解释器缺场同律)。
+      if (!r.error && fs.existsSync(path.join(sandbox, "backend", "ipdb", "__init__.py"))) {
+        const g = spawnSync(python, ["-c", "from ipdb import _registry; _registry.sources()"],
+          { cwd: path.join(sandbox, "backend"), encoding: "utf8" });
+        if (g.error || g.status !== 0)
+          throw new Error(`剥后沙箱 import ipdb/注册表建置失败(悬空引用或剥残面?须人裁):${String(g.stderr ?? g.error ?? "").trim().slice(0, 400)}`);
+      }
     }
 
   } else {

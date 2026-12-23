@@ -41,7 +41,8 @@ function makeFixtureRepo() {
   fs.writeFileSync(path.join(repo, "backend", "ipdb", "_sources", "alpha.py"),
     "from .._classification import ALPHA_MAP\nname = 'alpha'\n");
   fs.writeFileSync(path.join(repo, "backend", "ipdb", "_sources", "beta.py"),
-    "name = 'beta'\n");
+    // republishes 引声明源 gamma(#1910 评审 P1-1 夹具):剥 gamma 后悬空引用清面
+    "name = 'beta'\nrepublishes = (\"gamma\", \"spamhaus\")\n");
   fs.writeFileSync(path.join(repo, "backend", "tests", "sources", "test_alpha.py"),
     "def test_alpha():\n    assert True\n");
   fs.writeFileSync(path.join(repo, "backend", "tests", "sources", "test_beta.py"),
@@ -53,9 +54,12 @@ function makeFixtureRepo() {
   fs.mkdirSync(path.join(repo, "backend", "tests", "source_infra"), { recursive: true });
   fs.writeFileSync(path.join(repo, "backend", "ipdb", "sources.d", "gamma.yaml"),
     "name: gamma\nurl: https://gamma.example/g.txt\nfilename: gamma.txt\n");
-  // #1910 钥匙姊妹件:repo 世界绝对钉两行(沙箱构建器要把计数改相对)
+  // delta.yaml:流列表 republishes 带 bare + 带引号元素(P2-4 引号元素面)
+  fs.writeFileSync(path.join(repo, "backend", "ipdb", "sources.d", "delta.yaml"),
+    "name: delta\nurl: https://delta.example/f.txt\nfilename: delta.txt\nrepublishes: [gamma, \"spamhaus\"]\n");
+  // #1910 钥匙姊妹件:repo 世界绝对钉两行(评审 P1-2:沙箱构建器直接删本件,不做字符串手术)
   fs.writeFileSync(path.join(repo, "backend", "tests", "source_infra", "test_declared_bench_key.py"),
-    'assert len(names) == 10\nassert "siberkapan" in names\n');
+    'assert len(names) == 10\nassert "siberkapan" in names\n'); // 禁词引用:fixture 答案键载体行,行级豁免(#308 判例)
   fs.writeFileSync(path.join(repo, "backend", "tests", "source_infra", "test_source_decls.py"), [
     "# fixture 基线表(#1910 声明型钥匙的主人;形状仿真表)",
     '_DECL_BASELINE = {',
@@ -278,14 +282,64 @@ test("buildSandbox 声明型:YAML 与两表行剥净 + delta 行原样 + strippe
   fs.rmSync(fx.tmp, { recursive: true, force: true });
 });
 
-test("buildSandbox 声明型:钥匙姊妹件计数钉松绑(len==10 → 相对表;含名钉只在本题名被剥时摘)", () => {
+test("buildSandbox 声明型:钥匙姊妹件从沙箱删除(P1-2:测的是钥匙渲染器,不是交付物;不做字符串手术)", () => {
   const fx = makeFixtureRepo();
   const outDir = path.join(fx.tmp, "sbx-gamma-keypin");
   buildSandbox({ repo: fx.repo, name: "gamma", outDir, universePath: fx.universePath, python: "python3" });
-  const ktOut = fs.readFileSync(path.join(outDir, "backend", "tests", "source_infra", "test_declared_bench_key.py"), "utf8");
-  assert.match(ktOut, /len\(names\) == len\(td\._DECL_BASELINE\)/);
-  assert.doesNotMatch(ktOut, /len\(names\) == 10/);
-  assert.match(ktOut, /assert "siberkapan" in names/); // 本题不是 siberkapan:含名钉保留
+  assert.ok(!fs.existsSync(path.join(outDir, "backend", "tests", "source_infra", "test_declared_bench_key.py")),
+    "姊妹件须从沙箱删除(沙箱剥表后它必红,且手术面脆:replace 不抛/含名钉要字面量)");
+  // repo 世界姊妹件原样(设计 D3:repo 面断言保留)
+  const ktRepo = fs.readFileSync(path.join(fx.repo, "backend", "tests", "source_infra", "test_declared_bench_key.py"), "utf8");
+  assert.match(ktRepo, /len\(names\) == 10/);
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+test("buildSandbox 声明型:republishes 悬空引用清面(P1-1:.py 元组 + yaml 流列表,含带引号元素;want 数据保留)", () => {
+  const fx = makeFixtureRepo();
+  const outDir = path.join(fx.tmp, "sbx-gamma-purge");
+  const res = buildSandbox({ repo: fx.repo, name: "gamma", outDir, universePath: fx.universePath, python: "python3" });
+  assert.equal(res.stripped.republishesPurged, 2, "beta.py + delta.yaml 两个文件被清");
+  const beta = fs.readFileSync(path.join(outDir, "backend", "ipdb", "_sources", "beta.py"), "utf8");
+  assert.ok(!beta.includes("gamma"), "beta.py 里 gamma 引用须清净");
+  assert.match(beta, /republishes = \("spamhaus"\)/, "余元保序");
+  const delta = fs.readFileSync(path.join(outDir, "backend", "ipdb", "sources.d", "delta.yaml"), "utf8");
+  assert.ok(!delta.includes("gamma"), "delta.yaml 里 gamma 引用须清净(bare 与带引号元素都认)");
+  assert.match(delta, /republishes: \["spamhaus"\]/, "余元保序(带引号元素引号保留)");
+  // 基线表:gamma 的行(含值位置 ("delta",))是答案面,整行已剥(另测盖);delta 行保留
+  const decls = fs.readFileSync(path.join(outDir, "backend", "tests", "source_infra", "test_source_decls.py"), "utf8");
+  assert.ok(!decls.includes("gamma"), "基线表里 gamma 答案行须剥净");
+  assert.ok(decls.includes('"delta"'), "他源 delta 行保留");
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+test("buildSandbox 声明型:republishes 注释行不误触、清后 import 闸 fail-closed(P1-1/P2-4)", () => {
+  const fx = makeFixtureRepo();
+  // 注释掉的 republishes(#1910 评审 P2-4 x4bnet_vpn 先例)不是悬空面,不动
+  fs.writeFileSync(path.join(fx.repo, "backend", "ipdb", "_sources", "beta.py"),
+    "name = 'beta'\n# republishes = (\"gamma\",)\n");
+  execFileSync("git", ["-C", fx.repo, "add", "-A", "-f"]);
+  execFileSync("git", ["-C", fx.repo, "-c", "user.name=fixture", "-c", "user.email=f@x.example", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "commented republishes"]);
+  const outDir = path.join(fx.tmp, "sbx-gamma-comment");
+  const res = buildSandbox({ repo: fx.repo, name: "gamma", outDir, universePath: fx.universePath, python: "python3" });
+  assert.equal(res.stripped.republishesPurged, 1, "只有 delta.yaml 被清;beta.py 注释行不触发");
+  const betaOut = fs.readFileSync(path.join(outDir, "backend", "ipdb", "_sources", "beta.py"), "utf8");
+  assert.match(betaOut, /# republishes = \("gamma",\)/, "注释掉的 republishes 是死代码,不动");
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+test("buildSandbox 声明型:import 闸红面(沙箱 ipdb 包注册表建置失败 = throw,P1-1 机械门)", () => {
+  const fx = makeFixtureRepo();
+  // fixture 假 ipdb 包:sources() 恒失败 → import 闸必须把构建打成红(残留面 fail-closed)
+  fs.mkdirSync(path.join(fx.repo, "backend", "ipdb"), { recursive: true });
+  fs.writeFileSync(path.join(fx.repo, "backend", "ipdb", "__init__.py"), "");
+  fs.writeFileSync(path.join(fx.repo, "backend", "ipdb", "_registry.py"),
+    "def sources():\n    import sys\n    sys.exit('fixture:registry boom')\n");
+  execFileSync("git", ["-C", fx.repo, "add", "-A", "-f"]);
+  execFileSync("git", ["-C", fx.repo, "-c", "user.name=fixture", "-c", "user.email=f@x.example", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "boom registry"]);
+  assert.throws(
+    () => buildSandbox({ repo: fx.repo, name: "gamma", outDir: path.join(fx.tmp, "sbx-gamma-gate"), universePath: fx.universePath, python: "python3" }),
+    /import ipdb|注册表/,
+  );
   fs.rmSync(fx.tmp, { recursive: true, force: true });
 });
 

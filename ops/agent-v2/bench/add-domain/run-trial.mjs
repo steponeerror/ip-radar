@@ -34,7 +34,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildSandbox } from "./build-sandbox.mjs";
-import { scoreQuestion } from "./score.mjs";
+import { scoreQuestion, loadUniverse } from "./score.mjs";
 import { checkRoundDiffLeak, mainCheckoutRoot } from "../leak-check.mjs";
 // 加载序锚(同 gen-exam-cards.mjs):tasks/add-round ↔ run-add ↔ registry ↔ tasks/index
 // 有环;先拉 run-add 侧再拉 add-round(与 P1 测试/启动器同序),倒序撞 addRoundTask TDZ。
@@ -180,10 +180,9 @@ export async function runTrial(opts) {
   // 题型(#1910):宇宙行的 key 字段单源——declared → 钥匙由基线表渲染、交付
   // 形态 sources.d YAML;行里没 key(老冻结件)照 test 型。
   const uniPath = opts.universePath ?? path.join(import.meta.dirname, "data", "universe.jsonl");
-  const uniRow = fs.readFileSync(uniPath, "utf8").split("\n").filter(Boolean)
-    .map((l) => { try { return JSON.parse(l); } catch { return null; } })
-    .find((r) => r && r.name === name);
-  const key = uniRow?.key === "declared" ? "declared" : "test";
+  // 宇宙解析单源(#1910 评审 P2-3):loadUniverse(frozen 闸内建)替手写版——手写版把
+  // 坏行静默映射成 null、key 缺席当 test 型,静默面不可要。
+  const key = loadUniverse(uniPath).find((r) => r.name === name)?.key === "declared" ? "declared" : "test";
   const deliverable = key === "declared" ? "declared" : "python";
 
   // ⓪ F3 花费帽准入(真实面;拒跑双面:STOP 文件/台账累计超帽)——在开沙箱前拦,
