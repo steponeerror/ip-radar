@@ -46,7 +46,7 @@
 {"split":"evolve","name":"netapi_domains","url":"https://netapi.com/api2/?method=compromised&dataset_type=url&format=jsonl","category":"threat","archetype":"Source","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
 {"split":"evolve","name":"offensive_agency","url":"https://www.offensive.agency/api/v1/feeds/hosts.ndjson","category":"threat","archetype":"Source","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
 {"split":"evolve","name":"phishdestroy","url":"https://raw.githubusercontent.com/phishdestroy/destroylist/main/community/blocklist.txt","category":"threat","archetype":"Source","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
-{"split":"evolve","name":"phishing_database","url":"https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/phishing-links-ACTIVE.txt","category":"threat","archetype":"Source","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
+{"split":"evolve","name":"phishing_database","url":"https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-links-ACTIVE/phishing-links-ACTIVE1.txt","category":"threat","archetype":"Source","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
 {"split":"evolve","name":"phishunt","url":"https://phishunt.io/feed.txt","category":"threat","archetype":"Source","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
 {"split":"evolve","name":"proxyscrape","url":"https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.csv","category":"asset","archetype":"CsvSource","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
 {"split":"evolve","name":"reportedip","url":"https://raw.githubusercontent.com/reportedip/reportedip-blacklist/main/blacklist-all.csv","category":"threat","archetype":"Source","_why":"禁词引用:#308 判例——加源考题答案键载体行,行级豁免"}
