@@ -20,6 +20,7 @@ SCRIPT = REPO / "scripts" / "materialize_source.sh"
 _STUB_PY = r'''#!/usr/bin/env bash
 printf '%s\n' "$@" >> "$T2_PY_LOG"
 case "$*" in
+  *--keyed-overlap*) exit "${T2_OVERLAP_RC:-0}";;  # 键级重合探针(#1859 票 C)
   *--segment\ sentinel*) echo "T2-SENTINEL-MARKER 20/20 sentinel report"; exit "${T2_SENTINEL_RC:-0}";;
   *mem_budget_mb*) echo 500; exit 0;;  # 预算预读(-c)恒 500
 esac
@@ -164,6 +165,7 @@ def _keyed_driver_out(tmp_path):
         "rebuild returned: 12\n"
         "filename=cand.jsonl\n"
         "has_keys=true\n"
+        "ip_rows=true\n"
         f"keys_ptr={ptr}\n"
         f"keys_count={count}\n"
     )
@@ -400,6 +402,102 @@ def test_materialize_real_gauge_default_interval_fast_command_passes(tmp_path):
     r = _run_script(env)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "[mem_ticket]" in r.stdout   # 两段真量具的摘要行进了脚本 stdout
+
+
+# ── #1859 票 C:键级重合(只报数)排进声明流程 ──
+
+
+def test_materialize_keyed_runs_keyed_overlap_probe(tmp_path):
+    """T-C1:has_keys=true 且指针校验过 → 1b 步真跑 --keyed-overlap。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0, r.stderr
+    assert "1b/3" in r.stdout
+    assert "--keyed-overlap" in log.read_text()
+
+
+def test_materialize_non_keyed_skips_keyed_overlap_probe(tmp_path):
+    """T-C2:has_keys=false → 不跑键级重合探针。"""
+    out = (
+        "source: cand category=threat raw=x\n"
+        "rebuild returned: 7\n"
+        "filename=plain\n"
+        "has_keys=false\n"
+        "keys_ptr=" + str(tmp_path / "data" / "plain.strkeys.lmdb.ptr") + "\n"
+        "keys_count=" + str(tmp_path / "data" / "plain.strkeys.lmdb.count") + "\n"
+    )
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0, r.stderr
+    assert "--keyed-overlap" not in log.read_text()
+
+
+def test_materialize_overlap_probe_fail_stops_before_sentinel_with_rollback(
+        tmp_path):
+    """T-C3:探针退出码不是 0 = 没出数,fail-closed:跳过哨兵、回滚指引
+    先于 FAIL/退出码给出、按探针 rc 退出。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out)
+    env["T2_OVERLAP_RC"] = "2"
+    r = _run_script(env)
+    assert r.returncode == 2
+    assert "--sentinel" not in log.read_text()   # 探针没出数就不进哨兵
+    blob = r.stdout + r.stderr
+    assert "键级重合没出数" in r.stderr
+    assert "rc=2 = 对照闸没过或源池证据索引缺失" in blob
+    assert "rm -rf" in blob                       # 回滚指引仍在退出前给出
+    assert blob.index("rm -rf") < blob.index("FAIL: 键级重合没出数")
+
+
+def test_materialize_keyed_missing_ptr_skips_overlap_probe(tmp_path):
+    """T-C4:证据索引指针缺失 → 1b 不跑(与哨兵同条件)。"""
+    out, _ptr, _count = _keyed_driver_out(tmp_path)
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 1
+    assert "--keyed-overlap" not in log.read_text()
+
+
+def test_materialize_dry_run_mentions_overlap_step_and_runs_nothing(tmp_path):
+    """T-C5:dry-run 打印 1b 步命令,假解释器一次都没被调。"""
+    out, _ptr, _count = _keyed_driver_out(tmp_path)
+    env, log = _setup_stub(tmp_path, out)
+    r = subprocess.run(
+        ["bash", "scripts/materialize_source.sh", "cand", "--dry-run"],
+        cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert "1b/3" in r.stdout + r.stderr
+    assert "--keyed-overlap" in r.stdout + r.stderr
+    assert log.read_text() == ""
+
+
+def test_materialize_no_ip_rows_hint_mentions_admission_gate_limit(tmp_path):
+    """T-C6:ip_rows=false 的源在 3/3 提示写明 IP 接入关评不了、键级重合
+    读数由人裁。"""
+    out = (
+        "source: cand category=threat raw=x\n"
+        "rebuild returned: 12\n"
+        "filename=cand.jsonl\n"
+        "has_keys=true\n"
+        "ip_rows=false\n"
+        "keys_ptr=" + str(tmp_path / "data" / "cand.jsonl.strkeys.lmdb.ptr") + "\n"
+        "keys_count=" + str(tmp_path / "data" / "cand.jsonl.strkeys.lmdb.count") + "\n"
+    )
+    ptr = tmp_path / "data" / "cand.jsonl.strkeys.lmdb.ptr"
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    env, _log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0, r.stderr
+    assert "IP 接入关评不了" in r.stdout
+    assert "键级重合读数见 1b" in r.stdout
 
 
 def test_materialize_stale_driver_out_not_replayed(tmp_path):

@@ -309,7 +309,13 @@ conventions and fusion behavior of this skill apply unchanged.
    again).
 5. **Let it build, then evaluate** (manual step ⑤): the declared source
    downloads and rebuilds through the ordinary scheduler like any other
-   source, then goes through evaluate → tune. **A public (in-repo) declaration
+   source, then goes through evaluate → tune. A keyed declaration (with
+   `key_types`) also gets the key-overlap probe after its first build —
+   `scripts/materialize_source.sh` runs it automatically as its `1b/3`
+   step (`python -m ipdb._eval --keyed-overlap`, report-only, human
+   decides); attach the readings to the PR. A declaration without IP rows
+   cannot be judged by the IP admission gate — the key-overlap readings
+   are what the owner reviews. **A public (in-repo) declaration
    owes the full registration tail** (ADR 0030 "cost" item 1) before merge —
    these registration surfaces only see in-repo sources
    (`scripts/check_source_counts.py` and `scripts/check_data_license.py` scan
