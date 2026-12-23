@@ -12,8 +12,11 @@ or data drift), but walks non-IP keys instead of IPs:
   reject data drift (same contract as bench_lookup._epochs, keyed sources
   only, no hard-coded source names).
 
-Compare judges (all four must pass, one printed line each):
-  1. epochs equal;
+Compare judges (all must pass, one printed line each):
+  1. epochs equal (--allow-epoch-change, #1866 phase a: migration mode lets
+     epoch differences through — the store is rewritten so epochs move —
+     and prints `epochs changed (allowed)`; sample/replay judges still run,
+     and a key store that went empty is still drift in either mode);
   2. keys expected NOT to change are byte-identical (expected-unchanged =
      sampled keys where no single publisher is named by two or more of its
      sources — same-publisher dedup must not touch them);
@@ -89,14 +92,15 @@ def _key_type(k: str) -> str:
     return "domain"
 
 
-def _sample(sources) -> tuple[list[str], set[str]]:
+def _sample(sources, keysets=None) -> tuple[list[str], set[str]]:
     """Returns (sorted sample, expected-changed keys).
 
     Expected-changed = keys named by two or more sources of the same
     publisher (key-store membership, independent of scoring). Everything
-    else in the sample is expected-unchanged.
+    else in the sample is expected-unchanged. `keysets` = test seam
+    (#1866 phase a): precomputed keysets, default None = read from stores.
     """
-    keysets = _keysets(sources)
+    keysets = keysets if keysets is not None else _keysets(sources)
     named = {s.name for s in sources}
 
     pair_keys: set[str] = set()
@@ -134,29 +138,42 @@ def _strip(payload: dict) -> dict:
     return p
 
 
-def main() -> int:
+def main(argv: list[str] | None = None, *, sources=None, epochs=None,
+         keysets=None, replay=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--snapshot", metavar="OUT")
     ap.add_argument("--compare", metavar="BASE")
-    args = ap.parse_args()
+    ap.add_argument("--allow-epoch-change", action="store_true",
+                    help="migration mode: let key-store epoch differences "
+                         "through and still replay (#1866 phase a; only for "
+                         "the one-shot storage-format migration)")
+    args = ap.parse_args(argv)
 
-    sources = _keyed_sources()
-    epochs = _epochs(sources)
+    # Keyword-only seams (default None = production behavior; #557: tests
+    # add no private-name patches, so the gate injects fakes here instead):
+    sources = sources if sources is not None else _keyed_sources()
+    epochs = epochs if epochs is not None else _epochs(sources)
+    keysets = keysets if keysets is not None else None
+    replay = replay if replay is not None else _registry.lookup_key_with_input
 
     if args.snapshot:
-        sample, _pair = _sample(sources)
+        sample, _pair = _sample(sources, keysets)
         t0 = time.perf_counter()
         results = {}
         for k in sample:
             # enforce_key_types=False(#1371):按类型开关只拦用户查询
             # (decisions.md D4/D8),回放量的是数据。
-            payload, _inp, _groups = _registry.lookup_key_with_input(
+            payload, _inp, _groups = replay(
                 k, asof=ASOF, enforce_key_types=False)
             results[k] = payload
         elapsed = time.perf_counter() - t0
+        sizes_now = ({name: len(ks) for name, ks in keysets.items()}
+                     if keysets is not None
+                     else {s.name: len(_keysets([s])[s.name]) for s in sources})
         snap = {
             "asof": ASOF,
             "epochs": dict(sorted(epochs.items())),
+            "keyset_sizes": dict(sorted(sizes_now.items())),
             "keys": sample,
             "results": {k: results[k] for k in sorted(results)},
         }
@@ -168,14 +185,36 @@ def main() -> int:
     if args.compare:
         base = orjson.loads(Path(args.compare).read_bytes())
         ok = True
+        now_keysets = keysets if keysets is not None else _keysets(sources)
+        # 「快照里有键、现在读出 0 个」= 漂移,迁移模式下也判(#1866 a):
+        # 格式迁移不改键集合;回滚到旧镜像时旧代码读新库不报错、只是
+        # 查不到(ADR 0031「上线与回滚」第 1 点),这条就是照它的量具。
+        base_sizes = base.get("keyset_sizes")
+        if base_sizes is None:
+            print("(snapshot has no keyset_sizes: pre-#1866 snapshot, "
+                  "empty-key-store check skipped)")
+        else:
+            empty_now = [name for name, n in base_sizes.items()
+                         if n >= 1 and len(now_keysets.get(name, ())) == 0]
+            if empty_now:
+                for name in empty_now:
+                    print(f"DATA DRIFT: key store empty for {name} "
+                          f"(epoch={epochs.get(name)}) — unreadable or "
+                          f"rebuilt empty")
+                return 1
         if epochs != base["epochs"]:
-            print("DATA DRIFT: key-store epochs differ from snapshot; "
-                  "re-run --snapshot on the baseline commit")
-            return 1
-        print(f"1. epochs identical: {len(epochs)} keyed source(s)")
+            if not args.allow_epoch_change:
+                print("DATA DRIFT: key-store epochs differ from snapshot; "
+                      "re-run --snapshot on the baseline commit")
+                return 1
+            n = sum(1 for k in set(epochs) | set(base["epochs"])
+                    if epochs.get(k) != base["epochs"].get(k))
+            print(f"1. epochs changed (allowed): {n} keyed source(s) differ")
+        else:
+            print(f"1. epochs identical: {len(epochs)} keyed source(s)")
 
         keys: list[str] = base["keys"]
-        _sample_now, pair = _sample(sources)
+        _sample_now, pair = _sample(sources, now_keysets)
         if _sample_now != keys:
             print("DATA DRIFT: sample recomputed from key stores differs "
                   "from snapshot sample")
@@ -185,8 +224,9 @@ def main() -> int:
         t0 = time.perf_counter()
         live: dict[str, dict] = {}
         for k in keys:
-            payload, _inp, _g = _registry.lookup_key_with_input(
+            payload, _inp, _g = replay(
                 k, asof=base["asof"], enforce_key_types=False)
+            live[k] = payload
             live[k] = payload
         elapsed = time.perf_counter() - t0
 
@@ -230,7 +270,8 @@ def main() -> int:
         print(f"4. stripped changed keys byte-identical: "
               f"{len(changed) - len(bad4)}/{len(changed)}"
               + (f" first bad: {bad4[:5]}" if bad4 else ""))
-        print(f"(replay wall {elapsed:.1f}s, {len(keys)} keys)")
+        print(f"(replay wall {elapsed:.1f}s, {len(keys)} keys, "
+              f"epoch_change={'allowed' if args.allow_epoch_change else 'no'})")
         return 0 if ok else 1
 
     ap.error("one of --snapshot / --compare is required")
