@@ -210,8 +210,12 @@ export function jwtSecretCount(readFile = (p) => fs.readFileSync(p), pid1 = "/pr
   return { count: s.split("\0").filter((e) => e.startsWith(`${JWT_ENV_KEY}=`)).length, read_error: false };
 }
 
-// #1892:API key 功能探针读数(纯注入面,fetchImpl 可换桩)。disabled 仅当 HTTP 503
-// (后端 #1892 事故原话「API keys disabled」即 503);404 = 匿名管理门正常。
+// #1892:API key 功能探针读数(纯注入面,fetchImpl 可换桩)。#1897 回修(P0-1):
+// /api/keys 根本不是路由(管理路由是 /api/admin/keys,匿名恒 404),旧 503 判法
+// 永远触发不了。改打 GET /api/lookup/1.1.1.1,带 web 客户口头 + junk Bearer key
+// (2026-12-23 生产实读:密钥在 = 401 unauthorized/DecodeError;密钥丢时依赖层
+// api_key_dep 回 503 admin_disabled)。disabled 仅当 HTTP 503;401 = 鉴权门正常,
+// 其余状态码与网络失败不判关(宁少算)。
 export async function apiKeyProbeReading({ env = process.env, fetchImpl = fetch,
   timeoutMs = API_KEYS_PROBE_TIMEOUT_MS } = {}) {
   // 未设 OPS_HEALTH_SITE_URL = 探针关闭(cron 侧设缺省域名;测试面不设即零网络)
@@ -219,7 +223,9 @@ export async function apiKeyProbeReading({ env = process.env, fetchImpl = fetch,
   const url = String(env.OPS_HEALTH_SITE_URL).replace(/\/+$/, "");
   const base = { url, jwt_p1: jwtSecretCount(), reachable: false, http_status: null, disabled: false };
   try {
-    const res = await fetchImpl(`${url}/api/keys`, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetchImpl(`${url}/api/lookup/1.1.1.1`, { redirect: "manual",
+      headers: { "x-ipradar-client": "web", authorization: "Bearer deploy-verify" },
+      signal: AbortSignal.timeout(timeoutMs) });
     const http_status = res.status;
     return { ...base, reachable: true, http_status, disabled: http_status === 503 };
   } catch { return base; } // 网络失败 ≠ 功能被关(宁少算),读数留 reachable:false
