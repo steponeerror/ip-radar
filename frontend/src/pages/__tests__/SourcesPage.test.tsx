@@ -493,6 +493,8 @@ describe("SourcesPage detail layer feed URL row (wave-2 task 3)", () => {
 // #1808 起:署名行改读 /api/sources 透出的 attribution 字段(后端源类
 // attribution ClassVar 单一出处),前端不再按 CSV_ATTRIBUTION 查表;
 // 许可串 = data_license → 文案键映射,无对应文案键的源只出名字+链接。
+// #1808 回修:出行收窄为「许可要求署名的源」(免署名名单 CC0/MIT/
+// Unlicense/PDDL 不出行;拿不准一律出行),不再是凡声明即出行。
 describe("SourcesPage detail layer attribution row (#1079, #1808)", () => {
   it("attribution-worthy source renders 数据来源 row with name link and license note; others don't", async () => {
     vi.mocked(getSources).mockResolvedValueOnce([
@@ -599,12 +601,14 @@ describe("SourcesPage detail layer attribution row (#1079, #1808)", () => {
       .toBe("ThreatCluster · License: free for your own environment and non-commercial community defense work with attribution to ThreatCluster; redistribution as part of a commercial product or service requires a license");
   });
 
-  it("seven backend-declared sources all get the row (netapi / netapi_domains / offensive_agency / smet_nrd / threatcluster / sgitf_ai_agents)", async () => {
+  it("six backend-declared sources all get the row (netapi / netapi_domains / offensive_agency / smet_nrd / threatcluster / sgitf_ai_agents)", async () => {
     vi.mocked(getSources).mockResolvedValueOnce([
       src("netapi", { attribution: { name: "NetAPI", url: "https://netapi.com/compromised-ips/" }, data_license: "CC-BY-4.0" }),
       src("netapi_domains", { attribution: { name: "NetAPI", url: "https://netapi.com/compromised-urls/" }, data_license: "CC-BY-4.0" }),
       src("offensive_agency", { attribution: { name: "offensive.agency (data by ONYPHE)", url: "https://www.offensive.agency" }, data_license: "CC-BY-4.0" }),
-      src("smet_nrd", { attribution: { name: "smet.cz", url: "https://smet.cz/nrd/" }, data_license: "CC-BY-4.0" }),
+      // P2-3(评审 1878):夹具按后端声明抄,smet_nrd.py name 逐字(旧夹具
+      // "smet.cz" 与后端不一致,上线后页面显示后者)
+      src("smet_nrd", { attribution: { name: "smet.cz (Smely & Partners vydavatelstvi s.r.o.)", url: "https://smet.cz/nrd/" }, data_license: "CC-BY-4.0" }),
       src("threatcluster", { attribution: { name: "ThreatCluster", url: "https://threatcluster.io" }, data_license: "LicenseRef-ThreatCluster-Community" }),
       src("sgitf_ai_agents", { attribution: { name: "SGITF AI agents feed (data by ONYPHE)", url: "https://sgitf.org/agents/feeds/" }, data_license: "LicenseRef-Sgitf-Attribution-Pending" }),
     ]);
@@ -642,6 +646,50 @@ describe("SourcesPage detail layer attribution row (#1079, #1808)", () => {
     expect(link!.getAttribute("href")).toBe("https://github.com/misakaio/chnroutes2");
     expect(link!.closest('[data-detail="attribution"]')!.textContent)
       .toBe("misakaio/chnroutes2");
+  });
+
+  // #1808 回修(评审 1878 主裁决):只有许可要求署名的源才出该行。
+  // 免署名名单 = CC0-1.0 / MIT / Unlicense / PDDL-1.0(2026-12-23 后端
+  // _sources 全量 data_license 实测枚举;拿不准的许可一律出行)。
+  it("license-exempt source (MIT) with backend attribution gets no row (#1808 回修)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      // 后端真源:threatdefence.py MIT + attribution 声明逐字
+      src("threatdefence", {
+        attribution: { name: "ThreatDefence", url: "https://github.com/ThreatDefence" },
+        data_license: "MIT",
+      }),
+      // 后端真源:phishdestroy.py CC0-1.0 + attribution 声明逐字
+      src("phishdestroy", {
+        attribution: { name: "PhishDestroy", url: "https://github.com/phishdestroy/destroylist" },
+        data_license: "CC0-1.0",
+      }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("threatdefence");
+    openDetail("phishdestroy");
+    expect(container.querySelectorAll('[data-detail="attribution"]')).toHaveLength(0);
+    expect(screen.queryByText("Data source")).not.toBeInTheDocument();
+  });
+
+  it("unknown or absent data_license still shows the row (拿不准一律出行,#1808 回修)", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("honeyports", {
+        attribution: { name: "IP Radar curated", url: "https://example.invalid" },
+        data_license: "unknown",
+      }),
+      src("no_license_field", {
+        attribution: { name: "Some Source", url: "https://example.invalid/b" },
+      }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    openDetail("honeyports");
+    openDetail("no_license_field");
+    const rows = container.querySelectorAll('[data-detail="attribution"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toBe("IP Radar curated");
+    expect(rows[1].textContent).toBe("Some Source");
   });
 
   it("zh-CN verbatim 数据来源 / 许可(要求署名) (#1079)", () => {

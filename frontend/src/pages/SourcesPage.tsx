@@ -170,13 +170,33 @@ const EVAL_EXCLUDED_BADGE =
 // 旧 CSV_ATTRIBUTION 的缺省 CC BY 与三个专用键(#1457/#1458/#1459)按
 // 许可 ID 重排,不是按源名——新增受限源只要后端 data_license 落在表里
 // 就自动拿到对应文案,不在表里的许可(如 CC-BY-SA、EULA)不出许可串,
-// 只出名字+链接。
-const ATTRIBUTION_LICENSE_KEYS: Readonly<Record<string, string>> = {
-  "CC-BY-4.0": "sources.detail.attributionLicense",
-  "CC-BY-NC-4.0": "sources.detail.attributionLicenseByNc",
-  "LicenseRef-ThreatCluster-Community": "sources.detail.attributionLicenseThreatcluster",
-  "LicenseRef-Sgitf-Attribution-Pending": "sources.detail.attributionLicenseOnyphe",
-};
+// 只出名字+链接。用 Map 不用普通对象:#1808 回修评审 P2-4,普通对象查表
+// 会命中原型链键(constructor 等;data_license 是闭集当前不可达,防呆)。
+const ATTRIBUTION_LICENSE_KEYS: ReadonlyMap<string, string> = new Map([
+  ["CC-BY-4.0", "sources.detail.attributionLicense"],
+  ["CC-BY-NC-4.0", "sources.detail.attributionLicenseByNc"],
+  ["LicenseRef-ThreatCluster-Community", "sources.detail.attributionLicenseThreatcluster"],
+  ["LicenseRef-Sgitf-Attribution-Pending", "sources.detail.attributionLicenseOnyphe"],
+]);
+
+// #1808 回修(评审 1878 P1 主裁决):票面要解决的是「许可受限的源没有
+// 署名行」,不是「所有源都加一行」——改后全源出行会在页面多出约 88 行
+// 噪音(自建源、CC0/MIT 源、许可停用源都在内)。规则:只有许可要求
+// 署名的源才出「数据来源」行;许可落在免署名名单的不出行。名单按后端
+// 各源类 data_license 实测枚举(2026-12-23,backend/ipdb/_sources 全量:
+// 声明 attribution 的 96 源里 CC0-1.0 六家、MIT 十一家、Unlicense 三家、
+// PDDL-1.0 一家共 21 家免署名 → 出行 75 / 不出行 21);拿不准的许可
+// (unknown ≠ 清白,全部 LicenseRef-*、GPL/MPL/BSD/Apache 族)一律
+// 出行——宁可多出。新增免署名许可要先进 check_data_license.py 的闭集,
+// 再进这份名单。
+const ATTRIBUTION_EXEMPT_LICENSES: ReadonlySet<string> = new Set([
+  "CC0-1.0",
+  "MIT",
+  "Unlicense",
+  "PDDL-1.0",
+]);
+const attributionRequired = (s: SourceInfo): boolean =>
+  s.data_license == null || !ATTRIBUTION_EXEMPT_LICENSES.has(s.data_license);
 
 function loadExpandedGroups(key: string): Record<string, boolean> {
   try {
@@ -1119,15 +1139,18 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                       <span data-detail="url" className="text-muted-foreground">—</span>
                                     )}
                                   </DetailRow>
-                                  {/* 署名(#1079;#1808 起改读后端声明):凡源类声明了
-                                      attribution(#1742 后单一出处 = 源类 ClassVar,经
-                                      /api/sources 透出)的源在此显示一行署名。许可串按
-                                      data_license 查 ATTRIBUTION_LICENSE_KEYS;没有对应
-                                      文案键的源只出名字+链接(无证据即无话,不拿缺省
-                                      CC BY 文案顶到 SA/EULA 源头上;许可串本身在下方
-                                      数据许可行)。CSV 导出署名表仍在 csvExport.ts,
-                                      导出文件字节不变 */}
-                                  {s.attribution && (
+                                  {/* 署名(#1079;#1808 起改读后端声明,回修后按许可判行):
+                                      源类声明了 attribution(#1742 后单一出处 = 源类
+                                      ClassVar,经 /api/sources 透出)且许可要求署名
+                                      (attributionRequired:免署名名单 = CC0/MIT/
+                                      Unlicense/PDDL,拿不准一律出行)的源在此显示
+                                      一行署名。许可串按 data_license 查
+                                      ATTRIBUTION_LICENSE_KEYS;没有对应文案键的源只
+                                      出名字+链接(无证据即无话,不拿缺省 CC BY 文案
+                                      顶到 SA/EULA 源头上;许可串本身在下方数据许可
+                                      行)。CSV 导出署名表仍在 csvExport.ts,导出文件
+                                      字节不变 */}
+                                  {s.attribution && attributionRequired(s) && (
                                     <DetailRow label={t("sources.detail.attribution")}>
                                       <span data-detail="attribution" className="break-all text-zinc-400">
                                         <a
@@ -1140,10 +1163,10 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                         >
                                           {s.attribution.name}
                                         </a>
-                                        {ATTRIBUTION_LICENSE_KEYS[s.data_license ?? ""] && (
+                                        {ATTRIBUTION_LICENSE_KEYS.get(s.data_license ?? "") && (
                                           <>
                                             {" · "}
-                                            {t(ATTRIBUTION_LICENSE_KEYS[s.data_license ?? ""])}
+                                            {t(ATTRIBUTION_LICENSE_KEYS.get(s.data_license ?? "")!)}
                                           </>
                                         )}
                                       </span>
