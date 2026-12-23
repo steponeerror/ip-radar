@@ -671,6 +671,11 @@ def _is_int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def _cell(row: list[str], idx) -> str:
+    """取格子,列号缺失 / 越界给空串(#1859 票 B 键列与走查共用)。"""
+    return row[idx] if idx is not None and idx < len(row) else ""
+
+
 def _is_num(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
@@ -1149,8 +1154,13 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
                 f"要非空 {{源值: 键类型}} 映射,拿到 {tv!r}")
             tv = None
         elif isinstance(tv, dict) and tv:
+            # 坏值收集只把字符串放进集合(可哈希、可排序);非字符串
+            # (嵌套列表等)单独收集——否则 set / sorted 抛 TypeError,
+            # 而 _scan_data_yaml 不包异常,数据目录里别人的一份文件就能
+            # 把启动炸掉(#1859 评审 P1-1,与 _key_types_problems 同款)。
             bad_vals = sorted({t for t in tv.values()
-                               if not isinstance(t, str) or t not in KEY_TYPES})
+                               if isinstance(t, str) and t not in KEY_TYPES})
+            bad_vals += [t for t in tv.values() if not isinstance(t, str)]
             if bad_vals:
                 err("csv.keys.type_values",
                     f"目标键类型 {bad_vals!r} 不在 "
@@ -1176,13 +1186,25 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
         elif isinstance(tv, dict) and tv and \
                 all(t in KEY_TYPES for t in tv.values()):
             want = set(tv.values())
+        # 一致性对账只在 key_types 元素全是闭集字符串时做(可哈希、可
+        # 排序);越界元素 _key_types_problems 已报过,这里不再算,否则
+        # sorted 抛 TypeError(#1859 评审 P1-1,review-1901 同款修法)。
         if isinstance(key_types, list) and key_types and want is not None \
+                and all(isinstance(t, str) and t in KEY_TYPES
+                        for t in key_types) \
                 and set(key_types) != want:
             err("key_types",
                 f"顶层 key_types {sorted(key_types)} 与 csv.keys 能产出的"
                 f"类型 {sorted(want)} 不一致(两边要相等)")
     ipc = col_ok("csv.ip_column", opts.get("ip_column"),
                  required=keys_sec is None)
+    # 显式 null 的 ip_column 配 keys 会编出半态(#1859 评审 P2-1)——
+    # _compile 按 "ip_column" in opts 推 ip_rows=True,解析侧拿 None
+    # 永远不产 IP 行,零键守卫失效。要么删掉这一行,要么给列引用。
+    if keys_sec is not None and "ip_column" in opts \
+            and opts["ip_column"] is None:
+        cerr("ip_column", "显式空值:要么删掉这一行(ip_column 可省),"
+             "要么给列引用")
     ipc_idx = _col_index(ipc, hdr) if ipc is not None else None
 
     field_names = _evidence_field_names()
@@ -1772,7 +1794,14 @@ def _compile_csv_parse(opts: dict):
             if d is None:
                 return ("min", None, None)
             b = self._decl_bind
-            kidx = _col_index(key_ref, b)
+            # 列号换算只按对照缓存一次(#1859 评审 P2-9):bind 是
+            # 走查 / 收割各建一次的对象,身份变就重算。
+            if _bind_cache.get("bind") is not b:
+                _bind_cache["bind"] = b
+                _bind_cache["kidx"] = _col_index(key_ref, b)
+                _bind_cache["tidx"] = _col_index(_type_ref, b) \
+                    if _type_ref is not None else None
+            kidx = _bind_cache["kidx"]
             raw = row[kidx] if kidx is not None and kidx < len(row) \
                 else None
             if raw is None or not raw.strip():
@@ -1780,9 +1809,7 @@ def _compile_csv_parse(opts: dict):
             if _single_type is not None:
                 ktype = _single_type
             else:
-                tidx = _col_index(_type_ref, b)
-                tval = row[tidx].strip() if tidx is not None \
-                    and tidx < len(row) else ""
+                tval = _cell(row, _bind_cache["tidx"]).strip()
                 ktype = _type_values.get(tval)
                 if ktype is None:
                     return ("key_type_unknown", None, None)
@@ -1797,6 +1824,7 @@ def _compile_csv_parse(opts: dict):
         key_refs = tuple(
             r for r in (keys_sec.get("column"), keys_sec.get("type_column"))
             if r is not None)
+        _bind_cache: dict = {}   # parse_key_row 的列号缓存(按 bind 身份)
 
     # 真表头核对名单并上 ip_column(P1-1 二修):ip_ref 不经 build_exec,
     # used_refs 从不含它——上游把 IP 列改名时表头核对放行、走查第一行
@@ -1986,8 +2014,11 @@ def _compile(doc: dict, declared_in: str, path):
                 了表头在这里抛,整轮重建失败、什么都不提交);一个
                 reader 读到底(行号 reader.line_num,与走查同口径);
                 逐行 parse_key_row,状态 key 才出 (标准写法, Evidence);
-                其余状态只计数;明细 WARNING 最多 20 行;汇总放 finally,
-                调用方提前止住也不丢。"""
+                其余状态只计数;明细 WARNING 最多 20 行,且只收真键问题
+                (key_bad / key_type_unknown / min;none = 键格子空,是
+                混合源里正常的纯 IP 行,#1859 评审 P1-2:进明细会占满
+                名额把真问题挤出去);汇总放 finally,调用方提前止住也
+                不丢。"""
                 from ._evidence import Evidence as _Ev
                 self._decl_bind = _bind_real_header(self)
                 bind_names = tuple(
@@ -2021,28 +2052,28 @@ def _compile(doc: dict, declared_in: str, path):
                                 min_d += 1
                             else:
                                 none += 1
-                            if len(issues) < 20:
+                            # none(键格子空)= 混合源里正常的纯 IP 行,
+                            # 不是键问题:只进汇总计数,不进明细
+                            # (#1859 评审 P1-2:进明细会占满 20 行名额,
+                            # 把真 key_bad / key_type_unknown 挤出去)。
+                            if state != "none" and len(issues) < 20:
                                 b = self._decl_bind
                                 if state == "key_type_unknown":
                                     idx = _col_index(
                                         keys_sec["type_column"], b)
-                                    col, val = tcol, (row[idx] if idx is not
-                                                      None and idx <
-                                                      len(row) else "")
+                                    col, val = tcol, _cell(row, idx)
                                 else:
                                     idx = _col_index(
                                         keys_sec["column"], b)
-                                    col, val = kcol, (row[idx] if idx is not
-                                                      None and idx <
-                                                      len(row) else "")
+                                    col, val = kcol, _cell(row, idx)
                                 issues.append(
                                     (reader.line_num, col, val, state))
                 finally:
                     _log.info(
                         "declared csv keys harvest: source=%s rows=%d "
                         "accepted=%d key_bad=%d key_type_unknown=%d "
-                        "min=%d", self.name, rows, accepted, key_bad,
-                        unknown, min_d)
+                        "min=%d none=%d", self.name, rows, accepted,
+                        key_bad, unknown, min_d, none)
                     for lineno, col, val, state in issues:
                         _log.warning(
                             "declared csv key issue: source=%s line=%d "
@@ -2154,15 +2185,11 @@ def _compile(doc: dict, declared_in: str, path):
                             issue_total += 1
                             if len(issues) < 20:
                                 if state == "key_type_unknown":
-                                    cell = (row[type_idx] if type_idx is not
-                                            None and type_idx < len(row)
-                                            else "")
+                                    cell = _cell(row, type_idx)
                                     issues.append(
                                         (lineno, type_name, cell, state))
                                 else:
-                                    cell = (row[key_idx] if key_idx is not
-                                            None and key_idx < len(row)
-                                            else "")
+                                    cell = _cell(row, key_idx)
                                     issues.append(
                                         (lineno, key_name, cell, state))
                         elif state == "none" and ip_empty:
@@ -2189,11 +2216,9 @@ def _compile(doc: dict, declared_in: str, path):
                                        raw_ip.strip() if raw_ip is not None
                                        else "", problem))
                 errs: list[str] = []
-                if keyed and kept == 0 and key_rows == 0:
-                    errs.append(
-                        "zero rows kept from response (likely an error page "
-                        "or a header mismatch), not installing")
-                elif not keyed and kept == 0:
+                # 两条「zero rows kept」文案相同,并成一句条件(#1859 评审
+                # P2-9):带键看 kept+key_rows,纯 IP 只看 kept。
+                if kept == 0 and (not keyed or key_rows == 0):
                     errs.append(
                         "zero rows kept from response (likely an error page "
                         "or a header mismatch), not installing")
@@ -3054,9 +3079,11 @@ def _recompute_sample(doc: dict) -> tuple[str | None, str]:
     重算 sample.expect,只打印 sample 段(任务 §3.2)——通用的 YAML
     输出会把人写的注释全丢掉,所以不整份重打。返回 (文本, 错误)。"""
     import types
-    if doc.get("key_types"):
-        # R4 路 a(#1859 票 A):带键草稿的 expect 还不会重算,硬算会
-        # 缺键行,贴回去 --validate 必红。拒绝并指路,可逆。
+    if doc.get("key_types") or (isinstance(doc.get("csv"), dict)
+                                and doc["csv"].get("keys") is not None):
+        # R4 路 a(#1859 票 A,评审 P2-7 扩到 csv.keys):带键草稿的
+        # expect 还不会重算,硬算会缺键行,贴回去 --validate 必红。
+        # 拒绝并指路,可逆。
         return None, ("带键声明的 sample.expect 还不会重算,键行请手写,"
                       "写法见 README「带域名 / URL / 文件哈希行的声明」")
     for key in ("csv", "verdict", "classification_type", "sample"):

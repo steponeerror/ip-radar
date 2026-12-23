@@ -311,10 +311,11 @@ def test_csv_keys_red_cases_distinct_messages(tmp_path):
         "key_types 少一类": (MIXED_CSV.replace(
             "key_types: [domain, url, hash]", "key_types: [domain, url]"),
             "不一致"),
-        "key_types 多一类": (MIXED_CSV.replace(
-            "key_types: [domain, url, hash]",
-            "key_types: [domain, url, hash, extra_nope_kt]"),
-            "越界"),
+        "key_types 多一类": (MIXED_CSV.replace(base_keys,
+                            "  keys:\n    column: ioc\n"
+                            "    type_column: ioc_type\n"
+                            "    type_values: {domain: domain, url: url}\n"),
+                            "不一致"),   # keys 只产 domain/url,key_types 多带 hash(原用例命中越界,规则没钉到,#1859 评审 P2-4)
         "未知子键": (MIXED_CSV.replace(base_keys,
                     "  keys:\n    column: ioc\n    type: hash\n"
                     "    algo: md5\n"), "未知 keys 子键"),
@@ -328,12 +329,40 @@ def test_csv_keys_red_cases_distinct_messages(tmp_path):
     assert len(seen) == len(cases), "十二种写错的文案必须互不相同"
 
 
+def test_csv_keys_weird_shapes_report_not_raise(tmp_path):
+    """#1859 评审 P1-1:怪写法要报 ERR,不能抛 TypeError——
+    _scan_data_yaml 不包异常,数据目录里别人的一份文件就能把启动炸掉。"""
+    base_keys = ("  keys:\n    column: ioc\n    type_column: ioc_type\n"
+                 "    type_values: {domain: domain, url: url, md5: hash, "
+                 "sha256: hash}\n")
+    cases = {
+        "type_values 值是列表": (MIXED_CSV.replace(base_keys,
+                                "  keys:\n    column: ioc\n"
+                                "    type_column: ioc_type\n"
+                                "    type_values: {domain: domain, url: [url]}\n")),
+        "type_values 值混型": (MIXED_CSV.replace(base_keys,
+                              "  keys:\n    column: ioc\n"
+                              "    type_column: ioc_type\n"
+                              "    type_values: {a: 1, b: nope}\n")),
+        "key_types 混型": (MIXED_CSV.replace(
+                          "key_types: [domain, url, hash]",
+                          "key_types: [domain, 1]")),
+        "ip_column 显式 null 配 keys": (MIXED_CSV.replace(
+                                      "  ip_column: ip\n",
+                                      "  ip_column: null\n")),
+    }
+    for label, text in cases.items():
+        errs, _p = _validate(tmp_path, text)   # 抛 TypeError = 红
+        assert errs, f"{label}: 预期报错,拿到 errs=[]"
+
+
 def test_key_types_csv_without_keys_section_rejected(tmp_path):
-    """票 A 的临时报错换成的真规则:csv 带 key_types 没写 keys 小节 = ERR。"""
-    errs, _p = _validate(tmp_path, _knot(MIXED_CSV).replace(
-        "  ip_column: ip\n",
-        "  ip_column: ip\n").replace("parser: csv", "parser: csv"))
-    assert errs == [], errs   # _knot 之后是无键的正常声明,应过
+    """票 A 的临时报错换成的真规则:csv 带 key_types 没写 keys 小节 = ERR
+    (#1859 评审 P2-4:原用例名字说拒绝、断言却是 errs==[],空转)。"""
+    text = _knot(MIXED_CSV).replace(
+        "parser: csv", "key_types: [domain]\nparser: csv")
+    errs, _p = _validate(tmp_path, text)
+    assert any("csv.keys 小节" in e["reason"] for e in errs), errs
 
 
 # ── T-B2:ip_column 可省 ────────────────────────────────────────────
@@ -359,8 +388,6 @@ def _build_mixed(tmp_path: Path):
     assert issubclass(cls, CsvSource)
     inst = cls(data_dir=tmp_path)
     data = tmp_path / "decl_sample_csv_keys.csv"
-    data.write_text("\n".join(",".join(r) for r in _mixed_rows()[1:]) + "\n")
-    # 首行是表头
     data.write_text(MIXED_CSV.split("input: |")[1].split("  expect:")[0]
                     .replace("    ", "").strip("\n") + "\n")
     rebuild_with_keys(inst)
@@ -520,6 +547,10 @@ def test_key_rows_never_enter_ip_leg(tmp_path):
       classification_type: blacklist
       verdict: malicious
       extra: {ioc: evil.example.com, ioc_type: domain}
+    - _key: evil2.example.com
+      classification_type: blacklist
+      verdict: malicious
+      extra: {alt: "10.0.0.1", ioc: evil2.example.com, ioc_type: domain}
 """
     errs, p = _validate(tmp_path, text)
     assert errs == [], errs
@@ -537,6 +568,10 @@ def test_key_rows_never_enter_ip_leg(tmp_path):
     ip_count = int(ipc.read_text().strip()) if ipc.exists() else 0
     assert ip_count == 0
     assert not list(inst.query("10.0.0.1"))
+    # 样例对拍也要过(#1859 评审 P2-5:夹具两行都产键,expect 原来只有
+    # 一条,走真实 --validate 会报样例不符):_build_decl 的对拍用
+    # _sample_errors 同一把尺。
+    assert decl._sample_errors(yaml.safe_load(text), p, cls) == []
 
 
 # ── T-B8:上游改表头 ────────────────────────────────────────────────
@@ -575,6 +610,22 @@ def test_sample_errors_key_rows(tmp_path):
     assert decl._sample_errors(bad2, p, cls), "没归一的 _key 必须报"
 
 
+def test_sample_errors_coverage_key_rows_only(tmp_path):
+    """T-B9 第三条(#1859 评审 P2-4):某条映射只被键行盖到时,
+    覆盖检查应过(expect_has 遍历全部 expect 行,两类行合算)。"""
+    text = MIXED_CSV.replace(
+        "198.51.100.7,evil.example.com,domain,2026-12-01",
+        "198.51.100.7,evil.example.com,domain,N/A").replace(
+        ",http://evil.example.com/a.exe,url,2026-12-01",
+        ",http://evil.example.com/a.exe,url,N/A")
+    # IP 行不再盖 last_seen;三个 2026-12-01 条目(IP + domain/url 键)
+    # 的 last_seen 随之删掉,这条映射只剩 md5 / sha256 键行盖到。
+    text = text.replace('      last_seen: "2026-12-01"\n', "")
+    p = _write(tmp_path, text)
+    cls = _compile_valid(text, p)
+    assert decl._sample_errors(yaml.safe_load(text), p, cls) == []
+
+
 # ── T-B10:IP-only 的 parse_row 逐字不变 ────────────────────────────
 
 def test_ip_only_parse_row_baseline_unchanged(tmp_path):
@@ -601,10 +652,36 @@ def test_harvest_logs_summary_and_detail_cap(tmp_path, caplog):
     summary = [r.getMessage() for r in caplog.records
                if "declared csv keys harvest" in r.getMessage()]
     assert any("accepted=4" in m and "key_bad=1" in m
-               and "key_type_unknown=1" in m for m in summary), summary
+               and "key_type_unknown=1" in m and "none=1" in m
+               for m in summary), summary
     details = [r.getMessage() for r in caplog.records
                if "declared csv key issue" in r.getMessage()]
     assert len(details) <= 20
+    # 纯 IP 行(键格子空 = none)不算键问题、不进明细,只进汇总计数
+    # (#1859 评审 P1-2:原来打满 20 行 problem=none 把真问题挤出去)。
+    assert not any("problem=none" in m for m in details), details
+
+
+def test_harvest_detail_cap_is_real(tmp_path, caplog):
+    """T-B11 上限断言要真(#1859 评审 P2-4:原夹具只有约 3 条明细,
+    <= 20 空转):25 条真键问题恰好出 20 条明细。"""
+    head = HASH_CSV.split("sample:")[0]
+    text = head + "sample:\n  input: |\n    ioc,first_seen\n" + \
+        "".join(f"    not-a-hash-{i},2026-12-01\n" for i in range(25)) + \
+        "  expect: []\n"
+    errs, p = _validate(tmp_path, text)
+    assert errs == [], errs
+    cls = _compile_valid(text, p)
+    inst = cls(data_dir=tmp_path)
+    inst._path.write_text(
+        "ioc,first_seen\n"
+        + "".join(f"not-a-hash-{i},2026-12-01\n" for i in range(25)))
+    caplog.set_level(logging.INFO, logger="ipdb._declarations")
+    assert list(inst.harvest_keys()) == []
+    details = [r.getMessage() for r in caplog.records
+               if "declared csv key issue" in r.getMessage()]
+    assert len(details) == 20, len(details)
+    assert all("problem=key_bad" in m for m in details)
 
 
 # ── T-B12:匿名接口(纯键 csv)──────────────────────────────────────
