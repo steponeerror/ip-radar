@@ -223,10 +223,13 @@ class OffensiveAgencySource(Source):
                     f"addresses; endpoint likely changed) — refusing to "
                     f"overwrite existing data")
         # 缩水守卫(ransomware_live 先例):新行数 × 2 < 旧行数 → 拒收
+        # (#1870:逐行数非空行,旧文件不整读进内存;codelake_hashes #1821
+        # 同类先例。口径不变:数的仍是非空行,与 splitlines 后过滤一致)
         if self._path.exists():
             try:
-                old = sum(1 for l in self._path.read_text(
-                    encoding="utf-8", errors="replace").splitlines() if l.strip())
+                old = sum(
+                    1 for line in open(self._path, "r", encoding="utf-8",
+                                       errors="replace") if line.strip())
             except OSError:
                 old = 0
             if old and n * 2 < old:
