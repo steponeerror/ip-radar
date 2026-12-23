@@ -61,9 +61,9 @@ class IP2ProxySource(Source):
     single_evidence = True   # one evidence per CIDR → stream load() (OOM guard)
     authoritative_for = ("is_proxy",)
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
-    # #704 PR3b':批量写法——字典化源白名单唯一成员(_base.py
-    # _BATCHED_DICTIONARY_ALLOWLIST,含不翻字典化源的三条理由)。例外
-    # 依据:载荷字典实测仅 212 条,pidx 空页膨胀 ∝ 条数所以可忽略
+    # #704 PR3b':批量写法——字典化源(#1866 起名单退役,字典化源可直接
+    # 用 batched:收尾按键序重写,pidx 空页不再留在文件里)。历史依据:
+    # 载荷字典实测仅 212 条,pidx 空页膨胀 ∝ 条数所以可忽略
     # (裸批量不膨胀 −0.1%、峰值内存 −39%,均 fact-pack-seal-compact.md
     # 读数;#704 本票对拍 −42%;pr3bprime §2.1:v4 输入 100% 有序
     # dup 0)。追加并非全额:字典化主库常驻 payloads/pidx 描述符键

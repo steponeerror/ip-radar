@@ -52,12 +52,12 @@ def test_progress_survives_map_growth(tmp_path):
 
 
 def test_stage_callback_order_interning(tmp_path):
-    """#658 提交段阶段心跳(字典化缺省):drop-pidx → sync → compact →
+    """#658 提交段阶段心跳(字典化缺省;#1866 起 compact 段改叫 rewrite):drop-pidx → sync → rewrite →
     rename,各一步开始前恰好一次。"""
     stages = []
     rebuild_lmdb(_records(50), _base(tmp_path),
                  on_commit=lambda e, d: None, stage=stages.append)
-    assert stages == ["drop-pidx", "sync", "compact", "rename"]
+    assert stages == ["drop-pidx", "sync", "rewrite", "rename"]
 
 
 def test_stage_callback_order_inline_skips_drop_pidx(tmp_path):
@@ -66,4 +66,4 @@ def test_stage_callback_order_inline_skips_drop_pidx(tmp_path):
     rebuild_lmdb(_records(50), _base(tmp_path),
                  on_commit=lambda e, d: None, stage=stages.append,
                  intern_payloads=False)
-    assert stages == ["sync", "compact", "rename"]
+    assert stages == ["sync", "rewrite", "rename"]

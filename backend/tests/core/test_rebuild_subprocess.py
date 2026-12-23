@@ -522,7 +522,7 @@ def test_stage_line_recorded_and_not_counted_as_progress(tmp_path, monkeypatch):
     icpt = _PopenIntercept([
         sys.executable, "-c",
         "print('STAGE sync', flush=True)\n"
-        "print('STAGE compact', flush=True)\n"
+        "print('STAGE rewrite', flush=True)\n"
         "print('OK 0', flush=True)\n"])
     monkeypatch.setattr(subprocess, "Popen", icpt)
 
@@ -538,7 +538,7 @@ def test_stage_line_recorded_and_not_counted_as_progress(tmp_path, monkeypatch):
     mgr = _make_manager({"quiet_src": _LoadOk(raw)})
     task = mgr.enqueue_one_detached("quiet_src", rebuild_only=True)
     assert _wait_terminal(mgr, task) == "done"
-    assert task.stage == "compact"               # 最后一条 STAGE 落任务记录
+    assert task.stage == "rewrite"               # 最后一条 STAGE 落任务记录(#1866 compact→rewrite)
     assert task.received == 0 and task.total == 0  # STAGE 不计进度
     assert _LoadOk.load_calls == 1
 
@@ -641,7 +641,7 @@ def test_child_main_emits_stage_for_ipinfo_lite(tmp_path, monkeypatch):
     assert r.returncode == 0, r.stderr[-400:]
     assert "STAGE sync" in r.stdout, f"子进程没发 STAGE 行(M8 面): {r.stdout!r}"
     assert "STAGE rename" in r.stdout
-    assert "STAGE compact" not in r.stdout   # PR3b:batched 写法不压实
+    assert "STAGE compact" not in r.stdout   # PR3b:batched 写法不压实(#1866 起收尾是 rewrite)
     assert "OK 1" in r.stdout
 
 
@@ -649,8 +649,8 @@ def test_child_main_emits_stage_for_source_without_stage_param(tmp_path, monkeyp
     """反向腿(#658 PR3a):greensnow 的 rebuild 只有 progress,心跳由
     _rebuild_child 注册(set_stage_sink)、rebuild_lmdb 发,不再依赖源
     签名 —— 不传 stage 形参也照常发 STAGE 行、照常 OK。greensnow 走
-    LegacyWriteMode(缺省属性),返工必改 2 补 compact 断言:legacy 的
-    压实段心跳在场 —— 仓库里钉住「legacy 有 compact」的用例就这一条
+    LegacyWriteMode(缺省属性),#1866 起收尾心跳叫 rewrite:legacy 的
+    重写段心跳在场 —— 仓库里钉住「legacy 有收尾段」的用例就这一条
     (ipinfo_lite 翻 batched 后自身不再发)。"""
     import subprocess as _sp
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
@@ -660,8 +660,8 @@ def test_child_main_emits_stage_for_source_without_stage_param(tmp_path, monkeyp
     assert r.returncode == 0, r.stderr[-400:]
     assert "STAGE sync" in r.stdout and "STAGE rename" in r.stdout, \
         f"心跳注册口没生效: {r.stdout!r}"
-    assert "STAGE compact" in r.stdout, \
-        f"legacy 压实段心跳不在场(greensnow 应走 Legacy): {r.stdout!r}"
+    assert "STAGE rewrite" in r.stdout, \
+        f"legacy 重写段心跳不在场(greensnow 应走 Legacy): {r.stdout!r}"
     assert "OK 1" in r.stdout
 
 

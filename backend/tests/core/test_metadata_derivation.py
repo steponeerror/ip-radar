@@ -19,6 +19,7 @@ OLD_CATEGORIES = {
     "threatcluster": "threat", "drb_ra": "threat",
     "honyport": "threat",      # 蜜罐观测查询源(#272,2026-11-02,eval_excluded)
     "artex_ioc_feed": "threat",   # #1458 接入(2026-12-19)
+    "unit42_timely_iocs": "threat",  # #1805 接入(2026-12-22)
     "knock_knock": "threat", "rtbh": "threat",
     "malicious_ip": "threat",   # 波1 T2 5 片联合体(2026-10-18)
     "sw_threats": "threat",     # 波1 T3 ShadowWhisperer Threats(2026-10-18,自采策展非 derived)
@@ -44,6 +45,7 @@ OLD_CATEGORIES = {
     "cloud_ranges": "asset",
     "dbip_city": "geo_asn",
     "sapics_user_country": "geo_asn",
+    "sapics_origin_asn": "geo_asn",
     "danmeuk_tor": "asset",
     "root_servers": "asset",
     "dns_public": "asset",
@@ -94,6 +96,7 @@ OLD_RELIABILITY = {
     "siberkapan": 0.60, "turris_greylist": 0.60, "threatcluster": 0.70,
     "knock_knock": 0.70, "rtbh": 0.70,
     "artex_ioc_feed": 0.6,      # #1458 接入(2026-12-19)
+    "unit42_timely_iocs": 0.60,  # #1805 接入(2026-12-22);所有者 2026-12-23 裁 0.60 起步(Q4)
     "malicious_ip": 0.50,       # 波1 T2 5 片联合体(2026-10-18)
     "sw_threats": 0.55,         # 波1 T3 ShadowWhisperer Threats(2026-10-18)
     "sw_scanners": 0.55,        # 波2 T1 ShadowWhisperer Scanners(2026-10-19)
@@ -123,6 +126,7 @@ OLD_RELIABILITY = {
     "cloud_ranges": 0.95,
     "dbip_city": 0.80,
     "sapics_user_country": 0.80,
+    "sapics_origin_asn": 0.60,
     "danmeuk_tor": 0.85,
     "root_servers": 0.99,
     "dns_public": 0.90,

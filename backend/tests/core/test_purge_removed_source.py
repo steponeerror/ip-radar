@@ -265,3 +265,21 @@ def test_cli_dry_run_default_apply(tmp_path, capsys):
     assert not any(tmp_path.glob("sblam*"))
     assert main(["../escape", "--root", str(tmp_path), "--apply"]) == 2
     assert main([" sblam", "--root", str(tmp_path), "--apply"]) == 2
+
+
+def test_directory_source_download_siblings_purged(tmp_path):
+    """#1823 评审 P2-9:目录型源自管 download 的三族回滚/暂存件
+    (<name>.old / <name>.staging / <name>.tar.gz.dl)进清盘目标面。"""
+    root = tmp_path / "data"
+    root.mkdir()
+    name = "unit42_timely_iocs"
+    (root / name).mkdir()
+    (root / f"{name}.old").mkdir()
+    (root / f"{name}.staging").mkdir()
+    (root / f"{name}.tar.gz.dl").write_text("x")
+    (root / f"{name}.lmdb").write_text("x")
+    (root / "neighbor.lmdb").write_text("x")     # 邻居不匹配任何目标
+    targets = purge_targets(name, root)
+    got = {t.relative_to(root).as_posix() for t in targets}
+    assert {f"{name}.old", f"{name}.staging", f"{name}.tar.gz.dl"} <= got
+    assert "neighbor.lmdb" not in got

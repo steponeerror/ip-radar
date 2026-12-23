@@ -383,3 +383,464 @@ def test_strkeys_index_missing_one_side(tmp_path):
     s = ed.compare_strkeys(str(tmp_path / "A"), str(tmp_path / "B"), 20)
     assert not s["same"] and s["index_side_missing"] == "B"
     assert ed.main(["--strkeys", str(tmp_path / "A"), str(tmp_path / "B")]) == 1
+
+# ── #1866 第二阶段 a:两种行值格式各自解码 ────────────────────────────
+# 字节帮手(只活在测试里;产品侧 d 票才有编码器,这里手工拼设计稿
+# §2.1 / §3.3 的字节)。变异关系:
+# - 「解码器照抄产品 _resolve 首字节判断(只认 0x5B)」红在 fmt2 / bin
+#   全部 SAME 用例(实现前是 DIFF + 退 1);
+# - 「证据比较用 Python == 而不是 orjson.dumps 字节」红在
+#   test_ip_evidence_key_order_is_compared(键序不同值相同会误判 SAME);
+# - 「尾部非空而字段名未知时静默按无尾部解」红在
+#   test_ip_tail_without_field_names_is_error(实现前是误判或未捕获异常)。
+
+def _bin_inline(end, ip_version, payload_bytes, tail=b""):
+    """二进制内联行值 = 首字节(0x01 v4 / 0x02 v6)+ end 大端 + 载荷长度
+    u16 + 载荷(orjson 字节)+ 可选尾部(掩码 u16 + [长度 u8 + 原串])。"""
+    first = 0x01 if ip_version == 4 else 0x02
+    width = 4 if ip_version == 4 else 16
+    return (bytes([first]) + end.to_bytes(width, "big")
+            + struct.pack(">H", len(payload_bytes)) + payload_bytes + tail)
+
+
+def _bin_ref(end, ip_version, ref, tail=b""):
+    """二进制字典化行值 = 首字节 + end 大端 + 载荷引用号 u32(载荷子库
+    8 字节大端键的低 4 字节)+ 可选尾部。"""
+    first = 0x01 if ip_version == 4 else 0x02
+    width = 4 if ip_version == 4 else 16
+    return (bytes([first]) + end.to_bytes(width, "big")
+            + struct.pack(">I", ref) + tail)
+
+
+def _fmt2_row(tpl_id, canonical):
+    """键库格式 2 行值 = 0x01 + 模板号 u32 大端 + 规范键 UTF-8。"""
+    return b"\x01" + struct.pack(">I", tpl_id) + canonical.encode("utf-8")
+
+
+def _raw_ip_env(path, rows, payloads=None):
+    """手工建 IP 族纪元目录:主库放 rows;payloads 非 None 时另建
+    payloads 子库放 (8 字节键, orjson 字节)。"""
+    env = lmdb.open(str(path), map_size=1 << 20, subdir=True, max_dbs=2,
+                    sync=False, metasync=False)
+    pdb = env.open_db(b"payloads", create=True) if payloads is not None else None
+    with env.begin(write=True) as txn:
+        for k, v in rows:
+            txn.put(k, v)
+        if payloads:
+            for pk, pv in payloads:
+                txn.put(pk, pv, db=pdb)
+    env.sync(True)
+    env.close()
+
+
+def _v4_key(net: str) -> bytes:
+    netw = ipaddress.ip_network(net)
+    return struct.pack(">IB", int(netw.network_address), netw.prefixlen)
+
+
+def _v6_key(net: str) -> bytes:
+    netw = ipaddress.ip_network(net)
+    return (int(netw.network_address)).to_bytes(16, "big") + bytes([netw.prefixlen])
+
+
+def _ev_json(comment: str) -> dict:
+    return {"classification_type": "blacklist", "verdict": "malicious",
+            "comment": comment}
+
+
+import ipaddress  # noqa: E402  (T2 帮手用;放段首保持局部性)
+
+
+# ── T1 键库侧(格式 1 对格式 2)────────────────────────────────────────
+
+def _fmt1_row(k: str, seq: int, e) -> tuple[bytes, bytes]:
+    value = json.dumps({"e": e, "k": k}, sort_keys=True,
+                       ensure_ascii=False, separators=(",", ":")).encode()
+    return _strkeys_row(k.encode("utf-8"), seq, value)
+
+
+def test_strkeys_format2_equals_format1(tmp_path):
+    """格式 2 库对格式 1 库:同批证据 → SAME,fmt_a=1 fmt_b=2,
+    templates_b = 不同证据数。"""
+    e0 = {"classification_type": "blacklist", "comment": "x"}
+    e1 = {"verdict": "malicious", "nested": {"list": [1, 2, {"深": "値"}]},
+          "unicode": "例え-than"}
+    rows1 = [_fmt1_row("a.example", 0, e0), _fmt1_row("a.example", 1, e0),
+             _fmt1_row("例え.example", 0, e1)]
+    _make_strkeys_env(tmp_path / "A.lmdb.7", rows1)
+    rows2 = [(_strkeys_row("a.example".encode(), 0, b"")[0], _fmt2_row(0, "a.example")),
+             (_strkeys_row("a.example".encode(), 1, b"")[0], _fmt2_row(0, "a.example")),
+             (_strkeys_row("例え.example".encode(), 0, b"")[0], _fmt2_row(1, "例え.example"))]
+    env = lmdb.open(str(tmp_path / "B.lmdb.7"), map_size=1 << 20,
+                    subdir=True, max_dbs=4, sync=False, metasync=False)
+    tdb = env.open_db(b"templates", create=True)
+    with env.begin(write=True, db=tdb) as txn:
+        txn.put(struct.pack(">I", 0), json.dumps(
+            e0, sort_keys=True, ensure_ascii=False,
+            separators=(",", ":")).encode("utf-8"))
+        txn.put(struct.pack(">I", 1), json.dumps(
+            e1, sort_keys=True, ensure_ascii=False,
+            separators=(",", ":")).encode("utf-8"))
+    with env.begin(write=True) as txn:
+        for k, v in rows2:
+            txn.put(k, v)
+    env.sync(True)
+    env.close()
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                                  str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 0
+    assert payload["strkeys"]["same"] is True
+    assert payload["strkeys"]["fmt_a"] == 1
+    assert payload["strkeys"]["fmt_b"] == 2
+    assert payload["strkeys"]["templates_b"] == 2
+    assert payload["strkeys"]["decode_errors_a"] == 0
+    assert payload["strkeys"]["decode_errors_b"] == 0
+
+
+def test_strkeys_format2_evidence_tamper_is_diff(tmp_path):
+    """B 侧模板里改一个值 → 共用该模板的行全部 value_diff(=3)、退 1。
+    规范键按各自键写(回修评审 P2:曾全写成同一规范键,证据比较被删也
+    会因规范键不同而退 1,钉不住模板内容比较)。"""
+    e0 = {"classification_type": "blacklist", "comment": "x"}
+    names = [f"s{i}.example" for i in range(3)]
+    rows1 = [_fmt1_row(n, 0, e0) for n in names]
+    _make_strkeys_env(tmp_path / "A.lmdb.7", rows1)
+    env = lmdb.open(str(tmp_path / "B.lmdb.7"), map_size=1 << 20,
+                    subdir=True, max_dbs=4, sync=False, metasync=False)
+    tdb = env.open_db(b"templates", create=True)
+    with env.begin(write=True, db=tdb) as txn:
+        txn.put(struct.pack(">I", 0), json.dumps(
+            {"classification_type": "blacklist", "comment": "TAMPERED"},
+            sort_keys=True, ensure_ascii=False,
+            separators=(",", ":")).encode("utf-8"))
+    with env.begin(write=True) as txn:
+        for n, (k, _v) in zip(names, rows1):
+            txn.put(k, _fmt2_row(0, n))
+    env.sync(True)
+    env.close()
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                                  str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 1
+    assert payload["strkeys"]["value_diff"] == 3
+
+
+def test_strkeys_format2_same_bytes_tampered_template_is_diff(tmp_path):
+    """回修评审 P1-1:两侧都是格式 2、行字节完全相同、B 侧模板内容改一个
+    值 → value_diff、退 1(字节捷径只留给格式 1;格式 2 必须解码比模板
+    内容)。变异自证:捷径条件若放宽回「字节相等即过」,本用例红。"""
+    e0 = {"classification_type": "blacklist", "comment": "x"}
+    key, _v = _strkeys_row("d.example".encode("utf-8"), 0, b"")
+    row = _fmt2_row(0, "d.example")     # 两侧行字节完全相同
+    for tag, comment in (("A", "x"), ("B", "TAMPERED")):
+        env = lmdb.open(str(tmp_path / f"{tag}.lmdb.7"), map_size=1 << 20,
+                        subdir=True, max_dbs=4, sync=False, metasync=False)
+        tdb = env.open_db(b"templates", create=True)
+        with env.begin(write=True, db=tdb) as txn:
+            txn.put(struct.pack(">I", 0), json.dumps(
+                {"classification_type": "blacklist", "comment": comment},
+                sort_keys=True, ensure_ascii=False,
+                separators=(",", ":")).encode("utf-8"))
+        with env.begin(write=True) as txn:
+            txn.put(key, row)
+        env.sync(True)
+        env.close()
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                                  str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 1
+    assert payload["strkeys"]["value_diff"] == 1
+    assert payload["strkeys"]["decode_errors_a"] == 0
+    assert payload["strkeys"]["decode_errors_b"] == 0
+
+
+def test_strkeys_format2_template_missing_is_diff_not_crash(tmp_path):
+    """B 侧模板子库缺一条 → 对应行 value_diff、退 1,不抛异常。"""
+    e0 = {"classification_type": "blacklist", "comment": "x"}
+    rows1 = [_fmt1_row("m.example", 0, e0)]
+    _make_strkeys_env(tmp_path / "A.lmdb.7", rows1)
+    env = lmdb.open(str(tmp_path / "B.lmdb.7"), map_size=1 << 20,
+                    subdir=True, max_dbs=4, sync=False, metasync=False)
+    env.open_db(b"templates", create=True)   # 子库存在但空
+    with env.begin(write=True) as txn:
+        for k, _v in rows1:
+            txn.put(k, _fmt2_row(9, "m.example"))
+    env.sync(True)
+    env.close()
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                                  str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 1
+    assert payload["strkeys"]["decode_errors_b"] == 1
+
+
+def test_strkeys_sidecar_display_fields_not_judged(tmp_path):
+    """旁表(真实布局:keys_meta.json / revindex.json 在纪元目录里面,
+    回修评审 P1-2):built_at / raw_sig / value_format / templates 不同
+    不判;.count 字节不同判 DIFF;判定字段不同判 DIFF;两侧都缺 →
+    skipped 不判。"""
+    e0 = {"classification_type": "blacklist", "comment": "x"}
+    rows = [_fmt1_row("c.example", 0, e0)]
+    for tag in ("A", "B"):
+        d = tmp_path / f"{tag}.lmdb.7"
+        _make_strkeys_env(d, rows)
+        (tmp_path / f"{tag}.lmdb.count").write_text("1\n")
+        (d / "keys_meta.json").write_text(json.dumps({
+            "format": 1, "built_at": f"2026-{tag}" if tag == "A" else "2026-X",
+            "raw_sig": tag, "value_format": 1 if tag == "A" else 2,
+            "templates": 0 if tag == "A" else 3, "sources": ["c.example"]}))
+        (d / "revindex.json").write_text(json.dumps(
+            {"built_at": tag, "raw_sig": tag, "rows": 1}))
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                                  str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 0
+    assert payload["strkeys"]["sidecars_same"] is True
+    # 真实布局下的旁表不再 skipped(回修评审 P1-2 的证明)
+    assert payload["strkeys"]["sidecars_skipped"] == []
+    # .count 不同 → DIFF
+    (tmp_path / "B.lmdb.count").write_text("2\n")
+    rc, _ = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                            str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 1
+    # keys_meta.json 判定字段(counts)不同 → DIFF(展示字段不同不判,
+    # 这条钉「判定字段」真的参与判定)
+    (tmp_path / "B.lmdb.count").write_text("1\n")
+    meta = json.loads((tmp_path / "B.lmdb.7" / "keys_meta.json").read_text())
+    meta["total"] = 99
+    (tmp_path / "B.lmdb.7" / "keys_meta.json").write_text(json.dumps(meta))
+    rc, _ = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                            str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 1
+    # 两侧都缺旁表 → skipped,不判
+    import os as _os
+    for tag in ("A", "B"):
+        _os.remove(tmp_path / f"{tag}.lmdb.count")
+        _os.remove(tmp_path / f"{tag}.lmdb.7" / "keys_meta.json")
+        _os.remove(tmp_path / f"{tag}.lmdb.7" / "revindex.json")
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                                  str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 0
+    assert payload["strkeys"]["sidecars_skipped"]
+
+
+def test_strkeys_sidecar_legacy_keys_meta_without_value_format(tmp_path):
+    """旧纪元(b 之前)的 keys_meta 没有 value_format / templates 键:
+    不炸(KeyError),缺 = 格式 1,只在展示字段里记不判(#1866 验收
+    F4 实际撞到的坑:参照侧是起点提交现建,旁表无新键)。"""
+    e0 = {"classification_type": "blacklist", "comment": "x"}
+    rows = [_fmt1_row("c.example", 0, e0)]
+    for tag in ("A", "B"):
+        d = tmp_path / f"{tag}.lmdb.7"
+        _make_strkeys_env(d, rows)
+        (tmp_path / f"{tag}.lmdb.count").write_text("1\n")
+        meta = {"format": 1, "built_at": f"2026-{tag}", "raw_sig": tag,
+                "sources": ["c.example"]}
+        if tag == "B":
+            # 新侧带新键,旧侧不带 → 展示字段不同,不判
+            meta["value_format"] = 2
+            meta["templates"] = 1
+        (d / "keys_meta.json").write_text(json.dumps(meta))
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                                  str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 0
+    assert payload["strkeys"]["sidecars_same"] is True
+
+
+def test_strkeys_sidecar_count_same_file_is_not_compared(tmp_path):
+    """两个纪元同父目录同 base 时 .count 是同一份文件(每 base 一份,
+    回修评审 P1-2 附带):打「同一份文件,未比」,不判 DIFF。"""
+    e0 = {"classification_type": "blacklist", "comment": "x"}
+    rows = [_fmt1_row("c.example", 0, e0)]
+    _make_strkeys_env(tmp_path / "x.lmdb.1", rows)
+    _make_strkeys_env(tmp_path / "x.lmdb.2", rows)
+    (tmp_path / "x.lmdb.count").write_text("1\n")
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "x.lmdb.1"),
+                                  str(tmp_path / "x.lmdb.2"), "--json", ""])
+    assert rc == 0
+    assert payload["strkeys"]["sidecars_same"] is True
+
+
+def test_strkeys_unreadable_is_not_same_as_empty(tmp_path, capsys):
+    """空库与读不出来分得开(ADR 0031 回滚坑):A 空库 + B 三行 0x02 →
+    UNREADABLE B=3 + EMPTY A + 退 1;两侧都空 → SAME 但 EMPTY 都打出来。
+    另:两侧字节相同的未知首字节行 → 也退 1、UNREADABLE A=3/B=3
+    (回修评审 P2:decode_errors 进 same 的条款要有隔离用例,不能只靠
+    only_B 顺带红)。"""
+    _make_strkeys_env(tmp_path / "A.lmdb.7", [], with_index=True)
+    bad = [(struct.pack(">32sBI", b"x", 0, i), b"\x02unknown-format")
+           for i in range(3)]
+    _make_strkeys_env(tmp_path / "B.lmdb.7", bad)
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                                  str(tmp_path / "B.lmdb.7"), "--json", ""])
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "UNREADABLE A=0/B=3" in out
+    assert "EMPTY A" in out
+    assert payload["strkeys"]["decode_errors_b"] == 3
+    # 两侧都空:照旧 SAME,但 EMPTY 必须打出来
+    _make_strkeys_env(tmp_path / "C.lmdb.7", [], with_index=True)
+    rc, _ = _run(tmp_path, ["--strkeys", str(tmp_path / "A.lmdb.7"),
+                            str(tmp_path / "C.lmdb.7"), "--json", ""])
+    out = capsys.readouterr().out
+    assert rc == 0 and "EMPTY A" in out and "EMPTY B" in out
+    # 两侧字节相同的未知首字节行:decode_errors 两侧各 3、退 1
+    _make_strkeys_env(tmp_path / "D.lmdb.7", bad)
+    _make_strkeys_env(tmp_path / "E.lmdb.7", bad)
+    rc, payload = _run(tmp_path, ["--strkeys", str(tmp_path / "D.lmdb.7"),
+                                  str(tmp_path / "E.lmdb.7"), "--json", ""])
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "UNREADABLE A=3/B=3" in out
+    assert payload["strkeys"]["decode_errors_a"] == 3
+    assert payload["strkeys"]["decode_errors_b"] == 3
+
+
+# ── T2 IP 侧(JSON 对二进制)──────────────────────────────────────────
+
+def test_ip_binary_inline_v4_equals_json(tmp_path):
+    """JSON 内联行对二进制内联行(同批记录)→ SAME;A、B 对调也 SAME。"""
+    ev = _ev_json("first")
+    end = 0x090909FF
+    a_rows = [(_v4_key("9.9.9.0/24"), orjson.dumps([end, ev]))]
+    b_rows = [(_v4_key("9.9.9.0/24"), _bin_inline(end, 4, orjson.dumps(ev)))]
+    _raw_ip_env(tmp_path / "a", a_rows)
+    _raw_ip_env(tmp_path / "b", b_rows)
+    rc, payload = _run(tmp_path, ["--v4", str(tmp_path / "a"),
+                                  str(tmp_path / "b"), "--json", ""])
+    assert rc == 0
+    assert payload["v4"]["fmt_a"] == "json"
+    assert payload["v4"]["fmt_b"] == "bin4"
+    rc, _ = _run(tmp_path, ["--v4", str(tmp_path / "b"), str(tmp_path / "a")])
+    assert rc == 0
+
+
+def test_ip_binary_inline_v6_end_over_64bit(tmp_path):
+    """v6 end 超 2^64−1(JSON 侧落成带引号十进制串,产品口径)→ SAME,
+    fmt_b == "bin6"。"""
+    start = int(ipaddress.IPv6Address("2001:db8::"))
+    end = start + (1 << 80)          # 远超 2^64−1
+    ev = _ev_json("six")
+    a_rows = [(_v6_key("2001:db8::/48"), orjson.dumps([str(end), ev]))]
+    b_rows = [(_v6_key("2001:db8::/48"), _bin_inline(end, 6, orjson.dumps(ev)))]
+    _raw_ip_env(tmp_path / "a", a_rows)
+    _raw_ip_env(tmp_path / "b", b_rows)
+    rc, payload = _run(tmp_path, ["--v6", str(tmp_path / "a"),
+                                  str(tmp_path / "b"), "--json", ""])
+    assert rc == 0
+    assert payload["v6"]["fmt_a"] == "json"
+    assert payload["v6"]["fmt_b"] == "bin6"
+
+
+def test_ip_binary_ref_u32_equals_json_ref8(tmp_path):
+    """两侧字典化:A [end, ref8]、B 0x01+end+u32,载荷子库都用 8 字节键
+    → SAME(ref 编号不比,证据相同即同)。"""
+    ev = _ev_json("dup")
+    end = 0x090909FF
+    pay_key = (5).to_bytes(8, "big")
+    a_rows = [(_v4_key("9.9.9.0/24"), orjson.dumps([end, 5]))]
+    b_rows = [(_v4_key("9.9.9.0/24"), _bin_ref(end, 4, 5))]
+    payloads = [(pay_key, orjson.dumps(ev))]
+    _raw_ip_env(tmp_path / "a", a_rows, payloads)
+    _raw_ip_env(tmp_path / "b", b_rows, payloads)
+    rc, payload = _run(tmp_path, ["--v4", str(tmp_path / "a"),
+                                  str(tmp_path / "b"), "--json", ""])
+    assert rc == 0
+    assert payload["v4"]["layout_a"] == "interned"
+    assert payload["v4"]["layout_b"] == "interned"
+
+
+def test_ip_json_fallback_row_in_binary_epoch(tmp_path):
+    """二进制纪元里混一行 JSON 行(超长载荷回落,设计稿 §3.3)→ SAME。
+    回修评审 P2:此前 B 侧两行都是二进制,没走「同一纪元内混格式」
+    这条路;现在 B 侧第二行保留 JSON(任务书 T2 #8)。"""
+    ev = _ev_json("fallback")
+    end = 0x090909FF
+    # fmt 取各侧第一行的格式 → bin 行放最低键位,B 侧末键留 JSON 行
+    a_rows = [(_v4_key("5.6.7.0/24"), orjson.dumps([0x050607FF, _ev_json("json")])),
+              (_v4_key("9.9.9.0/24"), orjson.dumps([end, ev]))]
+    b_rows = [(_v4_key("5.6.7.0/24"), _bin_inline(0x050607FF, 4, orjson.dumps(_ev_json("json")))),
+              (_v4_key("9.9.9.0/24"), orjson.dumps([end, ev]))]
+    _raw_ip_env(tmp_path / "a", a_rows)
+    _raw_ip_env(tmp_path / "b", b_rows)
+    rc, payload = _run(tmp_path, ["--v4", str(tmp_path / "a"),
+                                  str(tmp_path / "b"), "--json", ""])
+    assert rc == 0
+    assert payload["v4"]["fmt_b"] == "bin4"
+
+
+def test_ip_evidence_key_order_is_compared(tmp_path):
+    """B 侧载荷字节里两个键对调(值相同)→ value_diff=1(键序在内,
+    比 orjson.dumps 字节)。"""
+    ev_a = {"classification_type": "blacklist", "verdict": "malicious"}
+    ev_b = {"verdict": "malicious", "classification_type": "blacklist"}
+    end = 0x090909FF
+    a_rows = [(_v4_key("9.9.9.0/24"), orjson.dumps([end, ev_a]))]
+    b_rows = [(_v4_key("9.9.9.0/24"), _bin_inline(end, 4, orjson.dumps(ev_b)))]
+    _raw_ip_env(tmp_path / "a", a_rows)
+    _raw_ip_env(tmp_path / "b", b_rows)
+    rc, payload = _run(tmp_path, ["--v4", str(tmp_path / "a"),
+                                  str(tmp_path / "b"), "--json", ""])
+    assert rc == 1
+    assert payload["v4"]["value_diff"] == 1
+
+
+def test_ip_derivable_tail_restored(tmp_path):
+    """尾部还原:一行 _net=None 不带尾部(按键填规范串)、一行置位带原串
+    1.2.3.4(用原串)→ SAME;解出的证据键序与 A 侧相同(只赋值不重建)。"""
+    derivable = ("_net",)
+    end = 0x090909FF
+    canonical = "9.9.9.0/24"
+    ev_b1 = {"classification_type": "blacklist", "_net": None}
+    ev_a1 = {"classification_type": "blacklist", "_net": canonical}
+    ev_b2 = {"classification_type": "blacklist", "_net": None}
+    tail = struct.pack(">H", 1) + bytes([7]) + b"1.2.3.4"
+    ev_a2 = {"classification_type": "blacklist", "_net": "1.2.3.4"}
+    key = _v4_key("9.9.9.0/24")
+    a_rows = [(key, orjson.dumps([end, ev_a1])),
+              (_v4_key("5.6.7.0/24"), orjson.dumps([0x050607FF, ev_a2]))]
+    b_rows = [(key, _bin_inline(end, 4, orjson.dumps(ev_b1))),
+              (_v4_key("5.6.7.0/24"),
+               _bin_inline(0x050607FF, 4, orjson.dumps(ev_b2), tail=tail))]
+    _raw_ip_env(tmp_path / "a", a_rows)
+    _raw_ip_env(tmp_path / "b", b_rows)
+    s = ed.compare_family(str(tmp_path / "a"), str(tmp_path / "b"), 20,
+                          derivable=derivable)
+    assert s["same"] and s["value_diff"] == 0
+    # 键序:直接解码,断言与 A 侧 orjson.loads 的键序一致
+    env = lmdb.open(str(tmp_path / "a"), readonly=True, lock=False, subdir=True)
+    txn = env.begin()
+    end_a, ev_restored = ed._decode_ip_row(
+        txn, _bin_inline(end, 4, orjson.dumps(ev_b1)), False, None, key,
+        derivable)
+    env.close()
+    assert end_a == end
+    assert ev_restored["_net"] == canonical
+    assert list(ev_restored.keys()) == list(orjson.loads(orjson.dumps(ev_a1)).keys())
+
+
+def test_ip_none_field_of_ordinary_source_untouched(tmp_path):
+    """derivable=()(普通源):证据里本来是 None 的字段解出来还是 None,
+    不被键规范串填掉 → SAME。"""
+    ev = {"classification_type": "blacklist", "reporter": None}
+    end = 0x090909FF
+    key = _v4_key("9.9.9.0/24")
+    a_rows = [(key, orjson.dumps([end, ev]))]
+    b_rows = [(key, _bin_inline(end, 4, orjson.dumps(ev)))]
+    _raw_ip_env(tmp_path / "a", a_rows)
+    _raw_ip_env(tmp_path / "b", b_rows)
+    s = ed.compare_family(str(tmp_path / "a"), str(tmp_path / "b"), 20,
+                          derivable=())
+    assert s["same"]
+    assert ed._decode_ip_row(None, b_rows[0][1], False, None, key, ())[1]["reporter"] is None
+
+
+def test_ip_tail_without_field_names_is_error(tmp_path):
+    """derivable=() 而行里带尾部 → 退 2,输出含 derivable tail(不静默
+    按无尾部解)。"""
+    ev = {"classification_type": "blacklist"}
+    end = 0x090909FF
+    key = _v4_key("9.9.9.0/24")
+    tail = struct.pack(">H", 1) + bytes([7]) + b"1.2.3.4"
+    a_rows = [(key, orjson.dumps([end, ev]))]
+    b_rows = [(key, _bin_inline(end, 4, orjson.dumps(ev), tail=tail))]
+    _raw_ip_env(tmp_path / "a", a_rows)
+    _raw_ip_env(tmp_path / "b", b_rows)
+    rc = ed.main(["--v4", str(tmp_path / "a"), str(tmp_path / "b")])
+    assert rc == 2

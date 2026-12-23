@@ -51,8 +51,8 @@ _TERM_GRACE_S = 30.0
 # 停顿阈值缺省(分钟)。60 的理由:子进程有两段合法的长时间不出声
 # ——①写库之前的收获阶段,多证据源收完整个文件才开始写库,小机上最
 # 大的源光收文件就要好几分钟(_rebuild_child 模块头);②最后一条
-# PROG 之后还有同步落盘、关 env、compact 拷贝(_lmdb.rebuild_lmdb 提交
-# 段),打印 OK 之后还有解释器收尾,大源在小机上都要数分钟。60 分钟
+# PROG 之后还有同步落盘、关 env、按键序重写收尾(#1866 起,_lmdb
+# .rebuild_lmdb 提交段),打印 OK 之后还有解释器收尾,大源在小机上都要数分钟。60 分钟
 # 留足余量,合法重建不会被误杀;真挂死最多白占一个 worker 线程 60 分钟。
 _REBUILD_QUIET_MAX_MIN_DEFAULT = 60.0
 
@@ -124,7 +124,7 @@ class Task:
     received: int = 0
     total: int = 0
     # 提交段阶段心跳(#658):子进程 `STAGE <name>` 行的最后一个阶段名
-    # (drop-pidx/sync/compact/rename)。停顿被杀时随暂存目录状态一起落
+    # (drop-pidx/sync/rewrite/rename;#1866 起 compact 段改叫 rewrite)。停顿被杀时随暂存目录状态一起落
     # 日志,「死在提交段哪一步」不再靠 .cmp 目录在不在反推;诊断面,
     # 不入 to_dict(非前端契约)。
     stage: Optional[str] = None
