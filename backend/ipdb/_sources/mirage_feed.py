@@ -21,8 +21,8 @@ undifferentiated sensor accusation, siberkapan precedent.
 
 Field routing: ``asn``/``country_code`` slots; ``as_org`` → ``as_name``
 (dataplane/dshield precedent: threat feeds carry their ASN-name column into
-the slot; NamingAuthority orders by reliability so iptoasn 0.90 wins where
-present); ``hits`` → ``reporter_count`` (dshield ``attacks_n`` precedent);
+the slot; NamingAuthority orders by reliability so the higher-r source
+wins where several feeds carry the same value); ``hits`` → ``reporter_count`` (dshield ``attacks_n`` precedent);
 ``confidence`` → ``Evidence.confidence`` verbatim 0-100; first_seen/last_seen
 verbatim ISO-Z (decay axis). ``services``/``attack`` (ATT&CK, ICS techniques
 included)/``sensors``/``networks`` ride in ``extra``; ``cves``/``kev`` only

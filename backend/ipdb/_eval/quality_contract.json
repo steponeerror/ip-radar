@@ -19,7 +19,7 @@
     {
       "id": "exclusivity-probe",
       "dimension": "独占率",
-      "metric": "候选 feed 对池实测独占率(稳定 seed 20261018 采样 300,逐字节可复算)",
+      "metric": "候选 feed 对池实测独占率(稳定 seed 20261018,候选 ≤2401 键全量逐点查池、超过抽 2401;§1.7 全量优先,#1886;逐字节可复算)",
       "oracle": {
         "kind": "subprocess",
         "argv": ["-m", "ipdb._eval", "--exclusive", "$FEED_FILE", "--json"]

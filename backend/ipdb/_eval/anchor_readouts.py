@@ -43,7 +43,7 @@ from .._types import _ACCUSING
 from .accusation import is_accusation
 
 CP_LEVEL = 0.95                      # 精确界置信水平(统计约定,非门阈值)
-SCANNER_PROBE_N = 300                # 段成员采样容量帽(exclusive.SAMPLE_N 同量级,lookup ~ms)
+SCANNER_PROBE_N = 300                # 段成员采样容量帽(与 exclusive.SAMPLE_N 已脱钩——那边 2401 + 全量优先,#1886/#1905 评审 P2-1;lookup ~ms)
 SCANNER_PROBE_SEED_NAME = "scanner_ranges"   # per-source stable_seed(probe_ips 同纪律)
 LEAVE_OUT = "scanner_ranges"         # 自报段源名唯一串(corpus 同源同哲学判例;#409 后 corpus 侧改读 self_declared_ranges 声明识别,本表仍按名 leave-out,语义不变)
 
