@@ -31,7 +31,7 @@ ls backend/ipdb/_sources/                        # 全部真实范例
 
 **判据：** 每行一个 IP 或 CIDR（可有 `#` 注释 / `CIDR ; note` 尾注），
 无每行元数据。多数封禁列表即此。
-**范例文件：** 通读 `binarydefense.py`（20 行，最小完整源）；带 auth 头
+**范例文件：** 通读 `hookzof.py`（45 行，最小完整源）；带 auth 头
 `download()` 覆写 + JSON 空数据守卫看 `abuseipdb.py`。
 **覆写面（按需）：** `grep "def " backend/ipdb/_sources/_base.py` 查看
 `parse_raw`（正则提取行）/ `get_insert_data`（非标准存储形状，罕见）/
