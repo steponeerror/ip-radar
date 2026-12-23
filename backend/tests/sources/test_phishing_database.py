@@ -12,6 +12,7 @@ refused, old file byte-untouched) and pinned class attributes. Fixture rows
 are synthetic in the live wire shape (sample 2026-12-19: one URL per line).
 """
 import logging
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -88,7 +89,10 @@ def test_class_attributes():
     assert s.infra_noise_filter is True
     # #1059 契约:单源出版方 publisher 只能写源名自身
     assert s.publisher == "phishing_database"
-    assert s.url.endswith("phishing-links-ACTIVE.txt")
+    assert s.url.endswith(
+        "phishing-links-ACTIVE/phishing-links-ACTIVE1.txt")   # #1894 换址
+    assert s.attribution["url"] == \
+        "https://github.com/Phishing-Database/Phishing.Database"
 
 
 # ── #1281 形状守卫 ────────────────────────────────────────────
@@ -130,7 +134,67 @@ def test_download_sends_default_user_agent(tmp_path, monkeypatch):
     assert (tmp_path / "phishing_database.txt").read_text() == SAMPLE
 
 
-# ── harvest_keys 行三分档 ─────────────────────────────────────
+# ── #1894 换址:逐分片拉取 + 合并去重 ─────────────────────────
+
+def test_download_merges_chunks_and_dedupes(tmp_path, monkeypatch, caplog):
+    """分片 1/2 拉到内容、分片 3 的 404 = 正常终点;跨分片重复行去重,
+    旧文件被合并件原子替换,scratch 清干净,每个分片的行数落 INFO。"""
+    a = "http://a.example.com/x\nhttp://b.example.com/y\n"
+    b = "http://b.example.com/y\nhttp://c.example.com/z\n"   # y 与分片1重复
+
+    def fake(req, timeout=120):
+        url = req.full_url
+        if url.endswith("ACTIVE1.txt"):
+            return _Resp(a.encode())
+        if url.endswith("ACTIVE2.txt"):
+            return _Resp(b.encode())
+        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen", fake)
+    src = PhishingDatabaseSource(data_dir=tmp_path)
+    with caplog.at_level(logging.INFO,
+                         logger="ipdb._sources.phishing_database"):
+        src.download()
+    # 合并序 = 分片序,重复行只留首次出现
+    assert (tmp_path / "phishing_database.txt").read_text() == \
+        a + "http://c.example.com/z\n"
+    assert not list(tmp_path.glob("*.dl*"))       # scratch 清干净
+    counts = {r.message for r in caplog.records if "unique rows" in r.message}
+    assert any("c1: 2 unique rows" in m for m in counts)
+    assert any("c2: 1 unique rows" in m for m in counts)
+
+
+def test_download_first_chunk_404_keeps_old_file(tmp_path, monkeypatch):
+    """1 号分片就 404 = 上游布局又变了:RuntimeError、旧原始件一字不动。"""
+    def fake(req, timeout=120):
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", None,
+                                     None)
+
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen", fake)
+    old = SAMPLE.encode()
+    (tmp_path / "phishing_database.txt").write_bytes(old)
+    with pytest.raises(RuntimeError, match="first chunk 404"):
+        PhishingDatabaseSource(data_dir=tmp_path).download()
+    assert (tmp_path / "phishing_database.txt").read_bytes() == old
+    assert not list(tmp_path.glob("*.dl*"))
+
+
+def test_download_all_chunks_empty_rejected_keeps_old_file(
+        tmp_path, monkeypatch):
+    """分片全空体(上游异常)→ 合并件过不了形状守卫:拒收、旧文件保留。"""
+    monkeypatch.setattr(
+        "ipdb._sources._download.urllib.request.urlopen",
+        lambda req, timeout=120: _Resp(b"\n\n"))
+    old = SAMPLE.encode()
+    (tmp_path / "phishing_database.txt").write_bytes(old)
+    with pytest.raises(RuntimeError, match="no http\\(s\\) URL line"):
+        PhishingDatabaseSource(data_dir=tmp_path).download()
+    assert (tmp_path / "phishing_database.txt").read_bytes() == old
+
+
+# ── harvest_keys 行三分档 ─────────────────────────────────────────
 
 def test_harvest_keys_triage(tmp_path):
     # #1472 评审 P2-5:固定 /tmp 路径并行/多次跑会互踩,改 tmp_path

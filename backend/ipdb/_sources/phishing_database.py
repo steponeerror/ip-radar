@@ -1,21 +1,39 @@
 """Phishing.Database — Source subclass (keyed-only URL feed, one URL per
 line; #1452).
 
-mitchellkrogza / funilrys' community-crowdsourced phishing list (running
-since 2018, repo actively auto-updating — "Update Feeds [skip ci]" commits
-daily, last seen 2026-12-18). This source consumes ONLY the URL face
-``phishing-links-ACTIVE.txt`` (#1431 first wave): the companion
-domains-ACTIVE.txt is not loaded separately — the follow-up measurement
-(2026-12-19, docs-repo dossier) found the domain face overlaps the URL
-file's hosts at 99.8%, so each URL row yields TWO query objects (the
-canonical URL key plus a domain key derived from its host, sharing one
-evidence — urlhaus precedent, 宁少算: the domain key is only derived when
-the URL key is accepted).
+Phishing-Database org's community-crowdsourced phishing list (founded by
+mitchellkrogza / funilrys in 2018; the repo moved orgs on 2026-12-21 —
+#1894). This source consumes ONLY the URL face (#1431 first wave): the
+companion domains face is not loaded separately — the follow-up
+measurement (2026-12-19, docs-repo dossier) found the domain face
+overlaps the URL file's hosts at 99.8%, so each URL row yields TWO query
+objects (the canonical URL key plus a domain key derived from its host,
+sharing one evidence — urlhaus precedent, 宁少算: the domain key is only
+derived when the URL key is accepted).
+
+#1894 换址记录(2026-12-23):上游仓库 2026-12-21 迁到 Phishing-Database
+org 并重构布局,旧单文件 phishing-links-ACTIVE.txt 删除(raw 对跨 org
+迁移不跟 301,旧 URL 直接 404,自 2026-12-21 起零成功下载)。新布局:
+ACTIVE 清单放进目录 ``phishing-links-ACTIVE/``,拆成编号分片
+``phishing-links-ACTIVE1.txt``、``ACTIVE2.txt``…(目录另有
+``.manifest.txt`` 列分片名;上游 README「File Sources」节原文:"The links
+below will direct you to the latest data files for this project." 表内
+还提供 phish.co.za 官方镜像单文件)。本源逐分片顺序拉取到首个 404 为止
+(上限 _MAX_CHUNKS),合并去重后落单个原始件(filename 不变,rebuild 与
+harvest_keys 的单文件契约零改动)。行数对照:旧单文件 2026-12-19 采样
+104,996 行;新分片 2026-12-23 实拉 ACTIVE1 = 60,665 行——差额不是拆到
+别处,是上游 PyFunceble 复测后把下线链接移去 INACTIVE 面(同日
+phishing-links-INACTIVE/ 也有自己的分片),按线 triage 属上游口径变化,
+不挡换址。
 
 License: MIT (README License section, fetched verbatim 2026-12-19;
 corrects #1011's "CC BY 4.0 (unverified)"). MIT requires no attribution,
 so this source has no CSV/STIX attribution entry — the manual appendix
-row carries the provider link.
+row carries the provider link. #1894 换址复核(2026-12-23):GitHub
+license API repos/Phishing-Database/Phishing.Database/license → spdx
+"MIT" 不变,README License 节逐字 "MIT License / Copyright (c) 2018-2025
+Mitchell Krog - @mitchellkrogza / Copyright (c) 2018-2025 Nissar
+Chababy - @funilrys"——org 迁移未带来许可变化。
 
 Line triage (all by the `_keys` normalizers' verdicts, counted into the
 end-of-run summary log, never silently rewritten — #1452 brief):
@@ -44,27 +62,42 @@ see PR body; 补法 documented there).
 import ipaddress
 import itertools
 import logging
+import os
+import urllib.error
 from collections import Counter
 from urllib.parse import urlparse
 
 from .._evidence import Evidence
 from .._keys import normalize_domain, normalize_hash, normalize_url
-from .._source_base import Source
+from .._source_base import DEFAULT_USER_AGENT, Source
+from ._download import download_file, redact_url
+from ._retry import with_retries
+from ._textlines import FileLines
 
 logger = logging.getLogger(__name__)
+
+# #1894 换址(2026-12-23):上游 ACTIVE 清单目录与分片命名(见模块
+# docstring);分片上限防上游异常无限循环(现网只有 ACTIVE1 一个分片,
+# 上游 README 分片是「清单大时拆档」的形态,16 已远超现量)。
+_LINKS_DIR = ("https://raw.githubusercontent.com/Phishing-Database/"
+              "Phishing.Database/master/phishing-links-ACTIVE")
+_MAX_CHUNKS = 16
 
 
 class PhishingDatabaseSource(Source):
     name = "phishing_database"
-    # #1622 数据许可声明;#1651 复核原文(2026-12-21,核对人 = #1651 实现者):
-    # GitHub license API repos/mitchellkrogza/Phishing.Database/license →
-    # "MIT License"(LICENSE 文件 https://github.com/mitchellkrogza/
-    # Phishing.Database/blob/HEAD/LICENSE;#1622 期 README 口径一致)。
+    # #1622 数据许可声明;#1651 复核原文(2026-12-21,核对人 = #1651 实现者);
+    # #1894 换址复核(2026-12-23):GitHub license API repos/Phishing-Database/
+    # Phishing.Database/license → spdx "MIT" 不变(README License 节逐字见
+    # 模块 docstring 换址记录;org 迁移未带来许可变化)。
     data_license = "MIT"
-    attribution = {"name": "Phishing.Database", "url": "https://github.com/mitchellkrogza/Phishing.Database"}
+    attribution = {"name": "Phishing.Database", "url": "https://github.com/Phishing-Database/Phishing.Database"}
     category = "threat"
-    url = ("https://raw.githubusercontent.com/mitchellkrogza/"
-           "Phishing.Database/master/phishing-links-ACTIVE.txt")
+    # #1894:url 指首个分片(声明面:download_host 派生、日志脱敏、源表
+    # 展示都吃它);实际下载在覆写的 download() 里逐分片拉。
+    url = ("https://raw.githubusercontent.com/Phishing-Database/"
+           "Phishing.Database/master/phishing-links-ACTIVE/"
+           "phishing-links-ACTIVE1.txt")
     filename = "phishing_database.txt"
     fields = ("is_malicious",)
     classification_type = "phishing"
@@ -88,6 +121,81 @@ class PhishingDatabaseSource(Source):
     publisher = "phishing_database"
     authoritative_for = ()
     infra_noise_filter = True            # #531 新源显式声明;无 IP 行,实际惰性
+
+    def download(self, token=None) -> None:
+        """#1894(2026-12-23):逐分片拉取 + 合并去重 + 内容守卫 + 原子落地。
+
+        上游 ACTIVE 清单拆成 ``phishing-links-ACTIVE<N>.txt`` 编号分片
+        (见模块 docstring 换址记录)。从 1 号顺序拉到首个 404 为止
+        (上限 _MAX_CHUNKS;404 是 urllib 的确定性 4xx,with_retries 不
+        重试,直接进这里当分片终点)。1 号分片就 404 = 布局又变了,按
+        内容守卫同款契约抛 RuntimeError、旧原始件一字不动。分片间逐行
+        去重(证据索引不去重——test_duplicate_rows_are_separate_evidence
+        钉死——重复行会翻倍计证据;宁少算)。合并件先过 validate_content
+        再 os.replace,旧文件契约与基类 download 一致:任何拒绝都保旧。
+        每个分片的行数记一条 INFO(任务书要求「记每个文件的行数」)。
+        """
+        self._data_dir.mkdir(parents=True, exist_ok=True)
+        merged = self._path.with_name(self._path.name + ".dl")
+        chunks: list[str] = []       # 已落盘分片 scratch 路径
+        try:
+            for i in range(1, _MAX_CHUNKS + 1):
+                chunk_url = f"{_LINKS_DIR}/phishing-links-ACTIVE{i}.txt"
+                scratch = merged.with_name(f"{merged.name}.c{i}")
+                try:
+                    with_retries(
+                        lambda u=chunk_url, s=scratch: download_file(
+                            u, s, token=token, timeout=120,
+                            headers={"User-Agent": DEFAULT_USER_AGENT}),
+                        what=f"{self.name}:chunk{i}", token=token, log=logger)
+                except urllib.error.HTTPError as e:
+                    scratch.unlink(missing_ok=True)
+                    if e.code == 404 and i > 1:
+                        break            # 编号分片耗尽 = 正常收尾
+                    if e.code == 404:
+                        raise RuntimeError(
+                            f"phishing_database: first chunk 404 "
+                            f"({redact_url(chunk_url)}); upstream layout "
+                            "changed again? existing data file kept")
+                    raise
+                chunks.append(str(scratch))
+            if not chunks:
+                raise RuntimeError(
+                    "phishing_database: no chunks downloaded; "
+                    "existing data file kept")
+            seen: set[str] = set()
+            total_rows = 0
+            with open(merged, "w", encoding="utf-8", newline="\n") as out:
+                for c in chunks:
+                    n = 0
+                    with open(c, "r", encoding="utf-8", errors="replace") as f:
+                        for raw in f:
+                            line = raw.strip()
+                            if not line or line in seen:
+                                continue
+                            seen.add(line)
+                            out.write(line + "\n")
+                            n += 1
+                    total_rows += n
+                    logger.info("phishing_database chunk %s: %d unique rows "
+                                "(cumulative %d)", os.path.basename(c), n,
+                                total_rows)
+            lines = FileLines(merged)
+            reason = self.validate_content(lines)
+            if reason is not None:
+                logger.warning(
+                    "content guard rejected download for %s (%d bytes): %s",
+                    self.name, lines.size, reason)
+                raise RuntimeError(
+                    f"{reason} from {redact_url(self.url)}")
+            os.replace(str(merged), str(self._path))
+            logger.info("phishing_database: %d chunk(s) merged, %d unique "
+                        "rows", len(chunks), total_rows)
+        finally:
+            merged.unlink(missing_ok=True)
+            for i in range(1, _MAX_CHUNKS + 1):
+                (self._data_dir / f"{self.filename}.dl.c{i}").unlink(
+                    missing_ok=True)
 
     def validate_content(self, lines: "FileLines") -> str | None:
         """#1281 形状守卫:活体探针 = 至少一行以 http:// 或 https:// 开头
