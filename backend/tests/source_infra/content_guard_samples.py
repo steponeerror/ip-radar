@@ -11,6 +11,7 @@
 
 __main__ 用法:: ``python content_guard_samples.py --freeze``(旧代码上跑)。
 """
+import hashlib
 import importlib
 import json
 import subprocess
@@ -32,6 +33,26 @@ def _mirror_dir() -> Path:
 
 MIRROR_DIR = _mirror_dir()
 EXPECTED_JSON = Path(__file__).with_name("content_guard_expected.json")
+
+
+def mirror_fingerprint() -> str:
+    """镜像指纹(#1920):SOURCE_SPECS 引用的全部镜像文件按文件名排序后
+    对「文件名 + 字节内容」算 sha256,取前 16 个十六进制位。冻结表
+    ``_note.mirror_fingerprint`` 记录「样本表由哪一版镜像生成」;测试侧
+    比对当前指纹,不一致 = 镜像已刷新,冻结表未经当前镜像验证 → 明确
+    skip 并写原因,不许红(2026-12-24 代裁甲)。"""
+    h = hashlib.sha256()
+    for _mod, filename, _shrink in sorted(
+            SOURCE_SPECS.values(), key=lambda s: s[1] or ""):
+        if not filename:
+            continue
+        path = MIRROR_DIR / filename
+        h.update(filename.encode("utf-8"))
+        if path.exists():
+            h.update(path.read_bytes())
+        else:
+            h.update(b"<absent>")
+    return h.hexdigest()[:16]
 
 # (模块名,镜像文件名或 None,是否带缩水守卫读旧文件)。镜像缺件的源
 # (offensive_agency / malwarebazaar / netapi)只有构造样本,覆盖最薄,
@@ -167,10 +188,13 @@ def freeze() -> None:
     table: dict[str, object] = {
         "_note": {
             "frozen_at_commit": sha,
+            "mirror_fingerprint": mirror_fingerprint(),
             "method": ("validate_content called with the whole file "
                        "decoded via utf-8/replace (pre-A3 text signature); "
                        "#old_* suffix = shrink-guard old file placed at "
-                       "self._path; mirror samples need .eval-gate-mirror/"),
+                       "self._path; mirror samples need .eval-gate-mirror/; "
+                       "verdicts compared with digits normalized (#1920: "
+                       "shrink-guard row counts drift on mirror refresh)"),
             "lmdb": "unrelated — pure in-memory guard calls",
         }
     }

@@ -2,7 +2,8 @@
  "_note": {
   "frozen_at_commit": "50058530e",
   "lmdb": "unrelated — pure in-memory guard calls",
-  "method": "validate_content called with the whole file decoded via utf-8/replace (pre-A3 text signature); #old_* suffix = shrink-guard old file placed at self._path; mirror samples need .eval-gate-mirror/"
+  "method": "validate_content called with the whole file decoded via utf-8/replace (pre-A3 text signature); #old_* suffix = shrink-guard old file placed at self._path; mirror samples need .eval-gate-mirror/",
+  "mirror_fingerprint": "a0a59688d9c39a40"
  },
  "aprensec_malware": {
   "blank": "aprensec_malware: payload does not start with the expected CSV header (sha256,sha1,md5,...; likely an error page; existing data file kept)",

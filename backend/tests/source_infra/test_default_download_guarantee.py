@@ -573,11 +573,27 @@ _ALLOWED_DIFFS = {
 }
 
 
+def _normalize_verdict(v: str | None) -> str | None:
+    """#1920(代裁甲):缩水守卫的判词里嵌着从镜像件量出来的行数
+    ("2352 rows is less than half the existing 5675 rows"),镜像一刷新
+    行数必变。期望值不记行数——比对前把判词里的数字串归一成 "#",
+    样本表内容本身由 ``_note.mirror_fingerprint`` 钉住(指纹变了整表
+    skip,见下),行数漂移不再制造假红。"""
+    if v is None:
+        return None
+    import re
+    return re.sub(r"\d+", "#", v)
+
+
 @pytest.mark.parametrize("src_name", sorted(_CG_SOURCE_SPECS))
 def test_content_guard_sample_table(tmp_path, src_name):
     """F4:冻结期望表(content_guard_expected.json,旧代码口径生成)与
     新代码(行序列口径)复算逐格比对;差异格必须恰为上表 13 格(D1/D2),
-    其余任何一格变了都是 bug(任务书 §3.7、§10 第 3 条)。"""
+    其余任何一格变了都是 bug(任务书 §3.7、§10 第 3 条)。
+
+    #1920(代裁甲):冻结表 ``_note.mirror_fingerprint`` 记录样本表由
+    哪一版镜像生成;当前镜像指纹不一致 = 冻结表未经当前镜像验证,
+    明确 skip 并写原因(镜像派生样本与行数都会变),不许红。"""
     import json
     import tempfile
     from pathlib import Path
@@ -585,6 +601,15 @@ def test_content_guard_sample_table(tmp_path, src_name):
     from ipdb._sources._textlines import FileLines
 
     expected = json.loads(_cg.EXPECTED_JSON.read_text(encoding="utf-8"))
+    frozen_fp = expected.get("_note", {}).get("mirror_fingerprint")
+    current_fp = _cg.mirror_fingerprint()
+    if frozen_fp != current_fp:
+        pytest.skip(
+            f"mirror refreshed since sample table was frozen: "
+            f"frozen={frozen_fp!r} current={current_fp!r} — mirror-derived "
+            f"samples and verdict row counts are stale; re-verify the "
+            f"table against the current mirror and update "
+            f"_note.mirror_fingerprint (#1920)")
     cls = _sample_source_cls(_cg.SOURCE_SPECS[src_name][0])
     samples = _cg.build_samples()[src_name]
     diffs = {}
@@ -602,7 +627,7 @@ def test_content_guard_sample_table(tmp_path, src_name):
             else:
                 src._path.write_bytes(old)
             got = src.validate_content(FileLines(new))
-        if got != exp:
+        if _normalize_verdict(got) != _normalize_verdict(exp):
             diffs[(src_name, s_name)] = (exp, got)
     unexpected = {k: v for k, v in diffs.items() if k not in _ALLOWED_DIFFS}
     assert not unexpected, f"undeclared guard verdict diffs: {unexpected}"
