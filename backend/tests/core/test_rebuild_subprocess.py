@@ -930,7 +930,8 @@ def _wait_ledger_rows(task_id, timeout=10):
 def test_stall_failure_writes_ledger_row(tmp_path, monkeypatch):
     """停顿线杀掉(无异常对象):failed 终态要进失败账一行——stage=rebuild
     (2026-10-17 车道全线构建码)、exc_type 空(该路手里没有异常对象)、
-    category=memory(文字规则认「重建停顿」,本批钉死这一稳定面)、
+    category=timeout(#1987:文字规则认「重建停顿」,修前归 memory、
+    慢而合法被杀 ≠ 内存问题,本批钉死这一稳定面)、
     error_tail 截 200 字内。若 _settle 不写账或车道失败面改掉终态码,
     本用例红。"""
     monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
@@ -949,7 +950,7 @@ def test_stall_failure_writes_ledger_row(tmp_path, monkeypatch):
         assert _wait_terminal(mgr, task, timeout=30) == "failed"
         [row] = _wait_ledger_rows(task.id)
         assert row[0] == "greensnow" and row[1] == "rebuild"
-        assert row[2] == "memory"          # 「重建停顿」文字规则 → memory
+        assert row[2] == "timeout"         # #1987:「重建停顿」文字规则 → timeout(修前 memory)
         assert row[3] is None              # 停顿路没有异常对象
         assert 0 < len(row[4]) <= 200
         assert "停顿" in row[4]

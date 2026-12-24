@@ -4,7 +4,11 @@
 # Advance note 1eac59de → bf9f6b089 (#1759: 失败车道 mB 重排,spec 拆步 + FailedVisibleWhileStaged;
 # 中间 #1628/#1564/#1728 hunk 经 docs/reports/2026-12-20-batch-1200/facts-1759-tlc.md 逐 hunk 核过,模型仍忠实)。
 # Advance note bf9f6b089 → eb799b2f (#1759 评审回修:只改 _tasks.py 注释与 CHANGELOG / SKILL.md 措辞,代码零变化,模型仍忠实)。
-eb799b2fc31ff84826a38b1e38720da7282cb0a1
-backend/ipdb/_tasks.py 9bf5f217b67cb2d8d97864e9918cb6c6ef2c85f1
+# Advance note eb799b2f → 1221653f06c4730b582723a7ad03376f51b9cc44 (#1987:只改 _rebuild_via_subprocess 的 stdout 行解析(STAGE 收三词形状)、
+# 停顿 kill 多一行留痕日志与 _sources._lmdb 新增 heartbeat_stage——全部是模型未覆盖的
+# subprocess wiring / 日志面,建模动作与锁边界零变化;check.sh --all 9 不变量 PASS +
+# repro_findings 6/6 OK 后推进)。
+1221653f06c4730b582723a7ad03376f51b9cc44
+backend/ipdb/_tasks.py 410f1485c0dc070e4f79e84a4fccda41b4f720e4
 backend/ipdb/_task_state.py b9f92e8ca36bc42dfda199dfee9eb5e2e56ca442
 backend/ipdb/_memory_valve.py 35dc31aa3ae3db1561e7fc11c0f623767da0be6a

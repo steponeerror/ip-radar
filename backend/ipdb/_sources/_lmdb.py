@@ -49,6 +49,7 @@ import shutil
 import stat
 import struct
 import threading
+import time
 import weakref
 from pathlib import Path
 from typing import Any, Callable, Iterator, Protocol
@@ -1815,6 +1816,41 @@ def set_stage_sink(cb: "Callable[[str], None] | None",
     prev = _STAGE_SINK
     _STAGE_SINK = cb
     return prev
+
+
+# #1987(2026-12-25):重建子进程里 stage_keys(分桶 / 排序 / 反查索引)
+# 与 archive_source_keys(apply_round 分组循环)两段长循环全程零 stdout,
+# 生产(2 核机械盘 + BE7/nice10 降档)实测整段超 60 分钟,被父进程静默
+# 线(_rebuild_via_subprocess,IP_RADAR_REBUILD_QUIET_MAX_MIN 缺省 60
+# 分钟)当卡死杀掉——facts-1987:smet_nrd ×6 + codelake_hashes ×3,九
+# 次中止没有一次是真挂死。给两段循环共用的时间节流心跳:任何一行
+# stdout 都会重置父进程静默计时,行文沿用 STAGE 契约(payload =
+# 「<阶段名> <累计行数>」,子进程印出即 `STAGE keys-spill 123`;父进程
+# STAGE 分支收三词形状,阶段名落 task.stage)。节流 30 秒防高频灌管道
+# (同 _PROG_INTERVAL_S 防 PROG 淹管道的理由;#1987 任务书:缺省
+# ≥30 秒一行)。sink 为 None(父进程车道 / pool worker)= 纯 no-op,
+# 不污染 stdout。
+_STAGE_HEARTBEAT_INTERVAL_S = 30.0
+_LAST_STAGE_HEARTBEAT = 0.0
+
+
+def heartbeat_stage(name: str, rows: int, *,
+                    interval_s: "float | None" = None) -> None:
+    """#1987:重建静默长段的时间节流心跳——缺省 ≥30 秒至多一行,经
+    set_stage_sink 注册的出口发 STAGE 行;无 sink = no-op。
+    interval_s 是只给测试用的参数缝(缺省 None = 模块常量 30 秒;先例
+    #1865 stage_keys 的 sort_key 缝:不走 setattr,私名补丁计数闸只许
+    降不许升)。"""
+    if _STAGE_SINK is None:
+        return
+    global _LAST_STAGE_HEARTBEAT
+    now = time.monotonic()
+    if now - _LAST_STAGE_HEARTBEAT < (interval_s
+                                      if interval_s is not None
+                                      else _STAGE_HEARTBEAT_INTERVAL_S):
+        return
+    _LAST_STAGE_HEARTBEAT = now
+    _STAGE_SINK(f"{name} {rows}")
 
 
 # 逐腿耗时账(#901):_commit_lane 落 committed 行时把 (build_s, commit_s)

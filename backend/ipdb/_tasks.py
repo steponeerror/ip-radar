@@ -1413,6 +1413,7 @@ class UpdateManager:
         reader_error: BaseException | None = None  # 读线程递回的异常(必须改 1)
         quiet_max_s = _rebuild_quiet_max_s()
         last_output = time.monotonic()      # 停顿线基线 = 车道起点
+        last_output_line: str | None = None   # #1987:kill 留痕
         try:
             try:
                 while True:
@@ -1440,12 +1441,17 @@ class UpdateManager:
                     if line is None:
                         break               # stdout EOF:子进程退出中
                     last_output = time.monotonic()
+                    last_output_line = line.rstrip()   # #1987:kill 留痕用
                     parts = line.split()
-                    if len(parts) == 2 and parts[0] == "STAGE":
+                    if len(parts) in (2, 3) and parts[0] == "STAGE":
                         # C(#658):提交段阶段心跳。停顿计时已被上方任意行
                         # 重置;这里把阶段名落任务记录 + 容器日志("死在
-                        # sync 还是 compact"从事后反推变成当场可查)。与
-                        # PROG(len 3)和 OK(len 2 但首词不同)不冲突。
+                        # sync 还是 compact"从事后反推变成当场可查)。#1987:
+                        # 重建静默长段(keys-spill / keys-sort / rev-harvest
+                        # / archive)的时间节流心跳也走同一形状,第三词是
+                        # 累计行数(三词形状同样落阶段名;行数不进
+                        # task.stage)。与 PROG(len 3 但首词不同)和
+                        # OK(len 2 但首词不同)不冲突。
                         task.stage = parts[1]
                         logger.info("rebuild %s: stage %s",
                                     task.source_name, parts[1])
@@ -1543,6 +1549,13 @@ class UpdateManager:
                      f"重建停顿:最后一条输出在 {quiet / 60.0:.0f} 分钟前")
             logger.warning("rebuild subprocess stalled for %s: %s",
                            task.source_name, error)
+            # #1987:kill 留痕一行(阶段 / 最后一条输出原文 / 静默秒数)
+            # ——「死在哪一段」从事后 rebuild-log elapsed_s 反推变成当场
+            # 可查;facts-1987 九次中止全部反推自账本三元组。
+            logger.warning(
+                "rebuild subprocess stalled for %s: stage=%s "
+                "last_output=%r quiet=%.0fs",
+                task.source_name, task.stage, last_output_line, quiet)
             # #1759:证据先行(落账+转发)→ 清暂存 → 终态写(mB):
             # 终态事件(_set_state 内 emit + 唤醒等待者)对外可见之前清扫
             # 已经跑过(清扫失败只留日志,不挡终态);原顺序(failed 先写、

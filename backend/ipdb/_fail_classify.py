@@ -60,6 +60,10 @@ _LOCAL_GUARD_RE = re.compile(
     # 基类 _reject_html 的「HTML error page」及各源「… error page」拒收。
     r"|error page"
     r"|\bhtml\b"
+    # #1988(2026-12-25,review-1986 P2-5):OTX / ransomware_live 新
+    # RuntimeError 文案(#1965 同类:认不出会落 other,撑大 other 占比)。
+    r"|\bpayload lacks\b"
+    r"|\bnot a valid payload\b"
     # x4bnet_vpn / spamhaus / gaoyifan 的 v6 路空体;second_edge 空载荷。
     r"|empty v6 sibling"
     r"|empty payload"
@@ -101,7 +105,11 @@ def classify_failure(stage: str, exc_type: Optional[str],
             return "http_status", "http_4xx"
         if 500 <= status < 600:
             return "http_status", "http_5xx"
-    if "timed out" in low or "timeout" in low or exc in _TIMEOUT_EXCS:
+    # #1987:「重建停顿」= 子进程停顿线杀,超过静默阈值的语义(慢而
+    # 合法,facts-1987:九次中止无一真卡死),修前归 memory 假冒内存
+    # 问题;归 timeout 不新增类别、七类闭集不变。
+    if ("timed out" in low or "timeout" in low or "重建停顿" in text
+            or exc in _TIMEOUT_EXCS):
         return "timeout", None
     if ("urlopen error" in low or "connection" in low
             # #1714 裁④:「truncated download: … got N of M bytes」= 截断
@@ -115,11 +123,11 @@ def classify_failure(stage: str, exc_type: Optional[str],
     if (exc in _DISK_EXCS and any(t.lower() in low for t in _DISK_TEXTS)) \
             or exc == "MapFullError":
         return "disk", None
-    # 内存:建库守卫 RebuildAborted(可用内存 <8%);子进程车道停顿线杀
-    # (错误文字「重建停顿」)。内存阀门本身只推迟不失败,不入此类
-    # (design §3.3 说明一)。与磁盘同批排在 parse 之前,守卫词汇不许
-    # 抢走这两类的既有归类。
-    if exc == "RebuildAborted" or "重建停顿" in text:
+    # 内存:建库守卫 RebuildAborted(可用内存 <8%)。内存阀门本身只推迟
+    # 不失败,不入此类(design §3.3 说明一)。与磁盘同批排在 parse 之前,
+    # 守卫词汇不许抢走这两类的既有归类。(#1987:「重建停顿」已改归
+    # timeout——慢而合法被杀不是内存问题。)
+    if exc == "RebuildAborted":
         return "memory", None
     # 解析/格式漂移:内容检查拒收、零记录守卫、表头列形词命中;
     # #1714 裁④补数量下限拒收(生产 rir_org 2026-12-07 真实语料);
