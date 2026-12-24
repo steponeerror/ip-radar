@@ -1174,6 +1174,7 @@ def test_scan_rearms_seed_thread_when_retention_behind(tmp_path, monkeypatch):
     """#1989:扫描尾算 catchup_candidates,落后源进名单并重拉播种线程;
     无落后源不起线程(修前分支不存在)。"""
     import ipdb._hashretention as hr
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))  # 纪元等式读 default_root
     src = _CatchupSrc("behindsrc", tmp_path)
     _plant_keys_ptr(src, 3, time.time() - 7200)      # 落后 2 小时
     _plant_meta(tmp_path)                            # 留档无记录
@@ -1199,12 +1200,16 @@ def test_scan_rearms_seed_thread_when_retention_behind(tmp_path, monkeypatch):
 def test_scan_skips_sources_with_rebuild_in_flight(tmp_path, monkeypatch):
     """#1989:该源有在途重建任务 → 不进补播名单(子进程提交后自己会归档)。"""
     import ipdb._hashretention as hr
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     src = _CatchupSrc("busy", tmp_path)
     _plant_keys_ptr(src, 2, time.time() - 7200)
     _plant_meta(tmp_path)
     sch, mgr = _make_scheduler([src])
     sch._last_task["busy"] = "t0"
     mgr._states["t0"] = "running"
+    # 基线 = 当前 mtime:_reconcile 才不会把「文件被重写」误判成任务完成而
+    # pop 掉 _last_task(生产上基线在入队时记,running 任务不会被 pop)
+    sch._baseline_mtime["busy"] = sch._read_mtime(src)
     calls = []
     monkeypatch.setattr(hr, "start_seed_background",
                         lambda **kw: calls.append(kw) or None)
