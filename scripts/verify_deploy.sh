@@ -10,7 +10,9 @@
 #     --resolve  不走公网/Cloudflare,curl 加 --resolve <域名>:443:127.0.0.1 -k
 #                直打本机 Caddy(AGENTS 口径;证书自签故 -k)
 #     <域名>    站点域名(如 ipradar.huxiao0207.dpdns.org)
-#     <期望sha> 本次部署镜像的 commit 短 sha(与 /api/version 的 current 尾段 -g<sha> 对)
+#     <期望sha> 本次部署镜像的 commit sha(与 /api/version 的 current 尾段 -g<sha>
+#               做双向前缀比对:#1947 起给 8 位、9 位、40 位都行,取较短长度比前缀;
+#               #1949 回修:长度须为 7–40 位十六进制,否则按用法错退 2,空串不再假绿)
 #     [容器名]  缺省 ip-lookup-tool-ipradar-1(可用环境变量 IPRADAR_CONTAINER 覆盖)
 #
 # 启动等待:容器 up -d 后启动播种约 2–3 分钟,health 从 starting 转 healthy、
@@ -22,7 +24,7 @@
 #   1. compose 标签列出两个配置文件(base + override;只有一个 = override 没加载,正是事故面;
 #      标签按逗号分隔,2026-12-23 生产实读:两值逗号拼接;冒号兼容仅作兜底)
 #   2. 容器内 IP_RADAR_API_JWT_SECRET 计数 = 1(只数不读值)
-#   3. /api/version 的 current 尾段 sha 等于传入期望
+#   3. /api/version 的 current 尾段 sha 与传入期望双向前缀比对(7–40 位十六进制均可,长度不符退 2)
 #   4. GET /api/lookup/1.1.1.1 带 x-ipradar-client: web + Authorization: Bearer deploy-verify
 #      回 401(junk key 解不开 = 鉴权门正常;#1897 回修:/api/keys 根本不是路由,旧判法恒空。
 #      503 = api_key_dep admin_disabled = API key 功能被关 = 红)
@@ -38,10 +40,16 @@ else
   CURL_EXTRA=()
 fi
 if [ $# -lt 2 ]; then
-  echo "用法: verify_deploy.sh [--resolve] <域名> <期望sha> [容器名]" >&2
+  echo "用法: verify_deploy.sh [--resolve] <域名> <期望sha(7–40位十六进制)> [容器名]" >&2
   exit 2
 fi
 DOMAIN="$1"; EXPECTED_SHA="$2"; CONTAINER="${3:-${IPRADAR_CONTAINER:-ip-lookup-tool-ipradar-1}}"
+# #1949 回修 P2-1:期望 sha 有长度下限——空串在旧/新比对算法里都等于无条件 PASS(假绿),
+# 1–6 位同样危险;下限取 7 是因为测试夹具真值 SHA="abc1234" 是 7 位,生产实况 8 位
+if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+  echo "用法: verify_deploy.sh [--resolve] <域名> <期望sha(7–40位十六进制)> [容器名]" >&2
+  exit 2
+fi
 FAILS=0
 WAIT_MAX="${IPRADAR_VERIFY_WAIT_SEC:-240}"
 WAIT_STEP="${IPRADAR_VERIFY_WAIT_STEP:-10}"
@@ -88,15 +96,19 @@ count="$(docker exec "$CONTAINER" sh -c 'env | grep -c "^IP_RADAR_API_JWT_SECRET
 if [ "$count" = "1" ]; then got=OK; else got="计数=$count"; fi
 check "jwt-secret-present" "容器内 IP_RADAR_API_JWT_SECRET 计数 = 1" "$got"
 
-# 3. /api/version 的 current 尾段 -g<sha> 等于期望
+# 3. /api/version 的 current 尾段 -g<sha> 与期望做双向前缀比对(#1947:期望
+#    sha 给 8 位、9 位、40 位都行——取两者较短长度比前缀;旧判法只认单向
+#    前缀(实况以期望开头),传 9 位期望会误报 FAIL,2026-12-24 部署实测踩过;
+#    #1949 回修:期望须 7–40 位十六进制,否则已在参数检查退 2)
 current="$(probe_curl -fsS --max-time 20 "https://$DOMAIN/api/version" 2>/dev/null | grep -o '"current":"[^"]*"' | head -1 | sed 's/"current":"//;s/"$//' || echo "")"
 got_sha="${current##*-g}"
-if [ -n "$current" ] && [ -n "$got_sha" ] && case "$got_sha" in "$EXPECTED_SHA"*) true ;; *) false ;; esac; then
+cmp_len=$(( ${#got_sha} < ${#EXPECTED_SHA} ? ${#got_sha} : ${#EXPECTED_SHA} ))
+if [ -n "$current" ] && [ -n "$got_sha" ] && [ "${got_sha:0:cmp_len}" = "${EXPECTED_SHA:0:cmp_len}" ]; then
   got=OK
 else
   got="current=$current,期望 sha=$EXPECTED_SHA"
 fi
-check "version-sha" "/api/version sha = $EXPECTED_SHA" "$got"
+check "version-sha" "/api/version sha 与期望 sha 前缀一致(期望=$EXPECTED_SHA)" "$got"
 
 # 4. 鉴权门探针:junk Bearer key 打 /api/lookup/1.1.1.1,密钥在 = 401;
 #    503 = API key 功能被关(#1892 红线面,api_key_dep admin_disabled)

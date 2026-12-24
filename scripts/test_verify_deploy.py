@@ -86,7 +86,7 @@ def make_env(tmp_path, monkeypatch):
         "wait_step": "10",
     }
 
-    def run(*extra: str) -> subprocess.CompletedProcess:
+    def run(*extra: str, sha: str = SHA) -> subprocess.CompletedProcess:
         seq_file = tmp_path / "health-seq"
         seq_file.write_text("0")
         e = dict(os.environ)
@@ -97,7 +97,7 @@ def make_env(tmp_path, monkeypatch):
                  STUB_HEALTH_SEQ=settings["health_seq"], STUB_SEQ_FILE=str(seq_file),
                  IPRADAR_VERIFY_WAIT_SEC=settings["wait_sec"],
                  IPRADAR_VERIFY_WAIT_STEP=settings["wait_step"])
-        return subprocess.run(["/bin/bash", str(SCRIPT), *extra, DOMAIN, SHA],
+        return subprocess.run(["/bin/bash", str(SCRIPT), *extra, DOMAIN, sha],
                               capture_output=True, text=True, timeout=60, env=e)
 
     def configure(**kw) -> None:
@@ -200,6 +200,66 @@ def test_version_sha_mismatch_fails(make_env):
     r = run()
     assert r.returncode == 1
     assert "FAIL version-sha" in r.stdout
+
+
+# #1947:version-sha 比对改双向前缀——期望 sha 给 8 位、9 位、40 位都行,取较短长度比前缀
+def test_version_sha_8digit_expected_passes(make_env):
+    run, cfg = make_env
+    cfg(version=f"v2.1.0-999-g{SHA}")
+    r = run(sha="abc12345")  # 8 位期望,真值是 7 位,current 尾段为其前缀
+    assert r.returncode == 0
+    assert "PASS version-sha" in r.stdout
+
+
+def test_version_sha_9digit_expected_passes(make_env):
+    run, cfg = make_env
+    cfg(version=f"v2.1.0-999-g{SHA}")
+    r = run(sha="abc123456")  # 9 位期望(2026-12-24 部署实测踩过:误报 FAIL)
+    assert r.returncode == 0
+    assert "PASS version-sha" in r.stdout
+
+
+def test_version_sha_9digit_mismatch_fails(make_env):
+    run, cfg = make_env
+    cfg(version="v2.1.0-999-gdeadbeef")
+    r = run(sha="abc123456")  # 9 位期望,前缀对不上要红
+    assert r.returncode == 1
+    assert "FAIL version-sha" in r.stdout
+
+
+# #1949 回修 P2-1:期望 sha 有长度下限——空串 / 1–6 位一律 usage 退 2(旧代码放行,空串等于假绿)
+def test_version_sha_empty_expected_usage_exit_2(make_env):
+    run, _ = make_env
+    r = run(sha="")
+    assert r.returncode == 2
+    assert "用法" in r.stderr
+
+
+def test_version_sha_6digit_expected_usage_exit_2(make_env):
+    run, _ = make_env
+    r = run(sha="abc123")
+    assert r.returncode == 2
+    assert "用法" in r.stderr
+
+
+def test_version_sha_40digit_expected_passes(make_env):
+    """#1949 回修 P3-2:40 位期望过(头注释 / usage / CHANGELOG 都宣称 40 位可用,要有钉子)。"""
+    run, cfg = make_env
+    full = SHA + "0" * 33  # 补到 40 位十六进制
+    assert len(full) == 40
+    cfg(version=f"v2.1.0-999-g{SHA}")
+    r = run(sha=full)
+    assert r.returncode == 0
+    assert "PASS version-sha" in r.stdout
+
+
+def test_version_sha_expected_shorter_than_actual_passes(make_env):
+    """#1949 回修 P3-2:「期望比实况短」旧方向也要过的钉子。"""
+    run, cfg = make_env
+    cfg(version=f"v2.1.0-999-g{SHA}def")  # 实况 10 位,期望 7 位,取较短 7 位比前缀
+    r = run()
+    assert r.returncode == 0
+    assert "PASS version-sha" in r.stdout
 
 
 def test_traceback_nonzero_fails(make_env):
