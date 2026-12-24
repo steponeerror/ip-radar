@@ -86,7 +86,7 @@ def make_env(tmp_path, monkeypatch):
         "wait_step": "10",
     }
 
-    def run(*extra: str) -> subprocess.CompletedProcess:
+    def run(*extra: str, sha: str = SHA) -> subprocess.CompletedProcess:
         seq_file = tmp_path / "health-seq"
         seq_file.write_text("0")
         e = dict(os.environ)
@@ -97,7 +97,7 @@ def make_env(tmp_path, monkeypatch):
                  STUB_HEALTH_SEQ=settings["health_seq"], STUB_SEQ_FILE=str(seq_file),
                  IPRADAR_VERIFY_WAIT_SEC=settings["wait_sec"],
                  IPRADAR_VERIFY_WAIT_STEP=settings["wait_step"])
-        return subprocess.run(["/bin/bash", str(SCRIPT), *extra, DOMAIN, SHA],
+        return subprocess.run(["/bin/bash", str(SCRIPT), *extra, DOMAIN, sha],
                               capture_output=True, text=True, timeout=60, env=e)
 
     def configure(**kw) -> None:
@@ -198,6 +198,31 @@ def test_version_sha_mismatch_fails(make_env):
     run, cfg = make_env
     cfg(version="v2.1.0-999-gdeadbee")
     r = run()
+    assert r.returncode == 1
+    assert "FAIL version-sha" in r.stdout
+
+
+# #1947:version-sha 比对改双向前缀——期望 sha 给 8 位、9 位、40 位都行,取较短长度比前缀
+def test_version_sha_8digit_expected_passes(make_env):
+    run, cfg = make_env
+    cfg(version=f"v2.1.0-999-g{SHA}")
+    r = run(sha="abc12345")  # 8 位期望,真值是 7 位,current 尾段为其前缀
+    assert r.returncode == 0
+    assert "PASS version-sha" in r.stdout
+
+
+def test_version_sha_9digit_expected_passes(make_env):
+    run, cfg = make_env
+    cfg(version=f"v2.1.0-999-g{SHA}")
+    r = run(sha="abc123456")  # 9 位期望(2026-12-24 部署实测踩过:误报 FAIL)
+    assert r.returncode == 0
+    assert "PASS version-sha" in r.stdout
+
+
+def test_version_sha_9digit_mismatch_fails(make_env):
+    run, cfg = make_env
+    cfg(version="v2.1.0-999-gdeadbeef")
+    r = run(sha="abc123456")  # 9 位期望,前缀对不上要红
     assert r.returncode == 1
     assert "FAIL version-sha" in r.stdout
 
