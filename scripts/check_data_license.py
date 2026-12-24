@@ -92,8 +92,28 @@ def source_classes(path: Path):
             yield node.name, attrs
 
 
+# 声明文件扩展名清单:与 backend/ipdb/_declarations.py 的 DECL_SUFFIXES
+# 同一份口径(#1917:.yml 此前被静默跳过)。本脚本刻意不 import ipdb
+# (import 会建注册表),一致性由对拍测试钉住。
+DECL_SUFFIXES = (".yaml", ".yml")
+# P1-2(评审 r2,方案 b):本脚本只查仓内声明目录,仓内只收 .yaml
+# (与加载器仓内半边的 REPO_DECL_SUFFIXES 同口径);仓内遇 .yml 显式
+# 报错提示改名,不静默跳过。`.yml` 只对数据目录开放。
+REPO_DECL_SUFFIXES = (".yaml",)
+
+
+def _declaration_files(d: Path,
+                       suffixes: tuple[str, ...] = DECL_SUFFIXES
+                       ) -> list[Path]:
+    """声明目录里的声明文件清单(与加载器 _scan_dir 同口径:按文件名
+    字典序、扩展名大小写不敏感;#1917 起 .yml 也算)。"""
+    return [p for p in sorted(d.iterdir(), key=lambda p: p.name)
+            if p.is_file() and p.suffix.lower() in suffixes]
+
+
 def check_declarations(declarations_dir: Path) -> list[str]:
-    """仓内声明目录 sources.d/*.yaml 的许可与署名检查(#1796):data_license
+    """仓内声明目录 sources.d/ 声明文件(*.yaml;仓内 .yml 报错提示改名,
+#1917/P1-2b)的许可与署名检查(#1796):data_license
     必须在 ALLOWED_LICENSES 闭集内,attribution 必须含非空 name 与 url。
     失败文案沿用 Python 侧格式,路径换成 YAML 的。目录不存在 = 空集
     (本票合入时仓里没有 YAML,结果不变)。闭集仍是本脚本这一份
@@ -102,7 +122,14 @@ def check_declarations(declarations_dir: Path) -> list[str]:
     errors: list[str] = []
     if not declarations_dir.is_dir():
         return errors
-    for path in sorted(declarations_dir.glob("*.yaml")):
+    # P1-2b:仓内 .yml 显式报错(与加载器仓内半边的改名错误同口径),
+    # 不静默跳过。
+    for path in _declaration_files(declarations_dir,
+                                   tuple(s for s in DECL_SUFFIXES
+                                         if s not in REPO_DECL_SUFFIXES)):
+        errors.append(f"{path}: 声明文件要用 .yaml 后缀(仓内目录不收 "
+                      ".yml,请改名;.yml 只对数据目录开放)")
+    for path in _declaration_files(declarations_dir, REPO_DECL_SUFFIXES):
         try:
             doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         except yaml.YAMLError as e:
@@ -171,8 +198,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     errors = check(sources_dir)
     decl_dir = sources_dir.parent / "sources.d"
-    decl_count = (len(list(decl_dir.glob("*.yaml")))
-                  if decl_dir.is_dir() else 0)   # #1796:绿尾行报声明文件份数
+    decl_count = (len(_declaration_files(decl_dir))
+                  if decl_dir.is_dir() else 0)   # #1796:绿尾行报声明文件份数(#1917 起 .yml 也计)
     if errors:
         print(f"data license gate: {len(errors)} 缺陷")
         for e in errors:
