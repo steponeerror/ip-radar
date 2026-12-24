@@ -37,7 +37,7 @@ from ._base import DEFAULT_USER_AGENT
 from .._evidence import Evidence
 from ._download import CancelToken, CancelledError, atomic_write_bytes
 # #497 第一张:重试判据与退避共享件(原 _fetch 独立循环并进 #491 那套)。
-from ._retry import with_retries
+from ._retry import sleep_backoff, with_retries
 
 logger = logging.getLogger(__name__)
 
@@ -236,6 +236,15 @@ class OtxSource(Source):
         # indicator -> {(ctype, protocol, modified)}
         collected: dict[str, set[tuple[str, str, str]]] = {}
         first = True
+        # #1982 翻页尽头判定状态(口径照同族 otx_subscribed,#1627/#1683
+        # 先例;上游证据 docs 仓 reports/2026-12-25-batch-night/
+        # facts-otx-stream-end.md §3:官方 SDK 只认 next 断链):尽头 =
+        # 页内 next 为 null;next 在而 results 空、或 results 键缺席 =
+        # 坏页(退避 8s 重试一次,仍坏走整体失败契约);count/next 缺席
+        # 的老形状降级为「连续两个空页才算尽头」(otx_subscribed 同款)。
+        empty_streak = 0
+        pulses_taken = 0
+        total_pulses: int | None = None
 
         while True:
             if token is not None and token.is_cancelled():
@@ -272,26 +281,6 @@ class OtxSource(Source):
                 body = self._fetch(url, headers, retries=3 if first else 1,
                                    token=token)
                 data = json.loads(body)
-                pulses = data.get("results") or []
-                if not pulses:
-                    break
-
-                for pulse in pulses:
-                    proto = _extract_protocol(pulse.get("name"))
-                    ctype = _classify(proto)
-                    modified = str(pulse.get("modified") or "")
-                    for ind in (pulse.get("indicators") or []):
-                        itype = ind.get("type")
-                        if itype not in ("IPv4", "IPv6", "CIDR", "IPv4CIDR"):
-                            continue
-                        value = ind.get("indicator", "").strip()
-                        if not value:
-                            continue
-                        collected.setdefault(value, set()).add(
-                            (ctype, proto or "", modified))
-
-                page += 1
-
             except CancelledError:
                 # 取消原样上抛(#497 评审必须改①):退避期间用户取消不能
                 # 折成 RuntimeError——折了任务终态是 failed、进 1h 退避梯、
@@ -309,7 +298,129 @@ class OtxSource(Source):
                     f"{self.name}: REST error after partial data: {e}; "
                     f"nothing written, next run refetches the same window")
 
+            if first:
+                # #1982:上线后核真实页形状的窗口(本机无 key,带凭据页
+                # 形状未在线验证,facts-otx-stream-end.md §3)。只记字段
+                # 有无与 count 值——不记 key、不记任何 URL / 查询串
+                # (next 是带查询串的完整 URL,也只记有无)。
+                # review-1986 P2-2:生产日志级别写死 INFO,debug 永远
+                # 看不到,改 info(仍只首页打一次)。
+                if isinstance(data, dict):
+                    logger.info(
+                        f"{self.name}: otx page shape: "
+                        f"count={data.get('count', '<absent>')} "
+                        f"next={'present' if data.get('next') else ('null' if 'next' in data else '<absent>')}")
+
+            # #1982:2xx 但 results 键缺席,或 next 在而 results 空 = 坏页,
+            # 不是尽头;退避 8s 重试一次(otx_subscribed 单次重试节奏同款),
+            # 仍坏走现有整体失败契约(不落盘、游标不前进)。首页即坏快败
+            # (镜像 otx_subscribed 首页语义)。review-1986 P2-1:页体不是
+            # JSON object(如顶层是 list / 字符串)同样按坏页处理,下面的
+            # data.get 才不会 AttributeError。
+            next_link = data.get("next") if isinstance(data, dict) else None
+            results = data.get("results") if isinstance(data, dict) else None
+            bad_page = (not isinstance(data, dict)) or (
+                "results" not in data) or (
+                next_link is not None and not results)
+            if bad_page:
+                reason = (
+                    "payload is not a valid payload" if not isinstance(data, dict)
+                    else "payload lacks 'results'" if "results" not in data
+                    else "next present but results empty")
+                if first:
+                    raise RuntimeError(
+                        f"{self.name}: page 1 failed — {reason} "
+                        f"(bad OTX_API_KEY / WAF / outage)")
+                sleep_backoff(8, token)
+                try:
+                    body = self._fetch(url, headers, retries=1, token=token)
+                    data = json.loads(body)
+                except CancelledError:
+                    raise
+                except Exception as e:
+                    logger.warning(
+                        f"{self.name}: REST error after partial data: {e}")
+                    raise RuntimeError(
+                        f"{self.name}: REST error after partial data: {e}; "
+                        f"nothing written, next run refetches the same window")
+                results = data.get("results") if isinstance(data, dict) else None
+                next_link = data.get("next") if isinstance(data, dict) else None
+                if (not isinstance(data, dict)) or (
+                        "results" not in data) or (
+                        next_link is not None and not results):
+                    logger.warning(
+                        f"{self.name}: page {page} bad after retry: {reason}")
+                    raise RuntimeError(
+                        f"{self.name}: page {page} not a valid payload "
+                        f"after retry ({reason}); nothing written, next "
+                        f"run refetches the same window")
+
+            pulses = results or []
+            if not pulses:
+                # 空页走到这里只有两种情况:next 为 null(真尽头),或
+                # count/next 缺席的老形状(两连空才算尽头,otx_subscribed
+                # 同款 empty_streak)。
+                if "next" in data:
+                    break
+                empty_streak += 1
+                if empty_streak >= 2:
+                    break
+                page += 1
+                first = False
+                continue
+            empty_streak = 0
+            # #1627 同款:每页读 count = 本窗口总 pulse 数,收尾对账用;
+            # 缺席/非整数时对不了账,不冒充。
+            pulses_taken += len(pulses)
+            try:
+                total_pulses = int(data.get("count"))
+            except (TypeError, ValueError):
+                pass
+
+            # review-1986 P2-1:逐 pulse 处理循环包一层失败契约——上游
+            # 返回 results 里混进非 pulse 形状(如字符串)时 pulse.get
+            # 会炸,不能让裸 AttributeError 直穿:与半路 REST 错同口径
+            # 转 RuntimeError(WARNING + 不落盘、游标不前进,下次重抓
+            # 同一窗口)。
+            try:
+                for pulse in pulses:
+                    proto = _extract_protocol(pulse.get("name"))
+                    ctype = _classify(proto)
+                    modified = str(pulse.get("modified") or "")
+                    for ind in (pulse.get("indicators") or []):
+                        itype = ind.get("type")
+                        if itype not in ("IPv4", "IPv6", "CIDR", "IPv4CIDR"):
+                            continue
+                        value = ind.get("indicator", "").strip()
+                        if not value:
+                            continue
+                        collected.setdefault(value, set()).add(
+                            (ctype, proto or "", modified))
+            except Exception as e:
+                logger.warning(
+                    f"{self.name}: REST error after partial data: {e}")
+                raise RuntimeError(
+                    f"{self.name}: REST error after partial data: {e}; "
+                    f"nothing written, next run refetches the same window")
+
+            # #1982:next 断链 = 尽头,不再试下一页(SDK walkapi 同款:
+            # 只认 next 断链,空 results 不是尽头信号)。
+            if "next" in data and next_link is None:
+                break
+
+            page += 1
             first = False
+
+        # #1982 收尾对账(口径照 otx_subscribed #1627 的 dropped_pulses
+        # 写法:早停/短缺必须带丢弃计数,无证据即无话):实收 pulse 数
+        # 少于上游 count 时记账 + 告警,不改收尾结果(不自动重取);
+        # count 缺席时报不了 dropped,不装 0。
+        if total_pulses is not None and pulses_taken < total_pulses:
+            dropped = max(0, total_pulses - pulses_taken)
+            logger.warning(
+                f"{self.name}: stream end but count reconciliation short — "
+                f"dropped_pulses={dropped} of {total_pulses} "
+                f"({pulses_taken} pulses taken)")
 
         if not collected:
             raise RuntimeError(

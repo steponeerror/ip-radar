@@ -39,17 +39,26 @@ def _pulse(modified, *indicators):
 
 
 class _FakePages:
-    """按页返回预写好的 JSON;页号越界返回空 results(翻页自然结束)。"""
+    """按页返回预写好的 JSON。
 
-    def __init__(self, pages: dict[int, list[dict]]):
+    页值是 list[pulse] → 包成老形状 `{"results": [...]}`(页号越界
+    同样回空 results;#1982 起尽头不再由单个空 results 页表达:这些
+    假页不带 count/next 字段,走「连续两个空页才算尽头」的降级路径——
+    单页用例会实际请求到第 3 页(两连空确认)才收尾)。页值是 dict →
+    原样返回(count/next 新形状,test_otx_stream_end.py 复用本类,
+    patch 站点不新增,#557 基线只降不升)。"""
+
+    def __init__(self, pages: dict[int, list[dict] | dict]):
         self.pages = pages
         self.requested: list[str] = []
 
     def __call__(self, url, headers, retries=3, token=None):
         self.requested.append(url)
         page = int(url.split("page=")[1].split("&")[0])
-        results = self.pages.get(page, [])
-        return json.dumps({"results": results}).encode()
+        body = self.pages.get(page, [])
+        if isinstance(body, dict):
+            return json.dumps(body).encode()
+        return json.dumps({"results": body}).encode()
 
     def modified_since(self) -> str:
         assert self.requested, "no request captured"
@@ -91,8 +100,12 @@ def _read_csv(path) -> set[tuple[str, str, str, str]]:
         return {tuple(r) for r in csv.reader(f)}
 
 
-def _run(src, monkeypatch, pages, budget=None):
-    fake = _FakePages(pages)
+def _run(src, monkeypatch, pages, budget=None, fake=None):
+    """fake 可传入现成的假 _fetch(如 test_otx_stream_end.py 的有状态
+    fake,review-1986 P2-4):传了就不建 _FakePages,patch 站点仍只有
+    本文件这一处(#557 基线只降不升)。"""
+    if fake is None:
+        fake = _FakePages(pages)
     monkeypatch.setattr(OtxSource, "_fetch", fake)
     monkeypatch.setenv("OTX_API_KEY", "test-key")
     if budget is not None:
