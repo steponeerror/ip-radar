@@ -32,10 +32,12 @@ download() 拉全部 67 路并写合并中间件 `scanner_ranges.csv` (cidr,vend
 """
 import ipaddress
 import json
+import logging
 import re
 
-from ._download import CancelToken, CancelledError, atomic_write_bytes
-from .._source_base import Source
+from ._download import (
+    CancelToken, CancelledError, atomic_write_bytes, redact_url_in_text)
+from .._source_base import Source, error_tail
 from .._evidence import Evidence
 
 _MISP_URL_TMPL = ("https://raw.githubusercontent.com/MISP/misp-warninglists/"
@@ -125,6 +127,8 @@ _FEEDS = tuple(
 # ip_network 语义闸过滤(HTML 噪声进不来;坏前缀长 ValueError 弃)。
 _CIDR_TOKEN_RE = re.compile(r"[0-9A-Fa-f:.]+/\d{1,3}")
 
+logger = logging.getLogger(__name__)
+
 
 class ScannerRangesSource(Source):
     name = "scanner_ranges"
@@ -148,14 +152,52 @@ class ScannerRangesSource(Source):
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
 
     def download(self, token: CancelToken | None = None) -> None:
+        """67 路拼接单 CSV。#1964 起逐路守卫:MISP 路 JSON 坏体此前整次
+        炸(无记账)、零条目列表此前静默缩水拼入 —— 现均记
+        last_partial_failure(warninglist 名作路名),其余路照常落盘;
+        全部路零条目 = 整次失败不写盘,旧文件字节不动。xpanse 路零命中
+        炸响(ValueError)是既有整次失败语义,原样保留。66 条 MISP 单表
+        无「合法为空」记载(facts-1964 §3,快照仅合并件 46,007 行拆不到
+        路),零条目一律记失败。"""
         self._data_dir.mkdir(parents=True, exist_ok=True)
         rows = []
-        for _name, url, vendor, fmt in _FEEDS:
+        failed: list[str] = []
+        errors: dict[str, str] = {}   # 路名 → 错误尾摘(#880 同式)
+        zero_entry: list[str] = []
+        for name, url, vendor, fmt in _FEEDS:
             # #850:每路开抓前查一次令牌并传进 _http_get(#835 同款)。
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
-            data = self._http_get(url, token=token)
-            rows.extend((cidr, vendor) for cidr in _parse(data, fmt))
+            try:
+                data = self._http_get(url, token=token)
+                parsed = list(_parse(data, fmt))
+            except CancelledError:
+                raise
+            except Exception as e:
+                if fmt == "xpanse":
+                    raise   # xpanse 零命中炸响 = 既有整次失败语义,不改
+                logger.warning(f"scanner_ranges {name} fetch failed: {e}")
+                failed.append(name)
+                errors[name] = error_tail(redact_url_in_text(str(e)))
+                continue
+            # #1964:0 条可解析条目 = 这一路抓取失败(#1956/#1962 口径)。
+            if not parsed:
+                logger.warning(f"scanner_ranges {name}: no entries parsed")
+                failed.append(name)
+                errors[name] = "no entries parsed; likely an error page"
+                zero_entry.append(name)
+                continue
+            rows.extend((cidr, vendor) for cidr in parsed)
+        self.last_partial_failure = failed
+        self.last_partial_errors = errors
+        if not rows:
+            if len(zero_entry) == len(_FEEDS):
+                raise RuntimeError(
+                    f"{self.name}: no entries parsed; likely an error page, "
+                    "existing data file kept")
+            raise RuntimeError(
+                f"scanner_ranges: all feeds failed to download "
+                f"({len(failed)} of {len(_FEEDS)})")
         atomic_write_bytes(self._path,
                            "".join(f"{c},{v}\n" for c, v in rows).encode("utf-8"))
 

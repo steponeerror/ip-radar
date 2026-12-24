@@ -48,6 +48,7 @@ import ipaddress
 import logging
 
 from .._source_base import Source, error_tail
+from ._base import _pure_comment_line
 from .._evidence import Evidence
 from .._classification import normalize
 from ._download import CancelToken, CancelledError, atomic_write_bytes
@@ -91,6 +92,24 @@ DATAPLANE_MAP = {
                                         # 会话,探测行为照 dnsrd/smtpgreet 档
                                         # 归 scanner。#686
 }
+
+
+def _count_signal_entries(data: bytes) -> int:
+    """#1964:一段 signal 体里 harvest 收得下的行数(非纯注释、≥5 个
+    | 分列、第 3 列可解析 IP);守卫与 harvest 同一解析器,不另写一套。"""
+    n = 0
+    for line in data.decode("utf-8", errors="ignore").splitlines():
+        if not line.strip() or _pure_comment_line(line):
+            continue
+        cols = [p.strip() for p in line.split("|")]
+        if len(cols) < 5:
+            continue
+        try:
+            ipaddress.ip_address(cols[2])
+        except ValueError:
+            continue
+        n += 1
+    return n
 
 
 class DataplaneSource(Source):
@@ -156,6 +175,7 @@ class DataplaneSource(Source):
         parts: list[bytes] = []
         failed: list[str] = []
         errors: dict[str, str] = {}   # #880 修批 P2-1:家名 → 错误尾摘(同轮语义)
+        zero_entry: list[str] = []    # #1964:200-OK 但零条目的路
         for name, url in self.SIGNALS.items():
             # #850:每家开抓前查一次令牌并传进 _http_get(#835 同款);
             # CancelledError 不折进 failed(折进去 = 吞取消,cn_isp 同判例)。
@@ -175,10 +195,26 @@ class DataplaneSource(Source):
                 failed.append(name)
                 errors[name] = "empty response"   # #880 修批 P2-1(malicious_ip 同式)
                 continue
+            # #1964:200-OK 非空体也可能是纯注释/错误页;0 条可解析行 =
+            # 这一路抓取失败(#1956/#1962 同一口径,同一把尺
+            # _pure_comment_line)。11 路均无「合法为空」记载(facts-1964
+            # §3:快照 join 件 118,465 行,窄信号无独立旁证)。
+            if _count_signal_entries(data) == 0:
+                logger.warning(f"dataplane {name}: no entries parsed")
+                failed.append(name)
+                errors[name] = "no entries parsed; likely an error page"
+                zero_entry.append(name)
+                continue
             parts.append(data)
         self.last_partial_failure = failed
         self.last_partial_errors = errors   # #880 修批 P2-1:同轮覆写
         if not parts:
+            if len(zero_entry) == len(self.SIGNALS):
+                # #1964:全部路 200-OK 零条目 = 整次失败,文案带
+                # no entries parsed(归 parse);混合网络失败走旧文案。
+                raise RuntimeError(
+                    "dataplane: no entries parsed; likely an error page, "
+                    "existing data file kept")
             raise RuntimeError(
                 f"dataplane: all signals failed to download ({list(self.SIGNALS)})")
         atomic_write_bytes(self._path, b"\n".join(parts))

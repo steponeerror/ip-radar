@@ -13,13 +13,17 @@ download() fetches the feeds and writes a combined
 `cdn_edges.csv` (cidr,provider) intermediate; harvest() maps it to Evidence.
 """
 import json
+import logging
 import re
 
-from ._download import CancelToken, CancelledError, atomic_write_bytes
-from .._source_base import Source
+from ._download import (
+    CancelToken, CancelledError, atomic_write_bytes, redact_url_in_text)
+from .._source_base import Source, error_tail
 from .._evidence import Evidence
 
 _V4_CIDR_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}/\d{1,2}$")
+
+logger = logging.getLogger(__name__)
 
 # (provider, url, format) — provider rides native_types.service.
 _FEEDS = (
@@ -51,14 +55,53 @@ class CdnEdgesSource(Source):
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
 
     def download(self, token: CancelToken | None = None) -> None:
+        """四路拼接单 CSV。#1964 起逐路守卫:单路 HTTP 失败 / 200-OK 零
+        可解析条目记 last_partial_failure(URL 尾段作路名),其余路照常
+        拼接落盘;全部路失败 / 全部路零条目 = 整次失败不写盘,旧文件字
+        节不动(此前无任何守卫:全路 0 行照样落空文件,HTML 坏体靠
+        json.loads 炸但无记账)。四路均无「这一路合法为空」依据
+        (facts-1964 §3:快照四路均非空,仓内无注释记载),零条目一律
+        记失败;cloudflare 路解析是逐行松扫(带冒号行即收),0 CIDR 且
+        响应含 '<' 的 HTML 坏体同样落到「零条目 = 失败」这条线上。"""
         self._data_dir.mkdir(parents=True, exist_ok=True)
         rows = []
+        failed: list[str] = []
+        errors: dict[str, str] = {}   # 路名 → 错误尾摘(#880 同式)
+        zero_entry: list[str] = []
         for provider, url, fmt in _FEEDS:
-            # #850:每家开抓前查一次令牌并传进 _http_get(#835 同款)。
+            # #850:每路开抓前查一次令牌并传进 _http_get(#835 同款)。
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
-            data = self._http_get(url, token=token)
-            rows.extend((cidr, provider) for cidr in _parse(data, fmt))
+            route = url.rsplit("/", 1)[-1]
+            try:
+                data = self._http_get(url, token=token)
+                parsed = list(_parse(data, fmt))
+            except CancelledError:
+                raise
+            except Exception as e:
+                logger.warning(
+                    f"cdn_edges {provider} ({route}) fetch failed: {e}")
+                failed.append(route)
+                errors[route] = error_tail(redact_url_in_text(str(e)))
+                continue
+            # #1964:0 条可解析条目 = 这一路抓取失败(#1956/#1962 口径)。
+            if not parsed:
+                logger.warning(
+                    f"cdn_edges {provider} ({route}): no entries parsed")
+                failed.append(route)
+                errors[route] = "no entries parsed; likely an error page"
+                zero_entry.append(route)
+                continue
+            rows.extend((cidr, provider) for cidr in parsed)
+        self.last_partial_failure = failed
+        self.last_partial_errors = errors
+        if not rows:
+            if len(zero_entry) == len(_FEEDS):
+                raise RuntimeError(
+                    f"{self.name}: no entries parsed; likely an error page, "
+                    "existing data file kept")
+            raise RuntimeError(
+                f"cdn_edges: all feeds failed to download ({failed})")
         atomic_write_bytes(self._path,
                            "".join(f"{c},{p}\n" for c, p in rows).encode("utf-8"))
 
