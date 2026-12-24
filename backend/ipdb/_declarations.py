@@ -1933,6 +1933,16 @@ def _compile(doc: dict, declared_in: str, path):
             attrs["key_types"] = (kt[0],)
             attrs["ip_rows"] = False
 
+            def _keyed_no_ip_guard(self, entries) -> None:
+                # #1931(review-1944 P0-1):带键名单的 parse_raw 产出
+                # 域名 / URL / 哈希原词,entry 不是 IP 词,基类下载期
+                # IP 守卫不查;错误页由零键拒落盘(kept == 0 抛
+                # RuntimeError,#1859 票 A)拦。按源的类型声明,不是
+                # 开关:无声明键、无环境变量、无运行期参数。
+                return None
+
+            attrs["_guard_entries"] = _keyed_no_ip_guard
+
             def member_networks(self):
                 return iter(())
 

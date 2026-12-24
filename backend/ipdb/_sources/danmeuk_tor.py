@@ -61,7 +61,15 @@ class DanMeUkTorSource(IpListSource):
             raise RuntimeError(
                 f"{self.name}: no IP/CIDR lines in response — likely the "
                 "30-minute rate-limit block page; existing data file kept")
-        _reject_non_ip_tokens(self.name, entries)
+        try:
+            _reject_non_ip_tokens(self.name, entries)
+        except RuntimeError as e:
+            # review-1944 P3-3:守卫拒落的消息里保留原来的限速提示——
+            # 本源对双取返回 200 的限速页,守卫拒落的常见原因就是它;
+            # 运维信息不比修前少。原文案在消息前半,不变。
+            raise RuntimeError(
+                f"{e} — publisher enforces a 30-minute rate limit; this "
+                "may be the rate-limit block page") from e
 
     def download(self, token=None) -> None:
         """Fetch to scratch + validate BEFORE any write: a 200-OK garbage

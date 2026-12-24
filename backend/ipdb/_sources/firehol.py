@@ -120,7 +120,10 @@ class FireholBlocklistSource(IpListSource):
             try:
                 download_file(url, scratch, token=token,
                               headers={"User-Agent": DEFAULT_USER_AGENT})
-                if not scratch.read_bytes().strip():
+                # review-1944 P2-3:一次 read_bytes,空判断与守卫共用,
+                # 不再读两遍 scratch。
+                raw = scratch.read_bytes()
+                if not raw.strip():
                     failed.append(list_name)
                     errors[list_name] = "empty response"   # #880 修批 P2-1(malicious_ip 同式)
                     logger.warning(f"Empty response for {list_name}")
@@ -128,12 +131,12 @@ class FireholBlocklistSource(IpListSource):
                 # #1931 下载期守卫(#1925 同一把尺):非空但数据行不全为
                 # IP/网段 = 200-OK 报错页,这份按抓取失败走下面的 except
                 # 分支(记 failed/errors、旧 netset 保留)。头部化 netset
-                # 的「非空才落」语义不动。无开关。
+                # 的「非空才落」语义不动。无开关。守卫逐词惰性消费,
+                # firehol_proxies 约 280 万行不收成 list(review-1944 P2-3)。
                 from ._base import _ip_list_tokens, _reject_non_ip_tokens
                 _reject_non_ip_tokens(
                     f"{self.name}/{list_name}",
-                    _ip_list_tokens(
-                        scratch.read_bytes().decode(errors="ignore")))
+                    _ip_list_tokens(raw.decode(errors="ignore")))
                 os.replace(scratch, dest)
             except Exception as e:
                 failed.append(list_name)
