@@ -20,12 +20,23 @@ Compare judges (all must pass, one printed line each):
   2. keys expected NOT to change are byte-identical (expected-unchanged =
      sampled keys where no single publisher is named by two or more of its
      sources — same-publisher dedup must not touch them);
-  3. changed keys are exactly the rest (sampled keys where some publisher
-     is named by >= 2 of its sources) — printed as `changed=N expected=M`;
+  3. informational only (#1971): how many sampled keys actually changed,
+     printed as `changed=N expected=M` — NOT a failing judge any more:
+     same-code replay of identical data yields changed=0 against M
+     expected-paired keys (the old "changed==expected" rule was therefore
+     unreachable on self-compare, #1866 R-E2 ③);
   4. per changed key, byte-identical after stripping the fields allowed to
      move: per classification group `confidence` / `corroborated` /
      `publishers` / `publisher_total` / `same_publisher`, top-level
      `threat.confidence` / `threat.first_hand_source_count`.
+
+Verdict = common-key value_diff (#1971, owner ruling 2026-12-24): judges 2
+and 4 are the failing comparisons, both per common (snapshot-sampled) key.
+A key-set difference between the two sides (only_A / only_B) is reported
+and attributed — the two sides' data are from different times, e.g. a day
+file rolled over — but is NOT data drift and does not fail the compare
+(E-1 readout: smet_nrd only_A=780,133 with common-key value_diff=0;
+only a key store going fully empty is still drift, either mode).
 
 Usage (from repo root, worktree or main):
   backend/.venv/bin/python backend/scripts/key_replay.py --snapshot OUT
@@ -217,9 +228,36 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         keys: list[str] = base["keys"]
         _sample_now, pair = _sample(sources, now_keysets)
         if _sample_now != keys:
-            print("DATA DRIFT: sample recomputed from key stores differs "
-                  "from snapshot sample")
-            return 1
+            # #1971(E-1 读数:smet_nrd only_A=780,133、共同键 value_diff=0):
+            # 键集差 = 两侧数据时间不同(如日文件滚动),不是读者差异;
+            # 只记录并归因,不再判 DATA DRIFT。判读者等价看共同键
+            # value_diff,即下面判据 2 / 4 对快照样本键的逐键比较。
+            snap_set, now_set = set(keys), set(_sample_now)
+            only_a = sorted(snap_set - now_set)
+            only_b = sorted(now_set - snap_set)
+            print(f"keyset diff: only_A={len(only_a)} (snapshot-only "
+                  f"sampled keys)"
+                  + (f" e.g. {only_a[:5]}" if only_a else ""))
+            print("  键集差 = 两侧数据时间不同,不是读者差异;"
+                  "判读者等价看共同键 value_diff")
+            print(f"keyset diff: only_B={len(only_b)} (current-only "
+                  f"sampled keys)"
+                  + (f" e.g. {only_b[:5]}" if only_b else ""))
+            print("  键集差 = 两侧数据时间不同,不是读者差异;"
+                  "判读者等价看共同键 value_diff")
+            # 逐源键数差(快照只存了 keyset_sizes):把 smet_nrd 这类
+            # 日文件滚动的源点名出来(keyset_diff.py 同款归因)。
+            if base_sizes is not None:
+                size_diffs = {
+                    name: (base_sizes.get(name, 0), len(now_keysets.get(name, ())))
+                    for name in sorted(set(base_sizes)
+                                       | {n for n in now_keysets
+                                          if now_keysets[n]})
+                    if base_sizes.get(name, 0)
+                    != len(now_keysets.get(name, ()))}
+                for name, (a, b) in size_diffs.items():
+                    print(f"  {name}: snapshot={a} current={b} "
+                          f"({b - a:+d})")
         expected_changed = {k for k in keys if k in pair}
 
         t0 = time.perf_counter()
@@ -249,8 +287,9 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         for k in expected_changed:
             if raw_bytes(k) != orjson.dumps(base["results"][k]):
                 changed.add(k)
-        if changed != expected_changed:
-            ok = False
+        # #1971:changed==expected 不再判失败(同码重放同数据时
+        # changed=0、expected=M,旧判据恒假红);missing-change 照印,
+        # 证据字段被错动的键由判据 4 兜住。
         missing = sorted(expected_changed - changed)
         # changed 只在 expected_changed 里数,「意外变化的键」由判据 2 兜住
         # (评审 P2-7:这里曾有一段恒为空的 extra 计算,已删)。
