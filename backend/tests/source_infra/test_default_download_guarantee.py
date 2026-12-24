@@ -666,18 +666,17 @@ def test_content_guard_sample_table(tmp_path, src_name):
     declared_all = (_ALLOWED_DIFFS if "pre-A3" in note.get(
         "call_signature", "pre-A3 text") else set())
     cls = _sample_source_cls(_CG_SOURCE_SPECS[src_name][0])
-    samples = _cg.build_samples()[src_name]
+    names = _cg.sample_names(src_name)
     filename = _CG_SOURCE_SPECS[src_name][1]
     # 缺件 ≠ 变了(review-r2 P1-2):缺件 = 本机无镜像,镜像派生样本
-    # 本就不建(samples 里没有 mirror* 键),指纹检查不触发;只有文件
+    # 本就不建(names 里没有 mirror* 名),指纹检查不触发;只有文件
     # 在而指纹对不上才算「变」,才剔、才 warn。
     if (filename and filename in frozen_files
             and (_cg.MIRROR_DIR / filename).exists()):
         current_fp = _cg.file_fingerprint(filename)
         if current_fp != frozen_files[filename]:
-            dropped = sorted(n for n in samples if n.startswith("mirror"))
-            samples = {n: v for n, v in samples.items()
-                       if not n.startswith("mirror")}
+            dropped = sorted(n for n in names if n.startswith("mirror"))
+            names = [n for n in names if not n.startswith("mirror")]
             warnings.warn(
                 f"content-guard sample table: mirror file {filename} "
                 f"changed since freeze (frozen={frozen_files[filename]} "
@@ -688,7 +687,8 @@ def test_content_guard_sample_table(tmp_path, src_name):
                 f"backend/tests/source_infra/content_guard_samples.py "
                 f"--freeze (#1920)")
     diffs = {}
-    for s_name, (body, old) in samples.items():
+    for s_name in names:
+        body, old = _cg.make_sample(src_name, s_name)
         exp = expected[src_name][s_name]
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -710,7 +710,7 @@ def test_content_guard_sample_table(tmp_path, src_name):
     unexpected = {k: v for k, v in diffs.items() if k not in declared_all}
     assert not unexpected, f"undeclared guard verdict diffs: {unexpected}"
     declared_here = {k for k in declared_all if k[0] == src_name
-                     and k[1] in samples}   # 镜像缺件时对应样本不建,CI 同样跳过
+                     and k[1] in names}   # 镜像缺件时对应样本不建,CI 同样跳过
     assert {k for k in diffs} == declared_here, (
         f"declared diffs for {src_name} did not reproduce: "
         f"expected {declared_here}, got {set(diffs)}")
@@ -792,7 +792,8 @@ def test_freeze_aborts_when_mirror_file_absent(tmp_path, monkeypatch,
 def test_freeze_aborts_on_cell_count_change(tmp_path, monkeypatch, capsys):
     """#1920 review-r2 P1-2:冻结前后格数变化时 --freeze 必须响亮失败
     (非 0 退出 + 打印前后格数),不落盘。镜像目录造 20 个空件让缺件
-    检查通过,build_samples 换成单源单格假样本,与现有表的格数必不
+    检查通过,sample_names 换成单源单格假样本缝(公开名注入),与现
+    有表的格数必不
     相等(格数从提交的期望表现读,不硬编码;公开名注入,不碰私名,
     #557)。格数检查在 validate_once 复算之前(review-r3 P2-4),不等
     时不白跑复算。"""
@@ -803,9 +804,9 @@ def test_freeze_aborts_on_cell_count_change(tmp_path, monkeypatch, capsys):
         (d / filename).write_bytes(b"")
     monkeypatch.setattr(_cg, "MIRROR_DIR", d)
 
-    def _fake_build_samples():
-        return {"malwarebazaar": {"empty": (b"x", None)}}
-    monkeypatch.setattr(_cg, "build_samples", _fake_build_samples)
+    monkeypatch.setattr(
+        _cg, "sample_names",
+        lambda src: ["empty"] if src == "malwarebazaar" else [])
     with pytest.raises(SystemExit) as ei:
         _cg.freeze()
     assert ei.value.code != 0
