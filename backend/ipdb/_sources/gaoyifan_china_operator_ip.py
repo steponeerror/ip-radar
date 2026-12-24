@@ -20,6 +20,7 @@ from ._download import (CancelledError, CancelToken, atomic_write_bytes,
                         redact_url, redact_url_in_text)
 from .._evidence import Evidence
 from .._source_base import Source, error_tail
+from ._base import _count_cidr_lines, _pure_comment_line
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,13 @@ class GaoyifanChinaOperatorIPSource(Source):
             v4 = self._http_get(self.url, token=token)
             if not v4.strip():
                 raise RuntimeError(f"empty response from {redact_url(self.url)}")
+            # #1964:200-OK 非空体也可能是纯注释/错误页;0 条可解析行 =
+            # 这一路抓取失败,走既有 v4 失败路径(记账 + raise)。无
+            # 「china.txt 合法为空」依据(facts-1964 §3)。
+            if _count_cidr_lines(v4) == 0:
+                raise RuntimeError(
+                    f"no entries parsed from {redact_url(self.url)}; "
+                    "likely an error page")
         except CancelledError:
             raise
         except Exception as e:
@@ -88,6 +96,13 @@ class GaoyifanChinaOperatorIPSource(Source):
             if not v6.strip():
                 raise RuntimeError(
                     f"empty v6 sibling from {redact_url(_V6_URL)}")
+            # #1964:同 v4 路口径;走既有 v6 失败路径(保旧不覆写)。
+            # v6 旧文案「empty v6 sibling」归类面归 other(facts-1964 §3
+            # 实测);新文案带 no entries parsed,归 parse。
+            if _count_cidr_lines(v6) == 0:
+                raise RuntimeError(
+                    f"no entries parsed from v6 sibling "
+                    f"{redact_url(_V6_URL)}; likely an error page")
         except CancelledError:
             raise
         except Exception as e:

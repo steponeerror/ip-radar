@@ -112,6 +112,26 @@ def _pure_comment_line(tok: str) -> bool:
     return not t
 
 
+def _count_cidr_lines(data: bytes) -> int:
+    """#1964:一段 CIDR 列表体里 harvest 收得下的行数(非纯注释、
+    ip_network(strict=False) 可解析);守卫与 harvest 同一解析器。
+    原在 cn_isp 与 gaoyifan_china_operator_ip 各留逐字一份,
+    re-1967 P3-5 上提为共用助手(放 _pure_comment_line 旁)。"""
+    import ipaddress as _ipa
+    n = 0
+    for line in data.decode("utf-8", errors="ignore").splitlines():
+        line = line.strip()
+        if not line or _pure_comment_line(line):
+            continue
+        try:
+            _ipa.ip_network(line, strict=False)
+        except (ValueError, _ipa.AddressValueError,
+                _ipa.NetmaskValueError):
+            continue
+        n += 1
+    return n
+
+
 def _reject_non_ip_tokens(name: str, tokens) -> None:
     """#1925 下载期守卫:有一个词认不出就整份不落盘(R2,零阈值——
     半好半坏页里的「好 IP」来自不可信响应,收就是多算)。旧文件由

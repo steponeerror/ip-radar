@@ -53,6 +53,28 @@ class DshieldSource(Source):
         data = self._http_get(self.url, token=token)
         if not data.strip():
             raise RuntimeError(f"Empty response from {redact_url(self.url)}")
+        # #1964 下载期内容守卫(#1956/#1962 同一把尺):HTTP 200 但坏体也
+        # 可能是错误页;条目定义照 harvest 的列取法(非纯注释行、
+        # ≥6 列、prefix 与 attacks 可 int),0 条 = 整次失败,
+        # 不写盘、旧文件字节不动。
+        from ._base import _pure_comment_line
+        entries = 0
+        for line in data.decode("utf-8", errors="ignore").splitlines():
+            if not line.strip() or _pure_comment_line(line):
+                continue
+            cols = line.split("\t")
+            if len(cols) < 6:
+                continue
+            try:
+                int(cols[2])
+                int(cols[3])
+            except ValueError:
+                continue
+            entries += 1
+        if not entries:
+            raise RuntimeError(
+                f"{self.name}: no entries parsed; likely an error page, "
+                "existing data file kept")
         atomic_write_bytes(self._path, data)
 
     def harvest(self):

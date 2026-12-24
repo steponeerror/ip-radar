@@ -31,6 +31,17 @@ CASES = [
     ("HTTPError", "download", "HTTP Error 503: Service Unavailable", "http_status", "http_5xx"),
     ("HTTPError", "download", "HTTP Error 429: Too Many Requests", "http_status", "http_4xx"),
     (None, "download", "Empty response from https://x/feed", "parse", None),
+    # #1964 A 家族 7 源新守卫文案各一行(文案都带 no entries parsed,
+    # 归 parse;review-1963 P1 教训:文案不带 parse 可认字样会落 other)
+    (None, "download", "dshield: no entries parsed; likely an error page, existing data file kept", "parse", None),
+    (None, "download", "stopforumspam: no entries parsed; likely an error page, existing data file kept", "parse", None),
+    (None, "download", "no entries parsed; likely an error page", "parse", None),
+    (None, "download", "dataplane: no entries parsed; likely an error page, existing data file kept", "parse", None),
+    (None, "download", "cdn_edges: no entries parsed; likely an error page, existing data file kept", "parse", None),
+    (None, "download", "scanner_ranges: no entries parsed; likely an error page, existing data file kept", "parse", None),
+    (None, "download", "cn_isp: no entries parsed; likely an error page, existing data file kept", "parse", None),
+    (None, "download", "no entries parsed from https://x/china.txt; likely an error page", "parse", None),
+    (None, "download", "no entries parsed from v6 sibling https://x/china6.txt; likely an error page", "parse", None),
     # #1962 review-1963 P1:拼接型两源 v4 路纯注释文案,钉住「no
     # entries parsed」这个词不丢(丢了就归 other)。
     (None, "download", "spamhaus_drop: v4 response: no entries parsed; "
