@@ -213,6 +213,28 @@ def test_db_status_stale_names_private_scoped(scoped_registry, key_env, monkeypa
     assert body["is_stale"] is True
 
 
+def test_db_status_rebuild_pending_scoped(scoped_registry, key_env, tmp_path):
+    """#1985 review-1990 P1-1:物化落后计数按调用者 scope 收窄(与
+    stale_source_count / failure_source_count_7d 同一道软收窄线)。
+    pub_b + priv_x 都物化落后(ptr 缺失):匿名回 1(私源不计入),
+    Bearer 点名 pub_b+priv_x 回 2。修前计数不收窄,匿名回 2 → 红。"""
+    for name in ("pub_b", "priv_x"):
+        s = next(x for x in reg.enabled_sources() if x.name == name)
+        raw = tmp_path / f"{name}.raw"
+        raw.write_text("1.2.3.0/24\n")
+        s._path = raw
+        s._lmdb_base = tmp_path / f"{name}.lmdb"   # ptr 缺失 → needs_convert True
+    client = TestClient(main.app)
+    anon = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
+    assert anon.status_code == 200
+    assert anon.json()["rebuild_pending_count"] == 1
+    token = _issue("rebuild-scoped", sources=["pub_b", "priv_x"])
+    authed = client.get("/api/db-status",
+                        headers={"Authorization": f"Bearer {token}"})
+    assert authed.status_code == 200
+    assert authed.json()["rebuild_pending_count"] == 2
+
+
 # ── T2 缓议 M1 补钉(controller ordered fix #2,Q10-A)──
 
 def test_resolve_allowed_none_pins_private_exclusion(monkeypatch):

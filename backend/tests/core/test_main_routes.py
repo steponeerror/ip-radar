@@ -819,6 +819,22 @@ class TestDbStatusRebuildPending:
         assert resp.status_code == 200
         assert resp.json()["rebuild_pending_count"] == 0
 
+    def test_read_error_reports_null_not_500(self, tmp_path, monkeypatch):
+        """review-1990 P2-2:读侧抛 OSError → 仍 200、字段回 None。
+        本端点同时是容器健康检查地址(docker healthcheck 每 30 秒、
+        retries=3),连续 500 会被判 unhealthy;同 failure_summary 段
+        兑错哲学。修前直接抛 → 500 → 红。"""
+        from ipdb import _registry
+        self._install(tmp_path, [("a_src", False), ("b_src", True)])
+
+        def boom(_src):
+            raise OSError("ptr stat failed")
+
+        monkeypatch.setattr(_registry, "needs_rebuild_of", boom)
+        resp = self.client.get("/api/db-status")
+        assert resp.status_code == 200
+        assert resp.json()["rebuild_pending_count"] is None
+
 
 # ── request body limits(防未认证 OOM:body 必须在进内存前被拒)──
 
