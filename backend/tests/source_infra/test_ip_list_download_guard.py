@@ -14,6 +14,7 @@ T6 补数词(测试里现数:放行词数 > 0、不过守卫尺的词数 = 0)。
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -32,8 +33,12 @@ SOURCES = sorted(
 
 # 主检出:两代盘上数据文件(T6 只读它们,落盘比对写 tmp 目录)。
 # 从本文件位置向上推(backend/ 的上一级);CI 无镜像数据时 T6 全 skip,
-# 只有本机有读数。
-MAIN_CHECKOUT = Path(__file__).resolve().parents[2].parent
+# 只有本机有读数。工作树里没有 untracked 数据副本,可用环境变量指到
+# 主检出的副本(与 test_handwritten_ip_list_guard.py 的
+# IPRADAR_1931_REAL_DIR 同一做法,#1951)。
+MAIN_CHECKOUT = Path(os.environ.get(
+    "IPRADAR_GUARD_DATA_ROOT",
+    str(Path(__file__).resolve().parents[2].parent)))
 
 
 # ── 夹具 ────────────────────────────────────────────────────────────
@@ -365,6 +370,8 @@ def test_sample_with_bad_token_fails_validation(tmp_path):
 _ON_DISK_ROOTS = [
     ("mirror", MAIN_CHECKOUT / ".eval-gate-mirror"),
     ("data", MAIN_CHECKOUT / "backend" / "data"),
+    # #1951 T6:生产数据只读快照(untracked 本地件,CI 无 → skip)。
+    ("fresh-prod", MAIN_CHECKOUT / ".eval-prod-data.fresh-20261224"),
 ]
 
 
@@ -404,3 +411,98 @@ def test_real_on_disk_files_pass_guard(tmp_path, monkeypatch, src,
     print(f"guard-on/off byte-identical: {src} {root_name} "
           f"({len(raw)} bytes, words on/off = "
           f"{len(words_on)}/{len(words_off)}, rejected {rejected}, {p})")
+
+
+# ── #1951:纯注释行不再整份拒(先红后绿)──────────────────────
+
+# 修前两条守卫路径对「纯 ; 整行」当坏词整份拒(_ip_list_tokens 路径
+# 不产出所以不查,基类 parse_raw 与声明式取词器拒),读循环对所有源
+# 都跳——整份拒 = 误拒真上游数据(对照表 facts-1951 §2)。
+_SEMI_HEADER = b"; header comment\n203.0.113.7\n198.51.100.8\n"
+_HASH_HEADER = b"# header comment\n203.0.113.7\n"
+_COMMENT_PLUS_BAD = b"203.0.113.7\nnot-an-ip\n; pure comment\n"
+
+
+def _base_path_instance(tmp_path):
+    """基类 parse_raw + 基类 download 的真源(nerd_medconf)。"""
+    from ipdb._sources.nerd_medconf import NerdMedConfSource
+    return NerdMedConfSource(data_dir=tmp_path)
+
+
+@pytest.mark.parametrize("kind", ["declared", "base"])
+def test_pure_semi_comment_line_not_rejected(tmp_path, monkeypatch, kind):
+    """#1951 T1 / T2:纯 ; 注释行 + 数据行,修前整份拒(红)、修后
+    落盘成功。基类 parse_raw 路径字节 = 纯数据行(注释行不进落盘,
+    读循环本来就跳);声明式取词器原样落盘的契约不变(读循环会跳
+    过该行)。"""
+    if kind == "base":
+        inst = _base_path_instance(tmp_path)
+    else:
+        inst = _probe_cls(tmp_path, ip_list=None)(data_dir=tmp_path)
+    _patch_download(monkeypatch, _SEMI_HEADER)
+    inst.download()   # 修前:RuntimeError not IP/CIDR
+    written = inst._path.read_bytes()
+    assert b"203.0.113.7" in written and b"198.51.100.8" in written
+    if kind == "base":
+        assert written == b"203.0.113.7\n198.51.100.8\n"
+
+
+@pytest.mark.parametrize("kind", ["declared", "base"])
+def test_pure_hash_comment_line_still_installs(tmp_path, monkeypatch, kind):
+    """#1951 T3:# 整行注释本来就过(钉子,防回退成整份拒)。"""
+    if kind == "base":
+        inst = _base_path_instance(tmp_path)
+        want = b"203.0.113.7\n"
+    else:
+        inst = _probe_cls(tmp_path, ip_list=None)(data_dir=tmp_path)
+        want = b"203.0.113.7\n"   # 声明式取词器滤 # 开头行 → 注释行不进词不落盘
+    _patch_download(monkeypatch, _HASH_HEADER)
+    inst.download()
+    assert inst._path.read_bytes() == want
+
+
+@pytest.mark.parametrize("kind", ["declared", "base"])
+def test_bad_data_word_with_pure_comment_still_rejected(
+        tmp_path, monkeypatch, kind):
+    """#1951 T4:数据行一个坏词 + 一行纯注释 → 仍然整份拒(零阈值
+    不变,跳过的只有纯注释行这一类词)。"""
+    if kind == "base":
+        inst = _base_path_instance(tmp_path)
+    else:
+        inst = _probe_cls(tmp_path, ip_list=None)(data_dir=tmp_path)
+    old = b"203.0.113.7\n"
+    inst._path.write_bytes(old)
+    _patch_download(monkeypatch, _COMMENT_PLUS_BAD)
+    with pytest.raises(RuntimeError, match="not IP/CIDR"):
+        inst.download()
+    assert inst._path.read_bytes() == old
+
+
+def _walk_subclasses(cls):
+    for sub in cls.__subclasses__():
+        yield sub
+        yield from _walk_subclasses(sub)
+
+
+def test_guard_roster_pure_comment_only_class_skipped(tmp_path):
+    """#1951 T5 名册:所有走缺省守卫(_guard_entries 未覆写)的具体
+    子类,数据行坏词 + 纯注释行仍然整份拒(改动只少查纯注释行这一
+    类词,没有源从「查」变「不查」);纯注释行本身不拒。"""
+    from ipdb._sources._base import IpListSource, _reject_non_ip_tokens
+    checked = []
+    for cls in _walk_subclasses(IpListSource):
+        if "test" in cls.__module__ or cls.__module__.startswith("conftest"):
+            continue   # 测试类
+        if cls._guard_entries is not IpListSource._guard_entries:
+            continue   # 按类型声明 entry 不是 IP 词(CsvSource 一族等)
+        inst = cls(data_dir=tmp_path / f"{cls.__name__}-{len(checked)}")
+        with pytest.raises(RuntimeError, match="not IP/CIDR"):
+            inst._guard_entries(
+                ["203.0.113.7", "; pure comment", "# pure comment",
+                 "not-an-ip"])
+        inst._guard_entries(
+            ["203.0.113.7", "; pure comment", "# pure comment"])
+        checked.append(cls.__name__)
+    # 存活断言:名册不能空转(基类 parse_raw 路径的源必须在场)。
+    assert "NerdMedConfSource" in checked, checked
+    assert len(checked) >= 3, checked
