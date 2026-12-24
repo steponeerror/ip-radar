@@ -9,7 +9,7 @@
 
 #1940 加固(只钉不修:mtime / .dl 残留在修好的代码上本来就绿):
 T1 补留痕断言(mtime 不动、.dl 不残留、任务面挂点三处留痕),
-T6 补数词(放行 > 0、拒 = 0,测试里现数)。
+T6 补数词(测试里现数:放行词数 > 0、不过守卫尺的词数 = 0)。
 """
 from __future__ import annotations
 
@@ -167,7 +167,22 @@ def test_guard_rejection_visible_via_task_hook(tmp_path, monkeypatch, caplog):
 
     # 节流态是模块级内存 dict(同 #910 修批 S-6:.clear() 直清隔离,
     # 不走 monkeypatch,#557 patch 基线棘轮保持精确相等)。
+    # 清理放 try/finally:用例中途失败也不把键留给同进程后续用例。
     rl._recent_failures.clear()
+    try:
+        _guard_rejection_visible_via_task_hook_body(
+            tmp_path, monkeypatch, caplog)
+    finally:
+        rl._recent_failures.clear()
+
+
+def _guard_rejection_visible_via_task_hook_body(tmp_path, monkeypatch,
+                                                caplog):
+    import logging
+    import threading
+
+    from ipdb._rebuild_log import LOG_NAME
+    from ipdb._tasks import UpdateManager
 
     cls = _probe_cls(tmp_path, ip_list=None)
     inst = cls(data_dir=tmp_path)
@@ -186,9 +201,13 @@ def test_guard_rejection_visible_via_task_hook(tmp_path, monkeypatch, caplog):
     (tk,) = snap["tasks"]
     assert tk["state"] == "failed"
     assert mgr.task_failure_kind(tk["id"]) == "download"
-    # WARNING 落在 _set_state 之前,行落卷在 _set_state 之后同线程;
-    # 到达终态时 WARNING 必已在 caplog(同 _wait_log_record 的结论)。
+    # WARNING「download failed for」在 _set_state 之前发,行落卷在
+    # _set_state 之后同线程:到达终态时记录必已在 caplog。与
+    # _wait_log_record 盯的 append-failed warning(在终态之后发)不是
+    # 一条,结论相反,不能混引。
     assert any("download failed for probe_guard" in r.message
+               and r.levelno == logging.WARNING
+               and r.name == "ipdb._tasks"
                for r in caplog.records)
     assert "not IP/CIDR" in mgr.task_error(tk["id"])
     assert inst._path.read_bytes() == old          # 旧文件仍一字不动
@@ -202,6 +221,8 @@ def test_guard_rejection_visible_via_task_hook(tmp_path, monkeypatch, caplog):
         if len(rows) >= 1:
             break
         time.sleep(0.02)
+    # 超时/双行时给出卷上现值,不抛裸 ValueError(同 review-1595 P2)。
+    assert rows, (log.read_text() if log.exists() else "<no rebuild-log>")
     (row,) = rows
     assert row["event"] == "download_failed"
     assert row["source"] == "probe_guard"
@@ -362,21 +383,24 @@ def test_real_on_disk_files_pass_guard(tmp_path, monkeypatch, src,
     inst.download()
     assert inst._path.read_bytes() == raw
     # #1940 P2-4 数词(测试里现数):守卫放行的词数 = 守卫开 parse_raw
-    # 的条目数(ip_list 每行一词,行含行内注释时词带注释、判前剥掉);
-    # 拒 = 守卫关词数 − 守卫开词数,断言 0;放行 > 0(download 的
-    # no-entries 抛错已兜一层,这里显式钉)。PR #1937 正文的
-    # 「462,093 词拒 0」是设计稿附录 A 的扫描读数,不属本用例。
+    # 的条目数(ip_list 每行一词,行含行内注释时词带注释、判前剥掉)。
+    # 真读数 = 不过守卫尺的词数(守卫关−守卫开的差按构造恒为 0,不是
+    # 读数,review-1948 P2-2);放行 > 0(download 的 no-entries 抛错
+    # 已兜一层,这里显式钉)。PR #1937 正文的「462,093 词拒 0」是设计稿
+    # 附录 A 的扫描读数,不属本用例。
     on_plan = decl._compile_ip_list_parse(doc.get("ip_list"), None)
     off_plan = decl._compile_ip_list_parse(doc.get("ip_list"), None,
                                            guard=False)
     words_on = on_plan.parse_raw(inst, raw)
     words_off = off_plan.parse_raw(inst, raw)
+    rejected = sum(1 for t in words_on if not decl._list_line_is_ip(t))
     assert len(words_on) > 0
-    assert len(words_off) - len(words_on) == 0
-    plan = decl._compile_ip_list_parse(doc.get("ip_list"), None, guard=False)
-    monkeypatch.setattr(inst, "parse_raw", lambda r: plan.parse_raw(inst, r))
+    assert rejected == 0
+    # 守卫关字节比对复用 off_plan,不重复编译(review-1948 P3-c)。
+    monkeypatch.setattr(inst, "parse_raw",
+                        lambda r: off_plan.parse_raw(inst, r))
     inst.download()
     assert inst._path.read_bytes() == raw
     print(f"guard-on/off byte-identical: {src} {root_name} "
           f"({len(raw)} bytes, words on/off = "
-          f"{len(words_on)}/{len(words_off)}, rejected 0, {p})")
+          f"{len(words_on)}/{len(words_off)}, rejected {rejected}, {p})")
