@@ -6,9 +6,15 @@
 
 先红后绿(#1925 §7.4):T1 / T2 / T5 改动前跑是红的;T3 / T4 / T6 钉
 行为(绿)。逐源对拍(26 份盘上文件)不许改用例迁就。
+
+#1940 加固(只钉不修:mtime / .dl 残留在修好的代码上本来就绿):
+T1 补留痕断言(mtime 不动、.dl 不残留、任务面挂点三处留痕),
+T6 补数词(测试里现数:放行词数 > 0、不过守卫尺的词数 = 0)。
 """
 from __future__ import annotations
 
+import json
+import time
 from pathlib import Path
 
 import pytest
@@ -112,10 +118,16 @@ def test_error_page_rejected_and_old_file_kept(tmp_path, monkeypatch, body):
     inst = cls(data_dir=tmp_path)
     old = b"203.0.113.7\n203.0.113.8\n"
     inst._path.write_bytes(old)
+    old_mtime = inst._path.stat().st_mtime_ns
     _patch_download(monkeypatch, body)
     with pytest.raises(RuntimeError, match="not IP/CIDR"):
         inst.download()
     assert inst._path.read_bytes() == old
+    # #1940 P2-3 留痕:拒收前后旧文件连 mtime 都不动;.dl 暂存件不残留
+    # (scratch 由 download 的 finally 清;本就绿,本票是钉子不是修 bug)。
+    assert inst._path.stat().st_mtime_ns == old_mtime
+    assert not inst._path.with_name(
+        inst._path.name + ".dl").exists()
 
 
 @pytest.mark.parametrize("body", [
@@ -133,6 +145,92 @@ def test_error_page_rejected_with_opts(tmp_path, monkeypatch, body):
     with pytest.raises(RuntimeError, match="not IP/CIDR"):
         inst.download()
     assert inst._path.read_bytes() == old
+
+
+# ── T1b:#1940 P2-3 守卫拒收经任务面挂点留痕 ─────────────────────
+
+def test_guard_rejection_visible_via_task_hook(tmp_path, monkeypatch, caplog):
+    """守卫的 RuntimeError 经 UpdateManager._run_task 的通用挂点产出三处
+    留痕(先例 = tests/sources/test_rebuild_log_ndjson.py 的
+    _run_one_download_failure / _wait_rows):容器 WARNING「download
+    failed for <源名>」、任务 failed 且 error_code=download(str(e) 进
+    task.error)、rebuild-log 恰一行 download_failed(status=异常类名、
+    host=主机名;任务级行不带 error_tail —— 异常文案只进 WARNING 与
+    task.error,尾摘只在单家 partial 行 / rebuild_failed 行,#1940
+    P2-2 口径)。"""
+    import logging
+    import threading
+
+    import ipdb._rebuild_log as rl
+    from ipdb._rebuild_log import LOG_NAME
+    from ipdb._tasks import UpdateManager
+
+    # 节流态是模块级内存 dict(同 #910 修批 S-6:.clear() 直清隔离,
+    # 不走 monkeypatch,#557 patch 基线棘轮保持精确相等)。
+    # 清理放 try/finally:用例中途失败也不把键留给同进程后续用例。
+    rl._recent_failures.clear()
+    try:
+        _guard_rejection_visible_via_task_hook_body(
+            tmp_path, monkeypatch, caplog)
+    finally:
+        rl._recent_failures.clear()
+
+
+def _guard_rejection_visible_via_task_hook_body(tmp_path, monkeypatch,
+                                                caplog):
+    import logging
+    import threading
+
+    from ipdb._rebuild_log import LOG_NAME
+    from ipdb._tasks import UpdateManager
+
+    cls = _probe_cls(tmp_path, ip_list=None)
+    inst = cls(data_dir=tmp_path)
+    old = b"203.0.113.7\n"
+    inst._path.write_bytes(old)
+    _patch_download(monkeypatch, _HTML_PAGE)
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    mgr = UpdateManager(
+        resolve_source=lambda n: inst if n == inst.name else None,
+        lock_for=lambda n: threading.Lock(), concurrency=1)
+    with caplog.at_level(logging.WARNING):
+        mgr.enqueue_one(inst.name)
+        snap = mgr.wait_snapshot(
+            lambda s: all(tk["state"] in ("done", "failed", "cancelled")
+                          for tk in s["tasks"]), timeout=5)
+    (tk,) = snap["tasks"]
+    assert tk["state"] == "failed"
+    assert mgr.task_failure_kind(tk["id"]) == "download"
+    # WARNING「download failed for」在 _set_state 之前发,行落卷在
+    # _set_state 之后同线程:到达终态时记录必已在 caplog。与
+    # _wait_log_record 盯的 append-failed warning(在终态之后发)不是
+    # 一条,结论相反,不能混引。
+    assert any("download failed for probe_guard" in r.message
+               and r.levelno == logging.WARNING
+               and r.name == "ipdb._tasks"
+               for r in caplog.records)
+    assert "not IP/CIDR" in mgr.task_error(tk["id"])
+    assert inst._path.read_bytes() == old          # 旧文件仍一字不动
+    # 落卷行可能晚终态半拍,直接等文件面(#910 修批同款轮询)。
+    log = tmp_path / LOG_NAME
+    deadline = time.monotonic() + 5
+    rows = []
+    while time.monotonic() < deadline:
+        rows = ([json.loads(ln) for ln in log.read_text().splitlines() if ln]
+                if log.exists() else [])
+        if len(rows) >= 1:
+            break
+        time.sleep(0.02)
+    # 超时/双行时给出卷上现值,不抛裸 ValueError(同 review-1595 P2)。
+    assert rows, (log.read_text() if log.exists() else "<no rebuild-log>")
+    (row,) = rows
+    assert row["event"] == "download_failed"
+    assert row["source"] == "probe_guard"
+    assert row["status"] == "RuntimeError"          # 非 HTTP 异常 → 类名
+    assert row["host"] == "example.com"
+    assert row["retries"] is None
+    assert "error_tail" not in row                   # 任务级行不带异常文案
+    assert "partial" not in row and "feed" not in row
 
 
 # ── T2:文案带源名、N of M、坏词 repr,不带 URL(修前红)──────────
@@ -284,9 +382,25 @@ def test_real_on_disk_files_pass_guard(tmp_path, monkeypatch, src,
     _patch_download(monkeypatch, raw)
     inst.download()
     assert inst._path.read_bytes() == raw
-    plan = decl._compile_ip_list_parse(doc.get("ip_list"), None, guard=False)
-    monkeypatch.setattr(inst, "parse_raw", lambda r: plan.parse_raw(inst, r))
+    # #1940 P2-4 数词(测试里现数):守卫放行的词数 = 守卫开 parse_raw
+    # 的条目数(ip_list 每行一词,行含行内注释时词带注释、判前剥掉)。
+    # 真读数 = 不过守卫尺的词数(守卫关−守卫开的差按构造恒为 0,不是
+    # 读数,review-1948 P2-2);放行 > 0(download 的 no-entries 抛错
+    # 已兜一层,这里显式钉)。PR #1937 正文的「462,093 词拒 0」是设计稿
+    # 附录 A 的扫描读数,不属本用例。
+    on_plan = decl._compile_ip_list_parse(doc.get("ip_list"), None)
+    off_plan = decl._compile_ip_list_parse(doc.get("ip_list"), None,
+                                           guard=False)
+    words_on = on_plan.parse_raw(inst, raw)
+    words_off = off_plan.parse_raw(inst, raw)
+    rejected = sum(1 for t in words_on if not decl._list_line_is_ip(t))
+    assert len(words_on) > 0
+    assert rejected == 0
+    # 守卫关字节比对复用 off_plan,不重复编译(review-1948 P3-c)。
+    monkeypatch.setattr(inst, "parse_raw",
+                        lambda r: off_plan.parse_raw(inst, r))
     inst.download()
     assert inst._path.read_bytes() == raw
     print(f"guard-on/off byte-identical: {src} {root_name} "
-          f"({len(raw)} bytes, {p})")
+          f"({len(raw)} bytes, words on/off = "
+          f"{len(words_on)}/{len(words_off)}, rejected {rejected}, {p})")
