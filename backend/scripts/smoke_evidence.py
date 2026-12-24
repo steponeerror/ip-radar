@@ -289,12 +289,15 @@ def main(argv: list[str] | None = None, *, registry=None,
             print("[FAIL] 未给 --data-dir 也未设 IP_RADAR_DATA_DIR")
             print("smoke: FAIL (1/1)")
             return 1
-        os.environ["IP_RADAR_DATA_DIR"] = data_dir
-        from ipdb import _registry as reg
-        from ipdb import _strkeys
-        registry = registry if registry is not None else reg
-        scan_keys = (scan_keys if scan_keys is not None
-                     else _strkeys.scan_canonical_keys)
+        # registry / scan_keys 走关键字 seams(#557:测试注假件不 patch
+        # 私名);注入时不动进程环境,避免污染同进程的真注册表用例。
+        if registry is None or scan_keys is None:
+            os.environ["IP_RADAR_DATA_DIR"] = data_dir
+            from ipdb import _registry as reg
+            from ipdb import _strkeys
+            registry = registry if registry is not None else reg
+            scan_keys = (scan_keys if scan_keys is not None
+                         else _strkeys.scan_canonical_keys)
         checks, failed, total = _run_in_process(args, registry, scan_keys)
     if failed == 0:
         print("smoke: PASS")
