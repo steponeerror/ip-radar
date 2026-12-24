@@ -112,6 +112,12 @@ export function DbStatusBar() {
   if (!status && !error) return null;
 
   const hasWarnings = status?.warnings && status.warnings.length > 0;
+  // #1985:物化落后源数(rebuild_pending_count > 0 时显一句;老后端
+  // undefined 不显)。正常态与部分失败/告警态都渲染(状态条两处出)。
+  const pendingCount = status?.rebuild_pending_count;
+  const pendingLabel = pendingCount != null && pendingCount > 0
+    ? t("dbStatus.rebuildPending", { n: pendingCount })
+    : null;
 
   // Full failure: no status, only error
   if (!status) {
@@ -148,6 +154,13 @@ export function DbStatusBar() {
             <span className="text-muted-foreground">
               {t("dbStatus.records", { n: status.total_records.toLocaleString() })}
             </span>
+            {/* #1985:物化落后源数(告警态同样可见) */}
+            {pendingLabel && (
+              <>
+                <span className="text-muted-foreground/70">|</span>
+                <span className="text-muted-foreground">{pendingLabel}</span>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -244,6 +257,10 @@ export function DbStatusBar() {
           </div>
           {staleLabel && staleNames.length > 0 && (
             <span className="whitespace-normal break-words text-yellow-500" title={staleTitle}>{staleLabel}</span>
+          )}
+          {/* #1985:物化落后源数(短语短,留 nowrap;老后端 undefined 不显) */}
+          {pendingLabel && (
+            <span className="whitespace-nowrap text-muted-foreground">{pendingLabel}</span>
           )}
         </div>
       </div>
