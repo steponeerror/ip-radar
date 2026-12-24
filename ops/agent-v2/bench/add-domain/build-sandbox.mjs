@@ -7,7 +7,8 @@
 //      _classification.py 内该源的顶层赋值块(机械派生 = 源文件 import 的 _classification
 //      名单——含 <SRC>_MAP 与同源辅助表;有则剥,紧邻判据注释随块剥:注释即答案面);
 //      声明型另剥 sources.d/<name>.yaml 本体 + 基线表(test_source_decls.py)里该源的
-//      两行(stripDeclaredTableRows,括号深度扫描);
+//      行(_DECL_BASELINE / _BASE_URL_FILENAME 必在,_DECL_EVIDENCE 见者才剥;
+//      stripDeclaredTableRows,括号深度扫描);
 //   2. 无历史检出:剥答案树 git init + 压缩单根提交——防 git log/git show 考古真实现
 //      (工作树剥离挡不住历史面)。提交信息不含考题名。
 // 第三件(轮提示词禁令)属加源轮(P2b)提示词面,不在本件。
@@ -200,7 +201,8 @@ function tableKeyOrder(text, tableName) {
     .map((e) => e.key);
 }
 
-// 剥两张基线表里该名的条目。返回 { text, removed: { decl, base } }。
+// 剥三张基线表里该名的条目(_DECL_EVIDENCE 可缺席;#1922 P2-1 入面)。返回
+// { text, removed: { decl, base, evidence } }。
 // 自验不过就抛,不写文件。found 计数 = 剥前该名在两表各恰好 1 次(否则分叉)。
 // 把 name 从沙箱内其他源声明面的 republishes 里清掉(#1910:剥 X 后悬空引用
 // 会让注册表 build 抛「引用未登记源名」→ import ipdb 整体失败)。只动声明面
@@ -277,10 +279,10 @@ export function purgeRepublishesRefs(sandbox, name) {
 }
 
 export function stripDeclaredTableRows(text, name) {
-  const removed = { decl: false, base: false };
+  const removed = { decl: false, base: false, evidence: false };
   let out = text;
   const beforeKeys = {};
-  for (const [table, flag] of [["_DECL_BASELINE", "decl"], ["_BASE_URL_FILENAME", "base"]]) {
+  for (const [table, flag] of [["_DECL_BASELINE", "decl"], ["_BASE_URL_FILENAME", "base"], ["_DECL_EVIDENCE", "evidence"]]) {
     const block = scanTableBlock(out, table);
     if (!block) continue; // 表不在场:removed 记 false,分叉由调用方按标志判
     const inner = out.slice(block.openIdx, block.closeIdx + 1);
@@ -289,7 +291,7 @@ export function stripDeclaredTableRows(text, name) {
       throw new Error(`名单与现实分叉:${name} 在 ${table} 出现 ${hits} 次(须恰 1 次),须人裁`);
     if (hits === 1) beforeKeys[table] = tableKeyOrder(out, table);
   }
-  for (const [table, flag] of [["_DECL_BASELINE", "decl"], ["_BASE_URL_FILENAME", "base"]]) {
+  for (const [table, flag] of [["_DECL_BASELINE", "decl"], ["_BASE_URL_FILENAME", "base"], ["_DECL_EVIDENCE", "evidence"]]) {
     const block = scanTableBlock(out, table);
     if (!block) continue;
     const spans = tableEntrySpans(out, block)
@@ -304,8 +306,9 @@ export function stripDeclaredTableRows(text, name) {
   if (removed.decl || removed.base) {
     // 验端:重扫键集合 = 原集合去掉该名且顺序不变;剥过的表块内该名不再出现
     // (表外局部钉——六源 cidr_rows 循环、DERIVED 镜像等——不在剥离面,附录 C,
-    // 本票不剥;全文件「不得再现」会误伤它们)
-    for (const table of ["_DECL_BASELINE", "_BASE_URL_FILENAME"]) {
+    // 本票不剥;_DECL_EVIDENCE 已入面,#1922 P2-1:它是 evidence 答案面,留在沙箱
+    // 里会让 test_declared_evidence_pinned 必红;全文件「不得再现」会误伤剩余局部钉)
+    for (const table of ["_DECL_BASELINE", "_BASE_URL_FILENAME", "_DECL_EVIDENCE"]) {
       if (!(table in beforeKeys)) continue; // 该表不在场或该名不在表:验端跳过
       const block = scanTableBlock(out, table);
       if (!block) throw new Error(`基线表剥后不在场:${table}(须人裁)`);

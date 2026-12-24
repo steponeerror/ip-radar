@@ -1,0 +1,45 @@
+# thespeedx(#1798 T2 批 2:由 backend/ipdb/_sources/thespeedx.py 迁来,
+# 逐字节一致对拍见工单 #1798;「ip:port 取 IP」写成 ip_list.split_on +
+# column,is_proxy 证据写成 evidence)
+name: thespeedx
+description: "TheSpeedX HTTP proxy list — live-checked HTTP proxies"
+url: https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+filename: thespeedx.txt
+stale_days: 1
+category: asset
+reliability: 0.50
+provenance_tier: B
+publisher: thespeedx
+attribution:
+  name: "TheSpeedX/PROXY-List"
+  url: https://github.com/TheSpeedX/PROXY-List
+# #1622 数据许可声明(上游仓无数据许可声明入档,#1622 待所有者补证)
+data_license: unknown
+fields: ["is_proxy"]
+classification_type: proxy
+verdict: suspicious
+# #1169:上游由自家爬虫网络每天更新一次,声明刷新周期后一天只刷一次
+refresh_period_h: 24
+# 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
+infra_noise_filter: false
+# 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token +
+# sampling_compare --cidr-off 零漂移实测
+cidr_rows: false
+evidence:
+  is_proxy: true
+  native_types:
+    is_proxy: HTTP
+parser: ip_list
+# 每行「ip:port」;端口对查询是结构性噪声,取第 0 列。已知差异(只在坏行上):
+# 冒号前为空的行(如「:8080」)老类落一个空条目(重建时空行跳过,不进库),
+# 声明直接丢——进库内容不变。
+ip_list:
+  split_on: ":"
+  column: 0
+sample:
+  input: |
+    # comment
+    1.2.3.4:8080
+    :8080
+    5.6.7.8:1080
+  expect: ["1.2.3.4", "5.6.7.8"]  # 无 IP 的 `:8080` 坏行被丢(对拍记档差异,#1922 P2-3 钉)
