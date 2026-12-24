@@ -283,6 +283,52 @@ def test_batched_and_legacy_same_contract(tmp_path, caplog):
         assert "append_fallback=" in caplog.text    # batched seal 日志行在场
 
 
+def test_legacy_synced_same_contract(tmp_path):
+    """legacy_synced(每批提交自动落盘,#1978):同一记录集与 legacy 各建
+    一次,键集/值/五旁表内容相同(_compare_epochs),且两族 data.mdb
+    逐字节相同(cmp 级)——落盘时机不改内容,只改脏页什么时候写回
+    (设计稿 §2.2 (3)/(7))。"""
+    from ipdb._sources._lmdb import (
+        Auto, LegacyWriteMode, SyncedLegacyWriteMode, rebuild_lmdb,
+    )
+
+    roots = []
+    for name, mode in (("legacy", LegacyWriteMode()),
+                       ("legacy_synced", SyncedLegacyWriteMode())):
+        root = tmp_path / name
+        root.mkdir()
+        n = rebuild_lmdb(
+            _CONTRACT_RECORDS, root / "x.lmdb",
+            lambda e, d: None, covered=Auto, map_size=2 ** 20,
+            intern_payloads=True, write_mode=mode)
+        assert n == 4
+        roots.append(root)
+    _compare_epochs(roots[0], roots[1], "x.lmdb")
+    a = roots[0] / "x.lmdb.1" / "data.mdb"
+    b = roots[1] / "x.lmdb.1" / "data.mdb"
+    assert a.read_bytes() == b.read_bytes(), "data.mdb"
+
+
+def test_commit_dual_family_accepts_legacy_synced(tmp_path):
+    """owner 声明 rebuild_write_mode = "legacy_synced" 时 commit_dual_family
+    照常建库(#1978;改前非法名 fail-loud 抛 ValueError,红)。"""
+    from ipdb._sources._lmdb import commit_dual_family
+
+    records = [("1.2.3.0/24", {"v": 1}), ("4.5.6.0/24", {"v": 1})]
+    c_dir = tmp_path / "c"
+    c_dir.mkdir()
+    owner_c = _BareOwner(c_dir)
+    owner_c._path.write_text("ignored\n")
+    owner_c.rebuild_write_mode = "legacy_synced"
+    n4 = commit_dual_family(owner_c, records, cov4=None, cov6=None)
+    assert n4 == 2
+    env_c = _open_product(owner_c._lmdb_base)
+    try:
+        assert env_c.stat()["entries"] == 3      # 2 键 + payloads 描述符键
+    finally:
+        env_c.close()
+
+
 def test_batched_append_fallback_keeps_unsorted_rows(tmp_path):
     """乱序输入(含同键重复)在声明有序时逐行退回普通写,两键都在、
     回退计数落实例、重复键后者覆盖;MapFullError 不在此路(只接

@@ -163,9 +163,11 @@ def test_duplicate_nic_hdl_last_write_wins(tmp_path):
     src._reader6.close()
 
 
-def test_harvest_opens_each_dump_once(monkeypatch, tmp_path):
-    """#902 合一的结构钉子(修批 S-3):harvest 对每份 dump 恰 gzip.open
-    一次(合一硬性质;stdlib 公有名 monkeypatch,不添 setattr 面)。"""
+def test_harvest_opens_each_dump_twice_two_passes(monkeypatch, tmp_path):
+    """两遍制的结构钉子(#1978:替代 #902 的「每份恰一次」钉子——两遍制
+    每份 dump 恰 gzip.open 两次,第一遍建联系人表、第二遍边扫边产键;
+    顺序 = ripe、ripe、afrinic、afrinic。stdlib 公有名 monkeypatch,
+    不添 setattr 面)。"""
     src = _write_source(tmp_path)
     real_open = gzip.open
     opened: list[str] = []
@@ -178,9 +180,64 @@ def test_harvest_opens_each_dump_once(monkeypatch, tmp_path):
     list(src.harvest())
     for reg in ("ripe", "afrinic"):
         p = str(tmp_path / "rir_abuse" / f"{reg}.db.gz")
-        assert opened.count(p) == 1
-    assert sorted(opened) == sorted(
-        str(tmp_path / "rir_abuse" / f"{reg}.db.gz") for reg in ("ripe", "afrinic"))
+        assert opened.count(p) == 2
+    assert opened == [str(tmp_path / "rir_abuse" / f"{reg}.db.gz")
+                      for reg in ("ripe", "ripe", "afrinic", "afrinic")]
+
+
+def test_harvest_memory_flat_in_net_rows(monkeypatch, tmp_path):
+    """缓冲不随网段行数线性增长(#1978 设计稿 §6.5 T2;原型读数
+    t2_probe.out:缓冲版峰值 20.1 MiB,两遍版 0.32 MiB,线 8 MiB 两边
+    都离得远)。合成 50,000 个带 abuse-c 的 /24,role 对象放文件最末
+    (这正是需要两遍的原因),只消费产出不保存,tracemalloc 量峰值。"""
+    import tracemalloc
+
+    d = tmp_path / "rir_abuse"
+    d.mkdir(parents=True)
+    n_nets = 50_000
+    with gzip.open(d / "ripe.db.gz", "wt", encoding="utf-8") as f:
+        for i in range(n_nets):
+            o = i % 256
+            base3 = 10 + (i // 256) % 170      # 10.0-169.x,避开与 role 段撞
+            f.write(f"inetnum:        {base3}.{o}.0.0 - {base3}.{o}.0.255\n"
+                    f"netname:        NET-{i}\n"
+                    "mnt-by:         RIPE-NCC-HM-MNT\n"
+                    "abuse-c:        ROLE-1\n\n")
+        f.write("role:           Sole Role\n"
+                "nic-hdl:        ROLE-1\n"
+                "abuse-mailbox:  abuse@ripe.example\n\n")
+    with gzip.open(d / "afrinic.db.gz", "wt", encoding="utf-8") as f:
+        f.write("% empty afrinic\n")
+    src = RirAbuseSource(data_dir=tmp_path)
+    tracemalloc.start()
+    rows = [cidr for cidr, _ev in src.harvest()]
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert len(rows) == n_nets
+    assert peak < 8 * 1024 * 1024
+
+
+def test_harvest_yields_in_file_order(tmp_path):
+    """产键顺序 = 文件序(#1978 设计稿 §6.5 T3:收尾重写不改键序,但
+    载荷编号按首见分配——换序后文件字节就变,本钉子守「不换序」;
+    两遍制必须与缓冲版同序)。文件里网段按键值倒序排。"""
+    d = tmp_path / "rir_abuse"
+    d.mkdir(parents=True)
+    with gzip.open(d / "ripe.db.gz", "wt", encoding="utf-8") as f:
+        f.write("inetnum:        10.0.9.0 - 10.0.9.255\n"
+                "netname:        LATER-NET\n"
+                "abuse-c:        ROLE-1\n\n"
+                "inetnum:        10.0.0.0 - 10.0.0.255\n"
+                "netname:        EARLY-NET\n"
+                "abuse-c:        ROLE-1\n\n"
+                "role:           Sole Role\n"
+                "nic-hdl:        ROLE-1\n"
+                "abuse-mailbox:  abuse@ripe.example\n\n")
+    with gzip.open(d / "afrinic.db.gz", "wt", encoding="utf-8") as f:
+        f.write("% empty afrinic\n")
+    src = RirAbuseSource(data_dir=tmp_path)
+    cidrs = [c for c, _ev in src.harvest()]
+    assert cidrs == ["10.0.9.0/24", "10.0.0.0/24"]
 
 
 def test_rebuild_count_and_health_record_count(tmp_path):

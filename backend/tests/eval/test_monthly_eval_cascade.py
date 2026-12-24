@@ -376,11 +376,22 @@ def _make_repo(tmp_path: Path) -> Path:
     return repo
 
 
+# #1929 P3-3:mirror_sync 回锁段会对镜像目录真 chmod;桩只记日志不改
+# 权限,让「不在测试里真 chmod」对全部用例成立。
+CHMOD_STUB = textwrap.dedent(
+    """\
+    #!/usr/bin/env bash
+    printf '%s\\n' "chmod $*" >> "${CHMOD_LOG:-/dev/null}"
+    exit 0
+    """
+)
+
+
 def _make_stubs(tmp_path: Path) -> Path:
     stubs = tmp_path / "stubs"
     stubs.mkdir()
     for name, body in (("python3", PY_STUB), ("rsync", RSYNC_STUB), ("ssh", SSH_STUB),
-                       ("date", DATE_STUB), ("gh", GH_STUB),
+                       ("date", DATE_STUB), ("gh", GH_STUB), ("chmod", CHMOD_STUB),
                        ("scp", SCP_STUB), ("curl", CURL_STUB)):
         p = stubs / name
         p.write_text(body, encoding="utf-8")

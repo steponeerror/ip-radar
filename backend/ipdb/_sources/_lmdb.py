@@ -1509,15 +1509,19 @@ class LegacyWriteMode:
     658-第三张定稿 §3)。
     """
 
+    # 打开参数提成类属性(#1978):要「每批提交自动落盘」的源用子类
+    # SyncedLegacyWriteMode 只覆写这三个开关,其余行为一字不变。
+    _OPEN_FLAGS = dict(sync=False, metasync=False, map_async=True)
+
     def open(self, staging: Path, map_size: int,
              intern_payloads: bool) -> tuple:
         # 构建期免刷盘(mdb_load -Q quick mode 同构):staging env 是一次性的,
         # 崩溃/断电残留即垃圾(cleanup_stale 清 .new.*),ptr 从不指向它 — 每 batch
         # 同步 fsync 是纯浪费的持久化。耐久性由提交段 sync(True) 在 close+rename
         # 前一次保证,commit 不变量(sidecar→ptr 顺序)不变。勿"修复"回默认刷盘。
+        # 要每批提交自动落盘的源用 SyncedLegacyWriteMode(#1978)。
         env = lmdb.open(str(staging), map_size=map_size, writemap=True,
-                        subdir=True, sync=False, metasync=False,
-                        map_async=True, max_dbs=3)
+                        subdir=True, max_dbs=3, **self._OPEN_FLAGS)
         # 不字典化时两个命名库一个都不能 open_db(#658):open_db 即在主库
         # 键空间留 8 字节描述符键,entries/对拍/逐键扫描都要为它多一处特判。
         pidx_db = pay_db = None
@@ -1624,6 +1628,25 @@ class LegacyWriteMode:
         """弃提交善后:关 env、删 staging(旧 epoch/ptr 原样)。"""
         env.close()
         shutil.rmtree(staging, ignore_errors=True)
+
+
+class SyncedLegacyWriteMode(LegacyWriteMode):
+    """legacy 写法 + 暂存库每批提交自动落盘(#1978,裁 R3=(a))。
+
+    只覆写 open 的三个开关(sync=True / metasync=True / map_async=False),
+    其余五步原样继承——建出的库与 LegacyWriteMode 逐字节相同
+    (test_batched_write_mode_guard.test_legacy_synced_matches_legacy_bytes
+    钉平)。为什么:LegacyWriteMode.open 的注释写「每 batch 同步 fsync 是
+    纯浪费的持久化」「勿修复回默认刷盘」,那是从耐久性看的——staging 是
+    一次性产物,崩溃即弃。这里反向取舍:预算线(#1973 K3′)把暂存库的
+    文件脏页也算进不可回收内存,而 writemap 脏页随内核写回时机在
+    117–298 MB 间摆动(两轮真数据实测,#1978 设计稿 §2.2 (4)/(6));
+    每批提交时同步落盘把它钉在单批以内(实测最高 89.8),rir_abuse 全
+    路径 K3′ 846.5 → 332 MB。代价 = 写库每批多一次同步落盘,开发机固态
+    盘上写库段多两成(出处:docs/reports/2026-12-24-batch-1978/
+    design-1978.md §2.2 (7)(8))。声明用它的源:rir_abuse。"""
+
+    _OPEN_FLAGS = dict(sync=True, metasync=True, map_async=False)
 
 
 class BatchedWriteMode:
@@ -2897,10 +2920,13 @@ def commit_dual_family(owner, records, *,
         write_mode = None                       # DEFAULT_WRITE_MODE(今日行为)
     elif wm_name == "batched":
         write_mode = BatchedWriteMode()         # 每次重建新实例:回退计数不跨纪元污染
+    elif wm_name == "legacy_synced":
+        # 每批提交自动落盘(#1978):同样每次重建新实例,与上面同纪律
+        write_mode = SyncedLegacyWriteMode()
     else:
         raise ValueError(
             f"owner {type(owner).__name__}.rebuild_write_mode must be "
-            f"'legacy' or 'batched', got {wm_name!r}")
+            f"'legacy', 'batched' or 'legacy_synced', got {wm_name!r}")
     records_sorted = bool(getattr(owner, "records_sorted", False))
     # #1866 PR-3:可推导字段名同从 owner 属性读(与 intern_payloads /
     # rebuild_write_mode / records_sorted 同一读法;I-P2 只接线,I-P3 起
