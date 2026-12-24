@@ -313,7 +313,7 @@ def _reconcile_count_sidecar(base: Path) -> None:
         env.close()
     if actual == prev:
         return
-    os.replace(_lmdb._write_staged(cp, str(actual)), cp)
+    _lmdb._write_staged(cp, str(actual))
     _log.warning("hash-retention: .count sidecar stale (prev=%d, actual=%d "
                  "stats entries) at %s — reconciled to actual",
                  prev, actual, cp)
@@ -409,7 +409,7 @@ class RetentionStore:
                 # 新纪元指针先落:崩了 = 半更新的索引,与原地写的崩溃同形,
                 # verify/rebuild 兜底;不为它再发明一套暂存态。
                 ptr = _lmdb.ptr_path(base)
-                os.replace(_lmdb._write_staged(ptr, str(epoch_no)), ptr)
+                _lmdb._write_staged(ptr, str(epoch_no))
             epoch_dir = _lmdb.env_dir(base, epoch_no)
             raw_start = raw_file.stat().st_size if raw_file.exists() else 0
             writer: RawWriter | None = None
@@ -468,7 +468,7 @@ class RetentionStore:
             write_meta(root, meta)
             # .count 每轮重写:本轮原地写,条数会变(H1 任务书 §4 我定的第 6 条)
             cp = _lmdb.count_path(base)
-            os.replace(_lmdb._write_staged(cp, str(n_stats)), cp)
+            _lmdb._write_staged(cp, str(n_stats))
             # 要索引压实就顺手做(§6):环境已关才能对同路径开新环境。
             # P2-5(修批 3):这一步在轮已提交(meta、.count 都落盘)之后,
             # 失败说明数据没问题、只是索引文件没压实——打 ERROR、报告记
