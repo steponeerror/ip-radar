@@ -16,15 +16,16 @@ member_networks() 解析器面后,本工具改为逐源口径(设计 §9:在镜�
 P2-e,两者同名「面」异义,别混用):T0 按网段覆盖判定 —— 真调各源
 解析器(含 harvest,子进程),踩空 = 正则面地址不被解析器面任一网段
 覆盖;本工具按地址集差 —— 只走 member_networks,有宽网段的源会把
-「在成员网段内但不是网络地址」的地址算成踩空,harvest 源量不了。
-T3 补测请用 T0 工具,本工具负责行路径 / CSV 行路径源的缺省面 vs 解
-析器面差值。
+「在成员网段内但不是网络地址」的地址算成踩空(harvest 源 T3 #1671
+接线后同走此口径,读踩空列先记这一点)。
 
-逐源行分三档(design §10 T5 前提:T3 #1671 / T4 #1672 并行未合):
-- 行路径 / CSV 行路径源(IpListSource/CsvSource 直系,member_networks
-  非空)→ 实测数;
-- member_networks 为空或缺原始件 → 标「待 T3/T4 接线」或 SKIP,不冒充实测;
-- harvest 源标「待 T3 合入后补测」。
+逐源行两档(#1921:T3 #1671 / T4 #1672 均已合入,「待T3/待T4」占位
+行废止):
+- member_networks 产出网段且正则面有原始件 → 实测数(行路径 /
+  CSV 行路径 / harvest / 已接线自写 rebuild 同一实测路);
+- 量不了 → SKIP 带原因(原始件缺失 / ASN join 源无 IP 成员面 /
+  车道空:未接线 member_networks 的自写 rebuild、过闸后无网段的
+  harvest),不冒充实测、不留「待」字。
 
 放在 `ipdb/_eval/` 而非 `scripts/`:直接 import 同包 corpus 内部件,出包
 就要 import-path hack;scripts/ 留给跨面工具。
@@ -61,19 +62,23 @@ def regex_face(source) -> set[str] | None:
 
 
 def compare_source(source) -> dict:
-    """单源比对行:family(行路径/CSV 行路径/harvest-待T3/自写
-    rebuild-待T4)、正则面数、解析器面数(v4)、踩空数(正则−解析器)、
-    解析器独有数、状态。member_networks 抛 OSError(原始件缺失/目录
-    源,T2 契约)记 SKIP。家族判定同 T0 工具口径(review-1715 P2-e):
-    rebuild 定义在基类模块 = 基类车道;Source 直系 = harvest(待T3);
-    其余 13 个自写 rebuild(含 caida_asorg / cn_isp / infra_services /
-    insightflare_asn_blocklist / ipinfo_lite / spamhaus / vps_providers
-    这些 Source 直系自写源)标待T4 —— 此前只按 CsvSource/IpListSource
-    分家族,把 Source 直系自写源误标成待T3。
+    """单源比对行:family(行路径/CSV 行路径/harvest/自写 rebuild)、
+    正则面数、解析器面数(v4)、踩空数(正则−解析器)、解析器独有数、
+    状态。#1921:T3/T4 已合入,harvest 与自写 rebuild 同走实测路
+    (member_probe_ips;harvest 车道包 quiet_harvest_logs 静音摘要,与
+    T5 采样调用方同款)。量不了记 SKIP 带原因:T2 契约的 OSError
+    (原始件缺失/目录源)、ASN join 源 harvest 未覆写抛 NotImplementedError
+    (caida_asorg / insightflare_asn_blocklist / vps_providers,见
+    audit-1674-flip §8.4)、车道空 —— 自写 rebuild 用「member_networks
+    是否仍是 SourceBase 缺省实现」分辨未接线与接线后为空(结构判据同
+    audit §8.4 的 export 摘出口径),harvest 空则记过闸后无网段。
+    家族判定同 T0 工具口径(review-1715 P2-e):rebuild 定义在基类
+    模块 = 基类车道;Source 直系 = harvest;其余为自写 rebuild。
     rface is None(正则面无原始件)的行先判,解析器独有列不给数
     (review-1715 P2-e:否则该列会显示解析器面大小,冒充有比对)。"""
+    from ipdb._classification import quiet_harvest_logs
     from ipdb._source_base import Source as HarvestSource
-    from ipdb._sources._base import CsvSource, IpListSource
+    from ipdb._sources._base import CsvSource, IpListSource, SourceBase
     rface = regex_face(source)
     row = {
         "source": source.name,
@@ -93,25 +98,37 @@ def compare_source(source) -> dict:
         # harvest 缺省产出当入库面来量,出假实测。
         if type(source).rebuild.__module__ == "ipdb._source_base":
             row["family"] = "harvest"
-            row["status"] = "待T3"
         else:
             row["family"] = "rebuild"
-            row["status"] = "待T4"
-        return row
     else:
         row["family"] = "rebuild"
-        row["status"] = "待T4"
-        return row
     if rface is None:
         row["status"] = "SKIP(正则面无原始件)"
         return row
     try:
-        pface = set(member_probe_ips(source))
+        with quiet_harvest_logs():
+            pface = set(member_probe_ips(source))
+    except FileNotFoundError as e:
+        row["status"] = f"SKIP(原始件缺失: {e})"
+        return row
     except OSError as e:
         row["status"] = f"SKIP(OSError: {e})"
         return row
+    except NotImplementedError:
+        # ASN join 源(audit-1674-flip §8.4):member_networks 与
+        # harvest 均未覆写,无 IP 成员面,经查询期 join 钩子供数。
+        row["status"] = ("SKIP(无 IP 成员面:member_networks/harvest 均"
+                         "未覆写,ASN join 源)")
+        return row
     if not pface:
-        row["status"] = "待T4"
+        if (row["family"] == "rebuild" and type(source).member_networks
+                is SourceBase.member_networks):
+            reason = "自写 rebuild 未接线 member_networks"
+        elif row["family"] == "harvest":
+            reason = "harvest 车道过闸后无网段"
+        else:
+            reason = "已接线但产出为空"
+        row["status"] = f"SKIP({reason},解析器面为空)"
         return row
     row["parser"] = len(pface)
     row["extra"] = len(pface - rface)
@@ -120,8 +137,7 @@ def compare_source(source) -> dict:
 
 
 def render(rows: list[dict], data_dir: Path) -> str:
-    measured = [r for r in rows if r["family"] in ("row", "csv-row")
-                and r["missing"] is not None]
+    measured = [r for r in rows if r["missing"] is not None]
     lines = [
         "# #1673 逐源正则面 vs 解析器面比对表",
         "",
@@ -131,9 +147,9 @@ def render(rows: list[dict], data_dir: Path) -> str:
         "CSV 列面 / exclude_rows 同旧面);解析器面"
         " = `member_networks()` 每网段一个探测地址(缺省只取 v4,与旧面同口径)",
         f"- 实测行(member_networks 已接线且非空):**{len(measured)}**;"
-        f"待 T3(harvest)/ 待 T4(自写 rebuild):"
-        f"{sum(1 for r in rows if r['status'] in ('待T3', '待T4'))} 行,"
-        "补测要等 T3 #1671 / T4 #1672 合入",
+        f"SKIP(量不了,原因见状态列):"
+        f"{sum(1 for r in rows if r['status'].startswith('SKIP'))} 行"
+        "(#1921:T3 #1671 / T4 #1672 已合入,「待」占位行废止)",
         "",
         "| 源 | 家族 | 正则面 | 解析器面 | 踩空(正则−解析器) | 解析器独有 | 状态 |",
         "|---|---|---|---|---|---|---|",
