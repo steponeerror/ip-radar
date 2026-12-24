@@ -282,7 +282,7 @@ def _is_raw_name(name: str) -> bool:
     return True
 
 
-def _reconcile_count_sidecar(root: Path, base: Path) -> None:
+def _reconcile_count_sidecar(base: Path) -> None:
     """#1930:.count 旁证自愈(只在持锁入口调用,只读路径绝不写)。
 
     apply_round 的「提交 → meta → .count」三步非原子:进程在窗口内被杀
@@ -302,8 +302,9 @@ def _reconcile_count_sidecar(root: Path, base: Path) -> None:
     try:
         env, sdb, _edb = open_env_read(_lmdb.env_dir(base, epoch))
     except (lmdb.Error, OSError):
-        # 指针已切而纪元目录还没建 / 库还空(apply_round「新纪元指针先落」
-        # 的窗口)——本轮马上会写入,不在这里猜,原样退出。
+        # 崩溃窗(apply_round「目录 mkdir → 新纪元指针先落 → 库文件落」非
+        # 原子):目录在、库文件或 stats 子库还没落,open_env_read 打不开——
+        # 本轮马上会写入,不在这里猜,原样退出。
         return
     try:
         with env.begin() as txn:                # lmdb 2.3.0:per-db 统计走 txn.stat
@@ -385,7 +386,7 @@ class RetentionStore:
             _lmdb.cleanup_stale(base)
             # #1930:先平上一轮崩溃窗留下的旧旁证,再开本轮——写面持锁入口
             # 的唯一自愈点;只读路径(status/verify/查询)不调它,不写盘。
-            _reconcile_count_sidecar(root, base)
+            _reconcile_count_sidecar(base)
             raw_file = raw_path(root, source, day)
             # 一遍流式扫描(修批 P2-4):找没写完的那一段 + 数行不 json.loads、不攒行
             scan = scan_raw(raw_file)
