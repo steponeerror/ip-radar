@@ -764,6 +764,62 @@ class TestDbStatusStaleSources:
         assert body["is_stale"] is True
 
 
+class TestDbStatusRebuildPending:
+    """#1985:db-status 带 rebuild_pending_count = sources_needing_rebuild()
+    的长度。与 stale_source_count 不同谓词:物化落后(needs_convert:ptr
+    缺失 / .rev 过代 / 数据变)≠ 原始件过期(下载鲜度)。只回计数不回
+    名单:私源名不向未点名者泄露(soft 收窄哲学),队列名单位息价值低。
+    """
+
+    @classmethod
+    def setup_class(cls):
+        import main
+        cls.client = TestClient(main.app, headers=SAME_ORIGIN)
+
+    @staticmethod
+    def _src(name, tmp_path, needs_rebuild):
+        # health() 面照 TestDbStatusStaleSources._src(get_status 还要
+        # last_updated/record_count 等);物化面给真文件路径:_path 存在
+        # + _lmdb_base 的 ptr 缺失 → needs_convert True(#1985 红样)。
+        from types import SimpleNamespace
+        kwargs = dict(
+            name=name,
+            health=lambda n=name: SimpleNamespace(
+                name=n, loaded=True, record_count=10,
+                last_updated="2026-06-20T00:00:00Z", is_stale=False,
+                covered_ips=0, covered_v6_nets=0),
+            lmdb_backed=True, _lmdb6_base=None,
+        )
+        if needs_rebuild:
+            raw = tmp_path / f"{name}.raw"
+            raw.write_text("1.2.3.0/24\n")
+            kwargs["_path"] = raw
+            kwargs["_lmdb_base"] = tmp_path / f"{name}.lmdb"  # ptr 缺失
+        else:
+            kwargs["_path"] = None
+            kwargs["_lmdb_base"] = None
+        return SimpleNamespace(**kwargs)
+
+    def _install(self, tmp_path, specs):
+        from ipdb import _registry
+        _registry.install_sources(
+            [self._src(n, tmp_path, s) for n, s in specs])
+
+    def test_one_source_needing_rebuild(self, tmp_path):
+        """一个源物化落后(ptr 缺失):计数 1。修前 KeyError → 红。"""
+        self._install(tmp_path, [("a_src", False), ("b_src", True)])
+        resp = self.client.get("/api/db-status")
+        assert resp.status_code == 200
+        assert resp.json()["rebuild_pending_count"] == 1
+
+    def test_no_source_needing_rebuild(self, tmp_path):
+        """全部物化齐:计数 0。"""
+        self._install(tmp_path, [("a_src", False), ("b_src", False)])
+        resp = self.client.get("/api/db-status")
+        assert resp.status_code == 200
+        assert resp.json()["rebuild_pending_count"] == 0
+
+
 # ── request body limits(防未认证 OOM:body 必须在进内存前被拒)──
 
 
