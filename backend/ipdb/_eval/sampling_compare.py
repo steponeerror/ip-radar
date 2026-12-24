@@ -42,6 +42,7 @@ import sys
 from pathlib import Path
 
 from .corpus import (
+    FACE_UNAVAILABLE_EXC,
     _source_raw_text,
     member_probe_ips,
     sample_source_ips,
@@ -111,23 +112,24 @@ def compare_source(source) -> dict:
     try:
         with quiet_harvest_logs():
             pface = set(member_probe_ips(source))
-    except FileNotFoundError as e:
-        row["status"] = f"SKIP(原始件缺失: {e})"
-        return row
-    except OSError as e:
+    except FACE_UNAVAILABLE_EXC as e:
+        # 捕获集与消费方同一对象(#1974 review P2-3);三类各留专名文案。
+        if isinstance(e, NotImplementedError):
+            # ASN join 源(audit-1674-flip §8.1):member_networks 与
+            # harvest 均未覆写,无 IP 成员面,经查询期 join 钩子供数。
+            # 结构核对(review-1932 P2-4):只凭异常类型下结论会把覆写了
+            # harvest 仍抛 NotImplementedError 的写成「均未覆写」,不成立
+            # 时退回通用文案。
+            if type(source).harvest is HarvestSource.harvest:
+                row["status"] = ("SKIP(无 IP 成员面:member_networks/harvest 均"
+                                 "未覆写,ASN join 源)")
+            else:
+                row["status"] = "SKIP(member_networks 抛 NotImplementedError)"
+            return row
+        if isinstance(e, FileNotFoundError):
+            row["status"] = f"SKIP(原始件缺失: {e})"
+            return row
         row["status"] = f"SKIP(OSError: {e})"
-        return row
-    except NotImplementedError:
-        # ASN join 源(audit-1674-flip §8.1):member_networks 与
-        # harvest 均未覆写,无 IP 成员面,经查询期 join 钩子供数。
-        # 结构核对(review-1932 P2-4):只凭异常类型下结论会把覆写了
-        # harvest 仍抛 NotImplementedError 的写成「均未覆写」,不成立
-        # 时退回通用文案。
-        if type(source).harvest is HarvestSource.harvest:
-            row["status"] = ("SKIP(无 IP 成员面:member_networks/harvest 均"
-                             "未覆写,ASN join 源)")
-        else:
-            row["status"] = "SKIP(member_networks 抛 NotImplementedError)"
         return row
     if not pface:
         # 键源(#1859 票 A:malwarebazaar / phishing_database /

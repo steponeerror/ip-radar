@@ -41,7 +41,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .corpus import _source_raw_text, member_probe_ips
+from .corpus import _source_raw_text, FACE_UNAVAILABLE_EXC, member_probe_ips
 from .keysets import _source_ips
 from .metrics import compute_other_distribution
 
@@ -54,10 +54,10 @@ _COMPARE_SEED = 0
 def compare_source(source, keyset_reader=None) -> dict:
     """单源对照行:other 分布两面计数 + 键集两面计数与集合差。
     正则面与解析器面都无原始件(None)→ status SKIP,不给数(没证据
-    不冒充空证据);解析器面读不出(OSError 缺件,member_probe_ips 契约;
-    NotImplementedError 无 harvest 面,caida_asorg 冒烟判例;AttributeError
-    裸桩无 member_networks,keysets._source_ips 对此是接住留痕的,
-    评审-1761 P2-2)同口径 SKIP,不让单源读不出把整条对照腿崩掉。装载
+    不冒充空证据);解析器面读不出(FACE_UNAVAILABLE_EXC = OSError 缺件,
+    member_probe_ips 契约;NotImplementedError 无 harvest 面,caida_asorg
+    冒烟判例;裸桩无 member_networks 由消费方前置 callable 判拦下,
+    review-1758 P2-3)同口径 SKIP,不让单源读不出把整条对照腿崩掉。装载
     失败(main 逐源 load 的 load_error 留痕;评审-1761 P1-2:装载失败时
     query 回空载荷,读数会伪装成干净行)→ SKIP 不给数。
     keyset_reader(只给测试用的参数缝,#557 判例同 #1754 legacy_dir 写法):
@@ -77,9 +77,15 @@ def compare_source(source, keyset_reader=None) -> dict:
     # 解析器面可读性探针(PR-B 起消费侧 _source_ips / sample_source_ips
     # 对 OSError 改返空留痕,本腿若放行会把「读不出」静默变成空面 ——
     # 违反本腿的 SKIP 口径,故探针先行:读不出不给数,不冒充空面)。
+    # 裸桩前置拦截(#1974 review P2-1 同律:捕获集收窄成
+    # FACE_UNAVAILABLE_EXC,真 member_networks 内部的 AttributeError
+    # 是 bug 透传;裸桩在这里具名 SKIP)。
+    if not callable(getattr(source, "member_networks", None)):
+        row["status"] = "SKIP(no member_networks() (bare stub))"
+        return row
     try:
         member_probe_ips(source)
-    except (OSError, NotImplementedError, AttributeError) as e:
+    except FACE_UNAVAILABLE_EXC as e:   # 捕获集与消费方同一对象(#1974 review P2-3)
         row["status"] = f"SKIP({type(e).__name__}: {e})"
         return row
     rng_p = random.Random(_COMPARE_SEED)
