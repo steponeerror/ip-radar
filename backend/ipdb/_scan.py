@@ -53,13 +53,12 @@ from ipdb._sources._lmdb import (
     _PAYLOAD_DB_CACHE,
     _end_int,
     _payloads_db,
-    decode_value,
     encode_key,
     encode_key6,
     env_dir,
     read_disjoint_flag,
     read_ptr,
-    resolve_evidence,
+    read_row,
 )
 
 logger = logging.getLogger(__name__)
@@ -84,9 +83,13 @@ CREATE TABLE cidr (
     start_hex TEXT    NOT NULL,
     end_hex   TEXT    NOT NULL,
     raw       BLOB    NOT NULL,
+    key       BLOB    NOT NULL,
     PRIMARY KEY (source, family, start_hex, end_hex)
 )
 """
+# key 列(#1866 PR-3):二进制行的可推导字段还原要拿库键算规范网段串
+# (_canonical_net),网段记录的键随行一起落溢写表;溢写文件是每次扫描
+# 新建的临时件(见文件头注),不跨运行复用,没有旧文件要迁移。
 
 # 攒批落盘阈值(每 5000 条 INSERT commit 一次,不攒内存)。提为模块常量
 # 仅为测试可调小(#575 步 3 验收:逼 spill 路径),行为语义不变。
@@ -580,7 +583,8 @@ class UnitScanner:
                     yield start, end, src, raw
                 else:
                     n_cidr += 1
-                    self._spill_cidr(src.name, fam, start, end, raw)
+                    self._spill_cidr(src.name, fam, start, end, raw,
+                                     key)
                     st.starts.append(start)
                     st.ends.append(end)
                     st.rec_plens.append(rec_plen)
@@ -626,87 +630,95 @@ class UnitScanner:
         encode = encode_key6 if fam == 6 else encode_key
         bits = 128 if fam == 6 else 32
         for s, st in self._fam_sources[fam]:
-            raws: list[bytes] = []
+            # rows = [(行值原文, 库键)](#1866 PR-3:键随行走,可推导字段
+            # 还原要拿键算规范网段串;单地址记录的键按键宽现算)
+            rows: "list[tuple[bytes, bytes]]" = []
             if st.new_format:
                 hit = by_src_single.get(s.name)
                 if hit is not None:
-                    raws.append(hit[3])
+                    rows.append((hit[3], encode(start, bits)))
                 else:
                     # 单地址记录点查(精确键 = 起点 + plen=bits 尾字节;
                     # 与 lookup 的 plen=bits 探测层同款,查不到交覆盖探测)
-                    raw = self._probe_txn(s.name, fam).get(encode(start, bits))
+                    key = encode(start, bits)
+                    raw = self._probe_txn(s.name, fam).get(key)
                     if raw is not None and start <= _end_int(raw):
-                        raws.append(raw)
+                        rows.append((raw, key))
                 for idx in st.find_covering_all(start):
-                    raw = self._fetch_spilled(s.name, fam,
+                    row = self._fetch_spilled(s.name, fam,
                                               st.starts[idx], st.ends[idx])
-                    if raw is not None:
-                        raws.append(raw)
+                    if row is not None:
+                        rows.append(row)
             else:
-                # 旧格式原契约(每源至多一条)
+                # 旧格式原契约(每源至多一条);键 = 旧格式整键(4/16B)
                 hit = by_src_single.get(s.name)
                 if hit is not None:
-                    raws.append(hit[3])
+                    rows.append((hit[3], encode(start)))
                 elif cidr_group is not None and s.name in by_src_cidr:
                     # 网段遍:组内源的组记录就是网络地址键上的那条记录(同源
                     # 同键只有一条)= 查询接口「键相等」那一步取到的东西
-                    raws.append(by_src_cidr[s.name][3])
+                    rows.append((by_src_cidr[s.name][3], encode(start)))
                 elif cidr_group is not None:
                     # 网段遍(#444 评审 P1-1):网络地址键上,组外的源(资产
                     # 类源一律不在组里;在这个网络地址上只有单地址记录的
                     # 威胁源也不在)也可能有自己的记录——查询接口靠
                     # 「键相等」取到,这里做同样的点查,查不到才探覆盖网段
-                    raw = self._probe_txn(s.name, fam).get(encode(start))
+                    key = encode(start)
+                    raw = self._probe_txn(s.name, fam).get(key)
                     if raw is not None:
-                        raws.append(raw)
-                if not raws:
+                        rows.append((raw, key))
+                if not rows:
                     idxs = st.find_covering_all(start)
                     if idxs:
-                        raw = self._fetch_spilled(s.name, fam,
+                        row = self._fetch_spilled(s.name, fam,
                                                   st.starts[idxs[0]],
                                                   st.ends[idxs[0]])
-                        if raw is not None:
-                            raws.append(raw)
-            for raw in raws:
-                ev = self._decode(s, fam, raw)
+                        if row is not None:
+                            rows.append(row)
+            for raw, key in rows:
+                ev = self._decode(s, fam, raw, key)
                 items.append((s, ev))
                 ev_by_raw[(s.name, raw)] = ev
         return items, ev_by_raw
 
     def _spill_cidr(self, name: str, fam: int, start: int, end: int,
-                    raw: bytes) -> None:
+                    raw: bytes, key: bytes) -> None:
         width = 32 if fam == 6 else 8
         self._db.execute(
-            "INSERT OR REPLACE INTO cidr VALUES (?,?,?,?,?)",
+            "INSERT OR REPLACE INTO cidr VALUES (?,?,?,?,?,?)",
             (name, fam, format(start, f"0{width}x"),
-             format(end, f"0{width}x"), raw))
+             format(end, f"0{width}x"), raw, key))
         self._pending += 1
         if self._pending >= _SPILL_COMMIT_EVERY:
             self._db.commit()
             self._pending = 0
 
     def _fetch_spilled(self, name: str, fam: int, start: int,
-                       end: int) -> bytes | None:
-        """按 (start, end) 等值取回网段记录原文。#575 步 3:主键含 end_hex,
+                       end: int) -> "tuple[bytes, bytes] | None":
+        """按 (start, end) 等值取回网段记录原文与库键(#1866 PR-3:键是
+        可推导字段还原算规范串的输入)。#575 步 3:主键含 end_hex,
         同起点异 end 的两条各取各的(旧主键只按 start_hex,会把同起点第
         二条静默吞掉)。"""
         width = 32 if fam == 6 else 8
         row = self._db.execute(
-            "SELECT raw FROM cidr WHERE source=? AND family=? "
+            "SELECT raw, key FROM cidr WHERE source=? AND family=? "
             "AND start_hex=? AND end_hex=?",
             (name, fam, format(start, f"0{width}x"),
              format(end, f"0{width}x"))).fetchone()
-        return row[0] if row is not None else None
+        return (row[0], row[1]) if row is not None else None
 
-    def _decode(self, src, fam: int, raw: bytes):
-        """值解码 + 字典引用解引用,事务用探测器事务(存活整个族相位,
-        生成器事务已随游标关闭)。ev 是 int = payloads 字典引用,须先解
-        引用(decode_value 契约:int 不得直接当证据)。"""
+    def _decode(self, src, fam: int, raw: bytes, key: bytes):
+        """值解码(#1866 PR-3 起经 read_row:二进制行解码 + 引用解引用 +
+        可推导字段还原;JSON 行原样),事务用探测器事务(存活整个族相位,
+        生成器事务已随游标关闭)。key = 库键(规范串还原的输入;单地址
+        记录按键宽现算,网段记录随行落溢写表)。ev 是 int = payloads
+        字典引用,read_row 内部先解引用(decode_value 契约:int 不得直接
+        当证据)。"""
         st = self._fam[(src.name, fam)]
         txn = self._probe_txn(src.name, fam)
-        _, ev = decode_value(raw)
-        if isinstance(ev, int):
-            ev = resolve_evidence(txn, ev, self._probe_paydb[(src.name, fam)])
+        _, ev = read_row(txn, key, raw,
+                         derivable=getattr(src, "derivable_fields", ()),
+                         pay_db=self._probe_paydb[(src.name, fam)])
         return ev
 
     @staticmethod

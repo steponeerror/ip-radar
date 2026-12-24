@@ -53,6 +53,9 @@ class GaoyifanChinaOperatorIPSource(Source):
     # 读数:docs/reports/2026-12-19-1443-dedup-roster/readings.md
     intern_payloads = False
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
+    # 可推导字段(#1866 PR-3 I-P3):证据里 ip_range = 网段串,写库剥成
+    # None、原串进行值尾部,读侧按键算回(ADR 0031 决策二)。
+    derivable_fields = ("ip_range",)
 
     def download(self, token: CancelToken | None = None) -> None:
         """v4+v6 双 URL 拼接单文件(x4bnet_vpn 同型):v6 失败保旧不覆写,

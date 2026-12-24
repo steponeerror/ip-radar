@@ -276,7 +276,10 @@ def test_payload_refs_resolved_in_rebuilt_same_start_pair(tmp_path):
     _, env, _ = _rebuild(tmp_path, [("10.0.0.0/16", W16), ("10.0.0.0/24", N24)])
     assert lookup(env, 0x0A000007) == [N24, W16]
     with env.begin() as txn:                          # 落盘值确为 ref 编码
-        end, ref = orjson.loads(txn.get(b"\x0a\x00\x00\x00\x18"))
+        # #1866 PR-3:字典化产物是二进制引用行,按 interned=True 解
+        from ipdb._sources._lmdb import decode_value
+        end, ref = decode_value(txn.get(b"\x0a\x00\x00\x00\x18"),
+                                interned=True)
         assert ref == 2 and isinstance(ref, int)   # /16 先收 ref1,/24 后收 ref2
     env.close()
 

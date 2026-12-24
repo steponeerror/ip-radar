@@ -285,6 +285,21 @@ class SourceBase:
     # 读源对象的同名属性,子类把它设为 False 时生效;属性不存在按 True
     # (字典化)。
     intern_payloads: bool = True
+    # 可推导字段名元组(#1866 PR-3 I-P3 启用,ADR 0031 决策二)。含义:
+    # _net / ip_range 这类能由库键算出规范串的字段,写库时剥成 None
+    # (原串 ≠ 规范串时进行值尾部),读到时按键算回原位 —— 接口看到的
+    # 字段值逐字节不变。现役六源:ipinfo_lite / cn_isp 填 ('_net',),
+    # sapics_origin_asn / voipbl / gaoyifan_china_operator_ip /
+    # metowolf_iplist 填 ('ip_range',);其余源恒空元组。字段名放
+    # 类属性(而不是每行自带或纪元描述符):源类本来就是「这个源有哪些
+    # 字段」的唯一主人,三处读(基类 query/_query6、_scan 的 _decode、
+    # epoch_diff 按目录名查注册表)都拿得到源,行值字节不用多花;
+    # Evidence.ip_range 是 Optional,「见到 None 就填」会把本来为 None
+    # 的字段填错,所以字段名必须显式(R-A1 路 A,裁决
+    # rulings-20261223-delegated.md 2026-12-24 03:50 段)。硬规矩:改
+    # 内容或顺序 = 行值语义变 = 必须升 HARVEST_REV(ADR 0009 机制,
+    # 旧纪元自动重建一次迁完)。
+    derivable_fields: "tuple[str, ...]" = ()
     # 重建写法选择(#658 PR3b):"legacy"(缺省)= LegacyWriteMode
     # (writemap 随机插入);"batched" = BatchedWriteMode
     # (no-writemap、有序输入走 put(append=True))。消费方
@@ -756,7 +771,8 @@ class SourceBase:
             return {}
         ip_int = ip_to_int(ip)
         try:
-            result = lookup(r, ip_int, disjoint=d)
+            result = lookup(r, ip_int, disjoint=d,
+                            derivable_fields=self.derivable_fields)
         except (lmdb.Error, OSError):
             # 撞上刚 close 的旧 env:读 ptr 重开重试(与 MMDB 时代同模式)。
             # #644 竞态防线:循环与核对见 _reopen_after_fault(rebuild 提交
@@ -780,7 +796,8 @@ class SourceBase:
                 self._set_reader4(None, cur_d)
                 return {}
             self._set_reader4(new_env, new_flag)
-            result = lookup(new_env, ip_int, disjoint=new_flag)
+            result = lookup(new_env, ip_int, disjoint=new_flag,
+                            derivable_fields=self.derivable_fields)
         return self._shape_result(result, ip_version=4)
 
     def _query6(self, ip: str) -> Any:
@@ -791,7 +808,8 @@ class SourceBase:
             return {}
         ip_int = ip_to_int6(ip)
         try:
-            result = lookup(r, ip_int, disjoint=d, ip_version=6)
+            result = lookup(r, ip_int, disjoint=d, ip_version=6,
+                            derivable_fields=self.derivable_fields)
         except (lmdb.Error, OSError):
             # 撞上刚 close 的旧 env:读 ptr 重开重试(与 v4 同模式;循环、
             # 核对与兜底分流见 _reopen_after_fault 与 query() 注释)。
@@ -807,7 +825,8 @@ class SourceBase:
                 self._set_reader6(None, cur_d)
                 return {}
             self._set_reader6(new_env, new_flag)
-            result = lookup(new_env, ip_int, disjoint=new_flag, ip_version=6)
+            result = lookup(new_env, ip_int, disjoint=new_flag, ip_version=6,
+                            derivable_fields=self.derivable_fields)
         return self._shape_result(result, ip_version=6)
 
     def _data_files(self) -> list[Path]:
