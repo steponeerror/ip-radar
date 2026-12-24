@@ -52,8 +52,8 @@ class TorExitSource(IpListSource):
         return str(net)
 
     def _guard_token(self, entry: str) -> str:
-        """下载期守卫取词(#1931):数据行是「ip[,ts]」归一化形,守卫词
-        换算成网段串(与 _member_rows 同一助手);解析不了原样返回,
+        """下载期守卫取词(#1931):数据行是「ip[,ts]」归一化形,守卫取的
+        词换算成网段串(与 _member_rows 同一助手);解析不了原样返回,
         由 _list_line_is_ip 拒掉。"""
         net_str = self._net_str(entry)
         return net_str if net_str is not None else entry
