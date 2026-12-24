@@ -111,7 +111,10 @@ class X4BNetVPNSource(IpListSource):
             _ip_list_tokens, _pure_comment_line, _reject_non_ip_tokens)
         v4_tokens = list(_ip_list_tokens(v4.decode(errors="ignore")))
         if not any(not _pure_comment_line(t) for t in v4_tokens):
-            msg = (f"{self.name}: v4 response has no entries; likely an "
+            # 「no entries parsed」必须留在文案里:_fail_classify 的 parse
+            # 类认这个词(#1962 review-1963 P1;写「has no entries」会掉
+            # 进 other,污染 other 占比读数)。
+            msg = (f"{self.name}: v4 response: no entries parsed; likely an "
                    "error page, existing data file kept")
             self.last_partial_errors = {"v4": error_tail(msg)}
             self.last_partial_failure = ["v4"]

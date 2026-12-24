@@ -41,8 +41,7 @@ GARBAGE = {
 # 打桩与铺底收进共享助手(#1962,review-1958 P3-4;原先本文件的
 # feed_download / seed_old_files 与 test_comment_only_guard.py 各持
 # 一份约 60 行近重复,取法先例 = tests/_declared_helpers.py)。
-from tests._download_feed_helpers import (
-    GOOD_JSON, GOOD_LIST, feed_download, seed_old_files)
+from tests._download_feed_helpers import feed_download, seed_old_files
 
 # 盘上真文件只读副本(untracked 本地件,来自生产数据快照
 # .eval-prod-data.fresh-20261224;CI 无副本 → T1 skip)
@@ -84,10 +83,6 @@ SOURCES = [
 # 落盘)。
 CSV_SPEC = dict(mod="proxyscrape", cls="ProxyScrapeSource",
                 fname="proxyscrape.csv")
-
-
-
-# ── 打桩 ────────────────────────────────────────────────────────────
 
 def data_paths(spec, work_dir):
     if spec.get("is_dir"):
