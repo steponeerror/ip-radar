@@ -101,9 +101,19 @@ class SpamhausSource(IpListSource):
         # 对「将要落盘的字节」守卫(换行补齐之后),数据行必须全部是
         # IP/网段,否则整份不落盘、旧 join 文件一字不动(v6 失败分支
         # 本就不写,无需另查)。无开关。
-        from ._base import _ip_list_tokens, _reject_non_ip_tokens
-        _reject_non_ip_tokens(
-            self.name, _ip_list_tokens((v4 + v6).decode(errors="ignore")))
+        # #1956(review-1955 P1-1 盘点):只有注释行的响应 = 零数据,
+        # 不许照常落盘顶掉好文件。守卫走 _ip_list_tokens(纯注释行不产
+        # 出)对它零词即过,这里补「非纯注释条目 > 0」门槛,与基类
+        # download 的零条目判(#1951 回修)同一口径、同一把尺
+        # _pure_comment_line,不另写剥注释逻辑。无开关。
+        from ._base import (
+            _ip_list_tokens, _pure_comment_line, _reject_non_ip_tokens)
+        tokens = list(_ip_list_tokens((v4 + v6).decode(errors="ignore")))
+        if not any(not _pure_comment_line(t) for t in tokens):
+            raise RuntimeError(
+                f"{self.name}: no entries parsed; likely an error page, "
+                "existing data file kept")
+        _reject_non_ip_tokens(self.name, tokens)
         atomic_write_bytes(self._path, v4 + v6)
 
     def _member_rows(self) -> Iterator[tuple[str, str]]:
