@@ -5,7 +5,8 @@ RIPE NCC / AFRINIC 注册库全量 dump(RPSL 文本 gz,夜更免费免登录):
     ripe    https://ftp.ripe.net/ripe/dbase/ripe.db.gz       377MB(2026-12-05
             实测 377,330,027B;重扫档 352MB 系 10-18 旧值),22:19 UTC
     afrinic https://ftp.afrinic.net/pub/dbase/afrinic.db.gz  10.5MB,00:05 UTC
-字段链(一遍流式解压,#902 合一原两遍):inetnum/inet6num(网段→CIDR 键:v4 范围形 +
+字段链(两遍流式解压,#1978 两遍制,#902 的「合一原两遍」取舍反了过来,
+见 harvest docstring):inetnum/inet6num(网段→CIDR 键:v4 范围形 +
 v6 前缀形 RFC 4012)→ abuse-c →
 role → abuse-mailbox(邮箱本体);country 弃(caida_asorg 判例:注册属性
 ≠ IP 属性)。
@@ -61,10 +62,8 @@ _BASE = {
 # (inetnum 或 inet6num)计数口径不同,别混用)
 _MIN_NET_OBJECTS = {"ripe": 100_000, "afrinic": 1_000}
 
-# 缓冲绊线(#902 修批 P2-2):ripe 现状带 abuse-c 网段 723,305(2026-12-05
-# 实测),缓冲随该行数线性增长(约 450–520B/行)。超线说明行数大涨,缓冲
-# 内存随之超出既测档,fail-loud 留一条 warning 供运维复核,不阻断产键。
-_MAX_NET_BUFFER = 1_500_000
+# 缓冲绊线 _MAX_NET_BUFFER 已随 #1978 两遍制删除(曾钉「带 abuse-c 网段
+# 行缓冲超 150 万行告警」;缓冲本身没了,绊线无处可挂)。
 
 # 本源消费的 RPSL 属性;过滤后对象 dict 有界(其余属性首值丢弃即足)。
 # org_name 扩展(rir-abuse-org,2026-10-18):org/inetnum 侧引用,
@@ -221,6 +220,13 @@ class RirAbuseSource(Source):
     reliability = 0.85            # 注册局一手,但占位 role 实测存在(重扫 quality 扣 1)
     single_evidence = True        # 数 M CIDR → stream load(OOM 守卫)
     infra_noise_filter = False         # 显式关:存量源行为不变(#531;基类默认已翻 True)
+    # 暂存库每批提交自动落盘(#1978,裁 R3=(a)):两遍制把匿名内存从 522
+    # 降到 242 MB 后,K3′ 的余下摆动全在暂存库文件脏页(内核写回时机不定,
+    # 两轮实测 117→298 MB);每批提交时 sync 落盘把它钉在单批以内,真数据
+    # 实测 K3′ 332 MB(出处:docs/reports/2026-12-24-batch-1978/
+    # design-1978.md §2.2 (8))。batched 写法在本源实测无收益且常驻更高
+    # (同稿 §2.2 (1)),不用。
+    rebuild_write_mode = "legacy_synced"
 
     def download(self, token=None) -> None:
         """两家逐个:fetch → scratch → 流式解压守卫 → os.replace 原子落地
@@ -303,25 +309,25 @@ class RirAbuseSource(Source):
         )
 
     def harvest(self):
-        """目录内两文件 × 一遍流式 gzip(#902 合一,原两遍)→ (cidr, Evidence)。
-        单遍双产物:①解析表 {nic-hdl: (abuse-mailbox, role-name)}(nic-hdl+
+        """目录内两文件 × 两遍流式 gzip(#1978 两遍制,#902 的「合一原两
+        遍」取舍反过来)→ (cidr, Evidence)。
+        为什么是两遍:role/organisation 对象在 dump 内可出现在网段行之后,
+        nic-hdl 未读到时解不出邮箱;#902 曾为省一遍解压(当时量 62s)把
+        带 abuse-c 的网段行攒成九元组缓冲、扫完再产键,缓冲实测 341 MB,
+        重建全路径 K3′ 846.5 MB 超 500 MB 预算线(#1978)。现改回两遍:
+        第一遍只建解析表 {nic-hdl: (abuse-mailbox, role-name)}(nic-hdl+
         abuse-mailbox 双非空即收,role 对象名缺席为 None——真实 dump 存在
         无名 role;irt/person 不带 abuse-mailbox 自然不收,宁少算)与
         {organisation: org-name}(organisation 对象,org-name 非空才收);
-        ②inetnum/inet6num 且带 abuse-c 的行先缓冲(#902:role/organisation
-        在 dump 内可在网段任意位置之后,nic-hdl 未读到时解不出邮箱,故
-        网段只缓存登记属性、扫完再产键,行为同改前两遍制),准入判断
-        走模块级 admit_abuse_row(#949 票 1 抽出:解不出丢对象不造槽;
-        打码判定不在准入层,见函数 docstring)→ 网段值 → CIDR(范围
-        形/前缀形两路)。
-        缓冲内存实测(2026-12-05,ripe.db.gz 377MB gz → 6.23GB 文本,带
-        abuse-c 网段 723,305 个):去重池后 tracemalloc 峰值 276MB(rng
-        值逐行唯一、池命中率 0.000,修批 S-5 实测读数后不池;全量池化
-        形态 325MB RSS / 不池化 532MB)——换掉的是每周期整整一遍 62s
-        解压+解析,生产机 avail 63% 档位下可容纳;重建子进程独占期短。
-        缓冲随 abuse-c 行数线性增长(约 450–520B/行,超 1,500,000 行有
-        warning 绊线);重建内存阀门不覆盖扫描段,写库段检查点读数含
-        缓冲,起跑 avail 12%–27% 时可能压到 8% 线等窗口(修批 P2-2)。
+        第二遍重扫同一文件,遇到「有网段值、有 abuse-c」的对象当场解邮箱、
+        产键(文件序 = 改前缓冲遍历序,重复 nic-hdl 后写覆盖语义也一致
+        ——两遍的表都是全表终值)。代价 = 多一遍解压+解析,开发机实测
+        重建 97.8s → 153–171s(#1978 裁 R2=(a) 接受);换来匿名内存峰
+        522 → 242 MB,加每批落盘写法(见 rebuild_write_mode)后 K3′
+        实测 332 MB,库逐字节不变(三次原型 cmp 全同)。
+        准入判断走模块级 admit_abuse_row(#949 票 1 抽出:解不出丢对象
+        不造槽;打码判定不在准入层,见函数 docstring)→ 网段值 → CIDR
+        (范围形/前缀形两路)。
         org: 解析成功 → Evidence.org_name,悬空引用只丢 org_name 不丢行
         (宁少算);descr 非空 → extra["descr"] 原样无损(不设槽);登记
         属性增收(abuse-context 批,2026-10-18):contact_name(role 名)/
@@ -336,24 +342,10 @@ class RirAbuseSource(Source):
             if not p.exists():
                 logger.warning(f"rir_abuse: missing {reg} file — skipped")
                 continue
+            # 第一遍:只建两张联系人表(哈希表有界:handles 实测 115,900
+            # 条 / orgs 96,198 条,约 50 MB,#1978 原型读数)
             handles: dict[str, tuple[str, str | None]] = {}
             orgs: dict[str, str] = {}    # {organisation-id: org-name}(org: 引用解析表)
-            # #902 单遍合一的字符串去重池(池存活一个文件,nets 缓冲引用它;
-            # created/last-modified/notify/abuse-c/org/netname/descr 重复度
-            # 高,池化实测命中 0.71–0.99;rng 逐行唯一、命中 0.000(修批
-            # S-5 实测读数,dev/902/pool_hit.py),独值入池只添 dict 条目
-            # 开销不省字节,不池;全量池化形态峰值 325MB→不池化 532MB)
-            pool: dict[str, str] = {}
-
-            def _sh(v: str | None) -> str | None:
-                return None if v is None else pool.setdefault(v, v)
-
-            # 带 abuse-c 的网段行缓冲(9 元组,恰为产键所需字段;文件序 =
-            # 改前第 2 遍产出序,重复 nic-hdl 后写覆盖语义也与改前一致——
-            # 缓冲行在扫描完成后才解析邮箱,用的必是全表终值)
-            nets: list[tuple[str, str, str | None, str | None, str | None,
-                             str | None, list[str] | None, str | None,
-                             str | None]] = []
             with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
                 for obj in iter_objects(f):
                     hdl, mbox = obj.get("nic-hdl"), obj.get("abuse-mailbox")
@@ -365,52 +357,53 @@ class RirAbuseSource(Source):
                                          obj.get("org-name"))
                         if org_id and oname:
                             orgs[org_id] = oname
+            # 第二遍:重扫同一文件,带 abuse-c 的网段行当场产键,顺序 =
+            # 文件序(载荷编号按首见分配,换序会改库文件字节,不换序才
+            # 能用 cmp 当字节级一致门,#1978 设计稿 §2.2 (3))
+            with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
+                for obj in iter_objects(f):
                     rng = obj.get("inetnum") or obj.get("inet6num")
-                    if rng and obj.get("abuse-c"):
-                        nets.append((rng, _sh(obj["abuse-c"]),
-                                     _sh(obj.get("org")), _sh(obj.get("notify")),
-                                     _sh(obj.get("created")),
-                                     _sh(obj.get("last-modified")),
-                                     obj.get("mnt-by"), _sh(obj.get("netname")),
-                                     _sh(obj.get("descr"))))
-            if len(nets) > _MAX_NET_BUFFER:
-                logger.warning(
-                    f"rir_abuse/{reg}: buffered {len(nets)} abuse-c rows "
-                    f"(>{_MAX_NET_BUFFER}) — buffer memory grows linearly "
-                    f"(~0.5KB/row), re-check headroom before next refresh")
-            for (rng, hdl, org, notify, created, last_mod, mnt_by,
-                 netname, descr) in nets:
-                mbox = admit_abuse_row(abuse_c=hdl, roles=handles)
-                if not mbox:
-                    continue
-                # hdl 必在 handles(解出邮箱才放行);role 名缺席 None
-                # (宁少算,不造名)
-                cname = handles[hdl][1]
-                extra = {"registry": reg, "abuse_c": hdl}
-                if cname:
-                    extra["contact_name"] = cname
-                if notify:
-                    extra["notify"] = notify
-                if created:
-                    # 登记声明原样 ISO 串入库,展示截断归前端(无损)
-                    extra["created"] = created
-                if last_mod:
-                    extra["last_modified"] = last_mod
-                if mnt_by:
-                    # 多值属性全值列表(无损红线:不截断不取首)
-                    extra["mnt_by"] = list(mnt_by)
-                if netname:
-                    extra["netname"] = netname
-                if descr:
-                    # descr 无损随行(红线:超长原样不截断,展示层自理)
-                    extra["descr"] = descr
-                # 宁少算:org: 悬空引用只丢 org_name(None 槽被 to_dict
-                # 丢),行内 abuse_contact/descr 不受牵连
-                org_name = orgs.get(org) if org else None
-                for cidr in range_to_cidrs(rng):
-                    yield cidr, Evidence(
-                        verdict="",       # 弃权拼写(R17A-1):信息位不指控
-                        abuse_contact=mbox,
-                        org_name=org_name,
-                        extra=dict(extra),
-                    )
+                    hdl = obj.get("abuse-c")
+                    if not (rng and hdl):
+                        continue
+                    mbox = admit_abuse_row(abuse_c=hdl, roles=handles)
+                    if not mbox:
+                        continue
+                    # hdl 必在 handles(解出邮箱才放行);role 名缺席 None
+                    # (宁少算,不造名)
+                    cname = handles[hdl][1]
+                    notify = obj.get("notify")
+                    created = obj.get("created")
+                    last_mod = obj.get("last-modified")
+                    mnt_by = obj.get("mnt-by")
+                    netname = obj.get("netname")
+                    descr = obj.get("descr")
+                    org = obj.get("org")
+                    extra = {"registry": reg, "abuse_c": hdl}
+                    if cname:
+                        extra["contact_name"] = cname
+                    if notify:
+                        extra["notify"] = notify
+                    if created:
+                        # 登记声明原样 ISO 串入库,展示截断归前端(无损)
+                        extra["created"] = created
+                    if last_mod:
+                        extra["last_modified"] = last_mod
+                    if mnt_by:
+                        # 多值属性全值列表(无损红线:不截断不取首)
+                        extra["mnt_by"] = list(mnt_by)
+                    if netname:
+                        extra["netname"] = netname
+                    if descr:
+                        # descr 无损随行(红线:超长原样不截断,展示层自理)
+                        extra["descr"] = descr
+                    # 宁少算:org: 悬空引用只丢 org_name(None 槽被 to_dict
+                    # 丢),行内 abuse_contact/descr 不受牵连
+                    org_name = orgs.get(org) if org else None
+                    for cidr in range_to_cidrs(rng):
+                        yield cidr, Evidence(
+                            verdict="",       # 弃权拼写(R17A-1):信息位不指控
+                            abuse_contact=mbox,
+                            org_name=org_name,
+                            extra=dict(extra),
+                        )
