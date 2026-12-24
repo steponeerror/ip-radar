@@ -133,10 +133,14 @@ class FireholBlocklistSource(IpListSource):
                 # 分支(记 failed/errors、旧 netset 保留)。头部化 netset
                 # 的「非空才落」语义不动。无开关。守卫逐词惰性消费,
                 # firehol_proxies 约 280 万行不收成 list(review-1944 P2-3)。
-                from ._base import _ip_list_tokens, _reject_non_ip_tokens
+                # #1962(review-1958 P3-1):零数据门槛上提为 _base.py
+                # 模块级助手 _guard_tokens(原先这里一份逐字相同闭包);
+                # 行为不变,firehol_proxies 内存口径不变。无开关。
+                from ._base import _guard_tokens, _reject_non_ip_tokens
                 _reject_non_ip_tokens(
                     f"{self.name}/{list_name}",
-                    _ip_list_tokens(raw.decode(errors="ignore")))
+                    _guard_tokens(f"{self.name}/{list_name}",
+                                  raw.decode(errors="ignore")))
                 os.replace(scratch, dest)
             except Exception as e:
                 failed.append(list_name)

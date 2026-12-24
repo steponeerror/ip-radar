@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .._source_base import Source, error_tail
-from ._base import DEFAULT_USER_AGENT
+from ._base import DEFAULT_USER_AGENT, _count_cidr_lines, _pure_comment_line
 from ._download import (
     CancelToken, CancelledError, atomic_write_bytes, download_file, redact_url)
 # #497 第二张:裸 urlopen 收回公共传输层(此前全仓唯一绕开传输层的源:
@@ -83,6 +83,7 @@ class ChineseISPSource(Source):
         logger.info(f"Downloading Chinese ISP data from {redact_url(_ISP_BASE_URL)}...")
         failed: list[str] = []
         errors: dict[str, str] = {}   # #880 修批 P2-1:家名 → 错误尾摘(同轮语义)
+        zero_entry: list[str] = []    # #1964:200-OK 但零条目的路
         for isp_name in _ISP_FILES:
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
@@ -101,6 +102,15 @@ class ChineseISPSource(Source):
                     failed.append(isp_name)
                     errors[isp_name] = "empty response"   # #880 修批 P2-1(malicious_ip 同式)
                     continue
+                # #1964:200-OK 非空体也可能是纯注释/错误页;0 条可解析
+                # 行 = 这一路抓取失败,走既有 failed 记账(单家保旧)。
+                # 快照 isp/ 十家全非空、无「合法为空」依据(facts-1964 §3)。
+                if _count_cidr_lines(data) == 0:
+                    logger.warning(f"{isp_name}: no entries parsed")
+                    failed.append(isp_name)
+                    errors[isp_name] = "no entries parsed; likely an error page"
+                    zero_entry.append(isp_name)
+                    continue
                 atomic_write_bytes(dest, data)
                 newline = b'\n'
                 logger.info(f"Downloaded {isp_name}.txt ({data.count(newline)} lines)")
@@ -116,6 +126,12 @@ class ChineseISPSource(Source):
         self.last_partial_failure = failed
         self.last_partial_errors = errors   # #880 修批 P2-1:同轮覆写
         if len(failed) == len(_ISP_FILES):
+            if len(zero_entry) == len(_ISP_FILES):
+                # #1964:全部路 200-OK 零条目 = 整次失败,文案带
+                # no entries parsed(归 parse);混合网络失败走旧文案。
+                raise RuntimeError(
+                    f"{self.name}: no entries parsed; likely an error page, "
+                    "existing data file kept")
             raise RuntimeError("all CN ISP files failed to download")
 
     def _member_rows(self) -> Iterator[tuple[str, str, str]]:

@@ -1977,6 +1977,15 @@ def _compile(doc: dict, declared_in: str, path):
         # header 行本身不是数据,并入 skip_lines 交给 _member_rows 跳。
         attrs["delimiter"] = delim
         attrs["skip_lines"] = skip_lines + (1 if header else 0)
+
+        def _csv_declared_no_sample_guard(self, entries) -> None:
+            # #1954:声明式 csv 显式覆写回不查——本编译分支的
+            # parse_raw 已整份走查(表头核对 + 逐行统计 + 零行门槛,
+            # #1814),抽样属重复校验;也排掉「前 K 行全坏、K+1 行起
+            # 才有好行」的理论误拒面(facts-1954 §4 方案 A 第 2 点)。
+            return None
+
+        attrs["_guard_entries"] = _csv_declared_no_sample_guard
         # #1814:真表头核对与丢行统计的实例状态。_decl_skip_lines 是
         # 声明原值(不含表头行);_decl_bind / _decl_stats 在读文件时设。
         attrs["_decl_header"] = header
@@ -2531,12 +2540,67 @@ def _python_publishers() -> dict[str, str]:
     return out
 
 
-def _scan_dir(d: _Path):
-    """目录里每份 *.yaml → (path, doc, text, load_errors)。"""
+# 声明文件认可的扩展名(YAML 官方两种;#1917:此前只扫 *.yaml,.yml
+# 声明文件被静默跳过)。scripts/check_data_license.py 持有同一份清单
+# (该脚本刻意不 import ipdb——import 会建注册表),两侧一致性由
+# test_declarations.py 的对拍测试钉住。
+DECL_SUFFIXES = (".yaml", ".yml")
+# P1-2(评审 r2,方案 b 收窄):仓内半边只认 .yaml。源数闸
+# (scripts/check_source_counts.py)、feeds 清单(scripts/fix_feeds_manifest.py)
+# 与 ops 发现轮等仓内扫描点仍只认 .yaml;仓内放 .yml 会造成「服务加载了、
+# 登记面看不见」的口径分裂(#1798 P1-1 修过同类病)。仓内遇 .yml 返回装载
+# 错误 fail-loud 提示改名;`.yml` 只对数据目录开放。
+REPO_DECL_SUFFIXES = (".yaml",)
+# P1-1(评审 r2):仓内声明目录自带的说明文件(sources.d/README.md,
+# Dockerfile 的 COPY backend/ 会带进镜像)是文档、不是写错后缀的声明,
+# 不打异后缀 WARN——否则生产每次启动 / 重扫 / --validate 都打一条假
+# WARN,告警信号变常驻噪声。数据目录不豁免:那里出现 .md 属异常,照打。
+REPO_IGNORED_SUFFIXES = (".md",)
+
+
+def _scan_dir(d: _Path, suffixes: tuple[str, ...] = DECL_SUFFIXES,
+              ignored_suffixes: tuple[str, ...] = (),
+              warn_skipped: bool = True,
+              skipped_out: list[dict] | None = None):
+    """目录里每份声明文件(*.yaml / *.yml,#1917)→
+    (path, doc, text, load_errors)。其它扩展名的普通文件(排除 .py
+    源、ignored_suffixes 与点开头的隐藏件)打一行 WARN「声明文件要用
+    .yaml / .yml 后缀,已跳过」——静默跳过就是 #1917 的病灶,提示但不
+    炸扫描;skipped_out 给了的话把跳过文件按错误 dict 形状记进去
+    (--validate 据此给每个跳过文件打一行 ERR,不打重复 WARN,P2-4)。
+    suffixes 传 REPO_DECL_SUFFIXES 时仓内只认 .yaml,遇 .yml 返回装载
+    错误 fail-loud 提示改名(P1-2b)。按文件名字典序;同名 .yaml / .yml
+    并存时两份都进校验,源名/文件名查重按现有失败语义裁决(先到的
+    留下,后到的报重名:仓内炸 / 数据目录记错跳过)——顺序即裁决,
+    不做键级合并(本加载器没有按文件合并键的语义,半个声明不如明确
+    报错)。扩展名大小写不敏感(.YAML 同认)。先后缀、再判 is_file:
+    名字带声明后缀的悬空符号链接 / 目录照旧交 _load_yaml 折成
+    「读不了」错,不静默(P2-2)。"""
     out = []
-    for p in sorted(d.glob("*.yaml")):
-        doc, text, errs = _load_yaml(p)
-        out.append((p, doc, text, errs))
+    if not d.is_dir():
+        return out
+    for p in sorted(d.iterdir(), key=lambda p: p.name):
+        suffix = p.suffix.lower()
+        if suffix in suffixes:
+            doc, text, errs = _load_yaml(p)
+            out.append((p, doc, text, errs))
+        elif suffix in DECL_SUFFIXES:
+            # 只在仓内口径(suffixes 不含它)走到这里:.yml 按错误
+            # dict 形状返回,走各目录半边既有的失败语义。
+            out.append((p, None, "", [{"file": str(p), "line": 1,
+                "reason": "声明文件要用 .yaml 后缀(仓内目录不收 "
+                          ".yml,请改名;.yml 只对数据目录开放)"}]))
+        elif (warn_skipped or skipped_out is not None) and p.is_file() \
+                and suffix != ".py" and suffix not in ignored_suffixes \
+                and not p.name.startswith("."):
+            if warn_skipped:
+                _log.warning(
+                    "declaration skipped %s: 声明文件要用 .yaml / .yml 后缀,"
+                    "已跳过", p)
+            if skipped_out is not None:
+                skipped_out.append(
+                    {"file": str(p), "line": 1,
+                     "reason": "声明文件要用 .yaml / .yml 后缀,已跳过"})
     return out
 
 
@@ -2572,7 +2636,10 @@ def _scan_repo_yaml(data_dir: _Path, known_names, known_filenames,
     数据目录半边当已占用名字(P1-1 接线,test_filename_repo_vs_data_
     same_wiring 钉)。"""
     repo_dir = repo_decl_dir()
-    repo_scanned = _scan_dir(repo_dir) if repo_dir.is_dir() else []
+    # P1-2b:仓内只认 .yaml、.md 说明文件不告警(见 REPO_* 常量注释)。
+    repo_scanned = (_scan_dir(repo_dir, suffixes=REPO_DECL_SUFFIXES,
+                              ignored_suffixes=REPO_IGNORED_SUFFIXES)
+                    if repo_dir.is_dir() else [])
     repo_errs: list[dict] = []
     repo_ok: list[tuple[dict, _Path, str]] = []
     repo_names: set[str] = set()
@@ -2668,7 +2735,8 @@ def _scan_data_yaml(data_dir: _Path, known_names, known_filenames, tiers,
                                       or name in other_decl_names):
             data_errs.append(
                 {"file": str(p), "line": _line_index(text).get("name", 1),
-                 "reason": f"源名 {name!r} 与 Python 源或仓内声明重名"})
+                 "reason": f"源名 {name!r} 与已登记源(Python 源 / "
+                           f"仓内声明)或先扫到的另一份声明重名"})
             continue
         file_errs = validate_declaration(
             doc, p, known_names=known_names, known_filenames=known_filenames,
@@ -3198,14 +3266,29 @@ def main(argv: list[str] | None = None) -> int:
             errors.append({"file": m.group(1), "line": int(m.group(2)),
                            "reason": m.group(3)})
     errors.extend(declaration_errors())
-    scanned = _scan_dir(repo_decl_dir()) if repo_decl_dir().is_dir() else []
+    scanned = []
+    skipped: list[dict] = []
+    if repo_decl_dir().is_dir():
+        # P1-2b / P1-1:仓内半边同启动口径(.yaml、README.md 不告警);
+        # P2-4:这里不重打 WARN,由 skipped_out 收集后统一打行。
+        scanned.extend(_scan_dir(repo_decl_dir(),
+                                 suffixes=REPO_DECL_SUFFIXES,
+                                 ignored_suffixes=REPO_IGNORED_SUFFIXES,
+                                 warn_skipped=False, skipped_out=skipped))
     d = data_decl_dir(data_root)
     if d.is_dir():
-        scanned.extend(_scan_dir(d))
+        scanned.extend(_scan_dir(d, warn_skipped=False,
+                                 skipped_out=skipped))
     seen_bad = {e["file"] for e in errors}
     for e in sorted(errors, key=lambda x: (x["file"], x["line"])):
         print(f"ERR {e['file']}:{e['line']}: {e['reason']}")
+    # P2-3:被跳过的异后缀文件也有一行(退出码仍按现有口径:只有
+    # 校验失败才 1,跳过不算失败)。
+    for e in skipped:
+        print(f"ERR {e['file']}:{e['line']}: {e['reason']}")
     for p, _doc, _t, _e in scanned:
+        if _e:
+            continue   # .yml 改名错误等已由 errors 或 skipped 打过行
         if str(p) not in seen_bad:
             print(f"OK {p}")
     return 1 if errors else 0

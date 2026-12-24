@@ -1101,9 +1101,12 @@ def close_read_envs() -> int:
 
 def cleanup_stale(base: Path) -> None:
     """Startup cleanup: drop crash-leftover ``.new.*`` dirs and epoch dirs
-    not referenced by ptr. With no ptr (never built / first boot after
-    wipe) leave epoch dirs alone — next rebuild continues from max+1."""
+    not referenced by ptr. Also sweeps crash-leftover staged sidecar
+    *files* ``<base-prefixed>*.new.<digits>`` (#1939). With no ptr (never
+    built / first boot after wipe) leave epoch dirs alone — next rebuild
+    continues from max+1."""
     import os
+    import re
     import shutil
     if os.environ.get("IP_RADAR_POOL_CHILD"):
         # pool 子进程(_batch_pool._init_worker 设此旗标):staging 目录
@@ -1145,13 +1148,36 @@ def cleanup_stale(base: Path) -> None:
             epoch = int(parts[0])
             if live is not None and epoch != live:
                 shutil.rmtree(child, ignore_errors=True)
+    # #1939:_write_staged 在换名前进程被杀(SIGKILL/OOM,异常路径的
+    # 自清管不到)会留下 `<sidecar>.new.<pid>` 文件。按同一形制补扫:
+    # 只认普通文件、名字全匹配 `*.new.<纯数字>`(后缀必须整段纯数字,
+    # `x.new.abc` / `x.new.12.bak` / `x.new.` 都不算)、且带本 base 前缀
+    # ——别的 base 的暂存件归各自的 cleanup_stale,别的一律不碰。删前
+    # 先把清单记日志,留运维可回算的删除证据。
+    stale_files = sorted(
+        c for c in parent.iterdir()
+        if c.is_file() and c.name.startswith(prefix)
+        and re.fullmatch(r".*\.new\.[0-9]+", c.name))  # pid 是 ASCII 数字
+    if stale_files:
+        logger.info("cleanup_stale %s: removing staged sidecar files: %s",
+                    base.name, ", ".join(c.name for c in stale_files))
+        for c in stale_files:
+            # 删不掉只告警不抛:load() 在查询路径上,一个删不掉的暂存
+            # 件不能让整个 load() 抛错(评审 P2-3;与上方 rmtree 的
+            # ignore_errors 同口径)
+            try:
+                c.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("cleanup_stale %s: failed to remove %s",
+                               base.name, c.name)
 
 
 def drop_staging(base: Path) -> int:
     """定点暂存清扫(#478 返工裁决,评审建议 6 延伸):只删 crash-leftover
     形态的 ``.new.<pid>`` 暂存与 ``.cmp`` 临时目录,永不动纪元目录与
     ptr/sidecar —— 只 ``.new.<pid>`` 一段与 cleanup_stale 同判定(字面
-    同式,防止两处判定漂移),``.cmp`` 与纪元分支的判定不同(见下),
+    同式,防止两处判定漂移;cleanup_stale 另有 #1939 加的文件段,用
+    正则,这里不扫文件),``.cmp`` 与纪元分支的判定不同(见下),
     区别在不碰 ``parts[0].isdigit()`` 的纪元分支。.cmp 这里
     无条件删(评审 P2-6 与 cleanup_stale 的差异是有意的):调用方 =
     子进程重建车道在取消/停顿/读事故/管道异常四个失败终态、确认子进程
@@ -1228,14 +1254,32 @@ def initial_map_size(base: Path) -> int:
     return DEFAULT_MAP_SIZE
 
 
-def _write_staged(path: Path, text: str) -> Path:
-    """Write staging file + fsync so a replace never exposes torn bytes."""
+def _write_staged(path: Path, text: str, *, replace: bool = True) -> Path:
+    """Atomically update ``path``: write staging file + fsync (so a replace
+    never exposes torn bytes), then os.replace into place. #1939: on any
+    failure the staging file is unlinked before the exception propagates —
+    no ``*.new.<pid>`` residue; the success path issues the same syscalls
+    in the same order as before, bytes unchanged. ``replace=False`` is only
+    for the multi-sidecar commit lane (sidecars first, ptr LAST; the lane
+    cleans its own staged list in a ``finally``) — it gets the old
+    stage-only behavior and returns the staged path."""
     staged = path.parent / (path.name + f".new.{os.getpid()}")
-    with open(staged, "w") as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    return staged
+    try:
+        with open(staged, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if replace:
+            os.replace(staged, path)
+    except BaseException:
+        # #1939:写出或换名任一步失败,清掉自己的暂存件再原样上抛;
+        # unlink 自己的 OSError 吞掉,不能盖掉原异常(评审 P2-1)
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return path if replace else staged
 
 
 Auto = object()  # covered=Auto 哨兵:写库循环内统计覆盖数(见 rebuild_lmdb docstring)
@@ -2159,15 +2203,19 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
             f"{raw_sig} -> {new_sig}")
     staged = []
     try:
-        staged.append((_write_staged(count_path(lane.base), str(n_keys)),
+        staged.append((_write_staged(count_path(lane.base), str(n_keys),
+                                     replace=False),
                        count_path(lane.base)))
         if covered is not None:
-            staged.append((_write_staged(cov_path(lane.base), str(covered)),
+            staged.append((_write_staged(cov_path(lane.base), str(covered),
+                                         replace=False),
                            cov_path(lane.base)))
         staged.append((_write_staged(
-            disjoint_path(lane.base), f"{lane.epoch} {1 if disjoint else 0}"),
+            disjoint_path(lane.base), f"{lane.epoch} {1 if disjoint else 0}",
+            replace=False),
             disjoint_path(lane.base)))
-        staged.append((_write_staged(rev_path(lane.base), str(HARVEST_REV)),
+        staged.append((_write_staged(rev_path(lane.base), str(HARVEST_REV),
+                                     replace=False),
                        rev_path(lane.base)))         # ADR 0009:rebuild 必盖章
         # .plens 旁表(#575 步 3):首 token 纪元戳 + 空格分隔升序一行、
         # 尾换行(#617 评审必改 2 加戳,理由见 _plens_probe_set 旁注释);
@@ -2177,11 +2225,12 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
         staged.append((_write_staged(
             plens_path(lane.base),
             " ".join([str(lane.epoch)] + [str(p) for p in sorted(lane.plens_seen)])
-            + "\n"),
+            + "\n", replace=False),
             plens_path(lane.base)))
         for s, final in staged:                       # sidecars commit first
             os.replace(s, final)
-        p_staged = _write_staged(ptr_path(lane.base), str(lane.epoch))
+        p_staged = _write_staged(ptr_path(lane.base), str(lane.epoch),
+                                 replace=False)
         os.replace(p_staged, ptr_path(lane.base))     # ptr LAST
         staged.clear()
     finally:
