@@ -664,7 +664,7 @@ git pull && docker compose up -d --build
 
 ### 备份与恢复
 
-全部状态在一个命名卷里(`ipradar-data` → `/app/data`):逐源原始下载、LMDB epoch 目录(每次重建生成的新版本目录)及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件、SQLite 双件 `auth.db`/`alerts.db`。卷里还有哈希留档目录 `hash-retention/`(索引库 `index.lmdb` 族、`raw/` 原始证据文件、`index.lmdb.meta`/`sources.json` 旁证)。重建从不原地写——新 epoch 落地,指针原子翻转。启动时后端会对数据目录一层直下形如 `*.lmdb.<纪元>` / `*.strkeys.lmdb.<纪元>` / `*.ptr` / `*.rev` 的条目对一遍源注册表,没有源认领的打一行 WARNING(只报不删,`orphan stores: …`;典型是源改名后留下的旧库,是否删除由你亲手决定)——这是提示旧证据还在,不是错误。
+全部状态在一个命名卷里(`ipradar-data` → `/app/data`):逐源原始下载、LMDB epoch 目录(每次重建生成的新版本目录)及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件、SQLite 双件 `auth.db`/`alerts.db`。卷里还有哈希留档目录 `hash-retention/`(索引库 `index.lmdb` 族、`raw/` 原始证据文件、`index.lmdb.meta`/`sources.json` 旁证)。重建从不原地写——新 epoch 落地,指针原子翻转。启动时后端会对数据目录一层直下的条目(纪元目录及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件)对一遍活源保护集合,没有源认领的打一行 WARNING(只报不删,`orphan stores: …`;典型是撤源后留下的旧库,许可停用源(greensnow / ip2proxy)的库也列为无源认领——它们不会被重建,是否删除由你亲手决定)——这是提示旧证据还在,不是错误。
 
 开发机另有一份月频自动同步的生产卷镜像(月轮推送),已声明为「唯一的自动异地副本」(范围 = LMDB 源数据),恢复路有演练脚本(`scripts/backup_rehearsal.py`)验证——留档目录随卷走、随月轮镜像同步,演练脚本把它当一族核对(排除出随机抽样)——见 `deploy/ops-cron.md`「备份 = 月轮镜像同步」一节。
 
