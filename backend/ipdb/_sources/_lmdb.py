@@ -468,15 +468,25 @@ def _canonical_net(key: bytes) -> str:
     raise ValueError(f"unknown data key width {n}")
 
 
-def _restore_derivable(ev: dict, tail: bytes, key: bytes,
-                       derivable: tuple) -> dict:
+def _restore_derivable(ev, tail: bytes, key: bytes,
+                       derivable: tuple):
     """把「可推导字段尾部」还原进证据(#1866 PR-3,规则与
     scripts/epoch_diff.py 的 _restore_derivable 同一份):置位字段填
-    尾部原串;没置位而证据里是 None 的填按键算的规范串。尾部为空时,
-    derivable 里值为 None 的字段都填规范串。只做 ev[名] = 值 的赋值,
+    尾部原串;没置位而证据里是 None 的填按键算的规范串。只做 ev[名] = 值 的赋值,
     不删键、不重建 dict —— 键序必须和写侧剥字段前逐字节相同。尾部
     非空而 derivable 为空 = 字段名未知,抛 ValueError(静默按无尾部
-    解会解错);掩码位超出字段个数、长度越界、尾部字节没读完,同样抛。"""
+    解会解错);掩码位超出字段个数、长度越界、尾部字节没读完,同样抛。
+    ev 为「恰一个 dict 的 list」(A 家族存盘形状,与 _strip_derivable
+    对偶)= 还原里面那个 dict,外层形状不变;其余非 dict 形 = 原样
+    返回(没有 named 字段可填)。"""
+    if isinstance(ev, list):
+        if len(ev) == 1 and isinstance(ev[0], dict):
+            ev[0] = _restore_derivable(ev[0], tail, key, derivable)
+        elif tail and derivable:
+            raise ValueError(
+                "row has derivable tail but evidence is not a single "
+                "object")
+        return ev
     if not tail:
         if derivable:
             for name in derivable:
@@ -515,6 +525,9 @@ def _strip_derivable(ev: dict, net, derivable: tuple) -> tuple[bytes, bytes, byt
     - 每个可推导字段的值都是字符串:载荷里该字段改 None 占位(键序
       不变);值 == 按网段算的规范串 → 掩码不置位;≠ → 掩码置位、
       原串追加进尾部。掩码为零则无尾部(b"")。
+    - ev 是「恰一个 dict 的 list」(A 家族 rebuild 的存盘形状,
+      records.append((net, [dict(insert_data)]))):剥里面那个 dict,
+      外层 list 形状不变(还原同规则,见 _restore_derivable)。
     - 任一字段值不是字符串(显式 None / 整数等):不剥 —— 返回
       (未剥载荷, b"", 未剥载荷)。调用方约定「载荷 == 未剥载荷 且
       derivable 非空」即回落标记:该行写 JSON 行(读侧 JSON 行不还原,
@@ -526,9 +539,15 @@ def _strip_derivable(ev: dict, net, derivable: tuple) -> tuple[bytes, bytes, byt
     full = orjson.dumps(ev)
     if not derivable:
         return full, b"", full
+    # A 家族存盘形状 = [dict]:剥元素 dict,外层形状原样;非 dict 形
+    # (如 list-of-N 或标量)= 没有 named 字段,直接回落。
+    if (isinstance(ev, list) and len(ev) == 1 and isinstance(ev[0], dict)):
+        ev = ev[0]
+        wrapped = True
+    else:
+        wrapped = False
     # ev 可能是证据对象(Evidence)而非 dict:经 orjson 往返拿键序 dict;
-    # 非 dict 形证据(如 list)= 没有 named 字段,直接回落。拷贝而非别名:
-    # 剥动作不许改写调用方的证据本体(读回对拍要拿原值)。
+    # 拷贝而非别名:剥动作不许改写调用方的证据本体(读回对拍要拿原值)。
     if isinstance(ev, dict):
         d = dict(ev)
     elif isinstance(orjson.loads(full), dict):
@@ -549,7 +568,10 @@ def _strip_derivable(ev: dict, net, derivable: tuple) -> tuple[bytes, bytes, byt
             b = v.encode("utf-8")
             chunks += bytes([len(b)]) + b
     tail = (struct.pack(">H", mask) + chunks) if mask else b""
-    return orjson.dumps(d), tail, full
+    stripped = orjson.dumps(d)
+    if wrapped:
+        stripped = orjson.dumps([d])
+    return stripped, tail, full
 
 
 def _read_hit(txn, env, key: bytes, raw: bytes, derivable: tuple) -> Any:
@@ -593,7 +615,7 @@ def read_row(txn, key: bytes, raw: bytes, *, derivable: tuple = (),
             raise TypeError("read_row needs pay_db to resolve "
                             "interned payload refs")
         ev = resolve_evidence(txn, ev, pay_db)
-    if isinstance(ev, dict):
+    if isinstance(ev, (dict, list)):
         ev = _restore_derivable(ev, _row_tail(raw, interned=interned),
                                 key, derivable)
     return end, ev

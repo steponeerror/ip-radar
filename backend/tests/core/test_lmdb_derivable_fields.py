@@ -245,3 +245,34 @@ def test_interned_derivable_rows_are_ref_rows_with_tail(tmp_path):
         assert seen[k2] == {"country_code": "US", "ip_range": "5.6.7.8"}
     finally:
         env.close()
+
+
+# ── A 家族存盘形状(恰一个 dict 的 list)──────────────────────
+
+def test_strip_and_restore_single_element_list(tmp_path):
+    """Source 家族 rebuild 把证据装成 [dict] 存盘(voipbl/gaoyifan/
+    metowolf/sapics 同形):剥与还原都穿透这一层,外层形状不变。"""
+    import ipaddress as _ia
+    net = _ia.ip_network("1.2.3.0/24")
+    ev = [{"classification_type": "blocklist", "ip_range": "1.2.3.7/24"}]
+    payload, tail, full = _strip_derivable(ev, net, ("ip_range",))
+    loaded = orjson.loads(payload)
+    assert isinstance(loaded, list) and len(loaded) == 1
+    assert loaded[0]["ip_range"] is None
+    assert tail[2:] == bytes([10]) + b"1.2.3.7/24"
+    # 读回:v4 键 → 还原出原串,逐字节相同
+    envs = []
+    rebuild_lmdb([("1.2.3.0/24", ev)], tmp_path / "lst.lmdb",
+                 lambda e, d: envs.append(e), derivable_fields=("ip_range",))
+    env = envs[0]
+    pay = env.open_db(b"payloads", create=False)
+    with env.begin() as txn:
+        cur = txn.cursor(); cur.first()
+        k, v = cur.key(), cur.value()
+        _, out = read_row(txn, k, v, derivable=("ip_range",), pay_db=pay)
+    assert out == ev
+    env.close()
+    # 多元素 list = 没有「那一行的那一个值」,回落 JSON 行原样
+    ev2 = [{"ip_range": "1.2.3.0/24"}, {"ip_range": "1.2.3.0/24"}]
+    payload2, tail2, full2 = _strip_derivable(ev2, net, ("ip_range",))
+    assert payload2 == full2 and tail2 == b""
