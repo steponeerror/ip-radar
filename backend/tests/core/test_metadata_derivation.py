@@ -117,7 +117,7 @@ OLD_RELIABILITY = {
     "codelake": 0.50,          # codelake 供应链恶意域名键源(#1455);地板:系数 0 列了但不背书,档案 0.4 会成负系数
     "codelake_hashes": 0.50,   # codelake 供应链恶意哈希面(#1806);同域名面地板口径,四声明值等所有者点头
     "malwarebazaar": 0.85,     # abuse.ch 运营方一手发布,同 threatfox 档(#1461),四声明值等所有者点头
-    "validin_phish_feed": 0.60, # 作者策展的来源混合钓鱼域名清单(#1804):档案值(dossier 2026-12-21),等所有者点头
+    "validin_phish_feed": 0.60, # 作者策展的来源混合钓鱼域名清单(#1804):档案值(dossier 2026-12-21),已裁(所有者 2026-12-23,rulings-add-sources-20261223 Q4)
     "aprensec_malware": 0.70,  # Aprensec 恶意软件哈希 feed(#1450):双独立来源准入 + research 列具名归因,小型商业公司无第三方口碑(待人裁)
     "phishunt": 0.60,  # phishunt.io 自动管线 + suspicious 口径(#1449;等所有者点头)
     "scanner_ranges": 0.90,    # SR-T1 扫描器厂商自报段(2026-10-26,MISP 镜像一跳折档)

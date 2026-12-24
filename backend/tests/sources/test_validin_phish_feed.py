@@ -284,6 +284,14 @@ def test_duplicate_byte_identical_line_kept_once(tmp_path):
         (False, None), (True, "dual.example/path")]
 
 
+def test_query_key_missing_returns_empty(tmp_path):
+    """查不存在的键回 [](keyed-source-checklist §5 断言二后半):不炸、
+    不造空证据行。"""
+    src = _write(tmp_path)
+    rebuild_with_keys(src)
+    assert src.query_key("absent.example") == []
+
+
 # ── 证据形状:判定 / 无时间戳 / 不造类别 ───────────────────────
 
 def test_evidence_shape_no_timestamps_no_categories(tmp_path):
@@ -312,7 +320,7 @@ def test_class_attributes_pinned():
     assert s.ip_rows is False
     assert s.has_keys is True
     assert s.key_types == ("domain",)              # 只有域名键
-    assert s.reliability == 0.6                    # 档案值(2026-12-21 dossier),等所有者点头
+    assert s.reliability == 0.6                    # 档案值(2026-12-21 dossier),已裁(所有者 2026-12-23,rulings-add-sources-20261223 Q4)
     assert s.category == "threat"
     assert s.classification_type == "phishing"
     assert s.verdict == "malicious"

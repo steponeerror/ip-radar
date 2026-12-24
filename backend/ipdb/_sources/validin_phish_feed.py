@@ -4,10 +4,13 @@ Source 子类,纯域名键源;ip_rows=False + has_keys=True)。
 Mikhail Kasimov(个人研究者,用 Validin 威胁情报平台做发现)在
 GitHub 发布的 phish 域名 feed,一个主 feed 文件(validin-phish-feed.txt)
 外加 19+ 个分面文件;本源只接主 feed(分面文件是 DNS 记录上下文面,
-未立项,待人裁)。更新节奏 = 突发批量(清单文件自身 100 次提交
-2024-12-16..2026-10-13,gh api commits?path 实测 2026-12-22:间隔
-中位数 0.1 天 = 批内日更,90/99 个间隔 ≤14 天,但末次 2026-10-13 起
-静默 70 天;仓级 pushed_at 2026-12-20 属别的文件,不作数——
+已裁不收、不立项:所有者 2026-12-23,rulings-add-sources-20261223
+Q13)。更新节奏 = 突发批量(清单文件自身 100 次提交——可能是 gh
+api 单页上限;161 天只是这 100 次里的批间最长——
+2024-12-16..2026-10-13,gh api commits?path 实测 2026-12-22、
+2026-12-23 复核:间隔中位数 0.1 天 = 批内日更,90/99 个间隔
+≤14 天,批间静默最长 161 天,末次 2026-10-13 起静默 71 天
+(2026-12-23 读数);仓级 pushed_at 2026-12-20 属别的文件,不作数——
 SOURCE-ADMISSION §1.3 新鲜度看清单文件自身)。隔天两次抓取比对
 未做(软线)。hagezi / IPFire DBL 已在消费——README「Third-party
 usage/integrations」原文)。Data license **MIT**(仓 LICENSE 逐字:「MIT License /
@@ -83,14 +86,15 @@ class ValidinPhishFeedSource(Source):
     # 每次成功重下都 os.replace 刷 mtime,静默期每天重下成功一次就不
     # 会标 stale——上游静默(末次 2026-10-13,读数 2026-12-22,已 70
     # 天)不由这个值承担;#1169 的逐日重刷由 refresh_period_h=24 承担
-    # (便宜:静默期原样重下,缩水守卫不会误拒)。要不要调由所有者裁
-    # (四声明值待人裁)。
+    # (便宜:静默期原样重下,缩水守卫不会误拒)。要不要调已裁:维持
+    # 14(所有者 2026-12-23,rulings-add-sources-20261223 Q13)。
     stale_days = 14                     # 清单文件提交间隔实测(见上,gh api 2026-12-22)
     refresh_period_h = 24               # 逐日尝试重刷(#1169);上游静默期原样重下
     reliability = 0.6                   # 档案值(dossier 2026-12-21:个人研究者
                                         # 策展的来源混合、按块 Reference 出处纪律,无机构
                                         # 背书;phishing 面已有 7 源,本源按质量
-                                        # 锚定位;四声明值等所有者点头)
+                                        # 锚定位;四声明值已裁 0.6(所有者
+                                        # 2026-12-23,rulings-add-sources-20261223 Q4))
     has_keys = True
     ip_rows = False                     # 纯域名键源,#1804
     key_types = ("domain",)             # 每行一个域名键(#1371 闭集)
