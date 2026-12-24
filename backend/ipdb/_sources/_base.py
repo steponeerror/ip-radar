@@ -1019,7 +1019,13 @@ class IpListSource(SourceBase):
             if not raw.strip():
                 raise RuntimeError(f"Empty response from {redact_url(self.url)}")
             entries = self.parse_raw(raw)
-            if not entries:
+            # #1951 回修(review-1955 P1-1):零条目判 = 「没有一个非
+            # 纯注释条目」。修前只数条目个数:声明式 ip_list 与 nordvpn
+            # 的取词器把 ``; header`` 这类纯注释行当条目(entries 非空),
+            # 守卫又跳过纯注释词,零数据响应会落盘顶掉好文件。一处改盖
+            # 住全部走基类 download 的路径;共用尺 _reject_non_ip_tokens
+            # 不动(坏词判归守卫,零数据判归 download)。
+            if not any(not _pure_comment_line(e) for e in entries):
                 raise RuntimeError(f"No entries parsed from {self.name} response")
             # #1931 下载期守卫(#1925 同一把尺,零阈值):取出的词必须
             # 全部是 IP 或网段,否则整份不落盘、旧文件一字不动、这份
