@@ -573,20 +573,120 @@ _ALLOWED_DIFFS = {
 }
 
 
+import json as _json
+import re as _re
+
+
+def _verdict_matches(exp: str | None, got: str | None,
+                     masked: bool = False) -> bool:
+    """#1920(代裁甲,P2-3 收窄):期望值不记镜像行数——冻结时被掩的格
+    (``_note.masked_digits`` 点名,见 content_guard_samples)数字串已
+    写成 ``#`` 落盘,比对时两边数字归一;其余格(构造样本与守卫放行格)
+    逐字比对,数字差异是真信号,不再被归一遮掉。判词里的字面 ``#``
+    (如 ``'# TOTAL NETBLOCK'``)不触发归一,只有点名格才归一。"""
+    if exp is None or got is None:
+        return exp == got
+    if masked:
+        return _re.sub(r"\d+", "#", got) == exp
+    return got == exp
+
+
+# ── #1920 回修 R3(review-r2 P1-1):镜像指纹守卫用例────────────────
+# 模块级状态 + 控制器 terminal 钩子在 xdist 下不成立(控制器不导入测试
+# 模块),conftest 汇总行已删;可见性改走两样天然成立的通道:
+# ① 本用例逐镜像文件一条,指纹变 / 缺席即 skip,skip 原因自带全部信息
+#   (哪个源、哪个镜像文件、冻结指纹对现读指纹、重冻命令原文),
+#   ``-rs`` / ``-ra`` 必打印(CI「Tests — remaining suites whole-dir」
+#   步已补 ``-ra``);
+# ② 样本表用例剔镜像派生样本时 warnings.warn(xdist 转发进 warnings
+#   summary)。缺件不判「变」:缺件 = 本机无镜像,镜像派生样本本就不建。
+_CG_NOTE = _json.loads(
+    _cg.EXPECTED_JSON.read_text(encoding="utf-8")).get("_note", {})
+_FROZEN_MIRROR_FILES = _CG_NOTE.get("mirror_files", {})
+
+
+@pytest.mark.parametrize("filename", sorted(_FROZEN_MIRROR_FILES))
+def test_mirror_fingerprint_matches_freeze(filename):
+    """逐镜像文件指纹守卫(review-r2 P1-1):现读指纹对冻结指纹。
+
+    缺席 = 本机无镜像(CI):skip,镜像派生样本本就不建,不算「变」。
+    变了 = 镜像刷新:skip 且原因写全——哪些源的镜像派生样本被剔、
+    冻结/现读指纹、重冻命令原文(样本表用例同时只剔这些源的镜像派生
+    样本,构造样本照跑并另发 warnings.warn)。"""
+    frozen = _FROZEN_MIRROR_FILES[filename]
+    path = _cg.MIRROR_DIR / filename
+    if not path.exists():
+        pytest.skip(
+            f"mirror file {filename} not present on this machine — "
+            f"mirror-derived cells not built here (freeze saw {frozen}; "
+            f"#1920)")
+    current = _cg.file_fingerprint(filename)
+    if current == frozen:
+        return
+    sources = sorted(src for src, spec in _CG_SOURCE_SPECS.items()
+                     if spec[1] == filename)
+    pytest.skip(
+        f"mirror file {filename} changed since freeze: "
+        f"frozen={frozen} current={current} — dropping mirror-derived "
+        f"samples of {', '.join(sources)} (constructed samples still "
+        f"run); re-verify against the current mirror, then re-freeze: "
+        f"python3 backend/tests/source_infra/content_guard_samples.py "
+        f"--freeze (#1920)")
+
+
 @pytest.mark.parametrize("src_name", sorted(_CG_SOURCE_SPECS))
 def test_content_guard_sample_table(tmp_path, src_name):
-    """F4:冻结期望表(content_guard_expected.json,旧代码口径生成)与
-    新代码(行序列口径)复算逐格比对;差异格必须恰为上表 13 格(D1/D2),
-    其余任何一格变了都是 bug(任务书 §3.7、§10 第 3 条)。"""
+    """F4:冻结期望表(content_guard_expected.json)与当前代码复算逐格
+    比对;pre-A3 口径冻结的表,差异格必须恰为上表 13 格(D1/D2);
+    FileLines 口径(当前代码重冻)的表两边同口径,任何一格变都是 bug
+    (任务书 §3.7、§10 第 3 条)。
+
+    #1920 回修(代裁①②③):指纹**按源文件逐个记**(_note.mirror_files);
+    某源的镜像文件指纹变了 → 只剔该源的镜像派生样本(mirror* 前缀),
+    构造样本(empty / blank / html / html_ws / garbage)永远照跑;
+    镜像文件在本机缺席(review-r2 P1-2)不算「变」:缺件 = 无镜像,
+    镜像派生样本本就不建。剔镜像派生样本时发 warnings.warn(xdist
+    转发进 warnings summary);skip 可见性由逐镜像文件的
+    test_mirror_fingerprint_matches_freeze 负责(skip 原因自带全部
+    信息,-rs/-ra 可见)。CI 无镜像 ⇒ 镜像派生样本本就不建 ⇒ 构造
+    样本照跑,覆盖不丢。"""
     import json
     import tempfile
+    import warnings
     from pathlib import Path
 
     from ipdb._sources._textlines import FileLines
 
     expected = json.loads(_cg.EXPECTED_JSON.read_text(encoding="utf-8"))
-    cls = _sample_source_cls(_cg.SOURCE_SPECS[src_name][0])
+    note = expected.get("_note", {})
+    frozen_files = note.get("mirror_files", {})
+    masked_cells = set(note.get("masked_digits", []))
+    # pre-A3 text = 旧代码整文件口径冻结,新旧对拍,13 格已裁差异;
+    # FileLines = 当前代码重冻,两边同口径,无已裁差异。
+    declared_all = (_ALLOWED_DIFFS if "pre-A3" in note.get(
+        "call_signature", "pre-A3 text") else set())
+    cls = _sample_source_cls(_CG_SOURCE_SPECS[src_name][0])
     samples = _cg.build_samples()[src_name]
+    filename = _CG_SOURCE_SPECS[src_name][1]
+    # 缺件 ≠ 变了(review-r2 P1-2):缺件 = 本机无镜像,镜像派生样本
+    # 本就不建(samples 里没有 mirror* 键),指纹检查不触发;只有文件
+    # 在而指纹对不上才算「变」,才剔、才 warn。
+    if (filename and filename in frozen_files
+            and (_cg.MIRROR_DIR / filename).exists()):
+        current_fp = _cg.file_fingerprint(filename)
+        if current_fp != frozen_files[filename]:
+            dropped = sorted(n for n in samples if n.startswith("mirror"))
+            samples = {n: v for n, v in samples.items()
+                       if not n.startswith("mirror")}
+            warnings.warn(
+                f"content-guard sample table: mirror file {filename} "
+                f"changed since freeze (frozen={frozen_files[filename]} "
+                f"current={current_fp}) — dropping {len(dropped)} "
+                f"mirror-derived samples of {src_name}, constructed "
+                f"samples still run; re-verify against the current "
+                f"mirror, then re-freeze: python3 "
+                f"backend/tests/source_infra/content_guard_samples.py "
+                f"--freeze (#1920)")
     diffs = {}
     for s_name, (body, old) in samples.items():
         exp = expected[src_name][s_name]
@@ -602,15 +702,127 @@ def test_content_guard_sample_table(tmp_path, src_name):
             else:
                 src._path.write_bytes(old)
             got = src.validate_content(FileLines(new))
-        if got != exp:
+
+        if not _verdict_matches(exp, got,
+                                masked=(f"{src_name}::{s_name}"
+                                        in masked_cells)):
             diffs[(src_name, s_name)] = (exp, got)
-    unexpected = {k: v for k, v in diffs.items() if k not in _ALLOWED_DIFFS}
+    unexpected = {k: v for k, v in diffs.items() if k not in declared_all}
     assert not unexpected, f"undeclared guard verdict diffs: {unexpected}"
-    declared_here = {k for k in _ALLOWED_DIFFS if k[0] == src_name
+    declared_here = {k for k in declared_all if k[0] == src_name
                      and k[1] in samples}   # 镜像缺件时对应样本不建,CI 同样跳过
     assert {k for k in diffs} == declared_here, (
         f"declared diffs for {src_name} did not reproduce: "
         f"expected {declared_here}, got {set(diffs)}")
+
+
+# ── #1920 回修 P2-4:新函数单测(指纹确定 / 缺件计入 / None 透传)──────
+
+
+def test_file_fingerprint_deterministic_and_absent(tmp_path):
+    """指纹单测:同目录同内容两次计算结果一致;字节一变指纹就变;缺件
+    记 <absent>(镜像目录经参数注入,不读真镜像)。#1920 P2-4"""
+    d = tmp_path / "mirror"
+    d.mkdir()
+    (d / "a.txt").write_bytes(b"hello")
+    fp1 = _cg.file_fingerprint("a.txt", str(d))
+    assert fp1 == _cg.file_fingerprint("a.txt", str(d))
+    assert len(fp1) == 16
+    assert fp1 != _cg.file_fingerprint("a.txt", str(tmp_path))  # 缺件 <absent>
+    _cg.file_fingerprint.cache_clear()   # 单测内改字节:指纹按调用时字节算,
+    (d / "a.txt").write_bytes(b"hellO")  # lru_cache 只按 (文件名, 目录) 记忆
+    assert _cg.file_fingerprint("a.txt", str(d)) != fp1
+
+
+def test_mirror_file_fingerprints_empty_dir_absent_distinct():
+    """空目录(模拟 CI 无镜像)下 20 个镜像文件全部 <absent>,且两两之间
+    指纹互不相同(文件名参与哈希,不因缺件全同)。"""
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        fps = _cg.mirror_file_fingerprints(td)
+    assert len(fps) == 20
+    assert len(set(fps.values())) == len(fps)
+
+
+def test_verdict_matches_none_passthrough_and_masks():
+    """_verdict_matches:None 原样透传(None 只等于 None);期望带 # 时
+    数字归一、形状变则红;期望不带 # 时逐字比对、数字差异算真信号
+    (#1920 P2-3 收窄)。"""
+    assert _verdict_matches(None, None)
+    assert not _verdict_matches(None, "x")
+    assert not _verdict_matches("x", None)
+    assert _verdict_matches("declares # indicators", "declares 42 indicators",
+                            masked=True)
+    assert not _verdict_matches("declares # indicators", "header mismatch",
+                                masked=True)
+    # 未点名的格逐字比对:字面 # 与数字差异都算真信号(P2-3 收窄)
+    assert _verdict_matches("HTML error page", "HTML error page")
+    assert not _verdict_matches("keeps 1000 bytes", "keeps 999 bytes")
+    assert not _verdict_matches("no '# TOTAL' header, 401 page",
+                                "no '# TOTAL' header, 402 page")
+
+
+def test_sample_table_content_sha256_reproducible():
+    """#1920 P2-1:期望表 _note.table_sha256 = 全部源判词(不含 _note)
+    canonical JSON 的 sha256,测试侧可复核表未被手改漂移。"""
+    import hashlib
+    import json
+    table = json.loads(_cg.EXPECTED_JSON.read_text(encoding="utf-8"))
+    payload = {k: v for k, v in table.items() if k != "_note"}
+    assert table["_note"]["table_sha256"] == hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False,
+                   sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def test_freeze_aborts_when_mirror_file_absent(tmp_path, monkeypatch,
+                                               capsys):
+    """#1920 review-r2 P1-2:任一镜像文件缺席时 --freeze 必须响亮失败
+    (非 0 退出 + 列出缺件),不许把 <absent> 指纹冻进表。镜像目录用
+    公开名 MIRROR_DIR 注入空目录(模拟 CI / 无镜像机器)。"""
+    monkeypatch.setattr(_cg, "MIRROR_DIR", tmp_path)
+    with pytest.raises(SystemExit) as ei:
+        _cg.freeze()
+    assert ei.value.code != 0
+    err = capsys.readouterr().err
+    assert "freeze aborted" in err and "mirror files absent" in err
+    # 缺件检查在任何写盘之前,真期望表未被触碰:
+    assert _cg.EXPECTED_JSON.exists()   # 原表仍在（本仓提交件）
+
+
+def test_freeze_aborts_on_cell_count_change(tmp_path, monkeypatch, capsys):
+    """#1920 review-r2 P1-2:冻结前后格数变化时 --freeze 必须响亮失败
+    (非 0 退出 + 打印前后格数),不落盘。镜像目录造 20 个空件让缺件
+    检查通过,build_samples 换成单源单格假样本,与现有表的格数必不
+    相等(格数从提交的期望表现读,不硬编码;公开名注入,不碰私名,
+    #557)。格数检查在 validate_once 复算之前(review-r3 P2-4),不等
+    时不白跑复算。"""
+    d = tmp_path / "mirror"
+    d.mkdir()
+    for filename in {spec[1] for spec in _cg.SOURCE_SPECS.values()
+                     if spec[1]}:
+        (d / filename).write_bytes(b"")
+    monkeypatch.setattr(_cg, "MIRROR_DIR", d)
+
+    def _fake_build_samples():
+        return {"malwarebazaar": {"empty": (b"x", None)}}
+    monkeypatch.setattr(_cg, "build_samples", _fake_build_samples)
+    with pytest.raises(SystemExit) as ei:
+        _cg.freeze()
+    assert ei.value.code != 0
+    err = capsys.readouterr().err
+    frozen = _json.loads(_cg.EXPECTED_JSON.read_text(encoding="utf-8"))
+    old_cells = sum(len(v) for k, v in frozen.items() if k != "_note")
+    assert "cell count changed" in err and str(old_cells) in err
+
+
+def test_frozen_mirror_fingerprints_are_real_files(tmp_path):
+    """review-r3 P2-6:冻结表里不许有 <absent> 指纹(运行时守卫之外的
+    CI 钉子):每个冻结指纹必须不等于同一文件在空镜像目录下的缺件指纹。
+    旧版生成器或手改把缺件冻进表时,这条红并直接指名成因。"""
+    empty_dir = str(tmp_path)
+    for filename, frozen in _FROZEN_MIRROR_FILES.items():
+        assert frozen != _cg.file_fingerprint(filename, empty_dir), (
+            f"{filename} is frozen with the <absent> fingerprint (#1920)")
 
 
 def test_content_guard_does_not_whole_read(tmp_path, monkeypatch):

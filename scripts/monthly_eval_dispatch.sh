@@ -18,7 +18,7 @@
 # 已存在登记 worktree → checkout --detach origin/master(不 clean 不删:
 # untracked 的评估历史是断史红线的命根)。
 # 用法: scripts/monthly_eval_dispatch.sh [monthly_eval.sh 的参数...]
-#   (prod-host、--dry-run 原样透传)
+#   (prod-host、--dry-run / --no-publish 原样透传)
 # 自验: bash -n scripts/monthly_eval_dispatch.sh
 set -euo pipefail
 

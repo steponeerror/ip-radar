@@ -339,8 +339,9 @@ def member_probe_ips(source, family: str = "4") -> list[str]:
     source.member_networks(),每网段取一个探测地址 —— /32(及 /128)
     网络地址即自身,其余取网络地址(确定性,不做随机主机地址,采样
     可复算)。去重保序(member_networks 契约产出可含重复,review-1708
-    P2-8)。member_networks 缺省空生成器:harvest 源待 T3(#1671)、
-    自写 rebuild 源待 T4(#1672),本票在那些源上得空面。原始件缺失按
+    P2-8)。member_networks 缺省空生成器(T3 #1671 / T4 #1672 合入前
+    的历史口径;两票已合,未接线源仍得空面,#1921 起比对工具按 SKIP
+    具名留痕)。原始件缺失按
     member_networks 契约抛 OSError,调用方自行处置(sample_source_ips
     新面分支接住转空,其余调用方自行 fail-closed)。
     family(review-1715 P2-c):缺省 "4" 只取 v4 探测地址 —— 与旧面
