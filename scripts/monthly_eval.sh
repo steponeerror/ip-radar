@@ -87,8 +87,14 @@ FACE_COMPARE="${FACE_COMPARE:-0}"
 # 全部本地腿照跑、工件照写本地,但不向生产卷 rsync 报告、不写生产
 # eval-heartbeat;开头与结尾各打一行醒目的「未发布(NO_PUBLISH)」。
 # 缺省 0 = 与无开关完全同路径(推送+心跳照旧,测试钉住)。值必须
-# 0 或 1(防手滑写 ture 之类静默按 0 发布——发布面宁拦勿漏)。
+# 0 或 1(防手滑写 ture 之类静默按 0 发布——发布面宁拦勿漏);坏值
+# 在参数解析前就拒绝(review-1936 P2-1:先校验环境变量原值,免得
+# --no-publish 旗标把坏值盖成 1 混过去),整轮不起跑、零工件。
 NO_PUBLISH="${IP_RADAR_MONTHLY_NO_PUBLISH:-0}"
+case "$NO_PUBLISH" in
+  0|1) : ;;
+  *) echo "拒绝: IP_RADAR_MONTHLY_NO_PUBLISH 须为 0 或 1(实得 '$NO_PUBLISH')" >&2; exit 1 ;;
+esac
 PROD_HOST="root@203.88.116.84"
 DRY_RUN=0
 DRY_FLAG=""    # mirror-sync 单源入口的干跑旗标(#489;空=实跑)
@@ -100,10 +106,6 @@ for a in "$@"; do
     *) PROD_HOST="$a" ;;
   esac
 done
-case "$NO_PUBLISH" in
-  0|1) : ;;
-  *) echo "拒绝: IP_RADAR_MONTHLY_NO_PUBLISH 须为 0 或 1(实得 '$NO_PUBLISH')" >&2; exit 1 ;;
-esac
 if [ "$NO_PUBLISH" = 1 ]; then
   echo
   echo "==> 未发布(NO_PUBLISH):本轮只落本地,不推生产卷、不写 eval-heartbeat"

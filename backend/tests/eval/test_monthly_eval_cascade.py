@@ -380,11 +380,28 @@ def _make_stubs(tmp_path: Path) -> Path:
     stubs = tmp_path / "stubs"
     stubs.mkdir()
     for name, body in (("python3", PY_STUB), ("rsync", RSYNC_STUB), ("ssh", SSH_STUB),
-                       ("date", DATE_STUB), ("gh", GH_STUB)):
+                       ("date", DATE_STUB), ("gh", GH_STUB),
+                       ("scp", SCP_STUB), ("curl", CURL_STUB)):
         p = stubs / name
         p.write_text(body, encoding="utf-8")
         p.chmod(0o755)
     return stubs
+
+
+# review-1936 P2-5:脚本今天不用 scp / curl;桩只记日志不触网,不发布
+# 用例断言日志缺席 = 未来新增任何对外写调用会被既有测试当场拦住。
+SCP_STUB = textwrap.dedent(
+    """\
+    #!/usr/bin/env bash
+    printf '%s\\n' "scp $*" >> "${SCP_LOG:-/dev/null}"
+    """
+)
+CURL_STUB = textwrap.dedent(
+    """\
+    #!/usr/bin/env bash
+    printf '%s\\n' "curl $*" >> "${CURL_LOG:-/dev/null}"
+    """
+)
 
 
 def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
@@ -428,6 +445,8 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
     env["PUSH_LOG"] = str(tmp_path / "push-list.log")   # #550 评审必须改5:推送清单原文(断言 quality-report 在列)
     env["SSH_MKDIR_MARKER"] = str(tmp_path / "ssh-mkdir-marker")   # #453 推送前建目录标记
     env["DATE_COUNTER"] = str(tmp_path / "date-counter")   # #468 date 桩计数文件
+    env["SCP_LOG"] = str(tmp_path / "scp.log")    # review-1936 P2-5 scp 盲区桩
+    env["CURL_LOG"] = str(tmp_path / "curl.log")  # review-1936 P2-5 curl 盲区桩
     env["RSYNC_PUSH_MODE"] = rsync_push_mode
     env["RSYNC_PULL_MODE"] = rsync_pull_mode          # #489: 拉取面返回码
     env["HONYPORT_PROBE_MODE"] = honyport_probe_mode  # 缺省 1=远端目录缺席
@@ -838,12 +857,17 @@ def test_no_publish_flag_skips_push_and_heartbeat(tmp_path):
     stubs = _make_stubs(tmp_path)
     rc, out = _run_monthly(repo, stubs, tmp_path, "--no-publish")
     assert rc == 0, out
-    assert out.count("NO_PUBLISH") >= 2, f"醒目提示须在开头与结尾各出现,\n{out}"
-    assert "未发布(NO_PUBLISH)" in out, out
+    # review-1936 P2-3:开头行与结尾行分开逐字钉(count>=2 盖不住删一行)
+    assert out.count("==> 未发布(NO_PUBLISH):本轮只落本地") == 1, out
+    assert out.count("完成(未发布 NO_PUBLISH") == 1, out
     assert "跳过(未发布 NO_PUBLISH" in out, out
     assert not (tmp_path / "push-marker").exists(), "不发布不得 rsync 推报告"
     assert not (tmp_path / "ssh-mkdir-marker").exists(), "不发布不得调 ssh 建目录"
     assert not (tmp_path / "heartbeat-marker").exists(), "不发布不得写心跳"
+    # review-1936 P2-5:scp / curl 桩盲区 —— 今天脚本不用它们,桩只记日志;
+    # 日志缺席 = 未来谁加一条 scp/curl 对外写,这条测试当场拦住
+    assert not (tmp_path / "scp.log").exists(), "不发布不得调 scp"
+    assert not (tmp_path / "curl.log").exists(), "不发布不得调 curl"
     root = _report_root(repo)
     assert root.exists() and list(root.glob("leg-status-*.json")), "腿照跑、工件照写本地"
     assert list(root.glob("monthly-*.md")), "月报照出(只是不推)"
@@ -863,6 +887,63 @@ def test_no_publish_env_var_equivalent(tmp_path):
     assert not (tmp_path / "push-marker").exists()
     assert not (tmp_path / "heartbeat-marker").exists()
     assert not (tmp_path / "ssh-mkdir-marker").exists()
+    assert not (tmp_path / "scp.log").exists()
+    assert not (tmp_path / "curl.log").exists()
+
+
+def test_no_publish_env_explicit_zero_unchanged(tmp_path):
+    """#1933 review P2-5 组合:显式 IP_RADAR_MONTHLY_NO_PUBLISH=0 与不设
+    同路径(照推照写心跳)——钉住「0 是发布」而不是「设了就不发」。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(
+        repo, stubs, tmp_path,
+        extra_env={"IP_RADAR_MONTHLY_NO_PUBLISH": "0"},
+    )
+    assert rc == 0, out
+    assert "NO_PUBLISH" not in out, out
+    assert (tmp_path / "push-marker").exists()
+    assert (tmp_path / "heartbeat-marker").exists()
+
+
+def test_no_publish_with_dry_run(tmp_path):
+    """#1933 review P2-5 组合:--no-publish 加 --dry-run,不发布优先于
+    干跑(零 ssh / rsync 面,不打印 dry-run 假命令误导人)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, "--no-publish", "--dry-run")
+    assert rc == 0, out
+    assert "完成(未发布 NO_PUBLISH" in out, out
+    assert "[dry-run] ssh" not in out, out
+    assert not (tmp_path / "push-marker").exists()
+    assert not (tmp_path / "heartbeat-marker").exists()
+
+
+def test_no_publish_red_leg_exits_nonzero_and_pushes_nothing(tmp_path):
+    """#1933 review P2-5 组合:不发布轮里有腿红(model 腿 rc=5)→ 结尾
+    仍以腿 rc 非零外显,且零推送面(红不改变不发布的推送语义)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, "--no-publish", model_mode="5")
+    assert rc == 5, f"腿红须原样外显,实得 {rc}\n{out}"
+    assert not (tmp_path / "push-marker").exists()
+    assert not (tmp_path / "heartbeat-marker").exists()
+    assert not (tmp_path / "ssh-mkdir-marker").exists()
+
+
+def test_no_publish_invalid_env_with_flag_still_rejected(tmp_path):
+    """#1933 review-1936 P2-1:坏值加 --no-publish 旗标仍拒绝 —— 旗标
+    不得把环境变量坏值盖成 1 混过校验(校验在参数解析之前)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(
+        repo, stubs, tmp_path, "--no-publish",
+        extra_env={"IP_RADAR_MONTHLY_NO_PUBLISH": "ture"},
+    )
+    assert rc != 0, out
+    assert "IP_RADAR_MONTHLY_NO_PUBLISH 须为 0 或 1" in out, out
+    assert not (tmp_path / "push-marker").exists()
+    assert not (tmp_path / "heartbeat-marker").exists()
 
 
 def test_no_publish_default_unchanged(tmp_path):

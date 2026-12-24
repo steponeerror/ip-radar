@@ -245,7 +245,17 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 - **演练 / 试跑必须带不发布开关(#1933)**:手工整轮演练或试跑月轮时
   必须带 `--no-publish`(或环境变量 `IP_RADAR_MONTHLY_NO_PUBLISH=1`,
   两者等价):腿照跑、工件照写本地,但不向生产卷 rsync 报告、不写
-  生产 eval-heartbeat,开头与结尾有醒目「未发布(NO_PUBLISH)」行。
+  生产 eval-heartbeat,开头与结尾有醒目「未发布(NO_PUBLISH)」行
+  (开头一行逐字「未发布(NO_PUBLISH)」,跳过行与结尾行是「…未发布
+  NO_PUBLISH…」写法;journal 里按 NO_PUBLISH 这个 token 三行都能搜到)。
+  值写错(如 ture)= **整轮不起跑**:校验在参数解析前,退出码 1、零本地
+  工件、不连生产、心跳不刷新;systemd 路径下非零退出触发
+  `OnFailure=ipradar-lark-alert@` 发 Lark 告警,收到告警按这个对号。
+  **不发布 ≠ 本地无痕**:工件照写共享报告目录树 `backend/data/eval/monthly/`
+  (与正式月轮同根,下一轮正式月轮的 temporal / audit 读历史会多看到这一
+  轮;工件本身无「未发布」标记,只有标准输出里有;共享镜像
+  `.eval-prod-data` 也会被演练刷新——推送按 `-newermt` 选件,演练件不会被
+  捎带推上生产)。
   2026-12-24 事故:FACE_COMPARE=1 手工演练没带开关,逐源 verdict 件 /
   model JSON 被推上生产卷 eval/monthly/ 且刷新了心跳,演练产出混进
   生产评估读数面。
@@ -328,6 +338,12 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
   `IP_RADAR_EVAL_PARSER_FACE=0 bash scripts/materialize_source.sh <源名>`。
 - **和对照腿互斥**:回滚 drop-in 在的时候不要开 `FACE_COMPARE=1`——对照腿的
   「旧面补跑」本来就设了 `IP_RADAR_EVAL_PARSER_FACE=0`,两边会变成同一个面。
+- **手工演练带不发布开关(#1933)**:手工跑整轮对照(2026-12-24 事故的
+  起因就是 `FACE_COMPARE=1` 演练)必须带 `scripts/monthly_eval.sh
+  --no-publish`(见上「备份」节的演练段);不要把
+  `IP_RADAR_MONTHLY_NO_PUBLISH=1` 写进 drop-in 或 `alert.env` 当常设 ——
+  正式月轮会退出码 0、静默不发布,可查的只有 journal 里的未发布头行与
+  35 天心跳告警。
 - **代码回滚**:revert 翻缺省那一个提交(缺省翻新面与显式关值在同一个提交里);
   回滚后 `IP_RADAR_EVAL_PARSER_FACE=0` 仍然等于旧面(不认识的值走缺省)。
 - **键集目录不要混**:对照期两面各有一个键集目录(主面 `keysets/`,旧面
