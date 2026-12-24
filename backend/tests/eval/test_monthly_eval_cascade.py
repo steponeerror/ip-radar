@@ -417,6 +417,7 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
                  honyport_probe_mode: str = "1",
                  face_compare_mode: str = "0",
                  dispatch: bool = False,
+                 extra_env: dict[str, str] | None = None,
                  timeout_s: int = 120,
                  ) -> tuple[int, str]:
     env = dict(os.environ)
@@ -471,6 +472,8 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
     env["QUALITY_CONTRACT_FAILURES"] = quality_contract_failures  # #550 行级失败条数(报告 failures 面)
     env["FACE_COMPARE_MODE"] = face_compare_mode    # #1674 PR-C face-compare 腿 rc
     env["FACE_COMPARE_LOG"] = str(tmp_path / "face-compare-calls.log")  # 桩调用记录
+    if extra_env:  # #1933:不发布开关的环境变量面用例从这里注入
+        env.update(extra_env)
     if scan_equiv_single_every:  # #500 评审返工 7:覆盖抽样密度(校验在脚本侧)
         env["IP_RADAR_SCAN_EQUIV_SINGLE_EVERY"] = scan_equiv_single_every
     env["TMPDIR"] = str(tmp_path)   # #500:样本体落测试临时目录,断言「比完即删」不碰真 /tmp
@@ -823,6 +826,71 @@ def test_eval_report_push_failure_red_but_heartbeat_kept(tmp_path):
     assert rc == 7, f"推送红须以推送 rc=7 结尾外显,实得 {rc}\n{out}"
     assert "红态" in out and "推送" in out, f"缺推送红态行\n{out}"
     assert (tmp_path / "heartbeat-marker").exists(), "推失败心跳照写"
+
+
+# ── #1933:不发布开关(演练 / 试跑:腿照跑、工件照写本地,不推生产卷不写心跳)──
+
+def test_no_publish_flag_skips_push_and_heartbeat(tmp_path):
+    """#1933 --no-publish:全腿照跑、工件照写本地(leg-status/月报在场),
+    但零推送面副作用:不 rsync、不 ssh mkdir、不写心跳;开头与结尾
+    各有一行醒目的「未发布(NO_PUBLISH)」。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, "--no-publish")
+    assert rc == 0, out
+    assert out.count("NO_PUBLISH") >= 2, f"醒目提示须在开头与结尾各出现,\n{out}"
+    assert "未发布(NO_PUBLISH)" in out, out
+    assert "跳过(未发布 NO_PUBLISH" in out, out
+    assert not (tmp_path / "push-marker").exists(), "不发布不得 rsync 推报告"
+    assert not (tmp_path / "ssh-mkdir-marker").exists(), "不发布不得调 ssh 建目录"
+    assert not (tmp_path / "heartbeat-marker").exists(), "不发布不得写心跳"
+    root = _report_root(repo)
+    assert root.exists() and list(root.glob("leg-status-*.json")), "腿照跑、工件照写本地"
+    assert list(root.glob("monthly-*.md")), "月报照出(只是不推)"
+
+
+def test_no_publish_env_var_equivalent(tmp_path):
+    """#1933 环境变量面 IP_RADAR_MONTHLY_NO_PUBLISH=1 与 --no-publish
+    同路径:零推送副作用 + 醒目提示。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(
+        repo, stubs, tmp_path,
+        extra_env={"IP_RADAR_MONTHLY_NO_PUBLISH": "1"},
+    )
+    assert rc == 0, out
+    assert "未发布(NO_PUBLISH)" in out, out
+    assert not (tmp_path / "push-marker").exists()
+    assert not (tmp_path / "heartbeat-marker").exists()
+    assert not (tmp_path / "ssh-mkdir-marker").exists()
+
+
+def test_no_publish_default_unchanged(tmp_path):
+    """#1933 缺省行为不变:不设开关时与今天同路径(推送+心跳照旧,
+    输出里不出现 NO_PUBLISH)。绿轮推送基准另有
+    test_eval_report_push_in_green_round;本条钉的是开关面缺省值。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path)
+    assert rc == 0, out
+    assert "NO_PUBLISH" not in out, out
+    assert (tmp_path / "push-marker").exists(), "缺省不设开关 = 照推"
+    assert (tmp_path / "heartbeat-marker").exists(), "缺省不设开关 = 照写心跳"
+
+
+def test_no_publish_invalid_env_value_rejected(tmp_path):
+    """#1933 发布面宁拦勿漏:环境变量值手滑(如 ture)必须拒绝退出,
+    不得静默按 0 当发布轮跑。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(
+        repo, stubs, tmp_path,
+        extra_env={"IP_RADAR_MONTHLY_NO_PUBLISH": "ture"},
+    )
+    assert rc != 0, out
+    assert "IP_RADAR_MONTHLY_NO_PUBLISH 须为 0 或 1" in out, out
+    assert not (tmp_path / "push-marker").exists()
+    assert not (tmp_path / "heartbeat-marker").exists()
 
 
 # ── #468:腿日志落报告目录树(monthly/logs/<腿名>-<UTC 时间戳>.log)──

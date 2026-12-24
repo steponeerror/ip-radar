@@ -67,9 +67,10 @@
 set -euo pipefail
 
 usage() {
-  echo "用法: scripts/monthly_eval.sh [prod-host] [--dry-run]"
-  echo "  prod-host  默认 $PROD_HOST"
-  echo "  --dry-run  只打印将执行的命令,不执行"
+  echo "用法: scripts/monthly_eval.sh [prod-host] [--dry-run] [--no-publish]"
+  echo "  prod-host     默认 $PROD_HOST"
+  echo "  --dry-run     只打印将执行的命令,不执行"
+  echo "  --no-publish  不发布:腿照跑、工件照写本地,不推生产卷、不写心跳(#1933;演练 / 试跑必带;环境变量 IP_RADAR_MONTHLY_NO_PUBLISH=1 等价)"
 }
 
 # #1674 PR-C(design §3 步 4,所有者 2026-12-21 裁 §6 问题 3):双面对照
@@ -81,16 +82,32 @@ usage() {
 #   指对照期独立键集目录,长记忆新旧面不混目录)。手工触发,不进 LEG_ORDER。
 FACE_COMPARE="${FACE_COMPARE:-0}"
 
+# #1933:不发布开关(演练 / 试跑用)。两种写法都认(测试双钉):
+# 环境变量 IP_RADAR_MONTHLY_NO_PUBLISH=1 或参数 --no-publish。打开时:
+# 全部本地腿照跑、工件照写本地,但不向生产卷 rsync 报告、不写生产
+# eval-heartbeat;开头与结尾各打一行醒目的「未发布(NO_PUBLISH)」。
+# 缺省 0 = 与无开关完全同路径(推送+心跳照旧,测试钉住)。值必须
+# 0 或 1(防手滑写 ture 之类静默按 0 发布——发布面宁拦勿漏)。
+NO_PUBLISH="${IP_RADAR_MONTHLY_NO_PUBLISH:-0}"
 PROD_HOST="root@203.88.116.84"
 DRY_RUN=0
 DRY_FLAG=""    # mirror-sync 单源入口的干跑旗标(#489;空=实跑)
 for a in "$@"; do
   case "$a" in
     --dry-run) DRY_RUN=1; DRY_FLAG="--dry-run" ;;
+    --no-publish) NO_PUBLISH=1 ;;  # #1933:演练 / 试跑不发布
     -h|--help) usage; exit 0 ;;
     *) PROD_HOST="$a" ;;
   esac
 done
+case "$NO_PUBLISH" in
+  0|1) : ;;
+  *) echo "拒绝: IP_RADAR_MONTHLY_NO_PUBLISH 须为 0 或 1(实得 '$NO_PUBLISH')" >&2; exit 1 ;;
+esac
+if [ "$NO_PUBLISH" = 1 ]; then
+  echo
+  echo "==> 未发布(NO_PUBLISH):本轮只落本地,不推生产卷、不写 eval-heartbeat"
+fi
 
 REPO=$(git rev-parse --show-toplevel)
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
@@ -839,7 +856,10 @@ EVAL_PUSH_DST="/var/lib/docker/volumes/ip-lookup-tool_ipradar-data/_data/eval/mo
 PUSH_RC=0
 echo
 echo "==> 评估报告推送: $REPORT_ROOT -> $PROD_HOST:$EVAL_PUSH_DST"
-if [ "$DRY_RUN" = 1 ]; then
+if [ "$NO_PUBLISH" = 1 ]; then
+  # #1933:不发布=零推送面副作用(不 ssh mkdir、不 rsync),工件只留本地。
+  echo "==> 跳过(未发布 NO_PUBLISH,工件只落 $REPORT_ROOT)"
+elif [ "$DRY_RUN" = 1 ]; then
   echo "  [dry-run] ssh $PROD_HOST \"mkdir -p $EVAL_PUSH_DST\""
   echo "  [dry-run] rsync -az -R --files-from=<本轮工件清单> \"$REPORT_ROOT\" \"$PROD_HOST:$EVAL_PUSH_DST\""
 else
@@ -876,16 +896,26 @@ else
 fi
 
 echo
-echo "==> 心跳推送: $PROD_HOST:$HEARTBEAT_DST"
-if [ "$DRY_RUN" = 1 ]; then
-  echo "  [dry-run] 跳过 ssh(生产 volume 心跳写入)"
+if [ "$NO_PUBLISH" = 1 ]; then
+  # #1933:不发布也不写生产 eval-heartbeat(生产侧 _alerts 只认 mtime,
+  # 演练轮不得刷新生产健康时基)。
+  echo "==> 心跳推送: 跳过(未发布 NO_PUBLISH)"
 else
-  ssh "$PROD_HOST" "printf '%s\n' $(date -u +%Y-%m-%dT%H:%M:%SZ) > $HEARTBEAT_DST"
+  echo "==> 心跳推送: $PROD_HOST:$HEARTBEAT_DST"
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "  [dry-run] 跳过 ssh(生产 volume 心跳写入)"
+  else
+    ssh "$PROD_HOST" "printf '%s\n' $(date -u +%Y-%m-%dT%H:%M:%SZ) > $HEARTBEAT_DST"
+  fi
 fi
 
 echo
 
-echo "完成。报告目录: $REPORT_ROOT(model/ 逐轮累积,含 keyed-evidence 三件 JSON,#1416 E3;腿日志 logs/<腿名>-<时间戳>.log;scan-equiv/ 全库对拍两行 JSON,#500;keysets-full/ 每源全量键集快照,#569)"
+if [ "$NO_PUBLISH" = 1 ]; then
+  echo "完成(未发布 NO_PUBLISH,未推生产卷、未写心跳)。报告目录: $REPORT_ROOT(model/ 逐轮累积,含 keyed-evidence 三件 JSON,#1416 E3;腿日志 logs/<腿名>-<时间戳>.log;scan-equiv/ 全库对拍两行 JSON,#500;keysets-full/ 每源全量键集快照,#569)"
+else
+  echo "完成。报告目录: $REPORT_ROOT(model/ 逐轮累积,含 keyed-evidence 三件 JSON,#1416 E3;腿日志 logs/<腿名>-<时间戳>.log;scan-equiv/ 全库对拍两行 JSON,#500;keysets-full/ 每源全量键集快照,#569)"
+fi
 # 结尾退出码(#193 C5):腿序首个非零外显(完成≠全绿;cron/操作员以
 # 非零退出码感知腿级红;红腿明细在 leg-status 工件与月报腿级行)。
 AGG_RC=0

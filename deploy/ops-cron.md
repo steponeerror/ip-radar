@@ -242,6 +242,14 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 55GB」作废)。在此之前它只被当评估镜像,
 没有被声明成备份——本节就是声明。
 
+- **演练 / 试跑必须带不发布开关(#1933)**:手工整轮演练或试跑月轮时
+  必须带 `--no-publish`(或环境变量 `IP_RADAR_MONTHLY_NO_PUBLISH=1`,
+  两者等价):腿照跑、工件照写本地,但不向生产卷 rsync 报告、不写
+  生产 eval-heartbeat,开头与结尾有醒目「未发布(NO_PUBLISH)」行。
+  2026-12-24 事故:FACE_COMPARE=1 手工演练没带开关,逐源 verdict 件 /
+  model JSON 被推上生产卷 eval/monthly/ 且刷新了心跳,演练产出混进
+  生产评估读数面。
+
 - **备份在哪**:开发机主检出 `/home/huxiao/dev/pi-ip-lookup-tool/.eval-prod-data/`
   (2026-12-24 实测 `du -sh` = 9.2G;已 gitignore)。缺一档的上界
   = 一周:镜像同步已从月轮拆出(用户级 `ipradar-mirror-sync.timer`,
