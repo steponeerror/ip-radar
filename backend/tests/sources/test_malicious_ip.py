@@ -2,8 +2,8 @@
 
 Covers: rebuild/query round-trip on verbatim sample lines (2026-10-18 fetch,
 bare-IP lines), Evidence-contract equality, junk-row drop, download guards —
-per-shard 404/empty/comment-only tolerated (shard rotation; full-300k-ae is
-currently 0B; comment-only guard #1972),
+per-shard 404/empty/comment-only tolerated (shard rotation; some shards
+are legitimately 0B / blank; comment-only guard #1972),
 union below the 500k floor refuses to write (catastrophic-wipe guard),
 all-shards-fail raises. Downloads stubbed at Source._http_get — no network
 (cloud_ranges idiom); union floor monkeypatched to a small value so the guard
@@ -120,7 +120,7 @@ def test_download_all_shards_fail_raises(tmp_path, monkeypatch):
 
 
 def test_download_comment_only_shard_counts_failed(tmp_path, monkeypatch):
-    """#1972( facts-guard-r2 第 1 节):纯注释/空白片(非空但 0 可解析
+    """#1972(facts-guard-r2 第 1 节):纯注释/空白片(非空但 0 可解析
     行)此前静默 0 键不计失败 —— 现与空体同路径:该片入
     last_partial_failure,文案带 no entries parsed(归 parse);其余片
     照常落盘。"""
@@ -141,6 +141,21 @@ def test_download_comment_only_shard_counts_failed(tmp_path, monkeypatch):
         "no entries parsed; likely an error page")
     assert s._path.read_text().split() == [
         "10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5"]
+
+
+def test_download_all_shards_comment_only_raises(tmp_path, monkeypatch):
+    """#1977 回修 review-1977 P2-1:五片全纯注释 = 上游整体改版,须走
+    no entries parsed 文案 raise(归 _fail_classify 的 parse 分支),
+    不再落 other(照 cn_isp / cdn_edges / dataplane 在 #1964 的先例);
+    什么都不写盘。"""
+    monkeypatch.setattr(mod, "MIN_UNION_KEYS", 5)
+    responses = {u: b"# only comments\n# nothing here\n" for u in _urls()}
+    _patch_http(monkeypatch, responses)
+    s = MaliciousIPSource(data_dir=tmp_path)
+    with pytest.raises(RuntimeError,
+                       match="no entries parsed; likely an error page"):
+        s.download()
+    assert not (tmp_path / "malicious_ip.txt").exists()
 
 
 def test_download_mixed_comment_data_shard_normal(tmp_path, monkeypatch):

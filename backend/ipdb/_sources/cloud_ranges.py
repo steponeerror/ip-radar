@@ -275,12 +275,19 @@ _FEEDS = (
 
 _BY_FILE = {entry[3]: entry for entry in _FEEDS}
 
-# #1972( facts-guard-r2 第 2 节):这三家 fetch 层只验「是合法 JSON」
-# (_fetch_json),parse 侧全是 .get 容错 —— 200 + 合法 JSON 但 schema
-# 漂移(键改名/结构变)会静默落盘、该路 0 行、无记账。download 逐路补
-# 「parse 产出 ≥1 条」判,与 #1964 给 cdn_edges / scanner_ranges 补的同
-# 款;alibaba / azure / geofeed 五路已有 ≥1 行判(fetch 侧),不重复。
-_SCHEMA_GUARD_PROVIDERS = frozenset({"AWS", "Google", "Oracle Cloud"})
+# #1972(facts-guard-r2 第 2 节):aws / gcp / oracle / azure 四家 fetch
+# 层只验「是合法 JSON / 非空」(azure 两步抓取只做确认页 regex + 直链
+# 非空,不验 JSON、不验条目数),parse 侧全是 .get 容错 —— 200 + 合法
+# JSON 但 schema 漂移(键改名/结构变)会静默落盘、该路 0 行、无记账。
+# download 逐路补「parse 产出 ≥1 条」判,与 #1964 给 cdn_edges /
+# scanner_ranges 补的同款;azure 本票起加入(review-1977 P1-1:原注释
+# 称 azure 已有 ≥1 行判,源码不支持,#1977 回修);alibaba / geofeed
+# 四路已有 ≥1 行判(fetch 侧 _validate_raw / _validate_geofeed),不重复。
+# 边界(review-1977 P3-1):本判只拦「该路全部零条目」,单族改名而另族
+# 完好(如 aws ipv6_prefixes 改名、prefixes 完好)不拦 —— v6 路静默消失
+# 属已知残余面,facts-guard-r2 §2「腰斩不拦」有记。
+_SCHEMA_GUARD_PROVIDERS = frozenset(
+    {"AWS", "Google", "Oracle Cloud", "Azure"})
 
 # 五个旧单源时代的数据文件名(download 首跑清理目标);sidecar 命名沿
 # Source 基类:<name>.lmdb.<epoch>/ 目录 + ptr/count/cov 文件 + .v6.lmdb.*
@@ -371,7 +378,10 @@ class CloudRangesSource(Source):
                 # 一路失败,保旧中间文件;照 cdn_edges 的写法直接走失败
                 # 记账,不走 raise(cdn_edges #1964 同款)。「no entries
                 # parsed」必须留在文案里:_fail_classify 的 parse 分支靠
-                # 它归类。
+                # 它归类。判在 try 体内是刻意的(review-1977 P2-2):
+                # parse 抛异常(合法 JSON 但结构不对,如 regions 变字符串
+                # 触发 AttributeError)也落在下方 except = 同样只该路失败
+                # 保旧,不再先落盘、重建时炸整源八路。
                 if (provider in _SCHEMA_GUARD_PROVIDERS
                         and not any(1 for _ in parse(data))):
                     failed.append(provider)
