@@ -320,7 +320,8 @@ def test_partial_local_samples_do_not_falsely_flag_roster(tmp_path, monkeypatch)
     """返工必须改 2 的回归钉:只建了部分源的机器上名册过期判定不得假红
     (评审复现:只建 ipinfo_lite+firehol 两源的目录,旧写法把本地无样本
     的待裁册源误判成「名册过期」)。这里 tmp 数据目录只造 ipinfo_lite
-    (字典化,去重率 1.0 过线、已在 REQUIRED_INLINE)与 firehol(内联
+    (字典化,去重率 1.0 过线;但键数低于 MIN_MAIN_KEYS 下限、按
+    「疑似测试样本」跳过,不进 offenders)与 firehol(内联
     形态,无 payloads 命名库);临时登记进待裁册的四个无样本源 →
     offenders 与 stale 都必须为空。键/载荷内容是占位(本门只读 env/txn
     stat,不解值)。

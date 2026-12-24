@@ -1525,6 +1525,13 @@ class LegacyWriteMode:
             # 不字典化(#658):证据内联进主库值,pidx 随机序
             # 反查树零写入;键序插入使写盘 ≈ 产物(放大 ≈ 1)。
             for k, end_int, payload, tail, full in batch:
+                if full is not None and full == payload:
+                    # 回落行(I-P3):同字典化分支的约定——JSON 行、
+                    # 载荷原样、不带尾部(二进制行读侧会把 None 占位
+                    # 填成规范串,非串原值 / 缺键形状装不住;标记约定
+                    # 见 _strip_derivable;review-1942-r2 N1)。
+                    txn.put(k, _encode_value_inline(end_int, full))
+                    continue
                 txn.put(k, encode_row_inline(
                     end_int, payload, ip_version=ip_version,
                     tail=tail, full_payload_bytes=full))

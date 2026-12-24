@@ -713,14 +713,73 @@ def test_interned_epoch_fallback_json_row_survives_seal_rewrite(tmp_path):
                  derivable_fields=("ip_range",))
     env = envs[0]
     try:
-        assert _payloads_db(env, env.begin()) is not None   # 字典化纪元
+        with env.begin() as chk:                        # 事务随 with 关
+            assert _payloads_db(env, chk) is not None   # 字典化纪元
         with env.begin() as txn:
-            cur = txn.cursor()
-            assert cur.first()
-            key, raw = cur.key(), cur.value()
+            # 按键宽过滤(_product_rows 同法):payloads 描述符键、
+            # 子库登记键都不能混进来。
+            rows = [(k, v) for k, v in txn.cursor() if len(k) in (5, 17)]
+            assert rows
+            key, raw = rows[0]
         assert raw[0] == ROW_JSON_FIRST                     # 回落 JSON 行
         end, out = read_row(txn, key, raw, derivable=("ip_range",),
                             pay_db=_payloads_db(env, txn))
         assert out == ev                                    # 原串原样
     finally:
         env.close()
+
+
+def test_legacy_inline_nonstr_derivable_falls_back_to_json(tmp_path):
+    """review-1942-r2 N1:Legacy 写法 intern_payloads=False 的内联分支
+    同样要判 full == payload 回落标记——可推导字段值非字符串(显式
+    None)时整行写 JSON 行(行首字节 ``[``)、载荷原样,不写二进制行
+    (二进制行读侧会把 None 占位填成规范串,原值被静默改写)。与
+    BatchedWriteMode 两分支(test_batched_*)同规则。"""
+    ev = {"ip_range": None, "country": "US"}
+    base = tmp_path / "lgi.lmdb"
+    rebuild_lmdb([("1.2.3.4/32", ev)], base, lambda e, d: None,
+                 intern_payloads=False, derivable_fields=("ip_range",))
+    rows = _product_rows(Path(f"{base}.1"))
+    assert rows, "empty product"
+    assert all(raw[0] == ROW_JSON_FIRST for _k, raw in rows)
+
+
+def test_batched_interned_nonstr_derivable_falls_back_to_json(tmp_path):
+    """P3-5(a):BatchedWriteMode 字典化分支的 full == payload 回落——
+    可推导字段值非字符串 → JSON 行、载荷原样、不进字典。"""
+    from ipdb._sources._lmdb import BatchedWriteMode
+    ev = {"ip_range": None, "country": "US"}
+    base = tmp_path / "bgi.lmdb"
+    envs = []
+    rebuild_lmdb([("1.2.3.4/32", ev)], base, lambda e, d: envs.append(e),
+                 write_mode=BatchedWriteMode(),
+                 derivable_fields=("ip_range",))
+    env = envs[0]
+    try:
+        with env.begin() as txn:
+            # 按键宽过滤(_product_rows 同法):payloads 描述符键、
+            # 子库登记键不能混进来;env 已被 conftest 守卫跟踪,不开第二把。
+            rows = [(k, v) for k, v in txn.cursor() if len(k) in (5, 17)]
+            assert rows
+            assert all(raw[0] == ROW_JSON_FIRST for _k, raw in rows)
+            key, raw = rows[0]
+            _end, out = read_row(txn, key, raw,
+                                 derivable=("ip_range",),
+                                 pay_db=_payloads_db(env, txn))
+            assert out == ev
+    finally:
+        env.close()
+
+
+def test_batched_inline_nonstr_derivable_falls_back_to_json(tmp_path):
+    """P3-5(b):BatchedWriteMode 内联分支(intern_payloads=False)的
+    full == payload 回落——同 Legacy 内联分支(N1)规则。"""
+    from ipdb._sources._lmdb import BatchedWriteMode
+    ev = {"ip_range": None, "country": "US"}
+    base = tmp_path / "bli.lmdb"
+    rebuild_lmdb([("1.2.3.4/32", ev)], base, lambda e, d: None,
+                 write_mode=BatchedWriteMode(), intern_payloads=False,
+                 derivable_fields=("ip_range",))
+    rows = _product_rows(Path(f"{base}.1"))
+    assert rows
+    assert all(raw[0] == ROW_JSON_FIRST for _k, raw in rows)
