@@ -115,16 +115,37 @@ class AbuseIPDBSource(IpListSource):
                     "(likely a 429 rate-limit or error envelope; existing "
                     "data file kept)")
             # #1931 下载期守卫(#1925 同一把尺):JSON 三连闸只验「是
-            # JSON」,不验「是名单」;取出的词 = data[*].ipAddress 每一个
-            # (空词跳过,与 _member_rows 同口径),有一个不是 IP/网段
-            # 就整份不落盘、旧文件不动。无开关。
+            # JSON」,不验「是名单」;取出的词 = data[*].ipAddress 每一个,
+            # 有一个不是 IP/网段就整份不落盘、旧文件不动。无开关。
+            # #1950(review-1944 P2-2):旧写法「取不出词就跳过」让三种
+            # 200-OK 坏载荷照常顶掉好文件——data 是字符串时逐字符迭代
+            # 全跳过、行里没有 ipAddress 全跳过、零词也不抛。按「宁少
+            # 算」改成取不出词 = 拒:data 不是 list / 行不是 dict / 行里
+            # 取不出 ipAddress,把该项 repr 截断 48 字符当坏词交给
+            # _reject_non_ip_tokens(「N of M lines are not IP/CIDR」
+            # 文案体系不变);一个词都取不出 → RuntimeError。成功路径
+            # 落盘字节不变(scratch 原字节 os.replace)。
             from ._base import _reject_non_ip_tokens
+            data = payload.get("data")
             ips = []
-            for item in (payload.get("data") or []):
-                ip = ((item.get("ipAddress") if isinstance(item, dict)
-                       else "") or "").strip()
-                if ip:
-                    ips.append(ip)
+            if not isinstance(data, list):
+                ips.append(repr(data)[:48])
+            else:
+                for item in data:
+                    ip = (item.get("ipAddress").strip()
+                          if isinstance(item, dict)
+                          and isinstance(item.get("ipAddress"), str)
+                          else "")
+                    if ip:
+                        ips.append(ip)
+                    else:
+                        # 取不出词 = 拒(#1950):repr 截 48 当坏词
+                        ips.append(repr(item)[:48])
+            if not ips:
+                raise RuntimeError(
+                    f"{self.name}: response has no ipAddress entries; "
+                    "likely a rate-limit or error page, existing data "
+                    "file kept")
             _reject_non_ip_tokens(self.name, ips)
             # commit = rename:scratch 本就是完整校验过的字节,不再重写一遍
             os.replace(scratch, self._path)
