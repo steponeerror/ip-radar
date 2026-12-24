@@ -133,10 +133,29 @@ class FireholBlocklistSource(IpListSource):
                 # 分支(记 failed/errors、旧 netset 保留)。头部化 netset
                 # 的「非空才落」语义不动。无开关。守卫逐词惰性消费,
                 # firehol_proxies 约 280 万行不收成 list(review-1944 P2-3)。
-                from ._base import _ip_list_tokens, _reject_non_ip_tokens
+                from ._base import (
+                    _ip_list_tokens, _pure_comment_line, _reject_non_ip_tokens)
+
+                def _guard_tokens(text):
+                    # #1956(review-1955 P1-1 盘点):单列表只有注释行 =
+                    # 这一份抓取失败(#1931 目录型口径:该列表不落、走
+                    # 下面 except 记 failed/errors,其余列表照常)。守卫
+                    # 对纯注释零词即过,这里在同一个惰性通道里数非纯注释
+                    # 词,一遍扫完、不收成 list(firehol_proxies 约 280 万
+                    # 行,review-1944 P2-3),与基类 download 的零条目判
+                    # (#1951 回修)同一把尺 _pure_comment_line。无开关。
+                    seen_data = 0
+                    for t in _ip_list_tokens(text):
+                        if not _pure_comment_line(t):
+                            seen_data += 1
+                        yield t
+                    if not seen_data:
+                        raise RuntimeError(
+                            f"{self.name}/{list_name}: no entries parsed; "
+                            "likely an error page, existing data file kept")
                 _reject_non_ip_tokens(
                     f"{self.name}/{list_name}",
-                    _ip_list_tokens(raw.decode(errors="ignore")))
+                    _guard_tokens(raw.decode(errors="ignore")))
                 os.replace(scratch, dest)
             except Exception as e:
                 failed.append(list_name)
