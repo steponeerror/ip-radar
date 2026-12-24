@@ -42,6 +42,42 @@ CASES = [
     (None, "rebuild", "重建停顿超限,中止整条腿", "memory", None),
     ("ValueError", "download", "something totally unrecognized", "other", None),
     (None, "source_not_found", "source disappeared", "other", None),
+    # ── #1965:本仓守卫文案 16 条全部归 parse(facts-1964 §4 实测,
+    # 修前 15 条落 other;新行一律加在表尾,#1963/#1964 合并冲突约定)。──
+    (None, "download", "caida_asorg: only 3 aut rows (<50) — existing data file kept", "parse", None),
+    (None, "download", "cloudzy: only 10 valid IP lines (<100) — existing data file kept", "parse", None),
+    (None, "download", "dns_public: only 5 sdns:// lines (<10) — existing data file kept", "parse", None),
+    (None, "download", "root_servers: only 11 A-record lines (<13) from https://x/root.zone", "parse", None),
+    (None, "download", "insightflare_asn_blocklist: only 20 valid AS lines (<100) — existing", "parse", None),
+    (None, "download", "rir_abuse/ripe: only 100 net objects / 0 abuse roles (<150) — existing", "parse", None),
+    (None, "download", "only 5 geofeed CIDR rows in response from https://x/geofeed.csv (min 10)", "parse", None),
+    (None, "download", "malicious_ip union 100 < 200 keys — refusing to publish", "parse", None),
+    (None, "download", "empty v6 sibling from https://x/v6.txt", "parse", None),
+    (None, "download", "scanner_ranges: Xpanse page yielded 0 CIDR — layout change suspected", "parse", None),
+    (None, "download", "no IP/CIDR lines in response — likely an HTML error/maintenance page", "parse", None),
+    (None, "download", "HTML error page", "parse", None),
+    (None, "download", "honeypot_fyi: no valid 'ip, hits' rows in response — existing kept", "parse", None),
+    (None, "download", "otx: no IPv4 indicators harvested", "parse", None),
+    (None, "download", "second_edge_intel: empty payload for pulses — refusing to publish", "parse", None),
+    (None, "download", "Expecting value: line 1 column 1 (char 0)", "parse", None),
+    # #1965 反例(防扩过头):这些文案不许落 parse。裸状态行(无
+    # 「HTTP Error」前缀)现行归 other,这里钉的是「不落 parse」边界,
+    # 不是认可 other 是终态。
+    (None, "download", "HTTP 429: Too Many Requests", "other", None),
+    (None, "download", "403 Forbidden", "other", None),
+    (None, "download", "<urlopen error [Errno 104] Connection reset by peer>", "network", None),
+    (None, "download", "rate limit exceeded, backing off", "other", None),
+    # 基类空 LMDB 环境报错(#1965 读数语料里唯一的真 other),不落 parse。
+    (None, "rebuild", "The environment '/app/data/firehol.lmdb.239' is already open", "other", None),
+    # #1966 review P3-1:复数/单数变体也命中(rows? / cidrs?)。
+    (None, "download", "jp_mobile: only 5 ipv4 CIDRs (<10) — existing file kept", "parse", None),
+    (None, "download", "offensive_agency: only 3 row(s), below the floor — existing kept", "parse", None),
+    # #1966 review P2-1:文案同时含守卫词汇与 http / disk / memory 字样
+    # 时,http / timeout / network 在 parse 之前、disk / memory 在之后,
+    # 守卫词汇不许抢占这三者的既有归类。
+    ("HTTPError", "download", "HTTP Error 503: Service Unavailable — HTML error page", "http_status", "http_5xx"),
+    ("OSError", "download", "only 3 aut rows kept — [Errno 28] No space left on device", "disk", None),
+    (None, "rebuild", "only 3 rows kept — 重建停顿超限,中止整条腿", "memory", None),
 ]
 
 
