@@ -153,21 +153,12 @@ def _gate_findings(data_dir: Path) -> tuple[list[str], list[str]]:
     「没数据」误判成「已不再过线」。"""
     ratios: dict[str, float] = {}          # 源 → 各纪元最大去重率(字典化纪元)
     inline_seen: set[str] = set()          # 已有内联纪元的源
-    old_fmt: set[str] = set()              # 旧格式纪元(.rev ≠ 当前代号,跳过)
     for pattern in ("*.lmdb.ptr", "*.lmdb6.ptr", "*.v6.lmdb.ptr"):
         for ptr in sorted(data_dir.glob(pattern)):
-            rev = (data_dir / (ptr.name[:-4] + ".rev"))
-            try:
-                rev_ok = rev.read_text().strip() == str(HARVEST_REV)
-            except OSError:
-                rev_ok = False
-            if not rev_ok:
-                # 旧格式纪元(#1866 PR-3 I-P3):带 derivable_fields 的源
-                # 在旧代号纪元里没剥 _net / ip_range,载荷行行唯一,去重率
-                # ≈ 1.0 是旧格式的影子不是代码现状 —— 部署后第一次启动
-                # 自动重建(ADR 0009)迁完,门只判当前代号纪元。
-                old_fmt.add(_source_name(ptr.name[:-4]))
-                continue
+            # 照旧判所有纪元,不看 .rev(#1866 回修 P2-S3,主会话裁决:
+            # 删「旧代号纪元跳过」规则——旧代号内联纪元 _epoch_ratio 本来
+            # 就返 None,字典化旧纪元的 ≈1.0 影子在部署重建迁完前如实参与
+            # 判定,门不该在迁移窗口整道静默;tmp 夹具补写的 .rev 无影响)。
             name, ratio, keys = _epoch_ratio(data_dir, ptr)
             if ratio is None:
                 # 内联纪元(比率为 None)不设键数下限(#999 评审裁决):
@@ -194,7 +185,7 @@ def _gate_findings(data_dir: Path) -> tuple[list[str], list[str]]:
                          "内联也没登记豁免/待裁(字典化纯开销,见 #658 设计"
                          "草案 §1)")
     stale = sorted((PENDING_DECISION & seen_sources) - over_gate)
-    return offenders, stale, old_fmt
+    return offenders, stale
 
 
 def test_tiny_test_sample_epochs_are_skipped(tmp_path):
@@ -230,7 +221,7 @@ def test_tiny_test_sample_epochs_are_skipped(tmp_path):
     (tmp_path / "firehol.lmdb.ptr").write_text("1\n")
     (tmp_path / "firehol.lmdb.rev").write_text(f"{HARVEST_REV}\n")
 
-    offenders, stale, _old = _gate_findings(tmp_path)
+    offenders, stale = _gate_findings(tmp_path)
     assert offenders == [], ("小样本纪元(键数 < "
                              f"{MIN_MAIN_KEYS})被当成真纪元参与比值判定:"
                              f"{offenders}")
@@ -253,7 +244,7 @@ def test_open_failure_epoch_is_skipped(tmp_path, monkeypatch):
     (tmp_path / "firehol.lmdb.ptr").write_text("1\n")
     (tmp_path / "firehol.lmdb.rev").write_text(f"{HARVEST_REV}\n")
     monkeypatch.setattr(lmdb, "open", _boom)
-    offenders, stale, _old = _gate_findings(tmp_path)
+    offenders, stale = _gate_findings(tmp_path)
     assert offenders == []
     assert stale == []
     assert _gate_findings_seen_empty(tmp_path)
@@ -285,7 +276,7 @@ def test_small_real_inline_epoch_is_still_counted(tmp_path, monkeypatch):
     (tmp_path / f"{base}.ptr").write_text("1\n")
     (tmp_path / f"{base}.rev").write_text(f"{HARVEST_REV}\n")
 
-    offenders, stale, _old = _gate_findings(tmp_path)
+    offenders, stale = _gate_findings(tmp_path)
     assert offenders == []
     assert stale == ["dshield"], (
         "20 键内联纪元未进 inline_seen(键数下限误伤内联纪元,"
@@ -300,7 +291,7 @@ def test_sources_above_dedup_gate_are_inline_or_exempt():
     if data_dir is None:
         pytest.skip("本地没有可算的真实纪元(backend/data 无 .ptr)——"
                     "去重率体检无从算起,跳过")
-    offenders, stale, old_fmt = _gate_findings(data_dir)
+    offenders, stale = _gate_findings(data_dir)
     if not offenders and not stale and _gate_findings_seen_empty(data_dir):
         pytest.skip(f"主检出 {data_dir} 没有可算的纪元(全空/无字典)——跳过")
     assert not offenders, ("去重率过线的源未开内联也未登记豁免/待裁:\n"
@@ -309,10 +300,6 @@ def test_sources_above_dedup_gate_are_inline_or_exempt():
                            "并留票号去向,勿静默放过)")
     assert not stale, (f"PENDING_DECISION 名册过期:{stale} 现已不再过线"
                        "(已开内联),请把名字从待裁册里拿掉")
-    assert not (set(offenders) & old_fmt), (
-        f"旧格式纪元(.rev ≠ {HARVEST_REV})参与了判定:{old_fmt} —— "
-        "带 derivable_fields 的源旧纪元没剥字段,去重率 ≈1.0 是旧格式"
-        "影子,部署后 ADR 0009 自动重建迁完(跳过并在结论里写明)")
 
 
 def _gate_findings_seen_empty(data_dir: Path) -> bool:
@@ -320,12 +307,6 @@ def _gate_findings_seen_empty(data_dir: Path) -> bool:
     同一遍 glob,只为 skip 文案准确;有纪元时不影响断言)。"""
     for pattern in ("*.lmdb.ptr", "*.lmdb6.ptr", "*.v6.lmdb.ptr"):
         for ptr in sorted(data_dir.glob(pattern)):
-            rev = (data_dir / (ptr.name[:-4] + ".rev"))
-            try:
-                if rev.read_text().strip() != str(HARVEST_REV):
-                    continue               # 旧格式纪元,与 _gate_findings 同跳
-            except OSError:
-                continue
             _, ratio, keys = _epoch_ratio(data_dir, ptr)
             if ratio is None:
                 if keys > 0:                   # 内联纪元无下限(#999 评审裁决)
@@ -376,7 +357,7 @@ def test_partial_local_samples_do_not_falsely_flag_roster(tmp_path, monkeypatch)
     (tmp_path / "firehol.lmdb.ptr").write_text("1\n")
     (tmp_path / "firehol.lmdb.rev").write_text(f"{HARVEST_REV}\n")
 
-    offenders, stale, _old = _gate_findings(tmp_path)
+    offenders, stale = _gate_findings(tmp_path)
     assert offenders == []
     assert stale == [], ("本地无样本的源参与了名册过期判定(返工必须改 2 "
                          f"回归):{stale}")
@@ -515,13 +496,15 @@ def test_required_inline_products_have_no_payloads_db(tmp_path):
     """产物层绑定(返工必须改 1a,评审记一笔 2 的补口):十三个名册源每个
     都走它自己真实的车道建一份小样本纪元——cn_isp 自有 rebuild;
     dataplane/bruteforce_blocker/dshield 走 Source.rebuild;
-    f3csystems 走 CsvSource.rebuild;ipinfo_lite 自有 rebuild;
-    #1443 九源:gaoyifan/metowolf/voipbl 走 Source.rebuild、mirage/
+    f3csystems 走 CsvSource.rebuild;
+    #1443 八源:gaoyifan/metowolf 走 Source.rebuild、mirage/
     netapi/netlas/stopforumspam/offensive_agency 走各自自有 harvest 的
     Source.rebuild、spamhaus 走自有覆写 rebuild——产物
     不得有 payloads 命名库。任一源把类属性 intern_payloads 改回 True,
     本用例对应参数必红(类属性缺省翻 True 后车道按它开 payloads 库;
     此前只有 ipinfo_lite 一个参数,三条车道没人钉)。
+    (ipinfo_lite / voipbl 出册:#1866 PR-3 I-P3 剥掉 _net / ip_range 后
+    载荷不再行行唯一,字典化翻回缺省,这两个参数从本用例删去。)
     本地旧纪元还是字典形态不影响本条——绑定的是代码行为,不是盘上存量。"""
     from ipdb._sources.bruteforce import BruteforceSource
     from ipdb._sources.cn_isp import ChineseISPSource

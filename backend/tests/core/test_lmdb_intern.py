@@ -82,7 +82,7 @@ def test_rebuild_inline_v6_wide_endpoint_roundtrip(tmp_path):
         cur = txn.cursor()
         assert cur.first()
         raw = cur.value()
-    assert _end_int(raw) == want_end          # 回扫快路径(字符串端点剥离引号)
+    assert _end_int(raw) == want_end          # 回扫快路径(JSON 行剥离字符串端点引号;二进制行定宽大端直切)
     # #1866 PR-3:产物是二进制内联行,interned=False 解码(读侧双格式兼容)
     assert decode_value(raw, interned=False) == (want_end, [ev])
     assert lookup(env, ip_to_int6("2001:db8::5"), disjoint=True,

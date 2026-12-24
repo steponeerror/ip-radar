@@ -173,8 +173,8 @@ class OtxSource(Source):
     # 2026-11-25 评审后取舍:不为一个源在 964MB 小机上做一次全族迁移重建):
     # 存量 otx 族要到下次刷新重建才带上这道过滤——otx 是每日档(12 小时网格),
     # download 每次都重写数据文件,所以窗口不超过一个刷新周期;要立即生效就
-    # 手动触发一次 otx 更新。下次 bump HARVEST_REV 时把这笔账划掉(CHANGELOG
-    # 部署注记同文)。
+    # 手动触发一次 otx 更新。(已划账:HARVEST_REV 3→4 时一并兑付,
+    # #1866 PR-3;当前代码代的 otx 重建都带这道过滤。)
 
     def __init__(self, data_dir):
         super().__init__(data_dir)

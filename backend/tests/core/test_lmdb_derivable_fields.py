@@ -178,16 +178,22 @@ def test_ipinfo_lite_shape_result_unchanged(tmp_path):
     rows = (
         "1.0.0.0/24,Australia,AU,Oceania,OC,AS13335,Cloudflare,cloudflare.com\n"
         "5.6.7.8,United States,US,,,AS0,,\n"
-        "2.0.3.7/24,Japan,JP,,,AS0,,\n")
+        "2.0.3.7/24,Japan,JP,,,AS0,,\n"
+        "2001:db8::/32,United States,US,,,AS0,,\n"
+        "2001:db8::5,United States,US,,,AS0,,\n")
     (tmp_path / "ipinfo_lite.csv").write_text(header + rows)
     s = IPinfoLiteSource(tmp_path)
     assert s.intern_payloads is True            # 翻回字典化(I-P3)
     assert s.derivable_fields == ("_net",)
-    assert s.rebuild() == 3
+    assert s.rebuild() == 3                     # v4 键数(v6 两行走 _pair6)
     # 规范串行、裸地址(/32)行、主机位没清零行:ip_range 与原始串逐字节相同
     assert s.query("1.0.0.1")["ip_range"] == "1.0.0.0/24"
     assert s.query("5.6.7.8")["ip_range"] == "5.6.7.8"
     assert s.query("2.0.3.9")["ip_range"] == "2.0.3.7/24"
+    # v6 产品路径(回修 P2-S2:经 _query6 的 query,不只 read_row 直读):
+    # 规范串行与带尾部原串(裸地址)行各一条
+    assert s.query("2001:db8::1")["ip_range"] == "2001:db8::/32"
+    assert s.query("2001:db8::5")["ip_range"] == "2001:db8::5"
     s._reader.close()
     s._reader6.close()
 

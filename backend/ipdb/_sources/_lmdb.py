@@ -428,25 +428,6 @@ def resolve_evidence(txn, ev: Any, pay_db) -> Any:
     return orjson.loads(raw)
 
 
-def _row_tail(raw: bytes, *, interned: bool) -> bytes:
-    """二进制行里载荷之后的剩余字节(可推导字段尾部);JSON 行恒 b""。
-    载荷长度按 interned 判定(布局见 ROW_* 常量组注释)。"""
-    first = raw[0]
-    if first == ROW_JSON_FIRST:
-        return b""
-    width = 4 if first == ROW_BIN_V4 else 16
-    pos = 1 + width
-    if interned:
-        return raw[pos + 4:]
-    if pos + 2 > len(raw):
-        raise ValueError("binary inline row truncated (payload length)")
-    n = struct.unpack_from(">H", raw, pos)[0]
-    pos += 2 + n
-    if pos > len(raw):
-        raise ValueError("binary inline row truncated (payload bytes)")
-    return raw[pos:]
-
-
 def _canonical_net(key: bytes) -> str:
     """库键 → 规范网段串 str(ip_network((起点, 前缀长)),strict=False)。
     5 字节键 = IPv4Network(起点, 前缀长);17 字节键 = IPv6Network;
@@ -581,6 +562,9 @@ def _strip_derivable(ev: dict, net, derivable: tuple) -> tuple[bytes, bytes, byt
         if v != canonical:
             mask |= 1 << i
             b = v.encode("utf-8")
+            # 长度字段是单字节(u8):原串 > 255 字节时 bytes([len(b)]) 抛
+            # ValueError。CIDR 串到不了——IPv4 点分十进制最长 15 字符、
+            # IPv6 compressed 最长 45 字符(RFC 5952)。
             chunks += bytes([len(b)]) + b
     tail = (struct.pack(">H", mask) + chunks) if mask else b""
     stripped = orjson.dumps(d)
@@ -606,15 +590,17 @@ def _read_hit(txn, env, key: bytes, raw: bytes, derivable: tuple) -> Any:
 
 def _decode_bin_row(raw: bytes, interned: bool):
     """二进制行单趟解码(#1866 PR-3,F5 速度门热路径):一次算宽度和
-    偏移,同时出 (end, ev, tail),避免 read_row 里 decode_value +
-    _row_tail 各切一遍。截断错误文案与 decode_value / _row_tail 一致。"""
+    偏移,同时出 (end, ev, tail)。截断错误文案与 decode_value 一致
+    (尾部解析的唯一实现在这里;速度回修后旧的独立切尾帮手已删)。"""
     first = raw[0]
     width = 4 if first == ROW_BIN_V4 else 16
     pos = 1 + width
-    if pos > len(raw):
-        raise ValueError("binary interned row truncated (payload ref)"
-                         if interned else
-                         "binary inline row truncated (payload length)")
+    if interned:
+        if pos + 4 > len(raw):
+            raise ValueError("binary interned row truncated (payload ref)")
+    else:
+        if pos + 2 > len(raw):
+            raise ValueError("binary inline row truncated (payload length)")
     end = int.from_bytes(raw[1:pos], "big")
     if interned:
         return end, struct.unpack_from(">I", raw, pos)[0], raw[pos + 4:]
@@ -895,9 +881,9 @@ def plens_path(base: Path) -> Path:
 # + end 定宽大端 + 载荷引用号 / 内联载荷,布局见 ROW_* 常量组注释)并
 # 剥可推导字段进行尾。旧 .rev=3 数据按 needs_convert 版本戳腿判定不匹
 # 配 → 部署后全部 IP 族一次全量重建(重建期间旧纪元照常答查询;部署
-# 注记见 doc/CHANGELOG.md)。同批兑付三笔「开了载入期过滤但没升版本戳」
-# 的挂账:#450 otx、#514 nerd_medconf、#641 ciarm——它们的赎回条件就
-# 是「下次升版本戳」(源文件注释已划账)。
+# 与回滚注记见 doc/CHANGELOG.md #1866 PR-3 条目)。同批兑付三笔「开了
+# 载入期过滤但没升版本戳」的挂账:#450 otx、#514 nerd_medconf、#641
+# ciarm——它们的赎回条件就是「下次升版本戳」(三处源注释已随本代划账)。
 HARVEST_REV = 4
 # gen-2 兑付(issue #240 判例执行,2026-11-15):#239 tweetfeed 接入
 # infra_noise_filter 未 bump 的欠账,与 #347 reportedip 同款接入同批在
@@ -917,10 +903,12 @@ HARVEST_REV = 4
 # 全族迁移重建;存量 otx 族靠每日刷新重建自愈(download 每次重写数据文件),
 # 明账记在 otx.py 类注释与 CHANGELOG 部署注记,下次 bump 时顺带兑付。
 # (已兑付(生产手动更新),2026-11-25:不走全族重建。)
+# (已兑付(HARVEST_REV 3→4,#1866 PR-3):otx.py 类注释同步划账。)
 # 挂账(2026-11-27,#514):nerd_medconf 开 infra_noise_filter 同样未 bump,
 # 理由同 #450(存量族靠刷新重建自愈;明账记在 nerd_medconf.py 类注释与
 # CHANGELOG 部署注记),下次 bump 时与 otx 那笔一并兑付。
 # (已兑付(生产手动更新),2026-11-28:不走全族重建。)
+# (已兑付(HARVEST_REV 3→4,#1866 PR-3):nerd_medconf.py 类注释同步划账。)
 # 挂账(2026-11-29,#641):ciarm 开 infra_noise_filter 同样未 bump——当日
 # 本地快照里名单 ∩ curated = 0,没有要清的存量;生产未实测,若有靠 12 小时
 # 刷新重建自愈;下次因别的原因递增时无需另行兑付。
@@ -2482,12 +2470,17 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
         net = _parse_record(cidr, ip_version)
         if net is None:
             continue
-        payload = orjson.dumps(evidence)
         tail = b""
         full = None
         if derivable_fields:
+            # 剥字段路径由 _strip_derivable 统一 dumps(返回三元组里的
+            # full 就是未剥载荷字节)——这里不再先 dumps 一次,每条记录
+            # orjson.dumps 恒恰一次(#1866 回修 P3-4:可推导源原先被
+            # dumps 两份等字节,白烧一遍序列化)。
             payload, tail, full = _strip_derivable(evidence, net,
                                                    derivable_fields)
+        else:
+            payload = orjson.dumps(evidence)
         lane.add(net, payload, tail, full)
         if len(lane.batch) >= BATCH_SIZE:
             lane.maybe_abort()
@@ -2741,14 +2734,15 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
         if net is None:
             continue
         lane = lane6 if net.version == 6 else lane4
-        payload = orjson.dumps(evidence)   # 解析/序列化每条恰一次(M2 钉:
-        # derivable_fields 非空时 _strip_derivable 另 dumps 剥后载荷,
-        # 但 evidence 本体仍只 dumps 一次——钉子按空元组源记数)
         tail = b""
         full = None
         if lane.derivable_fields:
+            # 剥字段路径由 _strip_derivable 统一 dumps(未剥载荷即它返回
+            # 的 full)——每条记录 orjson.dumps 恒恰一次,同单族循环。
             payload, tail, full = _strip_derivable(evidence, net,
                                                    lane.derivable_fields)
+        else:
+            payload = orjson.dumps(evidence)
         lane.add(net, payload, tail, full)
         # 哪个 lane 的批满了就在哪个 lane 的 flush 边界判停顿/提交。
         if len(lane.batch) >= BATCH_SIZE:

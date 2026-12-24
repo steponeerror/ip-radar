@@ -22,6 +22,8 @@ verdict: malicious
 # 本地快照里名单 ∩ curated = 0,据此推得落库不变(未做带过滤重建的
 # 实测;生产存量若有 curated 地址靠 12 小时刷新重建自愈),故不 bump
 # HARVEST_REV(先例 #450/#514/#439,账本见 _lmdb.py HARVEST_REV 注)
+# (已划账:HARVEST_REV 3→4 时一并兑付,#1866 PR-3;当前代码代的
+# ciarm 重建都带这道过滤。)
 infra_noise_filter: true
 # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token +
 # sampling_compare --cidr-off 零漂移实测

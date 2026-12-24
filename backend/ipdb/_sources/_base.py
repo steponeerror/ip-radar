@@ -182,7 +182,7 @@ class SourceBase:
     # (原串 ≠ 规范串时进行值尾部),读到时按键算回原位 —— 接口看到的
     # 字段值逐字节不变。现役六源:ipinfo_lite / cn_isp 填 ('_net',),
     # sapics_origin_asn / voipbl / gaoyifan_china_operator_ip /
-    # metowolf_iplist_china 填 ('ip_range',);其余源恒空元组。字段名放
+    # metowolf_iplist 填 ('ip_range',);其余源恒空元组。字段名放
     # 类属性(而不是每行自带或纪元描述符):源类本来就是「这个源有哪些
     # 字段」的唯一主人,三处读(基类 query/_query6、_scan 的 _decode、
     # epoch_diff 按目录名查注册表)都拿得到源,行值字节不用多花;

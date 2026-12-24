@@ -31,6 +31,8 @@ from ipdb._sources._lmdb import (
     detect_disjoint,
     encode_key,
     encode_key6,
+    encode_row_inline,
+    encode_row_ref,
     encode_value,
     lookup,
     open_env_read,
@@ -677,3 +679,48 @@ def test_canonical_net_differential_vs_ipaddress():
         for prefix in (0, 64, 96, 128):
             assert _canonical_net(start.to_bytes(16, "big") + bytes([prefix])) == \
                 _canon_ref(start, prefix, 6)
+
+
+# ── 写侧回落与引用号上限(回修 P2-S1;任务书 T5 写侧半条 + T2)──────
+
+def test_encode_row_inline_overflow_falls_back_to_json():
+    """载荷 70,000 字节(> u16 上限)→ encode_row_inline 回落 JSON 行:
+    行首字节是 ``[``(写侧回落);回落行经 decode_value 照读。"""
+    payload = orjson.dumps({"v": "x" * 70000})
+    raw = encode_row_inline(_end_of("1.2.3.0/24"), payload, ip_version=4,
+                            tail=struct.pack(">H", 0))
+    assert raw[0] == ROW_JSON_FIRST
+    end, ev = decode_value(raw)
+    assert end == _end_of("1.2.3.0/24") and ev == {"v": "x" * 70000}
+
+
+def test_encode_row_ref_rejects_ref_beyond_u32():
+    """引用号 ≥ 2**32 抛 RuntimeError(u32 行编码装不下;现最大字典
+    dbip_city v4 418,860 条,到不了)。"""
+    with pytest.raises(RuntimeError):
+        encode_row_ref(_end_of("1.2.3.0/24"), 2 ** 32, ip_version=4)
+
+
+def test_interned_epoch_fallback_json_row_survives_seal_rewrite(tmp_path):
+    """字典化纪元(intern_payloads=True)里的回落 JSON 行:可推导字段值
+    非字符串(full == payload 回落标记)→ 整行写 JSON、载荷原样、不进
+    字典;过收尾按键序重写(rewrite)后读回仍是 JSON 行、unstripped
+    载荷原样(读侧不还原)。"""
+    ev = {"ip_range": 7, "country": "US"}
+    base = tmp_path / "fb.lmdb"
+    envs = []
+    rebuild_lmdb([("1.2.3.4/32", ev)], base, lambda e, d: envs.append(e),
+                 derivable_fields=("ip_range",))
+    env = envs[0]
+    try:
+        assert _payloads_db(env, env.begin()) is not None   # 字典化纪元
+        with env.begin() as txn:
+            cur = txn.cursor()
+            assert cur.first()
+            key, raw = cur.key(), cur.value()
+        assert raw[0] == ROW_JSON_FIRST                     # 回落 JSON 行
+        end, out = read_row(txn, key, raw, derivable=("ip_range",),
+                            pay_db=_payloads_db(env, txn))
+        assert out == ev                                    # 原串原样
+    finally:
+        env.close()
