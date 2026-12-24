@@ -2046,3 +2046,75 @@ def test_header_false_bind_does_not_read_file(tmp_path):
     inst2 = cls2(data_dir=tmp_path)
     with pytest.raises(FileNotFoundError):
         inst2._bind_real_header()
+
+
+# ── #1917:.yml 后缀与异后缀告警 ────────────────────────────────────
+
+def _script_mod():
+    """以独立模块载入 scripts/check_data_license.py(只用标准库+PyYAML,
+    不建注册表)。"""
+    import importlib.util
+    path = (Path(__file__).resolve().parents[3] / "scripts"
+            / "check_data_license.py")
+    spec = importlib.util.spec_from_file_location(
+        "check_data_license_1917", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_yml_declaration_is_scanned(tmp_path):
+    """证红锚:#1917 病灶——.yml 声明此前被静默跳过;修后 _scan_dir 要
+    把它当声明文件读出(doc 非 None、零加载错误)。"""
+    p = _write(tmp_path, "decl_sample.yml", VALID_IP_LIST)
+    scanned = decl._scan_dir(tmp_path)
+    assert [s[0] for s in scanned] == [p]
+    _p, doc, text, errs = scanned[0]
+    assert doc is not None and errs == []
+    assert doc.get("name") == "decl_sample_list"
+
+
+def test_yml_suffix_case_insensitive(tmp_path):
+    p = _write(tmp_path, "decl_sample.YML", VALID_IP_LIST)
+    scanned = decl._scan_dir(tmp_path)
+    assert [s[0] for s in scanned] == [p]
+
+
+def test_other_suffix_skipped_with_warning(tmp_path, caplog):
+    """异后缀(含编辑器备份 z.yaml~、无后缀件)不进清单且各打一行
+    WARN;点开头隐藏件与 .py 源不告警(#1917 要求 ②)。"""
+    import logging
+    good = _write(tmp_path, "decl_sample.yml", VALID_IP_LIST)
+    _write(tmp_path, "notes.json", "{}")
+    _write(tmp_path, "backup.yaml~", VALID_IP_LIST)
+    _write(tmp_path, "noext", "hello")
+    _write(tmp_path, ".hidden", "x")
+    _write(tmp_path, "code.py", "x = 1\n")
+    with caplog.at_level(logging.WARNING, logger="ipdb._declarations"):
+        scanned = decl._scan_dir(tmp_path)
+    assert [s[0] for s in scanned] == [good]
+    msgs = " ".join(r.getMessage() for r in caplog.records)
+    assert "notes.json" in msgs
+    assert "backup.yaml~" in msgs
+    assert "noext" in msgs
+    assert "code.py" not in msgs
+    assert ".hidden" not in msgs
+
+
+def test_validator_and_loader_agree_on_file_list(tmp_path):
+    """校验器(scripts/check_data_license.py)与加载器对同一目录给出
+    同一份声明文件清单(#1917 要求 ④):.yaml 与 .yml 都进、.json 不进。"""
+    mod = _script_mod()
+    _write(tmp_path, "a.yaml", VALID_IP_LIST)
+    _write(tmp_path, "b.yml", VALID_CSV)
+    _write(tmp_path, "c.json", "{}")
+    loader = sorted(p.name for p, *_r in decl._scan_dir(tmp_path))
+    validator = sorted(p.name for p in mod._declaration_files(tmp_path))
+    assert loader == validator == ["a.yaml", "b.yml"]
+
+
+def test_suffix_list_matches_script():
+    """两侧共用同一份后缀清单(#1917 要求 ③):脚本刻意不 import ipdb,
+    清单各持一份,由本测试钉住一致。"""
+    mod = _script_mod()
+    assert decl.DECL_SUFFIXES == mod.DECL_SUFFIXES == (".yaml", ".yml")

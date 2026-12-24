@@ -2523,12 +2523,37 @@ def _python_publishers() -> dict[str, str]:
     return out
 
 
+# 声明文件认可的扩展名(YAML 官方两种;#1917:此前只扫 *.yaml,.yml
+# 声明文件被静默跳过)。scripts/check_data_license.py 持有同一份清单
+# (该脚本刻意不 import ipdb——import 会建注册表),两侧一致性由
+# test_declarations.py 的对拍测试钉住。
+DECL_SUFFIXES = (".yaml", ".yml")
+
+
 def _scan_dir(d: _Path):
-    """目录里每份 *.yaml → (path, doc, text, load_errors)。"""
+    """目录里每份声明文件(*.yaml / *.yml,#1917)→
+    (path, doc, text, load_errors)。其它扩展名的普通文件(排除 .py
+    源与点开头的隐藏件)打一行 WARN「声明文件要用 .yaml / .yml 后缀,
+    已跳过」——静默跳过就是 #1917 的病灶,提示但不炸扫描。按文件名
+    字典序;同名 .yaml / .yml 并存时两份都进校验,源名/文件名查重按
+    现有失败语义裁决(先到的留下,后到的报重名:仓内炸 / 数据目录
+    记错跳过)——顺序即裁决,不做键级合并(本加载器没有按文件合并
+    键的语义,半个声明不如明确报错)。扩展名大小写不敏感(.YAML 同认)。"""
+    import logging
     out = []
-    for p in sorted(d.glob("*.yaml")):
-        doc, text, errs = _load_yaml(p)
-        out.append((p, doc, text, errs))
+    if not d.is_dir():
+        return out
+    for p in sorted(d.iterdir(), key=lambda p: p.name):
+        if not p.is_file():
+            continue
+        suffix = p.suffix.lower()
+        if suffix in DECL_SUFFIXES:
+            doc, text, errs = _load_yaml(p)
+            out.append((p, doc, text, errs))
+        elif suffix != ".py" and not p.name.startswith("."):
+            logging.getLogger(__name__).warning(
+                "declaration skipped %s: 声明文件要用 .yaml / .yml 后缀,"
+                "已跳过", p)
     return out
 
 
