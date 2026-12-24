@@ -1,6 +1,8 @@
-"""Task 2.4 — IPsum (CsvSource, tab-delimited) preserves Evidence shape.
+"""Task 2.4 — IPsum (declared source, tab-delimited) preserves Evidence shape.
 
-IPsum is a CsvSource whose parse_row emits Evidence. This test verifies the
+IPsum is a declared source (backend/ipdb/sources.d/ipsum.yaml,#1798 批 2 迁移,
+原 CsvSource 类已删;reporter_count 由 csv.columns.reporter_count.min 阈值表达).
+This test verifies the
 record survives load()→query() with classification_type and native_type intact.
 """
 from pathlib import Path

@@ -45,7 +45,7 @@ rebuild 静默清空该源）。
 **判据：** 固定列形状 + 每行少量元数据（时间戳/计数/标签），无行级
 控制流。你只实现 `parse_row(row) -> dict | None`，读文件/IP 归一/
 按 CIDR 累积 + 全证据去重（convention 3）全由基类 `rebuild()` 做。
-**范例文件：** 阈值过滤行(min 门槛)的范例是声明文件 `backend/ipdb/sources.d/ipsum.yaml`;手写 CsvSource 的最小范例是 `proxyscrape.py`;富行路由（city/asn → canonical、anonymity → extra）
+**范例文件：** 阈值过滤行(min 门槛)的范例是声明文件 `backend/ipdb/sources.d/ipsum.yaml`;手写 CsvSource 的最小范例是 `sw_scanners.py`;富行路由（city/asn → canonical、anonymity → extra）
 看 `proxyscrape.py` 同文。行内 per-row 分类（threat 列）目前无 CsvSource
 范例,活范例是 harvest 系的 `threatfox.py` / `urlhaus.py`。
 **返回 dict 的合法键：** `_ip`（缺省取 `row[0]`）、`_cidr`、

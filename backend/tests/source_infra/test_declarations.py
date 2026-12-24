@@ -2020,7 +2020,6 @@ def test_header_false_bind_does_not_read_file(tmp_path):
     不存在时打开即炸(FileNotFoundError——_bind_real_header 只对
     「读不到表头行」抛 RuntimeError,缺文件是 open 原样抛)。钉现有
     行为,证红见工单。"""
-    import ipdb._declarations as _d
     probe = tmp_path / "probe.yaml"
     probe.write_text("name: _hdr_false_probe\n", encoding="utf-8")
     doc = {
@@ -2045,6 +2044,5 @@ def test_header_false_bind_does_not_read_file(tmp_path):
     doc["csv"]["header"] = True
     cls2 = decl._compile(doc, "repo", probe)
     inst2 = cls2(data_dir=tmp_path)
-    import pytest
     with pytest.raises(FileNotFoundError):
         inst2._bind_real_header()

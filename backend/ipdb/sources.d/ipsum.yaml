@@ -43,7 +43,8 @@ sample:
     # IPsum Threat Intelligence Feed
     41.63.63.211	9
     1.2.3.4	1
+    6.6.6.6	+5
     9.9.9.9
-  expect:
+  expect:  # 计数转不成整数的行(`+5`)整行丢(对拍记档差异,#1922 P2-3 钉)
     - {_ip: 41.63.63.211, classification_type: blacklist, verdict: malicious, reporter_count: 9}
     - {_ip: 9.9.9.9, classification_type: blacklist, verdict: malicious}

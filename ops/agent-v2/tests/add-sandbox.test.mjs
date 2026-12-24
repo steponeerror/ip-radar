@@ -77,6 +77,11 @@ function makeFixtureRepo() {
     '    # gamma url 注释,字符串里含 # 与 )',
     '    "gamma": ("https://gamma.example/g#f)rag.txt", "gamma.txt"),',
     '}',
+    ' # #1922 P2-1:_DECL_EVIDENCE 也入沙箱剥离面(evidence 答案面)',
+    '_DECL_EVIDENCE = {',
+    '    # gamma 证据注释行——注释即答案面,须随条目一起剥',
+    '    "gamma": {"is_proxy": True, "native_types": {"is_proxy": "SOCKS5"}},',
+    '}',
     "",
   ].join("\n"));
   fs.writeFileSync(path.join(repo, "README.md"), "# fixture repo\n");
@@ -261,6 +266,24 @@ test("stripDeclaredTableRows:括号深度扫描剥条目(键上注释随剥;字�
   assert.equal(again.removed.decl, false, "剥后重扫不得再命中");
 });
 
+test("stripDeclaredTableRows:_DECL_EVIDENCE 行同面剥(#1922 P2-1:evidence 答案面不留沙箱);表缺席不报错", () => {
+  const evText = [
+    "_DECL_EVIDENCE = {",
+    '    # gamma 证据注释(随剥)',
+    '    "gamma": {"is_proxy": True, "native_types": {"is_proxy": "SOCKS5"}},',
+    '    # delta 证据注释(保留)',
+    '    "delta": {"is_vpn": True, "native_types": {"is_vpn": "VPN"}},',
+    "}",
+  ].join("\n");
+  const r = stripDeclaredTableRows(evText, "gamma");
+  assert.equal(r.removed.evidence, true);
+  assert.ok(!r.text.includes("gamma"), "gamma 条目与键上注释须剥净");
+  assert.ok(r.text.includes('"delta"'), "他源条目保留");
+  // 表不在场(无 evidence 段的声明源常态):flag 记 false,不抛
+  const absent = stripDeclaredTableRows("_DECL_BASELINE = {}", "gamma");
+  assert.equal(absent.removed.evidence, false);
+});
+
 test("buildSandbox 声明型:YAML 与两表行剥净 + delta 行原样 + stripped 记账", () => {
   const fx = makeFixtureRepo();
   const outDir = path.join(fx.tmp, "sbx-gamma");
@@ -276,9 +299,10 @@ test("buildSandbox 声明型:YAML 与两表行剥净 + delta 行原样 + strippe
   const again = stripDeclaredTableRows(decls, "gamma");
   assert.equal(again.removed.decl, false);
   assert.equal(again.removed.base, false);
+  assert.equal(again.removed.evidence, false);
   // ④ stripped 记账
   assert.equal(res.stripped.declaration, true);
-  assert.deepEqual(res.stripped.tableRows, { decl: true, base: true });
+  assert.deepEqual(res.stripped.tableRows, { decl: true, base: true, evidence: true });
   fs.rmSync(fx.tmp, { recursive: true, force: true });
 });
 
