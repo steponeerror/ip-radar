@@ -47,6 +47,9 @@ class MetowolfIplistSource(Source):
     # 读数:docs/reports/2026-12-19-1443-dedup-roster/readings.md
     intern_payloads = False
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
+    # 可推导字段(#1866 PR-3 I-P3):证据里 ip_range = 网段串,写库剥成
+    # None、原串进行值尾部,读侧按键算回(ADR 0031 决策二)。
+    derivable_fields = ("ip_range",)
     def validate_content(self, lines: "FileLines") -> str | None:
         """#1164 形状守卫(#1281 起循环骨架收在
         ``_source_base._scan_until_record``):至少一行是可解析的网络

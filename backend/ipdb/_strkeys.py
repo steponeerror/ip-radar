@@ -350,9 +350,9 @@ class StagedKeys:
     def commit(self) -> None:
         """提交:rename 暂存 → .count → .ptr LAST → prune 旧纪元。
 
-        提交顺序与 _lmdb._commit_lane 同律:先 .count(_write_staged +
-        os.replace),.ptr 最后;然后删 < epoch 的旧纪元目录(照
-        _commit_lane:1662-1669 那段循环)。两次 rename 级操作,窗口毫秒级。
+        提交顺序与 _lmdb._commit_lane 同律:先 .count(_write_staged 自换名),
+        .ptr 最后;然后删 < epoch 的旧纪元目录(照 _commit_lane 提交后
+        的旧纪元 prune 循环)。两次 rename 级操作,窗口毫秒级。
         """
         # keys_meta.json 先刷进暂存目录(#1002),再改名提交:一旦 .ptr
         # 切到新纪元,读侧一定能读到完整记录件。写失败只 WARNING 照常
@@ -383,14 +383,14 @@ class StagedKeys:
         # os.rename 暂存目录即提交。
         os.rename(self.staging, self.target)
         count = _lmdb.count_path(self.base)
-        os.replace(_lmdb._write_staged(count, str(self.n_keys)), count)
+        _lmdb._write_staged(count, str(self.n_keys))
         # 键库自己的代码代戳(ADR 0031,KEYS_FORMAT_REV):.count 之后、
         # .ptr 之前——.ptr 仍是最后一个落盘的文件;戳缺失或不等 =
         # keys_rebuild_reason 第三腿 stale_rev,启动自愈重建。
         rev = rev_path(self.base)
-        os.replace(_lmdb._write_staged(rev, str(KEYS_FORMAT_REV)), rev)
+        _lmdb._write_staged(rev, str(KEYS_FORMAT_REV))
         ptr = _lmdb.ptr_path(self.base)
-        os.replace(_lmdb._write_staged(ptr, str(self.epoch)), ptr)   # ptr LAST
+        _lmdb._write_staged(ptr, str(self.epoch))   # ptr LAST
         if self.base.parent.exists():                                # best-effort prune older epochs
             for child in self.base.parent.iterdir():
                 name = child.name
@@ -1985,20 +1985,11 @@ def raw_files_signature(source) -> "list[dict] | None":
 def write_keys_meta(env_dir: Path, meta: dict) -> None:
     """提交前把 keys_meta.json 刷进纪元目录(#1002)。名字不带下划线是
     刻意的:失败注入测试要替换它,补丁计数闸只数带下划线的名字(同
-    write_index_meta 的先例)。经 _lmdb._write_staged + os.replace 刷盘。
-    OSError 先删半截临时件再原样上抛(修批 P2-2:半截件留在暂存纪元
-    目录里会随 rename 一起变成现役目录里的垃圾文件);非 OSError 不吞,
-    照常上抛(暂存目录不 rename,.ptr 不切)。"""
+    write_index_meta 的先例)。经 _lmdb._write_staged(自换名)刷盘;#
+    1939 起写出/换名失败由 _write_staged 自己清暂存件再上抛,这里不再
+    重复兜底(暂存目录不 rename,.ptr 不切)。"""
     p = Path(env_dir) / KEYS_META_NAME
-    tmp = p.parent / f"{p.name}.new.{os.getpid()}"
-    try:
-        os.replace(_lmdb._write_staged(p, json.dumps(meta, ensure_ascii=False)), p)
-    except OSError:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass                      # 半截件本来就不在:没东西可清
-        raise
+    _lmdb._write_staged(p, json.dumps(meta, ensure_ascii=False))
 
 
 def _validate_keys_meta(meta) -> bool:

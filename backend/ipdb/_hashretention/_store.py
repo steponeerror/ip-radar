@@ -282,6 +282,43 @@ def _is_raw_name(name: str) -> bool:
     return True
 
 
+def _reconcile_count_sidecar(base: Path) -> None:
+    """#1930:.count 旁证自愈(只在持锁入口调用,只读路径绝不写)。
+
+    apply_round 的「提交 → meta → .count」三步非原子:进程在窗口内被杀
+    (2026-12-23 codelake_hashes 52 分钟大轮),.count 停在旧值,月轮
+    rehearsal 的 DQ-2 对账从此红。stats 子库是唯一真源,.count 本就是
+    按实数回写的派生旁证(DQ-2),这里发现可读 .count ≠ stats 实数时
+    按实数重写并打一行 WARNING(带 prev/actual),同式不新增口径。
+    旁证缺席 / 不可解析不动(另一类故障,verify / 重建兜底)。"""
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return
+    cp = _lmdb.count_path(base)
+    try:
+        prev = int(cp.read_text().strip())
+    except (OSError, ValueError):
+        return
+    try:
+        env, sdb, _edb = open_env_read(_lmdb.env_dir(base, epoch))
+    except (lmdb.Error, OSError):
+        # 崩溃窗(apply_round「目录 mkdir → 新纪元指针先落 → 库文件落」非
+        # 原子):目录在、库文件或 stats 子库还没落,open_env_read 打不开——
+        # 本轮马上会写入,不在这里猜,原样退出。
+        return
+    try:
+        with env.begin() as txn:                # lmdb 2.3.0:per-db 统计走 txn.stat
+            actual = txn.stat(sdb)["entries"]
+    finally:
+        env.close()
+    if actual == prev:
+        return
+    _lmdb._write_staged(cp, str(actual))
+    _log.warning("hash-retention: .count sidecar stale (prev=%d, actual=%d "
+                 "stats entries) at %s — reconciled to actual",
+                 prev, actual, cp)
+
+
 def _latest_prior_raw(root: Path, source: str, day) -> Path | None:
     """日期小于当天的最新一个原始文件(只认 YYYY-MM-DD.jsonl.gz 形制的
     文件名,修批 2;ISO 字典序即时间序)。跨日的没写完的那一段用(崩溃矩阵①'',修批
@@ -347,6 +384,9 @@ class RetentionStore:
         with exclusive(root, wait_s=self.wait_s, owner=f"source={source}"):
             base = index_base(root)
             _lmdb.cleanup_stale(base)
+            # #1930:先平上一轮崩溃窗留下的旧旁证,再开本轮——写面持锁入口
+            # 的唯一自愈点;只读路径(status/verify/查询)不调它,不写盘。
+            _reconcile_count_sidecar(base)
             raw_file = raw_path(root, source, day)
             # 一遍流式扫描(修批 P2-4):找没写完的那一段 + 数行不 json.loads、不攒行
             scan = scan_raw(raw_file)
@@ -369,7 +409,7 @@ class RetentionStore:
                 # 新纪元指针先落:崩了 = 半更新的索引,与原地写的崩溃同形,
                 # verify/rebuild 兜底;不为它再发明一套暂存态。
                 ptr = _lmdb.ptr_path(base)
-                os.replace(_lmdb._write_staged(ptr, str(epoch_no)), ptr)
+                _lmdb._write_staged(ptr, str(epoch_no))
             epoch_dir = _lmdb.env_dir(base, epoch_no)
             raw_start = raw_file.stat().st_size if raw_file.exists() else 0
             writer: RawWriter | None = None
@@ -428,7 +468,7 @@ class RetentionStore:
             write_meta(root, meta)
             # .count 每轮重写:本轮原地写,条数会变(H1 任务书 §4 我定的第 6 条)
             cp = _lmdb.count_path(base)
-            os.replace(_lmdb._write_staged(cp, str(n_stats)), cp)
+            _lmdb._write_staged(cp, str(n_stats))
             # 要索引压实就顺手做(§6):环境已关才能对同路径开新环境。
             # P2-5(修批 3):这一步在轮已提交(meta、.count 都落盘)之后,
             # 失败说明数据没问题、只是索引文件没压实——打 ERROR、报告记

@@ -5,7 +5,8 @@
 解析的 IP 名单源已由 Python 类迁为本目录声明**(binarydefense /
 knock_knock / rtbh / siberkapan / ciarm / greensnow / emerging_threats /
 cps_collected_iocs / ustc_blackip / gorkemgun_sgb_blocklist;逐字节一致
-对拍工单 #1798;misakaio_chnroutes2 表达不了,留代码)。批 2 起再迁 4 个带
+对拍工单 #1798;misakaio_chnroutes2 表达不了,留代码,其余留代码的存量源见
+下文「存量源留代码名册」)。批 2 起再迁 4 个带
 解析选项的源:az0_vpn_ip / hookzof / thespeedx 用 `ip_list` 选项 +
 `evidence`,ipsum 用 `csv` 的 `min` 门槛(逐字节一致对拍同工单);公开源以后也用声明
 文件,放这里走 PR(本目录只收 `.yaml` 后缀;`.yml` 只对数据目录开放,仓内放 `.yml` 会被要求改名,`README.md` 这类说明文件不算声明、不参与扫描);运行期加减在数据目录 `sources.d/`,见下文
@@ -20,6 +21,45 @@ cps_collected_iocs / ustc_blackip / gorkemgun_sgb_blocklist;逐字节一致
 跳过不拦启动,声明的源默认是**私源**(不进匿名缺省集,按 key 显式勾选
 才可用)。词汇表 v1、逐行解析规则与 csv 选项见下;校验与编译代码在
 `backend/ipdb/_declarations.py`。未知字段一律拒绝,不要自己加字段。
+
+## 存量源留代码名册(#1798 收尾)
+
+批 2 合入后,手写的名单源和 csv 源还剩 20 个:15 个永远留代码,4 个等声明词汇加一项,
+1 个不缺词汇、等所有者一句话。逐源证据(老类比声明多做的事、今天的真实件上触发几次)
+在文档仓 `docs/reports/2026-12-20-batch-1200/design-1798-batch3.md`(§2 逐源判定、附录 D 证据位置)。
+#1798 按裁决走路 A 收尾:不为迁源加词汇,以下各源留代码,理由以此名册为准。
+
+**不缺词汇,等所有者一句话(1)**
+
+| 源 | 差在哪 |
+|---|---|
+| nerd_medconf | 注释头的上游生成时间打一行 INFO 日志;数据面和零选项声明逐字节相同 |
+
+**等词汇加一项(4)**(#1925 已把「下载期守卫」做成声明式 ip_list 源
+的缺省行为,danmeuk_tor 因此可迁;迁不迁归 #1858 日期票复查)
+
+| 源 | 缺的词汇 |
+|---|---|
+| myip_ms | 取出的词必须是单个 IP(现在是 `prefix` 加 `ip_address` 核对) |
+| danmeuk_tor | 下载期内容守卫已由 #1925 做成声明式源缺省;迁移归 #1858 |
+| sw_scanners | 列数不够就丢行(现在是 `len(row) < 2` 丢) |
+| nordvpn | 去重 |
+
+**永远留代码(15)**
+
+| 源 | 理由 |
+|---|---|
+| turris_greylist | 短行丢,加上空标签存空列表;两处都写不出来 |
+| drb_ra | 整格标签当一个列表元素(今天的真实件两边相同,差别只在将来标签含逗号) |
+| f3csystems | 存储面开关(内联、批量写法、有序输入),体检钉在必内联名单 |
+| misakaio_chnroutes2 | 证据只有 `country_code`,不带指控三件 |
+| proxyscrape | 每行的 `native_types` 随协议列变,另有大小写转换和 AS 前缀剥离 |
+| sw_threats | 两列拼一个列表、坏日期整行丢、tags 剥方括号 |
+| threatcluster | 带键面,自写下载 |
+| honyport | 自写下载和重建,坏行整份拒收 |
+| tor_exits | 自写重建,行里带时间戳 |
+| x4bnet_vpn | 两个地址拼接下载 |
+| abuseipdb、blocklist_de、echelon、firehol、spamhaus | 自写下载和重建 |
 
 ## 词汇表 v1(顶层字段)
 
@@ -108,7 +148,8 @@ parser: ip_list                  # ip_list|csv
 # classification_type / verdict 不许写)
 ip_list:                         # 可选解析选项(逐行顺序固定:先跳
   strip_inline_comment: ["#"]    # skip_lines 行 → strip → 前缀 → 切列
-                                 # → 剥行内注释;不设则沿用基类缺省):
+                                 # → 剥行内注释;不设则取词规则与基类缺省
+                                 # 逐字相同,另带下载期 IP/网段守卫 #1925):
 #   skip_lines: 1                # 先跳过开头这么多行
 #   prefix: "deny from "         # 行不以它开头就跳过
 #   split_on: ","                # 与 column 配对
@@ -190,8 +231,12 @@ sample:
 5. `strip_inline_comment`(可选,非空字符串列表):命中任一符号就剥掉
    其后内容再 strip;剩余非空才收。
 
-不设任何 `ip_list` 选项时沿用 `IpListSource.parse_raw` 基类缺省
-(不含步骤 5 的剥行内注释)。
+不设任何 `ip_list` 选项时,取词规则与 `IpListSource.parse_raw` 基类缺省
+逐字相同(基类缺省不含步骤 5 的剥行内注释)。另有一道下载期守卫
+(#1925):取出的词必须全部是 IP 或网段(判法与重建读循环同一把尺,
+先剥行内 `;` 和 `#` 再判),有一个认不出就整份不落盘、旧文件一字
+不动、下载任务失败;声明样例里出现认不出的词,`--validate` 直接报
+错——先用五个选项把表头和行内标签处理掉再提交。
 
 ## csv 选项(`csv:` 段,#1813 词汇 v2)
 

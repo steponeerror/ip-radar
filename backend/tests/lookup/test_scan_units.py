@@ -994,11 +994,13 @@ def test_new_format_spill_batching_keeps_same_start_pair(
         try:
             assert conn.execute(
                 "SELECT COUNT(*) FROM cidr").fetchone()[0] > 0
-            (raw,) = conn.execute(
-                "SELECT raw FROM cidr WHERE source='abuseipdb' AND family=4 "
-                "LIMIT 1").fetchone()
-            conn.execute("INSERT OR REPLACE INTO cidr VALUES (?,?,?,?,?)",
-                         ("abuseipdb", 4, "01000080", "010000ff", raw))
+            # #1866 PR-3:cidr 表加 key 列(可推导字段还原要库键),
+            # 重插行带上原行的键
+            (raw, key) = conn.execute(
+                "SELECT raw, key FROM cidr WHERE source='abuseipdb' "
+                "AND family=4 LIMIT 1").fetchone()
+            conn.execute("INSERT OR REPLACE INTO cidr VALUES (?,?,?,?,?,?)",
+                         ("abuseipdb", 4, "01000080", "010000ff", raw, key))
             conn.commit()
         finally:
             conn.close()

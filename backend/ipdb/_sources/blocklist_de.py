@@ -119,6 +119,28 @@ class BlocklistDeSource(IpListSource):
                 try:
                     download_file(url, scratch, token=token,
                                   headers={"User-Agent": DEFAULT_USER_AGENT})
+                    # #1931 下载期守卫(#1925 同一把尺):scratch 非空但
+                    # 数据行不全为 IP/网段 = 200-OK 报错页,这份按「抓取
+                    # 失败」走下面的 except 分支(记 failed/errors、删
+                    # scratch、旧列表文件保留);锚 all.txt 是垃圾同此。
+                    # 合法空(0 字节)语义不动。无开关。
+                    raw = scratch.read_bytes()
+                    if raw.strip():
+                        # #1956(review-1955 P1-1 盘点):单列表只有注释
+                        # 行 = 这一份抓取失败(走 except 记 failed/errors、
+                        # 旧文件保留、不进 landed):守卫对纯注释零词即过,
+                        # 这里在同一个惰性通道里数非纯注释词,一遍扫完,
+                        # 与基类 download 的零条目判(#1951 回修)同一把尺
+                        # _pure_comment_line。合法空(0 字节)语义不动。
+                        # 无开关。
+                        # #1962(review-1958 P3-1):零数据门槛上提为
+                        # _base.py 模块级助手 _guard_tokens(原先这里一份
+                        # 逐字相同闭包);行为不变。无开关。
+                        from ._base import _guard_tokens, _reject_non_ip_tokens
+                        _reject_non_ip_tokens(
+                            f"{self.name}/{list_name}",
+                            _guard_tokens(f"{self.name}/{list_name}",
+                                          raw.decode(errors="ignore")))
                     landed.append((scratch, dest))
                 except Exception as e:
                     failed.append(list_name)

@@ -213,6 +213,28 @@ class EchelonSource(IpListSource):
                 try:
                     download_file(f"{_BASE_URL}/{slug}", scratch, token=token,
                                   headers={"User-Agent": DEFAULT_USER_AGENT})
+                    # #1931 下载期守卫(#1925 同一把尺):scratch 非空但
+                    # 数据行不全为 IP/网段 = 200-OK 报错页,这份按「抓取
+                    # 异常的子标签」同一处置(走 except 分支记 failed/
+                    # errors、旧文件保留);合法空(0 字节)语义与全空
+                    # fail-closed 判据不动。无开关。
+                    raw = scratch.read_bytes()
+                    if raw.strip():
+                        # #1956(review-1955 P1-1 盘点):单标签只有注释
+                        # 行 = 这一份抓取异常的子标签同一处置(走 except
+                        # 记 failed/errors、旧文件保留、不进 landed):守卫
+                        # 对纯注释零词即过,这里在同一个惰性通道里数非纯
+                        # 注释词,一遍扫完,与基类 download 的零条目判
+                        # (#1951 回修)同一把尺 _pure_comment_line。合法空
+                        # (0 字节)语义不动。无开关。
+                        # #1962(review-1958 P3-1):零数据门槛上提为
+                        # _base.py 模块级助手 _guard_tokens(原先这里一份
+                        # 逐字相同闭包);行为不变。无开关。
+                        from ._base import _guard_tokens, _reject_non_ip_tokens
+                        _reject_non_ip_tokens(
+                            f"{self.name}/{slug}",
+                            _guard_tokens(f"{self.name}/{slug}",
+                                          raw.decode(errors="ignore")))
                     landed.append((scratch, dest))
                 except CancelledError:      # 取消不折进 failed(#1022,#835 判例):原样上抛、清 scratch,旧文件不动
                     scratch.unlink(missing_ok=True)

@@ -50,7 +50,9 @@ from ._classification import CLASSIFICATION_TYPES
 from ._evidence import ALL_KNOWN
 # 键归一函数(#1859 票 A):声明键名单的归一与基类同源,不抄第二份。
 from ._keys import normalize_domain, normalize_hash, normalize_url
-from ._sources._base import CsvSource, IpListSource
+from ._sources._base import (
+    CsvSource, IpListSource, _list_line_is_ip, _parseable_ip,
+    _reject_non_ip_tokens)
 from ._source_state import KEY_TYPES   # 闭集只写一处(#1371 decisions D2)
 from ._validate import metadata_problems as _metadata_problems
 
@@ -1407,25 +1409,30 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
 class _IpListParsePlan(_NamedTuple):
     """_compile_ip_list_parse 的返回形状(#1859 票 A):token_of_line
     = 一行取一个词(五步规则),parse_raw = 下载期整段解析,
-    harvest_keys = 建库期流式收割键行(仅带键名单编译)。"""
+    harvest_keys = 建库期流式收割键行(仅带键名单编译)。
+    #1925 起不带键的名单也返回计划(parse_raw 末尾带下载期守卫),
+    本函数不再返回 None。"""
     token_of_line: object
     parse_raw: object
     harvest_keys: object
 
 
 def _compile_ip_list_parse(opts: dict | None,
-                           key_type: str | None = None):
-    """按 ip_list 选项生成解析件;不设选项且不带键时返回 None =
-    沿用 IpListSource.parse_raw 缺省(逐字相同)。
+                           key_type: str | None = None,
+                           guard: bool = True):
+    """按 ip_list 选项生成解析件。#1925 起不带键的名单也编译:取词
+    与 IpListSource.parse_raw 基类缺省逐字相同,末尾多一道下载期守卫
+    (_reject_non_ip_tokens)——取出的词必须全部是 IP 或网段,否则整份
+    不落盘、旧文件一字不动、下载任务失败。guard 参数只给测试用
+    (T3 守卫开 / 关对拍要修前行为;缺省 True = 生产行为)。
 
     带键名单(#1859 票 A:key_type 非 None)时三个闭包共享同一份
     token_of_line——download 把取出的原词逐行落盘(IpListSource 契约
     不变),harvest_keys 读回同一份文件再归一,样例对拍(
     _sample_errors)用同一把尺,三处规则只写一份。键名单的 parse_raw
     保留 csv 那条现成规则的名单版:一个词都归一不了 = 错误页,抛
-    RuntimeError,旧文件一字不动。"""
-    if not opts and key_type is None:
-        return None
+    RuntimeError,旧文件一字不动;#1925 守卫不加在带键名单上(键归一
+    已有自己的零键拒落盘)。"""
     prefix = (opts or {}).get("prefix")
     split_on = (opts or {}).get("split_on")
     column = (opts or {}).get("column", 0)
@@ -1461,6 +1468,11 @@ def _compile_ip_list_parse(opts: dict | None,
             if normalize is not None and normalize(tok) is not None:
                 kept += 1
             out.append(tok)
+        if key_type is None and guard:
+            # #1925 下载期守卫:200-OK 的报错页 / 半好半坏页不再顶掉好
+            # 文件。抛错发生在基类 download 落盘之前(atomic_write_bytes
+            # 之前),旧数据文件一个字节不动。
+            _reject_non_ip_tokens(self.name, out)
         if normalize is not None and kept == 0:
             # 与 csv 的「zero rows kept」同一契约搬到名单这一路(#1859
             # 票 A 细节 3):一个词都归一不了 = 错误页,不落盘。
@@ -1470,8 +1482,8 @@ def _compile_ip_list_parse(opts: dict | None,
         return out
 
     if key_type is None:
-        # 不带键:行为与改前逐字相同(旧 parse_raw 逐字等价);
-        # token_of_line / harvest_keys 对 IP 名单无意义。
+        # 不带键:取词逐字相同,末尾多守卫;token_of_line / harvest_keys
+        # 对 IP 名单无意义。
         return _IpListParsePlan(token_of_line, parse_raw, None)
 
     normalize = _KEY_NORMALIZERS[key_type]
@@ -1909,9 +1921,10 @@ def _compile(doc: dict, declared_in: str, path):
         attrs["get_insert_data"] = get_insert_data
     if doc["parser"] == "ip_list":
         kt = doc.get("key_types") or []
+        # #1925:ip_list 一律编译(parse_raw 末尾带下载期守卫;带键名单
+        # 的守卫不在这条路上),不再回落基类缺省。
         plan = _compile_ip_list_parse(doc.get("ip_list"), kt[0] if kt else None)
-        if plan is not None:
-            attrs["parse_raw"] = plan.parse_raw
+        attrs["parse_raw"] = plan.parse_raw
         if kt:
             # 带键名单(#1859 票 A):整份文件都是键,IP 库恒空 ——
             # member_networks 覆写成空迭代(IP 腿 rebuild 零记录提交,
@@ -1919,6 +1932,16 @@ def _compile(doc: dict, declared_in: str, path):
             attrs["has_keys"] = True
             attrs["key_types"] = (kt[0],)
             attrs["ip_rows"] = False
+
+            def _keyed_no_ip_guard(self, entries) -> None:
+                # #1931(review-1944 P0-1):带键名单的 parse_raw 产出
+                # 域名 / URL / 哈希原词,entry 不是 IP 词,基类下载期
+                # IP 守卫不查;错误页由零键拒落盘(kept == 0 抛
+                # RuntimeError,#1859 票 A)拦。按源的类型声明,不是
+                # 开关:无声明键、无环境变量、无运行期参数。
+                return None
+
+            attrs["_guard_entries"] = _keyed_no_ip_guard
 
             def member_networks(self):
                 return iter(())
@@ -1954,6 +1977,15 @@ def _compile(doc: dict, declared_in: str, path):
         # header 行本身不是数据,并入 skip_lines 交给 _member_rows 跳。
         attrs["delimiter"] = delim
         attrs["skip_lines"] = skip_lines + (1 if header else 0)
+
+        def _csv_declared_no_sample_guard(self, entries) -> None:
+            # #1954:声明式 csv 显式覆写回不查——本编译分支的
+            # parse_raw 已整份走查(表头核对 + 逐行统计 + 零行门槛,
+            # #1814),抽样属重复校验;也排掉「前 K 行全坏、K+1 行起
+            # 才有好行」的理论误拒面(facts-1954 §4 方案 A 第 2 点)。
+            return None
+
+        attrs["_guard_entries"] = _csv_declared_no_sample_guard
         # #1814:真表头核对与丢行统计的实例状态。_decl_skip_lines 是
         # 声明原值(不含表头行);_decl_bind / _decl_stats 在读文件时设。
         attrs["_decl_header"] = header
@@ -2281,21 +2313,6 @@ def _compile(doc: dict, declared_in: str, path):
 
         attrs["parse_raw"] = parse_raw
     return type("Declared_" + doc["name"], (base,), attrs)
-
-
-def _parseable_ip(s: str) -> bool:
-    """与 CsvSource._member_rows 同一口径的 IP/网段判法(标准库
-    ipaddress,带 / 当网段):样例对拍里 IP 无效的行算丢弃,和建库
-    丢行行为一致(#1813 §7),不改 _base.py。"""
-    import ipaddress as _ipa
-    try:
-        if "/" in s:
-            _ipa.ip_network(s, strict=False)
-        else:
-            _ipa.ip_address(s)
-        return True
-    except (ValueError, _ipa.AddressValueError, _ipa.NetmaskValueError):
-        return False
 
 
 def _sample_errors(doc: dict, path, cls) -> list[str]:

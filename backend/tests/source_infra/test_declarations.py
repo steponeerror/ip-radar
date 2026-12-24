@@ -376,8 +376,8 @@ def test_ip_list_split_on_column(tmp_path):
 
 
 def test_ip_list_no_options_matches_default_parse_raw(tmp_path):
-    # P1-5(#1795 评审):skip_lines: 0 让编译路径真跑起来(_compile_ip_list_parse
-    # 对空字典返回 None 沿用基类,那是基类比自己),再和基类缺省对拍。
+    # P1-5(#1795 评审):skip_lines: 0 让编译路径真跑起来(#1925 起
+    # ip_list 一律编译;取词规则与基类缺省逐字相同),再和基类缺省对拍。
     text = _ip_list_opts_yaml(
         "  skip_lines: 0",
         "    # c\n    203.0.113.7\n\n    198.51.100.9 # x",

@@ -301,7 +301,8 @@ def _cleanup_orphan_tmp(data_dir: Path) -> None:
     """lifespan 最早期:删 OOM kill / SIGKILL 残留。此时无 worker 在跑。
 
     LMDB 时代:_write_staged 的暂存文件(``<name>.lmdb.{count,cov,ptr,disjoint}.new.<pid>``,
-    os.replace 前被杀则永留;cleanup_stale 只删目录不删文件)。
+    换名前被 SIGKILL/OOM 杀掉则永留 —— 异常路径由 _write_staged 自清、
+    cleanup_stale 也按 *.new.<纯数字> 形制补扫(#1939),这里照旧多兜一层)。
     一次性迁移清洁工:MMDB 时代的 ``*.mmdb.*.tmp`` / ``*.mmdb.new.*`` 旧文件
     还在用户机器上,一并清掉。
     """

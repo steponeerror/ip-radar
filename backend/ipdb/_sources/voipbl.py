@@ -71,7 +71,12 @@ class VoipblSource(Source):
     # #1443:去重率 1.000(键/载荷 131,657/131,657);两臂同输入实测纪元 v4
     # 24,723,456→19,238,912 字节(−22.2%,九源里省得最多)、v6
     # 12,288→8,192(−33.3%)。读数:docs/reports/2026-12-19-1443-dedup-roster/readings.md
-    intern_payloads = False
+    # #1866 PR-3 I-P3:剥掉 ip_range 后载荷只剩 1 种(#1443 读数同口径),
+    # 字典化翻回缺省(#667/#1443 两代内联的前提消掉,ADR 0031 决策二)。
+    intern_payloads = True
+    # 可推导字段:证据里 ip_range = 归一网段串,能由库键算回;字段名放类
+    # 属性的理由见底座 SourceBase.derivable_fields 注释(_base.py)。
+    derivable_fields = ("ip_range",)
     # 下载守卫地板:约今日行数(122,336)的四成。上游无 Content-Length,
     # download_file 对它查不了截断;守卫 = 首行总数对账 + 此地板双保险。
     MIN_NETS = 50_000

@@ -151,6 +151,10 @@ class SapicsOriginAsnSource(Source):
     provenance_tier = "B"
     single_evidence = True             # 57 万段级 geo 大源流式惯例(geolite_city / iptoasn 同款)
     infra_noise_filter = False         # 只产网段的地理类源;显式声明是 #531 契约(基类默认已翻 True)
+    # 可推导字段(#1866 PR-3 I-P3):证据里 ip_range = 网段串,写库剥成
+    # None、原串进行值尾部,读侧按键算回(ADR 0031 决策二);字段名放类
+    # 属性的理由见底座 SourceBase.derivable_fields 注释(_base.py)。
+    derivable_fields = ("ip_range",)
 
     def validate_content(self, lines: "FileLines") -> str | None:
         """单文件直链 → 基类默认下载,守卫写在覆写里(#1281 规则 1):
