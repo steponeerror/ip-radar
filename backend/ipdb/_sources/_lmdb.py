@@ -451,20 +451,35 @@ def _canonical_net(key: bytes) -> str:
     """库键 → 规范网段串 str(ip_network((起点, 前缀长)),strict=False)。
     5 字节键 = IPv4Network(起点, 前缀长);17 字节键 = IPv6Network;
     4 / 16 字节旧格式键按 /32、/128。其余宽度 = 键不是数据键,抛。
-    规则与 scripts/epoch_diff.py 的 _canonical_net 同一份(#1866 PR-3)。"""
+    规则与 scripts/epoch_diff.py 的 _canonical_net 同一份(#1866 PR-3)。
+    热路径提速(2026-12-24 裁决 A,F5 速度门 p50 ≤1.05):不再现构造
+    *Network 对象——v4 直接手工拼点分十进制(逐字节等价,差分测试
+    test_canonical_net_differential_vs_ipaddress 钉住);v6 从整数构造
+    IPv6Address 取 .compressed(不解析字符串),主机位掩码自己做,
+    strict=False 语义 = 未掩码起点也得出规范网段。"""
     n = len(key)
     if n == 5:
-        return str(ipaddress.IPv4Network(
-            (int.from_bytes(key[:4], "big"), key[4]), strict=False))
+        b = key
+        prefix = b[4]
+        if prefix != 32:
+            start = int.from_bytes(b[:4], "big")
+            if prefix == 0:
+                start = 0
+            else:
+                start &= (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF
+            b = start.to_bytes(4, "big")
+        return f"{b[0]}.{b[1]}.{b[2]}.{b[3]}/{prefix}"
     if n == 17:
-        return str(ipaddress.IPv6Network(
-            (int.from_bytes(key[:16], "big"), key[16]), strict=False))
+        prefix = key[16]
+        addr = int.from_bytes(key[:16], "big")
+        if prefix != 128:
+            addr &= ~((1 << (128 - prefix)) - 1)
+        return f"{ipaddress.IPv6Address(addr).compressed}/{prefix}"
     if n == 4:
-        return str(ipaddress.IPv4Network(
-            (int.from_bytes(key, "big"), 32), strict=False))
+        b = key
+        return f"{b[0]}.{b[1]}.{b[2]}.{b[3]}/32"
     if n == 16:
-        return str(ipaddress.IPv6Network(
-            (int.from_bytes(key, "big"), 128), strict=False))
+        return f"{ipaddress.IPv6Address(int.from_bytes(key, 'big')).compressed}/128"
     raise ValueError(f"unknown data key width {n}")
 
 
@@ -589,6 +604,28 @@ def _read_hit(txn, env, key: bytes, raw: bytes, derivable: tuple) -> Any:
     return ev
 
 
+def _decode_bin_row(raw: bytes, interned: bool):
+    """二进制行单趟解码(#1866 PR-3,F5 速度门热路径):一次算宽度和
+    偏移,同时出 (end, ev, tail),避免 read_row 里 decode_value +
+    _row_tail 各切一遍。截断错误文案与 decode_value / _row_tail 一致。"""
+    first = raw[0]
+    width = 4 if first == ROW_BIN_V4 else 16
+    pos = 1 + width
+    if pos > len(raw):
+        raise ValueError("binary interned row truncated (payload ref)"
+                         if interned else
+                         "binary inline row truncated (payload length)")
+    end = int.from_bytes(raw[1:pos], "big")
+    if interned:
+        return end, struct.unpack_from(">I", raw, pos)[0], raw[pos + 4:]
+    n = struct.unpack_from(">H", raw, pos)[0]
+    pos += 2
+    payload = raw[pos:pos + n]
+    if len(payload) != n:
+        raise ValueError("binary inline row truncated (payload bytes)")
+    return end, orjson.loads(payload), raw[pos + n:]
+
+
 def read_row(txn, key: bytes, raw: bytes, *, derivable: tuple = (),
              pay_db=None) -> tuple[int, Any]:
     """读证据的唯一入口(#1866 PR-3 I-P1)。JSON 行原样返回:解码 +
@@ -609,15 +646,14 @@ def read_row(txn, key: bytes, raw: bytes, *, derivable: tuple = (),
     if first not in (ROW_BIN_V4, ROW_BIN_V6):
         raise ValueError(f"unknown row-value format byte {first:#04x}")
     interned = pay_db is not None
-    end, ev = decode_value(raw, interned=interned)
+    end, ev, tail = _decode_bin_row(raw, interned)
     if isinstance(ev, int):
         if pay_db is None:
             raise TypeError("read_row needs pay_db to resolve "
                             "interned payload refs")
         ev = resolve_evidence(txn, ev, pay_db)
     if isinstance(ev, (dict, list)):
-        ev = _restore_derivable(ev, _row_tail(raw, interned=interned),
-                                key, derivable)
+        ev = _restore_derivable(ev, tail, key, derivable)
     return end, ev
 
 

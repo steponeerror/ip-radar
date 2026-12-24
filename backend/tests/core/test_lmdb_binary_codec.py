@@ -636,3 +636,44 @@ def test_rewrite_putmulti_out_of_order_raises_on_binary_rows(tmp_path):
     opened, fails = br.check_envs(tmp_path)
     assert fails == [], fails
     assert opened[0]["entries"] == 5 == n
+
+
+def _canon_ref(start_int: int, prefix: int, ver: int) -> str:
+    cls = ipaddress.IPv4Network if ver == 4 else ipaddress.IPv6Network
+    return str(cls((start_int, prefix), strict=False))
+
+
+def test_canonical_net_differential_vs_ipaddress():
+    """F5 修后钉(2026-12-24 裁决 A):_canonical_net 逐字节等于
+    ipaddress 参考实现。随机 ≥1 万 v4 + ≥1 万 v6,外加边角:/32、/128、
+    主机位非零起点(strict=False 语义 = _canonical_net 自己负责掩码)、
+    v4 映射 v6、零段压缩、全零地址。"""
+    import random
+
+    from ipdb._sources._lmdb import _canonical_net
+
+    rng = random.Random(1866)
+    for _ in range(12000):
+        start = rng.getrandbits(32)
+        prefix = rng.randint(0, 32)
+        assert _canonical_net(start.to_bytes(4, "big") + bytes([prefix])) == \
+            _canon_ref(start, prefix, 4)
+    for _ in range(12000):
+        start = rng.getrandbits(128)
+        prefix = rng.randint(0, 128)
+        assert _canonical_net(start.to_bytes(16, "big") + bytes([prefix])) == \
+            _canon_ref(start, prefix, 6)
+    # 边角:含主机位非零起点(CSV 裸地址/未清零网段落成带前缀键的形状)
+    for start, prefix in [(0, 0), (0xFFFFFFFF, 0), (0x01020304, 24),
+                          (0x01020307, 24), (0xFFFFFFFF, 32), (0x01020304, 32),
+                          (0xC0A80101, 16)]:
+        assert _canonical_net(start.to_bytes(4, "big") + bytes([prefix])) == \
+            _canon_ref(start, prefix, 4)
+    v6_edges = [0,
+                2**128 - 1,
+                int.from_bytes(b"\x00" * 10 + b"\xff" * 2 + bytes([1, 2, 3, 4]),
+                               "big")]
+    for start in v6_edges:
+        for prefix in (0, 64, 96, 128):
+            assert _canonical_net(start.to_bytes(16, "big") + bytes([prefix])) == \
+                _canon_ref(start, prefix, 6)
