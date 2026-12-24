@@ -274,10 +274,10 @@ def read_sources(root: Path) -> dict:
 
 
 def write_sources(root: Path, sources: dict) -> None:
-    """原子写(临时文件 + os.replace,经 _lmdb._write_staged 同款 fsync)。"""
+    """原子写(经 _lmdb._write_staged:staged+fsync+自换名,#1939)。"""
     Path(root).mkdir(parents=True, exist_ok=True)
     p = sources_path(root)
-    os.replace(_lmdb._write_staged(p, canonical_json(sources).decode("utf-8")), p)
+    _lmdb._write_staged(p, canonical_json(sources).decode("utf-8"))
 
 
 def source_id_for(sources: dict, name: str) -> tuple[int, bool]:
@@ -324,7 +324,7 @@ def read_meta(root: Path) -> dict:
 def write_meta(root: Path, meta: dict) -> None:
     Path(root).mkdir(parents=True, exist_ok=True)
     p = meta_path(root)
-    os.replace(_lmdb._write_staged(p, canonical_json(meta).decode("utf-8")), p)
+    _lmdb._write_staged(p, canonical_json(meta).decode("utf-8"))
 
 
 # ── _lag.json:失败登记(H2,#1043)───────────────────────────
@@ -379,7 +379,7 @@ def read_lag(root: Path | str | None = None) -> dict[str, dict]:
 def record_lag(root: Path | str, source: str, epoch: int | None, error: str,
                *, at: datetime | None = None) -> None:
     """登记一个落后源(留档失败三痕迹之二,设计稿 §3.4)。error 只留尾
-    300 字符(与日志尾摘同口径);原子写(_write_staged + os.replace)。
+    300 字符(与日志尾摘同口径);原子写(_write_staged 自换名,#1939)。
     #1141:加 since(首次失败时刻,已有则不覆盖;旧格式只有 at 时迁移
     since = 旧 at,不虚构首败时刻)与 fails(连续失败次数,成功清零由
     clear_lag 删整项承载,_hook.py 两处调用,无需新代码);封顶 9999。
@@ -413,8 +413,7 @@ def record_lag(root: Path | str, source: str, epoch: int | None, error: str,
             "error": str(error)[-300:],
         }
         lp.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(_lmdb._write_staged(lp, canonical_json(data).decode("utf-8")),
-                   lp)
+        _lmdb._write_staged(lp, canonical_json(data).decode("utf-8"))
 
 
 def clear_lag(root: Path | str, source: str) -> None:
@@ -437,6 +436,4 @@ def clear_lag(root: Path | str, source: str) -> None:
         if not data:
             lp.unlink(missing_ok=True)
         else:
-            os.replace(
-                _lmdb._write_staged(lp, canonical_json(data).decode("utf-8")),
-                lp)
+            _lmdb._write_staged(lp, canonical_json(data).decode("utf-8"))
