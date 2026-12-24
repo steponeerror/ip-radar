@@ -17,14 +17,18 @@ from __future__ import annotations
 
 import gzip
 import json
+import logging
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .corpus import (
     _fulltext_source_ips,
+    FACE_UNAVAILABLE_EXC,
     member_probe_ips,
     parser_face_enabled,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _source_ips(source, parser_face: bool | None = None,
@@ -75,8 +79,21 @@ def _source_ips(source, parser_face: bool | None = None,
             return []
         try:
             return sorted(member_probe_ips(source))
-        except OSError as e:
+        except FACE_UNAVAILABLE_EXC as e:
             # 缺原始件(FileNotFoundError)/ 目录源未接解析器(IsADirectoryError)
+            # #1974 补修:NotImplementedError = ASN join 三源(caida_asorg /
+            # insightflare_asn_blocklist / vps_providers,#1672 审计
+            # 「未对齐」,无 IP 成员面,基类 member_networks → 未覆写
+            # harvest)原始件在场时的崩溃形状 —— 缺省自 #1674 T6 最后
+            # 一步(2026-12-21 已合入)起已是解析器面,两个消费方对这
+            # 三源今天就会崩;本条是补修。裸桩已在前置 callable 判拦
+            # 下(review-1758 P2-3:真 member_networks 内部的
+            # AttributeError 不吞),捕获集与 face-compare 探针同一对象
+            # (FACE_UNAVAILABLE_EXC)。收进具名空面,带源名打日志不静默。
+            logger.warning(
+                "keyset face unavailable for %s (%s: %s) — named empty "
+                "face (#1974)",
+                getattr(source, "name", "?"), type(e).__name__, e)
             _record(f"{type(e).__name__}: {e}")
             return []
     ips = _fulltext_source_ips(source)

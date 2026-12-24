@@ -55,7 +55,7 @@ NOGAP_CLASSES = {
     "InsightflareAsnBlocklistSource": ("only {n} valid AS lines",),
     "IP2ProxySource": ("Empty response",),
     "JpMobileCarriersSource": ("_validate_feed",),
-    "MaliciousIPSource": ("MIN_UNION_KEYS",),
+    "MaliciousIPSource": ("MIN_UNION_KEYS", "no entries parsed"),
     "MalwareBazaarSource": ("_header_matches",),
     "NetlasFreeIocsSource": ("empty CSV payload",),
     "OtxSource": ("harvested",),
@@ -129,7 +129,7 @@ def test_roster_no_gap_guards_still_present():
 # CloudRanges 的守卫在 fetch 层(模块级函数),钉子对模块源码断言。
 NOGAP_MODULE_MARKERS = {
     "CloudRangesSource": ("empty response from", "non-JSON response",
-                          "no IP/CIDR lines"),
+                          "no IP/CIDR lines", "no entries parsed"),
 }
 
 
