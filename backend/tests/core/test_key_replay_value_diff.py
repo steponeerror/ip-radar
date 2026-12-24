@@ -199,19 +199,20 @@ def _replay_cov(cover_keys):
 
 
 def test_coverage_change_attributed_not_judged(key_replay, tmp_path, capsys):
-    """覆盖源三分类(主会话代裁 2026-12-25):S_snap != S_now 的共同键
-    按源归因不判——快照侧有 sa 覆盖、现载侧丢失,逐字节必不同但属
-    数据时间差 → 退 0、`sa: -1 keys lost coverage` 与 attributed 行照印。"""
+    """覆盖源三分类(review-1980-r2 P1-1 收紧后的合法归因):S_snap !=
+    S_now 且覆盖源换过纪元、键已离开其现键库 → 按源归因不判——快照侧
+    有 sa 覆盖、现载侧丢失属数据时间差 → 退 0、`sa: -1 keys lost
+    coverage` 与 attributed 行照印。"""
     base = tmp_path / "base.json"
     keysets = {"s1": {f"k{i}.example" for i in range(5)}}
     assert key_replay.main(
         ["--snapshot", str(base)],
-        sources=[_FakeSrc("s1")], epochs={"s1": 1},
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 1},
         keysets=keysets,
         replay=_replay_cov({f"k{i}.example" for i in range(5)})) == 0
     rc = key_replay.main(
-        ["--compare", str(base)],
-        sources=[_FakeSrc("s1")], epochs={"s1": 1},
+        ["--compare", str(base), "--allow-epoch-change"],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 2},
         keysets=keysets,
         replay=_replay_cov(set()))
     out = capsys.readouterr().out
@@ -247,18 +248,182 @@ def test_same_coverage_real_diff_still_red(key_replay, tmp_path, capsys):
 
 def test_attribution_dominant_exits_2(key_replay, tmp_path, capsys):
     """归因占共同键多数 → 打 ATTRIBUTION-DOMINANT 并退 2(不是 0),
-    主会话代裁 2026-12-25 (a):这种面不适合做读者等价验证。"""
+    主会话代裁 2026-12-25 (a):这种面不适合做读者等价验证。
+    (review-1980-r2 P1-1 后归因要覆盖源换纪元才成立,故 sa 带纪元差
+    并放行;红键优先级见 P2-2,这里 ok=True 只走退 2。)"""
+    base = tmp_path / "base.json"
+    keysets = {"s1": {f"k{i}.example" for i in range(5)}}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 1},
+        keysets=keysets,
+        replay=_replay_cov(keysets["s1"] | set(key_replay.MISSING))) == 0
+    rc = key_replay.main(
+        ["--compare", str(base), "--allow-epoch-change"],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 2},
+        keysets=keysets, replay=_replay_cov(set()))
+    out = capsys.readouterr().out
+    assert "ATTRIBUTION-DOMINANT" in out
+    assert rc == 2
+
+
+def test_same_epoch_coverage_loss_judged_not_attributed(key_replay, tmp_path,
+                                                        capsys):
+    """同纪元、同键集、重放少一个覆盖源(review-1980-r2 P1-1 反例):
+    不是数据时间差,是读者丢了证据 → 不归因、照判据 2 → 退 1 点名。
+    修前(归因不问纪元)这条退 0。"""
     base = tmp_path / "base.json"
     keysets = {"s1": {f"k{i}.example" for i in range(5)}}
     assert key_replay.main(
         ["--snapshot", str(base)],
         sources=[_FakeSrc("s1")], epochs={"s1": 1},
         keysets=keysets,
-        replay=_replay_cov(keysets["s1"] | set(key_replay.MISSING))) == 0
+        replay=_replay_cov({f"k{i}.example" for i in range(5)})) == 0
     rc = key_replay.main(
         ["--compare", str(base)],
         sources=[_FakeSrc("s1")], epochs={"s1": 1},
-        keysets=keysets, replay=_replay_cov(set()))
+        keysets=keysets,
+        replay=_replay_cov(set()))
     out = capsys.readouterr().out
-    assert "ATTRIBUTION-DOMINANT" in out
+    assert rc == 1
+    assert "attributed=0 judged=11" in out
+    assert "sa: -1 keys lost coverage" not in out
+    assert "k0.example" in out
+    # E-1 比例(only_A 1/11 ≈ 8.6%)不触发样本护栏
+    assert "SAMPLE-TURNOVER-DOMINANT" not in out
+
+
+def test_same_epoch_unreadable_payload_judged_not_attributed(key_replay,
+                                                             tmp_path,
+                                                             capsys):
+    """同纪元、键还在现键库里但重放回 None(证据读不出,ADR 0031 回滚
+    坑「旧代码读新库不报错、只是查不到」)→ 覆盖集合变空不算丢覆盖
+    (review-1980-r2 P1-1)→ 不归因、照判据 2 → 退 1 点名。"""
+    base = tmp_path / "base.json"
+    keysets = {"s1": {f"k{i}.example" for i in range(5)}}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1},
+        keysets=keysets,
+        replay=_replay_cov({f"k{i}.example" for i in range(5)})) == 0
+
+    def replay(k, *, asof=None, enforce_key_types=False):
+        if k == "k0.example":
+            return None, None, None
+        return _payload_cov(k, ["sa"], asof=asof)
+
+    rc = key_replay.main(
+        ["--compare", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1},
+        keysets=keysets, replay=replay)
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "attributed=0 judged=11" in out
+    assert "k0.example" in out
+
+
+def test_sample_turnover_dominant_exits_2(key_replay, tmp_path, capsys):
+    """快照样本大部分已成 only_A、共同键只剩十几条 → 打
+    SAMPLE-TURNOVER-DOMINANT 退 2(review-1980-r2 P1-2,主会话点头):
+    判力撑不起读者等价验证。修前这条退 0。"""
+    base = tmp_path / "base.json"
+    m = {f"m{i}.example" for i in range(20)}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1"), _FakeSrc("s2")],
+        epochs={"s1": 1, "s2": 1},
+        keysets={"s1": m, "s2": set(m)},
+        replay=_replay_same) == 0
+    rc = key_replay.main(
+        ["--compare", str(base)],
+        sources=[_FakeSrc("s1"), _FakeSrc("s2")],
+        epochs={"s1": 1, "s2": 1},
+        keysets={"s1": set(m),
+                 "s2": {f"n{i}.example" for i in range(20)}},
+        replay=_replay_same)
+    out = capsys.readouterr().out
+    assert "SAMPLE-TURNOVER-DOMINANT" in out
     assert rc == 2
+
+
+def _replay_j4(k, *, asof=None, enforce_key_types=False):
+    return _payload_j4(k, asof=asof)
+
+
+def _payload_j4(k, *, asof=None, confidence=3, verdict="malicious"):
+    return ({"k": k, "asof": asof,
+             "classifications": {"blacklist": {
+                 "details": [{"source": "sa", "verdict": verdict}],
+                 "confidence": confidence}}},
+            None, None)
+
+
+def test_judge4_confidence_only_moves_passes(key_replay, tmp_path, capsys):
+    """判据 4 分支(review-1980-r2 P1-3):覆盖源纪元变、只有组级
+    confidence 动 → 剥字段后相等 → 退 0,判据 4 行 N/N 含该键、
+    判据 2 行不含。"""
+    base = tmp_path / "base.json"
+    keysets = {"s1": {f"k{i}.example" for i in range(5)}}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 1},
+        keysets=keysets, replay=_replay_j4) == 0
+    rc = key_replay.main(
+        ["--compare", str(base), "--allow-epoch-change"],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 2},
+        keysets=keysets,
+        replay=lambda k, *, asof=None, enforce_key_types=False:
+            _payload_j4(k, asof=asof, confidence=7))
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "attributed=0 judged=11" in out
+    assert "2. byte-identical (same coverage, epochs stable): 0/0" in out
+    assert "4. stripped byte-identical (same coverage, epochs moved): 11/11" \
+        in out
+
+
+def test_judge4_verdict_move_still_red(key_replay, tmp_path, capsys):
+    """判据 4 分支:覆盖源纪元变、details 的 verdict(证据字段,不剥)
+    动 → 剥字段后仍不等 → 退 1 点名。"""
+    base = tmp_path / "base.json"
+    keysets = {"s1": {f"k{i}.example" for i in range(5)}}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 1},
+        keysets=keysets, replay=_replay_j4) == 0
+    rc = key_replay.main(
+        ["--compare", str(base), "--allow-epoch-change"],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 2},
+        keysets=keysets,
+        replay=lambda k, *, asof=None, enforce_key_types=False:
+            _payload_j4(k, asof=asof,
+                        verdict="benign" if k == "k0.example"
+                        else "malicious"))
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "4. stripped byte-identical (same coverage, epochs moved): " \
+        "10/11" in out
+    assert "k0.example" in out
+
+
+def test_judge4_requires_intersecting_epoch_change(key_replay, tmp_path,
+                                                   capsys):
+    """判据 4 分支钉住「相交」(review-1980-r2 P1-3):覆盖源 sa 纪元没变、
+    另一个源 sb 纪元变 → 与覆盖集合不相交 → 落判据 2 逐字节(值同 →
+    退 0),不落判据 4(判据 4 行 0/0)。若实现错写成「任一源换纪元」,
+    判据 4 分母会变 11。"""
+    base = tmp_path / "base.json"
+    keysets = {"s1": {f"k{i}.example" for i in range(5)}}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 1, "sb": 1},
+        keysets=keysets, replay=_replay_j4) == 0
+    rc = key_replay.main(
+        ["--compare", str(base), "--allow-epoch-change"],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 1, "sb": 2},
+        keysets=keysets, replay=_replay_j4)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "2. byte-identical (same coverage, epochs stable): 11/11" in out
+    assert "4. stripped byte-identical (same coverage, epochs moved): 0/0" \
+        in out

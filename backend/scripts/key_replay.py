@@ -1,7 +1,8 @@
 """Key-side same-data replay gate for #1059 (same-publisher dedup).
 
 Snapshot/compare shape follows bench_lookup.py (exit 0 all pass, 1 diff
-or data drift), but walks non-IP keys instead of IPs:
+or data drift, 2 attribution / sample-turnover dominant or argument
+error), but walks non-IP keys instead of IPs:
 
 - read-only: never load_db(); key rows come straight from the per-source
   key stores via ipdb._strkeys (ptr + epoch dirs), the data directory is
@@ -15,7 +16,8 @@ or data drift), but walks non-IP keys instead of IPs:
 Compare judges (2 and 4 must pass; 1 gates epochs; 3 informational;
 one printed line each) — all judged per COMMON key only (#1971), and
 common keys are classified by their EVIDENCE-COVERAGE sets before judging
-(owner ruling 2026-12-25, a refinement of the 2026-12-24 ruling; source:
+(supervisor delegated ruling 2026-12-25, owner may veto; a refinement
+of the 2026-12-24 ruling; source:
 review-1980 P1-1 + the FACE B readout where 201 common keys lost their
 smet_nrd attribute evidence to a day-file rollover):
   1. epochs equal (--allow-epoch-change, #1866 phase a: migration mode lets
@@ -37,13 +39,20 @@ smet_nrd attribute evidence to a day-file rollover):
   Coverage set of a result = classifications[*].details[*].source
   ∪ attributes[*].source (attribute sources count as coverage — otherwise
   a lost domain_reg_date attribute is not attributable). Common keys whose
-  coverage sets DIFFER (a source stopped or started covering the key) are
-  NOT judged: they are attributed per source (`<src>: -N keys lost
-  coverage` / `+N keys gained coverage`) with an `attributed=<a>
-  judged=<j>` summary. Attribution is not a blanket pass: if attributed
-  keys are the MAJORITY of common keys, the compare prints
-  ATTRIBUTION-DOMINANT and exits 2 — such a face is not suitable for
-  reader-equivalence validation at all.
+  coverage sets DIFFER are NOT judged but attributed per source
+  (`<src>: -N keys lost coverage` / `+N keys gained coverage`, summary
+  `attributed=<a> judged=<j>`) ONLY when the data actually moved
+  (review-1980-r2 P1-1): a lost-coverage source must have changed epoch
+  AND the key must be gone from that source's current key store; a
+  gained-coverage source must have changed epoch. Otherwise the reader
+  dropped (or cannot read) evidence while the data is unchanged — the
+  key is judged normally (judges 2 / 4, red). Attribution is not a
+  blanket pass: if attributed keys are the MAJORITY of common keys, the
+  compare prints ATTRIBUTION-DOMINANT and exits 2; likewise if
+  snapshot-only keys are the MAJORITY of the snapshot sample
+  (SAMPLE-TURNOVER-DOMINANT, review-1980-r2 P1-2) — either way such a
+  face is not suitable for reader-equivalence validation at all. Red
+  keys win: any judge 2 / 4 failure exits 1 even when either dominates.
 
 Verdict (#1971, owner ruling 2026-12-24, refined 2026-12-25): judges 2
 and 4 are the failing comparisons, run ONLY over common keys (snapshot
@@ -183,7 +192,9 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
     ap.add_argument("--allow-epoch-change", action="store_true",
                     help="migration mode: let key-store epoch differences "
                          "through and still replay (#1866 phase a; only for "
-                         "the one-shot storage-format migration)")
+                         "the one-shot storage-format migration). Exit codes: "
+                         "0 pass, 1 diff or data drift, 2 attribution or "
+                         "sample-turnover dominant (or argument error)")
     args = ap.parse_args(argv)
 
     # Keyword-only seams (default None = production behavior; #557: tests
@@ -297,6 +308,16 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         common = [k for k in keys if k not in set(only_a)]
         print(f"common keys judged: {len(common)} "
               f"(snapshot-only skipped: {len(only_a)})")
+        # 样本更替护栏(review-1980-r2 P1-2,主会话点头 2026-12-25):
+        # 快照样本大部分已成 only_A(回滚负例:E-1 演练实测旧代码读
+        # format-2 键库仅千余键)时共同键太少,判力撑不起读者等价
+        # 验证 → 打一行并退 2。E-1 面 only_A=18196/211932(≈8.6%)
+        # 不触发。
+        turnover = len(only_a) * 2 > len(keys)
+        if turnover:
+            print("SAMPLE-TURNOVER-DOMINANT: snapshot-only keys are the "
+                  "majority of the snapshot sample — this face is not "
+                  "suitable for reader-equivalence validation")
         # 快照当时的配对键照收(review-1980 P2-3):判据 3 的 expected
         # 分母用 pair_snapshot ∪ pair_now(键集差放行后某键快照时配对、
         # 现在不再配对,只看现状 pair 会少算)。旧快照无 "pair" 项时退回
@@ -350,12 +371,14 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
             return orjson.dumps(_strip(live[k]))
 
         # 覆盖源三分类(主会话代裁 2026-12-25,Q4 口径的精确化;
-        # 出处 review-1980 P1-1 + FACE B 读数 201 条 smet_nrd 丢覆盖):
+        # 出处 review-1980 P1-1 + FACE B 读数 201 条 smet_nrd 丢覆盖;
+        # 归因前提收紧见 review-1980-r2 P1-1):
         #   S_snap == S_now 且无覆盖源纪元变化 → 判据 2 逐字节;
         #   S_snap == S_now 但有覆盖源纪元变化 → 判据 4 剥可动字段;
-        #   S_snap != S_now(某源不再/新覆盖)→ 按源归因,不判——
-        #   快照与现载两侧数据时间不同,该键的证据面本身换了,逐字节比
-        #   必假红;归因不是万能放行:归因占共同键 >50% 时退 2。
+        #   S_snap != S_now 且数据真动过(丢覆盖源换纪元且键已离开其
+        #   现键库 / 新覆盖源换纪元)→ 按源归因,不判——快照与现载
+        #   两侧数据时间不同,该键的证据面本身换了,逐字节比必假红;
+        #   归因不是万能放行:归因占共同键 >50% 时退 2。
         lost_by: dict[str, int] = {}
         gained_by: dict[str, int] = {}
         attributed = 0
@@ -365,12 +388,23 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
             s_snap = _coverage(base["results"][k])
             s_now = _coverage(live[k])
             if s_snap != s_now:
-                attributed += 1
-                for src in s_snap - s_now:
-                    lost_by[src] = lost_by.get(src, 0) + 1
-                for src in s_now - s_snap:
-                    gained_by[src] = gained_by.get(src, 0) + 1
-            elif s_now & changed_epoch_sources:
+                # 归因前提(review-1980-r2 P1-1):覆盖集合不同还要数据
+                # 真的动过才算归因——丢覆盖的源必须换过纪元、且该键已
+                # 不在它的现键库;新覆盖的源必须换过纪元。否则是读者
+                # (或配置)丢了证据,照判(判据 2/4,必红)。
+                lost = {src for src in s_snap - s_now
+                        if src in changed_epoch_sources
+                        and k not in now_keysets.get(src, ())}
+                gained = {src for src in s_now - s_snap
+                          if src in changed_epoch_sources}
+                if lost or gained:
+                    attributed += 1
+                    for src in lost:
+                        lost_by[src] = lost_by.get(src, 0) + 1
+                    for src in gained:
+                        gained_by[src] = gained_by.get(src, 0) + 1
+                    continue
+            if s_now & changed_epoch_sources:
                 judged_stripped.append(k)
             else:
                 judged_raw.append(k)
@@ -423,9 +457,13 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
               + (f" first bad: {bad4[:5]}" if bad4 else ""))
         print(f"(replay wall {elapsed:.1f}s, {len(common)} keys, "
               f"epoch_change={'allowed' if args.allow_epoch_change else 'no'})")
-        if dominant:
+        # 退码优先级(review-1980-r2 P2-2):红键(读者差异)先报,退 1;
+        # 归因 / 样本更替占多数(面不合适)退 2 在后。
+        if not ok:
+            return 1
+        if dominant or turnover:
             return 2
-        return 0 if ok else 1
+        return 0
 
     ap.error("one of --snapshot / --compare is required")
     return 2
