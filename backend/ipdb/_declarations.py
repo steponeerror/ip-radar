@@ -1407,25 +1407,30 @@ def _validate_csv_opts(opts: dict, lines: dict, err,
 class _IpListParsePlan(_NamedTuple):
     """_compile_ip_list_parse 的返回形状(#1859 票 A):token_of_line
     = 一行取一个词(五步规则),parse_raw = 下载期整段解析,
-    harvest_keys = 建库期流式收割键行(仅带键名单编译)。"""
+    harvest_keys = 建库期流式收割键行(仅带键名单编译)。
+    #1925 起不带键的名单也返回计划(parse_raw 末尾带下载期守卫),
+    本函数不再返回 None。"""
     token_of_line: object
     parse_raw: object
     harvest_keys: object
 
 
 def _compile_ip_list_parse(opts: dict | None,
-                           key_type: str | None = None):
-    """按 ip_list 选项生成解析件;不设选项且不带键时返回 None =
-    沿用 IpListSource.parse_raw 缺省(逐字相同)。
+                           key_type: str | None = None,
+                           guard: bool = True):
+    """按 ip_list 选项生成解析件。#1925 起不带键的名单也编译:取词
+    与 IpListSource.parse_raw 基类缺省逐字相同,末尾多一道下载期守卫
+    (_reject_non_ip_tokens)——取出的词必须全部是 IP 或网段,否则整份
+    不落盘、旧文件一字不动、下载任务失败。guard 参数只给测试用
+    (T3 守卫开 / 关对拍要修前行为;缺省 True = 生产行为)。
 
     带键名单(#1859 票 A:key_type 非 None)时三个闭包共享同一份
     token_of_line——download 把取出的原词逐行落盘(IpListSource 契约
     不变),harvest_keys 读回同一份文件再归一,样例对拍(
     _sample_errors)用同一把尺,三处规则只写一份。键名单的 parse_raw
     保留 csv 那条现成规则的名单版:一个词都归一不了 = 错误页,抛
-    RuntimeError,旧文件一字不动。"""
-    if not opts and key_type is None:
-        return None
+    RuntimeError,旧文件一字不动;#1925 守卫不加在带键名单上(键归一
+    已有自己的零键拒落盘)。"""
     prefix = (opts or {}).get("prefix")
     split_on = (opts or {}).get("split_on")
     column = (opts or {}).get("column", 0)
@@ -1461,6 +1466,11 @@ def _compile_ip_list_parse(opts: dict | None,
             if normalize is not None and normalize(tok) is not None:
                 kept += 1
             out.append(tok)
+        if key_type is None and guard:
+            # #1925 下载期守卫:200-OK 的报错页 / 半好半坏页不再顶掉好
+            # 文件。抛错发生在基类 download 落盘之前(atomic_write_bytes
+            # 之前),旧数据文件一个字节不动。
+            _reject_non_ip_tokens(self.name, out)
         if normalize is not None and kept == 0:
             # 与 csv 的「zero rows kept」同一契约搬到名单这一路(#1859
             # 票 A 细节 3):一个词都归一不了 = 错误页,不落盘。
@@ -1470,8 +1480,8 @@ def _compile_ip_list_parse(opts: dict | None,
         return out
 
     if key_type is None:
-        # 不带键:行为与改前逐字相同(旧 parse_raw 逐字等价);
-        # token_of_line / harvest_keys 对 IP 名单无意义。
+        # 不带键:取词逐字相同,末尾多守卫;token_of_line / harvest_keys
+        # 对 IP 名单无意义。
         return _IpListParsePlan(token_of_line, parse_raw, None)
 
     normalize = _KEY_NORMALIZERS[key_type]
@@ -1909,9 +1919,10 @@ def _compile(doc: dict, declared_in: str, path):
         attrs["get_insert_data"] = get_insert_data
     if doc["parser"] == "ip_list":
         kt = doc.get("key_types") or []
+        # #1925:ip_list 一律编译(parse_raw 末尾带下载期守卫;带键名单
+        # 的守卫不在这条路上),不再回落基类缺省。
         plan = _compile_ip_list_parse(doc.get("ip_list"), kt[0] if kt else None)
-        if plan is not None:
-            attrs["parse_raw"] = plan.parse_raw
+        attrs["parse_raw"] = plan.parse_raw
         if kt:
             # 带键名单(#1859 票 A):整份文件都是键,IP 库恒空 ——
             # member_networks 覆写成空迭代(IP 腿 rebuild 零记录提交,
@@ -2296,6 +2307,33 @@ def _parseable_ip(s: str) -> bool:
         return True
     except (ValueError, _ipa.AddressValueError, _ipa.NetmaskValueError):
         return False
+
+
+def _list_line_is_ip(tok: str) -> bool:
+    """#1925 下载期守卫的谓词,与 IpListSource.member_networks 同一把
+    尺:先 strip,再按读循环的次序剥行内 ; 和 #,然后 _parseable_ip。
+    守卫放行的每一行重建都收;重建会丢的每一行守卫都拒(59 条边角
+    输入逐条等价,T4 钉着;读循环漂移时 T4 红)。"""
+    t = tok.strip()
+    for sep in (";", "#"):
+        if sep in t:
+            t = t.split(sep, 1)[0].strip()
+    return bool(t) and _parseable_ip(t)
+
+
+def _reject_non_ip_tokens(name: str, tokens: list) -> None:
+    """#1925 下载期守卫:有一个词认不出就整份不落盘(R2,零阈值——
+    半好半坏页里的「好 IP」来自不可信响应,收就是多算)。旧文件由
+    基类 download 的失败契约保住:抛错发生在写盘之前。失败留痕走
+    WARNING 日志与 rebuild-log 的 download_failed 行,只留前几个坏词的
+    截断 repr(每个最多 48 字符),不存整份响应体。"""
+    bad = [t for t in tokens if not _list_line_is_ip(t)]
+    if bad:
+        first = ", ".join(repr(b[:48]) for b in bad[:3])
+        raise RuntimeError(
+            f"{name}: {len(bad)} of {len(tokens)} lines are not IP/CIDR "
+            f"(first: {first}); likely an error page, existing data file "
+            "kept")
 
 
 def _sample_errors(doc: dict, path, cls) -> list[str]:

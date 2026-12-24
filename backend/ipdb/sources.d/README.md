@@ -35,12 +35,13 @@ cps_collected_iocs / ustc_blackip / gorkemgun_sgb_blocklist;逐字节一致
 |---|---|
 | nerd_medconf | 注释头的上游生成时间打一行 INFO 日志;数据面和零选项声明逐字节相同 |
 
-**等词汇加一项(4)**(#1925 登记了其中「下载期守卫」一张的独立工单)
+**等词汇加一项(4)**(#1925 已把「下载期守卫」做成声明式 ip_list 源
+的缺省行为,danmeuk_tor 因此可迁;迁不迁归 #1858 日期票复查)
 
 | 源 | 缺的词汇 |
 |---|---|
 | myip_ms | 取出的词必须是单个 IP(现在是 `prefix` 加 `ip_address` 核对) |
-| danmeuk_tor | 下载期内容守卫(取出的词必须是 IP 或网段,否则不落盘;#1925) |
+| danmeuk_tor | 下载期内容守卫已由 #1925 做成声明式源缺省;迁移归 #1858 |
 | sw_scanners | 列数不够就丢行(现在是 `len(row) < 2` 丢) |
 | nordvpn | 去重 |
 
@@ -147,7 +148,8 @@ parser: ip_list                  # ip_list|csv
 # classification_type / verdict 不许写)
 ip_list:                         # 可选解析选项(逐行顺序固定:先跳
   strip_inline_comment: ["#"]    # skip_lines 行 → strip → 前缀 → 切列
-                                 # → 剥行内注释;不设则沿用基类缺省):
+                                 # → 剥行内注释;不设则取词规则与基类缺省
+                                 # 逐字相同,另带下载期 IP/网段守卫 #1925):
 #   skip_lines: 1                # 先跳过开头这么多行
 #   prefix: "deny from "         # 行不以它开头就跳过
 #   split_on: ","                # 与 column 配对
@@ -229,8 +231,12 @@ sample:
 5. `strip_inline_comment`(可选,非空字符串列表):命中任一符号就剥掉
    其后内容再 strip;剩余非空才收。
 
-不设任何 `ip_list` 选项时沿用 `IpListSource.parse_raw` 基类缺省
-(不含步骤 5 的剥行内注释)。
+不设任何 `ip_list` 选项时,取词规则与 `IpListSource.parse_raw` 基类缺省
+逐字相同(基类缺省不含步骤 5 的剥行内注释)。另有一道下载期守卫
+(#1925):取出的词必须全部是 IP 或网段(判法与重建读循环同一把尺,
+先剥行内 `;` 和 `#` 再判),有一个认不出就整份不落盘、旧文件一字
+不动、下载任务失败;声明样例里出现认不出的词,`--validate` 直接报
+错——先用五个选项把表头和行内标签处理掉再提交。
 
 ## csv 选项(`csv:` 段,#1813 词汇 v2)
 

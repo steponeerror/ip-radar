@@ -7,6 +7,7 @@ import os
 import shutil
 import struct
 import tracemalloc
+from pathlib import Path
 from datetime import datetime, timezone
 
 import pytest
@@ -696,6 +697,100 @@ def test_case36_count_stale_self_heals_next_round(tmp_path):
     store.apply_round("s", T2, [{"k": _k(1), "e": _ev(1)}])    # 内容没变的一轮
     code, _lines = verify(root)
     assert code == 0
+
+
+def _rehearsal_check_envs(data_dir):
+    """跑 scripts/backup_rehearsal.py 的 check_envs(月轮 rehearsal 同口径;
+    #1930 证红/证绿都走这条真断言,不重写一个假的对账)。"""
+    import sys
+    script_dir = Path(store_mod.__file__).resolve().parents[3] / "scripts"
+    sys_path = list(sys.path)
+    sys.path.insert(0, str(script_dir))
+    try:
+        import backup_rehearsal as br
+    finally:
+        sys.path[:] = sys_path
+    return br.check_envs(data_dir)
+
+
+def test_case38_stale_count_sidecar_selfheals_at_locked_entry(tmp_path, caplog):
+    """#1930:.count 旁证滞后(崩溃窗:提交后、补写旁证前进程被杀)——
+    手工把 .count 改小后月轮 rehearsal 的 check_envs 断言红;下一次
+    apply_round 持锁入口按 stats 实数自愈、rehearsal 绿、恰一行 WARNING
+    (带 prev/actual)。断言不放宽,红→绿全走真 rehearsal 口径。"""
+    import logging
+    # rehearsal 认留档族是双判据:base 名 index.lmdb + 目录名 hash-retention
+    root = tmp_path / "hash-retention"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    cp = _lmdb.count_path(index_base(root))
+    real = int(cp.read_text().strip())
+    cp.write_text(str(real - 1))               # 模拟崩溃窗留下的旧旁证
+    _opened, fails = _rehearsal_check_envs(tmp_path)
+    assert any("≠ env entries" in f for f in fails)
+    with caplog.at_level(logging.WARNING, logger="ipdb._hashretention._store"):
+        store.apply_round("s", T2, [{"k": _k(1), "e": _ev(1)}])    # 内容没变的一轮
+    warns = [r for r in caplog.records
+             if r.levelno == logging.WARNING and "reconciled" in r.getMessage()]
+    assert len(warns) == 1
+    assert f"prev={real - 1}, actual={real}" in warns[0].getMessage()
+    assert str(cp) in warns[0].getMessage()          # P2-5(评审 #1938):带路径
+    _opened2, fails2 = _rehearsal_check_envs(tmp_path)
+    assert fails2 == []
+
+
+def test_case39_readonly_paths_do_not_heal_count_sidecar(tmp_path, caplog):
+    """#1930:自愈只在持锁入口(apply_round)发生;只读路径(status / verify /
+    RetentionReader / rehearsal 的 check_envs)发现旁证旧也不写盘——.count
+    保持旧字节,零 WARNING;rehearsal 照旧报红。"""
+    import logging
+    # rehearsal 认留档族是双判据:base 名 index.lmdb + 目录名 hash-retention
+    root = tmp_path / "hash-retention"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    cp = _lmdb.count_path(index_base(root))
+    cp.write_text("999")
+    stale = cp.read_bytes()
+    with caplog.at_level(logging.WARNING, logger="ipdb._hashretention._store"):
+        _opened, fails = _rehearsal_check_envs(tmp_path)   # P2-4(评审 #1938)
+        assert any("≠ env entries" in f for f in fails)    # rehearsal 照旧报红
+        assert status(root)[0] == 1            # 条数对不上照旧报红
+        assert verify(root)[0] == 1
+        with RetentionReader(root) as reader:
+            assert reader.lookup(_k(1)) != []
+    assert cp.read_bytes() == stale
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("mode", [
+    "sidecar-missing", "sidecar-unparseable", "ptr-missing", "epoch-lib-missing",
+])
+def test_case42_reconcile_exits_without_guessing(tmp_path, caplog, mode):
+    """P2-1(评审 #1938):_reconcile_count_sidecar 四种「原样退出不猜」各造
+    一次——apply_round 正常返回、零 WARNING;.count 不被对账猜写(轮末本就
+    按实数重写,可解析旁证之外的状态落在轮末实数上,与 #1031 既有行为一致)。"""
+    import logging
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)}])
+    base = index_base(root)
+    cp = _lmdb.count_path(base)
+    assert cp.read_bytes() == b"1"
+    if mode == "sidecar-missing":
+        cp.unlink()
+    elif mode == "sidecar-unparseable":
+        cp.write_text("garbage", encoding="utf-8")
+    elif mode == "ptr-missing":
+        _lmdb.ptr_path(base).unlink()
+    else:   # epoch-lib-missing:崩溃窗「目录在、库文件或 stats 子库还没落」
+        epoch_no = _lmdb.next_epoch(base)
+        _lmdb.env_dir(base, epoch_no).mkdir(parents=True)
+        _lmdb.ptr_path(base).write_text(str(epoch_no), encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="ipdb._hashretention._store"):
+        store.apply_round("s", T2, [{"k": _k(1), "e": _ev(1)}])    # 内容没变的一轮
+    assert [r for r in caplog.records
+            if "reconciled" in r.getMessage()] == []
+    assert cp.read_bytes() == b"1"    # 轮末实数,对账没猜
 
 
 def test_case37_compaction_mismatch_keeps_ptr(tmp_path):
