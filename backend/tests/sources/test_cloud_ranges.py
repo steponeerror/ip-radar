@@ -718,3 +718,107 @@ def test_rebuild_aborts_when_feed_swapped_mid_harvest(tmp_path):
         s.rebuild()
     assert read_ptr(s._lmdb_base) == old_ptr
     assert count_path(s._lmdb_base).read_text() == old_count
+
+
+# ── #1972:aws/gcp/oracle 合法 JSON 但 schema 漂移 → 逐路零条目判 ──
+
+def test_download_schema_drift_aws_fails_route(tmp_path, http_routes):
+    """#1972(facts-guard-r2 第 2 节):aws 回 200 + 合法 JSON 但键全变
+    (schema 漂移)= 该路失败记账,旧 aws.json 原样保留,其余家照常落地。"""
+    d = tmp_path / _DIR
+    d.mkdir(parents=True)
+    old = d / "aws.json"
+    old.write_bytes(b"PREVIOUS AWS")
+    old_mtime = old.stat().st_mtime_ns
+    _fill(http_routes)
+    http_routes[_AWS_URL] = b'{"totally": ["different", "schema"]}'
+    s = CloudRangesSource(data_dir=tmp_path)
+    s.download()                       # 单家失败不 raise(部分容忍)
+    assert s.last_partial_failure == ["AWS"]
+    assert s.last_partial_errors["AWS"] == (
+        "no entries parsed; likely an error page")
+    assert old.read_bytes() == b"PREVIOUS AWS"      # 旧中间文件不被顶掉
+    assert old.stat().st_mtime_ns == old_mtime      # mtime 不前进(:408 同款)
+    assert (d / "gcp.json").read_bytes() == _OK_RESPONSES[_GCP_URL]
+    assert not list(d.glob("*.dl"))                 # scratch 不留
+
+
+def test_download_schema_drift_gcp_fails_route(tmp_path, http_routes):
+    """#1972:gcp 键全变(ipv4Prefix → 不认识的键)= 该路失败记账。"""
+    (tmp_path / _DIR).mkdir(parents=True)
+    _fill(http_routes)
+    http_routes[_GCP_URL] = b'{"prefixes": [{"someNewKey": "203.0.113.0/24"}]}'
+    s = CloudRangesSource(data_dir=tmp_path)
+    s.download()
+    assert s.last_partial_failure == ["Google"]
+    assert "no entries parsed" in s.last_partial_errors["Google"]
+    assert not (tmp_path / _DIR / "gcp.json").exists()   # 坏响应不落盘
+
+
+def test_download_schema_drift_oracle_fails_route(tmp_path, http_routes):
+    """#1972:oracle 结构漂移(cidrs 空列表,合法 JSON 但 0 条目)= 该路失败记账。"""
+    (tmp_path / _DIR).mkdir(parents=True)
+    old = tmp_path / _DIR / "oracle.json"
+    old.write_bytes(b"PREVIOUS ORACLE")
+    _fill(http_routes)
+    http_routes[_ORACLE_URL] = b'{"regions": [{"cidrs": []}]}'
+    s = CloudRangesSource(data_dir=tmp_path)
+    s.download()
+    assert s.last_partial_failure == ["Oracle Cloud"]
+    assert "no entries parsed" in s.last_partial_errors["Oracle Cloud"]
+    assert old.read_bytes() == b"PREVIOUS ORACLE"   # 旧件保留、坏体不落盘
+
+
+def test_download_schema_drift_azure_fails_route(tmp_path, http_routes):
+    """#1977 回修 review-1977 P1-1:azure 直链回 200 + 合法 JSON 但 AzureCloud
+    条目无 addressPrefixes(schema 漂移)= 该路失败记账,旧 azure.json 原样
+    保留(mtime 不变);azure fetch 侧只有「非空」判,键漂移拦不住。"""
+    d = tmp_path / _DIR
+    d.mkdir(parents=True)
+    old = d / "azure.json"
+    old.write_bytes(b"PREVIOUS AZURE")
+    old_mtime = old.stat().st_mtime_ns
+    _fill(http_routes)
+    http_routes[_AZURE_LINK] = (
+        b'{"values": [{"name": "AzureCloud", "properties": {}}]}')
+    s = CloudRangesSource(data_dir=tmp_path)
+    s.download()                       # 单家失败不 raise(部分容忍)
+    assert s.last_partial_failure == ["Azure"]
+    assert s.last_partial_errors["Azure"] == (
+        "no entries parsed; likely an error page")
+    assert old.read_bytes() == b"PREVIOUS AZURE"    # 旧中间文件不被顶掉
+    assert old.stat().st_mtime_ns == old_mtime      # mtime 不前进
+    assert (d / "gcp.json").read_bytes() == _OK_RESPONSES[_GCP_URL]
+    assert not list(d.glob("*.dl"))                 # scratch 不留
+
+
+def test_download_oracle_parse_exception_counts_route(tmp_path, http_routes):
+    """#1977 回修 review-1977 P2-2:parse 挪进 download 的 try 体内后,
+    合法 JSON 但结构不对(`regions` 变字符串,parse 抛 AttributeError)
+    在 download 期就被 except 接住 = 该路失败记账 + 保旧,不再先落盘、
+    重建时炸整源八路 —— 钉住这条新可达路径。"""
+    d = tmp_path / _DIR
+    d.mkdir(parents=True)
+    old = d / "oracle.json"
+    old.write_bytes(b"PREVIOUS ORACLE")
+    _fill(http_routes)
+    http_routes[_ORACLE_URL] = b'{"regions": "renamed-to-strings"}'
+    s = CloudRangesSource(data_dir=tmp_path)
+    s.download()
+    assert s.last_partial_failure == ["Oracle Cloud"]
+    assert "no attribute" in s.last_partial_errors["Oracle Cloud"]
+    assert old.read_bytes() == b"PREVIOUS ORACLE"   # 坏响应不落盘、保旧
+    assert (d / "aws.json").read_bytes() == _OK_RESPONSES[_AWS_URL]
+    assert not list(d.glob("*.dl"))
+
+
+def test_download_valid_json_with_entries_lands(tmp_path, http_routes):
+    """#1972 对照:合法 JSON 且有内容 = 照常落盘,零记账(八家全绿)。"""
+    _fill(http_routes)
+    s = CloudRangesSource(data_dir=tmp_path)
+    s.download()
+    assert s.last_partial_failure == []
+    assert s.last_partial_errors == {}
+    for url, name in ((_AWS_URL, "aws.json"), (_GCP_URL, "gcp.json"),
+                      (_ORACLE_URL, "oracle.json")):
+        assert (tmp_path / _DIR / name).read_bytes() == _OK_RESPONSES[url]

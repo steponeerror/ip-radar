@@ -46,6 +46,9 @@ CASES = [
     # entries parsed」这个词不丢(丢了就归 other)。
     (None, "download", "spamhaus_drop: v4 response: no entries parsed; "
      "likely an error page, existing data file kept", "parse", None),
+    # #1977 回修 review-1977 P2-1:malicious_ip 五片全纯注释的新 raise 文案
+    (None, "download", "malicious_ip: no entries parsed; likely an error "
+     "page, existing data file kept", "parse", None),
     (None, "rebuild", "zero records parsed but previous count was 1200", "parse", None),
     ("OSError", "download", "[Errno 28] No space left on device", "disk", None),
     ("MapFullError", "rebuild", "MDB_MAPFULL: Environment mapsize reached", "disk", None),

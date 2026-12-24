@@ -11,6 +11,7 @@ import importlib
 import ipaddress
 import logging
 import os
+import re
 import threading
 import time
 from collections import defaultdict
@@ -2661,6 +2662,131 @@ def stale_source_names() -> list[str]:
 
 def sources_needing_rebuild() -> list[str]:
     return default.sources_needing_rebuild()
+
+
+# ── 孤儿库可见性(只报不删,#1970,#1968 裁决 B)──────────────────
+
+def orphan_store_dirs(data_dir: Path | None = None,
+                      sources: list | None = None) -> list[tuple[str, int]]:
+    """数据目录一层直下没有源认领的库条目清单 [(源文件名, 字节)]。
+
+    条目名 → filename 的逆推用 `_purge_removed_source.
+    _reverse_residue_entry`(#1799 的同一判法,review-1976 P0-1:自写
+    正则把 `known.txt.lmdb.ptr` 判成 base `known.txt.lmdb`,现役源每个
+    指针都成假孤儿):按最长族后缀(`.strkeys.lmdb` / `.v6.lmdb` /
+    `.lmdb`)取最右出现,尾巴只许空或以点开头,返回 filename——
+    纪元目录、`.ptr` / `.rev` / `.count` 等散件全部归并进同一
+    filename。暂存 `.new.<pid>` 形态逆推不出(#1799 口径),不认。
+
+    认领集合(键就是 filename,v6 / strkeys 族已被逆推折回):显式传
+    `sources` 时用各源 filename;缺省走 `_purge_removed_source.
+    guard_filenames()`(注册表 ∪ 仓内源静态解析 ∪ 数据目录 sources.d
+    静态解析,接住实例化失败的源,review-1976 P2-2;`LiveSetEmpty`
+    回落 = 仓内源静态解析 ∪ `registered_filenames()`,review-1976
+    P3-1:LiveSetEmpty 只从数据目录声明那一路抛,仓内源静态解析本来
+    拿得到,整条回落反而会多报实例化失败的仓内源)。缺省路径认领集合
+    为空时拒报(review-1976 P3-2:空集 = 源发现整批出问题,「不在
+    集合里」不再证明「已撤源」,宁拒勿报,与 #1799 清盘同一立场;
+    显式传 sources 的路径不受影响,由调用方负责)。许可停用源
+    (`_LICENSE_DISABLED` = greensnow / ip2proxy)的 filename 从认领
+    集合里排除——它们不会被重建,"will not be rebuilt or cleaned"
+    对它们成立,库也列为无源认领(review-1976 P2-1 口径,所有者
+    #1968 删除清单就是 8 个纪元目录 = 4 族 × v4/v6,含这两族)。
+    撤源残留(#1845 撤出 iptoasn)旧库因此被判孤儿,正是本判定要抓
+    的典型。
+
+    字节数 = 逐文件 apparent size 之和(不含目录项;符号链接不跟;
+    会小于 du 的块计数口径,LMDB 稀疏文件尤其明显——与
+    `_purge_removed_source` 的说法同一口径,review-1976 P3-6)。
+    只读，不删不改任何条目(#1970:所有者亲手按清单删)。缺省路径实测
+    118.6 ms / 生产镜像 1565 项、出孤儿 4 族(2026-12-25,
+    .eval-prod-data 只读计时，含 guard_filenames 静态解析;哲学 6:
+    性能结论带实测数字)。"""
+    if data_dir is None:
+        data_dir = _paths.data_dir()
+    from ._purge_removed_source import (
+        LiveSetEmpty,
+        _reverse_residue_entry,
+        guard_filenames,
+        live_source_filenames,
+        registered_filenames,
+    )
+    if sources is None:
+        try:
+            claimed: set[str] = set(guard_filenames())
+        except LiveSetEmpty:
+            # review-1976 P3-1:只丢数据目录声明那一路,仓内源静态
+            # 解析与注册表都保留(见 docstring)。
+            claimed = set(live_source_filenames(
+                Path(__file__).resolve().parent / "_sources")) \
+                | set(registered_filenames())
+        if not claimed:
+            raise ValueError(
+                "orphan store check: claim set is empty; refusing to "
+                "report (an empty claim set would flag every store as "
+                "orphan) — review-1976 P3-2")
+        sources = default.sources()
+    else:
+        claimed = {fn for s in sources
+                   if (fn := getattr(s, "filename", None))}
+    lic_disabled = {s.filename for s in sources
+                    if getattr(s, "name", None) in _LICENSE_DISABLED
+                    and getattr(s, "filename", None)}
+    claimed -= lic_disabled
+    # 同一 filename 的多条目(纪元目录 + 散件)并成一条,字节数合并:
+    # 报告按「库族」计,不把一个旧源的各碎片数成几个孤儿。
+    sizes: dict[str, int] = {}
+    try:
+        entries = sorted(os.scandir(data_dir), key=lambda e: e.name)
+    except OSError:
+        return []
+    for e in entries:
+        base = _reverse_residue_entry(e.name)
+        if base is None or base in claimed:
+            continue
+        size = 0
+        try:
+            if e.is_dir(follow_symlinks=False):
+                for dirpath, _dirs, files in os.walk(e.path):
+                    for fn2 in files:
+                        p = os.path.join(dirpath, fn2)
+                        if not os.path.islink(p):
+                            size += os.lstat(p).st_size
+            elif e.is_file(follow_symlinks=False):
+                size = e.stat(follow_symlinks=False).st_size
+        except OSError:
+            pass
+        sizes[base] = sizes.get(base, 0) + size
+    return sorted(sizes.items())
+
+
+def warn_orphan_stores(data_dir: Path | None = None,
+                       sources: list | None = None) -> None:
+    """孤儿库一行 WARNING(只报不删;#1970,#1968 裁决 B 的代码部分)。
+
+    无孤儿时静默(空目录/全部认领不发声)。超 10 个列前 10 个
+    文件名 + `+K more`,一行讲完,不做多行狂轰。整个检查套在
+    try/except Exception 里记一行 warning 不阻塞启动(review-1976
+    P3-1,照 `_log_eval_dir_startup` 的契约:`lifespan` 里 `_startup`
+    不在 try 内,这里不能往外抛)。"""
+    try:
+        found = orphan_store_dirs(data_dir, sources)
+        if not found:
+            return
+        names = [n for n, _ in found]
+        total = sum(b for _, b in found)
+        shown = names[:10]
+        listing = ", ".join(shown)
+        more = len(names) - len(shown)
+        if more:
+            listing += f", +{more} more"
+        logger.warning(
+            "orphan stores: %d stores (~%d MiB) have no source that will "
+            "rebuild them (removed source or license-disabled) and will "
+            "not be rebuilt or cleaned: %s",
+            len(names), total // (1024 * 1024), listing)
+    except Exception as e:   # noqa: BLE001 - 提示性检查绝不挡启动
+        logger.warning("orphan store check skipped: %r", e)
 
 
 def enabled_offline_sources() -> list:

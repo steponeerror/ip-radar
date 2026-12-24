@@ -9,7 +9,7 @@ cps_collected_iocs / ustc_blackip / gorkemgun_sgb_blocklist;逐字节一致
 下文「存量源留代码名册」)。批 2 起再迁 4 个带
 解析选项的源:az0_vpn_ip / hookzof / thespeedx 用 `ip_list` 选项 +
 `evidence`,ipsum 用 `csv` 的 `min` 门槛(逐字节一致对拍同工单);公开源以后也用声明
-文件,放这里走 PR;运行期加减在数据目录 `sources.d/`,见下文
+文件,放这里走 PR(本目录只收 `.yaml` 后缀;`.yml` 只对数据目录开放,仓内放 `.yml` 会被要求改名,`README.md` 这类说明文件不算声明、不参与扫描);运行期加减在数据目录 `sources.d/`,见下文
 「运行期:重新扫描与移除(#1797)」。本目录任一文件校验失败 =
 启动即炸(与元数据契约违规同级)。
 

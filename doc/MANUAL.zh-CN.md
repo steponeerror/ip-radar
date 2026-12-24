@@ -261,7 +261,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 **两个目录,两种身份。**仓内 `backend/ipdb/sources.d/` 放公开源、走 PR,任一文件校验失败 = 启动即炸;数据目录 `sources.d/` 放部署者自己的源,单个文件出错只记错、不拦启动(数据目录里 `.py` 源这类跨文件约束不过除外;YAML 声明的发布者声明、转载关系写错,自 #1842 / #1846 起按文件记错、跳过这一份),而且是私源(匿名查不到、要点名的 key 才能用)。数据目录在哪:容器里是数据卷 `ipradar-data` 里的 `/app/data/sources.d/`(`Dockerfile` 设了 `IP_RADAR_DATA_DIR=/app/data`;目录不会自己长出来,要自己建,并保证容器用户 uid 10001 能写这个目录,否则来源页的「移除」搬不动文件;只有 docker 的机器上,建目录与放文件的命令见下面「五步加一个源」第①步);不走 docker 的开发机是 `backend/data/sources.d/`。数据目录是叠加,不替换仓内源;现有源自带的 Python 源不会迁成 YAML。
 
-**五步加一个源。**①写一份 YAML(一源一文件)放进数据目录 `sources.d/`;②(推荐)自检 `docker compose exec ipradar python -m ipdb._declarations --validate`,每个文件一行 `OK` 或 `ERR <路径>:<行号>: <原因>`,有 `ERR` 退出码 1;③来源页点「重新扫描」,结果面板里那个文件是「新增」就进名单了;④数据目录源是私源:要让某把 key 查到,去管理台 API Keys 先关掉那把 key 的「全部源」开关,才会出现逐源勾选框,再勾上这个源(匿名查不到)。注意关掉后这把 key 的源清单是写死的,以后新加的源要再勾一次;⑤之后和别的源一样,等下载重建,走「评 → 调」。带键声明(顶层 `key_types`)只有**要把源提进仓时**才多一步(自用的私源可以不跑):建库后跑 `docker compose exec ipradar python -m ipdb._eval --keyed-overlap /app/data/<数据文件>` 看域名 / URL / 文件哈希的重合读数(键级重合探针)(只报数,由人判;探针对照闸没过退 2),读数附 PR。想放进仓里给所有人用:同一份文件放进仓内 `sources.d/` 走 PR,过源准入那套(许可证据、新鲜度门、签核)。只有 docker 的机器上,第①步的两条命令(在 compose 项目目录,即放 docker-compose.yml 的目录执行;实测 abc5ef3a,#1837):
+**五步加一个源。**①写一份 YAML(一源一文件)放进数据目录 `sources.d/`——文件必须用 `.yaml` 或 `.yml` 后缀(两种都认,大小写不敏感);其它后缀的文件扫描时跳过并打一行 WARN;②(推荐)自检 `docker compose exec ipradar python -m ipdb._declarations --validate`,每个文件一行 `OK` 或 `ERR <路径>:<行号>: <原因>`,有 `ERR` 退出码 1;③来源页点「重新扫描」,结果面板里那个文件是「新增」就进名单了;④数据目录源是私源:要让某把 key 查到,去管理台 API Keys 先关掉那把 key 的「全部源」开关,才会出现逐源勾选框,再勾上这个源(匿名查不到)。注意关掉后这把 key 的源清单是写死的,以后新加的源要再勾一次;⑤之后和别的源一样,等下载重建,走「评 → 调」。带键声明(顶层 `key_types`)只有**要把源提进仓时**才多一步(自用的私源可以不跑):建库后跑 `docker compose exec ipradar python -m ipdb._eval --keyed-overlap /app/data/<数据文件>` 看域名 / URL / 文件哈希的重合读数(键级重合探针)(只报数,由人判;探针对照闸没过退 2),读数附 PR。想放进仓里给所有人用:同一份文件放进仓内 `sources.d/` 走 PR(仓内只收 `.yaml`,`.yml` 请先改名),过源准入那套(许可证据、新鲜度门、签核)。只有 docker 的机器上,第①步的两条命令(在 compose 项目目录,即放 docker-compose.yml 的目录执行;实测 abc5ef3a,#1837):
 
     docker compose exec ipradar mkdir -p /app/data/sources.d
     docker compose cp /宿主机上的路径/你的源.yaml ipradar:/app/data/sources.d/你的源.yaml
@@ -664,7 +664,7 @@ git pull && docker compose up -d --build
 
 ### 备份与恢复
 
-全部状态在一个命名卷里(`ipradar-data` → `/app/data`):逐源原始下载、LMDB epoch 目录(每次重建生成的新版本目录)及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件、SQLite 双件 `auth.db`/`alerts.db`。卷里还有哈希留档目录 `hash-retention/`(索引库 `index.lmdb` 族、`raw/` 原始证据文件、`index.lmdb.meta`/`sources.json` 旁证)。重建从不原地写——新 epoch 落地,指针原子翻转。
+全部状态在一个命名卷里(`ipradar-data` → `/app/data`):逐源原始下载、LMDB epoch 目录(每次重建生成的新版本目录)及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件、SQLite 双件 `auth.db`/`alerts.db`。卷里还有哈希留档目录 `hash-retention/`(索引库 `index.lmdb` 族、`raw/` 原始证据文件、`index.lmdb.meta`/`sources.json` 旁证)。重建从不原地写——新 epoch 落地,指针原子翻转。启动时后端会对数据目录一层直下的条目(纪元目录及其 `.ptr/.count/.cov/.disjoint/.rev/.plens` 伴随文件)对一遍活源保护集合,没有源认领的打一行 WARNING(只报不删,`orphan stores: …`;典型是撤源后留下的旧库,许可停用源(greensnow / ip2proxy)的库也列为无源认领——它们不会被重建,是否删除由你亲手决定)——这是提示旧证据还在,不是错误。
 
 开发机另有一份月频自动同步的生产卷镜像(月轮推送),已声明为「唯一的自动异地副本」(范围 = LMDB 源数据),恢复路有演练脚本(`scripts/backup_rehearsal.py`)验证——留档目录随卷走、随月轮镜像同步,演练脚本把它当一族核对(排除出随机抽样)——见 `deploy/ops-cron.md`「备份 = 月轮镜像同步」一节。
 
