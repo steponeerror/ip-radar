@@ -513,6 +513,20 @@ def _restore_derivable(ev, tail: bytes, key: bytes,
     return ev
 
 
+def _dumps_compact(obj: Any) -> bytes:
+    """orjson.dumps 之后拷一份等长的 bytes(#1981)。
+
+    orjson 3.11.9 返回的 bytes 背后挂着一块缓冲,对象活着它就占着:66 字节的
+    载荷在堆里占 1,072 字节,输出越长挂得越多(量到的保留量约为 JSON 长度的
+    8 倍)。写库循环每族攒 BATCH_SIZE = 10 万行才 flush,一批就是 107 MB——
+    rir_org 全路径 K3′ 508.7 里写库段涨的 220 MB 主要是它,所有字典化源都在
+    付。拷一份等长的:每行多 9 字节、多 0.13 微秒,库字节不变。原因没有查
+    到底(orjson 是编译扩展,仓里没有源码);升级 orjson 之后这条要重新量,
+    钉子 = tests/core/test_lmdb_write_bytes_copy.py。读数与量法见 docs 仓
+    reports/2026-12-24-batch-1978/design-1981.md §1.1。"""
+    return bytes(bytearray(orjson.dumps(obj)))
+
+
 def _strip_derivable(ev: dict, net, derivable: tuple) -> tuple[bytes, bytes, bytes]:
     """写库侧剥可推导字段(#1866 PR-3 I-P3,R6;还原规则见
     _restore_derivable,编码见 ROW_* 常量组注释)。返回 (载荷字节, 尾部,
@@ -532,7 +546,7 @@ def _strip_derivable(ev: dict, net, derivable: tuple) -> tuple[bytes, bytes, byt
     derivable 为空时调用方根本不该进这里(rebuild 循环短路),进
     了按回落处理(恒等返回)。
     """
-    full = orjson.dumps(ev)
+    full = _dumps_compact(ev)
     if not derivable:
         return full, b"", full
     # A 家族存盘形状 = [dict]:剥元素 dict,外层形状原样;非 dict 形
@@ -567,9 +581,9 @@ def _strip_derivable(ev: dict, net, derivable: tuple) -> tuple[bytes, bytes, byt
             # IPv6 compressed 最长 45 字符(RFC 5952)。
             chunks += bytes([len(b)]) + b
     tail = (struct.pack(">H", mask) + chunks) if mask else b""
-    stripped = orjson.dumps(d)
+    stripped = _dumps_compact(d)
     if wrapped:
-        stripped = orjson.dumps([d])
+        stripped = _dumps_compact([d])
     return stripped, tail, full
 
 
@@ -2559,7 +2573,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
             payload, tail, full = _strip_derivable(evidence, net,
                                                    derivable_fields)
         else:
-            payload = orjson.dumps(evidence)
+            payload = _dumps_compact(evidence)
         lane.add(net, payload, tail, full)
         if len(lane.batch) >= BATCH_SIZE:
             lane.maybe_abort()
@@ -2821,7 +2835,7 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
             payload, tail, full = _strip_derivable(evidence, net,
                                                    lane.derivable_fields)
         else:
-            payload = orjson.dumps(evidence)
+            payload = _dumps_compact(evidence)
         lane.add(net, payload, tail, full)
         # 哪个 lane 的批满了就在哪个 lane 的 flush 边界判停顿/提交。
         if len(lane.batch) >= BATCH_SIZE:
