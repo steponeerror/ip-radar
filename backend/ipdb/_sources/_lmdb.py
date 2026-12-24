@@ -513,7 +513,7 @@ def _restore_derivable(ev, tail: bytes, key: bytes,
     return ev
 
 
-def _dumps_compact(obj: Any) -> bytes:
+def _dumps_copied(obj: Any) -> bytes:
     """orjson.dumps 之后拷一份等长的 bytes(#1981)。
 
     orjson 3.11.9 返回的 bytes 背后挂着一块缓冲,对象活着它就占着:66 字节的
@@ -546,7 +546,7 @@ def _strip_derivable(ev: dict, net, derivable: tuple) -> tuple[bytes, bytes, byt
     derivable 为空时调用方根本不该进这里(rebuild 循环短路),进
     了按回落处理(恒等返回)。
     """
-    full = _dumps_compact(ev)
+    full = _dumps_copied(ev)
     if not derivable:
         return full, b"", full
     # A 家族存盘形状 = [dict]:剥元素 dict,外层形状原样;非 dict 形
@@ -581,9 +581,9 @@ def _strip_derivable(ev: dict, net, derivable: tuple) -> tuple[bytes, bytes, byt
             # IPv6 compressed 最长 45 字符(RFC 5952)。
             chunks += bytes([len(b)]) + b
     tail = (struct.pack(">H", mask) + chunks) if mask else b""
-    stripped = _dumps_compact(d)
+    stripped = _dumps_copied(d)
     if wrapped:
-        stripped = _dumps_compact([d])
+        stripped = _dumps_copied([d])
     return stripped, tail, full
 
 
@@ -2573,7 +2573,7 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
             payload, tail, full = _strip_derivable(evidence, net,
                                                    derivable_fields)
         else:
-            payload = _dumps_compact(evidence)
+            payload = _dumps_copied(evidence)
         lane.add(net, payload, tail, full)
         if len(lane.batch) >= BATCH_SIZE:
             lane.maybe_abort()
@@ -2835,7 +2835,7 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
             payload, tail, full = _strip_derivable(evidence, net,
                                                    lane.derivable_fields)
         else:
-            payload = _dumps_compact(evidence)
+            payload = _dumps_copied(evidence)
         lane.add(net, payload, tail, full)
         # 哪个 lane 的批满了就在哪个 lane 的 flush 边界判停顿/提交。
         if len(lane.batch) >= BATCH_SIZE:

@@ -135,7 +135,11 @@ def test_roster_covers_every_write_path_subclass():
     """每个具体 Source 子类都必须在注册名册里(防新源静默绕过名册)。"""
     from ipdb._registry import sources
     registered = {s.name for s in sources()}
-    missing = sorted(c.name for c in _source_classes() if c.name not in registered)
+    # 全量套件进程里 Source 的子类含测试夹具类(bare_a / keyedsrc / demo 等,
+    # 定义在测试模块里),只认 _sources 包模块里定义的真实源。
+    missing = sorted(c.name for c in _source_classes()
+                     if c.__module__.startswith("ipdb._sources.")
+                     and c.name not in registered)
     assert not missing, f"子类存在但未注册: {missing}"
 
 
