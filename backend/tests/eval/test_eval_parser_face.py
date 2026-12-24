@@ -303,11 +303,14 @@ def test_sampling_compare_source_rows(tmp_path):
     assert row4["missing"] is None
 
     # 键源(#1921 实跑口径:harvest 产出键非网段)→ 键源原因。
+    # 判据 = ip_rows False(review-1932 P2-3:_base 声明键源必须伴随
+    # ip_rows=False;has_keys 不作判据)。
     class _KeyShim(HarvestBase):
         name = "keyish"
         filename = "keyish.txt"
         key_types = ("domain",)
         has_keys = True
+        ip_rows = False
 
         def harvest(self):
             yield from ()      # 键源:harvest 产空(真源同款,malwarebazaar)
@@ -315,6 +318,36 @@ def test_sampling_compare_source_rows(tmp_path):
     (tmp_path / "keyish.txt").write_text("evil.example\n")
     row7 = sc.compare_source(_KeyShim(tmp_path))
     assert row7["status"] == "SKIP(键源(harvest 产出键非 IP 网段),解析器面为空)"
+
+    # review-1932 P2-3 反例钉:has_keys=True 但 ip_rows 缺省(即有 IP
+    # 行的声明)产出为空 → 不得记键源,按 harvest 车道归因。
+    class _KeyShimNoIpRows(HarvestBase):
+        name = "keyishnorows"
+        filename = "keyishnorows.txt"
+        key_types = ("domain",)
+        has_keys = True   # ip_rows 缺省 = 声明有 IP 行(_base 只查
+                          # key_types 非空,不反向强制;review-1932 P2-3)
+
+        def harvest(self):
+            yield from ()
+
+    (tmp_path / "keyishnorows.txt").write_text("x")
+    row8 = sc.compare_source(_KeyShimNoIpRows(tmp_path))
+    assert row8["status"] == ("SKIP(harvest 车道过闸后无网段,"
+                              "解析器面为空)")
+
+    # review-1932 P2-4 钉:覆写了 harvest 仍抛 NotImplementedError
+    # → 不冒认「均未覆写」,退回通用文案。
+    class _AsnJoinOverrideShim(HarvestBase):
+        name = "asnjoinoverride"
+        filename = "asnjoinoverride.txt"
+
+        def harvest(self):
+            raise NotImplementedError("custom")
+
+    (tmp_path / "asnjoinoverride.txt").write_text("x")
+    row9 = sc.compare_source(_AsnJoinOverrideShim(tmp_path))
+    assert row9["status"] == "SKIP(member_networks 抛 NotImplementedError)"
 
     # 未接线 SourceBase 缺省空生成器 → 「未接线 member_networks」。
     from ipdb._sources._base import SourceBase

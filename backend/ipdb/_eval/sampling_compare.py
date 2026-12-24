@@ -69,9 +69,11 @@ def compare_source(source) -> dict:
     T5 采样调用方同款)。量不了记 SKIP 带原因:T2 契约的 OSError
     (原始件缺失/目录源)、ASN join 源 harvest 未覆写抛 NotImplementedError
     (caida_asorg / insightflare_asn_blocklist / vps_providers,见
-    audit-1674-flip §8.4)、车道空 —— 自写 rebuild 用「member_networks
+    audit-1674-flip §8.1)、车道空 —— 自写 rebuild 用「member_networks
     是否仍是 SourceBase 缺省实现」分辨未接线与接线后为空(结构判据同
-    audit §8.4 的 export 摘出口径),harvest 空则记过闸后无网段。
+    audit §8.1 的 export 摘出口径),键源按 `ip_rows = False` 声明判
+    (review-1932 P2-3:has_keys 不作判据,防产出变空被写成结构归因),
+    harvest 空则记过闸后无网段。
     家族判定同 T0 工具口径(review-1715 P2-e):rebuild 定义在基类
     模块 = 基类车道;Source 直系 = harvest;其余为自写 rebuild。
     rface is None(正则面无原始件)的行先判,解析器独有列不给数
@@ -90,12 +92,13 @@ def compare_source(source) -> dict:
     elif isinstance(source, IpListSource):
         row["family"] = "row"
     elif isinstance(source, HarvestSource):
-        # Source 直系二分(review-1715 P2-e):rebuild 仍在基类模块
-        # (ipdb._source_base)= 真 harvest,T3 接线;覆写了 rebuild 的
-        # 13 个自写源(caida_asorg / cn_isp / infra_services /
-        # insightflare_asn_blocklist / ipinfo_lite / spamhaus /
-        # vps_providers 等)归 T4 接线 —— 不分的话 T3 后工具会把
-        # harvest 缺省产出当入库面来量,出假实测。
+        # Source 直系二分(review-1715 P2-e):rebuild 定义仍在基类
+        # 模块(ipdb._source_base)= 真 harvest 家族,走基类车道;
+        # 覆写了 rebuild 的自写源走各自车道,其中经 super().rebuild()
+        # 复用基类实现的(如 infra_services)与基类共用同一条
+        # harvest 车道 —— 不分的话会把 harvest 缺省产出当入库面来量,
+        # 出假实测。「待T3/待T4」占位口径已废止(#1921:T3 #1671 /
+        # T4 #1672 均已合入)。
         if type(source).rebuild.__module__ == "ipdb._source_base":
             row["family"] = "harvest"
         else:
@@ -115,17 +118,26 @@ def compare_source(source) -> dict:
         row["status"] = f"SKIP(OSError: {e})"
         return row
     except NotImplementedError:
-        # ASN join 源(audit-1674-flip §8.4):member_networks 与
+        # ASN join 源(audit-1674-flip §8.1):member_networks 与
         # harvest 均未覆写,无 IP 成员面,经查询期 join 钩子供数。
-        row["status"] = ("SKIP(无 IP 成员面:member_networks/harvest 均"
-                         "未覆写,ASN join 源)")
+        # 结构核对(review-1932 P2-4):只凭异常类型下结论会把覆写了
+        # harvest 仍抛 NotImplementedError 的写成「均未覆写」,不成立
+        # 时退回通用文案。
+        if type(source).harvest is HarvestSource.harvest:
+            row["status"] = ("SKIP(无 IP 成员面:member_networks/harvest 均"
+                             "未覆写,ASN join 源)")
+        else:
+            row["status"] = "SKIP(member_networks 抛 NotImplementedError)"
         return row
     if not pface:
         # 键源(#1859 票 A:malwarebazaar / phishing_database /
         # netapi_domains 等)harvest/member_networks 产出键(域名/哈希)
-        # 非 IP 网段,解析器面结构性为空 —— 先于车道归因判。
-        if getattr(source, "key_types", None) or getattr(
-                source, "has_keys", False):
+        # 非 IP 网段,解析器面结构性为空 —— 先于车道归因判。判据用
+        # ip_rows = False(_base 的 __init_subclass__ 声明:键源必须
+        # 伴随 ip_rows=False;review-1932 P2-3:has_keys 不作判据,
+        # 防 has_keys=True 且有 IP 行的源哪天产出变空时,回归被写成
+        # 「键源,解析器面为空」的结构归因)。
+        if getattr(source, "ip_rows", True) is False:
             reason = "键源(harvest 产出键非 IP 网段)"
         elif (row["family"] == "rebuild" and type(source).member_networks
                 is SourceBase.member_networks):
