@@ -13,8 +13,10 @@
 #     本脚本不自动删除任何文件(旧物化产物保留至 gate 过后再清)。
 #   - 内存预算门(#1864,所有者 2026-12-22 裁,SOURCE-ADMISSION §1.7):
 #     驱动段与哨兵段各包一层 scripts/mem_ticket.py 量进程树三峰(树内单
-#     非 shell 进程最大),判线数 = VmHWM(内核常驻峰值,文件映射页算在
-#     内,#1868 第六轮口径;rulings Q1;K3' 照量照记只进台账);
+#     非 shell 进程最大),判线数 = K3'(匿名页与私有脏页取大再加共享脏
+#     页,不可回收内存;2026-12-24 所有者裁,rulings 2026-12-24 条目
+#     Q3/#1973);VmHWM(内核常驻峰值,文件映射页算在内)照量照记只进
+#     台账不判——文件映射页会把线内的不可回收内存抬成误红;
 #     超预算以独立退出码 4 结束(与哨兵红的 rc=1 分开),拒绝生效;量具
 #     自身量不到(非 shell 进程未被读到过 / smaps_rollup 读不到)以独立退出码 5 结束,
 #     fail-closed 同样拒绝生效(#1868 P1-2)。预算解析:IP_RADAR_MEM_BUDGET_MB
@@ -196,7 +198,7 @@ else
     printf '%s' "${_v:--}"
   }
   if [ "$_driver_rc" -eq 4 ]; then
-    echo "FAIL: 驱动段内存超预算(证据工作进程 VmHWM > 生效预算 $(_ticket_budget_of "$TICKET_DIR/driver.json")MB[预读透传 ${MEMBUDGET}MB 按解析链生效];K3' 三分量同一时刻相加 ≤ 常驻 ≤ VmHWM,HWM 判线涵盖 K3',见 $TICKET_DIR/driver.json;child_rc=$(_child_rc_of "$TICKET_DIR/driver.json")=被测命令自身退出码,别把命令失败读成超预算):拒绝生效(rc=4,独立超预算码 #1864/#1868 第五轮判据);产物保留待人裁" >&2
+    echo "FAIL: 驱动段内存超预算(证据工作进程 K3'(匿名内存)> 生效预算 $(_ticket_budget_of "$TICKET_DIR/driver.json")MB[预读透传 ${MEMBUDGET}MB 按解析链生效];VmHWM 照记不判——文件映射页算在内会把线内的不可回收内存抬成误红,2026-12-24 判线口径改 K3',rulings 2026-12-24 条目 Q3/#1973,见 $TICKET_DIR/driver.json;child_rc=$(_child_rc_of "$TICKET_DIR/driver.json")=被测命令自身退出码,别把命令失败读成超预算):拒绝生效(rc=4,独立超预算码 #1864,与轮数无关);产物保留待人裁" >&2
     exit 4
   fi
   if [ "$_driver_rc" -eq 5 ]; then

@@ -43,8 +43,11 @@ mem_ticket = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mem_ticket)
 
 # 清单冻结基线(2026-12-23 所有者裁,rulings.md 第三轮 Q1,#1864):
-# 八行(iptoasn 行随 #1845 撤源出列),口径 = 实测峰值(VmHWM,#1865 第②步合入后重测,pool-table-1868;
-# 上浮 5% 向上取整。新增一行 = 所有者裁决一个新源进限额表(SOURCE-ADMISSION §1.7「合并前量内存」;
+# 八行(iptoasn 行随 #1845 撤源出列),口径 = 实测峰值上浮 5% 向上取整
+# (判线 2026-12-24 改 K3'(匿名内存)后,dbip_city 行已按 K3' 重算 = 622;
+# 其余行仍是 VmHWM 口径旧线,K3' 判线下偏松、不会误拒,待各源全路径
+# K3' 读数后重算;读数出处 pool-table-1868 与 rulings.md 2026-12-24 条目
+# Q3/#1973。新增一行 = 所有者裁决一个新源进限额表(SOURCE-ADMISSION §1.7「合并前量内存」;
 # #1884 批条文);新增越线源不许走这里——走 SOURCE-ADMISSION 准入;
 # 存量源修好后把行删掉或调低(只许变小)。测试常数与 LIMITS 同批可改,
 # 改动须带裁决出处。
@@ -53,7 +56,9 @@ _FROZEN_KEYS: frozenset[str] = frozenset({
     "geolite_city", "urlhaus", "rir_org", "sapics_origin_asn",
 })
 _FROZEN_MAX: dict[str, int] = {
-    "dbip_city": 1554,
+    # dbip_city 622 = K3' 判线口径(E-1 全路径小票实测 591.8 × 1.05 上取整;
+    # 2026-12-24 所有者裁,rulings.md 2026-12-24 条目 Q3/#1973)
+    "dbip_city": 622,
     "phishdestroy": 1344,
     "phishing_database": 1305,
     "smet_nrd": 1294,
@@ -87,8 +92,10 @@ def test_limits_row_count():
 
 
 def test_limits_exact_values():
-    """钉当前口径下的精确值(VmHWM × 1.05 向上取整),漂一即红——清单是
-    治理面,任何变动都该被测试看见、走评审。"""
+    """钉当前口径下的精确值(实测峰值 × 1.05 向上取整;2026-12-24 起
+    判线按 K3'(匿名内存),dbip_city 行已按 K3' 重算,其余行仍是 VmHWM
+    口径旧线待重算),漂一即红——清单是治理面,任何变动都该被测试看见、
+    走评审。"""
     assert mem_ticket.LIMITS == _FROZEN_MAX
 
 
@@ -142,8 +149,9 @@ def test_budget_env_non_integer_exits_with_message(monkeypatch):
 
 def test_gate_rc_unmeasured_fails_closed():
     """量不到 = 独立码 5(#1868 P1-2 / 第五轮判据):树内没读到非 shell 工作进程
-    (proc_samples < 1)或 degraded 都判红;超预算 =
-    证据工作进程 VmHWM > 预算 → 4(与轮数无关);预算 0(关闸/普查)不判,
+    (proc_samples < 1)或 degraded 都判红;超预算(2026-12-24 裁,
+    rulings.md 2026-12-24 条目 Q3/#1973)= 证据工作进程 K3'(匿名内存)
+    > 预算 → 4(与轮数无关),VmHWM 只记录不判;预算 0(关闸/普查)不判,
     rc 原样透传。"""
     g = mem_ticket._gate_rc
     # 没读到任何子进程:proc_samples=0,measured_pid=None
@@ -156,10 +164,15 @@ def test_gate_rc_unmeasured_fails_closed():
     # 读了进程但 smaps_rollup 一次都没读到 → K3' 证据不全 → 5
     assert g(0, {"proc_samples": 3, "measured_hwm_kb": 1024,
                  "measured_pid": 42, "k3p_kb": 0, "degraded": 1}, 500) == 5
-    # VmHWM 超预算 → 4,与轮数无关(哪怕只被读到 1 次)
+    # K3' 超预算 → 4,与轮数无关(哪怕只被读到 1 次)
     assert g(0, {"proc_samples": 1, "measured_hwm_kb": 600 * 1024,
                  "measured_pid": 42, "k3p_kb": 600 * 1024,
                  "degraded": 0}, 500) == 4
+    # VmHWM 超预算而 K3' 不超 → 0(K3' 判线,VmHWM 只记录不判;dbip_city
+    # 类形状:文件映射页抬 VmHWM,不可回收内存线内)
+    assert g(0, {"proc_samples": 9, "measured_hwm_kb": 600 * 1024,
+                 "measured_pid": 42, "k3p_kb": 100 * 1024,
+                 "degraded": 0}, 500) == 0
     assert g(0, {"proc_samples": 9, "measured_hwm_kb": 1,
                  "measured_pid": 42, "k3p_kb": 1, "degraded": 0}, 500) == 0
     assert g(7, {"proc_samples": 0, "measured_hwm_kb": 0,
@@ -234,13 +247,45 @@ def test_measures_known_allocation_within_tolerance(tmp_path):
 
 
 def test_over_budget_independent_exit_code(tmp_path):
-    """预算 20MB < 分配 80MB:rc=4(独立超预算码),小票 over=true。"""
+    """预算 20MB < 分配 80MB:rc=4(独立超预算码),小票 over=true。
+    判线按 K3'(2026-12-24 裁,#1973):K3' 峰超线,VmHWM 照记不判。"""
     rc, ticket = _run_ticket(tmp_path, budget_mb=20)
     assert rc == mem_ticket.EXIT_OVER_BUDGET == 4
     assert ticket["over"] is True
     assert ticket["budget_mb"] == 20
     assert ticket["rc"] == 4
-    assert ticket["peaks"]["measured_hwm_kb"] > 20 * 1024
+    assert ticket["peaks"]["k3p_kb"] > 20 * 1024
+
+
+def test_over_field_reads_k3p_not_vmhwm(tmp_path):
+    """小票 over 字段钉住判线口径(#1975 评审 P2:改回 VmHWM 时这条红):
+    子进程只读 mmap 扫一个约 300 MiB 的文件——文件页进常驻(VmHWM)与
+    RSS,但不进 Anonymous / Private_Dirty,共享脏页也不涨。预期
+    VmHWM > 200 线而 K3' < 200 线 → rc=0、over=False(形状 2026-12-25
+    开发机实测:k3p 4.1 MB / hwm 309.5 MB;注意子进程自己写这个文件会
+    把页算进它的 Shared_Dirty、K3' 同涨,所以文件由测试进程先写好)。"""
+    big = tmp_path / "big.bin"
+    with open(big, "wb") as f:
+        f.truncate(300 * 1024 * 1024)
+        for i in range(0, 300 * 1024 * 1024, 1 << 20):
+            f.seek(i)
+            f.write(b"x")
+    code = (
+        "import mmap, sys, time\n"
+        f"f = open({str(big)!r}, 'rb')\n"
+        "m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)\n"
+        "s = 0\n"
+        "for i in range(0, len(m), 4096): s += m[i]\n"
+        "time.sleep(1.5)\n"
+    )
+    rc, ticket = _run_ticket(tmp_path, budget_mb=200, inner=code)
+    assert rc == 0
+    assert ticket["over"] is False
+    peaks = ticket["peaks"]
+    # 形状自证:VmHWM 真的在预算线之上、K3' 真在线下,不是两边都空
+    assert peaks["hwm_kb"] > 200 * 1024
+    assert peaks["k3p_kb"] < 200 * 1024
+    assert peaks["rss_kb"] > 200 * 1024
 
 
 def test_budget_zero_disables_gate(tmp_path):
