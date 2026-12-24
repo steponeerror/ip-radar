@@ -460,7 +460,7 @@ def _switch_ptr_to_fresh_epoch(root):
     epoch = _lmdb.next_epoch(base)
     _lmdb.env_dir(base, epoch).mkdir(parents=True)
     ptr = _lmdb.ptr_path(base)
-    os.replace(_lmdb._write_staged(ptr, str(epoch)), ptr)
+    _lmdb._write_staged(ptr, str(epoch))
     return epoch
 
 
