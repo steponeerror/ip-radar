@@ -18,6 +18,12 @@
   换回第一版「比所在段日期」会红:`13: 条目日期 2026-10-11 晚于所在段日期 2026-10-09`;
 - 「正常文件误红」红在 test_clean_changelog_green。
 
+- 「同一行内粘住的重复正文不报」红在 test_pasted_duplicate_body_red:
+  #1934 形态(合并残句,一行前半段粘住重复一遍再接后半段,R4 看不见)
+  必须红;合法的短重复(同一路径一行出现两次)与同一工单号尾随文字不同
+  的合法多次引用必须绿(test_repeated_path_in_line_green /
+  test_pr_number_twice_different_tail_green)。
+
 没钉的(备案):中英条目相邻检查第一版不做(工单允许,脚本 docstring 已写明)。
 """
 
@@ -324,6 +330,51 @@ def test_bracketed_dup_header_red(tmp_path) -> None:
     problems = ccs.check_text(_write(tmp_path, dup).read_text(encoding="utf-8"))
     assert len(problems) == 1
     assert "第二次出现" in problems[0] and "出现 2 次" in problems[0]
+
+
+_PASTED_DUP_FIXTURE = pathlib.Path(__file__).with_name("testdata") / (
+    "changelog-pasted-dup-line-83c1b357.md"
+)
+
+
+def test_pasted_duplicate_body_red() -> None:
+    # #1934:残句逐字取自 fix/1920-content-guard-sample-sha 分支 7455dbbb9
+    # 之前的 doc/CHANGELOG.md(review-1923.md P1-1 引的那行)。
+    problems = ccs.check_text(_PASTED_DUP_FIXTURE.read_text(encoding="utf-8"))
+    assert problems, "行内粘住重复正文必须红"
+    assert all("粘住" in p for p in problems)
+
+
+def test_repeated_path_in_line_green() -> None:
+    # 合法形态:同一路径一行出现两次(约 40 字重复),低于 _DUP_SPAN=100
+    # 阈值必须绿——钉住阈值不被调低到误伤正常行。
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **文档搬迁(#1934,2026-12-24)**:报告迁到 docs repo reports/2026-12-20-batch-1200/ 下,"
+        "工作日志也在 docs repo reports/2026-12-20-batch-1200/ 里。\n"
+    )
+    assert ccs.check_text(text) == []
+
+
+def test_pr_number_twice_same_tail_red() -> None:
+    # #1934 形态②:同一工单号两次且尾随 20 字逐字相同(长子串阈值盖不住
+    # 这种短重复)。
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 修复 Fixed\n\n"
+        "  - **一件事(#1914,#1859 附录 C.2 完整演练查出)**:开头,"
+        "但后来 (#1914,#1859 附录 C.2 完整演练查出)又接了一遍。\n"
+    )
+    problems = ccs.check_text(text)
+    assert any("粘住" in p for p in problems), problems
+
+
+def test_pr_number_twice_different_tail_green() -> None:
+    # 合法多次引用:同一工单号两次但尾随文字不同,不得误伤。
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 修复 Fixed\n\n"
+        "  - **一件事(#1909,2026-12-01)回归**:修法见 #1909 与其回修记录。\n"
+    )
+    assert ccs.check_text(text) == []
 
 
 def test_master_changelog_green() -> None:
