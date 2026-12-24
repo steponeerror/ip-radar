@@ -15,7 +15,13 @@
 #       --min-avail M 起跑前要求 MemAvailable ≥ M MB(缺省 3500;keyed-scorecard 单进程实测 3.0G,这类要 --min-avail 4500),不够就每 10 秒再看
 #       --wait S      等锁 + 等内存的最长秒数(缺省 3600),超时退出码 75(不是命令本身的错,回主会话)
 #       --name 文本   日志里显示的名字(缺省取命令前两个词)
-# 退出码 = 被包命令的退出码;75 = 等锁/等内存超时;77 = 参数错。
+#       --watchdog M  运行期内存看门狗模式:kill(缺省)/ alert(只告警不杀)/ off(#1952)
+#       --kill-below K  看门狗阈值,MemAvailable 低于它(KB,缺省 350000)连续 3 次(约 6 秒)就动手
+# 环境变量 MEMLOCK_MEMINFO_FILE:注入 meminfo 路径(缺省 /proc/meminfo),只给测试用(#1952)。
+# 退出码 = 被包命令的退出码;75 = 等锁/等内存超时;77 = 参数错;78 = 看门狗运行期杀掉被包命令(#1952)。
+# stdin / tty(review-1969 P2-5):被包命令以非交互后台起,stdin 恒被 bash 换成 /dev/null
+# (POSIX:无 job control 的异步命令;CI 实测管道输入进不去),要喂 stdin 的命令在自己那侧显式重定向;
+# 新会话没有控制终端,需要 /dev/tty 的程序(ssh 口令、pinentry)不可用。
 # 不需要包的:git、gh、cat/grep/sed、单文件 pytest -k、小脚本、curl。拿不准就包(代价只是多等一会儿)。
 #
 # 等锁进程清单(2026-12-21,#memlock-orphans;评审 review-1776 P0-1 改口径):
@@ -26,10 +32,21 @@
 # 实现者的排队门。进程层面区分不了「会话死」与「会活在轮询」,归属要看票号日志(/tmp/<票号>-*.log)
 # 人工确认。清单只给证据(状态、父进程是否存活、已等秒数、命令行原文),杀不杀、杀哪条由人定,
 # 且只接受显式 pid,没有批量 kill。在跑中(状态 acquired,已拿到槽)的进程永不杀。
+#
+# 运行期内存看门狗(#1952,#1876 原型收尾报告第五节、#1941):起跑前的一次 MemAvailable 检查拦不住
+# 跑起来才涨的进程。被包命令用 setsid 起成独立进程组,看门狗子壳每 2 秒读一次 MemAvailable,
+# 连续 3 次(约 6 秒)低于阈值就 kill -- -<pgid> 杀被包命令的进程组(只杀自己包的:setsid 的
+# 新会话 pgid 只属于本条命令),退出码 78;alert 模式只打告警不杀、每 30 秒重复一次;off 不起看门狗。
+# 看门狗子壳以「被包命令 pid 是否还活着 && memlock 父进程是否还活着」为循环条件,命令结束或父死
+# 它自己就退出,不留孤儿(P1-2:父死即退,不留无锁的被包命令)。缺省模式所有者 2026-12-24 裁定 kill;
+# 要只告警用 --watchdog alert(#1952 Q13),改下面一行即可。杀时先 SIGTERM、5 秒不退升级 SIGKILL(P1-3)。
 # 状态文件用逐行 read + case 解析,不 source(2026-12-21 review-1776 P1-1:source 会把 name 里的
 # 第二个词当命令执行,绕开锁跑被包命令)。
 set -u
+MEMLOCK_WATCHDOG_DEFAULT=kill   # 运行期看门狗缺省模式(#1952 Q13 所有者 2026-12-24 裁 kill,一行可改;只告警用 --watchdog alert)
 slots=2; min_avail=3500; wait_s=3600; name=""
+watchdog="$MEMLOCK_WATCHDOG_DEFAULT"; kill_below=350000
+meminfo_file=${MEMLOCK_MEMINFO_FILE:-/proc/meminfo}
 clean_mode=0; kill_orphans=0; collecting_kill=0; kill_pids=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -37,6 +54,8 @@ while [ $# -gt 0 ]; do
     --min-avail) min_avail="$2"; shift 2;;
     --wait) wait_s="$2"; shift 2;;
     --name) name="$2"; shift 2;;
+    --watchdog) watchdog="$2"; shift 2;;
+    --kill-below) kill_below="$2"; shift 2;;
     --clean-orphans) clean_mode=1; shift;;
     --kill) kill_orphans=1; collecting_kill=1; shift;;
     --) shift; break;;
@@ -54,9 +73,13 @@ if [ "$kill_orphans" -eq 1 ] && [ "$clean_mode" -eq 0 ]; then
   echo "memlock: --kill 只能跟 --clean-orphans 一起用" >&2; exit 77
 fi
 
+case "$watchdog" in kill|alert|off) ;; *) echo "memlock: --watchdog 只接受 kill|alert|off: $watchdog" >&2; exit 77;; esac
+case "$kill_below" in ""|*[!0-9]*) echo "memlock: --kill-below 的参数必须是数字(KB): $kill_below" >&2; exit 77;; esac
+
 dir=/tmp/ipradar-memlock; mkdir -p "$dir"
 log() { echo "[memlock $(date +%H:%M:%S)] $*" >&2; }
-avail_mb() { awk '/^MemAvailable:/ {printf "%d", $2/1024}' /proc/meminfo; }
+avail_kb() { awk '/^MemAvailable:/ {printf "%d", $2}' "$meminfo_file"; }
+avail_mb() { awk '/^MemAvailable:/ {printf "%d", $2/1024}' "$meminfo_file"; }
 
 # 从状态文件里按 key 取一行值(不 source:P1-1,name 字段可能含被包命令的空格分词,source 会执行它)
 state_get() { # $1=文件 $2=key → stdout:值(没有则空)
@@ -121,7 +144,9 @@ if [ "$clean_mode" -eq 1 ]; then
   done
   [ "$found_any" -eq 1 ] || echo "memlock: 当前没有等锁/在跑的 memlock 进程"
   # SIGKILL 杀进程组时 EXIT trap 不跑,会留下无对应进程的状态文件(review-1776 P2-2);这里只列出
-  for f in "$dir"/waiter.*; do
+  # (review-1969 P3-8:看门狗标记 watchdog.<pid> 同理——SIGKILL 打在「子壳写标记 → 主流程读标记」
+  # 窗口会留下,残留清单也要查它)
+  for f in "$dir"/waiter.* "$dir"/watchdog.*; do
     [ -e "$f" ] || continue
     p=${f##*.}
     case "$p" in *[!0-9]*) continue;; esac
@@ -171,7 +196,60 @@ while :; do
   sleep 10
 done
 log "$name: 可用内存 ${a}MB ≥ ${min_avail}MB,开跑(等了 $(( $(date +%s) - start ))s)"
-"$@"
+# setsid 起成独立进程组(#1952):pgid 只属于本条命令,看门狗 kill -- -pgid 碰不到别人的进程
+cmd_pid=""
+memlock_pid=$$
+# 父进程自己被外层杀时(Ctrl-C / 工具按组超时,review-1969 P1-2),连带杀被包命令的进程组,
+# 不留「无锁、无看门狗」的孤儿;看门狗子壳循环条件里另有父死即退,双保险。
+trap 'kill -- -"${cmd_pid:-0}" 2>/dev/null' INT TERM HUP
+setsid "$@" &
+cmd_pid=$!
+wd_marker="$dir/watchdog.$$"
+rm -f "$wd_marker"
+wd_pid=""
+if [ "$watchdog" != "off" ]; then
+  (
+    low=0
+    while kill -0 "$cmd_pid" 2>/dev/null && kill -0 "$memlock_pid" 2>/dev/null; do
+      # 先睡再读:三次读数落在第 2/4/6 秒,连续 3 次(约 6 秒)低于阈值才动手(#1952 规格)
+      sleep 2
+      kill -0 "$cmd_pid" 2>/dev/null || break
+      # 父死即退(review-1969 P1-2):memlock 被外层杀掉后,子壳不再盯一个已不存在的 pid
+      kill -0 "$memlock_pid" 2>/dev/null || break
+      a_kb=$(avail_kb)
+      # 读不出 MemAvailable 就响亮退出,不静默失效(review-1969 P2-4:与起跑门 fail-closed 同口径)
+      [ -n "$a_kb" ] || { echo "memlock: 看门狗读不到 MemAvailable($meminfo_file)" >&2; exit 1; }
+      if [ "$a_kb" -lt "$kill_below" ]; then low=$((low+1)); else low=0; fi
+      if [ "$low" -ge 3 ]; then
+        if [ "$watchdog" = "kill" ]; then
+          # setsid 保证 pgid = cmd_pid,不用再 ps 查(review-1969 P3-1,顺带去掉 ps→kill 的 TOCTOU)
+          if kill -- -"$cmd_pid" 2>/dev/null; then
+            sleep 5   # 给 SIGTERM 优雅收尾的窗口;不退再升级 SIGKILL(review-1969 P1-3)
+            kill -0 "$cmd_pid" 2>/dev/null && kill -9 -- -"$cmd_pid" 2>/dev/null
+            echo "memlock: 运行期 MemAvailable 低于 ${kill_below} KB 连续 6 秒,已杀被包命令(只杀自己包的进程组;TERM 5 秒不退升级 KILL)" >&2
+            echo killed > "$wd_marker"   # 只在 kill 成功时写(review-1969 P3-2:命令同一瞬自行退出的竞态不误标)
+            # 顺手打一份内存大头清单到 stderr,省一次 #1978 式归因(review-1969 P3-4)
+            ps -eo pid,rss,comm --sort=-rss 2>/dev/null | head -5 >&2
+            exit 0
+          fi
+          # kill 失败 = 命令已在同一瞬自行退出(P3-2 竞态),不写标记、继续盯
+          low=0
+        else
+          echo "memlock: 告警——运行期 MemAvailable 低于 ${kill_below} KB 连续 6 秒(alert 模式,不杀;每 30 秒重复一次)" >&2
+          low=0
+          sleep 30   # review-1969 P3-3:alert 不再只告警一次就退,继续盯
+        fi
+      fi
+    done
+  ) &
+  wd_pid=$!
+fi
+wait "$cmd_pid"
 rc=$?
+[ -n "$wd_pid" ] && wait "$wd_pid" 2>/dev/null
+if [ -f "$wd_marker" ]; then
+  wd=$(cat "$wd_marker"); rm -f "$wd_marker"
+  if [ "$wd" = "killed" ]; then log "$name: 看门狗已杀被包命令,退出 78"; exit 78; fi
+fi
 log "$name: 结束 rc=$rc"
 exit $rc

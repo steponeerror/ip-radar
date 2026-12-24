@@ -268,8 +268,9 @@ class SourceBase:
     lmdb_backed: bool = True
     # 每源物化内存预算 MB(#1864,所有者 2026-12-22 裁,doc/
     # SOURCE-ADMISSION.md §1.7「每源物化预算 500MB」条):物化时进程的
-    # 常驻峰值 VmHWM(文件映射页算在内,#1868 第六轮判线口径,
-    # scripts/mem_ticket.py 量;K3' 照量照记只进台账)超过
+    # K3' 峰值(匿名页与私有脏页取大再加共享脏页,不可回收内存;
+    # 2026-12-24 判线口径改 K3',rulings 2026-12-24 条目 Q3/#1973,
+    # scripts/mem_ticket.py 量;VmHWM 照量照记只进台账不判)超过
     # 本值 → materialize_source.sh 以独立退出码拒绝生效。缺省 500;
     # 存量越线源的显式上限在 scripts/mem_ticket.py 的 LIMITS 限额表(治理
     # 面优先于本属性,只许变小,清单内源改预算走清单评审);环境变量
