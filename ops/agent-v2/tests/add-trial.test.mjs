@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 
-import { runTrial, mintRoundId, seedQueueWorld, sandboxChangedFiles, spendCapCny, admitTrialSpend, spendTotalCny, appendSpend, spendDirFor } from "../bench/add-domain/run-trial.mjs";
+import { runTrial, mintRoundId, seedQueueWorld, sandboxChangedFiles, spendCapCny, admitTrialSpend, spendTotalCny, ticketSpendCny, spendCapDeltaCny, appendSpend, spendDirFor } from "../bench/add-domain/run-trial.mjs";
 import { seedAuditSeam } from "./helpers/audit-seam.mjs"; // #479:faux 第三道门(同起点审计真读真审)的接缝种子(fixture repo 侧)
 import { scoreRuns } from "../bench/add-domain/score.mjs";
 import { resolveAddPython } from "../run-add.mjs";
@@ -250,6 +250,58 @@ test("appendSpend/spendTotalCny:追加累计(总额机械回算,不信存量字�
     fs.writeFileSync(ledger, "{oops");
     assert.throws(() => spendTotalCny(ledger), /spend\.json/, "坏台账=红(fail-closed,不猜)");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// #1919 增量帽面:工单桶判、历史桶不计入、格式只增字段、全历史降为告警线
+test("ticketSpendCny/admitTrialSpend 增量帽:工单 A 的花费不消耗工单 B 的帽;无 ticket=历史桶不计入任何工单", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "add-spend-ticket-"));
+  try {
+    const ledger = path.join(dir, "spend.json");
+    // 工单 A 花 8 + 工单 B 花 1 + 历史无标签 200(全历史早已超缺省帽 40)
+    appendSpend({ ledgerPath: ledger, name: "q", roundId: "r-a1", roundStatus: "completed", costCny: 8, ticket: "1910" });
+    appendSpend({ ledgerPath: ledger, name: "q", roundId: "r-a2", roundStatus: "completed", costCny: 0, ticket: "1910" });
+    appendSpend({ ledgerPath: ledger, name: "q", roundId: "r-b1", roundStatus: "completed", costCny: 1, ticket: "1922" });
+    writeSpendLedger(dir, JSON.parse(fs.readFileSync(ledger, "utf8")).entries.concat([{ cost_cny: 200 }])); // 历史桶直写
+    // 工单桶各自机械回算,互不消耗
+    assert.equal(ticketSpendCny(ledger, "1910"), 8);
+    assert.equal(ticketSpendCny(ledger, "1922"), 1);
+    assert.equal(spendTotalCny(ledger), 209, "全历史含历史桶");
+    // 增量帽:工单 A(累计 8)超帽 10 拒,不因工单 B 的 1 元提前拒
+    const a = admitTrialSpend({ spendDir: dir, env: {}, ticket: "1910", spendCapDeltaCny: 10 });
+    assert.equal(a.ok, true, "工单 A 累计 8 ≤ 增量帽 10:过(工单 B 的 1 元不占 A 的帽)");
+    const b = admitTrialSpend({ spendDir: dir, env: {}, ticket: "1922", spendCapDeltaCny: 10 });
+    assert.equal(b.ok, true, "工单 B 累计 1 ≤ 增量帽 10:过(工单 A 的 8 元不占 B 的帽)");
+    assert.match(b.warning, /告警/, "全历史 209 已超缺省帽 40:增量帽轨下总账告警线只告警不拒");
+    // 工单 B 再花 10 → 超 10 增量帽拒;工单 A 的帽不受影响
+    appendSpend({ ledgerPath: ledger, name: "q", roundId: "r-b2", roundStatus: "completed", costCny: 10, ticket: "1922" });
+    const b2 = admitTrialSpend({ spendDir: dir, env: {}, ticket: "1922", spendCapDeltaCny: 10 });
+    assert.equal(b2.ok, false);
+    assert.equal(b2.code, "spend_cap");
+    assert.match(b2.message, /1922/);
+    const a2 = admitTrialSpend({ spendDir: dir, env: {}, ticket: "1910", spendCapDeltaCny: 10 });
+    assert.equal(a2.ok, true, "工单 B 超帽不拒工单 A(帽按工单桶隔离)");
+    // 全历史累计超缺省帽 40 → 增量帽轨下只告警不拒;缺省轨(不传 delta)照旧拒
+    const a3 = admitTrialSpend({ spendDir: dir, env: {}, ticket: "1910", spendCapDeltaCny: 10 });
+    assert.match(a3.warning, /告警/, "全历史 219>40:总账告警线只告警不拒");
+    const legacy = admitTrialSpend({ spendDir: dir, env: {} });
+    assert.equal(legacy.ok, false, "不传增量帽:行为与今天一致=按全历史累计拒");
+    assert.equal(legacy.code, "spend_cap");
+    // 增量帽不带工单 = 用法错;格式只增字段:历史无标签条目原样可读(读面不红)
+    assert.throws(() => admitTrialSpend({ spendDir: dir, env: {}, spendCapDeltaCny: 10 }), (e) => e.usage === true);
+    const j = JSON.parse(fs.readFileSync(ledger, "utf8"));
+    assert.equal(j.entries[0].ticket, "1910", "工单标签进台账每条记录");
+    assert.equal("ticket" in j.entries.find((e) => e.round_id === undefined), false, "直写历史条目无 ticket 字段=「历史」桶,读面原样可读");
+    appendSpend({ ledgerPath: ledger, name: "q", roundId: "r-legacy", roundStatus: "completed", costCny: 0 });
+    const j2 = JSON.parse(fs.readFileSync(ledger, "utf8"));
+    assert.equal("ticket" in j2.entries.at(-1), false, "不带 ticket 的追加不写字段(只增字段,旧条目原样可读)");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("spendCapDeltaCny 解析面:非负有限数;非法=用法错", () => {
+  assert.equal(spendCapDeltaCny("10"), 10);
+  assert.equal(spendCapDeltaCny("0"), 0, "0=零预算即拒(与缺省帽同律)");
+  assert.throws(() => spendCapDeltaCny("abc"), (e) => e.usage === true);
+  assert.throws(() => spendCapDeltaCny("-1"), (e) => e.usage === true);
 });
 
 test("real trial 拒跑双面接线:STOP/超帽=开沙箱前抛;faux 面 STOP 在场照跑且不记账", async () => {

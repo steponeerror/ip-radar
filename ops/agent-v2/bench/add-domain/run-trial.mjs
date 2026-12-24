@@ -25,7 +25,8 @@
 //
 // 用法:node run-trial.mjs --name <题名> --card PATH --run-dir DIR [--repo DIR] [--ref HEAD]
 //        [--universe PATH] [--fixtures DIR] [--model provider/modelId] [--python BIN]
-//        [--round-id ID] [--db PATH] [--timeout-ms 600000]
+//        [--round-id ID] [--db PATH] [--timeout-ms 600000] [--ticket 工单号]
+//        [--spend-cap-delta N]
 //   faux 面 = --fixtures(罐装实现者 turns;bench 形态 turns 不含 DOSSIER 首回合,
 //   P1 fixtures/add/README 同律);real 面 = --model 必填(P3 花钱面,先批后跑)。
 // 退出码:0=trial 过;1=trial 红(轮败/泄漏/钥匙红);2=用法;3=运行期异常(ENVELOPE.md 律)。
@@ -115,33 +116,69 @@ export function spendCapCny(env = process.env) {
   return n;
 }
 
-// 台账总额 = entries 机械回算(不信存量 total_cny 字段——证据回算律);缺席=0;坏台账=红
-// fail-closed:台账取数坏了就停跑,不猜。
-export function spendTotalCny(ledgerPath = SPEND_LEDGER_FILE) {
-  if (!fs.existsSync(ledgerPath)) return 0;
+// 台账读面单源(#1919):entries 机械回算的取数面——缺席=0;坏台账=红 fail-closed
+// (台账取数坏了就停跑,不猜)。旧条目无 ticket 字段原样可读(台账格式只增字段律)。
+function readSpendEntries(ledgerPath) {
+  if (!fs.existsSync(ledgerPath)) return [];
   let j;
   try { j = JSON.parse(fs.readFileSync(ledgerPath, "utf8")); } catch (e) {
     throw Object.assign(new Error(`dev/add-bench/spend.json 坏了(不是合法 JSON):${e.message}`), { code: "infra" });
   }
   if (!j || !Array.isArray(j.entries) || j.entries.some((e) => typeof e?.cost_cny !== "number" || !Number.isFinite(e.cost_cny)))
     throw Object.assign(new Error("dev/add-bench/spend.json 坏了(entries 缺席或 cost_cny 非有限数)"), { code: "infra" });
-  return j.entries.reduce((a, e) => a + e.cost_cny, 0);
+  return j.entries;
 }
 
-// 真实 trial 准入(拒跑双面):STOP 文件在场即拒(bench_stop,人工停跑面);台账累计超帽即拒
-// (spend_cap)。返回 {ok:true,cap,total} 或 {ok:false,code,message}。
-export function admitTrialSpend({ spendDir = spendDirFor(), env = process.env } = {}) {
+// 台账总额 = entries 机械回算(不信存量 total_cny 字段——证据回算律)。
+export function spendTotalCny(ledgerPath = SPEND_LEDGER_FILE) {
+  return readSpendEntries(ledgerPath).reduce((a, e) => a + e.cost_cny, 0);
+}
+
+// 工单桶和(#1919):只计 ticket 字段==本工单的条目;无 ticket 字段=「历史」桶,
+// 不计入任何工单(历史条目原样可读、不消耗工单帽)。
+export function ticketSpendCny(ledgerPath = SPEND_LEDGER_FILE, ticket) {
+  return readSpendEntries(ledgerPath).filter((e) => e.ticket === ticket).reduce((a, e) => a + e.cost_cny, 0);
+}
+
+// --spend-cap-delta 解析面(CLI 与测试单源):非负有限数,否则用法错。
+export function spendCapDeltaCny(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0)
+    throw Object.assign(new Error(`--spend-cap-delta 须为非负数,得到:${raw}`), { usage: true });
+  return n;
+}
+
+// 真实 trial 准入(拒跑面;#1919 增量帽):STOP 文件在场即拒(bench_stop,人工停跑面)。
+// 帽双轨:
+//   · 缺省(不传 spendCapDeltaCny)行为与今天一致 = 台账全历史累计超 ADD_BENCH_SPEND_CAP_CNY
+//     (缺省 40)即拒(spend_cap)——数值含义不变;
+//   · 传 spendCapDeltaCny(须同传 ticket)= 按本工单桶和(ticketSpendCny)对增量帽判,
+//     全历史累计降为总账告警线(只告警不拒,warning 字段带回由调用方写 stderr)——
+//     工单 A 的花费不消耗工单 B 的帽(测试钉 #1919)。
+// 返回 {ok:true,cap,total[,deltaCap,bucket,warning]} 或 {ok:false,code,message}。
+export function admitTrialSpend({ spendDir = spendDirFor(), env = process.env, ticket, spendCapDeltaCny: deltaCap } = {}) {
   if (fs.existsSync(path.join(spendDir, "STOP")))
     return { ok: false, code: "bench_stop", message: "STOP 文件在场(dev/add-bench/STOP):基准停跑,真实 trial 拒跑(移除该文件恢复)" };
   const cap = spendCapCny(env);
-  const total = spendTotalCny(path.join(spendDir, "spend.json"));
+  const ledger = path.join(spendDir, "spend.json");
+  const total = spendTotalCny(ledger);
+  if (deltaCap !== undefined) {
+    if (ticket === undefined)
+      throw Object.assign(new Error("--spend-cap-delta 须与 --ticket 同用(增量帽按工单桶判,无桶可判=用法错)"), { usage: true });
+    const bucket = ticketSpendCny(ledger, ticket);
+    if (bucket > deltaCap)
+      return { ok: false, code: "spend_cap", message: `工单 ${ticket} 本帽累计 ¥${bucket.toFixed(4)} 超增量帽 ¥${Number(deltaCap).toFixed(4)}(--spend-cap-delta 可覆写):后续真实 trial 拒跑` };
+    const warning = total > cap ? `总账告警线:共享台账全历史累计 ¥${total.toFixed(4)} 超帽 ¥${cap}(只告警不拒,增量帽按工单桶判)` : undefined;
+    return { ok: true, cap, total, deltaCap, bucket, ...(warning ? { warning } : {}) };
+  }
   if (total > cap)
     return { ok: false, code: "spend_cap", message: `共享台账累计 ¥${total.toFixed(4)} 超帽 ¥${cap}(env ADD_BENCH_SPEND_CAP_CNY 可覆写):后续真实 trial 拒跑` };
   return { ok: true, cap, total };
 }
 
-// 单次 trial 后追加本轮花费(共享台账累计面;faux 不调本函数)
-export function appendSpend({ ledgerPath = path.join(spendDirFor(), "spend.json"), name, roundId, roundStatus, costCny, now = new Date() }) {
+// 单次 trial 后追加本轮花费(共享台账累计面;faux 不调本函数)。ticket(#1919)=
+// 工单标签,进台账每条记录(格式只增字段:不传不写字段,旧条目原样可读)。
+export function appendSpend({ ledgerPath = path.join(spendDirFor(), "spend.json"), name, roundId, roundStatus, costCny, ticket, now = new Date() }) {
   const p = path.resolve(ledgerPath);
   let entries = [];
   if (fs.existsSync(p)) {
@@ -154,7 +191,7 @@ export function appendSpend({ ledgerPath = path.join(spendDirFor(), "spend.json"
   }
   const cost = Number(costCny);
   if (!Number.isFinite(cost)) throw Object.assign(new Error(`costCny 须为有限数,得到:${costCny}`), { usage: true });
-  entries = [...entries, { at: now.toISOString(), name, round_id: roundId, round_status: roundStatus, cost_cny: cost }];
+  entries = [...entries, { at: now.toISOString(), name, round_id: roundId, round_status: roundStatus, ...(ticket !== undefined ? { ticket } : {}), cost_cny: cost }];
   fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(p, JSON.stringify({ entries, total_cny: entries.reduce((a, e) => a + e.cost_cny, 0) }, null, 2) + "\n");
 }
@@ -190,8 +227,10 @@ export async function runTrial(opts) {
   // 用 opts.env(缺省 process.env 保持 CLI 语义),护栏测试传显式干净 env 免无人值守
   // 服务单元 ADD_BENCH_SPEND_CAP_CNY 渗入(与 spendCapCny/admitTrialSpend 同一 env 单源)。
   if (!opts.fixturesDir) {
-    const admit = admitTrialSpend({ spendDir: opts.spendDir ? path.resolve(opts.spendDir) : spendDirFor(), env: opts.env });
+    const admit = admitTrialSpend({ spendDir: opts.spendDir ? path.resolve(opts.spendDir) : spendDirFor(), env: opts.env, ticket: opts.ticket, spendCapDeltaCny: opts.spendCapDeltaCny });
     if (!admit.ok) throw Object.assign(new Error(admit.message), { code: admit.code });
+    // 总账告警线(#1919):增量帽轨下全历史超帽只告警不拒,写 stderr 留痕
+    if (admit.warning) (opts.stderr ?? process.stderr).write(`[spend] ${admit.warning}\n`);
   }
 
   // ① 剥答案沙箱(考题闸/冻结宇宙闸在 build-sandbox 内,fail-closed)
@@ -237,6 +276,7 @@ export async function runTrial(opts) {
       ledgerPath: path.join(opts.spendDir ? path.resolve(opts.spendDir) : spendDirFor(), "spend.json"),
       name, roundId, roundStatus: round?.status ?? "failed",
       costCny: Number(round?.envelope?.usage?.cost ?? 0),
+      ticket: opts.ticket,
     });
   }
 
@@ -272,7 +312,7 @@ export async function runTrial(opts) {
 
 // ── CLI ──
 function usage() {
-  process.stderr.write(`用法:node run-trial.mjs --name <题名> --card PATH --run-dir DIR [--repo DIR] [--ref HEAD] [--universe PATH] [--fixtures DIR] [--model provider/modelId] [--python BIN] [--round-id ID] [--db PATH] [--timeout-ms 600000]\n  faux 面=--fixtures(bench 形态 turns 不含 DOSSIER 首回合);real 面=--model 必填(P3 花钱面,先批后跑)\n  real 面花费帽(#337):dev/add-bench/STOP 在场或共享台账 dev/add-bench/spend.json 累计超帽(缺省 40,env ADD_BENCH_SPEND_CAP_CNY 覆写)拒跑;faux 不查不记\n  退出码:0=trial 过 1=trial 红(轮败/泄漏/钥匙红) 2=用法 3=运行期异常 4=花费帽拒跑(bench_stop/spend_cap)\n`);
+  process.stderr.write(`用法:node run-trial.mjs --name <题名> --card PATH --run-dir DIR [--repo DIR] [--ref HEAD] [--universe PATH] [--fixtures DIR] [--model provider/modelId] [--python BIN] [--round-id ID] [--db PATH] [--timeout-ms 600000] [--ticket 工单号] [--spend-cap-delta N]\n  faux 面=--fixtures(bench 形态 turns 不含 DOSSIER 首回合);real 面=--model 必填(P3 花钱面,先批后跑)\n  real 面花费帽(#337/#1919):dev/add-bench/STOP 在场即拒;帽双轨——缺省按共享台账全历史累计判(缺省 40,env ADD_BENCH_SPEND_CAP_CNY 覆写)拒跑;传 --spend-cap-delta N(须同传 --ticket)按本工单桶增量判,全历史累计只告警不拒;faux 不查不记\n  退出码:0=trial 过 1=trial 红(轮败/泄漏/钥匙红) 2=用法 3=运行期异常 4=花费帽拒跑(bench_stop/spend_cap)\n`);
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2);
@@ -292,6 +332,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
     const timeoutMs = flag("timeout-ms") ? Number(flag("timeout-ms")) : undefined;
     if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0))
       throw Object.assign(new Error(`--timeout-ms 须为正数,得到:${flag("timeout-ms")}`), { usage: true });
+    const ticket = flag("ticket");
+    const spendCapDeltaCny = flag("spend-cap-delta") !== undefined ? spendCapDeltaCny(flag("spend-cap-delta")) : undefined;
     const r = await runTrial({
       name: need("name"),
       cardPath: need("card"),
@@ -305,6 +347,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
       roundId: flag("round-id"),
       dbPath: flag("db"),
       timeoutMs,
+      ticket,
+      spendCapDeltaCny,
     });
     // stdout 末行=trial 信封单行(运行面工件;题名/分数与 score 报表同律)
     const out = { ok: r.ok, round: "add-trial", name: r.name, round_id: r.roundId, round_status: r.round.status, leak_ok: r.leak.ok, score_pass: r.score.pass, score_frac: r.score.frac };
