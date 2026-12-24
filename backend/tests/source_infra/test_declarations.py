@@ -2118,3 +2118,81 @@ def test_suffix_list_matches_script():
     清单各持一份,由本测试钉住一致。"""
     mod = _script_mod()
     assert decl.DECL_SUFFIXES == mod.DECL_SUFFIXES == (".yaml", ".yml")
+
+
+def test_repo_yml_reports_rename_error(tmp_path):
+    """P1-2b(评审 r2):仓内口径只认 .yaml,遇 .yml 返回装载错误
+    fail-loud 提示改名(不加载、不静默);校验器仓内半边同口径报错。"""
+    mod = _script_mod()
+    _write(tmp_path, "a.yaml", VALID_IP_LIST)
+    b = _write(tmp_path, "b.yml", VALID_CSV)
+    scanned = decl._scan_dir(tmp_path, suffixes=decl.REPO_DECL_SUFFIXES)
+    by_name = {s[0].name: s for s in scanned}
+    assert by_name["a.yaml"][1] is not None
+    _p, doc, _t, errs = by_name["b.yml"]
+    assert doc is None and errs and ".yml" in errs[0]["reason"]
+    assert b.name in errs[0]["file"]
+    val_errors = "\n".join(mod.check_declarations(tmp_path))
+    assert "b.yml" in val_errors and "改名" in val_errors
+
+
+def test_repo_readme_md_not_warned(tmp_path, caplog):
+    """P1-1(评审 r2):仓内口径下 sources.d/README.md 是说明文件
+    (Dockerfile COPY backend/ 带进镜像),不打异后缀 WARN;
+    数据目录缺省口径不豁免 .md,照打。"""
+    import logging
+    _write(tmp_path, "README.md", "# docs\n")
+    with caplog.at_level(logging.WARNING, logger="ipdb._declarations"):
+        scanned = decl._scan_dir(tmp_path, suffixes=decl.REPO_DECL_SUFFIXES,
+                                 ignored_suffixes=decl.REPO_IGNORED_SUFFIXES)
+    assert scanned == []
+    assert caplog.records == []
+    with caplog.at_level(logging.WARNING, logger="ipdb._declarations"):
+        decl._scan_dir(tmp_path)
+    assert any("README.md" in r.getMessage() for r in caplog.records)
+
+
+def test_same_stem_yaml_yml_data_dir_first_wins(tmp_path):
+    """P2-1(评审 r2):数据目录同名 .yaml/.yml 并存时,先扫到的
+    (.yaml,字典序)留下,后到的按「与另一份声明重名」记错跳过。"""
+    d = tmp_path / "sources.d"
+    d.mkdir()
+    _write(d, "foo.yml", VALID_IP_LIST)
+    _write(d, "foo.yaml", VALID_IP_LIST)
+    insts, errs = decl._scan_data_yaml(
+        tmp_path, frozenset(), frozenset(), TIERS,
+        # 单人 publisher 检查(#1834/Q22)需要注册表里另有同 publisher
+        # 的成员,否则唯一留下的 foo.yaml 也会被记错跳过。
+        other_pubs={"some_other_src": "Example Lists"})
+    assert len(insts) == 1
+    reasons = " ".join(e["reason"] for e in errs)
+    assert "重名" in reasons
+    assert any(Path(e["file"]).name == "foo.yml" for e in errs)
+
+
+def test_nonfile_decl_suffix_not_silent(tmp_path):
+    """P2-2(评审 r2):名字带声明后缀的目录 / 悬空符号链接不再静默,
+    照旧交 _load_yaml 折成「读不了」类错误。"""
+    (tmp_path / "x.yaml").mkdir()
+    target = tmp_path / "gone.yaml"
+    target.write_text("name: x\n", encoding="utf-8")
+    link = tmp_path / "y.yaml"
+    link.symlink_to(target)
+    target.unlink()
+    scanned = decl._scan_dir(tmp_path)
+    assert {s[0].name for s in scanned} == {"x.yaml", "y.yaml"}
+    for _p, _doc, _t, errs in scanned:
+        assert errs
+
+
+def test_validate_skip_records_without_rewarn(tmp_path, caplog):
+    """P2-4(评审 r2):warn_skipped=False 时不再打重复 WARN,
+    跳过文件改经 skipped_out 记录(--validate 据此打行,P2-3)。"""
+    import logging
+    _write(tmp_path, "notes.json", "{}")
+    rec: list[dict] = []
+    with caplog.at_level(logging.WARNING, logger="ipdb._declarations"):
+        scanned = decl._scan_dir(tmp_path, warn_skipped=False,
+                                 skipped_out=rec)
+    assert scanned == [] and caplog.records == []
+    assert len(rec) == 1 and "已跳过" in rec[0]["reason"]
