@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from ipdb._sources._lmdb import rebuild_lmdb, ptr_path
+from ipdb._sources._lmdb import (decode_value, read_row, rebuild_lmdb,
+                                 ptr_path)
 
 
 def test_ipinfo_lite_load_pure_mmap(tmp_path):
@@ -36,10 +37,13 @@ def test_ipinfo_lite_rebuild_from_csv(tmp_path):
     s._reader.close()
 
 
-def test_ipinfo_lite_rebuild_inline_form_and_keywise_equal(tmp_path):
-    """#658:ipinfo_lite 重建产物是不字典化形态(无 payloads/pidx 命名库、
-    主库值第二元素是内联证据),且同一份小样本用开关两边各建一次,逐键
-    (end, evidence) 全等(字典化侧经 payloads 解引用)。"""
+def test_ipinfo_lite_rebuild_interned_form_and_keywise_equal(tmp_path):
+    """#658 钉子按 I-P3 翻字典化改写(#1866 PR-3:剥掉 _net 后字典化重新
+    划算,ADR 0031 决策二;产品路径 intern_payloads 回缺省 True,#667 的
+    「开关关着」前提消掉):产物是字典化形态——payloads 命名库在场、
+    pidx 提交前 drop 不在场、引用行经 read_row 解回 dict 证据;同一份
+    小样本产品路径与手工 rebuild_lmdb 各建一次,逐键 (end, evidence)
+    逻辑值全等。"""
     import lmdb as _lmdb
     import orjson as _orjson
     from ipdb._sources.ipinfo_lite import IPinfoLiteSource
@@ -52,23 +56,28 @@ def test_ipinfo_lite_rebuild_inline_form_and_keywise_equal(tmp_path):
         "2001:db8::/32,,,JP,AS,AS65531,V6 AS,v6.example\n")
     (tmp_path / "ipinfo_lite.csv").write_text(header + rows)
     s = IPinfoLiteSource(tmp_path)
-    s.rebuild()                                   # 产品路径:开关关着
+    s.rebuild()                                   # 产品路径(字典化)
 
-    def _check_inline_form(env, expect_keys):
+    def _check_interned_form(env, expect_keys):
+        env.open_db(b"payloads", create=False)    # 字典化:命名库在场
         with pytest.raises(_lmdb.NotFoundError):
-            env.open_db(b"payloads", create=False)
-        with pytest.raises(_lmdb.NotFoundError):
-            env.open_db(b"pidx", create=False)
-        assert env.stat()["entries"] == expect_keys
+            env.open_db(b"pidx", create=False)    # 提交前 drop,不在场
+        # 主库 entries = 数据键 + payloads 描述符键(count_keys 同口径)
+        assert env.stat()["entries"] == expect_keys + 1
+        pay = env.open_db(b"payloads")
         with env.begin() as txn:
-            for _, v in txn.cursor():
-                end, ev = _orjson.loads(v)
-                assert isinstance(ev, dict)       # 内联证据,非 int ref
+            for k, v in txn.cursor():
+                if k == b"payloads":
+                    continue
+                end, ev = read_row(txn, k, v, pay_db=pay,
+                                   derivable=("_net",))   # 剥字段的源:按键还原
+                assert isinstance(ev, dict)       # 解引用后的证据,非 int ref
 
-    _check_inline_form(s._reader, 2)
-    _check_inline_form(s._reader6, 1)
+    _check_interned_form(s._reader, 2)
+    _check_interned_form(s._reader6, 1)
 
-    # 同一份样本手工建一份字典化形态,逐键解引用对拍
+    # 同一份样本手工建字典化形态,逐键解引用对拍(两侧行值都是二进制
+    # 引用行,经 read_row 比逻辑值,字节本可不同)
     val4 = {"country_code": "AU", "asn": 13335,
             "as_name": "Cloudflare, Inc.",
             "has_asn": True, "_net": "1.0.0.0/24",
@@ -80,35 +89,32 @@ def test_ipinfo_lite_rebuild_inline_form_and_keywise_equal(tmp_path):
     val6 = {"country_code": "", "asn": 65531, "as_name": "V6 AS",
             "has_asn": True, "_net": "2001:db8::/32", "continent_code": "AS",
             "as_domain": "v6.example"}
-    recs4 = [("1.0.0.0/24", val4), ("8.8.8.0/24", val4b)]
     envs4 = []
-    rebuild_lmdb(recs4, tmp_path / "interned4.lmdb",
+    rebuild_lmdb([("1.0.0.0/24", val4), ("8.8.8.0/24", val4b)],
+                 tmp_path / "interned4.lmdb",
                  lambda e, d: envs4.append(e))          # 缺省 True
     envs6 = []
     rebuild_lmdb([("2001:db8::/32", val6)], tmp_path / "interned6.lmdb",
                  lambda e, d: envs6.append(e), ip_version=6)
-    for inline, interned in ((s._reader, envs4[0]),
-                             (s._reader6, envs6[0])):
+    for product, interned in ((s._reader, envs4[0]),
+                              (s._reader6, envs6[0])):
+        pay_prod = product.open_db(b"payloads")
         pay = interned.open_db(b"payloads")
-        with inline.begin() as ta, interned.begin() as tb:
+        with product.begin() as ta, interned.begin() as tb:
             ca, cb = ta.cursor(), tb.cursor()
             ka, va = ca.item() if ca.first() else (None, None)
             kb, vb = cb.item() if cb.first() else (None, None)
             while ka is not None:
-                if kb is None or ka < kb:
-                    if ka == b"payloads":          # 字典化侧描述符键,预期差异
-                        ka, va = ca.item() if ca.next() else (None, None)
-                        continue
-                    pytest.fail(f"only in inline: {ka!r}")
-                if ka == b"payloads":
+                if ka == b"payloads":              # 描述符键两侧同有,都跳
                     ka, va = ca.item() if ca.next() else (None, None)
                     continue
-                if kb == b"payloads":              # 字典化侧描述符键排在中间的形态
+                if kb == b"payloads":
                     kb, vb = cb.item() if cb.next() else (None, None)
                     continue
                 assert ka == kb, (ka, kb)
-                end_a, ev_a = _orjson.loads(va)
-                end_b, ref_b = _orjson.loads(vb)
+                end_a, ev_a = read_row(ta, ka, va, pay_db=pay_prod,
+                                       derivable=("_net",))
+                end_b, ref_b = decode_value(vb, interned=True)
                 raw = tb.get(ref_b.to_bytes(8, "big"), db=pay)
                 assert int(end_a) == int(end_b)
                 assert ev_a == _orjson.loads(raw)

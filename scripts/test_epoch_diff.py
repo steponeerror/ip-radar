@@ -154,9 +154,12 @@ def test_mixed_layouts_same_both_directions(tmp_path):
 
 def test_inline_value_diff_counts(tmp_path):
     """改一个值 → value_diff=1、退出码 1。变异 M2(只比前 16 字节)红在
-    此:差异在序列化尾部 comment 字段,夹具断言首差异字节 > 16。"""
+    此:差异在序列化尾部 comment 字段,夹具断言首差异字节 > 16。
+    (#1866 PR-3:产物是二进制内联行,载荷在首字节+end+长度之后,comment
+    仍在载荷尾部;替换值取等长 "seven",免得载荷长度前缀字节先差。"""
+    from ipdb._sources._lmdb import decode_value
     changed = [("1.2.3.0/24", _ev("first")), ("5.6.7.8/32", _ev("dup")),
-               ("5.6.7.8/32", _ev("dup")), ("9.9.9.0/24", _ev("CHANGED")),
+               ("5.6.7.8/32", _ev("dup")), ("9.9.9.0/24", _ev("seven")),
                ("2001:db8::/48", _ev("six"))]
     a = _build(tmp_path, "a", BASE_RECORDS, intern=False)
     b = _build(tmp_path, "b", changed, intern=False)
@@ -170,8 +173,9 @@ def test_inline_value_diff_counts(tmp_path):
         assert va is not None and vb is not None and va != vb
         first_diff = next(i for i in range(len(va)) if va[i] != vb[i])
         assert first_diff > 16
-        assert orjson.loads(va)[1][0]["comment"] == "third"
-        assert orjson.loads(vb)[1][0]["comment"] == "CHANGED"
+        # #1866 PR-3:行值是二进制内联行,按 interned=False 解码比逻辑值
+        assert decode_value(va, interned=False)[1][0]["comment"] == "third"
+        assert decode_value(vb, interned=False)[1][0]["comment"] == "seven"
     finally:
         ea.close()
         eb.close()
