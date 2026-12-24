@@ -182,3 +182,83 @@ def test_attribution_hint_only_on_nonzero_side(key_replay, tmp_path, capsys):
     assert "only_A=1" in out
     assert "only_B=" not in out
     assert out.count(_HINT) == 1
+
+
+def _payload_cov(k, sources, *, asof=None):
+    return ({"k": k, "asof": asof,
+             "classifications": {"blacklist": {"details": [
+                 {"source": s} for s in sources]}},
+             "attributes": {}}, None, None)
+
+
+def _replay_cov(cover_keys):
+    """cover_keys 里的键带 sa 覆盖源,其余不带。"""
+    def replay(k, *, asof=None, enforce_key_types=False):
+        return _payload_cov(k, ["sa"] if k in cover_keys else (), asof=asof)
+    return replay
+
+
+def test_coverage_change_attributed_not_judged(key_replay, tmp_path, capsys):
+    """覆盖源三分类(主会话代裁 2026-12-25):S_snap != S_now 的共同键
+    按源归因不判——快照侧有 sa 覆盖、现载侧丢失,逐字节必不同但属
+    数据时间差 → 退 0、`sa: -1 keys lost coverage` 与 attributed 行照印。"""
+    base = tmp_path / "base.json"
+    keysets = {"s1": {f"k{i}.example" for i in range(5)}}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1},
+        keysets=keysets,
+        replay=_replay_cov({f"k{i}.example" for i in range(5)})) == 0
+    rc = key_replay.main(
+        ["--compare", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1},
+        keysets=keysets,
+        replay=_replay_cov(set()))
+    out = capsys.readouterr().out
+    # k0.example(样本 stride 命中):快照 sa → 现载无 → 归因;
+    # 哨兵键两侧同空覆盖,照判。
+    assert "attributed=1 judged=10" in out
+    assert "sa: -1 keys lost coverage" in out
+    assert rc == 0
+
+
+def test_same_coverage_real_diff_still_red(key_replay, tmp_path, capsys):
+    """同覆盖源集合、无纪元变化、字节不同 → 仍然红(归因不是万能放行,
+    主会话代裁 2026-12-25 (b))。"""
+    base = tmp_path / "base.json"
+    keysets = {"s1": {f"k{i}.example" for i in range(5)}}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1},
+        keysets=keysets, replay=_replay_cov(set())) == 0
+    def replay2(k, *, asof=None, enforce_key_types=False):
+        p, _i, _g = _payload_cov(k, (), asof=asof)
+        if k == "k0.example":
+            p["raw"] = "changed-value"
+        return p, None, None
+    rc = key_replay.main(
+        ["--compare", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1},
+        keysets=keysets, replay=replay2)
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "k0.example" in out
+
+
+def test_attribution_dominant_exits_2(key_replay, tmp_path, capsys):
+    """归因占共同键多数 → 打 ATTRIBUTION-DOMINANT 并退 2(不是 0),
+    主会话代裁 2026-12-25 (a):这种面不适合做读者等价验证。"""
+    base = tmp_path / "base.json"
+    keysets = {"s1": {f"k{i}.example" for i in range(5)}}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1},
+        keysets=keysets,
+        replay=_replay_cov(keysets["s1"] | set(key_replay.MISSING))) == 0
+    rc = key_replay.main(
+        ["--compare", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1},
+        keysets=keysets, replay=_replay_cov(set()))
+    out = capsys.readouterr().out
+    assert "ATTRIBUTION-DOMINANT" in out
+    assert rc == 2

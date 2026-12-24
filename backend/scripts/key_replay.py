@@ -13,25 +13,39 @@ or data drift), but walks non-IP keys instead of IPs:
   only, no hard-coded source names).
 
 Compare judges (2 and 4 must pass; 1 gates epochs; 3 informational;
-one printed line each) — all judged per COMMON key only (#1971):
+one printed line each) — all judged per COMMON key only (#1971), and
+common keys are classified by their EVIDENCE-COVERAGE sets before judging
+(owner ruling 2026-12-25, a refinement of the 2026-12-24 ruling; source:
+review-1980 P1-1 + the FACE B readout where 201 common keys lost their
+smet_nrd attribute evidence to a day-file rollover):
   1. epochs equal (--allow-epoch-change, #1866 phase a: migration mode lets
      epoch differences through — the store is rewritten so epochs move —
      and prints `epochs changed (allowed)`; sample/replay judges still run,
      and a key store that went empty is still drift in either mode);
-  2. keys expected NOT to change are byte-identical (expected-unchanged =
-     sampled keys where no single publisher is named by two or more of its
-     sources — same-publisher dedup must not touch them);
+  2. common keys whose coverage set is IDENTICAL on both sides and none of
+     the covering sources changed epoch must be byte-identical;
   3. informational only (#1971): how many sampled keys actually changed,
      printed as `changed=N expected=M` — NOT a failing judge any more:
      same-code replay of identical data yields changed=0 against M
      expected-paired keys (the old "changed==expected" rule was therefore
      unreachable on self-compare, #1866 R-E2 ③);
-  4. per changed key, byte-identical after stripping the fields allowed to
-     move: per classification group `confidence` / `corroborated` /
-     `publishers` / `publisher_total` / `same_publisher`, top-level
-     `threat.confidence` / `threat.first_hand_source_count`.
+  4. common keys whose coverage set is IDENTICAL but where a covering
+     source changed epoch are byte-identical AFTER stripping the fields
+     allowed to move: per classification group `confidence` /
+     `corroborated` / `publishers` / `publisher_total` / `same_publisher`,
+     top-level `threat.confidence` / `threat.first_hand_source_count`.
+  Coverage set of a result = classifications[*].details[*].source
+  ∪ attributes[*].source (attribute sources count as coverage — otherwise
+  a lost domain_reg_date attribute is not attributable). Common keys whose
+  coverage sets DIFFER (a source stopped or started covering the key) are
+  NOT judged: they are attributed per source (`<src>: -N keys lost
+  coverage` / `+N keys gained coverage`) with an `attributed=<a>
+  judged=<j>` summary. Attribution is not a blanket pass: if attributed
+  keys are the MAJORITY of common keys, the compare prints
+  ATTRIBUTION-DOMINANT and exits 2 — such a face is not suitable for
+  reader-equivalence validation at all.
 
-Verdict = common-key value_diff (#1971, owner ruling 2026-12-24): judges 2
+Verdict (#1971, owner ruling 2026-12-24, refined 2026-12-25): judges 2
 and 4 are the failing comparisons, run ONLY over common keys (snapshot
 sample ∩ current sample). Snapshot-only keys (only_A) are skipped and
 attributed, not replayed — replaying them would be a guaranteed miss and
@@ -39,15 +53,16 @@ would re-introduce the key-set-difference-as-drift false alarm the ruling
 removed. A key-set difference (only_A / only_B) is reported and
 attributed — the two sides' data are from different times, e.g. a day
 file rolled over — but is NOT data drift and does not fail the compare
-(E-1 readout: smet_nrd only_A=780,133 with common-key value_diff=0;
-only a key store going fully empty is still drift, either mode).
+(E-1 readout: smet_nrd only_A=780,133; only a key store going fully
+empty is still drift, either mode).
 
-value_diff precision (review-1980 P2-2, kept as-is): common keys that are
-paired (expected-changed, judge 4) are judged EQUAL AFTER STRIPPING the
-allowed-to-move fields — moves of confidence / publishers etc. on paired
-keys are not a value_diff; non-paired common keys (judge 2) must be
-byte-identical. This is #1059's pre-existing contract, not widened by
-#1971.
+value_diff precision: a common key with identical coverage and no covering-
+source epoch change must be byte-identical; with a covering-source epoch
+change it is judged equal after stripping the allowed-to-move fields
+(#1059's pre-existing contract for paired keys, now applied to the
+epoch-moved class). The snapshot stores that side's paired keys as `pair`
+for the judge-3 informational denominator (union of snapshot and current
+pair; legacy snapshots without the item fall back with one line).
 
 Usage (from repo root, worktree or main):
   backend/.venv/bin/python backend/scripts/key_replay.py --snapshot OUT
@@ -282,10 +297,11 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         common = [k for k in keys if k not in set(only_a)]
         print(f"common keys judged: {len(common)} "
               f"(snapshot-only skipped: {len(only_a)})")
-        # 快照当时的配对键照收(review-1980 P2-3):键集差放行后,某键
-        # 快照时配对、现在不再配对,只看现在的 pair 会把它落进判据 2
-        # 按 raw 比而假红;并集后两边视为配对。旧快照无 "pair" 项时退回
-        # 现状并打一行说明。
+        # 快照当时的配对键照收(review-1980 P2-3):判据 3 的 expected
+        # 分母用 pair_snapshot ∪ pair_now(键集差放行后某键快照时配对、
+        # 现在不再配对,只看现状 pair 会少算)。旧快照无 "pair" 项时退回
+        # 现状并打一行说明。配对键只进信息行,不决定判定——判定看下面的
+        # 覆盖源三分类。
         if "pair" in base:
             pair_effective = pair | set(base["pair"])
         else:
@@ -293,6 +309,31 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
             print("(snapshot has no stored pair: pre-fix snapshot, "
                   "expected-changed uses current pair only)")
         expected_changed = {k for k in common if k in pair_effective}
+        # 纪元变了的源集合(覆盖源三分类的「纪元变化」判据)
+        changed_epoch_sources = {
+            name for name in set(epochs) | set(base["epochs"])
+            if epochs.get(name) != base["epochs"].get(name)}
+
+        def _coverage(p) -> frozenset:
+            """覆盖源集合:结果里 classifications[*].details[*].source
+            ∪ attributes[*].source(主会话裁 2026-12-25:attributes 源
+            算覆盖,否则 smet_nrd 的 domain_reg_date 丢失无法归因;
+            review-1980 P1-1 后续读数:FACE B 201 条红全是这个形状)。"""
+            if not isinstance(p, dict):
+                return frozenset()
+            cov: set = set()
+            cls = p.get("classifications")
+            groups = cls.values() if isinstance(cls, dict) else (cls or [])
+            for g in groups:
+                for d in g.get("details") or ():
+                    if isinstance(d, dict) and d.get("source"):
+                        cov.add(d["source"])
+            for atts in (p.get("attributes") or {}).values():
+                if isinstance(atts, list):
+                    for d in atts:
+                        if isinstance(d, dict) and d.get("source"):
+                            cov.add(d["source"])
+            return frozenset(cov)
 
         t0 = time.perf_counter()
         live: dict[str, dict] = {}
@@ -308,13 +349,50 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         def stripped_bytes(k: str) -> bytes:
             return orjson.dumps(_strip(live[k]))
 
-        unchanged = [k for k in common if k not in expected_changed]
-        bad2 = [k for k in unchanged if raw_bytes(k)
+        # 覆盖源三分类(主会话代裁 2026-12-25,Q4 口径的精确化;
+        # 出处 review-1980 P1-1 + FACE B 读数 201 条 smet_nrd 丢覆盖):
+        #   S_snap == S_now 且无覆盖源纪元变化 → 判据 2 逐字节;
+        #   S_snap == S_now 但有覆盖源纪元变化 → 判据 4 剥可动字段;
+        #   S_snap != S_now(某源不再/新覆盖)→ 按源归因,不判——
+        #   快照与现载两侧数据时间不同,该键的证据面本身换了,逐字节比
+        #   必假红;归因不是万能放行:归因占共同键 >50% 时退 2。
+        lost_by: dict[str, int] = {}
+        gained_by: dict[str, int] = {}
+        attributed = 0
+        judged_raw: list[str] = []
+        judged_stripped: list[str] = []
+        for k in common:
+            s_snap = _coverage(base["results"][k])
+            s_now = _coverage(live[k])
+            if s_snap != s_now:
+                attributed += 1
+                for src in s_snap - s_now:
+                    lost_by[src] = lost_by.get(src, 0) + 1
+                for src in s_now - s_snap:
+                    gained_by[src] = gained_by.get(src, 0) + 1
+            elif s_now & changed_epoch_sources:
+                judged_stripped.append(k)
+            else:
+                judged_raw.append(k)
+        if attributed:
+            for src in sorted(lost_by):
+                print(f"  {src}: -{lost_by[src]} keys lost coverage")
+            for src in sorted(gained_by):
+                print(f"  {src}: +{gained_by[src]} keys gained coverage")
+        judged_n = len(common) - attributed
+        print(f"attributed={attributed} judged={judged_n}")
+        dominant = common and attributed * 2 > len(common)
+        if dominant:
+            print("ATTRIBUTION-DOMINANT: attributed keys are the majority "
+                  "of common keys — this face is not suitable for reader-"
+                  "equivalence validation")
+
+        bad2 = [k for k in judged_raw if raw_bytes(k)
                 != orjson.dumps(base["results"][k])]
         if bad2:
             ok = False
-        print(f"2. expected-unchanged byte-identical: "
-              f"{len(unchanged) - len(bad2)}/{len(unchanged)}"
+        print(f"2. byte-identical (same coverage, epochs stable): "
+              f"{len(judged_raw) - len(bad2)}/{len(judged_raw)}"
               + (f" first bad: {bad2[:5]}" if bad2 else ""))
 
         changed = set()
@@ -335,16 +413,18 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
               + (f" missing-change: {missing[:5]}" if missing else "")
               + " (informational, not judged — #1971)")
 
-        bad4 = [k for k in sorted(changed)
+        bad4 = [k for k in sorted(judged_stripped)
                 if stripped_bytes(k)
                 != orjson.dumps(_strip(base["results"][k]))]
         if bad4:
             ok = False
-        print(f"4. stripped changed keys byte-identical: "
-              f"{len(changed) - len(bad4)}/{len(changed)}"
+        print(f"4. stripped byte-identical (same coverage, epochs moved): "
+              f"{len(judged_stripped) - len(bad4)}/{len(judged_stripped)}"
               + (f" first bad: {bad4[:5]}" if bad4 else ""))
         print(f"(replay wall {elapsed:.1f}s, {len(common)} keys, "
               f"epoch_change={'allowed' if args.allow_epoch_change else 'no'})")
+        if dominant:
+            return 2
         return 0 if ok else 1
 
     ap.error("one of --snapshot / --compare is required")
