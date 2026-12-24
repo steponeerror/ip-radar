@@ -228,7 +228,10 @@ def test_download_failed_rows_fields_and_throttle(tmp_path, monkeypatch):
     S-5:轮询 1 秒行数
     保持 1,去 sleep 定长);committed 行不受影响(另行落、
     event=committed);节流过期方向(修批 P2-1):回拨陈键再跑同键 →
-    新落一行,陌生陈键被顺手清掉。"""
+    新落一行,陌生陈键被顺手清掉。
+    #1940 P2-2 口径统一(逐行核对后写实):任务级行不带 error_tail
+    ——异常文案只进 WARNING 与 task.error;尾摘只在单家 partial 行
+    (#916)与 rebuild_failed 行(#1628)。断言钉 error_tail 不在行上。"""
     import urllib.error
 
     import ipdb._rebuild_log as rl
@@ -251,6 +254,7 @@ def test_download_failed_rows_fields_and_throttle(tmp_path, monkeypatch):
     assert conn_row["retries"] is None      # 任务面拿不到重试数(注释口径)
     assert conn_row["elapsed_s"] >= 0
     assert "partial" not in conn_row and "feed" not in conn_row
+    assert "error_tail" not in conn_row   # #1940 P2-2:任务级行不带异常文案
     # #916:全挂路径只有任务级一行,不重复落 partial 行。
 
     # S-4 记账在写成功之后,与行可见性差半拍:先等键入账,再跑同键失败
