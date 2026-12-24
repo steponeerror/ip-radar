@@ -620,6 +620,9 @@ def _spill_buckets(rows, buckets_dir) -> tuple[int, int, _TemplateStats]:
             n_rows += 1
             sum_val_bytes += len(value)
             stats.note(canonical, ev)
+            # #1987:分桶段心跳(生产实测整段 >60min 零输出被静默线杀);
+            # 节流在 heartbeat_stage 内部,非子进程车道 no-op。
+            _lmdb.heartbeat_stage("keys-spill", n_rows)
     finally:
         for h in handles:
             h.close()
@@ -836,6 +839,8 @@ def _write_sorted_buckets(env, buckets_dir, *, sort_key=None,
                 prev_committed = prev
                 break
         n_written += len(table)
+        # #1987:排序回写段心跳(同 keys-spill,见 _sources._lmdb 模块注)。
+        _lmdb.heartbeat_stage("keys-sort", n_written)
     return n_written
 
 
@@ -948,6 +953,8 @@ def _rev_pass1(rows, work, counters) -> None:
         for canonical, evidence in rows:
             r = _revindex._classify_one(canonical, evidence, cache)
             counters["rows"] += 1
+            # #1987:反查索引第一遍心跳(域名键源的静默长段,同上)。
+            _lmdb.heartbeat_stage("rev-harvest", counters["rows"])
             # 行级判据照抄 build_entries 的 sum 条件(独立 if,不 elif)。
             if r.family_reason == "ok":
                 counters["family_rows"] += 1

@@ -433,6 +433,11 @@ class RetentionStore:
                     _apply_group(w, sid, gk, group, round_ts, day_number(day),
                                  first_line, kind, ev_bytes)
                     report.rows += len(group)
+                    # #1987:归档段心跳(生产 codelake_hashes 372 万键归档
+                    # 实测 >60min 零输出被静默线杀 ×3;节流在
+                    # heartbeat_stage 内部,父进程车道 / 播种线程无 sink
+                    # 时 no-op)。
+                    _lmdb.heartbeat_stage("archive", report.rows)
                     if kind == "new":
                         report.new += 1
                     elif kind == "changed":
