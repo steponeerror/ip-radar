@@ -977,9 +977,11 @@ class IpListSource(SourceBase):
         IP/网段。覆写为不查的只有一类:entry 本身不是一个 IP 词的源
         (CsvSource 的 entry 是整份文件文本;声明带键名单的 entry 是
         域名 / URL / 哈希原词)。这是按源的类型声明「我的 entry 不是
-        IP 词」,不是开关:没有声明键、环境变量或运行期参数能改它;
-        错误页由各自已有的行级校验 / 表头核对 / 零行门槛 / 零键拒落盘
-        拦(#1925、#1859)。"""
+        IP 词」,不是开关:没有声明键、环境变量或运行期参数能改它。
+        错误页谁拦(#1954 跟进):声明式 csv 有行级校验 / 表头核对 /
+        零行门槛(#1925、#1859),声明带键名单有零键拒落盘;手写的
+        6 个 CsvSource 子类下载期没有行级校验,错误页会落盘,由重建
+        期零记录守卫(_zero_records_guard)挡住提交。"""
         _reject_non_ip_tokens(
             self.name, [self._guard_token(e) for e in entries])
 
@@ -1089,10 +1091,14 @@ class CsvSource(IpListSource):
         parse_raw 的 entry 是整份文件文本(一个 entry),不是一个词,
         对它做 IP/网段判断会把干净 CSV 全部拒掉(proxyscrape /
         sw_threats / sw_scanners / f3csystems / drb_ra / turris_greylist
-        与声明式 csv)。CSV 的行级校验在 parse_row / 表头核对 / 零行
-        门槛(_declared 的「zero rows kept」),不在守卫。这是按源的
-        类型声明 entry 不是 IP 词,不是开关:无声明键、无环境变量、
-        无运行期参数。"""
+        与声明式 csv)。这是按源的类型声明 entry 不是 IP 词,不是开关:
+        无声明键、无环境变量、无运行期参数。错误页谁拦要分两类说
+        (#1954 跟进票):声明式 csv 有行级校验 / 表头核对 / 零行门槛,
+        下载期就拦;手写的 6 个 CsvSource 子类(proxyscrape /
+        sw_threats / sw_scanners / f3csystems / drb_ra / turris_greylist)
+        下载期没有行级校验,错误页会落盘顶掉好文件,由重建期零记录
+        守卫(_zero_records_guard)挡住提交——LMDB 旧纪元保得住,
+        数据文件要等下一轮成功下载才恢复。"""
         return None
 
     def parse_row(self, row: list[str]) -> dict | None:
