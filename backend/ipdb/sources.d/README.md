@@ -5,7 +5,9 @@
 解析的 IP 名单源已由 Python 类迁为本目录声明**(binarydefense /
 knock_knock / rtbh / siberkapan / ciarm / greensnow / emerging_threats /
 cps_collected_iocs / ustc_blackip / gorkemgun_sgb_blocklist;逐字节一致
-对拍工单 #1798;misakaio_chnroutes2 表达不了,留代码);公开源以后也用声明
+对拍工单 #1798;misakaio_chnroutes2 表达不了,留代码)。批 2 起再迁 4 个带
+解析选项的源:az0_vpn_ip / hookzof / thespeedx 用 `ip_list` 选项 +
+`evidence`,ipsum 用 `csv` 的 `min` 门槛(逐字节一致对拍同工单);公开源以后也用声明
 文件,放这里走 PR;运行期加减在数据目录 `sources.d/`,见下文
 「运行期:重新扫描与移除(#1797)」。本目录任一文件校验失败 =
 启动即炸(与元数据契约违规同级)。

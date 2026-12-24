@@ -2011,3 +2011,38 @@ def test_env_data_dir_bad_republishes_import_ok_and_validate_err(tmp_path):
     import ipdb._declarations as _d
     assert len([l for l in lines if l.startswith("OK")]) == \
         len(list(_d.repo_decl_dir().glob("*.yaml")))
+
+
+def test_header_false_bind_does_not_read_file(tmp_path):
+    """#1798 T2 批 2:header 为假的声明 csv 源,对照只由声明的 names 和
+    delimiter 算出——数据文件不存在时 _bind_real_header 不抛、返回的
+    对照等于按 names 建的对照;同一份声明把 header 改成 true 后,文件
+    不存在时打开即炸(FileNotFoundError——_bind_real_header 只对
+    「读不到表头行」抛 RuntimeError,缺文件是 open 原样抛)。钉现有
+    行为,证红见工单。"""
+    probe = tmp_path / "probe.yaml"
+    probe.write_text("name: _hdr_false_probe\n", encoding="utf-8")
+    doc = {
+        "name": "_hdr_false_probe", "category": "threat",
+        "url": "https://example.invalid/x", "filename": "hdr_false.txt",
+        "stale_days": 1, "reliability": 0.55, "provenance_tier": "B",
+        "publisher": "_hdr_false_probe",
+        "attribution": {"name": "probe", "url": "https://example.invalid"},
+        "data_license": "unknown",
+        "classification_type": "blacklist", "verdict": "malicious",
+        "fields": ["is_malicious"], "parser": "csv",
+        "csv": {"header": False, "names": ["ip", "count"],
+                "delimiter": "\t", "ip_column": "ip", "unmapped": "drop"},
+        "sample": {"input": "1.2.3.4\t5\n", "expect": [{"_ip": "1.2.3.4",
+                  "classification_type": "blacklist", "verdict": "malicious",
+                  "reporter_count": 5}]},
+    }
+    cls = decl._compile(doc, "repo", probe)
+    inst = cls(data_dir=tmp_path)          # 数据文件不存在
+    bind = inst._bind_real_header()
+    assert bind == {"ip": 0, "count": 1}, bind
+    doc["csv"]["header"] = True
+    cls2 = decl._compile(doc, "repo", probe)
+    inst2 = cls2(data_dir=tmp_path)
+    with pytest.raises(FileNotFoundError):
+        inst2._bind_real_header()
