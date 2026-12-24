@@ -92,6 +92,10 @@ EN_LOG_HEALTH = ("those hits do not produce access-log lines (4xx/5xx are still 
 ZH_LICENSE_GATE = ("加源流程含强制的 data_license 核对步:上游许可原文核不到就缺省不收,仅所有者例外放行时才写 `unknown` 并开补证票")
 EN_LICENSE_GATE = ("The add-source flow includes a mandatory data_license check: if the upstream license text cannot be verified, "
                    "the source is rejected by default, and only under an owner exception is the value `unknown` plus a follow-up evidence ticket")
+# #1917 声明文件后缀句:手册双语各一句(五步第①条尾,同句多址防漂)。
+ZH_DECL_SUFFIX = ("文件必须用 `.yaml` 或 `.yml` 后缀(两种都认,大小写不敏感);其它后缀的文件扫描时跳过并打一行 WARN")
+EN_DECL_SUFFIX = ("the file must use a `.yaml` or `.yml` suffix (both accepted, case-insensitive); "
+                  "files with any other suffix are skipped with a WARN line at scan time")
 
 # #1651 r2:sgitf_ai_agents #1457 ③ 裁决口径句(#1808 回修 P1-2 起手册署名段
 # 改按许可判行、名单删除,#1457 ③ 裁决句只剩源表行落点,中英两人组;
@@ -177,6 +181,21 @@ ROSTER: list[dict[str, Any]] = [
         "why": "#1651:加源流程 data_license 核对步手册句(en 落点;与 zh 条一起改)",
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": EN_LICENSE_GATE, "text": EN_LICENSE_GATE},
+        "mirrors": [],
+    },
+    # #1917 声明文件后缀句(中英各一,同 #1578 双人组)。
+    {
+        "id": "decl-suffix-manual-zh",
+        "why": "#1917:声明文件 .yaml/.yml 后缀手册句(zh 落点;与 en 条一起改)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_DECL_SUFFIX, "text": ZH_DECL_SUFFIX},
+        "mirrors": [],
+    },
+    {
+        "id": "decl-suffix-manual-en",
+        "why": "#1917:声明文件 .yaml/.yml 后缀手册句(en 落点;与 zh 条一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_DECL_SUFFIX, "text": EN_DECL_SUFFIX},
         "mirrors": [],
     },
     # #1651 r2:sgitf_ai_agents #1457 ③ 裁决口径句(手册署名段 + 源表行,中英四人组)。

@@ -59,13 +59,18 @@ class MaliciousIPSource(Source):
     def download(self, token: CancelToken | None = None) -> None:
         """5 片 → 内存并集 → 排序原子写(无证据管线:并集即键集)。
 
-        单片 404/空容忍记 last_partial_failure(碎片轮换属常态;ae 现为 0B),
-        全挂才 raise;并集 < MIN_UNION_KEYS 拒写——空/残缺内容永不落
-        _path,下次 rebuild 不可能静默清库(活性锚,abuseipdb 空检同旨)。
+        单片 404/空/纯注释容忍记 last_partial_failure(碎片轮换属常态;
+        个别片本就是 0B / 纯空白合法空片;纯注释片 = 非空但 0 可解析行,
+        #1972 与空体对齐),全挂才 raise;五片全纯注释 = 上游整体改版,
+        走 no entries parsed 文案 raise(#1977 回修 review-1977 P2-1,
+        归 _fail_classify 的 parse 分支,不落 other);并集 <
+        MIN_UNION_KEYS 拒写——空/残缺内容永不落 _path,下次 rebuild 不
+        可能静默清库(活性锚,abuseipdb 空检同旨)。
         """
         self._data_dir.mkdir(parents=True, exist_ok=True)
         union: set[str] = set()
         failed: list[str] = []
+        zero_entry: list[str] = []    # #1977 P2-1:200-OK 但纯注释的片
         self.last_partial_errors = {}
         for shard in _SHARDS:
             if token is not None and token.is_cancelled():
@@ -87,6 +92,13 @@ class MaliciousIPSource(Source):
                 self.last_partial_errors[shard] = "empty response"
                 logger.warning(f"Empty response for {shard}")
                 continue
+            # #1972(facts-guard-r2 第 1 节):纯注释/空白片(非空但 0
+            # 可解析行)此前静默得 0 键、不计失败,只靠 50 万键总地板兜底
+            # —— 片级判法与空体对齐:该片计入 failed,文案带 no entries
+            # parsed(归 _fail_classify 的 parse 分支)。计数按片内可解析
+            # 行数,不用并集增量(别片先收过同 IP 不会误判本片为空);
+            # 混合片(数据行 + 注释)照常入库不受影响。
+            shard_n = 0
             for line in data.decode("utf-8", errors="replace").splitlines():
                 line = line.strip()
                 if not line:
@@ -96,7 +108,24 @@ class MaliciousIPSource(Source):
                 except ValueError:
                     continue             # 脏行非证据
                 union.add(line)
+                shard_n += 1
+            if shard_n == 0:
+                failed.append(shard)
+                zero_entry.append(shard)
+                self.last_partial_errors[shard] = (
+                    "no entries parsed; likely an error page")
+                logger.warning(
+                    f"No parsable entries for {shard} "
+                    f"(comment/blank-only response)")
         self.last_partial_failure = failed
+        if zero_entry and len(zero_entry) == len(_SHARDS):
+            # #1977 P2-1(cn_isp / cdn_edges / dataplane #1964 先例):
+            # 五片全纯注释 = 上游整体改版,用带 no entries parsed 的文案
+            # raise(归 _fail_classify 的 parse 分支);混合网络失败仍走
+            # 下方旧文案。
+            raise RuntimeError(
+                f"malicious_ip: no entries parsed; likely an error page, "
+                f"existing data file kept")
         if len(failed) == len(_SHARDS):
             raise RuntimeError(
                 f"all malicious_ip shards failed to download: {_SHARDS}")

@@ -133,9 +133,9 @@ def test_compare_source_load_error_is_skip_not_clean_row(tmp_path):
 
 
 def test_compare_source_bare_stub_attribute_error_is_skip(tmp_path):
-    """裸桩(无 member_networks 方法)→ SKIP 留痕,不炸整条腿
-    (评审-1761 P2-2:keysets._source_ips 对裸桩是接住留痕的,探针
-    同口径)。"""
+    """裸桩(无 member_networks 方法)→ 具名 SKIP 留痕,不炸整条腿
+    (评审-1761 P2-2 原钉 SKIP 口径;#1974 review P2-1 起裸桩由前置
+    callable 判拦下,真 member_networks 内部的 AttributeError 透传)。"""
     (tmp_path / "raw.txt").write_text("1.2.3.4\n")
 
     class _Bare:
@@ -146,7 +146,7 @@ def test_compare_source_bare_stub_attribute_error_is_skip(tmp_path):
             return []
 
     row = compare_source(_Bare())
-    assert row["status"].startswith("SKIP(AttributeError")
+    assert row["status"] == "SKIP(no member_networks() (bare stub))"
     assert "other_parser" not in row and "keyset_parser" not in row
 
 
