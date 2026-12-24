@@ -1,19 +1,42 @@
 """样本表生成器(#1865 第③步 A3,F4 的门;任务书 §3.7)。
 
-给 23 个覆写 ``validate_content`` 的源各构造一组样本,期望表在旧代码
-(整文件文本入参)上生成并冻结到 ``content_guard_expected.json``,新代码
-(行序列入参)上由 ``test_default_download_guarantee.py`` 复算比对。
-样本名后缀 ``#old_mirror`` / ``#old_1000b`` = 复算时把对应字节摆成盘上
-旧文件(缩水守卫的 ``self._path``);无后缀 = 不摆旧文件。
+给 23 个覆写 ``validate_content`` 的源各构造一组样本,期望表冻结到
+``content_guard_expected.json``,由 ``test_default_download_guarantee.py``
+复算比对。样本名后缀 ``#old_mirror`` / ``#old_1000b`` = 复算时把对应字节
+摆成盘上旧文件(缩水守卫的 ``self._path``);无后缀 = 不摆旧文件。
 
-镜像原始件取 ``.eval-gate-mirror/<filename>``(CI 上没有就跳过对应样本,
-见测试的 skip 逻辑)。生成表头 ``_note`` 记录冻结时的提交 sha。
+样本分两类(#1920 回修代裁②,2026-12-24):
+- **构造样本**(empty / blank / html / html_ws / garbage 等):字节写死,
+  与镜像无关,任何环境(CI 无镜像也一样)永远照跑;
+- **镜像派生样本**(``mirror*`` 前缀):字节取自
+  ``.eval-gate-mirror/<filename>``,镜像缺件时不出现(测试侧自然跳过)。
 
-__main__ 用法:: ``python content_guard_samples.py --freeze``(旧代码上跑)。
+镜像指纹(#1920 代裁①):**按源文件逐个记**——``_note.mirror_files`` 是
+``{镜像文件名: sha256(文件名+字节) 前 16 位}``,缺件记 ``<absent>``;
+只有某个源自己的镜像文件变了,该源的镜像派生样本才被剔除,构造样本
+照跑(剔完为空才整条 skip,且 skip 带汇总行,``pytest -rs`` 可见)。
+CI 上没有镜像 ⇒ 全部 ``<absent>`` ⇒ 镜像派生样本本就不建 ⇒ 等于只有
+构造样本照跑,覆盖不丢(约 116 格)。
+
+期望表口径:`_note.call_signature` 记冻结时 ``validate_content`` 的入参
+口径。``pre-A3 text``(整文件 str,旧代码)= 与新代码(行序列)对拍,
+13 格已裁差异(D1/D2)在 ``_ALLOWED_DIFFS`` 里;``FileLines``(当前代码
+重冻)= 两边同口径,任何一格变都是 bug,无已裁差异。镜像派生格的判词
+里嵌着从镜像量出来的行数,冻结时数字串直接写成 ``#``(代裁 P2-2)。
+
+重冻(--freeze,#1920 P1-4 修到可用):**在当前代码上直接跑**
+``python3 backend/tests/source_infra/content_guard_samples.py --freeze``
+——用当前 FileLines 口径复算全部判词、重记每文件指纹、重算表内容
+sha256,产出 ``call_signature: FileLines`` 的新表。要在旧代码口径上
+保持「旧 vs 新」对拍的交叉验证,则先检出 ``_note.frozen_at_commit``
+那一版代码、拷入本生成器再跑 ``--freeze``(两条路都写明,不再假称
+在 pre-A3 代码上跑;手册无对应段落,见 PR 正文)。
 """
+import functools
 import hashlib
 import importlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,7 +47,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 def _mirror_dir() -> Path:
     """镜像目录:本检出根就近向上找 ``.eval-gate-mirror``;worktree 共享
-    主检出的镜像时也能找到(找不到 = 无镜像环境,CI 照常跳过)。"""
+    主检出的镜像时也能找到(找不到 = 无镜像环境,CI 照常只跑构造样本)。"""
     for p in Path(__file__).resolve().parents:
         if (p / ".eval-gate-mirror").is_dir():
             return p / ".eval-gate-mirror"
@@ -33,26 +56,6 @@ def _mirror_dir() -> Path:
 
 MIRROR_DIR = _mirror_dir()
 EXPECTED_JSON = Path(__file__).with_name("content_guard_expected.json")
-
-
-def mirror_fingerprint() -> str:
-    """镜像指纹(#1920):SOURCE_SPECS 引用的全部镜像文件按文件名排序后
-    对「文件名 + 字节内容」算 sha256,取前 16 个十六进制位。冻结表
-    ``_note.mirror_fingerprint`` 记录「样本表由哪一版镜像生成」;测试侧
-    比对当前指纹,不一致 = 镜像已刷新,冻结表未经当前镜像验证 → 明确
-    skip 并写原因,不许红(2026-12-24 代裁甲)。"""
-    h = hashlib.sha256()
-    for _mod, filename, _shrink in sorted(
-            SOURCE_SPECS.values(), key=lambda s: s[1] or ""):
-        if not filename:
-            continue
-        path = MIRROR_DIR / filename
-        h.update(filename.encode("utf-8"))
-        if path.exists():
-            h.update(path.read_bytes())
-        else:
-            h.update(b"<absent>")
-    return h.hexdigest()[:16]
 
 # (模块名,镜像文件名或 None,是否带缩水守卫读旧文件)。镜像缺件的源
 # (offensive_agency / malwarebazaar / netapi)只有构造样本,覆盖最薄,
@@ -83,6 +86,43 @@ SOURCE_SPECS = {
     "tweetfeed": ("tweetfeed", "tweetfeed.csv", False),
     "voipbl": ("voipbl", "voipbl.txt", False),
 }
+
+
+@functools.lru_cache(maxsize=None)
+def file_fingerprint(filename: str, mirror_dir: str = str(MIRROR_DIR)) -> str:
+    """单个镜像文件的指纹(#1920 回修代裁①):sha256(文件名 + 字节内容)
+    前 16 个十六进制位;缺件记 ``<absent>``(缺件状态也算指纹的一部分,
+    文件从有到无同样算「变了」)。只读自己这一个文件(评审 P2-5:不再
+    23 条各读一遍全部 20 个文件、含 213 MB 的 codelake_hashes.txt);
+    lru_cache 后同文件只读一次。"""
+    path = Path(mirror_dir) / filename
+    h = hashlib.sha256()
+    h.update(filename.encode("utf-8"))
+    h.update(path.read_bytes() if path.exists() else b"<absent>")
+    return h.hexdigest()[:16]
+
+
+def mirror_file_fingerprints(mirror_dir: str | Path | None = None) -> dict[str, str]:
+    """SOURCE_SPECS 引用的全部镜像文件 → 各自指纹(按文件名排序)。"""
+    d = str(mirror_dir) if mirror_dir else str(MIRROR_DIR)
+    return {filename: file_fingerprint(filename, d)
+            for filename in sorted(
+                {s[1] for s in SOURCE_SPECS.values() if s[1]})}
+
+
+MASK_NOTE_KEY = "masked_digits"
+
+
+def _mask_mirror_digits(verdict: str | None) -> str | None:
+    """镜像派生格的判词嵌着从镜像件量出来的行数("2352 rows is less than
+    half the existing 5675 rows"),镜像一刷新必漂(#1920 P2-2/P2-3):
+    冻结时把数字串写成 ``#`` 落盘——只掩镜像派生格,构造样本格的数字
+    是确定字节量出来的,原样保留、原样比对。哪些格被掩记进
+    ``_note.masked_digits``(判词本身可能含字面 ``#``,如 voipbl 的
+    ``'# TOTAL NETBLOCK: <n>'``,不能用「含 #」当掩码标记)。"""
+    if verdict is None:
+        return None
+    return re.sub(r"\d+", "#", verdict)
 
 
 def _source_class(module_name: str):
@@ -131,7 +171,7 @@ def _constructed_samples() -> dict[str, bytes]:
 
 def build_samples() -> dict[str, dict[str, tuple[bytes, bytes | None]]]:
     """{源名: {样本名: (新正文字节, 旧文件字节或 None)}}。
-    镜像缺件时对应样本不出现(测试侧自然跳过)。"""
+    镜像缺件时镜像派生样本不出现(测试侧自然跳过)。"""
     result: dict[str, dict[str, tuple[bytes, bytes | None]]] = {}
     for src_name, (_mod, filename, has_shrink) in SOURCE_SPECS.items():
         samples: dict[str, tuple[bytes, bytes | None]] = {}
@@ -160,8 +200,10 @@ def build_samples() -> dict[str, dict[str, tuple[bytes, bytes | None]]]:
 
 def validate_once(cls, body: bytes, old: bytes | None,
                   root: Path) -> str | None:
-    """旧代码口径:整读解码成 text 后调 ``validate_content(text)``。
+    """当前代码口径:``validate_content(FileLines(新正文))``。
     ``old`` 非 None 时摆成盘上旧文件(缩水守卫读 ``self._path``)。"""
+    from ipdb._sources._textlines import FileLines
+
     d = root / "data"
     d.mkdir(parents=True, exist_ok=True)
     src = cls(d)
@@ -172,45 +214,65 @@ def validate_once(cls, body: bytes, old: bytes | None,
             src._path.unlink()
     else:
         src._path.write_bytes(old)
-    text = body.decode("utf-8", errors="replace")
     try:
-        return src.validate_content(text)
-    except Exception as e:               # 旧口径上守卫可整建崩(StringIO
-        # + csv 遇裸 \r):下载链里同样以异常收场 = fail-closed 拒收,
-        # 表里记异常名占位;新代码口径差归 D1,报告逐格列出。
+        return src.validate_content(FileLines(new))
+    except Exception as e:               # 守卫可整建崩(与下载链一致的
+        # fail-closed 行为):表里记异常名占位,任何一格变都是信号。
         return f"<{type(e).__name__}>"
 
 
+def _table_sha256(table: dict) -> str:
+    """期望表内容 sha256(#1920 P2-1,代裁甲「记样本表内容的 sha256」):
+    对全部源判词(不含 ``_note`` 本身,指纹与口径注记不属于表内容)的
+    canonical JSON 算全量哈希,测试侧可复核表未被手改漂移。"""
+    payload = {k: v for k, v in table.items() if k != "_note"}
+    return hashlib.sha256(json.dumps(
+        payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def freeze() -> None:
+    """在**当前代码**上重冻期望表(见模块 docstring 的两条重冻路)。"""
+    from ipdb._sources._textlines import FileLines  # noqa: F401 — 口径自证
+
     sha = subprocess.run(["git", "rev-parse", "--short=9", "HEAD"],
                          cwd=REPO_ROOT, capture_output=True,
                          text=True).stdout.strip()
-    table: dict[str, object] = {
-        "_note": {
-            "frozen_at_commit": sha,
-            "mirror_fingerprint": mirror_fingerprint(),
-            "method": ("validate_content called with the whole file "
-                       "decoded via utf-8/replace (pre-A3 text signature); "
-                       "#old_* suffix = shrink-guard old file placed at "
-                       "self._path; mirror samples need .eval-gate-mirror/; "
-                       "verdicts compared with digits normalized (#1920: "
-                       "shrink-guard row counts drift on mirror refresh)"),
-            "lmdb": "unrelated — pure in-memory guard calls",
-        }
-    }
+    table: dict[str, object] = {}
+    masked: list[str] = []
     for src_name, samples in build_samples().items():
         cls = _source_class(SOURCE_SPECS[src_name][0])
         out: dict[str, str | None] = {}
         for s_name, (body, old) in samples.items():
             with tempfile.TemporaryDirectory() as td:
-                out[s_name] = validate_once(cls, body, old, Path(td))
+                verdict = validate_once(cls, body, old, Path(td))
+            if s_name.startswith("mirror") and verdict is not None:
+                masked.append(f"{src_name}::{s_name}")
+                verdict = _mask_mirror_digits(verdict)
+            out[s_name] = verdict
         table[src_name] = out
+    table["_note"] = {
+        "frozen_at_commit": sha,
+        "call_signature": "FileLines (current code)",
+        "mirror_files": mirror_file_fingerprints(),
+        "masked_digits": masked,
+        "table_sha256": _table_sha256(table),
+        "method": ("validate_content called with FileLines over the new "
+                   "body (current signature); #old_* suffix = shrink-guard "
+                   "old file placed at self._path; mirror-derived samples "
+                   "(mirror* names) get digit runs masked to '#' at freeze "
+                   "(row counts drift on mirror refresh, #1920); verdicts "
+                   "compared raw unless the expected carries '#'; "
+                   "re-freeze in place with --freeze, or checkout "
+                   "frozen_at_commit's code and copy this generator in to "
+                   "keep the pre-A3 cross-check"),
+        "lmdb": "unrelated — pure in-memory guard calls",
+    }
     EXPECTED_JSON.write_text(
         json.dumps(table, ensure_ascii=False, indent=1, sort_keys=True)
         + "\n", encoding="utf-8")
     n = sum(len(v) for k, v in table.items() if k != "_note")
     print(f"frozen {EXPECTED_JSON.name}: {len(table) - 1} sources, "
-          f"{n} cells")
+          f"{n} cells, table_sha256={table['_note']['table_sha256'][:16]}")
 
 
 if __name__ == "__main__":

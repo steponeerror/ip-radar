@@ -573,45 +573,90 @@ _ALLOWED_DIFFS = {
 }
 
 
-def _normalize_verdict(v: str | None) -> str | None:
-    """#1920(代裁甲):缩水守卫的判词里嵌着从镜像件量出来的行数
-    ("2352 rows is less than half the existing 5675 rows"),镜像一刷新
-    行数必变。期望值不记行数——比对前把判词里的数字串归一成 "#",
-    样本表内容本身由 ``_note.mirror_fingerprint`` 钉住(指纹变了整表
-    skip,见下),行数漂移不再制造假红。"""
-    if v is None:
-        return None
-    import re
-    return re.sub(r"\d+", "#", v)
+# 汇总台账(#1920 回修代裁③):pytest_terminal_summary(source_infra/
+# conftest.py)在测试结束打一行——哪些源因镜像指纹变被剔了镜像派生
+# 样本、跑了多少格 / skip 多少格、重冻命令;skip 本身另有 warning 与
+# -rs 可见的原因。
+_MIRROR_SKIP_REPORT = {
+    "changed_sources": [],
+    "cells_ran": 0,
+    "cells_skipped": 0,
+    "params_skipped": [],
+}
+
+import re as _re
+
+
+def _verdict_matches(exp: str | None, got: str | None,
+                     masked: bool = False) -> bool:
+    """#1920(代裁甲,P2-3 收窄):期望值不记镜像行数——冻结时被掩的格
+    (``_note.masked_digits`` 点名,见 content_guard_samples)数字串已
+    写成 ``#`` 落盘,比对时两边数字归一;其余格(构造样本与守卫放行格)
+    逐字比对,数字差异是真信号,不再被归一遮掉。判词里的字面 ``#``
+    (如 ``'# TOTAL NETBLOCK'``)不触发归一,只有点名格才归一。"""
+    if exp is None or got is None:
+        return exp == got
+    if masked:
+        return _re.sub(r"\d+", "#", got) == exp
+    return got == exp
 
 
 @pytest.mark.parametrize("src_name", sorted(_CG_SOURCE_SPECS))
 def test_content_guard_sample_table(tmp_path, src_name):
-    """F4:冻结期望表(content_guard_expected.json,旧代码口径生成)与
-    新代码(行序列口径)复算逐格比对;差异格必须恰为上表 13 格(D1/D2),
-    其余任何一格变了都是 bug(任务书 §3.7、§10 第 3 条)。
+    """F4:冻结期望表(content_guard_expected.json)与当前代码复算逐格
+    比对;pre-A3 口径冻结的表,差异格必须恰为上表 13 格(D1/D2);
+    FileLines 口径(当前代码重冻)的表两边同口径,任何一格变都是 bug
+    (任务书 §3.7、§10 第 3 条)。
 
-    #1920(代裁甲):冻结表 ``_note.mirror_fingerprint`` 记录样本表由
-    哪一版镜像生成;当前镜像指纹不一致 = 冻结表未经当前镜像验证,
-    明确 skip 并写原因(镜像派生样本与行数都会变),不许红。"""
+    #1920 回修(代裁①②③):指纹**按源文件逐个记**(_note.mirror_files);
+    某源的镜像文件指纹变了 → 只剔该源的镜像派生样本(mirror* 前缀),
+    构造样本(empty / blank / html / html_ws / garbage)永远照跑;
+    剔完为空才整条 skip。skip 带可操作步骤与 warning,测试结束有汇总行
+    (conftest pytest_terminal_summary,-rs 亦可见)。CI 无镜像 ⇒ 镜像
+    派生样本本就不建 ⇒ 构造样本照跑,覆盖不丢。"""
     import json
+    import logging
     import tempfile
     from pathlib import Path
 
     from ipdb._sources._textlines import FileLines
 
     expected = json.loads(_cg.EXPECTED_JSON.read_text(encoding="utf-8"))
-    frozen_fp = expected.get("_note", {}).get("mirror_fingerprint")
-    current_fp = _cg.mirror_fingerprint()
-    if frozen_fp != current_fp:
-        pytest.skip(
-            f"mirror refreshed since sample table was frozen: "
-            f"frozen={frozen_fp!r} current={current_fp!r} — mirror-derived "
-            f"samples and verdict row counts are stale; re-verify the "
-            f"table against the current mirror and update "
-            f"_note.mirror_fingerprint (#1920)")
-    cls = _sample_source_cls(_cg.SOURCE_SPECS[src_name][0])
+    note = expected.get("_note", {})
+    frozen_files = note.get("mirror_files", {})
+    masked_cells = set(note.get("masked_digits", []))
+    # pre-A3 text = 旧代码整文件口径冻结,新旧对拍,13 格已裁差异;
+    # FileLines = 当前代码重冻,两边同口径,无已裁差异。
+    declared_all = (_ALLOWED_DIFFS if "pre-A3" in note.get(
+        "call_signature", "pre-A3 text") else set())
+    cls = _sample_source_cls(_CG_SOURCE_SPECS[src_name][0])
     samples = _cg.build_samples()[src_name]
+    filename = _CG_SOURCE_SPECS[src_name][1]
+    if filename and filename in frozen_files:
+        current_fp = _cg.file_fingerprint(filename)
+        if current_fp != frozen_files[filename]:
+            dropped = sorted(n for n in samples if n.startswith("mirror"))
+            kept = {n: v for n, v in samples.items()
+                    if not n.startswith("mirror")}
+            logging.getLogger(__name__).warning(
+                "content-guard sample table: mirror file %s changed since "
+                "freeze (frozen=%s current=%s) — dropping %d mirror-derived "
+                "samples of %s, constructed samples still run (#1920)",
+                filename, frozen_files[filename], current_fp,
+                len(dropped), src_name)
+            _MIRROR_SKIP_REPORT["changed_sources"].append(src_name)
+            _MIRROR_SKIP_REPORT["cells_skipped"] += len(dropped)
+            if not kept:
+                pytest.skip(
+                    f"source {src_name}: all its samples are mirror-derived "
+                    f"and mirror file {filename} changed since freeze "
+                    f"(frozen={frozen_files[filename]} "
+                    f"current={current_fp}) — re-verify against the current "
+                    f"mirror: update _note.mirror_files['{filename}'] (or "
+                    f"run content_guard_samples.py --freeze) then rerun "
+                    f"these tests; green -> commit, red -> investigate "
+                    f"(#1920)")
+            samples = kept
     diffs = {}
     for s_name, (body, old) in samples.items():
         exp = expected[src_name][s_name]
@@ -627,15 +672,76 @@ def test_content_guard_sample_table(tmp_path, src_name):
             else:
                 src._path.write_bytes(old)
             got = src.validate_content(FileLines(new))
-        if _normalize_verdict(got) != _normalize_verdict(exp):
+        _MIRROR_SKIP_REPORT["cells_ran"] += 1
+        if not _verdict_matches(exp, got,
+                                masked=(f"{src_name}::{s_name}"
+                                        in masked_cells)):
             diffs[(src_name, s_name)] = (exp, got)
-    unexpected = {k: v for k, v in diffs.items() if k not in _ALLOWED_DIFFS}
+    unexpected = {k: v for k, v in diffs.items() if k not in declared_all}
     assert not unexpected, f"undeclared guard verdict diffs: {unexpected}"
-    declared_here = {k for k in _ALLOWED_DIFFS if k[0] == src_name
+    declared_here = {k for k in declared_all if k[0] == src_name
                      and k[1] in samples}   # 镜像缺件时对应样本不建,CI 同样跳过
     assert {k for k in diffs} == declared_here, (
         f"declared diffs for {src_name} did not reproduce: "
         f"expected {declared_here}, got {set(diffs)}")
+
+
+# ── #1920 回修 P2-4:新函数单测(指纹确定 / 缺件计入 / None 透传)──────
+
+
+def test_file_fingerprint_deterministic_and_absent(tmp_path):
+    """指纹单测:同目录同内容两次计算结果一致;字节一变指纹就变;缺件
+    记 <absent>(镜像目录经参数注入,不读真镜像)。#1920 P2-4"""
+    d = tmp_path / "mirror"
+    d.mkdir()
+    (d / "a.txt").write_bytes(b"hello")
+    fp1 = _cg.file_fingerprint("a.txt", str(d))
+    assert fp1 == _cg.file_fingerprint("a.txt", str(d))
+    assert len(fp1) == 16
+    assert fp1 != _cg.file_fingerprint("a.txt", str(tmp_path))  # 缺件 <absent>
+    _cg.file_fingerprint.cache_clear()   # 单测内改字节:指纹按调用时字节算,
+    (d / "a.txt").write_bytes(b"hellO")  # lru_cache 只按 (文件名, 目录) 记忆
+    assert _cg.file_fingerprint("a.txt", str(d)) != fp1
+
+
+def test_mirror_file_fingerprints_empty_dir_absent_distinct():
+    """空目录(模拟 CI 无镜像)下 20 个镜像文件全部 <absent>,且两两之间
+    指纹互不相同(文件名参与哈希,不因缺件全同)。"""
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        fps = _cg.mirror_file_fingerprints(td)
+    assert len(fps) == 20
+    assert len(set(fps.values())) == len(fps)
+
+
+def test_verdict_matches_none_passthrough_and_masks():
+    """_verdict_matches:None 原样透传(None 只等于 None);期望带 # 时
+    数字归一、形状变则红;期望不带 # 时逐字比对、数字差异算真信号
+    (#1920 P2-3 收窄)。"""
+    assert _verdict_matches(None, None)
+    assert not _verdict_matches(None, "x")
+    assert not _verdict_matches("x", None)
+    assert _verdict_matches("declares # indicators", "declares 42 indicators",
+                            masked=True)
+    assert not _verdict_matches("declares # indicators", "header mismatch",
+                                masked=True)
+    # 未点名的格逐字比对:字面 # 与数字差异都算真信号(P2-3 收窄)
+    assert _verdict_matches("HTML error page", "HTML error page")
+    assert not _verdict_matches("keeps 1000 bytes", "keeps 999 bytes")
+    assert not _verdict_matches("no '# TOTAL' header, 401 page",
+                                "no '# TOTAL' header, 402 page")
+
+
+def test_sample_table_content_sha256_reproducible():
+    """#1920 P2-1:期望表 _note.table_sha256 = 全部源判词(不含 _note)
+    canonical JSON 的 sha256,测试侧可复核表未被手改漂移。"""
+    import hashlib
+    import json
+    table = json.loads(_cg.EXPECTED_JSON.read_text(encoding="utf-8"))
+    payload = {k: v for k, v in table.items() if k != "_note"}
+    assert table["_note"]["table_sha256"] == hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False,
+                   sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def test_content_guard_does_not_whole_read(tmp_path, monkeypatch):
