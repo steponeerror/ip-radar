@@ -9,7 +9,11 @@
 只认两路冲突块(`<<<<<<<` / `=======` / `>>>>>>>`),即 git 的缺省
 merge 风格;diff3 / zdiff3 风格多出的 `|||||||` 段会让解后的文本残留
 冲突标记,脚本同样拒绝落盘(退出码 2),避免把 base 段也当成条目
-留在 CHANGELOG 里。
+留在 CHANGELOG 里。残留判断按行首匹配(#1960,2026-12-24):正文
+中间字面写着标记(如 CHANGELOG #1494 条目里的反引号 `|||||||`)
+不是标记,不挡落盘;块匹配正则同样锚定行首——theirs 条目正文里的
+行中字面 `>>>>>>> ` 不再截断匹配;口径与 check_conflict_markers.py
+的 scan_text 一致(有对照测试钉住)。
 
 用法(仓根):
     python3 scripts/resolve_changelog_conflict.py doc/CHANGELOG.md
@@ -29,11 +33,37 @@ import pathlib
 import re
 import sys
 
-# 两路块:ours 段、theirs 段都非贪婪匹配,逐块处理。
+# 两路块:ours 段、theirs 段都非贪婪匹配,逐块处理;三处标记都锚定行首
+# (#1960 评审 P1,2026-12-24):不锚行首时,theirs 条目正文里的行中字面
+# `>>>>>>> ` 会提前截断懒惰匹配——git 的真闭合标记行残留在解后文本里,更
+# 糟的是真闭合行连同前面的正文被替换吃掉,输出静默损坏而 rc 仍是 0;
+# re.M 让 ^ 逐行生效。
 _TWO_WAY = re.compile(
-    r"<<<<<<< [^\n]*\n(.*?)=======\n(.*?)>>>>>>> [^\n]*\n", re.S
+    r"^<<<<<<< [^\n]*\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]*\n", re.S | re.M
 )
-_MARKERS = ("<<<<<<<", "|||||||", "=======", ">>>>>>>")
+# 行首标记口径与 check_conflict_markers.py 的 scan_text 一致(#1960):
+# 正文中间的字面写法(如 CHANGELOG #1494 条目里的反引号 `|||||||`)不算。
+_OPEN_LINE_MARKS = ("<<<<<<< ", ">>>>>>> ", "||||||| ")
+_SEP_LINE = "======="
+
+
+def _marker_lines(text: str) -> list[str]:
+    """返回解后文本里的行首冲突标记(每处一段截断原文)。
+
+    行首 `<<<<<<< `/`>>>>>>> `/`||||||| `(diff3 段)直接算;孤行
+    `=======` 只在文本里已有开标记时才算(markdown setext 标题与
+    `====` 分隔线合法,宁少算)。这一支与 scan_text 字面同形,只为
+    口径一致;`has_open` 为真时开标记本身已入列,所以孤行 `=======`
+    对退出码没有额外影响(#1960 评审 P3)。
+    """
+    lines = text.splitlines()
+    has_open = any(line.startswith(_OPEN_LINE_MARKS) for line in lines)
+    return [
+        line[:12]
+        for line in lines
+        if line.startswith(_OPEN_LINE_MARKS)
+        or (line.rstrip("\r") == _SEP_LINE and has_open)
+    ]
 
 
 def resolve_text(text: str) -> tuple[str, int]:
@@ -60,11 +90,12 @@ def main(argv: list[str]) -> int:
     if n == 0:
         print(f"{path}: 没有冲突块,不动", file=sys.stderr)
         return 1
-    if any(m in resolved for m in _MARKERS):
+    hits = _marker_lines(resolved)
+    if hits:
         hint = (
             "(残留 `|||||||` = diff3/zdiff3 风格,请先统一 "
             "merge.conflictStyle=merge)"
-            if "|||||||" in resolved
+            if any(h.startswith("||||||| ") for h in hits)
             else ""
         )
         print(f"{path}: 解完后仍有冲突标记,不动(请手工看){hint}", file=sys.stderr)
