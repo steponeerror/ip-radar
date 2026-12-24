@@ -17,7 +17,10 @@
 ⑥ 主面护栏(返工二-11):目标=根目录拒绝退 2,含 eval-heartbeat 条目
    放行;rsync 起不来(OSError 族)= 一行拒绝不甩栈(返工二-9)。
 """
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -232,3 +235,112 @@ def test_cli_main_face_guard_passes_with_heartbeat_entry(tmp_path, capsys):
         f"==> rsync: {gate_mirror.PROD_HOST_DEFAULT}:"
         f"{gate_mirror.PROD_DATA_DIR}/ -> {dst}/\n")
     assert len(stub.calls) == 1
+
+
+# ---- #1929 回锁契约(mirror_sync.sh 成功后 chmod -R a-w 目标目录)----
+# 不在测试里真 chmod 仓内目录:全脚本跑在沙箱 git 仓里,三面 rsync 用假
+# python3 桩(rc 可按面注入),chmod/ssh 用记录参数的桩,--no-bundle
+# 跳过服务器束。脚本本体从仓里复制,改坏即红。
+
+MIRROR_SYNC_SH = REPO / "scripts" / "mirror_sync.sh"
+
+
+def _make_sandbox(tmp_path: Path) -> tuple[Path, Path]:
+    """建沙箱 git 仓(含 scripts/mirror_sync.sh)+ 桩 bin 目录,返回
+    (沙箱仓根, 桩目录)。chmod 桩把每次调用追加到 FAKE_CHMOD_LOG。"""
+    repo = tmp_path / "sandbox"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "backend").mkdir()
+    shutil.copy(MIRROR_SYNC_SH, repo / "scripts" / "mirror_sync.sh")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    bin_dir = tmp_path / "stub-bin"
+    bin_dir.mkdir()
+    # 假 mirror-sync 入口:rc 按 --face 注入(FAKE_RC_<FACE大写下划线>)
+    (bin_dir / "python3").write_text(
+        "#!/usr/bin/env bash\n"
+        "face=\"\"; prev=\"\"\n"
+        "for a in \"$@\"; do [ \"$prev\" = \"--face\" ] && face=$a; prev=$a; done\n"
+        "var=FAKE_RC_$(printf '%s' \"$face\" | tr 'a-z-' 'A-Z_')\n"
+        "echo \"fake mirror-sync face=$face rc=${!var:-0}\"\n"
+        "exit ${!var:-0}\n", encoding="utf-8")
+    # chmod 桩:记录参数,不真改权限
+    (bin_dir / "chmod").write_text(
+        "#!/usr/bin/env bash\n"
+        'printf \'%s\\n\' "$*" >> "$FAKE_CHMOD_LOG"\n'
+        "exit ${FAKE_CHMOD_RC:-0}\n", encoding="utf-8")
+    # ssh 桩:honyport 探测 = 在场(rc 0)或按 FAKE_SSH_RC
+    (bin_dir / "ssh").write_text(
+        "#!/usr/bin/env bash\n"
+        "exit ${FAKE_SSH_RC:-0}\n", encoding="utf-8")
+    for p in (bin_dir / "python3", bin_dir / "chmod", bin_dir / "ssh"):
+        p.chmod(0o755)
+    return repo, bin_dir
+
+
+def _run_sync(repo: Path, bin_dir: Path, tmp_path: Path,
+              extra_env: dict[str, str], *args: str):
+    env = dict(os.environ)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env["FAKE_CHMOD_LOG"] = str(tmp_path / "chmod-calls.log")
+    env.update(extra_env)
+    return subprocess.run(
+        ["bash", "scripts/mirror_sync.sh", "--no-bundle", *args],
+        cwd=repo, env=env, capture_output=True, text=True, timeout=120)
+
+
+def _chmod_calls(tmp_path: Path) -> list[str]:
+    log = tmp_path / "chmod-calls.log"
+    return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def test_relock_runs_after_all_green(tmp_path):
+    """三面 rc 全 0 且非干跑 → 末尾 chmod -R a-w 目标目录,打回锁日志。
+    (#1929:rsync -a 每次成功同步都按源恢复权限,把只读溶解,所以成功
+    同步后必须回锁;facts-mirror-readonly §3 实测。)"""
+    repo, bin_dir = _make_sandbox(tmp_path)
+    target = tmp_path / "mirror"
+    target.mkdir()
+    proc = _run_sync(repo, bin_dir, tmp_path, {}, "--target", str(target))
+    assert proc.returncode == 0, proc.stderr
+    calls = _chmod_calls(tmp_path)
+    assert calls == [f"-R a-w {target}"], calls
+    assert f"mirror relocked: {target}" in proc.stdout
+
+
+def test_no_relock_when_face_red(tmp_path):
+    """任一面 rc ≠ 0 → 不回锁(镜像保持可写,留排查窗),打一行
+    「mirror NOT relocked (rc_main=.. rc_truth=.. rc_honyport=..)」日志;
+    脚本退出码仍是首个非零面 rc。"""
+    repo, bin_dir = _make_sandbox(tmp_path)
+    target = tmp_path / "mirror"
+    target.mkdir()
+    proc = _run_sync(repo, bin_dir, tmp_path,
+                     {"FAKE_RC_TRUTH_V2": "23"}, "--target", str(target))
+    assert proc.returncode == 23
+    assert _chmod_calls(tmp_path) == []
+    assert (f"mirror NOT relocked (rc_main=0 rc_truth=23 rc_honyport=0)"
+            in proc.stderr)
+
+
+def test_no_relock_on_dry_run(tmp_path):
+    """干跑 → 不回锁(只回显不执行,与心跳不落盘同口径)。"""
+    repo, bin_dir = _make_sandbox(tmp_path)
+    target = tmp_path / "mirror"
+    target.mkdir()
+    proc = _run_sync(repo, bin_dir, tmp_path, {},
+                     "--target", str(target), "--dry-run")
+    assert proc.returncode == 0, proc.stderr
+    assert _chmod_calls(tmp_path) == []
+
+
+def test_relock_failure_warns_only(tmp_path):
+    """回锁失败(chmod 桩 rc≠0)只告警不改退出码:同步本身已成功。"""
+    repo, bin_dir = _make_sandbox(tmp_path)
+    target = tmp_path / "mirror"
+    target.mkdir()
+    proc = _run_sync(repo, bin_dir, tmp_path, {"FAKE_CHMOD_RC": "1"},
+                     "--target", str(target))
+    assert proc.returncode == 0, proc.stderr
+    assert _chmod_calls(tmp_path) == [f"-R a-w {target}"]
+    assert "mirror relock 失败" in proc.stderr
+    assert f"mirror relocked: {target}" not in proc.stdout
