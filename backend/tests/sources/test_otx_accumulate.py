@@ -39,7 +39,12 @@ def _pulse(modified, *indicators):
 
 
 class _FakePages:
-    """按页返回预写好的 JSON;页号越界返回空 results(翻页自然结束)。"""
+    """按页返回预写好的 JSON;页号越界返回空 results。
+
+    #1982 起尽头不再由单个空 results 页表达:这些假页不带 count/next
+    字段(老形状),走「连续两个空页才算尽头」的降级路径——单页用例
+    会实际请求到第 3 页(两连空确认)才收尾。带 count/next 的真实形状
+    由 test_otx_stream_end.py 覆盖。"""
 
     def __init__(self, pages: dict[int, list[dict]]):
         self.pages = pages
