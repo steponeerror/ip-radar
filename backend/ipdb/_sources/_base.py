@@ -974,12 +974,14 @@ class IpListSource(SourceBase):
     def _guard_entries(self, entries) -> None:
         """下载期守卫的入口(#1931,review-1944 P0-1):缺省 = 每一项经
         _guard_token 取词后过 _reject_non_ip_tokens,词必须全部是
-        IP/网段。覆写为不查的只有一类:entry 本身不是一个 IP 词的源
-        (CsvSource 的 entry 是整份文件文本,缺省走 #1954 抽样行级
-        校验;声明带键名单的 entry 是域名 / URL / 哈希原词)。这是按
-        源的类型声明「我的 entry 不是 IP 词」,不是开关:没有声明键、
-        环境变量或运行期参数能改它;错误页由各自已有的行级校验 /
-        表头核对 / 零行门槛 / 零键拒落盘拦(#1925、#1859)。"""
+        IP/网段。覆写分两类(review-1957 P3-4 口径):entry 本身不是
+        一个 IP 词的源才覆写——声明带键名单的 entry 是域名 / URL /
+        哈希原词,覆写为不查;CsvSource 的 entry 是整份文件文本,缺省
+        覆写为 #1954 抽样行级校验(声明式 csv 编译分支再覆写回不查,
+        它的 parse_raw 已整份走查)。都不是开关:没有声明键、环境
+        变量或运行期参数能改它。错误页谁拦:声明式 csv 有行级校验 /
+        表头核对 / 零行门槛(#1925、#1859),声明带键名单有零键拒
+        落盘,手写 CsvSource 子类由 #1954 抽样在下载期拦。"""
         _reject_non_ip_tokens(
             self.name, [self._guard_token(e) for e in entries])
 
@@ -1019,15 +1021,28 @@ class IpListSource(SourceBase):
             if not raw.strip():
                 raise RuntimeError(f"Empty response from {redact_url(self.url)}")
             entries = self.parse_raw(raw)
-            if not entries:
+            # #1951 回修(review-1955 P1-1):零条目判 = 「没有一个非
+            # 纯注释条目」。修前只数条目个数:声明式 ip_list 与 nordvpn
+            # 的取词器把 ``; header`` 这类纯注释行当条目(entries 非空),
+            # 守卫又跳过纯注释词,零数据响应会落盘顶掉好文件。一处改盖
+            # 住全部走基类 download 的路径;共用尺 _reject_non_ip_tokens
+            # 不动(坏词判归守卫,零数据判归 download)。纯注释判按行
+            # (review-1957 合并期修正):CsvSource 的 entry 是整份文件
+            # 文本,只要文本里任何一处有 ``#``/``;`` 就会在首个注释符
+            # 处被截成「纯注释」,带真数据行的 CSV 会被误判零条目——
+            # 所以按 splitlines 逐行判,行状条目(单行 = 一行)结果不变。
+            if not any(
+                any(not _pure_comment_line(line) for line in e.splitlines())
+                for e in entries):
                 raise RuntimeError(f"No entries parsed from {self.name} response")
             # #1931 下载期守卫(#1925 同一把尺,零阈值):取出的词必须
             # 全部是 IP 或网段,否则整份不落盘、旧文件一字不动、这份
             # 下载算失败。与空体/零条目同一层:内容判断不重试,在
             # with_retries 之外;抛错在 atomic_write_bytes 之前,旧文件
             # 由失败契约保住。无开关(声明键/环境变量都不设)。entry
-            # 不是 IP 词的源(CsvSource 一族、声明带键名单)经
-            # _guard_entries 覆写声明不查(review-1944 P0-1)。
+            # 不是 IP 词的源经 _guard_entries 覆写分类:声明带键名单
+            # 声明不查(review-1944 P0-1);CsvSource 缺省走 #1954 抽样
+            # 行级校验(声明式 csv 编译分支覆写回不查,已整份走查)。
             self._guard_entries(entries)
         finally:
             scratch.unlink(missing_ok=True)
@@ -1089,12 +1104,14 @@ class CsvSource(IpListSource):
         parse_row 抛异常按未解析计,不透出。可解析行 < 1(N=1,真
         文件前 1000 行好行密度 99.9%–100%,千倍余量,facts-1954 §4)
         → RuntimeError,旧数据文件由基类 download 失败契约保住。
-        只读抽样、内存 O(K 行),成功路径落盘字节不变。抽样而非整份:
-        守卫只回答「是不是错误页」,整份行级判定是读循环的活(与
-        #1951 的守卫/读循环分工一致)。声明式 csv 在 _declarations
-        编译分支显式覆写回不查(它的 parse_raw 已整份走查:表头核对
-        + 零行门槛),不在这里重复校验。缺省校验,不是开关:无声明
-        键、无环境变量、无运行期参数。"""
+        只读抽样:不整份逐行物化,尾部整块拷一次,内存约等于文件
+        大小(split 带 maxsplit,前 K 行之外不展开);成功路径落盘
+        字节不变。抽样而非整份:守卫只回答「是不是错误页」,整份
+        行级判定是读循环的活(与 #1951 的守卫/读循环分工一致)。
+        声明式 csv 在 _declarations 编译分支显式覆写回不查(它的
+        parse_raw 已整份走查:表头核对 + 零行门槛),不在这里重复
+        校验。缺省校验,不是开关:无声明键、无环境变量、无运行期
+        参数。"""
         if not entries:
             return
         k = 1000
@@ -1126,7 +1143,7 @@ class CsvSource(IpListSource):
                 continue
             return   # 有一行可解析即放行(N=1)
         raise RuntimeError(
-            f"{self.name}: 0 of first {k} rows parse as IP/CIDR; "
+            f"{self.name}: 0 of first {min(k, len(sample))} rows parse as IP/CIDR; "
             f"likely an error page, existing data file kept")
 
     def parse_row(self, row: list[str]) -> dict | None:

@@ -67,8 +67,9 @@ def test_danmeuk_download_rejects_rate_limit_page(tmp_path: Path, monkeypatch):
     s = DanMeUkTorSource(data_dir=tmp_path)
 
     # 验证钩子(无网络):限速页拒,合法清单过。#1931 收紧后限速页
-    # 由 _reject_non_ip_tokens 拒(#1925 文案),不再走零条目文案。
-    with pytest.raises(RuntimeError, match="not IP/CIDR"):
+    # 由 _reject_non_ip_tokens 拒,消息保留限速提示(review-1944-r2
+    # P3-c:正则还原成 rate-limit,既有断言不改)。
+    with pytest.raises(RuntimeError, match="rate-limit"):
         s._validate_raw(_BLOCK_PAGE)
     s._validate_raw(b"# x\n203.0.113.7\n2001:db8::1\n")          # no raise
 

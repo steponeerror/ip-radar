@@ -15,8 +15,11 @@ skip_lines → parse_row → IP 可解析判定,< 1 行可解析拒)。覆盖:
 - T4 声明式 csv × HTML → 由声明式自己的整份走查拒(钉既有行为),
   且编译分支显式覆写回不查(不重复校验);
 - T5 honyport:表头不对 → 拷贝前拒、旧文件不动;表头对 → 落盘;
-- T6 名册:CsvSource 一族(不覆写 download / _guard_entries 的子类)
-  对生产真文件逐个过抽样守卫不误拒。
+  「generated_at 在场但不可解析」的坏件同样在拷贝前拒(P3-2 共享
+  助手 _assert_header_anchor,重建侧同调)。
+名册证据只留一份(review-1957 P2-1):CsvSource 抽样族对真文件的全
+名册不误拒由同目录 test_handwritten_ip_list_guard 的名册测试
+(抽样桶 + 存活断言)承担,T6 原同名格删除,不在这里重复。
 
 打桩方法照 test_handwritten_ip_list_guard.feed_download(同目录导入;
 替 `ipdb._sources._download.download_file` 与各源模块顶层的同名绑定)。
@@ -30,7 +33,7 @@ from pathlib import Path
 
 import pytest
 
-from test_handwritten_ip_list_guard import CSV_SPEC, PROD_DIR, feed_download
+from test_handwritten_ip_list_guard import CSV_SPEC, feed_download
 
 # 六个手写 CsvSource(facts-1954 §1):干净样例 = 各自冻结表头 + 2 数据行。
 CSV_SOURCES = [
@@ -142,7 +145,7 @@ classification_type: blacklist
 verdict: malicious
 parser: csv
 csv:
-  header: true
+  header: {header}
   ip_column: ip
   columns:
     verdict:
@@ -161,12 +164,16 @@ def _decl_cls(yaml_text, tmp_path):
     return decl._compile(yaml.safe_load(yaml_text), "repo", p)
 
 
-def test_declared_csv_html_rejected_by_own_walk(tmp_path):
-    """声明式 csv × HTML:拒(既有行为,parse_raw 整份走查的表头核对
-    或零行门槛),且编译分支把 _guard_entries 显式覆写回不查 —— 不在
-    抽样守卫里重复校验(#1954)。"""
+@pytest.mark.parametrize("header", ["true", "false"],
+                         ids=["with-header", "headerless"])
+def test_declared_csv_html_rejected_by_own_walk(header, tmp_path):
+    """声明式 csv × HTML(header 真 / 假两格,review-1957 P3-6):拒
+    (既有行为,parse_raw 整份走查的表头核对或零行门槛),且编译分支
+    把 _guard_entries 显式覆写回不查 —— 不在抽样守卫里重复校验(#1954)。"""
     from ipdb._sources._base import CsvSource
-    cls = _decl_cls(DECL_CSV_YAML, tmp_path)
+    # .format 会撞 YAML 里的 {malware: malicious} 花括号,用定点替换
+    cls = _decl_cls(DECL_CSV_YAML.replace("header: {header}",
+                                         f"header: {header}"), tmp_path)
     assert cls._guard_entries is not CsvSource._guard_entries
     inst, err = feed_download(dict(mod="_base", cls_obj=cls), tmp_path,
                               HTML_PAGE)
@@ -227,41 +234,24 @@ def test_honyport_good_header_copies(tmp_path, monkeypatch):
         HONY_GOOD.encode()
 
 
-# ── T6 名册:CsvSource 一族过抽样守卫不误拒 ─────────────────────────
+def test_honyport_unparseable_generated_at_rejected_before_copy(
+        tmp_path, monkeypatch):
+    """generated_at 在场但不可解析(review-1957 P3-2):download 拷贝
+    前就拒(_parse_ts 收进共享助手 _assert_header_anchor),旧数据
+    文件一字不动;修前这类坏件会落盘、到 rebuild 才炸。"""
+    bad = HONY_GOOD.replace(
+        "# generated_at=2026-11-02T03:10:00+08:00",
+        "# generated_at=not-a-timestamp")
+    data = tmp_path / "data" / "honyport_observed.csv"
+    old_bytes = HONY_GOOD.encode()
+    data.parent.mkdir(parents=True)
+    data.write_bytes(old_bytes)
+    inst, err = _hony_download({"honeypot-observed-2026-12-24.csv": bad},
+                               tmp_path, monkeypatch)
+    assert isinstance(err, RuntimeError), err
+    assert "bad generated_at" in str(err)
+    assert data.read_bytes() == old_bytes
 
-def _walk_subclasses(cls):
-    for sub in cls.__subclasses__():
-        yield sub
-        yield from _walk_subclasses(sub)
 
+# ── (T6 已删:名册证据只留一份,见模块 docstring 与 review-1957 P2-1)──
 
-def test_csv_sampling_guard_roster_no_false_reject(tmp_path):
-    """每个走基类 download 且继承 CsvSource 缺省抽样守卫的子类,对
-    生产真文件(只读副本)过 _guard_entries 必须放行(facts-1954 §4:
-    真文件前 1000 行好行密度 99.9%–100%,N=1 千倍余量)。"""
-    if not PROD_DIR.exists():
-        pytest.skip("生产数据只读副本不在本机(untracked)")
-    from ipdb._sources._base import CsvSource, IpListSource
-    checked = sampled_ok = 0
-    names = []
-    for cls in _walk_subclasses(CsvSource):
-        mod = cls.__module__
-        if "test" in mod or mod.startswith("conftest"):
-            continue   # 测试类
-        if "download" in cls.__dict__:
-            continue   # 自写 download(honyport / threatcluster),守卫各自接在写盘之前
-        if cls._guard_entries is not CsvSource._guard_entries:
-            continue   # 声明式 csv(覆写回不查,已整份走查)等
-        fname = getattr(cls, "filename", None)
-        p = PROD_DIR / fname if fname else None
-        if not fname or not p.is_file():
-            continue   # 无真文件,不产证据
-        checked += 1
-        names.append(cls.__name__)
-        inst = cls(data_dir=tmp_path / cls.__name__)
-        entries = inst.parse_raw(p.read_bytes())
-        assert entries, f"{cls.__name__}: parse_raw empty on real file"
-        cls._guard_entries(inst, entries)   # 拒则抛 RuntimeError
-        sampled_ok += 1
-    assert sampled_ok >= 1, (
-        f"roster alive check failed: checked={checked} names={names}")

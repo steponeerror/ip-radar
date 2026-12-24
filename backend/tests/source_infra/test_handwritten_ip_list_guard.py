@@ -1,6 +1,6 @@
 """#1931 手写名单源下载期内容守卫。
 
-三组测试(判据见工单 #1931 任务书 §3):
+五组测试(判据见工单 #1931 任务书 §3;review-1944-r2 P3-b 口径订正):
 - T1 test_real_file_roundtrip:12 源 × 盘上真文件回喂,守卫不误拒,
   落盘字节与期望逐字节相同(真文件只读副本 dev/1931/real/,CI 无副本
   时 skip)。
@@ -9,6 +9,10 @@
 - T3 test_guard_matches_rebuild:逐源同判——守卫放行 ⇔ 重建读循环收下
   同一行;方向「读循环收、守卫拒」出现即红(偏离要停下回报,不单边
   放宽任一侧)。
+- T5 test_base_download_roster_no_false_reject:全名册不误拒(见该测试
+  docstring;需本机生产副本,CI 与缺省工作树 skip,review-1944-r2 N-3)。
+- P0-1 三格:test_base_download_csv_clean_body / declared csv / 声明带键
+  ip_list 落盘成功字节正确(entry 不是 IP 词的源声明不查)。
 
 打桩方法照 dev/1931/probe.py:对 `ipdb._sources._download.download_file`
 与各源模块顶层的同名绑定同时打桩;spamhaus / x4bnet_vpn 用
@@ -66,9 +70,12 @@ SOURCES = [
          tags=["admin-panel-hunt", "cgi-script-hunt"]),
 ]
 
-# review-1944 P0-1:走基类 download 的手写 CsvSource(修前被基类守卫
-# 拒掉,证红原文见工作日志回修轮)。不进 SOURCES——T2 的垃圾响应对
-# CSV 源是合法原始字节(parse_raw 整份落盘,行级校验在重建期)。
+# review-1944 P0-1:走基类 download 的手写 CsvSource。修前被基类
+# IP 守卫拒掉;#1954 起 CsvSource._guard_entries 缺省 = 抽样行级校验
+# (HTML 页等 0 可解析行响应在下载期就拒,抽样桶测试见
+# tests/source_infra/test_csv_guard.py 与本文件名册的抽样桶)。不进
+# SOURCES——T2 的垃圾响应对 CSV 源是合法原始字节(parse_raw 整份
+# 落盘)。
 CSV_SPEC = dict(mod="proxyscrape", cls="ProxyScrapeSource",
                 fname="proxyscrape.csv")
 
@@ -380,28 +387,56 @@ def _walk_subclasses(cls):
 
 def test_base_download_roster_no_false_reject(tmp_path):
     """走基类 download(没有覆写 download)的每个 IpListSource 子类,
-    parse_raw 对盘上真文件(生产只读副本,只 read_bytes)的产出必须
-    全部过 _list_line_is_ip;或者该类已声明 entry 不是 IP 词(_guard_
-    entries 覆写为不查:声明带键名单),或属 CsvSource 一族、过 #1954
-    抽样行级校验(真文件前 1000 行好行密度 99.9%–100%,不误拒)。
+    parse_raw 对盘上真文件(生产只读副本,只 read_bytes)的产出经
+    真实守卫路径 inst._guard_entries(含 _guard_token 取词与
+    _reject_non_ip_tokens 判词)必须放行;或者该类已声明 entry 不是
+    IP 词(_guard_entries 覆写为不查:声明带键名单),或属 CsvSource
+    抽样族(缺省走 #1954 抽样行级校验,真文件必须被守卫放行;真文件
+    前 1000 行好行密度 99.9%–100%,不误拒)。
     tor_exits / myip_ms 盘上是解析后的规范化件,parse_raw 回喂产出空
-    = 空转,不算证据——靠下面的存活断言兜。"""
+    = 空转,不算证据——靠下面的存活断言兜。
+    名册判定(review-1944-r2 N-3):先用 pkgutil 把 ipdb._sources 全部
+    模块导入再 __subclasses__() 递归,不靠「先跑的测试恰好导入过谁」;
+    类只认 __module__ 在 ipdb. 下的(tests / conftest / 就地定义的
+    _IpsumLike 之类假类不进名册)。只在本机带生产副本目录时跑,
+    CI 与缺省工作树 skip。"""
     if not PROD_DIR.exists():
         pytest.skip("生产数据只读副本不在本机(untracked)")
-    from ipdb._declarations import _list_line_is_ip
+    import importlib
+    import pkgutil
+    import ipdb._sources as _pkg
+    for _m in pkgutil.iter_modules(_pkg.__path__):
+        importlib.import_module(f"{_pkg.__name__}.{_m.name}")
     from ipdb._sources._base import CsvSource, IpListSource
-    total = skipped_not_ip = empty = nonempty_ok = sampled_ok = 0
-    names = []
+    all_names = set()
+    roster = []
     for cls in _walk_subclasses(IpListSource):
         mod = cls.__module__
-        if "test" in mod or mod.startswith("conftest"):
-            continue   # 测试类
+        if not mod.startswith("ipdb."):
+            continue   # tests / conftest / 就地定义的假类
+        all_names.add(cls.__name__)
         if "download" in cls.__dict__:
             continue   # 自写 download,守卫各自接在写盘之前
-        if cls._guard_entries is not IpListSource._guard_entries:
-            if cls._guard_entries is not CsvSource._guard_entries:
-                skipped_not_ip += 1   # 按类型声明 entry 不是 IP 词
-                continue
+        roster.append(cls)
+    # 名册规模钉子:已知类名必须在全名册里(防 __subclasses__ 只看见
+    # 已导入模块导致的静默缩水,review-1944-r2 N-3)。
+    for known in ("AbuseIPDBSource", "DanMeUkTorSource", "CsvSource",
+                  "ProxyScrapeSource", "NerdMedConfSource", "TorExitSource",
+                  "FireholBlocklistSource", "Declared_hookzof",
+                  "TurrisGreylistSource", "DrbRaSource"):
+        assert known in all_names, f"{known} missing from roster"
+    # P3-7 钉子(review-1957):自写 download 的 CsvSource 子类集合是
+    # 闭集——新成员必须显式归档到这条断言里,防止新子类静默绕开
+    # #1954 缺省抽样(它的守卫接在自写 download 的写盘之前)。
+    self_dl_csv = sorted(
+        c.__name__ for c in _walk_subclasses(CsvSource)
+        if c.__module__.startswith("ipdb.") and "download" in c.__dict__)
+    assert self_dl_csv == ["HonyportSource", "ThreatClusterSource"], \
+        f"self-download CsvSource roster changed: {self_dl_csv}"
+    total = skipped_not_ip = empty = nonempty_ok = sampled_ok = 0
+    names = []
+    for cls in roster:
+        if cls._guard_entries is CsvSource._guard_entries:
             # #1954 抽样行级校验族:真文件必须被守卫放行。
             fname = getattr(cls, "filename", None)
             p = PROD_DIR / fname if fname else None
@@ -412,8 +447,16 @@ def test_base_download_roster_no_false_reject(tmp_path):
             inst = cls(data_dir=tmp_path / cls.__name__)
             entries = inst.parse_raw(p.read_bytes())
             assert entries, f"{cls.__name__}: parse_raw empty on real file"
-            cls._guard_entries(inst, entries)   # 拒则抛 RuntimeError
+            try:
+                cls._guard_entries(inst, entries)
+            except RuntimeError as e:
+                raise AssertionError(
+                    f"{cls.__name__}: sampling guard rejected its own real "
+                    f"file: {e}") from e
             sampled_ok += 1
+            continue
+        if cls._guard_entries is not IpListSource._guard_entries:
+            skipped_not_ip += 1   # 按类型声明 entry 不是 IP 词
             continue
         fname = getattr(cls, "filename", None)
         p = PROD_DIR / fname if fname else None
@@ -426,10 +469,12 @@ def test_base_download_roster_no_false_reject(tmp_path):
         if not entries:
             empty += 1   # 规范化件回喂空转(tor_exits / myip_ms 形)
             continue
-        bad = [e for e in entries if not _list_line_is_ip(e)]
-        assert not bad, (f"{cls.__name__}: {len(bad)} of {len(entries)} "
-                         f"entries fail _list_line_is_ip "
-                         f"(first: {bad[:3]!r})")
+        try:
+            inst._guard_entries(entries)
+        except RuntimeError as e:
+            raise AssertionError(
+                f"{cls.__name__}: guard rejected its own real file "
+                f"({len(entries)} entries): {e}") from e
         nonempty_ok += 1
     # 存活断言:名册不能全空转——IP 词族至少一个类全过,抽样族至少
     # 一个类被守卫放行。
