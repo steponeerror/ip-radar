@@ -20,7 +20,17 @@
   且文件原样不动;
 - 「解完不跑结构检查」红在 test_structure_check_exit_3:解完的文件里
   Unreleased 有两个「### 变更 Changed」时退出码必须是 3(#1207,评审
-  P1-2 指出这段此前零测试)。
+  P1-2 指出这段此前零测试);
+- 「块匹配正则不锚行首」红在 test_theirs_literal_closer_resolves 与
+  test_ours_literal_opener_resolves(#1960 评审 P1:theirs/ours 条目
+  正文里的行中字面 `>>>>>>> `/`<<<<<<< ` 会提前截断懒惰匹配——
+  不锚行首时真闭合标记行残留在解后文本里、甚至被替换吃掉,输出静默
+  损坏,条目必须逐字保留);
+- 「与 scan_text 口径漂移」红在 test_marker_lines_matches_scan_text
+  (#1960 评审 P2-a:对照一组含正常块、diff3 块、行中字面、setext
+  下划线、CRLF 的文本,两边布尔结果必须一致);
+- 「混着一块 diff3 放行」红在 test_mixed_normal_and_diff3_refused
+  (#1960 评审 P2-b:一块正常 + 一块 diff3 必须整体退 2 且文件不动)。
 
 没钉的(备案):「先写临时文件再替换」这条写法没有单测——它防的是
 写一半被杀留下半截 CHANGELOG,属防御性写法,行为上与直接覆盖等价。
@@ -98,7 +108,82 @@ def test_literal_marker_in_body_resolves(tmp_path: pathlib.Path) -> None:
     assert rc == 0, "正文里的字面 `|||||||` 被误判为残留冲突标记"
     resolved = p.read_text(encoding="utf-8")
     assert "`|||||||`" in resolved
-    assert "<<<<<<<" not in resolved and ">>>>>>>>" not in resolved
+    assert not rcc._marker_lines(resolved)
+
+
+def test_theirs_literal_closer_resolves(tmp_path: pathlib.Path) -> None:
+    # #1960 评审 P1:theirs 条目正文里行中字面 `>>>>>>> `(照本 PR 写进
+    # CHANGELOG 的条目)不得截断块匹配——不锚行首时,懒惰分组停在字面处,
+    # 真闭合标记行残留(甚至被替换吃掉),输出静默损坏。条目必须逐字保留。
+    p = tmp_path / "CHANGELOG.md"
+    theirs = "  - master 条目\n  - 行首 `<<<<<<< ` / `>>>>>>> ` / `||||||| ` 算\n"
+    text = _conflict("  - ours\n", theirs)
+    p.write_text(text, encoding="utf-8")
+    rc = rcc.main(["x", str(p)])
+    assert rc == 0, "theirs 正文里的字面 `>>>>>>> ` 截断了块匹配"
+    resolved = p.read_text(encoding="utf-8")
+    assert resolved == "### 变更 Changed\n\n  - ours\n" + theirs + "  - older\n"
+    assert not rcc._marker_lines(resolved)
+    assert list(tmp_path.iterdir()) == [p]
+
+
+def test_ours_literal_opener_resolves(tmp_path: pathlib.Path) -> None:
+    # #1960 评审 P1 同族缺口:ours 条目正文里行中字面 `<<<<<<< ` 不得让
+    # 块匹配提前起跑(同族症状:退 2 或输出损坏)。
+    p = tmp_path / "CHANGELOG.md"
+    ours = "  - 行首 `<<<<<<< ` 算标记,行中 `<<<<<<< ` 字面不算\n"
+    p.write_text(_conflict(ours, "  - theirs\n"), encoding="utf-8")
+    rc = rcc.main(["x", str(p)])
+    assert rc == 0, "ours 正文里的字面 `<<<<<<< ` 截断了块匹配"
+    resolved = p.read_text(encoding="utf-8")
+    assert resolved == "### 变更 Changed\n\n" + ours + "  - theirs\n  - older\n"
+    assert not rcc._marker_lines(resolved)
+    assert list(tmp_path.iterdir()) == [p]
+
+
+def test_mixed_normal_and_diff3_refused(tmp_path: pathlib.Path) -> None:
+    # #1960 评审 P2-b:一块正常 + 一块 diff3,残留判断对整份解后文本做,
+    # 必须整体退 2 且文件原样不动。
+    p = tmp_path / "CHANGELOG.md"
+    normal = _conflict("  - a\n", "  - b\n")
+    diff3 = (
+        "<<<<<<< HEAD\n  - ours\n||||||| base\n  - base\n=======\n"
+        "  - theirs\n>>>>>>> origin/master\n"
+    )
+    text = normal + diff3
+    p.write_text(text, encoding="utf-8")
+    rc = rcc.main(["x", str(p)])
+    assert rc == 2
+    assert p.read_text(encoding="utf-8") == text
+    assert list(tmp_path.iterdir()) == [p]
+
+
+def test_marker_lines_matches_scan_text() -> None:
+    # #1960 评审 P2-a:把「_marker_lines 与 check_conflict_markers.py 的
+    # scan_text 口径一致」从注释变成可证伪——任一边漂移这条就红。
+    ccm_spec = importlib.util.spec_from_file_location(
+        "check_conflict_markers",
+        pathlib.Path(__file__).with_name("check_conflict_markers.py"),
+    )
+    assert ccm_spec is not None and ccm_spec.loader is not None
+    ccm = importlib.util.module_from_spec(ccm_spec)
+    ccm_spec.loader.exec_module(ccm)
+    samples = [
+        "正常文本,没有标记\n",
+        _conflict("  - a\n", "  - b\n"),
+        "<<<<<<< HEAD\n  - a\n||||||| base\n  - b\n=======\n  - c\n>>>>>>> m\n",
+        "行中字面 `<<<<<<< ` / `>>>>>>> ` / `||||||| ` 不算\n",
+        "<<<<<<< HEAD\n行中 `>>>>>>> ` 字面\n=======\n  - b\n>>>>>>> m\n",
+        "setext 标题\n=========\n正文\n",
+        "孤行分隔线\n=======\n后文\n",
+        _conflict("  - a\n", "  - b\n").replace("\n", "\r\n"),
+        "<<<<<<< HEAD\r\n  - a\r\n=======\r\n  - b\r\n>>>>>>> m\r\n",
+    ]
+    for t in samples:
+        assert bool(rcc._marker_lines(t)) == bool(ccm.scan_text(t)), (
+            f"口径漂移:\n{t!r}\n_marker_lines={rcc._marker_lines(t)!r} "
+            f"scan_text={ccm.scan_text(t)!r}"
+        )
 
 
 def test_line_anchored_marker_still_refused(tmp_path: pathlib.Path) -> None:

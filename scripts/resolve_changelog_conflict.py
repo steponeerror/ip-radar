@@ -11,8 +11,9 @@ merge 风格;diff3 / zdiff3 风格多出的 `|||||||` 段会让解后的文本�
 冲突标记,脚本同样拒绝落盘(退出码 2),避免把 base 段也当成条目
 留在 CHANGELOG 里。残留判断按行首匹配(#1960,2026-12-24):正文
 中间字面写着标记(如 CHANGELOG #1494 条目里的反引号 `|||||||`)
-不是标记,不挡落盘;口径与 check_conflict_markers.py 的
-scan_text 一致。
+不是标记,不挡落盘;块匹配正则同样锚定行首——theirs 条目正文里的
+行中字面 `>>>>>>> ` 不再截断匹配;口径与 check_conflict_markers.py
+的 scan_text 一致(有对照测试钉住)。
 
 用法(仓根):
     python3 scripts/resolve_changelog_conflict.py doc/CHANGELOG.md
@@ -32,9 +33,13 @@ import pathlib
 import re
 import sys
 
-# 两路块:ours 段、theirs 段都非贪婪匹配,逐块处理。
+# 两路块:ours 段、theirs 段都非贪婪匹配,逐块处理;三处标记都锚定行首
+# (#1960 评审 P1,2026-12-24):不锚行首时,theirs 条目正文里的行中字面
+# `>>>>>>> ` 会提前截断懒惰匹配——git 的真闭合标记行残留在解后文本里,更
+# 糟的是真闭合行连同前面的正文被替换吃掉,输出静默损坏而 rc 仍是 0;
+# re.M 让 ^ 逐行生效。
 _TWO_WAY = re.compile(
-    r"<<<<<<< [^\n]*\n(.*?)=======\n(.*?)>>>>>>> [^\n]*\n", re.S
+    r"^<<<<<<< [^\n]*\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]*\n", re.S | re.M
 )
 # 行首标记口径与 check_conflict_markers.py 的 scan_text 一致(#1960):
 # 正文中间的字面写法(如 CHANGELOG #1494 条目里的反引号 `|||||||`)不算。
@@ -47,7 +52,9 @@ def _marker_lines(text: str) -> list[str]:
 
     行首 `<<<<<<< `/`>>>>>>> `/`||||||| `(diff3 段)直接算;孤行
     `=======` 只在文本里已有开标记时才算(markdown setext 标题与
-    `====` 分隔线合法,宁少算)。
+    `====` 分隔线合法,宁少算)。这一支与 scan_text 字面同形,只为
+    口径一致;`has_open` 为真时开标记本身已入列,所以孤行 `=======`
+    对退出码没有额外影响(#1960 评审 P3)。
     """
     lines = text.splitlines()
     has_open = any(line.startswith(_OPEN_LINE_MARKS) for line in lines)
