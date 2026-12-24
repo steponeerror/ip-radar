@@ -13,14 +13,16 @@
 #
 # 本脚本不吃 clean 守卫(独立备份动作,与评估读数解耦,#752 ①);
 # monthly_eval.sh 委托本脚本跑三面(带 --no-bundle,月轮不拉服务器束)。
-# 末尾顺序调用 pull_server_bundle.sh(密钥/蜜罐/真值落开发机,#752 C;
+# 回锁之后顺序调用 pull_server_bundle.sh(密钥/蜜罐/真值落开发机,#752 C;
 # --no-bundle 跳过)。
 #
 # 成功回锁(#1929):rsync -a 按源恢复权限,每次成功同步都会把目标树的
 # 只读保护溶解(facts-mirror-readonly §3 实测:对整树 chmod -R a-w 的
-# 目标照样 rc=0)。所以非干跑且三面 rc 全 0 时,末尾 chmod -R a-w 目标
-# 目录回锁;任一面红或干跑则不回锁(保持可写留排查窗),只打一行日志;
-# 回锁失败只告警,不改退出码(同步本身已成功)。
+# 目标照样 rc=0)。所以非干跑且三面 rc 全 0 时,同步段末尾(心跳件写完
+# 之后、服务器束之前——束任一面红会在束一步就退出,回锁放束之后会被
+# 整段跳过,同步全绿却无回锁日志)chmod -R a-w 目标目录回锁;任一面红
+# 则不回锁(保持可写留排查窗),只打一行日志;干跑不碰目录,只打一行
+# 说明;回锁失败只告警(原因随告警行带出),不改退出码(同步本身已成功)。
 #
 # 用法: scripts/mirror_sync.sh [--host H] [--target DIR] [--dry-run] [--no-bundle]
 #   --host      生产机(缺省 root@203.88.116.84,gate_mirror.PROD_HOST_DEFAULT 同值)
@@ -140,6 +142,28 @@ fi
 
 # 服务器束拉取(#752 C):密钥三件套 + 蜜罐事件史 + 真值快照,同一 timer
 # 顺序调用;月轮委托时带 --no-bundle(束不进月轮)。
+# 成功回锁(#1929,头注释有 why):只锁成功与非干跑;失败告警不改退出码。
+# 位置在心跳件之后、服务器束之前(P2-2):束红时脚本在束一步就退出,
+# 回锁放末尾会整段跳过——同步段全绿就该回锁。
+# 结尾退出码 = 三面首个非零(拒绝对照:probe-failed 不算面 rc,已在
+# 上文 exit 1 拒;此处聚合 rsync 面结果交 systemd/月轮感知)。
+AGG=$RC_MAIN
+[ "$AGG" = 0 ] && AGG=$RC_TV2
+[ "$AGG" = 0 ] && AGG=$RC_HP
+[ "$AGG" != 0 ] && echo "!! mirror_sync 面红态: main=$RC_MAIN truth-v2=$RC_TV2 honyport=$RC_HP(state=$HP_STATE)" >&2
+
+if [ "$DRY_RUN" = 1 ]; then
+  echo "dry-run: 不回锁(实跑三面全绿后才会 chmod -R a-w 目标目录)"
+elif [ "$AGG" = 0 ]; then
+  relock_err=$(chmod -R a-w "$TARGET" 2>&1) \
+    && echo "mirror relocked: $TARGET" \
+    || echo "!! mirror relock 失败(同步已成功,退出码不受影响): $TARGET 可能未完全回锁(${relock_err:-原因未带出}),排查后手工 chmod -R a-w" >&2
+else
+  echo "mirror NOT relocked (rc_main=$RC_MAIN rc_truth=$RC_TV2 rc_honyport=$RC_HP): 目标保持可写,排查后手工 chmod -R a-w" >&2
+fi
+
+# 服务器束拉取(#752 C):密钥三件套 + 蜜罐事件史 + 真值快照,同一 timer
+# 顺序调用;月轮委托时带 --no-bundle(束不进月轮)。
 if [ "$NO_BUNDLE" != 1 ]; then
   echo
   echo "==> 服务器束拉取: scripts/pull_server_bundle.sh"
@@ -150,23 +174,4 @@ if [ "$NO_BUNDLE" != 1 ]; then
   fi
 fi
 
-# 结尾退出码 = 三面首个非零(拒绝对照:probe-failed 不算面 rc,已在
-# 上文 exit 1 拒;此处聚合 rsync 面结果交 systemd/月轮感知)。
-AGG=$RC_MAIN
-[ "$AGG" = 0 ] && AGG=$RC_TV2
-[ "$AGG" = 0 ] && AGG=$RC_HP
-[ "$AGG" != 0 ] && echo "!! mirror_sync 面红态: main=$RC_MAIN truth-v2=$RC_TV2 honyport=$RC_HP(state=$HP_STATE)" >&2
-
-# 成功回锁(#1929,头注释有 why):只锁成功与非干跑;失败告警不改退出码。
-if [ "$DRY_RUN" = 1 ]; then
-  echo "dry-run: 不回锁(实跑三面全绿后才会 chmod -R a-w 目标目录)"
-elif [ "$AGG" = 0 ]; then
-  if chmod -R a-w "$TARGET" 2>/dev/null; then
-    echo "mirror relocked: $TARGET"
-  else
-    echo "!! mirror relock 失败(同步已成功,退出码不受影响): $TARGET 保持可写,排查后手工 chmod -R a-w" >&2
-  fi
-else
-  echo "mirror NOT relocked (rc_main=$RC_MAIN rc_truth=$RC_TV2 rc_honyport=$RC_HP): 目标保持可写,排查后手工 chmod -R a-w" >&2
-fi
 exit "$AGG"

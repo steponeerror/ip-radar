@@ -333,6 +333,30 @@ def test_no_relock_on_dry_run(tmp_path):
     assert _chmod_calls(tmp_path) == []
 
 
+def test_relock_still_runs_once_when_bundle_red(tmp_path):
+    """同步段全绿但服务器束红(不带 --no-bundle)→ 回锁在束之前发生,
+    恰好一次,并打回锁日志;脚本在束一步退出,退出码非零。
+    (#1929 回修 P2-2:回锁块在束之后时,束红会整段跳过回锁——同步已
+    全绿、权限已被 rsync 溶解,镜像停在可写态且无回锁日志。)"""
+    repo, bin_dir = _make_sandbox(tmp_path)
+    target = tmp_path / "mirror"
+    target.mkdir()
+    # 红束桩:沙箱里原本没有 pull_server_bundle.sh,补一个必红的
+    (repo / "scripts" / "pull_server_bundle.sh").write_text(
+        "#!/usr/bin/env bash\n"
+        "echo '!! bundle 面红态 (fake)' >&2\n"
+        "exit ${FAKE_BUNDLE_RC:-3}\n", encoding="utf-8")
+    proc = subprocess.run(
+        ["bash", "scripts/mirror_sync.sh", "--target", str(target)],
+        cwd=repo, env={**os.environ,
+                       "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                       "FAKE_CHMOD_LOG": str(tmp_path / "chmod-calls.log")},
+        capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 3, proc.stderr
+    assert _chmod_calls(tmp_path) == [f"-R a-w {target}"], _chmod_calls(tmp_path)
+    assert f"mirror relocked: {target}" in proc.stdout
+
+
 def test_relock_failure_warns_only(tmp_path):
     """回锁失败(chmod 桩 rc≠0)只告警不改退出码:同步本身已成功。"""
     repo, bin_dir = _make_sandbox(tmp_path)
@@ -343,4 +367,5 @@ def test_relock_failure_warns_only(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert _chmod_calls(tmp_path) == [f"-R a-w {target}"]
     assert "mirror relock 失败" in proc.stderr
+    assert "可能未完全回锁" in proc.stderr   # P3-2:告警行带 chmod 原因,不再吞 stderr
     assert f"mirror relocked: {target}" not in proc.stdout
