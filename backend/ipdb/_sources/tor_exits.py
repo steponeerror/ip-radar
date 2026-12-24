@@ -34,6 +34,30 @@ class TorExitSource(IpListSource):
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
     cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
 
+    @staticmethod
+    def _net_str(line: str):
+        """数据行「ip[,ts]」→ 网段串(v4 补 /32、v6 补 /128,strict=False);
+        解析不了返回 None。原 _member_rows 读循环逐字抽出(#1931):
+        _member_rows 与 _guard_token 共用这个小助手,守卫取词与重建
+        读循环不可能漂移。"""
+        import ipaddress as _ipa
+        ip, _, _ts = line.partition(",")
+        try:
+            net = _ipa.ip_network(
+                f"{ip.strip()}/{'128' if ':' in ip else '32'}",
+                strict=False)
+        except (ValueError, _ipa.AddressValueError,
+                _ipa.NetmaskValueError):
+            return None
+        return str(net)
+
+    def _guard_token(self, entry: str) -> str:
+        """下载期守卫取词(#1931):数据行是「ip[,ts]」归一化形,守卫词
+        换算成网段串(与 _member_rows 同一助手);解析不了原样返回,
+        由 _list_line_is_ip 拒掉。"""
+        net_str = self._net_str(entry)
+        return net_str if net_str is not None else entry
+
     def parse_raw(self, raw: bytes) -> list[str]:
         ips = []
         for line in raw.decode(errors="ignore").splitlines():
@@ -62,13 +86,10 @@ class TorExitSource(IpListSource):
                     if not line or line.startswith("#"):
                         continue
                     ip, _, ts = line.partition(",")
-                    try:
-                        net = _ipa.ip_network(
-                            f"{ip.strip()}/{'128' if ':' in ip else '32'}",
-                            strict=False)
-                    except (ValueError, _ipa.AddressValueError,
-                            _ipa.NetmaskValueError):
+                    net_str = self._net_str(line)
+                    if net_str is None:
                         continue
+                    net = _ipa.ip_network(net_str)   # str(net) == net_str
                     # 载入期基础设施过滤(#183/#291;#567 覆写 rebuild 接线)
                     if gate.blocks(net):
                         continue

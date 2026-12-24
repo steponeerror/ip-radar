@@ -52,6 +52,71 @@ def error_tail(e) -> str:
     (错误族 http_403 等单列)。"""
     return " ".join(str(e).split())[:200]
 
+
+def _parseable_ip(s: str) -> bool:
+    """与 CsvSource._member_rows 同一口径的 IP/网段判法(标准库
+    ipaddress,带 / 当网段):样例对拍里 IP 无效的行算丢弃,和建库
+    丢行行为一致(#1813 §7),不改 _base.py。"""
+    import ipaddress as _ipa
+    try:
+        if "/" in s:
+            _ipa.ip_network(s, strict=False)
+        else:
+            _ipa.ip_address(s)
+        return True
+    except (ValueError, _ipa.AddressValueError, _ipa.NetmaskValueError):
+        return False
+
+
+def _list_line_is_ip(tok: str) -> bool:
+    """#1925 下载期守卫的谓词,与 IpListSource.member_networks 同一把
+    尺:先 strip,再按读循环的次序剥行内 ; 和 #,然后 _parseable_ip。
+    守卫放行的每一行重建都收;重建会丢的每一行守卫都拒(59 条边角
+    输入逐条等价,T4 钉着;读循环漂移时 T4 红)。"""
+    t = tok.strip()
+    for sep in (";", "#"):
+        if sep in t:
+            t = t.split(sep, 1)[0].strip()
+    return bool(t) and _parseable_ip(t)
+
+
+def _reject_non_ip_tokens(name: str, tokens: list) -> None:
+    """#1925 下载期守卫:有一个词认不出就整份不落盘(R2,零阈值——
+    半好半坏页里的「好 IP」来自不可信响应,收就是多算)。旧文件由
+    基类 download 的失败契约保住:抛错发生在写盘之前。失败留痕走
+    WARNING 日志与 rebuild-log 的 download_failed 行,只留前几个坏词的
+    截断 repr(每个最多 48 字符),不存整份响应体。
+
+    #1931 起本函数也插在手写名单源的落盘点(基类 IpListSource.download
+    与自写 download 的源共用同一把尺);定义从 _declarations.py 原样
+    搬到本文件:基类要用它,而 _declarations 本来就导入 _base,反过来
+    在模块顶层导入会成环。"""
+    bad = [t for t in tokens if not _list_line_is_ip(t)]
+    if bad:
+        first = ", ".join(repr(b[:48]) for b in bad[:3])
+        raise RuntimeError(
+            f"{name}: {len(bad)} of {len(tokens)} lines are not IP/CIDR "
+            f"(first: {first}); likely an error page, existing data file "
+            "kept")
+
+
+def _ip_list_tokens(text: str) -> list[str]:
+    """整份文本里的「数据行」:剥掉行内 ; 和 # 注释后还剩东西的行。
+    纯注释行、空行不是数据行,守卫不查(读循环也跳过它们)。(#1931;
+    剥法与 _list_line_is_ip 同一套次序)。"""
+    out: list[str] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        t = line
+        for sep in (";", "#"):
+            if sep in t:
+                t = t.split(sep, 1)[0].strip()
+        if t:
+            out.append(line)
+    return out
+
 # (#1866 淘汰:第二阶段收尾统一成按键序重写 _seal_sorted_rewrite 后,
 # 旧名单(#704 时代限制字典化源用 batched 的常量,已删)及其三条理由的前提消失——
 # 字典化源翻 batched 的膨胀(pidx 空页留文件)由重写收尾回收,
@@ -843,6 +908,12 @@ class IpListSource(SourceBase):
         finally:
             gate.flush()
 
+    def _guard_token(self, entry: str) -> str:
+        """下载期守卫取词(#1931):缺省 = 数据文件里的一行就是读循环
+        拿去解析的词;格式化源(tor_exits 的「ip,ts」行)覆写换算成
+        守卫词。守卫只查这个词,不改 parse_raw 产出(落盘字节不变)。"""
+        return entry
+
     def download(self, token=None) -> None:
         """Fetch the raw list to a scratch path, parse, then install entries.
 
@@ -881,6 +952,13 @@ class IpListSource(SourceBase):
             entries = self.parse_raw(raw)
             if not entries:
                 raise RuntimeError(f"No entries parsed from {self.name} response")
+            # #1931 下载期守卫(#1925 同一把尺,零阈值):取出的词必须
+            # 全部是 IP 或网段,否则整份不落盘、旧文件一字不动、这份
+            # 下载算失败。与空体/零条目同一层:内容判断不重试,在
+            # with_retries 之外;抛错在 atomic_write_bytes 之前,旧文件
+            # 由失败契约保住。无开关(声明键/环境变量都不设)。
+            _reject_non_ip_tokens(
+                self.name, [self._guard_token(e) for e in entries])
         finally:
             scratch.unlink(missing_ok=True)
         atomic_write_bytes(

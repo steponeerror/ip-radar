@@ -50,7 +50,9 @@ from ._classification import CLASSIFICATION_TYPES
 from ._evidence import ALL_KNOWN
 # 键归一函数(#1859 票 A):声明键名单的归一与基类同源,不抄第二份。
 from ._keys import normalize_domain, normalize_hash, normalize_url
-from ._sources._base import CsvSource, IpListSource
+from ._sources._base import (
+    CsvSource, IpListSource, _list_line_is_ip, _parseable_ip,
+    _reject_non_ip_tokens)
 from ._source_state import KEY_TYPES   # 闭集只写一处(#1371 decisions D2)
 from ._validate import metadata_problems as _metadata_problems
 
@@ -2292,48 +2294,6 @@ def _compile(doc: dict, declared_in: str, path):
 
         attrs["parse_raw"] = parse_raw
     return type("Declared_" + doc["name"], (base,), attrs)
-
-
-def _parseable_ip(s: str) -> bool:
-    """与 CsvSource._member_rows 同一口径的 IP/网段判法(标准库
-    ipaddress,带 / 当网段):样例对拍里 IP 无效的行算丢弃,和建库
-    丢行行为一致(#1813 §7),不改 _base.py。"""
-    import ipaddress as _ipa
-    try:
-        if "/" in s:
-            _ipa.ip_network(s, strict=False)
-        else:
-            _ipa.ip_address(s)
-        return True
-    except (ValueError, _ipa.AddressValueError, _ipa.NetmaskValueError):
-        return False
-
-
-def _list_line_is_ip(tok: str) -> bool:
-    """#1925 下载期守卫的谓词,与 IpListSource.member_networks 同一把
-    尺:先 strip,再按读循环的次序剥行内 ; 和 #,然后 _parseable_ip。
-    守卫放行的每一行重建都收;重建会丢的每一行守卫都拒(59 条边角
-    输入逐条等价,T4 钉着;读循环漂移时 T4 红)。"""
-    t = tok.strip()
-    for sep in (";", "#"):
-        if sep in t:
-            t = t.split(sep, 1)[0].strip()
-    return bool(t) and _parseable_ip(t)
-
-
-def _reject_non_ip_tokens(name: str, tokens: list) -> None:
-    """#1925 下载期守卫:有一个词认不出就整份不落盘(R2,零阈值——
-    半好半坏页里的「好 IP」来自不可信响应,收就是多算)。旧文件由
-    基类 download 的失败契约保住:抛错发生在写盘之前。失败留痕走
-    WARNING 日志与 rebuild-log 的 download_failed 行,只留前几个坏词的
-    截断 repr(每个最多 48 字符),不存整份响应体。"""
-    bad = [t for t in tokens if not _list_line_is_ip(t)]
-    if bad:
-        first = ", ".join(repr(b[:48]) for b in bad[:3])
-        raise RuntimeError(
-            f"{name}: {len(bad)} of {len(tokens)} lines are not IP/CIDR "
-            f"(first: {first}); likely an error page, existing data file "
-            "kept")
 
 
 def _sample_errors(doc: dict, path, cls) -> list[str]:
