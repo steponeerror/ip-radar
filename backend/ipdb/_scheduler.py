@@ -498,6 +498,17 @@ class RefreshScheduler:
         except Exception:
             logger.exception("scheduler: alert cycle raised; continuing")
 
+        # ── #1989 R2:留档按纪元补播的第二触发点(裁决 2026-12-25 04:45:
+        # 启动 + 调度器扫描两处都按「留档 meta 纪元 ≠ 键库 ptr 纪元」触发)。
+        # 有落后源且播种线程没在跑时重拉(start_seed_background),一个扫描
+        # 周期内自愈;有在途重建任务的源不进名单(子进程提交后自己会归档)。
+        # 独立兑错:补播面故障只 log,调度行为零影响(同告警周期兑错律)。
+        try:
+            self._rearm_retention_catchup()
+        except Exception:
+            logger.exception(
+                "scheduler: retention catchup rearm raised; continuing")
+
         # ── P1 T2 超龄探测器旁挂(票 #154):扫描尾只读回调,独立兑错 ──
         # (探测面故障只 log,调度行为零影响;默认 None = 位等价)。
         if self._on_scan is not None:
@@ -505,6 +516,24 @@ class RefreshScheduler:
                 self._on_scan(self._enabled_offline_sources(), now)
             except Exception:
                 logger.exception("scheduler: on_scan hook raised; continuing")
+
+    def _rearm_retention_catchup(self) -> None:
+        """#1989 R2:扫描尾发现留档落后 → 重拉播种线程(见 scan 内注释)。"""
+        from ipdb import _hashretention
+        if not _hashretention.catchup_enabled():
+            return
+        if _hashretention.seed_thread_alive():
+            return                 # 线程已在跑,不重复起(也不打断在途播种)
+        busy = set()
+        for name, task_id in self._last_task.items():
+            state = self._manager.task_state(task_id)
+            if state is not None and state not in ("done", "failed", "cancelled"):
+                busy.add(name)     # 在途重建任务:子进程提交后自己会归档
+        cands = [s for s in self._enabled_offline_sources()
+                 if s.name not in busy]
+        cands = _hashretention.catchup_candidates(cands)
+        if cands:
+            _hashretention.start_seed_background(sources=cands)
 
     def _reconcile(self, name: str, source, now: float) -> None:
         """Infer the previous cycle's outcome. No-op if name not in _last_task."""

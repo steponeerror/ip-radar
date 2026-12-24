@@ -24,6 +24,8 @@ import os
 import shutil
 import struct
 import time
+
+import psutil
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -100,6 +102,10 @@ class RoundReport:
     # P2-5(修批 3):True = 轮已提交(.count 已落盘)但索引文件没压实——
     # 不算这一轮失败,H2 别把它当「这轮没做」记 _lag.json
     compaction_failed: bool = False
+    # #1989:持锁复核发现 meta 里该源已是同纪元 → 什么都不写直接返回
+    skipped_same_epoch: bool = False
+    # #1989 续做:同纪元中断后接着做时,上一轮已计过的组数(跳过不重复计轮)
+    already_applied: int = 0
 
 
 def _hash_value(k) -> str | None:
@@ -398,6 +404,37 @@ class RetentionStore:
                 # verify 长期假红;P1-1 成立后没写完的那一段只含没提交的行,截掉不丢证据
                 report.truncated_tail_bytes += truncate_partial_tail(prev_raw)
             meta = read_meta(root)             # 版本不认 → RetentionUnavailable,不猜着写
+            # #1989 持锁复核(取代 _hook 锁外同纪元门,修批 P2-4 那笔账
+            # 在这里还):同 (源, 纪元) 后到者什么都不写直接返回,不再多算
+            # 一轮。epoch=None(老调用方)保持旧语义不复核。
+            prev_rec = meta["sources"].get(source)
+            if isinstance(prev_rec, dict):
+                prev_epoch_in_lock = prev_rec.get("epoch")
+                if epoch is not None \
+                        and isinstance(prev_epoch_in_lock, int) \
+                        and not isinstance(prev_epoch_in_lock, bool) \
+                        and prev_epoch_in_lock == epoch:
+                    report.skipped_same_epoch = True
+                    report.elapsed_s = time.monotonic() - t0
+                    return report
+            # #1989 进行中登记:拿到锁、read_meta 之后、第一批之前先写
+            # in_progress 并立即落盘。轮被杀(进程死)登记留下,下一轮同
+            # 纪元按它续做;轮正常结束与 meta["sources"] 同一次原子写清除。
+            journal = meta.get("in_progress")
+            resume_ts: int | None = None
+            if isinstance(journal, dict):
+                rec = journal.get(source)
+                if isinstance(rec, dict) and rec.get("epoch") == epoch:
+                    try:
+                        resume_ts = ts_number(parse_ts(rec["round_at"]))
+                    except Exception:        # noqa: BLE001 — 坏登记不拦整轮
+                        resume_ts = None
+            meta.setdefault("in_progress", {})[source] = {
+                "epoch": epoch, "round_at": round_s,
+                "pid": os.getpid(),
+                "pid_created": psutil.Process().create_time(),
+            }
+            write_meta(root, meta)
             sources = read_sources(root)
             sid, allocated = source_id_for(sources, source)
             if allocated:
@@ -422,6 +459,15 @@ class RetentionStore:
             grouper = _Grouper(rows)
             try:
                 for gk, group in grouper.groups():
+                    if resume_ts is not None:
+                        old0 = w.txn.get(hash_key(gk, sid), db=w.sdb)
+                        if old0 is not None \
+                                and decode_stats(old0).last_listed_ts == resume_ts:
+                            # #1989 续做:上一轮同纪元已计过这组(库里
+                            # last_listed_ts 等于登记轮时间,秒级)——跳过,
+                            # 不加轮、不写原始行(设计稿 §3.1(4))
+                            report.already_applied += len(group)
+                            continue
                     kind, ev_bytes = _decide(w, sid, gk, group)
                     first_line = None
                     if kind != "unchanged":
@@ -470,6 +516,9 @@ class RetentionStore:
                 report.raw_bytes = raw_file.stat().st_size - raw_start
             report.skipped = grouper.skipped
             meta["sources"][source] = {"epoch": epoch, "round_at": round_s}
+            # #1989:轮结束与写 meta 同一次原子写清登记;异常路径不动登记,
+            # 下一轮同纪元接着做。
+            meta.get("in_progress", {}).pop(source, None)
             write_meta(root, meta)
             # .count 每轮重写:本轮原地写,条数会变(H1 任务书 §4 我定的第 6 条)
             cp = _lmdb.count_path(base)
@@ -691,6 +740,52 @@ def status(root: Path | str) -> tuple[int, list[str]]:
         s = meta["sources"][name]
         lines.append(f"source {name}: epoch={s.get('epoch')} round_at={s.get('round_at')}")
     lines.append(dirs_line)
+    # #1989 R4:每源「键库纪元 / 留档纪元 / 落后小时」;任一源落后(留档
+    # 纪元缺失或旧于键库)退 1。键库定位:数据目录里 <文件名>.strkeys.lmdb.ptr,
+    # 以留档源名 == 键库文件名词干匹配(生产源名与文件名同词干;匹配不到
+    # 只打 unknown,不判落后——不猜)。
+    keys_epochs = {}
+    lag_age_by_stem = {}
+    # name→键库 的权威映射只有注册表(源名与键库文件词干生产上不恒等,
+    # 词干启发式会误配——不猜)。只对齐键库就落在本留档数据目录里的源
+    # (kb.parent == root.parent);注册表拿不到 / 键库在别处 → 该源打
+    # keys_epoch=unknown,不判落后。
+    try:
+        from ipdb import _registry as _reg
+        from ipdb import _strkeys as _sk
+        for name in _reg.known_source_names():
+            s = _reg.find_source(name)
+            if s is None or not getattr(s, "has_keys", False):
+                continue
+            kb = _sk.keys_base(s)
+            if kb.parent != root.parent:
+                continue
+            ep = _lmdb.read_ptr(kb)
+            if ep is not None:
+                keys_epochs[name] = ep
+                lag_age_by_stem[name] = max(
+                    0.0, time.time() - _lmdb.ptr_path(kb).stat().st_mtime)
+    except Exception:                # noqa: BLE001 — 注册表不可用只少比,不炸
+        pass
+    lagged_any = False
+    # 名册 = meta 已归档源 ∪ 数据目录里发现的键库(留档没记录但键库在的
+    # 源正是要报的落后面;#1989 R4)
+    roster = sorted(set(meta["sources"]) | set(keys_epochs))
+    for name in roster:
+        arch = meta["sources"].get(name, {}).get("epoch")
+        keys_ep = keys_epochs.get(name)
+        if keys_ep is None:
+            lines.append(f"retention lag {name}: 键库纪元=unknown "
+                         f"留档纪元={arch}")
+            continue
+        age_h = lag_age_by_stem.get(name)
+        age_txt = f"{age_h / 3600.0:.1f}" if age_h is not None else "unknown"
+        behind = not isinstance(arch, int) or isinstance(arch, bool) \
+            or arch < keys_ep
+        lagged_any = lagged_any or behind
+        lines.append(f"retention lag {name}: 键库纪元={keys_ep} "
+                     f"留档纪元={arch} 落后={age_txt}小时"
+                     + (" BEHIND" if behind else ""))
     try:
         env, sdb, _edb = open_env_read(epoch_dir)
     except lmdb.Error as exc:
@@ -717,6 +812,10 @@ def status(root: Path | str) -> tuple[int, list[str]]:
         except (OSError, ValueError):
             lag = {"unreadable": True}
         lines.append("lag: " + canonical_json(lag).decode("utf-8"))
+        code = 1
+    # #1989 R4:任一源落后(留档纪元缺失或旧于键库)退 1——排在条数核对
+    # 与 _lag.json 之后,不被前面的 code 赋值盖掉。
+    if lagged_any:
         code = 1
     return code, lines
 
@@ -1101,6 +1200,9 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
         for sname, rs in last_round.items():
             prev = meta["sources"].get(sname, {})
             meta["sources"][sname] = {"epoch": prev.get("epoch"), "round_at": rs}
+        # #1989:重建收尾与写 meta 同一次原子写清全部进行中登记(索引已
+        # 从原始文件重算,旧登记没有任何续做意义)
+        meta.pop("in_progress", None)
         write_meta(root, meta)
         lines.append(f"rebuild ok: epoch={new_epoch} entries={n_stats} "
                      f"raw pairs={raw_count} (invalid={len(invalid_pairs)}, "

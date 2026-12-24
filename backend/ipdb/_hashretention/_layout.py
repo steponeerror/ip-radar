@@ -17,6 +17,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
 
+import psutil
+
 from ipdb._logodds import parse_ts
 from ipdb._paths import data_dir
 from ipdb._sources import _lmdb
@@ -325,6 +327,29 @@ def write_meta(root: Path, meta: dict) -> None:
     Path(root).mkdir(parents=True, exist_ok=True)
     p = meta_path(root)
     _lmdb._write_staged(p, canonical_json(meta).decode("utf-8"))
+
+
+def round_owner_alive(rec) -> bool | None:
+    """#1989 进行中登记的属主进程还活着吗(播种在途跳过 / warnings 中断句
+    共用):pid 存在且 psutil 启动时刻与登记一致 → True;pid ≤ 0(运维
+    手工补登记的哨兵)或查无此进程 → False;登记缺字段 / 不是 dict →
+    None(判不了,调用方按「不是活的在途」处理)。pid 复用由启动时刻兜
+    底(设计稿 §3.1(5));psutil 是后端现有依赖(requirements.txt)。"""
+    if not isinstance(rec, dict):
+        return None
+    pid = rec.get("pid")
+    created = rec.get("pid_created")
+    if not isinstance(pid, int) or isinstance(pid, bool) \
+            or not isinstance(created, (int, float)) or isinstance(created, bool):
+        return None
+    if pid <= 0:
+        return False
+    try:
+        return psutil.Process(pid).create_time() == created
+    except psutil.NoSuchProcess:
+        return False
+    except Exception:                # noqa: BLE001 — 权限 / 系统面查不了 = 判不了
+        return None
 
 
 # ── _lag.json:失败登记(H2,#1043)───────────────────────────

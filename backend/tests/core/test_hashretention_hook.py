@@ -597,9 +597,11 @@ def test_record_lag_fails_capped_at_9999(tmp_path):
 
 # ── 用例 15:启动播种 + 幂等(#1989 改判:落后按纪元补播)──
 
-import time as _time
-import psutil as _psutil
+import time
+import psutil
 from ipdb import _hashretention as _hashretention_mod
+from ipdb._hashretention import RetentionReader, seed_unarchived_sources
+from ipdb._hashretention._layout import write_meta
 
 def _seed_src(parent, name, rows=()):
     class _S(_FakeSrc):
@@ -819,7 +821,9 @@ def test_no_warning_during_grace_or_in_flight(tmp_path, monkeypatch):
                                        "pid": os.getpid(),
                                        "pid_created": psutil.Process().create_time()}}
     write_meta(root, meta)
-    assert lag_warning_line([src], root=root) is None      # 在途活进程不报
+    assert lag_warning_line([src], root=root, now=FIXED_NOW) is None  # 在途不报
+    long_line = lag_warning_line([src], root=root)         # round_at 太老 = 过久
+    assert long_line is not None and "进行过久" in long_line
     assert _hashretention_mod.catchup_candidates([src], root=root) == []
 
 
@@ -920,16 +924,35 @@ def test_status_cli_exits_1_and_names_lagging_source(tmp_path, monkeypatch,
     """#1989 status 子命令:落后夹具上退 1、输出含源名与两侧纪元;
     追平后归档退 0。"""
     from ipdb._hashretention.__main__ import main as hr_main
+    from ipdb import _registry as _reg
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     src, root = _behind_fixture(tmp_path, monkeypatch)
+    # 键库定位走注册表 name→filename 权威映射:把夹具源装进注册表单例
+    # (autouse registry_snapshot_restore 会恢复),autouse 快照恢复。
+    class _LaggingReg:
+        name = "lagging"
+        filename = "lagging.csv"
+        has_keys = True
+        key_types = ("hash",)
+        _data_dir = tmp_path
+
+    _reg.install_sources(list(_reg.sources()) + [_LaggingReg()])
+    root.mkdir(parents=True, exist_ok=True)   # status 只在留档存在时可比
+    # 造一个真索引(.ptr 在,status 的「unavailable: no index pointer」
+    # 早退才让位);warm 是占位源,键库不在数据目录 → keys_epoch=unknown
+    from ipdb._hashretention._store import RetentionStore as _RS
+    _RS(root).apply_round("warm", FIXED_NOW,
+                          [{"k": "md5:" + "c" * 32,
+                            "e": {"classification_type": "c2-server",
+                                  "verdict": "malicious"}}], epoch=1)
     ptr = _db.ptr_path(_strkeys.keys_base(src))
     old = time.time() - 7200
     os.utime(ptr, (old, old))
-    assert hr_main([]) == 1
+    assert hr_main(["status"]) == 1
     out = capsys.readouterr().out
-    assert "lagging" in out and "键库纪元 2" in out
+    assert "lagging" in out and "键库纪元=2" in out
     archive_source_keys(src, root=root, round_at=FIXED_NOW)
-    assert hr_main([]) == 0
+    assert hr_main(["status"]) == 0
 
 
 # ── #1989:播种续做 / 在途跳过 / 异常纪元 / 先小后大 / 开关 ────────
@@ -972,7 +995,7 @@ def test_seed_skips_in_flight_round(tmp_path):
                                          "round_at": fmt_round(FIXED_NOW),
                                          "pid": os.getpid(),
                                          "pid_created":
-                                             _psutil.Process().create_time()}}}
+                                             psutil.Process().create_time()}}}
     write_meta(root, meta)
     assert seed_unarchived_sources([src], root=root) == []
     assert "inflight" not in read_meta(root)["sources"]
@@ -1014,7 +1037,10 @@ def test_catchup_switch_off_keeps_old_behavior(tmp_path, monkeypatch):
     _commit_store(s1)                                  # 推进到纪元 2
     seeded2 = seed_unarchived_sources([s1], root=root, now_fn=lambda: FIXED_NOW)
     assert seeded2 == []                               # 开关关:不补播
-    # 可见性仍在:落后句照报
+    # 可见性仍在:落后句照报(只报不补;.ptr 拨老越过宽限期)
+    ptr = _db.ptr_path(_strkeys.keys_base(s1))
+    old_t = time.time() - 7200
+    os.utime(ptr, (old_t, old_t))
     line = lag_warning_line([s1], root=root)
     assert line is not None and "哈希留档落后" in line
 
