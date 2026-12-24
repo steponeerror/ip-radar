@@ -118,7 +118,8 @@ ARIN_MIN_ROWS = 70_000
 ARIN_HEADER = ["Org Name", "Org Handle", "Network Handle",
                "Start IP", "End IP", "Status"]
 
-# 缓冲绊线(rir_abuse._MAX_NET_BUFFER 同做法):带 org: 的网段行缓冲
+# 缓冲绊线(同 rir_abuse 曾用的 _MAX_NET_BUFFER 做法,#1978 后那边已删):带
+# org: 的网段行缓冲
 # 随行数线性增长(约 0.3KB/行)。超线 fail-loud 出 warning 不阻断产键。
 _MAX_NET_BUFFER = 2_000_000
 
