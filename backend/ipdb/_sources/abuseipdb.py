@@ -114,6 +114,18 @@ class AbuseIPDBSource(IpListSource):
                     f"{self.name}: empty or missing 'data' in response "
                     "(likely a 429 rate-limit or error envelope; existing "
                     "data file kept)")
+            # #1931 下载期守卫(#1925 同一把尺):JSON 三连闸只验「是
+            # JSON」,不验「是名单」;取出的词 = data[*].ipAddress 每一个
+            # (空词跳过,与 _member_rows 同口径),有一个不是 IP/网段
+            # 就整份不落盘、旧文件不动。无开关。
+            from ._base import _reject_non_ip_tokens
+            ips = []
+            for item in (payload.get("data") or []):
+                ip = ((item.get("ipAddress") if isinstance(item, dict)
+                       else "") or "").strip()
+                if ip:
+                    ips.append(ip)
+            _reject_non_ip_tokens(self.name, ips)
             # commit = rename:scratch 本就是完整校验过的字节,不再重写一遍
             os.replace(scratch, self._path)
             logger.info(f"Downloaded {self.name}")

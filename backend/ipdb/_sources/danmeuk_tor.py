@@ -48,20 +48,28 @@ class DanMeUkTorSource(IpListSource):
     cidr_rows = False                  # 纯单 IP 名单源(#1516 候选清单):静态 CIDR 扫描 0 token + sampling_compare --cidr-off 零漂移实测
 
     def _validate_raw(self, raw: bytes) -> None:
-        """Content guard (add-intel-source Phase 3 step 8): the publisher's
-        rate-limit response is HTTP 200 with an HTML/text body, which the
-        base's empty-body / zero-parsed-lines guards both let through.
-        Require ≥1 line ipaddress accepts (same parser rebuild uses)."""
-        import ipaddress as _ipa
-        for line in self.parse_raw(raw):
-            try:
-                _ipa.ip_network(line, strict=False)
-                return
-            except ValueError:
-                continue
-        raise RuntimeError(
-            f"{self.name}: no IP/CIDR lines in response — likely the "
-            "30-minute rate-limit block page; existing data file kept")
+        """Content guard (add-intel-source Phase 3 step 8;#1931 收紧到
+        #1925 同一把尺): the publisher's rate-limit response is HTTP 200
+        with an HTML/text body, which the base's empty-body / zero-parsed-lines
+        guards both let through. 旧判据「≥1 行是 IP 就放行」放过半好半坏
+        页(好 IP 来自不可信响应,宁少算);现在 parse_raw 取出的词必须
+        全部是 IP/网段,零条目或有一个坏词都抛 RuntimeError,旧文件
+        一字不动。无开关。"""
+        from ._base import _reject_non_ip_tokens
+        entries = self.parse_raw(raw)
+        if not entries:
+            raise RuntimeError(
+                f"{self.name}: no IP/CIDR lines in response — likely the "
+                "30-minute rate-limit block page; existing data file kept")
+        try:
+            _reject_non_ip_tokens(self.name, entries)
+        except RuntimeError as e:
+            # review-1944 P3-3:守卫拒落的消息里保留原来的限速提示——
+            # 本源对双取返回 200 的限速页,守卫拒落的常见原因就是它;
+            # 运维信息不比修前少。原文案在消息前半,不变。
+            raise RuntimeError(
+                f"{e} — publisher enforces a 30-minute rate limit; this "
+                "may be the rate-limit block page") from e
 
     def download(self, token=None) -> None:
         """Fetch to scratch + validate BEFORE any write: a 200-OK garbage

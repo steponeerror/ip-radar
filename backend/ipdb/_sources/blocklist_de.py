@@ -119,6 +119,17 @@ class BlocklistDeSource(IpListSource):
                 try:
                     download_file(url, scratch, token=token,
                                   headers={"User-Agent": DEFAULT_USER_AGENT})
+                    # #1931 下载期守卫(#1925 同一把尺):scratch 非空但
+                    # 数据行不全为 IP/网段 = 200-OK 报错页,这份按「抓取
+                    # 失败」走下面的 except 分支(记 failed/errors、删
+                    # scratch、旧列表文件保留);锚 all.txt 是垃圾同此。
+                    # 合法空(0 字节)语义不动。无开关。
+                    raw = scratch.read_bytes()
+                    if raw.strip():
+                        from ._base import _ip_list_tokens, _reject_non_ip_tokens
+                        _reject_non_ip_tokens(
+                            f"{self.name}/{list_name}",
+                            _ip_list_tokens(raw.decode(errors="ignore")))
                     landed.append((scratch, dest))
                 except Exception as e:
                     failed.append(list_name)
