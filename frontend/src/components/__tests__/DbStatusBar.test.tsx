@@ -169,6 +169,33 @@ describe("DbStatusBar read-only public bar", () => {
     expect(screen.queryByText(/queued for rebuild/i)).toBeNull();
   });
 
+  it("hides the rebuild-pending note when rebuild_pending_count is 0 (review-1990 P2-1)", async () => {
+    // 0 也是「无物化落后」——不显「0 个源等待重建」
+    vi.mocked(getDbStatus).mockResolvedValueOnce({
+      last_updated: "2026-09-01T00:00:00Z", total_records: 1,
+      scalar_records: 1, threat_records: 0, asset_records: 0,
+      is_stale: false, warming_up: false, warnings: [],
+      rebuild_pending_count: 0,
+    });
+    renderWithI18n(<DbStatusBar />);
+    expect(await screen.findByText(/1 records/i)).toBeInTheDocument();
+    expect(screen.queryByText(/queued for rebuild/i)).toBeNull();
+  });
+
+  it("shows the rebuild-pending note in the warning bar when warnings are non-empty (review-1990 P2-1)", async () => {
+    // 告警态(黄条)同样显示该句 —— 变异(删黄条分支 pendingLabel 段)本用例红
+    vi.mocked(getDbStatus).mockResolvedValueOnce({
+      last_updated: "2026-09-21T00:00:00Z", total_records: 100,
+      scalar_records: 60, threat_records: 30, asset_records: 10,
+      is_stale: false, warming_up: false,
+      warnings: ["feodo stale", "tor failed"],
+      rebuild_pending_count: 45,
+    });
+    renderWithI18n(<DbStatusBar />);
+    expect(await screen.findByText(/feodo stale; tor failed/i)).toBeInTheDocument();
+    expect(screen.getByText(/45 source\(s\) queued for rebuild/i)).toBeInTheDocument();
+  });
+
   it("renders a warning bar (no Retry button) when db-status reports warnings", async () => {
     vi.mocked(getDbStatus).mockResolvedValueOnce({
       last_updated: "2026-09-21T00:00:00Z", total_records: 100,
