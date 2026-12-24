@@ -39,22 +39,26 @@ def _pulse(modified, *indicators):
 
 
 class _FakePages:
-    """按页返回预写好的 JSON;页号越界返回空 results。
+    """按页返回预写好的 JSON。
 
-    #1982 起尽头不再由单个空 results 页表达:这些假页不带 count/next
-    字段(老形状),走「连续两个空页才算尽头」的降级路径——单页用例
-    会实际请求到第 3 页(两连空确认)才收尾。带 count/next 的真实形状
-    由 test_otx_stream_end.py 覆盖。"""
+    页值是 list[pulse] → 包成老形状 `{"results": [...]}`(页号越界
+    同样回空 results;#1982 起尽头不再由单个空 results 页表达:这些
+    假页不带 count/next 字段,走「连续两个空页才算尽头」的降级路径——
+    单页用例会实际请求到第 3 页(两连空确认)才收尾)。页值是 dict →
+    原样返回(count/next 新形状,test_otx_stream_end.py 复用本类,
+    patch 站点不新增,#557 基线只降不升)。"""
 
-    def __init__(self, pages: dict[int, list[dict]]):
+    def __init__(self, pages: dict[int, list[dict] | dict]):
         self.pages = pages
         self.requested: list[str] = []
 
     def __call__(self, url, headers, retries=3, token=None):
         self.requested.append(url)
         page = int(url.split("page=")[1].split("&")[0])
-        results = self.pages.get(page, [])
-        return json.dumps({"results": results}).encode()
+        body = self.pages.get(page, [])
+        if isinstance(body, dict):
+            return json.dumps(body).encode()
+        return json.dumps({"results": body}).encode()
 
     def modified_since(self) -> str:
         assert self.requested, "no request captured"
