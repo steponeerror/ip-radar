@@ -42,14 +42,16 @@ _COUNT_FLOOR_RE = re.compile(
 # 上面两个形状,全落 other,把模块头要盯的 other 占比撑大、淹没
 # 「上游改版」信号。主会话代裁 = 扩归类、存量文案字节不动(已进
 # rebuild-log 与告警历史,改文案就对不上旧记录)。松形状两条 + 短语
-# 闭集;排在 network / http 判之后 = 既有类别优先级不变,只把 other
-# 里的守卫文案重划进 parse。
+# 闭集;排在 http / timeout / network 判之后 = 既有类别优先级不变,
+# 把 other 里的守卫文案重划进 parse(disk / memory 判在 parse 之前,
+# 文案同时含守卫词汇与磁盘/内存字样时仍归 disk / memory,测试有钉)。
 _LOCAL_GUARD_RE = re.compile(
-    r"only \d+ .{0,40}?\b(rows|lines|objects|keys|cidr|records)\b"
+    r"only \d+ .{0,40}?\b(rows?|lines|objects|keys|cidrs?|records)\b"
     # 「no … in response / rows / lines / indicators / cidr」:cloud_ranges
     # 「no IP/CIDR lines in response」、honeypot_fyi「no valid 'ip, hits'
-    # rows」、otx「no IPv4 indicators harvested」等。
-    r"|\bno (?:valid |ipv4 |ip/cidr )?.{0,40}?\b"
+    # rows」、otx「no IPv4 indicators harvested」等。前缀全开(40 字内
+    # 任意修饰词),不是闭集。
+    r"|\bno .{0,40}?\b"
     r"(in response|rows|lines|indicators|cidr)\b"
     # malicious_ip 并集下限:「union N < M keys」。
     r"|\bunion \d+ < \d+ keys\b"
@@ -61,8 +63,9 @@ _LOCAL_GUARD_RE = re.compile(
     # x4bnet_vpn / spamhaus / gaoyifan 的 v6 路空体;second_edge 空载荷。
     r"|empty v6 sibling"
     r"|empty payload"
-    # 标准库 json.JSONDecodeError 文案(「Expecting value…」「Expecting
-    # property name…」「Expecting ',' delimiter」),JSON 解析炸。
+    # 标准库 json.JSONDecodeError 文案(「Expecting value…」等)。词本身
+    # 只是冗余兜底:该家族所有文案都带「line N column M」,drift 词表的
+    # `column` 早已归 parse。
     r"|\bexpecting\b",
     re.IGNORECASE)
 
@@ -107,6 +110,17 @@ def classify_failure(stage: str, exc_type: Optional[str],
             or "truncated download" in low
             or exc in _NETWORK_EXCS):
         return "network", None
+    # 磁盘:exc + 盘上字样同时成立才归;排在 parse 判之前 = 文案同时
+    # 含守卫词汇与磁盘字样时归 disk(review-1966 P2-1 钉住)。
+    if (exc in _DISK_EXCS and any(t.lower() in low for t in _DISK_TEXTS)) \
+            or exc == "MapFullError":
+        return "disk", None
+    # 内存:建库守卫 RebuildAborted(可用内存 <8%);子进程车道停顿线杀
+    # (错误文字「重建停顿」)。内存阀门本身只推迟不失败,不入此类
+    # (design §3.3 说明一)。与磁盘同批排在 parse 之前,守卫词汇不许
+    # 抢走这两类的既有归类。
+    if exc == "RebuildAborted" or "重建停顿" in text:
+        return "memory", None
     # 解析/格式漂移:内容检查拒收、零记录守卫、表头列形词命中;
     # #1714 裁④补数量下限拒收(生产 rir_org 2026-12-07 真实语料);
     # #1965 补本仓守卫词汇(16 条实测文案见 _LOCAL_GUARD_RE 注释)。
@@ -115,12 +129,4 @@ def classify_failure(stage: str, exc_type: Optional[str],
             or _COUNT_FLOOR_RE.search(text) is not None
             or _LOCAL_GUARD_RE.search(text) is not None):
         return "parse", None
-    if (exc in _DISK_EXCS and any(t.lower() in low for t in _DISK_TEXTS)) \
-            or exc == "MapFullError":
-        return "disk", None
-    # 内存:建库守卫 RebuildAborted(可用内存 <8%);子进程车道停顿线杀
-    # (错误文字「重建停顿」)。内存阀门本身只推迟不失败,不入此类
-    # (design §3.3 说明一)。
-    if exc == "RebuildAborted" or "重建停顿" in text:
-        return "memory", None
     return "other", None

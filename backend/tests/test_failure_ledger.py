@@ -69,6 +69,15 @@ CASES = [
     (None, "download", "rate limit exceeded, backing off", "other", None),
     # 基类空 LMDB 环境报错(#1965 读数语料里唯一的真 other),不落 parse。
     (None, "rebuild", "The environment '/app/data/firehol.lmdb.239' is already open", "other", None),
+    # #1966 review P3-1:复数/单数变体也命中(rows? / cidrs?)。
+    (None, "download", "jp_mobile: only 5 ipv4 CIDRs (<10) — existing file kept", "parse", None),
+    (None, "download", "offensive_agency: only 3 row(s), below the floor — existing kept", "parse", None),
+    # #1966 review P2-1:文案同时含守卫词汇与 http / disk / memory 字样
+    # 时,http / timeout / network 在 parse 之前、disk / memory 在之后,
+    # 守卫词汇不许抢占这三者的既有归类。
+    ("HTTPError", "download", "HTTP Error 503: Service Unavailable — HTML error page", "http_status", "http_5xx"),
+    ("OSError", "download", "only 3 aut rows kept — [Errno 28] No space left on device", "disk", None),
+    (None, "rebuild", "only 3 rows kept — 重建停顿超限,中止整条腿", "memory", None),
 ]
 
 
