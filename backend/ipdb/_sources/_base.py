@@ -56,7 +56,12 @@ def error_tail(e) -> str:
 def _parseable_ip(s: str) -> bool:
     """与 CsvSource._member_rows 同一口径的 IP/网段判法(标准库
     ipaddress,带 / 当网段):样例对拍里 IP 无效的行算丢弃,和建库
-    丢行行为一致(#1813 §7)。"""
+    丢行行为一致(#1813 §7)。
+
+    分工(#1951,对照表 facts-1951 §2):本函数只判「一个词是不是
+    IP/网段」;「整份拒 vs 丢一行」的粒度差(BOM 行守卫整份拒、读
+    循环只丢第一行)见 _list_line_is_ip 与 member_networks 的
+    docstring,逐行对拍量不到这个差。"""
     import ipaddress as _ipa
     try:
         if "/" in s:
@@ -72,12 +77,39 @@ def _list_line_is_ip(tok: str) -> bool:
     """#1925 下载期守卫的谓词,与 IpListSource.member_networks 同一把
     尺:先 strip,再按读循环的次序剥行内 ; 和 #,然后 _parseable_ip。
     守卫放行的每一行重建都收;重建会丢的每一行守卫都拒(59 条边角
-    输入逐条等价,T4 钉着;读循环漂移时 T4 红)。"""
+    输入逐条等价,T4 钉着;读循环漂移时 T4 红)。
+
+    分工(#1951,对照表 facts-1951 §2):守卫只回答「这份响应是不是
+    错误页」(下载期,错了整份不落盘);读循环 member_networks 只
+    回答「这一行收不收」(错了丢一行)。行内注释 `1.2.3.4 ; x` /
+    `1.2.3.4 # x`:两边都放行(守卫剥注释判前半,R1 读循环剥注释
+    收前半;spamhaus R2 只收 `;` 前半不剥 `#`,blocklist_de /
+    firehol / echelon R3 不剥行内注释——带注释行在那些源是死行,
+    宁少算不是误收)。BOM 行两边粒度不同(守卫整份拒、读循环只丢
+    第一行),是逐行对拍量不到的盲区。纯注释行(剥完为空)不是数据
+    词,三处同判见 _pure_comment_line。"""
     t = tok.strip()
     for sep in (";", "#"):
         if sep in t:
             t = t.split(sep, 1)[0].strip()
     return bool(t) and _parseable_ip(t)
+
+
+def _pure_comment_line(tok: str) -> bool:
+    """剥掉行内 ; 与 # 注释后什么都不剩的行(#1951,逐形状对照表见
+    文档仓 facts-1951 §2):纯注释行与空行不是数据词。修前守卫的两
+    条路径对这类行不一致——_ip_list_tokens 路径(整份文本源)不产出
+    所以不查,而基类 parse_raw 缺省把 `; header` 整行当条目、声明式
+    ip_list 的取词器只滤 # 开头行——这两条都把它当坏词整份拒,误拒
+    真上游数据(上游哪天加一行 `; header` 该源就停更)。#1951 起三
+    处同判:基类 parse_raw 不产出这类条目、_reject_non_ip_tokens 跳
+    过这类词、读循环 member_networks 本来就跳。数据行剥完注释仍有
+    剩余的照常查(零阈值不变)。"""
+    t = tok.strip()
+    for sep in (";", "#"):
+        if sep in t:
+            t = t.split(sep, 1)[0].strip()
+    return not t
 
 
 def _reject_non_ip_tokens(name: str, tokens) -> None:
@@ -97,9 +129,13 @@ def _reject_non_ip_tokens(name: str, tokens) -> None:
     #1931 回修(review-1944 P2-3)起逐词惰性消费、遇第一个坏词即抛:
     tokens 可以是生成器(_ip_list_tokens),不再把全部数据行收成 list
     (firehol_proxies 约 280 万行,收成 list 白吃一份内存);消息里的
-    分母 = 抛错前已检查的词数(含坏词本身),坏词恒为第一个。"""
+    分母 = 抛错前已检查的词数(含坏词本身),坏词恒为第一个;纯注释
+    行(#1951 起经 _pure_comment_line 跳过)不计入分母——修前声明式
+    ip_list 与基类 parse_raw 路径把它当坏词整份拒,误拒真上游数据。"""
     seen = 0
     for t in tokens:
+        if _pure_comment_line(t):
+            continue
         seen += 1
         if not _list_line_is_ip(t):
             raise RuntimeError(
@@ -859,13 +895,17 @@ class IpListSource(SourceBase):
     def parse_raw(self, raw: bytes) -> list[str]:
         """Parse downloaded bytes → list of IP/CIDR strings.
 
-        Default: strip lines, skip comments and empty lines.
+        Default: strip lines, skip comments and empty lines. Pure
+        comment lines (nothing left after stripping inline ``;`` / ``#``)
+        are dropped too (#1951): they were previously kept as entries
+        and then whole-file-rejected by the download guard, while the
+        rebuild read loop has always skipped them.
         Override for custom formats (e.g. tor_exits regex extraction).
         """
         return [
             line.strip()
             for line in raw.decode(errors="ignore").splitlines()
-            if line.strip() and not line.strip().startswith("#")
+            if not _pure_comment_line(line)
         ]
 
     def get_insert_data(self) -> dict:
@@ -888,7 +928,16 @@ class IpListSource(SourceBase):
         提交。噪声闸记账(gate.flush)挂在生成器 finally——消费方提前
         止住也不丢排除留痕(证据永不灭失,AGENTS 哲学 1)。行为口径:
         成功路径(完整耗尽)与旧 rebuild 读循环零变化;失败/提前止住
-        路径比旧代码多一次排除留痕(flush 提前到 finally)。"""
+        路径比旧代码多一次排除留痕(flush 提前到 finally)。
+
+        分工(#1951,对照表 facts-1951 §2):本读循环只回答「这一行
+        收不收」(错了丢一行);下载期守卫 _list_line_is_ip 只回答
+        「这份响应是不是错误页」(错了整份不落盘)。纯注释行(# 或
+        ;)两边都跳。行内注释 `ip ; x` / `ip # x`:本循环剥注释收
+        前半;spamhaus R2 只收 `;` 前半不剥 `#`,blocklist_de /
+        firehol / echelon R3 不剥任何行内注释(带注释行 = 死行,宁
+        少算不是误收)。BOM 行本循环只丢第一行,守卫整份拒——粒度
+        差修前即存在,逐行对拍量不到,#1951 注释写明。"""
         import ipaddress as _ipa
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         try:
@@ -972,7 +1021,13 @@ class IpListSource(SourceBase):
             if not raw.strip():
                 raise RuntimeError(f"Empty response from {redact_url(self.url)}")
             entries = self.parse_raw(raw)
-            if not entries:
+            # #1951 回修(review-1955 P1-1):零条目判 = 「没有一个非
+            # 纯注释条目」。修前只数条目个数:声明式 ip_list 与 nordvpn
+            # 的取词器把 ``; header`` 这类纯注释行当条目(entries 非空),
+            # 守卫又跳过纯注释词,零数据响应会落盘顶掉好文件。一处改盖
+            # 住全部走基类 download 的路径;共用尺 _reject_non_ip_tokens
+            # 不动(坏词判归守卫,零数据判归 download)。
+            if not any(not _pure_comment_line(e) for e in entries):
                 raise RuntimeError(f"No entries parsed from {self.name} response")
             # #1931 下载期守卫(#1925 同一把尺,零阈值):取出的词必须
             # 全部是 IP 或网段,否则整份不落盘、旧文件一字不动、这份
