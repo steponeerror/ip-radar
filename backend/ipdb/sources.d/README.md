@@ -5,7 +5,10 @@
 解析的 IP 名单源已由 Python 类迁为本目录声明**(binarydefense /
 knock_knock / rtbh / siberkapan / ciarm / greensnow / emerging_threats /
 cps_collected_iocs / ustc_blackip / gorkemgun_sgb_blocklist;逐字节一致
-对拍工单 #1798;misakaio_chnroutes2 表达不了,留代码);公开源以后也用声明
+对拍工单 #1798;misakaio_chnroutes2 表达不了,留代码,其余留代码的存量源见
+下文「存量源留代码名册」)。批 2 起再迁 4 个带
+解析选项的源:az0_vpn_ip / hookzof / thespeedx 用 `ip_list` 选项 +
+`evidence`,ipsum 用 `csv` 的 `min` 门槛(逐字节一致对拍同工单);公开源以后也用声明
 文件,放这里走 PR;运行期加减在数据目录 `sources.d/`,见下文
 「运行期:重新扫描与移除(#1797)」。本目录任一文件校验失败 =
 启动即炸(与元数据契约违规同级)。
@@ -18,6 +21,44 @@ cps_collected_iocs / ustc_blackip / gorkemgun_sgb_blocklist;逐字节一致
 跳过不拦启动,声明的源默认是**私源**(不进匿名缺省集,按 key 显式勾选
 才可用)。词汇表 v1、逐行解析规则与 csv 选项见下;校验与编译代码在
 `backend/ipdb/_declarations.py`。未知字段一律拒绝,不要自己加字段。
+
+## 存量源留代码名册(#1798 收尾)
+
+批 2 合入后,手写的名单源和 csv 源还剩 20 个:15 个永远留代码,4 个等声明词汇加一项,
+1 个不缺词汇、等所有者一句话。逐源证据(老类比声明多做的事、今天的真实件上触发几次)
+在文档仓 `docs/reports/2026-12-20-batch-1200/design-1798-batch3.md`(§2 逐源判定、附录 D 证据位置)。
+#1798 按裁决走路 A 收尾:不为迁源加词汇,以下各源留代码,理由以此名册为准。
+
+**不缺词汇,等所有者一句话(1)**
+
+| 源 | 差在哪 |
+|---|---|
+| nerd_medconf | 注释头的上游生成时间打一行 INFO 日志;数据面和零选项声明逐字节相同 |
+
+**等词汇加一项(4)**(#1925 登记了其中「下载期守卫」一张的独立工单)
+
+| 源 | 缺的词汇 |
+|---|---|
+| myip_ms | 取出的词必须是单个 IP(现在是 `prefix` 加 `ip_address` 核对) |
+| danmeuk_tor | 下载期内容守卫(取出的词必须是 IP 或网段,否则不落盘;#1925) |
+| sw_scanners | 列数不够就丢行(现在是 `len(row) < 2` 丢) |
+| nordvpn | 去重 |
+
+**永远留代码(15)**
+
+| 源 | 理由 |
+|---|---|
+| turris_greylist | 短行丢,加上空标签存空列表;两处都写不出来 |
+| drb_ra | 整格标签当一个列表元素(今天的真实件两边相同,差别只在将来标签含逗号) |
+| f3csystems | 存储面开关(内联、批量写法、有序输入),体检钉在必内联名单 |
+| misakaio_chnroutes2 | 证据只有 `country_code`,不带指控三件 |
+| proxyscrape | 每行的 `native_types` 随协议列变,另有大小写转换和 AS 前缀剥离 |
+| sw_threats | 两列拼一个列表、坏日期整行丢、tags 剥方括号 |
+| threatcluster | 带键面,自写下载 |
+| honyport | 自写下载和重建,坏行整份拒收 |
+| tor_exits | 自写重建,行里带时间戳 |
+| x4bnet_vpn | 两个地址拼接下载 |
+| abuseipdb、blocklist_de、echelon、firehol、spamhaus | 自写下载和重建 |
 
 ## 词汇表 v1(顶层字段)
 

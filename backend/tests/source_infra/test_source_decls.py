@@ -1,3 +1,6 @@
+import inspect
+from pathlib import Path
+
 import pytest
 
 from ipdb._sources.threatfox import ThreatFoxSource
@@ -7,7 +10,6 @@ from ipdb._sources.tor_exits import TorExitSource
 from ipdb._sources.x4bnet_vpn import X4BNetVPNSource
 from ipdb._sources.otx import OtxSource
 from ipdb._sources.firehol import FireholBlocklistSource
-from ipdb._sources.ipsum import IPsumSource
 
 
 # (source_cls, expected_type, expected_verdict, min_reliability)
@@ -22,7 +24,6 @@ DECLS = [
     (TorExitSource, "tor", "suspicious", 0.95),
     (X4BNetVPNSource, "proxy", "suspicious", 0.70),
     (FireholBlocklistSource, "blacklist", "malicious", 0.50),
-    (IPsumSource, "blacklist", "malicious", 0.55),
 ]
 
 
@@ -319,8 +320,6 @@ def test_cidr_rows_false_decls_pinned():
     cidr 行)。"""
     from ipdb._sources.mirage_feed import MirageFeedSource
     from ipdb._sources.abuseipdb import AbuseIPDBSource
-    from ipdb._sources.hookzof import HookzofSource
-    from ipdb._sources.thespeedx import TheSpeedXSource
     from ipdb._sources.turris_greylist import TurrisGreylistSource
     from ipdb._sources.stopforumspam import StopForumSpamSource
     from ipdb._sources.reportedip import ReportedIPSource
@@ -335,7 +334,6 @@ def test_cidr_rows_false_decls_pinned():
     from ipdb._sources.artex_ioc_feed import ArtexIocFeedSource
     false_sources = [
         MirageFeedSource, AbuseIPDBSource,
-        HookzofSource, TheSpeedXSource,
         TurrisGreylistSource, StopForumSpamSource, ReportedIPSource,
         ProxyScrapeSource, BruteforceSource,
         DanMeUkTorSource, TorExitSource,
@@ -375,6 +373,36 @@ def test_indicator_columns_decl_guard_rejects_bad_values():
 # 编译类上(注册表取),语义与原 Python 类逐字节一致(工单对拍)。
 
 from tests._declared_helpers import declared_cls as _declared_cls  # P2-6:单点取类
+
+
+# #1798 T2 批 2:声明型钥匙的 14 个属性和 sample 都不检查 evidence 段——
+# YAML 里把 is_proxy 写反能过 --validate,下次刷新整库证据就变。三个带
+# evidence 的声明源在这里钉 get_insert_data 的整份字典(出处同基线表)。
+_DECL_EVIDENCE = {
+    "az0_vpn_ip": {"is_vpn": True, "native_types": {"is_vpn": "VPN"}},
+    "hookzof": {"is_proxy": True, "native_types": {"is_proxy": "SOCKS5"}},
+    "thespeedx": {"is_proxy": True, "native_types": {"is_proxy": "HTTP"}},
+}
+
+
+def test_declared_evidence_pinned(tmp_path):
+    """evidence 段钉子:表里每个源的 get_insert_data 等于
+    Evidence(三个指控键, **表里的关键字).to_dict();且凡声明文件写了
+    evidence 的源都在表里(漏登记即红)。"""
+    import yaml
+    from ipdb._evidence import Evidence
+    for name, want in _DECL_EVIDENCE.items():
+        cls = _declared_cls(name)
+        got = cls(data_dir=tmp_path).get_insert_data()
+        assert got == Evidence(classification_type=cls.classification_type,
+                               verdict=cls.verdict, reliability=cls.reliability,
+                               **want).to_dict(), name
+    with_evidence = set()
+    for name in declared_pinned_names():
+        doc = yaml.safe_load(_decl_yaml_path(name).read_text(encoding="utf-8"))
+        if doc.get("evidence"):
+            with_evidence.add(name)
+    assert with_evidence == set(_DECL_EVIDENCE), (with_evidence, set(_DECL_EVIDENCE))
 
 
 def test_emerging_threats_declared_source_decls_pinned():
@@ -423,6 +451,19 @@ _DECL_BASELINE = {
     "siberkapan": ("blacklist", "malicious", 0.60, 1, 24,
                    False, "B", False, True, False,
                    "unknown", ()),
+    # #1798 T2 批 2(出处 git show b23dbdd62:backend/ipdb/_sources/<name>.py)
+    "az0_vpn_ip": ("proxy", "suspicious", 0.70, 7, 24,
+                   False, "B", False, None, None,
+                   "GPL-3.0", ()),
+    "hookzof": ("proxy", "suspicious", 0.50, 1, None,
+                False, "B", False, None, False,
+                "unknown", ()),
+    "thespeedx": ("proxy", "suspicious", 0.50, 1, 24,
+                  False, "B", False, None, False,
+                  "unknown", ()),
+    "ipsum": ("blacklist", "malicious", 0.55, 1, None,
+              False, "C", True, None, None,
+              "Unlicense", ()),
 }
 _BASE_URL_FILENAME = {
     # binarydefense 裸域 URL(#1565:www 回 301,改裸域直连 200)
@@ -446,42 +487,181 @@ _BASE_URL_FILENAME = {
                     "knock_knock.txt"),
     "siberkapan": ("https://siberkapan.org/api/v1/list/txt",
                    "siberkapan.txt"),
+    "az0_vpn_ip": ("http://az0-vpnip-public.oooninja.com/ip.txt", "az0_vpn_ip.txt"),
+    "hookzof": ("https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt", "hookzof.txt"),
+    "thespeedx": ("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt", "thespeedx.txt"),
+    "ipsum": ("https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt", "ipsum.txt"),
 }
 
 
 def test_declared_sources_baseline_attr_table():
-    import ipdb._scheduler as _sched
-    for name, (ctype, verdict, r, stale, refresh_h, infra, tier,
-               derived, honeypot, cidr_rows, license_, repubs) \
-            in _DECL_BASELINE.items():
-        cls = _declared_cls(name)
-        assert cls.classification_type == ctype, name
-        assert cls.verdict == verdict, name
-        assert cls.reliability == r, name          # P2-5 同刀:钉具体值
-        assert cls.stale_days == stale, name
-        assert cls.infra_noise_filter is infra, name
-        assert cls.provenance_tier == tier, name
-        assert getattr(cls, "derived", False) is derived, name
-        if honeypot is None:
-            assert not getattr(cls, "honeypot_methodology", False), name
-        else:
-            assert cls.honeypot_methodology is honeypot, name
-        if cidr_rows is None:
-            assert cls.cidr_rows is True, name     # 基类缺省 = True
-        else:
-            assert cls.cidr_rows is cidr_rows, name
-        assert cls.data_license == license_, name
-        assert cls.republishes == repubs, name
-        url, fname = _BASE_URL_FILENAME[name]
-        assert cls.url == url, name
-        assert cls.filename == fname, name
-        if refresh_h is None:
-            assert getattr(cls, "refresh_period_h", None) in (None, 0), name
-        else:
-            assert cls.refresh_period_h == refresh_h, name
-            assert _sched._period_of(cls.stale_days,
-                                     cls.refresh_period_h) == 86400, name
+    for name in _DECL_BASELINE:
+        # #1910:等价规则只有 declared_attr_mismatches 一份——表测试与
+        # 声明型打分钥匙都调它,这里只断言空失配(失败信息保留源名)。
+        bad = declared_attr_mismatches(_declared_cls(name),
+                                       declared_want(name))
+        assert not bad, f"{name}: {bad}"
 
 
 def test_greensnow_declared_derived_flag():
     assert _declared_cls("greensnow").derived is True  # R1-F1:补齐 attr 面漂移
+
+
+# ── #1910 声明型打分钥匙:基线表的单源读者面(名单导出 / 对拍函数 /
+# 钥匙渲染)。ops 侧(gen-universe / score.mjs)只经这三个函数接声明源,
+# 表形状对 ops 零暴露——「读 Python 的表」只有 Python 一个读者。
+
+# 14 个属性的固定顺序:_DECL_BASELINE 12 元组序 + url + filename。
+DECLARED_ATTR_FIELDS = (
+    "classification_type", "verdict", "reliability", "stale_days",
+    "refresh_period_h", "infra_noise_filter", "provenance_tier",
+    "derived", "honeypot_methodology", "cidr_rows", "data_license",
+    "republishes", "url", "filename",
+)
+
+
+def declared_want(name):
+    """把两张基线表合成一个 {属性: 期望值} 字典(顺序即 DECLARED_ATTR_FIELDS)。"""
+    url, fname = _BASE_URL_FILENAME[name]
+    (ctype, verdict, r, stale, refresh_h, infra, tier,
+     derived, honeypot, cidr_rows, license_, repubs) = _DECL_BASELINE[name]
+    pairs = zip(DECLARED_ATTR_FIELDS, (
+        ctype, verdict, r, stale, refresh_h, infra, tier,
+        derived, honeypot, cidr_rows, license_, repubs, url, fname))
+    return dict(pairs)
+
+
+def _decl_yaml_path(name, yaml_dir=None):
+    base = yaml_dir if yaml_dir is not None else (
+        Path(__file__).resolve().parents[1].parent / "ipdb" / "sources.d")
+    return Path(base) / f"{name}.yaml"
+
+
+def declared_pinned_names(yaml_dir=None, baseline=None, urls=None):
+    """声明基线表钉住的源名单(文件顺序)。参数缝只给测试用:缺省 None
+    = 读本文件两张表 + 仓内 sources.d。任一读坏就炸(review-1907 P1-3:
+    读空/读漏不出声 = 名单与现实分叉,禁静默空集)。"""
+    baseline = _DECL_BASELINE if baseline is None else baseline
+    urls = _BASE_URL_FILENAME if urls is None else urls
+    base_keys = list(baseline)
+    url_keys = list(urls)
+    if not base_keys or not url_keys:
+        raise RuntimeError("声明基线表读空:两表都必须非空(读空即名单与现实分叉,须人裁)")
+    if set(base_keys) != set(url_keys):
+        raise RuntimeError(
+            f"声明基线表两表键集不同:_DECL_BASELINE {len(base_keys)} 键 vs "
+            f"_BASE_URL_FILENAME {len(url_keys)} 键(须人裁)")
+    missing = [n for n in base_keys if not _decl_yaml_path(n, yaml_dir).exists()]
+    if missing:
+        raise RuntimeError(f"声明基线表钉了不存在的声明文件:缺 {', '.join(missing)}(须人裁)")
+    return base_keys
+
+
+def declared_attr_mismatches(cls, want, fields=None):
+    """编译类 vs 基线期望的逐属性失配清单([(属性, 说明)])。等价规则
+    只有这一份:表测试与本票渲染的打分钥匙都调它。「不写」与「写出缺省
+    值」算对;声明编译类与 Python 源类同样对待(只看类属性)。"""
+    import ipdb._scheduler as _sched
+    mismatches = []
+    for field in (fields if fields is not None else DECLARED_ATTR_FIELDS):
+        w = want[field]
+        got = getattr(cls, field, None)
+        if field == "derived":
+            ok = (getattr(cls, "derived", False) is False) if w is False \
+                else (getattr(cls, "derived", False) is True)
+        elif field == "honeypot_methodology":
+            got_h = getattr(cls, "honeypot_methodology", False)
+            # 期望 None = 不写(编译出 False)或任何假值;期望 False 须
+            # is False(基线表显式写出);期望 True 须 is True。
+            ok = (not got_h) if w is None else (got_h is False if w is False else got_h is True)
+        elif field == "cidr_rows":
+            ok = (getattr(cls, "cidr_rows", True) is True) if w is None \
+                else (getattr(cls, "cidr_rows", True) is w)
+        elif field == "refresh_period_h":
+            if w is None:
+                ok = getattr(cls, "refresh_period_h", None) in (None, 0)
+            else:
+                ok = got == w and _sched._period_of(
+                    cls.stale_days, getattr(cls, "refresh_period_h", None)) == 86400
+        elif field in ("republishes", "key_types"):
+            ok = tuple(getattr(cls, field, ()) or ()) == tuple(w or ())
+        else:
+            ok = got == w
+        if not ok:
+            mismatches.append((field, f"期望 {w!r},实得 {got!r}"))
+    return mismatches
+
+
+_KEY_TEMPLATE = '''"""#1910 声明型打分钥匙(后端按基线表渲染,勿手改)— 源 __NAME__。
+自足 pytest 文件:只 import 沙箱里的 ipdb,不 import tests.* 助手。
+等价规则源码随文内嵌(与基线表测试同一份,exec 后调用)。
+"""
+import pytest
+import ipdb._declarations as _decl
+from ipdb import _registry
+
+_NAME = __NAMEREPR__
+_WANT = __WANTREPR__
+_MISMATCH_SRC = __MISMATCHSRC__
+
+
+def _declared_attr_mismatches(cls, want, fields=None):
+    ns = {}
+    exec(_MISMATCH_SRC, ns)
+    return ns["declared_attr_mismatches"](cls, want, fields)
+
+
+def _cls():
+    return type(next(s for s in _registry.sources() if s.name == _NAME))
+
+
+def _decl_path():
+    from pathlib import Path
+    p = Path("ipdb") / "sources.d" / (_NAME + ".yaml")
+    if p.exists():
+        return p
+    dp = getattr(_cls(), "declaration_path", None)
+    return Path(dp) if dp else p
+
+
+def test_delivered_as_declaration():
+    assert _decl_path().exists(), _decl_path()
+    cls = _cls()
+    assert getattr(cls, "declaration_path", None), "交付形态:编译类须带 declaration_path(只认声明交付)"
+
+
+def test_sample_parses():
+    doc, _text, load_errs = _decl._load_yaml(_decl_path())
+    assert doc is not None, load_errs
+    errs = _decl._sample_errors(doc, _decl_path(), _cls())
+    assert not errs, errs
+'''
+
+_KEY_ATTR_FN = '''
+
+def test___FIELD__():
+    bad = _declared_attr_mismatches(_cls(), _WANT, ["__FIELD__"])
+    assert not bad, bad
+'''
+
+
+def declared_key_source(name):
+    """渲染声明型题的打分钥匙(backend/tests/sources/test_<name>.py 的
+    内容):14 属性函数 + 样例对拍 + 交付形态(真 YAML 带 key_types 时再
+    追加一个,批 1 无)。R2 裁定只认声明交付,形态函数恒在。"""
+    want = declared_want(name)  # 不在两表 = KeyError 透传(名单外不渲染)
+    doc_path = _decl_yaml_path(name)
+    import yaml as _yaml
+    doc = _yaml.safe_load(doc_path.read_text(encoding="utf-8"))
+    mismatch_src = inspect.getsource(declared_attr_mismatches)
+    text = (_KEY_TEMPLATE
+            .replace("__MISMATCHSRC__", repr(mismatch_src))
+            .replace("__WANTREPR__", repr(want))
+            .replace("__NAMEREPR__", repr(name))
+            .replace("__NAME__", name))
+    for field in DECLARED_ATTR_FIELDS:
+        text += _KEY_ATTR_FN.replace("__FIELD__", field)
+    if doc.get("key_types"):
+        # 带键声明(#1859 票 A):按元组比,不排序(声明编译一次只收一键)。
+        text += _KEY_ATTR_FN.replace("__FIELD__", "key_types")
+    return text

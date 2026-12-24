@@ -1992,8 +1992,11 @@ def _compile(doc: dict, declared_in: str, path):
             # 好;覆写不是生成器,出错当场抛,不用等到迭代;基类行读取
             # 逻辑一字不改。限制(P2-10):对照表是实例级可变状态——
             # 同一实例上先开的采样/迭代句柄读的是旧列序,对照表却已是
-            # 新的;今天不触发(仓内无声明源、采样面缺省关),T6 翻
-            # 采样缺省之前要改成按迭代传对照。
+            # 新的;`header` 为假时 _bind_real_header 不读文件,对照只
+            # 由声明的 names 和 delimiter 算出,同一实例每次算的内容恒
+            # 等,P2-10 描述的「先开的句柄读到新对照」没有新内容可读
+            # (ipsum 自 #1798 T2 批 2 起就是这种源);`header` 为真的
+            # 声明式 csv 源进场之前仍必须改成按迭代传对照。
             self._decl_bind = _bind_real_header(self)
             return CsvSource._member_rows(self)
 
