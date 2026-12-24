@@ -126,10 +126,31 @@ class BlocklistDeSource(IpListSource):
                     # 合法空(0 字节)语义不动。无开关。
                     raw = scratch.read_bytes()
                     if raw.strip():
-                        from ._base import _ip_list_tokens, _reject_non_ip_tokens
+                        # #1956(review-1955 P1-1 盘点):单列表只有注释
+                        # 行 = 这一份抓取失败(走 except 记 failed/errors、
+                        # 旧文件保留、不进 landed):守卫对纯注释零词即过,
+                        # 这里在同一个惰性通道里数非纯注释词,一遍扫完,
+                        # 与基类 download 的零条目判(#1951 回修)同一把尺
+                        # _pure_comment_line。合法空(0 字节)语义不动。
+                        # 无开关。
+                        from ._base import (
+                            _ip_list_tokens, _pure_comment_line,
+                            _reject_non_ip_tokens)
+
+                        def _guard_tokens(text):
+                            seen_data = 0
+                            for t in _ip_list_tokens(text):
+                                if not _pure_comment_line(t):
+                                    seen_data += 1
+                                yield t
+                            if not seen_data:
+                                raise RuntimeError(
+                                    f"{self.name}/{list_name}: no entries "
+                                    "parsed; likely an error page, existing "
+                                    "data file kept")
                         _reject_non_ip_tokens(
                             f"{self.name}/{list_name}",
-                            _ip_list_tokens(raw.decode(errors="ignore")))
+                            _guard_tokens(raw.decode(errors="ignore")))
                     landed.append((scratch, dest))
                 except Exception as e:
                     failed.append(list_name)
