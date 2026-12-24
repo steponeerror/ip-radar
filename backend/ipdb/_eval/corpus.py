@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import ipaddress
 import json
+import logging
 import os
 import random
 import re
@@ -25,6 +26,8 @@ from .layer_builders import scanner_ranges_prefixes
 from .truth_layer import apply_scanner_filter
 
 _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d+)?\b")
+
+logger = logging.getLogger(__name__)
 
 # #1500:CSV 采样面按列名收口 —— CSV 文件只认源级声明的指示符列名,
 # 其余列(含派生网段列如
@@ -417,18 +420,31 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
     时整段正则/CSV 列面逻辑旁路,改走解析器面 member_probe_ips:
     member_networks() 每网段一个探测地址 → 去重 → 洗牌 → 取 n。噪声闸
     在 member_networks 内部已过(design §8 问题 2 推荐:噪声闸之后才算
-    成员,已获所有者认),此处不再闸。"""
+    成员,已获所有者认),此处不再闸。#1974:NotImplementedError /
+    AttributeError 与 OSError 同收具名空面(ASN join 三源无 IP 成员
+    面,见 except 分支注)。"""
     if run_seed is not None:
         rng = random.Random(run_seed)   # run 级 seed 优先于外部 rng(S36 反定向策展)
     rng = rng or random.Random()
     if parser_face_enabled(parser_face):
         try:
             ips = member_probe_ips(source)
-        except OSError:
+        except (OSError, NotImplementedError, AttributeError) as e:
             # 新面缺原始件 / 目录源(review-1715 P2-b):与旧面缺件同
             # 口径 fail-closed —— 返回空,调用方(satinel/哨兵月轮)按
             # 现行 NO-MEMBERS 具名路径处理,不让 --sentinel 直接崩;
             # stats 计 face_error 留痕,不静默。
+            # #1974:#1674 T6 翻缺省挡路项 —— NotImplementedError /
+            # AttributeError 与 face-compare 探针的捕获集对齐:ASN join
+            # 三源(caida_asorg / insightflare_asn_blocklist /
+            # vps_providers,#1672 审计「未对齐」,判「具名空面」)无 IP
+            # 成员面,基类 member_networks → 未覆写 harvest 抛
+            # NotImplementedError;裸桩抛 AttributeError。翻缺省前只捕
+            # OSError,哨兵 / 键集腿会硬崩。打一行带源名日志,不静默。
+            logger.warning(
+                "parser face unavailable for %s (%s: %s) — named empty "
+                "face (#1974)",
+                getattr(source, "name", "?"), type(e).__name__, e)
             if stats is not None:
                 # review-1715 r2 P2:自备 stats(dict 可能只有部分键)不
                 # KeyError,与 _count_skip 同口径。

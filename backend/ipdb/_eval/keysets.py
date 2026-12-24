@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import logging
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -25,6 +26,8 @@ from .corpus import (
     member_probe_ips,
     parser_face_enabled,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _source_ips(source, parser_face: bool | None = None,
@@ -75,8 +78,18 @@ def _source_ips(source, parser_face: bool | None = None,
             return []
         try:
             return sorted(member_probe_ips(source))
-        except OSError as e:
+        except (OSError, NotImplementedError, AttributeError) as e:
             # 缺原始件(FileNotFoundError)/ 目录源未接解析器(IsADirectoryError)
+            # #1974:NotImplementedError = ASN join 三源(caida_asorg /
+            # insightflare_asn_blocklist / vps_providers,#1672 审计
+            # 「未对齐」,无 IP 成员面,基类 member_networks → 未覆写
+            # harvest)原始件在场时的崩溃形状 —— 翻缺省后键集腿只捕
+            # OSError 会硬崩;AttributeError 与 face-compare 探针捕获集
+            # 对齐(裸桩)。收进具名空面,带源名打日志不静默。
+            logger.warning(
+                "keyset face unavailable for %s (%s: %s) — named empty "
+                "face (#1974)",
+                getattr(source, "name", "?"), type(e).__name__, e)
             _record(f"{type(e).__name__}: {e}")
             return []
     ips = _fulltext_source_ips(source)

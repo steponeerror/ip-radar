@@ -340,3 +340,32 @@ def test_t4_abuseipdb_missing_file_raises_os_error(tmp_path: Path):
     from ipdb._sources.abuseipdb import AbuseIPDBSource
     with pytest.raises(OSError):
         list(AbuseIPDBSource(tmp_path).member_networks())
+
+
+def test_asn_join_named_empty_roster_closed_set():
+    """名册级(#1974):「member_networks 与 harvest 双双沿用基类」的
+    Source 直系类(原始件在场时 member_networks → 未覆写 harvest 抛
+    NotImplementedError,即 #1674 facts-1674-face-diff §4 的翻缺省
+    崩溃形状)闭集恰为三个 ASN join 源——caida_asorg /
+    insightflare_asn_blocklist / vps_providers(无 IP 成员面,审计表
+    判「具名空面」,消费方收 NotImplementedError / AttributeError),
+    出现第四个漏网就红。"""
+    from ipdb._source_base import Source
+
+    def _walk(cls, seen):
+        for sub in cls.__subclasses__():
+            if sub not in seen:
+                seen.add(sub)
+                _walk(sub, seen)
+
+    seen: set = set()
+    _walk(Source, seen)
+    offenders = []
+    for cls in seen:
+        if not cls.__module__.startswith("ipdb."):
+            continue   # 测试桩 / 工具 shim 不在名册
+        if (cls.member_networks is Source.member_networks
+                and cls.harvest is Source.harvest):
+            offenders.append(cls.name)
+    assert sorted(offenders) == [
+        "caida_asorg", "insightflare_asn_blocklist", "vps_providers"]
