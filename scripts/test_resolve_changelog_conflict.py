@@ -11,6 +11,13 @@
   (文件字节不变、不留临时文件、退出码 1);
 - 「去掉解后标记复查」红在 test_diff3_style_refused:没有复查时两路正则
   会把 `||||||| base` 段也当成条目静默写进文件;
+- 「解后标记复查用全文子串」红在 test_literal_marker_in_body_resolves
+  (#1960:正文里字面写着反引号包住的 `|||||||`——如 CHANGELOG #1494 条目
+  ——不是行首标记,不该挡落盘;判断口径与 check_conflict_markers.py 的
+  scan_text 一致,按行首);
+- 「行首判断放过真 diff3 段」红在 test_line_anchored_marker_still_refused:
+  两路块 ours 段里真有行首 `||||||| base`,解后残留行首标记必须仍退 2
+  且文件原样不动;
 - 「解完不跑结构检查」红在 test_structure_check_exit_3:解完的文件里
   Unreleased 有两个「### 变更 Changed」时退出码必须是 3(#1207,评审
   P1-2 指出这段此前零测试)。
@@ -56,7 +63,7 @@ def test_resolves_two_blocks() -> None:
     out, n = rcc.resolve_text(text)
     assert n == 2
     assert "a\n  - b\n" in out and "c\n  - d\n" in out
-    assert not any(m in out for m in rcc._MARKERS)
+    assert not rcc._marker_lines(out)
 
 
 def test_no_block_leaves_file_untouched(tmp_path: pathlib.Path) -> None:
@@ -74,6 +81,30 @@ def test_diff3_style_refused(tmp_path: pathlib.Path) -> None:
         "<<<<<<< HEAD\n  - ours\n||||||| base\n  - base\n=======\n"
         "  - theirs\n>>>>>>> origin/master\n"
     )
+    p.write_text(text, encoding="utf-8")
+    rc = rcc.main(["x", str(p)])
+    assert rc == 2
+    assert p.read_text(encoding="utf-8") == text
+    assert list(tmp_path.iterdir()) == [p]
+
+
+def test_literal_marker_in_body_resolves(tmp_path: pathlib.Path) -> None:
+    # #1960:ours 条目正文里字面含反引号包住的 `|||||||`(照 CHANGELOG
+    # #1494 条目的写法),不在行首,解完不得被当成残留标记退 2。
+    p = tmp_path / "CHANGELOG.md"
+    ours = "  - 正文里写着 diff3 / zdiff3 风格多出的 `|||||||` 段(#1494)\n"
+    p.write_text(_conflict(ours, "  - theirs\n"), encoding="utf-8")
+    rc = rcc.main(["x", str(p)])
+    assert rc == 0, "正文里的字面 `|||||||` 被误判为残留冲突标记"
+    resolved = p.read_text(encoding="utf-8")
+    assert "`|||||||`" in resolved
+    assert "<<<<<<<" not in resolved and ">>>>>>>>" not in resolved
+
+
+def test_line_anchored_marker_still_refused(tmp_path: pathlib.Path) -> None:
+    # 行首 `||||||| `(diff3 段)是真标记:解后残留仍退 2 且文件原样不动。
+    p = tmp_path / "CHANGELOG.md"
+    text = _conflict("||||||| base\n  - ours\n", "  - theirs\n")
     p.write_text(text, encoding="utf-8")
     rc = rcc.main(["x", str(p)])
     assert rc == 2
