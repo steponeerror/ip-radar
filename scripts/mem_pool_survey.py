@@ -17,9 +17,11 @@
     全路径读数,台账里口径如实标 rebuild-only,不冒充全路径;两处都拿不到
     原始件的源记 SKIP(写明原因)。网络抖动时可用 --rebuild-only 直接走
     兜底车道,不在下载重试上耗时间。
-  - 台账数:判线数 = VmHWM(内核常驻峰值,文件映射页算在内,#1868 第六轮
-    口径,所有者 2026-12-23 裁);K3'(匿名页与私有脏页取大 + 共享脏页)、
-    RSS(1975 硬线口径)、耗时照量照记只进台账;三峰都来自 mem_ticket 小票。
+  - 台账数:判线数 = K3'(匿名页与私有脏页取大 + 共享脏页,不可回收
+    内存;2026-12-24 所有者裁判线改 K3',rulings 2026-12-24 条目
+    Q3/#1973);VmHWM(内核常驻峰值,文件映射页算在内)、
+    RSS(1975 硬线口径)、耗时照量照记只进台账(表格排序仍按 VmHWM,
+    展示口径,不判线);三峰都来自 mem_ticket 小票。
   - 预算闸在本普查里关掉(IP_RADAR_MEM_BUDGET_MB=0):普查的任务是把存量
     越线源量出来,不是拒绝它们生效。
 
@@ -322,12 +324,13 @@ def write_md(path: Path, recs: list) -> None:
     measured = [r for r in recs if r.get("k3p_kb") and sampled_ok(r)]
     unmeasured = [r for r in recs
                   if not (r.get("k3p_kb") and sampled_ok(r))]
-    # 判线数 VmHWM(hwm_kb,#1868 第六轮 P2-3):旧记录无此列时退回 K3′ 排序。
+    # 排序键 VmHWM(hwm_kb,#1868 第六轮 P2-3;台账展示口径,不判线——
+    # 判线数 2026-12-24 起是 K3',rulings Q3/#1973):旧记录无此列时退回 K3′ 排序。
     measured.sort(key=lambda r: -(r.get("hwm_kb") or r["k3p_kb"]))
     lines = [
         "# 全池物化内存峰值普查(mem_pool_survey,#1864)",
         "",
-        f"生成:{now()} · 判线数 VmHWM = 内核常驻峰值(文件映射页算在内,#1868 第六轮口径;K3′ 照记只进台账) · 预算线 500 MB · 原始日志与逐条记录同目录",
+        f"生成:{now()} · 判线数 K3′ = 匿名内存(2026-12-24 起,rulings 2026-12-24 条目 Q3/#1973;表格排序仍按 VmHWM = 内核常驻峰值,两列照记) · 预算线 500 MB · 原始日志与逐条记录同目录",
         # 外壳读数注(#1868 第四轮 P2-5;第五轮判据下 shell 采样不再进
         # 峰值与证据,新跑的记录不会再有这种行,旧记录仍见):全路径段的
         # 21/34 MB、rc=1 行是 materialize_source.sh 外壳 bash 的预算预读

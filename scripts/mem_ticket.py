@@ -23,9 +23,11 @@ comm 都变成工作进程本身),所以「根 = 外壳」不成立、根不能�
 子节点」两种形状,不依赖调用方怎么写命令。一次非 shell 进程都没读到
 → 判未量 rc=5;K3' 超预算 → rc=4(与轮数无关)。VmHWM 只记录不判
 (文件映射页算在内,#1866 E-1 演练 rc=4 十源全是 VmHWM 口径误红,
-已豁免,rulings 2026-12-24 条目 Q5);一次 K3' 读数就是「不越线」的
-充分证据;进程活多久不进判据(前四轮「凑采样轮数」判据每轮都冒出
-更短的源,整前提作废)。周期仍是缺省
+已豁免,rulings 2026-12-24 条目 Q5);K3' 是瞬时读数按采样取最大,
+两轮之间隙里的短峰看不到,抓短峰严格弱于 VmHWM 口径(内核峰值读一次
+就拿到截至当时的峰),一次 K3' 读数只是弱证据、不是「不越线」的充分
+证据(裁决 rulings 2026-12-24 条目 Q3);进程活多久不进判据(前四轮
+「凑采样轮数」判据每轮都冒出更短的源,整前提作废)。周期仍是缺省
 自适应:起跑头 2 秒 0.1s 密采、之后 0.5s 一轮(IP_RADAR_MEM_TICKET_
 INTERVAL_S 可覆盖为固定周期)——密采只为让短命子进程被读到至少一次,
 不再承担「凑轮数」的判据职责。
@@ -43,10 +45,13 @@ INTERVAL_S 可覆盖为固定周期)——密采只为让短命子进程被读�
 被采样到就没了,量具报「未量」rc=5 盖住它自己的失败码——看 FAIL 行的
 child_rc 分辨,别把命令失败读成内存超预算。
 
-采样局限(#1868 第六轮 P2-4 记两笔):① 时长矩阵的 0.1 s 与 0.15 s
+采样局限(#1868 第六轮 P2-4 记两笔,③ 2026-12-25 #1975 评审 P2 记):
+① 时长矩阵的 0.1 s 与 0.15 s
 两格测试允许 rc=5(进程可能还没被读到就退出;实现者的 rc=0 是实测,
 不是测试钉住的);② 进程退出后 /proc 读不到,长源重建段按 0.5 s 采,
-退出前最后一轮采样之后的峰值增长(含 VmHWM)会漏。
+退出前最后一轮采样之后的峰值增长(含 VmHWM)会漏;③ K3' 是瞬时读数
+按采样取最大,两轮之间隙里的短峰看不到——采样抓短峰弱于 VmHWM 内核
+峰值口径,这是判线换 K3'(rulings 2026-12-24 条目 Q3)的已知代价。
 
 退出码:被测命令原样透传;新增两个独立码(与哨兵红的 rc=1 分开,rulings Q8):
   **4 = 超预算**(证据进程 K3' > 预算;2026-12-24 起判线按 K3' 匿名
@@ -253,7 +258,8 @@ def _comm_of(pid: int) -> str | None:
 
 def _sampler(root_pid: int, stop: threading.Event, peaks: dict[str, int],
              interval_s: float | None) -> None:
-    """周期采样;峰值随时间取峰(脏页参考分量单独记,台账读数;判线数 = VmHWM 见头注)。
+    """周期采样;峰值随时间取峰(脏页参考分量单独记,台账读数;判线数 =
+    K3'(匿名内存)见头注,VmHWM 照记不判)。
 
     interval_s None = 缺省自适应(头 DENSE_WINDOW_S 秒 DENSE_INTERVAL_S
     密采、之后 SAMPLE_INTERVAL_S,见模块头注);数值 = 固定周期
@@ -300,8 +306,10 @@ def _sampler(root_pid: int, stop: threading.Event, peaks: dict[str, int],
                 anon_page = roll.get("Anonymous", (st or {}).get("RssAnon", 0))
                 # 单进程 K3' = max(匿名页, 私有脏页) + 共享脏页:匿名页与
                 # 私有脏页是同一批页的两种属性,取大者不重复算。
-                peaks["k3p_kb"] = max(
-                    peaks["k3p_kb"], max(anon_page, priv_dirty) + shared_dirty)
+                _this_k3p = max(anon_page, priv_dirty) + shared_dirty
+                if _this_k3p > peaks["k3p_kb"]:
+                    peaks["k3p_kb"] = _this_k3p
+                    peaks["k3p_pid"] = q   # 判定数出处(#1975 评审 P3,原语 1)
                 peaks["anon_kb"] = max(peaks["anon_kb"], anon_page)
                 # 脏页参考分量 = Private_Dirty + Shared_Dirty;内核把匿名页
                 # 计入 Private_Dirty,这不是纯文件页分量(真文件页 ≈
@@ -341,6 +349,16 @@ def git_code_version(repo: Path) -> str:
     return "unknown"
 
 
+def _over_budget(peaks: dict, budget_mb: int) -> bool:
+    """判线式唯一出处(2026-12-24 起按 K3' 匿名内存判,rulings.md
+    2026-12-24 条目 Q3/#1973):预算 > 0 且证据 K3'(树内非 shell 进程
+    峰值)> 预算 = 超预算;预算 0 = 关闸不判。VmHWM 只记录不判——
+    文件映射页算在内,会把线内的不可回收内存抬成误红(#1866 E-1 演练
+    rc=4 十源即此形状)。_gate_rc 与小票 over 字段共用,防两处漂移
+    (#1975 评审 P3)。"""
+    return bool(budget_mb) and peaks.get("k3p_kb", 0) > budget_mb * 1024
+
+
 def _gate_rc(rc: int, peaks: dict, budget_mb: int) -> int:
     """判线(fail-closed,#1868 P1-2;判据 #1868 第五轮所有者裁,判线数
     2026-12-24 改按 K3' 匿名内存,rulings.md 2026-12-24 条目 Q3/#1973):
@@ -352,7 +370,7 @@ def _gate_rc(rc: int, peaks: dict, budget_mb: int) -> int:
     预算 0(关闸/普查)不判,量具读不到也放行。"""
     if not budget_mb:
         return rc
-    if peaks.get("k3p_kb", 0) > budget_mb * 1024:
+    if _over_budget(peaks, budget_mb):
         return EXIT_OVER_BUDGET
     if (peaks.get("proc_samples", 0) < MIN_EFFECTIVE_SAMPLES
             or peaks.get("degraded")):
@@ -384,7 +402,8 @@ def run_and_measure(cmd: list[str], *, source: str, segment: str,
     peaks = {"anon_kb": 0, "dirty_kb": 0, "k3p_kb": 0, "rss_kb": 0,
              "hwm_kb": 0, "samples": 0, "proc_samples": 0,
              "rollup_seen": 0, "degraded": 0, "shell_only": 0,
-             "measured_pid": None, "measured_hwm_kb": 0}
+             "measured_pid": None, "measured_hwm_kb": 0,
+             "k3p_pid": None}
     t0 = time.time()
     out_fh = open(stdout_file, "wb") if stdout_file is not None else None
     proc = subprocess.Popen(cmd, cwd=cwd, env=env,
@@ -444,7 +463,7 @@ def run_and_measure(cmd: list[str], *, source: str, segment: str,
     # MIN_EFFECTIVE_SAMPLES(#1868 第五轮:非 shell 进程被读到 ≥1 次即量到)。
     if peaks["proc_samples"] and not peaks["rollup_seen"]:
         peaks["degraded"] = 1
-    over = bool(budget_mb) and peaks["k3p_kb"] > budget_mb * 1024
+    over = _over_budget(peaks, budget_mb)
     child_rc = rc
     # _gate_rc:先判超预算(rc=4),再判量不到(rc=5);被测命令自己的退出码
     # 留档 child_rc(#1868 P2-3 物化脚本 FAIL 行要带上它)。
