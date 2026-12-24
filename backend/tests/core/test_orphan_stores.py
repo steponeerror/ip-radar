@@ -117,9 +117,57 @@ def test_more_than_ten_truncated_to_ten(tmp_path, caplog):
         reg.warn_orphan_stores(tmp_path, sources)
     expected = ", ".join(sorted(f"orphan{i}.txt" for i in range(12))[:10])
     msg = caplog.records[-1].getMessage()
-    assert msg == (f"orphan stores: 12 stores (~0 MiB) have no source in the "
-                   f"registry and will not be rebuilt or cleaned: "
+    # review-1976-r2 P2-1:文案按「会不会被重建」说——greensnow /
+    # ip2proxy 仍在注册表里,"no source in the registry" 对它们不成立。
+    assert msg == (f"orphan stores: 12 stores (~0 MiB) have no source that "
+                   f"will rebuild them (removed source or license-disabled) "
+                   f"and will not be rebuilt or cleaned: "
                    f"{expected}, +2 more")
+
+
+def test_exception_does_not_block_startup(tmp_path, caplog):
+    # review-1976-r2 P3-3 ①:orphan_store_dirs 本身抛异常时,外层兜底
+    # 记一行 skipped,不往外抛(启动路径不能挡)。
+    import unittest.mock
+    with unittest.mock.patch.object(
+            reg, "orphan_store_dirs", side_effect=RuntimeError("boom")):
+        reg.warn_orphan_stores(tmp_path, [])
+    msgs = [r.getMessage() for r in caplog.records
+            if r.levelno >= logging.WARNING]
+    assert len(msgs) == 1 and "orphan store check skipped" in msgs[0]
+
+
+def test_live_set_empty_falls_back_without_raising(tmp_path, caplog):
+    # review-1976-r2 P3-3 ②:guard_filenames 抛 LiveSetEmpty 时,缺省
+    # 路径回落(仓内源静态解析 ∪ 注册表,review-1976-r2 P3-1)不抛;
+    # 注册表源仍算认领,不报孤儿。
+    import unittest.mock
+    from ipdb import _purge_removed_source as purge
+    fn = reg.default.sources()[0].filename
+    _mk_db(tmp_path, f"{fn}.lmdb.1")
+    with unittest.mock.patch.object(
+            purge, "guard_filenames", side_effect=purge.LiveSetEmpty("x")):
+        with caplog.at_level(logging.WARNING, logger="ipdb._registry"):
+            found = reg.orphan_store_dirs(tmp_path)
+    assert found == []
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_empty_claim_set_refuses_to_report(tmp_path, caplog):
+    # review-1976-r2 P3-2:缺省路径认领集合为空 = 源发现整批出问题,
+    # 宁拒勿报——WARNING 记 skipped,不把全部库报成孤儿。
+    import unittest.mock
+    from ipdb import _purge_removed_source as purge
+    _mk_db(tmp_path, "sapics.csv.lmdb.1")
+    with unittest.mock.patch.object(
+            purge, "guard_filenames", return_value=frozenset()):
+        with caplog.at_level(logging.WARNING, logger="ipdb._registry"):
+            reg.warn_orphan_stores(tmp_path)
+    msgs = [r.getMessage() for r in caplog.records
+            if r.levelno >= logging.WARNING]
+    assert len(msgs) == 1
+    assert "orphan store check skipped" in msgs[0]
+    assert "sapics.csv" not in msgs[0]
 
 
 def test_empty_dir_silent(tmp_path, caplog):

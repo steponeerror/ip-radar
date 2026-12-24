@@ -2682,14 +2682,22 @@ def orphan_store_dirs(data_dir: Path | None = None,
     `sources` 时用各源 filename;缺省走 `_purge_removed_source.
     guard_filenames()`(注册表 ∪ 仓内源静态解析 ∪ 数据目录 sources.d
     静态解析,接住实例化失败的源,review-1976 P2-2;`LiveSetEmpty`
-    回落 `registered_filenames()`,只报不删的场景多认领只会少报)。
-    许可停用源(`_LICENSE_DISABLED` = greensnow / ip2proxy)的 filename
-    从认领集合里排除——它们不会被重建,"will not be rebuilt or
-    cleaned" 对它们成立,库也列为无源认领(review-1976 P2-1 口径,
-    所有者 #1968 删除清单就是 8 库含这两族)。撤源残留(#1845 撤出
-    iptoasn)旧库因此被判孤儿,正是本判定要抓的典型。
+    回落 = 仓内源静态解析 ∪ `registered_filenames()`,review-1976
+    P3-1:LiveSetEmpty 只从数据目录声明那一路抛,仓内源静态解析本来
+    拿得到,整条回落反而会多报实例化失败的仓内源)。缺省路径认领集合
+    为空时拒报(review-1976 P3-2:空集 = 源发现整批出问题,「不在
+    集合里」不再证明「已撤源」,宁拒勿报,与 #1799 清盘同一立场;
+    显式传 sources 的路径不受影响,由调用方负责)。许可停用源
+    (`_LICENSE_DISABLED` = greensnow / ip2proxy)的 filename 从认领
+    集合里排除——它们不会被重建,"will not be rebuilt or cleaned"
+    对它们成立,库也列为无源认领(review-1976 P2-1 口径,所有者
+    #1968 删除清单就是 8 个纪元目录 = 4 族 × v4/v6,含这两族)。
+    撤源残留(#1845 撤出 iptoasn)旧库因此被判孤儿,正是本判定要抓
+    的典型。
 
-    字节数 = 逐文件 stat 之和(du 等价,不含目录项;符号链接不跟)。
+    字节数 = 逐文件 apparent size 之和(不含目录项;符号链接不跟;
+    会小于 du 的块计数口径,LMDB 稀疏文件尤其明显——与
+    `_purge_removed_source` 的说法同一口径,review-1976 P3-6)。
     只读，不删不改任何条目(#1970:所有者亲手按清单删)。缺省路径实测
     118.6 ms / 生产镜像 1565 项、出孤儿 4 族(2026-12-25,
     .eval-prod-data 只读计时，含 guard_filenames 静态解析;哲学 6:
@@ -2700,13 +2708,23 @@ def orphan_store_dirs(data_dir: Path | None = None,
         LiveSetEmpty,
         _reverse_residue_entry,
         guard_filenames,
+        live_source_filenames,
         registered_filenames,
     )
     if sources is None:
         try:
             claimed: set[str] = set(guard_filenames())
         except LiveSetEmpty:
-            claimed = set(registered_filenames())
+            # review-1976 P3-1:只丢数据目录声明那一路,仓内源静态
+            # 解析与注册表都保留(见 docstring)。
+            claimed = set(live_source_filenames(
+                Path(__file__).resolve().parent / "_sources")) \
+                | set(registered_filenames())
+        if not claimed:
+            raise ValueError(
+                "orphan store check: claim set is empty; refusing to "
+                "report (an empty claim set would flag every store as "
+                "orphan) — review-1976 P3-2")
         sources = default.sources()
     else:
         claimed = {fn for s in sources
@@ -2763,8 +2781,9 @@ def warn_orphan_stores(data_dir: Path | None = None,
         if more:
             listing += f", +{more} more"
         logger.warning(
-            "orphan stores: %d stores (~%d MiB) have no source in the "
-            "registry and will not be rebuilt or cleaned: %s",
+            "orphan stores: %d stores (~%d MiB) have no source that will "
+            "rebuild them (removed source or license-disabled) and will "
+            "not be rebuilt or cleaned: %s",
             len(names), total // (1024 * 1024), listing)
     except Exception as e:   # noqa: BLE001 - 提示性检查绝不挡启动
         logger.warning("orphan store check skipped: %r", e)
