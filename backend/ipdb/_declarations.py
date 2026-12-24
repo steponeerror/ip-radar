@@ -1480,8 +1480,8 @@ def _compile_ip_list_parse(opts: dict | None,
         return out
 
     if key_type is None:
-        # 不带键:行为与改前逐字相同(旧 parse_raw 逐字等价);
-        # token_of_line / harvest_keys 对 IP 名单无意义。
+        # 不带键:取词逐字相同,末尾多守卫;token_of_line / harvest_keys
+        # 对 IP 名单无意义。
         return _IpListParsePlan(token_of_line, parse_raw, None)
 
     normalize = _KEY_NORMALIZERS[key_type]
@@ -2325,7 +2325,8 @@ def _reject_non_ip_tokens(name: str, tokens: list) -> None:
     """#1925 下载期守卫:有一个词认不出就整份不落盘(R2,零阈值——
     半好半坏页里的「好 IP」来自不可信响应,收就是多算)。旧文件由
     基类 download 的失败契约保住:抛错发生在写盘之前。失败留痕走
-    WARNING 日志与 rebuild-log 的 download_failed 行,不留响应体。"""
+    WARNING 日志与 rebuild-log 的 download_failed 行,只留前几个坏词的
+    截断 repr(每个最多 48 字符),不存整份响应体。"""
     bad = [t for t in tokens if not _list_line_is_ip(t)]
     if bad:
         first = ", ".join(repr(b[:48]) for b in bad[:3])

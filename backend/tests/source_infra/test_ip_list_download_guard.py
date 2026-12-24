@@ -25,7 +25,9 @@ SOURCES = sorted(
 )
 
 # 主检出:两代盘上数据文件(T6 只读它们,落盘比对写 tmp 目录)。
-MAIN_CHECKOUT = Path("/home/huxiao/dev/pi-ip-lookup-tool")
+# 从本文件位置向上推(backend/ 的上一级);CI 无镜像数据时 T6 全 skip,
+# 只有本机有读数。
+MAIN_CHECKOUT = Path(__file__).resolve().parents[2].parent
 
 
 # ── 夹具 ────────────────────────────────────────────────────────────
@@ -111,7 +113,7 @@ def test_error_page_rejected_and_old_file_kept(tmp_path, monkeypatch, body):
     old = b"203.0.113.7\n203.0.113.8\n"
     inst._path.write_bytes(old)
     _patch_download(monkeypatch, body)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="not IP/CIDR"):
         inst.download()
     assert inst._path.read_bytes() == old
 
@@ -128,7 +130,7 @@ def test_error_page_rejected_with_opts(tmp_path, monkeypatch, body):
     old = b"203.0.113.7\n"
     inst._path.write_bytes(old)
     _patch_download(monkeypatch, body)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="not IP/CIDR"):
         inst.download()
     assert inst._path.read_bytes() == old
 
@@ -247,8 +249,6 @@ def test_guard_verdict_equals_member_networks(tmp_path, tok):
 
 def test_sample_with_bad_token_fails_validation(tmp_path):
     text = _probe_yaml("probe_bad_sample", ip_list=None).replace(
-        "  expect: [\"203.0.113.7\", \"203.0.113.8\"]\n",
-        "  expect: [\"203.0.113.7\", \"203.0.113.8\"]\n").replace(
         "    203.0.113.8\n", "    203.0.113.8\n    error-page-garbage\n")
     p = tmp_path / "probe_bad_sample.yaml"
     p.write_text(text, encoding="utf-8")
