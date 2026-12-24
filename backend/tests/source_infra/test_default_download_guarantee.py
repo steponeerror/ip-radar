@@ -573,17 +573,15 @@ _ALLOWED_DIFFS = {
 }
 
 
-# 汇总台账(#1920 回修代裁③):pytest_terminal_summary(source_infra/
-# conftest.py)在测试结束打一行——哪些源因镜像指纹变被剔了镜像派生
-# 样本、跑了多少格 / skip 多少格、重冻命令;skip 本身另有 warning 与
-# -rs 可见的原因。
-_MIRROR_SKIP_REPORT = {
-    "changed_sources": [],
-    "cells_ran": 0,
-    "cells_skipped": 0,
-    "params_skipped": [],
-}
-
+# ── #1920 回修 R3(review-r2 P1-1):镜像指纹守卫用例─────────────────
+# 模块级状态 + 控制器 terminal 钩子在 xdist 下不成立(控制器不导入测试
+# 模块),conftest 汇总行已删;可见性改走两样天然成立的通道:
+# ① 本用例逐镜像文件一条,指纹变 / 缺席即 skip,skip 原因自带全部信息
+#   (源、文件、冻结指纹对现读指纹、重冻命令),``-rs`` / ``-ra`` 必打印
+#   (CI「Tests — remaining suites whole-dir」步已补 ``-ra``);
+# ② 样本表用例剔镜像派生样本时 warnings.warn(xdist 转发进 warnings
+#   summary)。缺件不判「变」:缺件 = 本机无镜像,镜像派生样本本就不建。
+import json as _json
 import re as _re
 
 
@@ -601,6 +599,49 @@ def _verdict_matches(exp: str | None, got: str | None,
     return got == exp
 
 
+# ── #1920 回修 R3(review-r2 P1-1):镜像指纹守卫用例────────────────
+# 模块级状态 + 控制器 terminal 钩子在 xdist 下不成立(控制器不导入测试
+# 模块),conftest 汇总行已删;可见性改走两样天然成立的通道:
+# ① 本用例逐镜像文件一条,指纹变 / 缺席即 skip,skip 原因自带全部信息
+#   (哪个源、哪个镜像文件、冻结指纹对现读指纹、重冻命令原文),
+#   ``-rs`` / ``-ra`` 必打印(CI「Tests — remaining suites whole-dir」
+#   步已补 ``-ra``);
+# ② 样本表用例剔镜像派生样本时 warnings.warn(xdist 转发进 warnings
+#   summary)。缺件不判「变」:缺件 = 本机无镜像,镜像派生样本本就不建。
+_CG_NOTE = _json.loads(
+    _cg.EXPECTED_JSON.read_text(encoding="utf-8")).get("_note", {})
+_FROZEN_MIRROR_FILES = _CG_NOTE.get("mirror_files", {})
+
+
+@pytest.mark.parametrize("filename", sorted(_FROZEN_MIRROR_FILES))
+def test_mirror_fingerprint_matches_freeze(filename):
+    """逐镜像文件指纹守卫(review-r2 P1-1):现读指纹对冻结指纹。
+
+    缺席 = 本机无镜像(CI):skip,镜像派生样本本就不建,不算「变」。
+    变了 = 镜像刷新:skip 且原因写全——哪些源的镜像派生样本被剔、
+    冻结/现读指纹、重冻命令原文(样本表用例同时只剔这些源的镜像派生
+    样本,构造样本照跑并另发 warnings.warn)。"""
+    frozen = _FROZEN_MIRROR_FILES[filename]
+    path = _cg.MIRROR_DIR / filename
+    if not path.exists():
+        pytest.skip(
+            f"mirror file {filename} not present on this machine — "
+            f"mirror-derived cells not built here (freeze saw {frozen}; "
+            f"#1920)")
+    current = _cg.file_fingerprint(filename)
+    if current == frozen:
+        return
+    sources = sorted(src for src, spec in _CG_SOURCE_SPECS.items()
+                     if spec[1] == filename)
+    pytest.skip(
+        f"mirror file {filename} changed since freeze: "
+        f"frozen={frozen} current={current} — dropping mirror-derived "
+        f"samples of {', '.join(sources)} (constructed samples still "
+        f"run); re-verify against the current mirror, then re-freeze: "
+        f"python3 backend/tests/source_infra/content_guard_samples.py "
+        f"--freeze (#1920)")
+
+
 @pytest.mark.parametrize("src_name", sorted(_CG_SOURCE_SPECS))
 def test_content_guard_sample_table(tmp_path, src_name):
     """F4:冻结期望表(content_guard_expected.json)与当前代码复算逐格
@@ -611,12 +652,15 @@ def test_content_guard_sample_table(tmp_path, src_name):
     #1920 回修(代裁①②③):指纹**按源文件逐个记**(_note.mirror_files);
     某源的镜像文件指纹变了 → 只剔该源的镜像派生样本(mirror* 前缀),
     构造样本(empty / blank / html / html_ws / garbage)永远照跑;
-    剔完为空才整条 skip。skip 带可操作步骤与 warning,测试结束有汇总行
-    (conftest pytest_terminal_summary,-rs 亦可见)。CI 无镜像 ⇒ 镜像
-    派生样本本就不建 ⇒ 构造样本照跑,覆盖不丢。"""
+    镜像文件在本机缺席(review-r2 P1-2)不算「变」:缺件 = 无镜像,
+    镜像派生样本本就不建。剔镜像派生样本时发 warnings.warn(xdist
+    转发进 warnings summary);skip 可见性由逐镜像文件的
+    test_mirror_fingerprint_matches_freeze 负责(skip 原因自带全部
+    信息,-rs/-ra 可见)。CI 无镜像 ⇒ 镜像派生样本本就不建 ⇒ 构造
+    样本照跑,覆盖不丢。"""
     import json
-    import logging
     import tempfile
+    import warnings
     from pathlib import Path
 
     from ipdb._sources._textlines import FileLines
@@ -632,31 +676,25 @@ def test_content_guard_sample_table(tmp_path, src_name):
     cls = _sample_source_cls(_CG_SOURCE_SPECS[src_name][0])
     samples = _cg.build_samples()[src_name]
     filename = _CG_SOURCE_SPECS[src_name][1]
-    if filename and filename in frozen_files:
+    # 缺件 ≠ 变了(review-r2 P1-2):缺件 = 本机无镜像,镜像派生样本
+    # 本就不建(samples 里没有 mirror* 键),指纹检查不触发;只有文件
+    # 在而指纹对不上才算「变」,才剔、才 warn。
+    if (filename and filename in frozen_files
+            and (_cg.MIRROR_DIR / filename).exists()):
         current_fp = _cg.file_fingerprint(filename)
         if current_fp != frozen_files[filename]:
             dropped = sorted(n for n in samples if n.startswith("mirror"))
-            kept = {n: v for n, v in samples.items()
-                    if not n.startswith("mirror")}
-            logging.getLogger(__name__).warning(
-                "content-guard sample table: mirror file %s changed since "
-                "freeze (frozen=%s current=%s) — dropping %d mirror-derived "
-                "samples of %s, constructed samples still run (#1920)",
-                filename, frozen_files[filename], current_fp,
-                len(dropped), src_name)
-            _MIRROR_SKIP_REPORT["changed_sources"].append(src_name)
-            _MIRROR_SKIP_REPORT["cells_skipped"] += len(dropped)
-            if not kept:
-                pytest.skip(
-                    f"source {src_name}: all its samples are mirror-derived "
-                    f"and mirror file {filename} changed since freeze "
-                    f"(frozen={frozen_files[filename]} "
-                    f"current={current_fp}) — re-verify against the current "
-                    f"mirror: update _note.mirror_files['{filename}'] (or "
-                    f"run content_guard_samples.py --freeze) then rerun "
-                    f"these tests; green -> commit, red -> investigate "
-                    f"(#1920)")
-            samples = kept
+            samples = {n: v for n, v in samples.items()
+                       if not n.startswith("mirror")}
+            warnings.warn(
+                f"content-guard sample table: mirror file {filename} "
+                f"changed since freeze (frozen={frozen_files[filename]} "
+                f"current={current_fp}) — dropping {len(dropped)} "
+                f"mirror-derived samples of {src_name}, constructed "
+                f"samples still run; re-verify against the current "
+                f"mirror, then re-freeze: python3 "
+                f"backend/tests/source_infra/content_guard_samples.py "
+                f"--freeze (#1920)")
     diffs = {}
     for s_name, (body, old) in samples.items():
         exp = expected[src_name][s_name]
@@ -672,7 +710,7 @@ def test_content_guard_sample_table(tmp_path, src_name):
             else:
                 src._path.write_bytes(old)
             got = src.validate_content(FileLines(new))
-        _MIRROR_SKIP_REPORT["cells_ran"] += 1
+
         if not _verdict_matches(exp, got,
                                 masked=(f"{src_name}::{s_name}"
                                         in masked_cells)):
@@ -742,6 +780,43 @@ def test_sample_table_content_sha256_reproducible():
     assert table["_note"]["table_sha256"] == hashlib.sha256(
         json.dumps(payload, ensure_ascii=False,
                    sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def test_freeze_aborts_when_mirror_file_absent(tmp_path, monkeypatch,
+                                               capsys):
+    """#1920 review-r2 P1-2:任一镜像文件缺席时 --freeze 必须响亮失败
+    (非 0 退出 + 列出缺件),不许把 <absent> 指纹冻进表。镜像目录用
+    公开名 MIRROR_DIR 注入空目录(模拟 CI / 无镜像机器)。"""
+    monkeypatch.setattr(_cg, "MIRROR_DIR", tmp_path)
+    with pytest.raises(SystemExit) as ei:
+        _cg.freeze()
+    assert ei.value.code != 0
+    err = capsys.readouterr().err
+    assert "freeze aborted" in err and "mirror files absent" in err
+    # 缺件检查在任何写盘之前,真期望表未被触碰:
+    assert _cg.EXPECTED_JSON.exists()   # 原表仍在（本仓提交件）
+
+
+def test_freeze_aborts_on_cell_count_change(tmp_path, monkeypatch, capsys):
+    """#1920 review-r2 P1-2:冻结前后格数变化时 --freeze 必须响亮失败
+    (非 0 退出 + 打印前后格数),不落盘。镜像目录造 20 个空件让缺件
+    检查通过,build_samples 换成单源单格假样本,与现有表的 430 格必不
+    相等(公开名注入,不碰私名,#557)。"""
+    d = tmp_path / "mirror"
+    d.mkdir()
+    for filename in {spec[1] for spec in _cg.SOURCE_SPECS.values()
+                     if spec[1]}:
+        (d / filename).write_bytes(b"")
+    monkeypatch.setattr(_cg, "MIRROR_DIR", d)
+
+    def _fake_build_samples():
+        return {"malwarebazaar": {"empty": (b"x", None)}}
+    monkeypatch.setattr(_cg, "build_samples", _fake_build_samples)
+    with pytest.raises(SystemExit) as ei:
+        _cg.freeze()
+    assert ei.value.code != 0
+    err = capsys.readouterr().err
+    assert "cell count changed" in err and "430" in err
 
 
 def test_content_guard_does_not_whole_read(tmp_path, monkeypatch):

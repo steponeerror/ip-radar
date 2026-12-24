@@ -14,9 +14,17 @@
 镜像指纹(#1920 代裁①):**按源文件逐个记**——``_note.mirror_files`` 是
 ``{镜像文件名: sha256(文件名+字节) 前 16 位}``,缺件记 ``<absent>``;
 只有某个源自己的镜像文件变了,该源的镜像派生样本才被剔除,构造样本
-照跑(剔完为空才整条 skip,且 skip 带汇总行,``pytest -rs`` 可见)。
-CI 上没有镜像 ⇒ 全部 ``<absent>`` ⇒ 镜像派生样本本就不建 ⇒ 等于只有
-构造样本照跑,覆盖不丢(约 116 格)。
+照跑;镜像文件在本机缺席时指纹守卫本就不触发(镜像派生样本本就不
+建)。可见性(#1920 回修 R3,review-r2 P1-1:模块级状态 + 控制器
+terminal 钩子在 xdist 下不成立,控制器不导入测试模块——已删
+conftest 汇总行)靠两样在 xdist 下天然成立的通道:①逐镜像文件一条
+指纹守卫用例(``test_mirror_fingerprint_matches_freeze``),指纹变 /
+缺席即 ``pytest.skip`` 且 skip 原因自带全部信息(哪个源、哪个镜像
+文件、冻结指纹对现读指纹、重冻命令原文),``-rs`` / ``-ra`` 必打印;
+②样本表用例剔镜像派生样本时 ``warnings.warn``(xdist 转发到控制器
+进 warnings summary,``-q`` 也显示)。CI 步已补 ``-ra``。CI 上没有
+镜像 ⇒ 全部缺席 ⇒ 镜像派生样本本就不建 ⇒ 等于只有构造样本照跑,
+覆盖不丢(约 116 格)。
 
 期望表口径:`_note.call_signature` 记冻结时 ``validate_content`` 的入参
 口径。``pre-A3 text``(整文件 str,旧代码)= 与新代码(行序列)对拍,
@@ -27,10 +35,14 @@ CI 上没有镜像 ⇒ 全部 ``<absent>`` ⇒ 镜像派生样本本就不建 �
 重冻(--freeze,#1920 P1-4 修到可用):**在当前代码上直接跑**
 ``python3 backend/tests/source_infra/content_guard_samples.py --freeze``
 ——用当前 FileLines 口径复算全部判词、重记每文件指纹、重算表内容
-sha256,产出 ``call_signature: FileLines`` 的新表。要在旧代码口径上
-保持「旧 vs 新」对拍的交叉验证,则先检出 ``_note.frozen_at_commit``
-那一版代码、拷入本生成器再跑 ``--freeze``(两条路都写明,不再假称
-在 pre-A3 代码上跑;手册无对应段落,见 PR 正文)。
+sha256,产出 ``call_signature: FileLines`` 的新表。守卫(review-r2
+P1-2):任一镜像文件缺席、或冻结前后格数变化,都非零退出并列出缺
+件 / 前后格数,不许把 ``<absent>`` 指纹冻进表静默丢覆盖。要在旧代码
+口径上保持「旧 vs 新」对拍的交叉验证,光检出
+``_note.frozen_at_commit`` 那一版代码、拷入本生成器**不够**(review-r2
+P2-1):还得把 ``validate_once`` 改回旧代码的整文件文本入参口径再跑
+``--freeze``,否则产出的仍是 FileLines 口径的表;手册无对应段落,见
+PR 正文。
 """
 import functools
 import hashlib
@@ -108,9 +120,6 @@ def mirror_file_fingerprints(mirror_dir: str | Path | None = None) -> dict[str, 
     return {filename: file_fingerprint(filename, d)
             for filename in sorted(
                 {s[1] for s in SOURCE_SPECS.values() if s[1]})}
-
-
-MASK_NOTE_KEY = "masked_digits"
 
 
 def _mask_mirror_digits(verdict: str | None) -> str | None:
@@ -231,8 +240,30 @@ def _table_sha256(table: dict) -> str:
 
 
 def freeze() -> None:
-    """在**当前代码**上重冻期望表(见模块 docstring 的两条重冻路)。"""
+    """在**当前代码**上重冻期望表(见模块 docstring 的两条重冻路)。
+
+    review-r2 P1-2:镜像文件缺席、或冻结前后格数变化时必须响亮失败
+    (非 0 退出 + 打印缺席清单 / 前后格数),不许把 ``<absent>`` 冻进
+    表——那样的表在 CI 上全 ``<absent>`` 与冻结值一致什么都不报,在
+    有镜像的机器上则全部「变了」、镜像派生样本全被剔,静默丢覆盖。
+    """
     from ipdb._sources._textlines import FileLines  # noqa: F401 — 口径自证
+
+    missing = sorted({spec[1] for spec in SOURCE_SPECS.values()
+                      if spec[1] and not (MIRROR_DIR / spec[1]).exists()})
+    if missing:
+        print("freeze aborted — mirror files absent on this machine; "
+              "freezing would record <absent> fingerprints and silently "
+              "drop mirror-derived coverage everywhere (#1920):",
+              file=sys.stderr)
+        for f in missing:
+            print(f"  {MIRROR_DIR / f}", file=sys.stderr)
+        raise SystemExit(1)
+
+    old_cells = None
+    if EXPECTED_JSON.exists():
+        old = json.loads(EXPECTED_JSON.read_text(encoding="utf-8"))
+        old_cells = sum(len(v) for k, v in old.items() if k != "_note")
 
     sha = subprocess.run(["git", "rev-parse", "--short=9", "HEAD"],
                          cwd=REPO_ROOT, capture_output=True,
@@ -250,6 +281,13 @@ def freeze() -> None:
                 verdict = _mask_mirror_digits(verdict)
             out[s_name] = verdict
         table[src_name] = out
+    n = sum(len(v) for k, v in table.items() if k != "_note")
+    if old_cells is not None and old_cells != n:
+        print(f"freeze aborted — cell count changed: frozen table had "
+              f"{old_cells} cells, re-freeze produced {n}; investigate the "
+              "delta before re-freezing (#1920, review-r2 P1-2)",
+              file=sys.stderr)
+        raise SystemExit(1)
     table["_note"] = {
         "frozen_at_commit": sha,
         "call_signature": "FileLines (current code)",
@@ -260,19 +298,26 @@ def freeze() -> None:
                    "body (current signature); #old_* suffix = shrink-guard "
                    "old file placed at self._path; mirror-derived samples "
                    "(mirror* names) get digit runs masked to '#' at freeze "
-                   "(row counts drift on mirror refresh, #1920); verdicts "
-                   "compared raw unless the expected carries '#'; "
-                   "re-freeze in place with --freeze, or checkout "
-                   "frozen_at_commit's code and copy this generator in to "
-                   "keep the pre-A3 cross-check"),
+                   "(row counts drift on mirror refresh, #1920); only the "
+                   "cells named in masked_digits get digit-run normalization "
+                   "at compare time, every other cell compares verbatim; "
+                   "re-freeze in place with --freeze (aborts on absent "
+                   "mirror files or a cell-count change); to keep the "
+                   "pre-A3 cross-check, checkout frozen_at_commit's code, "
+                   "copy this generator in AND revert validate_once to the "
+                   "whole-file-text signature before freezing — copying the "
+                   "generator alone still produces a FileLines table"),
         "lmdb": "unrelated — pure in-memory guard calls",
     }
     EXPECTED_JSON.write_text(
         json.dumps(table, ensure_ascii=False, indent=1, sort_keys=True)
         + "\n", encoding="utf-8")
-    n = sum(len(v) for k, v in table.items() if k != "_note")
     print(f"frozen {EXPECTED_JSON.name}: {len(table) - 1} sources, "
           f"{n} cells, table_sha256={table['_note']['table_sha256'][:16]}")
+    for src_name in sorted(table):
+        if src_name == "_note":
+            continue
+        print(f"  {src_name}: {len(table[src_name])} cells")
 
 
 if __name__ == "__main__":
