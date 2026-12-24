@@ -12,7 +12,8 @@ or data drift), but walks non-IP keys instead of IPs:
   reject data drift (same contract as bench_lookup._epochs, keyed sources
   only, no hard-coded source names).
 
-Compare judges (all must pass, one printed line each):
+Compare judges (2 and 4 must pass; 1 gates epochs; 3 informational;
+one printed line each) — all judged per COMMON key only (#1971):
   1. epochs equal (--allow-epoch-change, #1866 phase a: migration mode lets
      epoch differences through — the store is rewritten so epochs move —
      and prints `epochs changed (allowed)`; sample/replay judges still run,
@@ -31,12 +32,22 @@ Compare judges (all must pass, one printed line each):
      `threat.confidence` / `threat.first_hand_source_count`.
 
 Verdict = common-key value_diff (#1971, owner ruling 2026-12-24): judges 2
-and 4 are the failing comparisons, both per common (snapshot-sampled) key.
-A key-set difference between the two sides (only_A / only_B) is reported
-and attributed — the two sides' data are from different times, e.g. a day
+and 4 are the failing comparisons, run ONLY over common keys (snapshot
+sample ∩ current sample). Snapshot-only keys (only_A) are skipped and
+attributed, not replayed — replaying them would be a guaranteed miss and
+would re-introduce the key-set-difference-as-drift false alarm the ruling
+removed. A key-set difference (only_A / only_B) is reported and
+attributed — the two sides' data are from different times, e.g. a day
 file rolled over — but is NOT data drift and does not fail the compare
 (E-1 readout: smet_nrd only_A=780,133 with common-key value_diff=0;
 only a key store going fully empty is still drift, either mode).
+
+value_diff precision (review-1980 P2-2, kept as-is): common keys that are
+paired (expected-changed, judge 4) are judged EQUAL AFTER STRIPPING the
+allowed-to-move fields — moves of confidence / publishers etc. on paired
+keys are not a value_diff; non-paired common keys (judge 2) must be
+byte-identical. This is #1059's pre-existing contract, not widened by
+#1971.
 
 Usage (from repo root, worktree or main):
   backend/.venv/bin/python backend/scripts/key_replay.py --snapshot OUT
@@ -171,7 +182,7 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         # 键集只扫一次(回修评审 P2:--snapshot 曾把全部键库扫两遍——
         # _sample 里一次、sizes_now 逐源又一次),算好传两处。
         ks = keysets if keysets is not None else _keysets(sources)
-        sample, _pair = _sample(sources, ks)
+        sample, pair = _sample(sources, ks)
         t0 = time.perf_counter()
         results = {}
         for k in sample:
@@ -187,6 +198,11 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
             "epochs": dict(sorted(epochs.items())),
             "keyset_sizes": dict(sorted(sizes_now.items())),
             "keys": sample,
+            # 快照当时的配对键(review-1980 P2-3):键集差放行后,某键快照时
+            # 配对、现在不再配对,若只看现在的 pair 会落进判据 2 按 raw 比
+            # 而假红;compare 用 pair_snapshot | pair_now。旧快照无该项时
+            # 退回现状并打一行说明。
+            "pair": sorted(pair),
             "results": {k: results[k] for k in sorted(results)},
         }
         Path(args.snapshot).write_bytes(orjson.dumps(snap))
@@ -227,24 +243,29 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
 
         keys: list[str] = base["keys"]
         _sample_now, pair = _sample(sources, now_keysets)
-        if _sample_now != keys:
-            # #1971(E-1 读数:smet_nrd only_A=780,133、共同键 value_diff=0):
-            # 键集差 = 两侧数据时间不同(如日文件滚动),不是读者差异;
-            # 只记录并归因,不再判 DATA DRIFT。判读者等价看共同键
-            # value_diff,即下面判据 2 / 4 对快照样本键的逐键比较。
-            snap_set, now_set = set(keys), set(_sample_now)
-            only_a = sorted(snap_set - now_set)
-            only_b = sorted(now_set - snap_set)
-            print(f"keyset diff: only_A={len(only_a)} (snapshot-only "
-                  f"sampled keys)"
-                  + (f" e.g. {only_a[:5]}" if only_a else ""))
-            print("  键集差 = 两侧数据时间不同,不是读者差异;"
-                  "判读者等价看共同键 value_diff")
-            print(f"keyset diff: only_B={len(only_b)} (current-only "
-                  f"sampled keys)"
-                  + (f" e.g. {only_b[:5]}" if only_b else ""))
-            print("  键集差 = 两侧数据时间不同,不是读者差异;"
-                  "判读者等价看共同键 value_diff")
+        # #1971(E-1 读数:smet_nrd only_A=780,133、共同键 value_diff=0):
+        # 键集差 = 两侧数据时间不同(如日文件滚动),不是读者差异;
+        # 只记录并归因,不再判 DATA DRIFT。判据 2 / 4 只对共同键
+        # (快照样本 ∩ 现在样本)跑——快照独有键(only_A)若照旧重放,
+        # 必得未命中载荷、必假红,键集差「只记录不判」就不成立
+        # (review-1980 P1-1)。快照独有键跳过属于少算,符合宁少算。
+        snap_set, now_set = set(keys), set(_sample_now)
+        only_a = sorted(snap_set - now_set)
+        only_b = sorted(now_set - snap_set)
+        if only_a or only_b:
+            # 归因提示行只给非零那一侧打(review-1980 P3-1:零侧提示是噪声)
+            if only_a:
+                print(f"keyset diff: only_A={len(only_a)} (snapshot-only "
+                      f"sampled keys)"
+                      + (f" e.g. {only_a[:5]}" if only_a else ""))
+                print("  键集差 = 两侧数据时间不同,不是读者差异;"
+                      "判读者等价看共同键 value_diff")
+            if only_b:
+                print(f"keyset diff: only_B={len(only_b)} (current-only "
+                      f"sampled keys)"
+                      + (f" e.g. {only_b[:5]}" if only_b else ""))
+                print("  键集差 = 两侧数据时间不同,不是读者差异;"
+                      "判读者等价看共同键 value_diff")
             # 逐源键数差(快照只存了 keyset_sizes):把 smet_nrd 这类
             # 日文件滚动的源点名出来(keyset_diff.py 同款归因)。
             if base_sizes is not None:
@@ -258,11 +279,24 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
                 for name, (a, b) in size_diffs.items():
                     print(f"  {name}: snapshot={a} current={b} "
                           f"({b - a:+d})")
-        expected_changed = {k for k in keys if k in pair}
+        common = [k for k in keys if k not in set(only_a)]
+        print(f"common keys judged: {len(common)} "
+              f"(snapshot-only skipped: {len(only_a)})")
+        # 快照当时的配对键照收(review-1980 P2-3):键集差放行后,某键
+        # 快照时配对、现在不再配对,只看现在的 pair 会把它落进判据 2
+        # 按 raw 比而假红;并集后两边视为配对。旧快照无 "pair" 项时退回
+        # 现状并打一行说明。
+        if "pair" in base:
+            pair_effective = pair | set(base["pair"])
+        else:
+            pair_effective = pair
+            print("(snapshot has no stored pair: pre-fix snapshot, "
+                  "expected-changed uses current pair only)")
+        expected_changed = {k for k in common if k in pair_effective}
 
         t0 = time.perf_counter()
         live: dict[str, dict] = {}
-        for k in keys:
+        for k in common:
             payload, _inp, _g = replay(
                 k, asof=base["asof"], enforce_key_types=False)
             live[k] = payload
@@ -274,7 +308,7 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         def stripped_bytes(k: str) -> bytes:
             return orjson.dumps(_strip(live[k]))
 
-        unchanged = [k for k in keys if k not in expected_changed]
+        unchanged = [k for k in common if k not in expected_changed]
         bad2 = [k for k in unchanged if raw_bytes(k)
                 != orjson.dumps(base["results"][k])]
         if bad2:
@@ -299,7 +333,7 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         print(f"3. changed={len(changed)} expected={len(expected_changed)} "
               f"by-type={by_type}"
               + (f" missing-change: {missing[:5]}" if missing else "")
-              )
+              + " (informational, not judged — #1971)")
 
         bad4 = [k for k in sorted(changed)
                 if stripped_bytes(k)
@@ -309,7 +343,7 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         print(f"4. stripped changed keys byte-identical: "
               f"{len(changed) - len(bad4)}/{len(changed)}"
               + (f" first bad: {bad4[:5]}" if bad4 else ""))
-        print(f"(replay wall {elapsed:.1f}s, {len(keys)} keys, "
+        print(f"(replay wall {elapsed:.1f}s, {len(common)} keys, "
               f"epoch_change={'allowed' if args.allow_epoch_change else 'no'})")
         return 0 if ok else 1
 

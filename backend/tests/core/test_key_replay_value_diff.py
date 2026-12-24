@@ -1,10 +1,17 @@
 """#1971:key_replay 判据改成「共同键 value_diff = 0」。
 
 钉什么:
-- 两侧键集不同(现在多出键)、共同键 value 全同 → 只印 only_A / only_B
-  与归因提示行,不判 DATA DRIFT,verdict 过(退 0);
+- 两侧样本键集不同、共同键 value 全同 → 只印 only_A / only_B 与归因
+  提示行,不判 DATA DRIFT,verdict 过(退 0);逐源键数差点名源名;
 - 共同键有 1 条 value 不同 → verdict 不过(退 1)并点名该键;
-- 归因提示行(「键集差 = 两侧数据时间不同…」)存在。
+- 快照独有键(only_A > 0)被跳过、不重放(review-1980 P1-1:旧代码把
+  快照独有键照旧重放,必得未命中载荷而假红判据 2)→ 退 0 且
+  `common keys judged` 行照印;
+- 旧快照(无 "pair" 项,review-1980 P2-3)退回现状配对键并打说明行;
+- 归因提示行只在非零那一侧打(review-1980 P3-1:零侧提示是噪声)。
+
+样本语义注意:STRIDE=200 只取每源排序后第一个键,假键集少于 200 个时
+样本差只落在「排序第一键」上;MISSING 哨兵键恒在两侧样本里。
 
 背景(#1866 R-E2 ③,所有者 2026-12-24 裁):E-1 演练里 smet_nrd
 only_A=780,133、共同键 value_diff=0,是镜像数据被本地重建造成的时间差,
@@ -15,6 +22,7 @@ replay 关键字参数缝,#557 私名补丁闸);脚本加载先 setenv PYTHONHAS
 (脚本顶层 execv 守卫)。
 """
 import importlib.util
+import json
 import os
 from pathlib import Path
 
@@ -52,6 +60,17 @@ def _replay_one_diff(k, *, asof=None, enforce_key_types=False):
     return _payload(k, asof=asof, marker=marker)
 
 
+def _replay_miss_if_gone(current_keyset):
+    """快照里有、现在键库没了的键 → 回未命中形状(真实重放行为);
+    还在库里的键 → 正常载荷。旧代码(P1-1 修前)会把消失键照旧重放、
+    拿未命中载荷对快照命中载荷,红在判据 2。"""
+    def replay(k, *, asof=None, enforce_key_types=False):
+        if k not in current_keyset:
+            return None, None, None
+        return _payload(k, asof=asof)
+    return replay
+
+
 @pytest.fixture()
 def key_replay(monkeypatch):
     monkeypatch.setenv("PYTHONHASHSEED", "0")
@@ -70,9 +89,12 @@ def _snapshot(tmp_path, key_replay):
     return out
 
 
+_HINT = "键集差 = 两侧数据时间不同,不是读者差异"
+
+
 def test_keyset_diff_common_values_equal_passes(key_replay, tmp_path, capsys):
-    """键集不同(s1 现在多 3 键)、共同键 value 全同 → 过;only_A / only_B
-    与归因提示行照印,不再 DATA DRIFT。"""
+    """样本键集不同(两侧各差一键)、共同键 value 全同 → 过;only_A /
+    only_B 与归因提示行照印,不再 DATA DRIFT;逐源键数差点名源名。"""
     base = _snapshot(tmp_path, key_replay)
     rc = key_replay.main(
         ["--compare", str(base), "--allow-epoch-change"],
@@ -84,12 +106,13 @@ def test_keyset_diff_common_values_equal_passes(key_replay, tmp_path, capsys):
     out = capsys.readouterr().out
     assert rc == 0
     assert "DATA DRIFT" not in out
-    assert "only_A=" in out
-    assert "only_B=" in out
-    assert "键集差 = 两侧数据时间不同,不是读者差异" in out
-    assert "判读者等价看共同键 value_diff" in out
+    # 排序第一键换位:快照样本独有 k0、现在样本独有 extra1
+    assert "only_A=1" in out
+    assert "only_B=1" in out
+    assert out.count(_HINT) == 2
     # 逐源键数差点名(快照 5 键 → 现在 8 键)
     assert "s1: snapshot=5 current=8 (+3)" in out
+    assert "common keys judged: 10 (snapshot-only skipped: 1)" in out
 
 
 def test_common_key_value_diff_fails_and_names(key_replay, tmp_path, capsys):
@@ -106,15 +129,56 @@ def test_common_key_value_diff_fails_and_names(key_replay, tmp_path, capsys):
     assert "k0.example" in out
 
 
-def test_attribution_hint_present(key_replay, tmp_path, capsys):
-    """归因提示行存在(键集差触发时必带)。"""
+def test_snapshot_only_keys_skipped_not_replayed(key_replay, tmp_path, capsys):
+    """only_A > 0(快照样本独有 k0)、消失键重放得未命中载荷 → 跳过不判,
+    退 0 且 `common keys judged` 行照印(review-1980 P1-1)。旧代码把
+    消失键照旧重放、红在判据 2 退 1。"""
     base = _snapshot(tmp_path, key_replay)
-    key_replay.main(
+    now = set(key_replay.MISSING)  # 现在键库只剩哨兵键,样本 = 哨兵键
+    rc = key_replay.main(
         ["--compare", str(base), "--allow-epoch-change"],
         sources=[_FakeSrc("s1")],
         epochs={"s1": 2},
-        keysets={"s1": {f"k{i}.example" for i in range(5)}
-                 | {"extra1.example"}},
+        keysets={"s1": now},
+        replay=_replay_miss_if_gone(now))
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "DATA DRIFT" not in out
+    assert "only_A=1" in out
+    assert "common keys judged: 10 (snapshot-only skipped: 1)" in out
+
+
+def test_legacy_snapshot_without_pair_falls_back(key_replay, tmp_path, capsys):
+    """旧快照(无 "pair" 项,review-1980 P2-3)退回现状配对键并打一行
+    说明,不炸、verdict 照判。"""
+    base = _snapshot(tmp_path, key_replay)
+    snap = json.loads(base.read_bytes())
+    snap.pop("pair")
+    base.write_bytes(json.dumps(snap).encode())
+    rc = key_replay.main(
+        ["--compare", str(base)],
+        sources=[_FakeSrc("s1")],
+        epochs={"s1": 1},
+        keysets={"s1": {f"k{i}.example" for i in range(5)}},
         replay=_replay_same)
     out = capsys.readouterr().out
-    assert out.count("键集差 = 两侧数据时间不同,不是读者差异;") == 2
+    assert rc == 0
+    assert "snapshot has no stored pair" in out
+
+
+def test_attribution_hint_only_on_nonzero_side(key_replay, tmp_path, capsys):
+    """归因提示行只在非零那一侧打(review-1980 P3-1):only_A 侧带提示、
+    only_B 为零侧不打印计数行也不带提示。"""
+    base = _snapshot(tmp_path, key_replay)
+    now = set(key_replay.MISSING)  # 样本差只在 only_A 侧
+    rc = key_replay.main(
+        ["--compare", str(base), "--allow-epoch-change"],
+        sources=[_FakeSrc("s1")],
+        epochs={"s1": 2},
+        keysets={"s1": now},
+        replay=_replay_same)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "only_A=1" in out
+    assert "only_B=" not in out
+    assert out.count(_HINT) == 1
