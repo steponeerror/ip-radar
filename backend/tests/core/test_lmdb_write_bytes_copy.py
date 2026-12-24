@@ -6,9 +6,11 @@
   多少字节」。orjson 3.11.9 的输出对象背后挂着约 1 KB 的缓冲,输出越长挂得
   越多(读数与量法:docs 仓 reports/2026-12-24-batch-1978/design-1981.md
   §1.1);写库循环每族攒 BATCH_SIZE = 100_000 行才 flush,一批就是 107 MB
-  ——rir_org 全路径 K3′ 508.7 里写库段涨的 220 MB 主要是它。改前每行账面
-  1,216 / 1,208 / 2,266 B(主检出实测),改成序列化后拷一份等长 bytes 之后
-  应 < 600 B(原型量到 264 / 256 / 396)。
+  ——rir_org 全路径 K3′ 基线(改前)两个口径:508.7(事实包读数)、
+  503.8(设计稿第二次基线),写库段涨的 220 MB 主要是它。改前每行账面
+  1,224 / 1,224 / 2,282 B(本 PR 实跑红样),改成序列化后拷一份等长 bytes
+  之后实测 264 / 255 / 395 B(读账面在存批之前,纯载荷账面;初版探针
+  把自身批列表的 8 B/行也算了进去,量到 272 / 263 / 403),阈值 < 600 B。
 - 名册级:枚举注册名册里的全部源(再对 Source 具体子类做一次
   __subclasses__ 递归交叉核对,2026-12-24 review-1944 P0 的教训:动共用
   基座必须枚举全部走到改动点的子类),每个源拿「按它声明的 fields 合成的
@@ -34,7 +36,8 @@ ROWS = 20_000
 class _Probe:
     """假的写法适配器:第一次 put_batch 时读 tracemalloc 账面 ÷ 批行数。
     攒批发生在写库循环里、适配器拿到批之前,所以量到的就是「每攒一行留下
-    多少」,和适配器怎么写无关。"""
+    多少」,和适配器怎么写无关;读账面在把批存进 self.batches 之前,
+    探针自己的批列表拷贝不计入读数。"""
 
     def __init__(self):
         self.per_row = None
@@ -45,10 +48,10 @@ class _Probe:
 
     def put_batch(self, txn, batch, pidx_db, pay_db, next_id, *,
                   sorted_input=False, ip_version=4):
-        self.batches.append(list(batch))
         if self.per_row is None:
             cur, _peak = tracemalloc.get_traced_memory()
             self.per_row = cur / len(batch)
+        self.batches.append(list(batch))
         return next_id
 
     def sync(self, env):
@@ -81,12 +84,16 @@ def _rows(with_net, n=ROWS):
 
 @pytest.mark.parametrize("path", ["single", "dual", "dual_derivable"])
 def test_batch_payloads_do_not_pin_orjson_buffer(tmp_path, monkeypatch, path):
-    """攒一批时,tracemalloc 账上平均每行不超过 600 字节。
+    """攒一批时,tracemalloc 账上平均每行不超过 600 字节;同时逐行断言
+    攒进批列表的载荷字节与旧写法(orjson.dumps 原样)逐字节相同。
 
     三条路径把 _lmdb.py 里「结果会攒进批列表」的 5 处序列化调用全覆盖:
     single = rebuild_lmdb 单族循环(1 处);dual = rebuild_dual_family 一遍分流
     (rir_org 走的,1 处);dual_derivable = 同上带 derivable_fields(走
-    _strip_derivable,3 处)。"""
+    _strip_derivable,3 处)。字节断言:dual 断 payload == dumps(原样);
+    dual_derivable 断 full == dumps(原样)且 payload == dumps(剥掉
+    _net 置 None 后的 dict)——即 _strip_derivable 的三件产物都还是
+    「等价于原样的 bytes」。"""
     from ipdb._sources._lmdb import rebuild_dual_family, rebuild_lmdb
     import ipdb._sources._lmdb as _lmdb
 
@@ -109,6 +116,24 @@ def test_batch_payloads_do_not_pin_orjson_buffer(tmp_path, monkeypatch, path):
         tracemalloc.stop()
     assert probe.per_row is not None, f"[{path}] 没攒到批"
     assert probe.per_row < 600, f"[{path}] 每行 {probe.per_row:.0f} B"
+    expected = {}                    # 键 → (原样 ev, 剥 _net 置 None 后的 dict)
+    for cidr, evs in recs:
+        expected[_key_of(cidr)] = (
+            evs[0],
+            {k: (None if k == "_net" else v) for k, v in evs[0].items()},
+        )
+    for batch in probe.batches:
+        for k, _end, payload, _tail, full in batch:
+            ev, stripped = expected[k]
+            if path == "dual_derivable":
+                assert full == orjson.dumps([ev]), (
+                    f"[{path}] 未剥载荷字节与 orjson.dumps 原样不同")
+                assert payload == orjson.dumps([stripped]), (
+                    f"[{path}] 剥后载荷字节与 dumps(剥 _net 置 None)不同")
+            else:
+                assert full is None, f"[{path}] 不该有未剥载荷"
+                assert payload == orjson.dumps([ev]), (
+                    f"[{path}] 载荷字节与 orjson.dumps 原样不同")
 
 
 # ---------------------------------------------------------------------------
@@ -131,7 +156,7 @@ def _source_classes():
     return out
 
 
-def test_roster_covers_every_write_path_subclass():
+def test_roster_covers_every_source_subclass_is_registered():
     """每个具体 Source 子类都必须在注册名册里(防新源静默绕过名册)。"""
     from ipdb._registry import sources
     registered = {s.name for s in sources()}
@@ -146,8 +171,11 @@ def test_roster_covers_every_write_path_subclass():
 def test_every_registered_source_payload_bytes_identical_to_plain_dumps(tmp_path):
     """名册级逐源断言:每个注册源按其声明 fields 合成的样例行,经共用写库
     循环攒进批列表的载荷字节,与旧写法(orjson.dumps 原样)逐字节相同,
-    且类型是 bytes(rebuild_dual_family 一遍分流路径,即 rir_org 走的那处
-    调用点;单族循环与 _strip_derivable 三处由上面的参数化单元测试覆盖)。"""
+    且类型是 bytes。它证明的是「共用双族循环对任何源名都产出等于原样的
+    字节」:逐源循环喂的是同一份按源声明 fields 合成的样例行、走的是
+    rebuild_dual_family 一遍分流那处调用点,不是各源自己 rebuild() 的
+    实际写法(单族循环与 _strip_derivable 三处的字节证据由上面的参数化
+    单元测试盖)。"""
     from ipdb._registry import sources
     from ipdb._sources._lmdb import rebuild_dual_family
     import ipdb._sources._lmdb as _lmdb

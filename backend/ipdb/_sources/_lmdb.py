@@ -519,11 +519,14 @@ def _dumps_copied(obj: Any) -> bytes:
     orjson 3.11.9 返回的 bytes 背后挂着一块缓冲,对象活着它就占着:66 字节的
     载荷在堆里占 1,072 字节,输出越长挂得越多(量到的保留量约为 JSON 长度的
     8 倍)。写库循环每族攒 BATCH_SIZE = 10 万行才 flush,一批就是 107 MB——
-    rir_org 全路径 K3′ 508.7 里写库段涨的 220 MB 主要是它,所有字典化源都在
-    付。拷一份等长的:每行多 9 字节、多 0.13 微秒,库字节不变。原因没有查
-    到底(orjson 是编译扩展,仓里没有源码);升级 orjson 之后这条要重新量,
+    rir_org 全路径 K3′ 基线(改前)两个口径:508.7(事实包读数)、503.8
+    (设计稿第二次基线),写库段涨的 220 MB 主要是它,所有经写库循环的源
+    都在付。拷一份等长的:每行多 9 字节、多 0.13 微秒,库字节不变。原因没有
+    查到底(orjson 是编译扩展,仓里没有源码);升级 orjson 之后这条要重新量,
     钉子 = tests/core/test_lmdb_write_bytes_copy.py。读数与量法见 docs 仓
-    reports/2026-12-24-batch-1978/design-1981.md §1.1。"""
+    reports/2026-12-24-batch-1978/design-1981.md §1.1。适用范围:只给「结果
+    会攒进批列表」的调用点用;flush 路径只是拼接/打包已有序节字节,不产生
+    新的 orjson 输出,用不着它。"""
     return bytes(bytearray(orjson.dumps(obj)))
 
 
