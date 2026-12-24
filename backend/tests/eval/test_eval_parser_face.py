@@ -1,8 +1,8 @@
 # backend/tests/eval/test_eval_parser_face.py
 """#1673(design-1506 §5.2/§9 T5):采样面切 member_networks() 解析器面的
-证红用例。逐条证旧正则面抓错(parser_face=False)、解析器面绿
-(parser_face=True);T6(#1674)翻缺省属 PR-C,本文件只按面参数
-两态钉行为。行过滤 / 阈值过滤 / 地址写法 / 网段行 / URL 路径假象 /
+证红用例。逐条证旧正则面抓错(parser_face=False / 环境开关
+IP_RADAR_EVAL_PARSER_FACE=0)、解析器面绿(parser_face=True / 缺省,
+#1674 T6 已翻缺省,本文件含缺省态钉行为的用例)。行过滤 / 阈值过滤 / 地址写法 / 网段行 / URL 路径假象 /
 键集快照同源一致。假源自带 member_networks()(T2 已落的契约面)。"""
 import ipaddress
 import random
@@ -133,27 +133,36 @@ def test_keyset_snapshot_same_source_agrees_with_sampling(tmp_path):
     assert set(ks) == set(sampled) == {"1.2.3.4", "5.6.7.8", "9.9.9.9"}
 
 
-def test_keysets_default_face_unchanged(monkeypatch, tmp_path):
-    monkeypatch.delenv(PARSER_FACE_ENV, raising=False)  # 钉缺省关(门可能带 env=1)
-    """开关缺省关:keysets._source_ips 旧面行为逐字不变(月轮键集快照
-    零变化);url 行主机按旧正则口径仍进键集(与解析器面不同,是过渡期
-    已知的两套口径,T6 翻缺省后收敛;PR-C #1674 翻缺省时改钉回退开关)。"""
+def test_keysets_default_face_flipped(monkeypatch, tmp_path):
+    monkeypatch.delenv(PARSER_FACE_ENV, raising=False)  # 钉新缺省(门可能带 env)
+    """开关缺省已翻(#1674 T6):不带变量 = 解析器面,url 行主机不进
+    键集;显式 `0` / `false` = 旧面,url 主机按旧正则口径进键集;显式
+    `1` = 解析器面(与缺省同)。"""
     raw = tmp_path / "feed.txt"
     raw.write_text("1.2.3.4\nhttp://5.6.7.8/payload.bin\n001.2.3.4\n")
     src = _FakeNetSource("ksdef", raw, ["1.2.3.4/32"])
+    assert _source_ips(src) == _source_ips(src, parser_face=True)
+    assert set(_source_ips(src)) == {"1.2.3.4"}
+    monkeypatch.setenv(PARSER_FACE_ENV, "0")
     assert _source_ips(src) == _source_ips(src, parser_face=False)
-    assert set(_source_ips(src)) == {"1.2.3.4", "5.6.7.8"}   # 001.2.3.4 非法丢弃
-    assert "5.6.7.8" not in _source_ips(src, parser_face=True)
+    assert set(_source_ips(src)) == {"1.2.3.4", "5.6.7.8"}  # 001.2.3.4 非法丢弃
+    monkeypatch.setenv(PARSER_FACE_ENV, "false")
+    assert set(_source_ips(src)) == {"1.2.3.4", "5.6.7.8"}
+    monkeypatch.setenv(PARSER_FACE_ENV, "1")
+    assert set(_source_ips(src)) == {"1.2.3.4"}
 
 
 def test_parser_face_switch_resolution(monkeypatch, tmp_path):
-    """开关解析(#1673):显式参数 > 环境变量 > 缺省关(翻缺省属 T6
-    PR-C #1674;显式关值 0/false 也随翻缺省一并加)。"""
+    """开关解析(#1674 T6 翻缺省后):显式参数 > 环境变量 > 缺省
+    解析器面;环境变量 `0` / `false`(大小写、首尾空白不敏感)= 旧面;
+    `1` / `true` = 解析器面;其他值(如写错的 `off`)走缺省解析器面
+    ——与翻缺省前「写错的值也走缺省」镜像,不另加严格校验(design-1674
+    §3 步骤 1;月报写明本轮实际用的面)。"""
     raw = tmp_path / "feed.txt"
     raw.write_text("1.2.3.4\n9.9.9.9\n")
     src = _FakeNetSource("switch", raw, ["1.2.3.4/32"])
     monkeypatch.delenv(PARSER_FACE_ENV, raising=False)
-    assert parser_face_enabled() is False
+    assert parser_face_enabled() is True
     assert parser_face_enabled(False) is False
     assert parser_face_enabled(True) is True
     monkeypatch.setenv(PARSER_FACE_ENV, "1")
@@ -165,8 +174,13 @@ def test_parser_face_switch_resolution(monkeypatch, tmp_path):
     # 显式参数 False 压回旧面
     assert sample_source_ips(src, n=10, rng=random.Random(0),
                              parser_face=False) == ["1.2.3.4", "9.9.9.9"]
-    monkeypatch.delenv(PARSER_FACE_ENV, raising=False)
-    assert "9.9.9.9" in sample_source_ips(src, n=10, rng=random.Random(0))
+    for off_value in ("0", "false", " FALSE "):
+        monkeypatch.setenv(PARSER_FACE_ENV, off_value)
+        assert parser_face_enabled() is False, off_value
+        assert "9.9.9.9" in sample_source_ips(src, n=10, rng=random.Random(0))
+    monkeypatch.setenv(PARSER_FACE_ENV, "off")     # 写错的值走缺省(解析器面)
+    assert parser_face_enabled() is True
+    assert sample_source_ips(src, n=10, rng=random.Random(0)) == ["1.2.3.4"]
     monkeypatch.setenv(PARSER_FACE_ENV, "true")
     assert sample_source_ips(src, n=10, rng=random.Random(0)) == ["1.2.3.4"]
 
@@ -225,8 +239,10 @@ def test_member_probe_ips_family_filter():
 
 def test_sampling_compare_source_rows(tmp_path):
     """#1673 比对工具(compare_source):CSV 行路径源给实测行(family
-    csv-row,踩空数 = 正则面 − 解析器面);harvest 家族(T3 未合)标
-    待T3,不冒充实测。"""
+    csv-row,踩空数 = 正则面 − 解析器面)。#1921:T3/T4 已合入,
+    harvest 家族同走实测路(SOURCE 直系 + harvest 覆写 = 实测数);
+    量不了的行 SKIP 带原因(harvest 未覆写 = ASN join 源、自写
+    rebuild 未接线 / 产出为空),不留「待」字。"""
     import ipdb._eval.sampling_compare as sc
     from ipdb._sources._base import CsvSource
 
@@ -251,19 +267,100 @@ def test_sampling_compare_source_rows(tmp_path):
     assert row["regex"] == 2                       # 1.2.3.4 / 5.6.7.8
     assert row["parser"] == 2
     assert row["missing"] == 0
-    # harvest 家族假源(Source 直系,T3 未合)→ 待T3 行;member_networks
-    # 空生成器的非基类家族假源(review-1715 P2-e:自写 rebuild 家族)
-    # → 待T4 行。
-    from ipdb._source_base import Source as HarvestBase
+    # harvest 家族(#1921:T3 已合):Source 直系 + harvest 覆写给
+    # 网段 → 实测行;harvest 未覆写(audit-1674-flip §8.4 的 ASN join
+    # 源形状)→ SKIP 带原因,解析器独有列不给数。
+    from ipdb._source_base import Source as HarvestBase, Evidence
 
     class _HarvestShim(HarvestBase):
         name = "harvestish"
+        filename = "harvestish.txt"
+
+        def harvest(self):
+            yield "10.0.0.0/24", Evidence(classification_type="blacklist")
+
+    (tmp_path / "harvestish.txt").write_text("10.0.0.0/24\n")
     row3 = sc.compare_source(_HarvestShim(tmp_path))
-    assert row3["family"] == "harvest" and row3["status"] == "待T3"
-    assert row3["missing"] is None
+    assert row3["family"] == "harvest"
+    assert row3["parser"] == 1 and row3["missing"] == 0
+    assert row3["status"] == ""
+
+    class _AsnJoinShim(HarvestBase):
+        name = "asnjoinish"
+        filename = "asnjoinish.txt"
+
+    (tmp_path / "asnjoinish.txt").write_text("x")
+    row5 = sc.compare_source(_AsnJoinShim(tmp_path))
+    assert row5["family"] == "harvest"
+    assert row5["status"].startswith("SKIP(无 IP 成员面")
+    assert row5["missing"] is None
+
+    # 自写 rebuild 家族:member_networks 空产出 → SKIP 带原因
+    # (本假源覆写了 member_networks,记「已接线但产出为空」)。
     row4 = sc.compare_source(_FakeNetSource("rebuildish", d / "shim.csv", []))
-    assert row4["family"] == "rebuild" and row4["status"] == "待T4"
+    assert row4["family"] == "rebuild"
+    assert row4["status"] == "SKIP(已接线但产出为空,解析器面为空)"
     assert row4["missing"] is None
+
+    # 键源(#1921 实跑口径:harvest 产出键非网段)→ 键源原因。
+    # 判据 = ip_rows False(review-1932 P2-3:_base 声明键源必须伴随
+    # ip_rows=False;has_keys 不作判据)。
+    class _KeyShim(HarvestBase):
+        name = "keyish"
+        filename = "keyish.txt"
+        key_types = ("domain",)
+        has_keys = True
+        ip_rows = False
+
+        def harvest(self):
+            yield from ()      # 键源:harvest 产空(真源同款,malwarebazaar)
+
+    (tmp_path / "keyish.txt").write_text("evil.example\n")
+    row7 = sc.compare_source(_KeyShim(tmp_path))
+    assert row7["status"] == "SKIP(键源(harvest 产出键非 IP 网段),解析器面为空)"
+
+    # review-1932 P2-3 反例钉:has_keys=True 但 ip_rows 缺省(即有 IP
+    # 行的声明)产出为空 → 不得记键源,按 harvest 车道归因。
+    class _KeyShimNoIpRows(HarvestBase):
+        name = "keyishnorows"
+        filename = "keyishnorows.txt"
+        key_types = ("domain",)
+        has_keys = True   # ip_rows 缺省 = 声明有 IP 行(_base 只查
+                          # key_types 非空,不反向强制;review-1932 P2-3)
+
+        def harvest(self):
+            yield from ()
+
+    (tmp_path / "keyishnorows.txt").write_text("x")
+    row8 = sc.compare_source(_KeyShimNoIpRows(tmp_path))
+    assert row8["status"] == ("SKIP(harvest 车道过闸后无网段,"
+                              "解析器面为空)")
+
+    # review-1932 P2-4 钉:覆写了 harvest 仍抛 NotImplementedError
+    # → 不冒认「均未覆写」,退回通用文案。
+    class _AsnJoinOverrideShim(HarvestBase):
+        name = "asnjoinoverride"
+        filename = "asnjoinoverride.txt"
+
+        def harvest(self):
+            raise NotImplementedError("custom")
+
+    (tmp_path / "asnjoinoverride.txt").write_text("x")
+    row9 = sc.compare_source(_AsnJoinOverrideShim(tmp_path))
+    assert row9["status"] == "SKIP(member_networks 抛 NotImplementedError)"
+
+    # 未接线 SourceBase 缺省空生成器 → 「未接线 member_networks」。
+    from ipdb._sources._base import SourceBase
+
+    class _Unwired(SourceBase):
+        name = "unwiredish"
+        filename = "unwiredish.txt"
+
+    (d / "unwiredish.txt").write_text("1.2.3.4\n")
+    row6 = sc.compare_source(_Unwired(d))
+    assert row6["family"] == "rebuild"
+    assert row6["status"] == ("SKIP(自写 rebuild 未接线 member_networks,"
+                              "解析器面为空)")
 
 
 def test_env_parser_face_sample_matches(monkeypatch, tmp_path):

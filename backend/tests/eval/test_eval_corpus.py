@@ -372,7 +372,7 @@ def test_bz2_still_skipped_as_binary(tmp_path):
 
 
 def test_run_for_source_writes_sampling_stats_into_artifact(tmp_path, monkeypatch):
-    monkeypatch.setenv("IP_RADAR_EVAL_PARSER_FACE", "0")  # 旧正则面读法钉住(翻缺省属 PR-C,#1674)
+    monkeypatch.setenv("IP_RADAR_EVAL_PARSER_FACE", "0")  # 显式关(缺省自 #1674 起是解析器面)
     """#747:该源的样本工件(报告 JSON)带 sampling_stats 键(键恒在,
     未采样 null;有采样时两键恒在),人读 MD 有跳过才占一行。"""
     from test_eval_cli import _FakeRegistry, _FakeBenign, _CAND_IPS

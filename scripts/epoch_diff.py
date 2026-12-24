@@ -180,15 +180,25 @@ def _canonical_net(key: bytes) -> str:
     raise ValueError(f"unknown data key width {n}")
 
 
-def _restore_derivable(ev: dict, rest: bytes, key: bytes,
-                       derivable: tuple) -> dict:
+def _restore_derivable(ev, rest: bytes, key: bytes,
+                       derivable: tuple):
     """把「可推导字段尾部」(掩码 u16 第 i 位 = 第 i 个可推导字段带了原
     串,其后按置位顺序 [长度 u8 + 原串];设计稿 §3.3)还原进证据:置位
     用原串,没置位而证据里是 None 的填按键算的规范串。只做 ev[名] = 值
     的赋值,不删键、不重建 dict——键序才是原来的。rest 非空而 derivable
     为空 = 字段名未知(注册表没命中或没这属性),抛 ValueError,由
     main 打一行退 2——静默按无尾部解会解错,不行。掩码里超出
-    len(derivable) 的位、或尾部字节没读完 = 字节布局对不上,同样抛。"""
+    len(derivable) 的位、或尾部字节没读完 = 字节布局对不上,同样抛。
+    ev 为「恰一个 dict 的 list」(A 家族存盘形状,与产品写侧
+    _strip_derivable 对偶,#1866 PR-3 I-P3)= 还原里面那个 dict,外层
+    形状不变;其余非 dict 形 = 原样返回(没有 named 字段可填)。"""
+    if isinstance(ev, list):
+        if len(ev) == 1 and isinstance(ev[0], dict):
+            ev[0] = _restore_derivable(ev[0], rest, key, derivable)
+        elif rest and derivable:
+            raise ValueError(
+                "row has derivable tail but evidence is not a single object")
+        return ev
     if not rest:
         if derivable:
             for name in derivable:
@@ -695,11 +705,15 @@ def _compare_strkeys_sidecars(dir_a: str, dir_b: str) -> dict:
         else:
             ja = json.loads(pa.read_text(encoding="utf-8"))
             jb = json.loads(pb.read_text(encoding="utf-8"))
+            # 旧纪元(本票 b 之前)keys_meta 没有 value_format:缺 = 格式 1。
+            def _kv(j, k):
+                return j.get(k, 1 if k == "value_format" else 0)
+
             disp = [k for k in ("value_format", "templates")
-                    if ja.get(k) != jb.get(k)]
+                    if _kv(ja, k) != _kv(jb, k)]
             if disp:
-                da_disp = {k: ja[k] for k in disp}
-                db_disp = {k: jb[k] for k in disp}
+                da_disp = {k: ja.get(k) for k in disp}
+                db_disp = {k: jb.get(k) for k in disp}
                 details.append(
                     f"{suffix}: 展示字段不同(不判): {disp} A={da_disp} B={db_disp}")
             for k in ("built_at", "raw_sig", "value_format", "templates"):

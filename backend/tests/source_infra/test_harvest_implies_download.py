@@ -63,11 +63,6 @@ EXEMPT: dict[str, str] = {
         "可覆写 validate_content(本源覆写形状校验,拒空白体/HTML 错误页/"
         "无记录形行),没有自己的暂存-确认 download()"
     ),
-    "phishing_database": (
-        "明文一行一网址表;走基类默认 download(),内容守卫走 #1164 的"
-        "可覆写 validate_content(本源覆写形状校验,拒空白体/HTML 错误"
-        "页/无 http(s) 网址行),没有自己的暂存-确认 download()(#1452)"
-    ),
     "metowolf_iplist": (
         "明文网段行表;走基类默认 download(),内容守卫走 #1164 的可覆写"
         " validate_content(本源覆写形状校验,拒空白体/HTML 错误页/"
@@ -133,6 +128,12 @@ EXEMPT: dict[str, str] = {
         "#1164 的可覆写 validate_content(本源覆写活性探针:首条非空行过 "
         "normalize_domain),#1281 收口,没有自己的暂存-确认 download()"
     ),
+    "dnsbunker_cti": (
+        "纯文本行表(一行一个域名,前面带 ``#`` 头注释);走基类默认 "
+        "download(),内容守卫走 #1164 的可覆写 validate_content(本源覆写 "
+        "活性探针:首条非空、非头注释行过 normalize_domain),#1807 接入,"
+        "没有自己的暂存-确认 download()"
+    ),
     "certsi_hashes": (
         "纯文本行表(一行一个 sha256);走基类默认 download(),内容守卫走 "
         "#1164 的可覆写 validate_content(本源覆写形状探针:首条非空行恰 "
@@ -180,6 +181,12 @@ EXEMPT: dict[str, str] = {
         "守卫走 #1164 的可覆写 validate_content(本源覆写形状探针:# "
         "codelake Research 头注 + 一条四列、indicator 过 normalize_domain "
         "的数据行),#1281 收口,没有自己的暂存-确认 download()"
+    ),
+    "sapics_origin_asn": (
+        "四列 CSV(range 起止,asn,org);走基类默认 download(),内容守卫"
+        "走 #1164 的可覆写 validate_content(本源覆写形状校验:合形行数"
+        "下限 = 2026-12-22 快照 577,277 行的一半,range 同族可解析 + asn"
+        "数字 + start≤end),#1803 接入,没有自己的暂存-确认 download()"
     ),
     "codelake_hashes": (
         "纯文本行表(一行一个 sha256,# 头注);走基类默认 download(),"

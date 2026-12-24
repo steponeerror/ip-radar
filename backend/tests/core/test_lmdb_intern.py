@@ -3,6 +3,13 @@ import traceback
 
 import orjson
 import pytest
+
+
+from tests._declared_helpers import declared_cls
+
+# #1798 T2 批 1:原类文件已删;类属性面钉在声明编译类上,
+# 取法收进 tests/_declared_helpers.declared_cls(P2-6 单点同律)。
+GreensnowSource = declared_cls("greensnow")
 lmdb = pytest.importorskip("lmdb")
 
 def test_rebuild_interns_duplicate_payloads(tmp_path):
@@ -32,7 +39,7 @@ def test_rebuild_inline_no_intern_dbs_and_count_exact(tmp_path):
     主库值第二元素是内联证据(dict,非 int ref);.count 与主库键数精确
     相等(无描述符键,entries 不再减 1)。"""
     from ipdb._sources._lmdb import (rebuild_lmdb, lookup, ip_to_int,
-                                     count_path)
+                                     count_path, read_row)
     recs = [(f"10.{i}.0.0/24", [{"u": i}]) for i in range(1, 20)]
     envs = []
     n = rebuild_lmdb(recs, tmp_path / "i.lmdb", lambda e, d: envs.append(e),
@@ -46,7 +53,9 @@ def test_rebuild_inline_no_intern_dbs_and_count_exact(tmp_path):
     assert env.stat()["entries"] == len(recs)   # 无描述符键:entries 即键数
     with env.begin() as txn:
         for k, v in txn.cursor():
-            end, ev = orjson.loads(v)
+            # #1866 PR-3 起产物是二进制行:经 read_row 读(双格式兼容),
+            # 不再直接 orjson.loads 行值字节
+            end, ev = read_row(txn, k, v)
             assert isinstance(ev, list) and isinstance(ev[0], dict)
             assert isinstance(end, int)
     assert int(count_path(tmp_path / "i.lmdb").read_text()) == len(recs)
@@ -73,8 +82,9 @@ def test_rebuild_inline_v6_wide_endpoint_roundtrip(tmp_path):
         cur = txn.cursor()
         assert cur.first()
         raw = cur.value()
-    assert _end_int(raw) == want_end          # 回扫快路径(字符串端点剥离引号)
-    assert decode_value(raw) == (want_end, [ev])
+    assert _end_int(raw) == want_end          # 回扫快路径(JSON 行剥离字符串端点引号;二进制行定宽大端直切)
+    # #1866 PR-3:产物是二进制内联行,interned=False 解码(读侧双格式兼容)
+    assert decode_value(raw, interned=False) == (want_end, [ev])
     assert lookup(env, ip_to_int6("2001:db8::5"), disjoint=True,
                   ip_version=6) == [ev]
     env.close()
@@ -110,10 +120,19 @@ def test_rebuild_zero_guard_cleans_staging_and_cmp(tmp_path):
     with pytest.raises(RuntimeError, match="zero records"):
         rebuild_lmdb([], base, lambda e, d: envs.append(e))
     boot_cmp = tmp_path / "z.lmdb.1.new.999.cmp"
-    boot_cmp.mkdir()       # 启动残留 .cmp:cleanup_stale 后缀匹配兜底
+    boot_cmp.mkdir()       # 启动残留 .cmp:属主暂存不在 → cleanup_stale 清
+    inflight = tmp_path / "z.lmdb.1.new.777"
+    inflight.mkdir()       # 在途重写:属主暂存还在
+    inflight_cmp = tmp_path / "z.lmdb.1.new.777.cmp"
+    inflight_cmp.mkdir()   # 它的 .cmp:cleanup_stale 不碰(#1866 评审 P2-6)
     cleanup_stale(base)
     assert not boot_cmp.exists()
-    leftovers = [p.name for p in tmp_path.iterdir() if ".new." in p.name or ".cmp" in p.name]
+    assert inflight_cmp.exists()      # 属主本轮快照里还在 → 保留
+    assert not inflight.exists()      # 属主暂存本身仍按旧语义清(.new.<pid>)
+    cleanup_stale(base)
+    assert not inflight_cmp.exists()  # 下一轮属主已不在 → 按 crash 残留清
+    leftovers = [p.name for p in tmp_path.iterdir()
+                 if ".new." in p.name or ".cmp" in p.name]
     assert leftovers == []
 
 def test_rebuild_empty_env_compact_writes_ptr(tmp_path):
@@ -161,8 +180,10 @@ def test_compact_fallback_rename_failure_chains_both_exceptions(tmp_path):
     格式化 traceback 里两个异常文本都必须可见(raise … from 显式成链;
     原写法只有隐式 __context__,且日志层面原始异常被整个吞掉——2026-11-29
     线上第一次重建 FileNotFoundError 根因因此不可考)。复现事故形状:
-    第一次 os.rename(cmp_dir, target) 抛(compact 段),回退
-    os.rename(staging, target) 前 staging 已被 rmtree → FileNotFoundError。
+    注入两次 rename 都抛——第一次 os.rename(cmp_dir, target) 抛(重写
+    段),回退 os.rename(staging, target) 也注入抛 → FileNotFoundError
+    (r2 评审 P2-2:收尾删暂存已挪到改名成功之后,回退改名失败不再
+    依赖「暂存先被删」,原「staging 已被 rmtree」的说法过时)。
     注:显式链断言(__cause__ is not None)是本用例对 M5 变异的真正刀口
     ——隐式 __context__ 在旧写法下也会让两段文本出现在 traceback 里。"""
     import os as _os
@@ -226,8 +247,10 @@ def test_compact_fallback_success_logs_compact_error(tmp_path, caplog):
 # ── #478 返工必须改 5:drop_staging 定点暂存清扫 ──
 
 def test_drop_staging_narrow_deletes_only_temp_dirs(tmp_path, monkeypatch):
-    """_lmdb.drop_staging 只删 .new.<pid> 暂存与 .cmp 临时目录(与
-    cleanup_stale 前半段同判定),永不动纪元目录、ptr、sidecar;返回
+    """_lmdb.drop_staging 只删 .new.<pid> 暂存与 .cmp 临时目录(只
+    .new.<pid> 一段与 cleanup_stale 同判定,.cmp 这里无条件删、与
+    cleanup_stale 的「属主暂存在则留」有意不同),永不动纪元目录、
+    ptr、sidecar;返回
     真删掉的目录数;IP_RADAR_POOL_CHILD 下不做(同 cleanup_stale:pool
     worker 看到的暂存可能是主进程在途重建)。"""
     import os
@@ -264,7 +287,6 @@ def test_drop_staging_narrow_deletes_only_temp_dirs(tmp_path, monkeypatch):
 def test_source_base_drop_staging_spans_both_families(tmp_path):
     """SourceBase.drop_staging 两族 base 各清一遍(v4 + v6),返回总数;
     车道经此公开方法清暂存,不得摸 source 私有名(返工裁决)。"""
-    from ipdb._sources.greensnow import GreensnowSource
     src = GreensnowSource(tmp_path)
     s4 = tmp_path / "greensnow.txt.lmdb.9.new.111"
     s6 = tmp_path / "greensnow.txt.v6.lmdb.4.new.222"

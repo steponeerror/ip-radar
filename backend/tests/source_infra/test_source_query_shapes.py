@@ -5,8 +5,13 @@ from ipdb._source_base import Source
 from ipdb._sources.firehol import FireholBlocklistSource
 from ipdb._sources.ip2proxy import IP2ProxySource
 from ipdb._sources.threatfox import ThreatFoxSource
-from ipdb._sources.emerging_threats import EmergingThreatsSource
 
+
+from tests._declared_helpers import declared_cls
+
+# #1798 T2 批 1:原类文件已删;类属性面钉在声明编译类上,
+# 取法收进 tests/_declared_helpers.declared_cls(P2-6 单点同律)。
+EmergingThreatsSource = declared_cls("emerging_threats")
 
 EVIDENCE_SOURCES = [
     FireholBlocklistSource,

@@ -43,6 +43,9 @@ SOURCES = [                                            # (模块, 类, raw 文�
     # 2026-12-02 撤源 ziyadnz(#759):本腿 import 必 ModuleNotFoundError——
     # 一次性历史闸仅留档,不再运行(见文件头注)。
     ("ipdb._sources.ziyadnz", "ZiyadnzSource", "ziyadnz.csv"),
+    # 2026-12-23 #1798 T2 批 1:cps_collected_iocs 迁 sources.d/
+    # cps_collected_iocs.yaml(声明编译类,不再有源类文件)——同上,本腿
+    # import 必 ModuleNotFoundError,一次性历史闸仅留档,不再运行。
     ("ipdb._sources.cps_collected_iocs", "CpsCollectedIocsSource",
      "cps_collected_iocs.txt"),
 ]

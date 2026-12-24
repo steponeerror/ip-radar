@@ -108,7 +108,7 @@ def _write_reference(rows, path):
 def test_sorted_write_matches_reference(tmp_path, seed):
     rows = _rows_for(seed)
     buckets = tmp_path / "buckets"
-    n_rows, sum_bytes = _strkeys._spill_buckets(iter(rows), buckets)
+    n_rows, sum_bytes, _stats = _strkeys._spill_buckets(iter(rows), buckets)
     assert n_rows == len(rows)
     d_env = lmdb.open(str(tmp_path / "d"), map_size=1 << 28, subdir=True,
                       writemap=False, sync=False, metasync=False, max_dbs=1)
@@ -199,6 +199,15 @@ def test_buckets_cleaned_and_truncated_record(tmp_path):
     with pytest.raises(RuntimeError, match="truncated bucket record"):
         _strkeys._read_bucket(next(buckets.iterdir()))
     shutil.rmtree(buckets)
+
+    # _read_bucket_table(#1865 第③步第二个提交)同样的截断记录文案。
+    buckets2 = tmp_path / "bt3"
+    _strkeys._spill_buckets(iter(_rows_for(7)), buckets2)
+    v2 = max(buckets2.iterdir(), key=lambda p: p.stat().st_size)
+    v2.write_bytes(v2.read_bytes()[:-5])
+    with pytest.raises(RuntimeError, match="truncated bucket record"):
+        _strkeys._read_bucket_table(v2)
+    shutil.rmtree(buckets2)
 
     # ValueError(非法键)路径:暂存目录整个不存在。
     (tmp_path / "bad").mkdir()

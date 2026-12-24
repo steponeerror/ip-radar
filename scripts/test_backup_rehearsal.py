@@ -218,6 +218,41 @@ def test_old_format_keys_still_sampled(tmp_path: Path):
 # ── strkeys 族(#981 B2)──
 
 
+def _make_strkeys_family_fmt2(data_dir: Path, name: str, epoch: int,
+                              entries: int, count: int | None) -> Path:
+    """格式 2 键库夹具(ADR 0031 的 T1866-b 张)。行值 = 模板号 + 规范键
+    (库键仍是 37 字节的摘要形状),templates 命名子库带一条模板
+    (主库多一条模板子库登记键)。"""
+    base = data_dir / name
+    env_dir = data_dir / f"{name}.{epoch}"
+    env = lmdb.open(str(env_dir), map_size=1 << 20, subdir=True, max_dbs=2)
+    with env.begin(write=True) as txn:
+        for i in range(entries):
+            k = hashlib.sha256(f"k{i}".encode()).digest() + b"\x00" + \
+                struct.pack(">I", 0)
+            txn.put(k, b"\x01\x00\x00\x00\x00k0")
+    tpl_db = env.open_db(b"templates", create=True)
+    with env.begin(write=True, db=tpl_db) as txn:
+        txn.put(struct.pack(">I", 0), b'{"e":{}}')
+    env.close()
+    (data_dir / f"{name}.ptr").write_text(f"{epoch}\n")
+    if count is not None:
+        (data_dir / f"{name}.count").write_text(f"{count}\n")
+    return base
+
+
+def test_strkeys_fmt2_templates_registration_excluded(tmp_path: Path):
+    """T1866-b:格式 2 键库的 templates 登记键不进 .count 对账——夹具
+    entries=2=env 主库 37 字节键数(主库另有 b"templates" 登记键),对账
+    必须平;NON_ROW_KEYS 排除名单漏掉 b"templates" 时本条红(变异证据)。"""
+    assert b"templates" in br.NON_ROW_KEYS
+    _make_strkeys_family_fmt2(tmp_path, "urlhaus.csv.strkeys.lmdb",
+                              epoch=3, entries=2, count=2)
+    opened, fails = br.check_envs(tmp_path)
+    assert fails == []
+    assert opened[0]["entries"] == 2
+
+
 def test_strkeys_family_count_mismatch_named_failure(tmp_path: Path):
     """strkeys 族 entries ≠ .count:对账照常生效、具名失败(变异面:
     families 漏标 strkeys 或对账跳过 strkeys 族,本条红)。"""

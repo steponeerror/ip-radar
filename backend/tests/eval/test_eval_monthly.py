@@ -982,14 +982,27 @@ def test_catalog_excluded_counts_keyset_error_sources():
 
 
 def test_face_note_no_doc_sentinel():
-    """缺对照件 → 哨兵不静默(同 same_start 节律);本轮面如实写
-    (缺省关 = 旧面),翻缺省未做也写明。"""
+    """缺对照件 → 哨兵不静默(同 same_start 节律);本轮面如实写。
+    面名随环境开关,断言只钉「如实写明本轮面」不钉具体值;哨兵句必在。"""
     lines = render_face_note(None)
     md = "\n".join(lines)
     assert lines[0].startswith("## 采样面口径")
     # 面名随环境开关(带 IP_RADAR_EVAL_PARSER_FACE=1 跑目录门时 = 解析
     # 器面),断言只钉「如实写明本轮面」不钉具体值;哨兵句必在。
     assert "本轮采样面" in md and "无双面对照件" in md
+
+
+def test_face_note_names_face_and_rollback_switch(monkeypatch):
+    """#1674 T6 翻缺省:不带开关 = 解析器面,文案点名解析器面与回滚
+    开关,不再有「翻缺省待所有者裁」;显式 `0` = 旧面。"""
+    monkeypatch.delenv("IP_RADAR_EVAL_PARSER_FACE", raising=False)
+    md = "\n".join(render_face_note(None))
+    assert "本轮采样面: 解析器面" in md
+    assert "IP_RADAR_EVAL_PARSER_FACE=0" in md
+    assert "翻缺省待" not in md
+    monkeypatch.setenv("IP_RADAR_EVAL_PARSER_FACE", "0")
+    md2 = "\n".join(render_face_note(None))
+    assert "本轮采样面: 旧面" in md2
 
 
 def test_face_note_with_doc_schema_and_criteria():

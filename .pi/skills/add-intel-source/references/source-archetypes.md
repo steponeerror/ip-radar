@@ -31,8 +31,12 @@ ls backend/ipdb/_sources/                        # 全部真实范例
 
 **判据：** 每行一个 IP 或 CIDR（可有 `#` 注释 / `CIDR ; note` 尾注），
 无每行元数据。多数封禁列表即此。
-**范例文件：** 通读 `binarydefense.py`（20 行，最小完整源）；带 auth 头
-`download()` 覆写 + JSON 空数据守卫看 `abuseipdb.py`。
+**范例文件：** 零覆写的名单看声明文件 `backend/ipdb/sources.d/binarydefense.yaml`;要改解析(剥前缀 + 单 IP 校验,声明写不了)看 `myip_ms.py`(65 行);带 auth 头
+`download()` 覆写 + JSON 空数据守卫看 `abuseipdb.py`。声明文件路线的名单源自带下载期守卫
+(#1925):取出的词必须全部是 IP 或网段,否则整份不落盘;Python 路线照旧自己在
+`download` 里做这道校验。哪些存量源留代码、为什么,
+见名册 `backend/ipdb/sources.d/README.md` 的「存量源留代码名册」一节(逐源证据在文档仓
+docs/reports/2026-12-20-batch-1200/design-1798-batch3.md)。
 **覆写面（按需）：** `grep "def " backend/ipdb/_sources/_base.py` 查看
 `parse_raw`（正则提取行）/ `get_insert_data`（非标准存储形状，罕见）/
 `download`（auth/解压/内容校验——200-OK 空载荷必须当失败，否则下次
@@ -45,10 +49,9 @@ rebuild 静默清空该源）。
 **判据：** 固定列形状 + 每行少量元数据（时间戳/计数/标签），无行级
 控制流。你只实现 `parse_row(row) -> dict | None`，读文件/IP 归一/
 按 CIDR 累积 + 全证据去重（convention 3）全由基类 `rebuild()` 做。
-**范例文件：** 通读 `ipsum.py`（37 行，最小 CsvSource + reporter_count
-+ 阈值过滤行）；富行路由（city/asn → canonical、anonymity → extra）
-看 `proxyscrape.py`。行内 per-row 分类（threat 列）目前无 CsvSource
-范例，活范例是 harvest 系的 `threatfox.py` / `urlhaus.py`。
+**范例文件：** 阈值过滤行(min 门槛)的范例是声明文件 `backend/ipdb/sources.d/ipsum.yaml`;手写 CsvSource 的最小范例是 `sw_scanners.py`;富行路由（city/asn → canonical、anonymity → extra）
+看 `proxyscrape.py` 同文。行内 per-row 分类（threat 列）目前无 CsvSource
+范例,活范例是 harvest 系的 `threatfox.py` / `urlhaus.py`。
 **返回 dict 的合法键：** `_ip`（缺省取 `row[0]`）、`_cidr`、
 `classification_type`、`verdict`、核心元数据（`malware_name`/
 `first_seen`/`confidence`）、任何 canonical 槽（现场读
@@ -67,7 +70,7 @@ comment 的两行是两条独立证据，都必须存活（convention 3）。
 |---|---|
 | 行过滤（按值/阈值丢弃） | `ip2proxy.py`（SES/WEB 丢弃） |
 | 条件字段路由 | `reportedip.py`（per-code 分组） |
-| 1→多：一行 → 多 CIDR | `iptoasn.py`、`ip2proxy.py` |
+| 1→多：一行 → 多 CIDR | `sapics_origin_asn.py`、`ip2proxy.py` |
 | 嵌套归档（ZIP/gzip） | `threatfox.py`、`stopforumspam.py` |
 | REST 状态机（游标/分页） | `otx.py` |
 | 多文件加载（一个源多文件） | `cn_isp.py` |
@@ -76,7 +79,7 @@ comment 的两行是两条独立证据，都必须存活（convention 3）。
 
 无任何命中 → 留在 IpListSource / CsvSource。
 **实现面：** 覆写 `download()` + `harvest()`（yield `(cidr_str, Evidence)`），
-继承其余。**写之前通读 `iptoasn.py` 全文**——canonical 最小模板。
+继承其余。**写之前通读 `sapics_origin_asn.py` 全文**——canonical 最小模板(iptoasn 已随 #1845 撤源)。
 **继承表（不要重实现）：** `grep "def " backend/ipdb/_source_base.py`
 逐个看：`load()` 纯 mmap、`rebuild()` 唯一写路径（分组/流式 +
 `rebuild_lmdb` + `on_commit=self._set_reader4`——一对值由必填回调一次交出，

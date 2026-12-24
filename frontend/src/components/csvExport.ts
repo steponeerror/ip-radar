@@ -258,6 +258,16 @@ export const CSV_ATTRIBUTION: CsvAttribution = {
     url: "https://threatcluster.io",
     licenseKey: "sources.detail.attributionLicenseThreatcluster",
   },
+  // #1805:GPL-3.0(#1651 许可证据:repos API license.spdx_id 逐字 + 仓根
+  // LICENSE 全文);详情页许可串走专属 GPL-3.0 文案键(licenseKey 机制,
+  // #1823 评审 P1-1:缺省回落会错显示「CC BY 4.0」);导出署名行在链接后
+  // 补一格 GPL 提示(所有者 2026-12-23 裁,Q12:导出带 GPL-3.0 的提示格;
+  // 写法同 BY-NC 提示格 csvAttributionLine 判定)
+  unit42_timely_iocs: {
+    name: "Palo Alto Networks Unit 42",
+    url: "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel",
+    licenseKey: "sources.detail.attributionLicenseGpl3",
+  },
 };
 
 // 这一行的证据 detail 命中了署名表里的哪些源(键,表序)。表格模式
@@ -284,6 +294,9 @@ export function csvAttributionLine(src: string, columns: number, attribution: Cs
   const entry = attribution[src];
   const cells = [`Source: ${entry.name}`, entry.url];
   if (entry.licenseKey === "sources.detail.attributionLicenseByNc") cells.push("CC BY-NC 4.0 (non-commercial)");
+  // #1805(Q12 所有者裁 2026-12-23):GPL-3.0 源的导出署名行补 copyleft 提示格,
+  // 下游拿到的不再是裸地址;措辞与详情层 en 文案同源(attributionLicenseGpl3)。
+  if (entry.licenseKey === "sources.detail.attributionLicenseGpl3") cells.push("GPL-3.0 (redistribution must include the license text and attribution)");
   return [
     ...cells,
     ...Array<string>(Math.max(0, columns - cells.length)).fill(""),

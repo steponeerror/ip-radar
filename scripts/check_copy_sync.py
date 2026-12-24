@@ -78,8 +78,8 @@ EN_CRON_FAIL_ALERT = ("deduplicates by round id — appends one `round_failed` l
 # #1626 容器日志读法的手册句(中英各一;ROSTER 两条与 #1578 cron-fail 同型)。
 # #1864 物化内存预算句(中英手册各一;README 双语各有转述,#1578 同型双人组
 # + README keyphrase 镜像)。句子改了连 literal 与两条 README 镜像一起改。
-ZH_MEM_BUDGET = ("每个源物化时有内存预算 **500 MB**(由离线物化脚本 `scripts/materialize_source.sh` 执行;峰值超线的离线构建不生效,本来就超过 500 MB 的老源在超线清单里各有自己的上限、超自己的上限才拒")
-EN_MEM_BUDGET = ("materialization memory budget of **500 MB** applied by the offline materialization script (`scripts/materialize_source.sh`; offline builds over the line are rejected; the few long-standing sources already over 500 MB each carry a higher limit in the over-line list — rejected only past their own limit")
+ZH_MEM_BUDGET = ("每个源物化时有内存预算 **500 MB**(由离线物化脚本 `scripts/materialize_source.sh` 执行;峰值超线的离线构建不生效,少数源在限额表里各有自己的上限、超自己的上限才拒")
+EN_MEM_BUDGET = ("materialization memory budget of **500 MB** applied by the offline materialization script (`scripts/materialize_source.sh`; offline builds over the line are rejected; a few sources each carry a higher limit of their own in the limit table — rejected only past their own limit")
 # 与 README 逐字一致(#1868 P2-7:keyphrase 只查规范句前 8 字,查不到这
 # 个常量,它必须自己跟 README 同步)。
 ZH_MEM_BUDGET_README = ("每个源物化时有内存预算 500 MB，峰值超 500 MB 的离线构建不生效；少数老源本来就超过 500 MB，它们各有一条更高的上限，只超自己的上限才拒")
@@ -102,6 +102,12 @@ EN_SGITF_ROW = ("license text not obtained, owner ruled direct admission with no
 # #1808 回修:署名段不再带裁决句 → 段落钉条改指源表行同串(见各登记条 why)。
 ZH_SGITF_ATTR = ZH_SGITF_ROW
 EN_SGITF_ATTR = EN_SGITF_ROW
+
+# #1859 票 D:手册「暂不支持」句(review-1901 发现中英两句不一致——英文句
+# 里有「Keyed sources」,键行词汇落地后这句必须去掉,两边都改成同样四项)。
+ZH_MANUAL_NOT_SUPPORTED = ("**暂不支持。**带密钥的源、读本机文件的源、条目数比上次掉一半就拒绝生效、文件夹自动监听。")
+EN_MANUAL_NOT_SUPPORTED = ("**Not yet supported.** Sources that need an API key, sources read from local files, "
+                           "rejecting a source whose entry count dropped by half since last time, directory auto-watching.")
 
 # #1626 热修:容器日志时间戳读法的手册句(中英各一;json-file 无时间戳
 # log-opt,生产被 `unknown log opt 'timestamps'` 拒后改写为 docker logs
@@ -200,6 +206,22 @@ ROSTER: list[dict[str, Any]] = [
         "why": "#1651 r2:sgitf 源表行许可口径(en 落点;与 zh 条一起改)",
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": EN_SGITF_ROW, "text": EN_SGITF_ROW},
+        "mirrors": [],
+    },
+    # #1859 票 D:手册「暂不支持」句中英各一(review-1901:英文句多
+    # 「Keyed sources」一项,词汇落地后两边改齐)。
+    {
+        "id": "manual-not-supported-zh",
+        "why": "#1859:手册「暂不支持」句(zh 落点;与 en 条一起改,review-1901 P2 记的不一致已在票 D 改齐)",
+        "canonical": {"path": "doc/MANUAL.zh-CN.md",
+                      "literal": ZH_MANUAL_NOT_SUPPORTED, "text": ZH_MANUAL_NOT_SUPPORTED},
+        "mirrors": [],
+    },
+    {
+        "id": "manual-not-supported-en",
+        "why": "#1859:手册「Not yet supported」句(en 落点;与 zh 条一起改,去掉 Keyed sources 换成 API key 口径)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_MANUAL_NOT_SUPPORTED, "text": EN_MANUAL_NOT_SUPPORTED},
         "mirrors": [],
     },
     # #1626 容器日志加时间戳 + 健康轮降噪的手册句(中英各一,同 #1578 双人组)。
@@ -1042,6 +1064,20 @@ ROSTER: list[dict[str, Any]] = [
              "text": "CC BY-NC 4.0 (non-commercial)",
              "fix": "ExportCsv.test.ts 的 BY-NC 提示格断言须引用现文案"},
         ]},
+    # CSV 导出署名行的 GPL-3.0 提示格(#1805 Q12,所有者裁 2026-12-23):
+    # csvExport.ts 生成、ExportCsv.test.ts 钉死,改一处漏多处 → 登记防漂
+    # (写法与上一组 BY-NC 提示格同;措辞与详情层 en 文案 attributionLicenseGpl3 同源)。
+    {
+        "id": "csv-attribution-gpl-notice",
+        "why": "#1805 Q12:GPL-3.0 源导出署名行带 copyleft 提示,生成与测试断言两处各一份",
+        "canonical": {"path": "frontend/src/components/csvExport.ts",
+                      "literal": "GPL-3.0 (redistribution must include the license text and attribution)",
+                      "text": "GPL-3.0 (redistribution must include the license text and attribution)"},
+        "mirrors": [
+            {"path": "frontend/src/components/ExportCsv.test.ts", "policy": "literal",
+             "text": "GPL-3.0 (redistribution must include the license text and attribution)",
+             "fix": "ExportCsv.test.ts 的 GPL 提示格断言须引用现文案"},
+        ]},
     # 带「域名 / URL / 哈希行的源」名单句(#1450 评审 P1-1):MANUAL 双语「带域名 / URL / 哈希行的
     # 源」句——中文漏改(仍五个、英文已六个)两道门都没抓到。双语各一组:
     # literal 策略的镜像点名短语必须仍是规范现文案子串,跨语种两串不同文
@@ -1051,8 +1087,8 @@ ROSTER: list[dict[str, Any]] = [
         "id": "keyed-roster-sentence-zh",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 zh 漏改(五/六不一致)登记防漂",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十八家都没有",
-                      "text": "threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十八家都没有"},
+                      "literal": "threatdefence、threatcluster、artex_ioc_feed 与 unit42_timely_iocs 自己也有 IP 行,其余十九家都没有",
+                      "text": "threatdefence、threatcluster、artex_ioc_feed 与 unit42_timely_iocs 自己也有 IP 行,其余十九家都没有"},
         "mirrors": [],
     },
     # 证据索引句(#1576 评审 P2-1):MANUAL 双语「带证据索引的源」句
@@ -1062,24 +1098,24 @@ ROSTER: list[dict[str, Any]] = [
         "id": "evidence-index-sentence-zh",
         "why": "#1576 评审 P2-1:「带证据索引的源」句登记防漂(en 曾 16/17 不一致)",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
-                      "literal": "二十一个带证据索引的源",
-                      "text": "二十一个带证据索引的源"},
+                      "literal": "二十三个带证据索引的源",
+                      "text": "二十三个带证据索引的源"},
         "mirrors": [],
     },
     {
         "id": "evidence-index-sentence-en",
         "why": "#1576 评审 P2-1:「带证据索引的源」句 en 落点登记防漂",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "The twenty-one sources with an evidence index",
-                      "text": "The twenty-one sources with an evidence index"},
+                      "literal": "The twenty-three sources with an evidence index",
+                      "text": "The twenty-three sources with an evidence index"},
         "mirrors": [],
     },
     {
         "id": "keyed-roster-sentence-en",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 en 落点登记防漂(同 zh 组一起改)",
         "canonical": {"path": "doc/MANUAL.md",
-                      "literal": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other eighteen carry none",
-                      "text": "threatdefence, threatcluster and artex_ioc_feed also carry IP rows, the other eighteen carry none"},
+                      "literal": "threatdefence, threatcluster, artex_ioc_feed and unit42_timely_iocs also carry IP rows, the other nineteen carry none",
+                      "text": "threatdefence, threatcluster, artex_ioc_feed and unit42_timely_iocs also carry IP rows, the other nineteen carry none"},
         "mirrors": [],
     },
     # URL 证据记法句(#1456 评审 P2-5):MANUAL 双语「URL 证据的记法」句

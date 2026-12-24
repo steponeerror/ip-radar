@@ -507,6 +507,29 @@ export function implementSummaryShape(s) {
   return { ok: true, summary: s };
 }
 
+// 交付路径契约(#1910):期望路径按题型派生单一源——python 型交付
+// backend/ipdb/_sources/<stem>.py;declared 型交付 backend/ipdb/sources.d/<stem>.yaml
+// (技能缺省路线,ADR-0030 决策一)。G_IMPLEMENT、buildUserMsg 期望路径行、
+// DECLARED_APPENDIX 三处同调它,禁第二份路径字面量。
+export function deliverablePaths(stem, deliverable) {
+  if (deliverable === "declared")
+    return { test_file: `backend/tests/sources/test_${stem}.py`, source_file: `backend/ipdb/sources.d/${stem}.yaml` };
+  if (deliverable === "python")
+    return { test_file: `backend/tests/sources/test_${stem}.py`, source_file: `backend/ipdb/_sources/${stem}.py` };
+  throw new Error(`未知 deliverable:${deliverable}(须 python|declared)——fail-closed,禁静默回退`);
+}
+
+// 声明型题追加段(#1910;跟在用户消息期望路径行之后)。红理由与自检
+// 顺序不同:声明写错会让 import ipdb 整体失败,先 --validate 全 OK 再跑别的。
+const DECLARED_APPENDIX = [
+  "本题的交付物是声明文件。",
+  "- 写 backend/ipdb/sources.d/<stem>.yaml。字段词汇和带注释的例子在 backend/ipdb/sources.d/README.md;同目录其它 YAML 是先例。",
+  "- 不要新建 backend/ipdb/_sources/<stem>.py。",
+  "- 先写 backend/tests/sources/test_<stem>.py 并亲眼看红:注册表里还没有这个源,按名取类会抛 StopIteration。",
+  "- 声明写错会让 import ipdb 整体失败,所有测试都收集不了。写完先在 backend/ 下跑:python -m ipdb._declarations --validate,每一行都是 OK 再跑别的。",
+  "- sample.input 用题目给的原始行;sample.expect 必须是这个源真实产出的记录。",
+].join("\n");
+
 // GATE 命令集:真实面=定案 8 三连(逐源测试+source_infra+同起点审计;解释器由调用方
 // 传入=主检出 venv 绝对路径);faux 面=fixtures/add/gate.json 罐装清单(命令真执行,
 // 只是最小沙箱树跑不了全仓三连——机制面等价:执行+记录+门红绿)。
@@ -577,6 +600,7 @@ function buildCtx(input, checkpoint) {
     budgetKnobs: input.knobs,
     sandboxRoot: input.sandboxRoot,
     python: input.python,
+    deliverable: input.deliverable ?? "python", // #1910:题型交付形态(declared = sources.d YAML)
     ledgerFile: env.LEDGER_FILE ?? process.env.LEDGER_FILE ?? path.join(opsRoot, "ledger.md"),
     modelCalls: checkpoint.modelCalls,
     usage: { ...checkpoint.usage },
@@ -698,8 +722,9 @@ export const ADD_GATES = {
     const r = implementSummaryShape(a.summary);
     if (!r.ok) return gateFail(`实现摘要:${r.reason}`, inputs, "model_face");
     if (a.summary.name !== a.stem) return gateFail(`stem 漂移:${a.summary.name}≠${a.stem}(文件名契约钉死)`, inputs, "model_face");
-    // 评审修批(#332 评审 P2):路径逐字钉死 stem 契约——任意在场路径即过会让偏航拖到 GATE 才暴露
-    const canonical = { test_file: `backend/tests/sources/test_${a.stem}.py`, source_file: `backend/ipdb/_sources/${a.stem}.py` };
+    // 评审修批(#332 评审 P2):路径逐字钉死 stem 契约——任意在场路径即过会让偏航拖到 GATE 才暴露。
+    // #1910:canonical 改由 deliverablePaths 派生(declared 型交付 sources.d YAML)。
+    const canonical = deliverablePaths(a.stem, ctx.deliverable ?? "python");
     for (const key of ["test_file", "source_file"]) {
       const rel = a.summary[key];
       if (rel !== canonical[key]) return gateFail(`路径契约:${key}=${rel}≠${canonical[key]}(stem 逐字)`, inputs, "model_face");
@@ -1150,7 +1175,9 @@ function buildUserMsg(phase, ctx, checkpoint) {
     return `${prompt}\n\n---\n\n候选卡(已 APPROVE,只读):\n${JSON.stringify(checkpoint.card ?? { source: ctx.source }, null, 2)}\n\n终答契约:单条 JSON(交接单七键;不得夹其他文本)。`;
   const dossier = checkpoint.dossier ?? {};
   const stem = slugify(dossier.name ?? "");
-  return `${prompt}\n\n---\n\n交接单:\n${JSON.stringify(dossier, null, 2)}\n\n源文件名 stem(钉死):${stem}\n期望路径:backend/tests/sources/test_${stem}.py 与 backend/ipdb/_sources/${stem}.py\n沙箱根:${ctx.sandboxRoot}\n沙箱 backend 目录:${path.join(ctx.sandboxRoot, "backend")}\npytest 解释器(绝对路径):${ctx.python}\n\n终答契约:单条 JSON {name,test_file,source_file,red_observed,green_observed,notes}(路径相对沙箱根;不得夹其他文本)。`;
+  const paths = deliverablePaths(stem, ctx.deliverable ?? "python");
+  const declaredPart = (ctx.deliverable === "declared") ? `\n\n${DECLARED_APPENDIX}` : "";
+  return `${prompt}\n\n---\n\n交接单:\n${JSON.stringify(dossier, null, 2)}\n\n源文件名 stem(钉死):${stem}\n期望路径:${paths.test_file} 与 ${paths.source_file}\n沙箱根:${ctx.sandboxRoot}\n沙箱 backend 目录:${path.join(ctx.sandboxRoot, "backend")}\npytest 解释器(绝对路径):${ctx.python}\n${declaredPart}\n\n终答契约:单条 JSON {name,test_file,source_file,red_observed,green_observed,notes}(路径相对沙箱根;不得夹其他文本)。`;
 }
 
 function consumeModelText(phase, text) {

@@ -42,18 +42,17 @@ class IPinfoLiteSource(SourceBase):
     # 本源覆写 rebuild,infra_noise_filter 开关不生效(#567);只产网段的
     # 地理类源用不上,显式声明是 #531 契约(基类默认已翻 True)
     infra_noise_filter = False
-    # #667:字典化在类属性上关(底座 SourceBase.intern_payloads,rebuild 传
-    # 属性不再写死),本源是首例(#658)。本源载荷带原始网段 _net(_records
-    # 里逐行带上),330 万行全唯一(dedup_table.py payloads/键 ≈ 1.000;
-    # dedup_table.py 真身在文档仓 docs/reports/2026-11-29-lookup-parallel/658/dev/ 下),
-    # 字典化零收益,却要每批把 pidx 随机序反查树整棵弄脏——本地写盘
-    # 11,337MB(产物 10 倍)、服务器(2GB 内存 + 机械盘)100 万行后每秒
-    # <350 行、v6 腿建不完;关掉后写盘 2,259MB、双腿 77.1s(vs 96.6s)。
-    # 数字出处(文档仓,不入主仓;数字记在工单 #667):docs/reports/2026-11-29-lookup-parallel/658/设计草案-658.md
-    # §1(原型旧 CSV;产物尺寸实测见同目录 work-log-impl1.md G3:镜像 4.1M
-    # 行上内联产物反而小 v4 −14.6% / v6 −25.0%)。读侧双形态兼容,其它源
-    # 不受影响(底座缺省仍 True = 字典化)。
-    intern_payloads = False
+    # 字典化在类属性上开(底座缺省 True;#667 曾关、#1866 PR-3 I-P3 翻
+    # 回):剥掉 _net 后只有 3–7% 的载荷不同(设计稿 §3.3:v4 剩 104,608
+    # 种 / v6 剩 53,333 种),字典化重新划算;batched 写法保留,收尾按键序
+    # 重写消掉 pidx 空页(ADR 0031 决策三)。#667 当年关字典化的前提
+    # (载荷带原始网段 _net 行行唯一)由 derivable_fields=('_net',) 剥
+    # 字段消掉(#1866,ADR 0031 决策二)。
+    intern_payloads = True
+    # 可推导字段:#667 说的「载荷带原始网段 _net」就是它 —— 写库剥成
+    # None、原串(≠ 规范串时)进行值尾部,读侧按键算回;字段名放类属性
+    # 的理由见底座 SourceBase.derivable_fields 注释(_base.py)。
+    derivable_fields = ("_net",)
     # #658 PR3b:本源是写法开关第二个开者(BatchedWriteMode:不用
     # writemap、有序输入走 put(append=True)、不压实)。依据:①两族输入
     # 100% 有序(事实包 fact-pack-impl3.md §2:v4 1,315,550 行、v6
@@ -62,9 +61,8 @@ class IPinfoLiteSource(SourceBase):
     # 建完、RSS 峰值 anon 170MB + file 13MB(现行写法本机峰值 844MB)、
     # 产物不比压实后大、接口看护最慢 78ms(README-pr3b-proto.md);
     # ③追加回退逐行安全,回退次数落日志 append_fallback=N。开法规则
-    # (#704 起五源已翻缺省):缺省 legacy;内联源可翻 batched(无需
-    # 名单);字典化源须进 _BATCHED_DICTIONARY_ALLOWLIST,守卫
-    # backend/tests/source_infra/test_batched_write_mode_guard.py。
+    # (#1866 起):字典化源也可直接翻 batched(收尾按键序重写,pidx
+    # 空页不再留在文件里;#704 时代的字典化白名单已退役)。
     rebuild_write_mode = "batched"
     records_sorted = True
     # eval 元数据(S21/S33):默认 B/False 随源底座继承(原手抄同款值)。
@@ -183,9 +181,9 @@ class IPinfoLiteSource(SourceBase):
             yield str(net)
 
     def rebuild(self, progress=None) -> int:
-        """字典化在类属性 intern_payloads 上关(本源 = False),
-        commit_dual_family 读这个属性(#658 PR3a 起 rebuild 不转传);
-        理由与数字见类属性 intern_payloads 的注释(#658/#667)。
+        """字典化在类属性 intern_payloads 上开(#1866 PR-3 I-P3 翻回,
+        #667 曾关;剥 _net 后字典化重新划算,ADR 0031 决策二/三);
+        commit_dual_family 读这个属性(#658 PR3a 起 rebuild 不转传)。
 
         #1672:读循环收进 _member_rows()(经 member_networks 同一底);
         本方法只剩流式提交包装。"""

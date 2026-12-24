@@ -21,6 +21,8 @@
 # env 面逐键白名单(#364 裁定;「逐键白名单,不笼统同环境」判例):
 #   设:DOCS_ROOT/OPS_AUTH/OPS_EVAL_PY/OPS_DATA_DIR/PI_CODING_AGENT_DIR/LANG
 #       /OPS_V2_DB_LOCK_WAIT_S(#579 cron 侧等锁上限 900s;手动面不设=当场拒)
+#       /OPS_HEALTH_SITE_URL(#1892 API key 探针站点;cron 侧写死缺省演示域名,
+#       docker exec 不转发宿主 env,宿主侧设不了此键,#1897 回修 P2-3 措辞订正)
 #       (+agent-config 在场的 OPS_MODEL_HEALTH/OPS_MODEL_DISCOVER);
 #   unset:IP_RADAR_ADMIN_PASSWORD/IP_RADAR_API_JWT_SECRET(管理密钥,C4 判例);
 #   继承不摘:GH_TOKEN/IP_RADAR_ALERT_URLS(出口契约员)+PATH/HOME 等运行必需面。
@@ -158,6 +160,7 @@ docker exec "$CONTAINER" sh -c '
   # 桥 _round_env 同源两键:OPS_EVAL_PY/OPS_DATA_DIR 是 shared.mjs 模块加载期
   # 常量,缺省指开发机路径(venv/本地 data),容器内不物化必死 PROBE
   export OPS_EVAL_PY="$(command -v python3)" OPS_DATA_DIR=/app/data
+  export OPS_HEALTH_SITE_URL="${OPS_HEALTH_SITE_URL:-https://ipradar.huxiao0207.dpdns.org}"  # #1892:API key 探针站点(cron 侧写死缺省;docker exec 不转发宿主 env,宿主侧设不了——要换站点改本行;测试面不设即探针关)
   export PI_CODING_AGENT_DIR="$OPS"      # 桥同键:pi-web-access 读 web-search.json(jina 路由)
   export LANG=C.UTF-8                    # C4 判例:bash 面 locale 确定性(CJK %q)
   # 管理密钥摘除(C4 判例:docker exec 继承容器全量 env,管理密钥不带进模型进程)。

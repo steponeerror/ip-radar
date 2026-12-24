@@ -5,11 +5,11 @@
 描述性切分 S9/F5)。哲学 3「宁少算」: 段必须终止于最新快照, 缺席/断月
 即断连, 不插值补月; 缺证据 ≠ 清白更 ≠ 连续。
 
-键集枚举(#1673 起):缺省旧面 = 全文正则(原第二份读法逐字上收到
-corpus._fulltext_source_ips,本模块删拷贝);开关开(参数或
-PARSER_FACE_ENV,corpus.parser_face_enabled)时改调
-member_networks()(corpus.member_probe_ips,每网段一个探测地址、去重、
-排序)—— 与切了新面的 sample_source_ips 同源一致(design §9 键集
+键集枚举(#1673 起;#1674 翻缺省):缺省解析器面 = member_networks()
+探测地址(corpus.member_probe_ips,每网段一个、去重、排序);开关关
+(IP_RADAR_EVAL_PARSER_FACE=0 或参数 parser_face=False)回旧面全文正则
+(corpus._fulltext_source_ips,原第二份读法逐字上收到 corpus,本模块删
+拷贝)—— 与切了同面的 sample_source_ips 同源一致(design §9 键集
 守卫用例)。member_probe_ips 缺省只取 v4 探测地址(review-1715
 P2-c:与旧面同口径,T6 对照同口径比较)。
 """
@@ -98,8 +98,8 @@ def export_source_keysets(sources, out_dir: Path, run_id: str,
     逐源 <source>.txt.gz(mtime=0 确定性 gzip: 同键集字节可复现, 冻结工件
     同款要求)+ meta.json: run_id/日期/corpus_version_fingerprint
     (S22 长记忆冻结时点绑语料版本, 缺省记 null)/逐源 count。
-    parser_face(#1674 T6 PR-B):透传 _source_ips,缺省仍跟环境开关
-    (缺省关 = 旧面,生产零变化;翻缺省属 PR-C)。缺件契约(design §2②
+    parser_face(#1674 T6 PR-B):透传 _source_ips,缺省跟环境开关:不带 =
+解析器面(#1674 翻缺省);IP_RADAR_EVAL_PARSER_FACE=0 = 旧面。缺件契约(design §2②
     月轮口径):键集取不到的源记 0 键、错名写进 meta.json 的
     keyset_errors(非空才加键,不炸轮、不补数;P2-7 口径统一:meta.json
     与月报 assembly_stats 同为「非空才加键」)。
@@ -125,6 +125,9 @@ def export_source_keysets(sources, out_dir: Path, run_id: str,
         "run_id": run_id,
         "date": datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d"),
         "corpus_version_fingerprint": corpus_fingerprint,
+        # 快照自证采样面(review-1916 P2-8):回滚小节按目录区分两面,
+        # meta 里带上 face 后单份快照自己说明是哪个面。
+        "face": "parser" if parser_face_enabled(parser_face) else "regex",
         "counts": counts,
     }
     if keyset_errors:

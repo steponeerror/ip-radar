@@ -8,9 +8,12 @@
 - 指控口径:任一 classification detail 的 verdict ∈ _types._ACCUSING
   (单一真源,经 accusation.is_accusation 判定,#529 裁决:缺 verdict
   键不算指控——旧口径兑底 malicious);排他 = 池内无任何指控 detail;
-- 采样 random.Random(seed).shuffle(uniq)[:300],同 seed 逐字节可复现;
+- 采样:全量优先(doc/SOURCE-ADMISSION.md §1.7 独占率量法,2026-12-23
+  所有者裁,#1886):候选键数 ≤ 2401 即全量逐点查池;超过才稳定 seed
+  抽 2401(95% 置信误差 ≤ ±2 点的最坏情况样本数),同 seed 逐字节可复现;
 - 单个 lookup 失败即抛,不 except-continue(2026-10-10 假零判例)。
 """
+import math
 import random
 from collections import Counter
 from pathlib import Path
@@ -18,7 +21,16 @@ from pathlib import Path
 from .corpus import _IP_RE
 from .accusation import is_accusation
 
-SAMPLE_N = 300
+# §1.7:比例正态近似,95% 置信误差 ≤ ±2 点,最坏情况(比例 50%)
+# 需 n = 1.96²/0.02² = 2401;候选键数不到这个数本身就等于全量。
+# 2401 是缺省抽样帽,不是上限:实测全量冷读约 3.5–4.3 ms/点(#1886
+# 工作日志 2026-12-23),几万键在分钟内,所以 §1.7 第 1 条「能算全量的
+# 算全量」对更大的候选由 CLI --sample-n 0 逃生(全量逐点,#1905 评审
+# P1-1);不许更高的问题不存在,只是缺省值。
+SAMPLE_N = 2401
+# method 口径字面量(#1905 评审 P2-5:三个文件共用,不散裸串)
+METHOD_FULL = "full"
+METHOD_SAMPLED = "sampled"
 DEFAULT_SEED = 20261018             # 两起翻案探针同 seed,历史数字可逐位复算
 CONTROL_N = 20
 CONTROL_MIN_HITS = 18
@@ -42,6 +54,34 @@ def sample_keys(uniq: list[str], seed: int, n: int = SAMPLE_N) -> list[str]:
     out = list(uniq)
     random.Random(seed).shuffle(out)
     return out[:n]
+
+
+def pick_sample(uniq: list[str], seed: int,
+                n: int = SAMPLE_N) -> tuple[list[str], str]:
+    """§1.7 全量优先:键数 ≤ n 全量返回(mode "full",无抽样误差);
+    超过才稳定 seed 抽 n(mode "sampled")。返回 (键列表, 口径)。
+    keyed_evidence 的 IP 腿共用本函数,保证两处口径一致。"""
+    if len(uniq) <= n:
+        return list(uniq), METHOD_FULL
+    return sample_keys(uniq, seed, n), METHOD_SAMPLED
+
+
+def rate_margin_95(rate: float, n: int) -> float:
+    """抽样口径的 95% 置信半宽,正态近似 = 1.96·√(p(1−p)/n),下限取
+    1.96·√(0.25/n):p 靠近 0/1 时 Wald 项塌成 0,不设下限会把
+    「抽中 0 个独占」印成 ±0.0%、看起来像零误差(#1905 评审 P2-3)。
+    全量口径误差为 0,不调本函数。"""
+    if not n:
+        return 0.0
+    return max(1.96 * math.sqrt(rate * (1 - rate) / n),
+               1.96 * math.sqrt(0.25 / n))
+
+
+def margin_for(method: str, rate: float, n: int) -> float:
+    """§1.7 口径半宽的单一出口:full 无抽样误差 = 0.0;sampled 走
+    rate_margin_95。exclusive.run 与 keyed_evidence 共用,不各写一遍
+    三元(#1905 评审 P2-5)。"""
+    return 0.0 if method == METHOD_FULL else rate_margin_95(rate, n)
 
 
 def flagged_sources(ip: str, lookup) -> set[str]:
@@ -71,8 +111,10 @@ def control_file_ips(path, n: int = CONTROL_N) -> list[str]:
 
 def run(feed_path, lookup, *, control_path, seed: int = DEFAULT_SEED,
         sample_n: int = SAMPLE_N) -> dict:
-    """对照闸 → 候选采样 → 逐点查池。人读/--json 共用此返回形状;
-    对照失败 → ControlAbort;feed 提取零键 → 炸(空分母不冒充 0)。"""
+    """对照闸 → 全量优先(≤sample_n 全量,超过抽 sample_n;sample_n=0
+    = 全量逐点,--sample-n 0 旗标逃生,P1-1)→ 逐点查池。
+    人读/--json 共用此返回形状;对照失败 → ControlAbort;feed 提取零键
+    → 炸(空分母不冒充 0)。"""
     ctrl = control_file_ips(control_path)
     hits = sum(1 for ip in ctrl if flagged_sources(ip, lookup))
     if hits < CONTROL_MIN_HITS:
@@ -82,7 +124,8 @@ def run(feed_path, lookup, *, control_path, seed: int = DEFAULT_SEED,
     uniq = extract_feed_keys(Path(feed_path).read_text(errors="ignore"))
     if not uniq:
         raise ValueError(f"feed 提取零个候选键: {feed_path}")
-    sample = sample_keys(uniq, seed, sample_n)
+    n = len(uniq) if sample_n == 0 else sample_n
+    sample, method = pick_sample(uniq, seed, n)
     exclusive: list[str] = []
     cover: Counter = Counter()
     for ip in sample:
@@ -91,14 +134,19 @@ def run(feed_path, lookup, *, control_path, seed: int = DEFAULT_SEED,
             cover.update(srcs)
         else:
             exclusive.append(ip)
+    rate = len(exclusive) / len(sample)
     return {
         "feed": str(feed_path),
         "seed": seed,
         "feed_unique_keys": len(uniq),
+        "method": method,
         "sampled": len(sample),
         "exclusive": len(exclusive),
         "covered": len(sample) - len(exclusive),
-        "exclusive_rate": len(exclusive) / len(sample),
+        "exclusive_rate": rate,
+        # 抽样口径的 95% 置信半宽(全量 = 0.0,无抽样误差;§1.7 PR 要写
+        # 「均值 ± 误差」即用本字段)
+        "exclusive_rate_margin": margin_for(method, rate, len(sample)),
         "coverage_sources": dict(cover.most_common()),
         "exclusive_sample": exclusive[:SAMPLE_SHOW],
         "control": {"file": str(control_path), "n": len(ctrl),

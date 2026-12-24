@@ -287,3 +287,103 @@ test("scoreRuns 分级聚合:逐 run meanFrac + 总 meanFrac + 逐题 frac 均�
   assert.ok(md.includes("| q1 | 2/2 | 1.0000 |"));
   fs.rmSync(fx.tmp, { recursive: true, force: true });
 });
+
+// ── #1910 声明型钥匙:key="declared" 时钥匙由后端按基线表渲染(渲染面
+// 是 repo 侧 python -c,stub 解释器以 -c 分支罐装应答;渲染失败抛错,
+// 不给静默零分——分母坏了须人裁)。兜底分母 = 渲染文本里 def test_ 个数。
+
+// 罐装钥匙文本(含 4 个 def test_;渲染分支 exit 1 面用它证明「不吞成 0 分」)
+const CANNED_DECLARED_KEY = [
+  '"""#1910 声明型打分钥匙(fixture 罐装;勿手改)。"""',
+  "def test_alpha_attr():",
+  "    assert True",
+  "",
+  "def test_beta_attr():",
+  "    assert True",
+  "",
+  "def test_sample_parses():",
+  "    assert True",
+  "",
+  "def test_delivered_as_declaration():",
+  "    assert True",
+  "",
+].join("\n");
+
+// declared 面 stub:python -c 调用(渲染钥匙)按 $2 有无 DECL_KEY_FAIL
+// 环境变量分绿/红;pytest 调用面照 test_q1/test_q2 文件名应答。
+function makeDeclaredFixture({ renderOk = true } = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "add-score-decl-"));
+  const repo = path.join(tmp, "repo");
+  fs.mkdirSync(path.join(repo, "backend", "tests", "sources"), { recursive: true });
+  fs.mkdirSync(path.join(tmp, "run1", "q1", "sandbox", "backend"), { recursive: true });
+  const stub = path.join(tmp, "py-stub.sh");
+  fs.writeFileSync(stub, [
+    "#!/bin/sh",
+    'case "$*" in',
+    "  *-c*)",
+    `    if [ -n "$DECL_KEY_FAIL" ]; then echo "render boom" >&2; exit 1; fi`,
+    `    echo '${CANNED_DECLARED_KEY.replaceAll("'", "'\\''")}'`,
+    "    exit 0;;",
+    "  *test_q1.py*) echo '1 failed, 3 passed in 0.02s'; exit 1;;",
+    "  *) echo 'unknown' >&2; exit 2;;",
+    "esac",
+  ].join("\n"));
+  fs.chmodSync(stub, 0o755);
+  const universePath = path.join(tmp, "universe.jsonl");
+  fs.writeFileSync(universePath, [
+    JSON.stringify({ kind: "ipradar-add-universe", frozen: true }),
+    JSON.stringify({ split: "evolve", name: "q1", key: "declared", url: "https://q1.example/f", category: "threat", archetype: "Source", _why: "禁词引用:fixture" }),
+  ].join("\n") + "\n");
+  return { tmp, repo, stub, universePath, runDir: path.join(tmp, "run1") };
+}
+
+test("scoreQuestion 声明型:key=declared → 渲染钥匙装回沙箱,分数照 pytest 摘要算", () => {
+  const fx = makeDeclaredFixture();
+  const sandbox = path.join(fx.runDir, "q1", "sandbox");
+  const r = scoreQuestion({ name: "q1", sandbox, repo: fx.repo, python: fx.stub, timeoutMs: 30000, key: "declared" });
+  // 渲染文本已装回沙箱原位(打分器对沙箱的唯一写入)
+  const written = fs.readFileSync(path.join(sandbox, "backend", "tests", "sources", "test_q1.py"), "utf8");
+  assert.ok(written.includes("def test_sample_parses"), "沙箱钥匙须为渲染文本");
+  assert.equal(r.key, "declared");
+  assert.equal(r.pass, 0);
+  assert.equal(r.frac, 3 / 4);
+  assert.equal(r.passed_fns, 3);
+  assert.equal(r.total_fns, 4);
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+test("scoreQuestion 声明型:渲染失败 → 抛错(不给静默零分)", () => {
+  const fx = makeDeclaredFixture();
+  const env = { ...process.env, DECL_KEY_FAIL: "1" };
+  assert.throws(
+    () => scoreQuestion({ name: "q1", sandbox: path.join(fx.runDir, "q1", "sandbox"), repo: fx.repo, python: fx.stub, timeoutMs: 30000, key: "declared", env }),
+    /渲染/,
+  );
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+test("scoreRuns:宇宙行无 key 字段 → 照 test 型(老冻结件零改动可用)", () => {
+  const fx = makeFixture();
+  fs.rmSync(path.join(fx.runDir, "q2"), { recursive: true, force: true });
+  const res = scoreRuns(common(fx, { only: ["q1"] }));
+  assert.equal(res.runs[0].questions[0].key, "test");
+  assert.equal(res.runs[0].questions[0].pass, 1);
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+test("scoreQuestion 声明型:兜底分母 = 渲染文本里 def test_ 个数(collection 中断面)", () => {
+  const fx = makeDeclaredFixture();
+  const sandbox = path.join(fx.runDir, "q1", "sandbox");
+  // pytest 调用面改中断(exit 2,摘要不可解析)→ 分子 0,分母走渲染文本计数
+  const stub = fx.stub;
+  fs.writeFileSync(stub, fs.readFileSync(stub, "utf8").replace(
+    "  *test_q1.py*) echo '1 failed, 3 passed in 0.02s'; exit 1;;",
+    "  *test_q1.py*) echo '!!! Interrupted: 1 error during collection !!!'; exit 2;;"));
+  fs.chmodSync(stub, 0o755);
+  const r = scoreQuestion({ name: "q1", sandbox, repo: fx.repo, python: fx.stub, timeoutMs: 30000, key: "declared" });
+  assert.equal(r.pass, 0);
+  assert.equal(r.frac, 0);
+  assert.equal(r.passed_fns, 0);
+  assert.equal(r.total_fns, CANNED_DECLARED_KEY.split("def test_").length - 1);
+  fs.rmSync(fx.tmp, { recursive: true, force: true });
+});

@@ -20,6 +20,7 @@ SCRIPT = REPO / "scripts" / "materialize_source.sh"
 _STUB_PY = r'''#!/usr/bin/env bash
 printf '%s\n' "$@" >> "$T2_PY_LOG"
 case "$*" in
+  *--keyed-overlap*) exit "${T2_OVERLAP_RC:-0}";;  # 键级重合探针(#1859 票 C)
   *--segment\ sentinel*) echo "T2-SENTINEL-MARKER 20/20 sentinel report"; exit "${T2_SENTINEL_RC:-0}";;
   *mem_budget_mb*) echo 500; exit 0;;  # 预算预读(-c)恒 500
 esac
@@ -119,7 +120,7 @@ def test_driver_emits_key_metadata_via_keys_base():
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }
-    for prefix in ("filename=", "has_keys=", "keys_ptr=", "keys_count="):
+    for prefix in ("filename=", "has_keys=", "keys_ptr=", "keys_count=", "ip_rows="):
         assert any(p.startswith(prefix) for p in printed), \
             f"driver must print {prefix!r} metadata line"
 
@@ -164,6 +165,7 @@ def _keyed_driver_out(tmp_path):
         "rebuild returned: 12\n"
         "filename=cand.jsonl\n"
         "has_keys=true\n"
+        "ip_rows=true\n"
         f"keys_ptr={ptr}\n"
         f"keys_count={count}\n"
     )
@@ -400,6 +402,161 @@ def test_materialize_real_gauge_default_interval_fast_command_passes(tmp_path):
     r = _run_script(env)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "[mem_ticket]" in r.stdout   # 两段真量具的摘要行进了脚本 stdout
+
+
+# ── #1859 票 C:键级重合(只报数)排进声明流程 ──
+
+
+def _overlap_invocations(log):
+    """从桩调用日志取 1b 探针的实参序列:桩逐行记 $@,-m 起头为一条调用,
+    下一条调用以 -m / -c / mem_ticket.py 路径起头。"""
+    calls, cur = [], None
+    for line in log.read_text().splitlines():
+        if cur is None and line == "-m":
+            cur = [line]
+        elif cur is not None:
+            if line in ("-m", "-c") or line.endswith("mem_ticket.py"):
+                calls.append(cur)
+                cur = [line] if line == "-m" else None
+            else:
+                cur.append(line)
+    if cur is not None:
+        calls.append(cur)
+    return [c for c in calls if "--keyed-overlap" in c]
+
+
+def test_materialize_keyed_overlap_arg_order(tmp_path):
+    """T-#1914:探针实参顺序必须是 --keyed-overlap <文件> --self-source <源名>。
+    --keyed-overlap 自己要紧跟 FEED_FILE(cli_config.py 的 argparse 定义);
+    旧顺序 --keyed-overlap --self-source <源名> <文件> 真跑必报
+    "error: argument --keyed-overlap: expected one argument"(#1859 C.2
+    演练断在 1b/3 的实证),桩测试只盖「调了这条命令」盖不住顺序,故对
+    整条命令行逐词断言把错误顺序当红例钉住。两处 echo 提示行(dry-run
+    提示与 1b 回显;实跑行不在其列)是给人照抄的命令,对脚本源码按整段
+    子串钉,并要求命中数恰为 2(review-1915 P1:只比两个旗标先后对旧顺序
+    同样成立,盖不住「文件夹在两个旗标之间」)。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0, r.stderr
+    invocations = _overlap_invocations(log)
+    assert len(invocations) == 1, log.read_text()
+    probe = invocations[0]
+    assert probe[:3] == ["-m", "ipdb._eval", "--keyed-overlap"]
+    feed = str(tmp_path / "data" / "cand.jsonl")
+    assert probe[3] == feed
+    assert probe[4:6] == ["--self-source", "cand"]
+    # 两处 echo 提示行(dry-run 提示、1b 回显)与实跑同序:整段子串钉,命中数恰为 2;
+    # 只看 echo 起头的行,注释里引用的旧顺序不算(review-1915 P1)。
+    text = SCRIPT.read_text(encoding="utf-8")
+    needle = "--keyed-overlap $DATA_DIR/$FNAME --self-source $SOURCE"
+    hits = [
+        line
+        for line in text.splitlines()
+        if line.lstrip().startswith("echo")
+        and "--keyed-overlap" in line
+        and "--self-source" in line
+    ]
+    assert len(hits) == 2, hits
+    for line in hits:
+        assert needle in line, line
+
+
+def test_materialize_keyed_runs_keyed_overlap_probe(tmp_path):
+    """T-C1:has_keys=true 且指针校验过 → 1b 步真跑 --keyed-overlap。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0, r.stderr
+    assert "1b/3" in r.stdout
+    assert "--keyed-overlap" in log.read_text()
+
+
+def test_materialize_non_keyed_skips_keyed_overlap_probe(tmp_path):
+    """T-C2:has_keys=false → 不跑键级重合探针。"""
+    out = (
+        "source: cand category=threat raw=x\n"
+        "rebuild returned: 7\n"
+        "filename=plain\n"
+        "has_keys=false\n"
+        "keys_ptr=" + str(tmp_path / "data" / "plain.strkeys.lmdb.ptr") + "\n"
+        "keys_count=" + str(tmp_path / "data" / "plain.strkeys.lmdb.count") + "\n"
+    )
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0, r.stderr
+    assert "--keyed-overlap" not in log.read_text()
+
+
+def test_materialize_overlap_probe_fail_stops_before_sentinel_with_rollback(
+        tmp_path):
+    """T-C3:探针退出码不是 0 = 没出数,fail-closed:跳过哨兵、按真实时序
+    FAIL 行 → 回滚指引 → 中止 → 按探针 rc 退出(回滚指引与中止同在
+    stdout,先后序用 stdout 内 index 比,#1057 同款)。"""
+    out, ptr, count = _keyed_driver_out(tmp_path)
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    count.write_text("42")
+    env, log = _setup_stub(tmp_path, out)
+    env["T2_OVERLAP_RC"] = "2"
+    r = _run_script(env)
+    assert r.returncode == 2
+    assert "--sentinel" not in log.read_text()   # 探针没出数就不进哨兵
+    blob = r.stdout + r.stderr
+    assert "键级重合没出数" in r.stderr
+    assert "rc=2 = 对照闸没过(含源池证据索引缺失)或候选文件认不出键 / 读不到" in blob
+    assert "rm -rf" in blob                       # 回滚指引仍在退出前给出
+    assert r.stdout.index("rm -rf") < r.stdout.index("中止")
+
+
+def test_materialize_keyed_missing_ptr_skips_overlap_probe(tmp_path):
+    """T-C4:证据索引指针缺失 → 1b 不跑(与哨兵同条件)。"""
+    out, _ptr, _count = _keyed_driver_out(tmp_path)
+    env, log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 1
+    assert "--keyed-overlap" not in log.read_text()
+
+
+def test_materialize_dry_run_mentions_overlap_step_and_runs_nothing(tmp_path):
+    """T-C5:dry-run 打印 1b 步命令,假解释器一次都没被调。"""
+    out, _ptr, _count = _keyed_driver_out(tmp_path)
+    env, log = _setup_stub(tmp_path, out)
+    r = subprocess.run(
+        ["bash", "scripts/materialize_source.sh", "cand", "--dry-run"],
+        cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert "1b/3" in r.stdout + r.stderr
+    assert "--keyed-overlap" in r.stdout + r.stderr
+    assert log.read_text() == ""
+
+
+def test_materialize_no_ip_rows_hint_mentions_admission_gate_limit(tmp_path):
+    """T-C6:ip_rows=false 的源在 3/3 提示写明 IP 接入关评不了、键级重合
+    读数由人裁。"""
+    out = (
+        "source: cand category=threat raw=x\n"
+        "rebuild returned: 12\n"
+        "filename=cand.jsonl\n"
+        "has_keys=true\n"
+        "ip_rows=false\n"
+        "keys_ptr=" + str(tmp_path / "data" / "cand.jsonl.strkeys.lmdb.ptr") + "\n"
+        "keys_count=" + str(tmp_path / "data" / "cand.jsonl.strkeys.lmdb.count") + "\n"
+    )
+    ptr = tmp_path / "data" / "cand.jsonl.strkeys.lmdb.ptr"
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text("3")
+    env, _log = _setup_stub(tmp_path, out)
+    r = _run_script(env)
+    assert r.returncode == 0, r.stderr
+    assert "IP 接入关评不了" in r.stdout
+    assert "键级重合读数见 1b" in r.stdout
 
 
 def test_materialize_stale_driver_out_not_replayed(tmp_path):

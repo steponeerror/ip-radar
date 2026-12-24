@@ -18,7 +18,7 @@
 #     超预算以独立退出码 4 结束(与哨兵红的 rc=1 分开),拒绝生效;量具
 #     自身量不到(非 shell 进程未被读到过 / smaps_rollup 读不到)以独立退出码 5 结束,
 #     fail-closed 同样拒绝生效(#1868 P1-2)。预算解析:IP_RADAR_MEM_BUDGET_MB
-#     环境变量 > mem_ticket.LIMITS 超线清单(存量越线源)> 源类属性
+#     环境变量 > mem_ticket.LIMITS 限额表 > 源类属性
 #     mem_budget_mb(缺省 500,清单外钳到 ≤ 500);IP_RADAR_MEM_TICKET_DIR
 #     覆盖小票落盘目录(缺省 <DATA_DIR>/mem-tickets)。
 # 自验:bash -n(语法)+ --dry-run(打印将执行的命令不执行,monthly_eval.sh
@@ -102,6 +102,7 @@ has_keys = bool(getattr(src, "has_keys", False))
 kb = keys_base(src)
 print("filename=" + str(src.filename))
 print("has_keys=" + ("true" if has_keys else "false"))
+print("ip_rows=" + ("true" if getattr(src, "ip_rows", True) else "false"))
 print("keys_ptr=" + str(ptr_path(kb)))
 print("keys_count=" + str(count_path(kb)))
 '
@@ -127,6 +128,7 @@ echo "==> 1/3 fetch+rebuild: mem_ticket -- $PY -c <driver> $SOURCE   # download(
 # 先印回滚指引再 rc=1 退出(回滚指引在前、退出码在后)。
 FNAME="$SOURCE"
 HAS_KEYS="false"
+IP_ROWS="true"
 KEYS_PTR="$DATA_DIR/$FNAME.strkeys.lmdb.ptr"
 KEYS_COUNT="$DATA_DIR/$FNAME.strkeys.lmdb.count"
 KEY_PTR_RC=0
@@ -220,6 +222,9 @@ else
   [ -n "$_hk" ] && HAS_KEYS="$_hk"
   [ -n "$_kp" ] && KEYS_PTR="$_kp"
   [ -n "$_kc" ] && KEYS_COUNT="$_kc"
+  _ir="$(printf '%s\n' "$DRIVER_OUT" | sed -n 's/^ip_rows=//p' | tail -n 1)"
+  # 缺行按 true(兼容旧桩 / 旧源,#1859 票 C)
+  [ -n "$_ir" ] && IP_ROWS="$_ir"
   if [ "$HAS_KEYS" = "true" ]; then
     KEYS_EPOCH=""
     if [ -f "$KEYS_PTR" ]; then
@@ -233,6 +238,32 @@ else
       echo "FAIL: 带证据索引的源 $SOURCE 缺少有效证据索引指针: $KEYS_PTR (检查 rebuild_with_keys 或 harvest_keys 是否产出 0 行)" >&2
     fi
   fi
+fi
+
+# ── 1b/3 键级重合(只报数,#1859 票 C)──
+# 把现成的 python -m ipdb._eval --keyed-overlap 接进声明流程:探针按
+# keyed_evidence 的 GATE_NOTE 口径只报数、不按重合淘汰,读数由人判;
+# 本脚本不许因重合高自动拒。条件:has_keys=true 且指针校验已过。退出码
+# 不是 0 = 没出数,无证据即无话 → 跳过哨兵、印回滚指引后按探针 rc 退出
+# (rc=2 = 对照闸没过或源池证据索引缺失)。放在哨兵之前:数据目录源在
+# 哨兵一步会被拒(#1835),排后就永远走不到。不包 mem_ticket:只读探
+# 针,不进内存预算闸(#1864 只包写路径两段)。
+OVERLAP_RC=0
+if [ "$DRY_RUN" = 1 ]; then
+  echo "  [dry-run] 1b/3 键级重合(只报数,#1859 票 C): has_keys=true 且指针校验过才跑 → "
+  echo "            cd backend && IP_RADAR_DATA_DIR=$DATA_DIR $PY -m ipdb._eval --keyed-overlap $DATA_DIR/$FNAME --self-source $SOURCE"
+  echo "            (只报数不淘汰,读数由人判;退出码不是 0 = 没出数,跳过哨兵按探针 rc 退出)"
+elif [ "$HAS_KEYS" = "true" ] && [ "$KEY_PTR_RC" -eq 0 ]; then
+  echo
+  # --self-source 显式点名自身(review-1909 P2-4):探针默认按候选文件名
+  # 词干认自身,filename≠源名的候选物化进池后读数会含自身、独占率读成 0;
+  # 显式点名按「宁少算,回声不是印证」扣掉。不在池内时探针自己打提示行。
+  echo "==> 1b/3 键级重合(只报数): $PY -m ipdb._eval --keyed-overlap $DATA_DIR/$FNAME --self-source $SOURCE   # GATE_NOTE 口径,读数由人判"
+  # #1914:--keyed-overlap 自己要紧跟 FEED_FILE(cli_config.py argparse),
+  # 旧顺序 --keyed-overlap --self-source $SOURCE $FNAME 真跑报
+  # "expected one argument"(#1859 C.2 演练断在 1b/3 的实证)。
+  ( cd "$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" \
+      "$PY" -m ipdb._eval --keyed-overlap "$DATA_DIR/$FNAME" --self-source "$SOURCE" ) || OVERLAP_RC=$?
 fi
 
 # ── 2/3 生效性哨兵(spec §3.2「哨兵 20/20」;T9 CLI,geo_asn 标量轴=N/A,
@@ -249,6 +280,8 @@ if [ "$DRY_RUN" = 1 ]; then
   echo "  [dry-run] 带证据索引的混合源(有 IP 行且有域名 / URL / 文件哈希行)同时抽 20 个 IP 与 20 个查询对象回查, 两腿都过才 rc=0"
 elif [ "$KEY_PTR_RC" != 0 ]; then
   echo "  (跳过哨兵: 证据索引指针未建出, 见 1/3 的 FAIL 行)"
+elif [ "$OVERLAP_RC" -ne 0 ]; then
+  echo "  (跳过哨兵: 键级重合没出数, 见 1b 的 FAIL 行)"
 else
   ( cd "$REPO" && export REPO_BACKEND="$REPO/backend" && IP_RADAR_DATA_DIR="$DATA_DIR" \
       "$PY" "$REPO/scripts/mem_ticket.py" --source "$SOURCE" --segment sentinel \
@@ -272,6 +305,7 @@ if [ "$DRY_RUN" = 1 ]; then
   echo "  [dry-run] 指引块: 清理(保留至 gate 过;rebuild 自 prune)/"
   echo "            回滚(停用 PATCH enabled=false 或 IP_RADAR_PRIVATE_SOURCES / 摘除 rm)"
   echo "  [dry-run] 证据索引指针缺失分支: 不进哨兵也不进 gate, 打印回滚指引后以 rc=1 退出"
+  echo "  [dry-run] 键级重合没出数分支: 不进哨兵也不进 gate, 打印回滚指引后以探针 rc 退出"
   echo "  [dry-run] 哨兵未过分支: 不进 gate,打印回滚指引后以哨兵 rc 退出"
   echo
   echo "完成(dry-run)。"
@@ -282,6 +316,10 @@ if [ "$KEY_PTR_RC" != 0 ]; then
   echo "==> 3/3 证据索引指针缺失(rc=1): 已跳过哨兵, 不进 gate"
   echo "    fail-closed 语义见 1/3 的 FAIL 行: 无证据≠生效, 带证据索引的源没有"
   echo "    证据索引指针就不算物化成功"
+elif [ "$OVERLAP_RC" -ne 0 ]; then
+  echo "==> 3/3 键级重合没出数(rc=$OVERLAP_RC): 不进 gate"
+  echo "    fail-closed 语义: 探针没出数不能读成「通过」, 没有读数就拒绝生效"
+  echo "FAIL: 键级重合没出数(rc=$OVERLAP_RC;rc=2 = 对照闸没过(含源池证据索引缺失)或候选文件认不出键 / 读不到,见上面输出)" >&2
 elif [ "$SENTINEL_RC" != 0 ]; then
   echo "==> 3/3 哨兵未过(rc=$SENTINEL_RC): 不进 gate"
   echo "    fail-closed 语义见哨兵输出:not-accused=引擎全静默 /"
@@ -293,6 +331,14 @@ else
   echo "    IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror \\"
   echo "    $PY -m ipdb._eval --gate $SOURCE"
   echo "    (--gate 先对齐生产镜像(S7)再出双口径报告;报告 gate-$SOURCE-<ts>.md 附 PR)"
+  if [ "$IP_ROWS" = "false" ]; then
+    echo "    本源没有 IP 行:IP 接入关评不了;键级重合读数见 1b,附 PR 请所有者裁"
+  fi
+  # 走到哨兵通过分支即 OVERLAP_RC=0(≠0 已被前面 elif 截走),所以只写
+  # 「已跑」一条,不设不可达的「未出数」臂(review-1909 P2-1)。
+  if [ "$HAS_KEYS" = "true" ]; then
+    echo "    键级重合(1b): --keyed-overlap 已跑, 读数见上面 keyed-overlap 输出(只报数, 由人判)"
+  fi
   echo "    gate 实跑协议: 测量数据目录须指向 .eval-gate-mirror 同步出的镜像目录"
   echo "    (monthly_eval.sh run_step 同款接线) —— 本脚本应以"
   echo "    IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror 运行使候选物化落镜像工作副本;"
@@ -318,6 +364,7 @@ cat <<EOF
              "$DATA_DIR/$FNAME".strkeys.lmdb.* "$DATA_DIR/$FNAME"
       (匹配的文件族: $FNAME.lmdb.* / $FNAME.v6.lmdb.* / $FNAME.strkeys.lmdb.*)
     未合入的候选: 移除 backend/ipdb/_sources/$SOURCE.py 即回滚。
+    声明源: 来源页「移除」即回滚(搬进 sources.d.removed/ 并重扫, 仓内的撤下 PR)。
   修复/迭代后重跑本脚本即可(rebuild 自 prune 上一轮 epoch)。
   当前物化产物(只读列出):
 EOF
@@ -334,6 +381,10 @@ echo
 if [ "$KEY_PTR_RC" != 0 ]; then
   echo "中止: 证据索引指针未建出, 物化产物保留待人裁(回滚见上)。"
   exit "$KEY_PTR_RC"
+fi
+if [ "$OVERLAP_RC" -ne 0 ]; then
+  echo "中止: 键级重合没出数, 物化产物保留待人裁(回滚见上)。"
+  exit "$OVERLAP_RC"
 fi
 if [ "$SENTINEL_RC" -eq 4 ]; then
   echo "中止: 哨兵段内存超预算(#1864 rc=4), 物化产物保留待人裁(回滚见上)。"

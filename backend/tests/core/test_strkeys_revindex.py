@@ -51,7 +51,10 @@ def _assert_no_index_record(base: Path) -> None:
     env = open_readonly(_active_env_dir(base))
     try:
         assert not has_index(env)
-        assert sum(1 for k in dump_main(env) if len(k) != 37) == 0
+        # 排除 templates 字面(T1866-b:格式 2 键库的子库登记键也是非 37
+        # 字节,先改好免得 K2 红得莫名其妙)
+        assert sum(1 for k in dump_main(env)
+                   if len(k) != 37 and k != b"templates") == 0
     finally:
         env.close()
 
@@ -82,8 +85,10 @@ def test_g1_main_db_identical_switch_off_vs_on(tmp_path, monkeypatch):
         assert set(off_main) == {k for k in on_main
                                  if k != _revindex.REVINDEX_DB_NAME}
         assert all(on_main[k] == off_main[k] for k in off_main)
-        # 开的那个主库里「长度不是 37 字节的键」恰好一条
-        assert sum(1 for k in on_main if len(k) != 37) == 1
+        # 开的那个主库里「长度不是 37 字节的键」恰好一条(排除 templates
+        # 登记,同上)
+        assert sum(1 for k in on_main
+                   if len(k) != 37 and k != b"templates") == 1
         assert on_staged.n_keys == on_staged.n_rows == len(rows)
         assert off_staged.n_keys == off_staged.n_rows == len(rows)
     finally:
@@ -187,7 +192,11 @@ def test_g4_old_style_reader_sees_same_rows(tmp_path, monkeypatch):
         old_env.close()
     off_env = open_readonly(_active_env_dir(_strkeys.keys_base(off_src)))
     try:
-        assert old_main == dump_main(off_env)
+        # 证据行(37 字节键)逐字节比对;非 37 字节的命名子库登记键
+        # (revindex / templates,T1866-b)不在比对面
+        off_rows = {k: v for k, v in dump_main(off_env).items()
+                    if len(k) == 37}
+        assert old_main == off_rows
     finally:
         off_env.close()
     # ②_lmdb.open_env_read(max_dbs=2) 在带子库的库上不报错,能开事务走游标
@@ -211,7 +220,7 @@ def test_g4_old_style_reader_sees_same_rows(tmp_path, monkeypatch):
 
 # ── G5:失败形态 ──────────────────────────────────────────
 
-def _boom(classified):
+def _boom(*_a, **_kw):
     raise ValueError("boom index")
 
 
@@ -219,7 +228,10 @@ def test_g5_index_failure_commits_rows_without_index(tmp_path, monkeypatch,
                                                      caplog):
     rows = [(f"k{i}.example", _Ev({"i": i})) for i in range(5)]
     src = _RebuildingSrc(tmp_path, rows)
-    monkeypatch.setattr(_revindex, "build_entries", _boom)
+    # 流式版(#1865 第③步)不再调 build_entries;第一遍的注入点换到
+    # rank_of(公开名,不走私名补丁闸):第一遍每行调一次,首行即抛,
+    # 同样走到「建索引失败」路。原断言全留。
+    monkeypatch.setattr(_revindex, "rank_of", _boom)
     with caplog.at_level("WARNING"):
         n = _strkeys.rebuild_with_keys(src)
     assert n == 1 and src.rebuild_calls == 1      # IP 库照常建
@@ -252,7 +264,7 @@ def test_g5_drop_failure_fails_whole_rebuild(tmp_path, monkeypatch, caplog):
     def _drop_boom(env):
         raise lmdb.Error("drop boom")
 
-    monkeypatch.setattr(_revindex, "build_entries", _boom)
+    monkeypatch.setattr(_revindex, "rank_of", _boom)
     monkeypatch.setattr(_strkeys, "drop_reverse_index", _drop_boom)
     with caplog.at_level("ERROR"):
         with pytest.raises(RuntimeError, match="could not be dropped"):
@@ -270,16 +282,21 @@ def test_g5_failure_midwrite_removes_subdb(tmp_path, monkeypatch, caplog):
     # P2-5 修批:事务缩小到 20 行,让失败发生时前两个事务的 40 条已经
     # 落盘——“半截”不再是空子库(BATCH_ROWS 大写名字,补丁闸不数)。
     monkeypatch.setattr(_strkeys, "BATCH_ROWS", 20)
+    # 流式版(#1865 第③步):第二遍选出胜者后才 decode_value;写侧
+    # _write_index 仍在写那一刻调 encode_value(第一遍编码是为了落盘,
+    # 不在此注入)。BATCH_ROWS = 20 下第二遍解到第 50 条时前两个事务
+    # 已提交 40 条,与改前「encode_value 第 50 次抛」的意图相同:
+    # items_in_subdb_at_drop == 40 = 前两个事务已提交。
     calls = {"n": 0}
-    real_encode = _revindex.encode_value
+    real_decode = _revindex.decode_value
 
-    def _encode_at_50(item):
+    def _decode_at_50(value):
         calls["n"] += 1
         if calls["n"] >= 50:
             raise ValueError("midwrite boom")
-        return real_encode(item)
+        return real_decode(value)
 
-    monkeypatch.setattr(_revindex, "encode_value", _encode_at_50)
+    monkeypatch.setattr(_revindex, "decode_value", _decode_at_50)
     # 数一下删的那一刻子库里已提交多少条(drop_reverse_index 收到写环境,
     # 同一进程不能再开同一路径,只能从它的参数上看)
     seen = {}
@@ -374,20 +391,41 @@ def test_g5_map_full_at_open_db_grows_and_retries(tmp_path, monkeypatch):
     assert n_items == staged.reverse_index.items
 
 
-def test_write_index_rejects_non_increasing_keys(tmp_path, monkeypatch,
-                                                 caplog):
-    """P1-2 修批:_write_index 写入时自检库键严格递增。把 build_entries
-    换成返回倒序条目(名字不带下划线,补丁闸不数):异常走现有的
-    「建索引失败」路——行照常提交、现役纪元没有子库、一行警告。"""
+def test_write_index_rejects_non_increasing_keys(tmp_path):
+    """P1-2 修批:_write_index 写入时自检库键严格递增。流式版(#1865
+    第③步)不再调 build_entries,原注入点(把 build_entries 换成返回
+    倒序条目)会变成假绿;改为直调 _write_index 喂倒序条目,断言意图
+    不变:乱序是编程错误,RuntimeError(文案 strictly increasing)。
+    端到端形态(RuntimeError 走 not_built 路而不逃出去、行照常提交、
+    无索引记录、带 WARNING)见下一条。"""
+    rows = [(f"k{i}.example", {"malware_name": "mozi"}) for i in range(5)]
+    entries, _stats = _revindex.build_entries(_revindex.classify_rows(rows))
+    env = lmdb.open(str(tmp_path / "env"), map_size=1 << 24, subdir=True,
+                    writemap=False, sync=False, metasync=False, max_dbs=1)
+    try:
+        with pytest.raises(RuntimeError, match="strictly increasing"):
+            _strkeys._write_index(env, list(reversed(entries)))
+    finally:
+        env.close()
+
+
+def test_rebuild_rejects_non_increasing_keys_end_to_end(tmp_path, monkeypatch,
+                                                        caplog):
+    """#1888 评审 P2-2:直调版丢了原端到端断言,这里补回。注入点用公开
+    名 _revindex.encode_db_key(私名补丁闸只数带下划线的名字):让它按
+    调用次序递减,第二个库键必然 <= 第一个,_write_index 的严格递增
+    自检在第二个键即抛;异常走「建索引失败」路而不逃出去——行照常
+    提交、现役纪元没有索引记录、一行 WARNING 同时含
+    reverse index build failed 与 strictly increasing。"""
     rows = [(f"k{i}.example", _Ev({"i": i})) for i in range(5)]
     src = _RebuildingSrc(tmp_path, rows)
-    real_build = _revindex.build_entries
+    calls = {"n": 0}
 
-    def _reversed_entries(classified):
-        entries, stats = real_build(classified)
-        return list(reversed(entries)), stats
+    def _decreasing(digest, seq):
+        calls["n"] += 1
+        return bytes([0xFF - calls["n"]]) + b"\x00" * 36
 
-    monkeypatch.setattr(_revindex, "build_entries", _reversed_entries)
+    monkeypatch.setattr(_revindex, "encode_db_key", _decreasing)
     with caplog.at_level("WARNING"):
         n = _strkeys.rebuild_with_keys(src)
     assert n == 1 and src.rebuild_calls == 1       # IP 库照常建
@@ -397,6 +435,7 @@ def test_write_index_rejects_non_increasing_keys(tmp_path, monkeypatch,
     _assert_no_index_record(base)
     for i in range(5):
         assert _strkeys.read_rows(base, f"k{i}.example") == [{"i": i}]
+    assert calls["n"] >= 2                          # 真写到了第二个键才红
     assert any(r.levelname == "WARNING"
                and "reverse index build failed" in r.message
                and "strictly increasing" in r.message
@@ -479,13 +518,25 @@ def test_g10_every_value_carries_its_entry_name(tmp_path):
 def test_switch_off_skips_classification(tmp_path, monkeypatch):
     monkeypatch.setenv(_revindex.SWITCH_ENV, "0")
 
-    def _boom(rows):
+    def _boom(*_a, **_kw):
         raise ValueError("should not be called")
 
-    monkeypatch.setattr(_revindex, "classify_rows", _boom)
+    calls = {"n": 0}
+
+    def _counting_boom(*a, **kw):
+        calls["n"] += 1
+        return _boom(*a, **kw)
+
+    # 流式版(#1865 第③步)第一遍调的是 _classify_one,不经
+    # classify_rows;原注入点(_revindex.classify_rows)在流式版下会
+    # 变成假绿。换到 rank_of(第一遍每行调一次、开关关着不跑第一遍),
+    # 并用计数器证开关关着时它一次都不被调。证红记录:换注入点前用旧
+    # 注入点跑过一遍,用例绿但计数为 0(见工作日志)。
+    monkeypatch.setattr(_revindex, "rank_of", _counting_boom)
     src = _FakeSrc(tmp_path, [("a.example", _Ev({}))])
     staged = _strkeys.stage_keys(src)
     assert staged is not None and staged.reverse_index is None
+    assert calls["n"] == 0
     staged.commit()
     env = open_readonly(_active_env_dir(_strkeys.keys_base(src)))
     try:

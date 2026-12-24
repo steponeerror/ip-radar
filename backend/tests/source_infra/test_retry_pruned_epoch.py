@@ -77,12 +77,15 @@ def _patch_lookup_first_raise(monkeypatch):
     from ipdb._sources._lmdb import lookup as real_lookup
     raised = []
 
-    def stub(env, ip_int, *, disjoint=False, ip_version=4):
+    # #1866 PR-3:lookup 加了 derivable_fields 关键字,stub 照接照传
+    def stub(env, ip_int, *, disjoint=False, ip_version=4,
+             derivable_fields=()):
         if not raised:
             raised.append(env)
             raise lmdb.Error("t644: simulated stale env fault")
         return real_lookup(env, ip_int, disjoint=disjoint,
-                           ip_version=ip_version)
+                           ip_version=ip_version,
+                           derivable_fields=derivable_fields)
 
     monkeypatch.setattr(base_mod, "lookup", stub)
 

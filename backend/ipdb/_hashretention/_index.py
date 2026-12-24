@@ -9,9 +9,11 @@
 import errno
 import logging
 import os
+import re
 import shutil
 import time
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import lmdb
@@ -30,13 +32,73 @@ DB_STATS = b"stats"        # 统计表:键同证据表,值定长 17 字节(_layo
 DB_EVIDENCE = b"evidence"  # 证据表:值 = 该「哈希 × 源」最新一组证据行的标准 JSON(恒列表)
 _log = logging.getLogger(__name__)
 
-LOCK_WAIT_S = 120.0        # 等锁上限:单源一轮写入秒级,两个源同时重建是最多的情况
+# 等锁上限(#1891,2026-12-23)由 120 秒提到 600 秒。52 分钟级积压(codelake_hashes
+# 一轮约 52 分钟)靠归档本身串行排队自愈,下一轮 clear_lag 的 fails=1 代价
+# 已证明可接受,不值得为极端夜把缺省拉到小时级;600 秒覆盖部署夜「启动播种
+# + 几个中源连串归档」的重叠窗。不加环境变量旋钮(真需要时再立票)。
+# 等锁上限 600 秒仍远小于子进程车道 60 分钟静默停顿线(评审 1898 P2-3):
+# 子进程最后一条 STAGE 之后的「等锁 + 归档」静默段吃同一根停顿线,600 秒
+# 只是它的一小部分,不会把正常轮推进停顿判杀区。
+LOCK_WAIT_S = 600.0
 LOCK_POLL_S = 0.2
 BATCH_COMMIT = 50_000      # 索引压实拷贝批大小
 
 
+def _write_lock_owner(fd: int, owner: str | None = None) -> str:
+    """持锁登记(#1891):flock 成功后、yield 前把持锁者写进锁文件内容。
+
+    flock 只管 fd,文件内容是自由区——文本写文件与 flock 互斥不冲突。登记
+    写与清都在持锁临界区内,超时方读到半截文本的概率极低且读侧有「解不出
+    → 未知」兜底。同进程多线程也互斥(用例 15),登记里 pid 相同、靠线程
+    名区分;进程死锁自动释放,残留文本会被下一个持锁者覆盖,无需 stale
+    清理。owner 是调用方可识别的身份(源名 / 归档轮名,评审 1898 P2-2;
+    拿不到传 None,登记只落 pid / 线程名)。写入是 best-effort(评审 1898
+    P2-1):ftruncate / write 的 OSError 只吞掉打 debug——登记写失败只影响
+    超时文本的可读性,不许让拿锁本身失败。返回写下的登记串(测试用;
+    写失败返回 "")。"""
+    import threading
+    owner_part = f"pid={os.getpid()} thread={threading.current_thread().name}"
+    if owner:
+        owner_part += f" owner={owner}"
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    text = f"owner {owner_part} since={since}"
+    try:
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        n = os.write(fd, text.encode("utf-8"))
+        if n != len(text.encode("utf-8")):
+            _log.debug("lock owner registration short write: %r", text)
+    except OSError as exc:
+        _log.debug("lock owner registration write failed: %s", exc)
+        return ""
+    return text
+
+
+def _lock_owner_desc(root: Path) -> str:
+    """超时方 best-effort 读持锁登记(#1891):读不到 / 解不出 → 写「未知」,
+    不许因登记缺失抛错掩盖真正的 lock busy。已持时长由 since 与 now 现算,
+    不落盘第二个时间戳。"""
+    lp = Path(root) / "lock"
+    try:
+        raw = lp.read_bytes()[:200].decode("utf-8", errors="replace").strip()
+    except OSError:
+        return "未知(登记读不到)"
+    m = re.search(r"since=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)", raw)
+    if not m:
+        return f"未知(登记解不出: {raw[:80]!r})" if raw else "未知(锁文件空)"
+    owner_part = raw.split("since=")[0].strip().removeprefix("owner ").strip()
+    try:
+        since = datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%SZ")\
+            .replace(tzinfo=timezone.utc)
+        held = max(0, int(time.time() - since.timestamp()))
+        return f"{owner_part or '未知'} since={m.group(1)}, 已持 {held}s"
+    except ValueError:
+        return f"{owner_part or '未知'} since={m.group(1)}, 已持未知"
+
+
 @contextmanager
-def exclusive(root: Path, wait_s: float = LOCK_WAIT_S):
+def exclusive(root: Path, wait_s: float = LOCK_WAIT_S,
+              owner: str | None = None):
     """<root>/lock 跨进程排它锁(fcntl.flock(2),LOCK_EX|非阻塞轮询)。
 
     为什么 flock 不用 O_EXCL 判龄:锁挂在 open file description 上,进程死
@@ -54,6 +116,7 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S):
     root.mkdir(parents=True, exist_ok=True)
     fd = os.open(root / "lock", os.O_CREAT | os.O_RDWR, 0o644)
     deadline = time.monotonic() + wait_s
+    acquired = False   # P1-1:置 True 才许在 finally 里清锁文件内容
     try:
         while True:
             try:
@@ -66,11 +129,25 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S):
                         f"({os.strerror(exc.errno) if exc.errno is not None else 'unknown'})"
                     ) from exc
                 if time.monotonic() >= deadline:
+                    # 评审 1898 P2-5:「等了多少秒」报实测,且全文只出现一次
+                    elapsed = wait_s - (deadline - time.monotonic())
                     raise RetentionBusy(
-                        f"hash-retention lock busy after {wait_s}s: {root}") from None
+                        f"hash-retention lock busy after {elapsed:.1f}s: {root}"
+                        f" (held by {_lock_owner_desc(root)})") from None
                 time.sleep(LOCK_POLL_S)
+        acquired = True
+        _write_lock_owner(fd, owner)
         yield
     finally:
+        # 评审 1898 P1-1:只有真正拿到锁的一方才许清登记。超时方(RetentionBusy)
+        # 的 fd 与持锁者指向同一 inode,ftruncate 不需要持锁也能清——若无条件清,
+        # 第二个及之后的超时者会把持锁者的登记抹成空文件,运维与后续超时方
+        # 全读到「锁文件空」,票面场景(#1891 双等待者)恰恰是这条。
+        if acquired:
+            try:
+                os.ftruncate(fd, 0)    # 释放前清持锁登记(#1891):空文件 = 无人持锁
+            except OSError:
+                pass
         try:
             fcntl.flock(fd, fcntl.LOCK_UN)
         except OSError:
@@ -150,13 +227,13 @@ def needs_compaction(env, stats_db, ev_db, *, factor: float = 2.0,
 def switch_ptr(base: Path, epoch: int, count: int) -> None:
     """提交新纪元:写 .count → .ptr 最后 → 删旧纪元目录。
 
-    顺序照 backend/ipdb/_strkeys.py commit():先 .count(_write_staged +
-    os.replace),.ptr 最后;然后删 < epoch 的旧纪元目录。读的一方不受影响
+    顺序照 backend/ipdb/_strkeys.py commit():先 .count(_write_staged
+    自换名),.ptr 最后;然后删 < epoch 的旧纪元目录。读的一方不受影响
     (旧环境还开着,Unix 下删目录不影响已打开的文件)。"""
     cp = _lmdb.count_path(base)
-    os.replace(_lmdb._write_staged(cp, str(count)), cp)
+    _lmdb._write_staged(cp, str(count))
     ptr = _lmdb.ptr_path(base)
-    os.replace(_lmdb._write_staged(ptr, str(epoch)), ptr)   # .ptr LAST
+    _lmdb._write_staged(ptr, str(epoch))   # .ptr LAST
     parent = base.parent
     if parent.exists():
         prefix = base.name + "."

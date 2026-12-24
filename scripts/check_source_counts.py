@@ -598,6 +598,7 @@ SCAN_EXCLUDE_DIRS = frozenset({
     "node_modules",     # 第三方依赖安装面
     ".worktrees",       # 并行工作树(其他分支的检出副本)
     "dev",              # 本地 eval 输入/输出(gitignore 兜底,非受管)
+    ".full-gate-data",   # 本地全量门过程数据(untracked,门自己的中间产物;#1807)
     ".venv",             # 本地虚拟环境(第三方库代码)
     "__pycache__",      # 字节码缓存
     ".playwright-mcp",   # 本地浏览器会话快照(gitignore 兜底)
@@ -838,7 +839,15 @@ def insert_source_row(text: str, section_title: str, row: str) -> str:
             break
         if ln.startswith("|"):
             cells = ln.split("|")
-            if stem and len(cells) > 1 and cells[1].strip() == stem:
+            # 首格同名判定剥 `` `*` `` 之类尾注(#1798 T2 批 1:存量源迁声明
+            # 后,手册行还带着 python 时代的脚注星号;首格写成 `` `名` `*` ``
+            # 形时取第一个反引号段里的裸名(评审 P2-9:split("`")[0] 对
+            # 开头就是反引号的首格取到空串),无反引号按裸名比对)才幂等;
+            # stem(待插行的源名)恒为裸名,不另处理
+            raw = cells[1].strip() if len(cells) > 1 else ""
+            m = re.match(r"`([^`]+)`", raw)
+            cell = m.group(1).strip() if m else raw.split("`")[0].strip()
+            if stem and cell == stem:
                 return text   # 已在节内 = 不重复插(幂等)
             last = i
     if last < 0:
@@ -866,6 +875,11 @@ def _decl_manual_row(name: str, doc: dict, lang: str) -> str:
             f"声明源 {name}: attribution 缺非空 name/url,补不了手册署名列")
     desc = doc.get("description")
     parser = doc.get("parser")
+    if not (isinstance(desc, str) and desc) and doc.get("key_types"):
+        # #1859 票 A:带键声明不是「纯 IP/CIDR 名单」,格式列兜底文案会
+        # 写错——留给人手。
+        raise ValueError(
+            f"声明源 {name}: 带键声明无 description,格式列留给人手")
     if isinstance(desc, str) and desc:
         # 换行压空格(#1819:YAML | 块的 description 直接写会一行变两行);
         # 转义在截断之前(#1796 口径),截断后去掉行尾孤立反斜杠(#1819:

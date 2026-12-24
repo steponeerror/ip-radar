@@ -183,10 +183,8 @@ def test_explicit_off_still_opt_out(tmp_path):
 
 
 def test_reviewed_sources_declare_filter():
-    from ipdb._sources.ciarm import CiarmSource
-    from ipdb._sources.cps_collected_iocs import CpsCollectedIocsSource
+    from tests._declared_helpers import declared_cls as _declared
     from ipdb._sources.dataplane import DataplaneSource
-    from ipdb._sources.gorkemgun_sgb_blocklist import GorkemgunSgbBlocklistSource
     from ipdb._sources.myip_ms import MyipMsSource
     from ipdb._sources.nerd_medconf import NerdMedConfSource
     from ipdb._sources.otx import OtxSource
@@ -196,12 +194,16 @@ def test_reviewed_sources_declare_filter():
     from ipdb._sources.maltrail_mass_scanner import MaltrailMassScannerSource
     from ipdb._sources.ransomware_live import RansomwareLiveSource
     from ipdb._sources.offensive_agency import OffensiveAgencySource
-    for cls in (MyipMsSource, CpsCollectedIocsSource,
+    for cls in (MyipMsSource,
                 TweetFeedSource, DataplaneSource, ReportedIPSource,
-                GorkemgunSgbBlocklistSource, OtxSource, NerdMedConfSource,
-                VoipblSource, CiarmSource, MaltrailMassScannerSource,
+                OtxSource, NerdMedConfSource,
+                VoipblSource, MaltrailMassScannerSource,
                 RansomwareLiveSource, OffensiveAgencySource):
         assert cls.infra_noise_filter is True, cls.__name__
+    # #1798 T2 批 1:cps_collected_iocs / gorkemgun_sgb_blocklist / ciarm
+    # 迁 sources.d(声明编译类),同钉编译类。
+    for name in ("cps_collected_iocs", "gorkemgun_sgb_blocklist", "ciarm"):
+        assert _declared(name).infra_noise_filter is True, name
 
 
 def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
@@ -243,6 +245,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
         "threatdefence",     # #1456 (2026-12-19,#531 新源默认开)
         "loldrivers",        # #1451 (2026-12-19) #531 新源默认开,纯键源无 IP 行无物可滤
         "artex_ioc_feed",    # #1458 (2026-12-19,#531 声明契约新源)
+        "unit42_timely_iocs",  # #1805 (2026-12-22,#531 新源默认开)
         "codelake",          # #1455 (2026-12-19) — #531 新源默认开
         "codelake_hashes",   # #1806 (2026-12-22) — #531 声明契约新源,纯键源无 IP 行无物可滤(同 codelake 域名面写 True)
         # phishdestroy 出列(评审 P2-3,2026-12-20:#1454 无 IP 行 = 无物

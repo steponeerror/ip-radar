@@ -47,6 +47,7 @@ import logging
 import os
 import shutil
 import stat
+import struct
 import threading
 import weakref
 from pathlib import Path
@@ -311,11 +312,107 @@ def encode_value_ref(end_int: int, ref_id: int) -> bytes:
     return orjson.dumps([end_int, ref_id])
 
 
-def decode_value(raw: bytes) -> tuple[int, Any]:
+def _bin_row_first(ip_version: int) -> int:
+    """二进制行首字节(v6 = ROW_BIN_V6,v4 = ROW_BIN_V4)。布局见 ROW_*
+    常量组注释(全仓唯一一份)。"""
+    return ROW_BIN_V6 if ip_version == 6 else ROW_BIN_V4
+
+
+def encode_row_ref(end_int: int, ref_id: int, *, ip_version: int,
+                   tail: bytes = b"") -> bytes:
+    """二进制字典化行(#1866 PR-3 I-P2):首字节 + end(定宽大端)
+    + 载荷引用号(u32 大端,= payloads 子库 8 字节键的低 4 字节)
+    + 可推导字段尾部。ref_id ≥ 2**32 抛 RuntimeError(引用号是 u32;
+    现最大字典 dbip_city v4 418,860 条,到不了)。布局见 ROW_* 常量组
+    注释。"""
+    if ref_id >= 2 ** 32:
+        raise RuntimeError(
+            f"payload ref_id {ref_id} exceeds u32 row encoding")
+    first = _bin_row_first(ip_version)
+    width = 16 if ip_version == 6 else 4
+    return (bytes([first]) + end_int.to_bytes(width, "big")
+            + struct.pack(">I", ref_id) + tail)
+
+
+def encode_row_inline(end_int: int, payload_bytes: bytes, *, ip_version: int,
+                      tail: bytes = b"",
+                      full_payload_bytes: "bytes | None" = None) -> bytes:
+    """二进制内联行(#1866 PR-3 I-P2):首字节 + end(定宽大端)
+    + 载荷长度(u16)+ 载荷(orjson 字节)+ 可推导字段尾部。载荷 +
+    尾部超 u16(65535)时回落 JSON 行(_encode_value_inline 同构):
+    回落行是 JSON,读侧不还原可推导字段,必须用**没剥过的**载荷
+    full_payload_bytes(给了就用;没给用 payload_bytes)——否则回落行
+    读回来丢了原串。布局见 ROW_* 常量组注释。"""
+    if len(payload_bytes) + len(tail) > 0xFFFF:
+        full = (full_payload_bytes if full_payload_bytes is not None
+                else payload_bytes)
+        return _encode_value_inline(end_int, full)
+    first = _bin_row_first(ip_version)
+    width = 16 if ip_version == 6 else 4
+    return (bytes([first]) + end_int.to_bytes(width, "big")
+            + struct.pack(">H", len(payload_bytes))
+            + payload_bytes + tail)
+
+
+# ── 行值布局(全仓唯一一份说明;#1866 PR-3 I-P1,ADR 0031 决策二)──
+# 行值首字节 = 版本号兼族标识:
+#   ``[`` (0x5B) = 现行 JSON 行 ``[end, 证据或引用号]``(end 为无符号整
+#       数,>64-bit 的 v6 端点为带引号字符串);引用号是载荷子库 8 字节
+#       大端键的整数值。
+#   0x01 / 0x02 = 二进制 IPv4 / IPv6 族行。首字节之后:
+#       end(4 / 16 字节大端整数)
+#       + 载荷,二选一:
+#           字典化行 = 载荷引用号(4 字节大端,= 载荷子库 8 字节键的
+#               低 4 字节);
+#           内联行 = 载荷长度(u16)+ 载荷(orjson 字节)。
+#       + 可选「可推导字段尾部」(两类行都可以跟;见 _restore_derivable):
+#           掩码(u16,第 i 位 = 第 i 个可推导字段带了原串)+ 按置位
+#           顺序的 [长度 u8 + 原串 UTF-8]。
+#   两种二进制载荷形态在字节上不自判别(end 后剩 4 字节时两种解读都
+#   结构合法),判别靠纪元:一个纪元里行格式均匀(intern_payloads=True
+#   的写侧一律写引用行、False 一律写内联行),读侧用「该纪元有无
+#   payloads 子库」(_payloads_db)判定。不许「先试内联再回退引用」的
+#   启发式:ref_id 顺序分配,162683 = 0x00027B7B 后两字节恰是 ``{}``、
+#   154973 = 0x00025D5D 恰是 ``[]``,启发式会把这两行静默解成空证据
+#   (test_lmdb_binary_codec.py::test_binary_ref_collision_ids_decode_as_refs
+#   钉死;任务书 §5.2 缺口 + 主会话裁决 A,2026-12-24 03:50)。验收工具
+#   scripts/epoch_diff.py 自带独立解码器,按源属性传 interned,规则与
+#   此处一致(裁决 R-A2:验收工具不能拿被验收的代码当尺子)。
+ROW_JSON_FIRST = 0x5B   # ord("[")
+ROW_BIN_V4 = 0x01
+ROW_BIN_V6 = 0x02
+
+
+def decode_value(raw: bytes, *, interned: "bool | None" = None) -> tuple[int, Any]:
     """第二元素自 interning 起可能是 int(ref_id)而非 inline 证据 — int 不得
-    直接当证据用,须先经 resolve_evidence(txn, ev, pay_db) 解引用。"""
-    end, evidence = orjson.loads(raw)
-    return int(end), evidence
+    直接当证据用,须先经 resolve_evidence(txn, ev, pay_db) 解引用。
+    JSON 行(首字节 ``[``)行为不变;二进制行只在显式给 interned 时解
+    (True = 字典化行返回引用号 int,False = 内联行返回 orjson.loads 的
+    载荷),不给就抛 —— 判别靠纪元上下文,布局见 ROW_* 常量组注释。"""
+    first = raw[0]
+    if first == ROW_JSON_FIRST:
+        end, evidence = orjson.loads(raw)
+        return int(end), evidence
+    if first not in (ROW_BIN_V4, ROW_BIN_V6):
+        raise ValueError(f"unknown row-value format byte {first:#04x}")
+    if interned is None:
+        raise ValueError("binary row needs explicit interned flag "
+                         "(epoch payloads-db presence); use read_row")
+    width = 4 if first == ROW_BIN_V4 else 16
+    end = int.from_bytes(raw[1:1 + width], "big")
+    pos = 1 + width
+    if interned:
+        if pos + 4 > len(raw):
+            raise ValueError("binary interned row truncated (payload ref)")
+        return end, struct.unpack_from(">I", raw, pos)[0]
+    if pos + 2 > len(raw):
+        raise ValueError("binary inline row truncated (payload length)")
+    n = struct.unpack_from(">H", raw, pos)[0]
+    pos += 2
+    payload = raw[pos:pos + n]
+    if len(payload) != n:
+        raise ValueError("binary inline row truncated (payload bytes)")
+    return end, orjson.loads(payload)
 
 
 def resolve_evidence(txn, ev: Any, pay_db) -> Any:
@@ -331,15 +428,238 @@ def resolve_evidence(txn, ev: Any, pay_db) -> Any:
     return orjson.loads(raw)
 
 
+def _canonical_net(key: bytes) -> str:
+    """库键 → 规范网段串 str(ip_network((起点, 前缀长)),strict=False)。
+    5 字节键 = IPv4Network(起点, 前缀长);17 字节键 = IPv6Network;
+    4 / 16 字节旧格式键按 /32、/128。其余宽度 = 键不是数据键,抛。
+    规则与 scripts/epoch_diff.py 的 _canonical_net 同一份(#1866 PR-3)。
+    热路径提速(2026-12-24 裁决 A,F5 速度门 p50 ≤1.05):不再现构造
+    *Network 对象——v4 直接手工拼点分十进制(逐字节等价,差分测试
+    test_canonical_net_differential_vs_ipaddress 钉住);v6 从整数构造
+    IPv6Address 取 .compressed(不解析字符串),主机位掩码自己做,
+    strict=False 语义 = 未掩码起点也得出规范网段。"""
+    n = len(key)
+    if n == 5:
+        b = key
+        prefix = b[4]
+        if prefix != 32:
+            start = int.from_bytes(b[:4], "big")
+            if prefix == 0:
+                start = 0
+            else:
+                start &= (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF
+            b = start.to_bytes(4, "big")
+        return f"{b[0]}.{b[1]}.{b[2]}.{b[3]}/{prefix}"
+    if n == 17:
+        prefix = key[16]
+        addr = int.from_bytes(key[:16], "big")
+        if prefix != 128:
+            addr &= ~((1 << (128 - prefix)) - 1)
+        return f"{ipaddress.IPv6Address(addr).compressed}/{prefix}"
+    if n == 4:
+        b = key
+        return f"{b[0]}.{b[1]}.{b[2]}.{b[3]}/32"
+    if n == 16:
+        return f"{ipaddress.IPv6Address(int.from_bytes(key, 'big')).compressed}/128"
+    raise ValueError(f"unknown data key width {n}")
+
+
+def _restore_derivable(ev, tail: bytes, key: bytes,
+                       derivable: tuple):
+    """把「可推导字段尾部」还原进证据(#1866 PR-3,规则与
+    scripts/epoch_diff.py 的 _restore_derivable 同一份):置位字段填
+    尾部原串;没置位而证据里是 None 的填按键算的规范串。只做 ev[名] = 值 的赋值,
+    不删键、不重建 dict —— 键序必须和写侧剥字段前逐字节相同。尾部
+    非空而 derivable 为空 = 字段名未知,抛 ValueError(静默按无尾部
+    解会解错);掩码位超出字段个数、长度越界、尾部字节没读完,同样抛。
+    ev 为「恰一个 dict 的 list」(A 家族存盘形状,与 _strip_derivable
+    对偶)= 还原里面那个 dict,外层形状不变;其余非 dict 形 = 原样
+    返回(没有 named 字段可填)。"""
+    if isinstance(ev, list):
+        if len(ev) == 1 and isinstance(ev[0], dict):
+            ev[0] = _restore_derivable(ev[0], tail, key, derivable)
+        elif tail and derivable:
+            raise ValueError(
+                "row has derivable tail but evidence is not a single "
+                "object")
+        return ev
+    if not tail:
+        if derivable:
+            for name in derivable:
+                if ev.get(name) is None:
+                    ev[name] = _canonical_net(key)
+        return ev
+    if not derivable:
+        raise ValueError("row has derivable tail but field names unknown")
+    mask = struct.unpack_from(">H", tail, 0)[0]
+    if mask >> len(derivable):
+        raise ValueError(f"derivable tail mask {mask:#06x} has bits beyond "
+                         f"{len(derivable)} known fields")
+    cur = 2
+    for i, name in enumerate(derivable):
+        if mask & (1 << i):
+            if cur >= len(tail):
+                raise ValueError("derivable tail truncated (length byte)")
+            n = tail[cur]
+            chunk = tail[cur + 1:cur + 1 + n]
+            if len(chunk) != n:
+                raise ValueError("derivable tail truncated (string bytes)")
+            ev[name] = chunk.decode("utf-8")
+            cur += 1 + n
+        elif ev.get(name) is None:
+            ev[name] = _canonical_net(key)
+    if cur != len(tail):
+        raise ValueError(f"derivable tail has {len(tail) - cur} unread bytes")
+    return ev
+
+
+def _strip_derivable(ev: dict, net, derivable: tuple) -> tuple[bytes, bytes, bytes]:
+    """写库侧剥可推导字段(#1866 PR-3 I-P3,R6;还原规则见
+    _restore_derivable,编码见 ROW_* 常量组注释)。返回 (载荷字节, 尾部,
+    未剥载荷字节):
+
+    - 每个可推导字段的值都是字符串:载荷里该字段改 None 占位(键序
+      不变);值 == 按网段算的规范串 → 掩码不置位;≠ → 掩码置位、
+      原串追加进尾部。掩码为零则无尾部(b"")。
+    - ev 是「恰一个 dict 的 list」(A 家族 rebuild 的存盘形状,
+      records.append((net, [dict(insert_data)]))):剥里面那个 dict,
+      外层 list 形状不变(还原同规则,见 _restore_derivable)。
+    - 任一字段值不是字符串(显式 None / 整数等):不剥 —— 返回
+      (未剥载荷, b"", 未剥载荷)。调用方约定「载荷 == 未剥载荷 且
+      derivable 非空」即回落标记:该行写 JSON 行(读侧 JSON 行不还原,
+      原值逐字节保住 —— 二进制行读侧会把 None 填成规范串,不能装)。
+
+    derivable 为空时调用方根本不该进这里(rebuild 循环短路),进
+    了按回落处理(恒等返回)。
+    """
+    full = orjson.dumps(ev)
+    if not derivable:
+        return full, b"", full
+    # A 家族存盘形状 = [dict]:剥元素 dict,外层形状原样;非 dict 形
+    # (如 list-of-N 或标量)= 没有 named 字段,直接回落。
+    if (isinstance(ev, list) and len(ev) == 1 and isinstance(ev[0], dict)):
+        ev = ev[0]
+        wrapped = True
+    else:
+        wrapped = False
+    # ev 可能是证据对象(Evidence)而非 dict:经 orjson 往返拿键序 dict;
+    # 拷贝而非别名:剥动作不许改写调用方的证据本体(读回对拍要拿原值)。
+    if isinstance(ev, dict):
+        d = dict(ev)
+    elif isinstance(orjson.loads(full), dict):
+        d = orjson.loads(full)
+    else:
+        return full, b"", full
+    canonical = str(ipaddress.ip_network(
+        (int(net.network_address), net.prefixlen), strict=False))
+    mask = 0
+    chunks = b""
+    for i, name in enumerate(derivable):
+        v = d.get(name)
+        if not isinstance(v, str):
+            return full, b"", full      # 回落:原样写 JSON 行
+        d[name] = None                  # 载荷占位,键序不变
+        if v != canonical:
+            mask |= 1 << i
+            b = v.encode("utf-8")
+            # 长度字段是单字节(u8):原串 > 255 字节时 bytes([len(b)]) 抛
+            # ValueError。CIDR 串到不了——IPv4 点分十进制最长 15 字符、
+            # IPv6 compressed 最长 45 字符(RFC 5952)。
+            chunks += bytes([len(b)]) + b
+    tail = (struct.pack(">H", mask) + chunks) if mask else b""
+    stripped = orjson.dumps(d)
+    if wrapped:
+        stripped = orjson.dumps([d])
+    return stripped, tail, full
+
+
+def _read_hit(txn, env, key: bytes, raw: bytes, derivable: tuple) -> Any:
+    """lookup 命中后的取证据件(#1866 PR-3):JSON 行保持旧的惰性——
+    _payloads_db 仅在真要解引用时取(小 max_dbs 的测试 env 上无谓
+    open_db 会撞 DbsFullError);二进制行必须先判纪元(pay_db 有无),
+    交给 read_row。"""
+    if raw[0] == ROW_JSON_FIRST:
+        ev = decode_value(raw)[1]
+        if isinstance(ev, int):     # 惰性:_payloads_db 仅在解引用时取
+            ev = resolve_evidence(txn, ev, _payloads_db(env, txn))
+        return ev
+    _, ev = read_row(txn, key, raw, derivable=derivable,
+                     pay_db=_payloads_db(env, txn))
+    return ev
+
+
+def _decode_bin_row(raw: bytes, interned: bool):
+    """二进制行单趟解码(#1866 PR-3,F5 速度门热路径):一次算宽度和
+    偏移,同时出 (end, ev, tail)。截断错误文案与 decode_value 一致
+    (尾部解析的唯一实现在这里;速度回修后旧的独立切尾帮手已删)。"""
+    first = raw[0]
+    width = 4 if first == ROW_BIN_V4 else 16
+    pos = 1 + width
+    if interned:
+        if pos + 4 > len(raw):
+            raise ValueError("binary interned row truncated (payload ref)")
+    else:
+        if pos + 2 > len(raw):
+            raise ValueError("binary inline row truncated (payload length)")
+    end = int.from_bytes(raw[1:pos], "big")
+    if interned:
+        return end, struct.unpack_from(">I", raw, pos)[0], raw[pos + 4:]
+    n = struct.unpack_from(">H", raw, pos)[0]
+    pos += 2
+    payload = raw[pos:pos + n]
+    if len(payload) != n:
+        raise ValueError("binary inline row truncated (payload bytes)")
+    return end, orjson.loads(payload), raw[pos + n:]
+
+
+def read_row(txn, key: bytes, raw: bytes, *, derivable: tuple = (),
+             pay_db=None) -> tuple[int, Any]:
+    """读证据的唯一入口(#1866 PR-3 I-P1)。JSON 行原样返回:解码 +
+    引用解引用(字典化 JSON 纪元),不做可推导字段还原(旧纪元的
+    证据里存的就是原始值,还原反而改写历史字节)。二进制行:解码 →
+    引用号经 pay_db 解引用(pay_db 没给抛 TypeError)→ 还原可推导
+    字段。interned(引用行 vs 内联行)按纪元判定 = pay_db 是否为
+    None(布局与裁决出处见 ROW_* 常量组注释)。"""
+    first = raw[0]
+    if first == ROW_JSON_FIRST:
+        end, ev = decode_value(raw)
+        if isinstance(ev, int):
+            if pay_db is None:
+                raise TypeError("read_row needs pay_db to resolve "
+                                "interned payload refs")
+            ev = resolve_evidence(txn, ev, pay_db)
+        return end, ev
+    if first not in (ROW_BIN_V4, ROW_BIN_V6):
+        raise ValueError(f"unknown row-value format byte {first:#04x}")
+    interned = pay_db is not None
+    end, ev, tail = _decode_bin_row(raw, interned)
+    if isinstance(ev, int):
+        if pay_db is None:
+            raise TypeError("read_row needs pay_db to resolve "
+                            "interned payload refs")
+        ev = resolve_evidence(txn, ev, pay_db)
+    if isinstance(ev, (dict, list)):
+        ev = _restore_derivable(ev, tail, key, derivable)
+    return end, ev
+
+
 def _end_int(raw: bytes) -> int:
-    """Backscan 快路径:value 布局固定为 ``[end, evidence]`` 且 end 是无符号
-    整数或其字符串形式(>64-bit 的 v6 端点),首个 ``,`` 前的内容即 end —
-    免去每步 JSON 解码(嵌套回退时一步步解码曾把 miss p50 从 ~3µs 拖到
-    ~40µs)。"""
-    s = raw[1:raw.index(b",")]
-    if s[:1] == b'"':
-        s = s[1:-1]
-    return int(s)
+    """Backscan 快路径。行值首字节兼族/格式标识(布局见 ROW_* 常量组):
+    JSON 行仍走「首个 ``,`` 前即 end」的免解码读(嵌套回退时逐步解码曾
+    把 miss p50 从 ~3µs 拖到 ~40µs);二进制行 end 是定宽大端整数,直接
+    切片。其余首字节抛 ValueError(旧镜像读新行就是这个错,回滚负例
+    依它;见 ADR 0031「上线与回滚」)。"""
+    first = raw[0]
+    if first == ROW_JSON_FIRST:
+        s = raw[1:raw.index(b",")]
+        if s[:1] == b'"':
+            s = s[1:-1]
+        return int(s)
+    if first == ROW_BIN_V4:
+        return int.from_bytes(raw[1:5], "big")
+    if first == ROW_BIN_V6:
+        return int.from_bytes(raw[1:17], "big")
+    raise ValueError(f"unknown row-value format byte {first:#04x}")
 
 
 _PAYLOAD_DB_CACHE: dict[str, Any] = {}
@@ -395,7 +715,7 @@ def _prev_record(cur) -> bool:
 
 
 def lookup(env, ip_int: int, *, disjoint: bool = False,
-          ip_version: int = 4) -> Any:
+          ip_version: int = 4, derivable_fields: tuple = ()) -> Any:
     """Per-query read txn (LMDB read txns are not thread-safe to share).
 
     disjoint=True (sidecar epoch 绑定背书): 首候选(greatest start ≤ ip)
@@ -425,6 +745,10 @@ def lookup(env, ip_int: int, *, disjoint: bool = False,
 
     族必须显式声明:小 v6 整数(::,::1,::2)数值上落在 v4 范围,按数值
     分派会错编 4 字节 key(16 字节 key 环境下排序错乱→假命中/假漏,F1)
+
+    derivable_fields(#1866 PR-3):可推导字段名元组,交给 read_row 做
+    尾部还原(二进制行);JSON 行原样返回、不还原。空元组(缺省)=
+    行为与 #1866 前逐字节相同。
     """
     key_enc = (encode_key6 if ip_version == 6 else encode_key)
     bits = 128 if ip_version == 6 else 32
@@ -447,10 +771,11 @@ def lookup(env, ip_int: int, *, disjoint: bool = False,
                     return None
             # cursor 现在位于 greatest start ≤ ip(或 exact start)
             if ip_int <= _end_int(cur.value()):
-                ev = decode_value(cur.value())[1]
-                if isinstance(ev, int):     # 惰性:_payloads_db 仅在解引用时取
-                    ev = resolve_evidence(txn, ev, _payloads_db(env, txn))
-                return ev
+                # #1866 PR-3:两条命中路径都经 read_row(二进制行解码 +
+                # 解引用 + 可推导字段还原;JSON 行原样)。不相交库的可
+                # 推导字段源多数在这里命中,不还原 ip_range 会变空。
+                return _read_hit(txn, env, cur.key(), cur.value(),
+                                 derivable_fields)
             return None
         # 嵌套库前缀探测。#575 步 1 起按键长分支:旧格式(键宽 key_w)行为
         # 逐字节不变——该前缀层起点精确命中即返回;新格式(键宽 key_w+1,
@@ -486,15 +811,11 @@ def lookup(env, ip_int: int, *, disjoint: bool = False,
                 exact = key + bytes((plen,))
                 if cur.set_range(exact) and cur.key() == exact \
                         and ip_int <= _end_int(cur.value()):
-                    ev = decode_value(cur.value())[1]
-                    if isinstance(ev, int):
-                        ev = resolve_evidence(txn, ev, _payloads_db(env, txn))
-                    hits.append(ev)
+                    hits.append(_read_hit(txn, env, cur.key(), cur.value(),
+                                          derivable_fields))
             elif k == key and ip_int <= _end_int(cur.value()):  # 旧格式(原样)
-                ev = decode_value(cur.value())[1]
-                if isinstance(ev, int):     # 惰性:_payloads_db 仅在解引用时取
-                    ev = resolve_evidence(txn, ev, _payloads_db(env, txn))
-                return ev
+                return _read_hit(txn, env, cur.key(), cur.value(),
+                                 derivable_fields)
         return hits or None
 
 
@@ -556,7 +877,14 @@ def plens_path(base: Path) -> Path:
 # 字节 5/17B,同起点异长 CIDR 两条都存。旧 .rev=2 数据按 needs_convert
 # 版本戳腿判定不匹配 → 部署后全部族一次全量重建(ADR 0009 预期自愈,
 # 无迁移脚本;原始数据文件全程未动,哲学 1)。
-HARVEST_REV = 3
+# 4(#1866 PR-3,ADR 0031 决策二):行值改二进制(IP 行 = 首字节族标识
+# + end 定宽大端 + 载荷引用号 / 内联载荷,布局见 ROW_* 常量组注释)并
+# 剥可推导字段进行尾。旧 .rev=3 数据按 needs_convert 版本戳腿判定不匹
+# 配 → 部署后全部 IP 族一次全量重建(重建期间旧纪元照常答查询;部署
+# 与回滚注记见 doc/CHANGELOG.md #1866 PR-3 条目)。同批兑付三笔「开了
+# 载入期过滤但没升版本戳」的挂账:#450 otx、#514 nerd_medconf、#641
+# ciarm——它们的赎回条件就是「下次升版本戳」(三处源注释已随本代划账)。
+HARVEST_REV = 4
 # gen-2 兑付(issue #240 判例执行,2026-11-15):#239 tweetfeed 接入
 # infra_noise_filter 未 bump 的欠账,与 #347 reportedip 同款接入同批在
 # gen-2 到位(单调 +1:1→2)。存量族 .rev=1/缺失 = 不匹配 → 首跑一次
@@ -575,10 +903,12 @@ HARVEST_REV = 3
 # 全族迁移重建;存量 otx 族靠每日刷新重建自愈(download 每次重写数据文件),
 # 明账记在 otx.py 类注释与 CHANGELOG 部署注记,下次 bump 时顺带兑付。
 # (已兑付(生产手动更新),2026-11-25:不走全族重建。)
+# (已兑付(HARVEST_REV 3→4,#1866 PR-3):otx.py 类注释同步划账。)
 # 挂账(2026-11-27,#514):nerd_medconf 开 infra_noise_filter 同样未 bump,
 # 理由同 #450(存量族靠刷新重建自愈;明账记在 nerd_medconf.py 类注释与
 # CHANGELOG 部署注记),下次 bump 时与 otx 那笔一并兑付。
 # (已兑付(生产手动更新),2026-11-28:不走全族重建。)
+# (已兑付(HARVEST_REV 3→4,#1866 PR-3):nerd_medconf.py 类注释同步划账。)
 # 挂账(2026-11-29,#641):ciarm 开 infra_noise_filter 同样未 bump——当日
 # 本地快照里名单 ∩ curated = 0,没有要清的存量;生产未实测,若有靠 12 小时
 # 刷新重建自愈;下次因别的原因递增时无需另行兑付。
@@ -715,11 +1045,11 @@ def open_env_read(path: Path):
         # disjoint 库 196.5KB→5.3KB;生产 964MB 小机冷查 15-30ms/IP、
         # 盘读 1-2MB/IP 即此根因)。只关查询侧:rebuild_lmdb 写侧 staging
         # 的 lmdb.open(rebuild 期 detect_disjoint 自检扫描同 env)与提交前
-        # compact 重开的 lmdb.open 是顺序读,预读有益,保留默认;连带面
+        # rewrite 重开的 lmdb.open 是顺序读,预读有益,保留默认;连带面
         # backfill_disjoint 一次性 CLI 全键扫描,非生产热路径,可承受。
         env = lmdb.open(key, readonly=True, lock=False, subdir=True,
                         readahead=False,
-                        max_dbs=2)                  # pidx + payloads sub-dbs
+                        max_dbs=2)   # pidx + payloads;键库这边 = revindex + templates(ADR 0031)
         _OPEN_ENVS[key] = env
         # 新 handle 必失效旧句柄缓存:同路径旧 env 实例(已显式 close 或被
         # GC)名下的 payloads 句柄绑旧实例,跨实例使用报 "belongs to another
@@ -771,9 +1101,12 @@ def close_read_envs() -> int:
 
 def cleanup_stale(base: Path) -> None:
     """Startup cleanup: drop crash-leftover ``.new.*`` dirs and epoch dirs
-    not referenced by ptr. With no ptr (never built / first boot after
-    wipe) leave epoch dirs alone — next rebuild continues from max+1."""
+    not referenced by ptr. Also sweeps crash-leftover staged sidecar
+    *files* ``<base-prefixed>*.new.<digits>`` (#1939). With no ptr (never
+    built / first boot after wipe) leave epoch dirs alone — next rebuild
+    continues from max+1."""
     import os
+    import re
     import shutil
     if os.environ.get("IP_RADAR_POOL_CHILD"):
         # pool 子进程(_batch_pool._init_worker 设此旗标):staging 目录
@@ -785,29 +1118,71 @@ def cleanup_stale(base: Path) -> None:
         return
     live = read_ptr(base)
     prefix = base.name + "."
-    for child in parent.iterdir():
+    children = [c for c in parent.iterdir()
+                if c.is_dir() and c.name.startswith(prefix)]
+    names = {c.name for c in children}
+    # .cmp 的去留先在快照上判(评审 P2-6,#1866:收尾从几秒的压实拷贝
+    # 换成几分钟的按键序重写,在途重写的 .cmp 被这里误删 = 整次重建白
+    # 做)。判据 = 属主暂存(name 去 ".cmp" 后缀)在不在本轮快照里:
+    # 在(活的在途重写)→ 不碰;不在(进程已死)→ 崩溃残留,删。先
+    # 判后删,避免同一轮里先清掉属主暂存、又据已删状态把 .cmp 误判成
+    # 残留的顺序依赖。崩溃残留跨一轮:本轮暂存照删、.cmp 留到该 base
+    # 的下一次 cleanup_stale(load() / load_v6_side_state / 启动注册表 /
+    # face_compare)才清,期间多占一份盘(评审 P2-4)。drop_staging
+    # (车道失败终态、子进程确认结束后)不受此限,见那边的注释。
+    cmp_keep = {n for n in names if n.endswith(".cmp")
+                and n[:-len(".cmp")] in names}
+    for child in children:
         name = child.name
-        if not (child.is_dir() and name.startswith(prefix)):
-            continue
         tail = name[len(prefix):]
         parts = tail.split(".")
-        if tail.endswith(".cmp") or (
-                parts[-1].isdigit() and len(parts) >= 2 and parts[-2] == "new"):
-            shutil.rmtree(child, ignore_errors=True)   # .new.<pid> / .new.<pid>.cmp
+        if parts[-1].isdigit() and len(parts) >= 2 and parts[-2] == "new":
+            shutil.rmtree(child, ignore_errors=True)   # .new.<pid> 暂存
+            continue
+        if tail.endswith(".cmp"):
+            if name in cmp_keep:
+                continue
+            shutil.rmtree(child, ignore_errors=True)
             continue
         if parts[0].isdigit():
             epoch = int(parts[0])
             if live is not None and epoch != live:
                 shutil.rmtree(child, ignore_errors=True)
+    # #1939:_write_staged 在换名前进程被杀(SIGKILL/OOM,异常路径的
+    # 自清管不到)会留下 `<sidecar>.new.<pid>` 文件。按同一形制补扫:
+    # 只认普通文件、名字全匹配 `*.new.<纯数字>`(后缀必须整段纯数字,
+    # `x.new.abc` / `x.new.12.bak` / `x.new.` 都不算)、且带本 base 前缀
+    # ——别的 base 的暂存件归各自的 cleanup_stale,别的一律不碰。删前
+    # 先把清单记日志,留运维可回算的删除证据。
+    stale_files = sorted(
+        c for c in parent.iterdir()
+        if c.is_file() and c.name.startswith(prefix)
+        and re.fullmatch(r".*\.new\.[0-9]+", c.name))  # pid 是 ASCII 数字
+    if stale_files:
+        logger.info("cleanup_stale %s: removing staged sidecar files: %s",
+                    base.name, ", ".join(c.name for c in stale_files))
+        for c in stale_files:
+            # 删不掉只告警不抛:load() 在查询路径上,一个删不掉的暂存
+            # 件不能让整个 load() 抛错(评审 P2-3;与上方 rmtree 的
+            # ignore_errors 同口径)
+            try:
+                c.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("cleanup_stale %s: failed to remove %s",
+                               base.name, c.name)
 
 
 def drop_staging(base: Path) -> int:
     """定点暂存清扫(#478 返工裁决,评审建议 6 延伸):只删 crash-leftover
     形态的 ``.new.<pid>`` 暂存与 ``.cmp`` 临时目录,永不动纪元目录与
-    ptr/sidecar —— 与 cleanup_stale 的前半段同一判定(字面同式,防止两处
-    判定漂移),区别在不碰 ``parts[0].isdigit()`` 的纪元分支。调用方:
+    ptr/sidecar —— 只 ``.new.<pid>`` 一段与 cleanup_stale 同判定(字面
+    同式,防止两处判定漂移;cleanup_stale 另有 #1939 加的文件段,用
+    正则,这里不扫文件),``.cmp`` 与纪元分支的判定不同(见下),
+    区别在不碰 ``parts[0].isdigit()`` 的纪元分支。.cmp 这里
+    无条件删(评审 P2-6 与 cleanup_stale 的差异是有意的):调用方 =
     子进程重建车道在取消/停顿/读事故/管道异常四个失败终态、确认子进程
-    结束后调用(SourceBase.drop_staging);反复停顿会每次换 pid 留一个大
+    结束后调用(SourceBase.drop_staging),确认结束 = 没有在途重写,
+    它的 .cmp 必是残留。反复停顿会每次换 pid 留一个大
     暂存,原口径要等下次成功重建后的 load() 或重启才清,小机 40G 盘会
     被占满。IP_RADAR_POOL_CHILD 下不做(同 cleanup_stale 的理由:pool
     worker 懒孵化看到的暂存可能是主进程在途重建)。返回删除的目录数
@@ -879,17 +1254,224 @@ def initial_map_size(base: Path) -> int:
     return DEFAULT_MAP_SIZE
 
 
-def _write_staged(path: Path, text: str) -> Path:
-    """Write staging file + fsync so a replace never exposes torn bytes."""
+def _write_staged(path: Path, text: str, *, replace: bool = True) -> Path:
+    """Atomically update ``path``: write staging file + fsync (so a replace
+    never exposes torn bytes), then os.replace into place. #1939: on any
+    failure the staging file is unlinked before the exception propagates —
+    no ``*.new.<pid>`` residue; the success path issues the same syscalls
+    in the same order as before, bytes unchanged. ``replace=False`` is only
+    for the multi-sidecar commit lane (sidecars first, ptr LAST; the lane
+    cleans its own staged list in a ``finally``) — it gets the old
+    stage-only behavior and returns the staged path."""
     staged = path.parent / (path.name + f".new.{os.getpid()}")
-    with open(staged, "w") as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    return staged
+    try:
+        with open(staged, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if replace:
+            os.replace(staged, path)
+    except BaseException:
+        # #1939:写出或换名任一步失败,清掉自己的暂存件再原样上抛;
+        # unlink 自己的 OSError 吞掉,不能盖掉原异常(评审 P2-1)
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return path if replace else staged
 
 
 Auto = object()  # covered=Auto 哨兵:写库循环内统计覆盖数(见 rebuild_lmdb docstring)
+
+
+# ── 收尾统一:按键序重写(#1866,R9 / ADR 0031 决策三)──────────────
+# 两种写法(legacy 乱序插入 / batched 追加)的收尾统一成同一个实现:
+# 游标按键序读暂存环境 → putmulti(append=True) 写进新环境。游标给出
+# 的顺序就是有序,追加写落到新环境里叶页是满的(87–93%,今天压实拷贝
+# 搬过去的半满叶页 35–74%);新环境只装活数据,drop 掉的 pidx 空页不
+# 存在;payloads 登记键最后才入库,不再挡住首字节比它小的键。于是
+# legacy 不再需要压实拷贝,batched 不再把 pidx 空页留在文件里——
+# 「字典化源不许用 batched」的前提消失,#704 时代的字典化白名单
+# 退役(名字已随常量删除,不再出现在代码里;历史见 _base.py 淘汰注释)。批接口用 putmulti 而不是逐行 put 是为了速度(816 万行逐条调
+# Python 接口慢一倍以上);代价是 lmdb 3.0.0 的 putmulti 遇乱序会静默
+# 丢行、只让返回的两个数不相等,所以返回值断言 + 行数核对 + .count
+# 对账(audit-lmdb-writes.md 门槛)三道都要在。
+_REWRITE_BATCH_ROWS = 100_000
+# 批上限同时按行数和字节数卡:行值有大到 3 万多字节的(offensive_
+# agency 实测 36,954 字节,设计稿 §3.3),只按行数卡会把一批撑到几个 GB。
+_REWRITE_BATCH_BYTES = 32 << 20
+# 新环境映射一次给足:暂存环境实际占用页 × 页大小上浮 15%;低估靠
+# _rewrite_grow_map 翻倍重试(本票不加上限,_lmdb.py 今天也没有映射
+# 上限常量)。
+_REWRITE_MAP_HEADROOM = 1.15
+
+
+def _rewrite_grow_map(env) -> None:
+    """重写收尾的「写满翻倍」:与 _strkeys._grow_map 同形但无上限——
+    要装的数据刚核过行数,翻倍总会够。lmdb 2.x(cffi)方法名
+    set_mapsize,新别名 set_map_size,两版都在时优先新名。"""
+    setter = getattr(env, "set_map_size", None)
+    if setter is None:
+        setter = env.set_mapsize
+    setter(env.info()["map_size"] * 2)
+
+
+def _rewrite_put_batch(dst, batch, db, *, what: str, base_name: str,
+                       batch_no: int) -> None:
+    """一批追加写 + 两道纪律(audit-lmdb-writes.md 门槛):
+    ① 返回值断言:putmulti 返回的 (consumed, added) 必须 = (批条数,
+    批条数),不等 = 乱序静默丢行,抛(带源名、批号、三个数);
+    ② MapFullError 在 with 块**外面**接:事务随 with 块中止,不能从被
+    中止的事务里续写,_rewrite_grow_map 翻倍后同一批从头重写。"""
+    while True:
+        try:
+            with dst.begin(write=True) as dtxn:
+                dcur = dtxn.cursor(db=db)
+                consumed, added = dcur.putmulti(batch, append=True)
+            break
+        except lmdb.MapFullError:
+            _rewrite_grow_map(dst)
+    if (consumed, added) != (len(batch), len(batch)):
+        raise RuntimeError(
+            f"sorted rewrite {base_name}: {what} batch #{batch_no} "
+            f"putmulti consumed={consumed} added={added} "
+            f"expected=({len(batch)}, {len(batch)})")
+
+
+def _assert_entry_counts(src, dst, src_pay, dst_pay, base_name: str) -> None:
+    """行数核对:新环境行数 = 暂存环境行数(两侧含描述符键的口径一致),
+    字典化时载荷条数相等;不等 = 有行被静默丢,抛。"""
+    if dst.stat()["entries"] != src.stat()["entries"]:
+        raise RuntimeError(
+            f"sorted rewrite {base_name}: entry count mismatch "
+            f"dst={dst.stat()['entries']} src={src.stat()['entries']}")
+    if src_pay is not None:
+        with src.begin() as t:
+            src_n = t.stat(db=src_pay)["entries"]
+        with dst.begin() as t:
+            dst_n = t.stat(db=dst_pay)["entries"]
+        if dst_n != src_n:
+            raise RuntimeError(
+                f"sorted rewrite {base_name}: payloads count mismatch "
+                f"dst={dst_n} src={src_n}")
+
+
+def _seal_sorted_rewrite(staging: Path, target: Path, stage) -> None:
+    """收尾统一实现(#1866):按键序把暂存环境重写进 .cmp 新环境,再
+    改名。两个清扫器认 .cmp 后缀(prune 与 cleanup_stale),拼法与
+    压实拷贝时代一致。行值原样拷、一个字节不改;正确性由批返回值
+    断言 + 行数核对保证;失败退路(R-C1 路 A)在调用方 seal。
+    .cmp 目录在成功、失败两条路径上都不残留:成功被 rename 走,失败
+    在 except 里删。"""
+    cmp_dir = staging.parent / (staging.name + ".cmp")
+    base_name = target.name.rsplit(".", 1)[0]   # 剥纯数字纪元尾段回源名
+    src = dst = None
+    try:
+        shutil.rmtree(cmp_dir, ignore_errors=True)
+        cmp_dir.mkdir(parents=True)
+        src = lmdb.open(str(staging), readonly=True, lock=False,
+                        subdir=True, max_dbs=2)
+        used = (src.info()["last_pgno"] + 1) * src.stat()["psize"]
+        map_size = max(DEFAULT_MAP_SIZE, int(used * _REWRITE_MAP_HEADROOM))
+        dst = lmdb.open(str(cmp_dir), map_size=map_size, subdir=True,
+                        writemap=False, sync=False, metasync=False,
+                        max_dbs=2)
+        if stage is not None:
+            stage("rewrite")
+        # 主库行:一个只读事务、一个游标,按键序走。只拷数据行——键是
+        # PAYLOADS_NAME / PIDX_NAME 的跳过(它们是子库登记键,不是数据;
+        # 拷过去会把子库的登记项写成普通数据),其余键宽必须在
+        # _DATA_KEY_WIDTHS 里,不认识的东西不能静默拷。
+        batch: list = []
+        batch_bytes = 0
+        batch_no = 0
+        with src.begin() as stxn:
+            scur = stxn.cursor()
+            for k, v in scur:
+                if k in (PAYLOADS_NAME, PIDX_NAME):
+                    continue
+                if len(k) not in _DATA_KEY_WIDTHS:
+                    raise RuntimeError(
+                        f"sorted rewrite {base_name}: unexpected main-db "
+                        f"key width {len(k)}")
+                batch.append((k, v))
+                batch_bytes += len(k) + len(v)
+                if (len(batch) >= _REWRITE_BATCH_ROWS
+                        or batch_bytes >= _REWRITE_BATCH_BYTES):
+                    batch_no += 1
+                    _rewrite_put_batch(dst, batch, None, what="main",
+                                       base_name=base_name,
+                                       batch_no=batch_no)
+                    batch = []
+                    batch_bytes = 0
+        if batch:
+            batch_no += 1
+            _rewrite_put_batch(dst, batch, None, what="main",
+                               base_name=base_name, batch_no=batch_no)
+            batch = []
+        # pidx 子库在 _commit_lane 第一步已 drop,收尾时不该有;还在 =
+        # drop 没生效,抛而不是默默拷过去。
+        try:
+            src.open_db(PIDX_NAME, create=False)
+        except lmdb.NotFoundError:
+            pass
+        else:
+            raise RuntimeError(
+                f"sorted rewrite {base_name}: staging still has a pidx "
+                f"sub-db (drop in _commit_lane did not take effect)")
+        # 载荷子库:主库行全写完之后再 open_db(create=True) 登记——
+        # 登记键最后才入库,不再挡住首字节比它小的键。源无 payloads 库
+        # (NotFoundError)= 内联族,跳过。
+        try:
+            src_pay = src.open_db(PAYLOADS_NAME, create=False)
+        except lmdb.NotFoundError:
+            src_pay = None
+        if src_pay is not None:
+            dst_pay = dst.open_db(PAYLOADS_NAME, create=True)
+            pay_no = 0
+            with src.begin(db=src_pay) as stxn:
+                for k, v in stxn.cursor():
+                    batch.append((k, v))
+                    batch_bytes += len(k) + len(v)
+                    if (len(batch) >= _REWRITE_BATCH_ROWS
+                            or batch_bytes >= _REWRITE_BATCH_BYTES):
+                        pay_no += 1
+                        _rewrite_put_batch(dst, batch, dst_pay,
+                                           what="payloads",
+                                           base_name=base_name,
+                                           batch_no=pay_no)
+                        batch = []
+                        batch_bytes = 0
+            if batch:
+                pay_no += 1
+                _rewrite_put_batch(dst, batch, dst_pay, what="payloads",
+                                   base_name=base_name, batch_no=pay_no)
+        # 行数核对:不等 = 有行被静默丢,抛(见 _assert_entry_counts)。
+        _assert_entry_counts(src, dst, src_pay,
+                             dst_pay if src_pay is not None else None,
+                             base_name)
+        dst.sync(True)
+        src.close()
+        src = None
+        dst.close()
+        dst = None
+        # 删暂存必须在改名成功之后(评审 P1-1,#658 F1 同形):先删
+        # staging 再改名,改名一失败 except 把核过行数的 .cmp 一并删掉,
+        # 调用方回退的 os.rename(staging, target) 必然 FileNotFoundError
+        # ——两份都没了。改名成功后暂存才成垃圾,删掉安全。
+        if stage is not None:
+            stage("rename")
+        os.rename(cmp_dir, target)
+        shutil.rmtree(staging, ignore_errors=True)
+    except Exception:
+        # 任何异常:关环境、删半成品 .cmp,再往外抛(退路在调用方)。
+        if src is not None:
+            src.close()
+        if dst is not None:
+            dst.close()
+        shutil.rmtree(cmp_dir, ignore_errors=True)
+        raise
 
 
 class WriteMode(Protocol):
@@ -945,17 +1527,29 @@ class LegacyWriteMode:
         return env, pidx_db, pay_db
 
     def put_batch(self, txn, batch, pidx_db, pay_db, next_id: int, *,
-                  sorted_input: bool = False) -> int:
+                  sorted_input: bool = False, ip_version: int = 4) -> int:
         """写完一批,返回 ref_id 分配器新值(字典化分支会推进)。
 
         sorted_input(#658 PR3b):调用方声明输入按键有序。本写法是
         writemap 随机插入,对键序不敏感,忽略该声明——参数只为与
         WriteMode 协议(两个实现经同一接缝可换)签名对齐。
+        ip_version(#1866 PR-3):行值首字节兼族标识,二进制行需要;
+        JSON 时代行格式族无关,此参缺省 4。批记录 = 五元组
+        (键, end_int, 载荷, 可推导尾部, 未剥载荷)——尾部/未剥载荷
+        由写库循环给(I-P3 起 _strip_derivable 产物;空尾 = b""/None)。
         """
         # 分支条件 pidx_db 非 None ⇔ intern_payloads(由 open 两个命名库
         # 同开同 None 保证),与搬出前的闭包变量同判。
         if pidx_db is not None:
-            for k, end_int, payload in batch:
+            for k, end_int, payload, tail, full in batch:
+                if full is not None and full == payload:
+                    # 回落行(I-P3):可推导字段值非字符串,没剥成——
+                    # 写 JSON 行、载荷原样、不进字典(二进制行读侧会把
+                    # None 填成规范串,回落行不能装;标记约定见
+                    # _strip_derivable)。epoch 均匀性不受影响:判别是
+                    # 「引用行 vs 内联行」,JSON 行由首字节直接分派。
+                    txn.put(k, _encode_value_inline(end_int, full))
+                    continue
                 # 字典化:payload 首见入典(pidx 反查 + payloads 本体),
                 # 已见则复用其 ref_id;写入值一律 encode_value_ref
                 # 编码(写侧无裸标量 evidence,天然隔离读侧判定)
@@ -968,13 +1562,23 @@ class LegacyWriteMode:
                             db=pidx_db)
                     txn.put(pid, payload, db=pay_db)
                     next_id += 1
-                txn.put(k, encode_value_ref(
-                    end_int, int.from_bytes(pid, "big")))
+                txn.put(k, encode_row_ref(
+                    end_int, int.from_bytes(pid, "big"),
+                    ip_version=ip_version, tail=tail))
         else:
             # 不字典化(#658):证据内联进主库值,pidx 随机序
             # 反查树零写入;键序插入使写盘 ≈ 产物(放大 ≈ 1)。
-            for k, end_int, payload in batch:
-                txn.put(k, _encode_value_inline(end_int, payload))
+            for k, end_int, payload, tail, full in batch:
+                if full is not None and full == payload:
+                    # 回落行(I-P3):同字典化分支的约定——JSON 行、
+                    # 载荷原样、不带尾部(二进制行读侧会把 None 占位
+                    # 填成规范串,非串原值 / 缺键形状装不住;标记约定
+                    # 见 _strip_derivable;review-1942-r2 N1)。
+                    txn.put(k, _encode_value_inline(end_int, full))
+                    continue
+                txn.put(k, encode_row_inline(
+                    end_int, payload, ip_version=ip_version,
+                    tail=tail, full_payload_bytes=full))
         return next_id
 
     def sync(self, env) -> None:
@@ -991,43 +1595,30 @@ class LegacyWriteMode:
         # (#658:减了会让 .count 恒少 1,test_count_sidecar_invariant 红)。
         return env.stat()["entries"] - (1 if intern_payloads else 0)
 
-    def seal(self, staging: Path, target: Path, stage) -> None:
-        # 提交前 compact:staging 以 writemap 免刷盘建库,文件尺寸是 map 预分配
-        # 而非真实数据量——close 后只读重开再 copy(compact=True)才回收;失败
-        # 退回直 rename(只少回收磁盘,不伤正确性)。残留 .cmp 由 prune 与
-        # cleanup_stale 兜底。
-        cmp_dir = staging.parent / (staging.name + ".cmp")
-        if stage is not None:
-            stage("compact")
-        shutil.rmtree(cmp_dir, ignore_errors=True)
-        cmp_dir.mkdir(parents=True)
+    def seal(self, staging: Path, target: Path, stage, *,
+             rewrite=None) -> None:
+        # 收尾 = 按键序重写(#1866,R9 / ADR 0031 决策三,与
+        # BatchedWriteMode.seal 共用 _seal_sorted_rewrite):替代压实拷贝
+        # ——压实按页原样搬,乱序插入留下的半满叶页搬过去还是半满;重写
+        # 让新环境叶页是满的。失败退路(R-C1 路 A):重写只省盘、不是
+        # 正确性门槛(正确性由行数核对与 .count 对账保证),删半成品
+        # .cmp、WARNING 带源名和异常全文、退回直接改名(产物与旧 batched
+        # 产物一样正确只是大,下次重建自然再走重写);改名再失败则
+        # raise from 成链,两个 traceback 都可见(F1 #658 同纪律)。
+        # rewrite 参数 = 测试缝(#1754 先例):缺省 None = 生产行为不变。
+        base_name = target.name.rsplit(".", 1)[0]   # 剥纯数字纪元尾段回源名
         try:
-            renv = lmdb.open(str(staging), readonly=True, lock=False, subdir=True)
-            renv.copy(str(cmp_dir), compact=True)
-            renv.close()
-            shutil.rmtree(staging, ignore_errors=True)
-            if stage is not None:
-                stage("rename")
-            os.rename(cmp_dir, target)
-        except Exception as compact_err:
-            # F1(#658):原写法 `except Exception: os.rename(...)` 把 compact
-            # 段的原始异常整个吞掉——2026-11-29 线上 ipinfo_lite 第一次重建
-            # 死在本分支回退 rename 的 FileNotFoundError,根因(谁删了 staging
-            # 与 .cmp)至今未定位,原始 traceback 已不可考。现在:回退 rename
-            # 成功也要把 compact 异常全文记进日志;回退也失败则两个异常一起抛
-            # (raise from 成链,traceback 两段都可见)。
+            (rewrite or _seal_sorted_rewrite)(staging, target, stage)
+        except Exception as rewrite_err:
+            logger.warning("rebuild %s: sorted rewrite failed, fell back to "
+                           "plain rename: %s", base_name, rewrite_err,
+                           exc_info=rewrite_err)   # 带栈,只文本不知错在哪行
             try:
                 if stage is not None:
                     stage("rename")
-                os.rename(staging, target)   # compact 失败退回直 rename(只少回收,不伤正确性)
+                os.rename(staging, target)   # 重写失败退回直改名(只少省盘,不伤正确性)
             except Exception as rename_err:
-                raise rename_err from compact_err
-            # 日志文案与搬出前逐字节一致:rebuild_lmdb 传 base.name,而
-            # target.name = base.name + "." + epoch(epoch 是纯数字),剥尾段即回。
-            base_name = target.name.rsplit(".", 1)[0]
-            logger.warning("rebuild %s: compact copy failed, fell back to plain "
-                           "rename: %s", base_name, compact_err,
-                           exc_info=compact_err)  # 带栈,只文本不知错在哪行(返工建议 7)
+                raise rename_err from rewrite_err
 
     def abort(self, env, staging: Path) -> None:
         """弃提交善后:关 env、删 staging(旧 epoch/ptr 原样)。"""
@@ -1036,12 +1627,14 @@ class LegacyWriteMode:
 
 
 class BatchedWriteMode:
-    """第二种写法(#658 PR3b):小批量提交、不预映射、有序输入走追加、
-    不压实。经 WriteMode 接缝与 LegacyWriteMode 可互换。开法规则
-    (#704 起五源已翻缺省):缺省 legacy;内联源可翻 batched(无需
-    名单);字典化源须进 _sources/_base.py 的
-    _BATCHED_DICTIONARY_ALLOWLIST,守卫
-    backend/tests/source_infra/test_batched_write_mode_guard.py。
+    """第二种写法(#658 PR3b):小批量提交、不预映射、有序输入走追加。
+    经 WriteMode 接缝与 LegacyWriteMode 可互换;收尾(#1866 起)与
+    legacy 共用按键序重写(_seal_sorted_rewrite),两种写法从此只差
+    「暂存环境怎么写」。开法规则(#1866 起,#704 规则作废):内联源
+    与字典化源都可翻 batched——字典化源膨胀的前提是旧收尾只 rename、
+    pidx 空页留文件里(2.3–4.1×,出处见下),重写收尾把它清掉;
+    守卫 backend/tests/source_infra/test_batched_write_mode_guard.py
+    改钉「两种写法收尾后布局相同」。
 
     出发点(服务器原型读数 README-pr3b-proto.md,2026-11-30/12-01,
     新机 203.88.116.84):不用 writemap + 有序追加 + 不压实,ipinfo_lite
@@ -1065,9 +1658,10 @@ class BatchedWriteMode:
        整批重试」——在事务内吞掉继续写会崩 MDB_BAD_TXN(服务器原型
        教训,README-pr3b-proto.md 末段)。字典化分支 pidx/payloads 保持
        普通 put(反查树天然乱序),主库按有序与否决定追加。
-    ③ seal:不压实,直接 rename(staging 文件本就 ≈ 真实数据量,
-       no-writemap 下压实只增不减,见上);stage("rename") 心跳照旧,
-       不创建 .cmp。回退次数(append_fallback)落一行日志,进 PR 报数。
+    ③ seal(#1866 改):与 legacy 共用按键序重写(_seal_sorted_rewrite
+       → .cmp 新环境 → rename);append_fallback 日志移到重写成功后。
+       「no writemap, no compact」日志行文案保留(staging 文件本就 ≈
+       真实数据量的读数结论仍成立,重写只把叶页填满、清 pidx 空页)。
     ④ count_keys/sync/abort:与 LegacyWriteMode 同(继承语义,代码
        各自独立,便于两实现各自演进互不牵连)。
     """
@@ -1106,10 +1700,19 @@ class BatchedWriteMode:
             txn.put(k, val)
 
     def put_batch(self, txn, batch, pidx_db, pay_db, next_id: int, *,
-                  sorted_input: bool = False) -> int:
-        """写完一批,返回 ref_id 分配器新值(字典化分支会推进)。"""
+                  sorted_input: bool = False, ip_version: int = 4) -> int:
+        """写完一批,返回 ref_id 分配器新值(字典化分支会推进)。
+        批记录与 ip_version 参的形状见 LegacyWriteMode.put_batch
+        (#1866 PR-3 起两实现同形)。"""
         if pidx_db is not None:
-            for k, end_int, payload in batch:
+            for k, end_int, payload, tail, full in batch:
+                if full is not None and full == payload:
+                    # 回落行(I-P3):同 LegacyWriteMode 字典化分支的
+                    # 约定——JSON 行、载荷原样、不带尾部、不进字典。
+                    self._put_main(txn, k,
+                                   _encode_value_inline(end_int, full),
+                                   sorted_input)
+                    continue
                 hit = txn.get(_pidx_key(payload), db=pidx_db)
                 if hit is not None and hit[8:] == payload:
                     pid = hit[:8]
@@ -1119,13 +1722,23 @@ class BatchedWriteMode:
                             db=pidx_db)          # 反查树乱序:普通 put
                     txn.put(pid, payload, db=pay_db)
                     next_id += 1
-                self._put_main(txn, k, encode_value_ref(
-                    end_int, int.from_bytes(pid, "big")), sorted_input)
+                self._put_main(txn, k, encode_row_ref(
+                    end_int, int.from_bytes(pid, "big"),
+                    ip_version=ip_version, tail=tail), sorted_input)
         else:
             # 不字典化(#658):证据内联进主库值;有序声明时走追加。
-            for k, end_int, payload in batch:
+            for k, end_int, payload, tail, full in batch:
+                if full is not None and full == payload:
+                    # 回落行(I-P3):同 LegacyWriteMode 内联分支的
+                    # 约定——JSON 行、载荷原样、不带尾部。
+                    self._put_main(txn, k,
+                                   _encode_value_inline(end_int, full),
+                                   sorted_input)
+                    continue
                 self._put_main(txn, k,
-                               _encode_value_inline(end_int, payload),
+                               encode_row_inline(
+                                   end_int, payload, ip_version=ip_version,
+                                   tail=tail, full_payload_bytes=full),
                                sorted_input)
         return next_id
 
@@ -1137,13 +1750,26 @@ class BatchedWriteMode:
         # 描述符键,内联不减);口径论证见彼处。
         return env.stat()["entries"] - (1 if intern_payloads else 0)
 
-    def seal(self, staging: Path, target: Path, stage) -> None:
-        # 不压实直接 rename(类 docstring ③):stage("rename") 心跳照旧
-        # (#658 提交段停顿计时靠任何一行输出重置)。
+    def seal(self, staging: Path, target: Path, stage, *,
+             rewrite=None) -> None:
+        # 收尾与 LegacyWriteMode.seal 同一实现(#1866):按键序重写回收
+        # drop 掉的 pidx 空页,「batched 字典化膨胀 2.3–4.1×」的前提消失。
+        # append_fallback 日志移到重写成功之后;失败退路同 Legacy
+        # (R-C1 路 A)。rewrite 参数 = 测试缝,缺省 None = 生产行为不变。
         base_name = target.name.rsplit(".", 1)[0]   # 同 Legacy.seal:剥纯数字纪元尾段回源名
-        if stage is not None:
-            stage("rename")
-        os.rename(staging, target)
+        try:
+            (rewrite or _seal_sorted_rewrite)(staging, target, stage)
+        except Exception as rewrite_err:
+            logger.warning("rebuild %s: sorted rewrite failed, fell back to "
+                           "plain rename: %s", base_name, rewrite_err,
+                           exc_info=rewrite_err)
+            try:
+                if stage is not None:
+                    stage("rename")
+                os.rename(staging, target)
+            except Exception as rename_err:
+                raise rename_err from rewrite_err
+            return
         logger.info("rebuild %s: batched write mode (no writemap, no compact) "
                     "append_fallback=%d", base_name, self.append_fallbacks)
 
@@ -1311,11 +1937,12 @@ class _Lane:
                  "pidx_db", "pay_db", "intern_payloads", "batch", "next_id",
                  "n", "cov", "track_cov", "ip_version", "key_enc",
                  "plens_seen", "disjoint_ok", "max_end", "companions",
-                 "records_sorted")
+                 "records_sorted", "derivable_fields")
 
     def __init__(self, mode, base: Path, *, ip_version: int,
                  intern_payloads: bool, map_size: "int | None" = None,
-                 track_cov: bool = False, records_sorted: bool = False):
+                 track_cov: bool = False, records_sorted: bool = False,
+                 derivable_fields: tuple = ()):
         if ip_version not in (4, 6):
             raise ValueError(f"ip_version must be 4 or 6, got {ip_version!r}")
         self.mode = mode
@@ -1325,6 +1952,9 @@ class _Lane:
         self.track_cov = track_cov        # covered=Auto ⇒ 写库循环内统计覆盖数
         self.companions = []
         self.records_sorted = records_sorted   # #658 PR3b:透传 put_batch 的 sorted_input
+        # 可推导字段名(#1866 PR-3;I-P2 先接线,I-P3 起写库循环经
+        # _strip_derivable 消费 —— 空元组 = 今天行为,载荷不剥不置尾)。
+        self.derivable_fields = derivable_fields
         self.epoch = next_epoch(base)
         self.target = env_dir(base, self.epoch)
         self.staging = base.parent / f"{self.target.name}.new.{os.getpid()}"
@@ -1350,8 +1980,11 @@ class _Lane:
         self.disjoint_ok = True
         self.max_end = -1
 
-    def add(self, net, payload: bytes) -> None:
-        """一条已解析记录入批(net = IPv4/IPv6Network,payload = 载荷字节)。"""
+    def add(self, net, payload: bytes, tail: bytes = b"",
+            full_payload_bytes: "bytes | None" = None) -> None:
+        """一条已解析记录入批(net = IPv4/IPv6Network,payload = 载荷字节;
+        tail / full_payload_bytes = 可推导字段尾部与未剥载荷,#1866 PR-3
+        I-P3 起由写库循环给,缺省 = 不剥不置尾)。"""
         if self.track_cov:
             if self.ip_version == 6:
                 self.cov += 1             # count-as-1 (与 covered_ip_count(v6) 同构)
@@ -1368,7 +2001,8 @@ class _Lane:
         # 的绊线已删(#575 步 2,grill Q5,2026-10-11):新键格式下不再
         # 丢失,WARNING 会刷屏,scripts/audit_same_start.py 降级为信息性
         # 盘点、退出码恒 0。
-        self.batch.append((self.key_enc(s, net.prefixlen), e, payload))
+        self.batch.append((self.key_enc(s, net.prefixlen), e, payload,
+                           tail, full_payload_bytes))
         self.plens_seen.add(net.prefixlen)
         self.n += 1
 
@@ -1378,7 +2012,8 @@ class _Lane:
                 with self.env.begin(write=True) as txn:
                     self.next_id = self.mode.put_batch(
                         txn, self.batch, self.pidx_db, self.pay_db,
-                        self.next_id, sorted_input=self.records_sorted)
+                        self.next_id, sorted_input=self.records_sorted,
+                        ip_version=self.ip_version)
                 self.batch = []
             except lmdb.MapFullError:
                 self.env.set_mapsize(self.env.info()["map_size"] * 2)
@@ -1515,8 +2150,9 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
                  build_end: "float | None" = None,
                  source_name: "str | None" = None) -> int:
     """一个 lane 的提交尾(#658 PR3c 从 rebuild_lmdb 提出,单族/双族共用;
-    顺序不变量照旧:drop-pidx → sync → compact/rename → raw 二取 →
-    sidecars → ptr LAST → on_commit → covered_setter → prune)。
+    顺序不变量照旧(#1866 起 compact 段 = 按键序重写 rewrite):drop-pidx
+    → sync → rewrite/rename → raw 二取 → sidecars → ptr LAST →
+    on_commit → covered_setter → prune)。
 
     build_end = 构建循环结束点(评审二-2):一遍路径传,#670 行的
     build_s 量到它为止,不再把兄弟 lane 的提交尾灌进去;单族路径不传,
@@ -1546,7 +2182,7 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
     disjoint = True if lane.disjoint_ok else detect_disjoint(lane.env)
     lane.env.close()                  # closed BEFORE rename — Windows-safe
     lane.mode.seal(lane.staging, lane.target, stage)
-    # #669 签名二取(兜底):任务书定的抛点窗口 = compact/rename 之后、
+    # #669 签名二取(兜底):任务书定的抛点窗口 = rewrite/rename 之后、
     # 写 sidecar 和换 .ptr 之前,取窗口内最早点(距 .ptr 换名只剩毫秒级
     # 的 sidecar 写入 + 换名,残留 TOCTOU 窗口最小)。中取是经济主查
     # (调用方循环结束后),此处保留当兜底。不同即弃提交:抛前先 rmtree
@@ -1567,15 +2203,19 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
             f"{raw_sig} -> {new_sig}")
     staged = []
     try:
-        staged.append((_write_staged(count_path(lane.base), str(n_keys)),
+        staged.append((_write_staged(count_path(lane.base), str(n_keys),
+                                     replace=False),
                        count_path(lane.base)))
         if covered is not None:
-            staged.append((_write_staged(cov_path(lane.base), str(covered)),
+            staged.append((_write_staged(cov_path(lane.base), str(covered),
+                                         replace=False),
                            cov_path(lane.base)))
         staged.append((_write_staged(
-            disjoint_path(lane.base), f"{lane.epoch} {1 if disjoint else 0}"),
+            disjoint_path(lane.base), f"{lane.epoch} {1 if disjoint else 0}",
+            replace=False),
             disjoint_path(lane.base)))
-        staged.append((_write_staged(rev_path(lane.base), str(HARVEST_REV)),
+        staged.append((_write_staged(rev_path(lane.base), str(HARVEST_REV),
+                                     replace=False),
                        rev_path(lane.base)))         # ADR 0009:rebuild 必盖章
         # .plens 旁表(#575 步 3):首 token 纪元戳 + 空格分隔升序一行、
         # 尾换行(#617 评审必改 2 加戳,理由见 _plens_probe_set 旁注释);
@@ -1585,11 +2225,12 @@ def _commit_lane(lane, *, stage, covered, covered_setter, on_commit,
         staged.append((_write_staged(
             plens_path(lane.base),
             " ".join([str(lane.epoch)] + [str(p) for p in sorted(lane.plens_seen)])
-            + "\n"),
+            + "\n", replace=False),
             plens_path(lane.base)))
         for s, final in staged:                       # sidecars commit first
             os.replace(s, final)
-        p_staged = _write_staged(ptr_path(lane.base), str(lane.epoch))
+        p_staged = _write_staged(ptr_path(lane.base), str(lane.epoch),
+                                 replace=False)
         os.replace(p_staged, ptr_path(lane.base))     # ptr LAST
         staged.clear()
     finally:
@@ -1744,7 +2385,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
                  records_sorted: bool = False,
                  raw_files: "Callable[[], list[Path]] | None" = None,
                  raw_sig0: tuple | None = None,
-                 source_name: "str | None" = None) -> int:
+                 source_name: "str | None" = None,
+                 derivable_fields: tuple = ()) -> int:
     """Stream-build a fresh epoch env, then atomically swap via ptr.
 
     Commit order (crash invariant): rename closed env dir → sidecars (staged
@@ -1789,11 +2431,13 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     v4 主族永不传,守卫保持严格(feed 改格式仍拒绝空重建)。
 
     intern_payloads:字典化开关(缺省 True = 现状)。True:载荷首见入
-    payloads 值字典(pidx 反查 + payloads 本体),主库值 [end, ref_id],
+    payloads 值字典(pidx 反查 + payloads 本体),主库值为字典化行(引
+    用号;#1866 PR-3 起写二进制行,布局见 ROW_* 常量组注释),
     提交前 drop pidx,读侧经 resolve_evidence 解引用。False(#658):
     pidx/payloads 两个命名库**一个都不打开**(打开即留命名库描述符键,
-    .count 与逐键对拍都会差 1),主库值直接写 [end, evidence] 内联
-    证据;读侧 encode_value/resolve_evidence/lookup 双形态兼容,零改动。
+    .count 与逐键对拍都会差 1),主库值直接写内联行(#1866 PR-3 起
+    二进制;旧格式对照 = _encode_value_inline 的 JSON 行;布局见
+    ROW_* 常量组注释)内联;读侧 encode_value/resolve_evidence/lookup 双形态兼容,零改动。
     哪些源关:由底座属性 SourceBase.intern_payloads(_base.py,含门槛
     与代价口径)与名册规则(离线体检
     backend/tests/sources/test_dedup_ratio_inline_gate.py)决定——
@@ -1801,13 +2445,14 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     内联;数字出处见属性注释(#658/#667)。
 
     stage:可选 (name) 回调,提交段每一步开始前调一次:"drop-pidx"(仅
-    字典化时)、"sync"、"compact"、"rename";`None` 时回落到模块级
+    字典化时)、"sync"、"rewrite"(#1866 起收尾统一成按键序重写;阶段
+    名只是心跳,没有消费方按名字分派)、"rename";`None` 时回落到模块级
     `_STAGE_SINK`(子进程车道经 `_lmdb.set_stage_sink` 注册,#658 PR3a)。
     子进程车道经
     _rebuild_child 以 `STAGE <name>` 行上报,父进程的停顿计时见任何
     输出行即重置、阶段名落任务记录与日志(#658:提交段天然无 PROG,
     2026-11-29 线上 v6 腿静默 60 分钟被停顿线杀,死在 sync 还是
-    compact 只能靠 .cmp 目录在不在反推)。
+    rewrite 只能靠 .cmp 目录在不在反推)。
 
     raw:原始数据路径(#669 混代守卫,2026-11-30)。重建是一条流:读
     原始文件 → 建暂存库 → 换 .ptr,读文件与换指针之间隔了整个建库时间
@@ -1868,7 +2513,8 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
     lane = _Lane(mode, base, ip_version=ip_version,
                  intern_payloads=intern_payloads, map_size=map_size,
                  track_cov=covered is Auto,   # 单族一遍 = 一个 lane(#658 PR3c)
-                 records_sorted=records_sorted)   # #658 PR3b:有序声明入 lane
+                 records_sorted=records_sorted,   # #658 PR3b:有序声明入 lane
+                 derivable_fields=derivable_fields)   # #1866 PR-3:I-P3 剥字段用
     # 无 __len__ 的流式 records(mmdb 迭代等):total 未知时用调用方的
     # 上一轮计数估计(total_est,刷新场景下极准);仍无则 0(UI --%)。
     total = len(records) if hasattr(records, "__len__") else total_est
@@ -1880,7 +2526,18 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
         net = _parse_record(cidr, ip_version)
         if net is None:
             continue
-        lane.add(net, orjson.dumps(evidence))
+        tail = b""
+        full = None
+        if derivable_fields:
+            # 剥字段路径由 _strip_derivable 统一 dumps(返回三元组里的
+            # full 就是未剥载荷字节)——这里不再先 dumps 一次,每条记录
+            # orjson.dumps 恒恰一次(#1866 回修 P3-4:可推导源原先被
+            # dumps 两份等字节,白烧一遍序列化)。
+            payload, tail, full = _strip_derivable(evidence, net,
+                                                   derivable_fields)
+        else:
+            payload = orjson.dumps(evidence)
+        lane.add(net, payload, tail, full)
         if len(lane.batch) >= BATCH_SIZE:
             lane.maybe_abort()
             lane.flush()
@@ -1949,6 +2606,7 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                         write_mode: "WriteMode | None" = None,
                         records_sorted: bool = False,
                         source_name: "str | None" = None,
+                        derivable_fields: tuple = (),
                         ) -> tuple[int, int]:
     """One records source → both family envs (spec §3).
 
@@ -2011,6 +2669,7 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
             intern_payloads=intern_payloads, stage=stage,
             write_mode=write_mode,             # #658 PR3b 透传一遍分流
             records_sorted=records_sorted,     # #658 PR3b 透传一遍分流
+            derivable_fields=derivable_fields, # #1866 PR-3 透传一遍分流
             source_name=source_name,           # #898 修批 P2-1:源名透传 ndjson
             raw=raw, raw_files=raw_files, raw_sig0=raw_sig0)
     if callable(records):
@@ -2033,6 +2692,7 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           intern_payloads=intern_payloads, stage=stage,
                           write_mode=write_mode,             # #658 PR3b 透传两腿
                           records_sorted=records_sorted,     # #658 PR3b 透传两腿
+                          derivable_fields=derivable_fields, # #1866 PR-3 透传两腿
                           source_name=source_name,           # #898 修批 P2-1
                           raw=raw,                       # #669 混代守卫透传
                           raw_files=raw_files,           # #675 目录清单透传
@@ -2055,6 +2715,7 @@ def rebuild_dual_family(records, v4_base: Path, v6_base: Path, *,
                           intern_payloads=intern_payloads, stage=stage,
                           write_mode=write_mode,             # #658 PR3b 透传两腿
                           records_sorted=records_sorted,     # #658 PR3b 透传两腿
+                          derivable_fields=derivable_fields, # #1866 PR-3 透传两腿
                           source_name=source_name,           # #898 修批 P2-1
                           raw=raw,                       # #669 混代守卫透传
                           raw_files=raw_files,           # #675 目录清单透传
@@ -2069,6 +2730,7 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
                            write_mode: "WriteMode | None" = None,
                            records_sorted: bool = False,
                            source_name: "str | None" = None,
+                           derivable_fields: tuple = (),
                            raw, raw_files, raw_sig0) -> tuple[int, int]:
     """两族一遍分流(#658 PR3c,设计草案 658-第三张定稿 §5)。
 
@@ -2104,10 +2766,12 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
         records = records()
     lane4 = _Lane(mode, v4_base, ip_version=4,
                   intern_payloads=intern_payloads, track_cov=covered4 is Auto,
-                  records_sorted=records_sorted)   # #658 PR3b
+                  records_sorted=records_sorted,   # #658 PR3b
+                  derivable_fields=derivable_fields)   # #1866 PR-3:I-P3 剥字段用
     lane6 = _Lane(mode, v6_base, ip_version=6,
                   intern_payloads=intern_payloads, track_cov=covered6 is Auto,
-                  records_sorted=records_sorted)   # #658 PR3b
+                  records_sorted=records_sorted,   # #658 PR3b
+                  derivable_fields=derivable_fields)   # #1866 PR-3:I-P3 剥字段用
     lane4.companions.append(lane6)   # 构建段任一 lane 中止,兄弟一起善后
     lane6.companions.append(lane4)
     total = len(records) if hasattr(records, "__len__") else total_est
@@ -2126,7 +2790,16 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
         if net is None:
             continue
         lane = lane6 if net.version == 6 else lane4
-        lane.add(net, orjson.dumps(evidence))   # 解析/序列化每条恰一次(M2 钉)
+        tail = b""
+        full = None
+        if lane.derivable_fields:
+            # 剥字段路径由 _strip_derivable 统一 dumps(未剥载荷即它返回
+            # 的 full)——每条记录 orjson.dumps 恒恰一次,同单族循环。
+            payload, tail, full = _strip_derivable(evidence, net,
+                                                   lane.derivable_fields)
+        else:
+            payload = orjson.dumps(evidence)
+        lane.add(net, payload, tail, full)
         # 哪个 lane 的批满了就在哪个 lane 的 flush 边界判停顿/提交。
         if len(lane.batch) >= BATCH_SIZE:
             lane.maybe_abort()
@@ -2229,6 +2902,10 @@ def commit_dual_family(owner, records, *,
             f"owner {type(owner).__name__}.rebuild_write_mode must be "
             f"'legacy' or 'batched', got {wm_name!r}")
     records_sorted = bool(getattr(owner, "records_sorted", False))
+    # #1866 PR-3:可推导字段名同从 owner 属性读(与 intern_payloads /
+    # rebuild_write_mode / records_sorted 同一读法;I-P2 只接线,I-P3 起
+    # 写库循环消费)。
+    derivable_fields = tuple(getattr(owner, "derivable_fields", ()) or ())
     auto4, auto6 = cov4 is Auto, cov6 is Auto
     n4, n6 = rebuild_dual_family(
         records, owner._lmdb_base, owner._lmdb6_base,
@@ -2244,6 +2921,7 @@ def commit_dual_family(owner, records, *,
         intern_payloads=intern_payloads,
         write_mode=write_mode,          # #658 PR3b:写法从 owner 属性选
         records_sorted=records_sorted,  # #658 PR3b:有序声明从 owner 属性读
+        derivable_fields=derivable_fields,  # #1866 PR-3:同从 owner 属性读
         raw=owner._path,      # 族级增量:raw 已收敛的族跳过(两基类契约 _path=原始数据)
         raw_files=owner._data_files,   # #675:目录型源清单钩子,目录签名之尺
         raw_sig0=raw_sig0)             # 返工必改 1:源侧读前预取签名透传

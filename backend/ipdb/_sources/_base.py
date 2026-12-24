@@ -52,26 +52,159 @@ def error_tail(e) -> str:
     (错误族 http_403 等单列)。"""
     return " ".join(str(e).split())[:200]
 
-# 字典化源允许用 batched 写法的白名单(#704 PR3b')。规则:内联源
-# (intern_payloads = False)翻 batched 不需要进名单;字典化源原则不翻,
-# 理由三条(实测出处:docs/reports/2026-11-29-lookup-parallel/658/
-# fact-pack-pr3bprime.md §0/§2.2、fact-pack-seal-compact.md(212 条、
-# 峰值内存 −39%、裸批量不膨胀 −0.1% 来自它)、
-# 704-pr3bprime/server-stopforumspam-summary.txt):①追加条件是「新键 > 库中当前最大键」,主库常驻 payloads
-# 描述符键,首字节 < 0x70 的 v4 键(约 44%)和几乎全部 v6 键永远追不进;
-# ②batched 收尾只 rename 不压实,pidx 反查树 drop 后的空页全留文件里,
-# 产物膨胀 2.3–4.1×(开发机区间,pr3bprime §2.2;服务器单点
-# stopforumspam 实测 94→395MB,server summary);③加回收尾
-# 压实拷贝后尺寸回来了但时间没有净赚(80.3→77.3s),常驻内存反而翻倍
-# (139→273MB)。唯一例外 = 载荷字典极小的源:ip2proxy 实测 212 条,
-# 膨胀量 ∝ payloads 条数所以可忽略(裸批量不膨胀 −0.1%、峰值内存
-# −39%,均 seal-compact 读数;#704 本票对拍同向 −42%)。
-# 复评信号:payloads/主库键比值 > 1%(守卫 test_batched_write_mode_guard.py
-# 规则③机检;绝对数会随纪元时代漂:现役纪元 6,374 条 = 0.20% 是
-# 2026-09-29 旧载荷 schema 时代建的,当前代码全新重建回落 212 条 =
-# 0.007%,2026-12-01 修批重跑实测,两者都过线)。
-# 守卫:backend/tests/source_infra/test_batched_write_mode_guard.py。
-_BATCHED_DICTIONARY_ALLOWLIST = frozenset({"ip2proxy"})
+
+def _parseable_ip(s: str) -> bool:
+    """与 CsvSource._member_rows 同一口径的 IP/网段判法(标准库
+    ipaddress,带 / 当网段):样例对拍里 IP 无效的行算丢弃,和建库
+    丢行行为一致(#1813 §7)。
+
+    分工(#1951,对照表 facts-1951 §2):本函数只判「一个词是不是
+    IP/网段」;「整份拒 vs 丢一行」的粒度差(BOM 行守卫整份拒、读
+    循环只丢第一行)见 _list_line_is_ip 与 member_networks 的
+    docstring,逐行对拍量不到这个差。"""
+    import ipaddress as _ipa
+    try:
+        if "/" in s:
+            _ipa.ip_network(s, strict=False)
+        else:
+            _ipa.ip_address(s)
+        return True
+    except (ValueError, _ipa.AddressValueError, _ipa.NetmaskValueError):
+        return False
+
+
+def _list_line_is_ip(tok: str) -> bool:
+    """#1925 下载期守卫的谓词,与 IpListSource.member_networks 同一把
+    尺:先 strip,再按读循环的次序剥行内 ; 和 #,然后 _parseable_ip。
+    守卫放行的每一行重建都收;重建会丢的每一行守卫都拒(59 条边角
+    输入逐条等价,T4 钉着;读循环漂移时 T4 红)。
+
+    分工(#1951,对照表 facts-1951 §2):守卫只回答「这份响应是不是
+    错误页」(下载期,错了整份不落盘);读循环 member_networks 只
+    回答「这一行收不收」(错了丢一行)。行内注释 `1.2.3.4 ; x` /
+    `1.2.3.4 # x`:两边都放行(守卫剥注释判前半,R1 读循环剥注释
+    收前半;spamhaus R2 只收 `;` 前半不剥 `#`,blocklist_de /
+    firehol / echelon R3 不剥行内注释——带注释行在那些源是死行,
+    宁少算不是误收)。BOM 行两边粒度不同(守卫整份拒、读循环只丢
+    第一行),是逐行对拍量不到的盲区。纯注释行(剥完为空)不是数据
+    词,三处同判见 _pure_comment_line。"""
+    t = tok.strip()
+    for sep in (";", "#"):
+        if sep in t:
+            t = t.split(sep, 1)[0].strip()
+    return bool(t) and _parseable_ip(t)
+
+
+def _pure_comment_line(tok: str) -> bool:
+    """剥掉行内 ; 与 # 注释后什么都不剩的行(#1951,逐形状对照表见
+    文档仓 facts-1951 §2):纯注释行与空行不是数据词。修前守卫的两
+    条路径对这类行不一致——_ip_list_tokens 路径(整份文本源)不产出
+    所以不查,而基类 parse_raw 缺省把 `; header` 整行当条目、声明式
+    ip_list 的取词器只滤 # 开头行——这两条都把它当坏词整份拒,误拒
+    真上游数据(上游哪天加一行 `; header` 该源就停更)。#1951 起三
+    处同判:基类 parse_raw 不产出这类条目、_reject_non_ip_tokens 跳
+    过这类词、读循环 member_networks 本来就跳。数据行剥完注释仍有
+    剩余的照常查(零阈值不变)。"""
+    t = tok.strip()
+    for sep in (";", "#"):
+        if sep in t:
+            t = t.split(sep, 1)[0].strip()
+    return not t
+
+
+def _count_cidr_lines(data: bytes) -> int:
+    """#1964:一段 CIDR 列表体里 harvest 收得下的行数(非纯注释、
+    ip_network(strict=False) 可解析);守卫与 harvest 同一解析器。
+    原在 cn_isp 与 gaoyifan_china_operator_ip 各留逐字一份,
+    re-1967 P3-5 上提为共用助手(放 _pure_comment_line 旁)。"""
+    import ipaddress as _ipa
+    n = 0
+    for line in data.decode("utf-8", errors="ignore").splitlines():
+        line = line.strip()
+        if not line or _pure_comment_line(line):
+            continue
+        try:
+            _ipa.ip_network(line, strict=False)
+        except (ValueError, _ipa.AddressValueError,
+                _ipa.NetmaskValueError):
+            continue
+        n += 1
+    return n
+
+
+def _reject_non_ip_tokens(name: str, tokens) -> None:
+    """#1925 下载期守卫:有一个词认不出就整份不落盘(R2,零阈值——
+    半好半坏页里的「好 IP」来自不可信响应,收就是多算)。旧文件由
+    基类 download 的失败契约保住:抛错发生在写盘之前。失败留痕
+    (review-1948 P2-1):坏词的截断 repr(最多 48 字符)只进 WARNING
+    日志与 task.error;rebuild-log 的任务级 download_failed 行不带
+    异常文案(带 error_tail 的只有单家 partial 行,#916,与
+    rebuild_failed 行,#1628)。
+
+    #1931 起本函数也插在手写名单源的写盘之前(基类 IpListSource.download
+    经 _guard_entries,自写 download 的源直接调,共用同一把尺);函数
+    定义从 _declarations.py 搬到本文件:基类要用它,而 _declarations
+    本来就导入 _base,反过来在模块顶层导入会成环。
+
+    #1931 回修(review-1944 P2-3)起逐词惰性消费、遇第一个坏词即抛:
+    tokens 可以是生成器(_ip_list_tokens),不再把全部数据行收成 list
+    (firehol_proxies 约 280 万行,收成 list 白吃一份内存);消息里的
+    分母 = 抛错前已检查的词数(含坏词本身),坏词恒为第一个;纯注释
+    行(#1951 起经 _pure_comment_line 跳过)不计入分母——修前声明式
+    ip_list 与基类 parse_raw 路径把它当坏词整份拒,误拒真上游数据。"""
+    seen = 0
+    for t in tokens:
+        if _pure_comment_line(t):
+            continue
+        seen += 1
+        if not _list_line_is_ip(t):
+            raise RuntimeError(
+                f"{name}: 1 of {seen} lines are not IP/CIDR "
+                f"(first: {t[:48]!r}); likely an error page, existing "
+                "data file kept")
+
+
+def _ip_list_tokens(text: str):
+    """整份文本里的数据行(生成器逐行惰性产出,调用方直接喂
+    _reject_non_ip_tokens,不收成 list——review-1944 P2-3):剥掉行内
+    ; 和 # 注释后还剩东西的行。纯注释行、空行不是数据行,守卫不查
+    (读循环也跳过它们)。(#1931;剥法与 _list_line_is_ip 同一套次序)。"""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        t = line
+        for sep in (";", "#"):
+            if sep in t:
+                t = t.split(sep, 1)[0].strip()
+        if t:
+            yield line
+
+
+def _guard_tokens(name: str, text: str):
+    """下载期守卫的单遍惰性通道(#1956,#1962 = review-1958 P3-1 上提):
+    对 _ip_list_tokens 产出的每个数据词先计数再原样 yield,消费者
+    (_reject_non_ip_tokens)一遍扫完、不收成 list(firehol_proxies 约
+    280 万行,review-1944 P2-3);扫完零数据词(整份只有注释行)=
+    这一份抓取失败,抛「no entries parsed」,与基类 download 的零条目
+    判(#1951 回修)同一把尺 _pure_comment_line。firehol / blocklist_de
+    / echelon 三处自写 download 原先各持一份逐字相同的闭包(含十几行
+    注释),上提为模块级助手;name 进错误文案供任务面留痕。无开关。"""
+    seen_data = 0
+    for t in _ip_list_tokens(text):
+        if not _pure_comment_line(t):
+            seen_data += 1
+        yield t
+    if not seen_data:
+        raise RuntimeError(
+            f"{name}: no entries parsed; likely an error page, "
+            "existing data file kept")
+
+# (#1866 淘汰:第二阶段收尾统一成按键序重写 _seal_sorted_rewrite 后,
+# 旧名单(#704 时代限制字典化源用 batched 的常量,已删)及其三条理由的前提消失——
+# 字典化源翻 batched 的膨胀(pidx 空页留文件)由重写收尾回收,
+# ADR 0031 决策三;历史读数出处见
+# docs/reports/2026-11-29-lookup-parallel/658/。)
 
 
 class SourceBase:
@@ -138,7 +271,7 @@ class SourceBase:
     # 常驻峰值 VmHWM(文件映射页算在内,#1868 第六轮判线口径,
     # scripts/mem_ticket.py 量;K3' 照量照记只进台账)超过
     # 本值 → materialize_source.sh 以独立退出码拒绝生效。缺省 500;
-    # 存量越线源的显式上限在 scripts/mem_ticket.py 的 LIMITS 清单(治理
+    # 存量越线源的显式上限在 scripts/mem_ticket.py 的 LIMITS 限额表(治理
     # 面优先于本属性,只许变小,清单内源改预算走清单评审);环境变量
     # IP_RADAR_MEM_BUDGET_MB 可整体覆盖(0 = 关闸,全池普查量读数用)。
     mem_budget_mb: int = 500
@@ -192,13 +325,28 @@ class SourceBase:
     # 读源对象的同名属性,子类把它设为 False 时生效;属性不存在按 True
     # (字典化)。
     intern_payloads: bool = True
+    # 可推导字段名元组(#1866 PR-3 I-P3 启用,ADR 0031 决策二)。含义:
+    # _net / ip_range 这类能由库键算出规范串的字段,写库时剥成 None
+    # (原串 ≠ 规范串时进行值尾部),读到时按键算回原位 —— 接口看到的
+    # 字段值逐字节不变。现役六源:ipinfo_lite / cn_isp 填 ('_net',),
+    # sapics_origin_asn / voipbl / gaoyifan_china_operator_ip /
+    # metowolf_iplist 填 ('ip_range',);其余源恒空元组。字段名放
+    # 类属性(而不是每行自带或纪元描述符):源类本来就是「这个源有哪些
+    # 字段」的唯一主人,三处读(基类 query/_query6、_scan 的 _decode、
+    # epoch_diff 按目录名查注册表)都拿得到源,行值字节不用多花;
+    # Evidence.ip_range 是 Optional,「见到 None 就填」会把本来为 None
+    # 的字段填错,所以字段名必须显式(R-A1 路 A,裁决
+    # rulings-20261223-delegated.md 2026-12-24 03:50 段)。硬规矩:改
+    # 内容或顺序 = 行值语义变 = 必须升 HARVEST_REV(ADR 0009 机制,
+    # 旧纪元自动重建一次迁完)。
+    derivable_fields: "tuple[str, ...]" = ()
     # 重建写法选择(#658 PR3b):"legacy"(缺省)= LegacyWriteMode
-    # (writemap + 提交前压实,今日行为);"batched" = BatchedWriteMode
-    # (no-writemap、有序输入走 put(append=True)、不压实)。消费方
+    # (writemap 随机插入);"batched" = BatchedWriteMode
+    # (no-writemap、有序输入走 put(append=True))。消费方
     # commit_dual_family 读源对象同名属性,非法值 fail-loud 不静默回落;
-    # 开法规则(#704 起五源已翻缺省):缺省 legacy;内联源可翻 batched
-    # (无需名单);字典化源须进本文件头部的
-    # _BATCHED_DICTIONARY_ALLOWLIST,守卫
+    # 开法规则(#1866 起,#704 名单规则作废):内联源与字典化源都可翻
+    # batched——收尾统一成按键序重写,pidx 空页不再留在文件里
+    # (#1866,ADR 0031 决策三);守卫
     # backend/tests/source_infra/test_batched_write_mode_guard.py。
     # 读数出处见
     # BatchedWriteMode 类注释与文档仓
@@ -663,7 +811,8 @@ class SourceBase:
             return {}
         ip_int = ip_to_int(ip)
         try:
-            result = lookup(r, ip_int, disjoint=d)
+            result = lookup(r, ip_int, disjoint=d,
+                            derivable_fields=self.derivable_fields)
         except (lmdb.Error, OSError):
             # 撞上刚 close 的旧 env:读 ptr 重开重试(与 MMDB 时代同模式)。
             # #644 竞态防线:循环与核对见 _reopen_after_fault(rebuild 提交
@@ -687,7 +836,8 @@ class SourceBase:
                 self._set_reader4(None, cur_d)
                 return {}
             self._set_reader4(new_env, new_flag)
-            result = lookup(new_env, ip_int, disjoint=new_flag)
+            result = lookup(new_env, ip_int, disjoint=new_flag,
+                            derivable_fields=self.derivable_fields)
         return self._shape_result(result, ip_version=4)
 
     def _query6(self, ip: str) -> Any:
@@ -698,7 +848,8 @@ class SourceBase:
             return {}
         ip_int = ip_to_int6(ip)
         try:
-            result = lookup(r, ip_int, disjoint=d, ip_version=6)
+            result = lookup(r, ip_int, disjoint=d, ip_version=6,
+                            derivable_fields=self.derivable_fields)
         except (lmdb.Error, OSError):
             # 撞上刚 close 的旧 env:读 ptr 重开重试(与 v4 同模式;循环、
             # 核对与兜底分流见 _reopen_after_fault 与 query() 注释)。
@@ -714,7 +865,8 @@ class SourceBase:
                 self._set_reader6(None, cur_d)
                 return {}
             self._set_reader6(new_env, new_flag)
-            result = lookup(new_env, ip_int, disjoint=new_flag, ip_version=6)
+            result = lookup(new_env, ip_int, disjoint=new_flag, ip_version=6,
+                            derivable_fields=self.derivable_fields)
         return self._shape_result(result, ip_version=6)
 
     def _data_files(self) -> list[Path]:
@@ -802,13 +954,17 @@ class IpListSource(SourceBase):
     def parse_raw(self, raw: bytes) -> list[str]:
         """Parse downloaded bytes → list of IP/CIDR strings.
 
-        Default: strip lines, skip comments and empty lines.
+        Default: strip lines, skip comments and empty lines. Pure
+        comment lines (nothing left after stripping inline ``;`` / ``#``)
+        are dropped too (#1951): they were previously kept as entries
+        and then whole-file-rejected by the download guard, while the
+        rebuild read loop has always skipped them.
         Override for custom formats (e.g. tor_exits regex extraction).
         """
         return [
             line.strip()
             for line in raw.decode(errors="ignore").splitlines()
-            if line.strip() and not line.strip().startswith("#")
+            if not _pure_comment_line(line)
         ]
 
     def get_insert_data(self) -> dict:
@@ -831,7 +987,16 @@ class IpListSource(SourceBase):
         提交。噪声闸记账(gate.flush)挂在生成器 finally——消费方提前
         止住也不丢排除留痕(证据永不灭失,AGENTS 哲学 1)。行为口径:
         成功路径(完整耗尽)与旧 rebuild 读循环零变化;失败/提前止住
-        路径比旧代码多一次排除留痕(flush 提前到 finally)。"""
+        路径比旧代码多一次排除留痕(flush 提前到 finally)。
+
+        分工(#1951,对照表 facts-1951 §2):本读循环只回答「这一行
+        收不收」(错了丢一行);下载期守卫 _list_line_is_ip 只回答
+        「这份响应是不是错误页」(错了整份不落盘)。纯注释行(# 或
+        ;)两边都跳。行内注释 `ip ; x` / `ip # x`:本循环剥注释收
+        前半;spamhaus R2 只收 `;` 前半不剥 `#`,blocklist_de /
+        firehol / echelon R3 不剥任何行内注释(带注释行 = 死行,宁
+        少算不是误收)。BOM 行本循环只丢第一行,守卫整份拒——粒度
+        差修前即存在,逐行对拍量不到,#1951 注释写明。"""
         import ipaddress as _ipa
         gate = InfraNoiseGate(self.name, self.infra_noise_filter)
         try:
@@ -857,6 +1022,27 @@ class IpListSource(SourceBase):
                     yield str(net)
         finally:
             gate.flush()
+
+    def _guard_token(self, entry: str) -> str:
+        """下载期守卫取词(#1931):缺省 = 数据文件里的一行就是读循环
+        拿去解析的词;格式化源(tor_exits 的「ip,ts」行)覆写换算成
+        读循环解析的网段串。守卫只查这个词,不改 parse_raw 产出(落盘
+        字节不变)。"""
+        return entry
+
+    def _guard_entries(self, entries) -> None:
+        """下载期守卫的入口(#1931,review-1944 P0-1):缺省 = 每一项经
+        _guard_token 取词后过 _reject_non_ip_tokens,词必须全部是
+        IP/网段。覆写分两类(review-1957 P3-4 口径):entry 本身不是
+        一个 IP 词的源才覆写——声明带键名单的 entry 是域名 / URL /
+        哈希原词,覆写为不查;CsvSource 的 entry 是整份文件文本,缺省
+        覆写为 #1954 抽样行级校验(声明式 csv 编译分支再覆写回不查,
+        它的 parse_raw 已整份走查)。都不是开关:没有声明键、环境
+        变量或运行期参数能改它。错误页谁拦:声明式 csv 有行级校验 /
+        表头核对 / 零行门槛(#1925、#1859),声明带键名单有零键拒
+        落盘,手写 CsvSource 子类由 #1954 抽样在下载期拦。"""
+        _reject_non_ip_tokens(
+            self.name, [self._guard_token(e) for e in entries])
 
     def download(self, token=None) -> None:
         """Fetch the raw list to a scratch path, parse, then install entries.
@@ -894,8 +1080,29 @@ class IpListSource(SourceBase):
             if not raw.strip():
                 raise RuntimeError(f"Empty response from {redact_url(self.url)}")
             entries = self.parse_raw(raw)
-            if not entries:
+            # #1951 回修(review-1955 P1-1):零条目判 = 「没有一个非
+            # 纯注释条目」。修前只数条目个数:声明式 ip_list 与 nordvpn
+            # 的取词器把 ``; header`` 这类纯注释行当条目(entries 非空),
+            # 守卫又跳过纯注释词,零数据响应会落盘顶掉好文件。一处改盖
+            # 住全部走基类 download 的路径;共用尺 _reject_non_ip_tokens
+            # 不动(坏词判归守卫,零数据判归 download)。纯注释判按行
+            # (review-1957 合并期修正):CsvSource 的 entry 是整份文件
+            # 文本,只要文本里任何一处有 ``#``/``;`` 就会在首个注释符
+            # 处被截成「纯注释」,带真数据行的 CSV 会被误判零条目——
+            # 所以按 splitlines 逐行判,行状条目(单行 = 一行)结果不变。
+            if not any(
+                any(not _pure_comment_line(line) for line in e.splitlines())
+                for e in entries):
                 raise RuntimeError(f"No entries parsed from {self.name} response")
+            # #1931 下载期守卫(#1925 同一把尺,零阈值):取出的词必须
+            # 全部是 IP 或网段,否则整份不落盘、旧文件一字不动、这份
+            # 下载算失败。与空体/零条目同一层:内容判断不重试,在
+            # with_retries 之外;抛错在 atomic_write_bytes 之前,旧文件
+            # 由失败契约保住。无开关(声明键/环境变量都不设)。entry
+            # 不是 IP 词的源经 _guard_entries 覆写分类:声明带键名单
+            # 声明不查(review-1944 P0-1);CsvSource 缺省走 #1954 抽样
+            # 行级校验(声明式 csv 编译分支覆写回不查,已整份走查)。
+            self._guard_entries(entries)
         finally:
             scratch.unlink(missing_ok=True)
         atomic_write_bytes(
@@ -932,7 +1139,7 @@ class IpListSource(SourceBase):
 
 
 class CsvSource(IpListSource):
-    """Base for CSV-format sources (ipsum, ip2proxy, threatfox).
+    """Base for CSV-format sources (proxyscrape, ip2proxy, threatfox).
 
     Subclasses must implement: parse_row(row: list[str]) -> dict | None.
     Optionally override: skip_lines, delimiter.
@@ -944,6 +1151,59 @@ class CsvSource(IpListSource):
     def parse_raw(self, raw: bytes) -> list[str]:
         """CSV sources store raw bytes (not parsed here)."""
         return [raw.decode(errors="ignore")]
+
+    def _guard_entries(self, entries) -> None:
+        """#1954 下载期抽样行级校验(review-1944-r2 N-2):修前本槽
+        是 no-op,200-OK 错误页会顶掉数据文件,LMDB 由重建期零记录
+        守卫保住,之后每轮重建都失败。缺省 = 整份文本取前 1000 行 →
+        过 skip_lines → 逐行 parse_row,数「IP 可解析」的行:判定与
+        _member_rows 同口径(_ip/_cidr 过 ipaddress)。数的是可解析行,
+        不是「parse_row 非 None」——turris_greylist 的列头会被
+        parse_row 收下、靠 _member_rows 才丢(facts-1954 §0-5);
+        parse_row 抛异常按未解析计,不透出。可解析行 < 1(N=1,真
+        文件前 1000 行好行密度 99.9%–100%,千倍余量,facts-1954 §4)
+        → RuntimeError,旧数据文件由基类 download 失败契约保住。
+        只读抽样:不整份逐行物化,尾部整块拷一次,内存约等于文件
+        大小(split 带 maxsplit,前 K 行之外不展开);成功路径落盘
+        字节不变。抽样而非整份:守卫只回答「是不是错误页」,整份
+        行级判定是读循环的活(与 #1951 的守卫/读循环分工一致)。
+        声明式 csv 在 _declarations 编译分支显式覆写回不查(它的
+        parse_raw 已整份走查:表头核对 + 零行门槛),不在这里重复
+        校验。缺省校验,不是开关:无声明键、无环境变量、无运行期
+        参数。"""
+        if not entries:
+            return
+        k = 1000
+        import csv as _csv
+        import ipaddress as _ipa
+        # split 带 maxsplit:只物化前 K 个切点,尾部大块不逐行展开。
+        lines = entries[0].split("\n", self.skip_lines + k)
+        sample = lines[self.skip_lines:self.skip_lines + k]
+        for row in _csv.reader(sample, delimiter=self.delimiter):
+            if not row:
+                continue
+            try:
+                rec = self.parse_row(row)
+            except Exception:       # noqa: BLE001 — 坏行按未解析计,不炸守卫
+                continue
+            if rec is None:
+                continue
+            ip_str = rec.get("_ip", row[0].strip())
+            cidr_str = rec.get("_cidr")
+            try:
+                if cidr_str:
+                    _ipa.ip_network(cidr_str, strict=False)
+                elif "/" in ip_str:
+                    _ipa.ip_network(ip_str, strict=False)
+                else:
+                    _ipa.ip_address(ip_str)
+            except (ValueError, _ipa.AddressValueError,
+                    _ipa.NetmaskValueError):
+                continue
+            return   # 有一行可解析即放行(N=1)
+        raise RuntimeError(
+            f"{self.name}: 0 of first {min(k, len(sample))} rows parse as IP/CIDR; "
+            f"likely an error page, existing data file kept")
 
     def parse_row(self, row: list[str]) -> dict | None:
         """Parse one CSV row → {field: value} dict. Return None to skip."""

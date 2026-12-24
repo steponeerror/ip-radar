@@ -12,14 +12,19 @@ The tool is dual-family (spec 2026-08-23): AWS `ipv6_prefixes` and Fastly's
 download() fetches the feeds and writes a combined
 `cdn_edges.csv` (cidr,provider) intermediate; harvest() maps it to Evidence.
 """
+import ipaddress
 import json
+import logging
 import re
 
-from ._download import CancelToken, CancelledError, atomic_write_bytes
-from .._source_base import Source
+from ._download import (
+    CancelToken, CancelledError, atomic_write_bytes, redact_url_in_text)
+from .._source_base import Source, error_tail
 from .._evidence import Evidence
 
 _V4_CIDR_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}/\d{1,2}$")
+
+logger = logging.getLogger(__name__)
 
 # (provider, url, format) — provider rides native_types.service.
 _FEEDS = (
@@ -51,14 +56,62 @@ class CdnEdgesSource(Source):
     infra_noise_filter = False         # 良性源用不上;显式声明是 #531 契约(基类默认已翻 True)
 
     def download(self, token: CancelToken | None = None) -> None:
+        # #1964 起逐路守卫:单路 HTTP 失败 / 200-OK 零可解析条目记
+        # last_partial_failure(URL 尾段作路名),其余路照常拼接落盘;
+        # 全部路失败 / 全部路零条目 = 整次失败不写盘,旧文件字节不动。
+        # 语义变化(有意,#1964 / review-1967 P2):修前任一路失败 =
+        # 整次失败、旧文件整件保留,修后单路瞬时故障会落一个缺该路证
+        # 据的新文件、窗口 ≥1h(退避梯首档;与 cloud_ranges / dataplane
+        # SA-F1 同款)。cdn_edges 是 authoritative_for=("service",) 的
+        # 资产源,宁少算勿多算,缺一路好过收坏一路。四路均无「这一路
+        # 合法为空」依据(facts-1964 §3:快照四路均非空,仓内无注释记
+        # 载),零条目一律记失败。
         self._data_dir.mkdir(parents=True, exist_ok=True)
         rows = []
+        failed: list[str] = []
+        errors: dict[str, str] = {}   # 路名 → 错误尾摘(#880 同式)
+        zero_entry: list[str] = []
         for provider, url, fmt in _FEEDS:
-            # #850:每家开抓前查一次令牌并传进 _http_get(#835 同款)。
+            # #850:每路开抓前查一次令牌并传进 _http_get(#835 同款)。
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
-            data = self._http_get(url, token=token)
-            rows.extend((cidr, provider) for cidr in _parse(data, fmt))
+            route = url.rsplit("/", 1)[-1]
+            try:
+                data = self._http_get(url, token=token)
+                parsed = list(_parse(data, fmt))
+                if fmt == "cloudflare":
+                    # review-1967 P1:松扫会把 HTML 里带冒号的行当条目
+                    # (<a href="https://x">、oops: 503),解析后这里再
+                    # 过一道 ip_network 语义闸,0 条合法 CIDR = 这一路
+                    # 失败。不依赖 '<':正常响应每行都是合法网段,
+                    # 零误判;垃圾行同时不进 rows,不再落进合并件。
+                    parsed = [c for c in parsed if _valid_cidr(c)]
+            except CancelledError:
+                raise
+            except Exception as e:
+                logger.warning(
+                    f"cdn_edges {provider} ({route}) fetch failed: {e}")
+                failed.append(route)
+                errors[route] = error_tail(redact_url_in_text(str(e)))
+                continue
+            # #1964:0 条可解析条目 = 这一路抓取失败(#1956/#1962 口径)。
+            if not parsed:
+                logger.warning(
+                    f"cdn_edges {provider} ({route}): no entries parsed")
+                failed.append(route)
+                errors[route] = "no entries parsed; likely an error page"
+                zero_entry.append(route)
+                continue
+            rows.extend((cidr, provider) for cidr in parsed)
+        self.last_partial_failure = failed
+        self.last_partial_errors = errors
+        if not rows:
+            if len(zero_entry) == len(_FEEDS):
+                raise RuntimeError(
+                    f"{self.name}: no entries parsed; likely an error page, "
+                    "existing data file kept")
+            raise RuntimeError(
+                f"cdn_edges: all feeds failed to download ({failed})")
         atomic_write_bytes(self._path,
                            "".join(f"{c},{p}\n" for c, p in rows).encode("utf-8"))
 
@@ -72,6 +125,17 @@ class CdnEdgesSource(Source):
                 native_types={"service": provider},
                 verdict="",  # 弃权拼写:由 to_dict 特判保留,读回按 "" 处理不兑底(R17A-1)
             )
+
+
+def _valid_cidr(cidr: str) -> bool:
+    """review-1967 P1:cloudflare 松扫候选的语义闸,与 _count_cidr_lines
+    同判(ip_network(strict=False) 可解析)。"""
+    try:
+        ipaddress.ip_network(cidr, strict=False)
+    except (ValueError, ipaddress.AddressValueError,
+            ipaddress.NetmaskValueError):
+        return False
+    return True
 
 
 def _parse(data: bytes, fmt: str):

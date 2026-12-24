@@ -158,6 +158,23 @@ class StopForumSpamSource(Source):
                                 raise RuntimeError(
                                     f"inner file too large (> {self.MAX_INNER_BYTES} bytes): {name}")
                     data = bytes(buf)
+            # #1964:非 zip 坏体(HTML 错误页)此前绕过全部守卫直写;
+            # PK 校验之上另加零条目判(两道都要,#1962 同一把尺)。条目
+            # 定义照 harvest:csv 行 ≥3 列、首列非空、第二列可 int。
+            entries = 0
+            for row in csv.reader(
+                    data.decode("utf-8", errors="ignore").splitlines()):
+                if len(row) < 3 or not row[0].strip():
+                    continue
+                try:
+                    int(row[1].strip().strip('"'))
+                except ValueError:
+                    continue
+                entries += 1
+            if not entries:
+                raise RuntimeError(
+                    f"{self.name}: no entries parsed; likely an error page, "
+                    "existing data file kept")
             atomic_write_bytes(self._path, data)
         finally:
             zip_path.unlink(missing_ok=True)

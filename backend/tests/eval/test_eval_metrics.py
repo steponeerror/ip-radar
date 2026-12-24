@@ -343,7 +343,7 @@ def test_other_distribution_missing_source_empty():
 
 
 def test_other_distribution_new_format_nested_payloads(tmp_path, monkeypatch):
-    monkeypatch.delenv("IP_RADAR_EVAL_PARSER_FACE", raising=False)  # 旧面读法钉住(#1674 T6 PR-A)
+    monkeypatch.setenv("IP_RADAR_EVAL_PARSER_FACE", "0")  # 显式关到旧面读法(缺省自 #1674 起是解析器面)
     """步 2 返工 5(评审,读码结论先复现红):新格式嵌套库上
     source.query(ip) 回「记录列表、每元素 = 一个载荷」,而多证据源的
     载荷本身是证据列表——逐元素 .get("classification_type") 会把类型

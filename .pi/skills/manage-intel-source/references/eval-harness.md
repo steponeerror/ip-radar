@@ -36,7 +36,7 @@ print(s.health())   # 确认 record_count > 0、is_stale=False
 
 ## gate 接入关语义(spec 2026-10-12-eval-loop-hardening-design.md §3.1/§3.2)
 
-新源收录收尾强制跑接入关(`cd backend && IP_RADAR_EVAL_ENV=gate IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror python -m ipdb._eval --gate <source>`;物化前序 `scripts/materialize_source.sh` 见 add-intel-source skill Phase 4),**gate 报告必附 PR**。
+新源收录收尾强制跑接入关(`cd backend && IP_RADAR_EVAL_ENV=gate IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror python -m ipdb._eval --gate <source>`;物化前序 `scripts/materialize_source.sh` 见 add-intel-source skill Phase 4),**gate 报告必附 PR**。地理类源(`category = "geo_asn"`,不指控任何地址)书面免接入关和语义矩阵闸,PR 正文写一行(2026-12-23 所有者裁,`doc/SOURCE-ADMISSION.md` §1.9)。
 
 **两问分报(Q4)**:「candidate-stratum 自域判别力」(去源对比 + verdict 8 态——候选自己行不行)与「四层源池净影响」(ON/OFF delta——加进源池搬动了什么)是两个问题,各答各节、可拆着下结论(演示 B 判例)。ON/OFF 两臂同一套四层测试集资产 + 同一 run_seed——delta 是配对读数,不是两独立样本的差(Q14)。
 

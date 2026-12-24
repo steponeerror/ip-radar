@@ -127,6 +127,9 @@ class ThreatClusterSource(CsvSource):
         if not feed_text.strip():
             raise RuntimeError("threatcluster feed.csv: empty body")
         feed_rows = _guard_type_value_header(feed_text, "feed.csv")
+        # 下载期内容守卫(#1493;review-1944-r2 曾误判本源无守卫):#1954
+        # 不另加抽样——本源已有表头 + 行级闸,且 IP 行占比仅约 11%,抽
+        # 样门槛口径不适用(facts-1954 §3)。
         # 至少一行能解析成 IP 或域名(值列;空值行不计)
         if not any(
             _row_value_ok(r) for r in feed_rows

@@ -54,7 +54,9 @@ class NerdMedConfSource(IpListSource):
     # 刷新重建才带上这道过滤——按 _scheduler.py 的规则是数据文件时间之后
     # 35–47 小时内的下一个槽位再加排队延迟(更新账本实测三次 35.4–39.6
     # 小时);要立即生效就手动触发一次 nerd_medconf 更新(先下载重写数据
-    # 文件,重建才会跑;裸 rebuild 对已收敛的族会被跳过)。
+    # 文件,重建才会跑;裸 rebuild 对已收敛的族会被跳过)。(已划账:
+    # HARVEST_REV 3→4 时与 otx 那笔一并兑付,#1866 PR-3;当前代码代的
+    # nerd_medconf 重建都带这道过滤。)
 
     def parse_raw(self, raw: bytes) -> list[str]:
         """默认解析 + 注释头 ``Generated at`` 时间戳进日志(下载路径内联

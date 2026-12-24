@@ -9,6 +9,13 @@ import inspect
 from pathlib import Path
 
 import pytest
+
+
+from tests._declared_helpers import declared_cls
+
+# #1798 T2 批 1:原类文件已删;类属性面钉在声明编译类上,
+# 取法收进 tests/_declared_helpers.declared_cls(P2-6 单点同律)。
+GreensnowSource = declared_cls("greensnow")
 lmdb = pytest.importorskip("lmdb")
 
 
@@ -48,7 +55,7 @@ def test_write_mode_adapter_drives_writes(tmp_path, monkeypatch):
             return env, None, None
 
         def put_batch(self, txn, batch, pidx_db, pay_db, next_id, *,
-                      sorted_input=False):
+                      sorted_input=False, ip_version=4):
             self.batch_sizes.append(len(batch))
             self.rows += len(batch)
             return next_id
@@ -333,7 +340,7 @@ def test_batched_mapfull_not_swallowed():
     不许被回退分支吞掉。"""
     from ipdb._sources._lmdb import BatchedWriteMode
     mode = BatchedWriteMode()
-    batch = [(b"\x01", 10, b"e")]
+    batch = [(b"\x01", 10, b"e", b"", None)]   # 五元组(#1866 PR-3)
     with pytest.raises(lmdb.MapFullError):
         mode.put_batch(_AppendMapFullTxn(), batch, None, None, 1,
                        sorted_input=True)
@@ -388,7 +395,6 @@ def test_selection_switch_via_greensnow(tmp_path, caplog):
     提交段无 compact 段),产物可查询。变异 M6(commit_dual_family 恒选
     legacy)红。"""
     import logging
-    from ipdb._sources.greensnow import GreensnowSource
 
     class _BatchedGreensnow(GreensnowSource):
         rebuild_write_mode = "batched"       # 临时翻属性,原类不动

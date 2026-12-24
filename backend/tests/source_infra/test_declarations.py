@@ -376,8 +376,8 @@ def test_ip_list_split_on_column(tmp_path):
 
 
 def test_ip_list_no_options_matches_default_parse_raw(tmp_path):
-    # P1-5(#1795 评审):skip_lines: 0 让编译路径真跑起来(_compile_ip_list_parse
-    # 对空字典返回 None 沿用基类,那是基类比自己),再和基类缺省对拍。
+    # P1-5(#1795 评审):skip_lines: 0 让编译路径真跑起来(#1925 起
+    # ip_list 一律编译;取词规则与基类缺省逐字相同),再和基类缺省对拍。
     text = _ip_list_opts_yaml(
         "  skip_lines: 0",
         "    # c\n    203.0.113.7\n\n    198.51.100.9 # x",
@@ -1854,9 +1854,12 @@ def test_env_data_dir_bad_decl_import_ok_and_validate_err(tmp_path):
     lines = r.stdout.splitlines()
     assert any(l.startswith("ERR") and "priv.yaml" in l
                and "publisher" in l for l in lines)
-    # 仓内 sources.d 只放 README、无 yaml,OK 行只可能来自数据目录
-    # 的其余声明——坏文件被跳过后,错误清单里只有它自己。
-    assert [l for l in lines if l.startswith("OK")] == []
+    # 仓内 sources.d(#1798 T2 批 1 起有 10 份声明)各自 OK 一行;
+    # 数据目录坏文件被跳过后,错误清单里只有它自己。OK 行 = 仓内声明
+    # 数 + 数据目录其余声明数(此处数据目录只有坏文件 → 只有仓内 10 行)。
+    import ipdb._declarations as _d
+    repo_ok = len(list(_d.repo_decl_dir().glob("*.yaml")))
+    assert len([l for l in lines if l.startswith("OK")]) == repo_ok
 
 
 # ── #1846:数据目录声明 republishes 引用未登记源名按文件记 ERR 跳过 ──
@@ -1906,9 +1909,11 @@ def test_data_republishes_batch_internal_mutual_ok(tmp_path, patched_dirs):
 def test_data_republishes_python_source_ok(tmp_path, patched_dirs):
     """引用已登记的 Python 源名不误报(计数底册含 Python 源)。"""
     repo, data = patched_dirs
+    # #1798 T2 批 1:greensnow 迁声明(不在 Python 源底册),改引用仍在
+    # Python 底册的 spamhaus,测试意图(引用已登记 Python 源名不误报)不变。
     _write(data, "a.yaml", VALID_IP_LIST.replace(
         "publisher: Example Lists", "publisher: decl_sample_list").replace(
-        "parser: ip_list", "parser: ip_list\nrepublishes: [greensnow]"))
+        "parser: ip_list", "parser: ip_list\nrepublishes: [spamhaus]"))
     instances = decl.declared_instances(tmp_path / "dataroot")
     assert [s.name for s in instances] == ["decl_sample_list"]
     assert decl.declaration_errors() == []
@@ -2002,4 +2007,42 @@ def test_env_data_dir_bad_republishes_import_ok_and_validate_err(tmp_path):
     lines = r.stdout.splitlines()
     assert any(l.startswith("ERR") and "priv.yaml" in l
                and "republishes" in l for l in lines)
-    assert [l for l in lines if l.startswith("OK")] == []
+    # #1798 T2 批 1 起仓内 sources.d 有声明,OK 行 = 仓内声明数。
+    import ipdb._declarations as _d
+    assert len([l for l in lines if l.startswith("OK")]) == \
+        len(list(_d.repo_decl_dir().glob("*.yaml")))
+
+
+def test_header_false_bind_does_not_read_file(tmp_path):
+    """#1798 T2 批 2:header 为假的声明 csv 源,对照只由声明的 names 和
+    delimiter 算出——数据文件不存在时 _bind_real_header 不抛、返回的
+    对照等于按 names 建的对照;同一份声明把 header 改成 true 后,文件
+    不存在时打开即炸(FileNotFoundError——_bind_real_header 只对
+    「读不到表头行」抛 RuntimeError,缺文件是 open 原样抛)。钉现有
+    行为,证红见工单。"""
+    probe = tmp_path / "probe.yaml"
+    probe.write_text("name: _hdr_false_probe\n", encoding="utf-8")
+    doc = {
+        "name": "_hdr_false_probe", "category": "threat",
+        "url": "https://example.invalid/x", "filename": "hdr_false.txt",
+        "stale_days": 1, "reliability": 0.55, "provenance_tier": "B",
+        "publisher": "_hdr_false_probe",
+        "attribution": {"name": "probe", "url": "https://example.invalid"},
+        "data_license": "unknown",
+        "classification_type": "blacklist", "verdict": "malicious",
+        "fields": ["is_malicious"], "parser": "csv",
+        "csv": {"header": False, "names": ["ip", "count"],
+                "delimiter": "\t", "ip_column": "ip", "unmapped": "drop"},
+        "sample": {"input": "1.2.3.4\t5\n", "expect": [{"_ip": "1.2.3.4",
+                  "classification_type": "blacklist", "verdict": "malicious",
+                  "reporter_count": 5}]},
+    }
+    cls = decl._compile(doc, "repo", probe)
+    inst = cls(data_dir=tmp_path)          # 数据文件不存在
+    bind = inst._bind_real_header()
+    assert bind == {"ip": 0, "count": 1}, bind
+    doc["csv"]["header"] = True
+    cls2 = decl._compile(doc, "repo", probe)
+    inst2 = cls2(data_dir=tmp_path)
+    with pytest.raises(FileNotFoundError):
+        inst2._bind_real_header()

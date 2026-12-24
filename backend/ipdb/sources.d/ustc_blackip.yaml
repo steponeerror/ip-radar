@@ -1,0 +1,40 @@
+# ustc_blackip（#1798 T2 批 1:由 backend/ipdb/_sources/ustc_blackip.py 迁来,epoch_diff 逐字节一致;
+# 解析走 IpListSource 缺省 parse_raw,零改写）
+name: ustc_blackip
+description: "USTC campus self-protection blacklist (blackip.ustc.edu.cn)"
+url: https://blackip.ustc.edu.cn/list.php?txt
+filename: ustc_blackip
+stale_days: 3
+# 落地页逐日滚动更新;3d silence = feed dead
+category: threat
+reliability: 0.55
+# B=社区(高校第一方自保,非自家采集;sblam 同档)
+provenance_tier: B
+publisher: ustc_blackip
+attribution:
+  name: "USTC"
+  url: https://blackip.ustc.edu.cn
+data_license: "unknown"
+fields: ["is_malicious"]
+classification_type: blacklist
+verdict: malicious
+# 生产网边界观测非诱饵(原模块 docstring 详证)
+honeypot_methodology: false
+# 转载声明(卡2上半,#464;实测 2026-11-26 生产镜像全库扫描,归档
+# docs/reports/2026-11-26-arch-r4-landing/#451-卡2-转载关系/verify/scan_step3.json):
+# ⊇ spamhaus 106,275/106,278(100.0%);⊇ emerging_threats
+# 110,203/110,579(99.66%)。口径:镜像内 IPv4 单地址单元——各分母 =
+# 被对应原创覆盖且作 IPv4 单地址单元出现的地址,非原创全表(扫描只数
+# v4 单地址 5,341,414 个;v4 网段 177,090 与 v6 不计)。「同场共现」
+# 非逐字照搬之证(评审 B3)。比两原创均弱(r .55 对 .90/.85),
+# 同场即回声剔除(宁少算,哲学 3)。
+republishes: [spamhaus, emerging_threats]
+# 显式关:存量源行为不变(#531;基类默认已翻 True)
+infra_noise_filter: false
+parser: ip_list
+sample:
+  input: |
+    2a0d:5600:102:8003:5c60:74af:5bc7:2d50
+    2803:4860::/32
+    2a14:c380:12::/48
+  expect: ["2a0d:5600:102:8003:5c60:74af:5bc7:2d50", "2803:4860::/32", "2a14:c380:12::/48"]

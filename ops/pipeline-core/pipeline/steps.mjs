@@ -40,6 +40,11 @@ export const RULE_PREDICATES = ["bucket", "url_shape", "source", "error_family"]
 export const RULE_ACTIONS = ["suppress", "annotate"]; // 规则动作闭集(C稿 §4.2)
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const RETENTION_LAG_OVER_H = 24; // #1046 H5:留档失败登记超 24 小时写进轮报告(无证据不装清白)
+// #1892 API key 功能探针(2026-12-23 事故:部署子代理显式 -f 丢 override,容器丢
+// IP_RADAR_API_JWT_SECRET,/api/keys 回 503 停 2 小时 17 分无自动面报出)。探针只读:
+// 匿名打站点 /api/keys,404=管理门正常,503=功能被关;其余状态/网络失败不判关(宁少算)。
+const API_KEYS_PROBE_TIMEOUT_MS = 10_000;
+const JWT_ENV_KEY = "IP_RADAR_API_JWT_SECRET";
 const infra = (msg) => Object.assign(new Error(msg), { code: "infra" });
 // 台账行标签单源(#207 T1):steps RETRO 写面与 gates G_RETRO 读回检查同源,禁各自手抄
 // (health=pipeline 历史名字节冻结;discover=pipeline-discover,票面铸词)。
@@ -194,6 +199,38 @@ export function retentionLagReading(dataDir, nowMs = Date.now()) {
 }
 
 // ── 脚本步 ─────────────────────────────────────────────────────────────────
+// #1892:容器 JWT 密钥计数(只数不读值)。健康轮经 docker exec 在容器内跑,PID 1 的
+// environ = 容器真 env(cron 白名单故意 unset 管理密钥,故 process.env 数不到);
+// 非同 uid/读不了 → read_error,不伪装成「不在」(无证据即无话)。
+export function jwtSecretCount(readFile = (p) => fs.readFileSync(p), pid1 = "/proc/1/environ") {
+  let raw;
+  try { raw = readFile(pid1); }
+  catch { return { count: null, read_error: true }; }
+  const s = Buffer.isBuffer(raw) ? raw.toString("latin1") : String(raw);
+  return { count: s.split("\0").filter((e) => e.startsWith(`${JWT_ENV_KEY}=`)).length, read_error: false };
+}
+
+// #1892:API key 功能探针读数(纯注入面,fetchImpl 可换桩)。#1897 回修(P0-1):
+// /api/keys 根本不是路由(管理路由是 /api/admin/keys,匿名恒 404),旧 503 判法
+// 永远触发不了。改打 GET /api/lookup/1.1.1.1,带 web 客户口头 + junk Bearer key
+// (2026-12-23 生产实读:密钥在 = 401 unauthorized/DecodeError;密钥丢时依赖层
+// api_key_dep 回 503 admin_disabled)。disabled 仅当 HTTP 503;401 = 鉴权门正常,
+// 其余状态码与网络失败不判关(宁少算)。
+export async function apiKeyProbeReading({ env = process.env, fetchImpl = fetch,
+  timeoutMs = API_KEYS_PROBE_TIMEOUT_MS } = {}) {
+  // 未设 OPS_HEALTH_SITE_URL = 探针关闭(cron 侧设缺省域名;测试面不设即零网络)
+  if (!env?.OPS_HEALTH_SITE_URL) return null;
+  const url = String(env.OPS_HEALTH_SITE_URL).replace(/\/+$/, "");
+  const base = { url, jwt_p1: jwtSecretCount(), reachable: false, http_status: null, disabled: false };
+  try {
+    const res = await fetchImpl(`${url}/api/lookup/1.1.1.1`, { redirect: "manual",
+      headers: { "x-ipradar-client": "web", authorization: "Bearer deploy-verify" },
+      signal: AbortSignal.timeout(timeoutMs) });
+    const http_status = res.status;
+    return { ...base, reachable: true, http_status, disabled: http_status === 503 };
+  } catch { return base; } // 网络失败 ≠ 功能被关(宁少算),读数留 reachable:false
+}
+
 async function PROBE(def, ctx) {
   // 标源对模式(P2,#164):URL+标源名(feeds.txt 行内 # 首词)——flags.source 从 host 改为
   // 标源名,对齐 _ops_items.dedup_key.source(在飞不重问同因判定面);无注解行回落 host。
@@ -233,8 +270,11 @@ async function PROBE(def, ctx) {
   // #1046 H5:留档落后读数(只读;OPS_DATA_DIR cron 侧已设 deploy/ops-cron-v2.sh:80;
   // 未设 = 数据目录未知,同无登记)。
   const retention_lag = retentionLagReading(ctx.env?.OPS_DATA_DIR);
+  // #1892:API key 功能探针(只读;未设站点不探零网络;网络失败/非 503 都不判关,宁少算;报告行由 round-report 装配)
+  const api_keys = await apiKeyProbeReading({ env: ctx.env });
   writeJson(path.join(ctx.dir, A.PROBE_SUMMARY), { ok: true, round_id: ctx.roundId, urls_n: urls.length,
     attempted_n: tsv.split("\n").filter(Boolean).length, buckets, flags, retention_lag,
+    ...(api_keys ? { api_keys } : {}),
     matrix: { ok: matrix.ok === true, exit_code: matrix.exit_code ?? null, violation_n: matrix.counts?.violation ?? null, empty_scan: matrix.empty_scan === true } });
 }
 
@@ -933,8 +973,8 @@ export function modelItemComplete(def, ctx, item) {
 }
 
 // ── 发现轮四步(#207 T1;spec /tmp/discover-pipeline-spec.md T1 节;ADR 0010 六步骨架)──────────
-// SCAN:确定性候选宇宙快照(零模型零网络):两面=已接源注册表(backend/ipdb/_sources/*.py,下划线
-// 前缀=内部模块非源)+ NEEDS.md 缺口行(AGENTS.md:NEEDS=「想问而无槽」index;状态 open/候选=缺口)。
+// SCAN:确定性候选宇宙快照(零模型零网络):两面=已接源注册表(backend/ipdb/_sources/*.py
+// + sources.d/*.yaml 声明源,#1798 T2 评审 P1-1;下划线前缀=内部模块非源)+ NEEDS.md 缺口行(AGENTS.md:NEEDS=「想问而无槽」index;状态 open/候选=缺口)。
 // web 渠道=T3 #209 接线占位(留痕不炸轮)。证据永不灭失:registry 面指针=repo 相对模块路径,
 // needs 面=NEEDS.md 行锚——候选可原样回算。同 commit 重扫逐字节同(确定性,无网络无时钟入候选面)。
 const NEEDS_STATUS = ["open", "候选"]; // 缺口行状态闭集(已立项/已闭不入候选宇宙)
@@ -948,6 +988,17 @@ export function scanRegistryFace(repoRoot) {
   if (!fs.existsSync(dir)) return { rows: [], missing: `missing (${dir})` };
   const rows = fs.readdirSync(dir).filter((f) => f.endsWith(".py") && !f.startsWith("_")).sort()
     .map((f) => ({ name: f.replace(/\.py$/, ""), url: null, evidence_ptr: `backend/ipdb/_sources/${f}`, source_channel: "source_registry", status: "integrated" }));
+  // #1798 T2 批 1 评审 P1-1:sources.d/*.yaml 声明源也是已接注册表面(候选
+  // 宇宙少 10 条 = 同名候选被当新源)。声明名在 YAML 体里,evidence_ptr 写
+  // YAML 路径;与 Python 面合流后按源名排序(与后端注册表同律)。
+  const declDir = path.join(repoRoot, "backend", "ipdb", "sources.d");
+  if (fs.existsSync(declDir)) {
+    for (const f of fs.readdirSync(declDir).filter((f) => f.endsWith(".yaml")).sort()) {
+      const m = /^name:\s*(\S+)/m.exec(fs.readFileSync(path.join(declDir, f), "utf8"));
+      if (m) rows.push({ name: m[1], url: null, evidence_ptr: `backend/ipdb/sources.d/${f}`, source_channel: "source_registry", status: "integrated" });
+    }
+  }
+  rows.sort((a, b) => (a.name < b.name ? -1 : 1));
   return { rows, missing: null };
 }
 

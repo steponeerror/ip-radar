@@ -233,16 +233,37 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 ## 备份 = 月轮镜像同步(#550,2026-11-28)
 
 全项目唯一的自动异地副本(范围 = LMDB 源数据;SQLite 热拷贝可能撕裂,
-不在验证范围,#550 评审建议改7)= 月轮 `scripts/monthly_eval.sh` 每月一次
-把生产数据卷 rsync 到**开发机主检出**的 `.eval-prod-data/`(经
+不在验证范围,#550 评审建议改7)= 月轮 `scripts/monthly_eval.sh`
+定期把生产数据卷 rsync 到**开发机主检出**的 `.eval-prod-data/`(经
 `backend/ipdb/_eval/gate_mirror.py` SYNC_FACES 三面:主卷 + truth-v2 周快照面
 + honyport 日 CSV 面;触发 = 开发机 systemd 用户定时器
-`ipradar-monthly-eval.timer`,每月 1 日 10:04)。在此之前它只被当评估镜像,
+`ipradar-monthly-eval.timer`,每月 1 日 10:00 随 `RandomizedDelaySec=10min`
+内随机延迟触发;镜像实际尺寸 2026-12-24 `du -sh` = 9.2G,旧注释「约
+55GB」作废)。在此之前它只被当评估镜像,
 没有被声明成备份——本节就是声明。
 
+- **演练 / 试跑必须带不发布开关(#1933)**:手工整轮演练或试跑月轮时
+  必须带 `--no-publish`(或环境变量 `IP_RADAR_MONTHLY_NO_PUBLISH=1`,
+  两者等价):腿照跑、工件照写本地,但不向生产卷 rsync 报告、不写
+  生产 eval-heartbeat,开头与结尾有醒目「未发布(NO_PUBLISH)」行
+  (开头一行逐字「未发布(NO_PUBLISH)」,跳过行与结尾行是「…未发布
+  NO_PUBLISH…」写法;journal 里按 NO_PUBLISH 这个 token 三行都能搜到)。
+  值写错(如 ture)= **整轮不起跑**:校验在参数解析前,退出码 1、零本地
+  工件、不连生产、心跳不刷新;systemd 路径下非零退出触发
+  `OnFailure=ipradar-lark-alert@` 发 Lark 告警,收到告警按这个对号。
+  **不发布 ≠ 本地无痕**:工件照写共享报告目录树 `backend/data/eval/monthly/`
+  (与正式月轮同根,下一轮正式月轮的 temporal / audit 读历史会多看到这一
+  轮;工件本身无「未发布」标记,只有标准输出里有;共享镜像
+  `.eval-prod-data` 也会被演练刷新——推送按 `-newermt` 选件,演练件不会被
+  捎带推上生产)。
+  2026-12-24 事故:FACE_COMPARE=1 手工演练没带开关,逐源 verdict 件 /
+  model JSON 被推上生产卷 eval/monthly/ 且刷新了心跳,演练产出混进
+  生产评估读数面。
+
 - **备份在哪**:开发机主检出 `/home/huxiao/dev/pi-ip-lookup-tool/.eval-prod-data/`
-  (约 55GB——尺寸沿 monthly_eval.sh 旧注释,未实测;已 gitignore)。缺一档的上界
-  = 一个月(月频同步,最多丢一个月增量)。alerts.db、ops sqlite、eval 报告都在
+  (2026-12-24 实测 `du -sh` = 9.2G;已 gitignore)。缺一档的上界
+  = 一周:镜像同步已从月轮拆出(用户级 `ipradar-mirror-sync.timer`,
+  每周一 03:30,#752;月轮本体每月 1 日仍全量跑一轮三面),最多丢一周增量。alerts.db、ops sqlite、eval 报告都在
   生产卷里,随主卷面一起进来(SQLite 是热拷贝,可能撕裂,不在演练验证范围;
   哈希留档索引 `hash-retention/index.lmdb` 同样每轮原地写(#1046),也是热拷贝
   可能撕裂——演练对它只做对账,读不出时报具名失败行,不算恢复路断)。
@@ -287,6 +308,46 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
 
 另:`scripts/fusion_replay_gate.py` 是没有节拍的手动工具(融合回放门,按需手动
 跑;无 cron/timer,#550 评审裁决保留)。
+
+## 月轮评估的采样面开关与回滚(#1674,2026-12-24)
+
+评估侧(哨兵、`--all`、readout 的键集快照)要从源原始文件里抽一批候选地址,
+抽法叫「采样面」。2026-12 起缺省是**解析器面**(按源真正入库的网段取地址,
+`member_networks()`);此前缺省是**旧面**(正则从全文抽 IP)。
+开关 `IP_RADAR_EVAL_PARSER_FACE`:`0` / `false`(大小写不敏感)= 回旧面;
+`1` / `true` = 解析器面;不设或写成别的值 = 解析器面。定义只在
+`backend/ipdb/_eval/corpus.py` 的 `parser_face_enabled` 一处。
+
+- **跟着变的**:月轮所有腿、`python -m ipdb._eval --sentinel`(新源物化
+  `materialize_source.sh` 的哨兵步)、管理后台的单源评估端点。线上查询不读它。
+- **运行期回滚(月轮)**:给用户级单元加一个 drop-in,不改编排脚本:
+
+  ```sh
+  mkdir -p ~/.config/systemd/user/ipradar-monthly-eval.service.d
+  cat > ~/.config/systemd/user/ipradar-monthly-eval.service.d/10-parser-face-rollback.conf <<'EOF'
+  [Service]
+  Environment=IP_RADAR_EVAL_PARSER_FACE=0
+  EOF
+  systemctl --user daemon-reload
+  systemctl --user show ipradar-monthly-eval.service -p Environment | tr ' ' '\n' | grep PARSER_FACE
+  # 期望一行:IP_RADAR_EVAL_PARSER_FACE=0
+  ```
+
+  撤销回滚 = 删掉上面这一个文件(写全路径删,不用通配),再 `daemon-reload`。
+  回滚期间手敲的哨兵 / 物化命令自己带上同一个变量:
+  `IP_RADAR_EVAL_PARSER_FACE=0 bash scripts/materialize_source.sh <源名>`。
+- **和对照腿互斥**:回滚 drop-in 在的时候不要开 `FACE_COMPARE=1`——对照腿的
+  「旧面补跑」本来就设了 `IP_RADAR_EVAL_PARSER_FACE=0`,两边会变成同一个面。
+- **手工演练带不发布开关(#1933)**:手工跑整轮对照(2026-12-24 事故的
+  起因就是 `FACE_COMPARE=1` 演练)必须带 `scripts/monthly_eval.sh
+  --no-publish`(见上「备份」节的演练段);不要把
+  `IP_RADAR_MONTHLY_NO_PUBLISH=1` 写进 drop-in 或 `alert.env` 当常设 ——
+  正式月轮会退出码 0、静默不发布,可查的只有 journal 里的未发布头行与
+  35 天心跳告警。
+- **代码回滚**:revert 翻缺省那一个提交(缺省翻新面与显式关值在同一个提交里);
+  回滚后 `IP_RADAR_EVAL_PARSER_FACE=0` 仍然等于旧面(不认识的值走缺省)。
+- **键集目录不要混**:对照期两面各有一个键集目录(主面 `keysets/`,旧面
+  `compare/keysets-regex-face/`);长记忆列表按目录推,回滚后接着用旧面那个,不合并。
 
 ## 不在本仓里的节拍(#550,2026-11-28)
 

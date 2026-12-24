@@ -30,7 +30,9 @@ from .. import _logodds as _lo
 from .._paths import data_dir as _data_dir
 from .._sources import _lmdb
 from .accusation import is_accusation
-from .exclusive import CONTROL_MIN_HITS, DEFAULT_SEED, SAMPLE_N, ControlAbort, sample_keys
+from .exclusive import (CONTROL_MIN_HITS, DEFAULT_SEED, METHOD_FULL,
+                        METHOD_SAMPLED, SAMPLE_N, ControlAbort,
+                        margin_for, pick_sample)
 
 KIND_ORDER = ("domain", "url", "md5", "sha1", "sha256", "sha512")
 
@@ -82,6 +84,11 @@ SAME_OPERATOR_META = {
         "但两面键型不相交(域名 vs 哈希),记分卡只在同组 ≥2 成员对同"
         "一键型都有指控时才归并,这组实际不会触发归并;裁决状态待"
         "所有者裁",
+    ("sapics_origin_asn", "sapics_user_country"):
+        "已裁(所有者 2026-12-23 签核 Q9,rulings-add-sources-20261223):"
+        "两源 publisher = \"sapics\" 显式成组(#1059 口径);ASN 面与"
+        "国家面键型不相交,归并不实际触发;两源与 iptoasn 各记一笔"
+        "疑似回声、不声明转载(Q7)",
 }
 # 走后缀比法的良性清单(P1-7 裁决:hits_via_parent 只记这几份;
 # university / public_dns_hostname 与四份哈希清单不走后缀比法,不放)。
@@ -173,7 +180,9 @@ def scan_keyset(base: Path, epoch: int):
     (_strkeys.py 头注释),建了反查子库的纪元主库多一条 b"revindex"
     登记记录 —— 先滤非行记录再数行,绝不用 env.stat()["entries"] 当行数。
     env 走 _lmdb.open_env_read(仓里唯一只读打开入口;按路径复用,不许
-    close,不许自己 lmdb.open,坑 8)。"""
+    close,不许自己 lmdb.open,坑 8)。行值解码走 _strkeys.decode_row
+    (K1 唯一出处;惰性导入防环)。"""
+    from .. import _strkeys
     for _attempt in range(3):
         cur_ptr = _lmdb.read_ptr(base)
         if cur_ptr is None:
@@ -190,12 +199,12 @@ def scan_keyset(base: Path, epoch: int):
             agg: dict = {}
             index_rows = bad = 0
             with env.begin() as txn:
+                tpl_db = _strkeys._templates_db(env, txn)  # 每事务一次(#1883 P2-3)
                 for k, v in txn.cursor():
                     if len(k) != 37 or k[32:33] != b"\x00":
                         continue     # revindex 登记记录等非行记录
                     try:
-                        obj = json.loads(v)
-                        canonical = obj["k"]
+                        canonical, ev = _strkeys.decode_row(env, txn, k, v, tpl_db)
                     except Exception:
                         bad += 1
                         continue
@@ -203,7 +212,6 @@ def scan_keyset(base: Path, epoch: int):
                         bad += 1
                         continue
                     index_rows += 1
-                    ev = obj.get("e")
                     if not isinstance(ev, dict):
                         ev = {}
                     a = agg.get(canonical)
@@ -985,7 +993,10 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
         if kind in no_control or not kinds_keys.get(kind):
             continue
         feed_keys = list(kinds_keys[kind])
-        sampled = sample_keys(sorted(feed_keys), seed, SAMPLE_N)
+        # 各键型(domain/url/哈希…)采样腿同走 §1.7 全量优先
+        # (exclusive.pick_sample 单一口径,#1886);IP 词在本探针里只计数、
+        # 归 --exclusive,不进本腿(#1905 评审 P2-2:旧注释误写「IP 腿」)
+        sampled, method = pick_sample(sorted(feed_keys), seed, SAMPLE_N)
         exclusive_sampled = []
         coverage: dict = {}
         for k in sampled:
@@ -1004,11 +1015,16 @@ def run_overlap_probe(registry, feed_path, *, seed=DEFAULT_SEED,
                                  key=lambda kv: (-kv[1], kv[0])))
         kinds_out[kind] = {
             "feed_keys": len(feed_keys),
+            "method": method,
             "sampled": len(sampled),
             "exclusive": len(exclusive_sampled),
             "covered": len(sampled) - len(exclusive_sampled),
             "exclusive_rate": (len(exclusive_sampled) / len(sampled)
                                if sampled else None),
+            "exclusive_rate_margin": margin_for(
+                method,
+                len(exclusive_sampled) / len(sampled) if sampled else 0.0,
+                len(sampled)),
             "exclusive_rate_full": (exclusive_full / len(feed_keys)
                                     if feed_keys else None),
             "coverage_sources": cov_sorted,
@@ -1179,10 +1195,16 @@ def overlap_text(res: dict) -> str:
                  f" {res['ip_tokens']}")
     for kind, r in res["kinds"].items():
         rate = r["exclusive_rate"]
+        # 口径标注(§1.7,#1886):全量无抽样误差;抽样带 95% 半宽
+        if r["method"] == METHOD_FULL:
+            note = "口径: 全量"
+        else:
+            note = (f"口径: 抽样 n={r['sampled']},"
+                    f"95% ±{r['exclusive_rate_margin']:.1%}")
         lines.append(
             f"[result] {kind}: 独占 {r['exclusive']}/{r['sampled']} = "
             f"{rate:.1%}   池已覆盖 {r['covered']}/{r['sampled']}   "
-            f"(全量独占率 {r['exclusive_rate_full']:.1%})")
+            f"{note}   (全量独占率 {r['exclusive_rate_full']:.1%})")
         if r["coverage_sources"]:
             lines.append("[coverers] 覆盖源归因:")
             for s, k in r["coverage_sources"].items():

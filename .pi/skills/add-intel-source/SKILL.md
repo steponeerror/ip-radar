@@ -46,8 +46,10 @@ contract, and the merge maps — read them alongside this skill when implementin
    - **Route B — Python source.** Only what the declaration vocabulary cannot
      express (the trigger list is the table's second row): custom download
      logic, row filtering, 1→many expansion, nested archives, multi-file
-     orchestration, non-trivial per-row classification, or domain / url / hash
-     rows. It is one Python file in `backend/ipdb/_sources/`. Drop it in, it's
+     orchestration, non-trivial per-row classification. Simple key rows —
+     one key per line, or a CSV with a key column — are expressible and stay
+     on Route A (see the 带证据索引的源 section below). It is one Python file
+     in `backend/ipdb/_sources/`. Drop it in, it's
      live — discovery needs no registry list, no decorator, no import. **But
      correct fusion/category behavior still needs in-file metadata
      declaration (category / reliability / authoritative_for, see Phase 3
@@ -61,8 +63,8 @@ contract, and the merge maps — read them alongside this skill when implementin
 
    | Question | If yes → | If no → |
    |---|---|---|
-   | Plain download (one unauthenticated GET) **and** a plain IP/CIDR list or a fixed-column CSV the `ip_list` / `csv` vocabulary can express? | **Route A** | next row |
-   | Anything the vocabulary cannot express — download needs custom logic (multi-endpoint, auth header / API key, gzip/ZIP unwrapping, state machine), reading local files, row filtering, 1→many expansion, per-row classification with a non-trivial mapping, domain / url / hash rows? | Route B | neither route fits: stop here (per-query APIs are out of scope, see item 3 below) |
+   | Plain download (one unauthenticated GET) **and** a plain IP/CIDR list, a fixed-column CSV, a one-key-per-line list (`ip_list` + `key_types`), or a CSV with a key column (`csv.keys`) the declaration vocabulary can express? | **Route A** | next row |
+   | Anything the vocabulary cannot express — download needs custom logic (multi-endpoint, auth header / API key, gzip/ZIP unwrapping, state machine), reading local files, row filtering, 1→many expansion, per-row classification with a non-trivial mapping, key rows beyond the two declarable shapes (a line recorded as both URL and host domain, algorithm verified per value, complex per-row classification)? | Route B | neither route fits: stop here (per-query APIs are out of scope, see item 3 below) |
    | Should the source join the public source count and the eval bench (owner decides admission)? | in-repo copy of either route, through a PR | data-directory copy, stays private |
 
    **Where the file lives is a separate decision from the route** (third
@@ -121,8 +123,11 @@ freshness gate, license gate and the CDN edge-share check are admission
 requirements for every source, declared or hand-written. The Phase 1 output
 fields that name class attributes (`parse_raw` / `parse_row` / `harvest`,
 `stale_days`, `reliability`, `key_types`) instead map to declaration fields
-(`parser` + `ip_list` / `csv`, `stale_days`, `reliability`); keyed-row sources
-(domain / url / hash lines) have NO declaration vocabulary yet — that is a
+(`parser` + `ip_list` / `csv` + `key_types` / `csv.keys`, `stale_days`,
+`reliability`): simple keyed rows — one key per line, or a CSV with a key
+column — go Route A (vocabulary in `backend/ipdb/sources.d/README.md`,
+section "带域名 / URL / 文件哈希行的声明"); key rows beyond those two shapes
+are still a
 Route B trigger. **Phase 1 ends with the route decision (the mental-model table): Route A leaves this phase straight for the Route A section and stops there; only Route B continues to Phase 2–4.**
 
 **准入判据以 `doc/SOURCE-ADMISSION.md` 为准(#1485,2026-12-21 所有者采纳):**硬门、许可四类口径、新鲜度门与清单静置硬线、条目取舍表、起始可靠度、贡献与成本门槛、观察期与转正的定稿规则都在那份文档;本技能写流程,文档写判据,冲突以文档为准(改文档走所有者裁决)。
@@ -140,8 +145,8 @@ API once) rather than guessing from docs.
 | Auth: none, API key, or licensed? | Sources read their **own** env var in `__init__` | `__init__` + `.env` |
 | Update cadence (hourly / daily / weekly)? | Sets staleness threshold | `stale_days` |
 | What fields does a row carry? | Drives `fields`, classification map, routing | class attrs + in-module `_MAP` declaration |
-| Key types: which of domain / url / hash does a row carry? | Keyed rows go to the evidence index (`has_keys` / `key_types` / `harvest_keys`, see the 带证据索引的源 section) | `key_types` class attr — subset of domain/url/hash in fixed order; IP-only candidates have no such declaration |
-| How trustworthy / authoritative is this feed? | Weight in fusion | `reliability` (0–1) |
+| Key types: which of domain / url / hash does a row carry? | Keyed rows go to the evidence index (`has_keys` / `key_types` / `harvest_keys`, see the 带证据索引的源 section) | Route A: `key_types` + `csv.keys` (or a keyed `ip_list`). Route B: `key_types` class attr — subset of domain/url/hash in fixed order; IP-only candidates have no such declaration |
+| How trustworthy / authoritative is this feed? | Weight in fusion | `reliability` (a new source starts at 0.60; 0.5 only for the no-vote cases listed in `doc/SOURCE-ADMISSION.md` §1.4) |
 | License / attribution / rate limit / quota? | Compliance + quota handling (license gate below — mandatory) | `data_license` / `attribution` class attrs + module header evidence note |
 
 Capture the **raw sample** verbatim (3–5 lines). You need the exact column
@@ -151,13 +156,18 @@ order / delimiter / comment style to write the parser.
 
 If the feed fails this gate, STOP — do not implement; tell the user the feed appears sunset and point them to `discover-intel-sources`'s hard-gate for the rationale. (Verification / dry-run sources — fictional feeds used to validate the pipeline — may bypass the gate with the exemption recorded in the Phase 1 output.)
 
-**License gate (data_license, mandatory; #1651):** before implementing, read the upstream's license / terms-of-use ORIGINAL TEXT (the terms page itself, or the repo LICENSE file — not a third-party summary) and record the evidence in a comment next to the `data_license` class attribute: verbatim quote + terms URL + verification date + who verified. The `data_license` value may only come from the closed set in `scripts/check_data_license.py` (`ALLOWED_LICENSES`): a standard SPDX id when upstream grants one, or a `LicenseRef-<publisher>-<term>` short name for non-standard terms; a new value first joins that table via review, no bypass. If the original text cannot be found: **STOP — do not implement; undeclared license = default REJECT** (#1485 admission-policy draft §2.2 / open-questions Q4, draft pending owner approval in the docs repo `reports/`; precedents: shreshta_nrd, dontcrash_nrd REJECT — `docs/research/2026-12-19-discover-non-ip-keyed/rulings.md` §十 Q14). A new source takes `unknown` ONLY under the owner exception: the owner explicitly rules to admit, and then all three records are mandatory: ① declaration value states the status (`LicenseRef-<publisher>-Attribution-Pending` or `unknown` — value is a status marker only, no confirmation is in flight), ② PR body marks "license pending / not obtained, owner ruled to admit", ③ reliability floor 0.5 + verdict suspicious (sgitf_ai_agents precedent, same rulings file §十一; certsi_hashes same-stance ruling §十二), ④ a follow-up evidence ticket, its number recorded in the PR body.
+**License gate (data_license, mandatory; #1651):** before implementing, read the upstream's license / terms-of-use ORIGINAL TEXT (the terms page itself, or the repo LICENSE file — not a third-party summary) and record the evidence in a comment next to the `data_license` class attribute: verbatim quote + terms URL + verification date + who verified. The `data_license` value may only come from the closed set in `scripts/check_data_license.py` (`ALLOWED_LICENSES`): a standard SPDX id when upstream grants one, or a `LicenseRef-<publisher>-<term>` short name for non-standard terms; a new value first joins that table via review, no bypass. If the original text cannot be found: **STOP — do not implement; undeclared license = default REJECT** (#1485, adopted by the owner on 2026-12-21; the rule is `doc/SOURCE-ADMISSION.md` §1.2; precedents: shreshta_nrd, dontcrash_nrd REJECT — `docs/research/2026-12-19-discover-non-ip-keyed/rulings.md` §十 Q14). A new source takes `unknown` ONLY under the owner exception: the owner explicitly rules to admit, and then all four records are mandatory: ① declaration value states the status (`LicenseRef-<publisher>-Attribution-Pending` or `unknown` — value is a status marker only, no confirmation is in flight), ② PR body marks "license pending / not obtained, owner ruled to admit", ③ reliability floor 0.5 + verdict suspicious (sgitf_ai_agents precedent, same rulings file §十一; certsi_hashes same-stance ruling §十二), ④ a follow-up evidence ticket, its number recorded in the PR body. **Scope (owner rulings 2026-12-22 and 2026-12-23; `doc/SOURCE-ADMISSION.md` §1.2):** verify the license the direct upstream itself declares for this list. A second upstream's terms are recorded in the source note only. When the list is hosted on a platform (GitHub, GitLab, a vendor's platform) and the platform's own terms say nothing specific about the list, do not chase the platform's terms. GPL-licensed feeds are admitted; whether and how they enter the public export is decided later, when the export repository picks its license.
 
 **CDN 边缘网段占比体检(知情项,不是门槛;#1491,2026-12-20):**在 Phase 1 拿到真实样本后,顺手跑一下 `python3 scripts/cdn_edge_share.py <样本文件> --edges <主检出>/backend/data/cdn_edges.csv`——工作树里网段文件不在缺省路径,必须加 `--edges`(#1534 评审 P1-2);样本用整份文件或至少几百行,三五行的样本量占比没有意义(#1534 评审 P2-2)。量一下样本里有多大比例的 IPv4 地址落在 CDN 边缘网段(Cloudflare / CloudFront / Fastly 三家,网段来自 cdn_edges 源)。占比高说明这个源在把 CDN 共享出口当攻击 IP 记——不是这个源错,CDN 出口确实可能承载恶意流量(#1433 所有者裁决:「cdn 是可能被恶意使用来走攻击流量的,这个没问题」,出处 docs/reports/2026-12-19-1433-second-edge-intel/rulings-2026-12-19.md);但要看的人知道这件事。所以:**占比超过 1% 不挡收录**,只要在工单里写明占比、来源与量测日期即可。判例:webattack 样本 182 / 2,865 = 6.4%,照样收录(#1433;#1483 合并待整合链)。网段文件缺失或候选文件不在/解析不出地址时它打「没量到」并非零退出——照实写,不猜数。
 
 ### 数据里有域名 / URL / 文件哈希的行(带证据索引的源)
 
-普通的 IP 源到这里为止。如果源的数据里还有域名 / URL / 文件哈希的行,下面六件事是多做的,
+普通的 IP 源到这里为止。**先看能不能走 Route A**:一行一个键(`parser: ip_list`
++ `key_types`)和 CSV 一列是键(`csv.keys`)两种形状今天声明得出来,写法见
+`backend/ipdb/sources.d/README.md` 的「带域名 / URL / 文件哈希行的声明」一节,
+Route A 的第 2、5 步各有键的注意事项(第 1 步的草稿命令不认键列)。其余的(一行同时记 URL 和主机域名、
+按值长度核对算法、每行分类复杂)才走下面的 Python 路线。如果源的数据里还有
+域名 / URL / 文件哈希的行,下面六件事是多做的,
 逐项清单在 `references/keyed-source-checklist.md`,接之前照着勾。
 
 1. **研究阶段先把「类型」那一列的取值数出来。**拿真实样本,对声明类型的列去重计数,每个取值写上
@@ -186,7 +196,7 @@ If the feed fails this gate, STOP — do not implement; tell the user the feed a
 6. **验证阶段核对两项。**`scripts/materialize_source.sh` 已自动走 `rebuild_with_keys` 建证据索引,
    并断言 `<数据文件名>.strkeys.lmdb.ptr` 存在、打印 `ptr(keys)` 纪元与 `count(keys)` 行数;哨兵
    `--sentinel` 对同时产出 IP 行与域名 / URL / 文件哈希行的源,已同时抽 20 个 IP 与 20 个查询
-   对象回查。只带域名 / URL / 文件哈希、不带 IP 行的源,接入关今天评不了,PR 里写明并请所有者裁。
+   对象回查。只带域名 / URL / 文件哈希、不带 IP 行的源,接入关今天评不了,PR 里写明并请所有者裁;声明源的键级重合读数由物化脚本 `1b/3` 步自动跑(`--keyed-overlap`,只报数)。地理类源(`category = "geo_asn"`,不指控任何地址)免接入关和语义矩阵闸,PR 正文书面写一行;建库、哨兵、覆盖率、独占率照旧(`doc/SOURCE-ADMISSION.md` §1.9)。
 
 合入之后,除了测试与门,还有**五处要手工登记**——清单在 Phase 4 的「带证据索引的源:合入后五处」☐ 块,文件与函数都写在那一张表里(哪些会自动纳入也写在同一处)。漏一处,评估读数或文档门就静默缺一块。
 
@@ -249,12 +259,17 @@ conventions and fusion behavior of this skill apply unchanged.
    prints an annotated draft — it fills `delimiter`, `header`, `ip_column`
    and `sample.input` / `sample.expect`; every governance field stays a
    `# TODO(人填)` comment, so a draft saved as-is fails validation by design,
-   and it cannot infer column meanings or classification values. A pure
+   and it cannot infer column meanings or classification values; it does not
+   recognize key columns either — `key_types` and `csv.keys` are hand-written,
+   and key-row `expect` entries are hand-written (`--expect-for` exits 1 on
+   keyed drafts). A pure
    IP/CIDR list gets no draft at all: copy the annotated `ip_list` example
    from the README or manual §6 and hand-write `sample.expect`. Then fill
    the governance fields with the Phase 1 answers — `data_license` (closed
    set, evidence quote next to it in your PR or ticket), `attribution`,
-   `provenance_tier`, `reliability` (must equal a tier an existing source
+   `provenance_tier`, `reliability` (a new source starts at 0.60, or 0.5 for the
+   no-vote cases in `doc/SOURCE-ADMISSION.md` §1.4 — owner ruling 2026-12-23;
+   the value must equal a tier an existing source
    already uses), `category`, `classification_type`, `verdict`, `publisher`
    (a publisher distinct from the source name needs two sources using it;
    with one, `publisher` = `name` and the organization goes in
@@ -285,7 +300,10 @@ conventions and fusion behavior of this skill apply unchanged.
    `classification_type`, regenerate the expectation: `python -m
    ipdb._declarations --expect-for <draft-file>` recomputes `sample.expect`
    and prints only the `sample:` section (human comments kept); paste it
-   back, then re-run `--validate`.
+   back, then re-run `--validate`. Keyed declarations (`key_types` or
+   `csv.keys`) are an exception: `--expect-for` does not recompute key rows
+   today — it exits 1 and you hand-write the key-row entries (shapes in the
+   README section "带域名 / URL / 文件哈希行的声明").
 3. **Activate** (manual step ③): Sources page "Rescan" (or
    `POST /api/sources/rescan`; file watching does not exist) — the file shows
    "Added" in the result panel. Each file's outcome is its own: a file with
@@ -307,7 +325,18 @@ conventions and fusion behavior of this skill apply unchanged.
    again).
 5. **Let it build, then evaluate** (manual step ⑤): the declared source
    downloads and rebuilds through the ordinary scheduler like any other
-   source, then goes through evaluate → tune. **A public (in-repo) declaration
+   source, then goes through evaluate → tune. A keyed declaration (with
+   `key_types`) owes an explicit action after its first build: run
+   `bash scripts/materialize_source.sh <name>` with
+   `IP_RADAR_DATA_DIR` pointing at the mirror data directory — this is
+   what triggers the key-overlap probe; nothing runs it automatically for
+   scheduler-built sources. The script's `1b/3` step runs
+   `python -m ipdb._eval --keyed-overlap` (report-only, human decides);
+   attach the readings to the PR. (Data-directory declarations are
+   rejected at the script's sentinel step per #1835; the probe readings
+   still come out of the `1b` step before that.) A declaration without IP rows
+   cannot be judged by the IP admission gate — the key-overlap readings
+   are what the owner reviews. **A public (in-repo) declaration
    owes the full registration tail** (ADR 0030 "cost" item 1) before merge —
    these registration surfaces only see in-repo sources
    (`scripts/check_source_counts.py` and `scripts/check_data_license.py` scan
@@ -344,15 +373,15 @@ Is it a static file you download once and load into LMDB?
 ├─ YES
 │  ├─ Plain IP/CIDR list, or fixed-shape CSV/TSV with no row-level logic?
 │  │     → NOT HERE — that is Route A (a declaration file compiles into the
-│  │       IpListSource / CsvSource; spamhaus, tor_exits, binarydefense,
-│  │       ipsum, f3csystems are the existing hand-written equivalents —
+│  │       IpListSource / CsvSource; spamhaus, tor_exits, myip_ms,
+│  │       f3csystems are the existing hand-written equivalents —
 │  │       read them, don't copy them for a new source)
 │  └─ Gray zone: any of — filter rows / conditional field routing / 1→many
 │      (range→CIDR) / nested archive (ZIP/gzip) / multi-file / REST state
 │      machine / per-row classification with non-trivial mapping (priority
 │      fallback, tag filtering — plain per-row columns fit CsvSource §2) /
 │      .mmdb binary input?
-│        → Source subclass         (threatfox, ip2proxy, otx, iptoasn…)
+│        → Source subclass         (threatfox, ip2proxy, otx, sapics_origin_asn…)
 │          implement download() (or at least override validate_content,
 │          #1164) + harvest() -> (cidr_str, Evidence) pairs;
 │          (validate_content takes a re-iterable line sequence since
@@ -377,12 +406,18 @@ many sub-lists → **directory source**.
 **Templates are real files, not skeletons** — pick by the criteria in
 `references/source-archetypes.md` §1–§3c, then read the cited exemplar
 end-to-end (each section names its 1–2 anchor files) and copy from it. For a
-new source the starting point is `iptoasn.py` (Source subclass — the canonical
-harvest template). `binarydefense.py` (IpListSource, 20 lines) and `ipsum.py`
-(CsvSource, 37 lines) predate the declaration route: read them to see what a
-declaration compiles into, but a new source of their shape goes Route A
-(upgrading one of those existing sources is a different job — §3b / §3c
-below).
+new source the starting point is `sapics_origin_asn.py` (Source subclass — the
+canonical harvest template; #1845 retired iptoasn, the former exemplar). For a zero-overwrite IpListSource the exemplar is now the
+declaration itself: `backend/ipdb/sources.d/binarydefense.yaml` (what a
+plain per-line IP list compiles into). IP lists with parse options and
+csv sources with thresholds also go by declaration now: the exemplars are
+`backend/ipdb/sources.d/hookzof.yaml` (`split_on` + `evidence`) and
+`backend/ipdb/sources.d/ipsum.yaml` (`csv` + `min` gate). To see what an
+override looks like, read `myip_ms.py` (IpListSource, 65 lines — it
+strips a prefix then validates each line is a single IP, which a
+declaration cannot express, so it stays hand-written); a new source of
+that shape goes Route A (upgrading one of
+those existing sources is a different job — §3b / §3c below).
 
 ## Phase 3 — Implement (Route B only; TDD: test first, code second)
 
@@ -433,7 +468,7 @@ the drift-aware diff you'll need it for).
    **derived** from source class attrs at registry load; hand edits are
    overwritten on next startup. In your source file declare:
    - `category = "threat" | "geo_asn" | "asset"` — required for EVERY source; omit (or leave the `"other"` default) and the UI groups it under `other`. **Startup fails loudly** if the value is not one of the four enum values.
-   - `reliability = <0–1>` — feeds two consumers: (1) the scalar merge path (`_to_attributions`) and (2) STIX export's source-identity `x_reliability`. Default `0.5` on both if omitted.
+   - `reliability = <0–1>` — feeds two consumers: (1) the scalar merge path (`_to_attributions`) and (2) STIX export's source-identity `x_reliability`. Default `0.5` on both if omitted. **Never rely on that default for a new source (owner ruling 2026-12-23):** every new source starts at 0.60 — one starting value for all, no exception up to the 0.85–0.90 tier; 0.5 only for the no-vote cases listed in `doc/SOURCE-ADMISSION.md` §1.4. A source that omits the attribute silently lands at 0.5, i.e. listed but casting no vote.
      Declared reliability has **no data support for ranking sources** (#544;
      readout 2026-11-27 in the docs repo,
      `docs/reports/2026-11-26-arch-r4-landing/_prep/读数-论文八问-第2-3-6问.md`,
@@ -453,8 +488,8 @@ the drift-aware diff you'll need it for).
      (philosophy 6; PR #1060 shipped 'about 0.3%' with no source).
    - `authoritative_for = ("is_proxy", ...)` — tuple of fields this source truly produces and is the display-layer authority for (e.g. `is_proxy`/`is_tor`/`is_vpn`/`service`; any routing slot is accepted); registry inverts it into `AUTHORITATIVE_SOURCES` (attributions / STIX `x_authoritative` / api/sources — display only, **no fusion effect**). Empty by default. Non-routing-slot axes like `is_malicious` fail `_AUTHORITY_FIELDS` validation at startup (SM-F1 phantom prune).
    - `republishes = ("spamhaus", ...)` — if this feed substantially overlaps another registered source **as a republisher** (measured same-address co-occurrence — not proof of verbatim copying: a shared upstream or two feeds independently banning the same addresses look identical; the dedup check only fires on co-occurring addresses, so the distinction doesn't change the direction), declare the original(s) here **on the republisher**, with the measured co-occurrence rate + date + denominator口径 in a comment next to the declaration. What a declaration does (#464): when both sources hit the same address and the original's coefficient is not weaker, the republisher is dropped as an echo (no vote); and the eval side no longer counts the pair as corroboration; and the badge's first-hand source count shares the corroboration flag's pipeline (#576: per accusing classification group `accuser_pool` → `dedup_lineage`, then only sources with coefficient > 0 and not `derived` count — chain dedup follows `dedup_lineage`'s current keep-the-stronger rule). Scoring and eval read the **same one attribute** (`_registry._apply_lineage_anchors` fills `LINEAGE_ANCHORS` at startup, and the eval republish closure derives from the same declarations) — never re-declare lineage in a central table. Enforcement lives in `_registry._apply_lineage_anchors` (NOT `_validate.py`): anchors must be registered source names — a typo, a retired source, or an anchor source that failed to instantiate during discovery (discovery only warns+skips) fails startup loudly; a bare string like `republishes = "spamhaus"` is rejected too (must be a tuple — `tuple()` would split it into single characters). Aggregators that re-aggregate many upstreams declare `derived = True` instead; a source may carry both (`firehol` does). Empty tuple = **no declaration** (neutral, not "original content"). Threshold: there is no fixed line — the four declared pairs measured ≥98% co-occurrence, while an undeclared pair (`sw_scanners` × `dshield`) measured 83%; if unsure, don't declare. Note for non-threat sources: scalar voting (`_merge.py` `LogOddsVoting.merge`) shares the same dedup function, so declaring `republishes` on a geo/asset source affects scalar-field merging too.
-   - `infra_noise_filter = True / False` — **声明契约(#531 裁决 2026-11-28):每个源必须在自己类体里显式写这个开关,不许继承缺省**(契约测试 `backend/tests/source_infra/test_infra_noise_filter_contract.py` 会红)。基类缺省已是 `True` = 新接入的源默认打开载入期基础设施地址过滤(`_curated_infra.CURATED_CSV` 单址集在 rebuild 载入面被挡,原始文件不改;名单里的地址被单一源指控是反复出现的误报形状:114DNS/ControlD/1.0.0.1)。想开写 `infra_noise_filter = True`;要关才写 `infra_noise_filter = False` 并在行旁注明理由(只产网段的地理类源、以及名单本身这类源——`infra_services` / `root_servers` / `dns_public`——写 `False`;其余新源,含单地址的代理 / VPN 名单,写 `True`)。**抄存量范例时注意它们带的是 `False`**(61 个存量源为保持行为不变都显式关着,如 `binarydefense.py`),新威胁源别把这一行照抄。自己覆写 `rebuild()` 的源必须调 `super().rebuild()` 或自己构造 `InfraNoiseGate`,否则这个开关不生效。把覆写 rebuild 的源的开关翻成 True 之后,存量数据不会自动带上过滤——族级增量判断「数据文件没比族指针新就跳过重建」(`backend/ipdb/_sources/_lmdb.py`)会把开关关着时建的族跳过,要手动更新该源或递增 `HARVEST_REV` 让它重建(判例 #450/#514/#439)。测试路径写仓根相对路径(带 `backend/`),否则 `test_skill_code_references_resolve` 报找不到文件。名单增改由所有者裁决。
-   - `data_license` / `attribution` —— **数据许可声明(#1510 切片 1,#1622 全量,#1651 流程)**:每个源类必须显式声明这两个属性(闸:`scripts/check_data_license.py` 闭集 + `backend/tests/sources/test_data_license.py` 运行时腿,新源漏登必红)。`data_license` 取值只从闭集里选(标准 SPDX id 或 `LicenseRef-<出版方>-<条款短名>`;新值先带证据走评审进表);**许可不明 = 缺省不收**(#1485 准入草案 §2.2,草案待批);仅所有者例外放行才写 `unknown` 并开补证票,须留三件记录,见 Phase 1 license gate。`attribution` 至少 `name` + `url`,条款给逐字署名串时加 `text`(CC BY 源必须带逐字串,判例 #1483)。取证证据(条款逐字引文 + 链接 + 核对日期 + 核对人)写在 `data_license` 赋值行旁的注释里,格式对齐第一批(urlhaus / dataplane 等)。
+   - `infra_noise_filter = True / False` — **声明契约(#531 裁决 2026-11-28):每个源必须在自己类体里显式写这个开关,不许继承缺省**(契约测试 `backend/tests/source_infra/test_infra_noise_filter_contract.py` 会红)。基类缺省已是 `True` = 新接入的源默认打开载入期基础设施地址过滤(`_curated_infra.CURATED_CSV` 单址集在 rebuild 载入面被挡,原始文件不改;名单里的地址被单一源指控是反复出现的误报形状:114DNS/ControlD/1.0.0.1)。想开写 `infra_noise_filter = True`;要关才写 `infra_noise_filter = False` 并在行旁注明理由(只产网段的地理类源、以及名单本身这类源——`infra_services` / `root_servers` / `dns_public`——写 `False`;其余新源,含单地址的代理 / VPN 名单,写 `True`)。**抄存量范例时注意它们带的是 `False`**(存量源为保持行为不变都显式关着,类体 60 个 + 声明 YAML 11 个,如 `sources.d/binarydefense.yaml`),新威胁源别把这一行照抄。自己覆写 `rebuild()` 的源必须调 `super().rebuild()` 或自己构造 `InfraNoiseGate`,否则这个开关不生效。把覆写 rebuild 的源的开关翻成 True 之后,存量数据不会自动带上过滤——族级增量判断「数据文件没比族指针新就跳过重建」(`backend/ipdb/_sources/_lmdb.py`)会把开关关着时建的族跳过,要手动更新该源或递增 `HARVEST_REV` 让它重建(判例 #450/#514/#439)。测试路径写仓根相对路径(带 `backend/`),否则 `test_skill_code_references_resolve` 报找不到文件。名单增改由所有者裁决。
+   - `data_license` / `attribution` —— **数据许可声明(#1510 切片 1,#1622 全量,#1651 流程)**:每个源类必须显式声明这两个属性(闸:`scripts/check_data_license.py` 闭集 + `backend/tests/sources/test_data_license.py` 运行时腿,新源漏登必红)。`data_license` 取值只从闭集里选(标准 SPDX id 或 `LicenseRef-<出版方>-<条款短名>`;新值先带证据走评审进表);**许可不明 = 缺省不收**(#1485,2026-12-21 所有者采纳,`doc/SOURCE-ADMISSION.md` §1.2);许可只看直接上游,托管平台对清单本身没有单独条款的不追,GPL 照收、导出面的约束等导出仓选许可证时定(2026-12-23 所有者裁);仅所有者例外放行才写 `unknown` 并开补证票,须留四件记录,见 Phase 1 license gate。`attribution` 至少 `name` + `url`,条款给逐字署名串时加 `text`(CC BY 源必须带逐字串,判例 #1483)。取证证据(条款逐字引文 + 链接 + 核对日期 + 核对人)写在 `data_license` 赋值行旁的注释里,格式对齐第一批(urlhaus / dataplane 等)。
    - `rebuild_write_mode` —— 重建写法,缺省 `"legacy"`。内联源(`intern_payloads = False`)实测有序或乱序都可翻 `"batched"`,不需名单,翻前旧/新写法各重建一遍逐键对拍(`scripts/epoch_diff.py --v4 --v6`);乱序流不开 `records_sorted`(追加条件「新键 > 库中最大键」对乱序无红利)。字典化源原则不翻,要翻须进 `backend/ipdb/_sources/_base.py` 的 `_BATCHED_DICTIONARY_ALLOWLIST` 并量 payloads 条数(守卫 `backend/tests/source_infra/test_batched_write_mode_guard.py`;回退时内联源直接删属性即可,白名单成员还要同步删名单条目,否则守卫规则②红)。
    - `publisher` — the operating organization behind the feed; empty means
      the source name. A `publisher` different from the source name must be
@@ -473,7 +508,7 @@ the drift-aware diff you'll need it for).
      (`SourceBase.__init_subclass__`, #1371); `key_types` is a subset of
      domain / url / hash in that fixed order. IP-only sources declare neither.
    `_validate.py` enforces this contract at startup: unknown `category`, out-of-range `reliability`, or unknown `authoritative_for` field → `RuntimeError` naming the source.
-   **Owner sign-off, one rule across the four declaration knobs** (#1060 review): a new source's `reliability` / `provenance_tier` / `honeypot_methodology` / `infra_noise_filter` list membership merge only after the owner signs off — the PR body carries a dedicated section listing all four values, so the sign-off is one read (point rulings: the #544 reliability note and the #531 filter-list contract above).
+   **Owner sign-off, one rule across the four declaration knobs** (#1060 review): a new source's `reliability` / `provenance_tier` / `honeypot_methodology` / `infra_noise_filter` list membership merge only after the owner signs off — the PR body carries a dedicated section listing all four values, so the sign-off is one read (point rulings: the #544 reliability note and the #531 filter-list contract above). The four-value section states the starting reliability and, when it is 0.5, which no-vote condition applies (`doc/SOURCE-ADMISSION.md` §1.4).
 7. **Per-row evidence — pick the right path (commit idiom as of `f4db2169`):**
    - **New source** → `Source` subclass: `harvest()` yields per-row
      `Evidence(last_seen=..., reporter_count=..., ...)`; the base `rebuild()`
@@ -653,15 +688,15 @@ print(s.health())                                      # loaded/stale sane?
 bash scripts/materialize_source.sh <name>        # fetch→rebuild→sentinel;哨兵不过=不进 gate
 ```
 
-**物化内存预算门(#1864,判据见 `doc/SOURCE-ADMISSION.md` §1.7)——同一脚本内自动量,不用另跑:**驱动段与哨兵段各被 `scripts/mem_ticket.py` 采样,判线数 VmHWM = 内核常驻峰值(文件映射页算在内,#1868 第六轮口径;K3' = 匿名页与私有脏页取大再加共享脏页,照量照记只进台账)。超过每源预算(缺省 500 MB)→ 脚本以**独立退出码 4** 拒绝生效(与哨兵红的 rc=1 分开);量具自身量不到(树内非 shell 进程未被读到过(comm 属 {bash, sh, dash, zsh, ash} 的不算;按进程身份判不按树位置判,bash 对 -c 最后一条简单命令的 exec 优化会让根就是工作进程,#1868 第五/六轮判据)/ smaps_rollup 读不到,#1868 P1-A)→ 独立退出码 5 同样拒绝生效(fail-closed,#1868 P1-2),小票 JSON 落 IP_RADAR_MEM_TICKET_DIR 指的目录(缺省 <DATA_DIR>/mem-tickets/),读数贴进 PR。存量越线源的显式上限在 `scripts/mem_ticket.py` 的 `LIMITS` 清单(只许变小,新源不进表——新源越线 = 改建库方式或另裁);`IP_RADAR_MEM_BUDGET_MB` 可整体覆盖(0 = 关闸,普查用)。全池台账:文档仓 `reports/2026-12-22-mem-budget/pool-table-1868.md`,每批加源收尾用 `scripts/mem_pool_survey.py` 重跑。
+**物化内存预算门(#1864,判据见 `doc/SOURCE-ADMISSION.md` §1.7)——同一脚本内自动量,不用另跑:**驱动段与哨兵段各被 `scripts/mem_ticket.py` 采样,判线数 VmHWM = 内核常驻峰值(文件映射页算在内,#1868 第六轮口径;K3' = 匿名页与私有脏页取大再加共享脏页,照量照记只进台账)。超过每源预算(缺省 500 MB)→ 脚本以**独立退出码 4** 拒绝生效(与哨兵红的 rc=1 分开);量具自身量不到(树内非 shell 进程未被读到过(comm 属 {bash, sh, dash, zsh, ash} 的不算;按进程身份判不按树位置判,bash 对 -c 最后一条简单命令的 exec 优化会让根就是工作进程,#1868 第五/六轮判据)/ smaps_rollup 读不到,#1868 P1-A)→ 独立退出码 5 同样拒绝生效(fail-closed,#1868 P1-2),小票 JSON 落 IP_RADAR_MEM_TICKET_DIR 指的目录(缺省 <DATA_DIR>/mem-tickets/),读数贴进 PR。**新源合并前必须量过一次(2026-12-23 所有者裁)**:没量过不合;峰值超 500 MB 的源挂起,走『先改建库方式压回线内』或『所有者裁一条实测峰值上浮 5% 的限额进 `LIMITS`』两条路,判据见 `doc/SOURCE-ADMISSION.md` §1.7「合并前量内存」。各源自己的上限在 `scripts/mem_ticket.py` 的 `LIMITS` 限额表(只许变小;新源缺省不进表,越线走上面两条路);`IP_RADAR_MEM_BUDGET_MB` 可整体覆盖(0 = 关闸,普查用)。全池台账:文档仓 `reports/2026-12-22-mem-budget/pool-table-1868.md`,每批加源收尾用 `scripts/mem_pool_survey.py` 重跑。
 
-哨兵 20/20(geo_asn 为 N/A+coverage)后跑接入关,gate 报告附 PR(人裁终局):`cd backend && IP_RADAR_EVAL_ENV=gate IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror IP_RADAR_EVAL_DIR=<主检出>/backend/data/eval python -m ipdb._eval --gate <name>`(#1754 起 gate 报告根不再随镜像 DATA_DIR 派生,不显式设会落进镜像目录、被下一次 sync 的 --delete-after 清掉,必须与 --assets-dir 同指主检出)。worktree 跑 gate 的姿势(2026-11-22 三源批判例):镜像留在 worktree 自己的 `.eval-gate-mirror`(候选物化同处),但 `--assets-dir` 必须显式指主检出 `backend/data/eval/assets`(哨兵/锚集等静态资产在主检出;不传则 NO-LAYER 空转产废报告,三源批曾产三份废弃报告才定位)。gate 实跑协议:测量数据目录必须指向 `.eval-gate-mirror` 同步出的镜像目录(monthly_eval.sh run_step 同款接线——不设 IP_RADAR_DATA_DIR 会读本地 dev 数据,现在会拒跑 rc=3);候选物化也落同一镜像工作副本(`IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror bash scripts/materialize_source.sh <name>`);`--gate` 的前置 sync 自动保留候选文件(`--exclude=<name>` / `<name>.*`,与候选豁免同口径;仅覆盖 filename==name house style 源,filename≠源名的老源会被 gate 以 rc=3 拒绝,不支持镜像流),镜像内**其他**本地改动(非生产、非候选)仍会被 `--delete-after` 清除。
+哨兵 20/20(geo_asn 为 N/A+coverage)后跑接入关(地理类源书面免这一关和下一关的语义矩阵闸,PR 正文写一行,`doc/SOURCE-ADMISSION.md` §1.9),gate 报告附 PR(人裁终局):`cd backend && IP_RADAR_EVAL_ENV=gate IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror IP_RADAR_EVAL_DIR=<主检出>/backend/data/eval python -m ipdb._eval --gate <name>`(#1754 起 gate 报告根不再随镜像 DATA_DIR 派生,不显式设会落进镜像目录、被下一次 sync 的 --delete-after 清掉,必须与 --assets-dir 同指主检出)。worktree 跑 gate 的姿势(2026-11-22 三源批判例):镜像留在 worktree 自己的 `.eval-gate-mirror`(候选物化同处),但 `--assets-dir` 必须显式指主检出 `backend/data/eval/assets`(哨兵/锚集等静态资产在主检出;不传则 NO-LAYER 空转产废报告,三源批曾产三份废弃报告才定位)。gate 实跑协议:测量数据目录必须指向 `.eval-gate-mirror` 同步出的镜像目录(monthly_eval.sh run_step 同款接线——不设 IP_RADAR_DATA_DIR 会读本地 dev 数据,现在会拒跑 rc=3);候选物化也落同一镜像工作副本(`IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror bash scripts/materialize_source.sh <name>`);`--gate` 的前置 sync 自动保留候选文件(`--exclude=<name>` / `<name>.*`,与候选豁免同口径;仅覆盖 filename==name house style 源,filename≠源名的老源会被 gate 以 rc=3 拒绝,不支持镜像流),镜像内**其他**本地改动(非生产、非候选)仍会被 `--delete-after` 清除。
 
 **接入关(Q4,spec §3.1)——哨兵过了才是硬门,gate 报告必附 PR。** gate 两问分报分节作答:①candidate-stratum 自域判别力(verdict 8 态 + 去源对比指标族——候选自己行不行)②四层源池净影响(ON/OFF 同测试集同 run_seed 的配对 delta——加进源池搬动了什么);两问各答各节,可拆着下结论(演示 B 判例)。报告「强制人裁」节的每一行 mandatory_review 旗标(基础三态 NEGATIVE/MIXED/NO-DATA + S1 疑似抄答案(测试集污染) / S2 好得可疑 / S3 重合度(OC)≥0.9 / S4 层 delta 显著恶化)= PR 人裁清单项,逐项处置留痕;触发集只升旗不自动动作(声明 r:测量建言,人裁终局)。跑 gate 前镜像 epoch 失配会拒跑(rc=3,S7 fail-closed)。gate 语义全景(共识测试集装配两场景 / OC 敏感带 / 同批串行纳入)见 manage-intel-source 的 `references/eval-harness.md`(gate 语义节)。
 
-**语义矩阵闸(ADR 0003,2026-10-19 起接入关第三节)——gate 过后、PR 前,候选镜像上跑一次矩阵扫描**:`cd backend && IP_RADAR_EVAL_ENV=gate IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror python -m ipdb._eval --matrix-scan`。看的是:候选有没有把**新的残差指控**带进非法格(当前 parked 基线 = 6 格:infra×{malicious,suspicious}×{score,stix,UI},涉 tweetfeed/malicious_ip/firehol-ip2proxy/danmeuk_tor/cps_collected_iocs)。证据栏出现**候选源名** = 新违例 → PR「强制人裁」节加一行(处置 = 接受 park 或撤源;格不动——矩阵语义与源生杀分治,判例 cps_collected_iocs 波 3)。rc2 但证据栏无候选源名 = 既有 parked,不算新账。命令不带 `--assets-dir` 时用缺省资产根 `_ASSETS_ROOT_DEFAULT`(主检出 `backend/data/eval/assets`);在工作树里跑而工作树没这份资产时四层全 NO-LAYER = **空扫退 3(#1497,violation 0 不是读数)**——带 `--assets-dir <主检出>/backend/data/eval/assets` 重跑,**不要用 `--allow-empty` 过闸**。资产格与 consensus archival 已合法化(2026-10-19 案二/案三),不因候选变。
+**语义矩阵闸(ADR 0003,2026-10-19 起接入关第三节)——gate 过后、PR 前,候选镜像上跑一次矩阵扫描**(地理类源书面免,见 `doc/SOURCE-ADMISSION.md` §1.9):`cd backend && IP_RADAR_EVAL_ENV=gate IP_RADAR_DATA_DIR=<repo>/.eval-gate-mirror python -m ipdb._eval --matrix-scan`。看的是:候选有没有把**新的残差指控**带进非法格(当前 parked 基线 = 6 格:infra×{malicious,suspicious}×{score,stix,UI},涉 tweetfeed/malicious_ip/firehol-ip2proxy/danmeuk_tor/cps_collected_iocs)。证据栏出现**候选源名** = 新违例 → PR「强制人裁」节加一行(处置 = 接受 park 或撤源;格不动——矩阵语义与源生杀分治,判例 cps_collected_iocs 波 3)。rc2 但证据栏无候选源名 = 既有 parked,不算新账。命令不带 `--assets-dir` 时用缺省资产根 `_ASSETS_ROOT_DEFAULT`(主检出 `backend/data/eval/assets`);在工作树里跑而工作树没这份资产时四层全 NO-LAYER = **空扫退 3(#1497,violation 0 不是读数)**——带 `--assets-dir <主检出>/backend/data/eval/assets` 重跑,**不要用 `--allow-empty` 过闸**。资产格与 consensus archival 已合法化(2026-10-19 案二/案三),不因候选变。
 
-**谁跑哪些门(#1060 评审补,2026-12-11)。**上面的物化哨兵 / 接入关 / 语义矩阵闸 / `--exclusive` 重合实测这四样要同步生产镜像(ssh + rsync)和全量数据,外部贡献者与发布者本地跑不了:作者把测试、文档、数字三面做齐;维护者跑这四样,并把结果贴进 PR。PR 来自发布者本人(feed 运营方)时,PR 正文必须写披露(先例工单 #1039);许可页面、配额、UA 约定由维护者复核;评估里的同运营方归并照现有规矩(`republishes` 声明 + 评估侧 republish 闭包)。
+**谁跑哪些门(#1060 评审补,2026-12-11)。**上面的物化哨兵 / 接入关 / 语义矩阵闸 / `--exclusive` 重合实测这四样(地理类源免中间两样)要同步生产镜像(ssh + rsync)和全量数据,外部贡献者与发布者本地跑不了:作者把测试、文档、数字三面做齐;维护者跑这四样,并把结果贴进 PR。PR 来自发布者本人(feed 运营方)时,PR 正文必须写披露(先例工单 #1039);许可页面、配额、UA 约定由维护者复核;评估里的同运营方归并照现有规矩(`republishes` 声明 + 评估侧 republish 闭包)。独占率(`--exclusive` / `--keyed-overlap`)按 `doc/SOURCE-ADMISSION.md` §1.7「独占率量法」量:能算全量的算全量,只能抽样的抽到 95% 置信误差 ≤ ±2 个点(约 1800–2400 个键);「抽 300 个」已作废(2026-12-23 所有者裁)。
 
 ## How your Evidence is consumed (read path)
 

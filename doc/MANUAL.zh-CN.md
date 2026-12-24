@@ -24,7 +24,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（96 个源中的 87 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（98 个源中的 89 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
@@ -39,7 +39,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 退出码 1 = 至少一个源的旁表缺层、纪元戳对不上、库打不开或键宽不认识;退出码 2 = 一族都没审到(多半是 `--data-dir` 指错,不给一份看起来成功的空审计)。别在后台重建还在进行时跑:重建提交瞬间跑,会把正在换代的族报成「纪元戳不一致 → 失败」,等重建完重跑即可。`--json` 输出机器可读结果,`--data-dir 目录` 可指定对副本跑而不碰线上卷。
 
-首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。每个源物化时有内存预算 **500 MB**(由离线物化脚本 `scripts/materialize_source.sh` 执行;峰值超线的离线构建不生效,本来就超过 500 MB 的老源在超线清单里各有自己的上限、超自己的上限才拒,判据见 `doc/SOURCE-ADMISSION.md` §1.7,#1864)。九个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus、MalwareBazaar、Ransomware.live——共 6 个 key:OTX 两个源共用一个、abuse.ch 三个源共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
+首次构建需要时间与磁盘:数据卷预算 **≥ 6 GB**。内存方面,构建并发会迁就主机 RAM;小内存机器会磨一阵 swap 但能恢复。每个源物化时有内存预算 **500 MB**(由离线物化脚本 `scripts/materialize_source.sh` 执行;峰值超线的离线构建不生效,少数源在限额表里各有自己的上限、超自己的上限才拒,判据见 `doc/SOURCE-ADMISSION.md` §1.7,#1864)。九个 key 源（AbuseIPDB、OTX ×2、IP2Proxy、IPinfo、ThreatFox、URLhaus、MalwareBazaar、Ransomware.live——共 6 个 key:OTX 两个源共用一个、abuse.ch 三个源共用一个）在往 `.env.local` 填 key、或在管理台 Sources 页 key 字段粘贴之前保持熄灭——对照 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)的表格。
 
 页面底部状态栏实时显示库的状态:
 
@@ -100,8 +100,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
   "sources": [
     {"source": "dbip_city",     "value": "AD", "reliability": 0.80},
     {"source": "geolite_city",  "value": "NL", "reliability": 0.85},
-    {"source": "ipinfo_lite",   "value": "NL", "reliability": 0.95},
-    {"source": "iptoasn",       "value": "GB", "reliability": 0.90}
+    {"source": "ipinfo_lite",   "value": "NL", "reliability": 0.95}
   ],
   "alternatives": [
     {"value": "NL", "probability": 88.5},
@@ -133,7 +132,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 几条边界:
 
-- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、codelake_hashes、validin_phish_feed 二十一个；threatdefence、threatcluster 与 artex_ioc_feed 自己也有 IP 行,其余十八家都没有：netapi_domains、spamdomains、sgitf_ai_agents、codelake、phishdestroy 与 validin_phish_feed 只有域名行、loldrivers、aprensec_malware、certsi_hashes、malwarebazaar 与 codelake_hashes 只有哈希行、phishunt 与 phishing_database 只有 URL 行、smet_nrd 只出属性(注册日,不投票)；threatdefence 的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)，各自的 IP 证据一点没变。
+- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、codelake_hashes、validin_phish_feed、unit42_timely_iocs 与 dnsbunker_cti 二十三个；threatdefence、threatcluster、artex_ioc_feed 与 unit42_timely_iocs 自己也有 IP 行,其余十九家都没有：netapi_domains、spamdomains、sgitf_ai_agents、codelake、phishdestroy、dnsbunker_cti 与 validin_phish_feed 只有域名行、loldrivers、aprensec_malware、certsi_hashes、malwarebazaar 与 codelake_hashes 只有哈希行、phishunt 与 phishing_database 只有 URL 行、smet_nrd 只出属性(注册日,不投票)、unit42_timely_iocs 域名 / 网址 / 哈希三面都有(另有 IP 行)；threatdefence 的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)，各自的 IP 证据一点没变。
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
@@ -192,7 +191,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:97 源（96 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:99 源（98 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -244,7 +243,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 96 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 98 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
@@ -262,7 +261,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 **两个目录,两种身份。**仓内 `backend/ipdb/sources.d/` 放公开源、走 PR,任一文件校验失败 = 启动即炸;数据目录 `sources.d/` 放部署者自己的源,单个文件出错只记错、不拦启动(数据目录里 `.py` 源这类跨文件约束不过除外;YAML 声明的发布者声明、转载关系写错,自 #1842 / #1846 起按文件记错、跳过这一份),而且是私源(匿名查不到、要点名的 key 才能用)。数据目录在哪:容器里是数据卷 `ipradar-data` 里的 `/app/data/sources.d/`(`Dockerfile` 设了 `IP_RADAR_DATA_DIR=/app/data`;目录不会自己长出来,要自己建,并保证容器用户 uid 10001 能写这个目录,否则来源页的「移除」搬不动文件;只有 docker 的机器上,建目录与放文件的命令见下面「五步加一个源」第①步);不走 docker 的开发机是 `backend/data/sources.d/`。数据目录是叠加,不替换仓内源;现有源自带的 Python 源不会迁成 YAML。
 
-**五步加一个源。**①写一份 YAML(一源一文件)放进数据目录 `sources.d/`;②(推荐)自检 `docker compose exec ipradar python -m ipdb._declarations --validate`,每个文件一行 `OK` 或 `ERR <路径>:<行号>: <原因>`,有 `ERR` 退出码 1;③来源页点「重新扫描」,结果面板里那个文件是「新增」就进名单了;④数据目录源是私源:要让某把 key 查到,去管理台 API Keys 先关掉那把 key 的「全部源」开关,才会出现逐源勾选框,再勾上这个源(匿名查不到)。注意关掉后这把 key 的源清单是写死的,以后新加的源要再勾一次;⑤之后和别的源一样,等下载重建,走「评 → 调」。想放进仓里给所有人用:同一份文件放进仓内 `sources.d/` 走 PR,过源准入那套(许可证据、新鲜度门、签核)。只有 docker 的机器上,第①步的两条命令(在 compose 项目目录,即放 docker-compose.yml 的目录执行;实测 abc5ef3a,#1837):
+**五步加一个源。**①写一份 YAML(一源一文件)放进数据目录 `sources.d/`;②(推荐)自检 `docker compose exec ipradar python -m ipdb._declarations --validate`,每个文件一行 `OK` 或 `ERR <路径>:<行号>: <原因>`,有 `ERR` 退出码 1;③来源页点「重新扫描」,结果面板里那个文件是「新增」就进名单了;④数据目录源是私源:要让某把 key 查到,去管理台 API Keys 先关掉那把 key 的「全部源」开关,才会出现逐源勾选框,再勾上这个源(匿名查不到)。注意关掉后这把 key 的源清单是写死的,以后新加的源要再勾一次;⑤之后和别的源一样,等下载重建,走「评 → 调」。带键声明(顶层 `key_types`)只有**要把源提进仓时**才多一步(自用的私源可以不跑):建库后跑 `docker compose exec ipradar python -m ipdb._eval --keyed-overlap /app/data/<数据文件>` 看域名 / URL / 文件哈希的重合读数(键级重合探针)(只报数,由人判;探针对照闸没过退 2),读数附 PR。想放进仓里给所有人用:同一份文件放进仓内 `sources.d/` 走 PR,过源准入那套(许可证据、新鲜度门、签核)。只有 docker 的机器上,第①步的两条命令(在 compose 项目目录,即放 docker-compose.yml 的目录执行;实测 abc5ef3a,#1837):
 
     docker compose exec ipradar mkdir -p /app/data/sources.d
     docker compose cp /宿主机上的路径/你的源.yaml ipradar:/app/data/sources.d/你的源.yaml
@@ -355,19 +354,25 @@ csv:
       "score": 3
 ```
 
-七条规则:①`ip_column` 必填,指明哪一列是 IP;②`columns` 每条是「目标: 列名」或「目标: {from: 列名, 选项}」,目标是证据记录(`Evidence`)的字段名(如 `last_seen`、`native_categories`)或 `extra:` 下的自定义键,`reliability` 不能当目标;③选项最多再写一个:`type`(只给 `extra:` 用)、`split`(只能用在原生列表字段上)、`values`(只给 `verdict` / `classification_type`)、`date`(只给三个时间字段)、`min`(整数门槛);④没映射的列缺省按原列名进 `extra`、值留字符串,`unmapped: drop` 丢掉;⑤空格子不写字段,`N/A` 这类要自己加进 `empty_values`;⑥`sample` 必填,期望产出可先照示例手写、再用 `--expect-for` 生成;⑦完整字段表和逐行解析规则在 [`backend/ipdb/sources.d/README.md`](../backend/ipdb/sources.d/README.md),本手册不重复。
+七条规则:①`ip_column` 必填,指明哪一列是 IP(带 `csv.keys` 时可省,省 = 没有 IP 行);②`columns` 每条是「目标: 列名」或「目标: {from: 列名, 选项}」,目标是证据记录(`Evidence`)的字段名(如 `last_seen`、`native_categories`)或 `extra:` 下的自定义键,`reliability` 不能当目标;③选项最多再写一个:`type`(只给 `extra:` 用)、`split`(只能用在原生列表字段上)、`values`(只给 `verdict` / `classification_type`)、`date`(只给三个时间字段)、`min`(整数门槛);④没映射的列缺省按原列名进 `extra`、值留字符串,`unmapped: drop` 丢掉;⑤空格子不写字段,`N/A` 这类要自己加进 `empty_values`;⑥`sample` 必填,期望产出可先照示例手写、再用 `--expect-for` 生成;⑦完整字段表和逐行解析规则在 [`backend/ipdb/sources.d/README.md`](../backend/ipdb/sources.d/README.md),本手册不重复。
+
+**带域名 / URL / 文件哈希行的声明(#1859)。**声明侧有两种形状:一行一个键(`parser: ip_list` + `key_types`,只许一个类型、IP 库恒空)和 CSV 里有一列是键(`csv.keys` 小节:`column` + 整列 `type` 或 `type_column` + `type_values`;带它时 `ip_column` 可省;同一行 IP 格子和键格子都有值时两处各记一条)。顶层 `key_types` 写 domain / url / hash 的子集、顺序固定;文件哈希算法按值的长度定,声明不核对算法。完整的样例(混合型 CSV,含 `sample.input` 与逐行 `sample.expect`)只在 sources.d README「带域名 / URL / 文件哈希行的声明」一节留一份主人——本手册刻意不复刻 YAML,免得两处漂移;手写自己的样例前先去那里读。
+
+域名 / URL / 文件哈希的行的 `expect` 条目带 `_key`(标准写法)、不带下划线开头的内部键;带键声明建库后跑 `python -m ipdb._eval --keyed-overlap <数据文件>`(容器里:`docker compose exec ipradar python -m ipdb._eval --keyed-overlap /app/data/<数据文件>`)看域名 / URL / 文件哈希的重合读数(键级重合探针)(只报数,由人判),物化脚本的 `1b/3` 步会自动跑。
 
 **先出草稿:`--draft`。**`python -m ipdb._declarations --draft <样例文件> [--rows N]`(读前 N 行,缺省 200;只读、只打印、不下载不写文件)把带注释的草稿打到屏幕。能自动填的只有 `delimiter`、`header`、`ip_column` 和 `sample.input`;认不出哪列是 IP 时留空并给候选(`TODO(人填) ip_column: … 候选:col_0(2/3 格像地址)`);治理字段全是 `# TODO(人填)` 注释行,原样存盘会被校验器拦下。容器里也能跑(`docker compose exec ipradar python -m ipdb._declarations --draft /app/data/<样例文件>`),样例文件得先放进数据卷。
 
-**改完映射重算样例:`--expect-for`。**人改过 `csv` 段、`verdict`、`classification_type` 之后,`python -m ipdb._declarations --expect-for <草稿文件>` 按它们重算 `sample.expect`,只打印 `sample:` 段(双引号风格,通用的 YAML 输出会把人写的注释全丢掉,所以只打这一段),由人贴回草稿。草稿里要先有 `sample.input`;缺 `csv` / `verdict` / `classification_type` / `sample.input` 任一个,打印缺哪个,退出码 1。IP 无效的样例行算丢弃,不进 `expect`。
+**改完映射重算样例:`--expect-for`。**人改过 `csv` 段、`verdict`、`classification_type` 之后,`python -m ipdb._declarations --expect-for <草稿文件>` 按它们重算 `sample.expect`,只打印 `sample:` 段(双引号风格,通用的 YAML 输出会把人写的注释全丢掉,所以只打这一段),由人贴回草稿。草稿里要先有 `sample.input`;缺 `csv` / `verdict` / `classification_type` / `sample.input` 任一个,打印缺哪个,退出码 1。IP 无效的样例行算丢弃,不进 `expect`。带键声明(`key_types` 或 `csv.keys`)的草稿它今天不会重算:退出码 1,域名 / URL / 文件哈希的行请手写(写法见 sources.d README「带域名 / URL / 文件哈希行的声明」)。
 
-**丢行统计怎么读。**csv 声明源下载完会打三行 INFO:`declared csv rows: source=… kept=… dropped=… field_omitted=…`(保留多少行、丢多少行、字段省略多少次)、`declared csv drops: … ip_empty=… ip_bad=… min=…`(丢的行各因为什么)、`declared csv omissions: … <目标>=<空格子数>/convert=<转不了数>`(没有省略就不打);丢的行另打 WARNING 明细 `declared csv row issue: … line=… column=… value=… problem=…`,最多 20 行,超了在 omissions 行尾标 `listed=20`。怎么用:`kept` 比 `dropped` 小得多,先看 drops 是 `ip_bad` 还是 `min`;某个目标字段省略得多,看 omissions 是空格子还是转不了数。`kept` 是解析保留数,不等于入库数(重建期还有噪声闸——丢掉纯噪声行的过滤——和去重)。看日志的办法见[第 8 章](#8-故障排查)「读容器日志」。
+**丢行统计怎么读。**csv 声明源下载完会打三行 INFO:`declared csv rows: source=… kept=… dropped=… field_omitted=…`(保留多少行、丢多少行、字段省略多少次)、`declared csv drops: … ip_empty=… ip_bad=… min=…`(丢的行各因为什么)、`declared csv omissions: … <目标>=<空格子数>/convert=<转不了数>`(没有省略就不打);丢的行另打 WARNING 明细 `declared csv row issue: … line=… column=… value=… problem=…`,最多 20 行,超了在 omissions 行尾标 `listed=20`。怎么用:`kept` 比 `dropped` 小得多,先看 drops 是 `ip_bad` 还是 `min`;某个目标字段省略得多,看 omissions 是空格子还是转不了数。`kept` 是解析保留数,不等于入库数(重建期还有噪声闸——丢掉纯噪声行的过滤——和去重)。带键声明(`csv.keys`)的口径不同:`rows` 行多一个 `key_rows=`(域名 / URL / 文件哈希的行数;`kept` 只数 IP 行),`drops` 行换成 `row_empty / ip_bad / key_bad / key_type_unknown / min` 五个计数(IP 格子空不再算丢——域名 / URL / 文件哈希的行照留;五个计数加起来可以大于 `dropped`,因为一行可以只丢键、IP 行照留;`dropped` 只数既没进 IP 库也没进证据索引的行)。看日志的办法见[第 8 章](#8-故障排查)「读容器日志」。
 
 **真表头核对。**每次读文件都先读真文件的表头,把声明里的列名对着它换算成列号;上游改了表头、列名不存在、表头两格同名 → 这次下载不生效,盘上旧文件一个字节不动,日志里是 `declared csv source <源名>: …` 开头的错。表头像数据时改 `header: false` 加 `names`。
 
 **自检:`--validate`。**上面五步第②条已经说了命令;补一句它扫两个目录(仓内和数据目录),只读。
 
 **暂不支持。**带密钥的源、读本机文件的源、条目数比上次掉一半就拒绝生效、文件夹自动监听。
+
+带域名 / URL / 文件哈希行的声明已支持(#1859):两种可声明的形状见上文;更复杂的域名 / URL / 文件哈希的行(一行同时记 URL 和主机域名、按值长度核对算法、每行分类复杂)仍走 Python 源。
 
 ### 运行期重新扫描、移除与清盘
 
@@ -413,7 +418,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 
 旗标背后的哲学:**测量建言,人裁终局。**源间一致率(θ)是按各源互相印证的程度算出的参考值——量的是印证,不是正确性。任何实测值都不会自动回流生产权重;采纳一个实测值必须走人工评审 PR 并引用评估报告。`--anchors` 回归检查是唯一硬失败模式——它钉住已知答案,防止重构让融合悄悄漂移。
 
-**带证据索引的源,证据索引缺席不判失配。**二十一个带证据索引的源(threatfox、tweetfeed、netapi_domains、ransomware_live、urlhaus、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、codelake_hashes、validin_phish_feed)除主数据表外还会随建一份证据索引,文件名以 `.strkeys.lmdb.ptr` 结尾。评估做测量对齐检查(拿测量用的数据目录逐源纪元比对生产镜像快照)时,证据索引在镜像快照里有、测量用的数据目录里没建,检查放行、不判失配。放行有三条边界:两侧都有证据索引时仍逐值比对,证据索引纪元漂移照旧拒;数据目录一侧多出证据索引指针也仍然拒(放行不外溢);被放行的证据索引指针会在检查结果的 `detail` 里点名留痕。另外这只适用于测量对齐这一步:镜像与生产快照之间的对齐检查不豁免——镜像残留着已撤证据索引源的指针,照样判失配。
+**带证据索引的源,证据索引缺席不判失配。**二十三个带证据索引的源(threatfox、tweetfeed、netapi_domains、ransomware_live、urlhaus、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、codelake_hashes、validin_phish_feed、unit42_timely_iocs、dnsbunker_cti)除主数据表外还会随建一份证据索引,文件名以 `.strkeys.lmdb.ptr` 结尾。评估做测量对齐检查(拿测量用的数据目录逐源纪元比对生产镜像快照)时,证据索引在镜像快照里有、测量用的数据目录里没建,检查放行、不判失配。放行有三条边界:两侧都有证据索引时仍逐值比对,证据索引纪元漂移照旧拒;数据目录一侧多出证据索引指针也仍然拒(放行不外溢);被放行的证据索引指针会在检查结果的 `detail` 里点名留痕。另外这只适用于测量对齐这一步:镜像与生产快照之间的对齐检查不豁免——镜像残留着已撤证据索引源的指针,照样判失配。
 
 ### 调(Tune)
 
@@ -807,7 +812,7 @@ docker compose up -d --build ipradar
 | spamdomains | [tsirolnik/spam-domains-list](https://github.com/tsirolnik/spam-domains-list) | 垃圾邮件 / 临时邮箱域名清单（只有域名行、没有 IP 行；MIT） | |
 | loldrivers | [LOLDrivers](https://www.loldrivers.io/) | 已知漏洞 / 恶意 Windows 驱动的样本哈希（MD5/SHA1/SHA256，只有哈希行、没有 IP 行；漏洞驱动判可疑；Apache-2.0） | |
 | phishunt | [phishunt.io](https://phishunt.io/feed.txt) | 实时可疑钓鱼 / 诈骗网址清单（URL + 派生域名行，无 IP 行；出版方口径为「suspicious」、置信不总是 100%；CC0 1.0） | |
-| phishing_database | [Phishing.Database](https://github.com/mitchellkrogza/Phishing.Database) | 社区众包钓鱼网址清单（ACTIVE 表;每行产网址 + 派生的主机域名两个查询对象,无时间戳;MIT） | |
+| phishing_database | [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) | 社区众包钓鱼网址清单（ACTIVE 表;每行产网址 + 派生的主机域名两个查询对象,无时间戳;MIT） | |
 | smet_nrd | [smet.cz](https://smet.cz/nrd/) | 每日新注册的域名清单（每个已关闭 UTC 日一份，收最近 7 天）：只出属性——每行陈述该域名的注册日期，不作指控（CC BY 4.0） | |
 | netlas_free_iocs | [Netlas Free IOCs](https://github.com/netlas-io/netlas-free-iocs) | Netlas 扫描与 abuse.ch SSLBL 证书黑名单的交叉清单——在跑且挂着已知恶意证书的主机（C2 族标签，日更，CSV + md5 校验；CC0 1.0） | |
 | voipbl | [voipbl.org](https://www.voipbl.org/) | VoIP/SIP 扫描与注册暴破名单（单地址为主，含少量网段） | |
@@ -820,6 +825,8 @@ docker compose up -d --build ipradar
 | threatdefence | [ThreatDefence agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections) | 攻击型 AI 智能体 IOC 行——一份 CSV 同带 IP(282 个 v4 单地址 + 1 个 v6)、域名、网址、文件哈希四面;攻击者基础设施收为 `offensive-ai-agent`(哈希行 `malware`),合法第三方共享服务端点排除并计数,/24 段跳过(一台主机一个观测);聚合器登记,MIT,不要求署名 | |
 | certsi_hashes | [SI-CERT](https://www.cert.si/misp/sha256/list.txt) | 斯洛文尼亚国家 CERT(SI-CERT)的 MISP 滚动导出——恶意软件样本哈希（一行一个 sha256，无表头 / 时间戳 / 类别列；只有哈希行、没有 IP 行；每行即一条指控 → malicious；许可原文未取得——所有者裁定直接加，不发邮件不下线(#1457 ③),无在途确认,值仅作状态标记） | |
 | malwarebazaar | [abuse.ch MalwareBazaar](https://bazaar.abuse.ch/) | 恶意软件样本哈希——abuse.ch MalwareBazaar recent 导出（48h 滚动窗；每行 sha256/md5/sha1，家族 → malware_name，收首见时间；只有哈希行、没有 IP 行；表头住在 `#` 注释行里，按显式列名解析；非商用免费 + fair use 限额，商用可能要向 Spamhaus 付费——无 CC0；与 ThreatFox/URLhaus 共用 abuse.ch Auth-Key） | 🔑 |
+| dnsbunker_cti | [DNSBunker/CTI](https://github.com/DNSBunker/CTI) | DNSBunker CTI 平台的广谱恶意域名清单——钓鱼 / 恶意软件 / 诈骗 / 欺诈混编不分型（每小时刷新数次，只有域名行、没有 IP 行；判定方法未公开——知情 FLAG；GPL-3.0-or-later） | |
+| unit42_timely_iocs | [Palo Alto Networks Unit 42](https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel) | Unit 42 研究的逐活动 IOC 报告(每篇研究一个自由文本档,家族 / 活动标注取自文件标题进 `extra.activity`;严格子弹行解析——defang 或裸的域名 / 网址 / 哈希 / IPv4 子弹行照收(scheme defang 与斜杠混排、ip:port、`SHA256 hash:` 标签行与日期前缀子弹也认),发布方参照链接、合法流量分节(含 not malicious 节;impersonating / malicious 标题不跳)、Tor .onion 与 Android 包名反向域不收;网址只出网址键、不再派生域名的证据行;IP + 域名 + 网址 + 哈希四面;GPL-3.0) | |
 
 ### 地理与 ASN
 
@@ -828,7 +835,7 @@ docker compose up -d --build ipradar
 | geolite_city | [MaxMind GeoLite2](https://github.com/P3TERX/GeoLite.mmdb) | City / geo per IP | |
 | dbip_city | [DB-IP](https://db-ip.com/db/lite.php) | City-lite — 2nd city voting source | |
 | sapics_user_country | [sapics/ip-location-db](https://github.com/sapics/ip-location-db) | user-country 子库——独立编译的用户所在国（五 RIR delegated + Route Views/RIPE RIS BGP + 运营商 geofeed;IPv4 307,512 段 / IPv6 299,142 行,2026-12-18 快照）,填 `country_code`;PDDL 免署名 | |
-| iptoasn | [IPtoASN](https://iptoasn.com/) | ASN + AS-name ranges | |
+| sapics_origin_asn | [sapics/ip-location-db](https://github.com/sapics/ip-location-db) | origin-asn 子库——独立编译的源 ASN + AS 名（五 RIR delegated + Route Views/RIPE RIS BGP;合并单文件 v4+v6 CSV,577,277 行,2026-12-22 快照）,填 `asn` / `as_name` / `ip_range`;PDDL 免署名 | |
 | cn_isp | [clang.cn ISP ranges](https://ispip.clang.cn/) | China ISP classification (mainland + HK/MO/TW) | |
 | jp_mobile_carriers | [chromsh/japan-mobile-career-ip-address](https://github.com/chromsh/japan-mobile-career-ip-address) | 日本四大运营商移动网段（docomo / au / SoftBank / Rakuten；仅日本网段；IPv4 765 段、IPv6 49 段，2026-10-24 快照），填 `is_mobile` 与 `carrier`；许可未声明（仓库无 LICENSE），2026-12-18 所有者裁接 | |
 | ipinfo_lite | [IPinfo](https://ipinfo.io/) | Country / ASN / ranges enrichment | 🔑 |
