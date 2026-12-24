@@ -20,6 +20,8 @@ import pytest
 
 lmdb = pytest.importorskip("lmdb")
 
+from ipdb._sources._lmdb import HARVEST_REV
+
 DEDUP_GATE = 0.9
 # 主库键数低于此值的「字典化」纪元视为「测试样本纪元」(#999,2026-12-16
 # 全量偶红根因:全量里某测试经注册表把 2-4 键小样本纪元写进真 backend/data,
@@ -36,12 +38,14 @@ MIN_MAIN_KEYS = 1000
 # 实测读数(2026-11-30 主检出真实纪元,dedup_table.py 同口径,真身见上):
 # ipinfo_lite ≈1.000、cn_isp ≈1.011、dataplane 0.935/0.952、
 # bruteforce_blocker 1.000、dshield 0.900、f3csystems 0.997。
-REQUIRED_INLINE = {"ipinfo_lite", "cn_isp", "dataplane",
+# ipinfo_lite / voipbl 出册(#1866 PR-3 I-P3):剥掉 _net / ip_range 后
+# 载荷不再行行唯一(3–7% / 1 种),字典化翻回缺省,去重率门的前提消掉。
+REQUIRED_INLINE = {"cn_isp", "dataplane",
                    "bruteforce_blocker", "dshield", "f3csystems",
                    "gaoyifan_china_operator_ip", "metowolf_iplist_china",
                    "mirage_feed", "netapi.jsonl", "netlas_free_iocs",
                    "offensive_agency.ndjson", "spamhaus_drop",
-                   "stopforumspam", "voipbl"}
+                   "stopforumspam"}
 # 显式豁免(值 = 豁免理由,必须带票号去向);#667 兑现后清空过一次。
 EXEMPT: dict[str, str] = {
     # #914(2026-12-06 所有者裁「豁免」):按族去重率 v4 0.951 / v6 0.173——
@@ -149,8 +153,21 @@ def _gate_findings(data_dir: Path) -> tuple[list[str], list[str]]:
     「没数据」误判成「已不再过线」。"""
     ratios: dict[str, float] = {}          # 源 → 各纪元最大去重率(字典化纪元)
     inline_seen: set[str] = set()          # 已有内联纪元的源
+    old_fmt: set[str] = set()              # 旧格式纪元(.rev ≠ 当前代号,跳过)
     for pattern in ("*.lmdb.ptr", "*.lmdb6.ptr", "*.v6.lmdb.ptr"):
         for ptr in sorted(data_dir.glob(pattern)):
+            rev = (data_dir / (ptr.name[:-4] + ".rev"))
+            try:
+                rev_ok = rev.read_text().strip() == str(HARVEST_REV)
+            except OSError:
+                rev_ok = False
+            if not rev_ok:
+                # 旧格式纪元(#1866 PR-3 I-P3):带 derivable_fields 的源
+                # 在旧代号纪元里没剥 _net / ip_range,载荷行行唯一,去重率
+                # ≈ 1.0 是旧格式的影子不是代码现状 —— 部署后第一次启动
+                # 自动重建(ADR 0009)迁完,门只判当前代号纪元。
+                old_fmt.add(_source_name(ptr.name[:-4]))
+                continue
             name, ratio, keys = _epoch_ratio(data_dir, ptr)
             if ratio is None:
                 # 内联纪元(比率为 None)不设键数下限(#999 评审裁决):
@@ -177,7 +194,7 @@ def _gate_findings(data_dir: Path) -> tuple[list[str], list[str]]:
                          "内联也没登记豁免/待裁(字典化纯开销,见 #658 设计"
                          "草案 §1)")
     stale = sorted((PENDING_DECISION & seen_sources) - over_gate)
-    return offenders, stale
+    return offenders, stale, old_fmt
 
 
 def test_tiny_test_sample_epochs_are_skipped(tmp_path):
@@ -198,6 +215,7 @@ def test_tiny_test_sample_epochs_are_skipped(tmp_path):
             txn.put(struct.pack(">Q", i), b'{"_net":"10.0.0.1"}', db=pay)
     env.close()
     (tmp_path / "ip2proxy_px2.csv.lmdb.ptr").write_text("1\n")
+    (tmp_path / "ip2proxy_px2.csv.lmdb.rev").write_text(f"{HARVEST_REV}\n")
 
     # 2 键字典化纪元应视同「无可算纪元」,主用例的 skip 判据未跟上阈值。
     assert _gate_findings_seen_empty(tmp_path), (
@@ -210,8 +228,9 @@ def test_tiny_test_sample_epochs_are_skipped(tmp_path):
         txn6.put(struct.pack(">I", 0x0A000001), b'[0,{"k":1}]')
     env6.close()
     (tmp_path / "firehol.lmdb.ptr").write_text("1\n")
+    (tmp_path / "firehol.lmdb.rev").write_text(f"{HARVEST_REV}\n")
 
-    offenders, stale = _gate_findings(tmp_path)
+    offenders, stale, _old = _gate_findings(tmp_path)
     assert offenders == [], ("小样本纪元(键数 < "
                              f"{MIN_MAIN_KEYS})被当成真纪元参与比值判定:"
                              f"{offenders}")
@@ -232,8 +251,9 @@ def test_open_failure_epoch_is_skipped(tmp_path, monkeypatch):
     epoch = tmp_path / "firehol.lmdb.1"
     epoch.mkdir()
     (tmp_path / "firehol.lmdb.ptr").write_text("1\n")
+    (tmp_path / "firehol.lmdb.rev").write_text(f"{HARVEST_REV}\n")
     monkeypatch.setattr(lmdb, "open", _boom)
-    offenders, stale = _gate_findings(tmp_path)
+    offenders, stale, _old = _gate_findings(tmp_path)
     assert offenders == []
     assert stale == []
     assert _gate_findings_seen_empty(tmp_path)
@@ -263,8 +283,9 @@ def test_small_real_inline_epoch_is_still_counted(tmp_path, monkeypatch):
             txn.put(struct.pack(">I", 0x0A000001 + i), b'[0,{"k":1}]')
     env.close()
     (tmp_path / f"{base}.ptr").write_text("1\n")
+    (tmp_path / f"{base}.rev").write_text(f"{HARVEST_REV}\n")
 
-    offenders, stale = _gate_findings(tmp_path)
+    offenders, stale, _old = _gate_findings(tmp_path)
     assert offenders == []
     assert stale == ["dshield"], (
         "20 键内联纪元未进 inline_seen(键数下限误伤内联纪元,"
@@ -279,7 +300,7 @@ def test_sources_above_dedup_gate_are_inline_or_exempt():
     if data_dir is None:
         pytest.skip("本地没有可算的真实纪元(backend/data 无 .ptr)——"
                     "去重率体检无从算起,跳过")
-    offenders, stale = _gate_findings(data_dir)
+    offenders, stale, old_fmt = _gate_findings(data_dir)
     if not offenders and not stale and _gate_findings_seen_empty(data_dir):
         pytest.skip(f"主检出 {data_dir} 没有可算的纪元(全空/无字典)——跳过")
     assert not offenders, ("去重率过线的源未开内联也未登记豁免/待裁:\n"
@@ -288,6 +309,10 @@ def test_sources_above_dedup_gate_are_inline_or_exempt():
                            "并留票号去向,勿静默放过)")
     assert not stale, (f"PENDING_DECISION 名册过期:{stale} 现已不再过线"
                        "(已开内联),请把名字从待裁册里拿掉")
+    assert not (set(offenders) & old_fmt), (
+        f"旧格式纪元(.rev ≠ {HARVEST_REV})参与了判定:{old_fmt} —— "
+        "带 derivable_fields 的源旧纪元没剥字段,去重率 ≈1.0 是旧格式"
+        "影子,部署后 ADR 0009 自动重建迁完(跳过并在结论里写明)")
 
 
 def _gate_findings_seen_empty(data_dir: Path) -> bool:
@@ -295,6 +320,12 @@ def _gate_findings_seen_empty(data_dir: Path) -> bool:
     同一遍 glob,只为 skip 文案准确;有纪元时不影响断言)。"""
     for pattern in ("*.lmdb.ptr", "*.lmdb6.ptr", "*.v6.lmdb.ptr"):
         for ptr in sorted(data_dir.glob(pattern)):
+            rev = (data_dir / (ptr.name[:-4] + ".rev"))
+            try:
+                if rev.read_text().strip() != str(HARVEST_REV):
+                    continue               # 旧格式纪元,与 _gate_findings 同跳
+            except OSError:
+                continue
             _, ratio, keys = _epoch_ratio(data_dir, ptr)
             if ratio is None:
                 if keys > 0:                   # 内联纪元无下限(#999 评审裁决)
@@ -334,6 +365,7 @@ def test_partial_local_samples_do_not_falsely_flag_roster(tmp_path, monkeypatch)
             txn.put(struct.pack(">Q", i), b'{"_net":"10.0.0.1"}', db=pay)
     env.close()
     (tmp_path / "ipinfo_lite.csv.lmdb.ptr").write_text("1\n")
+    (tmp_path / "ipinfo_lite.csv.lmdb.rev").write_text(f"{HARVEST_REV}\n")
 
     epoch6 = tmp_path / "firehol.lmdb.1"
     epoch6.mkdir()
@@ -342,8 +374,9 @@ def test_partial_local_samples_do_not_falsely_flag_roster(tmp_path, monkeypatch)
         txn6.put(struct.pack(">I", 0x0A000001), b'[0,{"k":1}]')
     env6.close()
     (tmp_path / "firehol.lmdb.ptr").write_text("1\n")
+    (tmp_path / "firehol.lmdb.rev").write_text(f"{HARVEST_REV}\n")
 
-    offenders, stale = _gate_findings(tmp_path)
+    offenders, stale, _old = _gate_findings(tmp_path)
     assert offenders == []
     assert stale == [], ("本地无样本的源参与了名册过期判定(返工必须改 2 "
                          f"回归):{stale}")
@@ -365,7 +398,6 @@ def test_required_inline_sources_are_inline():
     from ipdb._sources.firehol import FireholBlocklistSource
     from ipdb._sources.gaoyifan_china_operator_ip import (
         GaoyifanChinaOperatorIPSource)
-    from ipdb._sources.ipinfo_lite import IPinfoLiteSource
     from ipdb._sources.metowolf_iplist import MetowolfIplistSource
     from ipdb._sources.mirage_feed import MirageFeedSource
     from ipdb._sources.netapi import NetapiSource
@@ -373,10 +405,8 @@ def test_required_inline_sources_are_inline():
     from ipdb._sources.offensive_agency import OffensiveAgencySource
     from ipdb._sources.spamhaus import SpamhausSource
     from ipdb._sources.stopforumspam import StopForumSpamSource
-    from ipdb._sources.voipbl import VoipblSource
     # 名 → 类(返工必须改 1b):与 REQUIRED_INLINE 两张表,集合必须相等
     required_classes = {
-        "ipinfo_lite": IPinfoLiteSource,
         "cn_isp": ChineseISPSource,
         "dataplane": DataplaneSource,
         "bruteforce_blocker": BruteforceSource,
@@ -390,14 +420,12 @@ def test_required_inline_sources_are_inline():
         "offensive_agency.ndjson": OffensiveAgencySource,
         "spamhaus_drop": SpamhausSource,
         "stopforumspam": StopForumSpamSource,
-        "voipbl": VoipblSource,
     }
     assert set(required_classes) == REQUIRED_INLINE, (
         "REQUIRED_INLINE 名册与名→类绑定表不一致——加名必须同时加类,"
         f"否则该源的车道没人钉:{set(REQUIRED_INLINE) ^ set(required_classes)}")
     assert SourceBase.intern_payloads is True          # 底座缺省:其他源不变
     assert FireholBlocklistSource.intern_payloads is True   # 非名册代表,低去重率源仍在挣钱
-    assert "ipinfo_lite" in REQUIRED_INLINE     # 名册自检:豁免表不得收编它
     for name, cls in required_classes.items():
         assert cls.intern_payloads is False, (
             f"{name}({cls.__name__}) 在 REQUIRED_INLINE 名册里但 "
@@ -408,13 +436,7 @@ def _write_inline_sample(name: str, tmp_path: Path) -> None:
     """按各源自己的解析格式写一份一行小样本(返工必须改 1a;格式出处见
     各源 harvest/parse_row)。样本行沿用评审给的推演 + #658/#667 对拍
     脚本(dev/667/inline_compare.py)同款。"""
-    if name == "ipinfo_lite":
-        (tmp_path / "ipinfo_lite.csv").write_text(
-            "network,country,country_code,continent,continent_code,"
-            "asn,as_name,as_domain\n"
-            "1.0.0.0/24,Australia,AU,Oceania,OC,AS13335,Cloudflare,"
-            "cloudflare.com\n")
-    elif name == "cn_isp":
+    if name == "cn_isp":
         (tmp_path / "isp").mkdir()          # _isp_dir = data_dir / "isp"
         (tmp_path / "isp" / "chinatelecom.txt").write_text("1.2.4.0/24\n")
     elif name == "dataplane":
@@ -485,15 +507,12 @@ def _write_inline_sample(name: str, tmp_path: Path) -> None:
         # last_seen 格式见 _TS_FMT)
         (tmp_path / "stopforumspam.csv").write_text(
             "1.2.3.4,42,2026-12-01 00:00:00\n")
-    elif name == "voipbl":
-        # harvest:每行一个 CIDR/裸地址,须 is_global 且前缀 ≥16(voipbl.py)
-        (tmp_path / "voipbl.txt").write_text("1.2.3.4\n")
     else:
         raise AssertionError(f"未知名册源 {name}:缺小样本写法")
 
 
 def test_required_inline_products_have_no_payloads_db(tmp_path):
-    """产物层绑定(返工必须改 1a,评审记一笔 2 的补口):十五个名册源每个
+    """产物层绑定(返工必须改 1a,评审记一笔 2 的补口):十三个名册源每个
     都走它自己真实的车道建一份小样本纪元——cn_isp 自有 rebuild;
     dataplane/bruteforce_blocker/dshield 走 Source.rebuild;
     f3csystems 走 CsvSource.rebuild;ipinfo_lite 自有 rebuild;
@@ -511,7 +530,6 @@ def test_required_inline_products_have_no_payloads_db(tmp_path):
     from ipdb._sources.f3csystems import F3cSystemsSource
     from ipdb._sources.gaoyifan_china_operator_ip import (
         GaoyifanChinaOperatorIPSource)
-    from ipdb._sources.ipinfo_lite import IPinfoLiteSource
     from ipdb._sources.metowolf_iplist import MetowolfIplistSource
     from ipdb._sources.mirage_feed import MirageFeedSource
     from ipdb._sources.netapi import NetapiSource
@@ -519,9 +537,7 @@ def test_required_inline_products_have_no_payloads_db(tmp_path):
     from ipdb._sources.offensive_agency import OffensiveAgencySource
     from ipdb._sources.spamhaus import SpamhausSource
     from ipdb._sources.stopforumspam import StopForumSpamSource
-    from ipdb._sources.voipbl import VoipblSource
     classes = {
-        "ipinfo_lite": IPinfoLiteSource,
         "cn_isp": ChineseISPSource,
         "dataplane": DataplaneSource,
         "bruteforce_blocker": BruteforceSource,
@@ -535,7 +551,6 @@ def test_required_inline_products_have_no_payloads_db(tmp_path):
         "offensive_agency.ndjson": OffensiveAgencySource,
         "spamhaus_drop": SpamhausSource,
         "stopforumspam": StopForumSpamSource,
-        "voipbl": VoipblSource,
     }
     data_dir = tmp_path / "data"
     data_dir.mkdir()

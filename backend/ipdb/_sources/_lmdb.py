@@ -507,6 +507,51 @@ def _restore_derivable(ev: dict, tail: bytes, key: bytes,
     return ev
 
 
+def _strip_derivable(ev: dict, net, derivable: tuple) -> tuple[bytes, bytes, bytes]:
+    """写库侧剥可推导字段(#1866 PR-3 I-P3,R6;还原规则见
+    _restore_derivable,编码见 ROW_* 常量组注释)。返回 (载荷字节, 尾部,
+    未剥载荷字节):
+
+    - 每个可推导字段的值都是字符串:载荷里该字段改 None 占位(键序
+      不变);值 == 按网段算的规范串 → 掩码不置位;≠ → 掩码置位、
+      原串追加进尾部。掩码为零则无尾部(b"")。
+    - 任一字段值不是字符串(显式 None / 整数等):不剥 —— 返回
+      (未剥载荷, b"", 未剥载荷)。调用方约定「载荷 == 未剥载荷 且
+      derivable 非空」即回落标记:该行写 JSON 行(读侧 JSON 行不还原,
+      原值逐字节保住 —— 二进制行读侧会把 None 填成规范串,不能装)。
+
+    derivable 为空时调用方根本不该进这里(rebuild 循环短路),进
+    了按回落处理(恒等返回)。
+    """
+    full = orjson.dumps(ev)
+    if not derivable:
+        return full, b"", full
+    # ev 可能是证据对象(Evidence)而非 dict:经 orjson 往返拿键序 dict;
+    # 非 dict 形证据(如 list)= 没有 named 字段,直接回落。拷贝而非别名:
+    # 剥动作不许改写调用方的证据本体(读回对拍要拿原值)。
+    if isinstance(ev, dict):
+        d = dict(ev)
+    elif isinstance(orjson.loads(full), dict):
+        d = orjson.loads(full)
+    else:
+        return full, b"", full
+    canonical = str(ipaddress.ip_network(
+        (int(net.network_address), net.prefixlen), strict=False))
+    mask = 0
+    chunks = b""
+    for i, name in enumerate(derivable):
+        v = d.get(name)
+        if not isinstance(v, str):
+            return full, b"", full      # 回落:原样写 JSON 行
+        d[name] = None                  # 载荷占位,键序不变
+        if v != canonical:
+            mask |= 1 << i
+            b = v.encode("utf-8")
+            chunks += bytes([len(b)]) + b
+    tail = (struct.pack(">H", mask) + chunks) if mask else b""
+    return orjson.dumps(d), tail, full
+
+
 def _read_hit(txn, env, key: bytes, raw: bytes, derivable: tuple) -> Any:
     """lookup 命中后的取证据件(#1866 PR-3):JSON 行保持旧的惰性——
     _payloads_db 仅在真要解引用时取(小 max_dbs 的测试 env 上无谓
@@ -1406,7 +1451,15 @@ class LegacyWriteMode:
         # 分支条件 pidx_db 非 None ⇔ intern_payloads(由 open 两个命名库
         # 同开同 None 保证),与搬出前的闭包变量同判。
         if pidx_db is not None:
-            for k, end_int, payload, tail, _full in batch:
+            for k, end_int, payload, tail, full in batch:
+                if full is not None and full == payload:
+                    # 回落行(I-P3):可推导字段值非字符串,没剥成——
+                    # 写 JSON 行、载荷原样、不进字典(二进制行读侧会把
+                    # None 填成规范串,回落行不能装;标记约定见
+                    # _strip_derivable)。epoch 均匀性不受影响:判别是
+                    # 「引用行 vs 内联行」,JSON 行由首字节直接分派。
+                    txn.put(k, _encode_value_inline(end_int, full))
+                    continue
                 # 字典化:payload 首见入典(pidx 反查 + payloads 本体),
                 # 已见则复用其 ref_id;写入值一律 encode_value_ref
                 # 编码(写侧无裸标量 evidence,天然隔离读侧判定)
@@ -1555,7 +1608,14 @@ class BatchedWriteMode:
         批记录与 ip_version 参的形状见 LegacyWriteMode.put_batch
         (#1866 PR-3 起两实现同形)。"""
         if pidx_db is not None:
-            for k, end_int, payload, tail, _full in batch:
+            for k, end_int, payload, tail, full in batch:
+                if full is not None and full == payload:
+                    # 回落行(I-P3):同 LegacyWriteMode 字典化分支的
+                    # 约定——JSON 行、载荷原样、不带尾部、不进字典。
+                    self._put_main(txn, k,
+                                   _encode_value_inline(end_int, full),
+                                   sorted_input)
+                    continue
                 hit = txn.get(_pidx_key(payload), db=pidx_db)
                 if hit is not None and hit[8:] == payload:
                     pid = hit[:8]
@@ -1571,6 +1631,13 @@ class BatchedWriteMode:
         else:
             # 不字典化(#658):证据内联进主库值;有序声明时走追加。
             for k, end_int, payload, tail, full in batch:
+                if full is not None and full == payload:
+                    # 回落行(I-P3):同 LegacyWriteMode 内联分支的
+                    # 约定——JSON 行、载荷原样、不带尾部。
+                    self._put_main(txn, k,
+                                   _encode_value_inline(end_int, full),
+                                   sorted_input)
+                    continue
                 self._put_main(txn, k,
                                encode_row_inline(
                                    end_int, payload, ip_version=ip_version,
@@ -2357,7 +2424,13 @@ def rebuild_lmdb(records, base: Path, on_commit: Callable[[object, bool], None],
         net = _parse_record(cidr, ip_version)
         if net is None:
             continue
-        lane.add(net, orjson.dumps(evidence))
+        payload = orjson.dumps(evidence)
+        tail = b""
+        full = None
+        if derivable_fields:
+            payload, tail, full = _strip_derivable(evidence, net,
+                                                   derivable_fields)
+        lane.add(net, payload, tail, full)
         if len(lane.batch) >= BATCH_SIZE:
             lane.maybe_abort()
             lane.flush()
@@ -2610,7 +2683,15 @@ def _dual_rebuild_one_pass(records, v4_base: Path, v6_base: Path, *,
         if net is None:
             continue
         lane = lane6 if net.version == 6 else lane4
-        lane.add(net, orjson.dumps(evidence))   # 解析/序列化每条恰一次(M2 钉)
+        payload = orjson.dumps(evidence)   # 解析/序列化每条恰一次(M2 钉:
+        # derivable_fields 非空时 _strip_derivable 另 dumps 剥后载荷,
+        # 但 evidence 本体仍只 dumps 一次——钉子按空元组源记数)
+        tail = b""
+        full = None
+        if lane.derivable_fields:
+            payload, tail, full = _strip_derivable(evidence, net,
+                                                   lane.derivable_fields)
+        lane.add(net, payload, tail, full)
         # 哪个 lane 的批满了就在哪个 lane 的 flush 边界判停顿/提交。
         if len(lane.batch) >= BATCH_SIZE:
             lane.maybe_abort()

@@ -52,6 +52,10 @@ class ChineseISPSource(Source):
     # ≥ 0.9 → 证据内联,不字典化。原 #658 时显式豁免另票处理,本票(#667,
     # 主人裁 2026-11-30)兑现。读数出处(文档仓,不入主仓;数字记在工单 #667) docs/reports/2026-11-29-lookup-
     # parallel/667/work-log.md。
+    # #1866 PR-3 I-P3:可推导字段 _net(CSV 原文网段串)写库剥成 None、
+    # 原串进行值尾部,读侧按键算回(ADR 0031 决策二);字典化仍关(去重
+    # 率过线前提不变)。
+    derivable_fields = ("_net",)
     intern_payloads = False
 
     def __init__(self, data_dir: Path):
