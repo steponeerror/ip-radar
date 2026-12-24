@@ -86,3 +86,38 @@ def test_batched_interned_epoch_not_bloated(tmp_path):
     size_l = (epochs[0] / "data.mdb").stat().st_size
     size_b = (epochs[1] / "data.mdb").stat().st_size
     assert size_b <= size_l * _SIZE_TOLERANCE, (size_l, size_b)
+
+
+def test_legacy_synced_matches_legacy_bytes(tmp_path):
+    """legacy_synced(每批提交自动落盘,#1978)与 legacy 收尾后产物逐字节
+    相同:两族 data.mdb cmp 级相等 + 主库/payloads stat() 逐字段相同。
+    落盘时机(sync=True/metasync=True/map_async=False)不改内容,只改
+    暂存库文件脏页什么时候写回(设计稿 §2.2 (7);字节同一性原型
+    byte_identity_probe.py 同结论)。"""
+    from ipdb._sources._lmdb import SyncedLegacyWriteMode
+
+    records = [
+        ("10.0.0.0/16", {"v": 1, "c": "AU"}),
+        ("10.0.1.0/24", {"v": 1, "sub": 1}),      # 嵌套:同起点不同前缀
+        ("10.1.0.0/24", {"shared": "x"}),          # 同载荷去重
+        ("10.2.0.0/24", {"shared": "x"}),
+    ]
+    epochs = []
+    for name, mode in (("legacy", LegacyWriteMode()),
+                       ("legacy_synced", SyncedLegacyWriteMode())):
+        root = tmp_path / name
+        root.mkdir()
+        n = rebuild_lmdb(records, root / "x.lmdb", lambda e, d: None,
+                         write_mode=mode, intern_payloads=True,
+                         covered=0, records_sorted=True, map_size=1 << 20)
+        assert n == 4
+        epochs.append(env_dir(root / "x.lmdb",
+                              int(read_ptr(root / "x.lmdb"))))
+    (main_l, pay_l), (main_s, pay_s) = (_epoch_stats(e) for e in epochs)
+    for f in ("entries", "depth", "branch_pages", "leaf_pages",
+              "overflow_pages"):
+        assert main_l[f] == main_s[f], f
+        assert pay_l[f] == pay_s[f], (f, "payloads")
+    a = epochs[0] / "data.mdb"
+    b = epochs[1] / "data.mdb"
+    assert a.read_bytes() == b.read_bytes()

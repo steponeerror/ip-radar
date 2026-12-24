@@ -340,10 +340,12 @@ class SourceBase:
     # 内容或顺序 = 行值语义变 = 必须升 HARVEST_REV(ADR 0009 机制,
     # 旧纪元自动重建一次迁完)。
     derivable_fields: "tuple[str, ...]" = ()
-    # 重建写法选择(#658 PR3b):"legacy"(缺省)= LegacyWriteMode
-    # (writemap 随机插入);"batched" = BatchedWriteMode
-    # (no-writemap、有序输入走 put(append=True))。消费方
-    # commit_dual_family 读源对象同名属性,非法值 fail-loud 不静默回落;
+    # 重建写法选择(#658 PR3b;#1978 起第三个值):"legacy"(缺省)=
+    # LegacyWriteMode(writemap 随机插入);"batched" = BatchedWriteMode
+    # (no-writemap、有序输入走 put(append=True));"legacy_synced" =
+    # SyncedLegacyWriteMode(legacy + 每批提交自动落盘,暂存库文件脏页
+    # 不堆积,rir_abuse 在用)。消费方 commit_dual_family 读源对象同名
+    # 属性,非法值 fail-loud 不静默回落;
     # 开法规则(#1866 起,#704 名单规则作废):内联源与字典化源都可翻
     # batched——收尾统一成按键序重写,pidx 空页不再留在文件里
     # (#1866,ADR 0031 决策三);守卫
