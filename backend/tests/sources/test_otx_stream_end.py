@@ -13,6 +13,7 @@ harness(``_FakePages`` / ``_run`` / ``fixed_now`` / ``_iso`` / ``_pulse``)
 复用 test_otx_accumulate.py 的同款(#557 私名 patch 基线只降不升:不在
 本文件新增 patch 站点);假页页值用 dict 形状带 count/next 字段。
 """
+import json
 import logging
 
 import pytest
@@ -127,15 +128,17 @@ class TestCountReconcile:
 
 
 class TestFirstPageShapeLog:
-    def test_first_page_debug_log_no_secrets(
+    def test_first_page_info_log_no_secrets(
             self, tmp_path, monkeypatch, fixed_now, caplog):
+        """review-1986 P2-2:形状日志升到 INFO(生产日志级别写死 INFO,
+        debug 永远看不到),仍只首页打一次。"""
         _run(OtxSource(tmp_path), monkeypatch, {
             1: {"count": 3, "next": "https://x?page=2",
                 "results": [_pulse(_iso(1), "9.9.9.9")]},
             2: {"count": 3, "next": None,
                 "results": [_pulse(_iso(2), "9.9.9.8")]},
         })
-        with caplog.at_level("DEBUG"):
+        with caplog.at_level("INFO"):
             OtxSource(tmp_path).download()
         shape = [r.getMessage() for r in caplog.records
                  if "otx page shape" in r.getMessage()]
@@ -144,3 +147,116 @@ class TestFirstPageShapeLog:
         assert "count=3" in msg
         assert "test-key" not in msg
         assert "X-OTX-API-KEY" not in msg
+
+
+class _SeqPages:
+    """按调用次数换页的有状态 fake(review-1986 P2-4):每次 _fetch
+    调用按序取 pages 列表里的下一个体;用尽后回空 results。"""
+
+    def __init__(self, pages: list[dict]):
+        self.pages = pages
+        self.requested: list[str] = []
+
+    def __call__(self, url, headers, retries=3, token=None):
+        self.requested.append(url)
+        i = len(self.requested) - 1
+        body = self.pages[i] if i < len(self.pages) else {"results": []}
+        return json.dumps(body).encode()
+
+
+class _DieOnRetry:
+    """首页正常,第 2 页先回坏页,重取那次 _fetch 直接抛错(P2-4)。"""
+
+    def __init__(self, bad_page: dict):
+        self.bad_page = bad_page
+        self.requested: list[str] = []
+
+    def __call__(self, url, headers, retries=3, token=None):
+        self.requested.append(url)
+        if len(self.requested) <= 1:
+            page1 = {"count": 9, "next": "https://x?page=2",
+                     "results": [_pulse(_iso(1), "1.1.1.1")]}
+            return json.dumps(page1).encode()
+        if len(self.requested) == 2:
+            return json.dumps(self.bad_page).encode()
+        raise ConnectionError("network down on retry")
+
+
+class TestBadPageRetryThenContinue:
+    def test_retry_success_continues_no_double_count(
+            self, tmp_path, monkeypatch, fixed_now, caplog):
+        """review-1986 P2-4:第 2 页坏一次、重取成功后继续翻到尽头。
+        钉三件:请求序列 [1,2,2,3];收尾页数正确且不重复计数(重取
+        那页的 pulse 只收一遍);无 dropped 告警。"""
+        bad = {"count": 2, "next": "https://x?page=2", "results": []}
+        fake = _SeqPages([
+            {"count": 2, "next": "https://x?page=2",
+             "results": [_pulse(_iso(1), "1.1.1.1")]},
+            bad,
+            {"count": 2, "next": "https://x?page=3",
+             "results": [_pulse(_iso(2), "2.2.2.2")]},
+            {"count": 2, "next": None, "results": []},
+        ])
+        monkeypatch.setattr(OtxSource, "_fetch", fake)
+        monkeypatch.setenv("OTX_API_KEY", "test-key")
+        with caplog.at_level("INFO"):
+            OtxSource(tmp_path).download()
+        assert _pages_requested(fake) == [1, 2, 2, 3]
+        rows = sorted(line.split(",")[0]
+                      for line in (tmp_path / "otx_ips.csv")
+                      .read_text().splitlines())
+        assert rows == ["1.1.1.1", "2.2.2.2"], \
+            f"重取成功后 2 个 pulse 各收一遍,实得 {rows}"
+        assert not any(
+            "dropped" in r.getMessage()
+            for r in caplog.records if r.levelno >= logging.WARNING), \
+            "count 对账齐了,不应有 dropped 告警"
+        assert (tmp_path / "otx_last_fetch.txt").exists()
+
+    def test_first_page_bad_fails_fast_no_retry(
+            self, tmp_path, monkeypatch, fixed_now):
+        """首页即坏 → 快败不重试(review-1986 P2-4 钉子)。"""
+        fake = _SeqPages([
+            {"count": 1, "next": "https://x?page=2", "results": []},
+        ])
+        monkeypatch.setattr(OtxSource, "_fetch", fake)
+        monkeypatch.setenv("OTX_API_KEY", "test-key")
+        with pytest.raises(RuntimeError, match="results"):
+            OtxSource(tmp_path).download()
+        assert _pages_requested(fake) == [1]
+
+    def test_retry_fetch_error_wraps_partial_contract(
+            self, tmp_path, monkeypatch, fixed_now):
+        """重取时 _fetch 抛错 → RuntimeError(REST error after partial
+        data …),不落盘不写游标(review-1986 P2-4 钉子)。"""
+        fake = _DieOnRetry(
+            {"count": 9, "next": "https://x?page=2", "results": []})
+        monkeypatch.setattr(OtxSource, "_fetch", fake)
+        monkeypatch.setenv("OTX_API_KEY", "test-key")
+        with pytest.raises(RuntimeError, match="partial data"):
+            OtxSource(tmp_path).download()
+        assert _pages_requested(fake) == [1, 2, 2]
+        assert not (tmp_path / "otx_last_fetch.txt").exists()
+        assert not (tmp_path / "otx_ips.csv").exists()
+
+
+class TestMalformedPulseWrapped:
+    def test_non_dict_pulse_raises_partial_contract_bytes_untouched(
+            self, tmp_path, monkeypatch, fixed_now):
+        """review-1986 P2-1:results 里混进非 pulse 形状(字符串)→
+        逐 pulse 循环的异常按半路 REST 错同口径转 RuntimeError;
+        游标与 CSV 逐字节不变。"""
+        _write_existing = tmp_path / "otx_ips.csv"
+        _write_existing.write_text(
+            "9.9.9.1,scanner,http,2026-11-20T00:00:00\n")
+        (tmp_path / "otx_last_fetch.txt").write_text("2026-11-25\n")
+        csv_before = _write_existing.read_bytes()
+        cursor_before = (tmp_path / "otx_last_fetch.txt").read_bytes()
+        _run(OtxSource(tmp_path), monkeypatch, {
+            1: {"count": 1, "next": None, "results": ["not-a-pulse"]},
+        })
+        with pytest.raises(RuntimeError, match="partial data"):
+            OtxSource(tmp_path).download()
+        assert _write_existing.read_bytes() == csv_before
+        assert (tmp_path / "otx_last_fetch.txt").read_bytes() == \
+            cursor_before

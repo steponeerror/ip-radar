@@ -303,22 +303,30 @@ class OtxSource(Source):
                 # 形状未在线验证,facts-otx-stream-end.md §3)。只记字段
                 # 有无与 count 值——不记 key、不记任何 URL / 查询串
                 # (next 是带查询串的完整 URL,也只记有无)。
-                logger.debug(
-                    f"{self.name}: otx page shape: "
-                    f"count={data.get('count', '<absent>')} "
-                    f"next={'present' if data.get('next') else ('null' if 'next' in data else '<absent>')}")
+                # review-1986 P2-2:生产日志级别写死 INFO,debug 永远
+                # 看不到,改 info(仍只首页打一次)。
+                if isinstance(data, dict):
+                    logger.info(
+                        f"{self.name}: otx page shape: "
+                        f"count={data.get('count', '<absent>')} "
+                        f"next={'present' if data.get('next') else ('null' if 'next' in data else '<absent>')}")
 
             # #1982:2xx 但 results 键缺席,或 next 在而 results 空 = 坏页,
             # 不是尽头;退避 8s 重试一次(otx_subscribed 单次重试节奏同款),
             # 仍坏走现有整体失败契约(不落盘、游标不前进)。首页即坏快败
-            # (镜像 otx_subscribed 首页语义)。
-            next_link = data.get("next")
-            results = data.get("results")
-            bad_page = ("results" not in data) or (
+            # (镜像 otx_subscribed 首页语义)。review-1986 P2-1:页体不是
+            # JSON object(如顶层是 list / 字符串)同样按坏页处理,下面的
+            # data.get 才不会 AttributeError。
+            next_link = data.get("next") if isinstance(data, dict) else None
+            results = data.get("results") if isinstance(data, dict) else None
+            bad_page = (not isinstance(data, dict)) or (
+                "results" not in data) or (
                 next_link is not None and not results)
             if bad_page:
-                reason = ("payload lacks 'results'" if "results" not in data
-                          else "next present but results empty")
+                reason = (
+                    "payload is not a valid payload" if not isinstance(data, dict)
+                    else "payload lacks 'results'" if "results" not in data
+                    else "next present but results empty")
                 if first:
                     raise RuntimeError(
                         f"{self.name}: page 1 failed — {reason} "
@@ -335,9 +343,10 @@ class OtxSource(Source):
                     raise RuntimeError(
                         f"{self.name}: REST error after partial data: {e}; "
                         f"nothing written, next run refetches the same window")
-                results = data.get("results")
-                next_link = data.get("next")
-                if ("results" not in data) or (
+                results = data.get("results") if isinstance(data, dict) else None
+                next_link = data.get("next") if isinstance(data, dict) else None
+                if (not isinstance(data, dict)) or (
+                        "results" not in data) or (
                         next_link is not None and not results):
                     logger.warning(
                         f"{self.name}: page {page} bad after retry: {reason}")
@@ -368,19 +377,31 @@ class OtxSource(Source):
             except (TypeError, ValueError):
                 pass
 
-            for pulse in pulses:
-                proto = _extract_protocol(pulse.get("name"))
-                ctype = _classify(proto)
-                modified = str(pulse.get("modified") or "")
-                for ind in (pulse.get("indicators") or []):
-                    itype = ind.get("type")
-                    if itype not in ("IPv4", "IPv6", "CIDR", "IPv4CIDR"):
-                        continue
-                    value = ind.get("indicator", "").strip()
-                    if not value:
-                        continue
-                    collected.setdefault(value, set()).add(
-                        (ctype, proto or "", modified))
+            # review-1986 P2-1:逐 pulse 处理循环包一层失败契约——上游
+            # 返回 results 里混进非 pulse 形状(如字符串)时 pulse.get
+            # 会炸,不能让裸 AttributeError 直穿:与半路 REST 错同口径
+            # 转 RuntimeError(WARNING + 不落盘、游标不前进,下次重抓
+            # 同一窗口)。
+            try:
+                for pulse in pulses:
+                    proto = _extract_protocol(pulse.get("name"))
+                    ctype = _classify(proto)
+                    modified = str(pulse.get("modified") or "")
+                    for ind in (pulse.get("indicators") or []):
+                        itype = ind.get("type")
+                        if itype not in ("IPv4", "IPv6", "CIDR", "IPv4CIDR"):
+                            continue
+                        value = ind.get("indicator", "").strip()
+                        if not value:
+                            continue
+                        collected.setdefault(value, set()).add(
+                            (ctype, proto or "", modified))
+            except Exception as e:
+                logger.warning(
+                    f"{self.name}: REST error after partial data: {e}")
+                raise RuntimeError(
+                    f"{self.name}: REST error after partial data: {e}; "
+                    f"nothing written, next run refetches the same window")
 
             # #1982:next 断链 = 尽头,不再试下一页(SDK walkapi 同款:
             # 只认 next 断链,空 results 不是尽头信号)。
