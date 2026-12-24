@@ -380,11 +380,28 @@ def _make_stubs(tmp_path: Path) -> Path:
     stubs = tmp_path / "stubs"
     stubs.mkdir()
     for name, body in (("python3", PY_STUB), ("rsync", RSYNC_STUB), ("ssh", SSH_STUB),
-                       ("date", DATE_STUB), ("gh", GH_STUB)):
+                       ("date", DATE_STUB), ("gh", GH_STUB),
+                       ("scp", SCP_STUB), ("curl", CURL_STUB)):
         p = stubs / name
         p.write_text(body, encoding="utf-8")
         p.chmod(0o755)
     return stubs
+
+
+# review-1936 P2-5:脚本今天不用 scp / curl;桩只记日志不触网,不发布
+# 用例断言日志缺席 = 未来新增任何对外写调用会被既有测试当场拦住。
+SCP_STUB = textwrap.dedent(
+    """\
+    #!/usr/bin/env bash
+    printf '%s\\n' "scp $*" >> "${SCP_LOG:-/dev/null}"
+    """
+)
+CURL_STUB = textwrap.dedent(
+    """\
+    #!/usr/bin/env bash
+    printf '%s\\n' "curl $*" >> "${CURL_LOG:-/dev/null}"
+    """
+)
 
 
 def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
@@ -417,6 +434,7 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
                  honyport_probe_mode: str = "1",
                  face_compare_mode: str = "0",
                  dispatch: bool = False,
+                 extra_env: dict[str, str] | None = None,
                  timeout_s: int = 120,
                  ) -> tuple[int, str]:
     env = dict(os.environ)
@@ -427,6 +445,8 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
     env["PUSH_LOG"] = str(tmp_path / "push-list.log")   # #550 评审必须改5:推送清单原文(断言 quality-report 在列)
     env["SSH_MKDIR_MARKER"] = str(tmp_path / "ssh-mkdir-marker")   # #453 推送前建目录标记
     env["DATE_COUNTER"] = str(tmp_path / "date-counter")   # #468 date 桩计数文件
+    env["SCP_LOG"] = str(tmp_path / "scp.log")    # review-1936 P2-5 scp 盲区桩
+    env["CURL_LOG"] = str(tmp_path / "curl.log")  # review-1936 P2-5 curl 盲区桩
     env["RSYNC_PUSH_MODE"] = rsync_push_mode
     env["RSYNC_PULL_MODE"] = rsync_pull_mode          # #489: 拉取面返回码
     env["HONYPORT_PROBE_MODE"] = honyport_probe_mode  # 缺省 1=远端目录缺席
@@ -471,6 +491,8 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
     env["QUALITY_CONTRACT_FAILURES"] = quality_contract_failures  # #550 行级失败条数(报告 failures 面)
     env["FACE_COMPARE_MODE"] = face_compare_mode    # #1674 PR-C face-compare 腿 rc
     env["FACE_COMPARE_LOG"] = str(tmp_path / "face-compare-calls.log")  # 桩调用记录
+    if extra_env:  # #1933:不发布开关的环境变量面用例从这里注入
+        env.update(extra_env)
     if scan_equiv_single_every:  # #500 评审返工 7:覆盖抽样密度(校验在脚本侧)
         env["IP_RADAR_SCAN_EQUIV_SINGLE_EVERY"] = scan_equiv_single_every
     env["TMPDIR"] = str(tmp_path)   # #500:样本体落测试临时目录,断言「比完即删」不碰真 /tmp
@@ -823,6 +845,133 @@ def test_eval_report_push_failure_red_but_heartbeat_kept(tmp_path):
     assert rc == 7, f"推送红须以推送 rc=7 结尾外显,实得 {rc}\n{out}"
     assert "红态" in out and "推送" in out, f"缺推送红态行\n{out}"
     assert (tmp_path / "heartbeat-marker").exists(), "推失败心跳照写"
+
+
+# ── #1933:不发布开关(演练 / 试跑:腿照跑、工件照写本地,不推生产卷不写心跳)──
+
+def test_no_publish_flag_skips_push_and_heartbeat(tmp_path):
+    """#1933 --no-publish:全腿照跑、工件照写本地(leg-status/月报在场),
+    但零推送面副作用:不 rsync、不 ssh mkdir、不写心跳;开头与结尾
+    各有一行醒目的「未发布(NO_PUBLISH)」。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, "--no-publish")
+    assert rc == 0, out
+    # review-1936 P2-3:开头行与结尾行分开逐字钉(count>=2 盖不住删一行)
+    assert out.count("==> 未发布(NO_PUBLISH):本轮只落本地") == 1, out
+    assert out.count("完成(未发布 NO_PUBLISH") == 1, out
+    assert "跳过(未发布 NO_PUBLISH" in out, out
+    assert not (tmp_path / "push-marker").exists(), "不发布不得 rsync 推报告"
+    assert not (tmp_path / "ssh-mkdir-marker").exists(), "不发布不得调 ssh 建目录"
+    assert not (tmp_path / "heartbeat-marker").exists(), "不发布不得写心跳"
+    # review-1936 P2-5:scp / curl 桩盲区 —— 今天脚本不用它们,桩只记日志;
+    # 日志缺席 = 未来谁加一条 scp/curl 对外写,这条测试当场拦住
+    assert not (tmp_path / "scp.log").exists(), "不发布不得调 scp"
+    assert not (tmp_path / "curl.log").exists(), "不发布不得调 curl"
+    root = _report_root(repo)
+    assert root.exists() and list(root.glob("leg-status-*.json")), "腿照跑、工件照写本地"
+    assert list(root.glob("monthly-*.md")), "月报照出(只是不推)"
+
+
+def test_no_publish_env_var_equivalent(tmp_path):
+    """#1933 环境变量面 IP_RADAR_MONTHLY_NO_PUBLISH=1 与 --no-publish
+    同路径:零推送副作用 + 醒目提示。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(
+        repo, stubs, tmp_path,
+        extra_env={"IP_RADAR_MONTHLY_NO_PUBLISH": "1"},
+    )
+    assert rc == 0, out
+    assert "未发布(NO_PUBLISH)" in out, out
+    assert not (tmp_path / "push-marker").exists()
+    assert not (tmp_path / "heartbeat-marker").exists()
+    assert not (tmp_path / "ssh-mkdir-marker").exists()
+    assert not (tmp_path / "scp.log").exists()
+    assert not (tmp_path / "curl.log").exists()
+
+
+def test_no_publish_env_explicit_zero_unchanged(tmp_path):
+    """#1933 review P2-5 组合:显式 IP_RADAR_MONTHLY_NO_PUBLISH=0 与不设
+    同路径(照推照写心跳)——钉住「0 是发布」而不是「设了就不发」。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(
+        repo, stubs, tmp_path,
+        extra_env={"IP_RADAR_MONTHLY_NO_PUBLISH": "0"},
+    )
+    assert rc == 0, out
+    assert "NO_PUBLISH" not in out, out
+    assert (tmp_path / "push-marker").exists()
+    assert (tmp_path / "heartbeat-marker").exists()
+
+
+def test_no_publish_with_dry_run(tmp_path):
+    """#1933 review P2-5 组合:--no-publish 加 --dry-run,不发布优先于
+    干跑(零 ssh / rsync 面,不打印 dry-run 假命令误导人)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, "--no-publish", "--dry-run")
+    assert rc == 0, out
+    assert "完成(未发布 NO_PUBLISH" in out, out
+    assert "[dry-run] ssh" not in out, out
+    assert not (tmp_path / "push-marker").exists()
+    assert not (tmp_path / "heartbeat-marker").exists()
+
+
+def test_no_publish_red_leg_exits_nonzero_and_pushes_nothing(tmp_path):
+    """#1933 review P2-5 组合:不发布轮里有腿红(model 腿 rc=5)→ 结尾
+    仍以腿 rc 非零外显,且零推送面(红不改变不发布的推送语义)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path, "--no-publish", model_mode="5")
+    assert rc == 5, f"腿红须原样外显,实得 {rc}\n{out}"
+    assert not (tmp_path / "push-marker").exists()
+    assert not (tmp_path / "heartbeat-marker").exists()
+    assert not (tmp_path / "ssh-mkdir-marker").exists()
+
+
+def test_no_publish_invalid_env_with_flag_still_rejected(tmp_path):
+    """#1933 review-1936 P2-1:坏值加 --no-publish 旗标仍拒绝 —— 旗标
+    不得把环境变量坏值盖成 1 混过校验(校验在参数解析之前)。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(
+        repo, stubs, tmp_path, "--no-publish",
+        extra_env={"IP_RADAR_MONTHLY_NO_PUBLISH": "ture"},
+    )
+    assert rc != 0, out
+    assert "IP_RADAR_MONTHLY_NO_PUBLISH 须为 0 或 1" in out, out
+    assert not (tmp_path / "push-marker").exists()
+    assert not (tmp_path / "heartbeat-marker").exists()
+
+
+def test_no_publish_default_unchanged(tmp_path):
+    """#1933 缺省行为不变:不设开关时与今天同路径(推送+心跳照旧,
+    输出里不出现 NO_PUBLISH)。绿轮推送基准另有
+    test_eval_report_push_in_green_round;本条钉的是开关面缺省值。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path)
+    assert rc == 0, out
+    assert "NO_PUBLISH" not in out, out
+    assert (tmp_path / "push-marker").exists(), "缺省不设开关 = 照推"
+    assert (tmp_path / "heartbeat-marker").exists(), "缺省不设开关 = 照写心跳"
+
+
+def test_no_publish_invalid_env_value_rejected(tmp_path):
+    """#1933 发布面宁拦勿漏:环境变量值手滑(如 ture)必须拒绝退出,
+    不得静默按 0 当发布轮跑。"""
+    repo = _make_repo(tmp_path)
+    stubs = _make_stubs(tmp_path)
+    rc, out = _run_monthly(
+        repo, stubs, tmp_path,
+        extra_env={"IP_RADAR_MONTHLY_NO_PUBLISH": "ture"},
+    )
+    assert rc != 0, out
+    assert "IP_RADAR_MONTHLY_NO_PUBLISH 须为 0 或 1" in out, out
+    assert not (tmp_path / "push-marker").exists()
+    assert not (tmp_path / "heartbeat-marker").exists()
 
 
 # ── #468:腿日志落报告目录树(monthly/logs/<腿名>-<UTC 时间戳>.log)──
