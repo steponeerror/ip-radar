@@ -308,9 +308,13 @@ def test_same_epoch_unreadable_payload_judged_not_attributed(key_replay,
         replay=_replay_cov({f"k{i}.example" for i in range(5)})) == 0
 
     def replay(k, *, asof=None, enforce_key_types=False):
+        # 夹具对称(review-1980-r3 P3):哨兵键两侧同覆盖,唯一差异
+        # 是 k0 回 None——修前哨兵键在现载侧多出 sa,红的原因是哨兵键
+        # 连带 dominant(退 2),不是 k0 本身。
         if k == "k0.example":
             return None, None, None
-        return _payload_cov(k, ["sa"], asof=asof)
+        return _payload_cov(k, ["sa"] if k in keysets["s1"] else (),
+                            asof=asof)
 
     rc = key_replay.main(
         ["--compare", str(base)],
@@ -427,3 +431,165 @@ def test_judge4_requires_intersecting_epoch_change(key_replay, tmp_path,
     assert "2. byte-identical (same coverage, epochs stable): 11/11" in out
     assert "4. stripped byte-identical (same coverage, epochs moved): 0/0" \
         in out
+
+
+def _payload_cov_v(k, sources, *, verdict="malicious", asof=None):
+    """_payload_cov 的 verdict 版:P2-a 要动 details 里的证据字段。"""
+    return ({"k": k, "asof": asof,
+             "classifications": {"blacklist": {"details": [
+                 {"source": s, "verdict": verdict} for s in sources]}},
+             "attributes": {}}, None, None)
+
+
+def test_red_key_exit_1_beats_attribution_dominant(key_replay, tmp_path,
+                                                   capsys):
+    """红键退 1 优先于退 2(review-1980-r3 P2-a,代裁 04:10 补条
+    「同时有红键时退码 1 优先」):归因占多数(6/11)与红键并存 →
+    退 1 不是 2,输出同时有 ATTRIBUTION-DOMINANT 行与 first bad 点名。
+    修前(红键让路)这条退 2。"""
+    base = tmp_path / "base.json"
+    keysets = {"s1": {f"k{i}.example" for i in range(5)}}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 1},
+        keysets=keysets,
+        replay=lambda k, *, asof=None, enforce_key_types=False:
+            _payload_cov_v(k, ["sa"], asof=asof)) == 0
+    # 6/11 个键丢 sa 覆盖(归因过半),其余 5 个保留 sa 但 verdict 改
+    # benign(判据 4 红键)。
+    lost = {"k0.example"} | {f"m1-replay-missing-{i}.example"
+                             for i in range(5)}
+
+    def replay(k, *, asof=None, enforce_key_types=False):
+        if k in lost:
+            return _payload_cov_v(k, (), asof=asof)
+        return _payload_cov_v(k, ["sa"], verdict="benign", asof=asof)
+
+    rc = key_replay.main(
+        ["--compare", str(base), "--allow-epoch-change"],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 2},
+        keysets=keysets, replay=replay)
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "ATTRIBUTION-DOMINANT" in out
+    assert "first bad" in out
+
+
+def test_red_key_exit_1_beats_sample_turnover(key_replay, tmp_path, capsys):
+    """样本护栏同理(review-1980-r3 P2-a):样本更替占多数与红键并存 →
+    退 1 不是 2。修前(红键让路)这条退 2。"""
+    base = tmp_path / "base.json"
+    m = {f"m{i}.example" for i in range(20)}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1"), _FakeSrc("s2")],
+        epochs={"s1": 1, "s2": 1},
+        keysets={"s1": m, "s2": set(m)},
+        replay=_replay_same) == 0
+
+    def replay(k, *, asof=None, enforce_key_types=False):
+        p, _i, _g = _payload(k, asof=asof)
+        if k == "m0.example":
+            p["raw"] = "changed-value"
+        return p, None, None
+
+    rc = key_replay.main(
+        ["--compare", str(base), "--allow-epoch-change"],
+        sources=[_FakeSrc("s1"), _FakeSrc("s2")],
+        epochs={"s1": 1, "s2": 1},
+        keysets={"s1": set(m),
+                 "s2": {f"n{i}.example" for i in range(20)}},
+        replay=replay)
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "first bad" in out
+
+
+def test_attrib_precondition_key_still_in_store_not_attributed(
+        key_replay, tmp_path, capsys):
+    """归因前提第二条件(键已不在该源现键库)为假时必须照判
+    (review-1980-r3 P2-b):sa 换了纪元但 k0 还在 sa 的键库里 →
+    丢 sa 覆盖不是数据时间差,是读者丢了证据 → 不归因、判据 2 红、
+    退 1,不打 keys lost coverage 行。修前(第二条件不存在/恒真)
+    这条退 0。"""
+    base = tmp_path / "base.json"
+    keysets = {"s1": {f"k{i}.example" for i in range(5)},
+               "sa": {"k0.example"}}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 1},
+        keysets=keysets,
+        replay=lambda k, *, asof=None, enforce_key_types=False:
+            _payload_cov(k, ["sa"] if k in keysets["s1"] else (),
+                         asof=asof)) == 0
+    rc = key_replay.main(
+        ["--compare", str(base), "--allow-epoch-change"],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 2},
+        keysets=keysets,
+        replay=lambda k, *, asof=None, enforce_key_types=False:
+            _payload_cov(k, (), asof=asof))
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "attributed=0 judged=11" in out
+    assert "keys lost coverage" not in out
+
+
+def test_mixed_loss_attributed_with_unmet_source_line(key_replay, tmp_path,
+                                                      capsys):
+    """混着的键(review-1980-r3 Finding 3,主会话代裁松写法):键被
+    sa、sb 同时覆盖,重放两个源的覆盖都丢了;sa 满足归因前提
+    (换纪元 + 键已走)、sb 不满足(纪元没动、键还在 sb 键库里,
+    读者丢的是 sb 的证据)→ 键照旧归因退 0,sa 打 lost coverage 行,
+    sb 另打 WITHOUT data movement 行,让被带走的那一半看得见。"""
+    base = tmp_path / "base.json"
+    keysets = {"s1": {f"k{i}.example" for i in range(5)},
+               "sa": {"k0.example"},
+               "sb": {"k0.example"}}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 1, "sb": 1},
+        keysets=keysets,
+        replay=lambda k, *, asof=None, enforce_key_types=False:
+            _payload_cov(k, ["sa", "sb"] if k == "k0.example" else (),
+                         asof=asof)) == 0
+    # sa 的键库滚掉(k0 换成 other),sb 的键库没动;重放两个源的覆盖
+    # 都丢(读者丢 sb 的证据),但只有 sa 满足归因前提。
+    rc = key_replay.main(
+        ["--compare", str(base), "--allow-epoch-change"],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 2, "sb": 1},
+        keysets={"s1": keysets["s1"],
+                 "sa": {"other.example"},
+                 "sb": {"k0.example"}},
+        replay=lambda k, *, asof=None, enforce_key_types=False:
+            _payload_cov(k, (), asof=asof))
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "attributed=1 judged=10" in out
+    assert "  sa: -1 keys lost coverage" in out
+    assert "  sb: -1 keys lost coverage WITHOUT data movement " \
+        "(key attributed via another source)" in out
+
+
+def test_gained_coverage_attributed_exit_0(key_replay, tmp_path, capsys):
+    """「新覆盖」归因分支(review-1980-r3 P3-a):sb 换纪元后给 k0
+    新增覆盖 → 按源归因、打 gained coverage 行、退 0。修前该分支
+    从未被任何测试走到。"""
+    base = tmp_path / "base.json"
+    keysets = {"s1": {f"k{i}.example" for i in range(5)}}
+    assert key_replay.main(
+        ["--snapshot", str(base)],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1},
+        keysets=keysets,
+        replay=lambda k, *, asof=None, enforce_key_types=False:
+            _payload_cov(k, (), asof=asof)) == 0
+    rc = key_replay.main(
+        ["--compare", str(base), "--allow-epoch-change"],
+        sources=[_FakeSrc("s1")], epochs={"s1": 1, "sb": 2},
+        keysets=keysets | {"sb": {"k0.example"}},
+        replay=lambda k, *, asof=None, enforce_key_types=False:
+            _payload_cov(k, ["sb"] if k == "k0.example" else (),
+                         asof=asof))
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "attributed=1 judged=10" in out
+    assert "  sb: +1 keys gained coverage" in out

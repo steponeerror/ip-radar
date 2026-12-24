@@ -44,7 +44,13 @@ smet_nrd attribute evidence to a day-file rollover):
   `attributed=<a> judged=<j>`) ONLY when the data actually moved
   (review-1980-r2 P1-1): a lost-coverage source must have changed epoch
   AND the key must be gone from that source's current key store; a
-  gained-coverage source must have changed epoch. Otherwise the reader
+  gained-coverage source must have changed epoch. When ONE key loses two
+  sources' coverage but only one of them qualifies, the key is still
+  attributed (its qualifying half did move) and each non-qualifying lost
+  source gets its own line `<src>: -N keys lost coverage WITHOUT data
+  movement (key attributed via another source)` so the carried-away half
+  stays visible (review-1980-r3 Finding 3, supervisor delegated loose
+  wording 2026-12-25, owner may veto); Otherwise the reader
   dropped (or cannot read) evidence while the data is unchanged — the
   key is judged normally (judges 2 / 4, red). Attribution is not a
   blanket pass: if attributed keys are the MAJORITY of common keys, the
@@ -190,11 +196,13 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
     ap.add_argument("--snapshot", metavar="OUT")
     ap.add_argument("--compare", metavar="BASE")
     ap.add_argument("--allow-epoch-change", action="store_true",
-                    help="migration mode: let key-store epoch differences "
-                         "through and still replay (#1866 phase a; only for "
-                         "the one-shot storage-format migration). Exit codes: "
-                         "0 pass, 1 diff or data drift, 2 attribution or "
-                         "sample-turnover dominant (or argument error)")
+                    help="let key-store epoch differences through and still "
+                         "replay (#1866 phase a; the deploy gate runs this "
+                         "routinely — epoch moves are normal on rebuild). "
+                         "Exit codes: 0 pass, 1 diff or data drift, "
+                         "2 attribution or sample-turnover dominant (NOT a "
+                         "conclusion — the face is unsuitable for reader-"
+                         "equivalence validation; or argument error)")
     args = ap.parse_args(argv)
 
     # Keyword-only seams (default None = production behavior; #557: tests
@@ -305,7 +313,8 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
                 for name, (a, b) in size_diffs.items():
                     print(f"  {name}: snapshot={a} current={b} "
                           f"({b - a:+d})")
-        common = [k for k in keys if k not in set(only_a)]
+        only_a_set = set(only_a)
+        common = [k for k in keys if k not in only_a_set]
         print(f"common keys judged: {len(common)} "
               f"(snapshot-only skipped: {len(only_a)})")
         # 样本更替护栏(review-1980-r2 P1-2,主会话点头 2026-12-25):
@@ -380,6 +389,11 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         #   两侧数据时间不同,该键的证据面本身换了,逐字节比必假红;
         #   归因不是万能放行:归因占共同键 >50% 时退 2。
         lost_by: dict[str, int] = {}
+        # 混着的键(review-1980-r3 Finding 3,主会话代裁松写法 2026-12-25):
+        # 一个键同时丢两个源覆盖、只有一个源满足归因前提时,键照旧归因,
+        # 但没满足前提的那个源按源计数另打一行 WITHOUT data movement,
+        # 让被带走的那一半读者差异看得见(不改归因判定与两张面读数)。
+        lost_unmet_by: dict[str, int] = {}
         gained_by: dict[str, int] = {}
         attributed = 0
         judged_raw: list[str] = []
@@ -401,6 +415,8 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
                     attributed += 1
                     for src in lost:
                         lost_by[src] = lost_by.get(src, 0) + 1
+                    for src in (s_snap - s_now) - lost:
+                        lost_unmet_by[src] = lost_unmet_by.get(src, 0) + 1
                     for src in gained:
                         gained_by[src] = gained_by.get(src, 0) + 1
                     continue
@@ -411,6 +427,10 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         if attributed:
             for src in sorted(lost_by):
                 print(f"  {src}: -{lost_by[src]} keys lost coverage")
+            for src in sorted(lost_unmet_by):
+                print(f"  {src}: -{lost_unmet_by[src]} keys lost coverage "
+                      f"WITHOUT data movement (key attributed via another "
+                      f"source)")
             for src in sorted(gained_by):
                 print(f"  {src}: +{gained_by[src]} keys gained coverage")
         judged_n = len(common) - attributed
