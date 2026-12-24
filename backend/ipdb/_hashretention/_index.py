@@ -227,13 +227,13 @@ def needs_compaction(env, stats_db, ev_db, *, factor: float = 2.0,
 def switch_ptr(base: Path, epoch: int, count: int) -> None:
     """提交新纪元:写 .count → .ptr 最后 → 删旧纪元目录。
 
-    顺序照 backend/ipdb/_strkeys.py commit():先 .count(_write_staged +
-    os.replace),.ptr 最后;然后删 < epoch 的旧纪元目录。读的一方不受影响
+    顺序照 backend/ipdb/_strkeys.py commit():先 .count(_write_staged
+    自换名),.ptr 最后;然后删 < epoch 的旧纪元目录。读的一方不受影响
     (旧环境还开着,Unix 下删目录不影响已打开的文件)。"""
     cp = _lmdb.count_path(base)
-    os.replace(_lmdb._write_staged(cp, str(count)), cp)
+    _lmdb._write_staged(cp, str(count))
     ptr = _lmdb.ptr_path(base)
-    os.replace(_lmdb._write_staged(ptr, str(epoch)), ptr)   # .ptr LAST
+    _lmdb._write_staged(ptr, str(epoch))   # .ptr LAST
     parent = base.parent
     if parent.exists():
         prefix = base.name + "."
