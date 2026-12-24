@@ -66,8 +66,9 @@ def test_danmeuk_download_rejects_rate_limit_page(tmp_path: Path, monkeypatch):
     覆写必须拒绝且不碰既有数据文件(Phase 3 step 8 内容守卫)。"""
     s = DanMeUkTorSource(data_dir=tmp_path)
 
-    # 验证钩子(无网络):限速页拒,合法清单过
-    with pytest.raises(RuntimeError, match="rate-limit"):
+    # 验证钩子(无网络):限速页拒,合法清单过。#1931 收紧后限速页
+    # 由 _reject_non_ip_tokens 拒(#1925 文案),不再走零条目文案。
+    with pytest.raises(RuntimeError, match="not IP/CIDR"):
         s._validate_raw(_BLOCK_PAGE)
     s._validate_raw(b"# x\n203.0.113.7\n2001:db8::1\n")          # no raise
 
@@ -77,7 +78,7 @@ def test_danmeuk_download_rejects_rate_limit_page(tmp_path: Path, monkeypatch):
     good = "203.0.113.7\n198.51.100.9\n"
     (tmp_path / "danmeuk_tor.txt").write_text(good)
     monkeypatch.setattr("ipdb._sources._download.download_file", _serve)
-    with pytest.raises(RuntimeError, match="rate-limit"):
+    with pytest.raises(RuntimeError, match="not IP/CIDR"):
         s.download()
     assert (tmp_path / "danmeuk_tor.txt").read_text() == good   # 数据文件原样
     assert not (tmp_path / "danmeuk_tor.txt.dl").exists()       # scratch 已清理

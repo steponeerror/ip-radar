@@ -84,14 +84,15 @@ class X4BNetVPNSource(IpListSource):
             return
         self.last_partial_failure = []
         self.last_partial_errors = {}
+        if v4 and not v4.endswith(b"\n"):
+            v4 += b"\n"
         # #1931 下载期守卫(#1925 同一把尺):两路都拿到之后、写盘之前,
-        # 拼接文本里的数据行必须全部是 IP/网段,否则整份不落盘、旧 join
-        # 文件一字不动(v6 失败分支本就不写,无需另查)。无开关。
+        # 对「将要落盘的字节」守卫(换行补齐之后),数据行必须全部是
+        # IP/网段,否则整份不落盘、旧 join 文件一字不动(v6 失败分支
+        # 本就不写,无需另查)。无开关。
         from ._base import _ip_list_tokens, _reject_non_ip_tokens
         _reject_non_ip_tokens(
             self.name, _ip_list_tokens((v4 + v6).decode(errors="ignore")))
-        if v4 and not v4.endswith(b"\n"):
-            v4 += b"\n"
         atomic_write_bytes(self._path, v4 + v6)
 
     def get_insert_data(self) -> dict:

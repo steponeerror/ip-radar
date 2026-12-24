@@ -213,6 +213,17 @@ class EchelonSource(IpListSource):
                 try:
                     download_file(f"{_BASE_URL}/{slug}", scratch, token=token,
                                   headers={"User-Agent": DEFAULT_USER_AGENT})
+                    # #1931 下载期守卫(#1925 同一把尺):scratch 非空但
+                    # 数据行不全为 IP/网段 = 200-OK 报错页,这份按「抓取
+                    # 异常的子标签」同一处置(走 except 分支记 failed/
+                    # errors、旧文件保留);合法空(0 字节)语义与全空
+                    # fail-closed 判据不动。无开关。
+                    raw = scratch.read_bytes()
+                    if raw.strip():
+                        from ._base import _ip_list_tokens, _reject_non_ip_tokens
+                        _reject_non_ip_tokens(
+                            f"{self.name}/{slug}",
+                            _ip_list_tokens(raw.decode(errors="ignore")))
                     landed.append((scratch, dest))
                 except CancelledError:      # 取消不折进 failed(#1022,#835 判例):原样上抛、清 scratch,旧文件不动
                     scratch.unlink(missing_ok=True)
