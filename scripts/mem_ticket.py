@@ -7,24 +7,25 @@
   python3 scripts/mem_ticket.py --source <名> --budget-mb 500 \
       --out <小票路径> -- <命令...>
 
-判线数(rulings.md Q1 + #1868 第六轮口径,所有者 2026-12-23 裁) =
-**VmHWM(内核常驻峰值,文件映射页算在内)**;K3'(匿名页 + 脏页取大,
-不可回收内存)与 RSS 照量照记、只进台账(K3' 三分量同一时刻相加 ≤ 常驻
-≤ VmHWM,HWM 判线涵盖 K3' 判线;1975 MB 硬线口径不动)。
+判线数(rulings.md 2026-12-24 条目 Q3,所有者 2026-12-24 裁,#1973) =
+**K3'(匿名页 + 脏页取大,不可回收内存)**;VmHWM(内核常驻峰值,
+文件映射页算在内)与 RSS 照量照记、只进台账不判(文件映射页会把线内的
+不可回收内存抬成误红,1975 MB 硬线口径不动)。
 
 采样口径(#1868 第五轮改判据,所有者 2026-12-23 裁):**量到的条件 =
 树内被读到的进程里至少有一个不是 shell(comm 不在 {bash, sh, dash,
-zsh, ash}),且读到的 VmHWM 不超预算。按进程身份判,不按树的位置判**:
+zsh, ash}),且读到的 K3' 不超预算。按进程身份判,不按树的位置判**:
 bash 对 -c 脚本最后一条简单命令做 exec 优化(实测:`bash -c "cd X &&
 $PY -c …"`、`bash -c ":; sleep 1"`、甚至单条简单命令三种形状,根进程
 comm 都变成工作进程本身),所以「根 = 外壳」不成立、根不能一律排除;
 而 shell 进程的 VmHWM 永远不是重建的读数,所以 shell 一律不算——两句
 合起来同时盖住「根被 exec 成工作进程」与「根是真 bash、工作进程在
 子节点」两种形状,不依赖调用方怎么写命令。一次非 shell 进程都没读到
-→ 判未量 rc=5;VmHWM 超预算 → rc=4(与轮数无关)。VmHWM 是内核记的
-常驻峰值,K3'(匿名页 + 脏页取大)三个分量同一时刻相加 ≤ 当时常驻 ≤
-VmHWM,一次读数就是「不越线」的充分证据;进程活多久不进判据(前四轮
-「凑采样轮数」判据每轮都冒出更短的源,整前提作废)。周期仍是缺省
+→ 判未量 rc=5;K3' 超预算 → rc=4(与轮数无关)。VmHWM 只记录不判
+(文件映射页算在内,#1866 E-1 演练 rc=4 十源全是 VmHWM 口径误红,
+已豁免,rulings 2026-12-24 条目 Q5);一次 K3' 读数就是「不越线」的
+充分证据;进程活多久不进判据(前四轮「凑采样轮数」判据每轮都冒出
+更短的源,整前提作废)。周期仍是缺省
 自适应:起跑头 2 秒 0.1s 密采、之后 0.5s 一轮(IP_RADAR_MEM_TICKET_
 INTERVAL_S 可覆盖为固定周期)——密采只为让短命子进程被读到至少一次,
 不再承担「凑轮数」的判据职责。
@@ -48,8 +49,9 @@ child_rc 分辨,别把命令失败读成内存超预算。
 退出前最后一轮采样之后的峰值增长(含 VmHWM)会漏。
 
 退出码:被测命令原样透传;新增两个独立码(与哨兵红的 rc=1 分开,rulings Q8):
-  **4 = 超预算**(证据进程 VmHWM > 预算;K3' ≤ 常驻 ≤ VmHWM 同瞬成立,
-  故 HWM 判线涵盖 K3' 判线,与轮数无关);**5 = 量不到**(预算 > 0 时
+  **4 = 超预算**(证据进程 K3' > 预算;2026-12-24 起判线按 K3' 匿名
+  内存,VmHWM 只记录不判,rulings.md 2026-12-24 条目 Q3/#1973,与轮数
+  无关);**5 = 量不到**(预算 > 0 时
   树内一次都没读到非 shell 进程,或读到进程却读不到 smaps_rollup → K3'
   证据不全;无证据即无话,判红中止,#1868 P1-2 / P1-A。预算 0 = 关闸,
   量不到不判红,普查量读数用,小票仍如实记 proc_samples 供台账判「未量」)。
@@ -58,11 +60,14 @@ IP_RADAR_MEM_BUDGET_MB 环境变量 > 限额表 LIMITS(存量越线源,治理纪
 见下)> --budget-mb(源类属性 mem_budget_mb 透传)> 500(缺省)。预算
 0 = 关闸(全池普查对越线存量源量读数用,不判红)。
 
-限额表 LIMITS:存量越线源的显式上限,口径 = 实测峰值(VmHWM)上浮
-5% 向上取整(2026-12-23 所有者裁,rulings.md 第三轮 Q1,#1864;读数
-基准 = #1865 第②步合入后的 pool-table-1868.md)。不 +1 MB 的理由:
-同日 urlhaus 三次 500 / 521 / 522、数据每天在长,+1 MB 会误拒;日涨幅
-没量过,第二阶段做完重量再下调。
+限额表 LIMITS:存量越线源的显式上限,口径 = 实测峰值上浮 5% 向上
+取整(2026-12-23 所有者裁,rulings.md 第三轮 Q1,#1864)。判线数
+2026-12-24 起改按 K3'(匿名内存,rulings.md 2026-12-24 条目 Q3,
+#1973):dbip_city 行已按 K3' 全路径读数重算,其余行仍是 VmHWM 口径
+的旧线,K3' 判线下偏松(判线不再读 VmHWM,旧线只对新读数偏松、不会
+误拒),待各源全路径 K3' 读数后重算(只许变小,纪律不变)。不 +1 MB
+的理由:同日 urlhaus 三次 500 / 521 / 522、数据每天在长,+1 MB 会误拒;
+5% 余量口径沿 rulings 第三轮 Q1。
 
 小票 JSON 字段:source / segment / budget_mb / code_version(git 短 sha)/
 ts / rc / elapsed_s / peaks{anon_kb, dirty_kb(参考,= Private_Dirty +
@@ -125,18 +130,22 @@ MIN_EFFECTIVE_SAMPLES = 1
 _SHELL_COMMS = frozenset({"bash", "sh", "dash", "zsh", "ash"})
 
 # 限额表 LIMITS:存量越线源的显式上限。口径(2026-12-23 所有者裁,
-# rulings.md 第三轮 Q1,#1864):**每行 = 实测峰值(VmHWM)上浮 5% 向上
-# 取整**,读数基准 = #1865 第②步合入后 master 的全池量测
-# (pool-table-1868.md,2026-12-23)。不按 +1 MB 给余量:同日 urlhaus
-# 三次实测 500 / 521 / 522(同日波动 22 MB,约 4.4%),+1 MB 会误拒;
-# 日涨幅没量过,5% 够不够看第二阶段(#1866)做完的重量,届时再下调。
+# rulings.md 第三轮 Q1,#1864):**每行 = 实测峰值上浮 5% 向上取整**。
+# 判线数 2026-12-24 起改按 K3'(匿名内存;rulings.md 2026-12-24 条目
+# Q3,#1973):dbip_city 行已按 K3' 全路径读数重算,其余行仍是 VmHWM
+# 口径的旧线,K3' 判线下偏松(判线不再读 VmHWM,旧线只对新读数偏松、
+# 不会误拒),待各源全路径 K3' 读数后重算(只许变小,纪律不变)。
+# 不按 +1 MB 给余量:同日 urlhaus 三次实测 500 / 521 / 522(同日波动
+# 22 MB,约 4.4%),+1 MB 会误拒;5% 余量口径沿 rulings 第三轮 Q1。
 # 纪律:平时只许变小;加行或调高必须带所有者裁决出处(如 rulings 第三轮
 # Q1)——test_mem_ticket.py 钉行数和精确值,任何变动都会红、走评审;
 # 新源缺省不进表;越线由所有者裁一条限额进表(SOURCE-ADMISSION §1.7「合并前量内存」)。
 # 各源列在表里即各有自己的线,超各自线才拒(rc=4),不再是统一 500。
 LIMITS: dict[str, int] = {
-    # dbip_city:VmHWM 峰 1480 MB(#1868 第七轮;全路径未量)
-    "dbip_city": 1554,
+    # dbip_city:K3' 全路径实测 591.8 MB × 1.05 上取整(#1866 E-1 演练
+    # 全路径小票 2026-12-24,新代码 36141684;rulings.md 2026-12-24 条目
+    # Q3;旧 VmHWM 线 1554 作废,VmHWM 实测 1515.8 照记不判)
+    "dbip_city": 622,
     # phishdestroy:VmHWM 峰 1280 MB(两遍写键库后重测,原 1684)
     "phishdestroy": 1344,
     # phishing_database:VmHWM 峰 1242 MB(两遍写键库后重测,原 1764)
@@ -333,15 +342,17 @@ def git_code_version(repo: Path) -> str:
 
 
 def _gate_rc(rc: int, peaks: dict, budget_mb: int) -> int:
-    """判线(fail-closed,#1868 P1-2;判据 #1868 第五轮所有者裁):预算 > 0
-    时——树内一次都没读到非 shell 进程(comm 属 shell 的不算)→ 独立码 5;证据
-    进程 VmHWM 超预算 → 独立码 4(**与轮数无关**;K3' 三分量同一时刻相加 ≤
-    当时常驻 ≤ VmHWM,HWM 判线涵盖 K3' 判线);读到进程却读不到
+    """判线(fail-closed,#1868 P1-2;判据 #1868 第五轮所有者裁,判线数
+    2026-12-24 改按 K3' 匿名内存,rulings.md 2026-12-24 条目 Q3/#1973):
+    预算 > 0 时——树内一次都没读到非 shell 进程(comm 属 shell 的不算)
+    → 独立码 5;证据进程 K3' 超预算 → 独立码 4(**与轮数无关**;
+    VmHWM 只记录不判——文件映射页算在内,会把线内的不可回收内存抬成
+    误红,#1866 E-1 演练 rc=4 十源即此形状);读到进程却读不到
     smaps_rollup(degraded,K3' 证据不全)→ 独立码 5;否则 rc 原样透传。
     预算 0(关闸/普查)不判,量具读不到也放行。"""
     if not budget_mb:
         return rc
-    if peaks.get("measured_hwm_kb", 0) > budget_mb * 1024:
+    if peaks.get("k3p_kb", 0) > budget_mb * 1024:
         return EXIT_OVER_BUDGET
     if (peaks.get("proc_samples", 0) < MIN_EFFECTIVE_SAMPLES
             or peaks.get("degraded")):
@@ -361,8 +372,9 @@ def run_and_measure(cmd: list[str], *, source: str, segment: str,
     段要解析 filename=/has_keys= 等键值行);缺省继承调用方 stdout(哨兵
     段的 20/20 报告与失败原因要实时进物化日志,#1868 P1-1)。
 
-    预算 > 0 且证据工作进程(树内被读到的非 shell 进程)VmHWM 超预算
-    时,rc 改写为 4(独立超预算码,与轮数无关,#1868 第五轮判据),被测
+    预算 > 0 且证据工作进程(树内被读到的非 shell 进程)K3' 超预算
+    时,rc 改写为 4(独立超预算码,与轮数无关,#1868 第五轮判据;判线数
+    2026-12-24 改按 K3' 匿名内存,VmHWM 只记录不判,#1973),被测
     进程已自然结束、产物留在原地待人裁(物化脚本据此拒绝生效);预算 > 0
     且树内一次都没读到非 shell 工作进程(或 smaps_rollup 读不到)时,rc 改写为 5(独立「未量到」码,#1868 P1-2 /
     P1-A:无证据即无话,量具自身失败 = 中止)。"""
@@ -432,7 +444,7 @@ def run_and_measure(cmd: list[str], *, source: str, segment: str,
     # MIN_EFFECTIVE_SAMPLES(#1868 第五轮:非 shell 进程被读到 ≥1 次即量到)。
     if peaks["proc_samples"] and not peaks["rollup_seen"]:
         peaks["degraded"] = 1
-    over = bool(budget_mb) and peaks["measured_hwm_kb"] > budget_mb * 1024
+    over = bool(budget_mb) and peaks["k3p_kb"] > budget_mb * 1024
     child_rc = rc
     # _gate_rc:先判超预算(rc=4),再判量不到(rc=5);被测命令自己的退出码
     # 留档 child_rc(#1868 P2-3 物化脚本 FAIL 行要带上它)。
