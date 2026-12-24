@@ -975,11 +975,11 @@ class IpListSource(SourceBase):
         """下载期守卫的入口(#1931,review-1944 P0-1):缺省 = 每一项经
         _guard_token 取词后过 _reject_non_ip_tokens,词必须全部是
         IP/网段。覆写为不查的只有一类:entry 本身不是一个 IP 词的源
-        (CsvSource 的 entry 是整份文件文本;声明带键名单的 entry 是
-        域名 / URL / 哈希原词)。这是按源的类型声明「我的 entry 不是
-        IP 词」,不是开关:没有声明键、环境变量或运行期参数能改它;
-        错误页由各自已有的行级校验 / 表头核对 / 零行门槛 / 零键拒落盘
-        拦(#1925、#1859)。"""
+        (CsvSource 的 entry 是整份文件文本,缺省走 #1954 抽样行级
+        校验;声明带键名单的 entry 是域名 / URL / 哈希原词)。这是按
+        源的类型声明「我的 entry 不是 IP 词」,不是开关:没有声明键、
+        环境变量或运行期参数能改它;错误页由各自已有的行级校验 /
+        表头核对 / 零行门槛 / 零键拒落盘拦(#1925、#1859)。"""
         _reject_non_ip_tokens(
             self.name, [self._guard_token(e) for e in entries])
 
@@ -1079,15 +1079,55 @@ class CsvSource(IpListSource):
         return [raw.decode(errors="ignore")]
 
     def _guard_entries(self, entries) -> None:
-        """#1931 review-1944 P0-1:CSV 源不查下载期 IP 守卫——本类
-        parse_raw 的 entry 是整份文件文本(一个 entry),不是一个词,
-        对它做 IP/网段判断会把干净 CSV 全部拒掉(proxyscrape /
-        sw_threats / sw_scanners / f3csystems / drb_ra / turris_greylist
-        与声明式 csv)。CSV 的行级校验在 parse_row / 表头核对 / 零行
-        门槛(_declared 的「zero rows kept」),不在守卫。这是按源的
-        类型声明 entry 不是 IP 词,不是开关:无声明键、无环境变量、
-        无运行期参数。"""
-        return None
+        """#1954 下载期抽样行级校验(review-1944-r2 N-2):修前本槽
+        是 no-op,200-OK 错误页会顶掉数据文件,LMDB 由重建期零记录
+        守卫保住,之后每轮重建都失败。缺省 = 整份文本取前 1000 行 →
+        过 skip_lines → 逐行 parse_row,数「IP 可解析」的行:判定与
+        _member_rows 同口径(_ip/_cidr 过 ipaddress)。数的是可解析行,
+        不是「parse_row 非 None」——turris_greylist 的列头会被
+        parse_row 收下、靠 _member_rows 才丢(facts-1954 §0-5);
+        parse_row 抛异常按未解析计,不透出。可解析行 < 1(N=1,真
+        文件前 1000 行好行密度 99.9%–100%,千倍余量,facts-1954 §4)
+        → RuntimeError,旧数据文件由基类 download 失败契约保住。
+        只读抽样、内存 O(K 行),成功路径落盘字节不变。抽样而非整份:
+        守卫只回答「是不是错误页」,整份行级判定是读循环的活(与
+        #1951 的守卫/读循环分工一致)。声明式 csv 在 _declarations
+        编译分支显式覆写回不查(它的 parse_raw 已整份走查:表头核对
+        + 零行门槛),不在这里重复校验。缺省校验,不是开关:无声明
+        键、无环境变量、无运行期参数。"""
+        if not entries:
+            return
+        k = 1000
+        import csv as _csv
+        import ipaddress as _ipa
+        # split 带 maxsplit:只物化前 K 个切点,尾部大块不逐行展开。
+        lines = entries[0].split("\n", self.skip_lines + k)
+        sample = lines[self.skip_lines:self.skip_lines + k]
+        for row in _csv.reader(sample, delimiter=self.delimiter):
+            if not row:
+                continue
+            try:
+                rec = self.parse_row(row)
+            except Exception:       # noqa: BLE001 — 坏行按未解析计,不炸守卫
+                continue
+            if rec is None:
+                continue
+            ip_str = rec.get("_ip", row[0].strip())
+            cidr_str = rec.get("_cidr")
+            try:
+                if cidr_str:
+                    _ipa.ip_network(cidr_str, strict=False)
+                elif "/" in ip_str:
+                    _ipa.ip_network(ip_str, strict=False)
+                else:
+                    _ipa.ip_address(ip_str)
+            except (ValueError, _ipa.AddressValueError,
+                    _ipa.NetmaskValueError):
+                continue
+            return   # 有一行可解析即放行(N=1)
+        raise RuntimeError(
+            f"{self.name}: 0 of first {k} rows parse as IP/CIDR; "
+            f"likely an error page, existing data file kept")
 
     def parse_row(self, row: list[str]) -> dict | None:
         """Parse one CSV row → {field: value} dict. Return None to skip."""

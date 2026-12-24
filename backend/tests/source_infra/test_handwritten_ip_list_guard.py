@@ -381,15 +381,16 @@ def _walk_subclasses(cls):
 def test_base_download_roster_no_false_reject(tmp_path):
     """走基类 download(没有覆写 download)的每个 IpListSource 子类,
     parse_raw 对盘上真文件(生产只读副本,只 read_bytes)的产出必须
-    全部过 _list_line_is_ip;或者该类已声明 entry 不是 IP 词
-    (_guard_entries 覆写为不查:CsvSource 一族、声明带键名单)。
+    全部过 _list_line_is_ip;或者该类已声明 entry 不是 IP 词(_guard_
+    entries 覆写为不查:声明带键名单),或属 CsvSource 一族、过 #1954
+    抽样行级校验(真文件前 1000 行好行密度 99.9%–100%,不误拒)。
     tor_exits / myip_ms 盘上是解析后的规范化件,parse_raw 回喂产出空
     = 空转,不算证据——靠下面的存活断言兜。"""
     if not PROD_DIR.exists():
         pytest.skip("生产数据只读副本不在本机(untracked)")
     from ipdb._declarations import _list_line_is_ip
-    from ipdb._sources._base import IpListSource
-    total = skipped_not_ip = empty = nonempty_ok = 0
+    from ipdb._sources._base import CsvSource, IpListSource
+    total = skipped_not_ip = empty = nonempty_ok = sampled_ok = 0
     names = []
     for cls in _walk_subclasses(IpListSource):
         mod = cls.__module__
@@ -398,7 +399,21 @@ def test_base_download_roster_no_false_reject(tmp_path):
         if "download" in cls.__dict__:
             continue   # 自写 download,守卫各自接在写盘之前
         if cls._guard_entries is not IpListSource._guard_entries:
-            skipped_not_ip += 1   # 按类型声明 entry 不是 IP 词
+            if cls._guard_entries is not CsvSource._guard_entries:
+                skipped_not_ip += 1   # 按类型声明 entry 不是 IP 词
+                continue
+            # #1954 抽样行级校验族:真文件必须被守卫放行。
+            fname = getattr(cls, "filename", None)
+            p = PROD_DIR / fname if fname else None
+            if not fname or not p.is_file():
+                continue   # 无真文件,不产证据
+            total += 1
+            names.append(cls.__name__)
+            inst = cls(data_dir=tmp_path / cls.__name__)
+            entries = inst.parse_raw(p.read_bytes())
+            assert entries, f"{cls.__name__}: parse_raw empty on real file"
+            cls._guard_entries(inst, entries)   # 拒则抛 RuntimeError
+            sampled_ok += 1
             continue
         fname = getattr(cls, "filename", None)
         p = PROD_DIR / fname if fname else None
@@ -416,9 +431,14 @@ def test_base_download_roster_no_false_reject(tmp_path):
                          f"entries fail _list_line_is_ip "
                          f"(first: {bad[:3]!r})")
         nonempty_ok += 1
-    # 存活断言:名册不能全空转——至少一个类的 entries 非空且全过。
+    # 存活断言:名册不能全空转——IP 词族至少一个类全过,抽样族至少
+    # 一个类被守卫放行。
     assert nonempty_ok >= 1, (
         f"roster alive check failed: checked={total} empty={empty} "
+        f"skipped_not_ip={skipped_not_ip} sampled_ok={sampled_ok} "
+        f"names={names}")
+    assert sampled_ok >= 1, (
+        f"csv sampling roster empty: sampled_ok={sampled_ok} "
         f"skipped_not_ip={skipped_not_ip} names={names}")
 
 
