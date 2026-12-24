@@ -3,8 +3,8 @@
 给 23 个覆写 ``validate_content`` 的源各构造一组样本,期望表冻结到
 ``content_guard_expected.json``,由 ``test_default_download_guarantee.py``
 复算比对。样本**按名现用现造**(#1941:旧 ``build_samples`` 一次造齐
-20 文件 × 8 份拷贝 ≈ 3.3GB/worker,本机 OOM 两次)——``sample_names``
-只算名字、``make_sample`` / ``iter_samples`` 只造取用的那一格。样本名后缀 ``#old_mirror`` / ``#old_1000b`` = 复算时把对应字节
+20 文件 × 13 种变体 ≈ 3.3GB/worker,本机 OOM 两次)——``sample_names``
+只算名字、``make_sample`` 只造取用的那一格。样本名后缀 ``#old_mirror`` / ``#old_1000b`` = 复算时把对应字节
 摆成盘上旧文件(缩水守卫的 ``self._path``);无后缀 = 不摆旧文件。
 
 样本分两类(#1920 回修代裁②,2026-12-24):
@@ -54,7 +54,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -147,16 +147,22 @@ def _source_class(module_name: str):
 
 # #1941:样本表从「一次造齐全部源的全部变体」改成「按名现用现造」。
 # 旧 build_samples() 整读 20 个镜像文件(387MB,最大 231MB)并给每个
-# 文件复制 8 种整份大小的变体,一次约 3.3GB 字节拷贝,xdist 多 worker
-# 相乘即工单量到的 6.7GB 峰值(本机两次 OOM)。现在同一时刻内存里最多
-# 一个文件原件加一个变体,样本内容和名字逐字节不变。
+# 文件复制 13 种变体,一次约 3.3GB 字节拷贝,xdist 多 worker 相乘即
+# 工单量到的 6.7GB 峰值(本机两次 OOM)。内存承诺按真实调用方用法措辞
+# (review-1946 P2-1):逐格消费(freeze() 与测试的 for 循环,重绑而
+# 非 del)时内存里同时最多是「上一格 + 当前格」——上一格的元组要到
+# 下一次赋值才释放,所以不是「原件加一个变体」。实测:整个测试文件
+# 峰值 757MB,逐格探针 683MB。样本内容和名字逐字节不变。
 
 
 @functools.lru_cache(maxsize=1)
-def _mirror_bytes(filename: str) -> bytes | None:
+def _mirror_bytes(filename: str,
+                  mirror_dir: str = str(MIRROR_DIR)) -> bytes | None:
     """整读一个镜像文件;maxsize=1:换下一个文件时前一个自然释放,
-    同一文件在一次源的迭代里只读一次。"""
-    path = MIRROR_DIR / filename
+    同一文件在一次源的迭代里只读一次。缓存键带镜像目录(与
+    ``file_fingerprint`` 同口径,review-1946 P2-2):测试里换
+    ``MIRROR_DIR`` 的用例不会拿到上一个目录的字节。"""
+    path = Path(mirror_dir) / filename
     return path.read_bytes() if path.exists() else None
 
 
@@ -169,56 +175,32 @@ def _mirror_crlf(raw: bytes) -> bytes:
     return out
 
 
-# 每个镜像变体一个小函数:make_sample 按名字只造取用的那一个,
-# 不为取一个变体把 13 个都造出来(#1941)。变换只动字节,不解释内容。
-def _mirror_variant(name: str, raw: bytes) -> bytes:
-    if name == "mirror":
-        return raw
-    if name == "mirror_half":
-        return raw[:len(raw) // 2]
-    if name == "mirror_head64k":
-        return raw[:65536]
-    if name == "mirror_blank_prefix":
-        return b"\n\n\n" + raw
-    if name == "mirror_html_prefix":
-        return (b"<!DOCTYPE html><html><body>oops"
-                b"</body></html>\n" + raw)
-    if name == "mirror_crlf":
-        return _mirror_crlf(raw)
-    if name == "mirror_lf":
-        return raw.replace(b"\r\n", b"\n")
-    if name == "mirror_bare_cr":
-        return raw.replace(b"\n", b"\r")
-    if name == "mirror_fs_sep":
-        return raw.replace(b"\n", b"\x1c", 50)
-    if name == "mirror_bom":
-        return b"\xef\xbb\xbf" + raw
-    if name == "mirror_nonascii_top":
-        return "ééé unicode line\n".encode("utf-8") + raw
-    if name == "mirror_no_trailing_nl":
-        return raw.rstrip(b"\r\n")
-    if name == "mirror_extra_nl":
-        return raw + b"\n\n"
-    raise KeyError(name)
+# 每个镜像变体一个变换,名字与变换只在这里写一份(名字 → 变换的有序
+# dict,review-1946 P3-3:消除 if 分支与名单两处各写一遍、改一处漏一
+# 处的雷)。dict 顺序即 sample_names 的顺序、期望表的键序,与旧
+# _mirror_samples 的 dict 逐名一致,不许漂。make_sample 按名字只调用
+# 取用的那一个,不为取一个变体把 13 个都造出来(#1941)。变换只动
+# 字节,不解释内容。
+_MIRROR_VARIANTS: dict[str, Callable[[bytes], bytes]] = {
+    "mirror": lambda raw: raw,
+    "mirror_half": lambda raw: raw[:len(raw) // 2],
+    "mirror_head64k": lambda raw: raw[:65536],
+    "mirror_blank_prefix": lambda raw: b"\n\n\n" + raw,
+    "mirror_html_prefix": lambda raw: (b"<!DOCTYPE html><html><body>oops"
+                                       b"</body></html>\n" + raw),
+    "mirror_crlf": _mirror_crlf,
+    "mirror_lf": lambda raw: raw.replace(b"\r\n", b"\n"),
+    "mirror_bare_cr": lambda raw: raw.replace(b"\n", b"\r"),
+    "mirror_fs_sep": lambda raw: raw.replace(b"\n", b"\x1c", 50),
+    "mirror_bom": lambda raw: b"\xef\xbb\xbf" + raw,
+    "mirror_nonascii_top": lambda raw: ("ééé unicode line\n"
+                                        .encode("utf-8") + raw),
+    "mirror_no_trailing_nl": lambda raw: raw.rstrip(b"\r\n"),
+    "mirror_extra_nl": lambda raw: raw + b"\n\n",
+}
 
-
-# 与旧 _mirror_samples 的 dict 顺序逐名一致(sample_names 的顺序、
-# 期望表的键序都由它决定,不许漂)。
-_MIRROR_VARIANT_NAMES = (
-    "mirror",
-    "mirror_half",
-    "mirror_head64k",
-    "mirror_blank_prefix",
-    "mirror_html_prefix",
-    "mirror_crlf",
-    "mirror_lf",
-    "mirror_bare_cr",
-    "mirror_fs_sep",
-    "mirror_bom",
-    "mirror_nonascii_top",
-    "mirror_no_trailing_nl",
-    "mirror_extra_nl",
-)
+# 兼容名:名单读法沿用旧元组名(顺序同 dict)。
+_MIRROR_VARIANT_NAMES = tuple(_MIRROR_VARIANTS)
 
 
 def _constructed_samples() -> dict[str, bytes]:
@@ -272,11 +254,15 @@ def make_sample(src_name: str, s_name: str) -> tuple[bytes, bytes | None]:
     _mod, filename, _has_shrink = SOURCE_SPECS[src_name]
     base, _, suffix = s_name.partition("#")
     constructed = _constructed_samples()
-    raw = _mirror_bytes(filename) if filename else None
+    # review-1946 P3-2:只在需要镜像字节时才整读(镜像变体格,或
+    # ``#old_mirror`` 格的旧文件)——构造样本格不为此读 231MB。
+    need_mirror = base not in constructed or suffix == "old_mirror"
+    raw = (_mirror_bytes(filename, mirror_dir=str(MIRROR_DIR))
+           if need_mirror and filename else None)
     if base in constructed:
         body: bytes = constructed[base]
     elif raw is not None:
-        body = _mirror_variant(base, raw)
+        body = _MIRROR_VARIANTS[base](raw)
     else:
         raise KeyError(f"unknown sample {src_name}::{s_name}")
     if suffix == "old_absent":
@@ -286,14 +272,6 @@ def make_sample(src_name: str, s_name: str) -> tuple[bytes, bytes | None]:
             raise KeyError(f"mirror file absent: {filename}")
         return body, raw
     return body, None
-
-
-def iter_samples(src_name: str) -> Iterator[tuple[str, bytes, bytes | None]]:
-    """逐格产出 (样本名, 新正文字节, 旧文件字节或 None)。同一时刻
-    内存里最多一个文件原件加一个变体(#1941)。"""
-    for s_name in sample_names(src_name):
-        body, old = make_sample(src_name, s_name)
-        yield s_name, body, old
 
 
 def validate_once(cls, body: bytes, old: bytes | None,

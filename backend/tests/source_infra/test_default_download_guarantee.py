@@ -669,7 +669,7 @@ def test_content_guard_sample_table(tmp_path, src_name):
     names = _cg.sample_names(src_name)
     filename = _CG_SOURCE_SPECS[src_name][1]
     # 缺件 ≠ 变了(review-r2 P1-2):缺件 = 本机无镜像,镜像派生样本
-    # 本就不建(samples 里没有 mirror* 键),指纹检查不触发;只有文件
+    # 本就不建(names 里没有 mirror* 名),指纹检查不触发;只有文件
     # 在而指纹对不上才算「变」,才剔、才 warn。
     if (filename and filename in frozen_files
             and (_cg.MIRROR_DIR / filename).exists()):
