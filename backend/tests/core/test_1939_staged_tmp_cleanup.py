@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,8 @@ def test_write_failure_on_replace_leaves_no_staged_file(tmp_path):
     assert list(tmp_path.glob("*.new.*")) == []   # #1939:无 *.new.<pid> 残留
 
 
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                    reason="root 写文件不受 chmod 0o500 限制")
 def test_write_failure_readonly_dir_leaves_no_staged_file(tmp_path):
     """写出失败(暂存目录只读):异常上抛,目标处不存在、无残留。"""
     ro = tmp_path / "ro"
@@ -64,6 +67,9 @@ def _make_tree(d: Path) -> Path:
     (d / "index.lmdb.count.new.abc").write_text("keep")
     (d / "index.lmdb.count.new.12.bak").write_text("keep")
     (d / "index.lmdb.count.new.").write_text("keep")
+    # 邻居 base 的暂存件:前缀判定必须不碰它们(评审 P2-5)
+    (d / "other.lmdb.count.new.1").write_text("keep")
+    (d / "index.v6.lmdb.count.new.1").write_text("keep")
     return base
 
 
@@ -80,5 +86,7 @@ def test_cleanup_stale_spares_non_matching_and_data_files(tmp_path):
     assert (tmp_path / "index.lmdb.count.new.abc").exists()
     assert (tmp_path / "index.lmdb.count.new.12.bak").exists()
     assert (tmp_path / "index.lmdb.count.new.").exists()
+    assert (tmp_path / "other.lmdb.count.new.1").exists()
+    assert (tmp_path / "index.v6.lmdb.count.new.1").exists()
     assert (tmp_path / "index.lmdb.count").read_text() == "5"
     assert (tmp_path / "index.lmdb.3" / "data.mdb").exists()

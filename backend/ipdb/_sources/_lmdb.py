@@ -771,8 +771,10 @@ def close_read_envs() -> int:
 
 def cleanup_stale(base: Path) -> None:
     """Startup cleanup: drop crash-leftover ``.new.*`` dirs and epoch dirs
-    not referenced by ptr. With no ptr (never built / first boot after
-    wipe) leave epoch dirs alone — next rebuild continues from max+1."""
+    not referenced by ptr. Also sweeps crash-leftover staged sidecar
+    *files* ``<base-prefixed>*.new.<digits>`` (#1939). With no ptr (never
+    built / first boot after wipe) leave epoch dirs alone — next rebuild
+    continues from max+1."""
     import os
     import re
     import shutil
@@ -825,19 +827,27 @@ def cleanup_stale(base: Path) -> None:
     stale_files = sorted(
         c for c in parent.iterdir()
         if c.is_file() and c.name.startswith(prefix)
-        and re.fullmatch(r".*\.new\.\d+", c.name))
+        and re.fullmatch(r".*\.new\.[0-9]+", c.name))  # pid 是 ASCII 数字
     if stale_files:
         logger.info("cleanup_stale %s: removing staged sidecar files: %s",
                     base.name, ", ".join(c.name for c in stale_files))
         for c in stale_files:
-            c.unlink(missing_ok=True)
+            # 删不掉只告警不抛:load() 在查询路径上,一个删不掉的暂存
+            # 件不能让整个 load() 抛错(评审 P2-3;与上方 rmtree 的
+            # ignore_errors 同口径)
+            try:
+                c.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("cleanup_stale %s: failed to remove %s",
+                               base.name, c.name)
 
 
 def drop_staging(base: Path) -> int:
     """定点暂存清扫(#478 返工裁决,评审建议 6 延伸):只删 crash-leftover
     形态的 ``.new.<pid>`` 暂存与 ``.cmp`` 临时目录,永不动纪元目录与
     ptr/sidecar —— 只 ``.new.<pid>`` 一段与 cleanup_stale 同判定(字面
-    同式,防止两处判定漂移),``.cmp`` 与纪元分支的判定不同(见下),
+    同式,防止两处判定漂移;cleanup_stale 另有 #1939 加的文件段,用
+    正则,这里不扫文件),``.cmp`` 与纪元分支的判定不同(见下),
     区别在不碰 ``parts[0].isdigit()`` 的纪元分支。.cmp 这里
     无条件删(评审 P2-6 与 cleanup_stale 的差异是有意的):调用方 =
     子进程重建车道在取消/停顿/读事故/管道异常四个失败终态、确认子进程
@@ -932,8 +942,12 @@ def _write_staged(path: Path, text: str, *, replace: bool = True) -> Path:
         if replace:
             os.replace(staged, path)
     except BaseException:
-        # #1939:写出或换名任一步失败,清掉自己的暂存件再原样上抛
-        staged.unlink(missing_ok=True)
+        # #1939:写出或换名任一步失败,清掉自己的暂存件再原样上抛;
+        # unlink 自己的 OSError 吞掉,不能盖掉原异常(评审 P2-1)
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise
     return path if replace else staged
 

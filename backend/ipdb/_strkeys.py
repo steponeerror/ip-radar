@@ -351,8 +351,8 @@ class StagedKeys:
         """提交:rename 暂存 → .count → .ptr LAST → prune 旧纪元。
 
         提交顺序与 _lmdb._commit_lane 同律:先 .count(_write_staged 自换名),
-        .ptr 最后;然后删 < epoch 的旧纪元目录(照
-        _commit_lane:1662-1669 那段循环)。两次 rename 级操作,窗口毫秒级。
+        .ptr 最后;然后删 < epoch 的旧纪元目录(照 _commit_lane 提交后
+        的旧纪元 prune 循环)。两次 rename 级操作,窗口毫秒级。
         """
         # keys_meta.json 先刷进暂存目录(#1002),再改名提交:一旦 .ptr
         # 切到新纪元,读侧一定能读到完整记录件。写失败只 WARNING 照常
