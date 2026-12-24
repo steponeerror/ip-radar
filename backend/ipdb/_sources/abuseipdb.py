@@ -123,13 +123,18 @@ class AbuseIPDBSource(IpListSource):
             # 算」改成取不出词 = 拒:data 不是 list / 行不是 dict / 行里
             # 取不出 ipAddress,把该项 repr 截断 48 字符当坏词交给
             # _reject_non_ip_tokens(「N of M lines are not IP/CIDR」
-            # 文案体系不变);一个词都取不出 → RuntimeError。成功路径
-            # 落盘字节不变(scratch 原字节 os.replace)。
+            # 文案体系不变)。坏词传原始 str、由 _reject_non_ip_tokens
+            # 自己 repr 一次,不在这里 repr(避免消息里双重引号,
+            # review-1953 P3-5)。零词不需要单独分支:走到取词段时 data
+            # 必是非空 list(空/缺已被上面的第三道形状闸抛),每个循环
+            # 分支必 append 一条,ips 恒非空——原「no ipAddress entries」
+            # RuntimeError 不可达,review-1953 P3-5 后删除。成功路径落盘
+            # 字节不变(scratch 原字节 os.replace)。
             from ._base import _reject_non_ip_tokens
             data = payload.get("data")
             ips = []
             if not isinstance(data, list):
-                ips.append(repr(data)[:48])
+                ips.append(str(data)[:48])
             else:
                 for item in data:
                     ip = (item.get("ipAddress").strip()
@@ -139,13 +144,8 @@ class AbuseIPDBSource(IpListSource):
                     if ip:
                         ips.append(ip)
                     else:
-                        # 取不出词 = 拒(#1950):repr 截 48 当坏词
-                        ips.append(repr(item)[:48])
-            if not ips:
-                raise RuntimeError(
-                    f"{self.name}: response has no ipAddress entries; "
-                    "likely a rate-limit or error page, existing data "
-                    "file kept")
+                        # 取不出词 = 拒(#1950):原始 str 交给守卫 repr
+                        ips.append(str(item)[:48])
             _reject_non_ip_tokens(self.name, ips)
             # commit = rename:scratch 本就是完整校验过的字节,不再重写一遍
             os.replace(scratch, self._path)
