@@ -302,6 +302,20 @@ def test_sampling_compare_source_rows(tmp_path):
     assert row4["status"] == "SKIP(已接线但产出为空,解析器面为空)"
     assert row4["missing"] is None
 
+    # 键源(#1921 实跑口径:harvest 产出键非网段)→ 键源原因。
+    class _KeyShim(HarvestBase):
+        name = "keyish"
+        filename = "keyish.txt"
+        key_types = ("domain",)
+        has_keys = True
+
+        def harvest(self):
+            yield from ()      # 键源:harvest 产空(真源同款,malwarebazaar)
+
+    (tmp_path / "keyish.txt").write_text("evil.example\n")
+    row7 = sc.compare_source(_KeyShim(tmp_path))
+    assert row7["status"] == "SKIP(键源(harvest 产出键非 IP 网段),解析器面为空)"
+
     # 未接线 SourceBase 缺省空生成器 → 「未接线 member_networks」。
     from ipdb._sources._base import SourceBase
 

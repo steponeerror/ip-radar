@@ -121,7 +121,13 @@ def compare_source(source) -> dict:
                          "未覆写,ASN join 源)")
         return row
     if not pface:
-        if (row["family"] == "rebuild" and type(source).member_networks
+        # 键源(#1859 票 A:malwarebazaar / phishing_database /
+        # netapi_domains 等)harvest/member_networks 产出键(域名/哈希)
+        # 非 IP 网段,解析器面结构性为空 —— 先于车道归因判。
+        if getattr(source, "key_types", None) or getattr(
+                source, "has_keys", False):
+            reason = "键源(harvest 产出键非 IP 网段)"
+        elif (row["family"] == "rebuild" and type(source).member_networks
                 is SourceBase.member_networks):
             reason = "自写 rebuild 未接线 member_networks"
         elif row["family"] == "harvest":
