@@ -31,6 +31,10 @@ CASES = [
     ("HTTPError", "download", "HTTP Error 503: Service Unavailable", "http_status", "http_5xx"),
     ("HTTPError", "download", "HTTP Error 429: Too Many Requests", "http_status", "http_4xx"),
     (None, "download", "Empty response from https://x/feed", "parse", None),
+    # #1962 review-1963 P1:拼接型两源 v4 路纯注释文案,钉住「no
+    # entries parsed」这个词不丢(丢了就归 other)。
+    (None, "download", "spamhaus_drop: v4 response: no entries parsed; "
+     "likely an error page, existing data file kept", "parse", None),
     (None, "rebuild", "zero records parsed but previous count was 1200", "parse", None),
     ("OSError", "download", "[Errno 28] No space left on device", "disk", None),
     ("MapFullError", "rebuild", "MDB_MAPFULL: Environment mapsize reached", "disk", None),

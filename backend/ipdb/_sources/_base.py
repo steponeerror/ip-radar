@@ -160,6 +160,26 @@ def _ip_list_tokens(text: str):
         if t:
             yield line
 
+
+def _guard_tokens(name: str, text: str):
+    """下载期守卫的单遍惰性通道(#1956,#1962 = review-1958 P3-1 上提):
+    对 _ip_list_tokens 产出的每个数据词先计数再原样 yield,消费者
+    (_reject_non_ip_tokens)一遍扫完、不收成 list(firehol_proxies 约
+    280 万行,review-1944 P2-3);扫完零数据词(整份只有注释行)=
+    这一份抓取失败,抛「no entries parsed」,与基类 download 的零条目
+    判(#1951 回修)同一把尺 _pure_comment_line。firehol / blocklist_de
+    / echelon 三处自写 download 原先各持一份逐字相同的闭包(含十几行
+    注释),上提为模块级助手;name 进错误文案供任务面留痕。无开关。"""
+    seen_data = 0
+    for t in _ip_list_tokens(text):
+        if not _pure_comment_line(t):
+            seen_data += 1
+        yield t
+    if not seen_data:
+        raise RuntimeError(
+            f"{name}: no entries parsed; likely an error page, "
+            "existing data file kept")
+
 # (#1866 淘汰:第二阶段收尾统一成按键序重写 _seal_sorted_rewrite 后,
 # 旧名单(#704 时代限制字典化源用 batched 的常量,已删)及其三条理由的前提消失——
 # 字典化源翻 batched 的膨胀(pidx 空页留文件)由重写收尾回收,
