@@ -161,6 +161,7 @@
   "dbStatus.scalar": "标量",
   "dbStatus.stale": "过期",
   "dbStatus.staleSources": "{n} 个源过期({names})",
+  "dbStatus.rebuildPending": "{n} 个源等待重建",
   "dbStatus.staleSourcesMore": "{n} 个源过期({names} 等)",
   "dbStatus.staleTitleMore": "等共 {n} 个",
   "dbStatus.statusUnavailable": "状态不可用",

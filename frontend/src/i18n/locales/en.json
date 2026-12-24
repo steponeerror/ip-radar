@@ -161,6 +161,7 @@
   "dbStatus.scalar": "scalar",
   "dbStatus.stale": "stale",
   "dbStatus.staleSources": "{n} stale sources ({names})",
+  "dbStatus.rebuildPending": "{n} source(s) queued for rebuild",
   "dbStatus.staleSourcesMore": "{n} stale sources ({names} etc.)",
   "dbStatus.staleTitleMore": "etc., {n} in total",
   "dbStatus.statusUnavailable": "Status unavailable",
