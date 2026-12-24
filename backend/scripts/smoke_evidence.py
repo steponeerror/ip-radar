@@ -11,7 +11,12 @@ key because key-store format 2 treats the three families uniformly, but the
 three sources' stores are rebuilt separately — one empty store must be
 visible.
 
-Read-only: never rebuilds, never downloads, never writes the data dir.
+HTTP mode is read-only. The in-process mode DOES touch the data dir:
+Source.load() runs cleanup_stale first (_sources/_lmdb.py), which deletes
+`<base>.<epoch>.new.<pid>` staging dirs and non-active epoch dirs — it can
+remove another process's in-flight rebuild staging. Only run in-process
+mode when sources_needing_rebuild() is empty and no rebuild is running
+(review-1959 P1-1).
 
 Two modes:
 - in-process (default): --data-dir DIR (default $IP_RADAR_DATA_DIR) —
@@ -33,7 +38,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # 进程内模式按名字点名的四个 IP 族源(#1866 e 任务书 §3.1):少一个源
 # (没启用)按「该源不计」处理,四个里至少 3 个有证据才算过。
-IP_SOURCE_NAMES = ("ipinfo_lite", "iptoasn", "dbip_city", "geolite_city")
+# iptoasn 已从注册表移除,替身是 sapics_origin_asn(该文件类注释写明)。
+IP_SOURCE_NAMES = ("ipinfo_lite", "sapics_origin_asn", "dbip_city",
+                   "geolite_city")
 
 # 三类键各取一个源:域名 / URL / 文件哈希(源名以 _registry 现名为准)。
 KEY_SOURCES = (
@@ -89,17 +96,24 @@ def _check_ip_in_process(registry, ip: str) -> tuple[bool, str]:
 
 def _pick_key_source(registry, key_type: str, preferred: str,
                      scan_keys) -> tuple[object | None, str | None]:
-    """首选源没有键库(扫不出键)时,换同类里键数最多的那个。"""
+    """首选源没有键库(扫不出键)时,换同类里键数最多的那个。
+
+    scan_keys 的入参是键库 base Path(源对象经 keys_base 属性换算;
+    review-1959 P0-1:scan_canonical_keys 要 Path,传源对象必抛
+    AttributeError)。"""
     by_name = {s.name: s for s in registry.enabled_sources()}
     src = by_name.get(preferred)
     if src is not None and getattr(src, "has_keys", False):
         try:
-            if scan_keys(src):
+            if scan_keys(src.keys_base):
                 return src, None
-        except Exception:
-            pass
-        print(f"  note: {preferred} 在数据目录里没有键库,"
-              f"换同类里键数最多的源")
+        except Exception as e:
+            print(f"  note: {preferred} 扫键库抛了异常 "
+                  f"{type(e).__name__}: {e} — 换同类里键数最多的源")
+            src = None
+        else:
+            print(f"  note: {preferred} 在数据目录里没有键库,"
+                  f"换同类里键数最多的源")
     best, best_n = None, -1
     for cand in registry.enabled_sources():
         if not getattr(cand, "has_keys", False):
@@ -107,7 +121,7 @@ def _pick_key_source(registry, key_type: str, preferred: str,
         if key_type not in tuple(getattr(cand, "key_types", ()) or ()):
             continue
         try:
-            n = len(scan_keys(cand))
+            n = len(scan_keys(cand.keys_base))
         except Exception:
             n = -1
         if n > best_n:
@@ -137,17 +151,25 @@ def _run_in_process(args, registry, scan_keys) -> tuple[list, int, int]:
             if src is None:
                 ok, detail = False, err
             else:
-                keys = sorted(scan_keys(src))
-                key = keys[0]
-                payload = registry.lookup_key(key)
-                n = _evidence_count(payload)
-                if n >= 1:
-                    ok = True
-                    detail = f"ok(键 {_fmt_key(key)},{n} 条证据)"
-                else:
+                # 挑一个过了 recognize 的键(review-1959 P3-3:字典序
+                # 最小键可能是路径串等 recognize 不认的写法,假 FAIL)。
+                from ipdb import _keys
+                key = next((k for k in sorted(scan_keys(src.keys_base))
+                            if _keys.recognize(k) is not None), None)
+                if key is None:
                     ok = False
-                    detail = (f"按键查询({key_type})键 "
-                              f"{_fmt_key(key)}:0 条证据")
+                    detail = (f"按键查询({key_type}):"
+                              "键库里没有 recognize 认得的键")
+                else:
+                    payload = registry.lookup_key(key)
+                    n = _evidence_count(payload)
+                    if n >= 1:
+                        ok = True
+                        detail = f"ok(键 {_fmt_key(key)},{n} 条证据)"
+                    else:
+                        ok = False
+                        detail = (f"按键查询({key_type})键 "
+                                  f"{_fmt_key(key)}:0 条证据")
         except Exception as e:
             ok = False
             detail = f"按键查询({key_type})异常 {type(e).__name__}: {e}"
@@ -179,8 +201,18 @@ def _http_get(url: str, headers: dict, timeout: float):
         raise
 
 
-def _warming(headers: dict) -> bool:
-    return headers.get("X-IPRadar-Reason", "") == "warming"
+def _warming(headers: dict, body: dict | None = None) -> bool:
+    # review-1959 P2-1:dict(resp.headers) 丢了 HTTPMessage 的大小写
+    # 不敏感,经 Caddy 头名可能规范化成 X-Ipradar-Reason;改走
+    # resp.headers.get(大小写不敏感),并加响应体 error.code 兜底。
+    if any(v == "warming"
+           for k, v in headers.items() if k.lower() == "x-ipradar-reason"):
+        return True
+    if isinstance(body, dict):
+        err = body.get("error") or body.get("detail")
+        if isinstance(err, dict) and err.get("code") == "warming":
+            return True
+    return False
 
 
 def _field_ok(field) -> bool:
@@ -196,7 +228,7 @@ def _check_ip_http(url: str, headers: dict, ip: str, timeout) \
                                        timeout)
     except Exception as e:
         return False, f"IP 请求异常 {type(e).__name__}: {e}"
-    if status == 503 and _warming(hdrs):
+    if status == 503 and _warming(hdrs, body):
         return False, "查询门未开(warming)"
     if status != 200:
         return False, f"HTTP {status}(预期 200)"
@@ -209,14 +241,16 @@ def _check_ip_http(url: str, headers: dict, ip: str, timeout) \
 
 def _check_key_http(url: str, headers: dict, key: str, key_type: str,
                     timeout) -> tuple[bool, str]:
+    # GET /api/lookup 新旧代码都只读 q(review-1959 P0-2;旧代码另有
+    # type 参数但缺省即 domain,key_type 只留在输出文案里)。
     from urllib.parse import urlencode
-    qs = urlencode({"key": key, "key_type": key_type})
+    qs = urlencode({"q": key})
     try:
         status, hdrs, body = _http_get(f"{url}/api/lookup?{qs}", headers,
                                        timeout)
     except Exception as e:
         return False, f"按键请求异常 {type(e).__name__}: {e}"
-    if status == 503 and _warming(hdrs):
+    if status == 503 and _warming(hdrs, body):
         return False, "查询门未开(warming)"
     if status != 200:
         return False, f"HTTP {status}(预期 200)"
