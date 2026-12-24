@@ -2,7 +2,9 @@
 
 给 23 个覆写 ``validate_content`` 的源各构造一组样本,期望表冻结到
 ``content_guard_expected.json``,由 ``test_default_download_guarantee.py``
-复算比对。样本名后缀 ``#old_mirror`` / ``#old_1000b`` = 复算时把对应字节
+复算比对。样本**按名现用现造**(#1941:旧 ``build_samples`` 一次造齐
+20 文件 × 8 份拷贝 ≈ 3.3GB/worker,本机 OOM 两次)——``sample_names``
+只算名字、``make_sample`` / ``iter_samples`` 只造取用的那一格。样本名后缀 ``#old_mirror`` / ``#old_1000b`` = 复算时把对应字节
 摆成盘上旧文件(缩水守卫的 ``self._path``);无后缀 = 不摆旧文件。
 
 样本分两类(#1920 回修代裁②,2026-12-24):
@@ -52,6 +54,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -142,30 +145,80 @@ def _source_class(module_name: str):
                 and obj.__name__.endswith("Source"))
 
 
+# #1941:样本表从「一次造齐全部源的全部变体」改成「按名现用现造」。
+# 旧 build_samples() 整读 20 个镜像文件(387MB,最大 231MB)并给每个
+# 文件复制 8 种整份大小的变体,一次约 3.3GB 字节拷贝,xdist 多 worker
+# 相乘即工单量到的 6.7GB 峰值(本机两次 OOM)。现在同一时刻内存里最多
+# 一个文件原件加一个变体,样本内容和名字逐字节不变。
+
+
+@functools.lru_cache(maxsize=1)
 def _mirror_bytes(filename: str) -> bytes | None:
+    """整读一个镜像文件;maxsize=1:换下一个文件时前一个自然释放,
+    同一文件在一次源的迭代里只读一次。"""
     path = MIRROR_DIR / filename
     return path.read_bytes() if path.exists() else None
 
 
-def _mirror_samples(raw: bytes) -> dict[str, bytes]:
-    """镜像派生样本(任务书 §3.7 表;变换只动字节,不解释内容)。"""
-    out = {
-        "mirror": raw,
-        "mirror_half": raw[:len(raw) // 2],
-        "mirror_head64k": raw[:65536],
-        "mirror_blank_prefix": b"\n\n\n" + raw,
-        "mirror_html_prefix": (b"<!DOCTYPE html><html><body>oops"
-                               b"</body></html>\n" + raw),
-        "mirror_crlf": raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"),
-        "mirror_lf": raw.replace(b"\r\n", b"\n"),
-        "mirror_bare_cr": raw.replace(b"\n", b"\r"),
-        "mirror_fs_sep": raw.replace(b"\n", b"\x1c", 50),
-        "mirror_bom": b"\xef\xbb\xbf" + raw,
-        "mirror_nonascii_top": "ééé unicode line\n".encode("utf-8") + raw,
-        "mirror_no_trailing_nl": raw.rstrip(b"\r\n"),
-        "mirror_extra_nl": raw + b"\n\n",
-    }
+def _mirror_crlf(raw: bytes) -> bytes:
+    # 链式 replace 会同时摆三份(lf 中间件 + 结果),231MB 文件上多占
+    # 一份;拆两步、中间变量用完即 del(#1941)。
+    lf = raw.replace(b"\r\n", b"\n")
+    out = lf.replace(b"\n", b"\r\n")
+    del lf
     return out
+
+
+# 每个镜像变体一个小函数:make_sample 按名字只造取用的那一个,
+# 不为取一个变体把 13 个都造出来(#1941)。变换只动字节,不解释内容。
+def _mirror_variant(name: str, raw: bytes) -> bytes:
+    if name == "mirror":
+        return raw
+    if name == "mirror_half":
+        return raw[:len(raw) // 2]
+    if name == "mirror_head64k":
+        return raw[:65536]
+    if name == "mirror_blank_prefix":
+        return b"\n\n\n" + raw
+    if name == "mirror_html_prefix":
+        return (b"<!DOCTYPE html><html><body>oops"
+                b"</body></html>\n" + raw)
+    if name == "mirror_crlf":
+        return _mirror_crlf(raw)
+    if name == "mirror_lf":
+        return raw.replace(b"\r\n", b"\n")
+    if name == "mirror_bare_cr":
+        return raw.replace(b"\n", b"\r")
+    if name == "mirror_fs_sep":
+        return raw.replace(b"\n", b"\x1c", 50)
+    if name == "mirror_bom":
+        return b"\xef\xbb\xbf" + raw
+    if name == "mirror_nonascii_top":
+        return "ééé unicode line\n".encode("utf-8") + raw
+    if name == "mirror_no_trailing_nl":
+        return raw.rstrip(b"\r\n")
+    if name == "mirror_extra_nl":
+        return raw + b"\n\n"
+    raise KeyError(name)
+
+
+# 与旧 _mirror_samples 的 dict 顺序逐名一致(sample_names 的顺序、
+# 期望表的键序都由它决定,不许漂)。
+_MIRROR_VARIANT_NAMES = (
+    "mirror",
+    "mirror_half",
+    "mirror_head64k",
+    "mirror_blank_prefix",
+    "mirror_html_prefix",
+    "mirror_crlf",
+    "mirror_lf",
+    "mirror_bare_cr",
+    "mirror_fs_sep",
+    "mirror_bom",
+    "mirror_nonascii_top",
+    "mirror_no_trailing_nl",
+    "mirror_extra_nl",
+)
 
 
 def _constructed_samples() -> dict[str, bytes]:
@@ -178,33 +231,69 @@ def _constructed_samples() -> dict[str, bytes]:
     }
 
 
-def build_samples() -> dict[str, dict[str, tuple[bytes, bytes | None]]]:
-    """{源名: {样本名: (新正文字节, 旧文件字节或 None)}}。
-    镜像缺件时镜像派生样本不出现(测试侧自然跳过)。"""
-    result: dict[str, dict[str, tuple[bytes, bytes | None]]] = {}
-    for src_name, (_mod, filename, has_shrink) in SOURCE_SPECS.items():
-        samples: dict[str, tuple[bytes, bytes | None]] = {}
-        raw = _mirror_bytes(filename) if filename else None
-        bodies = dict(_constructed_samples())
-        if raw is not None:
-            bodies.update(_mirror_samples(raw))
-        for name, body in bodies.items():
-            if has_shrink:
-                samples[f"{name}#old_absent"] = (body, None)
-                if raw is not None:
-                    samples[f"{name}#old_mirror"] = (body, raw)
-            else:
-                samples[name] = (body, None)
-        if src_name == "phishdestroy":
-            # 专钉 D2(字符数 → 字节数):旧文件 1000 字节,新正文
-            # 195 字符 / 205 字节。旧按字符数 975 < 1000 拒,新按字节数
-            # 1025 ≥ 1000 不拒(任务书 §3.7;裁决 R1 路 A 接受)。
-            body = ("http://example.com/a\n"
-                    + "x" * 164 + "é" * 10).encode("utf-8")
-            assert len(body.decode("utf-8")) == 195 and len(body) == 205
-            samples["shrink_band_nonascii#old_1000b"] = (body, b"a" * 1000)
-        result[src_name] = samples
-    return result
+def sample_names(src_name: str) -> list[str]:
+    """这个源全部样本名,顺序与期望表键序一致;只查镜像文件是否存在,
+    不读文件内容(#1941:格的存在性由缺件决定,字节只在 make_sample
+    里现用现读)。镜像缺件时镜像派生样本不出现(测试侧自然跳过)。"""
+    _mod, filename, has_shrink = SOURCE_SPECS[src_name]
+    has_mirror = bool(filename) and (MIRROR_DIR / filename).exists()
+    names = list(_constructed_samples())
+    if has_mirror:
+        names += list(_MIRROR_VARIANT_NAMES)
+    out: list[str] = []
+    for name in names:
+        if has_shrink:
+            out.append(f"{name}#old_absent")
+            if has_mirror:
+                out.append(f"{name}#old_mirror")
+        else:
+            out.append(name)
+    if src_name == "phishdestroy":
+        out.append("shrink_band_nonascii#old_1000b")
+    return out
+
+
+def _phishdestroy_band() -> tuple[bytes, bytes]:
+    # 专钉 D2(字符数 → 字节数):旧文件 1000 字节,新正文
+    # 195 字符 / 205 字节。旧按字符数 975 < 1000 拒,新按字节数
+    # 1025 ≥ 1000 不拒(任务书 §3.7;裁决 R1 路 A 接受)。
+    body = ("http://example.com/a\n"
+            + "x" * 164 + "é" * 10).encode("utf-8")
+    assert len(body.decode("utf-8")) == 195 and len(body) == 205
+    return body, b"a" * 1000
+
+
+def make_sample(src_name: str, s_name: str) -> tuple[bytes, bytes | None]:
+    """只造这一格:(新正文字节, 旧文件字节或 None)。
+    ``#old_mirror`` 格的旧文件 = 镜像原件(_mirror_bytes 带
+    lru_cache(maxsize=1),与今天一样是同一个 bytes 对象)。"""
+    if s_name == "shrink_band_nonascii#old_1000b":
+        return _phishdestroy_band()
+    _mod, filename, _has_shrink = SOURCE_SPECS[src_name]
+    base, _, suffix = s_name.partition("#")
+    constructed = _constructed_samples()
+    raw = _mirror_bytes(filename) if filename else None
+    if base in constructed:
+        body: bytes = constructed[base]
+    elif raw is not None:
+        body = _mirror_variant(base, raw)
+    else:
+        raise KeyError(f"unknown sample {src_name}::{s_name}")
+    if suffix == "old_absent":
+        return body, None
+    if suffix == "old_mirror":
+        if raw is None:
+            raise KeyError(f"mirror file absent: {filename}")
+        return body, raw
+    return body, None
+
+
+def iter_samples(src_name: str) -> Iterator[tuple[str, bytes, bytes | None]]:
+    """逐格产出 (样本名, 新正文字节, 旧文件字节或 None)。同一时刻
+    内存里最多一个文件原件加一个变体(#1941)。"""
+    for s_name in sample_names(src_name):
+        body, old = make_sample(src_name, s_name)
+        yield s_name, body, old
 
 
 def validate_once(cls, body: bytes, old: bytes | None,
@@ -265,9 +354,8 @@ def freeze() -> None:
         old_cells = sum(len(v) for k, v in old.items() if k != "_note")
 
     # 格数检查提到 validate_once 复算之前(review-r3 P2-4):格数只由
-    # build_samples 的样本数决定,不等时不必白跑几分钟复算才报错。
-    samples_by_src = build_samples()
-    n = sum(len(v) for v in samples_by_src.values())
+    # sample_names 的样本数决定,不等时不必白跑几分钟复算才报错。
+    n = sum(len(sample_names(s)) for s in SOURCE_SPECS)
     if old_cells is not None and old_cells != n:
         print(f"freeze aborted — cell count changed: frozen table had "
               f"{old_cells} cells, re-freeze produced {n}; investigate the "
@@ -280,10 +368,11 @@ def freeze() -> None:
                          text=True).stdout.strip()
     table: dict[str, object] = {}
     masked: list[str] = []
-    for src_name, samples in samples_by_src.items():
+    for src_name in SOURCE_SPECS:
         cls = _source_class(SOURCE_SPECS[src_name][0])
         out: dict[str, str | None] = {}
-        for s_name, (body, old) in samples.items():
+        for s_name in sample_names(src_name):
+            body, old = make_sample(src_name, s_name)
             with tempfile.TemporaryDirectory() as td:
                 verdict = validate_once(cls, body, old, Path(td))
             if s_name.startswith("mirror") and verdict is not None:
