@@ -16,6 +16,12 @@
 # 末尾顺序调用 pull_server_bundle.sh(密钥/蜜罐/真值落开发机,#752 C;
 # --no-bundle 跳过)。
 #
+# 成功回锁(#1929):rsync -a 按源恢复权限,每次成功同步都会把目标树的
+# 只读保护溶解(facts-mirror-readonly §3 实测:对整树 chmod -R a-w 的
+# 目标照样 rc=0)。所以非干跑且三面 rc 全 0 时,末尾 chmod -R a-w 目标
+# 目录回锁;任一面红或干跑则不回锁(保持可写留排查窗),只打一行日志;
+# 回锁失败只告警,不改退出码(同步本身已成功)。
+#
 # 用法: scripts/mirror_sync.sh [--host H] [--target DIR] [--dry-run] [--no-bundle]
 #   --host      生产机(缺省 root@203.88.116.84,gate_mirror.PROD_HOST_DEFAULT 同值)
 #   --target    本地镜像目录(缺省 <repo>/.eval-prod-data,已 gitignore)
@@ -150,4 +156,17 @@ AGG=$RC_MAIN
 [ "$AGG" = 0 ] && AGG=$RC_TV2
 [ "$AGG" = 0 ] && AGG=$RC_HP
 [ "$AGG" != 0 ] && echo "!! mirror_sync 面红态: main=$RC_MAIN truth-v2=$RC_TV2 honyport=$RC_HP(state=$HP_STATE)" >&2
+
+# 成功回锁(#1929,头注释有 why):只锁成功与非干跑;失败告警不改退出码。
+if [ "$DRY_RUN" = 1 ]; then
+  echo "dry-run: 不回锁(实跑三面全绿后才会 chmod -R a-w 目标目录)"
+elif [ "$AGG" = 0 ]; then
+  if chmod -R a-w "$TARGET" 2>/dev/null; then
+    echo "mirror relocked: $TARGET"
+  else
+    echo "!! mirror relock 失败(同步已成功,退出码不受影响): $TARGET 保持可写,排查后手工 chmod -R a-w" >&2
+  fi
+else
+  echo "mirror NOT relocked (rc_main=$RC_MAIN rc_truth=$RC_TV2 rc_honyport=$RC_HP): 目标保持可写,排查后手工 chmod -R a-w" >&2
+fi
 exit "$AGG"
