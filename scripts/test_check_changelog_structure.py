@@ -380,3 +380,16 @@ def test_pr_number_twice_different_tail_green() -> None:
 def test_master_changelog_green() -> None:
     master_doc = _SCRIPT.parent.parent / "doc" / "CHANGELOG.md"
     assert ccs.check_text(master_doc.read_text(encoding="utf-8")) == []
+
+
+def test_max_repeat_flag_readonly(tmp_path, capsys) -> None:
+    # 2026-12-24 评审 P2-2:--max-repeat 是只读诊断开关,恒退 0,报最长
+    # 重复子串;对含粘住重复的夹具也要能读出实际长度。
+    bad = _PASTED_DUP_FIXTURE.read_text(encoding="utf-8")
+    path = tmp_path / "cl.md"
+    path.write_text(bad, encoding="utf-8")
+    rc = ccs.main(["ccs", "--max-repeat", str(path)])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "前三名" in out
+    assert "字 (行" in out

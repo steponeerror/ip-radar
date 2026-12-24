@@ -38,6 +38,12 @@ R4 Unreleased 内条目标题查重(#1272,2026-12-17):同一段里同一个
    中英两条标题不同,各一次是正常形态;同标题重复出现(如 #1197 那次
    解冲突把整条贴了两遍,一对带纪元指纹句、一对不带)是重复粘贴。
 
+R6 同一行内粘住的重复正文(#1934,2026-12-24):两条形态——
+   ① 行内出现两段完全相同的长子串(≥ _DUP_SPAN 字,阈值与余量依据见
+      _DUP_SPAN 处注释);② 同一工单编号一行出现两次且其后 _PR_TAIL 字
+      逐字相同。R4 只拿每行第一个加粗标题当键,看不见行内后半段粘住的
+      残句(起因 = review-1923.md P1-1 引的解冲突现场行)。
+
 工单提到的「同一条件目中英两条要相邻」第一版不做(工单允许),此处写明。
 
 跑法(仓根或传任意路径;不传参数时按脚本位置找 doc/CHANGELOG.md,
@@ -45,6 +51,9 @@ R4 Unreleased 内条目标题查重(#1272,2026-12-17):同一段里同一个
     python3 scripts/check_changelog_structure.py doc/CHANGELOG.md
     git show <sha>:doc/CHANGELOG.md > /tmp/cl.md && \
         python3 scripts/check_changelog_structure.py /tmp/cl.md
+只读诊断模式(2026-12-24 评审 P2-2:阈值声明可证伪的口径,不出问题表、
+恒退 0;退出前打印全文最长重复子串前三名,行号 1 起):
+    python3 scripts/check_changelog_structure.py --max-repeat [路径]
 """
 from __future__ import annotations
 
@@ -85,8 +94,10 @@ _SECTION_KEY = re.compile(r"[\[\]]")
 # R6 同一行内粘住的重复正文(#1934):合并 / 冲突处理可能把一行前半段粘住
 # 重复一遍再接后半段,R4 只拿每行第一个加粗标题当键,看不见它。两条形态:
 # ① 行内出现两段完全相同的长子串,判红线 = 行内最长重复子串 ≥ _DUP_SPAN。
-#    2026-12-24 实测 master 全文最长行内重复 75 字(合法的重复路径 / 短语),
-#    阈值 100 留 25 字余量;#1934 样本残句的重复段数百字,分隔清晰。
+#    合法行内重复的实测口径 = --max-repeat 开关;2026-12-24 对 446 个 touch
+#    过 doc/CHANGELOG.md 的历史提交逐版量(全文最长 75 字,行内重复判定 0
+#    命中;裁定 M ≤ 85 → 保持 100),读数见工作日志
+#    docs/reports/2026-12-20-batch-1200/work-log-changelog-gate.md。
 # ② 同一工单编号一行出现两次且其后紧跟 _PR_TAIL 字逐字相同(尾随不同即
 #    不红,合法的多次引用不误伤;子串长度阈值盖不住这种短重复)。
 _DUP_SPAN = 100
@@ -105,6 +116,29 @@ def _repeated_fragment(line: str) -> str | None:
             return frag
         seen.add(frag)
     return None
+
+
+def _longest_repeated_length(line: str) -> int:
+    """行内最长重复子串长度(二分窗长 + 滑窗集合,与 _repeated_fragment 同判据)。"""
+    n = len(line)
+
+    def has(L: int) -> bool:
+        seen: set[str] = set()
+        for j in range(len(line) - L + 1):
+            frag = line[j : j + L]
+            if frag in seen:
+                return True
+            seen.add(frag)
+        return False
+
+    lo, hi = 0, n // 2
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if has(mid):
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
 
 
 def _pr_num_pasted(line: str) -> str | None:
@@ -232,6 +266,29 @@ def check_text(text: str) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
+    # 只读诊断模式(2026-12-24 评审 P2-2):每行量最长重复子串,报全文前三名,
+    # 恒退 0——给 _DUP_SPAN 阈值一个可重跑的实测口径,不出问题表。
+    if "--max-repeat" in argv[1:]:
+        paths = [Path(p) for p in argv[2:] if p != "--max-repeat"] or [
+            Path(__file__).resolve().parent.parent / "doc/CHANGELOG.md"
+        ]
+        for path in paths:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError as exc:
+                print(f"{path}: 读不了({exc})", file=sys.stderr)
+                return 2
+            top: list[tuple[int, int, str]] = []  # (长度, 行号, 片段开头)
+            for lineno, line in enumerate(text.splitlines(), 1):
+                best = _longest_repeated_length(line)
+                if best > 0:
+                    top.append((best, lineno, line))
+            top.sort(key=lambda t: t[0], reverse=True)
+            print(f"{path}: 最长行内重复子串前三名(阈值 _DUP_SPAN={_DUP_SPAN})")
+            for length, lineno, line in top[:3]:
+                print(f"  {length} 字 (行 {lineno}): {line[:60]}")
+        return 0
+
     # 缺省按脚本位置定位仓根的 doc/CHANGELOG.md(2026-12-17 评审 P0:CI backend
     # job 的 cwd 是 backend/,相对 cwd 的路径会「读不了」退出 2;与
     # check_source_counts.py:66 同写法)。
