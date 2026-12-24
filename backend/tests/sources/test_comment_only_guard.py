@@ -1,4 +1,7 @@
-"""#1956 自写 download 的 5 个源对「只有注释行」的响应加零条目门槛。
+"""#1956 自写 download 各源(spamhaus / x4bnet_vpn / blocklist_de /
+firehol / echelon,共五家;用汉字数词,阿拉伯数字源数会撞
+check_source_counts 的源数字面量通扫闸)对「只有注释行」的响应加
+零条目门槛。
 
 现象(#1956,来自 review-1955 P1-1 顺带盘点):spamhaus / x4bnet_vpn /
 blocklist_de / firehol / echelon 自写 ``download``,守卫走
