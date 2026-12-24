@@ -345,12 +345,26 @@ def test_t4_abuseipdb_missing_file_raises_os_error(tmp_path: Path):
 def test_asn_join_named_empty_roster_closed_set():
     """名册级(#1974):「member_networks 与 harvest 双双沿用基类」的
     Source 直系类(原始件在场时 member_networks → 未覆写 harvest 抛
-    NotImplementedError,即 #1674 facts-1674-face-diff §4 的翻缺省
-    崩溃形状)闭集恰为三个 ASN join 源——caida_asorg /
+    NotImplementedError,即 #1974 补修所钉的崩溃形状:缺省自 #1674 T6
+    最后一步(2026-12-21 已合入)起已是解析器面,两个消费方对这三源
+    今天就会崩)闭集恰为三个 ASN join 源——caida_asorg /
     insightflare_asn_blocklist / vps_providers(无 IP 成员面,审计表
-    判「具名空面」,消费方收 NotImplementedError / AttributeError),
-    出现第四个漏网就红。"""
+    判「具名空面」,消费方把 NotImplementedError 收进具名空面,异常
+    消息经日志 / errors 列表留痕,可分辨「未覆写的 harvest」与别的
+    NotImplementedError),出现第四个漏网就红。
+
+    依赖(#1974 review P3-2):名册完整性靠先把 ipdb._sources 全部
+    模块导入再 __subclasses__() 递归——与
+    test_handwritten_ip_list_guard 的名册判定同款 pkgutil 循环显式
+    做,不靠「先跑的测试恰好导入过谁」的副作用。"""
+    import importlib
+    import pkgutil
+
+    import ipdb._sources as _pkg
     from ipdb._source_base import Source
+
+    for _m in pkgutil.iter_modules(_pkg.__path__):
+        importlib.import_module(f"{_pkg.__name__}.{_m.name}")
 
     def _walk(cls, seen):
         for sub in cls.__subclasses__():

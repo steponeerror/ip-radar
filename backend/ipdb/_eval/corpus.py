@@ -328,6 +328,15 @@ def _ips_from_tokens(tokens, stats,
 # 从月报看出来。
 PARSER_FACE_ENV = "IP_RADAR_EVAL_PARSER_FACE"
 
+# 解析器面消费方(corpus.sample_source_ips / keysets._source_ips /
+# face_compare.compare_source / sampling_compare)对「member_networks
+# 读不出」的统一捕获集(#1974 review P2-3:一处定义,四处引用同一
+# 对象,不再各抄一份字面量漂移)。裸桩(无 member_networks 方法)
+# 由各消费方先 callable(getattr(...)) 前置拦截,不靠 except 接
+# AttributeError —— 真 member_networks 内部的 AttributeError 是 bug,
+# 透传(review-1758 P2-3)。
+FACE_UNAVAILABLE_EXC = (OSError, NotImplementedError)
+
 
 def parser_face_enabled(explicit: bool | None = None) -> bool:
     """解析器面是否开启(#1674 T6 翻缺省):显式参数 > 环境变量
@@ -420,27 +429,40 @@ def sample_source_ips(source, n: int, rng: random.Random | None = None,
     时整段正则/CSV 列面逻辑旁路,改走解析器面 member_probe_ips:
     member_networks() 每网段一个探测地址 → 去重 → 洗牌 → 取 n。噪声闸
     在 member_networks 内部已过(design §8 问题 2 推荐:噪声闸之后才算
-    成员,已获所有者认),此处不再闸。#1974:NotImplementedError /
-    AttributeError 与 OSError 同收具名空面(ASN join 三源无 IP 成员
-    面,见 except 分支注)。"""
+    成员,已获所有者认),此处不再闸。#1974:NotImplementedError 与
+    OSError 同收具名空面(ASN join 三源无 IP 成员面,见 except 分支
+    注);裸桩无 member_networks 方法由前置 callable 判拦下。"""
     if run_seed is not None:
         rng = random.Random(run_seed)   # run 级 seed 优先于外部 rng(S36 反定向策展)
     rng = rng or random.Random()
     if parser_face_enabled(parser_face):
+        # 裸桩前置拦截(review-1758 P2-3 同律,#1974 review P2-1):
+        # 无 member_networks 方法在这里计 face_error 返空,真
+        # member_networks 内部的 AttributeError 是 bug,透传不吞。
+        if not callable(getattr(source, "member_networks", None)):
+            logger.warning(
+                "parser face unavailable for %s (no member_networks() "
+                "(bare stub)) — named empty face (#1974)",
+                getattr(source, "name", "?"))
+            if stats is not None:
+                stats["face_error"] = stats.get("face_error", 0) + 1
+            return []
         try:
             ips = member_probe_ips(source)
-        except (OSError, NotImplementedError, AttributeError) as e:
+        except FACE_UNAVAILABLE_EXC as e:
             # 新面缺原始件 / 目录源(review-1715 P2-b):与旧面缺件同
             # 口径 fail-closed —— 返回空,调用方(satinel/哨兵月轮)按
             # 现行 NO-MEMBERS 具名路径处理,不让 --sentinel 直接崩;
             # stats 计 face_error 留痕,不静默。
-            # #1974:#1674 T6 翻缺省挡路项 —— NotImplementedError /
-            # AttributeError 与 face-compare 探针的捕获集对齐:ASN join
-            # 三源(caida_asorg / insightflare_asn_blocklist /
-            # vps_providers,#1672 审计「未对齐」,判「具名空面」)无 IP
-            # 成员面,基类 member_networks → 未覆写 harvest 抛
-            # NotImplementedError;裸桩抛 AttributeError。翻缺省前只捕
-            # OSError,哨兵 / 键集腿会硬崩。打一行带源名日志,不静默。
+            # #1974 补修:缺省自 #1674 T6 最后一步(2026-12-21 已合入)
+            # 起已是解析器面,两个消费方对 ASN join 三源(caida_asorg /
+            # insightflare_asn_blocklist / vps_providers,#1672 审计
+            # 「未对齐」,判「具名空面」——无 IP 成员面,基类
+            # member_networks → 未覆写 harvest 抛 NotImplementedError,
+            # 异常消息经日志留痕可分辨「未覆写的 harvest」与别的
+            # NotImplementedError)今天就会崩;本条是补修。捕获集与
+            # face-compare 探针同一对象(FACE_UNAVAILABLE_EXC)。
+            # 打一行带源名日志,不静默。
             logger.warning(
                 "parser face unavailable for %s (%s: %s) — named empty "
                 "face (#1974)",
