@@ -1,11 +1,11 @@
-"""#1866 e:smoke_evidence.py 的单测(T1–T5,任务书 §3.6)。
+"""#1866 e:smoke_evidence.py 的单测(T1–T12,任务书 §3.6 + review-1959 回修)。
 
 脚本判的是「证据在不在」而不是状态码:回滚到旧镜像时旧代码读新格式
 不报错、只是每行当坏行跳过(ADR 0031「上线与回滚」第 1 点),只看
 200 会漏掉「带键查询全空」。T1–T3 进程内模式(注入假注册表,#557:
 测试不 patch 私名,改走关键字 seams),T4/T5 用线程内 ThreadingHTTPServer
-假服务走 HTTP 模式。加载办法照 test_bench_lookup.py 的 _load_bench_lookup
-(importlib + PYTHONHASHSEED=0 fixture)。
+假服务走 HTTP 模式。加载办法照 test_bench_lookup.py(importlib;
+PYTHONHASHSEED 对已起的解释器无效,review-1959-r2 N-10 后不再装)。
 
 review-1959 回修新增:真键库进程内正向用例(§3.2 原意,tmp_path +
 strkeys.stage_keys 建真库、真 scan_canonical_keys)、HTTP 正向用例
@@ -36,8 +36,7 @@ def _load_smoke_evidence():
 
 
 @pytest.fixture()
-def smoke(monkeypatch):
-    monkeypatch.setenv("PYTHONHASHSEED", "0")
+def smoke():
     return _load_smoke_evidence()
 
 
@@ -112,13 +111,9 @@ def _wire_keys(srcs):
 
 
 def _run_main(smoke, argv, **seams):
-    import sys
-    monkey = pytest.MonkeyPatch()
-    monkey.setattr(sys, "argv", ["smoke_evidence.py", *argv])
-    try:
-        return smoke.main(argv, **seams)
-    finally:
-        monkey.undo()
+    # main(argv) 是显式传参的,不动 sys.argv(review-1959-r2 N-10:
+    # 原来的改写没有效果也没有必要)。
+    return smoke.main(argv, **seams)
 
 
 def _capsys(capsys):
@@ -438,3 +433,53 @@ def test_http_key_401_names_status(smoke, capsys, fake_api):
     assert rc == 1
     assert "HTTP 401" in out
     assert "smoke: FAIL" in out
+
+
+# ── T11(review-1959-r2 N-1):混合型源要 url 给 url ──────────
+
+def test_in_process_mixed_source_picks_requested_key_type(smoke, capsys):
+    """urlhaus 是 ("domain", "url") 混合型:修前取键只过滤 recognize、
+    不看键型,url 行会查到字典序最小的域名键(三组真实冒烟都这样);
+    修后按请求的键型过滤,url 行必须拿到 URL 型键。键载荷只给 URL
+    键——若脚本拿到域名键,lookup 返回 0 条证据,用例必红。"""
+    good = {"ip": "1.2.3.4", "asn": 64512, "country": "US"}
+    mixed = _FakeKeySrc("urlhaus", ("domain", "url"),
+                        _rows("phish.example")
+                        + _rows("http://u.example/a"))
+    hash_src = _FakeKeySrc("malwarebazaar", ("hash",),
+                           _rows("sha256:" + "0" * 64))
+    srcs = _ip_srcs(good) + [mixed, hash_src]
+    payloads = {"phish.example": _key_payload(),
+                "http://u.example/a": _key_payload(),
+                "sha256:" + "0" * 64: _key_payload()}
+    reg = _FakeRegistry(srcs, payloads)
+    scan_keys, _ = _wire_keys([mixed, hash_src])
+    rc = _run_main(smoke, ["--data-dir", "/unused"],
+                   registry=reg, scan_keys=scan_keys)
+    out = _capsys(capsys)
+    assert rc == 0
+    assert "[ok] url: ok(键 http://u.example/a" in out
+    assert "[ok] domain" in out
+    assert "键库里没有" not in out
+    assert "smoke: PASS" in out
+
+
+# ── T12(review-1959-r2 N-8):3/4 边界过线但点名缺席族 ────────
+
+def test_in_process_ip_three_of_four_names_the_silent_family(smoke, capsys):
+    """四源一个返回空证据:仍过线(rc 0,3/4 ≥ 3),但 detail 要点名
+    是哪一族没证据(修前只写 3/4,看不出缺席者)。"""
+    good = {"ip": "1.2.3.4", "asn": 64512, "country": "US"}
+    srcs = [_FakeKeySrc("ipinfo_lite", (), query_result=dict(good)),
+            _FakeKeySrc("sapics_origin_asn", (), query_result=dict(good)),
+            _FakeKeySrc("dbip_city", (), query_result=dict(good)),
+            _FakeKeySrc("geolite_city", (), query_result={})] \
+        + _key_srcs()
+    reg = _FakeRegistry(srcs, _payloads(_key_srcs()))
+    scan_keys, _ = _wire_keys(_key_srcs())
+    rc = _run_main(smoke, ["--data-dir", "/unused"],
+                   registry=reg, scan_keys=scan_keys)
+    out = _capsys(capsys)
+    assert rc == 0
+    assert "3/4 源有证据(缺席: geolite_city)" in out
+    assert "smoke: PASS" in out

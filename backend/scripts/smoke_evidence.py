@@ -6,7 +6,12 @@ as a bad row (ADR 0031「上线与回滚」第 1 点), and reads new-format IP
 families only after per-source exception swallow — every query still answers
 HTTP 200. Only looking at the status code misses "key queries all empty",
 which is exactly the failure mode of forgetting to drop the .ptr files
-(rollback negative rehearsal, F6). The three key families each contribute one
+(rollback negative rehearsal, F6). Which side goes empty depends on the
+rollback target: rolling back to an image that already contains T1866-b
+leaves IP queries empty while keyed queries stay intact (E-1 measured on
+d096b7b6c), and the pre-b target (7798d8e9) is the other way round — so
+both sides are checked and any single [FAIL] means the rollback is
+incomplete. The three key families each contribute one
 key because key-store format 2 treats the three families uniformly, but the
 three sources' stores are rebuilt separately — one empty store must be
 visible.
@@ -70,7 +75,7 @@ def _fmt_key(key: str) -> str:
 def _check_ip_in_process(registry, ip: str) -> tuple[bool, str]:
     by_name = {s.name: s for s in registry.enabled_sources()}
     counted, hit = 0, 0
-    missing = []
+    missing, silent = [], []
     for name in IP_SOURCE_NAMES:
         src = by_name.get(name)
         if src is None:
@@ -85,13 +90,20 @@ def _check_ip_in_process(registry, ip: str) -> tuple[bool, str]:
             print(f"  note: {name} query raised: {type(e).__name__}: {e}")
         if raw:
             hit += 1
+        else:
+            silent.append(name)
     for name in missing:
         print(f"  note: {name} 未启用,该源不计")
     if counted == 0:
         return False, "IP 无源:点名四个源一个都没启用"
+    # 哪一族没证据要点名(review-1959-r2 N-8):3/4 过线时健康数据已
+    # 占掉一格余量,操作者得知道是哪一族空的。
+    absent = ",".join(missing + silent)
+    detail_absent = f"(缺席: {absent})" if absent else ""
     if hit >= 3:
-        return True, f"ok({hit}/{counted} 源有证据)"
-    return False, f"IP 无源:只有 {hit}/{counted} 个源返回证据"
+        return True, f"ok({hit}/{counted} 源有证据{detail_absent})"
+    return False, (f"IP 无源:只有 {hit}/{counted} 个源返回证据"
+                   f"{detail_absent}")
 
 
 def _pick_key_source(registry, key_type: str, preferred: str,
@@ -115,19 +127,29 @@ def _pick_key_source(registry, key_type: str, preferred: str,
             print(f"  note: {preferred} 在数据目录里没有键库,"
                   f"换同类里键数最多的源")
     best, best_n = None, -1
+    saw_typed = False
     for cand in registry.enabled_sources():
         if not getattr(cand, "has_keys", False):
             continue
         if key_type not in tuple(getattr(cand, "key_types", ()) or ()):
             continue
+        saw_typed = True
         try:
             n = len(scan_keys(cand.keys_base))
-        except Exception:
+        except Exception as e:
+            # 候选循环不再静默吞异常(review-1959-r2 N-6):打 note 留痕
+            # 后该源不计,别让「库读不出」伪装成「库里没键」。
+            print(f"  note: {cand.name} 扫键库抛了异常 "
+                  f"{type(e).__name__}: {e} — 该源不计")
             n = -1
         if n > best_n:
             best, best_n = cand, n
-    if best is None or best_n <= 0:
-        return None, f"按键查询({key_type}):0 条证据"
+    # 两种落空分开说(N-6):没有带该型的启用源 vs 有但键库扫不出键。
+    if not saw_typed or best is None:
+        return None, f"没有启用带 {key_type} 型键的源"
+    if best_n <= 0:
+        return None, (f"按键查询({key_type}):带该型键的源键库"
+                      "都扫不出键")
     return best, None
 
 
@@ -151,15 +173,22 @@ def _run_in_process(args, registry, scan_keys) -> tuple[list, int, int]:
             if src is None:
                 ok, detail = False, err
             else:
-                # 挑一个过了 recognize 的键(review-1959 P3-3:字典序
-                # 最小键可能是路径串等 recognize 不认的写法,假 FAIL)。
+                # 挑一个过了 recognize 且键型对得上的键(review-1959
+                # P3-3:字典序最小键可能是路径串等 recognize 不认的写法,
+                # 假 FAIL;review-1959-r2 N-1:urlhaus 是 ("domain",
+                # "url") 混合型,不过滤键型会让 url 行查到域名键,
+                # 「域名 / URL 各一」名不副实)。
                 from ipdb import _keys
-                key = next((k for k in sorted(scan_keys(src.keys_base))
-                            if _keys.recognize(k) is not None), None)
+                key = None
+                for k in sorted(scan_keys(src.keys_base)):
+                    rk = _keys.recognize(k)
+                    if rk is not None and rk.type == key_type:
+                        key = k
+                        break
                 if key is None:
                     ok = False
                     detail = (f"按键查询({key_type}):"
-                              "键库里没有 recognize 认得的键")
+                              f"键库里没有 {key_type} 型键")
                 else:
                     payload = registry.lookup_key(key)
                     n = _evidence_count(payload)
@@ -221,17 +250,28 @@ def _field_ok(field) -> bool:
     return bool(field.get("value")) and len(field.get("sources") or []) >= 1
 
 
+def _fetch_ok(url: str, headers: dict, timeout) \
+        -> tuple[bool, dict, dict | None, str]:
+    """请求 → warming 判定 → 状态码判定(review-1959-r2 N-9:从
+    _check_ip_http / _check_key_http 抽出的共用段,两处只留各自的
+    证据判法)。返回 (是否过, 头, 体, 失败文案)。"""
+    status, hdrs, body = _http_get(url, headers, timeout)
+    if status == 503 and _warming(hdrs, body):
+        return False, hdrs, body, "查询门未开(warming)"
+    if status != 200:
+        return False, hdrs, body, f"HTTP {status}(预期 200)"
+    return True, hdrs, body, ""
+
+
 def _check_ip_http(url: str, headers: dict, ip: str, timeout) \
         -> tuple[bool, str]:
     try:
-        status, hdrs, body = _http_get(f"{url}/api/lookup/{ip}", headers,
-                                       timeout)
+        ok, _hdrs, body, detail = _fetch_ok(
+            f"{url}/api/lookup/{ip}", headers, timeout)
     except Exception as e:
         return False, f"IP 请求异常 {type(e).__name__}: {e}"
-    if status == 503 and _warming(hdrs, body):
-        return False, "查询门未开(warming)"
-    if status != 200:
-        return False, f"HTTP {status}(预期 200)"
+    if not ok:
+        return False, detail
     bad = [name for name in ("ip_range", "asn", "country")
            if not _field_ok(body.get(name))]
     if bad:
@@ -246,14 +286,12 @@ def _check_key_http(url: str, headers: dict, key: str, key_type: str,
     from urllib.parse import urlencode
     qs = urlencode({"q": key})
     try:
-        status, hdrs, body = _http_get(f"{url}/api/lookup?{qs}", headers,
-                                       timeout)
+        ok, _hdrs, body, detail = _fetch_ok(
+            f"{url}/api/lookup?{qs}", headers, timeout)
     except Exception as e:
         return False, f"按键请求异常 {type(e).__name__}: {e}"
-    if status == 503 and _warming(hdrs, body):
-        return False, "查询门未开(warming)"
-    if status != 200:
-        return False, f"HTTP {status}(预期 200)"
+    if not ok:
+        return False, detail
     result = body.get("result") or {}
     n = _evidence_count(result)
     if n >= 1:
