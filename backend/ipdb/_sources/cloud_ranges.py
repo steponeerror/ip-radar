@@ -275,6 +275,13 @@ _FEEDS = (
 
 _BY_FILE = {entry[3]: entry for entry in _FEEDS}
 
+# #1972( facts-guard-r2 第 2 节):这三家 fetch 层只验「是合法 JSON」
+# (_fetch_json),parse 侧全是 .get 容错 —— 200 + 合法 JSON 但 schema
+# 漂移(键改名/结构变)会静默落盘、该路 0 行、无记账。download 逐路补
+# 「parse 产出 ≥1 条」判,与 #1964 给 cdn_edges / scanner_ranges 补的同
+# 款;alibaba / azure / geofeed 五路已有 ≥1 行判(fetch 侧),不重复。
+_SCHEMA_GUARD_PROVIDERS = frozenset({"AWS", "Google", "Oracle Cloud"})
+
 # 五个旧单源时代的数据文件名(download 首跑清理目标);sidecar 命名沿
 # Source 基类:<name>.lmdb.<epoch>/ 目录 + ptr/count/cov 文件 + .v6.lmdb.*
 # 变体(blocklist_de._cleanup_legacy 同款 glob,加 v6)。
@@ -353,13 +360,28 @@ class CloudRangesSource(Source):
         self._path.mkdir(parents=True, exist_ok=True)
         failed: list[str] = []
         self.last_partial_errors = {}
-        for provider, fetch, _parse, filename, _rel, _stale in _FEEDS:
+        for provider, fetch, parse, filename, _rel, _stale in _FEEDS:
             if token is not None and token.is_cancelled():
                 raise CancelledError(f"{self.name} download cancelled")
             dest = self._path / filename
             scratch = dest.with_name(dest.name + ".dl")
             try:
                 data = fetch(token)
+                # #1972:合法 JSON 但 parse 产出 0 条(schema 漂移)= 这
+                # 一路失败,保旧中间文件;照 cdn_edges 的写法直接走失败
+                # 记账,不走 raise(cdn_edges #1964 同款)。「no entries
+                # parsed」必须留在文案里:_fail_classify 的 parse 分支靠
+                # 它归类。
+                if (provider in _SCHEMA_GUARD_PROVIDERS
+                        and not any(1 for _ in parse(data))):
+                    failed.append(provider)
+                    self.last_partial_errors[provider] = (
+                        "no entries parsed; likely an error page")
+                    logger.warning(
+                        f"cloud_ranges: {provider} ({filename}): "
+                        f"no entries parsed — schema drift? "
+                        f"keeping existing intermediate")
+                    continue
                 scratch.write_bytes(data)
                 os.replace(scratch, dest)
                 logger.info(f"cloud_ranges: downloaded {provider} ({filename})")

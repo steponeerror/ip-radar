@@ -59,7 +59,8 @@ class MaliciousIPSource(Source):
     def download(self, token: CancelToken | None = None) -> None:
         """5 片 → 内存并集 → 排序原子写(无证据管线:并集即键集)。
 
-        单片 404/空容忍记 last_partial_failure(碎片轮换属常态;ae 现为 0B),
+        单片 404/空/纯注释容忍记 last_partial_failure(碎片轮换属常态;
+        ae 现为 0B;纯注释片 = 非空但 0 可解析行,#1972 与空体对齐),
         全挂才 raise;并集 < MIN_UNION_KEYS 拒写——空/残缺内容永不落
         _path,下次 rebuild 不可能静默清库(活性锚,abuseipdb 空检同旨)。
         """
@@ -87,6 +88,13 @@ class MaliciousIPSource(Source):
                 self.last_partial_errors[shard] = "empty response"
                 logger.warning(f"Empty response for {shard}")
                 continue
+            # #1972( facts-guard-r2 第 1 节):纯注释/空白片(非空但 0
+            # 可解析行)此前静默得 0 键、不计失败,只靠 50 万键总地板兜底
+            # —— 片级判法与空体对齐:该片计入 failed,文案带 no entries
+            # parsed(归 _fail_classify 的 parse 分支)。计数按片内可解析
+            # 行数,不用并集增量(别片先收过同 IP 不会误判本片为空);
+            # 混合片(数据行 + 注释)照常入库不受影响。
+            shard_n = 0
             for line in data.decode("utf-8", errors="replace").splitlines():
                 line = line.strip()
                 if not line:
@@ -96,6 +104,14 @@ class MaliciousIPSource(Source):
                 except ValueError:
                     continue             # 脏行非证据
                 union.add(line)
+                shard_n += 1
+            if shard_n == 0:
+                failed.append(shard)
+                self.last_partial_errors[shard] = (
+                    "no entries parsed; likely an error page")
+                logger.warning(
+                    f"No parsable entries for {shard} "
+                    f"(comment/blank-only response)")
         self.last_partial_failure = failed
         if len(failed) == len(_SHARDS):
             raise RuntimeError(
