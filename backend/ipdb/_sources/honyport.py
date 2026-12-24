@@ -143,6 +143,14 @@ class HonyportSource(CsvSource):
                 f"honeypot-observed-YYYY-MM-DD.csv in {src_dir} — aggregate "
                 f"cron broken? (spec 2026-11-02 §2.3 fail-loud)")
         self._data_dir.mkdir(parents=True, exist_ok=True)
+        # #1954 下载期表头预检:rebuild 前置的列头断言提前到拷贝之前
+        # (同一判定,共享助手),不通过即抛、旧数据文件不动——修前
+        # 坏件已被拷入,之后每轮 rebuild 都炸直到 cron 产出好件。
+        try:
+            self._assert_header_anchor(latest.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError) as e:   # review-1957 P3-3
+            raise RuntimeError(
+                f"{self.name}: cannot read {latest.name}: {e}") from e
         atomic_write_bytes(self._path, latest.read_bytes())
         logger.info(
             f"Downloaded {self.name} ({latest.name}, "
@@ -192,18 +200,13 @@ class HonyportSource(CsvSource):
                 latest, latest_key = entry, key
         return latest
 
-    def _read_window_anchor(self) -> date:
-        """§2.1 头解析:generated_at(≡文件名日)+ 列头逐字断言。
-
-        坏文件 fail-loud(§2.3 materialize 契约):列头漂移 / 缺
-        generated_at / 坏时间戳 → RuntimeError(rebuild 前置即拒,旧 epoch
-        不动)。返回 30d 窗锚日期 = 文件名日。
-        """
-        try:
-            text = self._path.read_text(encoding="utf-8")
-        except OSError as e:
-            raise RuntimeError(
-                f"{self.name}: cannot read {self._path.name}: {e}") from e
+    def _assert_header_anchor(self, text: str) -> date:
+        """§2.1 头解析共享件(#1954;review-1957 P3-2):列头逐字断言
+        + generated_at 在场且可解析(解析本体 _parse_ts 也收进来,坏
+        generated_at 在 download 拷贝前就拒,不再等到 rebuild)。download
+        拷贝前与 _read_window_anchor(rebuild 前置)共用同一判定。坏件
+        fail-loud(§2.3 materialize 契约):列头漂移 / 缺 generated_at /
+        坏时间戳 → RuntimeError。返回 30d 窗锚日期 = generated_at 日。"""
         generated: str | None = None
         header: str | None = None
         for line in text.splitlines():
@@ -227,6 +230,20 @@ class HonyportSource(CsvSource):
         except ValueError as e:
             raise RuntimeError(
                 f"{self.name}: bad generated_at {generated!r}: {e}") from e
+
+    def _read_window_anchor(self) -> date:
+        """§2.1 头解析:generated_at(≡文件名日)+ 列头逐字断言。
+
+        坏文件 fail-loud(§2.3 materialize 契约):列头漂移 / 缺
+        generated_at / 坏时间戳 → RuntimeError(rebuild 前置即拒,旧 epoch
+        不动)。窗锚日期由 _assert_header_anchor(#1954,与 download 拷贝
+        前预检共用)返回。"""
+        try:
+            text = self._path.read_text(encoding="utf-8")
+        except OSError as e:
+            raise RuntimeError(
+                f"{self.name}: cannot read {self._path.name}: {e}") from e
+        return self._assert_header_anchor(text)
 
     def rebuild(self, progress=None) -> int:
         """载入侧前置:表头断言 + 窗锚解析 + techniques 合并表(坏件
