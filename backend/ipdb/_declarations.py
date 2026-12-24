@@ -1977,6 +1977,15 @@ def _compile(doc: dict, declared_in: str, path):
         # header 行本身不是数据,并入 skip_lines 交给 _member_rows 跳。
         attrs["delimiter"] = delim
         attrs["skip_lines"] = skip_lines + (1 if header else 0)
+
+        def _csv_declared_no_sample_guard(self, entries) -> None:
+            # #1954:声明式 csv 显式覆写回不查——本编译分支的
+            # parse_raw 已整份走查(表头核对 + 逐行统计 + 零行门槛,
+            # #1814),抽样属重复校验;也排掉「前 K 行全坏、K+1 行起
+            # 才有好行」的理论误拒面(facts-1954 §4 方案 A 第 2 点)。
+            return None
+
+        attrs["_guard_entries"] = _csv_declared_no_sample_guard
         # #1814:真表头核对与丢行统计的实例状态。_decl_skip_lines 是
         # 声明原值(不含表头行);_decl_bind / _decl_stats 在读文件时设。
         attrs["_decl_header"] = header
