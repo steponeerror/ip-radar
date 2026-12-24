@@ -34,6 +34,38 @@ _DRIFT_WORDS_RE = re.compile(
 _COUNT_FLOOR_RE = re.compile(
     r"only \d+ \S+ objects? \(\s*<\s*\d+", re.IGNORECASE)
 
+# #1965(2026-12-24):本仓自己的下载期守卫文案(facts-1964 §4 实测 16 条,
+# caida_asorg / cloudzy / dns_public / root_servers / insightflare /
+# rir_abuse / vps_geofeeds / malicious_ip / gaoyifan / scanner_ranges /
+# cloud_ranges / 基类 HTML 拒收 / honeypot_fyi / otx / second_edge /
+# JSONDecodeError)。#1714 裁④同款问题的变体:守卫文案带修饰词就掉出
+# 上面两个形状,全落 other,把模块头要盯的 other 占比撑大、淹没
+# 「上游改版」信号。主会话代裁 = 扩归类、存量文案字节不动(已进
+# rebuild-log 与告警历史,改文案就对不上旧记录)。松形状两条 + 短语
+# 闭集;排在 network / http 判之后 = 既有类别优先级不变,只把 other
+# 里的守卫文案重划进 parse。
+_LOCAL_GUARD_RE = re.compile(
+    r"only \d+ .{0,40}?\b(rows|lines|objects|keys|cidr|records)\b"
+    # 「no … in response / rows / lines / indicators / cidr」:cloud_ranges
+    # 「no IP/CIDR lines in response」、honeypot_fyi「no valid 'ip, hits'
+    # rows」、otx「no IPv4 indicators harvested」等。
+    r"|\bno (?:valid |ipv4 |ip/cidr )?.{0,40}?\b"
+    r"(in response|rows|lines|indicators|cidr)\b"
+    # malicious_ip 并集下限:「union N < M keys」。
+    r"|\bunion \d+ < \d+ keys\b"
+    # scanner_ranges:「Xpanse page yielded 0 CIDR」。
+    r"|yielded 0"
+    # 基类 _reject_html 的「HTML error page」及各源「… error page」拒收。
+    r"|error page"
+    r"|\bhtml\b"
+    # x4bnet_vpn / spamhaus / gaoyifan 的 v6 路空体;second_edge 空载荷。
+    r"|empty v6 sibling"
+    r"|empty payload"
+    # 标准库 json.JSONDecodeError 文案(「Expecting value…」「Expecting
+    # property name…」「Expecting ',' delimiter」),JSON 解析炸。
+    r"|\bexpecting\b",
+    re.IGNORECASE)
+
 _TIMEOUT_EXCS = {"TimeoutError", "socket.timeout", "timeout"}
 _NETWORK_EXCS = {"URLError", "ConnectionError", "DownloadTruncated"}
 _DISK_EXCS = {"OSError", "PermissionError"}
@@ -76,10 +108,12 @@ def classify_failure(stage: str, exc_type: Optional[str],
             or exc in _NETWORK_EXCS):
         return "network", None
     # 解析/格式漂移:内容检查拒收、零记录守卫、表头列形词命中;
-    # #1714 裁④补数量下限拒收(生产 rir_org 2026-12-07 真实语料)。
+    # #1714 裁④补数量下限拒收(生产 rir_org 2026-12-07 真实语料);
+    # #1965 补本仓守卫词汇(16 条实测文案见 _LOCAL_GUARD_RE 注释)。
     if ("empty response" in low or "no entries parsed" in low
             or _DRIFT_WORDS_RE.search(text) is not None
-            or _COUNT_FLOOR_RE.search(text) is not None):
+            or _COUNT_FLOOR_RE.search(text) is not None
+            or _LOCAL_GUARD_RE.search(text) is not None):
         return "parse", None
     if (exc in _DISK_EXCS and any(t.lower() in low for t in _DISK_TEXTS)) \
             or exc == "MapFullError":
