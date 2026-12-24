@@ -1637,6 +1637,29 @@ async def db_status(request: Request):
     stale_full = status["stale_sources"]
     status["stale_source_count"] = len(stale_full)
     status["stale_sources"] = stale_full[:5]
+    # #1985:物化落后源数(谓词 needs_convert:ptr 缺失 / .rev 过代 /
+    # 数据变;与 stale_source_count 的下载鲜度口径不同,也不等于
+    # warming_up 的冷启动门和任务 done 计数)。与 stale_source_count /
+    # failure_source_count_7d 同一道软收窄 —— 按 scope 过滤,私源计数
+    # 不向未点名者泄露(review-1990 P1-1)。只回计数不回名单:队列名单
+    # 信息价值低(逐源标记归源状态页另票)。评审 P2-2:公开端点、容器
+    # 健康检查地址(docker healthcheck 每 30 秒打一次),判定每源 3–9 次
+    # 文件系统调用,读侧 OSError 不降级成 500 —— to_thread + 兜错,失败
+    # 打 WARNING、字段回 null(前端按「不显」处理),其余 status 面不受
+    # 影响(同下方 failure_summary 段的理由)。成本实测:开发机(i9/32GB)
+    # 100 次中位 3.7 ms、p90 4.5 ms、max 23.1 ms(量时 96 启用源中 70 个
+    # 待重建,多数在 ptr.exists() 早退 —— 稳态全路径只会更贵);生产机
+    # (机械盘)未量。
+    try:
+        status["rebuild_pending_count"] = await asyncio.to_thread(
+            lambda: sum(1 for s in _ipdb_registry.enabled_sources()
+                        if s.name in scope
+                        and _ipdb_registry.needs_rebuild_of(s)))
+    except Exception:
+        logging.getLogger("uvicorn.error").warning(
+            "db_status: sources_needing_rebuild read failed; reporting null",
+            exc_info=True)
+        status["rebuild_pending_count"] = None
     # #1564:近 7 天失败面(与 stale_sources 同一道软收窄 —— allowed=
     # scope,私源失败不向未点名者泄露;名单截前 20 条,总数单列)。读数
     # 来自 alerts.db 的 failure_events 持久账(默认只数硬失败 soft=0)。
