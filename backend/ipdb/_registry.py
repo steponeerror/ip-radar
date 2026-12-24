@@ -11,6 +11,7 @@ import importlib
 import ipaddress
 import logging
 import os
+import re
 import threading
 import time
 from collections import defaultdict
@@ -2661,6 +2662,101 @@ def stale_source_names() -> list[str]:
 
 def sources_needing_rebuild() -> list[str]:
     return default.sources_needing_rebuild()
+
+
+# ── 孤儿库可见性(只报不删,#1970,#1968 裁决 B)──────────────────
+
+# 数据目录一层直下「像库目录或指针」的名字形态;命中者去后缀得 base 名
+# (= 源的 filename)。纪元目录两种(IP 库 `<filename>.lmdb.<epoch>`、
+# 键库 `<filename>.strkeys.lmdb.<epoch>`)、暂存 `.new.<pid>` 不认
+# (暂存有自己的清扫路,不属于「没人认领的旧证据」)。
+_ORPHAN_DIR_RE = re.compile(r"^(.+?)(?:\.strkeys)?\.lmdb(?:\.\d+)?$")
+_ORPHAN_PTR_RE = re.compile(r"^(.+)\.(ptr|rev)$")
+
+
+def _orphan_store_base(name: str) -> str | None:
+    """目录/文件名像 LMDB 库目录或指针时返回 base 名,否则 None。"""
+    m = _ORPHAN_DIR_RE.match(name)
+    if m:
+        return m.group(1)
+    m = _ORPHAN_PTR_RE.match(name)
+    if m:
+        return m.group(1)
+    return None
+
+
+def orphan_store_dirs(data_dir: Path | None = None,
+                      sources: list | None = None) -> list[tuple[str, int]]:
+    """数据目录一层直下没有注册表源认领的库目录清单 [(base 名, 字节)]。
+
+    认领集合的全部来源(与源造库的路径一一对应):每源
+    `_lmdb_base` = `<filename>.lmdb`(IP 库,`_sources/_base.py`)、
+    `_lmdb6_base` = `<filename>.v6.lmdb`(v6 族同文件)、键库
+    `keys_base()`(_strkeys)同样落在 `<filename>` 上。于是
+    filename → {filename, filename + ".v6"} 两个 base 名;目录/指针名
+    去掉 `.lmdb.<epoch>` / `.strkeys.lmdb.<epoch>` / `.ptr` / `.rev`
+    后缀得到的 base 不在该集合 → 孤儿。改名源(如 iptoasn →
+    sapics_origin_asn)旧库因此被判孤儿,正是本判定要抓的典型。
+
+    字节数 = 逐文件 stat 之和(du 等价,不含目录项;符号链接不跟)。
+    只读,不删不改任何条目(#1970:所有者亲手按清单删)。"""
+    if data_dir is None:
+        data_dir = _paths.data_dir()
+    if sources is None:
+        sources = default._sources
+    claimed: set[str] = set()
+    for s in sources:
+        fn = getattr(s, "filename", None)
+        if fn:
+            claimed.add(fn)
+            claimed.add(fn + ".v6")   # v6 族 base = <filename>.v6.lmdb
+    # 同一 base 的多条目(纪元目录 + ptr/rev 散件)并成一条,字节数合并:
+    # 报告按「库族」计,不把一个旧源的各碎片数成几个孤儿。
+    sizes: dict[str, int] = {}
+    try:
+        entries = sorted(os.scandir(data_dir), key=lambda e: e.name)
+    except OSError:
+        return []
+    for e in entries:
+        base = _orphan_store_base(e.name)
+        if base is None or base in claimed:
+            continue
+        size = 0
+        try:
+            if e.is_dir(follow_symlinks=False):
+                for dirpath, _dirs, files in os.walk(e.path):
+                    for fn2 in files:
+                        p = os.path.join(dirpath, fn2)
+                        if not os.path.islink(p):
+                            size += os.lstat(p).st_size
+            elif e.is_file(follow_symlinks=False):
+                size = e.stat(follow_symlinks=False).st_size
+        except OSError:
+            pass
+        sizes[base] = sizes.get(base, 0) + size
+    return sorted(sizes.items())
+
+
+def warn_orphan_stores(data_dir: Path | None = None,
+                       sources: list | None = None) -> None:
+    """孤儿库一行 WARNING(只报不删;#1970,#1968 裁决 B 的代码部分)。
+
+    无孤儿时静默(空目录/全部认领不发声)。超 10 个列前 10 个
+    base 名 + `+K more`,一行讲完,不做多行狂轰。"""
+    found = orphan_store_dirs(data_dir, sources)
+    if not found:
+        return
+    names = [n for n, _ in found]
+    total = sum(b for _, b in found)
+    shown = names[:10]
+    listing = ", ".join(shown)
+    more = len(names) - len(shown)
+    if more:
+        listing += f", +{more} more"
+    logger.warning(
+        "orphan stores: %d dirs (~%d MiB) have no source in the registry "
+        "and will not be rebuilt or cleaned: %s",
+        len(names), total // (1024 * 1024), listing)
 
 
 def enabled_offline_sources() -> list:

@@ -576,6 +576,12 @@ def _startup_warm():
 
 def _startup():
     _ipdb_update.reconcile_on_startup()  # F2:启动对账上次更新结果
+    # 孤儿库一行 WARNING(只报不删,#1970,#1968 裁决 B)。挂在启动处:
+    # warm / 冷启两条路的 pending 统计(sources_needing_rebuild 等)都只
+    # 按注册表源逐个查,从不列数据目录一层,孤儿库在任何 pending 读数
+    # 里都不可见;这里一次廉价的 scandir 一层扫描补上可见性,不另设
+    # 常驻扫描。冷启分支也要报(冷启恰是孤儿库最多见的场景之一)。
+    _ipdb_registry.warn_orphan_stores()
     if _is_cold_start():
         _cold_gate.arm_from_now()  # 冷启预臂:窗锚进程起点(慢启动兜底)
         threading.Thread(daemon=True, target=_cold_start_background,
