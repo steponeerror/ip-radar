@@ -97,19 +97,35 @@ class X4BNetVPNSource(IpListSource):
         # 对「将要落盘的字节」守卫(换行补齐之后),数据行必须全部是
         # IP/网段,否则整份不落盘、旧 join 文件一字不动(v6 失败分支
         # 本就不写,无需另查)。无开关。
-        # #1956(review-1955 P1-1 盘点):只有注释行的响应 = 零数据,
-        # 不许照常落盘顶掉好文件。守卫走 _ip_list_tokens(纯注释行不产
-        # 出)对它零词即过,这里补「非纯注释条目 > 0」门槛,与基类
-        # download 的零条目判(#1951 回修)同一口径、同一把尺
-        # _pure_comment_line,不另写剥注释逻辑。无开关。
+        # #1956(review-1955 P1-1 盘点)零数据门槛;#1962(review-1958
+        # P2-2)改逐路判:修前只判拼接后,单路纯注释(另一路正常)拼
+        # 接后有数据词,门槛放行,该路条目全没还照常落盘且零失败信号。
+        # 口径与既有抓取失败分支一致——v4 路纯注释 = v4 抓取失败(记
+        # ["v4"]、raise、不写盘),v6 路纯注释 = v6 抓取失败(warning
+        # + 记 ["v6"]、return 不写盘)。同一把尺 _pure_comment_line,
+        # 不另写剥注释逻辑。原始文件历史核过(本机生产快照
+        # x4bnet_vpn.txt 12,175 行,v4/v6 两路均有真数据;facts-q28
+        # 记 v4 96.9% / v6 100% 覆盖,ipv6 空体本就按失败计),没有
+        # 「一路合法为空」的情形,取整次不写盘口径。无开关。
         from ._base import (
             _ip_list_tokens, _pure_comment_line, _reject_non_ip_tokens)
-        tokens = list(_ip_list_tokens((v4 + v6).decode(errors="ignore")))
-        if not any(not _pure_comment_line(t) for t in tokens):
-            raise RuntimeError(
-                f"{self.name}: no entries parsed; likely an error page, "
-                "existing data file kept")
-        _reject_non_ip_tokens(self.name, tokens)
+        v4_tokens = list(_ip_list_tokens(v4.decode(errors="ignore")))
+        if not any(not _pure_comment_line(t) for t in v4_tokens):
+            msg = (f"{self.name}: v4 response has no entries; likely an "
+                   "error page, existing data file kept")
+            self.last_partial_errors = {"v4": error_tail(msg)}
+            self.last_partial_failure = ["v4"]
+            raise RuntimeError(msg)
+        v6_tokens = list(_ip_list_tokens(v6.decode(errors="ignore")))
+        if not any(not _pure_comment_line(t) for t in v6_tokens):
+            msg = (f"{self.name}: v6 response has no entries; likely an "
+                   "error page, existing data file kept")
+            logging.getLogger(__name__).warning(
+                f"x4bnet ipv6 comment-only: {msg} — keeping existing join file")
+            self.last_partial_errors = {"v6": error_tail(msg)}
+            self.last_partial_failure = ["v6"]
+            return
+        _reject_non_ip_tokens(self.name, v4_tokens + v6_tokens)
         atomic_write_bytes(self._path, v4 + v6)
 
     def get_insert_data(self) -> dict:

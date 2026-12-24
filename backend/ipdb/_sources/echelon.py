@@ -227,24 +227,14 @@ class EchelonSource(IpListSource):
                         # 注释词,一遍扫完,与基类 download 的零条目判
                         # (#1951 回修)同一把尺 _pure_comment_line。合法空
                         # (0 字节)语义不动。无开关。
-                        from ._base import (
-                            _ip_list_tokens, _pure_comment_line,
-                            _reject_non_ip_tokens)
-
-                        def _guard_tokens(text):
-                            seen_data = 0
-                            for t in _ip_list_tokens(text):
-                                if not _pure_comment_line(t):
-                                    seen_data += 1
-                                yield t
-                            if not seen_data:
-                                raise RuntimeError(
-                                    f"{self.name}/{slug}: no entries "
-                                    "parsed; likely an error page, existing "
-                                    "data file kept")
+                        # #1962(review-1958 P3-1):零数据门槛上提为
+                        # _base.py 模块级助手 _guard_tokens(原先这里一份
+                        # 逐字相同闭包);行为不变。无开关。
+                        from ._base import _guard_tokens, _reject_non_ip_tokens
                         _reject_non_ip_tokens(
                             f"{self.name}/{slug}",
-                            _guard_tokens(raw.decode(errors="ignore")))
+                            _guard_tokens(f"{self.name}/{slug}",
+                                          raw.decode(errors="ignore")))
                     landed.append((scratch, dest))
                 except CancelledError:      # 取消不折进 failed(#1022,#835 判例):原样上抛、清 scratch,旧文件不动
                     scratch.unlink(missing_ok=True)
