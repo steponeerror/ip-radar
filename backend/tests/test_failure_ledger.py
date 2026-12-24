@@ -53,7 +53,8 @@ CASES = [
     ("OSError", "download", "[Errno 28] No space left on device", "disk", None),
     ("MapFullError", "rebuild", "MDB_MAPFULL: Environment mapsize reached", "disk", None),
     ("RebuildAborted", "rebuild", "rebuild aborted: low memory", "memory", None),
-    (None, "rebuild", "重建停顿超限,中止整条腿", "memory", None),
+    (None, "rebuild", "重建停顿超限,中止整条腿", "timeout", None),
+    # (#1987 修前 memory;停顿线杀 = 慢而合法,归 timeout)
     ("ValueError", "download", "something totally unrecognized", "other", None),
     (None, "source_not_found", "source disappeared", "other", None),
     # ── #1965:本仓守卫文案 16 条全部归 parse(facts-1964 §4 实测,
@@ -91,7 +92,8 @@ CASES = [
     # 守卫词汇不许抢占这三者的既有归类。
     ("HTTPError", "download", "HTTP Error 503: Service Unavailable — HTML error page", "http_status", "http_5xx"),
     ("OSError", "download", "only 3 aut rows kept — [Errno 28] No space left on device", "disk", None),
-    (None, "rebuild", "only 3 rows kept — 重建停顿超限,中止整条腿", "memory", None),
+    (None, "rebuild", "only 3 rows kept — 重建停顿超限,中止整条腿", "timeout", None),
+    # (#1987 修前 memory;同上,timeout 判在 parse 之前)
 ]
 
 
