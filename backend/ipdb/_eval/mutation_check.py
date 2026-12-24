@@ -99,8 +99,50 @@ def _build_universe(d: Path, *, ipsum_rows: list[str],
     # 定义同形夹具(先例:incident_replay 的 ziyadnz→otx 换形,机制形状
     # 不钉具体源名)。仍显式 infra_noise_filter = False(#531),缺陷须能
     # 到达门面。
-    from .._sources._base import IpListSource
-    from .._sources.ipsum import IPsumSource
+    # 夹具源注(#1798 T2 批 2):ipsum 已迁 sources.d/ipsum.yaml,eval
+    # 沙箱不依赖注册表发现,按原类形状就地定义同形夹具(先例:下面的
+    # _BinaryDefenseLike)。沙箱喂的行是 ip<TAB>5,靠 delimiter 和
+    # parse_row 才认得出计数列,两样都不能少。
+    from .._sources._base import CsvSource, IpListSource
+
+    class _IpsumLike(CsvSource):
+        name = "ipsum"
+        data_license = "Unlicense"
+        attribution = {"name": "stamparm/ipsum",
+                       "url": "https://github.com/stamparm/ipsum"}
+        category = "threat"
+        url = "https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt"
+        filename = "ipsum.txt"
+        fields = ("is_malicious",)
+        classification_type = "blacklist"
+        verdict = "malicious"
+        stale_days = 1
+        reliability = 0.55
+        derived = True
+        provenance_tier = "C"
+        authoritative_for = ()
+        delimiter = "\t"
+        infra_noise_filter = False
+
+        def __init__(self, data_dir, min_count: int = 3):
+            self._min_count = min_count
+            super().__init__(data_dir=data_dir)
+
+        def parse_row(self, row: list[str]) -> dict | None:
+            if not row:
+                return None
+            out = {"_ip": row[0].strip(),
+                   "classification_type": self.classification_type,
+                   "verdict": self.verdict}
+            if len(row) > 1:
+                try:
+                    appearances = int(row[1].strip())
+                except ValueError:
+                    return None
+                if appearances < self._min_count:
+                    return None
+                out["reporter_count"] = appearances
+            return out
 
     class _BinaryDefenseLike(IpListSource):
         name = "binarydefense"
@@ -125,7 +167,7 @@ def _build_universe(d: Path, *, ipsum_rows: list[str],
                                  encoding="utf-8")
     (d / "binarydefense_banlist.txt").write_text(
         "\n".join(bd_lines) + "\n", encoding="utf-8")
-    srcs = [IPsumSource(data_dir=d), _BinaryDefenseLike(data_dir=d)]
+    srcs = [_IpsumLike(data_dir=d), _BinaryDefenseLike(data_dir=d)]
     counts = {s.name: s.rebuild() for s in srcs}
     return srcs, counts
 

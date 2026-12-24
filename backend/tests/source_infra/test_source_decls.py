@@ -10,7 +10,6 @@ from ipdb._sources.tor_exits import TorExitSource
 from ipdb._sources.x4bnet_vpn import X4BNetVPNSource
 from ipdb._sources.otx import OtxSource
 from ipdb._sources.firehol import FireholBlocklistSource
-from ipdb._sources.ipsum import IPsumSource
 
 
 # (source_cls, expected_type, expected_verdict, min_reliability)
@@ -25,7 +24,6 @@ DECLS = [
     (TorExitSource, "tor", "suspicious", 0.95),
     (X4BNetVPNSource, "proxy", "suspicious", 0.70),
     (FireholBlocklistSource, "blacklist", "malicious", 0.50),
-    (IPsumSource, "blacklist", "malicious", 0.55),
 ]
 
 
@@ -322,8 +320,6 @@ def test_cidr_rows_false_decls_pinned():
     cidr 行)。"""
     from ipdb._sources.mirage_feed import MirageFeedSource
     from ipdb._sources.abuseipdb import AbuseIPDBSource
-    from ipdb._sources.hookzof import HookzofSource
-    from ipdb._sources.thespeedx import TheSpeedXSource
     from ipdb._sources.turris_greylist import TurrisGreylistSource
     from ipdb._sources.stopforumspam import StopForumSpamSource
     from ipdb._sources.reportedip import ReportedIPSource
@@ -338,7 +334,6 @@ def test_cidr_rows_false_decls_pinned():
     from ipdb._sources.artex_ioc_feed import ArtexIocFeedSource
     false_sources = [
         MirageFeedSource, AbuseIPDBSource,
-        HookzofSource, TheSpeedXSource,
         TurrisGreylistSource, StopForumSpamSource, ReportedIPSource,
         ProxyScrapeSource, BruteforceSource,
         DanMeUkTorSource, TorExitSource,
@@ -378,6 +373,36 @@ def test_indicator_columns_decl_guard_rejects_bad_values():
 # 编译类上(注册表取),语义与原 Python 类逐字节一致(工单对拍)。
 
 from tests._declared_helpers import declared_cls as _declared_cls  # P2-6:单点取类
+
+
+# #1798 T2 批 2:声明型钥匙的 14 个属性和 sample 都不检查 evidence 段——
+# YAML 里把 is_proxy 写反能过 --validate,下次刷新整库证据就变。三个带
+# evidence 的声明源在这里钉 get_insert_data 的整份字典(出处同基线表)。
+_DECL_EVIDENCE = {
+    "az0_vpn_ip": {"is_vpn": True, "native_types": {"is_vpn": "VPN"}},
+    "hookzof": {"is_proxy": True, "native_types": {"is_proxy": "SOCKS5"}},
+    "thespeedx": {"is_proxy": True, "native_types": {"is_proxy": "HTTP"}},
+}
+
+
+def test_declared_evidence_pinned(tmp_path):
+    """evidence 段钉子:表里每个源的 get_insert_data 等于
+    Evidence(三个指控键, **表里的关键字).to_dict();且凡声明文件写了
+    evidence 的源都在表里(漏登记即红)。"""
+    import yaml
+    from ipdb._evidence import Evidence
+    for name, want in _DECL_EVIDENCE.items():
+        cls = _declared_cls(name)
+        got = cls(data_dir=tmp_path).get_insert_data()
+        assert got == Evidence(classification_type=cls.classification_type,
+                               verdict=cls.verdict, reliability=cls.reliability,
+                               **want).to_dict(), name
+    with_evidence = set()
+    for name in declared_pinned_names():
+        doc = yaml.safe_load(_decl_yaml_path(name).read_text(encoding="utf-8"))
+        if doc.get("evidence"):
+            with_evidence.add(name)
+    assert with_evidence == set(_DECL_EVIDENCE), (with_evidence, set(_DECL_EVIDENCE))
 
 
 def test_emerging_threats_declared_source_decls_pinned():
@@ -426,6 +451,19 @@ _DECL_BASELINE = {
     "siberkapan": ("blacklist", "malicious", 0.60, 1, 24,
                    False, "B", False, True, False,
                    "unknown", ()),
+    # #1798 T2 批 2(出处 git show b23dbdd62:backend/ipdb/_sources/<name>.py)
+    "az0_vpn_ip": ("proxy", "suspicious", 0.70, 7, 24,
+                   False, "B", False, None, None,
+                   "GPL-3.0", ()),
+    "hookzof": ("proxy", "suspicious", 0.50, 1, None,
+                False, "B", False, None, False,
+                "unknown", ()),
+    "thespeedx": ("proxy", "suspicious", 0.50, 1, 24,
+                  False, "B", False, None, False,
+                  "unknown", ()),
+    "ipsum": ("blacklist", "malicious", 0.55, 1, None,
+              False, "C", True, None, None,
+              "Unlicense", ()),
 }
 _BASE_URL_FILENAME = {
     # binarydefense 裸域 URL(#1565:www 回 301,改裸域直连 200)
@@ -449,6 +487,10 @@ _BASE_URL_FILENAME = {
                     "knock_knock.txt"),
     "siberkapan": ("https://siberkapan.org/api/v1/list/txt",
                    "siberkapan.txt"),
+    "az0_vpn_ip": ("http://az0-vpnip-public.oooninja.com/ip.txt", "az0_vpn_ip.txt"),
+    "hookzof": ("https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt", "hookzof.txt"),
+    "thespeedx": ("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt", "thespeedx.txt"),
+    "ipsum": ("https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt", "ipsum.txt"),
 }
 
 

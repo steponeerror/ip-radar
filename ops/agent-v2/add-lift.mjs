@@ -76,7 +76,17 @@ export function insertSourceRow(text, sectionTitle, row) {
 // 追加形=原注记 + ";" + 「<tag> 再冻结」;原注记空(钉面被手改)则只写新注记,不留「;;」。
 // 正则两组:组 1=原注记(不含消息自己的右括号),组 2=该右括号。比原先整段重写的写法严一点:要求注记末尾紧挨
 // 右括号——有人手删了右括号时,这里报「钉面漂移」,而不是悄悄改回规范形。
-const appendNote = (note, tag) => `${note ? `${note};` : ""}${tag} 再冻结`;
+// #1922 P2-7:同类注记合并——钉注既有段与本次 tag 段按原序去重,同一段(如连日
+// 多次重冻追加的重复「<日期> 再冻结」)只留一条,钉注不再无限增长。非同类的
+// 「2026-12-24 #1910 再冻结」段带票号,与裸日期段不同,各自保留。
+const appendNote = (note, tag) => {
+  const segs = [];
+  for (const s of (note ? note.split(";") : []))
+    if (s !== "" && !segs.includes(s)) segs.push(s); // 既有段也去重:重冻重放时已入文的重复段合并成一条
+  const add = `${tag} 再冻结`;
+  if (!segs.includes(add)) segs.push(add);
+  return segs.join(";");
+};
 export function syncRrsiSplitPins(text, { evolve, heldout, total, rosterTotal, exempt, tag }) {
   let t = String(text);
   t = sub1(t, /结构不变式:\d+ 演化 \+ \d+ 留出/, () => `结构不变式:${evolve} 演化 + ${heldout} 留出`, "rrsi-split 测试标题钉");
