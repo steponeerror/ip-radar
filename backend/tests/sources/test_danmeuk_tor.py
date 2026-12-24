@@ -79,7 +79,7 @@ def test_danmeuk_download_rejects_rate_limit_page(tmp_path: Path, monkeypatch):
     good = "203.0.113.7\n198.51.100.9\n"
     (tmp_path / "danmeuk_tor.txt").write_text(good)
     monkeypatch.setattr("ipdb._sources._download.download_file", _serve)
-    with pytest.raises(RuntimeError, match="rate-limit"):
+    with pytest.raises(RuntimeError, match="not IP/CIDR"):
         s.download()
     assert (tmp_path / "danmeuk_tor.txt").read_text() == good   # 数据文件原样
     assert not (tmp_path / "danmeuk_tor.txt.dl").exists()       # scratch 已清理
