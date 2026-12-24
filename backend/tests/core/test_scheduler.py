@@ -1138,3 +1138,75 @@ def test_alert_snapshot_carries_refresh_period_h(tmp_path):
     by_name = {s["name"]: s for s in captured["snaps"]}
     assert by_name["snap_decl"]["refresh_period_h"] == 24
     assert by_name["snap_plain"]["refresh_period_h"] is None
+
+
+# ── #1989 R2:调度器扫描发现留档落后 → 重拉播种线程(第二触发点)──────
+
+class _CatchupSrc:
+    """ lag_state 可判的假源:keys_base 指向 tmp_path 里的伪键库。"""
+
+    def __init__(self, name, tmp_path):
+        self.name = name
+        self.filename = f"{name}.csv"
+        self._data_dir = tmp_path
+        self._path = tmp_path / self.filename
+        self._path.write_text("1.2.3.4\n")
+        self.has_keys = True
+
+
+def _plant_keys_ptr(src, epoch, mtime):
+    from ipdb._sources import _lmdb
+    from ipdb import _strkeys
+    base = _strkeys.keys_base(src)
+    _lmdb._write_staged(_lmdb.ptr_path(base), str(epoch))
+    import os
+    os.utime(_lmdb.ptr_path(base), (mtime, mtime))
+
+
+def _plant_meta(tmp_path, sources=None, in_progress=None):
+    from ipdb._hashretention._layout import write_meta
+    meta = {"format": 1, "rebuilt": False, "map_size": 1,
+            "sources": sources or {}, "in_progress": in_progress or {}}
+    write_meta(tmp_path / "hash-retention", meta)
+
+
+def test_scan_rearms_seed_thread_when_retention_behind(tmp_path, monkeypatch):
+    """#1989:扫描尾算 catchup_candidates,落后源进名单并重拉播种线程;
+    无落后源不起线程(修前分支不存在)。"""
+    import ipdb._hashretention as hr
+    src = _CatchupSrc("behindsrc", tmp_path)
+    _plant_keys_ptr(src, 3, time.time() - 7200)      # 落后 2 小时
+    _plant_meta(tmp_path)                            # 留档无记录
+    sch, mgr = _make_scheduler([src])
+    calls = []
+    monkeypatch.setattr(hr, "start_seed_background",
+                        lambda **kw: calls.append(kw) or None)
+    sch.scan(NOW)
+    assert len(calls) == 1
+    assert [s.name for s in calls[0]["sources"]] == ["behindsrc"]
+
+    # 追平后:不再起线程
+    calls.clear()
+    _plant_meta(tmp_path, sources={"behindsrc": {"epoch": 3,
+                                                 "round_at": "2026-01-01T00:00:00Z"}})
+    sch2, _ = _make_scheduler([src])
+    monkeypatch.setattr(hr, "start_seed_background",
+                        lambda **kw: calls.append(kw) or None)
+    sch2.scan(NOW)
+    assert calls == []
+
+
+def test_scan_skips_sources_with_rebuild_in_flight(tmp_path, monkeypatch):
+    """#1989:该源有在途重建任务 → 不进补播名单(子进程提交后自己会归档)。"""
+    import ipdb._hashretention as hr
+    src = _CatchupSrc("busy", tmp_path)
+    _plant_keys_ptr(src, 2, time.time() - 7200)
+    _plant_meta(tmp_path)
+    sch, mgr = _make_scheduler([src])
+    sch._last_task["busy"] = "t0"
+    mgr._states["t0"] = "running"
+    calls = []
+    monkeypatch.setattr(hr, "start_seed_background",
+                        lambda **kw: calls.append(kw) or None)
+    sch.scan(NOW)
+    assert calls == []

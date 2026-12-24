@@ -1195,3 +1195,168 @@ def test_case_d_dry_run_leaves_disk_untouched(tmp_path):
     dirs_after = sorted(p.name for p in base.parent.iterdir()
                         if p.is_dir() and p.name.startswith(base.name + "."))
     assert dirs_after == dirs_before
+
+
+# ── #1989:进行中登记 + 续做 + 持锁复核(红样先行,任务书硬要求 1)────
+
+def test_same_epoch_apply_round_under_lock_is_noop(tmp_path):
+    """#1989 持锁复核:同 (源, 纪元) 连调两次 apply_round,第二次
+    skipped_same_epoch 为真、轮数与 meta 都不变(修前第二次多算一轮)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    rows = [{"k": _k(1), "e": _ev(1)}]
+    rep1 = store.apply_round("s", T1, rows, epoch=5)
+    assert rep1.new == 1
+    rep2 = store.apply_round("s", T2, rows, epoch=5)
+    assert rep2.skipped_same_epoch is True
+    assert rep2.rows == 0
+    with RetentionReader.open(root) as rd:
+        sv = rd.lookup(_k(1))[0][1]
+    assert sv.rounds == 1
+    assert sv.last_listed_ts == ts_number(T1)
+    assert read_meta(root)["sources"]["s"]["epoch"] == 5
+
+
+class _RowsThenRaise:
+    """迭代器缝:交出 rows 里前 n 组(每组 1 行)后抛 exc。"""
+
+    def __init__(self, rows, n, exc):
+        self._rows = rows
+        self._n = n
+        self._exc = exc
+
+    def __iter__(self):
+        for r in self._rows[:self._n]:
+            yield r
+        raise self._exc
+
+
+def test_interrupted_round_resume_skips_already_applied_groups(tmp_path):
+    """#1989 续做:batch_rows=2、6 个哈希,第一次交出 5 组后 KeyboardInterrupt;
+    再来一轮给全 6 组 → 每个哈希轮数都是 1、meta 纪元写上、登记清掉、
+    already_applied 等于第一次已提交的组数(修前已提交的组变 2 轮)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, batch_rows=2)
+    rows = [{"k": _k(i), "e": _ev(i)} for i in range(6)]
+    with pytest.raises(KeyboardInterrupt):
+        store.apply_round("s", T1, _RowsThenRaise(rows, 5, KeyboardInterrupt),
+                          epoch=5)
+    # 第一次:4 组已提交(第 2、4 组各提交一次),第 5 组在事务里被回滚
+    meta = read_meta(root)
+    assert meta["in_progress"]["s"]["epoch"] == 5
+    assert meta["in_progress"]["s"]["pid"] == os.getpid()
+    rep = store.apply_round("s", T2, rows, epoch=5)
+    assert rep.already_applied == 4
+    assert (rep.new, rep.changed, rep.unchanged) == (2, 0, 0)
+    meta = read_meta(root)
+    assert meta["sources"]["s"]["epoch"] == 5
+    assert "s" not in meta.get("in_progress", {})
+    with RetentionReader.open(root) as rd:
+        for i in range(6):
+            assert rd.lookup(_k(i))[0][1].rounds == 1
+
+
+def test_failed_round_keeps_journal_and_resumes(tmp_path):
+    """#1989:迭代器抛 RuntimeError 后登记还在;同纪元再来一轮不重复计轮
+    (异常路径不动登记,修前没有登记概念)。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, batch_rows=2)
+    rows = [{"k": _k(i), "e": _ev(i)} for i in range(4)]
+    with pytest.raises(RuntimeError):
+        store.apply_round("s", T1, _RowsThenRaise(rows, 3, RuntimeError("boom")),
+                          epoch=1)
+    assert "s" in read_meta(root).get("in_progress", {})
+    rep = store.apply_round("s", T2, rows, epoch=1)
+    assert rep.already_applied == 2          # 第一次已提交的 2 组
+    with RetentionReader.open(root) as rd:
+        for i in range(4):
+            assert rd.lookup(_k(i))[0][1].rounds == 1
+
+
+def test_resume_ignores_journal_for_older_epoch(tmp_path):
+    """#1989:登记是纪元 E、新轮是 E+1(同一批行)→ 全部 +1 轮,
+    登记被新轮覆盖后再清掉。"""
+    root = tmp_path / "hr"
+    meta = {"format": 1, "rebuilt": False, "map_size": MAP_SIZE_START,
+            "sources": {}, "in_progress": {"s": {"epoch": 1,
+                                                 "round_at": fmt_round(T1),
+                                                 "pid": 0,
+                                                 "pid_created": 0.0}}}
+    write_meta(root, meta)
+    store = RetentionStore(root)
+    rows = [{"k": _k(1), "e": _ev(1)}]
+    rep = store.apply_round("s", T2, rows, epoch=2)
+    assert rep.already_applied == 0          # 旧纪元登记不拦新轮
+    with RetentionReader.open(root) as rd:
+        assert rd.lookup(_k(1))[0][1].rounds == 1
+    final = read_meta(root)
+    assert final["sources"]["s"]["epoch"] == 2
+    assert "s" not in final.get("in_progress", {})
+
+
+def test_journal_recorded_before_first_batch(tmp_path):
+    """#1989:迭代器第一次交行时读 meta,in_progress 里已有本源、pid 是自己
+    (修前 KeyError——登记根本不存在)。"""
+    root = tmp_path / "hr"
+
+    rows_seen = {}
+
+    def rows():
+        rows_seen["meta"] = read_meta(root)
+        yield {"k": _k(1), "e": _ev(1)}
+
+    store = RetentionStore(root)
+    store.apply_round("s", T1, rows(), epoch=3)
+    rec = rows_seen["meta"]["in_progress"]["s"]
+    assert rec["epoch"] == 3
+    assert rec["pid"] == os.getpid()
+
+
+def test_round_owner_alive_helper():
+    """#1989:round_owner_alive——自己的 pid + 真实启动时刻 → True;
+    pid 0 / 死进程 → False;缺字段 / 非 dict → None。"""
+    import psutil
+    from ipdb._hashretention._layout import round_owner_alive
+    assert round_owner_alive({"pid": os.getpid(),
+                              "pid_created": psutil.Process().create_time()}) is True
+    assert round_owner_alive({"pid": 0, "pid_created": 0.0}) is False
+    assert round_owner_alive({"pid": 99999999, "pid_created": 1.0}) is False
+    assert round_owner_alive({"pid": os.getpid()}) is None
+    assert round_owner_alive("junk") is None
+
+
+def test_rebuild_from_raw_clears_journal(tmp_path):
+    """#1989:rebuild_from_raw 收尾写 meta 时清掉该源登记。"""
+    root = tmp_path / "hr"
+    _seed_three_rounds(root)
+    meta = read_meta(root)
+    meta["in_progress"] = {"s": {"epoch": 9, "round_at": fmt_round(T1),
+                                 "pid": 0, "pid_created": 0.0}}
+    write_meta(root, meta)
+    rebuild_from_raw(root)
+    assert "s" not in read_meta(root).get("in_progress", {})
+
+
+def test_catchup_round_output_identical_to_uninterrupted_round(tmp_path):
+    """#1989 硬要求 3(字节级):中断后续做补播产出的留档与「一次不停做完整
+    轮」逐字节相同——两张表全部 (键, 值) 对、原始文件字节都相等。时间戳
+    口径:两条路都注入同一 round_at(T1),last_listed_ts / raw round 字段
+    由同一时钟构造相等;生产补播续做轮用当前时刻,last_listed 与原始行
+    落点按设计合法地不同(设计稿 §3.1(4)),不属于本对照面。"""
+    rows = [{"k": _k(i), "e": _ev(i)} for i in range(6)]
+
+    # 路 A:一次不停做完整轮
+    root_a = tmp_path / "a"
+    RetentionStore(root_a, batch_rows=2).apply_round("s", T1, rows, epoch=5)
+
+    # 路 B:第一次 5 组后被杀,第二次续做全 6 组(同一 round_at)
+    root_b = tmp_path / "b"
+    store_b = RetentionStore(root_b, batch_rows=2)
+    with pytest.raises(KeyboardInterrupt):
+        store_b.apply_round("s", T1, _RowsThenRaise(rows, 5, KeyboardInterrupt),
+                            epoch=5)
+    store_b.apply_round("s", T1, rows, epoch=5)
+
+    assert _dump(root_a) == _dump(root_b)
+    assert (root_a / "raw" / "s" / "2026-12-11.jsonl.gz").read_bytes() \
+        == (root_b / "raw" / "s" / "2026-12-11.jsonl.gz").read_bytes()
