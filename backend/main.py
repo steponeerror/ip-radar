@@ -1637,6 +1637,14 @@ async def db_status(request: Request):
     stale_full = status["stale_sources"]
     status["stale_source_count"] = len(stale_full)
     status["stale_sources"] = stale_full[:5]
+    # #1985:物化落后源数(Registry.sources_needing_rebuild(),与调度器
+    # 同 needs_convert 谓词:ptr 缺失 / .rev 过代 / 数据变;与
+    # stale_source_count 的下载鲜度口径不同)。只回计数不回名单:私源名
+    # 不向未点名者泄露(soft 收窄哲学),队列名单位息价值低(逐源标记
+    # 归源状态页另票)。92 源量级每次几十次 stat,5 分钟一拉成本可接受
+    # (工作日志有 100 次实测中位数)。
+    status["rebuild_pending_count"] = len(
+        _ipdb_registry.sources_needing_rebuild())
     # #1564:近 7 天失败面(与 stale_sources 同一道软收窄 —— allowed=
     # scope,私源失败不向未点名者泄露;名单截前 20 条,总数单列)。读数
     # 来自 alerts.db 的 failure_events 持久账(默认只数硬失败 soft=0)。

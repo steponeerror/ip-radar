@@ -133,7 +133,8 @@ describe("DbStatusBar read-only public bar", () => {
   });
 
   it("shows 'N source(s) queued for rebuild' when rebuild_pending_count > 0 (#1985)", async () => {
-    // 物化落后源数(= sources_needing_rebuild 长度;与 stale 不同谓词)
+    // 物化落后源数(= sources_needing_rebuild 长度;与 stale 不同谓词)。
+    // 文案规范源(zh/en): "{n} 个源等待重建" / "{n} source(s) queued for rebuild"
     vi.mocked(getDbStatus).mockResolvedValueOnce({
       last_updated: "2026-09-01T00:00:00Z", total_records: 1,
       scalar_records: 1, threat_records: 0, asset_records: 0,

@@ -588,6 +588,10 @@ class DbStatusOut(_Out):
     # 序)+ 总数。契约只加键不减键;老前端忽略新键不受影响。
     stale_sources: list[str]
     stale_source_count: int
+    # #1985:物化落后源数(= Registry.sources_needing_rebuild() 长度,
+    # needs_convert 谓词;≠ stale_source_count 的原始件鲜度)。只回计数
+    # 不回名单(私源名不向未点名者泄露);契约只加键不减键,老前端忽略。
+    rebuild_pending_count: int = 0
     # #1564:近 7 天失败面(硬失败,soft=0)。与 stale_sources 同一道软收窄
     # (私源失败不向未点名者泄露);名单只回前 20 条(按 count_7d 降序),
     # 源总数单列不截断。契约只加键不减键。

@@ -1383,6 +1383,18 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "英文手册换池失败条目的面板原词需仍与现 locale 一致"},
         ],
     },
+    {
+        "id": "dbstatus-rebuild-pending",
+        "why": "#1985:物化落后源数文案(locale 双语 + DbStatusBar 测试断言)登记防漂",
+        "canonical": {"path": ZH_LOCALE, "key": "dbStatus.rebuildPending"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key",
+             "key": "dbStatus.rebuildPending"},
+            {"path": "frontend/src/components/__tests__/DbStatusBar.test.tsx",
+             "policy": "canonical-each",
+             "fix": "DbStatusBar.test.tsx 的重建排队断言须仍出现两个语种的现文案(#1985)"},
+        ],
+    },
 ]
 
 

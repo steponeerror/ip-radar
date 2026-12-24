@@ -339,6 +339,9 @@ export interface DbStatus {
   // #860:过期源名单(后端只回前 5 个)+ 总数;老后端缺省 → 回退「(stale)」
   stale_sources?: string[];
   stale_source_count?: number;
+  // #1985:物化落后源数(= 后端 sources_needing_rebuild 长度;与
+  // stale_source_count 不同谓词)。老后端缺省 → undefined,不显。
+  rebuild_pending_count?: number;
   // #1564:近 7 天失败面(硬失败;与后端同软收窄,名单前 20 条)。老后端
   // 缺省 → undefined,不显(状态条展示另票)。
   recent_failures?: Array<{
