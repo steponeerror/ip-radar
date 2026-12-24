@@ -421,10 +421,10 @@ jobs:
       - name: Tests — core/ whole-dir (#557)
         run: python -m pytest tests/core -q --durations=15   # --durations=#1277:单条最慢用例榜进日志,零运行时成本
       - name: Tests — remaining suites whole-dir
-        # -ra：skip 原因（含 #1920 镜像指纹守卫用例的完整 skip 理由：源、
+        # -rs：skip 原因（含 #1920 镜像指纹守卫用例的完整 skip 理由：源、
         # 镜像文件、冻结/现读指纹、重冻命令）必须在 CI 日志可见（review-r2
-        # P1-1；warnings summary 本就默认显示，-ra 补 skip）。
-        run: python -m pytest tests/eval tests/evidence tests/lookup tests/source_infra tests/sources tests/auth tests/alerts -q -ra -n auto --dist loadfile --durations=15   # auth/alerts 入闸(R3-F1);#1172 起 xdist 并行,退法见上注释;--durations=#1277 同上
+        # P1-1；warnings summary 本就默认显示，-rs 补 skip；不用更宽的 -ra（review-r3 P2-7：会重复 warnings summary，对齐顶层测试步先例）。
+        run: python -m pytest tests/eval tests/evidence tests/lookup tests/source_infra tests/sources tests/auth tests/alerts -q -rs -n auto --dist loadfile --durations=15   # auth/alerts 入闸(R3-F1);#1172 起 xdist 并行,退法见上注释;--durations=#1277 同上
       # 源数字闸(ADR 0018 机器比对腿):登记表(_sources/ 目录自动发现 + _tokens.py
       # MANAGED)派生 公开源/免钥/带钥/密钥变量 四数,加 cloud_ranges._FEEDS 派生的
       # 云出版商数(#883),与 README(双语)/MANUAL(双语)/

@@ -81,7 +81,7 @@
    "voipbl::mirror_html_prefix",
    "voipbl::mirror_nonascii_top"
   ],
-  "method": "validate_content called with the whole file decoded via utf-8/replace (pre-A3 text signature); #old_* suffix = shrink-guard old file placed at self._path; mirror-derived samples (mirror* names) have digit runs masked to '#' (row counts drift on mirror refresh, #1920); verdicts compared raw unless the expected carries '#'; re-freeze: run content_guard_samples.py --freeze on current code, or checkout frozen_at_commit's code and copy this generator in to keep the pre-A3 cross-check",
+  "method": "validate_content called with the whole file decoded via utf-8/replace (pre-A3 text signature); #old_* suffix = shrink-guard old file placed at self._path; mirror-derived samples (mirror* names) have digit runs masked to '#' (row counts drift on mirror refresh, #1920); digits are normalized at comparison only in cells named in _note.masked_digits, every other cell compares verbatim; to re-freeze keeping the pre-A3 cross-check, checking out frozen_at_commit's code and copying this generator in is not enough — validate_once must also be reverted to the whole-file-text signature before freezing (this table was frozen on the old verdicts with digit replacement, not re-measured on current code)",
   "mirror_files": {
    "aprensec_malware.csv": "818711107eb58dbc",
    "artex_ioc_feed.csv": "1d1fd64ac5b2cf9e",

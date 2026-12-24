@@ -573,14 +573,6 @@ _ALLOWED_DIFFS = {
 }
 
 
-# ── #1920 回修 R3(review-r2 P1-1):镜像指纹守卫用例─────────────────
-# 模块级状态 + 控制器 terminal 钩子在 xdist 下不成立(控制器不导入测试
-# 模块),conftest 汇总行已删;可见性改走两样天然成立的通道:
-# ① 本用例逐镜像文件一条,指纹变 / 缺席即 skip,skip 原因自带全部信息
-#   (源、文件、冻结指纹对现读指纹、重冻命令),``-rs`` / ``-ra`` 必打印
-#   (CI「Tests — remaining suites whole-dir」步已补 ``-ra``);
-# ② 样本表用例剔镜像派生样本时 warnings.warn(xdist 转发进 warnings
-#   summary)。缺件不判「变」:缺件 = 本机无镜像,镜像派生样本本就不建。
 import json as _json
 import re as _re
 
@@ -800,8 +792,10 @@ def test_freeze_aborts_when_mirror_file_absent(tmp_path, monkeypatch,
 def test_freeze_aborts_on_cell_count_change(tmp_path, monkeypatch, capsys):
     """#1920 review-r2 P1-2:冻结前后格数变化时 --freeze 必须响亮失败
     (非 0 退出 + 打印前后格数),不落盘。镜像目录造 20 个空件让缺件
-    检查通过,build_samples 换成单源单格假样本,与现有表的 430 格必不
-    相等(公开名注入,不碰私名,#557)。"""
+    检查通过,build_samples 换成单源单格假样本,与现有表的格数必不
+    相等(格数从提交的期望表现读,不硬编码;公开名注入,不碰私名,
+    #557)。格数检查在 validate_once 复算之前(review-r3 P2-4),不等
+    时不白跑复算。"""
     d = tmp_path / "mirror"
     d.mkdir()
     for filename in {spec[1] for spec in _cg.SOURCE_SPECS.values()
@@ -816,7 +810,19 @@ def test_freeze_aborts_on_cell_count_change(tmp_path, monkeypatch, capsys):
         _cg.freeze()
     assert ei.value.code != 0
     err = capsys.readouterr().err
-    assert "cell count changed" in err and "430" in err
+    frozen = _json.loads(_cg.EXPECTED_JSON.read_text(encoding="utf-8"))
+    old_cells = sum(len(v) for k, v in frozen.items() if k != "_note")
+    assert "cell count changed" in err and str(old_cells) in err
+
+
+def test_frozen_mirror_fingerprints_are_real_files(tmp_path):
+    """review-r3 P2-6:冻结表里不许有 <absent> 指纹(运行时守卫之外的
+    CI 钉子):每个冻结指纹必须不等于同一文件在空镜像目录下的缺件指纹。
+    旧版生成器或手改把缺件冻进表时,这条红并直接指名成因。"""
+    empty_dir = str(tmp_path)
+    for filename, frozen in _FROZEN_MIRROR_FILES.items():
+        assert frozen != _cg.file_fingerprint(filename, empty_dir), (
+            f"{filename} is frozen with the <absent> fingerprint (#1920)")
 
 
 def test_content_guard_does_not_whole_read(tmp_path, monkeypatch):

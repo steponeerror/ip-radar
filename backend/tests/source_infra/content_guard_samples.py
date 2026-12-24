@@ -247,7 +247,6 @@ def freeze() -> None:
     表——那样的表在 CI 上全 ``<absent>`` 与冻结值一致什么都不报,在
     有镜像的机器上则全部「变了」、镜像派生样本全被剔,静默丢覆盖。
     """
-    from ipdb._sources._textlines import FileLines  # noqa: F401 — 口径自证
 
     missing = sorted({spec[1] for spec in SOURCE_SPECS.values()
                       if spec[1] and not (MIRROR_DIR / spec[1]).exists()})
@@ -265,12 +264,23 @@ def freeze() -> None:
         old = json.loads(EXPECTED_JSON.read_text(encoding="utf-8"))
         old_cells = sum(len(v) for k, v in old.items() if k != "_note")
 
+    # 格数检查提到 validate_once 复算之前(review-r3 P2-4):格数只由
+    # build_samples 的样本数决定,不等时不必白跑几分钟复算才报错。
+    samples_by_src = build_samples()
+    n = sum(len(v) for v in samples_by_src.values())
+    if old_cells is not None and old_cells != n:
+        print(f"freeze aborted — cell count changed: frozen table had "
+              f"{old_cells} cells, re-freeze produced {n}; investigate the "
+              "delta before re-freezing (#1920, review-r2 P1-2)",
+              file=sys.stderr)
+        raise SystemExit(1)
+
     sha = subprocess.run(["git", "rev-parse", "--short=9", "HEAD"],
                          cwd=REPO_ROOT, capture_output=True,
                          text=True).stdout.strip()
     table: dict[str, object] = {}
     masked: list[str] = []
-    for src_name, samples in build_samples().items():
+    for src_name, samples in samples_by_src.items():
         cls = _source_class(SOURCE_SPECS[src_name][0])
         out: dict[str, str | None] = {}
         for s_name, (body, old) in samples.items():
@@ -281,13 +291,6 @@ def freeze() -> None:
                 verdict = _mask_mirror_digits(verdict)
             out[s_name] = verdict
         table[src_name] = out
-    n = sum(len(v) for k, v in table.items() if k != "_note")
-    if old_cells is not None and old_cells != n:
-        print(f"freeze aborted — cell count changed: frozen table had "
-              f"{old_cells} cells, re-freeze produced {n}; investigate the "
-              "delta before re-freezing (#1920, review-r2 P1-2)",
-              file=sys.stderr)
-        raise SystemExit(1)
     table["_note"] = {
         "frozen_at_commit": sha,
         "call_signature": "FileLines (current code)",
