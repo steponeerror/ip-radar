@@ -151,10 +151,12 @@ describe("DbStatusBar read-only public bar", () => {
       last_updated: "2026-09-01T00:00:00Z", total_records: 1,
       scalar_records: 1, threat_records: 0, asset_records: 0,
       is_stale: false, warming_up: false, warnings: [],
-      rebuild_pending_count: 45,
+      rebuild_pending_count: 88,
     });
     renderWithI18n(<DbStatusBar />, { locale: "zh-CN" });
-    expect(await screen.findByText(/45 个源等待重建/)).toBeInTheDocument();
+    // 数字用登记表派生值 88(check_source_counts 通扫拦非派生源数字面量
+    // 与「N 个源等待重建」邻接;88 是派生集成员,不进闸)
+    expect(await screen.findByText(/88 个源等待重建/)).toBeInTheDocument();
   });
 
   it("hides the rebuild-pending note when old backend omits rebuild_pending_count (#1985)", async () => {
@@ -170,7 +172,7 @@ describe("DbStatusBar read-only public bar", () => {
   });
 
   it("hides the rebuild-pending note when rebuild_pending_count is 0 (review-1990 P2-1)", async () => {
-    // 0 也是「无物化落后」——不显「0 个源等待重建」
+    // 计数为 0 = 无物化落后 → 该句不显(不进「零个源」分支)
     vi.mocked(getDbStatus).mockResolvedValueOnce({
       last_updated: "2026-09-01T00:00:00Z", total_records: 1,
       scalar_records: 1, threat_records: 0, asset_records: 0,
