@@ -110,6 +110,8 @@ def test_budget_resolution_precedence(monkeypatch):
     monkeypatch.delenv("IP_RADAR_MEM_BUDGET_MB", raising=False)
     # 缺省 500
     assert mem_ticket.resolve_budget_mb("no-such-source", None) == 500
+    # rir_org 行随 #1981 出列后回到通用线(钉住:有人把豁免行加回来这里红)
+    assert mem_ticket.resolve_budget_mb("rir_org", None) == 500
     # --budget-mb(源属性透传)> 500
     assert mem_ticket.resolve_budget_mb("no-such-source", 300) == 300
     # LIMITS > 源属性(治理面优先,清单内源改预算走清单评审)
