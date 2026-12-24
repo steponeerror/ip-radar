@@ -197,8 +197,7 @@ class TestBadPageRetryThenContinue:
              "results": [_pulse(_iso(2), "2.2.2.2")]},
             {"count": 2, "next": None, "results": []},
         ])
-        monkeypatch.setattr(OtxSource, "_fetch", fake)
-        monkeypatch.setenv("OTX_API_KEY", "test-key")
+        _run(OtxSource(tmp_path), monkeypatch, None, fake=fake)
         with caplog.at_level("INFO"):
             OtxSource(tmp_path).download()
         assert _pages_requested(fake) == [1, 2, 2, 3]
@@ -219,8 +218,7 @@ class TestBadPageRetryThenContinue:
         fake = _SeqPages([
             {"count": 1, "next": "https://x?page=2", "results": []},
         ])
-        monkeypatch.setattr(OtxSource, "_fetch", fake)
-        monkeypatch.setenv("OTX_API_KEY", "test-key")
+        _run(OtxSource(tmp_path), monkeypatch, None, fake=fake)
         with pytest.raises(RuntimeError, match="results"):
             OtxSource(tmp_path).download()
         assert _pages_requested(fake) == [1]
@@ -231,8 +229,7 @@ class TestBadPageRetryThenContinue:
         data …),不落盘不写游标(review-1986 P2-4 钉子)。"""
         fake = _DieOnRetry(
             {"count": 9, "next": "https://x?page=2", "results": []})
-        monkeypatch.setattr(OtxSource, "_fetch", fake)
-        monkeypatch.setenv("OTX_API_KEY", "test-key")
+        _run(OtxSource(tmp_path), monkeypatch, None, fake=fake)
         with pytest.raises(RuntimeError, match="partial data"):
             OtxSource(tmp_path).download()
         assert _pages_requested(fake) == [1, 2, 2]

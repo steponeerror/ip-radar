@@ -100,8 +100,12 @@ def _read_csv(path) -> set[tuple[str, str, str, str]]:
         return {tuple(r) for r in csv.reader(f)}
 
 
-def _run(src, monkeypatch, pages, budget=None):
-    fake = _FakePages(pages)
+def _run(src, monkeypatch, pages, budget=None, fake=None):
+    """fake 可传入现成的假 _fetch(如 test_otx_stream_end.py 的有状态
+    fake,review-1986 P2-4):传了就不建 _FakePages,patch 站点仍只有
+    本文件这一处(#557 基线只降不升)。"""
+    if fake is None:
+        fake = _FakePages(pages)
     monkeypatch.setattr(OtxSource, "_fetch", fake)
     monkeypatch.setenv("OTX_API_KEY", "test-key")
     if budget is not None:
