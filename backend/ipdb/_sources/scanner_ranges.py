@@ -154,16 +154,18 @@ class ScannerRangesSource(Source):
     def download(self, token: CancelToken | None = None) -> None:
         """67 路拼接单 CSV。#1964 起逐路守卫:MISP 路 JSON 坏体此前整次
         炸(无记账)、零条目列表此前静默缩水拼入 —— 现均记
-        last_partial_failure(warninglist 名作路名),其余路照常落盘;
-        全部路零条目 = 整次失败不写盘,旧文件字节不动。xpanse 路零命中
-        炸响(ValueError)是既有整次失败语义,原样保留。66 条 MISP 单表
-        无「合法为空」记载(facts-1964 §3,快照仅合并件 46,007 行拆不到
-        路),零条目一律记失败。"""
+        last_partial_failure(warninglist 名作路名),其余路照常落盘。
+        语义变化(有意,#1964 / review-1967 P2):修前任一路失败 = 整次
+        失败、旧文件整件保留,修后单路瞬时故障会落一个缺该路证据的新
+        文件、窗口 ≥1h(退避梯首档;与 cloud_ranges / dataplane SA-F1
+        同款;review-1967 重点 1:MISP 路大面积 partial 后调度升退避梯
+        重试,数据照常更新,后果有界可见)。66 条 MISP 单表无「合法为
+        空」记载(facts-1964 §3),零条目一律记失败。xpanse 路零命中
+        炸响(ValueError)是既有整次失败语义,原样保留。"""
         self._data_dir.mkdir(parents=True, exist_ok=True)
         rows = []
         failed: list[str] = []
         errors: dict[str, str] = {}   # 路名 → 错误尾摘(#880 同式)
-        zero_entry: list[str] = []
         for name, url, vendor, fmt in _FEEDS:
             # #850:每路开抓前查一次令牌并传进 _http_get(#835 同款)。
             if token is not None and token.is_cancelled():
@@ -185,19 +187,13 @@ class ScannerRangesSource(Source):
                 logger.warning(f"scanner_ranges {name}: no entries parsed")
                 failed.append(name)
                 errors[name] = "no entries parsed; likely an error page"
-                zero_entry.append(name)
                 continue
             rows.extend((cidr, vendor) for cidr in parsed)
         self.last_partial_failure = failed
         self.last_partial_errors = errors
-        if not rows:
-            if len(zero_entry) == len(_FEEDS):
-                raise RuntimeError(
-                    f"{self.name}: no entries parsed; likely an error page, "
-                    "existing data file kept")
-            raise RuntimeError(
-                f"scanner_ranges: all feeds failed to download "
-                f"({len(failed)} of {len(_FEEDS)})")
+        # 「全部路零条目 = 整次失败」的总地板在本源不可达(re-1967 P3-1):
+        # xpanse 路要么零命中炸响 ValueError(上面的 raise),要么至少
+        # 产出 1 行 —— 走到这里 rows 必非空,无需再兜底。
         atomic_write_bytes(self._path,
                            "".join(f"{c},{v}\n" for c, v in rows).encode("utf-8"))
 

@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .._source_base import Source, error_tail
-from ._base import DEFAULT_USER_AGENT, _pure_comment_line
+from ._base import DEFAULT_USER_AGENT, _count_cidr_lines, _pure_comment_line
 from ._download import (
     CancelToken, CancelledError, atomic_write_bytes, download_file, redact_url)
 # #497 第二张:裸 urlopen 收回公共传输层(此前全仓唯一绕开传输层的源:
@@ -29,24 +29,6 @@ _ISP_FILES = {
     "mo": ("MO", "澳门"),
     "tw": ("TW", "台湾"),
 }
-
-
-def _count_cidr_lines(data: bytes) -> int:
-    """#1964:一段 CIDR 列表体里 _member_rows 收得下的行数(非纯注释、
-    ip_network(strict=False) 可解析);守卫与读侧同一解析器。"""
-    import ipaddress as _ipa
-    n = 0
-    for line in data.decode("utf-8", errors="ignore").splitlines():
-        line = line.strip()
-        if not line or _pure_comment_line(line):
-            continue
-        try:
-            _ipa.ip_network(line, strict=False)
-        except (ValueError, _ipa.AddressValueError,
-                _ipa.NetmaskValueError):
-            continue
-        n += 1
-    return n
 
 
 class ChineseISPSource(Source):

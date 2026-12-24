@@ -19,6 +19,7 @@ import json
 import os
 import pkgutil
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -110,10 +111,17 @@ def test_roster_download_overrides_fully_accounted():
 
 
 def test_roster_no_gap_guards_still_present():
-    """无缺口类的既有守卫文案/钩子名逐个仍在(facts-1964 主表)。"""
+    """无缺口类的既有守卫文案/钩子名逐个仍在(facts-1964 主表)。
+    三个弱钉子类(re-1967 P3-2:钉子词在 harvest / 日志串里也出现,
+    整类源码查子串在守卫删掉后不会红)改查 download 源码。"""
     classes = _all_download_overrides()
+    # re-1967 P3-2:这三个钉子只在 download 里查才有意义。
+    WEAK_NAILS = {"GeoLiteCitySource", "ThreatFoxSource",
+                  "OtxSubscribedSource"}
     for name, markers in NOGAP_CLASSES.items():
-        src = inspect.getsource(classes[name])
+        cls = classes[name]
+        src = inspect.getsource(
+            cls.download if name in WEAK_NAILS else cls)
         for marker in markers:
             assert marker in src, f"{name}: 守卫钉子 {marker!r} 消失"
 
@@ -150,6 +158,10 @@ BAD_BODIES = {
     "semi_comment": b"; just a comment line\n; another one\n",
     "html": b"<html><head><title>Service Unavailable</title></head>"
             b"<body>oops: 503</body></html>\n",
+    # 空体(S3 四种体,re-1967 P3-6):多数源走零条目线,个别源有
+    # 更早的既有空体判(stopforumspam「Empty response」、dataplane
+    # 「empty response」),同样是这一路失败,矩阵断言按源放宽匹配。
+    "empty": b"",
 }
 GOOD_V4 = b"203.0.113.0/24\n"
 GOOD_V6 = b"2001:db8::/32\n"
@@ -175,7 +187,9 @@ def test_dshield_comment_html_body_rejected(tmp_path):
         s = DshieldSource(data_dir=tmp_path)
         s._path.write_bytes(_OLD_FILE)
         s._http_get = _stub_http({"block.txt": body})
-        with pytest.raises(RuntimeError, match="no entries parsed"):
+        # 空体撞既有「Empty response」判,同为失败。
+        with pytest.raises(RuntimeError,
+                           match="no entries parsed|Empty response"):
             s.download()
         assert s._path.read_bytes() == _OLD_FILE, label
 
@@ -205,7 +219,9 @@ def test_stopforumspam_bad_bodies_rejected(tmp_path, monkeypatch):
         monkeypatch.setattr(mod, "download_file", _fake_download_file(body))
         s = mod.StopForumSpamSource(data_dir=tmp_path)
         s._path.write_bytes(_OLD_FILE)
-        with pytest.raises(RuntimeError, match="no entries parsed"):
+        # 空体撞既有「Empty response」判(比零条目线更早),同为失败。
+        with pytest.raises(RuntimeError,
+                           match="no entries parsed|Empty response"):
             s.download()
         assert s._path.read_bytes() == _OLD_FILE, label
 
@@ -277,7 +293,9 @@ def test_gaoyifan_all_routes_bad_body_no_write(tmp_path):
         s._data_dir.mkdir(parents=True, exist_ok=True)
         s._path.write_bytes(_OLD_FILE)
         s._http_get = _stub_http({"china.txt": body, "china6.txt": body})
-        with pytest.raises(RuntimeError, match="no entries parsed"):
+        # 空体撞既有「empty response」判,同为失败。
+        with pytest.raises(RuntimeError,
+                           match="no entries parsed|empty response"):
             s.download()
         assert s._path.read_bytes() == _OLD_FILE, label
 
@@ -328,7 +346,9 @@ def test_dataplane_all_signals_bad_body_no_write(tmp_path):
         s._path.write_bytes(_OLD_FILE)
         s._http_get = _stub_http(
             _dataplane_routes(list(DataplaneSource.SIGNALS), body))
-        with pytest.raises(RuntimeError, match="no entries parsed"):
+        # 空体撞既有「empty response」逐路判(记账后全挂走旧文案),同为失败。
+        with pytest.raises(RuntimeError,
+                           match="no entries parsed|all signals failed"):
             s.download()
         assert s._path.read_bytes() == _OLD_FILE, label
 
@@ -361,8 +381,9 @@ def _cdn_routes(bad: list, body):
     return routes
 
 
-# cloudflare 路解析是逐行松扫(带冒号行即收),坏体用无冒号 HTML:
-# 0 条可解析 CIDR 且含 '<'(任务书 S2 点名的判法)。
+# cloudflare 路解析是逐行松扫(带冒号行即收),download 在解析后再过
+# 一道 ip_network 语义闸(re-1967 P1),含冒号 HTML 照样判这一路失败,
+# 垃圾行不进文件;无冒号体留作纯形态护栏用例。
 _HTML_NO_COLON = b"<html><body>service unavailable</body></html>\n"
 
 
@@ -372,24 +393,24 @@ def test_cdn_edges_single_route_bad_body_partial(tmp_path, bad_route):
     from ipdb._sources.cdn_edges import CdnEdgesSource
     s = CdnEdgesSource(data_dir=tmp_path)
     s._path.write_bytes(_OLD_FILE)
-    s._http_get = _stub_http(_cdn_routes([bad_route], _HTML_NO_COLON))
+    s._http_get = _stub_http(_cdn_routes([bad_route], BAD_BODIES["html"]))
     s.download()
     content = s._path.read_bytes()
     assert _OLD_FILE not in content
     assert b"203.0.113" in content
+    assert b"<" not in content   # 含冒号 HTML 垃圾行不进文件(re-1967 P1)
     assert s.last_partial_failure == [bad_route]
     if bad_route.startswith("ips-"):
+        # json 两路坏体走 json.loads 炸路径,文案是解析错误尾摘。
         assert "no entries parsed" in s.last_partial_errors[bad_route]
 
 
 def test_cdn_edges_all_routes_bad_body_no_write(tmp_path):
-    # cdn 的 cloudflare 路是逐行松扫(带冒号行即收),含冒号 HTML 会被
-    # 当条目收进 —— 这是解析器既有形态(任务书 S2 只点名「0 CIDR 且含
-    # '<'」的坏体判),全路坏体矩阵用无冒号 HTML;json 两路坏体走
-    # json.loads 炸路径,同样整次失败。
+    # 含冒号 HTML 也进矩阵(re-1967 P1):cloudflare 路解析后过
+    # ip_network 语义闸,垃圾行 0 条合法 CIDR = 这一路失败;
+    # json 两路坏体走 json.loads 炸路径,同样整次失败。
     from ipdb._sources.cdn_edges import CdnEdgesSource
     bodies = {**BAD_BODIES, "html_no_colon": _HTML_NO_COLON}
-    bodies.pop("html")   # 含冒号 HTML 松扫会收垃圾行,见上注
     for label, body in bodies.items():
         s = CdnEdgesSource(data_dir=tmp_path)
         s._path.write_bytes(_OLD_FILE)
@@ -557,7 +578,9 @@ def test_cn_isp_all_feeds_bad_body_no_write(tmp_path, monkeypatch):
         for name in mod._ISP_FILES:
             (s._isp_dir / f"{name}.txt").write_bytes(_OLD_FILE)
         monkeypatch.setattr(mod, "download_file", _fake_download_file(body))
-        with pytest.raises(RuntimeError, match="no entries parsed"):
+        # 空体被既有空判先行记账,全挂走旧文案,同为失败。
+        with pytest.raises(RuntimeError,
+                           match="no entries parsed|all CN ISP files"):
             s.download()
         for name in mod._ISP_FILES:
             assert (s._isp_dir /
@@ -577,9 +600,13 @@ def test_cn_isp_all_good_still_written(tmp_path, monkeypatch):
 
 # ── 3. 真文件回喂(镜像里有的源;成功路径改前改后字节相同)──
 
-_PROD_DIR = os.environ.get("IPRADAR_1931_PROD_DIR",
-                           "/home/huxiao/dev/pi-ip-lookup-tool/"
-                           ".eval-prod-data.fresh-20261224")
+# 生产数据只读快照(untracked 本地件,CI 两处都没有 → skip)。
+# 缺省对齐 test_comment_only_guard 的写法(re-1967 P3-8),不写死本机
+# 绝对路径。
+REPO_ROOT = Path(__file__).resolve().parents[3]
+_PROD_DIR = os.environ.get(
+    "IPRADAR_1931_PROD_DIR",
+    str(REPO_ROOT / ".eval-prod-data.fresh-20261224"))
 
 
 def _prod(name: str):
@@ -646,7 +673,109 @@ def test_replay_gaoyifan_real_file(tmp_path):
     assert s._path.read_bytes() == data
 
 
-# cdn_edges / scanner_ranges / dataplane 的逐路原始响应不在镜像里
-# (镜像只有拼接后的合并件,无法可靠反拆回各路),真文件回喂按任务书
-# 写明跳过;三源的成功路径守卫只加计数、不动拼写字节,垃圾矩阵里的
-# all_good 用例已覆盖落盘格式不变。
+# scanner_ranges 合并件 (cidr,厂商名) 可按厂商分组重组逐路回喂
+# (re-1967 P2:厂商名与 66 张表一一对应;只有 CIRCL 对应两张表,拆
+# 不开,整块归第一张,第二张空表被记 partial —— 回喂前提的已知代价,
+# 落盘字节不受影响)。dataplane 按「# Dataplane.org」段头切分;cdn
+# 按 provider + v4/v6 分族重组四路。三源都先断言重组 == 镜像字节
+# 自证前提(gaoyifan 用例同款),回喂后落盘 == 镜像字节。
+
+def _replay_scanner_routes(data: bytes):
+    from ipdb._sources.scanner_ranges import _FEEDS, _MISP_LISTS
+    groups = {}
+    for line in data.decode("utf-8").splitlines():
+        if not line:
+            continue
+        cidr, vendor = line.split(",", 1)
+        groups.setdefault(vendor, []).append(cidr)
+    routes = {}
+    circl_done = False
+    for name, url, vendor, fmt in _FEEDS:
+        if fmt == "misp":
+            cids = groups.get(vendor, [])
+            if vendor == "CIRCL":
+                # CIRCL 两表拆不开:整块归第一张,第二张空表 ——
+                # 回喂前提的已知代价,落盘字节不受影响。
+                cids = [] if circl_done else cids
+                circl_done = True
+            else:
+                assert cids, f"{name}: 重组出空表({vendor!r} 无行)"
+            routes[url] = json.dumps({"list": cids}).encode()
+        else:
+            routes[url] = ("\n".join(groups.get(vendor, [])) + "\n").encode()
+    return routes, [n for n, _u, v, f in _FEEDS
+                    if f == "misp" and v == "CIRCL"][-1]
+
+
+def test_replay_scanner_ranges_real_file(tmp_path):
+    from ipdb._sources.scanner_ranges import ScannerRangesSource, _MISP_LISTS
+    data = _prod("scanner_ranges.csv")
+    routes, circl_ssh = _replay_scanner_routes(data)
+    s = ScannerRangesSource(data_dir=tmp_path)
+    s._http_get = _stub_http(routes)
+    s.download()
+    assert s._path.read_bytes() == data
+    # CIRCL 两表拆不开的已知代价:第二张空表记 partial,其余路干净。
+    assert s.last_partial_failure == [circl_ssh]
+    assert "no entries parsed" in s.last_partial_errors[circl_ssh]
+
+
+def _replay_cdn_routes(data: bytes):
+    groups = {}
+    for line in data.decode("utf-8").splitlines():
+        if not line:
+            continue
+        cidr, provider = line.split(",", 1)
+        groups.setdefault(provider, []).append(cidr)
+    def _fam(cs):
+        return [c for c in cs if ":" not in c], [c for c in cs if ":" in c]
+    cf4, cf6 = _fam(groups["CloudFront"])
+    cl4, cl6 = _fam(groups["Cloudflare"])
+    fl4, fl6 = _fam(groups["Fastly"])
+    return {
+        # aws 的列表元素是带 service 键的对象(解析按 p.get("ip_prefix") 取)。
+        "ip-ranges.json": json.dumps({
+            "prefixes": [{"ip_prefix": c, "service": "CLOUDFRONT"} for c in cf4],
+            "ipv6_prefixes": [{"ipv6_prefix": c, "service": "CLOUDFRONT"}
+                              for c in cf6]}).encode(),
+        "ips-v4": ("\n".join(cl4) + "\n").encode(),
+        "ips-v6": ("\n".join(cl6) + "\n").encode(),
+        "public-ip-list": json.dumps({
+            "addresses": fl4, "ipv6_addresses": fl6}).encode(),
+    }
+
+
+def test_replay_cdn_edges_real_file(tmp_path):
+    from ipdb._sources.cdn_edges import CdnEdgesSource
+    data = _prod("cdn_edges.csv")
+    routes = _replay_cdn_routes(data)
+    s = CdnEdgesSource(data_dir=tmp_path)
+    s._http_get = _stub_http(routes)
+    s.download()
+    assert s._path.read_bytes() == data
+    assert s.last_partial_failure == []
+
+
+def test_replay_dataplane_real_file(tmp_path):
+    """join 件 = 11 路原始响应 b"\n".join 拼接,按「# Dataplane.org -
+    for operators」段头反拆;重组 == 镜像先自证前提。"""
+    from ipdb._sources.dataplane import DataplaneSource
+    data = _prod("dataplane.txt")
+    marker = b"# Dataplane.org - for operators"
+    starts = [0]
+    pos = data.find(marker)
+    assert pos == 0, "镜像未以段头开头,拆路前提不成立"
+    while pos != -1:
+        starts.append(pos)
+        pos = data.find(marker, pos + 1)
+    parts = [data[starts[i]:(starts[i + 1] - 1 if i + 1 < len(starts)
+                                      else len(data))]
+             for i in range(1, len(starts))]
+    assert len(parts) == len(DataplaneSource.SIGNALS)
+    assert b"\n".join(parts) == data, "镜像拆路重组不复原,回喂前提不成立"
+    s = DataplaneSource(data_dir=tmp_path)
+    s._http_get = _stub_http(dict(zip(DataplaneSource.SIGNALS.values(),
+                                      parts)))
+    s.download()
+    assert s._path.read_bytes() == data
+    assert s.last_partial_failure == []

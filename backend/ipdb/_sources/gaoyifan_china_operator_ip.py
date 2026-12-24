@@ -20,7 +20,7 @@ from ._download import (CancelledError, CancelToken, atomic_write_bytes,
                         redact_url, redact_url_in_text)
 from .._evidence import Evidence
 from .._source_base import Source, error_tail
-from ._base import _pure_comment_line
+from ._base import _count_cidr_lines, _pure_comment_line
 
 logger = logging.getLogger(__name__)
 
@@ -28,24 +28,6 @@ _V4_URL = ("https://raw.githubusercontent.com/gaoyifan/"
            "china-operator-ip/ip-lists/china.txt")
 _V6_URL = ("https://raw.githubusercontent.com/gaoyifan/"
            "china-operator-ip/ip-lists/china6.txt")
-
-
-def _count_cidr_lines(data: bytes) -> int:
-    """#1964:一段 CIDR 列表体里 harvest 收得下的行数(非纯注释、
-    ip_network(strict=False) 可解析);守卫与 harvest 同一解析器。"""
-    import ipaddress as _ipa
-    n = 0
-    for line in data.decode("utf-8", errors="ignore").splitlines():
-        line = line.strip()
-        if not line or _pure_comment_line(line):
-            continue
-        try:
-            _ipa.ip_network(line, strict=False)
-        except (ValueError, _ipa.AddressValueError,
-                _ipa.NetmaskValueError):
-            continue
-        n += 1
-    return n
 
 
 class GaoyifanChinaOperatorIPSource(Source):
