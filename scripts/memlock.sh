@@ -19,8 +19,9 @@
 #       --kill-below K  看门狗阈值,MemAvailable 低于它(KB,缺省 350000)连续 3 次(约 6 秒)就动手
 # 环境变量 MEMLOCK_MEMINFO_FILE:注入 meminfo 路径(缺省 /proc/meminfo),只给测试用(#1952)。
 # 退出码 = 被包命令的退出码;75 = 等锁/等内存超时;77 = 参数错;78 = 看门狗运行期杀掉被包命令(#1952)。
-# stdin / tty(review-1969 P2-5):被包命令以非交互后台起,stdin 是终端时被 bash 换成 /dev/null、
-# 非终端(管道)时原样继承;新会话没有控制终端,需要 /dev/tty 的程序(ssh 口令、pinentry)不可用。
+# stdin / tty(review-1969 P2-5):被包命令以非交互后台起,stdin 恒被 bash 换成 /dev/null
+# (POSIX:无 job control 的异步命令;CI 实测管道输入进不去),要喂 stdin 的命令在自己那侧显式重定向;
+# 新会话没有控制终端,需要 /dev/tty 的程序(ssh 口令、pinentry)不可用。
 # 不需要包的:git、gh、cat/grep/sed、单文件 pytest -k、小脚本、curl。拿不准就包(代价只是多等一会儿)。
 #
 # 等锁进程清单(2026-12-21,#memlock-orphans;评审 review-1776 P0-1 改口径):

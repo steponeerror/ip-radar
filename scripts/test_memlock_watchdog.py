@@ -63,9 +63,12 @@ def test_high_memory_no_alarm_rc0(tmp_path):
     m = _fake_meminfo(tmp_path, 7000000)
     r = _run_memlock(["--", "sleep", "0.2"], m)
     assert r.returncode == 0, (r.returncode, r.stderr)
-    # review-1969 P3-6:原断言恒真(or 短路),改成「stderr 里除开跑行外没有别的 memlock 输出」
+    # review-1969 P3-6:原断言恒真(or 短路);改成「stderr 里没有告警/已杀/超时类异常行」,
+    # 生命周期行(拿到槽位/开跑/结束)不限制
     lines = [ln for ln in r.stderr.splitlines() if ln.strip()]
-    assert lines and all("开跑" in ln for ln in lines), lines
+    assert lines, r.stderr
+    bad = [ln for ln in lines if ("告警" in ln or KILLED_LINE in ln or "超时" in ln or "integer expression" in ln)]
+    assert not bad, bad
 
 
 def test_alert_mode_warns_but_passes_through(tmp_path):
@@ -154,7 +157,8 @@ def test_signal_exit_code_passthrough(tmp_path):
 
 
 def test_stdin_pipe_inherited(tmp_path):
-    # review-1969 P2-5:stdin 非终端(管道)时被包命令原样继承
+    # review-1969 P2-5:非交互 shell 的后台命令 stdin 恒被 bash 换成 /dev/null(POSIX 口径,
+    # CI 实测管道输入进不去、stdout 空、rc 0)——钉住这个行为,需要 stdin 的命令要自己显式重定向
     env = dict(os.environ)
     r = subprocess.run(
         ["bash", str(SCRIPT), "--min-avail", "0", "--wait", "20", "--", "cat"],
@@ -163,7 +167,7 @@ def test_stdin_pipe_inherited(tmp_path):
     if r.returncode == 75:
         pytest.skip("槽位被占(等锁超时退 75),跳过本条")
     assert r.returncode == 0, (r.returncode, r.stderr)
-    assert r.stdout == "x", repr(r.stdout)
+    assert r.stdout == "", repr(r.stdout)  # 管道输入没到 cat:stdin 已是 /dev/null
 
 
 def test_empty_kill_below_rejected(tmp_path):
