@@ -885,12 +885,12 @@ def test_startup_round_reads_real_files_after_refresh_idle(tmp_path,
         # refresh_busy 轮询 + 线程调度会顶穿 5 s)。等 warm 线程首读完成
         # 的真实信号 _startup_round_done,上限对齐本用例设的启动等待上限
         # 30 s;事件置位时 warm_files 的「2 files」日志已先落(caplog 跨
-        # 线程同步捕,logging 在 _round_all 返回前发出),这里只留短轮询
-        # 兜 handler 顺序。
+        # 线程同步捕,logging 在 _round_all 返回前发出),直接断言即可。
         done = warm._startup_round_done
         assert done is not None and done.wait(30.0), \
             f"启动轮首读 30 s 内未完成(caplog.text={caplog.text!r})"
-        assert _wait_until(lambda: "ssd-cache warm: 2 files" in caplog.text, 2)
+        assert "ssd-cache warm: 2 files" in caplog.text, \
+            f"启动轮已结束但整读行不对(caplog.text={caplog.text!r})"
     assert "starting after" in caplog.text
 
 

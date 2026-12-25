@@ -262,7 +262,9 @@ _stop_ev: threading.Event | None = None
 _wake: threading.Event | None = None
 # 启动轮首读完成信号(#2002):start_background() 造、_startup_round() 的
 # _round_all() 返回(或抛错)后置位;测试用它等真实完成,不再盯固定 5 秒
-# 的日志轮询(CI 慢机下 1 s 轮询 + 调度延迟会顶穿 5 s)。生产行为不变。
+# 的日志轮询(CI 慢机下 1 s 轮询 + 调度延迟会顶穿 5 s)。等待中途被叫停
+# 走提前 return、refresh_busy() 在 _round_all() 之前抛错,这两种情况不
+# 置位;无生产消费方。生产行为不变。
 _startup_round_done: threading.Event | None = None
 _thread: threading.Thread | None = None
 _pending_lock = threading.Lock()
