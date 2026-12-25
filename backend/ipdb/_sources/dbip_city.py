@@ -17,12 +17,24 @@ DERIVED_SOURCES declaration — it votes, it is not treated as a copy.
 import csv
 import gzip
 import ipaddress
+import logging
 import socket
 import struct
+import zlib
+
+logger = logging.getLogger(__name__)
 
 from .._evidence import Evidence
 from .._source_base import Source
 from ._base import DEFAULT_USER_AGENT
+
+# 行数下限(#2015):2026-11-30 件实测 7,777,816 行
+# (docs/reports/2026-12-25-batch-day2/facts-2015.md §5.1),留约 35% 余量;
+# 月更 dump 只增不减。误拒的解脱 = 经评审下调 _MIN_ROWS;不要删旧
+# 原始件——下限是写死常数,删件不改它,重下的件照样被拒,只会把上月
+# 好件弄丢(codelake_hashes 的「删件重下」能用是因为它的半量守卫拿旧
+# 件头注声明数当基准,本源没有这个前提)。
+_MIN_ROWS = 5_000_000
 
 
 def _v4_int(s: str) -> int | None:
@@ -92,21 +104,48 @@ class DbIpCitySource(Source):
 
     def download(self, token=None):
         from ._download import download_file
+
+        def _validate(path):
+            # #2015 落盘前校验(在 scratch 上,经 download_file 的 validate=
+            # 钩子):gzip 模块读到底自动验 CRC32 + ISIZE,截断抛 EOFError、
+            # 篡改抛 BadGzipFile(现行 read(64) 试开对「合法 gzip 外壳 +
+            # 内容截断」放行,facts-2015 §5.2 实测);同时数行,低于
+            # _MIN_ROWS 拒收。此前是先 os.replace 落盘、后试开、坏了
+            # unlink——那时旧件已被顶掉,坏件一来旧件也没了,与
+            # 「证据永不灭失」冲突;现在旧件只在新件验过后才被替换。
+            rows = 0
+            try:
+                with gzip.open(path, "rb") as f:
+                    while True:
+                        chunk = f.read(65536)
+                        if not chunk:
+                            break
+                        rows += chunk.count(b"\n")
+            except (EOFError, gzip.BadGzipFile, zlib.error) as exc:
+                # 只包 gzip 内容损坏(截断/篡改);OSError、MemoryError 等
+                # 原样上抛,账本才能记成 disk / memory 而不是 parse。
+                raise RuntimeError(
+                    f"dbip_city: corrupt gzip stream ({exc}); "
+                    f"existing data file kept") from exc
+            if rows < _MIN_ROWS:
+                raise RuntimeError(
+                    f"dbip_city: only {rows} rows (<{_MIN_ROWS}) — "
+                    f"existing data file kept")
+
         try:
             download_file(self.url, self._path, token=token,
-                          headers={"User-Agent": DEFAULT_USER_AGENT})
-        except Exception:
+                          headers={"User-Agent": DEFAULT_USER_AGENT},
+                          validate=_validate)
+        except Exception as exc:
             # early-month: current-month file not published yet → previous month
+            # 不改控制流(仍对所有异常回退),但持续拒收必须在日志里可见:
+            # 当月件被拒、上月件完好时任务报 done,不记这笔就没人知道。
+            logger.warning(
+                "dbip_city: current-month download rejected, falling back "
+                "to previous month (%s: %s)", type(exc).__name__, exc)
             download_file(self._prev_month_url, self._path, token=token,
-                          headers={"User-Agent": DEFAULT_USER_AGENT})
-        # try-open validation: corrupt/empty → unlink, LMDB keeps serving (cf. geolite)
-        try:
-            with gzip.open(self._path, "rt", encoding="utf-8", errors="replace") as f:
-                if not f.read(64):
-                    raise ValueError("empty gzip")
-        except Exception:
-            self._path.unlink(missing_ok=True)
-            raise
+                          headers={"User-Agent": DEFAULT_USER_AGENT},
+                          validate=_validate)
 
     def harvest(self):
         if not self._path.exists():

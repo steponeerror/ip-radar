@@ -287,3 +287,114 @@ def test_payload_lacks_and_not_a_valid_payload_classified_parse():
     assert classify_failure(
         "download", None, "download",
         "ransomware_live: payload lacks an 'objects' list") == ("parse", None)
+
+
+# ── #1993:rev-index(反查索引第二遍 _iter_entry_buckets)与 compact
+# (归档后索引压实)两处心跳,接线测试照上面那组写法(独立子进程 +
+# 公共 set_stage_sink 缝,不加私名 patch;删掉调用必红)。─────────────
+
+_REV_INDEX_PROBE = r"""
+import json, sys, time
+sys.path.insert(0, sys.argv[2])
+from pathlib import Path
+from ipdb import _strkeys
+from ipdb._sources import _lmdb
+
+seen = []
+_slept = set()
+
+
+def _sink(msg):
+    seen.append(msg)
+    # 节流窗是进程级 30 秒总窗:rev-harvest(第一遍)先发,sink 睡 31 秒
+    # 让第二遍 rev-index 的调用点也越过窗。只用公共 sink 缝。
+    stage = msg.split(" ", 1)[0]
+    if stage == "rev-harvest" and stage not in _slept:
+        _slept.add(stage)
+        time.sleep(31)
+
+
+_lmdb.set_stage_sink(_sink)
+rows = iter([("evil.example",
+              {"classification_type": "c2-server", "verdict": "malicious",
+               "malware_name": "fam", "reliability": 0.7})])
+counters = {k: 0 for k in ("rows", "family_rows", "no_name", "excluded",
+                           "bad_name", "bad_key", "domain_rows", "hash",
+                           "ip_host", "numeric_host", "no_domain",
+                           "ip_host_rows", "ip_host_scoped", "entries")}
+work = Path(sys.argv[1]) / "revwork"
+_strkeys._rev_pass1(rows, work, counters)
+assert counters["rows"] == 1
+entries = list(_strkeys._iter_entry_buckets(work, counters))
+assert len(entries) >= 1 and counters["entries"] >= 1
+print(json.dumps(seen))
+"""
+
+
+_COMPACT_PROBE = r"""
+import json, sys
+sys.path.insert(0, sys.argv[2])
+from datetime import datetime, timezone
+from pathlib import Path
+import ipdb._hashretention._index as _idx
+from ipdb._hashretention._index import compact, exclusive, open_env_read
+from ipdb._hashretention._store import RetentionStore
+from ipdb._sources import _lmdb
+
+# review-1995 P2-5:把批压小,让「循环内」那一处心跳必发(模块全局,
+# compact 运行时读;缺省 50000 时 3 条探针永远到不了批边界)。
+_idx.BATCH_COMMIT = 2
+
+root = Path(sys.argv[1]) / "hr"
+rows = [{"k": "sha256:" + f"{i:064x}",
+         "e": {"classification_type": "malware", "verdict": "malicious",
+               "malware_name": f"fam{i}", "confidence": 100,
+               "first_seen": "2026-10-01 17:39:09"}}
+        for i in range(3)]
+RetentionStore(root).apply_round(
+    "s", datetime(2026, 12, 11, 4, 10, tzinfo=timezone.utc), rows, epoch=5)
+
+
+def _pairs():
+    base = root / "index.lmdb"
+    env, sdb, edb = open_env_read(_lmdb.env_dir(base, _lmdb.read_ptr(base)))
+    try:
+        out = []
+        with env.begin() as txn:
+            for k, _v in txn.cursor(db=sdb):
+                out.append([k.hex(), txn.get(k, db=sdb).hex(),
+                            txn.get(k, db=edb).hex()])
+        return out
+    finally:
+        env.close()
+
+
+before = _pairs()
+seen = []
+_lmdb.set_stage_sink(seen.append)
+with exclusive(root):
+    compact(root, map_size=8 * 1024 * 1024)
+_lmdb.set_stage_sink(None)
+after = _pairs()
+# 心跳只读不写:compact 产物与不加心跳时逐字节相同(两张表全部键值对)
+assert before == after, "compact changed store contents"
+assert len(after) == 3
+print(json.dumps(seen))
+"""
+
+
+def test_wiring_rev_index_heartbeat_fires_from_real_loop(tmp_path):
+    seen = _run_stage_probe(_REV_INDEX_PROBE, tmp_path)
+    _assert_stage_line(seen, "rev-index", 8)
+
+
+def test_wiring_compact_heartbeat_fires_from_real_loop(tmp_path):
+    """#1993 compact 心跳(BATCH_COMMIT 压到 2 → 「循环内」那处必发;
+    review-1995 P2-5 修前探针只有 3 条,抓到的只是循环外最后一批那一处):
+    行数递增、且出现循环内首批的 copied=2。"""
+    seen = _run_stage_probe(_COMPACT_PROBE, tmp_path)
+    hits = [s for s in seen if s.split(" ", 1)[0] == "compact"]
+    assert hits, f"stage compact never fired; sink saw {seen}"
+    rows = [int(s.split(" ", 1)[1]) for s in hits]
+    assert rows == sorted(rows), rows            # 行数递增
+    assert 2 in rows, rows                       # 循环内那一处(首批必发)

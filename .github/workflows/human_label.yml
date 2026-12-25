@@ -5,6 +5,9 @@
 # 只听对话区评论:PR 的 code review 与行内 review 评论在 fork 上只拿只读令牌,加了会 403 亮红,
 # 所以那两类不进规则,措辞里也不许诺(review-2022 P2)。
 # 不持任何门:只加标签,不挡合并。pull_request_target 与 issue_comment 带写令牌运行,
+# 打标签走 issues 接口(PR 在该接口上就是 issue),只要 issues: write;仓库设置
+# 「Allow GitHub Actions to create and approve pull requests」关着,要
+# pull-requests: write 会在启动阶段失败(2026-12-25 两次 startup_failure,#2027)。
 # 所以这里不检出代码、不把事件里的标题 / 正文拼进命令,只用数字编号。
 name: Human label (this is human)
 
@@ -19,7 +22,6 @@ on:
 permissions:
   contents: none
   issues: write
-  pull-requests: write
 
 jobs:
   label:

@@ -24,7 +24,9 @@ import inspect
 import json
 import logging
 import os
+import psutil
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -32,8 +34,10 @@ import lmdb
 import pytest
 
 import ipdb._revindex as _revindex
+from ipdb import _hashretention as _hashretention_mod
 from ipdb import _strkeys
 from ipdb._hashretention import (
+    RetentionReader,
     RetentionStore,
     archive_source_keys,
     clear_lag,
@@ -41,6 +45,7 @@ from ipdb._hashretention import (
     lag_warning_line,
     read_lag,
     record_lag,
+    seed_unarchived_sources,
 )
 from ipdb._hashretention._index import exclusive
 from ipdb._hashretention._layout import (
@@ -49,6 +54,7 @@ from ipdb._hashretention._layout import (
     lag_path,
     read_meta,
     ts_number,
+    write_meta,
 )
 from ipdb._hashretention._store import status
 from ipdb._sources import _lmdb as _db
@@ -595,7 +601,7 @@ def test_record_lag_fails_capped_at_9999(tmp_path):
     assert read_lag(root)["s1"]["fails"] == 9999
 
 
-# ── 用例 15:启动播种 + 幂等 ──
+# ── 用例 15:启动播种 + 幂等(#1989 改判:落后按纪元补播)──
 
 def _seed_src(parent, name, rows=()):
     class _S(_FakeSrc):
@@ -647,15 +653,28 @@ def test_case15_startup_seed_archives_once_and_skips_on_restart(tmp_path):
     seeded3 = seed_unarchived_sources([s1, s2], root=root2,
                                       now_fn=lambda: FIXED_NOW)
     assert seeded3 == ["seedtwo"]
-    # 已归档源纪元推进也不重播(留档追赶归 H2 重建接入点,不归播种):
-    # 重播会让 restart 每次把新纪元补进留档,与「播种只补首建」语义相悴。
+    # #1989 R2/R5:留档落后键库(纪元等式不等)→ 播种按纪元补播;
+    # 修前断言「不重播」(H2 用例 15 第 d 条),#1989 裁决改判——追赶归
+    # 播种线程,补播产物与整轮一致(防重复计轮由 _store 登记/续做兜住)。
+    # 纪元 2 在两版都列的键 rounds 推到 2,只在纪元 2 出现的键 rounds=1。
+    s1.rows.append(("md5:" + "b" * 32,
+                    _Ev({"classification_type": "c2-server",
+                         "verdict": "malicious"})))
     _commit_store(s1)                                  # s1 推进到纪元 2
     seeded4 = seed_unarchived_sources([s1], root=root2,
                                       now_fn=lambda: FIXED_NOW)
-    assert seeded4 == []
+    assert seeded4 == ["seedone"]
+    meta2 = read_meta(root2)
+    assert meta2["sources"]["seedone"]["epoch"] == 2
     with RetentionReader.open(root2) as rd:
-        sv = rd.lookup("md5:" + "a" * 32)[0][1]
-    assert sv.rounds == 1                              # rounds 未推进
+        assert rd.lookup("md5:" + "a" * 32)[0][1].rounds == 2  # 两版都列
+        assert rd.lookup("md5:" + "b" * 32)[0][1].rounds == 1  # 只在新版
+    # 同纪元再跑一次:返回空、轮数不变(幂等)
+    seeded5 = seed_unarchived_sources([s1], root=root2,
+                                      now_fn=lambda: FIXED_NOW)
+    assert seeded5 == []
+    with RetentionReader.open(root2) as rd:
+        assert rd.lookup("md5:" + "a" * 32)[0][1].rounds == 2
 
 
 def test_lifespan_starts_seed_thread_and_clean_on_empty_dir(tmp_path,
@@ -759,3 +778,409 @@ def test_ransomware_live_rebuild_with_keys_archives_hashes(tmp_path):
         assert ev["classification_type"] == "malware"
     lines = _raw_lines(root, "ransomware_live")
     assert len(lines) == 1                            # 域名/URL 行不进
+
+
+# ── #1989:落后判据(纪元等式)+ 三句 warnings + 播种按纪元补播 ─────
+
+def _behind_fixture(tmp_path, monkeypatch):
+    """只提交键库到纪元 2、不归档的源;返回 (src, root)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src = _seed_src(tmp_path, "lagging",
+                    [("md5:" + "a" * 32, _Ev({"classification_type": "c2-server",
+                                             "verdict": "malicious"}))])
+    _commit_store(src)
+    _commit_store(src)                    # 推到纪元 2,从未归档
+    root = default_root()
+    return src, root
+
+
+def test_db_status_warns_when_retention_epoch_behind_keys_ptr(tmp_path,
+                                                              monkeypatch):
+    """#1989 R4 落后句:键库纪元 2、留档无记录,.ptr mtime 拨回 1 小时前
+    → warnings 有「哈希留档落后」、源名与两个纪元(修前只读 _lag.json,
+    无登记 → 无警告)。"""
+    src, root = _behind_fixture(tmp_path, monkeypatch)
+    ptr = _db.ptr_path(_strkeys.keys_base(src))
+    old = time.time() - 3600
+    os.utime(ptr, (old, old))
+    line = lag_warning_line([src], root=root)
+    assert line is not None and "哈希留档落后" in line
+    assert "lagging" in line and "键库纪元 2" in line
+    st = _hashretention_mod.lag_state(src, root=root)
+    assert st.keys_epoch == 2 and st.archived_epoch is None
+    assert st.lag_age_s is not None and st.lag_age_s > 1800
+
+
+def test_no_warning_during_grace_or_in_flight(tmp_path, monkeypatch):
+    """#1989 R4 宽限:落后不到 30 分钟 → 无;登记在、pid 是自己(在途)→ 无。"""
+    src, root = _behind_fixture(tmp_path, monkeypatch)
+    assert lag_warning_line([src], root=root) is None      # .ptr 刚提交:宽限内
+    meta = read_meta(root)
+    meta["in_progress"] = {"lagging": {"epoch": 2,
+                                       "round_at": fmt_round(FIXED_NOW),
+                                       "pid": os.getpid(),
+                                       "pid_created": psutil.Process().create_time()}}
+    write_meta(root, meta)
+    assert lag_warning_line([src], root=root, now=FIXED_NOW) is None  # 在途不报
+    long_line = lag_warning_line([src], root=root)         # round_at 太老 = 过久
+    assert long_line is not None and "进行过久" in long_line
+    assert _hashretention_mod.catchup_candidates([src], root=root) == []
+
+
+def test_warning_interrupted_round(tmp_path, monkeypatch):
+    """#1989 R4 中断句:登记在、pid 死(pid 0)→「归档中断」立即报,
+    不受宽限期约束(修前无此句)。"""
+    src, root = _behind_fixture(tmp_path, monkeypatch)
+    meta = read_meta(root)
+    meta["in_progress"] = {"lagging": {"epoch": 2,
+                                       "round_at": fmt_round(FIXED_NOW),
+                                       "pid": 0, "pid_created": 0.0}}
+    write_meta(root, meta)
+    line = lag_warning_line([src], root=root)
+    assert line is not None and "哈希留档归档中断" in line and "lagging" in line
+
+
+def test_warning_round_too_long(tmp_path, monkeypatch):
+    """#1989 R4 过久句:登记在、pid 是自己、round_at 在 3 小时前
+    →「进行过久」(修前无此句)。"""
+    src, root = _behind_fixture(tmp_path, monkeypatch)
+    meta = read_meta(root)
+    old = fmt_round(FIXED_NOW - timedelta(hours=3))
+    meta["in_progress"] = {"lagging": {"epoch": 2, "round_at": old,
+                                       "pid": os.getpid(),
+                                       "pid_created": psutil.Process().create_time()}}
+    write_meta(root, meta)
+    line = lag_warning_line([src], root=root,
+                            now=FIXED_NOW + timedelta(hours=3))
+    assert line is not None and "哈希留档归档进行过久" in line
+
+
+def test_in_process_failure_marks_journal_dead_and_catchup_picks_it(
+        tmp_path, monkeypatch):
+    """review-1995 P1-2:进程内报错(非被杀)后登记属主改成死哨兵
+    (epoch / round_at 保留,续做照用)——catchup_candidates 立即含它、
+    warnings 出「中断」句(修前 pid 活着:该源永不再补播,且 2 小时后
+    才误报「进行过久」,直到进程重启)。修前红:pid 等于本进程,名单空、
+    warnings 无「中断」。"""
+    from ipdb._hashretention._store import RetentionStore as _RS
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src = _seed_src(tmp_path, "deadowner",
+                    [("md5:" + "a" * 32,
+                      _Ev({"classification_type": "c2-server",
+                           "verdict": "malicious"}))])
+    _commit_store(src)
+    root = default_root()
+
+    class _BoomRows:
+        def __iter__(self):
+            yield {"k": "md5:" + "b" * 32,
+                   "e": {"classification_type": "c2-server",
+                         "verdict": "malicious"}}
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        _RS(root).apply_round("deadowner", FIXED_NOW, _BoomRows(), epoch=1)
+    rec = read_meta(root)["in_progress"]["deadowner"]
+    assert rec["pid"] == 0 and rec["pid_created"] == 0.0
+    assert rec["epoch"] == 1 and rec["round_at"] == fmt_round(FIXED_NOW)
+    cand = _hashretention_mod.catchup_candidates([src], root=root)
+    assert [getattr(s, "name", None) for s in cand] == ["deadowner"]
+    line = lag_warning_line([src], root=root)
+    assert line is not None and "哈希留档归档中断" in line and "deadowner" in line
+
+
+def test_archived_epoch_ahead_of_keys_reports_anomaly(tmp_path, monkeypatch):
+    """#1989:留档纪元 3、键库纪元 2 →「纪元异常」句,且不在补播名单里
+    (留档新于键库不补——再补等于把归过档的旧版再算一轮)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src = _seed_src(tmp_path, "anomaly",
+                    [("md5:" + "a" * 32, _Ev({"classification_type": "c2-server",
+                                             "verdict": "malicious"}))])
+    _commit_store(src)
+    _commit_store(src)                    # 键库纪元 2
+    root = default_root()
+    meta = read_meta(root)
+    meta["sources"]["anomaly"] = {"epoch": 3, "round_at": fmt_round(FIXED_NOW)}
+    write_meta(root, meta)
+    line = lag_warning_line([src], root=root)
+    assert line is not None and "纪元异常" in line and "lagging" not in line
+    assert _hashretention_mod.catchup_candidates([src], root=root) == []
+    assert seed_unarchived_sources([src], root=root) == []
+
+
+def test_lag_warning_never_raises(tmp_path, monkeypatch):  # noqa: C901
+    """#1989:留档目录不存在 / meta 坏 JSON / .ptr 缺三种情况不抛、
+    返回 None 或纯 _lag.json 句(db-status 不 500 的底线)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src = _seed_src(tmp_path, "fragile",
+                    [("md5:" + "a" * 32, _Ev({"classification_type": "c2-server",
+                                             "verdict": "malicious"}))])
+    _commit_store(src)
+    root = default_root()
+    assert lag_warning_line([src], root=root) is None     # 留档目录不存在
+    root.mkdir(parents=True)
+    (root / "index.lmdb.meta").write_text("[]", encoding="utf-8")
+    assert lag_warning_line([src], root=root) is None     # meta 坏
+    st = _hashretention_mod.lag_state(src, root=root)
+    assert st is not None and st.archived_epoch is None   # 不抛,照无记录
+    base = _strkeys.keys_base(src)
+    _db.ptr_path(base).unlink()
+    assert lag_warning_line([src], root=root) is None     # .ptr 缺
+
+
+def test_catchup_private_source_not_leaked(tmp_path, monkeypatch,
+                                           scoped_registry, key_env):
+    """review-1995 P2-2 重写真测:纪元落后的私源走 /api/db-status 端点——
+    匿名绝不见 priv_x 名(allowed 收窄把它摘出 enabled);合法 Bearer
+    点名才见「哈希留档落后:priv_x」(修前测试只调 lag_warning_line 传
+    一个不在名单里的名字,恒真,没碰到收窄逻辑)。"""
+    from fastapi.testclient import TestClient
+    import main
+    from ipdb import _registry as reg
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    priv = reg.find_source("priv_x")
+    assert priv is not None
+    priv.filename = "priv_x.csv"
+    priv._data_dir = tmp_path
+    priv.has_keys = True
+    base = _strkeys.keys_base(priv)
+    base.parent.mkdir(parents=True, exist_ok=True)
+    _db._write_staged(_db.ptr_path(base), "2")
+    old = time.time() - 7200
+    os.utime(_db.ptr_path(base), (old, old))
+    client = TestClient(main.app)
+    anon = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
+    assert anon.status_code == 200
+    assert all("priv_x" not in w for w in anon.json()["warnings"])
+    token = _issue("lag-scoped", sources=["priv_x"])
+    authed = client.get("/api/db-status",
+                        headers={"Authorization": f"Bearer {token}"})
+    assert authed.status_code == 200
+    assert any("哈希留档落后:priv_x" in w for w in authed.json()["warnings"])
+
+
+def test_status_and_lag_state_agree_on_real_name_fixture(tmp_path,
+                                                         monkeypatch):
+    """review-1995 P2-2:真源名 / 文件名小夹具——status() 的注册表映射与
+    lag_state 的源名键不漂移:同一源落后时 status 行有 BEHIND、
+    lag_state 判落后;归档追平后两边都归「不落后」。"""
+    from ipdb import _registry as _reg
+    from ipdb._hashretention._store import RetentionStore as _RS
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    # 只装夹具源进注册表(真仓 codelake_hashes 已在缺省注册表里,它的键库
+    # 不在本 tmp 数据目录;这里只验「真源名 / 文件名形状」的映射不漂移)。
+    # 键库用真提交建到纪元 2(dangling .ptr 会让 iter_rows 开不出稳定纪元)。
+    real = _seed_src(tmp_path, "codelake_hashes",
+                     [("md5:" + "a" * 32,
+                       _Ev({"classification_type": "c2-server",
+                            "verdict": "malicious"}))])
+    _commit_store(real)
+    _commit_store(real)                       # 键库纪元 2,从未归档
+    _reg.install_sources([real])
+    root = tmp_path / "hash-retention"
+    root.mkdir(parents=True)
+    _RS(root).apply_round("warm", FIXED_NOW,
+                          [{"k": "md5:" + "c" * 32,
+                            "e": {"classification_type": "c2-server",
+                                  "verdict": "malicious"}}], epoch=1)
+    ptr = _db.ptr_path(_strkeys.keys_base(real))
+    # .ptr 刚提交(宽限期内)→ status 行打 GRACE 不打 BEHIND、不计退码
+    # (review-1995 P2-4;codelake 正常归档要一小时,期间不该常红)。
+    code_fresh, lines_fresh = status(root)
+    row_fresh = [l for l in lines_fresh
+                 if l.startswith("retention lag codelake_hashes")]
+    assert row_fresh and "GRACE" in row_fresh[0] \
+        and "BEHIND" not in row_fresh[0]
+    assert code_fresh == 0
+    old = time.time() - 7200
+    os.utime(ptr, (old, old))
+    code, lines = status(root)
+    row = [l for l in lines if l.startswith(
+        "retention lag codelake_hashes")]
+    assert row and "BEHIND" in row[0] and "键库纪元=2" in row[0]
+    assert code == 1
+    st = _hashretention_mod.lag_state(real, root=root)
+    assert st is not None and st.keys_epoch == 2 and st.archived_epoch is None
+    assert archive_source_keys(real, root=root, round_at=FIXED_NOW) is not None
+    code2, lines2 = status(root)
+    row2 = [l for l in lines2 if l.startswith(
+        "retention lag codelake_hashes")]
+    assert row2 and "BEHIND" not in row2[0]
+    st2 = _hashretention_mod.lag_state(real, root=root)
+    assert st2.archived_epoch == st2.keys_epoch == 2
+
+
+def test_roster_hash_vs_non_hash_sources_classified_by_lag_state(tmp_path,
+                                                                 monkeypatch):
+    """#1989 名册级(review-1995 P0-1):默认注册表全部 has_keys 源,给每个
+    在临时数据目录种一个 .ptr(纪元 3,无留档记录、拨过 30 分钟宽限)——
+    声明含 hash 键型的源 lag_state 非 None(判落后),不含 hash 的源返回
+    None(修前不认 A5 豁免,后者也被永久判「落后」,状态条挂满假警告)。
+    修前红:skipped 类源(如 urlhaus / smet_nrd)lag_state 返回 LagState
+    且 keys_epoch == 3 而非 None。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    from ipdb._hashretention._hook import _skips_hash_archive
+    from ipdb._registry import build_default_registry
+    reg = build_default_registry()
+    covered, skipped = [], []
+    for s in reg._sources:
+        if not getattr(s, "has_keys", False):
+            continue
+        base = _strkeys.keys_base(s)
+        base.parent.mkdir(parents=True, exist_ok=True)
+        _db._write_staged(_db.ptr_path(base), "3")
+        os.utime(_db.ptr_path(base), (time.time() - 7200,) * 2)
+        (covered if not _skips_hash_archive(s) else skipped).append(s)
+    assert covered, "roster: no hash-declaring source found"
+    assert skipped, "roster: no non-hash keyed source found"
+    hr = tmp_path / "hr"          # 不存在的留档目录:当作无记录
+    for s in covered:
+        st = _hashretention_mod.lag_state(s, root=hr)
+        assert st is not None and st.keys_epoch == 3, s.name
+    for s in skipped:
+        assert _hashretention_mod.lag_state(s, root=hr) is None, s.name
+
+
+def test_status_cli_exits_1_and_names_lagging_source(tmp_path, monkeypatch,
+                                                     capsys):
+    """#1989 status 子命令:落后夹具上退 1、输出含源名与两侧纪元;
+    追平后归档退 0。"""
+    from ipdb._hashretention.__main__ import main as hr_main
+    from ipdb import _registry as _reg
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src, root = _behind_fixture(tmp_path, monkeypatch)
+    # 键库定位走注册表 name→filename 权威映射:把夹具源装进注册表单例
+    # (autouse registry_snapshot_restore 会恢复),autouse 快照恢复。
+    class _LaggingReg:
+        name = "lagging"
+        filename = "lagging.csv"
+        has_keys = True
+        key_types = ("hash",)
+        _data_dir = tmp_path
+
+    _reg.install_sources(list(_reg.sources()) + [_LaggingReg()])
+    root.mkdir(parents=True, exist_ok=True)   # status 只在留档存在时可比
+    # 造一个真索引(.ptr 在,status 的「unavailable: no index pointer」
+    # 早退才让位);warm 是占位源,键库不在数据目录 → keys_epoch=unknown
+    from ipdb._hashretention._store import RetentionStore as _RS
+    _RS(root).apply_round("warm", FIXED_NOW,
+                          [{"k": "md5:" + "c" * 32,
+                            "e": {"classification_type": "c2-server",
+                                  "verdict": "malicious"}}], epoch=1)
+    ptr = _db.ptr_path(_strkeys.keys_base(src))
+    old = time.time() - 7200
+    os.utime(ptr, (old, old))
+    assert hr_main(["status"]) == 1
+    out = capsys.readouterr().out
+    assert "lagging" in out and "键库纪元=2" in out
+    archive_source_keys(src, root=root, round_at=FIXED_NOW)
+    assert hr_main(["status"]) == 0
+
+
+# ── #1989:播种续做 / 在途跳过 / 异常纪元 / 先小后大 / 开关 ────────
+
+def test_seed_resumes_interrupted_same_epoch_round(tmp_path):
+    """#1989:登记在(死 pid)、纪元等于键库 → 播种续做,轮数仍是 1
+    (修前播种直接跳过有登记的源 → 轮数 0?不——修前登记概念不存在,
+    播种对「meta 无记录」的源整轮重做,已提交的组多算一轮)。"""
+    from ipdb._hashretention._layout import write_meta
+    src = _seed_src(tmp_path, "resumeseed",
+                    [("md5:" + "a" * 32, _Ev({"classification_type": "c2-server",
+                                             "verdict": "malicious"}))])
+    _commit_store(src)
+    root = tmp_path / "hash-retention"
+    epoch = _db.read_ptr(_strkeys.keys_base(src))
+    # 模拟中断轮:登记在、pid 0(死),meta 无归档记录
+    meta = {"format": 1, "rebuilt": False, "map_size": 1, "sources": {},
+            "in_progress": {"resumeseed": {"epoch": epoch,
+                                           "round_at": fmt_round(FIXED_NOW),
+                                           "pid": 0, "pid_created": 0.0}}}
+    write_meta(root, meta)
+    seeded = seed_unarchived_sources([src], root=root, now_fn=lambda: FIXED_NOW)
+    assert seeded == ["resumeseed"]
+    with RetentionReader.open(root) as rd:
+        assert rd.lookup("md5:" + "a" * 32)[0][1].rounds == 1
+    assert "resumeseed" not in read_meta(root).get("in_progress", {})
+
+
+def test_seed_skips_in_flight_round(tmp_path):
+    """#1989:登记在、pid 是自己(在途活进程)→ 播种返回空不碰它。"""
+    from ipdb._hashretention._layout import write_meta
+    src = _seed_src(tmp_path, "inflight",
+                    [("md5:" + "a" * 32, _Ev({"classification_type": "c2-server",
+                                             "verdict": "malicious"}))])
+    _commit_store(src)
+    root = tmp_path / "hash-retention"
+    epoch = _db.read_ptr(_strkeys.keys_base(src))
+    meta = {"format": 1, "rebuilt": False, "map_size": 1, "sources": {},
+            "in_progress": {"inflight": {"epoch": epoch,
+                                         "round_at": fmt_round(FIXED_NOW),
+                                         "pid": os.getpid(),
+                                         "pid_created":
+                                             psutil.Process().create_time()}}}
+    write_meta(root, meta)
+    assert seed_unarchived_sources([src], root=root) == []
+    assert "inflight" not in read_meta(root)["sources"]
+
+
+def test_seed_archives_small_sources_before_large(tmp_path, monkeypatch):
+    """#1989 R2:补播名单按键库 .count 升序(小源先,免得 codelake 一小时
+    挡住其余源)。用假 archive_source_keys 记顺序。"""
+    import ipdb._hashretention._hook as hook_mod
+    from ipdb._sources import _lmdb as _db2
+    srcs = []
+    counts = {}
+    for name, count in (("big", 900), ("mid", 50), ("small", 0)):
+        s = _seed_src(tmp_path, name)
+        srcs.append(s)
+        counts[name] = count
+        cp = _db2.count_path(_strkeys.keys_base(s))
+        cp.write_text(str(count))
+        _db2._write_staged(_db2.ptr_path(_strkeys.keys_base(s)), "1")
+    order = []
+    monkeypatch.setattr(hook_mod, "archive_source_keys",
+                        lambda s, **kw: order.append(s.name) or "rep")
+    seeded = seed_unarchived_sources(srcs, root=tmp_path / "hr")
+    assert order == ["small", "mid", "big"]
+    assert seeded == ["small", "mid", "big"]
+
+
+def test_catchup_switch_off_keeps_old_behavior(tmp_path, monkeypatch):
+    """#1989 R5:开关 IP_RADAR_RETENTION_CATCHUP=0 → 播种保持旧语义
+    (只补首建,纪元推进不补);warnings 仍报落后(只报不补)。"""
+    root = tmp_path / "hash-retention"
+    row = [("md5:" + "a" * 32, _Ev({"classification_type": "c2-server",
+                                    "verdict": "malicious"}))]
+    s1 = _seed_src(tmp_path, "switchsrc", row)
+    _commit_store(s1)
+    seeded = seed_unarchived_sources([s1], root=root, now_fn=lambda: FIXED_NOW)
+    assert seeded == ["switchsrc"]
+    monkeypatch.setenv("IP_RADAR_RETENTION_CATCHUP", "0")
+    _commit_store(s1)                                  # 推进到纪元 2
+    seeded2 = seed_unarchived_sources([s1], root=root, now_fn=lambda: FIXED_NOW)
+    assert seeded2 == []                               # 开关关:不补播
+    # 可见性仍在:落后句照报(只报不补;.ptr 拨老越过宽限期)
+    ptr = _db.ptr_path(_strkeys.keys_base(s1))
+    old_t = time.time() - 7200
+    os.utime(ptr, (old_t, old_t))
+    line = lag_warning_line([s1], root=root)
+    assert line is not None and "哈希留档落后" in line
+
+
+def test_db_status_endpoint_200_with_broken_retention_state(tmp_path,
+                                                            monkeypatch):
+    """#1989:db-status 在留档 meta 坏 / .ptr 缺 / 登记属主字段缺失时仍 200,
+    warnings 里要么没有句子、要么句子可解析(演示守卫端点兼健康检查地址,
+    沿用 #1990 容错写法)。"""
+    from fastapi.testclient import TestClient
+    import main as main_mod
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    root = default_root()
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "index.lmdb.meta").write_text("[]", encoding="utf-8")
+    client = TestClient(main_mod.app)
+    r = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
+    assert r.status_code == 200
+    for w in r.json()["warnings"]:
+        assert isinstance(w, str) and w
