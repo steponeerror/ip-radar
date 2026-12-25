@@ -407,8 +407,8 @@ def test_number_pair_zh_en_mismatch_red(tmp_path):
     root = _minimal_repo(tmp_path)
     zh = root / "doc/MANUAL.zh-CN.md"
     text = zh.read_text(encoding="utf-8")
-    assert "其余十八家都没有" in text
-    zh.write_text(text.replace("其余十八家都没有", "其余十九家都没有"), encoding="utf-8")
+    assert "其余十九家都没有" in text
+    zh.write_text(text.replace("其余十九家都没有", "其余二十家都没有"), encoding="utf-8")
     failures = ccs.check(root)
     assert any("数字不一致" in f and "keyed-roster-sentence" in f for f in failures), failures
 
@@ -430,7 +430,19 @@ def test_schema_rejects_skeleton_not_matching_literal():
                "canonical": {"path": "doc/MANUAL.md", "literal": "# IP Radar manual"},
                "literal_re": r"no-such-slot (\d+)", "mirrors": []}]
     problems = ccs.validate_schema(REPO_ROOT, roster)
-    assert any("literal_re" in p and "空 check" in p for p in problems), problems
+    assert any("literal_re" in p and "未完整覆盖" in p for p in problems), problems
+
+
+def test_schema_rejects_skeleton_narrower_than_literal():
+    """review-2020-r2 P2-A:骨架只覆盖 literal 前半(fullmatch 落空)也要红——
+    否则没被骨架盖住的那截措辞永久失查。"""
+    roster = [{"id": "narrow-skeleton", "why": "#2013 测试",
+               "canonical": {"path": "doc/MANUAL.md",
+                             "literal": "# IP Radar — User Manual",
+                             "text": "# IP Radar — User Manual"},
+               "literal_re": r"(IP Radar)", "mirrors": []}]
+    problems = ccs.validate_schema(REPO_ROOT, roster)
+    assert any("未完整覆盖" in p for p in problems), problems
 
 
 def test_schema_rejects_number_pair_unknown_target():
@@ -442,16 +454,16 @@ def test_schema_rejects_number_pair_unknown_target():
 
 
 def test_p1_both_locales_number_change_stays_green(tmp_path):
-    """review-2020 P1 ①:双语同步把数字改掉(十八→十九 / eighteen→nineteen)
+    """review-2020 P1 ①:双语同步把数字改掉(十九→二十 / nineteen→twenty)
     后 check() 仍绿,ROSTER 不用改——literal 内嵌数字的存在性检查在骨架命中
     且数字可解析时跳过,数字真伪由 check_source_counts 派生腿管。"""
     root = _minimal_repo(tmp_path)
     zh = root / "doc/MANUAL.zh-CN.md"
     zh.write_text(zh.read_text(encoding="utf-8").replace(
-        "其余十八家都没有", "其余十九家都没有"), encoding="utf-8")
+        "其余十九家都没有", "其余二十家都没有"), encoding="utf-8")
     en = root / "doc/MANUAL.md"
     en.write_text(en.read_text(encoding="utf-8").replace(
-        "the other eighteen carry none", "the other nineteen carry none"),
+        "the other nineteen carry none", "the other twenty carry none"),
         encoding="utf-8")
     assert ccs.check(root) == []
 
@@ -461,7 +473,7 @@ def test_p1_single_locale_number_change_still_red(tmp_path):
     root = _minimal_repo(tmp_path)
     en = root / "doc/MANUAL.md"
     en.write_text(en.read_text(encoding="utf-8").replace(
-        "the other eighteen carry none", "the other nineteen carry none"),
+        "the other nineteen carry none", "the other twenty carry none"),
         encoding="utf-8")
     failures = ccs.check(root)
     assert any("数字不一致" in f and "keyed-roster-sentence" in f
@@ -474,7 +486,7 @@ def test_illegal_compound_number_word_unparsable_red(tmp_path):
     root = _minimal_repo(tmp_path)
     en = root / "doc/MANUAL.md"
     en.write_text(en.read_text(encoding="utf-8").replace(
-        "the other eighteen carry none", "the other twenty-ten carry none"),
+        "the other nineteen carry none", "the other twenty-ten carry none"),
         encoding="utf-8")
     failures = ccs.check(root)
     assert any("解析不了" in f for f in failures), failures
@@ -505,6 +517,18 @@ def test_check_no_capture_group_reds_not_crashes():
                "literal_re": r"IP Radar", "mirrors": []}]
     failures = ccs.check(REPO_ROOT, roster)
     assert any("捕获组" in f for f in failures), failures
+
+
+def test_check_missing_canon_file_reds_not_crashes():
+    """review-2020-r2 P2-B:名单条指向不存在的规范文件时 check() 记失败,
+    不抛 TypeError(_lines_of 对不存在文件回 None)。"""
+    roster = [{"id": "missing-file", "why": "#2013 测试",
+               "canonical": {"path": "doc/NO-SUCH-MANUAL.md",
+                             "literal": "whatever",
+                             "text": "whatever"},
+               "literal_re": r"([a-z-]+)", "mirrors": []}]
+    failures = ccs.check(REPO_ROOT, roster)
+    assert any("数字槽骨架" in f or "已不存在" in f for f in failures), failures
 
 
 def test_number_pair_real_repo_green():

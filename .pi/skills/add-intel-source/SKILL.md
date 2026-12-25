@@ -608,7 +608,8 @@ Route A's verification is the Route A section's steps 2–3 (`--validate`, the "
      索引的源」句——数量与名单一起改。四句登记在 `scripts/check_copy_sync.py`
      (`keyed-roster-sentence-zh` / `keyed-roster-sentence-en` /
      `evidence-index-sentence-zh` / `evidence-index-sentence-en`),句子的措辞
-     (名单本身)改了要连这四条的 `literal` 一起改,否则文案同步门红;只改
+     (名单本身)改了要连这四条的 `literal` 与 `literal_re` 骨架一起改(schema 用
+     fullmatch 验骨架覆盖整条 literal),否则文案同步门红;只改
      数字不用改 `literal`——数字槽由条目的 `literal_re` 骨架与
      `check_source_counts` 的派生腿管(双语同步改数后门仍绿)。附录源表那一行是普通登记尾(Route A 第 5 步),
      由 `scripts/check_source_counts.py` 守。

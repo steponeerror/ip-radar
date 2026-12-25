@@ -1506,7 +1506,9 @@ def check(root: Path, roster: list[dict[str, Any]] | None = None) -> list[str]:
         if skeleton:
             pat = re.compile(skeleton)
             lines_now = _lines_of(root, canon["path"])
-            hit = next(((i, m) for i, ln in enumerate(lines_now, 1)
+            # review-2020-r2 P2:_lines_of 对不存在的规范文件回 None,main() 先
+            # schema 后无条件 check(),缺文件的树在这里崩 TypeError 而不是报红。
+            hit = next(((i, m) for i, ln in enumerate(lines_now or [], 1)
                         for m in [pat.search(ln)] if m), None)
             if hit is None:
                 failures.append(
@@ -1715,9 +1717,12 @@ def validate_schema(root: Path | None = None,
                         f"名单条 {eid}: literal_re 需至少一个捕获组(数字槽)"
                     )
                 lit = canon.get("literal")
-                if lit and pat.search(lit) is None:
+                # review-2020-r2 P2:fullmatch 而非 search——骨架必须覆盖整条
+                # literal(只挖掉数字槽),否则骨架窄于 literal 时没盖住的那截
+                # 措辞永久失查。
+                if lit and pat.fullmatch(lit) is None:
                     problems.append(
-                        f"名单条 {eid}: literal_re 在 canonical literal 里无命中(空 check)"
+                        f"名单条 {eid}: literal_re 未完整覆盖 canonical literal(骨架窄于 literal)"
                     )
                 elif not lit and canon_key:
                     zh_src = locales.get(canon_path, {}).get(canon_key)

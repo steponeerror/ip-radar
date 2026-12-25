@@ -1565,7 +1565,7 @@ def test_num_rejects_illegal_compound_tail():
 def test_illegal_compound_word_reds_doc_gate(tmp_path):
     """review-2020 P2:手册里写「twenty-ten」对应闸要红(数词无法解析)。"""
     errs = _mutated_copy(tmp_path, "doc/MANUAL.md",
-                         "dnsbunker_cti — twenty-two in total",
+                         "dnsbunker_cti — twenty-three in total",
                          "dnsbunker_cti — twenty-ten in total")
     assert any("无法解析" in e for e in errs), errs
 
@@ -1603,27 +1603,27 @@ def test_augment_infra_sum_mismatch_degrades_not_dies():
 
 def test_manual_evidence_index_en_word_flipped_red(tmp_path):
     errs = _mutated_copy(tmp_path, "doc/MANUAL.md",
-                         r"The twenty-two sources with an evidence index",
-                         "The twenty-one sources with an evidence index")
+                         r"The twenty-three sources with an evidence index",
+                         "The twenty-two sources with an evidence index")
     assert any("带证据索引源数" in e for e in errs), errs
 
 
 def test_manual_evidence_index_total_en_word_flipped_red(tmp_path):
     errs = _mutated_copy(tmp_path, "doc/MANUAL.md",
-                         r"dnsbunker_cti — twenty-two in total",
-                         "dnsbunker_cti — twenty-one in total")
+                         r"dnsbunker_cti — twenty-three in total",
+                         "dnsbunker_cti — twenty-two in total")
     assert any("带行源总数" in e for e in errs), errs
 
 
 def test_manual_evidence_index_zh_word_flipped_red(tmp_path):
     errs = _mutated_copy(tmp_path, "doc/MANUAL.zh-CN.md",
-                         r"二十二个带证据索引的源", "二十一个带证据索引的源")
+                         r"二十三个带证据索引的源", "二十二个带证据索引的源")
     assert any("带证据索引源数" in e for e in errs), errs
 
 
 def test_manual_evidence_index_total_zh_word_flipped_red(tmp_path):
     errs = _mutated_copy(tmp_path, "doc/MANUAL.zh-CN.md",
-                         r"dnsbunker_cti 二十二个", "dnsbunker_cti 二十一个")
+                         r"dnsbunker_cti 二十三个", "dnsbunker_cti 二十二个")
     assert any("带行源总数" in e for e in errs), errs
 
 
