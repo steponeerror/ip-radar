@@ -159,25 +159,25 @@ def test_next_epoch_scans_dirs_and_ptr(tmp_path):
     assert next_epoch(tmp_path / BASE) == 10
 
 
-def test_cleanup_stale_removes_new_and_orphans(tmp_path):
+def test_cleanup_stale_removes_new_and_orphans(tmp_path, dead_pid):
     base = tmp_path / BASE
     env_dir(base, 1).mkdir()                     # orphan (ptr says 2)
     env_dir(base, 2).mkdir()                     # live
-    (tmp_path / f"{BASE}.2.new.999").mkdir()     # crash leftover
+    (tmp_path / f"{BASE}.2.new.{dead_pid}").mkdir()   # crash leftover(#2001 review P2-3:写死 pid 依赖环境存活状态,换共享夹具)
     ptr_path(base).write_text("2")
     cleanup_stale(base)
     assert env_dir(base, 2).is_dir()
     assert not env_dir(base, 1).exists()
-    assert not (tmp_path / f"{BASE}.2.new.999").exists()
+    assert not (tmp_path / f"{BASE}.2.new.{dead_pid}").exists()
 
 
-def test_cleanup_stale_no_ptr_keeps_epochs(tmp_path):
+def test_cleanup_stale_no_ptr_keeps_epochs(tmp_path, dead_pid):
     base = tmp_path / BASE
     env_dir(base, 1).mkdir()
-    (tmp_path / f"{BASE}.1.new.999").mkdir()
+    (tmp_path / f"{BASE}.1.new.{dead_pid}").mkdir()
     cleanup_stale(base)
     assert env_dir(base, 1).is_dir()             # epochs untouched
-    assert not (tmp_path / f"{BASE}.1.new.999").exists()
+    assert not (tmp_path / f"{BASE}.1.new.{dead_pid}").exists()
 
 
 def test_open_env_read_params(tmp_path):
@@ -401,12 +401,12 @@ def test_rebuild_lmdb_none_still_writes_no_cov(tmp_path):
     envs[0].close()
 
 
-def test_cleanup_stale_skipped_in_pool_child(tmp_path, monkeypatch):
+def test_cleanup_stale_skipped_in_pool_child(tmp_path, monkeypatch, dead_pid):
     """pool 子进程不得 rmtree 主进程在途的 .new.<pid> staging 目录
     (lazy ProcessPoolExecutor spawn 使常规批查询即可触达)。"""
     from ipdb._sources._lmdb import cleanup_stale
     base = tmp_path / "s.lmdb"
-    staging = tmp_path / "s.lmdb.7.new.4242"
+    staging = tmp_path / f"s.lmdb.7.new.{dead_pid}"   # #2001 review P2-3:pid 不写死
     staging.mkdir()
     (staging / "data.mdb").write_text("x")
 
