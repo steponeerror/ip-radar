@@ -260,6 +260,12 @@ def warm_files(paths, threads: int = 16):
 
 _stop_ev: threading.Event | None = None
 _wake: threading.Event | None = None
+# 启动轮首读完成信号(#2002):start_background() 造、_startup_round() 的
+# _round_all() 返回(或抛错)后置位;测试用它等真实完成,不再盯固定 5 秒
+# 的日志轮询(CI 慢机下 1 s 轮询 + 调度延迟会顶穿 5 s)。等待中途被叫停
+# 走提前 return、refresh_busy() 在 _round_all() 之前抛错,这两种情况不
+# 置位;无生产消费方。生产行为不变。
+_startup_round_done: threading.Event | None = None
 _thread: threading.Thread | None = None
 _pending_lock = threading.Lock()
 _pending_full = False
@@ -349,7 +355,13 @@ def _startup_round(*, stop_event: threading.Event | None = None) -> None:
                "; still refreshing at cap, full read contends with refresh "
                "for disk; collect readings from this line after deploy to "
                "tune the default" if busy_now else "")
-    _round_all()
+    try:
+        _round_all()
+    finally:
+        # 抛错也置位(#2002):测试等的是「首读已结束」这个事实,失败时
+        # 日志里有 exception 行可断言,不该挂在事件等待上。
+        if _startup_round_done is not None:
+            _startup_round_done.set()
     # 等的这阵子里投来的请求(整批结束的整读、单源完成的小读)指的都是
     # 此刻已经生效的库文件,这一遍整读全覆盖;清掉,免得紧接着再读一遍。
     # 放在整读正常返回之后(评审 P2):_round_all() 抛错时不丢请求,
@@ -392,12 +404,14 @@ def _worker_loop() -> None:
 def start_background() -> bool:
     """开关未开 = False,不起线程;已起 = True(幂等)。"""
     global _stop_ev, _wake, _thread, _pending_full, _startup_wait_s
+    global _startup_round_done
     if not enabled():
         return False
     if _thread is not None and _thread.is_alive():
         return True
     _stop_ev = threading.Event()
     _wake = threading.Event()
+    _startup_round_done = threading.Event()
     with _pending_lock:
         _pending_full = False
         _pending_names.clear()
