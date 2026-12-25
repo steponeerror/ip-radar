@@ -348,23 +348,17 @@ freshness_flags() {
 # 新增/改源端点 = 同 PR 更新清单)。
 # 可选 $1 = 清单路径(缺省 $AGENT_DIR/feeds.txt;selftest fixture 隔离,
 # PRECEDENTS_DIR 判例同型)。
-# -t = 标源对模式(P2,#164):每行出 `URL<TAB>标源名`——标源名=行内 #
-# 注释首词(^[a-z0-9_]{1,32}$ 截到首个异形字符;_ops_items.dedup_key.source
-# 同形,VERIFY 在飞不重问按它对齐);无注解/异形 → "-"(消费方回落 host)。
-# 缺省(无 -t)零行为变化:只出 URL 列(legacy/位等价腿消费面,#163)。
+# -t = 标源对模式(P2,#164):每行出 `URL<TAB>标源名`(语义同上,VERIFY 在飞
+# 不重问按它对齐);缺省(无 -t)只出 URL 列(legacy/位等价腿消费面,#163)。
+# 清单行格式的唯一主人是 scripts/feeds_manifest.py;这里只做包装,不要再在
+# 这里写解析规则。
 extract_feed_urls() {
   local tsv=0 manifest="${AGENT_DIR}/feeds.txt"
   if [[ "${1:-}" == "-t" ]]; then tsv=1; shift; fi
   [[ "${1:-}" != "" ]] && manifest="$1"
   if (( tsv )); then
-    grep -v '^#' "$manifest" | awk -F' *# *' 'NF && $1 != "" {
-      gsub(/^[ \t]+|[ \t]+$/, "", $1)
-      src = ($2 == "") ? "-" : $2
-      sub(/[^a-z0-9_].*$/, "", src)
-      if (src !~ /^[a-z0-9_]{1,32}$/) src = "-"
-      print $1 "\t" src
-    }' | sort -u
+    python3 "${ROOT}/scripts/feeds_manifest.py" tsv --manifest "$manifest"
   else
-    grep -v '^#' "$manifest" | awk 'NF { print $1 }' | sort -u
+    python3 "${ROOT}/scripts/feeds_manifest.py" urls --manifest "$manifest"
   fi
 }

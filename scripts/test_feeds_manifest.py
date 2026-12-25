@@ -8,6 +8,7 @@
   tsv  = 2b40e15351c189c03187a6ad232e460d8120082fc46154b283dd05683d5a6bba
 """
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -162,3 +163,36 @@ def test_cli_missing_manifest_exit_2():
     assert r.stderr != b""
 
 
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="需要 bash")
+class TestLibshPackaging:
+    """lib.sh extract_feed_urls 包装测试:lib.sh 只做包装,解析归 feeds_manifest。"""
+
+    def _run_efu(self, mode_flag, manifest):
+        lib = SCRIPTS.parent / "ops" / "pipeline-core" / "lib.sh"
+        return subprocess.run(
+            [
+                "bash",
+                "-c",
+                '. "$1"; AGENT_DIR="$(dirname "$1")"; extract_feed_urls ' + mode_flag + ' "$2"',
+                "parity",
+                str(lib),
+                str(manifest),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=120,
+        )
+
+    def test_libsh_urls_matches_frozen_expected(self):
+        assert self._run_efu("", SNAPSHOT).stdout == EXPECTED_URLS.read_bytes()
+
+    def test_libsh_tsv_matches_frozen_expected(self):
+        assert self._run_efu("-t", SNAPSHOT).stdout == EXPECTED_TSV.read_bytes()
+
+    def test_libsh_tsv_equals_module_on_real_manifest(self):
+        real = SCRIPTS.parent / "ops" / "pipeline-core" / "feeds.txt"
+        via_libsh = self._run_efu("-t", real).stdout
+        via_module = _cli(["tsv", "--manifest", str(real)]).stdout
+        assert via_libsh == via_module
