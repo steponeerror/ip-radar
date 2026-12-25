@@ -17,7 +17,7 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   insertSourceRow, syncRrsiSplitPins, syncRrsiDomainPin, bumpDiscoverySmokePin, insertSnapshotRow,
   changelogEntries, composePrBody, roundStemOf, setFrozenFlag,
-  countManifestLines, bumpEfuBaseline, FEEDS_MANIFEST,
+  countManifestRows, bumpEfuBaseline, FEEDS_MANIFEST,
   MANUAL_SOURCE_SECTION_OF, MANUAL_SOURCE_ZH_SECTION_OF,
 } from "../add-lift.mjs";
 import { mainCheckoutRoot } from "../bench/leak-check.mjs";
@@ -223,12 +223,16 @@ test("changelogEntries/composePrBody:双语对+轮四行数入文;手动 lift �
 
 test("探测清单钉同步(#456):行数口径与钉数;差 0 不动;真仓件钉恰一命中且等于清单数据行数(#559 票 C 起唯一钉)", () => {
   const fx = "# 分组头\nhttps://a/x # name\n\n   \nhttps://a/y\n  https://a/z # other  \n";
-  assert.equal(countManifestLines(fx), 3, "^# 注释行、空行、纯空白行不算;其余按行数");
+  const fxDiir = fs.mkdtempSync(path.join(os.tmpdir(), "lift-fx-"));
+  const fxPath = path.join(fxDiir, "feeds.txt");
+  fs.writeFileSync(fxPath, fx);
+  assert.equal(countManifestRows(fxPath), 3, "^# 注释行、空行、纯空白行不算;其余按行数");
+  fs.rmSync(fxDiir, { recursive: true, force: true });
   const pin = "const EFU_BASELINE = 123; // ≥EFU_BASELINE=123 同文件测试名字样不撞\n";
   assert.equal(bumpEfuBaseline(pin, { delta: 2 }), "const EFU_BASELINE = 125; // ≥EFU_BASELINE=123 同文件测试名字样不撞\n"); // #559 票 C:钉搬 lib-sh.test.mjs,const 赋值形恰一命中
   assert.equal(bumpEfuBaseline(pin, { delta: 0 }), pin, "清单没变=原样");
   assert.throws(() => bumpEfuBaseline("无钉面", { delta: 1 }), /钉面漂移.*EFU_BASELINE/);
-  const n = countManifestLines(read(FEEDS_MANIFEST));
+  const n = countManifestRows(path.join(REPO, FEEDS_MANIFEST));
   const realSh = read("ops/agent-v2/tests/lib-sh.test.mjs"); // #559 票 C:唯一钉(bumpManifestPin 随旧伞退役删除)
   assert.equal((realSh.match(/const\s+EFU_BASELINE\s*=\s*\d+/g) ?? []).length, 1, "lib-sh.test.mjs 的钉恰一命中");
   assert.equal(realSh.match(/const\s+EFU_BASELINE\s*=\s*(\d+)/)[1], String(n), "lib-sh.test.mjs 的钉 = 清单数据行数");

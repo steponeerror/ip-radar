@@ -27,7 +27,7 @@ import "./silence-experimental-sqlite.mjs"; // #1346:只为之后 spawn 的子�
 // stdout 末行=单行 JSON lift 信封(ENVELOPE.md 律:进度走 stderr)。
 import fs from "node:fs";
 import path from "node:path";
-import { execFile as execFileCb } from "node:child_process";
+import { execFile as execFileCb, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { resolveAddPython } from "./run-add.mjs"; // 沙箱测试解释器推导(worktree 律单源);加载序锚:先拉 run-add 侧再拉 tasks/add-round(环从 run-add 面解,gen-exam-cards 同律——倒序在 tasks/index.mjs 撞 addRoundTask TDZ)
@@ -151,15 +151,15 @@ export function bumpDiscoverySmokePin(text, { total, source, tag }) {
 // 清单行本身不由 lift 造(交接单 dossier.url 不一定是真实数据端点;多端点源要人选代表),由人进沙箱补;
 // runLift 在动任何文件之前先跑登记↔清单同步检查(backend/tests/source_infra/test_feeds_manifest_sync.py)。
 export const FEEDS_MANIFEST = "ops/pipeline-core/feeds.txt";
-export function countManifestLines(text) {
-  // 与 lib.sh extract_feed_urls / test_feeds_manifest_sync.py 同口径:^# 全注释行不算;# 前 URL 列去空白后为空不算
-  let n = 0;
-  for (const line of String(text).split("\n")) {
-    if (line.startsWith("#")) continue;
-    if (line.split("#")[0].trim() === "") continue;
-    n += 1;
+// 清单行数由 scripts/feeds_manifest.py 数(清单行格式的唯一主人);这里只起一次 python 进程。
+export function countManifestRows(manifestPath, python = "python3") {
+  const script = path.join(ROOT, "scripts", "feeds_manifest.py");
+  try {
+    const out = execFileSync(python, [script, "count", "--manifest", String(manifestPath)], { encoding: "utf8" });
+    return Number(out.trim());
+  } catch (err) {
+    throw new LiftError("feeds-manifest", `数清单行数失败(scripts/feeds_manifest.py count,清单 ${manifestPath},解释器 ${python}):${err.stderr || err.message}`);
   }
-  return n;
 }
 export function bumpEfuBaseline(text, { delta }) {
   if (delta === 0) return String(text);
@@ -455,8 +455,8 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
     `    "${stem}": ${meta.reliability},   # ${tag} 手动 lift`), "metadata 快照行");
   // 5b. 探测清单行数钉(#456):清单数据行数相对基线变了(第 2b 步已保证人在沙箱补过行)→ 钉数按差值同步(#559 票 C 起:唯一钉=lib-sh.test.mjs EFU_BASELINE)
   const feeds = {
-    before: countManifestLines(fs.readFileSync(path.join(fleetRoot, FEEDS_MANIFEST), "utf8")),
-    after: countManifestLines(fs.readFileSync(path.join(sandbox, FEEDS_MANIFEST), "utf8")),
+    before: countManifestRows(path.join(fleetRoot, FEEDS_MANIFEST), python),
+    after: countManifestRows(path.join(sandbox, FEEDS_MANIFEST), python),
   };
   edit("ops/agent-v2/tests/lib-sh.test.mjs", (t) => bumpEfuBaseline(t, { delta: feeds.after - feeds.before }), `lib-sh 清单行数钉 ${feeds.before}→${feeds.after}`); // #559 票 C:两处钉收一处
   // 6. lift commit。提交人=执行者自己的 git 身份(#437:原先用 -c 项写死驱动器身份的 user.email / user.name,
