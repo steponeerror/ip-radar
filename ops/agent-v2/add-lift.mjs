@@ -156,7 +156,12 @@ export function countManifestRows(manifestPath, python = "python3") {
   const script = path.join(ROOT, "scripts", "feeds_manifest.py");
   try {
     const out = execFileSync(python, [script, "count", "--manifest", String(manifestPath)], { encoding: "utf8" });
-    return Number(out.trim());
+    const n = Number(out.trim());
+    // 整数守卫:rc 0 必出整数,但防御 stdout 非数字时 NaN 流进 bumpEfuBaseline(#2025 评审 P3-2)
+    if (!Number.isInteger(n)) {
+      throw new LiftError("feeds-manifest", `清单行数不是整数(scripts/feeds_manifest.py count,清单 ${manifestPath},解释器 ${python}):${out.trim().slice(0, 100)}`);
+    }
+    return n;
   } catch (err) {
     throw new LiftError("feeds-manifest", `数清单行数失败(scripts/feeds_manifest.py count,清单 ${manifestPath},解释器 ${python}):${err.stderr || err.message}`);
   }

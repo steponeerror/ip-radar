@@ -145,6 +145,12 @@ def test_cli_default_manifest_is_the_repo_feeds():
 
 
 def test_cli_locale_independent():
+    """回归钉:两个 locale 下 CLI 输出逐字节相同。
+
+    注(评审 P3-3):模块不读 locale,排序是 Python 字符串排序,这条按构造
+    不会红;设计要钉的「排序不随 locale」在旧 lib.sh 面由冻结快照承载。
+    留着当包装层的回归钉,不当 locale 证据。
+    """
     import os
 
     outs = []
@@ -160,10 +166,28 @@ def test_cli_locale_independent():
 def test_cli_missing_manifest_exit_2():
     r = _cli(["urls", "--manifest", str(FIXTURE_DIR / "no-such-file.txt")])
     assert r.returncode == 2
+    assert "清单读不到" in r.stderr.decode("utf-8")
+
+
+def test_cli_rejects_manifest_before_subcommand():
+    """argparse 契约(#2025 评审 P1-1):--manifest 只许在子命令之后。
+
+    先红后绿:旧手写循环接受「--manifest <路径> urls」(返回 0),argparse
+    版直接报用法退 2;三个真实调用方都在子命令之后放 --manifest,行为面不受影响。
+    """
+    r = _cli(["--manifest", str(SNAPSHOT), "urls"])
+    assert r.returncode == 2
     assert r.stderr != b""
 
 
-
+def test_cli_rejects_unknown_mode_and_missing_value():
+    """argparse 用法错都是退 2 + stderr(契约不变,原手写循环同口径)。"""
+    r = _cli(["bogus"])
+    assert r.returncode == 2
+    assert r.stderr != b""
+    r = _cli(["urls", "--manifest"])
+    assert r.returncode == 2
+    assert r.stderr != b""
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="需要 bash")
 class TestLibshPackaging:

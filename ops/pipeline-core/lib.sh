@@ -348,8 +348,9 @@ freshness_flags() {
 # 新增/改源端点 = 同 PR 更新清单)。
 # 可选 $1 = 清单路径(缺省 $AGENT_DIR/feeds.txt;selftest fixture 隔离,
 # PRECEDENTS_DIR 判例同型)。
-# -t = 标源对模式(P2,#164):每行出 `URL<TAB>标源名`(语义同上,VERIFY 在飞
+# -t = 标源对模式(P2,#164):每行出 `URL<TAB>标源名`(VERIFY 在飞
 # 不重问按它对齐);缺省(无 -t)只出 URL 列(legacy/位等价腿消费面,#163)。
+# 标源名规则见 scripts/feeds_manifest.py 模块说明;与 _ops_items.dedup_key.source 同形。
 # 清单行格式的唯一主人是 scripts/feeds_manifest.py;这里只做包装,不要再在
 # 这里写解析规则。
 extract_feed_urls() {

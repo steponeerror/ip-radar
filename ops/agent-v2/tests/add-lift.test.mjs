@@ -223,11 +223,11 @@ test("changelogEntries/composePrBody:双语对+轮四行数入文;手动 lift �
 
 test("探测清单钉同步(#456):行数口径与钉数;差 0 不动;真仓件钉恰一命中且等于清单数据行数(#559 票 C 起唯一钉)", () => {
   const fx = "# 分组头\nhttps://a/x # name\n\n   \nhttps://a/y\n  https://a/z # other  \n";
-  const fxDiir = fs.mkdtempSync(path.join(os.tmpdir(), "lift-fx-"));
-  const fxPath = path.join(fxDiir, "feeds.txt");
+  const fxDir = fs.mkdtempSync(path.join(os.tmpdir(), "lift-fx-"));
+  const fxPath = path.join(fxDir, "feeds.txt");
   fs.writeFileSync(fxPath, fx);
   assert.equal(countManifestRows(fxPath), 3, "^# 注释行、空行、纯空白行不算;其余按行数");
-  fs.rmSync(fxDiir, { recursive: true, force: true });
+  fs.rmSync(fxDir, { recursive: true, force: true });
   const pin = "const EFU_BASELINE = 123; // ≥EFU_BASELINE=123 同文件测试名字样不撞\n";
   assert.equal(bumpEfuBaseline(pin, { delta: 2 }), "const EFU_BASELINE = 125; // ≥EFU_BASELINE=123 同文件测试名字样不撞\n"); // #559 票 C:钉搬 lib-sh.test.mjs,const 赋值形恰一命中
   assert.equal(bumpEfuBaseline(pin, { delta: 0 }), pin, "清单没变=原样");

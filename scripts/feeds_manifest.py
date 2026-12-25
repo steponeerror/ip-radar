@@ -7,7 +7,8 @@
 声明文件路径。本文件是这份格式的唯一主人——lib.sh::extract_feed_urls、
 add-lift.mjs、同步门测试都只做包装,不要再各写一份解析规则。四个调用方:
 lib.sh extract_feed_urls(U2a 起)、ops/agent-v2/add-lift.mjs countManifestRows、
-backend tests/source_infra/test_feeds_manifest_sync.py、本模块测试。
+backend tests/source_infra/test_feeds_manifest_sync.py(经 lib.sh 包装间接调用,
+门内另有 _parse_line,同步门收口归 U3)、本模块测试。
 历史缘由(为什么事实层从扫描退役为清单)见
 docs/reports/2026-12-25-batch-day2/design-card3-feeds-parser.md 第 2 节。
 
@@ -15,14 +16,19 @@ docs/reports/2026-12-25-batch-day2/design-card3-feeds-parser.md 第 2 节。
   urls   地址去重排序(= 旧 extract_feed_urls 缺省模式)
   tsv    「地址\t首源名」去重排序(= 旧 extract_feed_urls -t)
   count  数据行条数,不去重
+`--manifest` 要写在子命令之后(三个调用方都这么放:lib.sh 的 `tsv --manifest`、
+add-lift 的 `count --manifest`、测试的 `urls --manifest`);放在子命令之前
+argparse 直接报用法并退 2(#2025 评审 P1-1 钉死这一契约,有测试)。
 输出逐行带换行,空结果不输出任何字节;按 UTF-8 写,不经 locale(排序是
 Python 字符串排序,与 shell locale 无关)。清单读不到 → stderr 一行 + 退 2。
 
 刻意不用 csv / configparser / tomllib:分隔符不固定,且行格式要原样保留。
+CLI 参数解析用标准库 argparse(#2025 评审 P1-1,现成实现闸门)。
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from pathlib import Path
@@ -92,25 +98,27 @@ def count(rows: list[Row]) -> int:
     return len(rows)
 
 
+def _build_parser() -> argparse.ArgumentParser:
+    # 现成实现闸门(#2025 评审 P1-1):CLI 解析交给标准库 argparse,不再手写循环。
+    # 公共 parent parser 挂 --manifest,三个子命令共用。
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST,
+                        metavar="<路径>", help="清单路径(缺省 ops/pipeline-core/feeds.txt)")
+    parser = argparse.ArgumentParser(
+        prog="feeds_manifest.py",
+        description="ops/pipeline-core/feeds.txt 清单行格式的唯一解析模块",
+    )
+    sub = parser.add_subparsers(dest="mode", required=True, metavar="{urls|tsv|count}")
+    sub.add_parser("urls", parents=[common], help="地址去重排序(= 旧 extract_feed_urls 缺省模式)")
+    sub.add_parser("tsv", parents=[common], help="「地址\\t首源名」去重排序(= 旧 extract_feed_urls -t)")
+    sub.add_parser("count", parents=[common], help="数据行条数,不去重")
+    return parser
+
+
 def main(argv: list[str]) -> int:
-    manifest = DEFAULT_MANIFEST
-    mode: str | None = None
-    args = list(argv)
-    rest: list[str] = []
-    while args:
-        arg = args.pop(0)
-        if arg == "--manifest":
-            if not args:
-                print("feeds_manifest.py: --manifest 需要一个路径", file=sys.stderr)
-                return 2
-            manifest = Path(args.pop(0))
-        elif mode is None:
-            mode = arg
-        else:
-            rest.append(arg)
-    if mode not in ("urls", "tsv", "count") or rest:
-        print("用法: feeds_manifest.py [--manifest <路径>] {urls|tsv|count}", file=sys.stderr)
-        return 2
+    ns = _build_parser().parse_args(argv)  # 用法错:argparse 自己 stderr 报用法并退 2
+    manifest: Path = ns.manifest
+    mode: str = ns.mode
     try:
         text = manifest.read_text(encoding="utf-8")
     except OSError as exc:
