@@ -1082,6 +1082,9 @@ def _iter_entry_buckets(work, counters):
                 while j < m and table[j][0][:32] == digest:
                     j += 1                   # [i, j) = 同一入口的全部记录
                 counters["entries"] += 1
+                # #1993:反查索引第二遍心跳(逐入口;第一遍 rev-harvest 同票
+                # #1987 已接)。节流在 heartbeat_stage 内部,无 sink = no-op。
+                _lmdb.heartbeat_stage("rev-index", counters["entries"])
                 yield digest, _entry_items(fd, table, i, j, counters)
                 i = j
         del table

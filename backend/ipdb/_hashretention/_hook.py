@@ -13,23 +13,39 @@ import logging
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 from ipdb._hashretention._layout import (
+    TS_EPOCH,
+    LAG_GRACE_S,
+    ROUND_TOO_LONG_S,
     RetentionUnavailable,
     clear_lag,
     default_root,
-    index_base,
+    fmt_round,
     lag_path,
     read_lag,
     read_meta,
     record_lag,
+    round_owner_alive,
+    ts_number,
 )
-from ipdb._hashretention._store import RetentionReader, RetentionStore
+from ipdb._hashretention._store import RetentionStore
 from ipdb._sources import _lmdb
 
 _log = logging.getLogger(__name__)
 
 HASH_PREFIXES = ("md5:", "sha1:", "sha256:", "sha512:")
+
+
+def _skips_hash_archive(source) -> bool:
+    """A5(#1865 设计稿 §2.2)豁免谓词:不声明 hash 键型的源,证据索引里
+    不可能有 HASH_PREFIXES 开头的键,归档必空。归档入口、lag_state、
+    status()、补播名单四处共用(review-1995 P0-1:lag_state 漏了这道
+    豁免,把 urlhaus / smet_nrd 这类只有域名 / URL 键的源永久判「落后」)。
+    未声明 key_types 的鸭子型桩源不跳(getattr None = 保持旧行为)。"""
+    declared = getattr(source, "key_types", None)
+    return declared is not None and "hash" not in declared
 
 
 def _iter_hash_rows(base: Path):
@@ -76,11 +92,9 @@ def archive_source_keys(source, *, root=None, round_at=None,
 
     source_name = getattr(source, "name", None) \
         or getattr(source, "filename", str(source))
-    # A5(#1865 设计稿 §2.2):不声明 hash 键型的源,证据索引里不可能有
-    # HASH_PREFIXES 开头的键,归档全表扫描必空,整段不启动。未声明
-    # key_types 的鸭子型桩源不跳(getattr None = 保持旧行为)。
-    declared = getattr(source, "key_types", None)
-    if declared is not None and "hash" not in declared:
+    # A5(#1865 设计稿 §2.2):谓词见 _skips_hash_archive(共用,不重复写)。
+    if _skips_hash_archive(source):
+        declared = getattr(source, "key_types", None)
         _log.info("hash retention: %s declares no hash key types %s — "
                   "skipping archive round", source_name, list(declared))
         return None
@@ -97,26 +111,12 @@ def archive_source_keys(source, *, root=None, round_at=None,
             if isinstance(sources_map, dict) else None
         if isinstance(prev_rec, dict):
             prev_epoch = prev_rec.get("epoch")
-        # 布尔守卫(修批 P1-4):isinstance(True, int) 为真,坏 meta 写
-        # "epoch": true 不能误判成纪元 1 已归档直接跳过。
-        # 同纪元幂等判断在主锁之外存在窄并发窗口(修批 P2-4):启动播种与
-        # 源重建并发处理同一 (源,纪元) 时,后到者拿锁后仍会多算一轮
-        # rounds;留待后续把该判断挪进 apply_round 持锁区——本票不动
-        # _store.py 执行语句。
-        if isinstance(prev_epoch, int) and not isinstance(prev_epoch, bool) \
-                and prev_epoch == epoch:
-            # 同一源同一纪元已成功归档过:清残留登记后跳过,防重入把
-            # rounds 多算一次(启动播种与重建临界的幂等门)
-            try:
-                clear_lag(target_root, source_name)
-            except OSError as exc:
-                _log.warning("hash retention clear_lag failed for %s: %s",
-                             source_name, exc)
-            return None
     except Exception:                # noqa: BLE001 — meta 坏(含非对象 JSON,
         # RetentionUnavailable 之外的 AttributeError 等)一律不外抛挡重建,
         # 继续进 apply_round 按失败语义统一留痕(修批 P1-4)
         prev_epoch = None
+    # #1989:锁外同纪元门已删(原修批 P2-4 的窄并发窗口,由 apply_round
+    # 持锁复核取代;prev_epoch 只剩跨纪元告警在用)。
     st = store if store is not None else RetentionStore(target_root)
     now = round_at if round_at is not None else datetime.now(timezone.utc)
     try:
@@ -134,7 +134,15 @@ def archive_source_keys(source, *, root=None, round_at=None,
                        source_name, exc_info=True)
         return None
     # 轮已提交(compaction_failed = True 也是已提交,不算「这轮没做」,
-    # H1 修批 P2-5 的语义,不记 _lag.json)
+    # H1 修批 P2-5 的语义,不记 _lag.json)。#1989:同纪元被持锁复核拦下
+    # = 已归档过,与旧锁外门同义返回 None,顺手清残留 _lag.json。
+    if report.skipped_same_epoch:
+        try:
+            clear_lag(target_root, source_name)
+        except OSError as exc:
+            _log.warning("hash retention clear_lag failed for %s: %s",
+                         source_name, exc)
+        return None
     try:
         clear_lag(target_root, source_name)
     except OSError as exc:
@@ -151,52 +159,59 @@ def archive_source_keys(source, *, root=None, round_at=None,
 
 def seed_unarchived_sources(sources=None, *, root=None, now_fn=None,
                             stop_event=None) -> list[str]:
-    """启动播种(设计稿 §9.2 用例 15):对启用且声明 has_keys、证据索引
-    已有提交纪元、而留档 meta 里没有归档记录的源,各跑一次
-    archive_source_keys。返回本轮新归档的源名列表。
+    """启动播种(设计稿 §9.2 用例 15,#1989 改判):对启用且声明 has_keys、
+    证据索引已有提交纪元的源,按「留档 meta 纪元 ≠ 键库 ptr 纪元」补播
+    (开关 IP_RADAR_RETENTION_CATCHUP 缺省开;设为 0 回旧语义——只补
+    首建,纪元推进不补)。补播先小后大(键库 .count 升序,免得大源一轮
+    一小时挡住其余源);在途活进程(登记属主 pid 活着)跳过。返回本轮
+    新归档的源名列表。
 
     无可播源时零写盘立刻返回(不建 hash-retention/ 目录)——冷启动与
-    空数据目录无副作用。RetentionReader 用完必须先 close 再进写循环
-    (py-lmdb 同进程同路径双开句柄会撞 already open)。"""
+    空数据目录无副作用。RetentionUnavailable 不猜着写盘,等下一轮重建
+    补课。"""
     from ipdb import _registry, _strkeys
 
     src_list = list(sources) if sources is not None \
         else list(_registry.enabled_sources())
     ready = [s for s in src_list
              if getattr(s, "has_keys", False)
+             and not _skips_hash_archive(s)
              and _lmdb.read_ptr(_strkeys.keys_base(s)) is not None]
     if not ready:
         return []
     target_root = Path(root) if root is not None else default_root()
-    archived: dict = {}
-    if not target_root.exists() \
-            or _lmdb.read_ptr(index_base(target_root)) is None:
-        archived = {}                # 首次启动还没有留档库
+    try:
+        # #1989:读记录从开 RetentionReader 换成纯 JSON 的 read_meta——
+        # 纪元等式只需要 meta 里的 sources 块;一次读入,两个分支与
+        # catchup_candidates 共用(review-1995 P3)。
+        meta = read_meta(target_root) if target_root.exists() \
+            else {"sources": {}}
+    except RetentionUnavailable as exc:
+        _log.warning(
+            "hash retention startup seed skipped: retention store "
+            "unavailable (%s)", exc)
+        return []                # 不猜着写盘,等下一轮重建补课
+    meta_sources = meta.get("sources", {})
+    if catchup_enabled():
+        # #1989 R2:按纪元等式算补播名单(留档旧于键库 / 无记录;留档
+        # 新于键库 = 异常不补只告警;在途活进程跳过),小源先。
+        todo = catchup_candidates(ready, root=target_root, meta=meta)
     else:
-        try:
-            with RetentionReader.open(target_root) as rd:
-                archived = rd.sources()   # dict(源名 → {epoch, round_at})
-        except RetentionUnavailable as exc:
-            _log.warning(
-                "hash retention startup seed skipped: retention store "
-                "unavailable (%s)", exc)
-            return []                # 不猜着写盘,等下一轮重建补课
+        # 旧语义(#1989 R5 开关关):只补「留档里没有记录」的源,
+        # 纪元推进不重播(H2 设计件第 d 条,开关关时逐字保留)。
+        todo = [s for s in ready
+                if (getattr(s, "name", None)
+                    or getattr(s, "filename", str(s))) not in meta_sources]
     seeded: list[str] = []
-    for s in ready:
+    for s in todo:
         if stop_event is not None and stop_event.is_set():
             break
-        name = getattr(s, "name", None) or getattr(s, "filename", str(s))
-        if name in archived:
-            continue                 # 已有归档记录,不重播(meta 只增不减,
-            # 纪元推进也不重播——追赶归 H2 重建接入点)。同纪元并发去重
-            # 由 archive_source_keys 入口的 prev_epoch == epoch 兜底
-            # (修批 P1-2:删掉了循环内重复的 read_meta 二次核对——meta
-            # 只增不减,留着的旧核对曾掩蔽 M-H2-4 变异)
         rep = archive_source_keys(
             s, root=target_root,
             round_at=(now_fn() if now_fn is not None else None))
         if rep is not None:
-            seeded.append(name)
+            seeded.append(getattr(s, "name", None)
+                          or getattr(s, "filename", str(s)))
     return seeded
 
 
@@ -237,6 +252,13 @@ def start_seed_background(*, sources=None, root=None) -> threading.Thread:
         return _seed_thread
 
 
+def seed_thread_alive() -> bool:
+    """#1989 R4:播种线程是否在跑(调度器重拉前看一眼,线程在跑就不重复
+    起,也不打断在途播种;公开名,测试免私名 patch)。"""
+    t = _seed_thread
+    return t is not None and t.is_alive()      # R2 触发点(调度器重拉前看)
+
+
 def stop_seed() -> None:
     """只 set 不 join(_warm.stop() 惯例;守护线程,进程退出自收)。"""
     with _seed_lock:
@@ -252,15 +274,202 @@ def join_seed_for_test(timeout: float = 5.0) -> None:
         t.join(timeout=timeout)
 
 
-def lag_warning_line(allowed_names, *, root=None) -> str | None:
-    """/api/db-status 警告句:allowed 名单内的落后源一句逗号分隔
-    (「哈希留档落后:threatfox, urlhaus」);无落后源返回 None。
-    名单由调用方(_registry.get_status)按 allowed 收窄后才传进来,
-    私源名不出海——本函数只做拼装,不再过滤。"""
+# ── #1989:落后判据(纪元等式)+ db-status 三句 + 补播名单 ─────────
+
+# R4 阈值(裁决 2026-12-25 04:45 条):定义与注释放 _layout(接入层与
+# status() 读数面共用同一把尺,review-1995 P2-4)。
+
+# R5 环境开关:缺省开补播,设 0 一键关(分步上线:第一次部署可关着只看
+# 可见性读数)。开关关时播种保持旧语义(只补首建),warnings 照报(只报
+# 不补)。
+_CATCHUP_ENV = "IP_RADAR_RETENTION_CATCHUP"
+
+# 「留档纪元新于键库」已打过 WARNING 的源名(进程级;见 catchup_candidates)
+_ahead_warned: set[str] = set()
+
+
+def catchup_enabled() -> bool:
+    """#1989 R5:补播开关。缺省开;IP_RADAR_RETENTION_CATCHUP=0 关。"""
+    import os
+    return os.environ.get(_CATCHUP_ENV, "") != "0"
+
+
+class LagState(NamedTuple):
+    """#1989:一个源的留档落后态(lag_state 产出;纯读,字段全可缺)。"""
+    source: str
+    keys_epoch: int | None
+    archived_epoch: int | None
+    lag_age_s: float | None          # 键库 .ptr 的 mtime 距今(= 落后时长)
+    in_progress: dict | None         # meta.in_progress[源] 原样
+    owner_alive: bool | None         # round_owner_alive(登记)
+
+
+def lag_state(source, *, root=None, now=None, meta=None) -> LagState | None:
+    """#1989:一个源的留档落后态,纯读(read_ptr / read_meta / .ptr 文件
+    mtime),任何异常都不外抛——db-status 不 500 的底线(沿用 #1990 容错
+    写法)。键库无已提交纪元(.ptr 缺)→ 返回 None(不判落后,没得比)。
+    meta:调用方已读的 index.lmdb.meta(review-1995 P3:一次 db-status
+    健康检查读一次,不每源重读;不传则自读)。"""
+    try:
+        if _skips_hash_archive(source):
+            return None             # 不声明 hash 键型的源没有留档可比(P0-1)
+        from ipdb import _strkeys
+        name = getattr(source, "name", None) \
+            or getattr(source, "filename", str(source))
+        base = _strkeys.keys_base(source)
+        keys_epoch = _lmdb.read_ptr(base)
+        if keys_epoch is None:
+            return None
+        ptr_file = _lmdb.ptr_path(base)
+        now_dt = now if now is not None else datetime.now(timezone.utc)
+        lag_age = None
+        if ptr_file.exists():
+            lag_age = max(0.0, now_dt.timestamp() - ptr_file.stat().st_mtime)
+        archived = None
+        journal = None
+        target_root = Path(root) if root is not None else default_root()
+        try:
+            if meta is None:
+                meta = read_meta(target_root)
+            rec = meta.get("sources", {}).get(name)
+            if isinstance(rec, dict):
+                e = rec.get("epoch")
+                if isinstance(e, int) and not isinstance(e, bool):
+                    archived = e
+            ip = meta.get("in_progress")
+            if isinstance(ip, dict) and isinstance(ip.get(name), dict):
+                journal = ip[name]
+        except Exception:            # noqa: BLE001 — meta 坏照「无记录」处理
+            pass                     # archived 保持 None(落后)
+        owner = round_owner_alive(journal) if journal else None
+        return LagState(name, keys_epoch, archived, lag_age, journal, owner)
+    except Exception:                # noqa: BLE001 — 源桩缺 _data_dir 等一律吞
+        return None
+
+
+def _fmt_hours(seconds: float) -> str:
+    return f"{seconds / 3600.0:.1f}"
+
+
+def _lag_warning_line_impl(sources, *, root, now) -> str | None:
+    from ipdb._logodds import parse_ts
+    names = [getattr(s, "name", None) or getattr(s, "filename", str(s))
+             for s in sources]
+    parts: list[str] = []
+    # 现有的 _lag.json 那句原样保留(真失败带不了错误文本,排最前)
     lag = read_lag(root)
-    if not lag:
+    failed = [n for n in names if n in lag]
+    if failed:
+        parts.append(f"哈希留档落后:{', '.join(failed)}")
+    # #1989 三句:中断(立即)> 进行过久(2 小时)> 落后(30 分钟宽限);
+    # 留档纪元新于键库 = 异常只报不补。每源至多一句。
+    # meta 一次读入、全名单共用(review-1995 P3:健康检查 30 秒一打,
+    # 别每源各读一遍);读坏了照「无记录」处理。
+    try:
+        meta = read_meta(root)
+    except Exception:                # noqa: BLE001 — meta 坏不 500
+        meta = {}
+    interrupted: list[str] = []
+    too_long: list[str] = []
+    behind: list[str] = []
+    anomaly: list[str] = []
+    now_dt = now if now is not None else datetime.now(timezone.utc)
+    for s in sources:
+        st = lag_state(s, root=root, now=now_dt, meta=meta)
+        if st is None:
+            continue
+        journal = st.in_progress
+        if journal is not None:
+            if st.owner_alive is False:
+                interrupted.append(
+                    f"{st.source}(纪元 {journal.get('epoch')}, "
+                    f"始于 {journal.get('round_at')})")
+                continue
+            if st.owner_alive is True:
+                # 在途活进程:超过 2 小时报「进行过久」;否则整源跳过
+                # (正在归档,不报落后——设计稿 §3.3 落后句要求「没有活着
+                # 的在途归档」)。坏登记(parse 不了)也跳过,不猜。
+                try:
+                    started = ts_number(parse_ts(journal["round_at"]))
+                    age = now_dt.timestamp() - (TS_EPOCH.timestamp() + started)
+                    if age > ROUND_TOO_LONG_S:
+                        too_long.append(
+                            f"{st.source}(已 {_fmt_hours(age)} 小时)")
+                except Exception:    # noqa: BLE001 — 坏登记不猜,只跳过
+                    pass
+                continue
+        if st.archived_epoch is not None \
+                and st.archived_epoch > st.keys_epoch:
+            anomaly.append(
+                f"{st.source}(键库 {st.keys_epoch}, 留档 {st.archived_epoch})")
+        elif st.archived_epoch != st.keys_epoch \
+                and st.lag_age_s is not None \
+                and st.lag_age_s > LAG_GRACE_S:
+            behind.append(
+                f"{st.source}(键库纪元 {st.keys_epoch}, "
+                f"留档纪元 {st.archived_epoch}, "
+                f"已落后 {_fmt_hours(st.lag_age_s)} 小时)")
+    if interrupted:
+        parts.append("哈希留档归档中断:" + ", ".join(interrupted))
+    if too_long:
+        parts.append("哈希留档归档进行过久:" + ", ".join(too_long))
+    if behind:
+        parts.append("哈希留档落后:" + ", ".join(behind))
+    if anomaly:
+        parts.append("哈希留档纪元异常:" + ", ".join(anomaly))
+    if not parts:
         return None
-    lagged = [n for n in allowed_names if n in lag]
-    if not lagged:
+    return "; ".join(parts)
+
+
+def lag_warning_line(allowed_sources, *, root=None, now=None) -> str | None:
+    """/api/db-status 警告句(#1989 R4):allowed 名单内的源对象按态拼句——
+    _lag.json 失败句(原样保留)+ 中断 / 进行过久 / 落后 / 纪元异常。
+    名单由调用方(_registry.get_status)按 allowed 收窄后才传进来,
+    私源名不出海——本函数只做拼装,不再过滤(纯名字串的兼容分支已删,
+    review-1995 P3:只被空测试用过)。本函数绝不抛(演示守卫
+    端点兼健康检查地址,#1990 容错写法)。"""
+    try:
+        return _lag_warning_line_impl(allowed_sources, root=root, now=now)
+    except Exception:                # noqa: BLE001 — 兜底,绝不 500
+        _log.exception("hash retention lag_warning_line failed; returning None")
         return None
-    return f"哈希留档落后:{', '.join(lagged)}"
+
+
+def catchup_candidates(sources, *, root=None, now=None, meta=None) -> list:
+    """#1989 R2:补播名单——留档纪元旧于键库(含无记录)、且没有活着的
+    在途归档的源,按键库 .count 升序(没有 .count 当 0,小源先,免得
+    codelake 一轮一小时挡住其余源)。留档新于键库 = 异常不补。meta:
+    调用方已读的 index.lmdb.meta(与 lag_state 同缝,避免重复读盘)。"""
+    global _ahead_warned
+
+    def _count(s):
+        from ipdb import _strkeys
+        try:
+            cp = _lmdb.count_path(_strkeys.keys_base(s))
+            return int(cp.read_text().strip())
+        except (OSError, ValueError):
+            return 0
+
+    todo = []
+    for s in sources:
+        st = lag_state(s, root=root, now=now, meta=meta)
+        if st is None:
+            continue
+        if st.archived_epoch is not None \
+                and st.archived_epoch > st.keys_epoch:
+            # 状态变化时才打(review-1995 P3:同一异常每 30 分钟扫描
+            # 重复刷 WARNING 是噪声;每个源名只报第一遭)。
+            if st.source not in _ahead_warned:
+                _ahead_warned.add(st.source)
+                _log.warning(
+                    "hash retention: %s archived epoch %s ahead of keys epoch "
+                    "%s — not re-archiving (keys store rolled back or data dir "
+                    "swapped?)", st.source, st.archived_epoch, st.keys_epoch)
+            continue
+        if st.archived_epoch == st.keys_epoch:
+            continue                 # 追平(含同纪元已归档)
+        if st.in_progress is not None and st.owner_alive is True:
+            continue                 # 在途活进程,播种不碰(设计稿 §3.1(5))
+        todo.append(s)
+    return sorted(todo, key=_count)
