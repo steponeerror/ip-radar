@@ -1155,7 +1155,26 @@ def cleanup_stale(base: Path) -> None:
         tail = name[len(prefix):]
         parts = tail.split(".")
         if parts[-1].isdigit() and len(parts) >= 2 and parts[-2] == "new":
-            shutil.rmtree(child, ignore_errors=True)   # .new.<pid> 暂存
+            # #2001:删前先探活(os.kill(pid, 0) 只探活,不投递任何信号)。
+            # 活 pid 的暂存目录是别的进程的在途重建,rmtree 等于杀掉它
+            # —— pool 子进程豁免(_batch_pool._init_worker)早已承认这个
+            # 危害,但防线此前只盖了 pool 一种子进程;dbip_city 12-24
+            # 暂存消失案(facts-dbip-seal)里这个分支零日志,所有应用内
+            # 路径的不在场证明只能靠「无痕」反推,与「应用外删除」在证据
+            # 上不可区分。PermissionError 也归活:进程存在,只是属主不同
+            # (宁少删)。死 pid = 崩溃残留,照删口径不变,但留一行删除
+            # 日志留证据。
+            pid = int(parts[-1])
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                shutil.rmtree(child, ignore_errors=True)
+                logger.info("cleanup_stale %s: removed stale staging dir %s "
+                            "(pid %d dead)", base.name, child, pid)
+            else:
+                logger.warning(
+                    "cleanup_stale %s: staging dir %s owned by live pid %d, "
+                    "skipping (#2001)", base.name, child, pid)
             continue
         if tail.endswith(".cmp"):
             if name in cmp_keep:
@@ -2083,6 +2102,15 @@ class _Lane:
         self.n += 1
 
     def flush(self) -> None:
+        # #2001:暂存目录被外部删掉后,子进程手里已打开的 LMDB fd 还能
+        # 对着已 unlink 的 inode 继续写(ghost build;dbip_city 12-24 案
+        # 拖了 29 分钟到 seal 按路径开库才炸,facts-dbip-seal §0)。每批
+        # 边界探一次 isdir(一次 stat,可忽略),目录没了立刻带路径抛错
+        # ——尽快失败,让任务车道当场进退避重试,不再白烧构建段。
+        if not self.staging.is_dir():
+            raise RuntimeError(
+                f"staging dir vanished: {self.staging} — aborting rebuild "
+                f"instead of ghost-building against an unlinked inode (#2001)")
         while self.batch:
             try:
                 with self.env.begin(write=True) as txn:
