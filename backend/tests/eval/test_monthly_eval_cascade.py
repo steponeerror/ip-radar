@@ -461,6 +461,8 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
                  timeout_s: int = 120,
                  ) -> tuple[int, str]:
     env = dict(os.environ)
+    # #2017:调用环境里残留的采样面变量不能漏进级联用例,否则 `<未设>` 断言随 shell 环境红
+    env.pop("IP_RADAR_EVAL_PARSER_FACE", None)
     env["PATH"] = f"{stubs}:{env['PATH']}"
     env["EVAL_DATA_DIR"] = str(tmp_path / "data")
     env["HEARTBEAT_MARKER"] = str(tmp_path / "heartbeat-marker")
