@@ -421,16 +421,26 @@ class RetentionStore:
             # in_progress 并立即落盘。轮被杀(进程死)登记留下,下一轮同
             # 纪元按它续做;轮正常结束与 meta["sources"] 同一次原子写清除。
             journal = meta.get("in_progress")
-            resume_ts: int | None = None
+            applied_ts: set[int] = set()
+            applied_rounds: list[str] = []
             if isinstance(journal, dict):
                 rec = journal.get(source)
                 if isinstance(rec, dict) and rec.get("epoch") == epoch:
-                    try:
-                        resume_ts = ts_number(parse_ts(rec["round_at"]))
-                    except Exception:        # noqa: BLE001 — 坏登记不拦整轮
-                        resume_ts = None
+                    # review-1995 P1-1:同纪元中断两次时,只记「上一轮」时间
+                    # 会把第一轮已计的组再算一轮(违反宁少算)——登记带本轮
+                    # 之前已计过的时间列表,跳过判据改为成员判断。
+                    applied_rounds = [t for t in (rec.get("applied_rounds")
+                                                  or []) if isinstance(t, str)]
+                    if isinstance(rec.get("round_at"), str):
+                        applied_rounds = applied_rounds + [rec["round_at"]]
+                    for t in applied_rounds:
+                        try:
+                            applied_ts.add(ts_number(parse_ts(t)))
+                        except Exception:    # noqa: BLE001 — 坏登记不拦整轮
+                            pass
             meta.setdefault("in_progress", {})[source] = {
                 "epoch": epoch, "round_at": round_s,
+                "applied_rounds": applied_rounds,
                 "pid": os.getpid(),
                 "pid_created": psutil.Process().create_time(),
             }
@@ -459,15 +469,17 @@ class RetentionStore:
             grouper = _Grouper(rows)
             try:
                 for gk, group in grouper.groups():
-                    if resume_ts is not None:
-                        old0 = w.txn.get(hash_key(gk, sid), db=w.sdb)
-                        if old0 is not None \
-                                and decode_stats(old0).last_listed_ts == resume_ts:
-                            # #1989 续做:上一轮同纪元已计过这组(库里
-                            # last_listed_ts 等于登记轮时间,秒级)——跳过,
-                            # 不加轮、不写原始行(设计稿 §3.1(4))
-                            report.already_applied += len(group)
-                            continue
+                    old0 = w.txn.get(hash_key(gk, sid), db=w.sdb)
+                    if applied_ts and old0 is not None \
+                            and decode_stats(old0).last_listed_ts in applied_ts:
+                        # #1989 续做(review-1995 P1-1 改成员判断):本轮
+                        # 之前任何已计轮的组都跳过——不加轮、不写原始行
+                        # (设计稿 §3.1(4));跳过分支也计心跳(大源续做
+                        # 前几百万组不能静默)。
+                        report.already_applied += len(group)
+                        _lmdb.heartbeat_stage(
+                            "archive", report.rows + report.already_applied)
+                        continue
                     kind, ev_bytes = _decide(w, sid, gk, group)
                     first_line = None
                     if kind != "unchanged":
@@ -502,12 +514,23 @@ class RetentionStore:
                 n_stats = w.entries(w.sdb)
             except BaseException:
                 # 崩在半路(用例 20):已写的原始行落盘保留(那一轮索引事务回滚),
-                # 异常一路抛,锁与环境在 finally 收尾。
+                # 异常一路抛,锁与环境在 finally 收尾。review-1995 P1-2:进程内
+                # 报错(非被杀)时登记的 pid 还活着,该源永不再补播、且 2 小时
+                # 后误报「进行过久」——尽力把属主改成死哨兵(epoch / round_at
+                # 保留,续做照用);改写失败不影响原异常上抛。
                 if writer is not None and not writer_closed:
                     try:
                         writer.close()
                     except OSError:
                         pass
+                try:
+                    j = meta.get("in_progress")
+                    if isinstance(j, dict) and isinstance(j.get(source), dict):
+                        j[source]["pid"] = 0
+                        j[source]["pid_created"] = 0.0
+                        write_meta(root, meta)
+                except Exception:            # noqa: BLE001 — 死哨兵尽力而为
+                    pass
                 raise
             finally:
                 w.close()

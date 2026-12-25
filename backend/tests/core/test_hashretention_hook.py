@@ -855,6 +855,40 @@ def test_warning_round_too_long(tmp_path, monkeypatch):
     assert line is not None and "哈希留档归档进行过久" in line
 
 
+def test_in_process_failure_marks_journal_dead_and_catchup_picks_it(
+        tmp_path, monkeypatch):
+    """review-1995 P1-2:进程内报错(非被杀)后登记属主改成死哨兵
+    (epoch / round_at 保留,续做照用)——catchup_candidates 立即含它、
+    warnings 出「中断」句(修前 pid 活着:该源永不再补播,且 2 小时后
+    才误报「进行过久」,直到进程重启)。修前红:pid 等于本进程,名单空、
+    warnings 无「中断」。"""
+    from ipdb._hashretention._store import RetentionStore as _RS
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src = _seed_src(tmp_path, "deadowner",
+                    [("md5:" + "a" * 32,
+                      _Ev({"classification_type": "c2-server",
+                           "verdict": "malicious"}))])
+    _commit_store(src)
+    root = default_root()
+
+    class _BoomRows:
+        def __iter__(self):
+            yield {"k": "md5:" + "b" * 32,
+                   "e": {"classification_type": "c2-server",
+                         "verdict": "malicious"}}
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        _RS(root).apply_round("deadowner", FIXED_NOW, _BoomRows(), epoch=1)
+    rec = read_meta(root)["in_progress"]["deadowner"]
+    assert rec["pid"] == 0 and rec["pid_created"] == 0.0
+    assert rec["epoch"] == 1 and rec["round_at"] == fmt_round(FIXED_NOW)
+    cand = _hashretention_mod.catchup_candidates([src], root=root)
+    assert [getattr(s, "name", None) for s in cand] == ["deadowner"]
+    line = lag_warning_line([src], root=root)
+    assert line is not None and "哈希留档归档中断" in line and "deadowner" in line
+
+
 def test_archived_epoch_ahead_of_keys_reports_anomaly(tmp_path, monkeypatch):
     """#1989:留档纪元 3、键库纪元 2 →「纪元异常」句,且不在补播名单里
     (留档新于键库不补——再补等于把归过档的旧版再算一轮)。"""

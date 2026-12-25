@@ -1241,10 +1241,12 @@ def test_interrupted_round_resume_skips_already_applied_groups(tmp_path):
     with pytest.raises(KeyboardInterrupt):
         store.apply_round("s", T1, _RowsThenRaise(rows, 5, KeyboardInterrupt),
                           epoch=5)
-    # 第一次:4 组已提交(第 2、4 组各提交一次),第 5 组在事务里被回滚
+    # 第一次:4 组已提交(第 2、4 组各提交一次);第 5 行还在分组缓冲里
+    # (第 5 组从未被处理,不是「在事务里被回滚」);进程内报错 → 登记属主
+    # 已被改成死哨兵(review-1995 P1-2),续做照用 epoch / round_at。
     meta = read_meta(root)
     assert meta["in_progress"]["s"]["epoch"] == 5
-    assert meta["in_progress"]["s"]["pid"] == os.getpid()
+    assert meta["in_progress"]["s"]["pid"] == 0
     rep = store.apply_round("s", T2, rows, epoch=5)
     assert rep.already_applied == 4
     assert (rep.new, rep.changed, rep.unchanged) == (2, 0, 0)
@@ -1335,6 +1337,29 @@ def test_rebuild_from_raw_clears_journal(tmp_path):
     write_meta(root, meta)
     rebuild_from_raw(root)
     assert "s" not in read_meta(root).get("in_progress", {})
+
+
+def test_resume_twice_interrupted_rounds_stay_at_one(tmp_path):
+    """review-1995 P1-1:同纪元中断两次(杀 → 杀 → 续做),每个哈希轮数
+    仍为 1(修前第二次中断后登记只剩第二轮时间,续做把第一轮已计的组
+    又算一轮)。生产用墙钟,两次时间必不同;登记带已计时间列表才拦得住。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, batch_rows=2)
+    rows = [{"k": _k(i), "e": _ev(i)} for i in range(6)]
+    with pytest.raises(KeyboardInterrupt):
+        store.apply_round("s", T1, _RowsThenRaise(rows, 5, KeyboardInterrupt),
+                          epoch=5)
+    with pytest.raises(KeyboardInterrupt):
+        store.apply_round("s", T2, _RowsThenRaise(rows, 3, KeyboardInterrupt),
+                          epoch=5)
+    rep = store.apply_round("s", T3, rows, epoch=5)
+    assert rep.already_applied == 4           # 第一轮已提交的 4 组
+    with RetentionReader.open(root) as rd:
+        for i in range(6):
+            assert rd.lookup(_k(i))[0][1].rounds == 1
+    final = read_meta(root)
+    assert final["sources"]["s"]["epoch"] == 5
+    assert "s" not in final.get("in_progress", {})
 
 
 def test_catchup_round_output_identical_to_uninterrupted_round(tmp_path):
