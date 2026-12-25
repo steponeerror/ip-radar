@@ -117,7 +117,7 @@ def test_discovery_smoke_all_real_sources(tmp_path: Path):
     import ipdb._registry as reg
     sources = reg._discover_sources(tmp_path)
     names = {s.name for s in sources}
-    assert len(sources) == 98          # 本票时点 roster;增删源时同步(总数由 scripts/check_source_counts.py 派生钉住,#2013 起沿革链不再留在这行,历史看 git 与 doc/CHANGELOG.md)
+    assert len(sources) == 98          # 本票时点 roster;增删源时手改此数(登记总数的机器读数见 scripts/check_source_counts.py;#2013 起沿革链不再留在这行,历史看 git 与 doc/CHANGELOG.md)
 
     assert {"firehol", "blocklist_de", "malicious_ip", "urlhaus"} <= names
     for s in sources:
