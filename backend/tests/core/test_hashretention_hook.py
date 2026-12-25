@@ -977,8 +977,6 @@ def test_status_and_lag_state_agree_on_real_name_fixture(tmp_path,
                             "verdict": "malicious"}))])
     _commit_store(real)
     _commit_store(real)                       # 键库纪元 2,从未归档
-    from ipdb import _registry as _reg
-    from ipdb._hashretention._store import RetentionStore as _RS
     _reg.install_sources([real])
     root = tmp_path / "hash-retention"
     root.mkdir(parents=True)

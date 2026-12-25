@@ -1260,7 +1260,7 @@ def test_interrupted_round_resume_skips_already_applied_groups(tmp_path):
 
 def test_failed_round_keeps_journal_and_resumes(tmp_path):
     """#1989:迭代器抛 RuntimeError 后登记还在;同纪元再来一轮不重复计轮
-    (异常路径不动登记,修前没有登记概念)。"""
+    (P1-2 后异常路径已把属主改成死哨兵、登记保留,轮数不重复计)。"""
     root = tmp_path / "hr"
     store = RetentionStore(root, batch_rows=2)
     rows = [{"k": _k(i), "e": _ev(i)} for i in range(4)]

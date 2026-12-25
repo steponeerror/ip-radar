@@ -808,7 +808,10 @@ def test_startup_round_reads_real_files_after_refresh_idle(tmp_path,
 def test_startup_round_ignores_stray_retention_index(tmp_path, monkeypatch,
                                                      caplog):
     """钉子(#1995 CI 顺序污染):数据目录里先被留了哈希留档索引,再跑
-    T9 仍绿——修前 T9 不钉留档名单,第三份文件把整读行顶成「3 files」,\n    「2 files」等待 5 秒超时(CI run 51706663886 实红)。"""
+    T9 仍绿——修前 T9 不钉留档名单,第三份文件把整读行顶成「3 files」,\n    「2 files」等待 5 秒超时(CI run 51706663886 实红)。本用例守的是
+    T9 的钉子(留档名单置空后 T9 与会话数据目录状态解耦),不是产品
+    行为本身;真正要归因「哪条用例写了会话数据目录」看 conftest 写盘
+    审计台账(work-log 1995 第三轮)。"""
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
     # default_root() 现读 data_dir:污染落进本用例自己的数据目录,不碰

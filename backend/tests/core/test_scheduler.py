@@ -1197,6 +1197,29 @@ def test_scan_rearms_seed_thread_when_retention_behind(tmp_path, monkeypatch):
     assert calls == []
 
 
+def test_scan_no_rearm_after_stop_event(tmp_path, monkeypatch):
+    """#1995 二审 P3:经 start() 起线程、停位置位后再 scan(),关停中
+    不重拉播种线程(修前停位后 scan 尾仍可能重拉)。"""
+    import threading
+    import ipdb._hashretention as hr
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src = _CatchupSrc("behindstop", tmp_path)
+    _plant_keys_ptr(src, 3, time.time() - 7200)      # 落后 2 小时
+    _plant_meta(tmp_path)                            # 留档无记录
+    sch, _ = _make_scheduler([src], interval=0.05)
+    calls = []
+    monkeypatch.setattr(hr, "start_seed_background",
+                        lambda **kw: calls.append(kw) or None)
+    stop = threading.Event()
+    t = threading.Thread(target=sch.start, args=(stop,))
+    t.start()
+    stop.set()
+    t.join(timeout=5.0)
+    assert not t.is_alive()
+    sch.scan(NOW)                                    # 关停中:不重拉
+    assert calls == []
+
+
 def test_scan_skips_sources_with_rebuild_in_flight(tmp_path, monkeypatch):
     """#1989:该源有在途重建任务 → 不进补播名单(子进程提交后自己会归档)。"""
     import ipdb._hashretention as hr

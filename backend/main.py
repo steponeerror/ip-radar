@@ -387,7 +387,10 @@ def _ensure_hash_retention_seed() -> None:
     启用带证据索引的源做一次首次播种(设计稿 §3.4 用例 15)。空数据目录 / 冷启动
     无已提交键库时线程零写盘秒退;放在启动段末尾,不挡任何启动步骤。"""
     from ipdb import _hashretention
-    _hashretention.start_seed_background()
+    from ipdb._hashretention._layout import default_root
+    # #1995 二审:目录在这里(起线程的线程)解析一次定死,线程内不再
+    # 运行期重读环境变量。
+    _hashretention.start_seed_background(root=default_root())
 
 
 def _ensure_dns_obs() -> None:
