@@ -68,6 +68,27 @@ class StubManager:
         self.cancelled: list[str] = []
         self.enqueued: list[tuple[str, bool]] = []
         self.states: dict[str, str] = {}
+        # #2014 后 _registry 源换出链走公开查询/注册口,桩必须答得上
+        # (active_task_id 照 _tasks.py 语义:无在途任务回 None;钩子按
+        # 函数对象去重存列表;cancel_active_batch 桩内无批,回 0)。
+        self._terminal_hooks: list = []
+        self._batch_hooks: list = []
+
+    def active_task_id(self, name):
+        return self._by_source.get(name)
+
+    def register_terminal_hook(self, hook):
+        if any(h is hook for h in self._terminal_hooks):
+            return
+        self._terminal_hooks.append(hook)
+
+    def register_batch_done_hook(self, hook):
+        if any(h is hook for h in self._batch_hooks):
+            return
+        self._batch_hooks.append(hook)
+
+    def cancel_active_batch(self):
+        return 0
 
     def snapshot(self):
         return {"tasks": []}
