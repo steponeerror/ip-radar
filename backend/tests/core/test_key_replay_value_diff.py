@@ -6,7 +6,7 @@
 - 共同键有 1 条 value 不同 → verdict 不过(退 1)并点名该键;
 - 快照独有键(only_A > 0)被跳过、不重放(review-1980 P1-1:旧代码把
   快照独有键照旧重放,必得未命中载荷而假红判据 2)→ 退 0 且
-  `common keys judged` 行照印;
+  `common keys` 行照印;
 - 旧快照(无 "pair" 项,review-1980 P2-3)退回现状配对键并打说明行;
 - 归因提示行只在非零那一侧打(review-1980 P3-1:零侧提示是噪声)。
 
@@ -109,10 +109,15 @@ def test_keyset_diff_common_values_equal_passes(key_replay, tmp_path, capsys):
     # 排序第一键换位:快照样本独有 k0、现在样本独有 extra1
     assert "only_A=1" in out
     assert "only_B=1" in out
-    assert out.count(_HINT) == 2
+    # 提示行只打一遍(#1998,review-1980 二审 P3-5):两侧都有键集差
+    # 也只解释一次,不随 only_A / only_B 各打一遍。
+    assert out.count(_HINT) == 1
     # 逐源键数差点名(快照 5 键 → 现在 8 键)
     assert "s1: snapshot=5 current=8 (+3)" in out
-    assert "common keys judged: 10 (snapshot-only skipped: 1)" in out
+    # common 行与 judged= 写明关系(#1998,review-1980 二审 P3-4):
+    # common 含被归因跳过的键,judged = common − attributed。
+    assert ("common keys: 10 (snapshot-only skipped: 1; "
+            "judged = common - attributed)") in out
 
 
 def test_common_key_value_diff_fails_and_names(key_replay, tmp_path, capsys):
@@ -131,7 +136,7 @@ def test_common_key_value_diff_fails_and_names(key_replay, tmp_path, capsys):
 
 def test_snapshot_only_keys_skipped_not_replayed(key_replay, tmp_path, capsys):
     """only_A > 0(快照样本独有 k0)、消失键重放得未命中载荷 → 跳过不判,
-    退 0 且 `common keys judged` 行照印(review-1980 P1-1)。旧代码把
+    退 0 且 `common keys` 行照印(review-1980 P1-1)。旧代码把
     消失键照旧重放、红在判据 2 退 1。"""
     base = _snapshot(tmp_path, key_replay)
     now = set(key_replay.MISSING)  # 现在键库只剩哨兵键,样本 = 哨兵键
@@ -145,7 +150,8 @@ def test_snapshot_only_keys_skipped_not_replayed(key_replay, tmp_path, capsys):
     assert rc == 0
     assert "DATA DRIFT" not in out
     assert "only_A=1" in out
-    assert "common keys judged: 10 (snapshot-only skipped: 1)" in out
+    assert ("common keys: 10 (snapshot-only skipped: 1; "
+            "judged = common - attributed)") in out
 
 
 def test_legacy_snapshot_without_pair_falls_back(key_replay, tmp_path, capsys):
