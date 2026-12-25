@@ -94,6 +94,7 @@ def archive_source_keys(source, *, root=None, round_at=None,
         or getattr(source, "filename", str(source))
     # A5(#1865 设计稿 §2.2):谓词见 _skips_hash_archive(共用,不重复写)。
     if _skips_hash_archive(source):
+        declared = getattr(source, "key_types", None)
         _log.info("hash retention: %s declares no hash key types %s — "
                   "skipping archive round", source_name, list(declared))
         return None
