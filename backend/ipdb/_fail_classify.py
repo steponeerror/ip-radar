@@ -31,8 +31,10 @@ _DRIFT_WORDS_RE = re.compile(
 # 语料(2026-12-07 rir_org ripe/afrinic):「only 4163380 inetnum objects
 # (<5160000) — existing file kept」原落 other,把设计件要盯的 other 占比
 # 撑大。归 parse(内容检查拒收 = 解析/格式类,同 design-1564 §3.3)。
+# 量纲词前修饰词可选(\S+ 组带 ?):不带修饰词的「only N nodes (<M)」
+# 也要命中(review-2026 P3-3,单靠 \S+ 贪掉量纲词会落 other)。
 _COUNT_FLOOR_RE = re.compile(
-    r"only \d+ \S+ objects? \(\s*<\s*\d+", re.IGNORECASE)
+    r"only \d+ (?:\S+ )?(objects?|nodes?) \(\s*<\s*\d+", re.IGNORECASE)
 
 # #1965(2026-12-24):本仓自己的下载期守卫文案(facts-1964 §4 实测 16 条,
 # caida_asorg / cloudzy / dns_public / root_servers / insightflare /
@@ -64,6 +66,11 @@ _LOCAL_GUARD_RE = re.compile(
     # RuntimeError 文案(#1965 同类:认不出会落 other,撑大 other 占比)。
     r"|\bpayload lacks\b"
     r"|\bnot a valid payload\b"
+    # #2015(2026-12-25):dbip_city / geolite_city 落盘前校验的两条
+    # 坏件拒收文案(#1965 同类;node_count 下限文案已写成
+    # 「only N nodes (<M)」形状命中 _COUNT_FLOOR_RE,不再加短语)。
+    r"|\bcorrupt gzip stream\b"
+    r"|\bcannot open mmdb\b"
     # x4bnet_vpn / spamhaus / gaoyifan 的 v6 路空体;second_edge 空载荷。
     r"|empty v6 sibling"
     r"|empty payload"
