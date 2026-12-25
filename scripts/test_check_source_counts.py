@@ -1535,3 +1535,84 @@ def test_insert_source_row_tail_note_idempotent():
     out = csc.insert_source_row(text, "Sources 源表", row2)
     assert out.count("new_src") == 1
     assert out.splitlines()[-1].startswith("| new_src")
+
+
+# ── #2013:证据索引 / 基础设施过滤派生腿 ────────────────────────
+
+def test_number_word_helpers_round_trip():
+    """#2013 数词扩到 1–99:_num 解析与 _render_number 同形态写回。"""
+    assert csc._num("twenty-two") == 22
+    assert csc._num("eighteen") == 18
+    assert csc._num("ninety-nine") == 99
+    assert csc._num("十八") == 18
+    assert csc._num("二十二") == 22
+    assert csc._num("二十") == 20
+    assert csc._num("十") == 10
+    assert csc._render_number("eighteen", 19) == "nineteen"
+    assert csc._render_number("twenty-two", 23) == "twenty-three"
+    assert csc._render_number("十八", 19) == "十九"
+    assert csc._render_number("二十二", 21) == "二十一"
+
+
+def test_derive_evidence_index_real_tree():
+    counts = csc.derive_all()
+    ev = counts["evidence_index"]
+    ip_rows = counts["evidence_index_ip_rows"]
+    assert set(ev) <= set(counts["registered"])
+    assert set(ip_rows) <= set(ev)
+    assert counts["evidence_index_no_ip"] == len(ev) - len(ip_rows)
+    assert ev == sorted(ev) and len(ev) == len(set(ev))
+
+
+def test_augment_infra_sum_mismatch_degrades_not_dies():
+    """声明总数 ≠ 登记源数(fixture 树局部 sources.d):augment 回 False、
+    infra 四数缺席、证据索引照常;check_doc 对缺键腿整条跳过(契约本身由
+    test_infra_noise_filter_contract 钉,真仓不一致时 GLOSSARY 腿本轮不核)。"""
+    counts = {"registered": ["only_one"]}
+    assert csc.augment_counts(REPO, counts) is False
+    assert "infra_class_false" not in counts
+    assert "evidence_index" in counts
+
+
+def test_manual_evidence_index_en_word_flipped_red(tmp_path):
+    errs = _mutated_copy(tmp_path, "doc/MANUAL.md",
+                         r"The twenty-two sources with an evidence index",
+                         "The twenty-one sources with an evidence index")
+    assert any("带证据索引源数" in e for e in errs), errs
+
+
+def test_manual_evidence_index_total_en_word_flipped_red(tmp_path):
+    errs = _mutated_copy(tmp_path, "doc/MANUAL.md",
+                         r"dnsbunker_cti — twenty-two in total",
+                         "dnsbunker_cti — twenty-one in total")
+    assert any("带行源总数" in e for e in errs), errs
+
+
+def test_manual_evidence_index_zh_word_flipped_red(tmp_path):
+    errs = _mutated_copy(tmp_path, "doc/MANUAL.zh-CN.md",
+                         r"二十二个带证据索引的源", "二十一个带证据索引的源")
+    assert any("带证据索引源数" in e for e in errs), errs
+
+
+def test_manual_evidence_index_total_zh_word_flipped_red(tmp_path):
+    errs = _mutated_copy(tmp_path, "doc/MANUAL.zh-CN.md",
+                         r"dnsbunker_cti 二十二个", "dnsbunker_cti 二十一个")
+    assert any("带行源总数" in e for e in errs), errs
+
+
+def test_glossary_infra_class_counts_flipped_red(tmp_path):
+    c = csc.derive_all()
+    errs = _mutated_copy(
+        tmp_path, "doc/GLOSSARY.md",
+        rf"类体显式 False {c['infra_class_false']} / True {c['infra_class_true']}",
+        f"类体显式 False {c['infra_class_false'] + 1} / True {c['infra_class_true']}")
+    assert any("基础设施过滤类体" in e for e in errs), errs
+
+
+def test_glossary_infra_decl_counts_flipped_red(tmp_path):
+    c = csc.derive_all()
+    errs = _mutated_copy(
+        tmp_path, "doc/GLOSSARY.md",
+        rf"声明 YAML 顶层 False {c['infra_decl_false']} / True {c['infra_decl_true']}",
+        f"声明 YAML 顶层 False {c['infra_decl_false']} / True {c['infra_decl_true'] + 1}")
+    assert any("基础设施过滤声明" in e for e in errs), errs

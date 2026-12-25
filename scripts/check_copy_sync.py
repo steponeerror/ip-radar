@@ -1493,15 +1493,12 @@ def check(root: Path, roster: list[dict[str, Any]] | None = None) -> list[str]:
             where = canon.get("key") or canon.get("literal")
             failures.append(f"{canon['path']}: 规范文案取不到({where};名单条 {canon_id};{why})")
             continue
-        if canon.get("literal") and not _contains(_lines_of(root, canon["path"]), canon["literal"]):
-            failures.append(
-                f"{canon['path']}: 规范文本「{canon['literal']}」已不存在,名单条 {canon_id} 需改({why})"
-            )
-            continue
         # 数字槽骨架(#2013):literal_re 命中规范文件首行、捕获组为数字槽——
         # 数字值本身的真伪由 check_source_counts 派生腿管,这里只核骨架仍在、
         # 数字可解析、以及 number_same_as 成对的 zh/en 数字一致(#1450/#1576
-        # 两案都是「一语改了另一语没跟」,数字是这类漂移的高发位)。
+        # 两案都是「一语改了另一语没跟」,数字是这类漂移的高发位)。先于
+        # literal 存在性检查跑(否则一侧 literal 改坏会 continue 跳过、配对
+        # 拿不到这侧数字,只红一侧漏掉对账)。
         skeleton = entry.get("literal_re")
         parsed: int | None = None
         if skeleton:
@@ -1521,6 +1518,11 @@ def check(root: Path, roster: list[dict[str, Any]] | None = None) -> list[str]:
                         f"(名单条 {canon_id};{why})"
                     )
             entry_numbers[canon_id] = parsed
+        if canon.get("literal") and not _contains(_lines_of(root, canon["path"]), canon["literal"]):
+            failures.append(
+                f"{canon['path']}: 规范文本「{canon['literal']}」已不存在,名单条 {canon_id} 需改({why})"
+            )
+            continue
         # T3(correct 第二刀,#1254-fix P2-C):组级显式字段——规范现文案必须仍含
         # 点名短语,否则依赖它的镜像成空 check。红消息点名规范文件(原 literal
         # 分支里的规范侧对账逻辑,提到组级专管这条)。

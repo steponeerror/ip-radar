@@ -386,3 +386,61 @@ if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
 
 
+
+
+# ── #2013:literal_re 数字槽骨架 + number_same_as zh/en 数字对账 ──
+
+def test_doc_number_parser():
+    assert ccs._doc_number("22") == 22
+    assert ccs._doc_number("二十二") == 22
+    assert ccs._doc_number("十八") == 18
+    assert ccs._doc_number("二十") == 20
+    assert ccs._doc_number("十") == 10
+    assert ccs._doc_number("twenty-two") == 22
+    assert ccs._doc_number("eighteen") == 18
+    assert ccs._doc_number("ninety-nine") == 99
+    assert ccs._doc_number("bogus") is None
+
+
+def test_number_pair_zh_en_mismatch_red(tmp_path):
+    """zh 改了数字 en 没跟:#1450/#1576 两案的高发位,配对腿要红。"""
+    root = _minimal_repo(tmp_path)
+    zh = root / "doc/MANUAL.zh-CN.md"
+    text = zh.read_text(encoding="utf-8")
+    assert "其余十八家都没有" in text
+    zh.write_text(text.replace("其余十八家都没有", "其余十九家都没有"), encoding="utf-8")
+    failures = ccs.check(root)
+    assert any("数字不一致" in f and "keyed-roster-sentence" in f for f in failures), failures
+
+
+def test_literal_re_skeleton_missing_red(tmp_path):
+    """骨架句式没了(整句重写致捕获组落空)必须红,不许静默缩水。"""
+    roster = [{"id": "skeleton-probe", "why": "#2013 测试用假条目",
+               "canonical": {"path": "doc/MANUAL.md",
+                             "literal": "# IP Radar — User Manual",
+                             "text": "# IP Radar — User Manual"},
+               "literal_re": r"nonexistent-sentence-([a-z-]+)",
+               "mirrors": []}]
+    failures = ccs.check(REPO_ROOT, roster)
+    assert any("数字槽骨架" in f for f in failures), failures
+
+
+def test_schema_rejects_skeleton_not_matching_literal():
+    roster = [{"id": "bad-skeleton", "why": "#2013 测试",
+               "canonical": {"path": "doc/MANUAL.md", "literal": "# IP Radar manual"},
+               "literal_re": r"no-such-slot (\d+)", "mirrors": []}]
+    problems = ccs.validate_schema(REPO_ROOT, roster)
+    assert any("literal_re" in p and "空 check" in p for p in problems), problems
+
+
+def test_schema_rejects_number_pair_unknown_target():
+    roster = [{"id": "lonely-pair", "why": "#2013 测试",
+               "canonical": {"path": "doc/MANUAL.md", "literal": "# IP Radar manual"},
+               "number_same_as": "no-such-entry", "mirrors": []}]
+    problems = ccs.validate_schema(REPO_ROOT, roster)
+    assert any("number_same_as" in p and "不存在" in p for p in problems), problems
+
+
+def test_number_pair_real_repo_green():
+    """真仓:四条目骨架全命中、zh/en 两对数字相等(与 test_real_repo_green 同闸的专项自证)。"""
+    assert ccs.check(REPO_ROOT) == []
