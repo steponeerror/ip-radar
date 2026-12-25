@@ -377,12 +377,10 @@ def test_pr_number_twice_different_tail_green() -> None:
     assert ccs.check_text(text) == []
 
 
-@pytest.mark.xfail(
-    reason="#1997 退出条件:现网 doc/CHANGELOG.md 的 Unreleased 本身不满足 R7/R8 口径"
-    "(6 处吞行 + 中英配对大量不满足,明细见工作日志),任务书令停下报告、不改 CHANGELOG 迁就;"
-    "现网修齐或口径收敛后移除本标记",
-)
 def test_master_changelog_green() -> None:
+    # 2026-12-25 主会话裁:现网 4 处真吞行已拆开(R7 = 0),存量不配对条目
+    # 进 scripts/changelog_pairing_baseline.json(基线内不红),本测试回归绿。
+    # 基线清理另票。
     master_doc = _SCRIPT.parent.parent / "doc" / "CHANGELOG.md"
     assert ccs.check_text(master_doc.read_text(encoding="utf-8")) == []
 
@@ -426,6 +424,9 @@ def test_swallowed_false_positive_guards(tmp_path) -> None:
         "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
         "  - **中文条(#1,2026-12-25)**:行文连字符 - 与代码段 `- **` 都不是条目开头。\n"
         "  - **One (#1, 2026-12-25)**: prose hyphen - and code span `- \"` are not items.\n"
+        "  - **引文条(#4,2026-12-25)**:行文里引住的报文 (\"…- \" 未收,引号没闭合\")"
+        "不是条目开头。\n"
+        "  - **Quoted (#4, 2026-12-25)**: prose (\"…- \" unclosed quote\") is not an item.\n"
     )
     assert ccs.check_text(text) == []
     quoted = (
@@ -464,11 +465,13 @@ _ZH_NO_EN_FIXTURE = pathlib.Path(__file__).with_name("testdata") / (
 
 def test_zh_without_en_pair_red() -> None:
     problems = ccs.check_text(_ZH_NO_EN_FIXTURE.read_text(encoding="utf-8"))
-    assert problems, "两条中文相邻无英文必须红"
-    assert any("12 和 13" in p and "中/中" in p for p in problems), problems
+    assert problems, "两条中文无英文对必须红(基线缺省按脚本目录,夹具条目不在基线里)"
+    assert any("12:" in p and "没配成中英一对" in p for p in problems), problems
+    assert any("13:" in p and "没配成中英一对" in p for p in problems), problems
 
 
 def test_pair_ticket_mismatch_red() -> None:
+    # 票号错开 = 各自都配不上对(按票号对应判,不按相邻判)。
     text = (
         "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
         "  - **一件事(#1,2026-12-25)**:中文条目。\n"
@@ -477,8 +480,25 @@ def test_pair_ticket_mismatch_red() -> None:
         "  - **修好的(#4,2026-12-25)**:中文条目。\n"
         "  - **Fixed (#4, 2026-12-25)**: en.\n"
     )
-    problems = ccs.check_text(text)
-    assert any("工单号" in p and "#1" in p and "#2" in p for p in problems), problems
+    problems = ccs.check_text(text, pairing_baseline={})
+    assert any("7:" in p and "没配成中英一对" in p for p in problems), problems
+    assert any("8:" in p and "没配成中英一对" in p for p in problems), problems
+
+
+def test_all_zh_then_all_en_layout_green() -> None:
+    # 2026-12-25 主会话裁:配对按票号 + 内容对应判,不按相邻判——同一小节
+    # 「先全部中文再全部英文」的排法(票号两两对应)不许误红。
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **一件事(#1,2026-12-25)**:中文条目。\n"
+        "  - **另一件事(#2,2026-12-25)**:中文条目。\n"
+        "  - **One thing (#1, 2026-12-25)**: English entry.\n"
+        "  - **Another thing (#2, 2026-12-25)**: English entry.\n"
+        "\n### 修复 Fixed\n\n"
+        "  - **修好的(#4,2026-12-25)**:中文条目。\n"
+        "  - **Fixed (#4, 2026-12-25)**: en.\n"
+    )
+    assert ccs.check_text(text, pairing_baseline={}) == []
 
 
 def test_pair_orphan_tail_red() -> None:
@@ -491,8 +511,50 @@ def test_pair_orphan_tail_red() -> None:
         "  - **Fixed (#4, 2026-12-25)**: en.\n"
         "  - **落单的(#5,2026-12-25)**:英文条没写。\n"
     )
-    problems = ccs.check_text(text)
-    assert any("末尾有一条中文条" in p for p in problems), problems
+    problems = ccs.check_text(text, pairing_baseline={})
+    assert any("14:" in p and "没配成中英一对" in p for p in problems), problems
+
+
+# R8 基线制(2026-12-25 主会话裁):基线外新增不配对条目才红,基线内命中
+# 不红、只在 --report 列出;--write-baseline 生成基线文件。
+def test_pairing_baseline_outside_red() -> None:
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **一件事(#1,2026-12-25)**:中文条目。\n"
+        "  - **One thing (#1, 2026-12-25)**: English entry.\n"
+        "\n### 修复 Fixed\n\n"
+        "  - **修好的(#4,2026-12-25)**:中文条目。\n"
+        "  - **Fixed (#4, 2026-12-25)**: en.\n"
+        "  - **新落单的(#9,2026-12-25)**:英文条没写,基线里没有。\n"
+    )
+    problems = ccs.check_text(text, pairing_baseline={})
+    assert any("14:" in p and "基线外新增" in p for p in problems), problems
+    empty_baseline_hit = {"修复 Fixed": [ccs._pair_hash(
+        "- **新落单的(#9,2026-12-25)**:英文条没写,基线里没有。")]}
+    assert ccs.check_text(text, pairing_baseline=empty_baseline_hit) == []
+
+
+def test_pairing_baseline_cli(tmp_path, capsys) -> None:
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **一件事(#1,2026-12-25)**:中文条目。\n"
+        "  - **One thing (#1, 2026-12-25)**: English entry.\n"
+        "\n### 修复 Fixed\n\n"
+        "  - **修好的(#4,2026-12-25)**:中文条目。\n"
+        "  - **Fixed (#4, 2026-12-25)**: en.\n"
+        "  - **落单的(#5,2026-12-25)**:英文条没写。\n"
+    )
+    cl = tmp_path / "CHANGELOG.md"
+    cl.write_text(text, encoding="utf-8")
+    bl = tmp_path / "baseline.json"
+    # 无基线 → 红;--write-baseline 生成后 → 绿;--report 列出基线内条目。
+    assert ccs.main(["ccs", "--baseline", str(bl), str(cl)]) == 1
+    assert ccs.main(["ccs", "--write-baseline", "--baseline", str(bl), str(cl)]) == 0
+    assert bl.exists()
+    assert ccs.main(["ccs", "--baseline", str(bl), str(cl)]) == 0
+    assert ccs.main(["ccs", "--baseline", str(bl), "--report", str(cl)]) == 0
+    out = capsys.readouterr().out
+    assert "基线内存量不配对条目 1 条" in out
 
 
 def test_single_section_lone_zh_green() -> None:

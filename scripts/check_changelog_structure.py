@@ -44,11 +44,17 @@ R7 同行第二个列表项开头(#1997,2026-12-25):Unreleased 段内某行是�
    (review-1995 P2-3),R4 只认每行第一个加粗标题、R6 只认重复正文,都看
    不见这种「两条并成一行」。裸 `- ` 不收(现网行文连字符实测必误红,见
    _SWALLOWED_ITEM 处注释);历史已发布段不查(R1/R4 同一热点口径)。
-R8 Unreleased 小节条目中英配对(#1997,2026-12-25):Unreleased 各小节的
-   条目按「中 / 英 / 中 / 英」相邻配对(含 CJK 判中文条),成对两条的工单号
-   `#N` 集合应一致;错序、两条同文、票号不一致、末尾落单都红,报行号。
-   误报防线:围栏代码块与引用块里的行不参与;Unreleased 只有一个非空小节
-   时不强制(单条目刚起草、只有中文条的窗口期)。
+R8 Unreleased 条目中英配对(#1997,2026-12-25;基线制 2026-12-25 主会话裁):
+   判法按「票号 + 内容对应」不按相邻(先全部中文再全部英文的合法排法不误
+   伤,含 CJK 判中文条)——同一工单号集合下中文条与英文条数量相等即配成,
+   多出来的一侧 = 没配成;无票号条目无法对应,也算没配成。误报防线:围栏
+   代码块与引用块里的行不参与;Unreleased 只有一个非空小节时不强制(单
+   条目刚起草的窗口期);R1 重复小节或 R5 重复版本头已红时整文件不叠报
+   (段边界不可信,宁少算)。**基线制**:现网存量不配对条目登记在
+   scripts/changelog_pairing_baseline.json(归一化哈希 = 去列表符与首尾空白
+   后 sha1 前 12 位,按小节分组);基线外新增不配对条目 → 红并点名行号,
+   基线内命中 → 不红,只在 --report 模式列出(基线清理另票)。基线生成:
+   python3 scripts/check_changelog_structure.py --write-baseline
 
 R6 同一行内粘住的重复正文(#1934,2026-12-24):两条形态——
    ① 行内出现两段完全相同的长子串(≥ _DUP_SPAN 字,阈值与余量依据见
@@ -69,6 +75,8 @@ R6 同一行内粘住的重复正文(#1934,2026-12-24):两条形态——
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -134,38 +142,49 @@ def _zh_or_en(line: str) -> str:
     return "中" if _CJK.search(line) else "英"
 
 
-def _check_pairing(sec: str, items: list[tuple[int, str]]) -> list[str]:
-    """R8:一个小节的条目序列按「中 / 英 / 中 / 英」配对,票号应一致。
-
-    items = (行号, 行原文)。不配对 / 票号不一致 / 落单都红,报行号。
+def _unpaired_items(items: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """R8:按票号 + 内容对应判配对(2026-12-25 主会话裁:不按相邻判,先全部
+    中文再全部英文的合法排法不误伤)——同一个工单号集合下,中文条与英文条
+    数量相等即全部配成;多出来的那侧条目 = 没配成对。无票号条目无法对应,
+    一律算没配成(基线兜底)。返回未配成的 (行号, 行原文),按行号排序。
     """
-    problems: list[str] = []
-    for k in range(0, len(items) - 1, 2):
-        (ln_a, a), (ln_b, b) = items[k], items[k + 1]
-        ca, cb = _zh_or_en(a), _zh_or_en(b)
-        if ca != "中" or cb != "英":
-            problems.append(
-                f"{ln_a} 和 {ln_b}: Unreleased 小节「{sec}」两条都是"
-                f"{'中' if ca == '中' and cb == '中' else '同文'}文条"
-                f"({ca}/{cb})—— 中英两条要相邻成对、中文在前,缺的那文条请补上"
-                "或把错序的条目归位"
-            )
+    buckets: dict[tuple[str, ...], dict[str, list[tuple[int, str]]]] = {}
+    unpaired: list[tuple[int, str]] = []
+    for ln, line in items:
+        ts = tuple(sorted(set(_PR_NUM.findall(line))))
+        if not ts:
+            unpaired.append((ln, line))
             continue
-        ta, tb = set(_PR_NUM.findall(a)), set(_PR_NUM.findall(b))
-        if ta != tb:
-            diff = sorted(ta ^ tb)
-            problems.append(
-                f"{ln_a} 和 {ln_b}: Unreleased 小节「{sec}」中英两条工单号"
-                f"不一致(只在一边出现:{','.join(diff)})—— 中英两条说的是"
-                "同一件事,工单号应一致,查一下是不是贴错了条"
-            )
-    if len(items) % 2:
-        ln, text = items[-1]
-        problems.append(
-            f"{ln}: Unreleased 小节「{sec}」末尾有一条{_zh_or_en(text)}文条"
-            "没有配对的另一文条—— 中英两条要相邻成对,缺的那文条请补上"
-        )
-    return problems
+        side = _zh_or_en(line)
+        buckets.setdefault(ts, {"中": [], "英": []})[side].append((ln, line))
+    for b in buckets.values():
+        zs, es = b["中"], b["英"]
+        n = min(len(zs), len(es))
+        unpaired.extend(zs[n:])
+        unpaired.extend(es[n:])
+    return sorted(unpaired)
+
+
+def _pair_hash(line: str) -> str:
+    """R8 基线的条目归一化哈希:去列表符与首尾空白后 sha1 前 12 位。"""
+    norm = line.strip()
+    if norm.startswith("- "):
+        norm = norm[2:]
+    return hashlib.sha1(norm.encode("utf-8")).hexdigest()[:12]
+
+
+_BASELINE_DEFAULT = Path(__file__).resolve().parent / "changelog_pairing_baseline.json"
+
+
+def _load_baseline(path: Path | None = None) -> dict[str, list[str]]:
+    """读中英配对基线(缺省 scripts/changelog_pairing_baseline.json);
+    文件不存在 = 空基线(所有不配对条目都算基线外新增)。"""
+    p = path or _BASELINE_DEFAULT
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data.get("sections", {})
+    except (OSError, ValueError):
+        return {}
 
 
 def _repeated_fragment(line: str) -> str | None:
@@ -215,8 +234,12 @@ def _pr_num_pasted(line: str) -> str | None:
     return None
 
 
-def check_text(text: str) -> list[str]:
-    """返回问题列表(每条已含行号,不含文件名)。无问题返回空表。"""
+def check_text(text: str, pairing_baseline: dict[str, list[str]] | None = None) -> list[str]:
+    """返回问题列表(每条已含行号,不含文件名)。无问题返回空表。
+
+    pairing_baseline = R8 中英配对基线(小节名 → 归一化哈希表);None 时读
+    缺省基线文件(scripts/changelog_pairing_baseline.json,不存在 = 空基线)。
+    """
     problems: list[str] = []
     section = ""  # 当前段标题原文;"" = 文件头(第一个 ## 之前)
     prev_dated: str | None = None  # 本段上方最近一个带日期版本段的日期(新的在上)
@@ -315,6 +338,14 @@ def check_text(text: str) -> list[str]:
         ):
             probe = _CODE_SPAN.sub("…", line.lstrip()[2:])
             swallow = _SWALLOWED_ITEM.search(probe)
+            # `- "` 形状双重防误报(2026-12-25 现网实测:行文引住的报文
+            # `("…- "…")` 会撞形状,如 SHORTLIST 门引文那两行):①匹配点前
+            # `"` 数为奇 = 在未闭合引文里,不算;②真英文条开头附近必带票号,
+            # 匹配点后 100 字内无 `#N` 也不算(`- **` 形状无此歧义,不设防)。
+            if swallow and probe[swallow.start() + 2] == '"':
+                near = probe[swallow.start() : swallow.start() + 100]
+                if probe[: swallow.start()].count('"') % 2 or not _PR_NUM.search(near):
+                    swallow = None
             if swallow:
                 head = line[: line.lstrip().find("- ") + 2 + swallow.start()]
                 first = _PR_NUM.findall(head)
@@ -376,12 +407,21 @@ def check_text(text: str) -> list[str]:
                     break  # 同一行报一次即可(中英各一条是两行)
     # R8:文件结尾把最后一个 Unreleased 小节结账;只有一个非空小节时不强制
     # (单条目刚起草、只有中文条的窗口期,宁少算);R1 重复小节或 R5 重复
-    # 版本头已红时段 / 小节边界不可信,整文件不再叠报配对问题。
+    # 版本头已红时段 / 小节边界不可信,整文件不再叠报配对问题。基线制:
+    # 基线外的未配对条目才红,基线内命中不红(--report 模式列)。
     _flush_pair_group()
     nonempty = [g for g in pair_groups if g[1]]
     if len(nonempty) >= 2 and not dup_header and not r1_dup:
+        base = pairing_baseline if pairing_baseline is not None else _load_baseline()
         for sec, items in nonempty:
-            problems.extend(_check_pairing(sec, items))
+            for ln, line in _unpaired_items(items):
+                if _pair_hash(line) in base.get(sec, ()):
+                    continue
+                problems.append(
+                    f"{ln}: Unreleased 小节「{sec}」有一条{_zh_or_en(line)}文条"
+                    "没配成中英一对(基线外新增)—— 中英两条按票号对应补齐,"
+                    "或核对是不是贴错了条"
+                )
     return problems
 
 
@@ -409,19 +449,155 @@ def main(argv: list[str]) -> int:
                 print(f"  {length} 字 (行 {lineno}): {line[:60]}")
         return 0
 
-    # 缺省按脚本位置定位仓根的 doc/CHANGELOG.md(2026-12-17 评审 P0:CI backend
-    # job 的 cwd 是 backend/,相对 cwd 的路径会「读不了」退出 2;与
-    # check_source_counts.py:66 同写法)。
-    default = Path(__file__).resolve().parent.parent / "doc/CHANGELOG.md"
-    paths = [Path(p) for p in argv[1:]] or [default]
-    problems: list[str] = []
-    for path in paths:
+    # R8 基线三态(2026-12-25 主会话裁):--write-baseline 生成基线文件后退 0;
+    # --report 列出基线内命中的存量不配对条目(只读诊断,恒退 0);
+    # 缺省检查 = 基线外新增不配对条目才红。--baseline 显式给基线路径(缺省
+    # 脚本同目录 changelog_pairing_baseline.json),其余非旗标参数 = 待查文件。
+    baseline_path: Path | None = None
+    rest: list[str] = []
+    i = 1
+    while i < len(argv):
+        if argv[i] == "--baseline" and i + 1 < len(argv):
+            baseline_path = Path(argv[i + 1])
+            i += 2
+        else:
+            rest.append(argv[i])
+            i += 1
+    baseline = _load_baseline(baseline_path)
+
+    def _read(p: Path) -> str | None:
         try:
-            text = path.read_text(encoding="utf-8")
+            return p.read_text(encoding="utf-8")
         except OSError as exc:
-            print(f"{path}: 读不了({exc})", file=sys.stderr)
-            return 2
-        problems.extend(f"{path}:{p}" for p in check_text(text))
+            print(f"{p}: 读不了({exc})", file=sys.stderr)
+            return None
+
+    def _scan(p: Path) -> list[tuple[str, list[tuple[int, str]], list[str]]]:
+        """逐文件返回 (路径, 基线内未配对条目, 基线外红行)。"""
+        text = _read(p)
+        if text is None:
+            return []
+        problems = check_text(text, pairing_baseline=baseline)
+        # 基线内命中只给 --report:重算一遍未配对条目,哈希在基线里的挑出来。
+        listed: list[tuple[int, str]] = []
+        in_un = False
+        in_fence = False
+        cur_sec = ""
+        groups: list[tuple[str, list[tuple[int, str]]]] = []
+        cur: list[tuple[int, str]] | None = None
+
+        def flush() -> None:
+            nonlocal cur
+            if cur is not None:
+                groups.append((cur_sec, cur))
+                cur = None
+
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith("```"):
+                in_fence = not in_fence
+                continue
+            if line.startswith("## "):
+                flush()
+                cur_sec = ""
+                in_un = line[3:].strip().lstrip("[").rstrip("]") == "Unreleased"
+                continue
+            if not in_un:
+                continue
+            if line.startswith("### "):
+                flush()
+                cur_sec = line[4:].strip()
+                cur = []
+                continue
+            if line.lstrip().startswith("- ") and not in_fence \
+                    and not line.lstrip().startswith(">"):
+                if cur is not None:
+                    cur.append((lineno, line))
+        flush()
+        nonempty = [g for g in groups if g[1]]
+        if len(nonempty) >= 2:
+            for sec, items in nonempty:
+                for ln, line in _unpaired_items(items):
+                    if _pair_hash(line) in baseline.get(sec, ()):
+                        listed.append((ln, line))
+        return [(str(p), listed, problems)]
+
+    if "--write-baseline" in rest:
+        default = Path(__file__).resolve().parent.parent / "doc/CHANGELOG.md"
+        paths = [Path(x) for x in rest if x != "--write-baseline"] or [default]
+        sections: dict[str, set[str]] = {}
+        for path in paths:
+            text = _read(path)
+            if text is None:
+                return 2
+            # 与 check_text 同判据:围栏 / 引用块跳过,单非空小节不强制。
+            in_un = False
+            in_fence = False
+            cur_sec = ""
+            groups: list[tuple[str, list[tuple[int, str]]]] = []
+            cur: list[tuple[int, str]] | None = None
+
+            def flush() -> None:
+                nonlocal cur
+                if cur is not None:
+                    groups.append((cur_sec, cur))
+                    cur = None
+
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if line.lstrip().startswith("```"):
+                    in_fence = not in_fence
+                    continue
+                if line.startswith("## "):
+                    flush()
+                    cur_sec = ""
+                    in_un = line[3:].strip().lstrip("[").rstrip("]") == "Unreleased"
+                    continue
+                if not in_un:
+                    continue
+                if line.startswith("### "):
+                    flush()
+                    cur_sec = line[4:].strip()
+                    cur = []
+                    continue
+                if line.lstrip().startswith("- ") and not in_fence \
+                        and not line.lstrip().startswith(">"):
+                    if cur is not None:
+                        cur.append((lineno, line))
+            flush()
+            nonempty = [g for g in groups if g[1]]
+            if len(nonempty) >= 2:
+                for sec, items in nonempty:
+                    for _ln, line in _unpaired_items(items):
+                        sections.setdefault(sec, set()).add(_pair_hash(line))
+        out = baseline_path or _BASELINE_DEFAULT
+        payload = {
+            "_comment": (
+                "R8 中英配对基线(#1997):存量不配对条目的归一化哈希"
+                "(去列表符与首尾空白后 sha1 前 12 位,按小节分组)。"
+                "生成:python3 scripts/check_changelog_structure.py --write-baseline;"
+                "基线外新增不配对条目才红,基线内命中只在 --report 列出;基线清理另票。"
+            ),
+            "sections": {k: sorted(v) for k, v in sorted(sections.items())},
+        }
+        out.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        print(f"check_changelog_structure: 基线已写 {out}"
+              f"({sum(len(v) for v in payload['sections'].values())} 条哈希)")
+        return 0
+
+    default = Path(__file__).resolve().parent.parent / "doc/CHANGELOG.md"
+    paths = [Path(x) for x in rest if x != "--report"] or [default]
+    report_mode = "--report" in rest
+    problems: list[str] = []
+    listed_all: list[str] = []
+    for path in paths:
+        for pstr, listed, probs in _scan(path):
+            problems.extend(f"{pstr}:{p}" for p in probs)
+            listed_all.extend(f"{pstr}:{ln}: (基线内,不红) {line.strip()[:70]}"
+                              for ln, line in listed)
+    if report_mode:
+        for line in listed_all:
+            print(line)
+        print(f"check_changelog_structure: 基线内存量不配对条目 {len(listed_all)} 条(不红)")
+        return 0
     if problems:
         for p in problems:
             print(p, file=sys.stderr)
