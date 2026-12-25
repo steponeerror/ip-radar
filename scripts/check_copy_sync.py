@@ -1460,7 +1460,9 @@ def _doc_number(tok: str) -> int | None:
         tail = m.group(2)
         if tail is None:
             return en_tens[m.group(1)]
-        if tail in en_ones:
+        # review-2020 P2:复合尾数只认个位 1–9(en_ones 里的 ten~nineteen 是
+        # 独立数词,不接在 tens 后——「twenty-ten」这类笔误要解析不了、回 None)。
+        if tail in en_ones and en_ones[tail] <= 9:
             return en_tens[m.group(1)] + en_ones[tail]
     return None
 
@@ -1511,14 +1513,27 @@ def check(root: Path, roster: list[dict[str, Any]] | None = None) -> list[str]:
                     f"{canon['path']}: 数字槽骨架「{skeleton}」无命中,名单条 {canon_id} 需改({why})"
                 )
             else:
-                parsed = _doc_number(hit[1].group(1))
-                if parsed is None:
+                # review-2020 P2:骨架无捕获组(或组未参与匹配)时 group(1) 取不到
+                # ——记一条失败,不抛 AttributeError/IndexError。
+                slot = hit[1].group(1) if pat.groups >= 1 else None
+                if slot is None:
                     failures.append(
-                        f"{canon['path']}:{hit[0]}: 数字槽「{hit[1].group(1)}」解析不了"
+                        f"{canon['path']}:{hit[0]}: literal_re 无参与匹配的捕获组"
+                        f"(名单条 {canon_id};{why})——骨架正则须含一个数字槽捕获组"
+                    )
+                parsed = _doc_number(slot) if slot is not None else None
+                if parsed is None and slot is not None:
+                    failures.append(
+                        f"{canon['path']}:{hit[0]}: 数字槽「{slot}」解析不了"
                         f"(名单条 {canon_id};{why})"
                     )
             entry_numbers[canon_id] = parsed
-        if canon.get("literal") and not _contains(_lines_of(root, canon["path"]), canon["literal"]):
+        # review-2020 P1:骨架命中且数字可解析时跳过该条的 literal 存在性检查
+        # ——literal 内嵌的数字由 check_source_counts 派生腿管,双语同步改数后
+        # 这里不该红(否则「加源时本闸零改动」不成立)。骨架没命中或数字解析
+        # 不了时照旧查 literal(名单句本身被改写仍要红,现有对账语义不退化)。
+        if (canon.get("literal") and parsed is None
+                and not _contains(_lines_of(root, canon["path"]), canon["literal"])):
             failures.append(
                 f"{canon['path']}: 规范文本「{canon['literal']}」已不存在,名单条 {canon_id} 需改({why})"
             )
@@ -1693,6 +1708,12 @@ def validate_schema(root: Path | None = None,
             except re.error as exc:
                 problems.append(f"名单条 {eid}: literal_re 编译不了({exc})")
             else:
+                # review-2020 P2:骨架须至少一个捕获组(数字槽),schema 就拦——
+                # 否则 check() 里 group(1) 取不到,崩栈而不是报红。
+                if pat.groups < 1:
+                    problems.append(
+                        f"名单条 {eid}: literal_re 需至少一个捕获组(数字槽)"
+                    )
                 lit = canon.get("literal")
                 if lit and pat.search(lit) is None:
                     problems.append(

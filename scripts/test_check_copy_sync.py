@@ -441,6 +441,72 @@ def test_schema_rejects_number_pair_unknown_target():
     assert any("number_same_as" in p and "不存在" in p for p in problems), problems
 
 
+def test_p1_both_locales_number_change_stays_green(tmp_path):
+    """review-2020 P1 ①:双语同步把数字改掉(十八→十九 / eighteen→nineteen)
+    后 check() 仍绿,ROSTER 不用改——literal 内嵌数字的存在性检查在骨架命中
+    且数字可解析时跳过,数字真伪由 check_source_counts 派生腿管。"""
+    root = _minimal_repo(tmp_path)
+    zh = root / "doc/MANUAL.zh-CN.md"
+    zh.write_text(zh.read_text(encoding="utf-8").replace(
+        "其余十八家都没有", "其余十九家都没有"), encoding="utf-8")
+    en = root / "doc/MANUAL.md"
+    en.write_text(en.read_text(encoding="utf-8").replace(
+        "the other eighteen carry none", "the other nineteen carry none"),
+        encoding="utf-8")
+    assert ccs.check(root) == []
+
+
+def test_p1_single_locale_number_change_still_red(tmp_path):
+    """review-2020 P1 ②:只改一语的数字仍红(配对腿对账语义不退化)。"""
+    root = _minimal_repo(tmp_path)
+    en = root / "doc/MANUAL.md"
+    en.write_text(en.read_text(encoding="utf-8").replace(
+        "the other eighteen carry none", "the other nineteen carry none"),
+        encoding="utf-8")
+    failures = ccs.check(root)
+    assert any("数字不一致" in f and "keyed-roster-sentence" in f
+               for f in failures), failures
+
+
+def test_illegal_compound_number_word_unparsable_red(tmp_path):
+    """review-2020 P2(复合尾数):「twenty-ten」不是合法数词,解析不了 →
+    骨架命中但报红,不再被解析成 30 混过对账。"""
+    root = _minimal_repo(tmp_path)
+    en = root / "doc/MANUAL.md"
+    en.write_text(en.read_text(encoding="utf-8").replace(
+        "the other eighteen carry none", "the other twenty-ten carry none"),
+        encoding="utf-8")
+    failures = ccs.check(root)
+    assert any("解析不了" in f for f in failures), failures
+
+
+def test_doc_number_rejects_illegal_compound_tail():
+    assert ccs._doc_number("twenty-ten") is None
+    assert ccs._doc_number("twenty-nineteen") is None
+
+
+def test_schema_rejects_skeleton_without_capture_group():
+    """review-2020 P2:schema 拦「无捕获组」的骨架正则,不让 check() 才崩。"""
+    roster = [{"id": "no-group", "why": "#2013 测试",
+               "canonical": {"path": "doc/MANUAL.md",
+                             "literal": "# IP Radar — User Manual",
+                             "text": "# IP Radar — User Manual"},
+               "literal_re": r"IP Radar", "mirrors": []}]
+    problems = ccs.validate_schema(REPO_ROOT, roster)
+    assert any("捕获组" in p for p in problems), problems
+
+
+def test_check_no_capture_group_reds_not_crashes():
+    """review-2020 P2:骨架无捕获组时 check() 记一条失败,不抛 AttributeError。"""
+    roster = [{"id": "no-group-probe", "why": "#2013 测试",
+               "canonical": {"path": "doc/MANUAL.md",
+                             "literal": "# IP Radar — User Manual",
+                             "text": "# IP Radar — User Manual"},
+               "literal_re": r"IP Radar", "mirrors": []}]
+    failures = ccs.check(REPO_ROOT, roster)
+    assert any("捕获组" in f for f in failures), failures
+
+
 def test_number_pair_real_repo_green():
     """真仓:四条目骨架全命中、zh/en 两对数字相等(与 test_real_repo_green 同闸的专项自证)。"""
     assert ccs.check(REPO_ROOT) == []

@@ -1554,6 +1554,33 @@ def test_number_word_helpers_round_trip():
     assert csc._render_number("二十二", 21) == "二十一"
 
 
+def test_num_rejects_illegal_compound_tail():
+    """review-2020 P2:复合尾数只认个位 1–9,ten~nineteen 不接 tens 后。"""
+    assert csc._num("twenty-ten") is None
+    assert csc._num("twenty-nineteen") is None
+    assert csc._num("twenty-two") == 22
+    assert csc._num("nineteen") == 19
+
+
+def test_illegal_compound_word_reds_doc_gate(tmp_path):
+    """review-2020 P2:手册里写「twenty-ten」对应闸要红(数词无法解析)。"""
+    errs = _mutated_copy(tmp_path, "doc/MANUAL.md",
+                         "dnsbunker_cti — twenty-two in total",
+                         "dnsbunker_cti — twenty-ten in total")
+    assert any("无法解析" in e for e in errs), errs
+
+
+def test_report_green_line_marks_infra_leg_skipped(capsys):
+    """review-2020 P2:GLOSSARY 四数腿跳过时 GREEN 行留痕,不只 stderr。"""
+    counts = csc.derive_all(REPO)
+    pub_total = csc.derive_cloud_publishers(REPO / "backend/ipdb/_sources")
+    assert csc._report(REPO, counts, pub_total) == 0
+    assert "(GLOSSARY 四数腿跳过" not in capsys.readouterr().out
+    assert csc._report(REPO, counts, pub_total, infra_skipped=True) == 0
+    out = capsys.readouterr().out
+    assert "(GLOSSARY 四数腿跳过:声明总数 ≠ 登记源总数)" in out, out
+
+
 def test_derive_evidence_index_real_tree():
     counts = csc.derive_all()
     ev = counts["evidence_index"]

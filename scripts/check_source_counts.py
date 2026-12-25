@@ -285,7 +285,9 @@ def derive_infra_filter(sources_dir: Path = SOURCES_DIR,
                         declarations_dir: Path = DECLARATIONS_DIR) -> dict:
     """静态派生「载入期基础设施过滤」声明面读数(#2013):类体显式 False/True
     与声明 YAML 顶层 False/True 四个数。GLOSSARY 词条的两段读数由这四个数
-    钉住;总和不等于登记源总数时由 main() fail-loud(#531 裁决:每源必须
+    钉住;总和不等于登记源总数时 main() 不 fail-loud,而是 stderr 提示一行
+    后照常出 GREEN、退 0,GREEN 行追加「GLOSSARY 四数腿跳过」(review-2020
+    P2);缺声明契约本身由 test_infra_noise_filter_contract 的 YAML 腿红(#531 裁决:每源必须
     恰好显式声明一次,缺声明由本闸红)。"""
     class_false = class_true = decl_false = decl_true = 0
     for mod_path in sorted(sources_dir.glob("*.py")):
@@ -359,7 +361,11 @@ def _num(tok: str) -> int | None:
     if tok in _WORD_NUM_ZH:
         return _WORD_NUM_ZH[tok]
     m10 = re.fullmatch(r"([a-z]+)[-\s]([a-z]+)", low)
-    if m10 and m10.group(1) in _WORD_NUM_TENS and m10.group(2) in _WORD_NUM_EN:
+    # review-2020 P2:复合尾数只认个位 1–9(ten~nineteen 是独立数词不接
+    # tens 后,「twenty-ten」这类笔误要解析不了回 None)。与 check_copy_sync
+    # 的 _doc_number 是两份拷贝,这类修必须两边各改一次。
+    if (m10 and m10.group(1) in _WORD_NUM_TENS
+            and m10.group(2) in _WORD_NUM_EN and _WORD_NUM_EN[m10.group(2)] <= 9):
         return _WORD_NUM_TENS[m10.group(1)] + _WORD_NUM_EN[m10.group(2)]
     mzh = re.fullmatch(r"([一二三四五六七八九]?)十([一二三四五六七八九]?)", tok)
     if mzh:
@@ -1305,8 +1311,11 @@ def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[
 
 
 def _report(root: Path, counts: dict, pub_total: int,
-            *, scan_verbose: bool = False) -> int:
-    """比对报告模式(报告层唯一出口;--fix 收尾也走这里复检)。"""
+            *, scan_verbose: bool = False,
+            infra_skipped: bool = False) -> int:
+    """比对报告模式(报告层唯一出口;--fix 收尾也走这里复检)。infra_skipped
+    = GLOSSARY 四数腿因「声明总数 ≠ 登记源总数」跳过(review-2020 P2:GREEN
+    行要留痕,不只 stderr)。"""
     errors: list[str] = []
     for rel in DOC_FILES:
         p = root / rel
@@ -1341,7 +1350,8 @@ def _report(root: Path, counts: dict, pub_total: int,
           f" {scan_stats['skipped_binary']} / 读不了 {scan_stats['unreadable']}),"
           f"说法级例外剔掉 {scan_stats['excised']} 处,源数字面量 {scan_stats['hits']} 处"
           f"(合规 {scan_stats['ok']} / 近似 {scan_stats['approx']}),"
-          f"文档仓穿透 {scan_stats['doc_repo_penetrated']} 份")
+          f"文档仓穿透 {scan_stats['doc_repo_penetrated']} 份"
+          + ("(GLOSSARY 四数腿跳过:声明总数 ≠ 登记源总数)" if infra_skipped else ""))
     return 0
 
 
@@ -1352,7 +1362,8 @@ _SCAN_HINT = ("—— 这句不在登记槽位里;如属应同步的源数,在 `
 
 
 def _run_fix(root: Path, counts: dict, pub_total: int,
-             *, scan_verbose: bool = False) -> int:
+             *, scan_verbose: bool = False,
+             infra_skipped: bool = False) -> int:
     """--fix 改写模式(#1075 步骤 3):逐句数字腿机器改写(同形态写回),
     名单/表格/出版商腿与通扫层只报不改([人手]);收尾重跑报告模式,红=退出 1
     ——改写永远不改判,比对是唯一裁决。不碰 git(不 add 不 commit)。"""
@@ -1390,7 +1401,8 @@ def _run_fix(root: Path, counts: dict, pub_total: int,
     for e in scan_errors:
         print(f"[source-counts] [人手] {e}{_SCAN_HINT}")
     # 收尾复检:报告模式重跑,红=退出 1(--fix 不吞错)。
-    return _report(root, counts, pub_total, scan_verbose=scan_verbose)
+    return _report(root, counts, pub_total, scan_verbose=scan_verbose,
+                   infra_skipped=infra_skipped)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1431,12 +1443,16 @@ def main(argv: list[str] | None = None) -> int:
     # #2013 新派生面(证据索引 / 基础设施过滤):报告与修复前并入;声明总数
     # 不一致时 infra 四数缺席(GLOSSARY 两腿本轮跳过,契约由
     # test_infra_noise_filter_contract 钉),其余派生面照常
-    if not augment_counts(root, counts):
+    augment_ok = augment_counts(root, counts)
+    if not augment_ok:
         print("[source-counts] 基础设施过滤声明总数 ≠ 登记源总数(#531);"
               "GLOSSARY 四数腿本轮跳过", file=sys.stderr)
+    infra_skipped = not augment_ok
     if args.fix:
-        return _run_fix(root, counts, pub_total, scan_verbose=args.scan_verbose)
-    return _report(root, counts, pub_total, scan_verbose=args.scan_verbose)
+        return _run_fix(root, counts, pub_total, scan_verbose=args.scan_verbose,
+                        infra_skipped=infra_skipped)
+    return _report(root, counts, pub_total, scan_verbose=args.scan_verbose,
+                   infra_skipped=infra_skipped)
 
 
 if __name__ == "__main__":
