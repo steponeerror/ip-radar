@@ -166,10 +166,8 @@ LIMITS: dict[str, int] = {
     # 不撤不挡线上、表里记行、改建库方式后往低调;584 × 1.05 取整 = 614。
     # 后续可试调桶数压峰值(后续票)。原 522(三次 521/500/522)作废。
     "urlhaus": 614,
-    # rir_org:VmHWM 峰 517 MB(12-23 全路径 0.05 s 密采,venv-lmdb-upgrade.md;
-    # 下载段三路上游超时、改读镜像原始件,解析与重建段照常;量具修好前的
-    # 738 作废)
-    "rir_org": 543,
+    # rir_org 行随 #1981 出列(载荷拷等长 bytes 后全路径 K3′ 峰回到通用
+    # 500 线以内;删行时读数见 PR perf/1981-rir-org-bytes 提交说明)
     # sapics_origin_asn:VmHWM 峰 833 MB(tickets-1803/driver.json,实测
     # 833,176 KB;上浮 5% 取整 = 875。所有者 2026-12-23 裁,
     # rulings-add-sources-20261223.md Q17;与 geolite_city / dbip_city

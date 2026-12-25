@@ -43,7 +43,8 @@ mem_ticket = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mem_ticket)
 
 # 清单冻结基线(2026-12-23 所有者裁,rulings.md 第三轮 Q1,#1864):
-# 八行(iptoasn 行随 #1845 撤源出列),口径 = 实测峰值上浮 5% 向上取整
+# 七行(iptoasn 行随 #1845 撤源出列、rir_org 行随 #1981 出列),口径 =
+# 实测峰值上浮 5% 向上取整
 # (判线 2026-12-24 改 K3'(匿名内存)后,dbip_city 行已按 K3' 重算 = 622;
 # 其余行仍是 VmHWM 口径旧线,K3' 判线下偏松、不会误拒,待各源全路径
 # K3' 读数后重算;读数出处 pool-table-1868 与 rulings.md 2026-12-24 条目
@@ -53,7 +54,7 @@ _spec.loader.exec_module(mem_ticket)
 # 改动须带裁决出处。
 _FROZEN_KEYS: frozenset[str] = frozenset({
     "dbip_city", "phishdestroy", "phishing_database", "smet_nrd",
-    "geolite_city", "urlhaus", "rir_org", "sapics_origin_asn",
+    "geolite_city", "urlhaus", "sapics_origin_asn",
 })
 _FROZEN_MAX: dict[str, int] = {
     # dbip_city 622 = K3' 判线口径(E-1 全路径小票实测 591.8 × 1.05 上取整;
@@ -64,7 +65,6 @@ _FROZEN_MAX: dict[str, int] = {
     "smet_nrd": 1294,
     "geolite_city": 842,
     "urlhaus": 614,
-    "rir_org": 543,
     "sapics_origin_asn": 875,
 }
 
@@ -84,10 +84,10 @@ def test_limits_no_new_rows():
 
 
 def test_limits_row_count():
-    """钉行数:当前口径正好八行(rulings 第三轮 Q1,#1864;rir_org 第八行
-    按 12-23 全路径读数同批加;sapics_origin_asn 第九行按所有者 2026-12-23
-    Q17 裁、rulings-add-sources-20261223.md;iptoasn 行随 #1845 撤源出列
-    ——撤源减行同批改这里的基线);再加行须同批改这里的基线并带裁决出处。"""
+    """钉行数:当前口径正好七行(rulings 第三轮 Q1,#1864;sapics_origin_asn
+    按所有者 2026-12-23 Q17 裁、rulings-add-sources-20261223.md;iptoasn 行
+    随 #1845 撤源出列、rir_org 行随 #1981 出列——减行同批改这里的基线);
+    再加行须同批改这里的基线并带裁决出处。"""
     assert len(mem_ticket.LIMITS) == len(_FROZEN_KEYS)
 
 
@@ -110,6 +110,8 @@ def test_budget_resolution_precedence(monkeypatch):
     monkeypatch.delenv("IP_RADAR_MEM_BUDGET_MB", raising=False)
     # 缺省 500
     assert mem_ticket.resolve_budget_mb("no-such-source", None) == 500
+    # rir_org 行随 #1981 出列后回到通用线(钉住:有人把豁免行加回来这里红)
+    assert mem_ticket.resolve_budget_mb("rir_org", None) == 500
     # --budget-mb(源属性透传)> 500
     assert mem_ticket.resolve_budget_mb("no-such-source", 300) == 300
     # LIMITS > 源属性(治理面优先,清单内源改预算走清单评审)
