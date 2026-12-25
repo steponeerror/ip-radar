@@ -780,6 +780,18 @@ def test_startup_round_reads_real_files_after_refresh_idle(tmp_path,
     """T9:小数据集真读——忙时不出现整读完成行,停下后出现「2 files」。"""
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
+    # 留档索引保温(#1046)不进本用例口径:CI 全量(2026-12-25 run
+    # 51706663886)里先序用例把哈希留档索引留进了会话数据目录,整读行变
+    # 「3 files」顶掉下面的「2 files」等待(测试间顺序污染)。写盘审计
+    # 台账查不出写入方(#1995 第四轮更正):conftest 的 _record_write_
+    # target 只对 _watched_prefixes(IP_RADAR_ACCEPT_REAL_DATA=1 的环境
+    # 目录 + 真 backend/data)内的路径记账,会话临时数据目录不在名单
+    # 里,所以「hash-retention/ 条目 0 条」不说明有没有人写。写入方仍
+    # 未定位;一条不需要线程、更值得先查的路径:_strkeys.py 重建收尾直
+    # 接调 _hashretention.archive_source_keys(source),落点 source._
+    # data_dir / "hash-retention"。本用例仍钉留档名单为空;test_startup
+    # _round_ignores_stray_retention_index 的钉子是目前唯一的防线。
+    monkeypatch.setattr(warm, "retention_index_files", lambda: [])
     a = _make_source(tmp_path, "a", with_ptr=True)
     b = _make_source(tmp_path, "b", with_ptr=True)
     files = [tmp_path / "a.lmdb.7" / "data.mdb",
@@ -797,3 +809,20 @@ def test_startup_round_reads_real_files_after_refresh_idle(tmp_path,
         busy["v"] = False
         assert _wait_until(lambda: "ssd-cache warm: 2 files" in caplog.text, 5)
     assert "starting after" in caplog.text
+
+
+def test_startup_round_ignores_stray_retention_index(tmp_path, monkeypatch,
+                                                     caplog):
+    """钉子(#1995 CI 顺序污染):数据目录里先被留了哈希留档索引,再跑
+    T9 仍绿——修前 T9 不钉留档名单,第三份文件把整读行顶成「3 files」,\n    「2 files」等待 5 秒超时(CI run 51706663886 实红)。本用例守的是
+    T9 的钉子(留档名单置空后 T9 与会话数据目录状态解耦),不是产品
+    行为本身;真正要归因「哪条用例写了会话数据目录」看 conftest 写盘
+    审计台账(work-log 1995 第三轮)。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
+    # default_root() 现读 data_dir:污染落进本用例自己的数据目录,不碰
+    # 真会话目录。
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    _make_retention_root(tmp_path)
+    test_startup_round_reads_real_files_after_refresh_idle(
+        tmp_path, monkeypatch, caplog)

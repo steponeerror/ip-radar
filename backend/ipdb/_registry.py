@@ -2185,9 +2185,11 @@ class Registry:
         stale_sources = [s.name for s, h in zip(enabled, healths) if h.is_stale]
         # #1043 H2:哈希留档落后警告。名单直接从按 allowed 收窄后的 enabled
         # 取(与 stale_sources 同一道隔离线,私源名不向未点名者泄露);
-        # read_lag 内部自带异常兑底,db-status 绝不 500。
+        # lag_warning_line 自带异常兑底,db-status 绝不 500。
+        # #1989:传源对象(纪元等式要 keys_base 源定位,名字串定位不了);
+        # 函数内部按对象名收窄,私源名仍不出海。
         from . import _hashretention
-        lag_warn = _hashretention.lag_warning_line(s.name for s in enabled)
+        lag_warn = _hashretention.lag_warning_line(enabled)
         warnings = [lag_warn] if lag_warn else []
         return {
             "last_updated": last_updated,

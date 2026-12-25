@@ -249,10 +249,15 @@ class RefreshScheduler:
         # auto_refresh_status() 的 running 依据;直接调 scan() 的测试路径
         # 不经过 start(),running 恒 False。
         self._thread: Optional[threading.Thread] = None
+        # #1995 二审 P3:本调度器实例的停位(start() 装入;直接调 scan()
+        # 的测试路径不经过 start(),恒 None = 不设关停约束)。scan() 尾
+        # 补播重拉据此不再在关停中重拉播种线程。
+        self._stop_event: Optional[threading.Event] = None
 
     # --- public ---
     def start(self, stop_event: threading.Event) -> None:
         """Run the scan loop until stop_event is set. Blocks the caller."""
+        self._stop_event = stop_event
         # #478:记下本线程供 auto_refresh_status() 查 running;收到 stop
         # 循环退出即清(调度器被停后状态口如实报不在跑)。
         self._thread = threading.current_thread()
@@ -498,6 +503,17 @@ class RefreshScheduler:
         except Exception:
             logger.exception("scheduler: alert cycle raised; continuing")
 
+        # ── #1989 R2:留档按纪元补播的第二触发点(裁决 2026-12-25 04:45:
+        # 启动 + 调度器扫描两处都按「留档 meta 纪元 ≠ 键库 ptr 纪元」触发)。
+        # 有落后源且播种线程没在跑时重拉(start_seed_background),一个扫描
+        # 周期内自愈;有在途重建任务的源不进名单(子进程提交后自己会归档)。
+        # 独立兑错:补播面故障只 log,调度行为零影响(同告警周期兑错律)。
+        try:
+            self._rearm_retention_catchup()
+        except Exception:
+            logger.exception(
+                "scheduler: retention catchup rearm raised; continuing")
+
         # ── P1 T2 超龄探测器旁挂(票 #154):扫描尾只读回调,独立兑错 ──
         # (探测面故障只 log,调度行为零影响;默认 None = 位等价)。
         if self._on_scan is not None:
@@ -505,6 +521,33 @@ class RefreshScheduler:
                 self._on_scan(self._enabled_offline_sources(), now)
             except Exception:
                 logger.exception("scheduler: on_scan hook raised; continuing")
+
+    def _rearm_retention_catchup(self) -> None:
+        """#1989 R2:扫描尾发现留档落后 → 重拉播种线程(见 scan 内注释)。"""
+        from ipdb import _hashretention
+        if not _hashretention.catchup_enabled():
+            return
+        if _hashretention.seed_thread_alive():
+            return                 # 线程已在跑,不重复起(也不打断在途播种)
+        # 关停中不重拉(#1995 二审 P3,lifespan 关停顺序里调度器先停、
+        # stop_event 已置后 scan 尾仍可能重拉播种线程):停位已置直接回,
+        # 不看名单(补播等下一次启动,宁少算)。
+        if self._stop_event is not None and self._stop_event.is_set():
+            return
+        busy = set()
+        for name, task_id in self._last_task.items():
+            state = self._manager.task_state(task_id)
+            if state is not None and state not in ("done", "failed", "cancelled"):
+                busy.add(name)     # 在途重建任务:子进程提交后自己会归档
+        cands = [s for s in self._enabled_offline_sources()
+                 if s.name not in busy]
+        cands = _hashretention.catchup_candidates(cands)
+        if cands:
+            # #1995 二审:目录在起线程的线程里定死成 default_root(),线程内
+            # 不再运行期重读环境变量(关停期数据目录可能已被换/清)。
+            from ipdb._hashretention._layout import default_root
+            _hashretention.start_seed_background(sources=cands,
+                                                 root=default_root())
 
     def _reconcile(self, name: str, source, now: float) -> None:
         """Infer the previous cycle's outcome. No-op if name not in _last_task."""
