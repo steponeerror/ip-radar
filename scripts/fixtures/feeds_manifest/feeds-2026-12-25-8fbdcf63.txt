@@ -1,0 +1,231 @@
+# feeds.txt — 健康轮探测 URL 人工维护清单(extract_feed_urls 事实层)
+#
+# 2026-10-23 事故重构:旧 rg 扫 backend/ipdb/_sources/*.py 字面量,混入首页
+# URL(dataplane.org/ 静态页 Last-Modified → 伪报「冻结 291 天」)、多行拼接
+# 截断 URL(GeoLite …/latest/download/ 撞 GitHub 重定向 404 → 伪报「不可达」)、
+# 注释/docstring 文档 URL,且漏探 base+文件名拼出的真端点。本清单 = 逐源读
+# 各 download() 实际抓取的数据 URL,只有真数据端点。
+#
+# 维护契约:新增源 / 改源的下载端点 → 同 PR 更新本清单(等价于源的接线图;
+# 漏更由 backend/tests/source_infra/test_feeds_manifest_sync.py 双向同步门拦
+# 下,#456)。
+# 行格式:<URL> # <source_name>(行内 # 后为标源注释,解析只取首词列);
+# 多端点源(一个源几十个下载地址的)只收代表、不超过 10 行,行尾注明全集在源
+# 模块的哪个常量里(echelon、scanner_ranges 是先例)。唯一例外(#830):
+# vps_geofeeds 列全集 21 行(常量 backend/ipdb/_sources/vps_geofeeds.py::_FEEDS),
+# 不受 10 行上限约束(主会话裁 2026-12-04:保留全集行,不收回代表行;
+# 探测成本无虞——feed_freshness 先 HEAD,被拒才 Range: bytes=0-0)。
+# 自动加源流程:加源轮的门不看这条同步检查(清单行不由轮内模型写),
+# add-lift.mjs 在提交前跑它并按清单行数的变化同步两处钉数;人工开的 PR
+# 由 CI 拦(#456)。
+# ^# 全注释行 = 分组头。解析方 = lib.sh extract_feed_urls。
+#
+https://smet.cz/nrd/data/manifest.json # smet_nrd(官方指定先读件;generated_at 随轮更新。逐日档全集 = 每个已关闭 UTC 日的 daily/YYYY-MM-DD.txt,滚动 7 天窗,日期由源模块 _closed_days 现算,固定 URL 会在 90 天后 404,不列(#1460))
+
+# 刻意不收录(反面形状,勿经清单再引入):已登记源的逐源豁免(源名→缘由)
+# 机读化于 backend/tests/source_infra/test_feeds_manifest_sync.py 的 EXEMPT
+# 表(#456);速记形:auth-key 路径段(threatfox/urlhaus/malwarebazaar)、X-API-Key 请求头
+# (ransomware_live)、{token} 模板
+# (ip2proxy/ipinfo_lite)、月度滚动 URL(dbip_city)、下载确认页/运行时解析
+# (cloud_ranges 微软段——只是段不收,源本身在清单)、内嵌数据(infra_services)、
+# 自建本地件(honyport)、表即代码无数据文件(vps_providers)、首页 / about /
+# 文档 / 许可证页(旧清单的
+# docs.abuseipdb.com、creativecommons.org、caida.org/catalog、
+# github.com/proxyscrape 等)。
+#
+# 这条探测看得出什么(2026-11-26 从生产服务器对 120 行逐个读响应头):63 行带
+# Last-Modified,能判「冻结」(只发 HEAD 的读数;探测步遇到 ≥400 会回落再发一次
+# GET Range,所以 63 是下界);52 行 200 但不带这个头,读数恒为 NO-LM,只判
+# 「不可达」——raw.githubusercontent.com 的 38 行全在此列,echelonlabs.co 6 行也是;
+# 5 行对 HEAD 回 403/405。也就是说 GitHub 托管的源上游停更,这里不会旗标
+# (#456 记下,未解)。
+
+# ── 威胁黑名单:单文件/单端点源 ──────────────────────────────
+https://binarydefense.com/banlist.txt # binarydefense
+https://danger.rulez.sk/projects/bruteforceblocker/blist.php # bruteforce
+https://www.cert.si/misp/sha256/list.txt # certsi_hashes(MISP 滚动导出,单列 sha256;cert.si 对 HEAD 回 403,活性靠跨日内容变化,读数恒 NO-LM 只判不可达;#1498)
+https://cinsscore.com/list/ci-badguys.txt # ciarm
+https://raw.githubusercontent.com/CriticalPathSecurity/Public-Intelligence-Feeds/master/cps-collected-iocs.txt # cps_collected_iocs
+https://feeds.dshield.org/block.txt # dshield
+https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt # emerging_threats
+https://raw.githubusercontent.com/f3cSystems/BlockList_IP/main/blacklist.csv # f3csystems
+https://blocklist.greensnow.co/greensnow.txt # greensnow
+https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt # ipsum
+https://knock-knock.net/static/ip-blocklist-month.txt # knock_knock
+https://myip.ms/files/blacklist/htaccess/latest_blacklist.txt # myip_ms
+https://raw.githubusercontent.com/reportedip/reportedip-blacklist/main/blacklist-all.csv # reportedip
+https://list.rtbh.com.tr/output.txt # rtbh
+https://siberkapan.org/api/v1/list/txt # siberkapan
+https://www.spamhaus.org/drop/drop.txt # spamhaus
+https://www.spamhaus.org/drop/dropv6.txt # spamhaus
+https://www.stopforumspam.com/downloads/listed_ip_365_all.zip # stopforumspam
+https://threatcluster.io/api/iocs/public/feed.csv # threatcluster
+https://threatcluster.io/api/iocs/public/hashes.csv # threatcluster
+https://threatbook.cn/hubfs/Feeds/ARTEX.txt # threatbook_aiagent(双表之一;首行 # Last updated 北京时间,无 Last-Modified 头,读数恒 NO-LM 只判不可达)
+https://threatbook.cn/hubfs/Feeds/CSAI.txt # threatbook_aiagent(双表之二;同源同发布者,一个源不拆两票)
+https://raw.githubusercontent.com/0xDanielLopez/TweetFeed/master/year.csv # tweetfeed
+https://raw.githubusercontent.com/ThreatDefence/agentic-attack-detections/main/iocs/indicators.csv # threatdefence
+https://raw.githubusercontent.com/drb-ra/C2IntelFeeds/master/feeds/IPC2s-30day.csv # drb_ra
+https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-links-ACTIVE/phishing-links-ACTIVE1.txt # phishing_database
+https://raw.githubusercontent.com/ShadowWhisperer/IPs/master/Lists/Scanners.csv # sw_scanners
+https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/shodan-scanning/list.json # scanner_ranges(66 路 MISP 共模板收 5 头部厂商代表,全 67 路见源 _FEEDS(66 路 MISP)+ Xpanse 段;Xpanse 段官方页直读;2026-11-26 实测可达)
+https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/censys-scanning/list.json # scanner_ranges
+https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/rapid7-scanning/list.json # scanner_ranges
+https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/zoomeye-scanning/list.json # scanner_ranges
+https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/stretchoid-scanning/list.json # scanner_ranges
+https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity # scanner_ranges(Xpanse 段=官方页 URL 常驻,CIDR 运行时页内提取;与微软确认页排除形不同,页即数据面)
+https://raw.githubusercontent.com/ShadowWhisperer/IPs/master/Lists/Threats.csv # sw_threats
+https://view.sentinel.turris.cz/greylist-data/greylist-latest.csv # turris_greylist
+https://blackip.ustc.edu.cn/list.php?txt # ustc_blackip
+https://blocklist.net.ua/blocklist.csv # blocklist_netua(UNBAN_DATE 到期即出库=首个显式解封源)
+https://raw.githubusercontent.com/gorkemgun/sgb-blocklist/main/ipv4.txt # gorkemgun_sgb_blocklist(土官 SGB 官方源社区逐时镜像)
+https://honeypot.fyi/data/blocklist.csv # honeypot_fyi(蜜罐舰队块表;档案 /blocklist.csv 旧路径已 404;2026-11-26 生产服务器实测可达)
+https://www.voipbl.org/update/ # voipbl(一行一个 IPv4 网段;首行 `# TOTAL NETBLOCK` 总数;无 Last-Modified 头)
+https://raw.githubusercontent.com/stamparm/maltrail/master/data/mass_scanner.txt # maltrail_mass_scanner(一行一个 IP,行尾 # 组织名;无内部时间戳)
+https://feeds.offseq.com/mirage-feed/latest/attackers-7d.csv # mirage_feed(仅全记录面;ipv4-1d/30d 同数据面不双收,#359)
+https://netapi.com/api2/?method=compromised&dataset_type=ip&format=jsonl # netapi(仅 JSON Lines 面;纯文本清单与 CSV 面同地址不双收)
+https://netapi.com/api2/?method=compromised&dataset_type=url&format=jsonl # netapi_domains(域名清单面;CC BY 4.0)
+https://raw.githubusercontent.com/phishdestroy/destroylist/main/community/blocklist.txt # phishdestroy(社区钓鱼域名清单,纯域名一行一个;数据 CC0 1.0 #1454)
+https://raw.githubusercontent.com/tsirolnik/spam-domains-list/master/spamdomains.txt # spamdomains(纯域名一行一个,spam/临时邮箱域;MIT #1448)
+https://raw.githubusercontent.com/DNSBunker/CTI/main/domains.txt # dnsbunker_cti(纯域名一行一个,#头注释带 Generated/Entries;GPL-3.0 #1807)
+https://www.loldrivers.io/api/drivers.csv # loldrivers(已知漏洞/恶意驱动样本哈希,纯键无 IP 行;Apache-2.0)
+https://phishunt.io/feed.txt # phishunt(可疑钓鱼/诈骗网址;CC0)
+https://public.netlas.io/netlas_sslbl_malicious_hosts.csv # netlas_free_iocs(Netlas SSLBL 交叉清单,CSV+同名 .md5;只取 ip 列,host 列域名不做键 #1177)
+https://sgitf.org/agents/feeds/domains.txt # sgitf_ai_agents(SGITF 攻击型 AI 智能体域名清单,纯域名一行一个;数据 by ONYPHE,转载须署名,许可待书面确认 #1457)
+https://www.offensive.agency/api/v1/feeds/hosts.ndjson # offensive_agency(offensive.agency 暴露实例清单,NDJSON;无 Last-Modified 只判可达,有 ETag(是否每天变未核实);CC BY 4.0 #1350)
+https://nerd.cesnet.cz/nerd/data/bad_ips_med_conf.txt # nerd_medconf(CESNET NERD 中置信;上游礼貌 ≤1 次/h,健康轮日探不违)
+https://api.abuseipdb.com/api/v2/blacklist # abuseipdb(无 key 探测=401→TOKEN_REQUIRED 读数)
+https://otx.alienvault.com/api/v1/pulses/activity # otx(无 key 探测=401→TOKEN_REQUIRED 读数;审后补 reviewer P1-1)
+https://otx.alienvault.com/api/v1/pulses/subscribed # otx_subscribed(同上;审后补 reviewer P1-1)
+
+# ── 威胁黑名单:多列表/分片源(base+文件名,旧扫描漏探面)──────
+https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset # firehol
+https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level2.netset # firehol
+https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_abusers_30d.netset # firehol
+https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_proxies.netset # firehol
+https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-300k-aa.txt # malicious_ip
+https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-300k-ab.txt # malicious_ip
+https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-300k-ac.txt # malicious_ip
+https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-300k-ad.txt # malicious_ip
+https://raw.githubusercontent.com/romainmarcoux/malicious-ip/master/full-40k.txt # malicious_ip
+https://lists.blocklist.de/lists/mail.txt # blocklist_de
+https://lists.blocklist.de/lists/ssh.txt # blocklist_de
+https://lists.blocklist.de/lists/bruteforcelogin.txt # blocklist_de
+https://lists.blocklist.de/lists/ftp.txt # blocklist_de
+https://lists.blocklist.de/lists/imap.txt # blocklist_de
+https://lists.blocklist.de/lists/sip.txt # blocklist_de
+https://lists.blocklist.de/lists/bots.txt # blocklist_de
+https://lists.blocklist.de/lists/ircbot.txt # blocklist_de
+https://lists.blocklist.de/lists/apache.txt # blocklist_de
+https://lists.blocklist.de/lists/strongips.txt # blocklist_de
+https://lists.blocklist.de/lists/all.txt # blocklist_de
+https://raw.githubusercontent.com/CriticalPathSecurity/Public-Intelligence-Feeds/master/cloudzy.txt # cloudzy
+https://echelonlabs.co/api/tag/block/admin-panel-hunt # echelon(61 标签收 6 代表,覆盖各分类族;全集见源 _SLUGS;单标签 200+空正文=当日无该类攻击的合法态,全空才算断供;探测只读头不读体,空体不旗标;上游不发 Last-Modified,读数恒为 NO-LM,只判不可达;2026-11-26 生产服务器实测 6 行全 200)
+https://echelonlabs.co/api/tag/block/ssh-bruteforcer # echelon
+https://echelonlabs.co/api/tag/block/port-scan # echelon
+https://echelonlabs.co/api/tag/block/mirai-scanner # echelon
+https://echelonlabs.co/api/tag/block/sql-injection-attempt # echelon
+https://echelonlabs.co/api/tag/block/tls # echelon
+https://dataplane.org/signals/sshpwauth.txt # dataplane
+https://dataplane.org/signals/telnetlogin.txt # dataplane
+https://dataplane.org/signals/dnsrd.txt # dataplane
+https://dataplane.org/signals/sipquery.txt # dataplane
+https://dataplane.org/signals/sipregistration.txt # dataplane
+https://dataplane.org/signals/smtpgreet.txt # dataplane
+https://dataplane.org/signals/smtpdata.txt # dataplane
+https://dataplane.org/signals/ntpmode7.txt # dataplane
+https://dataplane.org/signals/dnsrdany.txt # dataplane
+https://dataplane.org/signals/sshclient.txt # dataplane
+https://dataplane.org/signals/vncrfb.txt # dataplane
+
+# ── 代理 / Tor / VPN ────────────────────────────────────────
+https://www.dan.me.uk/torlist/ # danmeuk_tor
+https://check.torproject.org/exit-addresses # tor_exits
+https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.csv # proxyscrape
+https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt # thespeedx
+https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt # hookzof
+https://raw.githubusercontent.com/mthcht/awesome-lists/main/Lists/VPN/NordVPN/nordvpn_ips_list.csv # nordvpn
+https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt # x4bnet_vpn
+https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt # x4bnet_vpn
+https://az0-vpnip-public.oooninja.com/ip.txt # az0_vpn_ip(源 attr 走 http://,301 落 https;此为最终落点)
+
+# ── 云 / CDN 网段 ───────────────────────────────────────────
+https://ip-ranges.amazonaws.com/ip-ranges.json # cloud_ranges + cdn_edges(AWS,双源共用)
+https://www.gstatic.com/ipranges/goog.json # cloud_ranges(GCP)
+https://docs.oracle.com/iaas/tools/public_ip_ranges.json # cloud_ranges(Oracle)
+https://cloud-ip-ranges.com/download/alibaba.txt # cloud_ranges(Alibaba)
+https://geofeed.constant.com/ # cloud_ranges(Vultr)
+https://geoip.linode.com/ # cloud_ranges(Linode)
+https://www.digitalocean.com/geo/google.csv # cloud_ranges(DigitalOcean)
+https://geofeed.contabo.de/geofeed.csv # vps_geofeeds(Contabo)
+https://geofeed.bluevps.com/geofeed.csv # vps_geofeeds(BlueVPS)
+https://hosthatch.com/geofeed # vps_geofeeds(HostHatch)
+https://webhorizon.net/geofeed # vps_geofeeds(WebHorizon)
+https://my.interserver.net/geofeed.csv # vps_geofeeds(InterServer;源 attr 走 http://,https 同文件 200)
+https://hostdare.com/geofeed.csv # vps_geofeeds(HostDare)
+https://raw.githubusercontent.com/Advin-Servers/geofeed/main/geofeed.csv # vps_geofeeds(AdvinServers)
+https://noc.dmit.com/dns/ipgeo # vps_geofeeds(DMIT;源 attr 走 http://,https 同文件;响应 text/plain 只看内容)
+https://as46261.net/geofeed.txt # vps_geofeeds(QuickPacket;含上游客户 VirMach 前缀,归发布方)
+https://portal.enzu.com/geofeed/geofeed.csv # vps_geofeeds(Enzu)
+https://aeza.net/static/ipv4_f.csv # vps_geofeeds(AEZA;v6 混排)
+https://geofeed.xtom.de/files/as-xtom.csv # vps_geofeeds(xTom)
+https://www.kamatera.com/geofeed.csv # vps_geofeeds(Kamatera)
+https://www.hetzner.com/geofeed.csv # vps_geofeeds(Hetzner)
+https://flokinet.is/geofeed.csv # vps_geofeeds(FlokiNET)
+https://upcloud.com/geofeed.csv # vps_geofeeds(UpCloud;##区头注释行解析自然滤)
+https://geofeed.limestonenetworks.com/geofeed.csv # vps_geofeeds(Limestone Networks;全文引号 CSV,解析器剥引号容错同票)
+https://deploy.sioru.net/geofeed/feed.csv # vps_geofeeds(IT7)
+https://geofeed.web-hosting.com/geofeed.csv # vps_geofeeds(Namecheap)
+https://spartanhost.org/includes/spartanhost-geofeed.csv # vps_geofeeds(Spartan Host)
+https://hosteons.com/hosteons.geofeed.txt # vps_geofeeds(HostEONS)
+https://www.cloudflare.com/ips-v4 # cdn_edges(Cloudflare)
+https://www.cloudflare.com/ips-v6 # cdn_edges(Cloudflare)
+https://api.fastly.com/public-ip-list # cdn_edges(Fastly)
+
+# ── 地理 / ASN / RIR ────────────────────────────────────────
+https://manycast.net/api/v1/export/IPv4-latest.csv.gz # anycast_census
+https://data.caida.org/datasets/as-organizations/latest.as-org2info.txt.gz # caida_asorg
+https://github.com/P3TERX/GeoLite.mmdb/releases/latest/download/GeoLite2-City.mmdb # geolite_city
+https://ftp.afrinic.net/pub/stats/afrinic/delegated-afrinic-extended-latest # rir_delegated
+https://ftp.apnic.net/stats/apnic/delegated-apnic-extended-latest # rir_delegated
+https://ftp.arin.net/pub/stats/arin/delegated-arin-extended-latest # rir_delegated
+https://ftp.lacnic.net/pub/stats/lacnic/delegated-lacnic-extended-latest # rir_delegated
+https://ftp.ripe.net/pub/stats/ripencc/delegated-ripencc-extended-latest # rir_delegated
+https://ftp.ripe.net/ripe/dbase/ripe.db.gz # rir_abuse
+https://ftp.afrinic.net/pub/dbase/afrinic.db.gz # rir_abuse
+https://ftp.arin.net/pub/resource_registry_service/networks.csv # rir_org
+https://ispip.clang.cn/chinatelecom.txt # cn_isp
+https://ispip.clang.cn/unicom_cnc.txt # cn_isp
+https://ispip.clang.cn/cmcc.txt # cn_isp
+https://ispip.clang.cn/chinabtn.txt # cn_isp
+https://ispip.clang.cn/cernet.txt # cn_isp
+https://ispip.clang.cn/gwbn.txt # cn_isp
+https://ispip.clang.cn/othernet.txt # cn_isp
+https://ispip.clang.cn/hk.txt # cn_isp
+https://ispip.clang.cn/mo.txt # cn_isp
+https://ispip.clang.cn/tw.txt # cn_isp
+https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt # gaoyifan_china_operator_ip
+https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china6.txt # gaoyifan_china_operator_ip
+https://raw.githubusercontent.com/metowolf/iplist/master/data/special/china.txt # metowolf_iplist(仅 special/china 面,源不收仓内其他拆分表)
+https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt # misakaio_chnroutes2(chnroutes6.txt 上游不存在,404 已验)
+https://raw.githubusercontent.com/InsightFlare/asn-blocklist/main/dist/hosting.txt # insightflare_asn_blocklist(ASN 键资产源,hosting_for_asn join 面)
+https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.csv # sapics_user_country
+https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv6.csv # sapics_user_country
+https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.csv # sapics_origin_asn
+
+# ── DNS / 根域 ──────────────────────────────────────────────
+https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md # dns_public
+https://www.internic.net/domain/named.root # root_servers
+https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/docomo.json # jp_mobile_carriers
+https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/au.json # jp_mobile_carriers
+https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/softbank.json # jp_mobile_carriers
+https://raw.githubusercontent.com/chromsh/japan-mobile-career-ip-address/main/data/rakuten.json # jp_mobile_carriers
+https://www.second-edge.com/data/threatintel_bruteforce.csv.gz # second_edge_intel(gzip CSV,ip,weight,"last_seen";公平使用 ≤1 次/文件/小时)
+https://www.second-edge.com/data/threatintel_portscan.csv.gz # second_edge_intel(gzip CSV;实测常空,两个独立再生窗口,均 0 行)
+https://www.second-edge.com/data/threatintel_webattack.csv.gz # second_edge_intel(gzip CSV;CC BY 4.0)
+https://www.aprensec.com/feeds/hashes/malware/aprensec-malware.csv # aprensec_malware(恶意软件哈希 CSV,带列版;CC0-1.0 声明与 Updated: 头注只在同目录纯 sha256 版 .txt 首行,本 CSV 无头注)
+https://raw.githubusercontent.com/Defensive-Networks/ARTEX_IOC_FEED/main/data/iocs.csv # artex_ioc_feed
+https://feeds.codelake.dev/malicious-domains.txt # codelake(codelake Research 供应链包恶意域名 TSV;当日多次再生,头注 regenerated 时间戳;条款 Free to use、署名非必须 #1455)
+https://raw.githubusercontent.com/MikhailKasimov/validin-phish-feed/main/validin-phish-feed.txt # validin_phish_feed(明文域名行表,#注释头 + # Reference: 出处行;MIT #1804)
+https://codeload.github.com/PaloAltoNetworks/Unit42-timely-threat-intel/tar.gz/refs/heads/main # unit42_timely_iocs(整仓 tarball,每活动一个 .txt 档;GPL-3.0 #1805)
+https://feeds.codelake.dev/malicious-hashes.txt # codelake_hashes(codelake Research 供应链包恶意哈希单列 sha256;hourly 再生,头注 generated 时间戳 + 条数;条款 Free to use、署名非必须 #1806)
