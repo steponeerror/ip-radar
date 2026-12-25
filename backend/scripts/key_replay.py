@@ -287,9 +287,10 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         only_a = sorted(snap_set - now_set)
         only_b = sorted(now_set - snap_set)
         if only_a or only_b:
-            # 归因提示行只给非零那一侧打(review-1980 P3-1:零侧提示是噪声);
-            # 「键集差 = …」解释只打一遍(#1998,review-1980 二审 P3-5):
-            # 两侧都有差也只解释一次,不随计数行各打一遍。
+            # only_A / only_B 计数行各自只在非零那一侧打(review-1980 P3-1:
+            # 零侧提示是噪声);「键集差 = …」提示行两侧任一有差就打一遍
+            # (#1998,review-1980 二审 P3-5):两侧都有差也只解释一次,
+            # 不随计数行各打一遍。
             if only_a:
                 print(f"keyset diff: only_A={len(only_a)} (snapshot-only "
                       f"sampled keys) e.g. {only_a[:5]}")

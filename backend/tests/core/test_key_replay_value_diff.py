@@ -8,7 +8,8 @@
   快照独有键照旧重放,必得未命中载荷而假红判据 2)→ 退 0 且
   `common keys` 行照印;
 - 旧快照(无 "pair" 项,review-1980 P2-3)退回现状配对键并打说明行;
-- 归因提示行只在非零那一侧打(review-1980 P3-1:零侧提示是噪声)。
+- only_A / only_B 计数行只在非零那一侧打(review-1980 P3-1:零侧提示是噪声);
+  「键集差 = …」提示行两侧任一有差只打一遍。
 
 样本语义注意:STRIDE=200 只取每源排序后第一个键,假键集少于 200 个时
 样本差只落在「排序第一键」上;MISSING 哨兵键恒在两侧样本里。
@@ -173,8 +174,8 @@ def test_legacy_snapshot_without_pair_falls_back(key_replay, tmp_path, capsys):
 
 
 def test_attribution_hint_only_on_nonzero_side(key_replay, tmp_path, capsys):
-    """归因提示行只在非零那一侧打(review-1980 P3-1):only_A 侧带提示、
-    only_B 为零侧不打印计数行也不带提示。"""
+    """计数行只在非零那一侧打(review-1980 P3-1):only_A 侧带计数行,
+    only_B 为零侧不打印计数行;「键集差 = …」提示行只打一遍。"""
     base = _snapshot(tmp_path, key_replay)
     now = set(key_replay.MISSING)  # 样本差只在 only_A 侧
     rc = key_replay.main(
