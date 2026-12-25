@@ -108,6 +108,8 @@ CASES = [
     ("RuntimeError", "download", "dbip_city: only 100 rows (<5000000) — existing data file kept", "parse", None),
     ("RuntimeError", "download", "geolite_city: cannot open mmdb (bad magic); existing data file kept", "parse", None),
     ("RuntimeError", "download", "geolite_city: only 200 mmdb nodes (<3000000) — existing data file kept", "parse", None),
+    # review-2026 P3-3:量纲词前无修饰词的形状也要命中(防以后删掉 mmdb 落 other)。
+    ("RuntimeError", "download", "geolite_city: only 200 nodes (<3000000) — existing data file kept", "parse", None),
 ]
 
 

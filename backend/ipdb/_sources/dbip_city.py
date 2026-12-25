@@ -17,8 +17,12 @@ DERIVED_SOURCES declaration — it votes, it is not treated as a copy.
 import csv
 import gzip
 import ipaddress
+import logging
 import socket
 import struct
+import zlib
+
+logger = logging.getLogger(__name__)
 
 from .._evidence import Evidence
 from .._source_base import Source
@@ -26,8 +30,10 @@ from ._base import DEFAULT_USER_AGENT
 
 # 行数下限(#2015):2026-11-30 件实测 7,777,816 行
 # (docs/reports/2026-12-25-batch-day2/facts-2015.md §5.1),留约 35% 余量;
-# 月更 dump 只增不减。误拒的解脱 = 删盘上旧原始件让它重下
-# (同 codelake_hashes.py 旁注)。
+# 月更 dump 只增不减。误拒的解脱 = 经评审下调 _MIN_ROWS;不要删旧
+# 原始件——下限是写死常数,删件不改它,重下的件照样被拒,只会把上月
+# 好件弄丢(codelake_hashes 的「删件重下」能用是因为它的半量守卫拿旧
+# 件头注声明数当基准,本源没有这个前提)。
 _MIN_ROWS = 5_000_000
 
 
@@ -115,7 +121,9 @@ class DbIpCitySource(Source):
                         if not chunk:
                             break
                         rows += chunk.count(b"\n")
-            except Exception as exc:
+            except (EOFError, gzip.BadGzipFile, zlib.error) as exc:
+                # 只包 gzip 内容损坏(截断/篡改);OSError、MemoryError 等
+                # 原样上抛,账本才能记成 disk / memory 而不是 parse。
                 raise RuntimeError(
                     f"dbip_city: corrupt gzip stream ({exc}); "
                     f"existing data file kept") from exc
@@ -128,8 +136,13 @@ class DbIpCitySource(Source):
             download_file(self.url, self._path, token=token,
                           headers={"User-Agent": DEFAULT_USER_AGENT},
                           validate=_validate)
-        except Exception:
+        except Exception as exc:
             # early-month: current-month file not published yet → previous month
+            # 不改控制流(仍对所有异常回退),但持续拒收必须在日志里可见:
+            # 当月件被拒、上月件完好时任务报 done,不记这笔就没人知道。
+            logger.warning(
+                "dbip_city: current-month download rejected, falling back "
+                "to previous month (%s: %s)", type(exc).__name__, exc)
             download_file(self._prev_month_url, self._path, token=token,
                           headers={"User-Agent": DEFAULT_USER_AGENT},
                           validate=_validate)

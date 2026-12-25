@@ -61,7 +61,9 @@ class GeoLiteCitySource(Source):
             try:
                 reader = maxminddb.open_database(path)
                 node_count = reader.metadata().node_count
-            except Exception as exc:
+            except (maxminddb.InvalidDatabaseError, OSError, EOFError) as exc:
+                # 只包库打不开(坏魔数/空件/mmap 读失败);其余异常原样
+                # 上抛,账本才能记成 disk / memory 而不是 parse。
                 raise RuntimeError(
                     f"geolite_city: cannot open mmdb ({exc}); "
                     f"existing data file kept") from exc

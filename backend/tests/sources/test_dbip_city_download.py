@@ -153,3 +153,26 @@ def test_download_fallback_prev_month_also_validated(src):
         src.download()
     assert src._path.read_bytes() == GOOD_GZ
     assert not (src._path.parent / (src._path.name + TMP_SUFFIX)).exists()
+
+
+def test_download_fallback_logs_rejection(src, caplog):
+    """review-2026 P2-2:当月件被拒、回退上月前要留一行 warning——
+    当月件被拒、上月件完好时任务报 done,不记这笔持续拒收就不可见。"""
+    import logging
+    import urllib.error
+
+    old = _gz(100)
+    src._path.write_bytes(old)
+    err = urllib.error.HTTPError("u", 404, "Not Found", None, None)
+    mapping = {"-2020-01.csv.gz": _gz(100), "-2019-12.csv.gz": GOOD_GZ}
+    with unittest.mock.patch(
+            "ipdb._sources._download.urllib.request.urlopen",
+            _urlopen(mapping)):
+        with caplog.at_level(logging.WARNING, logger="ipdb._sources.dbip_city"):
+            src.download()
+    assert src._path.read_bytes() == GOOD_GZ   # 回退照常落盘(控制流不变)
+    warns = [r for r in caplog.records
+             if r.levelno == logging.WARNING
+             and "current-month download rejected" in r.getMessage()]
+    assert len(warns) == 1
+    assert "RuntimeError" in warns[0].getMessage()   # 带拒收原因(行数下限)

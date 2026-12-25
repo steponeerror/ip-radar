@@ -75,8 +75,6 @@ def test_query_location_without_accuracy_radius(src):
 
 import unittest.mock
 
-from ipdb._sources.geolite_city import GeoLiteCitySource, _MIN_NODE_COUNT
-
 
 class _Resp:
     def __init__(self, b: bytes):
