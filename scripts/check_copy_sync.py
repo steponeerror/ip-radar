@@ -433,6 +433,21 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "monthly_eval.sh 注释点名的节标题须与新标题一致"},
         ],
     },
+    # #2017(review-2037 P3-1):月轮壳开头拼出来的 face: 行格式,手册
+    # deploy/ops-cron.md 写死了同一句(月轮后验收对着 journal 比的字符串);
+    # 壳里是拼接不是字面量,登记针用拼接公共段防两边各漂。
+    {
+        "id": "monthly-face-line-format",
+        "why": "#2017:月轮壳 face: 行格式与手册期望行,登记防漂(review-2037 P3-1)",
+        "canonical": {"path": "scripts/monthly_eval.sh",
+                      "literal": "(主腿; IP_RADAR_EVAL_PARSER_FACE=",
+                      "text": "(主腿; IP_RADAR_EVAL_PARSER_FACE="},
+        "mirrors": [
+            {"path": "deploy/ops-cron.md", "policy": "literal",
+             "text": "(主腿; IP_RADAR_EVAL_PARSER_FACE=",
+             "fix": "deploy/ops-cron.md 的 face: 行期望示例须与 monthly_eval.sh 壳的拼接格式一致(#2017)"},
+        ],
+    },
     # 400 文案:#1175 P2(65f3a5097)把 csv.Error 的 400 从「字段超长」特例改
     # 通用说法,main.py 与 test_main_routes.py 措辞同步过一轮;登记防回退特例说法。
     {

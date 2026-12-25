@@ -153,6 +153,18 @@ PY_STUB = textwrap.dedent(
       [[ "$*" =~ $re ]] && printf '{"schema": "face-compare/1", "n_sources": 2, "n_skip": 0, "sources": {}}\n' > "${BASH_REMATCH[1]}"
       exit "${FACE_COMPARE_MODE:-0}"
     fi
+    # #2017 头部 face: 行桩:壳以 `python3 -c <片段>` 问 parser_face_enabled。桩不导入
+    # 项目模块,按 IP_RADAR_EVAL_PARSER_FACE 回同名面;片段本身是否合法、是否真调到
+    # 唯一定义处,由 test_face_line_snippet_runs_with_real_interpreter 用真解释器把关。
+    # 必须排在通用腿分支之前(头部阶段 IP_RADAR_EVAL_DIR 未设,通用分支的 :? 会直接死)。
+    if [ "$1" = "-c" ] && [[ "$*" == *"parser_face_enabled"* ]]; then
+      printf '%s\n' "$*" >> "${FACE_LINE_LOG:?}"
+      case "${IP_RADAR_EVAL_PARSER_FACE:-}" in
+        0|false|FALSE|False) echo "旧面" ;;
+        *) echo "解析器面" ;;
+      esac
+      exit 0
+    fi
     # #1416 E3:--readout 的 argv 记录(断言 --not-before <START_S> 进了命令行)
     if [[ "$*" == *"--not-before"* ]]; then
       printf '%s\n' "$*" >> "${READOUT_NOT_BEFORE_LOG:?}"
@@ -449,6 +461,8 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
                  timeout_s: int = 120,
                  ) -> tuple[int, str]:
     env = dict(os.environ)
+    # #2017:调用环境里残留的采样面变量不能漏进级联用例,否则 `<未设>` 断言随 shell 环境红
+    env.pop("IP_RADAR_EVAL_PARSER_FACE", None)
     env["PATH"] = f"{stubs}:{env['PATH']}"
     env["EVAL_DATA_DIR"] = str(tmp_path / "data")
     env["HEARTBEAT_MARKER"] = str(tmp_path / "heartbeat-marker")
@@ -502,6 +516,7 @@ def _run_monthly(repo: Path, stubs: Path, tmp_path: Path, *args: str,
     env["QUALITY_CONTRACT_FAILURES"] = quality_contract_failures  # #550 行级失败条数(报告 failures 面)
     env["FACE_COMPARE_MODE"] = face_compare_mode    # #1674 PR-C face-compare 腿 rc
     env["FACE_COMPARE_LOG"] = str(tmp_path / "face-compare-calls.log")  # 桩调用记录
+    env["FACE_LINE_LOG"] = str(tmp_path / "face-line-calls.log")  # #2017 头部 face: 行桩调用记录
     if extra_env:  # #1933:不发布开关的环境变量面用例从这里注入
         env.update(extra_env)
     if scan_equiv_single_every:  # #500 评审返工 7:覆盖抽样密度(校验在脚本侧)
@@ -1862,3 +1877,51 @@ def test_face_rerun_red_first_nonzero_kept(tmp_path, monkeypatch):
     assert rc == 7, out
     legs = _latest_leg_status_doc(repo)["legs"]
     assert legs["face-rerun"] == 7
+
+
+def test_face_line_printed_in_header_before_any_leg(tmp_path):
+    """#2017:壳开头(头部四行之后、第一条 ==> 腿行之前)打且只打一行本轮主腿用的面;
+    取值是问 parser_face_enabled 得来的(argv 进桩日志),不在 bash 里复述规则。"""
+    repo, stubs = _make_repo(tmp_path), _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path)
+    assert rc == 0, out
+    lines = out.splitlines()
+    idx = [i for i, line in enumerate(lines) if line.startswith("face:")]
+    assert len(idx) == 1, out
+    face_line = lines[idx[0]]
+    assert "解析器面" in face_line, face_line
+    assert "IP_RADAR_EVAL_PARSER_FACE=<未设>" in face_line, face_line
+    assert lines[idx[0] - 1].startswith("data:"), lines[:8]   # 紧跟头部四行
+    assert idx[0] < next(i for i, line in enumerate(lines) if line.startswith("==> "))
+    calls = (tmp_path / "face-line-calls.log").read_text(encoding="utf-8")
+    assert "parser_face_enabled" in calls
+
+
+def test_face_line_reports_env_override(tmp_path):
+    """#2017:环境里显式回旧面(运维手册的回滚 drop-in 就是这个形态)时,同一行写旧面
+    并带出变量原值——事后能分清这轮读数是哪个面出的。"""
+    repo, stubs = _make_repo(tmp_path), _make_stubs(tmp_path)
+    rc, out = _run_monthly(repo, stubs, tmp_path,
+                           extra_env={"IP_RADAR_EVAL_PARSER_FACE": "0"})
+    assert rc == 0, out
+    face_line = next(line for line in out.splitlines() if line.startswith("face:"))
+    assert "旧面" in face_line, face_line
+    assert "IP_RADAR_EVAL_PARSER_FACE=0" in face_line, face_line
+
+
+def test_face_line_snippet_runs_with_real_interpreter(tmp_path):
+    """#2017:壳里内嵌的 python3 -c 片段用真解释器跑通,两种取值各回各的面名。
+    级联桩只按变量回显,测不到片段本身——这条补上(同 #489 交棒真解释器的理由)。"""
+    m = re.search(r"python3 -c '([^']*parser_face_enabled[^']*)'",
+                  SCRIPT.read_text(encoding="utf-8"))
+    assert m, "壳里找不到问 parser_face_enabled 的 python3 -c 片段"
+    base = {k: v for k, v in os.environ.items() if k != "IP_RADAR_EVAL_PARSER_FACE"}
+    base["IP_RADAR_DATA_DIR"] = str(tmp_path)   # 导入不该碰数据目录;设了也只落测试临时目录
+    for value, want in ((None, "解析器面"), ("0", "旧面"), ("false", "旧面")):
+        env = dict(base)
+        if value is not None:
+            env["IP_RADAR_EVAL_PARSER_FACE"] = value
+        proc = subprocess.run([sys.executable, "-c", m.group(1)], cwd=REPO / "backend",
+                              env=env, capture_output=True, text=True, timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.strip() == want, (value, proc.stdout, proc.stderr)

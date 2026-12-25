@@ -137,6 +137,14 @@ echo "repo:   $REPO"
 echo "branch: $BRANCH (dirty: $DIRTY)"
 echo "host:   $PROD_HOST"
 echo "data:   $DATA_DIR"
+# #2017:本轮主腿用的采样面,跑之前先落一行。journal 是壳 stdout 唯一的落点
+# (腿日志只收那条命令自己的输出, 不收 ==> 行), 回旧面又只靠环境变量, 开头不写出来, 事后
+# 就分不清这轮读数是哪个面出的。取值只问 parser_face_enabled(开关的唯一定义处,
+# backend/ipdb/_eval/corpus.py);这里不复述取值规则、不设不钉——回旧面走
+# deploy/ops-cron.md 的 drop-in。对照腿(run_step_face)固定旧面,各自的 ==> 行
+# 已带 IP_RADAR_EVAL_PARSER_FACE=0,不在本行范围。解释器与各腿同一条 PATH;
+# 导入失败 / 解释器缺席(PATH 上没有 python3、cd 失败)时都如实写「取不到」,不留空面名。
+echo "face:   $( ( cd "$REPO/backend" && python3 -c 'from ipdb._eval.corpus import parser_face_enabled; print("解析器面" if parser_face_enabled() else "旧面")' ) 2>/dev/null || echo '取不到(python3 导不进 ipdb._eval 或解释器缺席)')(主腿; IP_RADAR_EVAL_PARSER_FACE=${IP_RADAR_EVAL_PARSER_FACE:-<未设>})"
 START_S=$(date +%s)  # S5:报告族"本轮"锚 —— 工件 mtime 须晚于此才算本轮产物
 ROUND_TS=$(date -u +%Y%m%dT%H%M%SZ)  # #468:一轮一个 UTC 时间戳(脚本开头取一次),全部腿日志文件名共用;一轮一个时间戳,不覆盖上一轮
 
