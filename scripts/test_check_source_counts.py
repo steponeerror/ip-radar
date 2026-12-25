@@ -49,7 +49,7 @@ def test_real_docs_all_green():
     counts = csc.derive_all()   # 含 #2013 新派生面(证据索引/基础设施过滤)
     errors = []
     for rel in csc.DOC_FILES:
-        errors += csc.check_doc(REPO / rel, counts, rel)   # rel=仓根相对路径:子目录腿(svg/wazuh)按路径命中,不只按文件名
+        errors += csc.check_doc(REPO / rel, counts, rel)   # rel=仓根相对路径:子目录腿(svg)按路径命中,不只按文件名
     scan_errors, _stats = csc.scan_repo(REPO, counts)   # #457:通扫层同闸(全部受管文本文件的源数字面量)
     assert errors + scan_errors == []
 
@@ -264,7 +264,7 @@ def _fixture_root(tmp_path, *, with_declarations=True):
                 root / "backend/ipdb/_tokens.py")
     for rel in csc.DOC_FILES:
         dst = root / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)   # 子目录腿(svg/wazuh)需父目录
+        dst.parent.mkdir(parents=True, exist_ok=True)   # 子目录腿(svg)需父目录
         shutil.copy(REPO / rel, dst)
     return root
 
@@ -853,12 +853,11 @@ def test_all_check_legs_active_on_real_docs():
 
 @pytest.mark.parametrize("rel", [
     "assets/social-preview.svg",
-    "integrations/wazuh/README.md",
-    "integrations/wazuh/custom-ipradar",
-    "scripts/fail2ban/ipradar.conf",
 ])
 def test_subdir_doc_total_flipped_red(tmp_path, rel):
     """子目录文档的公开源总数腿真会咬(2026-11-25 #451 评审记录 4)。
+
+    三个集成件 2026-12-25 删数字出列(卡 2 U1),参数表只剩 svg。
 
     这四条腿按仓根相对路径分派。首版 test_real_docs_all_green 没把 rel 传给
     check_doc,子目录腿被静默跳过而测试照绿——所以每条腿都要有一个「改坏
@@ -879,6 +878,19 @@ def test_subdir_doc_total_flipped_red(tmp_path, rel):
     errs = csc.check_doc(p, c, rel)
     assert len(errs) == 1 and errs[0].startswith(rel + ":"), errs
     assert f"登记表派生 {c['public_total']},文档写 {c['public_total'] + 1}" in errs[0]
+
+
+def test_integration_files_carry_no_source_number():
+    """卡 2 U1(所有者 2026-12-25 裁决 Q6):三个集成件里的源数直接删数字,
+    不做生成件,也不进 DOC_FILES。再有人把数字写回去 → 这里红;
+    源数的机器读数只在 scripts/check_source_counts.py。"""
+    pat = re.compile(
+        r"\d+\s+(?:fused\s+)?public\s+(?:feeds|sources)|IPs:\s*\d+\s+fused")
+    for rel in ("integrations/wazuh/README.md",
+                "integrations/wazuh/custom-ipradar",
+                "scripts/fail2ban/ipradar.conf"):
+        text = (REPO / rel).read_text(encoding="utf-8")
+        assert not pat.search(text), f"{rel} 又写回了源数(卡 2 U1)"
 
 
 # ── 源表层(2026-11-26 收尾):两份手册附录的双语源表名单对登记表(2026-12-07 README 重构前在 README)──

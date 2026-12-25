@@ -31,7 +31,6 @@ const read = (p) => fs.readFileSync(path.join(REPO, p), "utf8");
 const DOC_FILES_FIXTURE = [
   "README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/CONTEXT.md", "doc/GLOSSARY.md",
   "assets/social-preview.svg", "assets/diagrams/pipeline.svg", "assets/diagrams/pipeline.zh-CN.svg",
-  "integrations/wazuh/README.md", "integrations/wazuh/custom-ipradar", "scripts/fail2ban/ipradar.conf",
 ];
 
 test("计数同步单源化(#1075 步骤 6):bump* 五函数退役;runLift 第 3 步改走 check_source_counts.py --fix(先插源表行后 --fix)", () => {
