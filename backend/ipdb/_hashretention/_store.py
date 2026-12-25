@@ -541,8 +541,8 @@ class RetentionStore:
                 report.raw_bytes = raw_file.stat().st_size - raw_start
             report.skipped = grouper.skipped
             meta["sources"][source] = {"epoch": epoch, "round_at": round_s}
-            # #1989:轮结束与写 meta 同一次原子写清登记;异常路径不动登记,
-            # 下一轮同纪元接着做。
+            # #1989:轮结束与写 meta 同一次原子写清登记;异常路径登记保留,
+            # 属主改死哨兵(见下方 except BaseException 块),下一轮同纪元接着做。
             meta.get("in_progress", {}).pop(source, None)
             write_meta(root, meta)
             # .count 每轮重写:本轮原地写,条数会变(H1 任务书 §4 我定的第 6 条)

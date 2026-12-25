@@ -445,9 +445,17 @@ def single_lookup_lru_hygiene():
 # 两函数都是零动作(幂等,单文件跑也安全)。只保证「本用例结束后线程
 # 不活着」,不替代会话结尾的 no_inflight_leaks 清点(那个保留)。
 @pytest.fixture(autouse=True)
-def hashretention_seed_thread_hygiene():
+def hashretention_seed_thread_hygiene(request):
     from ipdb import _hashretention
     yield
+    # T9 探针(review-1995-r3 Finding 1 建议,三行):收尾时播种线程仍活
+    # 着 = 有用例起过线程且未被收口,只覆盖线程这条路径。pytest.ini 没
+    # 有 filterwarnings 升 error,用 warnings.warn 不改退出码,下次全量
+    # 门就能给出线索(哪个用例节点起过线程)。
+    if _hashretention.seed_thread_alive():
+        warnings.warn(
+            "hash-retention seed thread still alive after test: "
+            + request.node.nodeid)
     _hashretention.stop_seed()
     _hashretention.join_seed_for_test()
 

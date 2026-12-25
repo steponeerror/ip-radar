@@ -1216,6 +1216,7 @@ def test_scan_no_rearm_after_stop_event(tmp_path, monkeypatch):
     stop.set()
     t.join(timeout=5.0)
     assert not t.is_alive()
+    calls.clear()    # 丢弃线程在 stop.set() 前那 50ms 窗口里可能记下的一次(高载竞态),断言只看停位已置后的 scan()
     sch.scan(NOW)                                    # 关停中:不重拉
     assert calls == []
 
