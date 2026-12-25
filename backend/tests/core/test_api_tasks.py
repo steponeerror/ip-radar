@@ -148,22 +148,17 @@ class _SlowSrc:
 
     def __init__(self):
         self.download_calls = 0
+        self.release = threading.Event()
 
     def download(self, token=None):
+        # 用 Event 钉住在飞窗口(同 test_ssd_cache_warm._BlockedSource):
+        # 客户端准备(lifespan、登录)超过固定 sleep 时任务已出 in-flight,
+        # cancel 无事可做,终态变 done 假红(P2-1 review-2019-r2)。
         self.download_calls += 1
-        time.sleep(1.0)
+        self.release.wait(10)
 
     def rebuild(self):
         pass
-
-
-def _wait_state(mgr, task_id, states, timeout=5.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if mgr.task_state(task_id) in states:
-            return True
-        time.sleep(0.05)
-    return False
 
 
 def test_cancel_without_active_batch_cancels_inflight_single_source_task(
@@ -181,30 +176,23 @@ def test_cancel_without_active_batch_cancels_inflight_single_source_task(
     with patch.object(main, "manager", local):
         task = local.enqueue_one("slowsrc")
         task_id = task.id
-        assert _wait_state(local, task_id, {"downloading", "running"}), \
+        assert local.wait_for_state(task_id, {"downloading", "running"}), \
             "task must reach in-flight before cancel"
-        with _client(admin=True) as c:
-            assert c.post("/api/update-db/cancel").json() == {"ok": True}
-        assert _wait_state(local, task_id,
-                           {"cancelled", "failed", "done"}), \
+        try:
+            # 先让任务进 downloading、再开客户端(P2-1:客户端准备耗时
+            # 不再挤占在飞窗口,download 卡在 release 上等取消)。
+            with _client(admin=True) as c:
+                assert c.post("/api/update-db/cancel").json() == {"ok": True}
+        finally:
+            # 取消是协作式的:worker 在 download 返回后才查 token,先把
+            # download 放出来,再等终态(同 _BlockedSource 的 finally 口径)。
+            src.release.set()
+        assert local.wait_for_state(task_id,
+                                    {"cancelled", "failed", "done"}) \
+            in {"cancelled", "failed", "done"}, \
             "cancel must terminate the in-flight task"
     assert local.task_state(task_id) == "cancelled", \
         "batchless task must be cancelled, not run to completion"
-
-
-def test_ensure_ops_detectors_registers_exactly_once(tmp_path):
-    """#2014 评审 P2-2:_ensure_ops_detectors 的幂等靠进程级旗标——复位
-    旗标后连调两次,terminal hook 只注册一条探测器腿(不重复装配)。
-    复位走 _reset_flag 参数缝(私名 patch 基线只许降,#557)。"""
-    import main
-    from ipdb._tasks import UpdateManager
-    mgr = UpdateManager(resolve_source=lambda n: None,
-                        lock_for=lambda n: threading.Lock(),
-                        concurrency=1, cost_path=tmp_path / "none.json")
-    main._ensure_ops_detectors(mgr, _reset_flag=True)
-    main._ensure_ops_detectors(mgr)
-    main._ensure_ops_detectors(mgr)
-    assert len(mgr.terminal_hooks) == 1
 
 
 def test_update_source_known_returns_task_id(monkeypatch, auth_env):

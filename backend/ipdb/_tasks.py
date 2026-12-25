@@ -876,7 +876,7 @@ class UpdateManager:
             self._queue = deque(t for t in self._queue if t != task_id)
             self._queue_cv.notify_all()
             settle_task = task
-        # _settle 会跑 on_terminal 用户钩子,必须在 _queue_cv 外调(#1106:
+        # _settle 会跑终态钩子,必须在 _queue_cv 外调(#1106:
         # 持 cv 调它会卡死所有 worker;钉子
         # test_ops_round_not_blocked_by_terminal_task_settle_window 用的就是
         # 阻塞钩子)。#411:排队中分支落终态(_write_state 不唤醒)后的唤醒
@@ -929,7 +929,7 @@ class UpdateManager:
                 if self._ops_active is not None:
                     return None, "round"
                 # 已派发集合只拦未进终态的(P1-3 #1049 修批):任务落终态
-                # 后要等 _settle、终态回调(on_terminal)、worker 的 finally
+                # 后要等 _settle、终态钩子、worker 的 finally
                 # 跑完才 discard,这段调度延迟不再误挡轮次;任务对象缺失
                 # (已清扫)时按占道保守处理。刚出队未翻态(queued)与
                 # _run_task 意外异常尚未落终态的任务照样被拦(T10a-④)。
@@ -1168,7 +1168,7 @@ class UpdateManager:
         running/终态,源任务不许 running)→ 写字段 → 发 task 事件。返回值无;
         守门返回 False(仅记录模式下从终态 done/failed/cancelled 出发的非法写入;
         #488 评审建议改 2 把 cancelled 并入)时不写字段
-        不发事件——终态下游(_settle、on_terminal、调度器退避、告警)都按终态
+        不发事件——终态下游(_settle、终态钩子、调度器退避、告警)都按终态
         消费,覆盖会造出假 failed 告警;车道清理/唤醒等下游动作由调用点
         (finish_ops_round / cancel / _set_state)在本方法之后照走,任务线程
         不因这张表卡住。不取 self._lock(调用点自己决定持不持:cancel() 不持,
@@ -2045,7 +2045,7 @@ class UpdateManager:
                 task._settled = True
         self._maybe_finish_batch()
         # #1564 失败账写入(唯一写点,design-1564 §3.2):_settled 旗标保证
-        # 恰好一次;锁段之外,写账失败只打警告、不碰状态机(与 on_terminal
+        # 恰好一次;锁段之外,写账失败只打警告、不碰状态机(与终态
         # 钩子吞异常同一规矩)。硬失败 = 终态 failed;done-但部分失败 = 每个
         # 失败清单一行(带 feed)。软失败(done 但文件未重写)在调度器
         # _reconcile 的警告分支记(那里才知道 mtime 没动),不在送。

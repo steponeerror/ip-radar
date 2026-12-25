@@ -644,3 +644,21 @@ def test_staleness_declared_24h_line_moves_to_48h(mod, ops_env, tmp_path):
     mod.run_staleness_detector([src], now=now)          # 49h > 48h 产
     [fm] = _read_items(ops_env)
     assert fm["evidence"]["refresh_period_h"] == pytest.approx(24.0)
+
+
+# ── #2014 P3-3(review-2019-r2):_ensure_ops_detectors 幂等测试搬到
+# 它测的模块对应的文件(原在 test_api_tasks.py,搬后两文件各自单跑绿)。
+
+def test_ensure_ops_detectors_registers_exactly_once(tmp_path):
+    """#2014 评审 P2-2:_ensure_ops_detectors 的幂等靠进程级旗标——复位
+    旗标后连调两次,terminal hook 只注册一条探测器腿(不重复装配)。
+    复位走 _reset_flag 参数缝(私名 patch 基线只许降,#557)。"""
+    import main
+    from ipdb._tasks import UpdateManager
+    mgr = UpdateManager(resolve_source=lambda n: None,
+                        lock_for=lambda n: threading.Lock(),
+                        concurrency=1, cost_path=tmp_path / "none.json")
+    main._ensure_ops_detectors(mgr, _reset_flag=True)
+    main._ensure_ops_detectors(mgr)
+    main._ensure_ops_detectors(mgr)
+    assert len(mgr.terminal_hooks) == 1
