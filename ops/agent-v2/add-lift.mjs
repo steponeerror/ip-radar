@@ -156,13 +156,14 @@ export function countManifestRows(manifestPath, python = "python3") {
   const script = path.join(ROOT, "scripts", "feeds_manifest.py");
   try {
     const out = execFileSync(python, [script, "count", "--manifest", String(manifestPath)], { encoding: "utf8" });
-    const n = Number(out.trim());
-    // 整数守卫:rc 0 必出整数,但防御 stdout 非数字时 NaN 流进 bumpEfuBaseline(#2025 评审 P3-2)
-    if (!Number.isInteger(n)) {
+    // 整数守卫:rc 0 必出 `N\n`,用全串形状判,不用 Number()——
+    // `Number("")`=0、`Number("12abc")`=NaN,都会漏(#2025 评审 P3-3)
+    if (!/^\d+\n?$/.test(out)) {
       throw new LiftError("feeds-manifest", `清单行数不是整数(scripts/feeds_manifest.py count,清单 ${manifestPath},解释器 ${python}):${out.trim().slice(0, 100)}`);
     }
-    return n;
+    return Number(out.trim());
   } catch (err) {
+    if (err instanceof LiftError) throw err; // 守卫抛的不再包第二层(#2025 评审 P3-3)
     throw new LiftError("feeds-manifest", `数清单行数失败(scripts/feeds_manifest.py count,清单 ${manifestPath},解释器 ${python}):${err.stderr || err.message}`);
   }
 }
@@ -277,7 +278,7 @@ export function roundStemOf(roundDir, io = { readJsonIf }) {
   return SOURCE_SHAPE.test(stem) ? stem : null;
 }
 
-class LiftError extends Error {
+export class LiftError extends Error {
   constructor(step, message) { super(message); this.step = step; }
 }
 

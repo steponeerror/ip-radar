@@ -189,6 +189,7 @@ def test_cli_rejects_unknown_mode_and_missing_value():
     assert r.returncode == 2
     assert r.stderr != b""
 
+
 @pytest.mark.skipif(shutil.which("bash") is None, reason="需要 bash")
 class TestLibshPackaging:
     """lib.sh extract_feed_urls 包装测试:lib.sh 只做包装,解析归 feeds_manifest。"""

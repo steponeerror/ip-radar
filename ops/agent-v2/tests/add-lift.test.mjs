@@ -17,7 +17,7 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   insertSourceRow, syncRrsiSplitPins, syncRrsiDomainPin, bumpDiscoverySmokePin, insertSnapshotRow,
   changelogEntries, composePrBody, roundStemOf, setFrozenFlag,
-  countManifestRows, bumpEfuBaseline, FEEDS_MANIFEST,
+  countManifestRows, bumpEfuBaseline, FEEDS_MANIFEST, LiftError,
   MANUAL_SOURCE_SECTION_OF, MANUAL_SOURCE_ZH_SECTION_OF,
 } from "../add-lift.mjs";
 import { mainCheckoutRoot } from "../bench/leak-check.mjs";
@@ -236,6 +236,27 @@ test("探测清单钉同步(#456):行数口径与钉数;差 0 不动;真仓件�
   const realSh = read("ops/agent-v2/tests/lib-sh.test.mjs"); // #559 票 C:唯一钉(bumpManifestPin 随旧伞退役删除)
   assert.equal((realSh.match(/const\s+EFU_BASELINE\s*=\s*\d+/g) ?? []).length, 1, "lib-sh.test.mjs 的钉恰一命中");
   assert.equal(realSh.match(/const\s+EFU_BASELINE\s*=\s*(\d+)/)[1], String(n), "lib-sh.test.mjs 的钉 = 清单数据行数");
+});
+
+test("countManifestRows 守卫(#2025 评审 P3-3):stdout 非整数形状抛 LiftError 且不套两层", () => {
+  // 假解释器:不管参数,输出非整数形状的 stdout,模拟 feeds_manifest.py 输出被污染
+  const fakeDir = fs.mkdtempSync(path.join(os.tmpdir(), "lift-fxpy-"));
+  const fakePy = path.join(fakeDir, "fakepy");
+  fs.writeFileSync(fakePy, "#!/bin/sh\necho '12abc'\n");
+  fs.chmodSync(fakePy, 0o755);
+  const fxDir = fs.mkdtempSync(path.join(os.tmpdir(), "lift-fx-"));
+  const fxPath = path.join(fxDir, "feeds.txt");
+  fs.writeFileSync(fxPath, "https://a/x # name\n");
+  try {
+    assert.throws(
+      () => countManifestRows(fxPath, fakePy),
+      (err) => err instanceof LiftError && err.message.includes("12abc") && !err.message.includes("数清单行数失败"),
+      "消息含 stdout 片段;不被外层 catch 套第二层",
+    );
+  } finally {
+    fs.rmSync(fakeDir, { recursive: true, force: true });
+    fs.rmSync(fxDir, { recursive: true, force: true });
+  }
 });
 
 // #437:runLift 内联模板没有纯函数面(README 源表行 Contributes 列/快照行注/提交身份与说明/日志前缀),

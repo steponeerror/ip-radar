@@ -2,8 +2,8 @@
 """ops/pipeline-core/feeds.txt 清单行格式的唯一解析模块。
 
 行格式(亦见清单头注释):每行 `<URL> # <注解>`;`#` 分隔符两侧空白可有可无;
-空行与 `#` 开头的行是注释;注解首词 = 标源名(`[a-z0-9_]{1,32}`,异形/超长
-→ "-");注解里 `+` 后跟合法源名 = 共用同一地址的附加源名;`@` 开头的词 =
+空行与 `#` 开头的行是注释;注解先截到首个异形字符,再按 `[a-z0-9_]{1,32}` 判首词
+= 标源名(超长 / 为空 → "-",如 `name-extra` → `name`、`Cloud_Ranges` → "-");注解里 `+` 后跟合法源名 = 共用同一地址的附加源名;`@` 开头的词 =
 声明文件路径。本文件是这份格式的唯一主人——lib.sh::extract_feed_urls、
 add-lift.mjs、同步门测试都只做包装,不要再各写一份解析规则。四个调用方:
 lib.sh extract_feed_urls(U2a 起)、ops/agent-v2/add-lift.mjs countManifestRows、
@@ -12,7 +12,8 @@ backend tests/source_infra/test_feeds_manifest_sync.py(经 lib.sh 包装间接�
 历史缘由(为什么事实层从扫描退役为清单)见
 docs/reports/2026-12-25-batch-day2/design-card3-feeds-parser.md 第 2 节。
 
-命令行:feeds_manifest.py [--manifest <路径>] {urls|tsv|count}
+命令行:feeds_manifest.py {urls|tsv|count} [--manifest <路径>]
+  (子命令在前,`--manifest` 在后;放在子命令之前会退 2)
   urls   地址去重排序(= 旧 extract_feed_urls 缺省模式)
   tsv    「地址\t首源名」去重排序(= 旧 extract_feed_urls -t)
   count  数据行条数,不去重
