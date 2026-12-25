@@ -287,19 +287,17 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
         only_a = sorted(snap_set - now_set)
         only_b = sorted(now_set - snap_set)
         if only_a or only_b:
-            # 归因提示行只给非零那一侧打(review-1980 P3-1:零侧提示是噪声)
+            # 归因提示行只给非零那一侧打(review-1980 P3-1:零侧提示是噪声);
+            # 「键集差 = …」解释只打一遍(#1998,review-1980 二审 P3-5):
+            # 两侧都有差也只解释一次,不随计数行各打一遍。
             if only_a:
                 print(f"keyset diff: only_A={len(only_a)} (snapshot-only "
-                      f"sampled keys)"
-                      + (f" e.g. {only_a[:5]}" if only_a else ""))
-                print("  键集差 = 两侧数据时间不同,不是读者差异;"
-                      "判读者等价看共同键 value_diff")
+                      f"sampled keys) e.g. {only_a[:5]}")
             if only_b:
                 print(f"keyset diff: only_B={len(only_b)} (current-only "
-                      f"sampled keys)"
-                      + (f" e.g. {only_b[:5]}" if only_b else ""))
-                print("  键集差 = 两侧数据时间不同,不是读者差异;"
-                      "判读者等价看共同键 value_diff")
+                      f"sampled keys) e.g. {only_b[:5]}")
+            print("  键集差 = 两侧数据时间不同,不是读者差异;"
+                  "判读者等价看共同键 value_diff")
             # 逐源键数差(快照只存了 keyset_sizes):把 smet_nrd 这类
             # 日文件滚动的源点名出来(keyset_diff.py 同款归因)。
             if base_sizes is not None:
@@ -315,8 +313,12 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
                           f"({b - a:+d})")
         only_a_set = set(only_a)
         common = [k for k in keys if k not in only_a_set]
-        print(f"common keys judged: {len(common)} "
-              f"(snapshot-only skipped: {len(only_a)})")
+        # 行文写明与末行 judged= 的关系(#1998,review-1980 二审 P3-4):
+        # common 含被归因跳过的键,judged = common − attributed,
+        # 「common keys judged」原措辞会把两数误读成同义。
+        print(f"common keys: {len(common)} "
+              f"(snapshot-only skipped: {len(only_a)}; "
+              f"judged = common - attributed)")
         # 样本更替护栏(review-1980-r2 P1-2,主会话点头 2026-12-25):
         # 快照样本大部分已成 only_A(回滚负例:E-1 演练实测旧代码读
         # format-2 键库仅千余键)时共同键太少,判力撑不起读者等价
