@@ -1184,3 +1184,60 @@ def test_db_status_endpoint_200_with_broken_retention_state(tmp_path,
     assert r.status_code == 200
     for w in r.json()["warnings"]:
         assert isinstance(w, str) and w
+
+
+def test_lag_kind_table():
+    """#1999 单元 A:lag_kind 七种细分状态分类表,逐行对应
+    _lag_warning_line_impl 的判定次序(语义不改,只抽出)。两个边界:
+    恰好 30 分钟不算落后、恰好 2 小时不算过久;owner_alive 判不了
+    (None)落到纪元比较。"""
+    from ipdb._hashretention._layout import (
+        LAG_GRACE_S,
+        ROUND_TOO_LONG_S,
+        lag_kind,
+        round_age_s,
+    )
+    now = FIXED_NOW
+
+    def jour(age_s):
+        return {"epoch": 2,
+                "round_at": fmt_round(now - timedelta(seconds=age_s))}
+
+    base = dict(keys_epoch=2, archived_epoch=2, lag_age_s=10.0,
+                in_progress=None, owner_alive=None, now=now)
+    cases = [
+        ("无在途,纪元相等", base, "synced"),
+        ("无在途,恰好 30 分钟不算落后",
+         {**base, "archived_epoch": 1, "lag_age_s": float(LAG_GRACE_S)},
+         "grace"),
+        ("无在途,超宽限",
+         {**base, "archived_epoch": 1,
+          "lag_age_s": float(LAG_GRACE_S + 1)}, "behind"),
+        ("无在途,lag_age_s 缺",
+         {**base, "archived_epoch": 1, "lag_age_s": None}, "grace"),
+        ("无在途,从没归档过、超宽限",
+         {**base, "archived_epoch": None,
+          "lag_age_s": float(LAG_GRACE_S + 1)}, "behind"),
+        ("留档纪元新于键库",
+         {**base, "archived_epoch": 3}, "anomaly"),
+        ("在途、属主死",
+         {**base, "archived_epoch": 1, "lag_age_s": 999999.0,
+          "in_progress": jour(3600), "owner_alive": False}, "interrupted"),
+        ("在途、恰好 2 小时不算过久",
+         {**base, "in_progress": jour(ROUND_TOO_LONG_S),
+          "owner_alive": True}, "in_flight"),
+        ("在途、超 2 小时",
+         {**base, "in_progress": jour(ROUND_TOO_LONG_S + 1),
+          "owner_alive": True}, "long_running"),
+        ("在途、round_at 读不出",
+         {**base, "in_progress": {"epoch": 2, "round_at": "garbage"},
+          "owner_alive": True}, "in_flight"),
+        ("在途、属主判不了,落到纪元比较",
+         {**base, "in_progress": jour(60), "owner_alive": None}, "synced"),
+    ]
+    for why, kw, want in cases:
+        assert lag_kind(**kw) == want, why
+    # round_age_s:坏登记回 None,好登记回秒数
+    assert round_age_s({"epoch": 2, "round_at": "garbage"}, now) is None
+    assert round_age_s(jour(90), now) == 90.0
+    assert round_age_s(None, now) is None

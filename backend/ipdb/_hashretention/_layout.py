@@ -159,6 +159,53 @@ def fmt_round(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def round_age_s(journal, now) -> float | None:
+    """这一轮归档开始至今的秒数(#1999 单元 A);journal 缺字段或
+    round_at 读不出回 None。算法与原 _lag_warning_line_impl 内联那段
+    逐字同源:parse_ts → ts_number(自 TS_EPOCH 起的整秒,同 parse_ts
+    坏值回 None)→ now 换算。"""
+    if not isinstance(journal, dict):
+        return None
+    ts = parse_ts(journal.get("round_at"))
+    if ts is None:
+        return None
+    return now.timestamp() - (TS_EPOCH.timestamp() + ts_number(ts))
+
+
+def lag_kind(*, keys_epoch, archived_epoch, lag_age_s, in_progress,
+             owner_alive, now=None) -> str:
+    """逐源留档状态(#1999 单元 A),七种细分状态之一:
+    "synced" | "grace" | "in_flight" | "behind" | "interrupted" |
+    "long_running" | "anomaly"。
+    口径出处:#1995 的 db-status warnings(_hook._lag_warning_line_impl,
+    本票抽出不改语义),给 _hook 的 warnings 与 /api/sources、_store 的
+    命令行 status(#2000)共用。放在本模块:两个消费方都已在模块级
+    import 这个叶子模块,放这里不需要惰性 import。阈值 LAG_GRACE_S
+    (30 分钟)/ ROUND_TOO_LONG_S(2 小时)也在同一模块。判定次序:
+    ① 在途且属主死 → interrupted;② 在途且属主活 → 超 2 小时
+    long_running、否则(含 round_at 读不出,不猜)in_flight;③ 其余
+    (无在途,或 owner_alive 判不了)落到纪元比较:留档新于键库
+    anomaly、落后超 30 分钟宽限 behind、纪元不等 grace、否则 synced。"""
+    if now is None:
+        now = datetime.now(timezone.utc)
+    if in_progress is not None:
+        if owner_alive is False:
+            return "interrupted"
+        if owner_alive is True:
+            age = round_age_s(in_progress, now)
+            if age is not None and age > ROUND_TOO_LONG_S:
+                return "long_running"
+            return "in_flight"
+    if archived_epoch is not None and archived_epoch > keys_epoch:
+        return "anomaly"
+    if archived_epoch != keys_epoch and lag_age_s is not None \
+            and lag_age_s > LAG_GRACE_S:
+        return "behind"
+    if archived_epoch != keys_epoch:
+        return "grace"
+    return "synced"
+
+
 def parse_hash_key(k: str) -> tuple[int, bytes]:
     """标准写法哈希 → (算法编号, 原始摘要字节);不是四种哈希之一 → ValueError。"""
     algo, _, hexpart = k.partition(":")
