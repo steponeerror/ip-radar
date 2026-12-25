@@ -2,6 +2,7 @@
 import asyncio
 import functools
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -767,3 +768,17 @@ def no_inflight_leaks(request):
         f"用例在单例 manager 上留下新的在飞任务: {offenders};"
         "查本用例谁把任务排上了全局队列(真 _startup / enqueue),收口或打 "
         "allow_in_flight(reason) 豁免并写明为什么(#1230)")
+
+
+# ── #2001 review P2-3:确定已死 pid 的共享夹具 ─────────────────────────
+# 写死 pid 当「崩溃残留」的测试夹具依赖环境存活状态(本机或 CI 恰好死才
+# 绿;刚重启的机器上低号 pid 被系统进程占着就假红,P1 修前撞别的用户的
+# 进程还会抛 PermissionError)。起一个立即退出的子进程拿 pid,确定已死。
+
+
+@pytest.fixture()
+def dead_pid() -> int:
+    """起一个立即退出的子进程,wait 后返回其 pid——确定已死。"""
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
