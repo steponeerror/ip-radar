@@ -52,17 +52,21 @@ _BASE_CHANGELOG = """# Changelog
 ### 新增 Added
 
   - **基础条目(#0,2026-12-17)**:中文。
+  - **Base entry (#0, 2026-12-17)**: en.
 
 ### 修复 Fixed
 
   - **基础修复(#1,2026-12-17)**:中文。
+  - **Base fix (#1, 2026-12-17)**: en.
 """
 
 _MARKERS = (
     "<<<<<<< HEAD\n"
     "  - **我方条目(#2,2026-12-17)**:中文。\n"
+    "  - **Our entry (#2, 2026-12-17)**: en.\n"
     "=======\n"
     "  - **对方条目(#2,2026-12-17)**:中文。\n"
+    "  - **Their entry (#2, 2026-12-17)**: en.\n"
     ">>>>>>> branch\n"
 )
 
@@ -142,13 +146,14 @@ def _diverge_with_conflict(repo: pathlib.Path) -> None:
     冲突标记,走「撞冲突 → git add → git commit」这条 pre-commit 管的路。"""
     cl = repo / "doc" / "CHANGELOG.md"
     base = cl.read_text(encoding="utf-8")
-    line = "  - **基础条目(#0,2026-12-17)**:中文。"
+    # 两侧各换成完整的中英一对(R8 中英配对闸要求解完仍交替成对)。
+    line = "  - **基础条目(#0,2026-12-17)**:中文。\n  - **Base entry (#0, 2026-12-17)**: en."
     assert line in base
     _git(repo, "checkout", "-qb", "b-conflict")
-    cl.write_text(base.replace(line, "  - **分支条目(#0,2026-12-17)**:中文。"), encoding="utf-8")
+    cl.write_text(base.replace(line, "  - **分支条目(#0,2026-12-17)**:中文。\n  - **Branch entry (#0, 2026-12-17)**: en."), encoding="utf-8")
     _git(repo, "commit", "-qam", "branch side")
     _git(repo, "checkout", "-q", "master")
-    cl.write_text(base.replace(line, "  - **主干条目(#0,2026-12-17)**:中文。"), encoding="utf-8")
+    cl.write_text(base.replace(line, "  - **主干条目(#0,2026-12-17)**:中文。\n  - **Master entry (#0, 2026-12-17)**: en."), encoding="utf-8")
     _git(repo, "commit", "-qam", "master side")
 
 

@@ -14,8 +14,10 @@
 - 豁免表 → 登记:豁免条目是改名后的幽灵(源已改名或撤掉,豁免还在)。
 
 清单口径 = lib.sh extract_feed_urls -t 同一解析(行内 # 后首词,截到首个
-非 [a-z0-9_] 字符);两套解析由 test_python_parser_matches_libsh_awk 拿真
-awk 对照钉住。豁免表 = 清单头散文「刻意不收录」名单的机读化
+非 [a-z0-9_] 字符)。2026-12-25(#2024)起生产解析是
+scripts/feeds_manifest.py,lib.sh 只做包装;本文件的 _parse_line 是门内
+副本,收口归 U3(见下)。两套口径由 test_python_parser_matches_libsh_awk
+拿真 lib.sh 包装对照钉住。豁免表 = 清单头散文「刻意不收录」名单的机读化
 (2026-11-26 搬入,honyport 当时漏在散文外,补录缘由见条目)。
 
 加源自动流程怎么过这道门(#456 评审 P1):轮内模型不写清单行(多端点源要人
@@ -72,7 +74,8 @@ EXEMPT: dict[str, str] = {
     # 「登记→清单」检查会红(#456 评审 P2-1)。
 }
 
-# extract_feed_urls -t 同口径(lib.sh:263-269 的 awk,逐条对齐):
+# extract_feed_urls -t 同口径(生产 = scripts/feeds_manifest.py 经 lib.sh 包装;
+# 本文件的 _parse_line 是门内副本,U3 收口;规则逐条对齐):
 #   分隔正则「 *# *」只吃空格(制表符不吃);URL 列去首尾空白;
 #   标源名 = # 后首段开头连续的 [a-z0-9_],再须满足 ^[a-z0-9_]{1,32}$,
 #   否则记为 "-"(消费方回落 host)。
@@ -137,7 +140,8 @@ def _python_pairs(text: str) -> set[tuple[str, str]]:
 
 
 def _awk_pairs(text: str) -> set[tuple[str, str]]:
-    """真解析函数:source lib.sh 后跑 extract_feed_urls -t(与生产同一段 awk)。"""
+    """真解析函数:source lib.sh 后跑 extract_feed_urls -t(= 生产解析经
+    lib.sh 包装;#2024 起包装内是 scripts/feeds_manifest.py)。"""
     lib = _REPO_ROOT / "ops" / "pipeline-core" / "lib.sh"
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "feeds.txt"
@@ -152,12 +156,14 @@ def _awk_pairs(text: str) -> set[tuple[str, str]]:
 @pytest.mark.skipif(shutil.which("bash") is None, reason="需要 bash 跑 lib.sh")
 def test_python_parser_matches_libsh_awk() -> None:
     """两套解析同口径的硬证据(#456 评审 P2-3):对真清单和一批刁钻行,
-    Python 的 _parse_line 与 lib.sh 的 awk 输出逐对相同。以后任一侧改了
-    口径,这里先红。"""
+    Python 的 _parse_line 与 lib.sh 的 extract_feed_urls -t 输出逐对相同。
+    以后任一侧改了口径,这里先红。名字保留:现在对照的是新模块
+    scripts/feeds_manifest.py 经 lib.sh 的包装,门内另有 _parse_line,同步门
+    收口归 U3。"""
     tricky = "\n".join([
         "# 注释行 https://a/comment # ghost",
         "https://a/x # name",
-        "https://a/y #\tname",            # # 后是制表符:awk 出 "-"
+        "https://a/y #\tname",            # # 后是制表符:包装出 "-"
         "https://a/z",                      # 无注解
         "https://a/w # Cloud_Ranges",      # 首词异形
         "  https://a/v # ok   ",           # 首尾空白
@@ -165,19 +171,19 @@ def test_python_parser_matches_libsh_awk() -> None:
         "https://a/t # " + "a" * 40,       # 超过 32 字符
         "https://a/s # " + "b" * 32,       # 恰 32 字符
         "",
-        "https://a/d # name",               # 重复对(awk sort -u 去重)
+        "https://a/d # name",               # 重复对(包装内去重)
     ])
-    # 纯空白行("   ")故意不在比对里:lib.sh 的 awk 先判 $1 != "" 再去空白,会把
-    # 这样一行输出成空 URL(既有小毛病,清单里现在没有这种行,由下面一条测试
-    # 拦着不让它出现);Python 侧按正确行为跳过。两侧对这种行的处理不同,
-    # 放进来只会让本测试永久红。
+    # 纯空白行("   ")故意不在比对里:两侧对这种行处理不同(#2024 前旧 awk
+    # 会输出空 URL,新包装正确跳过),放进来只会让本测试永久红;真清单里
+    # 没有这种行,由下面一条测试拦着不让它出现。
     for text in (_MANIFEST.read_text(encoding="utf-8"), tricky):
         assert _python_pairs(text) == _awk_pairs(text)
 
 
 def test_manifest_has_no_whitespace_only_lines() -> None:
-    """清单里不能有纯空白行:lib.sh 的 awk 会把它输出成一条空 URL(上游
-    # 待修,见上);真出现时在这里红,并提醒顺手修 lib.sh。"""
+    """清单里不能有纯空白行:旧 awk 会把它输出成一条空 URL,该缺陷已随
+    #2024 换 scripts/feeds_manifest.py 包装修掉;本测试保留,拦着不让
+    这种行再进清单。"""
     blank = {n: repr(l) for n, l in enumerate(
         _MANIFEST.read_text(encoding="utf-8").splitlines(), 1) if l and not l.strip()}
     assert not blank, f"探测清单里有纯空白行: {blank}。删掉即可。"

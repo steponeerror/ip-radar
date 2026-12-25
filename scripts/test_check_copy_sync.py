@@ -386,3 +386,151 @@ if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
 
 
+
+
+# ── #2013:literal_re 数字槽骨架 + number_same_as zh/en 数字对账 ──
+
+def test_doc_number_parser():
+    assert ccs._doc_number("22") == 22
+    assert ccs._doc_number("二十二") == 22
+    assert ccs._doc_number("十八") == 18
+    assert ccs._doc_number("二十") == 20
+    assert ccs._doc_number("十") == 10
+    assert ccs._doc_number("twenty-two") == 22
+    assert ccs._doc_number("eighteen") == 18
+    assert ccs._doc_number("ninety-nine") == 99
+    assert ccs._doc_number("bogus") is None
+
+
+def test_number_pair_zh_en_mismatch_red(tmp_path):
+    """zh 改了数字 en 没跟:#1450/#1576 两案的高发位,配对腿要红。"""
+    root = _minimal_repo(tmp_path)
+    zh = root / "doc/MANUAL.zh-CN.md"
+    text = zh.read_text(encoding="utf-8")
+    assert "其余十九家都没有" in text
+    zh.write_text(text.replace("其余十九家都没有", "其余二十家都没有"), encoding="utf-8")
+    failures = ccs.check(root)
+    assert any("数字不一致" in f and "keyed-roster-sentence" in f for f in failures), failures
+
+
+def test_literal_re_skeleton_missing_red(tmp_path):
+    """骨架句式没了(整句重写致捕获组落空)必须红,不许静默缩水。"""
+    roster = [{"id": "skeleton-probe", "why": "#2013 测试用假条目",
+               "canonical": {"path": "doc/MANUAL.md",
+                             "literal": "# IP Radar — User Manual",
+                             "text": "# IP Radar — User Manual"},
+               "literal_re": r"nonexistent-sentence-([a-z-]+)",
+               "mirrors": []}]
+    failures = ccs.check(REPO_ROOT, roster)
+    assert any("数字槽骨架" in f for f in failures), failures
+
+
+def test_schema_rejects_skeleton_not_matching_literal():
+    roster = [{"id": "bad-skeleton", "why": "#2013 测试",
+               "canonical": {"path": "doc/MANUAL.md", "literal": "# IP Radar manual"},
+               "literal_re": r"no-such-slot (\d+)", "mirrors": []}]
+    problems = ccs.validate_schema(REPO_ROOT, roster)
+    assert any("literal_re" in p and "未完整覆盖" in p for p in problems), problems
+
+
+def test_schema_rejects_skeleton_narrower_than_literal():
+    """review-2020-r2 P2-A:骨架只覆盖 literal 前半(fullmatch 落空)也要红——
+    否则没被骨架盖住的那截措辞永久失查。"""
+    roster = [{"id": "narrow-skeleton", "why": "#2013 测试",
+               "canonical": {"path": "doc/MANUAL.md",
+                             "literal": "# IP Radar — User Manual",
+                             "text": "# IP Radar — User Manual"},
+               "literal_re": r"(IP Radar)", "mirrors": []}]
+    problems = ccs.validate_schema(REPO_ROOT, roster)
+    assert any("未完整覆盖" in p for p in problems), problems
+
+
+def test_schema_rejects_number_pair_unknown_target():
+    roster = [{"id": "lonely-pair", "why": "#2013 测试",
+               "canonical": {"path": "doc/MANUAL.md", "literal": "# IP Radar manual"},
+               "number_same_as": "no-such-entry", "mirrors": []}]
+    problems = ccs.validate_schema(REPO_ROOT, roster)
+    assert any("number_same_as" in p and "不存在" in p for p in problems), problems
+
+
+def test_p1_both_locales_number_change_stays_green(tmp_path):
+    """review-2020 P1 ①:双语同步把数字改掉(十九→二十 / nineteen→twenty)
+    后 check() 仍绿,ROSTER 不用改——literal 内嵌数字的存在性检查在骨架命中
+    且数字可解析时跳过,数字真伪由 check_source_counts 派生腿管。"""
+    root = _minimal_repo(tmp_path)
+    zh = root / "doc/MANUAL.zh-CN.md"
+    zh.write_text(zh.read_text(encoding="utf-8").replace(
+        "其余十九家都没有", "其余二十家都没有"), encoding="utf-8")
+    en = root / "doc/MANUAL.md"
+    en.write_text(en.read_text(encoding="utf-8").replace(
+        "the other nineteen carry none", "the other twenty carry none"),
+        encoding="utf-8")
+    assert ccs.check(root) == []
+
+
+def test_p1_single_locale_number_change_still_red(tmp_path):
+    """review-2020 P1 ②:只改一语的数字仍红(配对腿对账语义不退化)。"""
+    root = _minimal_repo(tmp_path)
+    en = root / "doc/MANUAL.md"
+    en.write_text(en.read_text(encoding="utf-8").replace(
+        "the other nineteen carry none", "the other twenty carry none"),
+        encoding="utf-8")
+    failures = ccs.check(root)
+    assert any("数字不一致" in f and "keyed-roster-sentence" in f
+               for f in failures), failures
+
+
+def test_illegal_compound_number_word_unparsable_red(tmp_path):
+    """review-2020 P2(复合尾数):「twenty-ten」不是合法数词,解析不了 →
+    骨架命中但报红,不再被解析成 30 混过对账。"""
+    root = _minimal_repo(tmp_path)
+    en = root / "doc/MANUAL.md"
+    en.write_text(en.read_text(encoding="utf-8").replace(
+        "the other nineteen carry none", "the other twenty-ten carry none"),
+        encoding="utf-8")
+    failures = ccs.check(root)
+    assert any("解析不了" in f for f in failures), failures
+
+
+def test_doc_number_rejects_illegal_compound_tail():
+    assert ccs._doc_number("twenty-ten") is None
+    assert ccs._doc_number("twenty-nineteen") is None
+
+
+def test_schema_rejects_skeleton_without_capture_group():
+    """review-2020 P2:schema 拦「无捕获组」的骨架正则,不让 check() 才崩。"""
+    roster = [{"id": "no-group", "why": "#2013 测试",
+               "canonical": {"path": "doc/MANUAL.md",
+                             "literal": "# IP Radar — User Manual",
+                             "text": "# IP Radar — User Manual"},
+               "literal_re": r"IP Radar", "mirrors": []}]
+    problems = ccs.validate_schema(REPO_ROOT, roster)
+    assert any("捕获组" in p for p in problems), problems
+
+
+def test_check_no_capture_group_reds_not_crashes():
+    """review-2020 P2:骨架无捕获组时 check() 记一条失败,不抛 AttributeError。"""
+    roster = [{"id": "no-group-probe", "why": "#2013 测试",
+               "canonical": {"path": "doc/MANUAL.md",
+                             "literal": "# IP Radar — User Manual",
+                             "text": "# IP Radar — User Manual"},
+               "literal_re": r"IP Radar", "mirrors": []}]
+    failures = ccs.check(REPO_ROOT, roster)
+    assert any("捕获组" in f for f in failures), failures
+
+
+def test_check_missing_canon_file_reds_not_crashes():
+    """review-2020-r2 P2-B:名单条指向不存在的规范文件时 check() 记失败,
+    不抛 TypeError(_lines_of 对不存在文件回 None)。"""
+    roster = [{"id": "missing-file", "why": "#2013 测试",
+               "canonical": {"path": "doc/NO-SUCH-MANUAL.md",
+                             "literal": "whatever",
+                             "text": "whatever"},
+               "literal_re": r"([a-z-]+)", "mirrors": []}]
+    failures = ccs.check(REPO_ROOT, roster)
+    assert any("数字槽骨架" in f or "已不存在" in f for f in failures), failures
+
+
+def test_number_pair_real_repo_green():
+    """真仓:四条目骨架全命中、zh/en 两对数字相等(与 test_real_repo_green 同闸的专项自证)。"""
+    assert ccs.check(REPO_ROOT) == []

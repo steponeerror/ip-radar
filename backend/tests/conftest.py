@@ -2,6 +2,7 @@
 import asyncio
 import functools
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -436,6 +437,29 @@ def single_lookup_lru_hygiene():
         fn()
 
 
+# ── #1995 二审收尾:播种 / 补播线程不跨用例存活 ──
+# start_seed_background 的模块级单例线程若在用例中途被拉起(调度器
+# scan 尾重拉、lifespan 启动播种),用例结束时不拦就会带着注册表/数据
+# 目录的临时态跨进后面的用例写盘。收尾先 stop_seed() 置停位(线程循环
+# 内看 stop_event 自退),再 join_seed_for_test 等它落地;没起过线程时
+# 两函数都是零动作(幂等,单文件跑也安全)。只保证「本用例结束后线程
+# 不活着」,不替代会话结尾的 no_inflight_leaks 清点(那个保留)。
+@pytest.fixture(autouse=True)
+def hashretention_seed_thread_hygiene(request):
+    from ipdb import _hashretention
+    yield
+    # T9 探针(review-1995-r3 Finding 1 建议,三行):收尾时播种线程仍活
+    # 着 = 有用例起过线程且未被收口,只覆盖线程这条路径。pytest.ini 没
+    # 有 filterwarnings 升 error,用 warnings.warn 不改退出码,下次全量
+    # 门就能给出线索(哪个用例节点起过线程)。
+    if _hashretention.seed_thread_alive():
+        warnings.warn(
+            "hash-retention seed thread still alive after test: "
+            + request.node.nodeid)
+    _hashretention.stop_seed()
+    _hashretention.join_seed_for_test()
+
+
 @pytest.fixture(autouse=True)
 def registry_snapshot_restore():
     """#555 9a(裁决 #526-⑤):每测一扇干净门 = 快照恢复。
@@ -767,3 +791,17 @@ def no_inflight_leaks(request):
         f"用例在单例 manager 上留下新的在飞任务: {offenders};"
         "查本用例谁把任务排上了全局队列(真 _startup / enqueue),收口或打 "
         "allow_in_flight(reason) 豁免并写明为什么(#1230)")
+
+
+# ── #2001 review P2-3:确定已死 pid 的共享夹具 ─────────────────────────
+# 写死 pid 当「崩溃残留」的测试夹具依赖环境存活状态(本机或 CI 恰好死才
+# 绿;刚重启的机器上低号 pid 被系统进程占着就假红,P1 修前撞别的用户的
+# 进程还会抛 PermissionError)。起一个立即退出的子进程拿 pid,确定已死。
+
+
+@pytest.fixture()
+def dead_pid() -> int:
+    """起一个立即退出的子进程,wait 后返回其 pid——确定已死。"""
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid

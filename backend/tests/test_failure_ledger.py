@@ -94,6 +94,22 @@ CASES = [
     ("OSError", "download", "only 3 aut rows kept — [Errno 28] No space left on device", "disk", None),
     (None, "rebuild", "only 3 rows kept — 重建停顿超限,中止整条腿", "timeout", None),
     # (#1987 修前 memory;同上,timeout 判在 parse 之前)
+    # #2001 review P2-2:_Lane.flush 的「staging dir vanished」新文案钉住
+    # 归 other(RuntimeError 不在 _DISK_EXCS、不命中任何已知正则;按
+    # #1963/#1964 合并约定新行加在表尾,防它撑大 other 后才被补)。注意
+    # 与 disk 划界:文案含「vanished」但不是盘故障。
+    ("RuntimeError", "rebuild", "staging dir vanished: /app/data/dbip_city.lmdb.12.new.99 "
+     "— aborting rebuild instead of ghost-building against an unlinked inode (#2001)", "other", None),
+    # #2015:dbip_city / geolite_city 落盘前校验的四条新拒收文案,一律归
+    # parse(#1965 同类:守卫文案落 other 会撑大 other 占比)。后缀
+    # 「existing data file kept」只是给人读的,分类靠守卫词汇本身
+    # (事实包 §6「带后缀就归 parse」的说法经实测不成立)。
+    ("RuntimeError", "download", "dbip_city: corrupt gzip stream (EOFError: truncated); existing data file kept", "parse", None),
+    ("RuntimeError", "download", "dbip_city: only 100 rows (<5000000) — existing data file kept", "parse", None),
+    ("RuntimeError", "download", "geolite_city: cannot open mmdb (bad magic); existing data file kept", "parse", None),
+    ("RuntimeError", "download", "geolite_city: only 200 mmdb nodes (<3000000) — existing data file kept", "parse", None),
+    # review-2026 P3-3:量纲词前无修饰词的形状也要命中(防以后删掉 mmdb 落 other)。
+    ("RuntimeError", "download", "geolite_city: only 200 nodes (<3000000) — existing data file kept", "parse", None),
 ]
 
 

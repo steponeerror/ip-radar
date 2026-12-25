@@ -15,14 +15,23 @@
 #       --min-avail M 起跑前要求 MemAvailable ≥ M MB(缺省 3500;keyed-scorecard 单进程实测 3.0G,这类要 --min-avail 4500),不够就每 10 秒再看
 #       --wait S      等锁 + 等内存的最长秒数(缺省 3600),超时退出码 75(不是命令本身的错,回主会话)
 #       --name 文本   日志里显示的名字(缺省取命令前两个词)
+#       --lane 文本   车道名(缺省 default):同一车道同时只拿一个槽,见下面「车道上限」
 #       --watchdog M  运行期内存看门狗模式:kill(缺省)/ alert(只告警不杀)/ off(#1952)
 #       --kill-below K  看门狗阈值,MemAvailable 低于它(KB,缺省 350000)连续 3 次(约 6 秒)就动手
 # 环境变量 MEMLOCK_MEMINFO_FILE:注入 meminfo 路径(缺省 /proc/meminfo),只给测试用(#1952)。
+# 环境变量 MEMLOCK_DIR:锁目录(缺省 /tmp/ipradar-memlock),只给测试用,让测试不碰真车道的状态文件。
 # 退出码 = 被包命令的退出码;75 = 等锁/等内存超时;77 = 参数错;78 = 看门狗运行期杀掉被包命令(#1952)。
 # stdin / tty(review-1969 P2-5):被包命令以非交互后台起,stdin 恒被 bash 换成 /dev/null
 # (POSIX:无 job control 的异步命令;CI 实测管道输入进不去),要喂 stdin 的命令在自己那侧显式重定向;
 # 新会话没有控制终端,需要 /dev/tty 的程序(ssh 口令、pinentry)不可用。
 # 不需要包的:git、gh、cat/grep/sed、单文件 pytest -k、小脚本、curl。拿不准就包(代价只是多等一会儿)。
+#
+# 车道上限(2026-12-25 correct,#2005 错类 2):机器级 2 个槽之外,再加一条「同一车道同时只拿一个槽」。
+# 为什么:12-25 11:28 两个槽被同一路的后台驱动(事实车道每批两个并行,跑了几个小时)和另一路的
+# key_replay 对比占满,实现车道的全量门在队列里排到超时帽被杀;12-23 21:42 同样四路饿死。槽是机器级
+# 的,「一路别开两个重命令」原先只写在任务书里,没人拦。现在拿槽之前先拿本车道的锁(flock 在
+# lane.<车道名> 上,进程退出自动放),同一车道的第二条重命令等第一条结束才去拿槽;不同车道互不影响。
+# 车道名就是票号或角色名(impl-1998、facts-1996、main),缺省 default 的调用彼此互斥。
 #
 # 等锁进程清单(2026-12-21,#memlock-orphans;评审 review-1776 P0-1 改口径):
 #   ~/.pi/agent/scripts/memlock.sh --clean-orphans               # 只列清单,不判定归属、不杀
@@ -44,7 +53,7 @@
 # 第二个词当命令执行,绕开锁跑被包命令)。
 set -u
 MEMLOCK_WATCHDOG_DEFAULT=kill   # 运行期看门狗缺省模式(#1952 Q13 所有者 2026-12-24 裁 kill,一行可改;只告警用 --watchdog alert)
-slots=2; min_avail=3500; wait_s=3600; name=""
+slots=2; min_avail=3500; wait_s=3600; name=""; lane="default"
 watchdog="$MEMLOCK_WATCHDOG_DEFAULT"; kill_below=350000
 meminfo_file=${MEMLOCK_MEMINFO_FILE:-/proc/meminfo}
 clean_mode=0; kill_orphans=0; collecting_kill=0; kill_pids=""
@@ -54,6 +63,7 @@ while [ $# -gt 0 ]; do
     --min-avail) min_avail="$2"; shift 2;;
     --wait) wait_s="$2"; shift 2;;
     --name) name="$2"; shift 2;;
+    --lane) lane="$2"; shift 2;;
     --watchdog) watchdog="$2"; shift 2;;
     --kill-below) kill_below="$2"; shift 2;;
     --clean-orphans) clean_mode=1; shift;;
@@ -76,7 +86,7 @@ fi
 case "$watchdog" in kill|alert|off) ;; *) echo "memlock: --watchdog 只接受 kill|alert|off: $watchdog" >&2; exit 77;; esac
 case "$kill_below" in ""|*[!0-9]*) echo "memlock: --kill-below 的参数必须是数字(KB): $kill_below" >&2; exit 77;; esac
 
-dir=/tmp/ipradar-memlock; mkdir -p "$dir"
+dir=${MEMLOCK_DIR:-/tmp/ipradar-memlock}; mkdir -p "$dir"
 log() { echo "[memlock $(date +%H:%M:%S)] $*" >&2; }
 avail_kb() { awk '/^MemAvailable:/ {printf "%d", $2}' "$meminfo_file"; }
 avail_mb() { awk '/^MemAvailable:/ {printf "%d", $2/1024}' "$meminfo_file"; }
@@ -111,6 +121,7 @@ if [ "$clean_mode" -eq 1 ]; then
     found_any=1; listed="$listed $pid"
     st="$dir/waiter.$pid"
     st_status=$(state_get "$st" status); [ -n "$st_status" ] || st_status="unknown"
+    st_lane=$(state_get "$st" lane); [ -n "$st_lane" ] || st_lane="default"
     ppid=$(state_get "$st" ppid)
     start_ep=$(state_get "$st" start_ep)
     [ -r /proc/$pid/cmdline ] && cmd=$(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null) || cmd="?"
@@ -127,7 +138,7 @@ if [ "$clean_mode" -eq 1 ]; then
         verdict="等锁中(状态 waiting,父进程 ${ppid:-?} 已死——后台起法的常态,归属要看票号日志,已等 ${el}s)"
       fi
     fi
-    echo "pid=$pid  $verdict"
+    echo "pid=$pid  [车道 $st_lane]  $verdict"
     echo "    cmd: $cmd"
     case " $kill_pids " in
       *" $pid "*)
@@ -171,10 +182,24 @@ ppid=$PPID
 start_ep=$start
 status=waiting
 name=$name
+lane=$lane
 EOF
 cleanup() { rm -f "$state"; }
 trap 'cleanup' EXIT
 
+# 0) 车道锁(2026-12-25,#2005 错类 2):同一车道同时只拿一个槽。车道名只留字母数字和 . _ -,别的字符
+# 换成 _(文件名安全);空名归 default。锁拿在槽之前、放到进程退出(flock 随 fd 关闭自动释放)。
+case "$lane" in ""|*[!A-Za-z0-9._-]*) lane_key=$(printf '%s' "$lane" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-64);; *) lane_key=$lane;; esac
+[ -n "$lane_key" ] || lane_key=default
+lane_wait_logged=0
+while :; do
+  exec {lanefd}>"$dir/lane.$lane_key"
+  if flock -n "$lanefd"; then break; fi
+  exec {lanefd}>&-
+  if [ "$lane_wait_logged" -eq 0 ]; then log "$name: 等本车道($lane_key)的另一条重命令让出车道锁"; lane_wait_logged=1; fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then log "$name: 等车道锁超时(${wait_s}s),退出 75"; exit 75; fi
+  sleep 5
+done
 # 1) 抢槽位(非阻塞轮询,避免 flock -w 把整段时间只花在一个槽上)
 fd=""
 while :; do
@@ -186,7 +211,9 @@ while :; do
   if [ "$(date +%s)" -ge "$deadline" ]; then log "$name: 等槽位超时(${wait_s}s),退出 75"; exit 75; fi
   sleep 5
 done
-echo "status=acquired" > "$state"
+# 状态就地翻转(review-1969 没改这里;2026-12-25 #2005:原先整份覆盖成一行 status=acquired,车道名跟着丢,
+# --clean-orphans 清单就看不到谁占着槽),ppid / start_ep / name / lane 都留着
+sed -i 's/^status=.*/status=acquired/' "$state"
 log "$name: 拿到槽位($i/$slots)"
 # 2) 等可用内存
 while :; do

@@ -3,12 +3,13 @@
 零 LLM:两类确定性信号直接产待审条目(_ops_items.create_item),幂等与
 复开链指复用 T1 条目库(dedup_key 语义键,同因在飞不双开),本模块不
 重复实现。探测器本体不吞错(坏条目文件等显式报错沿 _ops_items 口径);
-故障隔离在挂点的独立兜错(_tasks._settle 的 on_terminal try/except、
+故障隔离在挂点的独立兜错(经 register_terminal_hook 注册的终态钩子在
+_tasks._settle 的 try/except、
 _scheduler.scan 的 on_scan try/except):探测面故障只 log,不反噬任务
 状态机/调度行为。
 
-- 下载失败探测器(make_download_fail_detector → manager.on_terminal):
-  挂 UpdateManager 终态缝(_settle 收口)而非轮询——spec #152 验收要求
+- 下载失败探测器(make_download_fail_detector →
+  register_terminal_hook):挂 UpdateManager 终态缝(_settle 收口)而非轮询——spec #152 验收要求
   「停用真源 → 失败条目即时出现」,事件驱动是唯一直达路径;轮询面
   (snapshot)的终态任务会被同源再入队清扫,且同一失败任务跨扫描重复
   计数。只读消费 to_dict() 快照,范围裁记:
@@ -165,7 +166,7 @@ def _create_partial_items(source: str, failed: list, errors) -> None:
 
 
 def make_download_fail_detector(category_of=None):
-    """下载失败探测器(线程安全可调用,挂 manager.on_terminal)。
+    """下载失败探测器(线程安全可调用,经 register_terminal_hook 注册)。
 
     入参 = task.to_dict() 只读快照(state/source/error/error_code)。
     产条参数面见模块头裁记;连败计数是本闭包状态(每 manager 一实例,

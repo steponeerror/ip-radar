@@ -17,7 +17,7 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   insertSourceRow, syncRrsiSplitPins, syncRrsiDomainPin, bumpDiscoverySmokePin, insertSnapshotRow,
   changelogEntries, composePrBody, roundStemOf, setFrozenFlag,
-  countManifestLines, bumpEfuBaseline, FEEDS_MANIFEST,
+  countManifestRows, bumpEfuBaseline, FEEDS_MANIFEST, LiftError,
   MANUAL_SOURCE_SECTION_OF, MANUAL_SOURCE_ZH_SECTION_OF,
 } from "../add-lift.mjs";
 import { mainCheckoutRoot } from "../bench/leak-check.mjs";
@@ -31,7 +31,6 @@ const read = (p) => fs.readFileSync(path.join(REPO, p), "utf8");
 const DOC_FILES_FIXTURE = [
   "README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/CONTEXT.md", "doc/GLOSSARY.md",
   "assets/social-preview.svg", "assets/diagrams/pipeline.svg", "assets/diagrams/pipeline.zh-CN.svg",
-  "integrations/wazuh/README.md", "integrations/wazuh/custom-ipradar", "scripts/fail2ban/ipradar.conf",
 ];
 
 test("计数同步单源化(#1075 步骤 6):bump* 五函数退役;runLift 第 3 步改走 check_source_counts.py --fix(先插源表行后 --fix)", () => {
@@ -79,7 +78,7 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
         timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
     assert.equal(rr.status, 0, rr.stderr);
     // #1177:钉随真仓 README 现值走(2026-12-12 #1069 起随加源同票 bump)
-    assert.ok(fs.readFileSync(path.join(root, "assets", "diagrams", "pipeline.svg"), "utf8").includes("98 public sources"),  // 钉值实证(2026-12-22 探针:夹具真仓文档+假源重出 = 真仓现值+1);#1845 iptoasn 撤源重测(真仓公开 97,夹具重出 98;2026-12-23 并 #1807 后 master);#1807 dnsbunker_cti 接入重测(真仓公开 98,夹具重出 99; dnsbunker_cti 接入(公开 98 不变、roster 98→99,本合并树);#1805 unit42_timely_iocs 接入 97→98(2026-12-23 并 #1816 后 master);#1803 sapics_origin_asn 接入 96→97(基于 #1806/#1768 后 master);#1806 codelake_hashes 接入(2026-12-22;#1461 malwarebazaar 接入 95→96(#1455 codelake 接入 94→95(#1502 phishdestroy 接入 93→94(2026-12-20 #1498 certsi_hashes 接入 91→92(#1457 sgitf_ai_agents 接入 90→91(#1458 artex_ioc_feed 接入 89→90(#1456 threatdefence 接入 88→89(#1460 smet_nrd 接入 87→88(#1452 phishing_database 接入 86→87(#1450 aprensec_malware 接入 85→86(#1449 phishunt 接入 84→85(#1451 loldrivers 接入 83→84(#1448 spamdomains 接入 82→83(#1355 sapics_user_country 接入 81→82(#1178 jp_mobile_carriers 接入 80→81(#1350 offensive_agency 接入 79→80
+    assert.ok(fs.readFileSync(path.join(root, "assets", "diagrams", "pipeline.svg"), "utf8").includes("99 public sources"),  // 钉值实证(2026-12-22 探针:夹具真仓文档+假源重出 = 真仓现值+1);#1804 validin_phish_feed 接入重测(真仓公开 98,夹具重出 99,2026-12-24 并 master 后);#1845 iptoasn 撤源重测(真仓公开 97,夹具重出 98;2026-12-23 并 #1807 后 master);#1807 dnsbunker_cti 接入重测(真仓公开 98,夹具重出 99; dnsbunker_cti 接入(公开 98 不变、roster 98→99,本合并树);#1805 unit42_timely_iocs 接入 97→98(2026-12-23 并 #1816 后 master);#1803 sapics_origin_asn 接入 96→97(基于 #1806/#1768 后 master);#1806 codelake_hashes 接入(2026-12-22;#1461 malwarebazaar 接入 95→96(#1455 codelake 接入 94→95(#1502 phishdestroy 接入 93→94(2026-12-20 #1498 certsi_hashes 接入 91→92(#1457 sgitf_ai_agents 接入 90→91(#1458 artex_ioc_feed 接入 89→90(#1456 threatdefence 接入 88→89(#1460 smet_nrd 接入 87→88(#1452 phishing_database 接入 86→87(#1450 aprensec_malware 接入 85→86(#1449 phishunt 接入 84→85(#1451 loldrivers 接入 83→84(#1448 spamdomains 接入 82→83(#1355 sapics_user_country 接入 81→82(#1178 jp_mobile_carriers 接入 80→81(#1350 offensive_agency 接入 79→80
 
       "重出后的示意图吃新派生数");
     const runFix = () => spawnSync("python3", [path.join(REPO, "scripts", "check_source_counts.py"), "--fix", "--root", root],
@@ -223,15 +222,40 @@ test("changelogEntries/composePrBody:双语对+轮四行数入文;手动 lift �
 
 test("探测清单钉同步(#456):行数口径与钉数;差 0 不动;真仓件钉恰一命中且等于清单数据行数(#559 票 C 起唯一钉)", () => {
   const fx = "# 分组头\nhttps://a/x # name\n\n   \nhttps://a/y\n  https://a/z # other  \n";
-  assert.equal(countManifestLines(fx), 3, "^# 注释行、空行、纯空白行不算;其余按行数");
+  const fxDir = fs.mkdtempSync(path.join(os.tmpdir(), "lift-fx-"));
+  const fxPath = path.join(fxDir, "feeds.txt");
+  fs.writeFileSync(fxPath, fx);
+  assert.equal(countManifestRows(fxPath), 3, "^# 注释行、空行、纯空白行不算;其余按行数");
+  fs.rmSync(fxDir, { recursive: true, force: true });
   const pin = "const EFU_BASELINE = 123; // ≥EFU_BASELINE=123 同文件测试名字样不撞\n";
   assert.equal(bumpEfuBaseline(pin, { delta: 2 }), "const EFU_BASELINE = 125; // ≥EFU_BASELINE=123 同文件测试名字样不撞\n"); // #559 票 C:钉搬 lib-sh.test.mjs,const 赋值形恰一命中
   assert.equal(bumpEfuBaseline(pin, { delta: 0 }), pin, "清单没变=原样");
   assert.throws(() => bumpEfuBaseline("无钉面", { delta: 1 }), /钉面漂移.*EFU_BASELINE/);
-  const n = countManifestLines(read(FEEDS_MANIFEST));
+  const n = countManifestRows(path.join(REPO, FEEDS_MANIFEST));
   const realSh = read("ops/agent-v2/tests/lib-sh.test.mjs"); // #559 票 C:唯一钉(bumpManifestPin 随旧伞退役删除)
   assert.equal((realSh.match(/const\s+EFU_BASELINE\s*=\s*\d+/g) ?? []).length, 1, "lib-sh.test.mjs 的钉恰一命中");
   assert.equal(realSh.match(/const\s+EFU_BASELINE\s*=\s*(\d+)/)[1], String(n), "lib-sh.test.mjs 的钉 = 清单数据行数");
+});
+
+test("countManifestRows 守卫(#2025 评审 P3-3):stdout 非整数形状抛 LiftError 且不套两层", () => {
+  // 假解释器:不管参数,输出非整数形状的 stdout,模拟 feeds_manifest.py 输出被污染
+  const fakeDir = fs.mkdtempSync(path.join(os.tmpdir(), "lift-fxpy-"));
+  const fakePy = path.join(fakeDir, "fakepy");
+  fs.writeFileSync(fakePy, "#!/bin/sh\necho '12abc'\n");
+  fs.chmodSync(fakePy, 0o755);
+  const fxDir = fs.mkdtempSync(path.join(os.tmpdir(), "lift-fx-"));
+  const fxPath = path.join(fxDir, "feeds.txt");
+  fs.writeFileSync(fxPath, "https://a/x # name\n");
+  try {
+    assert.throws(
+      () => countManifestRows(fxPath, fakePy),
+      (err) => err instanceof LiftError && err.message.includes("12abc") && !err.message.includes("数清单行数失败"),
+      "消息含 stdout 片段;不被外层 catch 套第二层",
+    );
+  } finally {
+    fs.rmSync(fakeDir, { recursive: true, force: true });
+    fs.rmSync(fxDir, { recursive: true, force: true });
+  }
 });
 
 // #437:runLift 内联模板没有纯函数面(README 源表行 Contributes 列/快照行注/提交身份与说明/日志前缀),

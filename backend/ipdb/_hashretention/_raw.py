@@ -209,7 +209,11 @@ class RawWriter:
     def _member(self) -> gzip.GzipFile:
         if self._gz is None:
             fresh = not self._path.exists()   # 判断要在 open 之前:open 才创建文件
-            self._gz = gzip.GzipFile(str(self._path), mode="ab")
+            # mtime=0:gzip 头里的修改时刻字段钉成 0——#1989 字节级对照
+            # 要求「整轮」与「中断续做」产出的原始文件逐字节相同,而续做
+            # 轮必然晚于整轮,头部不钉死就永远比不上(值内容不受影响,
+            # 解压读回逐行一致)。
+            self._gz = gzip.GzipFile(str(self._path), mode="ab", mtime=0)
             if fresh:
                 # 首次建文件后 fsync 父目录(修批 2):目录项不落盘,掉电后
                 # 文件数据在而名字不在,整份原始证据失联;只建一次,后续成员

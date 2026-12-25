@@ -1,4 +1,6 @@
 """Payload interning write path: dedup, ref layout, compact, guards."""
+import subprocess
+import sys
 import traceback
 
 import orjson
@@ -121,16 +123,21 @@ def test_rebuild_zero_guard_cleans_staging_and_cmp(tmp_path):
         rebuild_lmdb([], base, lambda e, d: envs.append(e))
     boot_cmp = tmp_path / "z.lmdb.1.new.999.cmp"
     boot_cmp.mkdir()       # 启动残留 .cmp:属主暂存不在 → cleanup_stale 清
-    inflight = tmp_path / "z.lmdb.1.new.777"
-    inflight.mkdir()       # 在途重写:属主暂存还在
-    inflight_cmp = tmp_path / "z.lmdb.1.new.777.cmp"
-    inflight_cmp.mkdir()   # 它的 .cmp:cleanup_stale 不碰(#1866 评审 P2-6)
+    # 属主 pid 用确定已死的(#2001 起 cleanup_stale 探活,活 pid 的暂存
+    # 不删;.cmp 目录走 .cmp 分支,不探活——末段不是数字)。起一个立即
+    # 退出的子进程拿死 pid(tests/conftest.py dead_pid 共享夹具同式)。
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    dead_owner = tmp_path / f"z.lmdb.1.new.{p.pid}"
+    dead_owner.mkdir()     # 属主已死的重写残留
+    dead_owner_cmp = tmp_path / f"z.lmdb.1.new.{p.pid}.cmp"
+    dead_owner_cmp.mkdir() # 它的 .cmp:本轮快照里属主暂存还在 → 不碰(#1866 评审 P2-6)
     cleanup_stale(base)
     assert not boot_cmp.exists()
-    assert inflight_cmp.exists()      # 属主本轮快照里还在 → 保留
-    assert not inflight.exists()      # 属主暂存本身仍按旧语义清(.new.<pid>)
+    assert dead_owner_cmp.exists()    # 属主本轮快照里还在 → 保留
+    assert not dead_owner.exists()    # 属主已死 → 照删(#2001 探活后死 pid 才删)
     cleanup_stale(base)
-    assert not inflight_cmp.exists()  # 下一轮属主已不在 → 按 crash 残留清
+    assert not dead_owner_cmp.exists()  # 下一轮属主已不在 → 按 crash 残留清
     leftovers = [p.name for p in tmp_path.iterdir()
                  if ".new." in p.name or ".cmp" in p.name]
     assert leftovers == []

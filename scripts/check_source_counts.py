@@ -81,17 +81,52 @@ DOC_FILES = (
     "doc/GLOSSARY.md",   # 评审 P2-2:源底座条的活计数(登记总数口径)同属漂移面,入闸
     "assets/social-preview.svg",   # #451:图字里的公开源总数(旧 29 漂移判例)
     "assets/diagrams/pipeline.svg",   # #972:README 管线图(静态 SVG,生成物);原钉 Mermaid 标签的带钥数腿改指这里
-    "assets/diagrams/pipeline.zh-CN.svg",  # #972:同上,中文版
-    "integrations/wazuh/README.md",  # #451:集成文档口径同漂移面
-    "integrations/wazuh/custom-ipradar",  # #451:集成脚本头注(评审发现:「29 fused public feeds」漏网)
-    "scripts/fail2ban/ipradar.conf",  # #451:同上(「fuses 29 public feeds」漏网)
+    "assets/diagrams/pipeline.zh-CN.svg",  # #972:同上，中文版
+    # 三个集成件（wazuh README / custom-ipradar / fail2ban conf）2026-12-25 删数字出列
+    # （卡 2 U1，所有者裁决 Q6：直接删数字不做生成件；再写回由测试钉住）。
 )
 
-# 英文/中文数词(文档里 keyed/keys 有拼写数词形态,如 "The seven keyed sources")
+# 英文/中文数词(文档里 keyed/keys 有拼写数词形态,如 "The seven keyed sources";
+# #2013 起手册证据句出现两位数词 "twenty-two"/"二十二",补 teens/tens 与中文
+# 「N十M」形——解析与写回都覆盖 1–99)
 _WORD_NUM_EN = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
-                "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+                "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+                "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+                "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18,
+                "nineteen": 19}
+_WORD_NUM_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+                  "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
 _WORD_NUM_ZH = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
                 "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def _en_num_word(actual: int) -> str | None:
+    """int → 英文数词(1–99);范围外 None。21–99 非整十写连字符复合形
+    ("twenty-two",手册现形态)。"""
+    if 1 <= actual <= 19:
+        return next(k for k, v in _WORD_NUM_EN.items() if v == actual)
+    if 20 <= actual <= 90 and actual % 10 == 0:
+        return next(k for k, v in _WORD_NUM_TENS.items() if v == actual)
+    if 21 <= actual <= 99:
+        tens, ones = divmod(actual, 10)
+        return (next(k for k, v in _WORD_NUM_TENS.items() if v == tens * 10)
+                + "-" + next(k for k, v in _WORD_NUM_EN.items() if v == ones))
+    return None
+
+
+def _zh_num_word(actual: int) -> str | None:
+    """int → 中文数词(1–99);范围外 None。11–19 写「十N」、21–99 写
+    「N十M」(手册现形态:十八 / 二十二)。"""
+    if 1 <= actual <= 10:
+        return next(k for k, v in _WORD_NUM_ZH.items() if v == actual)
+    tens, ones = divmod(actual, 10)
+    if tens == 1 and 1 <= ones <= 9:
+        return "十" + next(k for k, v in _WORD_NUM_ZH.items() if v == ones)
+    if not (2 <= tens <= 9 and 1 <= ones <= 9):
+        return None
+    return (next(k for k, v in _WORD_NUM_ZH.items() if v == tens)
+            + "十"
+            + next(k for k, v in _WORD_NUM_ZH.items() if v == ones))
 
 
 def _assigned_attrs(cls_node: ast.ClassDef) -> dict[str, object]:
@@ -210,6 +245,108 @@ def derive_counts(sources_dir: Path = SOURCES_DIR,
     }
 
 
+def derive_evidence_index(sources_dir: Path = SOURCES_DIR,
+                          declarations_dir: Path = DECLARATIONS_DIR) -> dict:
+    """静态派生「带证据索引的源」(#2013):has_keys=True 的登记源名单,与其中
+    仍带 IP 行(ip_rows 非 False)的子名单。沿用 derive_counts 的 ast 静态路
+    (不导入 ipdb);ip_rows 在基类缺省 True(backend/ipdb/_sources/_base.py
+    ::SourceBase 的 ip_rows: bool = True),只有类体显式 False 才算无 IP 行。
+    供手册 §证据来源(带行源总数/无 IP 行家数/IP 行名单)与 §测量对齐
+    (带证据索引源数)两面的数字与名单比对。"""
+    names: list[str] = []
+    ip_rows_names: list[str] = []
+    for mod_path in sorted(sources_dir.glob("*.py")):
+        if mod_path.stem.startswith("_"):
+            continue
+        tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            attrs = _assigned_attrs(node)
+            if "name" not in attrs or "fields" not in attrs:
+                continue
+            if attrs.get("has_keys") is not True:
+                continue
+            names.append(attrs["name"])
+            if attrs.get("ip_rows", True) is not False:
+                ip_rows_names.append(attrs["name"])
+    for doc in derive_declarations(declarations_dir, set()).values():
+        if doc.get("has_keys") is not True:
+            continue
+        names.append(doc["name"])
+        if doc.get("ip_rows", True) is not False:
+            ip_rows_names.append(doc["name"])
+    return {"evidence_index": sorted(names),
+            "evidence_index_ip_rows": sorted(ip_rows_names)}
+
+
+def derive_infra_filter(sources_dir: Path = SOURCES_DIR,
+                        declarations_dir: Path = DECLARATIONS_DIR) -> dict:
+    """静态派生「载入期基础设施过滤」声明面读数(#2013):类体显式 False/True
+    与声明 YAML 顶层 False/True 四个数。GLOSSARY 词条的两段读数由这四个数
+    钉住;总和不等于登记源总数时 main() 不 fail-loud,而是 stderr 提示一行
+    后照常出 GREEN、退 0,GREEN 行追加「GLOSSARY 四数腿跳过」(review-2020
+    P2);缺声明契约本身由 test_infra_noise_filter_contract 的 YAML 腿红(#531 裁决:每源必须
+    恰好显式声明一次,缺声明由本闸红)。"""
+    class_false = class_true = decl_false = decl_true = 0
+    for mod_path in sorted(sources_dir.glob("*.py")):
+        if mod_path.stem.startswith("_"):
+            continue
+        tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            attrs = _assigned_attrs(node)
+            if "name" not in attrs or "fields" not in attrs:
+                continue
+            value = attrs.get("infra_noise_filter")
+            if value is True:
+                class_true += 1
+            elif value is False:
+                class_false += 1
+    for doc in derive_declarations(declarations_dir, set()).values():
+        value = doc.get("infra_noise_filter")
+        if value is True:
+            decl_true += 1
+        elif value is False:
+            decl_false += 1
+    return {"infra_class_false": class_false, "infra_class_true": class_true,
+            "infra_decl_false": decl_false, "infra_decl_true": decl_true}
+
+
+def augment_counts(root: Path, counts: dict) -> bool:
+    """把 #2013 新派生面并入 counts(证据索引名单 / 基础设施过滤四数 /
+    无 IP 行家数);报告与修复路径共用。--json 不走这里:输出形状钉在
+    derive_counts 键 + cloud_publishers(test_main_json_real_repo)。
+    基础设施过滤声明总数 ≠ 登记源总数 = 有源漏声明或双声明(#531:每源
+    恰好显式声明一次)——该契约由 test_infra_noise_filter_contract 的 YAML
+    腿钉住,这里不硬退(fixture 树 sources.d 是测试自管的局部子集,硬退会
+    炸既有报告/修复夹具测试):回 False 并跳过 infra 四数,check_doc 对
+    缺键的腿整条跳过(真仓不一致时 GLOSSARY 四数腿本轮不核,报表提示)。
+    返回 True=四数已并入。"""
+    sources_dir = root / "backend" / "ipdb" / "_sources"
+    declarations_dir = root / "backend" / "ipdb" / "sources.d"
+    ev = derive_evidence_index(sources_dir, declarations_dir)
+    counts.update(ev)
+    counts["evidence_index_no_ip"] = (len(ev["evidence_index"])
+                                      - len(ev["evidence_index_ip_rows"]))
+    infra = derive_infra_filter(sources_dir, declarations_dir)
+    declared_total = sum(infra.values())
+    if declared_total != len(counts["registered"]):
+        return False
+    counts.update(infra)
+    return True
+
+
+def derive_all(root: Path = REPO) -> dict:
+    """derive_counts + augment_counts 一次取齐(报告路径与测试用)。"""
+    counts = derive_counts(root / "backend" / "ipdb" / "_sources",
+                           root / "backend" / "ipdb" / "_tokens.py",
+                           root / "backend" / "ipdb" / "sources.d")
+    augment_counts(root, counts)
+    return counts
+
+
 def _num(tok: str) -> int | None:
     """'60'/'seven'/'七' → int;认不得返回 None(调用方报「无法解析」。
     英数词不分大小写(#883 出版商腿正则 IGNORECASE,句首「Eight」同句中
@@ -222,6 +359,18 @@ def _num(tok: str) -> int | None:
         return _WORD_NUM_EN[low]
     if tok in _WORD_NUM_ZH:
         return _WORD_NUM_ZH[tok]
+    m10 = re.fullmatch(r"([a-z]+)[-\s]([a-z]+)", low)
+    # review-2020 P2:复合尾数只认个位 1–9(ten~nineteen 是独立数词不接
+    # tens 后,「twenty-ten」这类笔误要解析不了回 None)。与 check_copy_sync
+    # 的 _doc_number 是两份拷贝,这类修必须两边各改一次。
+    if (m10 and m10.group(1) in _WORD_NUM_TENS
+            and m10.group(2) in _WORD_NUM_EN and _WORD_NUM_EN[m10.group(2)] <= 9):
+        return _WORD_NUM_TENS[m10.group(1)] + _WORD_NUM_EN[m10.group(2)]
+    mzh = re.fullmatch(r"([一二三四五六七八九]?)十([一二三四五六七八九]?)", tok)
+    if mzh:
+        tens = _WORD_NUM_ZH[mzh.group(1)] if mzh.group(1) else 1
+        ones = _WORD_NUM_ZH[mzh.group(2)] if mzh.group(2) else 0
+        return tens * 10 + ones
     return None
 
 
@@ -341,12 +490,32 @@ _CHECKS: tuple[tuple[str, re.Pattern, tuple[str, ...], str], ...] = (
      "括号内公开数=#1075 修批 P1-1)"),
     ("doc/MANUAL.zh-CN.md", re.compile(r"自带的 (\d+) 个源"), ("public_total",),
      "公开源总数"),
+    # MANUAL 证据句(#1450 P1-1 名单句入闸;#2013 起数字槽由登记表派生钉住:
+    # 带行源 22 = evidence_index。「无 IP 行家数」腿与本句「四家带 IP 行」名单
+    # 暂不钉:登记表派生 ip_rows 非 False 的是 8 家(另含 threatfox / urlhaus /
+    # tweetfeed / ransomware_live 四个带钥双面源)而非手册写的 4 家/十八家——
+    # 文档↔登记表冲突(#1450 漏了四个带钥双面源),改句动名单语义超出本票授权
+    # 面「MANUAL 仅数字不一致」,冲突另开票待所有者裁决后再补腿。
+    ("doc/MANUAL.md", re.compile(r"dnsbunker_cti — ([a-z-]+) in total"),
+     ("evidence_index",), "带行源总数(数词,#2013)"),
+    ("doc/MANUAL.md", re.compile(r"The ([a-z-]+) sources with an evidence index"),
+     ("evidence_index",), "带证据索引源数(数词,#2013)"),
+    ("doc/MANUAL.zh-CN.md", re.compile(r"dnsbunker_cti ([0-9一二三四五六七八九十]+)个"),
+     ("evidence_index",), "带行源总数(#2013)"),
+    ("doc/MANUAL.zh-CN.md", re.compile(r"([0-9一二三四五六七八九十]+)个带证据索引的源"),
+     ("evidence_index",), "带证据索引源数(#2013)"),
     # CONTEXT.md(词汇表「token 源」条的活计数)
     ("doc/CONTEXT.md", re.compile(r"共 (\d+) key (\d+) 行"),
      ("key_envs", "keyed"), "密钥变量数/带钥源数"),
     # GLOSSARY.md(源底座条的活计数,登记总数口径=含私有源,评审 P2-2)
     ("doc/GLOSSARY.md", re.compile(r"全部 (\d+) 个源"), ("registered",),
      "登记源总数"),
+    # GLOSSARY 基础设施过滤条读数(#2013:四个数由 derive_infra_filter 派生钉住,
+    # 词条不再手抄沿革链)
+    ("doc/GLOSSARY.md", re.compile(r"类体显式 False (\d+) / True (\d+)"),
+     ("infra_class_false", "infra_class_true"), "基础设施过滤类体 False/True(#2013)"),
+    ("doc/GLOSSARY.md", re.compile(r"声明 YAML 顶层 False (\d+) / True (\d+)"),
+     ("infra_decl_false", "infra_decl_true"), "基础设施过滤声明 YAML False/True(#2013)"),
     # 子目录文档(fname=仓根相对路径;check_doc 按 rel 匹配,评审 P2 激活钉同读真档)
     ("assets/social-preview.svg", re.compile(r"(\d+) sources, one verdict"),
      ("public_total",), "公开源总数(social preview 图字,#451)"),
@@ -357,41 +526,31 @@ _CHECKS: tuple[tuple[str, re.Pattern, tuple[str, ...], str], ...] = (
      ("keyless_public", "keyed"), "免钥公开源数/带钥源数(README 管线图,#972)"),
     ("assets/diagrams/pipeline.zh-CN.svg", re.compile(r"(\d+) 个免密钥，(\d+) 个要密钥"),
      ("keyless_public", "keyed"), "免钥公开源数/带钥源数(README 管线图,#972)"),
-    ("integrations/wazuh/README.md", re.compile(r"IPs: (\d+) fused feeds"),
-     ("public_total",), "公开源总数(wazuh 集成,#451)"),
-    # 集成件头注里的旧写法「N public feeds」/「N fused public feeds」(2026-11-25
-    # 评审发现:首版正则「N (public )?(sources|feeds)」匹配不上「N fused public feeds」,
-    # 也没扫 scripts/,两处「29」漏网——腿的句式要照真文档写,不照想象写)
-    ("scripts/fail2ban/ipradar.conf", re.compile(r"fuses (\d+) public feeds"),
-     ("public_total",), "公开源总数(fail2ban 集成头注,#451)"),
-    ("integrations/wazuh/custom-ipradar", re.compile(r"(\d+) fused public feeds"),
-     ("public_total",), "公开源总数(wazuh 集成脚本头注,#451)"),
 )
 
 
 def _derived(counts: dict, key: str) -> int:
-    """期望键 → 派生值(key_envs/registered 是名单键,取长度;其余直取)。"""
-    return (len(counts["key_envs"]) if key == "key_envs"
-            else len(counts["registered"]) if key == "registered"
+    """期望键 → 派生值(名单键取长度,其余直取)。"""
+    return (len(counts[key]) if key in ("key_envs", "registered",
+                                        "evidence_index", "evidence_index_ip_rows")
             else counts[key])
 
 
 def _render_number(orig: str, actual: int) -> str | None:
     """--fix 改写:捕获组原文 → 派生值的同形态写回。阿拉伯数字照写;数词
-    (英/中)在 1–10 范围内写回同语言数词(大小写保留),超出范围或认不得
-    → None(不动,留给报告红,不造假改写)。"""
+    (英/中)在 1–99 范围内写回同语言数词(大小写保留,#2013 起手册出现
+    两位数词 "twenty-two"/"二十二"),超出范围或认不得 → None(不动,
+    留给报告红,不造假改写)。"""
     if orig.isdigit():
         return str(actual)
     low = orig.lower()
-    if low in _WORD_NUM_EN:
-        if 1 <= actual <= 10:
-            w = next(k for k, v in _WORD_NUM_EN.items() if v == actual)
+    if low in _WORD_NUM_EN or re.fullmatch(r"[a-z]+-[a-z]+", low):
+        w = _en_num_word(actual)
+        if w is not None:
             return w.capitalize() if orig[0].isupper() else w
         return None
-    if orig in _WORD_NUM_ZH:
-        if 1 <= actual <= 10:
-            return next(k for k, v in _WORD_NUM_ZH.items() if v == actual)
-        return None
+    if orig in _WORD_NUM_ZH or "十" in orig:
+        return _zh_num_word(actual)
     return None
 
 
@@ -425,6 +584,8 @@ def fix_doc(path: Path, counts: dict, rel: str) -> list[str]:
                 key = expects[g - 1]
                 if key is None:
                     continue   # 名单组:机器不改,报告层 [人手]
+                if key not in counts:
+                    continue   # augment 降级路径缺键,该腿本轮不改写(#2013)
                 new = _render_number(m.group(g), _derived(counts, key))
                 if new is not None and new != m.group(g):
                     reps.append((m.start(g), m.end(g), m.group(g), new))
@@ -453,6 +614,10 @@ def check_doc(path: Path, counts: dict, rel: str | None = None) -> list[str]:
     lines = path.read_text(encoding="utf-8").splitlines()
     for fname, pattern, expects, what in _CHECKS:
         if fname != rel:
+            continue
+        # 期望键缺席 = 该腿本轮派生不出来(augment 降级路径,#2013),整条跳过
+        # 而非 KeyError 炸报告——旧腿的键永远在,只有 infra 四数可能缺席
+        if any(k is not None and k not in counts for k in expects):
             continue
         for i, ln in enumerate(lines, 1):
             m = pattern.search(ln)
@@ -486,6 +651,10 @@ def check_doc(path: Path, counts: dict, rel: str | None = None) -> list[str]:
                     errors.append(
                         f"{rel}: 行内带钥源名单不符(期望 {counts['keyed_names']},"
                         f"文档 {sorted(names)})")
+    # 手册「…自己也有 IP 行 / also carry IP rows」四家名单比对暂不钉(#2013):
+    # 登记表派生带 IP 行的是 8 家(另含 threatfox / urlhaus / tweetfeed /
+    # ransomware_live 四个带钥双面源)而非手册写的 4 家——文档↔登记表冲突
+    # (#1450 漏了四个带钥双面源),改句动名单语义超出本票授权面,另开票裁决。
     return errors
 
 
@@ -1132,8 +1301,11 @@ def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[
 
 
 def _report(root: Path, counts: dict, pub_total: int,
-            *, scan_verbose: bool = False) -> int:
-    """比对报告模式(报告层唯一出口;--fix 收尾也走这里复检)。"""
+            *, scan_verbose: bool = False,
+            infra_skipped: bool = False) -> int:
+    """比对报告模式(报告层唯一出口;--fix 收尾也走这里复检)。infra_skipped
+    = GLOSSARY 四数腿因「声明总数 ≠ 登记源总数」跳过(review-2020 P2:GREEN
+    行要留痕,不只 stderr)。"""
     errors: list[str] = []
     for rel in DOC_FILES:
         p = root / rel
@@ -1168,7 +1340,8 @@ def _report(root: Path, counts: dict, pub_total: int,
           f" {scan_stats['skipped_binary']} / 读不了 {scan_stats['unreadable']}),"
           f"说法级例外剔掉 {scan_stats['excised']} 处,源数字面量 {scan_stats['hits']} 处"
           f"(合规 {scan_stats['ok']} / 近似 {scan_stats['approx']}),"
-          f"文档仓穿透 {scan_stats['doc_repo_penetrated']} 份")
+          f"文档仓穿透 {scan_stats['doc_repo_penetrated']} 份"
+          + ("(GLOSSARY 四数腿跳过:声明总数 ≠ 登记源总数)" if infra_skipped else ""))
     return 0
 
 
@@ -1179,7 +1352,8 @@ _SCAN_HINT = ("—— 这句不在登记槽位里;如属应同步的源数,在 `
 
 
 def _run_fix(root: Path, counts: dict, pub_total: int,
-             *, scan_verbose: bool = False) -> int:
+             *, scan_verbose: bool = False,
+             infra_skipped: bool = False) -> int:
     """--fix 改写模式(#1075 步骤 3):逐句数字腿机器改写(同形态写回),
     名单/表格/出版商腿与通扫层只报不改([人手]);收尾重跑报告模式,红=退出 1
     ——改写永远不改判,比对是唯一裁决。不碰 git(不 add 不 commit)。"""
@@ -1217,7 +1391,8 @@ def _run_fix(root: Path, counts: dict, pub_total: int,
     for e in scan_errors:
         print(f"[source-counts] [人手] {e}{_SCAN_HINT}")
     # 收尾复检:报告模式重跑,红=退出 1(--fix 不吞错)。
-    return _report(root, counts, pub_total, scan_verbose=scan_verbose)
+    return _report(root, counts, pub_total, scan_verbose=scan_verbose,
+                   infra_skipped=infra_skipped)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1255,9 +1430,19 @@ def main(argv: list[str] | None = None) -> int:
         import json
         print(json.dumps({**counts, "cloud_publishers": pub_total}))
         return 0
+    # #2013 新派生面(证据索引 / 基础设施过滤):报告与修复前并入;声明总数
+    # 不一致时 infra 四数缺席(GLOSSARY 两腿本轮跳过,契约由
+    # test_infra_noise_filter_contract 钉),其余派生面照常
+    augment_ok = augment_counts(root, counts)
+    if not augment_ok:
+        print("[source-counts] 基础设施过滤声明总数 ≠ 登记源总数(#531);"
+              "GLOSSARY 四数腿本轮跳过", file=sys.stderr)
+    infra_skipped = not augment_ok
     if args.fix:
-        return _run_fix(root, counts, pub_total, scan_verbose=args.scan_verbose)
-    return _report(root, counts, pub_total, scan_verbose=args.scan_verbose)
+        return _run_fix(root, counts, pub_total, scan_verbose=args.scan_verbose,
+                        infra_skipped=infra_skipped)
+    return _report(root, counts, pub_total, scan_verbose=args.scan_verbose,
+                   infra_skipped=infra_skipped)
 
 
 if __name__ == "__main__":

@@ -24,12 +24,14 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（97 个源中的 88 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（98 个源中的 89 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
 - **按 RAM 分档的安全窗口**(6 GB 以下 30 分钟、12 GB 以下 20 分钟、其余 15 分钟)保证构建卡死也不会把查询永久锁住——窗口过后,容器以现有覆盖度开闸。需要的话用 `IP_RADAR_COLD_START_TIMEOUT`(秒)覆盖。
 - **后续启动几秒内从 `ipradar-data` 卷加载。**冷启动只发生一次。
+
+**哈希留档补播(可选开关)。**恶意文件哈希类源(键型声明含 hash)的证据索引纪元推进后,后端会自动补播哈希留档(缺省开)。设 `IP_RADAR_RETENTION_CATCHUP=0` 关成「只报不补」——状态接口照常报「哈希留档落后」,但不自动归档。首次部署建议先关着:确认没有历史上中断的归档轮(R1)后再在低峰期打开;打开后的补播期间,其它声明文件哈希型的源的归档会在留档锁上最多等 10 分钟再报一次可自愈的 RetentionBusy,所以要挑低峰。
 
 **机械盘部署(可选开关)。**若 `ipradar-data` 卷落在机械盘 + SSD 缓存层上,随机 4K 冷读是瓶颈;设 `IP_RADAR_DISK_CACHE_TIER=1` 打开查询路径并行(线程数用 `IPRADAR_LOOKUP_THREADS` 调,缺省 16)。一批地址先按顺序查,遇到一个 10 毫秒以上的才把余下的并行;整批都在内存里时不多花线程的开销。同一个开关也打开缓存盘保温(见下文「缓存盘保温」)。SSD/有内存缓存的机器不要开——只有首读很慢且盘能吃深队列时才有收益。开之前先量盘:`docker compose exec ipradar python -m ipdb._disk_tier`(在机器开机后、第一次整读库之前量最准;库刚被整读过时抽到的块多在缓存里,命令会答『判断不了』或『不用开』,两种都附一句开机后再量的提示)。
 
@@ -132,7 +134,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 几条边界:
 
-- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、codelake_hashes、unit42_timely_iocs 与 dnsbunker_cti 二十二个；threatdefence、threatcluster、artex_ioc_feed 与 unit42_timely_iocs 自己也有 IP 行,其余十八家都没有：netapi_domains、spamdomains、sgitf_ai_agents、codelake 与 dnsbunker_cti 只有域名行、loldrivers、aprensec_malware、certsi_hashes、malwarebazaar 与 codelake_hashes 只有哈希行、phishunt 与 phishing_database 只有 URL 行、smet_nrd 只出属性(注册日,不投票)、unit42_timely_iocs 域名 / 网址 / 哈希三面都有(另有 IP 行)；threatdefence 的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)，各自的 IP 证据一点没变。
+- 证据只来自带域名 / URL / 哈希行的源（现在 ThreatFox、tweetfeed、URLhaus、ransomware_live、netapi_domains、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、codelake_hashes、validin_phish_feed、unit42_timely_iocs 与 dnsbunker_cti 二十三个；threatdefence、threatcluster、artex_ioc_feed 与 unit42_timely_iocs 自己也有 IP 行,其余十九家都没有：netapi_domains、spamdomains、sgitf_ai_agents、codelake、phishdestroy、dnsbunker_cti 与 validin_phish_feed 只有域名行、loldrivers、aprensec_malware、certsi_hashes、malwarebazaar 与 codelake_hashes 只有哈希行、phishunt 与 phishing_database 只有 URL 行、smet_nrd 只出属性(注册日,不投票)、unit42_timely_iocs 域名 / 网址 / 哈希三面都有(另有 IP 行)；threatdefence 的域名 / 网址 / 哈希行证据与 IP 行是两段独立证据,IP 证据与其他源走同一条路)，各自的 IP 证据一点没变。
 - 证据索引里没有的查询对象回「无证据」,与 IP 一样:无证据不等于清白。
 - URL 证据的记法各源不同:URLhaus、phishunt 和 threatdefence 同时记到 URL 和主机域名上,ThreatFox 和 tweetfeed 只记 URL。
 - 查询接口不解析、不出网;批量里域名 / URL / 文件哈希的行排在 IP 行之后返回,这类行多的时候后半段会慢一些。
@@ -191,7 +193,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:98 源（97 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:99 源（98 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -243,7 +245,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 97 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 98 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
@@ -418,7 +420,7 @@ python -m ipdb._eval --help           # 全部旗标(temporal、demand、readout
 
 旗标背后的哲学:**测量建言,人裁终局。**源间一致率(θ)是按各源互相印证的程度算出的参考值——量的是印证,不是正确性。任何实测值都不会自动回流生产权重;采纳一个实测值必须走人工评审 PR 并引用评估报告。`--anchors` 回归检查是唯一硬失败模式——它钉住已知答案,防止重构让融合悄悄漂移。
 
-**带证据索引的源,证据索引缺席不判失配。**二十二个带证据索引的源(threatfox、tweetfeed、netapi_domains、ransomware_live、urlhaus、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、codelake_hashes、unit42_timely_iocs、dnsbunker_cti)除主数据表外还会随建一份证据索引,文件名以 `.strkeys.lmdb.ptr` 结尾。评估做测量对齐检查(拿测量用的数据目录逐源纪元比对生产镜像快照)时,证据索引在镜像快照里有、测量用的数据目录里没建,检查放行、不判失配。放行有三条边界:两侧都有证据索引时仍逐值比对,证据索引纪元漂移照旧拒;数据目录一侧多出证据索引指针也仍然拒(放行不外溢);被放行的证据索引指针会在检查结果的 `detail` 里点名留痕。另外这只适用于测量对齐这一步:镜像与生产快照之间的对齐检查不豁免——镜像残留着已撤证据索引源的指针,照样判失配。
+**带证据索引的源,证据索引缺席不判失配。**二十三个带证据索引的源(threatfox、tweetfeed、netapi_domains、ransomware_live、urlhaus、spamdomains、loldrivers、phishunt、aprensec_malware、phishing_database、smet_nrd、threatdefence、threatcluster、artex_ioc_feed、sgitf_ai_agents、certsi_hashes、malwarebazaar、phishdestroy、codelake、codelake_hashes、validin_phish_feed、unit42_timely_iocs、dnsbunker_cti)除主数据表外还会随建一份证据索引,文件名以 `.strkeys.lmdb.ptr` 结尾。评估做测量对齐检查(拿测量用的数据目录逐源纪元比对生产镜像快照)时,证据索引在镜像快照里有、测量用的数据目录里没建,检查放行、不判失配。放行有三条边界:两侧都有证据索引时仍逐值比对,证据索引纪元漂移照旧拒;数据目录一侧多出证据索引指针也仍然拒(放行不外溢);被放行的证据索引指针会在检查结果的 `detail` 里点名留痕。另外这只适用于测量对齐这一步:镜像与生产快照之间的对齐检查不豁免——镜像残留着已撤证据索引源的指针,照样判失配。
 
 ### 调(Tune)
 
@@ -819,6 +821,7 @@ docker compose up -d --build ipradar
 | maltrail_mass_scanner | [maltrail](https://github.com/stamparm/maltrail) | 大规模扫描商地址策展名单（研究型与商业扫描器），多数行带运营方名称（16,949 带 / 2,251 不带） | |
 | offensive_agency | [offensive.agency](https://www.offensive.agency/) | 公网暴露的攻击型 AI 智能体控制台（ARTEX、HexStrike AI、PentAGI 等 33 个；每个智能体一行，带检测档位、端口、指纹族、首见末见；被列出不等于在攻击，运营者未知；数据来自 [ONYPHE](https://onyphe.io)；每日 NDJSON；CC BY 4.0） | |
 | phishdestroy | [PhishDestroy](https://phishdestroy.io/) | 社区钓鱼域名清单，一行一个域名（每日重建；2026-12-19 实测约 123 万行；约 1.1% 是「主机/路径」形态——取主机入键、原串整行留在 `listed_as`；只有域名行；数据 CC0 1.0——不要求署名） | |
+| validin_phish_feed | [Mikhail Kasimov / Validin phish feed](https://github.com/MikhailKasimov/validin-phish-feed) | 作者用 Validin 平台做发现整理的钓鱼域名清单，一行一个域名（突发批量更新——批内日更，历史上 90/99 个提交间隔 ≤14 天；2026-12-22 实测约 8.95 万数据行；按块带 `# Reference:` 可核出处行；「主机/路径」形态取主机入键、原串整行留在 `listed_as`；只有域名行；数据 MIT） | |
 | sgitf_ai_agents | [SGITF AI agents](https://sgitf.org/agents/) | 攻击型 AI 智能体主机域名（ONYPHE 扫描数据，每日拷贝；一行一个域名，无时间戳；35% 在 sslip.io 下——单台主机，照收为域名；出版方：「该去看一眼，不是结论」→ suspicious；数据来自 ONYPHE，转载须署名；许可原文未取得，所有者裁直接收录、不发邮件不下线（#1457 ③），无在途确认，值仅作状态标记；只有域名行） | |
 | artex_ioc_feed `*` | [Defensive Networks ARTEX IOC Feed](https://github.com/Defensive-Networks/ARTEX_IOC_FEED) | 攻击基础设施 IOC 聚合（CrowdStrike Falcon Intelligence + Shodan 机采、人工合并的 12 列 CSV；运营者基础设施类按 `blacklist` 挂、暴露的控制台行挂 `offensive-ai-agent` 并打 `exposed-instance` 标签；IP 恶意/可疑、域名、网址、文件哈希四类键面；CC BY-NC 4.0，要求署名「Defensive Networks ARTEX IOC Feed」；非商用——保护自家系统不算商用） | |
 | threatdefence | [ThreatDefence agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections) | 攻击型 AI 智能体 IOC 行——一份 CSV 同带 IP(282 个 v4 单地址 + 1 个 v6)、域名、网址、文件哈希四面;攻击者基础设施收为 `offensive-ai-agent`(哈希行 `malware`),合法第三方共享服务端点排除并计数,/24 段跳过(一台主机一个观测);聚合器登记,MIT,不要求署名 | |
