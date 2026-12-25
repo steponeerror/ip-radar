@@ -54,6 +54,9 @@ docs 主题 24 / PR #878 改文字收尾)。派生数与 derive_counts 同一条
 fail-loud 取向:表过十家时「eleven cloud publishers」也红逼人扩数词表,而不是
 静默放过。
 跑法(仓根):python3 scripts/check_source_counts.py   # 退出码 0=绿,1=红并列 file:line
+      python3 scripts/check_source_counts.py --json   # 多一个 pins 键(卡 2 U2a #2029:
+      # 钉文件现值 smoke_count/old_categories/old_reliability/missing_files/unparsed,
+      # 只读不判定;老键与绿门行为一字不变)
 """
 from __future__ import annotations
 
@@ -312,6 +315,140 @@ def derive_infra_filter(sources_dir: Path = SOURCES_DIR,
             decl_false += 1
     return {"infra_class_false": class_false, "infra_class_true": class_true,
             "infra_decl_false": decl_false, "infra_decl_true": decl_true}
+
+
+# ── 钉面只读底座(卡 2 U2a,#2029)─────────────────────────
+# 三个「钉」文件:加/撤源时要人手同步的写死值。本节只读不比不写
+# (比对与改写是 U2b/U3 的 check_pins/fix_pins);认锚与将来写盘用同一
+# 一定位(冒烟计数一条正则、快照 ast 顶层 Assign)。
+PIN_FILES = (
+    "backend/tests/sources/test_b_family_url_filename_guard.py",   # 冒烟计数钉
+    "backend/tests/core/test_metadata_derivation.py",              # OLD_CATEGORIES / OLD_RELIABILITY 快照
+    "backend/tests/sources/test_infra_noise_filter.py",             # infra_noise_filter 申报名单(U3 才开始比和写)
+)
+
+# 与 ops/agent-v2/add-lift.mjs 的 collectPinLocations 同一条正则(不依赖
+# 行尾注释文案,两种语言认同一行);卡 2 U2a 设计 §现成实现。
+_SMOKE_PIN_RE = re.compile(r"assert len\(sources\) == (\d+)")
+
+
+def derive_roster_attrs(root: Path = REPO) -> dict[str, dict[str, object]]:
+    """名 → {"category": …, "reliability": …, "infra_noise_filter": …}
+    (卡 2 U2a,#2029)。入册判定与 derive_counts 同一句:类体自有 name+fields
+    赋值、跳过 _ 前缀模块;声明源取 YAML 顶层键。自己遍历一遍登记表
+    (实测多约 0.1 秒),不重构卡 1 的三个派生函数。类体/声明文件里没写
+    这个字面量的记 None(继承来的缺省值静态读不到)——不在这里补缺省,
+    缺了由后面的检查报「钉面无法派生」。"""
+    out: dict[str, dict[str, object]] = {}
+    sources_dir = root / "backend" / "ipdb" / "_sources"
+    declarations_dir = root / "backend" / "ipdb" / "sources.d"
+    for mod_path in sorted(sources_dir.glob("*.py")):
+        if mod_path.stem.startswith("_"):
+            continue
+        tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            attrs = _assigned_attrs(node)
+            if "name" not in attrs or "fields" not in attrs:
+                continue
+            out[attrs["name"]] = {
+                "category": attrs.get("category"),
+                "reliability": attrs.get("reliability"),
+                "infra_noise_filter": attrs.get("infra_noise_filter"),
+            }
+    for name, doc in derive_declarations(declarations_dir, set(out)).items():
+        out[name] = {
+            "category": doc.get("category"),
+            "reliability": doc.get("reliability"),
+            "infra_noise_filter": doc.get("infra_noise_filter"),
+        }
+    return out
+
+
+def _read_snapshot_pin(root: Path, rel: str, var_name: str,
+                       unparsed: list[str]) -> dict:
+    """读 OLD_CATEGORIES / OLD_RELIABILITY 一张快照(只读;U2b 写盘用同一
+    认锚):模块顶层 ast.Assign、目标恰一个 Name 且 id 等于变量名,
+    ast.literal_eval 取值(行尾/中间注释不干扰);end_lineno 那一行去掉
+    空白后必须单独一个 `}`(U2b 要在这一行前面插行)。任何认不出的形状
+    记进 unparsed 且返回空 dict,不抛异常。"""
+    path = root / rel
+    if not path.is_file():
+        return {}
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, SyntaxError):
+        unparsed.append(f"{rel} 的 {var_name}(文件读不了或语法错)")
+        return {}
+    hits = [n for n in tree.body
+            if isinstance(n, ast.Assign)
+            and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+            and n.targets[0].id == var_name]
+    if len(hits) != 1:
+        unparsed.append(
+            f"{rel} 的 {var_name}(顶层赋值认出 {len(hits)} 处,需恰 1 处)")
+        return {}
+    node = hits[0]
+    end_line = lines[node.end_lineno - 1].strip() if node.end_lineno else ""
+    if end_line != "}" or not isinstance(node.value, ast.Dict):
+        unparsed.append(
+            f"{rel} 的 {var_name}(赋值收尾行不是单独一个 }})")
+        return {}
+    try:
+        value = ast.literal_eval(node.value)
+    except (ValueError, SyntaxError):
+        unparsed.append(f"{rel} 的 {var_name}(值不是字面量)")
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def read_pins(root: Path = REPO) -> dict:
+    """读钉文件里各钉的现值(只读;卡 2 U2a,#2029)。申报名单那份
+    (PIN_FILES 第三个,U3 才开始读)本单元只登记文件存在性。任何情况下
+    不抛异常:文件缺 → missing_files;锚点认不出 → unparsed 且对应读数
+    留空。--json 不因钉文件缺失退非 0(只报告,不判定)。"""
+    missing: list[str] = []
+    unparsed: list[str] = []
+    smoke_count: int | None = None
+    old_categories: dict = {}
+    old_reliability: dict = {}
+    smoke_rel, snap_rel, _declarers_rel = PIN_FILES
+
+    smoke_path = root / smoke_rel
+    if not smoke_path.is_file():
+        missing.append(smoke_rel)
+    else:
+        try:
+            hits = _SMOKE_PIN_RE.findall(smoke_path.read_text(encoding="utf-8"))
+        except OSError:
+            hits = []
+        if len(hits) == 1:
+            smoke_count = int(hits[0])
+        else:
+            unparsed.append(
+                f"{smoke_rel} 的冒烟计数钉(命中 {len(hits)} 处,需恰 1 处)")
+
+    for var_name in ("OLD_CATEGORIES", "OLD_RELIABILITY"):
+        if not (root / snap_rel).is_file():
+            if snap_rel not in missing:
+                missing.append(snap_rel)
+            continue
+        value = _read_snapshot_pin(root, snap_rel, var_name, unparsed)
+        if var_name == "OLD_CATEGORIES":
+            old_categories = value
+        else:
+            old_reliability = value
+
+    declarers_rel = PIN_FILES[2]
+    if not (root / declarers_rel).is_file():
+        missing.append(declarers_rel)
+    return {"smoke_count": smoke_count,
+            "old_categories": old_categories,
+            "old_reliability": old_reliability,
+            "missing_files": missing,
+            "unparsed": unparsed}
 
 
 def augment_counts(root: Path, counts: dict) -> bool:
@@ -1428,7 +1565,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.json:
         import json
-        print(json.dumps({**counts, "cloud_publishers": pub_total}))
+        # 卡 2 U2a(#2029):--json 多一个 pins 键(钉面现值,只读);老键
+        # 不动,三个消费方都按键取值。read_pins 任何情况不抛,不因钉文件
+        # 缺失退非 0。登记表派生失败照旧在上面退 1、不出 JSON。
+        print(json.dumps({**counts, "cloud_publishers": pub_total,
+                          "pins": read_pins(root)}))
         return 0
     # #2013 新派生面(证据索引 / 基础设施过滤):报告与修复前并入;声明总数
     # 不一致时 infra 四数缺席(GLOSSARY 两腿本轮跳过,契约由
