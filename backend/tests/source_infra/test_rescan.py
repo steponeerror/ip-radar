@@ -68,6 +68,12 @@ class StubManager:
         self.cancelled: list[str] = []
         self.enqueued: list[tuple[str, bool]] = []
         self.states: dict[str, str] = {}
+        # #2014 后 _registry 源换出链对 manager 只调 active_task_id
+        # (照 _tasks.py 语义:无在途任务回 None)与 cancel / task_state /
+        # enqueue_one_detached,桩只需答得上这几个。
+
+    def active_task_id(self, name):
+        return self._by_source.get(name)
 
     def snapshot(self):
         return {"tasks": []}

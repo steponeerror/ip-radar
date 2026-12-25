@@ -15,10 +15,46 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
+import tempfile
 
 import pytest
 
 import ipdb._warm as warm
+from ipdb._tasks import UpdateManager
+
+# #2014 评审 P2-6:测试 manager 的代价账本指到本进程独有的 /tmp 文件,
+# 不读也不写宿主机 data_dir()/rebuild_cost.json(账本会随任务落盘,不能
+# 指进仓内目录)。
+_NO_COST_PATH = Path(tempfile.gettempdir()) / f"ipradar-2014-test-costs-{os.getpid()}.json"
+
+
+class _OkSource:
+    """最小可跑源:download/load 即成功(接线测试造任务用,#2014:
+    钩子测试走公开接口面——造任务 → 等终态 → 断言,不打桩私有属性)。"""
+
+    def __init__(self, name):
+        self.name = name
+        self.download_host = "h"
+
+    def download(self, token=None):
+        pass
+
+    def load(self):
+        pass
+
+    def rebuild(self):
+        self.load()
+
+
+def _local_manager(*sources):
+    """独立 UpdateManager(不摸生产单例的私有属性;测试互不残留)。
+    cost_path 指到 /tmp 的进程独有文件(缺文件 = 静默空表),不读宿主机
+    数据目录。"""
+    by_name = {s.name: s for s in sources}
+    return UpdateManager(resolve_source=lambda n: by_name.get(n),
+                         lock_for=lambda n: threading.Lock(), concurrency=1,
+                         cost_path=_NO_COST_PATH)
 
 
 class _FakeSource:
@@ -468,101 +504,127 @@ def test_on_batch_done_requests_full_round(monkeypatch):
     assert reqs == [{"full": True}]                   # 开关未开时不追加
 
 
-def test_ensure_warm_hooks_chains_prev_without_clobbering(monkeypatch):
-    """main._ensure_warm_hooks:总开关开时 on_terminal 单槽链式串接,
-    探测器(前槽)不丢;保温腿按顺序被调到;整批 done 槽指向 on_batch_done。
-    (返工评审必须改 2b:旧断言只看前槽,warm 腿接线被删也全绿。)"""
+def test_terminal_hooks_run_in_registration_order_through_real_task():
+    """#2014 门 2:探测器与保温都触发、先后不变——走公开接口面:先注册
+    探测器腿再注册保温腿(与 lifespan 装配序一致),真任务落终态后按
+    注册序各调一次、都拿到终态快照。"""
+    calls = []
+    both_ran = threading.Event()
+
+    mgr = _local_manager(_OkSource("x"))
+    mgr.register_terminal_hook(
+        lambda td: calls.append(("detector", td["source"], td["state"])))
+
+    def warm_leg(td):
+        calls.append(("warm", td["source"], td["state"]))
+        both_ran.set()
+
+    mgr.register_terminal_hook(warm_leg)
+    mgr.enqueue_one("x")
+    assert both_ran.wait(5)   # 两腿都跑完再断言(终态可见可早于钩子尾随)
+    assert calls == [("detector", "x", "done"), ("warm", "x", "done")]
+
+
+def test_ensure_warm_hooks_registers_both_legs_after_existing_hooks(
+        monkeypatch):
+    """main._ensure_warm_hooks(#2014 注册制):总开关开时保温两腿注册进
+    manager;先注册的探测器腿不丢,终态钩子按注册序调用(探测器在前、
+    保温腿在后);批完成钩子指向 warm.on_batch_done。"""
     import main
-    from ipdb._registry import manager
+    import ipdb._registry as registry
+    mgr = _local_manager(_OkSource("x"))
+    monkeypatch.setattr(registry, "manager", mgr)
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     calls = []
-
-    def prev_hook(task):
-        calls.append(("prev", task["source_name"]))
-
-    monkeypatch.setattr(manager, "on_terminal", prev_hook, raising=False)
-    monkeypatch.setattr(manager, "on_batch_done", None, raising=False)
-    main._ensure_warm_hooks()
-    assert manager.on_batch_done is warm.on_batch_done
+    mgr.register_terminal_hook(lambda td: calls.append(("prev", td)))
     monkeypatch.setattr(warm, "on_task_terminal",
-                        lambda t: calls.append(("warm", t["source_name"])))
-    manager.on_terminal({"state": "done", "source_name": "x"})
-    assert calls == [("prev", "x"), ("warm", "x")]   # 探测器在前,保温腿在后
+                        lambda td: calls.append(("warm", td)))
+    main._ensure_warm_hooks()
+    assert warm.on_batch_done in mgr.batch_hooks
+    for hook in mgr.terminal_hooks:
+        hook({"state": "done", "source": "x"})
+    assert calls == [("prev", {"state": "done", "source": "x"}),
+                     ("warm", {"state": "done", "source": "x"})]
 
 
 def test_ensure_warm_hooks_prev_raises_warm_leg_still_runs(monkeypatch):
-    """返工评审必须改 2b 后半:前槽抛异常不拖累保温腿(异常各自隔离
-    有证据);异常不外透。"""
+    """#2014:前腿抛异常不拖累保温腿(异常各自隔离有证据),不外透。"""
     import main
-    from ipdb._registry import manager
+    import ipdb._registry as registry
+    mgr = _local_manager(_OkSource("x"))
+    monkeypatch.setattr(registry, "manager", mgr)
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
 
-    def bad_prev(task):
+    def bad_prev(td):
+        called.set()   # #2014 评审 P2-5:先留痕再抛,证明前腿真被调过
         raise RuntimeError("detector boom")
 
-    monkeypatch.setattr(manager, "on_terminal", bad_prev, raising=False)
-    monkeypatch.setattr(manager, "on_batch_done", None, raising=False)
-    main._ensure_warm_hooks()
+    called = threading.Event()
+    mgr.register_terminal_hook(bad_prev)
     calls = []
-    monkeypatch.setattr(warm, "on_task_terminal",
-                        lambda t: calls.append(t["source_name"]))
-    manager.on_terminal({"state": "done", "source_name": "x"})  # 不得抛
+    warm_ran = threading.Event()
+
+    def rec(td):
+        calls.append(td["source"])
+        warm_ran.set()
+
+    monkeypatch.setattr(warm, "on_task_terminal", rec)
+    main._ensure_warm_hooks()
+    mgr.enqueue_one("x")   # 真任务落终态 → _settle 逐腿调用(隔离在消费侧)
+    assert called.wait(1)   # 前腿真被调过(若被静默丢弃,这里先红)
+    assert warm_ran.wait(5)   # 终态可先于钩子可见(wait_snapshot 会赢竞态)
     assert calls == ["x"]
 
 
 def test_ensure_warm_hooks_idempotent(monkeypatch):
-    """返工评审建议 7:lifespan 跑两次不叠包(链式函数带 _warm_chained 标记)。"""
+    """lifespan 跑两次不叠加(register_* 对同一函数对象去重,#2014)。"""
     import main
-    from ipdb._registry import manager
+    import ipdb._registry as registry
+    mgr = _local_manager(_OkSource("x"))
+    monkeypatch.setattr(registry, "manager", mgr)
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
-    monkeypatch.setattr(manager, "on_terminal", None, raising=False)
-    monkeypatch.setattr(manager, "on_batch_done", None, raising=False)
     main._ensure_warm_hooks()
-    first = manager.on_terminal
-    assert getattr(first, "_warm_chained", False) is True
+    first = tuple(mgr.terminal_hooks)
+    assert warm.on_task_terminal in first
     main._ensure_warm_hooks()
-    assert manager.on_terminal is first
-    assert manager.on_batch_done is warm.on_batch_done
+    assert tuple(mgr.terminal_hooks) == first
+    assert mgr.batch_hooks == (warm.on_batch_done,)
 
 
-def test_maybe_finish_batch_calls_on_batch_done_exactly_once(monkeypatch):
-    """返工评审必须改 2(a):批次 done → on_batch_done 这段新接线有人测。
-    真 manager 造一个已完成批次,连调两次 _maybe_finish_batch(),回调
-    恰好一次(第二次因 state 已 done 早退)——整段删掉时本条红。"""
-    from ipdb import _tasks as tasks_mod
-    from ipdb._registry import manager
+def test_batch_done_hook_fires_exactly_once_through_real_batch(monkeypatch):
+    """批次 done → 批完成钩子恰好一次(整批收口只发一次),钩子拿到
+    done 快照(#620 接线的行为面,#2014 换注册制后仍有人测)。"""
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    mgr = _local_manager(_OkSource("x"))
     calls = []
-    monkeypatch.setattr(manager, "on_batch_done",
-                        lambda snapshot: calls.append(snapshot), raising=False)
-    with manager._lock:
-        b = tasks_mod.Batch(id="t620-b1", done=1, total=1)
-        manager._batches[b.id] = b
-        manager._active_batch = b.id
-        manager._populating_batch = False
-    try:
-        manager._maybe_finish_batch()
-        manager._maybe_finish_batch()
-        assert len(calls) == 1
-        assert calls[0] == {"id": "t620-b1", "state": "done",
-                            "done": 1, "total": 1}
-        assert manager._active_batch is None
-    finally:
-        with manager._lock:
-            manager._batches.pop("t620-b1", None)
-            manager._active_batch = None
+    hook_ran = threading.Event()
+
+    def rec(snapshot):
+        calls.append(snapshot)
+        hook_ran.set()
+
+    mgr.register_batch_done_hook(rec)
+    mgr.enqueue_batch(["x"])
+    mgr.wait_snapshot(
+        lambda s: s["tasks"] and s["tasks"][0]["state"] == "done"
+        and s["batch"] is None)
+    # #2014 评审 P2-4:槽清空可先于钩子跑(wait 允许假唤醒),必须等钩子
+    # 自己的落点事件,不能槽一空就断言。
+    assert hook_ran.wait(5)
+    assert calls == [{"id": calls[0]["id"], "state": "done",
+                      "done": 1, "total": 1}]
 
 
 def test_ensure_warm_hooks_off_touches_nothing(monkeypatch):
-    """总开关关着:manager 一个字段都不碰——与未装本功能完全一样。"""
+    """总开关关着:manager 一个钩子都不注册——与未装本功能完全一样。"""
     import main
-    from ipdb._registry import manager
-    sentinel = object()
-    monkeypatch.setattr(manager, "on_terminal", sentinel, raising=False)
-    monkeypatch.setattr(manager, "on_batch_done", None, raising=False)
+    import ipdb._registry as registry
+    mgr = _local_manager(_OkSource("x"))
+    monkeypatch.setattr(registry, "manager", mgr)
+    monkeypatch.delenv("IP_RADAR_DISK_CACHE_TIER", raising=False)
     main._ensure_warm_hooks()
-    assert manager.on_terminal is sentinel
-    assert manager.on_batch_done is None
+    assert mgr.terminal_hooks == ()
+    assert mgr.batch_hooks == ()
 
 
 # ── 8. 启动整读等刷新(#1130)──────────────────────────────────
@@ -756,21 +818,33 @@ def test_startup_wait_max_s_parsing(monkeypatch, caplog):
                for r in caplog.records) == 2
 
 
-def test_refresh_busy_tracks_real_manager_task():
-    """T8:refresh_busy 用真任务管理器——队列外的 queued 源任务算在跑,
-    删掉后不算。不放进 _queue,工作线程不会把它捡去真跑。"""
-    from ipdb import _tasks as tasks_mod
-    from ipdb._registry import enabled_sources, manager
-    name = enabled_sources()[0].name
-    task = tasks_mod.Task(id="t1130-fake", source_name=name, host=None,
-                          state="queued")
-    with manager._lock:
-        manager._tasks[task.id] = task
+class _BlockedSource(_OkSource):
+    """download 卡在 Event 上的源:钉住任务在飞窗口(refresh_busy 测用)。"""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.release = threading.Event()
+
+    def download(self, token=None):
+        self.release.wait(10)
+
+
+def test_refresh_busy_tracks_real_manager_task(monkeypatch):
+    """T8:refresh_busy 用真任务管理器——在飞任务算在跑,终态后不算。
+    #2014:改用本地 manager(公开面 enqueue_one/wait_snapshot 造任务),
+    不再往生产单例的任务表里手插私有状态。"""
+    import ipdb._registry as registry
+    src = _BlockedSource("t1130")
+    mgr = _local_manager(src)
+    monkeypatch.setattr(registry, "manager", mgr)
+    task = mgr.enqueue_one("t1130")
     try:
         assert warm.refresh_busy() is True
     finally:
-        with manager._lock:
-            manager._tasks.pop(task.id, None)
+        src.release.set()
+    mgr.wait_snapshot(
+        lambda s: all(t["state"] in ("done", "failed", "cancelled")
+                      for t in s["tasks"]))
     assert warm.refresh_busy() is False
 
 

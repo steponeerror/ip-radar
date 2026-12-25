@@ -1357,7 +1357,7 @@ def test_ops_round_not_blocked_by_terminal_task_settle_window():
         release.wait(10)           # 人为拖住终态回调 = 钉住窗口
 
     m, _ = _make_manager([FakeSource("a")], concurrency=1)
-    m.on_terminal = slow_terminal
+    m.register_terminal_hook(slow_terminal)
     try:
         t = m.enqueue_one("a")
         assert m.wait_for_state(t.id, ("done",), timeout=10) == "done"

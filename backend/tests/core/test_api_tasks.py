@@ -12,6 +12,7 @@ StreamingResponse attributes (media_type, headers) and the real body generator
 """
 import asyncio
 import json
+import threading
 import time
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -136,6 +137,62 @@ def test_pause_resume_cancel_are_noop_without_batch(auth_env):
         assert c.post("/api/update-db/pause").status_code == 200
         assert c.post("/api/update-db/resume").status_code == 200
         assert c.post("/api/update-db/cancel").status_code == 200
+
+
+class _SlowSrc:
+    """源形状的最小假对象(同 test_tasks_concurrency._Src 契约):
+    download 慢,让任务真进 in-flight。"""
+
+    name = "slowsrc"
+    download_host = "h"
+
+    def __init__(self):
+        self.download_calls = 0
+        self.release = threading.Event()
+
+    def download(self, token=None):
+        # 用 Event 钉住在飞窗口(同 test_ssd_cache_warm._BlockedSource):
+        # 客户端准备(lifespan、登录)超过固定 sleep 时任务已出 in-flight,
+        # cancel 无事可做,终态变 done 假红(P2-1 review-2019-r2)。
+        self.download_calls += 1
+        self.release.wait(10)
+
+    def rebuild(self):
+        pass
+
+
+def test_cancel_without_active_batch_cancels_inflight_single_source_task(
+        tmp_path, auth_env):
+    """#2014 评审 P1-1:无活跃批时 POST /api/update-db/cancel 仍调
+    manager.cancel_batch()(batchless abort 分支),在飞的单源任务被真
+    取消——前端 Abort 对单源更新是真实按钮,不是摆设。路由读的是 main
+    模块级 manager 名字,换本地 manager 不摸私名(patch 基线只许降,#557)。"""
+    import main
+    from ipdb._tasks import UpdateManager
+    src = _SlowSrc()
+    local = UpdateManager(resolve_source=lambda n: src,
+                          lock_for=lambda n: threading.Lock(),
+                          concurrency=1, cost_path=tmp_path / "none.json")
+    with patch.object(main, "manager", local):
+        task = local.enqueue_one("slowsrc")
+        task_id = task.id
+        assert local.wait_for_state(task_id, ("downloading",)) == "downloading", \
+            "task must reach in-flight before cancel"
+        try:
+            # 先让任务进 downloading、再开客户端(P2-1:客户端准备耗时
+            # 不再挤占在飞窗口,download 卡在 release 上等取消)。
+            with _client(admin=True) as c:
+                assert c.post("/api/update-db/cancel").json() == {"ok": True}
+        finally:
+            # 取消是协作式的:worker 在 download 返回后才查 token,先把
+            # download 放出来,再等终态(同 _BlockedSource 的 finally 口径)。
+            src.release.set()
+        assert local.wait_for_state(task_id,
+                                    {"cancelled", "failed", "done"}) \
+            in {"cancelled", "failed", "done"}, \
+            "cancel must terminate the in-flight task"
+    assert local.task_state(task_id) == "cancelled", \
+        "batchless task must be cancelled, not run to completion"
 
 
 def test_update_source_known_returns_task_id(monkeypatch, auth_env):

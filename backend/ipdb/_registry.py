@@ -2360,7 +2360,7 @@ def rescan_data_sources() -> dict:
                 changed.append(inst.name)
                 # P2-6 残留(review-1797-t4a-3-r2):added 名字也要进取消/
                 # 在飞判定——跨两次扫描「删了又加」时旧任务不被取消,
-                # 入队会被同源去重吞掉;全新名字在 _by_source 查不到,自然空转。
+                # 入队会被同源去重吞掉;全新名字在 manager 任务表查不到,自然空转。
                 touched_names.add(inst.name)
                 enqueue_plan.append((inst.name, None))
                 if prev is not None:
@@ -2489,7 +2489,7 @@ def rescan_data_sources() -> dict:
         # 不自动入队刷新(入队会被同源去重吞掉)。
         in_flight_running: set[str] = set()
         for name in sorted(touched_names | dropped):
-            tid = manager._by_source.get(name)
+            tid = manager.active_task_id(name)
             if not tid:
                 continue
             manager.cancel(tid)
