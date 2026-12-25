@@ -16,8 +16,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ipdb._hashretention._layout import (
-    LAG_GRACE_S,
-    ROUND_TOO_LONG_S,
     RetentionUnavailable,
     clear_lag,
     default_root,

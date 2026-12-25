@@ -185,7 +185,11 @@ def lag_kind(*, keys_epoch, archived_epoch, lag_age_s, in_progress,
     ① 在途且属主死 → interrupted;② 在途且属主活 → 超 2 小时
     long_running、否则(含 round_at 读不出,不猜)in_flight;③ 其余
     (无在途,或 owner_alive 判不了)落到纪元比较:留档新于键库
-    anomaly、落后超 30 分钟宽限 behind、纪元不等 grace、否则 synced。"""
+    anomaly、落后超 30 分钟宽限 behind、纪元不等 grace、否则 synced。
+    正在归档时不报落后——设计稿 §3.3 的落后句要求「没有活着的在途
+    归档」(why,评审 P3-2)。keys_epoch 必须是已提交纪元(int);
+    keys_epoch is None 的分支由调用方(lag_state / status)先挡,
+    本函数不挡(None 会在纪元比较处抛 TypeError)(评审 P3-4)。"""
     if now is None:
         now = datetime.now(timezone.utc)
     if in_progress is not None:
