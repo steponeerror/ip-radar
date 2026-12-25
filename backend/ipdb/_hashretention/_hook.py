@@ -11,11 +11,9 @@ import ipdb._hashretention 保持零副作用、无循环依赖(导入无副作�
 """
 import logging
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
-
-import psutil
 
 from ipdb._hashretention._layout import (
     TS_EPOCH,
@@ -183,18 +181,20 @@ def seed_unarchived_sources(sources=None, *, root=None, now_fn=None,
     target_root = Path(root) if root is not None else default_root()
     try:
         # #1989:读记录从开 RetentionReader 换成纯 JSON 的 read_meta——
-        # 纪元等式只需要 meta 里的 sources 块。
-        meta_sources = read_meta(target_root).get("sources", {}) \
-            if target_root.exists() else {}
+        # 纪元等式只需要 meta 里的 sources 块;一次读入,两个分支与
+        # catchup_candidates 共用(review-1995 P3)。
+        meta = read_meta(target_root) if target_root.exists() \
+            else {"sources": {}}
     except RetentionUnavailable as exc:
         _log.warning(
             "hash retention startup seed skipped: retention store "
             "unavailable (%s)", exc)
         return []                # 不猜着写盘,等下一轮重建补课
+    meta_sources = meta.get("sources", {})
     if catchup_enabled():
         # #1989 R2:按纪元等式算补播名单(留档旧于键库 / 无记录;留档
         # 新于键库 = 异常不补只告警;在途活进程跳过),小源先。
-        todo = catchup_candidates(ready, root=target_root)
+        todo = catchup_candidates(ready, root=target_root, meta=meta)
     else:
         # 旧语义(#1989 R5 开关关):只补「留档里没有记录」的源,
         # 纪元推进不重播(H2 设计件第 d 条,开关关时逐字保留)。
@@ -255,7 +255,7 @@ def seed_thread_alive() -> bool:
     """#1989 R4:播种线程是否在跑(调度器重拉前看一眼,线程在跑就不重复
     起,也不打断在途播种;公开名,测试免私名 patch)。"""
     t = _seed_thread
-    return t is not None and t.is_alive()
+    return t is not None and t.is_alive()      # R2 触发点(调度器重拉前看)
 
 
 def stop_seed() -> None:
@@ -283,6 +283,9 @@ def join_seed_for_test(timeout: float = 5.0) -> None:
 # 不补)。
 _CATCHUP_ENV = "IP_RADAR_RETENTION_CATCHUP"
 
+# 「留档纪元新于键库」已打过 WARNING 的源名(进程级;见 catchup_candidates)
+_ahead_warned: set[str] = set()
+
 
 def catchup_enabled() -> bool:
     """#1989 R5:补播开关。缺省开;IP_RADAR_RETENTION_CATCHUP=0 关。"""
@@ -300,10 +303,12 @@ class LagState(NamedTuple):
     owner_alive: bool | None         # round_owner_alive(登记)
 
 
-def lag_state(source, *, root=None, now=None) -> LagState | None:
+def lag_state(source, *, root=None, now=None, meta=None) -> LagState | None:
     """#1989:一个源的留档落后态,纯读(read_ptr / read_meta / .ptr 文件
     mtime),任何异常都不外抛——db-status 不 500 的底线(沿用 #1990 容错
-    写法)。键库无已提交纪元(.ptr 缺)→ 返回 None(不判落后,没得比)。"""
+    写法)。键库无已提交纪元(.ptr 缺)→ 返回 None(不判落后,没得比)。
+    meta:调用方已读的 index.lmdb.meta(review-1995 P3:一次 db-status
+    健康检查读一次,不每源重读;不传则自读)。"""
     try:
         if _skips_hash_archive(source):
             return None             # 不声明 hash 键型的源没有留档可比(P0-1)
@@ -323,7 +328,8 @@ def lag_state(source, *, root=None, now=None) -> LagState | None:
         journal = None
         target_root = Path(root) if root is not None else default_root()
         try:
-            meta = read_meta(target_root)
+            if meta is None:
+                meta = read_meta(target_root)
             rec = meta.get("sources", {}).get(name)
             if isinstance(rec, dict):
                 e = rec.get("epoch")
@@ -333,19 +339,11 @@ def lag_state(source, *, root=None, now=None) -> LagState | None:
             if isinstance(ip, dict) and isinstance(ip.get(name), dict):
                 journal = ip[name]
         except Exception:            # noqa: BLE001 — meta 坏照「无记录」处理
-            journal = journal        # archived 保持 None(落后)
+            pass                     # archived 保持 None(落后)
         owner = round_owner_alive(journal) if journal else None
         return LagState(name, keys_epoch, archived, lag_age, journal, owner)
     except Exception:                # noqa: BLE001 — 源桩缺 _data_dir 等一律吞
         return None
-
-
-def _lag_name(s) -> str:
-    """lag_warning_line 的入参兼容层:源对象或源名都收(get_status 传
-    对象给 lag_state 用;老调用方 / 测试传名字只走 _lag.json 句)。"""
-    if isinstance(s, str):
-        return s
-    return getattr(s, "name", None) or getattr(s, "filename", str(s))
 
 
 def _fmt_hours(seconds: float) -> str:
@@ -354,7 +352,8 @@ def _fmt_hours(seconds: float) -> str:
 
 def _lag_warning_line_impl(sources, *, root, now) -> str | None:
     from ipdb._logodds import parse_ts
-    names = [_lag_name(s) for s in sources]
+    names = [getattr(s, "name", None) or getattr(s, "filename", str(s))
+             for s in sources]
     parts: list[str] = []
     # 现有的 _lag.json 那句原样保留(真失败带不了错误文本,排最前)
     lag = read_lag(root)
@@ -363,15 +362,19 @@ def _lag_warning_line_impl(sources, *, root, now) -> str | None:
         parts.append(f"哈希留档落后:{', '.join(failed)}")
     # #1989 三句:中断(立即)> 进行过久(2 小时)> 落后(30 分钟宽限);
     # 留档纪元新于键库 = 异常只报不补。每源至多一句。
+    # meta 一次读入、全名单共用(review-1995 P3:健康检查 30 秒一打,
+    # 别每源各读一遍);读坏了照「无记录」处理。
+    try:
+        meta = read_meta(root)
+    except Exception:                # noqa: BLE001 — meta 坏不 500
+        meta = {}
     interrupted: list[str] = []
     too_long: list[str] = []
     behind: list[str] = []
     anomaly: list[str] = []
     now_dt = now if now is not None else datetime.now(timezone.utc)
     for s in sources:
-        if isinstance(s, str):
-            continue                 # 纯名字只有 _lag.json 句可报
-        st = lag_state(s, root=root, now=now_dt)
+        st = lag_state(s, root=root, now=now_dt, meta=meta)
         if st is None:
             continue
         journal = st.in_progress
@@ -418,23 +421,27 @@ def _lag_warning_line_impl(sources, *, root, now) -> str | None:
     return "; ".join(parts)
 
 
-def lag_warning_line(allowed_names, *, root=None, now=None) -> str | None:
-    """/api/db-status 警告句(#1989 R4):allowed 名单内的源按态拼句——
+def lag_warning_line(allowed_sources, *, root=None, now=None) -> str | None:
+    """/api/db-status 警告句(#1989 R4):allowed 名单内的源对象按态拼句——
     _lag.json 失败句(原样保留)+ 中断 / 进行过久 / 落后 / 纪元异常。
     名单由调用方(_registry.get_status)按 allowed 收窄后才传进来,
-    私源名不出海——本函数只做拼装,不再过滤。本函数绝不抛(演示守卫
+    私源名不出海——本函数只做拼装,不再过滤(纯名字串的兼容分支已删,
+    review-1995 P3:只被空测试用过)。本函数绝不抛(演示守卫
     端点兼健康检查地址,#1990 容错写法)。"""
     try:
-        return _lag_warning_line_impl(allowed_names, root=root, now=now)
+        return _lag_warning_line_impl(allowed_sources, root=root, now=now)
     except Exception:                # noqa: BLE001 — 兜底,绝不 500
         _log.exception("hash retention lag_warning_line failed; returning None")
         return None
 
 
-def catchup_candidates(sources, *, root=None, now=None) -> list:
+def catchup_candidates(sources, *, root=None, now=None, meta=None) -> list:
     """#1989 R2:补播名单——留档纪元旧于键库(含无记录)、且没有活着的
     在途归档的源,按键库 .count 升序(没有 .count 当 0,小源先,免得
-    codelake 一轮一小时挡住其余源)。留档新于键库 = 异常不补。"""
+    codelake 一轮一小时挡住其余源)。留档新于键库 = 异常不补。meta:
+    调用方已读的 index.lmdb.meta(与 lag_state 同缝,避免重复读盘)。"""
+    global _ahead_warned
+
     def _count(s):
         from ipdb import _strkeys
         try:
@@ -445,15 +452,19 @@ def catchup_candidates(sources, *, root=None, now=None) -> list:
 
     todo = []
     for s in sources:
-        st = lag_state(s, root=root, now=now)
+        st = lag_state(s, root=root, now=now, meta=meta)
         if st is None:
             continue
         if st.archived_epoch is not None \
                 and st.archived_epoch > st.keys_epoch:
-            _log.warning(
-                "hash retention: %s archived epoch %s ahead of keys epoch "
-                "%s — not re-archiving (keys store rolled back or data dir "
-                "swapped?)", st.source, st.archived_epoch, st.keys_epoch)
+            # 状态变化时才打(review-1995 P3:同一异常每 30 分钟扫描
+            # 重复刷 WARNING 是噪声;每个源名只报第一遭)。
+            if st.source not in _ahead_warned:
+                _ahead_warned.add(st.source)
+                _log.warning(
+                    "hash retention: %s archived epoch %s ahead of keys epoch "
+                    "%s — not re-archiving (keys store rolled back or data dir "
+                    "swapped?)", st.source, st.archived_epoch, st.keys_epoch)
             continue
         if st.archived_epoch == st.keys_epoch:
             continue                 # 追平(含同纪元已归档)

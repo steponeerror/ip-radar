@@ -24,7 +24,9 @@ import inspect
 import json
 import logging
 import os
+import psutil
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -32,8 +34,10 @@ import lmdb
 import pytest
 
 import ipdb._revindex as _revindex
+from ipdb import _hashretention as _hashretention_mod
 from ipdb import _strkeys
 from ipdb._hashretention import (
+    RetentionReader,
     RetentionStore,
     archive_source_keys,
     clear_lag,
@@ -41,6 +45,7 @@ from ipdb._hashretention import (
     lag_warning_line,
     read_lag,
     record_lag,
+    seed_unarchived_sources,
 )
 from ipdb._hashretention._index import exclusive
 from ipdb._hashretention._layout import (
@@ -49,6 +54,7 @@ from ipdb._hashretention._layout import (
     lag_path,
     read_meta,
     ts_number,
+    write_meta,
 )
 from ipdb._hashretention._store import status
 from ipdb._sources import _lmdb as _db
@@ -596,12 +602,6 @@ def test_record_lag_fails_capped_at_9999(tmp_path):
 
 
 # ── 用例 15:启动播种 + 幂等(#1989 改判:落后按纪元补播)──
-
-import time
-import psutil
-from ipdb import _hashretention as _hashretention_mod
-from ipdb._hashretention import RetentionReader, seed_unarchived_sources
-from ipdb._hashretention._layout import write_meta
 
 def _seed_src(parent, name, rows=()):
     class _S(_FakeSrc):

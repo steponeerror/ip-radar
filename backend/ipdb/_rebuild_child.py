@@ -13,8 +13,9 @@ worker 线程执行,acc dicts + LMDB 写缓冲把堆高水位推上去后 glibc/
                                         重置父进程停顿计时并落任务记录)
     stdout  "STAGE <name> <rows>"       #1987:重建静默长段的时间节流心跳
                                         (keys-spill / keys-sort /
-                                        rev-harvest / archive;第三词 = 累计
-                                        行数,同样重置停顿计时并落阶段名)
+                                        rev-harvest / rev-index / archive;
+                                        第三词 = 累计行数,同样重置停顿计时
+                                        并落阶段名;#1993 补 rev-index)
     stdout  "OK <count>"                成功,随后 exit 0
     stderr  人类可读诊断(traceback / 未知名),失败时父进程取尾部入 error
     rc      0 成功 | 1 rebuild 异常(traceback 已落 stderr)| 2 源名未找到
