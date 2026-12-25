@@ -117,6 +117,23 @@ def test_download_rejects_unopenable_mmdb_keeps_old_file(tmp_path):
     assert not (tmp_path / "geolite_city.mmdb.tmp").exists()
 
 
+def test_download_rejects_empty_mmdb_keeps_old_file(tmp_path):
+    """零字节件:maxminddb 3.3.0 MODE_AUTO(生产路径,C 扩展在)对空文件抛
+    InvalidDatabaseError(2026-12-25 探针实测;MODE_MMAP 纯 Python 路径才抛
+    ValueError,生产不走)——收窄后的 except 元组接得住,包成 RuntimeError,
+    旧件保住。钉住该行为(review-2026-r2 P3-2 探针后判「只钉不守」)。"""
+    s = _dl_src(tmp_path)
+    old = FIXTURE.read_bytes()
+    s._path.write_bytes(old)
+    with unittest.mock.patch(
+            "ipdb._sources._download.urllib.request.urlopen",
+            lambda req, timeout=120: _Resp(b"")):
+        with pytest.raises(RuntimeError, match="cannot open mmdb"):
+            s.download()
+    assert s._path.read_bytes() == old
+    assert not (tmp_path / "geolite_city.mmdb.tmp").exists()
+
+
 def test_download_rejects_low_node_count_keeps_old_file(tmp_path):
     """仓里现成小样件 node_count=200,远低于 _MIN_NODE_COUNT → 拒收保旧。"""
     s = _dl_src(tmp_path)
