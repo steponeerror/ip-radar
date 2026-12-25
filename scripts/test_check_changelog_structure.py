@@ -377,6 +377,11 @@ def test_pr_number_twice_different_tail_green() -> None:
     assert ccs.check_text(text) == []
 
 
+@pytest.mark.xfail(
+    reason="#1997 退出条件:现网 doc/CHANGELOG.md 的 Unreleased 本身不满足 R7/R8 口径"
+    "(6 处吞行 + 中英配对大量不满足,明细见工作日志),任务书令停下报告、不改 CHANGELOG 迁就;"
+    "现网修齐或口径收敛后移除本标记",
+)
 def test_master_changelog_green() -> None:
     master_doc = _SCRIPT.parent.parent / "doc" / "CHANGELOG.md"
     assert ccs.check_text(master_doc.read_text(encoding="utf-8")) == []
@@ -393,3 +398,109 @@ def test_max_repeat_flag_readonly(tmp_path, capsys) -> None:
     out = capsys.readouterr().out
     assert "前三名" in out
     assert "字 (行" in out
+
+
+# R7 同行第二个列表项开头(#1997,2026-12-25;PR #1995 真实案例,review-1995
+# P2-3):英文条行尾把下一条中文条吞成尾巴,R4(只认每行第一个加粗标题)与
+# R6(只认重复正文)都看不见。「真实行不报」红在 test_swallowed_line_546f187b_red
+# (夹具 = 546f187b:doc/CHANGELOG.md 第 9 行原文,#1989 英文条尾粘住
+# - **db-status…(#1985);修前 check_text 为空,2026-12-25 实测留档工作日志);
+# 「代码段 / 引用块里的形状字符不误红」绿在 test_swallowed_false_positive_guards。
+_SWALLOWED_FIXTURE = pathlib.Path(__file__).with_name("testdata") / (
+    "changelog-swallowed-line-546f187b.md"
+)
+
+
+def test_swallowed_line_546f187b_red() -> None:
+    problems = ccs.check_text(_SWALLOWED_FIXTURE.read_text(encoding="utf-8"))
+    assert len(problems) == 1, f"应恰好 1 处,实得:{problems}"
+    assert problems[0].startswith("7:")  # 夹具第 7 行 = 原件第 9 行
+    assert "#1989" in problems[0] and "#1985" in problems[0]  # 两个票号都点名
+    assert "第二个列表项开头" in problems[0]
+
+
+def test_swallowed_false_positive_guards(tmp_path) -> None:
+    # 裸 `- `(行文连字符)、反引号代码段里的 `- **`、引用块里的行都不算
+    # 第二个列表项开头;只有一个小节非空时中英配对也不强制(单条目起草窗)。
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **中文条(#1,2026-12-25)**:行文连字符 - 与代码段 `- **` 都不是条目开头。\n"
+        "  - **One (#1, 2026-12-25)**: prose hyphen - and code span `- \"` are not items.\n"
+    )
+    assert ccs.check_text(text) == []
+    quoted = (
+        "# Changelog\n\n## Unreleased\n\n### 修复 Fixed\n\n"
+        "> - **引用块里的条目(#9,2026-12-25)**:不参与 R7/R8。\n"
+        "> - \"Quoted item in blockquote (#9, 2026-12-25)\": not collected.\n"
+    )
+    assert ccs.check_text(quoted) == []
+
+
+def test_swallowed_inside_fence_green(tmp_path) -> None:
+    # 围栏代码块里的行不参与 R7/R8(误报防线)。
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "```text\n"
+        "- **代码块里的(#30,2026-12-25)**:中文。\n"
+        "- \"In-fence (#30, 2026-12-25)\": en.\n"
+        "```\n"
+        "  - **围栏外的中文条(#31,2026-12-25)**:配对照常。\n"
+        "  - **Outside-fence (#31, 2026-12-25)**: paired.\n"
+    )
+    assert ccs.check_text(text) == []
+
+
+# R8 Unreleased 小节中英配对(#1997):「两条中文相邻无英文」红在
+# test_zh_without_en_pair_red(夹具 = scripts/testdata/
+# changelog-zh-without-en-pair.md,一个配对好的小节 + 一个两条都是中文条
+# 的小节;修前 check_text 为空);「票号不一致」红在
+# test_pair_ticket_mismatch_red;「末尾落单」红在 test_pair_orphan_tail_red;
+# 「只有一个非空小节不强制」绿在 test_swallowed_false_positive_guards(第一段
+# 断言)与 test_single_section_lone_zh_green。
+_ZH_NO_EN_FIXTURE = pathlib.Path(__file__).with_name("testdata") / (
+    "changelog-zh-without-en-pair.md"
+)
+
+
+def test_zh_without_en_pair_red() -> None:
+    problems = ccs.check_text(_ZH_NO_EN_FIXTURE.read_text(encoding="utf-8"))
+    assert problems, "两条中文相邻无英文必须红"
+    assert any("12 和 13" in p and "中/中" in p for p in problems), problems
+
+
+def test_pair_ticket_mismatch_red() -> None:
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **一件事(#1,2026-12-25)**:中文条目。\n"
+        "  - **One thing (#2, 2026-12-25)**: English entry with the wrong ticket.\n"
+        "\n### 修复 Fixed\n\n"
+        "  - **修好的(#4,2026-12-25)**:中文条目。\n"
+        "  - **Fixed (#4, 2026-12-25)**: en.\n"
+    )
+    problems = ccs.check_text(text)
+    assert any("工单号" in p and "#1" in p and "#2" in p for p in problems), problems
+
+
+def test_pair_orphan_tail_red() -> None:
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **一件事(#1,2026-12-25)**:中文条目。\n"
+        "  - **One thing (#1, 2026-12-25)**: English entry.\n"
+        "\n### 修复 Fixed\n\n"
+        "  - **修好的(#4,2026-12-25)**:中文条目。\n"
+        "  - **Fixed (#4, 2026-12-25)**: en.\n"
+        "  - **落单的(#5,2026-12-25)**:英文条没写。\n"
+    )
+    problems = ccs.check_text(text)
+    assert any("末尾有一条中文条" in p for p in problems), problems
+
+
+def test_single_section_lone_zh_green() -> None:
+    # 只有(唯一)一个非空小节时不强制配对:单条目刚起草、只有中文条的窗口期。
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "  - **刚起草的中文条(#1,2026-12-25)**:英文条还没写。\n"
+    )
+    assert ccs.check_text(text) == []
+
+

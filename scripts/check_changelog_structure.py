@@ -38,6 +38,18 @@ R4 Unreleased 内条目标题查重(#1272,2026-12-17):同一段里同一个
    中英两条标题不同,各一次是正常形态;同标题重复出现(如 #1197 那次
    解冲突把整条贴了两遍,一对带纪元指纹句、一对不带)是重复粘贴。
 
+R7 同行第二个列表项开头(#1997,2026-12-25):Unreleased 段内某行是列表项,
+   行内(剥掉反引号代码段后)再出现 `- **` 或 `- "` 开头的第二个列表项 → 红。
+   起因 = PR #1995 解冲突把英文条 (#1989) 和下一条中文条 (#1985) 粘成一行
+   (review-1995 P2-3),R4 只认每行第一个加粗标题、R6 只认重复正文,都看
+   不见这种「两条并成一行」。裸 `- ` 不收(现网行文连字符实测必误红,见
+   _SWALLOWED_ITEM 处注释);历史已发布段不查(R1/R4 同一热点口径)。
+R8 Unreleased 小节条目中英配对(#1997,2026-12-25):Unreleased 各小节的
+   条目按「中 / 英 / 中 / 英」相邻配对(含 CJK 判中文条),成对两条的工单号
+   `#N` 集合应一致;错序、两条同文、票号不一致、末尾落单都红,报行号。
+   误报防线:围栏代码块与引用块里的行不参与;Unreleased 只有一个非空小节
+   时不强制(单条目刚起草、只有中文条的窗口期)。
+
 R6 同一行内粘住的重复正文(#1934,2026-12-24):两条形态——
    ① 行内出现两段完全相同的长子串(≥ _DUP_SPAN 字,阈值与余量依据见
       _DUP_SPAN 处注释);② 同一工单编号一行出现两次且其后 _PR_TAIL 字
@@ -104,6 +116,57 @@ _DUP_SPAN = 100
 _PR_TAIL = 20
 _PR_NUM = re.compile(r"#\d+")
 
+# R7(#1997)同行第二个列表项开头:本仓 CHANGELOG 条目只有两种开头形状
+# —— 中文条 `- **`、英文条 `- "`。行内再出现这两种形状之一,只能是解
+# 冲突 / 合并时把下一条吞成了尾巴(PR #1995 真实案例,review-1995 P2-3:
+# 英文条 `(#1989 …)` 行尾粘住 `- **db-status…(#1985…`)。裸 `- ` 不算
+# —— 现网正文里「 - 」散布在行文与命令行引文里(2026-12-25 对现网
+# doc/CHANGELOG.md 实测 40+ 处裸 `- ` 命中、全是行文连字符,收进来必然
+# 误红);行内反引号代码段先剥掉再找,防代码引文里的形状字符误红。
+_SWALLOWED_ITEM = re.compile(r"- (\*\*|\")")
+_CODE_SPAN = re.compile(r"`[^`]*`")
+# R8(#1997)中英配对:条目是否中文 = 是否含 CJK(任务书口径)。
+_CJK = re.compile(r"[\u4e00-\u9fff]")
+
+
+def _zh_or_en(line: str) -> str:
+    """R8:条目分类——含 CJK 判中文条,否则英文条。"""
+    return "中" if _CJK.search(line) else "英"
+
+
+def _check_pairing(sec: str, items: list[tuple[int, str]]) -> list[str]:
+    """R8:一个小节的条目序列按「中 / 英 / 中 / 英」配对,票号应一致。
+
+    items = (行号, 行原文)。不配对 / 票号不一致 / 落单都红,报行号。
+    """
+    problems: list[str] = []
+    for k in range(0, len(items) - 1, 2):
+        (ln_a, a), (ln_b, b) = items[k], items[k + 1]
+        ca, cb = _zh_or_en(a), _zh_or_en(b)
+        if ca != "中" or cb != "英":
+            problems.append(
+                f"{ln_a} 和 {ln_b}: Unreleased 小节「{sec}」两条都是"
+                f"{'中' if ca == '中' and cb == '中' else '同文'}文条"
+                f"({ca}/{cb})—— 中英两条要相邻成对、中文在前,缺的那文条请补上"
+                "或把错序的条目归位"
+            )
+            continue
+        ta, tb = set(_PR_NUM.findall(a)), set(_PR_NUM.findall(b))
+        if ta != tb:
+            diff = sorted(ta ^ tb)
+            problems.append(
+                f"{ln_a} 和 {ln_b}: Unreleased 小节「{sec}」中英两条工单号"
+                f"不一致(只在一边出现:{','.join(diff)})—— 中英两条说的是"
+                "同一件事,工单号应一致,查一下是不是贴错了条"
+            )
+    if len(items) % 2:
+        ln, text = items[-1]
+        problems.append(
+            f"{ln}: Unreleased 小节「{sec}」末尾有一条{_zh_or_en(text)}文条"
+            "没有配对的另一文条—— 中英两条要相邻成对,缺的那文条请补上"
+        )
+    return problems
+
 
 def _repeated_fragment(line: str) -> str | None:
     """R6①:行内出现过两段完全相同的 _DUP_SPAN 字子串则返回其中一段。"""
@@ -162,8 +225,23 @@ def check_text(text: str) -> list[str]:
     seen_subsections: dict[str, int] = {}
     seen_entry_issues: dict[str, int] = {}  # R4:工单号 → 首现行
     seen_sections: dict[str, tuple[int, int]] = {}  # R5:归一版本头 → (首现行, 已见次数)
+    in_fence = False  # R7/R8 误报防线:围栏代码块里的行不参与
+    cur_subsec = ""  # R8:当前 Unreleased 小节名(空 = 还没遇到小节)
+    pair_groups: list[tuple[str, list[tuple[int, str]]]] = []  # R8:逐小节条目
+    pair_cur: list[tuple[int, str]] | None = None  # R8:当前小节的条目累加器
+    r1_dup = False  # R8:本 Unreleased 段里已出现重复小节(R1 已红,配对不再叠报)
+    dup_header = False  # R8:全文件已有重复版本头(R5 已红,配对不再叠报)
+
+    def _flush_pair_group() -> None:
+        nonlocal pair_cur
+        if pair_cur is not None:
+            pair_groups.append((cur_subsec, pair_cur))
+            pair_cur = None
 
     for lineno, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
         if _MARKER_HEAD.match(line) or _MARKER_LONE_EQ.match(line):
             problems.append(
                 f"{lineno}: 文件里残留冲突标记 —— 带标记的提交不进 master,"
@@ -199,6 +277,7 @@ def check_text(text: str) -> list[str]:
                 # 次数记真实值(评审 P3-1):同一头第三次出现时不再写死「2 次」。
                 seen_sections[key] = (first[0], first[1] + 1)
                 total = first[1] + 1
+                dup_header = True
                 problems.append(
                     f"{lineno}: 版本头「## {section}」第二次出现"
                     f"(第一次在第 {first[0]} 行)—— 同一版本头全文件只许一个，"
@@ -207,6 +286,9 @@ def check_text(text: str) -> list[str]:
                 )
             else:
                 seen_sections[key] = (lineno, 1)
+            # R8:离开 Unreleased(或进入另一版本段)时结账。
+            _flush_pair_group()
+            cur_subsec = ""
             seen_subsections = {}
             seen_entry_issues = {}
             dm = _SECTION_DATE.search(section)
@@ -224,8 +306,33 @@ def check_text(text: str) -> list[str]:
                 above_date = None
             continue
 
+        # R7(#1997):同行第二个列表项开头(只在 Unreleased,历史段不追溯)。
+        if (
+            unreleased
+            and not in_fence
+            and not line.lstrip().startswith(">")
+            and line.lstrip().startswith("- ")
+        ):
+            probe = _CODE_SPAN.sub("…", line.lstrip()[2:])
+            swallow = _SWALLOWED_ITEM.search(probe)
+            if swallow:
+                head = line[: line.lstrip().find("- ") + 2 + swallow.start()]
+                first = _PR_NUM.findall(head)
+                second = _PR_NUM.findall(probe[swallow.start() :])
+                tail = probe[swallow.start() : swallow.start() + 30]
+                problems.append(
+                    f"{lineno}: 同一行在首个列表项之后又出现第二个列表项开头"
+                    f"(「{tail}…」)—— 多半是解冲突时把下一条吞成了尾巴"
+                    f"(两个票号:{first[0] if first else '?'} /"
+                    f"{second[0] if second else '?'}),"
+                    "把粘住的后一条拆回独立一行"
+                )
+
         sub = _SUBSECTION.match(line)
         if sub and unreleased:
+            _flush_pair_group()
+            cur_subsec = sub.group(1).strip()
+            pair_cur = []
             name = sub.group(1).strip()
             if name in _CANONICAL:
                 first = seen_subsections.get(name)
@@ -235,11 +342,16 @@ def check_text(text: str) -> list[str]:
                         f"(第一次在第 {first} 行)—— 同一版本段同名小节只许一个,"
                         "请把条目并进已有的小节"
                     )
+                    # R8:重复小节 = 段结构已坏(R1 已红),小节边界不可信,
+                    # 本文件不再叠报配对问题(宁少算)。
+                    r1_dup = True
                 else:
                     seen_subsections[name] = lineno
             continue
 
         if unreleased and line.lstrip().startswith("- "):
+            if pair_cur is not None and not in_fence and not line.lstrip().startswith(">"):
+                pair_cur.append((lineno, line))
             hm = _ENTRY_HEADING.search(line)
             if hm:
                 title = hm.group(0)
@@ -262,6 +374,14 @@ def check_text(text: str) -> list[str]:
                         "请移回对应版本段"
                     )
                     break  # 同一行报一次即可(中英各一条是两行)
+    # R8:文件结尾把最后一个 Unreleased 小节结账;只有一个非空小节时不强制
+    # (单条目刚起草、只有中文条的窗口期,宁少算);R1 重复小节或 R5 重复
+    # 版本头已红时段 / 小节边界不可信,整文件不再叠报配对问题。
+    _flush_pair_group()
+    nonempty = [g for g in pair_groups if g[1]]
+    if len(nonempty) >= 2 and not dup_header and not r1_dup:
+        for sec, items in nonempty:
+            problems.extend(_check_pairing(sec, items))
     return problems
 
 

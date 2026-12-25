@@ -43,17 +43,21 @@ _BASE_CHANGELOG = """# Changelog
 ### 新增 Added
 
   - **基础条目(#0,2026-12-17)**:中文。
+  - **Base entry (#0, 2026-12-17)**: en.
 
 ### 修复 Fixed
 
   - **基础修复(#1,2026-12-17)**:中文。
+  - **Base fix (#1, 2026-12-17)**: en.
 """
 
 _MARKERS = (
     "<<<<<<< HEAD\n"
     "  - **我方条目(#2,2026-12-17)**:中文。\n"
+    "  - **Our entry (#2, 2026-12-17)**: en.\n"
     "=======\n"
     "  - **对方条目(#2,2026-12-17)**:中文。\n"
+    "  - **Their entry (#2, 2026-12-17)**: en.\n"
     ">>>>>>> branch\n"
 )
 
@@ -104,7 +108,8 @@ def _diverge_with_markers(target: pathlib.Path, main_branch: str = "master") -> 
     cl.write_text(text, encoding="utf-8")
     _git(target, "commit", "-qam", "markers on b")
     _git(target, "checkout", "-q", main_branch)
-    cl.write_text(cl.read_text(encoding="utf-8") + "\n  - **净增条目(#3,2026-12-17)**:中文。\n", encoding="utf-8")
+    cl.write_text(cl.read_text(encoding="utf-8") + "\n  - **净增条目(#3,2026-12-17)**:中文。\n"
+                  + "  - **Extra entry (#3, 2026-12-17)**: en.\n", encoding="utf-8")
     _git(target, "commit", "-qam", "clean tail on master")
     assert "clean tail" in _git(target, "log", "--oneline", "-1").stdout.decode()
 
