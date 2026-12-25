@@ -1102,12 +1102,16 @@ ROSTER: list[dict[str, Any]] = [
     # literal 策略的镜像点名短语必须仍是规范现文案子串,跨语种两串不同文
     # 塞同一组会成空 check(2026-12-19 实踩),所以 zh/en 各自一组存在性
     # 钉；新「带域名 / URL / 哈希行的源」源进名单时双语两句必须一起改(两闸同时红)。
+    # #2013 起 literal_re 捕数字槽:数字真伪由 check_source_counts 派生腿管,
+    # 这里只钉骨架仍在 + zh/en 数字一致(number_same_as 成对)。
     {
         "id": "keyed-roster-sentence-zh",
         "why": "#1450 评审 P1-1:「带域名 / URL / 哈希行的源」名单句 zh 漏改(五/六不一致)登记防漂",
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
                       "literal": "threatdefence、threatcluster、artex_ioc_feed 与 unit42_timely_iocs 自己也有 IP 行,其余十八家都没有",
                       "text": "threatdefence、threatcluster、artex_ioc_feed 与 unit42_timely_iocs 自己也有 IP 行,其余十八家都没有"},
+        "literal_re": r"threatdefence、threatcluster、artex_ioc_feed 与 unit42_timely_iocs 自己也有 IP 行,其余([0-9一二三四五六七八九十]+)家都没有",
+        "number_same_as": "keyed-roster-sentence-en",
         "mirrors": [],
     },
     # 证据索引句(#1576 评审 P2-1):MANUAL 双语「带证据索引的源」句
@@ -1119,6 +1123,8 @@ ROSTER: list[dict[str, Any]] = [
         "canonical": {"path": "doc/MANUAL.zh-CN.md",
                       "literal": "二十二个带证据索引的源",
                       "text": "二十二个带证据索引的源"},
+        "literal_re": r"([0-9一二三四五六七八九十]+)个带证据索引的源",
+        "number_same_as": "evidence-index-sentence-en",
         "mirrors": [],
     },
     {
@@ -1127,6 +1133,8 @@ ROSTER: list[dict[str, Any]] = [
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": "The twenty-two sources with an evidence index",
                       "text": "The twenty-two sources with an evidence index"},
+        "literal_re": r"The ([a-z-]+) sources with an evidence index",
+        "number_same_as": "evidence-index-sentence-zh",
         "mirrors": [],
     },
     {
@@ -1135,6 +1143,8 @@ ROSTER: list[dict[str, Any]] = [
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": "threatdefence, threatcluster, artex_ioc_feed and unit42_timely_iocs also carry IP rows, the other eighteen carry none",
                       "text": "threatdefence, threatcluster, artex_ioc_feed and unit42_timely_iocs also carry IP rows, the other eighteen carry none"},
+        "literal_re": r"threatdefence, threatcluster, artex_ioc_feed and unit42_timely_iocs also carry IP rows, the other ([a-z-]+) carry none",
+        "number_same_as": "keyed-roster-sentence-zh",
         "mirrors": [],
     },
     # URL 证据记法句(#1456 评审 P2-5):MANUAL 双语「URL 证据的记法」句
@@ -1419,9 +1429,46 @@ def _contains(lines: list[str] | None, needle: str) -> bool:
     return any(needle in line or plain in line.replace("\\", "") for line in lines)
 
 
+def _doc_number(tok: str) -> int | None:
+    """解析文档数词(#2013):阿拉伯、汉字(一~九十九,「十」=10)、英文词
+    (one~nineteen、整十、twenty-two 复合),解析不了回 None。与
+    check_source_counts 的 _num 各自独立实现(两闸不互相导入,运行入口
+    可能是任意 cwd 下直接执行脚本)。"""
+    tok = tok.strip()
+    if tok.isdigit():
+        return int(tok)
+    zh_digits = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
+                 "六": 6, "七": 7, "八": 8, "九": 9}
+    if tok and all(ch in zh_digits or ch == "十" for ch in tok) and "十" in tok:
+        tens_str, _, ones_str = tok.partition("十")
+        tens = zh_digits.get(tens_str, 1 if tens_str == "" else None)
+        ones = zh_digits.get(ones_str, 0 if ones_str == "" else None)
+        if tens is not None and ones is not None and tens >= 1:
+            return tens * 10 + ones
+    en_ones = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+               "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+               "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+               "fifteen": 15, "sixteen": 16, "seventeen": 17,
+               "eighteen": 18, "nineteen": 19}
+    en_tens = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+               "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+    low = tok.lower().replace("\u00a0", " ")
+    if low in en_ones:
+        return en_ones[low]
+    m = re.fullmatch(r"([a-z]+)(?:[-\s]([a-z]+))?", low)
+    if m and m.group(1) in en_tens:
+        tail = m.group(2)
+        if tail is None:
+            return en_tens[m.group(1)]
+        if tail in en_ones:
+            return en_tens[m.group(1)] + en_ones[tail]
+    return None
+
+
 def check(root: Path, roster: list[dict[str, Any]] | None = None) -> list[str]:
     """跑一遍名单,返回人类可读的失败条目(file:line + 修法);空表 = 绿。"""
     failures: list[str] = []
+    entry_numbers: dict[str, int | None] = {}  # literal_re 捕获的数字槽(#2013),成对对账用
     locales: dict[str, dict[str, str]] = {}
     for rel in {ZH_LOCALE, EN_LOCALE}:
         try:
@@ -1451,6 +1498,29 @@ def check(root: Path, roster: list[dict[str, Any]] | None = None) -> list[str]:
                 f"{canon['path']}: 规范文本「{canon['literal']}」已不存在,名单条 {canon_id} 需改({why})"
             )
             continue
+        # 数字槽骨架(#2013):literal_re 命中规范文件首行、捕获组为数字槽——
+        # 数字值本身的真伪由 check_source_counts 派生腿管,这里只核骨架仍在、
+        # 数字可解析、以及 number_same_as 成对的 zh/en 数字一致(#1450/#1576
+        # 两案都是「一语改了另一语没跟」,数字是这类漂移的高发位)。
+        skeleton = entry.get("literal_re")
+        parsed: int | None = None
+        if skeleton:
+            pat = re.compile(skeleton)
+            lines_now = _lines_of(root, canon["path"])
+            hit = next(((i, m) for i, ln in enumerate(lines_now, 1)
+                        for m in [pat.search(ln)] if m), None)
+            if hit is None:
+                failures.append(
+                    f"{canon['path']}: 数字槽骨架「{skeleton}」无命中,名单条 {canon_id} 需改({why})"
+                )
+            else:
+                parsed = _doc_number(hit[1].group(1))
+                if parsed is None:
+                    failures.append(
+                        f"{canon['path']}:{hit[0]}: 数字槽「{hit[1].group(1)}」解析不了"
+                        f"(名单条 {canon_id};{why})"
+                    )
+            entry_numbers[canon_id] = parsed
         # T3(correct 第二刀,#1254-fix P2-C):组级显式字段——规范现文案必须仍含
         # 点名短语,否则依赖它的镜像成空 check。红消息点名规范文件(原 literal
         # 分支里的规范侧对账逻辑,提到组级专管这条)。
@@ -1557,6 +1627,21 @@ def check(root: Path, roster: list[dict[str, Any]] | None = None) -> list[str]:
                             )
             else:  # pragma: no cover — ROSTER schema 由单测钉死,防御分支
                 failures.append(f"名单条 {canon_id}: 未知策略 {policy}")
+    # 成对数字对账(#2013):number_same_as 指向的另一语条目数字必须相等。
+    # 一方解析不了/骨架缺失时已在上方红过,这里只对两个都解析成功的比对。
+    for entry in roster or ROSTER:
+        pair_id = entry.get("number_same_as")
+        if not pair_id:
+            continue
+        mine = entry_numbers.get(entry["id"])
+        other = entry_numbers.get(pair_id)
+        if mine is None or other is None:
+            continue
+        if mine != other:
+            failures.append(
+                f"名单条 {entry['id']} 与 {pair_id}: zh/en 数字不一致"
+                f"({entry['id']}={mine}, {pair_id}={other})——两语句子必须一起改"
+            )
     return failures
 
 
@@ -1599,6 +1684,29 @@ def validate_schema(root: Path | None = None,
                     problems.append(
                         f"名单条 {eid}: canon_requires 点名短语「{req}」不在规范现文案里(空 check)"
                     )
+        skeleton = entry.get("literal_re")
+        if skeleton is not None:
+            try:
+                pat = re.compile(skeleton)
+            except re.error as exc:
+                problems.append(f"名单条 {eid}: literal_re 编译不了({exc})")
+            else:
+                lit = canon.get("literal")
+                if lit and pat.search(lit) is None:
+                    problems.append(
+                        f"名单条 {eid}: literal_re 在 canonical literal 里无命中(空 check)"
+                    )
+                elif not lit and canon_key:
+                    zh_src = locales.get(canon_path, {}).get(canon_key)
+                    if zh_src is not None and pat.search(zh_src) is None:
+                        problems.append(
+                            f"名单条 {eid}: literal_re 在规范现文案里无命中(空 check)"
+                        )
+        pair = entry.get("number_same_as")
+        if pair is not None:
+            all_ids = {e.get("id") for e in (roster or ROSTER)}
+            if pair not in all_ids:
+                problems.append(f"名单条 {eid}: number_same_as 指向不存在的条目 {pair}")
         if canon_path and not (root / canon_path).is_file():
             problems.append(f"名单条 {eid}: 规范文件 {canon_path} 不存在")
         for mirror in entry.get("mirrors", []):
