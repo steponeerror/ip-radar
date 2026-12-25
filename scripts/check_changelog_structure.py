@@ -28,16 +28,20 @@ R2 条目日期晚于上方版本段日期:已发布段标题带 `— YYYY-MM-DD
 R3 冲突标记(2026-12-17 评审 #1252 起):行首 `<<<<<<<`、`>>>>>>>`,
    或孤行 `=======`(恰好七个等号独占一行)。带标记的提交不进 master,
    也堵住 post-merge 钩子误 amend 已推提交的二阶路径的源头。
+R4 Unreleased 内条目标题查重(#1272,2026-12-17):同一段里同一个
+   `**…(#NNNN…)**` 条目标题(加粗头部整体,含工单号)出现两次即红——
+   中英两条标题不同,各一次是正常形态;同标题重复出现(如 #1197 那次
+   解冲突把整条贴了两遍,一对带纪元指纹句、一对不带)是重复粘贴。
 R5 同一版本头全文件唯一(#1396,2026-12-18):`## Unreleased`、`## [x.y.z]`
    等版本段头(去方括号归一后)全文件只许出现一次。起因 = PR #1394 评审
    P3-3:手工解冲突把 `## Unreleased` 插坏成两份时,两段各自只有一套小节、
    一套条目,R1/R4 段内查重全部失效——每段各查各的,重复头本身没人看。
    故本条是全文件级查重,不看段内。
-R4 Unreleased 内条目标题查重(#1272,2026-12-17):同一段里同一个
-   `**…(#NNNN…)**` 条目标题(加粗头部整体,含工单号)出现两次即红——
-   中英两条标题不同,各一次是正常形态;同标题重复出现(如 #1197 那次
-   解冲突把整条贴了两遍,一对带纪元指纹句、一对不带)是重复粘贴。
-
+R6 同一行内粘住的重复正文(#1934,2026-12-24):两条形态——
+   ① 行内出现两段完全相同的长子串(≥ _DUP_SPAN 字,阈值与余量依据见
+      _DUP_SPAN 处注释);② 同一工单编号一行出现两次且其后 _PR_TAIL 字
+      逐字相同。R4 只拿每行第一个加粗标题当键,看不见行内后半段粘住的
+      残句(起因 = review-1923.md P1-1 引的解冲突现场行)。
 R7 同行第二个列表项开头(#1997,2026-12-25):Unreleased 段内某行是列表项,
    行内(剥掉反引号代码段后)再出现 `- **` 或 `- "` 开头的第二个列表项 → 红。
    起因 = PR #1995 解冲突把英文条 (#1989) 和下一条中文条 (#1985) 粘成一行
@@ -46,7 +50,8 @@ R7 同行第二个列表项开头(#1997,2026-12-25):Unreleased 段内某行是�
    _SWALLOWED_ITEM 处注释);历史已发布段不查(R1/R4 同一热点口径)。
 R8 Unreleased 条目中英配对(#1997,2026-12-25;基线制 2026-12-25 主会话裁):
    判法按「票号 + 内容对应」不按相邻(先全部中文再全部英文的合法排法不误
-   伤,含 CJK 判中文条)——同一工单号集合下中文条与英文条数量相等即配成,
+   伤;语种按开头形状判,review-2003 P1-1:含 CJK 判中文会把正文引中文词
+   的英文条判错)——同一工单号集合下中文条与英文条数量相等即配成,
    多出来的一侧 = 没配成;无票号条目无法对应,也算没配成。误报防线:围栏
    代码块与引用块里的行不参与;Unreleased 只有一个非空小节时不强制(单
    条目刚起草的窗口期);R1 重复小节或 R5 重复版本头已红时整文件不叠报
@@ -54,13 +59,10 @@ R8 Unreleased 条目中英配对(#1997,2026-12-25;基线制 2026-12-25 主会话
    scripts/changelog_pairing_baseline.json(归一化哈希 = 去列表符与首尾空白
    后 sha1 前 12 位,按小节分组);基线外新增不配对条目 → 红并点名行号,
    基线内命中 → 不红,只在 --report 模式列出(基线清理另票)。基线生成:
-   python3 scripts/check_changelog_structure.py --write-baseline
-
-R6 同一行内粘住的重复正文(#1934,2026-12-24):两条形态——
-   ① 行内出现两段完全相同的长子串(≥ _DUP_SPAN 字,阈值与余量依据见
-      _DUP_SPAN 处注释);② 同一工单编号一行出现两次且其后 _PR_TAIL 字
-      逐字相同。R4 只拿每行第一个加粗标题当键,看不见行内后半段粘住的
-      残句(起因 = review-1923.md P1-1 引的解冲突现场行)。
+   python3 scripts/check_changelog_structure.py --write-baseline——写入带
+   棘轮(review-2003 P1-3,先例 check_lineno_refs.py check_base_subset):
+   出现旧基线没有的新增哈希即拒绝(退 2)并点名条目,基线只能减不能增;
+   确要扩基线带 --allow-grow "<理由>",理由打进输出留痕。
 
 工单提到的「同一条件目中英两条要相邻」第一版不做(工单允许),此处写明。
 
@@ -133,25 +135,120 @@ _PR_NUM = re.compile(r"#\d+")
 # 误红);行内反引号代码段先剥掉再找,防代码引文里的形状字符误红。
 _SWALLOWED_ITEM = re.compile(r"- (\*\*|\")")
 _CODE_SPAN = re.compile(r"`[^`]*`")
-# R8(#1997)中英配对:条目是否中文 = 是否含 CJK(任务书口径)。
+# R8(#1997)中英配对。语种不再按整行含 CJK 判(review-2003 P1-1:引号英文条
+# 正文引中文词——UI 文案、术语——会被判成中文条,假红五处入口);判法用
+# 混合(2026-12-25 主会话代裁,票 #1997):`- "` 起头 = 英文条(形状判);
+# 加粗条按标题段含不含 CJK 判;其余(无标题段的行)退回整行 CJK。纯形状判
+# (review-2003 P1-1 原案)在现网会出 +139 新增——存量加粗英文条(如
+# `- **reportedip upstream codes…(#1132)**`)会被判成中文条、与各自中文
+# 条同侧落单,故采混合判。
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 
 
 def _zh_or_en(line: str) -> str:
-    """R8:条目分类——含 CJK 判中文条,否则英文条。"""
+    """R8:条目语种混合判(2026-12-25 主会话代裁)——`- "` 起头 = 英文条
+    (形状判,P1-1 要治的病);加粗条按标题段含不含 CJK 判(存量加粗英文
+    条靠这条保住配对);其余退回整行 CJK。"""
+    s = line.lstrip()
+    if s.startswith('- "'):
+        return "英"
+    m = re.match(r"- \*\*(.*?)\*\*", s)
+    if m:
+        return "中" if _CJK.search(m.group(1)) else "英"
     return "中" if _CJK.search(line) else "英"
+
+
+def _entry_tickets(line: str) -> tuple[str, ...]:
+    """R8 配对键只取标题段的票号(review-2003 P2-5):`- **…**` 条取加粗头部
+    内的票号,`- "…":` 条取第一个 `":` 之前的票号;正文里顺带引到的票号
+    (中文条多引一个、英文条没引)不算,否则两侧集合不等、双双误判落单。"""
+    s = line.strip()
+    if s.startswith("- **"):
+        m = re.match(r"\*\*(.*?)\*\*", s[2:])
+        span = m.group(1) if m else s
+    elif s.startswith('- "'):
+        # 标题段票号只在规范形状「- "标题 (#N)": 正文」下取(第一个 `":`
+        # 之前);整行引文的英文条(收口引号在行尾,标题与正文同引号)没有
+        # 可靠的标题段,退回整行(2026-12-25 主会话代裁;正文顺带引到的
+        # 票号会跟进来,这类条目若与中文条标题票号集合不等会判落单、进基线)。
+        end = s.find('":')
+        span = s[2:end] if end >= 0 else s
+    else:
+        span = s
+    return tuple(sorted(set(_PR_NUM.findall(span))))
+
+
+def _collect_unreleased_items(
+    text: str,
+) -> list[tuple[str, list[tuple[int, str]]]]:
+    """「Unreleased 段 → 小节 → 条目行」的收集(review-2003 P2-4:check_text、
+    _scan 与 --write-baseline 三处共用同一份,谓词统一走 _SECTION /
+    _SUBSECTION,不再各写一份 startswith("## ") 的分段)。返回按出现顺序的
+    (小节名, [(行号, 行原文)]) 列表。误报防线在此收口:围栏代码块与引用
+    块里的行不参与;条目 = 与本小节首个列表项同缩进的 `- ` 行(P2-2:条目
+    正文下更深的嵌套子列表行不当条目,否则任何用这种现成写法的新条目必红,
+    现网行 931–949 实况)。"""
+    groups: list[tuple[str, list[tuple[int, str]]]] = []
+    in_un = False
+    in_fence = False
+    cur_sec = ""
+    cur: list[tuple[int, str]] | None = None
+    base_indent = -1  # 本小节首个列表项的缩进;更深的行不当条目(P2-2)
+
+    def flush() -> None:
+        nonlocal cur
+        if cur is not None:
+            groups.append((cur_sec, cur))
+            cur = None
+
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = _SECTION.match(line)
+        if m:
+            flush()
+            in_un = m.group(1).strip().lstrip("[").rstrip("]") == "Unreleased"
+            cur_sec = ""
+            base_indent = -1
+            continue
+        if not in_un:
+            continue
+        sub = _SUBSECTION.match(line)
+        if sub:
+            flush()
+            cur_sec = sub.group(1).strip()
+            cur = []
+            base_indent = -1
+            continue
+        stripped = line.lstrip()
+        if stripped.startswith(">"):
+            continue
+        if stripped.startswith("- ") and cur is not None:
+            indent = len(line) - len(stripped)
+            if base_indent < 0:
+                base_indent = indent
+            if indent != base_indent:
+                continue
+            cur.append((lineno, line))
+    flush()
+    return groups
 
 
 def _unpaired_items(items: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """R8:按票号 + 内容对应判配对(2026-12-25 主会话裁:不按相邻判,先全部
-    中文再全部英文的合法排法不误伤)——同一个工单号集合下,中文条与英文条
-    数量相等即全部配成;多出来的那侧条目 = 没配成对。无票号条目无法对应,
-    一律算没配成(基线兜底)。返回未配成的 (行号, 行原文),按行号排序。
+    中文再全部英文的合法排法不误伤)——同一个工单号集合(只取标题段票号,
+    P2-5 见 _entry_tickets)下,中文条与英文条数量相等即全部配成;多出来的
+    那侧条目 = 没配成对。无票号条目无法对应,一律算没配成(基线兑底)。
+    返回未配成的 (行号, 行原文),按行号排序。注意:同票号多条时多出的
+    一侧记在后出现的那条上,报的行未必是真落单的那条(报错文案里写明)。
     """
     buckets: dict[tuple[str, ...], dict[str, list[tuple[int, str]]]] = {}
     unpaired: list[tuple[int, str]] = []
     for ln, line in items:
-        ts = tuple(sorted(set(_PR_NUM.findall(line))))
+        ts = _entry_tickets(line)
         if not ts:
             unpaired.append((ln, line))
             continue
@@ -248,18 +345,9 @@ def check_text(text: str, pairing_baseline: dict[str, list[str]] | None = None) 
     seen_subsections: dict[str, int] = {}
     seen_entry_issues: dict[str, int] = {}  # R4:工单号 → 首现行
     seen_sections: dict[str, tuple[int, int]] = {}  # R5:归一版本头 → (首现行, 已见次数)
-    in_fence = False  # R7/R8 误报防线:围栏代码块里的行不参与
-    cur_subsec = ""  # R8:当前 Unreleased 小节名(空 = 还没遇到小节)
-    pair_groups: list[tuple[str, list[tuple[int, str]]]] = []  # R8:逐小节条目
-    pair_cur: list[tuple[int, str]] | None = None  # R8:当前小节的条目累加器
+    in_fence = False  # R7 误报防线:围栏代码块里的行不参与
     r1_dup = False  # R8:本 Unreleased 段里已出现重复小节(R1 已红,配对不再叠报)
     dup_header = False  # R8:全文件已有重复版本头(R5 已红,配对不再叠报)
-
-    def _flush_pair_group() -> None:
-        nonlocal pair_cur
-        if pair_cur is not None:
-            pair_groups.append((cur_subsec, pair_cur))
-            pair_cur = None
 
     for lineno, line in enumerate(text.splitlines(), 1):
         if line.lstrip().startswith("```"):
@@ -309,9 +397,6 @@ def check_text(text: str, pairing_baseline: dict[str, list[str]] | None = None) 
                 )
             else:
                 seen_sections[key] = (lineno, 1)
-            # R8:离开 Unreleased(或进入另一版本段)时结账。
-            _flush_pair_group()
-            cur_subsec = ""
             seen_subsections = {}
             seen_entry_issues = {}
             dm = _SECTION_DATE.search(section)
@@ -340,14 +425,24 @@ def check_text(text: str, pairing_baseline: dict[str, list[str]] | None = None) 
             swallow = _SWALLOWED_ITEM.search(probe)
             # `- "` 形状双重防误报(2026-12-25 现网实测:行文引住的报文
             # `("…- "…")` 会撞形状,如 SHORTLIST 门引文那两行):①匹配点前
-            # `"` 数为奇 = 在未闭合引文里,不算;②真英文条开头附近必带票号,
-            # 匹配点后 100 字内无 `#N` 也不算(`- **` 形状无此歧义,不设防)。
+            # `"` 数为奇 = 在未闭合引文里,不算;②标题形状判(review-2003
+            # P1-4:旧的「匹配点后 100 字内须有票号」会放过真吞行——#1846
+            # 那条长标题票号在匹配点后第 137 字,构造「英文吞英文」照样绿):
+            # 真英文条的标题从匹配点到第一个 `":` 为止必含票号;行 455/456
+            # 那种行文引住的 `(" - ",…` 闭合引号后接逗号、或整段没有 `":`
+            # 收尾,都不算(`- **` 形状无此歧义,不设防)。
             if swallow and probe[swallow.start() + 2] == '"':
-                near = probe[swallow.start() : swallow.start() + 100]
-                if probe[: swallow.start()].count('"') % 2 or not _PR_NUM.search(near):
+                if probe[: swallow.start()].count('"') % 2:
                     swallow = None
+                else:
+                    title_end = probe.find('":', swallow.start())
+                    if title_end < 0 or not _PR_NUM.search(
+                            probe[swallow.start() : title_end]):
+                        swallow = None
             if swallow:
-                head = line[: line.lstrip().find("- ") + 2 + swallow.start()]
+                # P3-2:报「两个票号」的第一个号也从 probe 取(原写法拿 probe
+                # 的偏移去切原 line,匹配点前有代码段时会切短、报成 ?)。
+                head = probe[: swallow.start()]
                 first = _PR_NUM.findall(head)
                 second = _PR_NUM.findall(probe[swallow.start() :])
                 tail = probe[swallow.start() : swallow.start() + 30]
@@ -361,9 +456,6 @@ def check_text(text: str, pairing_baseline: dict[str, list[str]] | None = None) 
 
         sub = _SUBSECTION.match(line)
         if sub and unreleased:
-            _flush_pair_group()
-            cur_subsec = sub.group(1).strip()
-            pair_cur = []
             name = sub.group(1).strip()
             if name in _CANONICAL:
                 first = seen_subsections.get(name)
@@ -381,8 +473,6 @@ def check_text(text: str, pairing_baseline: dict[str, list[str]] | None = None) 
             continue
 
         if unreleased and line.lstrip().startswith("- "):
-            if pair_cur is not None and not in_fence and not line.lstrip().startswith(">"):
-                pair_cur.append((lineno, line))
             hm = _ENTRY_HEADING.search(line)
             if hm:
                 title = hm.group(0)
@@ -405,12 +495,11 @@ def check_text(text: str, pairing_baseline: dict[str, list[str]] | None = None) 
                         "请移回对应版本段"
                     )
                     break  # 同一行报一次即可(中英各一条是两行)
-    # R8:文件结尾把最后一个 Unreleased 小节结账;只有一个非空小节时不强制
-    # (单条目刚起草、只有中文条的窗口期,宁少算);R1 重复小节或 R5 重复
-    # 版本头已红时段 / 小节边界不可信,整文件不再叠报配对问题。基线制:
-    # 基线外的未配对条目才红,基线内命中不红(--report 模式列)。
-    _flush_pair_group()
-    nonempty = [g for g in pair_groups if g[1]]
+    # R8:配对检查走共用收集器(_collect_unreleased_items,P2-4);只有一个
+    # 非空小节时不强制(单条目刚起草、只有中文条的窗口期,宁少算);R1 重复
+    # 小节或 R5 重复版本头已红时段 / 小节边界不可信,整文件不再叠报配对问题。
+    # 基线制:不在基线里的未配对条目才红,基线内命中不红(--report 模式列)。
+    nonempty = [g for g in _collect_unreleased_items(text) if g[1]]
     if len(nonempty) >= 2 and not dup_header and not r1_dup:
         base = pairing_baseline if pairing_baseline is not None else _load_baseline()
         for sec, items in nonempty:
@@ -419,8 +508,9 @@ def check_text(text: str, pairing_baseline: dict[str, list[str]] | None = None) 
                     continue
                 problems.append(
                     f"{ln}: Unreleased 小节「{sec}」有一条{_zh_or_en(line)}文条"
-                    "没配成中英一对(基线外新增)—— 中英两条按票号对应补齐,"
-                    "或核对是不是贴错了条"
+                    "没配成中英一对(不在基线里的未配对条目,新写或改过字)"
+                    "—— 中英两条按票号对应补齐,或核对是不是贴错了条"
+                    "(按票号对应,点名行未必是落单那条)"
                 )
     return problems
 
@@ -451,14 +541,30 @@ def main(argv: list[str]) -> int:
 
     # R8 基线三态(2026-12-25 主会话裁):--write-baseline 生成基线文件后退 0;
     # --report 列出基线内命中的存量不配对条目(只读诊断,恒退 0);
-    # 缺省检查 = 基线外新增不配对条目才红。--baseline 显式给基线路径(缺省
+    # 缺省检查 = 不在基线里的未配对条目才红。--baseline 显式给基线路径(缺省
     # 脚本同目录 changelog_pairing_baseline.json),其余非旗标参数 = 待查文件。
+    # 读不了的路径退 2(review-2003 P1-2:2026-12-17 评审 P0 契约「读不了要红」
+    # ——旧版把读败静默成空问题表、退 0 打 ok,五处入口共用此脚本);旗标
+    # 作末参缺值同样退 2 并点明「缺值」,不许被当成待查路径退 0。
     baseline_path: Path | None = None
+    allow_grow: str | None = None  # P1-3 棘轮的扩基线理由(见 --write-baseline)
     rest: list[str] = []
     i = 1
     while i < len(argv):
-        if argv[i] == "--baseline" and i + 1 < len(argv):
+        if argv[i] == "--baseline":
+            if i + 1 >= len(argv):
+                print("--baseline 缺值(末参须带基线文件路径)", file=sys.stderr)
+                return 2
             baseline_path = Path(argv[i + 1])
+            i += 2
+        elif argv[i] == "--allow-grow":
+            # 缺值(末参或紧跟另一个旗标)退 2,不许把旗标当理由吞掉、
+            # 把基线路径当待查文件(2026-12-25 单测踩过一次)。
+            if i + 1 >= len(argv) or argv[i + 1].startswith("--"):
+                print("--allow-grow 缺值(须带理由,如 --allow-grow \"判定变严导致的老条目新哈希\")",
+                      file=sys.stderr)
+                return 2
+            allow_grow = argv[i + 1]
             i += 2
         else:
             rest.append(argv[i])
@@ -472,48 +578,17 @@ def main(argv: list[str]) -> int:
             print(f"{p}: 读不了({exc})", file=sys.stderr)
             return None
 
-    def _scan(p: Path) -> list[tuple[str, list[tuple[int, str]], list[str]]]:
-        """逐文件返回 (路径, 基线内未配对条目, 基线外红行)。"""
+    def _scan(p: Path) -> list[tuple[str, list[tuple[int, str]], list[str]]] | None:
+        """逐文件返回 (路径, 基线内未配对条目, 基线外红行);读不了 = None
+        (P1-2:由调用方退 2,不再静默成空问题表)。"""
         text = _read(p)
         if text is None:
-            return []
+            return None
         problems = check_text(text, pairing_baseline=baseline)
         # 基线内命中只给 --report:重算一遍未配对条目,哈希在基线里的挑出来。
+        # 收集走共用 _collect_unreleased_items(P2-4),与检查路径同一把尺。
         listed: list[tuple[int, str]] = []
-        in_un = False
-        in_fence = False
-        cur_sec = ""
-        groups: list[tuple[str, list[tuple[int, str]]]] = []
-        cur: list[tuple[int, str]] | None = None
-
-        def flush() -> None:
-            nonlocal cur
-            if cur is not None:
-                groups.append((cur_sec, cur))
-                cur = None
-
-        for lineno, line in enumerate(text.splitlines(), 1):
-            if line.lstrip().startswith("```"):
-                in_fence = not in_fence
-                continue
-            if line.startswith("## "):
-                flush()
-                cur_sec = ""
-                in_un = line[3:].strip().lstrip("[").rstrip("]") == "Unreleased"
-                continue
-            if not in_un:
-                continue
-            if line.startswith("### "):
-                flush()
-                cur_sec = line[4:].strip()
-                cur = []
-                continue
-            if line.lstrip().startswith("- ") and not in_fence \
-                    and not line.lstrip().startswith(">"):
-                if cur is not None:
-                    cur.append((lineno, line))
-        flush()
-        nonempty = [g for g in groups if g[1]]
+        nonempty = [g for g in _collect_unreleased_items(text) if g[1]]
         if len(nonempty) >= 2:
             for sec, items in nonempty:
                 for ln, line in _unpaired_items(items):
@@ -523,64 +598,66 @@ def main(argv: list[str]) -> int:
 
     if "--write-baseline" in rest:
         default = Path(__file__).resolve().parent.parent / "doc/CHANGELOG.md"
-        paths = [Path(x) for x in rest if x != "--write-baseline"] or [default]
+        paths = [Path(x) for x in rest
+                 if x not in ("--write-baseline", "--report")] or [default]
         sections: dict[str, set[str]] = {}
+        named: dict[str, tuple[str, str]] = {}  # 哈希 → (小节, 行原文摘录,棘轮点名用)
         for path in paths:
             text = _read(path)
             if text is None:
                 return 2
-            # 与 check_text 同判据:围栏 / 引用块跳过,单非空小节不强制。
-            in_un = False
-            in_fence = False
-            cur_sec = ""
-            groups: list[tuple[str, list[tuple[int, str]]]] = []
-            cur: list[tuple[int, str]] | None = None
-
-            def flush() -> None:
-                nonlocal cur
-                if cur is not None:
-                    groups.append((cur_sec, cur))
-                    cur = None
-
-            for lineno, line in enumerate(text.splitlines(), 1):
-                if line.lstrip().startswith("```"):
-                    in_fence = not in_fence
-                    continue
-                if line.startswith("## "):
-                    flush()
-                    cur_sec = ""
-                    in_un = line[3:].strip().lstrip("[").rstrip("]") == "Unreleased"
-                    continue
-                if not in_un:
-                    continue
-                if line.startswith("### "):
-                    flush()
-                    cur_sec = line[4:].strip()
-                    cur = []
-                    continue
-                if line.lstrip().startswith("- ") and not in_fence \
-                        and not line.lstrip().startswith(">"):
-                    if cur is not None:
-                        cur.append((lineno, line))
-            flush()
-            nonempty = [g for g in groups if g[1]]
+            # 收集走共用 _collect_unreleased_items(P2-4):围栏 / 引用块跳过、
+            # 嵌套子列表不当条目,与检查路径同一把尺;单非空小节不强制。
+            nonempty = [g for g in _collect_unreleased_items(text) if g[1]]
             if len(nonempty) >= 2:
                 for sec, items in nonempty:
                     for _ln, line in _unpaired_items(items):
-                        sections.setdefault(sec, set()).add(_pair_hash(line))
+                        h = _pair_hash(line)
+                        sections.setdefault(sec, set()).add(h)
+                        named.setdefault(h, (sec, line.strip()[:70]))
+        # 棘轮(review-2003 P1-3,先例 check_lineno_refs.py 的 check_base_subset):
+        # 基线只能减不能增——出现旧基线没有的新增哈希即拒绝写入并点名条目,
+        # 不许 --write-baseline 顺手把假红 / 新写落单条洗进基线;确要扩基线
+        # 带 --allow-grow "<理由>",理由打进输出留痕。
+        old_path = baseline_path or _BASELINE_DEFAULT
+        has_old = old_path.exists()  # 首次生成(无旧基线文件)不经棘轮
+        old = _load_baseline(baseline_path) if has_old else {}
+        old_hashes = {h for hs in old.values() for h in hs}
+        new_hashes = {h for hs in sections.values() for h in hs}
+        added = new_hashes - old_hashes if has_old else set()
+        removed = old_hashes - new_hashes if has_old else set()
+        if added and allow_grow is None:
+            print(
+                "基线出现新增条目,拒绝写入(基线只能减不能增,"
+                "--write-baseline 洗白在此拦;新增的落单条应补对偶或修掉,"
+                "确要扩基线请所有者点头并带 --allow-grow \"<理由>\"):",
+                file=sys.stderr,
+            )
+            for h in sorted(added):
+                sec, snippet = named.get(h, ("?", "?"))
+                print(f"  [{sec}] {h}: {snippet}", file=sys.stderr)
+            return 2
         out = baseline_path or _BASELINE_DEFAULT
         payload = {
             "_comment": (
                 "R8 中英配对基线(#1997):存量不配对条目的归一化哈希"
                 "(去列表符与首尾空白后 sha1 前 12 位,按小节分组)。"
-                "生成:python3 scripts/check_changelog_structure.py --write-baseline;"
-                "基线外新增不配对条目才红,基线内命中只在 --report 列出;基线清理另票。"
+                "生成:python3 scripts/check_changelog_structure.py --write-baseline"
+                "(带棘轮:出现旧基线没有的新增哈希即拒绝,基线只能减不能增,"
+                "确要扩基线带 --allow-grow \"<理由>\");"
+                "不在基线里的未配对条目才红,基线内命中只在 --report 列出;基线清理另票。"
+                "语种判法 = 混合(引号条按形状、加粗条按标题段 CJK,2026-12-25 主会话代裁;"
+                "纯形状判在现网出 +139 新增)。2026-12-25 一审回修重生成读数:209 → 65 条"
+                "(+46 / -190,理由见 --allow-grow 留痕与 PR 正文)。"
             ),
             "sections": {k: sorted(v) for k, v in sorted(sections.items())},
         }
         out.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        note = f"(--allow-grow 理由:{allow_grow})" if added else (
+            "" if has_old else "(首次生成,无旧基线可比)")
         print(f"check_changelog_structure: 基线已写 {out}"
-              f"({sum(len(v) for v in payload['sections'].values())} 条哈希)")
+              f"({sum(len(v) for v in payload['sections'].values())} 条哈希,"
+              f"比旧基线 +{len(added)} / -{len(removed)} 条){note}")
         return 0
 
     default = Path(__file__).resolve().parent.parent / "doc/CHANGELOG.md"
@@ -589,7 +666,10 @@ def main(argv: list[str]) -> int:
     problems: list[str] = []
     listed_all: list[str] = []
     for path in paths:
-        for pstr, listed, probs in _scan(path):
+        scanned = _scan(path)
+        if scanned is None:  # P1-2:读不了退 2(报错行 _read 已打)
+            return 2
+        for pstr, listed, probs in scanned:
             problems.extend(f"{pstr}:{p}" for p in probs)
             listed_all.extend(f"{pstr}:{ln}: (基线内,不红) {line.strip()[:70]}"
                               for ln, line in listed)

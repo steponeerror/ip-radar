@@ -438,17 +438,25 @@ def test_swallowed_false_positive_guards(tmp_path) -> None:
 
 
 def test_swallowed_inside_fence_green(tmp_path) -> None:
-    # 围栏代码块里的行不参与 R7/R8(误报防线)。
+    # 围栏代码块里的行不参与 R7/R8(误报防线)。夹具有判别力(review-2003
+    # P2-3:旧夹具围栏内两行恰好配成,删掉围栏防线仍旧绿):围栏内放一条
+    # 「英文吞英文」吞行 + 一条无对偶的中文条——去掉 in_fence 防线后
+    # 吞行撞 R7、中文条撞 R8,双双变红。
     text = (
         "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "- **围栏外成对的(#31,2026-12-25)**:中文。\n"
+        "- \"Outside-fence paired (#31, 2026-12-25)\": en.\n"
         "```text\n"
-        "- **代码块里的(#30,2026-12-25)**:中文。\n"
-        "- \"In-fence (#30, 2026-12-25)\": en.\n"
+        "- \"artex (#1870)\": Tests.- \"Data-dir declaration republishes "
+        "referencing unregistered source names are now reported per file "
+        "instead of taking the service down (#1846)\": body.\n"
+        "- **围栏内落单的中文条(#32,2026-12-25)**:没配对也不红。\n"
         "```\n"
-        "  - **围栏外的中文条(#31,2026-12-25)**:配对照常。\n"
-        "  - **Outside-fence (#31, 2026-12-25)**: paired.\n"
+        "\n### 修复 Fixed\n\n"
+        "- **另一对(#33,2026-12-25)**:中文。\n"
+        "- \"Another pair (#33, 2026-12-25)\": en.\n"
     )
-    assert ccs.check_text(text) == []
+    assert ccs.check_text(text, pairing_baseline={}) == []
 
 
 # R8 Unreleased 小节中英配对(#1997):「两条中文相邻无英文」红在
@@ -464,8 +472,11 @@ _ZH_NO_EN_FIXTURE = pathlib.Path(__file__).with_name("testdata") / (
 
 
 def test_zh_without_en_pair_red() -> None:
-    problems = ccs.check_text(_ZH_NO_EN_FIXTURE.read_text(encoding="utf-8"))
-    assert problems, "两条中文无英文对必须红(基线缺省按脚本目录,夹具条目不在基线里)"
+    # P3-3:与其余 R8 测试统一,显式传 pairing_baseline={},不依赖缺省基线
+    # 文件恰好不含夹具哈希。
+    problems = ccs.check_text(_ZH_NO_EN_FIXTURE.read_text(encoding="utf-8"),
+                              pairing_baseline={})
+    assert problems, "两条中文无英文对必须红"
     assert any("12:" in p and "没配成中英一对" in p for p in problems), problems
     assert any("13:" in p and "没配成中英一对" in p for p in problems), problems
 
@@ -528,7 +539,8 @@ def test_pairing_baseline_outside_red() -> None:
         "  - **新落单的(#9,2026-12-25)**:英文条没写,基线里没有。\n"
     )
     problems = ccs.check_text(text, pairing_baseline={})
-    assert any("14:" in p and "基线外新增" in p for p in problems), problems
+    assert any("14:" in p and "不在基线里的未配对条目" in p for p in problems), problems
+    assert any("点名行未必是落单那条" in p for p in problems), problems  # P2-5 文案
     empty_baseline_hit = {"修复 Fixed": [ccs._pair_hash(
         "- **新落单的(#9,2026-12-25)**:英文条没写,基线里没有。")]}
     assert ccs.check_text(text, pairing_baseline=empty_baseline_hit) == []
@@ -566,3 +578,149 @@ def test_single_section_lone_zh_green() -> None:
     assert ccs.check_text(text) == []
 
 
+# P1-1(review-2003)语种混合判(2026-12-25 主会话代裁):引号英文条正文引
+# 中文词不再被判成中文条(形状判);存量加粗英文条按标题段 CJK 兜底、与各自
+# 加粗中文条保住配对(纯形状判会在现网出 +139 新增,读数见工作日志)。
+def test_quote_en_with_cjk_body_pairs_green() -> None:
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "- **一件事(#1,2026-12-25)**:中文条目。\n"
+        "- \"One thing (#1, 2026-12-25)\": the UI shows 「N 个源等待重建」 "
+        "when sources queue for rebuild.\n"
+        "\n### 修复 Fixed\n\n"
+        "- **另一件(#2,2026-12-25)**:中文条目。\n"
+        "- \"Another (#2, 2026-12-25)\": en.\n"
+    )
+    assert ccs.check_text(text, pairing_baseline={}) == []
+
+
+def test_bold_en_pairs_with_bold_zh_hybrid_green() -> None:
+    # 加粗英文条(标题无 CJK)× 加粗中文条:混合判下配成对;旧整行 CJK 判
+    # 同样配成(本条钉住混合判不退化),纯形状判则双双落单(对照 P1-1 读数)。
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "- **一件事(#1,2026-12-25)**:中文条目。\n"
+        "- **One thing (#1, 2026-12-25)**: English entry.\n"
+        "\n### 修复 Fixed\n\n"
+        "- **另一件(#2,2026-12-25)**:中文条目。\n"
+        "- **Another (#2, 2026-12-25)**: en.\n"
+    )
+    assert ccs.check_text(text, pairing_baseline={}) == []
+
+
+# P1-2(review-2003):读不了的路径退 2(2026-12-17 评审 P0 契约「读不了要
+# 红」);--baseline 作末参缺值同样退 2 并点明「缺值」,不许被当成待查路径
+# 退 0 打 ok。
+def test_unreadable_path_exit_2(tmp_path) -> None:
+    prog = "check_changelog_structure.py"
+    assert ccs.main([prog, str(tmp_path / "nope.md")]) == 2
+    assert ccs.main([prog, "--baseline"]) == 2
+
+
+# P1-3(review-2003):--write-baseline 棘轮(先例 check_lineno_refs.py 的
+# check_base_subset)——写入前对比旧基线,新增哈希 > 0 拒绝(退 2)并点名
+# 条目;--allow-grow "<理由>" 才放行,理由打进输出留痕;缺理由的 --allow-grow
+# 退 2。
+def test_write_baseline_ratchet(tmp_path, capsys) -> None:
+    base_text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "- **一件事(#1,2026-12-25)**:中文条目。\n"
+        "- **One thing (#1, 2026-12-25)**: English entry.\n"
+        "\n### 修复 Fixed\n\n"
+        "- **另一件(#2,2026-12-25)**:中文条目。\n"
+        "- **Another (#2, 2026-12-25)**: en.\n"
+        "- **落单的(#5,2026-12-25)**:英文条没写。\n"
+    )
+    grown_text = base_text.replace(
+        "- **落单的(#5,2026-12-25)**:英文条没写。\n",
+        "- **落单的(#5,2026-12-25)**:英文条没写。\n"
+        "- **新落单的(#9,2026-12-25)**:又一条没配对,基线里没有。\n")
+    cl = tmp_path / "CHANGELOG.md"
+    bl = tmp_path / "baseline.json"
+    prog = "check_changelog_structure.py"
+    cl.write_text(base_text, encoding="utf-8")
+    # 首次写入(无旧基线)放行;
+    assert ccs.main([prog, "--write-baseline", "--baseline", str(bl), str(cl)]) == 0
+    # 撞红后新增一条落单条再写:棘轮拒绝(退 2)并点名新条目;
+    cl.write_text(grown_text, encoding="utf-8")
+    assert ccs.main([prog, "--write-baseline", "--baseline", str(bl), str(cl)]) == 2
+    err = capsys.readouterr().err
+    assert "基线只能减不能增" in err and "新落单的(#9" in err
+    # 缺理由的 --allow-grow 退 2;
+    assert ccs.main([prog, "--write-baseline", "--allow-grow",
+                     "--baseline", str(bl), str(cl)]) == 2
+    # 带理由放行,理由进输出留痕,打印「比旧基线 +N / −M 条」。
+    assert ccs.main([prog, "--write-baseline", "--allow-grow", "评审裁决理由",
+                     "--baseline", str(bl), str(cl)]) == 0
+    out = capsys.readouterr().out
+    assert "评审裁决理由" in out and "+1 /" in out
+
+
+# P1-4(review-2003):R7 对 `- "` 的防误报②改标题形状判——「英文吞英文」
+# 真吞行(#1846 长标题,票号在匹配点后 137 字,旧的 100 字窗压不住)修后
+# 必须红;修前该样 NO R7 HIT(2026-12-25 实测留档工作日志)。
+def test_en_swallows_en_red() -> None:
+    swallowed = ('- "artex (#1870)": Tests.- "Data-dir declaration republishes '
+                 "referencing unregistered source names are now reported per file "
+                 'instead of taking the service down (#1846)": body.')
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### Changed 变更\n\n"
+        "- **甲(#1,2026-12-25)**:中。\n"
+        "- \"A (#1, 2026-12-25)\": en.\n"
+        + swallowed + "\n"
+        "\n### Fixed 修复\n\n"
+        "- **乙(#2,2026-12-25)**:中。\n"
+        "- \"B (#2, 2026-12-25)\": en.\n"
+    )
+    problems = ccs.check_text(text, pairing_baseline={
+        "Changed 变更": [ccs._pair_hash(swallowed)]})
+    assert any("第二个列表项开头" in p and "#1870" in p and "#1846" in p
+               for p in problems), problems
+
+
+# P1-4 防误报不回退:行文引住的 `(" - ",…`(现网行 455/456 的 SHORTLIST 门
+# 引文形态,闭合引号后接逗号、整段没有 `":` 收尾)在标题形状判下照样压掉,
+# 且该对中英条照常配成(R7 与 R8 互不干扰)。
+def test_r7_prose_quote_still_suppressed() -> None:
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### Fixed 修复\n\n"
+        "- **SHORTLIST 门 quote 两阶段比对(#1129,2026-12-20)**:剥平后保留"
+        "列表连字符(\" - \",行首规则不覆盖,加宽会碰散文连字符,未做)"
+        "+ 1 条幽灵 URL。\n"
+        "- \"SHORTLIST gate two-stage quote comparison (#1129, 2026-12-20)\": "
+        "two keep flattened list hyphens (\" - \" after stripping, not covered "
+        "by the line-start rule).\n"
+        "\n### 新增 Added\n\n"
+        "- **另一件(#2,2026-12-25)**:中文条目。\n"
+        "- **Another (#2, 2026-12-25)**: en.\n"
+    )
+    assert ccs.check_text(text, pairing_baseline={}) == []
+
+
+# P2-2(review-2003):条目正文下更深的嵌套子列表行(无票号)不当条目——
+# 不改时该行落单必红;只收与本小节首个列表项同缩进的行。
+def test_nested_sublist_not_entry_green() -> None:
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "- **一件事(#1,2026-12-25)**:中文条目。\n"
+        "     - 嵌套子项:五空格缩进,无票号,不当条目。\n"
+        "- **One thing (#1, 2026-12-25)**: English entry.\n"
+        "\n### 修复 Fixed\n\n"
+        "- **另一件(#2,2026-12-25)**:中文条目。\n"
+        "- **Another (#2, 2026-12-25)**: en.\n"
+    )
+    assert ccs.check_text(text, pairing_baseline={}) == []
+
+
+# P2-5(review-2003):配对键只取标题段票号——中文条正文多引 #9/#10、英文条
+# 没引,不得双双落单;同票号多条时点名行未必是落单那条(文案已注明)。
+def test_pair_by_title_tickets_not_body_green() -> None:
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
+        "- **一件事(#1,2026-12-25)**:中文条目,详见 #9 与 #10。\n"
+        "- \"One thing (#1, 2026-12-25)\": English entry.\n"
+        "\n### 修复 Fixed\n\n"
+        "- **另一件(#2,2026-12-25)**:中文条目。\n"
+        "- **Another (#2, 2026-12-25)**: en.\n"
+    )
+    assert ccs.check_text(text, pairing_baseline={}) == []
