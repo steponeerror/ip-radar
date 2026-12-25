@@ -88,7 +88,7 @@ SCHEDULING_SPECIAL_CASES: dict[str, tuple[str, str]] = {
     # 排队中的源任务给解析轮/运营轮让路(#1049 D3a):占道只认真跑着的
     # 源任务(downloading/loading)与已出队尚未翻态的 _dispatched 集合,
     # queued/throttled 排队中的不算——worker 停摆谓词不变,排队任务
-    # 不出队;出队登记与占道判定同在 _queue_cv 上互斥
+    # 不出队;出队登记与占道判定同在队列条件变量上互斥
     # 另一条特例——日更档源声明刷新周期后一天一刷(工单 #1169):声明了
     # refresh_period_h 的源按声明周期排期(_period_of/_due_at 声明分支),
     # 没声明的日更源维持一天两刷不变

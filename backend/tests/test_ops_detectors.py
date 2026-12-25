@@ -511,7 +511,7 @@ class _HookWaiter:
 
 def test_on_terminal_default_none_zero_intrusion():
     mgr = _make_manager([_FakeTaskSource("ok_src")])
-    assert mgr.on_terminal is None          # 未装配 = 位等价(缺省面)
+    assert mgr.terminal_hooks == ()         # 未装配 = 位等价(缺省面,#2014)
     mgr.enqueue_one("ok_src")
     snap = _wait_terminal(mgr)
     assert snap["tasks"][0]["state"] == "done"
@@ -520,7 +520,7 @@ def test_on_terminal_default_none_zero_intrusion():
 def test_hook_gets_readonly_snapshot_exactly_once():
     mgr = _make_manager([_FakeTaskSource("bad_src", fail=True)])
     hook = _HookWaiter()
-    mgr.on_terminal = hook
+    mgr.register_terminal_hook(hook)
     t = mgr.enqueue_one("bad_src")
     snap = _wait_terminal(mgr)
     seen = hook.wait(1)                    # 等 worker 线程 _settle 跑完回调
@@ -542,7 +542,7 @@ def test_hook_exception_swallowed_state_machine_intact():
         called.set()                       # 证明回调确实被调过并抛错
         raise RuntimeError("detector down")
 
-    mgr.on_terminal = boom
+    mgr.register_terminal_hook(boom)
     bid = mgr.enqueue_batch(["bad_src"])
     snap = _wait_terminal(mgr, wait_batch=True)    # 批次收口完再断言
     assert called.wait(5.0)                        # 回调抛错不反噬状态机
@@ -555,7 +555,7 @@ def test_hook_exception_swallowed_state_machine_intact():
 def test_manager_with_real_detector_item_appears_immediately(mod, ops_env):
     """spec #152 验收面:停用/失败真源 → 失败条目即时出现(装配即活)。"""
     mgr = _make_manager([_FakeTaskSource("spamhaus_drop", fail=True)])
-    mgr.on_terminal = mod.make_download_fail_detector()
+    mgr.register_terminal_hook(mod.make_download_fail_detector())
     mgr.enqueue_one("spamhaus_drop")
     snap = _wait_terminal(mgr)
     assert snap["tasks"][0]["state"] == "failed"   # 任务面照常(旁挂只读)
@@ -580,7 +580,7 @@ def test_terminal_snapshot_carries_partial_failure(mod, ops_env):
     mgr = _make_manager([_PartialTaskSource("vps_geofeeds"),
                          _FakeTaskSource("all_dead", fail=True)])
     hook = _HookWaiter()
-    mgr.on_terminal = hook
+    mgr.register_terminal_hook(hook)
     mgr.enqueue_batch(["vps_geofeeds", "all_dead"])
     snap = _wait_terminal(mgr, wait_batch=True)    # 收口完再读回调结果
     states = {t["source"]: t["state"] for t in snap["tasks"]}
@@ -594,7 +594,7 @@ def test_terminal_snapshot_carries_partial_failure(mod, ops_env):
     assert by_src["all_dead"]["partial_failure"] is None
     # 探测器经此快照即时产条(spec #152 验收面同型)
     mgr2 = _make_manager([_PartialTaskSource("vps_geofeeds")])
-    mgr2.on_terminal = mod.make_download_fail_detector()
+    mgr2.register_terminal_hook(mod.make_download_fail_detector())
     mgr2.enqueue_one("vps_geofeeds")
     _wait_terminal(mgr2)
     [fm] = _wait_items(ops_env)

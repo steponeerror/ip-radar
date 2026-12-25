@@ -323,13 +323,14 @@ _valve_stop: threading.Event | None = None
 
 
 def _ensure_valve_sampler() -> None:
-    """Start the memory-valve sampler thread once per process."""
+    """Start the memory-valve sampler thread once per process (#2014:
+    采样线程经 manager.start_valve_sampler 起,cv 由 manager 自带,
+    本处不再直摸队列条件变量)。"""
     global _valve_stop
     if _valve_stop is not None:
         return
-    from ipdb._registry import valve
     _valve_stop = threading.Event()
-    valve.start_sampler(manager._queue_cv, _valve_stop, interval=2.0)
+    manager.start_valve_sampler(_valve_stop, interval=2.0)
 
 
 _refresh_scheduler = None
@@ -351,19 +352,28 @@ def _auto_refresh_status() -> dict:
     return _refresh_scheduler.auto_refresh_status()
 
 
+_ops_detectors_installed = False
+
+
 def _ensure_ops_detectors() -> None:
     """P1 T2 确定性探测器装配(票 #154,spec #152 §2;生产启动单点,幂等)。
 
-    下载失败探测器 → manager.on_terminal(_tasks._settle 终态缝,只读旁挂:
-    异常全吞,任务状态机零语义变化);超龄探测器 → RefreshScheduler 的
-    on_scan(在 _ensure_refresh_scheduler 构造时装配,扫描节律即探测节律)。
-    装配在 lifespan 而非 import 侧效应:测试进程 import main/_registry 零
-    激活,既有套件位等价;探测面故障经挂点独立兑错,不碰查询门/串行车道。
+    下载失败探测器 → manager.register_terminal_hook(_tasks._settle 终态缝,
+    只读旁挂:异常全吞,任务状态机零语义变化,#2014 注册制取代单槽属性
+    ——make_download_fail_detector() 每调产生新闭包,幂等靠本模块旗标);
+    超龄探测器 → RefreshScheduler 的 on_scan(在 _ensure_refresh_scheduler
+    构造时装配,扫描节律即探测节律)。装配在 lifespan 而非 import 侧效应:
+    测试进程 import main/_registry 零激活,既有套件位等价;探测面故障经
+    挂点独立兑错,不碰查询门/串行车道。注册顺序在 _ensure_warm_hooks 之前
+    (lifespan 装配序),终态钩子按注册序调用 = 探测器先于保温,行为不变。
     """
+    global _ops_detectors_installed
+    if _ops_detectors_installed:
+        return
     from ipdb import _ops_detectors
     from ipdb._registry import manager
-    if getattr(manager, "on_terminal", None) is None:
-        manager.on_terminal = _ops_detectors.make_download_fail_detector()
+    manager.register_terminal_hook(_ops_detectors.make_download_fail_detector())
+    _ops_detectors_installed = True
 
 
 def _ensure_ssd_cache_warm() -> None:
@@ -374,8 +384,8 @@ def _ensure_ssd_cache_warm() -> None:
     读数函数 ipdb._disk_tier.enabled 归并行工单 #619,本处只经
     _ipdb_warm.enabled() 间接调)。
     三个触发点:①暖启动在 _startup() 的 load_db() 之后线程首跑整读;
-    冷启动在整批 done 后经 on_batch_done 整读;②单源重建 done 后经
-    on_terminal 链只读该源;③定期 IP_RADAR_WARM_INTERVAL_H 整读。
+    冷启动在整批 done 后经批完成钩子整读;②单源重建 done 后经终态钩子
+    只读该源;③定期 IP_RADAR_WARM_INTERVAL_H 整读。
     装配在 lifespan 而非 import 侧效应(与探测器同模式,测试进程
     import 零激活)。"""
     _ensure_warm_hooks()
@@ -407,36 +417,18 @@ def _ensure_dns_obs() -> None:
 def _ensure_warm_hooks() -> None:
     """#620 触发点 1/2 的任务系统接线(总开关关着时整个不装,brief §2.4)。
 
-    manager.on_terminal 是单槽(main.py:260 一带探测器已占,#154)——
-    不顶掉:链式包一层,探测器在前原样先跑(异常各自隔离,探测器抛了
-    不拖累保温);整批 done 走新旁挂槽 manager.on_batch_done
-    (_tasks._maybe_finish_batch 锁外消费,与 _settle 的 on_terminal 同纪律)。
-    开关未开时早退,manager 一个字段都不碰——与未装本功能完全一样。
-    幂等(返工评审建议 7):链式包装打标记 _warm_chained,已带标记不再包
-    ——同进程 lifespan 跑两次(测试里多个 TestClient)不再叠成多层链,
-    与 _ensure_ops_detectors 的幂等一致。"""
+    #2014 注册制:保温腿直接 register_terminal_hook / register_batch_done_hook
+    (_tasks._settle / _maybe_finish_batch 锁外消费,按注册序调用、异常各自
+    隔离)。探测器在 lifespan 更早装配(#154),注册序即调用序——探测器
+    先于保温,与旧链式包装行为一致,35 行链式包装删除。开关未开时早退,
+    manager 一个钩子都不注册——与未装本功能完全一样。幂等:register_*
+    对同一函数对象去重,同进程 lifespan 跑两次(测试里多个 TestClient)
+    不叠加。"""
     if not _ipdb_warm.enabled():
         return
     from ipdb._registry import manager
-    prev = manager.on_terminal
-    if getattr(prev, "_warm_chained", False):
-        manager.on_batch_done = _ipdb_warm.on_batch_done
-        return
-
-    def chained_terminal(task: dict) -> None:
-        if prev is not None:
-            try:
-                prev(task)
-            except Exception:
-                logging.getLogger(__name__).warning(
-                    "prior on_terminal hook raised (task=%s source=%s state=%s)",
-                    task.get("id"), task.get("source_name"), task.get("state"),
-                    exc_info=True)
-        _ipdb_warm.on_task_terminal(task)
-
-    chained_terminal._warm_chained = True
-    manager.on_terminal = chained_terminal
-    manager.on_batch_done = _ipdb_warm.on_batch_done
+    manager.register_terminal_hook(_ipdb_warm.on_task_terminal)
+    manager.register_batch_done_hook(_ipdb_warm.on_batch_done)
 
 
 def _recover_ops_rounds() -> None:
@@ -1713,7 +1705,7 @@ async def update_db():
            dependencies=[*_ADMIN_DEPS],
            responses=_ERRS_422_500)
 async def update_db_cancel():
-    manager.cancel_batch(manager._active_batch)
+    manager.cancel_active_batch()
     return {"ok": True}
 
 
