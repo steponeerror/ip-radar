@@ -425,8 +425,8 @@ def stop() -> None:
 def on_task_terminal(task: dict) -> None:
     """触发点 2:源任务终态 done(下载/加载成功)→ 保温该源活动库。
     failed/cancelled 不触发;ops 轮任务不是源,不触发。
-    键名是 Task.to_dict() 的 "source"(#746):钩子链喂的是 to_dict 快照
-    (_tasks._settle → main 链式 on_terminal),旧读 "source_name" 恒取到
+    键名是 Task.to_dict() 的 "source"(#746):钩子吃的是 to_dict 快照
+    (_tasks._settle → 注册的终态钩子,#2014 注册制),旧读 "source_name" 恒取到
     None,单源保温自上线起从未跑过;取不到时 warning 带任务号,不静默
     ——静默的代价是该源新库整段冷页没人知道。"""
     if not enabled():

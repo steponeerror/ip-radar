@@ -47,7 +47,7 @@ NOGAP_CLASSES = {
     "CaidaAsorgSource": ("only {n} aut rows",),
     "CloudRangesSource": (),   # 守卫在 fetch 层(模块级 _fetch_json / _validate_raw / _validate_geofeed),钉子见 NOGAP_MODULE_MARKERS
     "CloudzySource": ("only {n} valid IP lines",),
-    "DbIpCitySource": ("empty gzip",),
+    "DbIpCitySource": ("only {rows} rows",),  # re-2026:#2015 起空件走 0 行下限拒收,旧钉子 'empty gzip' 文案已不存在
     "GeoLiteCitySource": ("maxminddb",),
     "DnsPublicSource": ("only {n} sdns:// lines",),
     "HoneypotFyiSource": ("no valid 'ip, hits' rows",),
