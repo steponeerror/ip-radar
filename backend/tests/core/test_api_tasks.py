@@ -176,7 +176,7 @@ def test_cancel_without_active_batch_cancels_inflight_single_source_task(
     with patch.object(main, "manager", local):
         task = local.enqueue_one("slowsrc")
         task_id = task.id
-        assert local.wait_for_state(task_id, {"downloading", "running"}), \
+        assert local.wait_for_state(task_id, ("downloading",)) == "downloading", \
             "task must reach in-flight before cancel"
         try:
             # 先让任务进 downloading、再开客户端(P2-1:客户端准备耗时
