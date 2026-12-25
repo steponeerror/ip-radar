@@ -753,9 +753,14 @@ def status(root: Path | str) -> tuple[int, list[str]]:
     try:
         from ipdb import _registry as _reg
         from ipdb import _strkeys as _sk
+        # P0-1(review-1995):不声明 hash 键型的源不进留档,也不进落后比对
+        # (谓词与 archive_source_keys 的 A5 豁免共用,惰性导入避免模块级环)。
+        from ipdb._hashretention._hook import _skips_hash_archive
         for name in _reg.known_source_names():
             s = _reg.find_source(name)
             if s is None or not getattr(s, "has_keys", False):
+                continue
+            if _skips_hash_archive(s):
                 continue
             kb = _sk.keys_base(s)
             if kb.parent != root.parent:

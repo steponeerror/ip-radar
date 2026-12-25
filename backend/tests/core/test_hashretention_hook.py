@@ -905,18 +905,35 @@ def test_catchup_private_source_not_leaked(tmp_path, monkeypatch, caplog):
     assert line is None or "lagging" not in line
 
 
-def test_every_hash_declaring_source_is_covered():
-    """#1989 名册级:注册表里 key_types 含 hash 的源逐个 has_keys 为真、
-    lag_state 不抛(无 .ptr 时不算落后、返回 None)。"""
+def test_roster_hash_vs_non_hash_sources_classified_by_lag_state(tmp_path,
+                                                                 monkeypatch):
+    """#1989 名册级(review-1995 P0-1):默认注册表全部 has_keys 源,给每个
+    在临时数据目录种一个 .ptr(纪元 3,无留档记录、拨过 30 分钟宽限)——
+    声明含 hash 键型的源 lag_state 非 None(判落后),不含 hash 的源返回
+    None(修前不认 A5 豁免,后者也被永久判「落后」,状态条挂满假警告)。
+    修前红:skipped 类源(如 urlhaus / smet_nrd)lag_state 返回 LagState
+    且 keys_epoch == 3 而非 None。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    from ipdb._hashretention._hook import _skips_hash_archive
     from ipdb._registry import build_default_registry
     reg = build_default_registry()
-    targets = [s for s in reg._sources
-               if "hash" in (getattr(s, "key_types", ()) or ())]
-    assert targets, "roster empty"
-    for s in targets:
-        assert getattr(s, "has_keys", False) is True, s.name
-        st = _hashretention_mod.lag_state(s, root=Path("/nonexistent-hr"))
-        assert st is None                                 # 无 .ptr → 不判落后
+    covered, skipped = [], []
+    for s in reg._sources:
+        if not getattr(s, "has_keys", False):
+            continue
+        base = _strkeys.keys_base(s)
+        base.parent.mkdir(parents=True, exist_ok=True)
+        _db._write_staged(_db.ptr_path(base), "3")
+        os.utime(_db.ptr_path(base), (time.time() - 7200,) * 2)
+        (covered if not _skips_hash_archive(s) else skipped).append(s)
+    assert covered, "roster: no hash-declaring source found"
+    assert skipped, "roster: no non-hash keyed source found"
+    hr = tmp_path / "hr"          # 不存在的留档目录:当作无记录
+    for s in covered:
+        st = _hashretention_mod.lag_state(s, root=hr)
+        assert st is not None and st.keys_epoch == 3, s.name
+    for s in skipped:
+        assert _hashretention_mod.lag_state(s, root=hr) is None, s.name
 
 
 def test_status_cli_exits_1_and_names_lagging_source(tmp_path, monkeypatch,

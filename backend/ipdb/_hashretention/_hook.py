@@ -38,6 +38,16 @@ _log = logging.getLogger(__name__)
 HASH_PREFIXES = ("md5:", "sha1:", "sha256:", "sha512:")
 
 
+def _skips_hash_archive(source) -> bool:
+    """A5(#1865 设计稿 §2.2)豁免谓词:不声明 hash 键型的源,证据索引里
+    不可能有 HASH_PREFIXES 开头的键,归档必空。归档入口、lag_state、
+    status()、补播名单四处共用(review-1995 P0-1:lag_state 漏了这道
+    豁免,把 urlhaus / smet_nrd 这类只有域名 / URL 键的源永久判「落后」)。
+    未声明 key_types 的鸭子型桩源不跳(getattr None = 保持旧行为)。"""
+    declared = getattr(source, "key_types", None)
+    return declared is not None and "hash" not in declared
+
+
 def _iter_hash_rows(base: Path):
     """流式过滤证据索引里的文件哈希行:先做等价前缀快筛(免把几十万
     条 URL 送进 normalize_url 白跑 urlsplit),再调 key_type_of 复核。
@@ -82,11 +92,8 @@ def archive_source_keys(source, *, root=None, round_at=None,
 
     source_name = getattr(source, "name", None) \
         or getattr(source, "filename", str(source))
-    # A5(#1865 设计稿 §2.2):不声明 hash 键型的源,证据索引里不可能有
-    # HASH_PREFIXES 开头的键,归档全表扫描必空,整段不启动。未声明
-    # key_types 的鸭子型桩源不跳(getattr None = 保持旧行为)。
-    declared = getattr(source, "key_types", None)
-    if declared is not None and "hash" not in declared:
+    # A5(#1865 设计稿 §2.2):谓词见 _skips_hash_archive(共用,不重复写)。
+    if _skips_hash_archive(source):
         _log.info("hash retention: %s declares no hash key types %s — "
                   "skipping archive round", source_name, list(declared))
         return None
@@ -167,6 +174,7 @@ def seed_unarchived_sources(sources=None, *, root=None, now_fn=None,
         else list(_registry.enabled_sources())
     ready = [s for s in src_list
              if getattr(s, "has_keys", False)
+             and not _skips_hash_archive(s)
              and _lmdb.read_ptr(_strkeys.keys_base(s)) is not None]
     if not ready:
         return []
@@ -300,6 +308,8 @@ def lag_state(source, *, root=None, now=None) -> LagState | None:
     mtime),任何异常都不外抛——db-status 不 500 的底线(沿用 #1990 容错
     写法)。键库无已提交纪元(.ptr 缺)→ 返回 None(不判落后,没得比)。"""
     try:
+        if _skips_hash_archive(source):
+            return None             # 不声明 hash 键型的源没有留档可比(P0-1)
         from ipdb import _strkeys
         name = getattr(source, "name", None) \
             or getattr(source, "filename", str(source))
