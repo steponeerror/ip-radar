@@ -12,6 +12,7 @@ StreamingResponse attributes (media_type, headers) and the real body generator
 """
 import asyncio
 import json
+import threading
 import time
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -136,6 +137,70 @@ def test_pause_resume_cancel_are_noop_without_batch(auth_env):
         assert c.post("/api/update-db/pause").status_code == 200
         assert c.post("/api/update-db/resume").status_code == 200
         assert c.post("/api/update-db/cancel").status_code == 200
+
+
+class _SlowSrc:
+    """源形状的最小假对象(同 test_tasks_concurrency._Src 契约):
+    download 慢,让任务真进 in-flight。"""
+
+    name = "slowsrc"
+    download_host = "h"
+
+    def __init__(self):
+        self.download_calls = 0
+
+    def download(self, token=None):
+        self.download_calls += 1
+        time.sleep(1.0)
+
+    def rebuild(self):
+        pass
+
+
+def _wait_state(mgr, task_id, states, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if mgr.task_state(task_id) in states:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_cancel_without_active_batch_cancels_inflight_single_source_task(
+        monkeypatch, auth_env):
+    """#2014 评审 P1-1:无活跃批时 POST /api/update-db/cancel 仍调
+    manager.cancel_batch()(batchless abort 分支),在飞的单源任务被真
+    取消——前端 Abort 对单源更新是真实按钮,不是摆设。"""
+    import main
+    src = _SlowSrc()
+    monkeypatch.setattr(main.manager, "_resolve", lambda n: src)
+    task = main.manager.enqueue_one("slowsrc")
+    task_id = task.id
+    assert _wait_state(main.manager, task_id, {"downloading", "running"}), \
+        "task must reach in-flight before cancel"
+    with _client(admin=True) as c:
+        assert c.post("/api/update-db/cancel").json() == {"ok": True}
+    assert _wait_state(main.manager, task_id,
+                       {"cancelled", "failed", "done"}), \
+        "cancel must terminate the in-flight task"
+    assert main.manager.task_state(task_id) == "cancelled", \
+        "batchless task must be cancelled, not run to completion"
+
+
+def test_ensure_ops_detectors_registers_exactly_once(monkeypatch, tmp_path):
+    """#2014 评审 P2-2:_ensure_ops_detectors 的幂等靠进程级旗标——复位
+    旗标后连调两次,terminal hook 只注册一条探测器腿(不重复装配)。"""
+    import main
+    import ipdb._registry as registry
+    from ipdb._tasks import UpdateManager
+    mgr = UpdateManager(resolve_source=lambda n: None,
+                        lock_for=lambda n: threading.Lock(),
+                        concurrency=1, cost_path=tmp_path / "none.json")
+    monkeypatch.setattr(registry, "manager", mgr)
+    monkeypatch.setattr(main, "_ops_detectors_installed", False)
+    main._ensure_ops_detectors()
+    main._ensure_ops_detectors()
+    assert len(mgr.terminal_hooks) == 1
 
 
 def test_update_source_known_returns_task_id(monkeypatch, auth_env):

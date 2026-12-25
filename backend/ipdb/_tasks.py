@@ -2117,15 +2117,6 @@ class UpdateManager:
         with self._lock:
             return self._by_source.get(name)
 
-    def cancel_active_batch(self) -> None:
-        """Cancel only the currently active batch; no active batch = no-op
-        (does NOT fall through to the batchless abort of cancel_batch()).
-        #2014:/api/update-db/cancel 原直读 manager._active_batch,改走本口。"""
-        with self._lock:
-            active = self._active_batch
-        if active is not None:
-            self.cancel_batch(active)
-
     def start_valve_sampler(self, stop_event: threading.Event,
                             interval: float = 2.0) -> None:
         """Start the memory-valve sampler thread against this manager's own

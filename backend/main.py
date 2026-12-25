@@ -1705,7 +1705,10 @@ async def update_db():
            dependencies=[*_ADMIN_DEPS],
            responses=_ERRS_422_500)
 async def update_db_cancel():
-    manager.cancel_active_batch()
+    # #2014 评审 P1-1:取消路由仍调公开的 cancel_batch()(缺省 None =
+    # 活跃批;无活跃批 = batchless abort,清在飞单源任务)——前端 Abort
+    # 对单源更新是真实按钮,行为与改造前逐位一致。
+    manager.cancel_batch()
     return {"ok": True}
 
 

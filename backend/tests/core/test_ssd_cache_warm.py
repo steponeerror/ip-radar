@@ -15,11 +15,18 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
+import tempfile
 
 import pytest
 
 import ipdb._warm as warm
 from ipdb._tasks import UpdateManager
+
+# #2014 评审 P2-6:测试 manager 的代价账本指到本进程独有的 /tmp 文件,
+# 不读也不写宿主机 data_dir()/rebuild_cost.json(账本会随任务落盘,不能
+# 指进仓内目录)。
+_NO_COST_PATH = Path(tempfile.gettempdir()) / f"ipradar-2014-test-costs-{os.getpid()}.json"
 
 
 class _OkSource:
@@ -41,10 +48,13 @@ class _OkSource:
 
 
 def _local_manager(*sources):
-    """独立 UpdateManager(不摸生产单例的私有属性;测试互不残留)。"""
+    """独立 UpdateManager(不摸生产单例的私有属性;测试互不残留)。
+    cost_path 指到 /tmp 的进程独有文件(缺文件 = 静默空表),不读宿主机
+    数据目录。"""
     by_name = {s.name: s for s in sources}
     return UpdateManager(resolve_source=lambda n: by_name.get(n),
-                         lock_for=lambda n: threading.Lock(), concurrency=1)
+                         lock_for=lambda n: threading.Lock(), concurrency=1,
+                         cost_path=_NO_COST_PATH)
 
 
 class _FakeSource:
@@ -546,8 +556,10 @@ def test_ensure_warm_hooks_prev_raises_warm_leg_still_runs(monkeypatch):
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
 
     def bad_prev(td):
+        called.set()   # #2014 评审 P2-5:先留痕再抛,证明前腿真被调过
         raise RuntimeError("detector boom")
 
+    called = threading.Event()
     mgr.register_terminal_hook(bad_prev)
     calls = []
     warm_ran = threading.Event()
@@ -559,6 +571,7 @@ def test_ensure_warm_hooks_prev_raises_warm_leg_still_runs(monkeypatch):
     monkeypatch.setattr(warm, "on_task_terminal", rec)
     main._ensure_warm_hooks()
     mgr.enqueue_one("x")   # 真任务落终态 → _settle 逐腿调用(隔离在消费侧)
+    assert called.wait(1)   # 前腿真被调过(若被静默丢弃,这里先红)
     assert warm_ran.wait(5)   # 终态可先于钩子可见(wait_snapshot 会赢竞态)
     assert calls == ["x"]
 
@@ -584,11 +597,20 @@ def test_batch_done_hook_fires_exactly_once_through_real_batch(monkeypatch):
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     mgr = _local_manager(_OkSource("x"))
     calls = []
-    mgr.register_batch_done_hook(lambda snapshot: calls.append(snapshot))
+    hook_ran = threading.Event()
+
+    def rec(snapshot):
+        calls.append(snapshot)
+        hook_ran.set()
+
+    mgr.register_batch_done_hook(rec)
     mgr.enqueue_batch(["x"])
     mgr.wait_snapshot(
         lambda s: s["tasks"] and s["tasks"][0]["state"] == "done"
         and s["batch"] is None)
+    # #2014 评审 P2-4:槽清空可先于钩子跑(wait 允许假唤醒),必须等钩子
+    # 自己的落点事件,不能槽一空就断言。
+    assert hook_ran.wait(5)
     assert calls == [{"id": calls[0]["id"], "state": "done",
                       "done": 1, "total": 1}]
 
