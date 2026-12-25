@@ -24,6 +24,12 @@ from .._evidence import Evidence
 from .._source_base import Source
 from ._base import DEFAULT_USER_AGENT
 
+# 行数下限(#2015):2026-11-30 件实测 7,777,816 行
+# (docs/reports/2026-12-25-batch-day2/facts-2015.md §5.1),留约 35% 余量;
+# 月更 dump 只增不减。误拒的解脱 = 删盘上旧原始件让它重下
+# (同 codelake_hashes.py 旁注)。
+_MIN_ROWS = 5_000_000
+
 
 def _v4_int(s: str) -> int | None:
     """Strict dotted-quad parse via inet_pton (C-fast).
@@ -92,21 +98,41 @@ class DbIpCitySource(Source):
 
     def download(self, token=None):
         from ._download import download_file
+
+        def _validate(path):
+            # #2015 落盘前校验(在 scratch 上,经 download_file 的 validate=
+            # 钩子):gzip 模块读到底自动验 CRC32 + ISIZE,截断抛 EOFError、
+            # 篡改抛 BadGzipFile(现行 read(64) 试开对「合法 gzip 外壳 +
+            # 内容截断」放行,facts-2015 §5.2 实测);同时数行,低于
+            # _MIN_ROWS 拒收。此前是先 os.replace 落盘、后试开、坏了
+            # unlink——那时旧件已被顶掉,坏件一来旧件也没了,与
+            # 「证据永不灭失」冲突;现在旧件只在新件验过后才被替换。
+            rows = 0
+            try:
+                with gzip.open(path, "rb") as f:
+                    while True:
+                        chunk = f.read(65536)
+                        if not chunk:
+                            break
+                        rows += chunk.count(b"\n")
+            except Exception as exc:
+                raise RuntimeError(
+                    f"dbip_city: corrupt gzip stream ({exc}); "
+                    f"existing data file kept") from exc
+            if rows < _MIN_ROWS:
+                raise RuntimeError(
+                    f"dbip_city: only {rows} rows (<{_MIN_ROWS}) — "
+                    f"existing data file kept")
+
         try:
             download_file(self.url, self._path, token=token,
-                          headers={"User-Agent": DEFAULT_USER_AGENT})
+                          headers={"User-Agent": DEFAULT_USER_AGENT},
+                          validate=_validate)
         except Exception:
             # early-month: current-month file not published yet → previous month
             download_file(self._prev_month_url, self._path, token=token,
-                          headers={"User-Agent": DEFAULT_USER_AGENT})
-        # try-open validation: corrupt/empty → unlink, LMDB keeps serving (cf. geolite)
-        try:
-            with gzip.open(self._path, "rt", encoding="utf-8", errors="replace") as f:
-                if not f.read(64):
-                    raise ValueError("empty gzip")
-        except Exception:
-            self._path.unlink(missing_ok=True)
-            raise
+                          headers={"User-Agent": DEFAULT_USER_AGENT},
+                          validate=_validate)
 
     def harvest(self):
         if not self._path.exists():

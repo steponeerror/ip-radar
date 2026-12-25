@@ -100,6 +100,14 @@ CASES = [
     # 与 disk 划界:文案含「vanished」但不是盘故障。
     ("RuntimeError", "rebuild", "staging dir vanished: /app/data/dbip_city.lmdb.12.new.99 "
      "— aborting rebuild instead of ghost-building against an unlinked inode (#2001)", "other", None),
+    # #2015:dbip_city / geolite_city 落盘前校验的四条新拒收文案,一律归
+    # parse(#1965 同类:守卫文案落 other 会撑大 other 占比)。后缀
+    # 「existing data file kept」只是给人读的,分类靠守卫词汇本身
+    # (事实包 §6「带后缀就归 parse」的说法经实测不成立)。
+    ("RuntimeError", "download", "dbip_city: corrupt gzip stream (EOFError: truncated); existing data file kept", "parse", None),
+    ("RuntimeError", "download", "dbip_city: only 100 rows (<5000000) — existing data file kept", "parse", None),
+    ("RuntimeError", "download", "geolite_city: cannot open mmdb (bad magic); existing data file kept", "parse", None),
+    ("RuntimeError", "download", "geolite_city: only 200 mmdb nodes (<3000000) — existing data file kept", "parse", None),
 ]
 
 
