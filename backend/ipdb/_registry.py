@@ -2185,9 +2185,11 @@ class Registry:
         stale_sources = [s.name for s, h in zip(enabled, healths) if h.is_stale]
         # #1043 H2:哈希留档落后警告。名单直接从按 allowed 收窄后的 enabled
         # 取(与 stale_sources 同一道隔离线,私源名不向未点名者泄露);
-        # read_lag 内部自带异常兑底,db-status 绝不 500。
+        # lag_warning_line 自带异常兑底,db-status 绝不 500。
+        # #1989:传源对象(纪元等式要 keys_base 源定位,名字串定位不了);
+        # 函数内部按对象名收窄,私源名仍不出海。
         from . import _hashretention
-        lag_warn = _hashretention.lag_warning_line(s.name for s in enabled)
+        lag_warn = _hashretention.lag_warning_line(enabled)
         warnings = [lag_warn] if lag_warn else []
         return {
             "last_updated": last_updated,
@@ -2358,7 +2360,7 @@ def rescan_data_sources() -> dict:
                 changed.append(inst.name)
                 # P2-6 残留(review-1797-t4a-3-r2):added 名字也要进取消/
                 # 在飞判定——跨两次扫描「删了又加」时旧任务不被取消,
-                # 入队会被同源去重吞掉;全新名字在 _by_source 查不到,自然空转。
+                # 入队会被同源去重吞掉;全新名字在 manager 任务表查不到,自然空转。
                 touched_names.add(inst.name)
                 enqueue_plan.append((inst.name, None))
                 if prev is not None:
@@ -2487,7 +2489,7 @@ def rescan_data_sources() -> dict:
         # 不自动入队刷新(入队会被同源去重吞掉)。
         in_flight_running: set[str] = set()
         for name in sorted(touched_names | dropped):
-            tid = manager._by_source.get(name)
+            tid = manager.active_task_id(name)
             if not tid:
                 continue
             manager.cancel(tid)

@@ -34,9 +34,14 @@ from ipdb._hashretention._query import (
     source_retention,
 )
 from ipdb._hashretention._hook import (
+    LagState,
     archive_source_keys,
+    catchup_candidates,
+    catchup_enabled,
     join_seed_for_test,
+    lag_state,
     lag_warning_line,
+    seed_thread_alive,
     seed_unarchived_sources,
     start_seed_background,
     stop_seed,
@@ -65,6 +70,11 @@ __all__ = [
     "stop_seed",
     "join_seed_for_test",
     "lag_warning_line",
+    "lag_state",              # #1989:落后态(纪元等式)读面
+    "catchup_candidates",     # #1989:补播名单(纪元等式,.count 升序)
+    "catchup_enabled",        # #1989 R5:补播开关读数
+    "seed_thread_alive",      # #1989:播种线程在跑与否(调度器重拉前看)
+    "LagState",
     # ── H3(#1044)查询面 ──
     "apply_retention",
     "lookup_all",            # P1-1(评审 2026-12-15):持锁一次性「开→查→关」帮手

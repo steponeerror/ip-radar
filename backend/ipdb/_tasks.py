@@ -416,18 +416,16 @@ class UpdateManager:
         self._host_locks: dict[str, threading.Lock] = {}
         self._host_guard = threading.Lock()
 
-        # P1 T2 确定性探测器旁挂(票 #154,spec #152 §2):终态回调,入参 =
-        # task.to_dict() 只读快照。None = 无消费者(位等价:既有测试/未装配
-        # 路径零行为变化);装配在 main.lifespan(_ops_detectors),本模块零
-        # 存储依赖。回调在 _settle 收口处只读消费,异常全吞 + log——探测面
-        # 故障不得反噬任务状态机/串行车道/查询门。
-        self.on_terminal: Optional[Callable[[dict], None]] = None
-
-        # 批次完成旁挂(#620 缓存盘保温,2026-11-29):整批翻 done 时消费
-        # to_dict() 只读快照。与 on_terminal 同纪律:None = 无消费者(位等价,
-        # 既有测试零行为变化);_maybe_finish_batch 里锁外只读消费,异常全吞
-        # + 警告日志——保温面故障不得反噬任务状态机。
-        self.on_batch_done: Optional[Callable[[dict], None]] = None
+        # 终态/批完成钩子注册表(#2014,取代旧 on_terminal / on_batch_done
+        # 单槽属性):消费方经 register_terminal_hook / register_batch_done_hook
+        # 注册,按注册顺序依次调用(main.lifespan 先探测器 #154 后保温 #620,
+        # 顺序 = 生产行为顺序)。入参 = to_dict() 只读快照;无注册 = 无消费
+        # (位等价:既有测试/未装配路径零行为变化)。每条钩子异常各自隔离
+        # (全吞 + 警告日志)——单个钩子故障不得反噬任务状态机/串行车道/
+        # 查询门,也不得拖累后续钩子。幂等 = 同一函数对象重复注册不叠加。
+        self._terminal_hooks: list[Callable[[dict], None]] = []
+        self._batch_hooks: list[Callable[[dict], None]] = []
+        self._hook_lock = threading.Lock()
 
         # ops 轮串行车道(P2 票 #134,裁①闸二):在飞 ops 轮 task_id;非 None
         # 时 worker 全局停摆(轮次与源更新互斥,964MB 小机 OOM 前科),
@@ -758,9 +756,11 @@ class UpdateManager:
             return False
 
     def _maybe_finish_batch(self):
-        # on_batch_done 快照(#620):锁外消费(与 _settle 的 on_terminal 同序
-        # ——回调不持 self._lock,保温整读 25 s 级绝不占锁),锁内只取快照。
+        # 批完成钩子快照(#620):锁外消费(与 _settle 的终态钩子同序——
+        # 回调不持 self._lock,保温整读 25 s 级绝不占锁),锁内只取快照
+        # 与钩子名单(#2014:注册制,按注册顺序依次调用,异常各自隔离)。
         done_snapshot = None
+        batch_hooks: list = []
         finished = False
         with self._lock:
             if not self._active_batch:
@@ -796,7 +796,9 @@ class UpdateManager:
             # 活跃批次(提前返回的分支不碰 _go)。
             self._go.set()
             finished = True
-            if self.on_batch_done is not None:
+            with self._hook_lock:
+                batch_hooks = list(self._batch_hooks)
+            if batch_hooks:
                 done_snapshot = b.to_dict()
         if finished:
             # _go.set() 本身不唤醒 cv-wait 的 worker(Event 与条件变量无关),
@@ -805,11 +807,12 @@ class UpdateManager:
             with self._queue_cv:
                 self._queue_cv.notify_all()
         if done_snapshot is not None:
-            try:
-                self.on_batch_done(done_snapshot)
-            except Exception:
-                logger.warning("on_batch_done hook raised for batch %s",
-                               done_snapshot.get("id"), exc_info=True)
+            for hook in batch_hooks:
+                try:
+                    hook(done_snapshot)
+                except Exception:
+                    logger.warning("batch-done hook raised for batch %s",
+                                   done_snapshot.get("id"), exc_info=True)
 
     # --- pause / resume / cancel (Task 5) ---
     def pause(self):
@@ -873,7 +876,7 @@ class UpdateManager:
             self._queue = deque(t for t in self._queue if t != task_id)
             self._queue_cv.notify_all()
             settle_task = task
-        # _settle 会跑 on_terminal 用户钩子,必须在 _queue_cv 外调(#1106:
+        # _settle 会跑终态钩子,必须在 _queue_cv 外调(#1106:
         # 持 cv 调它会卡死所有 worker;钉子
         # test_ops_round_not_blocked_by_terminal_task_settle_window 用的就是
         # 阻塞钩子)。#411:排队中分支落终态(_write_state 不唤醒)后的唤醒
@@ -926,7 +929,7 @@ class UpdateManager:
                 if self._ops_active is not None:
                     return None, "round"
                 # 已派发集合只拦未进终态的(P1-3 #1049 修批):任务落终态
-                # 后要等 _settle、终态回调(on_terminal)、worker 的 finally
+                # 后要等 _settle、终态钩子、worker 的 finally
                 # 跑完才 discard,这段调度延迟不再误挡轮次;任务对象缺失
                 # (已清扫)时按占道保守处理。刚出队未翻态(queued)与
                 # _run_task 意外异常尚未落终态的任务照样被拦(T10a-④)。
@@ -1165,7 +1168,7 @@ class UpdateManager:
         running/终态,源任务不许 running)→ 写字段 → 发 task 事件。返回值无;
         守门返回 False(仅记录模式下从终态 done/failed/cancelled 出发的非法写入;
         #488 评审建议改 2 把 cancelled 并入)时不写字段
-        不发事件——终态下游(_settle、on_terminal、调度器退避、告警)都按终态
+        不发事件——终态下游(_settle、终态钩子、调度器退避、告警)都按终态
         消费,覆盖会造出假 failed 告警;车道清理/唤醒等下游动作由调用点
         (finish_ops_round / cancel / _set_state)在本方法之后照走,任务线程
         不因这张表卡住。不取 self._lock(调用点自己决定持不持:cancel() 不持,
@@ -2042,7 +2045,7 @@ class UpdateManager:
                 task._settled = True
         self._maybe_finish_batch()
         # #1564 失败账写入(唯一写点,design-1564 §3.2):_settled 旗标保证
-        # 恰好一次;锁段之外,写账失败只打警告、不碰状态机(与 on_terminal
+        # 恰好一次;锁段之外,写账失败只打警告、不碰状态机(与终态
         # 钩子吞异常同一规矩)。硬失败 = 终态 failed;done-但部分失败 = 每个
         # 失败清单一行(带 feed)。软失败(done 但文件未重写)在调度器
         # _reconcile 的警告分支记(那里才知道 mtime 没动),不在送。
@@ -2056,19 +2059,73 @@ class UpdateManager:
                                task.id, task.source_name, task.state,
                                exc_info=True)
         # P1 T2 终态旁挂(票 #154):_settled 幂等保证恰好一次;快照只读
-        # (dict 拷贝,不传活 task 对象),回调异常吞掉只留警告日志。
-        hook = self.on_terminal
-        if hook is not None and task.state in TASK_STATES_TERMINAL:
-            try:
-                hook(task.to_dict())
-            except Exception:
-                logger.warning("on_terminal hook raised for %s(%s/%s)",
-                               task.id, task.source_name, task.state,
-                               exc_info=True)
+        # (dict 拷贝,不传活 task 对象),每条钩子异常吞掉只留警告日志、
+        # 不拖累后续钩子(#2014:注册制按序调用,取代单槽属性)。
+        if task.state in TASK_STATES_TERMINAL:
+            with self._hook_lock:
+                hooks = list(self._terminal_hooks)
+            snapshot = task.to_dict()
+            for hook in hooks:
+                try:
+                    hook(snapshot)
+                except Exception:
+                    logger.warning("terminal hook raised for %s(%s/%s)",
+                                   task.id, task.source_name, task.state,
+                                   exc_info=True)
         # #411:终态记账(b.done 递增 / _maybe_finish_batch 清槽)也唤醒
         # 谓词等待者——「全终态」为真后批释放断言不再靠时序窗口。此刻
         # 不持任何锁(落账/hook 均已返回)。
         self._notify_lifecycle()
+
+    # --- #2014 钩子注册面(main.lifespan 装配,测试走同一入口)---
+    def register_terminal_hook(self, hook: Callable[[dict], None]) -> None:
+        """Register a task-terminal hook (receives the Task.to_dict() read-only
+        snapshot). Idempotent by identity: re-registering the same function
+        object is a no-op. Hooks run in registration order at _settle, each
+        exception-isolated (a raising hook is logged and skipped; later hooks
+        still run — #746 判例:单槽链式包装装错曾让保温腿整段不跑)."""
+        with self._hook_lock:
+            if any(h is hook for h in self._terminal_hooks):
+                return
+            self._terminal_hooks.append(hook)
+
+    def register_batch_done_hook(self, hook: Callable[[dict], None]) -> None:
+        """Register a batch-done hook (batch.to_dict() snapshot when the whole
+        batch flips done). Same order / identity-idempotence / isolation
+        discipline as register_terminal_hook."""
+        with self._hook_lock:
+            if any(h is hook for h in self._batch_hooks):
+                return
+            self._batch_hooks.append(hook)
+
+    @property
+    def terminal_hooks(self) -> tuple:
+        """Read-only view of registered terminal hooks, in call order."""
+        with self._hook_lock:
+            return tuple(self._terminal_hooks)
+
+    @property
+    def batch_hooks(self) -> tuple:
+        """Read-only view of registered batch-done hooks, in call order."""
+        with self._hook_lock:
+            return tuple(self._batch_hooks)
+
+    def active_task_id(self, name: str) -> Optional[str]:
+        """Task id currently registered for `name` (lock-guarded); None when
+        the source has no live task. #2014:_registry 源替换链原直读
+        manager._by_source,改走本公开查询。"""
+        with self._lock:
+            return self._by_source.get(name)
+
+    def start_valve_sampler(self, stop_event: threading.Event,
+                            interval: float = 2.0) -> None:
+        """Start the memory-valve sampler thread against this manager's own
+        queue condition variable (#2014:调用方不再摸 _queue_cv)。valve 未绑
+        (测试缺省 None)= 不起线程。target 变化时 valve 内部 notify 本 cv,
+        唤醒 _worker。"""
+        if self._valve is None:
+            return
+        self._valve.start_sampler(self._queue_cv, stop_event, interval=interval)
 
     def _write_failure_rows(self, task: Task) -> None:
         """#1564:任务终态 → failure_events 行(design-1564 §3.2/§3.4)。

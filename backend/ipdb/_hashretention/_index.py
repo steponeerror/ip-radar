@@ -278,6 +278,7 @@ def compact(root: Path, *, map_size: int, factor: float = 2.0,
         try:
             for rdb, wdb in ((rstats, wstats), (rev, wev)):
                 batch = []
+                copied = 0
                 with renv.begin() as rtxn:
                     cur = rtxn.cursor(db=rdb)
                     ok = cur.first()
@@ -285,10 +286,18 @@ def compact(root: Path, *, map_size: int, factor: float = 2.0,
                         batch.append((cur.key(), cur.value()))
                         if len(batch) >= BATCH_COMMIT:
                             _put_batch(wenv, wdb, batch)
+                            copied += len(batch)
+                            # #1993:压实逐批心跳(授权面经主会话 06:57 扩到
+                            # 本文件,仅此一处):归档后压实在重建子进程里是
+                            # 静默长段,节流在 heartbeat_stage 内部,无 sink
+                            # (父进程车道 / 播种线程)时纯 no-op。
+                            _lmdb.heartbeat_stage("compact", copied)
                             batch = []
                         ok = cur.next()
                 if batch:
                     _put_batch(wenv, wdb, batch)
+                    copied += len(batch)
+                    _lmdb.heartbeat_stage("compact", copied)
             # 核对:两张表条数相等,不等不切指针(lmdb 2.3.0 per-db 统计走 txn.stat)
             with renv.begin() as rtxn, wenv.begin() as wtxn:
                 if rtxn.stat(rstats)["entries"] != wtxn.stat(wstats)["entries"] \
