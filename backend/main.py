@@ -355,7 +355,7 @@ def _auto_refresh_status() -> dict:
 _ops_detectors_installed = False
 
 
-def _ensure_ops_detectors() -> None:
+def _ensure_ops_detectors(manager=None, *, _reset_flag: bool = False) -> None:
     """P1 T2 确定性探测器装配(票 #154,spec #152 §2;生产启动单点,幂等)。
 
     下载失败探测器 → manager.register_terminal_hook(_tasks._settle 终态缝,
@@ -366,12 +366,19 @@ def _ensure_ops_detectors() -> None:
     测试进程 import main/_registry 零激活,既有套件位等价;探测面故障经
     挂点独立兑错,不碰查询门/串行车道。注册顺序在 _ensure_warm_hooks 之前
     (lifespan 装配序),终态钩子按注册序调用 = 探测器先于保温,行为不变。
+    manager / _reset_flag 是只给测试用的参数缝(私名 patch 基线只许降,
+    #557):manager 缺省取注册表单例;_reset_flag 仅供测试复位旗标。
     """
     global _ops_detectors_installed
+    if _reset_flag:
+        _ops_detectors_installed = False
+        return
     if _ops_detectors_installed:
         return
     from ipdb import _ops_detectors
-    from ipdb._registry import manager
+    if manager is None:
+        from ipdb._registry import manager as _registry_manager
+        manager = _registry_manager
     manager.register_terminal_hook(_ops_detectors.make_download_fail_detector())
     _ops_detectors_installed = True
 

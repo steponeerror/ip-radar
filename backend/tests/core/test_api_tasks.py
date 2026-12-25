@@ -167,39 +167,43 @@ def _wait_state(mgr, task_id, states, timeout=5.0):
 
 
 def test_cancel_without_active_batch_cancels_inflight_single_source_task(
-        monkeypatch, auth_env):
+        tmp_path, auth_env):
     """#2014 评审 P1-1:无活跃批时 POST /api/update-db/cancel 仍调
     manager.cancel_batch()(batchless abort 分支),在飞的单源任务被真
-    取消——前端 Abort 对单源更新是真实按钮,不是摆设。"""
+    取消——前端 Abort 对单源更新是真实按钮,不是摆设。路由读的是 main
+    模块级 manager 名字,换本地 manager 不摸私名(patch 基线只许降,#557)。"""
     import main
+    from ipdb._tasks import UpdateManager
     src = _SlowSrc()
-    monkeypatch.setattr(main.manager, "_resolve", lambda n: src)
-    task = main.manager.enqueue_one("slowsrc")
-    task_id = task.id
-    assert _wait_state(main.manager, task_id, {"downloading", "running"}), \
-        "task must reach in-flight before cancel"
-    with _client(admin=True) as c:
-        assert c.post("/api/update-db/cancel").json() == {"ok": True}
-    assert _wait_state(main.manager, task_id,
-                       {"cancelled", "failed", "done"}), \
-        "cancel must terminate the in-flight task"
-    assert main.manager.task_state(task_id) == "cancelled", \
+    local = UpdateManager(resolve_source=lambda n: src,
+                          lock_for=lambda n: threading.Lock(),
+                          concurrency=1, cost_path=tmp_path / "none.json")
+    with patch.object(main, "manager", local):
+        task = local.enqueue_one("slowsrc")
+        task_id = task.id
+        assert _wait_state(local, task_id, {"downloading", "running"}), \
+            "task must reach in-flight before cancel"
+        with _client(admin=True) as c:
+            assert c.post("/api/update-db/cancel").json() == {"ok": True}
+        assert _wait_state(local, task_id,
+                           {"cancelled", "failed", "done"}), \
+            "cancel must terminate the in-flight task"
+    assert local.task_state(task_id) == "cancelled", \
         "batchless task must be cancelled, not run to completion"
 
 
-def test_ensure_ops_detectors_registers_exactly_once(monkeypatch, tmp_path):
+def test_ensure_ops_detectors_registers_exactly_once(tmp_path):
     """#2014 评审 P2-2:_ensure_ops_detectors 的幂等靠进程级旗标——复位
-    旗标后连调两次,terminal hook 只注册一条探测器腿(不重复装配)。"""
+    旗标后连调两次,terminal hook 只注册一条探测器腿(不重复装配)。
+    复位走 _reset_flag 参数缝(私名 patch 基线只许降,#557)。"""
     import main
-    import ipdb._registry as registry
     from ipdb._tasks import UpdateManager
     mgr = UpdateManager(resolve_source=lambda n: None,
                         lock_for=lambda n: threading.Lock(),
                         concurrency=1, cost_path=tmp_path / "none.json")
-    monkeypatch.setattr(registry, "manager", mgr)
-    monkeypatch.setattr(main, "_ops_detectors_installed", False)
-    main._ensure_ops_detectors()
-    main._ensure_ops_detectors()
+    main._ensure_ops_detectors(mgr, _reset_flag=True)
+    main._ensure_ops_detectors(mgr)
+    main._ensure_ops_detectors(mgr)
     assert len(mgr.terminal_hooks) == 1
 
 
