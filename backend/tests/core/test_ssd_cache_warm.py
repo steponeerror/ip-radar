@@ -780,6 +780,12 @@ def test_startup_round_reads_real_files_after_refresh_idle(tmp_path,
     """T9:小数据集真读——忙时不出现整读完成行,停下后出现「2 files」。"""
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
+    # 留档索引保温(#1046)不进本用例口径:CI 全量(2026-12-25 run
+    # 51706663886)里先序用例把哈希留档索引留进了会话数据目录,整读行变
+    # 「3 files」顶掉下面的「2 files」等待(测试间顺序污染,PR #1995
+    # 的新增播种/补播线程是嫌疑写入方)。本用例只考 v4 数据文件,把
+    # 留档名单钉成空,免得隐性依赖「会话目录里没有留档索引」。
+    monkeypatch.setattr(warm, "retention_index_files", lambda: [])
     a = _make_source(tmp_path, "a", with_ptr=True)
     b = _make_source(tmp_path, "b", with_ptr=True)
     files = [tmp_path / "a.lmdb.7" / "data.mdb",
@@ -797,3 +803,17 @@ def test_startup_round_reads_real_files_after_refresh_idle(tmp_path,
         busy["v"] = False
         assert _wait_until(lambda: "ssd-cache warm: 2 files" in caplog.text, 5)
     assert "starting after" in caplog.text
+
+
+def test_startup_round_ignores_stray_retention_index(tmp_path, monkeypatch,
+                                                     caplog):
+    """钉子(#1995 CI 顺序污染):数据目录里先被留了哈希留档索引,再跑
+    T9 仍绿——修前 T9 不钉留档名单,第三份文件把整读行顶成「3 files」,\n    「2 files」等待 5 秒超时(CI run 51706663886 实红)。"""
+    monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
+    monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
+    # default_root() 现读 data_dir:污染落进本用例自己的数据目录,不碰
+    # 真会话目录。
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    _make_retention_root(tmp_path)
+    test_startup_round_reads_real_files_after_refresh_idle(
+        tmp_path, monkeypatch, caplog)
