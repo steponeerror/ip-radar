@@ -6,6 +6,7 @@
 
 | 想知道什么 | 首记 | 状态 | 闭环指针 |
 |---|---|---|---|
+| validin_phish_feed 按块的 `# Reference:` 出处要不要挂到块内每条证据的 extra(出处即到查询面;review-1811 P2-9 建议,不在 #1811 做) | 2026-12-22 | open | 原始文件可回算,哲学 1 不破;挂 extra 成本低,立案时顺带裁部分块(Unit42 CSV 等)是否按 SOURCE-ADMISSION §1.5 记疑似转载 |
 | 查解析器 IP 说不出是什么(service) | <2026-10-10 | 已闭 | dns_public + root_servers,PR #97/#98(普查判例) |
 | IP 所在时区 | 2026-10-10 | 已立项（2026-10-10 信息维度批，geolite harvest 透传） | GeoLite2 mmdb 自带 time_zone,harvest 现丢弃;库内扩展非新源(census 矩阵行 1) |
 | IP 的注册分配元数据(RIR/分配日期/allocated·assigned·available) | 2026-10-10 | 已立项（2026-10-10 信息维度批，新源 rir_delegated） | rir_delegated:五 RIR delegated-extended,日更免登录(census 矩阵行 2) |
