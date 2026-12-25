@@ -81,10 +81,9 @@ DOC_FILES = (
     "doc/GLOSSARY.md",   # 评审 P2-2:源底座条的活计数(登记总数口径)同属漂移面,入闸
     "assets/social-preview.svg",   # #451:图字里的公开源总数(旧 29 漂移判例)
     "assets/diagrams/pipeline.svg",   # #972:README 管线图(静态 SVG,生成物);原钉 Mermaid 标签的带钥数腿改指这里
-    "assets/diagrams/pipeline.zh-CN.svg",  # #972:同上,中文版
-    "integrations/wazuh/README.md",  # #451:集成文档口径同漂移面
-    "integrations/wazuh/custom-ipradar",  # #451:集成脚本头注(评审发现:「29 fused public feeds」漏网)
-    "scripts/fail2ban/ipradar.conf",  # #451:同上(「fuses 29 public feeds」漏网)
+    "assets/diagrams/pipeline.zh-CN.svg",  # #972:同上，中文版
+    # 三个集成件（wazuh README / custom-ipradar / fail2ban conf）2026-12-25 删数字出列
+    # （卡 2 U1，所有者裁决 Q6：直接删数字不做生成件；再写回由测试钉住）。
 )
 
 # 英文/中文数词(文档里 keyed/keys 有拼写数词形态,如 "The seven keyed sources";
@@ -527,15 +526,6 @@ _CHECKS: tuple[tuple[str, re.Pattern, tuple[str, ...], str], ...] = (
      ("keyless_public", "keyed"), "免钥公开源数/带钥源数(README 管线图,#972)"),
     ("assets/diagrams/pipeline.zh-CN.svg", re.compile(r"(\d+) 个免密钥，(\d+) 个要密钥"),
      ("keyless_public", "keyed"), "免钥公开源数/带钥源数(README 管线图,#972)"),
-    ("integrations/wazuh/README.md", re.compile(r"IPs: (\d+) fused feeds"),
-     ("public_total",), "公开源总数(wazuh 集成,#451)"),
-    # 集成件头注里的旧写法「N public feeds」/「N fused public feeds」(2026-11-25
-    # 评审发现:首版正则「N (public )?(sources|feeds)」匹配不上「N fused public feeds」,
-    # 也没扫 scripts/,两处「29」漏网——腿的句式要照真文档写,不照想象写)
-    ("scripts/fail2ban/ipradar.conf", re.compile(r"fuses (\d+) public feeds"),
-     ("public_total",), "公开源总数(fail2ban 集成头注,#451)"),
-    ("integrations/wazuh/custom-ipradar", re.compile(r"(\d+) fused public feeds"),
-     ("public_total",), "公开源总数(wazuh 集成脚本头注,#451)"),
 )
 
 

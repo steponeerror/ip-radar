@@ -415,8 +415,8 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
       + `然后重跑 add-lift。检查尾 30 行:\n${tailOf(`${e.stdout ?? ""}\n${e.stderr ?? ""}`, 30)}`);
   }
   // 3. 文档计数与源表(#1075 步骤 6:计数同步单源化——原四个 bump* +1 函数退役,改调
-  //    scripts/check_source_counts.py --fix(读数口径单源,顺带把替代文字/GLOSSARY/social-preview/
-  //    wazuh/fail2ban 这些以前靠人手的十来处一起改)。顺序=先插手册附录源表行再跑 --fix:
+  //    scripts/check_source_counts.py --fix(读数口径单源,顺带把 README / MANUAL /
+  //    GLOSSARY / 社会预览图这几处一起改;集成件源数已删,不再进比对面)。顺序=先插手册附录源表行再跑 --fix:
   //    计数脚本核「源表名单与登记表一致」,缺行时 --fix 直接红;--fix 幂等(改到派生值,非 +1;
   //    #1075 修批 P1-2:源表行查重、示意图先重出——红了以后按提示重跑不再卡死)。
   const edit = (rel, fn, what) => {
