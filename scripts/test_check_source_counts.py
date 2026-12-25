@@ -46,7 +46,7 @@ def test_derive_real_tree_pins_caliber():
 
 
 def test_real_docs_all_green():
-    counts = csc.derive_counts()
+    counts = csc.derive_all()   # 含 #2013 新派生面(证据索引/基础设施过滤)
     errors = []
     for rel in csc.DOC_FILES:
         errors += csc.check_doc(REPO / rel, counts, rel)   # rel=仓根相对路径:子目录腿(svg/wazuh)按路径命中,不只按文件名
@@ -160,7 +160,7 @@ def test_derive_duplicate_name_fails_loud(tmp_path):
 
 def _mutated_copy(tmp_path, rel, pattern, repl, counts=None):
     """真文档副本上做一处替换,返回 check_doc 错误列表。"""
-    counts = counts or csc.derive_counts()
+    counts = counts or csc.derive_all()   # 含 #2013 新派生面(MANUAL/GLOSSARY 新腿要吃)
     text = (REPO / rel).read_text(encoding="utf-8")
     new, n = re.subn(pattern, repl, text, count=1)
     assert n == 1, f"fixture 替换未命中: {rel} {pattern}"
