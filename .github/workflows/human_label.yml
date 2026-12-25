@@ -1,0 +1,33 @@
+# 真人标签「this is human」(2026-12-25 所有者令):本仓用编码 agent 开发,维护者账号
+# steponeerror 名下同时有本人和 agent 开的 issue / PR,真人贡献会被淹没。
+# 规则:steponeerror 以外的人开的 issue / PR,以及被他们评论过的 issue / PR,自动打标签;
+# 维护者账号(本人 + agent)和机器人([bot] 结尾的账号)不打。准则见 .github/CONTRIBUTING.md。
+# 不持任何门:只加标签,不挡合并。pull_request_target 与 issue_comment 带写令牌运行,
+# 所以这里不检出代码、不把事件里的标题 / 正文拼进命令,只用数字编号。
+name: Human label (this is human)
+
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  label:
+    if: >-
+      github.actor != 'steponeerror' &&
+      !endsWith(github.actor, '[bot]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add "this is human" to the issue or pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: gh api --method POST "repos/${{ github.repository }}/issues/${NUMBER}/labels" -f "labels[]=this is human"
