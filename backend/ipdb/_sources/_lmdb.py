@@ -1163,11 +1163,19 @@ def cleanup_stale(base: Path) -> None:
             # 路径的不在场证明只能靠「无痕」反推,与「应用外删除」在证据
             # 上不可区分。PermissionError 也归活:进程存在,只是属主不同
             # (宁少删)。死 pid = 崩溃残留,照删口径不变,但留一行删除
-            # 日志留证据。
+            # 日志留证据。pid 会复用(容器重启从 1 重排、线程 TID 同池):
+            # 崩溃残留的小号暂存可能撞上活线程 → 残留暂留(有界:`_Lane`
+            # 同 pid 自清、`drop_staging` 失败终态无条件删、启动早于计数
+            # 走到的残留会被清),每 boot 一条 WARNING 即发现渠道。
             pid = int(parts[-1])
+            dead = False
             try:
                 os.kill(pid, 0)
             except ProcessLookupError:
+                dead = True
+            except PermissionError:
+                pass                          # 进程存在,属主不同:归活
+            if dead:
                 shutil.rmtree(child, ignore_errors=True)
                 logger.info("cleanup_stale %s: removed stale staging dir %s "
                             "(pid %d dead)", base.name, child, pid)
@@ -1214,7 +1222,9 @@ def drop_staging(base: Path) -> int:
     形态的 ``.new.<pid>`` 暂存与 ``.cmp`` 临时目录,永不动纪元目录与
     ptr/sidecar —— 只 ``.new.<pid>`` 一段与 cleanup_stale 同判定(字面
     同式,防止两处判定漂移;cleanup_stale 另有 #1939 加的文件段,用
-    正则,这里不扫文件),``.cmp`` 与纪元分支的判定不同(见下),
+    正则,这里不扫文件),唯 ``os.kill`` 探活一段有意分歧:这里不探活
+    ——调用前提是子进程已确认结束(见下),再探只会把「确认死」改写成
+    「探一遍」;``.cmp`` 与纪元分支的判定不同(见下),
     区别在不碰 ``parts[0].isdigit()`` 的纪元分支。.cmp 这里
     无条件删(评审 P2-6 与 cleanup_stale 的差异是有意的):调用方 =
     子进程重建车道在取消/停顿/读事故/管道异常四个失败终态、确认子进程
