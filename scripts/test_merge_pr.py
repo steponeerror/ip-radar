@@ -917,8 +917,10 @@ def test_changelog_conflict_resolved(tmp_path: pathlib.Path) -> None:
     cl = repo / "doc" / "CHANGELOG.md"
     cl.write_text(
         "# Changelog\n\n## Unreleased\n\n### 新增 Added\n\n"
-        "  - **基础条目(#0,2026-12-18)**:中文。\n\n### 修复 Fixed\n\n"
-        "  - **基础修复(#1,2026-12-18)**:中文。\n",
+        "  - **基础条目(#0,2026-12-18)**:中文。\n"
+        "  - **Base entry (#0, 2026-12-18)**: en.\n\n### 修复 Fixed\n\n"
+        "  - **基础修复(#1,2026-12-18)**:中文。\n"
+        "  - **Base fix (#1, 2026-12-18)**: en.\n",
         encoding="utf-8")
     _git(repo, "init", "-q", "-b", "master")
     _git(repo, "config", "user.name", "steponeerror")
@@ -928,12 +930,14 @@ def test_changelog_conflict_resolved(tmp_path: pathlib.Path) -> None:
     _git(repo, "checkout", "-qb", "feature")
     cl.write_text(cl.read_text(encoding="utf-8").replace(
         "### 新增 Added\n",
-        "### 新增 Added\n\n  - **分支条目(#9,2026-12-18)**:来自 feature。\n", 1), encoding="utf-8")
+        "### 新增 Added\n\n  - **分支条目(#9,2026-12-18)**:来自 feature。\n"
+        "  - **Branch entry (#9, 2026-12-18)**: from feature.\n", 1), encoding="utf-8")
     _git(repo, "commit", "-qam", "feature entry")
     _git(repo, "checkout", "-q", "master")
     cl.write_text(cl.read_text(encoding="utf-8").replace(
         "### 新增 Added\n",
-        "### 新增 Added\n\n  - **主干条目(#8,2026-12-18)**:来自 master。\n", 1), encoding="utf-8")
+        "### 新增 Added\n\n  - **主干条目(#8,2026-12-18)**:来自 master。\n"
+        "  - **Master entry (#8, 2026-12-18)**: from master.\n", 1), encoding="utf-8")
     _git(repo, "commit", "-qam", "master entry")
     m = _git(repo, "merge", "feature")
     assert m.returncode != 0, "夹具没造出冲突"

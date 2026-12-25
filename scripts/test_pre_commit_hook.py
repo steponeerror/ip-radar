@@ -43,6 +43,7 @@ _BASE_CHANGELOG = """# Changelog
 ### 修复 Fixed
 
   - **基础修复(#1,2026-12-17)**:中文。
+  - **Base fix (#1, 2026-12-17)**: en.
 """
 
 
@@ -88,7 +89,7 @@ def _conflict_two_branches(repo: pathlib.Path) -> None:
     cl.write_text(
         cl.read_text(encoding="utf-8").replace(
             "  - **基础条目(#0,2026-12-17)**:中文。",
-            "  - **我方条目(#2,2026-12-17)**:中文。",
+            "  - **我方条目(#2,2026-12-17)**:中文。\n  - **Our entry (#2, 2026-12-17)**: en.",
         ),
         encoding="utf-8",
     )
@@ -98,7 +99,7 @@ def _conflict_two_branches(repo: pathlib.Path) -> None:
     cl.write_text(
         cl.read_text(encoding="utf-8").replace(
             "  - **基础条目(#0,2026-12-17)**:中文。",
-            "  - **对方条目(#2,2026-12-17)**:中文。",
+            "  - **对方条目(#2,2026-12-17)**:中文。\n  - **Their entry (#2, 2026-12-17)**: en.",
         ),
         encoding="utf-8",
     )
