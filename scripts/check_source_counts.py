@@ -840,6 +840,8 @@ SCAN_PHRASE_EXCEPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
     "doc/GLOSSARY.md": (
         (r"≥2 个源被它包含比例",
          "eval「疑似共同上游」算法定义(≥2 是包含比例阈值),非源总数。"),
+        (r"迁前最后读数:显式声明 71 个 False / 27 个 True,共 98 个源",
+         "#1798 T2 声明迁移前历史读数(2026-12-24 AST 实测,当时纪元冻结、永不回改),非现登记口径;#1804 validin 并 master 后 fixture 派生集不再含 98,历史句在此登记放行。"),
     ),
     "backend/ipdb/_eval/model.py": (
         (r"2 sources ~fully contained",
