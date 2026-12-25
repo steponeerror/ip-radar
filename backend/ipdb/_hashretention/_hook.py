@@ -19,6 +19,8 @@ import psutil
 
 from ipdb._hashretention._layout import (
     TS_EPOCH,
+    LAG_GRACE_S,
+    ROUND_TOO_LONG_S,
     RetentionUnavailable,
     clear_lag,
     default_root,
@@ -273,13 +275,8 @@ def join_seed_for_test(timeout: float = 5.0) -> None:
 
 # ── #1989:落后判据(纪元等式)+ db-status 三句 + 补播名单 ─────────
 
-# R4 阈值(裁决 docs/reports/2026-12-20-batch-1200/rulings-20261223-
-# delegated.md 2026-12-25 04:45 条):按时间不按纪元数——纪元数不是时间
-# 单位(codelake 一天可出两个纪元,一周也可能只出一个)。落后宽限 30
-# 分钟(覆盖提交到开始归档之间最多 LOCK_WAIT_S = 600 秒的锁等待);
-# 归档进行超过 2 小时算过久(一轮 52–75 分钟的经验上限);中断立即报。
-_LAG_GRACE_S = 30 * 60
-_ROUND_TOO_LONG_S = 2 * 60 * 60
+# R4 阈值(裁决 2026-12-25 04:45 条):定义与注释放 _layout(接入层与
+# status() 读数面共用同一把尺,review-1995 P2-4)。
 
 # R5 环境开关:缺省开补播,设 0 一键关(分步上线:第一次部署可关着只看
 # 可见性读数)。开关关时播种保持旧语义(只补首建),warnings 照报(只报
@@ -391,7 +388,7 @@ def _lag_warning_line_impl(sources, *, root, now) -> str | None:
                 try:
                     started = ts_number(parse_ts(journal["round_at"]))
                     age = now_dt.timestamp() - (TS_EPOCH.timestamp() + started)
-                    if age > _ROUND_TOO_LONG_S:
+                    if age > ROUND_TOO_LONG_S:
                         too_long.append(
                             f"{st.source}(已 {_fmt_hours(age)} 小时)")
                 except Exception:    # noqa: BLE001 — 坏登记不猜,只跳过
@@ -403,7 +400,7 @@ def _lag_warning_line_impl(sources, *, root, now) -> str | None:
                 f"{st.source}(键库 {st.keys_epoch}, 留档 {st.archived_epoch})")
         elif st.archived_epoch != st.keys_epoch \
                 and st.lag_age_s is not None \
-                and st.lag_age_s > _LAG_GRACE_S:
+                and st.lag_age_s > LAG_GRACE_S:
             behind.append(
                 f"{st.source}(键库纪元 {st.keys_epoch}, "
                 f"留档纪元 {st.archived_epoch}, "

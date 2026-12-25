@@ -336,9 +336,14 @@ import json, sys
 sys.path.insert(0, sys.argv[2])
 from datetime import datetime, timezone
 from pathlib import Path
+import ipdb._hashretention._index as _idx
 from ipdb._hashretention._index import compact, exclusive, open_env_read
 from ipdb._hashretention._store import RetentionStore
 from ipdb._sources import _lmdb
+
+# review-1995 P2-5:把批压小,让「循环内」那一处心跳必发(模块全局,
+# compact 运行时读;缺省 50000 时 3 条探针永远到不了批边界)。
+_idx.BATCH_COMMIT = 2
 
 root = Path(sys.argv[1]) / "hr"
 rows = [{"k": "sha256:" + f"{i:064x}",
@@ -384,5 +389,12 @@ def test_wiring_rev_index_heartbeat_fires_from_real_loop(tmp_path):
 
 
 def test_wiring_compact_heartbeat_fires_from_real_loop(tmp_path):
+    """#1993 compact 心跳(BATCH_COMMIT 压到 2 → 「循环内」那处必发;
+    review-1995 P2-5 修前探针只有 3 条,抓到的只是循环外最后一批那一处):
+    行数递增、且出现循环内首批的 copied=2。"""
     seen = _run_stage_probe(_COMPACT_PROBE, tmp_path)
-    _assert_stage_line(seen, "compact", 3)
+    hits = [s for s in seen if s.split(" ", 1)[0] == "compact"]
+    assert hits, f"stage compact never fired; sink saw {seen}"
+    rows = [int(s.split(" ", 1)[1]) for s in hits]
+    assert rows == sorted(rows), rows            # 行数递增
+    assert 2 in rows, rows                       # 循环内那一处(首批必发)

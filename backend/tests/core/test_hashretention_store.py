@@ -1364,10 +1364,15 @@ def test_resume_twice_interrupted_rounds_stay_at_one(tmp_path):
 
 def test_catchup_round_output_identical_to_uninterrupted_round(tmp_path):
     """#1989 硬要求 3(字节级):中断后续做补播产出的留档与「一次不停做完整
-    轮」逐字节相同——两张表全部 (键, 值) 对、原始文件字节都相等。时间戳
-    口径:两条路都注入同一 round_at(T1),last_listed_ts / raw round 字段
-    由同一时钟构造相等;生产补播续做轮用当前时刻,last_listed 与原始行
-    落点按设计合法地不同(设计稿 §3.1(4)),不属于本对照面。"""
+    轮」逐字节相同——两张表全部 (键, 值) 对、原始文件字节都相等。范围
+    注记(review-1995 P2-1):本用例钉的是「恰好在批边界被杀」——4 组
+    已提交、第 5 行还在分组缓冲里,原始文件没有未 flush 的尾巴,字节才
+    相同;批中途被杀(组已进事务未提交)的情形见
+    test_catchup_mid_batch_kill_keeps_rounds_at_one,那边的不变量是
+    rounds 不变、原始文件合法地不同。时间戳口径:两条路都注入同一
+    round_at(T1),last_listed_ts / raw round 字段由同一时钟构造相等;
+    生产补播续做轮用当前时刻,last_listed 与原始行落点按设计合法地不同
+    (设计稿 §3.1(4)),不属于本对照面。"""
     rows = [{"k": _k(i), "e": _ev(i)} for i in range(6)]
 
     # 路 A:一次不停做完整轮
@@ -1385,3 +1390,23 @@ def test_catchup_round_output_identical_to_uninterrupted_round(tmp_path):
     assert _dump(root_a) == _dump(root_b)
     assert (root_a / "raw" / "s" / "2026-12-11.jsonl.gz").read_bytes() \
         == (root_b / "raw" / "s" / "2026-12-11.jsonl.gz").read_bytes()
+
+
+def test_catchup_mid_batch_kill_keeps_rounds_at_one(tmp_path):
+    """review-1995 P2-1:批中途被杀的变体——迭代器交完全部 6 行、第 7 次
+    取行才抛,此时第 5 组已进索引事务、原始行已写未 flush;续做后全部
+    rounds == 1(第 5 组索引事务回滚,续做重算;第 1–4 组按已计轮列表
+    跳过)。此情形下 raw_line 与原始文件字节同「一次不停做完整轮」合法
+    地不同:第 5 组的行在异常路径 writer.close() 时落成一个短成员,续做
+    把该组重写一遍——不变量是 rounds 不变,不是字节相同。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, batch_rows=2)
+    rows = [{"k": _k(i), "e": _ev(i)} for i in range(6)]
+    with pytest.raises(KeyboardInterrupt):
+        store.apply_round("s", T1, _RowsThenRaise(rows, 7, KeyboardInterrupt),
+                          epoch=5)
+    rep = store.apply_round("s", T2, rows, epoch=5)
+    assert rep.already_applied == 4
+    with RetentionReader.open(root) as rd:
+        for i in range(6):
+            assert rd.lookup(_k(i))[0][1].rounds == 1

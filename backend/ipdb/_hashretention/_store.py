@@ -44,6 +44,7 @@ from ipdb._hashretention._index import (
 )
 from ipdb._hashretention._layout import (
     FORMAT_VERSION,
+    LAG_GRACE_S,
     MAP_SIZE_MAX,
     MAP_SIZE_START,
     ROUNDS_CAP,
@@ -69,6 +70,7 @@ from ipdb._hashretention._layout import (
     raw_path,
     read_meta,
     read_sources,
+    round_owner_alive,
     source_id_for,
     ts_number,
     write_meta,
@@ -763,12 +765,14 @@ def status(root: Path | str) -> tuple[int, list[str]]:
         s = meta["sources"][name]
         lines.append(f"source {name}: epoch={s.get('epoch')} round_at={s.get('round_at')}")
     lines.append(dirs_line)
-    # #1989 R4:每源「键库纪元 / 留档纪元 / 落后小时」;任一源落后(留档
-    # 纪元缺失或旧于键库)退 1。键库定位:数据目录里 <文件名>.strkeys.lmdb.ptr,
-    # 以留档源名 == 键库文件名词干匹配(生产源名与文件名同词干;匹配不到
-    # 只打 unknown,不判落后——不猜)。
+    # #1989 R4:每源「键库纪元 / 留档纪元 / 落后小时」;真落后(宽限期外、
+    # 无活着的在途登记)退 1。键库定位走注册表 name→filename 权威映射
+    # (词干启发式已否决——源名与文件词干生产上不恒等;匹配不到只打
+    # unknown,不判落后——不猜)。review-1995 P2-4:活着的在途登记打
+    # IN-FLIGHT、.ptr 未过宽限期打 GRACE,都不计退码——codelake 正常归档
+    # 要一小时,期间不该常红。
     keys_epochs = {}
-    lag_age_by_stem = {}
+    lag_age_by = {}
     # name→键库 的权威映射只有注册表(源名与键库文件词干生产上不恒等,
     # 词干启发式会误配——不猜)。只对齐键库就落在本留档数据目录里的源
     # (kb.parent == root.parent);注册表拿不到 / 键库在别处 → 该源打
@@ -791,7 +795,7 @@ def status(root: Path | str) -> tuple[int, list[str]]:
             ep = _lmdb.read_ptr(kb)
             if ep is not None:
                 keys_epochs[name] = ep
-                lag_age_by_stem[name] = max(
+                lag_age_by[name] = max(
                     0.0, time.time() - _lmdb.ptr_path(kb).stat().st_mtime)
     except Exception:                # noqa: BLE001 — 注册表不可用只少比,不炸
         pass
@@ -799,21 +803,34 @@ def status(root: Path | str) -> tuple[int, list[str]]:
     # 名册 = meta 已归档源 ∪ 数据目录里发现的键库(留档没记录但键库在的
     # 源正是要报的落后面;#1989 R4)
     roster = sorted(set(meta["sources"]) | set(keys_epochs))
+    in_progress = meta.get("in_progress")
     for name in roster:
-        arch = meta["sources"].get(name, {}).get("epoch")
+        rec = meta["sources"].get(name)
+        arch = rec.get("epoch") if isinstance(rec, dict) else None
         keys_ep = keys_epochs.get(name)
         if keys_ep is None:
             lines.append(f"retention lag {name}: 键库纪元=unknown "
                          f"留档纪元={arch}")
             continue
-        age_h = lag_age_by_stem.get(name)
+        age_h = lag_age_by.get(name)
         age_txt = f"{age_h / 3600.0:.1f}" if age_h is not None else "unknown"
         behind = not isinstance(arch, int) or isinstance(arch, bool) \
             or arch < keys_ep
-        lagged_any = lagged_any or behind
+        tag = ""
+        if behind:
+            journal_rec = in_progress.get(name) \
+                if isinstance(in_progress, dict) else None
+            owner = round_owner_alive(journal_rec) \
+                if journal_rec is not None else None
+            if owner is True:
+                tag = " IN-FLIGHT"           # 活着的在途归档:不计退码
+            elif age_h is not None and age_h < LAG_GRACE_S:
+                tag = " GRACE"               # .ptr 未过宽限期:不计退码
+            else:
+                tag = " BEHIND"
+                lagged_any = True
         lines.append(f"retention lag {name}: 键库纪元={keys_ep} "
-                     f"留档纪元={arch} 落后={age_txt}小时"
-                     + (" BEHIND" if behind else ""))
+                     f"留档纪元={arch} 落后={age_txt}小时" + tag)
     try:
         env, sdb, _edb = open_env_read(epoch_dir)
     except lmdb.Error as exc:

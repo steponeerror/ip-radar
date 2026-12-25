@@ -928,15 +928,89 @@ def test_lag_warning_never_raises(tmp_path, monkeypatch):  # noqa: C901
     assert lag_warning_line([src], root=root) is None     # .ptr 缺
 
 
-def test_catchup_private_source_not_leaked(tmp_path, monkeypatch, caplog):
-    """#1989 补充 allowed 收窄面:纪元落后的私源名不出现在 warnings 句里
-    (等式只在 allowed 收窄后的源上算)。"""
-    src, root = _behind_fixture(tmp_path, monkeypatch)
-    ptr = _db.ptr_path(_strkeys.keys_base(src))
-    old = time.time() - 3600
+def test_catchup_private_source_not_leaked(tmp_path, monkeypatch,
+                                           scoped_registry, key_env):
+    """review-1995 P2-2 重写真测:纪元落后的私源走 /api/db-status 端点——
+    匿名绝不见 priv_x 名(allowed 收窄把它摘出 enabled);合法 Bearer
+    点名才见「哈希留档落后:priv_x」(修前测试只调 lag_warning_line 传
+    一个不在名单里的名字,恒真,没碰到收窄逻辑)。"""
+    from fastapi.testclient import TestClient
+    import main
+    from ipdb import _registry as reg
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    priv = reg.find_source("priv_x")
+    assert priv is not None
+    priv.filename = "priv_x.csv"
+    priv._data_dir = tmp_path
+    priv.has_keys = True
+    base = _strkeys.keys_base(priv)
+    base.parent.mkdir(parents=True, exist_ok=True)
+    _db._write_staged(_db.ptr_path(base), "2")
+    old = time.time() - 7200
+    os.utime(_db.ptr_path(base), (old, old))
+    client = TestClient(main.app)
+    anon = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
+    assert anon.status_code == 200
+    assert all("priv_x" not in w for w in anon.json()["warnings"])
+    token = _issue("lag-scoped", sources=["priv_x"])
+    authed = client.get("/api/db-status",
+                        headers={"Authorization": f"Bearer {token}"})
+    assert authed.status_code == 200
+    assert any("哈希留档落后:priv_x" in w for w in authed.json()["warnings"])
+
+
+def test_status_and_lag_state_agree_on_real_name_fixture(tmp_path,
+                                                         monkeypatch):
+    """review-1995 P2-2:真源名 / 文件名小夹具——status() 的注册表映射与
+    lag_state 的源名键不漂移:同一源落后时 status 行有 BEHIND、
+    lag_state 判落后;归档追平后两边都归「不落后」。"""
+    from ipdb import _registry as _reg
+    from ipdb._hashretention._store import RetentionStore as _RS
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    # 只装夹具源进注册表(真仓 codelake_hashes 已在缺省注册表里,它的键库
+    # 不在本 tmp 数据目录;这里只验「真源名 / 文件名形状」的映射不漂移)。
+    # 键库用真提交建到纪元 2(dangling .ptr 会让 iter_rows 开不出稳定纪元)。
+    real = _seed_src(tmp_path, "codelake_hashes",
+                     [("md5:" + "a" * 32,
+                       _Ev({"classification_type": "c2-server",
+                            "verdict": "malicious"}))])
+    _commit_store(real)
+    _commit_store(real)                       # 键库纪元 2,从未归档
+    from ipdb import _registry as _reg
+    from ipdb._hashretention._store import RetentionStore as _RS
+    _reg.install_sources([real])
+    root = tmp_path / "hash-retention"
+    root.mkdir(parents=True)
+    _RS(root).apply_round("warm", FIXED_NOW,
+                          [{"k": "md5:" + "c" * 32,
+                            "e": {"classification_type": "c2-server",
+                                  "verdict": "malicious"}}], epoch=1)
+    ptr = _db.ptr_path(_strkeys.keys_base(real))
+    # .ptr 刚提交(宽限期内)→ status 行打 GRACE 不打 BEHIND、不计退码
+    # (review-1995 P2-4;codelake 正常归档要一小时,期间不该常红)。
+    code_fresh, lines_fresh = status(root)
+    row_fresh = [l for l in lines_fresh
+                 if l.startswith("retention lag codelake_hashes")]
+    assert row_fresh and "GRACE" in row_fresh[0] \
+        and "BEHIND" not in row_fresh[0]
+    assert code_fresh == 0
+    old = time.time() - 7200
     os.utime(ptr, (old, old))
-    line = lag_warning_line(["other_pub"], root=root)     # 名单里没有它
-    assert line is None or "lagging" not in line
+    code, lines = status(root)
+    row = [l for l in lines if l.startswith(
+        "retention lag codelake_hashes")]
+    assert row and "BEHIND" in row[0] and "键库纪元=2" in row[0]
+    assert code == 1
+    st = _hashretention_mod.lag_state(real, root=root)
+    assert st is not None and st.keys_epoch == 2 and st.archived_epoch is None
+    assert archive_source_keys(real, root=root, round_at=FIXED_NOW) is not None
+    code2, lines2 = status(root)
+    row2 = [l for l in lines2 if l.startswith(
+        "retention lag codelake_hashes")]
+    assert row2 and "BEHIND" not in row2[0]
+    st2 = _hashretention_mod.lag_state(real, root=root)
+    assert st2.archived_epoch == st2.keys_epoch == 2
 
 
 def test_roster_hash_vs_non_hash_sources_classified_by_lag_state(tmp_path,
