@@ -94,6 +94,12 @@ CASES = [
     ("OSError", "download", "only 3 aut rows kept — [Errno 28] No space left on device", "disk", None),
     (None, "rebuild", "only 3 rows kept — 重建停顿超限,中止整条腿", "timeout", None),
     # (#1987 修前 memory;同上,timeout 判在 parse 之前)
+    # #2001 review P2-2:_Lane.flush 的「staging dir vanished」新文案钉住
+    # 归 other(RuntimeError 不在 _DISK_EXCS、不命中任何已知正则;按
+    # #1963/#1964 合并约定新行加在表尾,防它撑大 other 后才被补)。注意
+    # 与 disk 划界:文案含「vanished」但不是盘故障。
+    ("RuntimeError", "rebuild", "staging dir vanished: /app/data/dbip_city.lmdb.12.new.99 "
+     "— aborting rebuild instead of ghost-building against an unlinked inode (#2001)", "other", None),
 ]
 
 
