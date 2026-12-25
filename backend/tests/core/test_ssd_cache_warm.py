@@ -782,9 +782,11 @@ def test_startup_round_reads_real_files_after_refresh_idle(tmp_path,
     monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
     # 留档索引保温(#1046)不进本用例口径:CI 全量(2026-12-25 run
     # 51706663886)里先序用例把哈希留档索引留进了会话数据目录,整读行变
-    # 「3 files」顶掉下面的「2 files」等待(测试间顺序污染,PR #1995
-    # 的新增播种/补播线程是嫌疑写入方)。本用例只考 v4 数据文件,把
-    # 留档名单钉成空,免得隐性依赖「会话目录里没有留档索引」。
+    # 「3 files」顶掉下面的「2 files」等待(测试间顺序污染)。归因更新
+    # (#1995 第三轮):收尾夹具(conftest hashretention_seed_thread_
+    # hygiene)+ 写盘审计台账复核后,全量门台账里没有 hash-retention/
+    # 条目——「新增播种/补播线程是写入方」只是当时无证据的推断,本用例
+    # 仍钉留档名单为空,与「哪条用例写了会话目录」的未定位事实解耦。
     monkeypatch.setattr(warm, "retention_index_files", lambda: [])
     a = _make_source(tmp_path, "a", with_ptr=True)
     b = _make_source(tmp_path, "b", with_ptr=True)
