@@ -218,7 +218,7 @@ setTimeout(() => process.exit(3), 1500); // 慢桩:活满 1.5s 再退(独特码 
         cwd: path.resolve(HERE, "..", ".."),
         detached: true, // 组首:失败路径组杀(S3)
       });
-      await waitFor(() => procWaitingOnLock(dbLockPath(db), { pgrp: child.pid }), { what: "薄壳已在 flock -w 上等锁" }); // U9:pgrp 收窄,持锁人在测试进程组、不算等锁者,只在薄壳真拉起 flock 后成立;假钟未拨,首候选恒=手触分钟
+      await waitFor(() => holder.exitCode === null && procWaitingOnLock(dbLockPath(db), { pgrp: child.pid }), { what: "薄壳已在 flock -w 上等锁" }); // U9:pgrp 收窄,持锁人在测试进程组、不算等锁者,只在薄壳真拉起 flock 后成立;holder.exitCode===null 钉住持锁人整个等待窗都活着(纯读,评 2064-r2 F3);假钟未拨,首候选恒=手触分钟
       fs.mkdirSync(path.join(opsRoot, "rounds", handId), { recursive: true });
       fs.writeFileSync(path.join(opsRoot, "rounds", handId, "state.json"), "{}\n");
       assert.equal(roundIdTaken(handId, { dbPath: db, opsRoot }), true, "前置:手触轮镜像件已落=当前分钟已占");

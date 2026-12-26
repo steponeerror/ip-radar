@@ -29,6 +29,7 @@ test("lockIsHeld:自己用 flock 占住时为真,进程死后为假", async () =
   let holder = null;
   try {
     assert.equal(lockIsHeld(lock), false, "无人持锁=假");
+    assert.throws(() => lockIsHeld("/不存在的目录/x.lock"), /探针失败/); // 钉住抛错路径:锁文件打不开时抛错不报「被持」(评 2064-r2 F6)
     // flock(1) 对带命令的形会 fork(exec 在子进程,锁随 fd 过继)——只杀父进程锁还在,
     // 必须 detached 自成进程组后整组杀(round-id-after-lock.test.mjs killTree 同判例)。
     holder = spawn("flock", [lock, "sleep", "30"], { detached: true });
@@ -51,12 +52,16 @@ test("procWaitingOnLock:同组持锁人不算等锁者,独立组里的真等锁�
   try {
     // 持锁人不 detached,与测试进程同组:argv 同样含 flock+锁路径,但不是「在等锁」——
     // 带 pgrp 收窄时它不算(收窄让 round-id ④ 的等待只在薄壳真拉起 flock 后成立)。
-    holder = spawn("flock", [lock, "sleep", "30"]);
+    holder = spawn("flock", [lock, "sleep", "30"], { stdio: "ignore" }); // ignore:不带 stdio 管道,组杀后不留 sleep 30 孤儿占着管道(评 2064-r2 F1)
     await waitFor(() => lockIsHeld(lock), { what: "持锁人拿稳", timeoutMs: 5000 });
-    assert.equal(procWaitingOnLock(lock, { pgrp: process.pid }), false, "持锁人在本进程组,不是等锁者");
+    // 负断言不依赖本进程是不是组长:先断不收窄时扫得到持锁人(pgrp 语义正确的基线)。
+    assert.equal(procWaitingOnLock(lock), true, "不收窄时持锁人 argv 同含 flock+锁路径,扫得到");
     // waiter detached 自成组(pgrp = waiter.pid),flock -w 上真等锁。
     waiter = spawn("flock", ["-w", "20", lock, "true"], { detached: true });
     await waitFor(() => procWaitingOnLock(lock, { pgrp: waiter.pid }), { what: "独立组里的等锁者卡上 flock", timeoutMs: 5000 });
+    // 组杀 waiter 后 pgrp 收窄断言转假:证明收窄真的只认该组,不是恒真。
+    process.kill(-waiter.pid, "SIGKILL");
+    await waitFor(() => procWaitingOnLock(lock, { pgrp: waiter.pid }) === false, { what: "waiter 组被杀后收窄断言转假", timeoutMs: 5000 });
   } finally {
     for (const p of [holder, waiter]) {
       if (p) { try { process.kill(-p.pid, "SIGKILL"); } catch { try { p.kill("SIGKILL"); } catch { /* 已死 */ } } }

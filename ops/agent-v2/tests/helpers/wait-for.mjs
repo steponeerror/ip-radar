@@ -25,10 +25,14 @@ export async function waitFor(fn, { timeoutMs = 10000, stepMs = 10, what = "条�
 // 抛错点名探针失败,不把故障报成「被持」。注意:探针在锁空闲时会真拿一下锁再放,不是纯读——
 // 别在等锁窗内并发调(与被测进程的 flock -n 撞上会假「被持」)。
 export function lockIsHeld(lockPath) {
-  const { status } = spawnSync("flock", ["-n", "-E", "73", lockPath, "true"]);
+  const r = spawnSync("flock", ["-n", "-E", "73", lockPath, "true"]);
+  const { status } = r;
   if (status === 73) return true;
   if (status === 0) return false;
-  throw new Error(`lockIsHeld 探针失败:flock ${lockPath} 退出码 ${status === null ? "null(flock 未起?)" : status}`);
+  const detail = `退出码 ${status === null ? "null(flock 未起?)" : status}` +
+    (r.error?.code ? `,error.code=${r.error.code}` : "") +
+    (r.stderr?.toString().trim() ? `,stderr=${r.stderr.toString().trim()}` : "");
+  throw new Error(`lockIsHeld 探针失败:flock ${lockPath} ${detail}`);
 }
 
 // /proc/<pid>/stat 的进程组号:最后一个 ")" 之后第 3 个字段(comm 可含 ")",Linux proc(5))。
