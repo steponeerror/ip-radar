@@ -557,6 +557,35 @@ def _truncate_copy(p: Path, dst: Path, n: int) -> Path:
     return dst
 
 
+def test_raw_stream_tail_after_append_matches_read_raw(tmp_path):
+    """迭代途中被追加:读完第一个成员后往文件追加一个没写完的成员,尾巴长度
+    不能还用开头那次 stat 的 st_size(设计 §2.8 场景 B),要对 read_raw 一致。"""
+    root = tmp_path / "rawstream-append"
+    _build_base(root)
+    p = root / "raw" / "src00" / "2026-11-01.jsonl.gz"
+    dst = tmp_path / "t-append"
+    shutil.copy(p, dst)
+    # 半个新成员:合法 gzip 前缀 + 戊掉尾巴,同「归档轮被杀」的没写完形态
+    part = tmp_path / "part.jsonl.gz"
+    with gzip.GzipFile(str(part), mode="wb", mtime=0) as gz:
+        gz.write(b'{"k": "x"}\n{"k": "y"}\n')
+    frag = part.read_bytes()[:-6]
+    from ipdb._hashretention._raw import RawStream
+    st = RawStream(dst)
+    it = st.members()
+    first = next(it)          # 读完第一个成员
+    assert first
+    with open(dst, "ab") as f:
+        f.write(frag)         # 迭代途中追加一个没写完的成员
+    rest = list(it)           # 余下成员:缓冲里已读的旧数据 + 追加的没写完段
+    assert len(rest) == 2     # 原文件本就 3 个 gzip 成员,后两个在追加后吐出
+    rr = read_raw(dst)
+    assert st.tail == rr.tail
+    assert st.tail_corrupt == rr.tail_corrupt
+    assert st.tail_member == rr.tail_member
+    assert st.bad_lines == rr.bad_lines
+
+
 def _flip_copy(p: Path, dst: Path) -> Path:
     data = bytearray(p.read_bytes())
     mid = len(data) // 2
@@ -566,8 +595,9 @@ def _flip_copy(p: Path, dst: Path) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# 内存用例(#2060 判据 2;改前实测 49.29 / 34.69 MiB,原型 6.46 / 9.08 MiB,
-# 阈值 20 MiB → 余量 3.1 倍 / 2.2 倍,现有内存用例要求 ≥ 2 倍)
+# 内存用例(#2060 判据 2;工作日志第 7 步本样本实测:多文件 改前 30,634,691 B
+# (29.2 MiB)→ 改后 4,393,965 B(4.19 MiB),单文件 改前 21.3 → 改后 5.75 MiB,
+# 阈值 20 MiB → 余量 4.8 倍 / 3.5 倍,现有内存用例要求 ≥ 2 倍)
 # ---------------------------------------------------------------------------
 
 def _tracemalloc_growth(root):
@@ -585,8 +615,8 @@ def _tracemalloc_growth(root):
 def test_verify_memory_multifile_under_20mb(tmp_path):
     """多文件样本(4 源 × 3 天 × 每轮 2500 行 = 30,000 条)tracemalloc 增量 < 20 MiB。
 
-    改前实测 49.29 MiB(全量行 + 两个全量 set 留在内存);流式后原型 6.46 MiB,
-    阈值 20 MiB 余量 3.1 倍。"""
+    改前实测 29.2 MiB(全量行 + 两个全量 set 留在内存);流式后实测 4.19 MiB,
+    阈值 20 MiB 余量 4.8 倍(设计车道另一样本读数不同)。"""
     root = tmp_path / "mem1"
     store = RetentionStore(root, compaction_min_bytes=1 << 40)
     for si in range(4):
@@ -602,7 +632,7 @@ def test_verify_memory_multifile_under_20mb(tmp_path):
 def test_verify_memory_single_big_file_under_20mb(tmp_path):
     """单文件样本(1 源 × 1 天 × 20,000 行,一个文件 10 个 gzip 成员)< 20 MiB。
 
-    改前实测 34.69 MiB;流式后原型 9.08 MiB,阈值 20 MiB 余量 2.2 倍。"""
+    改前实测 21.3 MiB;流式后实测 5.75 MiB,阈值 20 MiB 余量 3.5 倍。"""
     root = tmp_path / "mem2"
     store = RetentionStore(root, compaction_min_bytes=1 << 40)
     rows = [{"k": _hash(j), "e": _e(j % 50)} for j in range(20_000)]
@@ -630,7 +660,7 @@ def test_verify_progress_callback(tmp_path):
     for m in msgs:
         assert m.startswith("verify: ")
         assert m.endswith(" MiB)")
-    assert lines[-1].split("done: ")[-1] in msgs[-1] or "done:" in msgs[-1]
+    assert msgs[-1].startswith("verify: done: " + lines[-1])
 
 
 def test_verify_without_progress_is_quiet_and_equal(tmp_path):

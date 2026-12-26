@@ -77,12 +77,11 @@ class RawStream:
     从 0 数)、bad_lines(完整成员里解不开的行数,随迭代累加)。文件不存在:
     没有行、tail 是 None、bad_lines 是 0(同 read_raw 口径)。"""
 
-    __slots__ = ("_path", "_size", "tail", "bad_lines", "tail_corrupt", "tail_member")
+    __slots__ = ("_path", "tail", "bad_lines", "tail_corrupt", "tail_member")
     CHUNK = 1 << 20
 
     def __init__(self, path):
         self._path = Path(path)
-        self._size = None
         self.tail = None
         self.bad_lines = 0
         self.tail_corrupt = False
@@ -92,7 +91,6 @@ class RawStream:
         path = self._path
         if not path.is_file():
             return
-        size = self._size = path.stat().st_size
         d = None
         mi = -1
         member_start = 0
@@ -115,7 +113,9 @@ class RawStream:
                         # 中间真损坏:合法前缀解压不会报错,报错 = 不是任何
                         # 合法成员的前缀。这个成员攒到的明文整段丢(同 read_raw
                         # 的口径:坏成员整成员不计),后面的成员也不再读。
-                        self.tail = (member_start, size - member_start)
+                        # 尾巴长度当场重 stat:迭代途中可能有归档轮在追加,开头
+                        # 那次 stat 的 st_size 到这一刻已经过时(设计 §2.8 场景 B)。
+                        self.tail = (member_start, path.stat().st_size - member_start)
                         self.tail_corrupt = True
                         self.tail_member = mi
                         return
@@ -129,8 +129,10 @@ class RawStream:
                         d = None
             if d is not None:
                 # 文件读完成员还没结束 = 没写完的那一段(合法前缀;它的行属于
-                # 截掉的区域,不计)
-                self.tail = (member_start, size - member_start)
+                # 截掉的区域,不计)。长度用已消费字节数 pos,不能用开头那次
+                # stat 的 st_size:迭代途中文件被追加时后者会偏小甚至为负
+                # (设计 §2.8 场景 B),pos 就是这个流真正读到的 EOF。
+                self.tail = (member_start, pos - member_start)
                 self.tail_member = mi
 
     def rows(self):

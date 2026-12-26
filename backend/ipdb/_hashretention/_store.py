@@ -106,7 +106,7 @@ class _KeyTable:
 
     键长只有 19 / 23 / 35 / 67 四种(md5/sha1/sha256 × 源号 2 字节),同长键在
     各自的 bytearray 里天然有序,find 用二分。每条另有一个「原始段见过」的
-    单字节标记,只用来数不同的「(哈希, 源) 对」——取代旧实现里随原始行数涨
+    单字节标记——取代旧实现里随原始行数涨
     的两个全量 set,内存随索引条数 ×(键长 + 1 + 16 摘要)走(实测每条约 87 字节)。
     """
 
@@ -151,7 +151,8 @@ class _KeyTable:
         return None
 
     def mark_seen(self, n: int, rank: int) -> bool:
-        """标「原始段见过」,返回是不是第一次(第一次才计数)。"""
+        """标「原始段见过」,返回是不是第一次(第一次才计数——只用来数不同的
+        「(哈希, 源) 对」,计数在 verify 的 check_file 里靠这个返回值累加)。"""
         s = self.seen[n]
         if s[rank]:
             return False
@@ -161,18 +162,13 @@ class _KeyTable:
     def key_at(self, n: int, rank: int) -> bytes:
         return bytes(self.buf[n][rank * n:(rank + 1) * n])
 
-    def n_seen(self) -> int:
-        return sum(bytes(s).count(b"\x01") for s in self.seen.values())
-
 
 def _ev_digest(blob: bytes) -> bytes:
     return hashlib.blake2b(blob, digest_size=_DIGEST).digest()
 
 
 def _rss_mib() -> int:
-    # psutil 就地 import:不给 _store 的模块导入加开销(psutil 本身已在依赖里,
-    # 顶层另有使用;这里就近取,读数只在回调里用)
-    import psutil
+    # 常驻内存含文件映射页,不是匿名内存(设计 §2.7)
     return psutil.Process().memory_info().rss >> 20
 
 
@@ -1060,7 +1056,7 @@ def verify(root: Path | str, source: str | None = None,
     分组的定长 _KeyTable、每条留 16 字节 evidence 摘要和一条 13 字节记录(实测每条
     约 87 字节,内存随索引条数走),扫完立刻关索引,第二遍不再碰 LMDB。改前实现把
     全部原始行 dict 和两个全量 set 留在内存:40 万条样本匿名内存峰值 722 MiB(S2
-    单文件 20 万行 372 MiB),改后 54 MiB;生产 395 万条的全量跑 76 分钟无出结果、
+    单文件 20 万行 372 MiB),改后 53 MiB;生产 395 万条的全量跑 76 分钟无出结果、
     RssAnon 1,111 MB + VmSwap 1,429 MB。
 
     收尾回索引复查一次:跑的过程中归档轮可能追加条目(并发探针实测,不补这一步会把
