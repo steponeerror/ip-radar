@@ -16,19 +16,17 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ipdb._hashretention._layout import (
-    TS_EPOCH,
-    LAG_GRACE_S,
-    ROUND_TOO_LONG_S,
     RetentionUnavailable,
     clear_lag,
     default_root,
     fmt_round,
+    lag_kind,
     lag_path,
     read_lag,
     read_meta,
     record_lag,
+    round_age_s,
     round_owner_alive,
-    ts_number,
 )
 from ipdb._hashretention._store import RetentionStore
 from ipdb._sources import _lmdb
@@ -352,7 +350,6 @@ def _fmt_hours(seconds: float) -> str:
 
 
 def _lag_warning_line_impl(sources, *, root, now) -> str | None:
-    from ipdb._logodds import parse_ts
     names = [getattr(s, "name", None) or getattr(s, "filename", str(s))
              for s in sources]
     parts: list[str] = []
@@ -378,33 +375,26 @@ def _lag_warning_line_impl(sources, *, root, now) -> str | None:
         st = lag_state(s, root=root, now=now_dt, meta=meta)
         if st is None:
             continue
-        journal = st.in_progress
-        if journal is not None:
-            if st.owner_alive is False:
-                interrupted.append(
-                    f"{st.source}(纪元 {journal.get('epoch')}, "
-                    f"始于 {journal.get('round_at')})")
-                continue
-            if st.owner_alive is True:
-                # 在途活进程:超过 2 小时报「进行过久」;否则整源跳过
-                # (正在归档,不报落后——设计稿 §3.3 落后句要求「没有活着
-                # 的在途归档」)。坏登记(parse 不了)也跳过,不猜。
-                try:
-                    started = ts_number(parse_ts(journal["round_at"]))
-                    age = now_dt.timestamp() - (TS_EPOCH.timestamp() + started)
-                    if age > ROUND_TOO_LONG_S:
-                        too_long.append(
-                            f"{st.source}(已 {_fmt_hours(age)} 小时)")
-                except Exception:    # noqa: BLE001 — 坏登记不猜,只跳过
-                    pass
-                continue
-        if st.archived_epoch is not None \
-                and st.archived_epoch > st.keys_epoch:
+        # #1999 单元 A:判定次序抽进 _layout.lag_kind(逐源细分状态,
+        # /api/sources 与命令行 status 共用);本函数只按返回值分桶,
+        # 拼句逐字不变。
+        kind = lag_kind(keys_epoch=st.keys_epoch,
+                        archived_epoch=st.archived_epoch,
+                        lag_age_s=st.lag_age_s,
+                        in_progress=st.in_progress,
+                        owner_alive=st.owner_alive, now=now_dt)
+        if kind == "interrupted":
+            journal = st.in_progress
+            interrupted.append(
+                f"{st.source}(纪元 {journal.get('epoch')}, "
+                f"始于 {journal.get('round_at')})")
+        elif kind == "long_running":
+            age = round_age_s(st.in_progress, now_dt)
+            too_long.append(f"{st.source}(已 {_fmt_hours(age)} 小时)")
+        elif kind == "anomaly":
             anomaly.append(
                 f"{st.source}(键库 {st.keys_epoch}, 留档 {st.archived_epoch})")
-        elif st.archived_epoch != st.keys_epoch \
-                and st.lag_age_s is not None \
-                and st.lag_age_s > LAG_GRACE_S:
+        elif kind == "behind":
             behind.append(
                 f"{st.source}(键库纪元 {st.keys_epoch}, "
                 f"留档纪元 {st.archived_epoch}, "
