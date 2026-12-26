@@ -493,14 +493,24 @@ def test_batch_done_event_waits_for_every_settle(monkeypatch):
     events = []
     monkeypatch.setattr(mgr, "_emit", events.append)
     orig_settle = mgr._settle
+    a_in_settle = threading.Event()
+    settle_release = threading.Event()
     def _slow_settle(task):
         if task.source_name == "a":
             # #411 保留:故意拉开「终态已落、计数未记」的竞态窗口——本测的
-            # 扰动本体(被测现象),非同步等待;换成 Event 会永久卡住 settle。
-            time.sleep(0.25)
+            # 扰动本体(被测现象);换成 Event 会永久卡住 settle,所以替身
+            # 只报到等放行,窗口由主线程验过后主动松开。
+            a_in_settle.set()
+            settle_release.wait(10)
         orig_settle(task)
     monkeypatch.setattr(mgr, "_settle", _slow_settle)
     mgr.enqueue_batch(["a", "b"])
+    # 握手主侧:原 sleep(0.25) 怕错过的是「a 终态已落、批计数未记」的窗口;
+    # 现在等替身报到,验过 a 确已终态再放行,窗口不靠 0.25 秒的墙钟余量。
+    assert a_in_settle.wait(5), "慢结算替身未进入(settle 没跑到 a)"
+    a_state = [t["state"] for t in mgr.snapshot()["tasks"] if t["source"] == "a"]
+    assert a_state == ["done"], f"窗口没钉住:a 应已终态而计数未记,现 {a_state}"
+    settle_release.set()
     _wait_states(mgr, lambda s: s["batch"] is None, timeout=10)
     # #378:done 事件在 _maybe_finish_batch 锁内先于清 _active_batch 发出,
     # batch 为 None 时事件必已入列;固定 0.3s 尾等改带 deadline 轮询断言本身。
