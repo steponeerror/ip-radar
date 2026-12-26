@@ -18,9 +18,12 @@
 #       --lane 文本   车道名(缺省 default):同一车道同时只拿一个槽,见下面「车道上限」
 #       --watchdog M  运行期内存看门狗模式:kill(缺省)/ alert(只告警不杀)/ off(#1952)
 #       --kill-below K  看门狗阈值,MemAvailable 低于它(KB,缺省 350000)连续 3 次(约 6 秒)就动手
+#       --free-bytes  只打印真实盘余量(字节)就退,不包命令;WSL 下读的是虚拟盘文件所在的 Windows 盘
 # 环境变量 MEMLOCK_MEMINFO_FILE:注入 meminfo 路径(缺省 /proc/meminfo),只给测试用(#1952)。
 # 环境变量 MEMLOCK_DIR:锁目录(缺省 /tmp/ipradar-memlock),只给测试用,让测试不碰真车道的状态文件。
-# 退出码 = 被包命令的退出码;75 = 等锁/等内存超时;77 = 参数错;78 = 看门狗运行期杀掉被包命令(#1952)。
+# 环境变量 MEMLOCK_FREE_PATH:--free-bytes 非 WSL 下要查的目录(缺省 $PWD);WSL 下不生效(设计 §4.6,读的是 vhdx 所在盘)。
+# 环境变量 MEMLOCK_FREE_FILE:注入 --free-bytes 的读数文件(缺省不设,真读盘),只给测试用。
+# 退出码 = 被包命令的退出码;75 = 等锁/等内存超时;77 = 参数错;78 = 看门狗运行期杀掉被包命令(#1952);3 = --free-bytes 读不到真实盘余量。
 # stdin / tty(review-1969 P2-5):被包命令以非交互后台起,stdin 恒被 bash 换成 /dev/null
 # (POSIX:无 job control 的异步命令;CI 实测管道输入进不去),要喂 stdin 的命令在自己那侧显式重定向;
 # 新会话没有控制终端,需要 /dev/tty 的程序(ssh 口令、pinentry)不可用。
@@ -57,6 +60,7 @@ slots=2; min_avail=3500; wait_s=3600; name=""; lane="default"
 watchdog="$MEMLOCK_WATCHDOG_DEFAULT"; kill_below=350000
 meminfo_file=${MEMLOCK_MEMINFO_FILE:-/proc/meminfo}
 clean_mode=0; kill_orphans=0; collecting_kill=0; kill_pids=""
+free_mode=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --slots) slots="$2"; shift 2;;
@@ -66,6 +70,7 @@ while [ $# -gt 0 ]; do
     --lane) lane="$2"; shift 2;;
     --watchdog) watchdog="$2"; shift 2;;
     --kill-below) kill_below="$2"; shift 2;;
+    --free-bytes) free_mode=1; shift;;
     --clean-orphans) clean_mode=1; shift;;
     --kill) kill_orphans=1; collecting_kill=1; shift;;
     --) shift; break;;
@@ -91,6 +96,52 @@ log() { echo "[memlock $(date +%H:%M:%S)] $*" >&2; }
 avail_kb() { awk '/^MemAvailable:/ {printf "%d", $2}' "$meminfo_file"; }
 avail_mb() { awk '/^MemAvailable:/ {printf "%d", $2/1024}' "$meminfo_file"; }
 
+# ---- 真实盘余量(#2040):WSL 里 df / 报的是虚拟盘的上限,宿主盘满了它也不会红,
+# 所以问注册表要 ext4.vhdx 所在的 Windows 盘;不是 WSL 就读要查的目录所在的盘 ----
+GB=1000000000
+gb_fmt() { awk -v b="$1" 'BEGIN{printf "%.1fG", b/1e9}'; }
+lxss_basepath() { # stdin = reg.exe query 的输出;$1 = 发行版名 → stdout:BasePath;找不到 → 退 1
+  tr -d '\r' | awk -v distro="$1" '
+    function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+    /^[^ \t]/ { guid = ($0 ~ /\}[ \t]*$/) ? $0 : ""; next }
+    guid != "" && /DistributionName/ { name[guid] = trim(substr($0, index($0, "REG_SZ") + 6)) }
+    guid != "" && /BasePath/ { base[guid] = trim(substr($0, index($0, "REG_SZ") + 6)) }
+    END {
+      for (g in base) if (name[g] == distro) { print base[g]; exit 0 }
+      n = 0; for (g in base) n++
+      if (n == 1) { for (g in base) print base[g]; exit 0 }
+      exit 1
+    }'
+}
+host_disk_free() { # stdout:要查的目录(WSL = vhdx 所在目录;否则 MEMLOCK_FREE_PATH 或当前目录);读不到 → 退 1
+  local p="${MEMLOCK_FREE_PATH:-$PWD}"
+  [ -n "${WSL_DISTRO_NAME:-}" ] || { printf '%s\n' "$p"; return 0; }
+  local out base i
+  out=""
+  for i in 1 2 3; do
+    [ "$i" -gt 1 ] && sleep 1  # 两次尝试之间歇 1 秒:照搬原型 dev_scratch.py _wsl_vhdx_mount 的算法(重试三次 × 15 秒超时 + 间隔),「机器忙的时候会偶发起不来」,瞬间连打三次正好撞上
+    out=$(timeout 15 reg.exe query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss' /s 2>/dev/null | tr -d '\r' | lxss_basepath "$WSL_DISTRO_NAME") && [ -n "$out" ] && break
+    out=""
+  done
+  [ -n "$out" ] || return 1
+  base=$(wslpath -u "$out" 2>/dev/null) || return 1
+  [ -d "$base" ] || return 1
+  printf '%s\n' "$base"
+}
+free_bytes() { # stdout:真实可用字节数(非 root 可用,同 df 的 avail);读不到 → 退 1、不输出
+  local out a s
+  if [ -n "${MEMLOCK_FREE_FILE:-}" ]; then
+    out=$(cat -- "$MEMLOCK_FREE_FILE" 2>/dev/null) || return 1
+  else
+    local p; p=$(host_disk_free) || return 1
+    read -r a s < <(stat -f -c '%a %S' -- "$p" 2>/dev/null) || return 1
+    case "$a$s" in ''|*[!0-9]*) return 1;; esac
+    out=$((a * s))
+  fi
+  case "$out" in ''|*[!0-9]*) return 1;; esac
+  printf '%s\n' "$out"
+}
+
 # 从状态文件里按 key 取一行值(不 source:P1-1,name 字段可能含被包命令的空格分词,source 会执行它)
 state_get() { # $1=文件 $2=key → stdout:值(没有则空)
   [ -r "$1" ] || return 0
@@ -100,6 +151,13 @@ state_get() { # $1=文件 $2=key → stdout:值(没有则空)
     esac
   done < "$1"
 }
+
+# ---------- 子命令:--free-bytes(只读模式,不碰锁) ----------
+if [ "$free_mode" -eq 1 ]; then
+  [ $# -eq 0 ] || { echo "memlock: --free-bytes 不包命令" >&2; exit 77; }
+  if n=$(free_bytes); then printf '%s\n' "$n"; exit 0; fi
+  echo "memlock: 读不到真实盘余量(退出 3)" >&2; exit 3
+fi
 
 # ---------- 子命令:等锁进程清单 ----------
 if [ "$clean_mode" -eq 1 ]; then
