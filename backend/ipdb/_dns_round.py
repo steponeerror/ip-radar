@@ -491,7 +491,7 @@ class ResolverState:
 
     def join(self, timeout: float = 5.0) -> bool:
         # 持锁取引用、锁外 join:join 等线程退出,线程体里会拿锁,
-        # 持锁 join 会自等(U4 由 join_for_test 改正式名字,回「已不在跑」)
+        # 持锁 join 会自等(U4 由旧测试名改正式名字,回「已不在跑」)
         with self._lock:
             thread = self._thread
         return _background.join_thread(thread, timeout)
@@ -715,7 +715,7 @@ class DnsRoundScheduler:
                 logger.exception("dns-round: cancel of in-flight round failed")
 
     def join(self, timeout: float = 5.0) -> bool:
-        """等调度线程退出,回「已不在跑」(U4 由 join_for_test 改名)。"""
+        """等调度线程退出,回「已不在跑」(U4 改正式名字)。"""
         return _background.join_thread(self._thread, timeout)
 
     # ── 线程体 ──

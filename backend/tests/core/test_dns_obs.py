@@ -29,7 +29,7 @@ def utc(*args):
 
 def _wait_ready(idx, timeout_s: float = 5.0) -> None:
     """轮询折盘就绪(上限 5 秒、每 20 毫秒);评审 P2-1:不要在 stop()
-    原来叫 join_for_test,U4 改正式名——折完盘线程睡 3600 秒,次次白等超时。"""
+    原来是旧测试名,U4 改正式名——折完盘线程睡 3600 秒,次次白等超时。"""
     deadline = time.monotonic() + timeout_s
     while idx.stats()["state"] != "ready":
         assert time.monotonic() < deadline, \

@@ -1722,7 +1722,7 @@ class DnsObsIndex:
             self._stop_event.set()
 
     def join(self, timeout: float = 5.0) -> bool:
-        """测试优雅等线程退出,回「已不在跑」(U4 由 join_for_test 改名)。"""
+        """测试优雅等线程退出,回「已不在跑」(U4 改正式名字)。"""
         return _background.join_thread(self._thread, timeout)
 
 

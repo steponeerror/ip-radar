@@ -441,7 +441,7 @@ def _run_worker(name) -> None:
 
 
 def join(timeout: float = 5.0) -> bool:
-    """等后台线程退出,回「已不在跑」(卡 4 U4 改正式名字;原 join_for_test)。"""
+    """等后台线程退出,回「已不在跑」(卡 4 U4 改正式名字)。"""
     return _background.join_thread(_thread, timeout)
 
 

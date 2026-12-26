@@ -274,7 +274,7 @@ def stop_seed() -> None:
 
 def join_seed(timeout: float = 5.0) -> bool:
     """优雅等播种线程结束(判定「播种已完成」的同步缝;卡 4 U4 由
-    join_seed_for_test 改正式名字,回「已不在跑」)。"""
+    U4 改正式名字,回「已不在跑」)。"""
     with _seed_lock:
         t = _seed_thread
     return _background.join_thread(t, timeout)
