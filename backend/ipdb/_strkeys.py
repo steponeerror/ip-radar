@@ -1545,6 +1545,53 @@ def scan_canonical_keys(base: Path) -> set[str]:
     return set()
 
 
+def iter_canonical_keys(base: Path):
+    """逐个产出键库里的规范键(#1996)。循环体和 scan_canonical_keys 相同,只是把
+    out.add(key) 换成 yield——键集合不再整份进内存(key_replay 全量 974 万键时,旧函数
+    单是 codelake_hashes 一个源就占 950 MB)。去重和排序是调用方的事。
+    句柄走强引用表 _key_env(同 read_rows):扫描之后同一进程还要回放这批库,read_rows
+    把句柄放进强表,扫描用弱表会在回放时撞 py-lmdb 的「同路径重开」竞态。强表只是让
+    可回收的文件页多留一会儿,不计入匿名内存(K3′)。
+    纪元重试只发生在首个键产出之前;追不上纪元 = 不产出任何键。坏行计 bad,扫完打一行
+    WARNING(文案同 scan_canonical_keys)。"""
+    epoch = _lmdb.read_ptr(base)
+    for _ in range(2):
+        if epoch is None:
+            logger.warning(
+                "scan_canonical_keys %s: no active epoch ptr (evidence "
+                "index behind raw file?) — source skipped", base.name)
+            return
+        try:
+            env = _key_env(_lmdb.env_dir(base, epoch))
+        except (lmdb.Error, OSError):
+            epoch = _lmdb.read_ptr(base)
+            continue
+        if _lmdb.read_ptr(base) != epoch:
+            epoch = _lmdb.read_ptr(base)
+            continue
+        bad = 0
+        with env.begin() as txn:
+            for k, v in txn.cursor():
+                if len(k) != 37 or k[32:33] != b"\x00":
+                    continue  # 反查子库登记项等非证据行键
+                try:
+                    key = decode_row_key(v)
+                except ValueError:
+                    bad += 1
+                    continue
+                if isinstance(key, str):
+                    yield key
+                else:
+                    bad += 1
+        if bad:
+            logger.warning(
+                "scan_canonical_keys %s: %d bad row(s) skipped", base.name, bad)
+        return
+    logger.warning(
+        "scan_canonical_keys %s: ptr kept changing (last=%s) — key store "
+        "skipped for this resolve round", base.name, epoch)
+
+
 def iter_rows(base: Path):
     """只读流式遍历现役纪元主库,逐行产出 (规范键, 证据 dict)(#1043 H2;
     read_rows 是单键点查、scan_canonical_keys 全扫但丢证据行,归档要
