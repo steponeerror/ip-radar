@@ -214,6 +214,14 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
   `since`/`fails`)兜底按登记时刻超 24 小时判。旧「登记时刻超 24 小时」判法
   已废:登记时刻(at)是最近一次归档失败的时刻,每次失败都覆盖,天天失败的
   日更源年龄恒在 0–24 小时,基本报不出来(#1193 终审改文档,#1141 改代码)。
+- 留档状态读数(#2000):PROBE 调容器内 `python3 -m ipdb._hashretention status --json`,结果写进
+  `01-probe-summary.json` 的 `retention_status`。判据是后端 `_hashretention/_layout.py` 的 `lag_kind`,与
+  db-status warnings、`/api/sources` 的 `retention_lag` 同一个函数:落后超过 30 分钟(`LAG_GRACE_S`)、
+  归档中断(有在途登记但归档进程已不在)、进行过久(在途超过 2 小时,`ROUND_TOO_LONG_S`)三种状态让
+  结论档至少「看一眼」,并在「要你看的事」逐源一行;归档在途(IN-FLIGHT)与 30 分钟宽限内(GRACE)
+  不算红。只报不处置——不自动补播、不重启。命令行读不了(起不来 / 超时 / 输出不是 JSON / 留档目录
+  不可用)只在「这轮查了什么」写一行「读不了」,不改结论档。上一条 `_lag.json` 读数保留:它报的是
+  归档失败登记,与本条的纪元比对是两种信号。
 - 回滚 = 镜像回退(回滚代码版本;旧 env 开关回滚面与 v1 boot resume 恢复面已随
   #559/#608 删除——boot 只做 v2 孤儿轮 display-only 扫描,不自动续跑)。
 - 运行验收(不变):驾驶舱 SSE 可见 `[stage] PROBE start` 行族;结果单形状见
