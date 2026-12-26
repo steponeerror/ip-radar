@@ -331,6 +331,8 @@ def test_periodic_thread_fires_stops_and_never_overlaps(monkeypatch):
     monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "0")
     lock = threading.Lock()
     state = {"count": 0, "in_flight": 0, "max_in_flight": 0}
+    round1_in = threading.Event()
+    round1_release = threading.Event()
 
     def slow_round():
         with lock:
@@ -338,12 +340,21 @@ def test_periodic_thread_fires_stops_and_never_overlaps(monkeypatch):
             state["in_flight"] += 1
             state["max_in_flight"] = max(state["max_in_flight"],
                                          state["in_flight"])
-        time.sleep(0.3)               # 一把很慢的假读
+        round1_in.set()
+        # 握手:原 sleep(0.3) 是把「上一轮还在读」摆一会儿,怕错过「下一轮
+        # 请求在上一轮在途时到达」的窗口;现在主线程看到上一轮已进入、投了
+        # 下一轮请求之后才放行,窗口由事件保证。
+        round1_release.wait(10)
         with lock:
             state["in_flight"] -= 1
 
     monkeypatch.setattr(warm, "_round_all", slow_round)
     assert warm.start_background() is True
+    # 握手主侧:等首轮进入(替身持着单线程在途),此刻投下一轮整读请求——
+    # 单线程结构必须把它排队而不是叠着跑;验过这个次序才放行首轮。
+    assert round1_in.wait(10), "保温替身未进入(首轮没跑起来)"
+    warm.request_round(full=True)
+    round1_release.set()
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         with lock:
