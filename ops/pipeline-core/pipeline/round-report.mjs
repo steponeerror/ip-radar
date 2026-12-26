@@ -57,6 +57,14 @@ const TIER_RULING = "要你裁";
 const TIER_LOOK = "看一眼";
 const TIER_IGNORE = "不用管";
 
+// #2000:留档状态里要人看的三个细分状态(词 = 后端 lag_kind;in_flight / grace /
+// anomaly 不算红。anomaly 额外不进健康轮计数行:R1 待裁前并入不显示,#2043 回修 P1-1)
+export const RETENTION_ALERT_STATES = new Set(["behind", "interrupted", "long_running"]);
+const retentionStatus = (dir) => j(path.join(dir, "01-probe-summary.json"))?.retention_status ?? null;
+const retentionAlerts = (dir) =>
+  (retentionStatus(dir)?.report?.sources ?? []).filter((s) => RETENTION_ALERT_STATES.has(s?.state));
+const hoursOf = (s) => (typeof s === "number" && Number.isFinite(s) ? (s / 3600).toFixed(1) : "—");
+
 // 失败档人话名小表(S-1 修批 2026-12-07):门名 = 前端 HEALTH/DISCOVER_GATE_EXPLAINERS
 // step 名(去括号),相位名 = 前端 zh-CN 词条 ops.phase.*;单一名单落本 JSON,
 // 前端 opsReport.test.ts 读同一份文件钉「与对照表同一份名单」(roster 同律)。
@@ -289,14 +297,24 @@ export function conclusion3Tier({ type, dir, stages }) {
     const rows = CONCLUSION_SOURCES["02-verify-suppressed.json"].suppressed ?? [];
     // #1897 回修(P2-5):API key 功能被关(#1892 事故面)在手上就是新事,结论档
     // 至少降「看一眼」,不随空信号面落「不用管」。
+    // #2000:哈希留档状态(落后/中断/进行过久)同判:任一要人看的源在,结论档
+    // 至少「看一眼」;在途/宽限/纪元异常不算红(纪元异常也不进计数行,R1 待裁);读不了(ok:false)不改结论档,
+    // 只在「这轮查了什么」多一行。两个判定面共用一句(parts 拼接;只有 API key
+    // 一个面时句子与改前逐字相同)。
     const akDisabled = j(path.join(dir, "01-probe-summary.json"))?.api_keys?.disabled === true;
     const allInFlight = rows.length > 0 && rows.every((s) => (s.in_flight_items ?? []).length > 0);
-    const tail = akDisabled
-      ? "API key 功能被关(鉴权探针 503),详见「要你看的事」"
-      : rows.length > 0
+    const lagAlerts = retentionAlerts(dir).length;
+    if (akDisabled || lagAlerts > 0) {
+      const parts = [];
+      if (akDisabled) parts.push("API key 功能被关(鉴权探针 503)");
+      // 措辞约定(check_source_counts.py 通扫层):「N 个源」会被当源总数比对,
+      // 这里数的是要人看的留档源个数,写「…的源有 N 个」绕开该字面量形状(#2043)。
+      if (lagAlerts > 0) parts.push(`哈希留档落后 / 中断 / 进行过久的源有 ${lagAlerts} 个`);
+      return { tier: TIER_LOOK, why: `${parts.join(";")},详见「要你看的事」。` };
+    }
+    const tail = rows.length > 0
       ? `这轮没有需要你看的新事;${rows.length} 条信号都是老问题,${allInFlight ? "已挂在处理中的工单里" : "已按规则降权留痕"}`
       : "这轮没有信号";
-    if (akDisabled) return { tier: TIER_LOOK, why: `${tail}。` };
     return { tier: TIER_IGNORE, why: `${tail}。` };
   }
   // discover(spec §3 所有者裁:有排队候选 = 要你裁,一个都没有 = 不用管)
@@ -358,6 +376,16 @@ function healthToLookAt(dir) {
     const exitTxt = exits == null ? "" : exits.triggered && exits.gh_issue?.status === "skip" ? ";出口已触发但已有同标题票,未重复外发" : `;出口${exits.triggered ? "已触发" : "未触发"}`;
     lines.push(`- 锚巡检不一致:${f.ip ?? "?"}(期望 ${f.expect ?? "?"}:${f.reason ?? "?"})${exitTxt} — 08-anchor-sweep.json`);
   }
+  // #2000:哈希留档状态要人看的源逐条一行(三种状态三种写法;archived_epoch null
+  // 写 —,round_at 缺写 ?;顺序照命令行给的,后端按源名排好。在途/宽限不进)。
+  for (const s of retentionAlerts(dir)) {
+    if (s?.state === "behind")
+      lines.push(`- 哈希留档落后:${s.name}(键库纪元 ${s.keys_epoch ?? "—"},留档纪元 ${s.archived_epoch ?? "—"},已落后 ${hoursOf(s.lag_age_s)} 小时) — 01-probe-summary.json`);
+    else if (s?.state === "interrupted")
+      lines.push(`- 哈希留档归档中断:${s.name}(上一轮始于 ${s.round_at ?? "?"},归档进程已不在) — 01-probe-summary.json`);
+    else if (s?.state === "long_running")
+      lines.push(`- 哈希留档归档进行过久:${s.name}(这一轮已进行 ${hoursOf(s.round_age_s)} 小时) — 01-probe-summary.json`);
+  }
   const man = j(path.join(dir, "06-itemize-manifest.json"));
   for (const r of man?.rows ?? []) {
     const outcome = OUTCOME_CN[r.outcome] ?? r.outcome ?? "?";
@@ -413,6 +441,32 @@ function healthWhatChecked(dir) {
       const old = rl.oldest_at ? `(最老登记 ${rl.oldest_at})` : "";
       // #1141 措辞:判法已改「连着失败或首败超 24 小时」(键名 over_24h 不动,工单裁决 3)
       lines.push(`- 哈希留档落后(连着失败或超过 24 小时):${rl.over_24h.join("、")}${old}。 — 01-probe-summary.json`);
+    }
+    // #2000:哈希留档状态(retention_status)一行;读不了只多一行,不改结论档。
+    // 工件里没有 retention_status 键(旧工件,或那轮没设数据目录)→ 不加行。
+    const rs = p.retention_status;
+    if (rs?.ran && rs.ok === false) {
+      lines.push(`- 哈希留档状态读不了(${rs.reason ?? "原因不明"}),这轮没有读到留档状态。 — 01-probe-summary.json`);
+    } else if (rs?.ran && rs.ok && rs.report?.unavailable) {
+      lines.push(`- 哈希留档状态读不了(${rs.report.unavailable}),这轮没有读到留档状态。 — 01-probe-summary.json`);
+    } else if (rs?.ran && rs.ok && Array.isArray(rs.report?.sources)) {
+      const srcs = rs.report.sources;
+      const c = {};
+      for (const s of srcs) c[s?.state] = (c[s?.state] ?? 0) + 1;
+      const cnt = (k) => c[k] ?? 0;
+      // R1 待裁(#2043 回修 P1-1):anomaly 并入不显示,计数行只出六桶;R1 裁通过时
+      // 在「宽限」与「键库定位不到」之间恢复「纪元异常 ${cnt("anomaly")}」桶
+      // (同步改 round-report.test.mjs / health-probe-chain.test.mjs 的计数行断言)。
+      // 同上:「读到 N 个源」会撞通扫层,写「读到源 N 个」(#2043)。
+      lines.push(`- 哈希留档状态:命令行 status 读到源 ${srcs.length} 个(落后 ${cnt("behind")}、中断 ${cnt("interrupted")}、进行过久 ${cnt("long_running")}、归档在途 ${cnt("in_flight")}、宽限 ${cnt("grace")}、键库定位不到 ${cnt("unknown")})。 — 01-probe-summary.json`);
+      // #2043 回修 P2-1:命令行退 1 但没有要人看的源(条数核对未通过或 _lag.json 在)
+      // 时,不能与退 0 一字不差地只写全零计数行;多一行写明退 1,只进「这轮查了什么」,
+      // 不改结论档(无证据的原因写「原因不明」,不编)。
+      if (rs.rc === 1 && retentionAlerts(dir).length === 0) {
+        const why1 = rs.report.stats_match === false ? "条数核对未通过"
+          : rs.report.lag_file ? "_lag.json 在(登记着上次归档失败)" : "原因不明";
+        lines.push(`- 哈希留档状态:命令行退 1:${why1},没有要人看的源。 — 01-probe-summary.json`);
+      }
     }
     // #1892:API key 功能探针行(缺席工件不写 = 宁少算;disabled 的详情在「要你看的事」)
     // #1897 回修(P0-1):探针已换 /api/lookup 鉴权面,措辞同步(401 = 鉴权门正常)

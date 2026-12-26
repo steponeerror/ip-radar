@@ -237,6 +237,57 @@ test("sourceCategoriesCli:命令失败 → ok:false + 空 Map,不抛(ITEMIZE 降
   assert.equal(r.map.size, 0);
 });
 
+// ── #2000:retentionStatusCli / retentionStatusReading(留档状态命令行读数面)──
+// 桩是写到临时目录的小脚本(照 sourceCategoriesCli 用例的写法);退出码 1 是
+// 读数不算故障;超时/非 JSON/解释器缺 = ok:false 三种 reason;永不抛。
+test("#2000 retentionStatusCli:spawn/读数(rc1)/不可用(rc2)/bad_json/timeout 四面;retentionStatusReading no_data_dir", async (t) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const M = await import(path.join(CORE, "tools/measurement.mjs"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipr-ret-cli-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const stub = (name, body) => {
+    const p = path.join(dir, name);
+    fs.writeFileSync(p, "#!/usr/bin/env bash\n" + body);
+    fs.chmodSync(p, 0o755);
+    return p;
+  };
+  // ① evalPy 不存在 → spawn
+  const r1 = await M.retentionStatusCli({ evalPy: path.join(dir, "no-such-python"), dataDir: dir });
+  assert.equal(r1.ok, false);
+  assert.equal(r1.reason, "spawn");
+  // ② 退 1 但 stdout 是约定 JSON → 读数(rc 1 = 有源要报,不是故障)
+  const okJson = JSON.stringify({ schema: 1, rc: 1, unavailable: null, ptr_epoch: 4,
+    sources: [{ name: "s", state: "behind", keys_epoch: 4, archived_epoch: 3, lag_age_s: 3600,
+      round_at: null, round_age_s: null, owner_alive: null }], lag_file: false, stats_match: true });
+  const r2 = await M.retentionStatusCli({ evalPy: stub("py-ok", `printf '%s\\n' '${okJson}'\nexit 1\n`), dataDir: dir });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.rc, 1, "退出码 1 是读数");
+  assert.equal(r2.report.sources[0].state, "behind");
+  // ③ rc 2 + unavailable → 也是读数(ok:true,report.unavailable 非空)
+  const unJson = JSON.stringify({ schema: 1, rc: 2, unavailable: "unavailable: no retention dir", ptr_epoch: null, sources: [], lag_file: false, stats_match: null });
+  const r3 = await M.retentionStatusCli({ evalPy: stub("py-un", `printf '%s\\n' '${unJson}'\nexit 2\n`), dataDir: dir });
+  assert.equal(r3.ok, true);
+  assert.equal(r3.rc, 2);
+  assert.equal(r3.report.unavailable, "unavailable: no retention dir");
+  // ④ 非 JSON → bad_json
+  const r4 = await M.retentionStatusCli({ evalPy: stub("py-bad", "printf 'not json\\n'\nexit 0\n"), dataDir: dir });
+  assert.equal(r4.ok, false);
+  assert.equal(r4.reason, "bad_json");
+  // ⑤ sleep 5 + timeoutMs 200 → timeout
+  const r5 = await M.retentionStatusCli({ evalPy: stub("py-slow", "sleep 5\n"), dataDir: dir, timeoutMs: 200 });
+  assert.equal(r5.ok, false);
+  assert.equal(r5.reason, "timeout");
+  // ⑥ retentionStatusReading:env 无 OPS_DATA_DIR → ran:false
+  const rr = await S.retentionStatusReading({ env: {} });
+  assert.deepEqual(rr, { ran: false, reason: "no_data_dir" });
+  // ⑦ reading 设了 OPS_DATA_DIR → ran:true;evalPy 用 shared.mjs import 时捕获的
+  // OPS_EVAL_PY(子进程环境在 node 起动前定,单测注入不了)——透传面由
+  // health-probe-chain 全链用例证(OPS_EVAL_PY 指桩,retention_status.ok === true)。
+  const rr2 = await S.retentionStatusReading({ env: { OPS_DATA_DIR: dir } });
+  assert.equal(rr2.ran, true);
+});
+
 // ── ⑦ ensureSandboxBaseline(#1783,review-1793 P2-3:ensure 层复用语义)────────
 // 场景:轮始已拍基线,再调 ensure(RETRO/CLOSE 重入、resume)必须复用已有件字节不变——
 // 重拍会把半程逃逸洗进基线(#167 幂等同律;lib 层同态重拍/轮中变更判红见 lib-sh §4b)。

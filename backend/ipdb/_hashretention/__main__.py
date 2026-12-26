@@ -4,8 +4,12 @@
 --root 直接指目录。退出码:status 0/1/2,verify 0/1/2,rebuild 0/1/2/3,compact
 0/1/3/4(见 status()/verify()/rebuild_from_raw()/_compact_cli() 的 docstring;
 用法错 = argparse 退出 2)。
+status --json(#2000):任何结局 stdout 恰好一行 JSON,退出码不变;忙 /
+不可用 / 出错三种异常也各打一行 JSON(rc 3 / 2 / 1)。
 """
 import argparse
+import contextlib
+import io
 import json
 import os
 import sys
@@ -17,8 +21,42 @@ from ipdb._hashretention._layout import (MAP_SIZE_START, RetentionBusy,
                                          round_owner_alive)
 from ipdb._hashretention._index import compact as _compact_index
 from ipdb._hashretention._index import _data_mdb_size, needs_compaction, open_env_read
-from ipdb._hashretention._store import rebuild_from_raw, status, verify
+from ipdb._hashretention._store import (
+    rebuild_from_raw,
+    status,
+    status_payload,
+    status_report,
+    verify,
+)
 from ipdb._sources import _lmdb
+
+
+def _status_json(root) -> int:
+    """status --json(#2000):stdout 恰好一行 JSON,退出码不变。库代码若有
+    print 转写到 stderr;忙 / 不可用 / 出错三种异常也各一行 JSON
+    (sources 空列表)。"""
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            rep = status_report(root)
+    except RetentionBusy as exc:
+        payload = {"schema": 1, "rc": 3, "unavailable": f"busy: {exc}",
+                   "root": str(root), "ptr_epoch": None, "sources": [],
+                   "lag_file": False, "stats_match": None}
+    except RetentionUnavailable as exc:
+        payload = {"schema": 1, "rc": 2, "unavailable": f"unavailable: {exc}",
+                   "root": str(root), "ptr_epoch": None, "sources": [],
+                   "lag_file": False, "stats_match": None}
+    except RetentionError as exc:
+        payload = {"schema": 1, "rc": 1, "unavailable": f"error: {exc}",
+                   "root": str(root), "ptr_epoch": None, "sources": [],
+                   "lag_file": False, "stats_match": None}
+    else:
+        if buf.getvalue():            # 库的杂音不进 stdout,转 stderr
+            print(buf.getvalue(), file=sys.stderr, end="")
+        payload = status_payload(rep, root)
+    print(json.dumps(payload, ensure_ascii=False))
+    return payload["rc"]
 
 
 def _wait_s(text: str) -> float:
@@ -150,6 +188,8 @@ def main(argv=None) -> int:
 
     sub = parser.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("status", help="状态:格式版本、各源归档轮、条数核对、失败登记")
+    s.add_argument("--json", action="store_true",
+                   help="输出一行 JSON 给 ops 健康轮读(#2000);退出码不变")
     _add_root(s)
     v = sub.add_parser("verify", help="只读校验:原始文件逐行、索引出处、条数")
     _add_root(v)
@@ -169,6 +209,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     root = args.root if args.root is not None else default_root()
     try:
+        if args.cmd == "status" and args.json:
+            return _status_json(root)
         if args.cmd == "status":
             code, lines = status(root)
         elif args.cmd == "verify":
