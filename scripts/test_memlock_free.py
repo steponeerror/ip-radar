@@ -6,6 +6,7 @@
 
 import os
 import re
+import shutil
 import subprocess
 
 REPO_ROOT = __import__("pathlib").Path(__file__).resolve().parent.parent
@@ -111,3 +112,54 @@ def test_lxss_basepath_parses_registry_output():
     r = call("", "Ubuntu")
     assert r.returncode == 1
     assert r.stdout == ""
+
+
+def test_free_bytes_reads_local_disk_off_wsl(tmp_path):
+    env = os.environ.copy()
+    env.pop("WSL_DISTRO_NAME", None)
+    env.pop("MEMLOCK_FREE_FILE", None)
+    env["MEMLOCK_FREE_PATH"] = str(tmp_path)
+    r = run_script(env, "--free-bytes")
+    assert r.returncode == 0, r.stderr
+    got = int(r.stdout.strip())
+    st = os.statvfs(tmp_path)
+    want = st.f_bavail * st.f_frsize
+    assert abs(got - want) < want * 0.02, f"{got} vs statvfs {want}"
+
+
+def test_real_wsl_probe_reads_host_disk(tmp_path):
+    if (
+        "WSL_DISTRO_NAME" not in os.environ
+        or shutil.which("wslpath") is None
+        or shutil.which("reg.exe") is None
+    ):
+        __import__("pytest").skip("非 WSL 或缺 reg.exe / wslpath")
+    distro = os.environ["WSL_DISTRO_NAME"]
+    # python 一侧独立实现:自己调 reg.exe 找本发行版的 BasePath
+    q = subprocess.run(
+        ["reg.exe", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss", "/s"],
+        capture_output=True, text=True, timeout=20,
+    )
+    base_win = None
+    cur_name = None
+    for line in q.stdout.splitlines():
+        s = line.strip()
+        if s.startswith("HKEY_") and "\\Lxss\\" in s:
+            cur_name = None
+        elif s.startswith("DistributionName"):
+            cur_name = s.split("REG_SZ")[-1].strip()
+        elif s.startswith("BasePath") and cur_name == distro:
+            base_win = s.split("REG_SZ")[-1].strip()
+            break
+    assert base_win, f"reg.exe 里找不到 {distro} 的 BasePath"
+    wslp = subprocess.run(["wslpath", "-u", base_win], capture_output=True, text=True, timeout=20)
+    base = wslp.stdout.strip()
+    st = os.statvfs(base)
+    want = st.f_bavail * st.f_frsize
+    env = os.environ.copy()
+    env.pop("MEMLOCK_FREE_FILE", None)
+    env.pop("MEMLOCK_FREE_PATH", None)
+    r = run_script(env, "--free-bytes")
+    assert r.returncode == 0, r.stderr
+    got = int(r.stdout.strip())
+    assert abs(got - want) < want * 0.02, f"{got} vs statvfs {want}"
