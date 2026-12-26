@@ -302,7 +302,7 @@ def test_loading_state(tmp_path, tiny_db, monkeypatch):
     finally:
         release.set()
         idx.stop()
-        idx.join_for_test(5.0)
+        idx.join(5.0)
 
 
 # ── IP / 哈希不带 resolutions 键 ─────────────────────────────────

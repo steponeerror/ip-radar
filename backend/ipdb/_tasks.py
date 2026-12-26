@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ._ops_store import atomic_write_text   # #942:代价账本原子写先例
+from . import _background   # 卡 4:自登记进后台登记处(见 __init__ 尾部)
 from ._paths import data_dir
 from ._sources._download import CancelledError, CancelToken
 from ._task_state import (
@@ -489,6 +490,15 @@ class UpdateManager:
 
         for _ in range(concurrency):
             threading.Thread(target=self._worker, daemon=True).start()
+        # 卡 4 / ADR 0032:自登记进后台登记处(worker 起之后)。名字带序号
+        # (unique_name):测试里自建的 manager 很多,同名会互相顶掉。
+        # 不注销自己——worker 永远活着(没有退出路径);测试侧由 conftest
+        # 收尾夹具注销本测新增的名字。合入前关停路径不取消本 manager 手上
+        # 的活,worker 在写盘途中被硬杀;现在由 lifespan 经登记处在关停时
+        # 调 cancel_all / wait_idle(对比与细节见 cancel_all docstring;登记处
+        # 对它「等」的是任务闲下来,不是线程退出——所有者 2026-12-26 Q16)。
+        _background.register(_background.unique_name("update-manager"),
+                             self.cancel_all, self.wait_idle)
 
     # --- public ---
     def enqueue_one(self, name: str) -> Task:
@@ -655,6 +665,51 @@ class UpdateManager:
                 if remaining <= 0:
                     return snap
                 self._lifecycle_cv.wait(remaining)
+
+    def cancel_all(self) -> int:
+        """关停用:把排队中和在飞的任务逐个交给公有 cancel(task_id)。
+
+        合入前关停路径不取消本 manager 手上的活,worker 线程在进程退出时
+        被硬杀,可能还在写原始文件、rebuild-log.ndjson 和 LMDB;现在由
+        lifespan 经登记处在关停时调本方法与 wait_idle(__init__ 登记处
+        注释指向这里)。排队中的会被出队并写成 cancelled;在飞的只拿取消信号,状态由
+        _run_task 收口时写。每条各自 try/except 记日志,一条的钩子抛异常
+        不挡后面的。回「调过且没抛异常」的条数。不开新锁、不碰 _queue_cv、
+        不碰 _dispatched、不碰 worker(worker 没有退出路径,所有者
+        2026-12-26 Q16:登记处对它等的是任务闲下来,见 wait_idle)。
+        """
+        ids = [t["id"] for t in self.snapshot()["tasks"]
+               if t["state"] in TASK_STATES_IN_FLIGHT]
+        done = 0
+        for task_id in ids:
+            try:
+                self.cancel(task_id)
+            except Exception:
+                logger.exception("cancel_all: cancel(%s) failed", task_id)
+            else:
+                done += 1
+        return done
+
+    def wait_idle(self, timeout: float) -> bool:
+        """关停用:等到没有排队中或在飞的任务;timeout=0 只看一眼。
+
+        等的是任务,不是 worker 线程:线程对象留在那里,进程退出时被硬杀,
+        那时它手上没有活。等的是任务终态;终态之后的 _settle 记账(失败
+        账、钩子)不在等待范围内。只走公有 wait_snapshot,不抛异常。
+        """
+
+        def idle(snap: dict) -> bool:
+            return all(t["state"] not in TASK_STATES_IN_FLIGHT
+                       for t in snap["tasks"])
+
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            snap = self.wait_snapshot(idle, timeout=max(0.0, remaining))
+            if idle(snap):
+                return True
+            if remaining <= 0:
+                return False
 
     def snapshot(self) -> dict:
         with self._lock:

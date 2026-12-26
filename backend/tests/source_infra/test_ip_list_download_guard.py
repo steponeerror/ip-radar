@@ -6,7 +6,7 @@
 
 先红后绿(#1925 §7.4):T1 / T2 / T5 改动前跑是红的;T3 / T4 / T6 钉
 行为(绿)。逐源对拍(13 源 × 3 处盘上根 = 39 格)不许改用例迁就;
-带日期的快照根目录(.eval-prod-data.fresh-20261224)是 untracked 本
+快照根目录 .eval-prod-data(旧名带日期的 fresh-20261224 已废,#1929)是 untracked 本
 地件,目录不在时对应格 skip(与既有 mirror / data 根同一模式)。
 
 #1940 加固(只钉不修:mtime / .dl 残留在修好的代码上本来就绿):
@@ -373,11 +373,14 @@ def test_sample_with_bad_token_fails_validation(tmp_path):
 _ON_DISK_ROOTS = [
     ("mirror", MAIN_CHECKOUT / ".eval-gate-mirror"),
     ("data", MAIN_CHECKOUT / "backend" / "data"),
-    # #1951 T6:生产数据只读快照(untracked 本地件,CI 无 → skip)。
-    ("fresh-prod", MAIN_CHECKOUT / ".eval-prod-data.fresh-20261224"),
+    # #1951 T6:生产数据只读快照(untracked 本地件,CI 无 → real_mirror
+    # 缺省 skip,#2055;旧目录名 .eval-prod-data.fresh-20261224 已不存在,
+    # #1929 改名后指 .eval-prod-data)。
+    ("fresh-prod", MAIN_CHECKOUT / ".eval-prod-data"),
 ]
 
 
+@pytest.mark.real_mirror
 @pytest.mark.parametrize("src,root_name,root", [
     (s, n, r) for s in SOURCES for n, r in _ON_DISK_ROOTS
 ])

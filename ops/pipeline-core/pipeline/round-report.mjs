@@ -71,6 +71,11 @@ const hoursOf = (s) => (typeof s === "number" && Number.isFinite(s) ? (s / 3600)
 const FAILURE_NAMES = j(new URL("./failure-names.json", import.meta.url).pathname)
   ?? { gates: {}, phases: {} };
 
+// 报告行伪相位:发现轮没自动开工单时,discoverNotDone 合成的行键。它不是相位——
+// 不进阶段记录,定义表里没有,只出现在报告可见的名单里。phase-roster.test.mjs 用它拼
+// 「报告可见名单」去对拍 failure-names.json。
+export const AUTO_EMIT_PSEUDO_PHASE = "AUTO_EMIT";
+
 // 探测桶中文对照(spec §2「这轮查了什么」;桶名真源 = 01-probe-summary.json.buckets,
 // 未列出的桶用原名直出=不编译名)。
 const PROBE_BUCKET_CN = {
@@ -582,8 +587,8 @@ function discoverHowFound(dir) {
 }
 
 // 「没做的」(发现):自动开工单缺席/失败(spec §3)。#961 评审 P2-6:人话句
-// 进正文,原始 reason 进「(原因原文:…)」尾注(页面挪 title);相位键 AUTO_EMIT
-// 与健康轮 SAME_START_AUDIT 同律(页面 PHASE_I18N 出中文名,title 留原码)。
+// 进正文,原始 reason 进「(原因原文:…)」尾注(页面挪 title);行键 AUTO_EMIT_PSEUDO_PHASE
+// 与健康轮 SAME_START_AUDIT 同律(页面按 ops.phase.<行键> 词条出中文名,title 留原码)。
 function discoverNotDone(dir) {
   const ei = j(path.join(dir, "enqueue-issues.json"));
   if (!ei) return [];
@@ -594,9 +599,9 @@ function discoverNotDone(dir) {
     if (/^candidates=0|^faux_zero_emit/.test(ei.reason)) return [];
     const human = AUTO_EMIT_REASON_CN(ei.reason) ?? ei.reason;
     const rawTxt = human !== ei.reason ? `(原因原文:${ei.reason})` : "";
-    return [`- AUTO_EMIT:这轮没做(${human})。${rawTxt} — enqueue-issues.json`];
+    return [`- ${AUTO_EMIT_PSEUDO_PHASE}:这轮没做(${human})。${rawTxt} — enqueue-issues.json`];
   }
-  if ((ei.issues_failed ?? 0) > 0) return [`- AUTO_EMIT:开工单失败 ${ei.issues_failed} 张 — enqueue-issues.json`];
+  if ((ei.issues_failed ?? 0) > 0) return [`- ${AUTO_EMIT_PSEUDO_PHASE}:开工单失败 ${ei.issues_failed} 张 — enqueue-issues.json`];
   return [];
 }
 

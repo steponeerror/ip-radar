@@ -453,7 +453,7 @@ def single_lookup_lru_hygiene():
 # start_seed_background 的模块级单例线程若在用例中途被拉起(调度器
 # scan 尾重拉、lifespan 启动播种),用例结束时不拦就会带着注册表/数据
 # 目录的临时态跨进后面的用例写盘。收尾先 stop_seed() 置停位(线程循环
-# 内看 stop_event 自退),再 join_seed_for_test 等它落地;没起过线程时
+# 内看 stop_event 自退),再 join_seed 等它落地;没起过线程时
 # 两函数都是零动作(幂等,单文件跑也安全)。只保证「本用例结束后线程
 # 不活着」,不替代会话结尾的 no_inflight_leaks 清点(那个保留)。
 @pytest.fixture(autouse=True)
@@ -469,7 +469,7 @@ def hashretention_seed_thread_hygiene(request):
             "hash-retention seed thread still alive after test: "
             + request.node.nodeid)
     _hashretention.stop_seed()
-    _hashretention.join_seed_for_test()
+    _hashretention.join_seed()
 
 
 @pytest.fixture(autouse=True)
@@ -523,6 +523,29 @@ def dns_default_singletons_hygiene():
     _reset_dns_default_singletons()
     yield
     _reset_dns_default_singletons()
+
+
+_BACKGROUND_STOP_WAIT_S = 10.0
+
+
+@pytest.fixture(autouse=True)
+def background_threads_teardown():
+    """每测收尾:把用例里登记过的后台线程停掉并等完(卡 4 / #2055)。
+
+    定义在 no_inflight_leaks 之前:autouse 的收尾顺序和定义顺序相反,
+    这样它的收尾排在清点之后,不抢在清点前面把在飞任务取消掉。现在每测
+    收尾都会停掉的登记件(U4/U5 已落地,卡 4 / #2055):import 期单例
+    UpdateManager(先取消并等闲)、内存阀门采样器、刷新调度器、保温线程、
+    哈希保留种子线程、dns 探活与轮调度线程、dns-obs 线程,以及冷启动 /
+    ops 轮 / 评估等待三类一次性线程(若本测有起过)。"""
+    from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
+    before = set(_background.names())
+    yield
+    unfinished = _background.stop_all_and_wait(_BACKGROUND_STOP_WAIT_S)
+    for name in set(_background.names()) - before:
+        _background.unregister(name)
+    assert not unfinished, (
+        f"后台线程没在 {_BACKGROUND_STOP_WAIT_S:g} 秒内停下: {sorted(unfinished)}")
 
 
 @pytest.fixture
@@ -733,12 +756,26 @@ def pytest_configure(config):
         "reason 必须写明为什么(#1230)")
 
 
-# ── network 标记缺省跳过(#693,2026-12-01)──
-# 真起外网连接的用例(打标规则见 pytest.ini 头注)默认退场:网络一抖就红、
-# 红位随网络漂移(2026-11-30 夜同一用例三工作树红在三个不同的门,#693),
-# 与代码回归无关。设 IP_RADAR_E2E_NETWORK=1(本地手跑/CI)后照常真跑;
-# 显式 -m network 选中同样吃本钩子(要真跑就设变量,不另设旁门)。
+# ── real_mirror 标记缺省跳过(#2055)──
+# 读本机 untracked 生产数据副本(.eval-gate-mirror / .eval-prod-data /
+# dev 下真文件副本)的用例缺省退场:换机找不到副本、结果随机器变。
+# 设 IP_RADAR_TEST_REAL_MIRROR=1(本地手跑)后照常真跑;network 标记的
+# 缺省跳过(#693)在本钩子后段,口径同款。本段必须在 network 段的提前
+# return 之前:CI 预置 IP_RADAR_E2E_NETWORK=1,放后面 real_mirror 段
+# 就被跳过了。
 def pytest_collection_modifyitems(config, items):
+    if os.environ.get("IP_RADAR_TEST_REAL_MIRROR", "").strip() != "1":
+        skip_mirror = pytest.mark.skip(
+            reason="real_mirror: 用例读本机生产数据副本,缺省跳过(#2055;"
+                   "设 IP_RADAR_TEST_REAL_MIRROR=1 打开)")
+        for item in items:
+            if item.get_closest_marker("real_mirror") is not None:
+                item.add_marker(skip_mirror)
+    # ── network 标记缺省跳过(#693,2026-12-01)──
+    # 真起外网连接的用例(打标规则见 pytest.ini 头注)默认退场:网络一抖就红、
+    # 红位随网络漂移(2026-11-30 夜同一用例三工作树红在三个不同的门,#693),
+    # 与代码回归无关。设 IP_RADAR_E2E_NETWORK=1(本地手跑/CI)后照常真跑;
+    # 显式 -m network 选中同样吃本钩子(要真跑就设变量,不另设旁门)。
     if os.environ.get("IP_RADAR_E2E_NETWORK", "").strip() == "1":
         return
     skip_network = pytest.mark.skip(
