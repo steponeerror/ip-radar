@@ -128,27 +128,3 @@ export function killOnAbort(t, token) {
     try { killMatching(token); } catch { /* 测试已收尾、临时目录已删:没有要杀的 */ }
   });
 }
-
-// /proc/<pid>/stat 的进程组号:最后一个 ")" 之后第 3 个字段(comm 可含 ")",Linux proc(5))。
-function pgrpOf(pid) {
-  try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-    return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
-  } catch { return null; }
-}
-
-// 有进程卡在这个锁文件的 flock 上:扫 /proc/*/cmdline,同形探法见 flockPids
-// (锁文件路径只在 flock 进程的 argv 里;cmdline 项以 \0 分隔,整串 includes 即可)。
-// opts.pgrp 收窄:只认该进程组里的进程——薄壳 detached 自成组,它拉起的 flock 同组;
-// 测试进程自己组里的持锁人(`flock <锁> sleep 3`)argv 同样含 flock+锁路径,不收窄会把
-// 等待满足在持锁人身上,退化成 0ms(评审 2064 Finding 1)。
-// 卡 4 U9(#2055)留下的;最后一个调用方是 round-id-after-lock.test.mjs 的 ④,卡 9 U2 换掉它时一起删。
-export function procWaitingOnLock(lockPath, { pgrp = null } = {}) {
-  return fs.readdirSync("/proc").some((n) => /^\d+$/.test(n) && (() => {
-    try {
-      if (pgrp != null && pgrpOf(n) !== pgrp) return false;
-      const cmd = fs.readFileSync(`/proc/${n}/cmdline`, "utf8");
-      return cmd.includes("flock") && cmd.includes(lockPath);
-    } catch { return false; }
-  })());
-}
