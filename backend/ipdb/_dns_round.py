@@ -36,6 +36,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from ipdb import _background
+
 import dns.exception
 import dns.resolver
 
@@ -401,13 +403,20 @@ class ResolverState:
         重启与 stop() 并发时,不会在 stop() 之后又起一个线程。"""
         stop_event = threading.Event()
         self._stop_event = stop_event
-        self._thread = threading.Thread(
-            target=self._probe_loop, args=(stop_event,),
+        # 每起一个登记一次(U4):探活自动重启会换线程对象,老条目等的
+        # 必须是老线程,所以等待动作闭包抓本次起的 t。
+        name = _background.unique_name("dns-probe")
+        t = threading.Thread(
+            target=self._probe_loop, args=(stop_event, name),
             daemon=True, name="dns-probe")
-        self._thread.start()
+        _background.register(name, self.stop,
+                             lambda limit: _background.join_thread(t, limit))
+        self._thread = t
+        t.start()
         return True
 
-    def _probe_loop(self, stop_event: threading.Event) -> None:
+    def _probe_loop(self, stop_event: threading.Event,
+                    registry_name: str) -> None:
         # 指数退避序列 60 → 120 → 240 → 480 → 600 → 600 …;探活通过即
         # 收线程(成功是稳态,不需要持续探测);线程体全兜异常。
         try:
@@ -433,6 +442,9 @@ class ResolverState:
                 delay = min(delay * 2.0, self._backoff_max_s)
         except Exception:
             logger.exception("dns-probe: probe loop crashed")
+        finally:
+            # 正常返回、抛异常、被叫停三种退出都注销(U4)。
+            _background.unregister(registry_name)
 
     def stop(self) -> None:
         """只 set 不 join。与起线程同一把锁(D3b 修批复审 P1-1):
@@ -477,13 +489,12 @@ class ResolverState:
         with self._lock:
             self._next_retry_at = iso_utc
 
-    def join_for_test(self, timeout: float = 5.0) -> None:
+    def join(self, timeout: float = 5.0) -> bool:
         # 持锁取引用、锁外 join:join 等线程退出,线程体里会拿锁,
-        # 持锁 join 会自等
+        # 持锁 join 会自等(U4 由 join_for_test 改正式名字,回「已不在跑」)
         with self._lock:
             thread = self._thread
-        if thread is not None and thread.is_alive():
-            thread.join(timeout=timeout)
+        return _background.join_thread(thread, timeout)
 
     # ── 时刻与快照 ──
 
@@ -540,7 +551,7 @@ def start_background(*, env: Mapping[str, str] | None = None) -> ResolverState:
             _default_state.stop()
             # 生产首次启动旧实例为 None 不触发;只在同一进程反复起停
             # (测试反复起 lifespan)时等到旧线程退出,防线程累积
-            _default_state.join_for_test(1.0)
+            _default_state.join(1.0)
         state = ResolverState.from_env(env)
         state.start_background()
         _default_state = state
@@ -563,7 +574,7 @@ def reset_default() -> None:
     with _default_lock:
         if _default_state is not None:
             _default_state.stop()
-            _default_state.join_for_test(1.0)
+            _default_state.join(1.0)
         _default_state = None
 
 
@@ -618,7 +629,7 @@ class DnsRoundScheduler:
     no_thread_exception_leaks:后台线程漏异常会打红无关用例)。
 
     stop() 只置 stop_event 并取消当前在飞解析任务的 CancelToken,不阻塞
-    join(测试清场用 join_for_test)。
+    join(测试清场用 join)。
     """
 
     def __init__(
@@ -673,10 +684,24 @@ class DnsRoundScheduler:
             return False
         if self._thread is not None and self._thread.is_alive():
             return True
-        self._thread = threading.Thread(
-            target=self._body, daemon=True, name="dns-round")
-        self._thread.start()
+        name = _background.unique_name("dns-round")
+        t = threading.Thread(
+            target=self._run_registered, args=(name,), daemon=True,
+            name="dns-round")
+        # 先登记再 start(U4 §11-1)。
+        _background.register(name, self.stop,
+                             lambda limit: _background.join_thread(t, limit))
+        self._thread = t
+        t.start()
         return True
+
+    def _run_registered(self, registry_name: str) -> None:
+        """线程体小包装(U4):_body 本身名被占用(收 task 的 _run),
+        三种退出(正常/异常/被叫停)在这里注销。"""
+        try:
+            self._body()
+        finally:
+            _background.unregister(registry_name)
 
     def stop(self) -> None:
         """置停事件并取消当前在飞解析任务(不阻塞 join)。"""
@@ -689,9 +714,9 @@ class DnsRoundScheduler:
             except Exception:
                 logger.exception("dns-round: cancel of in-flight round failed")
 
-    def join_for_test(self, timeout: float = 5.0) -> None:
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=timeout)
+    def join(self, timeout: float = 5.0) -> bool:
+        """等调度线程退出,回「已不在跑」(U4 由 join_for_test 改名)。"""
+        return _background.join_thread(self._thread, timeout)
 
     # ── 线程体 ──
 
@@ -875,7 +900,7 @@ def start_scheduler_background(
     with _scheduler_lock:
         if _default_scheduler is not None:
             _default_scheduler.stop()
-            _default_scheduler.join_for_test(1.0)
+            _default_scheduler.join(1.0)
             _default_scheduler = None
         if state.spec.kind != "configured":
             return None
@@ -903,5 +928,5 @@ def reset_scheduler_default() -> None:
     with _scheduler_lock:
         if _default_scheduler is not None:
             _default_scheduler.stop()
-            _default_scheduler.join_for_test(1.0)
+            _default_scheduler.join(1.0)
         _default_scheduler = None

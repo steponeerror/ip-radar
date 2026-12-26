@@ -617,6 +617,9 @@ def test_ensure_refresh_scheduler_wires_keys_rebuild_reason(monkeypatch):
         def start(self):
             pass
 
+        def is_alive(self):
+            return False  # U4:登记处 wait 动作用 join_thread(查 is_alive)
+
     monkeypatch.setattr(sched_mod, "RefreshScheduler", _FakeScheduler)
     monkeypatch.setattr(threading, "Thread", _FakeThread)
     saved_sched = main._refresh_scheduler

@@ -29,7 +29,7 @@ def utc(*args):
 
 def _wait_ready(idx, timeout_s: float = 5.0) -> None:
     """轮询折盘就绪(上限 5 秒、每 20 毫秒);评审 P2-1:不要在 stop()
-    之前 join_for_test——折完盘线程睡 3600 秒,次次白等超时。"""
+    原来叫 join_for_test,U4 改正式名——折完盘线程睡 3600 秒,次次白等超时。"""
     deadline = time.monotonic() + timeout_s
     while idx.stats()["state"] != "ready":
         assert time.monotonic() < deadline, \
@@ -673,7 +673,7 @@ def test_loading_and_not_applicable_states(tmp_path):
     finally:
         release.set()
         idx.stop()
-        idx.join_for_test(5.0)
+        idx.join(5.0)
     assert idx.stats()["state"] == "ready"
     assert idx.query_name("a.example")["state"] == "not_in_scope"
 
@@ -924,7 +924,7 @@ def test_concurrent_reads_during_fold(tmp_path):
         assert errors == []
     finally:
         idx.stop()
-        idx.join_for_test(5.0)
+        idx.join(5.0)
     assert idx.stats()["names"] == 5
     assert idx.stats()["state"] == "ready"
 
@@ -1162,7 +1162,7 @@ def test_commit_during_failed_fold_cannot_resurrect_ready(tmp_path):
         fold_logger.removeHandler(pauser)
         release.set()
         idx.stop()
-        idx.join_for_test(5.0)
+        idx.join(5.0)
     assert not sneaked_in, ("commit_round 在折盘失败日志阻塞窗口内就完成"
                             "了提交(try/except 挪回互斥锁外的变异④);"
                             f"中途状态={mid_state!r}")
@@ -1210,7 +1210,7 @@ def test_commit_round_survives_concurrent_fold(tmp_path):
         assert not committer.is_alive()
     finally:
         idx.stop()
-        idx.join_for_test(5.0)
+        idx.join(5.0)
     assert idx.stats()["state"] == "ready"
     assert idx.query_name("online.example")["state"] == "current"
     assert idx.query_name("disk.example")["state"] == "history"

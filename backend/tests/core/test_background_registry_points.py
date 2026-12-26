@@ -68,9 +68,12 @@ def test_ssd_cache_warm_registered(monkeypatch):
 
 def test_hashretention_seed_registered_and_self_unregisters():
     from ipdb import _hashretention
-    _hashretention.start_seed_background(sources=[])
-    assert _names_with("hash-retention-seed")
+    t = _hashretention.start_seed_background(sources=[])
+    assert t is not None
     assert _hashretention.join_seed(5.0) is True   # 空表自然跑完
+    # 线程死透之后才断言名单:空表线程几微秒跑完,起线程方还没从
+    # start() 回来注销就可能已发生,起完立刻看名单是竞态(U4 §11-1
+    # 只消掉「注销跑在登记前」,消不掉「跑得比断言快」)。
     assert not _names_with("hash-retention-seed")   # 名字自己消失
     assert not _threads_with("hash-retention-seed")
 

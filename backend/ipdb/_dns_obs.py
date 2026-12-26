@@ -34,7 +34,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from ipdb import _keys, _paths
+from ipdb import _background, _keys, _paths
 
 logger = logging.getLogger(__name__)
 
@@ -1682,11 +1682,26 @@ class DnsObsIndex:
             return True
         stop_event = threading.Event()
         self._stop_event = stop_event
-        self._thread = threading.Thread(
-            target=self._worker_loop, args=(stop_event,),
+        name = _background.unique_name("dns-index")
+        t = threading.Thread(
+            target=self._run_registered, args=(stop_event, name),
             daemon=True, name="dns-index")
-        self._thread.start()
+        # 先登记再 start(U4 §11-1):线程体退出即注销,dns-index 与
+        # stop_event 等身(条目释出即守护线程已死)。
+        _background.register(
+            name, lambda: stop_event.set(),
+            lambda limit: _background.join_thread(t, limit))
+        self._thread = t
+        t.start()
         return True
+
+    def _run_registered(self, stop_event: threading.Event,
+                        registry_name: str) -> None:
+        """线程体小包装(U4):三种退出(异常/正常/被叫停)都注销。"""
+        try:
+            self._worker_loop(stop_event)
+        finally:
+            _background.unregister(registry_name)
 
     def _worker_loop(self, stop_event: threading.Event) -> None:
         # 线程体全兜异常:conftest 的 no_thread_exception_leaks 会让任何
@@ -1706,10 +1721,9 @@ class DnsObsIndex:
         if self._stop_event is not None:
             self._stop_event.set()
 
-    def join_for_test(self, timeout: float = 5.0) -> None:
-        """测试优雅等线程退出。"""
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=timeout)
+    def join(self, timeout: float = 5.0) -> bool:
+        """测试优雅等线程退出,回「已不在跑」(U4 由 join_for_test 改名)。"""
+        return _background.join_thread(self._thread, timeout)
 
 
 # ── 模块级默认单例(公有函数名,测试免私名 patch)──────────────
@@ -1736,7 +1750,7 @@ def start_background(*, data_dir: Path | None = None,
             _default_index.stop()
             # 生产首次启动旧实例为 None 不触发;只在同一进程反复起停
             # (测试反复起 lifespan)时等到旧线程退出,防线程累积
-            _default_index.join_for_test(1.0)
+            _default_index.join(1.0)
         idx = DnsObsIndex(data_dir=data_dir, window_days=window_days)
         idx.start_background()
         _default_index = idx
@@ -1756,7 +1770,7 @@ def reset_default() -> None:
     with _default_lock:
         if _default_index is not None:
             _default_index.stop()
-            _default_index.join_for_test(1.0)
+            _default_index.join(1.0)
         _default_index = None
 
 
