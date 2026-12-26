@@ -433,6 +433,12 @@ def test_on_finish_called_when_run_task_raises():
     assert _wait_true(lambda: valve.finishes >= 1, timeout=5.0), \
         "on_finish must be called even after BaseException from _run_task"
     assert valve.starts >= 1, "on_start should have been called"
+    # 收尾放行(卡 4 U3):SystemExit 是 BaseException,绕过 _run_task 的
+    # 状态收口,任务留在 downloading;conftest 收尾夹具会对本 manager
+    # cancel_all + wait_idle,这里从写入口收进终态。
+    for t in mgr._tasks.values():
+        if t.state != "cancelled":
+            mgr._write_state(t, "cancelled")
 
 
 def test_batch_overlap_returns_existing():

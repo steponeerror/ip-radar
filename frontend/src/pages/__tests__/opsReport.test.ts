@@ -361,7 +361,7 @@ describe("opsReport 修批 P1-3:详情态 tierHint 与前后端正则同名单",
 });
 
 describe("opsReport.humanizeFailureConclusion(S-1 修批:已落盘失败档报告的人话化)", () => {
-  it("门名经对照表 step 名(去括号)、相位名经 PHASE_ZH、缺席句改写;非失败 why 原样", () => {
+  it("门名经对照表 step 名(去括号)、相位名经 zh-CN 词条(ops.phase.*)、缺席句改写;非失败 why 原样", () => {
     expect(humanizeFailureConclusion("有门红:G_PROBE。")).toBe("有 1 道门没过(检查源之后)。");
     expect(humanizeFailureConclusion("有门红:G_PROBE、G_SYNTH。")).toBe("有 2 道门没过(检查源之后、写报告之后)。");
     expect(humanizeFailureConclusion("相位异常:SYNTH。")).toBe("有一段没跑完(成文)。");

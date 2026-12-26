@@ -2,6 +2,7 @@
 // pipeline.mjs:22-135 逐字搬出(表内容一个字不改;git diff 可验),STEP_ROUND 自 pipeline/faux.mjs
 // 随迁(faux.mjs 其余半边是 v1 编排,随旧引擎退役整件删)。消费方:v2 生产(run-discover/tasks 三件)、
 // v2 测试(rounds/gate-contract)。加状态须过 spec 变更+三元组铁律:无工件/无门/无失败语义=不配当状态。
+// 加相位还要动的手抄表(文案、实现)由 agent-v2/tests/phase-roster.test.mjs 对拍本表,漏一处 CI 红。
 import path from "node:path";
 import { DOCS_ROOT } from "../tools.mjs";
 

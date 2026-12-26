@@ -513,6 +513,27 @@ def dns_default_singletons_hygiene():
     _reset_dns_default_singletons()
 
 
+_BACKGROUND_STOP_WAIT_S = 10.0
+
+
+@pytest.fixture(autouse=True)
+def background_threads_teardown():
+    """每测收尾:把用例里登记过的后台线程停掉并等完(卡 4 / #2055)。
+
+    定义在 no_inflight_leaks 之前:autouse 的收尾顺序和定义顺序相反,
+    这样它的收尾排在清点之后,不抢在清点前面把在飞任务取消掉。已登记:
+    import 期单例 UpdateManager(卡 4 U3);每测收尾对它取消并等闲;
+    _ensure_* 各件随 U4 起登记。"""
+    from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
+    before = set(_background.names())
+    yield
+    unfinished = _background.stop_all_and_wait(_BACKGROUND_STOP_WAIT_S)
+    for name in set(_background.names()) - before:
+        _background.unregister(name)
+    assert not unfinished, (
+        f"后台线程没在 {_BACKGROUND_STOP_WAIT_S:g} 秒内停下: {sorted(unfinished)}")
+
+
 @pytest.fixture
 def tiny_db(tmp_path, monkeypatch):
     """最小可用库: tmp 下建 ipinfo_lite LMDB, 打开查询门。
@@ -721,12 +742,26 @@ def pytest_configure(config):
         "reason 必须写明为什么(#1230)")
 
 
-# ── network 标记缺省跳过(#693,2026-12-01)──
-# 真起外网连接的用例(打标规则见 pytest.ini 头注)默认退场:网络一抖就红、
-# 红位随网络漂移(2026-11-30 夜同一用例三工作树红在三个不同的门,#693),
-# 与代码回归无关。设 IP_RADAR_E2E_NETWORK=1(本地手跑/CI)后照常真跑;
-# 显式 -m network 选中同样吃本钩子(要真跑就设变量,不另设旁门)。
+# ── real_mirror 标记缺省跳过(#2055)──
+# 读本机 untracked 生产数据副本(.eval-gate-mirror / .eval-prod-data /
+# dev 下真文件副本)的用例缺省退场:换机找不到副本、结果随机器变。
+# 设 IP_RADAR_TEST_REAL_MIRROR=1(本地手跑)后照常真跑;network 标记的
+# 缺省跳过(#693)在本钩子后段,口径同款。本段必须在 network 段的提前
+# return 之前:CI 预置 IP_RADAR_E2E_NETWORK=1,放后面 real_mirror 段
+# 就被跳过了。
 def pytest_collection_modifyitems(config, items):
+    if os.environ.get("IP_RADAR_TEST_REAL_MIRROR", "").strip() != "1":
+        skip_mirror = pytest.mark.skip(
+            reason="real_mirror: 用例读本机生产数据副本,缺省跳过(#2055;"
+                   "设 IP_RADAR_TEST_REAL_MIRROR=1 打开)")
+        for item in items:
+            if item.get_closest_marker("real_mirror") is not None:
+                item.add_marker(skip_mirror)
+    # ── network 标记缺省跳过(#693,2026-12-01)──
+    # 真起外网连接的用例(打标规则见 pytest.ini 头注)默认退场:网络一抖就红、
+    # 红位随网络漂移(2026-11-30 夜同一用例三工作树红在三个不同的门,#693),
+    # 与代码回归无关。设 IP_RADAR_E2E_NETWORK=1(本地手跑/CI)后照常真跑;
+    # 显式 -m network 选中同样吃本钩子(要真跑就设变量,不另设旁门)。
     if os.environ.get("IP_RADAR_E2E_NETWORK", "").strip() == "1":
         return
     skip_network = pytest.mark.skip(

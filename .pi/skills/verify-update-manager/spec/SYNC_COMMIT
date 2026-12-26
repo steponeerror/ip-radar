@@ -8,7 +8,21 @@
 # 停顿 kill 多一行留痕日志与 _sources._lmdb 新增 heartbeat_stage——全部是模型未覆盖的
 # subprocess wiring / 日志面,建模动作与锁边界零变化;check.sh --all 9 不变量 PASS +
 # repro_findings 6/6 OK 后推进)。
-1221653f06c4730b582723a7ad03376f51b9cc44
-backend/ipdb/_tasks.py 410f1485c0dc070e4f79e84a4fccda41b4f720e4
+# Advance note 1221653f → d87f25dc(卡 4 U3 #2055;一次核两段差异):
+# ① #2014 留下的(模型一直没跟,#2034 未认领):单槽回调 on_terminal /
+#   on_batch_done 换成钩子列表 _terminal_hooks / _batch_hooks + _hook_lock;
+#   _maybe_finish_batch 在 _lock 内取 _hook_lock 拷名单、锁外逐个调;
+#   _settle 在 _lock 段之外取 _hook_lock,锁外逐个调、各自 try/except;
+#   新增 register_terminal_hook / register_batch_done_hook / active_task_id /
+#   start_valve_sampler 四个方法。建模动作的锁边界、出队、状态守卫、批计数
+#   语义没变,钩子是没建模的旁挂;_hook_lock 只在 _lock 之内或之外被取,
+#   从不反向嵌套。
+# ② 本单元(U3):__init__ 起 worker 之后多一次 _background.register
+#   (unique_name);新增公有 cancel_all / wait_idle,只调公有 cancel /
+#   snapshot / wait_snapshot,不碰私有锁;_worker 一行没动。
+#   check.sh --all 9 不变量 PASS + repro_findings 6/6 OK 后推进。
+d87f25dc2d3ef5f504cb135a2a452b122f3cde2d
+d87f25dc2d3ef5f504cb135a2a452b122f3cde2d
+backend/ipdb/_tasks.py d35a5dbfc9355f43a9f891dd632f93c4b6adbd61
 backend/ipdb/_task_state.py b9f92e8ca36bc42dfda199dfee9eb5e2e56ca442
 backend/ipdb/_memory_valve.py 35dc31aa3ae3db1561e7fc11c0f623767da0be6a

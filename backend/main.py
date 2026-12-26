@@ -36,6 +36,7 @@ from ipdb import (
     manager, stale_source_names,
 )
 from ipdb import _batch_pool
+from ipdb import _background   # 卡 4:关停时 stop_all_and_wait(#2055 / ADR 0032)
 from ipdb import _coldstart
 from ipdb import _stream
 from ipdb import _warm as _ipdb_warm  # lifespan 起/停保温线程(#620)
@@ -321,6 +322,11 @@ def _cleanup_orphan_tmp(data_dir: Path) -> None:
 
 
 _valve_stop: threading.Event | None = None
+
+# 卡 4 / ADR 0032:关停时 stop_all_and_wait 的总时限。5 秒的来历:docker
+# 缺省宽限 10 秒,一半给登记处的停+等,一半留给进程自然退出(所有者
+# 2026-12-26 Q18;登记处内部按剩余条数均分这条时限)。
+_SHUTDOWN_WAIT_S = 5.0
 
 
 def _ensure_valve_sampler() -> None:
@@ -773,6 +779,12 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         _mark_service_stopped()   # A6(#900):优雅停机写 last_stopped_at
+        # 卡 4 / ADR 0032:关停时按登记倒序先停全部、再限时等。总 5 秒按条均分
+        # (所有者 2026-12-26 Q18);docker 缺省宽限 10 秒,一半给停一半给进程退。
+        unfinished = _background.stop_all_and_wait(_SHUTDOWN_WAIT_S)
+        if unfinished:
+            logging.getLogger(__name__).error(
+                "后台线程没在 %g 秒内停下: %s", _SHUTDOWN_WAIT_S, unfinished)
         from ipdb import _hashretention as _ipdb_hashretention
         _ipdb_hashretention.stop_seed()   # #1043 H2:播种线程叫停(守护线程,不 join)
         _ipdb_warm.stop()   # #620 保温线程叫停(守护线程,不 join)

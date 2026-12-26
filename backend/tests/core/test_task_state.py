@@ -66,6 +66,16 @@ def mgr():
     yield m
 
 
+@pytest.fixture(autouse=True)
+def _mgr_tasks_clean(mgr):
+    """用例收尾放行(卡 4 U3):转移用例把任务直接注进 _tasks 后留在任意
+    状态,conftest 的收尾夹具每测都会对本 manager cancel_all + wait_idle;
+    清掉注入的任务,wait_idle 才能回真。清空不破坏「用例间无共享可变
+    任务」的既有口径。"""
+    yield
+    mgr._tasks.clear()
+
+
 def _pairs(table, vocab, legal):
     out = []
     for old in vocab:
