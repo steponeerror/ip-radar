@@ -505,11 +505,30 @@ def _ensure_refresh_scheduler() -> None:
         on_scan=_ops_detectors.run_staleness_detector,
         keys_rebuild_reason_of=keys_rebuild_reason)
     _scheduler_stop = threading.Event()
-    threading.Thread(
-        target=_refresh_scheduler.start, args=(_scheduler_stop,),
-        daemon=True, name="refresh-scheduler").start()
+    _start_refresh_scheduler_thread(_refresh_scheduler, _scheduler_stop)
     logging.getLogger(__name__).info(
         "auto-refresh scheduler started (interval=%ds)", interval)
+
+
+def _start_refresh_scheduler_thread(sched, stop_ev) -> None:
+    """起 refresh-scheduler 线程并登记进登记处(卡 4 U4,#2055)。
+    线程创建和登记不读模块全局,测试可拿假调度器直接调。"""
+    name = _background.unique_name("refresh-scheduler")
+    t = threading.Thread(target=_run_refresh_scheduler, args=(name, sched, stop_ev),
+                         daemon=True, name="refresh-scheduler")
+    # 先登记再 start(U4 §11-1):start() 抛异常留下的登记无害,等待
+    # 动作对没起过的线程直接回「已结束」。
+    _background.register(name, stop_ev.set,
+                         lambda limit: _background.join_thread(t, limit))
+    t.start()
+
+
+def _run_refresh_scheduler(name, sched, stop_ev) -> None:
+    """线程体小包装:正常返回、抛异常、被叫停三种退出都注销(U4)。"""
+    try:
+        sched.start(stop_ev)
+    finally:
+        _background.unregister(name)
 
 
 def _is_cold_start() -> bool:
