@@ -208,3 +208,17 @@ def test_import_purity_matches_bare_ipdb_import():
             cwd=str(backend_dir), timeout=120, check=True)
         out[key] = set(r.stdout.splitlines())
     assert out["with_module"] == out["bare"]
+
+
+def test_join_thread_returns_bool_and_skips_dead_threads():
+    """U4:等线程退出,回「它已经不在跑」。没起过(None / 未 start)或已
+    结束的线程不 join 直接回真;还在跑的等不进时限回假、等到回真。"""
+    never_started = threading.Thread(target=lambda: None, daemon=True)
+    assert _background.join_thread(never_started, 1.0) is True
+    assert _background.join_thread(None, 1.0) is True
+    ev = threading.Event()
+    running = threading.Thread(target=ev.wait, args=(30.0,), daemon=True)
+    running.start()
+    assert _background.join_thread(running, 0.05) is False   # 等不进
+    ev.set()
+    assert _background.join_thread(running, 1.0) is True     # 等到了

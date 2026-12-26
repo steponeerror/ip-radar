@@ -686,7 +686,7 @@ def test_lifespan_starts_seed_thread_and_clean_on_empty_dir(tmp_path,
     from ipdb import _registry as reg
     from ipdb._hashretention import (
         RetentionReader,
-        join_seed_for_test,
+        join_seed,
     )
 
     monkeypatch.setattr(main.manager, "enqueue_batch", lambda *a, **k: None)
@@ -698,7 +698,7 @@ def test_lifespan_starts_seed_thread_and_clean_on_empty_dir(tmp_path,
         assert client.get("/api/db-status",
                           headers={"x-ipradar-client": "web"}
                           ).status_code == 200
-        join_seed_for_test(5.0)
+        join_seed(5.0)
     assert not root.exists()
 
     # ② 有已提交纪元的带键源(进注册表)→ 播种线程归档它
@@ -717,7 +717,7 @@ def test_lifespan_starts_seed_thread_and_clean_on_empty_dir(tmp_path,
     _commit_store(s)
     reg.install_sources([s])   # 播种面 = enabled_sources();带键源本体进注册表
     with TestClient(main.app):
-        join_seed_for_test(5.0)
+        join_seed(5.0)
     assert root.exists()
     with RetentionReader.open(root) as rd:
         hits = rd.lookup("md5:" + "b" * 32)

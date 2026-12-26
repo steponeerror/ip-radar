@@ -341,7 +341,6 @@ def _ensure_valve_sampler() -> None:
 
 
 _refresh_scheduler = None
-_scheduler_stop: threading.Event | None = None
 
 
 def _auto_refresh_status() -> dict:
@@ -485,7 +484,7 @@ def _ensure_refresh_scheduler() -> None:
     enabled=False,#478;本函数旧注释指向的 /api/scheduler/status 端点
     已不存在,查询口就是 db-status).
     """
-    global _refresh_scheduler, _scheduler_stop
+    global _refresh_scheduler
     if os.environ.get("IPRADAR_AUTO_REFRESH", "1") == "0":
         return
     if _refresh_scheduler is not None:
@@ -504,12 +503,30 @@ def _ensure_refresh_scheduler() -> None:
         interval=interval,
         on_scan=_ops_detectors.run_staleness_detector,
         keys_rebuild_reason_of=keys_rebuild_reason)
-    _scheduler_stop = threading.Event()
-    threading.Thread(
-        target=_refresh_scheduler.start, args=(_scheduler_stop,),
-        daemon=True, name="refresh-scheduler").start()
+    _start_refresh_scheduler_thread(_refresh_scheduler, threading.Event())
     logging.getLogger(__name__).info(
         "auto-refresh scheduler started (interval=%ds)", interval)
+
+
+def _start_refresh_scheduler_thread(sched, stop_ev) -> None:
+    """起 refresh-scheduler 线程并登记进登记处(卡 4 U4,#2055)。
+    线程创建和登记不读模块全局,测试可拿假调度器直接调。"""
+    name = _background.unique_name("refresh-scheduler")
+    t = threading.Thread(target=_run_refresh_scheduler, args=(name, sched, stop_ev),
+                         daemon=True, name="refresh-scheduler")
+    # 先登记再 start(U4 §11-1):start() 抛异常留下的登记无害,等待
+    # 动作对没起过的线程直接回「已结束」。
+    _background.register(name, stop_ev.set,
+                         lambda limit: _background.join_thread(t, limit))
+    t.start()
+
+
+def _run_refresh_scheduler(name, sched, stop_ev) -> None:
+    """线程体小包装:正常返回、抛异常、被叫停三种退出都注销(U4)。"""
+    try:
+        sched.start(stop_ev)
+    finally:
+        _background.unregister(name)
 
 
 def _is_cold_start() -> bool:
@@ -583,6 +600,13 @@ def _startup_warm():
         manager.enqueue_stale(merge)
 
 
+def _run_cold_start(name: str) -> None:
+    try:
+        _cold_start_background()
+    finally:
+        _background.unregister(name)
+
+
 def _startup():
     _ipdb_update.reconcile_on_startup()  # F2:启动对账上次更新结果
     # 孤儿库一行 WARNING(只报不删,#1970,#1968 裁决 B)。挂在启动处:
@@ -594,8 +618,13 @@ def _startup():
     _ipdb_registry.warn_orphan_stores()
     if _is_cold_start():
         _cold_gate.arm_from_now()  # 冷启预臂:窗锚进程起点(慢启动兜底)
-        threading.Thread(daemon=True, target=_cold_start_background,
-                         name="cold-start").start()
+        name = _background.unique_name("cold-start")
+        t = threading.Thread(target=_run_cold_start, args=(name,),
+                             daemon=True, name="cold-start")
+        # 没有停止动作:它只往 manager 排活,排进去的活由 manager 那条的停法叫停。
+        _background.register(name, None,
+                             lambda limit: _background.join_thread(t, limit))
+        t.start()
     else:
         _startup_warm()
 
@@ -785,18 +814,9 @@ async def lifespan(app: FastAPI):
         if unfinished:
             logging.getLogger(__name__).error(
                 "后台线程没在 %g 秒内停下: %s", _SHUTDOWN_WAIT_S, unfinished)
-        from ipdb import _hashretention as _ipdb_hashretention
-        _ipdb_hashretention.stop_seed()   # #1043 H2:播种线程叫停(守护线程,不 join)
-        _ipdb_warm.stop()   # #620 保温线程叫停(守护线程,不 join)
-        # #1049 D3:关停顺序固定 调度器 → 探活 → 折索引(调度器取消在飞
-        # 解析任务令牌后,轮体收口不再依赖探活/折盘线程)
-        _ipdb_dns_round.stop_scheduler()
-        _ipdb_dns_round.stop()   # #1048 D2:探活线程叫停(守护线程,不 join)
-        _ipdb_dns_obs.stop()     # #1048 D2:折索引线程叫停(守护线程,不 join)
-        if _scheduler_stop is not None:
-            _scheduler_stop.set()
-        if _valve_stop is not None:
-            _valve_stop.set()
+        # 顺序 = 登记先后倒过来,和旧注释写的 调度器 → 探活 → 折索引 一致
+        # (启动段 dns-index → dns-probe → dns-round 的调用顺序倒过来);
+        # 长驻件各自在起线程处登记(U4)。
         # #1797 T4a-1:关停现读 get_pool()——运行期换过池后,启动时的
         # 局部变量指的已是旧池,不能再靠它关新池(测试 27)。测试往
         # get_pool 塞的假池没有 shutdown,只关真执行器。
@@ -3381,11 +3401,25 @@ async def start_ops_round(payload: OpsRoundIn):
                        "source update tasks in flight; retry after they finish")
     if busy == "round":
         raise ApiError(ErrorCode.eval_busy, "an ops round is already in flight")
-    threading.Thread(
-        target=_ipdb_ops_rounds.run_round,
-        args=(manager, task, payload.type, payload.input),
-        daemon=True, name=f"ops-round-{task.id}").start()
+    name = _background.unique_name(f"ops-round-{task.id}")
+    t = threading.Thread(target=_run_ops_round,
+                         args=(name, manager, task, payload.type, payload.input),
+                         daemon=True, name=f"ops-round-{task.id}")
+    _background.register(name, lambda: manager.cancel(task.id),
+                         lambda limit: _background.join_thread(t, limit))
+    t.start()
     return {"task_id": task.id}
+
+
+def _run_ops_round(name, mgr, task, round_type: str, input_text: str) -> None:
+    try:
+        # run_round 按名字现取(不另 import 一份):测试把它换成假轮。
+        # 停止动作走 manager.cancel 现有取消链(ops 轮的 cancel 只设取消
+        # 标记,轮子自己收口);子进程 SIGTERM 到退最多约 10 秒,5 秒预算下
+        # 这条多半被记「没等完」,所有者 2026-12-26 Q18 接受。
+        _ipdb_ops_rounds.run_round(mgr, task, round_type, input_text)
+    finally:
+        _background.unregister(name)
 
 
 # ── ops 读 API + 人裁写回（P3，票 #135；产品化批 Task P3）──

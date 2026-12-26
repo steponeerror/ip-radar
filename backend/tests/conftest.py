@@ -441,7 +441,7 @@ def single_lookup_lru_hygiene():
 # start_seed_background 的模块级单例线程若在用例中途被拉起(调度器
 # scan 尾重拉、lifespan 启动播种),用例结束时不拦就会带着注册表/数据
 # 目录的临时态跨进后面的用例写盘。收尾先 stop_seed() 置停位(线程循环
-# 内看 stop_event 自退),再 join_seed_for_test 等它落地;没起过线程时
+# 内看 stop_event 自退),再 join_seed 等它落地;没起过线程时
 # 两函数都是零动作(幂等,单文件跑也安全)。只保证「本用例结束后线程
 # 不活着」,不替代会话结尾的 no_inflight_leaks 清点(那个保留)。
 @pytest.fixture(autouse=True)
@@ -457,7 +457,7 @@ def hashretention_seed_thread_hygiene(request):
             "hash-retention seed thread still alive after test: "
             + request.node.nodeid)
     _hashretention.stop_seed()
-    _hashretention.join_seed_for_test()
+    _hashretention.join_seed()
 
 
 @pytest.fixture(autouse=True)
@@ -521,9 +521,11 @@ def background_threads_teardown():
     """每测收尾:把用例里登记过的后台线程停掉并等完(卡 4 / #2055)。
 
     定义在 no_inflight_leaks 之前:autouse 的收尾顺序和定义顺序相反,
-    这样它的收尾排在清点之后,不抢在清点前面把在飞任务取消掉。已登记:
-    import 期单例 UpdateManager(卡 4 U3);每测收尾对它取消并等闲;
-    _ensure_* 各件随 U4 起登记。"""
+    这样它的收尾排在清点之后,不抢在清点前面把在飞任务取消掉。现在每测
+    收尾都会停掉的登记件(U4/U5 已落地,卡 4 / #2055):import 期单例
+    UpdateManager(先取消并等闲)、内存阀门采样器、刷新调度器、保温线程、
+    哈希保留种子线程、dns 探活与轮调度线程、dns-obs 线程,以及冷启动 /
+    ops 轮 / 评估等待三类一次性线程(若本测有起过)。"""
     from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
     before = set(_background.names())
     yield

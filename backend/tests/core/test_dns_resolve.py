@@ -882,7 +882,7 @@ def test_scheduler_probe_fail_skipped_zero_name_queries(tmp_path, server):
         assert "T07:10:00Z" in st.next_round_at()
     finally:
         sched.stop()
-        sched.join_for_test(2.0)
+        sched.join(2.0)
         st.stop()
 
 
@@ -1031,10 +1031,10 @@ def test_scheduler_waits_for_orphan_recovery(tmp_path, server):
         assert state == "current"
     finally:
         sched.stop()
-        sched.join_for_test(2.0)
+        sched.join(2.0)
         st.stop()
         idx.stop()
-        idx.join_for_test(2.0)
+        idx.join(2.0)
 
 
 def test_scan_canonical_keys_skips_revindex_entry(tmp_path, monkeypatch):
@@ -1117,7 +1117,7 @@ def test_first_deploy_cold_start_skips_when_lane_occupied(tmp_path, server,
         assert len(_read_rounds(obs)) == 1
     finally:
         sched.stop()
-        sched.join_for_test(2.0)
+        sched.join(2.0)
         st.stop()
         dl.set()
         _wait_snapshot(mgr, lambda s: _states_by_source(s).get("a") == "done",
@@ -1173,7 +1173,7 @@ def test_first_deploy_failed_round_falls_into_retry_cycle(
                    for a in records[0]["attempts"])
     finally:
         sched.stop()
-        sched.join_for_test(2.0)
+        sched.join(2.0)
         st.stop()
 
 
