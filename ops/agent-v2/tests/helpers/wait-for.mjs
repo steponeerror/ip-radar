@@ -1,8 +1,8 @@
-// 测试专用等待助手(卡 9;在卡 4 U9 #2055 起建的第一版上扩成七个导出。只用 node: 内置模块——Q15 同一口径:
+// 测试专用等待助手(卡 9;在卡 4 U9 #2055 起建的第一版上扩成七个导出,加上 U9 留下的 procWaitingOnLock 共八个。只用 node: 内置模块——Q15 同一口径:
 // npm 的 p-wait-for / wait-on 只给 waitFor 本身,不给锁探针和整树杀,为几十行加依赖不值)。
 // 把「睡固定毫秒等某事发生」换成「轮询到条件成立」;超时时报出等的是什么、最后看到什么、等了多久。
 // 只 import node: 内置;不进产品代码。
-// 消费方:db-lock.test.mjs、round-id-after-lock.test.mjs、rounds.test.mjs、health-e2e.test.mjs。
+// 消费方(现况):db-lock.test.mjs、round-id-after-lock.test.mjs、breaker 相关自测与本文件自测;rounds / health-e2e 由卡 9 U4 接入。
 import { AssertionError } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -71,7 +71,10 @@ export async function holdLock(lockPath, { shared = false, holdForS = 60, timeou
   // -n:拿不到就立刻退(排在别人后面等,不是持锁人该干的事)
   const child = spawn("flock", ["-n", ...(shared ? ["-s"] : []), lockPath, "sleep", String(holdForS)], { stdio: "ignore", detached: true });
   child.unref(); // 忘了 release 也别拖住测试进程:它自带 sleep 自燃
-  const release = () => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* 已退 */ } };
+  const release = () => {
+    if (child.exitCode !== null) return; // 自然退出 = sleep 已先退、组里没有孤儿;pid 可能已被回收复用,别对旧 pgid 发信号
+    try { process.kill(-child.pid, "SIGKILL"); } catch { /* 已退 */ }
+  };
   const mine = () => {
     if (child.exitCode !== null || child.signalCode !== null) {
       throw new Error(`持锁人已经退了(退出码 ${child.exitCode},信号 ${child.signalCode});flock -n 撞上别人持锁时退出码是 1,锁的目录不存在是 66`);

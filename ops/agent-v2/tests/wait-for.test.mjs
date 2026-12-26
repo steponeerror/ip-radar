@@ -53,15 +53,16 @@ test("flockPids:带 token 时只认 argv 含 token 的等锁进程(持锁人不�
   const token = path.join(tmp, "stub-engine.mjs");
   fs.writeFileSync(token, "");
   const waiter = spawn("flock", ["-E", "16", "-w", "10", lock, process.execPath, token], { stdio: "ignore" });
-  const pid = await waitFor(() => flockPids(lock, token)[0], { timeoutMs: 2000, what: "薄壳已在等锁" });
-  assert.ok(Number.isInteger(pid));
-  assert.equal(flockPids(lock, token).length, 1);
-  waiter.kill("SIGKILL");
-  h.release();
+  try {
+    const pid = await waitFor(() => flockPids(lock, token)[0], { timeoutMs: 2000, what: "薄壳已在等锁" });
+    assert.ok(Number.isInteger(pid));
+    assert.equal(flockPids(lock, token).length, 1);
+  } finally { waiter.kill("SIGKILL"); h.release(); }
 });
 
-test("killMatching:按 token 杀整棵树,argv 不带路径的 sleep 孙子也收;树里的锁随之释放", async () => {
+test("killMatching:按 token 杀整棵树,argv 不带路径的 sleep 孙子也收;树里的锁随之释放", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-waitfor-tree-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const lock = path.join(dir, "s.sqlite.lock");
   const top = spawn(process.execPath, ["-e", 'import { spawn } from "node:child_process"; const c = spawn("flock", [process.argv[1], "sleep", "60"], { stdio: "inherit" }); c.on("exit", () => process.exit(0));', lock], { detached: true, stdio: "ignore" });
   top.unref();
@@ -76,16 +77,17 @@ test("killMatching:按 token 杀整棵树,argv 不带路径的 sleep 孙子也�
 
 test("killOnAbort:测试超时中止时把树杀掉(t.signal 真中止一次)", { timeout: 1500 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-waitfor-abort-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const lock = path.join(dir, "s.sqlite.lock");
   const top = spawn(process.execPath, ["-e", 'import { spawn } from "node:child_process"; const c = spawn("flock", [process.argv[1], "sleep", "60"], { stdio: "inherit" }); c.on("exit", () => process.exit(0));', lock], { detached: true, stdio: "ignore" });
   top.unref();
   killOnAbort(t, dir);
-  await waitFor(() => lockIsHeld(lock), { what: "树里的 flock 拿到锁" });
-  // 人为触发中止,看监听器真的把树收掉(真超时路径见 e3-timeout.test.mjs)
+  await waitFor(() => lockIsHeld(lock), { what: "树里的 flock 拿到锁", timeoutMs: 1000 });
+  // 人为触发中止,看监听器真的把树收掉(真超时路径见设计件附录 A 的 E3,不在仓里)
   const ac = new AbortController();
   killOnAbort({ signal: ac.signal }, dir);
   ac.abort();
-  await waitFor(() => pidsMatching(dir).length === 0, { what: "中止后树被杀干净" });
+  await waitFor(() => pidsMatching(dir).length === 0, { what: "中止后树被杀干净", timeoutMs: 1000 });
   assert.equal(lockIsHeld(lock), false, "锁随之释放");
 });
 
@@ -111,7 +113,7 @@ test("killOnAbort:测试正常通过并删了临时目录后,测试进程照常�
   killOnAbort(t, dir);
   let holder = null;
   try {
-    holder = await holdLock(path.join(dir, "x.lock"), { holdForS: 30 });
+    holder = await holdLock(path.join(dir, "x.lock"), { holdForS: 30, timeoutMs: 8000 });
   } finally {
     if (holder) holder.release();
     fs.rmSync(dir, { recursive: true, force: true });
