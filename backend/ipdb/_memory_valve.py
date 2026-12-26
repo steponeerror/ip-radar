@@ -24,8 +24,6 @@ class MemoryValve:
         self._lock = threading.Lock()
         self._high_count = 0
         self._low_count = 0
-        # 本次起的采样线程对象(U4):登记的等待动作闭包抓它,不读「当前线程」
-        self._sampler_thread: threading.Thread | None = None
 
     def can_run(self) -> bool:
         with self._lock:
@@ -99,7 +97,6 @@ class MemoryValve:
         _background.register(name, stop_event.set,
                              lambda limit: _background.join_thread(t, limit))
         t.start()
-        self._sampler_thread = t
 
 
 def initial_capacity(total_gb: float) -> int:

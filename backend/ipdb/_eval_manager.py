@@ -53,6 +53,9 @@ class EvalManager:
                    "state": "running", "started_at": _now(), "error": None}
             self._current = job
             self._cancel = False  # 新槽清残留旗(单槽:上一 job 已终态才进来)
+        # kind 带 job_id(而非固定 "eval-wait"):关停超时的「没等完」名单
+        # 里要能看到是哪个 job 没收场,代价是 _name_counters 每个 job 多一个
+        # 不回收的键(#2067 评审 P3-1,接受)。
         name = _background.unique_name(f"eval-wait-{job['job_id']}")
         t = threading.Thread(target=self._wait, args=(job, name), daemon=True)
         _background.register(name, lambda: self.cancel(job["job_id"]),

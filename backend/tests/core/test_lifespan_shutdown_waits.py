@@ -91,17 +91,25 @@ def test_shutdown_logs_error_for_unfinished(monkeypatch, no_background_startup, 
     assert any("probe-stuck" in m and "5" in m for m in msgs), msgs
 
 
-def test_cold_start_thread_registered_and_self_unregisters(monkeypatch, tmp_path):
+def test_cold_start_thread_registered_and_self_unregisters(monkeypatch):
     import ipdb._registry as registry
     registry.install_sources([])  # 正门装空源表 → _is_cold_start() 为真
     release = threading.Event()
 
     def fake_start_sampler(stop_event, interval=2.0):
-        release.wait()  # 让冷启动线程停在半路,名字抓得住
+        # 让冷启动线程确定性停在半路(CI 红修,#2067):真机上前面跑过的
+        # 测试会把 main._valve_stop 留成非 None,_ensure_valve_sampler
+        # 幂等早退,假采样器根本不被调,线程几微秒跑完自己注销,名单
+        # 断言扑空(时序抖动)。所以先 monkeypatch 把 _valve_stop 归零
+        # 保证采样器必然走到,再堵在这一个必经点,登记 → 观察 → 放行
+        # 全程确定。堵点不能选 enqueue_batch:空源表下线程在它之前就
+        # return 了。
+        release.wait()
 
     monkeypatch.setattr(main.manager, "start_valve_sampler", fake_start_sampler)
     saved_deadline = main._cold_gate.deadline
     saved_valve_stop = main._valve_stop
+    main._valve_stop = None  # 归零保证假采样器必然走到(直赋值,不走 monkeypatch)
     main._cold_gate.deadline = math.inf
     try:
         main._startup()
@@ -115,8 +123,8 @@ def test_cold_start_thread_registered_and_self_unregisters(monkeypatch, tmp_path
         assert not any(th.name == "cold-start" for th in threading.enumerate())
     finally:
         main._cold_gate.deadline = saved_deadline
-        release.set()
         main._valve_stop = saved_valve_stop
+        release.set()
 
 
 def test_lifespan_finally_has_no_per_module_stop_calls():
