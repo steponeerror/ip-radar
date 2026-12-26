@@ -278,6 +278,7 @@ def run_staleness_detector(sources, now=None) -> None:
     """
     if now is None:
         now = time.time()
+    from ._sources import _freshness
     for source in sources:
         name = getattr(source, "name", None)
         if not isinstance(name, str) or not name:
@@ -285,7 +286,6 @@ def run_staleness_detector(sources, now=None) -> None:
         path = getattr(source, "_path", None)
         if not isinstance(path, (str, Path)):
             continue
-        from ._sources import _freshness
         obs = _freshness.observe(source, now)     # 只读文件,不查库:每轮扫描都跑,不多加库读
         verdict = _freshness.judge(obs)
         if not verdict.past_detector_line:        # None = 没有数据文件 = 无内容年龄证据,不产

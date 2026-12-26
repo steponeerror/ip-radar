@@ -14,8 +14,9 @@ health() 漂移(目录型源取到目录自身 mtime;调度器早就取目录内
 Observation / Verdict 两个只读对象 + observe 系取数函数 + judge。调用方
 五个——_ops_autoclose.stale_free_sources、_ops_detectors.run_staleness_detector、
 _alerts.evaluate、_scheduler.RefreshScheduler.scan 的告警快照块、
-_registry.Registry.source_info——在本卡的 U2–U6 逐个接上;收拢范围裁决
-#2054 Q6(页面秒级线、完整性、排期三类不收)。
+_registry.Registry.source_info——已接三处(前三个);扫描快照与
+source_info 随 PR-2 接上;收拢范围裁决 #2054 Q6(页面秒级线、完整性、
+排期三类不收)。
 
 行为契约(与 2026-11-26 master 02006a69 的旧实现逐字对齐;工单验收:
 health() 改前改后逐源逐字段相同):
@@ -95,7 +96,7 @@ def feed_health(specs, *, now: float | None = None) -> list[FeedHealth]:
 # 不收(裁决 Q6)。
 
 # 超龄系数:内容年龄 > 2× 刷新周期(spec #152 §2)。从 _ops_detectors.py
-# 搬来,数值不变(那份留给 U3 删)。
+# 搬来,数值不变。
 STALENESS_FACTOR = 2
 
 
