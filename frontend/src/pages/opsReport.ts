@@ -262,7 +262,7 @@ export function humanizeFailureConclusion(why: string): string {
   }
   const pm = /^相位异常[:：](.+?)。$/.exec(why);
   if (pm) {
-    const names = pm[1].split("、").map((n) => (zhCN as Record<string, string>)[phaseKey(n)] ?? n);
+    const names = pm[1].split("、").map((n) => phaseHuman((k) => (zhCN as Record<string, string>)[k] ?? k, n));
     return `有一段没跑完(${names.join("、")})。`;
   }
   const am = /^工件 (.+?) 缺席,判不了。$/.exec(why);
