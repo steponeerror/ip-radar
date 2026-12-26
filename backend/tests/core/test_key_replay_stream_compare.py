@@ -103,12 +103,15 @@ def test_framer_reads_head_and_results_in_file_order(tmp_path, key_replay, chunk
 def test_framer_survives_chunk_boundary_inside_number(tmp_path, key_replay, chunk):
     """穷举块边界(review-pr2 P1):标准库 raw_decode 遇到缓冲末尾的「0.」只
     匹配 0,span() 曾把劈在小数点 / 指数记号 / 指数符号后的数字前半段当完整
-    值交出去,合法基线被误判成坏文件。chunk 从 1 取到文件长度,每一档都要
-    和整份 orjson.loads 相同。"""
+    值交出去,合法基线被误判成坏文件。chunk 1→40;chunk=1 逐字节走一遍,
+    头里四个数字的每种劈法都经过;cap 写成大写 E+ 记法。每一档都要和整份 orjson.loads 相同。"""
     path = tmp_path / "base.json"
     obj = {"asof": 0.5, "scale": 1.5e-7, "neg": -0.25, "exp": 1e-07,
+           "cap": 25000000000.0,
            "results": {k: _payload(k) for k in KEYS}}
-    path.write_text(json.dumps(obj, separators=(",", ":")), encoding="utf-8")
+    text = json.dumps(obj, separators=(",", ":")).replace(
+        '"cap":25000000000.0', '"cap":2.5E+10')
+    path.write_text(text, encoding="utf-8")
     fr = key_replay._Framer(path, chunk=chunk)
     try:
         head = key_replay._read_head(fr)
