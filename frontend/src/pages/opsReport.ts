@@ -4,6 +4,7 @@
 // 新格式(spec §1 段序)/ 旧格式(2026-12-07 前的 概览/相位/门/分型读数/信封 五节;
 // #961 评审 S-9:列表态「旧格式」判定口径 = 无 `# ` 标题行,与 reportStatus 一致)
 // / 早期包(无节)三路;解析不出就不显(不编造,宁少算)。
+import zhCN from "../i18n/locales/zh-CN.json";
 import type { OpsPackageInfo } from "../api";
 import type { Locale } from "../i18n/translate";
 
@@ -233,7 +234,7 @@ export const DISCOVER_GATE_EXPLAINERS: Record<string, GateExplainer> = {
 // (round-report.mjs + failure-names.json);对**已落盘**旧措辞报告
 // (「有门红:<G_x>。」「相位异常:<X>。」「工件 … 缺席,判不了。」)前端补一层
 // 人话化——列表行(headlineConclusion)与详情头(parseReport)同句,列表/详情同词。
-// 门名 = 对照表 step 名(去括号),相位名 = PHASE_ZH;人话名单与 ops 侧
+// 门名 = 对照表 step 名(去括号),相位名 = zh-CN 词条 ops.phase.*(phaseKey 拼键);人话名单与 ops 侧
 // failure-names.json 同一份,opsReport.test.ts 钉(与前端 roster 测试同一名单)。
 const GATE_STEP_ZH: Record<string, string> = Object.fromEntries(
   Object.entries({ ...HEALTH_GATE_EXPLAINERS, ...DISCOVER_GATE_EXPLAINERS }).map(
@@ -241,13 +242,17 @@ const GATE_STEP_ZH: Record<string, string> = Object.fromEntries(
   ),
 );
 
-// 相位中文名(zh-CN 词条 ops.phase.* 的值;failure-names.json phases 同名单)
-const PHASE_ZH: Record<string, string> = {
-  PROBE: "探测", VERIFY: "核实", TRIAGE: "分诊", DISPATCH: "派发", DEEP: "深查",
-  ITEMIZE: "成条", SYNTH: "成文", CLOSE: "收口", ANCHOR_SWEEP: "锚巡检",
-  RETRO: "复盘", SAME_START_AUDIT: "转载检查", SCAN: "扫描", SHORTLIST: "挑选",
-  MEASURE: "测量", ENQUEUE: "入队", AUTO_EMIT: "自动开工单",
-};
+// 相位名 → locale 键。名单不在这里抄:报告里可见哪些相位名由 ops 侧
+// failure-names.json 定(ops/agent-v2/tests/phase-roster.test.mjs 对拍定义表),
+// 两包 locale 的 ops.phase.* 词条和它对拍(__tests__/ops_phase_roster.test.ts)。
+export const phaseKey = (name: string) => `ops.phase.${name}`;
+
+// 译得出给人话,译不出回原码(未知相位名原样直出 = 不编译名;写法同 OpsLedgerTable 的 codeHuman)。
+export function phaseHuman(t: (key: string) => string, name: string): string {
+  const key = phaseKey(name);
+  const human = t(key);
+  return human === key ? name : human;
+}
 
 export function humanizeFailureConclusion(why: string): string {
   const gm = /^有门红[:：](.+?)。$/.exec(why);
@@ -257,7 +262,7 @@ export function humanizeFailureConclusion(why: string): string {
   }
   const pm = /^相位异常[:：](.+?)。$/.exec(why);
   if (pm) {
-    const names = pm[1].split("、").map((n) => PHASE_ZH[n] ?? n);
+    const names = pm[1].split("、").map((n) => (zhCN as Record<string, string>)[phaseKey(n)] ?? n);
     return `有一段没跑完(${names.join("、")})。`;
   }
   const am = /^工件 (.+?) 缺席,判不了。$/.exec(why);
