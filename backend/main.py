@@ -600,6 +600,13 @@ def _startup_warm():
         manager.enqueue_stale(merge)
 
 
+def _run_cold_start(name: str) -> None:
+    try:
+        _cold_start_background()
+    finally:
+        _background.unregister(name)
+
+
 def _startup():
     _ipdb_update.reconcile_on_startup()  # F2:启动对账上次更新结果
     # 孤儿库一行 WARNING(只报不删,#1970,#1968 裁决 B)。挂在启动处:
@@ -611,8 +618,13 @@ def _startup():
     _ipdb_registry.warn_orphan_stores()
     if _is_cold_start():
         _cold_gate.arm_from_now()  # 冷启预臂:窗锚进程起点(慢启动兜底)
-        threading.Thread(daemon=True, target=_cold_start_background,
-                         name="cold-start").start()
+        name = _background.unique_name("cold-start")
+        t = threading.Thread(target=_run_cold_start, args=(name,),
+                             daemon=True, name="cold-start")
+        # 没有停止动作:它只往 manager 排活,排进去的活由 manager 那条的停法叫停。
+        _background.register(name, None,
+                             lambda limit: _background.join_thread(t, limit))
+        t.start()
     else:
         _startup_warm()
 
@@ -3389,11 +3401,25 @@ async def start_ops_round(payload: OpsRoundIn):
                        "source update tasks in flight; retry after they finish")
     if busy == "round":
         raise ApiError(ErrorCode.eval_busy, "an ops round is already in flight")
-    threading.Thread(
-        target=_ipdb_ops_rounds.run_round,
-        args=(manager, task, payload.type, payload.input),
-        daemon=True, name=f"ops-round-{task.id}").start()
+    name = _background.unique_name(f"ops-round-{task.id}")
+    t = threading.Thread(target=_run_ops_round,
+                         args=(name, manager, task, payload.type, payload.input),
+                         daemon=True, name=f"ops-round-{task.id}")
+    _background.register(name, lambda: manager.cancel(task.id),
+                         lambda limit: _background.join_thread(t, limit))
+    t.start()
     return {"task_id": task.id}
+
+
+def _run_ops_round(name, mgr, task, round_type: str, input_text: str) -> None:
+    try:
+        # run_round 按名字现取(不另 import 一份):测试把它换成假轮。
+        # 停止动作走 manager.cancel 现有取消链(ops 轮的 cancel 只设取消
+        # 标记,轮子自己收口);子进程 SIGTERM 到退最多约 10 秒,5 秒预算下
+        # 这条多半被记「没等完」,所有者 2026-12-26 Q18 接受。
+        _ipdb_ops_rounds.run_round(mgr, task, round_type, input_text)
+    finally:
+        _background.unregister(name)
 
 
 # ── ops 读 API + 人裁写回（P3，票 #135；产品化批 Task P3）──

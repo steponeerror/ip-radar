@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ipdb import _background   # 卡 4 U5:关停时等评估等待线程(#2055)
 _BACKEND_DIR = Path(__file__).resolve().parent.parent   # backend/
 
 
@@ -52,7 +53,11 @@ class EvalManager:
                    "state": "running", "started_at": _now(), "error": None}
             self._current = job
             self._cancel = False  # 新槽清残留旗(单槽:上一 job 已终态才进来)
-        threading.Thread(target=self._wait, args=(job,), daemon=True).start()
+        name = _background.unique_name(f"eval-wait-{job['job_id']}")
+        t = threading.Thread(target=self._wait, args=(job, name), daemon=True)
+        _background.register(name, lambda: self.cancel(job["job_id"]),
+                             lambda limit: _background.join_thread(t, limit))
+        t.start()
         return job
 
     def cancel(self, job_id: str) -> bool:
@@ -69,7 +74,7 @@ class EvalManager:
             _kill_tree(p)
         return True
 
-    def _wait(self, job: dict) -> None:
+    def _wait(self, job: dict, name: str) -> None:
         p: subprocess.Popen | None = None
         try:
             p = subprocess.Popen(
@@ -107,6 +112,7 @@ class EvalManager:
         except Exception as e:
             job["state"], job["error"] = "failed", str(e)[:500]
         finally:
+            _background.unregister(name)
             with self._lock:
                 if self._proc is p:
                     self._proc = None
