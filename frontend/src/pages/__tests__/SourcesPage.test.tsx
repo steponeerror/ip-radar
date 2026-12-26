@@ -20,7 +20,7 @@ import {
   setSourceEnabled,
 } from "../../api";
 import type { TokenStatus } from "../../api";
-import type { TaskState, BatchState, RescanResult, SourceInfo, SourceHealth } from "../../api";
+import type { TaskState, BatchState, RescanResult, RetentionLag, SourceInfo, SourceHealth } from "../../api";
 
 // 源页重设计(2026-10-17 grill 裁决):三级扫读结构 —— 组头(可收起
 // button + aria-expanded)→ 主行(单行 6 元素:状态点/源名/字段/覆盖/更新/
@@ -1765,5 +1765,71 @@ describe("SourcesPage rescan (T4b)", () => {
     expect(translate("en", "sources.rescan.empty")).toBe("No source files were found (the data directory is empty)");
     expect(translate("zh-CN", "sources.rescan.changed")).toBe("变更的源：");
     expect(translate("en", "sources.rescan.changed")).toBe("Changed sources: ");
+  });
+});
+
+// ── #1999:留档状态点(行首状态点右边的琥珀色第二个点)────────────
+
+describe("retention lag mark (#1999)", () => {
+  it.each([
+    ["behind", { state: "behind", archived_epoch: 11, keys_epoch: 12, age_s: 8640 } as RetentionLag,
+      "Retention behind: key store epoch 12, archived epoch 11, 2.4 h behind"],
+    ["interrupted", { state: "interrupted", archived_epoch: 2, keys_epoch: 2, age_s: null } as RetentionLag,
+      "Retention archive interrupted: the last archive round did not finish"],
+    ["long_running", { state: "long_running", archived_epoch: 2, keys_epoch: 2, age_s: 9000 } as RetentionLag,
+      "Retention archive running too long: this round has been running for 2.5 h"],
+  ])("renders amber dot with title for %s", async (state, lag, title) => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("lag_src", { retention_lag: lag }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    const dot = container.querySelector(`[data-retention-lag="${state}"]`);
+    expect(dot).not.toBeNull();
+    expect(dot).toHaveClass("bg-amber-400");
+    expect(dot!.getAttribute("title")).toBe(title);
+  });
+
+  it("renders no dot for ok / null / missing retention_lag", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("ok_src", { retention_lag: { state: "ok", archived_epoch: 2, keys_epoch: 2, age_s: 5 } }),
+      src("null_src", { retention_lag: null }),
+      src("absent_src"),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    expect(container.querySelector("[data-retention-lag]")).toBeNull();
+  });
+
+  it("keeps the original status dot; both dots share the same parent cell", async () => {
+    vi.mocked(getSources).mockResolvedValueOnce([
+      src("stale_src", {
+        health: { name: "stale_src", loaded: true, record_count: 1, covered_ips: 1, last_updated: null, is_stale: true, error: null } as Partial<SourceHealth> as SourceHealth,
+        retention_lag: { state: "behind", archived_epoch: 1, keys_epoch: 2, age_s: 7200 },
+      }),
+    ]);
+    const { container } = renderPage();
+    await expandGroup();
+    const statusDot = container.querySelector('[data-status="stale"]');
+    const lagDot = container.querySelector('[data-retention-lag="behind"]');
+    expect(statusDot).not.toBeNull();
+    expect(lagDot).not.toBeNull();
+    expect(lagDot!.parentElement).toBe(statusDot!.parentElement);
+    expect(lagDot).toHaveClass("bg-amber-400");
+  });
+
+  it("pins the zh/en copy of all three retention titles verbatim", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const load = (f: string): Record<string, string> =>
+      JSON.parse(readFileSync(join(process.cwd(), "src/i18n/locales", f), "utf8"));
+    const zhCN = load("zh-CN.json");
+    const en = load("en.json");
+    expect(zhCN["sources.retention.behind"]).toBe("留档落后：键库纪元 {keys}，留档纪元 {archived}，已落后 {hours} 小时");
+    expect(en["sources.retention.behind"]).toBe("Retention behind: key store epoch {keys}, archived epoch {archived}, {hours} h behind");
+    expect(zhCN["sources.retention.interrupted"]).toBe("留档归档中断：上一轮归档没有跑完");
+    expect(en["sources.retention.interrupted"]).toBe("Retention archive interrupted: the last archive round did not finish");
+    expect(zhCN["sources.retention.longRunning"]).toBe("留档归档进行过久：这一轮已进行 {hours} 小时");
+    expect(en["sources.retention.longRunning"]).toBe("Retention archive running too long: this round has been running for {hours} h");
   });
 });
