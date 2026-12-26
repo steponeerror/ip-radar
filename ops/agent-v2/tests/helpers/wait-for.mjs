@@ -20,16 +20,34 @@ export async function waitFor(fn, { timeoutMs = 10000, stepMs = 10, what = "条�
   }
 }
 
-// 锁文件被别人占着:flock -n 独占拿不到 = 被持(锁文件 flock O_CREAT 自建,同 db-lock 语义)。
+// 锁文件被别人占着:flock -n -E 73 把「被持」定在退出码 73(产品 db-lock 同形探法)。
+// status===73 = 被持;status===0 = 空闲;status===null(flock 缺席)或其他码(锁文件打不开等)
+// 抛错点名探针失败,不把故障报成「被持」。注意:探针在锁空闲时会真拿一下锁再放,不是纯读——
+// 别在等锁窗内并发调(与被测进程的 flock -n 撞上会假「被持」)。
 export function lockIsHeld(lockPath) {
-  return spawnSync("flock", ["-n", lockPath, "true"]).status !== 0;
+  const { status } = spawnSync("flock", ["-n", "-E", "73", lockPath, "true"]);
+  if (status === 73) return true;
+  if (status === 0) return false;
+  throw new Error(`lockIsHeld 探针失败:flock ${lockPath} 退出码 ${status === null ? "null(flock 未起?)" : status}`);
+}
+
+// /proc/<pid>/stat 的进程组号:最后一个 ")" 之后第 3 个字段(comm 可含 ")",Linux proc(5))。
+function pgrpOf(pid) {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
+  } catch { return null; }
 }
 
 // 有进程卡在这个锁文件的 flock 上:扫 /proc/*/cmdline,同形探法见 db-lock.test.mjs ⑤
 // (锁文件路径只在 flock 进程的 argv 里;cmdline 项以 \0 分隔,整串 includes 即可)。
-export function procWaitingOnLock(lockPath) {
+// opts.pgrp 收窄:只认该进程组里的进程——薄壳 detached 自成组,它拉起的 flock 同组;
+// 测试进程自己组里的持锁人(`flock <锁> sleep 3`)argv 同样含 flock+锁路径,不收窄会把
+// 等待满足在持锁人身上,退化成 0ms(评审 2064 Finding 1)。
+export function procWaitingOnLock(lockPath, { pgrp = null } = {}) {
   return fs.readdirSync("/proc").some((n) => /^\d+$/.test(n) && (() => {
     try {
+      if (pgrp != null && pgrpOf(n) !== pgrp) return false;
       const cmd = fs.readFileSync(`/proc/${n}/cmdline`, "utf8");
       return cmd.includes("flock") && cmd.includes(lockPath);
     } catch { return false; }

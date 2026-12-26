@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { waitFor, lockIsHeld } from "./helpers/wait-for.mjs";
+import { waitFor, lockIsHeld, procWaitingOnLock } from "./helpers/wait-for.mjs";
 
 test("waitFor:条件成立即返回(不等满帽)", async () => {
   let n = 0;
@@ -26,14 +26,41 @@ test("waitFor:超时抛 AssertionError,消息含 what 与实际等了多久", as
 test("lockIsHeld:自己用 flock 占住时为真,进程死后为假", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-waitfor-"));
   const lock = path.join(dir, "s.lock");
+  let holder = null;
   try {
     assert.equal(lockIsHeld(lock), false, "无人持锁=假");
     // flock(1) 对带命令的形会 fork(exec 在子进程,锁随 fd 过继)——只杀父进程锁还在,
-    // 必须 detached 自成进程组后整组杀(db-lock.test.mjs killTree 同判例)。
-    const holder = spawn("flock", [lock, "sleep", "30"], { detached: true });
+    // 必须 detached 自成进程组后整组杀(round-id-after-lock.test.mjs killTree 同判例)。
+    holder = spawn("flock", [lock, "sleep", "30"], { detached: true });
     await waitFor(() => lockIsHeld(lock), { what: "持锁人拿稳", timeoutMs: 5000 });
     assert.equal(lockIsHeld(lock), true);
     try { process.kill(-holder.pid, "SIGKILL"); } catch { /* 组已死 */ }
     await waitFor(() => !lockIsHeld(lock), { what: "锁随进程死释放", timeoutMs: 5000 });
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    // 失败路径(上面任一 waitFor 超时抛出)也把持锁组收走,不留 flock … sleep 30 给 runner 等。
+    if (holder) { try { process.kill(-holder.pid, "SIGKILL"); } catch { /* 组已死 */ } }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("procWaitingOnLock:同组持锁人不算等锁者,独立组里的真等锁者才为真", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-waitfor-"));
+  const lock = path.join(dir, "p.lock");
+  let holder = null;
+  let waiter = null;
+  try {
+    // 持锁人不 detached,与测试进程同组:argv 同样含 flock+锁路径,但不是「在等锁」——
+    // 带 pgrp 收窄时它不算(收窄让 round-id ④ 的等待只在薄壳真拉起 flock 后成立)。
+    holder = spawn("flock", [lock, "sleep", "30"]);
+    await waitFor(() => lockIsHeld(lock), { what: "持锁人拿稳", timeoutMs: 5000 });
+    assert.equal(procWaitingOnLock(lock, { pgrp: process.pid }), false, "持锁人在本进程组,不是等锁者");
+    // waiter detached 自成组(pgrp = waiter.pid),flock -w 上真等锁。
+    waiter = spawn("flock", ["-w", "20", lock, "true"], { detached: true });
+    await waitFor(() => procWaitingOnLock(lock, { pgrp: waiter.pid }), { what: "独立组里的等锁者卡上 flock", timeoutMs: 5000 });
+  } finally {
+    for (const p of [holder, waiter]) {
+      if (p) { try { process.kill(-p.pid, "SIGKILL"); } catch { try { p.kill("SIGKILL"); } catch { /* 已死 */ } } }
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -177,7 +177,7 @@ fs.writeFileSync(process.env.STUB_SEEN_FILE, JSON.stringify({ argv: process.argv
 
 // ── ④⑤ 真进程端到端(独立临时目录与库,并行跑;返工 S4)──
 describe("④⑤真进程端到端(并行;独立沙箱互不共享库与锁)", { concurrency: 2 }, () => {
-  // ④(返工 M4 持锁形):裸 flock 占住库锁 → 起薄壳(flock -w 20 上等)→ 约 1 秒后写
+  // ④(返工 M4 持锁形):裸 flock 占住库锁 → 起薄壳(flock -w 20 上等)→ 等薄壳真卡上 flock 后写
   // **当前分钟**轮号镜像件(=手触轮在 cron 等锁窗内跑完落痕)→ 断言引擎拿到的号 ≠ 它。
   // 拿锁前生成(查占用保留)的变异:链首起步即算号=手触同分钟 → 引擎拿到被占号 → 红;
   // 正确实现拿锁后才算 → 占用已在场 → 等下一分钟 → 绿。分钟滚动走 #787 假钟(env
@@ -186,7 +186,7 @@ describe("④⑤真进程端到端(并行;独立沙箱互不共享库与锁)", {
   // 首跑抖红,工单 #787)——假钟把「被占→等边界→边界后候选换号」语义原样保留、真钟
   // 零等待,子测对起跑秒点不敏感。变异靶不受缝影响:变异在拿锁**前**算号,镜像件尚未
   // 落 → 候选自由=手触同分钟 → 引擎拿到 handId → 仍红。杀帽算式(30s):最坏路径 ≈
-  // 0.4s(持锁人拿稳)+ 3s(持锁释放)+ ≈0s(假钟跳分钟)+ 1.5s(慢桩)+ 链启动余量
+  // 0.4s→lockIsHeld(持锁人拿稳)+ procWaitingOnLock(pgrp 收窄)+ 3s(持锁释放)+ ≈0s(假钟跳分钟)+ 1.5s(慢桩)+ 链启动余量
   // ≈ 6s,帽给 5× 余量;去掉注入(缝失效=真钟等待)时帽必杀,证明帽是变量。桩引擎录
   // argv 后 1.5 秒以独特码 3 退出:钉退出码透传(首版只测 0 码)与「等满引擎生命周期再退」。
   test("④持锁形:等锁期间手触轮落痕当前分钟 → 锁内生成拿到新号;慢桩 1.5s 后退,退出码透传", async () => {
@@ -218,7 +218,7 @@ setTimeout(() => process.exit(3), 1500); // 慢桩:活满 1.5s 再退(独特码 
         cwd: path.resolve(HERE, "..", ".."),
         detached: true, // 组首:失败路径组杀(S3)
       });
-      await waitFor(() => procWaitingOnLock(dbLockPath(db)), { what: "薄壳已在 flock -w 上等锁" }); // U9:等薄壳真卡上 flock,不等固定 1s;假钟未拨,首候选恒=手触分钟
+      await waitFor(() => procWaitingOnLock(dbLockPath(db), { pgrp: child.pid }), { what: "薄壳已在 flock -w 上等锁" }); // U9:pgrp 收窄,持锁人在测试进程组、不算等锁者,只在薄壳真拉起 flock 后成立;假钟未拨,首候选恒=手触分钟
       fs.mkdirSync(path.join(opsRoot, "rounds", handId), { recursive: true });
       fs.writeFileSync(path.join(opsRoot, "rounds", handId, "state.json"), "{}\n");
       assert.equal(roundIdTaken(handId, { dbPath: db, opsRoot }), true, "前置:手触轮镜像件已落=当前分钟已占");
