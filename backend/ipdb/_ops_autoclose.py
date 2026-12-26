@@ -86,41 +86,29 @@ def stale_free_sources(sources: set[str], now: float | None = None,
     """恢复证据(design ②C 口径「该源当前不 stale」):输入源名集合,返回
     其中当前 staleness 未触发的源名子集。
 
-    判定式与 _alerts.evaluate 的 _STALE 条件同数学(单源点 = _alerts 的
-    observed_interval_h / stall_threshold_h,不复制阈值公式;#1703 回修
-    后声明周期进第三参,封顶同口径);mtime 读法
-    = RefreshScheduler._read_mtime(更新账本/告警/探测器共同信号源,#509
-    声明清单口径,不复制)。禁用源不在 enabled_sources 里、refresh_exempt
-    表即代码源无 staleness 证据、mtime None = 数据文件缺席(完整性未恢复,
-    _read_mtime docstring)——三种都视为「无法证明健康」,不入集合
+    取数与过期判定都走 _sources/_freshness,和 _alerts.evaluate 用同一个
+    判定(不复制阈值公式;#1747 的来历写在 judge 的 docstring)。禁用
+    源不在 enabled_sources 里、refresh_exempt
+    表即代码源无 staleness 证据、没有数据文件的源算旧(「从未更新」,judge
+    的 past_alert_line)——三种都视为「无法证明健康」,不入集合
     (宁少算勿多算;无证据即无话)。registry = 测试缝(#615 纪律:显式
     参数注入,缺省 _registry.default,避免 monkeypatch 计数)。"""
     if registry is None:
         from . import _registry      # 惰性(_ops_review._execute_action 同律)
         registry = _registry.default
-    from ._scheduler import RefreshScheduler
+    from ._sources import _freshness
     now = time.time() if now is None else now
     healthy: set[str] = set()
     for source in registry.enabled_sources():
         name = source.name
         if name not in sources or getattr(source, "refresh_exempt", False):
             continue
-        mtime = RefreshScheduler._read_mtime(source)
-        if mtime is None:
-            continue
-        age_h = (now - mtime) / 3600.0
-        observed = _alerts.observed_interval_h(
-            name, now, min_interval_s=source.stale_days * 86400 / 4)
-        # #1703 回修(facts-1747):声明周期传第三参,与 _alerts.evaluate
-        # 同口径——否则声明源在 Lark 侧封 3×声明周期、自动关闭侧无界,
-        # 会「Lark 正在报停更、工单却被自动关掉」。period 取源声明的
-        # refresh_period_h 本身(未声明 = None,与 Lark 快照同口径;
-        # #1747:回修时误传 _period_of(stale_days, 声明档位)/3600,
-        # 未声明周期算出 stale_days×24、凭空多出 2×周期项,14 个
-        # 未声明源的自动关闭线被放宽一倍,design-1747 §5)。
-        period_h = getattr(source, "refresh_period_h", None)
-        if age_h <= _alerts.stall_threshold_h(
-                source.stale_days, observed, period_h):
+        # 取数与过期判定都走 _sources/_freshness,和 _alerts.evaluate 用
+        # 同一个判定(#1747 的来历写在 judge 的 docstring)。这里只读实测
+        # 节奏,不读内容未变状态(#2054 卡7 U2 自定:只读今天读的那一样)。
+        if not _freshness.judge(
+                _freshness.observe_interval(
+                    _freshness.observe(source, now))).past_alert_line:
             healthy.add(name)
     return healthy
 

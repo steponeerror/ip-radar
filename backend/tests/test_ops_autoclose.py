@@ -468,3 +468,103 @@ def test_close_recovered_narrow_scope_digest(ops_env):
     r = _ops_autoclose.close_recovered(health=_all_healthy)
     assert sorted(c["item"] for c in r["closed"]) == [rs["item"]]
     assert _ops_items.load_item(rd["item"])["status"] == "active"
+
+
+# ── #2054 卡7 U2:性质测试(自动关闭结论 ≡ 告警的过期条件)──────────────
+
+import sqlite3
+from contextlib import closing
+
+T0 = 1_700_000_000.0
+H = 3600.0
+
+
+def _fake_source_at(tmp_path, name, *, mtime, stale_days=7,
+                    refresh_period_h=None):
+    """_fake_source 同形,修改时间直接给(mtime=None = 不造文件)。"""
+    import types
+    from pathlib import Path
+    p = tmp_path / f"{name}.dat"
+    if mtime is not None:
+        p.write_bytes(b"x")
+        os.utime(p, (mtime, mtime))
+    return types.SimpleNamespace(
+        name=name, _path=Path(p), stale_days=stale_days,
+        refresh_exempt=False, refresh_period_h=refresh_period_h)
+
+
+def _alert_conditions(db_path, snap, now):
+    """独立一侧:不调 _freshness,手铺快照走 _alerts.evaluate,直读
+    alert_state 拿该源的条件集合(键照 RefreshScheduler.scan 铺快照)。"""
+    with closing(_alerts._connect()) as conn, conn:
+        conn.execute("DELETE FROM alert_state")
+    _alerts.evaluate([snap], now)
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        return {r[0] for r in conn.execute(
+            "SELECT condition FROM alert_state WHERE source = ?",
+            (snap["name"],))}
+
+
+def _snap_at(name, stale_days, age_h, refresh_period_h):
+    return {"name": name, "stale_days": stale_days,
+            "content_age_h": age_h, "fail_count": 0, "fail_kind": "",
+            "fail_kind_count": 0, "fail_error": "",
+            "refresh_period_h": refresh_period_h,
+            "content_unchanged_h": None, "content_same_fetches": 0,
+            "content_stall_days": None, "reader_error": False}
+
+
+# (组, stale_days, 声明周期, 实测节奏种子(小时,None=不记), 告警线, 文件年龄小时)
+_GROUP_BASE = [
+    ("a", 7, None, None, 168.0),      # 线 = stale_days × 24
+    ("b", 45, None, None, 1080.0),    # #1747 放宽过的那一类(未声明周期)
+    ("c", 7, None, 240.0, 960.0),     # 实测项:线 = 4 × 实测
+    ("d", 1, 24, 240.0, 72.0),        # 封顶 3 倍声明周期
+    ("e", 1, None, None, 24.0),       # 日更源:线是 24 小时
+]
+# 时刻(每组五个):线前 1 秒、恰等于线、线后 1 秒、线的一半、线的两倍。
+_GROUP_CASES = [
+    (key, stale_days, period_h, seed_gap_h, line, age_h)
+    for key, stale_days, period_h, seed_gap_h, line in _GROUP_BASE
+    for age_h in (line - 1 / H, line, line + 1 / H, line / 2, line * 2)
+]
+
+
+@pytest.mark.parametrize(
+    "key,stale_days,period_h,seed_gap_h,line,age_h", _GROUP_CASES)
+def test_stale_free_matches_alert_line(ops_env, tmp_path, monkeypatch, key,
+                                       stale_days, period_h, seed_gap_h,
+                                       line, age_h):
+    """自动关闭说一个源健康,当且仅当告警说它不过期(两边期望线都是
+    本表写死的数字,和被测的两边实现无关)。want = 年龄 <= 告警线。"""
+    db = tmp_path / "alerts.db"
+    monkeypatch.setenv("IP_RADAR_ALERTS_DB", str(db))
+    name = f"probe_{key}"
+    if seed_gap_h is not None and _alerts.observed_interval_h(
+            name, T0, min_interval_s=stale_days * 86400 / 4) is None:
+        for k in range(5, -1, -1):
+            _alerts.record_event(name, at=T0 - k * seed_gap_h * H)
+    want = age_h <= line
+    src = _fake_source_at(tmp_path, name, mtime=T0 - age_h * H,
+                          stale_days=stale_days, refresh_period_h=period_h)
+    got = name in _ops_autoclose.stale_free_sources(
+        {name}, now=T0, registry=_FakeRegistry([src]))
+    assert got == want, f"组 {key} 年龄 {age_h}h(线 {line}h)"
+    conds = _alert_conditions(db, _snap_at(name, stale_days, age_h,
+                                           period_h), T0)
+    assert got == ("stale" not in conds), \
+        f"组 {key} 年龄 {age_h}h:自动关闭={got},告警条件={conds}"
+
+
+def test_stale_free_missing_file_matches_alert(ops_env, tmp_path, monkeypatch):
+    """没有数据文件的源:自动关闭不入集合,告警含 stale(两个时刻)。"""
+    db = tmp_path / "alerts.db"
+    monkeypatch.setenv("IP_RADAR_ALERTS_DB", str(db))
+    src = _fake_source_at(tmp_path, "probe_gone", mtime=None)
+    reg = _FakeRegistry([src])
+    for now in (T0, T0 + 400 * 24 * H):
+        assert _ops_autoclose.stale_free_sources(
+            {"probe_gone"}, now=now, registry=reg) == set()
+        conds = _alert_conditions(
+            db, _snap_at("probe_gone", 7, None, None), now)
+        assert "stale" in conds
