@@ -86,6 +86,7 @@ Usage (from repo root, worktree or main):
 import argparse
 import codecs
 import heapq
+import itertools
 import json
 import mmap
 import os
@@ -142,6 +143,7 @@ def _epochs(sources) -> dict:
 # ---- 磁盘键集(#1996)----------------------------------------------------------
 # 键集合不进内存:每个源一个「NUL 分隔、LC_ALL=C sort -z -u 排好去重」的文本文件,
 # 内存里只留各源条数。采样要的三样(multi / pair / STRIDE 槽位)都能在归并流上算。
+# 只在 Linux(容器 / 开发机)跑:依赖 GNU coreutils 的 sort,不降级到内存实现(设计件 §6 #7);mmap 二分本身跨平台。
 SORT_BUF = "128M"                           # sort -S:子进程常驻上限(原型实测 RSS 133,704 KB)
 
 
@@ -159,18 +161,10 @@ def _iter_records(path: Path) -> Iterator[bytes]:
         raise ValueError(f"{path.name}: record without NUL terminator")
 
 
-def _run_counts(stream: Iterable[bytes]) -> Iterator[tuple[bytes, int]]:
-    """输入:各流内部已去重、整体有序的归并流。输出 (记录, 含它的流数)。"""
-    cur, n = None, 0
-    for rec in stream:
-        if rec != cur:
-            if n:
-                yield cur, n
-            cur, n = rec, 1
-        else:
-            n += 1
-    if n:
-        yield cur, n
+def _run_counts(stream: Iterator[bytes]) -> Iterator[tuple[bytes, int]]:
+    """已归并的记录流按连续相同记录计数(每条流内部已去重,条数 = 含它的流数)。"""
+    for rec, run in itertools.groupby(stream):
+        yield rec, sum(1 for _ in run)
 
 
 def _spill_keys(keys: Iterable[str], raw: Path) -> None:
@@ -337,7 +331,7 @@ def _sample(sources, keysets) -> tuple[list[str], set[str]]:
     for members in _publisher_groups():
         present = [n for n in sorted(members) if n in named]
         if len(present) >= 2:
-            # 一条记录出现在组里全部成员的键集里 = 配对键(各流已去重,所以游程 == len(present))
+            # 一条记录出现在组里全部成员的键集里 = 配对键(各流已去重,所以连续段数 == len(present))
             pair_keys |= {k for k, n in keysets.counts(present) if n == len(present)}
     multi = {k for k, n in keysets.counts(keysets.names()) if n >= 2}
 
@@ -497,9 +491,11 @@ class _Framer:
 
 def _read_head(fr: _Framer) -> dict:
     """读顶层对象里 results 之前的成员,停下时游标停在 results 的值开头。
-    results 必须是最后一个成员(读侧契约;写侧见 PR-1 的 _write_snapshot,
-    #1996:三处 results 字面量抽模块常量要跨 PR,留给 PR-1 合并后)。没有
-    results 成员、或它后面还有成员,都报错。"""
+    results 必须是最后一个成员(读侧契约;写侧见本文件 _write_snapshot)。
+    "results" 字面量现存两处:写侧字节片段 b',"results":{' 与读侧键名比较。
+    两者形态不同(字节片段 vs 键字符串),抽同一常量要动写字节路径,
+    不换收益;同文件相邻可查(review-1996-pr2-r2 P3 并 master 后改口径)。
+    没有 results 成员、或它后面还有成员,都报错。"""
     fr.expect("{")
     if fr.peek() == "}":
         raise ValueError("snapshot has no results member")
@@ -530,37 +526,65 @@ def _iter_results(fr: _Framer) -> Iterator[tuple[str, object]]:
     fr.finish_top()
 
 
+def _write_snapshot(path: Path, head: dict,
+                    rows: Iterable[tuple[str, object]]) -> None:
+    """快照 = 定长头 + 逐键结果,边回放边写,字节与整块 orjson.dumps 相同
+    (#1996;佐证:facts-1996 探针 B、原型 P2 的 sha256、U3 的全量 cmp 门)。
+    成员顺序 asof / epochs / keyset_sizes / keys / pair / results 是旧实现
+    留下的盘上格式,历次提交未变(本头金样本 sha256=341963c7…3f518 与旧实现输出一致)。分隔符、非 ASCII 的转义、
+    浮点表示全由 orjson 一处决定——标准库 json 会把 1.5e-7 写成 1.5e-07、
+    NaN 写成 NaN,过不了字节门(2026-12-26 实测)。先写 <path>.tmp,
+    写完 os.replace:目标名只在最后一步出现,半截文件不占它
+    (os.replace 之前进程被杀则 <path>.tmp 留在盘上;U5 runbook 会写清处置,且落在 production 首跑之前)。"""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(orjson.dumps(head)[:-1] + b',"results":{')
+            first = True
+            for k, payload in rows:
+                if not first:
+                    fh.write(b",")
+                first = False
+                fh.write(orjson.dumps(k) + b":" + orjson.dumps(payload))
+            fh.write(b"}}")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _snapshot(args, sources, epochs, keysets, replay) -> int:
-    # 键集只扫一次(回修评审 P2:--snapshot 曾把全部键库扫两遍——
-    # _sample 里一次、sizes_now 逐源又一次),算好传两处。
     sample, pair = _sample(sources, keysets)
-    t0 = time.perf_counter()
-    results = {}
-    for k in sample:
-        # enforce_key_types=False(#1371):按类型开关只拦用户查询
-        # (decisions.md D4/D8),回放量的是数据。
-        payload, _inp, _groups = replay(
-            k, asof=ASOF, enforce_key_types=False)
-        results[k] = payload
-    elapsed = time.perf_counter() - t0
-    sizes_now = {name: keysets.size(name) for name in keysets.names()}
-    snap = {
+    head = {
         "asof": ASOF,
         "epochs": dict(sorted(epochs.items())),
-        "keyset_sizes": dict(sorted(sizes_now.items())),
+        "keyset_sizes": {name: keysets.size(name) for name in keysets.names()},
         "keys": sample,
         # 快照当时的配对键(review-1980 P2-3):键集差放行后,某键快照时
         # 配对、现在不再配对,若只看现在的 pair 会落进判据 2 按 raw 比
         # 而假红;compare 用 pair_snapshot | pair_now。旧快照无该项时
         # 退回现状并打一行说明。
         "pair": sorted(pair),
-        "results": {k: results[k] for k in sorted(results)},
     }
-    Path(args.snapshot).write_bytes(orjson.dumps(snap))
-    print(f"snapshot -> {args.snapshot} "
-          f"({len(sample)} keys, lookup wall {elapsed:.1f}s)")
-    return 0
+    replay_s = 0.0
 
+    def rows() -> Iterator[tuple[str, object]]:
+        nonlocal replay_s
+        for k in sample:
+            # enforce_key_types=False(#1371):按类型开关只拦用户查询
+            # (decisions.md D4/D8),回放量的是数据。
+            t0 = time.perf_counter()
+            payload, _inp, _groups = replay(
+                k, asof=ASOF, enforce_key_types=False)
+            replay_s += time.perf_counter() - t0
+            yield k, payload
+
+    _write_snapshot(Path(args.snapshot), head, rows())
+    # lookup wall 的口径从「整个回放循环」收成「只累加 replay() 调用」:
+    # 循环里剩下的只有一次 yield 和文件写,不计入;数值比旧口径略小。
+    print(f"snapshot -> {args.snapshot} "
+          f"({len(sample)} keys, lookup wall {replay_s:.1f}s)")
+    return 0
 
 
 def _compare(args, sources, epochs, keysets, replay) -> int:
@@ -795,6 +819,8 @@ def _compare_open(args, sources, epochs, keysets, replay, fr) -> int:
     # changed=0、expected=M,旧判据恒假红);missing-change 照印,
     # 证据字段被错动的键由判据 4 兜住。
     missing = sorted(expected_changed - changed)
+    # changed 只在 expected_changed 里数,「意外变化的键」由判据 2 兜住
+    # (评审 P2-7:这里曾有一段恒为空的 extra 计算,已删)。
     by_type: dict[str, int] = {}
     for k in sorted(changed):
         by_type[_key_type(k)] = by_type.get(_key_type(k), 0) + 1
@@ -820,7 +846,6 @@ def _compare_open(args, sources, epochs, keysets, replay, fr) -> int:
     if dominant or turnover:
         return 2
     return 0
-
 
 
 def main(argv: list[str] | None = None, *, sources=None, epochs=None,

@@ -613,6 +613,17 @@ ROSTER: list[dict[str, Any]] = [
         ],
     },
     {
+        "id": "sources-retention-anomaly",
+        "why": "#1999 R1 裁决通过:留档纪元异常悬停文案 zh/en 同步防漂移",
+        "canonical": {"path": ZH_LOCALE, "key": "sources.retention.anomaly"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "sources.retention.anomaly"},
+            {"path": "frontend/src/pages/__tests__/SourcesPage.test.tsx",
+             "policy": "canonical-each",
+             "fix": "SourcesPage.test.tsx 的留档纪元异常断言须仍出现两个语种的现文案(#1999)"},
+        ],
+    },
+    {
         "id": "sources-rescan-button",
         "why": "#1797 T4b:重新扫描按钮文案三处同源登记",
         "canonical": {"path": ZH_LOCALE, "key": "sources.rescan"},

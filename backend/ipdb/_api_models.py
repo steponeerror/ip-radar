@@ -385,11 +385,11 @@ class SourceKeysOut(_Out):
 
 
 class RetentionLagOut(_Out):
-    """#1999:/api/sources 单行上的留档状态。state 四值(anomaly 在
-    R1 裁决前并入 ok,接口不出这个值);age_s 的含义随
+    """#1999:/api/sources 单行上的留档状态。state 五值(R1 裁决通过,
+    2026-12-26:anomaly 作为第五种可见状态);age_s 的含义随
     state:interrupted / long_running = 这一轮归档开始至今的秒数;
     其余 = 键库纪元提交至今的秒数。"""
-    state: Literal["ok", "behind", "interrupted", "long_running"]  # R1 待裁:R1 裁通过时恢复枚举值 "anomaly"
+    state: Literal["ok", "behind", "interrupted", "long_running", "anomaly"]
     archived_epoch: Optional[int] = None
     keys_epoch: int
     age_s: Optional[float] = None

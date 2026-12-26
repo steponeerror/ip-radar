@@ -2,6 +2,7 @@
 和测试注入的内存集合给出同一个答案。只经 main(...) 的关键字接缝注入,不 patch 私名;
 直接调用 _DiskKeys 这类带下划线的名字是只读调用,不算 patch。"""
 import heapq
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -145,3 +146,26 @@ def test_no_ptr_source_is_an_empty_keyset(tmp_path, key_replay):
         assert not dk.contains("s3", "k0000.example")
     finally:
         dk.close()
+
+
+def test_failed_disk_build_removes_its_workdir(tmp_path, key_replay, monkeypatch):
+    """sort 缺失 / 退非 0 时,_key_view 建到一半也要删掉临时目录。"""
+    sources, _ = _two_sources(tmp_path)
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    out = tmp_path / "out.json"
+
+    monkeypatch.setenv("PATH", str(empty))          # sort 不存在
+    with pytest.raises(SystemExit, match=r"GNU sort \(coreutils\) not found on PATH"):
+        key_replay.main(["--snapshot", str(out)], keysets=None, sources=sources,
+                        epochs={"s1": 1, "s2": 1}, replay=_replay_same)
+    assert list(tmp_path.glob("keyreplay-*")) == []
+
+    bad = empty / "sort"                             # sort 退非 0
+    bad.write_text("#!/bin/sh\nexit 3\n")
+    bad.chmod(0o755)
+    with pytest.raises(subprocess.CalledProcessError):
+        key_replay.main(["--snapshot", str(out)], keysets=None, sources=sources,
+                        epochs={"s1": 1, "s2": 1}, replay=_replay_same)
+    assert list(tmp_path.glob("keyreplay-*")) == []
