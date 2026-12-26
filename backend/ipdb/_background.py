@@ -73,6 +73,14 @@ def unique_name(kind):
     return kind if n == 1 else f"{kind}-{n}"
 
 
+def join_thread(thread, timeout):
+    """等线程退出,回「它已经不在跑」。没起过或已结束的线程不用等。
+    各登记点的等待动作统一走这里(U4,#2055)。"""
+    if thread is not None and thread.is_alive():
+        thread.join(timeout)
+    return thread is None or not thread.is_alive()
+
+
 def stop_all_and_wait(timeout):
     """停全部再等全部,回「没等完的名字」名单;自己不抛异常。
 

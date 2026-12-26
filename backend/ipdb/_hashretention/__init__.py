@@ -38,7 +38,7 @@ from ipdb._hashretention._hook import (
     archive_source_keys,
     catchup_candidates,
     catchup_enabled,
-    join_seed_for_test,
+    join_seed,
     lag_rows,               # #1999:/api/sources 每行留档状态
     lag_state,
     lag_warning_line,
@@ -69,7 +69,7 @@ __all__ = [
     "seed_unarchived_sources",
     "start_seed_background",
     "stop_seed",
-    "join_seed_for_test",
+    "join_seed",
     "lag_warning_line",
     "lag_rows",               # #1999:逐源留档状态行表(/api/sources 用)
     "lag_state",              # #1989:落后态(纪元等式)读面

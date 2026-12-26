@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ipdb._task_state import OPS_ROUND_SOURCE
+from ipdb import _background
 
 logger = logging.getLogger(__name__)
 
@@ -418,12 +419,30 @@ def start_background() -> bool:
     # 解析一次存全局(评审 P2):写错时的 warning 只打一遍,
     # 启动行与 _startup_round 复用同一份结果。
     _startup_wait_s = startup_wait_max_s()
-    _thread = threading.Thread(target=_worker_loop, name="ssd-cache-warm",
-                               daemon=True)
-    _thread.start()
+    name = _background.unique_name("ssd-cache-warm")
+    t = threading.Thread(target=_run_worker, args=(name,), name="ssd-cache-warm",
+                         daemon=True)
+    # 先登记再 start(U4 §11-1,同采样器):start() 抛异常留下的登记
+    # 无害,等待动作对没起过的线程直接回「已结束」。
+    _background.register(name, stop, lambda limit: _background.join_thread(t, limit))
+    _thread = t
+    t.start()
     logger.info("ssd-cache warm thread started (interval=%s h, "
                 "startup wait max=%s s)", interval_hours(), _startup_wait_s)
     return True
+
+
+def _run_worker(name) -> None:
+    """线程体小包装(卡 4 U4):三种退出(正常/异常/被叫停)都注销。"""
+    try:
+        _worker_loop()
+    finally:
+        _background.unregister(name)
+
+
+def join(timeout: float = 5.0) -> bool:
+    """等后台线程退出,回「已不在跑」(卡 4 U4 改正式名字)。"""
+    return _background.join_thread(_thread, timeout)
 
 
 def stop() -> None:
