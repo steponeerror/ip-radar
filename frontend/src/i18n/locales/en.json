@@ -631,7 +631,7 @@
   "sources.retention.behind": "Retention behind: key store epoch {keys}, archived epoch {archived}, {hours} h behind",
   "sources.retention.interrupted": "Retention archive interrupted: the last archive round did not finish",
   "sources.retention.longRunning": "Retention archive running too long: this round has been running for {hours} h",
-  "sources.retention.anomaly": "Retention epoch anomaly: the archived epoch is newer than the key store epoch — usually the archive was just committed and the key store has not caught up yet",
+  "sources.retention.anomaly": "Retention epoch anomaly: archive ({archived}) is ahead of the key store ({keys})",
   "sources.privateChip": "Private",
   "sources.keys.notBuilt": "Not built",
   "sources.keys.statusUnknown": "Status unknown",

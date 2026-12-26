@@ -1790,7 +1790,7 @@ describe("retention lag mark (#1999)", () => {
     expect(dot!.getAttribute("title")).toBe(title);
   });
 
-  it("renders an orange dot for anomaly with zh/en title (#1999 R1, fifth visible state)", async () => {
+  it("renders an amber dot for anomaly with zh/en title (#1999 R1, fifth visible state)", async () => {
     vi.mocked(getSources).mockResolvedValueOnce([
       src("anomaly_src", { retention_lag: { state: "anomaly", archived_epoch: 3, keys_epoch: 2, age_s: 300 } as RetentionLag }),
     ]);
@@ -1798,10 +1798,10 @@ describe("retention lag mark (#1999)", () => {
     await expandGroup();
     const dot = container.querySelector('[data-retention-lag="anomaly"]');
     expect(dot).not.toBeNull();
-    // 与 behind 的琥珀(bg-amber-400)错开:anomaly 用橙(bg-orange-400)
-    expect(dot).toHaveClass("bg-orange-400");
+    // 裁决 Q4 = 琥珀色点:四态同一 bg-amber-400(评审 P2 改法 a)
+    expect(dot).toHaveClass("bg-amber-400");
     expect(dot!.getAttribute("title")).toBe(
-      "Retention epoch anomaly: the archived epoch is newer than the key store epoch — usually the archive was just committed and the key store has not caught up yet",
+      "Retention epoch anomaly: archive (3) is ahead of the key store (2)",
     );
   });
 
@@ -1846,7 +1846,7 @@ describe("retention lag mark (#1999)", () => {
     expect(en["sources.retention.interrupted"]).toBe("Retention archive interrupted: the last archive round did not finish");
     expect(zhCN["sources.retention.longRunning"]).toBe("留档归档进行过久：这一轮已进行 {hours} 小时");
     expect(en["sources.retention.longRunning"]).toBe("Retention archive running too long: this round has been running for {hours} h");
-    expect(zhCN["sources.retention.anomaly"]).toBe("留档纪元异常：留档纪元比键库纪元新，通常是归档刚提交、键库还没跟上");
-    expect(en["sources.retention.anomaly"]).toBe("Retention epoch anomaly: the archived epoch is newer than the key store epoch — usually the archive was just committed and the key store has not caught up yet");
+    expect(zhCN["sources.retention.anomaly"]).toBe("留档纪元异常：留档纪元 {archived} 比键库纪元 {keys} 新");
+    expect(en["sources.retention.anomaly"]).toBe("Retention epoch anomaly: archive ({archived}) is ahead of the key store ({keys})");
   });
 });

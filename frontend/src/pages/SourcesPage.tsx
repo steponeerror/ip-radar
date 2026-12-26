@@ -152,8 +152,10 @@ function retentionTitle(t: TFn, l: RetentionLag): string {
     case "long_running":
       return t("sources.retention.longRunning", { hours });
     case "anomaly":
-      // #1999 R1 裁决通过(2026-12-26):留档纪元新于键库 → 第五种可见状态
-      return t("sources.retention.anomaly");
+      // #1999 R1 裁决通过(2026-12-26):留档纪元新于键库 → 第五种可见状态。
+      // 文案 = 设计 §4.2 逐字,带两个纪元数、不写成因(成因无证据:归档取的
+      // 就是归档当时键库的已提交纪元,留档领先只能是键库指针回退)。
+      return t("sources.retention.anomaly", { keys: String(l.keys_epoch), archived });
     default:      // "ok" 不出点
       return "";
   }
@@ -924,14 +926,13 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                       className={`h-2 w-2 rounded-full ${st.dot}`}
                                     />
                                     {/* #1999:留档状态点(同行第二个点);
-                                        behind 琥珀 bg-amber-400,anomaly 橙
-                                        bg-orange-400(R1 裁决通过,与 behind
-                                        错色);ok / null / 缺键不渲染。 */}
+                                        裁决 Q4 = 琥珀色点,四态同一
+                                        bg-amber-400;ok / null / 缺键不渲染。 */}
                                     {lagMark && (
                                       <span
                                         data-retention-lag={lagMark.state}
                                         title={retentionTitle(t, lagMark)}
-                                        className={`h-2 w-2 rounded-full ${lagMark.state === "anomaly" ? "bg-orange-400" : "bg-amber-400"}`}
+                                        className="h-2 w-2 rounded-full bg-amber-400"
                                       />
                                     )}
                                   </span>
