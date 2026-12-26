@@ -61,8 +61,8 @@ def test_main_exit_zero_on_current_repo():
 # ── --json 输出模式(#1075 步骤 2)────────────────────────────────
 
 def test_main_json_real_repo(capsys):
-    """--json:退出 0,stdout 一行动态 JSON,键=derive_counts 的键 + cloud_publishers,
-    数值与 derive_counts()/derive_cloud_publishers() 一致;不跑比对(GREEN 行不出现)。"""
+    """--json:退出 0,stdout 一行动态 JSON,键=derive_counts 的键 + cloud_publishers
+    + pins(卡 2 U2a #2029 只读底座),数值与派生函数一致;不跑比对(GREEN 行不出现)。"""
     import json
     rc = csc.main(["--json"])
     assert rc == 0
@@ -72,6 +72,10 @@ def test_main_json_real_repo(capsys):
     for k, v in counts.items():
         assert data[k] == v, (k, data[k], v)
     assert data["cloud_publishers"] == csc.derive_cloud_publishers()
+    assert set(data["pins"]) == {"smoke_count", "old_categories",
+                                 "old_reliability", "missing_files",
+                                 "unparsed"}
+    assert data["pins"]["smoke_count"] == len(data["registered"])
     assert "GREEN" not in out.out and "RED" not in out.out
 
 
@@ -1655,3 +1659,208 @@ def test_glossary_infra_decl_counts_flipped_red(tmp_path):
         rf"声明 YAML 顶层 False {c['infra_decl_false']} / True {c['infra_decl_true']}",
         f"声明 YAML 顶层 False {c['infra_decl_false']} / True {c['infra_decl_true'] + 1}")
     assert any("基础设施过滤声明" in e for e in errs), errs
+
+
+# ── 卡 2 U2a(#2029):钉面只读底座 derive_roster_attrs / read_pins ──
+
+def test_roster_attrs_real_repo_matches_pins():
+    """真仓:每个登记源恰有 category/reliability/infra_noise_filter 三个键,
+    名单与 derive_counts 的 registered 一致;两张 metadata 快照逐名相同
+    (可靠度按数值比)。全部登记源的三样字面量设计者量过都在类体/声明顶层写了。"""
+    attrs = csc.derive_roster_attrs()
+    registered = csc.derive_counts()["registered"]
+    assert sorted(attrs) == registered
+    for name, v in attrs.items():
+        assert set(v) == {"category", "reliability", "infra_noise_filter"}, name
+        assert isinstance(v["category"], str) and v["category"], name
+        assert isinstance(v["reliability"], (int, float)) \
+            and not isinstance(v["reliability"], bool), name
+        assert isinstance(v["infra_noise_filter"], bool), name
+    pins = csc.read_pins()
+    assert set(pins["old_categories"]) == set(attrs)
+    assert set(pins["old_reliability"]) == set(attrs)  # #2038 P3-3:防空字典空转
+    for name, cat in pins["old_categories"].items():
+        assert cat == attrs[name]["category"], name
+    for name, rel in pins["old_reliability"].items():
+        assert float(rel) == float(attrs[name]["reliability"]), name
+
+
+def test_roster_attrs_missing_literal_is_none(tmp_path):
+    """类体没写字面量、声明只写必填键 → 三个键老实记 None,不补缺省值
+    (继承来的缺省静态读不到,设计 §3.3 的已知坑)。"""
+    root = tmp_path / "repo"
+    src = root / "backend/ipdb/_sources"
+    src.mkdir(parents=True)
+    (src / "_base.py").write_text("class Source:\n    pass\n")
+    (src / "alpha.py").write_text(
+        "class Alpha:\n    name = 'alpha'\n    fields = ('city',)\n")
+    decl = root / "backend/ipdb/sources.d"
+    decl.mkdir(parents=True)
+    (decl / "beta.yaml").write_text("name: beta\ndescription: 只写必填键\n")
+    attrs = csc.derive_roster_attrs(root)
+    assert sorted(attrs) == ["alpha", "beta"]
+    assert attrs["alpha"] == {"category": None, "reliability": None,
+                              "infra_noise_filter": None}
+    assert attrs["beta"] == {"category": None, "reliability": None,
+                             "infra_noise_filter": None}
+
+
+def test_roster_attrs_declaration_values(tmp_path):
+    """声明 YAML 顶层三个键照读,类型不串:category 字符串、reliability
+    float、infra_noise_filter bool。"""
+    root = tmp_path / "repo"
+    src = root / "backend/ipdb/_sources"
+    src.mkdir(parents=True)
+    (src / "_base.py").write_text("class Source:\n    pass\n")
+    decl = root / "backend/ipdb/sources.d"
+    decl.mkdir(parents=True)
+    (decl / "beta.yaml").write_text(
+        "name: beta\ncategory: asset\nreliability: 0.70\n"
+        "infra_noise_filter: false\n")
+    attrs = csc.derive_roster_attrs(root)
+    v = attrs["beta"]
+    assert v["category"] == "asset"
+    assert v["reliability"] == 0.7 and isinstance(v["reliability"], float)
+    assert v["infra_noise_filter"] is False
+
+
+def test_read_pins_real_repo():
+    """真仓:冒烟计数钉 = 登记总数;文件不缺、锚点全认得出。"""
+    pins = csc.read_pins()
+    assert pins["smoke_count"] == len(csc.derive_counts()["registered"])
+    assert pins["missing_files"] == []
+    assert pins["unparsed"] == []
+
+
+def test_read_pins_missing_files(tmp_path):
+    """空树:三份钉文件全缺 → missing_files 点名三份,读数留空,不抛异常。"""
+    pins = csc.read_pins(tmp_path)
+    assert sorted(pins["missing_files"]) == sorted(csc.PIN_FILES)
+    assert pins["smoke_count"] is None
+    assert pins["old_categories"] == {}
+    assert pins["old_reliability"] == {}
+    assert pins["unparsed"] == []
+
+
+def test_read_pins_unparsed_smoke(tmp_path):
+    """冒烟计数锚点:断言符号改掉(0 处命中)与断言行复制成两行(2 处命中)
+    都记进 unparsed 且 smoke_count 留空,不抛异常。"""
+    root = tmp_path / "repo"
+    rel = csc.PIN_FILES[0]
+    dst = root / rel
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    text = (Path(csc.REPO) / rel).read_text(encoding="utf-8")
+    dst.write_text(text.replace("assert len(sources) ==",
+                                "assert len(sources) >="), encoding="utf-8")
+    pins = csc.read_pins(root)
+    assert pins["smoke_count"] is None
+    assert any(rel in u for u in pins["unparsed"]), pins["unparsed"]
+
+    smoke_line = next(l for l in text.splitlines()
+                      if "assert len(sources) ==" in l)
+    dst.write_text(text + "\n" + smoke_line, encoding="utf-8")
+    pins2 = csc.read_pins(root)
+    assert pins2["smoke_count"] is None
+    assert any(rel in u and "2 处" in u for u in pins2["unparsed"]), \
+        pins2["unparsed"]
+
+
+def test_read_pins_unparsed_snapshot(tmp_path):
+    """快照锚点:`OLD_CATEGORIES = {` 改成带注解的赋值(顶层 ast.Assign
+    认不出)→ old_categories 留空、unparsed 点名文件与变量;
+    OLD_RELIABILITY 照常读出,不抛异常。"""
+    root = tmp_path / "repo"
+    rel = csc.PIN_FILES[1]
+    dst = root / rel
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    text = (Path(csc.REPO) / rel).read_text(encoding="utf-8")
+    dst.write_text(text.replace("OLD_CATEGORIES = {",
+                                "OLD_CATEGORIES: dict = {"), encoding="utf-8")
+    pins = csc.read_pins(root)
+    assert pins["old_categories"] == {}
+    assert any(rel in u and "OLD_CATEGORIES" in u for u in pins["unparsed"]), \
+        pins["unparsed"]
+    assert pins["old_reliability"], "OLD_RELIABILITY 应照常读出"
+
+
+def test_read_pins_bad_bytes_never_raises(tmp_path):
+    """非 UTF-8 与含 NUL 的钉文件都不抛(#2038 P2-1):冒烟件记 unparsed 且
+    smoke_count 留空,快照进 unparsed,不穿 traceback。"""
+    root = tmp_path / "repo"
+    smoke = root / csc.PIN_FILES[0]
+    smoke.parent.mkdir(parents=True, exist_ok=True)
+    smoke.write_bytes(b"# \xff\xfe\nassert len(sources) == 99\n")
+    pins = csc.read_pins(root)
+    assert pins["smoke_count"] is None
+    assert any(csc.PIN_FILES[0] in u for u in pins["unparsed"]), pins["unparsed"]
+
+    snap = root / csc.PIN_FILES[1]
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    snap.write_bytes(b"OLD_CATEGORIES = {}\x00\n")
+    pins2 = csc.read_pins(root)
+    assert pins2["old_categories"] == {}
+    assert any(csc.PIN_FILES[1] in u for u in pins2["unparsed"]), pins2["unparsed"]
+
+
+def test_read_pins_snapshot_form_feed_line_split(tmp_path):
+    """快照含 \x0c(换页符):按 \n 切行而不是 splitlines(),end_lineno 不错位,
+    old_categories 照常读出(#2038 P3-1)。"""
+    root = tmp_path / "repo"
+    snap = root / csc.PIN_FILES[1]
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    snap.write_text("# x\x0cy\nOLD_CATEGORIES = {\n    \"a\": \"b\",\n}\n",
+                    encoding="utf-8")
+    pins = csc.read_pins(root)
+    assert pins["old_categories"] == {"a": "b"}
+    assert all("OLD_CATEGORIES" not in u for u in pins["unparsed"]), \
+        pins["unparsed"]  # OLD_RELIABILITY 本合成件没写,只看 categories 不错位
+
+
+def test_read_pins_snapshot_unparsed_anchor_shapes(tmp_path):
+    """快照三个认不出形状各一支(#2038 P3-2):语法错 / 收尾行不是单独一个 }
+    / 值不是字面量 → 都进 unparsed、读数留空,不抛异常。"""
+    root = tmp_path / "repo"
+    snap = root / csc.PIN_FILES[1]
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    text = (Path(csc.REPO) / csc.PIN_FILES[1]).read_text(encoding="utf-8")
+
+    snap.write_text("OLD_CATEGORIES = {\n", encoding="utf-8")  # 语法错
+    pins = csc.read_pins(root)
+    assert pins["old_categories"] == {}
+    assert any("语法错" in u for u in pins["unparsed"]), pins["unparsed"]
+
+    # 收尾行不是单独一个 }:把 OLD_CATEGORIES 的收尾 } 挪到注释后面
+    i = text.index("OLD_CATEGORIES = {")
+    j = text.index("\n}", i)
+    snap.write_text(text[:j] + "\n}  # 尾行注释" + text[j + 2:],
+                    encoding="utf-8")
+    pins = csc.read_pins(root)
+    assert pins["old_categories"] == {}
+    assert any("收尾行" in u for u in pins["unparsed"]), pins["unparsed"]
+
+    snap.write_text(text.replace('    "ipinfo_lite": "geo_asn",',
+                                 '    "ipinfo_lite": SOME_NAME,'),
+                    encoding="utf-8")  # 值不是字面量:literal_eval 拒 Name 节点
+    pins = csc.read_pins(root)
+    assert pins["old_categories"] == {}
+    assert any("值不是字面量" in u for u in pins["unparsed"]), pins["unparsed"]
+
+
+def test_roster_attrs_bad_name_and_duplicate_raise(tmp_path):
+    """坏名册 fail-loud 与 derive_counts 同口径(#2038 P3-5):非字面量 name
+    与重名都 raise,不静默入册 / 覆盖。"""
+    root = tmp_path / "repo"
+    src = root / "backend/ipdb/_sources"
+    src.mkdir(parents=True)
+    (src / "_base.py").write_text("class Source:\n    pass\n")
+    (src / "alpha.py").write_text(
+        "class Alpha:\n    name = SOME_NAME\n    fields = ('city',)\n")
+    with pytest.raises(ValueError, match="name 非字符串字面量"):
+        csc.derive_roster_attrs(root)
+
+    (src / "alpha.py").write_text(
+        "class Alpha:\n    name = 'dup'\n    fields = ('city',)\n")
+    (src / "beta.py").write_text(
+        "class Beta:\n    name = 'dup'\n    fields = ('city',)\n")
+    with pytest.raises(ValueError, match="源名重复注册"):
+        csc.derive_roster_attrs(root)
