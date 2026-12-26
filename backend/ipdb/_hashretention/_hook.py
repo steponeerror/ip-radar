@@ -427,11 +427,11 @@ def lag_warning_line(allowed_sources, *, root=None, now=None) -> str | None:
 
 
 # #1999:细分状态 → /api/sources 行上的粗态词。in_flight 归 ok(正在
-# 归档,不等人处理);anomaly(R1 待裁:R1 裁通过时恢复 "anomaly":
-# "anomaly" 并把值放回接口枚举)在裁决前并入 ok,接口不出这个值。
+# 归档,不等人处理);anomaly(R1 裁决通过,2026-12-26 所有者裁:作为
+# 第五种可见状态)原样透传,不再并入 ok。
 _COARSE = {"synced": "ok", "grace": "ok", "in_flight": "ok",
            "behind": "behind", "interrupted": "interrupted",
-           "long_running": "long_running", "anomaly": "ok"}
+           "long_running": "long_running", "anomaly": "anomaly"}
 
 
 def lag_rows(sources, *, root=None, now=None) -> dict[str, dict | None]:

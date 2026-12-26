@@ -151,7 +151,13 @@ function retentionTitle(t: TFn, l: RetentionLag): string {
       return t("sources.retention.interrupted");
     case "long_running":
       return t("sources.retention.longRunning", { hours });
-    default:      // "ok" 不出点;"anomaly" 待 R1 裁决(#1999)
+    case "anomaly":
+      // #1999 R1 裁决通过(2026-12-26):留档纪元新于键库 → 第五种可见状态。
+      // en = 设计 §4.2 逐字;zh 在设计句上补「纪元」量词、去括号(与 behind 句同构)。
+      // 带两个纪元数、不写成因(成因无证据:归档取的就是归档当时键库的已提交
+      // 纪元,留档领先只能是键库指针回退)。
+      return t("sources.retention.anomaly", { keys: String(l.keys_epoch), archived });
+    default:      // "ok" 不出点
       return "";
   }
 }
@@ -850,12 +856,14 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                         {items.map((s) => {
                           const st = statusOf(s);
                           // #1999:留档状态点只在 behind / interrupted /
-                          // long_running 出;ok / null / 缺键不渲染。
+                          // long_running / anomaly 出(R1 裁决通过,
+                          // 2026-12-26);ok / null / 缺键不渲染。
                           const lagMark =
                             s.retention_lag
                             && (s.retention_lag.state === "behind"
                               || s.retention_lag.state === "interrupted"
-                              || s.retention_lag.state === "long_running")
+                              || s.retention_lag.state === "long_running"
+                              || s.retention_lag.state === "anomaly")
                               ? s.retention_lag
                               : null;
                           // #1372 D5:源名下小字行(另外几类有数据的行数;G-04 精确值进 title)
@@ -918,9 +926,9 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                       title={t(`sources.status.${st.id}`)}
                                       className={`h-2 w-2 rounded-full ${st.dot}`}
                                     />
-                                    {/* #1999:留档状态点(琥珀色,同行第二个点);
-                                        ok / null / 缺键不渲染。anomaly 待 R1 裁决,
-                                        裁决通过才加第四态与文案。 */}
+                                    {/* #1999:留档状态点(同行第二个点);
+                                        裁决 Q4 = 琥珀色点,四态同一
+                                        bg-amber-400;ok / null / 缺键不渲染。 */}
                                     {lagMark && (
                                       <span
                                         data-retention-lag={lagMark.state}
