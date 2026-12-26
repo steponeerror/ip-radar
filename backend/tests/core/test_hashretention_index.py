@@ -50,12 +50,16 @@ def test_case15_two_threads_serialize_byte_identical(tmp_path):
     seq = RetentionStore(seq_root)
     par = RetentionStore(par_root)
     a_started = threading.Event()
+    b_probed = threading.Event()
     timings = {}
 
     def gen_a():
         a_started.set()          # apply_round 先拿锁再迭代行:此事件 = A 已持锁
         yield {"k": _k(1), "e": _ev(1)}
-        time.sleep(0.5)          # A 持锁慢写,B 必须在锁外等
+        # 握手:原 sleep(0.5) 是把「A 持锁慢写」摆一会儿,怕错过「B 探锁
+        # 时锁正被占」的窗口;现在 A 等主线程确认 B 已做完探锁(见锁被占)
+        # 才继续写,窗口由事件保证,不靠 0.5 秒的墙钟余量。
+        assert b_probed.wait(30), "B 未完成探锁(A 先走完 = 前提塌了)"
         yield {"k": _k(1), "e": _ev(1, last_seen="2026-12-11T05:00:00Z")}
 
     def run_a():
@@ -78,6 +82,7 @@ def test_case15_two_threads_serialize_byte_identical(tmp_path):
                 fcntl.flock(fd, fcntl.LOCK_UN)
             except OSError:
                 timings["lock_free"] = False       # A 确实持锁
+            b_probed.set()      # 探锁已做完,A 的握手等到这里才放行
             par.apply_round("srcB", T1, rows)
         finally:
             os.close(fd)
