@@ -211,7 +211,9 @@ def problems(
                 "unlisted", None,
                 f"登记源 {name} 不在探测清单,也不在豁免表;补法:在清单加一行"
                 f"「<URL> # {name}」(匿名探不到就在 EXEMPT 表登记并写原因)"))
-    if exempt is not None:
+    # exempt-unknown 相对登记表定义;调用方没给 registered 时该规则无基准,
+    # 与 unlisted / unregistered 同口径跳过(None = 跳过)。
+    if exempt is not None and registered is not None:
         for name in sorted(exempt - registered):
             found.append(Problem(
                 "exempt-unknown", None,

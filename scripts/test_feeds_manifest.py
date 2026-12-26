@@ -294,6 +294,12 @@ def test_problems_exempt_unknown():
     assert "ghost" in found[0].message
 
 
+def test_problems_exempt_unknown_without_registered_does_not_crash():
+    # 只给 exempt 不给 registered:规则跳过,不抛 TypeError(评审 P2,#2061)
+    assert fm.problems("https://h/x # a\n", exempt={"ghost"}) == []
+    assert fm.problems("https://h/x # a\n", exempt={"a"}) == []
+
+
 def test_problems_unregistered():
     found = fm.problems("https://h/x # a + ghost\n", registered={"a"})
     assert len(found) == 1
