@@ -5,6 +5,7 @@
 (observe / observe_interval / observe_content_state / observe_history / judge),
 公式函数只剩判定模块直接调。本文件把「不许再直接调」钉成 CI 门。
 做法照 test_registry_front_door.py(#555):纯 ast,不 import 项目模块,tests/ 不扫。
+边界:只查 ast.Call(含 getattr 常量串),partial / attrgetter / 回调式引用等非调用形态不查。
 """
 import ast
 from pathlib import Path
@@ -47,7 +48,8 @@ def offenders(source: str, rel: str) -> list[tuple[int, str]]:
             if name in ALWAYS and name not in allowed:
                 out.append((node.lineno, name))
             elif (name == KW_NAME and name not in allowed
-                  and any(k.arg == KW_ARG for k in node.keywords)):
+                  and (any(k.arg == KW_ARG for k in node.keywords)
+                       or len(node.args) >= 3)):
                 out.append((node.lineno, f"{KW_NAME}({KW_ARG}=)"))
             elif (name == "getattr" and len(node.args) >= 2
                   and isinstance(node.args[1], ast.Constant)
@@ -98,7 +100,11 @@ def test_freshness_formulas_only_called_from_freshness_module():
     ("backend/ipdb/bad.py",
      "_alerts.observed_interval_h(n, now, min_interval_s=x)\n",
      [(1, "observed_interval_h(min_interval_s=)")]),
-    # ⑤ 不带关键字不报
+    # ⑤ 三位置参(第三个实参就是 min_interval_s)报、两参不报;
+    #    partial / attrgetter / 回调式引用不在 ast.Call 里,本守卫不查
+    ("backend/ipdb/bad.py",
+     "_alerts.observed_interval_h(n, now, sd * 86400 / 4)\n",
+     [(1, "observed_interval_h(min_interval_s=)")]),
     ("backend/ipdb/bad.py",
      "_alerts.observed_interval_h(n, now)\n",
      []),
