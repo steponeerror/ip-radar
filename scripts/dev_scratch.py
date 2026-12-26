@@ -20,8 +20,9 @@ measure-1510 在前时 mem-budget/proto 少 65,826,816 字节);du -l 又把目�
 的硬链接多算 1.4 GB;任何用法都看不见清单之外的链接——同日 dev/measure-1510 有
 约 2.8 GB 的 inode 被仓根 .eval-gate-mirror/ 握着,du 一个字都不提。
 
-尾部第四个数「这一批一起删腾出」= 可回收集合里各条目 alone 之和,再加上
-「所有链接都落在可回收集合里」的共享 inode(这些块单独删腾不出、一批删才腾出)。
+第四个数「这一批一起删腾出」(每个目录报四个数:size / alone / held_outside 之外
+的这一个)= 可回收集合里各条目 alone 之和,再加上「所有链接都落在可回收集合里」
+的共享 inode(这些块单独删腾不出、一批删才腾出)。
 """
 from __future__ import annotations
 
@@ -40,7 +41,10 @@ KEEP_FILE = "KEEP"
 ALIAS_FILE = ".scratch-alias.json"  # {"<目录或 前缀/>": 票号}:名字里没票号的目录由人指定归属
 TICKETS_CACHE = ".scratch-tickets.json"
 TICKETS_TTL_S = 3600
-YEAR_LIKE = re.compile(r"20\d{2}")  # 名字里的四位年份(2000–2099)不当票号
+_THIS_YEAR = datetime.now().year
+YEAR_LIKE = re.compile(rf"({'|'.join(str(y) for y in (_THIS_YEAR - 1, _THIS_YEAR, _THIS_YEAR + 1))})")
+# 名字里的四位年份不当票号,只按「当前年份 ±1」的窗口收(今年 2025/2026/2027;写作 20\d{2} 时
+# 工单号 #2000–#2099 全被当年份,dev/2040-scratch-reclaim/ 失去归属——review-2040-u1a-r2 P2)
 LEADING_TICKET = re.compile(r"^(\d{3,4})(?!\d)")
 ANY_TICKET = re.compile(r"(?<!\d)(\d{3,4})(?!\d)")
 
@@ -181,7 +185,7 @@ def _tickets_in_name(rel: str, alias: dict[str, int]) -> list[int]:
         return []
     found = {int(x) for x in ANY_TICKET.findall(rel.rsplit("/", 1)[-1]) if not _is_year(int(x))}
     rest = sorted(t for t in found if t != owner)
-    return ([owner] if owner is not None else []) + rest
+    return [owner] + rest
 
 
 def list_entries(dev_dir: Path, alias: dict[str, int]) -> list[Entry]:
@@ -276,24 +280,20 @@ def measure(dev_dir: Path, entries: list[Entry]) -> tuple[list[str], list[dict]]
         rels = [r for r in seen if r != OUTSIDE]
         for r in rels:
             owner_of[r].size += bytes_
+        # 两两互记:每个条目的 shared_with 以对方 rel 为键(两个分支都要记,提到分支之前)
+        for i, x in enumerate(sorted(rels)):
+            for y in sorted(rels)[i + 1:]:
+                owner_of[x].shared_with[y] = owner_of[x].shared_with.get(y, 0) + bytes_
+                owner_of[y].shared_with[x] = owner_of[y].shared_with.get(x, 0) + bytes_
         if seen_total < nlink:
             # 有链接在清单之外:删了腾不出来,只记 held_outside;
-            # 多条目互记 shared_with(评审 P3),但不进「这一批一起删腾出」(review-2040-u1a P2)
+            # 但不进「这一批一起删腾出」(review-2040-u1a P2)
             for r in rels:
                 owner_of[r].held_outside += bytes_
-            for i, x in enumerate(sorted(rels)):
-                for y in sorted(rels)[i + 1:]:
-                    owner_of[x].shared_with[y] = owner_of[x].shared_with.get(y, 0) + bytes_
-                    owner_of[y].shared_with[x] = owner_of[y].shared_with.get(x, 0) + bytes_
             continue
         if len(rels) == 1:
             owner_of[rels[0]].alone += bytes_
         else:
-            # 两两互记:每个条目的 shared_with 以对方 rel 为键
-            for i, x in enumerate(sorted(rels)):
-                for y in sorted(rels)[i + 1:]:
-                    owner_of[x].shared_with[y] = owner_of[x].shared_with.get(y, 0) + bytes_
-                    owner_of[y].shared_with[x] = owner_of[y].shared_with.get(x, 0) + bytes_
             batch_shared.append({"rels": sorted(rels), "bytes": bytes_})
     return errors, batch_shared
 

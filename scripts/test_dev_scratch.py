@@ -292,6 +292,19 @@ def test_t17_year_like_top_dir_has_no_owner(tmp_path) -> None:
     assert e["verdict"] == "keep"
 
 
+def test_t24_current_year_window_keeps_ticket_dirs(tmp_path) -> None:
+    # P2 二轮回修:年份窗口收窄到「当前年份 ±1」,工单号 #2000–#2099 不再被当年份(review-2040-u1a-r2 P2)
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"2040": _ticket(state="open")})
+    _write_file(repo / "dev" / "2040-x" / "f", 1)
+    proc = _plan(repo, tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    e = _entry(out, "2040-x")
+    assert e["tickets"] == [2040]
+    assert "开着" in e["why"]
+
+
 def test_t18_multi_ticket_is_pending(tmp_path) -> None:
     repo = _make_repo(tmp_path)
     _write_tickets(repo, {"678": _ticket(), "989": _ticket()})
