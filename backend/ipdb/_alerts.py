@@ -945,6 +945,8 @@ def evaluate(snapshots: list[dict], now: float,
     给路径才查:>35d 或文件缺 → 伪源 "monthly-eval" 计入 _EVAL_ROUND
     行,重发抑制循同一 24h 机制;年龄只认文件 mtime,不信管线自报。
     """
+    from ._sources import _freshness
+
     inserts: list[tuple[str, str]] = []
     refires: list[tuple[str, str]] = []
     deletes: list[tuple[str, str]] = []
@@ -967,32 +969,29 @@ def evaluate(snapshots: list[dict], now: float,
             if name in seen:  # 同名快照只取首个,防重复 INSERT 撞主键
                 continue
             seen.add(name)
-            stale_days = snap["stale_days"]
-            age_h = snap.get("content_age_h")
+            # 取数与判定都走 _sources/_freshness(#2054 卡7 U5):实测节奏走
+            # 独立只读连接(#455 的间隔下限写在 observe_interval),#1677 的
+            # 冻结三条件写在 judge。内容未变状态信快照(扫描那一侧已经查
+            # 过,这里不重查);快照缺键 → unchanged None / 0 次 → 冻结恒
+            # False(位等价,旧测试直调不受影响)
+            obs = _freshness.observe_interval(
+                _freshness.Observation.from_snapshot(snap, now))
+            verdict = _freshness.judge(obs)
+            stale_days = obs.stale_days
+            age_h = obs.age_h
             fail_count = snap.get("fail_count", 0)
-            # observed 走独立只读连接:本连接此刻未开写事务,互不阻塞;
-            # #455:中位数不计短于声明周期 1/4 的间隔(与 /api/sources 同口径)
-            observed = observed_interval_h(
-                name, now, min_interval_s=stale_days * 86400 / 4)
-            thr = stall_threshold_h(stale_days, observed,
-                                    snap.get("refresh_period_h"))
-            # #1677 frozen 判定(design-1677 §3):内容未变时长超线,前提
-            # 连续拉到同一份字节 ≥ 2 次(证明「又拉了一遍还是它」,内容刚
-            # 换新的源不误点)。快照缺键(旧快照/直调 evaluate 的旧测试)
-            # → unchanged None / 0 次 → 恒 False,位等价。
-            unchanged_h = snap.get("content_unchanged_h")
-            same_fetches = snap.get("content_same_fetches", 0)
-            thr_frozen = content_stall_threshold_h(
-                stale_days, snap.get("refresh_period_h"),
-                snap.get("content_stall_days"))
+            observed = obs.observed_h
+            thr = verdict.alert_line_h
+            unchanged_h = obs.unchanged_h
+            same_fetches = obs.same_fetches
+            thr_frozen = verdict.frozen_line_h
 
             counted = set()  # 本源本轮计入消息的条件
             for cond, bad in (
-                (_STALE, age_h is None or age_h > thr),  # None = 无文件 → ∞ 必触发
+                (_STALE, verdict.past_alert_line),  # 没有文件 = True(从未更新)
                 (_FAIL, fail_count >= _FAIL_COUNT),
                 (_READER, snap.get("reader_error", False)),
-                (_FROZEN, unchanged_h is not None and same_fetches >= 2
-                 and unchanged_h > thr_frozen),
+                (_FROZEN, verdict.frozen),
             ):
                 key = (name, cond)
                 if bad:
