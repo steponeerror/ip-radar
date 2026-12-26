@@ -200,7 +200,7 @@ HONY_BAD_HEADER = HONY_GOOD.replace(
 def _hony_download(aggregate_files, tmp_path, monkeypatch):
     from ipdb._sources.honyport import AGGREGATE_DIR_ENV, HonyportSource
     agg = tmp_path / "agg"
-    agg.mkdir()
+    agg.mkdir(exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     for name, text in aggregate_files.items():
         (agg / name).write_text(text)
     monkeypatch.setenv(AGGREGATE_DIR_ENV, str(agg))
@@ -218,7 +218,7 @@ def test_honyport_bad_header_rejected_before_copy(tmp_path, monkeypatch):
     修前数据文件已被换坏,之后每轮 rebuild 都炸)。"""
     data = tmp_path / "data" / "honyport_observed.csv"
     old_bytes = HONY_GOOD.encode()
-    data.parent.mkdir(parents=True)
+    data.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     data.write_bytes(old_bytes)
     inst, err = _hony_download({"honeypot-observed-2026-12-24.csv":
                                 HONY_BAD_HEADER}, tmp_path, monkeypatch)
@@ -244,7 +244,7 @@ def test_honyport_unparseable_generated_at_rejected_before_copy(
         "# generated_at=not-a-timestamp")
     data = tmp_path / "data" / "honyport_observed.csv"
     old_bytes = HONY_GOOD.encode()
-    data.parent.mkdir(parents=True)
+    data.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     data.write_bytes(old_bytes)
     inst, err = _hony_download({"honeypot-observed-2026-12-24.csv": bad},
                                tmp_path, monkeypatch)

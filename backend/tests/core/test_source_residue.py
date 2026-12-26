@@ -49,7 +49,8 @@ def _snapshot(root):
 @pytest.fixture()
 def data_root(tmp_path, monkeypatch):
     root = tmp_path / "data"
-    root.mkdir()
+    # 每测数据目录夹具(card4 U1)已建好这个目录:exist_ok 共存,不指回会话目录
+    root.mkdir(exist_ok=True)
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(root))
     return root
 

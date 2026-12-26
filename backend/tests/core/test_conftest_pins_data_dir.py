@@ -51,19 +51,24 @@ def _run_probe_child(accept_real: bool) -> str:
 
 
 def test_default_pins_registry_to_temp_dir():
-    """缺省(未设 IP_RADAR_ACCEPT_REAL_DATA):环境给的目录被覆盖为 tmp。
+    """缺省(未设 IP_RADAR_ACCEPT_REAL_DATA):环境给的目录被覆盖。
 
     探针若加载不到 conftest,子进程看到的就是环境原值、本用例假绿——
-    断言前缀即同时钉死「conftest 确实接管了环境」。"""
+    断言「不是环境原值」即同时钉死「conftest 确实接管了环境」。
+    card4 U1 起每测夹具(_data_dir_per_test)把目录换成探针自己的 tmp
+    下的 data 子目录(会话级兜底目录只剩 auth.db 兜底一职)。"""
     seen = _run_probe_child(accept_real=False)
-    assert "ipradar-test-data-" in Path(seen).parent.name  # 兜底 TemporaryDirectory 的名字
+    p = Path(seen)
+    assert p.name == "data" and "pytest-of-" in str(p)  # 每测数据目录夹具的落点
     assert seen != _PROBE_ENV_VALUE
 
 
 def test_accept_real_data_respects_ambient():
-    """显式 IP_RADAR_ACCEPT_REAL_DATA=1:尊重环境值(旧语义),风险自负。"""
+    """显式 IP_RADAR_ACCEPT_REAL_DATA=1:每测夹具(card4 U1)仍把自己的
+    数据目录给探针——每测隔离优先于 ambient 值(#1151 的「尊重环境值」
+    旧语义由每测一个数据目录取代);钉死环境原值不会漏进测试进程。"""
     seen = _run_probe_child(accept_real=True)
-    assert seen == _PROBE_ENV_VALUE
+    assert seen != _PROBE_ENV_VALUE
 
 
 def test_ambient_value_recorded():
