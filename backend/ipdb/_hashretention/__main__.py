@@ -21,15 +21,34 @@ from ipdb._hashretention._store import rebuild_from_raw, status, verify
 from ipdb._sources import _lmdb
 
 
+def _wait_s(text: str) -> float:
+    """#2042 评审 P3-2:--wait-s 只收 0 ≤ v ≤ 3600 的有限数;否则
+    ArgumentTypeError → argparse 退 2(nan/inf 会让 exclusive 的
+    deadline 判断永假,锁忙时无限轮询)。3600 以内行为不变。"""
+    import math
+    try:
+        v = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"--wait-s 必须是数字,收到 {text!r}")
+    if not math.isfinite(v) or v < 0 or v > 3600:
+        raise argparse.ArgumentTypeError(
+            "--wait-s 必须在 [0, 3600] 秒内(nan/inf/负数/超上限都拒绝)")
+    return v
+
+
 def _compact_cli(root, *, dry_run: bool, wait_s: float) -> int:
-    """#2016 手工压实:复用 apply_round 同一套锁(exclusive)与在途判定
-    (round_owner_alive),调 _index.compact;成功/失败各打一行 JSON。
+    """#2016 手工压实:锁同 apply_round(exclusive),在途判定同
+    status()/播种的 round_owner_alive;调 _index.compact,成功/失败各打
+    一行 JSON。非 --dry-run 无条件压实,不看 needs:needs 只表示自动触发
+    会不会命中,与这条命令压不压无关(#2042 评审 P2-1)。
 
     退出码:0 成功(或 --dry-run 判定打完);1 失败(JSON ok:false,含
     RetentionUnavailable / 核对不过 / LMDB 错);3 锁等不到(RetentionBusy,
     与 rebuild 同口径);4 meta 里有活着的在途归档轮(拒绝,列源名)。
     不改保留期、不动 raw、不引入定时;apply_round 的自动触发一行不动。
-    --dry-run 只开只读环境打 needs_compaction 判定与页数,不持锁不写。"""
+    --dry-run 只开只读环境打 needs_compaction 判定与页数,不持锁不写;
+    fill_ratio / est_after_bytes 是读数时刻的估数,期间有归档轮提交会
+    略有出入。"""
     import lmdb as _lmdb_mod
 
     def _fail(exc: Exception) -> int:
@@ -53,16 +72,30 @@ def _compact_cli(root, *, dry_run: bool, wait_s: float) -> int:
                             + st["overflow_pages"]
                 needs = needs_compaction(env, sdb, ev)
                 size = _data_mdb_size(env)
+                # #2042 评审 P2-1:派生字段只读不写;est_after_bytes 是
+                # 压实后的估计字节数(已用页原样搬,不含空闲页),非精确值
+                page_size = env.stat()["psize"]
+                fill_ratio = round(used / file_pages, 4) if file_pages else 0.0
+                est_after_bytes = used * page_size
             finally:
                 env.close()
             print(json.dumps({"ok": True, "dry_run": True, "epoch": epoch,
                               "needs": needs, "file_pages": file_pages,
-                              "used_pages": used, "file_bytes": size}))
+                              "used_pages": used, "file_bytes": size,
+                              "page_size": page_size,
+                              "fill_ratio": fill_ratio,
+                              "est_after_bytes": est_after_bytes}))
             return 0
         meta = read_meta(root)             # 版本不认 → RetentionUnavailable
         map_size = meta.get("map_size") or MAP_SIZE_START
-        # 锁与在途判定与 apply_round 同一套(_store.py:exclusive +
-        # round_owner_alive):活着的归档轮在途时不压实,避免同路径双写环境
+        base = index_base(root)
+        # #2042 评审 P3-3:no index 检查提到拿锁之前——路径写错时不建
+        # 目录、不留锁文件;锁内的 _compact_index 自己还会再查一次
+        if _lmdb.read_ptr(base) is None:
+            raise RetentionUnavailable(f"no index to compact under {root}")
+        # 锁同 apply_round(_store.py:exclusive),在途判定同
+        # status()/播种的 round_owner_alive:活着的归档轮在途时不压实,
+        # 避免同路径双写环境
         from ipdb._hashretention._index import exclusive
         with exclusive(root, wait_s=wait_s, owner="cli=compact"):
             meta = read_meta(root)
@@ -128,9 +161,11 @@ def main(argv=None) -> int:
     c = sub.add_parser("compact", help="#2016 手工压实索引(换新纪元,不碰 raw;自动触发条件不变)")
     _add_root(c)
     c.add_argument("--dry-run", action="store_true",
-                   help="只打 needs_compaction 判定与页数,不持锁不写不换纪元")
-    c.add_argument("--wait-s", type=float, default=600.0,
-                   help="文件锁等待秒数(缺省 600;等不到退 3)")
+                   help="只打 needs_compaction 判定与页数,不持锁不写不换纪元"
+                        ";非 dry-run 无条件压实不看 needs"
+                        "(needs 只表示自动触发会不会命中)")
+    c.add_argument("--wait-s", type=_wait_s, default=600.0,
+                   help="文件锁等待秒数(缺省 600;0–3600;等不到退 3)")
     args = parser.parse_args(argv)
     root = args.root if args.root is not None else default_root()
     try:

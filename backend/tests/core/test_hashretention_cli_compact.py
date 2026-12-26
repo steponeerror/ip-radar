@@ -7,6 +7,7 @@ argparse 退出 2 被当作失败证据)。
 import fcntl
 import json
 import os
+import pytest
 from datetime import datetime, timezone
 
 from ipdb._sources import _lmdb
@@ -127,3 +128,87 @@ def test_compact_refuses_alive_in_flight_round(tmp_path, capsys):
     assert code == 4
     assert payload["ok"] is False and "s" in payload["error"]
     assert _epoch_dirs(root) == [1]
+
+
+def test_compact_dry_run_does_not_take_lock(tmp_path, capsys):
+    """(#2042 评审 P2-2) 锁被外部持有时 dry-run 照常跑:不持 exclusive、
+    退 0、不动纪元与 ptr。照用例 c 的写法占住 <root>/lock。"""
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round(
+        "s", T1, [{"k": _k(1), "e": _ev(1)}])
+    ptr_before = _lmdb.read_ptr(index_base(root))
+    fd = os.open(root / "lock", os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)       # 外部持有者不放手
+        code, payload, _err = _run(capsys, ["compact", "--root", str(root),
+                                            "--dry-run", "--wait-s", "0"])
+        assert code == 0
+        assert payload["ok"] is True and payload["dry_run"] is True
+        assert _epoch_dirs(root) == [1]
+        assert _lmdb.read_ptr(index_base(root)) == ptr_before
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def test_compact_dry_run_derived_fields(tmp_path, capsys):
+    """(#2042 评审 P2-1) dry-run 打 page_size / fill_ratio / est_after_bytes
+    三个派生字段(只读不写)。"""
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round(
+        "s", T1, [{"k": _k(1), "e": _ev(1)}])
+    code, payload, _err = _run(capsys, ["compact", "--root", str(root),
+                                    "--dry-run"])
+    assert code == 0
+    assert payload["page_size"] > 0
+    assert 0 < payload["fill_ratio"] <= 1
+    assert payload["est_after_bytes"] == payload["used_pages"] * payload["page_size"]
+
+
+def test_compact_dry_run_on_empty_root_exits_1(tmp_path, capsys):
+    """(#2042 评审 P3-1) 空目录 dry-run:退 1,stdout 末行 ok:false。"""
+    root = tmp_path / "hr"
+    root.mkdir()
+    code, payload, _err = _run(capsys, ["compact", "--root", str(root),
+                                    "--dry-run"])
+    assert code == 1
+    assert payload["ok"] is False
+
+
+def test_compact_dry_run_needs_true_when_monkeypatched(tmp_path, capsys,
+                                                       monkeypatch):
+    """(#2042 评审 P3-1) needs_compaction 回 True 时 dry-run 打 needs:true
+    (钉住 needs 不是硬编码 False)。"""
+    from ipdb._hashretention import __main__ as cli_mod
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round(
+        "s", T1, [{"k": _k(1), "e": _ev(1)}])
+    monkeypatch.setattr(cli_mod, "needs_compaction",
+                        lambda env, sdb, ev: True)
+    code, payload, _err = _run(capsys, ["compact", "--root", str(root),
+                                    "--dry-run"])
+    assert code == 0
+    assert payload["needs"] is True
+
+
+def test_compact_wait_s_rejects_non_finite_and_out_of_range(tmp_path, capsys):
+    """(#2042 评审 P3-2) --wait-s 拒 nan / inf / 负数 / 超 3600:
+    argparse 退 2。"""
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round(
+        "s", T1, [{"k": _k(1), "e": _ev(1)}])
+    for bad in ("nan", "inf", "-1", "3601"):
+        with pytest.raises(SystemExit) as ei:
+            _run(capsys, ["compact", "--root", str(root),
+                          "--dry-run", "--wait-s", bad])
+        assert ei.value.code == 2, bad
+
+
+def test_compact_no_index_leaves_no_lock_file(tmp_path, capsys):
+    """(#2042 评审 P3-3) 路径写错(no index)在拿锁之前报:退 1,且
+    --root 目录里没有 lock 文件(也不建目录)。"""
+    root = tmp_path / "hr"
+    code, payload, _err = _run(capsys, ["compact", "--root", str(root)])
+    assert code == 1
+    assert payload["ok"] is False
+    assert not (root / "lock").exists()
