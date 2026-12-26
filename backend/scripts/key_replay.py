@@ -329,7 +329,7 @@ def _sample(sources, keysets) -> tuple[list[str], set[str]]:
     for members in _publisher_groups():
         present = [n for n in sorted(members) if n in named]
         if len(present) >= 2:
-            # 一条记录出现在组里全部成员的键集里 = 配对键(各流已去重,所以游程 == len(present))
+            # 一条记录出现在组里全部成员的键集里 = 配对键(各流已去重,所以连续段数 == len(present))
             pair_keys |= {k for k, n in keysets.counts(present) if n == len(present)}
     multi = {k for k, n in keysets.counts(keysets.names()) if n >= 2}
 
@@ -361,11 +361,11 @@ def _write_snapshot(path: Path, head: dict,
     """快照 = 定长头 + 逐键结果,边回放边写,字节与整块 orjson.dumps 相同
     (#1996;佐证:facts-1996 探针 B、原型 P2 的 sha256、U3 的全量 cmp 门)。
     成员顺序 asof / epochs / keyset_sizes / keys / pair / results 是旧实现
-    留下的盘上格式,五个写过它的提交都一样。分隔符、非 ASCII 的转义、
+    留下的盘上格式,历次提交未变(本头金样本 sha256=341963c7…3f518 与旧实现输出一致)。分隔符、非 ASCII 的转义、
     浮点表示全由 orjson 一处决定——标准库 json 会把 1.5e-7 写成 1.5e-07、
     NaN 写成 NaN,过不了字节门(2026-12-26 实测)。先写 <path>.tmp,
     写完 os.replace:目标名只在最后一步出现,半截文件不占它
-    (os.replace 之前进程被杀则 <path>.tmp 留在盘上,runbook 记处置)。"""
+    (os.replace 之前进程被杀则 <path>.tmp 留在盘上;U5 runbook 会写清处置,且落在 production 首跑之前)。"""
     tmp = path.with_name(path.name + ".tmp")
     try:
         with open(tmp, "wb") as fh:
@@ -415,7 +415,6 @@ def _snapshot(args, sources, epochs, keysets, replay) -> int:
     print(f"snapshot -> {args.snapshot} "
           f"({len(sample)} keys, lookup wall {replay_s:.1f}s)")
     return 0
-
 
 
 def _compare(args, sources, epochs, keysets, replay) -> int:
@@ -659,7 +658,6 @@ def _compare(args, sources, epochs, keysets, replay) -> int:
     if dominant or turnover:
         return 2
     return 0
-
 
 
 def main(argv: list[str] | None = None, *, sources=None, epochs=None,
