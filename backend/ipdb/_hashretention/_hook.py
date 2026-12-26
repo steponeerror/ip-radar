@@ -30,6 +30,7 @@ from ipdb._hashretention._layout import (
 )
 from ipdb._hashretention._store import RetentionStore
 from ipdb._sources import _lmdb
+from ipdb import _background
 
 _log = logging.getLogger(__name__)
 
@@ -221,7 +222,7 @@ _seed_stop: threading.Event | None = None
 _seed_thread: threading.Thread | None = None
 
 
-def _seed_worker(stop_event: threading.Event, sources, root) -> None:
+def _seed_worker(name, stop_event: threading.Event, sources, root) -> None:
     try:
         seed_unarchived_sources(sources=sources, root=root,
                                 stop_event=stop_event)
@@ -229,12 +230,15 @@ def _seed_worker(stop_event: threading.Event, sources, root) -> None:
         # 线程体全兜:conftest 的 no_thread_exception_leaks 会让任何漏出
         # 的未捕获异常打红无关用例;播种失败不挡启动,下轮重建补课。
         _log.exception("hash-retention startup seed failed")
+    finally:
+        _background.unregister(name)
 
 
 def start_seed_background(*, sources=None, root=None) -> threading.Thread:
     """起名为 hash-retention-seed 的守护线程跑播种。持锁先给旧 stop 置位
     并等旧线程至多 1 秒退出(测试反复起停 lifespan 不累积线程),再建
-    新 Event 起新线程。"""
+    新 Event 起新线程。先登记再 start(U4 §11-1):空表线程几微秒就跑完,
+    退出方的注销不会跑在登记之前。"""
     global _seed_stop, _seed_thread
     with _seed_lock:
         if _seed_stop is not None:
@@ -243,10 +247,14 @@ def start_seed_background(*, sources=None, root=None) -> threading.Thread:
             _seed_thread.join(timeout=1.0)
         stop_event = threading.Event()
         _seed_stop = stop_event
-        _seed_thread = threading.Thread(
-            target=_seed_worker, args=(stop_event, sources, root),
+        name = _background.unique_name("hash-retention-seed")
+        t = threading.Thread(
+            target=_seed_worker, args=(name, stop_event, sources, root),
             daemon=True, name="hash-retention-seed")
-        _seed_thread.start()
+        _background.register(name, stop_seed,
+                             lambda limit: _background.join_thread(t, limit))
+        _seed_thread = t
+        t.start()
         return _seed_thread
 
 
@@ -264,12 +272,12 @@ def stop_seed() -> None:
             _seed_stop.set()
 
 
-def join_seed_for_test(timeout: float = 5.0) -> None:
-    """测试优雅等播种线程结束(判定「播种已完成」的同步缝)。"""
+def join_seed(timeout: float = 5.0) -> bool:
+    """优雅等播种线程结束(判定「播种已完成」的同步缝;卡 4 U4 由
+    join_seed_for_test 改正式名字,回「已不在跑」)。"""
     with _seed_lock:
         t = _seed_thread
-    if t is not None and t.is_alive():
-        t.join(timeout=timeout)
+    return _background.join_thread(t, timeout)
 
 
 # ── #1989:落后判据(纪元等式)+ db-status 三句 + 补播名单 ─────────

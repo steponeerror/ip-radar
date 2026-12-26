@@ -441,7 +441,7 @@ def single_lookup_lru_hygiene():
 # start_seed_background 的模块级单例线程若在用例中途被拉起(调度器
 # scan 尾重拉、lifespan 启动播种),用例结束时不拦就会带着注册表/数据
 # 目录的临时态跨进后面的用例写盘。收尾先 stop_seed() 置停位(线程循环
-# 内看 stop_event 自退),再 join_seed_for_test 等它落地;没起过线程时
+# 内看 stop_event 自退),再 join_seed 等它落地;没起过线程时
 # 两函数都是零动作(幂等,单文件跑也安全)。只保证「本用例结束后线程
 # 不活着」,不替代会话结尾的 no_inflight_leaks 清点(那个保留)。
 @pytest.fixture(autouse=True)
@@ -457,7 +457,7 @@ def hashretention_seed_thread_hygiene(request):
             "hash-retention seed thread still alive after test: "
             + request.node.nodeid)
     _hashretention.stop_seed()
-    _hashretention.join_seed_for_test()
+    _hashretention.join_seed()
 
 
 @pytest.fixture(autouse=True)
