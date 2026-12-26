@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile as execFileCb, spawn } from "node:child_process";
 import { Harness } from "@earendil-works/pi-durable";
+import { waitFor } from "./helpers/wait-for.mjs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createModels } from "@earendil-works/pi-ai";
@@ -633,11 +634,10 @@ test("#415 健康轮中止终态:在飞(已认领)轮被 abortTask → outcome a
       ], { env: { ...process.env }, detached: true });
       child.on("close", (code, signal) => resolve({ code, signal }));
     });
-    let claimed = false;
-    for (let i = 0; i < 5000 && !claimed; i++) { // 10s 帽
-      try { claimed = typeof JSON.parse(fs.readFileSync(claimFile, "utf8")).token === "string"; } catch { claimed = false; }
-      if (!claimed) await new Promise((r) => setTimeout(r, 2));
-    }
+    // 10 秒帽、步长 2 毫秒,沿用原轮询;读不到或读出半截都算「还没落盘」,接着等。
+    const claimed = await waitFor(() => {
+      try { return typeof JSON.parse(fs.readFileSync(claimFile, "utf8")).token === "string"; } catch { return false; }
+    }, { timeoutMs: 10_000, stepMs: 2, what: "认领件应在帽内落盘(轮已起步)" });
     assert.equal(claimed, true, "认领件应在帽内落盘(轮已起步)");
     // #579 锁代理:SIGKILL 必须发整进程组(代理父→flock→引擎子链)。只杀代理父不成:
     // 代理死了但 flock 和引擎都活着、锁还在(#579 评审实测 flock -n 返回 1),引擎照
@@ -721,13 +721,10 @@ test("#445 健康轮框架判 faulted 出口:gates.json 被占为目录 → WAIT
       assert.equal(settled.state.outcome?.status, "faulted", `框架终态词=faulted:${JSON.stringify(settled.state.outcome)}`);
       assert.equal(fs.existsSync(path.join(w.roundDir, ".v2-claim.json")), true, "前提:认领件已在盘(claimGuard 相位头落)");
       // 上报面晚于 waitForTask 结算(waiter 先于上报续,entry.mjs #445 注记):镜像轮询等写落盘
-      // (帽 5s;接线被去=永不落盘,轮询耗尽后下方断言转红=变异证据),认领件轮询(#415)同先例
-      let mirror = null;
-      for (let i = 0; i < 2500 && !mirror; i++) {
-        try { mirror = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { mirror = null; }
-        if (!mirror) await new Promise((r) => setTimeout(r, 2));
-      }
-      assert.ok(mirror, "#445:框架判 faulted 应写终态镜像(帽内未落=接线丢失)");
+      // (帽 5s;接线被去=永不落盘,等到帽即红=变异证据),认领件等待(#415)同先例
+      const mirror = await waitFor(() => {
+        try { return JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { return null; }
+      }, { timeoutMs: 5_000, stepMs: 2, what: "#445:框架判 faulted 应写终态镜像(帽内未落=接线丢失)" });
       assert.equal(mirror.status, "failed", "#445:框架判 faulted=轮终态,镜像写 failed(修前=无件/无终态)");
       assert.equal(mirror.error_code, "faulted", "错误码=框架自己的词 faulted(不造新码)");
       assert.equal(mirror.round_id, roundId, "镜像落在本轮目录(认领件属主校验过)");
