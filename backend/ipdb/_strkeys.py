@@ -1548,9 +1548,10 @@ def scan_canonical_keys(base: Path) -> set[str]:
 def iter_canonical_keys(base: Path):
     """逐个产出键库里的规范键(#1996)。循环体和 scan_canonical_keys 相同,只是把
     out.add(key) 换成 yield——键集合不再整份进内存(key_replay 全量 974 万键时,旧函数
-    单是 codelake_hashes 一个源就占 950 MB)。去重和排序是调用方的事。
+    单是 codelake_hashes 一个源就占 950 MB;RSS 增量,含 mmap 触页;事实包 facts-1996.md)。
+    去重和排序是调用方的事。
     句柄走强引用表 _key_env(同 read_rows):扫描之后同一进程还要回放这批库,read_rows
-    把句柄放进强表,扫描用弱表会在回放时撞 py-lmdb 的「同路径重开」竞态。强表只是让
+    把句柄放进强表,扫描用弱值表(_lmdb.open_env_read)会在回放时撞 py-lmdb 的「同路径重开」竞态。强表只是让
     可回收的文件页多留一会儿,不计入匿名内存(K3′)。
     纪元重试只发生在首个键产出之前;追不上纪元 = 不产出任何键。坏行计 bad,扫完打一行
     WARNING(文案同 scan_canonical_keys)。"""

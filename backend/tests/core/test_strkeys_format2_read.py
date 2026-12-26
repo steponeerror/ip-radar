@@ -9,7 +9,6 @@ TemplateMissingError(ValueError 子类);伪造行(值里的规范键 ≠ 查询�
 是「读得出」,不能依赖写侧的判定结果。
 """
 import hashlib
-import inspect
 import logging
 import re
 import struct
@@ -365,10 +364,9 @@ def _write_bad_store(base: Path) -> None:
 def test_scan_still_counts_row_level_bad_rows(tmp_path, caplog):
     """#1889 T5(守护,改前改后都绿):行值自己坏了(截断 / 非 UTF-8 /
     未知首字节)仍计坏行、扫完打一条汇总 WARNING。"""
-    import logging as _logging
     base = tmp_path / "badrows.csv.strkeys.lmdb"
     _write_bad_store(base)
-    with caplog.at_level(_logging.WARNING, logger="ipdb._strkeys"):
+    with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
         out = _strkeys.scan_canonical_keys(base)
     assert out == {"good1.example", "good2.example"}
     warns = [r for r in caplog.records
@@ -389,10 +387,26 @@ def test_iter_keys_yields_what_scan_collects(tmp_path):
         assert got.count("dup.example") == 2
 
 
-def test_iter_keys_is_lazy(tmp_path):
+def test_iter_keys_reads_ptr_only_when_advanced(tmp_path, caplog):
+    # 建生成器时不读盘:指针在第一次推进前被拿掉 → 空产出 + WARNING
     base = tmp_path / "b.csv.strkeys.lmdb"
-    _make_store(base, 2)
-    assert inspect.isgenerator(_strkeys.iter_canonical_keys(base))
+    _make_store(base, 1)
+    gen = _strkeys.iter_canonical_keys(base)
+    (base.parent / f"{base.name}.ptr").unlink()
+    with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
+        assert list(gen) == []
+    assert any("no active epoch ptr" in r.getMessage() for r in caplog.records)
+
+
+def test_iter_keys_abandon_midway_leaves_store_usable(tmp_path):
+    base = tmp_path / "b.csv.strkeys.lmdb"
+    _make_store(base, 1)
+    gen = _strkeys.iter_canonical_keys(base)
+    next(gen)
+    gen.close()                 # 读事务还开着就弃用
+    assert sorted(set(_strkeys.iter_canonical_keys(base))) == sorted(
+        _strkeys.scan_canonical_keys(base))
+    assert len(_strkeys.read_rows(base, "dup.example")) == 2   # 同一张强表的句柄还能点查
 
 
 def test_iter_keys_no_ptr_yields_nothing(tmp_path, caplog):
