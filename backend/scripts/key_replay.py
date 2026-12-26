@@ -84,9 +84,15 @@ Usage (from repo root, worktree or main):
   backend/.venv/bin/python backend/scripts/key_replay.py --compare BASE
 """
 import argparse
+import heapq
+import mmap
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 # sources / details set iteration order varies per process (same contract
@@ -131,9 +137,180 @@ def _epochs(sources) -> dict:
     return {s.name: _lmdb.read_ptr(_strkeys.keys_base(s)) for s in sources}
 
 
-def _keysets(sources) -> dict[str, set[str]]:
-    return {s.name: _strkeys.scan_canonical_keys(_strkeys.keys_base(s))
-            for s in sources}
+# ---- 磁盘键集(#1996)----------------------------------------------------------
+# 键集合不进内存:每个源一个「NUL 分隔、LC_ALL=C sort -z -u 排好去重」的文本文件,
+# 内存里只留各源条数。采样要的三样(multi / pair / STRIDE 槽位)都能在归并流上算。
+SORT_BUF = "128M"                           # sort -S:子进程常驻上限(原型实测 RSS 133,704 KB)
+
+
+def _iter_records(path: Path) -> Iterator[bytes]:
+    """逐条产出 NUL 分隔文件里的记录(不含 NUL),1 MB 一块读。"""
+    tail = b""
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            *parts, tail = (tail + chunk).split(b"\0")
+            yield from parts
+    if tail:
+        raise ValueError(f"{path.name}: record without NUL terminator")
+
+
+def _run_counts(stream: Iterable[bytes]) -> Iterator[tuple[bytes, int]]:
+    """输入:各流内部已去重、整体有序的归并流。输出 (记录, 含它的流数)。"""
+    cur, n = None, 0
+    for rec in stream:
+        if rec != cur:
+            if n:
+                yield cur, n
+            cur, n = rec, 1
+        else:
+            n += 1
+    if n:
+        yield cur, n
+
+
+def _spill_keys(keys: Iterable[str], raw: Path) -> None:
+    """把键逐个写成 NUL 分隔的原始文件(之后交给 sort -z -u)。"""
+    with open(raw, "wb") as f:
+        for key in keys:
+            if "\x00" in key:
+                # 写侧 _strkeys._iter_rows 早就拒收这种键;这里是不让它悄悄把一条记录劈成两条
+                raise ValueError(f"{raw.name}: canonical key contains NUL: {key!r}")
+            f.write(key.encode("utf-8") + b"\0")
+
+
+class _DiskKeys:
+    """磁盘上的键集视图。和测试用的 _SetKeys 接口相同,_sample 只写一遍。
+    顺序:LC_ALL=C sort 按字节比,UTF-8 的字节序 = 码点序(全部合法单码点穷举 + 200 万条
+    随机串核过,设计件 §3.2),所以和 sorted(set[str]) 同序,STRIDE 槽位不变。"""
+
+    def __init__(self, work: Path, sizes: dict[str, int]):
+        self._work = work
+        self._sizes = sizes
+        self._maps: dict[str, mmap.mmap] = {}
+
+    @classmethod
+    def build(cls, sources, work: Path) -> "_DiskKeys":
+        sizes: dict[str, int] = {}
+        for s in sources:
+            raw, srt = work / f"{s.name}.raw", work / f"{s.name}.sorted"
+            _spill_keys(_strkeys.iter_canonical_keys(_strkeys.keys_base(s)), raw)
+            try:
+                subprocess.run(
+                    ["sort", "-z", "-u", "-S", SORT_BUF, "-T", str(work),
+                     "-o", str(srt), str(raw)],
+                    # LC_ALL=C:字节序 = UTF-8 码点序(见类注)。环境在调用时现取,
+                    # 不在模块级冻成常量——那份快照会把 import 时的 PATH 等变量冻住
+                    env={**os.environ, "LC_ALL": "C"}, check=True)
+            except FileNotFoundError:
+                raise SystemExit(
+                    "key_replay: GNU sort (coreutils) not found on PATH — required "
+                    "for the on-disk keyset (#1996)") from None
+            finally:
+                raw.unlink(missing_ok=True)
+            sizes[s.name] = sum(1 for _ in _iter_records(srt))
+        return cls(work, sizes)
+
+    def _path(self, name: str) -> Path:
+        return self._work / f"{name}.sorted"
+
+    def _map(self, name: str) -> mmap.mmap:
+        mm = self._maps.get(name)
+        if mm is None:
+            with open(self._path(name), "rb") as f:
+                mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+            self._maps[name] = mm
+        return mm
+
+    @staticmethod
+    def _record(mm: mmap.mmap, pos: int) -> tuple[bytes, int]:
+        """(起点 ≤ pos 的那一条记录, 它末尾 NUL 的下标)。文件以 NUL 结尾(建库时数过条数)。"""
+        end = mm.find(b"\0", pos)
+        return mm[mm.rfind(b"\0", 0, pos) + 1:end], end
+
+    def names(self) -> list[str]:
+        return sorted(self._sizes)
+
+    def size(self, name: str) -> int:
+        return self._sizes.get(name, 0)
+
+    def keys(self, name: str) -> Iterator[str]:
+        return (r.decode("utf-8") for r in _iter_records(self._path(name)))
+
+    def stride(self, name: str) -> Iterator[str]:
+        return (k for i, k in enumerate(self.keys(name)) if i % STRIDE == 0)
+
+    def counts(self, names: list[str]) -> Iterator[tuple[str, int]]:
+        merged = heapq.merge(*(_iter_records(self._path(n)) for n in names))
+        return ((rec.decode("utf-8"), n) for rec, n in _run_counts(merged))
+
+    def contains(self, name: str, key: str) -> bool:
+        """排好序的文件上二分。只在纪元变了、要判「键还在不在这个源里」时才被问到
+        (自比时 0 次;全量最坏 211,932 次,实测 11 µs 一次)。"""
+        if not self._sizes.get(name):
+            return False   # 没这个名字,或空库(文件 0 字节,mmap 不了)
+        mm, target = self._map(name), key.encode("utf-8")
+        lo, hi = 0, len(mm)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            rec, end = self._record(mm, mid)
+            if rec >= target:
+                hi = mid
+            else:
+                lo = end + 1
+        return lo < len(mm) and self._record(mm, lo)[0] == target
+
+    def close(self) -> None:
+        for mm in self._maps.values():
+            mm.close()
+        self._maps.clear()
+
+
+class _SetKeys:
+    """内存里的键集合(测试经 keysets= 注入的 dict[str, set[str]]),接口同 _DiskKeys。"""
+
+    def __init__(self, sets: dict[str, set[str]]):
+        self._sets = sets
+
+    def names(self) -> list[str]:
+        return sorted(self._sets)
+
+    def size(self, name: str) -> int:
+        return len(self._sets.get(name, ()))
+
+    def keys(self, name: str) -> list[str]:
+        return sorted(self._sets[name])
+
+    def stride(self, name: str) -> list[str]:
+        return self.keys(name)[::STRIDE]
+
+    def counts(self, names: list[str]) -> Iterator[tuple[str, int]]:
+        seen: dict[str, int] = {}
+        for n in names:
+            for k in self._sets[n]:
+                seen[k] = seen.get(k, 0) + 1
+        return iter(seen.items())
+
+    def contains(self, name: str, key: str) -> bool:
+        return key in self._sets.get(name, ())
+
+    def close(self) -> None:
+        pass
+
+
+def _key_view(sources, keysets):
+    """keysets 给了就是内存视图(测试注入);没给就扫库、逐源外排到临时目录。
+    返回 (视图, 工作目录或 None——调用方 finally 里删)。"""
+    if keysets is not None:
+        return _SetKeys(keysets), None
+    work = Path(tempfile.mkdtemp(prefix="keyreplay-"))
+    try:
+        return _DiskKeys.build(sources, work), work
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
 
 
 def _key_type(k: str) -> str:
@@ -144,32 +321,27 @@ def _key_type(k: str) -> str:
     return "domain"
 
 
-def _sample(sources, keysets=None) -> tuple[list[str], set[str]]:
+def _sample(sources, keysets) -> tuple[list[str], set[str]]:
     """Returns (sorted sample, expected-changed keys).
 
     Expected-changed = keys named by two or more sources of the same
     publisher (key-store membership, independent of scoring). Everything
-    else in the sample is expected-unchanged. `keysets` = test seam
-    (#1866 phase a): precomputed keysets, default None = read from stores.
+    else in the sample is expected-unchanged. `keys` = 键集视图
+    (_DiskKeys 生产 / _SetKeys 测试注入):names / size / keys / stride /
+    counts / contains(#1996,键集合不进内存)。
     """
-    keysets = keysets if keysets is not None else _keysets(sources)
     named = {s.name for s in sources}
-
     pair_keys: set[str] = set()
-    multi: set[str] = set()
     for members in _publisher_groups():
-        sets = [keysets[n] for n in sorted(members) if n in named]
-        if len(sets) >= 2:
-            pair_keys |= set.intersection(*sets)
-    seen: dict[str, int] = {}
-    for ks in keysets.values():
-        for k in ks:
-            seen[k] = seen.get(k, 0) + 1
-    multi = {k for k, n in seen.items() if n >= 2}
+        present = [n for n in sorted(members) if n in named]
+        if len(present) >= 2:
+            # 一条记录出现在组里全部成员的键集里 = 配对键(各流已去重,所以游程 == len(present))
+            pair_keys |= {k for k, n in keysets.counts(present) if n == len(present)}
+    multi = {k for k, n in keysets.counts(keysets.names()) if n >= 2}
 
     sample: set[str] = pair_keys | multi | set(MISSING)
-    for name in sorted(keysets):
-        sample |= set(sorted(keysets[name])[::STRIDE])
+    for name in keysets.names():
+        sample |= set(keysets.stride(name))
     return sorted(sample), pair_keys
 
 
@@ -193,8 +365,7 @@ def _strip(payload: dict) -> dict:
 def _snapshot(args, sources, epochs, keysets, replay) -> int:
     # 键集只扫一次(回修评审 P2:--snapshot 曾把全部键库扫两遍——
     # _sample 里一次、sizes_now 逐源又一次),算好传两处。
-    ks = keysets if keysets is not None else _keysets(sources)
-    sample, pair = _sample(sources, ks)
+    sample, pair = _sample(sources, keysets)
     t0 = time.perf_counter()
     results = {}
     for k in sample:
@@ -204,7 +375,7 @@ def _snapshot(args, sources, epochs, keysets, replay) -> int:
             k, asof=ASOF, enforce_key_types=False)
         results[k] = payload
     elapsed = time.perf_counter() - t0
-    sizes_now = {name: len(kset) for name, kset in ks.items()}
+    sizes_now = {name: keysets.size(name) for name in keysets.names()}
     snap = {
         "asof": ASOF,
         "epochs": dict(sorted(epochs.items())),
@@ -227,7 +398,6 @@ def _snapshot(args, sources, epochs, keysets, replay) -> int:
 def _compare(args, sources, epochs, keysets, replay) -> int:
     base = orjson.loads(Path(args.compare).read_bytes())
     ok = True
-    now_keysets = keysets if keysets is not None else _keysets(sources)
     # 「快照里有键、现在读出 0 个」= 漂移,迁移模式下也判(#1866 a):
     # 格式迁移不改键集合;回滚到旧镜像时旧代码读新库不报错、只是
     # 查不到(ADR 0031「上线与回滚」第 1 点),这条就是照它的量具。
@@ -237,7 +407,7 @@ def _compare(args, sources, epochs, keysets, replay) -> int:
               "empty-key-store check skipped)")
     else:
         empty_now = [name for name, n in base_sizes.items()
-                     if n >= 1 and len(now_keysets.get(name, ())) == 0]
+                     if n >= 1 and keysets.size(name) == 0]
         if empty_now:
             for name in empty_now:
                 print(f"DATA DRIFT: key store empty for {name} "
@@ -256,7 +426,7 @@ def _compare(args, sources, epochs, keysets, replay) -> int:
         print(f"1. epochs identical: {len(epochs)} keyed source(s)")
 
     keys: list[str] = base["keys"]
-    _sample_now, pair = _sample(sources, now_keysets)
+    _sample_now, pair = _sample(sources, keysets)
     # #1971(E-1 读数:smet_nrd only_A=780,133、共同键 value_diff=0):
     # 键集差 = 两侧数据时间不同(如日文件滚动),不是读者差异;
     # 只记录并归因,不再判 DATA DRIFT。判据 2 / 4 只对共同键
@@ -283,12 +453,11 @@ def _compare(args, sources, epochs, keysets, replay) -> int:
         # 日文件滚动的源点名出来(keyset_diff.py 同款归因)。
         if base_sizes is not None:
             size_diffs = {
-                name: (base_sizes.get(name, 0), len(now_keysets.get(name, ())))
+                name: (base_sizes.get(name, 0), keysets.size(name))
                 for name in sorted(set(base_sizes)
-                                   | {n for n in now_keysets
-                                      if now_keysets[n]})
-                if base_sizes.get(name, 0)
-                != len(now_keysets.get(name, ()))}
+                                   | {n for n in keysets.names()
+                                      if keysets.size(n)})
+                if base_sizes.get(name, 0) != keysets.size(name)}
             for name, (a, b) in size_diffs.items():
                 print(f"  {name}: snapshot={a} current={b} "
                       f"({b - a:+d})")
@@ -391,7 +560,7 @@ def _compare(args, sources, epochs, keysets, replay) -> int:
             # (或配置)丢了证据,照判(判据 2/4,必红)。
             lost = {src for src in s_snap - s_now
                     if src in changed_epoch_sources
-                    and k not in now_keysets.get(src, ())}
+                    and not keysets.contains(src, k)}
             gained = {src for src in s_now - s_snap
                       if src in changed_epoch_sources}
             if lost or gained:
@@ -489,15 +658,21 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
     # add no private-name patches, so the gate injects fakes here instead):
     sources = sources if sources is not None else _keyed_sources()
     epochs = epochs if epochs is not None else _epochs(sources)
-    keysets = keysets if keysets is not None else None
     replay = replay if replay is not None else _registry.lookup_key_with_input
+    if not args.snapshot and not args.compare:
+        ap.error("one of --snapshot / --compare is required")
 
-    if args.snapshot:
-        return _snapshot(args, sources, epochs, keysets, replay)
-    if args.compare:
+    # 键集视图:生产 = 磁盘上的排序文件(#1996);测试 = 注入的 dict。用完就关、临时目录就删。
+    # 从这里起 keysets 是视图(_SetKeys / _DiskKeys),不再是测试接缝传进来的 dict
+    keysets, work = _key_view(sources, keysets)
+    try:
+        if args.snapshot:
+            return _snapshot(args, sources, epochs, keysets, replay)
         return _compare(args, sources, epochs, keysets, replay)
-    ap.error("one of --snapshot / --compare is required")
-    return 2
+    finally:
+        keysets.close()
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":
