@@ -71,6 +71,11 @@ const hoursOf = (s) => (typeof s === "number" && Number.isFinite(s) ? (s / 3600)
 const FAILURE_NAMES = j(new URL("./failure-names.json", import.meta.url).pathname)
   ?? { gates: {}, phases: {} };
 
+// 报告行伪相位:发现轮没自动开工单时,discoverNotDone 合成的行键。它不是相位——
+// 不进阶段记录,定义表里没有,只出现在报告可见的名单里。phase-roster.test.mjs 用它拼
+// 「报告可见名单」去对拍 failure-names.json。
+export const AUTO_EMIT_PSEUDO_PHASE = "AUTO_EMIT";
+
 // 探测桶中文对照(spec §2「这轮查了什么」;桶名真源 = 01-probe-summary.json.buckets,
 // 未列出的桶用原名直出=不编译名)。
 const PROBE_BUCKET_CN = {
