@@ -5,6 +5,8 @@
 ## Unreleased
 
 ### Added 新增
+- **dev/ 一次性数据的回收清单 `scripts/dev_scratch.py`(`plan`)(#2040 u1a)**:只读盘点 dev/ 各目录归哪张票、删掉能腾出多少字节(inode 去重,清单外硬链接也记账);票已关满 24 小时且无 KEEP 即可回收,PR 编号不算归属。
+- "dev/ scratch reclaim inventory (`scripts/dev_scratch.py plan`, #2040)": read-only per-directory ownership and reclaimable bytes; closed tickets past 24 h without KEEP qualify, PR numbers do not.
 - **留档纪元异常成为源状态页第五种可见状态(#1999 R1 裁决)**:`retention_lag.state` 枚举加 `anomaly`(留档纪元比键库纪元新,此前并入 ok 不显示);页面行内第二个点在 anomaly 时也出琥珀点,悬停文案中英各一句。
 - "Retention epoch anomaly becomes the fifth visible state on the sources page (#1999 R1 ruling): `retention_lag.state` gains `anomaly`; the row's second dot shows for it with a zh/en hover tooltip."
 - **/api/sources 每行带留档状态 + 源状态页行内琥珀小标记(#1999,单元 A 的 lag_kind 落地调用方)**:超管源状态页行首状态点右边同排多一个琥珀点(`bg-amber-400`,悬停 title),只在 behind / interrupted / long_running / anomaly 四态出现(ok / null / 缺键不渲染);`GET /api/sources` 与 `PATCH /api/sources/{name}` 每行新增可选键 `retention_lag`(四键 `state` / `archived_epoch` / `keys_epoch` / `age_s`;没有留档关系的源写 `null` 不删键,同行 `eval` 先例)。新增 `ipdb._hashretention.lag_rows`(逐源一行,`now` 与 meta 整批各取一次,永不抛;不参与哈希留档的源为 `None`)。路由权限、装饰器、response_model 一字不动;db-status warnings 句子逐字不变。文案三句 zh/en 各一,`check_copy_sync.py` 登记三条。
