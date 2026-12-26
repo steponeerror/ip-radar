@@ -804,10 +804,11 @@ def test_stop_during_startup_wait_skips_read(monkeypatch, caplog):
     monkeypatch.setattr(warm, "refresh_busy", lambda: True)
     reads = _ReadCounter()
     monkeypatch.setattr(warm, "warm_files", reads)
-    assert warm.start_background() is True
     # 卡 4 U7:等启动整读已进入(等待日志出现)替代固定 0.5s ——
-    # 日志不来即红,来了就不必再等。
+    # 日志不来即红,来了就不必再等。start_background 放进 at_level 里,
+    # 保证线程打等待日志时捕获级别已就位(先起线程再降级别会漏掉首条)。
     with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+        assert warm.start_background() is True
         wait_until(lambda: "waiting for startup refresh" in caplog.text,
                    timeout=5.0, msg="保温线程 5s 内未进入启动等待")
     warm.stop()
