@@ -39,6 +39,7 @@ from ipdb._hashretention._hook import (
     catchup_candidates,
     catchup_enabled,
     join_seed_for_test,
+    lag_rows,               # #1999:/api/sources 每行留档状态
     lag_state,
     lag_warning_line,
     seed_thread_alive,
@@ -70,6 +71,7 @@ __all__ = [
     "stop_seed",
     "join_seed_for_test",
     "lag_warning_line",
+    "lag_rows",               # #1999:逐源留档状态行表(/api/sources 用)
     "lag_state",              # #1989:落后态(纪元等式)读面
     "catchup_candidates",     # #1989:补播名单(纪元等式,.count 升序)
     "catchup_enabled",        # #1989 R5:补播开关读数

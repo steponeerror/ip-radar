@@ -29,6 +29,7 @@ import psutil
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 import lmdb
 
@@ -63,7 +64,9 @@ from ipdb._hashretention._layout import (
     hash_key,
     hash_prefix,
     index_base,
+    lag_kind,
     lag_path,
+    round_age_s,
     merge_max_day,
     merge_min_day,
     raw_dir,
@@ -735,14 +738,41 @@ class RetentionReader:
         self.close()
 
 
-def status(root: Path | str) -> tuple[int, list[str]]:
-    """status 读数面:(退出码, 逐行输出)。0 正常;1 有失败登记(_lag.json 在)
-    或条数对不上;2 哈希留存不可用(目录缺、指针缺、版本不认)(任务书 §8)。"""
+class StatusReport(NamedTuple):
+    """status 的结构化读面(#2000):文本行与命令行 --json 是同一次计算的结果。"""
+    code: int
+    lines: list[str]
+    unavailable: str | None     # 不可用原因行(退出码 2 时非空);可用 = None
+    ptr_epoch: int | None       # 指针纪元;指针都读不到 = None
+    sources: list[dict]         # 逐源一行,键固定 8 个(name/state/keys_epoch/
+    #                             archived_epoch/lag_age_s/round_at/round_age_s/owner_alive)
+    lag_file: bool              # _lag.json 在
+    stats_match: bool | None    # 条数核对;没走到那一步 = None
+
+
+# 文本行标签按细分状态查表(#2000);对照修前:在途且活 → IN-FLIGHT,
+# 未过宽限 → GRACE,过宽限 → BEHIND;只有中断 / 过久 / 纪元异常三种情形
+# 的文本变了(修前分别落 GRACE/BEHIND、IN-FLIGHT、无标签)。
+_LAG_TAG = {"synced": "", "in_flight": " IN-FLIGHT", "grace": " GRACE",
+            "behind": " BEHIND", "interrupted": " INTERRUPTED",
+            "long_running": " TOO-LONG", "anomaly": " ANOMALY"}
+
+
+def status_report(root: Path | str) -> StatusReport:
+    """status 读数面(#2000):一次算出结构化 StatusReport,
+    status() 从它出文本。退出码:0 正常;1 任一源落后 / 中断 / 进行过久
+    (与 db-status warnings 同一个判据函数 lag_kind,#2000),或条数对不上,
+    或 _lag.json 在;2 哈希留存不可用。"""
     root = Path(root)
     base = index_base(root)
     lines: list[str] = []
+    rows: list[dict] = []
+    now_dt = datetime.now(timezone.utc)
     if not root.exists():
-        return 2, [f"unavailable: no retention dir {root}"]
+        msg = f"unavailable: no retention dir {root}"
+        return StatusReport(code=2, lines=[msg], unavailable=msg,
+                            ptr_epoch=None, sources=[], lag_file=False,
+                            stats_match=None)
     # P2-6(修批 3):纪元目录清单先算——.ptr 缺失时也要列出（设计稿 §2.5:
     # 「指针坏了但纪元目录还在」正是要看目录的时候），两条早退的返回都带上
     dirs = sorted(p.name for p in base.parent.iterdir()
@@ -750,12 +780,17 @@ def status(root: Path | str) -> tuple[int, list[str]]:
     dirs_line = "epoch dirs: " + (", ".join(dirs) or "(none)")
     ptr = _lmdb.read_ptr(base)
     if ptr is None:
-        return 2, [f"unavailable: no index pointer {_lmdb.ptr_path(base)}",
-                   dirs_line]
+        msg = f"unavailable: no index pointer {_lmdb.ptr_path(base)}"
+        return StatusReport(code=2, lines=[msg, dirs_line], unavailable=msg,
+                            ptr_epoch=None, sources=[], lag_file=False,
+                            stats_match=None)
     try:
         meta = read_meta(root)
     except RetentionUnavailable as exc:
-        return 2, [f"unavailable: {exc}"]
+        msg = f"unavailable: {exc}"
+        return StatusReport(code=2, lines=[msg], unavailable=msg,
+                            ptr_epoch=None, sources=[], lag_file=False,
+                            stats_match=None)
     epoch_dir = _lmdb.env_dir(base, ptr)
     lines.append(f"root: {root}")
     lines.append(f"format: {meta['format']}  rebuilt: {meta['rebuilt']}  "
@@ -795,8 +830,10 @@ def status(root: Path | str) -> tuple[int, list[str]]:
             ep = _lmdb.read_ptr(kb)
             if ep is not None:
                 keys_epochs[name] = ep
+                # #2000:同一时刻算「距今」——用开头取一次的 now_dt,
+                # 与 lag_kind 的 now 同源
                 lag_age_by[name] = max(
-                    0.0, time.time() - _lmdb.ptr_path(kb).stat().st_mtime)
+                    0.0, now_dt.timestamp() - _lmdb.ptr_path(kb).stat().st_mtime)
     except Exception:                # noqa: BLE001 — 注册表不可用只少比,不炸
         pass
     lagged_any = False
@@ -811,31 +848,41 @@ def status(root: Path | str) -> tuple[int, list[str]]:
         if keys_ep is None:
             lines.append(f"retention lag {name}: 键库纪元=unknown "
                          f"留档纪元={arch}")
+            rows.append({"name": name, "state": "unknown", "keys_epoch": None,
+                         "archived_epoch": arch, "lag_age_s": None,
+                         "round_at": None, "round_age_s": None,
+                         "owner_alive": None})
             continue
         age_h = lag_age_by.get(name)
         age_txt = f"{age_h / 3600.0:.1f}" if age_h is not None else "unknown"
-        behind = not isinstance(arch, int) or isinstance(arch, bool) \
-            or arch < keys_ep
-        tag = ""
-        if behind:
-            journal_rec = in_progress.get(name) \
-                if isinstance(in_progress, dict) else None
-            owner = round_owner_alive(journal_rec) \
-                if journal_rec is not None else None
-            if owner is True:
-                tag = " IN-FLIGHT"           # 活着的在途归档:不计退码
-            elif age_h is not None and age_h < LAG_GRACE_S:
-                tag = " GRACE"               # .ptr 未过宽限期:不计退码
-            else:
-                tag = " BEHIND"
-                lagged_any = True
+        # #2000:每个定位得到键库的源都调 lag_kind(与 db-status warnings、
+        # /api/sources 同一个判据函数),不再只在纪元落后时判在途 / 宽限
+        journal_rec = in_progress.get(name) \
+            if isinstance(in_progress, dict) else None
+        owner = round_owner_alive(journal_rec) \
+            if journal_rec is not None else None
+        kind = lag_kind(keys_epoch=keys_ep, archived_epoch=arch,
+                        lag_age_s=age_h, in_progress=journal_rec,
+                        owner_alive=owner, now=now_dt)
+        tag = _LAG_TAG.get(kind, "")
+        if kind in ("behind", "interrupted", "long_running"):
+            lagged_any = True            # 三种要报的状态才计退码
         lines.append(f"retention lag {name}: 键库纪元={keys_ep} "
                      f"留档纪元={arch} 落后={age_txt}小时" + tag)
+        rows.append({"name": name, "state": kind, "keys_epoch": keys_ep,
+                     "archived_epoch": arch, "lag_age_s": age_h,
+                     "round_at": journal_rec.get("round_at")
+                     if isinstance(journal_rec, dict) else None,
+                     "round_age_s": round_age_s(journal_rec, now_dt),
+                     "owner_alive": owner})
     try:
         env, sdb, _edb = open_env_read(epoch_dir)
     except lmdb.Error as exc:
-        lines.append(f"unavailable: index unreadable: {exc}")
-        return 2, lines
+        msg = f"unavailable: index unreadable: {exc}"
+        lines.append(msg)
+        return StatusReport(code=2, lines=lines, unavailable=msg,
+                            ptr_epoch=ptr, sources=rows,
+                            lag_file=lag_path(root).exists(), stats_match=None)
     try:
         with env.begin() as txn:
             entries = txn.stat(sdb)["entries"]
@@ -858,11 +905,29 @@ def status(root: Path | str) -> tuple[int, list[str]]:
             lag = {"unreadable": True}
         lines.append("lag: " + canonical_json(lag).decode("utf-8"))
         code = 1
-    # #1989 R4:任一源落后(留档纪元缺失或旧于键库)退 1——排在条数核对
-    # 与 _lag.json 之后,不被前面的 code 赋值盖掉。
+    # #1989 R4 / #2000:任一源 behind / interrupted / long_running 退 1——
+    # 排在条数核对与 _lag.json 之后,不被前面的 code 赋值盖掉。
     if lagged_any:
         code = 1
-    return code, lines
+    return StatusReport(code=code, lines=lines, unavailable=None,
+                        ptr_epoch=ptr, sources=rows,
+                        lag_file=lp.exists(), stats_match=match)
+
+
+def status(root: Path | str) -> tuple[int, list[str]]:
+    """status 读数面:(退出码, 逐行输出)。0 正常;1 任一源落后 / 中断 /
+    进行过久(与 db-status warnings 同一个判据函数,#2000),或条数对不上,
+    或 _lag.json 在;2 哈希留存不可用。"""
+    rep = status_report(root)
+    return rep.code, rep.lines
+
+
+def status_payload(rep: StatusReport, root) -> dict:
+    """命令行 --json 的一行输出(#2000)。schema 从 1 起;ops 侧只认 schema===1。"""
+    return {"schema": 1, "rc": rep.code, "unavailable": rep.unavailable,
+            "root": str(root), "ptr_epoch": rep.ptr_epoch,
+            "sources": rep.sources, "lag_file": rep.lag_file,
+            "stats_match": rep.stats_match}
 
 
 def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]:

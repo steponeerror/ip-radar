@@ -917,6 +917,15 @@ export interface SourceKeys {
   counts: SourceKeyCounts | null;
 }
 
+// #1999:哈希留档状态(后端 RetentionLagOut 同形;age_s 含义随 state:
+// interrupted / longRunning = 本轮归档开始至今秒数,其余 = 键库纪元提交至今秒数)。
+export interface RetentionLag {
+  state: "ok" | "behind" | "interrupted" | "long_running"; // R1 待裁:R1 裁通过时恢复值 "anomaly"
+  archived_epoch: number | null;
+  keys_epoch: number;
+  age_s: number | null;
+}
+
 export interface SourceInfo {
   name: string;
   enabled: boolean;
@@ -944,6 +953,8 @@ export interface SourceInfo {
   declaration_path?: string;
   // #1857:私源标记(env 私源 ∪ 数据目录声明源,后端注册表 _PRIVATE 同集)。
   private: boolean;
+  // #1999:哈希留档状态;没有留档关系的源为 null(后端写 null 不删键)。
+  retention_lag?: RetentionLag | null;
 }
 
 // #1797 T4b:重新扫描 / 移除的返回(后端 RescanResultOut;两个接口共用形状)。
