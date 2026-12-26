@@ -306,7 +306,9 @@ export function conclusion3Tier({ type, dir, stages }) {
     if (akDisabled || lagAlerts > 0) {
       const parts = [];
       if (akDisabled) parts.push("API key 功能被关(鉴权探针 503)");
-      if (lagAlerts > 0) parts.push(`哈希留档有 ${lagAlerts} 个源落后 / 中断 / 进行过久`);
+      // 措辞约定(check_source_counts.py 通扫层):「N 个源」会被当源总数比对,
+      // 这里数的是要人看的留档源个数,写「…的源有 N 个」绕开该字面量形状(#2043)。
+      if (lagAlerts > 0) parts.push(`哈希留档落后 / 中断 / 进行过久的源有 ${lagAlerts} 个`);
       return { tier: TIER_LOOK, why: `${parts.join(";")},详见「要你看的事」。` };
     }
     const tail = rows.length > 0
@@ -451,7 +453,8 @@ function healthWhatChecked(dir) {
       const c = {};
       for (const s of srcs) c[s?.state] = (c[s?.state] ?? 0) + 1;
       const cnt = (k) => c[k] ?? 0;
-      lines.push(`- 哈希留档状态:命令行 status 读到 ${srcs.length} 个源(落后 ${cnt("behind")}、中断 ${cnt("interrupted")}、进行过久 ${cnt("long_running")}、归档在途 ${cnt("in_flight")}、宽限 ${cnt("grace")}、纪元异常 ${cnt("anomaly")}、键库定位不到 ${cnt("unknown")})。 — 01-probe-summary.json`);
+      // 同上:「读到 N 个源」会撞通扫层,写「读到源 N 个」(#2043)。
+      lines.push(`- 哈希留档状态:命令行 status 读到源 ${srcs.length} 个(落后 ${cnt("behind")}、中断 ${cnt("interrupted")}、进行过久 ${cnt("long_running")}、归档在途 ${cnt("in_flight")}、宽限 ${cnt("grace")}、纪元异常 ${cnt("anomaly")}、键库定位不到 ${cnt("unknown")})。 — 01-probe-summary.json`);
     }
     // #1892:API key 功能探针行(缺席工件不写 = 宁少算;disabled 的详情在「要你看的事」)
     // #1897 回修(P0-1):探针已换 /api/lookup 鉴权面,措辞同步(401 = 鉴权门正常)

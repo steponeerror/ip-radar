@@ -535,7 +535,7 @@ test("#2000 结论档:落后/中断/进行过久 → 看一眼(why 逐字);在�
     { name: "threatfox", state: "behind", keys_epoch: 12, archived_epoch: 11, lag_age_s: 8640, round_at: null, round_age_s: null, owner_alive: null }] } };
   const c1 = conclusion3Tier({ type: "health", dir: retFix(behind1), stages: [] });
   assert.equal(c1.tier, "看一眼");
-  assert.equal(c1.why, "哈希留档有 1 个源落后 / 中断 / 进行过久,详见「要你看的事」。");
+  assert.equal(c1.why, "哈希留档落后 / 中断 / 进行过久的源有 1 个,详见「要你看的事」。");
   // 只有 in_flight / grace / anomaly → 不用管
   const soft = { ran: true, ok: true, rc: 0, report: { schema: 1, rc: 0, unavailable: null, sources: [
     { name: "a", state: "in_flight", keys_epoch: 5, archived_epoch: 5, lag_age_s: 0, round_at: "x", round_age_s: 60, owner_alive: true },
@@ -551,7 +551,7 @@ test("#2000 结论档:落后/中断/进行过久 → 看一眼(why 逐字);在�
   fs.writeFileSync(path.join(dir3, "01-probe-summary.json"), JSON.stringify(p3));
   const c3 = conclusion3Tier({ type: "health", dir: dir3, stages: [] });
   assert.equal(c3.tier, "看一眼");
-  assert.equal(c3.why, "API key 功能被关(鉴权探针 503);哈希留档有 1 个源落后 / 中断 / 进行过久,详见「要你看的事」。");
+  assert.equal(c3.why, "API key 功能被关(鉴权探针 503);哈希留档落后 / 中断 / 进行过久的源有 1 个,详见「要你看的事」。");
   // 工件里没有 retention_status 键(旧工件)→ 与今天相同(不用管/这轮没有信号)
   const c4 = conclusion3Tier({ type: "health", dir: retFix(undefined), stages: [] });
   assert.equal(c4.tier, "不用管");
@@ -571,7 +571,7 @@ test("#2000 要你看的事:三种状态三种写法逐字;计数行七桶齐、
   assert.ok(rep.includes("- 哈希留档落后:threatfox(键库纪元 12,留档纪元 11,已落后 2.4 小时) — 01-probe-summary.json"), "behind 行逐字");
   assert.ok(rep.includes("- 哈希留档归档中断:urlhaus(上一轮始于 2026-12-25T20:00:00Z,归档进程已不在) — 01-probe-summary.json"), "interrupted 行逐字");
   assert.ok(rep.includes("- 哈希留档归档进行过久:codelake(这一轮已进行 2.5 小时) — 01-probe-summary.json"), "long_running 行逐字");
-  assert.ok(rep.includes("- 哈希留档状态:命令行 status 读到 6 个源(落后 1、中断 1、进行过久 1、归档在途 1、宽限 1、纪元异常 1、键库定位不到 0)。 — 01-probe-summary.json"), "计数行逐字(七桶)");
+  assert.ok(rep.includes("- 哈希留档状态:命令行 status 读到源 6 个(落后 1、中断 1、进行过久 1、归档在途 1、宽限 1、纪元异常 1、键库定位不到 0)。 — 01-probe-summary.json"), "计数行逐字(七桶)");
 });
 
 test("#2000 archived_epoch null 写 —;round_at 缺写 ?;读不了与不可用各一行逐字", () => {
