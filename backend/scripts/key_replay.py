@@ -85,6 +85,7 @@ Usage (from repo root, worktree or main):
 """
 import argparse
 import heapq
+import itertools
 import mmap
 import os
 import shutil
@@ -140,6 +141,7 @@ def _epochs(sources) -> dict:
 # ---- 磁盘键集(#1996)----------------------------------------------------------
 # 键集合不进内存:每个源一个「NUL 分隔、LC_ALL=C sort -z -u 排好去重」的文本文件,
 # 内存里只留各源条数。采样要的三样(multi / pair / STRIDE 槽位)都能在归并流上算。
+# 只在 Linux(容器 / 开发机)跑:依赖 GNU coreutils 的 sort,不降级到内存实现(设计件 §6 #7);mmap 二分本身跨平台。
 SORT_BUF = "128M"                           # sort -S:子进程常驻上限(原型实测 RSS 133,704 KB)
 
 
@@ -157,18 +159,10 @@ def _iter_records(path: Path) -> Iterator[bytes]:
         raise ValueError(f"{path.name}: record without NUL terminator")
 
 
-def _run_counts(stream: Iterable[bytes]) -> Iterator[tuple[bytes, int]]:
-    """输入:各流内部已去重、整体有序的归并流。输出 (记录, 含它的流数)。"""
-    cur, n = None, 0
-    for rec in stream:
-        if rec != cur:
-            if n:
-                yield cur, n
-            cur, n = rec, 1
-        else:
-            n += 1
-    if n:
-        yield cur, n
+def _run_counts(stream: Iterator[bytes]) -> Iterator[tuple[bytes, int]]:
+    """已归并的记录流按连续相同记录计数(每条流内部已去重,条数 = 含它的流数)。"""
+    for rec, run in itertools.groupby(stream):
+        yield rec, sum(1 for _ in run)
 
 
 def _spill_keys(keys: Iterable[str], raw: Path) -> None:
