@@ -87,11 +87,16 @@ def test_stream_pool_submit_fallback_with_key_rows_idx_complete(monkeypatch):
 def test_stream_pool_wait_fallback_with_key_rows_idx_complete(monkeypatch):
     """修批 P1-1:等待期回退 + 键行——un_emitted 补发块带各自行号,
     251 个 row 事件的 idx 恰为 0..250 不重不漏。"""
-    import time
     import threading
     from ipdb import _registry
     _registry.load_db()
     import ipdb._batch_pool as bp
+
+    # 握手:崩池替身先报到再等放行。原 sleep(0.05) 怕错过的窗口 = 崩池要
+    # 落在流已在收集期(首片已回、后续片挂起),不能抢在流前面;现在主
+    # 线程看到 entered(替身武装、流在途)才放行,窗口不再靠猜余量。
+    break_armed = threading.Event()
+    break_release = threading.Event()
 
     class _BreakAfterFirstChunk:
         def __init__(self):
@@ -102,14 +107,23 @@ def test_stream_pool_wait_fallback_with_key_rows_idx_complete(monkeypatch):
                 fut = Future(); fut.set_result(fn(*a, **kw)); return fut
             fut = Future()
             def _break_after_delay():
-                time.sleep(0.05)
+                break_armed.set()
                 fut.set_exception(BrokenProcessPool("simulated worker death"))
             threading.Thread(target=_break_after_delay, daemon=True).start()
             return fut
 
     monkeypatch.setattr(bp, "get_pool", lambda: _BreakAfterFirstChunk())
-    with TestClient(main.app, headers=SAME_ORIGIN) as client:
-        events = _drain_stream(client, _mixed_pool_lines())
+    out = []
+    def _drain():
+        with TestClient(main.app, headers=SAME_ORIGIN) as client:
+            out.append(_drain_stream(client, _mixed_pool_lines()))
+    drain_t = threading.Thread(target=_drain, daemon=True)
+    drain_t.start()
+    assert break_armed.wait(10), "崩池替身未武装(流未进入收集期)"
+    break_release.set()
+    drain_t.join(30)
+    assert not drain_t.is_alive(), "流未在时限内收完"
+    events = out[0]
     rows = [e for e in events if e["type"] == "row"]
     idxs = [r["idx"] for r in rows]
     assert len(rows) == 251
@@ -334,7 +348,6 @@ def test_stream_progress_done_is_monotonic_and_ends_at_total():
 
 
 def test_stream_pool_broken_mid_wait_no_duplicate_idx(monkeypatch):
-    import time
     import threading
     from concurrent.futures import Future
     from ipdb import _registry
@@ -342,6 +355,11 @@ def test_stream_pool_broken_mid_wait_no_duplicate_idx(monkeypatch):
     import ipdb._batch_pool as bp
 
     ips = ["10.0.0.%d" % i for i in range(250)]
+
+    # 握手:同上——替身先报到,主线程确认流在途才放行;原 0.05 秒是猜的
+    # 「流已进入收集期」余量,现在由 entered 事件保证不错过。
+    break_armed = threading.Event()
+    break_release = threading.Event()
 
     class _BreakAfterFirstChunk:
         def __init__(self):
@@ -352,7 +370,7 @@ def test_stream_pool_broken_mid_wait_no_duplicate_idx(monkeypatch):
                 fut = Future(); fut.set_result(fn(*a, **kw)); return fut
             fut = Future()
             def _break_after_delay():
-                time.sleep(0.05)
+                break_armed.set()
                 fut.set_exception(BrokenProcessPool("simulated worker death"))
             threading.Thread(target=_break_after_delay, daemon=True).start()
             return fut
@@ -362,8 +380,17 @@ def test_stream_pool_broken_mid_wait_no_duplicate_idx(monkeypatch):
     monkeypatch.setattr(bp, "_work_chunk",
                         lambda ips_arg, allowed=None: bp._dedup_lookup(ips_arg, allowed))
 
-    with TestClient(main.app, headers=SAME_ORIGIN) as client:
-        events = _drain_stream(client, ips)
+    out = []
+    def _drain():
+        with TestClient(main.app, headers=SAME_ORIGIN) as client:
+            out.append(_drain_stream(client, ips))
+    drain_t = threading.Thread(target=_drain, daemon=True)
+    drain_t.start()
+    assert break_armed.wait(10), "崩池替身未武装(流未进入收集期)"
+    break_release.set()
+    drain_t.join(30)
+    assert not drain_t.is_alive(), "流未在时限内收完"
+    events = out[0]
 
     types = [e["type"] for e in events]
     assert "complete" not in types
@@ -533,10 +560,14 @@ def test_stream_pool_wait_fallback_with_unsubmitted_tail_idx_complete(monkeypatc
     """#1302 补:等待期崩池 + 迭代器还有未提交尾部(窗口化新增形态)——
     未发的在飞片与未提交的尾部全部 inline 补查,2800 行(14 片)idx
     0..2799 不重不漏;旧提交期退路已不存在,崩池统一走未发片补查。"""
-    import time
     import threading
     from ipdb import _registry
     _registry.load_db()
+
+    # 握手:同上——替身先报到,主线程确认流在途才放行;原 0.05 秒是猜的
+    # 「流已进入收集期」余量,现在由 entered 事件保证不错过。
+    break_armed = threading.Event()
+    break_release = threading.Event()
 
     class _BreakAfterFirstChunk:
         def __init__(self):
@@ -547,7 +578,7 @@ def test_stream_pool_wait_fallback_with_unsubmitted_tail_idx_complete(monkeypatc
                 fut = Future(); fut.set_result(fn(*a, **kw)); return fut
             fut = Future()
             def _break_after_delay():
-                time.sleep(0.05)
+                break_armed.set()
                 fut.set_exception(BrokenProcessPool("simulated worker death"))
             threading.Thread(target=_break_after_delay, daemon=True).start()
             return fut
@@ -555,10 +586,19 @@ def test_stream_pool_wait_fallback_with_unsubmitted_tail_idx_complete(monkeypatc
     from ipdb._cidr import expand_inputs
     monkeypatch.setattr(bp, "get_pool", lambda: _BreakAfterFirstChunk())
     ips = ["203.0.113.%d" % (i % 256) for i in range(2800)]  # 14 片 > 窗口 12
-    async def _run():
-        return [json.loads(e) async for e in
-                stream_mod._stream_lookup(expand_inputs(ips), None)]
-    events = asyncio.run(_run())
+    out = []
+    def _run():
+        async def _collect():
+            return [json.loads(e) async for e in
+                    stream_mod._stream_lookup(expand_inputs(ips), None)]
+        out.append(asyncio.run(_collect()))
+    drain_t = threading.Thread(target=_run, daemon=True)
+    drain_t.start()
+    assert break_armed.wait(10), "崩池替身未武装(流未进入收集期)"
+    break_release.set()
+    drain_t.join(60)
+    assert not drain_t.is_alive(), "流未在时限内收完"
+    events = out[0]
     rows = [e for e in events if e["type"] == "row"]
     assert len(rows) == 2800
     assert sorted(r["idx"] for r in rows) == list(range(2800))
