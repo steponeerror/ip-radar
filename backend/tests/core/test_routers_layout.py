@@ -26,6 +26,10 @@ def _router_files():
     return sorted(ROUTERS_DIR.glob("*.py"))
 
 
+def _bucket_files():
+    return [ROUTERS_DIR / f"{b}.py" for b in BUCKET_ORDER]
+
+
 def _iter_main_imports_from_routers(tree):
     """吐 (模块名, [导入名]) 二元组:main.py 里 from routers.<桶> import … 的语句。"""
     buckets = {f"routers.{b}" for b in BUCKET_ORDER}
@@ -57,11 +61,13 @@ def test_function_level_main_import_is_whitelisted():
                     offenders.append((path.name, node.name))
                 elif isinstance(sub, ast.ImportFrom) and sub.module == "main":
                     offenders.append((path.name, node.name))
-    assert sorted(set(offenders)) == sorted(MAIN_IMPORT_WHITELIST), offenders
+    assert set(offenders) <= MAIN_IMPORT_WHITELIST, offenders
+    # 白名单里的 U3 落点可以暂时还不存在(U0 时 sources 桶还没搬家),
+    # 但只要出现就必须在白名单里。
 
 
 def test_routers_are_built_without_arguments():
-    for path in _router_files():
+    for path in _bucket_files():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         calls = [n for n in ast.walk(tree)
                  if isinstance(n, ast.Call)

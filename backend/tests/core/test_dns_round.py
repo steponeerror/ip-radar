@@ -123,6 +123,7 @@ _BACKEND = Path(__file__).resolve().parents[2]
 
 def _iter_backend_py_files():
     yield from (_BACKEND / "ipdb").rglob("*.py")
+    yield from (_BACKEND / "routers").rglob("*.py")
     yield _BACKEND / "main.py"
 
 

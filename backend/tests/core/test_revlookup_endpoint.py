@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+from fastapi.routing import iter_route_contexts
 import ipdb._revindex as _revindex
 from conftest import SAME_ORIGIN
 from ipdb import _psl, _registry, _strkeys
@@ -354,7 +355,7 @@ def test_missing_or_bad_params_400(client):
 # ── 路由顺序与装饰面 ──────────────────────────────────────────────
 
 def _route_index(path):
-    for i, r in enumerate(main.app.routes):
+    for i, r in enumerate(iter_route_contexts(main.app.routes)):
         if getattr(r, "path", "") == path \
                 and "GET" in getattr(r, "methods", ()):
             return i
@@ -373,7 +374,7 @@ def test_route_order_before_dynamic_ip_segment(client):
 
 def test_route_auth_deps_and_ratelimit_decorators_reverse(client):
     def _route(path):
-        for r in main.app.routes:
+        for r in iter_route_contexts(main.app.routes):
             if getattr(r, "path", "") == path \
                     and "GET" in getattr(r, "methods", ()):
                 return r
