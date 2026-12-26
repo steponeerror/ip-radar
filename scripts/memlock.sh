@@ -21,6 +21,8 @@
 #       --free-bytes  只打印真实盘余量(字节)就退,不包命令;WSL 下读的是虚拟盘文件所在的 Windows 盘
 # 环境变量 MEMLOCK_MEMINFO_FILE:注入 meminfo 路径(缺省 /proc/meminfo),只给测试用(#1952)。
 # 环境变量 MEMLOCK_DIR:锁目录(缺省 /tmp/ipradar-memlock),只给测试用,让测试不碰真车道的状态文件。
+# 环境变量 MEMLOCK_FREE_PATH:--free-bytes 非 WSL 下要查的目录(缺省 $PWD);WSL 下不生效(设计 §4.6,读的是 vhdx 所在盘)。
+# 环境变量 MEMLOCK_FREE_FILE:注入 --free-bytes 的读数文件(缺省不设,真读盘),只给测试用。
 # 退出码 = 被包命令的退出码;75 = 等锁/等内存超时;77 = 参数错;78 = 看门狗运行期杀掉被包命令(#1952);3 = --free-bytes 读不到真实盘余量。
 # stdin / tty(review-1969 P2-5):被包命令以非交互后台起,stdin 恒被 bash 换成 /dev/null
 # (POSIX:无 job control 的异步命令;CI 实测管道输入进不去),要喂 stdin 的命令在自己那侧显式重定向;
@@ -117,6 +119,7 @@ host_disk_free() { # stdout:要查的目录(WSL = vhdx 所在目录;否则 MEMLO
   local out base i
   out=""
   for i in 1 2 3; do
+    [ "$i" -gt 1 ] && sleep 1  # 两次尝试之间歇 1 秒:照搬原型 dev_scratch.py _wsl_vhdx_mount 的算法(重试三次 × 15 秒超时 + 间隔),「机器忙的时候会偶发起不来」,瞬间连打三次正好撞上
     out=$(timeout 15 reg.exe query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss' /s 2>/dev/null | tr -d '\r' | lxss_basepath "$WSL_DISTRO_NAME") && [ -n "$out" ] && break
     out=""
   done
@@ -149,12 +152,14 @@ state_get() { # $1=文件 $2=key → stdout:值(没有则空)
   done < "$1"
 }
 
-# ---------- 子命令:等锁进程清单 ----------
+# ---------- 子命令:--free-bytes(只读模式,不碰锁) ----------
 if [ "$free_mode" -eq 1 ]; then
   [ $# -eq 0 ] || { echo "memlock: --free-bytes 不包命令" >&2; exit 77; }
   if n=$(free_bytes); then printf '%s\n' "$n"; exit 0; fi
   echo "memlock: 读不到真实盘余量(退出 3)" >&2; exit 3
 fi
+
+# ---------- 子命令:等锁进程清单 ----------
 if [ "$clean_mode" -eq 1 ]; then
   if [ $# -gt 0 ]; then echo "memlock: --clean-orphans 不包命令" >&2; exit 77; fi
   if [ "$kill_orphans" -eq 1 ]; then

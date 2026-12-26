@@ -8,8 +8,11 @@ import os
 import re
 import shutil
 import subprocess
+from pathlib import Path
 
-REPO_ROOT = __import__("pathlib").Path(__file__).resolve().parent.parent
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "memlock.sh"
 
 # 本机 reg.exe query 原文(2026-12-26 13:03 抄;每行结尾 \r\n 由 tr -d '\r' 处理)
@@ -45,6 +48,7 @@ def run_script(env, *args):
 def base_env(tmp_path):
     env = os.environ.copy()
     env["MEMLOCK_FREE_FILE"] = str(tmp_path / "free.txt")
+    env["MEMLOCK_DIR"] = str(tmp_path)  # 测试不碰真车道(/tmp/ipradar-memlock)的状态文件
     env.pop("MEMLOCK_FREE_PATH", None)
     env.pop("WSL_DISTRO_NAME", None)
     return env
@@ -65,6 +69,28 @@ def test_free_bytes_prints_injected_number(tmp_path):
 def test_free_bytes_exits_3_when_unreadable(tmp_path):
     env = base_env(tmp_path)
     env["MEMLOCK_FREE_FILE"] = "/nonexistent"
+    r = run_script(env, "--free-bytes")
+    assert r.returncode == 3, r.stderr
+    assert r.stdout == ""
+    assert "读不到真实盘余量" in r.stderr
+
+
+def test_free_bytes_exits_3_non_wsl_bad_path(tmp_path):
+    # 非 WSL,MEMLOCK_FREE_PATH 指向不存在的目录 → host_disk_free 退 1 → 脚本退 3
+    env = base_env(tmp_path)
+    env["MEMLOCK_FREE_PATH"] = "/nonexistent"
+    r = run_script(env, "--free-bytes")
+    assert r.returncode == 3, r.stderr
+    assert r.stdout == ""
+    assert "读不到真实盘余量" in r.stderr
+
+
+def test_free_bytes_exits_3_wsl_no_reg_exe(tmp_path):
+    # WSL 但 PATH 上没有 reg.exe(WSL_DISTRO_NAME 设了假值、PATH 只留系统目录)→
+    # host_disk_free 三次全败退 1 → 脚本退 3;CI 上也能跑
+    env = base_env(tmp_path)
+    env["WSL_DISTRO_NAME"] = "x"
+    env["PATH"] = "/usr/bin:/bin"
     r = run_script(env, "--free-bytes")
     assert r.returncode == 3, r.stderr
     assert r.stdout == ""
@@ -113,9 +139,15 @@ def test_lxss_basepath_parses_registry_output():
     assert r.returncode == 1
     assert r.stdout == ""
 
+    # 5. 两个发行版、名字都对不上 → 退 1(防止读错盘的那条分支;单个发行版才允许兜底)
+    r = call(two, "Debian")
+    assert r.returncode == 1
+    assert r.stdout == ""
+
 
 def test_free_bytes_reads_local_disk_off_wsl(tmp_path):
     env = os.environ.copy()
+    env["MEMLOCK_DIR"] = str(tmp_path)  # 测试不碰真车道
     env.pop("WSL_DISTRO_NAME", None)
     env.pop("MEMLOCK_FREE_FILE", None)
     env["MEMLOCK_FREE_PATH"] = str(tmp_path)
@@ -133,7 +165,7 @@ def test_real_wsl_probe_reads_host_disk(tmp_path):
         or shutil.which("wslpath") is None
         or shutil.which("reg.exe") is None
     ):
-        __import__("pytest").skip("非 WSL 或缺 reg.exe / wslpath")
+        pytest.skip("非 WSL 或缺 reg.exe / wslpath")
     distro = os.environ["WSL_DISTRO_NAME"]
     # python 一侧独立实现:自己调 reg.exe 找本发行版的 BasePath
     q = subprocess.run(
@@ -157,6 +189,7 @@ def test_real_wsl_probe_reads_host_disk(tmp_path):
     st = os.statvfs(base)
     want = st.f_bavail * st.f_frsize
     env = os.environ.copy()
+    env["MEMLOCK_DIR"] = str(tmp_path)  # 测试不碰真车道
     env.pop("MEMLOCK_FREE_FILE", None)
     env.pop("MEMLOCK_FREE_PATH", None)
     r = run_script(env, "--free-bytes")
