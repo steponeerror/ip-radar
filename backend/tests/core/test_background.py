@@ -10,24 +10,35 @@ import pytest
 
 from ipdb import _background
 
+# import 期单例 UpdateManager 已自登记(卡 4 U3)。本文件的单测要在
+# 干净的登记处上断言精确名单,夹具先把既有条目摘走、测完按原动作放回。
+
 
 @pytest.fixture(autouse=True)
 def _clean_registry():
     before = set(_background.names())
-    yield
-    for name in set(_background.names()) - before:
+    for name in before:
         _background.unregister(name)
+    yield
+    for name in set(_background.names()):
+        _background.unregister(name)
+    if "update-manager" in before:
+        # 单例条目按原动作放回(conftest 收尾夹具靠名单工作,恢复原状)
+        from ipdb import manager
+        _background.register("update-manager",
+                             manager.cancel_all, manager.wait_idle)
 
 
 def test_stop_and_wait_reverse_order_each_wait_called_once():
-    """事 1:停止顺序 = 登记倒序;等待动作各调一次;回空名单。"""
-    order = []
-    waits = []
+    """事 1:先停全部、再等全部(ADR 决策一的核心性质:所有件先同时收到
+    停止信号)。单个 calls 列表钉住两阶段不交错——逐条「停完就等」的
+    实现过不了这条。"""
+    calls = []
 
     def make(name):
         return (
-            lambda: order.append("stop-" + name),
-            lambda budget: waits.append("wait-" + name) or True,
+            lambda: calls.append("stop-" + name),
+            lambda budget: calls.append("wait-" + name) or True,
         )
 
     for name in ("甲", "乙", "丙"):
@@ -36,9 +47,8 @@ def test_stop_and_wait_reverse_order_each_wait_called_once():
 
     unfinished = _background.stop_all_and_wait(1.0)
     assert unfinished == []
-    assert order == ["stop-丙", "stop-乙", "stop-甲"]
-    # 等待阶段同一倒序,每条恰好一次
-    assert waits == ["wait-丙", "wait-乙", "wait-甲"]
+    assert calls == ["stop-丙", "stop-乙", "stop-甲",
+                     "wait-丙", "wait-乙", "wait-甲"]
 
 
 def test_wait_returning_false_goes_into_unfinished():
@@ -50,26 +60,29 @@ def test_wait_returning_false_goes_into_unfinished():
 
 
 def test_budget_split_evenly_and_leftover_reallocated():
-    """事 3:均分 = 剩余墙钟 ÷ 还没等的条数。第一条故意用光自己那份,
-    后两条仍各收到 > 0(早结束让时间给后面)。"""
+    """事 3:均分 = 剩余墙钟 ÷ 还没等的条数(不是 ÷ 总条数)。「吃光的」
+    只睡自己那份的一半并回真,让出半份:第二条收到的预算应为
+    0.75 / 2 = 0.375(÷ 剩余条数);按总条数均分只会给 0.2,过不了这条。"""
     received = []
 
     def hog(budget):
         received.append(budget)
-        time.sleep(budget)  # 故意用光自己那份
+        time.sleep(budget / 2)  # 只睡自己那份的一半,回真
         return True
 
-    _background.register("吃光的", stop=None, wait=hog)
+    # 登记序:快1、快2、吃光的 → 倒序等的时候吃光的先等(拿到 0.9/3),
+    # 它睡一半让出半份,快1 拿到 0.75/2 = 0.375。
     _background.register("快1", stop=None,
                          wait=lambda b: received.append(b) or True)
     _background.register("快2", stop=None,
                          wait=lambda b: received.append(b) or True)
+    _background.register("吃光的", stop=None, wait=hog)
 
     unfinished = _background.stop_all_and_wait(0.9)
     assert unfinished == []
     assert len(received) == 3
     assert received[0] == pytest.approx(0.3, rel=0.3)
-    assert received[1] > 0
+    assert received[1] == pytest.approx(0.375, rel=0.2)
     assert received[2] > 0
 
 
@@ -118,6 +131,44 @@ def test_stop_exception_logged_others_continue(caplog):
     assert any("炸" in rec.getMessage() and rec.exc_info for rec in caplog.records)
 
 
+def test_wait_action_raising_goes_unfinished_and_later_still_waited(caplog):
+    """事 9(评审 P2):等待动作抛异常 → 该条进名单、日志带名字和
+    exc_info;排在它后面的条目仍被等。删掉 wait 外的 try/except
+    这条就红。"""
+
+    def boom(budget):
+        raise ValueError("等待动作炸了")
+
+    waited = []
+    _background.register("炸等", stop=None, wait=boom)
+    _background.register("好等", stop=None,
+                         wait=lambda b: waited.append(True) or True)
+    with caplog.at_level(logging.ERROR, logger="ipdb._background"):
+        unfinished = _background.stop_all_and_wait(1.0)
+    assert unfinished == ["炸等"]
+    assert waited == [True]
+    assert any("炸等" in rec.getMessage() and rec.exc_info
+               for rec in caplog.records)
+
+
+def test_budget_exhausted_midway_skips_remaining_waits():
+    """事 10(评审 P2):前一条用光时限后回真 → 后面那条进名单,且它的
+    等待动作没被调(时限用完后不再开等)。删掉 left <= 0 分支这条就红。"""
+    waited = []
+
+    def burn(budget):
+        time.sleep(budget * 3)  # 它只分到一半,睡三倍把剩余时限整个吃光
+        return True
+
+    # 登记序保证倒序等的时候烧光的先等、把时限用光。
+    _background.register("没等到", stop=None,
+                         wait=lambda b: waited.append(True) or True)
+    _background.register("烧光的", stop=None, wait=burn)
+    unfinished = _background.stop_all_and_wait(0.4)
+    assert unfinished == ["没等到"]
+    assert waited == []
+
+
 def test_zero_timeout_all_unfinished_but_all_stops_called():
     """事 8:时限 0 → 有等待动作的条目全部进「没等完」,停止动作仍都被调;
     没有等待动作的条目不进名单。"""
@@ -156,4 +207,4 @@ def test_import_purity_matches_bare_ipdb_import():
             capture_output=True, text=True, env=env,
             cwd=str(backend_dir), timeout=120, check=True)
         out[key] = set(r.stdout.splitlines())
-    assert out["with_module"] - {"ipdb._background"} == out["bare"]
+    assert out["with_module"] == out["bare"]
