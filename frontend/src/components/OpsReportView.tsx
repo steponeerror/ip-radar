@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import { MarkdownDoc } from "./MarkdownDoc";
 import {
   DISCOVER_GATE_EXPLAINERS, DISCOVER_GATE_HUMAN, HEALTH_GATE_EXPLAINERS, HEALTH_GATE_HUMAN,
-  cnyHuman, nameInfo, parseReport, reportStatus, TIER_TO_STATUS,
+  cnyHuman, nameInfo, parseReport, phaseHuman, reportStatus, TIER_TO_STATUS,
   type GateRow, type ReportDoc, type ReportStatus, type Step,
 } from "../pages/opsReport";
 
@@ -16,17 +16,6 @@ import {
 // 门点开四块 = spec §2.1/§3.1 对照表(opsReport.ts);状态带文字(D-14);title 留
 // 原文(G-04);折叠件 = 既有受控 details 判例(票 #742,ui/ 无 shadcn Collapsible,
 // D-09 自造按 Geist Collapse);零写路径。
-
-// 相位中文名对照(出处:ops/pipeline-core/pipeline/health-round.mjs 相位集 /
-// ops/agent-v2/tasks/discover-round.mjs 相位集;未知相位名原样直出=不编译名)。
-const PHASE_I18N: Record<string, string> = {
-  PROBE: "ops.phase.PROBE", VERIFY: "ops.phase.VERIFY", TRIAGE: "ops.phase.TRIAGE",
-  DISPATCH: "ops.phase.DISPATCH", DEEP: "ops.phase.DEEP", ITEMIZE: "ops.phase.ITEMIZE",
-  SYNTH: "ops.phase.SYNTH", CLOSE: "ops.phase.CLOSE", ANCHOR_SWEEP: "ops.phase.ANCHOR_SWEEP",
-  RETRO: "ops.phase.RETRO", SAME_START_AUDIT: "ops.phase.SAME_START_AUDIT",
-  SCAN: "ops.phase.SCAN", SHORTLIST: "ops.phase.SHORTLIST", MEASURE: "ops.phase.MEASURE",
-  ENQUEUE: "ops.phase.ENQUEUE", AUTO_EMIT: "ops.phase.AUTO_EMIT",
-};
 
 const STEP_STATE: Record<string, string> = {
   done: "ops.step.done", skipped: "ops.step.skipped",
@@ -115,7 +104,7 @@ function StepLine({ s }: { s: Step }) {
         className={`size-2 shrink-0 translate-y-0.5 rounded-full ${s.status === "failed" ? "bg-destructive" : s.status === "degraded" ? "bg-amber-400" : s.status === "skipped" ? "bg-muted-foreground/60" : "bg-emerald-500"}`}
       />
       <span title={`${s.name} ${s.status}` /* G-04:原相位名与状态留 title */}>
-        {PHASE_I18N[s.name] ? t(PHASE_I18N[s.name]) : s.name}
+        {phaseHuman(t, s.name)}
       </span>
       <span className="text-xs">
         {stateKey ? t(stateKey) : s.status}
@@ -260,13 +249,12 @@ function NotDoneList({ lines, renderInline }: { lines: string[]; renderInline: (
         {items.map((l, i) => {
           const m = /^([A-Z_]+):(.*)$/.exec(l);
           if (!m) return <li key={i}>{renderInline(l)}</li>;
-          const key = PHASE_I18N[m[1]];
           const { text, raw, src } = splitRaw(m[2]);
           const titleTxt = [m[1], raw, src].filter(Boolean).join(" ");
           return (
             <li key={i}>
               {/* S-4:title 恒原相位名(条件式两臂同值是空写法) */}
-              <span className="font-medium text-zinc-200" title={m[1]}>{key ? t(key) : m[1]}</span>
+              <span className="font-medium text-zinc-200" title={m[1]}>{phaseHuman(t, m[1])}</span>
               <span className="text-muted-foreground" title={titleTxt}>
                 {" — "}{renderInline(text)}
                 {src && <span className="font-mono"> — {src}</span>}
