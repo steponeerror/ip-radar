@@ -224,12 +224,16 @@ def test_get_sources_route_returns_list(monkeypatch, client_as_admin):
     # eval 报告目录是本机运行时状态(跑过 eval 就非空)——隔离掉,别让
     # 无报告假设依赖环境(隔离修复 2026-08-31:基线跑挂了它)。
     monkeypatch.setattr(main, "read_overview", lambda: [])
+    # #1999:行上多 retention_lag 键;lag_rows 打桩回空表(别让期望值
+    # 依赖测试进程里注册表的真实留档状态)。
+    monkeypatch.setattr(main._ipdb_hashretention, "lag_rows",
+                        lambda sources, **kw: {})
     # 2026-09-22 审计 F5:GET /api/sources 收 admin → 登录 client
     resp = client_as_admin.get("/api/sources")
     assert resp.status_code == 200
     # 聚合层给每项追加 eval 字段(无报告 → None,spec §5.2);桩原样透传
     body = resp.json()
-    assert body == [{**stub, "eval": None}]
+    assert body == [{**stub, "eval": None, "retention_lag": None}]
     # #1677:新字段真比——内容未变三键随响应透传,不被序列化默值吞掉
     health = body[0]["health"]
     assert health["content_unchanged_h"] is None
