@@ -510,9 +510,9 @@ test("「这轮查了什么」:哈希留档读不了(read_error)写「读不了�
 
 // ── #2000:哈希留档状态(retention_status)读数面 ──
 // 结论档:behind/interrupted/long_running 任一出现 → 至少「看一眼」;
-// in_flight/grace/synced/anomaly 不算红;ok:false(读不了)不改结论档,
-// 只在「这轮查了什么」多一行。「要你看的事」每个要人看的源一行;
-// 「这轮查了什么」多一行计数。只报不处置。
+// in_flight/grace/anomaly 不算红;读不了(ok:false)不改结论档,只在
+// 「这轮查了什么」多一行。「要你看的事」每个要人看的源一行(三种状态
+// 三种写法);「这轮查了什么」一行计数(七桶,零也写)。只报不处置。
 const retFix = (retention_status) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-ret-status-"));
   fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({ records: [] }));
@@ -520,8 +520,9 @@ const retFix = (retention_status) => {
   fs.writeFileSync(path.join(dir, "02-verify-suppressed.json"), JSON.stringify({ suppressed: [] }));
   fs.writeFileSync(path.join(dir, "03-triage-hypotheses.json"), JSON.stringify({ hypotheses: [] }));
   fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ n_total: 5, n_fail: 0 }));
-  fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify({
-    urls_n: 5, buckets: {}, retention_lag: { file_present: false, over_24h: [] }, retention_status }));
+  const probe = { urls_n: 5, buckets: {}, retention_lag: { file_present: false, over_24h: [] } };
+  if (retention_status !== undefined) probe.retention_status = retention_status;
+  fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify(probe));
   return dir;
 };
 const renderRet = (dir) => renderRoundReport({
@@ -529,54 +530,69 @@ const renderRet = (dir) => renderRoundReport({
   ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
 });
 
-test("#2000 结论档:落后/中断/进行过久 → 看一眼 + 逐源一行;计数行七桶齐", () => {
-  const dir = retFix({ ok: true, rc: 1, ptr_epoch: 413, lag_file: false, stats_match: true, sources: [
-    { name: "threatfox", state: "behind", keys_epoch: 5, archived_epoch: 4, lag_age_s: 5400, round_at: null, round_age_s: null, owner_alive: null },
-    { name: "urlhaus", state: "interrupted", keys_epoch: 9, archived_epoch: 9, lag_age_s: 0, round_at: "2026-12-25T00:00:00Z", round_age_s: 3600, owner_alive: false },
-    { name: "caida_asorg", state: "long_running", keys_epoch: 7, archived_epoch: 7, lag_age_s: 0, round_at: "2026-12-25T00:00:00Z", round_age_s: 9000, owner_alive: true },
-  ] });
-  try {
-    const rep = renderRet(dir);
-    assert.match(rep, /# 健康轮 12-05 19:00 — 看一眼。/, "三种要人看的状态任一在 → 结论至少看一眼");
-    assert.match(rep, /留档状态要人看:落后 1、中断 1、进行过久 1/);
-    assert.match(rep, /- 哈希留档落后:threatfox\(键库纪元 5,留档纪元 4,已落后 1\.5 小时\)。 — 01-probe-summary\.json/);
-    assert.match(rep, /- 哈希留档归档中断:urlhaus\(上一轮归档没有跑完\)。 — 01-probe-summary\.json/);
-    assert.match(rep, /- 哈希留档归档进行过久:caida_asorg\(这一轮已进行 2\.5 小时\)。 — 01-probe-summary\.json/);
-    assert.match(rep, /- 哈希留档状态:读到 3 个源\(落后 1、中断 1、进行过久 1、归档在途 0、宽限 0、纪元异常 0、键库定位不到 0、已同步 0\)。 — 01-probe-summary\.json/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+test("#2000 结论档:落后/中断/进行过久 → 看一眼(why 逐字);在途/宽限/纪元异常不算红", () => {
+  const behind1 = { ran: true, ok: true, rc: 1, report: { schema: 1, rc: 1, unavailable: null, sources: [
+    { name: "threatfox", state: "behind", keys_epoch: 12, archived_epoch: 11, lag_age_s: 8640, round_at: null, round_age_s: null, owner_alive: null }] } };
+  const c1 = conclusion3Tier({ type: "health", dir: retFix(behind1), stages: [] });
+  assert.equal(c1.tier, "看一眼");
+  assert.equal(c1.why, "哈希留档有 1 个源落后 / 中断 / 进行过久,详见「要你看的事」。");
+  // 只有 in_flight / grace / anomaly → 不用管
+  const soft = { ran: true, ok: true, rc: 0, report: { schema: 1, rc: 0, unavailable: null, sources: [
+    { name: "a", state: "in_flight", keys_epoch: 5, archived_epoch: 5, lag_age_s: 0, round_at: "x", round_age_s: 60, owner_alive: true },
+    { name: "b", state: "grace", keys_epoch: 5, archived_epoch: 4, lag_age_s: 60, round_at: null, round_age_s: null, owner_alive: null },
+    { name: "c", state: "anomaly", keys_epoch: 4, archived_epoch: 5, lag_age_s: null, round_at: null, round_age_s: null, owner_alive: null }] } };
+  const c2 = conclusion3Tier({ type: "health", dir: retFix(soft), stages: [] });
+  assert.equal(c2.tier, "不用管");
+  assert.equal(c2.why, "这轮没有信号。");
+  // API key 被关 + 落后源同时成立:两句拼接逐字
+  const dir3 = retFix(behind1);
+  const p3 = JSON.parse(fs.readFileSync(path.join(dir3, "01-probe-summary.json"), "utf8"));
+  p3.api_keys = { disabled: true };
+  fs.writeFileSync(path.join(dir3, "01-probe-summary.json"), JSON.stringify(p3));
+  const c3 = conclusion3Tier({ type: "health", dir: dir3, stages: [] });
+  assert.equal(c3.tier, "看一眼");
+  assert.equal(c3.why, "API key 功能被关(鉴权探针 503);哈希留档有 1 个源落后 / 中断 / 进行过久,详见「要你看的事」。");
+  // 工件里没有 retention_status 键(旧工件)→ 与今天相同(不用管/这轮没有信号)
+  const c4 = conclusion3Tier({ type: "health", dir: retFix(undefined), stages: [] });
+  assert.equal(c4.tier, "不用管");
+  assert.equal(c4.why, "这轮没有信号。");
 });
 
-test("#2000 在途/宽限/纪元异常不算红:结论不用管,但计数行照写", () => {
-  const dir = retFix({ ok: true, rc: 0, ptr_epoch: 413, lag_file: false, stats_match: true, sources: [
-    { name: "a", state: "in_flight", keys_epoch: 5, archived_epoch: 5, lag_age_s: 0, round_at: "x", round_age_s: 600, owner_alive: true },
-    { name: "b", state: "grace", keys_epoch: 5, archived_epoch: 4, lag_age_s: 600, round_at: null, round_age_s: null, owner_alive: null },
-    { name: "c", state: "anomaly", keys_epoch: 4, archived_epoch: 5, lag_age_s: null, round_at: null, round_age_s: null, owner_alive: null },
-    { name: "d", state: "synced", keys_epoch: 5, archived_epoch: 5, lag_age_s: 0, round_at: null, round_age_s: null, owner_alive: null },
-    { name: "e", state: "unknown", keys_epoch: null, archived_epoch: 5, lag_age_s: null, round_at: null, round_age_s: null, owner_alive: null },
-  ] });
-  try {
-    const rep = renderRet(dir);
-    assert.match(rep, /# 健康轮 12-05 19:00 — 不用管。/, "在途/宽限/异常不算红");
-    assert.ok(!rep.includes("留档状态要人看"), "不算红就不进要你看的事");
-    assert.match(rep, /- 哈希留档状态:读到 5 个源\(落后 0、中断 0、进行过久 0、归档在途 1、宽限 1、纪元异常 1、键库定位不到 1、已同步 1\)。/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+test("#2000 要你看的事:三种状态三种写法逐字;计数行七桶齐、零也写", () => {
+  const rs = { ran: true, ok: true, rc: 1, report: { schema: 1, rc: 1, unavailable: null, sources: [
+    { name: "threatfox", state: "behind", keys_epoch: 12, archived_epoch: 11, lag_age_s: 8640, round_at: null, round_age_s: null, owner_alive: null },
+    { name: "urlhaus", state: "interrupted", keys_epoch: 9, archived_epoch: 9, lag_age_s: 0, round_at: "2026-12-25T20:00:00Z", round_age_s: null, owner_alive: false },
+    { name: "codelake", state: "long_running", keys_epoch: 7, archived_epoch: 7, lag_age_s: 0, round_at: "x", round_age_s: 9000, owner_alive: true },
+    { name: "soft1", state: "in_flight", keys_epoch: 7, archived_epoch: 7, lag_age_s: 0, round_at: "x", round_age_s: 60, owner_alive: true },
+    { name: "soft2", state: "grace", keys_epoch: 7, archived_epoch: 6, lag_age_s: 60, round_at: null, round_age_s: null, owner_alive: null },
+    { name: "soft3", state: "anomaly", keys_epoch: 6, archived_epoch: 7, lag_age_s: null, round_at: null, round_age_s: null, owner_alive: null }] } };
+  const rep = renderRet(retFix(rs));
+  assert.match(rep, /# 健康轮 12-05 19:00 — 看一眼。/, "三种要人看的状态在 → 结论看一眼");
+  assert.ok(rep.includes("- 哈希留档落后:threatfox(键库纪元 12,留档纪元 11,已落后 2.4 小时) — 01-probe-summary.json"), "behind 行逐字");
+  assert.ok(rep.includes("- 哈希留档归档中断:urlhaus(上一轮始于 2026-12-25T20:00:00Z,归档进程已不在) — 01-probe-summary.json"), "interrupted 行逐字");
+  assert.ok(rep.includes("- 哈希留档归档进行过久:codelake(这一轮已进行 2.5 小时) — 01-probe-summary.json"), "long_running 行逐字");
+  assert.ok(rep.includes("- 哈希留档状态:命令行 status 读到 6 个源(落后 1、中断 1、进行过久 1、归档在途 1、宽限 1、纪元异常 1、键库定位不到 0)。 — 01-probe-summary.json"), "计数行逐字(七桶)");
 });
 
-test("#2000 读不了(ok:false)只多一行读不了,不改结论档", () => {
-  const dir = retFix({ ok: false, err: "unavailable: no retention dir" });
-  try {
-    const rep = renderRet(dir);
-    assert.match(rep, /# 健康轮 12-05 19:00 — 不用管。/, "读不了不升级结论档");
-    assert.match(rep, /- 哈希留档状态读不了\(unavailable: no retention dir\),这轮没有读到状态。 — 01-probe-summary\.json/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+test("#2000 archived_epoch null 写 —;round_at 缺写 ?;读不了与不可用各一行逐字", () => {
+  const rs = { ran: true, ok: true, rc: 1, report: { schema: 1, rc: 1, unavailable: null, sources: [
+    { name: "nostore", state: "behind", keys_epoch: 12, archived_epoch: null, lag_age_s: 8640, round_at: null, round_age_s: null, owner_alive: null },
+    { name: "noround", state: "interrupted", keys_epoch: 9, archived_epoch: 9, lag_age_s: 0, round_at: null, round_age_s: null, owner_alive: false }] } };
+  const rep = renderRet(retFix(rs));
+  assert.ok(rep.includes("- 哈希留档落后:nostore(键库纪元 12,留档纪元 —,已落后 2.4 小时) — 01-probe-summary.json"), "archived_epoch null → —");
+  assert.ok(rep.includes("- 哈希留档归档中断:noround(上一轮始于 ?,归档进程已不在) — 01-probe-summary.json"), "round_at 缺 → ?");
+  // ok:false(命令行读不了,reason=timeout)只多一行,不改结论档
+  const bad = renderRet(retFix({ ran: true, ok: false, rc: null, reason: "timeout", detail: "killed" }));
+  assert.match(bad, / — 不用管。/, "读不了不升级结论档");
+  assert.ok(bad.includes("- 哈希留档状态读不了(timeout),这轮没有读到留档状态。 — 01-probe-summary.json"), "读不了行逐字");
+  // ok:true 但 report.unavailable 非空(rc 2 留档不可用)同口径
+  const un = renderRet(retFix({ ran: true, ok: true, rc: 2, report: { schema: 1, rc: 2, unavailable: "unavailable: no retention dir", sources: [] } }));
+  assert.ok(un.includes("- 哈希留档状态读不了(unavailable: no retention dir),这轮没有读到留档状态。 — 01-probe-summary.json"), "unavailable 行逐字");
 });
 
 test("#2000 retention_status 缺席(旧轮工件):不加行不报错", () => {
-  const dir = retFix(undefined);
-  try {
-    const rep = renderRet(dir);
-    assert.ok(!rep.includes("哈希留档状态"), "键缺席不加行(宁少算)");
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const rep = renderRet(retFix(undefined));
+  assert.ok(!rep.includes("哈希留档状态"), "键缺席不加行(宁少算)");
 });
 
 // ── #1727(设计件 design-1714 §4b):引擎侧失败面读数行 ─────────────

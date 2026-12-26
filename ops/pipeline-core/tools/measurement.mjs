@@ -95,12 +95,16 @@ export async function sourceCategoriesCli({ evalPy = EVAL_PY, timeoutMs = 120_00
     return { ok: false, map: new Map(), cmd, err: String(e.stderr ?? e.message ?? "").slice(0, 300) };
   }
 }
-// ── 哈希留档状态 CLI 单源(票 #2000;anchorSweepCli 同型先例)──────────────
-// 面向 python -m ipdb._hashretention status --json(OPS_EVAL_PY/OPS_DATA_DIR 桥同
-// anchorSweepCli;容器内解释器与数据面 = 后端同一套,读数即生产读数)。
-// 退出码 0/1 都是读数——1 = 任一源落后/中断/进行过久,正是本票要的信号不算故障;
-// 2 不可用 / 3 忙 = 读不了(ok:false,报告只多一行,不改结论档)。永不抛。
-export async function retentionStatusCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, timeoutMs = B.anchorSweepTimeoutMs } = {}) {
+// ── 留档状态 CLI 单源(#2000;anchorSweepCli 同型)──
+// 面向 python -m ipdb._hashretention status --json(后端 status_report;判据函数 lag_kind 与
+// db-status warnings、/api/sources 同一个)。永不抛。返回两形:
+//   {ok:true,  rc, report, cmd}   读到了 JSON(rc 0/1/2/3 都是读数:1 = 有源要报或条数不符或 _lag.json 在;
+//                                 2 = 留档不可用;3 = 忙——后两种 report.unavailable 非空)
+//   {ok:false, rc, reason, detail, cmd}   没读到 JSON;reason ∈ spawn / timeout / bad_json
+// 超时 120 秒写死(#2000,与 sourceCategoriesCli 同一个数:都是容器里冷启一个 python、
+// 要 import 整个源注册表;服务器 2 核机械盘,冷启慢;不加 OPS_* 旋钮——spawn-contract
+// 的表行数被测试钉死。超时的后果只是一行「读不了」,下一轮再读)。
+export async function retentionStatusCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, timeoutMs = 120_000 } = {}) {
   const cmd = `cd backend && IP_RADAR_DATA_DIR=${dataDir} ${evalPy} -m ipdb._hashretention status --json`;
   try {
     const { stdout } = await execFileP(evalPy,
@@ -108,17 +112,19 @@ export async function retentionStatusCli({ evalPy = EVAL_PY, dataDir = DATA_DIR,
       { cwd: path.join(ROOT, "backend"), env: { ...process.env, IP_RADAR_DATA_DIR: dataDir },
         timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 });
     const d = JSON.parse(stdout);
-    if (d?.schema !== 1) return { ok: false, err: "输出不是约定的 JSON(schema≠1)", cmd };
-    if (d.rc === 2 || d.rc === 3) return { ok: false, err: d.unavailable ?? `rc=${d.rc}`, cmd };
-    return { ok: true, d, rc: d.rc, cmd };
+    if (d?.schema === 1 && Number.isInteger(d.rc) && Array.isArray(d.sources)) return { ok: true, rc: d.rc, report: d, cmd };
+    return { ok: false, rc: null, reason: "bad_json", detail: "stdout 不是约定的 JSON(schema≠1 / rc 非整数 / sources 非数组)", cmd };
   } catch (e) {
-    // 非零退出但 stdout 是合法一行 JSON 时仍是读数(rc 1 = 落后信号,不是故障)
-    try {
-      const d = JSON.parse(String(e.stdout ?? ""));
-      if (d?.schema === 1 && (d.rc === 0 || d.rc === 1)) return { ok: true, d, rc: d.rc, cmd };
-      if (d?.schema === 1) return { ok: false, err: d.unavailable ?? `rc=${d.rc}`, cmd };
-    } catch { /* 裸失败走读不了 */ }
-    return { ok: false, err: String(e.stderr ?? e.message ?? "").slice(0, 300), cmd };
+    // 退出码 1 不是故障(有源落后时命令行就退 1;rc 2/3 时 report.unavailable 非空,同是读数)
+    if (typeof e.code === "number" && e.code >= 0 && e.code <= 3) {
+      try {
+        const d = JSON.parse(String(e.stdout ?? ""));
+        if (d?.schema === 1 && Number.isInteger(d.rc) && Array.isArray(d.sources)) return { ok: true, rc: e.code, report: d, cmd };
+      } catch { /* 落到下面的分类 */ }
+    }
+    if (e.killed || e.signal != null) return { ok: false, rc: null, reason: "timeout", detail: String(e.stderr ?? e.stdout ?? e.message ?? "").slice(0, 300), cmd };
+    if (e.code === "ENOENT") return { ok: false, rc: null, reason: "spawn", detail: String(e.stderr ?? e.stdout ?? e.message ?? "").slice(0, 300), cmd };
+    return { ok: false, rc: typeof e.code === "number" ? e.code : null, reason: "bad_json", detail: String(e.stderr ?? e.stdout ?? e.message ?? "").slice(0, 300), cmd };
   }
 }
 // ghIssueCreate——开 gh issue(出口只写不动作两写口之一;失败永不抛,分类信封同 gh_search 四码)。

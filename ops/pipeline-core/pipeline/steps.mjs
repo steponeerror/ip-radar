@@ -198,6 +198,17 @@ export function retentionLagReading(dataDir, nowMs = Date.now()) {
       ? new Date(Math.min(...oldests)).toISOString().replace(/\.\d+Z$/, "Z") : null };
 }
 
+// #2000:留档状态读数(命令行 status --json;判据与 db-status warnings、源状态页同一个后端函数)。
+// 未设 OPS_DATA_DIR = 数据目录未知 → ran:false(不调命令);读不了 → ok:false,报告里写一行
+// 「读不了」,不改结论档(无证据即无话)。只报不处置。
+export async function retentionStatusReading({ env = process.env } = {}) {
+  const dataDir = env?.OPS_DATA_DIR;
+  if (!dataDir) return { ran: false, reason: "no_data_dir" };
+  const r = await retentionStatusCli({ dataDir });
+  if (!r.ok) return { ran: true, ok: false, rc: r.rc ?? null, reason: r.reason, detail: r.detail ?? null };
+  return { ran: true, ok: true, rc: r.rc, report: r.report };
+}
+
 // ── 脚本步 ─────────────────────────────────────────────────────────────────
 // #1892:容器 JWT 密钥计数(只数不读值)。健康轮经 docker exec 在容器内跑,PID 1 的
 // environ = 容器真 env(cron 白名单故意 unset 管理密钥,故 process.env 数不到);
@@ -270,20 +281,14 @@ async function PROBE(def, ctx) {
   // #1046 H5:留档落后读数(只读;OPS_DATA_DIR cron 侧已设 deploy/ops-cron-v2.sh:80;
   // 未设 = 数据目录未知,同无登记)。
   const retention_lag = retentionLagReading(ctx.env?.OPS_DATA_DIR);
-  // #2000:哈希留档状态读数(retention_status;只报不处置。OPS_DATA_DIR 未设 =
-  // 数据目录未知,同 retention_lag 不调;命令行退 1 算读数不算故障)。
-  let retention_status = null;
-  if (ctx.env?.OPS_DATA_DIR) {
-    const r = await retentionStatusCli({ dataDir: ctx.env.OPS_DATA_DIR });
-    retention_status = r.ok
-      ? { ok: true, rc: r.rc, ptr_epoch: r.d.ptr_epoch, sources: r.d.sources,
-          lag_file: r.d.lag_file, stats_match: r.d.stats_match }
-      : { ok: false, err: r.err };
-  }
+  // #2000:留档状态读数(命令行 status --json;判据与 db-status warnings、源状态页同一个后端函数)。
+  // 未设 OPS_DATA_DIR = 数据目录未知 → ran:false(不调命令);读不了 → ok:false,报告里写一行
+  // 「读不了」,不改结论档(无证据即无话)。只报不处置。
+  const retention_status = await retentionStatusReading({ env: ctx.env });
   // #1892:API key 功能探针(只读;未设站点不探零网络;网络失败/非 503 都不判关,宁少算;报告行由 round-report 装配)
   const api_keys = await apiKeyProbeReading({ env: ctx.env });
   writeJson(path.join(ctx.dir, A.PROBE_SUMMARY), { ok: true, round_id: ctx.roundId, urls_n: urls.length,
-    attempted_n: tsv.split("\n").filter(Boolean).length, buckets, flags, retention_lag, ...(retention_status ? { retention_status } : {}),
+    attempted_n: tsv.split("\n").filter(Boolean).length, buckets, flags, retention_lag, ...(retention_status.ran ? { retention_status } : {}),
     ...(api_keys ? { api_keys } : {}),
     matrix: { ok: matrix.ok === true, exit_code: matrix.exit_code ?? null, violation_n: matrix.counts?.violation ?? null, empty_scan: matrix.empty_scan === true } });
 }
