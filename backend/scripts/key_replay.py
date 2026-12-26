@@ -362,35 +362,64 @@ def _strip(payload: dict) -> dict:
     return p
 
 
+def _write_snapshot(path: Path, head: dict,
+                    rows: Iterable[tuple[str, object]]) -> None:
+    """快照 = 定长头 + 逐键结果,边回放边写,字节与整块 orjson.dumps 相同
+    (#1996;佐证:facts-1996 探针 B、原型 P2 的 sha256、U3 的全量 cmp 门)。
+    成员顺序 asof / epochs / keyset_sizes / keys / pair / results 是旧实现
+    留下的盘上格式,五个写过它的提交都一样。分隔符、非 ASCII 的转义、
+    浮点表示全由 orjson 一处决定——标准库 json 会把 1.5e-7 写成 1.5e-07、
+    NaN 写成 NaN,过不了字节门(2026-12-26 实测)。先写 <path>.tmp,
+    写完 os.replace:目标名只在最后一步出现,半截文件不占它
+    (os.replace 之前进程被杀则 <path>.tmp 留在盘上,runbook 记处置)。"""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(orjson.dumps(head)[:-1] + b',"results":{')
+            first = True
+            for k, payload in rows:
+                if not first:
+                    fh.write(b",")
+                first = False
+                fh.write(orjson.dumps(k) + b":" + orjson.dumps(payload))
+            fh.write(b"}}")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _snapshot(args, sources, epochs, keysets, replay) -> int:
-    # 键集只扫一次(回修评审 P2:--snapshot 曾把全部键库扫两遍——
-    # _sample 里一次、sizes_now 逐源又一次),算好传两处。
     sample, pair = _sample(sources, keysets)
-    t0 = time.perf_counter()
-    results = {}
-    for k in sample:
-        # enforce_key_types=False(#1371):按类型开关只拦用户查询
-        # (decisions.md D4/D8),回放量的是数据。
-        payload, _inp, _groups = replay(
-            k, asof=ASOF, enforce_key_types=False)
-        results[k] = payload
-    elapsed = time.perf_counter() - t0
-    sizes_now = {name: keysets.size(name) for name in keysets.names()}
-    snap = {
+    head = {
         "asof": ASOF,
         "epochs": dict(sorted(epochs.items())),
-        "keyset_sizes": dict(sorted(sizes_now.items())),
+        "keyset_sizes": {name: keysets.size(name) for name in keysets.names()},
         "keys": sample,
         # 快照当时的配对键(review-1980 P2-3):键集差放行后,某键快照时
         # 配对、现在不再配对,若只看现在的 pair 会落进判据 2 按 raw 比
         # 而假红;compare 用 pair_snapshot | pair_now。旧快照无该项时
         # 退回现状并打一行说明。
         "pair": sorted(pair),
-        "results": {k: results[k] for k in sorted(results)},
     }
-    Path(args.snapshot).write_bytes(orjson.dumps(snap))
+    replay_s = 0.0
+
+    def rows() -> Iterator[tuple[str, object]]:
+        nonlocal replay_s
+        for k in sample:
+            # enforce_key_types=False(#1371):按类型开关只拦用户查询
+            # (decisions.md D4/D8),回放量的是数据。
+            t0 = time.perf_counter()
+            payload, _inp, _groups = replay(
+                k, asof=ASOF, enforce_key_types=False)
+            replay_s += time.perf_counter() - t0
+            yield k, payload
+
+    _write_snapshot(Path(args.snapshot), head, rows())
+    # lookup wall 的口径从「整个回放循环」收成「只累加 replay() 调用」:
+    # 循环里剩下的只有一次 yield 和文件写,不计入;数值比旧口径略小。
     print(f"snapshot -> {args.snapshot} "
-          f"({len(sample)} keys, lookup wall {elapsed:.1f}s)")
+          f"({len(sample)} keys, lookup wall {replay_s:.1f}s)")
     return 0
 
 
