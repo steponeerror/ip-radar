@@ -131,9 +131,9 @@ def count(rows: list[Row]) -> int:
 
 
 def load_declared(declarations_dir: Path) -> list[Declared]:
-    """声明目录 → 带 url 的声明源清单,按 name 排序(读法从原
-    scripts/fix_feeds_manifest.py 搬来,2026-12-26 卡 3 U3 删 fixer;
-    出错改抛 ValueError 不再是 SystemExit:本函数是被 pytest 调的库函数)。"""
+    """声明目录 → 带 url 的声明源清单,按 name 排序(读法从原声明源补行
+    工具搬来,2026-12-26 卡 3 U3 删该工具;出错改抛 ValueError 不再是
+    SystemExit:本函数是被 pytest 调的库函数)。"""
     import yaml  # 函数体内 import:模块命令行入口保持只依赖标准库(D4)
 
     if not declarations_dir.is_dir():
