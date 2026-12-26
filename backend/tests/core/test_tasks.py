@@ -7,6 +7,8 @@ import pytest
 
 from ipdb._tasks import UpdateManager, Task
 
+from tests._wait import wait_until
+
 
 class FakeSource:
     def __init__(self, name, host="h", slow=0.0):
@@ -225,13 +227,22 @@ def test_download_progress_emitted_throttled_with_final_100():
     try:
         mgr.enqueue_one("p")
         _wait_states(mgr, lambda s: all(t["state"] in ("done", "failed", "cancelled") for t in s["tasks"]), timeout=10)
-        loop.run_until_complete(asyncio.sleep(0.1))
+        # 卡 4 U7:泵订阅 loop 直到终局 100% 进度事件落队(替代固定 0.1s)
         evts = []
-        while not q.empty():
-            try:
-                evts.append(q.get_nowait())
-            except asyncio.QueueEmpty:
-                break
+
+        def _pump_until_final_progress():
+            loop.run_until_complete(asyncio.sleep(0))
+            while not q.empty():
+                try:
+                    evts.append(q.get_nowait())
+                except asyncio.QueueEmpty:
+                    break
+            return any(e.get("type") == "task_progress"
+                       and e.get("received") == 1000 and e.get("total") == 1000
+                       for e in evts)
+
+        wait_until(_pump_until_final_progress, timeout=5.0,
+                   msg="终局 100% 进度事件 5s 内未落订阅队列")
         prog = [e for e in evts if e.get("type") == "task_progress"]
         assert prog, "no task_progress events emitted"
         # throttled: far fewer events than the 10 chunks (≤10 is a loose upper bound)
@@ -332,11 +343,18 @@ def test_emit_drops_oldest_when_queue_full():
         # _emit schedules _deliver(cap_q, e3) on the loop; the fixed version
         # catches QueueFull inside the loop and drops oldest.
         mgr._emit({"i": "e3"})
-        # run the loop briefly so the scheduled callback executes
-        loop.run_until_complete(asyncio.sleep(0.05))
+        # 卡 4 U7:泵 loop 直到 cap_q 落满 2 条(溢出丢弃已完成;替代固定
+        # 0.05s)—— 事件不来即红。
         drained = []
-        while not cap_q.empty():
-            drained.append(cap_q.get_nowait())
+
+        def _pump_until_overflow_settled():
+            loop.run_until_complete(asyncio.sleep(0))
+            while not cap_q.empty():
+                drained.append(cap_q.get_nowait())
+            return len(drained) >= 2
+
+        wait_until(_pump_until_overflow_settled, timeout=5.0,
+                   msg="溢出后的新队列内容 5s 内未落 cap_q")
         # e1 dropped (oldest); e2, e3 retained
         assert [d["i"] for d in drained] == ["e2", "e3"], (
             f"expected ['e2','e3'] (oldest dropped), got {[d.get('i') for d in drained]}")

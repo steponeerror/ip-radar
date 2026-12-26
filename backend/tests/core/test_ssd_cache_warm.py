@@ -23,6 +23,8 @@ import pytest
 import ipdb._warm as warm
 from ipdb._tasks import UpdateManager
 
+from tests._wait import wait_until
+
 # #2014 评审 P2-6:测试 manager 的代价账本指到本进程独有的 /tmp 文件,
 # 不读也不写宿主机 data_dir()/rebuild_cost.json(账本会随任务落盘,不能
 # 指进仓内目录)。
@@ -356,8 +358,11 @@ def test_periodic_thread_fires_stops_and_never_overlaps(monkeypatch):
     assert not warm._thread.is_alive()
     with lock:
         before = state["count"]
-    time.sleep(3.5)                       # 过一个间隔再看(返工评审建议 4:
-    # 假读 2.5 s > 间隔 1.8 s,窗口 3.5 s,这扇口才对「不叠加」有判别力)
+    # 负向断言(卡 4 U7):stop() 之后不再触发,等的是不发生,只能等墙钟;
+    # 秒数 = 保温间隔 1.8s 的近 2 倍(假读 2.5s > 间隔,这扇窗口才对
+    # 「不叠加」有判别力),再短就盖不满一次本该触发的定期轮。
+    _POST_STOP_QUIET_S = 3.5
+    time.sleep(_POST_STOP_QUIET_S)
     with lock:
         assert state["count"] == before   # stop() 之后不再触发
 
@@ -783,11 +788,16 @@ def test_startup_round_absorbs_pending_requests(monkeypatch, caplog):
         warm.request_round(names=["x"])       # 模拟单源 done 钩子
         busy["v"] = False
         assert _wait_until(lambda: reads.value() == 1, 5)
-    time.sleep(2)
+    # 负向断言(卡 4 U7):启动整读应吸收等待期间的请求,不连读两遍;
+    # 「不再多读」等的是不发生,只能等墙钟。整读已确完成(reads==1),
+    # 重复读若会发生必紧跟其后;秒数取启动等待循环步进的量级 2s 足够
+    # buggy 版冒头。
+    _ABSORB_QUIET_PROBE_S = 2
+    time.sleep(_ABSORB_QUIET_PROBE_S)
     assert reads.value() == 1, "启动整读应吸收等待期间的请求,不连读两遍"
 
 
-def test_stop_during_startup_wait_skips_read(monkeypatch):
+def test_stop_during_startup_wait_skips_read(monkeypatch, caplog):
     """T6:等待中途叫停 → 线程退出且不读。"""
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
@@ -795,7 +805,11 @@ def test_stop_during_startup_wait_skips_read(monkeypatch):
     reads = _ReadCounter()
     monkeypatch.setattr(warm, "warm_files", reads)
     assert warm.start_background() is True
-    time.sleep(0.5)
+    # 卡 4 U7:等启动整读已进入(等待日志出现)替代固定 0.5s ——
+    # 日志不来即红,来了就不必再等。
+    with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+        wait_until(lambda: "waiting for startup refresh" in caplog.text,
+                   timeout=5.0, msg="保温线程 5s 内未进入启动等待")
     warm.stop()
     warm._thread.join(timeout=10)
     assert not warm._thread.is_alive()
