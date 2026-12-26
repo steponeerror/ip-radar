@@ -419,6 +419,18 @@ def _default_data_dirs_off_real_checkout(tmp_path_factory):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _data_dir_per_test(tmp_path, monkeypatch):
+    # card4 验收①:每个测试一个数据目录。import 期的会话级钉目录不动(它先于任何夹具);
+    # 这里把环境变量指到本测目录,再走正门换一张源表(源对象在构造时冻结路径)。
+    from ipdb import _registry
+    root = tmp_path / "data"
+    root.mkdir()
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(root))
+    monkeypatch.delenv("IP_RADAR_AUTH_DB", raising=False)  # 会话级兜底值退场,auth.db 跟着数据目录走
+    _registry.install_sources(_registry.discover_sources(root))
+
+
 # ── #934 修批 P2-4:单查路由写模块级 LRU,全套件 autouse 卫生 ──
 # GET 单查/STIX 路由(#934 起)经 _batch_pool.single_lookup 写模块级
 # _cached_lookup LRU;此前只有三个测试文件自清,其余文件桩出的假源结果
