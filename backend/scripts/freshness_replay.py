@@ -27,8 +27,10 @@ cmp 必红,只打到日志的 [meta] / [done] 行(自定,design §7.1 清单的�
     [--full <目录>] [--self-check <md>] > <日志> 2>&1 &
 满网格约 12–15 分钟;--sample/--limit 给自检与试跑。--full <目录> 另落
 全量记录 full.jsonl(调试用)。--self-check <md> 先按给定网格录基线,再做
-四种人为改动(M1–M4,只重录受影响通道),把「几个时刻不同」写成表落盘;
-任何一种报 0 个不同退 1(M1 找不到锚点行时记「不适用(代码已改)」,不算红)。
+三种人为改动(M2–M4,只重录受影响通道),把「几个时刻不同」写成表落盘;
+任何一种报 0 个不同退 1(某行找不到变异对象时记「不适用」,不算红)。
+M1(#1747 原形变异)已删:U2 后锚点行不存在,M1 每次都记「不适用」,
+#1747 那种回归由 U2 的性质测试守。
 
 输出放哪:--out 指定的 json(几十 KB 量级,只含哈希);基线约定放
 dev/freshness-replay/(untracked)。日志里的 [meta] / [done] 行供 PR 正文抄读数。
@@ -47,7 +49,6 @@ F 的 create_item 用替身接住;不下载、不重构建、不加载任何库�
 """
 import argparse
 import hashlib
-import inspect
 import json
 import os
 import shutil
@@ -64,14 +65,6 @@ G_KEYS = ("content_age_h", "observed_interval_h", "refresh_period_h",
           "is_stale", "last_updated")
 
 CHANNELS = ("D", "F", "G", "C")
-
-# M1 的锚点行(#1747 的原形:把 _period_of 换算值当声明周期传进
-# stall_threshold_h);U2 落地后这一行被换成声明值直读,找不到 → 不适用。
-M1_NEEDLE = 'period_h = getattr(source, "refresh_period_h", None)'
-M1_REPLACEMENT = (
-    'period_h = _m1_period_of(source.stale_days,'
-    ' getattr(source, "refresh_period_h", None)) / 3600.0')
-
 
 def digest(obj) -> str:
     """通道结果的指纹:json.dumps(sort_keys, ensure_ascii=False) 后 sha256。"""
@@ -96,6 +89,20 @@ def diff_points(a: dict, b: dict) -> dict:
                     first = t
         res[ch] = {"points_differing": n, "first": first}
     return res
+
+
+def selfcheck_red_rows(rows) -> list:
+    """自检判红的唯一口径:任一通道的「时刻不同数」为 0 即红;字符串读数
+    (如「不适用(代码已改)」)不是整数读数,不算红。返回红的
+    「改动/通道」名单,空名单 = 全部看得出,退 0。"""
+    bad = []
+    for rid, _what, chs, counts, _firsts in rows:
+        if isinstance(counts, str):
+            continue
+        for ch, n in zip(chs, counts):
+            if n == 0:
+                bad.append(f"{rid}/{ch}")
+    return bad
 
 
 def time_grid(t0: float, sources, *, read_mtime, period_of,
@@ -140,25 +147,6 @@ def time_grid(t0: float, sources, *, read_mtime, period_of,
         pts.add(slot_base + k * slot - 1)
         pts.add(slot_base + k * slot + 1)
     return sorted(pts)
-
-
-def m1_buggy_stale_free_sources(orig, period_of):
-    """M1(#1747 原形):把 stale_free_sources 源码里的声明周期直读行换成
-    _period_of 换算值。锚点行不在源码里(代码已改)→ 返回 None,由调用方
-    记「不适用(代码已改)」,不算 0 个不同的红。"""
-    src = inspect.getsource(orig)
-    if M1_NEEDLE not in src:
-        return None
-
-    def _m1_period_of(stale_days, declared):
-        return period_of(stale_days, declared)
-
-    buggy_globals = dict(orig.__globals__)
-    buggy_globals["_m1_period_of"] = _m1_period_of
-    ns = {}
-    exec(compile(src.replace(M1_NEEDLE, M1_REPLACEMENT), "<m1>", "exec"),
-         buggy_globals, ns)
-    return ns["stale_free_sources"]
 
 
 class Recorder:
@@ -274,61 +262,49 @@ def _build_workdir(data_dir: Path, work: Path) -> Path:
 
 
 def _run_self_check(rec: Recorder, base: dict, grid: list, md_path: str,
-                    period_of, detectors, alerts, freshness_mods) -> int:
-    """四种人为改动,只重录受影响通道;写读数表,返回退出码(0=都看得出)。"""
+                    detectors, alerts, freshness_mods) -> int:
+    """三种人为改动,只重录受影响通道;写读数表,返回退出码(0=都看得出)。
+    行按通道存整数列表,写表时再拼字符串;判红统一走 selfcheck_red_rows
+    (拼好的字符串没法判红,#2069 评审 P2)。"""
     rows = []
 
-    def _diff(channels, patches=(), d_fn=None):
+    def _diff(channels, patches=()):
         """patches = [(module, attr, replacement)];只重录受影响通道,与基线的
-        每通道指纹逐时刻比对。"""
+        每通道指纹逐时刻比对(复用 diff_points,测的和跑的是同一份)。"""
         mut = {}
         with ExitStack() as stack:
             for mod_obj, attr, replacement in patches:
                 stack.enter_context(mock.patch.object(mod_obj, attr, replacement))
             for t in grid:
-                got = rec.record(t, channels=channels, d_fn=d_fn)
+                got = rec.record(t, channels=channels)
                 mut[repr(t)] = {ch: digest(v) for ch, v in got.items()}
-        res = {}
-        for ch in channels:
-            n = sum(1 for t in grid if mut[repr(t)][ch] != base[repr(t)][ch])
-            first = next((repr(t) for t in grid
-                          if mut[repr(t)][ch] != base[repr(t)][ch]), None)
-            res[ch] = {"points_differing": n, "first": first}
-        return res
+        res = diff_points(base, mut)
+        return {ch: res[ch] for ch in channels}
 
-    # M1:#1747 原形(D 里的声明周期换成 _period_of 换算值)
-    buggy = m1_buggy_stale_free_sources(rec._autoclose.stale_free_sources, period_of)
-    if buggy is None:
-        rows.append(("M1", "#1747 原形:声明周期换成 _period_of 换算值",
-                     ["D"], "不适用(代码已改)", "-"))
-    else:
-        m = _diff(("D",), d_fn=buggy)
-        rows.append(("M1", "#1747 原形:声明周期换成 _period_of 换算值", ["D"],
-                     m["D"]["points_differing"], repr(m["D"]["first"])))
-    # M2:超龄系数 2 → 3(F);U1 之后系数搬到判定模块,两处都找,找哪处用哪处
+    # M2:超龄系数 2 → 3(F);U1 之后系数搬到判定模块,找哪处用哪处
     fact_mod = next((m for m in freshness_mods if hasattr(m, "STALENESS_FACTOR")), None)
     if fact_mod is None:
         rows.append(("M2", "超龄系数 2 → 3", ["F"], "不适用(未找到系数定义)", "-"))
     else:
         m = _diff(("F",), patches=[(fact_mod, "STALENESS_FACTOR", 3)])
         rows.append(("M2", "超龄系数 2 → 3", ["F"],
-                     m["F"]["points_differing"], repr(m["F"]["first"])))
+                     [m["F"]["points_differing"]], [m["F"]["first"]]))
     # M3:告警线 ×1.000001(D、C)
     orig_thr = alerts.stall_threshold_h
     m = _diff(("D", "C"), patches=[(
         alerts, "stall_threshold_h",
         lambda sd, obs, p=None: orig_thr(sd, obs, p) * 1.000001)])
     rows.append(("M3", "告警线 × 1.000001", ["D", "C"],
-                 " / ".join(str(m[ch]["points_differing"]) for ch in ("D", "C")),
-                 " / ".join(repr(m[ch]["first"]) for ch in ("D", "C"))))
+                 [m[ch]["points_differing"] for ch in ("D", "C")],
+                 [m[ch]["first"] for ch in ("D", "C")]))
     # M4:冻结线 ×1.000001(G、C)
     orig_frozen = alerts.content_stall_threshold_h
     m = _diff(("G", "C"), patches=[(
         alerts, "content_stall_threshold_h",
         lambda sd, p, d: orig_frozen(sd, p, d) * 1.000001)])
     rows.append(("M4", "冻结线 × 1.000001", ["G", "C"],
-                 " / ".join(str(m[ch]["points_differing"]) for ch in ("G", "C")),
-                 " / ".join(repr(m[ch]["first"]) for ch in ("G", "C"))))
+                 [m[ch]["points_differing"] for ch in ("G", "C")],
+                 [m[ch]["first"] for ch in ("G", "C")]))
 
     lines = [
         "# freshness_replay 自检读数(#2054 卡 7 U0)",
@@ -336,14 +312,17 @@ def _run_self_check(rec: Recorder, base: dict, grid: list, md_path: str,
         "| 改动 | 改的是什么 | 通道 | 时刻不同数 | 第一个不同时刻 |",
         "|---|---|---|---|---|",
     ]
+    def _fmt(v, joiner=" / "):
+        return v if isinstance(v, str) else joiner.join(str(x) for x in v)
+
     for rid, what, chs, counts, firsts in rows:
-        lines.append(f"| {rid} | {what} | {' / '.join(chs)} | {counts} | {firsts} |")
+        lines.append(f"| {rid} | {what} | {' / '.join(chs)} |"
+                     f" {_fmt(counts)} | {_fmt(firsts)} |")
     Path(md_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("[selfcheck]", json.dumps(
-        [{"id": r[0], "channels": r[2], "differing": r[3]} for r in rows],
+        [{"id": r[0], "channels": r[2], "differing": _fmt(r[3])} for r in rows],
         ensure_ascii=False), flush=True)
-    bad = [r for r in rows if isinstance(r[3], int) and r[3] == 0]
-    return 1 if bad else 0
+    return 1 if selfcheck_red_rows(rows) else 0
 
 
 def main(argv=None) -> int:
@@ -379,76 +358,81 @@ def main(argv=None) -> int:
         shutil.rmtree(work, ignore_errors=True)
         raise
 
-    rec = Recorder(_registry.default, alerts_copy, _ops_autoclose,
-                   _ops_detectors, _ops_items, _alerts, _scheduler,
-                   RefreshScheduler._read_mtime)
-    t0 = os.stat(data_dir / "alerts.db").st_mtime
-    grid = time_grid(
-        t0, rec.sources,
-        read_mtime=RefreshScheduler._read_mtime,
-        period_of=_period_of,
-        observed_interval_h=_alerts.observed_interval_h,
-        stall_threshold_h=_alerts.stall_threshold_h,
-        content_status=_alerts.content_status,
-        content_stall_threshold_h=_alerts.content_stall_threshold_h,
-        slot_grid=_scheduler.SLOT_GRID)
-    meta = {
-        "sources_enabled": len(rec.sources),
-        "refresh_exempt": sum(1 for s in rec.sources
-                              if getattr(s, "refresh_exempt", False)),
-        "mtime_none": sum(1 for s in rec.sources
-                          if RefreshScheduler._read_mtime(s) is None),
-        "grid_full": len(grid),
-        "t0": t0,
-        "sample": args.sample,
-        "limit": args.limit,
-    }
-    if args.sample > 1:
-        grid = grid[::args.sample]
-    if args.limit > 0:
-        grid = grid[:args.limit]
-    meta["grid_used"] = len(grid)
-    print("[meta]", json.dumps(meta), flush=True)
+    # 录制 / 自检中途拋异常也要清临时目录(残件会打红别的车道的卫生断言,
+    # #2069 评审 P2)。
+    try:
+        rec = Recorder(_registry.default, alerts_copy, _ops_autoclose,
+                       _ops_detectors, _ops_items, _alerts, _scheduler,
+                       RefreshScheduler._read_mtime)
+        t0 = os.stat(data_dir / "alerts.db").st_mtime
+        grid = time_grid(
+            t0, rec.sources,
+            read_mtime=RefreshScheduler._read_mtime,
+            period_of=_period_of,
+            observed_interval_h=_alerts.observed_interval_h,
+            stall_threshold_h=_alerts.stall_threshold_h,
+            content_status=_alerts.content_status,
+            content_stall_threshold_h=_alerts.content_stall_threshold_h,
+            slot_grid=_scheduler.SLOT_GRID)
+        meta = {
+            "sources_enabled": len(rec.sources),
+            "refresh_exempt": sum(1 for s in rec.sources
+                                  if getattr(s, "refresh_exempt", False)),
+            "mtime_none": sum(1 for s in rec.sources
+                              if RefreshScheduler._read_mtime(s) is None),
+            "grid_full": len(grid),
+            "t0": t0,
+            "sample": args.sample,
+            "limit": args.limit,
+        }
+        if args.sample > 1:
+            grid = grid[::args.sample]
+        if args.limit > 0:
+            grid = grid[:args.limit]
+        meta["grid_used"] = len(grid)
+        print("[meta]", json.dumps(meta), flush=True)
 
-    full_fh = None
-    if args.full:
-        full_dir = Path(args.full)
-        full_dir.mkdir(parents=True, exist_ok=True)
-        full_fh = (full_dir / "full.jsonl").open("w", encoding="utf-8")
+        full_fh = None
+        if args.full:
+            full_dir = Path(args.full)
+            full_dir.mkdir(parents=True, exist_ok=True)
+            full_fh = (full_dir / "full.jsonl").open("w", encoding="utf-8")
 
-    base = {}
-    wall0 = time.perf_counter()
-    for i, now in enumerate(grid):
-        raw = rec.record(now)
-        base[repr(now)] = {ch: digest(v) for ch, v in raw.items()}
+        base = {}
+        wall0 = time.perf_counter()
+        for i, now in enumerate(grid):
+            raw = rec.record(now)
+            base[repr(now)] = {ch: digest(v) for ch, v in raw.items()}
+            if full_fh is not None:
+                full_fh.write(json.dumps({"t": repr(now), **raw},
+                                         sort_keys=True, ensure_ascii=False) + "\n")
+            if (i + 1) % 50 == 0:
+                print(f"[base] {i + 1}/{len(grid)}"
+                      f" elapsed {time.perf_counter() - wall0:.1f}s", flush=True)
         if full_fh is not None:
-            full_fh.write(json.dumps({"t": repr(now), **raw},
-                                     sort_keys=True, ensure_ascii=False) + "\n")
-        if (i + 1) % 50 == 0:
-            print(f"[base] {i + 1}/{len(grid)}"
-                  f" elapsed {time.perf_counter() - wall0:.1f}s", flush=True)
-    if full_fh is not None:
-        full_fh.close()
-    wall = time.perf_counter() - wall0
-    out = {"meta": meta,
-           "points": {t: base[t] for t in sorted(base, key=float)}}
-    Path(args.out).write_text(json.dumps(out, sort_keys=True, indent=0),
-                              encoding="utf-8")
-    print("[out]", args.out, f"bytes={Path(args.out).stat().st_size}", flush=True)
-    print("[done]", json.dumps({
-        "wall_s": round(wall, 2),
-        "per_point_ms": {k: round(v / len(grid) * 1000, 2)
-                         for k, v in rec.t_all.items()},
-    }), flush=True)
+            full_fh.close()
+        wall = time.perf_counter() - wall0
+        out = {"meta": meta,
+               "points": {t: base[t] for t in sorted(base, key=float)}}
+        Path(args.out).write_text(json.dumps(out, sort_keys=True, indent=0),
+                                  encoding="utf-8")
+        print("[out]", args.out, f"bytes={Path(args.out).stat().st_size}", flush=True)
+        print("[done]", json.dumps({
+            "wall_s": round(wall, 2),
+            "per_point_ms": {k: round(v / len(grid) * 1000, 2)
+                             for k, v in rec.t_all.items()},
+        }), flush=True)
 
-    if not args.self_check:
+        if not args.self_check:
+            shutil.rmtree(work, ignore_errors=True)
+            return 0
+        rc = _run_self_check(
+            rec, base, grid, args.self_check, _ops_detectors,
+            _alerts, [m for m in (_ops_detectors, _freshness_mod) if m is not None])
         shutil.rmtree(work, ignore_errors=True)
-        return 0
-    rc = _run_self_check(
-        rec, base, grid, args.self_check, _period_of, _ops_detectors,
-        _alerts, [m for m in (_ops_detectors, _freshness_mod) if m is not None])
-    shutil.rmtree(work, ignore_errors=True)
-    return rc
+        return rc
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":
