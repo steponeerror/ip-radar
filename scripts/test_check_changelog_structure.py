@@ -749,7 +749,7 @@ def test_en_first_duplicate_subsection_red(tmp_path) -> None:
     # #2049 夹具 A:英文在前的小节头也要进查重——修前 R1 对这种写法空转(绿),
     # 修后红并点名第一次出现的行号。
     text = _en_first_dup_fixture()
-    p = _write(tmp_path, text)
+    _write(tmp_path, text)
     problems = ccs.check_text(text)
     assert len(problems) == 1
     assert problems[0].startswith("15:")  # 重复头所在行
@@ -772,7 +772,7 @@ def test_mixed_ordering_each_once_green(tmp_path) -> None:
         "  - **第三件事(#4,2026-12-16)**:中文条目。\n"
         "  - \"Third thing (#4, 2026-12-16)\": English entry.\n"
     )
-    p = _write(tmp_path, text)
+    _write(tmp_path, text)
     assert ccs.check_text(text) == []
 
 
@@ -788,8 +788,123 @@ def test_zh_first_duplicate_subsection_still_red(tmp_path) -> None:
         "  - **重复小节里的条目(#3,2026-12-16)**:中文条目。\n"
         "  - \"Entry in duplicate section (#3, 2026-12-16)\": English entry.\n"
     )
-    p = _write(tmp_path, text)
+    _write(tmp_path, text)
     problems = ccs.check_text(text)
-    assert len(problems) >= 1
+    assert len(problems) == 1
+    assert problems[0].startswith("10:")
     assert "第 5 行" in problems[0]
     assert "Unreleased" in problems[0]
+
+
+# ---- #2051 回修(review-2049 P1:并段缩进闸;P2-2 / P2-3 补用例) ----
+
+def _buried_fixture() -> str:
+    # review-2049 P1 实况形态:并段把后续块的条目留在两格缩进,接在顶格
+    # 块之后——渲染成上一条的子列表,并整块掉出 R8 配对收集。
+    return (
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "### Fixed 修复\n\n"
+        "- **取消时序钉测(#1,2026-12-19)**:中文条目。\n"
+        "- \"Flaky cancel-timing test (#1, 2026-12-19)\": English entry.\n"
+        "\n"
+        "  - **被缩进藏起来的条目(#2,2026-12-19)**:中文条目。\n"
+        "  - \"A buried entry (#2, 2026-12-19)\": English entry.\n"
+    )
+
+
+def test_buried_indent_block_red() -> None:
+    # 缩进闸:小节内「空行之后、缩进深于基线的 `- ` 行」= 被缩进藏起来的
+    # 条目,必须逐行点名。修前没有任何检查 → problems 为空,本测试红。
+    problems = ccs.check_text(_buried_fixture(), pairing_baseline={})
+    linenos = [int(p.split(":")[0]) for p in problems]
+    assert linenos == [10]  # 闸点名块首行;第二行无空行紧跟属同一块,不单独报
+    assert all("缩进" in p for p in problems)
+
+
+def test_buried_block_dedent_restores_green_and_collects_entries() -> None:
+    # 并段后的正确形态:后续块条目齐到小节基线 → 缩进闸绿;收集器条目数
+    # 与写出的条目总数相等(坏形态里深块条目不被收集,差的就是藏起来的
+    # 那两条)。
+    bad = _buried_fixture()
+    good = bad.replace("  - **被缩进藏起来的条目",
+                       "- **被缩进藏起来的条目").replace(
+        "  - \"A buried entry", "- \"A buried entry")
+    assert ccs.check_text(good, pairing_baseline={}) == []
+    bad_count = sum(len(items) for _sec, items in ccs._collect_unreleased_items(bad))
+    good_count = sum(len(items) for _sec, items in ccs._collect_unreleased_items(good))
+    assert bad_count == 2
+    assert good_count == 4
+
+
+def test_nested_sublist_after_parent_not_buried_red() -> None:
+    # 合法嵌套子列表(P2-2 现成写法):深 `- ` 行紧跟上条目行、中间无空行
+    # ——是上一条的子项,不是被藏起来的条目,不红。
+    text = (
+        "# Changelog\n\n## Unreleased\n\n### Fixed 修复\n\n"
+        "- **OTX 九条整改(#3,2026-12-18)**:清单:\n"
+        "  - 子项一。\n"
+        "  - 子项二。\n"
+        "- \"OTX nine fixes (#3, 2026-12-18)\": list:\n"
+        "  - item one.\n"
+        "  - item two.\n"
+    )
+    assert ccs.check_text(text, pairing_baseline={}) == []
+
+
+def test_doc_and_internal_subsection_duplicates_red() -> None:
+    # review-2049 P2-2:「文档 Documentation」「内部 Internal」此前不在查重
+    # 清单,本 PR 却并了文档块——进清单后未发版段同名(同类)重复必须红。
+    for name in ("文档 Documentation", "内部 Internal"):
+        text = (
+            "# Changelog\n\n## Unreleased\n\n"
+            f"### {name}\n\n  - **文档条目甲(#1,2026-12-26)**:中文。\n"
+            "  - \"Alpha (#1, 2026-12-26)\": English.\n\n"
+            f"### {name}\n\n  - **文档条目乙(#2,2026-12-26)**:中文。\n"
+            "  - \"Beta (#2, 2026-12-26)\": English.\n"
+        )
+        problems = ccs.check_text(text)
+        assert len(problems) == 1, (name, problems)
+        assert name in problems[0]
+
+
+def test_bian_and_adjust_changed_same_class_red() -> None:
+    # review-2049 P2-3:「变更 Changed」与「调整 Changed」同类判重此前只有
+    # 注释声明没有用例——两个写法各出现一次也必须红(R1 点第二次那行)。
+    text = (
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "### 变更 Changed\n\n  - **备注条目甲(#1,2026-12-16)**:中文。\n\n"
+        "### 调整 Changed\n\n  - **备注条目乙(#2,2026-12-16)**:中文。\n"
+    )
+    problems = ccs.check_text(text)
+    assert [int(p.split(":")[0]) for p in problems] == [9]
+
+
+def test_non_roster_subsection_not_deduped_green() -> None:
+    # review-2049 P2-3:清单外小节名 _section_class 返回 None,不参与 R1
+    # 查重(未发版段同名两次也绿,宁少算)。
+    text = (
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "### 备注 Notes\n\n  - **备注条目甲(#1,2026-12-16)**:中文。\n"
+        "  - \"Alpha (#1, 2026-12-16)\": English.\n\n"
+        "### 备注 Notes\n\n  - **备注条目乙(#2,2026-12-16)**:中文。\n"
+        "  - \"Beta (#2, 2026-12-16)\": English.\n"
+    )
+    assert ccs.check_text(text) == []
+
+
+def test_live_unreleased_subsections_pinned() -> None:
+    # review-2049 P2-3:本 PR 对活文件并段的唯一回归保护——未发版段恰好
+    # 5 个小节,名字逐字钉住。
+    master_doc = _SCRIPT.parent.parent / "doc" / "CHANGELOG.md"
+    text = master_doc.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    start = next(i for i, l in enumerate(lines)
+                 if l.startswith("## ") and l.strip()[3:].strip() == "Unreleased") + 1
+    end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")),
+               len(lines))
+    subs = [l.strip()[4:] for l in lines[start:end] if l.startswith("### ")]
+    assert subs == ["Added 新增", "Changed 变更", "Fixed 修复", "Removed 移除",
+                    "文档 Documentation"]

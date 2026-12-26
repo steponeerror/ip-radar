@@ -89,6 +89,9 @@ from pathlib import Path
 # Keep a Changelog 六个小节名(与 doc/CHANGELOG.md 现用写法逐字一致)。
 # 「调整 Changed」是历史段的既有写法(v2.0.0 段、v1.4.2 段在用),
 # 2026-12-16 评审 P2-3 起同样进查重清单。
+# 「文档 Documentation」「内部 Internal」是 #2049 并段(commit 5ff50f17)
+# 亲手并过的两个非 Keep-a-Changelog 小节名——活文件未发版段就在用,
+# 却不参与查重(2026-12-26 评审 P2-2):补进来。
 _CANONICAL = (
     "新增 Added",
     "变更 Changed",
@@ -97,6 +100,8 @@ _CANONICAL = (
     "移除 Removed",
     "安全 Security",
     "弃用 Deprecated",
+    "文档 Documentation",
+    "内部 Internal",
 )
 
 # #2049(2026-12-26):小节名比对不分中英先后——2026-12-19 起活文件实际写入
@@ -113,7 +118,8 @@ for _entry in _CANONICAL:
 
 def _section_class(name: str) -> str | None:
     """小节头名 → 规范类名(不分中英先后,#2049);不在清单里返回 None
-    (如「文档 Documentation」不参与查重)。"""
+    (#2049 评审 P2-2 起清单含「文档 Documentation」「内部 Internal",
+    活文件在用的非 KaC 小节名同样查重)。"""
     return _SECTION_CLASS.get(frozenset(name.split()))
 
 _SECTION = re.compile(r"^## (.+?)\s*$")
@@ -255,6 +261,56 @@ def _collect_unreleased_items(
             cur.append((lineno, line))
     flush()
     return groups
+
+
+def _buried_indent_items(text: str) -> list[tuple[str, int, int]]:
+    """#2051 回修(review-2049 P1):未发版段里「空行之后、缩进深于本小节
+    基线的 `- ` 行」= 被缩进藏起来的条目——渲染挂成上一条的子列表,
+    _collect_unreleased_items 也当嵌套子列表跳过,整块掉出 R8(本次基线
+    −4 的来源)。返回 (小节名, 行号, 缩进) 列表。紧跟上一条目行(无空行)
+    的深 `- ` 行是合法嵌套子列表,不算(2026-12-25 评审 P2-2 现成写法)。"""
+    out: list[tuple[str, int, int]] = []
+    in_un = False
+    in_fence = False
+    cur_sec = ""
+    base_indent = -1
+    prev_blank = True
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            prev_blank = False
+            continue
+        if in_fence:
+            continue
+        m = _SECTION.match(line)
+        if m:
+            in_un = m.group(1).strip().lstrip("[").rstrip("]") == "Unreleased"
+            cur_sec = ""
+            base_indent = -1
+            prev_blank = False
+            continue
+        if not in_un:
+            continue
+        sub = _SUBSECTION.match(line)
+        if sub:
+            cur_sec = sub.group(1).strip()
+            base_indent = -1
+            prev_blank = False
+            continue
+        stripped = line.lstrip()
+        if stripped.startswith(">"):
+            continue
+        if not stripped:
+            prev_blank = True
+            continue
+        if stripped.startswith("- ") and cur_sec:
+            indent = len(line) - len(stripped)
+            if base_indent < 0:
+                base_indent = indent
+            elif indent > base_indent and prev_blank:
+                out.append((cur_sec, lineno, indent))
+        prev_blank = False
+    return out
 
 
 def _unpaired_items(items: list[tuple[int, str]]) -> list[tuple[int, str]]:
@@ -536,6 +592,17 @@ def check_text(text: str, pairing_baseline: dict[str, list[str]] | None = None) 
                     "—— 中英两条按票号对应补齐,或核对是不是贴错了条"
                     "(按票号对应,点名行未必是落单那条)"
                 )
+    # #2051 回修(review-2049 P1):缩进闸——空行之后深于小节基线的 `- `
+    # 行逐行点名。R1 重复小节 / R5 重复版本头已红时不再叠报(段边界不可信,
+    # 宁少算,与 R8 同一口径)。
+    if not dup_header and not r1_dup:
+        for sec, ln, indent in _buried_indent_items(text):
+            problems.append(
+                f"{ln}: Unreleased 小节「{sec}」有一条被缩进藏起来的条目"
+                f"(缩进 {indent} 格,深于该小节基线)—— 渲染会挂成上一条的"
+                "子列表,配对检查也看不见它;把这一块条目(含续行)去掉多余"
+                "前导空格,齐到本小节其余条目的缩进"
+            )
     return problems
 
 
