@@ -12,5 +12,5 @@
 export { ROOT, DOCS_ROOT, FROZEN_DAYS, RSS_FRESH_DAYS, checkPrivateIp, pinnedLookup, safeFetch } from "./tools/shared.mjs";
 export { classifyChannelError, classifyWebStatus, classifyMcpSearchError } from "./tools/envelope.mjs";
 export { GH_WRITE_SUBCOMMANDS, checkReadablePath, resolveField, closureCheck, ResultRegistry } from "./tools/registry.mjs";
-export { matrixScanCli, matrixArtifactText, anchorSweepCli, sameStartAuditCli, sourceCategoriesCli, SOURCE_CATEGORIES_SCRIPT, ghIssueCreate, ghIssueListTitles, countFeedKeys } from "./tools/measurement.mjs"; // #479 乙:同起点审计定时腿 CLI 单源;sourceCategoriesCli=#1487 源分类只读命令;#958/#1522:全量票清单(含已关)查重面
+export { matrixScanCli, matrixArtifactText, anchorSweepCli, retentionStatusCli, sameStartAuditCli, sourceCategoriesCli, SOURCE_CATEGORIES_SCRIPT, ghIssueCreate, ghIssueListTitles, countFeedKeys } from "./tools/measurement.mjs"; // #479 乙:同起点审计定时腿 CLI 单源;sourceCategoriesCli=#1487 源分类只读命令;retentionStatusCli=#2000 留档状态只读命令;#958/#1522:全量票清单(含已关)查重面
 export { normalizeJinaRead, parseSerp, parseRss, parseMcpSearchText } from "./tools/discovery.mjs";
