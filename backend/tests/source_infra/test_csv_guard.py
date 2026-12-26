@@ -200,7 +200,7 @@ HONY_BAD_HEADER = HONY_GOOD.replace(
 def _hony_download(aggregate_files, tmp_path, monkeypatch):
     from ipdb._sources.honyport import AGGREGATE_DIR_ENV, HonyportSource
     agg = tmp_path / "agg"
-    agg.mkdir(exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
+    agg.mkdir()
     for name, text in aggregate_files.items():
         (agg / name).write_text(text)
     monkeypatch.setenv(AGGREGATE_DIR_ENV, str(agg))

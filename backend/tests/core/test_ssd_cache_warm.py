@@ -801,8 +801,8 @@ def test_startup_round_absorbs_pending_requests(monkeypatch, caplog):
         assert _wait_until(lambda: reads.value() == 1, 5)
     # 负向断言(卡 4 U7):启动整读应吸收等待期间的请求,不连读两遍;
     # 「不再多读」等的是不发生,只能等墙钟。整读已确完成(reads==1),
-    # 重复读若会发生必紧跟其后;秒数取启动等待循环步进的量级 2s 足够
-    # buggy 版冒头。
+    # 重复读若会发生必紧跟其后;秒数取产品侧启动等待循环步进
+    # _warm._STARTUP_POLL_S(1.0s)的 2 倍,足够 buggy 版冒头。
     _ABSORB_QUIET_PROBE_S = 2
     time.sleep(_ABSORB_QUIET_PROBE_S)
     assert reads.value() == 1, "启动整读应吸收等待期间的请求,不连读两遍"
