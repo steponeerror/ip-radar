@@ -399,7 +399,7 @@
 
 ### Changed 变更
 - **服务关停时先停再等后台线程(#2055)**:后台线程统一登记,关停时按登记倒序叫停并限时等它们收尾(共 5 秒,与上一条共用同一个预算),没等完的记一条错误日志点名;此前只叫停不等待,进程退出时被硬杀。
-- "Shutdown now stops background threads in reverse registration order and waits up to 5 s (same 5-second budget as the previous entry, #2055); unfinished ones are named in an error log. Before, they were only signalled and hard-killed at exit."
+- "Shutdown now stops background threads in reverse order and waits up to 5 s (same budget as the previous entry, #2055); unfinished ones get an error log. Before: signal-only, hard-killed at exit."
 - **关停时先取消排队和在飞任务,最多等 5 秒,超时打 ERROR;合入前是硬杀(#2055 卡 4-1)**:UpdateManager 在 import 期自登记进后台登记处,main.lifespan 收尾经登记处调 `cancel_all` + `wait_idle`(总时限 5 秒,剩余预算按登记件倒序均分)——修前 SIGTERM 后 worker 线程被硬杀,可能还在写原始文件、rebuild-log.ndjson 和 LMDB;超时未等完的登记件打一行 ERROR,不再阻塞关停。
 - "On shutdown queued and in-flight tasks are cancelled first, with at most 5 seconds of waiting and an ERROR line on timeout; before this PR they were hard-killed (#2055 card 4-1)": UpdateManager self-registers with the background registry at import time, and main.lifespan calls `cancel_all` + `wait_idle` through the registry at shutdown (5-second overall budget, split evenly in reverse registration order) — previously SIGTERM hard-killed the worker threads, possibly mid-write to raw files, rebuild-log.ndjson and LMDB; a registry entry not settled in time logs one ERROR line and never blocks shutdown.
 - **`key_replay.py`:`--compare` 流式读基线、单遍判定(#1996 U4)**:基线不再整份 orjson.loads,`_Framer` 逐成员读、回放一个判一个,峰值匿名内存约 240 MiB(旧 CLI 峰值 RSS 3.7 GiB);判据退码输出逐字不变。测试 55 条(先红 10 红 3 守护绿;回修补缺键 / 重复键两条带变异红证;块边界穷举 40 档)。
