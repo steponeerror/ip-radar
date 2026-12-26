@@ -4,6 +4,8 @@ import logging
 
 import psutil
 
+from ipdb import _background
+
 logger = logging.getLogger(__name__)
 
 # 滞回阈值(百分比 of total)
@@ -71,19 +73,29 @@ class MemoryValve:
     def start_sampler(self, cv: threading.Condition,
                       stop_event: threading.Event, interval: float = 2.0) -> None:
         """启动 daemon 采样线程。target 变化时 cv.notify_all(唤醒 _worker)。"""
+        name = _background.unique_name("memory-valve-sampler")
+
         def _loop():
-            while not stop_event.is_set():
-                prev = self.target_capacity
-                try:
-                    self.update_from_sample()
-                except Exception:
-                    logger.exception("memory valve sampler error; keeping last target")
-                if self.target_capacity != prev:
-                    with cv:
-                        cv.notify_all()
-                stop_event.wait(interval)
+            try:
+                while not stop_event.is_set():
+                    prev = self.target_capacity
+                    try:
+                        self.update_from_sample()
+                    except Exception:
+                        logger.exception("memory valve sampler error; keeping last target")
+                    if self.target_capacity != prev:
+                        with cv:
+                            cv.notify_all()
+                    stop_event.wait(interval)
+            finally:
+                _background.unregister(name)
 
         t = threading.Thread(target=_loop, daemon=True, name="memory-valve-sampler")
+        # 先登记再 start(U4 §11-1):线程几微秒就干完时,退出方的注销
+        # 不会跑在登记之前。start() 抛异常留下的登记无害——等待动作对
+        # 没起过的线程直接回「已结束」。
+        _background.register(name, stop_event.set,
+                             lambda limit: _background.join_thread(t, limit))
         t.start()
 
 

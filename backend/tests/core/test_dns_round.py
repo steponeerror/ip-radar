@@ -269,7 +269,7 @@ def test_backoff_thread_success_after_failures():
     st = ResolverState(spec=_spec(), probe_fn=probe_fn, wait_fn=wait_fn,
                        now_fn=now_fn)
     assert st.start_background() is True
-    st.join_for_test(5.0)
+    st.join(5.0)
     assert calls["n"] == 6
     assert delays == [60.0, 120.0, 240.0, 480.0, 600.0]
     assert st.status == "ok"
@@ -312,7 +312,7 @@ def test_backoff_thread_unreachable_then_stop():
     # 退避等待中途叫停:线程立刻退出
     st.stop()
     release.set()
-    st.join_for_test(5.0)
+    st.join(5.0)
     assert not st._thread.is_alive()
 
 
