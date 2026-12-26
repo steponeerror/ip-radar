@@ -180,12 +180,11 @@ class Recorder:
 
     def record(self, now: float, channels=CHANNELS, d_fn=None) -> dict:
         out = {}
-        marks = {}
-        marks[0] = time.perf_counter()
+        marks = [time.perf_counter()]
         if "D" in channels:
             fn = d_fn or self._autoclose.stale_free_sources
             out["D"] = sorted(fn(set(self.names), now=now, registry=self.reg))
-        marks[1] = time.perf_counter()
+        marks.append(time.perf_counter())
         items = []
 
         def stub(**kw):
@@ -197,7 +196,7 @@ class Recorder:
             with mock.patch.object(self._ops_items, "create_item", stub):
                 self._detectors.run_staleness_detector(self.sources, now=now)
             out["F"] = items
-        marks[2] = time.perf_counter()
+        marks.append(time.perf_counter())
         if "G" in channels:
             g = {}
             with mock.patch.object(time, "time", lambda: now):
@@ -206,7 +205,7 @@ class Recorder:
                     h = info.get("health") if isinstance(info.get("health"), dict) else info
                     g[s.name] = {k: h.get(k) for k in G_KEYS}
             out["G"] = g
-        marks[3] = time.perf_counter()
+        marks.append(time.perf_counter())
         if "C" in channels:
             snaps = []
             for s in self.sources:
@@ -230,7 +229,7 @@ class Recorder:
             truncate_alert_state(self.db)
             self._alerts.evaluate(snaps, now)
             out["C"] = read_alert_state(self.db)
-        marks[4] = time.perf_counter()
+        marks.append(time.perf_counter())
         for k, a, b in zip(CHANNELS, marks[0:4], marks[1:5]):
             if k in channels:
                 self.t_all[k] += b - a
@@ -259,7 +258,7 @@ def read_alert_state(db: Path) -> list:
 def _build_workdir(data_dir: Path, work: Path) -> Path:
     """符号链接农场 + alerts.db 拷贝;alerts.db 必须跳过链接(后拷会穿链接
     写进镜像)。返回拷贝路径。"""
-    work.mkdir(parents=True)
+    work.mkdir(parents=True, exist_ok=True)  # main() 传 mkdtemp 已建好的目录
     n = 0
     for entry in sorted(data_dir.iterdir()):
         if entry.name == "alerts.db":
