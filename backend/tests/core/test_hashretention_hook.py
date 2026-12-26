@@ -1241,3 +1241,177 @@ def test_lag_kind_table():
     assert round_age_s({"epoch": 2, "round_at": "garbage"}, now) is None
     assert round_age_s(jour(90), now) == 90.0
     assert round_age_s(None, now) is None
+
+
+# ── #1999:lag_rows(/api/sources 行表)+ 路由接线 ────────────────
+
+def test_lag_rows_reports_each_coarse_state(tmp_path, monkeypatch):
+    """#1999 单元 B:四种粗态各一条 + 不参与留档的源为 None;
+    行恰好 {state, archived_epoch, keys_epoch, age_s} 四键。"""
+    from ipdb._hashretention import lag_rows
+    import ipdb._hashretention as _hr
+
+    # behind:键库纪元 2、从不归档、.ptr 拨回 2 小时前
+    src, root = _behind_fixture(tmp_path, monkeypatch)
+    ptr = _db.ptr_path(_strkeys.keys_base(src))
+    old = time.time() - 7200
+    os.utime(ptr, (old, old))
+    rows = lag_rows([src], root=root)
+    row = rows["lagging"]
+    assert row is not None and row["state"] == "behind"
+    assert set(row.keys()) == {"state", "archived_epoch", "keys_epoch",
+                               "age_s"}
+    assert row["keys_epoch"] == 2 and row["archived_epoch"] is None
+    assert 7000 < row["age_s"] < 7400
+
+    # interrupted:在途登记属主死(pid 0);age_s = 这一轮开始至今
+    meta = read_meta(root)
+    started = datetime.now(timezone.utc) - timedelta(hours=1)
+    meta["in_progress"] = {"lagging": {"epoch": 2,
+                                       "round_at": fmt_round(started),
+                                       "pid": 0, "pid_created": 0.0}}
+    write_meta(root, meta)
+    row = lag_rows([src], root=root)["lagging"]
+    assert row["state"] == "interrupted"
+    assert 3500 < row["age_s"] < 3700
+
+    # long_running:属主活(自己进程)、round_at 3 小时前
+    meta = read_meta(root)
+    meta["in_progress"] = {"lagging": {
+        "epoch": 2, "round_at": fmt_round(datetime.now(timezone.utc)
+                                          - timedelta(hours=3)),
+        "pid": os.getpid(),
+        "pid_created": psutil.Process().create_time()}}
+    write_meta(root, meta)
+    row = lag_rows([src], root=root)["lagging"]
+    assert row["state"] == "long_running"
+    assert 10700 < row["age_s"] < 10900
+
+    # ok:归档追平后 synced → ok
+    assert archive_source_keys(src, root=root, round_at=FIXED_NOW) is not None
+    row = lag_rows([src], root=root)["lagging"]
+    assert row is not None and row["state"] == "ok"
+    assert row["archived_epoch"] == row["keys_epoch"] == 2
+
+    # 不声明 hash 键型的源:键在、值为 None
+    src.key_types = ("domain",)
+    assert lag_rows([src], root=root) == {"lagging": None}
+
+
+def test_lag_rows_never_raises(tmp_path, monkeypatch):
+    """#1999 单元 B:缺属性的假对象 → None、不抛(照 lag_state 兜错)。"""
+    from ipdb._hashretention import lag_rows
+
+    class _Junk:
+        pass
+
+    rows = lag_rows([_Junk()], root=tmp_path)
+    assert isinstance(rows, dict) and list(rows.values()) == [None]
+
+
+def _stub_plain_source_1999(name="plain"):
+    """普通源桩(形状照 test_keys_status._stub_plain_source,改名免混)。"""
+    return {
+        "name": name, "enabled": True, "category": "geo_asn",
+        "archetype": "offline", "fields": ["country"], "reliability": 0.5,
+        "authoritative_for": [], "classification_type": None, "url": None,
+        "private": False, "stale_days": 7,
+        "health": {"name": name, "loaded": True, "record_count": 1,
+                   "last_updated": None, "is_stale": False, "covered_ips": 0,
+                   "covered_v6_nets": 0, "error": None},
+    }
+
+
+def test_sources_route_carries_retention_lag_on_real_fixture(
+        tmp_path, monkeypatch, client_as_admin):
+    """#1999 单元 C:真夹具源装进注册表 → GET /api/sources 那一行带
+    retention_lag(behind / keys_epoch 2)。"""
+    import main
+    src, root = _behind_fixture(tmp_path, monkeypatch)
+    ptr = _db.ptr_path(_strkeys.keys_base(src))
+    old = time.time() - 7200
+    os.utime(ptr, (old, old))
+    # 不走真 Registry(其 source_info 要源对象带 health 等清单字段,_S 夹具
+    # 没有);只把「行名单」与「源对象表」替换掉,lag_rows / lag_state /
+    # lag_kind 全部照真跑 —— 路由接线 + 真夹具 behind 状态都验到。
+    class _RegStub:
+        def __init__(self, srcs):
+            self._srcs = srcs
+        def sources(self):
+            return self._srcs
+    row = {"name": "lagging", "enabled": True, "category": "geo_asn",
+           "archetype": "offline", "fields": ["country"], "reliability": 0.5,
+           "authoritative_for": [], "classification_type": None, "url": None,
+           "private": False, "stale_days": 7,
+           "health": {"name": "lagging", "loaded": True, "record_count": 1,
+                      "last_updated": None, "is_stale": False,
+                      "covered_ips": 1, "covered_v6_nets": 0, "error": None}}
+    monkeypatch.setattr(main, "list_sources", lambda: [row])
+    monkeypatch.setattr(main, "_ipdb_registry", _RegStub([src]))
+    monkeypatch.setattr(main, "read_overview", lambda: [])
+    resp = client_as_admin.get("/api/sources")
+    assert resp.status_code == 200
+    rows = {r["name"]: r for r in resp.json()}
+    lag = rows["lagging"]["retention_lag"]
+    assert lag is not None and lag["state"] == "behind"
+    assert lag["keys_epoch"] == 2
+
+
+def test_sources_route_emits_null_without_retention_row(monkeypatch,
+                                                        client_as_admin):
+    """#1999 单元 C:行表里没有的源 → retention_lag 是 null(不是缺键)。"""
+    import main
+    monkeypatch.setattr(main, "list_sources",
+                        lambda: [_stub_plain_source_1999("plain"),
+                                 _stub_plain_source_1999("other")])
+    monkeypatch.setattr(main, "read_overview", lambda: [])
+    monkeypatch.setattr(
+        main._ipdb_hashretention, "lag_rows",
+        lambda sources, **kw: {"plain": {"state": "interrupted",
+                                         "archived_epoch": 1,
+                                         "keys_epoch": 2, "age_s": 60.0}})
+    resp = client_as_admin.get("/api/sources")
+    assert resp.status_code == 200
+    rows = {r["name"]: r for r in resp.json()}
+    assert rows["plain"]["retention_lag"] == {
+        "state": "interrupted", "archived_epoch": 1, "keys_epoch": 2,
+        "age_s": 60.0}
+    assert rows["other"]["retention_lag"] is None
+
+
+def test_sources_route_retention_lag_private_not_leaked_anonymous(
+        monkeypatch, auth_client):
+    """#1999 单元 C:匿名照旧 404,响应不出现 retention_lag / 私源名
+    (auth_client = admin 已配置但未登录 → 管理端点匿名 404)。"""
+    import main
+    priv = _stub_plain_source_1999("priv_secret_1999")
+    priv["private"] = True
+    monkeypatch.setattr(main, "list_sources", lambda: [priv])
+    monkeypatch.setattr(main, "read_overview", lambda: [])
+    resp = auth_client.get("/api/sources")
+    assert resp.status_code == 404
+    assert "retention_lag" not in resp.text
+    assert "priv_secret_1999" not in resp.text
+
+
+def test_patch_source_response_carries_retention_lag(monkeypatch,
+                                                     client_as_admin):
+    """#1999 单元 C:PATCH 响应同一行模型带 retention_lag;行表空 → null。"""
+    import main
+    stub = _stub_plain_source_1999("plain")
+    monkeypatch.setattr(main, "set_source_enabled", lambda name, enabled: stub)
+    monkeypatch.setattr(
+        main._ipdb_hashretention, "lag_rows",
+        lambda sources, **kw: {"plain": {"state": "ok",
+                                         "archived_epoch": 2,
+                                         "keys_epoch": 2, "age_s": 5.0}})
+    resp = client_as_admin.patch("/api/sources/plain", json={"enabled": False})
+    assert resp.status_code == 200
+    assert resp.json()["retention_lag"] == {"state": "ok",
+                                            "archived_epoch": 2,
+                                            "keys_epoch": 2, "age_s": 5.0}
+    monkeypatch.setattr(main._ipdb_hashretention, "lag_rows",
+                        lambda sources, **kw: {})
+    resp = client_as_admin.patch("/api/sources/plain", json={"enabled": True})
+    assert resp.status_code == 200
+    assert resp.json()["retention_lag"] is None
