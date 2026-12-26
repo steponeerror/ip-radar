@@ -1315,6 +1315,18 @@ def test_lag_rows_never_raises(tmp_path, monkeypatch):
     assert isinstance(rows, dict) and list(rows.values()) == [None]
 
 
+def test_lag_rows_folds_anomaly_into_ok(tmp_path, monkeypatch):
+    """#1999:R1 未裁,留档纪元新于键库的源并进 ok(接口枚举没有 anomaly)。"""
+    from ipdb._hashretention import lag_rows
+    src, root = _behind_fixture(tmp_path, monkeypatch)
+    meta = read_meta(root)
+    meta["sources"]["lagging"] = {"epoch": 3, "round_at": fmt_round(FIXED_NOW)}
+    write_meta(root, meta)
+    row = lag_rows([src], root=root)["lagging"]
+    assert row is not None and row["state"] == "ok"
+    assert row["archived_epoch"] == 3 and row["keys_epoch"] == 2
+
+
 def _stub_plain_source_1999(name="plain"):
     """普通源桩(形状照 test_keys_status._stub_plain_source,改名免混)。"""
     return {
