@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { detailOf, logPhaseEnter, logPhaseDone, logDeepSpawn, logDeepVerdict, logDeepFail } from "../../pipeline-core/pipeline/phase-log.mjs";
 import { ARTIFACTS as A } from "../../pipeline-core/artifacts.mjs";
+import { tickMs } from "./helpers/tick-ms.mjs"; // 忙等一毫秒共用助手(同毫秒两写钟相等=间歇误判;U9 由固定等待改来)
 
 const capture = (fn) => {
   const lines = [];
@@ -28,7 +29,7 @@ test("有进入行时退出行仍带秒数尾巴(回归面)", async (t) => {
   const dir = tmpDir();
   fs.writeFileSync(path.join(dir, A.DISCOVER_SCAN), JSON.stringify({ candidates: [1, 2] }));
   capture((write) => logPhaseEnter({ prefix: "[t]", name: "SCAN", dir, write }));
-  await new Promise((r) => setTimeout(r, 20)); // 保证相减 > 0
+  tickMs(); // 保证相减 > 0
   const lines = capture((write) => logPhaseDone({ prefix: "[t]", name: "SCAN", dir, write }));
   assert.match(lines[0], /\[t\] SCAN 完成:候选 2,\d+\.\ds\n$/);
   fs.rmSync(dir, { recursive: true, force: true });
@@ -84,7 +85,7 @@ test("#1370 DEEP 子任务失败降级补回收行:logDeepFail 打「→ 失败�
     logDeepSpawn({ prefix: "[t]", write, k: 1, n: 2, hid: "hf" });
   });
   assert.match(lines[0], /\[t\] 深查 1\/2:hf\n$/);
-  await new Promise((r) => setTimeout(r, 20));
+  tickMs(); // 保证相减 > 0
   const failLines = capture((write) => logDeepFail({ prefix: "[t]", write, k: 1, n: 2, hid: "hf" }));
   assert.match(failLines[0], /\[t\] 深查 1\/2:hf → 失败,\d+\.\ds\n$/, "证红=旧码失败降级只有放出行没有回收行,deepSpawnAt 键也不清");
   const after = capture((write) => logDeepVerdict({ prefix: "[t]", write, k: 1, n: 2, hid: "hf", verdict: "unresolved" }));
@@ -111,7 +112,7 @@ test("logDeepSpawn→logDeepVerdict 相减补 <耗时>s;未 spawn(恢复重入)�
     logDeepSpawn({ prefix: "[t]", write, k: 1, n: 1, hid: "h1" });
   });
   assert.match(lines2[0], /\[t\] 深查 1\/1:h1\n$/);
-  await new Promise((r) => setTimeout(r, 20));
+  tickMs(); // 保证相减 > 0
   const lines3 = capture((write) => logDeepVerdict({ prefix: "[t]", write, k: 1, n: 1, hid: "h1", verdict: "refuted" }));
   assert.match(lines3[0], /\[t\] 深查 1\/1:h1 → refuted,\d+\.\ds\n$/, "spawn→verdict 相减出耗时;证红=去掉 phase-log 的 deepSpawnAt 记时,耗时尾巴缺席本断言红");
 });
