@@ -1,0 +1,202 @@
+"""scripts/memlock.sh `--free-bytes` 行为测试(#2040 u2a)。
+
+只测仓内副本 scripts/memlock.sh 的行为(退出码 / stdout / stderr),
+不碰真身 ~/.pi/agent/scripts/memlock.sh。
+"""
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = REPO_ROOT / "scripts" / "memlock.sh"
+
+# 本机 reg.exe query 原文(2026-12-26 13:03 抄;每行结尾 \r\n 由 tr -d '\r' 处理)
+LXSS_ONE = (
+    "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\r\n"
+    "    DefaultVersion    REG_DWORD    0x2\r\n"
+    "    NatIpAddress    REG_SZ    172.22.183.87\r\n"
+    "    DefaultDistribution    REG_SZ    {2f5ed100-fd45-42bd-9e3e-bf75583759de}\r\n"
+    "\r\n"
+    "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\{2f5ed100-fd45-42bd-9e3e-bf75583759de}\r\n"
+    "    State    REG_DWORD    0x1\r\n"
+    "    DistributionName    REG_SZ    Ubuntu\r\n"
+    "    Version    REG_DWORD    0x2\r\n"
+    "    BasePath    REG_SZ    \\\\?\\G:\\wsl\\Ubuntu\r\n"
+    "    Flags    REG_DWORD    0xf\r\n"
+    "    DefaultUid    REG_DWORD    0x3e8\r\n"
+    "    Flavor    REG_SZ    ubuntu\r\n"
+    "    OsVersion    REG_SZ    24.04\r\n"
+    "\r\n"
+)
+
+
+def run_script(env, *args):
+    return subprocess.run(
+        ["bash", str(SCRIPT), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def base_env(tmp_path):
+    env = os.environ.copy()
+    env["MEMLOCK_FREE_FILE"] = str(tmp_path / "free.txt")
+    env["MEMLOCK_DIR"] = str(tmp_path)  # 测试不碰真车道(/tmp/ipradar-memlock)的状态文件
+    env.pop("MEMLOCK_FREE_PATH", None)
+    env.pop("WSL_DISTRO_NAME", None)
+    return env
+
+
+def test_free_bytes_prints_injected_number(tmp_path):
+    env = base_env(tmp_path)
+    (tmp_path / "free.txt").write_text("25000000000")
+    r = run_script(env, "--free-bytes")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "25000000000\n"
+    # 不包命令:--free-bytes 后面跟命令 → 退 77
+    r2 = run_script(env, "--free-bytes", "--", "true")
+    assert r2.returncode == 77, r2.stderr
+    assert r2.stdout == ""
+
+
+def test_free_bytes_exits_3_when_unreadable(tmp_path):
+    env = base_env(tmp_path)
+    env["MEMLOCK_FREE_FILE"] = "/nonexistent"
+    r = run_script(env, "--free-bytes")
+    assert r.returncode == 3, r.stderr
+    assert r.stdout == ""
+    assert "读不到真实盘余量" in r.stderr
+
+
+def test_free_bytes_exits_3_non_wsl_bad_path(tmp_path):
+    # 非 WSL,host_disk_free 原样给出 MEMLOCK_FREE_PATH(非 WSL 分支恒 return 0 + 打印路径),
+    # 指向不存在的目录 → stat 失败 → free_bytes 退 1 → 脚本退 3
+    env = base_env(tmp_path)
+    env.pop("MEMLOCK_FREE_FILE", None)  # 走真实探针路径,不用注入文件
+    env["MEMLOCK_FREE_PATH"] = "/nonexistent"
+    r = run_script(env, "--free-bytes")
+    assert r.returncode == 3, r.stderr
+    assert r.stdout == ""
+    assert "读不到真实盘余量" in r.stderr
+
+
+def test_free_bytes_exits_3_wsl_no_reg_exe(tmp_path):
+    # WSL 但 PATH 上没有 reg.exe(WSL_DISTRO_NAME 设了假值、PATH 只留系统目录)→
+    # host_disk_free 三次全败退 1 → 脚本退 3;CI 上也能跑(WSL 环境、
+    # PATH 里没有 reg.exe,重试循环三次全败、两次间隔 sleep 共 ≥2 秒)
+    env = base_env(tmp_path)
+    env.pop("MEMLOCK_FREE_FILE", None)  # 走真实探针路径,不用注入文件
+    env["WSL_DISTRO_NAME"] = "x"
+    env["PATH"] = "/usr/bin:/bin"
+    r = run_script(env, "--free-bytes")
+    assert r.returncode == 3, r.stderr
+    assert r.stdout == ""
+    assert "读不到真实盘余量" in r.stderr
+
+
+def test_lxss_basepath_parses_registry_output():
+    text = SCRIPT.read_text(encoding="utf-8")
+    m = re.search(r"^lxss_basepath\(\) \{.*?^\}", text, re.S | re.M)
+    assert m, "memlock.sh 里抽不到 lxss_basepath 函数(M7 红)"
+    fn = m.group(0)
+
+    def call(fixture, distro):
+        return subprocess.run(
+            ["bash", "-c", f'{fn}\nlxss_basepath "{distro}"'],
+            input=fixture,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    # 1. 本机原文,一个发行版 Ubuntu
+    r = call(LXSS_ONE, "Ubuntu")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "\\\\?\\G:\\wsl\\Ubuntu\n"
+
+    # 2. 两个发行版,按名字取(只换 GUID 和 DistributionName,别动 BasePath 里的 Ubuntu)
+    other = LXSS_ONE.replace(
+        "{2f5ed100-fd45-42bd-9e3e-bf75583759de}", "{aaaa1111-0000-0000-0000-000000000000}"
+    ).replace("REG_SZ    Ubuntu", "REG_SZ    Ubuntu-22.04")
+    two = other + LXSS_ONE
+    r = call(two, "Ubuntu")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "\\\\?\\G:\\wsl\\Ubuntu\n"
+
+    # 3. 名字对不上但只有一个发行版 → 用它(原型的规则)
+    r = call(LXSS_ONE, "Debian")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "\\\\?\\G:\\wsl\\Ubuntu\n"
+
+    # 4. 乱码 → 退 1、stdout 空;空输入 → 退 1
+    r = call("garbage\r\nnothing here\r\n", "Ubuntu")
+    assert r.returncode == 1
+    assert r.stdout == ""
+    r = call("", "Ubuntu")
+    assert r.returncode == 1
+    assert r.stdout == ""
+
+    # 5. 两个发行版、名字都对不上 → 退 1(防止读错盘的那条分支;单个发行版才允许兜底)
+    r = call(two, "Debian")
+    assert r.returncode == 1
+    assert r.stdout == ""
+
+
+def test_free_bytes_reads_local_disk_off_wsl(tmp_path):
+    env = os.environ.copy()
+    env["MEMLOCK_DIR"] = str(tmp_path)  # 测试不碰真车道
+    env.pop("WSL_DISTRO_NAME", None)
+    env.pop("MEMLOCK_FREE_FILE", None)
+    env["MEMLOCK_FREE_PATH"] = str(tmp_path)
+    r = run_script(env, "--free-bytes")
+    assert r.returncode == 0, r.stderr
+    got = int(r.stdout.strip())
+    st = os.statvfs(tmp_path)
+    want = st.f_bavail * st.f_frsize
+    assert abs(got - want) < want * 0.02, f"{got} vs statvfs {want}"
+
+
+def test_real_wsl_probe_reads_host_disk(tmp_path):
+    if (
+        "WSL_DISTRO_NAME" not in os.environ
+        or shutil.which("wslpath") is None
+        or shutil.which("reg.exe") is None
+    ):
+        pytest.skip("非 WSL 或缺 reg.exe / wslpath")
+    distro = os.environ["WSL_DISTRO_NAME"]
+    # python 一侧独立实现:自己调 reg.exe 找本发行版的 BasePath
+    q = subprocess.run(
+        ["reg.exe", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss", "/s"],
+        capture_output=True, text=True, timeout=20,
+    )
+    base_win = None
+    cur_name = None
+    for line in q.stdout.splitlines():
+        s = line.strip()
+        if s.startswith("HKEY_") and "\\Lxss\\" in s:
+            cur_name = None
+        elif s.startswith("DistributionName"):
+            cur_name = s.split("REG_SZ")[-1].strip()
+        elif s.startswith("BasePath") and cur_name == distro:
+            base_win = s.split("REG_SZ")[-1].strip()
+            break
+    assert base_win, f"reg.exe 里找不到 {distro} 的 BasePath"
+    wslp = subprocess.run(["wslpath", "-u", base_win], capture_output=True, text=True, timeout=20)
+    base = wslp.stdout.strip()
+    st = os.statvfs(base)
+    want = st.f_bavail * st.f_frsize
+    env = os.environ.copy()
+    env["MEMLOCK_DIR"] = str(tmp_path)  # 测试不碰真车道
+    env.pop("MEMLOCK_FREE_FILE", None)
+    env.pop("MEMLOCK_FREE_PATH", None)
+    r = run_script(env, "--free-bytes")
+    assert r.returncode == 0, r.stderr
+    got = int(r.stdout.strip())
+    assert abs(got - want) < want * 0.02, f"{got} vs statvfs {want}"
