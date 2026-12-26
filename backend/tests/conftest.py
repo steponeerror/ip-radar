@@ -521,9 +521,9 @@ def background_threads_teardown():
     """每测收尾:把用例里登记过的后台线程停掉并等完(卡 4 / #2055)。
 
     定义在 no_inflight_leaks 之前:autouse 的收尾顺序和定义顺序相反,
-    这样它的收尾排在清点之后,不抢在清点前面把在飞任务取消掉。现在
-    产品代码还没有人登记,对现有测试是空操作;U3 起 _ensure_* 登记
-    后,这里就是每测的关停路径。"""
+    这样它的收尾排在清点之后,不抢在清点前面把在飞任务取消掉。已登记:
+    import 期单例 UpdateManager(卡 4 U3);每测收尾对它取消并等闲;
+    _ensure_* 各件随 U4 起登记。"""
     from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
     before = set(_background.names())
     yield
