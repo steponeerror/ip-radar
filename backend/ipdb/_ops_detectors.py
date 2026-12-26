@@ -48,10 +48,9 @@ _scheduler.scan 的 on_scan try/except):探测面故障只 log,不反噬任务
 - 超龄探测器(run_staleness_detector → RefreshScheduler.on_scan):内容
   年龄 > 2× 刷新周期 → 产条(spec §2「45h/12h 实证案例」:日更源内容
   45h 旧,> 2×12h 应产条,而告警面阈值 max(stale_days×24, observed×4)
-  = 48h 拦不住——探测器补此细粒度空档)。刷新周期 = _scheduler.
-  _period_of(stale_days, 声明的 refresh_period_h)(现成信号:声明刷新
-  周期的源按声明,日更源 12h 槽位,其余 stale_days×24h,同一拼写一处
-  来源,不自造第二套周期语义);恰 2× 不产(严格大于)。
+  = 48h 拦不住——探测器补此细粒度空档)。取数、换算周期、2 倍线的比较
+  都走 `_sources/_freshness`(`observe` + `judge`);没有数据文件不产条目。
+  恰 2× 不产(严格大于)。
   挂 scheduler 扫描尾:扫描节律即探测节律,源清单就地取。无数据文件
   (mtime None)不产:无内容年龄证据,冷启动/首拉未成不是超龄(拉不到
   的因归下载失败探测器;无证据≠清白,但也无证据即无话)。
@@ -64,15 +63,12 @@ from pathlib import Path
 
 from . import _ops_items
 from ._fail_classify import classify_failure as _classify_failure
-from ._scheduler import RefreshScheduler, _period_of
 
 logger = logging.getLogger(__name__)
 
 # severity 门线:连续失败 ≥3 → high(票 #154;本值 3 未随 #371 把
 # _alerts._FAIL_COUNT 下调到 2 一起调,是否跟随待裁——#1727 订正注释)
 DOWNLOAD_FAIL_HIGH_THRESHOLD = 3
-# 超龄系数:内容年龄 > 2× 刷新周期(spec #152 §2)
-STALENESS_FACTOR = 2
 # cause_group 闭集词表(冻结于 T2,票 #154):真源 = spec #152 §2 的两类
 # 确定性探测器——下载失败/内容超龄;_ops_items 存储层只保证非空不校验
 # 闭集,新组须经 spec 裁决入此表,不许调用点散写字面。
@@ -289,25 +285,14 @@ def run_staleness_detector(sources, now=None) -> None:
         path = getattr(source, "_path", None)
         if not isinstance(path, (str, Path)):
             continue
-        # 内容 mtime 一律走规范信号源 RefreshScheduler._read_mtime(目录型源
-        # = _data_files() 声明清单里最新的文件;没有钩子或钩子抛异常、
-        # 清单里出现目录时才退回目录内全部普通文件。线上判例 2026-10-03:重写
-        # 文件不改目录 mtime,只看目录会把新鲜多 feed 源误判 46 天过期。
-        # 受影响真实源:cn_isp isp/、cloud_ranges/、rir_abuse)。None(无
-        # 文件/空目录)→ 跳过:无内容年龄证据不产。
-        mtime = RefreshScheduler._read_mtime(source)
-        if mtime is None:
-            continue                       # 无文件 = 无内容年龄证据,不产
-        stale_days = int(getattr(source, "stale_days", 7) or 7)
-        # #1169:声明刷新周期的源超龄线 = 2×声明周期(与调度实际周期
-        # 同源);没声明的源走原 stale_days 档位
-        period_s = _period_of(stale_days,
-                              getattr(source, "refresh_period_h", None))
-        age_s = now - mtime
-        if age_s <= STALENESS_FACTOR * period_s:
-            continue                       # 恰 2× 不产(严格大于)
-        age_h = age_s / 3600.0
-        period_h = period_s / 3600.0
+        from ._sources import _freshness
+        obs = _freshness.observe(source, now)     # 只读文件,不查库:每轮扫描都跑,不多加库读
+        verdict = _freshness.judge(obs)
+        if not verdict.past_detector_line:        # None = 没有数据文件 = 无内容年龄证据,不产
+            continue
+        stale_days = obs.stale_days
+        age_h = obs.age_h
+        period_h = verdict.period_h
         _ops_items.create_item(
             source=name,
             probe_class="staleness",
