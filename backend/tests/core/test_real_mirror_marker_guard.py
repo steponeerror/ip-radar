@@ -12,7 +12,7 @@ test_source_family_download_guard.py 的 replay 七条)靠闭包兜住。
 带标记的用例缺省被 conftest 的 ``pytest_collection_modifyitems`` 跳过
 (设 IP_RADAR_TEST_REAL_MIRROR=1 打开)。放行名单豁免「名字像但不读」的
 用例;名单函数不存在即报错(防名单烂掉)。另外钉下限:打了
-``real_mirror`` 的测试函数 ≥ 16。
+``real_mirror`` 的测试函数 ≥ 15。
 
 探针三条照 test_conftest_pins_data_dir.py 的 ``_run_probe_child``:最小
 pytest 子进程 ``-p conftest`` 加载仓里 conftest,验证缺省 skip / 显式
@@ -30,7 +30,6 @@ from pathlib import Path
 import pytest
 
 _TESTS_DIR = Path(__file__).resolve().parent.parent  # backend/tests
-_REPO_ROOT = _TESTS_DIR.parent.parent                # 仓根
 
 # 真镜像字面量判据(#2055):路径目录名 / dev 下真文件副本 / 其目录名。
 _MIRROR_SUBSTRINGS = (".eval-gate-mirror", ".eval-prod-data", "1931/real")
@@ -58,9 +57,11 @@ _ALLOWLIST = {
         "把 MIRROR_DIR 换成 tmp",
     "tests/source_infra/test_default_download_guarantee.py::test_content_guard_constructed_samples":
         "拆出来的构造样本,不读镜像",
+    "tests/source_infra/test_default_download_guarantee.py::test_frozen_mirror_fingerprints_are_real_files":
+        "空目录算缺件指纹对冻结表,不读镜像;CI 钉子",
 }
 
-_MIN_MARKED = 16
+_MIN_MARKED = 15
 
 
 def _has_mirror_literal(node) -> bool:
@@ -198,12 +199,8 @@ def _analyze():
                 marked_total += 1
                 continue
             key = f"{rel}::{node.name}"
-            reason = _ALLOWLIST.get(key)
-            if reason is None:
+            if key not in _ALLOWLIST:
                 violations.append(key)
-            else:
-                # 名单里的必须存在:走到这里 = 存在,已在豁免分支。
-                pass
     return violations, marked_total
 
 

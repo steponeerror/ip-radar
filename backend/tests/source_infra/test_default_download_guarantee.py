@@ -831,7 +831,6 @@ def test_freeze_aborts_on_cell_count_change(tmp_path, monkeypatch, capsys):
     assert "cell count changed" in err and str(old_cells) in err
 
 
-@pytest.mark.real_mirror
 def test_frozen_mirror_fingerprints_are_real_files(tmp_path):
     """review-r3 P2-6:冻结表里不许有 <absent> 指纹(运行时守卫之外的
     CI 钉子):每个冻结指纹必须不等于同一文件在空镜像目录下的缺件指纹。

@@ -751,8 +751,6 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip_network)
 
 
-# real_mirror 标记缺省跳过(#2055,同上口径):读本机 untracked 生产数据
-# 副本的用例,缺省 skip;设 IP_RADAR_TEST_REAL_MIRROR=1 显式打开。
 # ── 后台重建打桩(#1226/#1229)──
 # 真 _startup 会把源重建批排上单例 manager,daemon worker(_tasks.py:401 一带)
 # 在用例结束后台续跑:后续用例的 tracemalloc 窗口被它的重建分配污染

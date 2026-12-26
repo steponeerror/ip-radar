@@ -44,7 +44,7 @@ GARBAGE = {
 from tests._download_feed_helpers import feed_download, seed_old_files
 
 # 盘上真文件只读副本(untracked 本地件,来自生产数据快照
-# .eval-prod-data.fresh-20261224;CI 无副本 → T1 skip)
+# .eval-prod-data;旧名 fresh-20261224 已废(#1929);CI 无副本 → T1 skip)
 REPO_ROOT = Path(__file__).resolve().parents[3]
 # 真文件副本是 untracked 本地件,不在 git 里;工作树里没有,可用环境
 # 变量指到主检出的副本(CI 两处都没有 → T1 整组 skip)。
