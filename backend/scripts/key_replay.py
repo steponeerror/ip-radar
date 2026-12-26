@@ -384,18 +384,23 @@ class _Framer:
         self._raw = json.JSONDecoder().raw_decode
 
     def _fill(self) -> bool:
+        # 只在真 EOF 时返回 False,且 EOF 路径不压缩缓冲(review-1996-u4
+        # P2-6):span() 末尾分支拿到的 start/end 必须还是本次缓冲的下标,
+        # 若 _fill 先压缩再撞 EOF,返回的偏移就是压缩前的过期下标。
         if self._eof:
+            return False
+        data = self._f.read(self._chunk)
+        if not data:
+            self._eof = True
+            text = self._dec.decode(b"", True)
+            if text:
+                self._buf += text
             return False
         if self._pos > len(self._buf) // 2:
             self._buf = self._buf[self._pos:]
             self._pos = 0
-        data = self._f.read(self._chunk)
-        text = self._dec.decode(data, False) if data else self._dec.decode(b"", True)
-        if not data:
-            self._eof = True
-        if text:
-            self._buf += text
-        return bool(text)
+        self._buf += self._dec.decode(data, False)
+        return True
 
     def _ws(self) -> None:
         while True:
@@ -461,15 +466,22 @@ class _Framer:
     def text(self, a: int, b: int) -> bytes:
         return self._buf[a:b].encode("utf-8")
 
+    def end_of_member(self) -> str:
+        """成员之后只许 ',' 或 '}';读到哪个回哪个,其余报错
+        (review-1996-u4 P3:_read_head 与 _iter_results 的相同尾段收拢到
+        这里,调用方不再从类外读 _buf / _pos)。"""
+        c = self._next()
+        if c not in ",}":
+            raise json.JSONDecodeError("Expecting ',' delimiter",
+                                       self._buf, self._pos - 1)
+        return c
+
     def finish_top(self) -> None:
         """results 之后只能是顶层对象的收尾 + EOF。"""
-        self._next_is("}")
+        self.expect("}")
         self._ws()
         if self._pos != len(self._buf) or not self._eof:
             raise json.JSONDecodeError("Trailing data", self._buf, self._pos)
-
-    def _next_is(self, ch: str) -> None:
-        self.expect(ch)
 
     def close(self) -> None:
         self._f.close()
@@ -489,11 +501,8 @@ def _read_head(fr: _Framer) -> dict:
         if key == "results":
             return head
         head[key] = orjson.loads(fr.value())
-        c = fr._next()
-        if c == "}":
+        if fr.end_of_member() == "}":
             raise ValueError("snapshot has no results member")
-        if c != ",":
-            raise json.JSONDecodeError("Expecting ',' delimiter", fr._buf, fr._pos - 1)
 
 
 def _iter_results(fr: _Framer) -> Iterator[tuple[str, object]]:
@@ -507,11 +516,8 @@ def _iter_results(fr: _Framer) -> Iterator[tuple[str, object]]:
             k = fr.key()
             fr.expect(":")
             yield k, orjson.loads(fr.value())
-            c = fr._next()
-            if c == "}":
+            if fr.end_of_member() == "}":
                 break
-            if c != ",":
-                raise json.JSONDecodeError("Expecting ',' delimiter", fr._buf, fr._pos - 1)
     fr.finish_top()
 
 
@@ -759,9 +765,9 @@ def _compare_open(args, sources, epochs, keysets, replay, fr) -> int:
     print(f"attributed={attributed} judged={judged_n}")
     dominant = common and attributed * 2 > len(common)
     if dominant:
-        print("ATTRIBUTION-DOMINANT: attributed keys are the "
-              "majority of common keys — this face is not suitable for "
-              "reader-equivalence validation")
+        print("ATTRIBUTION-DOMINANT: attributed keys are the majority "
+              "of common keys — this face is not suitable for reader-"
+              "equivalence validation")
 
     judged_raw = [k for k in common if kind.get(k) == "raw"]
     judged_stripped = [k for k in common if kind.get(k) == "stripped"]

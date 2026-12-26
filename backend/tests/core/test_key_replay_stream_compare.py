@@ -109,8 +109,9 @@ def test_framer_hands_out_value_bytes_verbatim(tmp_path, key_replay):
         for i, k in enumerate(KEYS):
             assert fr.key() == k
             fr.expect(":")
-            vs, ve = fr.span()
-            assert fr.text(vs, ve) == orjson.dumps(_payload(k))   # 原始字节,没有被重新编码
+            # 生产路径(_read_head / _iter_results)走的是 value(),断言它
+            # 交出的原始字节没有被重新编码(review-1996-u4 P2-5)。
+            assert fr.value() == orjson.dumps(_payload(k))
             if i < len(KEYS) - 1:
                 fr.expect(",")
     finally:
@@ -150,3 +151,39 @@ def test_framer_bad_member_fails_only_when_reached(tmp_path, key_replay):
             next(got)
     finally:
         fr.close()
+
+
+# ---- 快照 keys 与 results 不一致的守卫(经 main 接缝;review-1996-u4 P2-3)----
+
+def _rewrite_results(tmp_path, key_replay, edit):
+    """生成基线后改 results 成员,再用标准库 json 写回去;返回基线路径。"""
+    base, snap = _snapshot_rewritten_by_stdlib(tmp_path, key_replay)
+    edit(snap["results"])
+    base.write_text(json.dumps(snap, separators=(", ", ": ")), encoding="utf-8")
+    return base
+
+
+def test_compare_results_missing_a_common_key_raises_keyerror(tmp_path, key_replay):
+    """results 里缺一个共同键:跑完回放后 n_done < len(common) → KeyError
+    (旧实现在回放循环里 KeyError,同为非零退出;守卫分支是 U4 新加的)。"""
+    base = _rewrite_results(tmp_path, key_replay,
+                            lambda r: r.pop("k0.example"))
+    with pytest.raises(KeyError):
+        key_replay.main(["--compare", str(base)], sources=[_FakeSrc("s1")],
+                        epochs={"s1": 1}, keysets={"s1": set(S1_KEYS)},
+                        replay=_replay_same)
+
+
+def test_compare_results_duplicate_key_raises_keyerror(tmp_path, key_replay):
+    """results 里同一个键写两次:n_done 多 1 → KeyError(旧:字典静默留
+    最后一个,正常出结果;review-1996-u4 P2-3 的设计件不同 ③)。"""
+    base, snap = _snapshot_rewritten_by_stdlib(tmp_path, key_replay)
+    payload = json.dumps(snap["results"]["k0.example"])
+    # 在 results 收尾括号前再写一个 k0.example 成员(重复键),顶层收尾不动
+    text = base.read_text(encoding="utf-8")
+    base.write_text(text[:-2] + ',"k0.example":' + payload + "}}",
+                    encoding="utf-8")
+    with pytest.raises(KeyError):
+        key_replay.main(["--compare", str(base)], sources=[_FakeSrc("s1")],
+                        epochs={"s1": 1}, keysets={"s1": set(S1_KEYS)},
+                        replay=_replay_same)
