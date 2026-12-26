@@ -6,6 +6,7 @@
 
 | 想知道什么 | 首记 | 状态 | 闭环指针 |
 |---|---|---|---|
+| `dev_scratch.py plan` 冷缓存耗时:2026-12-26 实测 165 秒,超 A3 的 ≤120 秒(未排除当时约 12 路子代理负载,命令未带 time);候选 = gh 拉票与扫描分开计时、每目录算一次归属,改后用 `plan --json` 字节级一致验证 | 2026-12-26 | open | review-2040-u1a「性能」节,docs/reports/2026-12-26-scratch-reclaim/fix-2040-u1a.md;人触发低频只读盘点,不影响正确性与安全 |
 | validin_phish_feed 按块的 `# Reference:` 出处要不要挂到块内每条证据的 extra(出处即到查询面;review-1811 P2-9 建议,不在 #1811 做) | 2026-12-22 | open | 原始文件可回算,哲学 1 不破;挂 extra 成本低,立案时顺带裁部分块(Unit42 CSV 等)是否按 SOURCE-ADMISSION §1.5 记疑似转载 |
 | 查解析器 IP 说不出是什么(service) | <2026-10-10 | 已闭 | dns_public + root_servers,PR #97/#98(普查判例) |
 | IP 所在时区 | 2026-10-10 | 已立项（2026-10-10 信息维度批，geolite harvest 透传） | GeoLite2 mmdb 自带 time_zone,harvest 现丢弃;库内扩展非新源(census 矩阵行 1) |

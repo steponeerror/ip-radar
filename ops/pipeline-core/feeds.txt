@@ -9,7 +9,7 @@
 # 维护契约:新增源 / 改源的下载端点 → 同 PR 更新本清单(等价于源的接线图;
 # 漏更由 backend/tests/source_infra/test_feeds_manifest_sync.py 双向同步门拦
 # 下,#456)。
-# 行格式:<URL> # <source_name>(行内 # 后为标源注释,解析只取首词列);
+# 行格式:<URL> # <source_name>[ + <source_name>…][ @<声明里的下载地址>](行内 # 后为标源注释:# 后首词是探测旗标归因的源名;「+ 名字」列出共用这一行的其他源;「@地址」写声明文件里的下载地址,清单地址和它不同时才写;括号里是给人看的说明);
 # 多端点源(一个源几十个下载地址的)只收代表、不超过 10 行,行尾注明全集在源
 # 模块的哪个常量里(echelon、scanner_ranges 是先例)。唯一例外(#830):
 # vps_geofeeds 列全集 21 行(常量 backend/ipdb/_sources/vps_geofeeds.py::_FEEDS),
@@ -148,7 +148,7 @@ https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt # hookzof
 https://raw.githubusercontent.com/mthcht/awesome-lists/main/Lists/VPN/NordVPN/nordvpn_ips_list.csv # nordvpn
 https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt # x4bnet_vpn
 https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt # x4bnet_vpn
-https://az0-vpnip-public.oooninja.com/ip.txt # az0_vpn_ip(源 attr 走 http://,301 落 https;此为最终落点)
+https://az0-vpnip-public.oooninja.com/ip.txt # az0_vpn_ip @http://az0-vpnip-public.oooninja.com/ip.txt(源 attr 走 http://,301 落 https;此为最终落点)
 
 # ── 云 / CDN 网段 ───────────────────────────────────────────
 https://ip-ranges.amazonaws.com/ip-ranges.json # cloud_ranges + cdn_edges(AWS,双源共用)

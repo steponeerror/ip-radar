@@ -270,7 +270,10 @@ def test_attribution_dominant_exits_2(key_replay, tmp_path, capsys):
         sources=[_FakeSrc("s1")], epochs={"s1": 1, "sa": 2},
         keysets=keysets, replay=_replay_cov(set()))
     out = capsys.readouterr().out
-    assert "ATTRIBUTION-DOMINANT" in out
+    # 整句断言(review-1996-u4 P2-2):这行 G3 自比打不出来,只断子串
+    # 等于逐字性没有自动化证据。
+    assert ("ATTRIBUTION-DOMINANT: attributed keys are the majority of common keys "
+            "— this face is not suitable for reader-equivalence validation") in out
     assert rc == 2
 
 

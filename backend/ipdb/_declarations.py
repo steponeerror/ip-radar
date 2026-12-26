@@ -2546,7 +2546,7 @@ def _python_publishers() -> dict[str, str]:
 # test_declarations.py 的对拍测试钉住。
 DECL_SUFFIXES = (".yaml", ".yml")
 # P1-2(评审 r2,方案 b 收窄):仓内半边只认 .yaml。源数闸
-# (scripts/check_source_counts.py)、feeds 清单(scripts/fix_feeds_manifest.py)
+# (scripts/check_source_counts.py)、feeds 清单(scripts/feeds_manifest.py)
 # 与 ops 发现轮等仓内扫描点仍只认 .yaml;仓内放 .yml 会造成「服务加载了、
 # 登记面看不见」的口径分裂(#1798 P1-1 修过同类病)。仓内遇 .yml 返回装载
 # 错误 fail-loud 提示改名;`.yml` 只对数据目录开放。
