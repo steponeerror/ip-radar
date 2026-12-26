@@ -21,8 +21,13 @@
 #   (unique_name);新增公有 cancel_all / wait_idle,只调公有 cancel /
 #   snapshot / wait_snapshot,不碰私有锁;_worker 一行没动。
 #   check.sh --all 9 不变量 PASS + repro_findings 6/6 OK 后推进。
-d87f25dc2d3ef5f504cb135a2a452b122f3cde2d
-d87f25dc2d3ef5f504cb135a2a452b122f3cde2d
-backend/ipdb/_tasks.py d35a5dbfc9355f43a9f891dd632f93c4b6adbd61
+# Advance note d87f25dc → 4a5bd0e4(卡 4 U4 #2055:start_sampler 只多存
+# 一个线程引用 _sampler_thread 和一次 _background.register(unique_name)
+# + 循环 finally unregister;采样循环体一行没动,建模动作与锁边界零变化。
+# 另:_tasks.py 自 d87f25dc 的哈希推进是 #2062 合入时的评审回修,只改三处
+# 注释(登记处注释、cancel_all / wait_idle docstring 措辞),代码零变化,模型仍忠实。
+# check.sh --sync IN SYNC + --all 9 不变量 PASS + repro_findings 6/6 OK 后推进)。
+003b9d33
+backend/ipdb/_tasks.py 41312becc85f6bf571d07520fcd48f71d706608b
 backend/ipdb/_task_state.py b9f92e8ca36bc42dfda199dfee9eb5e2e56ca442
-backend/ipdb/_memory_valve.py 35dc31aa3ae3db1561e7fc11c0f623767da0be6a
+backend/ipdb/_memory_valve.py f459eaa4d573796dc09a2808695bc4b720c1d8b4
