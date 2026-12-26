@@ -672,10 +672,13 @@ class TestLifespanColdStartNonBlocking:
         from unittest.mock import patch, MagicMock
 
         started = threading.Event()
+        bg_release = threading.Event()
         def _fake_background():
             started.set()
-            # 模拟批次跑一会儿,但不阻塞 lifespan
-            time.sleep(0.2)
+            # 握手:原 sleep(0.2) 只是把「批次在跑」这个状态摆一会儿给上面
+            # 的非阻塞断言用;现在替身等主线程验完(HTTP 可达 + 线程已起)
+            # 再放行,窗口由事件保证,不靠 0.2 秒的墙钟余量。
+            bg_release.wait(10)
 
         with patch.object(main, "_is_cold_start", return_value=True), \
              patch.object(main, "_cold_start_background", _fake_background), \
@@ -685,6 +688,7 @@ class TestLifespanColdStartNonBlocking:
                 assert client.get("/api/db-status").status_code == 200
                 # 后台线程已启动
                 assert started.is_set(), "background thread not started before yield"
+                bg_release.set()
 
     def test_warm_branch_sets_no_explicit_ready_flag(self):
         """Warm path still works (load_db already makes db_loaded True)."""
