@@ -426,6 +426,59 @@ def lag_warning_line(allowed_sources, *, root=None, now=None) -> str | None:
         return None
 
 
+# #1999:细分状态 → /api/sources 行上的粗态词。in_flight 归 ok(正在
+# 归档,不等人处理);anomaly(R1 待裁:R1 裁通过时恢复 "anomaly":
+# "anomaly" 并把值放回接口枚举)在裁决前并入 ok,接口不出这个值。
+_COARSE = {"synced": "ok", "grace": "ok", "in_flight": "ok",
+           "behind": "behind", "interrupted": "interrupted",
+           "long_running": "long_running", "anomaly": "ok"}
+
+
+def lag_rows(sources, *, root=None, now=None) -> dict[str, dict | None]:
+    """每个源一行留档状态,给 /api/sources 用(#1999)。返回
+    {源名: 行 或 None};行 = {"state", "archived_epoch", "keys_epoch",
+    "age_s"} 四键。不参与哈希留档的源(没有键库,或声明了键型且不含
+    hash)→ None。now 只取一次整批共用(同一响应里「距今」同一时刻);
+    meta 也只读一次整批共用(照 _lag_warning_line_impl:读坏照无记录)。
+    age_s 按状态取:interrupted / long_running = 这一轮归档开始至今
+    (round_age_s);其余 = 键库 .ptr 提交至今(st.lag_age_s,可 None)。
+    永不抛(照 lag_state / lag_warning_line 的兜错)。"""
+    try:
+        now_dt = now if now is not None else datetime.now(timezone.utc)
+        target_root = Path(root) if root is not None else default_root()
+        try:
+            meta = read_meta(target_root)
+        except Exception:            # noqa: BLE001 — meta 坏照「无记录」处理
+            meta = {}
+        rows: dict[str, dict | None] = {}
+        for s in sources:
+            st = lag_state(s, root=root, now=now_dt, meta=meta)
+            if st is None:
+                name = getattr(s, "name", None) \
+                    or getattr(s, "filename", str(s))
+                rows[name] = None
+                continue
+            kind = lag_kind(keys_epoch=st.keys_epoch,
+                            archived_epoch=st.archived_epoch,
+                            lag_age_s=st.lag_age_s,
+                            in_progress=st.in_progress,
+                            owner_alive=st.owner_alive, now=now_dt)
+            if kind in ("interrupted", "long_running"):
+                age_s = round_age_s(st.in_progress, now_dt)
+            else:
+                age_s = st.lag_age_s
+            rows[st.source] = {
+                "state": _COARSE[kind],
+                "archived_epoch": st.archived_epoch,
+                "keys_epoch": st.keys_epoch,
+                "age_s": age_s,
+            }
+        return rows
+    except Exception:                # noqa: BLE001 — 兜底,绝不 500
+        _log.exception("hash retention lag_rows failed; returning empty")
+        return {}
+
+
 def catchup_candidates(sources, *, root=None, now=None, meta=None) -> list:
     """#1989 R2:补播名单——留档纪元旧于键库(含无记录)、且没有活着的
     在途归档的源,按键库 .count 升序(没有 .count 当 0,小源先,免得

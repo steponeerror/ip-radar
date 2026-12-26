@@ -13,10 +13,12 @@ import {
   rescanSources,
   setSourceEnabled,
 } from "../api";
-import type { ApiError, BatchState, EvalModelScore, RescanResult, SourceInfo, SourceKeyType, SourceKeys, TaskState, TokenStatus } from "../api";
+import type { ApiError, BatchState, EvalModelScore, RescanResult, RetentionLag, SourceInfo, SourceKeyType, SourceKeys, TaskState, TokenStatus } from "../api";
 // #1372:类型页签(与 ops/settings 共用 SubNav)+ 查询类型站点级总开关(D4/D7)
 import SubNav from "../admin/SubNav";
 import type { SubNavItem } from "../admin/SubNav";
+import type { TFn } from "../i18n";
+
 import { Switch } from "../components/ui/switch";
 import { useKeyTypes } from "../admin/useKeyTypes";
 import { isIndeterminate, isTaskActive, isTaskTerminal, stagedFrac } from "../tasks/progress";
@@ -135,6 +137,24 @@ function phaseLabel(tk: TaskState): { key: string; vars?: Record<string, string 
 // tint = 异常行轻微底色(随异常类着色);rank = 组内排序(异常置顶,内部序
 // error>stale/notLoaded>off,健康按 name 字母序 —— rank 3 = fresh)。
 type RowStatus = { id: string; dot: string; tint: string; rank: number };
+
+// #1999:留档点悬停文案;每个状态写字面键调 t()(拼键会红
+// check_locale_keys 的死键门)。hours 与后端 _fmt_hours 同一位小数;
+// archived / age_s 缺失时传 "–",不虚构数字。
+function retentionTitle(t: TFn, l: RetentionLag): string {
+  const hours = l.age_s == null ? "\u2013" : (l.age_s / 3600).toFixed(1);
+  const archived = l.archived_epoch == null ? "\u2013" : String(l.archived_epoch);
+  switch (l.state) {
+    case "behind":
+      return t("sources.retention.behind", { keys: String(l.keys_epoch), archived, hours });
+    case "interrupted":
+      return t("sources.retention.interrupted");
+    case "long_running":
+      return t("sources.retention.longRunning", { hours });
+    default:      // "ok" 不出点;"anomaly" 待 R1 裁决(#1999)
+      return "";
+  }
+}
 
 function statusOf(s: SourceInfo): RowStatus {
   if (s.health.error) return { id: "error", dot: "bg-red-400", tint: "bg-red-400/5", rank: 0 };
@@ -829,6 +849,15 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                       >
                         {items.map((s) => {
                           const st = statusOf(s);
+                          // #1999:留档状态点只在 behind / interrupted /
+                          // long_running 出;ok / null / 缺键不渲染。
+                          const lagMark =
+                            s.retention_lag
+                            && (s.retention_lag.state === "behind"
+                              || s.retention_lag.state === "interrupted"
+                              || s.retention_lag.state === "long_running")
+                              ? s.retention_lag
+                              : null;
                           // #1372 D5:源名下小字行(另外几类有数据的行数;G-04 精确值进 title)
                           const typeRow = typeRowFor(s);
                           const open = openDetails.has(s.name);
@@ -883,11 +912,23 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                   // #887 A1:源名行按钮补 24px 高度地板(原实测 20px)
                                   className={`grid min-h-6 flex-1 items-center gap-x-3 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${ROW_TEMPLATE}`}
                                 >
-                                  <span
-                                    data-status={st.id}
-                                    title={t(`sources.status.${st.id}`)}
-                                    className={`h-2 w-2 rounded-full ${st.dot}`}
-                                  />
+                                  <span className="flex items-center gap-0.5">
+                                    <span
+                                      data-status={st.id}
+                                      title={t(`sources.status.${st.id}`)}
+                                      className={`h-2 w-2 rounded-full ${st.dot}`}
+                                    />
+                                    {/* #1999:留档状态点(琥珀色,同行第二个点);
+                                        ok / null / 缺键不渲染。anomaly 待 R1 裁决,
+                                        裁决通过才加第四态与文案。 */}
+                                    {lagMark && (
+                                      <span
+                                        data-retention-lag={lagMark.state}
+                                        title={retentionTitle(t, lagMark)}
+                                        className="h-2 w-2 rounded-full bg-amber-400"
+                                      />
+                                    )}
+                                  </span>
                                   <span className="flex min-w-0 flex-col gap-0.5">
                                     <span className="flex min-w-0 items-center gap-2">
                                       <span

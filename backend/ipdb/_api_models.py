@@ -384,6 +384,17 @@ class SourceKeysOut(_Out):
     counts: Optional[SourceKeyCountsOut] = None
 
 
+class RetentionLagOut(_Out):
+    """#1999:/api/sources 单行上的留档状态。state 四值(anomaly 在
+    R1 裁决前并入 ok,接口不出这个值);age_s 的含义随
+    state:interrupted / long_running = 这一轮归档开始至今的秒数;
+    其余 = 键库纪元提交至今的秒数。"""
+    state: Literal["ok", "behind", "interrupted", "long_running"]  # R1 待裁:R1 裁通过时恢复枚举值 "anomaly"
+    archived_epoch: Optional[int] = None
+    keys_epoch: int
+    age_s: Optional[float] = None
+
+
 class SourceInfoOut(_Out):
     """GET /api/sources 单项;PATCH 返回同构(T7 后含 eval=null)。"""
     name: str
@@ -410,6 +421,9 @@ class SourceInfoOut(_Out):
     # 键),其余源响应一字节不变(缺席纪律同 _omit_null_feeds)。
     declared_in: Optional[str] = None
     declaration_path: Optional[str] = None
+    # #1999:哈希留档状态(四键或 null;没有留档关系的源写 null 不删键,
+    # 同行上 eval 字段的先例)。
+    retention_lag: Optional[RetentionLagOut] = None
 
     @model_serializer(mode="wrap")
     def _omit_null_reverse_index(self, handler):

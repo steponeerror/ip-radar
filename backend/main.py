@@ -43,6 +43,7 @@ from ipdb import _dns_obs as _ipdb_dns_obs     # #1048 D2:折索引线程 dns-in
 from ipdb import _dns_round as _ipdb_dns_round  # #1048 D2:探活线程 dns-probe
 from ipdb._cidr import expand_inputs
 from ipdb import _registry as _ipdb_registry
+from ipdb import _hashretention as _ipdb_hashretention
 from ipdb import _purge_removed_source as _ipdb_purge   # #1799:已移除源清盘入口
 from ipdb import _keys as _ipdb_keys   # #678 B3:单键识别
 from ipdb import _related as _ipdb_related  # #1054 R2:统一关系查询层
@@ -2595,6 +2596,15 @@ def _rescan_and_recycle(_rescan_lock=None) -> dict:
         return _rescan_and_recycle_locked()
 
 
+def _attach_retention_lag(infos: list[dict], objs: list) -> list[dict]:
+    """给 source_info 行补留档状态(#1999)。objs = 这些行的源对象;
+    lag_rows 永不抛,名单里有、行表里没有的源落 None。"""
+    rows = _ipdb_hashretention.lag_rows(objs)
+    for it in infos:
+        it["retention_lag"] = rows.get(it["name"])
+    return infos
+
+
 @app.get("/api/sources", response_model=list[SourceInfoOut],
           dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)
@@ -2607,7 +2617,9 @@ async def list_sources_route():
     for it in items:
         v = _ev.get(it["name"])
         it["eval"] = {"verdict": v["verdict"], "at": v["at"]} if v else None
-    return items
+    # #1999:每行带留档状态。名单本来就只对超管可见(权限不动,私源口径
+    # 同 #1990),行上多一个状态块不新增泄露面。
+    return _attach_retention_lag(items, _ipdb_registry.sources())
 
 
 @app.get("/api/sources/key-types", response_model=KeyTypesStateOut,
@@ -2830,13 +2842,18 @@ async def remove_data_source_route(name: str,
            responses=_ERRS_SOURCE)
 async def set_source_enabled_route(name: str, patch: SourceEnabledPatch):
     try:
-        return await asyncio.to_thread(set_source_enabled, name, patch.enabled)
+        info = await asyncio.to_thread(set_source_enabled, name, patch.enabled)
     except ValueError as e:
         # #1747 评审 P1-2:许可停用(代码钉死)源启用被拒,单独语义码
         # (带原因,来源页 toast 直显;不是「源不存在」,不得回 404)。
         if isinstance(e, _ipdb_registry.LicenseDisabledError):
             raise ApiError(ErrorCode.source_license_disabled, str(e))
         raise ApiError(ErrorCode.source_not_found, f"unknown source: {name}")
+    # #1999:PATCH 响应与 GET 同一行模型,retention_lag 同一个帮手填
+    # (帮手回单元素表,这里拆出单行;response_model 是单个 SourceInfoOut,
+    # 与 GET 的 list[SourceInfoOut] 不同,不能整表回)。
+    src = _ipdb_registry.find_source(name)
+    return _attach_retention_lag([info], [src] if src is not None else [])[0]
 
 
 @app.post("/api/sources/{name}/update", response_model=TaskAcceptedOut,
