@@ -415,6 +415,8 @@ class RefreshScheduler:
         # (约束 5 同精神,把评估/存储/推送一并兑住)。快照必须是 enabled
         # 源全集——缺失的源会被 evaluate 静默清状态。
         try:
+            # 惰性 import 放循环外(任务书 U4 要求):避免每源一次 sys.modules 查找。
+            from ._sources import _freshness
             snapshots = []
             for source in self._enabled_offline_sources():
                 # refresh_exempt 豁免源（#824 vps_providers 表即代码）不进快照：
@@ -429,7 +431,6 @@ class RefreshScheduler:
                 # observe_content_state,不查实测节奏——快照没有这个键,
                 # 不为它多读一次库);mtime None → content_age_h None 的
                 # 语义、content_status 的 fail-soft 行为都由模块原样保留。
-                from ._sources import _freshness
                 obs = _freshness.observe_content_state(
                     _freshness.observe(source, now))
                 b = self._backoff.get(source.name)
