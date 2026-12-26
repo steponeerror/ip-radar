@@ -74,8 +74,9 @@ const lastErrorMessageOf = (view) =>
   (view?.entries?.filter((e) => e.kind === "pi.assistant").at(-1)?.model ?? [])[0]?.errorMessage ?? null;
 
 export const DISCOVER_TASK_NAME = "ops.discover-round";
-export const DISCOVER_PHASES = Object.freeze(["scan", "shortlist", "measure", "enqueue", "retro", "close"]);
-const STAGE_OF_PHASE = Object.freeze({ scan: "SCAN", shortlist: "SHORTLIST", measure: "MEASURE", enqueue: "ENQUEUE", retro: "RETRO", close: "CLOSE" });
+// 相位名按定义表派生(卡 8 #2058;此前手抄 6 个小写名 + 6 行映射)。durable 相位键 = 大写相位名的小写。
+export const DISCOVER_PHASES = Object.freeze(DISCOVER_PIPELINE.filter((d) => d.kind !== "terminal").map((d) => d.name.toLowerCase()));
+const STAGE_OF_PHASE = Object.freeze(Object.fromEntries(DISCOVER_PHASES.map((p) => [p, p.toUpperCase()])));
 const defOf = (stage) => DISCOVER_PIPELINE.find((d) => d.name === stage);
 const nextPhase = (p) => DISCOVER_PHASES[DISCOVER_PHASES.indexOf(p) + 1] ?? null;
 

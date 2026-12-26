@@ -7,7 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { ARTIFACTS as A } from "../artifacts.mjs";
 
-// 相位名 → 一句话作用(健康轮 + 发现轮全表;新相位加状态须在此加一行,漏了 enter 行退化为只打相位名)
+// 相位名 → 一句话作用(健康轮 + 发现轮的非终态相位;键集由 agent-v2/tests/phase-roster.test.mjs
+// 对拍定义表——新相位漏了这里 CI 红。FAILED 是终态,不打进入行,不在此表)
 const BLURB = {
   PROBE: "探测全部情报源地址的新鲜度",
   VERIFY: "按抑制规则过滤探针结果",
@@ -20,7 +21,6 @@ const BLURB = {
   RETRO: "复盘本轮,写台账与候选",
   SAME_START_AUDIT: "生产数据目录同起点审计",
   CLOSE: "收口(预算快照与信封)", // #1346 评审 P3:原「收口:预算快照与信封」双冒号,改括号
-  FAILED: "终态:失败收口",
   SCAN: "快照候选宇宙",
   SHORTLIST: "模型挑候选",
   MEASURE: "候选存在性测量",

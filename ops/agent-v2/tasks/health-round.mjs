@@ -39,7 +39,7 @@ import { OPS_PROBE_TOOLS } from "../tools/probes.mjs"; // DEEP 真面探针闭�
 const nowIso = () => new Date().toISOString();
 const defOf = (n) => HEALTH_PIPELINE.find((d) => d.name === n);
 export const RUNNABLE = HEALTH_PIPELINE.filter((d) => d.kind === "script" || d.kind === "model").map((d) => d.name); // PROBE…RETRO(旧 runnableOf 同推导)
-const MODEL_PHASES = new Set(["TRIAGE", "DEEP", "SYNTH"]);
+const MODEL_PHASES = new Set(HEALTH_PIPELINE.filter((d) => d.kind === "model").map((d) => d.name)); // 按定义表派生(卡 8 #2058;此前手抄)
 // #1346:相位人话行只走 stderr(stdout=信封专线);前缀与 cron 启动行同族
 const HP = "[v2-health]";
 const werr = (s) => process.stderr.write(s);
