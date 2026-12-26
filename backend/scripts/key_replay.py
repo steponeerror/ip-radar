@@ -367,7 +367,8 @@ def _strip(payload: dict) -> dict:
 class _Framer:
     """只做分帧:在文件上定位下一个 JSON 值的 [start, end);值本身仍交给
     orjson 解析——和旧实现 orjson.loads 整文件是同一个解析器,解析语义不变
-    (#1996;原型 = dev/1996/stream_proto_lib.py 的 Framer,全量金样本分帧
+    (#1996;原型见设计件 docs/reports/2026-12-26-batch-night/
+    design-1996-keyreplay-streaming.md,全量金样本分帧
     4.0 s / VmHWM 101,600 kB,2026-12-26 11:12 实测)。字节按 UTF-8 增量解码成
     str 交给标准库 raw_decode 定界,切出来的片段再编码回 UTF-8 交 orjson,
     往返无损(orjson 写出的就是合法 UTF-8)。"""
@@ -446,6 +447,13 @@ class _Framer:
             n = len(self._buf)
             while j < n and self._buf[j] in self.WS:
                 j += 1
+            if (not self._eof and j < n and self._buf[start] in "-0123456789"
+                    and self._buf[j] in ".eE+-"):
+                # 数字被块边界劈在小数点 / 指数记号 / 指数符号之后:raw_decode 把
+                # 前半段当成完整数字(「0.」→ 0),要再读一块;EOF 时照旧交出
+                # 前半段,由 end_of_member() 报错,坏文件仍是异常收场(review-pr2 P1)
+                if self._fill():
+                    continue
             if j < n or self._eof:
                 self._pos = end
                 return start, end
@@ -489,8 +497,9 @@ class _Framer:
 
 def _read_head(fr: _Framer) -> dict:
     """读顶层对象里 results 之前的成员,停下时游标停在 results 的值开头。
-    results 必须是最后一个成员(五个写过快照的提交都这样写);没有 results
-    成员、或它后面还有成员,都报错。"""
+    results 必须是最后一个成员(读侧契约;写侧见 PR-1 的 _write_snapshot,
+    #1996:三处 results 字面量抽模块常量要跨 PR,留给 PR-1 合并后)。没有
+    results 成员、或它后面还有成员,都报错。"""
     fr.expect("{")
     if fr.peek() == "}":
         raise ValueError("snapshot has no results member")
@@ -510,7 +519,7 @@ def _iter_results(fr: _Framer) -> Iterator[tuple[str, object]]:
     收顶层尾(之后只许 EOF)。"""
     fr.expect("{")
     if fr.peek() == "}":
-        fr._next()
+        fr.expect("}")  # 空对象收尾括号,公开面(expect),不从类外碰 _next
     else:
         while True:
             k = fr.key()
@@ -690,11 +699,15 @@ def _compare_open(args, sources, epochs, keysets, replay, fr) -> int:
     # 回放一个判一个,内存里只留名字和计数。输出全是聚合数,逐字不变;
     # 判据 2 的 first bad 仍按 common 顺序取前 5,判据 4 仍按键排序。
     common_set = set(common)
-    del snap_set, now_set
+    del snap_set, now_set, _sample_now
     # 覆盖源三分类(主会话代裁 2026-12-25,Q4 口径的精确化;
     # 出处 review-1980 P1-1 + FACE B 读数 201 条 smet_nrd 丢覆盖;
     # 归因前提收紧见 review-1980-r2 P1-1)——口径和注释同旧实现。
     lost_by: dict[str, int] = {}
+    # 混着的键(review-1980-r3 Finding 3,主会话代裁松写法 2026-12-25):
+    # 一个键同时丢两个源覆盖、只有一个源满足归因前提时,键照旧归因,
+    # 但没满足前提的那个源按源计数另打一行 WITHOUT data movement,
+    # 让被带走的那一半读者差异看得见(不改归因判定与两张面读数)。
     lost_unmet_by: dict[str, int] = {}
     gained_by: dict[str, int] = {}
     attributed = 0

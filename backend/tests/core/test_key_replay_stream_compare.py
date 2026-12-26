@@ -99,6 +99,27 @@ def test_framer_reads_head_and_results_in_file_order(tmp_path, key_replay, chunk
     assert dict(got) == obj["results"]
 
 
+@pytest.mark.parametrize("chunk", range(1, 41))
+def test_framer_survives_chunk_boundary_inside_number(tmp_path, key_replay, chunk):
+    """穷举块边界(review-pr2 P1):标准库 raw_decode 遇到缓冲末尾的「0.」只
+    匹配 0,span() 曾把劈在小数点 / 指数记号 / 指数符号后的数字前半段当完整
+    值交出去,合法基线被误判成坏文件。chunk 从 1 取到文件长度,每一档都要
+    和整份 orjson.loads 相同。"""
+    path = tmp_path / "base.json"
+    obj = {"asof": 0.5, "scale": 1.5e-7, "neg": -0.25, "exp": 1e-07,
+           "results": {k: _payload(k) for k in KEYS}}
+    path.write_text(json.dumps(obj, separators=(",", ":")), encoding="utf-8")
+    fr = key_replay._Framer(path, chunk=chunk)
+    try:
+        head = key_replay._read_head(fr)
+        got = list(key_replay._iter_results(fr))
+    finally:
+        fr.close()
+    expected = orjson.loads(path.read_bytes())
+    assert head == {k: v for k, v in expected.items() if k != "results"}
+    assert dict(got) == expected["results"]
+
+
 def test_framer_hands_out_value_bytes_verbatim(tmp_path, key_replay):
     path = tmp_path / "base.json"
     path.write_bytes(orjson.dumps({"asof": 1, "results": {k: _payload(k) for k in KEYS}}))
@@ -168,7 +189,7 @@ def test_compare_results_missing_a_common_key_raises_keyerror(tmp_path, key_repl
     (旧实现在回放循环里 KeyError,同为非零退出;守卫分支是 U4 新加的)。"""
     base = _rewrite_results(tmp_path, key_replay,
                             lambda r: r.pop("k0.example"))
-    with pytest.raises(KeyError):
+    with pytest.raises(KeyError, match="snapshot results and keys disagree"):
         key_replay.main(["--compare", str(base)], sources=[_FakeSrc("s1")],
                         epochs={"s1": 1}, keysets={"s1": set(S1_KEYS)},
                         replay=_replay_same)
@@ -183,7 +204,7 @@ def test_compare_results_duplicate_key_raises_keyerror(tmp_path, key_replay):
     text = base.read_text(encoding="utf-8")
     base.write_text(text[:-2] + ',"k0.example":' + payload + "}}",
                     encoding="utf-8")
-    with pytest.raises(KeyError):
+    with pytest.raises(KeyError, match="snapshot results and keys disagree"):
         key_replay.main(["--compare", str(base)], sources=[_FakeSrc("s1")],
                         epochs={"s1": 1}, keysets={"s1": set(S1_KEYS)},
                         replay=_replay_same)
