@@ -920,7 +920,7 @@ export interface SourceKeys {
 // #1999:哈希留档状态(后端 RetentionLagOut 同形;age_s 含义随 state:
 // interrupted / longRunning = 本轮归档开始至今秒数,其余 = 键库纪元提交至今秒数)。
 export interface RetentionLag {
-  state: "ok" | "behind" | "interrupted" | "long_running"; // R1 待裁:R1 裁通过时恢复值 "anomaly"
+  state: "ok" | "behind" | "interrupted" | "long_running" | "anomaly"; // #1999 R1 裁决通过(2026-12-26):anomaly 为第五种可见状态
   archived_epoch: number | null;
   keys_epoch: number;
   age_s: number | null;

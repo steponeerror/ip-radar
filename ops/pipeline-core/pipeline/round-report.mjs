@@ -58,7 +58,7 @@ const TIER_LOOK = "看一眼";
 const TIER_IGNORE = "不用管";
 
 // #2000:留档状态里要人看的三个细分状态(词 = 后端 lag_kind;in_flight / grace /
-// anomaly 不算红。anomaly 额外不进健康轮计数行:R1 待裁前并入不显示,#2043 回修 P1-1)
+// anomaly 不算红。anomaly 自 R1 裁决(#1999,2026-12-26)起进计数行但不算红)
 export const RETENTION_ALERT_STATES = new Set(["behind", "interrupted", "long_running"]);
 const retentionStatus = (dir) => j(path.join(dir, "01-probe-summary.json"))?.retention_status ?? null;
 const retentionAlerts = (dir) =>
@@ -298,7 +298,7 @@ export function conclusion3Tier({ type, dir, stages }) {
     // #1897 回修(P2-5):API key 功能被关(#1892 事故面)在手上就是新事,结论档
     // 至少降「看一眼」,不随空信号面落「不用管」。
     // #2000:哈希留档状态(落后/中断/进行过久)同判:任一要人看的源在,结论档
-    // 至少「看一眼」;在途/宽限/纪元异常不算红(纪元异常也不进计数行,R1 待裁);读不了(ok:false)不改结论档,
+    // 至少「看一眼」;在途/宽限/纪元异常不算红(纪元异常 R1 已裁,#1999:只计数不升档);读不了(ok:false)不改结论档,
     // 只在「这轮查了什么」多一行。两个判定面共用一句(parts 拼接;只有 API key
     // 一个面时句子与改前逐字相同)。
     const akDisabled = j(path.join(dir, "01-probe-summary.json"))?.api_keys?.disabled === true;
@@ -454,11 +454,11 @@ function healthWhatChecked(dir) {
       const c = {};
       for (const s of srcs) c[s?.state] = (c[s?.state] ?? 0) + 1;
       const cnt = (k) => c[k] ?? 0;
-      // R1 待裁(#2043 回修 P1-1):anomaly 并入不显示,计数行只出六桶;R1 裁通过时
-      // 在「宽限」与「键库定位不到」之间恢复「纪元异常 ${cnt("anomaly")}」桶
-      // (同步改 round-report.test.mjs / health-probe-chain.test.mjs 的计数行断言)。
+      // R1 已裁(#1999,所有者 2026-12-26 Q4):anomaly 是第五种可见状态,
+      // 计数行恢复「纪元异常」桶(不算红,只计数);同步改
+      // round-report.test.mjs / health-probe-chain.test.mjs 的计数行断言。
       // 同上:「读到 N 个源」会撞通扫层,写「读到源 N 个」(#2043)。
-      lines.push(`- 哈希留档状态:命令行 status 读到源 ${srcs.length} 个(落后 ${cnt("behind")}、中断 ${cnt("interrupted")}、进行过久 ${cnt("long_running")}、归档在途 ${cnt("in_flight")}、宽限 ${cnt("grace")}、键库定位不到 ${cnt("unknown")})。 — 01-probe-summary.json`);
+      lines.push(`- 哈希留档状态:命令行 status 读到源 ${srcs.length} 个(落后 ${cnt("behind")}、中断 ${cnt("interrupted")}、进行过久 ${cnt("long_running")}、归档在途 ${cnt("in_flight")}、宽限 ${cnt("grace")}、纪元异常 ${cnt("anomaly")}、键库定位不到 ${cnt("unknown")})。 — 01-probe-summary.json`);
       // #2043 回修 P2-1:命令行退 1 但没有要人看的源(条数核对未通过或 _lag.json 在)
       // 时,不能与退 0 一字不差地只写全零计数行;多一行写明退 1,只进「这轮查了什么」,
       // 不改结论档(无证据的原因写「原因不明」,不编)。
