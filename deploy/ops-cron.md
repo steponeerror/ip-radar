@@ -336,6 +336,12 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
   撤销回滚 = 删掉上面这一个文件(写全路径删,不用通配),再 `daemon-reload`。
   回滚期间手敲的哨兵 / 物化命令自己带上同一个变量:
   `IP_RADAR_EVAL_PARSER_FACE=0 bash scripts/materialize_source.sh <源名>`。
+- **看本轮实际用的面**(#2017, 2026-12-26): 月轮 journal 的开头有一行 `face:`,
+  跑腿之前就打, 取自主腿将拿到的同一份环境:
+  `journalctl --user -o cat -u ipradar-monthly-eval.service --since '<日期> 09:55' | grep '^face:'`。
+  排定轮应写「解析器面(主腿; IP_RADAR_EVAL_PARSER_FACE=<未设>)」。另外两处读法是
+  月报文末「采样面口径」节首行、键集快照 `keysets/<run_id>/meta.json` 的 `face` 键
+  (`parser` / `regex`); 三处对不上, 先查有没有回滚 drop-in。
 - **和对照腿互斥**:回滚 drop-in 在的时候不要开 `FACE_COMPARE=1`——对照腿的
   「旧面补跑」本来就设了 `IP_RADAR_EVAL_PARSER_FACE=0`,两边会变成同一个面。
 - **手工演练带不发布开关(#1933)**:手工跑整轮对照(2026-12-24 事故的
