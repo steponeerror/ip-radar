@@ -176,20 +176,22 @@ def _tickets_in_name(rel: str, alias: dict[str, int]) -> list[int]:
 
 
 def list_entries(dev_dir: Path, alias: dict[str, int]) -> list[Entry]:
-    """顶层目录一个一行。顶层目录自己没人认领、但有普通子目录时记作容器,它的所有普通子目录都列成一行
-    (有票号的照旧判,没票号的 tickets=[],判 keep 进 check 名单)。"""
+    """顶层目录一个一行。只有原型意义上的容器(顶层没归属、但有带归属的子目录)才展开,
+    且展开时它的全部普通子目录都列一行(无票号的 tickets=[],判 keep 进 check 名单);
+    没有带归属子目录的顶层(如 measure-1510)保持单条目整体量。"""
     entries: list[Entry] = []
     tops = sorted((p for p in dev_dir.iterdir() if _is_plain_dir(p) and not p.name.startswith(".")), key=lambda p: p.name)
     for top in tops:
         if _owner(top.name, alias) is not None:
             entries.append(Entry(top.name, _tickets_in_name(top.name, alias)))
             continue
-        subs = sorted((s for s in top.iterdir() if _is_plain_dir(s) and not s.name.startswith(".")), key=lambda p: p.name)
-        if not subs:
+        plain = sorted((s for s in top.iterdir() if _is_plain_dir(s) and not s.name.startswith(".")), key=lambda p: p.name)
+        owned = [s for s in plain if _owner(f"{top.name}/{s.name}", alias) is not None]
+        if not owned:
             entries.append(Entry(top.name, []))
             continue
         entries.append(Entry(top.name, [], note="容器:只判它的子目录"))
-        entries.extend(Entry(f"{top.name}/{s.name}", _tickets_in_name(f"{top.name}/{s.name}", alias)) for s in subs)
+        entries.extend(Entry(f"{top.name}/{s.name}", _tickets_in_name(f"{top.name}/{s.name}", alias)) for s in plain)
     return entries
 
 
