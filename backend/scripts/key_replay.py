@@ -84,7 +84,9 @@ Usage (from repo root, worktree or main):
   backend/.venv/bin/python backend/scripts/key_replay.py --compare BASE
 """
 import argparse
+import codecs
 import heapq
+import json
 import mmap
 import os
 import shutil
@@ -362,6 +364,157 @@ def _strip(payload: dict) -> dict:
     return p
 
 
+class _Framer:
+    """只做分帧:在文件上定位下一个 JSON 值的 [start, end);值本身仍交给
+    orjson 解析——和旧实现 orjson.loads 整文件是同一个解析器,解析语义不变
+    (#1996;原型 = dev/1996/stream_proto_lib.py 的 Framer,全量金样本分帧
+    4.0 s / VmHWM 101,600 kB,2026-12-26 11:12 实测)。字节按 UTF-8 增量解码成
+    str 交给标准库 raw_decode 定界,切出来的片段再编码回 UTF-8 交 orjson,
+    往返无损(orjson 写出的就是合法 UTF-8)。"""
+
+    WS = " \t\n\r"
+
+    def __init__(self, path: Path, chunk: int = 1 << 22):
+        self._f = open(path, "rb")
+        self._dec = codecs.getincrementaldecoder("utf-8")()
+        self._buf = ""
+        self._pos = 0
+        self._eof = False
+        self._chunk = chunk
+        self._raw = json.JSONDecoder().raw_decode
+
+    def _fill(self) -> bool:
+        if self._eof:
+            return False
+        if self._pos > len(self._buf) // 2:
+            self._buf = self._buf[self._pos:]
+            self._pos = 0
+        data = self._f.read(self._chunk)
+        text = self._dec.decode(data, False) if data else self._dec.decode(b"", True)
+        if not data:
+            self._eof = True
+        if text:
+            self._buf += text
+        return bool(text)
+
+    def _ws(self) -> None:
+        while True:
+            buf, n, p = self._buf, len(self._buf), self._pos
+            while p < n and buf[p] in self.WS:
+                p += 1
+            self._pos = p
+            if p < n or self._eof:
+                return
+            if not self._fill():
+                return
+
+    def _next(self) -> str:
+        self._ws()
+        if self._pos >= len(self._buf):
+            raise json.JSONDecodeError("Expecting value", self._buf, self._pos)
+        c = self._buf[self._pos]
+        self._pos += 1
+        return c
+
+    def expect(self, ch: str) -> None:
+        c = self._next()
+        if c != ch:
+            raise json.JSONDecodeError(f"Expecting {ch!r}", self._buf, self._pos - 1)
+
+    def peek(self) -> str | None:
+        self._ws()
+        return self._buf[self._pos] if self._pos < len(self._buf) else None
+
+    def span(self) -> tuple[int, int]:
+        """下一个完整 JSON 值在缓冲里的 [start, end)。数字可能被块边界截断,所以值后面必须已经
+        看到一个非空白字符(或已到 EOF)才算数。"""
+        self._ws()
+        while True:
+            start = self._pos
+            try:
+                _v, end = self._raw(self._buf, start)
+            except json.JSONDecodeError:
+                if self._fill():
+                    continue
+                raise
+            j = end
+            n = len(self._buf)
+            while j < n and self._buf[j] in self.WS:
+                j += 1
+            if j < n or self._eof:
+                self._pos = end
+                return start, end
+            if not self._fill():
+                self._pos = end
+                return start, end
+
+    def key(self) -> str:
+        """对象成员的键:span 完立刻切片交 orjson 解析(同一个解析器,不另写字符串解码)。"""
+        ks, ke = self.span()
+        return orjson.loads(self.text(ks, ke))
+
+    def value(self) -> bytes:
+        """成员的值:span 完立刻原样切片(调用方再交 orjson.loads)。"""
+        vs, ve = self.span()
+        return self.text(vs, ve)
+
+    def text(self, a: int, b: int) -> bytes:
+        return self._buf[a:b].encode("utf-8")
+
+    def finish_top(self) -> None:
+        """results 之后只能是顶层对象的收尾 + EOF。"""
+        self._next_is("}")
+        self._ws()
+        if self._pos != len(self._buf) or not self._eof:
+            raise json.JSONDecodeError("Trailing data", self._buf, self._pos)
+
+    def _next_is(self, ch: str) -> None:
+        self.expect(ch)
+
+    def close(self) -> None:
+        self._f.close()
+
+
+def _read_head(fr: _Framer) -> dict:
+    """读顶层对象里 results 之前的成员,停下时游标停在 results 的值开头。
+    results 必须是最后一个成员(五个写过快照的提交都这样写);没有 results
+    成员、或它后面还有成员,都报错。"""
+    fr.expect("{")
+    if fr.peek() == "}":
+        raise ValueError("snapshot has no results member")
+    head: dict = {}
+    while True:
+        key = fr.key()
+        fr.expect(":")
+        if key == "results":
+            return head
+        head[key] = orjson.loads(fr.value())
+        c = fr._next()
+        if c == "}":
+            raise ValueError("snapshot has no results member")
+        if c != ",":
+            raise json.JSONDecodeError("Expecting ',' delimiter", fr._buf, fr._pos - 1)
+
+
+def _iter_results(fr: _Framer) -> Iterator[tuple[str, object]]:
+    """results 对象逐成员 yield (key, value),键和值都由 orjson 解析;读完顺手
+    收顶层尾(之后只许 EOF)。"""
+    fr.expect("{")
+    if fr.peek() == "}":
+        fr._next()
+    else:
+        while True:
+            k = fr.key()
+            fr.expect(":")
+            yield k, orjson.loads(fr.value())
+            c = fr._next()
+            if c == "}":
+                break
+            if c != ",":
+                raise json.JSONDecodeError("Expecting ',' delimiter", fr._buf, fr._pos - 1)
+    fr.finish_top()
+
+
 def _snapshot(args, sources, epochs, keysets, replay) -> int:
     # 键集只扫一次(回修评审 P2:--snapshot 曾把全部键库扫两遍——
     # _sample 里一次、sizes_now 逐源又一次),算好传两处。
@@ -396,7 +549,15 @@ def _snapshot(args, sources, epochs, keysets, replay) -> int:
 
 
 def _compare(args, sources, epochs, keysets, replay) -> int:
-    base = orjson.loads(Path(args.compare).read_bytes())
+    fr = _Framer(Path(args.compare))
+    try:
+        return _compare_open(args, sources, epochs, keysets, replay, fr)
+    finally:
+        fr.close()
+
+
+def _compare_open(args, sources, epochs, keysets, replay, fr) -> int:
+    base = _read_head(fr)
     ok = True
     # 「快照里有键、现在读出 0 个」= 漂移,迁移模式下也判(#1866 a):
     # 格式迁移不改键集合;回滚到旧镜像时旧代码读新库不报错、只是
@@ -517,42 +678,41 @@ def _compare(args, sources, epochs, keysets, replay) -> int:
                         cov.add(d["source"])
         return frozenset(cov)
 
-    t0 = time.perf_counter()
-    live: dict[str, dict] = {}
-    for k in common:
-        payload, _inp, _g = replay(
-            k, asof=base["asof"], enforce_key_types=False)
-        live[k] = payload
-    elapsed = time.perf_counter() - t0
-
-    def raw_bytes(k: str) -> bytes:
-        return orjson.dumps(live[k])
-
-    def stripped_bytes(k: str) -> bytes:
-        return orjson.dumps(_strip(live[k]))
-
+    # ---- 回放 + 判定,单遍(#1996)----
+    # 旧实现:先把 common 全量回放进 live(211,932 键约 815 MB),再分类、
+    # 再判。现在基线文件逐成员读(results 是最后一个成员、按键排序),
+    # 回放一个判一个,内存里只留名字和计数。输出全是聚合数,逐字不变;
+    # 判据 2 的 first bad 仍按 common 顺序取前 5,判据 4 仍按键排序。
+    common_set = set(common)
+    del snap_set, now_set
     # 覆盖源三分类(主会话代裁 2026-12-25,Q4 口径的精确化;
     # 出处 review-1980 P1-1 + FACE B 读数 201 条 smet_nrd 丢覆盖;
-    # 归因前提收紧见 review-1980-r2 P1-1):
-    #   S_snap == S_now 且无覆盖源纪元变化 → 判据 2 逐字节;
-    #   S_snap == S_now 但有覆盖源纪元变化 → 判据 4 剥可动字段;
-    #   S_snap != S_now 且数据真动过(丢覆盖源换纪元且键已离开其
-    #   现键库 / 新覆盖源换纪元)→ 按源归因,不判——快照与现载
-    #   两侧数据时间不同,该键的证据面本身换了,逐字节比必假红;
-    #   归因不是万能放行:归因占共同键 >50% 时退 2。
+    # 归因前提收紧见 review-1980-r2 P1-1)——口径和注释同旧实现。
     lost_by: dict[str, int] = {}
-    # 混着的键(review-1980-r3 Finding 3,主会话代裁松写法 2026-12-25):
-    # 一个键同时丢两个源覆盖、只有一个源满足归因前提时,键照旧归因,
-    # 但没满足前提的那个源按源计数另打一行 WITHOUT data movement,
-    # 让被带走的那一半读者差异看得见(不改归因判定与两张面读数)。
     lost_unmet_by: dict[str, int] = {}
     gained_by: dict[str, int] = {}
     attributed = 0
-    judged_raw: list[str] = []
-    judged_stripped: list[str] = []
-    for k in common:
-        s_snap = _coverage(base["results"][k])
-        s_now = _coverage(live[k])
+    kind: dict[str, str] = {}   # 判过的键 → "raw"(判据 2)/ "stripped"(判据 4);归因的不进
+    diff: set[str] = set()      # 判过且字节不同的键
+    changed = set()
+    replay_s = 0.0
+    n_done = 0
+    for k, snap_payload in _iter_results(fr):
+        if k not in common_set:
+            continue
+        t0 = time.perf_counter()
+        payload, _inp, _g = replay(
+            k, asof=base["asof"], enforce_key_types=False)
+        replay_s += time.perf_counter() - t0
+        n_done += 1
+        # 基线值先 loads 再 dumps:和旧实现一样,比的是「解析后重新序列化」
+        # 的字节,所以标准库 json 写的旧快照(带空格 / \uXXXX)照样能比。
+        raw_snap = orjson.dumps(snap_payload)
+        raw_now = orjson.dumps(payload)
+        if k in expected_changed and raw_now != raw_snap:
+            changed.add(k)
+        s_snap = _coverage(snap_payload)
+        s_now = _coverage(payload)
         if s_snap != s_now:
             # 归因前提(review-1980-r2 P1-1):覆盖集合不同还要数据
             # 真的动过才算归因——丢覆盖的源必须换过纪元、且该键已
@@ -573,9 +733,19 @@ def _compare(args, sources, epochs, keysets, replay) -> int:
                     gained_by[src] = gained_by.get(src, 0) + 1
                 continue
         if s_now & changed_epoch_sources:
-            judged_stripped.append(k)
+            kind[k] = "stripped"
+            if orjson.dumps(_strip(payload)) != orjson.dumps(
+                    _strip(snap_payload)):
+                diff.add(k)
         else:
-            judged_raw.append(k)
+            kind[k] = "raw"
+            if raw_now != raw_snap:
+                diff.add(k)
+    if n_done != len(common):
+        # 旧实现在这里也是 KeyError(base["results"][k] 取不到)
+        raise KeyError(f"snapshot results and keys disagree: "
+                       f"{len(common)} common keys, {n_done} replayed")
+
     if attributed:
         for src in sorted(lost_by):
             print(f"  {src}: -{lost_by[src]} keys lost coverage")
@@ -589,28 +759,23 @@ def _compare(args, sources, epochs, keysets, replay) -> int:
     print(f"attributed={attributed} judged={judged_n}")
     dominant = common and attributed * 2 > len(common)
     if dominant:
-        print("ATTRIBUTION-DOMINANT: attributed keys are the majority "
-              "of common keys — this face is not suitable for reader-"
-              "equivalence validation")
+        print("ATTRIBUTION-DOMINANT: attributed keys are the "
+              "majority of common keys — this face is not suitable for "
+              "reader-equivalence validation")
 
-    bad2 = [k for k in judged_raw if raw_bytes(k)
-            != orjson.dumps(base["results"][k])]
+    judged_raw = [k for k in common if kind.get(k) == "raw"]
+    judged_stripped = [k for k in common if kind.get(k) == "stripped"]
+    bad2 = [k for k in judged_raw if k in diff]
     if bad2:
         ok = False
     print(f"2. byte-identical (same coverage, epochs stable): "
           f"{len(judged_raw) - len(bad2)}/{len(judged_raw)}"
           + (f" first bad: {bad2[:5]}" if bad2 else ""))
 
-    changed = set()
-    for k in expected_changed:
-        if raw_bytes(k) != orjson.dumps(base["results"][k]):
-            changed.add(k)
     # #1971:changed==expected 不再判失败(同码重放同数据时
     # changed=0、expected=M,旧判据恒假红);missing-change 照印,
     # 证据字段被错动的键由判据 4 兜住。
     missing = sorted(expected_changed - changed)
-    # changed 只在 expected_changed 里数,「意外变化的键」由判据 2 兜住
-    # (评审 P2-7:这里曾有一段恒为空的 extra 计算,已删)。
     by_type: dict[str, int] = {}
     for k in sorted(changed):
         by_type[_key_type(k)] = by_type.get(_key_type(k), 0) + 1
@@ -619,15 +784,15 @@ def _compare(args, sources, epochs, keysets, replay) -> int:
           + (f" missing-change: {missing[:5]}" if missing else "")
           + " (informational, not judged — #1971)")
 
-    bad4 = [k for k in sorted(judged_stripped)
-            if stripped_bytes(k)
-            != orjson.dumps(_strip(base["results"][k]))]
+    bad4 = [k for k in sorted(judged_stripped) if k in diff]
     if bad4:
         ok = False
     print(f"4. stripped byte-identical (same coverage, epochs moved): "
           f"{len(judged_stripped) - len(bad4)}/{len(judged_stripped)}"
           + (f" first bad: {bad4[:5]}" if bad4 else ""))
-    print(f"(replay wall {elapsed:.1f}s, {len(common)} keys, "
+    # replay wall 的口径从「整个回放循环」收成「只累加 replay() 调用」
+    # (与 --snapshot 行一致);循环里多出来的定界和分类不再计入。
+    print(f"(replay wall {replay_s:.1f}s, {len(common)} keys, "
           f"epoch_change={'allowed' if args.allow_epoch_change else 'no'})")
     # 退码优先级(review-1980-r2 P2-2):红键(读者差异)先报,退 1;
     # 归因 / 样本更替占多数(面不合适)退 2 在后。
