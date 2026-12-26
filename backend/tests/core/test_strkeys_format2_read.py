@@ -9,6 +9,7 @@ TemplateMissingError(ValueError 子类);伪造行(值里的规范键 ≠ 查询�
 是「读得出」,不能依赖写侧的判定结果。
 """
 import hashlib
+import logging
 import re
 import struct
 from pathlib import Path
@@ -348,11 +349,9 @@ def test_scan_collects_keys_when_templates_are_broken(pair, mode):
     assert _strkeys.scan_canonical_keys(b1) == {c for c, _e in _ROWS}
 
 
-def test_scan_still_counts_row_level_bad_rows(tmp_path, caplog):
-    """#1889 T5(守护,改前改后都绿):行值自己坏了(截断 / 非 UTF-8 /
-    未知首字节)仍计坏行、扫完打一条汇总 WARNING。"""
-    import logging as _logging
-    base = tmp_path / "badrows.csv.strkeys.lmdb"
+def _write_bad_store(base: Path) -> None:
+    """两条好行 + 截断 / 非 UTF-8 / 未知首字节三条坏行(两个扫描口共用,
+    #1996 U1a 自 test_scan_still_counts_row_level_bad_rows 提出为模块级帮手)。"""
     _write_raw_store(base, [
         b'\x01' + struct.pack(">I", 0) + b'good1.example',
         b'\x01' + struct.pack(">I", 0) + b'good2.example',
@@ -360,9 +359,80 @@ def test_scan_still_counts_row_level_bad_rows(tmp_path, caplog):
         b'\x01' + struct.pack(">I", 0) + b'\xff\xfe',     # 非 UTF-8
         b'\x02junk',                                      # 未知首字节
     ], {0: b'{"e":{}}'})
-    with caplog.at_level(_logging.WARNING, logger="ipdb._strkeys"):
+
+
+def test_scan_still_counts_row_level_bad_rows(tmp_path, caplog):
+    """#1889 T5(守护,改前改后都绿):行值自己坏了(截断 / 非 UTF-8 /
+    未知首字节)仍计坏行、扫完打一条汇总 WARNING。"""
+    base = tmp_path / "badrows.csv.strkeys.lmdb"
+    _write_bad_store(base)
+    with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
         out = _strkeys.scan_canonical_keys(base)
     assert out == {"good1.example", "good2.example"}
     warns = [r for r in caplog.records
              if "bad row(s) skipped" in r.getMessage()]
     assert len(warns) == 1 and "3 bad row(s) skipped" in warns[0].getMessage()
+
+
+# ---- #1996 U1a:iter_canonical_keys = scan_canonical_keys 的循环体抽成生成器 ----
+
+
+def test_iter_keys_yields_what_scan_collects(tmp_path):
+    for fmt in (1, 2):
+        base = tmp_path / f"b{fmt}.csv.strkeys.lmdb"
+        _make_store(base, fmt)
+        got = list(_strkeys.iter_canonical_keys(base))
+        assert sorted(set(got)) == sorted(_strkeys.scan_canonical_keys(base))
+        # 同一键两行证据就产出两次;去重是调用方的事
+        assert got.count("dup.example") == 2
+
+
+def test_iter_keys_reads_ptr_only_when_advanced(tmp_path, caplog):
+    # 建生成器时不读盘:指针在第一次推进前被拿掉 → 空产出 + WARNING
+    base = tmp_path / "b.csv.strkeys.lmdb"
+    _make_store(base, 1)
+    gen = _strkeys.iter_canonical_keys(base)
+    (base.parent / f"{base.name}.ptr").unlink()
+    with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
+        assert list(gen) == []
+    assert any("no active epoch ptr" in r.getMessage() for r in caplog.records)
+
+
+def test_iter_keys_abandon_midway_leaves_store_usable(tmp_path):
+    base = tmp_path / "b.csv.strkeys.lmdb"
+    _make_store(base, 1)
+    gen = _strkeys.iter_canonical_keys(base)
+    next(gen)
+    gen.close()                 # 读事务还开着就弃用
+    assert sorted(set(_strkeys.iter_canonical_keys(base))) == sorted(
+        _strkeys.scan_canonical_keys(base))
+    assert len(_strkeys.read_rows(base, "dup.example")) == 2   # 同一张强表的句柄还能点查
+
+
+def test_iter_keys_no_ptr_yields_nothing(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
+        assert list(_strkeys.iter_canonical_keys(
+            tmp_path / "none.strkeys.lmdb")) == []
+    assert any("no active epoch ptr" in r.getMessage()
+               for r in caplog.records)
+
+
+def test_iter_keys_counts_row_level_bad_rows(tmp_path, caplog):
+    base = tmp_path / "badrows.csv.strkeys.lmdb"
+    _write_bad_store(base)
+    with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
+        assert sorted(_strkeys.iter_canonical_keys(base)) == [
+            "good1.example", "good2.example"]
+    warns = [r for r in caplog.records
+             if "bad row(s) skipped" in r.getMessage()]
+    assert len(warns) == 1 and "3 bad row(s) skipped" in warns[0].getMessage()
+
+
+def test_iter_keys_gives_up_when_ptr_leads_nowhere(tmp_path, caplog):
+    # 指针指向不存在的纪元目录:两次重试都追不上 → 不产出键、打一条 WARNING
+    base = tmp_path / "gone.csv.strkeys.lmdb"
+    (base.parent / f"{base.name}.ptr").write_text("99\n")
+    with caplog.at_level(logging.WARNING, logger="ipdb._strkeys"):
+        assert list(_strkeys.iter_canonical_keys(base)) == []
+    assert any("ptr kept changing (last=99)" in r.getMessage()
+               for r in caplog.records)
