@@ -214,7 +214,10 @@ def main(argv=None) -> int:
         if args.cmd == "status":
             code, lines = status(root)
         elif args.cmd == "verify":
-            code, lines = verify(root, args.source)
+            # R1(#2060):进度走 stderr,stdout 只有结果行
+            code, lines = verify(
+                root, args.source,
+                progress=lambda msg: print(msg, file=sys.stderr, flush=True))
         elif args.cmd == "compact":
             return _compact_cli(root, dry_run=args.dry_run, wait_s=args.wait_s)
         else:

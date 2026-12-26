@@ -18,12 +18,14 @@ _epoch / meta 缓存无锁);写者撞 MapFull 翻倍映射后,长期存活的读
 读事务作废)——H3 接到它要整个重开读者,不是重试单次查询。lookup 已在
 读者内部消化一次(P2-3 修批 3):关环境重开再查,再失败才原样抛。
 """
+import hashlib
 import json
 import logging
 import os
 import shutil
 import struct
 import time
+from collections import deque
 
 import psutil
 from dataclasses import dataclass
@@ -79,13 +81,95 @@ from ipdb._hashretention._layout import (
     write_meta,
     write_sources,
 )
-from ipdb._hashretention._raw import RawWriter, read_raw, scan_raw, truncate_partial_tail
+from ipdb._hashretention._raw import (
+    RawStream,
+    RawWriter,
+    read_raw,
+    scan_raw,
+    truncate_partial_tail,
+)
 from ipdb._logodds import parse_ts
 from ipdb._sources import _lmdb
 
 _log = logging.getLogger(__name__)
 
 BATCH_ROWS = 2000    # 每批行数:两批之间落盘,事务里最多攒两千条写入,内存不随整轮涨
+
+# ---- verify 流式改写(#2060)的三个常量 ----
+_REC = struct.Struct("<IBII")   # 每条待核记录 13 字节:(键长组内名次, 键长, 原始起始行号, 条数)
+_DIGEST = 16                     # evidence 内容的 blake2b 摘要字节数(比摘要不比原值,原值不驻留)
+INDEX_PROGRESS_EVERY = 500_000   # 索引顺扫每这么多条发一行进度
+
+
+class _KeyTable:
+    """装下全部索引键(#2060):按键长分组,每组一段定长 bytearray,保持游标给的字节序(已排好)。
+
+    键长只有 19 / 23 / 35 / 67 四种(md5/sha1/sha256 × 源号 2 字节),同长键在
+    各自的 bytearray 里天然有序,find 用二分。每条另有一个「原始段见过」的
+    单字节标记——取代旧实现里随原始行数涨
+    的两个全量 set,内存随索引条数 ×(键长 + 1 + 16 摘要)走(实测每条约 87 字节)。
+    """
+
+    __slots__ = ("buf", "count", "seen")
+
+    def __init__(self):
+        self.buf = {}
+        self.count = {}
+        self.seen = {}
+
+    def add(self, key: bytes) -> tuple[int, int]:
+        """追加一条键(游标序,组内天然有序);返回 (键长, 组内名次)。"""
+        n = len(key)
+        b = self.buf.get(n)
+        if b is None:
+            b = self.buf[n] = bytearray()
+            self.count[n] = 0
+            self.seen[n] = bytearray()
+        rank = self.count[n]
+        self.count[n] = rank + 1
+        b += key
+        self.seen[n].append(0)
+        return n, rank
+
+    def find(self, key: bytes):
+        """二分找键;找到返回 (键长, 名次),没有返回 None。"""
+        n = len(key)
+        b = self.buf.get(n)
+        if b is None:
+            return None
+        lo, hi = 0, self.count[n]
+        while lo < hi:
+            mid = (lo + hi) // 2
+            off = mid * n
+            k = bytes(b[off:off + n])
+            if k == key:
+                return n, mid
+            if k < key:
+                lo = mid + 1
+            else:
+                hi = mid
+        return None
+
+    def mark_seen(self, n: int, rank: int) -> bool:
+        """标「原始段见过」,返回是不是第一次(第一次才计数——只用来数不同的
+        「(哈希, 源) 对」,计数在 verify 的 check_file 里靠这个返回值累加)。"""
+        s = self.seen[n]
+        if s[rank]:
+            return False
+        s[rank] = 1
+        return True
+
+    def key_at(self, n: int, rank: int) -> bytes:
+        return bytes(self.buf[n][rank * n:(rank + 1) * n])
+
+
+def _ev_digest(blob: bytes) -> bytes:
+    return hashlib.blake2b(blob, digest_size=_DIGEST).digest()
+
+
+def _rss_mib() -> int:
+    # 常驻内存含文件映射页,不是匿名内存(设计 §2.7)
+    return psutil.Process().memory_info().rss >> 20
 
 
 @dataclass
@@ -930,19 +1014,62 @@ def status_payload(rep: StatusReport, root) -> dict:
             "stats_match": rep.stats_match}
 
 
-def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]:
+def _raw_dir_names(root: Path) -> list[str]:
+    """raw/ 下的源目录名(只认目录:普通文件不算源,#2060 等价用例 v17 抓的差别)。"""
+    rd = raw_dir(root)
+    return sorted(p.name for p in rd.iterdir() if p.is_dir()) if rd.is_dir() else []
+
+
+def _raw_files(root: Path, sname: str) -> list[Path] | None:
+    """一个源的原始文件清单(名字与 rebuild 同一把尺 _is_raw_name);目录不在返回 None。"""
+    sdir = raw_dir(root) / sname
+    if not sdir.is_dir():
+        return None
+    return [f for f in sorted(sdir.iterdir())
+            if f.is_file() and _is_raw_name(f.name)]
+
+
+def _tail_problems(out: list, sname: str, f: Path, st: RawStream, nonhash: int) -> None:
+    """原始段每个文件的三类问题行,顺序照旧:坏尾巴 → 坏行数 → k 不是哈希(#2060 等价口径)。"""
+    if st.tail is not None:
+        kind = "corrupt member" if st.tail_corrupt else "unfinished write"
+        out.append(f"{sname}/{f.name}: undecodable tail from byte {st.tail[0]} "
+                   f"({st.tail[1]}B, {kind} #{st.tail_member})")
+    if st.bad_lines:
+        out.append(f"{sname}/{f.name}: {st.bad_lines} unparsable line(s)")
+    if nonhash:
+        out.append(f"{sname}/{f.name}: {nonhash} row(s) with k not a hash")
+
+
+def verify(root: Path | str, source: str | None = None,
+           *, progress=None) -> tuple[int, list[str]]:
     """verify 只读校验:(退出码, 逐行输出)。0 全过;1 有不一致(含文件末尾没写完的那一段);
     2 不可用(用法错由 argparse 退出 2)(任务书 §8)。
 
-    四件事:①原始文件每行能解、行数、文件末尾没写完的那一段;②统计表条数 = .count;③索引
-    每条在原始文件里找得到出处(raw_day/raw_line 那几行的标准 JSON 与证据表
-    逐字节相同,组内行序不计——证据表存的就是排序后的组,修批 P1-2);
-    ④「原始文件里有、索引里没有的(哈希 × 源)」计数。
+    核的口径与改写前完全一致(#2060):①原始文件每行能解、行数、文件末尾没写完的那一段;
+    ②统计表条数 = .count;③索引每条在原始文件里找得到出处(raw_day/raw_line 那几行的
+    标准 JSON 与证据表逐字节相同,组内行序不计);④「原始文件里有、索引里没有的
+    (哈希 × 源)」计数。输出每一行和退出码都不变。
 
-    运维命令,不进查询链:每原始文件的行缓存在内存(cache 字典)。分源跑
-    (verify --source <源>)只扫这一个源的原始文件、索引也只深查它的条目,
-    内存与耗时都随源数下降(P2-1 修批 3;旧说法「大库分源跑内存不降」
-    不成立,已改)。"""
+    #2060 流式改写(2 GB 生产机全量跑不完、还把站点拖慢):内存不再随原始行数涨——
+    原始文件经 RawStream 按 gzip 成员逐段读、读完就丢;索引只顺扫一遍,键装进按键长
+    分组的定长 _KeyTable、每条留 16 字节 evidence 摘要和一条 13 字节记录(实测每条
+    约 87 字节,内存随索引条数走),扫完立刻关索引,第二遍不再碰 LMDB。改前实现把
+    全部原始行 dict 和两个全量 set 留在内存:40 万条样本匿名内存峰值 722 MiB(S2
+    单文件 20 万行 372 MiB),改后 53 MiB;生产 395 万条的全量跑 76 分钟无出结果、
+    RssAnon 1,111 MB + VmSwap 1,429 MB。
+
+    收尾回索引复查一次:跑的过程中归档轮可能追加条目(并发探针实测,不补这一步会把
+    快照之后追加的行误报成 not in index)——重新只读打开当前纪元,核对 .count 与
+    此刻条数、并把快照里没有的键回查一次;打不开就按快照的数出结论。
+
+    progress:可选回调,每条进度一行字符串(索引段每 50 万条一行与小结、每个原始
+    文件一行、每个源一行、结束一行,带耗时与常驻内存)。库代码自己不打印;命令行
+    接线把回调打到 stderr(R1:stdout 只有结果行),不传就一声不响。
+
+    运维命令,不进查询链。分源跑(verify --source <源>)只深查这个源的条目与原始
+    文件,键表里也只装这个源的键(条数仍全量数,与 .count 的核对保持全库口径)。
+    """
     root = Path(root)
     base = index_base(root)
     if not root.exists():
@@ -951,136 +1078,245 @@ def verify(root: Path | str, source: str | None = None) -> tuple[int, list[str]]
     if ptr is None:
         return 2, [f"unavailable: no index pointer {_lmdb.ptr_path(base)}"]
     try:
-        meta = read_meta(root)
+        read_meta(root)
         sources = read_sources(root)
     except RetentionUnavailable as exc:
         return 2, [f"unavailable: {exc}"]
     names = sources["ids"]
     if source is not None and source not in names:
-        # 备注 2(修批 3):不存在的源是用法错,退出 2(旧行为计入 problems
-        # 退出 1,与任务书 §8「用法错 = 2」不符)
+        # 备注 2(修批 3):不存在的源是用法错,退出 2
         return 2, [f"unavailable: source {source!r} not in sources.json"]
     sid_names = {v: k for k, v in names.items()}
-    epoch_dir = _lmdb.env_dir(base, ptr)
-    problems: list[str] = []
-    cache: dict = {}     # 运维命令:每文件的行缓存在内存,随原始总量涨(P2-4)
-    raw_pairs: set = set()
-
-    def _read(f):
-        if f not in cache:
-            cache[f] = read_raw(f)
-        return cache[f]
-
-    raw_root = raw_dir(root)
-    if source is not None:
-        check_names = [source]
-    elif raw_root.is_dir():
-        check_names = sorted(p.name for p in raw_root.iterdir() if p.is_dir())
-    else:
-        check_names = []
-    n_raw_lines = 0
-    for sname in check_names:
-        sid = names.get(sname)
-        if sid is None:
-            problems.append(f"raw source {sname!r} not in sources.json")
-            continue
-        sdir = raw_root / sname
-        if not sdir.is_dir():
-            problems.append(f"no raw files for {sname!r}")
-            continue
-        for f in sorted(sdir.iterdir()):
-            # P2-1(修批 3):与 rebuild、_latest_prior_raw 同一把尺
-            # (_is_raw_name)——.part 这类杂文件两边都不当原始文件,不再被
-            # read_raw 报成 corrupt member 永久红
-            if not f.is_file() or not _is_raw_name(f.name):
-                continue
-            rr = _read(f)
-            n_raw_lines += len(rr.rows)
-            if rr.tail is not None:
-                kind = "corrupt member" if rr.tail_corrupt else "unfinished write"
-                problems.append(f"{sname}/{f.name}: undecodable tail from byte "
-                                f"{rr.tail[0]} ({rr.tail[1]}B, {kind} "
-                                f"#{rr.tail_member})")
-            if rr.bad_lines:
-                problems.append(f"{sname}/{f.name}: {rr.bad_lines} unparsable line(s)")
-            nonhash = 0
-            for row in rr.rows:
-                k = _hash_value(row.get("k"))
-                if k is not None:
-                    raw_pairs.add(hash_key(k, sid))
-                else:
-                    nonhash += 1
-            # P2-1(修批 3):k 不是哈希的行与 rebuild 同一判据——计入
-            # problems、退出 1(旧行为既不计也不报,同一份数据 verify 绿
-            # rebuild 红两套尺度)
-            if nonhash:
-                problems.append(f"{sname}/{f.name}: {nonhash} row(s) "
-                                "with k not a hash")
-    try:
-        env, sdb, edb = open_env_read(epoch_dir)
-    except lmdb.Error as exc:
-        return 2, problems + [f"unavailable: index unreadable: {exc}"]
-    n_index = 0
-    index_keys: set = set()
     target_sid = names.get(source) if source is not None else None
+    check_names = [source] if source is not None else _raw_dir_names(root)
+    t0 = time.monotonic()
+
+    def say(msg: str) -> None:
+        if progress is not None:
+            progress(f"verify: {msg} ({time.monotonic() - t0:.0f}s, rss {_rss_mib()} MiB)")
+
+    raw_probs: list[str] = []
+    index_probs: list = []   # (键, 问题行):收尾按键排序,与旧行出顺序一致
+    orphans: set = set()     # 原始行里有、快照索引里没有的「(哈希, 源)」;正常为空
+    n_raw_lines = 0
+    n_pairs_in_index = 0
+    table = _KeyTable()
+    recs: dict = {}          # (源编号, 原始日) -> _REC 串:落在这个文件上要核对的条目
+    ev_dig: dict = {}        # 键长 -> 每条 _DIGEST 字节的 evidence 内容摘要
+
+    # ---- 第一遍:索引(顺扫一遍,扫完立刻关;第二遍不再碰 LMDB) ----
+    try:
+        env, sdb, edb = open_env_read(_lmdb.env_dir(base, ptr))
+    except lmdb.Error as exc:
+        # 现行代码开索引之前已经扫过原始文件,问题行里带着那一段;保持同样输出
+        for sname in check_names:
+            sid = names.get(sname)
+            if sid is None:
+                raw_probs.append(f"raw source {sname!r} not in sources.json")
+                continue
+            files = _raw_files(root, sname)
+            if files is None:
+                raw_probs.append(f"no raw files for {sname!r}")
+                continue
+            for f in files:
+                st = RawStream(f)
+                nonhash = 0
+                for row in st.rows():
+                    if _hash_value(row.get("k")) is None:
+                        nonhash += 1
+                _tail_problems(raw_probs, sname, f, st, nonhash)
+        return 2, raw_probs + [f"unavailable: index unreadable: {exc}"]
+
+    n_index = 0
     try:
         with env.begin() as txn:
-            cur = txn.cursor(db=sdb)
-            for key, val in cur:
+            for key, val in txn.cursor(db=sdb):
                 n_index += 1
-                # P2-1(修批 3):分源跑只深查这一个源的条目(条数仍全量数,
-                # 与 .count 的核对保持全库口径;键尾 2 字节 = 源编号,不解码
-                # 就能滤,别的源的原始文件不再进 cache)
-                if source is not None and \
-                        int.from_bytes(key[-2:], "big") != target_sid:
+                if n_index % INDEX_PROGRESS_EVERY == 0:
+                    say(f"index {n_index} entries")
+                # 分源:键尾 2 字节 = 源编号,不解码就能滤;键表里只装这个源的键,
+                # 内存随这个源的条数走,条数仍全量数(与 .count 核对保持全库口径)
+                if source is not None and int.from_bytes(key[-2:], "big") != target_sid:
                     continue
-                index_keys.add(key)
+                klen, rank = table.add(key)
+                digs = ev_dig.get(klen)
+                if digs is None:
+                    digs = ev_dig[klen] = bytearray()
+                digs += bytes(_DIGEST)
                 try:
                     k, sid = decode_hash_key(key)
                     sv = decode_stats(val)
                 except (ValueError, struct.error):   # 17 字节值坏是 struct.error(P2-9)
-                    problems.append(f"stats key {key.hex()} undecodable")
+                    index_probs.append((key, f"stats key {key.hex()} undecodable"))
                     continue
                 ev = txn.get(key, db=edb)
                 if ev is None:
-                    problems.append(f"stats {k} [{sid}] has no evidence entry")
+                    index_probs.append((key, f"stats {k} [{sid}] has no evidence entry"))
                     continue
                 name = sid_names.get(sid)
                 if name is None:
-                    problems.append(f"stats {k} has unknown source id {sid}")
+                    index_probs.append((key, f"stats {k} has unknown source id {sid}"))
                     continue
                 try:
                     ev_list = json.loads(ev)
                 except ValueError:
-                    problems.append(f"stats {k} [{name}]: evidence bytes unparsable")
+                    index_probs.append((key, f"stats {k} [{name}]: evidence bytes unparsable"))
                     continue
                 f = raw_path(root, name, day_from_number(sv.raw_day))
                 if not f.exists():
-                    problems.append(f"stats {k} [{name}]: raw file missing {f.name}")
+                    index_probs.append((key, f"stats {k} [{name}]: raw file missing {f.name}"))
                     continue
-                rr = _read(f)
-                sl = [r.get("e") if isinstance(r, dict) else None
-                      for r in rr.rows[sv.raw_line: sv.raw_line + len(ev_list)]]
-                # P1-2(修批):原始文件按来序、证据表存排序后的组——比较前
-                # 用同一把排序钥匙排两边,多行组来序 ≠ 排序序不再假红
-                if len(sl) != len(ev_list) \
-                        or canonical_json(sorted(sl, key=canonical_json)) != ev:
-                    problems.append(f"stats {k} [{name}]: raw {f.name}:{sv.raw_line}"
-                                    f"..{sv.raw_line + len(ev_list)} != evidence content")
-        cp = _lmdb.count_path(base)
-        try:
-            disk = int(cp.read_text().strip())
-        except (OSError, ValueError):
-            disk = None
-        if disk != n_index:
-            problems.append(f"stats entries {n_index} != .count {disk}")
-        missing = raw_pairs - index_keys
-        if missing:
-            problems.append(f"{len(missing)} raw (hash, source) pair(s) not in index")
+                digs[rank * _DIGEST:(rank + 1) * _DIGEST] = _ev_digest(ev)
+                recs.setdefault((sid, sv.raw_day), bytearray()).extend(
+                    _REC.pack(rank, klen, sv.raw_line, len(ev_list)))
     finally:
-        env.close()
+        env.close()          # 扫完立刻关;进度小结也因此在这一步之后才发——
+                             # 并发用例在小结到达时开写环境,同进程读写环境不能同时开
+    n_tracked = sum(len(v) for v in recs.values()) // _REC.size
+    say(f"index: {n_index} entries, {n_tracked} to compare in {len(recs)} files")
+
+    # ---- 第二遍:原始文件(按源、按文件、按 gzip 成员读;读完就丢) ----
+    def check_file(rows_iter, sid: int, name: str, fname: str, packed, *,
+                   member: bool) -> tuple[int, int]:
+        """走一遍文件:核对落在它身上的条目(packed);member=True 时顺带数行、
+        记「见过」。返回 (实际核过的条数(进度里的 compared), k 不是哈希的行数)。"""
+        nonlocal n_raw_lines, n_pairs_in_index, orphans
+        # 按原始行号排好再走:只排下标(整数),不把每条记录拆成元组——
+        # 一个大文件几十万条时元组列表本身就要几十 MB
+        nrec = len(packed) // _REC.size if packed else 0
+        order = sorted(range(nrec),
+                       key=lambda i: _REC.unpack_from(packed, i * _REC.size)[2]) \
+            if packed else []
+        n = len(order)
+        p = 0
+        compared = 0
+        # active 项:[结束行号, 只留最近 cnt 行 evidence 的缓冲, 名次, 键长, 行号, 条数]
+        active: list = []
+
+        def mismatch_if(rank: int, klen: int, line: int, cnt: int, sl: list) -> None:
+            nonlocal compared
+            compared += 1
+            ok = len(sl) == cnt
+            if ok:
+                blob = canonical_json(sorted(sl, key=canonical_json))
+                ok = _ev_digest(blob) == bytes(
+                    ev_dig[klen][rank * _DIGEST:(rank + 1) * _DIGEST])
+            if not ok:
+                key = table.key_at(klen, rank)
+                k, _sid = decode_hash_key(key)
+                index_probs.append(
+                    (key, f"stats {k} [{name}]: raw {fname}:{line}..{line + cnt} "
+                          "!= evidence content"))
+
+        nonhash = 0
+        for i, row in enumerate(rows_iter):
+            while p < n and _REC.unpack_from(packed, order[p] * _REC.size)[2] == i:
+                rank, klen, line, cnt = _REC.unpack_from(packed, order[p] * _REC.size)
+                p += 1
+                if cnt == 0:
+                    mismatch_if(rank, klen, line, cnt, [])
+                else:
+                    active.append([line + cnt, deque(maxlen=cnt), rank, klen, line, cnt])
+            if member:
+                n_raw_lines += 1
+                hk = _hash_value(row.get("k"))
+                if hk is None:
+                    nonhash += 1
+                else:
+                    skey = hash_key(hk, sid)
+                    hit = table.find(skey)
+                    if hit is None:
+                        # 快照里没有:先攒着,收尾回索引复查(可能是快照之后追加的)
+                        orphans.add(skey)
+                    elif table.mark_seen(*hit):
+                        n_pairs_in_index += 1
+            if active:
+                e = row.get("e") if isinstance(row, dict) else None
+                still = []
+                for a in active:
+                    a[1].append(e)
+                    if a[0] == i + 1:
+                        mismatch_if(a[2], a[3], a[4], a[5], list(a[1]))
+                    else:
+                        still.append(a)
+                active = still
+        # 文件先结束:起过头的缓冲不够长、没起头的条目切片为空——两种都按现行
+        # 口径核(「切出来是几行」;没起头的切出来是空的,不补核会漏 v16 那类行号
+        # 指到文件外的坏条目,#2060 证红 M3)
+        for a in active:
+            mismatch_if(a[2], a[3], a[4], a[5], list(a[1]))
+        while p < n:
+            rank, klen, line, cnt = _REC.unpack_from(packed, order[p] * _REC.size)
+            p += 1
+            mismatch_if(rank, klen, line, cnt, [])
+        return compared, nonhash
+
+    for sname in check_names:
+        sid = names.get(sname)
+        if sid is None:
+            raw_probs.append(f"raw source {sname!r} not in sources.json")
+            continue
+        files = _raw_files(root, sname)
+        if files is None:
+            raw_probs.append(f"no raw files for {sname!r}")
+            continue
+        s_lines0 = n_raw_lines
+        for f in files:
+            st = RawStream(f)
+            packed = recs.pop((sid, day_number(date.fromisoformat(f.name[:10]))), None)
+            before = n_raw_lines
+            compared, nonhash = check_file(st.rows(), sid, sname, f.name, packed, member=True)
+            _tail_problems(raw_probs, sname, f, st, nonhash)
+            say(f"{sname}/{f.name}: {n_raw_lines - before} rows, {compared} compared")
+        say(f"source {sname}: {len(files)} files, {n_raw_lines - s_lines0} raw lines")
+
+    # 索引里有条目指着、该源目录清单里却没有的文件(奇形布局,比如源目录的位置上是
+    # 个普通文件):按路径再读一遍去比(现行代码在这种情况下就是直接按路径读的)
+    for (sid, day) in sorted(recs):
+        name = sid_names[sid]
+        f = raw_path(root, name, day_from_number(day))
+        st = RawStream(f)
+        compared, _nonhash = check_file(st.rows() if f.is_file() else (), sid, name,
+                                        f.name, recs[(sid, day)], member=False)
+        say(f"leftover {name}/{f.name}: {compared} compared")
+
+    # ---- 收尾 ----
+    # 索引是第一遍读的快照;跑的过程中归档轮可能追加条目(并发探针实测:不补这一步
+    # 会把快照之后追加的行误报成 not in index,#2060 设计报告 §2.8)。重新只读打开
+    # 当前纪元:① .count 和「此刻」的条数比(现行代码也是收尾时才读这两样);② 原始
+    # 段里没在快照键表里找到的键,回索引各 get 一次,查得到 = 快照之后追加的,算在
+    # 索引里、不算缺失。没人并发写时两个数都不变,多付的只是一次只读开库;打不开
+    # 就按快照的数出结论。
+    n_live = None
+    try:
+        ptr2 = _lmdb.read_ptr(base)
+        if ptr2 is not None:
+            env2, sdb2, _edb2 = open_env_read(_lmdb.env_dir(base, ptr2))
+            try:
+                with env2.begin() as txn2:
+                    n_live = txn2.stat(sdb2)["entries"]
+                    if orphans:
+                        still = {k for k in orphans if txn2.get(k, db=sdb2) is None}
+                        n_pairs_in_index += len(orphans) - len(still)
+                        orphans = still
+            finally:
+                env2.close()
+    except lmdb.Error:
+        n_live = None
+    n_total_index = n_index if n_live is None else n_live
+    cp = _lmdb.count_path(base)
+    try:
+        disk = int(cp.read_text().strip())
+    except (OSError, ValueError):
+        disk = None
+    problems = raw_probs + [msg for _, msg in sorted(index_probs, key=lambda t: t[0])]
+    if disk != n_total_index:
+        problems.append(f"stats entries {n_total_index} != .count {disk}")
+    if orphans:
+        problems.append(f"{len(orphans)} raw (hash, source) pair(s) not in index")
     summary = (f"checked: {n_index} index entries, {n_raw_lines} raw lines, "
-               f"{len(raw_pairs)} raw pairs, {len(raw_pairs - index_keys)} missing")
+               f"{n_pairs_in_index + len(orphans)} raw pairs, {len(orphans)} missing")
+    say(f"done: {summary}")
     if problems:
         return 1, problems + [summary]
     return 0, [summary]
@@ -1133,8 +1369,9 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
     完整成员、打一行 note。
 
     运维命令,不进查询链:原始行逐文件解出(不跨文件攒),(哈希 × 源) 对
-    集合(valid_pairs/invalid_pairs)随原始总量涨——同 verify,内存随量涨
-    (修批 2 补注)。开始时删别的 pid 留下的 *.rebuild.* 目录:只清临时目录,
+    集合(valid_pairs/invalid_pairs)随原始总量涨——#2060 只改了 verify 的
+    流式化,rebuild 的这条没动(所有者裁决前不许顺手改;内存量级见 verify
+    docstring 里改前实测)。开始时删别的 pid 留下的 *.rebuild.* 目录:只清临时目录,
     不算写盘,dry-run 同(修批 2 注)。"""
     root = Path(root)
     lines: list[str] = []
