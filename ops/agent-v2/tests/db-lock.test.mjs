@@ -20,7 +20,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { seedWorld } from "./helpers/seed-world.mjs";
-import { waitFor, lockIsHeld } from "./helpers/wait-for.mjs"; // 等条件不等时长(卡4 U9)
+import { waitFor, lockIsHeld, flockPids, holdLock, killMatching, killOnAbort } from "./helpers/wait-for.mjs";
 import {
   dbLockPath, dbPathFromArgv, EXIT_DB_LOCKED, DB_LOCK_WAIT_ENV, LIVE_TASK_STATUSES,
 } from "../db-lock.mjs";
@@ -114,8 +114,7 @@ test("①锁冲突拒跑:库有在飞任务+锁被人持,B 另一入口 exit 16,
     rw.close();
     // 第三步:裸 flock -s 持锁(变异①靶:持锁人也拿共享——若引擎侧也被改成共享锁,
     // B 与持锁人共存,B 就不会拒跑,本测必红;独占引擎对共享持锁人照撞冲突)
-    holder = spawn("flock", ["-s", dbLockPath(db), "sleep", "30"]);
-    await waitFor(() => lockIsHeld(dbLockPath(db)), { what: "持锁人拿稳" }); // U9:等锁被持,不等固定 400ms
+    holder = await holdLock(dbLockPath(db), { shared: true, holdForS: 30 }); // 拿稳才往下走;finally 里整组杀
     // B:同库另一入口(无 roundId——锁面先于用法校验,拒跑必 16 非用法 2;--db 对准同一把锁)
     const b = await awaitClose(await cli(["--db", db], w.env));
     assert.equal(b.code, EXIT_DB_LOCKED, `B 应被锁拒(stdout=${b.out} stderr=${b.err})`);
@@ -128,7 +127,7 @@ test("①锁冲突拒跑:库有在飞任务+锁被人持,B 另一入口 exit 16,
       "消息含可读 UTC startedAt(record 顶层毫秒→ISO 8601 Z,#600)");
     assert.ok(b.err.includes(`id=${task.r.id}`), "消息含在飞任务 id");
   } finally {
-    if (holder) holder.kill("SIGKILL");
+    if (holder) holder.release();
     fs.rmSync(w.tmp, { recursive: true, force: true });
   }
 });
@@ -285,14 +284,12 @@ test("④cron 侧等待:持锁方限时释放 → 等到跑完;永不释放 → 
   const holders = [];
   try {
     // 持锁人 = 裸 flock(1)(模拟另一引擎在跑;锁文件 flock O_CREAT 自建)
-    holders.push(spawn("flock", [dbLockPath(db1), "sleep", "2"]));
-    await waitFor(() => lockIsHeld(dbLockPath(db1)), { what: "持锁人拿稳" }); // U9
+    holders.push(await holdLock(dbLockPath(db1), { holdForS: 2 }));
     const b = await awaitClose(await cli([id, "--from-phase", "TRIAGE", "--fixtures", FIXTURES, "--db", db1],
       { ...w.env, [DB_LOCK_WAIT_ENV]: "15" }));
     assert.equal(b.code, 0, `限时释放后应等到锁跑完:\n${b.err}`);
 
-    holders.push(spawn("flock", [dbLockPath(db2), "sleep", "60"]));
-    await waitFor(() => lockIsHeld(dbLockPath(db2)), { what: "持锁人拿稳" }); // U9
+    holders.push(await holdLock(dbLockPath(db2)));
     const t0 = Date.now();
     const c = await awaitClose(await cli(["--db", db2], { ...w.env, [DB_LOCK_WAIT_ENV]: "2" }));
     const wallS = (Date.now() - t0) / 1000;
@@ -301,7 +298,7 @@ test("④cron 侧等待:持锁方限时释放 → 等到跑完;永不释放 → 
     assert.match(c.err, /等了 2 秒没等到/, "拒跑消息报出等待上限");
     assert.match(c.err, /在飞任务:查不到/, "db2 无库:诊断如实写查不到,不猜");
   } finally {
-    for (const h of holders) h.kill("SIGKILL");
+    for (const h of holders) h.release();
     fs.rmSync(w.tmp, { recursive: true, force: true });
   }
 });
@@ -363,13 +360,13 @@ test("⑧薄壳依赖闭集:lock-proxy.mjs 可达集不得含引擎面/node_modu
 test("⑨经薄壳拒跑同入口自代理:锁被人持,两路 B 都 exit 16、stdout 零信封、stderr 一句话", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-dblock-shell-refuse-"));
   const db = path.join(tmp, "s.sqlite");
-  const holder = spawn("flock", ["-s", dbLockPath(db), "sleep", "60"]); // 持锁人(锁文件 flock O_CREAT 自建;db 无库文件=诊断如实写查不到,④第二腿同面)
+  let holder = null;
   const paths = [
     ["入口自代理", [RUN_HEALTH, "--db", db]],
     ["经薄壳", [LOCK_PROXY, RUN_HEALTH, "--db", db]],
   ];
   try {
-    await waitFor(() => lockIsHeld(dbLockPath(db)), { what: "持锁人拿稳" }); // U9
+    holder = await holdLock(dbLockPath(db), { shared: true }); // 持锁人(锁文件 flock O_CREAT 自建;db 无库文件=诊断如实写查不到,④第二腿同面)
     for (const [why, argv] of paths) {
       const p = await new Promise((resolve) => {
         const c = spawn("node", argv, { env: { ...process.env, [DB_LOCK_WAIT_ENV]: "2" }, cwd: path.resolve(HERE, "..", "..") });
@@ -383,7 +380,7 @@ test("⑨经薄壳拒跑同入口自代理:锁被人持,两路 B 都 exit 16、s
       assert.match(p.err, /\[v2-db-lock\] 拒绝跑轮/, `(${why})stderr 一句话`);
       assert.match(p.err, /另一引擎进程持有库锁/, `(${why})拒跑原因在 stderr`);
     }
-  } finally { holder.kill("SIGKILL"); fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { if (holder) holder.release(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 test("⑩经薄壳信号透传:引擎崩在相位头 SIGKILL,两路外层进程都同死(signal 或 rc=137)", async () => {
@@ -476,8 +473,7 @@ test("⑪拒跑消息 startedAt 可读 UTC:引擎真跑落下的在飞行(顶层
     process.kill(-proc.pid, "SIGKILL"); // 宿主骤死:任务停 running、无中止标记,行留库里
     proc = null; // 已整组杀,finally 不重杀
     await waitFor(() => !lockIsHeld(dbLockPath(db)), { what: "锁随进程组死释放" }); // U9:等锁真释放,不等固定 200ms
-    holder = spawn("flock", ["-s", dbLockPath(db), "sleep", "60"]); // 裸 flock 持锁(①同形)
-    await waitFor(() => lockIsHeld(dbLockPath(db)), { what: "持锁人拿稳" }); // U9
+    holder = await holdLock(dbLockPath(db), { shared: true }); // 裸 flock 持锁(①同形)
     const b = await awaitClose(await cli(["--db", db], w.env));
     assert.equal(b.code, EXIT_DB_LOCKED, `B 应被锁拒(stdout=${b.out} stderr=${b.err})`);
     const iso = new Date(startedAtMs).toISOString();
@@ -495,7 +491,7 @@ test("⑪拒跑消息 startedAt 可读 UTC:引擎真跑落下的在飞行(顶层
     assert.match(b2.err, /startedAt=\?/, `缺失 startedAt 应打「?」:\n${b2.err}`);
   } finally {
     if (proc) { try { process.kill(-proc.pid, "SIGKILL"); } catch { /* 已死 */ } }
-    if (holder) holder.kill("SIGKILL");
+    if (holder) holder.release();
     fs.rmSync(w.tmp, { recursive: true, force: true });
   }
 });
