@@ -151,7 +151,10 @@ function retentionTitle(t: TFn, l: RetentionLag): string {
       return t("sources.retention.interrupted");
     case "long_running":
       return t("sources.retention.longRunning", { hours });
-    default:      // "ok" 不出点;"anomaly" 待 R1 裁决(#1999)
+    case "anomaly":
+      // #1999 R1 裁决通过(2026-12-26):留档纪元新于键库 → 第五种可见状态
+      return t("sources.retention.anomaly");
+    default:      // "ok" 不出点
       return "";
   }
 }
@@ -850,12 +853,14 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                         {items.map((s) => {
                           const st = statusOf(s);
                           // #1999:留档状态点只在 behind / interrupted /
-                          // long_running 出;ok / null / 缺键不渲染。
+                          // long_running / anomaly 出(R1 裁决通过,
+                          // 2026-12-26);ok / null / 缺键不渲染。
                           const lagMark =
                             s.retention_lag
                             && (s.retention_lag.state === "behind"
                               || s.retention_lag.state === "interrupted"
-                              || s.retention_lag.state === "long_running")
+                              || s.retention_lag.state === "long_running"
+                              || s.retention_lag.state === "anomaly")
                               ? s.retention_lag
                               : null;
                           // #1372 D5:源名下小字行(另外几类有数据的行数;G-04 精确值进 title)
@@ -918,14 +923,15 @@ export default function SourcesPage({ tasks, batch, sub, onSubChange, onUnauthor
                                       title={t(`sources.status.${st.id}`)}
                                       className={`h-2 w-2 rounded-full ${st.dot}`}
                                     />
-                                    {/* #1999:留档状态点(琥珀色,同行第二个点);
-                                        ok / null / 缺键不渲染。anomaly 待 R1 裁决,
-                                        裁决通过才加第四态与文案。 */}
+                                    {/* #1999:留档状态点(同行第二个点);
+                                        behind 琥珀 bg-amber-400,anomaly 橙
+                                        bg-orange-400(R1 裁决通过,与 behind
+                                        错色);ok / null / 缺键不渲染。 */}
                                     {lagMark && (
                                       <span
                                         data-retention-lag={lagMark.state}
                                         title={retentionTitle(t, lagMark)}
-                                        className="h-2 w-2 rounded-full bg-amber-400"
+                                        className={`h-2 w-2 rounded-full ${lagMark.state === "anomaly" ? "bg-orange-400" : "bg-amber-400"}`}
                                       />
                                     )}
                                   </span>

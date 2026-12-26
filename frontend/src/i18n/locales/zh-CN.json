@@ -631,6 +631,7 @@
   "sources.retention.behind": "留档落后：键库纪元 {keys}，留档纪元 {archived}，已落后 {hours} 小时",
   "sources.retention.interrupted": "留档归档中断：上一轮归档没有跑完",
   "sources.retention.longRunning": "留档归档进行过久：这一轮已进行 {hours} 小时",
+  "sources.retention.anomaly": "留档纪元异常：留档纪元比键库纪元新，通常是归档刚提交、键库还没跟上",
   "sources.privateChip": "私源",
   "sources.keys.notBuilt": "未建",
   "sources.keys.statusUnknown": "状态未知",

@@ -1315,16 +1315,35 @@ def test_lag_rows_never_raises(tmp_path, monkeypatch):
     assert isinstance(rows, dict) and list(rows.values()) == [None]
 
 
-def test_lag_rows_folds_anomaly_into_ok(tmp_path, monkeypatch):
-    """#1999:R1 未裁,留档纪元新于键库的源并进 ok(接口枚举没有 anomaly)。"""
+def test_lag_rows_anomaly_is_its_own_state(tmp_path, monkeypatch):
+    """#1999 R1 裁决通过(2026-12-26):留档纪元新于键库 → 第五种可见
+    状态 anomaly,不再并入 ok(接口枚举带 anomaly)。"""
     from ipdb._hashretention import lag_rows
     src, root = _behind_fixture(tmp_path, monkeypatch)
     meta = read_meta(root)
     meta["sources"]["lagging"] = {"epoch": 3, "round_at": fmt_round(FIXED_NOW)}
     write_meta(root, meta)
     row = lag_rows([src], root=root)["lagging"]
-    assert row is not None and row["state"] == "ok"
+    assert row is not None and row["state"] == "anomaly"
     assert row["archived_epoch"] == 3 and row["keys_epoch"] == 2
+
+
+def test_api_sources_row_carries_anomaly_state(monkeypatch, client_as_admin):
+    """#1999 R1 裁决通过:lag_rows 出 anomaly 时 /api/sources 原样透传,
+    接口枚举收下第五个值(响应形状不变,只是 state 取值多一档)。"""
+    import main
+    stub = _stub_plain_source_1999("plain")
+    monkeypatch.setattr(main, "list_sources", lambda: [stub])
+    monkeypatch.setattr(main, "read_overview", lambda: [])
+    monkeypatch.setattr(
+        main._ipdb_hashretention, "lag_rows",
+        lambda sources, **kw: {"plain": {"state": "anomaly",
+                                         "archived_epoch": 3,
+                                         "keys_epoch": 2, "age_s": 5.0}})
+    resp = client_as_admin.get("/api/sources")
+    assert resp.status_code == 200
+    row = next(r for r in resp.json() if r["name"] == "plain")
+    assert row["retention_lag"]["state"] == "anomaly"
 
 
 def _stub_plain_source_1999(name="plain"):
