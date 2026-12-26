@@ -21,10 +21,10 @@ import { spawn, execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { formatRoundId, roundIdTaken, nextFreeRoundId, waitNextMinute, ROUND_ID_TYPES } from "../round-id.mjs";
 import { dbLockPath, DB_LOCK_WAIT_ENV } from "../db-lock.mjs";
+import { waitFor, lockIsHeld, procWaitingOnLock } from "./helpers/wait-for.mjs"; // 等条件不等时长(卡4 U9)
 
 const HERE = import.meta.dirname;
 const LOCK_PROXY = path.join(HERE, "..", "lock-proxy.mjs");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 失败路径整链清理(S3):薄壳 detached 起组,组杀连 flock/held 再入/引擎一起收,
 // 不留过继孤儿(旧形只 SIGKILL 链首,sleeper 过继活 10⁹ms 握着临时锁)。
@@ -182,7 +182,7 @@ describe("④⑤真进程端到端(并行;独立沙箱互不共享库与锁)", {
   // 拿锁前生成(查占用保留)的变异:链首起步即算号=手触同分钟 → 引擎拿到被占号 → 红;
   // 正确实现拿锁后才算 → 占用已在场 → 等下一分钟 → 绿。分钟滚动走 #787 假钟(env
   // OPS_V2_ROUND_ID_CLOCK_FILE,round-id.mjs clockSeamFromEnv 单源):真钟「等下一分钟」
-  // 最长近 60s,与前置 sleep、3s 持锁人、节点链启动、1.5s 慢桩叠加最坏顶穿组杀帽(CI
+  // 最长近 60s,与前置换条件等待、3s 持锁人、节点链启动、1.5s 慢桩叠加最坏顶穿组杀帽(CI
   // 首跑抖红,工单 #787)——假钟把「被占→等边界→边界后候选换号」语义原样保留、真钟
   // 零等待,子测对起跑秒点不敏感。变异靶不受缝影响:变异在拿锁**前**算号,镜像件尚未
   // 落 → 候选自由=手触同分钟 → 引擎拿到 handId → 仍红。杀帽算式(30s):最坏路径 ≈
@@ -202,7 +202,7 @@ describe("④⑤真进程端到端(并行;独立沙箱互不共享库与锁)", {
     let child = null;
     const t0 = Date.now();
     try {
-      await sleep(400); // 持锁人拿稳
+      await waitFor(() => lockIsHeld(dbLockPath(db)), { what: "持锁人拿稳" }); // U9:等锁被持,不等固定 400ms
       // 假钟锚点(#787):当前真分钟边界 +500ms → 手触号=假钟当前分钟(与真钟同分);
       // 锚后链内假钟只在 wait 时被拨,锁内首候选恒=手触分钟,与 flock 恰何时拿到无关。
       const anchorMs = Date.now() - (Date.now() % 60_000) + 500;
@@ -218,7 +218,7 @@ setTimeout(() => process.exit(3), 1500); // 慢桩:活满 1.5s 再退(独特码 
         cwd: path.resolve(HERE, "..", ".."),
         detached: true, // 组首:失败路径组杀(S3)
       });
-      await sleep(1000); // 薄壳已在 flock -w 上等锁(=cron 等锁窗);假钟未拨,首候选恒=手触分钟
+      await waitFor(() => procWaitingOnLock(dbLockPath(db)), { what: "薄壳已在 flock -w 上等锁" }); // U9:等薄壳真卡上 flock,不等固定 1s;假钟未拨,首候选恒=手触分钟
       fs.mkdirSync(path.join(opsRoot, "rounds", handId), { recursive: true });
       fs.writeFileSync(path.join(opsRoot, "rounds", handId, "state.json"), "{}\n");
       assert.equal(roundIdTaken(handId, { dbPath: db, opsRoot }), true, "前置:手触轮镜像件已落=当前分钟已占");
