@@ -54,7 +54,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # 生产数据只读快照(untracked 本地件,CI 两处都没有 → T4 skip)。
 PROD_DIR = Path(os.environ.get(
     "IPRADAR_1931_PROD_DIR",
-    str(REPO_ROOT / ".eval-prod-data.fresh-20261224")))
+    str(REPO_ROOT / ".eval-prod-data")))   # 旧目录名 fresh-20261224 已废(#1929)
 
 # 5 个自写 download 的源(工单 #1956 票面)
 JOIN_SPECS = [
@@ -233,12 +233,8 @@ def test_self_download_roster_closed_set():
 
 # ── T4 真文件回喂(只在本机;CI 无快照 → skip) ──────────────────────
 
-_prod_snapshot = pytest.mark.skipif(
-    not (PROD_DIR / "spamhaus_drop.txt").exists(),
-    reason="生产数据只读快照不在本机(untracked 本地件;CI 与缺省工作树 skip)")
 
-
-@_prod_snapshot
+@pytest.mark.real_mirror
 @pytest.mark.parametrize("spec", JOIN_SPECS, ids=lambda s: s["mod"])
 def test_real_files_roundtrip_join(spec, tmp_path):
     """真文件回喂:守卫不误拒,落盘字节 = 喂入字节(spamhaus /
@@ -256,7 +252,7 @@ def test_real_files_roundtrip_join(spec, tmp_path):
     assert (tmp_path / spec["fname"]).read_bytes() == raw
 
 
-@_prod_snapshot
+@pytest.mark.real_mirror
 @pytest.mark.parametrize("spec", DIR_SPECS, ids=lambda s: s["mod"])
 def test_real_files_roundtrip_dir(spec, tmp_path):
     """真文件回喂:每个子文件喂盘上真字节,落盘字节逐位相同。"""

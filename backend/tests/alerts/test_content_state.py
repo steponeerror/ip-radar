@@ -306,7 +306,7 @@ _MIRROR = os.environ.get(
                  ".eval-prod-data", "alerts.db"))
 
 
-@pytest.mark.skipif(not os.path.exists(_MIRROR), reason="生产镜像不在本机")
+@pytest.mark.real_mirror
 def test_replay_mirror_events_reproduces_ledger_and_backfill(tmp_path,
                                                              monkeypatch):
     """把镜像 update_events 的 (source, at, record_count, content_hash)
