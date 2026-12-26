@@ -724,3 +724,72 @@ def test_pair_by_title_tickets_not_body_green() -> None:
         "- **Another (#2, 2026-12-25)**: en.\n"
     )
     assert ccs.check_text(text, pairing_baseline={}) == []
+
+
+# ---- #2049:小节名比对不分中英先后 + 同名小节判重(报错带段名) ----
+
+def _en_first_dup_fixture() -> str:
+    # 夹具 A:英文在前的小节头(2026-12-19 起活文件实际写法),含重复 Added。
+    return (
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "### Added 新增\n\n"
+        "  - **一件事(#1,2026-12-16)**:中文条目。\n"
+        "  - \"One thing (#1, 2026-12-16)\": English entry.\n\n"
+        "### Changed 变更\n\n"
+        "  - **另一件事(#2,2026-12-16)**:中文条目。\n"
+        "  - \"Another thing (#2, 2026-12-16)\": English entry.\n\n"
+        "### Added 新增\n\n"
+        "  - **重复小节里的条目(#3,2026-12-16)**:中文条目。\n"
+        "  - \"Entry in duplicate section (#3, 2026-12-16)\": English entry.\n"
+    )
+
+
+def test_en_first_duplicate_subsection_red(tmp_path) -> None:
+    # #2049 夹具 A:英文在前的小节头也要进查重——修前 R1 对这种写法空转(绿),
+    # 修后红并点名第一次出现的行号。
+    text = _en_first_dup_fixture()
+    p = _write(tmp_path, text)
+    problems = ccs.check_text(text)
+    assert len(problems) == 1
+    assert problems[0].startswith("15:")  # 重复头所在行
+    assert "第 5 行" in problems[0]  # 第一次出现的位置
+    assert "Unreleased" in problems[0]  # 报错写清所在版本段
+
+
+def test_mixed_ordering_each_once_green(tmp_path) -> None:
+    # #2049 夹具 B:中英混合两种先后写法,但每类小节只有一个 → 仍绿。
+    text = (
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "### Added 新增\n\n"
+        "  - **一件事(#1,2026-12-16)**:中文条目。\n"
+        "  - \"One thing (#1, 2026-12-16)\": English entry.\n\n"
+        "### 变更 Changed\n\n"
+        "  - **另一件事(#2,2026-12-16)**:中文条目。\n"
+        "  - \"Another thing (#2, 2026-12-16)\": English entry.\n\n"
+        "### 修复 Fixed\n\n"
+        "  - **第三件事(#4,2026-12-16)**:中文条目。\n"
+        "  - \"Third thing (#4, 2026-12-16)\": English entry.\n"
+    )
+    p = _write(tmp_path, text)
+    assert ccs.check_text(text) == []
+
+
+def test_zh_first_duplicate_subsection_still_red(tmp_path) -> None:
+    # #2049 夹具 C:中文在前的重复小节(原有行为)——改前改后都红,不退化。
+    text = (
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "### 新增 Added\n\n"
+        "  - **一件事(#1,2026-12-16)**:中文条目。\n"
+        "  - \"One thing (#1, 2026-12-16)\": English entry.\n\n"
+        "### 新增 Added\n\n"
+        "  - **重复小节里的条目(#3,2026-12-16)**:中文条目。\n"
+        "  - \"Entry in duplicate section (#3, 2026-12-16)\": English entry.\n"
+    )
+    p = _write(tmp_path, text)
+    problems = ccs.check_text(text)
+    assert len(problems) >= 1
+    assert "第 5 行" in problems[0]
+    assert "Unreleased" in problems[0]

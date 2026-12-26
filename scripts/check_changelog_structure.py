@@ -13,6 +13,9 @@ R1 同段同名小节:Unreleased 段里 Keep a Changelog 的六个小节名
    安全 Security / 弃用 Deprecated)各最多出现一个 `###` 头。**只管 Unreleased**:历史已发布
    段(v2.0.0 起的几版)本来就按主题多次列「新增 Added」,是既有排版事实,
    本票不追溯;合并热点全在 Unreleased 顶部。
+   小节名比对不分中英先后(#2049,2026-12-26):`### Added 新增` 与
+   `### 新增 Added` 都算 Added 类——2026-12-19 起活文件实际写入英文在前,
+   旧表只认中文在前,重复小节在活文件上空转。
 R2 条目日期晚于上方版本段日期:已发布段标题带 `— YYYY-MM-DD`。段内条目
    (`- ` 开头行)标注的日期若晚于「文件中上方最近一个带日期版本段」的日期,
    说明这条属于更新的版本(文件新的在上),即 #1195 的落错段形态
@@ -95,6 +98,23 @@ _CANONICAL = (
     "安全 Security",
     "弃用 Deprecated",
 )
+
+# #2049(2026-12-26):小节名比对不分中英先后——2026-12-19 起活文件实际写入
+# 「英文在前」(如 `### Added 新增`),上表只认「中文在前」,R1 对活文件空转
+# (未发版段 Added 出现 5 次、Changed 3 次、Fixed 3 次都没报,见事实包
+# docs/reports/2026-12-26-changelog-survey/facts-towncrier.md §10)。
+# 归一 = 按词集合比对:`Added 新增` 与 `新增 Added` 同属 Added 类;
+# 「变更 Changed」与「调整 Changed」同属 Changed 类(历史段既有写法照旧)。
+_SECTION_CLASS: dict[frozenset[str], str] = {}
+for _entry in _CANONICAL:
+    _en = next(t for t in _entry.split() if t[0].isascii() and t[0].isalpha())
+    _SECTION_CLASS[frozenset(_entry.split())] = _en
+
+
+def _section_class(name: str) -> str | None:
+    """小节头名 → 规范类名(不分中英先后,#2049);不在清单里返回 None
+    (如「文档 Documentation」不参与查重)。"""
+    return _SECTION_CLASS.get(frozenset(name.split()))
 
 _SECTION = re.compile(r"^## (.+?)\s*$")
 _SUBSECTION = re.compile(r"^###\s+(.+?)\s*$")
@@ -457,19 +477,23 @@ def check_text(text: str, pairing_baseline: dict[str, list[str]] | None = None) 
         sub = _SUBSECTION.match(line)
         if sub and unreleased:
             name = sub.group(1).strip()
-            if name in _CANONICAL:
-                first = seen_subsections.get(name)
+            cls = _section_class(name)
+            if cls is not None:
+                first = seen_subsections.get(cls)
                 if first is not None:
+                    # #2049:查重按规范类(不分中英先后),报错保留文件里的
+                    # 原样写法,并点名第一次出现的行号与所在版本段(Unreleased)。
                     problems.append(
                         f"{lineno}: Unreleased 段里「### {name}」第二次出现"
-                        f"(第一次在第 {first} 行)—— 同一版本段同名小节只许一个,"
+                        f"(第一次在第 {first} 行)—— 同一版本段同名小节只许一个"
+                        f"(中英先后两种写法都算「{cls}」),"
                         "请把条目并进已有的小节"
                     )
                     # R8:重复小节 = 段结构已坏(R1 已红),小节边界不可信,
                     # 本文件不再叠报配对问题(宁少算)。
                     r1_dup = True
                 else:
-                    seen_subsections[name] = lineno
+                    seen_subsections[cls] = lineno
             continue
 
         if unreleased and line.lstrip().startswith("- "):
