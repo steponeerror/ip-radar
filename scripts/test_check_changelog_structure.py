@@ -837,7 +837,7 @@ def test_buried_block_dedent_restores_green_and_collects_entries() -> None:
     assert good_count == 4
 
 
-def test_nested_sublist_after_parent_not_buried_red() -> None:
+def test_nested_sublist_after_parent_not_buried_green() -> None:
     # 合法嵌套子列表(P2-2 现成写法):深 `- ` 行紧跟上条目行、中间无空行
     # ——是上一条的子项,不是被藏起来的条目,不红。
     text = (
@@ -850,6 +850,47 @@ def test_nested_sublist_after_parent_not_buried_red() -> None:
         "  - item two.\n"
     )
     assert ccs.check_text(text, pairing_baseline={}) == []
+
+
+def test_shallow_indent_block_after_deeper_first_red() -> None:
+    # review-2049-r3 P2-1:并段顺序反转(小节首块 = 两格缩进的那块)时,
+    # 基线跟着首块 = 2,后续顶格块渲染正常但整块掉出 R8 收集。修前闸只
+    # 拦「深于基线」,这种浅向块不报 → 本测试红;修后点名顶格块首行,
+    # 且收集器只收首块两条(顶格两条掉出收集,行为层证盲区真实存在)。
+    text = (
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "### Added 新增\n\n"
+        "  - **先起草的两格块(#1,2026-12-19)**:中文条目。\n"
+        "  - \"First two-space block (#1, 2026-12-19)\": English entry.\n"
+        "\n"
+        "- **并段后块才顶格(#2,2026-12-19)**:中文条目。\n"
+        "- \"Top-level after merge (#2, 2026-12-19)\": English entry.\n"
+    )
+    problems = ccs.check_text(text, pairing_baseline={})
+    linenos = [int(p.split(":")[0]) for p in problems]
+    assert linenos == [10]  # 顶格块首行;块内第二行无空行紧跟不单独报
+    assert any("浅于该小节基线" in p for p in problems), problems
+    collected = {sec: len(items) for sec, items in ccs._collect_unreleased_items(text)}
+    assert collected == {"Added 新增": 2}  # 顶格两条掉出收集 = 闸要拦的盲区
+
+
+def test_shallow_then_dedent_to_first_block_indent_green() -> None:
+    # 同形态的正确修法:顶格块补齐到首块的两格缩进(基线一致)→ 绿,
+    # 四条全进 R8 收集(钉住闸不是逼人把首块去缩进、两种修法只认一种)。
+    text = (
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "### Added 新增\n\n"
+        "  - **先起草的两格块(#1,2026-12-19)**:中文条目。\n"
+        "  - \"First two-space block (#1, 2026-12-19)\": English entry.\n"
+        "\n"
+        "  - **补齐缩进的后块(#2,2026-12-19)**:中文条目。\n"
+        "  - \"Indented to match (#2, 2026-12-19)\": English entry.\n"
+    )
+    assert ccs.check_text(text, pairing_baseline={}) == []
+    collected = {sec: len(items) for sec, items in ccs._collect_unreleased_items(text)}
+    assert collected == {"Added 新增": 4}
 
 
 def test_doc_and_internal_subsection_duplicates_red() -> None:

@@ -8,9 +8,10 @@
 
 规则(退出码 0 = 绿,1 = 红,红时逐条 `file:line` 点名):
 
-R1 同段同名小节:Unreleased 段里 Keep a Changelog 的六个小节名
-   (新增 Added / 变更 Changed / 调整 Changed / 修复 Fixed / 移除 Removed /
-   安全 Security / 弃用 Deprecated)各最多出现一个 `###` 头。**只管 Unreleased**:历史已发布
+R1 同段同名小节:Unreleased 段里的九个小节名(Keep a Changelog 的
+   新增 Added / 变更 Changed / 调整 Changed / 修复 Fixed / 移除 Removed /
+   安全 Security / 弃用 Deprecated 七个,加 #2049 并段亲手并过的
+   「文档 Documentation」「内部 Internal」两个,全表见 _CANONICAL)各最多出现一个 `###` 头。**只管 Unreleased**:历史已发布
    段(v2.0.0 起的几版)本来就按主题多次列「新增 Added」,是既有排版事实,
    本票不追溯;合并热点全在 Unreleased 顶部。
    小节名比对不分中英先后(#2049,2026-12-26):`### Added 新增` 与
@@ -86,7 +87,8 @@ import re
 import sys
 from pathlib import Path
 
-# Keep a Changelog 六个小节名(与 doc/CHANGELOG.md 现用写法逐字一致)。
+# 小节名全表九个(2026-12-26 评审 P2-3 起与实数一致;#2049 并段前是
+# Keep a Changelog 的七个)。
 # 「调整 Changed」是历史段的既有写法(v2.0.0 段、v1.4.2 段在用),
 # 2026-12-16 评审 P2-3 起同样进查重清单。
 # 「文档 Documentation」「内部 Internal」是 #2049 并段(commit 5ff50f17)
@@ -118,7 +120,7 @@ for _entry in _CANONICAL:
 
 def _section_class(name: str) -> str | None:
     """小节头名 → 规范类名(不分中英先后,#2049);不在清单里返回 None
-    (#2049 评审 P2-2 起清单含「文档 Documentation」「内部 Internal",
+    (#2049 评审 P2-2 起清单含「文档 Documentation」「内部 Internal」,
     活文件在用的非 KaC 小节名同样查重)。"""
     return _SECTION_CLASS.get(frozenset(name.split()))
 
@@ -263,13 +265,16 @@ def _collect_unreleased_items(
     return groups
 
 
-def _buried_indent_items(text: str) -> list[tuple[str, int, int]]:
-    """#2051 回修(review-2049 P1):未发版段里「空行之后、缩进深于本小节
-    基线的 `- ` 行」= 被缩进藏起来的条目——渲染挂成上一条的子列表,
-    _collect_unreleased_items 也当嵌套子列表跳过,整块掉出 R8(本次基线
-    −4 的来源)。返回 (小节名, 行号, 缩进) 列表。紧跟上一条目行(无空行)
-    的深 `- ` 行是合法嵌套子列表,不算(2026-12-25 评审 P2-2 现成写法)。"""
-    out: list[tuple[str, int, int]] = []
+def _buried_indent_items(text: str) -> list[tuple[str, int, int, int]]:
+    """#2051 回修(review-2049 P1):未发版段里「空行之后、缩进不等于本小节
+    基线的 `- ` 行」= 被缩进藏起来的条目——深于基线渲染挂成上一条的子列表,
+    浅于基线(review-2049-r3 P2-1:并段顺序反转、小节首块才是缩进浅的那块时,
+    基线 = 首块的缩进,顶格块整块掉出收集)同样整块掉出 R8。返回
+    (小节名, 行号, 缩进, 基线缩进) 列表。紧跟上一条目行(无空行)的深
+    `- ` 行是合法嵌套子列表,不算(2026-12-25 评审 P2-2 现成写法);
+    但父条目与子列表之间夹空行的松散列表仍是嵌套,会被报红——修法是删掉
+    中间的空行(review-2049-r3 P3)。只报空行后每块的第一行(整块同错)。"""
+    out: list[tuple[str, int, int, int]] = []
     in_un = False
     in_fence = False
     cur_sec = ""
@@ -307,8 +312,8 @@ def _buried_indent_items(text: str) -> list[tuple[str, int, int]]:
             indent = len(line) - len(stripped)
             if base_indent < 0:
                 base_indent = indent
-            elif indent > base_indent and prev_blank:
-                out.append((cur_sec, lineno, indent))
+            elif prev_blank and indent != base_indent:
+                out.append((cur_sec, lineno, indent, base_indent))
         prev_blank = False
     return out
 
@@ -592,17 +597,20 @@ def check_text(text: str, pairing_baseline: dict[str, list[str]] | None = None) 
                     "—— 中英两条按票号对应补齐,或核对是不是贴错了条"
                     "(按票号对应,点名行未必是落单那条)"
                 )
-    # #2051 回修(review-2049 P1):缩进闸——空行之后深于小节基线的 `- `
-    # 行逐行点名。R1 重复小节 / R5 重复版本头已红时不再叠报(段边界不可信,
-    # 宁少算,与 R8 同一口径)。
+    # #2051 回修(review-2049 P1):缩进闸——空行之后缩进不等于小节基线
+    # (深于或浅于,review-2049-r3 P2-1 补浅向)的 `- ` 行逐块点名。R1
+    # 重复小节 / R5 重复版本头已红时不再叠报(段边界不可信,宁少算,
+    # 与 R8 同一口径)。
     if not dup_header and not r1_dup:
-        for sec, ln, indent in _buried_indent_items(text):
+        for sec, ln, indent, base in _buried_indent_items(text):
+            direction = "深于" if indent > base else "浅于"
             problems.append(
                 f"{ln}: Unreleased 小节「{sec}」有一条被缩进藏起来的条目"
-                f"(缩进 {indent} 格,深于该小节基线)—— 渲染会挂成上一条的"
-                "子列表,配对检查也看不见它;把这一块条目(含续行)去掉多余"
-                "前导空格,齐到本小节其余条目的缩进"
+                f"(缩进 {indent} 格,{direction}该小节基线 {base} 格)—— 渲染"
+                "与配对检查都看不见它;把这一块条目(含续行)去掉多余前导"
+                "空格(或补齐缺失的前导空格),齐到本小节其余条目的缩进"
             )
+
     return problems
 
 
@@ -740,6 +748,11 @@ def main(argv: list[str]) -> int:
                 "语种判法 = 混合(引号条按形状、加粗条按标题段 CJK,2026-12-25 主会话代裁;"
                 "纯形状判在现网出 +139 新增)。2026-12-25 一审回修重生成读数:209 → 65 条"
                 "(+46 / -190,理由见 --allow-grow 留痕与 PR 正文)。"
+                "2026-12-26 并段回修读数(review-2049-r3 P2-2):65 → 75 条(+10 / -0),"
+                "10 条全部是 master 未发版段两格缩进块掉出 R8 收集的中英成对条目"
+                "(Added 八条 + Changed 两条,五对齐全,并段去缩进后现形;"
+                "逐条来路见 PR #2051 正文「基线 65 → 75 的读数」节),非新落单条,"
+                "不补对偶、不删条目,扩基线由所有者裁。"
             ),
             "sections": {k: sorted(v) for k, v in sorted(sections.items())},
         }
