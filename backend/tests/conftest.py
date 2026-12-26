@@ -721,12 +721,26 @@ def pytest_configure(config):
         "reason 必须写明为什么(#1230)")
 
 
-# ── network 标记缺省跳过(#693,2026-12-01)──
-# 真起外网连接的用例(打标规则见 pytest.ini 头注)默认退场:网络一抖就红、
-# 红位随网络漂移(2026-11-30 夜同一用例三工作树红在三个不同的门,#693),
-# 与代码回归无关。设 IP_RADAR_E2E_NETWORK=1(本地手跑/CI)后照常真跑;
-# 显式 -m network 选中同样吃本钩子(要真跑就设变量,不另设旁门)。
+# ── real_mirror 标记缺省跳过(#2055)──
+# 读本机 untracked 生产数据副本(.eval-gate-mirror / .eval-prod-data /
+# dev 下真文件副本)的用例缺省退场:换机找不到副本、结果随机器变。
+# 设 IP_RADAR_TEST_REAL_MIRROR=1(本地手跑)后照常真跑;network 标记的
+# 缺省跳过(#693)在本钩子后段,口径同款。本段必须在 network 段的提前
+# return 之前:CI 预置 IP_RADAR_E2E_NETWORK=1,放后面 real_mirror 段
+# 就被跳过了。
 def pytest_collection_modifyitems(config, items):
+    if os.environ.get("IP_RADAR_TEST_REAL_MIRROR", "").strip() != "1":
+        skip_mirror = pytest.mark.skip(
+            reason="real_mirror: 用例读本机生产数据副本,缺省跳过(#2055;"
+                   "设 IP_RADAR_TEST_REAL_MIRROR=1 打开)")
+        for item in items:
+            if item.get_closest_marker("real_mirror") is not None:
+                item.add_marker(skip_mirror)
+    # ── network 标记缺省跳过(#693,2026-12-01)──
+    # 真起外网连接的用例(打标规则见 pytest.ini 头注)默认退场:网络一抖就红、
+    # 红位随网络漂移(2026-11-30 夜同一用例三工作树红在三个不同的门,#693),
+    # 与代码回归无关。设 IP_RADAR_E2E_NETWORK=1(本地手跑/CI)后照常真跑;
+    # 显式 -m network 选中同样吃本钩子(要真跑就设变量,不另设旁门)。
     if os.environ.get("IP_RADAR_E2E_NETWORK", "").strip() == "1":
         return
     skip_network = pytest.mark.skip(
@@ -737,6 +751,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip_network)
 
 
+# real_mirror 标记缺省跳过(#2055,同上口径):读本机 untracked 生产数据
+# 副本的用例,缺省 skip;设 IP_RADAR_TEST_REAL_MIRROR=1 显式打开。
 # ── 后台重建打桩(#1226/#1229)──
 # 真 _startup 会把源重建批排上单例 manager,daemon worker(_tasks.py:401 一带)
 # 在用例结束后台续跑:后续用例的 tracemalloc 窗口被它的重建分配污染

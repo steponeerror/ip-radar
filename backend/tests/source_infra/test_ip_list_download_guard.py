@@ -373,11 +373,14 @@ def test_sample_with_bad_token_fails_validation(tmp_path):
 _ON_DISK_ROOTS = [
     ("mirror", MAIN_CHECKOUT / ".eval-gate-mirror"),
     ("data", MAIN_CHECKOUT / "backend" / "data"),
-    # #1951 T6:生产数据只读快照(untracked 本地件,CI 无 → skip)。
-    ("fresh-prod", MAIN_CHECKOUT / ".eval-prod-data.fresh-20261224"),
+    # #1951 T6:生产数据只读快照(untracked 本地件,CI 无 → real_mirror
+    # 缺省 skip,#2055;旧目录名 .eval-prod-data.fresh-20261224 已不存在,
+    # #1929 改名后指 .eval-prod-data)。
+    ("fresh-prod", MAIN_CHECKOUT / ".eval-prod-data"),
 ]
 
 
+@pytest.mark.real_mirror
 @pytest.mark.parametrize("src,root_name,root", [
     (s, n, r) for s in SOURCES for n, r in _ON_DISK_ROOTS
 ])

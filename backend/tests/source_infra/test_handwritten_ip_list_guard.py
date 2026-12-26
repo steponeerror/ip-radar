@@ -54,7 +54,7 @@ REAL_DIR = Path(os.environ.get("IPRADAR_1931_REAL_DIR",
 # CI 两处都没有 → 整组 skip)。
 PROD_DIR = Path(os.environ.get(
     "IPRADAR_1931_PROD_DIR",
-    str(REPO_ROOT / ".eval-prod-data.fresh-20261224")))
+    str(REPO_ROOT / ".eval-prod-data")))   # 旧目录名 fresh-20261224 已废(#1929)
 
 # 12 个手写 IpListSource 子类(事实包 §1)
 SOURCES = [
@@ -139,6 +139,7 @@ def _expected_written(spec, raw, payload_map=None):
     return ("\n".join(inst.parse_raw(raw)) + "\n").encode("utf-8")
 
 
+@pytest.mark.real_mirror
 @pytest.mark.parametrize("spec", SOURCES, ids=lambda s: s["mod"])
 def test_real_file_roundtrip(spec, tmp_path, monkeypatch):
     """T1/F1:真文件回喂不误拒,落盘字节与期望逐字节相同。"""
@@ -297,6 +298,7 @@ def _walk_subclasses(cls):
         yield from _walk_subclasses(sub)
 
 
+@pytest.mark.real_mirror
 def test_base_download_roster_no_false_reject(tmp_path):
     """走基类 download(没有覆写 download)的每个 IpListSource 子类,
     parse_raw 对盘上真文件(生产只读副本,只 read_bytes)的产出经

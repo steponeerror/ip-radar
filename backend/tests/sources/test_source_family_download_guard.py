@@ -606,7 +606,7 @@ def test_cn_isp_all_good_still_written(tmp_path, monkeypatch):
 REPO_ROOT = Path(__file__).resolve().parents[3]
 _PROD_DIR = os.environ.get(
     "IPRADAR_1931_PROD_DIR",
-    str(REPO_ROOT / ".eval-prod-data.fresh-20261224"))
+    str(REPO_ROOT / ".eval-prod-data"))   # 旧目录名 fresh-20261224 已废(#1929)
 
 
 def _prod(name: str):
@@ -616,6 +616,7 @@ def _prod(name: str):
     return open(p, "rb").read()
 
 
+@pytest.mark.real_mirror
 def test_replay_dshield_real_file(tmp_path):
     from ipdb._sources.dshield import DshieldSource
     data = _prod("dshield.txt")
@@ -625,6 +626,7 @@ def test_replay_dshield_real_file(tmp_path):
     assert s._path.read_bytes() == data
 
 
+@pytest.mark.real_mirror
 def test_replay_stopforumspam_real_file(tmp_path, monkeypatch):
     import ipdb._sources.stopforumspam as mod
     data = _prod("stopforumspam.csv")
@@ -634,6 +636,7 @@ def test_replay_stopforumspam_real_file(tmp_path, monkeypatch):
     assert s._path.read_bytes() == data
 
 
+@pytest.mark.real_mirror
 def test_replay_cn_isp_real_files(tmp_path, monkeypatch):
     import ipdb._sources.cn_isp as mod
     real = {}
@@ -656,6 +659,7 @@ def test_replay_cn_isp_real_files(tmp_path, monkeypatch):
         assert (s._isp_dir / f"{name}.txt").read_bytes() == body
 
 
+@pytest.mark.real_mirror
 def test_replay_gaoyifan_real_file(tmp_path):
     """镜像合并件按「行内含冒号 = v6」拆回两路真文件回喂,重组后与镜像
     字节相同(2026-12-24 本机核过:86,816 字节逐位复原)。"""
@@ -707,6 +711,7 @@ def _replay_scanner_routes(data: bytes):
                     if f == "misp" and v == "CIRCL"][-1]
 
 
+@pytest.mark.real_mirror
 def test_replay_scanner_ranges_real_file(tmp_path):
     from ipdb._sources.scanner_ranges import ScannerRangesSource, _MISP_LISTS
     data = _prod("scanner_ranges.csv")
@@ -745,6 +750,7 @@ def _replay_cdn_routes(data: bytes):
     }
 
 
+@pytest.mark.real_mirror
 def test_replay_cdn_edges_real_file(tmp_path):
     from ipdb._sources.cdn_edges import CdnEdgesSource
     data = _prod("cdn_edges.csv")
@@ -756,6 +762,7 @@ def test_replay_cdn_edges_real_file(tmp_path):
     assert s.last_partial_failure == []
 
 
+@pytest.mark.real_mirror
 def test_replay_dataplane_real_file(tmp_path):
     """join 件 = 11 路原始响应 b"\n".join 拼接,按「# Dataplane.org -
     for operators」段头反拆;重组 == 镜像先自证前提。"""

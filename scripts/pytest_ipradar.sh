@@ -35,6 +35,8 @@
 # network 尾行提示(#693,2026-12-01):跑完后若有用例被 network 门跳过
 # (缺 IP_RADAR_E2E_NETWORK=1,conftest 钩子打 skip),往 stderr 打一行
 # 计数,不让跳过藏在汇总数里。
+# real_mirror 同口径(#2055):读本机 untracked 生产数据副本的用例缺省
+# skip;设 IP_RADAR_TEST_REAL_MIRROR=1 显式打开。
 set -euo pipefail
 
 usage() {
