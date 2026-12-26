@@ -13,25 +13,20 @@
 - 清单 → 登记:撤源后清单残留行(探测一个已不存在的源,读数永久噪音);
 - 豁免表 → 登记:豁免条目是改名后的幽灵(源已改名或撤掉,豁免还在)。
 
-清单口径 = lib.sh extract_feed_urls -t 同一解析(行内 # 后首词,截到首个
-非 [a-z0-9_] 字符)。2026-12-25(#2024)起生产解析是
-scripts/feeds_manifest.py,lib.sh 只做包装;本文件的 _parse_line 是门内
-副本,收口归 U3(见下)。两套口径由 test_python_parser_matches_libsh_awk
-拿真 lib.sh 包装对照钉住。豁免表 = 清单头散文「刻意不收录」名单的机读化
-(2026-11-26 搬入,honyport 当时漏在散文外,补录缘由见条目)。
+清单的解析和七条规则都在 scripts/feeds_manifest.py(2026-12-26 卡 3 U3 起);
+本文件只做三件事:给登记表、给豁免表、逐条规则断言为空。解析与生产包装是否
+一致,由 scripts/test_feeds_manifest.py 的包装对照测试钉住,本文件不再自己
+解析清单。豁免表 = 清单头散文「刻意不收录」名单的机读化(2026-11-26 搬入,
+honyport 当时漏在散文外,补录缘由见条目)。
 
 加源自动流程怎么过这道门(#456 评审 P1):轮内模型不写清单行(多端点源要人
 选代表),所以加源轮的门跳过本文件;add-lift.mjs 在动任何文件之前先跑本文件
 (新源不在清单也不在豁免表 = 停下,沙箱原样未动),清单行数变了再同步两处钉数;
 人工开的 PR 由 CI 拦。
 """
-import re
-import shutil
-import subprocess
-import tempfile
+import importlib.util
+import sys
 from pathlib import Path
-
-import pytest
 
 from ipdb._registry import sources
 
@@ -40,6 +35,7 @@ _sources = sources()
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _MANIFEST = _REPO_ROOT / "ops" / "pipeline-core" / "feeds.txt"
+_DECLARATIONS_DIR = _REPO_ROOT / "backend" / "ipdb" / "sources.d"
 
 # 豁免表:已登记但刻意不进探测清单的源 → 缘由(清单头散文「刻意不收录」
 # 名单的机读化;新增豁免须同 PR 在清单头分组注释里留一行指回本表)。
@@ -74,129 +70,66 @@ EXEMPT: dict[str, str] = {
     # 「登记→清单」检查会红(#456 评审 P2-1)。
 }
 
-# extract_feed_urls -t 同口径(生产 = scripts/feeds_manifest.py 经 lib.sh 包装;
-# 本文件的 _parse_line 是门内副本,U3 收口;规则逐条对齐):
-#   分隔正则「 *# *」只吃空格(制表符不吃);URL 列去首尾空白;
-#   标源名 = # 后首段开头连续的 [a-z0-9_],再须满足 ^[a-z0-9_]{1,32}$,
-#   否则记为 "-"(消费方回落 host)。
-_NAME_HEAD_RE = re.compile(r"[a-z0-9_]*")
+
+def _load_feeds_manifest():
+    """按路径加载 scripts/feeds_manifest.py(先例:test_audit_same_start_cli._load_audit_module)。"""
+    spec = importlib.util.spec_from_file_location(
+        "feeds_manifest_gate", _REPO_ROOT / "scripts" / "feeds_manifest.py")
+    mod = importlib.util.module_from_spec(spec)
+    # 模块里用了 @dataclass 和 from __future__ import annotations:
+    # dataclass 解析字符串注解时要能从 sys.modules 找到这个模块,先登记再执行。
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
 
-def _parse_line(line: str) -> tuple[str, str] | None:
-    """一行清单 → (url, 源名或 "-");非数据行(URL 列为空)→ None。"""
-    parts = re.split(r" *# *", line, maxsplit=1)
-    url = parts[0].strip(" \t")
-    if not url:
-        return None
-    raw = parts[1] if len(parts) > 1 else ""
-    src = _NAME_HEAD_RE.match(raw).group(0) if raw else ""
-    if not 1 <= len(src) <= 32:
-        src = "-"
-    return url, src
+_fm = _load_feeds_manifest()
 
 
-def _manifest_source_names() -> dict[str, list[int]]:
-    """清单解析:源名 → 出现行号列表(报错指路用)。同 lib.sh 口径:
-    跳过 ^# 注释行;URL 列(首个 # 前)非空的行才算条目。"""
-    names: dict[str, list[int]] = {}
-    for lineno, line in enumerate(_MANIFEST.read_text(encoding="utf-8").splitlines(), 1):
-        if line.startswith("#"):
-            continue
-        parsed = _parse_line(line)
-        if parsed is None:
-            continue
-        if parsed[1] != "-":
-            names.setdefault(parsed[1], []).append(lineno)
-    return names
+def _problems(*kinds: str) -> list:
+    """七条规则对真清单跑一遍,只留指定 kind 的问题。"""
+    text = _MANIFEST.read_text(encoding="utf-8")
+    found = _fm.problems(
+        text,
+        declared=_fm.load_declared(_DECLARATIONS_DIR),
+        registered={s.name for s in _sources},
+        exempt=tuple(EXEMPT),
+    )
+    return [p for p in found if p.kind in kinds]
+
+
+def _fmt(p) -> str:
+    return f"  第 {p.lineno} 行:{p.message}" if p.lineno is not None else f"  - {p.message}"
 
 
 def test_every_manifest_line_names_a_source() -> None:
     """清单每条数据行都必须解析出合法源名(#456 评审 P2-3):没有注解、注解
     首词异形、# 后是制表符的行,健康轮会回落按主机名记,登记↔清单的两个
     方向都看不见它——在这里就红。"""
-    bad: dict[int, str] = {}
-    for lineno, line in enumerate(_MANIFEST.read_text(encoding="utf-8").splitlines(), 1):
-        if line.startswith("#"):
-            continue
-        parsed = _parse_line(line)
-        if parsed is not None and parsed[1] == "-":
-            bad[lineno] = line
+    bad = _problems("shape-name")
     assert not bad, (
         f"探测清单 ops/pipeline-core/feeds.txt 这些行解析不出源名(健康轮会回落"
-        f"按主机名记,同步门也看不见): {bad}。"
+        f"按主机名记,同步门也看不见):\n" + "\n".join(_fmt(p) for p in bad) + "。"
         f"补法:在行内 # 后写源名([a-z0-9_],1 到 32 个字符,# 与源名之间用空格)。"
     )
-
-
-def _python_pairs(text: str) -> set[tuple[str, str]]:
-    out = set()
-    for line in text.splitlines():
-        if line.startswith("#"):
-            continue
-        parsed = _parse_line(line)
-        if parsed is not None:
-            out.add(parsed)
-    return out
-
-
-def _awk_pairs(text: str) -> set[tuple[str, str]]:
-    """真解析函数:source lib.sh 后跑 extract_feed_urls -t(= 生产解析经
-    lib.sh 包装;#2024 起包装内是 scripts/feeds_manifest.py)。"""
-    lib = _REPO_ROOT / "ops" / "pipeline-core" / "lib.sh"
-    with tempfile.TemporaryDirectory() as d:
-        f = Path(d) / "feeds.txt"
-        f.write_text(text, encoding="utf-8")
-        r = subprocess.run(
-            ["bash", "-c", '. "$1"; AGENT_DIR="$(dirname "$1")"; extract_feed_urls -t "$2"',
-             "parity", str(lib), str(f)],
-            capture_output=True, text=True, check=True, timeout=120)
-    return {tuple(line.split("\t")) for line in r.stdout.splitlines() if line}
-
-
-@pytest.mark.skipif(shutil.which("bash") is None, reason="需要 bash 跑 lib.sh")
-def test_python_parser_matches_libsh_awk() -> None:
-    """两套解析同口径的硬证据(#456 评审 P2-3):对真清单和一批刁钻行,
-    Python 的 _parse_line 与 lib.sh 的 extract_feed_urls -t 输出逐对相同。
-    以后任一侧改了口径,这里先红。名字保留:现在对照的是新模块
-    scripts/feeds_manifest.py 经 lib.sh 的包装,门内另有 _parse_line,同步门
-    收口归 U3。"""
-    tricky = "\n".join([
-        "# 注释行 https://a/comment # ghost",
-        "https://a/x # name",
-        "https://a/y #\tname",            # # 后是制表符:包装出 "-"
-        "https://a/z",                      # 无注解
-        "https://a/w # Cloud_Ranges",      # 首词异形
-        "  https://a/v # ok   ",           # 首尾空白
-        "https://a/u # name extra words",  # 多词注解取首词
-        "https://a/t # " + "a" * 40,       # 超过 32 字符
-        "https://a/s # " + "b" * 32,       # 恰 32 字符
-        "",
-        "https://a/d # name",               # 重复对(包装内去重)
-    ])
-    # 纯空白行("   ")故意不在比对里:两侧对这种行处理不同(#2024 前旧 awk
-    # 会输出空 URL,新包装正确跳过),放进来只会让本测试永久红;真清单里
-    # 没有这种行,由下面一条测试拦着不让它出现。
-    for text in (_MANIFEST.read_text(encoding="utf-8"), tricky):
-        assert _python_pairs(text) == _awk_pairs(text)
 
 
 def test_manifest_has_no_whitespace_only_lines() -> None:
     """清单里不能有纯空白行:旧 awk 会把它输出成一条空 URL,该缺陷已随
     #2024 换 scripts/feeds_manifest.py 包装修掉;本测试保留,拦着不让
     这种行再进清单。"""
-    blank = {n: repr(l) for n, l in enumerate(
-        _MANIFEST.read_text(encoding="utf-8").splitlines(), 1) if l and not l.strip()}
-    assert not blank, f"探测清单里有纯空白行: {blank}。删掉即可。"
+    bad = _problems("shape-blank")
+    assert not bad, (
+        "探测清单里有纯空白行:\n" + "\n".join(_fmt(p) for p in bad) + "。删掉即可。"
+    )
 
 
 def test_registered_sources_in_manifest_or_exempt() -> None:
     """登记 → 清单:每个已登记源要么在清单,要么在豁免表(带缘由)。"""
-    registered = {s.name for s in _sources}
-    in_manifest = _manifest_source_names()
-    missing = sorted(registered - set(in_manifest) - set(EXEMPT))
-    assert not missing, (
-        f"{len(missing)} 个已登记源不在探测清单 ops/pipeline-core/feeds.txt,"
-        f"也不在豁免表: {missing}。"
+    bad = _problems("unlisted")
+    assert not bad, (
+        f"{len(bad)} 个已登记源不在探测清单 ops/pipeline-core/feeds.txt,"
+        f"也不在豁免表:\n" + "\n".join(_fmt(p) for p in bad) + "。"
         "补法:读该源 backend/ipdb/_sources/<名>.py 的 download(),把真实"
         "数据端点按 '<URL> # <source_name>' 写进 feeds.txt(匿名 GET 可达"
         "才收);确属探不了的(auth 路径段/{token} 模板/无网络抓取),"
@@ -206,20 +139,31 @@ def test_registered_sources_in_manifest_or_exempt() -> None:
 
 def test_exempt_entries_are_registered_sources() -> None:
     """豁免表条目必须指向真实存在的登记源(防改名后豁免失效成幽灵)。"""
-    registered = {s.name for s in _sources}
-    ghosts = sorted(set(EXEMPT) - registered)
-    assert not ghosts, (
-        f"豁免表里的源名不是已登记源: {ghosts}。"
+    bad = _problems("exempt-unknown")
+    assert not bad, (
+        "豁免表里的源名不是已登记源:\n" + "\n".join(_fmt(p) for p in bad) + "。"
         f"源若已改名/退役,同步更新 test_feeds_manifest_sync.py 的 EXEMPT 表。"
     )
 
 
 def test_manifest_sources_are_registered() -> None:
     """清单 → 登记:清单里每个源名必须是已登记源(抓撤源后的残留行)。"""
-    registered = {s.name for s in _sources}
-    stale = {n: ls for n, ls in _manifest_source_names().items() if n not in registered}
-    assert not stale, (
+    bad = _problems("unregistered")
+    assert not bad, (
         f"探测清单 ops/pipeline-core/feeds.txt 里的源名不是已登记源"
-        f"(撤源残留?): {stale}。"
+        f"(撤源残留?):\n" + "\n".join(_fmt(p) for p in bad) + "。"
         f"补法:源已退役就删掉对应行;是清单注解拼错就改行内 # 后的源名。"
     )
+
+
+def test_declared_sources_are_listed():
+    """声明源(backend/ipdb/sources.d/*.yaml 带 url 的)必须在探测清单,
+    除非在豁免表(声明源也受豁免表约束,同登记源口径)。"""
+    bad = _problems("declared-missing")
+    assert not bad, "声明源不在探测清单:\n" + "\n".join(_fmt(p) for p in bad)
+
+
+def test_manifest_urls_match_declarations():
+    """清单里声明源的地址 = 声明文件写的下载地址,或用 @ 段写明跳转之后的落点。"""
+    bad = _problems("declared-url-mismatch")
+    assert not bad, "声明源的清单地址与声明文件不符:\n" + "\n".join(_fmt(p) for p in bad)
