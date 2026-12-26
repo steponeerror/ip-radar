@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "dev_scratch.py"
+ALIAS_FILE_NAME = ".scratch-alias.json"
 
 GH_SHIM = """#!/bin/sh
 echo "fake gh called" >&2
@@ -225,6 +226,7 @@ def test_t13_container_lists_all_children(tmp_path) -> None:
     out = json.loads(proc.stdout)
     box = _entry(out, "box")
     assert box["verdict"] == "container"
+    assert box["size"] == 0  # P3 回修:容器条目不量(review-2040-u1a P3)
     a = _entry(out, "box/box-a")
     assert a["tickets"] == []
     assert a["verdict"] == "keep"
@@ -239,3 +241,124 @@ def test_t14_fresh_cache_never_calls_gh(tmp_path) -> None:
     proc = _plan(repo, tmp_path)
     assert proc.returncode == 0, proc.stderr
     assert "fake gh called" not in proc.stderr
+
+
+def test_t15_unowned_child_number_is_not_ticket(tmp_path) -> None:
+    # P1 回修:容器里无归属子目录名字里的数字不是票(review-2040-u1a P1)
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"404": _ticket(), "500": _ticket(state="open")})
+    _write_file(repo / "dev" / "box" / "500-b" / "f", 1)  # 有归属子目录 → 容器展开
+    _write_file(repo / "dev" / "box" / "run-404" / "f", 1)
+    proc = _plan(repo, tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    e = _entry(out, "box/run-404")
+    assert e["tickets"] == []
+    assert e["verdict"] == "keep"
+    assert all(x["verdict"] != "reclaim" for x in out["entries"])
+
+
+def test_t16_hardlink_shared_within_set_and_held_outside(tmp_path) -> None:
+    # P2 回修:同 inode 链到两个可回收条目和清单外时,一批删也不腾出(review-2040-u1a P2)
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"100": _ticket(), "101": _ticket()})
+    f2 = _write_file(repo / "dev" / "100-a" / "f2", 2)
+    (repo / "dev" / "100-b").mkdir(parents=True)
+    os.link(repo / "dev" / "100-a" / "f2", repo / "dev" / "100-b" / "f2")
+    f5 = _write_file(repo / "dev" / "100-a" / "f5", 1)
+    os.link(repo / "dev" / "100-a" / "f5", repo / "dev" / "100-b" / "f5")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    os.link(repo / "dev" / "100-a" / "f5", outside / "f5")
+    proc = _plan(repo, tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    a = _entry(out, "100-a")
+    assert a["held_outside"] == f5
+    assert a["shared_with"] == {"100-b": f2 + f5}
+    assert out["reclaim_batch_free"] - out["reclaim_alone_free"] == f2
+
+
+def test_t17_year_like_top_dir_has_no_owner(tmp_path) -> None:
+    # P2 回修:年份开头的顶层目录不归到年份票(review-2040-u1a P2)
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"2027": _ticket()})
+    _write_file(repo / "dev" / "2027-plan" / "f", 1)
+    proc = _plan(repo, tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    e = _entry(out, "2027-plan")
+    assert e["tickets"] == []
+    assert e["verdict"] == "keep"
+
+
+def test_t18_multi_ticket_is_pending(tmp_path) -> None:
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"678": _ticket(), "989": _ticket()})
+    _write_file(repo / "dev" / "678-989" / "f", 1)
+    proc = _plan(repo, tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    e = _entry(json.loads(proc.stdout), "678-989")
+    assert e["verdict"] == "pending"
+    assert "多个票号" in e["why"]
+
+
+def test_t19_unowned_top_stays_single_entry(tmp_path) -> None:
+    # 无归属顶层目录(子目录全无归属)保持单条目,不展开(review-2040-u1a P2)
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {})
+    _write_file(repo / "dev" / "box" / "box-a" / "f", 1)
+    proc = _plan(repo, tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert [x["rel"] for x in out["entries"]] == ["box"]
+    assert out["entries"][0]["tickets"] == []
+    assert out["entries"][0]["verdict"] == "keep"
+
+
+def test_t20_alias_file_and_ticket_flag_assign_ownership(tmp_path) -> None:
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"100": _ticket(), "101": _ticket()})
+    _write_file(repo / "dev" / "misc" / "f", 1)
+    _write_file(repo / "dev" / "bundle" / "inner" / "f", 1)
+    (repo / "dev" / ALIAS_FILE_NAME).write_text(json.dumps({"misc": 100}))
+    proc = _plan(repo, tmp_path, "--ticket", "bundle/=101")
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert _entry(out, "misc")["tickets"] == [100]
+    assert _entry(out, "misc")["verdict"] == "reclaim"
+    assert _entry(out, "bundle/inner")["tickets"] == [101]
+    assert _entry(out, "bundle/inner")["verdict"] == "reclaim"
+
+
+def test_t21_json_top_level_keys(tmp_path) -> None:
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"100": _ticket()})
+    _write_file(repo / "dev" / "100-a" / "f", 1)
+    proc = _plan(repo, tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert set(out) == {
+        "grace_days", "reclaim_alone_free", "reclaim_batch_free", "errors", "entries",
+    }
+
+
+def test_t22_empty_closed_at_is_pending_even_with_zero_grace(tmp_path) -> None:
+    # P3 回修:关单时间为空判 pending,不靠宽限期兜(review-2040-u1a P3)
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"100": {"state": "closed", "closed_at": "", "is_pr": False, "title": "t"}})
+    _write_file(repo / "dev" / "100-a" / "f", 1)
+    proc = _plan(repo, tmp_path, "--grace-days", "0")
+    assert proc.returncode == 0, proc.stderr
+    e = _entry(json.loads(proc.stdout), "100-a")
+    assert e["verdict"] == "pending"
+
+
+def test_t23_future_cache_timestamp_is_stale(tmp_path) -> None:
+    # P3 回修:fetched_at 在未来不算新鲜(review-2040-u1a P3)
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"100": _ticket()}, age_s=-7200)
+    _write_file(repo / "dev" / "100-a" / "f", 1)
+    proc = _plan(repo, tmp_path)
+    assert proc.returncode != 0
+    assert "gh api 失败" in proc.stderr

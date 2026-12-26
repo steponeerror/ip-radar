@@ -2,13 +2,13 @@
 """dev/ 一次性数据的回收清单(#2040)。
 
 用法(在主检出根跑;工作树里没有 dev/):
-    python3 scripts/dev_scratch.py plan      # dev/ 每个目录归哪张票、票态、三个数、能不能回收(只看不删)
+    python3 scripts/dev_scratch.py plan      # dev/ 每个目录归哪张票、票态、四个数、能不能回收(只看不删)
 
 判定口径:票已关且满 24 小时、目录里没有 KEEP 文件 = 可回收。
 票号从名字开头(dev/<票号>-<用途>/)或 dev/.scratch-alias.json / --ticket 指定来;
 GitHub 上的 PR 编号不算归属(PR 合了不等于工单结了)。
 
-每个目录报三个数(按 inode 去重,不用 du):
+每个目录报四个数(按 inode 去重,不用 du):
 - 占用 size:单独对它跑 du -s 会报的数(躺在它目录树里的共享块也算在内)。
 - 单独删腾出 alone:只删它一个,盘上真正多出来的字节;条件是这个 inode 的所有
   硬链接都落在它里面。目录自身的数据块算进 size 和 alone。
@@ -40,10 +40,16 @@ KEEP_FILE = "KEEP"
 ALIAS_FILE = ".scratch-alias.json"  # {"<目录或 前缀/>": 票号}:名字里没票号的目录由人指定归属
 TICKETS_CACHE = ".scratch-tickets.json"
 TICKETS_TTL_S = 3600
-YEAR_LIKE = {2025, 2026, 2027}  # 名字里的年份不当票号
+YEAR_LIKE = re.compile(r"20\d{2}")  # 名字里的四位年份(2000–2099)不当票号
 LEADING_TICKET = re.compile(r"^(\d{3,4})(?!\d)")
 ANY_TICKET = re.compile(r"(?<!\d)(\d{3,4})(?!\d)")
-# 宽限期缺省 24 小时(设计 R5,待所有者裁决;要改只改这一处)
+
+
+def _is_year(num: int) -> bool:
+    return YEAR_LIKE.fullmatch(str(num)) is not None
+
+
+# 宽限期缺省 24 小时(rulings-20261226-round1.md Q53:删除由人触发,挡的只是关单当天翻一眼;要留的放 KEEP)
 DEFAULT_GRACE_DAYS = 1.0
 
 
@@ -98,7 +104,7 @@ def ticket_states(repo: Path, refresh: bool = False) -> dict[int, dict]:
     if not refresh and cache.is_file():
         try:
             data = json.loads(cache.read_text())
-            if now - float(data["fetched_at"]) < TICKETS_TTL_S:
+            if 0 <= now - float(data["fetched_at"]) < TICKETS_TTL_S:  # 未来时间戳不算新鲜
                 return {int(k): v for k, v in data["tickets"].items()}
         except (ValueError, KeyError, TypeError, OSError):
             pass
@@ -130,7 +136,7 @@ def ticket_states(repo: Path, refresh: bool = False) -> dict[int, dict]:
 
 def _closed_ts(closed_at: str) -> float:
     if not closed_at:
-        return time.time()
+        return 0.0  # 空关单时间由 judge 判 pending,不靠宽限期兜(review-2040-u1a P3)
     return datetime.fromisoformat(closed_at.replace("Z", "+00:00")).timestamp()
 
 
@@ -155,11 +161,11 @@ def load_alias(dev_dir: Path, extra: list[str]) -> dict[str, int]:
 
 
 def _owner(rel: str, alias: dict[str, int]) -> int | None:
-    """目录归哪张票:名单里的精确项 > 名字开头的票号 > 名单里的前缀项。"""
+    """目录归哪张票:名单里的精确项 > 名字开头的票号 > 名单里的前缀项;年份开头不算票号。"""
     if rel in alias:
         return alias[rel]
     m = LEADING_TICKET.match(rel.rsplit("/", 1)[-1])
-    if m:
+    if m and not _is_year(int(m.group(1))):
         return int(m.group(1))
     for prefix, ticket in alias.items():
         if prefix.endswith("/") and rel.startswith(prefix):
@@ -168,9 +174,12 @@ def _owner(rel: str, alias: dict[str, int]) -> int | None:
 
 
 def _tickets_in_name(rel: str, alias: dict[str, int]) -> list[int]:
-    """归属票号排第一;名字里其余像票号的数字也列出来,多于一个时留给人工定归属。"""
+    """归属票号排第一;无归属的目录一律无票(子目录名里的数字不算,review-2040-u1a P1);
+    有归属时名字里其余像票号的数字也列出来,多于一个时留给人工定归属。"""
     owner = _owner(rel, alias)
-    found = {int(x) for x in ANY_TICKET.findall(rel.rsplit("/", 1)[-1]) if int(x) not in YEAR_LIKE}
+    if owner is None:
+        return []
+    found = {int(x) for x in ANY_TICKET.findall(rel.rsplit("/", 1)[-1]) if not _is_year(int(x))}
     rest = sorted(t for t in found if t != owner)
     return ([owner] if owner is not None else []) + rest
 
@@ -215,6 +224,8 @@ def measure(dev_dir: Path, entries: list[Entry]) -> tuple[list[str], list[dict]]
     main 用它算「这一批一起删腾出」,不用全局变量。
     """
     owner_of = {e.rel: e for e in entries}
+    # 容器条目只判子目录,不量(设计 §4.2-5):把它当清单之外
+    container_of = {e.rel for e in entries if e.note.startswith("容器")}
     multi: dict[tuple[int, int], list] = {}  # (st_dev, st_ino) -> [nlink, bytes, {rel 或 "清单之外": 链接数}]
     errors: list[str] = []
     OUTSIDE = "清单之外"
@@ -235,6 +246,8 @@ def measure(dev_dir: Path, entries: list[Entry]) -> tuple[list[str], list[dict]]
                     continue
                 rel_parts = tuple(Path(entry.path).relative_to(dev_dir).parts)
                 owner = _entry_of(rel_parts, owner_of)
+                if owner is not None and owner.rel in container_of:
+                    owner = None
                 rel = owner.rel if owner is not None else None
                 if entry.is_dir(follow_symlinks=False):
                     if owner is not None:
@@ -264,10 +277,14 @@ def measure(dev_dir: Path, entries: list[Entry]) -> tuple[list[str], list[dict]]
         for r in rels:
             owner_of[r].size += bytes_
         if seen_total < nlink:
+            # 有链接在清单之外:删了腾不出来,只记 held_outside;
+            # 多条目互记 shared_with(评审 P3),但不进「这一批一起删腾出」(review-2040-u1a P2)
             for r in rels:
                 owner_of[r].held_outside += bytes_
-            if len(rels) > 1:
-                batch_shared.append({"rels": sorted(rels), "bytes": bytes_})
+            for i, x in enumerate(sorted(rels)):
+                for y in sorted(rels)[i + 1:]:
+                    owner_of[x].shared_with[y] = owner_of[x].shared_with.get(y, 0) + bytes_
+                    owner_of[y].shared_with[x] = owner_of[y].shared_with.get(x, 0) + bytes_
             continue
         if len(rels) == 1:
             owner_of[rels[0]].alone += bytes_
@@ -305,11 +322,15 @@ def judge(entries: list[Entry], dev_dir: Path, tickets: dict[int, dict], grace_d
         if t is None:
             e.verdict, e.why = "pending", f"查不到 #{n}(编号超出,或票态缓存旧了,试 --refresh)"
             continue
+        # PR 编号不算归属(rulings-20261226-round1.md Q54:PR 合并了不等于工单关了)
         if t["is_pr"]:
             e.why = f"#{n} 是 PR 不是工单,先指定归属"
             continue
         if t["state"] != "closed":
             e.why = f"#{n} 开着:{t['title'][:24]}"
+            continue
+        if not t["closed_at"]:
+            e.verdict, e.why = "pending", f"#{n} 已关但缺关单时间"
             continue
         age = (now - _closed_ts(t["closed_at"])) / 86400
         if age < grace_days:
