@@ -149,6 +149,22 @@ def test_cancel_kills_tree_and_marks_cancelled(tmp_path, monkeypatch):
         assert _pid_gone(child_pid), "直接子进程未死"
 
 
+def test_eval_wait_thread_registered_and_self_unregisters(tmp_path, monkeypatch):
+    """卡 4 U5(#2055):评估等待线程登记进后台登记处,取消后自己注销。"""
+    from ipdb import _background
+    _patch_popen(monkeypatch, _fake_script(
+        tmp_path, "fake_sleep60.py", "import time; time.sleep(60)\n"))
+    m = EvalManager()
+    job = m.run("spamhaus")
+    prefix = f"eval-wait-{job['job_id']}"
+    name = next(n for n in _background.names() if n.startswith(prefix))
+    assert m.cancel(job["job_id"]) is True
+    unfinished = _background.stop_all_and_wait(5.0)
+    assert name not in unfinished
+    assert name not in _background.names()
+    assert job["state"] == "cancelled"
+
+
 def test_cancel_unknown_or_finished_job_is_false(tmp_path, monkeypatch):
     """非在跑 job_id 取消 → False(幂等安全面,路由层统一 ack 不区分)。"""
     _patch_popen(monkeypatch, _fake_script(tmp_path, "fake_ok.py", "print('{}')\n"))

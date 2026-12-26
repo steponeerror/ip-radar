@@ -341,7 +341,6 @@ def _ensure_valve_sampler() -> None:
 
 
 _refresh_scheduler = None
-_scheduler_stop: threading.Event | None = None
 
 
 def _auto_refresh_status() -> dict:
@@ -485,7 +484,7 @@ def _ensure_refresh_scheduler() -> None:
     enabled=False,#478;本函数旧注释指向的 /api/scheduler/status 端点
     已不存在,查询口就是 db-status).
     """
-    global _refresh_scheduler, _scheduler_stop
+    global _refresh_scheduler
     if os.environ.get("IPRADAR_AUTO_REFRESH", "1") == "0":
         return
     if _refresh_scheduler is not None:
@@ -504,8 +503,7 @@ def _ensure_refresh_scheduler() -> None:
         interval=interval,
         on_scan=_ops_detectors.run_staleness_detector,
         keys_rebuild_reason_of=keys_rebuild_reason)
-    _scheduler_stop = threading.Event()
-    _start_refresh_scheduler_thread(_refresh_scheduler, _scheduler_stop)
+    _start_refresh_scheduler_thread(_refresh_scheduler, threading.Event())
     logging.getLogger(__name__).info(
         "auto-refresh scheduler started (interval=%ds)", interval)
 
@@ -804,18 +802,9 @@ async def lifespan(app: FastAPI):
         if unfinished:
             logging.getLogger(__name__).error(
                 "后台线程没在 %g 秒内停下: %s", _SHUTDOWN_WAIT_S, unfinished)
-        from ipdb import _hashretention as _ipdb_hashretention
-        _ipdb_hashretention.stop_seed()   # #1043 H2:播种线程叫停(守护线程,不 join)
-        _ipdb_warm.stop()   # #620 保温线程叫停(守护线程,不 join)
-        # #1049 D3:关停顺序固定 调度器 → 探活 → 折索引(调度器取消在飞
-        # 解析任务令牌后,轮体收口不再依赖探活/折盘线程)
-        _ipdb_dns_round.stop_scheduler()
-        _ipdb_dns_round.stop()   # #1048 D2:探活线程叫停(守护线程,不 join)
-        _ipdb_dns_obs.stop()     # #1048 D2:折索引线程叫停(守护线程,不 join)
-        if _scheduler_stop is not None:
-            _scheduler_stop.set()
-        if _valve_stop is not None:
-            _valve_stop.set()
+        # 顺序 = 登记先后倒过来,和旧注释写的 调度器 → 探活 → 折索引 一致
+        # (启动段 dns-index → dns-probe → dns-round 的调用顺序倒过来);
+        # 长驻件各自在起线程处登记(U4)。
         # #1797 T4a-1:关停现读 get_pool()——运行期换过池后,启动时的
         # 局部变量指的已是旧池,不能再靠它关新池(测试 27)。测试往
         # get_pool 塞的假池没有 shutdown,只关真执行器。

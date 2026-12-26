@@ -623,13 +623,11 @@ def test_ensure_refresh_scheduler_wires_keys_rebuild_reason(monkeypatch):
     monkeypatch.setattr(sched_mod, "RefreshScheduler", _FakeScheduler)
     monkeypatch.setattr(threading, "Thread", _FakeThread)
     saved_sched = main._refresh_scheduler
-    saved_stop = main._scheduler_stop
     main._refresh_scheduler = None
     try:
         main._ensure_refresh_scheduler()
     finally:
         main._refresh_scheduler = saved_sched
-        main._scheduler_stop = saved_stop
     assert captured.get("keys_rebuild_reason_of") is keys_rebuild_reason
 
 
