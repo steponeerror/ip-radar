@@ -84,9 +84,16 @@ Usage (from repo root, worktree or main):
   backend/.venv/bin/python backend/scripts/key_replay.py --compare BASE
 """
 import argparse
+import heapq
+import itertools
+import mmap
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 # sources / details set iteration order varies per process (same contract
@@ -131,9 +138,173 @@ def _epochs(sources) -> dict:
     return {s.name: _lmdb.read_ptr(_strkeys.keys_base(s)) for s in sources}
 
 
-def _keysets(sources) -> dict[str, set[str]]:
-    return {s.name: _strkeys.scan_canonical_keys(_strkeys.keys_base(s))
-            for s in sources}
+# ---- 磁盘键集(#1996)----------------------------------------------------------
+# 键集合不进内存:每个源一个「NUL 分隔、LC_ALL=C sort -z -u 排好去重」的文本文件,
+# 内存里只留各源条数。采样要的三样(multi / pair / STRIDE 槽位)都能在归并流上算。
+# 只在 Linux(容器 / 开发机)跑:依赖 GNU coreutils 的 sort,不降级到内存实现(设计件 §6 #7);mmap 二分本身跨平台。
+SORT_BUF = "128M"                           # sort -S:子进程常驻上限(原型实测 RSS 133,704 KB)
+
+
+def _iter_records(path: Path) -> Iterator[bytes]:
+    """逐条产出 NUL 分隔文件里的记录(不含 NUL),1 MB 一块读。"""
+    tail = b""
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            *parts, tail = (tail + chunk).split(b"\0")
+            yield from parts
+    if tail:
+        raise ValueError(f"{path.name}: record without NUL terminator")
+
+
+def _run_counts(stream: Iterator[bytes]) -> Iterator[tuple[bytes, int]]:
+    """已归并的记录流按连续相同记录计数(每条流内部已去重,条数 = 含它的流数)。"""
+    for rec, run in itertools.groupby(stream):
+        yield rec, sum(1 for _ in run)
+
+
+def _spill_keys(keys: Iterable[str], raw: Path) -> None:
+    """把键逐个写成 NUL 分隔的原始文件(之后交给 sort -z -u)。"""
+    with open(raw, "wb") as f:
+        for key in keys:
+            if "\x00" in key:
+                # 写侧 _strkeys._iter_rows 早就拒收这种键;这里是不让它悄悄把一条记录劈成两条
+                raise ValueError(f"{raw.name}: canonical key contains NUL: {key!r}")
+            f.write(key.encode("utf-8") + b"\0")
+
+
+class _DiskKeys:
+    """磁盘上的键集视图。和测试用的 _SetKeys 接口相同,_sample 只写一遍。
+    顺序:LC_ALL=C sort 按字节比,UTF-8 的字节序 = 码点序(全部合法单码点穷举 + 200 万条
+    随机串核过,设计件 §3.2),所以和 sorted(set[str]) 同序,STRIDE 槽位不变。"""
+
+    def __init__(self, work: Path, sizes: dict[str, int]):
+        self._work = work
+        self._sizes = sizes
+        self._maps: dict[str, mmap.mmap] = {}
+
+    @classmethod
+    def build(cls, sources, work: Path) -> "_DiskKeys":
+        sizes: dict[str, int] = {}
+        for s in sources:
+            raw, srt = work / f"{s.name}.raw", work / f"{s.name}.sorted"
+            _spill_keys(_strkeys.iter_canonical_keys(_strkeys.keys_base(s)), raw)
+            try:
+                subprocess.run(
+                    ["sort", "-z", "-u", "-S", SORT_BUF, "-T", str(work),
+                     "-o", str(srt), str(raw)],
+                    # LC_ALL=C:字节序 = UTF-8 码点序(见类注)。环境在调用时现取,
+                    # 不在模块级冻成常量——那份快照会把 import 时的 PATH 等变量冻住
+                    env={**os.environ, "LC_ALL": "C"}, check=True)
+            except FileNotFoundError:
+                raise SystemExit(
+                    "key_replay: GNU sort (coreutils) not found on PATH — required "
+                    "for the on-disk keyset (#1996)") from None
+            finally:
+                raw.unlink(missing_ok=True)
+            sizes[s.name] = sum(1 for _ in _iter_records(srt))
+        return cls(work, sizes)
+
+    def _path(self, name: str) -> Path:
+        return self._work / f"{name}.sorted"
+
+    def _map(self, name: str) -> mmap.mmap:
+        mm = self._maps.get(name)
+        if mm is None:
+            with open(self._path(name), "rb") as f:
+                mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+            self._maps[name] = mm
+        return mm
+
+    @staticmethod
+    def _record(mm: mmap.mmap, pos: int) -> tuple[bytes, int]:
+        """(起点 ≤ pos 的那一条记录, 它末尾 NUL 的下标)。文件以 NUL 结尾(建库时数过条数)。"""
+        end = mm.find(b"\0", pos)
+        return mm[mm.rfind(b"\0", 0, pos) + 1:end], end
+
+    def names(self) -> list[str]:
+        return sorted(self._sizes)
+
+    def size(self, name: str) -> int:
+        return self._sizes.get(name, 0)
+
+    def keys(self, name: str) -> Iterator[str]:
+        return (r.decode("utf-8") for r in _iter_records(self._path(name)))
+
+    def stride(self, name: str) -> Iterator[str]:
+        return (k for i, k in enumerate(self.keys(name)) if i % STRIDE == 0)
+
+    def counts(self, names: list[str]) -> Iterator[tuple[str, int]]:
+        merged = heapq.merge(*(_iter_records(self._path(n)) for n in names))
+        return ((rec.decode("utf-8"), n) for rec, n in _run_counts(merged))
+
+    def contains(self, name: str, key: str) -> bool:
+        """排好序的文件上二分。只在纪元变了、要判「键还在不在这个源里」时才被问到
+        (自比时 0 次;全量最坏 211,932 次,实测 11 µs 一次)。"""
+        if not self._sizes.get(name):
+            return False   # 没这个名字,或空库(文件 0 字节,mmap 不了)
+        mm, target = self._map(name), key.encode("utf-8")
+        lo, hi = 0, len(mm)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            rec, end = self._record(mm, mid)
+            if rec >= target:
+                hi = mid
+            else:
+                lo = end + 1
+        return lo < len(mm) and self._record(mm, lo)[0] == target
+
+    def close(self) -> None:
+        for mm in self._maps.values():
+            mm.close()
+        self._maps.clear()
+
+
+class _SetKeys:
+    """内存里的键集合(测试经 keysets= 注入的 dict[str, set[str]]),接口同 _DiskKeys。"""
+
+    def __init__(self, sets: dict[str, set[str]]):
+        self._sets = sets
+
+    def names(self) -> list[str]:
+        return sorted(self._sets)
+
+    def size(self, name: str) -> int:
+        return len(self._sets.get(name, ()))
+
+    def keys(self, name: str) -> list[str]:
+        return sorted(self._sets[name])
+
+    def stride(self, name: str) -> list[str]:
+        return self.keys(name)[::STRIDE]
+
+    def counts(self, names: list[str]) -> Iterator[tuple[str, int]]:
+        seen: dict[str, int] = {}
+        for n in names:
+            for k in self._sets[n]:
+                seen[k] = seen.get(k, 0) + 1
+        return iter(seen.items())
+
+    def contains(self, name: str, key: str) -> bool:
+        return key in self._sets.get(name, ())
+
+    def close(self) -> None:
+        pass
+
+
+def _key_view(sources, keysets):
+    """keysets 给了就是内存视图(测试注入);没给就扫库、逐源外排到临时目录。
+    返回 (视图, 工作目录或 None——调用方 finally 里删)。"""
+    if keysets is not None:
+        return _SetKeys(keysets), None
+    work = Path(tempfile.mkdtemp(prefix="keyreplay-"))
+    try:
+        return _DiskKeys.build(sources, work), work
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
 
 
 def _key_type(k: str) -> str:
@@ -144,32 +315,27 @@ def _key_type(k: str) -> str:
     return "domain"
 
 
-def _sample(sources, keysets=None) -> tuple[list[str], set[str]]:
+def _sample(sources, keysets) -> tuple[list[str], set[str]]:
     """Returns (sorted sample, expected-changed keys).
 
     Expected-changed = keys named by two or more sources of the same
     publisher (key-store membership, independent of scoring). Everything
-    else in the sample is expected-unchanged. `keysets` = test seam
-    (#1866 phase a): precomputed keysets, default None = read from stores.
+    else in the sample is expected-unchanged. `keys` = 键集视图
+    (_DiskKeys 生产 / _SetKeys 测试注入):names / size / keys / stride /
+    counts / contains(#1996,键集合不进内存)。
     """
-    keysets = keysets if keysets is not None else _keysets(sources)
     named = {s.name for s in sources}
-
     pair_keys: set[str] = set()
-    multi: set[str] = set()
     for members in _publisher_groups():
-        sets = [keysets[n] for n in sorted(members) if n in named]
-        if len(sets) >= 2:
-            pair_keys |= set.intersection(*sets)
-    seen: dict[str, int] = {}
-    for ks in keysets.values():
-        for k in ks:
-            seen[k] = seen.get(k, 0) + 1
-    multi = {k for k, n in seen.items() if n >= 2}
+        present = [n for n in sorted(members) if n in named]
+        if len(present) >= 2:
+            # 一条记录出现在组里全部成员的键集里 = 配对键(各流已去重,所以连续段数 == len(present))
+            pair_keys |= {k for k, n in keysets.counts(present) if n == len(present)}
+    multi = {k for k, n in keysets.counts(keysets.names()) if n >= 2}
 
     sample: set[str] = pair_keys | multi | set(MISSING)
-    for name in sorted(keysets):
-        sample |= set(sorted(keysets[name])[::STRIDE])
+    for name in keysets.names():
+        sample |= set(keysets.stride(name))
     return sorted(sample), pair_keys
 
 
@@ -188,6 +354,310 @@ def _strip(payload: dict) -> dict:
         for f in _THREAT_ALLOWED:
             threat.pop(f, None)
     return p
+
+
+def _write_snapshot(path: Path, head: dict,
+                    rows: Iterable[tuple[str, object]]) -> None:
+    """快照 = 定长头 + 逐键结果,边回放边写,字节与整块 orjson.dumps 相同
+    (#1996;佐证:facts-1996 探针 B、原型 P2 的 sha256、U3 的全量 cmp 门)。
+    成员顺序 asof / epochs / keyset_sizes / keys / pair / results 是旧实现
+    留下的盘上格式,历次提交未变(本头金样本 sha256=341963c7…3f518 与旧实现输出一致)。分隔符、非 ASCII 的转义、
+    浮点表示全由 orjson 一处决定——标准库 json 会把 1.5e-7 写成 1.5e-07、
+    NaN 写成 NaN,过不了字节门(2026-12-26 实测)。先写 <path>.tmp,
+    写完 os.replace:目标名只在最后一步出现,半截文件不占它
+    (os.replace 之前进程被杀则 <path>.tmp 留在盘上;U5 runbook 会写清处置,且落在 production 首跑之前)。"""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(orjson.dumps(head)[:-1] + b',"results":{')
+            first = True
+            for k, payload in rows:
+                if not first:
+                    fh.write(b",")
+                first = False
+                fh.write(orjson.dumps(k) + b":" + orjson.dumps(payload))
+            fh.write(b"}}")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _snapshot(args, sources, epochs, keysets, replay) -> int:
+    sample, pair = _sample(sources, keysets)
+    head = {
+        "asof": ASOF,
+        "epochs": dict(sorted(epochs.items())),
+        "keyset_sizes": {name: keysets.size(name) for name in keysets.names()},
+        "keys": sample,
+        # 快照当时的配对键(review-1980 P2-3):键集差放行后,某键快照时
+        # 配对、现在不再配对,若只看现在的 pair 会落进判据 2 按 raw 比
+        # 而假红;compare 用 pair_snapshot | pair_now。旧快照无该项时
+        # 退回现状并打一行说明。
+        "pair": sorted(pair),
+    }
+    replay_s = 0.0
+
+    def rows() -> Iterator[tuple[str, object]]:
+        nonlocal replay_s
+        for k in sample:
+            # enforce_key_types=False(#1371):按类型开关只拦用户查询
+            # (decisions.md D4/D8),回放量的是数据。
+            t0 = time.perf_counter()
+            payload, _inp, _groups = replay(
+                k, asof=ASOF, enforce_key_types=False)
+            replay_s += time.perf_counter() - t0
+            yield k, payload
+
+    _write_snapshot(Path(args.snapshot), head, rows())
+    # lookup wall 的口径从「整个回放循环」收成「只累加 replay() 调用」:
+    # 循环里剩下的只有一次 yield 和文件写,不计入;数值比旧口径略小。
+    print(f"snapshot -> {args.snapshot} "
+          f"({len(sample)} keys, lookup wall {replay_s:.1f}s)")
+    return 0
+
+
+def _compare(args, sources, epochs, keysets, replay) -> int:
+    base = orjson.loads(Path(args.compare).read_bytes())
+    ok = True
+    # 「快照里有键、现在读出 0 个」= 漂移,迁移模式下也判(#1866 a):
+    # 格式迁移不改键集合;回滚到旧镜像时旧代码读新库不报错、只是
+    # 查不到(ADR 0031「上线与回滚」第 1 点),这条就是照它的量具。
+    base_sizes = base.get("keyset_sizes")
+    if base_sizes is None:
+        print("(snapshot has no keyset_sizes: pre-#1866 snapshot, "
+              "empty-key-store check skipped)")
+    else:
+        empty_now = [name for name, n in base_sizes.items()
+                     if n >= 1 and keysets.size(name) == 0]
+        if empty_now:
+            for name in empty_now:
+                print(f"DATA DRIFT: key store empty for {name} "
+                      f"(epoch={epochs.get(name)}) — unreadable or "
+                      f"rebuilt empty")
+            return 1
+    if epochs != base["epochs"]:
+        if not args.allow_epoch_change:
+            print("DATA DRIFT: key-store epochs differ from snapshot; "
+                  "re-run --snapshot on the baseline commit")
+            return 1
+        n = sum(1 for k in set(epochs) | set(base["epochs"])
+                if epochs.get(k) != base["epochs"].get(k))
+        print(f"1. epochs changed (allowed): {n} keyed source(s) differ")
+    else:
+        print(f"1. epochs identical: {len(epochs)} keyed source(s)")
+
+    keys: list[str] = base["keys"]
+    _sample_now, pair = _sample(sources, keysets)
+    # #1971(E-1 读数:smet_nrd only_A=780,133、共同键 value_diff=0):
+    # 键集差 = 两侧数据时间不同(如日文件滚动),不是读者差异;
+    # 只记录并归因,不再判 DATA DRIFT。判据 2 / 4 只对共同键
+    # (快照样本 ∩ 现在样本)跑——快照独有键(only_A)若照旧重放,
+    # 必得未命中载荷、必假红,键集差「只记录不判」就不成立
+    # (review-1980 P1-1)。快照独有键跳过属于少算,符合宁少算。
+    snap_set, now_set = set(keys), set(_sample_now)
+    only_a = sorted(snap_set - now_set)
+    only_b = sorted(now_set - snap_set)
+    if only_a or only_b:
+        # only_A / only_B 计数行各自只在非零那一侧打(review-1980 P3-1:
+        # 零侧提示是噪声);「键集差 = …」提示行两侧任一有差就打一遍
+        # (#1998,review-1980 二审 P3-5):两侧都有差也只解释一次,
+        # 不随计数行各打一遍。
+        if only_a:
+            print(f"keyset diff: only_A={len(only_a)} (snapshot-only "
+                  f"sampled keys) e.g. {only_a[:5]}")
+        if only_b:
+            print(f"keyset diff: only_B={len(only_b)} (current-only "
+                  f"sampled keys) e.g. {only_b[:5]}")
+        print("  键集差 = 两侧数据时间不同,不是读者差异;"
+              "判读者等价看共同键 value_diff")
+        # 逐源键数差(快照只存了 keyset_sizes):把 smet_nrd 这类
+        # 日文件滚动的源点名出来(keyset_diff.py 同款归因)。
+        if base_sizes is not None:
+            size_diffs = {
+                name: (base_sizes.get(name, 0), keysets.size(name))
+                for name in sorted(set(base_sizes)
+                                   | {n for n in keysets.names()
+                                      if keysets.size(n)})
+                if base_sizes.get(name, 0) != keysets.size(name)}
+            for name, (a, b) in size_diffs.items():
+                print(f"  {name}: snapshot={a} current={b} "
+                      f"({b - a:+d})")
+    only_a_set = set(only_a)
+    common = [k for k in keys if k not in only_a_set]
+    # 行文写明与末行 judged= 的关系(#1998,review-1980 二审 P3-4):
+    # common 含被归因跳过的键,judged = common − attributed,
+    # 「common keys judged」原措辞会把两数误读成同义。
+    print(f"common keys: {len(common)} "
+          f"(snapshot-only skipped: {len(only_a)}; "
+          f"judged = common - attributed)")
+    # 样本更替护栏(review-1980-r2 P1-2,主会话点头 2026-12-25):
+    # 快照样本大部分已成 only_A(回滚负例:E-1 演练实测旧代码读
+    # format-2 键库仅千余键)时共同键太少,判力撑不起读者等价
+    # 验证 → 打一行并退 2。E-1 面 only_A=18196/211932(≈8.6%)
+    # 不触发。
+    turnover = len(only_a) * 2 > len(keys)
+    if turnover:
+        print("SAMPLE-TURNOVER-DOMINANT: snapshot-only keys are the "
+              "majority of the snapshot sample — this face is not "
+              "suitable for reader-equivalence validation")
+    # 快照当时的配对键照收(review-1980 P2-3):判据 3 的 expected
+    # 分母用 pair_snapshot ∪ pair_now(键集差放行后某键快照时配对、
+    # 现在不再配对,只看现状 pair 会少算)。旧快照无 "pair" 项时退回
+    # 现状并打一行说明。配对键只进信息行,不决定判定——判定看下面的
+    # 覆盖源三分类。
+    if "pair" in base:
+        pair_effective = pair | set(base["pair"])
+    else:
+        pair_effective = pair
+        print("(snapshot has no stored pair: pre-fix snapshot, "
+              "expected-changed uses current pair only)")
+    expected_changed = {k for k in common if k in pair_effective}
+    # 纪元变了的源集合(覆盖源三分类的「纪元变化」判据)
+    changed_epoch_sources = {
+        name for name in set(epochs) | set(base["epochs"])
+        if epochs.get(name) != base["epochs"].get(name)}
+
+    def _coverage(p) -> frozenset:
+        """覆盖源集合:结果里 classifications[*].details[*].source
+        ∪ attributes[*].source(主会话裁 2026-12-25:attributes 源
+        算覆盖,否则 smet_nrd 的 domain_reg_date 丢失无法归因;
+        review-1980 P1-1 后续读数:FACE B 201 条红全是这个形状)。"""
+        if not isinstance(p, dict):
+            return frozenset()
+        cov: set = set()
+        cls = p.get("classifications")
+        groups = cls.values() if isinstance(cls, dict) else (cls or [])
+        for g in groups:
+            for d in g.get("details") or ():
+                if isinstance(d, dict) and d.get("source"):
+                    cov.add(d["source"])
+        for atts in (p.get("attributes") or {}).values():
+            if isinstance(atts, list):
+                for d in atts:
+                    if isinstance(d, dict) and d.get("source"):
+                        cov.add(d["source"])
+        return frozenset(cov)
+
+    t0 = time.perf_counter()
+    live: dict[str, dict] = {}
+    for k in common:
+        payload, _inp, _g = replay(
+            k, asof=base["asof"], enforce_key_types=False)
+        live[k] = payload
+    elapsed = time.perf_counter() - t0
+
+    def raw_bytes(k: str) -> bytes:
+        return orjson.dumps(live[k])
+
+    def stripped_bytes(k: str) -> bytes:
+        return orjson.dumps(_strip(live[k]))
+
+    # 覆盖源三分类(主会话代裁 2026-12-25,Q4 口径的精确化;
+    # 出处 review-1980 P1-1 + FACE B 读数 201 条 smet_nrd 丢覆盖;
+    # 归因前提收紧见 review-1980-r2 P1-1):
+    #   S_snap == S_now 且无覆盖源纪元变化 → 判据 2 逐字节;
+    #   S_snap == S_now 但有覆盖源纪元变化 → 判据 4 剥可动字段;
+    #   S_snap != S_now 且数据真动过(丢覆盖源换纪元且键已离开其
+    #   现键库 / 新覆盖源换纪元)→ 按源归因,不判——快照与现载
+    #   两侧数据时间不同,该键的证据面本身换了,逐字节比必假红;
+    #   归因不是万能放行:归因占共同键 >50% 时退 2。
+    lost_by: dict[str, int] = {}
+    # 混着的键(review-1980-r3 Finding 3,主会话代裁松写法 2026-12-25):
+    # 一个键同时丢两个源覆盖、只有一个源满足归因前提时,键照旧归因,
+    # 但没满足前提的那个源按源计数另打一行 WITHOUT data movement,
+    # 让被带走的那一半读者差异看得见(不改归因判定与两张面读数)。
+    lost_unmet_by: dict[str, int] = {}
+    gained_by: dict[str, int] = {}
+    attributed = 0
+    judged_raw: list[str] = []
+    judged_stripped: list[str] = []
+    for k in common:
+        s_snap = _coverage(base["results"][k])
+        s_now = _coverage(live[k])
+        if s_snap != s_now:
+            # 归因前提(review-1980-r2 P1-1):覆盖集合不同还要数据
+            # 真的动过才算归因——丢覆盖的源必须换过纪元、且该键已
+            # 不在它的现键库;新覆盖的源必须换过纪元。否则是读者
+            # (或配置)丢了证据,照判(判据 2/4,必红)。
+            lost = {src for src in s_snap - s_now
+                    if src in changed_epoch_sources
+                    and not keysets.contains(src, k)}
+            gained = {src for src in s_now - s_snap
+                      if src in changed_epoch_sources}
+            if lost or gained:
+                attributed += 1
+                for src in lost:
+                    lost_by[src] = lost_by.get(src, 0) + 1
+                for src in (s_snap - s_now) - lost:
+                    lost_unmet_by[src] = lost_unmet_by.get(src, 0) + 1
+                for src in gained:
+                    gained_by[src] = gained_by.get(src, 0) + 1
+                continue
+        if s_now & changed_epoch_sources:
+            judged_stripped.append(k)
+        else:
+            judged_raw.append(k)
+    if attributed:
+        for src in sorted(lost_by):
+            print(f"  {src}: -{lost_by[src]} keys lost coverage")
+        for src in sorted(lost_unmet_by):
+            print(f"  {src}: -{lost_unmet_by[src]} keys lost coverage "
+                  f"WITHOUT data movement (key attributed via another "
+                  f"source)")
+        for src in sorted(gained_by):
+            print(f"  {src}: +{gained_by[src]} keys gained coverage")
+    judged_n = len(common) - attributed
+    print(f"attributed={attributed} judged={judged_n}")
+    dominant = common and attributed * 2 > len(common)
+    if dominant:
+        print("ATTRIBUTION-DOMINANT: attributed keys are the majority "
+              "of common keys — this face is not suitable for reader-"
+              "equivalence validation")
+
+    bad2 = [k for k in judged_raw if raw_bytes(k)
+            != orjson.dumps(base["results"][k])]
+    if bad2:
+        ok = False
+    print(f"2. byte-identical (same coverage, epochs stable): "
+          f"{len(judged_raw) - len(bad2)}/{len(judged_raw)}"
+          + (f" first bad: {bad2[:5]}" if bad2 else ""))
+
+    changed = set()
+    for k in expected_changed:
+        if raw_bytes(k) != orjson.dumps(base["results"][k]):
+            changed.add(k)
+    # #1971:changed==expected 不再判失败(同码重放同数据时
+    # changed=0、expected=M,旧判据恒假红);missing-change 照印,
+    # 证据字段被错动的键由判据 4 兜住。
+    missing = sorted(expected_changed - changed)
+    # changed 只在 expected_changed 里数,「意外变化的键」由判据 2 兜住
+    # (评审 P2-7:这里曾有一段恒为空的 extra 计算,已删)。
+    by_type: dict[str, int] = {}
+    for k in sorted(changed):
+        by_type[_key_type(k)] = by_type.get(_key_type(k), 0) + 1
+    print(f"3. changed={len(changed)} expected={len(expected_changed)} "
+          f"by-type={by_type}"
+          + (f" missing-change: {missing[:5]}" if missing else "")
+          + " (informational, not judged — #1971)")
+
+    bad4 = [k for k in sorted(judged_stripped)
+            if stripped_bytes(k)
+            != orjson.dumps(_strip(base["results"][k]))]
+    if bad4:
+        ok = False
+    print(f"4. stripped byte-identical (same coverage, epochs moved): "
+          f"{len(judged_stripped) - len(bad4)}/{len(judged_stripped)}"
+          + (f" first bad: {bad4[:5]}" if bad4 else ""))
+    print(f"(replay wall {elapsed:.1f}s, {len(common)} keys, "
+          f"epoch_change={'allowed' if args.allow_epoch_change else 'no'})")
+    # 退码优先级(review-1980-r2 P2-2):红键(读者差异)先报,退 1;
+    # 归因 / 样本更替占多数(面不合适)退 2 在后。
+    if not ok:
+        return 1
+    if dominant or turnover:
+        return 2
+    return 0
 
 
 def main(argv: list[str] | None = None, *, sources=None, epochs=None,
@@ -209,287 +679,21 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
     # add no private-name patches, so the gate injects fakes here instead):
     sources = sources if sources is not None else _keyed_sources()
     epochs = epochs if epochs is not None else _epochs(sources)
-    keysets = keysets if keysets is not None else None
     replay = replay if replay is not None else _registry.lookup_key_with_input
+    if not args.snapshot and not args.compare:
+        ap.error("one of --snapshot / --compare is required")
 
-    if args.snapshot:
-        # 键集只扫一次(回修评审 P2:--snapshot 曾把全部键库扫两遍——
-        # _sample 里一次、sizes_now 逐源又一次),算好传两处。
-        ks = keysets if keysets is not None else _keysets(sources)
-        sample, pair = _sample(sources, ks)
-        t0 = time.perf_counter()
-        results = {}
-        for k in sample:
-            # enforce_key_types=False(#1371):按类型开关只拦用户查询
-            # (decisions.md D4/D8),回放量的是数据。
-            payload, _inp, _groups = replay(
-                k, asof=ASOF, enforce_key_types=False)
-            results[k] = payload
-        elapsed = time.perf_counter() - t0
-        sizes_now = {name: len(kset) for name, kset in ks.items()}
-        snap = {
-            "asof": ASOF,
-            "epochs": dict(sorted(epochs.items())),
-            "keyset_sizes": dict(sorted(sizes_now.items())),
-            "keys": sample,
-            # 快照当时的配对键(review-1980 P2-3):键集差放行后,某键快照时
-            # 配对、现在不再配对,若只看现在的 pair 会落进判据 2 按 raw 比
-            # 而假红;compare 用 pair_snapshot | pair_now。旧快照无该项时
-            # 退回现状并打一行说明。
-            "pair": sorted(pair),
-            "results": {k: results[k] for k in sorted(results)},
-        }
-        Path(args.snapshot).write_bytes(orjson.dumps(snap))
-        print(f"snapshot -> {args.snapshot} "
-              f"({len(sample)} keys, lookup wall {elapsed:.1f}s)")
-        return 0
-
-    if args.compare:
-        base = orjson.loads(Path(args.compare).read_bytes())
-        ok = True
-        now_keysets = keysets if keysets is not None else _keysets(sources)
-        # 「快照里有键、现在读出 0 个」= 漂移,迁移模式下也判(#1866 a):
-        # 格式迁移不改键集合;回滚到旧镜像时旧代码读新库不报错、只是
-        # 查不到(ADR 0031「上线与回滚」第 1 点),这条就是照它的量具。
-        base_sizes = base.get("keyset_sizes")
-        if base_sizes is None:
-            print("(snapshot has no keyset_sizes: pre-#1866 snapshot, "
-                  "empty-key-store check skipped)")
-        else:
-            empty_now = [name for name, n in base_sizes.items()
-                         if n >= 1 and len(now_keysets.get(name, ())) == 0]
-            if empty_now:
-                for name in empty_now:
-                    print(f"DATA DRIFT: key store empty for {name} "
-                          f"(epoch={epochs.get(name)}) — unreadable or "
-                          f"rebuilt empty")
-                return 1
-        if epochs != base["epochs"]:
-            if not args.allow_epoch_change:
-                print("DATA DRIFT: key-store epochs differ from snapshot; "
-                      "re-run --snapshot on the baseline commit")
-                return 1
-            n = sum(1 for k in set(epochs) | set(base["epochs"])
-                    if epochs.get(k) != base["epochs"].get(k))
-            print(f"1. epochs changed (allowed): {n} keyed source(s) differ")
-        else:
-            print(f"1. epochs identical: {len(epochs)} keyed source(s)")
-
-        keys: list[str] = base["keys"]
-        _sample_now, pair = _sample(sources, now_keysets)
-        # #1971(E-1 读数:smet_nrd only_A=780,133、共同键 value_diff=0):
-        # 键集差 = 两侧数据时间不同(如日文件滚动),不是读者差异;
-        # 只记录并归因,不再判 DATA DRIFT。判据 2 / 4 只对共同键
-        # (快照样本 ∩ 现在样本)跑——快照独有键(only_A)若照旧重放,
-        # 必得未命中载荷、必假红,键集差「只记录不判」就不成立
-        # (review-1980 P1-1)。快照独有键跳过属于少算,符合宁少算。
-        snap_set, now_set = set(keys), set(_sample_now)
-        only_a = sorted(snap_set - now_set)
-        only_b = sorted(now_set - snap_set)
-        if only_a or only_b:
-            # only_A / only_B 计数行各自只在非零那一侧打(review-1980 P3-1:
-            # 零侧提示是噪声);「键集差 = …」提示行两侧任一有差就打一遍
-            # (#1998,review-1980 二审 P3-5):两侧都有差也只解释一次,
-            # 不随计数行各打一遍。
-            if only_a:
-                print(f"keyset diff: only_A={len(only_a)} (snapshot-only "
-                      f"sampled keys) e.g. {only_a[:5]}")
-            if only_b:
-                print(f"keyset diff: only_B={len(only_b)} (current-only "
-                      f"sampled keys) e.g. {only_b[:5]}")
-            print("  键集差 = 两侧数据时间不同,不是读者差异;"
-                  "判读者等价看共同键 value_diff")
-            # 逐源键数差(快照只存了 keyset_sizes):把 smet_nrd 这类
-            # 日文件滚动的源点名出来(keyset_diff.py 同款归因)。
-            if base_sizes is not None:
-                size_diffs = {
-                    name: (base_sizes.get(name, 0), len(now_keysets.get(name, ())))
-                    for name in sorted(set(base_sizes)
-                                       | {n for n in now_keysets
-                                          if now_keysets[n]})
-                    if base_sizes.get(name, 0)
-                    != len(now_keysets.get(name, ()))}
-                for name, (a, b) in size_diffs.items():
-                    print(f"  {name}: snapshot={a} current={b} "
-                          f"({b - a:+d})")
-        only_a_set = set(only_a)
-        common = [k for k in keys if k not in only_a_set]
-        # 行文写明与末行 judged= 的关系(#1998,review-1980 二审 P3-4):
-        # common 含被归因跳过的键,judged = common − attributed,
-        # 「common keys judged」原措辞会把两数误读成同义。
-        print(f"common keys: {len(common)} "
-              f"(snapshot-only skipped: {len(only_a)}; "
-              f"judged = common - attributed)")
-        # 样本更替护栏(review-1980-r2 P1-2,主会话点头 2026-12-25):
-        # 快照样本大部分已成 only_A(回滚负例:E-1 演练实测旧代码读
-        # format-2 键库仅千余键)时共同键太少,判力撑不起读者等价
-        # 验证 → 打一行并退 2。E-1 面 only_A=18196/211932(≈8.6%)
-        # 不触发。
-        turnover = len(only_a) * 2 > len(keys)
-        if turnover:
-            print("SAMPLE-TURNOVER-DOMINANT: snapshot-only keys are the "
-                  "majority of the snapshot sample — this face is not "
-                  "suitable for reader-equivalence validation")
-        # 快照当时的配对键照收(review-1980 P2-3):判据 3 的 expected
-        # 分母用 pair_snapshot ∪ pair_now(键集差放行后某键快照时配对、
-        # 现在不再配对,只看现状 pair 会少算)。旧快照无 "pair" 项时退回
-        # 现状并打一行说明。配对键只进信息行,不决定判定——判定看下面的
-        # 覆盖源三分类。
-        if "pair" in base:
-            pair_effective = pair | set(base["pair"])
-        else:
-            pair_effective = pair
-            print("(snapshot has no stored pair: pre-fix snapshot, "
-                  "expected-changed uses current pair only)")
-        expected_changed = {k for k in common if k in pair_effective}
-        # 纪元变了的源集合(覆盖源三分类的「纪元变化」判据)
-        changed_epoch_sources = {
-            name for name in set(epochs) | set(base["epochs"])
-            if epochs.get(name) != base["epochs"].get(name)}
-
-        def _coverage(p) -> frozenset:
-            """覆盖源集合:结果里 classifications[*].details[*].source
-            ∪ attributes[*].source(主会话裁 2026-12-25:attributes 源
-            算覆盖,否则 smet_nrd 的 domain_reg_date 丢失无法归因;
-            review-1980 P1-1 后续读数:FACE B 201 条红全是这个形状)。"""
-            if not isinstance(p, dict):
-                return frozenset()
-            cov: set = set()
-            cls = p.get("classifications")
-            groups = cls.values() if isinstance(cls, dict) else (cls or [])
-            for g in groups:
-                for d in g.get("details") or ():
-                    if isinstance(d, dict) and d.get("source"):
-                        cov.add(d["source"])
-            for atts in (p.get("attributes") or {}).values():
-                if isinstance(atts, list):
-                    for d in atts:
-                        if isinstance(d, dict) and d.get("source"):
-                            cov.add(d["source"])
-            return frozenset(cov)
-
-        t0 = time.perf_counter()
-        live: dict[str, dict] = {}
-        for k in common:
-            payload, _inp, _g = replay(
-                k, asof=base["asof"], enforce_key_types=False)
-            live[k] = payload
-        elapsed = time.perf_counter() - t0
-
-        def raw_bytes(k: str) -> bytes:
-            return orjson.dumps(live[k])
-
-        def stripped_bytes(k: str) -> bytes:
-            return orjson.dumps(_strip(live[k]))
-
-        # 覆盖源三分类(主会话代裁 2026-12-25,Q4 口径的精确化;
-        # 出处 review-1980 P1-1 + FACE B 读数 201 条 smet_nrd 丢覆盖;
-        # 归因前提收紧见 review-1980-r2 P1-1):
-        #   S_snap == S_now 且无覆盖源纪元变化 → 判据 2 逐字节;
-        #   S_snap == S_now 但有覆盖源纪元变化 → 判据 4 剥可动字段;
-        #   S_snap != S_now 且数据真动过(丢覆盖源换纪元且键已离开其
-        #   现键库 / 新覆盖源换纪元)→ 按源归因,不判——快照与现载
-        #   两侧数据时间不同,该键的证据面本身换了,逐字节比必假红;
-        #   归因不是万能放行:归因占共同键 >50% 时退 2。
-        lost_by: dict[str, int] = {}
-        # 混着的键(review-1980-r3 Finding 3,主会话代裁松写法 2026-12-25):
-        # 一个键同时丢两个源覆盖、只有一个源满足归因前提时,键照旧归因,
-        # 但没满足前提的那个源按源计数另打一行 WITHOUT data movement,
-        # 让被带走的那一半读者差异看得见(不改归因判定与两张面读数)。
-        lost_unmet_by: dict[str, int] = {}
-        gained_by: dict[str, int] = {}
-        attributed = 0
-        judged_raw: list[str] = []
-        judged_stripped: list[str] = []
-        for k in common:
-            s_snap = _coverage(base["results"][k])
-            s_now = _coverage(live[k])
-            if s_snap != s_now:
-                # 归因前提(review-1980-r2 P1-1):覆盖集合不同还要数据
-                # 真的动过才算归因——丢覆盖的源必须换过纪元、且该键已
-                # 不在它的现键库;新覆盖的源必须换过纪元。否则是读者
-                # (或配置)丢了证据,照判(判据 2/4,必红)。
-                lost = {src for src in s_snap - s_now
-                        if src in changed_epoch_sources
-                        and k not in now_keysets.get(src, ())}
-                gained = {src for src in s_now - s_snap
-                          if src in changed_epoch_sources}
-                if lost or gained:
-                    attributed += 1
-                    for src in lost:
-                        lost_by[src] = lost_by.get(src, 0) + 1
-                    for src in (s_snap - s_now) - lost:
-                        lost_unmet_by[src] = lost_unmet_by.get(src, 0) + 1
-                    for src in gained:
-                        gained_by[src] = gained_by.get(src, 0) + 1
-                    continue
-            if s_now & changed_epoch_sources:
-                judged_stripped.append(k)
-            else:
-                judged_raw.append(k)
-        if attributed:
-            for src in sorted(lost_by):
-                print(f"  {src}: -{lost_by[src]} keys lost coverage")
-            for src in sorted(lost_unmet_by):
-                print(f"  {src}: -{lost_unmet_by[src]} keys lost coverage "
-                      f"WITHOUT data movement (key attributed via another "
-                      f"source)")
-            for src in sorted(gained_by):
-                print(f"  {src}: +{gained_by[src]} keys gained coverage")
-        judged_n = len(common) - attributed
-        print(f"attributed={attributed} judged={judged_n}")
-        dominant = common and attributed * 2 > len(common)
-        if dominant:
-            print("ATTRIBUTION-DOMINANT: attributed keys are the majority "
-                  "of common keys — this face is not suitable for reader-"
-                  "equivalence validation")
-
-        bad2 = [k for k in judged_raw if raw_bytes(k)
-                != orjson.dumps(base["results"][k])]
-        if bad2:
-            ok = False
-        print(f"2. byte-identical (same coverage, epochs stable): "
-              f"{len(judged_raw) - len(bad2)}/{len(judged_raw)}"
-              + (f" first bad: {bad2[:5]}" if bad2 else ""))
-
-        changed = set()
-        for k in expected_changed:
-            if raw_bytes(k) != orjson.dumps(base["results"][k]):
-                changed.add(k)
-        # #1971:changed==expected 不再判失败(同码重放同数据时
-        # changed=0、expected=M,旧判据恒假红);missing-change 照印,
-        # 证据字段被错动的键由判据 4 兜住。
-        missing = sorted(expected_changed - changed)
-        # changed 只在 expected_changed 里数,「意外变化的键」由判据 2 兜住
-        # (评审 P2-7:这里曾有一段恒为空的 extra 计算,已删)。
-        by_type: dict[str, int] = {}
-        for k in sorted(changed):
-            by_type[_key_type(k)] = by_type.get(_key_type(k), 0) + 1
-        print(f"3. changed={len(changed)} expected={len(expected_changed)} "
-              f"by-type={by_type}"
-              + (f" missing-change: {missing[:5]}" if missing else "")
-              + " (informational, not judged — #1971)")
-
-        bad4 = [k for k in sorted(judged_stripped)
-                if stripped_bytes(k)
-                != orjson.dumps(_strip(base["results"][k]))]
-        if bad4:
-            ok = False
-        print(f"4. stripped byte-identical (same coverage, epochs moved): "
-              f"{len(judged_stripped) - len(bad4)}/{len(judged_stripped)}"
-              + (f" first bad: {bad4[:5]}" if bad4 else ""))
-        print(f"(replay wall {elapsed:.1f}s, {len(common)} keys, "
-              f"epoch_change={'allowed' if args.allow_epoch_change else 'no'})")
-        # 退码优先级(review-1980-r2 P2-2):红键(读者差异)先报,退 1;
-        # 归因 / 样本更替占多数(面不合适)退 2 在后。
-        if not ok:
-            return 1
-        if dominant or turnover:
-            return 2
-        return 0
-
-    ap.error("one of --snapshot / --compare is required")
-    return 2
+    # 键集视图:生产 = 磁盘上的排序文件(#1996);测试 = 注入的 dict。用完就关、临时目录就删。
+    # 从这里起 keysets 是视图(_SetKeys / _DiskKeys),不再是测试接缝传进来的 dict
+    keysets, work = _key_view(sources, keysets)
+    try:
+        if args.snapshot:
+            return _snapshot(args, sources, epochs, keysets, replay)
+        return _compare(args, sources, epochs, keysets, replay)
+    finally:
+        keysets.close()
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":
