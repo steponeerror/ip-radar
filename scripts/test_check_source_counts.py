@@ -1678,6 +1678,7 @@ def test_roster_attrs_real_repo_matches_pins():
         assert isinstance(v["infra_noise_filter"], bool), name
     pins = csc.read_pins()
     assert set(pins["old_categories"]) == set(attrs)
+    assert set(pins["old_reliability"]) == set(attrs)  # #2038 P3-3:防空字典空转
     for name, cat in pins["old_categories"].items():
         assert cat == attrs[name]["category"], name
     for name, rel in pins["old_reliability"].items():
@@ -1780,3 +1781,86 @@ def test_read_pins_unparsed_snapshot(tmp_path):
     assert any(rel in u and "OLD_CATEGORIES" in u for u in pins["unparsed"]), \
         pins["unparsed"]
     assert pins["old_reliability"], "OLD_RELIABILITY 应照常读出"
+
+
+def test_read_pins_bad_bytes_never_raises(tmp_path):
+    """非 UTF-8 与含 NUL 的钉文件都不抛(#2038 P2-1):冒烟件记 unparsed 且
+    smoke_count 留空,快照进 unparsed,不穿 traceback。"""
+    root = tmp_path / "repo"
+    smoke = root / csc.PIN_FILES[0]
+    smoke.parent.mkdir(parents=True, exist_ok=True)
+    smoke.write_bytes(b"# \xff\xfe\nassert len(sources) == 99\n")
+    pins = csc.read_pins(root)
+    assert pins["smoke_count"] is None
+    assert any(csc.PIN_FILES[0] in u for u in pins["unparsed"]), pins["unparsed"]
+
+    snap = root / csc.PIN_FILES[1]
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    snap.write_bytes(b"OLD_CATEGORIES = {}\x00\n")
+    pins2 = csc.read_pins(root)
+    assert pins2["old_categories"] == {}
+    assert any(csc.PIN_FILES[1] in u for u in pins2["unparsed"]), pins2["unparsed"]
+
+
+def test_read_pins_snapshot_form_feed_line_split(tmp_path):
+    """快照含 \x0c(换页符):按 \n 切行而不是 splitlines(),end_lineno 不错位,
+    old_categories 照常读出(#2038 P3-1)。"""
+    root = tmp_path / "repo"
+    snap = root / csc.PIN_FILES[1]
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    snap.write_text("# x\x0cy\nOLD_CATEGORIES = {\n    \"a\": \"b\",\n}\n",
+                    encoding="utf-8")
+    pins = csc.read_pins(root)
+    assert pins["old_categories"] == {"a": "b"}
+    assert all("OLD_CATEGORIES" not in u for u in pins["unparsed"]), \
+        pins["unparsed"]  # OLD_RELIABILITY 本合成件没写,只看 categories 不错位
+
+
+def test_read_pins_snapshot_unparsed_anchor_shapes(tmp_path):
+    """快照三个认不出形状各一支(#2038 P3-2):语法错 / 收尾行不是单独一个 }
+    / 值不是字面量 → 都进 unparsed、读数留空,不抛异常。"""
+    root = tmp_path / "repo"
+    snap = root / csc.PIN_FILES[1]
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    text = (Path(csc.REPO) / csc.PIN_FILES[1]).read_text(encoding="utf-8")
+
+    snap.write_text("OLD_CATEGORIES = {\n", encoding="utf-8")  # 语法错
+    pins = csc.read_pins(root)
+    assert pins["old_categories"] == {}
+    assert any("语法错" in u for u in pins["unparsed"]), pins["unparsed"]
+
+    # 收尾行不是单独一个 }:把 OLD_CATEGORIES 的收尾 } 挪到注释后面
+    i = text.index("OLD_CATEGORIES = {")
+    j = text.index("\n}", i)
+    snap.write_text(text[:j] + "\n}  # 尾行注释" + text[j + 2:],
+                    encoding="utf-8")
+    pins = csc.read_pins(root)
+    assert pins["old_categories"] == {}
+    assert any("收尾行" in u for u in pins["unparsed"]), pins["unparsed"]
+
+    snap.write_text(text.replace('    "ipinfo_lite": "geo_asn",',
+                                 '    "ipinfo_lite": SOME_NAME,'),
+                    encoding="utf-8")  # 值不是字面量:literal_eval 拒 Name 节点
+    pins = csc.read_pins(root)
+    assert pins["old_categories"] == {}
+    assert any("值不是字面量" in u for u in pins["unparsed"]), pins["unparsed"]
+
+
+def test_roster_attrs_bad_name_and_duplicate_raise(tmp_path):
+    """坏名册 fail-loud 与 derive_counts 同口径(#2038 P3-5):非字面量 name
+    与重名都 raise,不静默入册 / 覆盖。"""
+    root = tmp_path / "repo"
+    src = root / "backend/ipdb/_sources"
+    src.mkdir(parents=True)
+    (src / "_base.py").write_text("class Source:\n    pass\n")
+    (src / "alpha.py").write_text(
+        "class Alpha:\n    name = SOME_NAME\n    fields = ('city',)\n")
+    with pytest.raises(ValueError, match="name 非字符串字面量"):
+        csc.derive_roster_attrs(root)
+
+    (src / "alpha.py").write_text(
+        "class Alpha:\n    name = 'dup'\n    fields = ('city',)\n")
+    (src / "beta.py").write_text(
+        "class Beta:\n    name = 'dup'\n    fields = ('city',)\n")
+    with pytest.raises(ValueError, match="源名重复注册"):
+        csc.derive_roster_attrs(root)

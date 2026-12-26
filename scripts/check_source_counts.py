@@ -352,7 +352,15 @@ def derive_roster_attrs(root: Path = REPO) -> dict[str, dict[str, object]]:
             attrs = _assigned_attrs(node)
             if "name" not in attrs or "fields" not in attrs:
                 continue
-            out[attrs["name"]] = {
+            name = attrs["name"]
+            # 坏名册口径与 derive_counts 对齐(raise,不静默):非字面量 name
+            # 不许以 None 为键入册,重名不许静默覆盖(#2038 P3-5)。
+            if not isinstance(name, str) or not name:
+                raise ValueError(
+                    f"{mod_path.name}:{node.name}: name 非字符串字面量")
+            if name in out:
+                raise ValueError(f"源名重复注册: {name}")
+            out[name] = {
                 "category": attrs.get("category"),
                 "reliability": attrs.get("reliability"),
                 "infra_noise_filter": attrs.get("infra_noise_filter"),
@@ -377,9 +385,14 @@ def _read_snapshot_pin(root: Path, rel: str, var_name: str,
     if not path.is_file():
         return {}
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, SyntaxError):
+        # 只读一遍;按 \n 切行(不用 splitlines():它还会在 \x0c / \u2028 等
+        # 处断行,与 Python 行号口径不一致,end_lineno 会错位,#2038 P3-1)。
+        text = path.read_text(encoding="utf-8")
+        tree = ast.parse(text)
+        lines = text.split("\n")
+    except (OSError, ValueError, SyntaxError):
+        # ValueError:非 UTF-8(UnicodeDecodeError)或含 NUL(ast.parse),
+        # 都是 ValueError 子类/直系,不接会穿出 read_pins 的「不抛」契约(#2038 P2-1)。
         unparsed.append(f"{rel} 的 {var_name}(文件读不了或语法错)")
         return {}
     hits = [n for n in tree.body
@@ -391,7 +404,7 @@ def _read_snapshot_pin(root: Path, rel: str, var_name: str,
             f"{rel} 的 {var_name}(顶层赋值认出 {len(hits)} 处,需恰 1 处)")
         return {}
     node = hits[0]
-    end_line = lines[node.end_lineno - 1].strip() if node.end_lineno else ""
+    end_line = lines[node.end_lineno - 1].strip()  # 3.8 起 end_lineno 恒有值(#2038 P3-6)
     if end_line != "}" or not isinstance(node.value, ast.Dict):
         unparsed.append(
             f"{rel} 的 {var_name}(赋值收尾行不是单独一个 }})")
@@ -401,7 +414,7 @@ def _read_snapshot_pin(root: Path, rel: str, var_name: str,
     except (ValueError, SyntaxError):
         unparsed.append(f"{rel} 的 {var_name}(值不是字面量)")
         return {}
-    return value if isinstance(value, dict) else {}
+    return value  # 走到这里 node.value 已验过是 ast.Dict,分支恒真(#2038 P3-6)
 
 
 def read_pins(root: Path = REPO) -> dict:
@@ -414,7 +427,7 @@ def read_pins(root: Path = REPO) -> dict:
     smoke_count: int | None = None
     old_categories: dict = {}
     old_reliability: dict = {}
-    smoke_rel, snap_rel, _declarers_rel = PIN_FILES
+    smoke_rel, snap_rel, declarers_rel = PIN_FILES  # 第三个(U3 申报名单)只查存在性
 
     smoke_path = root / smoke_rel
     if not smoke_path.is_file():
@@ -422,7 +435,7 @@ def read_pins(root: Path = REPO) -> dict:
     else:
         try:
             hits = _SMOKE_PIN_RE.findall(smoke_path.read_text(encoding="utf-8"))
-        except OSError:
+        except (OSError, ValueError):  # ValueError:非 UTF-8 同 #2038 P2-1
             hits = []
         if len(hits) == 1:
             smoke_count = int(hits[0])
@@ -441,7 +454,6 @@ def read_pins(root: Path = REPO) -> dict:
         else:
             old_reliability = value
 
-    declarers_rel = PIN_FILES[2]
     if not (root / declarers_rel).is_file():
         missing.append(declarers_rel)
     return {"smoke_count": smoke_count,
@@ -454,7 +466,7 @@ def read_pins(root: Path = REPO) -> dict:
 def augment_counts(root: Path, counts: dict) -> bool:
     """把 #2013 新派生面并入 counts(证据索引名单 / 基础设施过滤四数 /
     无 IP 行家数);报告与修复路径共用。--json 不走这里:输出形状钉在
-    derive_counts 键 + cloud_publishers(test_main_json_real_repo)。
+    derive_counts 键 + cloud_publishers + pins(test_main_json_real_repo)。
     基础设施过滤声明总数 ≠ 登记源总数 = 有源漏声明或双声明(#531:每源
     恰好显式声明一次)——该契约由 test_infra_noise_filter_contract 的 YAML
     腿钉住,这里不硬退(fixture 树 sources.d 是测试自管的局部子集,硬退会
@@ -1539,8 +1551,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scan-verbose", action="store_true",
                     help="通扫层逐条命中打印(文件:行号、数字、归类),供人工对账")
     ap.add_argument("--json", action="store_true",
-                    help="只出数不比对:derive_counts 派生数 + cloud_publishers 打成一行"
-                         " JSON 到 stdout,退出 0(给 render_readme_diagrams.mjs --counts 吃)")
+                    help="只出数不比对:derive_counts 派生数 + cloud_publishers + pins"
+                         " 打成一行 JSON 到 stdout,退出 0(给 render_readme_diagrams.mjs"
+                         " --counts 吃)")
     ap.add_argument("--fix", action="store_true",
                     help="改写模式:逐句数字腿按登记表派生值同形态写回;名单/表格腿"
                          "与通扫层只报不改([人手]);收尾重跑报告模式,红=退出 1")
