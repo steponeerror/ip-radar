@@ -61,6 +61,85 @@ def _parse_lines(chunk: bytes) -> tuple[list, int]:
     return rows, bad
 
 
+class RawStream:
+    """read_raw 的流式版(#2060):逐个交出 gzip 成员解出的明文,rows() 拆成一行一个 dict。
+
+    为什么按成员攒而不逐块交:口径照 read_raw——成员没写完(文件末尾)或真坏,
+    这个成员的行一概不算,后面成员不再读;逐行交出去就收不回了,所以先攒整个
+    成员的明文再拆行。一个成员 = 写入时的一批(缺省两千行),内存里瞬时只有
+    一两千行,不随文件涨(#2060 的病根就是全量行留在内存)。
+    为什么不用 gzip 模块:它不告诉你成员边界,坏点直接抛异常,拿不到「坏在哪个
+    成员、从哪个字节起」——所以用 zlib.decompressobj(16 + MAX_WBITS) 自己分成员,
+    1 MiB 一块喂。坏行数、尾巴位置在迭代过程中记到属性上。
+
+    属性:tail(没有 = None;元组 = 成员起点字节偏移, 字节数)、tail_corrupt
+    (True = zlib.error 真损坏;False = 没写完的尾巴)、tail_member(成员序号,
+    从 0 数)、bad_lines(完整成员里解不开的行数,随迭代累加)。文件不存在:
+    没有行、tail 是 None、bad_lines 是 0(同 read_raw 口径)。"""
+
+    __slots__ = ("_path", "_size", "tail", "bad_lines", "tail_corrupt", "tail_member")
+    CHUNK = 1 << 20
+
+    def __init__(self, path):
+        self._path = Path(path)
+        self._size = None
+        self.tail = None
+        self.bad_lines = 0
+        self.tail_corrupt = False
+        self.tail_member = -1
+
+    def members(self):
+        path = self._path
+        if not path.is_file():
+            return
+        size = self._size = path.stat().st_size
+        d = None
+        mi = -1
+        member_start = 0
+        pos = 0
+        buf = []
+        with open(path, "rb") as f:
+            while True:
+                data = f.read(self.CHUNK)
+                if not data:
+                    break
+                pos = f.tell() - len(data)
+                while data:
+                    if d is None:
+                        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                        mi += 1
+                        member_start = pos
+                    try:
+                        out = d.decompress(data)
+                    except zlib.error:
+                        # 中间真损坏:合法前缀解压不会报错,报错 = 不是任何
+                        # 合法成员的前缀。这个成员攒到的明文整段丢(同 read_raw
+                        # 的口径:坏成员整成员不计),后面的成员也不再读。
+                        self.tail = (member_start, size - member_start)
+                        self.tail_corrupt = True
+                        self.tail_member = mi
+                        return
+                    pos += len(data) - len(d.unused_data)
+                    data = d.unused_data
+                    if out:
+                        buf.append(out)
+                    if d.eof:
+                        yield b"".join(buf)
+                        buf = []
+                        d = None
+            if d is not None:
+                # 文件读完成员还没结束 = 没写完的那一段(合法前缀;它的行属于
+                # 截掉的区域,不计)
+                self.tail = (member_start, size - member_start)
+                self.tail_member = mi
+
+    def rows(self):
+        for blob in self.members():
+            more, nbad = _parse_lines(blob)
+            self.bad_lines += nbad
+            yield from more
+
+
 def read_raw(path: Path) -> RawRead:
     """逐成员解全部行;返回 (行, 没写完的那一段, 坏行数)。没写完的那一段 = 最后一个成员数据喂完
     还没到 gzip 结尾(进程追加途中被杀留下的没写完的那一段),前面的行照常给出。"""
