@@ -2,8 +2,8 @@
 
 只测工具的纯函数与加载纪律,不碰任何数据目录:模块顶层不 import ipdb
 (T1)、digest 键序不敏感值敏感(T2)、diff_points 只报变化的时刻×通道
-(T3)、time_grid 在告警线两侧各 1 秒处都有点且含线本身(T4)、M1 的
-锚点行不在源码里时记「不适用」而不是抛异常或算 0 个不同(T5)。
+(T3)、time_grid 在告警线两侧各 1 秒处都有点且含线本身(T4)、自检判红
+对「任一通道 0 个不同」报红、字符串读数(不适用)不报红(T5)。
 脚本加载办法照 test_key_replay_switch.py(importlib.util.
 spec_from_file_location)。
 """
@@ -30,12 +30,15 @@ def test_module_load_does_not_import_ipdb():
     的前置:副作用全部发生在 main() 设好环境变量之后)。"""
     had_ipdb = "ipdb" in sys.modules
     before = {m for m in sys.modules if m == "ipdb" or m.startswith("ipdb.")}
+    tmp = Path(tempfile.gettempdir())
+    before_tmp = {p.name for p in tmp.iterdir()}
     mod = _load_freshness_replay()
     after = {m for m in sys.modules if m == "ipdb" or m.startswith("ipdb.")}
     assert after - before == set()
     if not had_ipdb:
         assert "ipdb" not in sys.modules
-    assert not list(Path(tempfile.gettempdir()).glob("2054-card7-u0-replay-*"))
+    # 差集为空而非绝对断言:别的车道留下的同名残件不该打红本测试。
+    assert {p.name for p in tmp.iterdir()} - before_tmp == set()
     assert mod is not None
 
 
@@ -89,15 +92,13 @@ def test_time_grid_has_one_second_each_side_of_alert_line():
         assert want in grid
 
 
-def _stale_free_sources_without_anchor(sources, now=None, registry=None):
-    """#1747 修复后的形态(锚点行已不存在):period 直接取声明值。"""
-    period_h = getattr(_Src, "refresh_period_h", None)
-    return period_h
-
-
-def test_m1_is_not_applicable_when_anchor_line_is_gone():
-    """给 M1 一个源码里没有锚点行的函数:返回 None(记「不适用(代码已改)」),
-    不抛异常;「不适用」不算 0 个不同的红。"""
+def test_selfcheck_red_rows_reports_zero_channel_and_skips_na_strings():
+    """T5:自检判红 = 任一通道报 0 个不同即红(先红后绿各验一遍);
+    字符串读数(如「不适用(代码已改)」)不是整数读数,不算红。"""
     mod = _load_freshness_replay()
-    assert mod.m1_buggy_stale_free_sources(
-        _stale_free_sources_without_anchor, lambda sd, d=None: 0.0) is None
+    green = ("M3", "告警线", ["D", "C"], [12, 12], ["t1", "t2"])
+    assert mod.selfcheck_red_rows([green]) == []
+    red = ("M4", "冻结线", ["G", "C"], [8, 0], ["t1", None])
+    assert mod.selfcheck_red_rows([green, red]) == ["M4/C"]
+    na = ("M2", "超龄系数", ["F"], "不适用(未找到系数定义)", "-")
+    assert mod.selfcheck_red_rows([na]) == []
