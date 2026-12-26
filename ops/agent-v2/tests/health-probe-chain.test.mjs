@@ -89,12 +89,13 @@ printf 'HTTP/1.1 200 OK\\r\\nLast-Modified: %s\\r\\nContent-Length: 4\\r\\n\\r\\
   "$(date -u -d "@$(( $(date +%s) - d * 86400 - 600 ))" '+%a, %d %b %Y %H:%M:%S GMT')"
 exit 0
 `;
-const stubPy = (matrix) => `#!/usr/bin/env bash
+const stubPy = (matrix, retention = null) => `#!/usr/bin/env bash
 SWEEP_OK='${JSON.stringify({ kind: "anchor_sweep", anchors: LOCAL_ANCHORS, n_total: LOCAL_ANCHORS.length, n_fail: 0, failures: [],
   results: LOCAL_ANCHORS.map(([ip, expect]) => anchorRow(ip, expect)) }).replace(/'/g, "'\\''")}'
+${retention ? `RETENTION='${JSON.stringify(retention).replace(/'/g, "'\\''")}'` : ""}
 case " $* " in
   *--anchor-sweep*) printf '%s\\n' "$SWEEP_OK" ;;
-  *) printf '%s\\n' '${JSON.stringify(matrix).replace(/'/g, "'\\''")}' ;;
+${retention ? "  *ipdb._hashretention*status*) printf '%s\\n' \"$RETENTION\" ;;\n" : ""}  *) printf '%s\\n' '${JSON.stringify(matrix).replace(/'/g, "'\\''")}' ;;
 esac
 `;
 
@@ -115,7 +116,16 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
     fs.mkdirSync(stubDir, { recursive: true });
     const writeStub = (name, text) => { const p = path.join(stubDir, name); fs.writeFileSync(p, text); fs.chmodSync(p, 0o755); };
     writeStub("curl", stubCurl(CASE.stubs.curl_age_days));
-    writeStub("py-matrix", stubPy(CASE.stubs.matrix));
+    writeStub("py-matrix", stubPy(CASE.stubs.matrix,
+      // #2000:retention_status 桩(rc 1 = 有要人看的源,是读数不算故障);
+      // PROBE 接线断言 + 轮报告看一眼/逐源行断言见下方。
+      { schema: 1, rc: 1, unavailable: null, ptr_epoch: 413,
+        sources: [
+          { name: "stub_src", state: "interrupted", keys_epoch: 413, archived_epoch: 413,
+            lag_age_s: 0, round_at: "2026-05-31T20:00:00Z", round_age_s: 9000, owner_alive: false },
+          { name: "ok_src", state: "synced", keys_epoch: 413, archived_epoch: 413,
+            lag_age_s: 0, round_at: null, round_age_s: null, owner_alive: null }],
+        lag_file: false, stats_match: true }));
     // #1046 H5 评审 P2-1:留档落后夹具(25 小时前 threatfox)——删掉 steps.mjs
     // PROBE 写 retention_lag 的接线,本用例应红(summary 缺键 / 报告缺行)。
     const lagDir = path.join(tmp, "lagdata", "hash-retention");
@@ -159,6 +169,12 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
     assert.equal(probeSummary.retention_lag.file_present, true, "retention_lag 接线:file_present");
     assert.deepEqual(probeSummary.retention_lag.over_24h.sort(), ["threatfox", "urlhaus"],
       "retention_lag 接线:over_24h=[threatfox(旧格式 25h), urlhaus(#1141 连败新鲜项)]");
+    // #2000:PROBE 调 retentionStatusCli 写 retention_status(py 桩回 interrupted+synced;
+    // rc 1 = 读数非故障);报告要逐源行 + 结论档看一眼。
+    assert.equal(probeSummary.retention_status.ok, true, "retention_status 接线:ok");
+    assert.equal(probeSummary.retention_status.rc, 1, "retention_status 接线:rc 1 是读数");
+    assert.deepEqual(probeSummary.retention_status.sources.map((s) => s.state).sort(), ["interrupted", "synced"],
+      "retention_status 接线:逐源状态透传");
     // 02-*:VERIFY 三工件(survivors/suppressed/rules 快照)
     const survivors = JSON.parse(fs.readFileSync(path.join(dir, "02-verify-survivors.json"), "utf8"));
     assert.equal(survivors.survivors.length, 2, `幸存 2(cinsscore/binarydefense)`);
@@ -192,6 +208,12 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
     assert.ok(roundReport.includes("哈希留档落后(连着失败或超过 24 小时)")
       && roundReport.includes("threatfox") && roundReport.includes("urlhaus"),
       "轮报告件应含留档落后行(threatfox + urlhaus,#1141 措辞)");
+    // #2000:留档状态行(计数 + 中断逐源)+ 结论档看一眼(#1897 同口径:新事在手上
+ // 不落「不用管」);计数行八桶数合到 N。
+    assert.ok(roundReport.includes("哈希留档状态:读到 2 个源(落后 0、中断 1、进行过久 0、归档在途 0、宽限 0、纪元异常 0、键库定位不到 0、已同步 1)"),
+      "轮报告件应含留档状态计数行(#2000)");
+    assert.ok(roundReport.includes("哈希留档归档中断:stub_src"), "轮报告件应含中断逐源行(#2000)");
+    assert.ok(roundReport.includes("看一眼"), "结论档应看一眼(#2000 留档状态要人看)");
     // 锚巡检走的是测试自带小锚表(3 锚全集投影)
     const sweep = JSON.parse(fs.readFileSync(path.join(dir, "08-anchor-sweep.json"), "utf8"));
     assert.equal(sweep.results.length, 3);

@@ -287,6 +287,16 @@ export function conclusion3Tier({ type, dir, stages }) {
       return { tier: TIER_LOOK, why: `有新事等你过目:${parts.join("、")}。` };
     }
     const rows = CONCLUSION_SOURCES["02-verify-suppressed.json"].suppressed ?? [];
+    // #2000:哈希留档状态(落后/中断/进行过久)在手上就是新事,结论档至少降
+    // 「看一眼」;在途/宽限/纪元异常/键库定位不到不算红。读不了(ok:false)
+    // 不改结论档,只在「这轮查了什么」多一行(与 #1198 C 的 _lag.json read_error 同口径)。
+    const rs = j(path.join(dir, "01-probe-summary.json"))?.retention_status;
+    const rsSrc = rs?.ok && Array.isArray(rs.sources) ? rs.sources : [];
+    const badCnt = { behind: 0, interrupted: 0, long_running: 0 };
+    for (const s of rsSrc) if (s?.state in badCnt) badCnt[s.state] += 1;
+    if (badCnt.behind + badCnt.interrupted + badCnt.long_running > 0)
+      return { tier: TIER_LOOK,
+        why: `留档状态要人看:落后 ${badCnt.behind}、中断 ${badCnt.interrupted}、进行过久 ${badCnt.long_running},详见「要你看的事」。` };
     // #1897 回修(P2-5):API key 功能被关(#1892 事故面)在手上就是新事,结论档
     // 至少降「看一眼」,不随空信号面落「不用管」。
     const akDisabled = j(path.join(dir, "01-probe-summary.json"))?.api_keys?.disabled === true;
@@ -358,6 +368,17 @@ function healthToLookAt(dir) {
     const exitTxt = exits == null ? "" : exits.triggered && exits.gh_issue?.status === "skip" ? ";出口已触发但已有同标题票,未重复外发" : `;出口${exits.triggered ? "已触发" : "未触发"}`;
     lines.push(`- 锚巡检不一致:${f.ip ?? "?"}(期望 ${f.expect ?? "?"}:${f.reason ?? "?"})${exitTxt} — 08-anchor-sweep.json`);
   }
+  // #2000:哈希留档状态要人看的源逐条一行(行尾工件名照惯例;在途/宽限不进)。
+  const rs = j(path.join(dir, "01-probe-summary.json"))?.retention_status;
+  const hrs = (x) => x == null ? "?" : (x / 3600).toFixed(1);
+  for (const s of (rs?.ok && Array.isArray(rs.sources) ? rs.sources : [])) {
+    if (s?.state === "behind")
+      lines.push(`- 哈希留档落后:${s.name}(键库纪元 ${s.keys_epoch ?? "?"},留档纪元 ${s.archived_epoch ?? "?"},已落后 ${hrs(s.lag_age_s)} 小时)。 — 01-probe-summary.json`);
+    else if (s?.state === "interrupted")
+      lines.push(`- 哈希留档归档中断:${s.name}(上一轮归档没有跑完)。 — 01-probe-summary.json`);
+    else if (s?.state === "long_running")
+      lines.push(`- 哈希留档归档进行过久:${s.name}(这一轮已进行 ${hrs(s.round_age_s)} 小时)。 — 01-probe-summary.json`);
+  }
   const man = j(path.join(dir, "06-itemize-manifest.json"));
   for (const r of man?.rows ?? []) {
     const outcome = OUTCOME_CN[r.outcome] ?? r.outcome ?? "?";
@@ -413,6 +434,17 @@ function healthWhatChecked(dir) {
       const old = rl.oldest_at ? `(最老登记 ${rl.oldest_at})` : "";
       // #1141 措辞:判法已改「连着失败或首败超 24 小时」(键名 over_24h 不动,工单裁决 3)
       lines.push(`- 哈希留档落后(连着失败或超过 24 小时):${rl.over_24h.join("、")}${old}。 — 01-probe-summary.json`);
+    }
+    // #2000:哈希留档状态(retention_status)计数一行(八桶含已同步,数合到 N);
+    // 读不了只多一行「读不了」,不改结论档。
+    const rs = p.retention_status;
+    if (rs?.ok && Array.isArray(rs.sources)) {
+      const c = {};
+      for (const s of rs.sources) c[s?.state] = (c[s?.state] ?? 0) + 1;
+      const cnt = (k) => c[k] ?? 0;
+      lines.push(`- 哈希留档状态:读到 ${rs.sources.length} 个源(落后 ${cnt("behind")}、中断 ${cnt("interrupted")}、进行过久 ${cnt("long_running")}、归档在途 ${cnt("in_flight")}、宽限 ${cnt("grace")}、纪元异常 ${cnt("anomaly")}、键库定位不到 ${cnt("unknown")}、已同步 ${cnt("synced")})。 — 01-probe-summary.json`);
+    } else if (rs && rs.ok === false) {
+      lines.push(`- 哈希留档状态读不了(${rs.err ?? "原因不明"}),这轮没有读到状态。 — 01-probe-summary.json`);
     }
     // #1892:API key 功能探针行(缺席工件不写 = 宁少算;disabled 的详情在「要你看的事」)
     // #1897 回修(P0-1):探针已换 /api/lookup 鉴权面,措辞同步(401 = 鉴权门正常)

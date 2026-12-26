@@ -95,6 +95,32 @@ export async function sourceCategoriesCli({ evalPy = EVAL_PY, timeoutMs = 120_00
     return { ok: false, map: new Map(), cmd, err: String(e.stderr ?? e.message ?? "").slice(0, 300) };
   }
 }
+// ── 哈希留档状态 CLI 单源(票 #2000;anchorSweepCli 同型先例)──────────────
+// 面向 python -m ipdb._hashretention status --json(OPS_EVAL_PY/OPS_DATA_DIR 桥同
+// anchorSweepCli;容器内解释器与数据面 = 后端同一套,读数即生产读数)。
+// 退出码 0/1 都是读数——1 = 任一源落后/中断/进行过久,正是本票要的信号不算故障;
+// 2 不可用 / 3 忙 = 读不了(ok:false,报告只多一行,不改结论档)。永不抛。
+export async function retentionStatusCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, timeoutMs = B.anchorSweepTimeoutMs } = {}) {
+  const cmd = `cd backend && IP_RADAR_DATA_DIR=${dataDir} ${evalPy} -m ipdb._hashretention status --json`;
+  try {
+    const { stdout } = await execFileP(evalPy,
+      ["-m", "ipdb._hashretention", "status", "--json"],
+      { cwd: path.join(ROOT, "backend"), env: { ...process.env, IP_RADAR_DATA_DIR: dataDir },
+        timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 });
+    const d = JSON.parse(stdout);
+    if (d?.schema !== 1) return { ok: false, err: "输出不是约定的 JSON(schema≠1)", cmd };
+    if (d.rc === 2 || d.rc === 3) return { ok: false, err: d.unavailable ?? `rc=${d.rc}`, cmd };
+    return { ok: true, d, rc: d.rc, cmd };
+  } catch (e) {
+    // 非零退出但 stdout 是合法一行 JSON 时仍是读数(rc 1 = 落后信号,不是故障)
+    try {
+      const d = JSON.parse(String(e.stdout ?? ""));
+      if (d?.schema === 1 && (d.rc === 0 || d.rc === 1)) return { ok: true, d, rc: d.rc, cmd };
+      if (d?.schema === 1) return { ok: false, err: d.unavailable ?? `rc=${d.rc}`, cmd };
+    } catch { /* 裸失败走读不了 */ }
+    return { ok: false, err: String(e.stderr ?? e.message ?? "").slice(0, 300), cmd };
+  }
+}
 // ghIssueCreate——开 gh issue(出口只写不动作两写口之一;失败永不抛,分类信封同 gh_search 四码)。
 // #479 乙:同起点审计定时腿 CLI 单源(scripts/audit_same_start.py 全量模式;零模型零网络,
 // 数据目录只读——脚本内置 spy+POOL_CHILD+投影 no-op 三重只读保证,读数即生产读数)。nice -n 10

@@ -12,7 +12,7 @@ import path from "node:path";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { FROZEN_DAYS, matrixScanCli, matrixArtifactText, resolveField, anchorSweepCli, sameStartAuditCli, sourceCategoriesCli } from "../tools.mjs";
+import { FROZEN_DAYS, matrixScanCli, matrixArtifactText, resolveField, anchorSweepCli, retentionStatusCli, sameStartAuditCli, sourceCategoriesCli } from "../tools.mjs";
 import { loadAnchors, anchorSelect, HIT_CAP } from "./anchors.mjs"; // 锚域词表×旗标选锚(B 三件②;DISPATCH 逐假设判例命中 ≤3,P4 #166)
 import { runFindingExits } from "./finding-exit.mjs"; // #184 finding 出口三件套(gh issue+webhook;RETRO 摘要行在本文件 RETRO)
 import { runSameStartExits, parseAuditStdout } from "./same-start-exit.mjs"; // #479 乙:同起点审计开票出口+stdout 解析单源(步写面/出口同源禁手抄;超阈只落日志不开票)
@@ -270,10 +270,20 @@ async function PROBE(def, ctx) {
   // #1046 H5:留档落后读数(只读;OPS_DATA_DIR cron 侧已设 deploy/ops-cron-v2.sh:80;
   // 未设 = 数据目录未知,同无登记)。
   const retention_lag = retentionLagReading(ctx.env?.OPS_DATA_DIR);
+  // #2000:哈希留档状态读数(retention_status;只报不处置。OPS_DATA_DIR 未设 =
+  // 数据目录未知,同 retention_lag 不调;命令行退 1 算读数不算故障)。
+  let retention_status = null;
+  if (ctx.env?.OPS_DATA_DIR) {
+    const r = await retentionStatusCli({ dataDir: ctx.env.OPS_DATA_DIR });
+    retention_status = r.ok
+      ? { ok: true, rc: r.rc, ptr_epoch: r.d.ptr_epoch, sources: r.d.sources,
+          lag_file: r.d.lag_file, stats_match: r.d.stats_match }
+      : { ok: false, err: r.err };
+  }
   // #1892:API key 功能探针(只读;未设站点不探零网络;网络失败/非 503 都不判关,宁少算;报告行由 round-report 装配)
   const api_keys = await apiKeyProbeReading({ env: ctx.env });
   writeJson(path.join(ctx.dir, A.PROBE_SUMMARY), { ok: true, round_id: ctx.roundId, urls_n: urls.length,
-    attempted_n: tsv.split("\n").filter(Boolean).length, buckets, flags, retention_lag,
+    attempted_n: tsv.split("\n").filter(Boolean).length, buckets, flags, retention_lag, ...(retention_status ? { retention_status } : {}),
     ...(api_keys ? { api_keys } : {}),
     matrix: { ok: matrix.ok === true, exit_code: matrix.exit_code ?? null, violation_n: matrix.counts?.violation ?? null, empty_scan: matrix.empty_scan === true } });
 }
