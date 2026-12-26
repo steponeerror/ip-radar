@@ -513,6 +513,27 @@ def dns_default_singletons_hygiene():
     _reset_dns_default_singletons()
 
 
+_BACKGROUND_STOP_WAIT_S = 10.0
+
+
+@pytest.fixture(autouse=True)
+def background_threads_teardown():
+    """每测收尾:把用例里登记过的后台线程停掉并等完(卡 4 / #2055)。
+
+    定义在 no_inflight_leaks 之前:autouse 的收尾顺序和定义顺序相反,
+    这样它的收尾排在清点之后,不抢在清点前面把在飞任务取消掉。已登记:
+    import 期单例 UpdateManager(卡 4 U3);每测收尾对它取消并等闲;
+    _ensure_* 各件随 U4 起登记。"""
+    from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
+    before = set(_background.names())
+    yield
+    unfinished = _background.stop_all_and_wait(_BACKGROUND_STOP_WAIT_S)
+    for name in set(_background.names()) - before:
+        _background.unregister(name)
+    assert not unfinished, (
+        f"后台线程没在 {_BACKGROUND_STOP_WAIT_S:g} 秒内停下: {sorted(unfinished)}")
+
+
 @pytest.fixture
 def tiny_db(tmp_path, monkeypatch):
     """最小可用库: tmp 下建 ipinfo_lite LMDB, 打开查询门。
