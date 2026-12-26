@@ -153,8 +153,9 @@ function retentionTitle(t: TFn, l: RetentionLag): string {
       return t("sources.retention.longRunning", { hours });
     case "anomaly":
       // #1999 R1 裁决通过(2026-12-26):留档纪元新于键库 → 第五种可见状态。
-      // 文案 = 设计 §4.2 逐字,带两个纪元数、不写成因(成因无证据:归档取的
-      // 就是归档当时键库的已提交纪元,留档领先只能是键库指针回退)。
+      // en = 设计 §4.2 逐字;zh 在设计句上补「纪元」量词、去括号(与 behind 句同构)。
+      // 带两个纪元数、不写成因(成因无证据:归档取的就是归档当时键库的已提交
+      // 纪元,留档领先只能是键库指针回退)。
       return t("sources.retention.anomaly", { keys: String(l.keys_epoch), archived });
     default:      // "ok" 不出点
       return "";
