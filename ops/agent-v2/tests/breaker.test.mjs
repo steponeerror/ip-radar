@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { waitFor } from "./helpers/wait-for.mjs"; // 等条件不等时长(卡4 U9;verdict() 有副作用不能当轮询条件,见下方注)
 
 const HERE = import.meta.dirname;
 const B = await import(path.join(HERE, "../../pipeline-core/tools/breaker.mjs"));
@@ -126,7 +127,11 @@ test("mkBreaker 有态壳:阈值→熔断落盘→冷却探活(half_open 落盘)
     assert.equal(b2.verdict("web_search").action, "block");
     const snapOpen = b2.snapshot();
     assert.deepEqual(snapOpen.channels.web_search, { state: "open", consec: 1, opened_at: snapOpen.channels.web_search.opened_at });
-    await new Promise((r) => setTimeout(r, 1050));
+    // 等时钟不轮询 verdict():第一次 verdict("web_search") 回 probe 就把探活名额发掉并落盘,
+    // 拿它当轮询条件会把名额提前用掉,下一行「名额唯一」断言必红(U9 任务书注)。
+    // mkBreaker 无可注入时钟(设计件 §6 留的问题),到期时刻取 opened_at + 冷却秒数。
+    await waitFor(() => Date.now() >= snapOpen.channels.web_search.opened_at + knobs.cooldownS * 1000,
+      { what: "熔断冷却到期", timeoutMs: 5000 });
     assert.equal(b2.verdict("web_search").action, "probe", "冷却到=探活放行");
     assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).channels.web_search.state, "half_open", "名额授予即落盘");
     assert.equal(b2.verdict("web_search").action, "block", "第二判定见 half_open=block(名额唯一)");
