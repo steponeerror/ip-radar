@@ -605,6 +605,7 @@ _CG_NOTE = _json.loads(
 _FROZEN_MIRROR_FILES = _CG_NOTE.get("mirror_files", {})
 
 
+@pytest.mark.real_mirror
 @pytest.mark.parametrize("filename", sorted(_FROZEN_MIRROR_FILES))
 def test_mirror_fingerprint_matches_freeze(filename):
     """逐镜像文件指纹守卫(review-r2 P1-1):现读指纹对冻结指纹。
@@ -634,22 +635,32 @@ def test_mirror_fingerprint_matches_freeze(filename):
         f"--freeze (#1920)")
 
 
+@pytest.mark.real_mirror
 @pytest.mark.parametrize("src_name", sorted(_CG_SOURCE_SPECS))
-def test_content_guard_sample_table(tmp_path, src_name):
-    """F4:冻结期望表(content_guard_expected.json)与当前代码复算逐格
-    比对;pre-A3 口径冻结的表,差异格必须恰为上表 13 格(D1/D2);
-    FileLines 口径(当前代码重冻)的表两边同口径,任何一格变都是 bug
-    (任务书 §3.7、§10 第 3 条)。
+def test_content_guard_mirror_samples(tmp_path, src_name):
+    """F4 镜像半(#2055 拆分):镜像派生样本(mirror* 前缀)的冻结
+    期望表逐格比对;打 real_mirror 缺省跳过。剔镜像派生样本时发
+    warnings.warn(xdist 转发进 warnings summary);skip 可见性由逐
+    镜像文件的 test_mirror_fingerprint_matches_freeze 负责(skip
+    原因自带全部信息,-rs/-ra 可见)。"""
+    return _content_guard_sample_table_case(
+        tmp_path, src_name, mirror_derived_only=True)
 
-    #1920 回修(代裁①②③):指纹**按源文件逐个记**(_note.mirror_files);
-    某源的镜像文件指纹变了 → 只剔该源的镜像派生样本(mirror* 前缀),
-    构造样本(empty / blank / html / html_ws / garbage)永远照跑;
-    镜像文件在本机缺席(review-r2 P1-2)不算「变」:缺件 = 无镜像,
-    镜像派生样本本就不建。剔镜像派生样本时发 warnings.warn(xdist
-    转发进 warnings summary);skip 可见性由逐镜像文件的
-    test_mirror_fingerprint_matches_freeze 负责(skip 原因自带全部
-    信息,-rs/-ra 可见)。CI 无镜像 ⇒ 镜像派生样本本就不建 ⇒ 构造
-    样本照跑,覆盖不丢。"""
+
+@pytest.mark.parametrize("src_name", sorted(_CG_SOURCE_SPECS))
+def test_content_guard_constructed_samples(tmp_path, src_name):
+    """F4 构造半(#2055 拆分):构造样本(empty / blank / html /
+    html_ws / garbage)永远照跑,不读镜像、不打标;CI 无镜像也跑,
+    覆盖不丢。"""
+    return _content_guard_sample_table_case(
+        tmp_path, src_name, mirror_derived_only=False)
+
+
+def _content_guard_sample_table_case(tmp_path, src_name, *,
+                                     mirror_derived_only: bool):
+    """样本表逐格比对共用体;mirror_derived_only = True 时只跑 mirror*
+    样本(镜像文件指纹变时剔掉,发 warnings.warn),False 时只跑构造
+    样本(#2055 拆分的两半)。"""
     import json
     import tempfile
     import warnings
@@ -666,12 +677,16 @@ def test_content_guard_sample_table(tmp_path, src_name):
     declared_all = (_ALLOWED_DIFFS if "pre-A3" in note.get(
         "call_signature", "pre-A3 text") else set())
     cls = _sample_source_cls(_CG_SOURCE_SPECS[src_name][0])
-    names = _cg.sample_names(src_name)
+    all_names = _cg.sample_names(src_name)
     filename = _CG_SOURCE_SPECS[src_name][1]
+    if mirror_derived_only:
+        names = [n for n in all_names if n.startswith("mirror")]
+    else:
+        names = [n for n in all_names if not n.startswith("mirror")]
     # 缺件 ≠ 变了(review-r2 P1-2):缺件 = 本机无镜像,镜像派生样本
-    # 本就不建(names 里没有 mirror* 名),指纹检查不触发;只有文件
-    # 在而指纹对不上才算「变」,才剔、才 warn。
-    if (filename and filename in frozen_files
+    # 本就不建(mirror* 名不出现),指纹检查不触发;只有文件在而指纹
+    # 对不上才算「变」,才剔、才 warn。构造半不碰镜像,不做此检查。
+    if (mirror_derived_only and filename and filename in frozen_files
             and (_cg.MIRROR_DIR / filename).exists()):
         current_fp = _cg.file_fingerprint(filename)
         if current_fp != frozen_files[filename]:
