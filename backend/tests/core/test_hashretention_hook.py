@@ -1413,6 +1413,29 @@ def test_status_json_single_line_any_outcome(tmp_path, monkeypatch, capsys):
     assert st["state"] == "synced" and payload["rc"] == 0
 
 
+def test_status_json_exception_branches_each_one_line(tmp_path, monkeypatch, capsys):
+    """#2000 回修 P2-2(review-2043):_status_json 的三个 except 分支(忙 /
+    不可用 / 出错)各打恰好一行 JSON、退出码 3 / 2 / 1、unavailable 非空、
+    sources 空列表。monkeypatch 本模块的 status_report 直接掷对应异常。"""
+    from ipdb._hashretention.__main__ import main as hr_main
+    import ipdb._hashretention.__main__ as hr_mod
+    from ipdb._hashretention._layout import (
+        RetentionBusy, RetentionError, RetentionUnavailable)
+    for exc, rc in [(RetentionBusy("lock held"), 3),
+                    (RetentionUnavailable("no dir"), 2),
+                    (RetentionError("boom"), 1)]:
+        def raiser(_root, _exc=exc):
+            raise _exc
+        monkeypatch.setattr(hr_mod, "status_report", raiser)
+        assert hr_main(["status", "--json"]) == rc
+        out = capsys.readouterr().out
+        assert out.count("\n") == 1, f"rc {rc}: stdout 恰好一行"
+        payload = json.loads(out)
+        assert payload["schema"] == 1 and payload["rc"] == rc
+        assert payload["unavailable"], f"rc {rc}: unavailable 非空"
+        assert payload["sources"] == []
+
+
 def test_status_text_mode_unchanged(tmp_path, monkeypatch, capsys):
     """#2000:不带 --json 的输出与 status(root) 的 lines 逐行相同。"""
     from ipdb._hashretention.__main__ import main as hr_main

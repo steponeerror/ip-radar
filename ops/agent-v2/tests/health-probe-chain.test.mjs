@@ -209,7 +209,7 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
       "轮报告件应含留档落后行(threatfox + urlhaus,#1141 措辞)");
     // #2000:留档状态行(计数 + 中断逐源)+ 结论档看一眼(#1897 同口径:新事在手上
     // 不落「不用管」)。
-    assert.ok(roundReport.includes("哈希留档状态:命令行 status 读到源 2 个(落后 0、中断 1、进行过久 0、归档在途 0、宽限 0、纪元异常 0、键库定位不到 0)"),
+    assert.ok(roundReport.includes("哈希留档状态:命令行 status 读到源 2 个(落后 0、中断 1、进行过久 0、归档在途 0、宽限 0、键库定位不到 0)"),
       "轮报告件应含留档状态计数行(#2000)");
     assert.ok(roundReport.includes("哈希留档归档中断:stub_src"), "轮报告件应含中断逐源行(#2000)");
     assert.ok(roundReport.includes("看一眼"), "结论档应看一眼(#2000 留档状态要人看)");

@@ -512,7 +512,8 @@ test("「这轮查了什么」:哈希留档读不了(read_error)写「读不了�
 // 结论档:behind/interrupted/long_running 任一出现 → 至少「看一眼」;
 // in_flight/grace/anomaly 不算红;读不了(ok:false)不改结论档,只在
 // 「这轮查了什么」多一行。「要你看的事」每个要人看的源一行(三种状态
-// 三种写法);「这轮查了什么」一行计数(七桶,零也写)。只报不处置。
+// 三种写法);「这轮查了什么」一行计数(六桶,零也写;anomaly 桶 R1 待裁
+// 不展示,#2043 回修)。只报不处置。
 const retFix = (retention_status) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-ret-status-"));
   fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({ records: [] }));
@@ -558,7 +559,7 @@ test("#2000 结论档:落后/中断/进行过久 → 看一眼(why 逐字);在�
   assert.equal(c4.why, "这轮没有信号。");
 });
 
-test("#2000 要你看的事:三种状态三种写法逐字;计数行七桶齐、零也写", () => {
+test("#2000 要你看的事:三种状态三种写法逐字;计数行六桶齐、零也写(anomaly 桶 R1 待裁不出)", () => {
   const rs = { ran: true, ok: true, rc: 1, report: { schema: 1, rc: 1, unavailable: null, sources: [
     { name: "threatfox", state: "behind", keys_epoch: 12, archived_epoch: 11, lag_age_s: 8640, round_at: null, round_age_s: null, owner_alive: null },
     { name: "urlhaus", state: "interrupted", keys_epoch: 9, archived_epoch: 9, lag_age_s: 0, round_at: "2026-12-25T20:00:00Z", round_age_s: null, owner_alive: false },
@@ -571,7 +572,24 @@ test("#2000 要你看的事:三种状态三种写法逐字;计数行七桶齐、
   assert.ok(rep.includes("- 哈希留档落后:threatfox(键库纪元 12,留档纪元 11,已落后 2.4 小时) — 01-probe-summary.json"), "behind 行逐字");
   assert.ok(rep.includes("- 哈希留档归档中断:urlhaus(上一轮始于 2026-12-25T20:00:00Z,归档进程已不在) — 01-probe-summary.json"), "interrupted 行逐字");
   assert.ok(rep.includes("- 哈希留档归档进行过久:codelake(这一轮已进行 2.5 小时) — 01-probe-summary.json"), "long_running 行逐字");
-  assert.ok(rep.includes("- 哈希留档状态:命令行 status 读到源 6 个(落后 1、中断 1、进行过久 1、归档在途 1、宽限 1、纪元异常 1、键库定位不到 0)。 — 01-probe-summary.json"), "计数行逐字(七桶)");
+  assert.ok(rep.includes("- 哈希留档状态:命令行 status 读到源 6 个(落后 1、中断 1、进行过久 1、归档在途 1、宽限 1、键库定位不到 0)。 — 01-probe-summary.json"), "计数行逐字(六桶,无纪元异常桶)");
+  assert.ok(!rep.includes("纪元异常"), "anomaly 不进计数行(R1 待裁,#2043 回修 P1-1)");
+});
+
+// #2043 回修 P2-1:命令行退 1 但没有要人看的源(stats_match=false 或 _lag.json 在)
+// 时,不能与退 0 一字不差地写全零计数行;多一行写明退 1,只进「这轮查了什么」,结论档不动。
+test("#2000 回修 P2-1:命令行退 1 无要人看的源 → 报告写明退 1,结论仍不用管", () => {
+  const mk = (extra) => ({ ran: true, ok: true, rc: 1, report: { schema: 1, rc: 1, unavailable: null,
+    ...extra, sources: [
+      { name: "ok1", state: "synced", keys_epoch: 5, archived_epoch: 5, lag_age_s: 0, round_at: null, round_age_s: null, owner_alive: null }] } });
+  const dir1 = retFix(mk({ stats_match: false, lag_file: false }));
+  const rep1 = renderRet(dir1);
+  assert.ok(rep1.includes("- 哈希留档状态:命令行退 1:条数核对未通过,没有要人看的源。 — 01-probe-summary.json"), "退 1 行逐字(stats_match=false)");
+  assert.equal(conclusion3Tier({ type: "health", dir: dir1, stages: [] }).tier, "不用管", "退 1 不改结论档");
+  const dir2 = retFix(mk({ stats_match: null, lag_file: true }));
+  const rep2 = renderRet(dir2);
+  assert.ok(rep2.includes("- 哈希留档状态:命令行退 1:_lag.json 在(登记着上次归档失败),没有要人看的源。 — 01-probe-summary.json"), "退 1 行逐字(lag_file)");
+  assert.equal(conclusion3Tier({ type: "health", dir: dir2, stages: [] }).tier, "不用管");
 });
 
 test("#2000 archived_epoch null 写 —;round_at 缺写 ?;读不了与不可用各一行逐字", () => {
