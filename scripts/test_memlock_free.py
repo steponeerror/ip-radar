@@ -76,8 +76,10 @@ def test_free_bytes_exits_3_when_unreadable(tmp_path):
 
 
 def test_free_bytes_exits_3_non_wsl_bad_path(tmp_path):
-    # 非 WSL,MEMLOCK_FREE_PATH 指向不存在的目录 → host_disk_free 退 1 → 脚本退 3
+    # 非 WSL,host_disk_free 原样给出 MEMLOCK_FREE_PATH(非 WSL 分支恒 return 0 + 打印路径),
+    # 指向不存在的目录 → stat 失败 → free_bytes 退 1 → 脚本退 3
     env = base_env(tmp_path)
+    env.pop("MEMLOCK_FREE_FILE", None)  # 走真实探针路径,不用注入文件
     env["MEMLOCK_FREE_PATH"] = "/nonexistent"
     r = run_script(env, "--free-bytes")
     assert r.returncode == 3, r.stderr
@@ -87,8 +89,10 @@ def test_free_bytes_exits_3_non_wsl_bad_path(tmp_path):
 
 def test_free_bytes_exits_3_wsl_no_reg_exe(tmp_path):
     # WSL 但 PATH 上没有 reg.exe(WSL_DISTRO_NAME 设了假值、PATH 只留系统目录)→
-    # host_disk_free 三次全败退 1 → 脚本退 3;CI 上也能跑
+    # host_disk_free 三次全败退 1 → 脚本退 3;CI 上也能跑(WSL 环境、
+    # PATH 里没有 reg.exe,重试循环三次全败、两次间隔 sleep 共 ≥2 秒)
     env = base_env(tmp_path)
+    env.pop("MEMLOCK_FREE_FILE", None)  # 走真实探针路径,不用注入文件
     env["WSL_DISTRO_NAME"] = "x"
     env["PATH"] = "/usr/bin:/bin"
     r = run_script(env, "--free-bytes")
