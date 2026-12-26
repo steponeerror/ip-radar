@@ -7,6 +7,7 @@
 """
 import os
 import time
+import types
 
 import pytest
 
@@ -175,8 +176,9 @@ def test_observe_dir_source_takes_newest_child(tmp_path):
     t_old, t_new = T0 - 20 * H, T0 - 2 * H
     os.utime(old, (t_old, t_old))
     os.utime(new, (t_new, t_new))
-    src = _stub(tmp_path, "obs3", as_dir=True)
-    src._path = d
+    src = types.SimpleNamespace(
+        name="obs3", _path=d, stale_days=7,
+        refresh_period_h=None, content_stall_days=None)
     obs = _freshness.observe(src, T0)
     assert obs.mtime == t_new
 
@@ -224,8 +226,8 @@ def test_observe_interval_passes_storm_floor(tmp_path):
     """风暴数据:10 条事件,下限 stale_days×86400/4 传出去——
     stale_days=1 → 6h 下限,短间隔被滤掉,中位数回到 24h。"""
     offsets_h = [0, -24, -48, -72, -96, -97, -98, -99, -100, -101]
-    for i, off in enumerate(offsets_h):
-        _alerts.record_event(f"oi2_{i}", T0 + off * H)
+    for off in offsets_h:
+        _alerts.record_event("oi2", T0 + off * H)
     src = _stub(tmp_path, "oi2", missing=True, stale_days=1)
     obs = _freshness.observe(src, T0)
     assert _freshness.observe_interval(obs).observed_h == 24.0
@@ -269,9 +271,14 @@ def test_observe_interval_leaves_content_state_alone(tmp_path):
 
 
 def test_observe_history_matches_manual_composition(tmp_path):
-    _record_48h_events("oh1")
-    _same_hash_fetch("oh1", T0 - 100 * H)
-    _same_hash_fetch("oh1", T0 - 50 * H)
+    # 自定(与任务书第 11 条的组合不同):observe_update 有水位——先拉
+    # 一次(-48h,零事件零水位 → 作种子事件落账),再补 4 条 record_event
+    # (-240..-96h,存储原语,不碰水位与 content_state),再同哈希拉一次
+    # (T0,比水位新 → 落账,same_fetches 计 2)。事件间隔仍全为 48h。
+    _same_hash_fetch("oh1", T0 - 48 * H)
+    for i in range(4):
+        _alerts.record_event("oh1", T0 - (240 - i * 48) * H)
+    _same_hash_fetch("oh1", T0)
     src = _stub(tmp_path, "oh1", mtime=T0 - 10 * H)
     base = _freshness.observe(src, T0)
     via_history = _freshness.observe_history(base)
