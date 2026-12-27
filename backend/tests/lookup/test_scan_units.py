@@ -779,6 +779,40 @@ def test_bench_scan_tool_smoke(scan_env, tmp_path):
     assert sum(got["units"].values()) == got["units_total"]
 
 
+def test_bench_serializer_tool_smoke(scan_env, tmp_path):
+    """bench_serializer.py 冒烟(#2115,Q19 裁决:补冒烟,不删):#1286 的
+    orjson/json 对比量具在夹具库上从命令行跑起来——退出 0、五个小节标题
+    都打到、--json-out 的 JSON 恰好四个键、至少一条真实记录。不断言吞吐
+    和差异数。已知坑(不修,别踩):WARNING 门槛写死 1000 条,--sample 300
+    拿满也照样打 WARNING,属正常;空数据目录会 ZeroDivisionError,别对着
+    空库跑。--sample 300 而非更小:候选 IP 池铺到 sample×4,300 时含
+    8.0.0.7,落在夹具 greensnow 的 8.0.0.0–8.0.0.10 里。子进程必带
+    PYTHONHASHSEED=0:工具 import 时不是 0 会 os.execv 重启自己,把
+    pytest 进程整个重启掉。"""
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path as _P
+    script = _P(__file__).resolve().parents[2] / "scripts" / "bench_serializer.py"
+    env = dict(os.environ, PYTHONHASHSEED="0",
+               IP_RADAR_DATA_DIR=str(tmp_path))
+    out = tmp_path / "serializer-summary.json"
+    r = subprocess.run(
+        [sys.executable, str(script), "--sample", "300", "--rounds", "1",
+         "--json-out", str(out)],
+        env=env, cwd=str(_P(__file__).resolve().parents[2]),
+        capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-800:]
+    for head in ("== sample composition", "== pure dumps throughput",
+                 "== pure loads throughput", "== pipeline throughput",
+                 "== byte-identity survey"):
+        assert head in r.stdout, head
+    j = json.loads(out.read_text())
+    assert set(j) == {"sample_stats", "diff_default", "diff_aligned", "jiter"}
+    assert j["sample_stats"]["records"] >= 1
+
+
 def _swap_sources(scan_env, monkeypatch, extra):
     """把 extra 源并进登记表,重新取查询接口的答案(要先关扫描前留下的
     句柄),再把读句柄关掉——扫描器才能开同路径的库。返回 (全部源, oracle)。"""
