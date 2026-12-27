@@ -287,12 +287,14 @@ def test_t12_default_root_is_main_checkout_even_from_worktree():
 
 def test_t13_ocr_count_ignores_own_ancestor_shell(tmp_path):
     """祖先进程的命令行里恰好带着「ocr_review_pr.py --pr」这几个字时不算机器
-    评审在跑(主会话包着本脚本的那层 bash 撞过,读数多 1)。"""
+    评审在跑(主会话包着本脚本的那层 bash 撞过,读数多 1)。外层 bash 不用
+    exec:用了它 bash 就被 python 顶替,命令行里那几个字随之消失,用例会是
+    恒真的(第一版就这么写错过,变异核对不红)。"""
     runs_dir, pad = tmp_path / "runs", tmp_path / "pad" / "SCRATCHPAD.md"
     issues = issues_file(tmp_path, [])
     write_pad(pad, [])
     cmd = ("# ocr_review_pr.py --pr\n"
-           f"exec {VENV_PY} {SCRIPT} --json --runs-dir {runs_dir} "
+           f"{VENV_PY} {SCRIPT} --json --runs-dir {runs_dir} "
            f"--scratchpad {pad} --issues-file {issues} "
            "--project-root /tmp/fake-project")
     cp = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=60)
