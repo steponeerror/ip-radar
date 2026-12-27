@@ -1107,8 +1107,8 @@ class Registry:
         (then it re-evaluates, and if briefly False it re-evaluates each call
         until loaded again — correct, and negligible cost at the poll cadence).
 
-        Callers: lookup() and deps.require_ready (routers/deps.py; reached only
-        when ready), and
+        Callers: lookup() and deps.require_ready (routers/deps.py; called whenever
+        a route depends on it, ready or not), and
         main.db_status() (reached pre-ready to report warming_up — safe because a
         False result is never cached, so pre-ready polls cannot freeze a ready-state
         query).
