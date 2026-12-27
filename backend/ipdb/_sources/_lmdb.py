@@ -1042,13 +1042,63 @@ def next_epoch(base: Path) -> int:
 _OPEN_ENVS: "weakref.WeakValueDictionary[str, Any]" = weakref.WeakValueDictionary()
 _OPEN_ENVS_LOCK = threading.Lock()
 
+# #2116:「already open in this process」重试的退避表(公开名,测试可换短表)。
+# 7 个间隔 / 8 次尝试,总等待 5.15 秒:重建提交流程的提交→删旧目录窗口
+# 是毫秒级,5 秒量级足够等旧 env 放手,又不至于把查询线程挂太久。
+# 私名探测串只认这一种错误;缺 data.mdb 等其它错误不重试、立刻抛。
+ALREADY_OPEN_RETRY_DELAYS_S = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 2.0)
+_ALREADY_OPEN_MARK = "already open in this process"
+
 
 def open_env_read(path: Path):
     """Query-side env: readonly + lock=False — the env is never written
     in place (rebuilds write a fresh epoch dir), so readers need no
     lock-file registration; safe across processes. Idempotent per path,
-    but never resurrects an explicitly closed env."""
+    but never resurrects an explicitly closed env.
+
+    #2116:同进程「already open in this process」撞锁时按公开退避表
+    ALREADY_OPEN_RETRY_DELAYS_S 重试(共 8 试 / 约 5.15 秒)。根因:重建
+    提交新纪元并删旧目录后,另一源留下的旧 env 名下 lock.mdb 的 inode
+    被新纪元目录复用,py-lmdb 以路径字符串判重,误报「本进程已打开」;
+    等旧 env 被引用放手(配合 _strkeys.release_stale_key_envs)后即可
+    打开。重试只认这一种错误;sleep 在 _OPEN_ENVS_LOCK 之外(持锁睡眠
+    会把无关源的 open_env_read 全堵住——test_unrelated_open_not_
+    blocked_while_retrying 让主线程真在退避等 B,另一线程在 0.4 秒那
+    档退避睡里开 A2,断言不被拖住)。重试耗尽:先经
+    _live_envs_whose_dir_is_gone 出一条 WARNING(带 "gave up on" 和
+    线索路径),再把最后一次的原始异常原样抛出(不换型、不包一层)。"""
     key = str(path)
+    last_err: "lmdb.Error | None" = None
+    for attempt in range(len(ALREADY_OPEN_RETRY_DELAYS_S) + 1):
+        if attempt:
+            time.sleep(ALREADY_OPEN_RETRY_DELAYS_S[attempt - 1])
+        try:
+            env = _open_env_read_once(key)
+            _OPEN_ENVS[key] = env
+            # 新 handle 必失效旧句柄缓存:同路径旧 env 实例(已显式 close 或被
+            # GC)名下的 payloads 句柄绑旧实例,跨实例使用报 "belongs to another
+            # environment" —— 评审遗留 #1 的完整形态(GC 路径同样中招)。
+            _PAYLOAD_DB_CACHE.pop(key, None)
+            _payloads_db(env)   # txn 外预热字典句柄(跨 txn 可复用;NotFound 缓存 None)
+            return env
+        except lmdb.Error as e:
+            if _ALREADY_OPEN_MARK not in str(e):
+                raise                       # 缺 data.mdb 等其它错:立刻抛,不重试
+            last_err = e
+    assert last_err is not None             # 循环走满必带最后一次错误
+    with _OPEN_ENVS_LOCK:
+        gone = _live_envs_whose_dir_is_gone()
+        logger.warning(
+            "open_env_read(%s) gave up on 'already open in this process' "
+            "after %d tries / %.2fs; live envs whose dir is gone: %r",
+            key, len(ALREADY_OPEN_RETRY_DELAYS_S) + 1,
+            sum(ALREADY_OPEN_RETRY_DELAYS_S), gone)
+    raise last_err
+
+
+def _open_env_read_once(key: str):
+    """open_env_read 的单次尝试体(#2116 拆出):持锁复用/重开一个
+    只读 env;「already open」错误交给外层退避循环。"""
     with _OPEN_ENVS_LOCK:
         env = _OPEN_ENVS.get(key)
         if env is not None:
@@ -1068,13 +1118,26 @@ def open_env_read(path: Path):
         env = lmdb.open(key, readonly=True, lock=False, subdir=True,
                         readahead=False,
                         max_dbs=2)   # pidx + payloads;键库这边 = revindex + templates(ADR 0031)
-        _OPEN_ENVS[key] = env
-        # 新 handle 必失效旧句柄缓存:同路径旧 env 实例(已显式 close 或被
-        # GC)名下的 payloads 句柄绑旧实例,跨实例使用报 "belongs to another
-        # environment" —— 评审遗留 #1 的完整形态(GC 路径同样中招)。
-        _PAYLOAD_DB_CACHE.pop(key, None)
-        _payloads_db(env)   # txn 外预热字典句柄(跨 txn 可复用;NotFound 缓存 None)
         return env
+
+
+def _live_envs_whose_dir_is_gone() -> "list[str]":
+    """#2116 诊断:#_OPEN_ENVS 里还活着、而其纪元目录已不存在的路径。
+    调用前提:已持有 _OPEN_ENVS_LOCK(只在 open_env_read 的放弃分支调,
+    先 list(_OPEN_ENVS) 快照再逐个探活,探活/存在性检查都不抛)。"""
+    gone: "list[str]" = []
+    for k, env in list(_OPEN_ENVS.items()):
+        try:
+            env.info()                      # 已 close 的项跳过
+        except lmdb.Error:
+            continue
+        try:
+            if (Path(k) / "data.mdb").exists():
+                continue                    # 目录还在:不算线索
+        except OSError:
+            pass
+        gone.append(k)
+    return gone
 
 
 def close_read_envs() -> int:

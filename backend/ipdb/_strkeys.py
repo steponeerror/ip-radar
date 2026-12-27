@@ -1679,6 +1679,27 @@ def _key_env(path: Path):
         return env
 
 
+def release_stale_key_envs(base: Path) -> int:
+    """#2116:把 base 名下非现役纪元的键库句柄从 _KEY_ENVS 里放掉(只
+    pop 不 close,同 _key_env 的逐出约定——在途读者持局部强引用,返回
+    后随引用计数回收),返回放掉的条数。现役纪元以 _lmdb.read_ptr(base)
+    为准;ptr 读不到则整个 stem 全放(下一读会按新指针重开)。旧 env
+    挂在强引用表里时,它名下 lock.mdb 的 inode 会被重建新纪元目录复用,
+    查询侧 open_env_read 撞 py-lmdb 的同进程禁双开(#2116 根因),本函
+    数就是给那个旧 env 放手用的。锁序:_KEY_ENVS_LOCK → _OPEN_ENVS_LOCK
+    (内部 read_ptr 不碰 _lmdb 的锁;本函数自身不摸 _OPEN_ENVS_LOCK)。"""
+    base = Path(base)
+    stem = str(base)
+    with _KEY_ENVS_LOCK:
+        current = _lmdb.read_ptr(base)
+        keep = f"{stem}.{current}" if current is not None else None
+        stale = [k for k in _KEY_ENVS
+                 if k.rsplit(".", 1)[0] == stem and k != keep]
+        for k in stale:
+            _KEY_ENVS.pop(k)
+        return len(stale)
+
+
 # ── 反查索引的读侧(#1032;写侧见上面的 _write_index / _build_reverse_index)──
 # 读函数放这里(不放 _revindex):开环境入口 _key_env / 强引用表 _KEY_ENVS
 # 是本模块私有名字,read_rows 也在;_revindex 定了不 import lmdb 的约束。

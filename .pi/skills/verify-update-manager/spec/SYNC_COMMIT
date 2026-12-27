@@ -34,7 +34,15 @@
 # 字面——全部只动注释与措辞,代码与锁边界零变化,模型仍忠实;test_ops_detectors
 # 的测试函数名 test_on_terminal_default_none_zero_intrusion 属代码标识符,
 # 按票口径不动。check.sh --all 9 不变量 PASS 后推进)。
-43fdd6520e3e9b06698c44f42170056ca5a86fec
-backend/ipdb/_tasks.py 9d9b17549bdbe60a190569be25595274f31034d4
+# Advance note 43fdd652 → 253ec1ada6d9b60c128787af253fee3551ba4646(#2116 评审回修):
+# _tasks.py 两处都是 unmodeled code,模型不用改:① _run_task 外层 finally
+# 首行新增收尾清扫 _release_stale_key_envs_after_task(内部只经
+# _strkeys.release_stale_key_envs 取 _KEY_ENVS_LOCK——不在模型覆盖的锁集
+# (_lock/_queue_cv/_go/src_lock/host_lock)内,read_ptr 是文件读;不改状态、
+# 不改锁边界,自己 try/except 不抛);② _append_rebuild_failed_row 多一个
+# phase 可选参数 + 一处调用带 phase,纯日志面。check.sh --sync IN SYNC +
+# --all 9 不变量 PASS 后推进。
+253ec1ada6d9b60c128787af253fee3551ba4646
+backend/ipdb/_tasks.py 27acb72197cb44c84dea035acddce1958dc46cd0
 backend/ipdb/_task_state.py 3141f0370ffa660b58a810419ad989e64397f475
 backend/ipdb/_memory_valve.py 9a0150fd2168025580ab6f88160572a26e72e6b7

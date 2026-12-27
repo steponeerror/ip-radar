@@ -17,6 +17,8 @@ import subprocess
 import sys
 import threading
 import time
+import lmdb
+
 from pathlib import Path
 
 import pytest
@@ -1015,3 +1017,102 @@ def test_spawn_failure_writes_ledger_row_with_exc_type(tmp_path, monkeypatch):
     assert row[0] == "greensnow" and row[1] == "rebuild"
     assert row[3] == "RuntimeError"        # 异常类名随行
     assert 0 < len(row[4]) <= 200
+
+
+# ── #2116:子进程车道「已提交、主进程加载失败」照实报(phase 键)──
+
+@pytest.fixture(autouse=True)
+def _clean_2116_failure_throttle():
+    """#2116:rebuild_failed 的节流态是模块级内存 dict(_rebuild_log
+    ._recent_failures),用例间直清隔离(同
+    tests/sources/test_rebuild_log_ndjson._clean_download_failure_throttle
+    的写法;夹具放本文件不放 conftest,理由见那份注释)。"""
+    import ipdb._rebuild_log as _rl
+    _rl._recent_failures.clear()
+    yield
+    _rl._recent_failures.clear()
+
+
+def test_subprocess_lane_post_commit_load_failure_logs_phase(
+        tmp_path, monkeypatch):
+    """rc==0 后父进程 source.load() 炸:任务 failed,但子进程已提交(ptr
+    在)、台账行带 phase=post_commit_load、源对象记 reload_error。"""
+    import json
+
+    import ipdb._rebuild_log as _rl
+    from ipdb._sources import _lmdb as src_lmdb
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
+    raw = tmp_path / "greensnow.txt"
+    raw.write_text("1.2.3.4\n5.6.7.8\n")
+    src = GreensnowSource(tmp_path)
+    mgr = _make_manager({"greensnow": src})
+    base = tmp_path / "greensnow.txt.lmdb"
+
+    # 第一轮照常跑通:槽里已有读者(没有指针、没有读者的启动期失败
+    # 不记 reload 状态,所以失败注入必须装在第一轮之后)。
+    task = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
+    assert _wait_terminal(mgr, task) == "done"
+    assert read_ptr(base) is not None
+
+    # 公开名字的 patch(同 test_retry_pruned_epoch 换 read_ptr 的做法):
+    # 只在第一次、且路径含 greensnow.txt.lmdb 时抛「已打开」,其余转给
+    # 真函数 —— 失败发生在真实 SourceBase.load() 里面。子进程是新起的
+    # 解释器,不受这个 patch 影响。
+    real_open = src_lmdb.open_env_read
+    fired = []
+
+    def flaky(path):
+        if not fired and "greensnow.txt.lmdb" in str(path):
+            fired.append(str(path))
+            raise lmdb.Error(
+                f"The environment '{path}' is already open in this process.")
+        return real_open(path)
+
+    monkeypatch.setattr(src_lmdb, "open_env_read", flaky)
+
+    raw.write_text("1.2.3.4\n5.6.7.8\n9.9.9.9\n")
+    fut = time.time() + 10
+    os.utime(raw, (fut, fut))
+    task2 = mgr.enqueue_one_detached("greensnow", rebuild_only=True)
+    assert _wait_terminal(mgr, task2) == "failed"
+    assert read_ptr(base) is not None         # 子进程确实提交了
+    assert mgr.task_failure_kind(task2.id) == "rebuild"
+    assert src.reload_error.startswith("Error: ")
+
+    log = _rl.rebuild_log_path()
+    rows = [json.loads(ln) for ln in log.read_text().splitlines() if ln]
+    hits = [r for r in rows if r.get("event") == "rebuild_failed"]
+    assert len(hits) == 1
+    row = hits[0]
+    assert row.get("phase") == "post_commit_load"   # 先红行:修前无此键
+    assert row.get("exit_code") is None
+    assert row.get("status") == "Error"
+
+
+def test_rebuild_failed_row_phase_key_optional():
+    """不带 phase 的调用行字节不变(无 phase 键);带 phase 的行带上它。
+    两次用不同源名:节流键含源名,同名同状态 10 分钟内只落一行。"""
+    import json
+
+    import ipdb._rebuild_log as _rl
+    from ipdb import _tasks
+
+    log = _rl.rebuild_log_path()
+    before = len([ln for ln in log.read_text().splitlines() if ln]) \
+        if log.exists() else 0
+
+    _tasks._append_rebuild_failed_row(
+        "phaseless_src_zz", "x.lmdb", status="RuntimeError", exit_code=None,
+        error_tail="boom", elapsed_s=0.1)
+    _tasks._append_rebuild_failed_row(
+        "phase_src_zz", "x.lmdb", status="RuntimeError", exit_code=None,
+        error_tail="boom", elapsed_s=0.1, phase="post_commit_load")
+
+    lines = [ln for ln in log.read_text().splitlines() if ln][before:]
+    rows = [json.loads(ln) for ln in lines]
+    a = next(r for r in rows if r["source"] == "phaseless_src_zz")
+    b = next(r for r in rows if r["source"] == "phase_src_zz")
+    assert "phase" not in a
+    assert b["phase"] == "post_commit_load"

@@ -369,6 +369,11 @@ class SourceBase:
     # 假源验证。getattr 鸭子型消费方(lmdb_backed 同款)缺省 False =
     # 全部 IP 源零变化。
     has_keys: bool = False
+    # #2116:重新加载失败状态(「曾加载过、后失败」才记,启动期失败
+    # 仍走 load_db 的 load_error);reload_failed_at 只记第一次的时刻,
+    # 连续失败不刷新;成功加载(含 epoch None 的早退 return 0)双清。
+    reload_error: "str | None" = None
+    reload_failed_at: "float | None" = None
     # 反查面准入声明(#1460 评审 P1-1,2026-12-19):True = 这个带键源出
     # 指控(键行带 verdict/classification_type),它的键可以出现在
     # 「被检举」反查面(Registry.reverse_lookup 与按它的反查索引);
@@ -711,7 +716,36 @@ class SourceBase:
         yield from ()
 
     def load(self) -> int:
-        """纯 mmap:加载现有 LMDB env(若有),永不重建。读 sidecar。"""
+        """纯 mmap:加载现有 LMDB env(若有),永不重建。读 sidecar。
+        #2116:键库源在加载前先放掉本源非现役纪元的键库句柄
+        (release_stale_key_envs)——重建提交新纪元后旧纪元目录被删,
+        挂在 _KEY_ENVS 里的旧句柄名下 lock.mdb 的 inode 会被新目录复用,
+        不放手就撞 py-lmdb 同进程禁双开。pop-only:在途读者持局部强引
+        用,不受影响。异常面:曾加载过(was_loaded)才记 reload_error /
+        reload_failed_at(后者只记第一次),并把原始异常原样抛出;从未
+        加载成功的启动期失败不碰这两个状态(归 load_db 的 load_error)。
+        成功路径(含 epoch None 早退)双清——上一轮失败、本轮恢复时
+        状态不许残留。"""
+        was_loaded = (self._reader is not None
+                      or getattr(self, "_reader6", None) is not None)
+        try:
+            n = self._load_body()
+        except Exception as e:
+            if was_loaded:
+                self.reload_error = f"{type(e).__name__}: {e}"
+                if self.reload_failed_at is None:
+                    self.reload_failed_at = time.time()
+            raise
+        else:
+            self.reload_error = None
+            self.reload_failed_at = None
+            return n
+
+    def _load_body(self) -> int:
+        """load() 的函数体(#2116 开头加清扫)。"""
+        if self.has_keys:
+            from .. import _strkeys
+            _strkeys.release_stale_key_envs(_strkeys.keys_base(self))
         from ._lmdb import (
             read_ptr, open_env_read, cleanup_stale, count_path, cov_path,
             read_disjoint_flag)

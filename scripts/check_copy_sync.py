@@ -88,6 +88,12 @@ EN_MEM_BUDGET_README = ("every source has a 500 MB materialization memory budget
 ZH_LOG_HEALTH = ("compose 健康轮每 30 秒从容器内 127.0.0.1 打的 `GET /api/db-status` 不产生 access log 行（4xx/5xx 仍保留）")
 EN_LOG_HEALTH = ("those hits do not produce access-log lines (4xx/5xx are still kept)")
 
+# #2116:db-status「新库加载失败,仍在用上一纪元」告警句。后端常量
+# backend/ipdb/_registry.py 的 RELOAD_FAILED_WARN_PREFIX 是唯一规范落点,
+# 测试断言与中文手册逐字跟它;英文手册单独一条。
+ZH_RELOAD_FAILED = ("新库加载失败,仍在用上一纪元")
+EN_RELOAD_FAILED = ("Reload failed, still serving the previous epoch")
+
 # #1651 加源流程 data_license 强制核对步的手册句(中英各一;#1578 同型双人组)。
 ZH_LICENSE_GATE = ("加源流程含强制的 data_license 核对步:上游许可原文核不到就缺省不收,仅所有者例外放行时才写 `unknown` 并开补证票")
 EN_LICENSE_GATE = ("The add-source flow includes a mandatory data_license check: if the upstream license text cannot be verified, "
@@ -272,6 +278,28 @@ ROSTER: list[dict[str, Any]] = [
         "why": "#1626 热修:容器日志时间戳读法手册句(en 落点;与 zh 条一起改)",
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": EN_LOG_TS, "text": EN_LOG_TS},
+        "mirrors": [],
+    },
+    # #2116:重建后新库加载失败的照实报句(双人组:zh 带测试与手册镜像,
+    # en 手册单独一条;后端常量是唯一规范落点)。
+    {
+        "id": "reload-failed-warn-prefix",
+        "why": "#2116:db-status 新告警句的中文前缀;后端字面量是唯一规范落点,测试与中文手册跟着改",
+        "canonical": {"path": "backend/ipdb/_registry.py",
+                      "literal": ZH_RELOAD_FAILED, "text": ZH_RELOAD_FAILED},
+        "mirrors": [
+            {"path": "backend/tests/core/test_reload_failed_status.py", "policy": "literal",
+             "text": ZH_RELOAD_FAILED,
+             "fix": "测试断言里的前缀必须逐字等于后端常量"},
+            {"path": "doc/MANUAL.zh-CN.md", "policy": "keyphrase",
+             "fix": "手册句必须逐字含前缀「新库加载失败,仍在用上一纪元」"},
+        ],
+    },
+    {
+        "id": "reload-failed-warn-manual-en",
+        "why": "#2116:英文手册里同一句(与 zh 条一起改)",
+        "canonical": {"path": "doc/MANUAL.md",
+                      "literal": EN_RELOAD_FAILED, "text": EN_RELOAD_FAILED},
         "mirrors": [],
     },
     # 关系段空态句:#1246(5ec1ad137)把 0 结果空态统一为「未查询到关联数据」,

@@ -330,8 +330,24 @@ def _keep_exception_tail(redacted: str, max_chars: int = 200) -> str:
     return block[:max_chars]
 
 
+def _release_stale_key_envs_after_task(source) -> None:
+    """#2116:一轮任务收尾时放掉该源非现役纪元的键库句柄。只对声明了
+    键库的源做(has_keys 缺省 False 不摸表);release_stale_key_envs
+    本身只 pop 不 close、不抛业务异常,这里再兜一层:收尾路径不许因
+    它抛(轮内后续源还要跑)。"""
+    if not getattr(source, "has_keys", False):
+        return
+    try:
+        from . import _strkeys
+        _strkeys.release_stale_key_envs(_strkeys.keys_base(source))
+    except Exception:
+        logger.warning("release stale key envs failed for %s: %s",
+                       getattr(source, "name", "?"), sys.exc_info()[1])
+
+
 def _append_rebuild_failed_row(source_name, store, *, status, exit_code,
-                               error_tail, elapsed_s):
+                               error_tail, elapsed_s,
+                               phase: "str | None" = None):
     """#1628:建库/解析终态失败落卷 rebuild_failed 事件(挂点 =
     _run_task 进程内车道 except 与 _rebuild_via_subprocess 各失败终态;
     cancelled 不落行——用户动作,同下载车道口径)。字段同
@@ -362,7 +378,7 @@ def _append_rebuild_failed_row(source_name, store, *, status, exit_code,
                        source_name, tail_err)
         tail = ""
     try:
-        _rebuild_log.append_rebuild_failed({
+        row = {
             "ts": time.time(),
             "source": source_name,
             "store": store,
@@ -373,7 +389,12 @@ def _append_rebuild_failed_row(source_name, store, *, status, exit_code,
             "error_tail": tail or None,
             "retries": None,
             "elapsed_s": elapsed_s,
-        })
+        }
+        if phase is not None:
+            # #2116:「子进程已提交、父进程加载失败」的行带阶段标记;
+            # 不带 phase 的调用行字节不变(键不出现,不是 null)。
+            row["phase"] = phase
+        _rebuild_log.append_rebuild_failed(row)
     except Exception as append_err:  # noqa: BLE001 — 契约同上(append
         # 本身炸也不穿出任务收尾,#910 挂点同款;worker 线程不许带异常死)
         logger.warning("rebuild-log append failed: %s", append_err)
@@ -1647,7 +1668,10 @@ class UpdateManager:
                     getattr(getattr(source, "_lmdb_base", None), "name", None),
                     status=type(e).__name__, exit_code=None,
                     error_tail=str(e),
-                    elapsed_s=round(time.monotonic() - t_lane0, 3))
+                    elapsed_s=round(time.monotonic() - t_lane0, 3),
+                    phase="post_commit_load")   # #2116:子进程已提交(rc==0),
+                    # 败在父进程加载;ptr 已推进,kind 仍是 rebuild,台账行
+                    # 带阶段标记供运营分辨「提交失败」与「提交成功但没接上」。
                 return False
             # #901:孩子在别的进程,父进程取不到腿耗时 —— 从已转发的
             # committed 行(#670)解析(口径与降级契约见纯函数
@@ -2070,6 +2094,7 @@ class UpdateManager:
                 + (mat_s if mat_s is not None else 0.0))
             self._set_state(task, "done")
         finally:
+            _release_stale_key_envs_after_task(source)   # #2116:先放旧键库句柄
             src_lock.release()
             if host_lock:
                 host_lock.release()
