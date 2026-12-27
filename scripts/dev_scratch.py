@@ -388,7 +388,9 @@ def _make_removable(func, target, _exc) -> None:
         except OSError:
             pass
     # shutil.rmtree 失败在 os.open 上时把 os.open 当 func 传进来,直接 func(target) 少 flags
-    # 抛 TypeError(review-2080 P2-3);用 O_RDONLY 重开目录句柄即可放行后续重试
+    # 抛 TypeError(review-2080 P2-3)。O_RDONLY 重开目录句柄只是让回调正常返回——
+    # rmtree 在回调返回后并不重试 os.open(/usr/lib/python3.12/shutil.py:顶层失败调
+    # onexc 后直接 return,子目录失败调 onexc 后跳到下一项),删不删得掉看回调放开权限的效果
     if func is os.open:
         os.close(os.open(target, os.O_RDONLY))
     else:
@@ -451,8 +453,8 @@ def apply(dev_dir: Path, targets: list[Entry], assume_yes: bool, errors: list[st
         retry = {"onexc": _make_removable} if sys.version_info >= (3, 12) else {"onerror": _make_removable}
         shutil.rmtree(path, **retry)
         if os.path.lexists(path):
-            # 回调吞掉重试错误时 rmtree 会静默返回、目录还在;绝不写日志硬失败(review-2080 P2-3)
-            raise SystemExit(f"停:dev/{e.rel} 删完仍存在(放权限重试没生效),不写日志,先手工处理")
+            # rmtree 在回调返回后不重试 os.open,顶层场景回调已把权限放开、目录还在;绝不写日志硬失败(review-2080 P2-3、R2-2)
+            raise SystemExit(f"停:dev/{e.rel} 删完仍存在,不写日志;权限已放开,重跑 apply 通常即可删掉,仍不行再手工处理")
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         with log.open("a") as fh:
             fh.write(f"{stamp}\t{e.alone}\t{','.join(map(str, e.tickets))}\tdev/{e.rel}\n")
