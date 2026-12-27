@@ -4,7 +4,8 @@
 裁决要点(ADR 0018,docs 仓):登记表是唯一事实源,文档数字由 CI 机器比对。
 - 事实源 = backend/ipdb/_sources/ 目录自动发现的源类(镜像 _registry._discover_sources
   的判定:非 _ 前缀模块内、自带 name+fields 类属性赋值的类);
-- roster 断言里的发现冒烟计数钉和 metadata 快照从本单元起归默认门比、--fix 才写
+- roster 断言里的发现冒烟计数钉、两张 metadata 快照和 infra_noise_filter
+  申报名单从本单元起归默认门比、--fix 才写
   (卡 2 U2b #2029);ops ln 计数和 selftest manifest 计数仍不归本闸管也不改动
   —— 它们是防误删源的绊线,本闸只管「文档宣称数 vs 派生实数」;
 - GitHub About 是仓外对象,不做机器闸;合并后由 scripts/sync_github_about.py 尽力同步,失败只提示不挡合并(merge_pr.py 调用)。(#1378)
@@ -56,8 +57,8 @@ fail-loud 取向:表过十家时「eleven cloud publishers」也红逼人扩数�
 静默放过。
 跑法(仓根):python3 scripts/check_source_counts.py   # 退出码 0=绿,1=红并列 file:line
       python3 scripts/check_source_counts.py --json   # 多一个 pins 键(卡 2 U2a #2029:
-      # 钉文件现值 smoke_count/old_categories/old_reliability/missing_files/unparsed,
-      # 只读不判定;老键与绿门行为一字不变)
+      # 钉文件现值 smoke_count/old_categories/old_reliability/declarers/
+      # missing_files/unparsed,只读不判定;老键与绿门行为一字不变)
       python3 scripts/check_source_counts.py --fix   # 补计数与缺的成员行;值的
       # 变化、撤源多出的行只报不改([人手]),人核后手改(卡 2 U2b #2029)
 """
@@ -323,11 +324,11 @@ def derive_infra_filter(sources_dir: Path = SOURCES_DIR,
 # ── 钉面只读底座(卡 2 U2a,#2029)─────────────────────────
 # 三个「钉」文件:加/撤源时要人手同步的写死值。本节只读不比不写
 # (比对与改写是 U2b/U3 的 check_pins/fix_pins);认锚与将来写盘用同一
-# 一定位(冒烟计数一条正则、快照 ast 顶层 Assign)。
+# 一定位(冒烟计数一条正则、快照 ast 顶层 Assign、名单 ast.Assert 的集合字面量)。
 PIN_FILES = (
     "backend/tests/sources/test_b_family_url_filename_guard.py",   # 冒烟计数钉
     "backend/tests/core/test_metadata_derivation.py",              # OLD_CATEGORIES / OLD_RELIABILITY 快照
-    "backend/tests/sources/test_infra_noise_filter.py",             # infra_noise_filter 申报名单(U3 才开始比和写)
+    "backend/tests/sources/test_infra_noise_filter.py",             # infra_noise_filter 申报名单(U3 起归默认门比、--fix 插名)
 )
 
 # 与 ops/agent-v2/add-lift.mjs 的 collectPinLocations 同一条正则(不依赖
@@ -420,9 +421,57 @@ def _read_snapshot_pin(root: Path, rel: str, var_name: str,
     return value  # 走到这里 node.value 已验过是 ast.Dict,分支恒真(#2038 P3-6)
 
 
+def _find_declarers_asserts(tree: ast.Module) -> list[ast.Assert]:
+    """申报名单认锚(只读与写盘共用一份;卡 2 U3 #2029):ast.Assert、
+    test 是 ast.Compare、运算符恰一个 ast.Eq、比较对象恰一个且是 ast.Set——
+    左边是什么表达式不管(`assert got == {…}` 这种比较,真仓恰 1 处)。"""
+    return [n for n in ast.walk(tree)
+            if isinstance(n, ast.Assert)
+            and isinstance(n.test, ast.Compare)
+            and len(n.test.ops) == 1 and isinstance(n.test.ops[0], ast.Eq)
+            and len(n.test.comparators) == 1
+            and isinstance(n.test.comparators[0], ast.Set)]
+
+
+def _read_declarers_pin(root: Path, rel: str,
+                        unparsed: list[str]) -> list[str]:
+    """读 infra_noise_filter 申报名单(只读;fix_pins 写盘用同一认锚,
+    卡 2 U3 #2029)。任何认不出的形状记进 unparsed 且返回空列表,不抛
+    异常(契约同 _read_snapshot_pin)。认得出返回集合里全部名字,按名排序。"""
+    path = root / rel
+    try:
+        # 只读一遍;按 \n 切行(理由同 _read_snapshot_pin:splitlines 会在
+        # \x0c 等处断行,与 Python 行号口径不一致,end_lineno 会错位,#2038 P3-1)。
+        text = path.read_text(encoding="utf-8")
+        tree = ast.parse(text)
+        lines = text.split("\n")
+    except (OSError, ValueError, SyntaxError):
+        # ValueError:非 UTF-8 或含 NUL(同 #2038 P2-1,不接会穿出「不抛」契约)
+        unparsed.append(
+            f"{rel} 的 infra_noise_filter 申报名单(文件读不了或语法错)")
+        return []
+    hits = _find_declarers_asserts(tree)
+    if len(hits) != 1:
+        unparsed.append(f"{rel} 的 infra_noise_filter 申报名单"
+                        f"(断言认出 {len(hits)} 处,需恰 1 处)")
+        return []
+    node = hits[0]
+    names: list[str] = []
+    for elt in node.test.comparators[0].elts:
+        if not (isinstance(elt, ast.Constant) and isinstance(elt.value, str)):
+            unparsed.append(f"{rel} 的 infra_noise_filter 申报名单"
+                            f"(集合里有不是字符串字面量的元素)")
+            return []
+        names.append(elt.value)
+    if lines[node.end_lineno - 1].strip() != "}":
+        unparsed.append(f"{rel} 的 infra_noise_filter 申报名单"
+                        f"(集合收尾行不是单独一个 }})")
+        return []
+    return sorted(names)
+
+
 def read_pins(root: Path = REPO) -> dict:
-    """读钉文件里各钉的现值(只读;卡 2 U2a,#2029)。申报名单那份
-    (PIN_FILES 第三个,U3 才开始读)本单元只登记文件存在性。任何情况下
+    """读钉文件里三个钉的现值(只读;卡 2 U2a/U3,#2029)。任何情况下
     不抛异常:文件缺 → missing_files;锚点认不出 → unparsed 且对应读数
     留空。--json 不因钉文件缺失退非 0(只报告,不判定)。"""
     missing: list[str] = []
@@ -430,7 +479,8 @@ def read_pins(root: Path = REPO) -> dict:
     smoke_count: int | None = None
     old_categories: dict = {}
     old_reliability: dict = {}
-    smoke_rel, snap_rel, declarers_rel = PIN_FILES  # 第三个(U3 申报名单)只查存在性
+    smoke_rel, snap_rel, declarers_rel = PIN_FILES
+    declarers: list[str] = []
 
     smoke_path = root / smoke_rel
     if not smoke_path.is_file():
@@ -459,9 +509,12 @@ def read_pins(root: Path = REPO) -> dict:
 
     if not (root / declarers_rel).is_file():
         missing.append(declarers_rel)
+    else:
+        declarers = _read_declarers_pin(root, declarers_rel, unparsed)
     return {"smoke_count": smoke_count,
             "old_categories": old_categories,
             "old_reliability": old_reliability,
+            "declarers": declarers,
             "missing_files": missing,
             "unparsed": unparsed}
 
@@ -474,15 +527,18 @@ def check_pins(root: Path, counts: dict, attrs: dict, pins: dict) -> tuple[list[
     """钉面比对(只比不写;卡 2 U2b,#2029)。返回(红句列表, 真比过的钉文件数)。
 
     - 缺文件/锚点认不出:对应文件一处不比,红句照出(措辞附录 B)。
-    - 冒烟计数对登记表派生;快照成员行对登记表派生属性。
+    - 冒烟计数对登记表派生;快照成员行与申报名单对登记表派生属性
+      (申报名单比对派生集合 = 开关字面量为 True 的源;卡 2 U3 #2029)。
     - 属性派生为 None 的源(类体/声明没写字面量):那一行不比缺不缺
-      (写不了也不写),红句照出,进 --fix 的人手清单。
-    - 值不同、快照多行:只报不改(--fix 也不动,人手确认后改)。
+      (写不了也不写),红句照出,进 --fix 的人手清单;申报名单里该源
+      两头都不比(静态读不到继承来的缺省,猜哪边都可能错,代裁 C9)。
+    - 值不同、快照多行、名单多名字:只报不改(--fix 也不动,人手确认后
+      改;裁决 Q24:撤源后登记表已读不到它,自动删会把评审历史一起抹掉)。
     """
     reds: list[str] = []
     compared = 0
     registered = set(counts["registered"])
-    smoke_rel, snap_rel, _ = PIN_FILES
+    smoke_rel, snap_rel, decl_rel = PIN_FILES
     for rel in pins["missing_files"]:
         reds.append(f"钉面文件缺失:{rel}(比对面收缩须同步改本闸)")
     for u in pins["unparsed"]:
@@ -533,6 +589,34 @@ def check_pins(root: Path, counts: dict, attrs: dict, pins: dict) -> tuple[list[
                             f"声明 {b}(值的变化由人手确认后改)")
     if snap_compared:
         compared += 1
+    # 申报名单(卡 2 U3 #2029):只比不写;多出来的名字只报(Q24)。
+    decl_compared = False
+    decl_anchor_bad = (decl_rel in pins["missing_files"]
+                       or any(u.startswith(
+                           f"{decl_rel} 的 infra_noise_filter 申报名单(")
+                           for u in pins["unparsed"]))
+    if not decl_anchor_bad:
+        decl_compared = True
+        underivable = sorted(n for n in registered
+                             if attrs.get(n, {}).get("infra_noise_filter") is None)
+        for n in underivable:
+            reds.append(f"钉面无法派生:{n} 的 infra_noise_filter 不是类体或声明顶层的"
+                        f"字面量(继承来的缺省读不到;写成显式字面量再跑)")
+        want = {n for n in registered - set(underivable)
+                if attrs[n]["infra_noise_filter"] is True}
+        have = set(pins["declarers"])
+        missing_names = sorted(want - have)
+        if missing_names:
+            reds.append(f"infra_noise_filter 申报名单 {decl_rel} "
+                        f"缺 {len(missing_names)} 名:{', '.join(missing_names)}")
+        # 派生 None 的源两头都不比:它既不进 want,也不算「多出来的」(C9)
+        extra_names = sorted(have - want - set(underivable))
+        if extra_names:
+            reds.append(f"infra_noise_filter 申报名单 {decl_rel} "
+                        f"多 {len(extra_names)} 名:{', '.join(extra_names)}"
+                        f"(源已不在登记表,或开关已改成 False;撤源、关开关后手改)")
+    if decl_compared:
+        compared += 1
     return reds, compared
 
 
@@ -574,19 +658,55 @@ def _pin_literal(val: object) -> str:
     return json.dumps(val, ensure_ascii=False) if isinstance(val, str) else repr(val)
 
 
+def _insert_declarers_rows(path: Path, names: list[str]) -> list[str]:
+    """申报名单补名(卡 2 U3 #2029):插在集合最后一个实体行之后、收尾
+    纯注释行之前——从收尾 `}` 的上一行往上跳过空行与纯注释行,停在第一行
+    实体行后面(代裁 C8:收尾那段注释讲的是出列的源,新名字不能插到它
+    后面);停的位置越出集合范围当锚点坏处理(raise,一处不写)。名字
+    由调用点 fix_pins 排好序,一次落盘;行尾票号写「待补」,由人在同一 PR 补(Q27)。换行符
+    沿用原文件。返回 FIX 行文本。"""
+    with path.open(encoding="utf-8", newline="") as f:
+        text = f.read()
+    pad = "\r" if "\r\n" in text else ""
+    tree = ast.parse(text)
+    lines = text.split("\n")
+    hits = _find_declarers_asserts(tree)
+    if len(hits) != 1:
+        raise ValueError(f"{path} 的申报名单断言认出 {len(hits)} 处,需恰 1 处")
+    node = hits[0]
+    idx = node.end_lineno - 2   # 收尾 `}` 的上一行(0 基)
+    while idx >= 0 and (not lines[idx].strip()
+                        or lines[idx].lstrip().startswith("#")):
+        idx -= 1
+    if idx < node.lineno - 1 or idx >= node.end_lineno - 1:
+        raise ValueError(f"{path} 的申报名单插入位置越出集合范围")
+    new_lines = [
+        f'        "{n}",   # 待补评审票号'
+        f"(由 scripts/check_source_counts.py --fix 插入;写上日期和一句为什么开)"
+        + pad
+        for n in names]
+    lines[idx + 1:idx + 1] = new_lines
+    with path.open("w", encoding="utf-8", newline="") as f:
+        f.write("\n".join(lines))
+    return [f"infra_noise_filter 申报名单 插入 {n}({path})" for n in names]
+
+
 def fix_pins(root: Path, counts: dict, attrs: dict,
              pins: dict) -> tuple[list[str], list[str], list[str]]:
-    """钉面改写(--fix 才调;卡 2 U2b,#2029)。只补两形状:冒烟计数换数
+    """钉面改写(--fix 才调;卡 2 U2b/U3,#2029)。补三形状:冒烟计数换数
     (只换 _SMOKE_PIN_RE 捕的数字,行内注释逐字不动)、快照缺的成员行
-    (插在收尾 `}` 行之前,名字排序,格式 `    "名": "类别",` / `    "名": 0.95,`)。
-    值不同、快照多行、属性派生 None → 人手清单;缺文件/锚点认不出 →
+    (插在收尾 `}` 行之前,名字排序,格式 `    "名": "类别",` / `    "名": 0.95,`)、
+    申报名单缺的名字(插在集合最后一个实体行之后,票号写「待补」由人补,
+    裁决 Q27)。值不同、快照多行、名单多名字(裁决 Q24:撤源后登记表
+    已读不到它,自动删会把评审历史一起抹掉)、属性派生 None(申报名单
+    两头都不比,代裁 C9)→ 人手清单;缺文件/锚点认不出 →
     blocked(整次一处不写——开头已早退,下面不再判)。返回(FIX 行, 人手行, blocked 红句)。措辞
     与 check_pins 逐字同源(附录 B),改一处要改两处。"""
     fixed: list[str] = []
     manual: list[str] = []
     blocked: list[str] = []
     registered = set(counts["registered"])
-    smoke_rel, snap_rel, _ = PIN_FILES
+    smoke_rel, snap_rel, decl_rel = PIN_FILES
     for rel in pins["missing_files"]:
         blocked.append(f"钉面文件缺失:{rel}(比对面收缩须同步改本闸)")
     for u in pins["unparsed"]:
@@ -647,6 +767,29 @@ def fix_pins(root: Path, counts: dict, attrs: dict,
                               f"声明 {b}(值的变化由人手确认后改)")
     if insert_plan and snap_path.is_file():
         fixed += _insert_snap_rows(snap_path, insert_plan)
+
+    # 申报名单补名(卡 2 U3 #2029):缺的名字由登记表派生插进名单,行尾
+    # 票号写「待补」(Q27),只这一次进人手清单;之后的门不盯「待补」(C10,
+    # 加盯防=新增红条件,裁决没说,留给所有者)。多出来的名字只报不删(Q24)、
+    # 派生 None 的源两头都不比(C9)——都只进人手清单。
+    underivable = sorted(n for n in registered
+                         if attrs.get(n, {}).get("infra_noise_filter") is None)
+    for n in underivable:
+        manual.append(f"钉面无法派生:{n} 的 infra_noise_filter 不是类体或声明顶层的"
+                      f"字面量(继承来的缺省读不到;写成显式字面量再跑)")
+    want = {n for n in registered - set(underivable)
+            if attrs[n]["infra_noise_filter"] is True}
+    have = set(pins["declarers"])
+    missing_names = sorted(want - have)
+    extra_names = sorted(have - want - set(underivable))
+    if extra_names:
+        manual.append(f"infra_noise_filter 申报名单 {decl_rel} "
+                      f"多 {len(extra_names)} 名:{', '.join(extra_names)}"
+                      f"(源已不在登记表,或开关已改成 False;撤源、关开关后手改)")
+    if missing_names:
+        fixed += _insert_declarers_rows(root / decl_rel, missing_names)
+        for n in missing_names:
+            manual.append(f"infra_noise_filter 申报名单新增 {n}:行尾评审票号待补")
     return fixed, manual, blocked
 
 
@@ -1655,7 +1798,8 @@ def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     errors += check_publisher_docs(root, pub_total)
     scan_errors, scan_stats = scan_repo(root, counts, verbose=scan_verbose)
     errors += scan_errors
-    # 钉面(卡 2 U2b,#2029):冒烟计数钉 + 两张 metadata 快照并入默认比对。
+    # 钉面(卡 2 U2b,#2029):冒烟计数钉 + 两张 metadata 快照并入默认比对;
+    # U3 起 infra_noise_filter 申报名单同比、--fix 插名。
     pin_reds, pins_compared = check_pins(root, counts, attrs, read_pins(root))
     errors += pin_reds
     hygiene = exception_table_problems()
@@ -1760,7 +1904,8 @@ def main(argv: list[str] | None = None) -> int:
                          " --counts 吃)")
     ap.add_argument("--fix", action="store_true",
                     help="改写模式:逐句数字腿按登记表派生值同形态写回,含钉面"
-                         "(冒烟计数钉、metadata 快照;卡 2 U2b #2029);名单/表格腿"
+                         "(冒烟计数钉、metadata 快照、infra_noise_filter 申报名单;"
+                         "卡 2 U2b/U3 #2029);手册名单/表格腿"
                          "与通扫层只报不改([人手]);收尾重跑报告模式,红=退出 1")
     args = ap.parse_args(argv)
     if args.json and args.fix:

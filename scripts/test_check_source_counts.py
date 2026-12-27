@@ -73,8 +73,8 @@ def test_main_json_real_repo(capsys):
         assert data[k] == v, (k, data[k], v)
     assert data["cloud_publishers"] == csc.derive_cloud_publishers()
     assert set(data["pins"]) == {"smoke_count", "old_categories",
-                                 "old_reliability", "missing_files",
-                                 "unparsed"}
+                                 "old_reliability", "declarers",
+                                 "missing_files", "unparsed"}
     assert data["pins"]["smoke_count"] == len(data["registered"])
     assert "GREEN" not in out.out and "RED" not in out.out
 
@@ -93,6 +93,8 @@ def test_main_json_fixture_root(tmp_path, capsys):
     # 与夹具登记派生一致;--json 只报告不判定,退出码不受钉面影响。
     assert data["pins"]["missing_files"] == []
     assert data["pins"]["smoke_count"] == len(c["registered"])
+    # 卡 2 U3:夹具申报名单是真仓一致副本 → 与真仓派生一致
+    assert data["pins"]["declarers"] == csc.read_pins()["declarers"]
 
 
 def test_main_json_bad_registry_fails_loud(tmp_path, capsys):
@@ -1680,7 +1682,8 @@ def test_glossary_infra_decl_counts_flipped_red(tmp_path):
 def test_roster_attrs_real_repo_matches_pins():
     """真仓:每个登记源恰有 category/reliability/infra_noise_filter 三个键,
     名单与 derive_counts 的 registered 一致;两张 metadata 快照逐名相同
-    (可靠度按数值比)。全部登记源的三样字面量设计者量过都在类体/声明顶层写了。"""
+    (可靠度按数值比);申报名单与派生集合一致(卡 2 U3)。全部登记源的
+    三样字面量设计者量过都在类体/声明顶层写了。"""
     attrs = csc.derive_roster_attrs()
     registered = csc.derive_counts()["registered"]
     assert sorted(attrs) == registered
@@ -1697,6 +1700,9 @@ def test_roster_attrs_real_repo_matches_pins():
         assert cat == attrs[name]["category"], name
     for name, rel in pins["old_reliability"].items():
         assert float(rel) == float(attrs[name]["reliability"]), name
+    # 卡 2 U3:申报名单 = 开关字面量 True 的源
+    assert set(pins["declarers"]) == {
+        n for n, v in attrs.items() if v["infra_noise_filter"] is True}
 
 
 def test_roster_attrs_missing_literal_is_none(tmp_path):
@@ -1739,11 +1745,16 @@ def test_roster_attrs_declaration_values(tmp_path):
 
 
 def test_read_pins_real_repo():
-    """真仓:冒烟计数钉 = 登记总数;文件不缺、锚点全认得出。"""
+    """真仓:冒烟计数钉 = 登记总数;文件不缺、锚点全认得出;申报名单
+    有序且与派生集合一致(卡 2 U3)。"""
     pins = csc.read_pins()
     assert pins["smoke_count"] == len(csc.derive_counts()["registered"])
     assert pins["missing_files"] == []
     assert pins["unparsed"] == []
+    attrs = csc.derive_roster_attrs()
+    assert pins["declarers"] == sorted(pins["declarers"])
+    assert set(pins["declarers"]) == {
+        n for n, v in attrs.items() if v["infra_noise_filter"] is True}
 
 
 def test_read_pins_missing_files(tmp_path):
@@ -1753,6 +1764,7 @@ def test_read_pins_missing_files(tmp_path):
     assert pins["smoke_count"] is None
     assert pins["old_categories"] == {}
     assert pins["old_reliability"] == {}
+    assert pins["declarers"] == []
     assert pins["unparsed"] == []
 
 
@@ -2066,9 +2078,191 @@ def test_pins_value_and_extra_rows_manual_only(tmp_path, capsys):
 
 
 def test_report_green_line_counts_pins(capsys):
-    """绿行的「钉 N 份」按这一轮真比过的钉文件数现算(本单元 2 份,申报名单
-    是 U3)。"""
+    """绿行的「钉 N 份」按这一轮真比过的钉文件数现算(卡 2 U3 起申报名单
+    并进比对,3 份)。"""
     assert csc.main([]) == 0
     out = capsys.readouterr().out
-    assert "、钉 2 份" in out, out
-    assert "钉 3 份" not in out
+    assert "、钉 3 份" in out, out
+    assert "钉 2 份" not in out
+
+
+# ── 卡 2 U3:infra_noise_filter 申报名单 ───────────────────────
+
+_DECL_REL = csc.PIN_FILES[2]
+_FIX_INSERT_TAIL = ("   # 待补评审票号(由 scripts/check_source_counts.py "
+                    "--fix 插入;写上日期和一句为什么开)")
+
+
+def _fake_noise_source(root, *, noise=True):
+    """U3 用的假源(与 _add_fake_source 同形,开关可指定):noise=True
+    时类体写 infra_noise_filter = True。"""
+    lines = ['class ZzNewSrc:', '    name = "zz_new_src"',
+             '    fields = ["ip"]', '    category = "threat"',
+             '    reliability = 0.9']
+    if noise:
+        lines.append("    infra_noise_filter = True")
+    (root / "backend/ipdb/_sources/zz_new_src.py").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _delete_two_roster_names(text):
+    """把 myip_ms 与 tweetfeed 从申报名单集合里撤掉(造「缺 2 名」;
+    只碰集合行,docstring 里的斜杠连写不匹配)。"""
+    text = text.replace('"phishing_database", "myip_ms", "cps_collected_iocs"',
+                        '"phishing_database", "cps_collected_iocs"')
+    return text.replace('"tweetfeed", "dataplane"', '"dataplane"')
+
+
+def test_declarers_stale_red_fix_inserts_name(tmp_path, capsys):
+    """开关 True 的源登记表有、名单没有 → 默认门红出申报名单缺名句;
+    --fix 插在最后一个实体行(codelake_hashes)之后、收尾出列注释之前
+    (代裁 C8),插行票号写「待补」并进人手清单。撤掉 check_pins 的申报名单
+    缺名红句或 fix_pins 的 _insert_declarers_rows 调用,本条红。"""
+    root = _fixture_root(tmp_path)
+    _fake_noise_source(root)
+    assert csc.main(["--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert (f"infra_noise_filter 申报名单 {_DECL_REL} "
+            f"缺 1 名:zz_new_src") in out, out[-2000:]
+    capsys.readouterr()
+    assert csc.main(["--fix", "--root", str(root)]) == 1  # eval 例外预填,照旧红
+    out = capsys.readouterr().out
+    assert "FIX infra_noise_filter 申报名单 插入 zz_new_src(" in out, out[-2000:]
+    assert ("[人手] infra_noise_filter 申报名单新增 "
+            "zz_new_src:行尾评审票号待补") in out
+    after = (root / _DECL_REL).read_text(encoding="utf-8")
+    inserted = f'        "zz_new_src",{_FIX_INSERT_TAIL}\n'
+    assert after.count(inserted) == 1
+    codelake_line = next(l for l in after.split("\n")
+                         if l.startswith('        "codelake_hashes"'))
+    assert inserted in after.split(codelake_line, 1)[1], "插在 codelake_hashes 行之后"
+    assert "# phishdestroy 出列" in after.split(inserted, 1)[1], "插在出列注释之前"
+    assert "assert len(sources) == 100" in (root / _SMOKE_REL).read_text(encoding="utf-8")
+    assert '    "zz_new_src": "threat",\n' in (root / _SNAP_REL).read_text(encoding="utf-8")
+
+
+def test_declarers_false_source_not_inserted(tmp_path, capsys):
+    """开关 False 的源不进名单:登记多了它,默认门申报名单一句不出,
+    --fix 也不碰名单文件(字节级不变)。撤掉派生集合里的 is True 过滤,
+    本条红。"""
+    root = _fixture_root(tmp_path)
+    _add_fake_source(root)   # infra_noise_filter = False
+    before = (root / _DECL_REL).read_bytes()
+    assert csc.main(["--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "申报名单" not in out, out[-2000:]
+    assert csc.main(["--fix", "--root", str(root)]) == 1
+    capsys.readouterr()
+    assert (root / _DECL_REL).read_bytes() == before
+
+
+def test_declarers_extra_name_manual_only(tmp_path, capsys):
+    """名单多出来的名字(撤源后的幽灵行):--fix 只报不改,行原样留着
+    (裁决 Q24)。删掉 extra_names 只进人手清单的分支,本条红。"""
+    root = _fixture_root(tmp_path)
+    p = root / _DECL_REL
+    t = p.read_text(encoding="utf-8")
+    t = t.replace("    assert got == {\n",
+                  '    assert got == {\n        "ghost_src",   # test\n', 1)
+    p.write_text(t, encoding="utf-8")
+    before = p.read_bytes()
+    assert csc.main(["--fix", "--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert (f"[source-counts] [人手] infra_noise_filter 申报名单 {_DECL_REL} "
+            f"多 1 名:ghost_src") in out, out[-2000:]
+    assert "撤源、关开关后手改" in out
+    assert p.read_bytes() == before
+
+
+def test_declarers_fix_two_names_sorted_byte_exact(tmp_path, capsys):
+    """缺两名(调用点 fix_pins 已按名排序)一次落盘,与手工构造的目标逐字节
+    一致;再跑一遍零改动(幂等)。撤掉 fix_pins 里的 `sorted(want - have)`,
+    本条红(顺序乱)。"""
+    root = _fixture_root(tmp_path)
+    p = root / _DECL_REL
+    original = p.read_text(encoding="utf-8")
+    codelake_line = next(l for l in original.split("\n")
+                         if l.startswith('        "codelake_hashes"'))
+    head, _, tail = original.partition(codelake_line)
+    head = _delete_two_roster_names(head)
+    p.write_text(head + codelake_line + tail, encoding="utf-8")
+    assert csc.main(["--fix", "--root", str(root)]) == 0
+    out = capsys.readouterr().out
+    for n in ("myip_ms", "tweetfeed"):
+        assert f"FIX infra_noise_filter 申报名单 插入 {n}(" in out
+        assert f"申报名单新增 {n}:行尾评审票号待补" in out
+    inserted = "".join(
+        f'        "{n}",{_FIX_INSERT_TAIL}\n' for n in ("myip_ms", "tweetfeed"))
+    assert tail.startswith("\n")
+    assert p.read_text(encoding="utf-8") == (
+        head + codelake_line + "\n" + inserted + tail[1:])
+    capsys.readouterr()
+    before = p.read_bytes()
+    assert csc.main(["--fix", "--root", str(root)]) == 0
+    out2 = capsys.readouterr().out
+    assert p.read_bytes() == before
+    assert "申报名单 插入" not in out2, "第二遍零改动"
+
+
+def test_declarers_yaml_source_inserted(tmp_path, capsys):
+    """sources.d 声明的开关 True 源同样进派生集合:--fix 把声明源
+    decl_one 插进名单、插在最后一个实体行之后。声明腿真仓源不在
+    (with_declarations=False),派生 None 的一堆红句照出,退出码不断言。"""
+    root = _fixture_root(tmp_path, with_declarations=False)
+    decl_dir = root / "backend/ipdb/sources.d"
+    decl_dir.mkdir(parents=True)
+    (decl_dir / "zz_decl_src.yaml").write_text(
+        _DECL_GOOD + "reliability: 0.5\ninfra_noise_filter: true\n",
+        encoding="utf-8")
+    assert csc.main(["--fix", "--root", str(root)]) == 1  # eval 例外预填
+    out = capsys.readouterr().out
+    assert "FIX infra_noise_filter 申报名单 插入 decl_one" in out, out[-2000:]
+    after = (root / _DECL_REL).read_text(encoding="utf-8")
+    inserted = f'        "decl_one",{_FIX_INSERT_TAIL}\n'
+    assert after.count(inserted) == 1
+    codelake_line = next(l for l in after.split("\n")
+                         if l.startswith('        "codelake_hashes"'))
+    assert after.split(codelake_line, 1)[1].startswith("\n" + inserted)
+
+
+def test_declarers_anchor_broken_writes_nothing(tmp_path, capsys):
+    """名单锚点坏(断言改 !=,认出 0 处)+ 集合缺名 → 同快照的 blocked
+    口径:钉面无法改写、一处不写、名单文件字节不变、退 1。删掉 fix_pins
+    开头的锚点早退,本条红(会把名单当空集重写)。"""
+    root = _fixture_root(tmp_path)
+    _stale_pins(root)
+    p = root / _DECL_REL
+    t = _delete_two_roster_names(p.read_text(encoding="utf-8"))
+    t = t.replace("assert got == {", "assert got != {")
+    p.write_text(t, encoding="utf-8")
+    before = p.read_bytes()
+    assert csc.main(["--fix", "--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert f"{_DECL_REL} 的 infra_noise_filter 申报名单(断言认出 0 处,需恰 1 处)" in out
+    assert "钉面认不出" in out and "钉面无法改写" in out and "一处没写" in out
+    assert p.read_bytes() == before
+
+
+def test_read_pins_unparsed_declarer_shapes(tmp_path):
+    """认不出的五种形状各自记 unparsed、名单留空,不抛异常:断言右边不是
+    集合字面量、恰两个同形断言、集合里有非字符串元素、收尾 } 与末名同行、
+    文件语法错。撤掉 _read_declarers_pin 任一道形状检查,对应小节红。"""
+    variants = {
+        "not_set": 'got = {"a"}\nassert got == set(["a"])\n',
+        "two_asserts": ('got = {"a"}\nassert got == {"a"}\n'
+                        'assert got == {"a"}\n'),
+        "int_element": 'got = {"a"}\nassert got == {"a", 1}\n',
+        "brace_same_line": 'got = {"a"}\nassert got == {\n    "a"}\n',
+        "syntax_error": "def f(:\n    pass\n",
+    }
+    for tag, body in variants.items():
+        root = tmp_path / tag
+        src = root / _DECL_REL
+        src.parent.mkdir(parents=True)
+        src.write_text(body, encoding="utf-8")
+        pins = csc.read_pins(root)
+        assert pins["declarers"] == [], (tag, pins)
+        hits = [u for u in pins["unparsed"]
+                if "infra_noise_filter 申报名单" in u]
+        assert len(hits) == 1, (tag, pins["unparsed"])
+        assert hits[0].startswith(_DECL_REL), (tag, hits)

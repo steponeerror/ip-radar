@@ -207,7 +207,9 @@ def test_reviewed_sources_declare_filter():
 
 
 def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
-    """开关打开面 = 恰好这十八个源:事故源(#514 评审建议立,#531 起
+    """开关打开面 = 登记表里声明 `infra_noise_filter = True` 的源,不写死
+    人数(名单行由 python3 scripts/check_source_counts.py --fix 同步;
+    下面括号里是逐源历史):事故源(#514 评审建议立,#531 起
     其余存量源显式 False 钉行为不变)+ voipbl(#642,2026-11-29 接入)
     + ciarm(#641,2026-11-29 预防性翻开——当日本地快照里名单 ∩ curated = 0,
     不是事故源)+ maltrail_mass_scanner(#685,2026-11-30 接入,#531 新源
@@ -222,9 +224,11 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     + phishing_database(#1452,2026-12-19 接入,#531 新源默认开;无 IP 行,
     开关惰性)
     + sgitf_ai_agents(#1457,2026-12-19 接入,#531 新源默认开;无 IP 面 no-op):
-    哪个源没过评审就打开开关
-    (多出一个名字)、或十八个里哪个声明被删,都在这里红。新增事故源
-    接入或翻开存量源时先改这里。ziyadnz(2026-10-18 初代事故源)随
+    哪个源没过评审就打开开关;名单比登记表派生集合多出名字、或名单里
+    哪个源的声明被删,都在这里红。名单行的增删由
+    python3 scripts/check_source_counts.py --fix 按登记表派生同步
+    (--fix 插的行尾票号写「待补」,由人在同一 PR 补上日期和一句为什么开)。
+    ziyadnz(2026-10-18 初代事故源)随
     2026-12-02 撤源出列。"""
     import ipdb._registry as reg
 
