@@ -698,10 +698,12 @@ def test_conflict_flow_missing_worktree_suggests_correct_commands(
 
 def _merge_runner(*, dirty: bool = False, wt_present: bool = True,
                   merge_rc: int = 0, state: str = "OPEN",
-                  head_branch: str = "master") -> _ScriptedRun:
+                  head_branch: str = "master",
+                  remote_present: bool = True) -> _ScriptedRun:
     """合并腿脚本:merge_rc / state 钉「退码 1 但已 MERGED 算成功 vs OPEN 退 1
     不动工作树」(二审 P2-1),head_branch 是主检出的当前分支名(非 master
-    时 _ensure_main_on_master 先拒,二审 P2-4)。"""
+    时 _ensure_main_on_master 先拒,二审 P2-4)。remote_present = 远端分支
+    是否还在(#2094:False 时 ls-remote 退 2)。"""
     porcelain = _porcelain(head_branch) if wt_present else f"worktree /main\nbranch refs/heads/{head_branch}\n\n"
     status_out = " M progress.md\n" if dirty else ""
     return _ScriptedRun([
@@ -713,6 +715,11 @@ def _merge_runner(*, dirty: bool = False, wt_present: bool = True,
         (lambda c: c[:2] == ["git", "status"], subprocess.CompletedProcess([], 0, status_out, "")),
         (lambda c: c[:3] == ["git", "worktree", "remove"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[:2] == ["git", "branch"], subprocess.CompletedProcess([], 0, "", "")),
+        # #2094:合并收尾显式删远端分支(查 + 删);remote_present=False 模拟远端已不在
+        (lambda c: c[:2] == ["git", "ls-remote"],
+         subprocess.CompletedProcess([], 0 if remote_present else 2,
+                                     "deadbeef\trefs/heads/x\n" if remote_present else "", "")),
+        (lambda c: c[:2] == ["git", "push"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[:2] == ["git", "pull"], subprocess.CompletedProcess([], 0, "", "")),
         (lambda c: c[0] == "python3" and c[1].endswith("check_changelog_structure.py"), subprocess.CompletedProcess([], 0, "", "")),
         # #1494:合并收尾在结构闸之后补查全仓冲突标记,默认绿
@@ -720,6 +727,60 @@ def _merge_runner(*, dirty: bool = False, wt_present: bool = True,
         # #1378:合并收尾会调 About 同步,默认返回 0(stdout 模拟一行真实输出)
         (lambda c: c[0] == "python3" and c[1].endswith("sync_github_about.py"), subprocess.CompletedProcess([], 0, "已一致(About 数字与现读数相同)。", "")),
     ])
+
+
+def test_merge_flow_remote_branch_deleted_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2094:合并成功 → 远端删除命令恰好发出一次,且 gh pr merge 不再带
+    --delete-branch(改为脚本显式 git push origin --delete)。"""
+    runner = _merge_runner()
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    rc = merge_pr._merge_flow(1, BRANCH, pathlib.Path("/main"))
+    assert rc == 0, f"合并腿应退 0,实际 {rc}"
+    pushes = [c for c, _ in runner.calls if c[:2] == ["git", "push"]]
+    assert pushes == [["git", "push", "origin", "--delete", BRANCH]], \
+        f"远端删除应恰好一次且形态固定:{pushes}"
+    merges = [c for c, _ in runner.calls if c[:3] == ["gh", "pr", "merge"]]
+    assert merges and "--delete-branch" not in merges[0], f"gh pr merge 不应再带 --delete-branch:{merges}"
+    order = [" ".join(c) for c, _ in runner.calls]
+    assert next(i for i, o in enumerate(order) if o.startswith("git push")) > \
+        next(i for i, o in enumerate(order) if o.startswith("git branch")), "远端删除应在删本地分支之后"
+
+
+def test_merge_flow_remote_already_gone_no_push(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2094:远端已不在(ls-remote 退 2)→ 不发 push 删除,退码仍 0。"""
+    runner = _merge_runner(remote_present=False)
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    rc = merge_pr._merge_flow(1, BRANCH, pathlib.Path("/main"))
+    assert rc == 0, f"远端已不在时应退 0,实际 {rc}"
+    assert not any(c[:2] == ["git", "push"] for c, _ in runner.calls), \
+        "远端已不在却发了 push 删除"
+
+
+def test_main_merged_rerun_also_cleans_remote(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2094:CAT_MERGED 重跑出口(首跑 UNKNOWN、重跑时已 MERGED 那条路)
+    也走同一套收尾——远端删除命令要发出。旧出口什么都不删,本用例必红。"""
+    pr = json.loads(FIXTURE_MERGED.read_text(encoding="utf-8"))
+    runner = _ScriptedRun([
+        (lambda c: c[:3] == ["git", "rev-parse", "--git-common-dir"], subprocess.CompletedProcess([], 0, "/main/.git\n", "")),
+        (lambda c: c[:3] == ["gh", "pr", "view"], subprocess.CompletedProcess([], 0, json.dumps(pr), "")),
+        (lambda c: c[:3] == ["git", "worktree", "list"], subprocess.CompletedProcess([], 0, _porcelain(), "")),
+        (lambda c: c[:2] == ["git", "rev-parse"], subprocess.CompletedProcess([], 0, "master\n", "")),
+        (lambda c: c[:3] == ["git", "status"], subprocess.CompletedProcess([], 0, "", "")),
+        (lambda c: c[:3] == ["git", "worktree", "remove"], subprocess.CompletedProcess([], 0, "", "")),
+        (lambda c: c[:2] == ["git", "branch"], subprocess.CompletedProcess([], 0, "", "")),
+        (lambda c: c[:2] == ["git", "ls-remote"], subprocess.CompletedProcess([], 0, "deadbeef\trefs/heads/x\n", "")),
+        (lambda c: c[:2] == ["git", "push"], subprocess.CompletedProcess([], 0, "", "")),
+        (lambda c: c[:2] == ["git", "pull"], subprocess.CompletedProcess([], 0, "", "")),
+        (lambda c: c[0] == "python3" and c[1].endswith("check_changelog_structure.py"), subprocess.CompletedProcess([], 0, "", "")),
+        (lambda c: c[0] == "python3" and c[1].endswith("check_conflict_markers.py"), subprocess.CompletedProcess([], 0, "", "")),
+        (lambda c: c[0] == "python3" and c[1].endswith("sync_github_about.py"), subprocess.CompletedProcess([], 0, "", "")),
+    ])
+    monkeypatch.setattr(merge_pr, "_run", runner)
+    monkeypatch.setattr(sys, "argv", ["merge_pr.py", "1324"])
+    rc = merge_pr.main()
+    assert rc == 0, f"已合并重跑应退 0,实际 {rc}"
+    assert any(c == ["git", "push", "origin", "--delete", pr["headRefName"]]
+               for c, _ in runner.calls), "CAT_MERGED 重跑没删远端分支"
 
 
 def test_merge_flow_merge_before_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:

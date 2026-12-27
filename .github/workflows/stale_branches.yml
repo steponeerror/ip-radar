@@ -1,0 +1,63 @@
+# 远端分支积压检查门(#2094,2026-12-27):每天把没人管的远端分支报出来。
+# 背景:merge_pr.py 的 gh --delete-branch 从未在远端可靠生效(事实包
+# docs/reports/2026-12-27-branch-bloat/facts.md §3),71 个已合并分支堆在
+# 远端;另有推了不开 PR 的分支没有任何机制管。检查脚本只读,本工作流只开 /
+# 评论 / 关工单,不删任何分支——删除永远人工确认后手动做。
+# 权限最小:检查不需要写代码(contents: read),gh pr list 需要
+# pull-requests: read,开 / 评论 / 关工单需要 issues: write
+# (human_label.yml #2027 的教训:多余的写权限会在启动阶段 startup_failure)。
+# 红了退 1 → 开一张标题固定「远端分支积压」的工单(已有同名开着的就评论
+# 一条);绿了退 0 → 把这张工单关掉(修复后的自愈闭环)。
+name: Stale branches check
+
+on:
+  schedule:
+    - cron: "30 3 * * *" # 每天 03:30 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out scripts
+        uses: actions/checkout@v4
+      - name: Run stale-branch gate
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/check_stale_branches.py --json > stale-branches.json || true
+          if python3 scripts/check_stale_branches.py; then
+            echo "result=clean" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=stale" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Close resolved issue (clean run)
+        if: steps.gate.outputs.result == 'clean'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh issue list --search "远端分支积压 in:title" --state open --json number --jq '.[0].number' || true)
+          if [ -n "$n" ]; then
+            gh issue close "$n" -c "本轮检查无命中,积压已清完,自动关闭。"
+          fi
+      - name: Open or comment on issue (stale run)
+        if: steps.gate.outputs.result == 'stale'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          body="$(cat stale-branches.json)
+
+          逐个人工确认后 \`git push origin --delete <分支>\` 或重开 PR;本工作流不删分支。"
+          n=$(gh issue list --search "远端分支积压 in:title" --state open --json number --jq '.[0].number' || true)
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body "$body"
+          else
+            gh issue create --title "远端分支积压" --body "$body"
+          fi
