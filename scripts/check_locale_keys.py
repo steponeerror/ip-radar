@@ -53,7 +53,7 @@ Dynamic key families found during #1630 triage (covered automatically by rule
 
 Scanned roots: frontend/src (including tests — deleting a key a test asserts
 on would break the suite), frontend/index.html, backend/ipdb, backend/routers,
-backend/main.py,
+backend/main.py, backend/startup.py,
 ops/src, ops/e2e, scripts/ — anything that might build or consume a key string
 (backend 下发 strings, ops scripts). The gate's own file and its self-test are skipped
 (review-1647 P2.2 + r2 P1-B): their docstrings/fixtures quote dynamic
@@ -80,6 +80,7 @@ SCAN_ROOTS = [
     REPO / "backend/ipdb",
     REPO / "backend/routers",
     REPO / "backend/main.py",
+    REPO / "backend/startup.py",
     REPO / "ops/src",
     REPO / "ops/e2e",
     REPO / "scripts",

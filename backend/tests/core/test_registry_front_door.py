@@ -5,7 +5,7 @@
 #555 9a 在 _registry 开了公开读/写门(sources()/disabled_names()/
 strategies()/install_sources()/set_disabled()/set_private_names()/
 swap_strategies()),写语义与旧直写逐点一致(含缓存失效),生产借道清零。
-本文件把「不许再借道」钉成 CI 门。扫描面 = backend/main.py、
+本文件把「不许再借道」钉成 CI 门。扫描面 = backend/main.py、backend/startup.py、
 backend/ipdb/**(不含 _registry.py 本体)、backend/scripts/、仓根 scripts/
 (#555 返工:前两版漏了两个 scripts/ 面,子进程脚本进程内测试看不见,
 CI core 逐文件跑才红)。出现对被监护名的赋值/rebinding/setattr/getattr、

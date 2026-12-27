@@ -59,7 +59,7 @@ def _client(admin=False):
 
     admin=True 时(Task 3 起管理端点要超管;调用方必须同时请求 auth_env
     fixture 钉 env,否则登录会 fail-closed 503 而炸):https base_url 让
-    Secure cookie 可回发;lifespan(main.py 尾部)用 auth_env 钉的 tmp
+    Secure cookie 可回发;lifespan(startup.py)用 auth_env 钉的 tmp
     auth db init+bootstrap,进入 with 后登录超管。"""
     import main
     import startup

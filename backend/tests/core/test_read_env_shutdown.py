@@ -7,6 +7,7 @@ lmdb.open 再开同一路径 → py-lmdb "already open in this process"。修法
 钉在 test_registry_sources_not_frozen_to_repo_data);②close_read_envs()
 关闭口 + lifespan finally 接线(本文件钉)。
 """
+from pathlib import Path
 
 import pytest
 
@@ -92,3 +93,21 @@ def test_lifespan_body_exception_still_closes_read_envs(
 
     asyncio.run(run())
     assert calls == ["closed"]
+
+
+def test_registry_sources_not_frozen_to_repo_data():
+    """路径冻结钉(#909 根因①):注册表在 ipdb 导入期冻结的源库路径
+    不得指向真 <backend>/data——删 conftest 顶部的导入前兜底块,此用例
+    红(测试进程重新写真目录,.ptr 残留 + dedup 体检门假红回归)。"""
+    import ipdb
+    from ipdb._registry import sources
+
+    repo_data = (Path(ipdb.__file__).resolve().parent.parent / "data")
+    assert sources(), "注册表为空:导入期源发现没跑,钉子失效"
+    for s in sources():
+        frozen = str(Path(str(s._path)).resolve())
+        assert not frozen.startswith(str(repo_data)), (
+            f"源 {s.name} 的路径 {s._path} 冻结在真 backend/data——"
+            "conftest 顶部导入前兜底被删/失效(#909 路径冻结回归),"
+            "或 shell 里 export 了真目录(#1151 起顶部一律覆盖为临时目录,"
+            "除非显式设 IP_RADAR_ACCEPT_REAL_DATA=1,冻结钉同样红)")

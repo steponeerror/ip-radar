@@ -491,6 +491,7 @@ def _warn_public_demo_misconfig() -> None:
             'IP_RADAR_PUBLIC_DEMO=%s has no effect; the only value that '
             'enables public demo mode is exactly "1"', raw)
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _warn_unknown_private_sources()

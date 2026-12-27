@@ -99,7 +99,7 @@ _FROM_MODULE = object()   # boot_snapshot 哨兵:缺省 = 用导入期捕获的�
 
 
 def load(boot_snapshot=_FROM_MODULE) -> None:
-    """lifespan 早期调用(#741 接线表 main.py lifespan 一行)。
+    """lifespan 早期调用(#741 接线表 startup.py lifespan 一行)。
 
     UI 列表非空 → 覆盖 env(UI 优先裁决);列表空/文件缺 → 回落启动快照
     (部署零变化门槛:文件不存在 = 环境与现状逐字节等价)。防御:非 dict

@@ -70,6 +70,7 @@ def scan_files() -> list[tuple[str, Path]]:
     for root in ("backend/ipdb", "backend/scripts", "scripts"):
         files += [p for p in (REPO / root).rglob("*.py")]
     files.append(REPO / "backend/main.py")
+    files.append(REPO / "backend/startup.py")
     return sorted((p.relative_to(REPO).as_posix(), p) for p in files)
 
 
