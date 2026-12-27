@@ -147,6 +147,20 @@ def collect(*, max_age_days: int, now: datetime | None = None) -> tuple[list[dic
 
 
 def main() -> int:
+    # 未捕获异常(gh 输出非合法 JSON、非列表 JSON 等)不许以退码 1(命中)
+    # 漏出:统一收成退 2,与「读失败退 2」同一口径(review-2096 r2 P3)。
+    # workflow 对退 2 只红不开票。
+    try:
+        return _main()
+    except SystemExit:
+        raise
+    except Exception as e:
+        print(f"check_stale_branches 未捕获异常:{type(e).__name__}: {e}",
+              file=sys.stderr)
+        return 2
+
+
+def _main() -> int:
     ap = argparse.ArgumentParser(description="远端分支积压检查门(#2094,只读)")
     ap.add_argument("--max-age-days", type=int, default=3,
                     help="没有 PR 的分支,最后提交早于这么多天算命中(缺省 3)")

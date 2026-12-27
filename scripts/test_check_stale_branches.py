@@ -19,7 +19,9 @@
 - 「PR 名单可能被截断时退 2」红在 test_pr_list_truncated:
   去掉 _pr_index 的 len>=limit 闸必红(review-2096 P2:--limit 1000 两周后静默触顶);
 - 「同分支多 PR 只计一条 hit、reason 列全部 PR 号」红在 test_multi_pr_branch_single_hit
-  (review-2096 P3:旧代码按 PR 数重复计 hit)。
+  (review-2096 P3:旧代码按 PR 数重复计 hit);
+- 「gh 输出不是合法 JSON 时退 2 且报错在 stderr」红在 test_bad_json_exit_2
+  (review-2096 r2 P3:未捕获异常退 1 与「命中」同码,workflow 会误记 result=stale)。
 """
 from __future__ import annotations
 
@@ -157,6 +159,28 @@ def test_pr_list_truncated(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(SystemExit) as ei:
         check_stale_branches.main()
     assert ei.value.code == 2, ei.value.code
+
+
+def test_bad_json_exit_2(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """gh pr list 输出不是合法 JSON → 未捕获异常不许以退码 1(命中)漏出,
+    统一收成退 2 + stderr 报错,与「读失败退 2」同一口径(review-2096 r2 P3)。"""
+    monkeypatch.setattr(sys, "argv", ["check_stale_branches.py"])
+
+    def fake_run(cmd: list[str]) -> subprocess.CompletedProcess:
+        if cmd[:3] == ["gh", "pr", "list"]:
+            return subprocess.CompletedProcess(cmd, 0, "<html>gateway error</html>", "")
+        if cmd[:2] == ["git", "ls-remote"]:
+            return subprocess.CompletedProcess(cmd, 0, "deadbeef\trefs/heads/fix/a\n", "")
+        if cmd[:2] == ["gh", "repo"]:
+            return subprocess.CompletedProcess(cmd, 0, "steponeerror/ip-radar\n", "")
+        raise AssertionError(f"假 _run 没有匹配的命令:{cmd}")
+
+    monkeypatch.setattr(check_stale_branches, "_run", fake_run)
+    rc = check_stale_branches.main()
+    assert rc == 2, rc
+    captured = capsys.readouterr()
+    assert captured.out == "", "stdout 混入了报错文本"
+    assert captured.err.strip() != "", "stderr 没有报错"
 
 
 def test_exit_codes(monkeypatch: pytest.MonkeyPatch) -> None:

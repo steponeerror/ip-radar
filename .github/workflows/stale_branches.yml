@@ -54,7 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # 不吞 gh 失败(review-2096 P1:查询真失败时 n 为空会误建新单)
-          n=$(gh issue list --search "远端分支积压 in:title state:open" --json number --jq '.[0].number')
+          n=$(gh issue list --search "远端分支积压 in:title state:open" --json number --jq '.[0].number // empty')
           if [ -n "$n" ]; then
             gh issue close "$n" -c "本轮检查无命中,积压已清完,自动关闭。"
           fi
@@ -69,7 +69,7 @@ jobs:
           body="$(cat stale-branches.json)
 
           逐个人工确认后 \`git push origin --delete <分支>\` 或重开 PR;本工作流不删分支。"
-          n=$(gh issue list --search "远端分支积压 in:title state:open" --json number --jq '.[0].number')
+          n=$(gh issue list --search "远端分支积压 in:title state:open" --json number --jq '.[0].number // empty')
           if [ -n "$n" ]; then
             gh issue comment "$n" --body "$body"
           else

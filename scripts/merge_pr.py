@@ -9,7 +9,7 @@ CHANGELOG 顶冲突每张手解、工作树占分支导致退码 1。判定 / �
 用法:python3 scripts/merge_pr.py <PR 号> [--dry-run]
 
 判定(decide,纯函数,2026-12-18 评审 P1-2 后「失败即拒绝」):
-- state:MERGED → 「已合并」类别(主检出直接拉取 + 结构闸);CLOSED 等非
+- state:MERGED → 「已合并」类别(先清理工作树 / 本地 / 远端分支,主检出再拉取 + 结构闸;#2094 起见下文);CLOSED 等非
   OPEN → 拒;只有 OPEN 继续;
 - 结论走白名单 {SUCCESS, SKIPPED, NEUTRAL}(SKIPPED 空等教训 #1322/#1324);
   白名单外一律败(含 STARTUP_FAILURE / ACTION_REQUIRED);rollup 条目先归一化
