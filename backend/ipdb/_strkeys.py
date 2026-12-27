@@ -1515,8 +1515,8 @@ def scan_canonical_keys(base: Path) -> set[str]:
 
 
 def iter_canonical_keys(base: Path):
-    """逐个产出键库里的规范键(#1996)。循环体和 scan_canonical_keys 相同,只是把
-    out.add(key) 换成 yield——键集合不再整份进内存(key_replay 全量 974 万键时,旧函数
+    """逐个产出键库里的规范键(#1996)。scan_canonical_keys 收这个生成器的集合;
+循环体只在这里一份——键集合不再整份进内存(key_replay 全量 974 万键时,旧函数
     单是 codelake_hashes 一个源就占 950 MB;RSS 增量,含 mmap 触页;事实包 facts-1996.md)。
     去重和排序是调用方的事。
     句柄走强引用表 _key_env(同 read_rows):扫描之后同一进程还要回放这批库,read_rows

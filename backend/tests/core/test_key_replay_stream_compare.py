@@ -228,10 +228,10 @@ def _stage_line(out: str) -> str:
     line = lines[0]
     m = re.match(
         rf"^\(stages: keyset ({_SEC}) sample ({_SEC}) replay ({_SEC}) "
-        rf"\| python anon ≤ ({_MB}) MB \| sort child peak ({_MB}) MB "
-        rf"\| mem available ≥ ({_MB}) MB\)$", line)
+        rf"\| python anon \(boundary samples\) ({_MB}) MB "
+        rf"\| sort child peak ({_MB}) MB "
+        rf"\| mem available \(boundary samples\) ({_MB}) MB\)$", line)
     assert m, f"bad stage-line shape: {line!r}"
-    assert len(line.split(" | ")) == 4, f"bad section count: {line!r}"
     return line
 
 

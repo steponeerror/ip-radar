@@ -314,8 +314,9 @@ class _StageMeter:
     mem_ticket 小票只给整进程的峰与总时长,不分阶段;生产第一次快照只有
     一次机会留下「键集 / 采样 / 回放各花多久」的数,事后补要再跑 12–18
     分钟。匿名内存(RssAnon)与可用内存(MemAvailable)在阶段边界取样,
-    取样只能给上界 / 下界,所以行里写 ≤ / ≥;sort 子进程峰取
-    RUSAGE_CHILDREN 的 ru_maxrss(没起过子进程或非 Linux = n/a);
+    取样给峰的下界、谷的上界,行里只写量到的本身;sort 子进程峰取
+    RUSAGE_CHILDREN 的 ru_maxrss(Linux 专用,取数处判 sys.platform;
+    没起过子进程 = n/a);
     测试注入内存键集视图时键集段没跑,时长也是 n/a。行格式照设计件
     §7 的样例,现有输出没有别的代码解析(design §7 R3 事实段核过)。"""
 
@@ -336,16 +337,20 @@ class _StageMeter:
         def sec(s):
             return "n/a" if s is None else f"{s:.1f}s"
 
-        try:
-            child_kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-        except (OSError, ValueError):
-            child_kb = 0
+        child_kb = 0
+        if sys.platform == "linux":
+            try:
+                child_kb = resource.getrusage(
+                    resource.RUSAGE_CHILDREN).ru_maxrss
+            except (OSError, ValueError):
+                child_kb = 0
         anon = "n/a" if self._anon_peak is None else f"{self._anon_peak:.0f}"
         avail = "n/a" if self._avail_min is None else f"{self._avail_min:.0f}"
         child = "n/a" if child_kb <= 0 else f"{child_kb / 1024:.0f}"
         return (f"(stages: keyset {sec(self.keyset_s)} sample {sec(sample_s)} "
-                f"replay {sec(replay_s)} | python anon ≤ {anon} MB | "
-                f"sort child peak {child} MB | mem available ≥ {avail} MB)")
+                f"replay {sec(replay_s)} | python anon (boundary samples) "
+                f"{anon} MB | sort child peak {child} MB | mem available "
+                f"(boundary samples) {avail} MB)")
 
 
 def _key_view(sources, keysets):
@@ -605,10 +610,11 @@ def _write_snapshot(path: Path, head: dict,
         raise
 
 
-def _snapshot(args, sources, epochs, keysets, replay, meter=None) -> int:
+def _snapshot(args, sources, epochs, keysets, replay, meter) -> int:
     t0 = time.perf_counter()
     sample, pair = _sample(sources, keysets)
     sample_s = time.perf_counter() - t0
+    meter.mark()               # 采样 → 回放的阶段边界(review-2104 F1)
     head = {
         "asof": ASOF,
         "epochs": dict(sorted(epochs.items())),
@@ -638,13 +644,12 @@ def _snapshot(args, sources, epochs, keysets, replay, meter=None) -> int:
     # 循环里剩下的只有一次 yield 和文件写,不计入;数值比旧口径略小。
     print(f"snapshot -> {args.snapshot} "
           f"({len(sample)} keys, lookup wall {replay_s:.1f}s)")
-    if meter is not None:
-        meter.mark()
-        print(meter.line(sample_s, replay_s))
+    meter.mark()
+    print(meter.line(sample_s, replay_s))
     return 0
 
 
-def _compare(args, sources, epochs, keysets, replay, meter=None) -> int:
+def _compare(args, sources, epochs, keysets, replay, meter) -> int:
     fr = _Framer(Path(args.compare))
     try:
         return _compare_open(args, sources, epochs, keysets, replay, fr, meter)
@@ -652,7 +657,7 @@ def _compare(args, sources, epochs, keysets, replay, meter=None) -> int:
         fr.close()
 
 
-def _compare_open(args, sources, epochs, keysets, replay, fr, meter=None) -> int:
+def _compare_open(args, sources, epochs, keysets, replay, fr, meter) -> int:
     base = _read_head(fr)
     ok = True
     # 「快照里有键、现在读出 0 个」= 漂移,迁移模式下也判(#1866 a):
@@ -686,6 +691,7 @@ def _compare_open(args, sources, epochs, keysets, replay, fr, meter=None) -> int
     t0 = time.perf_counter()
     _sample_now, pair = _sample(sources, keysets)
     sample_s = time.perf_counter() - t0
+    meter.mark()               # 采样 → 回放的阶段边界(review-2104 F1)
     # #1971(E-1 读数:smet_nrd only_A=780,133、共同键 value_diff=0):
     # 键集差 = 两侧数据时间不同(如日文件滚动),不是读者差异;
     # 只记录并归因,不再判 DATA DRIFT。判据 2 / 4 只对共同键
@@ -898,10 +904,10 @@ def _compare_open(args, sources, epochs, keysets, replay, fr, meter=None) -> int
     # (与 --snapshot 行一致);循环里多出来的定界和分类不再计入。
     print(f"(replay wall {replay_s:.1f}s, {len(common)} keys, "
           f"epoch_change={'allowed' if args.allow_epoch_change else 'no'})")
-    # R3 阶段读数:判完打一行(#1996),漂移早退的路径不留(没走完各阶段,数没意义)
-    if meter is not None:
-        meter.mark()
-        print(meter.line(sample_s, replay_s))
+    # R3 阶段读数:判完打一行(#1996),漂移早退的路径不留(没走完各阶段,数没意义;
+    # review-2104 F3 主会话裁:留到生产首跑后再看)
+    meter.mark()
+    print(meter.line(sample_s, replay_s))
     # 退码优先级(review-1980-r2 P2-2):红键(读者差异)先报,退 1;
     # 归因 / 样本更替占多数(面不合适)退 2 在后。
     if not ok:
