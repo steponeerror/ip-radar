@@ -9,6 +9,7 @@ design-T5.md A/B/C/E 节。
 import threading
 
 import pytest
+import routers.sources as sources_router
 from fastapi.testclient import TestClient
 
 import ipdb._purge_removed_source as purge_mod
@@ -510,6 +511,6 @@ def test_api_rescan_lock_not_on_event_loop_thread(data_root, monkeypatch,
 
     lock = _RecordingLock()
     loop_tid = threading.get_ident()
-    asyncio.run(main.rescan_sources_route(_rescan_lock=lock))
+    asyncio.run(sources_router.rescan_sources_route(_rescan_lock=lock))
     assert lock.holders, "lock was never acquired"
     assert lock.holders[0] != loop_tid

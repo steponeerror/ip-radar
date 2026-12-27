@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from unittest.mock import patch
 
 import pytest
+import routers.sources as sources_router
 from fastapi.testclient import TestClient
 
 from conftest import SAME_ORIGIN
@@ -160,7 +161,7 @@ class TestErrorEnvelope:
         raw = TestClient(main.app, raise_server_exceptions=False,
                          base_url="https://testserver")
         raw.cookies.update(client_as_admin.cookies)
-        with patch.object(main, "list_sources",
+        with patch.object(sources_router, "list_sources",
                           side_effect=RuntimeError("boom")):
             r = raw.get("/api/sources")
         assert r.status_code == 500

@@ -482,7 +482,7 @@ def residue_items(root: Path, live) -> list[dict]:
     return items
 
 
-# 两次清盘不交错的模块级锁(写法照 main.py 的 _RESCAN_LOCK / T4a 的
+# 两次清盘不交错的模块级锁(写法照 backend/routers/sources.py 的 _RESCAN_LOCK / T4a 的
 # 重扫锁):apply=True 的删除与复查不是原子的,并发清盘同一名字会互踩。
 _purge_residue_lock = threading.Lock()
 
