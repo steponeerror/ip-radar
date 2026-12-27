@@ -14,7 +14,7 @@ from ipdb._errors import (
 
 from .deps import _ADMIN_DEPS, _ERRS_422_500, _ERRS_READY, _ERRS_SOURCE, require_ready
 
-router = APIRouter()
+router = APIRouter(dependencies=[*_ADMIN_DEPS])
 
 # eval 单槽任务管理(spec §5.2):子进程隔离,消融不碰主进程 _disabled
 eval_manager = EvalManager()
@@ -26,7 +26,6 @@ eval_manager = EvalManager()
 # warming 期评估无意义 → 与 lookup 同门。PR③ 统一错误信封。
 
 @router.get("/api/eval", response_model=EvalOverviewOut,
-          dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)
 async def eval_overview_route():
     """全源最新 eval verdict 摘要 + 当前 eval 任务状态(current_job)。"""
@@ -34,7 +33,6 @@ async def eval_overview_route():
 
 
 @router.get("/api/eval/model", response_model=EvalModelOut,
-          dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)
 async def eval_model_route():
     """源池 corroboration-contrast 模型报告(advisory 只读;θ̂/CI/below-market
@@ -44,7 +42,6 @@ async def eval_model_route():
 
 
 @router.get("/api/eval/{source}", response_model=EvalDetailOut,
-          dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_SOURCE)
 async def eval_detail_route(source: str):
     """单源 eval 历史 + 最新详情;源存在但无报告 → latest null。"""
@@ -56,7 +53,7 @@ async def eval_detail_route(source: str):
 
 @router.post("/api/eval/{source}/run", status_code=202,
           response_model=EvalJobAcceptedOut,
-          dependencies=[*_ADMIN_DEPS, Depends(require_ready)],
+          dependencies=[Depends(require_ready)],
           responses={"404": {"model": ErrorEnvelope,
                             "description": "unknown source"},
                      "409": {"model": ErrorEnvelope,
@@ -75,7 +72,6 @@ async def eval_run_route(source: str):
 
 
 @router.post("/api/eval/jobs/{job_id}/cancel", response_model=AckOut,
-          dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)
 async def eval_cancel_job_route(job_id: str):
     """取消在跑的 eval job(#778):杀评测进程组,job 落 cancelled 终态。

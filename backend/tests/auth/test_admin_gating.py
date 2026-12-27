@@ -104,7 +104,10 @@ def test_management_requires_admin(auth_client, method, path, body):
 
 @pytest.mark.parametrize("method,path", _GATED)
 def test_gated_routes_declare_admin_deps(method, path):
-    """结构防漂移:15 端点路由级依赖含 require_admin_configured + current_superuser
+    """结构防漂移:_GATED 清单里每条路由合并后的依赖含 require_admin_configured + current_superuser。
+
+    查的是合并后的依赖树,不关心门写在 router 构造上还是路由装饰器上(卡 6 R2 起
+    sources / eval / admin / ops 四桶由 router 级带门;清单照旧,测的是行为)。
     (controller ruling:T9 下 /api/events 的 RED 由本测试承载)。"""
     from fastapi.routing import iter_route_contexts
     route = next(r for r in iter_route_contexts(main.app.routes)

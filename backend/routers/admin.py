@@ -17,7 +17,7 @@ from ipdb._errors import ApiError, ErrorCode
 
 from .deps import _ADMIN_DEPS, _ERRS_422_500
 
-router = APIRouter()
+router = APIRouter(dependencies=[*_ADMIN_DEPS])
 
 # ── admin API key 管理(spec 2026-09-21 §7;契约对 Task 9 前端 FROZEN)──
 # keys-disabled 语义(spec §7.1):仅 POST(签发)503 admin_disabled ——
@@ -47,7 +47,6 @@ async def _key_meta_by_sub(sub: str) -> dict | None:
 
 
 @router.post("/api/admin/keys", status_code=201, response_model=ApiKeyCreatedOut,
-          dependencies=[*_ADMIN_DEPS],
           responses={"503": {"model": ErrorEnvelope,
                              "description": "API keys disabled (secret unset/<32B)"},
                      **_ERRS_422_500})
@@ -60,7 +59,6 @@ async def admin_create_key(payload: ApiKeyCreateIn):
 
 
 @router.get("/api/admin/keys", response_model=list[ApiKeyOut],
-          dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)
 async def admin_list_keys():
     """全量密钥元数据,created_at 倒序。"""
@@ -68,7 +66,6 @@ async def admin_list_keys():
 
 
 @router.patch("/api/admin/keys/{sub}", response_model=ApiKeyOut,
-           dependencies=[*_ADMIN_DEPS],
            responses={"404": {"model": ErrorEnvelope,
                               "description": "unknown API key"},
                       **_ERRS_422_500})
@@ -93,7 +90,6 @@ async def admin_patch_key(sub: str, patch: ApiKeyPatchIn):
 
 
 @router.delete("/api/admin/keys/{sub}", status_code=204,
-            dependencies=[*_ADMIN_DEPS],
             responses={"403": {"model": ErrorEnvelope,
                                "description": "demo web seed row cannot be deleted"},
                        "404": {"model": ErrorEnvelope,
@@ -112,14 +108,12 @@ async def admin_delete_key(sub: str):
 # token 完整值永不回显(硬约束)。
 
 @router.get("/api/admin/tokens", response_model=list[TokenStatusOut],
-          dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)
 async def admin_list_tokens():
     return _ipdb_tokens.status()
 
 
 @router.put("/api/admin/tokens/{env_var}", status_code=204,
-         dependencies=[*_ADMIN_DEPS],
          responses=_ERRS_422_500)
 async def admin_set_token(env_var: str, payload: TokenSetIn):
     try:
@@ -129,7 +123,6 @@ async def admin_set_token(env_var: str, payload: TokenSetIn):
 
 
 @router.delete("/api/admin/tokens/{env_var}", status_code=204,
-            dependencies=[*_ADMIN_DEPS],
             responses=_ERRS_422_500)
 async def admin_clear_token(env_var: str):
     if env_var not in _ipdb_tokens.MANAGED:
@@ -142,13 +135,13 @@ async def admin_clear_token(env_var: str):
 # lark-app 静态段路由必须先于 /{cid}(FastAPI 按声明序匹配)。
 
 @router.get("/api/admin/alert-channels", response_model=AlertChannelsOut,
-         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+         responses=_ERRS_422_500)
 async def admin_list_alert_channels():
     return _ipdb_alert_channels.status()
 
 
 @router.put("/api/admin/alert-channels", response_model=AlertChannelsOut,
-         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+         responses=_ERRS_422_500)
 async def admin_set_alert_channels(payload: AlertChannelPutIn):
     """channels 整表替换(id 有 = 改该行 value,value 缺 = 保持;省略
     channels = 整表替换成空 = 清空 UI 列表、回落 env)+ lark_app 五凭据
@@ -168,7 +161,7 @@ async def admin_set_alert_channels(payload: AlertChannelPutIn):
 
 
 @router.put("/api/admin/alert-channels/lark-app", response_model=AlertChannelsOut,
-         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+         responses=_ERRS_422_500)
 async def admin_set_lark_app(payload: LarkAppCredentialsIn):
     """应用机器人五凭据整存(write-only;#739 §12 第 5 点)。"""
     try:
@@ -179,13 +172,13 @@ async def admin_set_lark_app(payload: LarkAppCredentialsIn):
 
 
 @router.delete("/api/admin/alert-channels/lark-app", status_code=204,
-            dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+            responses=_ERRS_422_500)
 async def admin_clear_lark_app():
     _ipdb_alert_channels.clear_lark_app()
 
 
 @router.post("/api/admin/alert-channels/lark-app/test",
-          response_model=LarkAppTestOut, dependencies=[*_ADMIN_DEPS],
+          response_model=LarkAppTestOut,
           responses=_ERRS_422_500)
 async def admin_test_lark_app():
     """应用机器人发张测试卡片(#768 §4.2):五凭据未配置 → 422;send_card
@@ -198,7 +191,7 @@ async def admin_test_lark_app():
 
 
 @router.delete("/api/admin/alert-channels/{cid}", status_code=204,
-            dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+            responses=_ERRS_422_500)
 async def admin_delete_alert_channel(cid: str):
     try:
         _ipdb_alert_channels.delete_channel(cid)
@@ -207,7 +200,7 @@ async def admin_delete_alert_channel(cid: str):
 
 
 @router.post("/api/admin/alert-channels/{cid}/test",
-          response_model=AlertChannelTestOut, dependencies=[*_ADMIN_DEPS],
+          response_model=AlertChannelTestOut,
           responses=_ERRS_422_500)
 async def admin_test_alert_channel(cid: str):
     """单渠道测试发送(文本走 _alerts.push urls= 单条;kind=lark 且 https 形

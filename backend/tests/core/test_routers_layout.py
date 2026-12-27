@@ -1,13 +1,15 @@
 """卡 6 的布局边界:router 文件怎么写、main.py 怎么挂;设计见文档仓 design-card6-routers.md §5.2。
 
-五个用例分别钉:
+六个用例分别钉:
 1. router 文件顶层不 import main(循环 import 防线);
 2. 函数体内的 import main 一律不许(#2111 起白名单清空,sources.py
    改经 _batch_pool.set_active_layout);
-3. 每个 router 都是无参构造(不传 prefix=/dependencies=,第一轮规矩);
-4. main.py 只从各桶模块 import router 这一个名字(不为测试转发桶内名字);
-5. 每个 router 的路由在平面视图里是一段连续区间,router 之间按固定次序。
-另加一条:ipdb/** 任何层级、任何形式都不许 import main(库层不许
+3. router 对象只许两种构造:无参,或只带 dependencies=[*_ADMIN_DEPS](管理员门提到
+   router 级的四个桶里有且只有一个带门的 router,同文件别的 router 必须无参);
+4. main.py 只从各桶模块 import router 对象(不为测试转发桶内名字);
+5. 每个 router 对象的路由在平面视图里是一段连续区间;同文件的多个 router 对象
+   按定义顺序首尾相接;router 之间按固定次序。
+6. ipdb/** 任何层级、任何形式都不许 import main(库层不许
 依赖应用层;唯一历史违例 incident_replay.py 已随 #2111 收口)。
 """
 import ast
@@ -15,14 +17,43 @@ import importlib
 from pathlib import Path
 
 import main
+from fastapi import APIRouter
 from fastapi.routing import iter_route_contexts
 
 BACKEND = Path(main.__file__).resolve().parent
 ROUTERS_DIR = BACKEND / "routers"
 BUCKET_ORDER = ["stream", "query", "sources", "eval", "service", "admin", "ops"]
 
-# 设计 §5.2:函数体里读启动期状态只许这一处(U3 落地 sources 桶时生效)。
+# 设计 §5.2:函数体内不许 import main(#2111 起白名单清空)。
 MAIN_IMPORT_WHITELIST: set = set()
+# 卡 6 R2:管理员门(require_admin_configured + current_superuser)挂在 router 构造上
+# 的四个桶。读 main.py 的 include 行时要知道:挂这四个 router 就等于带上管理员门。
+GATED_BUCKETS = {"sources", "eval", "admin", "ops"}
+# main.py 可以从桶模块 import 的 router 对象(卡 6 R2:ops 桶多一个不带门的
+# lark_callback_router,飞书回调挂在它上面)。
+ALLOWED_ROUTER_OBJECTS = {"router", "lark_callback_router"}
+
+
+def _api_router_calls(tree):
+    return [n for n in ast.walk(tree)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name) and n.func.id == "APIRouter"]
+
+
+def _is_admin_gate(keyword):
+    """关键字参数是不是 dependencies=[*_ADMIN_DEPS]。"""
+    if keyword.arg != "dependencies" or not isinstance(keyword.value, ast.List):
+        return False
+    elts = keyword.value.elts
+    return (len(elts) == 1 and isinstance(elts[0], ast.Starred)
+            and isinstance(elts[0].value, ast.Name)
+            and elts[0].value.id == "_ADMIN_DEPS")
+
+
+def _module_routers(mod):
+    """模块里的 router 对象,按定义顺序(vars 保持模块体的执行顺序)。"""
+    return [(name, value) for name, value in vars(mod).items()
+            if isinstance(value, APIRouter)]
 
 
 def _router_files():
@@ -52,15 +83,19 @@ def _stmt_targets(stmt, module):
     """判定一条 import 语句是否指向 module(「module」「module.xxx」或相对导入到 module)。
 
     ast.Import:alias 名等于 module 或以「module.」开头(覆盖 `import main.app`)。
-    ast.ImportFrom:node.module == module;或 node.level 非零(`from . import main`,
+    ast.ImportFrom:node.module 等于 module 或以「module.」开头;
+    或 node.level 非零(`from . import main`,
     此时 node.module 为 None)且导入名里有 module。
     """
     if isinstance(stmt, ast.Import):
         return any(a.name == module or a.name.startswith(module + ".")
                    for a in stmt.names)
     if isinstance(stmt, ast.ImportFrom):
-        return stmt.module == module or (
-            stmt.level and any(a.name == module for a in stmt.names))
+        # module 或 module.xxx:`from routers.<桶> import …` 的 node.module 是
+        # 「routers.<桶>」,只比等号会让这类语句整条漏掉(2026-12-27 探针实测)。
+        return (stmt.module == module
+                or (stmt.module or "").startswith(module + ".")
+                or (stmt.level and any(a.name == module for a in stmt.names)))
     return False
 
 
@@ -103,40 +138,61 @@ def test_function_level_main_import_is_whitelisted():
     assert set(offenders) <= MAIN_IMPORT_WHITELIST, offenders
 
 
-def test_routers_are_built_without_arguments():
+def test_routers_are_built_with_only_the_admin_gate():
     for path in _bucket_files():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        calls = [n for n in ast.walk(tree)
-                 if isinstance(n, ast.Call)
-                 and isinstance(n.func, ast.Name) and n.func.id == "APIRouter"]
+        calls = _api_router_calls(tree)
         assert calls, f"{path.name} 没有 APIRouter() 调用"
+        gated = 0
         for call in calls:
             assert not call.args, f"{path.name} APIRouter 带位置参数"
-            assert not call.keywords, f"{path.name} APIRouter 带关键字参数"
+            if call.keywords:
+                assert len(call.keywords) == 1 and _is_admin_gate(call.keywords[0]), \
+                    f"{path.name} APIRouter 带了别的关键字参数:{ast.dump(call)[:80]}"
+                gated += 1
+        if path.stem in GATED_BUCKETS:
+            assert gated == 1, \
+                f"{path.stem}.py 应有且只有一个带管理员门的 router,实有 {gated}"
+        else:
+            assert gated == 0, f"{path.stem}.py 不该带管理员门,实有 {gated}"
 
 
 def test_main_imports_only_router_objects_from_bucket_modules():
     src = (BACKEND / "main.py").read_text(encoding="utf-8")
     tree = ast.parse(src, filename="main.py")
+    # 同一个桶可以拆成几条语句 import(main.py 现在是一桶一行),按模块合并后再判。
+    imported = {}
     for module, names in _iter_main_imports_from_routers(tree):
-        assert names == ["router"], f"main.py 从 {module} import 了 {names}"
+        imported.setdefault(module, []).extend(names)
+    assert imported, "main.py 没有任何指向 routers 的 import 语句,守卫没东西可查"
+    for module, names in imported.items():
+        assert "router" in names, f"main.py 没从 {module} import router"
+        assert set(names) <= ALLOWED_ROUTER_OBJECTS, \
+            f"main.py 从 {module} import 了 {names}"
 
 
 def test_each_router_is_one_contiguous_block_in_route_order():
     flat = [c.path for c in iter_route_contexts(main.app.routes)
             if getattr(c, "path", "") and c.path.startswith("/api/")]
-    flat_set = set(flat)
     blocks = []
     for bucket in BUCKET_ORDER:
         mod = importlib.import_module(f"routers.{bucket}")
-        idxs = [i for i, p in enumerate(flat) if p in
-                {r.path for r in mod.router.routes}]
-        if not idxs:
-            continue
-        assert idxs == list(range(min(idxs), max(idxs) + 1)), \
-            f"routers/{bucket}.py 的路由在平面视图里不连续"
-        blocks.append((bucket, min(idxs)))
+        first = last = None
+        for name, router in _module_routers(mod):
+            idxs = [i for i, p in enumerate(flat) if p in
+                    {r.path for r in router.routes}]
+            if not idxs:
+                continue
+            assert idxs == list(range(min(idxs), max(idxs) + 1)), \
+                f"routers/{bucket}.py 的 {name} 路由在平面视图里不连续"
+            if last is not None:
+                assert min(idxs) == last + 1, \
+                    f"routers/{bucket}.py 的 {name} 没有紧跟同一个文件的上一个 router"
+            first = min(idxs) if first is None else first
+            last = max(idxs)
+        if first is not None:
+            blocks.append((bucket, first))
     # 有路由的 router 之间按固定次序出现
     seen_order = [b for b, _ in sorted(blocks, key=lambda x: x[1])]
     assert seen_order == [b for b in BUCKET_ORDER if b in seen_order], seen_order
-    assert flat_set  # 平面视图非空,守卫有牙
+    assert flat  # 平面视图非空,守卫有牙

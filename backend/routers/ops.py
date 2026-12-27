@@ -37,7 +37,10 @@ from ipdb._errors import (
 
 from .deps import _ADMIN_DEPS, _ERRS_422_500
 
-router = APIRouter()
+router = APIRouter(dependencies=[*_ADMIN_DEPS])
+# 飞书回调单独一个不带门的 router 对象:include_router 没有「排除某条路由」的参数,
+# 而回调不能带上面的管理员门(Lark 服务器没有管理员会话,鉴权靠验签)。
+lark_callback_router = APIRouter()
 
 # lark 回调体真实上限(回调卡动作 JSON ≤几 KB;>16MB 已由 main.py 的 _SIZE_CHECKED_PATHS 中间层拒,
 # 这里再收 64KB 紧帽,验签前就拒 —— S-1 修批裁决)
@@ -50,7 +53,6 @@ _LARK_CALLBACK_MAX_BODY = 64 * 1024
 # stderr [turn]/[tool] 行透传）；取消复用 POST /api/tasks/{task_id}/cancel。
 
 @router.post("/api/ops/rounds", status_code=202, response_model=TaskAcceptedOut,
-          dependencies=[*_ADMIN_DEPS],
           responses={"409": {"model": ErrorEnvelope,
                              "description": "serial lane busy (source update or ops round in flight)"},
                      **_ERRS_422_500})
@@ -94,13 +96,12 @@ def _run_ops_round(name, mgr, task, round_type: str, input_text: str) -> None:
 
 
 @router.get("/api/ops/packages", response_model=OpsPackagesOut,
-         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+         responses=_ERRS_422_500)
 async def list_ops_packages():
     return {"packages": _ipdb_ops_read.list_packages()}
 
 
 @router.get("/api/ops/packages/{name}", response_model=OpsFileTextOut,
-         dependencies=[*_ADMIN_DEPS],
          responses={**_ERRS_422_500,
                     "404": {"model": ErrorEnvelope,
                             "description": "unknown package"}})
@@ -114,13 +115,13 @@ async def read_ops_package(name: str):
 
 
 @router.get("/api/ops/ledger", response_model=OpsFileTextOut,
-         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+         responses=_ERRS_422_500)
 async def read_ops_ledger():
     return {"text": _ipdb_ops_read.read_ledger()}
 
 
 @router.get("/api/ops/ledger/records", response_model=OpsLedgerRecordsOut,
-         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+         responses=_ERRS_422_500)
 async def read_ops_ledger_records():
     """台账结构化记录(档案页历史执行 T1 解析 + T2 聚合/折叠;设计 §2.1/§2.2)。
 
@@ -131,7 +132,7 @@ async def read_ops_ledger_records():
 
 
 @router.get("/api/ops/rounds/summary", response_model=OpsRoundsSummaryOut,
-         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+         responses=_ERRS_422_500)
 def read_ops_rounds_summary(ids: str):
     """轮次汇总(档案页历史执行 T2;设计 §2.3):按请求 ID 批读
     rounds/<ID>/state.json(各步 dur_ms 之和)+ 09-budget.json(墙钟/调用量
@@ -149,7 +150,7 @@ def read_ops_rounds_summary(ids: str):
 
 
 @router.get("/api/ops/precedents", response_model=OpsPrecedentsOut,
-         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+         responses=_ERRS_422_500)
 async def list_ops_precedents(kws: str = ""):
     """无 kws = 全量倒序；kws = 词法检索（逗号/空白分隔多词，rg OR；
     rc≥2 基础设施故障 500 不伪装空——T2 Minor-3 判例，经 P1 rg 助手）。"""
@@ -163,7 +164,6 @@ async def list_ops_precedents(kws: str = ""):
 
 
 @router.get("/api/ops/precedents/export.zip",
-         dependencies=[*_ADMIN_DEPS],
          responses={"200": {"description": "zip archive: precedents/*.md（含 _schema.md，库自描述）+ ledger.md",
                             "content": {"application/zip": {"schema": {}}}},
                     **_ERRS_422_500})
@@ -177,7 +177,6 @@ async def export_ops_precedents():
 
 
 @router.get("/api/ops/precedents/{name}", response_model=OpsFileTextOut,
-         dependencies=[*_ADMIN_DEPS],
          responses={**_ERRS_422_500,
                     "404": {"model": ErrorEnvelope,
                             "description": "unknown precedent"}})
@@ -191,7 +190,6 @@ async def read_ops_precedent(name: str):
 
 
 @router.post("/api/ops/ruling", response_model=OpsRulingOut,
-          dependencies=[*_ADMIN_DEPS],
           responses={**_ERRS_422_500,
                      "404": {"model": ErrorEnvelope,
                              "description": "unknown package"}})
@@ -216,7 +214,7 @@ async def create_ops_ruling(payload: OpsRulingIn):
 
 
 @router.get("/api/ops/items", response_model=OpsItemsOut,
-         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+         responses=_ERRS_422_500)
 async def list_ops_items():
     try:
         return {"items": _ipdb_ops_items.list_items()}
@@ -232,7 +230,7 @@ async def list_ops_items():
 
 @router.post("/api/ops/items/close-recovered",
           response_model=OpsCloseRecoveredOut,
-          dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+          responses=_ERRS_422_500)
 async def close_recovered_ops_items():
     """一键关已恢复项(#1218 ①):恢复证据 = 源当前不 stale(复用
     _alerts staleness 数学)+ 无在飞坏键(宁少算);只关 active,
@@ -246,7 +244,7 @@ async def close_recovered_ops_items():
 
 
 @router.get("/api/ops/items/by-source", response_model=OpsSourceGroupsOut,
-         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+         responses=_ERRS_422_500)
 async def list_ops_items_by_source():
     """按源聚合读面(#1218 ③):38 条折 23 行的读法;纯读,写面
     dedup_key 三元组去重键不动(真源 = _ops_items.aggregate_by_source)。"""
@@ -258,7 +256,6 @@ async def list_ops_items_by_source():
 
 
 @router.get("/api/ops/items/{item_id}", response_model=OpsFileTextOut,
-         dependencies=[*_ADMIN_DEPS],
          responses={**_ERRS_422_500,
                     "404": {"model": ErrorEnvelope,
                             "description": "unknown item"}})
@@ -279,7 +276,6 @@ async def read_ops_item(item_id: str):
 
 
 @router.post("/api/ops/items/{item_id}/review", response_model=OpsItemReviewOut,
-          dependencies=[*_ADMIN_DEPS],
           responses={**_ERRS_422_500,
                      "404": {"model": ErrorEnvelope,
                              "description": "unknown item"}})
@@ -305,7 +301,6 @@ async def review_ops_item(item_id: str, payload: OpsItemReviewIn):
 
 
 @router.post("/api/ops/items/{item_id}/decide", response_model=OpsItemDecideOut,
-          dependencies=[*_ADMIN_DEPS],
           responses={**_ERRS_422_500,
                      "404": {"model": ErrorEnvelope,
                              "description": "unknown item"}})
@@ -336,7 +331,7 @@ async def decide_ops_item(item_id: str, payload: OpsItemDecideIn):
 # 子调用 node dump（~0.3s，不能堵事件循环；TTL 窗外罕见）。
 
 @router.get("/api/ops/agent-config", response_model=OpsAgentConfigOut,
-         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+         responses=_ERRS_422_500)
 async def read_ops_agent_config():
     try:
         return await asyncio.to_thread(_ipdb_ops_config.status)
@@ -369,7 +364,7 @@ def _update_ops_agent_config_sync(payload: OpsAgentConfigIn) -> dict:
 
 
 @router.put("/api/ops/agent-config", response_model=OpsAgentConfigOut,
-         dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+         responses=_ERRS_422_500)
 async def update_ops_agent_config(payload: OpsAgentConfigIn):
     """字段缺省 = 保持不改；api_keys 值空串 = 该家保持不改（无清除面）；
     tool_keys 值空串/槽外 id = 422（非空校验，PR3a）；
@@ -400,7 +395,7 @@ def _delete_ops_agent_config_key_sync(kind: str, key_id: str) -> dict:
 
 
 @router.delete("/api/ops/agent-config/keys/{kind}/{key_id}", status_code=204,
-            dependencies=[*_ADMIN_DEPS], responses=_ERRS_422_500)
+            responses=_ERRS_422_500)
 async def delete_ops_agent_config_key(kind: str, key_id: str):
     """删单家 key(主会话追加裁,#741 批):从 agent-config.json 删该键,
     之后回落 env / 显示未配置;kind/id 闭集外或不在盘上 422;校验与原子写
@@ -414,7 +409,7 @@ async def delete_ops_agent_config_key(kind: str, key_id: str):
 
 
 
-@router.post("/api/ops/lark/callback", response_model=LarkCallbackOut,
+@lark_callback_router.post("/api/ops/lark/callback", response_model=LarkCallbackOut,
           response_model_exclude_none=True,
           responses={"401": {"model": ErrorEnvelope,
                              "description": "验签/解密/token 不符"},
