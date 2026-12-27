@@ -13,8 +13,12 @@ gh --delete-branch 从未在远端可靠生效,12-25 起又没有人工补删,71
 
 不管:master;还有开着的 PR 的分支(在途,属正常)。
 
-退出码:0 = 无命中;1 = 有命中(逐行打印)或分支数异常(>60,防 API 打爆)
-或数据读取失败。--json 输出机器可读清单(不受人读格式影响)。
+退出码(review-2096 P1 三分:干净 / 命中 / 不可信):0 = 无命中;
+1 = 有命中(逐行打印);2 = 不可信——数据读取失败(git/gh 报错走 stderr)
+或分支数异常(>60)或 PR 名单达到 --limit 可能被截断。不可信≠命中:
+调用方(CI workflow)对退 2 只红步骤、不开工单,防止把读失败当成
+「有分支要删」开出假票(无证据即无话)。--json 输出机器可读清单
+(不受人读格式影响;读失败时 stdout 保持空,报错只在 stderr)。
 
 现成实现候选(#2094 任务书「现成实现」行):GitHub 仓库设置
 delete_branch_on_merge 只管「经 PR 合并」;第三方 stale-branch action
@@ -29,9 +33,15 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 
-# 分支数超过这个数 = 远端积压已经失控(或枚举面异常),同样退 1 并提示,
-# 不逐个查提交时间(每分支一次 gh api,打爆 API)
+# 分支数超过这个数 = 远端积压已经失控(或枚举面异常),退 2 并提示;
+# 阈值本身是「积压失控的信号」(review-2096 P3:真实配额是带 token
+# 5000/小时,逐分支 gh api 打不爆 API,这里不是配额理由)
 MAX_BRANCHES = 60
+
+# gh pr list 的 --limit(有 token 时配额 5000/小时,一次全量名单足够);
+# 取回条数达到它 = 名单可能被截断,最老的 PR 掉出名单会把仍开着的 PR
+# 分支误判成「无 PR 且陈旧」,不可信退 2(review-2096 P2)
+PR_LIST_LIMIT = 10000
 
 
 def _run(cmd: list[str]) -> subprocess.CompletedProcess:
@@ -41,8 +51,10 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess:
 def _remote_branches() -> list[str]:
     r = _run(["git", "ls-remote", "--heads", "origin"])
     if r.returncode != 0:
-        print(f"git ls-remote --heads origin 失败:{(r.stderr or '').strip()[:200]}")
-        sys.exit(1)
+        # 报错走 stderr(review-2096 P1:--json 模式的 stdout 会被 workflow
+        # 原样贴进工单,混入报错文本就会开出「有分支要删」的假票),退 2
+        print(f"git ls-remote --heads origin 失败:{(r.stderr or '').strip()[:200]}", file=sys.stderr)
+        sys.exit(2)
     out = []
     for line in r.stdout.splitlines():
         ref = line.split("\t", 1)[1] if "\t" in line else ""
@@ -53,13 +65,20 @@ def _remote_branches() -> list[str]:
 
 def _pr_index() -> dict[str, list[dict]]:
     """headRefName → 该分支名下的全部 PR(任意状态)。"""
-    r = _run(["gh", "pr", "list", "--state", "all", "--limit", "1000",
+    r = _run(["gh", "pr", "list", "--state", "all", "--limit", str(PR_LIST_LIMIT),
               "--json", "number,state,headRefName"])
     if r.returncode != 0:
-        print(f"gh pr list 失败:{(r.stderr or '').strip()[:200]}")
-        sys.exit(1)
+        print(f"gh pr list 失败:{(r.stderr or '').strip()[:200]}", file=sys.stderr)
+        sys.exit(2)
     idx: dict[str, list[dict]] = {}
-    for pr in json.loads(r.stdout or "[]"):
+    all_prs = json.loads(r.stdout or "[]")
+    if len(all_prs) >= PR_LIST_LIMIT:
+        # 静默截断会把最老的 PR 掉出名单:它们的分支若还在会被当成「无 PR
+        # 且陈旧」误报,仍开着的 PR 分支也被打破豁免(review-2096 P2)
+        print(f"gh pr list 返回 {len(all_prs)} 条,达到 --limit {PR_LIST_LIMIT}:",
+              "PR 名单可能被截断,结果不可信", file=sys.stderr)
+        sys.exit(2)
+    for pr in all_prs:
         idx.setdefault(pr.get("headRefName", ""), []).append(pr)
     return idx
 
@@ -68,8 +87,8 @@ def _repo_slug() -> str:
     r = _run(["gh", "repo", "view", "--json", "nameWithOwner",
               "-q", ".nameWithOwner"])
     if r.returncode != 0 or not r.stdout.strip():
-        print(f"gh repo view 失败:{(r.stderr or '').strip()[:200]}")
-        sys.exit(1)
+        print(f"gh repo view 失败:{(r.stderr or '').strip()[:200]}", file=sys.stderr)
+        sys.exit(2)
     return r.stdout.strip()
 
 
@@ -106,13 +125,16 @@ def collect(*, max_age_days: int, now: datetime | None = None) -> tuple[list[dic
         if open_prs:
             continue  # 开着 PR 的分支属在途,不管
         if rel:
-            # 无开着的 PR:全 MERGED / CLOSED → 没人管的滞留分支
-            for p in rel:
-                state = p.get("state", "")
-                n = p.get("number")
-                why = "PR #%d 已合并" % n if state == "MERGED" else "PR #%d 关闭未合并" % n
-                hits.append({"branch": b, "reason": why, "pr": n, "age_days": None})
-                lines.append(f"{b} — {why}")
+            # 无开着的 PR:全 MERGED / CLOSED → 没人管的滞留分支。
+            # 按分支聚合一条 hit(review-2096 P3:同分支先关再重开挂多个
+            # PR 是常见动作,旧写法按 PR 数重复计,hits 里同 branch 重复)
+            nums = [(p.get("number"), p.get("state", "")) for p in rel]
+            why = "、".join(
+                ("PR #%d 已合并" % n if s == "MERGED" else "PR #%d 关闭未合并" % n)
+                for n, s in nums)
+            hits.append({"branch": b, "reason": why,
+                         "pr": [n for n, _ in nums], "age_days": None})
+            lines.append(f"{b} — {why}")
             continue
         age = _last_commit_age_days(b, slug, now)
         if age is None:
@@ -138,15 +160,19 @@ def main() -> int:
         if lines:
             payload["anomaly"] = lines
         print(json.dumps(payload, ensure_ascii=False, indent=2))
-        return 1 if (hits or lines) else 0
+        # 三分退出码(review-2096 P1):命中 1、异常 2、干净 0
+        if hits:
+            return 1
+        return 2 if lines else 0
     if not hits and not lines:
         print("远端分支积压检查:无命中(所有非 master 远端分支都有开着的 PR 或足够新)。")
         return 0
     for ln in lines:
         print(ln)
     if not hits:
-        # lines 非空而 hits 为空 = 分支数异常(见 collect),同样退 1
-        return 1
+        # lines 非空而 hits 为空 = 分支数异常(见 collect),退 2 不是命中,
+        # workflow 对退 2 不开票(review-2096 P1)
+        return 2
     print(f"共 {len(hits)} 个没人管的远端分支;逐个人工确认后"
           "`git push origin --delete <分支>` 或重开 PR。")
     return 1

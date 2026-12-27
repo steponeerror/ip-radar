@@ -430,8 +430,16 @@ def main() -> int:
     if cat == CAT_MERGED:
         # #2094:重跑出口同样走合并收尾——真实合并常落在「首跑 UNKNOWN、
         # 重跑时 PR 已 MERGED」这条路,旧出口什么都不删,71 个滞留分支的次因。
+        # review-2096 P2:清理之前先校验主检出在 master(与 _merge_flow 对齐)
+        # ——主检出若正检出着该 PR 分支,_worktree_for 会把主检出本身当工作树
+        # 返回,worktree remove 直接指向主检出。
+        if not _ensure_main_on_master(main_checkout):
+            return 1
         rc = cleanup_after_merge(branch, main_checkout)
         if rc != 0:
+            # review-2096 P2:清理失败挡住了主检出拉取,必须明说,不能让调用
+            # 方看退出码表反推「主检出还是旧的」
+            print("注意:PR 已合并,但主检出尚未拉取(清理未完成);排除上面的问题后重跑本脚本。")
             return rc
         return _merged_pull(main_checkout)
     if cat != CAT_OK:
@@ -583,6 +591,8 @@ def _merge_flow(pr_number: int, branch: str, main_checkout: Path) -> int:
     # cleanup_after_merge,与 CAT_MERGED 重跑出口共用同一套)
     rc = cleanup_after_merge(branch, main_checkout)
     if rc != 0:
+        # review-2096 P2:同 CAT_MERGED 出口——清理失败挡住了拉取,要明说
+        print("注意:PR 已合并,但主检出尚未拉取(清理未完成);排除上面的问题后重跑本脚本。")
         return rc
     return _merged_pull(main_checkout)
 
@@ -630,11 +640,18 @@ def cleanup_after_merge(branch: str, main_checkout: Path) -> int:
     p = _run(["git", "push", "origin", "--delete", branch], cwd=main_checkout)
     if p.returncode == 0:
         print(f"[步骤] git push origin --delete {branch} / OK")
-    else:
-        print(f"git push origin --delete {branch} 失败:{(p.stderr or '').strip()[:200]}")
-        print("下一步建议:人工 `git push origin --delete <分支>` 补删(GitHub 侧可能还有分支保护拦删除)。")
-        return 1
-    return 0
+        return 0
+    print(f"git push origin --delete {branch} 失败:{(p.stderr or '').strip()[:200]}")
+    # review-2096 P2:与 GitHub delete_branch_on_merge 的竞态——查的时
+    # 侯还在、push 的瞬间 GitHub 恰好删掉,报 remote ref does not exist。
+    # 再查一次:退 2 = 已被自动删,不算失败(旧写法退 1,merge_chain.sh
+    # 只对 rc=2 重试,这一单直接以失败收场)
+    ls2 = _run(["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{branch}"], cwd=main_checkout)
+    if ls2.returncode == 2:
+        print(f"[步骤] 远端分支 {branch} / 已被删(push 时 GitHub 自动删,竞态窗口),跳过")
+        return 0
+    print("下一步建议:人工 `git push origin --delete <分支>` 补删(GitHub 侧可能还有分支保护拦删除)。")
+    return 1
 
 
 if __name__ == "__main__":

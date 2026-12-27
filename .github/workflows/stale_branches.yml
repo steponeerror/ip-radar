@@ -6,13 +6,16 @@
 # 权限最小:检查不需要写代码(contents: read),gh pr list 需要
 # pull-requests: read,开 / 评论 / 关工单需要 issues: write
 # (human_label.yml #2027 的教训:多余的写权限会在启动阶段 startup_failure)。
-# 红了退 1 → 开一张标题固定「远端分支积压」的工单(已有同名开着的就评论
-# 一条);绿了退 0 → 把这张工单关掉(修复后的自愈闭环)。
+# 退出码三分(review-2096 P1):0 = 干净 → 关工单;1 = 有命中 → 开/评论
+# 工单;2 = 不可信(数据读取失败 / 分支数异常 / PR 名单截断)→ 只红步骤,
+# 不动工单——把读失败当成「有分支要删」开票违反「无证据即无话」。
+# 检查只跑一遍(--json 定正文与结论,review-2096 P1:旧写法跑两遍,API
+# 翻倍且两遍之间远端变了正文与结论会错位)。
 name: Stale branches check
 
 on:
   schedule:
-    - cron: "30 3 * * *" # 每天 03:30 UTC
+    - cron: "40 3 * * *" # 每天 03:40 UTC(错开 03:30 健康轮钟点,无共享资源,只避日志撞点)
   workflow_dispatch:
 
 permissions:
@@ -32,18 +35,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/check_stale_branches.py --json > stale-branches.json || true
-          if python3 scripts/check_stale_branches.py; then
+          rc=0
+          python3 scripts/check_stale_branches.py --json > stale-branches.json || rc=$?
+          cat stale-branches.json
+          if [ "$rc" = "0" ]; then
             echo "result=clean" >> "$GITHUB_OUTPUT"
-          else
+          elif [ "$rc" = "1" ]; then
             echo "result=stale" >> "$GITHUB_OUTPUT"
+          else
+            # 退 2 = 数据不可信(读取失败/异常/截断),报错只在 stderr,
+            # 不贴工单(review-2096 P1)
+            echo "::error::检查数据不可信(退码 $rc),本轮不动工单"
+            exit "$rc"
           fi
       - name: Close resolved issue (clean run)
         if: steps.gate.outputs.result == 'clean'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          n=$(gh issue list --search "远端分支积压 in:title" --state open --json number --jq '.[0].number' || true)
+          # 不吞 gh 失败(review-2096 P1:查询真失败时 n 为空会误建新单)
+          n=$(gh issue list --search "远端分支积压 in:title state:open" --json number --jq '.[0].number')
           if [ -n "$n" ]; then
             gh issue close "$n" -c "本轮检查无命中,积压已清完,自动关闭。"
           fi
@@ -52,10 +63,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # 贴工单前先验 JSON(review-2096 P1:保证贴进去的正文是检查门的
+          # 机器可读清单,不是别的文本)
+          python3 -c 'import json; json.load(open("stale-branches.json"))'
           body="$(cat stale-branches.json)
 
           逐个人工确认后 \`git push origin --delete <分支>\` 或重开 PR;本工作流不删分支。"
-          n=$(gh issue list --search "远端分支积压 in:title" --state open --json number --jq '.[0].number' || true)
+          n=$(gh issue list --search "远端分支积压 in:title state:open" --json number --jq '.[0].number')
           if [ -n "$n" ]; then
             gh issue comment "$n" --body "$body"
           else

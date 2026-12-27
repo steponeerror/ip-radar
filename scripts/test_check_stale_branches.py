@@ -12,8 +12,14 @@
 - 「master 永不报」红在 test_master_skipped;
 - 「有命中退 1、无命中退 0」红在 test_exit_codes;
 - 「--json 输出机器可读」红在 test_json_output;
-- 「分支数异常退 1」红在 test_too_many_branches:去掉 MAX_BRANCHES 闸必红;
-- 「远端 / gh 读取失败退 1」红在 test_read_failure。
+- 「分支数异常退 2」红在 test_too_many_branches:去掉 MAX_BRANCHES 闸必红
+  (review-2096 P1:读失败与异常都不许被当成「命中」开票,退出码三分:0 干净 / 1 命中 / 2 不可信);
+- 「远端 / gh 读取失败退 2 且 stdout 保持纯 JSON」红在 test_read_failure
+  (review-2096 P1:报错改走 stderr,--json 模式的 stdout 必须能被 json.load);
+- 「PR 名单可能被截断时退 2」红在 test_pr_list_truncated:
+  去掉 _pr_index 的 len>=limit 闸必红(review-2096 P2:--limit 1000 两周后静默触顶);
+- 「同分支多 PR 只计一条 hit、reason 列全部 PR 号」红在 test_multi_pr_branch_single_hit
+  (review-2096 P3:旧代码按 PR 数重复计 hit)。
 """
 from __future__ import annotations
 
@@ -86,7 +92,7 @@ def _collect(monkeypatch: pytest.MonkeyPatch, **kw) -> list[dict]:
 def test_merged_branch_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     hits = _collect(monkeypatch, branches=["fix/a"], prs=[
         {"number": 7, "state": "MERGED", "headRefName": "fix/a"}])
-    assert [(h["branch"], h["pr"]) for h in hits] == [("fix/a", 7)], hits
+    assert [(h["branch"], h["pr"]) for h in hits] == [("fix/a", [7])], hits
 
 
 def test_closed_branch_reported(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -114,8 +120,43 @@ def test_fresh_no_pr_branch_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_master_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
-    hits = _collect(monkeypatch, branches=["master"], prs=[])
+    # review-2096 P2:必须给 master 一个足够老的提交时间,否则把 master 豁免
+    # 删掉后 age is None 也会跳过,测试空转绿。commit_lookup 失败的跳过由
+    # test_no_pr_commit_lookup_failure_skipped 单独钉。
+    hits = _collect(monkeypatch, branches=["master"], prs=[],
+                    commit_dates={"master": _days_ago(10)})
     assert hits == [], hits
+
+
+def test_no_pr_commit_lookup_failure_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """无 PR 分支查提交时间失败(age is None)→ 跳过不判(无证据即无话)。
+    CHANGELOG #2094 条目声明的用例;删掉 collect 的 `if age is None: continue`
+    后本用例必红。"""
+    hits = _collect(monkeypatch, branches=["unit/f"], prs=[], commit_dates={})
+    assert hits == [], hits
+
+
+def test_multi_pr_branch_single_hit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """同一分支挂多个 PR(先关再重开是常见动作)只计一条 hit,
+    reason 列全部 PR 号,不按 PR 数重复计(review-2096 P3)。"""
+    hits = _collect(monkeypatch, branches=["fix/g"], prs=[
+        {"number": 11, "state": "MERGED", "headRefName": "fix/g"},
+        {"number": 12, "state": "CLOSED", "headRefName": "fix/g"}])
+    assert len(hits) == 1, hits
+    assert hits[0]["pr"] == [11, 12], hits
+    assert "#11" in hits[0]["reason"] and "#12" in hits[0]["reason"], hits
+
+
+def test_pr_list_truncated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """gh pr list 取回条数达到 --limit = 名单可能被截断、结果不可信 → 退 2
+    (review-2096 P2:静默截断会把仍开着的旧 PR 分支误报成「无 PR 且陈旧」)。"""
+    prs = [{"number": i, "state": "OPEN", "headRefName": "p%d" % i}
+           for i in range(1, check_stale_branches.PR_LIST_LIMIT + 1)]
+    monkeypatch.setattr(sys, "argv", ["check_stale_branches.py", "--json"])
+    _fake(monkeypatch, branches=["fix/a"], prs=prs)
+    with pytest.raises(SystemExit) as ei:
+        check_stale_branches.main()
+    assert ei.value.code == 2, ei.value.code
 
 
 def test_exit_codes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -143,16 +184,29 @@ def test_too_many_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     _fake(monkeypatch, branches=branches, prs=[], commit_dates=dates)
     hits, lines = check_stale_branches.collect(max_age_days=3, now=NOW)
     assert hits == [] and any("分支数异常" in ln for ln in lines), lines
+    # review-2096 P1:异常不是命中,退 2(workflow 据此不动工单),人读 / JSON 两模式一致
     rc, out = _main(monkeypatch, [])
-    assert rc == 1 and "分支数异常" in out, (rc, out)
+    assert rc == 2 and "分支数异常" in out, (rc, out)
+    rc, out = _main(monkeypatch, ["--json"])
+    assert rc == 2 and json.loads(out)["hits"] == [], (rc, out)
 
 
-def test_read_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_read_failure(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """读失败(review-2096 P1):走 main() 钉行为——退 2、报错在 stderr、
+    stdout 不落任何非 JSON 文本(--json 模式的 stdout 会被 workflow 原样
+    贴进工单,混入报错文本就会开出假票)。"""
+    monkeypatch.setattr(sys, "argv", ["check_stale_branches.py", "--json"])
     _fake(monkeypatch, branches=[], prs=[], fail="ls-remote")
     with pytest.raises(SystemExit) as ei:
-        check_stale_branches._remote_branches()
-    assert ei.value.code == 1
+        check_stale_branches.main()
+    assert ei.value.code == 2, ei.value.code
+    captured = capsys.readouterr()  # readouterr 会清空捕获,一次性取出
+    assert captured.out == "", "stdout 混入了报错文本"
+    assert "git ls-remote" in captured.err
     _fake(monkeypatch, branches=[], prs=[], fail="gh")
     with pytest.raises(SystemExit) as ei:
-        check_stale_branches._pr_index()
-    assert ei.value.code == 1
+        check_stale_branches.main()
+    assert ei.value.code == 2, ei.value.code
+    captured = capsys.readouterr()
+    assert captured.out == "", "stdout 混入了报错文本"
+    assert "gh pr list" in captured.err
