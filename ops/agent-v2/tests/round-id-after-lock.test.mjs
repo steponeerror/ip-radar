@@ -11,7 +11,7 @@
 // → exit 18 + [round-id-busy](ENVELOPE.md 码表 #601 行;首版 17 撞 abort-round.mjs,
 // 返工 M2 改 18)⑥不带模板 + 环境 HELD=1 → 仍走 flock 面起引擎(返工 M1:#583「永远
 // 当代理」不变量)。④⑤独立临时目录与库,test.concurrent 并行(S4);真进程失败路径
-// 杀整条进程组(S3,防 flock/held 再入/空转引擎过继成孤儿)。
+// 按临时目录路径整链收掉(killMatching / killOnAbort;防 flock/held 再入/空转引擎过继成孤儿)。
 import test, { describe, mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -180,7 +180,7 @@ describe("④⑤真进程端到端(并行;独立沙箱互不共享库与锁)", {
   // 拿锁前生成(查占用保留)的变异:链首起步即算号=手触同分钟 → 引擎拿到被占号 → 红;
   // 正确实现拿锁后才算 → 占用已在场 → 等下一分钟 → 绿。分钟滚动走 #787 假钟(env
   // OPS_V2_ROUND_ID_CLOCK_FILE,round-id.mjs clockSeamFromEnv 单源):真钟「等下一分钟」
-  // 最长近 60s,与 3s 持锁人、节点链启动、1.5s 慢桩叠加最坏顶穿组杀帽(CI
+  // 最长近 60s,与 3s 持锁人、节点链启动、1.5s 慢桩叠加最坏顶穿超时帽(CI
   // 首跑抖红,工单 #787)——假钟把「被占→等边界→边界后候选换号」语义原样保留、真钟
   // 零等待,子测对起跑秒点不敏感。变异靶不受缝影响:变异在拿锁**前**算号,镜像件尚未
   // 落 → 候选自由=手触同分钟 → 引擎拿到 handId → 仍红。测试级超时(30s)的算式:最坏路径 ≈
@@ -218,7 +218,7 @@ setTimeout(() => process.exit(3), 1500); // 慢桩:活满 1.5s 再退(独特码 
       child = spawn("node", [LOCK_PROXY, "--round-id-template", "health", stub, seenFile, "--db", db], {
         env: { ...process.env, DOCS_ROOT: docs, [DB_LOCK_WAIT_ENV]: "20", OPS_V2_ROUND_ID_CLOCK_FILE: clockFile },
         cwd: path.resolve(HERE, "..", ".."),
-        detached: true, // 组首:失败路径组杀(S3)
+        detached: true, // 历史遗留(原来为组杀);收链不靠它,超时由 killOnAbort 按临时目录路径整链收掉
       });
       // 等薄壳拉起的等锁进程出现在 /proc,再写手触轮镜像件。标记用薄壳自己的路径:测试的持锁人
       // (flock -n <锁> sleep 3)的 argv 里没有它,不会被认错。等到它,薄壳已经走完拿锁前的全部代码。
@@ -267,10 +267,10 @@ setTimeout(() => process.exit(3), 1500); // 慢桩:活满 1.5s 再退(独特码 
         fs.writeFileSync(path.join(opsRoot, "rounds", id, "state.json"), "{}\n");
       }
       // 引擎给空转脚本:弃跑路径绝不应起引擎——若起了会挂住,靠断言 exit 18 兼底
-      fs.writeFileSync(path.join(tmp, "sleeper.mjs"), "setTimeout(() => {}, 120_000);\n"); // 120s 自燃(S3 双保险:组杀漏网也不拖 10⁹ms)
+      fs.writeFileSync(path.join(tmp, "sleeper.mjs"), "setTimeout(() => {}, 120_000);\n"); // 120s 自燃(S3 双保险:超时收链漏网也不拖 10⁹ms)
       child = spawn("node", [LOCK_PROXY, "--round-id-template", "health", path.join(tmp, "sleeper.mjs")], {
         env: { ...process.env, DOCS_ROOT: docs }, cwd: path.resolve(HERE, "..", ".."),
-        detached: true, // 组首:失败路径组杀(S3)
+        detached: true, // 历史遗留(原来为组杀);收链不靠它,超时由 killOnAbort 按临时目录路径整链收掉
       });
       p = await new Promise((resolve) => {
         let err = "", out = "";
