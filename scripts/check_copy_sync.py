@@ -1072,10 +1072,10 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "deploy/ops-cron-v2.sh", "policy": "literal",
              "text": "同起点盘点在开发机月轮腿按月跑",
              "fix": "ops-cron 头注审计面段须写「盘点在月轮腿」,不许再写「要开:compose 加 1」(#1333)"},
-            {"path": "ops/agent-v2/tests/round-report.test.mjs", "policy": "literal",
+            {"path": "ops/pipeline-core/tests/round-report.test.mjs", "policy": "literal",
              "text": "同起点盘点在开发机月轮腿按月跑",
              "fix": "round-report 测试断言的人话句须随规范文案同步(#1333)"},
-            {"path": "ops/agent-v2/tests/fixtures/round-report/2026-12-05-1900-health/08b-same-start-audit.json", "policy": "literal",
+            {"path": "ops/pipeline-core/tests/fixtures/round-report/2026-12-05-1900-health/08b-same-start-audit.json", "policy": "literal",
              "text": "同起点盘点在开发机月轮腿按月跑",
              "fix": "08b 夹具 reason 须与 steps.mjs 现行 reason 同形(#1333)"},
             {"path": "scripts/contrast_scan.py", "policy": "literal",
@@ -1114,7 +1114,7 @@ ROSTER: list[dict[str, Any]] = [
                       "literal": "门槛=独占率≥",
                       "text": "门槛=独占率≥"},
         "mirrors": [
-            {"path": "ops/agent-v2/tests/fixtures/round-report/2026-12-05-0500-discover/gates.json",
+            {"path": "ops/pipeline-core/tests/fixtures/round-report/2026-12-05-0500-discover/gates.json",
              "policy": "literal", "text": "门槛=独占率≥",
              "fix": "轮报 gates.json 夹具的 G_ENQUEUE reason 须随 gates.mjs 现行文案(#1445)"},
             {"path": "frontend/src/__fixtures__/ops-reports/2026-12-05-0500-discover.md",
@@ -1132,7 +1132,7 @@ ROSTER: list[dict[str, Any]] = [
                       "literal": "存在性+独占率宿主复算全符",
                       "text": "存在性+独占率宿主复算全符"},
         "mirrors": [
-            {"path": "ops/agent-v2/tests/fixtures/round-report/2026-12-05-0500-discover/gates.json",
+            {"path": "ops/pipeline-core/tests/fixtures/round-report/2026-12-05-0500-discover/gates.json",
              "policy": "literal", "text": "存在性+独占率宿主复算全符",
              "fix": "轮报 gates.json 夹具的 G_MEASURE reason 须随 gates.mjs 现行文案(#1445)"},
             {"path": "frontend/src/__fixtures__/ops-reports/2026-12-05-0500-discover.md",
@@ -1499,7 +1499,7 @@ ROSTER: list[dict[str, Any]] = [
                       "literal": "锚巡检这轮没跑成(巡检命令失败):没有锚巡检读数,门按旁路记,巡检的出口也没触发。",
                       "text": "锚巡检这轮没跑成(巡检命令失败):没有锚巡检读数,门按旁路记,巡检的出口也没触发。"},
         "mirrors": [
-            {"path": "ops/agent-v2/tests/round-report.test.mjs", "policy": "literal",
+            {"path": "ops/pipeline-core/tests/round-report.test.mjs", "policy": "literal",
              "text": "锚巡检这轮没跑成(巡检命令失败):没有锚巡检读数,门按旁路记,巡检的出口也没触发。",
              "fix": "round-report 测试断言的人话句须随规范文案同步(改句子时两处一起改)"},
         ],
@@ -1513,7 +1513,7 @@ ROSTER: list[dict[str, Any]] = [
                       "literal": "两处读数不一致：",
                       "text": "两处读数不一致："},
         "mirrors": [
-            {"path": "ops/agent-v2/tests/round-report.test.mjs", "policy": "literal",
+            {"path": "ops/pipeline-core/tests/round-report.test.mjs", "policy": "literal",
              "text": "两处读数不一致：",
              "fix": "round-report 测试断言的人话句须随规范文案同步(改句子时两处一起改)"},
         ],
@@ -1525,7 +1525,7 @@ ROSTER: list[dict[str, Any]] = [
                       "literal": "两处留档读数不一致的源有",
                       "text": "两处留档读数不一致的源有"},
         "mirrors": [
-            {"path": "ops/agent-v2/tests/round-report.test.mjs", "policy": "literal",
+            {"path": "ops/pipeline-core/tests/round-report.test.mjs", "policy": "literal",
              "text": "两处留档读数不一致的源有",
              "fix": "round-report 测试断言的结论子句须随规范文案同步(改句子时两处一起改)"},
         ],
@@ -1537,7 +1537,7 @@ ROSTER: list[dict[str, Any]] = [
                       "literal": "两处留档读数一致：",
                       "text": "两处留档读数一致："},
         "mirrors": [
-            {"path": "ops/agent-v2/tests/round-report.test.mjs", "policy": "literal",
+            {"path": "ops/pipeline-core/tests/round-report.test.mjs", "policy": "literal",
              "text": "两处留档读数一致：",
              "fix": "round-report 测试断言的人话句须随规范文案同步(改句子时两处一起改)"},
         ],

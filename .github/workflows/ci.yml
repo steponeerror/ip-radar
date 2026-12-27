@@ -230,7 +230,7 @@ jobs:
         working-directory: .
         run: python scripts/secret_scan.py --tracked
       # (#559 票 C:原 selftest 伞面步随 v1 引擎退役整步删除——lib.sh/standard-check/
-      # spawn-contract 三个有用面已由 ops_unit job 里的 ops/agent-v2/tests/ 承接件覆盖。)
+      # spawn-contract 三个有用面已由 ops_unit job 里的 ops/pipeline-core/tests/ 与 ops/agent-v2/tests/ 的承接件覆盖。)
       # 说人话闸单测(pi 扩展 plain-language-gate 的纯扫描函数):词表语义与
       # ~/.pi/agent/scripts/check_plain_language.py 逐条对齐,防两侧漂移
       # (2026-11-03 黑话复发诊断的机制腿)。node ≥22.18 默认剥类型。
@@ -469,7 +469,7 @@ jobs:
 
   # #427:两套此前不在任何持门步里的测试进 CI,各自成 job、与 frontend/backend 并行,
   # 都在 backend job 跑完之前结束,可合并时间不变。
-  # ① ops_unit:agent-v2 整套单测(`cd ops && npm test`;CI 实测 324 测 58 秒,8 条跳过逐条带
+  # ① ops_unit:agent-v2 与 pipeline-core 两目录整套单测(`cd ops && npm test`;CI 实测 324 测 58 秒,8 条跳过逐条带
   #    原因)——#559 票 C 起它是 ops 唯一机检 job(旧 golden 对拍与 selftest 伞面已退役)。
   #    要四样供给:node + ops/node_modules、
   #    rg、带 backend 依赖的 python(经 OPS_ADD_PYTHON 指给测试)。
@@ -503,7 +503,7 @@ jobs:
       - run: python -m pip install -c backend/constraints.txt -r backend/requirements-dev.txt
       # rg:ubuntu runner 不预装(#427 首跑实测:没有这行时 spawn rg ENOENT,轮类用例成片红)
       - run: command -v rg >/dev/null 2>&1 || sudo apt-get install -y -q ripgrep
-      - name: agent-v2 unit tests (cd ops && npm test)
+      - name: agent-v2 + pipeline-core unit tests (cd ops && npm test)
         run: npm test
         working-directory: ops
         env:

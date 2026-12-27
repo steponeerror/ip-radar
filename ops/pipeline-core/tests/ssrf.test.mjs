@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 
 const HERE = import.meta.dirname;
 const { checkPrivateIp, guardHop, pinnedLookup } =
-  await import(path.join(HERE, "../../pipeline-core/tools/shared.mjs"));
+  await import(path.join(HERE, "../tools/shared.mjs"));
 
 test("checkPrivateIp:v4 私网段闭集逐段红,公网绿", () => {
   const priv = ["10.255.1.2", "0.0.0.0", "100.64.0.1", "100.127.255.255", "127.0.0.1", "169.254.1.1",
@@ -66,7 +66,7 @@ test("pinnedLookup:只吐已验地址集,family 按 v4/v6 判定(堵 TTL-0 重�
 // checkReadablePath(tools/registry.mjs;设计稿 §2.2 t4:303 迁移——安全规矩丢了最疼):
 // 白名单=仓根+docs 根 realpath;DENY_SEG(.git/.venv/node_modules/backend/data);DENY_NAME(.env/密钥模式)
 test("checkReadablePath:白名单外=路径越界;禁读段/疑似密钥=点名词面拒;白名单内返回 realpath", async () => {
-  const { checkReadablePath } = await import(path.join(HERE, "../../pipeline-core/tools/registry.mjs"));
+  const { checkReadablePath } = await import(path.join(HERE, "../tools/registry.mjs"));
   // 越界:仓根+docs 外的绝对路径(白名单两根都判)
   await assert.rejects(async () => checkReadablePath("/etc/passwd"), /路径越界/);
   await assert.rejects(async () => checkReadablePath("/home/other-project/file.txt"), /路径越界/);

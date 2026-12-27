@@ -19,8 +19,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { sameStartAuditCli } from "../../pipeline-core/tools/measurement.mjs";
-import { B } from "../../pipeline-core/tools/shared.mjs";
+import { sameStartAuditCli } from "../tools/measurement.mjs";
+import { B } from "../tools/shared.mjs";
 
 // 挂死替身:先(可选)往 stderr 打字,再显式 exec sleep 60——exec 替换 sh 本进程,SIGTERM
 // 直达 sleep,不留孤儿;nice → 本脚本 → exec sleep 同进程链,execFile 超时 SIGTERM 一次即死。

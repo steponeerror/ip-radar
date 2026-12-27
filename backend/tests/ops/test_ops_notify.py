@@ -1065,7 +1065,7 @@ def test_after_round_suppressed_fixture_2026_12_05_shape(ops_env, monkeypatch):
     """2026-12-05-1900-health 真轮形状(frontend/src/__fixtures__/
     ops-reports/2026-12-05-1900-health.md 门表:survivors=0 suppressed=3、
     规则 v0 共 0 条、在飞源几十个;ITEMIZE rows=0 suppressed=3)。工件行
-    抄自真留存工件 ops/agent-v2/tests/fixtures/round-report/
+    抄自真留存工件 ops/pipeline-core/tests/fixtures/round-report/
     2026-12-05-1900-health/02-verify-suppressed.json(greensnow 一行、
     vps_geofeeds 两行,in_flight_items 全非空,rules_version 0):三条全是
     rule_id=in_flight,在飞源归零、active 条目不被误关;同轮健康源照常

@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import net from "node:net";
 
-const LIB = path.resolve(import.meta.dirname, "../../pipeline-core/lib.sh");
+const LIB = path.resolve(import.meta.dirname, "../lib.sh");
 const AGENT = path.dirname(LIB);
 const ROOT = path.resolve(AGENT, "../.."); // lib.sh 落位推导的 worktree 根(只读引用,不改写)
 

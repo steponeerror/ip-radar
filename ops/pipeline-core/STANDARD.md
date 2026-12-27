@@ -127,7 +127,7 @@
 | 挂口族 | 载体 | 核对方式 |
 |---|---|---|
 | CI 腿 | .github/workflows/ci.yml(ops_unit job:ops npm test;#559 票 C 起 golden/selftest 步退役) | CI 绿(paths-ignore 已去 **.md,#9f60ce23:纯典章变更亦过 standard-check) |
-| ops 单测伞 | ops/agent-v2/tests(#559 票 C:旧 selftest 伞退役) | ops npm test 全绿 |
+| ops 单测伞 | ops/pipeline-core/tests(只测 pipeline-core 的测试)+ ops/agent-v2/tests(其余:只测 agent-v2 的 + 两个包都碰的)——规则 2026-12-27 所有者裁,#2112:被测模块在哪个包,纯测它的测试住哪个包;混测件本轮不拆,谁动谁归位(#559 票 C:旧 selftest 伞退役) | ops npm test 全绿(两个目录都在 `ops/package.json` 的 test glob 里) |
 | 已知答案对拍 | backend/ipdb/_eval/anchors.py(标准答案集来源)。anchors-health.json 另有他用=判例速查表,只做查询不做答案(#782 拆句) | 本地查表巡检全绿零 API 花费(golden 字节基线随 #559 票 C 退役) |
 | ops 轮门 | backend/ipdb/_eval/anchors.py + ops/pipeline-core/pipeline/steps.mjs#ANCHOR_SWEEP(接线已落=#182) | 每轮全已知答案巡检(G_ANCHOR_SWEEP 门);启用=生产 cron 随 OPS_PIPELINE 灰度 |
 

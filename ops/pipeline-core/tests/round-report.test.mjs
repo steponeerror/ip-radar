@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 
 const HERE = import.meta.dirname;
-const { discoverReadings, writeRoundReport } = await import(path.join(HERE, "../../pipeline-core/pipeline/round-report.mjs"));
+const { discoverReadings, writeRoundReport } = await import(path.join(HERE, "../pipeline/round-report.mjs"));
 
 test("discoverReadings:缺 NEEDS.md 渠道带「缺 NEEDS.md」括注;正常渠道无标注;缺件工件跳节", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-round-report-"));
@@ -39,7 +39,7 @@ test("discoverReadings:缺 NEEDS.md 渠道带「缺 NEEDS.md」括注;正常渠�
 // 新段序/三档结论/门表说明列=gates.json reason,用 2026-12-05 两轮真实工件夹具断言。──
 
 const { renderRoundReport, conclusion3Tier, reportNameOf } =
-  await import(path.join(HERE, "../../pipeline-core/pipeline/round-report.mjs"));
+  await import(path.join(HERE, "../pipeline/round-report.mjs"));
 
 const FIX_ROOT = path.join(HERE, "fixtures/round-report");
 const HEALTH_DIR = path.join(FIX_ROOT, "2026-12-05-1900-health");

@@ -4,7 +4,7 @@
 
 - **新格式两份**(`2026-12-05-1900-health.md` / `2026-12-05-0500-discover.md`):
   由生成器 `ops/pipeline-core/pipeline/round-report.mjs` 对 ops 侧真实工件夹具
-  `ops/agent-v2/tests/fixtures/round-report/`(工件取自 2026-12-05 生产两轮)渲染重出,
+  `ops/pipeline-core/tests/fixtures/round-report/`(工件取自 2026-12-05 生产两轮)渲染重出,
   标题日期与工件/开始时间对齐(评审 S-14:旧名 `2026-12-06-*` 标题日期与工件错一天,已弃)。
 - 发现轮夹具的相位用时(SCAN 12s/SHORTLIST 30s/MEASURE 15s/ENQUEUE 5s/RETRO 1s/CLOSE 0s,
   合计 1 分 03 秒)是夹具合成的软相位对象(生产 discover 软相位由 round-state 运行时供给,
@@ -19,7 +19,7 @@ node - <<'EOF'
 import fs from "node:fs";
 import path from "node:path";
 const { renderRoundReport } = await import("./ops/pipeline-core/pipeline/round-report.mjs");
-const FIX = "ops/agent-v2/tests/fixtures/round-report";
+const FIX = "ops/pipeline-core/tests/fixtures/round-report";
 const USAGE_H = { input: 8765, output: 689, totalTokens: 9454, cost: 0.00165925 };
 const USAGE_D = { input: 8943, output: 1680, totalTokens: 32703, cost: 0.00284385 };
 const hst = JSON.parse(fs.readFileSync(path.join(FIX, "2026-12-05-1900-health/state.json"), "utf8"));

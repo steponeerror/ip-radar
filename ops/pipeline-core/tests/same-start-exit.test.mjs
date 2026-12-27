@@ -9,9 +9,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { parseAuditStdout, auditNeedsTicket, auditIssueDraft, runSameStartExits, ghSearchOpenSameStartIssues } from "../../pipeline-core/pipeline/same-start-exit.mjs";
-import { runStage, sameStartAuditArtifact } from "../../pipeline-core/pipeline/steps.mjs";
-import { evalStageGate } from "../../pipeline-core/pipeline/gates.mjs";
+import { parseAuditStdout, auditNeedsTicket, auditIssueDraft, runSameStartExits, ghSearchOpenSameStartIssues } from "../pipeline/same-start-exit.mjs";
+import { runStage, sameStartAuditArtifact } from "../pipeline/steps.mjs";
+import { evalStageGate } from "../pipeline/gates.mjs";
 
 const AUDIT_DEF = { name: "SAME_START_AUDIT", kind: "script", gate: "G_SAME_START_AUDIT",
   out: ["08b-same-start-audit.json", "08b-same-start-audit-exits.json"] };

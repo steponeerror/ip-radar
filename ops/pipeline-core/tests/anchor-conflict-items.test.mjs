@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { syncAnchorConflictItems, parseItem } from "../../pipeline-core/pipeline/ops-items.mjs";
+import { syncAnchorConflictItems, parseItem } from "../pipeline/ops-items.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "1593-items-"));
 

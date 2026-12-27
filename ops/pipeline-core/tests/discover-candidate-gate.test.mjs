@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 
 const HERE = import.meta.dirname;
-const M = await import(path.join(HERE, "../../pipeline-core/pipeline/discover-candidate.mjs"));
+const M = await import(path.join(HERE, "../pipeline/discover-candidate.mjs"));
 const {
   CANDIDATE_FIELDS, SOURCE_CHANNELS, CANDIDATE_MAX, CANDIDATE_ACTION,
   evidencePtrForm, validateCandidate, validateCandidates,
@@ -132,7 +132,7 @@ test("candidateSourceSlug:host slug + url md5 前 6(同 host 异 url 不互撞)"
 });
 
 // ── 引文回引面(citation.mjs,sp:2414/:2436 迁移;与 T3 侧同件消费)──────────
-const CIT = await import(path.join(HERE, "../../pipeline-core/pipeline/citation.mjs"));
+const CIT = await import(path.join(HERE, "../pipeline/citation.mjs"));
 
 // sp:2414 三负例(spanMatcher 逐字律+URL 边界律)
 test("spanMatcher:幽灵 URL/半真 URL(前缀/超集)/改写引文即拒;逐字在处+URL 定界在场才过", () => {

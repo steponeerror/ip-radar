@@ -138,7 +138,7 @@ export async function retentionStatusCli({ evalPy = EVAL_PY, dataDir = DATA_DIR,
 //   {ok:false, env, cmd, trace} 超时/spawn 死(审计面死,步降级旁路)
 // #712:审计脚本路径单源常量(sameStartAuditCli 的路径约定可断言:仓库根下
 // scripts/audit_same_start.py,容器内 ROOT=/app → /app/scripts/audit_same_start.py;
-// ops/agent-v2/tests/same-start-audit-image.test.mjs 钉 existsSync + Dockerfile COPY 行,
+// ops/pipeline-core/tests/same-start-audit-image.test.mjs 钉 existsSync + Dockerfile COPY 行,
 // CI docker job 钉镜像内存在性——三层防这个约定再漂)。
 export const SAME_START_AUDIT_SCRIPT = path.join(ROOT, "scripts", "audit_same_start.py");
 export async function sameStartAuditCli({ evalPy = EVAL_PY, dataDir = DATA_DIR, timeoutMs = B.sameStartAuditTimeoutMs, maxRawBytes = 1 << 30 } = {}) {

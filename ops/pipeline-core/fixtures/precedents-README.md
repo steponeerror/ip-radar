@@ -20,7 +20,7 @@ PR #177「ops 工具通道修复」随建:2026-10-24 一次性拷贝嵌套 docs 
 cp /path/to/docs/ops/precedents/*.md ops/pipeline-core/fixtures/precedents/
 ```
 
-机检:lib.sh inject_precedents 用例在 ops/agent-v2/tests/lib-sh.test.mjs §1(内存临时
+机检:lib.sh inject_precedents 用例在 ops/pipeline-core/tests/lib-sh.test.mjs §1(内存临时
 判例树,不读本快照)。(#559 票 C:旧引擎对拍与 inject-block 基准件已随 golden/ 退役,
 原「逐字节等价对拍」再生流程作废。)
 
