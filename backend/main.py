@@ -170,7 +170,6 @@ from routers.admin import router as admin_router
 from routers.ops import router as ops_router
 
 
-
 async def _read_upload_capped(file: UploadFile, cap: int) -> bytes:
     """分块读上传体,累计超 cap 立即 413(#1769,原 400;chunked 传输不带
     Content-Length,中间件挡不到这条路)。"""

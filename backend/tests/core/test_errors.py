@@ -145,7 +145,6 @@ class TestErrorEnvelope:
         assert r.headers["x-ipradar-reason"] == "no-sources"
 
     def test_eval_busy_409_envelope(self, client_as_admin):
-        import main
         from ipdb._eval_manager import EvalBusyError
         with patch.object(eval_router.eval_manager, "run",
                           side_effect=EvalBusyError("otx")):
