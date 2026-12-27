@@ -162,14 +162,35 @@ def _entry(raw: str, tail: str) -> dict:
     return e
 
 
+def own_ancestors() -> set[int]:
+    """自己这条进程链上的 pid(自己、父、祖父……到 1)。"""
+    chain, pid = set(), os.getpid()
+    while pid > 1 and pid not in chain:
+        chain.add(pid)
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)],
+                                 capture_output=True, text=True, timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            break
+        if not out.isdigit():
+            break
+        pid = int(out)
+    return chain
+
+
 def count_ocr_procs(override: int | None) -> int:
+    """在跑的机器评审进程数。pgrep -f 按整条命令行匹配,会把「命令行里恰好
+    带这几个字」的祖先进程也数进来(主会话包着脚本的那层 bash 就撞过:命令
+    正文里引用了这段文字,读数多 1),所以剔除自己这条进程链。"""
     if override is not None:
         return override
     try:
         cp = subprocess.run(
             ["pgrep", "-f", "ocr_review_pr.py --pr"],
             capture_output=True, text=True, timeout=15)
-        return len([ln for ln in cp.stdout.splitlines() if ln.strip()])
+        mine = own_ancestors()
+        return len([ln for ln in cp.stdout.splitlines()
+                    if ln.strip().isdigit() and int(ln) not in mine])
     except (OSError, subprocess.TimeoutExpired):
         return 0
 
