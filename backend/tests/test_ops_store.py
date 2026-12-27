@@ -147,7 +147,7 @@ def test_atomic_write_failure_leaves_no_trace(store, tmp_path, monkeypatch):
         store.atomic_write_text(target, "half-written\n")
     monkeypatch.undo()
     assert target.read_text(encoding="utf-8") == "original\n"
-    assert [p.name for p in tmp_path.iterdir()] == ["ledger.md"]
+    assert [p.name for p in tmp_path.iterdir() if p.name != "data"] == ["ledger.md"]   # "data"=每测数据目录夹具所建(card4 U1)
 
 
 def test_atomic_write_success_no_temp_residue(store, tmp_path):

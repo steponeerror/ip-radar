@@ -46,7 +46,7 @@ def test_write_snapshot_failure_keeps_old_file_and_cleans_tmp(tmp_path, key_repl
     with pytest.raises(RuntimeError, match="boom"):
         key_replay._write_snapshot(out, HEAD, rows())
     assert out.read_bytes() == b"OLD"
-    assert [p.name for p in tmp_path.iterdir()] == ["snap.json"]  # 没留 .tmp
+    assert [p.name for p in tmp_path.iterdir() if p.name != "data"] == ["snap.json"]  # 没留 .tmp("data"=每测数据目录夹具所建,card4 U1)
 
 
 def test_snapshot_is_written_while_replaying_and_named_last(tmp_path, key_replay,
@@ -86,7 +86,7 @@ def test_failed_replay_leaves_no_target(tmp_path, key_replay):
                         epochs={"s1": 1},
                         keysets={"s1": {"a.example", "b.example"}},
                         replay=replay)
-    assert [p.name for p in tmp_path.iterdir()] == []      # .tmp 和目标名都不留
+    assert [p.name for p in tmp_path.iterdir() if p.name != "data"] == []      # .tmp 和目标名都不留("data"=每测数据目录夹具所建,card4 U1)
 
 
 def test_snapshot_bytes_match_the_format_pinned_here(tmp_path, key_replay):

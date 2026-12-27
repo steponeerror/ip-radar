@@ -23,6 +23,8 @@ import pytest
 import ipdb._warm as warm
 from ipdb._tasks import UpdateManager
 
+from tests._wait import wait_until
+
 # #2014 评审 P2-6:测试 manager 的代价账本指到本进程独有的 /tmp 文件,
 # 不读也不写宿主机 data_dir()/rebuild_cost.json(账本会随任务落盘,不能
 # 指进仓内目录)。
@@ -329,6 +331,8 @@ def test_periodic_thread_fires_stops_and_never_overlaps(monkeypatch):
     monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "0")
     lock = threading.Lock()
     state = {"count": 0, "in_flight": 0, "max_in_flight": 0}
+    round1_in = threading.Event()
+    round1_release = threading.Event()
 
     def slow_round():
         with lock:
@@ -336,12 +340,21 @@ def test_periodic_thread_fires_stops_and_never_overlaps(monkeypatch):
             state["in_flight"] += 1
             state["max_in_flight"] = max(state["max_in_flight"],
                                          state["in_flight"])
-        time.sleep(0.3)               # 一把很慢的假读
+        round1_in.set()
+        # 握手:原 sleep(0.3) 是把「上一轮还在读」摆一会儿,怕错过「下一轮
+        # 请求在上一轮在途时到达」的窗口;现在主线程看到上一轮已进入、投了
+        # 下一轮请求之后才放行,窗口由事件保证。
+        round1_release.wait(10)
         with lock:
             state["in_flight"] -= 1
 
     monkeypatch.setattr(warm, "_round_all", slow_round)
     assert warm.start_background() is True
+    # 握手主侧:等首轮进入(替身持着单线程在途),此刻投下一轮整读请求——
+    # 单线程结构必须把它排队而不是叠着跑;验过这个次序才放行首轮。
+    assert round1_in.wait(10), "保温替身未进入(首轮没跑起来)"
+    warm.request_round(full=True)
+    round1_release.set()
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         with lock:
@@ -356,8 +369,11 @@ def test_periodic_thread_fires_stops_and_never_overlaps(monkeypatch):
     assert not warm._thread.is_alive()
     with lock:
         before = state["count"]
-    time.sleep(3.5)                       # 过一个间隔再看(返工评审建议 4:
-    # 假读 2.5 s > 间隔 1.8 s,窗口 3.5 s,这扇口才对「不叠加」有判别力)
+    # 负向断言(卡 4 U7):stop() 之后不再触发,等的是不发生,只能等墙钟;
+    # 秒数 = 保温间隔 1.8s 的近 2 倍(假读 2.5s > 间隔,这扇窗口才对
+    # 「不叠加」有判别力),再短就盖不满一次本该触发的定期轮。
+    _POST_STOP_QUIET_S = 3.5
+    time.sleep(_POST_STOP_QUIET_S)
     with lock:
         assert state["count"] == before   # stop() 之后不再触发
 
@@ -783,19 +799,29 @@ def test_startup_round_absorbs_pending_requests(monkeypatch, caplog):
         warm.request_round(names=["x"])       # 模拟单源 done 钩子
         busy["v"] = False
         assert _wait_until(lambda: reads.value() == 1, 5)
-    time.sleep(2)
+    # 负向断言(卡 4 U7):启动整读应吸收等待期间的请求,不连读两遍;
+    # 「不再多读」等的是不发生,只能等墙钟。整读已确完成(reads==1),
+    # 重复读若会发生必紧跟其后;秒数取产品侧启动等待循环步进
+    # _warm._STARTUP_POLL_S(1.0s)的 2 倍,足够 buggy 版冒头。
+    _ABSORB_QUIET_PROBE_S = 2
+    time.sleep(_ABSORB_QUIET_PROBE_S)
     assert reads.value() == 1, "启动整读应吸收等待期间的请求,不连读两遍"
 
 
-def test_stop_during_startup_wait_skips_read(monkeypatch):
+def test_stop_during_startup_wait_skips_read(monkeypatch, caplog):
     """T6:等待中途叫停 → 线程退出且不读。"""
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     monkeypatch.setenv("IP_RADAR_WARM_STARTUP_WAIT_MAX_S", "30")
     monkeypatch.setattr(warm, "refresh_busy", lambda: True)
     reads = _ReadCounter()
     monkeypatch.setattr(warm, "warm_files", reads)
-    assert warm.start_background() is True
-    time.sleep(0.5)
+    # 卡 4 U7:等启动整读已进入(等待日志出现)替代固定 0.5s ——
+    # 日志不来即红,来了就不必再等。start_background 放进 at_level 里,
+    # 保证线程打等待日志时捕获级别已就位(先起线程再降级别会漏掉首条)。
+    with caplog.at_level(logging.INFO, logger="ipdb._warm"):
+        assert warm.start_background() is True
+        wait_until(lambda: "waiting for startup refresh" in caplog.text,
+                   timeout=5.0, msg="保温线程 5s 内未进入启动等待")
     warm.stop()
     warm._thread.join(timeout=10)
     assert not warm._thread.is_alive()
