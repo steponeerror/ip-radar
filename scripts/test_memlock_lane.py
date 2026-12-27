@@ -89,7 +89,8 @@ def test_missing_lane_flag_shares_default_lane(tmp_path):
 
 def test_unsafe_lane_name_is_sanitized(tmp_path):
     r = subprocess.run(
-        ["bash", str(SCRIPT), "--watchdog", "off", "--wait", "10", "--lane", "a b/c", "--", "true"],
+        ["bash", str(SCRIPT), "--watchdog", "off", "--wait", "10", "--lane", "a b/c",
+         "--min-free-gb", "0", "--", "true"],
         env=_env(tmp_path), capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert (tmp_path / "lock" / "lane.a_b_c").exists()
