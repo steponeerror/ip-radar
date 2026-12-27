@@ -1381,7 +1381,7 @@ export async function deleteAdminKey(sub: string): Promise<void> {
   await requestVoid(`/api/admin/keys/${encodeURIComponent(sub)}`, { method: "DELETE" }, "Failed to delete key");
 }
 
-// ── ops 运营面(P4,票 #136;契约真源 = backend/main.py ops 路由 +
+// ── ops 运营面(P4,票 #136;契约真源 = backend/routers/ops.py ops 路由 +
 // _api_models.py Ops* 模型,P2/P3 冻结面;票 #140 +2:agent 配置)── admin 鉴权
 // 走同源 cookie 会话,与密钥/token 面同惯例;错误统一走
 // throwApiError(status+code+message)。
