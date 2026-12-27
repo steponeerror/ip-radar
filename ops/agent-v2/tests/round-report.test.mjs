@@ -662,3 +662,35 @@ test("#1727 引擎侧失败面:零失败照写 0 源行;文件缺席不写该行
     assert.ok(!repNoFile.includes("引擎侧"), "文件缺席不得造行(不编数字)");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(opsRoot, { recursive: true, force: true }); }
 });
+
+// 卡 8 R1c:锚巡检降级(巡检命令失败)→「没做的检查」出人话句,信封 reason 进尾注并压成
+// 一行,工件原文不动。改前这一行写的是「原因工件缺席」(工件明明在,是表里缺这一行)。
+// 人话句在断言里逐字写(不写成带反斜杠的正则):文案同步门按原句做子串比对,它的自测
+// (scripts/test_check_copy_sync.py)也是把原句从镜像文件里替换掉来证红。
+test("没做的检查:ANCHOR_SWEEP 降级取信封 reason 出人话句,换行压成一行(卡 8 R1c)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-round-report-anchor-"));
+  const SENTENCE = "锚巡检这轮没跑成(巡检命令失败):没有锚巡检读数,门按旁路记,巡检的出口也没触发。";
+  const lines = (rep) => rep.split("\n").filter((l) => l.startsWith("- ANCHOR_SWEEP:"));
+  const render = (stage) => renderRoundReport({
+    roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
+    ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null },
+    stages: [stage],
+  });
+  try {
+    const reason = "anchor sweep crashed\n  at sweep.mjs:12\texit 2";
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ ok: false, code: "infra", reason }));
+    let rep = render({ name: "ANCHOR_SWEEP", status: "degraded", dur_ms: 0 });
+    assert.deepEqual(lines(rep), [
+      `- ANCHOR_SWEEP:${SENTENCE}(原因原文:anchor sweep crashed   at sweep.mjs:12 exit 2) — 08-anchor-sweep.json`,
+    ]);
+    assert.ok(!rep.includes("原因工件缺席"), "工件在场不许再写「原因工件缺席」");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "08-anchor-sweep.json"), "utf8")).reason, reason, "工件原文不动");
+    // 状态不是 degraded(例如被 skipWhen 跳过)时不套这句人话
+    rep = render({ name: "ANCHOR_SWEEP", status: "skipped", dur_ms: 0 });
+    assert.ok(!rep.includes(SENTENCE), "skipped 不套降级的人话句");
+    // 信封没有 reason:回落原始状态,不造话
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ ok: false, code: "infra" }));
+    rep = render({ name: "ANCHOR_SWEEP", status: "degraded", dur_ms: 0 });
+    assert.deepEqual(lines(rep), ["- ANCHOR_SWEEP:状态 degraded(原因工件缺席) — 08-anchor-sweep.json"]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
