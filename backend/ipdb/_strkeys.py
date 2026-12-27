@@ -1504,50 +1504,19 @@ def scan_canonical_keys(base: Path) -> set[str]:
     收集名字用不到证据。行值自己坏了(截断 / 非 UTF-8 / 缺 k / 未知首
     字节)计坏行,扫完打一条汇总 WARNING 跳过(宁少算,勿多算);模板
     缺号不算坏行,证据缺失由点查那条路报(TemplateMissingError 类注)。
+
+    #1996 R2(2026-12-27 所有者裁「ok按推荐来」,设计件 §7):循环体抽进
+    iter_canonical_keys 后这里只收集合,两份循环合成一份——键过滤、坏行
+    计数、三条 WARNING 的文案都在生成器里,行为不变(警告仍署名
+    scan_canonical_keys;换纪元重试只发生在首个键产出之前,集合语义
+    相同)。调用方与测试不改:名字、签名、返回类型都没动。
     """
-    epoch = _lmdb.read_ptr(base)
-    for _ in range(2):
-        if epoch is None:
-            logger.warning(
-                "scan_canonical_keys %s: no active epoch ptr (evidence "
-                "index behind raw file?) — source skipped", base.name)
-            return set()
-        try:
-            env = _key_env(_lmdb.env_dir(base, epoch))
-        except (lmdb.Error, OSError):
-            epoch = _lmdb.read_ptr(base)
-            continue
-        if _lmdb.read_ptr(base) != epoch:
-            epoch = _lmdb.read_ptr(base)
-            continue
-        out: set[str] = set()
-        bad = 0
-        with env.begin() as txn:
-            for k, v in txn.cursor():
-                if len(k) != 37 or k[32:33] != b"\x00":
-                    continue  # 反查子库登记项等非证据行键
-                try:
-                    key = decode_row_key(v)
-                except ValueError:
-                    bad += 1
-                    continue
-                if isinstance(key, str):
-                    out.add(key)
-                else:
-                    bad += 1
-        if bad:
-            logger.warning(
-                "scan_canonical_keys %s: %d bad row(s) skipped", base.name, bad)
-        return out
-    logger.warning(
-        "scan_canonical_keys %s: ptr kept changing (last=%s) — key store "
-        "skipped for this resolve round", base.name, epoch)
-    return set()
+    return set(iter_canonical_keys(base))
 
 
 def iter_canonical_keys(base: Path):
-    """逐个产出键库里的规范键(#1996)。循环体和 scan_canonical_keys 相同,只是把
-    out.add(key) 换成 yield——键集合不再整份进内存(key_replay 全量 974 万键时,旧函数
+    """逐个产出键库里的规范键(#1996)。scan_canonical_keys 收这个生成器的集合;
+循环体只在这里一份——键集合不再整份进内存(key_replay 全量 974 万键时,旧函数
     单是 codelake_hashes 一个源就占 950 MB;RSS 增量,含 mmap 触页;事实包 facts-1996.md)。
     去重和排序是调用方的事。
     句柄走强引用表 _key_env(同 read_rows):扫描之后同一进程还要回放这批库,read_rows
