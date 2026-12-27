@@ -249,7 +249,7 @@ def replay_peeringdb_429_residue() -> dict:
 
     防线(读码证实):①_coldstart.ColdStartGate.db_ready 的 deadline
     强制放行(窗 1800/1200/900s 按 GB 分档,IP_RADAR_COLD_START_TIMEOUT
-    可覆写)——残局在队只会窗内 503,不楔死;②main._catchup_footprint
+    可覆写)——残局在队只会窗内 503,不楔死;②_coldstart.catchup_footprint
     缺失=0 排最前(bbae574e 修):0 文件残局源先收敛,覆盖门早清。
     """
     from .._coldstart import REASON_WARMING, ColdStartGate
@@ -284,15 +284,15 @@ def replay_peeringdb_429_residue() -> dict:
     clock.t += 601                              # 越过窗(残局仍在队)
     released = gate.db_ready()
 
-    import main as _main                        # 契约 runner 进程 cwd=backend
+    from .. import _coldstart
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
         (d / "big.csv").write_bytes(b"x" * 100)
         big = type("BigSrc", (), {"_path": str(d / "big.csv")})()
         missing = type("MissingSrc", (), {"_path": str(d / "none.csv")})()
-        ordered = sorted([big, missing], key=_main._catchup_footprint)
+        ordered = sorted([big, missing], key=_coldstart.catchup_footprint)
         missing_first = ordered[0] is missing
-        zero_for_missing = _main._catchup_footprint(missing) == 0
+        zero_for_missing = _coldstart.catchup_footprint(missing) == 0
     checks = [
         _chk("residue_task_holds_gate_in_window", held,
              "残局任务在队 → db_ready=False(503 warming;窗内持门是"
@@ -310,7 +310,7 @@ def replay_peeringdb_429_residue() -> dict:
         "peeringdb 429 限流后 0 文件,任务在队即持查询门 503(2026-10-11 "
         "demo 机实测,bbae574e 整改)",
         "_coldstart.ColdStartGate.db_ready(deadline 强制放行)+ main.py "
-        "_catchup_footprint(缺失=0 最先入队)",
+        "_coldstart.catchup_footprint(缺失=0 最先入队)",
         checks)
 
 

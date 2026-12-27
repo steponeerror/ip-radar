@@ -113,8 +113,8 @@ def test_red_when_deadline_force_release_broken(monkeypatch):
 
 def test_red_when_catchup_footprint_key_flattened(monkeypatch):
     """补账排序键摊平(缺失源不再最先收敛)→ 事故④红。"""
-    import main
-    monkeypatch.setattr(main, "_catchup_footprint", lambda source: 1)
+    from ipdb import _coldstart
+    monkeypatch.setattr(_coldstart, "catchup_footprint", lambda source: 1)
     r = IR.replay_peeringdb_429_residue()
     assert r["pass"] is False
     assert "catchup_orders_missing_source_first" in {
