@@ -3,6 +3,8 @@
 
 用法(在主检出根跑;工作树里没有 dev/):
     python3 scripts/dev_scratch.py plan      # dev/ 每个目录归哪张票、票态、四个数、能不能回收(只看不删)
+    python3 scripts/dev_scratch.py apply     # 只删 plan 判「可回收」的目录(执行时重新判;apply 只由所有者在主检出跑)
+    python3 scripts/dev_scratch.py check     # 没票号的目录必须都在存量名单里,新出现的退 1
 
 判定口径:票已关且满 24 小时、目录里没有 KEEP 文件 = 可回收。
 票号从名字开头(dev/<票号>-<用途>/)或 dev/.scratch-alias.json / --ticket 指定来;
@@ -30,6 +32,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -40,6 +43,8 @@ from pathlib import Path
 KEEP_FILE = "KEEP"
 ALIAS_FILE = ".scratch-alias.json"  # {"<目录或 前缀/>": 票号}:名字里没票号的目录由人指定归属
 TICKETS_CACHE = ".scratch-tickets.json"
+LEGACY_FILE = ".scratch-legacy.json"  # {"legacy": [...]}:check 的无票号存量名单,--write-baseline 写入
+DELETED_LOG = ".scratch-deleted.log"  # 删除日志,四列:<UTC 时间>\t<单独删腾出字节>\t<票号,逗号分隔>\tdev/<相对路径>
 TICKETS_TTL_S = 3600
 _THIS_YEAR = datetime.now().year
 YEAR_LIKE = re.compile(rf"({'|'.join(str(y) for y in (_THIS_YEAR - 1, _THIS_YEAR, _THIS_YEAR + 1))})")
@@ -372,7 +377,100 @@ def print_plan(entries: list[Entry], grace_days: float, min_size_gb: float, erro
     print(f"其余保留 {len(rows) - len(reclaim)} 项,占用 {_gb(sum(e.size for e in rows) - sum(e.size for e in reclaim))}")
 
 
-# ---------------------------------------------------------------- 入口
+# ---------------------------------------------------------------- 删与查(u1b)
+
+
+def _make_removable(func, target, _exc) -> None:
+    """只读副本(chmod a-w 的镜像)删不动时:把这一项和它的父目录放开属主读写执行,再试一次。"""
+    for p in (target, os.path.dirname(target)):
+        try:
+            os.chmod(p, os.stat(p).st_mode | 0o700)
+        except OSError:
+            pass
+    func(target)
+
+
+def _guard_bad(dev_dir: Path, targets: list[Entry]) -> list[str]:
+    """逐条按字面校验,返回不合格的 rel 清单。四种拒绝:
+    本身是符号链接、不是目录、是挂载点、解析后不在 dev/ 之下(中间一级是符号链接
+    指向别处也算——resolve() 会跟过去,父目录链里就找不到 dev/ 的真身)。"""
+    dev_real = dev_dir.resolve()
+    bad = []
+    for e in targets:
+        path = dev_dir / e.rel
+        if path.is_symlink() or not path.is_dir() or os.path.ismount(path) or dev_real not in path.resolve().parents:
+            bad.append(e.rel)
+    return bad
+
+
+def apply(dev_dir: Path, targets: list[Entry], assume_yes: bool) -> int:
+    # 日志第二列 = alone(单独删腾出),不是 size:删完后事后对账要的是真正腾出的量
+    total = sum(e.alone for e in targets)
+    print(f"要删 {len(targets)} 个目录,单独删腾出合计 {_gb(total)}:")
+    for e in targets:
+        print(f"  dev/{e.rel}  单独删腾出 {_gb(e.alone)}(占用 {_gb(e.size)})  {e.why}")
+    if not assume_yes:
+        if not sys.stdin.isatty():
+            print("没有 --yes 且不在终端里,不删。看过上面清单后加 --yes 重跑。")
+            return 2
+        if input("确认删除?输入 y 继续:").strip().lower() != "y":
+            print("已取消")
+            return 1
+    # 先对全部目标过一遍守卫,全部通过才开删;任何一条不过就一个都不删(已删的不恢复)
+    bad = _guard_bad(dev_dir, targets)
+    if bad:
+        raise SystemExit(f"停:不是 dev/ 下的普通目录,不删:{', '.join(f'dev/{r}' for r in bad)}")
+    before = shutil.disk_usage(dev_dir)
+    log = dev_dir / DELETED_LOG
+    for e in targets:
+        path = dev_dir / e.rel
+        retry = {"onexc": _make_removable} if sys.version_info >= (3, 12) else {"onerror": _make_removable}
+        shutil.rmtree(path, **retry)
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with log.open("a") as fh:
+            fh.write(f"{stamp}\t{e.alone}\t{','.join(map(str, e.tickets))}\tdev/{e.rel}\n")
+        print(f"已删 dev/{e.rel}  单独删腾出 {_gb(e.alone)}", flush=True)
+    after = shutil.disk_usage(dev_dir)
+    print(f"dev/ 所在盘(/)可用:删前 {_gb(before.free)} / 删后 {_gb(after.free)}")
+    if os.environ.get("WSL_DISTRO_NAME"):
+        # WSL 的 / 是虚拟盘;宿主盘余量的算法只在 memlock.sh(一个数一个主人,R7)
+        print("宿主盘余量另看:bash ~/.pi/agent/scripts/memlock.sh --free-bytes")
+    print(f"删除记录在 dev/{log.name}")
+    return 0
+
+
+def _unnamed(entries: list[Entry]) -> list[str]:
+    """无票号目录 = tickets == [] 且不是容器条目(容器自己只判子目录;u1a 之后容器的无票号子目录也是条目,自然进集合)。"""
+    return sorted(e.rel for e in entries if not e.tickets and not e.note)
+
+
+def new_unnamed(dev_dir: Path, entries: list[Entry]) -> list[str]:
+    """现在的无票号目录 − 存量名单(dev/.scratch-legacy.json)= 新出现的;check 和 plan 都用这一份比较。"""
+    f = dev_dir / LEGACY_FILE
+    legacy: set[str] = set()
+    if f.is_file():
+        try:
+            legacy = set(json.loads(f.read_text())["legacy"])
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            raise SystemExit(f"{f} 读不了:{exc}")
+    return sorted(set(_unnamed(entries)) - legacy)
+
+
+def check(dev_dir: Path, entries: list[Entry], write_baseline: bool) -> int:
+    f = dev_dir / LEGACY_FILE
+    if write_baseline:
+        unnamed = _unnamed(entries)
+        f.write_text(json.dumps({"legacy": unnamed}, ensure_ascii=False, indent=1) + "\n")
+        print(f"已把 {len(unnamed)} 个没票号的目录记进存量名单 dev/{LEGACY_FILE}")
+        return 0
+    new = new_unnamed(dev_dir, entries)
+    if new:
+        print(f"名字里没票号、也不在存量名单 dev/{LEGACY_FILE} 里的目录(改名为 dev/<票号>-<用途>/,或放一个 {KEEP_FILE} 文件):")
+        for n in new:
+            print(f"  dev/{n}")
+        return 1
+    print(f"check 通过:{len(_unnamed(entries))} 个没票号的目录都在存量名单里")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -386,17 +484,42 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--refresh", action="store_true", help="票态不用缓存,重新拉")
     s.add_argument("--min-size", type=float, default=0.1, help="表格只列不小于这个大小的目录(GB,缺省 0.1)")
     s.add_argument("--json", action="store_true", help="整份清单按 JSON 输出")
-    a = p.parse_args(argv)
-    repo = a.repo.resolve() if a.repo else repo_root(Path(__file__).resolve().parent)
-    dev_dir = (a.dev_dir or repo / "dev")
+    a = sub.add_parser("apply", help="删 plan 判可回收的目录(执行时重新判;只由所有者在主检出跑)")
+    a.add_argument("--grace-days", type=float, default=DEFAULT_GRACE_DAYS, help="票关单后满几天才回收(缺省 24 小时)")
+    a.add_argument("--ticket", action="append", default=[], metavar="目录=票号", help="指定没票号的目录归哪张票,可重复")
+    a.add_argument("--refresh", action="store_true", help="票态不用缓存,重新拉")
+    a.add_argument("--only", action="append", default=[], metavar="目录", help="只删这些(必须都在可回收清单里),可重复")
+    a.add_argument("--yes", action="store_true", help="不再问一句确认")
+    c = sub.add_parser("check", help="没票号的目录是否都在存量名单里(只看名字,不查票态)")
+    c.add_argument("--grace-days", type=float, default=DEFAULT_GRACE_DAYS, help="票关单后满几天才回收(缺省 24 小时)")
+    c.add_argument("--ticket", action="append", default=[], metavar="目录=票号", help="指定没票号的目录归哪张票,可重复")
+    c.add_argument("--refresh", action="store_true", help="票态不用缓存,重新拉")
+    c.add_argument("--write-baseline", action="store_true", help="把现在没票号的目录记成存量名单")
+    args = p.parse_args(argv)
+    repo = args.repo.resolve() if args.repo else repo_root(Path(__file__).resolve().parent)
+    dev_dir = (args.dev_dir or repo / "dev")
     if not _is_plain_dir(dev_dir):
         raise SystemExit(f"{dev_dir} 不是目录(工作树里没有 dev/,到主检出跑)")
-    entries = list_entries(dev_dir, load_alias(dev_dir, a.ticket))
+    entries = list_entries(dev_dir, load_alias(dev_dir, args.ticket))
+    if args.cmd == "check":
+        return check(dev_dir, entries, args.write_baseline)  # 只看名字,不需要票态
     errors, batch_shared = measure(dev_dir, entries)
-    grace = a.grace_days
-    judge(entries, dev_dir, ticket_states(repo, a.refresh), grace)
+    grace = args.grace_days
+    judge(entries, dev_dir, ticket_states(repo, args.refresh), grace)
     batch = batch_free(entries, batch_shared)
-    if a.json:
+    if args.cmd == "apply":
+        targets = [e for e in entries if e.verdict == "reclaim"]
+        if args.only:
+            names = {e.rel for e in targets}
+            missing = sorted(set(args.only) - names)
+            if missing:
+                raise SystemExit(f"--only 里有不在「可回收」清单上的:{missing};先看 plan")
+            targets = [e for e in targets if e.rel in set(args.only)]
+        if not targets:
+            print("没有可回收的目录")
+            return 0
+        return apply(dev_dir, targets, args.yes)
+    if args.json:
         print(json.dumps({
             "grace_days": grace,
             "reclaim_alone_free": sum(e.alone for e in entries if e.verdict == "reclaim"),
@@ -412,7 +535,12 @@ def main(argv: list[str] | None = None) -> int:
             ],
         }, ensure_ascii=False, indent=1))
     else:
-        print_plan(entries, grace, a.min_size, errors, batch)
+        print_plan(entries, grace, args.min_size, errors, batch)
+        # 顺带报新出现的无票号目录(裁决 R8:同一份比较,不另写逻辑);没基线时不打
+        if (dev_dir / LEGACY_FILE).is_file():
+            new = new_unnamed(dev_dir, entries)
+            if new:
+                print(f"新出现的无票号目录 {len(new)} 个(改名成 dev/<票号>-<用途>/,或放一个 {KEEP_FILE} 文件),详见 check")
     return 0
 
 

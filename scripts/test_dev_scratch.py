@@ -516,6 +516,7 @@ def test_t12b_check_baseline_then_new_dir_fails(tmp_path) -> None:
     proc = _run(repo, tmp_path, "check")
     assert proc.returncode == 1
     assert "dev/yyy" in proc.stdout
+    _write_tickets(repo, {})  # plan 的尾行断言走新鲜缓存,不调 gh
     proc = _run(repo, tmp_path, "plan")
     assert proc.returncode == 0, proc.stderr
     assert "新出现的无票号目录 1 个" in proc.stdout
