@@ -10,8 +10,9 @@ import "./silence-experimental-sqlite.mjs"; // #1346:只为之后 spawn 的子�
 //      feed-add 条目,数据取轮 a2-dossier.json)→ 基准重冻(11-18 判例 b9f9dc19 正路:gen-universe.mjs
 //      与 rrsi gen-split.mjs 解冻→重生成→复冻,种子不变;测试钉同步)→ 基准说明纯数字同步
 //      (#440 4b:gen-split 缺省席位/用法文案 + rrsi.json _doc 首句题数;人工项=首句之后
-//      粒度/理由句与核对日期,见提醒日志)→ roster 钉同步
-//      (test_metadata_derivation.py 快照行 + 发现冒烟计数,mirage #359 同步面)→
+//      粒度/理由句与核对日期,见提醒日志)→ roster 钉同步(卡 2 U2b #2029 起归
+//      第 3 步的 scripts/check_source_counts.py --fix:发现冒烟计数 + 两张 metadata
+//      快照行,原内联 edit 两处与 meta 读数块退役)→
 //      门三连(backend 全量 pytest / ops lib-sh(#559 票 C 起,原 selftest)/ agent-v2 node --test)→
 //      push + gh pr create --draft(标题 add/<source>,正文含轮四行数)。
 //   与原 run-fleet ③ 的唯一差异=入口:队列轮询/沙箱构建/状态机/lark 告警随驱动器退役,
@@ -213,7 +214,7 @@ export function composePrBody({ source, card = null, roundId, dossier, stats, ga
     "**lift 内容**(沙箱分支一次 commit):README 源数+1(双语)、MANUAL 计数+附录源表行(双语)、",
     `CHANGELOG feed-add 条目;add-domain 基准解冻→重生成→复冻(universe ${universe.before}→${universe.after},种子不变);`,
     `rrsi 劈分同法(${split.before}→${split.after},heldout 席位 round(N×13/53)=${seats});roster 钉同步`,
-    "(test_metadata_derivation 快照行 + 发现冒烟计数);roster 总数 " + `${rosterTotal.before}→${rosterTotal.after}。`,
+    "(第 3 步 scripts/check_source_counts.py --fix 同步);roster 总数 " + `${rosterTotal.before}→${rosterTotal.after}。`,
     "基准说明纯数字同步(#440):gen-split.mjs 缺省席位/用法文案与 rrsi.json _doc 首句题数按新冻结件机械改写;_doc 首句之后的粒度/理由句与核对日期是人工项(lift 输出有提醒,合并前人核)。",
     ...(feeds ? [`探测清单 ${FEEDS_MANIFEST} 数据行 ${feeds.before}→${feeds.after}(#456;新源的代表端点行由人补进清单,lift 只同步两处钉数)。`] : []),
     "",
@@ -287,8 +288,8 @@ export class LiftError extends Error {
 // rrsi 两处测试钉同步。与 runLift 的分工:它自己跑 rosterDump 取 roster、自己从
 // exam-rules.json 取免考面,席位数走 heldoutSeatsFor(examN)(形状律单源),heldout 参数可
 // 覆盖(免考重裁场次席位是人裁;runLift 不传=形状律缺省)。加源才有的语义不在此:发现冒烟钉
-// (bumpDiscoverySmokePin 要 source 名)、metadata 快照行(insertSnapshotRow 要新源
-// category/reliability)、EFU 清单行数钉(清单行由人补)——仍在 runLift 第 5/5b 步。
+// 与 metadata 快照行已归第 3 步的 scripts/check_source_counts.py --fix 同步(卡 2 U2b #2029,
+// 原内联 edit 两处退役)、EFU 清单行数钉(清单行由人补)——仍在 runLift 第 5/5b 步。
 // 函数体逐字节搬入未重构(本文件头注先例);refreeze.mjs(CLI 入口)与本函数共用。
 export async function refreezeBench({ sandbox, python, log, exec = execFileP, tag = new Date().toISOString().slice(0, 10), heldout = null }) {
   const rosterDump = async (backendDir) => (await exec(python, ["-m", "ipdb._registry", "--roster"], { cwd: backendDir, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
@@ -336,7 +337,7 @@ export async function refreezeBench({ sandbox, python, log, exec = execFileP, ta
   log(`[lift] gen-split 缺省席位同步: ${genRel}`);
   log(`[lift] rrsi.json 说明首句题数同步: ${docRel}`);
   log("[lift] 人工项:rrsi.json _doc 首句之后粒度和理由句请人工核对,首句里的核对日期也要核过再改(#440)");
-  // 5(节选). rrsi 两处测试钉同步(发现冒烟钉与 metadata 快照行是加源才有的语义,在 runLift)
+  // 5(节选). rrsi 两处测试钉同步(发现冒烟钉与 metadata 快照行归第 3 步 --fix 同步,卡 2 U2b #2029)
   const edit = (rel, fn, what) => {
     applyEdit(path.join(sandbox, rel), fn); // 落盘次序单源:fn 先算完才写,抛错=不写(applyEdit)
     log(`[lift] ${what}: ${rel}`);
@@ -347,7 +348,8 @@ export async function refreezeBench({ sandbox, python, log, exec = execFileP, ta
 }
 
 // 「人要确认的钉数」(#1075 步骤 5):不写死行号(漂),现算。每条 文件:行号 钉的什么 现值。
-// 发现冒烟钉与 metadata 快照行属加源语义、重冻入口本次未改,CLI 打印时列「本次未改,如有增删源请核对」。
+// 发现冒烟钉与 metadata 快照行由 runLift 第 3 步的 scripts/check_source_counts.py --fix 同步
+// (卡 2 U2b #2029),此处列出仅供 CLI 打印核对。
 export function collectPinLocations(sandbox) {
   const readLines = (rel) => fs.readFileSync(path.join(sandbox, rel), "utf8").split("\n");
   const findFirst = (rel, re, what, map) => {
@@ -397,12 +399,8 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
   if (added.length !== 1 || added[0].name !== stem)
     throw new LiftError("roster-diff", `沙箱 roster 增员异常:期望恰轮 stem [${stem}](卡 ${source}),实 [${added.map((r) => r.name).join(",")}]`);
   const rosterTotal = { before: baseRows.length, after: newRows.length };
-  // 新源 category/reliability(快照行与手册附录源表节的数据源)
-  const meta = JSON.parse((await exec(python, ["-c",
-    "import json,ipdb._registry as r,ipdb._merge as m;print(json.dumps({'category':r.SOURCE_CATEGORIES.get('%s'),'reliability':m.SOURCE_RELIABILITY.get('%s')}))".replace(/%s/g, stem)],
-    { cwd: path.join(sandbox, "backend"), timeout: 60_000, maxBuffer: 1024 * 1024 })).stdout);
-  if (meta.category == null || meta.reliability == null)
-    throw new LiftError("roster-diff", `新源 ${stem} 缺 category/reliability 声明(SOURCE_CATEGORIES/SOURCE_RELIABILITY)`);
+  // 新源的 category/reliability 缺失由第 3 步 scripts/check_source_counts.py --fix 拦
+  // (卡 2 U2b #2029:钉面派生 None → 红退 1,原第 2 步 meta 读数块退役)。
   // 2b. 探测清单预检(#456):新源必须已在 ops/pipeline-core/feeds.txt 或测试文件的豁免表里。放在动任何文件
   //     之前——红时沙箱原样未动,补好清单行重跑本脚本即可(第 3 步起不可重跑:CHANGELOG 条目会再插一次)。
   //     不造清单行:交接单 dossier.url 不一定是真实数据端点(确认页/列表页),多端点源要人选代表。
@@ -452,13 +450,10 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
   }, "CHANGELOG feed-add 条目");
   // 4/4b/5(rrsi 两钉). 基准重冻 + 基准说明纯数字同步 + rrsi 测试钉同步——#1075 步骤 5:
   //    抽成 refreezeBench(与重冻入口 refreeze.mjs 共用,函数体逐字节搬入未重构);
-  //    加源才有的发现冒烟钉/metadata 快照行仍在下面,EFU 清单钉在 5b。
+  //    发现冒烟钉/metadata 快照行归第 3 步的 scripts/check_source_counts.py --fix 同步
+  //    (卡 2 U2b #2029:原内联 edit 两处退役),EFU 清单钉在 5b。
   const refreeze = await refreezeBench({ sandbox, python, log, exec, tag });
   const { uniBefore, uniAfter, splitBefore, splitAfter, seats } = refreeze;
-  edit("backend/tests/sources/test_b_family_url_filename_guard.py", (t) => bumpDiscoverySmokePin(t, { total: rosterTotal.after, source: stem, tag }), "发现冒烟计数钉");
-  edit("backend/tests/core/test_metadata_derivation.py", (t) => insertSnapshotRow(insertSnapshotRow(t, "OLD_CATEGORIES",
-    `    "${stem}": "${meta.category}",   # ${tag} 手动 lift`) , "OLD_RELIABILITY",
-    `    "${stem}": ${meta.reliability},   # ${tag} 手动 lift`), "metadata 快照行");
   // 5b. 探测清单行数钉(#456):清单数据行数相对基线变了(第 2b 步已保证人在沙箱补过行)→ 钉数按差值同步(#559 票 C 起:唯一钉=lib-sh.test.mjs EFU_BASELINE)
   const feeds = {
     before: countManifestRows(path.join(fleetRoot, FEEDS_MANIFEST), python),
