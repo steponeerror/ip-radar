@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 SCRIPT = BACKEND_DIR / "ipdb" / "_source_categories.py"
 
 

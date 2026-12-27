@@ -72,4 +72,4 @@ superseded_by: null
 ---
 ```
 
-校验测试:`backend/tests/test_precedent_schema.py`(pytest,断言字段齐全 / reward 三键映射 / production_delta 恒 null / superseded_by 指向存在文件)。
+校验测试:`backend/tests/ops/test_precedent_schema.py`(pytest,断言字段齐全 / reward 三键映射 / production_delta 恒 null / superseded_by 指向存在文件)。

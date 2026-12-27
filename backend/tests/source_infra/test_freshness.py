@@ -130,7 +130,7 @@ H = 3600.0
 def _stub(tmp_path, name, *, mtime=None, missing=False, stale_days=7,
           refresh_period_h=None, content_stall_days=None,
           as_dir=False):
-    """最小真实属性面(照 tests/test_ops_autoclose.py 的 _fake_source 做法):
+    """最小真实属性面(照 tests/ops/test_ops_autoclose.py 的 _fake_source 做法):
     _path 是真临时路径,_read_mtime 实读。"""
     import types
     from pathlib import Path

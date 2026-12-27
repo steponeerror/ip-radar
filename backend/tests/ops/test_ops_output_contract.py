@@ -52,7 +52,7 @@ from pathlib import Path
 
 import pytest
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = BACKEND_DIR.parent
 
 # ── 冻结件期望值(独立真源,逐字;不从被测模块导入,防套套逻辑)──

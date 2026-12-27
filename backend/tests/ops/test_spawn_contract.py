@@ -13,7 +13,7 @@ SPAWN_CONTRACT_ENV 表(票 C 删 agent.mjs 后的唯一详述点);Python 桥的�
 import re
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 CONTRACT_MJS = REPO_ROOT / "ops" / "pipeline-core" / "spawn-contract.mjs"
 
 # 运行必需非密钥面(_ops_rounds 注释同口径):桥放行但不是契约行,JS 表无此四行

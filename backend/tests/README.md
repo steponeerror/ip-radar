@@ -20,6 +20,29 @@ CI 从 #557/#614 起,把 `tests/core` 放在**一个进程里整目录合跑并�
 「整目录一个进程绿」才是挡门标准(The whole-dir single-process run is the
 gate; per-file runs are reference only)。
 
+## 目录地图(#2113)
+
+backend/tests 顶层不再放测试文件,按主题归目录(#2113 起):
+
+| 目录 | 内容 |
+|---|---|
+| `tests/ops/` | ops 轮族(spawn 契约、台账、store/read/review/ruling、rounds、precedent schema 等 22 个文件)+ `fixtures/`(ops_archive_rounds 夹具) |
+| `tests/core/` | 核心面(paths、SSE 心跳、约定门等) |
+| `tests/alerts/` | 告警通道(lark callback 等) |
+| `tests/source_infra/` | 源基础设施(分类表、freshness 等) |
+| `tests/auth/` | 鉴权与路由门 |
+| `tests/sources/` | 情报源下载与重建面(逐源下载/守卫、重建写侧、去重/license 等) |
+| `tests/eval/` | eval 套件(评分、裁决、真值层、月度/keyed 轮、CLI 等) |
+| `tests/lookup/` | 查询管线(字段拼装、join、归一、schema 路由、错误面等) |
+| `tests/evidence/` | 逐源证据面(abuseipdb、firehol、spamhaus 等黑名单证据测试) |
+
+`tests/ops` 挡门跑法(CI backend_toplevel 同口径):
+
+```bash
+cd backend
+python -m pytest tests/ops -q
+```
+
 `backend/scripts/` 每个工具的归属测试登记在 `tests/core/test_scripts_tool_roster.py`;
 新工具落地同一提交登记(名册测试会拦没登记的新文件,#2115)。
 

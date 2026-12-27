@@ -13,7 +13,8 @@ from ipdb._classification import CLASSIFICATION_TYPES
 def test_real_network_e2e_carries_network_marker():
     """#693 守卫:健康轮端到端真探测全部源 URL,必须带 pytest network 标记,
     否则 conftest 的缺省跳过钩子不生效、本地门又会随网络抖动而红。"""
-    src = (Path(__file__).resolve().parents[1] / "test_ops_rounds_e2e.py").read_text(
+    # #2113:test_ops_rounds_e2e.py 已搬进 tests/ops/,路径加一层 ops/。
+    src = (Path(__file__).resolve().parents[1] / "ops" / "test_ops_rounds_e2e.py").read_text(
         encoding="utf-8"
     )
     assert "pytest.mark.network" in src

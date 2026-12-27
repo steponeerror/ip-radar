@@ -4,7 +4,7 @@
 // discover-round-defs.mjs 的拆法)。本票前 HealthRoundsDoc 定义在重面
 // run-health-cli.mjs,薄壳对外无静态导出,abort-round.mjs 的
 // `import { HealthRoundsDoc } from "./run-health.mjs"` 直接 SyntaxError
-// (CI backend_toplevel tests/test_ops_rounds.py 两条 abort 路径红,2026-12-18 实锤)。
+// (CI backend_toplevel tests/ops/test_ops_rounds.py 两条 abort 路径红,2026-12-18 实锤)。
 // 本模块只装轻件(纯 defineDoc,零 node:sqlite,同 discover-round-defs 律),
 // 供薄壳静态转发、run-health-cli.mjs 单源消费;abort-round.mjs 不动。
 import { defineDoc } from "@earendil-works/pi-durable";

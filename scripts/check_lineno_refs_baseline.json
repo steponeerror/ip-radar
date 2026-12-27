@@ -385,9 +385,6 @@
   "frontend/src/tasks/__tests__/taskEvents.test.ts": {
    "TaskProvider.tsx:58-87": 1
   },
-  "frontend/src/tasks/taskEvents.ts": {
-   "backend/tests/test_ops_rounds.py:949": 1
-  },
   "ops/agent-v2/abort-round.mjs": {
    "scheduler.js:190-198": 1,
    "scheduler.js:252": 1

@@ -3,7 +3,7 @@
 // ①normalizeRules 闭集校验+review_at 缺省补采纳+90 天;②retroDiff 四产出(命中统计/
 //   到点复审/机械误判候选/两通道矛盾);③hidSlug/LEDGER_TAGS/RULE_* 闭集派生面;
 // ④跨语言字面量:foldErrorFamily FOLD_GOLDEN 全表 + mirrorDigestForTest 金常量
-//   (Python 半 = backend/tests/test_ops_mirror_literals.py,#559 票 B 已加,
+//   (Python 半 = backend/tests/ops/test_ops_mirror_literals.py,#559 票 B 已加,
 //   对拍半边——2026-11-29 评审问题 7 改口径:现在还没有,不是已经有了);
 //   ⑤itemSignature 查表(bucket 闭集外掷错);⑥classifyEnqueue 三判据分类
 //   (#772:S-8 票 A 残留补钉——旧 selftest-pipeline 两例已退役)。
@@ -141,7 +141,7 @@ test("synthInjectionBlock:命中行 ∈ injected 才展示;未注入行滤除;�
 });
 
 // ④ 跨语言字面量:FOLD_GOLDEN 全表(金表自 selftest-pipeline.mjs:68 抄面;Python 半 =
-// backend/tests/test_ops_mirror_literals.py,#559 票 B 已加)
+// backend/tests/ops/test_ops_mirror_literals.py,#559 票 B 已加)
 test("foldErrorFamily:折叠族金表逐行(401/403 单列;4xx/5xx 折叠;net 分腿;兜底 download)", () => {
   const FOLD_GOLDEN = [
     ["http_401", "http_401"], ["http_403", "http_403"], // 匿名撞鉴权墙单列
@@ -155,7 +155,7 @@ test("foldErrorFamily:折叠族金表逐行(401/403 单列;4xx/5xx 折叠;net �
 });
 
 // ④ 跨语言字面量:镜像 digest 金常量(backend/.venv Python 预计算;Python 半 =
-// backend/tests/test_ops_mirror_literals.py,#559 票 B 已加;pyJson 仅扁平 args 与 json.dumps 同字节)
+// backend/tests/ops/test_ops_mirror_literals.py,#559 票 B 已加;pyJson 仅扁平 args 与 json.dumps 同字节)
 test("mirrorDigestForTest:金常量 flat a052743a5d / empty 1772523325(嵌套/浮点 args 即分叉,现调用面恒扁平)", () => {
   assert.equal(mirrorDigestForTest({ source: "ciarm", probe_class: "staleness", error_signature: "age_gt_2x_refresh",
     action: "human_ruling", args: { source: "ciarm" }, latest: "" }), "a052743a5d");

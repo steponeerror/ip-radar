@@ -395,7 +395,7 @@ def test_add_tag_literal_pinned_from_source(sample_text):
     原断言拿 SAMPLE_KIND_COUNTS 与自身字面拷贝比 JSON 恒真,改成读源文件
     正则钉字面,同 T3 名单一致性测试做法)。样本冻结期 add 未上线,样本
     无 add 行仍断言。"""
-    src = (Path(__file__).resolve().parents[2] / "ops" / "agent-v2" / "tasks"
+    src = (Path(__file__).resolve().parents[3] / "ops" / "agent-v2" / "tasks"
            / "add-round.mjs").read_text(encoding="utf-8")
     m = re.search(r'const ADD_LEDGER_TAG = "(pipeline-[a-z]+)";', src)
     assert m, "add-round.mjs ADD_LEDGER_TAG 词面漂移:正则认不出"

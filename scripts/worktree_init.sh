@@ -10,7 +10,7 @@
 #   - backend/.venv:缺(README「Tests」节正路 = python3 -m venv + pip install
 #     -r requirements-dev.txt;实测 pip 缓存热 ~2.7s)
 #   - frontend/node_modules:缺(npm ci,实测缓存热 ~14s)
-#   - docs/:嵌套私有仓、仅主检出有。缺失时 backend/tests/test_precedent_schema.py
+#   - docs/:嵌套私有仓、仅主检出有。缺失时 backend/tests/ops/test_precedent_schema.py
 #     模块级跳过(其文件头 2026-10-19 T1 评审 Info-① 裁决原文:「无仓即跳过,
 #     本地/worktree 符号链接下守真章」)→ 本脚本从主检出符号链接,链接建在
 #     目标 worktree 内,判例库测试从跳过转为真跑
@@ -69,7 +69,7 @@ usage() {
                #299 清单锁);owner 非本会话的既有登记在接线开始前拒绝
 
 跑完后的聚焦门(手动执行验证):
-  cd <TARGET>/backend  && .venv/bin/python -m pytest tests/test_ops_config.py -q
+  cd <TARGET>/backend  && .venv/bin/python -m pytest tests/ops/test_ops_config.py -q
   cd <TARGET>/frontend && npm test -- src/__tests__/api.test.ts
 EOF
 }
@@ -290,6 +290,6 @@ registry_ctl "$REGISTRY" set "$TARGET" "$BRANCH" "$OWNER"
 echo "==> [registry] 已登记在用:owner=$OWNER,branch=$BRANCH"
 
 echo "==> 完成。聚焦门验证(复制执行):"
-echo "    cd $TARGET/backend  && .venv/bin/python -m pytest tests/test_ops_config.py -q"
+echo "    cd $TARGET/backend  && .venv/bin/python -m pytest tests/ops/test_ops_config.py -q"
 echo "    cd $TARGET/frontend && npm test -- src/__tests__/api.test.ts"
 echo "    收尾清理:scripts/worktree_init.sh --release $TARGET"
