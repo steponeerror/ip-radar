@@ -1123,75 +1123,34 @@ class Registry:
     def source_info(self, source) -> dict:
         health = asdict(source.health())
         # Task 5:实测节奏并入 health 输出(plan Interfaces"health 扩展"行)。
-        # content_age_h = now - 数据文件最新 mtime;输入集与 health() 同走
-        # _data_files 钩子(#465 卡16——此前直接 stat source._path,对 _path
-        # 为目录的源取到目录自身 mtime(重写目录内文件不动目录 mtime),
-        # 页面「几小时前更新」失真,注释却声称与 health() 同源;现真正同源,
-        # 目录型源读数允许变化,其余源不变);无文件/无 _path → None。
-        # observed_interval_h 出 _alerts 近 90 天间隔中位数。任何读失败 →
-        # 两键 None(logger.warning),/api/sources 不得 500。_alerts 惰性
-        # import(它在模块顶引用本模块,顶层互导成环);合并发生在本层,
-        # SourceHealth dataclass 不动(plan 钉死此分层,SourceHealthOut
-        # extra=allow 透传)。
+        # 取数与判定都走 _sources/_freshness(见该模块 docstring;#2054 卡 7:
+        # content_age_h 的输入集与 health() 同走 _data_files 钩子,#465 卡16——
+        # 此前直接 stat source._path,对 _path 为目录的源取到目录自身 mtime,
+        # 页面「几小时前更新」失真);合并发生在本层,SourceHealth dataclass
+        # 不动(plan 钉死此分层,SourceHealthOut extra=allow 透传)。库读失败
+        # → 相应键出未知(logger.warning),/api/sources 不得 500;#1677 起
+        # 内容未变三键同一出处。refresh_period_h 是纯算术不查库,照常出
+        # (2026-10-15 裁决:更新列第二段显配置周期,实测中位数只留给告警/诊断)。
         now = time.time()
-        # stale_days 缺省按 Source/IpListSource 基类 7(→ 168h);observed 的
-        # 最小间隔下限(#455)与下方 refresh_period_h 档位同源取值;payload
-        # 顶层同名键仍按属性缺失诚实出 None
-        stale_days = getattr(source, "stale_days", None)
+        from ._sources import _freshness
+        base = _freshness.observe(source, now)      # 只读文件和源属性;读不到 → mtime 为 None,不抛
+        # 有效周期是纯算术、不查库:库读失败时也照常出
+        # (test_refresh_period_present_even_when_alerts_reads_fail 钉着)
+        health["refresh_period_h"] = _freshness.judge(base).period_h
         try:
-            path = getattr(source, "_path", None)
-            # 鸭子型兜底:无 _data_files 的自定义/桩源退回旧口径(单 _path)。
-            data_files = (source._data_files() if hasattr(source, "_data_files")
-                          else ([path] if path is not None else []))
-            from ._sources import _freshness
-            newest = _freshness.newest_mtime(data_files)
-            content_age_h = (now - newest) / 3600.0 if newest is not None else None
-            from . import _alerts
-            # #455:与告警同一口径——中位数不计短于声明周期 1/4 的间隔
-            observed_interval_h = _alerts.observed_interval_h(
-                source.name, now,
-                min_interval_s=(stale_days if stale_days is not None else 7)
-                * 86400 / 4)
-        except Exception as e:
+            obs = _freshness.observe_history(base)  # 查库:实测节奏 + 内容未变状态
+        except Exception as e:                      # 读不到 = 未知;/api/sources 不得 500
             logger.warning(f"{source.name} health 扩展读取失败: {e}")
-            content_age_h = None
-            observed_interval_h = None
-        health["content_age_h"] = content_age_h
-        health["observed_interval_h"] = observed_interval_h
-        # refresh_period_h = 配置刷新周期(scheduler 真实用的档位),口径复用
-        # _scheduler._period_of(stale_days<=1 → 12h;否则 stale_days×24h)。2026-10-15
-        # 裁决:更新列第二段改显此配置值——实测中位数被十月初重抓风暴的事件拉小
-        # 且数周不收敛,en "every {v}" 读作承诺周期属误导;实测 observed_interval_h
-        # 保留在 payload 供告警/诊断,前端不再渲染。_period_of 函数内 import:
-        # _scheduler 顶层引 _alerts 而 _alerts 顶层引本模块,顶层 import 成环(同上
-        # _alerts 惰性 import 缘由)。与 _alerts 读失败无关 → 不进上方 try(配置值
-        # 永不为 None)。
-        from ._scheduler import _period_of
-        # #1169:声明 refresh_period_h 的源显声明的档位(调度器真正用的
-        # 周期);没声明的源走原 stale_days 档位,数值不变
-        health["refresh_period_h"] = _period_of(
-            stale_days if stale_days is not None else 7,
-            getattr(source, "refresh_period_h", None)) / 3600.0
-        # #1677(design-1677 §4):内容未变三键,做法同 content_age_h /
-        # observed_interval_h —— _alerts.content_status fail-soft,未知、
-        # 无状态行、读失败都是 None / 0,/api/sources 不 500。content_stalled
-        # = 是否过了内容停更线(含连续 ≥ 2 次拉取的前提;声明容忍窗口
-        # content_stall_days 同源属性取)。第一版不动状态点与排序,只加行。
-        try:
-            from . import _alerts as _alerts_mod
-            unchanged_h, same_fetches = _alerts_mod.content_status(
-                source.name, now)
-            stalled = (unchanged_h is not None and same_fetches >= 2
-                       and unchanged_h > _alerts_mod.content_stall_threshold_h(
-                           stale_days if stale_days is not None else 7,
-                           getattr(source, "refresh_period_h", None),
-                           getattr(source, "content_stall_days", None)))
-        except Exception as e:
-            logger.warning(f"{source.name} content_state 读取失败: {e}")
-            unchanged_h, same_fetches, stalled = None, 0, False
-        health["content_unchanged_h"] = unchanged_h
-        health["content_same_fetches"] = same_fetches
-        health["content_stalled"] = stalled
+            obs = None
+        verdict = None if obs is None else _freshness.judge(obs)
+        health["content_age_h"] = None if obs is None else obs.age_h
+        health["observed_interval_h"] = None if obs is None else obs.observed_h
+        health["content_unchanged_h"] = None if obs is None else obs.unchanged_h
+        health["content_same_fetches"] = 0 if obs is None else obs.same_fetches
+        health["content_stalled"] = bool(verdict and verdict.frozen)
+        # payload 顶层同名键仍按属性缺失诚实出 None(与 _freshness.observe
+        # 内部的缺省 7 口径不同:那一口径只供判定算线,这里不换算)
+        stale_days = getattr(source, "stale_days", None)
         # 只键源状态面(#1069 前置,#1071):key_rows = 键库证据行数
         # (库内一行一条记录,n_keys == n_rows,.count 写的就是这个数;
         # #1071 评审 P2-2);没有键库(has_keys False 或 .count 缺失/
