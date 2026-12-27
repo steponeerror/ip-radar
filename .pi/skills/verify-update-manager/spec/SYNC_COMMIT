@@ -30,7 +30,7 @@
 # check.sh --sync IN SYNC + --all 9 不变量 PASS 后推进;提交行用完整 40 位
 # SHA(git rev-parse HEAD),说明目标哈希与它一致,#2067 评审 P2-3)。
 # Advance note 929061f1 → 43fdd6520e3e9b06698c44f42170056ca5a86fec(#2034:_task_state.py 2 处 + _tasks.py
-# 钩子注册表注释 1 处 + 三个测试文件 4 处注释/docstring 清掉旧名 on_terminal
+# 钩子注册表注释 1 处 + 三个测试文件 5 处注释/docstring 清掉旧名 on_terminal
 # 字面——全部只动注释与措辞,代码与锁边界零变化,模型仍忠实;test_ops_detectors
 # 的测试函数名 test_on_terminal_default_none_zero_intrusion 属代码标识符,
 # 按票口径不动。check.sh --all 9 不变量 PASS 后推进)。

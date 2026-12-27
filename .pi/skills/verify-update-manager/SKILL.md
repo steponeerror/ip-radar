@@ -53,7 +53,7 @@ Options:
 Exit codes:
 
 - `0`: every requested invariant passes.
-- `1`: an invariant failed (the model found a real interleaving that breaks a promise), or a tool error. There is no known-fail baseline anymore — any FAIL is a regression to take to a human.
+- `1`: an invariant failed (the model found a real interleaving that breaks a promise), or a tool error. There is no known-fail baseline anymore — any FAIL is a regression to take to a human. For `--sync`, `--quick` and `--all`, also when the sync gate is STALE: the script exits 1 and `--all` does not run TLC (hard gate, #2034). `--passing`, `--invariant` and `--trace` do not consult the sync gate.
 
 ### Reading results with `/statechart`
 

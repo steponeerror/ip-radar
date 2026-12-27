@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Formal check of IP Radar's UpdateManager concurrency protocol (TLA+ / TLC).
 #
-# All 8 invariants PASS at the sync commit (00d4d391, the #1106 step-1 fix
-# commit) — the five #1106 findings are fixed in code and mirrored in the
-# model, so there is no known-fail baseline anymore.
+# All 9 invariants PASS at the sync commit (see spec/SYNC_COMMIT) — the five
+# #1106 findings are fixed in code and mirrored in the model, so there is no
+# known-fail baseline anymore.
 #
 # Usage (run from anywhere):
 #   .pi/skills/verify-update-manager/scripts/check.sh            # sync gate + all 9 invariants (default)
@@ -14,10 +14,12 @@
 #   .pi/skills/verify-update-manager/scripts/check.sh --trace NAME   # full TLC output incl. counterexample
 #   .pi/skills/verify-update-manager/scripts/check.sh --sync     # covered-code sync gate only (no TLC)
 #
-# Exit codes: 0 = every requested invariant passes AND the sync gate is IN SYNC;
-# 1 = an invariant failed, a tool error, the model deviates from the all-pass
-# baseline, or the sync gate is STALE (hard gate since #2034: stale covered
-# code refuses to run TLC instead of only warning).
+# Exit codes: 0 = every requested invariant passes; with --sync, --quick or
+# --all the sync gate must also be IN SYNC (--passing, --invariant and --trace
+# do not consult it). 1 = an invariant failed, a tool error, the model deviates
+# from the all-pass baseline, or — for --sync / --quick / --all — the sync gate
+# is STALE (hard gate since #2034: stale covered code refuses to run TLC
+# instead of only warning).
 #
 # Tool versions (pinned; see SKILL.md "Tooling"):
 #   - TLA+ Tools v1.7.4 (TLC 2.19), sha256 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
@@ -59,7 +61,7 @@ BASELINE=(
 )
 # Every invariant the model promises — checked together in ONE TLC job for
 # --all: a passing run must exhaust the full state space either way, so one
-# exploration shared by 8 invariants is ~8x cheaper than 8 solo runs. If the
+# exploration shared by 9 invariants is ~9x cheaper than 9 solo runs. If the
 # group job reports a violation, each invariant is re-run solo below to name
 # the culprit (a group job stops at its first violation).
 PASSING_GROUP=(
@@ -141,8 +143,8 @@ sync_gate() {
   done < <(tail -n +2 "$SYNC_FILE")
   if [[ "$stale" -ne 0 ]]; then
     echo "  RESULT: STALE — covered code changed since the sync commit."
-    echo "          TLC below checks the model of the OLD code. Port the change into"
-    echo "          spec/UpdateManager.tla before trusting any verdict (SKILL.md \"After a change\")."
+    echo "          TLC will NOT run on the old code's model (hard gate, #2034). Port the change"
+    echo "          into spec/UpdateManager.tla, then advance spec/SYNC_COMMIT (SKILL.md)."
   else
     echo "  RESULT: IN SYNC — model and covered code match at the sync commit."
   fi
@@ -249,8 +251,7 @@ case "$MODE" in
       # Hard gate (#2034): refuse to run TLC against covered code the model no
       # longer describes — a PASS here would be a verdict about the OLD code.
       echo ""
-      echo "RESULT: STALE — refusing to run TLC (hard gate). Advance spec/SYNC_COMMIT"
-      echo "        only after re-checking the model against the new code (SKILL.md)."
+      echo "RESULT: STALE — refusing to run TLC (hard gate)."
       exit 1
     fi
     echo ""
