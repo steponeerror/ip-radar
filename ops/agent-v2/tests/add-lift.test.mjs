@@ -71,6 +71,9 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
     // 卡 2 U2b:钉面派生要 category/reliability/infra_noise_filter 三个字面量都在类体
     fs.writeFileSync(path.join(root, "backend", "ipdb", "_sources", "zz_fake_test_src.py"),
       'class ZzFakeTestSrc:\n    name = "zz_fake_test_src"\n    fields = ["ip"]\n    category = "threat"\n    reliability = 0.5\n    infra_noise_filter = False\n');
+    // 卡 2 U3:假源开关为 False → 申报名单不该被 --fix 碰;修前先取字节快照
+    const declRel = PIN_FILES_FIXTURE[2];
+    const declBefore = fs.readFileSync(path.join(root, declRel), "utf8");
     const before = Object.fromEntries(["README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/GLOSSARY.md"]
       .map((r) => [r, fs.readFileSync(path.join(root, r), "utf8")]));
     // lift 第 3 步顺序:先插手册源表行(计数脚本核「源表名单与登记表一致」,缺行=红)
@@ -119,8 +122,9 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
     const metaAfter = after(snapRel);
     assert.ok(metaAfter.includes('    "zz_fake_test_src": "threat",'), "metadata 快照 OLD_CATEGORIES 补假源行");
     assert.ok(metaAfter.includes('    "zz_fake_test_src": 0.5,'), "metadata 快照 OLD_RELIABILITY 补假源行(reliability 用夹具类里的字面量)");
+    assert.equal(after(declRel), declBefore, "申报名单不被 --fix 碰(卡 2 U3:假源开关为 False,不进名单)");
     // 幂等:--fix 是「改到派生值」不是「+1」,重跑不改字(含两个钉文件)
-    const snapList = ["README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/GLOSSARY.md", smokeRel, snapRel];
+    const snapList = ["README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/GLOSSARY.md", smokeRel, snapRel, declRel];
     const snapshot = snapList.map(after);
     assert.equal(runFix().status, 0, "重跑仍绿");
     assert.deepEqual(snapList.map(after), snapshot, "重跑零改字");
