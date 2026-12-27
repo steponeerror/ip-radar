@@ -5,6 +5,8 @@
 ## Unreleased
 
 ### Added 新增
+- **dev/ 回收的 `apply` / `check`:只删可回收的、路径逐条校验、无票号目录新出现报红(#2040 u1b)**:`apply` 执行时按票态缓存重判(缓存最长 1 小时,不带 `--refresh` 不重拉;不读 `plan` 的输出),先对全部目标过一遍守卫(符号链接 / 非目录 / 挂载点 / 解析后不在 dev/ 之下)再开删,`--only` 越界一个都不删;删除日志 `dev/.scratch-deleted.log` 第二列记「单独删腾出」的字节;删前删后各量一次 `shutil.disk_usage`。`check` 把现在的无票号目录与存量名单 `dev/.scratch-legacy.json` 比对,新出现的退 1 逐个报出;`plan` 尾部顺带报同一份差集。
+- "dev/ scratch reclaim `apply` / `check` (#2040 u1b)": `apply` re-judges ticket state from the ticket-state cache (up to 1 h old; `--refresh` to re-fetch) at execution time, validates every target (symlink / not a dir / mountpoint / resolving outside dev/) before deleting any, refuses out-of-list `--only` names, logs reclaimed bytes alone in `dev/.scratch-deleted.log`, and prints disk free before/after. `check` diffs current unnamed directories against the `dev/.scratch-legacy.json` baseline and exits 1 on new ones; `plan` reports the same diff in its tail.
 - **memlock 起跑前查真实盘余量:`--min-free-gb` / `--reserve-gb` / `--free-bytes`(#2040)**:WSL 下读虚拟盘文件所在的 Windows 盘;不够或读不到退 79,提示先跑 `python3 scripts/dev_scratch.py plan`。
 - "memlock checks real host disk free before starting a wrapped command: `--min-free-gb` / `--reserve-gb` / `--free-bytes` (#2040)": reads the Windows disk holding the WSL vhdx; below the floor (or unreadable) it refuses with exit 79 and suggests running `python3 scripts/dev_scratch.py plan` first.
 - **dev/ 一次性数据的回收清单 `scripts/dev_scratch.py`(`plan`)(#2040 u1a)**:只读盘点 dev/ 各目录归哪张票、删掉能腾出多少字节(inode 去重,清单外硬链接也记账);票已关满 24 小时且无 KEEP 即可回收,PR 编号不算归属。
