@@ -449,11 +449,11 @@ ROSTER: list[dict[str, Any]] = [
         ],
     },
     # 400 文案:#1175 P2(65f3a5097)把 csv.Error 的 400 从「字段超长」特例改
-    # 通用说法,main.py 与 test_main_routes.py 措辞同步过一轮;登记防回退特例说法。
+    # 通用说法,routers/stream.py 与 test_main_routes.py 措辞同步过一轮;登记防回退特例说法。
     {
         "id": "csv-400-generic-copy",
         "why": "#1175 P2(65f3a5097):400 文案改通用说法后测试断言同步",
-        "canonical": {"path": "backend/main.py",
+        "canonical": {"path": "backend/routers/stream.py",
                       "literal": "CSV could not be parsed",
                       "text": "CSV could not be parsed"},
         "mirrors": [
