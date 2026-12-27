@@ -48,6 +48,11 @@ async def _read_body_capped(request: Request, cap: int) -> bytes:
     return b"".join(chunks)
 
 
+# Task 7 限流装饰器注:装饰器必须在路由装饰器**之下**(最靠近函数):
+# @router.post 返回原函数,若 limit 放在路由装饰器之上,路由持有的是未包装
+# 函数,限流永不生效(实证见 task-7-report)。两个 limit 装饰器叠放均生效
+# (同名函数名下 slowapi 注册两套 Limit,最外层包装器一次检查全部);依赖先于
+# 端点体执行,exempt_when/_sub_key 读 api_key_sub 时 api_key_dep 已设置完。
 @router.post("/api/query/stream", dependencies=[*_QUERY_AUTH_DEPS],
           responses={"429": {"model": ErrorEnvelope,
                              "description": "rate limit exceeded"},
