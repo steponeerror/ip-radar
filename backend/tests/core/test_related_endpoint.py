@@ -21,6 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+from fastapi.routing import iter_route_contexts
 import ipdb._related as _related
 from conftest import SAME_ORIGIN
 from ipdb import _registry
@@ -617,7 +618,7 @@ def test_t6_param_error_matrix(client):
 # ── T8:路由顺序 / 契约 / 静态不变量(用例 11)───────────────────
 
 def _route_index(path):
-    for i, r in enumerate(main.app.routes):
+    for i, r in enumerate(iter_route_contexts(main.app.routes)):
         if getattr(r, "path", "") == path \
                 and "GET" in getattr(r, "methods", ()):
             return i
@@ -634,7 +635,7 @@ def test_route_order_before_dynamic_ip_segment(client):
 
 def test_route_auth_deps_and_ratelimit_decorators(client):
     def _route(path):
-        for r in main.app.routes:
+        for r in iter_route_contexts(main.app.routes):
             if getattr(r, "path", "") == path \
                     and "GET" in getattr(r, "methods", ()):
                 return r
