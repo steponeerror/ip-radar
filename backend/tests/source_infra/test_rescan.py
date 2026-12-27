@@ -13,6 +13,7 @@ import threading
 from pathlib import Path
 
 import pytest
+import routers.sources as sources_router
 
 from ipdb import _declarations as decl
 from ipdb import _logodds as _lo
@@ -662,7 +663,7 @@ def test_api_delete_lock_not_on_event_loop_thread(api_env):
             return False
 
     loop_tid = threading.get_ident()
-    asyncio.run(main.remove_data_source_route("sample_a",
+    asyncio.run(sources_router.remove_data_source_route("sample_a",
                                               _rescan_lock=_RecordingLock()))
     assert holders, "lock was never acquired"
     assert holders[0] != loop_tid

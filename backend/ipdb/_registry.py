@@ -2262,7 +2262,7 @@ def rescan_data_sources() -> dict:
     applied=False 并带原因。在飞任务先取消(manager.cancel)再摘源;
     状态还在飞的(取消是打标记,要等任务到检查点才停)不自动入队刷新,
     原因里请人在该行点更新。禁用残留只清这次被摘的名字。返回字典形状
-    与 T4a-4 的 RescanResultOut 一致(pool 块由 main.py 填)。
+    与 T4a-4 的 RescanResultOut 一致(pool 块由 backend/routers/sources.py 的 _rescan_and_recycle_locked 填)。
     """
     from ._declarations import scan_data_sources
     from ._task_state import TASK_STATES_IN_FLIGHT

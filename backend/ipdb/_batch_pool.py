@@ -575,7 +575,8 @@ def recycle_pools() -> dict:
     提交会抛 RuntimeError(is_shutdown_error 钉),_stream 走崩池退路。
     build_pools 抛任何异常都不换指针、不关旧池,返回 rebuilt=False 带
     原因(与启动建池失败退回主进程同一条退路)。两个池都没有时返回
-    mode="none"。_ACTIVE_LAYOUT 的更新留在 main.py 侧做(本模块不能
+    mode="none"。_ACTIVE_LAYOUT 的更新由 backend/routers/sources.py 的
+    _rescan_and_recycle_locked 做(字典本身留在 main.py;本模块不能
     import main,会循环)。第 4 张的接口调本函数,返回形状勿改。"""
     old_pool = get_pool()
     old_key_pool = get_key_pool()

@@ -32,6 +32,7 @@ from pathlib import Path
 
 import lmdb
 import pytest
+import routers.sources as sources_router
 
 import ipdb._revindex as _revindex
 from ipdb import _hashretention as _hashretention_mod
@@ -1374,10 +1375,10 @@ def test_api_sources_row_carries_anomaly_state(monkeypatch, client_as_admin):
     接口枚举收下第五个值(响应形状不变,只是 state 取值多一档)。"""
     import main
     stub = _stub_plain_source_1999("plain")
-    monkeypatch.setattr(main, "list_sources", lambda: [stub])
-    monkeypatch.setattr(main, "read_overview", lambda: [])
+    monkeypatch.setattr(sources_router, "list_sources", lambda: [stub])
+    monkeypatch.setattr(sources_router, "read_overview", lambda: [])
     monkeypatch.setattr(
-        main._ipdb_hashretention, "lag_rows",
+        sources_router._ipdb_hashretention, "lag_rows",
         lambda sources, **kw: {"plain": {"state": "anomaly",
                                          "archived_epoch": 3,
                                          "keys_epoch": 2, "age_s": 5.0}})
@@ -1411,7 +1412,7 @@ def test_sources_route_carries_retention_lag_on_real_fixture(
     os.utime(ptr, (old, old))
     # 不走真 Registry(其 source_info 要源对象带 health 等清单字段,_S 夹具
     # 没有);只把「行名单」与「源对象表」替换掉——行名单 patch 公开的
-    # main.list_sources,源对象表 patch 注册表模块的公开读门 sources()
+    # sources_router.list_sources,源对象表 patch 注册表模块的公开读门 sources()
     # (私名 patch 基线门 #557 禁新增 main._ipdb_registry);lag_rows /
     # lag_state / lag_kind 全部照真跑 —— 路由接线 + 真夹具 behind 状态都验到。
     import ipdb._registry as _reg_mod
@@ -1422,9 +1423,9 @@ def test_sources_route_carries_retention_lag_on_real_fixture(
            "health": {"name": "lagging", "loaded": True, "record_count": 1,
                       "last_updated": None, "is_stale": False,
                       "covered_ips": 1, "covered_v6_nets": 0, "error": None}}
-    monkeypatch.setattr(main, "list_sources", lambda: [row])
+    monkeypatch.setattr(sources_router, "list_sources", lambda: [row])
     monkeypatch.setattr(_reg_mod, "sources", lambda: (src,))
-    monkeypatch.setattr(main, "read_overview", lambda: [])
+    monkeypatch.setattr(sources_router, "read_overview", lambda: [])
     resp = client_as_admin.get("/api/sources")
     assert resp.status_code == 200
     rows = {r["name"]: r for r in resp.json()}
@@ -1437,12 +1438,12 @@ def test_sources_route_emits_null_without_retention_row(monkeypatch,
                                                         client_as_admin):
     """#1999 单元 C:行表里没有的源 → retention_lag 是 null(不是缺键)。"""
     import main
-    monkeypatch.setattr(main, "list_sources",
+    monkeypatch.setattr(sources_router, "list_sources",
                         lambda: [_stub_plain_source_1999("plain"),
                                  _stub_plain_source_1999("other")])
-    monkeypatch.setattr(main, "read_overview", lambda: [])
+    monkeypatch.setattr(sources_router, "read_overview", lambda: [])
     monkeypatch.setattr(
-        main._ipdb_hashretention, "lag_rows",
+        sources_router._ipdb_hashretention, "lag_rows",
         lambda sources, **kw: {"plain": {"state": "interrupted",
                                          "archived_epoch": 1,
                                          "keys_epoch": 2, "age_s": 60.0}})
@@ -1462,8 +1463,8 @@ def test_sources_route_retention_lag_private_not_leaked_anonymous(
     import main
     priv = _stub_plain_source_1999("priv_secret_1999")
     priv["private"] = True
-    monkeypatch.setattr(main, "list_sources", lambda: [priv])
-    monkeypatch.setattr(main, "read_overview", lambda: [])
+    monkeypatch.setattr(sources_router, "list_sources", lambda: [priv])
+    monkeypatch.setattr(sources_router, "read_overview", lambda: [])
     resp = auth_client.get("/api/sources")
     assert resp.status_code == 401
     assert "retention_lag" not in resp.text
@@ -1475,9 +1476,9 @@ def test_patch_source_response_carries_retention_lag(monkeypatch,
     """#1999 单元 C:PATCH 响应同一行模型带 retention_lag;行表空 → null。"""
     import main
     stub = _stub_plain_source_1999("plain")
-    monkeypatch.setattr(main, "set_source_enabled", lambda name, enabled: stub)
+    monkeypatch.setattr(sources_router, "set_source_enabled", lambda name, enabled: stub)
     monkeypatch.setattr(
-        main._ipdb_hashretention, "lag_rows",
+        sources_router._ipdb_hashretention, "lag_rows",
         lambda sources, **kw: {"plain": {"state": "ok",
                                          "archived_epoch": 2,
                                          "keys_epoch": 2, "age_s": 5.0}})
@@ -1486,7 +1487,7 @@ def test_patch_source_response_carries_retention_lag(monkeypatch,
     assert resp.json()["retention_lag"] == {"state": "ok",
                                             "archived_epoch": 2,
                                             "keys_epoch": 2, "age_s": 5.0}
-    monkeypatch.setattr(main._ipdb_hashretention, "lag_rows",
+    monkeypatch.setattr(sources_router._ipdb_hashretention, "lag_rows",
                         lambda sources, **kw: {})
     resp = client_as_admin.patch("/api/sources/plain", json={"enabled": True})
     assert resp.status_code == 200
