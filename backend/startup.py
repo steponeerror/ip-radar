@@ -214,7 +214,7 @@ def _materialize_ops_derived_files() -> None:
     web-search.json/auth.json 的写口原本只有 spawn(_ops_rounds._round_env)
     一条路,而生产定时轮(#364 起)cron 脚本 docker exec 直跑引擎不经后端——
     后端长期不拉轮时页面配置的搜索链/key 对定时轮不生效、删掉的 key 留旧
-    auth.json 继续生效。启动时与配置写后(main 两个 handler)同调
+    auth.json 继续生效。启动时与配置写后(routers/ops.py 两个 handler)同调
     materialize_derived_files 补齐写口;safe 版吞异常只告警不阻塞启动
     (与 _recover_ops_rounds 同模式)。"""
     from ipdb import _ops_rounds

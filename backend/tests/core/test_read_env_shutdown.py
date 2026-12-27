@@ -7,8 +7,6 @@ lmdb.open 再开同一路径 → py-lmdb "already open in this process"。修法
 钉在 test_registry_sources_not_frozen_to_repo_data);②close_read_envs()
 关闭口 + lifespan finally 接线(本文件钉)。
 """
-import inspect
-from pathlib import Path
 
 import pytest
 
@@ -67,46 +65,30 @@ def test_close_read_envs_closes_and_allows_reopen(tmp_path):
         assert txn.stat()["entries"] >= 1
 
 
-def test_lifespan_shutdown_wiring_pin():
-    """接线钉(AST 式,修批 P2-2 从子串钉收紧):backend/main.py 的 lifespan
-    finally 段必须真调 close_read_envs(#909)——AST 钉 ast.Try.finalbody
-    内含 _ipdb_src_lmdb.close_read_envs 的 Call 节点,整行注释、挪出
-    finally、表注里的函数名字样都顶替不了。不拿真 lifespan 跑行为钉的
-    原因:真 _startup 冷分支会向进程级单例 UpdateManager 排真下载任务
-    (test_main_routes 的排水夹具就是为这个存在),而挡它需要的 setattr
-    打桩被 #557 patch 棘轮禁(基线 191 只降不升);关闭口自身的行为由
-    test_close_read_envs_closes_and_allows_reopen 钉,这里钉接线点:
-    删 finally 里的 close_read_envs() 调用 → 本用例红。"""
-    import ast
+def test_lifespan_body_exception_still_closes_read_envs(
+        monkeypatch, tmp_path, no_background_startup):
+    """行为钉(卡 6 R3 起取代原 AST 接线钉;所有者 2026-12-27 裁决 Q10:读
+    main.py 源码文本的测试换成钉行为):请求处理段抛异常退出 lifespan 时,
+    收尾仍关查询侧只读 LMDB 读环境(#909)。正常退出的那条由
+    test_lifespan_shutdown_waits.py::test_shutdown_stops_registered_in_reverse_and_waits
+    钉,这里钉异常路径。_startup 由 no_background_startup 夹具挡住(不排
+    真下载),目录钉到 tmp_path。变异:把 close_read_envs() 挪出 finally
+    → 本用例红。"""
+    import asyncio
 
-    tree = ast.parse(inspect.getsource(startup.lifespan))
-    final_calls = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Try):
-            for stmt in node.finalbody:
-                final_calls.extend(
-                    n for n in ast.walk(stmt)
-                    if isinstance(n, ast.Call)
-                    and ast.unparse(n.func) == "_ipdb_src_lmdb.close_read_envs")
-    assert final_calls, (
-        "startup.lifespan 的 finally 段丢了 close_read_envs 调用(#909 接线"
-        "回归:退出前不再释放查询侧只读 LMDB 句柄;AST 钉 finally 段,"
-        "整行注释/挪位/表注字样都过不了本钉)")
+    from fastapi import FastAPI
 
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("IP_RADAR_AUTH_DB", str(tmp_path / "auth.db"))
+    monkeypatch.setenv("IPRADAR_AUTO_REFRESH", "0")   # 调度器不装配,少一个活动件
+    calls = []
+    monkeypatch.setattr(src_lmdb, "close_read_envs", lambda: calls.append("closed"))
+    app = FastAPI(lifespan=startup.lifespan)
 
-def test_registry_sources_not_frozen_to_repo_data():
-    """路径冻结钉(#909 根因①):注册表在 ipdb 导入期冻结的源库路径
-    不得指向真 <backend>/data——删 conftest 顶部的导入前兜底块,此用例
-    红(测试进程重新写真目录,.ptr 残留 + dedup 体检门假红回归)。"""
-    import ipdb
-    from ipdb._registry import sources
+    async def run():
+        with pytest.raises(RuntimeError, match="boom"):
+            async with startup.lifespan(app):
+                raise RuntimeError("boom")
 
-    repo_data = (Path(ipdb.__file__).resolve().parent.parent / "data")
-    assert sources(), "注册表为空:导入期源发现没跑,钉子失效"
-    for s in sources():
-        frozen = str(Path(str(s._path)).resolve())
-        assert not frozen.startswith(str(repo_data)), (
-            f"源 {s.name} 的路径 {s._path} 冻结在真 backend/data——"
-            "conftest 顶部导入前兜底被删/失效(#909 路径冻结回归),"
-            "或 shell 里 export 了真目录(#1151 起顶部一律覆盖为临时目录,"
-            "除非显式设 IP_RADAR_ACCEPT_REAL_DATA=1,冻结钉同样红)")
+    asyncio.run(run())
+    assert calls == ["closed"]

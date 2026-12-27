@@ -1,8 +1,5 @@
 import asyncio
-import json
 import logging
-import math
-from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Depends, Request
 from fastapi.exceptions import RequestValidationError
@@ -14,7 +11,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import os
 import sys
-import threading
 import time
 
 # Release runs `uvicorn app.main:app` from the package root, so this file's
@@ -23,40 +19,23 @@ import time
 # `from ipdb import ...` resolves in both layouts.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from ipdb import (
-    load_db, get_status,
-    manager, stale_source_names,
-)
+from ipdb import get_status, manager
+# 下面四个模块 main.py 自己不用,留着是因为测试经 main 给它们打桩(#2075 R3 清点 17 处:
+# tests/core/test_main_routes.py、test_api_update.py、test_public_demo.py、tests/auth/test_version_refresh.py)
 from ipdb import _batch_pool
-from ipdb import _background   # 卡 4:关停时 stop_all_and_wait(#2055 / ADR 0032)
 from ipdb import _coldstart
-from ipdb import _warm as _ipdb_warm  # lifespan 起/停保温线程(#620)
-from ipdb import _dns_obs as _ipdb_dns_obs     # #1048 D2:折索引线程 dns-index
 from ipdb import _dns_round as _ipdb_dns_round  # #1048 D2:探活线程 dns-probe
 from ipdb import _registry as _ipdb_registry
-from ipdb import _psl as _ipdb_psl     # #678 B3:公共后缀表预热(B1 评审 E)
-from ipdb._sources import _lmdb as _ipdb_src_lmdb   # #909 读者句柄关闭口(lifespan shutdown 调)
 from ipdb import _auth as _ipdb_auth
 from ipdb import _apikeys as _ipdb_apikeys  # noqa: F401  (ApiKeyMeta 注册进 Base.metadata,lifespan init_auth_db 建表)
 from ipdb import _ratelimit as _ipdb_ratelimit  # noqa: F401  (Task 7 限流;批量/版本/登录装饰器在本文件,查询端点的在 routers/query.py)
-from ipdb import _tokens as _ipdb_tokens
 from ipdb import _alert_channels as _ipdb_alert_channels   # 通知渠道读写口(#741)
 from ipdb import _alerts as _ipdb_alerts   # lark_events 幂等读/写(#741 回调)
 from slowapi.errors import RateLimitExceeded
 from ipdb import _update as _ipdb_update
 from ipdb import _paths as _ipdb_paths
 from ipdb import _version as _ipdb_version
-from ipdb._api_models import (
-    AckOut,
-    BatchOut, DbStatusOut,
-    OpsPackageOut,
-    OpsItemOut,
-    OpsClosedItemOut,
-    OpsSourceGroupOut,
-    ScannedFileOut, PoolRecycleOut,
-    RelationRefOut,
-    UpdateDbOut,
-)
+from ipdb._api_models import (AckOut, DbStatusOut, UpdateDbOut,)
 from ipdb._errors import (
     ApiError, ErrorCode, RETRY_AFTER_WARMING, envelope,
 )

@@ -98,7 +98,7 @@ def _embedded_script_files():
 
 
 def _production_files():
-    files = [BACKEND / "main.py"]
+    files = [BACKEND / "main.py", BACKEND / "startup.py"]
     files += sorted((BACKEND / "routers").glob("*.py"))
     files += sorted(p for p in (BACKEND / "ipdb").rglob("*.py")
                     if p.name != "_registry.py")

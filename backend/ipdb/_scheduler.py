@@ -11,7 +11,7 @@ in-flight manual batch).
 Backoff is inferred on the NEXT scan: a float-mtime diff plus one task_state
 lookup distinguishes "didn't run yet" (valve-throttled) from "ran and failed".
 
-Started/stopped from main.lifespan, mirroring _ensure_valve_sampler.
+Started/stopped from startup.lifespan, mirroring _ensure_valve_sampler.
 
 「一个源何时刷新」要叠着跑的 11 个判定特例，逐条总述在文档仓
 docs/ops/scheduling-special-cases.md（review round4 卡 13 尾款，#727）；
@@ -208,7 +208,7 @@ class RefreshScheduler:
         self._interval = interval
         # P1 T2 超龄探测器旁挂(票 #154,spec #152 §2):每轮扫描尾回调
         # (enabled_sources, now) 只读消费;None = 位等价(既有测试零变化)。
-        # 装配在 main.lifespan(_ops_detectors.run_staleness_detector),
+        # 装配在 startup.lifespan(_ops_detectors.run_staleness_detector),
         # 本模块零存储依赖;回调异常独立吞掉(仿告警周期兑错律)。
         self._on_scan = on_scan
         self._last_task: dict[str, str] = {}

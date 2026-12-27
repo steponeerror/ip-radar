@@ -1,6 +1,6 @@
 """卡 6 的布局边界:router 文件怎么写、main.py 怎么挂;设计见文档仓 design-card6-routers.md §5.2。
 
-六个用例分别钉:
+八个用例分别钉:
 1. router 文件顶层不 import main(循环 import 防线);
 2. 函数体内的 import main 一律不许(#2111 起白名单清空,sources.py
    改经 _batch_pool.set_active_layout);
@@ -10,7 +10,9 @@
 5. 每个 router 对象的路由在平面视图里是一段连续区间;同文件的多个 router 对象
    按定义顺序首尾相接;router 之间按固定次序。
 6. ipdb/** 任何层级、任何形式都不许 import main(库层不许
-依赖应用层;唯一历史违例 incident_replay.py 已随 #2111 收口)。
+依赖应用层;唯一历史违例 incident_replay.py 已随 #2111 收口);
+7. startup.py(卡 6 R3 起启动接线住这里)任何层级、任何形式都不许 import main;
+8. main.py 只许从 startup 拿 lifespan 和 auto_refresh_status 两个名字。
 """
 import ast
 import importlib
@@ -196,3 +198,30 @@ def test_each_router_is_one_contiguous_block_in_route_order():
     seen_order = [b for b, _ in sorted(blocks, key=lambda x: x[1])]
     assert seen_order == [b for b in BUCKET_ORDER if b in seen_order], seen_order
     assert flat  # 平面视图非空,守卫有牙
+
+
+def test_startup_module_never_imports_main_any_level():
+    """卡 6 R3:startup.py 是 main.py 的下游(启动接线住在那里,main.py 从它
+    import lifespan)。它任何层级、任何形式都不许 import main,否则
+    main → startup → main 成环,import 期拿到半初始化的 main。和上一条
+    (ipdb/** 不 import main)是同一个防线,查的面是新文件。"""
+    path = BACKEND / "startup.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    offenders = [(n.lineno, ast.unparse(n)) for n in ast.walk(tree)
+                 if _stmt_targets(n, "main")]
+    assert not offenders, f"startup.py 不许 import main:{offenders}"
+
+
+def test_main_imports_only_lifespan_and_status_from_startup():
+    """卡 6 R3:main.py 只许从 startup 拿两个名字——lifespan(FastAPI 构造用)
+    和 auto_refresh_status(db_status 路由用)。多拿一个就是在替测试转发
+    startup 的私有名字(同「main.py 只从各桶模块 import router 对象」那条)。"""
+    path = BACKEND / "main.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    got = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and n.module == "startup":
+            got |= {a.name for a in n.names}
+        elif isinstance(n, ast.Import):
+            got |= {a.name for a in n.names if a.name == "startup"}
+    assert got == {"lifespan", "auto_refresh_status"}, got

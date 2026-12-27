@@ -500,7 +500,7 @@ def maybe_key_pool(cpu: int, ram_avail_mb: int,
                    env: dict) -> tuple[ProcessPoolExecutor | None, str]:
     """按主机形态决定要不要建键行池,返回 (pool 或 None, 原因串)。
     build_pools 负责调用它 + set_key_pool + 打日志。建池出错只告警,
-    返回 (None, ...)——服务照常,键行批退回线程(main.py:645-652 同款)。"""
+    返回 (None, ...)——服务照常,键行批退回线程(startup._startup_warm 建池同款)。"""
     if key_rows_inline(env):
         return None, f"{KEY_ROWS_INLINE_ENV}=1"
     if cpu < 2:

@@ -244,8 +244,8 @@ def materialize_derived_files(*, prune_stale_auth: bool = False,
     自己不写文件)——后端长期不拉轮,页面改的搜索链/key 对定时轮不生效
     (生产读数:容器 web-search.json mtime 停 2026-11-22,内容旧链),删掉的
     key 也留旧 auth.json 继续生效。现在三处同调本函数:后端启动
-    (main._materialize_ops_derived_files)、PUT/DELETE /api/ops/agent-config
-    (main 两个 handler 写盘成功后)、后端拉起一轮(_round_env)。
+    (startup._materialize_ops_derived_files)、PUT/DELETE /api/ops/agent-config
+    (routers/ops.py 两个 handler 写盘成功后)、后端拉起一轮(_round_env)。
 
     prune_stale_auth(默认 False;#977 复核裁 + 评审 P1 修订,2026-12-08):零 key
     时是否删在盘 auth.json。只有 DELETE /api/ops/agent-config/keys/api_keys/{id}

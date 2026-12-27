@@ -681,9 +681,11 @@ class TestLifespanColdStartNonBlocking:
             # 再放行,窗口由事件保证,不靠 0.2 秒的墙钟余量。
             bg_release.wait(10)
 
+        # 调度器不装配:走 _ensure_refresh_scheduler 自己的开关(原先对它打私名桩,
+        # #557 基线只降不升),冷启动分支下同样不建刷新调度器。
+        monkeypatch.setenv("IPRADAR_AUTO_REFRESH", "0")
         with patch.object(startup, "_is_cold_start", return_value=True), \
-             patch.object(startup, "_cold_start_background", _fake_background), \
-             patch.object(startup, "_ensure_refresh_scheduler"):
+             patch.object(startup, "_cold_start_background", _fake_background):
             with TestClient(main.app) as client:
                 # HTTP 立即可达(非阻塞证据)
                 assert client.get("/api/db-status").status_code == 200
@@ -1216,7 +1218,7 @@ def test_anon_batch_route_uses_jiter_not_orjson():
     # 解析面 = main.py + backend/routers/ 下每个 .py(卡 6 拆分后路由代码住
     # routers/,两个面都要禁 orjson)。
     backend_dir = Path(main.__file__).resolve().parent
-    source_paths = [backend_dir / "main.py"] + sorted(
+    source_paths = [backend_dir / "main.py", backend_dir / "startup.py"] + sorted(
         (backend_dir / "routers").glob("*.py"))
     trees = [ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
              for p in source_paths]

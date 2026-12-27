@@ -1,9 +1,9 @@
 {
-  "total": 189,
+  "total": 188,
   "by_form": {
     "monkeypatch_setattr_obj": 120,
     "monkeypatch_setattr_str": 9,
-    "patch": 60
+    "patch": 59
   },
   "registry_group": 1,
   "by_target": {
@@ -27,7 +27,6 @@
     "dt._read_block": 3,
     "startup._is_cold_start": 4,
     "startup._cold_start_background": 3,
-    "startup._ensure_refresh_scheduler": 1,
     "_auth._admin_flag": 1,
     "_lmdb._avail_ratio": 3,
     "_lmdb._STALL_POLL_S": 1,
