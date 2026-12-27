@@ -330,6 +330,21 @@ def _keep_exception_tail(redacted: str, max_chars: int = 200) -> str:
     return block[:max_chars]
 
 
+def _release_stale_key_envs_after_task(source) -> None:
+    """#2116:一轮任务收尾时放掉该源非现役纪元的键库句柄。只对声明了
+    键库的源做(has_keys 缺省 False 不摸表);release_stale_key_envs
+    本身只 pop 不 close、不抛业务异常,这里再兜一层:收尾路径不许因
+    它抛(轮内后续源还要跑)。"""
+    if not getattr(source, "has_keys", False):
+        return
+    try:
+        from . import _strkeys
+        _strkeys.release_stale_key_envs(_strkeys.keys_base(source))
+    except Exception:
+        logger.warning("release stale key envs failed for %s: %s",
+                       getattr(source, "name", "?"), sys.exc_info()[1])
+
+
 def _append_rebuild_failed_row(source_name, store, *, status, exit_code,
                                error_tail, elapsed_s):
     """#1628:建库/解析终态失败落卷 rebuild_failed 事件(挂点 =
@@ -2070,6 +2085,7 @@ class UpdateManager:
                 + (mat_s if mat_s is not None else 0.0))
             self._set_state(task, "done")
         finally:
+            _release_stale_key_envs_after_task(source)   # #2116:先放旧键库句柄
             src_lock.release()
             if host_lock:
                 host_lock.release()

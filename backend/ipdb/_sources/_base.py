@@ -711,7 +711,15 @@ class SourceBase:
         yield from ()
 
     def load(self) -> int:
-        """纯 mmap:加载现有 LMDB env(若有),永不重建。读 sidecar。"""
+        """纯 mmap:加载现有 LMDB env(若有),永不重建。读 sidecar。
+        #2116:键库源在加载前先放掉本源非现役纪元的键库句柄
+        (release_stale_key_envs)——重建提交新纪元后旧纪元目录被删,
+        挂在 _KEY_ENVS 里的旧句柄名下 lock.mdb 的 inode 会被新目录复用,
+        不放手就撞 py-lmdb 同进程禁双开。pop-only:在途读者持局部强引
+        用,不受影响。"""
+        if self.has_keys:
+            from .. import _strkeys
+            _strkeys.release_stale_key_envs(_strkeys.keys_base(self))
         from ._lmdb import (
             read_ptr, open_env_read, cleanup_stale, count_path, cov_path,
             read_disjoint_flag)
