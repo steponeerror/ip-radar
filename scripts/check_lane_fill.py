@@ -34,7 +34,6 @@ TOTAL_CAP_DEFAULT = 12   # AGENTS.md「路数硬帽 12」(2026-12-20 用户令)
 GLM54_CAP_DEFAULT = 2    # AGENTS.md「glm-5.4 子代理同时最多两路」(2026-12-26 用户令)
 FLASH_AGENTS = {"impl", "arch-explorer"}
 GLM54_AGENTS = {"reviewer", "arch-designer"}
-BIG = 10 ** 9            # 「一个足够大的数」占位
 
 # 台账行:`- [ ] [标签] 活 · 依据 · 任务书路径`。标签只有三种写法,见模块 docstring。
 RE_READY = re.compile(r"^- \[ \] \[ready:glm54\]\s*(.*)$")
@@ -81,9 +80,12 @@ def default_project_root(script_root: Path) -> str:
 
 
 def read_lanes(runs_dir: Path, project_root: str) -> list[Lane]:
+    """runs 目录由 main() 先验过存在(缺失走 InputError 退 2,评审必改 1);
+    这里不再静默返回空。cwd 与仓根都 resolve 后比:cwd 等于仓根、或在仓根
+    之下(如 <仓根>/docs、.worktrees/*)都算在途(评审 Spec P3,主会话裁定
+    改口径);仓根之外的目录不算。"""
     lanes: list[Lane] = []
-    if not runs_dir.is_dir():
-        return lanes
+    root = Path(project_root).resolve()
     for run_dir in sorted(runs_dir.iterdir()):
         events = run_dir / "events.jsonl"
         if not events.is_file():
@@ -96,7 +98,11 @@ def read_lanes(runs_dir: Path, project_root: str) -> list[Lane]:
                 first = json.loads(first_line)
                 if first.get("type") != "subagent.run.started":
                     continue
-                if first.get("cwd") != project_root:
+                cwd = first.get("cwd")
+                if not isinstance(cwd, str):
+                    continue
+                cwd_p = Path(cwd).resolve()
+                if cwd_p != root and root not in cwd_p.parents:
                     continue
                 pid = first.get("pid")
                 if pid is None or not isinstance(pid, int) or not pid_alive(pid):
@@ -130,12 +136,12 @@ def parse_scratchpad(path: Path) -> dict:
     任务书路径 = 最后一个 `·` 后的文本(「无任务书」时不给 path)。
     """
     out = {"ready": [], "ready_glm54": [], "running": [], "blocked": []}
-    if not path.is_file():
-        return out
+    # 文件存在性由 main() 先验(缺失走 InputError 退 2,评审必改 1);这里
+    # 读得到目录项却读不了内容也如实退 2,不静默当空台账。
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
-        return out
+    except OSError as exc:
+        raise InputError(f"台账读不了: {path}: {exc}")
     for raw in text.splitlines():
         m = RE_READY.match(raw) or RE_READY_PLAIN.match(raw)
         if m:
@@ -179,21 +185,29 @@ def own_ancestors() -> set[int]:
     return chain
 
 
-def count_ocr_procs(override: int | None) -> int:
+def _pgrep_ocr() -> str:
+    """取 pgrep 的 stdout;进程探测拆成可注入的函数,测试喂假输出
+    (评审必改 3:真实计数分支要有确定性的测试,不看机器现状)。"""
+    cp = subprocess.run(
+        ["pgrep", "-f", "ocr_review_pr.py --pr"],
+        capture_output=True, text=True, timeout=15)
+    return cp.stdout
+
+
+def count_ocr_procs(override: int | None, prober=None) -> int:
     """在跑的机器评审进程数。pgrep -f 按整条命令行匹配,会把「命令行里恰好
     带这几个字」的祖先进程也数进来(主会话包着脚本的那层 bash 就撞过:命令
-    正文里引用了这段文字,读数多 1),所以剔除自己这条进程链。"""
+    正文里引用了这段文字,读数多 1),所以剔除自己这条进程链。prober 返回
+    pgrep 形状的 stdout(每行一个 pid),测试注入假输出。"""
     if override is not None:
         return override
+    mine = own_ancestors()
     try:
-        cp = subprocess.run(
-            ["pgrep", "-f", "ocr_review_pr.py --pr"],
-            capture_output=True, text=True, timeout=15)
-        mine = own_ancestors()
-        return len([ln for ln in cp.stdout.splitlines()
-                    if ln.strip().isdigit() and int(ln) not in mine])
-    except (OSError, subprocess.TimeoutExpired):
+        out = (prober or _pgrep_ocr)()
+    except (OSError, subprocess.SubprocessError):
         return 0
+    return len([ln for ln in out.splitlines()
+                if ln.strip().isdigit() and int(ln) not in mine])
 
 
 def load_issues(issues_file: str | None) -> list[dict]:
@@ -252,7 +266,13 @@ def main(argv: list[str] | None = None) -> int:
     scratchpad = Path(os.path.expanduser(args.scratchpad))
 
     try:
-        lanes = read_lanes(Path(args.runs_dir), args.project_root)
+        # 读不到输入退 2(评审必改 1):runs 目录、台账文件缺失不再静默当空。
+        runs_dir = Path(args.runs_dir)
+        if not runs_dir.is_dir():
+            raise InputError(f"读不到 runs 目录(不存在): {args.runs_dir}")
+        if not scratchpad.is_file():
+            raise InputError(f"读不到台账(不是文件): {scratchpad}")
+        lanes = read_lanes(runs_dir, args.project_root)
         ledger = parse_scratchpad(scratchpad)
         ocr = count_ocr_procs(args.ocr_procs)
         issues = load_issues(args.issues_file)
@@ -265,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
     glm54 = sum(1 for l in lanes if l.klass == "glm54")
     other = total - flash - glm54
     glm54_inflight = glm54 + ocr
-    flash_free = max(0, min(BIG, args.total_cap - total))
+    flash_free = max(0, args.total_cap - total)
     glm54_free = max(0, args.glm54_cap - glm54_inflight)
     if total >= args.total_cap:
         flash_free = 0

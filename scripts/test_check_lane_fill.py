@@ -89,7 +89,9 @@ def test_t1_v3_twelve_issues_not_queued(tmp_path):
         assert str(n) in r.stdout
 
 
-# T2 复现 17:39 后的正确状态:两条在途 + 两条 running + 10 条 blocked → 退 0
+# T2 复现 17:39 后的正确状态:两条在途 + 两条 running + 12 条 blocked → 退 0
+# (任务书写的 10 条 blocked;实现时 12 张票全部写成 blocked,V3 不命中,
+#  这是与任务书的有意偏离,断言以 12 为准)
 def test_t2_all_correct_exit_zero(tmp_path):
     runs = tmp_path / "runs"
     id1 = make_run(runs, "11111111-1111-1111-1111-111111111111", "impl", os.getpid())
@@ -269,38 +271,57 @@ def test_other_lane_names(tmp_path):
     assert "other 1" in r.stdout
 
 
-def test_t12_default_root_is_main_checkout_even_from_worktree():
-    """评审前主会话补(#2109):缺省仓根必须是主检出。从工作树里跑时脚本
-    所在仓根是工作树,而在途运行的 cwd 记的是主检出;按工作树过滤会把
-    在途数成 0、running 行全被误报。"""
+def test_t12_default_root_is_main_checkout_even_from_worktree(tmp_path):
+    """评审必改 2:缺省仓根必须是主检出,用真 git 仓 + 工作树钉住(CI 里也
+    有判别力;把实现改回 return str(script_root) 时第一条断言红)。从工作树
+    里跑时脚本所在仓根是工作树,而在途运行的 cwd 记的是主检出;按工作树过滤
+    会把在途数成 0、running 行全被误报。"""
     import check_lane_fill as m
-    script_root = Path(m.__file__).resolve().parent.parent
-    root = Path(m.default_project_root(script_root))
-    common = Path(subprocess.run(
-        ["git", "-C", str(script_root), "rev-parse", "--git-common-dir"],
-        capture_output=True, text=True, check=True).stdout.strip())
-    if not common.is_absolute():
-        common = script_root / common
-    assert root == common.resolve().parent
-    assert (root / ".git").exists()
+    main = tmp_path / "mainrepo"
+    main.mkdir()
+    (main / "f.txt").write_text("x\n")
+    for cmd in (
+        ["git", "init", "-q", str(main)],
+        ["git", "-C", str(main), "add", "f.txt"],
+        ["git", "-C", str(main), "-c", "user.name=t", "-c", "user.email=t@t",
+         "commit", "-qm", "init"],
+        ["git", "-C", str(main), "worktree", "add", "-q", str(tmp_path / "wt"), "-b", "wt"],
+    ):
+        subprocess.run(cmd, check=True, capture_output=True)
+    assert Path(m.default_project_root(tmp_path / "wt")) == main.resolve()
+    # 不在 git 仓里的目录原样返回
+    bare = tmp_path / "notrepo"
+    bare.mkdir()
+    assert m.default_project_root(bare) == str(bare)
 
 
-def test_t13_ocr_count_ignores_own_ancestor_shell(tmp_path):
-    """祖先进程的命令行里恰好带着「ocr_review_pr.py --pr」这几个字时不算机器
-    评审在跑(主会话包着本脚本的那层 bash 撞过,读数多 1)。外层 bash 不用
-    exec:用了它 bash 就被 python 顶替,命令行里那几个字随之消失,用例会是
-    恒真的(第一版就这么写错过,变异核对不红)。"""
-    runs_dir, pad = tmp_path / "runs", tmp_path / "pad" / "SCRATCHPAD.md"
-    issues = issues_file(tmp_path, [])
+def test_t13_ocr_count_ignores_ancestors_and_junk():
+    """评审必改 3:count_ocr_procs 的真实计数分支用可注入的 prober 喂假输出,
+    两头都确定、不看机器现状:祖先进程(这里用真实的 os.getppid())剔除、
+    非祖先的 pid 计数、非 pid 行(grep 干扰行)忽略。去掉祖先剔除时这条红。"""
+    mod = _load_module()
+    child = subprocess.Popen(["/bin/sleep", "30"])
+    try:
+        fake = f"{os.getppid()}\n{child.pid}\n{VENV_PY} bin/grep ocr_review_pr.py --pr\n"
+        n = mod.count_ocr_procs(None, prober=lambda: fake)
+    finally:
+        child.kill()
+        child.wait()
+    assert n == 1
+
+
+def test_t13b_cli_ocr_procs_override(tmp_path):
+    """评审必改 3(CLI 层):覆盖值走 --ocr-procs,counts 如实反映。"""
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    make_run(runs, "aaaaaa0b-1111", "impl", os.getpid())
+    pad = tmp_path / "SCRATCHPAD.md"
     write_pad(pad, [])
-    cmd = ("# ocr_review_pr.py --pr\n"
-           f"{VENV_PY} {SCRIPT} --json --runs-dir {runs_dir} "
-           f"--scratchpad {pad} --issues-file {issues} "
-           "--project-root /tmp/fake-project")
-    cp = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=60)
-    assert cp.returncode in (0, 1), cp.stderr
-    payload = json.loads(cp.stdout.strip().splitlines()[-1])
-    assert payload["counts"]["ocrProcs"] == 0
+    args = base_args(tmp_path, runs, pad, issues_file(tmp_path, []))
+    args[args.index("--ocr-procs") + 1] = "1"
+    r = run_check(args + ["--json"])
+    payload = json.loads(r.stdout.strip().splitlines()[-1])
+    assert payload["counts"]["ocrProcs"] == 1
 
 
 def _load_module():
@@ -350,4 +371,38 @@ def test_t15_running_id_uppercase_or_short_still_matches(tmp_path):
     payload = json.loads(r.stdout.strip().splitlines()[-1])
     assert payload["v2"] == []
     assert payload["counts"]["running"] == 2
+
+
+# 评审 Spec P3(主会话裁定改口径):cwd 在仓根之下(如 <仓根>/docs)的车道
+# 也算在途;仓根之外的目录不算。
+def test_cwd_under_project_root_counts_inflight(tmp_path):
+    runs = tmp_path / "runs"
+    make_run(runs, "abcddocs-1111", "impl", os.getpid(),
+             project_root="/tmp/fake-project/docs")
+    make_run(runs, "abcdelse-2222", "impl", os.getpid(),
+             project_root="/elsewhere/other")
+    pad = tmp_path / "SCRATCHPAD.md"
+    write_pad(pad, [])
+    r = run_check(base_args(tmp_path, runs, pad, issues_file(tmp_path, [])))
+    assert r.returncode == 0
+    assert "在途 1 路" in r.stdout
+
+
+# T16 评审必改 1:runs 目录、台账文件缺失都退 2,stdout 空,stderr 点名输入
+def test_t16_missing_inputs_exit_two(tmp_path):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    pad = tmp_path / "SCRATCHPAD.md"
+    write_pad(pad, [])
+    issues = issues_file(tmp_path, [])
+    # 台账缺失
+    r = run_check(base_args(tmp_path, runs, tmp_path / "nope.md", issues))
+    assert r.returncode == 2
+    assert r.stdout == ""
+    assert "台账" in r.stderr
+    # runs 目录缺失
+    r2 = run_check(base_args(tmp_path, runs / "nope", pad, issues))
+    assert r2.returncode == 2
+    assert r2.stdout == ""
+    assert "runs" in r2.stderr
 
