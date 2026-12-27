@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 
 const HERE = import.meta.dirname;
-const B = await import(path.join(HERE, "../../pipeline-core/tools/breaker.mjs"));
+const B = await import(path.join(HERE, "../tools/breaker.mjs"));
 const { BREAKER_CHANNELS, BREAKER_COUNTED_CODES, readBreakerKnobs, emptyBreakerState,
   verdictFor, grantProbe, applyResult, breakerSnapshot, mkBreaker } = B;
 

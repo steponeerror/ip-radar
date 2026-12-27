@@ -25,6 +25,7 @@ import { resolveAddPython } from "../../run-add.mjs"; // python 解析单源(#35
 // 与改名出的旧路径),文件级精确路径=单件(别用目录前缀误伤同目录开放面)。──
 export const EVOLVE_PROTECTED_FACES = Object.freeze([
   "backend", // 答案本体:源实现+钥匙测试跑在候选树内(分母与实现面)
+  "ops/pipeline-core/tests", // pipeline-core 的单元测试面(2026-12 从 agent-v2/tests 搬来;同属裁判测试,提案者不可改不可删,#2112)
   "ops/agent-v2/tests", // 裁判测试面(npm test 护栏的判据来源;提案者不可改不可删)
   "ops/agent-v2/fixtures", // 测试夹具(含 evolve 罐装回合——提案者会话面)
   "ops/agent-v2/bench/add-domain", // 判分/接线面:score.mjs、run-trial.mjs、build-sandbox.mjs、data/universe.jsonl 及域内执法件

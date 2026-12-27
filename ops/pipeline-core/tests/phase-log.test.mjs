@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { detailOf, logPhaseEnter, logPhaseDone, logDeepSpawn, logDeepVerdict, logDeepFail } from "../../pipeline-core/pipeline/phase-log.mjs";
-import { ARTIFACTS as A } from "../../pipeline-core/artifacts.mjs";
+import { detailOf, logPhaseEnter, logPhaseDone, logDeepSpawn, logDeepVerdict, logDeepFail } from "../pipeline/phase-log.mjs";
+import { ARTIFACTS as A } from "../artifacts.mjs";
 
 const capture = (fn) => {
   const lines = [];

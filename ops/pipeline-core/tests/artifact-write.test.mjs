@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { writeFileAtomic, writeJsonAtomic, readJsonLenient } from "../../pipeline-core/artifact-write.mjs";
+import { writeFileAtomic, writeJsonAtomic, readJsonLenient } from "../artifact-write.mjs";
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "v2-artifact-write-"));
 const CORRUPT_RE = /\.corrupt\.\d{8}T\d{6}Z$/; // YYYYMMDDTHHMMSSZ(UTC,无 PID 无毫秒)

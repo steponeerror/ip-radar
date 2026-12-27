@@ -347,7 +347,7 @@ export function collectPinLocations(sandbox) {
     findFirst("ops/agent-v2/tests/rrsi-split.test.mjs", /assert\.equal\(rows\.length, (\d+),/, "rows.length 钉"),
     findFirst("ops/agent-v2/tests/rrsi-split.test.mjs", /assert\.equal\(meta\.heldout, (\d+)\)/, "meta.heldout 钉"),
     findFirst("ops/agent-v2/tests/rrsi-domain.test.mjs", /assert\.equal\(criticProbe\.total, (\d+)/, "critic 针数钉"),
-    findFirst("ops/agent-v2/tests/lib-sh.test.mjs", /const\s+EFU_BASELINE\s*=\s*(\d+)/, "EFU_BASELINE 钉"),
+    findFirst("ops/pipeline-core/tests/lib-sh.test.mjs", /const\s+EFU_BASELINE\s*=\s*(\d+)/, "EFU_BASELINE 钉"),
     findFirst("backend/tests/sources/test_b_family_url_filename_guard.py", /assert len\(sources\) == (\d+)/, "发现冒烟计数钉"),
     findFirst("backend/tests/core/test_metadata_derivation.py", /^OLD_CATEGORIES = \{$/, "OLD_CATEGORIES 快照行数",
       (m, lines) => {
@@ -442,7 +442,7 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
     before: countManifestRows(path.join(fleetRoot, FEEDS_MANIFEST), python),
     after: countManifestRows(path.join(sandbox, FEEDS_MANIFEST), python),
   };
-  edit("ops/agent-v2/tests/lib-sh.test.mjs", (t) => bumpEfuBaseline(t, { delta: feeds.after - feeds.before }), `lib-sh 清单行数钉 ${feeds.before}→${feeds.after}`); // #559 票 C:两处钉收一处
+  edit("ops/pipeline-core/tests/lib-sh.test.mjs", (t) => bumpEfuBaseline(t, { delta: feeds.after - feeds.before }), `lib-sh 清单行数钉 ${feeds.before}→${feeds.after}`); // #559 票 C:两处钉收一处
   // 6. lift commit。提交人=执行者自己的 git 身份(#437:原先用 -c 项写死驱动器身份的 user.email / user.name,
   // 手动 lift 由人跑,没有驱动器身份可冒——执行者 git 未配身份时 git 在此报错=如实,不代填)
   await git(sandbox, ["add", "-A"]);
@@ -458,7 +458,7 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
   const gates = [
     { name: "backend 全量 pytest", cmd: [python, "-m", "pytest", "-q", "--durations=15"], cwd: path.join(sandbox, "backend"), timeoutMs: 30 * 60_000 },
     // #559 票 C:selftest.sh 伞退役,lib.sh 唯一机检面=lib-sh.test.mjs(只用 node 内置,沙箱无 node_modules 也跑得动)
-    { name: "ops lib-sh", cmd: ["node", "--test", path.join(sandbox, "ops", "agent-v2", "tests", "lib-sh.test.mjs")], cwd: sandbox, timeoutMs: 15 * 60_000 },
+    { name: "ops lib-sh", cmd: ["node", "--test", path.join(sandbox, "ops", "pipeline-core", "tests", "lib-sh.test.mjs")], cwd: sandbox, timeoutMs: 15 * 60_000 },
     { name: "agent-v2 node --test", cmd: ["npm", "test"], cwd: path.join(sandbox, "ops"), timeoutMs: 15 * 60_000 }, // #412 单包:npm test 自 ops/ 包根跑(agent-v2/tests/ 相对包根)
   ];
   const gateResults = [];

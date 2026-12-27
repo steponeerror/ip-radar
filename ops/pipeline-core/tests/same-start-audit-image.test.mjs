@@ -13,8 +13,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { SAME_START_AUDIT_SCRIPT } from "../../pipeline-core/tools/measurement.mjs";
-import { ROOT } from "../../pipeline-core/tools/shared.mjs";
+import { SAME_START_AUDIT_SCRIPT } from "../tools/measurement.mjs";
+import { ROOT } from "../tools/shared.mjs";
 
 const OPS = path.resolve(import.meta.dirname, "..", "..");
 const REPO = path.resolve(OPS, ".."); // ops/ 在仓库根下一层

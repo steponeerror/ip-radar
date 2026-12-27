@@ -8,7 +8,7 @@
 // ⑩#304④:根 AGENTS.md(本地不入库)引用路径存在性腿——在场校验/缺席跳过/抽取面宁少算。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkAgentsRefs, checkStandard, extractAgentPathRefs } from "../../pipeline-core/standard-check.mjs";
+import { checkAgentsRefs, checkStandard, extractAgentPathRefs } from "../standard-check.mjs";
 
 // ---- fixture 环境:内存文件系统 ----
 const mkFs = (files) => ({

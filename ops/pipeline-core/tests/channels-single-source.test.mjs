@@ -8,9 +8,9 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 const HERE = import.meta.dirname;
-const channels = await import(path.join(HERE, "../../pipeline-core/pipeline/channels.mjs"));
-const candidate = await import(path.join(HERE, "../../pipeline-core/pipeline/discover-candidate.mjs"));
-const discoveryHost = await import(path.join(HERE, "../../pipeline-core/pipeline/discovery-host.mjs")); // web 三员第三份手抄互钉用(勿让 channels.mjs import discovery-host.mjs:会把零依赖常量模块拖进 pi-ai 的 Type 依赖)
+const channels = await import(path.join(HERE, "../pipeline/channels.mjs"));
+const candidate = await import(path.join(HERE, "../pipeline/discover-candidate.mjs"));
+const discoveryHost = await import(path.join(HERE, "../pipeline/discovery-host.mjs")); // web 三员第三份手抄互钉用(勿让 channels.mjs import discovery-host.mjs:会把零依赖常量模块拖进 pi-ai 的 Type 依赖)
 
 test("两处引用同一对象:discover-candidate 转出口 SOURCE_CHANNELS === channels.mjs 单源对象", () => {
   assert.strictEqual(candidate.SOURCE_CHANNELS, channels.SOURCE_CHANNELS);

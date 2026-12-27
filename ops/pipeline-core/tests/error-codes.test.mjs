@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const HERE = import.meta.dirname;
-const { ERROR_CODES } = await import(path.join(HERE, "../../pipeline-core/error-codes.mjs"));
+const { ERROR_CODES } = await import(path.join(HERE, "../error-codes.mjs"));
 
 test("ERROR_CODES:17 词闭集逐字(增删/改词即红;无重复;词形 snake_case)", () => {
   assert.deepEqual(ERROR_CODES, ["bad_round", "model_face", "empty_text", "foreign_tool", "closure_check",
@@ -23,7 +23,7 @@ test("ERROR_CODES:17 词闭集逐字(增删/改词即红;无重复;词形 snake_
 
 test("ERROR_CODES 消费接线:v2 两任务真 import 且 includes 闭集判定", () => {
   for (const f of ["tasks/health-round.mjs", "tasks/model-round.mjs"]) {
-    const src = fs.readFileSync(path.join(HERE, "..", f), "utf8");
+    const src = fs.readFileSync(path.join(HERE, "..", "..", "agent-v2", f), "utf8");
     assert.match(src, /import \{ ERROR_CODES \} from "\.\.\/\.\.\/pipeline-core\/error-codes\.mjs"/,
       `${f} 未从闭集单源 import(手抄词表 = 双源漂移)`);
     assert.match(src, /ERROR_CODES\.includes\(/,

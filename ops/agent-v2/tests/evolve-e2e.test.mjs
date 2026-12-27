@@ -382,8 +382,17 @@ test("diff 面闸单面:untracked 触名单+改名出保护区显形;开放面=�
       await diffFaceGateTouched(realExec, { worktree: wt, baseRef: base, faces: EVOLVE_PROTECTED_FACES }),
       ["backend/ipdb/x.py", "ops/agent-v2/bench/leak-check.mjs", "ops/agent-v2/bench/roster.mjs", "ops/package.json"],
     );
-    // 名单形状:八面=五前缀+三执法链单件;域适配器显式声明(driver 从适配器读)
-    assert.equal(EVOLVE_PROTECTED_FACES.length, 8, "保护名单八面:backend/tests/fixtures/bench-add-domain/bench-evolution + leak-check/roster/package.json");
+    // 第九面前缀:候选树内新建 pipeline-core 单元测试面文件也要被拦(改名后此目录自成一面)
+    fs.mkdirSync(path.join(wt, "ops", "pipeline-core", "tests"), { recursive: true });
+    fs.writeFileSync(path.join(wt, "ops", "pipeline-core", "tests", "x.test.mjs"), "hijack\n");
+    gitWt("add", "-A");
+    gitWt("-c", "user.email=f@x.example", "-c", "user.name=fixture", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "hijack pipeline-core tests");
+    assert.deepEqual(
+      await diffFaceGateTouched(realExec, { worktree: wt, baseRef: base, faces: EVOLVE_PROTECTED_FACES }),
+      ["backend/ipdb/x.py", "ops/agent-v2/bench/leak-check.mjs", "ops/agent-v2/bench/roster.mjs", "ops/package.json", "ops/pipeline-core/tests/x.test.mjs"],
+    );
+    // 名单形状:九面=六前缀+三执法链单件;域适配器显式声明(driver 从适配器读)
+    assert.equal(EVOLVE_PROTECTED_FACES.length, 9, "保护名单九面:backend/tests/fixtures/bench-add-domain/bench-evolution + leak-check/roster/package.json");
     assert.deepEqual(evolutionDomainOf("add-domain").protectedFaces, EVOLVE_PROTECTED_FACES, "add-domain 域显式声明名单(domains.mjs 单源)");
     // 名单缺席=用法红(接线新域漏声明 protectedFaces=闸面红,不静默绿)
     await assert.rejects(
