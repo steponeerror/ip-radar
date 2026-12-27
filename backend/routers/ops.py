@@ -6,9 +6,7 @@ import threading
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from ipdb import (
-    manager,
-)
+from ipdb import manager
 from ipdb import _background
 from ipdb import _alert_channels as _ipdb_alert_channels   # 通知渠道读写口(#741)
 from ipdb import _lark as _ipdb_lark   # Lark 协议 adapter(#741 渠道测试卡片腿)
@@ -41,7 +39,7 @@ from .deps import _ADMIN_DEPS, _ERRS_422_500
 
 router = APIRouter()
 
-# lark 回调体真实上限(回调卡动作 JSON ≤几 KB;>16MB 已由上面中间层拒,
+# lark 回调体真实上限(回调卡动作 JSON ≤几 KB;>16MB 已由 main.py 的 _SIZE_CHECKED_PATHS 中间层拒,
 # 这里再收 64KB 紧帽,验签前就拒 —— S-1 修批裁决)
 _LARK_CALLBACK_MAX_BODY = 64 * 1024
 
@@ -87,6 +85,7 @@ def _run_ops_round(name, mgr, task, round_type: str, input_text: str) -> None:
         _ipdb_ops_rounds.run_round(mgr, task, round_type, input_text)
     finally:
         _background.unregister(name)
+
 
 # ── ops 读 API + 人裁写回（P3，票 #135；产品化批 Task P3）──
 # 全部 admin 面（沿 P2 _ADMIN_DEPS 惯例）；只读端点零写入（读缺失树 =
@@ -208,6 +207,7 @@ async def create_ops_ruling(payload: OpsRulingIn):
     except FileNotFoundError as e:
         raise ApiError(ErrorCode.not_found, str(e))
 
+
 # ── ops 待审条目读面(P1 §1,票 #153 T1;四键审阅写面 = T3,见下方
 # review 路由)── 列表序 = active 先见 → severity 降序 → cause_group 升序
 # → 新条目先见(排序真源 = _ops_items.list_items,路由不复制);空库 =
@@ -270,6 +270,7 @@ async def read_ops_item(item_id: str):
     except FileNotFoundError:
         raise ApiError(ErrorCode.not_found, f"unknown item: {item_id}")
 
+
 # ── ops 审阅四键写面(P1 §3,票 #155,spec #152 §3)── 全部 admin 面
 # (沿 _ADMIN_DEPS 惯例);编排/裁记(可逆闭集、集外仅立项、失败分步
 # 自愈、snooze 惰性唤醒、终态拒审)见 ipdb/_ops_review.py 模块头,路由
@@ -325,6 +326,7 @@ async def decide_ops_item(item_id: str, payload: OpsItemDecideIn):
         raise ApiError(ErrorCode.internal, str(e))
     except ValueError as e:
         raise ApiError(ErrorCode.internal, str(e))
+
 
 # ── ops agent 配置面（票 #140 立：选模型 + 填 key；票 #143 多供应商扩面：
 # 动态目录 + api_keys + qualified 模型值）── 全部 admin 面（沿 P2/P3
@@ -409,6 +411,8 @@ async def delete_ops_agent_config_key(kind: str, key_id: str):
         raise HTTPException(422, str(e))
     except RuntimeError as e:
         raise ApiError(ErrorCode.internal, str(e))
+
+
 
 @router.post("/api/ops/lark/callback", response_model=LarkCallbackOut,
           response_model_exclude_none=True,
