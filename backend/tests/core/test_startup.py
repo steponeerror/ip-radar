@@ -282,7 +282,7 @@ class _FakeSource:
 
 def test_catchup_footprint_missing_smallest_then_size(tmp_path):
     """排序键:缺失=0 最前 < 小文件 < 大文件;目录源按递归文件和。"""
-    import main
+    from ipdb import _coldstart
     missing = _FakeSource("missing", tmp_path / "none.csv")
     small = _FakeSource("small", tmp_path / "s.csv")
     (tmp_path / "s.csv").write_bytes(b"x" * 10)
@@ -294,7 +294,7 @@ def test_catchup_footprint_missing_smallest_then_size(tmp_path):
     (d / "b.netset").write_bytes(b"x" * 40)
     dirsrc = _FakeSource("dir", d)
 
-    key = main._catchup_footprint
+    key = _coldstart.catchup_footprint
     assert key(missing) == 0
     assert key(small) == 10
     assert key(big) == 100

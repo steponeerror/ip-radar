@@ -15,6 +15,7 @@ LookupView 的 code 判定),前端以钉子测试机读本模块对拍,勿改字
 """
 import math
 import os
+from pathlib import Path
 
 # X-IPRadar-Reason 头值;main._reason_code 再映到信封语义码
 # ("warming"/"no_sources",连字符→下划线)。
@@ -35,6 +36,25 @@ def _cold_start_timeout(total_gb: float) -> int:
     if total_gb < 12:
         return 1200
     return 900
+
+
+def catchup_footprint(source) -> int:
+    """补账排序键:数据足迹(字节)升序——小/新源先收敛,未加载源的覆盖
+    门早清(2026-10-11 demo 机实测:peeringdb 类未加载源在队即持查询门);
+    大源(dbip/firehol 6M 级)殿后,撞低内存中止也不拖累小源完成。
+    目录源(firehol 多 netset)按递归文件和;缺失=0 最前(快速失败放行)。
+    原住 backend/main.py(#2111 收进本模块:与冷启动门是同一件事,库层
+    不许 import 应用层;零新增 import 边)。调用方按「模块.名字」取,
+    不 from-import 绑死(评估侧 monkeypatch 要打新家)。"""
+    p = Path(getattr(source, "_path", "") or "")
+    try:
+        if not p.exists():
+            return 0
+        if p.is_file():
+            return p.stat().st_size
+        return sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+    except OSError:
+        return 0
 
 
 class ColdStartGate:

@@ -78,8 +78,8 @@ SCHEDULING_SPECIAL_CASES: dict[str, tuple[str, str]] = {
         ("ipdb/_scheduler.py", "residue) is immediately due"),
     # 目录型源取声明清单最新 mtime，暂存件不参与（#465 卡16/#509）
     "dir-mtime-newest": ("ipdb/_scheduler.py", "_freshness.newest_mtime"),
-    # 热启动补账按数据足迹升序,小源先收敛查询门(main._catchup_footprint)
-    "startup-small-first": ("main.py", "def _catchup_footprint"),
+    # 热启动补账按数据足迹升序,小源先收敛查询门(_coldstart.catchup_footprint)
+    "startup-small-first": ("ipdb/_coldstart.py", "def catchup_footprint"),
     # refresh_exempt 源豁免调度:不入队、不进告警快照(#824/#826;文档 §12
     # 2026-12-04 先落,代码枚举 2026-12-06 补齐——对拍门当时只红在
     # 有嵌套 docs 仓的机器上,CI 无 docs 仓即 skip)

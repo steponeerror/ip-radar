@@ -1,7 +1,7 @@
 {
-  "total": 190,
+  "total": 189,
   "by_form": {
-    "monkeypatch_setattr_obj": 121,
+    "monkeypatch_setattr_obj": 120,
     "monkeypatch_setattr_str": 9,
     "patch": 60
   },
@@ -54,7 +54,6 @@
     "_version._client_factory": 6,
     "M._real_registry": 14,
     "C._default_params": 2,
-    "main._catchup_footprint": 1,
     "MC._check": 1,
     "rpt._dt": 1,
     "scan_mod._SPILL_COMMIT_EVERY": 1,

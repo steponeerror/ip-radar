@@ -505,13 +505,13 @@ def api_env(tmp_path, monkeypatch, tables_snapshot, client_as_admin):
                 "reason": "stub", "n": 1, "m": 1, "layout_source": "stub"}
 
     monkeypatch.setattr(bp, "recycle_pools", _fake_recycle)
-    # P2-6(review-1797-t4a-4-r3):换池桩会改 main._ACTIVE_LAYOUT,
-    # teardown 恢复,不污染同会话后面读布局的用例。
-    import main as _main_mod  # noqa: PLC0415(惰性,同 conftest 口径)
-    layout_snap = dict(_main_mod._ACTIVE_LAYOUT)
+    # P2-6(review-1797-t4a-4-r3):换池桩会改 _batch_pool._ACTIVE_LAYOUT
+    # (#2111 起住 _batch_pool,原在 main),teardown 恢复,不污染同会话
+    # 后面读布局的用例。
+    layout_snap = dict(bp._ACTIVE_LAYOUT)
     yield data_root, inst, stub, recycle_calls
-    _main_mod._ACTIVE_LAYOUT.clear()
-    _main_mod._ACTIVE_LAYOUT.update(layout_snap)
+    bp._ACTIVE_LAYOUT.clear()
+    bp._ACTIVE_LAYOUT.update(layout_snap)
 
 
 def test_api_rescan_roundtrip(api_env, client_as_admin):
