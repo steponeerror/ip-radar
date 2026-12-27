@@ -90,7 +90,7 @@ def test_download_rejects_truncated_gzip_keeps_old_file(src):
     old = GOOD_GZ
     src._path.write_bytes(old)
     # 当月与上月都是截断件(两个月都坏 → 任务失败,旧原始件保住,
-    # is_stale 下轮重下)。现行 read(64) 试开对同一截断夹具放行
+    # is_stale 下轮重下)。改前 read(64) 试开对同一截断夹具放行
     # (facts-2015 §5.2 实测),全量解压才炸——这正是本守卫存在的理由。
     mapping = {"-2020-01.csv.gz": _truncate_gz(_MIN_ROWS + 10),
                "-2019-12.csv.gz": _truncate_gz(_MIN_ROWS + 10)}
