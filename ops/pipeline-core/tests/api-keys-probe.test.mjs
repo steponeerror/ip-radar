@@ -14,9 +14,9 @@ import path from "node:path";
 
 const HERE = import.meta.dirname;
 const { apiKeyProbeReading, jwtSecretCount } = await import(
-  path.join(HERE, "../../pipeline-core/pipeline/steps.mjs"));
+  path.join(HERE, "../pipeline/steps.mjs"));
 const { renderRoundReport, conclusion3Tier } = await import(
-  path.join(HERE, "../../pipeline-core/pipeline/round-report.mjs"));
+  path.join(HERE, "../pipeline/round-report.mjs"));
 
 const AK_ENV = { OPS_HEALTH_SITE_URL: "https://ak-test.example.org" };
 const USAGE_H = { input: 8765, output: 689, totalTokens: 9454, cost: 0.00165925 };

@@ -248,7 +248,7 @@ test("探测清单钉同步(#456):行数口径与钉数;差 0 不动;真仓件�
   assert.equal(bumpEfuBaseline(pin, { delta: 0 }), pin, "清单没变=原样");
   assert.throws(() => bumpEfuBaseline("无钉面", { delta: 1 }), /钉面漂移.*EFU_BASELINE/);
   const n = countManifestRows(path.join(REPO, FEEDS_MANIFEST));
-  const realSh = read("ops/agent-v2/tests/lib-sh.test.mjs"); // #559 票 C:唯一钉(bumpManifestPin 随旧伞退役删除)
+  const realSh = read("ops/pipeline-core/tests/lib-sh.test.mjs"); // #559 票 C:唯一钉(bumpManifestPin 随旧伞退役删除)
   assert.equal((realSh.match(/const\s+EFU_BASELINE\s*=\s*\d+/g) ?? []).length, 1, "lib-sh.test.mjs 的钉恰一命中");
   assert.equal(realSh.match(/const\s+EFU_BASELINE\s*=\s*(\d+)/)[1], String(n), "lib-sh.test.mjs 的钉 = 清单数据行数");
 });

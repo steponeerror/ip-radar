@@ -83,7 +83,7 @@ COPY --from=opsagent /usr/local/bin/node /usr/local/bin/node
 # → 乙相位一开每轮 infra 失败。整个 scripts/ 目录拷入(别的运维脚本顺带可用);
 # scripts/ 不在 sandbox_assert 红线 `git status -- backend/ frontend/` 的路径内,
 # 下方运行时快照仓只 add backend/,不受影响(存在性断言:CI docker job +
-# ops/agent-v2/tests/same-start-audit-image.test.mjs)。
+# ops/pipeline-core/tests/same-start-audit-image.test.mjs)。
 COPY scripts/ ./scripts/
 COPY .gitignore ./.gitignore
 # #528:发现轮 SCAN needs 面真源(steps.mjs SCAN 经 repoRoot=AGENT_DIR/../.. 解析出 /app/doc/NEEDS.md;

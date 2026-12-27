@@ -488,9 +488,6 @@
   "ops/agent-v2/tests/discovery-host-units.test.mjs": {
    "dist/index.js:11804-11808": 1
   },
-  "ops/agent-v2/tests/finding-exit.test.mjs": {
-   "steps.mjs:17": 1
-  },
   "ops/agent-v2/tests/gate-contract.test.mjs": {
    "artifacts.mjs:63": 1,
    "gates.mjs:34": 1
@@ -511,10 +508,6 @@
   "ops/agent-v2/tests/jsonl-single-source.test.mjs": {
    "gates.mjs:25-27": 1
   },
-  "ops/agent-v2/tests/lib-sh.test.mjs": {
-   "add-round.mjs:1018": 1,
-   "steps.mjs:349": 1
-  },
   "ops/agent-v2/tests/lift-refreeze-sync.test.mjs": {
    "add-lift.test.mjs:23-25": 1
   },
@@ -529,15 +522,6 @@
   },
   "ops/agent-v2/tests/rounds.test.mjs": {
    "faux.mjs:87-94": 1
-  },
-  "ops/agent-v2/tests/spawn-contract.test.mjs": {
-   ":108": 1,
-   ":347": 1,
-   ":531": 1,
-   "enqueue-issues.mjs:108": 1,
-   "enqueue-issues.mjs:531": 1,
-   "models.mjs:184": 1,
-   "models.mjs:194": 1
   },
   "ops/agent-v2/tests/steps-units.test.mjs": {
    "enqueue-issues.mjs:301": 1,

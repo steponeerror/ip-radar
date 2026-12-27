@@ -69,7 +69,7 @@ async function main() {
   log(`重冻完成:universe ${r.uniBefore.total}→${r.uniAfter.total},split ${r.splitBefore.total}→${r.splitAfter.total},roster ${r.rosterTotalAfter},席位 ${r.seats}`);
   // ops 门(#559 票 C:lib.sh 唯一机检面=lib-sh.test.mjs;npm test 自 ops/ 包根跑)
   for (const g of [
-    { name: "lib-sh", cmd: ["node", "--test", path.join(ROOT, "ops", "agent-v2", "tests", "lib-sh.test.mjs")], cwd: sandbox },
+    { name: "lib-sh", cmd: ["node", "--test", path.join(ROOT, "ops", "pipeline-core", "tests", "lib-sh.test.mjs")], cwd: sandbox },
     { name: "agent-v2 node --test", cmd: ["npm", "test"], cwd: path.join(sandbox, "ops") },
   ]) {
     log(`门:${g.name} …`);

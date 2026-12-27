@@ -14,7 +14,7 @@ import { resolveAddPython } from "../../run-add.mjs"; // python 解析单源(#35
 
 // ── 保护名单(#356 P1-1 + delta 复审 P1):候选面 diff 不得触的路径,驱动器侧 diff
 // 面闸(diffFaceGateTouched)的执法表——按域声明(adapter.protectedFaces),缺省并集
-// = 五前缀 + 三执法链单件。为什么:无人值守失去人审 diff 兜底,而 trial 接线器与
+// = 六前缀 + 三执法链单件。为什么:无人值守失去人审 diff 兜底,而 trial 接线器与
 // 钥匙打分是从候选树装载的(spawnTrialCli --repo faceRepo、scoreQuestion/score.mjs、
 // run-trial 缺省宇宙 bench/add-domain/data/universe.jsonl 全读候选树)——提案者改
 // 判分面/测试面即可自判 gained;三单件(delta P1)是同一执法链上「护栏在候选树
@@ -25,6 +25,7 @@ import { resolveAddPython } from "../../run-add.mjs"; // python 解析单源(#35
 // 与改名出的旧路径),文件级精确路径=单件(别用目录前缀误伤同目录开放面)。──
 export const EVOLVE_PROTECTED_FACES = Object.freeze([
   "backend", // 答案本体:源实现+钥匙测试跑在候选树内(分母与实现面)
+  "ops/pipeline-core/tests", // pipeline-core 的单元测试面(2026-12 从 agent-v2/tests 搬来;同属裁判测试,提案者不可改不可删,#2112)
   "ops/agent-v2/tests", // 裁判测试面(npm test 护栏的判据来源;提案者不可改不可删)
   "ops/agent-v2/fixtures", // 测试夹具(含 evolve 罐装回合——提案者会话面)
   "ops/agent-v2/bench/add-domain", // 判分/接线面:score.mjs、run-trial.mjs、build-sandbox.mjs、data/universe.jsonl 及域内执法件

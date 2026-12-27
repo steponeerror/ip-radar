@@ -4,7 +4,7 @@
 // ①表本体不测内容,测「表与代码双向一致」;②扫描面=15 个 pipeline-core
 //   生产文件(#559 票 C:selftest-contract 原 17,删 agent.mjs/pipeline.mjs 后补接班的 pipeline/definitions.mjs)+ agent-v2 生产 .mjs(排除 tests/、bench/、evolve 供试线;清单写死并断言在场);
 // ③表内每项真被读(豁免=显式豁免表:OPS_PIPELINE/PI_CODING_AGENT_DIR/JINA_API_KEY,
-//   各带理由,均外部自读/桥已不读;GH_TOKEN 不豁免——enqueue-issues.mjs:108 真读,
+//   各带理由,均外部自读/桥已不读;GH_TOKEN 不豁免——enqueue-issues.mjs 自动开票预检真读,
 //   2026-11-29 评审建议改 4 改准);
 // ④反向「代码读到的 OPS_*|ZAI_*|DOCS_ROOT|PRECEDENTS_DIR|LEDGER_FILE 点式读 ∈ 表」。
 // 另钉防复活绊线:PI_BIN/RUN_PI_RAW_OUT 禁入表(已退役死引擎面);下标读法词法面
@@ -60,19 +60,19 @@ for (const rel of [...PIPELINE_CORE_FILES.map((f) => path.join("pipeline-core", 
     codeReads.set(m[1], [...(codeReads.get(m[1]) ?? []), `${rel}:${line}`]);
   }
 }
-// 点式扫描盲区补记:models.mjs:194 模板括号读 process.env[`OPS_MODEL_${round.toUpperCase()}`]
+// 点式扫描盲区补记:models.mjs 的 OPS_MODEL_* 模板括号读 process.env[`OPS_MODEL_${round.toUpperCase()}`]
 // (点式纪律只认点式读;本两键生产真读点在此,补入读点表防正向误报死键)
 codeReads.set("OPS_MODEL_HEALTH", [...(codeReads.get("OPS_MODEL_HEALTH") ?? []), "pipeline-core/models.mjs:194"]);
 codeReads.set("OPS_MODEL_DISCOVER", [...(codeReads.get("OPS_MODEL_DISCOVER") ?? []), "pipeline-core/models.mjs:194"]);
-// 同盲区:models.mjs:184 envApiKeyAuth("Z.AI Coding CN API key", ["ZAI_CODING_CN_API_KEY"])
+// 同盲区:models.mjs envApiKeyAuth("Z.AI Coding CN API key", ["ZAI_CODING_CN_API_KEY"])
 // 数组实名读(非点式)——同补记。
 codeReads.set("ZAI_CODING_CN_API_KEY", [...(codeReads.get("ZAI_CODING_CN_API_KEY") ?? []), "pipeline-core/models.mjs:184"]);
 // 同盲区:变量下标读法(env[常量],非点式)——db-lock.mjs 两键,2026-11-29 评审必须改 2 补记。
 codeReads.set("OPS_V2_DB_LOCK_HELD", [...(codeReads.get("OPS_V2_DB_LOCK_HELD") ?? []), "agent-v2/db-lock.mjs:154"]);
 codeReads.set("OPS_V2_DB_LOCK_WAIT_S", [...(codeReads.get("OPS_V2_DB_LOCK_WAIT_S") ?? []), "agent-v2/db-lock.mjs:143"]);
-// 契约域外实名读(点式扫描域不含,但表内已列须真被读):enqueue-issues.mjs:531(#960 修批 S1
-// 更新行号,原指 :108 已漂)两处 `env.GH_TOKEN ?? env.GITHUB_TOKEN`(:347 自动面 no_token 预检 +
-// :531 出口 skip 面)(缺席=降级 skip;GITHUB_TOKEN 不在 OPS_*|ZAI_* 契约域,
+// 契约域外实名读(点式扫描域不含,但表内已列须真被读):enqueue-issues.mjs runEnqueueIssueExit(#960 修批 S1
+// 原行号已漂改函数名)两处 `env.GH_TOKEN ?? env.GITHUB_TOKEN`(自动面 no_token 预检 +
+// 出口 skip 面)(缺席=降级 skip;GITHUB_TOKEN 不在 OPS_*|ZAI_* 契约域,
 // Python 桥不放行,不另立行——2026-11-29 评审建议改 4 改准)。
 codeReads.set("GH_TOKEN", [...(codeReads.get("GH_TOKEN") ?? []), "agent-v2/tools/enqueue-issues.mjs:531", "agent-v2/tools/enqueue-issues.mjs:347",
   "pipeline-core/tools/discovery.mjs:77"]); // 2026-12-08 起 web_read GitHub 直读自读(P1-2 githubTokenOf;tools/discovery.mjs 不在点式扫描清单内,盲区补记)

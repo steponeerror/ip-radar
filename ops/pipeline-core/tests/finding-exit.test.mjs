@@ -1,5 +1,5 @@
 // finding-exit.test.mjs — finding 出口三件套共享模块单元(#607 票 A;设计稿 §2.2 首行:
-// 被测代码 v2 生产仍在用 steps.mjs:17 RETRO/ANCHOR_SWEEP 面、v2 测试此前零引用)。
+// 被测代码 v2 生产仍在用 steps.mjs 顶部装配的 RETRO/ANCHOR_SWEEP 面、v2 测试此前零引用)。
 // 钉的规矩(sp:293/:304/:318/:347/:400/:448 对应旧用例的规矩,不带 v1 编排脚手架):
 // ①parseFindings 三形(合法行投影/坏行整桌拒/n_fail≠回算拒);②issue 稿与 lark 稿字段;
 // ③dry-run 零外发(OPS_SWEEP_DRY_RUN=1);④GH/飞书任一失败不炸轮、留痕;
@@ -12,9 +12,9 @@ import path from "node:path";
 
 const HERE = import.meta.dirname;
 const { parseFindings, findingIssueDraft, findingLarkDraft, runFindingExits } =
-  await import(path.join(HERE, "../../pipeline-core/pipeline/finding-exit.mjs"));
+  await import(path.join(HERE, "../pipeline/finding-exit.mjs"));
 const { parseConcatJsonArrays, ghIssueListTitles } =
-  await import(path.join(HERE, "../../pipeline-core/tools/measurement.mjs")); // #1550 P1/P2 直测解析器与清单归一
+  await import(path.join(HERE, "../tools/measurement.mjs")); // #1550 P1/P2 直测解析器与清单归一
 
 const goodRow = (ip = "185.220.101.1") => ({ ip, expect: "tor", ok: false, reason: "stub", verdict: "malicious", confidence: 0.9, accusers: ["cins"], conflict: false });
 
