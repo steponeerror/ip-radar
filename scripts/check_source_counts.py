@@ -4,8 +4,9 @@
 裁决要点(ADR 0018,docs 仓):登记表是唯一事实源,文档数字由 CI 机器比对。
 - 事实源 = backend/ipdb/_sources/ 目录自动发现的源类(镜像 _registry._discover_sources
   的判定:非 _ 前缀模块内、自带 name+fields 类属性赋值的类);
-- 现有测试里的钉死数(roster 断言、ops ln 计数、selftest manifest 计数)不归本闸
-  管也不改动 —— 它们是防误删源的绊线,本闸只管「文档宣称数 vs 派生实数」;
+- roster 断言里的发现冒烟计数钉和 metadata 快照从本单元起归默认门比、--fix 才写
+  (卡 2 U2b #2029);ops ln 计数和 selftest manifest 计数仍不归本闸管也不改动
+  —— 它们是防误删源的绊线,本闸只管「文档宣称数 vs 派生实数」;
 - GitHub About 是仓外对象,不做机器闸;合并后由 scripts/sync_github_about.py 尽力同步,失败只提示不挡合并(merge_pr.py 调用)。(#1378)
 
 口径(与文档实际使用数对齐,口径矛盾的展开与全批决策记录见 docs 仓
@@ -57,6 +58,8 @@ fail-loud 取向:表过十家时「eleven cloud publishers」也红逼人扩数�
       python3 scripts/check_source_counts.py --json   # 多一个 pins 键(卡 2 U2a #2029:
       # 钉文件现值 smoke_count/old_categories/old_reliability/missing_files/unparsed,
       # 只读不判定;老键与绿门行为一字不变)
+      python3 scripts/check_source_counts.py --fix   # 补计数与缺的成员行;值的
+      # 变化、撤源多出的行只报不改([人手]),人核后手改(卡 2 U2b #2029)
 """
 from __future__ import annotations
 
@@ -461,6 +464,190 @@ def read_pins(root: Path = REPO) -> dict:
             "old_reliability": old_reliability,
             "missing_files": missing,
             "unparsed": unparsed}
+
+
+# 快照变量 → 它代表的登记属性(卡 2 U2b,#2029;比对与 --fix 共用一份口径)
+_SNAP_ATTRS = (("OLD_CATEGORIES", "category"), ("OLD_RELIABILITY", "reliability"))
+
+
+def check_pins(root: Path, counts: dict, attrs: dict, pins: dict) -> tuple[list[str], int]:
+    """钉面比对(只比不写;卡 2 U2b,#2029)。返回(红句列表, 真比过的钉文件数)。
+
+    - 缺文件/锚点认不出:对应文件一处不比,红句照出(措辞附录 B)。
+    - 冒烟计数对登记表派生;快照成员行对登记表派生属性。
+    - 属性派生为 None 的源(类体/声明没写字面量):那一行不比缺不缺
+      (写不了也不写),红句照出,进 --fix 的人手清单。
+    - 值不同、快照多行:只报不改(--fix 也不动,人手确认后改)。
+    """
+    reds: list[str] = []
+    compared = 0
+    registered = set(counts["registered"])
+    smoke_rel, snap_rel, _ = PIN_FILES
+    for rel in pins["missing_files"]:
+        reds.append(f"钉面文件缺失:{rel}(比对面收缩须同步改本闸)")
+    for u in pins["unparsed"]:
+        reds.append(f"钉面认不出:{u}")
+    smoke_ok = (smoke_rel not in pins["missing_files"]
+                and pins["smoke_count"] is not None)
+    snap_compared = False
+    if smoke_ok:
+        compared += 1
+        if pins["smoke_count"] != len(registered):
+            reds.append(f"发现冒烟计数钉 {smoke_rel} 写 {pins['smoke_count']},"
+                        f"登记表派生 {len(registered)}")
+    for var_name, attr in _SNAP_ATTRS:
+        snap = pins["old_categories" if var_name == "OLD_CATEGORIES"
+                    else "old_reliability"]
+        anchor_bad = (snap_rel in pins["missing_files"]
+                      or any(u.startswith(f"{snap_rel} 的 {var_name}(")
+                             for u in pins["unparsed"]))
+        if anchor_bad:
+            continue  # 该锚认不出:已在 missing/unparsed 红过,这里不比
+        snap_compared = True  # 快照两锚共用一份文件:文件数只计 1
+        underivable = sorted(n for n in registered
+                             if attrs.get(n, {}).get(attr) is None)
+        for n in underivable:
+            reds.append(f"钉面无法派生:{n} 的 {attr} 不是类体或声明顶层的"
+                        f"字面量(继承来的缺省读不到;写成显式字面量再跑)")
+        comparable = registered - set(underivable)
+        missing = sorted(comparable - set(snap))
+        if missing:
+            names = ", ".join(missing)
+            reds.append(f"metadata 快照 {var_name} 缺 {len(missing)} 行:{names}")
+        extra = sorted(set(snap) - registered)
+        if extra:
+            names = ", ".join(extra)
+            reds.append(f"metadata 快照 {var_name} 多 {len(extra)} 行:{names}"
+                        f"(源已不在登记表;撤源后手改)")
+        for n in sorted(set(snap) & comparable):
+            a, b = snap[n], attrs[n][attr]
+            if attr == "reliability":
+                try:
+                    same = float(a) == float(b)   # 数值比(0.9 与 0.90 同值)
+                except (TypeError, ValueError):
+                    same = a == b                 # 写成非数字字面量:退回字面比
+            else:
+                same = a == b                     # 类别字符串比
+            if not same:
+                reds.append(f"metadata 快照 {var_name} 值不同:{n} 快照 {a} / "
+                            f"声明 {b}(值的变化由人手确认后改)")
+    if snap_compared:
+        compared += 1
+    return reds, compared
+
+
+def _insert_snap_rows(path: Path,
+                      plan: list[tuple[str, list[tuple[str, str]]]]) -> list[str]:
+    """把各快照的补行插进收尾 `}` 行之前(plan = (变量名, [(名字, 行)] 列表),
+    按 end_lineno 降序应用避免前面的插入让后面的行号位移;整个文件只写一次。
+    换行符沿用原文件(\r\n 文件补行也带 \r)。返回 FIX 行文本。"""
+    # 读写都 newline=""(修批2:CRLF 文件 read_text 会先把 \r\n 翻成 \n,
+    # "\r\n" in text 恒假、写回整份变 LF;newline="" 字节面原进原出)
+    with path.open(encoding="utf-8", newline="") as f:
+        text = f.read()
+    pad = "\r" if "\r\n" in text else ""
+    tree = ast.parse(text)
+    lines = text.split("\n")
+    fixed: list[str] = []
+    ops: list[tuple[int, str, list[tuple[str, str]]]] = []
+    for var_name, entries in plan:
+        hits = [n for n in tree.body
+                if isinstance(n, ast.Assign)
+                and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+                and n.targets[0].id == var_name]
+        if len(hits) != 1:
+            raise ValueError(f"{path} 的 {var_name} 顶层赋值认出 {len(hits)} 处")
+        ops.append((hits[0].end_lineno - 1, var_name, entries))
+    for lineno, var_name, entries in sorted(ops, key=lambda o: -o[0]):
+        lines[lineno:lineno] = [ln + pad for _, ln in entries]
+        for name, _ln in entries:
+            fixed.append(f"metadata 快照 {var_name} 插入 {name}({path})")
+    with path.open("w", encoding="utf-8", newline="") as f:
+        f.write("\n".join(lines))
+    return fixed
+
+
+def _pin_literal(val: object) -> str:
+    """快照补行的值字面量(附录 B 格式):字符串用双引号(与快照现行一致),
+    数字用 repr()(0.9,非 0.90000001)。"""
+    import json
+    return json.dumps(val, ensure_ascii=False) if isinstance(val, str) else repr(val)
+
+
+def fix_pins(root: Path, counts: dict, attrs: dict,
+             pins: dict) -> tuple[list[str], list[str], list[str]]:
+    """钉面改写(--fix 才调;卡 2 U2b,#2029)。只补两形状:冒烟计数换数
+    (只换 _SMOKE_PIN_RE 捕的数字,行内注释逐字不动)、快照缺的成员行
+    (插在收尾 `}` 行之前,名字排序,格式 `    "名": "类别",` / `    "名": 0.95,`)。
+    值不同、快照多行、属性派生 None → 人手清单;缺文件/锚点认不出 →
+    blocked(整次一处不写——开头已早退,下面不再判)。返回(FIX 行, 人手行, blocked 红句)。措辞
+    与 check_pins 逐字同源(附录 B),改一处要改两处。"""
+    fixed: list[str] = []
+    manual: list[str] = []
+    blocked: list[str] = []
+    registered = set(counts["registered"])
+    smoke_rel, snap_rel, _ = PIN_FILES
+    for rel in pins["missing_files"]:
+        blocked.append(f"钉面文件缺失:{rel}(比对面收缩须同步改本闸)")
+    for u in pins["unparsed"]:
+        blocked.append(f"钉面认不出:{u}")
+    if blocked:
+        # 缺文件/锚点认不出 → 钉面一处都不写(附录 B 测 5:锚坏连冒烟计数
+        # 也不写——读数不可信时宁可不改,等锚修好再跑一轮 --fix)。
+        return [], [], blocked
+    # 走到这里 missing_files/unparsed 必空、smoke_count 必非 None(修批2:
+    # 删掉恒假的 smoke_bad/anchor_bad 守卫——blocked 非空在上面整次早退)。
+
+    # 冒烟计数:数不对只换数字
+    want = len(registered)
+    if pins["smoke_count"] != want:
+        path = root / smoke_rel
+        # 读写都 newline="":只换 _SMOKE_PIN_RE 捕的数字,\r\n 行尾字节面不动
+        with path.open(encoding="utf-8", newline="") as f:
+            text = f.read()
+        m = _SMOKE_PIN_RE.search(text)  # read_pins 已保证恰 1 处才给数
+        with path.open("w", encoding="utf-8", newline="") as f:
+            f.write(text[:m.start(1)] + str(want) + text[m.end(1):])
+        fixed.append(f"发现冒烟计数钉 {pins['smoke_count']}→{want}({smoke_rel})")
+
+    snap_path = root / snap_rel
+    insert_plan: list[tuple[str, list[tuple[str, str]]]] = []
+    for var_name, attr in _SNAP_ATTRS:
+        snap = pins["old_categories" if var_name == "OLD_CATEGORIES"
+                    else "old_reliability"]
+        underivable = sorted(n for n in registered
+                             if attrs.get(n, {}).get(attr) is None)
+        for n in underivable:
+            manual.append(f"钉面无法派生:{n} 的 {attr} 不是类体或声明顶层的"
+                          f"字面量(继承来的缺省读不到;写成显式字面量再跑)")
+        comparable = registered - set(underivable)
+        missing = sorted(comparable - set(snap))
+        if missing:
+            # 名字排序;格式 `    "名": "类别",` / `    "名": 0.95,`(repr())
+            insert_plan.append(
+                (var_name,
+                 [(n, f'    "{n}": {_pin_literal(attrs[n][attr])},')
+                  for n in missing]))
+        extra = sorted(set(snap) - registered)
+        if extra:
+            names = ", ".join(extra)
+            manual.append(f"metadata 快照 {var_name} 多 {len(extra)} 行:{names}"
+                          f"(源已不在登记表;撤源后手改)")
+        for n in sorted(set(snap) & comparable):
+            a, b = snap[n], attrs[n][attr]
+            if attr == "reliability":
+                try:
+                    same = float(a) == float(b)
+                except (TypeError, ValueError):
+                    same = a == b
+            else:
+                same = a == b
+            if not same:
+                manual.append(f"metadata 快照 {var_name} 值不同:{n} 快照 {a} / "
+                              f"声明 {b}(值的变化由人手确认后改)")
+    if insert_plan and snap_path.is_file():
+        fixed += _insert_snap_rows(snap_path, insert_plan)
+    return fixed, manual, blocked
 
 
 def augment_counts(root: Path, counts: dict) -> bool:
@@ -1449,12 +1636,13 @@ def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[
     return errors, stats
 
 
-def _report(root: Path, counts: dict, pub_total: int,
-            *, scan_verbose: bool = False,
+def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
+            scan_verbose: bool = False,
             infra_skipped: bool = False) -> int:
     """比对报告模式(报告层唯一出口;--fix 收尾也走这里复检)。infra_skipped
     = GLOSSARY 四数腿因「声明总数 ≠ 登记源总数」跳过(review-2020 P2:GREEN
-    行要留痕,不只 stderr)。"""
+    行要留痕,不只 stderr)。attrs = 登记表属性派生(卡 2 U2b:钉面比对
+    要用,必填 kwarg;派生失败在 main 统一退 1)。"""
     errors: list[str] = []
     for rel in DOC_FILES:
         p = root / rel
@@ -1467,6 +1655,9 @@ def _report(root: Path, counts: dict, pub_total: int,
     errors += check_publisher_docs(root, pub_total)
     scan_errors, scan_stats = scan_repo(root, counts, verbose=scan_verbose)
     errors += scan_errors
+    # 钉面(卡 2 U2b,#2029):冒烟计数钉 + 两张 metadata 快照并入默认比对。
+    pin_reds, pins_compared = check_pins(root, counts, attrs, read_pins(root))
+    errors += pin_reds
     hygiene = exception_table_problems()
     if errors or hygiene:
         if errors:
@@ -1477,13 +1668,17 @@ def _report(root: Path, counts: dict, pub_total: int,
             print(f"[source-counts] RED — 通扫例外表卫生问题({len(hygiene)} 处):")
             for e in hygiene:
                 print(f"  {e}")
+        if pin_reds:
+            # 附录 B:红时提示只打一次,不算进红句条数。
+            print("[source-counts] 跑 python3 scripts/check_source_counts.py"
+                  " --fix 可补计数与成员行;值的变化、撤源行要手改")
         return 1
     print(f"[source-counts] GREEN — 公开源 {counts['public_total']}"
           f"(免钥 {counts['keyless_public']} / 带钥 {counts['keyed']},"
           f"密钥变量 {len(counts['key_envs'])});云出版商 {pub_total}"
           f"(_FEEDS);eval_excluded"
           f" {counts['eval_excluded']};已核 {len(DOC_FILES)} 份文档、手册附录源表"
-          f" {len(SOURCE_TABLE_SECTIONS)} 份;通扫"
+          f" {len(SOURCE_TABLE_SECTIONS)} 份、钉 {pins_compared} 份;通扫"
           f" {scan_stats['scanned']} 份文本文件(整档例外 {scan_stats['excepted_files']}"
           f" / 超大跳过 {scan_stats['skipped_big']} / 非文本跳过"
           f" {scan_stats['skipped_binary']} / 读不了 {scan_stats['unreadable']}),"
@@ -1500,8 +1695,8 @@ _SCAN_HINT = ("—— 这句不在登记槽位里;如属应同步的源数,在 `
               " (文件, 正则, 期望键, 说明),或在例外表登记说法级例外")
 
 
-def _run_fix(root: Path, counts: dict, pub_total: int,
-             *, scan_verbose: bool = False,
+def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
+             scan_verbose: bool = False,
              infra_skipped: bool = False) -> int:
     """--fix 改写模式(#1075 步骤 3):逐句数字腿机器改写(同形态写回),
     名单/表格/出版商腿与通扫层只报不改([人手]);收尾重跑报告模式,红=退出 1
@@ -1518,6 +1713,12 @@ def _run_fix(root: Path, counts: dict, pub_total: int,
     decl_fixed, decl_manual = fix_declared_manual_rows(
         root, derive_declarations(root / "backend/ipdb/sources.d", set()))
     fixed += decl_fixed
+    # 钉面改写(卡 2 U2b,#2029):计数与缺的成员行机器补;值不同/多行/派生
+    # None → 人手;缺文件/锚认不出 → blocked(整次一处不写)。fixed 先并进
+    # 上面那批,一起打 FIX 行、一起进汇总「改写 N 处」。
+    fixed_pins, manual_pins, blocked_pins = fix_pins(
+        root, counts, attrs, read_pins(root))
+    fixed += fixed_pins
     for line in fixed:
         print(f"[source-counts] FIX {line}")
     if any(c.startswith("assets/social-preview.svg:") for c in fixed):
@@ -1525,6 +1726,7 @@ def _run_fix(root: Path, counts: dict, pub_total: int,
               "python3 scripts/render_social_preview.py(需 cairosvg)")
     # 人手腿:改写后仍红的比对错(名单/表格/出版商/数词超范围),只报不改。
     manual: list[str] = list(decl_manual)
+    manual += manual_pins  # 钉面人手项算进汇总「人手待办 N 处」
     for rel in DOC_FILES:
         p = root / rel
         if p.exists():
@@ -1539,9 +1741,11 @@ def _run_fix(root: Path, counts: dict, pub_total: int,
         print(f"[source-counts] [人手] {e}")
     for e in scan_errors:
         print(f"[source-counts] [人手] {e}{_SCAN_HINT}")
+    for e in blocked_pins:
+        print(f"[source-counts] 钉面无法改写,钉文件一处没写:{e}")
     # 收尾复检:报告模式重跑,红=退出 1(--fix 不吞错)。
-    return _report(root, counts, pub_total, scan_verbose=scan_verbose,
-                   infra_skipped=infra_skipped)
+    return _report(root, counts, pub_total, attrs=attrs,
+                   scan_verbose=scan_verbose, infra_skipped=infra_skipped)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1555,7 +1759,8 @@ def main(argv: list[str] | None = None) -> int:
                          " 打成一行 JSON 到 stdout,退出 0(给 render_readme_diagrams.mjs"
                          " --counts 吃)")
     ap.add_argument("--fix", action="store_true",
-                    help="改写模式:逐句数字腿按登记表派生值同形态写回;名单/表格腿"
+                    help="改写模式:逐句数字腿按登记表派生值同形态写回,含钉面"
+                         "(冒烟计数钉、metadata 快照;卡 2 U2b #2029);名单/表格腿"
                          "与通扫层只报不改([人手]);收尾重跑报告模式,红=退出 1")
     args = ap.parse_args(argv)
     if args.json and args.fix:
@@ -1592,11 +1797,19 @@ def main(argv: list[str] | None = None) -> int:
         print("[source-counts] 基础设施过滤声明总数 ≠ 登记源总数(#531);"
               "GLOSSARY 四数腿本轮跳过", file=sys.stderr)
     infra_skipped = not augment_ok
+    # 钉面比对的属性派生(卡 2 U2b):在 --json 分支之后、--fix/默认门之前算
+    # 一次;坏名册 raise → 统一报「登记表属性派生失败」退 1。
+    try:
+        attrs = derive_roster_attrs(root)
+    except (OSError, ValueError, SyntaxError) as e:
+        print(f"[source-counts] 登记表属性派生失败: {e}", file=sys.stderr)
+        return 1
     if args.fix:
-        return _run_fix(root, counts, pub_total, scan_verbose=args.scan_verbose,
+        return _run_fix(root, counts, pub_total, attrs=attrs,
+                        scan_verbose=args.scan_verbose,
                         infra_skipped=infra_skipped)
-    return _report(root, counts, pub_total, scan_verbose=args.scan_verbose,
-                   infra_skipped=infra_skipped)
+    return _report(root, counts, pub_total, attrs=attrs,
+                   scan_verbose=args.scan_verbose, infra_skipped=infra_skipped)
 
 
 if __name__ == "__main__":
