@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+import routers.query as query_router
 from fastapi.routing import iter_route_contexts
 from routers.deps import require_ready
 from conftest import SAME_ORIGIN
@@ -121,16 +122,16 @@ def test_old_lookup_endpoint_response_unchanged(key_client, client, client_v6):
     from ipdb._registry import lookup_key, related_objects
 
     def _manual_non_ip(q):
-        key = main._ipdb_keys.recognize(q)
+        key = query_router._ipdb_keys.recognize(q)
         assert key is not None
         result = lookup_key(key.value)
         result["key_type"] = key.type
         result["raw"] = key.raw
         rel_objects = related_objects(result)
-        out = main._lookup_key_out(
-            key.type, key.value, key.raw, result, main._key_related(key),
+        out = query_router._lookup_key_out(
+            key.type, key.value, key.raw, result, query_router._key_related(key),
             rel_objects, key=key)
-        return main.lookup_key_out_dict(out)
+        return query_router.lookup_key_out_dict(out)
 
     def _manual_ip(q, addr):
         from ipdb import _batch_pool
@@ -138,10 +139,10 @@ def test_old_lookup_endpoint_response_unchanged(key_client, client, client_v6):
         out_dict = result.to_dict()
         out_dict["ip"] = q
         rel_objects = related_objects(out_dict)
-        out = main._lookup_key_out(
+        out = query_router._lookup_key_out(
             "ipv6" if addr.version == 6 else "ipv4", addr.compressed, q,
             out_dict, [], rel_objects)
-        return main.lookup_key_out_dict(out)
+        return query_router.lookup_key_out_dict(out)
 
     import ipaddress
     cases = [

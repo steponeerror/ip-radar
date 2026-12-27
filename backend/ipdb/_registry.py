@@ -696,7 +696,7 @@ def _popular_host_statement(key: str, key_info, res, inp) -> None:
     """域名 / 网址键命中热门域 → 往 res.attributes 补一条陈述(IP 键与
     哈希键不调:哈希在 lookup_key_with_input 更早分叉,本函数只被非哈希
     键路径调到;key_info=None(认不出的串)同样跳过)。零证据不打标
-    (评审 1540 P1-1,项目哲学 2「无证据即无话」:判据与 main.py 的
+    (评审 1540 P1-1,项目哲学 2「无证据即无话」:判据与 routers/query.py 的
     _result_has_evidence 同源——本查没有证据行时,说明句「它出现在
     情报里」就是假话,CSV 也会带非空 threat_tags + 空 verdict):
     inp.observations 为空直接 return。失败 fail-open:判定抛错 → 不打
@@ -1598,7 +1598,7 @@ class Registry:
         # 只动词不动计票):在 fuse 之前分叉走 _hash_conclusion.conclude,出
         # malicious / suspicious / not_found / benign 四档结论之一 + 证据部分
         # (档位映射见 _hash_conclusion.conclusion_of)。键型在上面已认(is_hash,即 key_info 的哈希
-        # 判定,_keys.recognize 单一真源),不加参数——三个调用方(main.py
+        # 判定,_keys.recognize 单一真源),不加参数——三个调用方(routers/query.py
         # 单键/STIX、_stream.py 批量)一个不动;key_info 为 None(认不出的
         # 串)时照旧走 fuse 老路,行为与今日相同。P2-7:去掉 info = key_info
         # 多余别名,分叉直接用 is_hash。

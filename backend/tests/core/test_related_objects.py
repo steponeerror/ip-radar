@@ -27,6 +27,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+import routers.query as query_router
 from conftest import SAME_ORIGIN, KEY_JWT_SECRET
 from ipdb import _apikeys, _auth
 from ipdb._evidence import Evidence
@@ -844,12 +845,12 @@ def test_related_stix_fetcher_scopes_to_request_and_dedupes(tmp_path):
                                   "name": "from-b"}})
     _registry.install_sources(prev + [a, b])
     try:
-        both = main._related_stix_fetcher(
+        both = query_router._related_stix_fetcher(
             frozenset({"ransomware_live", "fakesource_b"}))
         assert both([GROUP_ID]) == {GROUP_ID: RAW_OBJECTS[GROUP_ID]}
-        only_b = main._related_stix_fetcher(frozenset({"fakesource_b"}))
+        only_b = query_router._related_stix_fetcher(frozenset({"fakesource_b"}))
         assert only_b([GROUP_ID])[GROUP_ID]["name"] == "from-b"
-        only_a = main._related_stix_fetcher(frozenset({"ransomware_live"}))
+        only_a = query_router._related_stix_fetcher(frozenset({"ransomware_live"}))
         assert only_a([GROUP_ID]) == {GROUP_ID: RAW_OBJECTS[GROUP_ID]}
     finally:
         _registry.install_sources(prev)
@@ -860,7 +861,7 @@ def test_stix_append_failure_returns_unappended_bundle(
     """fix-B2 ⑨:取数回调抛异常 → 200、bundle 没有追加对象、一条
     warning(端点侧兜底,导出不因关系查不出来而失败,宁少算)。"""
     fake_src.fail_fetch = True
-    with caplog.at_level(logging.WARNING, logger="main"):
+    with caplog.at_level(logging.WARNING, logger="routers.query"):
         r = client.get("/api/stix", params={"q": HASH_RAW})
     assert r.status_code == 200
     assert not any(o["type"] == "intrusion-set"
