@@ -27,6 +27,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+import routers.query as query_router
 from conftest import SAME_ORIGIN, KEY_JWT_SECRET
 from ipdb import _apikeys, _auth
 from ipdb._evidence import Evidence
@@ -844,12 +845,12 @@ def test_related_stix_fetcher_scopes_to_request_and_dedupes(tmp_path):
                                   "name": "from-b"}})
     _registry.install_sources(prev + [a, b])
     try:
-        both = main._related_stix_fetcher(
+        both = query_router._related_stix_fetcher(
             frozenset({"ransomware_live", "fakesource_b"}))
         assert both([GROUP_ID]) == {GROUP_ID: RAW_OBJECTS[GROUP_ID]}
-        only_b = main._related_stix_fetcher(frozenset({"fakesource_b"}))
+        only_b = query_router._related_stix_fetcher(frozenset({"fakesource_b"}))
         assert only_b([GROUP_ID])[GROUP_ID]["name"] == "from-b"
-        only_a = main._related_stix_fetcher(frozenset({"ransomware_live"}))
+        only_a = query_router._related_stix_fetcher(frozenset({"ransomware_live"}))
         assert only_a([GROUP_ID]) == {GROUP_ID: RAW_OBJECTS[GROUP_ID]}
     finally:
         _registry.install_sources(prev)

@@ -774,7 +774,7 @@ export async function lookupByDomain(
 // 网页恒匿名,与两个反查端点共用后端匿名 6 次/分钟限流桶(_ratelimit.py
 // REVERSE_ANON)。response_model_exclude_none:可选字段为 None 时整键省略
 // (不是 null)→ 下面类型全按可选(?:)写。概览模式(不带 kind)后端禁止
-// 传 offset/limit(main.py:1457-1459,带了直接 400);带 kind 翻页不传
+// 传 offset/limit(backend/routers/query.py,带了直接 400);带 kind 翻页不传
 // limit 时后端匿名默认回 50,前端翻页显式传 20。编码口径同 reverseUrl:
 // encodeURIComponent 原串,不用 URLSearchParams(空格不编成 "+")。
 export type RelatedKind =

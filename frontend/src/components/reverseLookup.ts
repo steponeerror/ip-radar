@@ -13,7 +13,7 @@ export function isFamilyEntry(name: string): boolean {
 }
 
 // 「排除自己」是后端在切出这一页之后才做的,某页可能少回一条——下一页的
-// offset = 本页 offset + 本页 limit(不是 + returned);backend/main.py:1261
+// offset = 本页 offset + 本页 limit(不是 + returned);backend/routers/query.py
 // _reverse_paging 同一口径。
 export function nextOffset(resp: ReverseLookupResponse): number {
   return resp.offset + resp.limit;

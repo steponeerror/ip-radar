@@ -260,7 +260,7 @@ class ReverseLookupOut(_Out):
     psl_version: Optional[PslVersionOut] = None   # 只有主域名模式有
 
 
-# 统一关系端点(#678 R2,#1054;查询层 ipdb/_related.py,路由 main.py
+# 统一关系端点(#678 R2,#1054;查询层 ipdb/_related.py,路由 routers/query.py
 # lookup_related)。键序定死 = 字段声明顺序;「没有的键不出现」由路由
 # response_model_exclude_none 实现(先例同上)。
 

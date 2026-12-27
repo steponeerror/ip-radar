@@ -2,7 +2,7 @@ import { fetchMock, installFetchMock } from "../test/fetchMock";
 import { describe, it, expect, beforeEach } from "vitest";
 import { lookupByFamily, lookupByDomain, type ReverseLookupResponse } from "../api";
 
-// #1033 K3:反查两个请求函数的契约钉子(端点形状照 backend/main.py:1303/1339)。
+// #1033 K3:反查两个请求函数的契约钉子(端点形状照 backend/routers/query.py)。
 describe("reverse lookup api", () => {
   beforeEach(() => {
     installFetchMock();
