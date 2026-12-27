@@ -5,6 +5,8 @@
 ## Unreleased
 
 ### Added 新增
+- **memlock 起跑前查真实盘余量:`--min-free-gb` / `--reserve-gb` / `--free-bytes`(#2040)**:WSL 下读虚拟盘文件所在的 Windows 盘;不够或读不到退 79,提示先跑 `python3 scripts/dev_scratch.py plan`。
+- "memlock checks real host disk free before starting a wrapped command: `--min-free-gb` / `--reserve-gb` / `--free-bytes` (#2040)": reads the Windows disk holding the WSL vhdx; below the floor (or unreadable) it refuses with exit 79 and suggests running `python3 scripts/dev_scratch.py plan` first.
 - **dev/ 一次性数据的回收清单 `scripts/dev_scratch.py`(`plan`)(#2040 u1a)**:只读盘点 dev/ 各目录归哪张票、删掉能腾出多少字节(inode 去重,清单外硬链接也记账);票已关满 24 小时且无 KEEP 即可回收,PR 编号不算归属。
 - "dev/ scratch reclaim inventory (`scripts/dev_scratch.py plan`, #2040)": read-only per-directory ownership and reclaimable bytes; closed tickets past 24 h without KEEP qualify, PR numbers do not.
 - **留档纪元异常成为源状态页第五种可见状态(#1999 R1 裁决)**:`retention_lag.state` 枚举加 `anomaly`(留档纪元比键库纪元新,此前并入 ok 不显示);页面行内第二个点在 anomaly 时也出琥珀点,悬停文案中英各一句。
