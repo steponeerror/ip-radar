@@ -1,8 +1,6 @@
 """卡 6 的布局边界:router 文件怎么写、main.py 怎么挂;设计见文档仓 design-card6-routers.md §5.2。
 
-五个用例分别钉:
-1. router 文件顶层不 import main(循环 import 防线);
-五个用例分别钉:
+六个用例分别钉:
 1. router 文件顶层不 import main(循环 import 防线);
 2. 函数体内的 import main 一律不许(#2111 起白名单清空,sources.py
    改经 _batch_pool.set_active_layout);
@@ -11,7 +9,7 @@
 4. main.py 只从各桶模块 import router 对象(不为测试转发桶内名字);
 5. 每个 router 对象的路由在平面视图里是一段连续区间;同文件的多个 router 对象
    按定义顺序首尾相接;router 之间按固定次序。
-另加一条:ipdb/** 任何层级、任何形式都不许 import main(库层不许
+6. ipdb/** 任何层级、任何形式都不许 import main(库层不许
 依赖应用层;唯一历史违例 incident_replay.py 已随 #2111 收口)。
 """
 import ast
@@ -26,13 +24,12 @@ BACKEND = Path(main.__file__).resolve().parent
 ROUTERS_DIR = BACKEND / "routers"
 BUCKET_ORDER = ["stream", "query", "sources", "eval", "service", "admin", "ops"]
 
-# 设计 §5.2:函数体里读启动期状态只许这一处(U3 落地 sources 桶时生效)。
+# 设计 §5.2:函数体内不许 import main(#2111 起白名单清空)。
 MAIN_IMPORT_WHITELIST: set = set()
-MAIN_IMPORT_WHITELIST = {("sources.py", "_rescan_and_recycle_locked")}
-# 卡 6 U9:管理员门(require_admin_configured + current_superuser)挂在 router 构造上
+# 卡 6 R2:管理员门(require_admin_configured + current_superuser)挂在 router 构造上
 # 的四个桶。读 main.py 的 include 行时要知道:挂这四个 router 就等于带上管理员门。
 GATED_BUCKETS = {"sources", "eval", "admin", "ops"}
-# main.py 可以从桶模块 import 的 router 对象(卡 6 U9:ops 桶多一个不带门的
+# main.py 可以从桶模块 import 的 router 对象(卡 6 R2:ops 桶多一个不带门的
 # lark_callback_router,飞书回调挂在它上面)。
 ALLOWED_ROUTER_OBJECTS = {"router", "lark_callback_router"}
 
