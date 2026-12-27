@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException
 from ipdb import _registry as _ipdb_registry
 from ipdb import _tokens as _ipdb_tokens
 from ipdb import _alert_channels as _ipdb_alert_channels   # 通知渠道读写口(#741)
-from ipdb import _apikeys as _ipdb_apikeys  # noqa: F401  (ApiKeyMeta 注册进 Base.metadata,lifespan init_auth_db 建表)
+from ipdb import _apikeys as _ipdb_apikeys
 from ipdb._api_models import (
     AlertChannelPutIn, AlertChannelsOut, AlertChannelTestOut,
     ApiKeyCreateIn, ApiKeyCreatedOut, ApiKeyOut, ApiKeyPatchIn,
@@ -216,4 +216,3 @@ async def admin_test_alert_channel(cid: str):
         return await asyncio.to_thread(_ipdb_alert_channels.test_channel, cid)
     except ValueError as e:
         raise HTTPException(422, str(e))
-
