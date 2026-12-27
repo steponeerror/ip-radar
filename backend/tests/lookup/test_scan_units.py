@@ -749,6 +749,36 @@ def test_keyset_snapshot_tool_on_fixture(scan_env, monkeypatch, tmp_path):
         s._set_reader6(None, False)
 
 
+def test_bench_scan_tool_smoke(scan_env, tmp_path):
+    """bench_scan.py 冒烟(#2115):#444 扫描器的量具在夹具库上从命令行
+    跑起来,输出钉形状——退出 0、恰好一行 JSON、12 个键、--limit 3 封顶
+    恰好 3 单元(夹具上实量 ≥3 个单元),units 四栏之和 == units_total。
+    不断言耗时与内存读数。工具代码一行不改;归属登记在
+    tests/core/test_scripts_tool_roster.py。"""
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path as _P
+    script = _P(__file__).resolve().parents[2] / "scripts" / "bench_scan.py"
+    env = dict(os.environ, PYTHONHASHSEED="0",
+               IP_RADAR_DATA_DIR=str(tmp_path), IP_RADAR_POOL_CHILD="1")
+    r = subprocess.run(
+        [sys.executable, str(script), "--data-dir", str(tmp_path),
+         "--asof", str(ASOF), "--limit", "3"],
+        env=env, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-800:]
+    line = r.stdout.strip()
+    assert len(line.splitlines()) == 1, line
+    got = json.loads(line)
+    assert set(got) == {"units_total", "units", "total_s", "per_unit_ms",
+                        "phase_split_s", "peak_rss_anon_kb", "sources_read",
+                        "records", "cidr_records", "skipped_anomalies",
+                        "anomalous_records", "epochs"}
+    assert got["units_total"] == 3
+    assert sum(got["units"].values()) == got["units_total"]
+
+
 def _swap_sources(scan_env, monkeypatch, extra):
     """把 extra 源并进登记表,重新取查询接口的答案(要先关扫描前留下的
     句柄),再把读句柄关掉——扫描器才能开同路径的库。返回 (全部源, oracle)。"""
