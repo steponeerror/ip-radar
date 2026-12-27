@@ -6,7 +6,7 @@ vi.stubGlobal("fetch", fetchSpy);
 import { closeRecoveredOpsItems } from "../api";
 
 // #1245 P2-4:fetch 级契约钉住 closeRecoveredOpsItems(URL/method/无 body),
-// 真源 = backend/main.py:2845 POST /api/ops/items/close-recovered +
+// 真源 = backend/routers/ops.py `POST /api/ops/items/close-recovered` +
 // _api_models.py OpsCloseRecoveredOut {checked, closed}。
 describe("closeRecoveredOpsItems fetch contract", () => {
   beforeEach(() => {

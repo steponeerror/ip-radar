@@ -39,8 +39,8 @@ def _run_memlock(args, meminfo: Path | None = None, timeout: float = 90) -> subp
         env["MEMLOCK_MEMINFO_FILE"] = str(meminfo)
     r = subprocess.run(
         # --wait 20(review-1969 P2-2):等锁超时退 75 时 skip 而不是 TimeoutExpired 整份红——
-        # 两条全量门占着槽时本文件七条不该全红
-        ["bash", str(SCRIPT), "--min-avail", "0", "--wait", "20", *args],
+        # 两条全量门占着槽时本文件七条不该全红;--min-free-gb 0:不测盘门(#2040),别让盘余量决定这些测试的红绿
+        ["bash", str(SCRIPT), "--min-avail", "0", "--min-free-gb", "0", "--wait", "20", *args],
         capture_output=True, text=True, env=env, timeout=timeout,
     )
     if r.returncode == 75:
@@ -123,7 +123,7 @@ def test_memlock_parent_death_kills_wrapped_command(tmp_path):
         return out
 
     p = subprocess.Popen(
-        ["bash", str(SCRIPT), "--min-avail", "0", "--wait", "20",
+        ["bash", str(SCRIPT), "--min-avail", "0", "--wait", "20", "--min-free-gb", "0",
          "--name", "wd1952-parent-kill", "--", "sleep", sleep_arg],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         env={**os.environ, "MEMLOCK_MEMINFO_FILE": str(m)},
@@ -161,7 +161,8 @@ def test_stdin_pipe_inherited(tmp_path):
     # CI 实测管道输入进不去、stdout 空、rc 0)——钉住这个行为,需要 stdin 的命令要自己显式重定向
     env = dict(os.environ)
     r = subprocess.run(
-        ["bash", str(SCRIPT), "--min-avail", "0", "--wait", "20", "--", "cat"],
+        # --min-free-gb 0(review-2081 P2-2):真身装上新脚本后,盘余量低于缺省 20 GB 不能让本条退 79
+        ["bash", str(SCRIPT), "--min-avail", "0", "--wait", "20", "--min-free-gb", "0", "--", "cat"],
         input="x", capture_output=True, text=True, env=env, timeout=90,
     )
     if r.returncode == 75:

@@ -1,4 +1,4 @@
-// 测试专用等待助手(卡 9;在卡 4 U9 #2055 起建的第一版上扩成七个导出,加上 U9 留下的 procWaitingOnLock 共八个。只用 node: 内置模块——Q15 同一口径:
+// 测试专用等待助手(卡 9;在卡 4 U9 #2055 起建的第一版上扩成七个导出。只用 node: 内置模块——Q15 同一口径:
 // npm 的 p-wait-for / wait-on 只给 waitFor 本身,不给锁探针和整树杀,为几十行加依赖不值)。
 // 把「睡固定毫秒等某事发生」换成「轮询到条件成立」;超时时报出等的是什么、最后看到什么、等了多久。
 // 只 import node: 内置;不进产品代码。
@@ -127,28 +127,4 @@ export function killOnAbort(t, token) {
   t.signal.addEventListener("abort", () => {
     try { killMatching(token); } catch { /* 测试已收尾、临时目录已删:没有要杀的 */ }
   });
-}
-
-// /proc/<pid>/stat 的进程组号:最后一个 ")" 之后第 3 个字段(comm 可含 ")",Linux proc(5))。
-function pgrpOf(pid) {
-  try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-    return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
-  } catch { return null; }
-}
-
-// 有进程卡在这个锁文件的 flock 上:扫 /proc/*/cmdline,同形探法见 flockPids
-// (锁文件路径只在 flock 进程的 argv 里;cmdline 项以 \0 分隔,整串 includes 即可)。
-// opts.pgrp 收窄:只认该进程组里的进程——薄壳 detached 自成组,它拉起的 flock 同组;
-// 测试进程自己组里的持锁人(`flock <锁> sleep 3`)argv 同样含 flock+锁路径,不收窄会把
-// 等待满足在持锁人身上,退化成 0ms(评审 2064 Finding 1)。
-// 卡 4 U9(#2055)留下的;最后一个调用方是 round-id-after-lock.test.mjs 的 ④,卡 9 U2 换掉它时一起删。
-export function procWaitingOnLock(lockPath, { pgrp = null } = {}) {
-  return fs.readdirSync("/proc").some((n) => /^\d+$/.test(n) && (() => {
-    try {
-      if (pgrp != null && pgrpOf(n) !== pgrp) return false;
-      const cmd = fs.readFileSync(`/proc/${n}/cmdline`, "utf8");
-      return cmd.includes("flock") && cmd.includes(lockPath);
-    } catch { return false; }
-  })());
 }

@@ -1381,7 +1381,7 @@ export async function deleteAdminKey(sub: string): Promise<void> {
   await requestVoid(`/api/admin/keys/${encodeURIComponent(sub)}`, { method: "DELETE" }, "Failed to delete key");
 }
 
-// ── ops 运营面(P4,票 #136;契约真源 = backend/main.py ops 路由 +
+// ── ops 运营面(P4,票 #136;契约真源 = backend/routers/ops.py ops 路由 +
 // _api_models.py Ops* 模型,P2/P3 冻结面;票 #140 +2:agent 配置)── admin 鉴权
 // 走同源 cookie 会话,与密钥/token 面同惯例;错误统一走
 // throwApiError(status+code+message)。
@@ -1880,7 +1880,7 @@ export async function closeRecoveredOpsItems(): Promise<OpsCloseRecoveredResult>
   }, "Failed to close recovered items");
 }
 
-// ── token 界面配置(sources-redesign T3;契约见 backend/main.py admin_token_*
+// ── token 界面配置(sources-redesign T3;契约见 backend/routers/admin.py admin_token_*
 // 与 ipdb/_tokens.py 冻结映射:OTX_API_KEY 与 ABUSECH_AUTH_KEY 均一 key 多源(ABUSECH_AUTH_KEY 自 #1461 起盖 ThreatFox、URLhaus、MalwareBazaar 三源),
 // 后者 2026-11-02 扩裁入表 #276)。硬约束:status 只出
 // configured + tail4,完整值永不回显 —— 前端无既有值可回填,输入框恒空。

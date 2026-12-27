@@ -1,6 +1,7 @@
 """Tests for source enable/disable plumbing in the registry."""
 
 import pytest
+import routers.sources as sources_router
 
 import ipdb._registry as reg
 
@@ -220,13 +221,13 @@ def test_get_sources_route_returns_list(monkeypatch, client_as_admin):
     import main
 
     stub = _stub_source("ipinfo_lite")
-    monkeypatch.setattr(main, "list_sources", lambda: [stub])
+    monkeypatch.setattr(sources_router, "list_sources", lambda: [stub])
     # eval 报告目录是本机运行时状态(跑过 eval 就非空)——隔离掉,别让
     # 无报告假设依赖环境(隔离修复 2026-08-31:基线跑挂了它)。
-    monkeypatch.setattr(main, "read_overview", lambda: [])
+    monkeypatch.setattr(sources_router, "read_overview", lambda: [])
     # #1999:行上多 retention_lag 键;lag_rows 打桩回空表(别让期望值
     # 依赖测试进程里注册表的真实留档状态)。
-    monkeypatch.setattr(main._ipdb_hashretention, "lag_rows",
+    monkeypatch.setattr(sources_router._ipdb_hashretention, "lag_rows",
                         lambda sources, **kw: {})
     # 2026-09-22 审计 F5:GET /api/sources 收 admin → 登录 client
     resp = client_as_admin.get("/api/sources")
@@ -245,7 +246,7 @@ def test_patch_source_route_calls_set_enabled(monkeypatch, client_as_admin):
     import main
 
     captured = {}
-    monkeypatch.setattr(main, "set_source_enabled",
+    monkeypatch.setattr(sources_router, "set_source_enabled",
                         lambda name, enabled: captured.update(name=name, enabled=enabled) or
                         _stub_source(name, enabled))
     resp = client_as_admin.patch("/api/sources/spamhaus", json={"enabled": False})
@@ -259,7 +260,7 @@ def test_patch_source_unknown_returns_404(monkeypatch, client_as_admin):
 
     def _raise(name, enabled):
         raise ValueError("unknown")
-    monkeypatch.setattr(main, "set_source_enabled", _raise)
+    monkeypatch.setattr(sources_router, "set_source_enabled", _raise)
     resp = client_as_admin.patch("/api/sources/nope", json={"enabled": True})
     assert resp.status_code == 404
 
@@ -276,7 +277,7 @@ def test_patch_license_disabled_source_returns_403_with_reason(monkeypatch, clie
         raise LicenseDisabledError(
             f"source {name} is license-disabled (code-pinned, #1747 "
             f"Q27 pending); enabling is refused")
-    monkeypatch.setattr(main, "set_source_enabled", _raise)
+    monkeypatch.setattr(sources_router, "set_source_enabled", _raise)
     resp = client_as_admin.patch("/api/sources/greensnow", json={"enabled": True})
     assert resp.status_code == 403
     assert resp.json()["error"]["code"] == "source_license_disabled"

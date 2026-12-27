@@ -36,6 +36,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._wait import wait_until
+
 # ── 冻结件期望值(独立真源)──
 # 兜底目录 = pi-ai 1.10.0 实测闭集三值(2026-12-21 #1726 lockfile 升级复测,
 # 动态目录失败时的闭集)
@@ -173,15 +175,35 @@ def test_catalog_negative_cache_counts_from_failure_not_from_start(cfg, ops_env,
     负缓存 TTL 调到 0.2 秒;失败后 0.25 秒再来一查必须命中负缓存、不起第二个
     dump。旧实现拿进锁前的时刻当起点 → 写入即过期 → 第二个 dump(此断言红)。"""
     calls = []
+    dump_armed = threading.Event()
+    dump_release = threading.Event()
+    dump_entered_at = []
 
     def fake_run(*args, **kwargs):
         calls.append(1)
-        time.sleep(0.3)
+        dump_entered_at.append(time.monotonic())
+        dump_armed.set()
+        # 握手:原 sleep(0.3) 怕错过的窗口 = dump 真实耗时要超过「第二次
+        # 查询的 0.25s 偏移减 TTL 0.2s」的下限(0.05s),负缓存起点才落得
+        # 进第二次查询之前;现在主线程量着实耗过下限才放行,不靠固定秒数。
+        dump_release.wait(10)
         raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
 
     monkeypatch.setattr(cfg.subprocess, "run", fake_run)
     t0 = 1000.0
-    data, source = cfg.catalog(now=t0, fallback_ttl=0.2)  # 参数缝,不 patch 私名(#557)
+    out = []
+    first = threading.Thread(target=lambda: out.append(
+        cfg.catalog(now=t0, fallback_ttl=0.2)), daemon=True)
+    first.start()
+    assert dump_armed.wait(5), "假 dump 未进入(首个 catalog 没走到 subprocess)"
+    # 放行条件 = dump 实耗 ≥ 0.1s(下限 0.05s 的两倍富余);没有这扇窗,
+    # 负缓存起点落不进 0.25s 偏移之内,第二个 dump 必然被起(确定性红)。
+    assert wait_until(lambda: time.monotonic() - dump_entered_at[0] >= 0.1,
+                      timeout=5, msg="dump 实耗未过 0.1s 下限"), "替身实耗不足"
+    dump_release.set()
+    first.join(10)
+    assert not first.is_alive(), "首个 catalog 未在时限内返回"
+    data, source = out[0]
     assert source == "fallback" and len(calls) == 1
     data, source = cfg.catalog(now=t0 + 0.25, fallback_ttl=0.2)
     assert source == "fallback" and data == _fallback_shape(FALLBACK_CATALOG)
@@ -247,10 +269,16 @@ def test_catalog_followers_get_fallback_after_first_fails(cfg, ops_env, monkeypa
     假 dump 睡 0.2s 后抛 OSError;3 路在 barrier 相遇,只起 1 个 dump、3 路
     都是 fallback。"""
     calls = []
+    dump_armed = threading.Event()
+    dump_release = threading.Event()
 
     def fake_run(*args, **kwargs):
         calls.append(1)
-        time.sleep(0.2)
+        dump_armed.set()
+        # 握手:原 sleep(0.2) 怕错过的窗口 = 跟随者已排在锁上、首个 dump
+        # 还没返回;现在主线程看到替身进入(首路持锁、跟随者压在锁上)才
+        # 放行,场景次序不靠 0.2 秒的墙钟余量。
+        dump_release.wait(10)
         raise OSError("disk")
 
     monkeypatch.setattr(cfg.subprocess, "run", fake_run)
@@ -264,8 +292,10 @@ def test_catalog_followers_get_fallback_after_first_fails(cfg, ops_env, monkeypa
     threads = [threading.Thread(target=call) for _ in range(3)]
     for t in threads:
         t.start()
+    assert dump_armed.wait(5), "假 dump 未进入(锁上没有首个调用方)"
+    dump_release.set()
     for t in threads:
-        t.join()
+        t.join(10)
     assert len(calls) == 1
     assert all(src == "fallback" for _, src in results) and len(results) == 3
 

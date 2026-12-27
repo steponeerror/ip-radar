@@ -58,12 +58,15 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 
 > 要数据目录的测试用 `tmp_path`。测试进程里 `IP_RADAR_DATA_DIR` 一律被
 > conftest 顶部覆盖为临时目录(#909/#1151;注册表路径在 ipdb 导入期冻结,
-> 兜底必须早于任何 ipdb import;显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 才放行
-> 环境值并告警)。会话前后 conftest 还会清点比对被盯的真数据目录
-> (#1228 起,环境预设目录只在显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 时被盯),
-> 任何测试写了它,当次会话以 ERROR 红并点名文件(#1151)。显式
-> `IP_RADAR_ACCEPT_REAL_DATA=1` 且数据目录指向真目录时,跑全量按设计必红
-> ——这正是清点比对要抓的行为,运行记录文件不在豁免之列。(Never write the real
+> 兜底必须早于任何 ipdb import),卡 4-2(U1)起每测夹具再把它指到当测
+> 的 tmp_path/data 并换注册表,测试体永远不写环境目录;显式
+> `IP_RADAR_ACCEPT_REAL_DATA=1` 只保留 import 期 / 收集期窗口的旧语义
+> (告警),不再能让测试体写到真目录。会话前后 conftest 还会清点比对
+> 被盯的真数据目录(#1228 起,环境预设目录只在显式
+> `IP_RADAR_ACCEPT_REAL_DATA=1` 时被盯),任何测试写了它,当次会话以
+> ERROR 红并点名文件(#1151)。显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 且数据
+> 目录指向真目录时,import / 收集期窗口的写入会红——这正是清点比对要
+> 抓的行为,运行记录文件不在豁免之列。(Never write the real
 > `<backend>/data`: use `tmp_path`; the test process always gets a temp
 > `IP_RADAR_DATA_DIR`, and a session-wide inventory check fails the run
 > if the real dir changes.)
@@ -79,12 +82,15 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 
 - `backend/tests/conftest.py` 模块顶部(修批 P2-5 改实口径,#1151 收紧):
   整个测试进程里 `IP_RADAR_DATA_DIR` 一律覆盖为临时目录,启动 pytest 前
-  设的值只在显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 时被尊重(并告警)——注册表
+  设的值只在显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 时的 import 期 / 收集期
+  窗口被保留(并告警;card4 U1 起每测夹具随后仍隔离到当测临时目录,
+  开关不再能让测试体写到环境目录)——注册表
   源路径在 ipdb 导入期一次性冻结,兜底必须在任何 ipdb import 之前生效
   (#909);生产的「未设回落 `<backend>/data`」在测试进程里不可达。
 - `backend/tests/conftest.py` `_real_data_dir_inventory_check`(会话级
   autouse,#1151):会话开始(`pytest_sessionstart`)前后各清点一遍被盯
-  目录(显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 时的环境预设目录、本检出
+  目录(显式 `IP_RADAR_ACCEPT_REAL_DATA=1` 时的环境预设目录——每测隔离
+  后仍盯它是因为 import / 收集期窗口与残留 daemon 线程仍可能写它;本检出
   `<backend>/data`、#999 两条门向上找到
   的目录),收尾只把「本会话自己写过/删过的路径」的差异判红并点名
   文件(#1904 写入归因审计钩子;只跳过 `lock.mdb`,只读打开

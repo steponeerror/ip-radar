@@ -219,7 +219,7 @@ class LookupKeyOut(_Out):
 
 # ── 反查(#1032 K2):GET /api/lookup/by-family、/api/lookup/by-domain ──
 # 「没有的键不出现」由路由上的 response_model_exclude_none 实现(先例
-# main.py ops/lark/callback),不在模型内另写包装序列化器。
+# backend/routers/ops.py ops/lark/callback),不在模型内另写包装序列化器。
 
 class ReverseGroupOut(_Out):
     name: Optional[str] = None

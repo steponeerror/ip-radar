@@ -14,6 +14,7 @@ import types
 import pytest
 
 import main
+import routers.ops as ops_router
 from ipdb import _background
 
 
@@ -156,14 +157,14 @@ def test_ops_round_thread_registered_and_cancelled_via_manager(monkeypatch):
 
     fake_manager = types.SimpleNamespace(
         start_ops_round=fake_start_ops_round, cancel=fake_cancel)
-    monkeypatch.setattr(main, "manager", fake_manager)
+    monkeypatch.setattr(ops_router, "manager", fake_manager)
 
     def fake_run_round(mgr, t, round_type, input_text):
         release.wait()
 
-    monkeypatch.setattr(main._ipdb_ops_rounds, "run_round", fake_run_round)
+    monkeypatch.setattr(ops_router._ipdb_ops_rounds, "run_round", fake_run_round)
 
-    asyncio.run(main.start_ops_round(main.OpsRoundIn(type="health")))
+    asyncio.run(ops_router.start_ops_round(ops_router.OpsRoundIn(type="health")))
     name = f"ops-round-{task.id}"
     assert name in _background.names()
     unfinished = _background.stop_all_and_wait(0.2)
