@@ -1715,18 +1715,37 @@ def test_status_json_db_status_block_shape_and_rc(tmp_path, monkeypatch, capsys)
     assert st["keys_epoch"] == 2 and st["archived_epoch"] is None
 
 
+def _without_ages(payload: dict) -> dict:
+    """去掉两次调用之间会自然漂移的时长字段(sources 行里以 age_s 结尾的键),其余照抄。"""
+    out = {k: v for k, v in payload.items() if k != "sources"}
+    out["sources"] = [{k: v for k, v in row.items() if not k.endswith("age_s")}
+                      for row in payload["sources"]]
+    return out
+
+
 def test_status_json_db_status_error_does_not_break_status(tmp_path, monkeypatch, capsys):
-    """#2101:db-status 那条路出错 → _db_status_block 写 unavailable(异常名 + 原话),
-    warnings / rows 归 None,不抛出 —— 也就是说 status --json 本身不受影响
-    (stdout 恰好一行由 test_status_json_single_line_any_outcome 钉)。"""
-    from ipdb._hashretention.__main__ import _db_status_block
+    """#2101:db-status 那条路出错 → db_status 块写 unavailable(异常名 + 原话),
+    warnings / rows 归 None;status --json 的退出码、stdout 恰好一行、其余字段
+    都和出错前相同(任务书 §5.2 ②)。异常从公有名 lag_rows 注入,不 patch 私名
+    (#557 基线只降不升)。"""
+    from ipdb._hashretention import _hook
+    from ipdb._hashretention.__main__ import main as hr_main
     _status_fixture(tmp_path, monkeypatch)
+
+    rc_before = hr_main(["status", "--json"])
+    baseline = json.loads(capsys.readouterr().out)
 
     def _boom(*a, **kw):
         raise RuntimeError("boom")
 
-    # 私名 patch 基线只降不升(#557):异常走 _db_status_block 的参数缝 warn_impl,
-    # 不 monkeypatch _hook._lag_warning_line_impl。
-    blk = _db_status_block(warn_impl=_boom)
-    assert blk == {"unavailable": "RuntimeError: boom",
-                   "warnings": None, "rows": None}
+    monkeypatch.setattr(_hook, "lag_rows", _boom)
+    rc_after = hr_main(["status", "--json"])
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1
+    payload = json.loads(out)
+    assert rc_after == rc_before == payload["rc"] == baseline["rc"]
+    assert payload["db_status"] == {"unavailable": "RuntimeError: boom",
+                                    "warnings": None, "rows": None}
+    rest_after = {k: v for k, v in payload.items() if k != "db_status"}
+    rest_before = {k: v for k, v in baseline.items() if k != "db_status"}
+    assert _without_ages(rest_after) == _without_ages(rest_before)

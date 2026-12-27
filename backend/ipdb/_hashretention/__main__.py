@@ -34,13 +34,13 @@ from ipdb._hashretention._store import (
 from ipdb._sources import _lmdb
 
 
-def _db_status_block(*, warn_impl=None) -> dict:
+def _db_status_block() -> dict:
     """#2101:/api/db-status 那条路的读数,同一进程、同一时刻、不打 HTTP。
-    调用形状照 _registry.get_status(启用的源对象、缺省留档目录)。调会抛异常的
-    _lag_warning_line_impl 而不是 lag_warning_line:后者出错回 None,和「没有告警」
-    分不开,本票要把出错记下来。整块包 try/except:出错只写 unavailable,
-    不许拖垮 status。warn_impl 只给测试用(私名 patch 基线只降不升,#557),
-    缺省 None = 生产行为不变。"""
+    调用形状照 _registry.get_status(启用的源对象、缺省留档目录);恒读缺省
+    留档目录,不跟 --root。调会抛异常的 _lag_warning_line_impl 而不是
+    lag_warning_line:后者出错回 None,和「没有告警」分不开,本票要把出错
+    记下来。整块包 try/except:出错只写 unavailable,不许拖垮 status
+    (出错路径的用例从公有名 lag_rows 注入异常,不 patch 私名,#557)。"""
     from datetime import datetime, timezone
     from . import _hook
     from ipdb import _registry as _reg
@@ -49,7 +49,7 @@ def _db_status_block(*, warn_impl=None) -> dict:
         enabled = list(_reg.default.enabled_sources())
         root = _hook.default_root()
         now = datetime.now(timezone.utc)
-        line = (warn_impl or _hook._lag_warning_line_impl)(enabled, root=root, now=now)
+        line = _hook._lag_warning_line_impl(enabled, root=root, now=now)
         blk["warnings"] = line if line is None else str(line)
         blk["rows"] = _hook.lag_rows(enabled, root=root, now=now)
     except Exception as exc:         # noqa: BLE001 — db-status 那条路坏了不拖垮 status

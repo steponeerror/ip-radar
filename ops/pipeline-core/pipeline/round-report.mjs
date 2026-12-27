@@ -73,7 +73,7 @@ const retentionAlerts = (dir) =>
 // 留档纪元不一样、或一边要人看一边不用管 → 标;两条时间线豁免(命令行 grace 对那边
 // behind、命令行 in_flight 对那边 long_running = 30 分钟 / 2 小时两条线附近的取样差)、
 // unknown、单边缺席、键库纪元不同 → 不标只计数。只读 01-probe-summary.json,不读时钟
-// (渲染确定性规矩)。改命令行那边的判定算法前先看这个函数——豁免两条在 XC_TIME_LINE。
+// (渲染确定性规矩)。改命令行那边的判定算法前先看这个函数——豁免两条在 retentionCrosscheck 里的 timeLine。
 const XC_HOT = new Set(["behind", "interrupted", "long_running", "anomaly"]);
 // 命令行那边细分状态 → 中文(词 = 后端 lag_kind;与「要你看的事」三态行的用词同表)
 const XC_CLI_CN = { synced: "已同步", grace: "宽限期内", in_flight: "归档在途", behind: "落后",

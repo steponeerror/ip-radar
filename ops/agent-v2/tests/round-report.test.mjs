@@ -624,7 +624,7 @@ const db = (rows, warnings = null) => ({ unavailable: null, warnings, rows });
 const cliRs = (sources, reportExtra = {}) => (
   { ran: true, ok: true, rc: 0, report: { schema: 1, rc: 0, unavailable: null, sources, ...reportExtra } });
 
-const XC_DIR_SENTINEL = (dir, retention_status) => {
+const xcDir = (dir, retention_status) => {
   const p = JSON.parse(fs.readFileSync(path.join(dir, "01-probe-summary.json"), "utf8"));
   p.retention_status = retention_status;
   fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify(p));
@@ -637,7 +637,7 @@ test("#2101 ① db 说落后命令行说同步 → 逐源一行、告警句原�
     { db_status: db({ src_a: { state: "behind", archived_epoch: null, keys_epoch: 3, age_s: 2880 },
       src_b: { state: "ok", archived_epoch: 5, keys_epoch: 5, age_s: 0 } },
       "哈希留档落后:src_a(键库纪元 3, 留档纪元 None, 已落后 0.8 小时)") });
-  const dir = XC_DIR_SENTINEL(retFix(rs), rs);
+  const dir = xcDir(retFix(rs), rs);
   const rep = renderRet(dir);
   assert.ok(rep.includes("- 两处读数不一致：src_a(命令行 status 说已同步,键库纪元 3,留档纪元 3;/api/db-status 那边说落后,键库纪元 3,留档纪元 None) — 01-probe-summary.json"), "不一致行逐字");
   assert.ok(rep.includes("- /api/db-status 的告警句原话:哈希留档落后:src_a(键库纪元 3, 留档纪元 None, 已落后 0.8 小时) — 01-probe-summary.json"), "告警句原话行逐字");
@@ -652,7 +652,7 @@ test("#2101 ① db 说落后命令行说同步 → 逐源一行、告警句原�
 test("#2101 ② 命令行落后 db 正常 → 标;结论 why 与留档落后句拼接逐字", () => {
   const rs = cliRs([row("src_a", "behind", 3, 2)],
     { db_status: db({ src_a: { state: "ok", archived_epoch: 3, keys_epoch: 3, age_s: 0 } }) });
-  const dir = XC_DIR_SENTINEL(retFix(rs), rs);
+  const dir = xcDir(retFix(rs), rs);
   const rep = renderRet(dir);
   assert.ok(rep.includes("- 两处读数不一致：src_a(命令行 status 说落后,键库纪元 3,留档纪元 2;/api/db-status 那边说正常,键库纪元 3,留档纪元 3) — 01-probe-summary.json"), "反方向不一致行逐字");
   const c = conclusion3Tier({ type: "health", dir, stages: [] });
@@ -664,7 +664,7 @@ test("#2101 ② 命令行落后 db 正常 → 标;结论 why 与留档落后句�
 test("#2101 ③ 两边一致 → 只写一致行,档位不变,不出不一致行", () => {
   const rs = cliRs([row("src_a", "synced", 3, 3)],
     { db_status: db({ src_a: { state: "ok", archived_epoch: 3, keys_epoch: 3, age_s: 0 } }) });
-  const dir = XC_DIR_SENTINEL(retFix(rs), rs);
+  const dir = xcDir(retFix(rs), rs);
   const rep = renderRet(dir);
   assert.ok(rep.includes("- 两处留档读数一致：逐源对过 1 个。 — 01-probe-summary.json"), "一致行逐字");
   assert.ok(!rep.includes("两处读数不一致："), "一致时无不一致行");
@@ -675,7 +675,7 @@ test("#2101 ③ 两边一致 → 只写一致行,档位不变,不出不一致行
 test("#2101 ④ unknown / 单边缺席 / 键库纪元不同不标;grace-behind 与 in_flight-long_running 豁免", () => {
   const rs = cliRs([row("src_u", "unknown", null, null), row("src_d", "synced", 4, 4), row("src_g", "grace", 3, 2)],
     { db_status: db({ src_g: { state: "behind", archived_epoch: 2, keys_epoch: 3, age_s: 60 } }) });
-  const dir = XC_DIR_SENTINEL(retFix(rs), rs);
+  const dir = xcDir(retFix(rs), rs);
   const rep = renderRet(dir);
   assert.ok(rep.includes("- 两处留档读数一致：逐源对过 1 个(另有 2 个没法比)。 — 01-probe-summary.json"), "一致行带没法比计数(单边缺席 src_d + unknown src_u)");
   assert.ok(!rep.includes("两处读数不一致："), "时间线豁免不标");
@@ -683,13 +683,13 @@ test("#2101 ④ unknown / 单边缺席 / 键库纪元不同不标;grace-behind �
   // 键库纪元不同 → 没法比;只剩 in_flight 对 long_running 同纪元 → 豁免不标
   const rs2 = cliRs([row("src_x", "in_flight", 3, 3)],
     { db_status: db({ src_x: { state: "long_running", archived_epoch: 3, keys_epoch: 3, age_s: 9000 } }) });
-  const dir2 = XC_DIR_SENTINEL(retFix(rs2), rs2);
+  const dir2 = xcDir(retFix(rs2), rs2);
   const rep2 = renderRet(dir2);
   assert.ok(rep2.includes("- 两处留档读数一致：逐源对过 1 个。 — 01-probe-summary.json"), "in_flight 对 long_running 豁免");
   assert.ok(!rep2.includes("两处读数不一致："), "豁免不出不一致行");
   // 全部没法比:命令行只有 unknown,db 没有行
   const rs3 = cliRs([row("src_u", "unknown", null, null)], { db_status: db({}) });
-  const dir3 = XC_DIR_SENTINEL(retFix(rs3), rs3);
+  const dir3 = xcDir(retFix(rs3), rs3);
   assert.ok(renderRet(dir3).includes("- 两处留档读数核对:这轮没有能逐源对的(命令行读到源 1 个)。 — 01-probe-summary.json"), "全没法比写法");
 });
 
@@ -697,7 +697,7 @@ test("#2101 ④ unknown / 单边缺席 / 键库纪元不同不标;grace-behind �
 test("#2101 ⑤ db_status.unavailable → 只写没读到行,不写一致行,档位不变", () => {
   const rs = cliRs([row("src_a", "synced", 3, 3)],
     { db_status: { unavailable: "RuntimeError: boom", warnings: null, rows: null } });
-  const dir = XC_DIR_SENTINEL(retFix(rs), rs);
+  const dir = xcDir(retFix(rs), rs);
   const rep = renderRet(dir);
   assert.ok(rep.includes("- /api/db-status 那条路的留档读数没读到(RuntimeError: boom),这轮没有核对两处读数。 — 01-probe-summary.json"), "没读到行逐字");
   assert.ok(!rep.includes("两处留档读数一致"), "没读到不出一致行");
@@ -707,7 +707,7 @@ test("#2101 ⑤ db_status.unavailable → 只写没读到行,不写一致行,档
 // ⑥ 旧工件(没有 db_status 键)→ 不加行、结论档与 #2000 相同(防回归)
 test("#2101 ⑥ 旧工件无 db_status 键 → 不加任何核对行,渲染与今天相同", () => {
   const rs = cliRs([row("src_a", "synced", 3, 3)]);
-  const dir = XC_DIR_SENTINEL(retFix(rs), rs);
+  const dir = xcDir(retFix(rs), rs);
   const rep = renderRet(dir);
   assert.ok(!rep.includes("两处留档读数"), "无 db_status 不加核对行");
   assert.ok(!rep.includes("两处读数不一致："), "无 db_status 不加不一致行");
