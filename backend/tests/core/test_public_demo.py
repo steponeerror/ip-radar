@@ -24,7 +24,8 @@ def _client(env_value: str | None, admin: str | None = None,
     404,面具的「不 307」承诺就看不见了(变异证据:默认值下去镜像匹配的
     变异不转红)。"""
     import main
-    with patch.object(main, "_startup"):
+    import startup
+    with patch.object(startup, "_startup"):
         import os
         if admin is not None:
             os.environ["IP_RADAR_DEMO_ADMIN_IPS"] = admin
@@ -581,17 +582,17 @@ def test_demo_update_status_defense_in_depth():
 def test_public_demo_misconfig_warns(caplog, monkeypatch):
     # 唯一生效值是 "1";设了其他非空值 → 启动告警(含原值与正确写法),
     # ="1"/未设 → 无告警;告警绝不阻断启动。
-    import main
+    import startup
     with caplog.at_level(logging.WARNING):
         monkeypatch.setenv("IP_RADAR_PUBLIC_DEMO", "true")
-        main._warn_public_demo_misconfig()
+        startup._warn_public_demo_misconfig()
         assert "IP_RADAR_PUBLIC_DEMO" in caplog.text
         assert "true" in caplog.text
         assert 'exactly "1"' in caplog.text
         caplog.clear()
         monkeypatch.setenv("IP_RADAR_PUBLIC_DEMO", "1")
-        main._warn_public_demo_misconfig()
+        startup._warn_public_demo_misconfig()
         assert "IP_RADAR_PUBLIC_DEMO" not in caplog.text
         monkeypatch.delenv("IP_RADAR_PUBLIC_DEMO")
-        main._warn_public_demo_misconfig()
+        startup._warn_public_demo_misconfig()
         assert "IP_RADAR_PUBLIC_DEMO" not in caplog.text

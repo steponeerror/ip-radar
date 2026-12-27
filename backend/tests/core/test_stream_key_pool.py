@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from conftest import SAME_ORIGIN
 import main
+import startup
 import ipdb._batch_pool as bp
 
 
@@ -212,11 +213,11 @@ def _run_lifespan(monkeypatch, cpu, ram):
 
     monkeypatch.setattr(bp, "detect_host", lambda: (cpu, ram))
     monkeypatch.setattr(bp, "resolve_layout", lambda cpu_, ram_, env: (1, 1))
-    app = FastAPI(lifespan=main.lifespan)
+    app = FastAPI(lifespan=startup.lifespan)
 
     async def run():
         snaps = []
-        async with main.lifespan(app):
+        async with startup.lifespan(app):
             snaps.append((bp.get_pool(), bp.get_key_pool()))
         snaps.append((bp.get_pool(), bp.get_key_pool()))
         return snaps

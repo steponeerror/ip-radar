@@ -35,14 +35,14 @@ def test_memory_valve_sampler_registered():
 # ── 2. 刷新调度 ──────────────────────────────────────────────
 
 def test_refresh_scheduler_registered():
-    import main
+    import startup
 
     class _FakeSched:
         def start(self, stop_ev):
             stop_ev.wait()
 
     for _ in range(2):
-        main._start_refresh_scheduler_thread(_FakeSched(), threading.Event())
+        startup._start_refresh_scheduler_thread(_FakeSched(), threading.Event())
     names = _names_with("refresh-scheduler")
     assert len(names) == 2 and len(set(names)) == 2   # 两个不同名字
     assert _background.stop_all_and_wait(5.0) == []

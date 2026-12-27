@@ -16,7 +16,7 @@ uvicorn 把 raw_path unquote 成 scope["path"],%2F 变回 / 后路径多出段 �
 (进了路由):匿名 401,同源与带 key 均 400 invalid_ip(IP 校验层挡)。/api/admin%2Ftokens 匿名/同源/带 key 均 401。演示站读数:演示模式
 下 public_demo_guard 对无凭据匿名请求回 404 面具,与路由真 404 不可区分。
 
-子进程经启动器把 main._startup 换成「只 load_db + 冷启门 reset」的暖视景
+子进程经启动器把 startup._startup 换成「只 load_db + 冷启门 reset」的暖视景
 —— 与 TestClient 夹具 patch.object(main._cold_gate, ...) 同一口径(不然
 启动 warm/cold 分支会真去下载全部缺失源,#693 网络门纪律);鉴权依赖、
 路由表、归一化行为都不动。
@@ -81,11 +81,12 @@ def _write_launcher(path) -> None:
         "port = int(sys.argv[1])\n"
         f"sys.path.insert(0, {BACKEND_DIR!r})\n"
         "import main\n"
+        "import startup\n"
         "from ipdb import _registry\n"
         "def _test_startup():\n"
         "    _registry.load_db()\n"
         "    main._cold_gate.reset()\n"
-        "main._startup = _test_startup\n"
+        "startup._startup = _test_startup\n"
         "import uvicorn\n"
         "uvicorn.run(main.app, host='127.0.0.1', port=port,\n"
         "            log_level='warning', access_log=False)\n",

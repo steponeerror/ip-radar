@@ -14,7 +14,7 @@
   收敛同样生效(B2 评审 P2-1,必测⑥ A/B/C 三路);
 - 首次部署多带键源暖启动按数据文件字节升序入现有批队列;
 - 只键源(ip_rows=False)经真 UpdateManager 的 rebuild-only 闭环收敛;
-- main._ensure_refresh_scheduler 把 keys_rebuild_reason 装配进调度器。
+- startup._ensure_refresh_scheduler 把 keys_rebuild_reason 装配进调度器。
 
 全部 fake/stub + tmp_path 真文件,零网络;零私名 patch(_startup_warm 用
 公有名挡三处:sampler 线程、enqueue_stale、load_db)。
@@ -195,16 +195,16 @@ def _alert_rows():
 
 
 def _install_and_patch_warm(monkeypatch, sources):
-    """_startup_warm 公有名挡三处 + 装源;返回 enqueue 收集列表。"""
-    import main
+    """_startup_warm 公有名挡三处 + 装源;返回 (startup 模块, enqueue 收集列表)。"""
+    import startup
     reg.install_sources(list(sources))
     monkeypatch.setattr(reg.valve, "start_sampler", lambda *a, **k: None)
-    monkeypatch.setattr(main, "load_db", lambda: None)
-    monkeypatch.setattr(main, "stale_source_names", lambda: [])
+    monkeypatch.setattr(startup, "load_db", lambda: None)
+    monkeypatch.setattr(startup, "stale_source_names", lambda: [])
     captured = []
-    monkeypatch.setattr(main.manager, "enqueue_stale",
+    monkeypatch.setattr(startup.manager, "enqueue_stale",
                         lambda names: captured.append(names))
-    return main, captured
+    return startup, captured
 
 
 # ── 1. 验收原文①:删键库 ptr → 排程与暖启动都排补建 ────────────────
@@ -231,9 +231,9 @@ def test_missing_keys_ptr_triggers_scheduler_and_startup_warm(
     assert "missing_ptr" in caplog.text
     assert "key-store rebuild" in caplog.text
 
-    main, captured = _install_and_patch_warm(monkeypatch, [src])
+    startup, captured = _install_and_patch_warm(monkeypatch, [src])
     with caplog.at_level(logging.INFO):
-        main._startup_warm()
+        startup._startup_warm()
     assert captured == [[src.name]]
     assert "keyedsrc" in caplog.text
     assert "missing_ptr" in caplog.text
@@ -268,9 +268,9 @@ def test_stale_keys_ptr_older_than_raw_triggers_rebuild(
     assert "keyedsrc" in caplog.text
     assert "stale_ptr" in caplog.text
 
-    main, captured = _install_and_patch_warm(monkeypatch, [src])
+    startup, captured = _install_and_patch_warm(monkeypatch, [src])
     with caplog.at_level(logging.INFO):
-        main._startup_warm()
+        startup._startup_warm()
     assert captured == [[src.name]]
     assert "stale_ptr" in caplog.text
 
@@ -311,9 +311,9 @@ def test_stale_keys_rev_triggers_scheduler_and_warm(
         sch.scan(now=NOW)
     assert mgr.lanes == [True]
     assert "stale_rev" in caplog.text
-    main, captured = _install_and_patch_warm(monkeypatch, [src])
+    startup, captured = _install_and_patch_warm(monkeypatch, [src])
     with caplog.at_level(logging.INFO):
-        main._startup_warm()
+        startup._startup_warm()
     assert captured == [[src.name]]
     assert "stale_rev" in caplog.text
 
@@ -336,8 +336,8 @@ def test_half_staged_keys_dir_does_not_trigger_rebuild(
     sch.scan(now=NOW)
     assert mgr.enqueued == []
 
-    main, captured = _install_and_patch_warm(monkeypatch, [src])
-    main._startup_warm()
+    startup, captured = _install_and_patch_warm(monkeypatch, [src])
+    startup._startup_warm()
     assert captured == []
 
 
@@ -384,9 +384,9 @@ def test_non_keyed_and_exempt_sources_unaffected(tmp_path, monkeypatch):
     assert mgr.enqueued == ["gone"]
     assert mgr.lanes == [False]
 
-    main, captured = _install_and_patch_warm(
+    startup, captured = _install_and_patch_warm(
         monkeypatch, [no_keys, absent_attr, exempt, raw_gone])
-    main._startup_warm()
+    startup._startup_warm()
     assert captured == []
 
 
@@ -548,10 +548,10 @@ def test_first_deploy_multiple_keyed_sources_sorted_small_first_via_warm(
         rebuild_with_keys(src)
         _keys_ptr(src).unlink()
         pending.append(src)
-    main, captured = _install_and_patch_warm(
+    startup, captured = _install_and_patch_warm(
         monkeypatch, [fresh] + pending)
     with caplog.at_level(logging.INFO):
-        main._startup_warm()
+        startup._startup_warm()
     assert len(captured) == 1
     assert captured[0] == ["ks10", "ks50", "ks200"]
     assert "ksfresh" not in captured[0]
@@ -599,7 +599,7 @@ def test_keyed_only_source_missing_ptr_triggers_and_converges(
 # ── 9. 生产装配接线守卫 ───────────────────────────────────────────
 
 def test_ensure_refresh_scheduler_wires_keys_rebuild_reason(monkeypatch):
-    import main
+    import startup
     monkeypatch.delenv("IPRADAR_AUTO_REFRESH", raising=False)
     captured = {}
 
@@ -622,12 +622,12 @@ def test_ensure_refresh_scheduler_wires_keys_rebuild_reason(monkeypatch):
 
     monkeypatch.setattr(sched_mod, "RefreshScheduler", _FakeScheduler)
     monkeypatch.setattr(threading, "Thread", _FakeThread)
-    saved_sched = main._refresh_scheduler
-    main._refresh_scheduler = None
+    saved_sched = startup._refresh_scheduler
+    startup._refresh_scheduler = None
     try:
-        main._ensure_refresh_scheduler()
+        startup._ensure_refresh_scheduler()
     finally:
-        main._refresh_scheduler = saved_sched
+        startup._refresh_scheduler = saved_sched
     assert captured.get("keys_rebuild_reason_of") is keys_rebuild_reason
 
 

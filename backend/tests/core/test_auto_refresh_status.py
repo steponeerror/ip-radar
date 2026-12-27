@@ -13,6 +13,7 @@ import time
 from fastapi.testclient import TestClient
 
 import main
+import startup
 from ipdb._scheduler import RefreshScheduler
 
 # db-status 是软收窄面(计数非鉴权面):带 web 客户端头匿名放行。
@@ -90,9 +91,9 @@ def test_db_status_auto_refresh_disabled(monkeypatch):
     逻辑没被本用例钉住),门早退后全局仍 None → enabled False、running
     False、interval/last_scan/scheduler_age(#890)全 null。"""
     monkeypatch.setenv("IPRADAR_AUTO_REFRESH", "0")
-    monkeypatch.setattr(main, "_refresh_scheduler", None)
-    main._ensure_refresh_scheduler()   # 返工评审建议 9:真实装配门早退被钉住
-    assert main._refresh_scheduler is None   # 门早退,不得捏出实例
+    monkeypatch.setattr(startup, "_refresh_scheduler", None)
+    startup._ensure_refresh_scheduler()   # 返工评审建议 9:真实装配门早退被钉住
+    assert startup._refresh_scheduler is None   # 门早退,不得捏出实例
     client = TestClient(main.app)
     r = client.get("/api/db-status", headers=_CLIENT_HEADERS)
     assert r.status_code == 200
@@ -106,7 +107,7 @@ def test_db_status_auto_refresh_enabled(monkeypatch):
     """调度器装配且线程在跑:enabled True、running True、interval_s
     有值、last_scan_age_s 还没扫描过 → null(数字分支由调度器单测钉)。"""
     sch = _make_scheduler()
-    monkeypatch.setattr(main, "_refresh_scheduler", sch)
+    monkeypatch.setattr(startup, "_refresh_scheduler", sch)
     stop, t = _start_and_wait_running(sch)
     try:
         client = TestClient(main.app)

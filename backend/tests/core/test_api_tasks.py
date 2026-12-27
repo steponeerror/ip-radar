@@ -62,7 +62,8 @@ def _client(admin=False):
     Secure cookie 可回发;lifespan(main.py 尾部)用 auth_env 钉的 tmp
     auth db init+bootstrap,进入 with 后登录超管。"""
     import main
-    with patch.object(main, "_startup"):
+    import startup
+    with patch.object(startup, "_startup"):
         with TestClient(main.app, base_url="https://testserver") as c:
             if admin:
                 r = c.post("/api/auth/jwt/login",

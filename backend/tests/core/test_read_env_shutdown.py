@@ -14,7 +14,7 @@ import pytest
 
 lmdb = pytest.importorskip("lmdb")
 
-import main
+import startup
 from conftest import build_lmdb
 from ipdb._sources import _lmdb as src_lmdb
 
@@ -79,7 +79,7 @@ def test_lifespan_shutdown_wiring_pin():
     删 finally 里的 close_read_envs() 调用 → 本用例红。"""
     import ast
 
-    tree = ast.parse(inspect.getsource(main.lifespan))
+    tree = ast.parse(inspect.getsource(startup.lifespan))
     final_calls = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Try):
@@ -89,7 +89,7 @@ def test_lifespan_shutdown_wiring_pin():
                     if isinstance(n, ast.Call)
                     and ast.unparse(n.func) == "_ipdb_src_lmdb.close_read_envs")
     assert final_calls, (
-        "main.lifespan 的 finally 段丢了 close_read_envs 调用(#909 接线"
+        "startup.lifespan 的 finally 段丢了 close_read_envs 调用(#909 接线"
         "回归:退出前不再释放查询侧只读 LMDB 句柄;AST 钉 finally 段,"
         "整行注释/挪位/表注字样都过不了本钉)")
 

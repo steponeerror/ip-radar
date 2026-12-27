@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from conftest import SAME_ORIGIN
 import main
+import startup
 import ipdb._batch_pool as bp
 import ipdb._stream as stream_mod
 
@@ -265,10 +266,10 @@ def test_lifespan_shutdown_closes_recycled_pool(monkeypatch):
     import asyncio
     from fastapi import FastAPI
 
-    app = FastAPI(lifespan=main.lifespan)
+    app = FastAPI(lifespan=startup.lifespan)
 
     async def run():
-        async with main.lifespan(app):
+        async with startup.lifespan(app):
             old = bp.get_pool()
             result = bp.recycle_pools()
             assert result["rebuilt"] is True
