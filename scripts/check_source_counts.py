@@ -663,7 +663,7 @@ def _insert_declarers_rows(path: Path, names: list[str]) -> list[str]:
     纯注释行之前——从收尾 `}` 的上一行往上跳过空行与纯注释行,停在第一行
     实体行后面(代裁 C8:收尾那段注释讲的是出列的源,新名字不能插到它
     后面);停的位置越出集合范围当锚点坏处理(raise,一处不写)。名字
-    排序一次落盘;行尾票号写「待补」,由人在同一 PR 补(Q27)。换行符
+    由调用点 fix_pins 排好序,一次落盘;行尾票号写「待补」,由人在同一 PR 补(Q27)。换行符
     沿用原文件。返回 FIX 行文本。"""
     with path.open(encoding="utf-8", newline="") as f:
         text = f.read()
