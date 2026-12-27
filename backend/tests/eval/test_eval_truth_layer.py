@@ -77,7 +77,7 @@ def test_build_degraded_refuses_and_writes_nothing(tmp_path, ranges, scanlist):
     out = tmp_path / "truth"
     with pytest.raises(TruthLayerDegradedError):
         build_truth_layer(["1.2.3.4"], ranges, scanlist, out, "v1")
-    assert not out.exists() and list(tmp_path.iterdir()) == []  # 拒出版=零落盘
+    assert not out.exists() and [p.name for p in tmp_path.iterdir()] == ["data"]  # 拒出版=零落盘("data"=每测数据目录夹具所建,card4 U1)
 
 
 def test_build_happy_path_publishes_truth_asset(tmp_path):

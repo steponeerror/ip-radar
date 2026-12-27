@@ -449,11 +449,11 @@ ROSTER: list[dict[str, Any]] = [
         ],
     },
     # 400 文案:#1175 P2(65f3a5097)把 csv.Error 的 400 从「字段超长」特例改
-    # 通用说法,main.py 与 test_main_routes.py 措辞同步过一轮;登记防回退特例说法。
+    # 通用说法,routers/stream.py 与 test_main_routes.py 措辞同步过一轮;登记防回退特例说法。
     {
         "id": "csv-400-generic-copy",
         "why": "#1175 P2(65f3a5097):400 文案改通用说法后测试断言同步",
-        "canonical": {"path": "backend/main.py",
+        "canonical": {"path": "backend/routers/stream.py",
                       "literal": "CSV could not be parsed",
                       "text": "CSV could not be parsed"},
         "mirrors": [
@@ -1462,6 +1462,18 @@ ROSTER: list[dict[str, Any]] = [
             {"path": "frontend/src/components/__tests__/DbStatusBar.test.tsx",
              "policy": "canonical-each",
              "fix": "DbStatusBar.test.tsx 的重建排队断言须仍出现两个语种的现文案(#1985)"},
+        ],
+    },
+    {
+        "id": "ops-notdone-anchor-sweep",
+        "why": "#2058 卡 8 R1c:锚巡检降级(巡检命令失败)的人话句,轮报生成器与断言测试两处同句防漂",
+        "canonical": {"path": "ops/pipeline-core/pipeline/round-report.mjs",
+                      "literal": "锚巡检这轮没跑成(巡检命令失败):没有锚巡检读数,门按旁路记,巡检的出口也没触发。",
+                      "text": "锚巡检这轮没跑成(巡检命令失败):没有锚巡检读数,门按旁路记,巡检的出口也没触发。"},
+        "mirrors": [
+            {"path": "ops/agent-v2/tests/round-report.test.mjs", "policy": "literal",
+             "text": "锚巡检这轮没跑成(巡检命令失败):没有锚巡检读数,门按旁路记,巡检的出口也没触发。",
+             "fix": "round-report 测试断言的人话句须随规范文案同步(改句子时两处一起改)"},
         ],
     },
 ]

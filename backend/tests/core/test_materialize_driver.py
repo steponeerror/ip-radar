@@ -188,7 +188,7 @@ def test_materialize_keyed_missing_ptr_fails_before_sentinel_with_rollback(
 
 def test_materialize_keyed_corrupt_ptr_fails_closed(tmp_path):
     out, ptr, _count = _keyed_driver_out(tmp_path)
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     for bad in ("", "not-an-int"):
         ptr.write_text(bad)
         env, log = _setup_stub(tmp_path, out)
@@ -202,7 +202,7 @@ def test_materialize_keyed_corrupt_ptr_fails_closed(tmp_path):
 
 def test_materialize_keyed_valid_ptr_prints_count_and_runs_sentinel(tmp_path):
     out, ptr, count = _keyed_driver_out(tmp_path)
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     ptr.write_text("3")
     count.write_text("42")
     env, log = _setup_stub(tmp_path, out)
@@ -251,7 +251,7 @@ def test_materialize_driver_failure_keeps_partial_output_and_exits_with_its_code
 def test_materialize_keyed_sentinel_fail_prints_rollback_with_real_filename(
         tmp_path):
     out, ptr, count = _keyed_driver_out(tmp_path)
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     ptr.write_text("3")
     count.write_text("42")
     env, log = _setup_stub(tmp_path, out, sentinel_rc=1)
@@ -275,7 +275,7 @@ def test_materialize_sentinel_output_reaches_script_stdout(tmp_path):
     桩在哨兵分支打的标记必须出现在脚本 stdout 里(真实链路上是
     mem_ticket 不传 --stdout-file 时继承调用方 stdout)。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     ptr.write_text("3")
     count.write_text("42")
     env, log = _setup_stub(tmp_path, out, sentinel_rc=1)
@@ -288,7 +288,7 @@ def test_materialize_driver_over_budget_exit_4_mentions_child_rc(tmp_path):
     """#1868 P2-3:rc=4 的 FAIL 行带 child_rc(下载失败别读成内存超预算);
     小票不存在(桩不写)时降级为 -。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     ptr.write_text("3")
     count.write_text("42")
     env, log = _setup_stub(tmp_path, out, driver_rc=4)
@@ -303,7 +303,7 @@ def test_materialize_driver_unmeasured_exit_5_fails_closed(tmp_path):
     """#1868 P2-7:驱动段量不到(rc=5)在物化脚本级也有专门分支:拒绝生效、
     不进哨兵,FAIL 行带 child_rc 与新判据措辞(非 shell 进程未被读到)。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     ptr.write_text("3")
     count.write_text("42")
     env, log = _setup_stub(tmp_path, out, driver_rc=5)
@@ -320,7 +320,7 @@ def test_materialize_rc1_without_ticket_mentions_gauge_self_failure(tmp_path):
     """#1868 P2-7:rc=1 且小票不存在时,FAIL 行要说明「也可能是量具自身
     失败(env 非整数/参数错/traceback)」,不再一律标成驱动段失败。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     ptr.write_text("3")
     count.write_text("42")
     env, log = _setup_stub(tmp_path, out, driver_rc=1)
@@ -333,7 +333,7 @@ def test_materialize_budget_line_labels_passthrough_tier(tmp_path):
     """#1868 P2-6:预算行标签写明是源属性透传档,生效值按解析链,别把
     透传值当判线值(phishdestroy 透传 500、实际生效的是清单值 1344 这类误读)。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     ptr.write_text("3")
     count.write_text("42")
     env, log = _setup_stub(tmp_path, out)
@@ -436,7 +436,7 @@ def test_materialize_keyed_overlap_arg_order(tmp_path):
     子串钉,并要求命中数恰为 2(review-1915 P1:只比两个旗标先后对旧顺序
     同样成立,盖不住「文件夹在两个旗标之间」)。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     ptr.write_text("3")
     count.write_text("42")
     env, log = _setup_stub(tmp_path, out)
@@ -468,7 +468,7 @@ def test_materialize_keyed_overlap_arg_order(tmp_path):
 def test_materialize_keyed_runs_keyed_overlap_probe(tmp_path):
     """T-C1:has_keys=true 且指针校验过 → 1b 步真跑 --keyed-overlap。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     ptr.write_text("3")
     count.write_text("42")
     env, log = _setup_stub(tmp_path, out)
@@ -500,7 +500,7 @@ def test_materialize_overlap_probe_fail_stops_before_sentinel_with_rollback(
     FAIL 行 → 回滚指引 → 中止 → 按探针 rc 退出(回滚指引与中止同在
     stdout,先后序用 stdout 内 index 比,#1057 同款)。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     ptr.write_text("3")
     count.write_text("42")
     env, log = _setup_stub(tmp_path, out)
@@ -550,7 +550,7 @@ def test_materialize_no_ip_rows_hint_mentions_admission_gate_limit(tmp_path):
         "keys_count=" + str(tmp_path / "data" / "cand.jsonl.strkeys.lmdb.count") + "\n"
     )
     ptr = tmp_path / "data" / "cand.jsonl.strkeys.lmdb.ptr"
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     ptr.write_text("3")
     env, _log = _setup_stub(tmp_path, out)
     r = _run_script(env)
@@ -562,12 +562,12 @@ def test_materialize_no_ip_rows_hint_mentions_admission_gate_limit(tmp_path):
 def test_materialize_stale_driver_out_not_replayed(tmp_path):
     """#1868 P2-11:上一轮残留的 driver.out 不许当本轮证据打印(起跑前删)。"""
     out, ptr, count = _keyed_driver_out(tmp_path)
-    ptr.parent.mkdir(parents=True)
+    ptr.parent.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     ptr.write_text("3")
     count.write_text("42")
     env, log = _setup_stub(tmp_path, out, driver_rc=3)
     tickets = tmp_path / "data" / "mem-tickets"
-    tickets.mkdir(parents=True)
+    tickets.mkdir(parents=True, exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     (tickets / "driver.out").write_text("STALE-1868-OUTPUT\n")
     r = _run_script(env)
     assert "STALE-1868-OUTPUT" not in r.stdout + r.stderr

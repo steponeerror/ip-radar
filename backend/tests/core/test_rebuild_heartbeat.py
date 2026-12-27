@@ -34,10 +34,13 @@ def test_heartbeat_stage_throttles_and_carries_stage_and_rows(monkeypatch):
     发出后在子进程里成为 `STAGE <阶段名> <行数>`(修前两段循环零输出)。"""
     seen = []
     prev = _lmdb.set_stage_sink(seen.append)
+    # 负向断言(卡 4 U7):「间隔内被吞」没有可见信号,只能等墙钟;
+    # 秒数取测试里调短的心跳间隔 0.05s 的 1.2 倍,必须严格过间隔才再发。
+    _THROTTLE_WINDOW_PROBE_S = 0.06
     try:
         _lmdb.heartbeat_stage("keys-spill", 10, interval_s=0.05)
         _lmdb.heartbeat_stage("keys-spill", 11, interval_s=0.05)  # 间隔内:吞掉
-        time.sleep(0.06)
+        time.sleep(_THROTTLE_WINDOW_PROBE_S)
         _lmdb.heartbeat_stage("keys-spill", 12, interval_s=0.05)  # 过间隔:再发
     finally:
         _lmdb.set_stage_sink(prev)

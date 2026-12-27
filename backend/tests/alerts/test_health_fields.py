@@ -14,6 +14,7 @@ import os
 import time
 
 import pytest
+import routers.sources as sources_router
 
 import ipdb._registry as reg
 
@@ -153,8 +154,8 @@ def test_api_sources_json_carries_both_keys(tmp_path, alerts_db, monkeypatch,
 
     _touch_file(tmp_path, age_s=3600)
     _seed_events(6, gap_s=48 * 3600)
-    monkeypatch.setattr(main, "list_sources", reg.list_sources)  # 真 registry 输出
-    monkeypatch.setattr(main, "read_overview", lambda: [])
+    monkeypatch.setattr(sources_router, "list_sources", reg.list_sources)  # 真 registry 输出
+    monkeypatch.setattr(sources_router, "read_overview", lambda: [])
 
     resp = client_as_admin.get("/api/sources")
 

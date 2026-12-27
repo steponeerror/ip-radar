@@ -74,17 +74,13 @@ test("K5 failure-names.json 的 phases 键集 = 非终态相位 ∪ 报告行伪
   sameSet(Object.keys(FAILURE_NAMES.phases), REPORT_VISIBLE, "failure-names.phases");
 });
 
-// 已知缺口(临时,卡 8 的 U3 补行后删除):ANCHOR_SWEEP 可降级,但表里还没有。
-// 补上之后下面最后一条断言会红,提醒把这一行删掉——缺口留不成永久豁免。
-const KNOWN_GAPS = new Set(["ANCHOR_SWEEP"]);
 const NOT_DONE_EXPECTED = [...ALL.filter((d) => d.fail?.degrade && d.name !== "RETRO").map((d) => d.name), "SYNTH"];
 // RETRO 不在表里:降级时 retro 文件根本没写,原因只在 gates.json。
 // SYNTH 在表里:摘要超行的标记件,不是失败后的降级,定义表的 fail.degrade 不管这件事。
 
-test("K6 STAGE_NOT_DONE_SOURCE 键集 = 可降级相位 − RETRO + SYNTH(ANCHOR_SWEEP 是已知缺口,等 U3 补)", () => {
+test("K6 STAGE_NOT_DONE_SOURCE 键集 = 可降级相位 − RETRO + SYNTH", () => {
   const actual = keysBy(slice(reportSrc, "const STAGE_NOT_DONE_SOURCE = {", "};"), /\b([A-Z_]+):\s/g);
-  sameSet([...actual, ...KNOWN_GAPS], NOT_DONE_EXPECTED, "STAGE_NOT_DONE_SOURCE");
-  for (const g of KNOWN_GAPS) assert.ok(!actual.includes(g), `${g} 已经补进表了:把 KNOWN_GAPS 里的这一项删掉`);
+  sameSet(actual, NOT_DONE_EXPECTED, "STAGE_NOT_DONE_SOURCE");
 });
 
 test("K7 NOT_DONE_HUMAN 的键都在 STAGE_NOT_DONE_SOURCE 里", () => {

@@ -36,7 +36,7 @@ _LARK_APP_KEY = "lark_app"          # 渠道列表 JSON 里的保留键
 MAX_NAME_LEN = 40
 # name 键缺省哨兵(#814):it 里没有 "name" 键 = 保持该行现名 —— 与
 # value 的「缺省 = 保持现值」同习惯;显式 null/空串才是清名(pydantic
-# 侧靠 model_dump(exclude_unset=True) 保住这个区分,见 main.py 路由)
+# 侧靠 model_dump(exclude_unset=True) 保住这个区分,见 routers/admin.py 路由)
 _KEEP_NAME = object()
 # status() channels[] 里的两个合成/保留 id:行不存在盘上,"from" 标只读;
 # PUT 收到这两 id 的行一律忽略不写(delete_channel("lark_app") = 清五凭据)。

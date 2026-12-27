@@ -271,7 +271,7 @@ def test_directory_source_download_siblings_purged(tmp_path):
     """#1823 评审 P2-9:目录型源自管 download 的三族回滚/暂存件
     (<name>.old / <name>.staging / <name>.tar.gz.dl)进清盘目标面。"""
     root = tmp_path / "data"
-    root.mkdir()
+    root.mkdir(exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     name = "unit42_timely_iocs"
     (root / name).mkdir()
     (root / f"{name}.old").mkdir()

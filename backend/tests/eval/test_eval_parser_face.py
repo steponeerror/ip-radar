@@ -257,7 +257,7 @@ def test_sampling_compare_source_rows(tmp_path):
             return {"_ip": row[0].strip()}
 
     d = tmp_path / "data"
-    d.mkdir()
+    d.mkdir(exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     (d / "shim.csv").write_text(
         "ip,note\n1.2.3.4,seen near 9.9.9.9\n5.6.7.8,x\n")
     row = sc.compare_source(_Shim(d))

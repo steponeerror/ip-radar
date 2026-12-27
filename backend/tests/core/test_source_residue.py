@@ -9,6 +9,7 @@ design-T5.md A/B/C/E 节。
 import threading
 
 import pytest
+import routers.sources as sources_router
 from fastapi.testclient import TestClient
 
 import ipdb._purge_removed_source as purge_mod
@@ -49,7 +50,8 @@ def _snapshot(root):
 @pytest.fixture()
 def data_root(tmp_path, monkeypatch):
     root = tmp_path / "data"
-    root.mkdir()
+    # 每测数据目录夹具(card4 U1)已建好这个目录:exist_ok 共存,不指回会话目录
+    root.mkdir(exist_ok=True)
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(root))
     return root
 
@@ -510,6 +512,6 @@ def test_api_rescan_lock_not_on_event_loop_thread(data_root, monkeypatch,
 
     lock = _RecordingLock()
     loop_tid = threading.get_ident()
-    asyncio.run(main.rescan_sources_route(_rescan_lock=lock))
+    asyncio.run(sources_router.rescan_sources_route(_rescan_lock=lock))
     assert lock.holders, "lock was never acquired"
     assert lock.holders[0] != loop_tid

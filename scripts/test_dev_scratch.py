@@ -1,4 +1,4 @@
-"""scripts/dev_scratch.py `plan` 的行为测试(#2040 u1a)。
+"""scripts/dev_scratch.py `plan` / `apply` / `check` 的行为测试(#2040 u1a、u1b)。
 
 每条用例造一个假仓库(tmp_path 里 git init + dev/),票态走 dev/.scratch-tickets.json
 缓存(不真调 gh);PATH 前面垫一个只会失败的假 gh,脚本一旦偷偷调真 gh 就红。
@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -13,6 +14,8 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parent / "dev_scratch.py"
 ALIAS_FILE_NAME = ".scratch-alias.json"
@@ -365,6 +368,256 @@ def test_t22_empty_closed_at_is_pending_even_with_zero_grace(tmp_path) -> None:
     assert proc.returncode == 0, proc.stderr
     e = _entry(json.loads(proc.stdout), "100-a")
     assert e["verdict"] == "pending"
+
+
+# ---------------------------------------------------------------- u1b:apply 与 check(T9–T12)
+
+
+def _load_mod():
+    # dataclass 装饰器要求模块先进 sys.modules,否则 AttributeError: 'NoneType' object has no attribute '__dict__'
+    spec = importlib.util.spec_from_file_location("dev_scratch", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["dev_scratch"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _run(repo: Path, tmp_path: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "--repo", str(repo), *args],
+        capture_output=True, text=True, timeout=120, env=_gh_env(tmp_path), check=False,
+    )
+
+
+def test_t9a_apply_rejects_symlinked_entry(tmp_path) -> None:
+    mod = _load_mod()
+    dev_dir = tmp_path / "dev"
+    dev_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    keep = outside / "precious.txt"
+    keep.write_text("证据\n")
+    (dev_dir / "100-a").symlink_to(outside)
+    with pytest.raises(SystemExit) as ei:
+        mod.apply(dev_dir, [mod.Entry("100-a", [100])], assume_yes=True)
+    assert "停" in str(ei.value)
+    assert keep.read_text() == "证据\n"
+
+
+def test_t9b_apply_rejects_symlinked_middle_component(tmp_path) -> None:
+    # 夹具是真形状:链接指向 outside/,被删路径 outside/x 里有 precious.txt
+    # (review-2080 P2-1:旧夹具没建 x、证红红在 FileNotFoundError,不是文件被删)
+    mod = _load_mod()
+    dev_dir = tmp_path / "dev"
+    dev_dir.mkdir()
+    outside = tmp_path / "outside"
+    (outside / "x").mkdir(parents=True)
+    keep = outside / "x" / "precious.txt"
+    keep.write_text("证据\n")
+    (dev_dir / "top").symlink_to(outside)
+    with pytest.raises(SystemExit) as ei:
+        mod.apply(dev_dir, [mod.Entry("top/x", [100])], assume_yes=True)
+    assert "停" in str(ei.value)
+    assert keep.read_text() == "证据\n"
+    assert (outside / "x").is_dir()
+
+
+def test_t9c_apply_rejects_dotdot_escape(tmp_path) -> None:
+    mod = _load_mod()
+    dev_dir = tmp_path / "dev"
+    dev_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    keep = outside / "precious.txt"
+    keep.write_text("证据\n")
+    with pytest.raises(SystemExit) as ei:
+        mod.apply(dev_dir, [mod.Entry("../outside", [100])], assume_yes=True)
+    assert "停" in str(ei.value)
+    assert keep.read_text() == "证据\n"
+
+
+def test_t9d_apply_validates_all_targets_before_deleting(tmp_path) -> None:
+    mod = _load_mod()
+    dev_dir = tmp_path / "dev"
+    dev_dir.mkdir()
+    good = dev_dir / "100-a"
+    good.mkdir()
+    (good / "f").write_text("x")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (dev_dir / "100-bad").symlink_to(outside)
+    with pytest.raises(SystemExit) as ei:
+        mod.apply(dev_dir, [mod.Entry("100-a", [100]), mod.Entry("100-bad", [100])], assume_yes=True)
+    assert "停" in str(ei.value)
+    assert (good / "f").exists()
+    assert (dev_dir / "100-bad").is_symlink()
+    assert not (dev_dir / mod.DELETED_LOG).exists()  # 中止在 log.open 之前,一个都不写(R2-3)
+
+
+def test_t9e_apply_deletes_readonly_dir_and_logs(tmp_path) -> None:
+    # P2-3:只读副本删不动 → 放权限重试要真删干净并记一行日志
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"100": _ticket()})
+    d = repo / "dev" / "100-a"
+    sub = d / "sub"
+    _write_file(sub / "ro.txt", 1)
+    (sub / "ro.txt").chmod(0o400)
+    sub.chmod(0o500)
+    proc = _run(repo, tmp_path, "apply", "--yes")
+    assert proc.returncode == 0, proc.stderr
+    assert not d.exists()
+    log = repo / "dev" / ".scratch-deleted.log"
+    lines = log.read_text().strip().splitlines()
+    assert len(lines) == 1
+    assert lines[0].split("\t")[3] == "dev/100-a"
+
+
+def test_t9f_apply_aborts_when_measure_errors_under_target(tmp_path) -> None:
+    # P2-4:读错落在目标之下 → 删前列出退 1,一个不删
+    mod = _load_mod()
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"100": _ticket()})
+    d = repo / "dev" / "100-a"
+    _write_file(d / "f", 1)
+    locked = d / "locked"
+    locked.mkdir()
+    (locked / "g").write_text("x")
+    locked.chmod(0o000)
+    try:
+        proc = _run(repo, tmp_path, "apply", "--yes")
+        assert proc.returncode == 1
+        assert "先修权限" in proc.stdout
+        assert "dev/100-a/locked" in proc.stdout
+        assert d.is_dir()
+        assert not (repo / "dev" / mod.DELETED_LOG).exists()  # 读错中止不写日志(R2-3)
+    finally:
+        locked.chmod(0o700)
+
+
+def test_t9g_apply_hard_fails_when_top_level_open_cannot_retry(tmp_path) -> None:
+    # R2-1(review-2080-r2):直调 apply,顶层 os.open 失败——回调重开句柄后 rmtree 不再
+    # 重试(/usr/lib/python3.12/shutil.py 的 rmtree 在 onexc 后直接 return),目录还在,
+    # 必须落到 lexists 硬失败:不写日志,消息指回重跑 apply。修复前(无 os.open 分支、
+    # 无 lexists 检查)这里抛的是 TypeError,本条红。
+    mod = _load_mod()
+    dev_dir = tmp_path / "dev"
+    dev_dir.mkdir()
+    d = dev_dir / "100-a"
+    d.mkdir()
+    (d / "f").write_text("x")
+    d.chmod(0o300)  # wx 无 r:顶层 os.open(O_RDONLY) 失败,os.unlink 分支救不回
+    log = dev_dir / mod.DELETED_LOG
+    try:
+        with pytest.raises(SystemExit) as ei:
+            mod.apply(dev_dir, [mod.Entry("100-a", [100])], assume_yes=True)
+        assert "删完仍存在" in str(ei.value)
+        assert (d / "f").exists()
+        assert not log.exists()
+    finally:
+        d.chmod(0o700)
+
+
+def test_t10_apply_without_yes_and_tty_deletes_nothing(tmp_path) -> None:
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"100": _ticket()})
+    d = repo / "dev" / "100-a"
+    _write_file(d / "f", 1)
+    proc = _run(repo, tmp_path, "apply")
+    assert proc.returncode == 2
+    assert "--yes" in proc.stdout
+    assert d.is_dir()
+
+
+def test_t11_apply_only_outside_reclaim_deletes_nothing(tmp_path) -> None:
+    mod = _load_mod()
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"100": _ticket(), "200": _ticket(state="open")})
+    a = repo / "dev" / "100-a"
+    k = repo / "dev" / "200-keep"
+    _write_file(a / "f", 1)
+    _write_file(k / "g", 1)
+    proc = _run(repo, tmp_path, "apply", "--only", "200-keep")
+    assert proc.returncode != 0
+    assert "不在「可回收」清单上" in proc.stderr
+    assert a.is_dir() and k.is_dir()
+    assert not (repo / "dev" / mod.DELETED_LOG).exists()  # 守卫中止不写日志(R2-3)
+
+
+def test_t11b_apply_deletes_reclaimable_and_writes_log_alone(tmp_path) -> None:
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"100": _ticket(), "200": _ticket(state="open")})
+    a = repo / "dev" / "100-a"
+    k = repo / "dev" / "200-keep"
+    _write_file(a / "f", 1)
+    _write_file(k / "g", 1)
+    plan = _plan(repo, tmp_path)
+    assert plan.returncode == 0, plan.stderr
+    alone = _entry(json.loads(plan.stdout), "100-a")["alone"]
+    proc = _run(repo, tmp_path, "apply", "--yes")
+    assert proc.returncode == 0, proc.stderr
+    assert not a.exists()
+    assert k.is_dir()
+    log = repo / "dev" / ".scratch-deleted.log"
+    lines = log.read_text().strip().splitlines()
+    assert len(lines) == 1
+    cols = lines[0].split("\t")
+    assert len(cols) == 4
+    assert cols[3] == "dev/100-a"
+    assert cols[2] == "100"
+    assert int(cols[1]) == alone
+    # 幂等(R2-3):第二次 targets 为空,退 0,日志不追加
+    proc2 = _run(repo, tmp_path, "apply", "--yes")
+    assert proc2.returncode == 0, proc2.stderr
+    assert "没有可回收的目录" in proc2.stdout
+    assert len(log.read_text().strip().splitlines()) == 1
+
+
+def test_t12a_check_without_baseline_reports_new(tmp_path) -> None:
+    repo = _make_repo(tmp_path)
+    _write_file(repo / "dev" / "zzz" / "f", 1)
+    proc = _run(repo, tmp_path, "check")
+    assert proc.returncode == 1
+    assert "dev/zzz" in proc.stdout
+
+
+def test_t12c_check_ignores_keep_file(tmp_path) -> None:
+    # P2-2:check 在 judge 之前 return,KEEP 只在 judge 里看——提示文案不许再教人放 KEEP
+    repo = _make_repo(tmp_path)
+    d = repo / "dev" / "zzz"
+    _write_file(d / "f", 1)
+    (d / "KEEP").write_text("留\n")
+    proc = _run(repo, tmp_path, "check")
+    assert proc.returncode == 1
+    assert "dev/zzz" in proc.stdout
+    assert "KEEP 文件)" not in proc.stdout
+
+
+def test_t12d_write_baseline_reports_names_added_since_old(tmp_path) -> None:
+    # P3-2:--write-baseline 覆盖前打「比旧名单多 N 个」并列出
+    repo = _make_repo(tmp_path)
+    _write_file(repo / "dev" / "zzz" / "f", 1)
+    assert _run(repo, tmp_path, "check", "--write-baseline").returncode == 0
+    _write_file(repo / "dev" / "yyy" / "f", 1)
+    proc = _run(repo, tmp_path, "check", "--write-baseline")
+    assert proc.returncode == 0, proc.stderr
+    assert "比旧名单多 1 个" in proc.stdout
+    assert "dev/yyy" in proc.stdout
+
+
+def test_t12b_check_baseline_then_new_dir_fails(tmp_path) -> None:
+    repo = _make_repo(tmp_path)
+    _write_file(repo / "dev" / "zzz" / "f", 1)
+    proc = _run(repo, tmp_path, "check", "--write-baseline")
+    assert proc.returncode == 0, proc.stderr
+    assert _run(repo, tmp_path, "check").returncode == 0
+    _write_file(repo / "dev" / "yyy" / "f", 1)
+    proc = _run(repo, tmp_path, "check")
+    assert proc.returncode == 1
+    assert "dev/yyy" in proc.stdout
+    _write_tickets(repo, {})  # plan 的尾行断言走新鲜缓存,不调 gh
+    proc = _run(repo, tmp_path, "plan")
+    assert proc.returncode == 0, proc.stderr
+    assert "新出现的无票号目录 1 个" in proc.stdout
 
 
 def test_t23_future_cache_timestamp_is_stale(tmp_path) -> None:
