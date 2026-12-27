@@ -210,15 +210,18 @@ def test_frontend_backend_parity():
             f"{event}: 后端多出的键 {sorted(only_be)}(豁免表未收录)"
 
 
-# ── main.py 事件字面量单出口 ────────────────────────────────────────
+# ── main.py / routers/ 事件字面量单出口 ────────────────────────────────────────
 
 def test_no_handwritten_event_literals_outside_constructors():
     """ipdb/_stream.py 里 {"type": "done"/"row"/"progress"} 字典字面量只许
-    出现在三个构造函数定义体内;main.py 里则一处都不许有(#533 协议已
-    整体迁出);别处手写 = 单出口破约,报行号(变异③判据)。_tasks 的
+    出现在三个构造函数定义体内;main.py 和 backend/routers/ 下则一处都
+    不许有(#533 协议已整体迁出);别处手写 = 单出口破约,报行号(变异③判
+    据)。_tasks 的
     SSE done 是另一套协议,不在扫描面。"""
-    for src_path, constructor_spans_allowed in ((STREAM_PY, True),
-                                                (MAIN_PY, False)):
+    for src_path, constructor_spans_allowed in (
+            [(STREAM_PY, True), (MAIN_PY, False)]
+            + [(p, False) for p in sorted(
+                (MAIN_PY.parent / "routers").glob("*.py"))]):
         tree = ast.parse(src_path.read_text(encoding="utf-8"))
         spans = []
         if constructor_spans_allowed:

@@ -166,10 +166,11 @@ def test_anon_endpoint_list_matches_app_routes(anon_client):
     _docs_enabled,schema 同源于这张表)。新增路由这里查不到,由
     tests/auth/test_security_matrix.py 的冻结表兜(评审 #1189 P2-4)。"""
     import main
-    paths = {getattr(r, "path", None) for r in main.app.routes}
-    # /api/auth/jwt/login 经 include_router 挂的 fastapi-users 子路由器,
-    # fastapi 0.141 起不摊平进 app.routes(main.py:936 注释),对不了账;
-    # 它的行为由 test_login_malformed_body 直接打端点盖住。
+    from fastapi.routing import iter_route_contexts
+    paths = {c.path for c in iter_route_contexts(main.app.routes)}
+    # fastapi 0.141 起 include 进来的路由不摊平进 main.app.routes 顶层,
+    # 用 iter_route_contexts 还原平面视图;它的行为由
+    # test_login_malformed_body 直接打端点盖住。
     for p in ANON_GET_PLAIN + ANON_GET_PATHIP + ANON_POST:
         if p == "/api/auth/jwt/login":
             continue
