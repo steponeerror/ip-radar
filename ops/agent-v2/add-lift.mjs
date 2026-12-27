@@ -142,12 +142,6 @@ export function syncRrsiDocFirstSentence(text, { total, rosterTotal, exempt, evo
     (m, a, s1, b, s2, c, s3, d, s4, e, s5) => `${total}${s1}${rosterTotal}${s2}${exempt}${s3}${evolve}${s4}${heldout}${s5}`) + tail;
 }
 
-// 发现冒烟计数钉(test_b_family_url_filename_guard.py;mirage #359「roster 钉同步」同面)
-export function bumpDiscoverySmokePin(text, { total, source, tag }) {
-  return sub1(String(text), /^(.*assert len\(sources\) == )(\d+)(\s*#\s*本票时点 roster;增删源时同步\()([^)]*)(\))$/m,
-    (m, a, n, c, note) => `${a}${total}${c}${note} + ${tag} 手动 lift ${source} 接入 ${n}→${total})`, "发现冒烟计数钉");
-}
-
 // 探测清单钉同步(#456):ops/pipeline-core/feeds.txt 的数据行数变了 → 两处钉数按差值同步;没变=原样返回。
 // 清单行本身不由 lift 造(交接单 dossier.url 不一定是真实数据端点;多端点源要人选代表),由人进沙箱补;
 // runLift 在动任何文件之前先跑登记↔清单同步检查(backend/tests/source_infra/test_feeds_manifest_sync.py)。
@@ -176,17 +170,6 @@ export function bumpEfuBaseline(text, { delta }) {
 }
 // #559 票 C:bumpManifestPin 随 selftest-pipeline.mjs manifestN 钉退役删除——
 // 清单行数钉自此只剩 EFU_BASELINE 一处(bumpEfuBaseline 同步)。
-
-// roster 快照行插入(test_metadata_derivation.py OLD_CATEGORIES/OLD_RELIABILITY;已在=幂等跳过)
-export function insertSnapshotRow(text, dictName, line) {
-  const t = String(text);
-  const start = t.indexOf(`${dictName} = {`);
-  if (start < 0) throw new Error(`快照块缺席:${dictName}`);
-  const end = t.indexOf("\n}", start);
-  if (end < 0) throw new Error(`快照块不闭合:${dictName}`);
-  if (t.slice(start, end).includes(`"${line.match(/"([a-z0-9_]+)":/)[1]}"`)) return t; // 已在(轮 IMPLEMENT 可能已同步)=幂等
-  return `${t.slice(0, end)}\n${line}${t.slice(end)}`;
-}
 
 // 裁剪:长字段进 CHANGELOG/PR 的可读上界
 export const clip = (s, n = 160) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };

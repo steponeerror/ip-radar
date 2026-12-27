@@ -1,9 +1,10 @@
 // add-lift.test.mjs — 手动加源 lift 工具链纯函数面 + CLI 用法面(#375 封存件;lift 测试自
 // fleet.test.mjs 逐字节迁移,驱动器单测——队列轮询/完成判据/状态机/CLI 空转/lark 稿——随
 // run-fleet.mjs 退役删除)。
-// 覆盖:lift 文本变换(手册附录源表行/rrsi 劈分钉/critic 针数钉/发现冒烟计数钉/计数同步单源化(#1075
-// 步骤 6:bump* 退役,计数走 scripts/check_source_counts.py --fix)/
-// roster 快照行幂等)——全部「恰一命中」fail-closed;变换同时拿真仓件做只读回归钉(钉面漂移=
+// 覆盖:lift 文本变换(手册附录源表行/rrsi 劈分钉/critic 针数钉/计数同步单源化(#1075
+// 步骤 6:bump* 退役,计数走 scripts/check_source_counts.py --fix))——全部「恰一命中」fail-closed;
+// roster 钉(发现冒烟计数、metadata 快照行、infra_noise_filter 申报名单)由 scripts/check_source_counts.py --fix 同步,
+// 本文件不再测 JS 侧的钉同步函数。变换同时拿真仓件做只读回归钉(钉面漂移=
 // 先红在此,不是真跑轮时)。#437 两条:①钉注同步保留原出处注、只追加「<日期> 再冻结」;②lift 是
 // 手动流程(#375 起 fleet 驱动器退役),模板措辞不写退役词与「自动 lift」——纯函数面钉输出,
 // runLift 内联模板(无纯函数面)钉源码文本。CLI 面:无参 usage 退出码 2;--help 可跑(usage() 律:
@@ -15,7 +16,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import {
-  insertSourceRow, syncRrsiSplitPins, syncRrsiDomainPin, bumpDiscoverySmokePin, insertSnapshotRow,
+  insertSourceRow, syncRrsiSplitPins, syncRrsiDomainPin,
   changelogEntries, composePrBody, roundStemOf, setFrozenFlag,
   countManifestRows, bumpEfuBaseline, FEEDS_MANIFEST, LiftError,
   MANUAL_SOURCE_SECTION_OF, MANUAL_SOURCE_ZH_SECTION_OF,
@@ -213,20 +214,6 @@ test("syncRrsiSplitPins/syncRrsiDomainPin 保留出处注(#437):真钉注里的 
   assert.ok(dom.includes(`每考题一行一针(${meta.total + 1} 行;${oldCritic};2099-01-01 再冻结)`), "critic 针数钉:原注记须保留,新日期追加其后");
 });
 
-test("bumpDiscoverySmokePin:计数+注记追加;insertSnapshotRow:插入+已在幂等", () => {
-  const py = 'def test_discovery_smoke_all_real_sources(tmp_path: Path):\n    assert len(sources) == 63          # 本票时点 roster;增删源时同步(2026-11-18 mirage_feed #359 + honeypot_fyi #360 接入 61→63)\n';
-  const out = bumpDiscoverySmokePin(py, { total: 64, source: "sgb_blocklist", tag: "2026-11-21" });
-  assert.ok(out.includes("assert len(sources) == 64"));
-  assert.ok(out.includes("接入 63→64)"));
-  assert.ok(out.includes("接入 61→63 + 2026-11-21 手动 lift sgb_blocklist 接入 63→64)"), "注记:原注记留,追加段落在同一对括号内「<日期> 手动 lift <源> 接入 n→N」(#437)");
-  assert.ok(!out.includes("fleet"), "手动 lift 的钉注不写退役词 fleet(#437)");
-  const snap = 'OLD_CATEGORIES = {\n    "mirage_feed": "threat",  # x\n}\nOLD_RELIABILITY = {\n    "mirage_feed": 0.65,  # y\n}\n';
-  const s1 = insertSnapshotRow(snap, "OLD_CATEGORIES", '    "sgb_blocklist": "threat",   # 2026-11-21 手动 lift'); // 行形照 runLift 快照行模板(#437)
-  assert.ok(s1.includes('"mirage_feed": "threat",  # x\n    "sgb_blocklist": "threat"'));
-  assert.equal(insertSnapshotRow(s1, "OLD_CATEGORIES", '    "sgb_blocklist": "threat",   # 2026-11-21 手动 lift'), s1, "已在=幂等");
-  assert.throws(() => insertSnapshotRow(snap, "OLD_ABSENT", "x"), /快照块缺席/);
-});
-
 test("changelogEntries/composePrBody:双语对+轮四行数入文;手动 lift 措辞不写退役词与「自动」(#437)", () => {
   const dossier = { name: "gorkemgun/sgb-blocklist", url: "https://github.com/gorkemgun/sgb-blocklist", format: "plain text 行式 IP 清单", auth: "无鉴权直下", cadence: "每日更新", samples: ["1.2.3.4"], field_routing: ["每行 IP → CORE_FIELDS"] };
   const stats = { model_calls: 38, totalTokens: 675325, cost: 0.26821784, wall_s: 355.2 };
@@ -329,14 +316,11 @@ test("roundStemOf 真轮工件只读回归:2026-11-20-2210-add 的 a3-implement.
 });
 
 // ── lift 文本变换:真仓件只读回归钉(钉面漂移先红在此,非真跑轮时)──
-test("真仓件钉面:劈分八钉+critic 针+冒烟计数,全部恰一命中可变换(只读)", () => {
+test("真仓件钉面:劈分八钉+critic 针,全部恰一命中可变换(只读)", () => {
   const splitMeta = JSON.parse(read("ops/agent-v2/bench/rrsi-domain/data/split.jsonl").split("\n")[0]);
   syncRrsiSplitPins(read("ops/agent-v2/tests/rrsi-split.test.mjs"), { evolve: splitMeta.evolve, heldout: splitMeta.heldout, total: splitMeta.total, rosterTotal: splitMeta.rosterTotal, exempt: splitMeta.exemptTotal, tag: "test" });
   syncRrsiDomainPin(read("ops/agent-v2/tests/rrsi-domain.test.mjs"), { total: splitMeta.total, tag: "test" });
-  const rosterPin = read("backend/tests/sources/test_b_family_url_filename_guard.py").match(/assert len\(sources\) == (\d+)/);
-  assert.ok(rosterPin, "发现冒烟计数钉在场");
-  bumpDiscoverySmokePin(read("backend/tests/sources/test_b_family_url_filename_guard.py"), { total: Number(rosterPin[1]) + 1, source: "x_test", tag: "test" });
-  insertSnapshotRow(read("backend/tests/core/test_metadata_derivation.py"), "OLD_CATEGORIES", '    "fleet_test_never": "threat",   # test');
+  assert.ok(!/bumpDiscoverySmokePin|insertSnapshotRow/.test(read("ops/agent-v2/add-lift.mjs")), "两个钉同步函数已退役(卡 2 U4 #2029):roster 钉由 scripts/check_source_counts.py --fix 同步");
 });
 
 test("setFrozenFlag:入仓带空格形与生成器紧凑形都认;幂等;缺键时冻结=插键(2026-11-20-2210 轮判例:gen-universe 重生成件是紧凑形 \"frozen\":false,带空格搜索扑空)", () => {
