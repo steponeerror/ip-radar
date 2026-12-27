@@ -66,6 +66,52 @@ export const RETENTION_ALERT_STATES = new Set(["behind", "interrupted", "long_ru
 const retentionStatus = (dir) => j(path.join(dir, "01-probe-summary.json"))?.retention_status ?? null;
 const retentionAlerts = (dir) =>
   (retentionStatus(dir)?.report?.sources ?? []).filter((s) => RETENTION_ALERT_STATES.has(s?.state));
+
+// #2101:两处留档读数交叉核对。一边 = 命令行 status --json 的逐源行(report.sources),
+// 一边 = 同一次命令里顺带读的 /api/db-status 那条路(report.db_status,后端
+// _db_status_block 按该路调用形状算的告警句 + 逐源行表)。逐源只看盘上事实(R1 裁决):
+// 留档纪元不一样、或一边要人看一边不用管 → 标;两条时间线豁免(命令行 grace 对那边
+// behind、命令行 in_flight 对那边 long_running = 30 分钟 / 2 小时两条线附近的取样差)、
+// unknown、单边缺席、键库纪元不同 → 不标只计数。只读 01-probe-summary.json,不读时钟
+// (渲染确定性规矩)。改命令行那边的判定算法前先看这个函数——豁免两条在 retentionCrosscheck 里的 timeLine。
+const XC_HOT = new Set(["behind", "interrupted", "long_running", "anomaly"]);
+// 命令行那边细分状态 → 中文(词 = 后端 lag_kind;与「要你看的事」三态行的用词同表)
+const XC_CLI_CN = { synced: "已同步", grace: "宽限期内", in_flight: "归档在途", behind: "落后",
+  interrupted: "归档中断", long_running: "归档进行过久", anomaly: "纪元异常" };
+// db-status 那边粗态词 → 中文(词 = 后端 _COARSE;in_flight/grace 那边归 ok)
+const XC_DB_CN = { ok: "正常", behind: "落后", interrupted: "归档中断",
+  long_running: "归档进行过久", anomaly: "纪元异常" };
+const xcCn = (table, st) => table[st] ?? st ?? "?";
+
+export function retentionCrosscheck(dir) {
+  const rs = retentionStatus(dir);
+  const dbRaw = rs?.ok ? rs.report?.db_status : null;
+  if (!dbRaw || typeof dbRaw !== "object") return { ran: false };            // 旧工件:没带这块
+  if (dbRaw.unavailable) return { ran: true, unavailable: String(dbRaw.unavailable) };
+  const rows = dbRaw.rows && typeof dbRaw.rows === "object" ? dbRaw.rows : {};
+  const cliRows = rs.report?.sources ?? [];
+  const mismatches = [];
+  let compared = 0;
+  let skipped = 0;
+  for (const s of cliRows) {
+    const r = s?.name ? rows[s.name] : null;
+    // 没法比的三种:命令行键库定位不到 / 那边看不到这个源 / 两边键库纪元不同
+    if (!s?.name || s.state === "unknown" || !r || s.keys_epoch !== r.keys_epoch) { skipped += 1; continue; }
+    compared += 1;
+    const sameEpoch = (s.archived_epoch ?? null) === (r.archived_epoch ?? null);
+    // 两条时间线豁免:同一份盘上事实,30 分钟宽限线 / 2 小时进行线附近的取样差不算
+    const timeLine = (s.state === "grace" && r.state === "behind")
+      || (s.state === "in_flight" && r.state === "long_running");
+    if (!sameEpoch || (XC_HOT.has(s.state) !== XC_HOT.has(r.state) && !timeLine)) {
+      mismatches.push({ name: s.name, cli: s, db: r });
+    }
+  }
+  for (const [n, r] of Object.entries(rows)) {
+    if (r && !cliRows.some((s) => s?.name === n)) skipped += 1;         // 只在那边名单里的
+  }
+  return { ran: true, mismatches, compared, skipped,
+    warnings: typeof dbRaw.warnings === "string" && dbRaw.warnings ? dbRaw.warnings : null };
+}
 const hoursOf = (s) => (typeof s === "number" && Number.isFinite(s) ? (s / 3600).toFixed(1) : "—");
 
 // 失败档人话名小表(S-1 修批 2026-12-07):门名 = 前端 HEALTH/DISCOVER_GATE_EXPLAINERS
@@ -324,12 +370,17 @@ export function conclusion3Tier({ type, dir, stages }) {
     const akDisabled = j(path.join(dir, "01-probe-summary.json"))?.api_keys?.disabled === true;
     const allInFlight = rows.length > 0 && rows.every((s) => (s.in_flight_items ?? []).length > 0);
     const lagAlerts = retentionAlerts(dir).length;
-    if (akDisabled || lagAlerts > 0) {
+    // #2101:两处留档读数不一致(db_status 块在场且核对到)同判:结论档至少「看一眼」;
+    // 退出码不变(报告内容进不了终态,health-e2e #408 钉的是这个)。
+    const xc = retentionCrosscheck(dir);
+    const xcBad = xc.ran && !xc.unavailable && xc.mismatches.length > 0;
+    if (akDisabled || lagAlerts > 0 || xcBad) {
       const parts = [];
       if (akDisabled) parts.push("API key 功能被关(鉴权探针 503)");
       // 措辞约定(check_source_counts.py 通扫层):「N 个源」会被当源总数比对,
       // 这里数的是要人看的留档源个数,写「…的源有 N 个」绕开该字面量形状(#2043)。
       if (lagAlerts > 0) parts.push(`哈希留档落后 / 中断 / 进行过久的源有 ${lagAlerts} 个`);
+      if (xcBad) parts.push(`两处留档读数不一致的源有 ${xc.mismatches.length} 个`);
       return { tier: TIER_LOOK, why: `${parts.join(";")},详见「要你看的事」。` };
     }
     const tail = rows.length > 0
@@ -405,6 +456,15 @@ function healthToLookAt(dir) {
       lines.push(`- 哈希留档归档中断:${s.name}(上一轮始于 ${s.round_at ?? "?"},归档进程已不在) — 01-probe-summary.json`);
     else if (s?.state === "long_running")
       lines.push(`- 哈希留档归档进行过久:${s.name}(这一轮已进行 ${hoursOf(s.round_age_s)} 小时) — 01-probe-summary.json`);
+  }
+  // #2101:两处留档读数不一致的源逐条一行 + 告警句原话一行(句子为空时不写);
+  // 放在留档三态行之后,两边原话都带上。
+  const xc = retentionCrosscheck(dir);
+  if (xc.ran && !xc.unavailable) {
+    for (const m of xc.mismatches) {
+      lines.push(`- 两处读数不一致：${m.name}(命令行 status 说${xcCn(XC_CLI_CN, m.cli.state)},键库纪元 ${m.cli.keys_epoch ?? "—"},留档纪元 ${m.cli.archived_epoch ?? "None"};/api/db-status 那边说${xcCn(XC_DB_CN, m.db.state)},键库纪元 ${m.db.keys_epoch ?? "—"},留档纪元 ${m.db.archived_epoch ?? "None"}) — 01-probe-summary.json`);
+    }
+    if (xc.warnings) lines.push(`- /api/db-status 的告警句原话:${xc.warnings} — 01-probe-summary.json`);
   }
   const man = j(path.join(dir, "06-itemize-manifest.json"));
   for (const r of man?.rows ?? []) {
@@ -486,6 +546,19 @@ function healthWhatChecked(dir) {
         const why1 = rs.report.stats_match === false ? "条数核对未通过"
           : rs.report.lag_file ? "_lag.json 在(登记着上次归档失败)" : "原因不明";
         lines.push(`- 哈希留档状态:命令行退 1:${why1},没有要人看的源。 — 01-probe-summary.json`);
+      }
+      // #2101:两处留档读数核对结果(同一次命令里顺带读的 db_status 块);
+      // 一致也写一行,证明核对真的跑了(R4 裁决)。词序用「源 N 个」绕通扫层(#2043)。
+      const xc = retentionCrosscheck(dir);
+      const skipTxt = xc.skipped > 0 ? `(另有 ${xc.skipped} 个没法比)` : "";
+      if (xc.ran && xc.unavailable) {
+        lines.push(`- /api/db-status 那条路的留档读数没读到(${xc.unavailable}),这轮没有核对两处读数。 — 01-probe-summary.json`);
+      } else if (xc.ran && xc.mismatches.length > 0) {
+        lines.push(`- 两处留档读数核对:逐源对过 ${xc.compared} 个${skipTxt},不一致的源有 ${xc.mismatches.length} 个,见「要你看的事」。 — 01-probe-summary.json`);
+      } else if (xc.ran && xc.compared > 0) {
+        lines.push(`- 两处留档读数一致：逐源对过 ${xc.compared} 个${skipTxt}。 — 01-probe-summary.json`);
+      } else if (xc.ran) {
+        lines.push(`- 两处留档读数核对:这轮没有能逐源对的(命令行读到源 ${srcs.length} 个)。 — 01-probe-summary.json`);
       }
     }
     // #1892:API key 功能探针行(缺席工件不写 = 宁少算;disabled 的详情在「要你看的事」)
