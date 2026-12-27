@@ -17,6 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+from fastapi.routing import iter_route_contexts
 from conftest import SAME_ORIGIN
 from ipdb._sources._base import CsvSource
 
@@ -178,7 +179,7 @@ def test_result_keys_match_stream_row_result(client):
 
 def test_route_auth_deps_and_ratelimit_decorators():
     def _route(path):
-        for r in main.app.routes:
+        for r in iter_route_contexts(main.app.routes):
             if getattr(r, "path", "") == path and "GET" in getattr(r, "methods", ()):
                 return r
         raise AssertionError(f"route not found: {path}")

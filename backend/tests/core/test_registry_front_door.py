@@ -99,6 +99,7 @@ def _embedded_script_files():
 
 def _production_files():
     files = [BACKEND / "main.py"]
+    files += sorted((BACKEND / "routers").glob("*.py"))
     files += sorted(p for p in (BACKEND / "ipdb").rglob("*.py")
                     if p.name != "_registry.py")
     # 主会话补(2026-11-29):以子进程方式跑的脚本不在上面两面里——

@@ -1206,28 +1206,42 @@ def test_anon_batch_route_uses_jiter_not_orjson():
     查询路由的请求体解析点(唯一曾用 orjson.loads 解析不可信输入的点)必须用
     jiter.from_json(0 公告),不得回退 orjson 或标准库 json.loads(防回退;
     其余 orjson.dumps 出口不在本断言范围)。#1409 评审 P2-1:jiter 断言收窄
-    到 query_ips_stream 函数体内,防 "main.py 别处留一个 jiter 调用、路由本
-    身改回 json.loads" 的假绿。"""
+    到 query_ips_stream 函数体内,防 "main.py(或 backend/routers/ 下)别处留
+    一个 jiter 调用、路由本身改回 json.loads" 的假绿。"""
     import ast
-    import inspect
+    from pathlib import Path
     import main
-    tree = ast.parse(inspect.getsource(main))
+    # 解析面 = main.py + backend/routers/ 下每个 .py(卡 6 拆分后路由代码住
+    # routers/,两个面都要禁 orjson)。
+    backend_dir = Path(main.__file__).resolve().parent
+    source_paths = [backend_dir / "main.py"] + sorted(
+        (backend_dir / "routers").glob("*.py"))
+    trees = [ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+             for p in source_paths]
     # 禁 orjson 的全模块扫描保持原样(#1154 时代起的防回退)。
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            assert all(a.name != "orjson" for a in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            assert node.module != "orjson"
-        elif isinstance(node, ast.Name):
-            assert node.id != "orjson"
-        elif isinstance(node, ast.Attribute):
-            assert node.attr != "orjson"
-    # jiter/json.loads 断言收窄到 query_ips_stream 函数体内(#1409 评审 P2-1)。
-    route = next(
-        node for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name == "query_ips_stream"
-    )
+    for tree in trees:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                assert all(a.name != "orjson" for a in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                assert node.module != "orjson"
+            elif isinstance(node, ast.Name):
+                assert node.id != "orjson"
+            elif isinstance(node, ast.Attribute):
+                assert node.attr != "orjson"
+    # jiter/json.loads 断言收窄到 query_ips_stream 函数体内(#1409 评审 P2-1);
+    # 拆分后该函数必须恰好在其中一份源码里找到。
+    def _find_route(tree):
+        return next(
+            (node for node in ast.walk(tree)
+             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+             and node.name == "query_ips_stream"),
+            None)
+    found = [t for t in trees if _find_route(t) is not None]
+    assert len(found) == 1, (
+        "query_ips_stream 必须恰好在一份源码里找到: "
+        f"{[t.filename for t in found]}")
+    route = _find_route(found[0])
     has_jiter_call = False
     has_json_loads_call = False
     for node in ast.walk(route):
