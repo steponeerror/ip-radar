@@ -32,6 +32,13 @@ const DOC_FILES_FIXTURE = [
   "README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/CONTEXT.md", "doc/GLOSSARY.md",
   "assets/social-preview.svg", "assets/diagrams/pipeline.svg", "assets/diagrams/pipeline.zh-CN.svg",
 ];
+// 卡 2 U2b(#2029):冒烟计数钉与两张 metadata 快照由 --fix 同步,夹具树也要有这三份
+// (与 scripts/check_source_counts.py 的 PIN_FILES 同一名单;第三个是 U3 申报名单,一并拷)
+const PIN_FILES_FIXTURE = [
+  "backend/tests/sources/test_b_family_url_filename_guard.py",
+  "backend/tests/core/test_metadata_derivation.py",
+  "backend/tests/sources/test_infra_noise_filter.py",
+];
 
 test("计数同步单源化(#1075 步骤 6):bump* 五函数退役;runLift 第 3 步改走 check_source_counts.py --fix(先插源表行后 --fix)", () => {
   const src = read("ops/agent-v2/add-lift.mjs");
@@ -56,8 +63,14 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
       fs.mkdirSync(path.dirname(dst), { recursive: true });
       fs.cpSync(path.join(REPO, rel), dst);
     }
+    for (const rel of PIN_FILES_FIXTURE) {
+      const dst = path.join(root, rel);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.cpSync(path.join(REPO, rel), dst);
+    }
+    // 卡 2 U2b:钉面派生要 category/reliability/infra_noise_filter 三个字面量都在类体
     fs.writeFileSync(path.join(root, "backend", "ipdb", "_sources", "zz_fake_test_src.py"),
-      'class ZzFakeTestSrc:\n    name = "zz_fake_test_src"\n    fields = ["ip"]\n    category = "threat"\n');
+      'class ZzFakeTestSrc:\n    name = "zz_fake_test_src"\n    fields = ["ip"]\n    category = "threat"\n    reliability = 0.5\n    infra_noise_filter = False\n');
     const before = Object.fromEntries(["README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/GLOSSARY.md"]
       .map((r) => [r, fs.readFileSync(path.join(root, r), "utf8")]));
     // lift 第 3 步顺序:先插手册源表行(计数脚本核「源表名单与登记表一致」,缺行=红)
@@ -77,10 +90,11 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
       { encoding: "utf8", env: { ...process.env, IPRADAR_DIAGRAMS_OUT: path.join(root, "assets", "diagrams") },
         timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
     assert.equal(rr.status, 0, rr.stderr);
-    // #1177:钉随真仓 README 现值走(2026-12-12 #1069 起随加源同票 bump)
-    assert.ok(fs.readFileSync(path.join(root, "assets", "diagrams", "pipeline.svg"), "utf8").includes("99 public sources"),  // 钉值实证(2026-12-22 探针:夹具真仓文档+假源重出 = 真仓现值+1);#1804 validin_phish_feed 接入重测(真仓公开 98,夹具重出 99,2026-12-24 并 master 后);#1845 iptoasn 撤源重测(真仓公开 97,夹具重出 98;2026-12-23 并 #1807 后 master);#1807 dnsbunker_cti 接入重测(真仓公开 98,夹具重出 99; dnsbunker_cti 接入(公开 98 不变、roster 98→99,本合并树);#1805 unit42_timely_iocs 接入 97→98(2026-12-23 并 #1816 后 master);#1803 sapics_origin_asn 接入 96→97(基于 #1806/#1768 后 master);#1806 codelake_hashes 接入(2026-12-22;#1461 malwarebazaar 接入 95→96(#1455 codelake 接入 94→95(#1502 phishdestroy 接入 93→94(2026-12-20 #1498 certsi_hashes 接入 91→92(#1457 sgitf_ai_agents 接入 90→91(#1458 artex_ioc_feed 接入 89→90(#1456 threatdefence 接入 88→89(#1460 smet_nrd 接入 87→88(#1452 phishing_database 接入 86→87(#1450 aprensec_malware 接入 85→86(#1449 phishunt 接入 84→85(#1451 loldrivers 接入 83→84(#1448 spamdomains 接入 82→83(#1355 sapics_user_country 接入 81→82(#1178 jp_mobile_carriers 接入 80→81(#1350 offensive_agency 接入 79→80
-
-      "重出后的示意图吃新派生数");
+    // #1177:钉随真仓 README 现值走;卡 2 U2b(Q26):写死的数字退役,吃 counts.json 现算值
+    const counts = JSON.parse(countsJson.stdout);
+    assert.ok(fs.readFileSync(path.join(root, "assets", "diagrams", "pipeline.svg"), "utf8")
+      .includes(`${counts.public_total} public sources`),
+      "重出后的示意图吃新派生数(public_total 取自 counts.json,不再写死)");
     const runFix = () => spawnSync("python3", [path.join(REPO, "scripts", "check_source_counts.py"), "--fix", "--root", root],
       { encoding: "utf8", timeout: 120_000, maxBuffer: 32 * 1024 * 1024 });
     const r = runFix();
@@ -95,10 +109,21 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
     const k1 = before["doc/MANUAL.zh-CN.md"].match(/（(\d+) 个源中的 (\d+) 个）/);
     assert.ok(after("doc/MANUAL.zh-CN.md").includes(`（${Number(k1[1]) + 1} 个源中的 ${Number(k1[2]) + 1} 个）`), "MANUAL.zh 首启计数 +1/+1");
     assert.notEqual(after("doc/GLOSSARY.md"), before["doc/GLOSSARY.md"], "GLOSSARY 计数面被改");
-    // 幂等:--fix 是「改到派生值」不是「+1」,重跑不改字
-    const snapshot = ["README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/GLOSSARY.md"].map(after);
+    // 卡 2 U2b(#2029):钉面由 --fix 同步——冒烟计数钉 +1,两张快照补假源行
+    const smokeRel = PIN_FILES_FIXTURE[0], snapRel = PIN_FILES_FIXTURE[1];
+    // 修前值从 REPO 取(夹具是逐字拷贝;runFix 已经跑过,root 里的钉是修后值)
+    const smokeBeforeMatch = fs.readFileSync(path.join(REPO, smokeRel), "utf8").match(/assert len\(sources\) == (\d+)/);
+    assert.ok(smokeBeforeMatch, "发现冒烟计数钉在场");
+    const smokeBefore = Number(smokeBeforeMatch[1]);
+    assert.ok(after(smokeRel).includes(`assert len(sources) == ${smokeBefore + 1}`), "冒烟计数钉被 --fix 同步(现值+1)");
+    const metaAfter = after(snapRel);
+    assert.ok(metaAfter.includes('    "zz_fake_test_src": "threat",'), "metadata 快照 OLD_CATEGORIES 补假源行");
+    assert.ok(metaAfter.includes('    "zz_fake_test_src": 0.5,'), "metadata 快照 OLD_RELIABILITY 补假源行(reliability 用夹具类里的字面量)");
+    // 幂等:--fix 是「改到派生值」不是「+1」,重跑不改字(含两个钉文件)
+    const snapList = ["README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/GLOSSARY.md", smokeRel, snapRel];
+    const snapshot = snapList.map(after);
     assert.equal(runFix().status, 0, "重跑仍绿");
-    assert.deepEqual(["README.md", "README.zh-CN.md", "doc/MANUAL.md", "doc/MANUAL.zh-CN.md", "doc/GLOSSARY.md"].map(after), snapshot, "重跑零改字");
+    assert.deepEqual(snapList.map(after), snapshot, "重跑零改字");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -261,14 +286,14 @@ test("countManifestRows 守卫(#2025 评审 P3-3):stdout 非整数形状抛 Lift
 // #437:runLift 内联模板没有纯函数面(README 源表行 Contributes 列/快照行注/提交身份与说明/日志前缀),
 // 以源码文本钉:#375 起 lift 是手动流程,下列退役写法只要有一处被改回来=下次手动 lift 把退役词或「自动 lift」的
 // 不实说法写回仓。标识符(fleetRoot/FLEET_DEV_ROOT/.fleet-roster-dump.txt/dev/fleet)与讲退役历史的注释不在表内。
-test("lift 内联模板不写退役词(#437):手册附录源表行只写格式/快照行注「手动 lift」/提交身份=执行者/日志前缀 [lift]", () => {
+test("lift 内联模板不写退役词(#437;卡 2 U2b #2029:两处测试钉不再内联改,归 --fix 同步):手册附录源表行只写格式/提交身份=执行者/日志前缀 [lift]", () => {
   const src = read("ops/agent-v2/add-lift.mjs");
   for (const stale of ["(fleet-lifted #366)", "fleet lift(#366)", "fleet #366 lift", "[fleet-lift]", "fleet@ipradar.local", "fleet-driver", ";fleet ${roundId}"]) {
     assert.ok(!src.includes(stale), `退役写法仍在 add-lift.mjs:${stale}`);
   }
   assert.ok(src.includes("const contributes = clip(dossier.format, 90);"), "手册附录源表行 Contributes 列只写格式,不带来源标签");
-  assert.ok(src.includes('`    "${stem}": "${meta.category}",   # ${tag} 手动 lift`'), "快照行注=「<日期> 手动 lift」(OLD_CATEGORIES)");
-  assert.ok(src.includes('`    "${stem}": ${meta.reliability},   # ${tag} 手动 lift`'), "快照行注=「<日期> 手动 lift」(OLD_RELIABILITY)");
+  assert.ok(!src.includes('edit("backend/tests/sources/test_b_family_url_filename_guard.py"'), "冒烟计数钉不再由 lift 内联改(卡 2 U2b #2029:scripts/check_source_counts.py --fix 同步)");
+  assert.ok(!src.includes('edit("backend/tests/core/test_metadata_derivation.py"'), "metadata 快照行不再由 lift 内联改(卡 2 U2b #2029:scripts/check_source_counts.py --fix 同步)");
   assert.ok(src.includes("[lift]"), "日志前缀=[lift]");
   assert.ok(src.includes('"-c", "commit.gpgsign=false"'), "commit.gpgsign=false 保留");
   assert.ok(!src.includes("user.email=") && !src.includes("user.name="), "提交身份=执行者自己的 git 身份,不写死驱动器身份");

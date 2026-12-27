@@ -1464,6 +1464,18 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "DbStatusBar.test.tsx 的重建排队断言须仍出现两个语种的现文案(#1985)"},
         ],
     },
+    {
+        "id": "ops-notdone-anchor-sweep",
+        "why": "#2058 卡 8 R1c:锚巡检降级(巡检命令失败)的人话句,轮报生成器与断言测试两处同句防漂",
+        "canonical": {"path": "ops/pipeline-core/pipeline/round-report.mjs",
+                      "literal": "锚巡检这轮没跑成(巡检命令失败):没有锚巡检读数,门按旁路记,巡检的出口也没触发。",
+                      "text": "锚巡检这轮没跑成(巡检命令失败):没有锚巡检读数,门按旁路记,巡检的出口也没触发。"},
+        "mirrors": [
+            {"path": "ops/agent-v2/tests/round-report.test.mjs", "policy": "literal",
+             "text": "锚巡检这轮没跑成(巡检命令失败):没有锚巡检读数,门按旁路记,巡检的出口也没触发。",
+             "fix": "round-report 测试断言的人话句须随规范文案同步(改句子时两处一起改)"},
+        ],
+    },
 ]
 
 
