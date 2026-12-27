@@ -20,6 +20,9 @@ CI 从 #557/#614 起,把 `tests/core` 放在**一个进程里整目录合跑并�
 「整目录一个进程绿」才是挡门标准(The whole-dir single-process run is the
 gate; per-file runs are reference only)。
 
+`backend/scripts/` 每个工具的归属测试登记在 `tests/core/test_scripts_tool_roster.py`;
+新工具落地同一提交登记(名册测试会拦没登记的新文件,#2115)。
+
 ## tests/core 三条写法约定
 
 core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、`main.manager`
