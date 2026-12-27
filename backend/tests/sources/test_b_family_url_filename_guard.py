@@ -113,11 +113,11 @@ def test_real_exempted_sources_clean(tmp_path: Path):
 
 
 def test_discovery_smoke_all_real_sources(tmp_path: Path):
-    """89 源真实发现冒烟:护栏对现役 roster 零误伤（发现期 raise 即本测红）。"""
+    """全部源真实发现冒烟:护栏对现役 roster 零误伤（发现期 raise 即本测红）。"""
     import ipdb._registry as reg
     sources = reg._discover_sources(tmp_path)
     names = {s.name for s in sources}
-    assert len(sources) == 99          # 本票时点 roster;增删源时同步(增删源时手改此数;登记总数的机器读数见 scripts/check_source_counts.py;#2013 起沿革链不再留在这行,历史看 git 与 doc/CHANGELOG.md)
+    assert len(sources) == 99          # 本票时点 roster;增删源时同步(增删源时由 scripts/check_source_counts.py --fix 改数;登记总数的机器读数见 scripts/check_source_counts.py;#2013 起沿革链不再留在这行,历史看 git 与 doc/CHANGELOG.md)
 
     assert {"firehol", "blocklist_de", "malicious_ip", "urlhaus"} <= names
     for s in sources:

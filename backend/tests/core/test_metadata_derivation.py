@@ -1,7 +1,9 @@
 """迁移护栏:三个中央 dict 无论字面量还是派生,必须等于旧值快照。
 spec 2026-08-28 §5.1——三处权威修正(abuseipdb/proxyscrape 清空、
 ipinfo_lite 补)被此快照锁死,防回退。SM-F1(2026-10-08):权威快照
-修剪——幻影轴(is_malicious/is_hosting/is_mobile)删除,真轴归真生产者。"""
+修剪——幻影轴(is_malicious/is_hosting/is_mobile)删除,真轴归真生产者。
+快照缺的成员行由 `python3 scripts/check_source_counts.py --fix` 从登记表写入;
+值的变化、撤源留下的行由人手改(卡 2,#2029)。"""
 import ipdb._merge as m
 import ipdb._registry as r
 
