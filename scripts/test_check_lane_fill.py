@@ -302,3 +302,52 @@ def test_t13_ocr_count_ignores_own_ancestor_shell(tmp_path):
     payload = json.loads(cp.stdout.strip().splitlines()[-1])
     assert payload["counts"]["ocrProcs"] == 0
 
+
+def _load_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("check_lane_fill_under_test", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_t14_gh_timeout_is_input_error_not_traceback(tmp_path, monkeypatch):
+    """gh 超时抛的是 subprocess.TimeoutExpired(不是 OSError):要变成 InputError
+    (退 2),不许 traceback(OCR-2110-1)。用一个只会睡的假 gh 把超时调小来证。"""
+    mod = _load_module()
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    gh = fake_bin / "gh"
+    gh.write_text("#!/bin/sh\n/bin/sleep 30\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake_bin))
+    monkeypatch.setattr(mod, "GH_TIMEOUT_S", 0.3)
+    with pytest.raises(mod.InputError, match="秒没回"):
+        mod.load_issues(None)
+
+
+def test_t14b_gh_bad_json_is_input_error(tmp_path, monkeypatch):
+    mod = _load_module()
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    gh = fake_bin / "gh"
+    gh.write_text("#!/bin/sh\necho 'not json'\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake_bin))
+    with pytest.raises(mod.InputError, match="不是 JSON"):
+        mod.load_issues(None)
+
+
+def test_t15_running_id_uppercase_or_short_still_matches(tmp_path):
+    """台账里记大写 runId 前缀、或只记前 4 位,都算对上在途车道,不报 V2。"""
+    runs = tmp_path / "runs"
+    make_run(runs, "d092fb1a-1111-4111-8111-111111111111", "impl", os.getpid())
+    pad = tmp_path / "SCRATCHPAD.md"
+    write_pad(pad, ["- [ ] [running:D092FB1A 卡四] 活甲 · 依据 · 无任务书",
+                    "- [ ] [running:d092 卡四] 活乙 · 依据 · 无任务书"])
+    issues = issues_file(tmp_path, [])
+    r = run_check(base_args(tmp_path, runs, pad, issues) + ["--json"])
+    payload = json.loads(r.stdout.strip().splitlines()[-1])
+    assert payload["v2"] == []
+    assert payload["counts"]["running"] == 2
+

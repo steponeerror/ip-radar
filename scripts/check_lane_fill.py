@@ -39,6 +39,7 @@ BIG = 10 ** 9            # 「一个足够大的数」占位
 # 台账行:`- [ ] [标签] 活 · 依据 · 任务书路径`。标签只有三种写法,见模块 docstring。
 RE_READY = re.compile(r"^- \[ \] \[ready:glm54\]\s*(.*)$")
 RE_READY_PLAIN = re.compile(r"^- \[ \] \[ready\]\s*(.*)$")
+GH_TIMEOUT_S = 60   # gh issue list 的超时(秒);测试把它调小
 RE_RUNNING = re.compile(r"^- \[ \] \[running:([0-9a-fA-F]{1,8})\s+([^\]]+)\]\s*(.*)$")
 RE_BLOCKED = re.compile(r"^- \[ \] \[blocked:([^\]]*)\]\s*(.*)$")
 
@@ -208,12 +209,19 @@ def load_issues(issues_file: str | None) -> list[dict]:
         cp = subprocess.run(
             ["gh", "issue", "list", "--label", "ready-for-agent", "--state", "open",
              "--json", "number,title,body"],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, timeout=GH_TIMEOUT_S)
+    except subprocess.TimeoutExpired as exc:
+        # 超时抛的是 TimeoutExpired(SubprocessError 的子类,不是 OSError):也算
+        # 输入读不到,退 2,不许 traceback(OCR-2110-1)。
+        raise InputError(f"gh issue list 超过 {GH_TIMEOUT_S} 秒没回: {exc}")
     except OSError as exc:
         raise InputError(f"gh 跑不起来: {exc}")
     if cp.returncode != 0:
         raise InputError(f"gh issue list 失败(rc={cp.returncode}): {cp.stderr.strip()}")
-    return json.loads(cp.stdout)
+    try:
+        return json.loads(cp.stdout)
+    except json.JSONDecodeError as exc:
+        raise InputError(f"gh issue list 的输出不是 JSON: {exc}")
 
 
 class InputError(Exception):
@@ -271,8 +279,10 @@ def main(argv: list[str] | None = None) -> int:
     if n_ready54 > 0 and glm54_free > 0:
         v1.append({"kind": "glm54", "items": ledger["ready_glm54"]})
 
-    inflight_ids = {l.id8 for l in lanes}
-    v2 = [e for e in ledger["running"] if e["id8"] not in inflight_ids]
+    # 两侧都小写,并按前缀比:台账里可以只记 runId 的前几位(OCR-2110-2)。
+    inflight_ids = {l.id8.lower() for l in lanes}
+    v2 = [e for e in ledger["running"]
+          if not any(i.startswith(e["id8"]) for i in inflight_ids)]
 
     ledger_lines = [e["raw"] for key in ("ready", "ready_glm54", "running", "blocked")
                     for e in ledger[key]]
