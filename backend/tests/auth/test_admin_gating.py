@@ -22,6 +22,7 @@ import asyncio
 import pytest
 
 import main  # noqa: F401  (import 触发 app 组装)
+import routers.service as service_router
 
 # brief _MANAGEMENT 清单 + POST /api/tasks/{task_id}/cancel(brief step 3
 # 门控 10 端点中唯一不在 _MANAGEMENT 参数表里的非 SSE 项)。
@@ -105,7 +106,8 @@ def test_management_requires_admin(auth_client, method, path, body):
 def test_gated_routes_declare_admin_deps(method, path):
     """结构防漂移:15 端点路由级依赖含 require_admin_configured + current_superuser
     (controller ruling:T9 下 /api/events 的 RED 由本测试承载)。"""
-    route = next(r for r in main.app.routes
+    from fastapi.routing import iter_route_contexts
+    route = next(r for r in iter_route_contexts(main.app.routes)
                  if getattr(r, "path", None) == path
                  and method.upper() in getattr(r, "methods", set()))
     calls = [d.call for d in route.dependant.dependencies]
@@ -144,7 +146,7 @@ def test_management_ok_as_admin(client_as_admin):
 def test_events_ok_as_admin_finite_stream(client_as_admin, monkeypatch):
     """超管可达 SSE:StreamingResponse 换成只发首条事件即封流的子类,
     绕开 T9 死锁(controller ruling)——依赖/handler/snapshot 全走真路径。"""
-    _base = main.StreamingResponse
+    _base = service_router.StreamingResponse
 
     class _FirstEventResponse(_base):
         async def stream_response(self, send):
@@ -158,7 +160,7 @@ def test_events_ok_as_admin_finite_stream(client_as_admin, monkeypatch):
                         "more_body": False})
             await self.body_iterator.aclose()
 
-    monkeypatch.setattr(main, "StreamingResponse", _FirstEventResponse)
+    monkeypatch.setattr(service_router, "StreamingResponse", _FirstEventResponse)
     r = client_as_admin.get("/api/events")
     assert r.status_code == 200
     assert r.text.startswith("data:")

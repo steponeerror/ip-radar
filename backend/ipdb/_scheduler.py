@@ -415,6 +415,8 @@ class RefreshScheduler:
         # (约束 5 同精神,把评估/存储/推送一并兑住)。快照必须是 enabled
         # 源全集——缺失的源会被 evaluate 静默清状态。
         try:
+            # 惰性 import 放循环外(任务书 U4 要求):避免每源一次 sys.modules 查找。
+            from ._sources import _freshness
             snapshots = []
             for source in self._enabled_offline_sources():
                 # refresh_exempt 豁免源（#824 vps_providers 表即代码）不进快照：
@@ -425,20 +427,19 @@ class RefreshScheduler:
                 # 即无话；快照缺席 = evaluate 对缺失源静默清态，同样安全。
                 if getattr(source, "refresh_exempt", False):
                     continue
-                mtime = self._read_mtime(source)
-                # #1677:内容停更读数(content_status fail-soft,读败 →
-                # None/0 = frozen 恒不触发);now 用本轮扫描时刻,与
-                # content_age_h 同钟。
-                unchanged_h, same_fetches = _alerts.content_status(
-                    source.name, now)
+                # #2054 卡7 U4:取数收口到判定模块(一次 observe +
+                # observe_content_state,不查实测节奏——快照没有这个键,
+                # 不为它多读一次库);mtime None → content_age_h None 的
+                # 语义、content_status 的 fail-soft 行为都由模块原样保留。
+                obs = _freshness.observe_content_state(
+                    _freshness.observe(source, now))
                 b = self._backoff.get(source.name)
                 ptr = getattr(source, "_mmdb_path", None)   # ptr 文件(registry/scheduler 契约名)
                 snapshots.append({
                     "name": source.name,
-                    "stale_days": source.stale_days,
+                    "stale_days": obs.stale_days,
                     # mtime None(无文件)→ content_age_h None = 视为 ∞ 必触发
-                    "content_age_h": None if mtime is None
-                    else (now - mtime) / 3600.0,
+                    "content_age_h": obs.age_h,
                     # #1564 评审 P1 回修:快照只信内存退避(它是本次失败
                     # 现场,kind/error 都随行);没退避项 = 本进程没见过该源
                     # 失败,照旧 0。逐轮账读(consecutive_failures)已撤——
@@ -458,14 +459,12 @@ class RefreshScheduler:
                     "fail_error": b.error if b is not None else "",
                     # #1169:声明刷新周期随快照交给告警侧(stale 线抬到
                     # 2×周期);缺省 None = 旧快照形态,位等价
-                    "refresh_period_h":
-                        getattr(source, "refresh_period_h", None),
+                    "refresh_period_h": obs.declared_period_h,
                     # #1677:内容停更三键随快照交给告警侧;声明容忍窗口
                     # content_stall_days 随源属性透传(缺省 None = 缺省线)。
-                    "content_unchanged_h": unchanged_h,
-                    "content_same_fetches": same_fetches,
-                    "content_stall_days":
-                        getattr(source, "content_stall_days", None),
+                    "content_unchanged_h": obs.unchanged_h,
+                    "content_same_fetches": obs.same_fetches,
+                    "content_stall_days": obs.content_stall_days,
                     # OL-4:epoch 损坏不得静默缺席——ptr 在(库已建成)而
                     # reader None(load 抛)即降级告警;不触发自动 rebuild(人裁)
                     "reader_error": ptr is not None and ptr.exists()

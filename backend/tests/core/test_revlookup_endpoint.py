@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+from fastapi.routing import iter_route_contexts
 import ipdb._revindex as _revindex
 from conftest import SAME_ORIGIN
 from ipdb import _psl, _registry, _strkeys
@@ -354,7 +355,7 @@ def test_missing_or_bad_params_400(client):
 # ── 路由顺序与装饰面 ──────────────────────────────────────────────
 
 def _route_index(path):
-    for i, r in enumerate(main.app.routes):
+    for i, r in enumerate(iter_route_contexts(main.app.routes)):
         if getattr(r, "path", "") == path \
                 and "GET" in getattr(r, "methods", ()):
             return i
@@ -373,7 +374,7 @@ def test_route_order_before_dynamic_ip_segment(client):
 
 def test_route_auth_deps_and_ratelimit_decorators_reverse(client):
     def _route(path):
-        for r in main.app.routes:
+        for r in iter_route_contexts(main.app.routes):
             if getattr(r, "path", "") == path \
                     and "GET" in getattr(r, "methods", ()):
                 return r
@@ -482,13 +483,16 @@ def test_switch_off_and_on_lookup_q_identical(tmp_path, tiny_db, monkeypatch):
         _strkeys.keys_base(off_src)) == "not_built"
     assert _strkeys.reverse_index_state(
         _strkeys.keys_base(on_src)) == "built"
-    # 墙钟自检:同一个库连打两次、中间 sleep(1.2),字节相同才说明没漂
+    # 墙钟自检:同一个库连打两次、中间等一段墙钟,字节相同才说明没漂。
+    # 负向自检(卡 4 U7):「无墙钟漂移」等的是不发生,只能等墙钟;
+    # 秒数取秒级漂移检测的经验窗 1.2s,压到亚秒会漏掉按秒取整的漂移。
+    _WALLCLOCK_DRIFT_PROBE_S = 1.2
     _registry.install_sources(list(_registry.sources()) + [off_src])
     client = TestClient(main.app, headers=SAME_ORIGIN)
     keys = sorted({k for k, _e in rows})
     probes = keys + ["1.1.1.1", "8.8.8.8"]
     a1 = client.get("/api/lookup", params={"q": probes[0]})
-    time.sleep(1.2)
+    time.sleep(_WALLCLOCK_DRIFT_PROBE_S)
     a2 = client.get("/api/lookup", params={"q": probes[0]})
     assert a1.content == a2.content          # 无墙钟漂移才继续
     off_bytes = {}

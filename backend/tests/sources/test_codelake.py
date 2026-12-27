@@ -119,7 +119,7 @@ def test_download_rejects_empty_body_keeps_old_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="codelake"):
         CodelakeSource(data_dir=tmp_path).download()
     assert (tmp_path / "codelake.txt").read_bytes() == old  # 字节不动
-    assert sorted(q.name for q in tmp_path.iterdir()) == ["codelake.txt"]
+    assert sorted(q.name for q in tmp_path.iterdir() if q.name != "data") == ["codelake.txt"]  # "data"=每测数据目录夹具所建(card4 U1)
 
 
 def test_download_rejects_html_error_page_keeps_old_file(tmp_path, monkeypatch):
@@ -544,12 +544,20 @@ def test_popular_reject_all_rows_zero_keys_guard_holds_epoch(
     assert int(count_path(key_base).read_text()) == GOOD_ROWS
 
     import time
-    time.sleep(0.02)
-    (tmp_path / "codelake.txt").write_text(
-        "# codelake Research — every row is a popular host\n"
-        "nike.com\tp\t1.0\t2026-08-01\n"
-        "www.nike.com\tp\t1.0\t2026-08-01\n"
-        "shop.nike.com\tp\t1.0\t2026-08-01\n")
+
+    from tests._wait import wait_until
+    # 等条件:原 sleep(0.02) 是给「新 raw 的 mtime 严格晚于上一轮纪元」
+    # 留墙钟余量;现在记第一轮之后的墙钟,重写 raw 直到 st_mtime_ns 越过它。
+    wall_ns = time.time_ns()
+
+    def _rewrite_raw_popular():
+        (tmp_path / "codelake.txt").write_text(
+            "# codelake Research — every row is a popular host\n"
+            "nike.com\tp\t1.0\t2026-08-01\n"
+            "www.nike.com\tp\t1.0\t2026-08-01\n"
+            "shop.nike.com\tp\t1.0\t2026-08-01\n")
+        return (tmp_path / "codelake.txt").stat().st_mtime_ns > wall_ns
+    wait_until(_rewrite_raw_popular, msg="raw mtime 未越过第一轮 wall_ns")
     with caplog.at_level(logging.INFO, logger="ipdb._sources.codelake"):
         with pytest.raises(RuntimeError, match="keys harvest produced 0 rows"):
             rebuild_with_keys(src)

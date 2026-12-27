@@ -537,7 +537,7 @@ def test_required_inline_products_have_no_payloads_db(tmp_path):
         "stopforumspam": StopForumSpamSource,
     }
     data_dir = tmp_path / "data"
-    data_dir.mkdir()
+    data_dir.mkdir(exist_ok=True)   # 每测数据目录夹具已建(card4 U1)
     for name, cls in classes.items():
         _write_inline_sample(name, data_dir)
         s = cls(data_dir)

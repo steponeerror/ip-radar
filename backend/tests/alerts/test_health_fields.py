@@ -4,6 +4,8 @@
 不再读目录自身 mtime)与 observed_interval_h(_alerts 近 90 天
 间隔中位数;#455 起不计短于声明周期 1/4 的间隔,与告警同口径;2026-10-15 裁决后仅诊断/告警用,前端不再渲染)与
 refresh_period_h(配置刷新周期,scheduler 档位口径 _scheduler._period_of)。
+内容未变三键(content_unchanged_h / content_same_fetches /
+content_stalled,#1677 design-1677 §4)同由 source_info 并入。
 读失败(无文件/无 _path/OSError/_alerts 异常)→ 相应键或两键 None,
 /api/sources 不得 500。fake source 循 test_source_mgmt 的
 ListSrc 模式;observed 经 env 指向 tmp alerts.db(record_event 造历史)。
@@ -318,3 +320,96 @@ def test_is_stale_declared_source_uses_2x_period_window(tmp_path, alerts_db):
 
     _age_file(fast, 25 * 3600)
     assert srcs["daily_fast"].health().is_stale is True    # 未声明:24h 线不动
+
+
+# ---- 性质测试:页面「内容已冻结」(source_info 的 content_stalled)与告警
+# ---- 的「上游冻结」(evaluate 灌出的 frozen 条件)必须是同一个结论;
+# ---- 取数与判定收口后两边各走 _freshness 一次(卡7 #2054,设计件 §8)。
+
+import sqlite3
+from contextlib import closing
+
+T0 = 1_700_000_000.0
+H = 3600.0
+LINE_H = 504.0        # stale_days=7、未声明周期:内容未变线 = max(3 × 168, 72)
+FIRST_SEEN = T0 - 600 * H
+
+
+def _pull(name, mtime):
+    """记一条内容更新事件(同一份字节;mtime = 内容状态表的「首次见到」)。"""
+    from ipdb import _alerts
+    _alerts.observe_update(name, mtime, record_count=None,
+                           content_hash_of=lambda: "h1", size_of=lambda: 1)
+
+
+def _alert_conditions(db_path, now, unchanged_h, same_fetches):
+    """独立一侧:手铺快照喂 evaluate,不调判定模块;读回 alert_state 的条件集合。"""
+    from ipdb import _alerts
+    snap = {"name": "ipinfo_lite", "stale_days": 7, "content_age_h": 0.0,
+            "fail_count": 0, "fail_kind": "", "fail_kind_count": 0, "fail_error": "",
+            "refresh_period_h": None, "content_unchanged_h": unchanged_h,
+            "content_same_fetches": same_fetches, "content_stall_days": None,
+            "reader_error": False}
+    _alerts.evaluate([snap], now)
+    with closing(sqlite3.connect(db_path)) as conn:
+        return {c for (c,) in conn.execute(
+            "SELECT condition FROM alert_state WHERE source = ?", ("ipinfo_lite",))}
+
+
+def test_content_stalled_matches_alert_frozen_at_every_point(
+        tmp_path, alerts_db, monkeypatch, _fake_source):
+    """同一时刻上,content_stalled 与告警侧 frozen 条件逐点相等。
+
+    线 = 504h(stale_days=7、未声明周期);恰好等于线不算过线,两侧
+    content_stall_threshold_h / evaluate 同一条公式,这里钉住不走散。
+    """
+    _pull("ipinfo_lite", FIRST_SEEN)
+    _pull("ipinfo_lite", FIRST_SEEN + H)   # 连续同一份字节 = 2
+    points = [(504 - 1 / H) * H, 504 * H, (504 + 1 / H) * H, 252 * H, 1008 * H]
+    expect = [False, False, True, False, True]
+    for off, want in zip(points, expect):
+        now = FIRST_SEEN + off
+        monkeypatch.setattr(time, "time", lambda: now)
+        h = reg.source_info(_fake_source)["health"]
+        assert h["content_same_fetches"] == 2, off
+        assert h["content_stalled"] is ((now - FIRST_SEEN) / H > LINE_H), off
+        assert h["content_stalled"] is want, off
+        assert h["content_stalled"] == (
+            "frozen" in _alert_conditions(alerts_db, now,
+                                          h["content_unchanged_h"],
+                                          h["content_same_fetches"])), off
+
+
+def test_content_stalled_single_fetch_never_frozen(
+        tmp_path, alerts_db, monkeypatch, _fake_source):
+    """只拉到一次同一份字节:无论未变多久都不判冻结(连续 ≥ 2 次前提)。"""
+    _pull("ipinfo_lite", FIRST_SEEN)
+    now = FIRST_SEEN + 1008 * H
+    monkeypatch.setattr(time, "time", lambda: now)
+    h = reg.source_info(_fake_source)["health"]
+    assert h["content_same_fetches"] == 1
+    assert h["content_stalled"] is False
+    assert "frozen" not in _alert_conditions(alerts_db, now,
+                                             h["content_unchanged_h"],
+                                             h["content_same_fetches"])
+
+
+def test_content_keys_unknown_when_alerts_reads_fail(
+        tmp_path, alerts_db, monkeypatch, _fake_source):
+    """实测节奏读失败时,内容三键跟着出未知(所有者 2026-12-26 Q8:
+    observe_history 整份取数,一损俱损;refresh_period_h 不受影响照常出)。"""
+    _touch_file(tmp_path, age_s=3600)
+    _pull("ipinfo_lite", FIRST_SEEN)
+    _pull("ipinfo_lite", FIRST_SEEN + H)
+    from ipdb import _alerts
+    monkeypatch.setattr(_alerts, "observed_interval_h",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    now = FIRST_SEEN + 1008 * H
+    monkeypatch.setattr(time, "time", lambda: now)
+    h = reg.list_sources()[0]["health"]
+    assert h["content_age_h"] is None
+    assert h["observed_interval_h"] is None
+    assert h["refresh_period_h"] == 168.0
+    assert h["content_unchanged_h"] is None
+    assert h["content_same_fetches"] == 0
+    assert h["content_stalled"] is False

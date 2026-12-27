@@ -13,6 +13,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 import pytest
 
+import routers.eval as eval_router
+
 
 @pytest.fixture(autouse=True)
 def _tiny_db_gate(tiny_db, monkeypatch):
@@ -191,9 +193,8 @@ class TestEvalRoutes:
         assert client_as_admin.post("/api/eval/nosuchsrc/run").status_code == 404
 
     def test_run_accepted_202(self, tmp_path, monkeypatch, client_as_admin):
-        import main
         monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path))
-        with patch.object(main.eval_manager, "run",
+        with patch.object(eval_router.eval_manager, "run",
                           return_value={"job_id": "abc123", "source": "spamhaus",
                                         "state": "running"}) as m:
             r = client_as_admin.post("/api/eval/spamhaus/run")
@@ -202,10 +203,9 @@ class TestEvalRoutes:
         m.assert_called_once_with("spamhaus")
 
     def test_run_busy_409(self, tmp_path, monkeypatch, client_as_admin):
-        import main
         from ipdb._eval_manager import EvalBusyError
         monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path))
-        with patch.object(main.eval_manager, "run",
+        with patch.object(eval_router.eval_manager, "run",
                           side_effect=EvalBusyError("otx")):
             r = client_as_admin.post("/api/eval/spamhaus/run")
         assert r.status_code == 409
@@ -216,9 +216,8 @@ class TestEvalRoutes:
     def test_cancel_job_acks_and_delegates(self, tmp_path, monkeypatch, client_as_admin):
         """取消路由把 job_id 交给 eval_manager.cancel,统一 ack;
         不在跑/不存在也 ack(管理器层返回 False,路由不区分,幂等)。"""
-        import main
         monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path))
-        with patch.object(main.eval_manager, "cancel", return_value=False) as m:
+        with patch.object(eval_router.eval_manager, "cancel", return_value=False) as m:
             r = client_as_admin.post("/api/eval/jobs/deadbeef/cancel")
         assert r.status_code == 200
         assert r.json() == {"ok": True}

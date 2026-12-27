@@ -16,6 +16,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+from fastapi.routing import iter_route_contexts
+from routers.deps import require_ready
 from conftest import SAME_ORIGIN
 from ipdb import _apikeys, _auth, _dns_obs, _registry
 from ipdb._sources._base import CsvSource
@@ -227,13 +229,13 @@ def test_bundle_assembly_off_event_loop(client, key_env, tmp_path,
     loop_ids: set[int] = set()
     async def loop_probe():
         loop_ids.add(threading.get_ident())   # async 依赖才在循环上跑
-    main.app.dependency_overrides[main.require_ready] = loop_probe
+    main.app.dependency_overrides[require_ready] = loop_probe
     try:
         r = client.get("/api/stix/bundle",
                        params={"q": "thread-check.example"},
                        headers={"Authorization": f"Bearer {token}"})
     finally:
-        main.app.dependency_overrides.pop(main.require_ready, None)
+        main.app.dependency_overrides.pop(require_ready, None)
     assert r.status_code == 200
     assert src.query_threads and loop_ids
     assert all(t not in loop_ids for t in src.query_threads)
@@ -245,7 +247,7 @@ def test_route_shape():
     """路由路径、response_model、dependencies 与 /api/stix 逐项相同
     (test_stix_keys.py 的写法:依赖列表相等、__wrapped__ 链长 2)。"""
     def _route(path):
-        for r in main.app.routes:
+        for r in iter_route_contexts(main.app.routes):
             if getattr(r, "path", "") == path and "GET" in getattr(r, "methods", ()):
                 return r
         raise AssertionError(f"route not found: {path}")

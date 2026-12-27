@@ -7,6 +7,7 @@
 // 真轮对拍=T5 shadow harness 票面)。
 import test from "node:test";
 import assert from "node:assert/strict";
+import { waitFor } from "./helpers/wait-for.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -325,7 +326,8 @@ test("#490 退避等待可取消:abortTask 立即落 aborted,不等满退避窗,
       const root = await harness.root(context, agentOpts);
       const taskId = await root.commit((tx) => tx.createTask(OPS_MODEL_ROUND, { roundId: "2026-10-28-1305-health", stage: "TRIAGE", modelFace: "faux", fixturesDir }, { ownership: { kind: "conversation" } }), context);
       const t0 = Date.now();
-      for (let i = 0; i < 200 && !seen.some((s) => s.status === "sleeping"); i++) await new Promise((r) => setTimeout(r, 25));
+      // 等任务进退避(5 秒帽、步长 25 毫秒,沿用原轮询);等不到由 waitFor 报「等「…」超时」,seen 拼在消息尾巴。
+      await waitFor(() => seen.some((s) => s.status === "sleeping"), { timeoutMs: 5_000, stepMs: 25, what: "应先进退避 sleeping 再下中止标记", detail: () => "seen=" + JSON.stringify(seen) });
       assert.ok(seen.some((s) => s.status === "sleeping"), `应先进退避 sleeping 再下中止标记:${JSON.stringify(seen)}`);
       assert.equal(faux.getPendingResponseCount(), 1, "sleeping 时 faux 队列剩罐装成功回合 1 条(失败回合已计)");
       assert.equal(await harness.abortTask(taskId, context), "marked", "在飞(退避中)任务应可下中止标记");
@@ -366,7 +368,7 @@ test("#1386 中止退出行:在飞模型轮被 abortTask → stderr 有一行 [m
       harness.resume();
       const root = await harness.root(context, agentOpts);
       const taskId = await root.commit((tx) => tx.createTask(OPS_MODEL_ROUND, { roundId: "2026-10-28-1306-health", stage: "TRIAGE", modelFace: "faux", fixturesDir }, { ownership: { kind: "conversation" } }), context);
-      for (let i = 0; i < 200 && !seen.some((s) => s.status === "sleeping"); i++) await new Promise((r) => setTimeout(r, 25));
+      await waitFor(() => seen.some((s) => s.status === "sleeping"), { timeoutMs: 5_000, stepMs: 25, what: "前提:任务已进退避在飞", detail: () => "seen=" + JSON.stringify(seen) }); // 等任务进退避(帽与步长沿用原轮询)
       assert.ok(seen.some((s) => s.status === "sleeping"), "前提:任务已进退避在飞");
       // #1386:tee stderr,钉「中止于 run」退出行(与 discover/health/add 三轮同型;修前模型轮中止 handler 零退出行)
       const abortLines = [];

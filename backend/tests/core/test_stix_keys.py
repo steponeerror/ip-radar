@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+from fastapi.routing import iter_route_contexts
 from conftest import SAME_ORIGIN, KEY_JWT_SECRET
 from ipdb import _apikeys, _auth
 from ipdb._stix_export import to_stix_bundle_for_key
@@ -226,7 +227,7 @@ def test_invalid_or_unrecognized_key_400(client, q):
 
 def test_route_auth_deps_match_old_stix_route():
     def _route(path):
-        for r in main.app.routes:
+        for r in iter_route_contexts(main.app.routes):
             if getattr(r, "path", "") == path and "GET" in getattr(r, "methods", ()):
                 return r
         raise AssertionError(f"route not found: {path}")

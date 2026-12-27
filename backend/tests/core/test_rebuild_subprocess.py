@@ -604,7 +604,11 @@ def test_stage_heartbeat_keeps_quiet_line_at_bay(tmp_path, monkeypatch):
     task = mgr.enqueue_one_detached("quiet_src", rebuild_only=True)
     try:
         assert _wait_loading(mgr, task)
-        time.sleep(2.5)                  # 阈值 1s 的 2.5 倍,期间 8 行 STAGE
+        # 负向断言(卡 4 U7):「只打 STAGE 行不被停顿线杀」没有可见信号
+        # (等的是不发生),只能等墙钟;秒数 = 静默线阈值 1s 的 2.5 倍,
+        # 期间子进程以 0.3s 间距打 8 行 STAGE,阈值调小的变异必红。
+        _QUIET_LINE_KEEP_S = 2.5
+        time.sleep(_QUIET_LINE_KEEP_S)
         assert mgr.task_state(task.id) == "loading", \
             f"只打 STAGE 行的子进程被停顿线杀了: state={mgr.task_state(task.id)}"
         assert (task.stage or "").startswith("tick")   # 最后一条 STAGE 已落记录

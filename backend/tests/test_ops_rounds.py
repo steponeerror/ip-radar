@@ -375,6 +375,9 @@ def test_scan_v2_orphans_classifies(rounds, engine_v2_world, monkeypatch):
     变异①靶:startedAt 读回 record.state 旧位 → 引擎真库每行缺该键 → 恒空,红。"""
     import sqlite3 as _sq
     tmp, rid, db = engine_v2_world["tmp"], engine_v2_world["rid"], engine_v2_world["db"]
+    # 每测数据目录夹具(card4 U1)把 IP_RADAR_DATA_DIR 换成了本测 tmp;世界 tmp
+    # 是模块级引擎真库所在地,这里显式切回去(v2_db_path/ops_root 均调用期解析)
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp))
     engine_rec = _read_engine_record(db)
     # 假扫描时刻 = 实时 +17h:引擎 parent 行是真跑落下的(起跑=现在),只有把
     # 「现在」推过 16h 阈值它才算孤儿(真夹具的时间锚点在引擎手里,不造假表)
@@ -468,10 +471,12 @@ def test_scan_v2_db_path_uri_escaping(rounds, ops_env, monkeypatch):
     assert [r["round_id"] for r in rows] == ["2026-11-28-1800-health"]
 
 
-def test_scan_v2_readonly_never_writes(rounds, engine_v2_world):
+def test_scan_v2_readonly_never_writes(rounds, engine_v2_world, monkeypatch):
     """只读纪律(变异④靶):mode=ro URI 打开,库 mtime/字节不变——启动扫描
     对生产库零写(夹具=引擎写的库)。"""
     db = Path(engine_v2_world["db"])
+    # 每测数据目录夹具(card4 U1)换了 IP_RADAR_DATA_DIR,这里显式切回世界 tmp
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(engine_v2_world["tmp"]))
     before = db.read_bytes()
     rows = rounds.scan_v2_orphan_rounds(
         datetime.now(timezone.utc) + timedelta(hours=17))
@@ -483,6 +488,8 @@ def test_scan_v2_filters_subtask_kinds_and_dedupes(rounds, engine_v2_world, monk
     """组7(建议改8):只认轮任务种类(子任务如 model-round 不单列);同一轮号
     只出一行;台账类型列跟着种类走(discover 孤儿行入 discover 列)。"""
     tmp, rid, db = engine_v2_world["tmp"], engine_v2_world["rid"], engine_v2_world["db"]
+    # 每测数据目录夹具(card4 U1)换了 IP_RADAR_DATA_DIR,这里显式切回世界 tmp
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp))
     engine_rec = _read_engine_record(db)
     scan_time = datetime.now(timezone.utc) + timedelta(hours=17)  # parent 行也推过阈值,真测去重
     monkeypatch.setattr(rounds, "_utcnow", lambda: scan_time)  # recover 面同钟
@@ -526,6 +533,8 @@ def test_recover_inflight_reports_v2_orphans_display_only(rounds, engine_v2_worl
     in_flight 原样。夹具=引擎写的库(返工组1)。"""
     import json as _json
     tmp, rid = engine_v2_world["tmp"], engine_v2_world["rid"]
+    # 每测数据目录夹具(card4 U1)换了 IP_RADAR_DATA_DIR,这里显式切回世界 tmp
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp))
     # 同号 v1 轮也在:孤儿面不得改写它(两轮语义面独立)
     d = tmp / "ops" / "rounds" / rid
     d.mkdir(parents=True, exist_ok=True)
