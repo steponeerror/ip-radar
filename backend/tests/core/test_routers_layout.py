@@ -20,6 +20,7 @@ BUCKET_ORDER = ["stream", "query", "sources", "eval", "service", "admin", "ops"]
 
 # 设计 §5.2:函数体里读启动期状态只许这一处(U3 落地 sources 桶时生效)。
 MAIN_IMPORT_WHITELIST = {("sources.py", "_rescan_and_recycle_locked")}
+ALLOWED_ROUTER_OBJECTS = {"router"}
 
 
 def _router_files():
@@ -34,15 +35,19 @@ def _stmt_targets(stmt, module):
     """判定一条 import 语句是否指向 module(「module」「module.xxx」或相对导入到 module)。
 
     ast.Import:alias 名等于 module 或以「module.」开头(覆盖 `import main.app`)。
-    ast.ImportFrom:node.module == module;或 node.level 非零(`from . import main`,
+    ast.ImportFrom:node.module 等于 module 或以「module.」开头;
+    或 node.level 非零(`from . import main`,
     此时 node.module 为 None)且导入名里有 module。
     """
     if isinstance(stmt, ast.Import):
         return any(a.name == module or a.name.startswith(module + ".")
                    for a in stmt.names)
     if isinstance(stmt, ast.ImportFrom):
-        return stmt.module == module or (
-            stmt.level and any(a.name == module for a in stmt.names))
+        # module 或 module.xxx:`from routers.<桶> import …` 的 node.module 是
+        # 「routers.<桶>」,只比等号会让这类语句整条漏掉(2026-12-27 探针实测)。
+        return (stmt.module == module
+                or (stmt.module or "").startswith(module + ".")
+                or (stmt.level and any(a.name == module for a in stmt.names)))
     return False
 
 
@@ -102,8 +107,15 @@ def test_routers_are_built_without_arguments():
 def test_main_imports_only_router_objects_from_bucket_modules():
     src = (BACKEND / "main.py").read_text(encoding="utf-8")
     tree = ast.parse(src, filename="main.py")
+    # 同一个桶可以拆成几条语句 import(main.py 现在是一桶一行),按模块合并后再判。
+    imported = {}
     for module, names in _iter_main_imports_from_routers(tree):
-        assert names == ["router"], f"main.py 从 {module} import 了 {names}"
+        imported.setdefault(module, []).extend(names)
+    assert imported, "main.py 没有任何指向 routers 的 import 语句,守卫没东西可查"
+    for module, names in imported.items():
+        assert "router" in names, f"main.py 没从 {module} import router"
+        assert set(names) <= ALLOWED_ROUTER_OBJECTS, \
+            f"main.py 从 {module} import 了 {names}"
 
 
 def test_each_router_is_one_contiguous_block_in_route_order():
