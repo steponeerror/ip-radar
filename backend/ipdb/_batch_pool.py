@@ -520,7 +520,7 @@ def maybe_key_pool(cpu: int, ram_avail_mb: int,
 
 # ── #1797 T4a-1:建池提成函数 + 运行期换池 ──
 # 原 main.py lifespan 启动段的布局计算与建池逻辑原样搬进 build_pools
-# (lifespan 只调它 + set_pool/set_key_pool + 更新 _ACTIVE_LAYOUT)。
+# (lifespan 只调它 + set_pool/set_key_pool + set_active_layout)。
 class PoolSet(NamedTuple):
     """一次建池的全部产物:两个执行器 + 布局数字。"""
 
@@ -575,9 +575,8 @@ def recycle_pools() -> dict:
     提交会抛 RuntimeError(is_shutdown_error 钉),_stream 走崩池退路。
     build_pools 抛任何异常都不换指针、不关旧池,返回 rebuilt=False 带
     原因(与启动建池失败退回主进程同一条退路)。两个池都没有时返回
-    mode="none"。_ACTIVE_LAYOUT 的更新由 backend/routers/sources.py 的
-    _rescan_and_recycle_locked 做(字典本身留在 main.py;本模块不能
-    import main,会循环)。第 4 张的接口调本函数,返回形状勿改。"""
+    mode="none"。布局字典住本模块(_ACTIVE_LAYOUT),
+    routers/sources.py 经 set_active_layout 更新。第 4 张的接口调本函数,返回形状勿改。"""
     old_pool = get_pool()
     old_key_pool = get_key_pool()
     if old_pool is None and old_key_pool is None:
@@ -610,6 +609,21 @@ def is_shutdown_error(exc: BaseException) -> bool:
     原话钉匹配(测试 25 用真 ThreadPoolExecutor 的真异常;标准库改话
     该测试先红),不手抄字符串构造异常。"""
     return isinstance(exc, RuntimeError) and "after shutdown" in str(exc)
+
+
+# 进程池布局状态(#1797 T4a-1;原住 backend/main.py,#2111 收进本模块:
+# 库层不许 import 应用层,应用层(main lifespan)与路由层(routers/sources)
+# 都经 set_active_layout 原地更新同一个字典)。从创建到终局只原地 .update,
+# 不重新赋值——别的持引用方读到的始终是同一个字典。
+_ACTIVE_LAYOUT: dict = {"n_workers": 1, "m_pool": 1, "source": "auto"}
+
+
+def get_active_layout() -> dict:
+    return dict(_ACTIVE_LAYOUT)
+
+
+def set_active_layout(*, n_workers: int, m_pool: int, source: str) -> None:
+    _ACTIVE_LAYOUT.update(n_workers=n_workers, m_pool=m_pool, source=source)
 
 
 # fan_out_lookup 已删(grill Q7 裁决 2026-10-11:零生产调用 + 签名丢 allowed

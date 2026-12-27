@@ -37,5 +37,5 @@ def test_lifespan_sets_m_from_layout(monkeypatch):
     import asyncio
     async def run():
         async with main.lifespan(main.app):
-            assert main.get_active_layout()["m_pool"] == 3
+            assert bp.get_active_layout()["m_pool"] == 3
     asyncio.run(run())

@@ -122,11 +122,11 @@
         "kind": "func",
         "ref": "ipdb._eval.incident_replay.replay_peeringdb_429_residue"
       },
-      "expectation": "pass=true:残局任务在队窗内持门(设计:不出半份净白判定)且 blocking_reason=warming(跨栈契约字面)、越窗强制放行(残局不楔死)、补账排序缺失源足迹=0 最先(残局先收敛早放行)；防线=_coldstart.ColdStartGate.db_ready(deadline 强制放行,窗 1800/1200/900s 分档,IP_RADAR_COLD_START_TIMEOUT 可覆写) + main.py _catchup_footprint(bbae574e 整改)",
+      "expectation": "pass=true:残局任务在队窗内持门(设计:不出半份净白判定)且 blocking_reason=warming(跨栈契约字面)、越窗强制放行(残局不楔死)、补账排序缺失源足迹=0 最先(残局先收敛早放行)；防线=_coldstart.ColdStartGate.db_ready(deadline 强制放行,窗 1800/1200/900s 分档,IP_RADAR_COLD_START_TIMEOUT 可覆写) + ipdb/_coldstart.py catchup_footprint(bbae574e 整改)",
       "verdict": "gate",
       "track": "baseline",
       "trigger": "change",
-      "provenance": "ADR 0021 决策5; #351; 2026-10-11 demo 机实测(bbae574e 整改 commit); backend/ipdb/_coldstart.py(ColdStartGate); backend/main.py(_catchup_footprint/_startup_warm); #294 门独立模块; backend/ipdb/_eval/incident_replay.py"
+      "provenance": "ADR 0021 决策5; #351; 2026-10-11 demo 机实测(bbae574e 整改 commit); backend/ipdb/_coldstart.py(ColdStartGate/catchup_footprint); _startup_warm 在 backend/main.py; #294 门独立模块; backend/ipdb/_eval/incident_replay.py"
     },
     {
       "id": "incident-replay-reportedip-8888",

@@ -2,10 +2,13 @@
 
 五个用例分别钉:
 1. router 文件顶层不 import main(循环 import 防线);
-2. 函数体内的 import main 只许出现在设计写明白名单的那一处;
+2. 函数体内的 import main 一律不许(#2111 起白名单清空,sources.py
+   改经 _batch_pool.set_active_layout);
 3. 每个 router 都是无参构造(不传 prefix=/dependencies=,第一轮规矩);
 4. main.py 只从各桶模块 import router 这一个名字(不为测试转发桶内名字);
 5. 每个 router 的路由在平面视图里是一段连续区间,router 之间按固定次序。
+另加一条:ipdb/** 任何层级、任何形式都不许 import main(库层不许
+依赖应用层;唯一历史违例 incident_replay.py 已随 #2111 收口)。
 """
 import ast
 import importlib
@@ -19,11 +22,26 @@ ROUTERS_DIR = BACKEND / "routers"
 BUCKET_ORDER = ["stream", "query", "sources", "eval", "service", "admin", "ops"]
 
 # 设计 §5.2:函数体里读启动期状态只许这一处(U3 落地 sources 桶时生效)。
-MAIN_IMPORT_WHITELIST = {("sources.py", "_rescan_and_recycle_locked")}
+MAIN_IMPORT_WHITELIST: set = set()
 
 
 def _router_files():
     return sorted(ROUTERS_DIR.glob("*.py"))
+
+
+def _ipdb_files():
+    return sorted((BACKEND / "ipdb").rglob("*.py"))
+
+
+def test_ipdb_modules_never_import_main_any_level():
+    """库层(ipdb/**)任何层级、任何形式都不许 import 应用层 main。"""
+    offenders = []
+    for path in _ipdb_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if _stmt_targets(node, "main"):
+                offenders.append(path.relative_to(BACKEND).as_posix())
+    assert not offenders, offenders
 
 
 def _bucket_files():
@@ -83,8 +101,6 @@ def test_function_level_main_import_is_whitelisted():
                 if _stmt_targets(sub, "main"):
                     offenders.append((path.name, node.name))
     assert set(offenders) <= MAIN_IMPORT_WHITELIST, offenders
-    # 白名单里的 U3 落点可以暂时还不存在(U0 时 sources 桶还没搬家),
-    # 但只要出现就必须在白名单里。
 
 
 def test_routers_are_built_without_arguments():
