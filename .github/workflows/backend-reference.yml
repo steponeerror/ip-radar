@@ -53,7 +53,7 @@ jobs:
         working-directory: ops
       - run: command -v rg >/dev/null 2>&1 || sudo apt-get install -y -q ripgrep
       # #304③:全量单进程参考跑 tee 留档——下面的 SKIP 计数步从 pytest 输出提取计数
-      # 打进 job 摘要(docs 嵌套仓缺席的静默 skip 判例形=tests/ 根 test_precedent_schema.py
+      # 打进 job 摘要(docs 嵌套仓缺席的静默 skip 判例形=tests/ops/test_precedent_schema.py
       # 模块级 skip,只被本全量跑碰到,门控两步不碰它,故只 tee 本步);pipefail 保
       # pytest 退出码照常呈现。--continue-on-collection-errors(#771)保留:哪天 npm ci
       # 坏了,其余测试照跑,汇总行里照样看得见错误数。

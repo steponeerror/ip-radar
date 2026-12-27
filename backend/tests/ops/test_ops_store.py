@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 # T4 lib.sh ledger_append 首建表头(逐字)
 LEDGER_HEADER = (

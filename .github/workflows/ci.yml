@@ -215,7 +215,7 @@ jobs:
         working-directory: backend
         run: |
           python -m pip install -c constraints.txt -r requirements-dev.txt
-          python -m pytest tests/test_ops_output_contract.py -q -p no:cacheprovider
+          python -m pytest tests/ops/test_ops_output_contract.py -q -p no:cacheprovider
       # 2026-12-11 用户令:只改前端的 PR 不跑后端三档和 ops 单测。这四个文件会读
       # frontend/dist(原来靠 backend / backend_toplevel job 下载产物来跑),分流后
       # 在这里跑,前端产物的约定不断。上一步已装好 backend 依赖,直接用。
@@ -516,15 +516,16 @@ jobs:
       # 文件,此门只面向 CI,本地证红在净工作树里做。
       - name: Repo gates (docs hygiene) — no files written under docs/ (#1541, narrowed by #1549)
         run: test -z "$(find docs -type f 2>/dev/null)" || { find docs -type f 2>/dev/null; exit 1; }
-  # ② backend_toplevel:backend/tests 顶层的测试文件(backend 档自 #557/#614 起对
-  #    tests/core 整目录合跑挡门,另有七个子目录(含 core 共八个);顶层文件
-  #    此前只有不持门的全量参考跑会跑到。#559 票 B 评审修后实测(#609 后本地收集):
-  #    18 个文件,309 条(跳过数以运行为准:network 标记缺省跳、真模型 e2e 无凭证、
+  # ② backend_toplevel:backend/tests/ops 整目录(#2113 起,原 backend/tests
+  #    顶层的测试文件已整体搬进子目录;backend 档自 #557/#614 起对
+  #    tests/core 整目录合跑挡门,另有七个子目录(含 core 共八个);ops 目录
+  #    此前只有不持门的全量参考跑会跑到。搬移后实测(本地收集):
+  #    22 个文件,579 条(跳过数以运行为准:network 标记缺省跳、真模型 e2e 无凭证、
   #    判例 schema 无嵌套 docs 仓)。桥相关用例要 node + ops/node_modules;
   #    2026-12-16 起 backend_toplevel 不 needs frontend(与 backend job 同日解开死边):
   #    读 frontend/dist 的四个文件已挪到 dist_gates job(#1277),路由用例不再依赖前端产物。
   backend_toplevel:
-    # 只改 frontend/** 时跳过(2026-12-11 用户令):backend/tests 顶层的测试是后端面;
+    # 只改 frontend/** 时跳过(2026-12-11 用户令):backend/tests/ops 的测试是后端面;
     # 其中读 frontend/dist 的四个文件已挪到 dist_gates job(#1277)。
     needs: [changes]
     if: needs.changes.outputs.non_frontend == 'true'
@@ -554,12 +555,13 @@ jobs:
         working-directory: ops
       # rg:同上,runner 不预装(首跑 5 条红全是「rg 不可用」)
       - run: command -v rg >/dev/null 2>&1 || sudo apt-get install -y -q ripgrep
-      # 顶层 11 个文件 + #413 的产出契约门(同一 glob,重复跑无害):一个进程整目录合跑
+      # #2113:tests/ops 整目录(原顶层文件 + 更早进 ops 的文件)+ #413 的产出契约门
+      # (同一目录合跑,重复跑无害):一个进程整目录合跑
       # (本机与全量参考跑都是单进程全绿;#557/#614 起 tests/core 整目录挡门,
       # 逐文件跑在夜间参考跑 .github/workflows/backend-reference.yml)
       # -rs:跳过原因进日志,与 ops 侧 TAP 的 # SKIP 同口径
-      - name: Tests — top-level whole-dir (ops store/read/review/ruling/items/detectors/config/rounds, paths, precedent schema)
-        run: python -m pytest tests/test_*.py -q -rs -p no:cacheprovider
+      - name: Tests — tests/ops whole-dir (ops store/read/review/ruling/items/detectors/config/rounds, precedent schema, spawn contract)
+        run: python -m pytest tests/ops -q -rs -p no:cacheprovider
 
   # ③ verify-update-manager:UpdateManager 并发协议的 TLC 形式化全检
   #    (#1106 第二步;技能 = .pi/skills/verify-update-manager/)。只在 changes

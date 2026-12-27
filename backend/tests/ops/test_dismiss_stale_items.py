@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "dismiss-stale-items.py"
+_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "dismiss-stale-items.py"
 _spec = importlib.util.spec_from_file_location("dismiss_stale_items", _SCRIPT)
 _dsi = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_dsi)

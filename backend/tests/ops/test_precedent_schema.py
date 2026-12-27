@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-PRECEDENTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "ops" / "precedents"
+PRECEDENTS_DIR = Path(__file__).resolve().parents[3] / "docs" / "ops" / "precedents"
 # docs 是嵌套独立仓,主仓 .gitignore 排除 → CI checkout 无判例库(2026-10-19 T1 评审
 # Info-① 裁决:无仓即跳过,本地/worktree 符号链接下守真章)。
 if not PRECEDENTS_DIR.is_dir():
