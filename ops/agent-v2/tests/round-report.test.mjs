@@ -613,6 +613,107 @@ test("#2000 retention_status 缺席(旧轮工件):不加行不报错", () => {
   assert.ok(!rep.includes("哈希留档状态"), "键缺席不加行(宁少算)");
 });
 
+// ── #2101:两处留档读数交叉核对(命令行 status --json 对 /api/db-status 那条路)──
+// 逐源只看盘上事实:留档纪元不一样、或一边要人看一边不用管 → 标;
+// 两条时间线豁免(命令行 grace 对那边 behind、命令行 in_flight 对那边 long_running)、
+// unknown、单边缺席、键库纪元不同 → 不标只计数。db_status 块缺席(旧工件)或
+// unavailable(那边没读到)不标、结论档不变。只报不处置,退出码链不动。
+const row = (name, state, keys_epoch, archived_epoch) => (
+  { name, state, keys_epoch, archived_epoch, lag_age_s: null, round_at: null, round_age_s: null, owner_alive: null });
+const db = (rows, warnings = null) => ({ unavailable: null, warnings, rows });
+const cliRs = (sources, reportExtra = {}) => (
+  { ran: true, ok: true, rc: 0, report: { schema: 1, rc: 0, unavailable: null, sources, ...reportExtra } });
+
+const XC_DIR_SENTINEL = (dir, retention_status) => {
+  const p = JSON.parse(fs.readFileSync(path.join(dir, "01-probe-summary.json"), "utf8"));
+  p.retention_status = retention_status;
+  fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify(p));
+  return dir;
+};
+
+// ① db-status 说落后、命令行说已同步 → 不一致行 + 告警句原话行 + 核对行;档「看一眼」
+test("#2101 ① db 说落后命令行说同步 → 逐源一行、告警句原话、结论看一眼(why 逐字)", () => {
+  const rs = cliRs([row("src_a", "synced", 3, 3), row("src_b", "synced", 5, 5)],
+    { db_status: db({ src_a: { state: "behind", archived_epoch: null, keys_epoch: 3, age_s: 2880 },
+      src_b: { state: "ok", archived_epoch: 5, keys_epoch: 5, age_s: 0 } },
+      "哈希留档落后:src_a(键库纪元 3, 留档纪元 None, 已落后 0.8 小时)") });
+  const dir = XC_DIR_SENTINEL(retFix(rs), rs);
+  const rep = renderRet(dir);
+  assert.ok(rep.includes("- 两处读数不一致：src_a(命令行 status 说已同步,键库纪元 3,留档纪元 3;/api/db-status 那边说落后,键库纪元 3,留档纪元 None) — 01-probe-summary.json"), "不一致行逐字");
+  assert.ok(rep.includes("- /api/db-status 的告警句原话:哈希留档落后:src_a(键库纪元 3, 留档纪元 None, 已落后 0.8 小时) — 01-probe-summary.json"), "告警句原话行逐字");
+  assert.ok(rep.includes("- 两处留档读数核对:逐源对过 2 个,不一致的源有 1 个,见「要你看的事」。 — 01-probe-summary.json"), "核对行逐字");
+  assert.ok(!rep.includes("src_b(命令行"), "一致的源不标");
+  const c = conclusion3Tier({ type: "health", dir, stages: [] });
+  assert.equal(c.tier, "看一眼", "不一致 → 至少看一眼(不是失败)");
+  assert.equal(c.why, "两处留档读数不一致的源有 1 个,详见「要你看的事」。");
+});
+
+// ② 命令行说落后、db-status 说正常(纪元不同)→ 反方向也标;与留档落后同在两句拼接
+test("#2101 ② 命令行落后 db 正常 → 标;结论 why 与留档落后句拼接逐字", () => {
+  const rs = cliRs([row("src_a", "behind", 3, 2)],
+    { db_status: db({ src_a: { state: "ok", archived_epoch: 3, keys_epoch: 3, age_s: 0 } }) });
+  const dir = XC_DIR_SENTINEL(retFix(rs), rs);
+  const rep = renderRet(dir);
+  assert.ok(rep.includes("- 两处读数不一致：src_a(命令行 status 说落后,键库纪元 3,留档纪元 2;/api/db-status 那边说正常,键库纪元 3,留档纪元 3) — 01-probe-summary.json"), "反方向不一致行逐字");
+  const c = conclusion3Tier({ type: "health", dir, stages: [] });
+  assert.equal(c.tier, "看一眼");
+  assert.equal(c.why, "哈希留档落后 / 中断 / 进行过久的源有 1 个;两处留档读数不一致的源有 1 个,详见「要你看的事」。");
+});
+
+// ③ 两边一致 → 只多「一致」一行,结论档不变
+test("#2101 ③ 两边一致 → 只写一致行,档位不变,不出不一致行", () => {
+  const rs = cliRs([row("src_a", "synced", 3, 3)],
+    { db_status: db({ src_a: { state: "ok", archived_epoch: 3, keys_epoch: 3, age_s: 0 } }) });
+  const dir = XC_DIR_SENTINEL(retFix(rs), rs);
+  const rep = renderRet(dir);
+  assert.ok(rep.includes("- 两处留档读数一致：逐源对过 1 个。 — 01-probe-summary.json"), "一致行逐字");
+  assert.ok(!rep.includes("两处读数不一致："), "一致时无不一致行");
+  assert.equal(conclusion3Tier({ type: "health", dir, stages: [] }).tier, "不用管");
+});
+
+// ④ 没法比的三种不标只计数;两条时间线豁免;compared 为 0 的写法
+test("#2101 ④ unknown / 单边缺席 / 键库纪元不同不标;grace-behind 与 in_flight-long_running 豁免", () => {
+  const rs = cliRs([row("src_u", "unknown", null, null), row("src_d", "synced", 4, 4), row("src_g", "grace", 3, 2)],
+    { db_status: db({ src_g: { state: "behind", archived_epoch: 2, keys_epoch: 3, age_s: 60 } }) });
+  const dir = XC_DIR_SENTINEL(retFix(rs), rs);
+  const rep = renderRet(dir);
+  assert.ok(rep.includes("- 两处留档读数一致：逐源对过 1 个(另有 2 个没法比)。 — 01-probe-summary.json"), "一致行带没法比计数(单边缺席 src_d + unknown src_u)");
+  assert.ok(!rep.includes("两处读数不一致："), "时间线豁免不标");
+  assert.equal(conclusion3Tier({ type: "health", dir, stages: [] }).tier, "不用管");
+  // 键库纪元不同 → 没法比;只剩 in_flight 对 long_running 同纪元 → 豁免不标
+  const rs2 = cliRs([row("src_x", "in_flight", 3, 3)],
+    { db_status: db({ src_x: { state: "long_running", archived_epoch: 3, keys_epoch: 3, age_s: 9000 } }) });
+  const dir2 = XC_DIR_SENTINEL(retFix(rs2), rs2);
+  const rep2 = renderRet(dir2);
+  assert.ok(rep2.includes("- 两处留档读数一致：逐源对过 1 个。 — 01-probe-summary.json"), "in_flight 对 long_running 豁免");
+  assert.ok(!rep2.includes("两处读数不一致："), "豁免不出不一致行");
+  // 全部没法比:命令行只有 unknown,db 没有行
+  const rs3 = cliRs([row("src_u", "unknown", null, null)], { db_status: db({}) });
+  const dir3 = XC_DIR_SENTINEL(retFix(rs3), rs3);
+  assert.ok(renderRet(dir3).includes("- 两处留档读数核对:这轮没有能逐源对的(命令行读到源 1 个)。 — 01-probe-summary.json"), "全没法比写法");
+});
+
+// ⑤ 那条路没读到(unavailable)→ 只多一行说明,结论档不变
+test("#2101 ⑤ db_status.unavailable → 只写没读到行,不写一致行,档位不变", () => {
+  const rs = cliRs([row("src_a", "synced", 3, 3)],
+    { db_status: { unavailable: "RuntimeError: boom", warnings: null, rows: null } });
+  const dir = XC_DIR_SENTINEL(retFix(rs), rs);
+  const rep = renderRet(dir);
+  assert.ok(rep.includes("- /api/db-status 那条路的留档读数没读到(RuntimeError: boom),这轮没有核对两处读数。 — 01-probe-summary.json"), "没读到行逐字");
+  assert.ok(!rep.includes("两处留档读数一致"), "没读到不出一致行");
+  assert.equal(conclusion3Tier({ type: "health", dir, stages: [] }).tier, "不用管");
+});
+
+// ⑥ 旧工件(没有 db_status 键)→ 不加行、结论档与 #2000 相同(防回归)
+test("#2101 ⑥ 旧工件无 db_status 键 → 不加任何核对行,渲染与今天相同", () => {
+  const rs = cliRs([row("src_a", "synced", 3, 3)]);
+  const dir = XC_DIR_SENTINEL(retFix(rs), rs);
+  const rep = renderRet(dir);
+  assert.ok(!rep.includes("两处留档读数"), "无 db_status 不加核对行");
+  assert.ok(!rep.includes("两处读数不一致："), "无 db_status 不加不一致行");
+  assert.equal(conclusion3Tier({ type: "health", dir, stages: [] }).tier, "不用管");
+});
+
 // ── #1727(设计件 design-1714 §4b):引擎侧失败面读数行 ─────────────
 // Python 侧产键的镜像钉在 backend/tests/test_failure_ledger.py
 // (test_failure_summary_key_names_mirror_round_report_consumer):

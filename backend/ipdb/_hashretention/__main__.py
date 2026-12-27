@@ -6,6 +6,9 @@
 用法错 = argparse 退出 2)。
 status --json(#2000):任何结局 stdout 恰好一行 JSON,退出码不变;忙 /
 不可用 / 出错三种异常也各打一行 JSON(rc 3 / 2 / 1)。
+status --json(#2101) 多一个顶层 db_status 块:/api/db-status 那条路
+(告警句原话 + 逐源行表)在同一进程、同一时刻的读数,出错写 unavailable
+不拖垮 status 本身。
 """
 import argparse
 import contextlib
@@ -29,6 +32,29 @@ from ipdb._hashretention._store import (
     verify,
 )
 from ipdb._sources import _lmdb
+
+
+def _db_status_block() -> dict:
+    """#2101:/api/db-status 那条路的读数,同一进程、同一时刻、不打 HTTP。
+    调用形状照 _registry.get_status(启用的源对象、缺省留档目录)。调会抛异常的
+    _lag_warning_line_impl 而不是 lag_warning_line:后者出错回 None,和「没有告警」
+    分不开,本票要把出错记下来。整块包 try/except:出错只写 unavailable,
+    不许拖垮 status。"""
+    from datetime import datetime, timezone
+    from . import _hook
+    from ipdb import _registry as _reg
+    blk = {"unavailable": None, "warnings": None, "rows": None}
+    try:
+        enabled = list(_reg.default.enabled_sources())
+        root = _hook.default_root()
+        now = datetime.now(timezone.utc)
+        line = _hook._lag_warning_line_impl(enabled, root=root, now=now)
+        blk["warnings"] = line if line is None else str(line)
+        blk["rows"] = _hook.lag_rows(enabled, root=root, now=now)
+    except Exception as exc:         # noqa: BLE001 — db-status 那条路坏了不拖垮 status
+        blk["unavailable"] = f"{type(exc).__name__}: {exc}"[:500]
+        blk["warnings"], blk["rows"] = None, None
+    return blk
 
 
 def _status_json(root) -> int:
@@ -55,6 +81,7 @@ def _status_json(root) -> int:
         if buf.getvalue():            # 库的杂音不进 stdout,转 stderr
             print(buf.getvalue(), file=sys.stderr, end="")
         payload = status_payload(rep, root)
+        payload["db_status"] = _db_status_block()   # #2101:同进程顺带读 db-status 那条路
     print(json.dumps(payload, ensure_ascii=False))
     return payload["rc"]
 

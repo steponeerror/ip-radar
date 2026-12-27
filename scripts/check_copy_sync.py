@@ -1476,6 +1476,44 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "round-report 测试断言的人话句须随规范文案同步(改句子时两处一起改)"},
         ],
     },
+    # #2101:两处留档读数交叉核对(命令行 status 对 /api/db-status 那条路)的三句,
+    # 轮报生成器与断言测试两处同句防漂。
+    {
+        "id": "ops-retention-crosscheck-mismatch",
+        "why": "#2101:两处读数不一致逐源行前缀,轮报生成器与断言测试两处同句防漂",
+        "canonical": {"path": "ops/pipeline-core/pipeline/round-report.mjs",
+                      "literal": "两处读数不一致：",
+                      "text": "两处读数不一致："},
+        "mirrors": [
+            {"path": "ops/agent-v2/tests/round-report.test.mjs", "policy": "literal",
+             "text": "两处读数不一致：",
+             "fix": "round-report 测试断言的人话句须随规范文案同步(改句子时两处一起改)"},
+        ],
+    },
+    {
+        "id": "ops-retention-crosscheck-conclusion",
+        "why": "#2101:两处留档读数不一致的结论子句,轮报生成器与断言测试两处同句防漂",
+        "canonical": {"path": "ops/pipeline-core/pipeline/round-report.mjs",
+                      "literal": "两处留档读数不一致的源有",
+                      "text": "两处留档读数不一致的源有"},
+        "mirrors": [
+            {"path": "ops/agent-v2/tests/round-report.test.mjs", "policy": "literal",
+             "text": "两处留档读数不一致的源有",
+             "fix": "round-report 测试断言的结论子句须随规范文案同步(改句子时两处一起改)"},
+        ],
+    },
+    {
+        "id": "ops-retention-crosscheck-consistent",
+        "why": "#2101:两处留档读数一致行前缀,轮报生成器与断言测试两处同句防漂",
+        "canonical": {"path": "ops/pipeline-core/pipeline/round-report.mjs",
+                      "literal": "两处留档读数一致：",
+                      "text": "两处留档读数一致："},
+        "mirrors": [
+            {"path": "ops/agent-v2/tests/round-report.test.mjs", "policy": "literal",
+             "text": "两处留档读数一致：",
+             "fix": "round-report 测试断言的人话句须随规范文案同步(改句子时两处一起改)"},
+        ],
+    },
 ]
 
 

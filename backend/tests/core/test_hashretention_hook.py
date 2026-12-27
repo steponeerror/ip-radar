@@ -1687,3 +1687,60 @@ def test_status_text_mode_unchanged(tmp_path, monkeypatch, capsys):
     assert hr_main(["status"]) == code
     out = capsys.readouterr().out
     assert out.splitlines() == lines
+
+
+# ── #2101:status --json 附带 /api/db-status 那条路的读数(db_status 块)──
+
+def test_status_json_db_status_block_shape_and_rc(tmp_path, monkeypatch, capsys):
+    """#2101:--json 多 db_status 块(三键),stdout 恰好一行,rc 不变;
+    告警句与逐源行表出自同一次命令、同一时刻(root 同为缺省留档目录)。"""
+    from ipdb._hashretention.__main__ import main as hr_main
+    src, root = _status_fixture(tmp_path, monkeypatch)
+    ptr = _db.ptr_path(_strkeys.keys_base(src))
+    old = time.time() - 7200
+    os.utime(ptr, (old, old))
+    assert hr_main(["status", "--json"]) == 1
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1
+    payload = json.loads(out)
+    assert payload["rc"] == 1
+    assert set(payload["db_status"]) == {"unavailable", "warnings", "rows"}
+    assert payload["db_status"]["unavailable"] is None
+    assert "哈希留档落后:lagging" in payload["db_status"]["warnings"]
+    row = payload["db_status"]["rows"]["lagging"]
+    assert set(row) == {"state", "archived_epoch", "keys_epoch", "age_s"}
+    assert row["state"] == "behind" and row["archived_epoch"] is None
+    assert row["keys_epoch"] == 2
+    st = [r for r in payload["sources"] if r["name"] == "lagging"][0]
+    assert st["keys_epoch"] == 2 and st["archived_epoch"] is None
+
+
+def test_status_json_db_status_error_does_not_break_status(tmp_path, monkeypatch, capsys):
+    """#2101:db-status 那条路出错 → db_status.unavailable 写明异常,
+    其余读数与基线相同(rc / unavailable / ptr_epoch / lag_file /
+    stats_match / 每源 state、keys_epoch、archived_epoch),rc 不变,
+    stdout 仍恰好一行(lag_age_s 这类随时间变的数不比)。"""
+    from ipdb._hashretention.__main__ import main as hr_main
+    from ipdb._hashretention import _hook
+    src, root = _status_fixture(tmp_path, monkeypatch)
+    ptr = _db.ptr_path(_strkeys.keys_base(src))
+    old = time.time() - 7200
+    os.utime(ptr, (old, old))
+    assert hr_main(["status", "--json"]) == 1
+    base = json.loads(capsys.readouterr().out)
+
+    def _boom(*a, **kw):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(_hook, "_lag_warning_line_impl", _boom)
+    assert hr_main(["status", "--json"]) == base["rc"]
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1
+    payload = json.loads(out)
+    assert payload["db_status"] == {"unavailable": "RuntimeError: boom",
+                                    "warnings": None, "rows": None}
+    for k in ("rc", "unavailable", "ptr_epoch", "lag_file", "stats_match"):
+        assert payload[k] == base[k], k
+    for a, b in zip(payload["sources"], base["sources"]):
+        for k in ("name", "state", "keys_epoch", "archived_epoch"):
+            assert a[k] == b[k], (a["name"], k)
