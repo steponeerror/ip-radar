@@ -653,12 +653,12 @@ def test_ensure_ops_detectors_registers_exactly_once(tmp_path):
     """#2014 评审 P2-2:_ensure_ops_detectors 的幂等靠进程级旗标——复位
     旗标后连调两次,terminal hook 只注册一条探测器腿(不重复装配)。
     复位走 _reset_flag 参数缝(私名 patch 基线只许降,#557)。"""
-    import main
+    import startup
     from ipdb._tasks import UpdateManager
     mgr = UpdateManager(resolve_source=lambda n: None,
                         lock_for=lambda n: threading.Lock(),
                         concurrency=1, cost_path=tmp_path / "none.json")
-    main._ensure_ops_detectors(mgr, _reset_flag=True)
-    main._ensure_ops_detectors(mgr)
-    main._ensure_ops_detectors(mgr)
+    startup._ensure_ops_detectors(mgr, _reset_flag=True)
+    startup._ensure_ops_detectors(mgr)
+    startup._ensure_ops_detectors(mgr)
     assert len(mgr.terminal_hooks) == 1

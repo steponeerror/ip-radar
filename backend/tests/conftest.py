@@ -804,8 +804,8 @@ def pytest_collection_modifyitems(config, items):
 # _startup,打桩不影响断言。
 @pytest.fixture
 def no_background_startup(monkeypatch):
-    import main  # 惰性,同上 import main 口径(触发 app 组装)
-    monkeypatch.setattr(main, "_startup", lambda: None)
+    import startup  # 惰性 import;startup 不组装 app,要用 app 的用例自己 import main
+    monkeypatch.setattr(startup, "_startup", lambda: None)
 
 
 # ── 在飞任务泄漏守卫(#1230 方案 B,全套件 autouse)──

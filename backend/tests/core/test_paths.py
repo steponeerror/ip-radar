@@ -120,14 +120,14 @@ def test_main_startup_logs_eval_dir(monkeypatch, tmp_path, caplog):
     # #1754 评审 P2-5:main lifespan 拆出的 _log_eval_dir_startup 接线钉住
     # (INFO 实际路径 + 旧目录不同址时 WARN 提示;行为与内联版一致)
     import logging
-    import main  # noqa: F401  (cwd=backend, 与 test_ops_autoclose 同法)
+    import startup  # noqa: F401  (cwd=backend, 与 test_ops_autoclose 同法)
     legacy = tmp_path / "backend" / "data" / "eval"
     monkeypatch.delenv("IP_RADAR_DATA_DIR", raising=False)
     monkeypatch.delenv("IP_RADAR_EVAL_DIR", raising=False)
     legacy.mkdir(parents=True)
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path / "other-data"))
-    with caplog.at_level(logging.INFO, logger="main"):
-        main._log_eval_dir_startup(legacy)
+    with caplog.at_level(logging.INFO, logger="startup"):
+        startup._log_eval_dir_startup(legacy)
     assert any(r.levelno == logging.INFO
                and "eval report dir:" in r.getMessage()
                for r in caplog.records)

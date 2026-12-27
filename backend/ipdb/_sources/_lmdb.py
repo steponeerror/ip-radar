@@ -1150,7 +1150,7 @@ def close_read_envs() -> int:
     的 _epoch_ratio 体检就是这么读真数据的),就报 "already open in
     this process"(#906 CI 实锤)。根因另一层(测试注册表路径冻在真
     backend/data)已由 conftest 顶部兜底修(tests/conftest.py 顶部);
-    本口是句柄层兜底 + 生产卫生:lifespan shutdown 调它(backend/main.py
+    本口是句柄层兜底 + 生产卫生:lifespan shutdown 调它(backend/startup.py
     的 lifespan finally),退出前释放 mmap 句柄。
     调用前提:在途查询已排空——查询线程还握着 env 时显式 close 是
     _base.py:360-368 记载的文档化段错误/异常路径。uvicorn 缺省停机序

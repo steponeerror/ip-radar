@@ -328,7 +328,7 @@ def _startup_round(*, stop_event: threading.Event | None = None) -> None:
     """启动后第一轮整读(#1130):启动刷新在跑就先等它停下,最多等
     startup_wait_max_s() 秒;等到了或到点了再整读一遍。
     等的原因:启动流程里 _startup_warm() 排刷新和保温线程起跑在同一秒
-    (backend/main.py lifespan),两边抢同一块机械盘时整读从 25 秒拖到
+    (backend/startup.py lifespan),两边抢同一块机械盘时整读从 25 秒拖到
     69–78 秒,期间的查询也慢(11-29 实测 301 个地址 11.8 秒,读完 1.05 秒)。
     stop_event:显式传入叫停事件(测试直接调用时注入,免私有名 patch);
     缺省用线程的 _stop_ev,生产行为不变。"""

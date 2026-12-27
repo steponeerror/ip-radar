@@ -14,6 +14,7 @@ import types
 import pytest
 
 import main
+import startup
 import routers.ops as ops_router
 from ipdb import _background
 
@@ -50,10 +51,10 @@ def test_shutdown_stops_registered_in_reverse_and_waits(monkeypatch, no_backgrou
     monkeypatch.setattr(src_lmdb, "close_read_envs", lambda: order.append("closed"))
 
     from fastapi import FastAPI
-    app = FastAPI(lifespan=main.lifespan)
+    app = FastAPI(lifespan=startup.lifespan)
 
     async def run():
-        async with main.lifespan(app):
+        async with startup.lifespan(app):
             t_a = threading.Thread(target=run_a, daemon=True)
             t_b = threading.Thread(target=run_b, daemon=True)
             t_a.start()
@@ -79,14 +80,14 @@ def test_shutdown_logs_error_for_unfinished(monkeypatch, no_background_startup, 
 
     t = threading.Thread(target=run, daemon=True)
     from fastapi import FastAPI
-    app = FastAPI(lifespan=main.lifespan)
+    app = FastAPI(lifespan=startup.lifespan)
 
     async def run_lifespan():
-        async with main.lifespan(app):
+        async with startup.lifespan(app):
             t.start()
             _background.register(name, gate.set, lambda limit: False)
 
-    with caplog.at_level(logging.ERROR, logger="main"):
+    with caplog.at_level(logging.ERROR, logger="startup"):
         asyncio.run(run_lifespan())
     msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert any("probe-stuck" in m and "5" in m for m in msgs), msgs
@@ -99,7 +100,7 @@ def test_cold_start_thread_registered_and_self_unregisters(monkeypatch):
 
     def fake_start_sampler(stop_event, interval=2.0):
         # 让冷启动线程确定性停在半路(CI 红修,#2067):真机上前面跑过的
-        # 测试会把 main._valve_stop 留成非 None,_ensure_valve_sampler
+        # 测试会把 startup._valve_stop 留成非 None,_ensure_valve_sampler
         # 幂等早退,假采样器根本不被调,线程几微秒跑完自己注销,名单
         # 断言扑空(时序抖动)。所以先 monkeypatch 把 _valve_stop 归零
         # 保证采样器必然走到,再堵在这一个必经点,登记 → 观察 → 放行
@@ -109,11 +110,11 @@ def test_cold_start_thread_registered_and_self_unregisters(monkeypatch):
 
     monkeypatch.setattr(main.manager, "start_valve_sampler", fake_start_sampler)
     saved_deadline = main._cold_gate.deadline
-    saved_valve_stop = main._valve_stop
-    main._valve_stop = None  # 归零保证假采样器必然走到(直赋值,不走 monkeypatch)
+    saved_valve_stop = startup._valve_stop
+    startup._valve_stop = None  # 归零保证假采样器必然走到(直赋值,不走 monkeypatch)
     main._cold_gate.deadline = math.inf
     try:
-        main._startup()
+        startup._startup()
         cold_names = [n for n in _background.names() if n.startswith("cold-start")]
         assert cold_names, "cold-start 未登记进后台登记处"
         name = cold_names[0]
@@ -124,12 +125,12 @@ def test_cold_start_thread_registered_and_self_unregisters(monkeypatch):
         assert not any(th.name == "cold-start" for th in threading.enumerate())
     finally:
         main._cold_gate.deadline = saved_deadline
-        main._valve_stop = saved_valve_stop
+        startup._valve_stop = saved_valve_stop
         release.set()
 
 
 def test_lifespan_finally_has_no_per_module_stop_calls():
-    src = inspect.getsource(main.lifespan)
+    src = inspect.getsource(startup.lifespan)
     for banned in ("stop_seed(", "_ipdb_warm.stop(", "stop_scheduler(",
                    "_scheduler_stop", "_valve_stop.set", "_ipdb_dns_obs.stop("):
         assert banned not in src, f"lifespan 源码里仍有点名串: {banned}"

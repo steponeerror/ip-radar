@@ -543,10 +543,10 @@ def test_terminal_hooks_run_in_registration_order_through_real_task():
 
 def test_ensure_warm_hooks_registers_both_legs_after_existing_hooks(
         monkeypatch):
-    """main._ensure_warm_hooks(#2014 注册制):总开关开时保温两腿注册进
+    """startup._ensure_warm_hooks(#2014 注册制):总开关开时保温两腿注册进
     manager;先注册的探测器腿不丢,终态钩子按注册序调用(探测器在前、
     保温腿在后);批完成钩子指向 warm.on_batch_done。"""
-    import main
+    import startup
     import ipdb._registry as registry
     mgr = _local_manager(_OkSource("x"))
     monkeypatch.setattr(registry, "manager", mgr)
@@ -555,7 +555,7 @@ def test_ensure_warm_hooks_registers_both_legs_after_existing_hooks(
     mgr.register_terminal_hook(lambda td: calls.append(("prev", td)))
     monkeypatch.setattr(warm, "on_task_terminal",
                         lambda td: calls.append(("warm", td)))
-    main._ensure_warm_hooks()
+    startup._ensure_warm_hooks()
     assert warm.on_batch_done in mgr.batch_hooks
     for hook in mgr.terminal_hooks:
         hook({"state": "done", "source": "x"})
@@ -565,7 +565,7 @@ def test_ensure_warm_hooks_registers_both_legs_after_existing_hooks(
 
 def test_ensure_warm_hooks_prev_raises_warm_leg_still_runs(monkeypatch):
     """#2014:前腿抛异常不拖累保温腿(异常各自隔离有证据),不外透。"""
-    import main
+    import startup
     import ipdb._registry as registry
     mgr = _local_manager(_OkSource("x"))
     monkeypatch.setattr(registry, "manager", mgr)
@@ -585,7 +585,7 @@ def test_ensure_warm_hooks_prev_raises_warm_leg_still_runs(monkeypatch):
         warm_ran.set()
 
     monkeypatch.setattr(warm, "on_task_terminal", rec)
-    main._ensure_warm_hooks()
+    startup._ensure_warm_hooks()
     mgr.enqueue_one("x")   # 真任务落终态 → _settle 逐腿调用(隔离在消费侧)
     assert called.wait(1)   # 前腿真被调过(若被静默丢弃,这里先红)
     assert warm_ran.wait(5)   # 终态可先于钩子可见(wait_snapshot 会赢竞态)
@@ -594,15 +594,15 @@ def test_ensure_warm_hooks_prev_raises_warm_leg_still_runs(monkeypatch):
 
 def test_ensure_warm_hooks_idempotent(monkeypatch):
     """lifespan 跑两次不叠加(register_* 对同一函数对象去重,#2014)。"""
-    import main
+    import startup
     import ipdb._registry as registry
     mgr = _local_manager(_OkSource("x"))
     monkeypatch.setattr(registry, "manager", mgr)
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
-    main._ensure_warm_hooks()
+    startup._ensure_warm_hooks()
     first = tuple(mgr.terminal_hooks)
     assert warm.on_task_terminal in first
-    main._ensure_warm_hooks()
+    startup._ensure_warm_hooks()
     assert tuple(mgr.terminal_hooks) == first
     assert mgr.batch_hooks == (warm.on_batch_done,)
 
@@ -633,12 +633,12 @@ def test_batch_done_hook_fires_exactly_once_through_real_batch(monkeypatch):
 
 def test_ensure_warm_hooks_off_touches_nothing(monkeypatch):
     """总开关关着:manager 一个钩子都不注册——与未装本功能完全一样。"""
-    import main
+    import startup
     import ipdb._registry as registry
     mgr = _local_manager(_OkSource("x"))
     monkeypatch.setattr(registry, "manager", mgr)
     monkeypatch.delenv("IP_RADAR_DISK_CACHE_TIER", raising=False)
-    main._ensure_warm_hooks()
+    startup._ensure_warm_hooks()
     assert mgr.terminal_hooks == ()
     assert mgr.batch_hooks == ()
 

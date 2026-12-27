@@ -1668,7 +1668,7 @@ def test_materialize_safe_swallows_and_warns(rounds, ops_env, caplog):
 
 
 def test_lifespan_materializes_derived_files(tmp_path):
-    """#977 启动面:真 lifespan(main.py)过一遍后 ops 树下有 web-search.json
+    """#977 启动面:真 lifespan(startup.py)过一遍后 ops 树下有 web-search.json
     (零 key 基线不建 auth.json);删 lifespan 里 _materialize_ops_derived_files()
     一行本用例红。跑在子进程里(test_startup_service_state 同模式:同进程
     TestClient 真 _startup 会按注册表导入时冻结的数据目录开源的 LMDB 读句柄
@@ -1927,7 +1927,7 @@ def admin_rounds_env(ops_env, fake_agent, auth_env):
     轮 10 条全部中招、修前文件级 154.17s):
 
     - 首条用例:深清一次(≤15s)。跨文件污染只在 lifespan 启动时入队
-      (main.py _startup_warm→enqueue_stale),本文件不进 lifespan,
+      (startup._startup_warm→enqueue_stale),本文件不进 lifespan,
       RefreshScheduler 首扫在 interval(默认 1800s)之后,管理器级测试
       (B/C 节)用的是 _make_manager 自建实例——模块中途不可能有新污染
       进 main.manager,深清一次就够,重复深等是纯重复烧。

@@ -4,7 +4,7 @@
 _progress_event/_done_event;键集与键序的单一出处,#495 之前 done 字面量
 在 8 处各写一遍,#533 自 main.py 迁入);
 前端对侧声明 = frontend/src/api.ts 的 `type StreamEvent`。任何一边改形状、
-或在 main.py / ipdb/_stream.py 重新手写事件字典字面量,这里红。另对拍
+或在 main.py / startup.py / ipdb/_stream.py 重新手写事件字典字面量,这里红。另对拍
 GET /api/lookup/{ip} 响应顶层键集与流 row.result 顶层键集(同形红线:
 LookupResultOut docstring 承诺「与 POST /api/query/stream 每行同构」,
 test_openapi_contract.py::TestFieldOutShape 是同一红线的字段级版本),
@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 import main
+import startup
 import ipdb._stream as stream_mod
 from ipdb._errors import ErrorCode
 from conftest import SAME_ORIGIN
@@ -32,6 +33,7 @@ from conftest import SAME_ORIGIN
 FRONTEND_API_TS = (Path(__file__).resolve().parents[3]
                    / "frontend" / "src" / "api.ts")
 MAIN_PY = Path(main.__file__).resolve()
+STARTUP_PY = Path(startup.__file__).resolve()
 STREAM_PY = Path(stream_mod.__file__).resolve()
 
 EVENT_TYPES = ("start", "row", "progress", "done")
@@ -210,16 +212,16 @@ def test_frontend_backend_parity():
             f"{event}: 后端多出的键 {sorted(only_be)}(豁免表未收录)"
 
 
-# ── main.py / routers/ 事件字面量单出口 ────────────────────────────────────────
+# ── main.py / startup.py / routers/ 事件字面量单出口 ────────────────────────────────────────
 
 def test_no_handwritten_event_literals_outside_constructors():
     """ipdb/_stream.py 里 {"type": "done"/"row"/"progress"} 字典字面量只许
-    出现在三个构造函数定义体内;main.py 和 backend/routers/ 下则一处都
+    出现在三个构造函数定义体内;main.py、startup.py 和 backend/routers/ 下则一处都
     不许有(#533 协议已整体迁出);别处手写 = 单出口破约,报行号(变异③判
     据)。_tasks 的
     SSE done 是另一套协议,不在扫描面。"""
     for src_path, constructor_spans_allowed in (
-            [(STREAM_PY, True), (MAIN_PY, False)]
+            [(STREAM_PY, True), (MAIN_PY, False), (STARTUP_PY, False)]
             + [(p, False) for p in sorted(
                 (MAIN_PY.parent / "routers").glob("*.py"))]):
         tree = ast.parse(src_path.read_text(encoding="utf-8"))

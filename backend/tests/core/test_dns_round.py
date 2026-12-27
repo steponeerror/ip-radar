@@ -125,6 +125,7 @@ def _iter_backend_py_files():
     yield from (_BACKEND / "ipdb").rglob("*.py")
     yield from (_BACKEND / "routers").rglob("*.py")
     yield _BACKEND / "main.py"
+    yield _BACKEND / "startup.py"
 
 
 def test_single_resolver_construction_site():

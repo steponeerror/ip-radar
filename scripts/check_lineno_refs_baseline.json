@@ -8,8 +8,7 @@
   },
   "backend/ipdb/_batch_pool.py": {
    ":89-90": 1,
-   "_sources/_lmdb.py:260": 1,
-   "main.py:645-652": 1
+   "_sources/_lmdb.py:260": 1
   },
   "backend/ipdb/_coldstart.py": {
    "main.py:142-226": 1
