@@ -841,6 +841,47 @@ def test_warning_interrupted_round(tmp_path, monkeypatch):
     assert line is not None and "哈希留档归档中断" in line and "lagging" in line
 
 
+def _default_root_fixture(tmp_path, monkeypatch, name):
+    """#2093 生产调用形态:不传 root,IP_RADAR_DATA_DIR 指进 tmp_path,
+    lag_warning_line 走缺省目录。返回 (src, root)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src = _seed_src(tmp_path, name,
+                    [("md5:" + "a" * 32, _Ev({"classification_type": "c2-server",
+                                             "verdict": "malicious"}))])
+    _commit_store(src)                    # 键库纪元 1
+    root = default_root()
+    return src, root
+
+
+def test_synced_source_default_root_no_warning(tmp_path, monkeypatch):
+    """#2093:不传 root(生产形态 _registry.get_status 的调用方式),缺省
+    目录下已同步的源(archived == keys_epoch)不得报「留档纪元 None」。
+    修前 read_meta(None) 抛 TypeError 被吞成 meta={} → 源被误判 behind。"""
+    src, root = _default_root_fixture(tmp_path, monkeypatch, "insync")
+    write_meta(root, {"format": 1, "sources": {"insync": {"epoch": 1}}})
+    ptr = _db.ptr_path(_strkeys.keys_base(src))
+    old = time.time() - 3600              # 远超 30 分钟宽限:仅靠 meta 判同步
+    os.utime(ptr, (old, old))
+    line = lag_warning_line([src])        # 不传 root = 生产形态
+    assert line is None
+
+
+def test_behind_source_default_root_reports_real_epoch(tmp_path, monkeypatch):
+    """#2093 对称用例:不传 root、源真落后(留档纪元 1 < 键库纪元 2,
+    .ptr mtime 超宽限期)→ 警告句里「留档纪元」是真实整数,不含 None。
+    钉住修完以后缺省目录这条路还走得通。"""
+    src, root = _default_root_fixture(tmp_path, monkeypatch, "lagdef")
+    _commit_store(src)                    # 键库推到纪元 2
+    write_meta(root, {"format": 1, "sources": {"lagdef": {"epoch": 1}}})
+    ptr = _db.ptr_path(_strkeys.keys_base(src))
+    old = time.time() - 3600
+    os.utime(ptr, (old, old))
+    line = lag_warning_line([src])        # 不传 root = 生产形态
+    assert line is not None and "哈希留档落后" in line
+    assert "键库纪元 2" in line and "留档纪元 1" in line
+    assert "None" not in line
+
+
 def test_warning_round_too_long(tmp_path, monkeypatch):
     """#1989 R4 过久句:登记在、pid 是自己、round_at 在 3 小时前
     →「进行过久」(修前无此句)。"""

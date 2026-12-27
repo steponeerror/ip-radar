@@ -358,11 +358,16 @@ def _fmt_hours(seconds: float) -> str:
 
 
 def _lag_warning_line_impl(sources, *, root, now) -> str | None:
+    # 生产唯一调用点 _registry.get_status 不传 root(root=None)。下面三个
+    # 消费方只有 read_lag 自己兜底 None,read_meta(root=None) 会在
+    # meta_path 里 Path(None) 抛 TypeError 被吞成空 meta → 所有源被误判
+    # 「留档纪元 None」(#2093,事实包 §3)。开头统一解析一次,三处共用。
+    target_root = Path(root) if root is not None else default_root()
     names = [getattr(s, "name", None) or getattr(s, "filename", str(s))
              for s in sources]
     parts: list[str] = []
     # 现有的 _lag.json 那句原样保留(真失败带不了错误文本,排最前)
-    lag = read_lag(root)
+    lag = read_lag(target_root)
     failed = [n for n in names if n in lag]
     if failed:
         parts.append(f"哈希留档落后:{', '.join(failed)}")
@@ -371,7 +376,7 @@ def _lag_warning_line_impl(sources, *, root, now) -> str | None:
     # meta 一次读入、全名单共用(review-1995 P3:健康检查 30 秒一打,
     # 别每源各读一遍);读坏了照「无记录」处理。
     try:
-        meta = read_meta(root)
+        meta = read_meta(target_root)
     except Exception:                # noqa: BLE001 — meta 坏不 500
         meta = {}
     interrupted: list[str] = []
@@ -380,7 +385,7 @@ def _lag_warning_line_impl(sources, *, root, now) -> str | None:
     anomaly: list[str] = []
     now_dt = now if now is not None else datetime.now(timezone.utc)
     for s in sources:
-        st = lag_state(s, root=root, now=now_dt, meta=meta)
+        st = lag_state(s, root=target_root, now=now_dt, meta=meta)
         if st is None:
             continue
         # #1999 单元 A:判定次序抽进 _layout.lag_kind(逐源细分状态,
