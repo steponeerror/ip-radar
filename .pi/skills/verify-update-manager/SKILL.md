@@ -20,7 +20,7 @@ Run this skill whenever a change touches any covered file or method listed in th
 
 ## Coverage record and sync commit
 
-- **Sync commit**: `1eac59de` — the #1106 step-3 commit (step-1 fixes `00d4d391` plus only the batch-event `_emit` under the leaf lock `_subs_lock` and two log lines; recorded in `spec/SYNC_COMMIT` with the git blob SHA-1 of each covered file).
+- **Sync commit**: recorded in `spec/SYNC_COMMIT` (line 1 = the commit SHA the model was last confirmed against, then one git blob SHA-1 per covered file; the advance notes inside explain what was re-checked at each move — #1106 step 3, then #1759, #1987, #2055, #2014 follow-ups).
 - **Covered files and functions**:
   - `backend/ipdb/_tasks.py`
     - Enqueue & batch: `enqueue_one`, `enqueue_one_detached`, `_enqueue_one`, `enqueue_batch`, `_enqueue`
@@ -43,7 +43,7 @@ From the repository root:
 
 Options:
 
-- `--all` (default, ~10 s wall on the dev box): sync gate + all 8 invariants in one TLC job over the full state space. If the job reports a violation, each invariant is re-run solo to name the culprit.
+- `--all` (default, ~10 s wall on the dev box): sync gate + all 9 invariants in one TLC job over the full state space. If the job reports a violation, each invariant is re-run solo to name the culprit.
 - `--passing` (~5 s): sync gate + the 3 structural invariants (`TypeOK`, `ValveCountMatchesWorkers`, `SingleSourceMutex`).
 - `--quick` (~5 s): sync gate + the 5 finding invariants — one per defect class fixed in #1106 (serial lane, wedged dispatch, pause/resume, illegal terminal rewrite, batch accounting). Because all invariants now pass, any subset must still explore the whole state space, so `--quick` saves only the 3 structural invariants' per-state checks, not an order of magnitude.
 - `--invariant NAME`: check a single invariant and print its counterexample trace if violated.
