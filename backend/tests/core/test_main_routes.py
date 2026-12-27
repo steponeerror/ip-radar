@@ -884,7 +884,7 @@ def test_read_upload_capped_aborts_mid_stream():
     import asyncio
     import pytest
     from fastapi import HTTPException
-    from main import _read_upload_capped
+    from routers.stream import _read_upload_capped
 
     class _FakeFile:
         def __init__(self, chunks):
@@ -906,7 +906,7 @@ def test_read_upload_capped_aborts_mid_stream():
 
 def test_upload_first_cols_utf8_sig_bom_decoded_away():
     """#1152-1:utf-8-sig(BOM 开头)保存的文件,首键不再带 BOM 判无效。"""
-    from main import _decode_upload_lines, _upload_first_cols
+    from routers.stream import _decode_upload_lines, _upload_first_cols
     from ipdb._cidr import expand_inputs
     content = "8.8.8.8,comment\n1.1.1.1,other\n".encode("utf-8-sig")
     lines = _decode_upload_lines(content)
@@ -919,7 +919,7 @@ def test_upload_first_cols_utf8_sig_bom_decoded_away():
 
 def test_upload_first_cols_uppercase_csv_suffix_reads_first_column():
     """#1152-2:大写 .CSV 后缀同样走首列路径。"""
-    from main import _upload_first_cols
+    from routers.stream import _upload_first_cols
     assert _upload_first_cols(
         "8.8.8.8,comment\n9.9.9.9,x", "ips.CSV") == (["8.8.8.8", "9.9.9.9"], 2)
     # 小写 .csv 与无后缀行为不变
@@ -929,7 +929,7 @@ def test_upload_first_cols_uppercase_csv_suffix_reads_first_column():
 
 def test_upload_route_uppercase_csv_bom_first_key_accepted():
     """#1152-P2:路由级 —— 带 BOM 的大写 .CSV 上传,首键被接受(无效行数 0)。
-    覆盖 backend/main.py 路由里 _decode_upload_lines + _upload_first_cols 两处调用点(#991 合流后首列解析改走标准库 csv.reader)。"""
+    覆盖 backend/routers/stream.py 路由里 _decode_upload_lines + _upload_first_cols 两处调用点(#991 合流后首列解析改走标准库 csv.reader)。"""
     client = _client_ready()
     content = "8.8.8.8,comment\n1.1.1.1,other\n".encode("utf-8-sig")
     resp = client.post("/api/upload/stream",
@@ -959,13 +959,13 @@ def test_read_body_capped_allows_under_and_rejects_over():
     import asyncio
     import pytest
     from fastapi import HTTPException
-    import main
+    import routers.stream
 
     got = asyncio.run(
-        main._read_body_capped(_FakeStreamRequest([b'{"a":', b' 1}']), 100))
+        routers.stream._read_body_capped(_FakeStreamRequest([b'{"a":', b' 1}']), 100))
     assert got == b'{"a": 1}'
     with pytest.raises(HTTPException) as ei:
-        asyncio.run(main._read_body_capped(
+        asyncio.run(routers.stream._read_body_capped(
             _FakeStreamRequest([b"x" * 60]), 50))
     assert ei.value.status_code == 413  # #1769:路由内超限同换 413
 
@@ -973,7 +973,7 @@ def test_read_body_capped_allows_under_and_rejects_over():
 def test_query_stream_chunked_json_over_cap_rejected():
     """集成:query body 超过路由内封顶即 400(模拟 chunked 绕过 CL 中间件:
     TestClient 一定带 Content-Length,故缩小 cap 触发路由内同一条封顶路径)。"""
-    import main as m
+    import routers.stream as m
     client = _client_ready()
     old_cap = m.MAX_UPLOAD_BYTES
     m.MAX_UPLOAD_BYTES = 16
@@ -1133,7 +1133,7 @@ def test_upload_first_cols_does_not_materialize_rows(monkeypatch):
     新行」两行(有界常数);list() 物化时全部行同时存活,峰值与
     总行数成正比(本例 1000 行 → 峰值 1000)。判据 peak <= 2。"""
     import csv as csv_mod
-    import main
+    import routers.stream
     state = {"alive": 0, "peak": 0}
     real_reader = csv_mod.reader
 
@@ -1152,7 +1152,7 @@ def test_upload_first_cols_does_not_materialize_rows(monkeypatch):
 
     monkeypatch.setattr(csv_mod, "reader", tracking_reader)
     content = "".join(f"10.0.0.{i % 256},c{i}\n" for i in range(1000))
-    first_cols, truncated = main._upload_first_cols(content, "ips.csv")
+    first_cols, truncated = routers.stream._upload_first_cols(content, "ips.csv")
     assert first_cols == [f"10.0.0.{i % 256}" for i in range(1000)]
     assert truncated == 1000
     assert state["peak"] <= 2
