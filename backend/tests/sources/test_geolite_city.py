@@ -117,6 +117,25 @@ def test_download_rejects_unopenable_mmdb_keeps_old_file(tmp_path):
     assert not (tmp_path / "geolite_city.mmdb.tmp").exists()
 
 
+def test_download_rejects_head_truncated_mmdb_keeps_old_file(tmp_path):
+    """头部截断(#2033):截掉前 16 字节后 open_database 仍开得开、node_count
+    也对,但搜索树坏,harvest 第一条就抛 search tree is corrupt——落盘前
+    试读第一条网络拦下。走 s.download(min_node_count=100) 而不是缺省:
+    样件 node_count=200 过不了生产下限 _MIN_NODE_COUNT=3_000_000,不调低
+    下限会先被下限拒(only 200 mmdb nodes),测不到这个缺口。"""
+    s = _dl_src(tmp_path)
+    old = FIXTURE.read_bytes()
+    s._path.write_bytes(old)
+    bad = old[16:]
+    with unittest.mock.patch(
+            "ipdb._sources._download.urllib.request.urlopen",
+            lambda req, timeout=120: _Resp(bad)):
+        with pytest.raises(RuntimeError, match="cannot open mmdb"):
+            s.download(min_node_count=100)
+    assert s._path.read_bytes() == old
+    assert not (tmp_path / "geolite_city.mmdb.tmp").exists()
+
+
 def test_download_rejects_empty_mmdb_keeps_old_file(tmp_path):
     """零字节件:maxminddb 3.3.0 MODE_AUTO(生产路径,C 扩展在)对空文件抛
     InvalidDatabaseError(2026-12-25 探针实测;MODE_MMAP 纯 Python 路径才抛

@@ -108,7 +108,7 @@ class DbIpCitySource(Source):
         def _validate(path):
             # #2015 落盘前校验(在 scratch 上,经 download_file 的 validate=
             # 钩子):gzip 模块读到底自动验 CRC32 + ISIZE,截断抛 EOFError、
-            # 篡改抛 BadGzipFile(现行 read(64) 试开对「合法 gzip 外壳 +
+            # 篡改抛 BadGzipFile(改前 read(64) 试开对「合法 gzip 外壳 +
             # 内容截断」放行,facts-2015 §5.2 实测);同时数行,低于
             # _MIN_ROWS 拒收。此前是先 os.replace 落盘、后试开、坏了
             # unlink——那时旧件已被顶掉,坏件一来旧件也没了,与

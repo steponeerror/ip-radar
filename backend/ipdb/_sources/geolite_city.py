@@ -61,8 +61,15 @@ class GeoLiteCitySource(Source):
             try:
                 reader = maxminddb.open_database(path)
                 node_count = reader.metadata().node_count
+                # #2033:再试读第一条网络。头部被截的件开得开、node_count
+                # 也对(2026-12-26 实测真件截 1/16 字节:开得开、
+                # node_count 4,126,388,迭代第 0 条抛),但搜索树坏,
+                # harvest 第一条就抛——落盘前拦下。在 try 里读,finally
+                # 关 reader 前完成。
+                next(iter(reader), None)
             except (maxminddb.InvalidDatabaseError, OSError, EOFError) as exc:
-                # 只包库打不开(坏魔数/空件/mmap 读失败);其余异常原样
+                # 包库打不开(坏魔数/空件/mmap 读失败)和搜索树坏
+                # (#2033 试读第一条网络抛 InvalidDatabaseError);其余异常原样
                 # 上抛,账本才能记成 disk / memory 而不是 parse。
                 raise RuntimeError(
                     f"geolite_city: cannot open mmdb ({exc}); "

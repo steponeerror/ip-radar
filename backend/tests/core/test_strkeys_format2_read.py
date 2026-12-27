@@ -382,7 +382,10 @@ def test_iter_keys_yields_what_scan_collects(tmp_path):
         base = tmp_path / f"b{fmt}.csv.strkeys.lmdb"
         _make_store(base, fmt)
         got = list(_strkeys.iter_canonical_keys(base))
-        assert sorted(set(got)) == sorted(_strkeys.scan_canonical_keys(base))
+        # 字面期望(从 _make_store 的行推出):三个规范键,dup 两行各产出一次
+        # (review-2104 F2:原先对拍 scan_canonical_keys,R2 后恒真)
+        assert sorted(set(got)) == ["dup.example", "third.example",
+                                    "ünïcode.example"]
         # 同一键两行证据就产出两次;去重是调用方的事
         assert got.count("dup.example") == 2
 
@@ -404,8 +407,8 @@ def test_iter_keys_abandon_midway_leaves_store_usable(tmp_path):
     gen = _strkeys.iter_canonical_keys(base)
     next(gen)
     gen.close()                 # 读事务还开着就弃用
-    assert sorted(set(_strkeys.iter_canonical_keys(base))) == sorted(
-        _strkeys.scan_canonical_keys(base))
+    assert sorted(set(_strkeys.iter_canonical_keys(base))) == [
+        "dup.example", "third.example", "ünïcode.example"]   # 字面期望(review-2104 F2)
     assert len(_strkeys.read_rows(base, "dup.example")) == 2   # 同一张强表的句柄还能点查
 
 

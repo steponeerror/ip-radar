@@ -90,6 +90,7 @@ import itertools
 import json
 import mmap
 import os
+import resource
 import shutil
 import subprocess
 import sys
@@ -294,6 +295,62 @@ class _SetKeys:
 
     def close(self) -> None:
         pass
+
+
+def _proc_mb(path: str, field: str):
+    """从 /proc 文件里读一个 kB 字段换算成 MB;读不到返回 None(阶段行打 n/a)。"""
+    try:
+        with open(path) as f:
+            for line in f:
+                if line.startswith(field):
+                    return int(line.split()[1]) / 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+class _StageMeter:
+    """末尾一行阶段读数(#1996 R3,2026-12-27 所有者裁「ok按推荐来」):
+    mem_ticket 小票只给整进程的峰与总时长,不分阶段;生产第一次快照只有
+    一次机会留下「键集 / 采样 / 回放各花多久」的数,事后补要再跑 12–18
+    分钟。匿名内存(RssAnon)与可用内存(MemAvailable)在阶段边界取样,
+    取样给峰的下界、谷的上界,行里只写量到的本身;sort 子进程峰取
+    RUSAGE_CHILDREN 的 ru_maxrss(Linux 专用,取数处判 sys.platform;
+    没起过子进程 = n/a);
+    测试注入内存键集视图时键集段没跑,时长也是 n/a。行格式照设计件
+    §7 的样例,现有输出没有别的代码解析(design §7 R3 事实段核过)。"""
+
+    def __init__(self):
+        self.keyset_s = None      # main 在建磁盘键集时填;注入键集时留 None
+        self._anon_peak = None
+        self._avail_min = None
+
+    def mark(self):
+        a = _proc_mb("/proc/self/status", "RssAnon:")
+        if a is not None and (self._anon_peak is None or a > self._anon_peak):
+            self._anon_peak = a
+        v = _proc_mb("/proc/meminfo", "MemAvailable:")
+        if v is not None and (self._avail_min is None or v < self._avail_min):
+            self._avail_min = v
+
+    def line(self, sample_s, replay_s) -> str:
+        def sec(s):
+            return "n/a" if s is None else f"{s:.1f}s"
+
+        child_kb = 0
+        if sys.platform == "linux":
+            try:
+                child_kb = resource.getrusage(
+                    resource.RUSAGE_CHILDREN).ru_maxrss
+            except (OSError, ValueError):
+                child_kb = 0
+        anon = "n/a" if self._anon_peak is None else f"{self._anon_peak:.0f}"
+        avail = "n/a" if self._avail_min is None else f"{self._avail_min:.0f}"
+        child = "n/a" if child_kb <= 0 else f"{child_kb / 1024:.0f}"
+        return (f"(stages: keyset {sec(self.keyset_s)} sample {sec(sample_s)} "
+                f"replay {sec(replay_s)} | python anon (boundary samples) "
+                f"{anon} MB | sort child peak {child} MB | mem available "
+                f"(boundary samples) {avail} MB)")
 
 
 def _key_view(sources, keysets):
@@ -553,8 +610,11 @@ def _write_snapshot(path: Path, head: dict,
         raise
 
 
-def _snapshot(args, sources, epochs, keysets, replay) -> int:
+def _snapshot(args, sources, epochs, keysets, replay, meter) -> int:
+    t0 = time.perf_counter()
     sample, pair = _sample(sources, keysets)
+    sample_s = time.perf_counter() - t0
+    meter.mark()               # 采样 → 回放的阶段边界(review-2104 F1)
     head = {
         "asof": ASOF,
         "epochs": dict(sorted(epochs.items())),
@@ -584,18 +644,20 @@ def _snapshot(args, sources, epochs, keysets, replay) -> int:
     # 循环里剩下的只有一次 yield 和文件写,不计入;数值比旧口径略小。
     print(f"snapshot -> {args.snapshot} "
           f"({len(sample)} keys, lookup wall {replay_s:.1f}s)")
+    meter.mark()
+    print(meter.line(sample_s, replay_s))
     return 0
 
 
-def _compare(args, sources, epochs, keysets, replay) -> int:
+def _compare(args, sources, epochs, keysets, replay, meter) -> int:
     fr = _Framer(Path(args.compare))
     try:
-        return _compare_open(args, sources, epochs, keysets, replay, fr)
+        return _compare_open(args, sources, epochs, keysets, replay, fr, meter)
     finally:
         fr.close()
 
 
-def _compare_open(args, sources, epochs, keysets, replay, fr) -> int:
+def _compare_open(args, sources, epochs, keysets, replay, fr, meter) -> int:
     base = _read_head(fr)
     ok = True
     # 「快照里有键、现在读出 0 个」= 漂移,迁移模式下也判(#1866 a):
@@ -626,7 +688,10 @@ def _compare_open(args, sources, epochs, keysets, replay, fr) -> int:
         print(f"1. epochs identical: {len(epochs)} keyed source(s)")
 
     keys: list[str] = base["keys"]
+    t0 = time.perf_counter()
     _sample_now, pair = _sample(sources, keysets)
+    sample_s = time.perf_counter() - t0
+    meter.mark()               # 采样 → 回放的阶段边界(review-2104 F1)
     # #1971(E-1 读数:smet_nrd only_A=780,133、共同键 value_diff=0):
     # 键集差 = 两侧数据时间不同(如日文件滚动),不是读者差异;
     # 只记录并归因,不再判 DATA DRIFT。判据 2 / 4 只对共同键
@@ -839,6 +904,10 @@ def _compare_open(args, sources, epochs, keysets, replay, fr) -> int:
     # (与 --snapshot 行一致);循环里多出来的定界和分类不再计入。
     print(f"(replay wall {replay_s:.1f}s, {len(common)} keys, "
           f"epoch_change={'allowed' if args.allow_epoch_change else 'no'})")
+    # R3 阶段读数:判完打一行(#1996),漂移早退的路径不留(没走完各阶段,数没意义;
+    # review-2104 F3 主会话裁:留到生产首跑后再看)
+    meter.mark()
+    print(meter.line(sample_s, replay_s))
     # 退码优先级(review-1980-r2 P2-2):红键(读者差异)先报,退 1;
     # 归因 / 样本更替占多数(面不合适)退 2 在后。
     if not ok:
@@ -873,11 +942,16 @@ def main(argv: list[str] | None = None, *, sources=None, epochs=None,
 
     # 键集视图:生产 = 磁盘上的排序文件(#1996);测试 = 注入的 dict。用完就关、临时目录就删。
     # 从这里起 keysets 是视图(_SetKeys / _DiskKeys),不再是测试接缝传进来的 dict
+    meter = _StageMeter()
+    t0 = time.perf_counter()
     keysets, work = _key_view(sources, keysets)
+    if work is not None:
+        meter.keyset_s = time.perf_counter() - t0
+        meter.mark()
     try:
         if args.snapshot:
-            return _snapshot(args, sources, epochs, keysets, replay)
-        return _compare(args, sources, epochs, keysets, replay)
+            return _snapshot(args, sources, epochs, keysets, replay, meter)
+        return _compare(args, sources, epochs, keysets, replay, meter)
     finally:
         keysets.close()
         if work is not None:
