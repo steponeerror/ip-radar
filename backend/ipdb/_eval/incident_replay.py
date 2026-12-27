@@ -309,7 +309,7 @@ def replay_peeringdb_429_residue() -> dict:
         "peeringdb-429-residue",
         "peeringdb 429 限流后 0 文件,任务在队即持查询门 503(2026-10-11 "
         "demo 机实测,bbae574e 整改)",
-        "_coldstart.ColdStartGate.db_ready(deadline 强制放行)+ main.py "
+        "_coldstart.ColdStartGate.db_ready(deadline 强制放行)+ "
         "_coldstart.catchup_footprint(缺失=0 最先入队)",
         checks)
 

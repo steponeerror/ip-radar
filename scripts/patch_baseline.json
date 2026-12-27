@@ -1,7 +1,7 @@
 {
   "total": 189,
   "by_form": {
-    "monkeypatch_setattr_obj": 121,
+    "monkeypatch_setattr_obj": 120,
     "monkeypatch_setattr_str": 9,
     "patch": 60
   },
