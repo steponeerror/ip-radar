@@ -14,7 +14,7 @@
   = spec §2 钉住);无数据文件不产(无内容年龄证据);幂等二次零写;
   目录型源内容 mtime = 目录内最新文件(_read_mtime 同源,2026-10-03
   线上判例:重写子文件不改目录 mtime);
-- _tasks 旁挂零侵入:on_terminal 默认 None;回调吃 to_dict() 只读快照、
+- _tasks 旁挂零侵入:终态钩子默认空名单;回调吃 to_dict() 只读快照、
   每任务恰一次(_settled 幂等);回调抛错全吞,任务状态机/批次计数不变;
   真探测器装配后任务照常失败且条目即时出现(spec 验收面);
 - scheduler on_scan 旁挂:扫描尾回调 (sources, now),默认 None 位等价。
@@ -468,7 +468,7 @@ def _wait_terminal(mgr, timeout=5, *, wait_batch=False):
     唤醒源覆盖相位转移(_set_state)与终态记账(_settle 尾 _notify_lifecycle);
     wait_batch=True 额外要求 _active_batch 已清槽(_maybe_finish_batch 把
     批次置 done 后 _active_batch=None),即批次收口已完成;注意 _maybe_finish_batch
-    在 _settle 里早于 on_terminal 回调执行,断言回调结果仍须配合 _HookWaiter
+    在 _settle 里早于终态钩子回调执行,断言回调结果仍须配合 _HookWaiter
     或 Event 等待。"""
 
     def _all_terminal(snap):
@@ -484,7 +484,7 @@ def _wait_terminal(mgr, timeout=5, *, wait_batch=False):
 
 
 class _HookWaiter:
-    """on_terminal 回调等待(#1037):回调在 worker 线程毫秒级尾随终态
+    """终态钩子回调等待(#1037):回调在 worker 线程毫秒级尾随终态
     _set_state,只等任务状态就断言 seen 会竞态。锁内追加 + notify_all;
     wait(count) 等到 len >= count,超时返回当前副本(不截断——若生产侧
     多调/漏调,assert len(seen) == n 仍能抓住)。"""

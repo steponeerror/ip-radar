@@ -247,7 +247,7 @@ def test_record_mode_no_raise_writes_and_counts(monkeypatch, caplog, mgr):
 
 def test_record_mode_refuses_terminal_departure(monkeypatch, caplog, mgr):
     """返工评审第 2 条:记录模式下从 done 出发的写入拒写——记日志 + 计数,
-    字段不被覆盖(终态下游:_settle 已记账、on_terminal 已旁挂、调度器按
+    字段不被覆盖(终态下游:_settle 已记账、终态钩子已旁挂、调度器按
     failed 升退避、告警按 state == failed 读,覆盖 done → failed 会造出一条
     假告警)。拒写清单 = 终态三态;cancelled 也在列(#488 评审建议改 2,主
     会话采纳)——从它出发的写入只可能来自竞态,放写会把已取消任务翻回在飞

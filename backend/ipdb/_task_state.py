@@ -18,7 +18,7 @@ _tasks.py ↔ _scheduler.py 互相引用成环)。本模块只依赖标准库。
        ILLEGAL_TRANSITION_LOG_PREFIX,日后接告警的锚)+ 计数。写不写分两种
        (#484 返工,评审第 2 条;#488 评审建议改 2 把 cancelled 并入,2026-11-28):
        从终态 done/failed/cancelled 出发的写入**拒写**——终态的下游(_settle
-       记账、on_terminal、调度器按 failed 升退避、告警渲染)都按终态消费,
+       记账、终态钩子(_terminal_hooks)、调度器按 failed 升退避、告警渲染)都按终态消费,
        覆盖会造出一条假 failed 告警;从 cancelled 出发还会把已取消任务翻回
        在飞(重新压住查询门)。其余非法写入**照写**——非终态任务若不写
        可能被留在在飞态,查询门和批次都会卡住。
@@ -168,8 +168,8 @@ ILLEGAL_TRANSITION_LOG_PREFIX = "illegal-state-transition"
 
 # 记录模式下「拒写」的出发态 = 终态三态(done/failed/cancelled;#484 返工
 # 评审第 2 条,#488 评审建议改 2 把 cancelled 并入,主会话采纳 2026-11-28)。
-# 理由与 done/failed 一字不差:出发态已是终态,_settle/批次计数/on_terminal
-# 都已做完,拒写不会把任务留在在飞态(没有卡死面);而放写的代价是状态
+# 理由与 done/failed 一字不差:出发态已是终态,_settle/批次计数/终态钩子
+# (_terminal_hooks)都已做完,拒写不会把任务留在在飞态(没有卡死面);而放写的代价是状态
 # 能离开终态——本票清边后,从 cancelled 出发的写入只可能来自残余竞态
 # (写点条件是正门,非原子先读后写的窗口见 #488 评审记一笔 2),放写会
 # 把已取消任务翻回在飞(cancelled → downloading 重新压住查询门,下载再抛
