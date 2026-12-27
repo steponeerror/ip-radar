@@ -200,11 +200,16 @@ def test_add_skill_registration_tail_splits_machine_and_hand():
     route_a = text.split("## Route A")[1].split("## Phase 2")[0]
     for needle in (
         "`python3 scripts/check_source_counts.py --fix` writes the README / GLOSSARY / social-preview SVG source counts",
+        "then re-checks and prints the hand list",
         "the metadata snapshot rows",
         "the `infra_noise_filter` declarer row",
         "*Hand-done, each one:*",
+        "Three kinds of pin",
+        "the ticket note on a declarer row",
     ):
         assert needle in route_a, f"卡 2 U5(#2029):Route A 第 5 步缺这句:{needle}"
+    assert "it writes no `🔑` / `*` either — add both by hand" in text, \
+        "卡 2 U5(#2029):SKILL 缺 --fix 写的声明源手册行同样缺 🔑 / * 的提示(review-2098 P2-1)"
     assert "the roster test + metadata" not in route_a, \
         "卡 2 U5(#2029):Route A 第 5 步还留着旧的一串手写清单(the roster test + metadata …)"
     phase4 = text.split("## Phase 4")[1]
@@ -213,3 +218,5 @@ def test_add_skill_registration_tail_splits_machine_and_hand():
     assert 0 <= fix_at < gate_at, "卡 2 U5(#2029):Phase 4 命令块要先跑 --fix 再跑默认门"
     assert "node ../scripts/render_readme_diagrams.mjs" in phase4, \
         "卡 2 U5(#2029):Phase 4 命令块要重出两张管线示意图(--fix 不改生成物)"
+    assert "the three pinned test files go red first" in phase4, \
+        "卡 2 U5(#2029):Phase 4 全量行注释要说明加源后钉测试先红、--fix 后重跑(review-2098 P2-3)"
