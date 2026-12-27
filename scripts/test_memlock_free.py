@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+EXIT_DISK = 79  # 盘门拒绝起跑的退出码,与 memlock.sh 里 exit_disk 一行对应(#2040)
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "memlock.sh"
 
@@ -42,6 +44,23 @@ def run_script(env, *args):
         capture_output=True,
         text=True,
         timeout=60,
+    )
+
+
+def _bytes_file(tmp_path, n) -> Path:
+    """写一个整数的文件,给 MEMLOCK_FREE_FILE 注入盘余量读数。"""
+    p = tmp_path / "free.txt"
+    p.write_text(str(n))
+    return p
+
+
+def _run(args, env_extra):
+    """跑 memlock.sh 盘门测试专用:env_extra 里带 _tmp_path,其余叠在 base_env 上。"""
+    tmp_path = env_extra["_tmp_path"]
+    env = base_env(tmp_path)
+    env.update({k: v for k, v in env_extra.items() if k != "_tmp_path"})
+    return subprocess.run(
+        ["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=120
     )
 
 
@@ -200,3 +219,48 @@ def test_real_wsl_probe_reads_host_disk(tmp_path):
     assert r.returncode == 0, r.stderr
     got = int(r.stdout.strip())
     assert abs(got - want) < want * 0.02, f"{got} vs statvfs {want}"
+
+
+# ---------- 盘门(#2040 u2b) ----------
+
+
+def test_gate_refuses_below_min_free(tmp_path):
+    # 第一次门在等锁排队之前就判,所以不依赖机器上有没有空槽
+    env = {"_tmp_path": tmp_path}
+    _bytes_file(tmp_path, 10_000_000_000)
+    ran = tmp_path / "ran"
+    r = _run(
+        ["--min-free-gb", "20", "--wait", "20", "--min-avail", "0",
+         "--", "bash", "-c", f"echo RAN > '{ran}'"],
+        env,
+    )
+    assert r.returncode == EXIT_DISK, r.stderr
+    assert not ran.exists()
+    assert f"退出 {EXIT_DISK}" in r.stderr
+    assert "python3 scripts/dev_scratch.py plan" in r.stderr
+    assert "python3 scripts/dev_scratch.py apply --yes" in r.stderr
+
+
+def test_reserve_gb_raises_floor(tmp_path):
+    env = {"_tmp_path": tmp_path}
+    _bytes_file(tmp_path, 25_000_000_000)
+    ran = tmp_path / "ran"
+    r = _run(
+        ["--min-free-gb", "20", "--reserve-gb", "10",
+         "--", "bash", "-c", f"echo RAN > '{ran}'"],
+        env,
+    )
+    assert r.returncode == EXIT_DISK, r.stderr
+    assert not ran.exists()
+    assert "其中预计写入 10.0G" in r.stderr
+
+
+def test_bad_min_free_or_reserve_exit_77(tmp_path):
+    env = {"_tmp_path": tmp_path}
+    for bad in (
+        ["--min-free-gb", "abc", "--", "true"],
+        ["--min-free-gb", "", "--", "true"],
+        ["--reserve-gb", "-1", "--", "true"],
+    ):
+        r = _run(bad, env)
+        assert r.returncode == 77, f"{bad}: {r.stderr}"
