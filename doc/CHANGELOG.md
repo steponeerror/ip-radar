@@ -663,8 +663,8 @@
 - `key_replay.py`:键集合逐源外排到磁盘、回放结果逐键落盘,`--snapshot` 的峰值常驻内存约 2.8 GB → 约 1 GB,匿名内存 187 MB;快照文件字节不变(#1996)
 - `key_replay.py`: key sets spill to disk and replay results stream into the snapshot file; peak resident memory ~2.8 GB → ~1 GB (anonymous 187 MB), snapshot bytes unchanged (#1996)
 ### Fixed 修复
-- **db-status 的哈希留档警告句不再对已同步源报「留档纪元 None」(#2093)**:`/api/db-status` 此前对已同步的哈希源也拼出「哈希留档落后:…(键库纪元 N, 留档纪元 None, 已落后 N 小时)」——生产调用不传 root,`read_meta(None)` 抛 TypeError 被静默吞成空 meta,所有源被误判落后;修后警告句只在源真落后时出现,数字是真的。
-- "The db-status hash-retention warning no longer reports '留档纪元 None' for synced sources (#2093)": the production call passed no root, `read_meta(None)` raised a TypeError that was silently swallowed into an empty meta, flagging every source as behind; the warning now appears only for genuinely lagging sources, with real numbers.
+- **db-status 的哈希留档警告不再对已同步的源报「留档纪元 None」(#2093)**:此前每个哈希源都被写成落后;现在警告只在源真落后时出现,纪元和小时数都是真的。
+- "The db-status hash-retention warning no longer reports '留档纪元 None' for synced sources (#2093)": every source used to be flagged as behind; the warning now appears only for genuinely lagging sources, with real epochs and hours.
 - **运营报告:锚巡检失败时「没做的检查」写清原因,不再说「原因工件缺席」(#2058)**:锚巡检命令失败而降级时,报告此前写「状态 degraded(原因工件缺席)」,而工件其实在;现在出一句人话,原始原因留在括注里。
 - "Ops report: anchor-sweep failure line states the reason (#2058)": it used to say 'reason artifact absent' while the file was on disk; now a plain sentence plus the raw reason in the tail note.
 - **verify 全量改为流式,内存不再随原始行数涨(#2060)**:原始文件按 gzip 成员逐段读、索引键装进定长数组:40 万条样本匿名内存峰值 722 MiB → 53 MiB,输出逐字不变;进度行打到 stderr。
