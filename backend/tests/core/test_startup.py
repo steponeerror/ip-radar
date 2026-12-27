@@ -41,8 +41,8 @@ def test_startup_cold_branch_opens_window_and_starts_thread():
             main._startup()
         warm.assert_not_called()
         assert main._cold_gate.deadline > time.time()  # cold branch arms the window
-        time.sleep(0.05)  # let the daemon thread spin up and set the Event
-        assert started.is_set(), "background _cold_start_background thread not started"
+        # 卡 4 U7:等后台线程真起来(Event 握手,替代固定 0.05s)。
+        assert started.wait(5.0), "background _cold_start_background thread not started"
     finally:
         main._cold_gate.deadline = saved_deadline
 

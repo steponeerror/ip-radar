@@ -30,7 +30,10 @@ from fastapi.testclient import TestClient
 # import 期冻结的那个。旧判定「IP_RADAR_DATA_DIR 未设才兜底」意味着「环境
 # 指着真 backend/data 跑全量」时后台线程就写真目录。现在改为:未显式设
 # IP_RADAR_ACCEPT_REAL_DATA=1 时,一律钉临时目录并覆盖 IP_RADAR_DATA_DIR;
-# 显式接受时保持旧语义(尊重环境,没设落默认真目录)并告警。
+# 卡 4-2(U1)起每测夹具再把 IP_RADAR_DATA_DIR 指到当测的 tmp_path/data
+# 并换注册表,测试体永远不写 ambient。显式接受时只保留 import 期 /
+# 收集期的旧语义(import 期注册表仍冻结在环境目录,告警),每测隔离
+# 照样生效——开关不再能让测试体写到真目录。
 # 原环境值记入模块级常量,供守卫测试(tests/core/test_conftest_pins_data_dir.py)
 # 断言。要读真数据的门(tests/sources/test_dedup_ratio_inline_gate.py、
 # tests/source_infra/test_batched_write_mode_guard.py)从测试文件位置向上找真目录,
@@ -39,12 +42,13 @@ _AMBIENT_IP_RADAR_DATA_DIR = os.environ.get("IP_RADAR_DATA_DIR")
 _ACCEPT_REAL_DATA = os.environ.get("IP_RADAR_ACCEPT_REAL_DATA") == "1"
 if _ACCEPT_REAL_DATA:
     warnings.warn(
-        "IP_RADAR_ACCEPT_REAL_DATA=1:测试进程的注册表指向环境给的数据目录"
-        f"({_AMBIENT_IP_RADAR_DATA_DIR or '<backend>/data 缺省'}),"
-        "后台重建线程会写它(#1151)——仅限显式接受受控风险时使用。"
-        "指向真目录跑全量测试按设计必红(收尾清点比对会把后台线程的写入"
-        "报成改动,运行记录文件也在盯的范围内、不豁免;这正是本检查要抓"
-        "的行为)。")
+        "IP_RADAR_ACCEPT_REAL_DATA=1:import 期 / 收集期的注册表仍指环境给的"
+        f"数据目录({_AMBIENT_IP_RADAR_DATA_DIR or '<backend>/data 缺省'}),"
+        "这段窗口(及残留 daemon 线程)可能写真目录(#1151)——仅限显式"
+        "接受受控风险时使用。每测夹具随后仍把 IP_RADAR_DATA_DIR 指到当测"
+        "的临时目录并换注册表(card4 U1),测试体不再写环境目录;"
+        "指向真目录跑全量时,收尾清点比对仍会把本进程在 import / 收集期"
+        "窗口对它的写入报成改动(运行记录文件也在盯的范围内、不豁免)。")
 else:
     # 目录要真建出来(#909 后并入的 #906 磁盘告警对 data_dir 真跑
     # shutil.disk_usage/statvfs,目录不存在直接 FileNotFoundError;
@@ -258,11 +262,13 @@ def _watched_real_data_dirs(ambient: str | None = None) -> list[Path]:
     返回空表 → 会话钩子什么都不做、不告警。ambient 缺省回落到
     _AMBIENT_IP_RADAR_DATA_DIR(覆盖前的环境原值);测试用例可以直接
     传自己的路径,不必 patch 私有名(#1228,patch 基线门 #557)。
-    ambient 值只在显式 IP_RADAR_ACCEPT_REAL_DATA=1(尊重环境的旧语义)
-    时才盯:缺省分支下 ambient 一律被覆盖为 tmp,本会话不会写它;
-    盯它只会逮到「上一个测试进程残留的 daemon 下载线程写进它自己那份
-    tmp」的噪声——两个会话互踩的假红(池测试 lifespan 起的刷新线程 +
-    本变量经 os.environ 泄给子进程 pytest,守卫收尾比对看到改动)。"""
+    ambient 值仍会盯(显式 IP_RADAR_ACCEPT_REAL_DATA=1 时):卡 4-2(U1)
+    的每测隔离之后,测试体不再写 ambient,但 import 期 / 收集期窗口与
+    残留 daemon 线程仍可能写它,收尾清点仍要把这些写入归到本会话头上;
+    缺省分支下 ambient 一律被覆盖为 tmp,本会话不会写它——盯它只会逮到
+    「上一个测试进程残留的 daemon 下载线程写进它自己那份 tmp」的噪声
+    ——两个会话互踩的假红(池测试 lifespan 起的刷新线程 + 本变量经
+    os.environ 泄给子进程 pytest,守卫收尾比对看到改动)。"""
     watched: list[Path] = []
     if ambient is None:
         ambient = _AMBIENT_IP_RADAR_DATA_DIR
@@ -417,6 +423,18 @@ def _default_data_dirs_off_real_checkout(tmp_path_factory):
                 "IP_RADAR_AUTH_DB 未设:本会话兜底指向 pytest tmp,"
                 "不再回落 <backend>/data/auth.db(#606)。")
     yield
+
+
+@pytest.fixture(autouse=True)
+def _data_dir_per_test(tmp_path, monkeypatch):
+    # card4 验收①:每个测试一个数据目录。import 期的会话级钉目录不动(它先于任何夹具);
+    # 这里把环境变量指到本测目录,再走正门换一张源表(源对象在构造时冻结路径)。
+    from ipdb import _registry
+    root = tmp_path / "data"
+    root.mkdir()
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(root))
+    monkeypatch.delenv("IP_RADAR_AUTH_DB", raising=False)  # 会话级兜底值退场,auth.db 跟着数据目录走
+    _registry.install_sources(_registry.discover_sources(root))
 
 
 # ── #934 修批 P2-4:单查路由写模块级 LRU,全套件 autouse 卫生 ──

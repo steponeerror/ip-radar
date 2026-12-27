@@ -1202,7 +1202,11 @@ def test_commit_round_survives_concurrent_fold(tmp_path):
             [make_row("2026-12-11T08:05:00Z", "online.example")],
             round_record=record))
         committer.start()
-        time.sleep(0.1)
+        # 负向断言:提交线程必须还卡在互斥锁上(折盘未放行)。没有「已卡上
+        # 锁」的可见信号,只能等一段墙钟再验证它没跑完;秒数取折盘钩子
+        # 5s 持锁窗的零头,远小于 release.wait 的时限,任何提前完成都是真红。
+        _MUTEX_BLOCK_PROBE_S = 0.1
+        time.sleep(_MUTEX_BLOCK_PROBE_S)
         # 折盘未放行,提交在互斥锁上等(不被折盘末尾换引用冲掉的机制)
         assert committer.is_alive()
         release.set()
