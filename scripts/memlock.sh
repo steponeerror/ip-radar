@@ -19,11 +19,15 @@
 #       --watchdog M  运行期内存看门狗模式:kill(缺省)/ alert(只告警不杀)/ off(#1952)
 #       --kill-below K  看门狗阈值,MemAvailable 低于它(KB,缺省 350000)连续 3 次(约 6 秒)就动手
 #       --free-bytes  只打印真实盘余量(字节)就退,不包命令;WSL 下读的是虚拟盘文件所在的 Windows 盘
+#       --min-free-gb G:起跑前真实盘余量下限(GB,缺省 20;0 = 关掉盘门)
+#       --reserve-gb R:本车道预计写入量(GB,缺省 0),加到下限上
 # 环境变量 MEMLOCK_MEMINFO_FILE:注入 meminfo 路径(缺省 /proc/meminfo),只给测试用(#1952)。
 # 环境变量 MEMLOCK_DIR:锁目录(缺省 /tmp/ipradar-memlock),只给测试用,让测试不碰真车道的状态文件。
 # 环境变量 MEMLOCK_FREE_PATH:--free-bytes 非 WSL 下要查的目录(缺省 $PWD);WSL 下不生效(设计 §4.6,读的是 vhdx 所在盘)。
 # 环境变量 MEMLOCK_FREE_FILE:注入 --free-bytes 的读数文件(缺省不设,真读盘),只给测试用。
-# 退出码 = 被包命令的退出码;75 = 等锁/等内存超时;77 = 参数错;78 = 看门狗运行期杀掉被包命令(#1952);3 = --free-bytes 读不到真实盘余量。
+# 盘门(#2040):包命令起跑之前查两次真实盘余量——进等锁模式、排队之前,和等到内存以后、setsid 之前。
+# 盘门不排队等:没有人会自动腾盘,等一小时再拒绝只是白占槽,所以两次都是立刻判。
+# 退出码 = 被包命令的退出码;75 = 等锁/等内存超时;77 = 参数错;78 = 看门狗运行期杀掉被包命令(#1952);3 = --free-bytes 读不到真实盘余量;79 = 起跑前真实盘余量不够或读不到,不起跑(#2040)。
 # stdin / tty(review-1969 P2-5):被包命令以非交互后台起,stdin 恒被 bash 换成 /dev/null
 # (POSIX:无 job control 的异步命令;CI 实测管道输入进不去),要喂 stdin 的命令在自己那侧显式重定向;
 # 新会话没有控制终端,需要 /dev/tty 的程序(ssh 口令、pinentry)不可用。
@@ -58,6 +62,8 @@ set -u
 MEMLOCK_WATCHDOG_DEFAULT=kill   # 运行期看门狗缺省模式(#1952 Q13 所有者 2026-12-24 裁 kill,一行可改;只告警用 --watchdog alert)
 slots=2; min_avail=3500; wait_s=3600; name=""; lane="default"
 watchdog="$MEMLOCK_WATCHDOG_DEFAULT"; kill_below=350000
+min_free_gb=20; reserve_gb=0
+exit_disk=79  # 盘门拒绝起跑的退出码(#2040);只在这一处定(disk_gate 的两个 return、提示文案、测试文件顶上的常量都读这个数)
 meminfo_file=${MEMLOCK_MEMINFO_FILE:-/proc/meminfo}
 clean_mode=0; kill_orphans=0; collecting_kill=0; kill_pids=""
 free_mode=0
@@ -70,6 +76,8 @@ while [ $# -gt 0 ]; do
     --lane) lane="$2"; shift 2;;
     --watchdog) watchdog="$2"; shift 2;;
     --kill-below) kill_below="$2"; shift 2;;
+    --min-free-gb) min_free_gb="$2"; shift 2;;
+    --reserve-gb) reserve_gb="$2"; shift 2;;
     --free-bytes) free_mode=1; shift;;
     --clean-orphans) clean_mode=1; shift;;
     --kill) kill_orphans=1; collecting_kill=1; shift;;
@@ -90,6 +98,8 @@ fi
 
 case "$watchdog" in kill|alert|off) ;; *) echo "memlock: --watchdog 只接受 kill|alert|off: $watchdog" >&2; exit 77;; esac
 case "$kill_below" in ""|*[!0-9]*) echo "memlock: --kill-below 的参数必须是数字(KB): $kill_below" >&2; exit 77;; esac
+case "$min_free_gb" in ''|*[!0-9]*) echo "memlock: --min-free-gb 的参数必须是整数 GB(0 = 关掉盘门): $min_free_gb" >&2; exit 77;; esac
+case "$reserve_gb" in ''|*[!0-9]*) echo "memlock: --reserve-gb 的参数必须是非负整数 GB: $reserve_gb" >&2; exit 77;; esac
 
 dir=${MEMLOCK_DIR:-/tmp/ipradar-memlock}; mkdir -p "$dir"
 log() { echo "[memlock $(date +%H:%M:%S)] $*" >&2; }
@@ -140,6 +150,27 @@ free_bytes() { # stdout:真实可用字节数(非 root 可用,同 df 的 avail);
   fi
   case "$out" in ''|*[!0-9]*) return 1;; esac
   printf '%s\n' "$out"
+}
+
+disk_hint() {
+  echo "  先回收一次性数据(在主检出根跑):" >&2
+  echo "    python3 scripts/dev_scratch.py plan          # 只看不删" >&2
+  echo "    python3 scripts/dev_scratch.py apply --yes   # 删 plan 判「可回收」的;先看过 plan" >&2
+  echo "  确认要跑:--min-free-gb <更小的数>;预计写入量用 --reserve-gb 加;关掉盘门:--min-free-gb 0" >&2
+}
+disk_gate() { # $1 = 阶段名。够 → 退 0;不够或读不到 → 打完提示退 "$exit_disk",不起跑(不排队等:没有人会自动腾盘)
+  [ "$min_free_gb" -gt 0 ] || return 0
+  local n need
+  if ! n=$(free_bytes) || [ -z "$n" ]; then
+    echo "memlock: $name:读不到真实盘余量,不起跑(退出 $exit_disk;$1)。" >&2
+    disk_hint; return "$exit_disk"
+  fi
+  need=$(( (min_free_gb + reserve_gb) * GB ))
+  if [ "$n" -lt "$need" ]; then
+    echo "memlock: $name:盘余量不够($1):可用 $(gb_fmt "$n") < 下限 $(gb_fmt "$need")(其中预计写入 $(gb_fmt $((reserve_gb * GB)))),不起跑(退出 $exit_disk)。" >&2
+    disk_hint; return "$exit_disk"
+  fi
+  log "$name: 盘余量 $(gb_fmt "$n") ≥ 下限 $(gb_fmt "$need")($1)"
 }
 
 # 从状态文件里按 key 取一行值(不 source:P1-1,name 字段可能含被包命令的空格分词,source 会执行它)
@@ -232,6 +263,7 @@ fi
 # ---------- 等锁模式 ----------
 [ $# -gt 0 ] || { echo "memlock: -- 后面没有命令" >&2; exit 77; }
 [ -n "$name" ] || name="$1 ${2:-}"
+disk_gate "起跑前" || exit $?  # 盘门第一次:排队之前就判(#2040)
 start=$(date +%s)
 deadline=$((start + wait_s))
 state="$dir/waiter.$$"
@@ -280,6 +312,7 @@ while :; do
   if [ "$(date +%s)" -ge "$deadline" ]; then log "$name: 等内存超时(可用 ${a}MB < ${min_avail}MB,${wait_s}s),退出 75"; exit 75; fi
   sleep 10
 done
+disk_gate "拿到槽后" || exit $?  # 盘门第二次:等到内存以后、setsid 之前(#2040)
 log "$name: 可用内存 ${a}MB ≥ ${min_avail}MB,开跑(等了 $(( $(date +%s) - start ))s)"
 # setsid 起成独立进程组(#1952):pgid 只属于本条命令,看门狗 kill -- -pgid 碰不到别人的进程
 cmd_pid=""
