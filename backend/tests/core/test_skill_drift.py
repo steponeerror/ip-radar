@@ -191,3 +191,25 @@ def test_skill_code_references_resolve():
             if tok not in blob and tok not in _skill_source_blob(md.parent):
                 problems.append(f"{md.relative_to(REPO)}: symbol not in backend/ipdb: {tok}")
     assert not problems, "\n".join(problems)
+
+
+def test_add_skill_registration_tail_splits_machine_and_hand():
+    """卡 2 U5(#2029):Route A 第 5 步的登记尾巴必须分成「一条命令机器写」和
+    「人写」两列;Phase 4 命令块要先跑 --fix、重出示意图,再跑默认门。"""
+    text = (SKILLS / "add-intel-source" / "SKILL.md").read_text(encoding="utf-8")
+    route_a = text.split("## Route A")[1].split("## Phase 2")[0]
+    for needle in (
+        "`python3 scripts/check_source_counts.py --fix` writes the README / GLOSSARY / social-preview SVG source counts",
+        "the metadata snapshot rows",
+        "the `infra_noise_filter` declarer row",
+        "*Hand-done, each one:*",
+    ):
+        assert needle in route_a, f"卡 2 U5(#2029):Route A 第 5 步缺这句:{needle}"
+    assert "the roster test + metadata" not in route_a, \
+        "卡 2 U5(#2029):Route A 第 5 步还留着旧的一串手写清单(the roster test + metadata …)"
+    phase4 = text.split("## Phase 4")[1]
+    fix_at = phase4.find("python3 ../scripts/check_source_counts.py --fix")
+    gate_at = phase4.find("python3 ../scripts/check_source_counts.py &&")
+    assert 0 <= fix_at < gate_at, "卡 2 U5(#2029):Phase 4 命令块要先跑 --fix 再跑默认门"
+    assert "node ../scripts/render_readme_diagrams.mjs" in phase4, \
+        "卡 2 U5(#2029):Phase 4 命令块要重出两张管线示意图(--fix 不改生成物)"

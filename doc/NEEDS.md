@@ -6,6 +6,8 @@
 
 | 想知道什么 | 首记 | 状态 | 闭环指针 |
 |---|---|---|---|
+| GitHub 社会预览图(仓外上传件)里的源数没有登记处、也没有脚本:总数变了只能请所有者重导 PNG 再上传到仓库设置。给它找个机器面,还是维持人工 | 2026-12-27 | open | 卡 2 设计件(docs/reports/2026-12-25-batch-day2/design-card2-add-source-one-file.md 遗留清单里「GitHub 站点设置里的社会预览图」一条);现状:加源 SKILL 的 Phase 4 命令块末尾有一句提醒;scripts/render_social_preview.py 只管 SVG 转 PNG,依赖 cairosvg,CI 里没有 |
+| frontend/src/components/csvExport.ts 的 CSV_ATTRIBUTION(许可要求在 CSV 导出里署名的源,手写名单)漏登记没有门:并入 scripts/check_copy_sync.py,还是加一条从源声明的许可字段派生的检查 | 2026-12-27 | open | 卡 2 设计件(同一份文件里「CSV_ATTRIBUTION 没有门」一节);裁决 Q28:记进 NEEDS,另开一张事实票;四个加源 PR 里只有 unit42(#1805)动过它 |
 | `dev_scratch.py plan` 冷缓存耗时:2026-12-26 实测 165 秒,超 A3 的 ≤120 秒(未排除当时约 12 路子代理负载,命令未带 time);候选 = gh 拉票与扫描分开计时、每目录算一次归属,改后用 `plan --json` 字节级一致验证 | 2026-12-26 | open | review-2040-u1a「性能」节,docs/reports/2026-12-26-scratch-reclaim/fix-2040-u1a.md;人触发低频只读盘点,不影响正确性与安全 |
 | validin_phish_feed 按块的 `# Reference:` 出处要不要挂到块内每条证据的 extra(出处即到查询面;review-1811 P2-9 建议,不在 #1811 做) | 2026-12-22 | open | 原始文件可回算,哲学 1 不破;挂 extra 成本低,立案时顺带裁部分块(Unit42 CSV 等)是否按 SOURCE-ADMISSION §1.5 记疑似转载 |
 | 查解析器 IP 说不出是什么(service) | <2026-10-10 | 已闭 | dns_public + root_servers,PR #97/#98(普查判例) |
