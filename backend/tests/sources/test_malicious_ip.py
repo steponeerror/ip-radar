@@ -107,7 +107,7 @@ def test_download_refuses_write_below_union_floor(tmp_path, monkeypatch):
     s = MaliciousIPSource(data_dir=tmp_path)
     with pytest.raises(RuntimeError, match="refus"):
         s.download()
-    assert not any(tmp_path.iterdir())   # 数据文件与 scratch 均未落地
+    assert [p.name for p in tmp_path.iterdir()] == ["data"]   # 数据文件与 scratch 均未落地("data"=每测数据目录夹具所建,card4 U1)
 
 
 def test_download_all_shards_fail_raises(tmp_path, monkeypatch):

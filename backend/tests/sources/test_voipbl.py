@@ -295,7 +295,7 @@ def test_download_precancelled_token_keeps_old_file(tmp_path, monkeypatch):
         s.download(token=token)
     assert calls == []
     assert p.read_bytes() == good
-    assert sorted(q.name for q in tmp_path.iterdir()) == ["voipbl.txt"]
+    assert sorted(q.name for q in tmp_path.iterdir() if q.name != "data") == ["voipbl.txt"]  # "data"=每测数据目录夹具所建(card4 U1)
 
 
 def test_download_network_failure_retries_then_succeeds(tmp_path, monkeypatch):
@@ -321,4 +321,4 @@ def test_download_network_failure_retries_then_succeeds(tmp_path, monkeypatch):
     s.download()
     assert (tmp_path / "voipbl.txt").read_bytes() == body
     assert len(calls) == 2
-    assert sorted(q.name for q in tmp_path.iterdir()) == ["voipbl.txt"]
+    assert sorted(q.name for q in tmp_path.iterdir() if q.name != "data") == ["voipbl.txt"]  # "data"=每测数据目录夹具所建(card4 U1)

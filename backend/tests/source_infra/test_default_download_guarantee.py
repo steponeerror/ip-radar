@@ -170,11 +170,16 @@ def test_cancel_mid_stream_old_file_untouched(tmp_path):
     发半截再停住——客户端阻塞在带长度 read 上,直到 EOF 才收到首块并经
     on_progress 取消(on_progress 里取消 = 确定性,不赌时序)。"""
     old = b"previous-good-evidence"
+    release = threading.Event()
 
     def partial_then_stall(conn, n):
         conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\n\r\n"
                      + b"x" * 20)
-        time.sleep(0.5)     # 客户端读到首块(EOF)→ 取消 → 抛错断连
+        # 握手:原 sleep(0.5) 是把「半截已发、连接还开着」摆一会儿,给客户端
+        # 读到首块并取消留墙钟余量;现在替身停在 release 上——半截不发完,
+        # 连接保持开,主线程验完取消行为再放行。取消不发生 = 客户端读到 EOF
+        # 才回落,报截断守卫错而非 CancelledError(确定性红)。
+        release.wait(10)
 
     server = _FeedServer(partial_then_stall)
     try:
@@ -187,6 +192,7 @@ def test_cancel_mid_stream_old_file_untouched(tmp_path):
         assert src._path.read_bytes() == old
         assert server.requests == 1          # 取消不重试
     finally:
+        release.set()
         server.close()
 
 

@@ -267,7 +267,7 @@ async def resolve_web_identity() -> dict:
             raise ApiError(ErrorCode.forbidden, "demo web identity disabled")
         sources = _parse_sources(row.sources)
     if sources is not None:
-        # 调用时属性读取（main.py PATCH 守卫同款）：测试 monkeypatch
+        # 调用时属性读取（routers/admin.py PATCH 守卫同款）：测试 monkeypatch
         # registry 私源名单即生效；函数级导入避环。
         from . import _registry
         sources = [s for s in sources if s not in _registry.private_source_names()]
