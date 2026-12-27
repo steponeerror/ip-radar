@@ -30,22 +30,46 @@ def _bucket_files():
     return [ROUTERS_DIR / f"{b}.py" for b in BUCKET_ORDER]
 
 
+def _stmt_targets(stmt, module):
+    """判定一条 import 语句是否指向 module(「module」「module.xxx」或相对导入到 module)。
+
+    ast.Import:alias 名等于 module 或以「module.」开头(覆盖 `import main.app`)。
+    ast.ImportFrom:node.module == module;或 node.level 非零(`from . import main`,
+    此时 node.module 为 None)且导入名里有 module。
+    """
+    if isinstance(stmt, ast.Import):
+        return any(a.name == module or a.name.startswith(module + ".")
+                   for a in stmt.names)
+    if isinstance(stmt, ast.ImportFrom):
+        return stmt.module == module or (
+            stmt.level and any(a.name == module for a in stmt.names))
+    return False
+
+
 def _iter_main_imports_from_routers(tree):
-    """吐 (模块名, [导入名]) 二元组:main.py 里 from routers.<桶> import … 的语句。"""
+    """吐 (模块名, [导入名]) 二元组:main.py 里指向 routers 或 routers.<桶> 的 import 语句。
+
+    除 routers.deps(main 只许经它拿共享依赖)外,一切指向 routers 的语句都必须是
+    「from routers.<桶> import router」这种形式——`import routers.<桶>`、
+    `from routers import <桶>` 之类都能让 main 摸到桶内名字,一律判违规。
+    """
     buckets = {f"routers.{b}" for b in BUCKET_ORDER}
     for node in tree.body:
-        if isinstance(node, ast.ImportFrom) and node.module in buckets:
-            yield node.module, [a.name for a in node.names]
+        if not _stmt_targets(node, "routers"):
+            continue
+        if isinstance(node, ast.ImportFrom) and node.module == "routers.deps":
+            continue
+        assert isinstance(node, ast.ImportFrom) and node.module in buckets, \
+            f"main.py 里指向 routers 的语句不合形式:{ast.dump(node)[:80]}"
+        yield node.module, [a.name for a in node.names]
 
 
 def test_router_modules_do_not_import_main_at_top_level():
     for path in _router_files():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in tree.body:
-            bad = (isinstance(node, ast.Import)
-                   and any(a.name == "main" for a in node.names)) or \
-                  (isinstance(node, ast.ImportFrom) and node.module == "main")
-            assert not bad, f"{path.name} 顶层 import main"
+            assert not _stmt_targets(node, "main"), \
+                f"{path.name} 顶层 import main"
 
 
 def test_function_level_main_import_is_whitelisted():
@@ -56,10 +80,7 @@ def test_function_level_main_import_is_whitelisted():
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             for sub in ast.walk(node):
-                if isinstance(sub, ast.Import) and any(
-                        a.name == "main" for a in sub.names):
-                    offenders.append((path.name, node.name))
-                elif isinstance(sub, ast.ImportFrom) and sub.module == "main":
+                if _stmt_targets(sub, "main"):
                     offenders.append((path.name, node.name))
     assert set(offenders) <= MAIN_IMPORT_WHITELIST, offenders
     # 白名单里的 U3 落点可以暂时还不存在(U0 时 sources 桶还没搬家),
