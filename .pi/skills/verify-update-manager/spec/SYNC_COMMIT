@@ -29,7 +29,12 @@
 # 注释(登记处注释、cancel_all / wait_idle docstring 措辞),代码零变化,模型仍忠实。
 # check.sh --sync IN SYNC + --all 9 不变量 PASS 后推进;提交行用完整 40 位
 # SHA(git rev-parse HEAD),说明目标哈希与它一致,#2067 评审 P2-3)。
-929061f1dd64a3305f938f17122b6d957550a5ac
-backend/ipdb/_tasks.py 41312becc85f6bf571d07520fcd48f71d706608b
-backend/ipdb/_task_state.py b9f92e8ca36bc42dfda199dfee9eb5e2e56ca442
+# Advance note 929061f1 → 43fdd6520e3e9b06698c44f42170056ca5a86fec(#2034:_task_state.py 2 处 + _tasks.py
+# 钩子注册表注释 1 处 + 三个测试文件 4 处注释/docstring 清掉旧名 on_terminal
+# 字面——全部只动注释与措辞,代码与锁边界零变化,模型仍忠实;test_ops_detectors
+# 的测试函数名 test_on_terminal_default_none_zero_intrusion 属代码标识符,
+# 按票口径不动。check.sh --all 9 不变量 PASS 后推进)。
+43fdd6520e3e9b06698c44f42170056ca5a86fec
+backend/ipdb/_tasks.py 9d9b17549bdbe60a190569be25595274f31034d4
+backend/ipdb/_task_state.py 3141f0370ffa660b58a810419ad989e64397f475
 backend/ipdb/_memory_valve.py 9a0150fd2168025580ab6f88160572a26e72e6b7
