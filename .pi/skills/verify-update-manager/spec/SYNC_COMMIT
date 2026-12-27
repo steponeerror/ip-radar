@@ -42,7 +42,7 @@
 # 不改锁边界,自己 try/except 不抛);② _append_rebuild_failed_row 多一个
 # phase 可选参数 + 一处调用带 phase,纯日志面。check.sh --sync IN SYNC +
 # --all 9 不变量 PASS 后推进。
-43fdd6520e3e9b06698c44f42170056ca5a86fec
+253ec1ada6d9b60c128787af253fee3551ba4646
 backend/ipdb/_tasks.py 27acb72197cb44c84dea035acddce1958dc46cd0
 backend/ipdb/_task_state.py 3141f0370ffa660b58a810419ad989e64397f475
 backend/ipdb/_memory_valve.py 9a0150fd2168025580ab6f88160572a26e72e6b7

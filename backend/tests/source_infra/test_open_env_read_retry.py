@@ -132,7 +132,7 @@ def test_other_lmdb_errors_raise_immediately(tmp_path, caplog):
 @pytest.mark.real_backoff
 def test_unrelated_open_not_blocked_while_retrying(tmp_path):
     """主线程真的在退避重试等 B(持有者 0.5 秒后放手)时,另一线程在
-    0.1 秒时开不相关的已建好库 A2 不许被拖住——防「把 sleep 写进
+    0.36 秒时开不相关的已建好库 A2 不许被拖住——防「把 sleep 写进
     _OPEN_ENVS_LOCK 里」的写错(review-2122 P2:旧版主线程没调
     open_env_read(b),重试循环没跑,守不住这条性质)。用真退避表:
     主线程的重试窗盖住 0.5 秒的持有期。"""
@@ -147,9 +147,10 @@ def test_unrelated_open_not_blocked_while_retrying(tmp_path):
         holder.clear()
 
     def open_unrelated():
-        time.sleep(0.36)                # 落在主线程 0.4 秒那档退避睡的正中间
+        time.sleep(0.36)                # 落在主线程 0.4 秒那档退避睡里(该档 0.35–0.75 秒,
+                                        # 到达点离两头都远)
                                         # (review-2122 建议的 0.1s 落在档间空隙,
-                                        # 变异下等锁者贏得档间竞速、守不住),
+                                        # 变异下等锁者赢得档间竞速、守不住),
         t0 = time.monotonic()
         env2 = L.open_env_read(a2)
         other_elapsed.append(time.monotonic() - t0)
