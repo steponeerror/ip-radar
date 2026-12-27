@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main  # noqa: F401  (import 触发 app 组装)
+import routers.service as service_router
 
 
 @pytest.fixture()
@@ -81,7 +82,7 @@ def test_update_accepted_fires_and_forgets(client):
          patch.object(main._ipdb_update, "self_update_enabled", lambda: True), \
          patch.object(main._ipdb_update, "state", lambda: {"state": "idle"}), \
          patch.object(main._ipdb_update, "mark_updating", lambda: None), \
-         patch.object(main, "_spawn_update", fake_spawn):
+         patch.object(service_router, "_spawn_update", fake_spawn):
         r = client.post("/api/update", headers={"Authorization": "Bearer sekrit"})
     assert r.status_code == 202
     assert started == [True]

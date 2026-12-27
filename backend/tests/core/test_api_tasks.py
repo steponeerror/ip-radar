@@ -86,9 +86,10 @@ def test_events_streams_sse():
     """GET /api/events returns a StreamingResponse with SSE headers whose
     body generator yields an initial snapshot ``data:`` line on connect."""
     import main
+    import routers.service as service_router
 
     async def _probe():
-        sr = await main.events()
+        sr = await service_router.events()
         # StreamingResponse attributes (becomes HTTP status/headers)
         assert sr.media_type == "text/event-stream"
         assert sr.headers.get("x-accel-buffering") == "no"
