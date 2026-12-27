@@ -1,6 +1,7 @@
 """#1996 U4:compare 流式读基线。分帧器只定界、值仍交 orjson 解析;经
 main(...) 关键字接缝走一遍的三个是守护用例(改前改后都要绿)。不 patch 私名。"""
 import json
+import re
 
 import orjson
 import pytest
@@ -211,3 +212,52 @@ def test_compare_results_duplicate_key_raises_keyerror(tmp_path, key_replay):
         key_replay.main(["--compare", str(base)], sources=[_FakeSrc("s1")],
                         epochs={"s1": 1}, keysets={"s1": set(S1_KEYS)},
                         replay=_replay_same)
+
+
+# ---- R3 阶段读数行(#1996)----
+
+_SEC = r"(?:n/a|\d+\.\d+s)"
+_MB = r"(?:n/a|\d+)"
+
+
+def _stage_line(out: str) -> str:
+    """输出里唯一一行阶段读数;形状不对(缺 stages: / 分项数不对 / 值既不是
+    n/a 也不是读数)在这里直接红。"""
+    lines = [ln for ln in out.splitlines() if ln.startswith("(stages:")]
+    assert len(lines) == 1, f"expected exactly one stage line, got {lines}"
+    line = lines[0]
+    m = re.match(
+        rf"^\(stages: keyset ({_SEC}) sample ({_SEC}) replay ({_SEC}) "
+        rf"\| python anon ≤ ({_MB}) MB \| sort child peak ({_MB}) MB "
+        rf"\| mem available ≥ ({_MB}) MB\)$", line)
+    assert m, f"bad stage-line shape: {line!r}"
+    assert len(line.split(" | ")) == 4, f"bad section count: {line!r}"
+    return line
+
+
+def test_snapshot_branch_prints_stage_readings(tmp_path, key_replay, capsys):
+    """--snapshot 末尾一行阶段读数:注入键集时键集段没跑 → n/a;
+    匿名内存 / 可用内存 / 子进程峰在 Linux(/proc)上拿得到就是数字。"""
+    out_path = tmp_path / "out.json"
+    rc = key_replay.main(["--snapshot", str(out_path)],
+                         sources=[_FakeSrc("s1")], epochs={"s1": 1},
+                         keysets={"s1": set(S1_KEYS)}, replay=_replay_same)
+    assert rc == 0
+    line = _stage_line(capsys.readouterr().out)
+    # 键集段:测试注入内存视图,磁盘键集没建 → 必是 n/a
+    assert "keyset n/a" in line
+    # 采样和回放都跑了,数字(非 n/a)
+    assert "sample n/a" not in line
+    assert "replay n/a" not in line
+
+
+def test_compare_branch_prints_stage_readings(tmp_path, key_replay, capsys):
+    base, _snap = _snapshot_rewritten_by_stdlib(tmp_path, key_replay)
+    capsys.readouterr()   # 丢掉 snapshot 那一轮的输出
+    rc = key_replay.main(["--compare", str(base)],
+                         sources=[_FakeSrc("s1")], epochs={"s1": 1},
+                         keysets={"s1": set(S1_KEYS)}, replay=_replay_same)
+    out = capsys.readouterr().out
+    assert rc == 0
+    line = _stage_line(out)
+    assert "keyset n/a" in line
