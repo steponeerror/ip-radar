@@ -8,7 +8,7 @@ enabled_sources 探针、窗口秒计算),状态只有 deadline + episode 两件
 对外 db_ready()/blocking_reason()。
 
 铁律:require_ready 与 db-status 的 warming_up 字段必须共用同一扇门实例
-的单一真相(历史口径见 main.py require_ready 注释)。
+的单一真相(历史口径见 routers/deps.py 的 require_ready 注释)。
 
 reason 串字面值是跨栈契约(X-IPRadar-Reason 头 / 信封语义码 / 前端
 LookupView 的 code 判定),前端以钉子测试机读本模块对拍,勿改字面。

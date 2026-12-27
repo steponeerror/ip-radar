@@ -340,13 +340,21 @@ conventions and fusion behavior of this skill apply unchanged.
    owes the full registration tail** (ADR 0030 "cost" item 1) before merge —
    these registration surfaces only see in-repo sources
    (`scripts/check_source_counts.py` and `scripts/check_data_license.py` scan
-   the repo; the roster test reads the registry): the roster test + metadata
-   snapshot, a line in `ops/pipeline-core/feeds.txt` (or the test's exemption
-   table), the eval frozen artifacts (keyless sources), one row in each
-   bilingual manual appendix source table, the README / GLOSSARY /
-   docs-CODEMAP source counts plus the social preview PNG, the PR body's
-   four-knob owner sign-off section; the materialization sentinel and the
-   eval gates of Phase 4 apply to it the same way. **Data-directory
+   the repo; the roster test reads the registry). The tail splits in two:
+   one command writes what a machine can derive, and the rest is yours.
+
+   *Machine-written, one command:* `python3 scripts/check_source_counts.py --fix` writes the README / GLOSSARY / social-preview SVG source counts, the declaration's manual appendix row (both manuals), the metadata snapshot rows (OLD_CATEGORIES / OLD_RELIABILITY in `backend/tests/core/test_metadata_derivation.py`), the discovery smoke count and the `infra_noise_filter` declarer row, then re-checks and prints the hand list — every line left there is yours to do. The two README pipeline diagrams are a generated artifact that `--fix` does not touch: regenerate them with `node scripts/render_readme_diagrams.mjs` (it reads the same script's `--json`).
+
+   *Hand-done, each one:* a line in `ops/pipeline-core/feeds.txt` (or the test's
+   exemption table), the eval frozen artifacts (keyless sources), the CHANGELOG
+   entry, `docs/CODEMAP.md` source counts (the gate reads that file only in the
+   main checkout), the social preview PNG re-export and the GitHub upload (see
+   Phase 4), and the PR body's four-knob owner sign-off section. Three kinds of pin
+   line stay hand-edited on purpose: a snapshot value that changed, a row
+   left behind by a retired source, and the ticket note on a declarer row
+   `--fix` has just inserted — the gate reports the first two and prints
+   the hand list; `--fix` leaves all three alone. The materialization sentinel and the eval gates of Phase 4 apply
+   to it the same way. **Data-directory
    declarations count toward none of this:** they are private sources, they
    do not enter the public source count, and none of those registration
    surfaces change.
@@ -638,8 +646,10 @@ Then run, from `backend/`:
                                                                     # also needs one line in the probe manifest
                                                                     # ops/pipeline-core/feeds.txt, or an entry with a
                                                                     # reason in that test file's exemption table (#456)
-.venv/bin/python -m pytest -q                                     # full suite — expect the same pass/fail as before
-python3 ../scripts/check_source_counts.py && python3 -m pytest ../scripts -q   # 源数字文档门(ADR 0018):加源后 README/MANUAL/GLOSSARY 的源数必须同步改,CI 有同款门(2026-11-22 判例:九连加源没同步文档,CI 红了四天)
+.venv/bin/python -m pytest -q                                     # full suite — after adding a source the three pinned test files go red first; rerun after the --fix line below
+python3 ../scripts/check_source_counts.py --fix   # 源数字门(ADR 0018)的写盘面:文档源数、声明源的手册附录行、metadata 快照行、发现冒烟计数、infra_noise_filter 申报名单都由它写;收尾再比一遍,还红的逐条处理(值的变化、撤源留下的行、feeds.txt 行都是人写)
+node ../scripts/render_readme_diagrams.mjs      # README 两张管线示意图是生成物,--fix 不改它们;总数变了就重出,否则下一行和 CI 的示意图核对都会红
+python3 ../scripts/check_source_counts.py && python3 -m pytest ../scripts -q   # 上一行跑完后这里应当是绿的;还红 = 漏了人写的那几样,CI 有同款门(2026-11-22 判例:九连加源没同步文档,CI 红了四天)
 python3 ../scripts/check_source_counts.py --scan-verbose               # the same gate's repo-wide layer (#457): every
 python3 ../scripts/render_social_preview.py   # 社会预览图重出(assets/social-preview.svg → .png):SVG 里的公开源总数被上面那道闸改过后,PNG 必须跟着重出,否则 GitHub / 社交平台拿到旧图(2026-12-05 判例,PNG 停在 11-25 的旧数)
                                                                        # '<N> sources / feeds / <N> 个源' literal in the repo must
@@ -660,7 +670,7 @@ python3 ../scripts/render_social_preview.py   # 社会预览图重出(assets/soc
 
 - ☐ **Ops frozen bench surface — keyless sources only** (#1060 review: CI `ops_unit` went red 4 tests when this was skipped). Once a keyless source joins the probe-question universe, the frozen bench artifacts must be regenerated or CI's `ops_unit` job stays red: regenerate `ops/agent-v2/bench/add-domain/data/universe.jsonl` and `ops/agent-v2/bench/rrsi-domain/data/split.jsonl`, update the roster numbers in `ops/agent-v2/bench/rrsi-domain/gen-split.mjs` and `ops/agent-v2/bench/rrsi-domain/rrsi.json`, and update the pinned numbers in the three test files `ops/agent-v2/tests/lib-sh.test.mjs` / `ops/agent-v2/tests/rrsi-domain.test.mjs` / `ops/agent-v2/tests/rrsi-split.test.mjs` — worked example: PR #1023 (squash commit `779dacd8`). A keyed source registers once in `ops/agent-v2/bench/add-domain/keyless-rules.json` and does NOT re-freeze the universe (owner ruling 2026-12-10). Verify with `cd ops && npm test`.
 
-**Manual appendix source tables** (moved out of the READMEs on 2026-12-07): the same gate also checks that the three source tables under "Appendix: Data sources and acknowledgements" in `doc/MANUAL.md` and "附录:数据源清单与致谢" in `doc/MANUAL.zh-CN.md` (Threat Reputation / 威胁信誉, Geo & ASN / 地理与 ASN, Network Assets / 网络资产) list every public source by name, with no extra or duplicate row. A new source therefore needs one row in each manual appendix: first cell = the source name (`*` after the name marks an aggregator), then the provider link, a one-line "Contributes", and `🔑` when it needs a key. The automated lift (`ops/agent-v2/add-lift.mjs`) writes that row without `🔑` and `*` — add both by hand when reviewing its PR. On 2026-11-25 three add-source batches (#359, #360, #397) were found with every count right and these rows missing — that is the shape this layer catches.
+**Manual appendix source tables** (moved out of the READMEs on 2026-12-07): the same gate also checks that the three source tables under "Appendix: Data sources and acknowledgements" in `doc/MANUAL.md` and "附录:数据源清单与致谢" in `doc/MANUAL.zh-CN.md` (Threat Reputation / 威胁信誉, Geo & ASN / 地理与 ASN, Network Assets / 网络资产) list every public source by name, with no extra or duplicate row. A new source therefore needs one row in each manual appendix: first cell = the source name (`*` after the name marks an aggregator), then the provider link, a one-line "Contributes", and `🔑` when it needs a key. The automated lift (`ops/agent-v2/add-lift.mjs`) writes that row without `🔑` and `*` — add both by hand when reviewing its PR. A declaration's row is written by `python3 scripts/check_source_counts.py --fix` (#2013); it writes no `🔑` / `*` either — add both by hand. A Python source's row is yours to insert (the lift does it for you). On 2026-11-25 three add-source batches (#359, #360, #397) were found with every count right and these rows missing — that is the shape this layer catches.
 
 **Wording, for anything that lands in the repo** (docs, code comments): the source-count gate scans the whole repo and reads every `<N> sources` / `<N> feeds` / `<N> 个源` as a claim about the total, so it fails unless the number matches the registry. To say a change *added* sources, write `为 N 源补…` or `N new feeds`, not `补 N 个源` or `added N sources`. Approximations (`~N sources`, `约 N 个源`) pass. Every other figure you write in docs and comments follows the same discipline: percentages and row counts carry their measured source and date (PR #1060's docstring claimed 'about 0.3% of rows' with no measured source). The keyed-source table in `README.md`'s Quick Start lists which env vars the keyed feeds share — update it only when key sharing changes.
 

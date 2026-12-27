@@ -1,23 +1,16 @@
 import asyncio
-import csv
-import dataclasses
-import io
-import ipaddress
 import json
 import logging
-from typing import Literal
 import math
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Header, Request
+from fastapi import FastAPI, Depends, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 from fastapi.routing import iter_route_contexts
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from pydantic import BaseModel
-import jiter
 
 import os
 import sys
@@ -32,66 +25,37 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ipdb import (
     load_db, get_status,
-    list_sources, set_source_enabled,
     manager, stale_source_names,
 )
 from ipdb import _batch_pool
 from ipdb import _background   # 卡 4:关停时 stop_all_and_wait(#2055 / ADR 0032)
 from ipdb import _coldstart
-from ipdb import _stream
 from ipdb import _warm as _ipdb_warm  # lifespan 起/停保温线程(#620)
 from ipdb import _dns_obs as _ipdb_dns_obs     # #1048 D2:折索引线程 dns-index
 from ipdb import _dns_round as _ipdb_dns_round  # #1048 D2:探活线程 dns-probe
-from ipdb._cidr import expand_inputs
 from ipdb import _registry as _ipdb_registry
-from ipdb import _hashretention as _ipdb_hashretention
-from ipdb import _purge_removed_source as _ipdb_purge   # #1799:已移除源清盘入口
-from ipdb import _keys as _ipdb_keys   # #678 B3:单键识别
-from ipdb import _related as _ipdb_related  # #1054 R2:统一关系查询层
 from ipdb import _psl as _ipdb_psl     # #678 B3:公共后缀表预热(B1 评审 E)
-from ipdb import _revindex as _ipdb_revindex   # #1032:反查读侧入口名归类判定
 from ipdb._sources import _lmdb as _ipdb_src_lmdb   # #909 读者句柄关闭口(lifespan shutdown 调)
 from ipdb import _auth as _ipdb_auth
 from ipdb import _apikeys as _ipdb_apikeys  # noqa: F401  (ApiKeyMeta 注册进 Base.metadata,lifespan init_auth_db 建表)
 from ipdb import _ratelimit as _ipdb_ratelimit  # noqa: F401  (Task 7 限流;批量/版本/登录装饰器在本文件,查询端点的在 routers/query.py)
 from ipdb import _tokens as _ipdb_tokens
 from ipdb import _alert_channels as _ipdb_alert_channels   # 通知渠道读写口(#741)
-from ipdb import _lark as _ipdb_lark   # Lark 协议 adapter(#741 渠道测试卡片腿)
-from ipdb import _ops_rounds as _ipdb_ops_rounds
-from ipdb import _ops_read as _ipdb_ops_read
-from ipdb import _ops_config as _ipdb_ops_config
 from ipdb import _alerts as _ipdb_alerts   # lark_events 幂等读/写(#741 回调)
-from ipdb import _ops_review as _ipdb_ops_review
-from ipdb import _ops_store as _ipdb_ops_store
-from ipdb import _ops_items as _ipdb_ops_items
-from ipdb import _ops_autoclose as _ipdb_ops_autoclose   # #1218 自动关编排
 from slowapi.errors import RateLimitExceeded
 from ipdb import _update as _ipdb_update
 from ipdb import _paths as _ipdb_paths
 from ipdb import _version as _ipdb_version
-from ipdb._eval_reader import read_model, read_overview, read_source
 from ipdb._api_models import (
-    AckOut, ApiKeyCreateIn, ApiKeyCreatedOut, ApiKeyOut, ApiKeyPatchIn,
+    AckOut,
     BatchOut, DbStatusOut,
-    ErrorEnvelope, EvalDetailOut, EvalJobAcceptedOut, EvalModelOut,
-    EvalOverviewOut, LookupResultOut, KeyTypesStateOut, OpsAgentConfigIn, OpsAgentConfigOut,
-    AlertChannelPutIn, AlertChannelsOut, AlertChannelTestOut,
-    LarkCallbackOut, LarkAppTestOut,
-    LarkAppCredentialsIn,
-    OpsFileTextOut, OpsPackagesOut,
-    OpsLedgerRecordsOut, OpsRoundsSummaryOut,
-    OpsItemReviewIn, OpsItemReviewOut, OpsItemDecideIn, OpsItemDecideOut,
-    OpsPackageOut, OpsPrecedentsOut, OpsRoundIn, OpsRulingIn, OpsRulingOut,
-    OpsItemOut, OpsItemsOut,
-    OpsClosedItemOut, OpsCloseRecoveredOut,
-    OpsSourceGroupOut, OpsSourceGroupsOut,
-    SourceInfoOut, ScannedFileOut, PoolRecycleOut, RescanResultOut,
-    PurgeIn, PurgeOut, ResidueListOut,
-    KeyRefOut, LookupKeyOut, RelationRefOut, ResolutionsOut, ResolverOut,
-    PslVersionOut, RelatedLookupOut, ReverseGroupOut, ReverseLookupOut,
-    TaskAcceptedOut,
-    TasksSnapshotOut, TokenSetIn, TokenStatusOut,
-    UpdateAcceptedOut, UpdateDbOut, UpdateStateOut, VersionOut,
+    OpsPackageOut,
+    OpsItemOut,
+    OpsClosedItemOut,
+    OpsSourceGroupOut,
+    ScannedFileOut, PoolRecycleOut,
+    RelationRefOut,
+    UpdateDbOut,
 )
 from ipdb._errors import (
     ApiError, ErrorCode, RETRY_AFTER_WARMING, envelope,
@@ -154,11 +118,11 @@ _apply_timestamped_logging()
 
 from routers.deps import (
     MAX_UPLOAD_BYTES,
-    _ERRS_422_500, _ERRS_READY, _ERRS_SOURCE,
+    _ERRS_422_500,
     require_admin_configured, _ADMIN_DEPS,
-    _compute_window_sec, _cold_gate, require_ready,
-    public_demo_enabled, _demo_admin_ips, _is_demo_admin,
-    _carries_admin_credentials, _QUERY_AUTH_DEPS, _scope_fset,
+    _cold_gate,
+    public_demo_enabled, _is_demo_admin,
+    _carries_admin_credentials,
     _offline_enabled_names,
 )
 from routers.stream import router as stream_router
@@ -168,7 +132,6 @@ from routers.eval import router as eval_router
 from routers.service import router as service_router
 from routers.admin import router as admin_router
 from routers.ops import router as ops_router
-
 
 
 def _cleanup_orphan_tmp(data_dir: Path) -> None:
@@ -841,7 +804,6 @@ async def _audit_login_failure(request: Request, status: int,
     )
 
 
-
 def _reason_code(headers: dict | None):
     """X-IPRadar-Reason 头 → (语义码, retry_after);无头返回 None。"""
     reason = (headers or {}).get("X-IPRadar-Reason")
@@ -1462,7 +1424,7 @@ _static_dir = Path(__file__).parent.parent / "frontend" / "dist"
 
 # ── admin 认证路由(spec 2026-09-21 §6;必须在静态 mount 之前挂)──
 # POST /api/auth/jwt/login|logout + /api/users/*(me 与库默认的 /{id} 管理,
-# /{id} 自带超管门)。require_admin_configured 定义见上方 admin 门依赖块。
+# /{id} 自带超管门)。require_admin_configured 定义在 backend/routers/deps.py。
 # fastapi-users 自抛的裸 HTTPException(400 错误密码/401 未登录)由全局
 # StarletteHTTPException handler 落信封(_HTTP_FALLBACK_CODE 已覆盖)。
 #
