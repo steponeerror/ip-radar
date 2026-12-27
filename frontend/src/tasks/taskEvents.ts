@@ -10,7 +10,7 @@ import { stagedFrac } from "./progress";
 // 无限增长——证据本体在包/台账,这里只是即时进度面。单源常数:与
 // backend/ipdb/_tasks.py 的 _OPS_LOG_KEEP 同值(两端窗口一致防播种面反复
 // 增缩);机读对拍钉子 = __tests__/taskEvents.test.ts(后端另一半钉子在
-// backend/tests/test_ops_rounds.py:949)。
+// backend/tests/ops/test_ops_rounds.py 的 test_round_env_lang_locale_determinism)。
 export const LOG_KEEP_LINES = 200;
 
 // 仅状态事件使能 sseSaw(这类事件会取代快照);task_progress/task_log 刻意

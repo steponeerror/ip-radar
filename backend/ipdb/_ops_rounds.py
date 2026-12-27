@@ -417,7 +417,7 @@ def _round_env() -> dict[str, str]:
 
 # C4(#196)spawn env 白名单:契约单源 = ops/pipeline-core/spawn-contract.mjs
 # SPAWN_CONTRACT_ENV(#559 票 B 改指;原 agent.mjs 表已由 #607 票 A 搬家,票 C 删
-# agent.mjs 后本件是唯一详述点;对拍机检 = backend/tests/test_spawn_contract.py
+# agent.mjs 后本件是唯一详述点;对拍机检 = backend/tests/ops/test_spawn_contract.py
 # + ops/agent-v2/tests/spawn-contract.test.mjs)。精确名 ZAI_CODING_CN_API_KEY/
 # JINA_API_KEY/GH_TOKEN/DOCS_ROOT/PRECEDENTS_DIR/LEDGER_FILE/IP_RADAR_ALERT_URLS
 # /IP_RADAR_SAME_START_AUDIT + OPS_*/PI_* 前缀名。此前 {**os.environ,

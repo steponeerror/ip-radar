@@ -715,7 +715,7 @@ test("#2101 ⑥ 旧工件无 db_status 键 → 不加任何核对行,渲染与�
 });
 
 // ── #1727(设计件 design-1714 §4b):引擎侧失败面读数行 ─────────────
-// Python 侧产键的镜像钉在 backend/tests/test_failure_ledger.py
+// Python 侧产键的镜像钉在 backend/tests/ops/test_failure_ledger.py
 // (test_failure_summary_key_names_mirror_round_report_consumer):
 // failure-summary.json 的 failure_source_count_7d / recent_failures[].count_7d
 // / .source / .category 两侧同名,改任一侧必须两侧同批。

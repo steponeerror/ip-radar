@@ -5,7 +5,7 @@
 // ——agent.mjs 顶层 `await main(...)` 未决时 pipeline.mjs 开始求值、其静态依赖回头等
 // agent.mjs 模块完成 → ESM 顶层 await 死锁:事件循环空转,Node 报
 // "unsettled top-level await" 退出 13、stdout 无信封。灰度切换后首个 cron 健康轮
-// 即此形态(rc=13,spawn 契约违背);e2e 不设 OPS_PIPELINE(tests/test_ops_rounds_e2e.py
+// 即此形态(rc=13,spawn 契约违背);e2e 不设 OPS_PIPELINE(tests/ops/test_ops_rounds_e2e.py
 // 注释),该路径 CI 从未走过。断环 = 常量下沉本模块,pipeline.mjs 改自此导入,
 // #559 票 C:原 agent.mjs re-export 面随退役删除;ERROR_CODES 导出面与回归钉随 agent.mjs 退役;闭集词表 JS 单测已补(agent-v2/tests/error-codes.test.mjs,#772)。
 // #412(2026-11-22)起 agent.mjs 的 OPS_PIPELINE 委派分支已删(灰度开关退役),上面这段回环的
