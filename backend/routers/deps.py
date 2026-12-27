@@ -47,7 +47,7 @@ _ADMIN_DEPS = [Depends(require_admin_configured),
 
 
 # ── #294 冷启动门:状态机住 ipdb._coldstart,main 只留接线 ──
-# 门的历史形态 = 本文件模块级全局变量(_BUILD_DEADLINE/_coverage_episode
+# 门的历史形态 = main.py 模块级全局变量(_BUILD_DEADLINE/_coverage_episode
 # + _coverage_building/_db_ready,规则与裁决记录见 ipdb/_coldstart.py)。
 # 状态驱动按构造覆盖全部入队门(cold-start thread、banner Retry via
 # /api/update-db、single-source update、registry PATCH-enable、scheduler
@@ -127,7 +127,7 @@ def _carries_admin_credentials(request) -> bool:
     # 依赖层做真校验(superuser / api_key_dep)。守卫只对匿名访客维持
     # "接口不存在"的展示形态;伪凭据在依赖层得到 401/403,不存在绕过。
     # 完整豁免链 = _is_demo_admin(ADMIN_IPS 直连 peer,可选 TRUST_XFF)+
-    # 本函数 + preflight 形状的 OPTIONS(见 public_demo_guard)。
+    # 本函数 + preflight 形状的 OPTIONS(见 main.py 的 public_demo_guard)。
     if request.cookies.get(_ipdb_auth._ADMIN_COOKIE):
         return True
     return bool(request.headers.get("authorization"))
