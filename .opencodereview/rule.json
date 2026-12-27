@@ -1,0 +1,14 @@
+{
+  "rules": [
+    {
+      "path": "deploy/**/*.sh",
+      "rule": "部署脚本在生产机上跑:docker compose build / up -d 必须在 /opt/ip-lookup-tool 目录里不带 -f(显式 -f 会丢掉 docker-compose.override.yml 里的密钥);docker prune 永不加 --volumes(数据卷是全部源的数据);不 rm / mv / truncate / chmod 本任务在 /tmp/<任务号>-* 下自建文件以外的任何文件,不按通配或变量删,先 ls -l 再把字面路径写进命令。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "frontend/src/**/*.{ts,tsx,json}",
+      "rule": "同一句用户可见文案出现在多处(locale、对比度等待串、测试断言、手册)时必须一起改;新增的多处落点要登记进 scripts/check_copy_sync.py。",
+      "merge_system_rule": true
+    }
+  ]
+}

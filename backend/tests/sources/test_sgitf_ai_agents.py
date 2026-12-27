@@ -98,7 +98,7 @@ def test_download_rejects_empty_body_keeps_old_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="no valid domain rows"):
         SgitfAiAgentsSource(data_dir=tmp_path).download()
     assert (tmp_path / "sgitf_ai_agents.txt").read_bytes() == old  # 字节不动
-    assert sorted(q.name for q in tmp_path.iterdir()) == ["sgitf_ai_agents.txt"]
+    assert sorted(q.name for q in tmp_path.iterdir() if q.name != "data") == ["sgitf_ai_agents.txt"]  # "data"=每测数据目录夹具所建(card4 U1)
 
 
 def test_download_rejects_html_error_page_keeps_old_file(tmp_path, monkeypatch):
