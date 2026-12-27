@@ -126,7 +126,7 @@ const suppressedPhenomenon = (s) => {
   return parts.join("") || "—";
 };
 
-// 「没做的检查」:相位 skipped/degraded → 从哪个工件取原因(表里没有 = 写「原因工件缺席」,不造)。
+// 「没做的检查」:相位 skipped/degraded → 从哪个工件取原因(表里没有,或工件没有 reason = 写「原因工件缺席」,不造)。
 // 该有哪些键由 agent-v2/tests/phase-roster.test.mjs 对拍定义表的 fail.degrade:可降级的相位 − RETRO + SYNTH。
 //  RETRO 不在:降级时 retro 文件根本没写,原因串只进 gates.json(appendGateBypass)。
 //  SYNTH 在:摘要超行的标记件,不是失败后的降级(定义表的 fail.degrade 不管这件事)。
@@ -525,7 +525,8 @@ function healthNotDone(dir, stages) {
     const src = STAGE_NOT_DONE_SOURCE[r.name];
     const reason = src ? oneLine(j(path.join(dir, src))?.reason) : null;
     const human = NOT_DONE_HUMAN[r.name]?.(reason, r, dir) ?? reason ?? null;
-    const rawTxt = human != null && reason != null && human !== reason ? `(原因原文:${reason})` : "";
+    // 空串 / 纯空白 reason 不拼尾注:前端摘尾注的正则至少要一个字符,空尾注「(原因原文:)」会留在正文里(review-2092 P3-1)。
+    const rawTxt = human != null && reason != null && String(reason).trim() !== "" && human !== reason ? `(原因原文:${reason})` : "";
     return `- ${r.name}:${human ?? `状态 ${r.status}(原因工件缺席)`}${rawTxt}${src ? ` — ${src}` : ""}`;
   });
   // #961 修批第 5 条:「门全过,不影响本轮结论。」不再挂在本段(挪 ## 门 首行)。

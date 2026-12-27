@@ -692,5 +692,10 @@ test("没做的检查:ANCHOR_SWEEP 降级取信封 reason 出人话句,换行压
     fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ ok: false, code: "infra" }));
     rep = render({ name: "ANCHOR_SWEEP", status: "degraded", dur_ms: 0 });
     assert.deepEqual(lines(rep), ["- ANCHOR_SWEEP:状态 degraded(原因工件缺席) — 08-anchor-sweep.json"]);
+    // reason 是空串:人话句照出,但不拼空尾注「(原因原文:)」(review-2092 P3-1)
+    fs.writeFileSync(path.join(dir, "08-anchor-sweep.json"), JSON.stringify({ ok: false, code: "infra", reason: "" }));
+    rep = render({ name: "ANCHOR_SWEEP", status: "degraded", dur_ms: 0 });
+    assert.deepEqual(lines(rep), [`- ANCHOR_SWEEP:${SENTENCE} — 08-anchor-sweep.json`]);
+    assert.ok(!rep.includes("(原因原文:)"), "空 reason 不许拼空尾注");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
