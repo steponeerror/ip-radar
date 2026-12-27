@@ -1,6 +1,6 @@
 """PR③ T11: 全部 REST 端点的 Pydantic 响应模型(OpenAPI 契约)。
 
-原则:模型描述现状,不重新设计 —— 字段 = backend/main.py 与 backend/routers/query.py 各路由 return 的
+原则:模型描述现状,不重新设计 —— 字段 = backend/routers/ 各路由文件 return 的
 真实键(_types.py to_dict / _tasks.py to_dict / registry source_info /
 _eval_reader 等)。所有模型 extra="allow":dynamic 内层(current layout、
 STIX bundle、eval latest 原始报告)保持 dict/Any,漏建模的键也不丢,
