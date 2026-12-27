@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from ipdb import _dns_obs as obs
+from tests._wait import wait_until
 
 
 def make_row(ts, name, rtype="A", value="1.2.3.4", ttl=300, rcode=0,
@@ -738,7 +739,9 @@ def test_t9_concurrent_reads_and_writes(tmp_path):
 
     t_sample = threading.Thread(target=sampler, daemon=True)
     t_sample.start()
-    time.sleep(0.05)
+    # 卡 4 U7:等采样器攒够 3 个样本(替代固定 0.05s)——样本不来即红。
+    wait_until(lambda: len(loading_samples) >= 3, timeout=5.0,
+               msg="采样器 5s 内未攒到 3 个 loading 样本")
     phase1_done.set()
     t_sample.join(5.0)
     release.set()

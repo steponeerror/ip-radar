@@ -20,6 +20,8 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
+from tests._wait import wait_until
+
 
 @pytest.fixture(autouse=True)
 def _pin_data_dir(tmp_path, monkeypatch):
@@ -84,9 +86,10 @@ def test_events_streams_sse():
     """GET /api/events returns a StreamingResponse with SSE headers whose
     body generator yields an initial snapshot ``data:`` line on connect."""
     import main
+    import routers.service as service_router
 
     async def _probe():
-        sr = await main.events()
+        sr = await service_router.events()
         # StreamingResponse attributes (becomes HTTP status/headers)
         assert sr.media_type == "text/event-stream"
         assert sr.headers.get("x-accel-buffering") == "no"
@@ -343,15 +346,20 @@ def test_batch_flows_through_manager_and_snapshot(monkeypatch, auth_env):
         assert task_states <= terminal, f"non-terminal tasks remain: {task_states}"
 
         # --- SSE event bus delivery ---
-        # Run the subscriber loop briefly so all scheduled call_soon_threadsafe
-        # callbacks (the _deliver calls from worker threads) execute and enqueue
-        # their events. The loop is then stopped; drain synchronously.
-        sub_loop.run_until_complete(asyncio.sleep(0.1))
-        while not q.empty():
-            try:
-                received.append(q.get_nowait())
-            except asyncio.QueueEmpty:
-                break
+        # Pump the subscriber loop until the terminal `done` event has landed
+        # (the _deliver calls from worker threads run via call_soon_threadsafe;
+        # 卡 4 U7:等条件替代固定 sleep —— 事件不来就在时限处红)。
+        def _pump_until_done():
+            sub_loop.run_until_complete(asyncio.sleep(0))
+            while not q.empty():
+                try:
+                    received.append(q.get_nowait())
+                except asyncio.QueueEmpty:
+                    break
+            return any(e.get("type") == "done" for e in received)
+
+        wait_until(_pump_until_done, timeout=5.0,
+                   msg="SSE bus never enqueued the terminal done event")
     finally:
         mgr.unsubscribe(q)
         sub_loop.close()

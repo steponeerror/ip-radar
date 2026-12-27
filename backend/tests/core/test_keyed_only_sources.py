@@ -31,6 +31,7 @@ from ipdb._registry import Registry
 from ipdb._source_base import Source
 from ipdb._sources._lmdb import count_path, ptr_path
 from ipdb._strkeys import keys_base, read_rows, rebuild_with_keys, stage_keys
+from tests._wait import wait_until
 
 
 class _Ev:
@@ -167,8 +168,15 @@ def test_keyed_only_two_rounds_both_succeed(tmp_path):
     assert int(count_path(keys_base(src)).read_text()) == 3
     ptr1 = int(ptr_path(ip_base).read_text())
 
-    time.sleep(0.02)
-    src._path.write_text("# keyed-only raw round2\n")   # 生产口径:raw 重下
+    # 等条件:原 sleep(0.02) 是给「新 raw 的 mtime 严格晚于上一轮纪元」
+    # 留墙钟余量;现在记第一轮之后的墙钟,重写 raw 直到 st_mtime_ns 越过它,
+    # 新纪元判定不靠固定秒数。
+    wall_ns = time.time_ns()
+
+    def _rewrite_raw_round2():
+        src._path.write_text("# keyed-only raw round2\n")   # 生产口径:raw 重下
+        return src._path.stat().st_mtime_ns > wall_ns
+    wait_until(_rewrite_raw_round2, msg="raw mtime 未越过第一轮 wall_ns")
     src.keys = [f"k{i}.example" for i in range(5)]
     n2 = rebuild_with_keys(src)
     assert n2 == 0
@@ -191,8 +199,12 @@ def test_keyed_only_second_round_zero_keys_raises(tmp_path):
     ip_ptr1 = int(ptr_path(ip_base).read_text())
     key_ptr1 = int(ptr_path(key_base).read_text())
 
-    time.sleep(0.02)
-    src._path.write_text("# corrupted download: zero key rows\n")
+    wall_ns = time.time_ns()
+
+    def _rewrite_raw_corrupt():
+        src._path.write_text("# corrupted download: zero key rows\n")
+        return src._path.stat().st_mtime_ns > wall_ns
+    wait_until(_rewrite_raw_corrupt, msg="raw mtime 未越过第一轮 wall_ns")
     src.keys = []
     with pytest.raises(RuntimeError, match="keys harvest produced 0 rows but "
                                             "previous key store has 3"):
@@ -231,8 +243,12 @@ def test_mixed_source_behavior_unchanged(tmp_path, caplog):
     key_base = keys_base(src)
     key_ptr1 = int(ptr_path(key_base).read_text())
 
-    time.sleep(0.02)
-    src._path.write_text("203.0.113.9\n")     # TEST-NET,不在 infra 噪声名单
+    wall_ns = time.time_ns()
+
+    def _rewrite_raw_mixed():
+        src._path.write_text("203.0.113.9\n")     # TEST-NET,不在 infra 噪声名单
+        return src._path.stat().st_mtime_ns > wall_ns
+    wait_until(_rewrite_raw_mixed, msg="raw mtime 未越过第一轮 wall_ns")
     src.ips = ["203.0.113.9"]
     src.keys = []
     with caplog.at_level("WARNING"):
@@ -433,8 +449,12 @@ def test_key_count_corrupt_rejected_as_has_history(tmp_path):
     key_ptr1 = int(ptr_path(key_base).read_text())
 
     count_path(key_base).write_text("abc")     # 损坏 .count
-    time.sleep(0.02)
-    src._path.write_text("# corrupted download: zero key rows\n")
+    wall_ns = time.time_ns()
+
+    def _rewrite_raw_corrupt2():
+        src._path.write_text("# corrupted download: zero key rows\n")
+        return src._path.stat().st_mtime_ns > wall_ns
+    wait_until(_rewrite_raw_corrupt2, msg="raw mtime 未越过第一轮 wall_ns")
     src.keys = []
     with pytest.raises(RuntimeError, match=r"\.count unreadable"):
         rebuild_with_keys(src)

@@ -12,7 +12,7 @@
     "_task_state._strict": 9,
     "main._offline_enabled_names": 6,
     "main._startup": 6,
-    "main._spawn_update": 1,
+    "service_router._spawn_update": 1,
     "main._refresh_scheduler": 2,
     "bp._cached_lookup": 1,
     "bp._IN_POOL_WORKER": 3,
