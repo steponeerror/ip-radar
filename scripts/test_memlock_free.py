@@ -280,6 +280,10 @@ def test_reserve_gb_within_headroom_runs(tmp_path):
         pytest.skip("槽位被占(等锁超时退 75),跳过本条")
     assert r.returncode == 0, r.stderr
     assert ran.read_text() == "RAN\n"
+    # 钉住两次 disk_gate 调用都在(review-2081 P2-1:拿掉第二次调用,本条红在缺「拿到槽后」);
+    # 两个阶段名都由 disk_gate 的 log 打到 stderr
+    assert "(起跑前)" in r.stderr, r.stderr
+    assert "(拿到槽后)" in r.stderr, r.stderr
 
 
 def test_min_free_zero_disables_gate(tmp_path):
@@ -296,6 +300,40 @@ def test_min_free_zero_disables_gate(tmp_path):
         pytest.skip("槽位被占(等锁超时退 75),跳过本条")
     assert r.returncode == 0, r.stderr
     assert ran.read_text() == "RAN\n"
+
+
+def test_min_free_zero_runs_even_when_free_unreadable(tmp_path):
+    # review-2081 P2-1:Q51 逃生口——盘读不到 + --min-free-gb 0 照常起跑。
+    # 钉住 disk_gate 开头的守卫行(拿掉守卫 → 退 79,本条红)。
+    # 注意:守卫在盘门打任何日志之前就 return 0,所以本条不钉「(起跑前)/(拿到槽后)」
+    # (评审建议给 M4 加这两句,M4 即本条同类场景,实测 stderr 里没有这两行——见 fix-2081-r2.md)
+    env = {"_tmp_path": tmp_path, "MEMLOCK_FREE_FILE": "/nonexistent"}
+    ran = tmp_path / "ran"
+    r = _run(
+        ["--min-free-gb", "0", "--wait", "20", "--min-avail", "0",
+         "--watchdog", "off", "--lane", f"t2040-{os.getpid()}",
+         "--", "bash", "-c", f"echo RAN > '{ran}'"],
+        env,
+    )
+    if r.returncode == 75:
+        pytest.skip("槽位被占(等锁超时退 75),跳过本条")
+    assert r.returncode == 0, r.stderr
+    assert ran.read_text() == "RAN\n"
+
+
+def test_leading_zero_reserve_counts_as_decimal(tmp_path):
+    # review-2081 P2-3 / OCR-1:--reserve-gb 010 曾按八进制判成 8,29 GB 会误判够(20+8=28<29)
+    # 起跑;修后按十进制 30,20+30=50 > 29 → 退 79。
+    env = {"_tmp_path": tmp_path}
+    _bytes_file(tmp_path, 29_000_000_000)
+    ran = tmp_path / "ran"
+    r = _run(
+        ["--min-free-gb", "20", "--reserve-gb", "010", "--wait", "20", "--min-avail", "0",
+         "--", "bash", "-c", f"echo RAN > '{ran}'"],
+        env,
+    )
+    assert r.returncode == EXIT_DISK, r.stderr
+    assert not ran.exists()
 
 
 def test_gate_refuses_when_free_unreadable(tmp_path):

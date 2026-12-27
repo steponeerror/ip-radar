@@ -23,10 +23,10 @@
 #       --reserve-gb R:本车道预计写入量(GB,缺省 0),加到下限上
 # 环境变量 MEMLOCK_MEMINFO_FILE:注入 meminfo 路径(缺省 /proc/meminfo),只给测试用(#1952)。
 # 环境变量 MEMLOCK_DIR:锁目录(缺省 /tmp/ipradar-memlock),只给测试用,让测试不碰真车道的状态文件。
-# 环境变量 MEMLOCK_FREE_PATH:--free-bytes 非 WSL 下要查的目录(缺省 $PWD);WSL 下不生效(设计 §4.6,读的是 vhdx 所在盘)。
-# 环境变量 MEMLOCK_FREE_FILE:注入 --free-bytes 的读数文件(缺省不设,真读盘),只给测试用。
+# 环境变量 MEMLOCK_FREE_PATH:--free-bytes 与盘门共用的探针目录(非 WSL 下要查的目录,缺省 $PWD);WSL 下不生效(设计 §4.6,读的是 vhdx 所在盘)。
+# 环境变量 MEMLOCK_FREE_FILE:--free-bytes 与盘门共用的注入读数文件(缺省不设,真读盘),只给测试用。
 # 盘门(#2040):包命令起跑之前查两次真实盘余量——进等锁模式、排队之前,和等到内存以后、setsid 之前。
-# 盘门不排队等:没有人会自动腾盘,等一小时再拒绝只是白占槽,所以两次都是立刻判。
+# 盘门不排队等:没有人会自动腾盘,等一小时再拒绝只是白占槽,所以非 WSL 立刻判;WSL 下 reg.exe 最多重试 3 次(review-2081 OCR-2:最坏约 47 秒)。
 # 退出码 = 被包命令的退出码;75 = 等锁/等内存超时;77 = 参数错;78 = 看门狗运行期杀掉被包命令(#1952);3 = --free-bytes 读不到真实盘余量;79 = 起跑前真实盘余量不够或读不到,不起跑(#2040)。
 # stdin / tty(review-1969 P2-5):被包命令以非交互后台起,stdin 恒被 bash 换成 /dev/null
 # (POSIX:无 job control 的异步命令;CI 实测管道输入进不去),要喂 stdin 的命令在自己那侧显式重定向;
@@ -100,6 +100,8 @@ case "$watchdog" in kill|alert|off) ;; *) echo "memlock: --watchdog 只接受 ki
 case "$kill_below" in ""|*[!0-9]*) echo "memlock: --kill-below 的参数必须是数字(KB): $kill_below" >&2; exit 77;; esac
 case "$min_free_gb" in ''|*[!0-9]*) echo "memlock: --min-free-gb 的参数必须是整数 GB(0 = 关掉盘门): $min_free_gb" >&2; exit 77;; esac
 case "$reserve_gb" in ''|*[!0-9]*) echo "memlock: --reserve-gb 的参数必须是非负整数 GB: $reserve_gb" >&2; exit 77;; esac
+# 前导零防呆(review-2081 P2-3 / OCR-1):case 校验放行 010,$(( )) 会按八进制判成 8,绕过盘门;强制按十进制重读
+min_free_gb=$((10#$min_free_gb)); reserve_gb=$((10#$reserve_gb))
 
 dir=${MEMLOCK_DIR:-/tmp/ipradar-memlock}; mkdir -p "$dir"
 log() { echo "[memlock $(date +%H:%M:%S)] $*" >&2; }
@@ -109,7 +111,7 @@ avail_mb() { awk '/^MemAvailable:/ {printf "%d", $2/1024}' "$meminfo_file"; }
 # ---- 真实盘余量(#2040):WSL 里 df / 报的是虚拟盘的上限,宿主盘满了它也不会红,
 # 所以问注册表要 ext4.vhdx 所在的 Windows 盘;不是 WSL 就读要查的目录所在的盘 ----
 GB=1000000000
-gb_fmt() { awk -v b="$1" 'BEGIN{printf "%.1fG", b/1e9}'; }
+gb_fmt() { LC_ALL=C awk -v b="$1" 'BEGIN{printf "%.1fG", b/1e9}'; }  # LC_ALL 钉小数点(review-2081:小数逗号 locale 会打 10,0G)
 lxss_basepath() { # stdin = reg.exe query 的输出;$1 = 发行版名 → stdout:BasePath;找不到 → 退 1
   tr -d '\r' | awk -v distro="$1" '
     function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
