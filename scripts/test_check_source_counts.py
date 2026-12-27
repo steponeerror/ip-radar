@@ -89,6 +89,10 @@ def test_main_json_fixture_root(tmp_path, capsys):
     assert data["public_total"] == c["public_total"]
     assert data["keyless_public"] == c["keyless_public"]
     assert data["keyed"] == c["keyed"]
+    # 卡 2 U2b:夹具树有钉文件(真仓一致副本)→ missing_files 空、冒烟计数
+    # 与夹具登记派生一致;--json 只报告不判定,退出码不受钉面影响。
+    assert data["pins"]["missing_files"] == []
+    assert data["pins"]["smoke_count"] == len(c["registered"])
 
 
 def test_main_json_bad_registry_fails_loud(tmp_path, capsys):
@@ -270,6 +274,12 @@ def _fixture_root(tmp_path, *, with_declarations=True):
         dst = root / rel
         dst.parent.mkdir(parents=True, exist_ok=True)   # 子目录腿(svg)需父目录
         shutil.copy(REPO / rel, dst)
+    # 卡 2 U2b(#2029):默认门连钉一起比,夹具树要有钉文件(与登记表一致的
+    # 真仓副本),否则所有期望退 0 的夹具测试都会红在「钉面文件缺失」。
+    for rel in csc.PIN_FILES:
+        dst = root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REPO / rel, dst)
     return root
 
 
@@ -363,7 +373,8 @@ def test_scan_zh_literal_shebang_script_and_build_output(tmp_path):
       下载到这里,第三方打包结果不是本仓文档);
     - 「2026-10-17 sources-redesign」不被读成「17 sources」(靠正则里的 (?<!\d-),不走例外表)。"""
     root = _fixture_root(tmp_path)
-    (root / "backend/tests").mkdir(parents=True)
+    # 卡 2 U2b:夹具树已带钉文件,backend/tests 目录已存在
+    (root / "backend/tests").mkdir(parents=True, exist_ok=True)
     (root / "backend/tests/notes.md").write_text("本项目现在汇 29 个公开情报源。\n", encoding="utf-8")
     tool = root / "integrations/newtool/custom-tool"
     tool.parent.mkdir(parents=True)
@@ -1590,9 +1601,12 @@ def test_report_green_line_marks_infra_leg_skipped(capsys):
     """review-2020 P2:GLOSSARY 四数腿跳过时 GREEN 行留痕,不只 stderr。"""
     counts = csc.derive_all(REPO)
     pub_total = csc.derive_cloud_publishers(REPO / "backend/ipdb/_sources")
-    assert csc._report(REPO, counts, pub_total) == 0
+    assert csc._report(REPO, counts, pub_total,
+                       attrs=csc.derive_roster_attrs(REPO)) == 0
     assert "(GLOSSARY 四数腿跳过" not in capsys.readouterr().out
-    assert csc._report(REPO, counts, pub_total, infra_skipped=True) == 0
+    assert csc._report(REPO, counts, pub_total,
+                       attrs=csc.derive_roster_attrs(REPO),
+                       infra_skipped=True) == 0
     out = capsys.readouterr().out
     assert "(GLOSSARY 四数腿跳过:声明总数 ≠ 登记源总数)" in out, out
 
@@ -1864,3 +1878,198 @@ def test_roster_attrs_bad_name_and_duplicate_raise(tmp_path):
         "class Beta:\n    name = 'dup'\n    fields = ('city',)\n")
     with pytest.raises(ValueError, match="源名重复注册"):
         csc.derive_roster_attrs(root)
+
+
+# ── 卡 2 U2b(#2029):钉面比对 check_pins / 改写 fix_pins ──────────
+
+_SMOKE_REL = csc.PIN_FILES[0]
+_SNAP_REL = csc.PIN_FILES[1]
+
+
+def _add_fake_source(root, *, reliability=True):
+    """夹具树加一个声明齐全的假源(缺省带 reliability/infra_noise_filter
+    字面量;reliability=False 时类体不写 reliability,造「钉面无法派生」)。"""
+    lines = ['class ZzNewSrc:', '    name = "zz_new_src"',
+             '    fields = ["ip"]', '    category = "threat"']
+    if reliability:
+        lines += ["    reliability = 0.9", "    infra_noise_filter = False"]
+    (root / "backend/ipdb/_sources/zz_new_src.py").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _stale_pins(root):
+    """只把钉改旧、登记表不动:冒烟钉 99→98,两张快照各删最后一行
+    (threatdefence,含行尾注释)。"""
+    p = root / _SMOKE_REL
+    t = p.read_text(encoding="utf-8")
+    p.write_text(t.replace("assert len(sources) == 99",
+                           "assert len(sources) == 98"), encoding="utf-8")
+    p = root / _SNAP_REL
+    t = p.read_text(encoding="utf-8")
+    t = re.sub(r'\n    "threatdefence": "[^"]*",[^\n]*', "", t, count=1)
+    t = re.sub(r'\n    "threatdefence": [0-9.]+,[^\n]*', "", t, count=1)
+    p.write_text(t, encoding="utf-8")
+
+
+def _tree_bytes(root):
+    return {str(p.relative_to(root)): p.read_bytes()
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_pins_stale_red_three_sentences(tmp_path, capsys):
+    """加源后钉没同步 → 默认门退 1,红句点名冒烟计数与两张快照缺行,
+    并打一行 --fix 提示(只提示,不自动改)。"""
+    root = _fixture_root(tmp_path)
+    _add_fake_source(root)
+    assert csc.main(["--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert f"发现冒烟计数钉 {_SMOKE_REL} 写 99,登记表派生 100" in out, out[-1500:]
+    assert "metadata 快照 OLD_CATEGORIES 缺 1 行:zz_new_src" in out
+    assert "metadata 快照 OLD_RELIABILITY 缺 1 行:zz_new_src" in out
+    assert ("跑 python3 scripts/check_source_counts.py --fix 可补计数与成员行;"
+            "值的变化、撤源行要手改") in out
+
+
+def test_pins_fix_writes_count_and_rows_only(tmp_path, capsys):
+    """--fix 补冒烟计数与快照缺行:计数只换数字(行尾注释逐字不动),快照
+    插行带排序;除文档与两个钉文件外夹具树逐字节不变。收尾复检因示意图
+    (生成物,--fix 不改)仍旧数退出 1,退出码不作断言。"""
+    root = _fixture_root(tmp_path)
+    _add_fake_source(root)
+    smoke_before_line = next(l for l in (root / _SMOKE_REL)
+                             .read_text(encoding="utf-8").splitlines()
+                             if "assert len(sources) ==" in l)
+    before = _tree_bytes(root)
+    rc = csc.main(["--fix", "--root", str(root)])
+    out = capsys.readouterr().out
+    assert "FIX 发现冒烟计数钉 99→100(" in out, out[-2000:]
+    assert "FIX metadata 快照 OLD_CATEGORIES 插入 zz_new_src(" in out
+    assert "FIX metadata 快照 OLD_RELIABILITY 插入 zz_new_src(" in out
+    smoke_after = (root / _SMOKE_REL).read_text(encoding="utf-8")
+    assert "assert len(sources) == 100" in smoke_after
+    after_line = next(l for l in smoke_after.splitlines()
+                      if "assert len(sources) ==" in l)
+    assert after_line.replace("100", "99") == smoke_before_line, "注释须逐字不动"
+    snap = (root / _SNAP_REL).read_text(encoding="utf-8")
+    assert '    "zz_new_src": "threat",\n' in snap
+    assert '    "zz_new_src": 0.9,\n' in snap
+    allowed = set(csc.DOC_FILES) | {_SMOKE_REL, _SNAP_REL}
+    for rel, data in before.items():
+        if rel in allowed:
+            continue
+        assert _tree_bytes(root)[rel] == data, rel
+
+
+def test_pins_fix_idempotent(tmp_path, capsys):
+    """只把钉改旧、登记表不动 → --fix 退 0;连跑第二次退 0 且无逐条 FIX
+    改写行(汇总照常),两个钉文件逐字节相同。"""
+    root = _fixture_root(tmp_path)
+    _stale_pins(root)
+    assert csc.main(["--fix", "--root", str(root)]) == 0
+    capsys.readouterr()  # 第一轮的输出丢掉,只看第二轮(幂等:无逐条 FIX 行)
+    pins1 = (root / _SMOKE_REL).read_bytes(), (root / _SNAP_REL).read_bytes()
+    rc2 = csc.main(["--fix", "--root", str(root)])
+    out = capsys.readouterr().out
+    assert rc2 == 0
+    assert "FIX — 改写 0 处" in out
+    assert not re.search(r"\[source-counts\] FIX [^—]", out), out
+    pins2 = (root / _SMOKE_REL).read_bytes(), (root / _SNAP_REL).read_bytes()
+    assert pins2 == pins1
+
+
+def test_pins_fix_ignores_comment_wording(tmp_path, capsys):
+    """冒烟计数只认断言数字,注释写成什么都不影响比对与改写:注释原样
+    留在行上,数字照常改回派生值。"""
+    root = _fixture_root(tmp_path)
+    _stale_pins(root)
+    p = root / _SMOKE_REL
+    t = p.read_text(encoding="utf-8")
+    t = re.sub(r"assert len\(sources\) == 98.*",
+               "assert len(sources) == 98          # 完全另写的一句注释",
+               t, count=1)
+    p.write_text(t, encoding="utf-8")
+    assert csc.main(["--fix", "--root", str(root)]) == 0
+    after = p.read_text(encoding="utf-8")
+    assert "assert len(sources) == 99" in after
+    assert "完全另写的一句注释" in after
+
+
+def test_pins_anchor_broken_writes_nothing(tmp_path, capsys):
+    """快照锚点认不出 → 一处都不写(冒烟计数也不写),红句原样进
+    「钉面无法改写」;metadata 文件逐字节等于跑之前。"""
+    root = _fixture_root(tmp_path)
+    _stale_pins(root)
+    p = root / _SNAP_REL
+    p.write_text(p.read_text(encoding="utf-8").replace(
+        "OLD_CATEGORIES = {", "OLD_CATEGORIES: dict = {"), encoding="utf-8")
+    snap_before = p.read_bytes()
+    assert csc.main(["--fix", "--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "钉面认不出:" in out
+    assert "钉面无法改写,钉文件一处没写:钉面认不出:" in out
+    assert "assert len(sources) == 98" in (root / _SMOKE_REL).read_text(encoding="utf-8")
+    (root / _SMOKE_REL).read_text(encoding="utf-8").splitlines() if False else None
+    smoke = (root / _SMOKE_REL).read_text(encoding="utf-8")
+    assert "assert len(sources) == 98" in smoke, "冒烟计数也不许写"
+    assert p.read_bytes() == snap_before
+
+
+def test_pins_missing_file_red(tmp_path, capsys):
+    """钉文件缺失:默认门红点名路径;--fix 不新建,退 1。"""
+    root = _fixture_root(tmp_path)
+    (root / _SMOKE_REL).unlink()
+    assert csc.main(["--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert f"钉面文件缺失:{_SMOKE_REL}(比对面收缩须同步改本闸)" in out, out[-1500:]
+    assert csc.main(["--fix", "--root", str(root)]) == 1
+    assert not (root / _SMOKE_REL).exists(), "--fix 不许新建缺失的钉文件"
+
+
+def test_pins_underivable_row_not_written(tmp_path, capsys):
+    """reliability 字面量读不到 → 那张快照那一行不写、红句进人手;另一张
+    快照与冒烟计数照写。"""
+    root = _fixture_root(tmp_path)
+    _add_fake_source(root, reliability=False)
+    csc.main(["--fix", "--root", str(root)])
+    out = capsys.readouterr().out
+    assert ("钉面无法派生:zz_new_src 的 reliability 不是类体或声明顶层的"
+            "字面量") in out, out[-2000:]
+    assert "assert len(sources) == 100" in (root / _SMOKE_REL).read_text(encoding="utf-8")
+    snap = (root / _SNAP_REL).read_text(encoding="utf-8")
+    assert '    "zz_new_src": "threat",\n' in snap
+    assert '"zz_new_src": 0.9' not in snap
+
+
+def test_pins_value_and_extra_rows_manual_only(tmp_path, capsys):
+    """值不同与多出来的行:--fix 只补计数,两处原样不动,红句以
+    [人手] 开头并算进汇总的人手待办数(Q23/Q24:登记表读不到的时候
+    自动删会把整份快照清空)。"""
+    root = _fixture_root(tmp_path)
+    _stale_pins(root)
+    p = root / _SNAP_REL
+    t = p.read_text(encoding="utf-8")
+    t = t.replace('"ipinfo_lite": 0.95', '"ipinfo_lite": 0.5')
+    t = t.replace("OLD_CATEGORIES = {\n",
+                  'OLD_CATEGORIES = {\n    "ghost_src": "threat",\n', 1)
+    p.write_text(t, encoding="utf-8")
+    assert csc.main(["--fix", "--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "[source-counts] [人手] metadata 快照 OLD_RELIABILITY 值不同:ipinfo_lite" in out
+    assert "[source-counts] [人手] metadata 快照 OLD_CATEGORIES 多 1 行:ghost_src" in out
+    after = p.read_text(encoding="utf-8")
+    assert '"ipinfo_lite": 0.5' in after, "值的变化不许机器改回"
+    assert '    "ghost_src": "threat",\n' in after, "撤源行不许机器删"
+    smoke = (root / _SMOKE_REL).read_text(encoding="utf-8")
+    assert "assert len(sources) == 99" in smoke, "计数照补"
+    m = re.search(r"FIX — 改写 \d+ 处;人手待办 (\d+) 处", out)
+    manual_n = len(re.findall(r"^\[source-counts\] \[人手\] ", out, re.M))
+    assert m and int(m.group(1)) == manual_n, (m.group(1) if m else None, manual_n)
+
+
+def test_report_green_line_counts_pins(capsys):
+    """绿行的「钉 N 份」按这一轮真比过的钉文件数现算(本单元 2 份,申报名单
+    是 U3)。"""
+    assert csc.main([]) == 0
+    out = capsys.readouterr().out
+    assert "、钉 2 份" in out, out
+    assert "钉 3 份" not in out
