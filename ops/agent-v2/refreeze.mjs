@@ -47,9 +47,8 @@ function parseArgs(argv) {
   return out;
 }
 
-// 加源才有的两处 roster 钉(发现冒烟计数、metadata 快照行)由 scripts/check_source_counts.py --fix 同步,
-// 重冻入口不动它们——撤源 / 改免考面时 roster 总数没变,钉不用动;加源后的同步在 lift 第 3 步已经跑过。
-// 打印出来只是说明本次没碰。
+// 加源才有的两处 roster 钉(发现冒烟计数、metadata 快照行)不在本入口改:加源后的同步在 lift 第 3 步已跑过;
+// 撤源会减员,冒烟计数由人跑一次 scripts/check_source_counts.py --fix,快照多出的行手改(裁决 Q24)。下面只说明本次没碰。
 const UNTOUCHED_PINS = [
   "backend/tests/sources/test_b_family_url_filename_guard.py(发现冒烟计数钉)",
   "backend/tests/core/test_metadata_derivation.py(metadata 快照行)",
@@ -87,7 +86,7 @@ async function main() {
     const v = typeof p.value === "object" ? JSON.stringify(p.value) : String(p.value);
     process.stdout.write(`[refreeze] ${p.file}:${p.line}  ${p.what}  ${v}\n`);
   }
-  for (const u of UNTOUCHED_PINS) log(`本次未改(由 scripts/check_source_counts.py --fix 同步):${u}`);
+  for (const u of UNTOUCHED_PINS) log(`本次未改;增删源后请跑 scripts/check_source_counts.py --fix(快照多出的行手改):${u}`);
   process.stdout.write(JSON.stringify({ ok: true, sandbox, universe: { before: r.uniBefore.total, after: r.uniAfter.total }, split: { before: r.splitBefore.total, after: r.splitAfter.total }, rosterTotal: r.rosterTotalAfter, seats: r.seats }) + "\n");
 }
 

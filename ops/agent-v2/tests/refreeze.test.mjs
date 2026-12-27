@@ -202,7 +202,7 @@ test("refreezeBench 不碰加源语义面(#1075 步骤 5):无 backend/tests 钉�
   const { exec } = fakeExec(null, { rosterNames: Array.from({ length: 72 }, (_, i) => `src${i}`) });
   const r = await refreezeBench({ sandbox: sb, python: "py3", log: () => {}, exec, tag: "2026-12-16" });
   assert.ok(r.splitAfter.total > 0, "重冻链跑完");
-  assert.ok(read("ops/agent-v2/refreeze.mjs").includes("本次未改(由 scripts/check_source_counts.py --fix 同步)"), "钉提醒文案指向 scripts/check_source_counts.py --fix(卡 2 U4 #2029)");
+  assert.ok(read("ops/agent-v2/refreeze.mjs").includes("本次未改;增删源后请跑 scripts/check_source_counts.py --fix(快照多出的行手改)"), "钉提醒文案指向 scripts/check_source_counts.py --fix,并带上增删源后要做什么(卡 2 U4 #2029)");
   assert.ok(!read("ops/agent-v2/refreeze.mjs").includes("本次未改,如有增删源请核对"), "旧钉提醒文案已退场(卡 2 U4 #2029)");
   fs.rmSync(sb, { recursive: true, force: true });
 });
