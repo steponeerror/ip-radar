@@ -406,3 +406,30 @@ def test_t16_missing_inputs_exit_two(tmp_path):
     assert r2.stdout == ""
     assert "runs" in r2.stderr
 
+
+def test_t10c_bad_issue_element_is_input_error(tmp_path):
+    """票清单里有元素不是带整数 number 的对象:退 2,不 traceback。"""
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    pad = tmp_path / "SCRATCHPAD.md"
+    write_pad(pad, [])
+    for bad in ('[{"title": "x"}]', '[{"number": "12"}]', '[12]', '[true]'):
+        f = tmp_path / "bad.json"
+        f.write_text(bad)
+        r = run_check(base_args(tmp_path, runs, pad, str(f)))
+        assert r.returncode == 2, (bad, r.stdout + r.stderr)
+        assert r.stdout == ""
+        assert "不是带整数 number 的对象" in r.stderr
+
+
+def test_t10d_gh_bad_element_is_input_error(tmp_path, monkeypatch):
+    mod = _load_module()
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    gh = fake_bin / "gh"
+    gh.write_text("#!/bin/sh\necho '[{\"number\": \"12\"}]'\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake_bin))
+    with pytest.raises(mod.InputError, match="不是带整数 number 的对象"):
+        mod.load_issues(None)
+

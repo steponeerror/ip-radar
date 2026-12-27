@@ -216,9 +216,7 @@ def load_issues(issues_file: str | None) -> list[dict]:
             data = json.loads(Path(issues_file).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise InputError(f"读不到 --issues-file {issues_file}: {exc}")
-        if not isinstance(data, list):
-            raise InputError(f"--issues-file 内容不是 JSON 数组: {issues_file}")
-        return data
+        return checked_issues(data, f"--issues-file {issues_file}")
     try:
         cp = subprocess.run(
             ["gh", "issue", "list", "--label", "ready-for-agent", "--state", "open",
@@ -233,13 +231,24 @@ def load_issues(issues_file: str | None) -> list[dict]:
     if cp.returncode != 0:
         raise InputError(f"gh issue list 失败(rc={cp.returncode}): {cp.stderr.strip()}")
     try:
-        return json.loads(cp.stdout)
+        return checked_issues(json.loads(cp.stdout), "gh issue list 的输出")
     except json.JSONDecodeError as exc:
         raise InputError(f"gh issue list 的输出不是 JSON: {exc}")
 
 
 class InputError(Exception):
     pass
+
+
+def checked_issues(data: object, source: str) -> list[dict]:
+    """票清单每条都得是带整数 number 的对象,否则算输入读不到,退 2(review-2110 建议 6)。"""
+    if not isinstance(data, list):
+        raise InputError(f"{source} 不是 JSON 数组")
+    for i, item in enumerate(data):
+        number = item.get("number") if isinstance(item, dict) else None
+        if isinstance(number, bool) or not isinstance(number, int):
+            raise InputError(f"{source} 第 {i + 1} 条不是带整数 number 的对象")
+    return data
 
 
 def issue_in_ledger(number: int, ledger_lines: list[str]) -> bool:
