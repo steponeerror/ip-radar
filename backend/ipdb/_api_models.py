@@ -1,6 +1,6 @@
 """PR③ T11: 全部 REST 端点的 Pydantic 响应模型(OpenAPI 契约)。
 
-原则:模型描述现状,不重新设计 —— 字段 = main.py 各路由 return 的
+原则:模型描述现状,不重新设计 —— 字段 = backend/main.py 与 backend/routers/query.py 各路由 return 的
 真实键(_types.py to_dict / _tasks.py to_dict / registry source_info /
 _eval_reader 等)。所有模型 extra="allow":dynamic 内层(current layout、
 STIX bundle、eval latest 原始报告)保持 dict/Any,漏建模的键也不丢,
@@ -260,7 +260,7 @@ class ReverseLookupOut(_Out):
     psl_version: Optional[PslVersionOut] = None   # 只有主域名模式有
 
 
-# 统一关系端点(#678 R2,#1054;查询层 ipdb/_related.py,路由 main.py
+# 统一关系端点(#678 R2,#1054;查询层 ipdb/_related.py,路由 routers/query.py
 # lookup_related)。键序定死 = 字段声明顺序;「没有的键不出现」由路由
 # response_model_exclude_none 实现(先例同上)。
 

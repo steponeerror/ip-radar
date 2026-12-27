@@ -1,5 +1,5 @@
 """K1(#1031)纯函数层门:_revindex 的规则用例表(设计稿 §1.5 逐条,
-任务书第 6 节)、编码往返、对账恒等式、与 main._key_related 的对照。
+任务书第 6 节)、编码往返、对账恒等式、与 query_router._key_related 的对照。
 
 「期望」格式:键型;家族入口/原因;主域名入口/原因(— = None)。
 """
@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
 import pytest
 
 import main
+import routers.query as query_router
 from ipdb import _revindex
 from ipdb._revindex import (IndexItem, RowEntries, classify_row,
                             classify_rows, decode_value, encode_db_key,
@@ -204,7 +205,7 @@ def test_rule_10b_value_carries_entry_name():
     assert decode_value(encode_value(item)).name == item.name
 
 
-# ── 4c:与 main._key_related 同口径 ────────────────────────
+# ── 4c:与 query_router._key_related 同口径 ────────────────────────
 
 PARITY_SAMPLES = [
     "a.b.example.com",            # 子域名:related 一条
@@ -218,9 +219,9 @@ PARITY_SAMPLES = [
 
 def test_parity_with_key_related():
     for sample in PARITY_SAMPLES:
-        k = main._ipdb_keys.recognize(sample)
+        k = query_router._ipdb_keys.recognize(sample)
         assert k is not None, sample
-        related = main._key_related(k)
+        related = query_router._key_related(k)
         host = (k.value if k.type == "domain"
                 else urlsplit(k.value).hostname)
         d, why = host_registrable(k.type, k.value)

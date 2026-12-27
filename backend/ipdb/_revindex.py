@@ -134,7 +134,7 @@ def key_type_of(canonical: str) -> str | None:
 
 def host_of(key_type: str, canonical: str) -> tuple[str | None, str]:
     """host_registrable 的前半:取主机名 + 前面的排除。判断顺序必须和
-    main.py `_key_related` 一致(test_parity_with_key_related 钉住):
+    routers/query.py `_key_related` 一致(test_parity_with_key_related 钉住):
 
     1. 哈希键没有主机名;2. 取主机名(域名键取键本身,网址键取
     urlsplit 的 hostname);3. 主机是 IP 字面量不算域名(规则四);

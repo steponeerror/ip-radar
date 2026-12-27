@@ -1,7 +1,7 @@
 """统一关系端点的查询层(工单 #1054,关系层 R2)。
 
 设计出处:docs/reports/2026-12-11-678-design-backlog/relations/design.md
-§4(接口)、§5.3–5.5;路由在 main.py `lookup_related`。本模块不做
+§4(接口)、§5.3–5.5;路由在 backend/routers/query.py `lookup_related`。本模块不做
 HTTP、不认识请求对象——路由只做参数解析与鉴权限流,查询逻辑全在这里,
 给测试留公有函数面(T4 经 monkeypatch 公有 `dns_readiness` 打状态)。
 
@@ -98,7 +98,7 @@ def applicable_kinds(target: TargetKey) -> tuple[str, ...]:
 
 
 def subdomain_parent(key_type: str, canonical: str) -> str | None:
-    """`subdomain-of` 的单源点(#678 R2 抽出;main.py `_key_related`
+    """`subdomain-of` 的单源点(#678 R2 抽出;routers/query.py `_key_related`
     改调它,两处永不漂移):主机名排除与主域名计算在 _revindex.host_of
     + registrable_of(规则四「算主域名的函数只此一份」);注册域等于
     主机名本身就是没有关系,算不出也回 None,不猜(规则九)。"""

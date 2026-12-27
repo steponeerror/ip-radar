@@ -92,7 +92,7 @@ export function ReverseLookupSection({ mode, entry, exclude, sectionClass, onRel
 
   const first = pages[0];
   const last = pages[pages.length - 1];
-  // no_domain 时后端把查询对象自己放进 group.name(backend/main.py:1379 一带),
+  // no_domain 时后端把查询对象自己放进 group.name(backend/routers/query.py 一带),
   // 标题再用它就自相矛盾(标题写「同一主域名 http://… 下的…」,下面说算不出
   // 主域名);这时用不带名字的那句(修批 P2-10)
   const title = mode === "family"
