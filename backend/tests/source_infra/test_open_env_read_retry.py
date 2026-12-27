@@ -131,29 +131,49 @@ def test_other_lmdb_errors_raise_immediately(tmp_path, caplog):
 
 @pytest.mark.real_backoff
 def test_unrelated_open_not_blocked_while_retrying(tmp_path):
-    """主线程在等 B 时,另一个线程开不相关的已建好库 A2 不许被拖住
-    (防「把 sleep 写进 _OPEN_ENVS_LOCK 里」的写错)。用真退避表:
+    """主线程真的在退避重试等 B(持有者 0.5 秒后放手)时,另一线程在
+    0.1 秒时开不相关的已建好库 A2 不许被拖住——防「把 sleep 写进
+    _OPEN_ENVS_LOCK 里」的写错(review-2122 P2:旧版主线程没调
+    open_env_read(b),重试循环没跑,守不住这条性质)。用真退避表:
     主线程的重试窗盖住 0.5 秒的持有期。"""
     a, b = _mine(tmp_path, "blk")
     a2 = tmp_path / "other.lmdb.1"
     _build(a2)
     holder = [L.open_env_read(a)]
+    other_elapsed = []
 
     def let_go():
         time.sleep(0.5)
         holder.clear()
 
-    t = threading.Thread(target=let_go)
-    t.start()
-    try:
-        time.sleep(0.1)
+    def open_unrelated():
+        time.sleep(0.36)                # 落在主线程 0.4 秒那档退避睡的正中间
+                                        # (review-2122 建议的 0.1s 落在档间空隙,
+                                        # 变异下等锁者贏得档间竞速、守不住),
         t0 = time.monotonic()
         env2 = L.open_env_read(a2)
-        other_elapsed = time.monotonic() - t0
-        assert other_elapsed < 0.4, (
-            f"unrelated open blocked for {other_elapsed:.2f}s — "
-            "sleep is happening under _OPEN_ENVS_LOCK")
+        other_elapsed.append(time.monotonic() - t0)
         assert env2 is not None
+
+    t = threading.Thread(target=let_go)
+    other = threading.Thread(target=open_unrelated)
+    t.start()
+    other.start()
+    try:
+        t0 = time.monotonic()
+        env = L.open_env_read(b)        # 主线程:真退避等 B
+        main_elapsed = time.monotonic() - t0
+        t.join()
+        other.join()
+        assert main_elapsed >= 0.5, (
+            f"main open returned after {main_elapsed:.2f}s — retry loop "
+            "did not actually wait for the holder")
+        assert other_elapsed and other_elapsed[0] < 0.25, (
+            f"unrelated open blocked for {other_elapsed[0]:.2f}s — "
+            "sleep is happening under _OPEN_ENVS_LOCK")
+        with env.begin() as txn:
+            assert txn.get(b"k") == b"v"
     finally:
         holder.clear()
         t.join()
+        other.join()

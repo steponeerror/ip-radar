@@ -729,7 +729,7 @@ class SourceBase:
         was_loaded = (self._reader is not None
                       or getattr(self, "_reader6", None) is not None)
         try:
-            n = self._load_locked()
+            n = self._load_body()
         except Exception as e:
             if was_loaded:
                 self.reload_error = f"{type(e).__name__}: {e}"
@@ -741,8 +741,8 @@ class SourceBase:
             self.reload_failed_at = None
             return n
 
-    def _load_locked(self) -> int:
-        """load() 的原函数体(#2116 原样上收,一行不改)。"""
+    def _load_body(self) -> int:
+        """load() 的函数体(#2116 开头加清扫)。"""
         if self.has_keys:
             from .. import _strkeys
             _strkeys.release_stale_key_envs(_strkeys.keys_base(self))

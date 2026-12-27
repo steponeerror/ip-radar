@@ -2152,7 +2152,7 @@ class Registry:
         lag_warn = _hashretention.lag_warning_line(enabled)
         # #2116:重建提交后主进程加载新库失败(仍在用上一纪元)的照实
         # 报;名单同从 allowed 收窄后的 enabled 取(私源名不向未点名者
-        # 泄露);reload_failed_warning_line 自带异常兑底,db-status
+        # 泄露);reload_failed_warning_line 自带异常兜底,db-status
         # 绝不 500。留档句仍排最前(lag_warn 在前)。
         reload_warn = reload_failed_warning_line(enabled)
         warnings = [w for w in (lag_warn, reload_warn) if w]
@@ -2853,8 +2853,8 @@ RELOAD_FAILED_WARN_PREFIX = "新库加载失败,仍在用上一纪元"
 
 def reload_failed_warning_line(sources, *, now=None) -> "str | None":
     """把 reload_failed 状态非空的源拼成一行告警;无人失败返回 None。
-    异常兑底(fail-soft):任何异常只记日志返回 None —— db-status
-    与调度器都会调它,告警组件不许反向拖垮主流程。源名来自调用方
+    异常兜底(fail-soft):任何异常只记日志返回 None —— 调用方只有
+    Registry.get_status 一处,告警组件不许反向拖垮 db-status。源名来自调用方
     已按 allowed 收窄的名单(与 stale_sources 同一道隔离线,私源名
     不向未点名者泄露)。reload_failed_at 只记第一次失败时刻,行内
     「已 X.X 小时」因此不随连续失败刷新(照实报首次故障距今)。"""

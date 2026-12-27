@@ -1062,8 +1062,9 @@ def open_env_read(path: Path):
     被新纪元目录复用,py-lmdb 以路径字符串判重,误报「本进程已打开」;
     等旧 env 被引用放手(配合 _strkeys.release_stale_key_envs)后即可
     打开。重试只认这一种错误;sleep 在 _OPEN_ENVS_LOCK 之外(持锁睡眠
-    会把无关源的 open_env_read 全堵住,同测试
-    test_unrelated_open_not_blocked_while_retrying)。重试耗尽:先经
+    会把无关源的 open_env_read 全堵住——test_unrelated_open_not_
+    blocked_while_retrying 让主线程真在退避等 B,另一线程在 0.4 秒那
+    档退避睡的正中间开 A2,断言不被拖住)。重试耗尽:先经
     _live_envs_whose_dir_is_gone 出一条 WARNING(带 "gave up on" 和
     线索路径),再把最后一次的原始异常原样抛出(不换型、不包一层)。"""
     key = str(path)
