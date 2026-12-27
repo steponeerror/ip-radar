@@ -31,6 +31,10 @@ backend/tests 顶层不再放测试文件,按主题归目录(#2113 起):
 | `tests/alerts/` | 告警通道(lark callback 等) |
 | `tests/source_infra/` | 源基础设施(分类表、freshness 等) |
 | `tests/auth/` | 鉴权与路由门 |
+| `tests/sources/` | 情报源下载与重建面(逐源下载/守卫、重建写侧、去重/license 等) |
+| `tests/eval/` | eval 套件(评分、裁决、真值层、月度/keyed 轮、CLI 等) |
+| `tests/lookup/` | 查询管线(字段拼装、join、归一、schema 路由、错误面等) |
+| `tests/evidence/` | 逐源证据面(abuseipdb、firehol、spamhaus 等黑名单证据测试) |
 
 `tests/ops` 挡门跑法(CI backend_toplevel 同口径):
 

@@ -1,4 +1,4 @@
-# backend/tests/test_ops_autoclose.py — #1218 运营告警治理三件(TDD)
+# backend/tests/ops/test_ops_autoclose.py — #1218 运营告警治理三件(TDD)
 """契约钉(独立真源 = docs/reports/2026-12-16-ops-nag/design-1218.md,
 不从被测模块抄):
 

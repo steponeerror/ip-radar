@@ -1,4 +1,4 @@
-# backend/tests/test_ops_decide.py — #741 二键直裁(TDD;design #739 §3.3)
+# backend/tests/ops/test_ops_decide.py — #741 二键直裁(TDD;design #739 §3.3)
 """契约钉(独立真源 = design §3.3/§3.4/§9 分叉 F,不从被测模块抄):
 
 - POST /api/ops/items/{id}/decide {decision: disable|watch, days?, origin?}:

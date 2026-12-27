@@ -6,7 +6,7 @@
 // _reason_code 映射为
 // 信封语义码(连字符→下划线)→ 前端 LookupView 的 code 判定。本钉子机读
 // 两端源文件,任一侧擅自改字面值即红(先例:两端常数对拍见
-// backend/tests/test_ops_rounds.py 的 _OPS_LOG_KEEP 钉子,此为其前端侧)。
+// backend/tests/ops/test_ops_rounds.py 的 _OPS_LOG_KEEP 钉子,此为其前端侧)。
 // 期望值全部来自独立已知好值(API 契约与既有 header 断言),非回算。
 //
 // node 环境原因:文件读取要真 fs——不可用 new URL(rel, import.meta.url):

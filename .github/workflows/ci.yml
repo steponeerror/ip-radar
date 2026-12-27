@@ -518,8 +518,8 @@ jobs:
         run: test -z "$(find docs -type f 2>/dev/null)" || { find docs -type f 2>/dev/null; exit 1; }
   # ② backend_toplevel:backend/tests/ops 整目录(#2113 起,原 backend/tests
   #    顶层的测试文件已整体搬进子目录;backend 档自 #557/#614 起对
-  #    tests/core 整目录合跑挡门,另有七个子目录(含 core 共八个);ops 目录
-  #    此前只有不持门的全量参考跑会跑到。搬移后实测(本地收集):
+  #    tests/core 整目录合跑挡门,另有八个子目录(含 core 共九个,ops 自
+  #    #2113 起整目录挡门,此前只有不持门的全量参考跑会跑到)。搬移后实测(本地收集):
   #    22 个文件,579 条(跳过数以运行为准:network 标记缺省跳、真模型 e2e 无凭证、
   #    判例 schema 无嵌套 docs 仓)。桥相关用例要 node + ops/node_modules;
   #    2026-12-16 起 backend_toplevel 不 needs frontend(与 backend job 同日解开死边):

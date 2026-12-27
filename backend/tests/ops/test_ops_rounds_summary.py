@@ -1,7 +1,7 @@
 """轮次汇总接口(档案页历史执行 T2;设计 ledger-design.md §2.3,裁决 1)。
 
 验收锚点(设计 §3 T2):
-- 样本三轮(冻结镜像 backend/tests/fixtures/ops_archive_rounds/,镜像
+- 样本三轮(冻结镜像 backend/tests/ops/fixtures/ops_archive_rounds/,镜像
   dev/ops-archive-sample/rounds/ 两文件):
   2026-12-05-1900-health steps_s 61.338(各步 dur_ms 之和,裁决 1)与
   wall_s 79.5;2026-12-05-0500-discover stages 是名字串 → steps_s = None
