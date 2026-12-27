@@ -155,7 +155,7 @@ def test_download_rejects_empty_body_keeps_old_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="no drivers.csv header"):
         LOLDriversSource(data_dir=tmp_path).download()
     assert (tmp_path / "loldrivers.csv").read_bytes() == old
-    assert sorted(q.name for q in tmp_path.iterdir()) == ["loldrivers.csv"]
+    assert sorted(q.name for q in tmp_path.iterdir() if q.name != "data") == ["loldrivers.csv"]  # "data"=每测数据目录夹具所建(card4 U1)
 
 
 def test_download_rejects_html_error_page_keeps_old_file(tmp_path,

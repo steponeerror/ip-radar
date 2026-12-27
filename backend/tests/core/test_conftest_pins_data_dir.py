@@ -3,7 +3,9 @@
 写入通道(facts-1151.md;#606 取证抓到过现行):单例 UpdateManager 的
 worker 是 daemon 线程,测试结束后继续跑下载+重建,写的是 import 期冻结
 的目录。backend/tests/conftest.py 顶部因此把 IP_RADAR_DATA_DIR 一律钉到
-临时目录,环境给的值只在显式 IP_RADAR_ACCEPT_REAL_DATA=1 时被尊重。
+临时目录,环境给的值只在显式 IP_RADAR_ACCEPT_REAL_DATA=1 时的 import 期 /
+收集期窗口被保留(card4 U1 起每测夹具随后仍隔离到当测临时目录,开关
+不再能让测试体写到环境目录)。
 
 用最小 pytest 子进程验证两支:子进程里 PYTHONPATH 指到仓里
 backend/tests,`-p conftest` 把仓里这份 conftest 当插件加载(试过
@@ -11,7 +13,8 @@ cwd/--rootdir/--confcutdir 指法,临时测试文件在 tmp 下、祖先链不�
 backend/tests,conftest 不会被正常发现机制加载;`-p conftest` 是唯一
 能让子进程加载的就是仓里这份 conftest 的写法)。环境里故意设一个
 不存在的 IP_RADAR_DATA_DIR,断言:缺省时子进程看到 ipradar-test-data-*
-临时目录;显式接受时子进程看到环境给的原值。
+临时目录(或每测夹具的 data 子目录);显式接受时子进程仍看到当测临时
+目录,环境原值不漏进测试进程。
 """
 import os
 import subprocess
@@ -51,19 +54,27 @@ def _run_probe_child(accept_real: bool) -> str:
 
 
 def test_default_pins_registry_to_temp_dir():
-    """缺省(未设 IP_RADAR_ACCEPT_REAL_DATA):环境给的目录被覆盖为 tmp。
+    """缺省(未设 IP_RADAR_ACCEPT_REAL_DATA):环境给的目录被覆盖。
 
     探针若加载不到 conftest,子进程看到的就是环境原值、本用例假绿——
-    断言前缀即同时钉死「conftest 确实接管了环境」。"""
+    断言「不是环境原值」即同时钉死「conftest 确实接管了环境」。
+    card4 U1 起每测夹具(_data_dir_per_test)把目录换成探针自己的 tmp
+    下的 data 子目录(会话级兜底目录只剩 auth.db 兜底一职)。"""
     seen = _run_probe_child(accept_real=False)
-    assert "ipradar-test-data-" in Path(seen).parent.name  # 兜底 TemporaryDirectory 的名字
+    p = Path(seen)
+    assert p.name == "data" and "pytest-of-" in str(p)  # 每测数据目录夹具的落点
     assert seen != _PROBE_ENV_VALUE
 
 
-def test_accept_real_data_respects_ambient():
-    """显式 IP_RADAR_ACCEPT_REAL_DATA=1:尊重环境值(旧语义),风险自负。"""
+def test_accept_real_data_still_isolated_per_test():
+    """显式 IP_RADAR_ACCEPT_REAL_DATA=1:每测夹具(card4 U1)仍把自己的
+    数据目录给探针——每测隔离优先于 ambient 值(#1151 的「尊重环境值」
+    旧语义由每测一个数据目录取代);与 test_default 同形正向断言落点,
+    钉死环境原值不会漏进测试进程。"""
     seen = _run_probe_child(accept_real=True)
-    assert seen == _PROBE_ENV_VALUE
+    p = Path(seen)
+    assert p.name == "data" and "pytest-of-" in str(p)  # 每测数据目录夹具的落点
+    assert seen != _PROBE_ENV_VALUE
 
 
 def test_ambient_value_recorded():

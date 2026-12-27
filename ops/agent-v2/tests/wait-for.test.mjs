@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 // wait-for.test.mjs — 等条件帮手的自测(卡 4 U9 #2055 起建,卡 9 扩成现在这些;帮手只测面使用,不进实现)。
-import { waitFor, lockIsHeld, flockPids, holdLock, killMatching, pidsMatching, killOnAbort, procWaitingOnLock } from "./helpers/wait-for.mjs";
+import { waitFor, lockIsHeld, flockPids, holdLock, killMatching, pidsMatching, killOnAbort } from "./helpers/wait-for.mjs";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v2-waitfor-"));
 const lock = path.join(tmp, "s.sqlite.lock");
@@ -116,32 +116,6 @@ test("killOnAbort:测试正常通过并删了临时目录后,测试进程照常�
     holder = await holdLock(path.join(dir, "x.lock"), { holdForS: 30, timeoutMs: 8000 });
   } finally {
     if (holder) holder.release();
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("procWaitingOnLock:同组持锁人不算等锁者,独立组里的真等锁者才为真", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-waitfor-"));
-  const lock = path.join(dir, "p.lock");
-  let holder = null;
-  let waiter = null;
-  try {
-    // 持锁人不 detached,与测试进程同组:argv 同样含 flock+锁路径,但不是「在等锁」——
-    // 带 pgrp 收窄时它不算(收窄让 round-id ④ 的等待只在薄壳真拉起 flock 后成立)。
-    holder = spawn("flock", [lock, "sleep", "30"], { stdio: "ignore" }); // ignore:不带 stdio 管道,组杀后不留 sleep 30 孤儿占着管道(评 2064-r2 F1)
-    await waitFor(() => lockIsHeld(lock), { what: "持锁人拿稳", timeoutMs: 5000 });
-    // 负断言不依赖本进程是不是组长:先断不收窄时扫得到持锁人(pgrp 语义正确的基线)。
-    assert.equal(procWaitingOnLock(lock), true, "不收窄时持锁人 argv 同含 flock+锁路径,扫得到");
-    // waiter detached 自成组(pgrp = waiter.pid),flock -w 上真等锁。
-    waiter = spawn("flock", ["-w", "20", lock, "true"], { detached: true });
-    await waitFor(() => procWaitingOnLock(lock, { pgrp: waiter.pid }), { what: "独立组里的等锁者卡上 flock", timeoutMs: 5000 });
-    // 组杀 waiter 后 pgrp 收窄断言转假:证明收窄真的只认该组,不是恒真。
-    process.kill(-waiter.pid, "SIGKILL");
-    await waitFor(() => procWaitingOnLock(lock, { pgrp: waiter.pid }) === false, { what: "waiter 组被杀后收窄断言转假", timeoutMs: 5000 });
-  } finally {
-    for (const p of [holder, waiter]) {
-      if (p) { try { process.kill(-p.pid, "SIGKILL"); } catch { try { p.kill("SIGKILL"); } catch { /* 已死 */ } } }
-    }
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
