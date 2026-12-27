@@ -1,7 +1,7 @@
 """卡 7 守卫:新鲜度的取数和判定只许走 ipdb/_sources/_freshness。
 
 #1747:自动关闭那处自己拼告警线时把「声明周期」传成了「换算后的有效周期」,
-14 个源的自动关闭线被放宽一倍。U1–U6 之后五处调用方都改走判定模块
+一批源的自动关闭线被放宽一倍。U1–U6 之后五处调用方都改走判定模块
 (observe / observe_interval / observe_content_state / observe_history / judge),
 公式函数只剩判定模块直接调。本文件把「不许再直接调」钉成 CI 门。
 做法照 test_registry_front_door.py(#555):纯 ast,不 import 项目模块,tests/ 不扫。
