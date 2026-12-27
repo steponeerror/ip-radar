@@ -861,7 +861,7 @@ def test_stix_append_failure_returns_unappended_bundle(
     """fix-B2 ⑨:取数回调抛异常 → 200、bundle 没有追加对象、一条
     warning(端点侧兜底,导出不因关系查不出来而失败,宁少算)。"""
     fake_src.fail_fetch = True
-    with caplog.at_level(logging.WARNING, logger="main"):
+    with caplog.at_level(logging.WARNING, logger="routers.query"):
         r = client.get("/api/stix", params={"q": HASH_RAW})
     assert r.status_code == 200
     assert not any(o["type"] == "intrusion-set"

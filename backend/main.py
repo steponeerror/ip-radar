@@ -53,7 +53,7 @@ from ipdb import _revindex as _ipdb_revindex   # #1032:反查读侧入口名归�
 from ipdb._sources import _lmdb as _ipdb_src_lmdb   # #909 读者句柄关闭口(lifespan shutdown 调)
 from ipdb import _auth as _ipdb_auth
 from ipdb import _apikeys as _ipdb_apikeys  # noqa: F401  (ApiKeyMeta 注册进 Base.metadata,lifespan init_auth_db 建表)
-from ipdb import _ratelimit as _ipdb_ratelimit  # noqa: F401  (Task 7 限流;装饰器引用见各查询端点)
+from ipdb import _ratelimit as _ipdb_ratelimit  # noqa: F401  (Task 7 限流;批量/版本/登录装饰器在本文件,查询端点的在 routers/query.py)
 from ipdb import _tokens as _ipdb_tokens
 from ipdb import _alert_channels as _ipdb_alert_channels   # 通知渠道读写口(#741)
 from ipdb import _lark as _ipdb_lark   # Lark 协议 adapter(#741 渠道测试卡片腿)

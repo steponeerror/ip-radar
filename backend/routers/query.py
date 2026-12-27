@@ -6,14 +6,14 @@ import json
 import logging
 import time
 
-from fastapi import HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from ipdb import _batch_pool
 from ipdb import _dns_obs as _ipdb_dns_obs     # #1048 D2:折索引线程 dns-index
 from ipdb import _dns_round as _ipdb_dns_round  # #1048 D2:探活线程 dns-probe
 from ipdb import _keys as _ipdb_keys   # #678 B3:单键识别
 from ipdb import _psl as _ipdb_psl     # #678 B3:公共后缀表预热(B1 评审 E)
-from ipdb import _ratelimit as _ipdb_ratelimit  # noqa: F401  (Task 7 限流;装饰器引用见各查询端点)
+from ipdb import _ratelimit as _ipdb_ratelimit  # (Task 7 限流;查询端点的装饰器都在本文件)
 from ipdb import _registry as _ipdb_registry
 from ipdb import _related as _ipdb_related  # #1054 R2:统一关系查询层
 from ipdb import _revindex as _ipdb_revindex   # #1032:反查读侧入口名归类判定
@@ -25,7 +25,6 @@ from ipdb._api_models import (
 )
 from ipdb._errors import ApiError, ErrorCode
 
-from fastapi import APIRouter
 
 from .deps import _ERRS_READY, _QUERY_AUTH_DEPS, _scope_fset
 
@@ -43,6 +42,7 @@ def _ensure_key_type_enabled(key_type: str) -> None:
             ErrorCode.key_type_disabled,
             f"{key_type} queries are disabled by the site administrator",
             detail={"key_type": key_type})
+
 
 # ── 反查(#1032 K2)─────────────────────────────────────────────
 # 两个路由必须写在 /api/lookup/{ip} 之前:Starlette 按声明顺序匹配,
