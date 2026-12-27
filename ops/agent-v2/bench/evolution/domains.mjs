@@ -14,7 +14,7 @@ import { resolveAddPython } from "../../run-add.mjs"; // python 解析单源(#35
 
 // ── 保护名单(#356 P1-1 + delta 复审 P1):候选面 diff 不得触的路径,驱动器侧 diff
 // 面闸(diffFaceGateTouched)的执法表——按域声明(adapter.protectedFaces),缺省并集
-// = 五前缀 + 三执法链单件。为什么:无人值守失去人审 diff 兜底,而 trial 接线器与
+// = 六前缀 + 三执法链单件。为什么:无人值守失去人审 diff 兜底,而 trial 接线器与
 // 钥匙打分是从候选树装载的(spawnTrialCli --repo faceRepo、scoreQuestion/score.mjs、
 // run-trial 缺省宇宙 bench/add-domain/data/universe.jsonl 全读候选树)——提案者改
 // 判分面/测试面即可自判 gained;三单件(delta P1)是同一执法链上「护栏在候选树

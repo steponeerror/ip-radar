@@ -12,7 +12,7 @@ import { execFile as execFileCb, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 
 import { runEvolveRound, diffFaceGateTouched, reconcileOrphanRounds, renderLarkPlain, EVOLVE_LARK_ADVICE } from "../bench/evolution/run-round.mjs";
-import { EVOLVE_PROTECTED_FACES, evolutionDomainOf } from "../bench/evolution/domains.mjs"; // 保护名单单源(delta P1:5 前缀+3 执法链单件,域适配器显式声明)
+import { EVOLVE_PROTECTED_FACES, evolutionDomainOf } from "../bench/evolution/domains.mjs"; // 保护名单单源(delta P1:6 前缀+3 执法链单件,域适配器显式声明)
 import { runTrial } from "../bench/add-domain/run-trial.mjs";
 import { readEvolutionState, writeEvolutionState, domainStateOf, evolutionStatePath } from "../bench/evolution/state.mjs";
 import { monthSpendTotalCny } from "../bench/evolution/ledger.mjs";
