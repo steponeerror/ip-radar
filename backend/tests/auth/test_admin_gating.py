@@ -105,7 +105,8 @@ def test_management_requires_admin(auth_client, method, path, body):
 def test_gated_routes_declare_admin_deps(method, path):
     """结构防漂移:15 端点路由级依赖含 require_admin_configured + current_superuser
     (controller ruling:T9 下 /api/events 的 RED 由本测试承载)。"""
-    route = next(r for r in main.app.routes
+    from fastapi.routing import iter_route_contexts
+    route = next(r for r in iter_route_contexts(main.app.routes)
                  if getattr(r, "path", None) == path
                  and method.upper() in getattr(r, "methods", set()))
     calls = [d.call for d in route.dependant.dependencies]

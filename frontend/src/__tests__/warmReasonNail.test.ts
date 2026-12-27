@@ -2,7 +2,8 @@
 // #294 状态字单源:跨栈对拍钉子(绊线测试)。
 //
 // 契约链:后端冷启动门 X-IPRadar-Reason 头字面值(真源 = backend/ipdb/
-// _coldstart.py 的 REASON_* 常量)→ backend/main.py _reason_code 映射为
+// _coldstart.py 的 REASON_* 常量)→ backend/main.py 和 backend/routers/deps.py
+// _reason_code 映射为
 // 信封语义码(连字符→下划线)→ 前端 LookupView 的 code 判定。本钉子机读
 // 两端源文件,任一侧擅自改字面值即红(先例:两端常数对拍见
 // backend/tests/test_ops_rounds.py 的 _OPS_LOG_KEEP 钉子,此为其前端侧)。
@@ -28,6 +29,8 @@ function read(rel: string): string {
 
 const gatePy = read("backend/ipdb/_coldstart.py");
 const mainPy = read("backend/main.py");
+const depsPy = read("backend/routers/deps.py");
+const backendPy = mainPy + depsPy;
 const lookupView = read("frontend/src/LookupView.tsx");
 
 function extractConst(source: string, name: string): string {
@@ -57,13 +60,13 @@ describe("跨栈对拍:冷启动门 reason 串(backend/ipdb/_coldstart.py ↔ fr
     expect(reasonNoSources.replace(/-/g, "_")).toBe("no_sources");
   });
 
-  it("后端单源接线:main.py 的 reason 头与 _reason_code 全走模块常量,零裸串", () => {
+  it("后端单源接线:main.py 和 backend/routers/deps.py 的 reason 头与 _reason_code 全走模块常量,零裸串", () => {
     // 头设置 + 头→语义码映射共 4 处引用必须都是 _coldstart.REASON_*
     const wired =
-      [...mainPy.matchAll(/X-IPRadar-Reason": _coldstart\.REASON_(WARMING|NO_SOURCES)/g)].length +
-      [...mainPy.matchAll(/reason == _coldstart\.REASON_(WARMING|NO_SOURCES)/g)].length;
+      [...backendPy.matchAll(/X-IPRadar-Reason": _coldstart\.REASON_(WARMING|NO_SOURCES)/g)].length +
+      [...backendPy.matchAll(/reason == _coldstart\.REASON_(WARMING|NO_SOURCES)/g)].length;
     expect(wired).toBe(4);
     // 裸字面值回流 = 单源被绕过,绊
-    expect(mainPy).not.toMatch(/X-IPRadar-Reason": "(warming|no-sources)"/);
+    expect(backendPy).not.toMatch(/X-IPRadar-Reason": "(warming|no-sources)"/);
   });
 });
