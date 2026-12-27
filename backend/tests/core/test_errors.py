@@ -13,6 +13,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from unittest.mock import patch
 
 import pytest
+
+import routers.eval as eval_router
 from fastapi.testclient import TestClient
 
 from conftest import SAME_ORIGIN
@@ -145,7 +147,7 @@ class TestErrorEnvelope:
     def test_eval_busy_409_envelope(self, client_as_admin):
         import main
         from ipdb._eval_manager import EvalBusyError
-        with patch.object(main.eval_manager, "run",
+        with patch.object(eval_router.eval_manager, "run",
                           side_effect=EvalBusyError("otx")):
             r = client_as_admin.post("/api/eval/otx/run")
         assert r.status_code == 409
