@@ -22,6 +22,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+import routers.query as query_router
 from routers.deps import require_ready
 from conftest import SAME_ORIGIN
 from ipdb import _auth, _apikeys, _dns_obs
@@ -377,7 +378,7 @@ def test_resolver_legacy_keys_state_matrix(state, configured, reachable):
             "next_round_at": "2026-12-12T07:10:00Z",
             "index": {"state": "ready", "window_days": 30, "names": 0,
                       "entries": 0}, "last_round": None}
-    out = main._resolver_out(snap).model_dump()
+    out = query_router._resolver_out(snap).model_dump()
     assert list(out) == RESOLVER_KEYS
     assert out["configured"] is configured
     assert out["reachable"] is reachable
@@ -634,12 +635,12 @@ def test_build_lookup_key_out_without_resolver_off_placeholder():
     kwargs = dict(key_type="domain", key_value="ph.example",
                   raw="ph.example", result={}, related=[],
                   related_objects=[])
-    out = main.build_lookup_key_out(**kwargs)
+    out = query_router.build_lookup_key_out(**kwargs)
     snap = {"state": "off", "checked_at": None, "next_round_at": None,
             "index": _default_index().stats(),
             "last_round": _default_index().last_round_summary()}
-    explicit = main.build_lookup_key_out(**kwargs,
-                                         resolver=main._resolver_out(snap))
+    explicit = query_router.build_lookup_key_out(**kwargs,
+                                         resolver=query_router._resolver_out(snap))
     assert out == explicit
     assert out.resolver.state == "off"
     assert out.resolver.configured is False
@@ -660,7 +661,7 @@ def test_build_lookup_key_out_off_placeholder_reports_last_round(
     idx = _dns_obs.DnsObsIndex(data_dir=tmp_path)
     idx.load_window(now_utc=datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc))
     monkeypatch.setattr(_dns_obs, "get_default_index", lambda: idx)
-    out = main.build_lookup_key_out(key_type="domain", key_value="a.example",
+    out = query_router.build_lookup_key_out(key_type="domain", key_value="a.example",
                                     raw="a.example", result={}, related=[],
                                     related_objects=[])
     r = out.resolver

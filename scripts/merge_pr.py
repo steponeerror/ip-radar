@@ -9,7 +9,7 @@ CHANGELOG 顶冲突每张手解、工作树占分支导致退码 1。判定 / �
 用法:python3 scripts/merge_pr.py <PR 号> [--dry-run]
 
 判定(decide,纯函数,2026-12-18 评审 P1-2 后「失败即拒绝」):
-- state:MERGED → 「已合并」类别(主检出直接拉取 + 结构闸);CLOSED 等非
+- state:MERGED → 「已合并」类别(先清理工作树 / 本地 / 远端分支,主检出再拉取 + 结构闸;#2094 起见下文);CLOSED 等非
   OPEN → 拒;只有 OPEN 继续;
 - 结论走白名单 {SUCCESS, SKIPPED, NEUTRAL}(SKIPPED 空等教训 #1322/#1324);
   白名单外一律败(含 STARTUP_FAILURE / ACTION_REQUIRED);rollup 条目先归一化
@@ -43,6 +43,16 @@ scripts/sync_github_about.py --apply 同步 GitHub About 源数字(#1378);
 scripts/check_conflict_markers.py 全仓冲突标记扫描——结构闸只看
 CHANGELOG,别的文件带标记进来它看不见;红走既有「某步执行失败」退码 1,
 退出码表不加新义。
+
+合并收尾(2026-12-27 #2094):合并确认成功后的清理抽成 cleanup_after_merge,
+顺序固定「删工作树 → 删本地分支 → 查远端(git ls-remote --exit-code)还在就
+git push origin --delete」,主合并腿与 CAT_MERGED 重跑出口都走它。不再给
+gh pr merge 传 --delete-branch:gh 先删本地分支,分支被工作树占用时本地
+删除报错、远端删除就不执行(事实包 docs/reports/2026-12-27-branch-bloat/
+facts.md §3:12-19~12-20 合并日志 5 处「脚本没删远端,手工补」,12-26
+merge-2039.md 的 ls-remote 读数同证),改为脚本显式逐行删并打印。
+GitHub 的 delete_branch_on_merge 设置只管「经 PR 合并」这一类,兜不住
+CAT_MERGED 重跑出口与推了不开 PR 的分支,不能只靠它。
 
 退出码:0 = PR 已合并且主检出已更新;1 = 某步执行失败;2 = 判定不可合;
 3 = 需先建该分支工作树;4 = 非 CHANGELOG 文件冲突(已 abort,列出文件);
@@ -389,11 +399,12 @@ def main() -> int:
         # 二审 P2-2:dry-run 退出码入表——可合 / 已合并退 0(只打印计划),
         # 遇已合并 PR 打印将走的拉取 + 结构闸计划
         if cat == CAT_OK:
-            print("[计划] gh pr merge --squash --delete-branch → 删工作树(如有)→ 删本地分支(如有)"
+            print("[计划] gh pr merge --squash → 删工作树(如有)→ 删本地分支(如有)→ 删远端分支(如还在)"
                   " → 主检出 git pull --ff-only → 结构闸 → 冲突标记扫描 → About 源数字同步")
             return 0
         if cat == CAT_MERGED:
-            print("[计划] 主检出 git pull --ff-only origin master → 结构闸 → 冲突标记扫描 → About 源数字同步;不删工作树、不删分支")
+            print("[计划] 删工作树(如有)→ 删本地分支(如有)→ 删远端分支(如还在)"
+                  " → 主检出 git pull --ff-only origin master → 结构闸 → 冲突标记扫描 → About 源数字同步")
             return 0
         if cat == CAT_CONFLICT:
             # P1-5:dry-run 打印将要走的冲突计划
@@ -417,6 +428,19 @@ def main() -> int:
     if cat == CAT_CONFLICT:
         return _conflict_flow(pr, branch, main_checkout)
     if cat == CAT_MERGED:
+        # #2094:重跑出口同样走合并收尾——真实合并常落在「首跑 UNKNOWN、
+        # 重跑时 PR 已 MERGED」这条路,旧出口什么都不删,71 个滞留分支的次因。
+        # review-2096 P2:清理之前先校验主检出在 master(与 _merge_flow 对齐)
+        # ——主检出若正检出着该 PR 分支,_worktree_for 会把主检出本身当工作树
+        # 返回,worktree remove 直接指向主检出。
+        if not _ensure_main_on_master(main_checkout):
+            return 1
+        rc = cleanup_after_merge(branch, main_checkout)
+        if rc != 0:
+            # review-2096 P2:清理失败挡住了主检出拉取,必须明说,不能让调用
+            # 方看退出码表反推「主检出还是旧的」
+            print("注意:PR 已合并,但主检出尚未拉取(清理未完成);排除上面的问题后重跑本脚本。")
+            return rc
         return _merged_pull(main_checkout)
     if cat != CAT_OK:
         print("下一步建议:按上面原因处理;UNKNOWN 几秒后重跑,BEHIND 把 origin/master 并进分支。"
@@ -548,7 +572,9 @@ def _merge_flow(pr_number: int, branch: str, main_checkout: Path) -> int:
     # P2-6:合并前校验主检出在 master(与已合并出口共用同一份,二审 P2-4)
     if not _ensure_main_on_master(main_checkout):
         return 1
-    r = _run(["gh", "pr", "merge", str(pr_number), "--squash", "--delete-branch"], cwd=main_checkout)
+    # #2094:不再传 --delete-branch(远端删除改由 cleanup_after_merge 显式
+    # 做;gh 先删本地、分支被工作树占用时报错,远端删除就不执行,事实包 §3)。
+    r = _run(["gh", "pr", "merge", str(pr_number), "--squash"], cwd=main_checkout)
     if r.returncode != 0:
         # 12-17/12-18 三次退码 1 其实已合的教训:复查 state
         v = _run(["gh", "pr", "view", str(pr_number), "--json", "state"], cwd=main_checkout)
@@ -559,9 +585,25 @@ def _merge_flow(pr_number: int, branch: str, main_checkout: Path) -> int:
             print("下一步建议:人工 `gh pr view` 看状态;若未合,排除原因后重跑本脚本。")
             return 1
     else:
-        print("[步骤] gh pr merge --squash --delete-branch / OK")
+        print("[步骤] gh pr merge --squash / OK")
 
-    # 合并确认成功之后才动清理;脏工作树拒删,不缺省 --force(P1-3)
+    # 合并确认成功之后才动清理(#2094:工作树/本地/远端三步收进
+    # cleanup_after_merge,与 CAT_MERGED 重跑出口共用同一套)
+    rc = cleanup_after_merge(branch, main_checkout)
+    if rc != 0:
+        # review-2096 P2:同 CAT_MERGED 出口——清理失败挡住了拉取,要明说
+        print("注意:PR 已合并,但主检出尚未拉取(清理未完成);排除上面的问题后重跑本脚本。")
+        return rc
+    return _merged_pull(main_checkout)
+
+
+def cleanup_after_merge(branch: str, main_checkout: Path) -> int:
+    """合并成功后的固定收尾(#2094):删工作树 → 删本地分支 → 删远端分支,
+    每步逐行打印。远端删除不再依赖 gh --delete-branch(见模块头注 #2094 段):
+    先 `git ls-remote --exit-code origin refs/heads/<分支>` 查(退 0 = 还在,
+    退 2 = 已不在),还在就 `git push origin --delete`。返回 0 = 清理完成
+    (或无可清理);返回 1/6 = 需人工,合并本身已成功、不回滚。"""
+    # 工作树:脏工作树拒删,不缺省 --force(P1-3)
     wt = _worktree_for(branch, main_checkout)
     if wt is not None:
         st = _run(["git", "status", "--porcelain"], cwd=wt)
@@ -572,20 +614,44 @@ def _merge_flow(pr_number: int, branch: str, main_checkout: Path) -> int:
             print(f"工作树 {wt} 有未提交改动,拒删(退码 6)。文件:")
             for line in st.stdout.splitlines():
                 print(f"       {line}")
-            # 二审 P2-5:退 6 时 PR 已合,重跑走的是已合并出口(只拉取和过
-            # 闸,不删工作树),原「重跑或手动 remove」的说法与行为不符
+            # 二审 P2-5:退 6 时 PR 已合,重跑走的是已合并出口,原「重跑或手动
+            # remove」的说法与行为不符;#2094 起重跑出口也走本函数,能清理
             print("下一步建议:清理工作树需手动 `git worktree remove <路径>` + `git branch -D <分支>`;"
-                  "重跑本脚本走的是已合并出口,只拉取主检出和过结构闸,不会帮你清理。")
+                  "或先在别处提交/清理这些改动后重跑本脚本(已合并出口现在会走同一套收尾)。")
             return 6
         if not _step(f"git worktree remove({wt})", _run(["git", "worktree", "remove", str(wt)])):
             print(f"下一步建议:工作树 {wt} 删不掉,人工 `git worktree remove <路径>` 后重跑。")
             return 1
+    # 本地分支
     b = _run(["git", "branch", "-D", branch], cwd=main_checkout)
     if b.returncode == 0:
         print(f"[步骤] git branch -D {branch} / OK")
     else:
         print(f"[步骤] git branch -D {branch} / 跳过(本地分支不存在或删失败:{(b.stderr or '').strip()[:120]})")
-    return _merged_pull(main_checkout)
+    # 远端分支(#2094 主修:显式查 + 显式删,不再赌 gh 的 --delete-branch)
+    ls = _run(["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{branch}"], cwd=main_checkout)
+    if ls.returncode == 2:
+        print(f"[步骤] 远端分支 {branch} / 已不在远端,跳过删除")
+        return 0
+    if ls.returncode != 0:
+        print(f"git ls-remote origin refs/heads/{branch} 失败:{(ls.stderr or ls.stdout or '').strip()[:200]}")
+        print("下一步建议:网络/权限问题人工排除后,`git push origin --delete <分支>` 补删。")
+        return 1
+    p = _run(["git", "push", "origin", "--delete", branch], cwd=main_checkout)
+    if p.returncode == 0:
+        print(f"[步骤] git push origin --delete {branch} / OK")
+        return 0
+    print(f"git push origin --delete {branch} 失败:{(p.stderr or '').strip()[:200]}")
+    # review-2096 P2:与 GitHub delete_branch_on_merge 的竞态——查的时
+    # 侯还在、push 的瞬间 GitHub 恰好删掉,报 remote ref does not exist。
+    # 再查一次:退 2 = 已被自动删,不算失败(旧写法退 1,merge_chain.sh
+    # 只对 rc=2 重试,这一单直接以失败收场)
+    ls2 = _run(["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{branch}"], cwd=main_checkout)
+    if ls2.returncode == 2:
+        print(f"[步骤] 远端分支 {branch} / 已被删(push 时 GitHub 自动删,竞态窗口),跳过")
+        return 0
+    print("下一步建议:人工 `git push origin --delete <分支>` 补删(GitHub 侧可能还有分支保护拦删除)。")
+    return 1
 
 
 if __name__ == "__main__":
