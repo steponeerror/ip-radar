@@ -69,7 +69,6 @@ from slowapi.errors import RateLimitExceeded
 from ipdb import _update as _ipdb_update
 from ipdb import _paths as _ipdb_paths
 from ipdb import _version as _ipdb_version
-from ipdb._eval_manager import EvalManager, EvalBusyError
 from ipdb._eval_reader import read_model, read_overview, read_source
 from ipdb._api_models import (
     AckOut, ApiKeyCreateIn, ApiKeyCreatedOut, ApiKeyOut, ApiKeyPatchIn,
@@ -153,43 +152,22 @@ def _apply_timestamped_logging() -> None:
 
 _apply_timestamped_logging()
 
-# #1740(facts-1740 读数,2026-12-21):近 6 天观测合法最大体 4.96MB
-# (/api/query/stream max,p99 482KB),16MiB 盖住全部观测合法流量留 3 倍
-# 余量,50→16 收紧 OOM 面(2026-12-21 所有者裁 16MiB)。状态码保持
-# 既有 400 bad_request 口径 → #1769 换 413 payload_too_large(文案不变,
-# 信封同形;客户端/网关对 413 处理无差异,待人裁项随 PR)。
-MAX_UPLOAD_BYTES = 16 * 1024 * 1024  # 16MB
-
-# eval 单槽任务管理(spec §5.2):子进程隔离,消融不碰主进程 _disabled
-eval_manager = EvalManager()
-
-# OpenAPI 错误信封声明(实际响应体由全局 exception handler 统一产出)。
-# 按路由真实可达的状态码子集声明,不做全码大杂烩。
-_ERRS_422_500 = {
-    "422": {"model": ErrorEnvelope, "description": "request validation failed"},
-    "500": {"model": ErrorEnvelope, "description": "internal server error"},
-}
-_ERRS_READY = {**_ERRS_422_500,
-               "503": {"model": ErrorEnvelope, "description": "database warming up"}}
-_ERRS_SOURCE = {**_ERRS_422_500,
-                "404": {"model": ErrorEnvelope, "description": "unknown source"}}
-
-
-# ── admin 门依赖(spec 2026-09-21 §6;路由 mount 与管理端点锁共用)──
-# admin 未配置 → 503 admin_disabled(fail-closed)。依赖顺序约定:
-# require_admin_configured → current_superuser → 路由自己的 require_ready,
-# 即 503 优先于 401/403,认证优先于 warming 503(plan Global Constraint)。
-def require_admin_configured():
-    if not _ipdb_auth.admin_configured():
-        raise ApiError(
-            ErrorCode.admin_disabled,
-            "admin not configured: set IP_RADAR_ADMIN_PASSWORD and restart")
-    return None
-
-
-# Task 3:管理端点(含 /api/events SSE)全部要求超管 cookie。
-_ADMIN_DEPS = [Depends(require_admin_configured),
-               Depends(_ipdb_auth.current_superuser)]
+from routers.deps import (
+    MAX_UPLOAD_BYTES,
+    _ERRS_422_500, _ERRS_READY, _ERRS_SOURCE,
+    require_admin_configured, _ADMIN_DEPS,
+    _compute_window_sec, _cold_gate, require_ready,
+    public_demo_enabled, _demo_admin_ips, _is_demo_admin,
+    _carries_admin_credentials, _QUERY_AUTH_DEPS, _scope_fset,
+    _offline_enabled_names,
+)
+from routers.stream import router as stream_router
+from routers.query import router as query_router
+from routers.sources import router as sources_router
+from routers.eval import router as eval_router
+from routers.service import router as service_router
+from routers.admin import router as admin_router
+from routers.ops import router as ops_router
 
 
 async def _read_upload_capped(file: UploadFile, cap: int) -> bytes:
@@ -223,33 +201,6 @@ async def _read_body_capped(request: Request, cap: int) -> bytes:
                 413, f"Request body exceeds {cap // (1024*1024)}MB limit")
         chunks.append(chunk)
     return b"".join(chunks)
-ENRICH_CHUNK = 100
-
-# ── #294 冷启动门:状态机住 ipdb._coldstart,main 只留接线 ──
-# 门的历史形态 = 本文件模块级全局变量(_BUILD_DEADLINE/_coverage_episode
-# + _coverage_building/_db_ready,规则与裁决记录见 ipdb/_coldstart.py)。
-# 状态驱动按构造覆盖全部入队门(cold-start thread、banner Retry via
-# /api/update-db、single-source update、registry PATCH-enable、scheduler
-# refresh)——deadline 只界窗不逐门设臂,免逐门显式臂窗的论证靠这份枚举
-# (论证与裁决记录见 ipdb/_coldstart.py)。
-# 探针全部调用点解析:db_loaded/enabled_sources 经 lambda 走 registry 模块
-# 属性(单点 patch 同时到达本门与 lookup() 内部检查);tasks_active 接
-# manager 活跃口径(queued/downloading/loading/throttled + paused 批保活
-# 语义照旧)。require_ready 与 db-status 的 warming_up 共用同一扇门实例
-# 的单一真相。
-def _compute_window_sec() -> float:
-    """窗口秒 = 内存分档策略(env 覆盖,住 _coldstart);psutil 惰性导入。"""
-    import psutil
-    return _coldstart._cold_start_timeout(
-        psutil.virtual_memory().total / 1e9)
-
-
-_cold_gate = _coldstart.ColdStartGate(
-    now=time.time,
-    tasks_active=manager.has_active_offline_tasks,
-    db_loaded=lambda: _ipdb_registry.db_loaded(),
-    enabled_sources=lambda: _ipdb_registry.enabled_sources(),
-    compute_window_sec=_compute_window_sec)
 
 
 class SourceEnabledPatch(BaseModel):
@@ -275,28 +226,6 @@ def _ensure_key_type_enabled(key_type: str) -> None:
             ErrorCode.key_type_disabled,
             f"{key_type} queries are disabled by the site administrator",
             detail={"key_type": key_type})
-
-
-def require_ready():
-    """Gate query endpoints during DB construction. Zero enabled sources is
-    reported honestly via a machine-readable header (that state is not
-    "warming"); otherwise delegates to the gate so this gate and db-status's
-    warming_up field share a single source of truth for "is the DB
-    queryable" — both read _cold_gate.blocking_reason().
-
-    The gate's db_loaded/enabled_sources probes resolve the registry module
-    attributes at call time (not names bound at import) so a single patched
-    reference reaches both this gate and lookup()'s internal check
-    identically."""
-    reason = _cold_gate.blocking_reason()
-    if reason is _coldstart.REASON_NO_SOURCES:
-        raise HTTPException(
-            503, detail="no data sources enabled",
-            headers={"X-IPRadar-Reason": _coldstart.REASON_NO_SOURCES})
-    if reason is _coldstart.REASON_WARMING:
-        raise HTTPException(
-            503, detail="database is warming up",
-            headers={"X-IPRadar-Reason": _coldstart.REASON_WARMING})
 
 
 def _cleanup_orphan_tmp(data_dir: Path) -> None:
@@ -1250,10 +1179,6 @@ _DEMO_HEADER_PREFIXES = (
 )
 
 
-def public_demo_enabled() -> bool:
-    return os.environ.get("IP_RADAR_PUBLIC_DEMO") == "1"
-
-
 def source_purge_enabled() -> bool:
     """已移除源清盘的三态开关(#1799 R2,判法只写这一处):
     IP_RADAR_SOURCE_PURGE_ENABLED 恰好等于 "1" 全开;恰好等于 "0" 全关
@@ -1275,40 +1200,6 @@ def _warn_public_demo_misconfig() -> None:
         logging.warning(
             'IP_RADAR_PUBLIC_DEMO=%s has no effect; the only value that '
             'enables public demo mode is exactly "1"', raw)
-
-
-def _demo_admin_ips() -> set[str]:
-    # 直连 peer 白名单：仅适用于应用端口直接暴露的部署。反代后 peer 恒为代理 IP，
-    # 而 X-Forwarded-For 客户端可伪造且 CF/Caddy 链会透传（实测可穿透），勿恢复 XFF 匹配。
-    return {s.strip() for s in
-            os.environ.get("IP_RADAR_DEMO_ADMIN_IPS", "").split(",") if s.strip()}
-
-
-def _is_demo_admin(request) -> bool:
-    # 维护者旁路:直连 peer 命中,或(显式声明信任反代后)首跳 XFF 命中。
-    # XFF 信任必须配套网关保证(见部署文档:Caddy 剥非 CF 直连的 Cf-Connecting-Ip
-    # 并 header_up 覆写;否则客户端可伪造)。默认不信任任何头。
-    ips = _demo_admin_ips()
-    if not ips:
-        return False
-    if request.client and request.client.host in ips:
-        return True
-    if os.environ.get("IP_RADAR_DEMO_TRUST_XFF") == "1":
-        first = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-        if first in ips:
-            return True
-    return False
-
-
-def _carries_admin_credentials(request) -> bool:
-    # 三层鉴权(PR #63)后:带管理员 cookie 或 Authorization 头的请求交由路由
-    # 依赖层做真校验(superuser / api_key_dep)。守卫只对匿名访客维持
-    # "接口不存在"的展示形态;伪凭据在依赖层得到 401/403,不存在绕过。
-    # 完整豁免链 = _is_demo_admin(ADMIN_IPS 直连 peer,可选 TRUST_XFF)+
-    # 本函数 + preflight 形状的 OPTIONS(见 public_demo_guard)。
-    if request.cookies.get(_ipdb_auth._ADMIN_COOKIE):
-        return True
-    return bool(request.headers.get("authorization"))
 
 
 # 拒超大请求体只覆盖这三条可见/公开接口(它们的 body 无声明上限即 OOM 面);
@@ -1457,20 +1348,6 @@ async def public_demo_guard(request, call_next):
     return await call_next(request)
 
 
-# Task 6:查询端点鉴权依赖(Q1-B:GET lookup/stix 与 batch 同规,无 GET 匿名
-# 分支)。顺序即语义:api_key_dep(401 跨源无 key / 403 吊销 / 503-admin)
-# 优先于 require_ready 的 warming 503 —— 与 _ADMIN_DEPS 同原则(认认证先于门)。
-_QUERY_AUTH_DEPS = [Depends(_ipdb_apikeys.api_key_dep), Depends(require_ready)]
-
-
-# ── Task 5(key-source-sets):查询端点 scope 口径 ──
-def _scope_fset(request: Request) -> frozenset[str]:
-    """查询端点硬口径:api_scope(list|None)→ allowed_sources
-    (None=全部公开源语义,私源必须显式点名)。"""
-    return _ipdb_registry.resolve_allowed(
-        getattr(request.state, "api_scope", None))
-
-
 async def _soft_scope(request: Request) -> frozenset[str]:
     """db-status 软解析:无效凭证不拒,只降级公开底线(计数条非鉴权面
     ——查询面已由 api_key_dep fail-closed,这里只保证私源计数不泄露)。"""
@@ -1491,6 +1368,7 @@ async def _soft_scope(request: Request) -> frozenset[str]:
     return _ipdb_registry.resolve_allowed(None)
 
 
+app.include_router(stream_router)  # 放在 query_ips_stream 原来的位置
 # Task 7 限流装饰器注:装饰器必须在路由装饰器**之下**(最靠近函数):
 # @app.post 返回原函数,若 limit 放在路由装饰器之上,路由持有的是未包装
 # 函数,限流永不生效(实证见 task-7-report)。两个 limit 装饰器叠放均生效
@@ -1720,12 +1598,6 @@ async def db_status(request: Request):
     return status
 
 
-def _offline_enabled_names():
-    """Names of enabled offline sources (candidates for batch update)."""
-    from ipdb._registry import enabled_sources
-    return [s.name for s in enabled_sources()]
-
-
 @app.post("/api/update-db", response_model=UpdateDbOut,
            dependencies=[*_ADMIN_DEPS],
            responses=_ERRS_422_500)
@@ -1827,6 +1699,7 @@ def _reverse_paging(request: Request) -> tuple[int, int, str | None]:
     return offset, limit, k.value
 
 
+app.include_router(query_router)  # 放在 lookup_by_family 原来的位置
 @app.get("/api/lookup/by-family", response_model=ReverseLookupOut,
           response_model_exclude_none=True,
           dependencies=[*_QUERY_AUTH_DEPS],
@@ -2637,6 +2510,7 @@ def _attach_retention_lag(infos: list[dict], objs: list) -> list[dict]:
     return infos
 
 
+app.include_router(sources_router)  # 放在 list_sources_route 原来的位置
 @app.get("/api/sources", response_model=list[SourceInfoOut],
           dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)
@@ -2908,134 +2782,8 @@ async def update_source_route(name: str):
     return {"task_id": t.id}
 
 
-# ── eval 端点(spec 2026-08-28 §5.2:成绩单上墙)──
-# 三条 GET 2026-09-22 审计 F2 收进 admin 面(源可靠性模型不对外);仍是
-# 纯文件读(历史报告),不碰 LMDB → 不挂 require_ready(warming 期仍能
-# 诚实报告过往 verdict);POST run 会起子进程对当前 DB 做消融评估,
-# warming 期评估无意义 → 与 lookup 同门。PR③ 统一错误信封。
-
-@app.get("/api/eval", response_model=EvalOverviewOut,
-          dependencies=[*_ADMIN_DEPS],
-          responses=_ERRS_422_500)
-async def eval_overview_route():
-    """全源最新 eval verdict 摘要 + 当前 eval 任务状态(current_job)。"""
-    return {"current_job": eval_manager.current, "verdicts": read_overview()}
-
-
-@app.get("/api/eval/model", response_model=EvalModelOut,
-          dependencies=[*_ADMIN_DEPS],
-          responses=_ERRS_422_500)
-async def eval_model_route():
-    """源池 corroboration-contrast 模型报告(advisory 只读;θ̂/CI/below-market
-    永远是 corroboration 语义不是 accuracy;SOURCE_RELIABILITY 不由它派生)。
-    注册在 /api/eval/{source} 之前 —— 否则 "model" 被当源名吃掉。"""
-    return {"latest": read_model()}
-
-
-@app.get("/api/eval/{source}", response_model=EvalDetailOut,
-          dependencies=[*_ADMIN_DEPS],
-          responses=_ERRS_SOURCE)
-async def eval_detail_route(source: str):
-    """单源 eval 历史 + 最新详情;源存在但无报告 → latest null。"""
-    src = _ipdb_registry.find_source(source)
-    if src is None:
-        raise ApiError(ErrorCode.source_not_found, f"unknown source: {source}")
-    return read_source(source)
-
-
-@app.post("/api/eval/{source}/run", status_code=202,
-          response_model=EvalJobAcceptedOut,
-          dependencies=[*_ADMIN_DEPS, Depends(require_ready)],
-          responses={"404": {"model": ErrorEnvelope,
-                            "description": "unknown source"},
-                     "409": {"model": ErrorEnvelope,
-                             "description": "another eval job is running"},
-                     **_ERRS_READY})
-async def eval_run_route(source: str):
-    """触发单源 eval(子进程 CLI --json);单槽,busy → 409。"""
-    src = _ipdb_registry.find_source(source)
-    if src is None:
-        raise ApiError(ErrorCode.source_not_found, f"unknown source: {source}")
-    try:
-        job = eval_manager.run(source)
-    except EvalBusyError as e:
-        raise ApiError(ErrorCode.eval_busy, str(e))
-    return {"job_id": job["job_id"]}
-
-
-@app.post("/api/eval/jobs/{job_id}/cancel", response_model=AckOut,
-          dependencies=[*_ADMIN_DEPS],
-          responses=_ERRS_422_500)
-async def eval_cancel_job_route(job_id: str):
-    """取消在跑的 eval job(#778):杀评测进程组,job 落 cancelled 终态。
-    job 不在跑/不存在时同样 ack(tasks cancel 同款幂等语义;路由不用返回
-    值区分)。路径是静态段 jobs + 动态尾,不会被 /api/eval/{source} 吃掉
-    (后者只一段)。"""
-    eval_manager.cancel(job_id)
-    return {"ok": True}
-
-
-@app.post("/api/tasks/{task_id}/cancel", response_model=AckOut,
-           dependencies=[*_ADMIN_DEPS],
-           responses=_ERRS_422_500)
-async def cancel_task_route(task_id: str):
-    manager.cancel(task_id)
-    return {"ok": True}
-
-
-@app.get("/api/tasks", response_model=TasksSnapshotOut,
-          dependencies=[*_ADMIN_DEPS],
-          responses=_ERRS_422_500)
-async def tasks_snapshot():
-    """Point-in-time snapshot of in-flight tasks + active batch."""
-    return manager.snapshot()
-
-
-# SSE 空闲心跳周期(秒)。Cloudflare 对空闲连接约 100 秒起掐、线上实测约 130 秒
-# 一断(票 #1376),EventSource 断线重连后重拉快照,Caddy 日志稳定出 warn。
-# 15 秒留足余量,每条空闲连接 15 秒才写 8 个字节。
-SSE_HEARTBEAT_SECONDS = 15.0
-
-
-@app.get("/api/events",
-          dependencies=[*_ADMIN_DEPS],
-          summary="SSE task/batch event stream",
-          description="Server-Sent Events: `data: <json>` per event. First "
-          "event is {type:'snapshot', data:{tasks,batch}}; then task/batch "
-          "lifecycle events ({type:'task'|'batch', ...}). task events in the "
-          "failed state carry a machine-readable error_code (e.g. \"download\", "
-          "\"rebuild\", \"source_not_found\"). No response_model — "
-          "event payloads are documented here, not as a JSON schema.")
-async def events():
-    """SSE stream of task/batch events. Yields an initial snapshot event on
-    connect so reconnects resync, then one `data: <json>` line per event.
-    When no event arrives within SSE_HEARTBEAT_SECONDS, yields an SSE comment
-    line (`: ping`) to keep idle connections alive through proxies (#1376)."""
-    loop = asyncio.get_running_loop()
-    q = manager.subscribe(loop)
-
-    async def gen():
-        try:
-            yield f"data: {json.dumps({'type': 'snapshot', 'data': manager.snapshot()})}\n\n"
-            while True:
-                try:
-                    evt = await asyncio.wait_for(q.get(), timeout=SSE_HEARTBEAT_SECONDS)
-                    # 超时取消不丢事件:wait_for 取消的是 q.get() 这个 future,
-                    # asyncio.Queue.get 被取消时在CancelledError 处理里把自己
-                    # 从等待者集合摘掉,事件不会射入已取消的 getter——它留在
-                    # 队列里,下一轮循环立即取到(出处 CPython Lib/asyncio/queues.py)。
-                except asyncio.TimeoutError:
-                    yield ": ping\n\n"
-                    continue
-                yield f"data: {json.dumps(evt)}\n\n"
-        finally:
-            manager.unsubscribe(q)
-
-    return StreamingResponse(
-        gen(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+app.include_router(eval_router)  # 放在 eval 桶第一条路由原来的位置
+app.include_router(service_router)  # 放在 cancel_task_route 原来的位置
 
 
 class SpaStaticFiles(StaticFiles):
@@ -3080,75 +2828,6 @@ class SpaStaticFiles(StaticFiles):
 # In production: build first — cd frontend && npm run build — then access :8000.
 _static_dir = Path(__file__).parent.parent / "frontend" / "dist"
 
-
-# ── In-app update endpoints (spec: 2026-08-23-in-app-update-design.md) ──
-
-_UPDATE_BG_TASKS: set = set()  # 持引用防 create_task 被 GC 中途回收
-
-
-def _spawn_update() -> None:
-    """触发即忘:更新成功时本进程会被 compose recreate 杀死(F2 对账收尾)。"""
-    task = asyncio.create_task(asyncio.to_thread(_ipdb_update.run_update))
-    _UPDATE_BG_TASKS.add(task)
-    task.add_done_callback(_UPDATE_BG_TASKS.discard)
-
-
-@app.get("/api/version", response_model=VersionOut,
-          responses=_ERRS_422_500)
-@_ipdb_ratelimit.version_refresh_limit()
-async def api_version(request: Request, refresh: bool = False):
-    # #1615(#744 探索 45 摩擦点 2):refresh 只对带管理凭据的请求生效
-    # (口径同 _carries_admin_credentials + _is_demo_admin 旁路);匿名
-    # 请求忽略 refresh 走 1h TTL 缓存,堵「匿名 force 绕缓存驱动无上限
-    # 出站拉 GitHub release」的放大面。限流桶只计带 refresh 的请求
-    # (见 _ratelimit.version_refresh_limit),按 IP 6/min,装饰器必须
-    # 在路由装饰器之下(main.py Task 7 注:实证见 task-7-report)。
-    force = refresh and (_carries_admin_credentials(request)
-                         or _is_demo_admin(request))
-    latest = await _ipdb_version.fetch_latest(force=force)
-    tag = latest["tag"] if latest else None
-    demo = public_demo_enabled() and not _is_demo_admin(request)
-    return {
-        "current": _ipdb_version.VERSION,
-        "latest": tag,
-        "update_available": _ipdb_version.update_available(_ipdb_version.VERSION, tag),
-        "summary": latest["summary"] if latest else None,
-        "release_url": latest["url"] if latest else "https://github.com/steponeerror/ip-radar/releases/latest",
-        "self_update_enabled": _ipdb_update.self_update_enabled(),
-        "public_demo": demo,
-    }
-
-
-@app.post("/api/update", status_code=202, response_model=UpdateAcceptedOut,
-           responses={"403": {"model": ErrorEnvelope,
-                             "description": "token missing/invalid or disabled"},
-                     "409": {"model": ErrorEnvelope,
-                             "description": "update already in progress"},
-                     **_ERRS_422_500})
-async def api_update(authorization: str = Header(default="")):
-    import hmac
-    token = os.environ.get("IP_RADAR_UPDATE_TOKEN", "")
-    if not token or not authorization.startswith("Bearer ") or \
-       not hmac.compare_digest(authorization[7:].encode(), token.encode()):
-        raise HTTPException(403, detail="update token missing or invalid")
-    if not _ipdb_update.self_update_enabled():
-        raise HTTPException(403, detail="self-update not enabled")
-    if _ipdb_update.state()["state"] == "updating":
-        raise HTTPException(409, detail="update already in progress")
-    _ipdb_update.mark_updating()
-    _spawn_update()
-    return JSONResponse(status_code=202, content={"status": "accepted"})
-
-
-@app.get("/api/update/status", response_model=UpdateStateOut,
-          dependencies=[*_ADMIN_DEPS],
-          responses={"401": {"model": ErrorEnvelope,
-                             "description": "not authenticated"},
-                     "403": {"model": ErrorEnvelope,
-                             "description": "authenticated but not superuser"},
-                     **_ERRS_422_500})
-async def api_update_status():
-    return _ipdb_update.state()
 
 # ── admin 认证路由(spec 2026-09-21 §6;必须在静态 mount 之前挂)──
 # POST /api/auth/jwt/login|logout + /api/users/*(me 与库默认的 /{id} 管理,
@@ -3206,6 +2885,7 @@ async def _key_meta_by_sub(sub: str) -> dict | None:
                 None)
 
 
+app.include_router(admin_router)  # 放在 admin_create_key 原来的位置
 @app.post("/api/admin/keys", status_code=201, response_model=ApiKeyCreatedOut,
           dependencies=[*_ADMIN_DEPS],
           responses={"503": {"model": ErrorEnvelope,
@@ -3384,6 +3064,7 @@ async def admin_test_alert_channel(cid: str):
 # 见 ipdb/_ops_rounds.py 模块头；SSE 进度复用 /api/events（task/task_log 事件，
 # stderr [turn]/[tool] 行透传）；取消复用 POST /api/tasks/{task_id}/cancel。
 
+app.include_router(ops_router)  # 放在 start_ops_round 原来的位置
 @app.post("/api/ops/rounds", status_code=202, response_model=TaskAcceptedOut,
           dependencies=[*_ADMIN_DEPS],
           responses={"409": {"model": ErrorEnvelope,

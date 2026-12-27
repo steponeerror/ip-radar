@@ -4,12 +4,11 @@
 // (计数码闭集恰三员、暂态不计入、半开名额唯一、阈值开断/重开/恢复);
 // ③有态壳(落盘 tmp+rename、新实例读同状态、跨进程可见、snapshot 五员全列);
 // ④三转移台账留痕(opened/reopened/recovered 写 ledger_append,写败不抛)。
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { waitFor } from "./helpers/wait-for.mjs"; // 等条件不等时长(卡4 U9;verdict() 有副作用不能当轮询条件,见下方注)
 
 const HERE = import.meta.dirname;
 const B = await import(path.join(HERE, "../../pipeline-core/tools/breaker.mjs"));
@@ -115,6 +114,10 @@ test("breakerSnapshot:闭集五员恒全列(缺省闭路),带 threshold/cooldown
 test("mkBreaker 有态壳:阈值→熔断落盘→冷却探活(half_open 落盘)→恢复;新实例读同状态;snapshot 观察面", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-breaker-"));
   try {
+    // 冷却 1 秒用假钟拨过去:假钟从「开断那一刻」起算,拨 999 毫秒还差 1 毫秒(仍拒),再拨 1 毫秒才到。
+    // 只接管 Date;台账留痕的 execFileSync 走真子进程不受影响。verdict() 有副作用(发探活名额并落盘),
+    // 不能拿它当轮询条件,所以这里不进等条件助手,直接对钟。
+    mock.timers.enable({ apis: ["Date"], now: Date.now() });
     const file = path.join(dir, "ops", "breaker.json");
     const ledger = path.join(dir, "ops", "ledger.md");
     const knobs = { threshold: 1, cooldownS: 1 }; // 冷却 1s=测试窗内可探活
@@ -127,11 +130,9 @@ test("mkBreaker 有态壳:阈值→熔断落盘→冷却探活(half_open 落盘)
     assert.equal(b2.verdict("web_search").action, "block");
     const snapOpen = b2.snapshot();
     assert.deepEqual(snapOpen.channels.web_search, { state: "open", consec: 1, opened_at: snapOpen.channels.web_search.opened_at });
-    // 等时钟不轮询 verdict():第一次 verdict("web_search") 回 probe 就把探活名额发掉并落盘,
-    // 拿它当轮询条件会把名额提前用掉,下一行「名额唯一」断言必红(U9 任务书注)。
-    // mkBreaker 无可注入时钟(设计件 §6 留的问题),到期时刻取 opened_at + 冷却秒数。
-    await waitFor(() => Date.now() >= snapOpen.channels.web_search.opened_at + knobs.cooldownS * 1000,
-      { what: "熔断冷却到期", timeoutMs: 5000 });
+    mock.timers.tick(999);
+    assert.equal(b2.verdict("web_search").action, "block", "冷却还差 1ms:仍拒");
+    mock.timers.tick(1);
     assert.equal(b2.verdict("web_search").action, "probe", "冷却到=探活放行");
     assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).channels.web_search.state, "half_open", "名额授予即落盘");
     assert.equal(b2.verdict("web_search").action, "block", "第二判定见 half_open=block(名额唯一)");
@@ -150,7 +151,7 @@ test("mkBreaker 有态壳:阈值→熔断落盘→冷却探活(half_open 落盘)
     const ledgerText = fs.readFileSync(ledger, "utf8");
     assert.match(ledgerText, /breaker_opened channel=web_search code=channel_auth/);
     assert.match(ledgerText, /breaker_recovered channel=web_search/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { mock.timers.reset(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // #1352 返工 P3-1:persist 写败仍吞成 false(#1352 收编 writeJsonAtomic 后写败路径不炸轮的承诺在调用点钉住;

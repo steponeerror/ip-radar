@@ -237,7 +237,7 @@ def test_download_rejects_empty_body_keeps_old_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="no valid JSON rows"):
         s.download()
     assert (tmp_path / "netapi.jsonl").read_bytes() == old       # 旧文件字节不动
-    assert sorted(q.name for q in tmp_path.iterdir()) == ["netapi.jsonl"]
+    assert sorted(q.name for q in tmp_path.iterdir() if q.name != "data") == ["netapi.jsonl"]  # "data"=每测数据目录夹具所建(card4 U1)
 
 
 def test_download_rejects_html_error_page_keeps_old_file(tmp_path, monkeypatch):
@@ -250,7 +250,7 @@ def test_download_rejects_html_error_page_keeps_old_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="no valid JSON rows"):
         s.download()
     assert (tmp_path / "netapi.jsonl").read_bytes() == old
-    assert sorted(q.name for q in tmp_path.iterdir()) == ["netapi.jsonl"]
+    assert sorted(q.name for q in tmp_path.iterdir() if q.name != "data") == ["netapi.jsonl"]  # "data"=每测数据目录夹具所建(card4 U1)
 
 
 def test_download_lands_valid_feed_byte_identical(tmp_path, monkeypatch):
@@ -261,4 +261,4 @@ def test_download_lands_valid_feed_byte_identical(tmp_path, monkeypatch):
     _patch_download(monkeypatch, stub)
     s.download()
     assert (tmp_path / "netapi.jsonl").read_bytes() == stub      # 逐字节等于桩内容
-    assert sorted(q.name for q in tmp_path.iterdir()) == ["netapi.jsonl"]
+    assert sorted(q.name for q in tmp_path.iterdir() if q.name != "data") == ["netapi.jsonl"]  # "data"=每测数据目录夹具所建(card4 U1)

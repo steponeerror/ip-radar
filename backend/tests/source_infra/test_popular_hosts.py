@@ -23,6 +23,7 @@ from ipdb._sources._popular_hosts import (
     popular_hosts_enabled,
 )
 from ipdb._strkeys import keys_base, read_rows, rebuild_with_keys
+from tests._wait import wait_until
 
 
 @pytest.fixture(scope="module")
@@ -240,8 +241,14 @@ def test_contact_reject_can_hit_zero_keys_and_guard_holds_epoch(
     key_base = keys_base(src)
     key_ptr1 = int(ptr_path(key_base).read_text())
 
-    time.sleep(0.02)
-    src._path.write_text("# corrupted: every row is a popular host\n")
+    # 等条件:原 sleep(0.02) 是给「新 raw 的 mtime 严格晚于上一轮纪元」
+    # 留墙钟余量;现在记第一轮之后的墙钟,重写 raw 直到 st_mtime_ns 越过它。
+    wall_ns = time.time_ns()
+
+    def _rewrite_raw_popular():
+        src._path.write_text("# corrupted: every row is a popular host\n")
+        return src._path.stat().st_mtime_ns > wall_ns
+    wait_until(_rewrite_raw_popular, msg="raw mtime 未越过第一轮 wall_ns")
     src.keys = ["evil.com", "www.evil.com", "api.evil.com"]
     with caplog.at_level(logging.INFO, logger="ipdb._sources.contacts"):
         with pytest.raises(RuntimeError, match="keys harvest produced 0 rows"):

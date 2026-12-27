@@ -114,7 +114,7 @@ def test_sources_single_scopes_rebuild(tmp_path):
             assert f"{s.name}:" not in r.stdout
     # 零写入断言(评审建议3):spy 若失效,子进程会在这个数据目录落
     # LMDB 纪元目录和旁证文件——目录里只允许那个原始文件。
-    assert sorted(p.name for p in tmp_path.iterdir()) == [_PLAIN_FILE]
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name != "data") == [_PLAIN_FILE]   # "data"=每测数据目录夹具所建(card4 U1)
 
 
 def test_same_start_collision_informational_rc0(tmp_path):
