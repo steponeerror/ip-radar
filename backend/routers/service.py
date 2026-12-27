@@ -1,4 +1,4 @@
-"""任务与更新服务端点(任务快照、/api/events、版本与 update-db)。从 backend/main.py 原样搬来(架构评审卡 6);路径、依赖、响应声明都不变。"""
+"""任务与更新服务端点(任务快照、/api/events、/api/version、应用内更新 /api/update 与 /api/update/status)。从 backend/main.py 原样搬来(架构评审卡 6);路径、依赖、响应声明都不变。"""
 import asyncio
 import json
 import os
@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Header, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from ipdb import manager
-from ipdb import _ratelimit as _ipdb_ratelimit  # noqa: F401  (Task 7 限流;装饰器引用见各查询端点)
+from ipdb import _ratelimit as _ipdb_ratelimit  # noqa: F401  (Task 7 限流;装饰器用在下面的 api_version 上)
 from ipdb import _update as _ipdb_update
 from ipdb import _version as _ipdb_version
 from ipdb._api_models import (
