@@ -3,8 +3,8 @@
 // 与加源轮无关的重冻段(解冻→gen-universe→复冻→gen-split→复冻 + 基准说明纯数字同步 +
 // rrsi 两处测试钉同步)抽成导出函数,函数体逐字节搬(不重构);它自己跑 rosterDump 取
 // roster、自己从 exam-rules.json 取免考面,席位数走 heldoutSeatsFor(examN)(形状律单源),
-// --heldout 可覆盖(免考重裁场次席位是人裁)。加源才有的语义(发现冒烟钉、metadata 快照行、
-// EFU 清单行数钉)不在此函数,仍在 runLift。refreeze.mjs = CLI 入口:调 refreezeBench、
+// --heldout 可覆盖(免考重裁场次席位是人裁)。加源才有的语义不在此函数:发现冒烟钉与 metadata 快照行
+// 由 scripts/check_source_counts.py --fix 同步(lift 第 3 步);EFU 清单行数钉仍在 runLift。refreeze.mjs = CLI 入口:调 refreezeBench、
 // 跑 ops 门(lib-sh + npm test)、结尾打印「人要确认的钉数」(不 commit/push/开 PR)。
 // 测试写法照 lift-refreeze-sync.test.mjs:合成面钉行为 + 真仓件只读回归钉钉面在场。
 import test from "node:test";
@@ -202,5 +202,7 @@ test("refreezeBench 不碰加源语义面(#1075 步骤 5):无 backend/tests 钉�
   const { exec } = fakeExec(null, { rosterNames: Array.from({ length: 72 }, (_, i) => `src${i}`) });
   const r = await refreezeBench({ sandbox: sb, python: "py3", log: () => {}, exec, tag: "2026-12-16" });
   assert.ok(r.splitAfter.total > 0, "重冻链跑完");
+  assert.ok(read("ops/agent-v2/refreeze.mjs").includes("本次未改;增删源后请跑 scripts/check_source_counts.py --fix(快照多出的行手改)"), "钉提醒文案指向 scripts/check_source_counts.py --fix,并带上增删源后要做什么(卡 2 U4 #2029)");
+  assert.ok(!read("ops/agent-v2/refreeze.mjs").includes("本次未改,如有增删源请核对"), "旧钉提醒文案已退场(卡 2 U4 #2029)");
   fs.rmSync(sb, { recursive: true, force: true });
 });
