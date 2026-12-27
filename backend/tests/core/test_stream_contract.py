@@ -4,7 +4,7 @@
 _progress_event/_done_event;键集与键序的单一出处,#495 之前 done 字面量
 在 8 处各写一遍,#533 自 main.py 迁入);
 前端对侧声明 = frontend/src/api.ts 的 `type StreamEvent`。任何一边改形状、
-或在 main.py / ipdb/_stream.py 重新手写事件字典字面量,这里红。另对拍
+或在 main.py / startup.py / ipdb/_stream.py 重新手写事件字典字面量,这里红。另对拍
 GET /api/lookup/{ip} 响应顶层键集与流 row.result 顶层键集(同形红线:
 LookupResultOut docstring 承诺「与 POST /api/query/stream 每行同构」,
 test_openapi_contract.py::TestFieldOutShape 是同一红线的字段级版本),
@@ -212,7 +212,7 @@ def test_frontend_backend_parity():
             f"{event}: 后端多出的键 {sorted(only_be)}(豁免表未收录)"
 
 
-# ── main.py / routers/ 事件字面量单出口 ────────────────────────────────────────
+# ── main.py / startup.py / routers/ 事件字面量单出口 ────────────────────────────────────────
 
 def test_no_handwritten_event_literals_outside_constructors():
     """ipdb/_stream.py 里 {"type": "done"/"row"/"progress"} 字典字面量只许
