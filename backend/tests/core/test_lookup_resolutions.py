@@ -22,6 +22,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+from routers.deps import require_ready
 from conftest import SAME_ORIGIN
 from ipdb import _auth, _apikeys, _dns_obs
 from ipdb._sources._base import CsvSource
@@ -613,12 +614,12 @@ def test_lookup_assembly_off_event_loop(client, key_env, tmp_path):
         {"thread-check.example": [dict(EVIDENCE)]})
     async def loop_probe():
         loop_ids.add(threading.get_ident())   # async 依赖才在循环上跑
-    main.app.dependency_overrides[main.require_ready] = loop_probe
+    main.app.dependency_overrides[require_ready] = loop_probe
     try:
         res = _lookup(client, "thread-check.example",
                       headers=_restricted_key()).json()["resolutions"]
     finally:
-        main.app.dependency_overrides.pop(main.require_ready, None)
+        main.app.dependency_overrides.pop(require_ready, None)
     assert res["state"] == "pending"
     assert src.threads and loop_ids
     assert all(t not in loop_ids for t in src.threads)

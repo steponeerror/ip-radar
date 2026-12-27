@@ -43,7 +43,8 @@ _PROBE = (
     "                  if isinstance(r, Mount)\n"
     "                  and r.path in ('/', '')],  # starlette 存 mount('/') 为 ''\n"
     "    'api_idx': [i for i, r in enumerate(routes)\n"
-    "                if isinstance(r, APIRoute)],\n"
+    "                if isinstance(r, APIRoute)\n"
+    "                or getattr(r, 'original_router', None) is not None],\n"
     "}))\n"
 )
 
