@@ -92,14 +92,11 @@ def _rescan_and_recycle_locked() -> dict:
                           "mode": pool.get("mode", "none"),
                           "reason": pool.get("reason")}
         if pool.get("rebuilt"):
-            # 布局状态字典住在 main.py(启动期代码也读它)。本包不许在
-            # 顶层 import main(会循环),这是全包唯一一处函数体内 import,
-            # tests/core/test_routers_layout.py 的白名单钉着。原地 .update,
-            # main.py 读到的还是同一个字典。
-            from main import _ACTIVE_LAYOUT
-            _ACTIVE_LAYOUT.update(n_workers=pool.get("n"),
-                                  m_pool=pool.get("m"),
-                                  source=pool.get("layout_source"))
+            # 布局字典住 ipdb._batch_pool(#2111 收编,原在 main.py)。原地
+            # .update,别的持引用方读到的还是同一个字典。
+            _batch_pool.set_active_layout(n_workers=pool.get("n"),
+                                          m_pool=pool.get("m"),
+                                          source=pool.get("layout_source"))
     else:
         result["pool"] = {"attempted": False, "rebuilt": False,
                           "mode": _batch_pool._pools_mode(

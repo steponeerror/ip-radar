@@ -394,22 +394,6 @@ def _cold_start_background():
             "cold-start background thread failed")
 
 
-def _catchup_footprint(source) -> int:
-    """补账排序键:数据足迹(字节)升序——小/新源先收敛,未加载源的覆盖
-    门早清(2026-10-11 demo 机实测:peeringdb 类未加载源在队即持查询门);
-    大源(dbip/firehol 6M 级)殿后,撞低内存中止也不拖累小源完成。
-    目录源(firehol 多 netset)按递归文件和;缺失=0 最前(快速失败放行)。"""
-    p = Path(getattr(source, "_path", "") or "")
-    try:
-        if not p.exists():
-            return 0
-        if p.is_file():
-            return p.stat().st_size
-        return sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
-    except OSError:
-        return 0
-
-
 def _startup_warm():
     """Warm path: load all sources from disk immediately, then refresh any stale
     ones in the background (non-blocking — the whole point of the warm branch)."""
@@ -432,7 +416,7 @@ def _startup_warm():
     merge = list(dict.fromkeys(needs_rebuild + keys_rebuild + stale))
     if merge:
         by_name = {s.name: s for s in enabled}
-        merge.sort(key=lambda n: _catchup_footprint(by_name.get(n)))
+        merge.sort(key=lambda n: _coldstart.catchup_footprint(by_name.get(n)))
         manager.enqueue_stale(merge)
 
 
@@ -620,10 +604,10 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).warning(f"public suffix list preload failed: {e}")
     # #1797 T4a-1:建池逻辑提成 _batch_pool.build_pools(recycle_pools 共用
     # 同一入口;换池后 worker 是 spawn 的,新池自己把注册表建全)。这里只
-    # 调用 + set_pool/set_key_pool + 更新 _ACTIVE_LAYOUT + 打日志。
+    # 调用 + set_pool/set_key_pool + set_active_layout + 打日志。
     pools = _batch_pool.build_pools(cpu, ram, env)
-    _ACTIVE_LAYOUT.update(n_workers=pools.n, m_pool=pools.m,
-                          source=pools.layout_source)
+    _batch_pool.set_active_layout(n_workers=pools.n, m_pool=pools.m,
+                                  source=pools.layout_source)
     _batch_pool.set_pool(pools.pool)
     # #1197:键行批执行器。共享池没建出来(M=1,如演示站 2 核)时,
     # build_pools 内部按主机形态补一个 1 worker 的键行专用池。
@@ -670,11 +654,6 @@ async def lifespan(app: FastAPI):
         _ipdb_src_lmdb.close_read_envs()
 
 
-_ACTIVE_LAYOUT: dict = {"n_workers": 1, "m_pool": 1, "source": "auto"}
-
-
-def get_active_layout() -> dict:
-    return dict(_ACTIVE_LAYOUT)
 
 # docs 门控(审计 F3):/docs /redoc /openapi.json 默认关闭——完整 API schema
 # (含 admin 面)不向匿名暴露;IP_RADAR_ENABLE_DOCS=1 显式开启。模块级读,
