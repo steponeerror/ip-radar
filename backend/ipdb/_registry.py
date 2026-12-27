@@ -2150,7 +2150,12 @@ class Registry:
         # 函数内部按对象名收窄,私源名仍不出海。
         from . import _hashretention
         lag_warn = _hashretention.lag_warning_line(enabled)
-        warnings = [lag_warn] if lag_warn else []
+        # #2116:重建提交后主进程加载新库失败(仍在用上一纪元)的照实
+        # 报;名单同从 allowed 收窄后的 enabled 取(私源名不向未点名者
+        # 泄露);reload_failed_warning_line 自带异常兑底,db-status
+        # 绝不 500。留档句仍排最前(lag_warn 在前)。
+        reload_warn = reload_failed_warning_line(enabled)
+        warnings = [w for w in (lag_warn, reload_warn) if w]
         return {
             "last_updated": last_updated,
             "total_records": total_count,
@@ -2838,6 +2843,35 @@ def lookup(ip: str, allowed_sources: frozenset[str] | None = None, *,
 
 def get_status(allowed: frozenset[str] | None = None) -> dict:
     return default.get_status(allowed)
+
+
+# #2116:重建提交后新库加载失败的照实报。半角逗号/冒号/括号;行式 =
+# 前缀 + ": " + 逐源「名(已 X.X 小时)」,最旧的排最前;全部经
+# reload_failed_warning_line 出,db-status 绝不 500。
+RELOAD_FAILED_WARN_PREFIX = "新库加载失败,仍在用上一纪元"
+
+
+def reload_failed_warning_line(sources, *, now=None) -> "str | None":
+    """把 reload_failed 状态非空的源拼成一行告警;无人失败返回 None。
+    异常兑底(fail-soft):任何异常只记日志返回 None —— db-status
+    与调度器都会调它,告警组件不许反向拖垮主流程。源名来自调用方
+    已按 allowed 收窄的名单(与 stale_sources 同一道隔离线,私源名
+    不向未点名者泄露)。reload_failed_at 只记第一次失败时刻,行内
+    「已 X.X 小时」因此不随连续失败刷新(照实报首次故障距今)。"""
+    try:
+        now = time.time() if now is None else now
+        rows = [(s.reload_failed_at, s.name) for s in sources
+                if getattr(s, "reload_error", None)
+                and getattr(s, "reload_failed_at", None) is not None]
+        if not rows:
+            return None
+        rows.sort()                              # 最旧的排最前
+        parts = [f"{name}(已 {(now - at) / 3600.0:.1f} 小时)"
+                 for at, name in rows]
+        return f"{RELOAD_FAILED_WARN_PREFIX}: " + ", ".join(parts)
+    except Exception:                            # noqa: BLE001 — fail-soft
+        logger.exception("reload_failed_warning_line failed")
+        return None
 
 
 def roster() -> list[str]:
