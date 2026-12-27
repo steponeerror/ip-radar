@@ -1424,7 +1424,7 @@ _static_dir = Path(__file__).parent.parent / "frontend" / "dist"
 
 # ── admin 认证路由(spec 2026-09-21 §6;必须在静态 mount 之前挂)──
 # POST /api/auth/jwt/login|logout + /api/users/*(me 与库默认的 /{id} 管理,
-# /{id} 自带超管门)。require_admin_configured 定义见上方 admin 门依赖块。
+# /{id} 自带超管门)。require_admin_configured 定义在 backend/routers/deps.py。
 # fastapi-users 自抛的裸 HTTPException(400 错误密码/401 未登录)由全局
 # StarletteHTTPException handler 落信封(_HTTP_FALLBACK_CODE 已覆盖)。
 #
