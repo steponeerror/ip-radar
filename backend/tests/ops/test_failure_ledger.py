@@ -696,7 +696,7 @@ def test_failure_summary_key_names_mirror_round_report_consumer(alerts_env):
     healthReadings 读的 failure_source_count_7d / recent_failures[].count_7d
     / .source / .category(每日摘要 _ops_notify._render_digest 读同一批键)
     同名——任一侧改名,两侧必须同批改,先例 test_ops_mirror_literals.py。
-    JS 侧逐字行的镜像钉在 ops/agent-v2/tests/round-report.test.mjs。"""
+    JS 侧逐字行的镜像钉在 ops/pipeline-core/tests/round-report.test.mjs。"""
     now = time.time()
     _alerts.record_failure("a", "download", at=now - 10,
                            error_text="HTTP Error 403: Forbidden")

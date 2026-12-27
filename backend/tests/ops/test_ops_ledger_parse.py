@@ -7,7 +7,7 @@
   总计 259;每条 raw 与文件对应行逐字相等(证据不灭失)。
 - 转义往返:append_ledger 写入含竖线备注 → 文件里是 \\|,解析器读回
   note_raw 与写入串相等、malformed=false(写口 lib.sh 侧同题在
-  ops/agent-v2/tests/lib-sh.test.mjs §3b)。
+  ops/pipeline-core/tests/lib-sh.test.mjs §3b)。
 - 人造样本覆盖样本里没有的行类:admin 取消(含管道未关变体)、spawn 拒跑、
   boot 扫描、add 轮型(pipeline-add 标签)。
 
