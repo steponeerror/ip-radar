@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 
 import pytest
+import routers.sources as sources_router
 
 from ipdb import _strkeys
 from ipdb._api_models import SourceInfoOut
@@ -533,8 +534,8 @@ def test_sources_routes_keys_block_shape(monkeypatch, client_as_admin):
     代码。"""
     import main
 
-    monkeypatch.setattr(main, "list_sources", lambda: [_stub_keyed_source()])
-    monkeypatch.setattr(main, "read_overview", lambda: [])
+    monkeypatch.setattr(sources_router, "list_sources", lambda: [_stub_keyed_source()])
+    monkeypatch.setattr(sources_router, "read_overview", lambda: [])
     resp = client_as_admin.get("/api/sources")
     assert resp.status_code == 200
     item = resp.json()[0]
@@ -542,13 +543,13 @@ def test_sources_routes_keys_block_shape(monkeypatch, client_as_admin):
                                          "total", "counts"]
     assert list(item["keys"]["counts"].keys()) == ["domain", "url", "hash"]
 
-    monkeypatch.setattr(main, "list_sources", lambda: [_stub_plain_source()])
+    monkeypatch.setattr(sources_router, "list_sources", lambda: [_stub_plain_source()])
     resp_plain = client_as_admin.get("/api/sources")
     assert resp_plain.status_code == 200
     assert '"keys"' not in resp_plain.text
 
     keyed = _stub_keyed_source()
-    monkeypatch.setattr(main, "set_source_enabled",
+    monkeypatch.setattr(sources_router, "set_source_enabled",
                         lambda name, enabled: keyed)
     resp_patch = client_as_admin.patch("/api/sources/keyedsrc",
                                        json={"enabled": False})

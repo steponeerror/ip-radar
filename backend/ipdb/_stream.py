@@ -70,8 +70,8 @@ def _log_internal(where: str, route: str | None) -> None:
     """internal done-error 发射点的结构化一行(#1187):ops 健康轮靠
     docker logs grep 'code":"internal' 计流内 internal 事件数,行内只放
     字段;traceback 由各发射点原有的 logging.exception 行承载,这里不
-    重复。route = 打到本流的 HTTP 路由(query / upload),由 main.py
-    调用点传入;where = 本仓内发射点短名,区分五条退路。"""
+    重复。route = 打到本流的 HTTP 路由(query / upload),由
+    backend/routers/stream.py 的调用点传入;where = 本仓内发射点短名,区分五条退路。"""
     logging.getLogger(__name__).error(
         'stream internal event: {"code":"internal", "route": "%s", "where": "%s"}',
         route, where)
