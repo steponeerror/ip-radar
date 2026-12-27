@@ -998,7 +998,13 @@ def test_scheduler_waits_for_orphan_recovery(tmp_path, server):
         while st.status != "ok" and time.monotonic() < deadline:
             time.sleep(0.02)
         assert st.status == "ok"
-        time.sleep(0.8)            # 给调度器足够时间去「犯错」
+        # 负向断言(卡 4 U7):孤儿回收被门挡住期间,调度器「不犯错」
+        # (不写名单/临时件/记账行)没有可见信号——等的那件事不发生,
+        # 只能等一段墙钟再验;秒数取 first_deploy_poll_s(0.05s)的 16 倍,
+        # buggy 版若不等回收早已把轮写手落盘。tick 计数在这里不成立:
+        # 调度器等回收期间根本不进 tick 循环(wait_fn 一次都不调)。
+        _ORPHAN_MISBEHAVED_PROBE_S = 0.8
+        time.sleep(_ORPHAN_MISBEHAVED_PROBE_S)
         # 卡住期间:除了种子孤儿残件,没有任何名单文件、本轮临时文件、记账行
         assert list(obs.glob("names-*.txt.gz")) == []
         assert not (obs / "rounds.ndjson").exists()
@@ -1112,8 +1118,11 @@ def test_first_deploy_cold_start_skips_when_lane_occupied(tmp_path, server,
         assert len(records[0]["attempts"]) == 5   # 标准周期 1+4 全占不上
         assert all("lane busy" in a["reason"] for a in records[0]["attempts"])
         assert list(obs.glob("names-*.txt.gz")) == []   # 一轮都没起
-        # 不再循环:skipped 之后进入日常等待,不再反复补跑
-        time.sleep(0.4)
+        # 不再循环:skipped 之后进入日常等待,不再反复补跑。负向断言:
+        # 「没有补跑」没有可见信号,只能等墙钟再验行数不变;秒数取
+        # first_deploy_poll_s(0.05s)的 8 倍,足够 buggy 补跑冒头(卡 4 U7)。
+        _NO_RERUN_PROBE_S = 0.4
+        time.sleep(_NO_RERUN_PROBE_S)
         assert len(_read_rounds(obs)) == 1
     finally:
         sched.stop()
@@ -1270,14 +1279,19 @@ def test_record_probe_after_stop_spawns_no_thread(monkeypatch):
         time.sleep(0.02)
     assert not any(t.name == "dns-probe" for t in threading.enumerate())
     settled = calls["n"]
-    time.sleep(0.3)   # 旧实现此处探活线程还在 0.05s 步进重探
+    # 负向断言:停了以后不许再探活。「没有新探活」没有可见信号,只能等
+    # 墙钟再验计数不变;秒数取探活退避步进 0.05s 的 6 倍,buggy 重探
+    # 一步内必冒头(卡 4 U7)。
+    _PROBE_QUIET_PROBE_S = 0.3
+    time.sleep(_PROBE_QUIET_PROBE_S)
     assert calls["n"] == settled
     assert st._stopped is True
     assert probe_starts["n"] == 1
     # 修批复审 P2-1:停了以后再探活失败,不许再起探活线程、不再探活
     st.record_probe(False, "still down")
     assert not any(t.name == "dns-probe" for t in threading.enumerate())
-    time.sleep(0.3)   # 若被起了,退避 0.05s 步进内必已发出探活/起线程
+    # 负向断言,同上:秒数 = 退避步进 0.05s 的 6 倍(卡 4 U7)。
+    time.sleep(_PROBE_QUIET_PROBE_S)
     assert calls["n"] == settled
     assert probe_starts["n"] == 1
 
