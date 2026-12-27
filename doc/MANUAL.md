@@ -51,6 +51,8 @@ The status bar at the bottom of the page shows the live state of the store:
 
 Total records split into scalar (geo/ASN/range facts), threat (per-type evidence), and asset (proxy/VPN/Tor/service attributes). `7 stale sources (…)` means at least one source's data file is past its own freshness window (or the file is missing) — routine during staggered refreshes; hover the entry for the names (at most the first 5, plus the total). Backends older than #860 show the legacy `(stale)` marker instead. See [Sources tab](#5-the-admin-console).
 
+`Reload failed, still serving the previous epoch: …` means a source's new store was committed but the backend failed to load it, so queries keep using the previous generation; it clears itself when that source's next rebuild succeeds, or click the source's Update button in the admin console to retry now.
+
 ## 2. Querying
 
 ![The query page: input area and empty results](../assets/manual/01-lookup-input.png)
