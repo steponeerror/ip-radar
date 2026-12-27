@@ -433,3 +433,23 @@ def test_t10d_gh_bad_element_is_input_error(tmp_path, monkeypatch):
     with pytest.raises(mod.InputError, match="不是带整数 number 的对象"):
         mod.load_issues(None)
 
+
+def test_t17_half_written_multibyte_line_does_not_crash(tmp_path):
+    """events.jsonl 是边跑边写的:行尾截断的多字节 UTF-8 序列抛的是
+    UnicodeDecodeError(ValueError 的子类),不许 traceback(OCR-2110-1)。"""
+    runs = tmp_path / "runs"
+    # agent=None:文件里没有 step.started 行,循环会一直读到文件尾的半截字节
+    # (有 step.started 时循环在那行就 break,读不到尾)。
+    id1 = make_run(runs, "11111111-1111-4111-8111-111111111111", None, os.getpid())
+    d = runs / id1
+    body = (d / "events.jsonl").read_text(encoding="utf-8")
+    (d / "events.jsonl").write_bytes(body.encode("utf-8") + b'{"type":"x","text":"\xe4\xb8')
+    pad = tmp_path / "SCRATCHPAD.md"
+    write_pad(pad, [])
+    issues = issues_file(tmp_path, [])
+    r = run_check(base_args(tmp_path, runs, pad, issues) + ["--json"])
+    assert r.returncode in (0, 1), r.stdout + r.stderr
+    assert "Traceback" not in r.stderr
+    payload = json.loads(r.stdout.strip().splitlines()[-1])
+    assert payload["counts"]["inflight"] == 1
+

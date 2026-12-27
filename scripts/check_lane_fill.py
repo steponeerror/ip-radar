@@ -91,7 +91,11 @@ def read_lanes(runs_dir: Path, project_root: str) -> list[Lane]:
         if not events.is_file():
             continue
         try:
-            with events.open(encoding="utf-8") as fh:
+            # errors="replace":文件是边跑边写的,行尾截断的多字节序列换成
+            # U+FFFD,那一行 JSON 解析失败就跳过,这个运行本身照常计数
+            # (严格解码会抛 UnicodeDecodeError,把活着的车道整条丢掉;
+            # OCR-2110-1)。
+            with events.open(encoding="utf-8", errors="replace") as fh:
                 first_line = fh.readline()
                 if not first_line.strip():
                     continue
@@ -124,8 +128,11 @@ def read_lanes(runs_dir: Path, project_root: str) -> list[Lane]:
                 else:
                     klass = "other"
                 lanes.append(Lane(run_id, agent, klass))
-        except (json.JSONDecodeError, OSError):
-            continue  # 半截写入的运行记录不当中断整个检查
+        except (ValueError, OSError):
+            # 半截写入的运行记录不当中断整个检查(ValueError 盖住
+            # json.JSONDecodeError 和 UnicodeDecodeError;首行不是合法 JSON
+            # 的运行也不算在途)。
+            continue
     return lanes
 
 
