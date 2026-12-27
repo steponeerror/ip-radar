@@ -214,10 +214,11 @@ test("⑤两个真引擎进程:A 跑轮中 B 同库另入口 → B 拒 16 报 A 
     const canned = JSON.parse(fs.readFileSync(path.join(FIXTURES, "triage.json"), "utf8"));
     fs.writeFileSync(path.join(fx, "triage.json"), JSON.stringify({ ...canned, turns: [ERR_TURN, ERR_TURN, ...canned.turns] }));
     const a = await cli([id, "--from-phase", "TRIAGE", "--fixtures", fx, "--db", db], w.env);
-    // 两步都等真条件,等不到由 waitFor 报「等「…」超时」(步长和帽沿用原循环:5 毫秒 × 10 秒、10 毫秒 × 30 秒)。
+    // 两步都等真条件,等不到由 waitFor 报「等「…」超时」。第一处步长和帽沿用原循环(5 毫秒 × 10 秒);
+    // 第二处步长 10 毫秒,帽由原来的 60 秒收到 30 秒(U5 给 ⑤ 的测试级帽是 45 秒,等待帽之和必须小于它)。
     // 在飞行为空数组时要转成 null:waitFor 把空数组当「已成立」。
     await waitFor(() => flockPids(dbLockPath(db)).length > 0, { stepMs: 5, what: "A 的锁应在帽内被探到在场(锁已被人持)" });
-    await waitFor(() => (liveTasksReport(db)?.length ? liveTasksReport(db) : null), { timeoutMs: 30_000, what: "A 的在飞行应在帽内可见" });
+    await waitFor(() => liveTasksReport(db)?.length, { timeoutMs: 30_000, what: "A 的在飞行应在帽内可见" });
     const b = await awaitClose(await cli(["--db", db], w.env));
     assert.equal(b.code, EXIT_DB_LOCKED, `B 应被 A 的锁拒(stdout=${b.out} stderr=${b.err})`);
     assert.match(b.err, new RegExp(`round=${id}`), "B 拒跑消息报出 A 的在飞轮号(真时序诊断面)");
@@ -397,6 +398,8 @@ test("⑩经薄壳信号透传:引擎崩在相位头 SIGKILL,两路外层进程�
     // 在 /proc 出现再 SIGKILL 它——等不到就红(没杀到 flock 不许变绿)。摘掉 db-lock.mjs
     // spawnFlock 的 process.kill(process.pid, signal) 重拉行 → flock 被外杀后薄壳 close
     // code=null 不会发生 → rc=16 被当锁冲突走拒跑出口 → 信号断言红(变异④靶)。
+    // stdio 全 ignore:flock 被 SIGKILL 后空转引擎被过继继续活,它握着 stdio 管道写端,
+    // 不放 → 'close'(等 stdio 流 EOF)永不触发 → 本腿挂死;ignore 后 close 只等进程死。
     const db3 = path.join(tmp, "s3.sqlite");
     const sleeper = path.join(tmp, "sleeper-engine.mjs");
     fs.writeFileSync(sleeper, "// ⑩第三腿空转引擎:挂住不退,靶=flock 被外杀时薄壳的信号面\nsetTimeout(() => {}, 10 ** 9);\n");
