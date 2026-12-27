@@ -7,6 +7,7 @@
 格式一漂就红,机器直读 Python 字典更稳。
 """
 from pathlib import Path
+import re
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -32,16 +33,12 @@ ROSTER = {
     "bench_serializer": ["tests/lookup/test_scan_units.py"],  # #2115 新加的冒烟
 }
 
-_LOAD_RE = None  # 见 _loads_tool()
-
-
 def _loads_tool(owner_text: str, tool: str) -> bool:
     """归属文件是否「直接载入了工具」:正文里有 "工具名.py" 这个路径
     字面量,或有 from 工具名 / import 工具名。key_replay 的 5 个归属文件
     里有 3 个是从 test_key_replay_value_diff 拿现成夹具的,正文既没有路径
     字面量也没有 import——所以判据是「至少一个归属文件直接载入」,不是
     「每一个」。"""
-    import re
     return (f'"{tool}.py"' in owner_text
             or re.search(rf"^\s*from\s+{tool}\b", owner_text, re.M) is not None
             or re.search(rf"^\s*import\s+{tool}\b", owner_text, re.M) is not None)
@@ -60,9 +57,11 @@ def test_every_script_tool_is_registered():
 def test_registered_owner_files_exist_and_load_the_tool():
     """每个归属文件存在、正文里以整词提到工具名,并且至少有一个归属文件
     直接载入了工具(路径字面量或 from/import)。「只把工具名列进名单、
-    并不载入」的文件过不了这条,不能冒充归属。"""
-    import re
+    并不载入」的文件过不了这条,不能冒充归属。登记为无测试的字符串
+    条目不归这条管(没有归属文件),由理由那条用例管。"""
     for tool, owners in ROSTER.items():
+        if isinstance(owners, str):
+            continue  # 「登记为无测试」:没有归属文件可查,理由非空由下一条用例守
         assert owners, f"{tool}: 归属名单为空"
         texts = []
         for rel in owners:

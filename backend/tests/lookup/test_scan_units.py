@@ -787,8 +787,9 @@ def test_bench_serializer_tool_smoke(scan_env, tmp_path):
     拿满也照样打 WARNING,属正常;空数据目录会 ZeroDivisionError,别对着
     空库跑。--sample 300 而非更小:候选 IP 池铺到 sample×4,300 时含
     8.0.0.7,落在夹具 greensnow 的 8.0.0.0–8.0.0.10 里。子进程必带
-    PYTHONHASHSEED=0:工具 import 时不是 0 会 os.execv 重启自己,把
-    pytest 进程整个重启掉。"""
+    PYTHONHASHSEED=0:在 pytest 进程里 import 这个工具时,只要种子不是 0
+    它会 os.execv 重启自己,把 pytest 进程整个重启掉,所以它只许起子进程跑;
+    子进程带上 0 是为了少一次自重启、顺序确定。"""
     import json
     import os
     import subprocess
