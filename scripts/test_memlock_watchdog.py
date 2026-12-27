@@ -39,8 +39,8 @@ def _run_memlock(args, meminfo: Path | None = None, timeout: float = 90) -> subp
         env["MEMLOCK_MEMINFO_FILE"] = str(meminfo)
     r = subprocess.run(
         # --wait 20(review-1969 P2-2):等锁超时退 75 时 skip 而不是 TimeoutExpired 整份红——
-        # 两条全量门占着槽时本文件七条不该全红
-        ["bash", str(SCRIPT), "--min-avail", "0", "--wait", "20", *args],
+        # 两条全量门占着槽时本文件七条不该全红;--min-free-gb 0:不测盘门(#2040),别让盘余量决定这些测试的红绿
+        ["bash", str(SCRIPT), "--min-avail", "0", "--min-free-gb", "0", "--wait", "20", *args],
         capture_output=True, text=True, env=env, timeout=timeout,
     )
     if r.returncode == 75:

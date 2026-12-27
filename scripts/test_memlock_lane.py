@@ -30,7 +30,7 @@ def _spawn(tmp_path: Path, tag: str, inner: str, lane: str | None) -> subprocess
     pre = ["--lane", lane] if lane else []
     err = open(tmp_path / f"err-{tag}", "wb")
     return subprocess.Popen(
-        ["bash", str(SCRIPT), "--watchdog", "off", "--wait", "30", *pre, "--",
+        ["bash", str(SCRIPT), "--watchdog", "off", "--min-free-gb", "0", "--wait", "30", *pre, "--",
          "bash", "-c", f"echo {tag} >> '{tmp_path / 'marks'}'; {inner}"],
         env=_env(tmp_path), stdout=subprocess.DEVNULL, stderr=err)
 
