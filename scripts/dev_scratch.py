@@ -387,7 +387,12 @@ def _make_removable(func, target, _exc) -> None:
             os.chmod(p, os.stat(p).st_mode | 0o700)
         except OSError:
             pass
-    func(target)
+    # shutil.rmtree 失败在 os.open 上时把 os.open 当 func 传进来,直接 func(target) 少 flags
+    # 抛 TypeError(review-2080 P2-3);用 O_RDONLY 重开目录句柄即可放行后续重试
+    if func is os.open:
+        os.close(os.open(target, os.O_RDONLY))
+    else:
+        func(target)
 
 
 def _guard_bad(dev_dir: Path, targets: list[Entry]) -> list[str]:
@@ -403,7 +408,26 @@ def _guard_bad(dev_dir: Path, targets: list[Entry]) -> list[str]:
     return bad
 
 
-def apply(dev_dir: Path, targets: list[Entry], assume_yes: bool) -> int:
+def apply(dev_dir: Path, targets: list[Entry], assume_yes: bool, errors: list[str] | None = None) -> int:
+    # 量盘读错落在目标之下时,这一条的 alone 偏小,删了记进日志就是错数;删前列出退 1(review-2080 P2-4)
+    errors = errors or []
+    target_paths = [str(dev_dir / e.rel) for e in targets]
+
+    def _under(line: str) -> bool:
+        path_part = line.split(": ", 1)[0]  # measure() 的读错行都以「路径: 错误」开头
+        return any(path_part == p or path_part.startswith(p + os.sep) for p in target_paths)
+
+    under = [x for x in errors if _under(x)]
+    others = [x for x in errors if not _under(x)]
+    if under:
+        print(f"停:{len(under)} 处读不了的路径落在要删的目录之下,相关大小偏小,先修权限,或放 {KEEP_FILE} 文件:")
+        for x in under:
+            print(f"  {x}")
+        return 1
+    if others:
+        print(f"另有 {len(others)} 处读不了(不在删除目标之下):")
+        for x in others:
+            print(f"  {x}")
     # 日志第二列 = alone(单独删腾出),不是 size:删完后事后对账要的是真正腾出的量
     total = sum(e.alone for e in targets)
     print(f"要删 {len(targets)} 个目录,单独删腾出合计 {_gb(total)}:")
@@ -426,6 +450,9 @@ def apply(dev_dir: Path, targets: list[Entry], assume_yes: bool) -> int:
         path = dev_dir / e.rel
         retry = {"onexc": _make_removable} if sys.version_info >= (3, 12) else {"onerror": _make_removable}
         shutil.rmtree(path, **retry)
+        if os.path.lexists(path):
+            # 回调吞掉重试错误时 rmtree 会静默返回、目录还在;绝不写日志硬失败(review-2080 P2-3)
+            raise SystemExit(f"停:dev/{e.rel} 删完仍存在(放权限重试没生效),不写日志,先手工处理")
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         with log.open("a") as fh:
             fh.write(f"{stamp}\t{e.alone}\t{','.join(map(str, e.tickets))}\tdev/{e.rel}\n")
@@ -460,12 +487,23 @@ def check(dev_dir: Path, entries: list[Entry], write_baseline: bool) -> int:
     f = dev_dir / LEGACY_FILE
     if write_baseline:
         unnamed = _unnamed(entries)
+        if f.is_file():
+            try:
+                old = set(json.loads(f.read_text())["legacy"])
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                raise SystemExit(f"{f} 读不了:{exc}")
+            added = sorted(set(unnamed) - old)
+            if added:
+                # 整份覆盖前打差集:新出现的无票号目录要人看一眼再放行,不悄悄吃进基线(review-2080 P3-2)
+                print(f"比旧名单多 {len(added)} 个,即将一并记进存量名单:")
+                for n in added:
+                    print(f"  dev/{n}")
         f.write_text(json.dumps({"legacy": unnamed}, ensure_ascii=False, indent=1) + "\n")
         print(f"已把 {len(unnamed)} 个没票号的目录记进存量名单 dev/{LEGACY_FILE}")
         return 0
     new = new_unnamed(dev_dir, entries)
     if new:
-        print(f"名字里没票号、也不在存量名单 dev/{LEGACY_FILE} 里的目录(改名为 dev/<票号>-<用途>/,或放一个 {KEEP_FILE} 文件):")
+        print(f"名字里没票号、也不在存量名单 dev/{LEGACY_FILE} 里的目录(改名为 dev/<票号>-<用途>/,或登记进 dev/{ALIAS_FILE}):")
         for n in new:
             print(f"  dev/{n}")
         return 1
@@ -518,7 +556,7 @@ def main(argv: list[str] | None = None) -> int:
         if not targets:
             print("没有可回收的目录")
             return 0
-        return apply(dev_dir, targets, args.yes)
+        return apply(dev_dir, targets, args.yes, errors)
     if args.json:
         print(json.dumps({
             "grace_days": grace,
@@ -540,7 +578,7 @@ def main(argv: list[str] | None = None) -> int:
         if (dev_dir / LEGACY_FILE).is_file():
             new = new_unnamed(dev_dir, entries)
             if new:
-                print(f"新出现的无票号目录 {len(new)} 个(改名成 dev/<票号>-<用途>/,或放一个 {KEEP_FILE} 文件),详见 check")
+                print(f"新出现的无票号目录 {len(new)} 个(改名成 dev/<票号>-<用途>/,或登记进 dev/{ALIAS_FILE}),详见 check")
     return 0
 
 

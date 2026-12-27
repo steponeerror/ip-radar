@@ -405,18 +405,21 @@ def test_t9a_apply_rejects_symlinked_entry(tmp_path) -> None:
 
 
 def test_t9b_apply_rejects_symlinked_middle_component(tmp_path) -> None:
+    # 夹具是真形状:链接指向 outside/,被删路径 outside/x 里有 precious.txt
+    # (review-2080 P2-1:旧夹具没建 x、证红红在 FileNotFoundError,不是文件被删)
     mod = _load_mod()
     dev_dir = tmp_path / "dev"
     dev_dir.mkdir()
     outside = tmp_path / "outside"
-    outside.mkdir()
-    keep = outside / "precious.txt"
+    (outside / "x").mkdir(parents=True)
+    keep = outside / "x" / "precious.txt"
     keep.write_text("证据\n")
     (dev_dir / "top").symlink_to(outside)
     with pytest.raises(SystemExit) as ei:
         mod.apply(dev_dir, [mod.Entry("top/x", [100])], assume_yes=True)
     assert "停" in str(ei.value)
     assert keep.read_text() == "证据\n"
+    assert (outside / "x").is_dir()
 
 
 def test_t9c_apply_rejects_dotdot_escape(tmp_path) -> None:
@@ -448,6 +451,44 @@ def test_t9d_apply_validates_all_targets_before_deleting(tmp_path) -> None:
     assert "停" in str(ei.value)
     assert (good / "f").exists()
     assert (dev_dir / "100-bad").is_symlink()
+
+
+def test_t9e_apply_deletes_readonly_dir_and_logs(tmp_path) -> None:
+    # P2-3:只读副本删不动 → 放权限重试要真删干净并记一行日志
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"100": _ticket()})
+    d = repo / "dev" / "100-a"
+    sub = d / "sub"
+    _write_file(sub / "ro.txt", 1)
+    (sub / "ro.txt").chmod(0o400)
+    sub.chmod(0o500)
+    proc = _run(repo, tmp_path, "apply", "--yes")
+    assert proc.returncode == 0, proc.stderr
+    assert not d.exists()
+    log = repo / "dev" / ".scratch-deleted.log"
+    lines = log.read_text().strip().splitlines()
+    assert len(lines) == 1
+    assert lines[0].split("\t")[3] == "dev/100-a"
+
+
+def test_t9f_apply_aborts_when_measure_errors_under_target(tmp_path) -> None:
+    # P2-4:读错落在目标之下 → 删前列出退 1,一个不删
+    repo = _make_repo(tmp_path)
+    _write_tickets(repo, {"100": _ticket()})
+    d = repo / "dev" / "100-a"
+    _write_file(d / "f", 1)
+    locked = d / "locked"
+    locked.mkdir()
+    (locked / "g").write_text("x")
+    locked.chmod(0o000)
+    try:
+        proc = _run(repo, tmp_path, "apply", "--yes")
+        assert proc.returncode == 1
+        assert "先修权限" in proc.stdout
+        assert "dev/100-a/locked" in proc.stdout
+        assert d.is_dir()
+    finally:
+        locked.chmod(0o700)
 
 
 def test_t10_apply_without_yes_and_tty_deletes_nothing(tmp_path) -> None:
@@ -504,6 +545,30 @@ def test_t12a_check_without_baseline_reports_new(tmp_path) -> None:
     proc = _run(repo, tmp_path, "check")
     assert proc.returncode == 1
     assert "dev/zzz" in proc.stdout
+
+
+def test_t12c_check_ignores_keep_file(tmp_path) -> None:
+    # P2-2:check 在 judge 之前 return,KEEP 只在 judge 里看——提示文案不许再教人放 KEEP
+    repo = _make_repo(tmp_path)
+    d = repo / "dev" / "zzz"
+    _write_file(d / "f", 1)
+    (d / "KEEP").write_text("留\n")
+    proc = _run(repo, tmp_path, "check")
+    assert proc.returncode == 1
+    assert "dev/zzz" in proc.stdout
+    assert "KEEP 文件)" not in proc.stdout
+
+
+def test_t12d_write_baseline_reports_names_added_since_old(tmp_path) -> None:
+    # P3-2:--write-baseline 覆盖前打「比旧名单多 N 个」并列出
+    repo = _make_repo(tmp_path)
+    _write_file(repo / "dev" / "zzz" / "f", 1)
+    assert _run(repo, tmp_path, "check", "--write-baseline").returncode == 0
+    _write_file(repo / "dev" / "yyy" / "f", 1)
+    proc = _run(repo, tmp_path, "check", "--write-baseline")
+    assert proc.returncode == 0, proc.stderr
+    assert "比旧名单多 1 个" in proc.stdout
+    assert "dev/yyy" in proc.stdout
 
 
 def test_t12b_check_baseline_then_new_dir_fails(tmp_path) -> None:
