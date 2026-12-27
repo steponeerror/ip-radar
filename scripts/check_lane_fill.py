@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""派发空位检查门(#2109,只读)。
+
+规则出处:AGENTS.md「并行派发纪律」条的「缺省拉满:空着的通道不许闲着」
+(2026-12-12 用户令,2026-12-27 18:03 所有者令「根除,并发利用不充分」要求配执行器)。
+
+读两样东西(全部只读):
+1. 在途车道 = --runs-dir 下每个 <runId>/events.jsonl,第一行
+   {"type":"subagent.run.started",...,"cwd":...,"pid":...};
+   pid 活着(os.kill(pid,0) 不抛)才算在途;没有 pid 或进程已死不算。
+   只统计 cwd 等于本仓根的运行。代理名取第一条 subagent.step.started 的 "agent"。
+2. 派发台账 = --scratchpad 里带方括号状态标签的未勾行
+   ([ready] / [ready:glm54] / [running:<id8> <车道>] / [blocked:<等什么>]);
+   没标签的旧行与已勾行一律忽略。
+3. 票 = --issues-file(gh issue list --label ready-for-agent --state open --json
+   number,title,body 的输出);没给就现跑 gh,gh 失败退 2。
+
+三项检查:V1 空位没派、V2 台账写了在跑实际没在跑、V3 ready-for-agent 票没入队。
+命中任意一项退 1;读不到输入退 2;全部干净退 0。
+由叫醒日程 lane-tick(每 10 分钟)跑,红了把输出当叫醒消息发给主会话。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+TOTAL_CAP_DEFAULT = 12   # AGENTS.md「路数硬帽 12」(2026-12-20 用户令)
+GLM54_CAP_DEFAULT = 2    # AGENTS.md「glm-5.4 子代理同时最多两路」(2026-12-26 用户令)
+FLASH_AGENTS = {"impl", "arch-explorer"}
+GLM54_AGENTS = {"reviewer", "arch-designer"}
+BIG = 10 ** 9            # 「一个足够大的数」占位
+
+# 台账行:`- [ ] [标签] 活 · 依据 · 任务书路径`。标签只有三种写法,见模块 docstring。
+RE_READY = re.compile(r"^- \[ \] \[ready:glm54\]\s*(.*)$")
+RE_READY_PLAIN = re.compile(r"^- \[ \] \[ready\]\s*(.*)$")
+RE_RUNNING = re.compile(r"^- \[ \] \[running:([0-9a-fA-F]{1,8})\s+([^\]]+)\]\s*(.*)$")
+RE_BLOCKED = re.compile(r"^- \[ \] \[blocked:([^\]]*)\]\s*(.*)$")
+
+
+class Lane:
+    def __init__(self, run_id: str, agent: str | None, klass: str):
+        self.run_id = run_id
+        self.agent = agent
+        self.klass = klass  # flash / glm54 / other
+        self.id8 = run_id[:8]
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # 进程在,只是没权限发信号
+    return True
+
+
+def read_lanes(runs_dir: Path, project_root: str) -> list[Lane]:
+    lanes: list[Lane] = []
+    if not runs_dir.is_dir():
+        return lanes
+    for run_dir in sorted(runs_dir.iterdir()):
+        events = run_dir / "events.jsonl"
+        if not events.is_file():
+            continue
+        try:
+            with events.open(encoding="utf-8") as fh:
+                first_line = fh.readline()
+                if not first_line.strip():
+                    continue
+                first = json.loads(first_line)
+                if first.get("type") != "subagent.run.started":
+                    continue
+                if first.get("cwd") != project_root:
+                    continue
+                pid = first.get("pid")
+                if pid is None or not isinstance(pid, int) or not pid_alive(pid):
+                    continue
+                run_id = first.get("runId") or run_dir.name
+                agent = None
+                for line in fh:
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if obj.get("type") == "subagent.step.started" and "agent" in obj:
+                        agent = obj["agent"]
+                        break
+                if agent in FLASH_AGENTS:
+                    klass = "flash"
+                elif agent in GLM54_AGENTS:
+                    klass = "glm54"
+                else:
+                    klass = "other"
+                lanes.append(Lane(run_id, agent, klass))
+        except (json.JSONDecodeError, OSError):
+            continue  # 半截写入的运行记录不当中断整个检查
+    return lanes
+
+
+def parse_scratchpad(path: Path) -> dict:
+    """返回 {"ready": [...], "ready_glm54": [...], "running": [...], "blocked": [...]}。
+
+    每项是 {"raw": 原行, "item": 活名, "path": 任务书路径}。活名 = 第一个 `·` 前的文本,
+    任务书路径 = 最后一个 `·` 后的文本(「无任务书」时不给 path)。
+    """
+    out = {"ready": [], "ready_glm54": [], "running": [], "blocked": []}
+    if not path.is_file():
+        return out
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for raw in text.splitlines():
+        m = RE_READY.match(raw) or RE_READY_PLAIN.match(raw)
+        if m:
+            key = "ready_glm54" if RE_READY.match(raw) else "ready"
+            out[key].append(_entry(raw, m.group(1)))
+            continue
+        m = RE_RUNNING.match(raw)
+        if m:
+            e = _entry(raw, m.group(3))
+            e["id8"] = m.group(1).lower()
+            e["lane_label"] = m.group(2)
+            out["running"].append(e)
+            continue
+        m = RE_BLOCKED.match(raw)
+        if m:
+            out["blocked"].append(_entry(raw, m.group(2)))
+    return out
+
+
+def _entry(raw: str, tail: str) -> dict:
+    parts = [p.strip() for p in tail.split("·")]
+    e = {"raw": raw, "item": parts[0] if parts else tail.strip()}
+    if len(parts) >= 3 and parts[-1] != "无任务书":
+        e["path"] = parts[-1]
+    return e
+
+
+def count_ocr_procs(override: int | None) -> int:
+    if override is not None:
+        return override
+    try:
+        cp = subprocess.run(
+            ["pgrep", "-f", "ocr_review_pr.py --pr"],
+            capture_output=True, text=True, timeout=15)
+        return len([ln for ln in cp.stdout.splitlines() if ln.strip()])
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+
+
+def load_issues(issues_file: str | None) -> list[dict]:
+    if issues_file:
+        try:
+            data = json.loads(Path(issues_file).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise InputError(f"读不到 --issues-file {issues_file}: {exc}")
+        if not isinstance(data, list):
+            raise InputError(f"--issues-file 内容不是 JSON 数组: {issues_file}")
+        return data
+    try:
+        cp = subprocess.run(
+            ["gh", "issue", "list", "--label", "ready-for-agent", "--state", "open",
+             "--json", "number,title,body"],
+            capture_output=True, text=True, timeout=60)
+    except OSError as exc:
+        raise InputError(f"gh 跑不起来: {exc}")
+    if cp.returncode != 0:
+        raise InputError(f"gh issue list 失败(rc={cp.returncode}): {cp.stderr.strip()}")
+    return json.loads(cp.stdout)
+
+
+class InputError(Exception):
+    pass
+
+
+def issue_in_ledger(number: int, ledger_lines: list[str]) -> bool:
+    pat = re.compile(rf"(?<!\d){number}(?!\d)")
+    return any(pat.search(ln) for ln in ledger_lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="派发空位检查门(#2109,只读)")
+    ap.add_argument("--runs-dir", default="/tmp/pi-subagents-uid-1000/async-subagent-runs")
+    ap.add_argument("--scratchpad", default="~/.pi/agent/memory/SCRATCHPAD.md")
+    ap.add_argument("--project-root", default=None,
+                    help="缺省取本脚本所在仓的根目录")
+    ap.add_argument("--total-cap", type=int, default=TOTAL_CAP_DEFAULT)
+    ap.add_argument("--glm54-cap", type=int, default=GLM54_CAP_DEFAULT)
+    ap.add_argument("--ocr-procs", type=int, default=None,
+                    help="覆盖机器评审进程数(缺省 pgrep -f \"ocr_review_pr.py --pr\")")
+    ap.add_argument("--issues-file", default=None)
+    ap.add_argument("--json", action="store_true", dest="json_mode")
+    args = ap.parse_args(argv)
+
+    if args.project_root is None:
+        args.project_root = str(Path(__file__).resolve().parent.parent)
+    scratchpad = Path(os.path.expanduser(args.scratchpad))
+
+    try:
+        lanes = read_lanes(Path(args.runs_dir), args.project_root)
+        ledger = parse_scratchpad(scratchpad)
+        ocr = count_ocr_procs(args.ocr_procs)
+        issues = load_issues(args.issues_file)
+    except InputError as exc:
+        print(f"check_lane_fill: {exc}", file=sys.stderr)
+        return 2
+
+    total = len(lanes)
+    flash = sum(1 for l in lanes if l.klass == "flash")
+    glm54 = sum(1 for l in lanes if l.klass == "glm54")
+    other = total - flash - glm54
+    glm54_inflight = glm54 + ocr
+    flash_free = max(0, min(BIG, args.total_cap - total))
+    glm54_free = max(0, args.glm54_cap - glm54_inflight)
+    if total >= args.total_cap:
+        flash_free = 0
+        glm54_free = 0
+
+    v1: list[dict] = []
+    n_ready = len(ledger["ready"])
+    n_ready54 = len(ledger["ready_glm54"])
+    if n_ready > 0 and flash_free > 0:
+        v1.append({"kind": "flash", "items": ledger["ready"]})
+    if n_ready54 > 0 and glm54_free > 0:
+        v1.append({"kind": "glm54", "items": ledger["ready_glm54"]})
+
+    inflight_ids = {l.id8 for l in lanes}
+    v2 = [e for e in ledger["running"] if e["id8"] not in inflight_ids]
+
+    ledger_lines = [e["raw"] for key in ("ready", "ready_glm54", "running", "blocked")
+                    for e in ledger[key]]
+    v3 = [i for i in issues
+          if not issue_in_ledger(int(i["number"]), ledger_lines)]
+
+    counts = {
+        "inflight": total, "flash": flash, "glm54": glm54, "other": other,
+        "ocrProcs": ocr,
+        "flashFree": flash_free, "glm54Free": glm54_free,
+        "ready": n_ready, "readyGlm54": n_ready54,
+        "running": len(ledger["running"]), "blocked": len(ledger["blocked"]),
+    }
+
+    if args.json_mode:
+        print(json.dumps({
+            "v1": [{"kind": g["kind"], "items": [i["item"] for i in g["items"]]}
+                   for g in v1],
+            "v2": [{"id8": e["id8"], "item": e["item"]} for e in v2],
+            "v3": [{"number": int(i["number"]), "title": i.get("title", "")} for i in v3],
+            "counts": counts,
+        }, ensure_ascii=False))
+        return 1 if (v1 or v2 or v3) else 0
+
+    print(f"在途 {total} 路(flash {flash} / glm54 {glm54} / other {other}"
+          f"{f';机器评审 {ocr}' if ocr else ''});"
+          f"空位 flash {flash_free} / glm54 {glm54_free};"
+          f"台账 ready {n_ready} / running {len(ledger['running'])}"
+          f" / blocked {len(ledger['blocked'])}")
+
+    for g in v1:
+        print(f"[V1] 空位没派({g['kind']}):")
+        for e in g["items"]:
+            loc = f",任务书 {e['path']}" if "path" in e else ""
+            print(f"  {e['item']}{loc}")
+    if v2:
+        print("[V2] 台账写了在跑、实际没在跑(回执没处理或台账没更新):")
+        for e in v2:
+            print(f"  {e['id8']} {e['item']}")
+    if v3:
+        print("[V3] ready-for-agent 票没入队(缺 [ready] 或 [blocked:…] 行):")
+        for i in v3:
+            print(f"  #{i['number']} {i.get('title', '')}")
+
+    exit_code = 1 if (v1 or v2 or v3) else 0
+    if not v1:
+        if flash_free > 0:
+            print(f"没有登记的 ready 活;blocked 里有 {len(ledger['blocked'])} 条在等,"
+                  f"等裁的可以先备事实或任务书草稿")
+        elif total >= args.total_cap:
+            print("车道已满")
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -5,6 +5,8 @@
 ## Unreleased
 
 ### Added 新增
+- **派发空位检查门 `scripts/check_lane_fill.py`(#2109)**:只读对账三样——在途子代理车道(events.jsonl 第一行 pid 活着才算)、派发台账(SCRATCHPAD.md 带方括号状态标签的未勾行)、ready-for-agent 开票;空位没派 / 台账写了在跑实际没在跑 / 票没入队三项检查命中退 1,叫醒日程 lane-tick 每 10 分钟跑,红了把输出发给主会话。测试 `scripts/test_check_lane_fill.py` 12 条。
+- "Dispatch-slot fill gate `scripts/check_lane_fill.py` (#2109)": read-only cross-check of live subagent lanes (events.jsonl first line, alive pid only), the dispatch ledger (SCRATCHPAD.md bracket-tagged open lines) and open ready-for-agent issues; exits 1 on unfilled slots / ledger-running-but-not-live / unqueued issues; the lane-tick wake-up schedule runs it every 10 minutes and sends the output to the main session on red. Tests in `scripts/test_check_lane_fill.py` (12 cases).
 - **健康轮报告标出留档状态与 db-status 告警句不一致的源(#2101)**:`status --json` 在同一次命令里按 `/api/db-status` 的调用形状再读一遍(多一个 `db_status` 块:告警句原话 + 逐源行表);轮报告逐源比对,留档纪元不一样、或一边要人看一边不用管,就在「要你看的事」逐源一行并让结论档至少「看一眼」;退出码不变,两边算法不动。
 - "Round report flags retention-vs-db-status mismatches (#2101)": `status --json` adds a `db_status` block read in-process; the round report lists each per-source mismatch under things to look at; exit code unchanged.
 - **dev/ 回收的 `apply` / `check`:只删可回收的、路径逐条校验、无票号目录新出现报红(#2040 u1b)**:`apply` 执行时按票态缓存重判(缓存最长 1 小时,不带 `--refresh` 不重拉;不读 `plan` 的输出),先对全部目标过一遍守卫(符号链接 / 非目录 / 挂载点 / 解析后不在 dev/ 之下)再开删,`--only` 越界一个都不删;删除日志 `dev/.scratch-deleted.log` 第二列记「单独删腾出」的字节;删前删后各量一次 `shutil.disk_usage`。`check` 把现在的无票号目录与存量名单 `dev/.scratch-legacy.json` 比对,新出现的退 1 逐个报出;`plan` 尾部顺带报同一份差集。
