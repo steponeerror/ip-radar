@@ -6,7 +6,7 @@
 # model, so there is no known-fail baseline anymore.
 #
 # Usage (run from anywhere):
-#   .pi/skills/verify-update-manager/scripts/check.sh            # sync gate + all 8 invariants (default)
+#   .pi/skills/verify-update-manager/scripts/check.sh            # sync gate + all 9 invariants (default)
 #   .pi/skills/verify-update-manager/scripts/check.sh --quick    # sync gate + the 5 finding invariants
 #                                                                # (see QUICK_GROUP below for the pick)
 #   .pi/skills/verify-update-manager/scripts/check.sh --passing  # the 3 structural invariants only
@@ -14,8 +14,10 @@
 #   .pi/skills/verify-update-manager/scripts/check.sh --trace NAME   # full TLC output incl. counterexample
 #   .pi/skills/verify-update-manager/scripts/check.sh --sync     # covered-code sync gate only (no TLC)
 #
-# Exit codes: 0 = every requested invariant passes; 1 = an invariant failed,
-# a tool error occurred, or the model deviates from the all-pass baseline.
+# Exit codes: 0 = every requested invariant passes AND the sync gate is IN SYNC;
+# 1 = an invariant failed, a tool error, the model deviates from the all-pass
+# baseline, or the sync gate is STALE (hard gate since #2034: stale covered
+# code refuses to run TLC instead of only warning).
 #
 # Tool versions (pinned; see SKILL.md "Tooling"):
 #   - TLA+ Tools v1.7.4 (TLC 2.19), sha256 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
@@ -205,7 +207,8 @@ MODE="${1:---all}"
 
 case "$MODE" in
   --sync)
-    sync_gate || true
+    # Hard gate (#2034): a stale sync gate is a nonzero exit, not a warning.
+    sync_gate
     ;;
 
   --trace)
@@ -242,7 +245,14 @@ case "$MODE" in
     echo "Bounds: Sources=$CFG_SOURCES Workers=$CFG_WORKERS MaxTasks=$CFG_MAXTASKS MaxBatches=$CFG_MAXBATCHES ValveCeiling=$CFG_VALVE (SYMMETRY Sym)"
     echo "Java:   $JAVA ($("$JAVA" -version 2>&1 | head -n 1))"
     echo ""
-    sync_gate || true
+    if ! sync_gate; then
+      # Hard gate (#2034): refuse to run TLC against covered code the model no
+      # longer describes — a PASS here would be a verdict about the OLD code.
+      echo ""
+      echo "RESULT: STALE — refusing to run TLC (hard gate). Advance spec/SYNC_COMMIT"
+      echo "        only after re-checking the model against the new code (SKILL.md)."
+      exit 1
+    fi
     echo ""
     echo "Invariants (one TLC job over ${GROUP[*]}):"
     DEV=0
