@@ -8,7 +8,8 @@
 1. 在途车道 = --runs-dir 下每个 <runId>/events.jsonl,第一行
    {"type":"subagent.run.started",...,"cwd":...,"pid":...};
    pid 活着(os.kill(pid,0) 不抛)才算在途;没有 pid 或进程已死不算。
-   只统计 cwd 等于本仓根的运行。代理名取第一条 subagent.step.started 的 "agent"。
+   只统计 cwd 等于本仓根、或在仓根之下的运行(如 .worktrees/*、docs/)。代理名取
+   第一条 subagent.step.started 的 "agent"。
 2. 派发台账 = --scratchpad 里带方括号状态标签的未勾行
    ([ready] / [ready:glm54] / [running:<id8> <车道>] / [blocked:<等什么>]);
    没标签的旧行与已勾行一律忽略。
@@ -129,9 +130,9 @@ def read_lanes(runs_dir: Path, project_root: str) -> list[Lane]:
                     klass = "other"
                 lanes.append(Lane(run_id, agent, klass))
         except (ValueError, OSError):
-            # 半截写入的运行记录不当中断整个检查(ValueError 盖住
-            # json.JSONDecodeError 和 UnicodeDecodeError;首行不是合法 JSON
-            # 的运行也不算在途)。
+            # 半截写入的运行记录不当中断整个检查:文件按 errors="replace"
+            # 解码,解码错不可达,这里接的是 json.JSONDecodeError(首行不是
+            # 合法 JSON 的运行不算在途)和 OSError。
             continue
     return lanes
 

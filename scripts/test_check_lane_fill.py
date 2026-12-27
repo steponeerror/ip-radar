@@ -221,17 +221,20 @@ def test_t9_ocr_procs_fill_glm54(tmp_path):
 # T10 issues 文件缺失或 JSON 坏 → 退 2,stdout 空
 def test_t10_bad_issues_file(tmp_path):
     runs = tmp_path / "runs"
+    runs.mkdir()   # 两个输入都在,退 2 只能来自 --issues-file(复审 2110-r2 必改 B)
     pad = tmp_path / "SCRATCHPAD.md"
     write_pad(pad, [])
     missing = base_args(tmp_path, runs, pad, str(tmp_path / "nope.json"))
     r = run_check(missing)
     assert r.returncode == 2
     assert r.stdout == ""
+    assert "issues-file" in r.stderr
     bad = tmp_path / "bad.json"
     bad.write_text("{not json")
     r = run_check(base_args(tmp_path, runs, pad, str(bad)))
     assert r.returncode == 2
     assert r.stdout == ""
+    assert "issues-file" in r.stderr
 
 
 # T11 --json:结构与计数对得上,人读的行不进 stdout
