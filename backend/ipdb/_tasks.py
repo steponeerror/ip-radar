@@ -417,9 +417,8 @@ class UpdateManager:
         self._host_locks: dict[str, threading.Lock] = {}
         self._host_guard = threading.Lock()
 
-        # 终态/批完成钩子注册表(#2014,取代旧 on_terminal / on_batch_done
-        # 单槽属性):消费方经 register_terminal_hook / register_batch_done_hook
-        # 注册,按注册顺序依次调用(main.lifespan 先探测器 #154 后保温 #620,
+        # 终态/批完成钩子注册表(#2014,取代旧单槽回调属性):消费方经
+        # register_terminal_hook / register_batch_done_hook 注册,按注册顺序依次调用(main.lifespan 先探测器 #154 后保温 #620,
         # 顺序 = 生产行为顺序)。入参 = to_dict() 只读快照;无注册 = 无消费
         # (位等价:既有测试/未装配路径零行为变化)。每条钩子异常各自隔离
         # (全吞 + 警告日志)——单个钩子故障不得反噬任务状态机/串行车道/

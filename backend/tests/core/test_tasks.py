@@ -1379,7 +1379,7 @@ def test_enqueue_batch_and_ops_round_high_frequency_alternation():
 
 
 def test_ops_round_not_blocked_by_terminal_task_settle_window():
-    """P1-3 修批钉子:任务落终态后、on_terminal 终态回调未返 / worker
+    """P1-3 修批钉子:任务落终态后、终态钩子(_terminal_hooks)未返 / worker
     finally 未跑完的窗口,轮次不被已派发集合误挡。V3(判定改回
     `if self._dispatched:` 一刀切)红在占道被拒;T10a-④(出队未翻态)
     仍然绿 = 收窄没放掉真正的窗口。"""
