@@ -324,11 +324,11 @@ def derive_infra_filter(sources_dir: Path = SOURCES_DIR,
 # ── 钉面只读底座(卡 2 U2a,#2029)─────────────────────────
 # 三个「钉」文件:加/撤源时要人手同步的写死值。本节只读不比不写
 # (比对与改写是 U2b/U3 的 check_pins/fix_pins);认锚与将来写盘用同一
-# 一定位(冒烟计数一条正则、快照 ast 顶层 Assign)。
+# 一定位(冒烟计数一条正则、快照 ast 顶层 Assign、名单 ast.Assert 的集合字面量)。
 PIN_FILES = (
     "backend/tests/sources/test_b_family_url_filename_guard.py",   # 冒烟计数钉
     "backend/tests/core/test_metadata_derivation.py",              # OLD_CATEGORIES / OLD_RELIABILITY 快照
-    "backend/tests/sources/test_infra_noise_filter.py",             # infra_noise_filter 申报名单(U3 才开始比和写)
+    "backend/tests/sources/test_infra_noise_filter.py",             # infra_noise_filter 申报名单(U3 起归默认门比、--fix 插名)
 )
 
 # 与 ops/agent-v2/add-lift.mjs 的 collectPinLocations 同一条正则(不依赖
@@ -1798,7 +1798,8 @@ def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     errors += check_publisher_docs(root, pub_total)
     scan_errors, scan_stats = scan_repo(root, counts, verbose=scan_verbose)
     errors += scan_errors
-    # 钉面(卡 2 U2b,#2029):冒烟计数钉 + 两张 metadata 快照并入默认比对。
+    # 钉面(卡 2 U2b,#2029):冒烟计数钉 + 两张 metadata 快照并入默认比对;
+    # U3 起 infra_noise_filter 申报名单同比、--fix 插名。
     pin_reds, pins_compared = check_pins(root, counts, attrs, read_pins(root))
     errors += pin_reds
     hygiene = exception_table_problems()
@@ -1903,7 +1904,8 @@ def main(argv: list[str] | None = None) -> int:
                          " --counts 吃)")
     ap.add_argument("--fix", action="store_true",
                     help="改写模式:逐句数字腿按登记表派生值同形态写回,含钉面"
-                         "(冒烟计数钉、metadata 快照;卡 2 U2b #2029);名单/表格腿"
+                         "(冒烟计数钉、metadata 快照、infra_noise_filter 申报名单;"
+                         "卡 2 U2b/U3 #2029);手册名单/表格腿"
                          "与通扫层只报不改([人手]);收尾重跑报告模式,红=退出 1")
     args = ap.parse_args(argv)
     if args.json and args.fix:

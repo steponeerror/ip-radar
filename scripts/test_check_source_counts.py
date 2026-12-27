@@ -2168,15 +2168,16 @@ def test_declarers_extra_name_manual_only(tmp_path, capsys):
     before = p.read_bytes()
     assert csc.main(["--fix", "--root", str(root)]) == 1
     out = capsys.readouterr().out
-    assert (f"infra_noise_filter 申报名单 {_DECL_REL} "
+    assert (f"[source-counts] [人手] infra_noise_filter 申报名单 {_DECL_REL} "
             f"多 1 名:ghost_src") in out, out[-2000:]
     assert "撤源、关开关后手改" in out
     assert p.read_bytes() == before
 
 
 def test_declarers_fix_two_names_sorted_byte_exact(tmp_path, capsys):
-    """缺两名:按名排序一次落盘,与手工构造的目标逐字节一致;再跑一遍
-    零改动(幂等)。撤掉 _insert_declarers_rows 的排序,本条红(顺序乱)。"""
+    """缺两名(调用点 fix_pins 已按名排序)一次落盘,与手工构造的目标逐字节
+    一致;再跑一遍零改动(幂等)。撤掉 fix_pins 里的 `sorted(want - have)`,
+    本条红(顺序乱)。"""
     root = _fixture_root(tmp_path)
     p = root / _DECL_REL
     original = p.read_text(encoding="utf-8")
