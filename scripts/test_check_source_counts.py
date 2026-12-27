@@ -2008,7 +2008,6 @@ def test_pins_anchor_broken_writes_nothing(tmp_path, capsys):
     assert "钉面认不出:" in out
     assert "钉面无法改写,钉文件一处没写:钉面认不出:" in out
     assert "assert len(sources) == 98" in (root / _SMOKE_REL).read_text(encoding="utf-8")
-    (root / _SMOKE_REL).read_text(encoding="utf-8").splitlines() if False else None
     smoke = (root / _SMOKE_REL).read_text(encoding="utf-8")
     assert "assert len(sources) == 98" in smoke, "冒烟计数也不许写"
     assert p.read_bytes() == snap_before

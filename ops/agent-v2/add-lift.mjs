@@ -436,7 +436,7 @@ export async function runLift({ sandbox, roundDir, fleetRoot, devRoot, python, s
       { cwd: sandbox, timeout: 5 * 60_000, maxBuffer: 32 * 1024 * 1024 });
     log(`[lift] 文档计数同步(scripts/check_source_counts.py --fix): 登记槽位单源`);
   } catch (e) {
-    throw new LiftError("source-counts", `文档计数同步红(尾 40 行;残留=登记槽位外的行文/图字计数,人改后重跑本脚本——`
+    throw new LiftError("source-counts", `文档计数同步红(尾 40 行;残留=登记槽位外的行文/图字计数,或钉面红(钉面无法派生 = 新源类体缺 category / reliability 字面量;快照值不同 / 多行 = 人核后手改);文档面已改且幂等,CHANGELOG 未插,修好直接重跑本脚本)——`
       + `源表行与示意图已幂等/自动重出,只有 CHANGELOG 条目会再插一次,见 2b 注):\n${tailOf(`${e.stdout ?? ""}\n${e.stderr ?? ""}`, 40)}`);
   }
   const entries = changelogEntries({ source: stem, dossier, roundId, stats: { model_calls: stats9?.model_calls ?? 0, totalTokens: envelopeUsage(roundDir).totalTokens, cost: envelopeUsage(roundDir).cost, wall_s: stats9?.wall_s ?? 0 } });

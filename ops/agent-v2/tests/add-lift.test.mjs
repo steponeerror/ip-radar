@@ -112,7 +112,9 @@ test("check_source_counts.py --fix(#1075 步骤 6):临时仓树加假源类,先�
     // 卡 2 U2b(#2029):钉面由 --fix 同步——冒烟计数钉 +1,两张快照补假源行
     const smokeRel = PIN_FILES_FIXTURE[0], snapRel = PIN_FILES_FIXTURE[1];
     // 修前值从 REPO 取(夹具是逐字拷贝;runFix 已经跑过,root 里的钉是修后值)
-    const smokeBefore = Number(fs.readFileSync(path.join(REPO, smokeRel), "utf8").match(/assert len\(sources\) == (\d+)/)[1]);
+    const smokeBeforeMatch = fs.readFileSync(path.join(REPO, smokeRel), "utf8").match(/assert len\(sources\) == (\d+)/);
+    assert.ok(smokeBeforeMatch, "发现冒烟计数钉在场");
+    const smokeBefore = Number(smokeBeforeMatch[1]);
     assert.ok(after(smokeRel).includes(`assert len(sources) == ${smokeBefore + 1}`), "冒烟计数钉被 --fix 同步(现值+1)");
     const metaAfter = after(snapRel);
     assert.ok(metaAfter.includes('    "zz_fake_test_src": "threat",'), "metadata 快照 OLD_CATEGORIES 补假源行");
