@@ -20,12 +20,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic, readJsonLenient } from "../artifact-write.mjs"; // #1341:原子写/宽容读单源
-import { SYNTH_TRIM } from "../artifacts.mjs"; // #1563:SYNTH 摘要被裁标记件名(单源,不手抄磁盘名)
+import { ARTIFACTS as A, SYNTH_TRIM } from "../artifacts.mjs"; // #1563:SYNTH 摘要被裁标记件名(单源,不手抄磁盘名);卡 8:「没做的检查」取原因的工件名同走名表
 
 const j = (p) => readJsonLenient(p); // #1341:坏 JSON 打一行 stderr 再回 null(返回值同旧)
 // 概览金额(#420):有限数→toFixed(8) 台账同口径(0.10520580999999996 → 0.10520581);
 // 非数/缺席→—(宁少算不造数字)
 const cny8 = (x) => (typeof x === "number" && Number.isFinite(x)) ? x.toFixed(8) : "—";
+
+// 报告一行一条:原因串里的换行/制表符压成空格(只压进正文的那一份,工件原文不动;卡 8 R1c)。
+const oneLine = (s) => (typeof s === "string" ? s.replace(/[\r\n\t]+/g, " ") : s);
 // 概览表人读用量形(#420):数字用 · 分隔,金额走 cny8(有限数守卫,NaN/Infinity→—);
 // 台账原始同形串(in=… out=…)仍在轮台账行。
 const usageHuman = (u) => u == null ? "—" : `in ${u.input ?? 0} · out ${u.output ?? 0} · total ${u.totalTokens ?? 0} · ¥${cny8(u.cost ?? 0)}`;
@@ -123,9 +126,16 @@ const suppressedPhenomenon = (s) => {
   return parts.join("") || "—";
 };
 
-// 「没做的检查」:相位 skipped/degraded → 从哪个工件取原因(缺席=写原始状态,不造)。
-const STAGE_NOT_DONE_SOURCE = { SAME_START_AUDIT: "08b-same-start-audit.json", DISPATCH: "04-dispatch-bundles.json",
-  SYNTH: SYNTH_TRIM }; // #1563:摘要超行降级标记件(常量单源 artifacts.mjs,不手抄磁盘名)
+// 「没做的检查」:相位 skipped/degraded → 从哪个工件取原因(表里没有 = 写「原因工件缺席」,不造)。
+// 该有哪些键由 agent-v2/tests/phase-roster.test.mjs 对拍定义表的 fail.degrade:可降级的相位 − RETRO + SYNTH。
+//  RETRO 不在:降级时 retro 文件根本没写,原因串只进 gates.json(appendGateBypass)。
+//  SYNTH 在:摘要超行的标记件,不是失败后的降级(定义表的 fail.degrade 不管这件事)。
+//  ANCHOR_SWEEP:降级时工件写的是失败信封 {ok:false, code, reason}(steps.mjs),reason 从信封取。
+//  工件名一律走 artifacts.mjs 名表,不手抄磁盘名。
+const STAGE_NOT_DONE_SOURCE = {
+  SAME_START_AUDIT: A.SAME_START_AUDIT, DISPATCH: A.DISPATCH_BUNDLES,
+  ANCHOR_SWEEP: A.ANCHOR_SWEEP, SYNTH: SYNTH_TRIM,
+};
 
 // 「没做的检查」原因人话对照(#961 评审 P2-6,spec §2 示范句):映射不出的
 // 原样直出(不编译码);人话句进正文,原始原因串经「(原因原文:…)」尾注保留
@@ -144,13 +154,18 @@ const NOT_DONE_HUMAN = {
   // healthNotDone 回落 reason 原文(删旧死代码兜底)。
   DISPATCH: (reason, r, dir) => {
     if (r.status === "skipped") return "没有需要深入查的判断,这轮跳过。不影响本轮结论。";
-    const d = dir == null ? null : j(path.join(dir, "04-dispatch-bundles.json"));
+    const d = dir == null ? null : j(path.join(dir, A.DISPATCH_BUNDLES));
     if (r.status === "degraded" && d?.degraded) {
       const kept = (d.bundles ?? []).length, cut = (d.truncated ?? []).length;
       return `有 ${kept + cut} 条判断需要深入查,按预算/上限只安排了 ${kept} 条,${cut} 条这轮没深查`;
     }
     return null;
   },
+  // 卡 8 R1c:锚巡检降级 = 工件是失败信封 {ok:false, code, reason}(steps.mjs),reason 从信封取。
+  // 人话进正文,信封里的 reason 进「(原因原文:…)」尾注(#961 规矩)。
+  ANCHOR_SWEEP: (reason, r) => (r?.status === "degraded" && reason != null
+    ? "锚巡检这轮没跑成(巡检命令失败):没有锚巡检读数,门按旁路记,巡检的出口也没触发。"
+    : null),
 };
 // 自动开工单出口 reason 码人话(#961 评审 P2-6;码面 = enqueue-issues.mjs skip 原因集)。
 const AUTO_EMIT_REASON_CN = (reason) => {
@@ -508,7 +523,7 @@ function healthNotDone(dir, stages) {
   const recs = (stages ?? []).filter((r) => r.status === "skipped" || r.status === "degraded");
   const lines = recs.map((r) => {
     const src = STAGE_NOT_DONE_SOURCE[r.name];
-    const reason = src ? j(path.join(dir, src))?.reason : null;
+    const reason = src ? oneLine(j(path.join(dir, src))?.reason) : null;
     const human = NOT_DONE_HUMAN[r.name]?.(reason, r, dir) ?? reason ?? null;
     const rawTxt = human != null && reason != null && human !== reason ? `(原因原文:${reason})` : "";
     return `- ${r.name}:${human ?? `状态 ${r.status}(原因工件缺席)`}${rawTxt}${src ? ` — ${src}` : ""}`;
