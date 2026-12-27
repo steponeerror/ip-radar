@@ -29,7 +29,7 @@ from ipdb._errors import ApiError, ErrorCode
 
 from .deps import _ADMIN_DEPS, _ERRS_422_500, _ERRS_SOURCE, public_demo_enabled
 
-router = APIRouter()
+router = APIRouter(dependencies=[*_ADMIN_DEPS])
 
 
 class SourceEnabledPatch(BaseModel):
@@ -128,7 +128,6 @@ def _attach_retention_lag(infos: list[dict], objs: list) -> list[dict]:
 
 
 @router.get("/api/sources", response_model=list[SourceInfoOut],
-          dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)
 async def list_sources_route():
     items = list_sources()
@@ -145,7 +144,6 @@ async def list_sources_route():
 
 
 @router.get("/api/sources/key-types", response_model=KeyTypesStateOut,
-          dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)
 async def get_key_types_route():
     """按类型总开关读面(#1371,decisions.md 接口约定 3):三键齐全、
@@ -155,7 +153,6 @@ async def get_key_types_route():
 
 
 @router.patch("/api/sources/key-types", response_model=KeyTypesStateOut,
-           dependencies=[*_ADMIN_DEPS],
            responses=_ERRS_422_500)
 async def set_key_type_route(patch: KeyTypePatchIn):
     """拨按类型总开关(#1371,decisions.md D4/D8):立刻生效、不排重建
@@ -165,7 +162,6 @@ async def set_key_type_route(patch: KeyTypePatchIn):
 
 
 @router.post("/api/sources/rescan", response_model=RescanResultOut,
-          dependencies=[*_ADMIN_DEPS],
           responses=_ERRS_422_500)
 async def rescan_sources_route(
         _rescan_lock=Depends(_default_rescan_lock)):
@@ -182,7 +178,6 @@ async def rescan_sources_route(
 #    admin 依赖,演示站隐藏口径自动套上(_demo_hidden_route_table)。──
 
 @router.get("/api/sources/residue", response_model=ResidueListOut,
-         dependencies=[*_ADMIN_DEPS],
          responses=_ERRS_422_500)
 async def list_residue_route():
     """列已移除源留在数据目录的库族(#1799):开关关着不扫盘,回空
@@ -220,7 +215,6 @@ async def list_residue_route():
 
 
 @router.post("/api/sources/residue/{name}/purge", response_model=PurgeOut,
-          dependencies=[*_ADMIN_DEPS],
           responses={**_ERRS_422_500,
                      "400": {"model": ErrorEnvelope,
                              "description": "invalid source name"},
@@ -334,7 +328,6 @@ def _remove_data_source_locked(name: str, *,
 
 
 @router.delete("/api/sources/{name}", response_model=RescanResultOut,
-            dependencies=[*_ADMIN_DEPS],
             responses={**_ERRS_422_500,
                        "404": {"model": ErrorEnvelope,
                                "description": "unknown source"},
@@ -360,7 +353,6 @@ async def remove_data_source_route(name: str,
 
 
 @router.patch("/api/sources/{name}", response_model=SourceInfoOut,
-           dependencies=[*_ADMIN_DEPS],
            responses=_ERRS_SOURCE)
 async def set_source_enabled_route(name: str, patch: SourceEnabledPatch):
     try:
@@ -379,7 +371,6 @@ async def set_source_enabled_route(name: str, patch: SourceEnabledPatch):
 
 
 @router.post("/api/sources/{name}/update", response_model=TaskAcceptedOut,
-           dependencies=[*_ADMIN_DEPS],
            responses=_ERRS_SOURCE)
 async def update_source_route(name: str):
     src = _ipdb_registry.find_source(name)

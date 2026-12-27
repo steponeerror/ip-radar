@@ -132,6 +132,7 @@ from routers.eval import router as eval_router
 from routers.service import router as service_router
 from routers.admin import router as admin_router
 from routers.ops import router as ops_router
+from routers.ops import lark_callback_router
 
 
 def _cleanup_orphan_tmp(data_dir: Path) -> None:
@@ -1454,6 +1455,7 @@ app.include_router(
 app.include_router(admin_router)  # 放在 admin_create_key 原来的位置
 
 app.include_router(ops_router)  # 放在 start_ops_round 原来的位置
+app.include_router(lark_callback_router)  # 紧跟 ops_router:回调是 ops 段最后一条
 
 # SPA 静态挂载：必须最后注册——starlette 按声明序匹配，Mount("/") 在前会拦截
 # 之后才注册的 API 路由：StaticFiles 对非 GET/HEAD 回 405 Method Not Allowed，
