@@ -61,6 +61,24 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def default_project_root(script_root: Path) -> str:
+    """主检出的根目录。在途运行的 events.jsonl 里 cwd 记的是主检出
+    (/home/huxiao/dev/<仓>);本脚本若从某个工作树里跑,脚本所在的仓根是
+    工作树路径,按它过滤会把所有在途运行都数成 0(实现轮真跑时踩过:
+    5 路在途、读数 0 路,三条 running 行全被误报 V2)。所以取 git 公共目录
+    (.git)的上一级;拿不到(不在 git 仓里)再退回脚本所在仓根。"""
+    try:
+        common = subprocess.run(
+            ["git", "-C", str(script_root), "rev-parse", "--git-common-dir"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return str(script_root)
+    if not common:
+        return str(script_root)
+    return str((script_root / common).resolve().parent)
+
+
 def read_lanes(runs_dir: Path, project_root: str) -> list[Lane]:
     lanes: list[Lane] = []
     if not runs_dir.is_dir():
@@ -191,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--runs-dir", default="/tmp/pi-subagents-uid-1000/async-subagent-runs")
     ap.add_argument("--scratchpad", default="~/.pi/agent/memory/SCRATCHPAD.md")
     ap.add_argument("--project-root", default=None,
-                    help="缺省取本脚本所在仓的根目录")
+                    help="缺省取主检出的根目录(从工作树里跑也算主检出)")
     ap.add_argument("--total-cap", type=int, default=TOTAL_CAP_DEFAULT)
     ap.add_argument("--glm54-cap", type=int, default=GLM54_CAP_DEFAULT)
     ap.add_argument("--ocr-procs", type=int, default=None,
@@ -201,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     if args.project_root is None:
-        args.project_root = str(Path(__file__).resolve().parent.parent)
+        args.project_root = default_project_root(Path(__file__).resolve().parent.parent)
     scratchpad = Path(os.path.expanduser(args.scratchpad))
 
     try:

@@ -267,3 +267,20 @@ def test_other_lane_names(tmp_path):
     r = run_check(base_args(tmp_path, runs, pad, issues_file(tmp_path, [])))
     assert r.returncode == 0
     assert "other 1" in r.stdout
+
+
+def test_t12_default_root_is_main_checkout_even_from_worktree():
+    """评审前主会话补(#2109):缺省仓根必须是主检出。从工作树里跑时脚本
+    所在仓根是工作树,而在途运行的 cwd 记的是主检出;按工作树过滤会把
+    在途数成 0、running 行全被误报。"""
+    import check_lane_fill as m
+    script_root = Path(m.__file__).resolve().parent.parent
+    root = Path(m.default_project_root(script_root))
+    common = Path(subprocess.run(
+        ["git", "-C", str(script_root), "rev-parse", "--git-common-dir"],
+        capture_output=True, text=True, check=True).stdout.strip())
+    if not common.is_absolute():
+        common = script_root / common
+    assert root == common.resolve().parent
+    assert (root / ".git").exists()
+
