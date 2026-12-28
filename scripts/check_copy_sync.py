@@ -1375,6 +1375,26 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "英文手册 Operations 节需引用现 en tab 名"},
         ],
     },
+    # #2135 U3:导出 tab 名(locale 键 admin.tab.export;手册面归 U4,此处只登双语 locale)
+    {
+        "id": "admin-tab-export-label",
+        "why": "#2135 U3:管理台导出 tab 名(双语 locale)登记防漂",
+        "canonical": {"path": ZH_LOCALE, "key": "admin.tab.export"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "admin.tab.export"},
+        ],
+    },
+    # #2135 U3:「仅限自用,不要再分发」页面声明(locale 键 export.selfUse;
+    # 后端导出文件头同句在 backend/ipdb/_units_export.py,该文件属 U1a 分支,
+    # 待其合入后补登记镜像落点)
+    {
+        "id": "admin-export-self-use",
+        "why": "#2135 U3:导出页自用声明(双语 locale;后端文件头镜像待 U1a 合入后补)",
+        "canonical": {"path": ZH_LOCALE, "key": "export.selfUse"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "export.selfUse"},
+        ],
+    },
     # #1667:哈希结论第四词 hashConclusion.suspicious(locale 键 + 前端测试
     # 断言);词面改动时 locale 与测试同步。
     {
