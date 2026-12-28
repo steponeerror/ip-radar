@@ -104,6 +104,7 @@ def auto_refresh_status() -> dict:
 
 
 _ops_detectors_installed = False
+_admission_probe_installed = False
 
 
 def _ensure_ops_detectors(manager=None, *, _reset_flag: bool = False) -> None:
@@ -132,6 +133,31 @@ def _ensure_ops_detectors(manager=None, *, _reset_flag: bool = False) -> None:
         manager = _registry_manager
     manager.register_terminal_hook(_ops_detectors.make_download_fail_detector())
     _ops_detectors_installed = True
+
+
+def _ensure_admission_probe(manager=None, *, _reset_flag: bool = False) -> None:
+    """#2176 乙2:独占率准入探针装配(lifespan 单点,幂等;照
+    _ensure_ops_detectors 模式)。开关 IP_RADAR_ADMISSION_PROBE 缺省开
+    (所有者裁 R2=a);设 0 时本函数早退——不装钩子、不起线程,启动
+    路径与本功能未装时逐字一致。产条只开条目 + 告警,机器不自动停用
+    源(R1)。终态钩子与探测器/保温并存(register_terminal_hook 逐条
+    调、异常各自隔离);注册序在探测器之后、保温之前(lifespan 装配
+    序)。manager / _reset_flag 是只给测试用的参数缝(同 #557)。"""
+    global _admission_probe_installed
+    if _reset_flag:
+        _admission_probe_installed = False
+        return
+    if _admission_probe_installed:
+        return
+    from ipdb import _admission_probe
+    if not _admission_probe.enabled():
+        return
+    if manager is None:
+        from ipdb._registry import manager as _registry_manager
+        manager = _registry_manager
+    manager.register_terminal_hook(_admission_probe.on_task_terminal)
+    _admission_probe.start_background()
+    _admission_probe_installed = True
 
 
 def _ensure_ssd_cache_warm() -> None:
@@ -516,6 +542,7 @@ async def lifespan(app: FastAPI):
     _startup()
     _notify_service_restart()   # A6 容器重启通知(#900;读旧状态→推→写本次 started_at)
     _ensure_ops_detectors()
+    _ensure_admission_probe()   # #2176 乙2:缺省开;设 0 时零装配
     _recover_ops_rounds()
     _materialize_ops_derived_files()
     _ensure_refresh_scheduler()

@@ -132,6 +132,15 @@ def _render_event(key: str, kind: str, outcome: str | None) -> dict:
             "body": (f"{source} 源连续返回 401/403(缺令牌)。"
                      "去设置→源 填 token。"),
         }
+    if sig == "exclusive_rate_low":
+        # PR #2178 二轮评审 R3:exclusive_rate_low 不走「停用 / 继续观察」
+        # 通用兜底(与裁决 R1「机器不停源」不贴),文案单独分支。
+        return {
+            "title": f"ipradar: 待裁 {source}(独占率偏低)",
+            "body": (f"{source} 独占率连续偏低,机器只记条目不停源,"
+                     "去运营页看读数再定。"),
+            "card": card,
+        }
     return {
         "title": f"ipradar: 待裁 {source}({sig})",
         "body": (f"{source} 源持续异常({sig}),第 2 次以上见到。"

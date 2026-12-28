@@ -103,7 +103,7 @@ def test_packaged_rows_declare_oracle_faces():
         "-m", "ipdb._eval.mirror_check"]
     assert "$DATA_DIR" in by_dim["新鲜度"]["oracle"]["argv"]
     assert "$MANIFEST" in by_dim["新鲜度"]["oracle"]["argv"]
-    # 一致性 = c2 双门现行载体是一次性脚本(写路径+前提过期),只读月轮
+    # 一致性 = c2 双门原一次性脚本已随 #2180 删除(写路径+前提过期),只读月轮
     # oracle 不存在 → 无读数显形,理由留痕(覆盖账本第 2 笔显形)
     assert by_dim["一致性"]["oracle"]["kind"] == "none"
     assert "c2" in by_dim["一致性"]["oracle"]["reason"]
