@@ -1,0 +1,285 @@
+"""独占率准入探针常驻线程(#2176,父票 #2150 乙2;design-admission 第二部分
+切片 2,checkpoint-2150.md 末节 R2=a 所有者裁:缺省开)。
+
+一次性探针(ipdb/_eval/exclusive.py,2026-10-18 两起翻案产品化)常驻化:
+源重建 done 后终态钩子入队(单槽,新到顶旧),守护线程逐个跑 exclusive.run,
+读数落盘 <ops_root>/artifacts/admission-probe/;连续 3 次独占率 < 25% 的源
+自动开 cause_group=redundancy 待审条目并走现成告警链(_ops_notify.
+item_created)。机器只开条目 + 告警,永不自动停用源(R1 所有者裁,
+2026-12-28);redundancy 也不进 _ops_autoclose 的自动关闭集(该模块有注释
+钉住)。阈值 25% 与 ops/pipeline-core 的 ENQUEUE_EXCLUSIVITY_GATE 同值
+(月轮记分卡注释引用),后端侧自定义常量,不跨包 import。
+
+复用面(不复制探针算法):exclusive.run / SAMPLE_N / ControlAbort;
+_tasks.register_terminal_hook;_background.register(线程起停登记,照
+_warm.py 模式);create_item 幂等产条。
+"""
+import hashlib
+import json
+import logging
+import os
+import queue
+import threading
+import time
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+# 与 ops/pipeline-core ENQUEUE_EXCLUSIVITY_GATE 同值(2026-12-28 查)。
+EXCLUSIVE_RATE_FLOOR = 0.25
+LOW_STREAK_N = 3
+# 控制对照源(CLI 先例同款:binarydefense 原始文件前 20 IP,池命中 ≥18)。
+CONTROL_SOURCE = "binarydefense"
+PROBE_CLASS = "exclusive_probe"
+SIG_EXCLUSIVE_LOW = "exclusive_rate_low"
+NAME = "admission-probe"
+
+# 单槽队列:同一时刻至多一个探针在跑(纪律门);钩子只 put,线程只 get。
+_queue: "queue.Queue[str]" = queue.Queue(maxsize=1)
+_stop_ev: threading.Event | None = None
+_thread: threading.Thread | None = None
+
+
+def enabled() -> bool:
+    """总开关:IP_RADAR_ADMISSION_PROBE=0 关,缺省开(所有者 R2=a)。"""
+    return os.environ.get("IP_RADAR_ADMISSION_PROBE", "1") != "0"
+
+
+def artifacts_dir():
+    from . import _ops_store
+    d = _ops_store.ops_root() / "artifacts" / "admission-probe"
+    d.mkdir(parents=True, exist_ok=True)   # init_ops_tree 已保证 artifacts/,子目录自建幂等
+    return d
+
+
+def on_task_terminal(task: dict) -> None:
+    """终态钩子(_tasks._settle → to_dict() 快照):state=done 的源任务入队。
+    failed/cancelled 不入队(纪律门:没到 done 不探测);非源任务(无
+    source 键)不入队。异常由 register_terminal_hook 逐条隔离,本函数
+    自身也不外抛。"""
+    try:
+        if not enabled():
+            return
+        if task.get("state") != "done":
+            return
+        name = task.get("source")
+        if not name:
+            return
+        enqueue(str(name))
+    except Exception:
+        logger.warning("admission probe enqueue failed", exc_info=True)
+
+
+def enqueue(name: str) -> None:
+    """单槽入队:槽空直接放;槽满 = 有未跑的旧者,新到者顶掉(最新读数
+    最有价值,被顶掉的源下次重建 done 会再入队)。"""
+    try:
+        _queue.put_nowait(name)
+    except queue.Full:
+        try:
+            _queue.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            _queue.put_nowait(name)
+        except queue.Full:   # 理论不可达(刚取空);保守不抛
+            pass
+
+
+# ── 状态与读数落盘 ─────────────────────────────────────────────
+
+def _state_path() -> Path:
+    return artifacts_dir() / "state.json"
+
+
+def _load_state() -> dict:
+    try:
+        data = json.loads(_state_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except Exception:
+        logger.warning("admission probe state 不可读(当无历史)", exc_info=True)
+        return {}
+
+
+def _save_state(state: dict) -> None:
+    from . import _ops_store
+    _ops_store.atomic_write_text(
+        _state_path(),
+        json.dumps(state, ensure_ascii=False, sort_keys=True, indent=1))
+
+
+def _feed_digest(feed: Path) -> str:
+    return hashlib.sha256(feed.read_bytes()).hexdigest()
+
+
+def _utc_ts() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _as_payload_lookup(raw_lookup):
+    """exclusive.flagged_sources 吃 dict payload;真库 lookup 返回
+    LookupResult(#2176 真数据首跑撞 AttributeError: 'LookupResult'
+    object has no attribute 'get')。包一层:dict 原样透传,结果对象
+    走 to_dict()(classifications[*]["details"] 同形,ipdb/_types.py
+    classification_to_dict)。"""
+    def lookup(ip):
+        res = raw_lookup(ip)
+        return res if isinstance(res, dict) else res.to_dict()
+    return lookup
+
+
+# ── 单源探测(线程体逐个调;测试可独立驱动)──────────────────────
+
+def probe_source(name: str, *, lookup=None, sources=None) -> dict | None:
+    """对一个源跑一次独占率探针并记账。返回读数摘要或 None(跳过)。
+
+    纪律门:①feed 缺失 / 控制源 raw 缺失 → 跳过不计数(无证据不计数);
+    ②数据内容没变(hash 相同)不重跑;③ControlAbort(对照闸失败)不
+    计数不产条。连续 LOW_STREAK_N 次独占率 < EXCLUSIVE_RATE_FLOOR →
+    create_item(redundancy,幂等)+ item_created 告警;机器不停用源。
+    """
+    from . import _ops_store
+    _ops_store.init_ops_tree()
+    if sources is None:
+        from . import _registry as _r
+        sources = _r.sources()
+    if lookup is None:
+        from . import _registry as _r
+        lookup = _r.lookup
+    lookup = _as_payload_lookup(lookup)
+    src = next((s for s in sources
+                if getattr(s, "name", None) == name), None)
+    feed = getattr(src, "_path", None) if src is not None else None
+    if not feed or not Path(feed).is_file():
+        logger.info("admission probe: %s feed 缺失,跳过", name)
+        return None
+    ctrl = next((s for s in sources
+                 if getattr(s, "name", None) == CONTROL_SOURCE), None)
+    cpath = getattr(ctrl, "_path", None) if ctrl is not None else None
+    if not cpath or not Path(cpath).is_file():
+        logger.warning("admission probe: 对照源 %s raw 缺失,跳过(%s)",
+                       CONTROL_SOURCE, name)
+        return None
+    digest = _feed_digest(Path(feed))
+    state = _load_state()
+    ent = state.get(name) if isinstance(state.get(name), dict) else {}
+    if ent.get("hash") == digest:
+        return {"source": name, "skipped": "unchanged"}
+    from ._eval.exclusive import run as exclusive_run, ControlAbort
+    try:
+        res = exclusive_run(feed, lookup, control_path=cpath)
+    except ControlAbort as e:
+        logger.warning("admission probe: %s 对照闸失败不计数: %s", name, e)
+        return None
+    record = {
+        "ts": _utc_ts(),
+        "hash": digest,
+        "rate": res["exclusive_rate"],
+        "margin": res["exclusive_rate_margin"],
+        "method": res["method"],
+        "sampled": res["sampled"],
+        "exclusive": res["exclusive"],
+    }
+    # 读数原文落盘(证据永不灭失:全量 exclusive.run 返回值逐字节保留);
+    # 文件名带纳秒段防同秒互相覆写(证据一份都不能丢)。
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) \
+        + f"-{time.time_ns() % 1_000_000_000:09d}"
+    _ops_store.atomic_write_text(
+        artifacts_dir() / f"{name}-{stamp}.json",
+        json.dumps(res, ensure_ascii=False, sort_keys=True, indent=1))
+    hist = (ent.get("history") or [])[-LOW_STREAK_N:] + [record]
+    ent.update({"hash": digest, "last_ts": record["ts"], "history": hist})
+    state[name] = ent
+    lows = sum(1 for r in hist if r["rate"] < EXCLUSIVE_RATE_FLOOR)
+    out = {"source": name, "rate": record["rate"],
+           "low_streak": lows if len(hist) >= LOW_STREAK_N else 0}
+    if lows == len(hist) and len(hist) >= LOW_STREAK_N:
+        out["item"] = _open_redundancy_item(name, hist)
+    _save_state(state)
+    return out
+
+
+def _open_redundancy_item(name: str, hist: list) -> str | None:
+    """连续 LOW_STREAK_N 次低于线 → 开 redundancy 待审条目(幂等由
+    create_item 保证:同 key 在飞零写)+ 现成告警链。返回条目 stem 或
+    None(去重未新建也算开了条,这里都回 stem 便于测试断言)。"""
+    from . import _ops_items, _ops_notify, _ops_detectors
+    rates = ", ".join(f"{r['rate']:.1%}" for r in hist)
+    evidence = {
+        "runs": [{k: r[k] for k in ("ts", "rate", "margin", "method",
+                                    "sampled", "exclusive")} for r in hist],
+        "threshold": EXCLUSIVE_RATE_FLOOR,
+        "observed_at": _utc_ts(),
+    }
+    res = _ops_items.create_item(
+        source=name,
+        probe_class=PROBE_CLASS,
+        error_signature=SIG_EXCLUSIVE_LOW,
+        action="review_source",
+        args={"source": name},
+        evidence=evidence,
+        impact=f"{name} 连续 {LOW_STREAK_N} 次独占率低于 "
+               f"{EXCLUSIVE_RATE_FLOOR:.0%}({rates}),证据对池的独立贡献存疑",
+        rollback="独占率回升后条目可关;无不可逆变更(机器不停用源)",
+        severity="medium",
+        cause_group=_ops_detectors.CAUSE_REDUNDANCY,
+        summary=(
+            f"# 待审:源 {name} 连续 {LOW_STREAK_N} 次独占率低于 "
+            f"{EXCLUSIVE_RATE_FLOOR:.0%}\n\n"
+            f"三次读数:{rates}。建议动作 review_source,由所有者裁定去留;"
+            f"机器不自动停用(裁决 R1)。逐次读数原文见 "
+            f"artifacts/admission-probe/。\n"
+        ),
+    )
+    _ops_notify.item_created(res, {
+        "dedup_key": {"source": name, "probe_class": PROBE_CLASS,
+                      "error_signature": SIG_EXCLUSIVE_LOW}})
+    return res.get("item")
+
+
+# ── 后台线程(照 _warm.py 模式)───────────────────────────────
+
+def start_background() -> bool:
+    """开关未开 = False,不起线程;已起 = True(幂等)。"""
+    global _stop_ev, _thread
+    if not enabled():
+        return False
+    if _thread is not None and _thread.is_alive():
+        return True
+    from . import _background
+    _stop_ev = threading.Event()
+    name = _background.unique_name(NAME)
+    t = threading.Thread(target=_run_worker, args=(name,), name=NAME,
+                         daemon=True)
+    # 先登记再 start(U4 §11-1,同采样器/保温线程)。
+    _background.register(name, stop,
+                         lambda limit: _background.join_thread(t, limit))
+    _thread = t
+    t.start()
+    logger.info("admission probe thread started")
+    return True
+
+
+def _run_worker(name) -> None:
+    """线程体小包装(卡 4 U4):退出(正常/异常/被叫停)都注销。"""
+    from . import _background
+    try:
+        while _stop_ev is not None and not _stop_ev.is_set():
+            try:
+                src = _queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            try:
+                probe_source(src)
+            except Exception:
+                logger.exception("admission probe run failed (source %s)", src)
+    finally:
+        _background.unregister(name)
+
+
+def stop() -> None:
+    """叫停后台线程(测试与进程关停用;幂等)。"""
+    if _stop_ev is not None:
+        _stop_ev.set()
