@@ -4,7 +4,8 @@
   启动播种共用的一段(设计稿 §3.4);失败不挡源重建,三痕迹
   (日志 ERROR / _lag.json / db-status warnings);
 - seed_unarchived_sources + start_seed_background:启动播种(用例 15);
-- lag_warning_line:/api/db-status 的「哈希留档落后:…」一句。
+- lag_warning_line:/api/db-status 的警告句(「哈希留档上次归档失败:…」失败
+  登记句 + 中断 / 进行过久 / 落后 / 纪元异常四句)。
 
 依赖纪律:对 _strkeys / _revindex / _registry 全部函数内惰性导入,
 import ipdb._hashretention 保持零副作用、无循环依赖(导入无副作用门)。
@@ -366,11 +367,14 @@ def _lag_warning_line_impl(sources, *, root, now) -> str | None:
     names = [getattr(s, "name", None) or getattr(s, "filename", str(s))
              for s in sources]
     parts: list[str] = []
-    # 现有的 _lag.json 那句原样保留(真失败带不了错误文本,排最前)
+    # _lag.json 失败登记句:只列名字(真失败带不了错误文本),排最前。开头写
+    # 「上次归档失败」而不写「落后」(#2128):它和下面的落后句是两条信号
+    # (归档尝试失败过 / 纪元落后超过 30 分钟宽限),同开头时健康轮报告引用
+    # 原话、两句挨着,读起来像两处读数不一致(2026-12-27 19:30 轮)。
     lag = read_lag(target_root)
     failed = [n for n in names if n in lag]
     if failed:
-        parts.append(f"哈希留档落后:{', '.join(failed)}")
+        parts.append(f"哈希留档上次归档失败:{', '.join(failed)}")
     # #1989 三句:中断(立即)> 进行过久(2 小时)> 落后(30 分钟宽限);
     # 留档纪元新于键库 = 异常只报不补。每源至多一句。
     # meta 一次读入、全名单共用(review-1995 P3:健康检查 30 秒一打,
@@ -427,7 +431,8 @@ def _lag_warning_line_impl(sources, *, root, now) -> str | None:
 
 def lag_warning_line(allowed_sources, *, root=None, now=None) -> str | None:
     """/api/db-status 警告句(#1989 R4):allowed 名单内的源对象按态拼句——
-    _lag.json 失败句(原样保留)+ 中断 / 进行过久 / 落后 / 纪元异常。
+    _lag.json 失败句(「哈希留档上次归档失败」,#2128 起与落后句分开开头)
+    + 中断 / 进行过久 / 落后 / 纪元异常。
     名单由调用方(_registry.get_status)按 allowed 收窄后才传进来,
     私源名不出海——本函数只做拼装,不再过滤(纯名字串的兼容分支已删,
     review-1995 P3:只被空测试用过)。本函数绝不抛(演示守卫

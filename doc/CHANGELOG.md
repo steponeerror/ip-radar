@@ -675,6 +675,8 @@
 - `key_replay.py`:键集合逐源外排到磁盘、回放结果逐键落盘,`--snapshot` 的峰值常驻内存约 2.8 GB → 约 1 GB,匿名内存 187 MB;快照文件字节不变(#1996)
 - `key_replay.py`: key sets spill to disk and replay results stream into the snapshot file; peak resident memory ~2.8 GB → ~1 GB (anonymous 187 MB), snapshot bytes unchanged (#1996)
 ### Fixed 修复
+- **db-status 留档警告里「上次归档失败」一句换开头,不再和纪元落后句同开头(#2128)**:`_lag.json` 失败登记那句此前也写「哈希留档落后:<源名>」,和逐源带纪元与小时数的落后句共用一个开头;健康轮报告引用告警句原话时两句挨在一起,读起来像两处读数不一致(2026-12-27 19:30 轮:落后名单列四个源,告警句多出一个仍在宽限期内的 certsi_hashes,查清是两条信号共用一个前缀)。现在失败登记句写「哈希留档上次归档失败:<源名>」;判定逻辑、句子顺序、退出码不变,新前缀登记进文案同步名单。
+- "The 'last archive failed' sentence in the db-status retention warning gets its own opening, distinct from the epoch-lag sentence (#2128)": the `_lag.json` failure-registry sentence used to read「哈希留档落后:<name>」as well, sharing its opening with the per-source lag sentence (epochs and hours); the health round quotes the warning verbatim, so the two sat side by side and read like disagreeing readings (2026-12-27 19:30 round: four sources in the lag list, one extra in-grace certsi_hashes in the warning — two signals behind one prefix). It now reads「哈希留档上次归档失败:<name>」; judgement logic, sentence order and exit codes unchanged, and the new prefix is registered in the copy-sync roster.
 - **重建后新库加载失败不再静默(#2116)**:主进程加载新库撞上「同一进程里环境已打开」时,先等旧环境的读者放手再重试,换纪元时主动放掉旧键库环境;仍失败时状态栏写明「新库加载失败,仍在用上一纪元」并列出源名,重建台账记下「已提交、主进程加载失败」。
 - "Reload failure after rebuild is no longer silent (#2116)": wait for old readers before retrying, drop stale key-store handles, and name affected sources in the status bar and rebuild log.
 - **geolite_city 落盘前多读第一条网络,拦下截头 mmdb(#2033)**:头部被截的件开得开、node_count 也对,此前能过校验落盘顶掉旧原始件;现在校验闭包试读第一条网络拒收,旧件保住,好件多约 0.03 毫秒。

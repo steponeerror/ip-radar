@@ -302,6 +302,20 @@ ROSTER: list[dict[str, Any]] = [
                       "literal": EN_RELOAD_FAILED, "text": EN_RELOAD_FAILED},
         "mirrors": [],
     },
+    # #2128:db-status 留档警告的失败登记句前缀(后端字面量是唯一规范落点,
+    # 测试断言跟着改)。它与纪元落后句「哈希留档落后」是两条信号,开头分开
+    # 了健康轮引用原话时两句才读得开,登记防回退。
+    {
+        "id": "retention-lag-failed-prefix",
+        "why": "#2128:留档失败登记句换开头(不再写「哈希留档落后」),测试断言同步",
+        "canonical": {"path": "backend/ipdb/_hashretention/_hook.py",
+                      "literal": "哈希留档上次归档失败:", "text": "哈希留档上次归档失败:"},
+        "mirrors": [
+            {"path": "backend/tests/core/test_hashretention_hook.py", "policy": "literal",
+             "text": "哈希留档上次归档失败:",
+             "fix": "test_hashretention_hook.py 里失败登记句的断言须逐字用现前缀(别回退「哈希留档落后」,那是纪元落后句的开头)"},
+        ],
+    },
     # 关系段空态句:#1246(5ec1ad137)把 0 结果空态统一为「未查询到关联数据」,
     # contrast 自检等待串漏同步,7971ee34e(#1249)单独一刀修;手册转述第三处
     # (doc/MANUAL*.md:130)同样漏,review-report-1249.md:29 P2-2 点名,已补齐。
