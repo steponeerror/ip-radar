@@ -12,12 +12,12 @@ fork/线程,不私名 patch 被测代码。
 """
 import gzip
 import multiprocessing
+import os
 import threading
 import time
 from pathlib import Path
 from datetime import datetime, timezone
 
-import pytest
 
 from ipdb._hashretention._index import exclusive, open_env_read
 from ipdb._hashretention._index import compact as hr_compact
@@ -90,7 +90,6 @@ def _raw_bytes(root, source):
 
 def _reference(root):
     """不让渡基线:关开关跑完一轮(只影响这一轮),回三样工件。"""
-    import os
     store = RetentionStore(root, batch_rows=BATCH)
     os.environ["IP_RADAR_RETENTION_YIELD"] = "0"
     try:

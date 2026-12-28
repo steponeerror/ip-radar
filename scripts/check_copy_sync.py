@@ -106,6 +106,12 @@ EN_LICENSE_GATE = ("The add-source flow includes a mandatory data_license check:
                    "that alone is no longer a reason to reject (owner ruling 2026-12-28); the source still passes the remaining gates, "
                    "and when admitted the value is `unknown` plus a follow-up evidence ticket")
 # #1917 声明文件后缀句:手册双语各一句(五步第①条尾,同句多址防漂)。
+ZH_YIELD_TAG = ("等锁的归档插进去先做、本源拿回锁接着跑,已提交的批不重算;让渡窗口里状态接口给该源标「让人,等锁」,不算卡死也不算落后")
+EN_YIELD_TAG = ("a waiting archive cuts in first, and the round re-acquires the lock and resumes with committed "
+                "batches never recomputed; during such a yield window the status endpoint marks the source as \"yielding\" "
+                "(让渡中,「让人,等锁」) — neither stuck nor behind.")
+
+# #2170 锁让渡句:手册双语各一句(哈希留档补播段尾),状态词「让人,等锁」与 _LAG_TAG 同词防漂。
 ZH_DECL_SUFFIX = ("文件必须用 `.yaml` 或 `.yml` 后缀(两种都认,大小写不敏感);其它后缀的文件扫描时跳过并打一行 WARN")
 EN_DECL_SUFFIX = ("the file must use a `.yaml` or `.yml` suffix (both accepted, case-insensitive); "
                   "files with any other suffix are skipped with a WARN line at scan time")
@@ -155,11 +161,11 @@ _ROSTER_PATH = Path(__file__).with_name("copy_sync_roster.json")
 # 允许被 $const 引用的常量名(与名单实际引用一一对应):写成白名单而不是
 # 「模块里有什么都能引」,写错名字在加载时当场报 ValueError。
 _ROSTER_CONSTS = (
-    "EN_CRON_FAIL_ALERT", "EN_DECL_SUFFIX", "EN_LICENSE_GATE", "EN_LOCALE",
+    "EN_CRON_FAIL_ALERT", "EN_DECL_SUFFIX", "EN_LICENSE_GATE", "EN_YIELD_TAG", "EN_LOCALE",
     "EN_LOG_HEALTH", "EN_LOG_TS", "EN_MANUAL_NOT_SUPPORTED", "EN_MEM_BUDGET",
     "EN_MEM_BUDGET_README", "EN_REDLINE", "EN_RELOAD_FAILED", "EN_SGITF_ATTR",
     "EN_SGITF_ROW", "SECOND_EDGE_ATTRIBUTION", "ZH_CRON_FAIL_ALERT",
-    "ZH_DECL_SUFFIX", "ZH_LICENSE_GATE", "ZH_LOCALE", "ZH_LOG_HEALTH",
+    "ZH_DECL_SUFFIX", "ZH_LICENSE_GATE", "ZH_YIELD_TAG", "ZH_LOCALE", "ZH_LOG_HEALTH",
     "ZH_LOG_TS", "ZH_MANUAL_NOT_SUPPORTED", "ZH_MEM_BUDGET",
     "ZH_MEM_BUDGET_README", "ZH_REDLINE", "ZH_RELOAD_FAILED", "ZH_SGITF_ATTR",
     "ZH_SGITF_ROW",

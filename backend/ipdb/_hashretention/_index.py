@@ -125,7 +125,7 @@ class LockHandle:
             pass
         # 让渡要有意义:UN 后立刻 NB 重拿,空窗只有微秒级,等锁方 0.2s
         # 轮询永远赶不上——让渡形同虚设。先给已经在等的方一个真实窗口:
-        # 等 want 登记消失(拿到锁的方会清)或 2×LOCK_POLL_S 兑底。
+        # 等 want 登记消失(拿到锁的方会清)或 2×LOCK_POLL_S 兜底。
         give_deadline = time.monotonic() + 2 * LOCK_POLL_S
         while _waiter_waiting(self._root) and time.monotonic() < give_deadline:
             time.sleep(0.02)
