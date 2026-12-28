@@ -488,6 +488,18 @@ def _catalog_excluded(threat_srcs: list, keyset_errors: dict) -> int:
     return sum(1 for s in threat_srcs if s.name in keyset_errors)
 
 
+# #2144: 带值旗标(gate / sentinel)原链用 `is not None` 判「带了」:空串
+# `--sentinel ""` 也算显式指定, 进各自 handler 报「no source named ''」;
+# 其余 store_true 旗标用真值。统一真值会把空串挤到缺省单源行, 分发行为
+# 变(评审 2154-r1 P2), 故两类分开判。
+_VALUE_FLAGS = frozenset({"gate", "sentinel"})
+
+
+def _raised(cfg: EvalConfig, flag: str) -> bool:
+    v = getattr(cfg, flag)
+    return v is not None if flag in _VALUE_FLAGS else bool(v)
+
+
 # #2144: 主函数分发表 —— 一条命令一个 handler, 见 commands/ 包。
 def main(argv=None, registry=None):
     # #489: mirror-sync 子动作先行分派(同步契约单源入口, 月轮三拉取面
@@ -503,7 +515,7 @@ def main(argv=None, registry=None):
     # #2144: 有序分发表——表序即原 if 链序, 先命中先赢;表尾 flag=None
     # 行是缺省单源路径。handler 只吃 Ctx, 不再直接摸 main 局部名。
     row = next((r for r in COMMANDS
-                if r.flag is not None and getattr(cfg, r.flag)),
+                if r.flag is not None and _raised(cfg, r.flag)),
                COMMANDS[-1])
     ctx = _prepare(row, cfg, argv, registry)
     rc = row.handler(ctx)
@@ -524,12 +536,13 @@ class Command(NamedTuple):
 class Ctx:
     """handler 的全部视野(#2144):main 局部名经这里注入, handler 不摸
     main 的局部变量, 也不得顶层 import 本模块的六个缝名(测试打补丁的
-    缝在 _prepare 的调用时取名, 见下)。"""
+    缝在 _prepare 的调用时取名, 见下)。不建注册表的行(needs_registry=False)
+    的 refuse_private 恒为 None。"""
     cfg: EvalConfig
     argv: list[str]
     registry: object
     excluded: set
-    refuse_private: Callable[[str, str], None]
+    refuse_private: Callable[[str, str], None] | None
     skip_private: set
     report_dir: Path
     report_dir_fn: Callable[[], Path]

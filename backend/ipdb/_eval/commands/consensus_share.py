@@ -11,11 +11,11 @@ if TYPE_CHECKING:
 
 
 def consensus_share(ctx: Ctx) -> int:
-# ── --consensus-share 源可靠度试算腿(#544 C)──────────────
-# 只读已落盘 model 历史,不碰 registry/DB —— 前置于 load_db(--temporal
-# 同律)。坏输入族(缺件/过旧/坏 JSON/无 pairs)→ StaleModelInput →
-# 人话 stderr + rc=2;其余非 0 = 崩溃。0 = 读数件落盘(不论 F 码——
-# 撑不住/没增量是读数不是红,观测腿律)。
+    # ── --consensus-share 源可靠度试算腿(#544 C)──────────────
+    # 只读已落盘 model 历史,不碰 registry/DB —— 前置于 load_db(--temporal
+    # 同律)。坏输入族(缺件/过旧/坏 JSON/无 pairs)→ StaleModelInput →
+    # 人话 stderr + rc=2;其余非 0 = 崩溃。0 = 读数件落盘(不论 F 码——
+    # 撑不住/没增量是读数不是红,观测腿律)。
     from ..consensus_share import (StaleModelInput, consensus_share_report,
                                   write_artifacts)
     try:

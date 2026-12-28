@@ -1,9 +1,15 @@
 """readout handler(#2144 自 __main__.main 分支原样搬入)。"""
 from __future__ import annotations
 
+import json
+import os
+import secrets
 from pathlib import Path
 
 from typing import TYPE_CHECKING
+
+from ..assets import fingerprint
+from ..cli_config import eval_env
 
 if TYPE_CHECKING:
     from ..__main__ import Ctx
@@ -24,13 +30,6 @@ def readout(ctx: Ctx) -> int:
     print(f"  report: {md_path}")
     return 0
 
-
-import json
-import os
-import secrets
-from ..assets import fingerprint
-from ..cli_config import eval_env
-from pathlib import Path
 
 def _load_prev_action_block(out_dir: Path) -> tuple[list, dict]:
     """上轮 action-block.json → (ActionItem 列表, header dict); 缺文件 →
@@ -126,7 +125,6 @@ def _oc_latest(out_dir: Path) -> dict[str, float]:
 
 def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
                 run_seed=None, run_id=None, not_before=None):
-    from ..__main__ import _ASSETS_ROOT_DEFAULT, _REPO_ROOT, _catalog_excluded, _eval_source_faces
     """§4.2/S26 月轮读数接线: 组合既有纯件, 不实现新读数。
 
     链: 生产输入(镜像内源文件) → 三件套资产(S36 run_seed) → 键集快照+
@@ -135,6 +133,8 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     查询, 不虚构锚) → ε 敏感性(真值层 OK 才算, 否则 None → 哨兵行) →
     行动区块 + 月报 + action-block.json(header 快照供下轮 prev 对比)。
     assets/keysets 跨 env 共享(语料/键集是事实不是报告, spec §4.2)。"""
+    from ..__main__ import (_ASSETS_ROOT_DEFAULT, _REPO_ROOT,
+                            _catalog_excluded, _eval_source_faces)
     from dataclasses import asdict
     from datetime import date, datetime, timezone
     from ..assets import load_asset

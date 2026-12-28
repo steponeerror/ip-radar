@@ -21,7 +21,7 @@ def positive_recall(ctx: Ctx) -> int:
     from ..positive_recall import run_positive_recall
     # report_dir() call-time 解析(truth-v2-readout 同律;REPORT_DIR
     # 常量 import 期冻结, 测试 monkeypatch env 后常量不跟);DB 装载
-    # 由 main 的无条件 load_db 前置(上方 --json 前置失败也走信封)
+    # 由 __main__._prepare 按 needs_db 前置(--json 前置失败也走信封)
     rd = ctx.report_dir_fn()
     res = run_positive_recall(
         ctx.registry, out_dir=rd,

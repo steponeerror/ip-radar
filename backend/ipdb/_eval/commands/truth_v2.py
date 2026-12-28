@@ -14,11 +14,11 @@ if TYPE_CHECKING:
 
 def truth_v2(ctx: Ctx) -> int:
     from ..__main__ import _json_error
-# ── --truth-v2 真值语料 v2 构建器(ADR 0017/#260 T1)──────────
-# 纯文件面(周快照 CSV + rir 数据面 + scanner csv), 不碰 registry/
-# DB → 前置于 load_db(--temporal 同律);坏输入族(缺件/坏快照/坏
-# 组件拼写)→ §5.2 信封 rc=2(--matrix-scan 先例);全部组件不过闸 =
-# 合法读数(哨兵件), rc 恒 0(ADR 0017 §4: 不足=不装配不 raise)。
+    # ── --truth-v2 真值语料 v2 构建器(ADR 0017/#260 T1)──────────
+    # 纯文件面(周快照 CSV + rir 数据面 + scanner csv), 不碰 registry/
+    # DB → 前置于 load_db(--temporal 同律);坏输入族(缺件/坏快照/坏
+    # 组件拼写)→ §5.2 信封 rc=2(--matrix-scan 先例);全部组件不过闸 =
+    # 合法读数(哨兵件), rc 恒 0(ADR 0017 §4: 不足=不装配不 raise)。
     from ..truth_v2 import run_truth_v2
     comps: dict[str, Path] = {}
     for spec in ctx.cfg.truth_v2_component or []:

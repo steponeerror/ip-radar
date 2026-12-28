@@ -14,8 +14,8 @@ if TYPE_CHECKING:
 
 def exclusive(ctx: Ctx) -> int:
     from ..__main__ import _JSON_HINT, _json_error
-# ── --exclusive 排他率探针(2026-10-18 malicious-ip 82.7%/ziyadnz 44.7%
-# 两起翻案 /tmp 探针产品化;协议逐字见 exclusive.py 模块注释)────────
+    # ── --exclusive 排他率探针(2026-10-18 malicious-ip 82.7%/ziyadnz 44.7%
+    # 两起翻案 /tmp 探针产品化;协议逐字见 exclusive.py 模块注释)────────
     from ipdb._sources.infra_services import InfraServicesSource
     # 只读装载(audit_same_start.py 判例):投影自愈是写路径,load_db 前置 no-op
     InfraServicesSource._sync_projection = lambda self: None

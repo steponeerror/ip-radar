@@ -12,11 +12,11 @@ if TYPE_CHECKING:
 
 def quality_contract(ctx: Ctx) -> int:
     from ..__main__ import _json_error
-# ── --quality-contract 质量要求表 runner(ADR 0021/#349)──────────
-# 纯编排面:腿=subprocess 调旧子命令(行为不改)或包内函数;本命令
-# 不碰 registry/DB(前置于 _real_registry/load_db,--temporal/--truth-v2
-# 同律)。rc 0=报告产出(腿红态在报告内,failures 面留痕,编排面不持
-# 门);rc 2=契约表/参数不合法(fail loud,§5.2 信封同款)。
+    # ── --quality-contract 质量要求表 runner(ADR 0021/#349)──────────
+    # 纯编排面:腿=subprocess 调旧子命令(行为不改)或包内函数;本命令
+    # 不碰 registry/DB(前置于 _real_registry/load_db,--temporal/--truth-v2
+    # 同律)。rc 0=报告产出(腿红态在报告内,failures 面留痕,编排面不持
+    # 门);rc 2=契约表/参数不合法(fail loud,§5.2 信封同款)。
     from ..contract import ContractError, run_contract
     params: dict[str, str] = {}
     for kv in ctx.cfg.contract_param or []:

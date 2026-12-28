@@ -12,10 +12,10 @@ if TYPE_CHECKING:
 
 def keyed_scorecard(ctx: Ctx) -> int:
     from ..__main__ import _NO_KEY_STORE_HINT, _json_error
-# ── --keyed-overlap / --keyed-scorecard(#1012 E0/E1)──────────
-# 只读证据索引,不调 load_db():重合与独占只读键集就能算(设计稿
-# §3.2),不跑融合;也不在 --exclusive 里分支——#1012 验收要 IP
-# 输出与改前逐字相同,--exclusive 的代码路径不多一个分支最容易证明。
+    # ── --keyed-overlap / --keyed-scorecard(#1012 E0/E1)──────────
+    # 只读证据索引,不调 load_db():重合与独占只读键集就能算(设计稿
+    # §3.2),不跑融合;也不在 --exclusive 里分支——#1012 验收要 IP
+    # 输出与改前逐字相同,--exclusive 的代码路径不多一个分支最容易证明。
     import ipdb._registry as _regmod
     from .. import keyed_evidence as _ke
     # 只引模块取属性:在 main() 里 from-import ControlAbort 会把该名
@@ -37,14 +37,14 @@ def keyed_scorecard(ctx: Ctx) -> int:
 
 def keyed_ablation(ctx: Ctx) -> int:
     from ..__main__ import _NO_KEY_STORE_HINT, _json_error
-# ── --keyed-ablation(#1401 E2)─────────────────────────
-# 比 --keyed-scorecard 重:要调 lookup_key_with_input 跑融合(设计
-# 稿 §1.3;source.query_key 直接读证据索引,本分支不调 load_db()),
-# 但只报数不设线,同样不写文件。--asof 同记分卡:时钟锚,同数据
-# 同 asof 两遍逐字节相同。registry 参数传模块本身(#1421 评审 P1-2:
-# _real_registry 的 namespace 只剥了 eval_excluded、没剥用户禁用
-# 源,禁掉的带域名 / 网址 / 哈希的源会混进池并被消融的 finally 强制复开;与相邻
-# --keyed-scorecard / --keyed-overlap 同款传 _regmod)。
+    # ── --keyed-ablation(#1401 E2)─────────────────────────
+    # 比 --keyed-scorecard 重:要调 lookup_key_with_input 跑融合(设计
+    # 稿 §1.3;source.query_key 直接读证据索引,本分支不调 load_db()),
+    # 但只报数不设线,同样不写文件。--asof 同记分卡:时钟锚,同数据
+    # 同 asof 两遍逐字节相同。registry 参数传模块本身(#1421 评审 P1-2:
+    # _real_registry 的 namespace 只剥了 eval_excluded、没剥用户禁用
+    # 源,禁掉的带域名 / 网址 / 哈希的源会混进池并被消融的 finally 强制复开;与相邻
+    # --keyed-scorecard / --keyed-overlap 同款传 _regmod)。
     import time as _time
 
     import ipdb._registry as _regmod
@@ -117,9 +117,9 @@ def keyed_overlap(ctx: Ctx) -> int:
 
 def keyed_verdict_readout(ctx: Ctx) -> int:
     from ..__main__ import _READONLY_HINT, _json_error
-# ── --keyed-verdict-readout(#1030 E4a / #1403)──────────
-# 只读裁决文件(key_verdicts.jsonl,路径已定;首批行——E0 试运行批 10 条——已由 #1423 入仓),
-# 不碰证据索引、不跑融合、不抓任何链接 → 前置于 load_db(--keyed-scorecard 同律)。
+    # ── --keyed-verdict-readout(#1030 E4a / #1403)──────────
+    # 只读裁决文件(key_verdicts.jsonl,路径已定;首批行——E0 试运行批 10 条——已由 #1423 入仓),
+    # 不碰证据索引、不跑融合、不抓任何链接 → 前置于 load_db(--keyed-scorecard 同律)。
     from .. import key_verdicts as _kv
     try:
         res = _kv.readout(ctx.cfg.keyed_verdict_file or _kv.VERDICTS_FILE)
@@ -138,9 +138,9 @@ def keyed_verdict_readout(ctx: Ctx) -> int:
 
 def keyed_verdict_worklist(ctx: Ctx) -> int:
     from ..__main__ import _READONLY_HINT, _json_error
-# ── --keyed-verdict-worklist(#1404 E4b)──────────────────────
-# 只读证据索引与原始文件,不调 load_db()(与 --keyed-scorecard 同缝);
-# 零网络调用 —— 系统永远不抓链接,出处页由核对人自己打开(Q18/任务书)。
+    # ── --keyed-verdict-worklist(#1404 E4b)──────────────────────
+    # 只读证据索引与原始文件,不调 load_db()(与 --keyed-scorecard 同缝);
+    # 零网络调用 —— 系统永远不抓链接,出处页由核对人自己打开(Q18/任务书)。
     import ipdb._registry as _regmod
     from .. import key_verdict_worklist as _kvw
     try:

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 def gate(ctx: Ctx) -> int:
     from ..__main__ import gate_mirror_dir, gate_prod_host
-# ── T9 gate 族子命令(spec §3.1/§3.2; 镜像前置 S7)────────────
+    # ── T9 gate 族子命令(spec §3.1/§3.2; 镜像前置 S7)────────────
     # 接入关 CLI: ensure_gate_mirror(S7: 跑前镜像对齐, 失配拒跑
     # fail-closed)→ 测量对齐校验(终审 Issue-1: registry 数据目录与镜像
     # epoch 逐源比对, 失配拒跑 —— 镜像对齐了、测的却是本地 dev 数据

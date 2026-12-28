@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 def matrix_scan(ctx: Ctx) -> int:
     from ..__main__ import _ASSETS_ROOT_DEFAULT, _json_error
-# ── 矩阵现状扫描(Task 2, ADR 0003)──────────────────────
+    # ── 矩阵现状扫描(Task 2, ADR 0003)──────────────────────
     # --assets-dir 缺省同 run_readout(四层资产根, 跨 env 共享);只读
     # (lookup + 资产 + matrix.json)stdout 报告不落盘(stix 黑盒最小面
     # 同纪律);退出码 0/1/2 = 干净/有 pending/有 violation 或坏输入

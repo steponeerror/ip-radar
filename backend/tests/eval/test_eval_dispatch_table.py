@@ -14,9 +14,9 @@ from ipdb._eval.cli_config import build_parser
 
 
 # 非命令开关(action="store_true" 但不是一条命令):来自 cli_config.build_parser
-# 的全局开关(--json 输出形态、--include-self 采样开关、--allow-empty 语料开关、
-# -h 帮助),#2144 check1 明写死在这里。
-NON_COMMAND_SWITCHES = {"json", "include_self", "allow_empty", "help"}
+# 的全局开关(--json 输出形态、--include-self 采样开关、--allow-empty 语料开关),
+# #2144 check1 明写死在这里。(help 不是 store_true,不在此列。)
+NON_COMMAND_SWITCHES = {"json", "include_self", "allow_empty"}
 
 
 class _Boom:
@@ -50,6 +50,25 @@ def test_every_command_flag_has_a_row():
     none_rows = [r for r in M.COMMANDS if r.flag is None]
     assert len(none_rows) == 1, "flag=None 的缺省行必须恰有一行"
     assert M.COMMANDS[-1].flag is None, "缺省行必须在表尾"
+    # 反方向(评审 2154-r1):COMMANDS.flag 拼错的名字要等 main 跑到那行
+    # 才 AttributeError,这里把表里每个旗标兑回 parser 的 dest 集合兑住。
+    # 带值旗标(gate/sentinel/exclusive/keyed_overlap)不在 store_true 里,
+    # 正好由这条兜住。
+    cfg_flags = set(vars(build_parser().parse_args([])))
+    extra = {r.flag for r in M.COMMANDS if r.flag} - cfg_flags
+    assert not extra, f"COMMANDS.flag 不是 parser 的旗标: {sorted(extra)}"
+
+
+def test_value_flag_empty_string_is_explicit(monkeypatch, tmp_path):
+    """带值旗标空串也算「带了」(评审 2154-r1 P2):--sentinel "" 原链
+    is not None → 进 sentinel handler 报 no source named ''(rc=2);
+    不许落到表尾缺省单源行报 source required。gate 走同一谓词,不另测。"""
+    monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
+    # 空 sources:handler 查无此源;sentinel 行 needs_db=True,给 no-op load_db
+    registry = argparse.Namespace(sources=[], load_db=lambda: None)
+    with pytest.raises(SystemExit) as ei:
+        M.main(["--sentinel", ""], registry=registry)
+    assert ei.value.code == 2
 
 
 @pytest.mark.parametrize("argv", [
