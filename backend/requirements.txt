@@ -33,3 +33,4 @@ tzdata>=2026.6            # zoneinfo 真实依赖(#1688):_ops_notify/_alerts 用
                          # (2026-12-21 生产容器实测 dpkg -l tzdata = 2026f-0+deb13u1),
                          # 显式声明是为了不靠基础镜像的隐含包;数据缺失时
                          # ZoneInfoNotFoundError(_alerts.py 的设计 = 配置错误显式失败)
+numpy==2.5.5            # 段表建表路径(#2156,_segtable.py;加载路径 stdlib-only,查询不引入)

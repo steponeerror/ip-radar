@@ -63,6 +63,7 @@ lmdb==3.0.0
 makefun==1.16.0
 Markdown==3.11.4
 maxminddb==3.3.0
+numpy==2.5.5
 oauthlib==4.0.1
 jiter==0.20.1
 opentelemetry-api==1.46.2

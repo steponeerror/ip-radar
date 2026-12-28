@@ -67,9 +67,12 @@ from ipdb._hashretention._layout import (
     hash_key,
     hash_prefix,
     index_base,
+    clear_progress,
     lag_kind,
     lag_path,
+    progress_suffix,
     round_age_s,
+    write_progress,
     merge_max_day,
     merge_min_day,
     raw_dir,
@@ -107,6 +110,11 @@ def yield_enabled() -> bool:
     """#2170 锁让渡开关。缺省开;`IP_RADAR_RETENTION_YIELD` 恰好 `0` 关
     回全程独占(回退开关,与 _hook._CATCHUP_ENV 同形制)。"""
     return os.environ.get(_YIELD_ENV, "") != "0"
+
+# #2163:进度文件写节流(与 _lmdb._STAGE_HEARTBEAT_INTERVAL_S 同一 30 秒档)；
+# review-2168 r3 Finding 2:每轮第一次(prev 未采样)必写，之后才节流。
+# 进程级单写者(apply_round 持锁)。
+_LAST_PROGRESS_WRITE = 0.0
 
 # ---- verify 流式改写(#2060)的三个常量 ----
 _REC = struct.Struct("<IBII")   # 每条待核记录 13 字节:(键长组内名次, 键长, 原始起始行号, 条数)
@@ -449,6 +457,39 @@ def _latest_prior_raw(root: Path, source: str, day) -> Path | None:
     return priors[-1] if priors else None
 
 
+def _progress_checkpoint(root, source, round_s, report, prev, *,
+                         interval_s=None):
+    """#2163:归档循环的进度旁证——进度文件 30 秒至多一次原子写(间隔
+    常量与 _lmdb.heartbeat_stage 同源;interval_s 只给测试的缝)。写失败
+    只记 debug,不影响归档;返回本次采样作为下一次写的 prev(读方按
+    最近两次采样现算速率,见 _layout.progress_suffix)。"""
+    global _LAST_PROGRESS_WRITE
+    now = time.monotonic()
+    limit = _lmdb._STAGE_HEARTBEAT_INTERVAL_S \
+        if interval_s is None else interval_s
+    # review-2168 P1-1:每轮第一次(prev 还没采样)一定写;之后才节流。
+    # 旧判断「now - 0.0 < limit」依赖 time.monotonic() 的绝对值,CI 新
+    # 机器开机不足一个间隔时整轮一次都不写(测试红、生产行为随开机时长漂)。
+    if prev is not None and now - _LAST_PROGRESS_WRITE < limit:
+        return prev
+    _LAST_PROGRESS_WRITE = now
+    updated = fmt_round(datetime.now(timezone.utc))
+    try:
+        write_progress(root, {
+            "source": source, "round_at": round_s,
+            "archived_rows": report.rows,
+            "skipped_rows": report.already_applied,
+            "updated": updated,
+            "prev": prev,
+        })
+    except Exception as exc:         # noqa: BLE001 — 旁证坏不拦归档
+        _log.debug("hash-retention progress write failed: %s", exc)
+    # review-2168 r3 Finding 1:返回值与落盘记录同形(prev 由本返回值充当),
+    # 缺 skipped_rows 会让读方把整轮累计跳过数每个间隔多算一遍(速率编数)。
+    return {"archived_rows": report.rows, "skipped_rows": report.already_applied,
+            "updated": updated}
+
+
 class RetentionStore:
     """写面:每轮更新(拿锁 → 截掉文件末尾没写完的那一段 → 追加原始 → 更新索引 → 记账 → 压缩)。
 
@@ -475,7 +516,8 @@ class RetentionStore:
 
     def apply_round(self, source: str, round_at: datetime, rows,
                     *, epoch: int | None = None,
-                    epoch_probe: Callable[[], int | None] | None = None) -> RoundReport:
+                    epoch_probe: Callable[[], int | None] | None = None,
+                    progress_interval_s: float | None = None) -> RoundReport:
         """一轮:一个源刚提交的哈希行进哈希留存。rows 每项是 {"k": 标准写法, "e": 证据行}。
 
         rows 是迭代器,不先变成列表;round_at 不带时区当 UTC。异常一路抛出去
@@ -492,7 +534,10 @@ class RetentionStore:
         epoch_probe(#2170):键库纪元探针,让渡拿回后重探一次——让渡窗口
         里调用方可能又提交了新纪元(补播轮的真实动因),旧轮拿回后不许
         覆盖新轮的记录,收工不写「已归档」(yield_stopped=True)。None =
-        不探(老调用方,让渡照做,只少这一道守卫)。"""
+        不探(老调用方,让渡照做,只少这一道守卫)。
+
+        progress_interval_s(#2163,只给测试):进度文件写节流间隔秒数;
+        None = 模块常量(与 _lmdb.heartbeat_stage 同一 30 秒常量)。"""
         t0 = time.monotonic()
         # #2170 评审 P2-1:兜底判据的基准不是开轮时刻 t0,而是「上一次让渡
         # 的时刻」——拿回后刷新。不然满 1800 秒后每个批提交点都白让一次
@@ -512,6 +557,14 @@ class RetentionStore:
             # #1930:先平上一轮崩溃窗留下的旧旁证,再开本轮——写面持锁入口
             # 的唯一自愈点;只读路径(status/verify/查询)不调它,不写盘。
             _reconcile_count_sidecar(base)
+            # review-2168 r3 Finding 3:拿到排他锁时盘上若有进度文件必是上一
+            # 手留下的(硬杀时 clear_progress 跑不到)，在这里清一并覆盖同纪元
+            # 早退那一轮；review-2168 P2-2:不清则新一轮第一次心跳之前状态行
+            # 会拿旧文件拼进度段。
+            try:
+                clear_progress(root)
+            except OSError:
+                pass
             raw_file = raw_path(root, source, day)
             # 一遍流式扫描(修批 P2-4):找没写完的那一段 + 数行不 json.loads、不攒行
             scan = scan_raw(raw_file)
@@ -586,6 +639,10 @@ class RetentionStore:
                         max(self.map_size_start, int(meta.get("map_size") or 0)),
                         meta, batch_rows=self.batch_rows)
             grouper = _Grouper(rows)
+            # #2163:进度旁证——每轮第一次(prev 未采样)必写，之后才
+            # 节流(review-2168 r3 Finding 2)；prev = 上一次采样，读方按
+            # 最近两次现算速率。
+            progress_prev: dict | None = None
             try:
                 for gk, group in grouper.groups():
                     old0 = w.txn.get(hash_key(gk, sid), db=w.sdb)
@@ -596,6 +653,12 @@ class RetentionStore:
                         # (设计稿 §3.1(4));跳过分支也计心跳(大源续做
                         # 前几百万组不能静默)。
                         report.already_applied += len(group)
+                        # review-2168 P2-2:先写进度再发心跳——心跳出口读
+                        # 进度文件,顺序反了第一次心跳读到的是上个源 / 上
+                        # 轮崩过留下的旧记录。
+                        progress_prev = _progress_checkpoint(
+                            root, source, round_s, report, progress_prev,
+                            interval_s=progress_interval_s)
                         _lmdb.heartbeat_stage(
                             "archive", report.rows + report.already_applied)
                         continue
@@ -610,10 +673,14 @@ class RetentionStore:
                     _apply_group(w, sid, gk, group, round_ts, day_number(day),
                                  first_line, kind, ev_bytes)
                     report.rows += len(group)
+                    progress_prev = _progress_checkpoint(
+                        root, source, round_s, report, progress_prev,
+                        interval_s=progress_interval_s)
                     # #1987:归档段心跳(生产 codelake_hashes 372 万键归档
                     # 实测 >60min 零输出被静默线杀 ×3;节流在
-                    # heartbeat_stage 内部,父进程车道 / 播种线程无 sink
-                    # 时 no-op)。
+                    # heartbeat_stage 内部,父进程车道无 sink 时 no-op)。
+                    # review-2168 P2-2:先写进度再发心跳,出口读到的是本源
+                    # 刚写的记录。
                     _lmdb.heartbeat_stage("archive", report.rows)
                     if kind == "new":
                         report.new += 1
@@ -743,9 +810,19 @@ class RetentionStore:
                                     "in_progress registration left as-is", source)
                 except Exception:            # noqa: BLE001 — 死哨兵尽力而为
                     pass
+                # #2163:异常退出也清进度文件(清不掉不拦原异常上抛)。
+                try:
+                    clear_progress(root)
+                except OSError:
+                    pass
                 raise
             finally:
                 w.close()
+            # #2163:轮正常结束清进度文件(清不掉不影响归档)。
+            try:
+                clear_progress(root)
+            except OSError:
+                pass
             if writer is not None:
                 report.raw_lines = writer.lines
                 report.raw_bytes = raw_file.stat().st_size - raw_start
@@ -1074,6 +1151,10 @@ def status_report(root: Path | str) -> StatusReport:
                         lag_age_s=age_h, in_progress=journal_rec,
                         owner_alive=owner, now=now_dt)
         tag = _LAG_TAG.get(kind, "")
+        if kind in ("in_flight", "long_running"):
+            # #2163:状态行的进度段(与 db-status warnings 共用
+            # progress_suffix;无进度文件时这段是空串,行保持原样)。
+            tag += progress_suffix(root, name)
         if kind in ("behind", "interrupted", "long_running"):
             lagged_any = True            # 三种要报的状态才计退码
         lines.append(f"retention lag {name}: 键库纪元={keys_ep} "
