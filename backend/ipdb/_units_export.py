@@ -10,10 +10,10 @@
 <数据卷>/blocklist-units/ 下 units-<YYYY-MM-DD>.db 一晚一份、status.json
 每轮收尾原子写、.staging/ 只放扫描中的半成品。
 
-现成实现(设计稿第 1 节):标准库 sqlite3(只读打开 + 游标分批取)、
-csv;引擎现成的 _strkeys.iter_canonical_keys(流式遍历键库)、_registry
+现成实现(设计稿第 1 节):标准库 sqlite3(只读打开 + 游标分批取);
+引擎现成的 _strkeys.iter_canonical_keys(流式遍历键库)、_registry
 (源声明:类别、键型、署名、许可)、_lmdb._write_staged(原子写文件的
-同一套 syscall 顺序)。不装新包。
+同一套 syscall 顺序)。csv 由 U2 的路由层用,本模块不碰。不装新包。
 """
 from __future__ import annotations
 
@@ -124,13 +124,25 @@ def write_status(data_dir, status) -> None:
     """原子写状态文件:暂存 + fsync + os.replace,顺序照 _lmdb._write_staged。"""
     d = units_dir(data_dir)
     d.mkdir(parents=True, exist_ok=True)
-    _lmdb._write_staged(status_path(data_dir),
-                        json.dumps(status, ensure_ascii=False) + "\n")
+    # json 缺省把非 ASCII 转成 \uXXXX,文件纯 ASCII:_write_staged 打开
+    # 暂存文件不带 encoding,这样读回不依赖 locale(评审 F4)
+    _lmdb._write_staged(status_path(data_dir), json.dumps(status) + "\n")
 
 
 # ── 筛选条件 → 参数化 SQL ──────────────────────────────────
 
-_LIKE_TMPL = "(';' || {col} || ';') LIKE ?"   # 两头补分号,免前缀误中(#2135 6.2)
+# 两头补分号,免前缀误中(#2135 6.2);ESCAPE 挡住值里的 % 和 _ 被当
+# 通配——现役源名带下划线的不少(danmeuk_tor、tor_exits、codelake_hashes),
+# 值先过 _like_escape(评审 F3)
+_LIKE_TMPL = "(';' || {col} || ';') LIKE ? ESCAPE '\\'"
+
+
+def _like_escape(value):
+    """LIKE 参数值转义:\ % _ 各前置一个 \(配 _LIKE_TMPL 的 ESCAPE '\')。"""
+    return (value.replace("\\", "\\\\").replace("%", "\\%")
+            .replace("_", "\\_"))
+
+
 def _validate_filters(filters):
     """明显不对的值就地报 ValueError(U2 还会在路由层先核词表)。"""
     if not isinstance(filters, dict):
@@ -155,7 +167,7 @@ def _validate_filters(filters):
     for c in countries:
         if not re.fullmatch(r"[A-Z]{2}", c):
             raise ValueError(f"country codes must be two uppercase letters, got {c!r}")
-    for a in filters.get("asns") or () :
+    for a in filters.get("asns") or ():
         if not a.isdigit():
             raise ValueError(f"asns must be digit strings, got {a!r}")
     if not isinstance(filters.get("include_cidr", True), bool):
@@ -176,7 +188,7 @@ def build_ip_query(filters):
         if vals:
             where.append("(" + " OR ".join(
                 [_LIKE_TMPL.format(col=col)] * len(vals)) + ")")
-            params.extend(f"%;{v};%" for v in vals)
+            params.extend(f"%;{_like_escape(v)};%" for v in vals)
     mc = filters.get("min_confidence", 0)
     if mc > 0:
         where.append("confidence >= ?")
@@ -245,14 +257,14 @@ _NO_ATTRIBUTION_SUFFIX = " (no attribution recorded for this source)"
 
 
 def attribution_entries(names):
-    """每个源一条 {source, name, url, data_license, text};数据取
+    """每个源一条 {source, name, url, data_license, text, license_note};数据取
     _registry.default.find_source 的 attribution / data_license 类声明
     (与查询结果 CSV 署名行、STIX 署名同一出处)。源不在登记表或缺
     name / url 的,name 给占位文案,其余 None。"""
     entries = []
     for name in names:
         entry = {"source": name, "name": None, "url": None,
-                 "data_license": None, "text": None}
+                 "data_license": None, "text": None, "license_note": None}
         src = _registry.find_source(name)
         attr = getattr(src, "attribution", None) if src is not None else None
         if src is not None and isinstance(attr, dict) \
@@ -261,6 +273,7 @@ def attribution_entries(names):
             entry["url"] = attr["url"]
             entry["data_license"] = getattr(src, "data_license", None)
             entry["text"] = attr.get("text")
+            entry["license_note"] = attr.get("license_note")
         else:
             entry["name"] = f"{name}{_NO_ATTRIBUTION_SUFFIX}"
         entries.append(entry)
@@ -287,6 +300,8 @@ def header_lines(*, kind, table_date, generated_at, filters_text, names):
             lines.append(f"License: {e['data_license']}")
         if e["text"]:
             lines.append(e["text"])
+        if e["license_note"]:
+            lines.append(e["license_note"])   # 源自己写的限制句,如仅限非商用
     return lines
 
 
