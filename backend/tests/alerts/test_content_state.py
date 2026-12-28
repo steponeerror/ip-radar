@@ -170,7 +170,7 @@ def test_backfill_idempotent_and_never_overwrites_live_state(tmp_path,
     (7, 24, 72.0),       # 声明 24h(#1639 七源):max(72, 72)
     (2, None, 144.0),    # 2 天档
     (3, None, 216.0),    # 3 天档
-    (4, None, 288.0),    # myip_ms
+    (4, None, 288.0),    # 4 天档(原 myip_ms,源随 #1802 撤出)
     (7, None, 504.0),    # 7 天档(protonvpn/cdn_edges/root_servers)
     (14, None, 1008.0),   # 14 天档(原 iptoasn,源随 #1845 撤出)
 ])
@@ -205,10 +205,10 @@ def _snap(name, unchanged_h=None, fetches=0, stale_days=7,
 def test_frozen_fires_past_line_with_two_fetches(alerts_db):
     from ipdb import _alerts
     msg = _alerts.evaluate(
-        [_snap("myip_ms", unchanged_h=21.1 * 24, fetches=7, stale_days=4)],
+        [_snap("dataplane", unchanged_h=21.1 * 24, fetches=7, stale_days=4)],
         now=time.time())
     assert msg is not None
-    assert "上游冻结" in msg["body"] and "myip_ms" in msg["body"]
+    assert "上游冻结" in msg["body"] and "dataplane" in msg["body"]
     assert "7 次" in msg["body"] and "21.1d" in msg["body"]
 
 

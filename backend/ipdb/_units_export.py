@@ -116,7 +116,10 @@ def read_status(data_dir=None) -> dict:
     except (json.JSONDecodeError, ValueError, OSError) as e:
         return {"schema": SCHEMA, "available": False,
                 "error": f"status.json unreadable: {e}"}
-    data["available"] = True
+    # available:只在键缺失或不是布尔时才补 True —— 失败夜编排器写的
+    # false 不得被读方覆盖(review-2145 F1 / OCR-2145-1)
+    if not isinstance(data.get("available"), bool):
+        data["available"] = True
     return data
 
 

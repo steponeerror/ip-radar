@@ -60,17 +60,41 @@ def _report(incident: str, mechanism: str, defense: str, checks: list[dict],
 def replay_myip_ms_8888() -> dict:
     """公共服务解析器被列表源单源指控 → 载入期 infra 排除应消解。
 
-    防线(读码证实):myip_ms.py infra_noise_filter=True(IpListSource
+    防线(读码证实):列表源 infra_noise_filter=True(IpListSource
     车道)→ _rebuild_tail.InfraNoiseGate.blocks → _infra_filter.
     is_infra_noise(curated 单址集,真源 _curated_infra.CURATED_CSV,#466 卡
     15 起名单住跨源小模块)。
+
+    夹具源注:历史事故源 = myip_ms(2026-10-24);myip_ms 已于
+    2026-12-28 撤源(#1802,上游 2026-11-09 起停更),回放改用只给
+    回放用的合成列表源——同名同形(裸 IP 行、infra_noise_filter=True),
+    机制形状不变,防线钉的仍是「单源指控被载入期排除」这个形状而非
+    具体源名。
     """
-    from .._sources.myip_ms import MyipMsSource
+    from .._sources._base import IpListSource
+
+    class _MyipMsLike(IpListSource):
+        name = "myip_ms"
+        data_license = "LicenseRef-MyipMs-Copyright-Only"
+        attribution = {"name": "myip.ms", "url": "https://myip.ms"}
+        category = "threat"
+        url = "https://myip.ms/files/blacklist/htaccess/latest_blacklist.txt"
+        filename = "myip_ms"
+        fields = ("is_malicious",)
+        classification_type = "blacklist"
+        verdict = "malicious"
+        stale_days = 4
+        reliability = 0.55
+        provenance_tier = "B"
+        authoritative_for = ()
+        honeypot_methodology = False
+        infra_noise_filter = True
+
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
         # 落盘形状 = download() 安装的归一化产物(parse_raw 输出,裸 IP 行)
         (d / "myip_ms").write_text(f"8.8.8.8\n{_CTRL}21\n", encoding="utf-8")
-        s = MyipMsSource(data_dir=d)
+        s = _MyipMsLike(data_dir=d)
         n = s.rebuild()
         checks = [
             _chk("incident_ip_excluded_at_load", n == 1,
@@ -86,7 +110,7 @@ def replay_myip_ms_8888() -> dict:
     return _report(
         "myip-ms-8888",
         "公共解析器 8.8.8.8 被 myip_ms 单源指控 → 惡意误报(2026-10-24,#183)",
-        "infra_noise_filter=True(myip_ms.py)+ _rebuild_tail.InfraNoiseGate"
+        "infra_noise_filter=True(列表源声明)+ _rebuild_tail.InfraNoiseGate"
         " + _infra_filter.curated_infra_addresses(_curated_infra.CURATED_CSV 单真相)",
         checks)
 

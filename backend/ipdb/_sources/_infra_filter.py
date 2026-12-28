@@ -1,7 +1,8 @@
 """载入期基础设施噪声过滤(issue #183;ADR 0008 8.8.8.8/114DNS 事故整改)。
 
 事故:myip_ms(8.8.8.8)/ziyadnz+cps(114.114.114.114 假印证)把公认公共
-基础设施打成惡意。哲学 = ADR 0001 ip2proxy 资产弃权同族:「是基础设施」
+基础设施打成惡意(myip_ms 已于 2026-12-28 撤源 #1802,事故与防线机制
+留档)。哲学 = ADR 0001 ip2proxy 资产弃权同族:「是基础设施」
 是属性不是滥用指控;判例在册 = _eval/verdict.py MIXED 杠杆第一项
 「tighten the source's load-time noise filter」。
 
