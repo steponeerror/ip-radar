@@ -10,7 +10,6 @@
 - 导出互斥:同进程同时只允许一个进入。
 """
 import json
-import re
 import sqlite3
 from pathlib import Path
 

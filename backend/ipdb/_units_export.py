@@ -18,7 +18,6 @@ csv;引擎现成的 _strkeys.iter_canonical_keys(流式遍历键库)、_registry
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
 import threading
@@ -132,9 +131,6 @@ def write_status(data_dir, status) -> None:
 # ── 筛选条件 → 参数化 SQL ──────────────────────────────────
 
 _LIKE_TMPL = "(';' || {col} || ';') LIKE ?"   # 两头补分号,免前缀误中(#2135 6.2)
-_SET_COLS = {"classes", "sources"}
-
-
 def _validate_filters(filters):
     """明显不对的值就地报 ValueError(U2 还会在路由层先核词表)。"""
     if not isinstance(filters, dict):
