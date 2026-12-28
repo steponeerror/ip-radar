@@ -1,0 +1,127 @@
+"""月轮「待退役清单」节渲染用例(#2185,#2150-b3;只读不改权重)。
+
+数据面(裁决 2026-12-29):表1 = 在飞条目(`_ops_items.list_items` 过滤
+`probe_class == "retire_line"` 或 `cause_group == "redundancy"`,缺省只列
+active);表2 = 探针 state.json 探过的源(最近独占率/探测日期,独占率升序)
++ 记分卡冗余度 ≥ 0.9 的补充行。夹具形状照 list_items/_load_state 现产。
+"""
+import json
+
+import pytest
+
+from ipdb._eval.monthly import compose_monthly_md, render_retire_lines
+
+
+def _item(source, probe_class, error_signature, status="active",
+          severity="high", cause_group="staleness"):
+    return {"id": f"2026-12-01-item-{source[:10]}",
+            "action": "disable_source",
+            "args": {"source": source},
+            "evidence": {"observed_at": "2026-12-01T00:00:00Z"},
+            "impact": "x", "rollback": "x",
+            "dedup_key": {"source": source, "probe_class": probe_class,
+                          "error_signature": error_signature},
+            "severity": severity, "cause_group": cause_group,
+            "status": status}
+
+
+def _probe_state():
+    return {
+        "alpha_feed": {"hash": "a", "last_ts": "2026-12-28T03:00:00Z",
+                       "history": [{"ts": "2026-12-28T03:00:00Z",
+                                    "rate": 0.10}]},
+        "beta_feed": {"hash": "b", "last_ts": "2026-12-28T04:00:00Z",
+                      "history": [{"ts": "2026-12-28T04:00:00Z",
+                                   "rate": 0.50}]},
+    }
+
+
+def _compose(retire_lines):
+    return compose_monthly_md(
+        {}, [], [], [], [], {}, retire_lines=retire_lines)
+
+
+def test_section_lists_active_items_and_two_tables():
+    items = [
+        _item("stale_src", "retire_line", "content_90d"),
+        _item("dup_src", "exclusive_probe", "exclusive_rate_low",
+              severity="medium", cause_group="redundancy"),
+        _item("old_src", "retire_line", "content_90d", status="done"),
+        _item("gone_src", "exclusive_probe", "exclusive_rate_low",
+              status="dismissed", cause_group="redundancy"),
+        _item("napped_src", "retire_line", "stale_90d", status="snoozed"),
+    ]
+    lines = render_retire_lines(items, _probe_state(),
+                                oc_latest={"big_src": 0.95})
+    md = _compose(lines)
+    assert "## 待退役清单" in md
+    # 表1:在飞条目(缺省只列 active),依据列 = error_signature 原文 + 中文注
+    assert "stale_src" in md and "content_90d" in md
+    assert "dup_src" in md and "exclusive_rate_low" in md
+    # 终态条目不列
+    assert "old_src" not in md
+    assert "gone_src" not in md
+    # snoozed 不逐条展开,节末缓期计数一行
+    assert "napped_src" not in md
+    assert "另有 1 条已缓期" in md
+    # 表2:探测过的源按独占率升序(0.10 的 alpha_feed 在 0.50 的 beta_feed 前)
+    ia, ib = md.index("alpha_feed"), md.index("beta_feed")
+    assert ia < ib
+    assert "2026-12-28T03:00:00Z" in md
+    # 补充行:记分卡冗余度 ≥0.9、不在表2主体 → 独占率格「—」+ 达标标注
+    big = md.index("big_src")
+    assert big > ib
+    assert "冗余度" in md[md.index("\n", big) - 40:md.index("\n", big) + 40]
+    # 节首交代两个数来自两处
+    assert "探针" in md and "记分卡" in md
+
+
+def test_probed_and_high_oc_source_single_row():
+    items = []
+    lines = render_retire_lines(items, _probe_state(),
+                                oc_latest={"beta_feed": 0.93})
+    md = _compose(lines)
+    assert md.count("beta_feed") == 1
+    assert "0.50" in md or "50.0%" in md
+    assert "冗余度" in md
+
+
+def test_no_section_when_kwarg_absent():
+    # schema-stable:不传 retire_lines 不出节(既有调用零变化)
+    assert "待退役清单" not in compose_monthly_md({}, [], [], [], [], {})
+
+
+def test_empty_state_fallback_sentence():
+    lines = render_retire_lines([], {}, oc_latest=None)
+    md = _compose(lines)
+    assert "## 待退役清单" in md
+    assert "无" in md
+    # 兜底一句,不留空节(表头也不出)
+    assert "|" not in md.split("## 待退役清单", 1)[1]
+
+
+def test_render_is_readonly_zero_tree_writes(tmp_path, monkeypatch):
+    # 门 3:渲染路径不调 create_item、ops 树零写入
+    from ipdb import _ops_items
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(_ops_items, "create_item",
+                        lambda **kw: (_ for _ in ()).throw(
+                            AssertionError("渲染路径不得开条目")))
+    from ipdb import _admission_probe
+    # 先建树(生产里 ops 树恒在),快照后整条渲染链零写入
+    _ops_items.list_items()
+    _admission_probe.artifacts_dir()
+    snap = {p: p.read_bytes() for p in sorted(tmp_path.rglob("*"))
+            if p.is_file()}
+    items = _ops_items.list_items()
+    state = _admission_probe._load_state()
+    lines = render_retire_lines(items, state, oc_latest=None)
+    md = _compose(lines)
+    assert "## 待退役清单" in md
+    after = {p: p.read_bytes() for p in sorted(tmp_path.rglob("*"))
+             if p.is_file()}
+    assert after == snap
+
+
+if __name__ == "__main__":
+    pytest.main([__file__])

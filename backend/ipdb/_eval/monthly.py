@@ -847,6 +847,94 @@ def _fmt_hist(h) -> str:
     return "—" if not h else ", ".join(f"{k}:{v}" for k, v in h.items())
 
 
+# 待退役清单冗余度达标线(design-admission.md 第二部分·切片 3:
+# 「记分卡冗余度 ≥0.9 的源」收进清单;只读不改权重,#2150-b3)
+RETIRE_OC_FLOOR = 0.9
+
+# 依据列中文注(error_signature 原文可 grep 条目文件 = 证据;注只帮读,
+# 主会话裁决 2026-12-29 第 2 条)。来源 = _ops_detectors.run_retire_line_detector
+# 与 _admission_probe._open_redundancy_item 的产条口径。
+_RETIRE_SIG_NOTES = {
+    "content_90d": "内容哈希 90 天未变",
+    "stale_90d": "数据超自身过期线 90 天",
+    "exclusive_rate_low": "连续 3 次独占率低于 25%",
+}
+
+
+def render_retire_lines(items: list[dict], probe_state: dict,
+                        *, oc_latest: dict[str, float] | None = None,
+                        include_snoozed: bool = False) -> list[str]:
+    """待退役清单节正文(#2185,#2150-b3;design-admission 切片 3,
+    checkpoint R3=a;只读汇总,不开/关条目、不改权重)。
+
+    表1 = 在飞条目:probe_class == "retire_line" 或 cause_group ==
+    "redundancy"(retire_line 的 cause_group 是 staleness,不能按族过滤);
+    缺省只列 active,snoozed 只进节末「另有 N 条已缓期」计数一行
+    (主会话裁决 2026-12-29 第 3 条;include_snoozed=True 逐条展开)。
+    表2 = 被探测过的源(probe state.json 每源 history 最近一条的独占率
+    与探测日期,独占率升序,接近线下的排前面)+ 记分卡冗余度 ≥
+    RETIRE_OC_FLOOR 且不在表2主体的补充行(独占率格「—」;同源两处
+    命中只出一行,主会话裁决 2026-12-29 第 2 条回执)。全部空 → 兜底
+    一句,不留空节。纯函数,零写盘。"""
+    flagged = [it for it in items
+               if it.get("dedup_key", {}).get("probe_class") == "retire_line"
+               or it.get("cause_group") == "redundancy"]
+    active = [it for it in flagged if it.get("status") == "active"]
+    napped = sum(1 for it in flagged if it.get("status") == "snoozed")
+    if include_snoozed:
+        active = [it for it in flagged if it.get("status") in
+                  ("active", "snoozed")]
+    flagged_srcs = {it.get("dedup_key", {}).get("source") for it in flagged}
+    out = ["## 待退役清单", "",
+           "被标记条目的「依据」是条目文件里的 error_signature 原文"
+           "(可 grep);中文注只帮读。表2 的独占率来自准入探针读数"
+           "(state.json),冗余度来自月轮记分卡,两处口径独立。", ""]
+    if active:
+        out += ["### 被标记条目", "",
+                "| 源 | 依据 | 条目号 |", "|---|---|---|"]
+        for it in active:
+            sig = it.get("dedup_key", {}).get("error_signature", "—")
+            note = _RETIRE_SIG_NOTES.get(sig, "")
+            out.append(f"| {it['dedup_key']['source']} | {sig}"
+                       + (f"({note})" if note else "")
+                       + f" | {it['id']} |")
+    probed = []
+    for name, ent in (probe_state or {}).items():
+        if name in flagged_srcs:   # 表2 = 其余源;已标记的不重复出(#2185 裁决 1)
+            continue
+        hist = (ent.get("history") or []) if isinstance(ent, dict) else []
+        if hist and isinstance(hist[-1], dict):
+            probed.append((name, hist[-1].get("rate"),
+                           hist[-1].get("ts", "—")))
+    probed.sort(key=lambda t: (t[1] if isinstance(t[1], (int, float))
+                               else float("inf"), t[0]))
+    extra = sorted((name, v) for name, v in (oc_latest or {}).items()
+                   if isinstance(v, (int, float)) and v >= RETIRE_OC_FLOOR
+                   and name not in {n for n, *_ in probed}
+                   and name not in flagged_srcs)
+    body_rows = (active or probed or extra)
+    if not body_rows:
+        tail = (f"(本轮无在飞待退役条目、无探测读数、无冗余度达标源;"
+                f"另有 {napped} 条已缓期)" if napped else
+                "(本轮无在飞待退役条目、无探测读数、无冗余度达标源)")
+        return out + [tail]
+    if probed or extra:
+        out += ["", "### 被探测过的源(独占率从低到高;接近线下的排前面)", "",
+                "| 源 | 最近独占率 | 探测日期 | 备注 |", "|---|---|---|---|"]
+        for name, rate, ts in probed:
+            note = "" if name not in (oc_latest or {}) else (
+                f"冗余度≥{RETIRE_OC_FLOOR:.0%}"
+                f"({(oc_latest or {})[name] * 100:.1f}%)")
+            cell = f"{rate:.1%}" if isinstance(rate, (int, float)) else "—"
+            out.append(f"| {name} | {cell} | {ts} | {note} |")
+        for name, v in extra:
+            out.append(f"| {name} | — | — | "
+                       f"冗余度≥{RETIRE_OC_FLOOR:.0%}({v * 100:.1f}%) |")
+    if napped:
+        out += ["", f"另有 {napped} 条已缓期(snoozed),未逐条展开。"]
+    return out
+
+
 def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                        action_items: list[ActionItem],
                        scorecard_rows: list[tuple],
@@ -863,7 +951,8 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                        eval_excluded_names: list[str] | None = None,
                        skip_private_names: list[str] | None = None,
                        keyed_lines: list[str] | None = None,
-                       face_lines: list[str] | None = None) -> str:
+                       face_lines: list[str] | None = None,
+                       retire_lines: list[str] | None = None) -> str:
     """组装月轮报告 v2 markdown。头块 = 环境指纹 + 语料版本/指纹逐层 +
     S12/S17 换版注记(仅稳定层指纹实变才出, F2 趋势纪律; 共识代理层=
     滚动语料豁免, 声明行交代)+ S6 年度递减计数 +
@@ -887,7 +976,10 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
     由 render_keyed_evidence / render_keyed_r_compare / 脚注或哨兵句
     出,缺件不冒充读数)/采样面口径节(#1674 PR-C,face_lines 缺省
     None 不出 schema-stable;run_readout 恒传——本轮面、长记忆一次性
-    变化口径与对照期结束判据,缺对照件渲染哨兵)。F1: 无任何总分列。"""
+    变化口径与对照期结束判据,缺对照件渲染哨兵)/待退役清单节(#2185
+    #2150-b3,retire_lines 缺省 None 不出 schema-stable;run_readout
+    恒传——只读汇总在飞 retire_line/redundancy 条目与探针/记分卡冗余
+    读数,不开/关条目不改权重)。F1: 无任何总分列。"""
     lines: list[str] = ["# 月轮读数报告 v2", ""]
     lines.append(f"- 环境指纹(eval_env): {header_meta.get('eval_env', '—')}")
     corpus = header_meta.get("corpus") or {}
@@ -1054,6 +1146,11 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
         # 器出,正文行由 render_keyed_evidence / render_keyed_r_compare /
         # render_keyed_footnotes(或哨兵句)出,不冒充读数
         lines += ["", "## 域名 / 网址 / 文件哈希的证据", "", *keyed_lines]
+    if retire_lines:
+        # 待退役清单节(#2185,#2150-b3): 记分卡之后、诊断层统计之前;
+        # 只读汇总(设计切片 3 / checkpoint R3=a,测量建言人裁终局),
+        # 标题在本组合器出,正文行由 render_retire_lines 出(keyed 同律)
+        lines += ["", *retire_lines]
 
     lines += ["", "## 诊断层统计(Q22)+ 锚对 OC(S24)", "",
               *consensus_diag_lines]
