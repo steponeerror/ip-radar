@@ -120,8 +120,11 @@ def archive_source_keys(source, *, root=None, round_at=None,
     st = store if store is not None else RetentionStore(target_root)
     now = round_at if round_at is not None else datetime.now(timezone.utc)
     try:
+        # #2170:键库纪元探针——让渡拿回后重探,纪元推进就收工不覆盖
+        # 新轮的记录(设计 §4 步骤④的守卫;probe 只读 ptr,便宜)。
         report = st.apply_round(source_name, now, _iter_hash_rows(base),
-                                epoch=epoch)
+                                epoch=epoch,
+                                epoch_probe=lambda: _lmdb.read_ptr(base))
     except Exception as exc:         # noqa: BLE001 — 接住一切运行时异常,
         # 不挡源重建(KeyboardInterrupt / SystemExit 是 BaseException,不吞)
         err_tail = f"{type(exc).__name__}: {exc}"[-300:]

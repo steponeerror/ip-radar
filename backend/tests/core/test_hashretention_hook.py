@@ -363,7 +363,7 @@ def test_case14_apply_failure_does_not_block_rebuild_and_records_three_traces(
     assert n1 > 0
     assert read_meta(root)["sources"]["fakekeys"]["epoch"] == 1
 
-    def boom(self, source, round_at, rows, *, epoch=None):
+    def boom(self, source, round_at, rows, *, epoch=None, **_kw):
         raise RuntimeError("disk full")
 
     mp = pytest.MonkeyPatch()
@@ -451,7 +451,7 @@ def test_compaction_failure_does_not_record_lag(tmp_path, monkeypatch):
     record_lag(root, "fakekeys", 9, "old failure", at=FIXED_NOW)
     assert lag_path(root).exists()
 
-    def fake_apply(self, source, round_at, rows, *, epoch=None):
+    def fake_apply(self, source, round_at, rows, *, epoch=None, **_kw):
         return RoundReport(source=source, round_at=round_at, rows=1,
                            compaction_failed=True)
 

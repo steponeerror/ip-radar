@@ -42,6 +42,114 @@ _log = logging.getLogger(__name__)
 LOCK_WAIT_S = 600.0
 LOCK_POLL_S = 0.2
 BATCH_COMMIT = 50_000      # 索引压实拷贝批大小
+WANT_FILE = "lock.want"    # 等锁登记(#2170):等锁方轮询前写,持锁方在批提交点看它决定让不让
+
+
+def _want_path(root: Path) -> Path:
+    return Path(root) / WANT_FILE
+
+
+def _write_want(root: Path) -> None:
+    """等锁登记(#2170):等锁方在每次重试前把自己的 pid + 时刻写进
+    <root>/lock.want,拿到锁(含让渡后拿回)或等超时删掉。best-effort
+    (同 _write_lock_owner 的 P2-1 口径):写失败只影响让渡判断的灵敏度,
+    持锁方看不到登记就不让,不多等不少等。进程死登记残留——_waiter_waiting
+    探活兜住,不另做 stale 清理。"""
+    import threading
+    try:
+        _want_path(root).write_text(
+            f"pid={os.getpid()} thread={threading.current_thread().name} "
+            f"since={datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
+            encoding="utf-8")
+    except OSError as exc:
+        _log.debug("hash-retention want-file write failed on %s: %s", root, exc)
+
+
+def _clear_want(root: Path) -> None:
+    """清等锁登记(#2170):拿到锁 / 等超时时调;best-effort。"""
+    try:
+        _want_path(root).unlink()
+    except OSError:
+        pass
+
+
+def _waiter_waiting(root: Path) -> bool:
+    """有人等锁吗(#2170)?want 文件里有活进程的登记才算——登记进程
+    已死(被杀在等锁路上)当没有人等,持锁方不为幽灵让渡。登记里是
+    自己的 pid 时返回 False(持锁方自己刚清掉登记的窗口内误读),防御性。"""
+    try:
+        raw = _want_path(root).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    m = re.search(r"pid=(\d+)", raw)
+    if not m:
+        return False
+    pid = int(m.group(1))
+    if pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)          # 探活:死进程 ProcessLookupError;活进程别家时 PermissionError
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+class LockHandle:
+    """exclusive 交给持锁方的中途放锁手柄(#2170):归档轮在批提交点用
+    waiter_waiting() 探等锁方、yield_lock() 放锁再拿回。不用它的调用方
+    行为与旧版逐字节相同(exclusive 照旧整段持锁)。"""
+
+    def __init__(self, root: Path, fd: int, owner: str | None, wait_s: float):
+        self._root = root
+        self._fd = fd
+        self._owner = owner
+        self._wait_s = wait_s
+
+    def waiter_waiting(self) -> bool:
+        return _waiter_waiting(self._root)
+
+    @contextmanager
+    def yield_lock(self):
+        """放锁再拿回(#2170 设计 §4 步骤③):flock UN 放锁(持锁登记由
+        调用方先清——放锁前须已关写环境,这是调用方的契约),然后照
+        exclusive 的口径不带等待地试拿回、被抢走就轮询等,最多 wait_s,
+        等不到 RetentionBusy。拿回后重写持锁登记。等待期间自己也写
+        want 登记(拿回窗口内我们确实是等锁方)。放锁后先让窗口(见上),
+        fd 归 exclusive 所有,本手柄只 flock UN / LOCK_EX,不 close。"""
+        import fcntl
+        try:
+            fcntl.flock(self._fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        # 让渡要有意义:UN 后立刻 NB 重拿,空窗只有微秒级,等锁方 0.2s
+        # 轮询永远赶不上——让渡形同虚设。先给已经在等的方一个真实窗口:
+        # 等 want 登记消失(拿到锁的方会清)或 2×LOCK_POLL_S 兑底。
+        give_deadline = time.monotonic() + 2 * LOCK_POLL_S
+        while _waiter_waiting(self._root) and time.monotonic() < give_deadline:
+            time.sleep(0.02)
+        deadline = time.monotonic() + self._wait_s
+        while True:
+            try:
+                fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    raise RetentionError(
+                        f"lock {self._root / 'lock'} re-acquire failed: "
+                        f"errno {exc.errno}") from exc
+                if time.monotonic() >= deadline:
+                    _clear_want(self._root)
+                    elapsed = self._wait_s - (deadline - time.monotonic())
+                    raise RetentionBusy(
+                        f"hash-retention lock busy after yield + {elapsed:.1f}s: "
+                        f"{self._root} (held by {_lock_owner_desc(self._root)})") from None
+                _write_want(self._root)
+                time.sleep(LOCK_POLL_S)
+        _clear_want(self._root)
+        _write_lock_owner(self._fd, self._owner)
+        yield
 
 
 def _write_lock_owner(fd: int, owner: str | None = None) -> str:
@@ -124,6 +232,7 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S,
                 break
             except OSError as exc:
                 if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    _clear_want(root)   # #2170:不重试的失败也摘登记
                     raise RetentionError(
                         f"lock {root / 'lock'} failed: errno {exc.errno} "
                         f"({os.strerror(exc.errno) if exc.errno is not None else 'unknown'})"
@@ -131,13 +240,16 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S,
                 if time.monotonic() >= deadline:
                     # 评审 1898 P2-5:「等了多少秒」报实测,且全文只出现一次
                     elapsed = wait_s - (deadline - time.monotonic())
+                    _clear_want(root)   # #2170:等超时方清自己的等锁登记
                     raise RetentionBusy(
                         f"hash-retention lock busy after {elapsed:.1f}s: {root}"
                         f" (held by {_lock_owner_desc(root)})") from None
+                _write_want(root)   # #2170:等锁方每次重试前登记「我要锁」
                 time.sleep(LOCK_POLL_S)
         acquired = True
+        _clear_want(root)       # #2170:拿到锁就摘等锁登记
         _write_lock_owner(fd, owner)
-        yield
+        yield LockHandle(root, fd, owner, wait_s)
     finally:
         # 评审 1898 P1-1:只有真正拿到锁的一方才许清登记。超时方(RetentionBusy)
         # 的 fd 与持锁者指向同一 inode,ftruncate 不需要持锁也能清——若无条件清,

@@ -174,9 +174,10 @@ def round_age_s(journal, now) -> float | None:
 
 def lag_kind(*, keys_epoch, archived_epoch, lag_age_s, in_progress,
              owner_alive, now=None) -> str:
-    """逐源留档状态(#1999 单元 A),七种细分状态之一:
+    """逐源留档状态(#1999 单元 A),八种细分状态之一:
     "synced" | "grace" | "in_flight" | "behind" | "interrupted" |
-    "long_running" | "anomaly"。
+    "long_running" | "yielding" | "anomaly"(yielding = #2170 让渡:属主
+    活着、登记 yielding = 在等锁拿回)。
     口径出处:#1995 的 db-status warnings(_hook._lag_warning_line_impl,
     本票抽出不改语义),给 _hook 的 warnings 与 /api/sources、_store 的
     命令行 status(#2000)共用。放在本模块:两个消费方都已在模块级
@@ -196,6 +197,10 @@ def lag_kind(*, keys_epoch, archived_epoch, lag_age_s, in_progress,
         if owner_alive is False:
             return "interrupted"
         if owner_alive is True:
+            # #2170:属主在批间让渡窗口(登记 yielding = 在锁等待里)——
+            # 不算 long_running(归档没卡,是在让人)也不算落后,单列。
+            if isinstance(in_progress, dict) and in_progress.get("yielding"):
+                return "yielding"
             age = round_age_s(in_progress, now)
             if age is not None and age > ROUND_TOO_LONG_S:
                 return "long_running"
