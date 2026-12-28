@@ -1,0 +1,24 @@
+name: ipradar-blocklist
+services:
+  blocklist-exporter:
+    image: ipradar:latest
+    user: "10001:10001"
+    profiles: ["export"]
+    mem_limit: 320m
+    restart: "no"
+    init: true
+    entrypoint: ["python"]
+    working_dir: /repo
+    command: >
+      /repo/generate_blocklist.py --engine-path /app/backend --data-dir /app/data
+      --units-dir /out/blocklist-units --max-rss-mb 256
+    environment:
+      IP_RADAR_DATA_DIR: /app/data
+    volumes:
+      - .:/repo:ro
+      - blocklist-engine-data:/app/data:ro
+      - blocklist-engine-data:/out
+volumes:
+  blocklist-engine-data:
+    name: ${IPRADAR_DATA_VOLUME:-ip-lookup-tool_ipradar-data}
+    external: true

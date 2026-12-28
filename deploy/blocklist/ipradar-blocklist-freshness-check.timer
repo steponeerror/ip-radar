@@ -1,0 +1,13 @@
+# 每天 23:30 UTC 查一次扫描轮断更(#2135 U1b;21:30 那轮预计已完成)。
+# 安装:拷到 /etc/systemd/system/ 后 systemctl daemon-reload
+#   && systemctl enable --now ipradar-blocklist-freshness-check.timer
+[Unit]
+Description=ipradar blocklist freshness check timer (23:30 UTC)
+
+[Timer]
+OnCalendar=*-*-* 23:30:00 UTC
+Persistent=true
+Unit=ipradar-blocklist-freshness-check.service
+
+[Install]
+WantedBy=timers.target
