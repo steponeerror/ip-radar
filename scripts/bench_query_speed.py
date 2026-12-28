@@ -484,10 +484,58 @@ def _data_section(registry, data_dir: Path, marker: Path) -> dict:
     }
 
 
+def measure_probe_impact(registry, ips, *, rounds: int = 2) -> dict:
+    """#2176:量准入探针对单查的影响。探针常驻线程跑 exclusive.run
+    (纯读),不碰查询路径;本段同一进程里边跑探针边计时同一批 IP,
+    与探针关闭时的同键读数并列。预期无感;有感(>10%)就报主会话。
+    对照源缺 binarydefense raw / 无其他可用 feed 时不跑,如实记原因。
+    只读:exclusive.run 不写盘,writes_seen 自证不破。"""
+    import threading
+    from ipdb._eval.exclusive import run as exclusive_run
+    from ipdb._admission_probe import pool_lookup
+    have = [s for s in registry.enabled_sources()
+            if getattr(s, "_path", None) and Path(s._path).is_file()]
+    ctrl = next((s for s in have if s.name == "binarydefense"), None)
+    feed = max((s for s in have if s is not ctrl),
+               key=lambda s: Path(s._path).stat().st_size, default=None)
+    if ctrl is None or feed is None:
+        return {"ran": False,
+                "note": "binarydefense raw 或候选 feed 缺失,探针段未跑"}
+    off = [_stats_from_ns(_timed_lookups(registry, ips))
+           for _ in range(rounds)]
+    off_p50 = round(statistics.median(r["p50_ms"] for r in off), 4)
+    err: list[str] = []
+
+    def _probe():
+        try:
+            # OCR-2178-r1-2:与 probe_source 同口径,enabled 减私源。
+            exclusive_run(feed._path, pool_lookup(
+                feed.name, lookup=registry.lookup,
+                enabled_names=registry.resolve_allowed(None)),
+                control_path=ctrl._path)
+        except Exception as e:   # 探针段失败不掩盖计时读数,如实记
+            err.append(str(e))
+
+    t = threading.Thread(target=_probe, daemon=True,
+                         name="bench-probe-impact")
+    on = []
+    t.start()
+    while t.is_alive():
+        on.append(_stats_from_ns(_timed_lookups(registry, ips)))
+    t.join()
+    on_p50 = (round(statistics.median(r["p50_ms"] for r in on), 4)
+              if on else None)
+    return {"ran": not err, "error": err or None,
+            "feed": feed.name, "control": ctrl.name,
+            "probe_off_p50_ms": off_p50, "probe_on_p50_ms": on_p50,
+            "on_rounds": len(on), "rounds": on}
+
+
 def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
                 cold_rounds: int = 1, seed: int = 2150,
                 reuse_samples: Path | None = None,
-                inline_batch: bool = False) -> dict:
+                inline_batch: bool = False,
+                probe_impact: bool = False) -> dict:
     """跑一轮完整测量,返回 measure 文档(不落盘;CLI 层负责写 JSON)。"""
     os.environ["IP_RADAR_DATA_DIR"] = str(data_dir)
     from ipdb import _registry as registry
@@ -701,6 +749,10 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
         else:
             cold_sim = {"skipped": True, "valid": None, "rounds": []}
 
+        probe_sec = None
+        if probe_impact:
+            probe_sec = measure_probe_impact(registry, random_ips)
+
         children = count_child_processes()
 
         env_sec = _env_section(_BACKEND)
@@ -732,6 +784,8 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
             "self_proof": {"children_at_exit": children,
                            "writes_seen": data_sec["writes_seen"]},
         }
+        if probe_sec is not None:
+            doc["probe_impact"] = probe_sec
     finally:
         marker.unlink(missing_ok=True)
     print_measure_table(doc)
@@ -967,6 +1021,9 @@ def main(argv=None) -> int:
     m.add_argument("--reuse-samples", metavar="OLD_JSON", default=None,
                    help="换数据目录重跑时沿用同一批样本;跨天 compare 仍会"
                         "被数据纪元指纹挡下(源每天重建,纪元号必变)")
+    m.add_argument("--probe-impact", action="store_true",
+                   help="附加段:#2176 独占率探针开着时边跑探针边计单查, "
+                        "与关闭读数并列(缺省不跑,文档无 probe_impact 键)")
     c = sub.add_parser("compare", help="前 / 后 measure JSON 对拍出表")
     c.add_argument("--before", nargs="+", required=True)
     c.add_argument("--after", nargs="+", required=True)
@@ -979,7 +1036,8 @@ def main(argv=None) -> int:
             rounds=a.rounds,
             cold_rounds=0 if a.no_cold else a.cold_rounds,
             seed=a.seed,
-            reuse_samples=Path(a.reuse_samples) if a.reuse_samples else None)
+            reuse_samples=Path(a.reuse_samples) if a.reuse_samples else None,
+            probe_impact=a.probe_impact)
         Path(a.out).write_text(json.dumps(doc, indent=1, ensure_ascii=False)
                                + "\n")
         sp = doc["self_proof"]

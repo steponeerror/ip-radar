@@ -147,6 +147,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
                           load_discover_proposals, load_dispositions,
                           load_leg_status, load_prev_northstar,
                           northstar_record, render_anchor_oc,
+                          render_retire_lines,
                           load_truth_v2_readout, load_positive_recall,
                           load_same_start_audit, load_anchor_conflict,
                           load_face_compare, render_face_note,
@@ -358,6 +359,16 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
     face_lines = render_face_note(load_face_compare(
         out_dir, not_before=not_before,
         exact_path=os.environ.get("IP_RADAR_FACE_COMPARE_FILE") or None))
+    # 待退役清单节(#2185,#2150-b3;只读汇总,不开/关条目不改权重):
+    # 三路数据 = 在飞条目(list_items,坏文件显式报错不静默)、探针
+    # state.json(_load_state 自带 fail-soft,缺/坏回空)、记分卡冗余度
+    # (oc_latest 同款装配)。传 render_retire_lines → compose 的
+    # retire_lines,缺省 None 不出节(schema-stable)。
+    from ... import _ops_items, _admission_probe
+    oc_latest = _oc_latest(out_dir)
+    retire_lines = render_retire_lines(
+        _ops_items.list_items(), _admission_probe._load_state(),
+        oc_latest=oc_latest)
     items = compose_action_block(readout, prev_items, dispositions, today)
 
     model_dir = out_dir / "model"
@@ -380,7 +391,7 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
             " 冻结采样防指纹噪声)"]),
         items, render_scorecard(history,
                                 evaluable + excluded_srcs + private_srcs,
-                                oc_latest=_oc_latest(out_dir),
+                                oc_latest=oc_latest,
                                 keyed_counts=keyed_counts,
                                 skip_private_names=[s.name for s in private_srcs]),
         render_consensus_diag(stats) + render_anchor_oc(keysets_root),
@@ -399,7 +410,8 @@ def run_readout(registry, out_dir, *, assets_dir=None, keysets_dir=None,
         eval_excluded_names=[s.name for s in excluded_srcs],
         skip_private_names=[s.name for s in private_srcs],
         keyed_lines=keyed_lines,
-        face_lines=face_lines)
+        face_lines=face_lines,
+        retire_lines=retire_lines)
     md_path = out_dir / f"monthly-{run_id}.md"
     md_path.write_text(md, encoding="utf-8")
     (out_dir / "action-block.json").write_text(json.dumps(

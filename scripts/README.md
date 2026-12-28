@@ -101,7 +101,6 @@
 - `bench_query_speed.py` — 查询速度基准(measure/compare,#2150 前后对比)
 - `bench_resulttable_sort.mts` — ResultTable 排序基准(vitest)
 - `bootstrap-rrsi.sh` — RRSI 引导脚本
-- `c2_predicate_gates.py` — C2 谓词门评估
 - `caddy_template_diff.py` — Caddyfile 模板差异对账
 - `cdn_edge_share.py` — CDN 边缘证据分享
 - `check_harvest_member_networks_bytes.py` — 采集 member networks 字节数核查
@@ -115,7 +114,7 @@
 - `dismiss-stale-items.py` — 清理过期 GitHub 项
 - `docs_push.sh` — 文档仓提交后推送
 - `epoch_diff.py` — LMDB 纪元差异对账
-- `eval_rerun_diff.sh` — 评估重跑差异
+- `eval_rerun_diff.sh` — 评估重跑差异(源清单缺省从登记表现算,`--sources` 覆盖)
 - `export_social_preview.py` — 社交预览图导出
 - `feeds_manifest.py` — 源清单导出与 fixtures 对账
 - `fusion_replay_gate.py` — fusion 重放门(backend 多处点名)

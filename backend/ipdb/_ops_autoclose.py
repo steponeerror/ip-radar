@@ -58,6 +58,8 @@ logger = logging.getLogger(__name__)
 AUTO_CLOSE_STREAK_ENV = "IP_RADAR_OPS_AUTO_CLOSE_STREAK"
 AUTO_CLOSE_STREAK_DEFAULT = 3
 # 自动关面窄口径(design ②B):两族才有「恢复」定义。
+# 只关这两族(redundancy #2176 起进闭集但不进本集:独占率条目无「恢复」
+# 定义,只能人裁关,所有者裁 2026-12-28)。
 AUTO_CLOSE_CAUSE_GROUPS = frozenset({"download_failure", "staleness"})
 
 

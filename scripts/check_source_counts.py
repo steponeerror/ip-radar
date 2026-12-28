@@ -60,7 +60,9 @@ fail-loud 取向:表过十家时「eleven cloud publishers」也红逼人扩数�
       # 钉文件现值 smoke_count/old_categories/old_reliability/declarers/
       # missing_files/unparsed,只读不判定;老键与绿门行为一字不变)
       python3 scripts/check_source_counts.py --fix   # 补计数与缺的成员行;值的
-      # 变化、撤源多出的行只报不改([人手]),人核后手改(卡 2 U2b #2029)
+      # 变化、撤源多出的行只报不改([人手]),人核后手改(卡 2 U2b #2029);
+      # 尾部再追加打印固定人写收尾清单(#2187,提醒不是判定;完整清单单一
+      # 主人在 .pi/skills/add-intel-source/SKILL.md 的收尾清单节)
 """
 from __future__ import annotations
 
@@ -334,6 +336,20 @@ PIN_FILES = (
 # 与 ops/agent-v2/add-lift.mjs 的 collectPinLocations 同一条正则(不依赖
 # 行尾注释文案,两种语言认同一行);卡 2 U2a 设计 §现成实现。
 _SMOKE_PIN_RE = re.compile(r"assert len\(sources\) == (\d+)")
+
+# 文档仓受管面(#2181 #20,#2150 堆二):与 SCAN_DOC_REPO_INCLUDE 同域但用途
+# 不同——那边是「存在才扫」的通扫穿透,这边是逐句比对与 --fix 写集;存在才
+# 查/写,CI 与工作树没有 docs 目录时不红(_docs_is_repo 口径)。
+DOCS_REPO_FILES = ("docs/CODEMAP.md",)
+
+# 前端夹具第四写形状(#2181 #21):DbStatusBar 中文用例的派生集数字。mock 与
+# 断言必须用派生集成员值(通扫闸拦「N 个源等待重建」数字面量);keyless_public
+# 变了由 fix 换数,认锚与写盘同一定位:断言一条正则(恰 1 处才写)、mock 取
+# 断言前最近一处 rebuild_pending_count、注释派生集清单一条正则。
+FRONTEND_FIXTURE_REL = "frontend/src/components/__tests__/DbStatusBar.test.tsx"
+_FRONTEND_ZH_ASSERT_RE = re.compile(r"findByText\(/(\d+) 个源等待重建/\)")
+_FRONTEND_MOCK_RE = re.compile(r"rebuild_pending_count: (\d+),")
+_FRONTEND_SETLIST_RE = re.compile(r"派生集成员 \[[0-9, ]+\]")
 
 
 def derive_roster_attrs(root: Path = REPO) -> dict[str, dict[str, object]]:
@@ -1005,6 +1021,15 @@ _CHECKS: tuple[tuple[str, re.Pattern, tuple[str, ...], str], ...] = (
      ("keyless_public", "keyed"), "免钥公开源数/带钥源数(README 管线图,#972)"),
     ("assets/diagrams/pipeline.zh-CN.svg", re.compile(r"(\d+) 个免密钥，(\d+) 个要密钥"),
      ("keyless_public", "keyed"), "免钥公开源数/带钥源数(README 管线图,#972)"),
+    # docs/CODEMAP.md 头句(#2181 #20,#2150 堆二):文档仓现值文档的源数字并入
+    # 机器写集(--fix 改写;通扫层本来就穿透扫它,数字漂了两种红都有)。头数用
+    # public_total——「聚合…公开情报源」指后端实际加载的公开源,不是登记总数。
+    ("docs/CODEMAP.md",
+     re.compile(r"聚合 \*\*(\d+) 个公开情报源\*\*\(免钥 (\d+) / 带钥 (\d+)"),
+     ("public_total", "keyless_public", "keyed"),
+     "公开源总数/免钥/带钥(CODEMAP 一句话架构头句,#2181)"),
+    ("docs/CODEMAP.md", re.compile(r"密钥变量 (\d+)"), ("key_envs",),
+     "密钥变量数(CODEMAP 一句话架构头句,#2181)"),
 )
 
 
@@ -1779,6 +1804,102 @@ def scan_repo(root: Path, counts: dict, *, verbose: bool = False) -> tuple[list[
     return errors, stats
 
 
+def fix_frontend_fixture(root: Path, counts: dict) -> tuple[list[str], list[str]]:
+    """前端夹具第四写形状(#2181 #21):DbStatusBar.test.tsx 中文用例的
+    keyless_public 数字换现值(断言 + 断言前最近一处 mock + 注释里的派生集
+    清单)。断言锚认出不是恰 1 处 → 一处不写、记人手;文件缺失 → 人手跳过
+    (夹具树没拷前端属常态)。返回(FIX 行, 人手行)。"""
+    fixed: list[str] = []
+    path = root / FRONTEND_FIXTURE_REL
+    if not path.is_file():
+        return [], [f"{FRONTEND_FIXTURE_REL}: 夹具文件缺失(写面跳过)"]
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    asserts = list(_FRONTEND_ZH_ASSERT_RE.finditer(text))
+    if len(asserts) != 1:
+        return [], [f"{FRONTEND_FIXTURE_REL}: 「N 个源等待重建」断言锚 "
+                    f"{len(asserts)} 处(须恰 1),夹具没写"]
+    want = counts["keyless_public"]
+    reps: list[tuple[int, int, str]] = []
+    m = asserts[0]
+    if int(m.group(1)) != want:
+        reps.append((m.start(1), m.end(1), str(want)))
+    mock = None
+    for cand in _FRONTEND_MOCK_RE.finditer(text, 0, m.start()):
+        mock = cand
+    if mock is None:
+        return [], [f"{FRONTEND_FIXTURE_REL}: 断言前没找到 rebuild_pending_count"
+                    " mock 行,夹具没写"]
+    if int(mock.group(1)) != want:
+        reps.append((mock.start(1), mock.end(1), str(want)))
+    derived = sorted({counts["public_total"], len(counts["registered"]),
+                      counts["keyed"], counts["keyless_public"],
+                      len(counts["key_envs"])})
+    setlist = "派生集成员 [" + ", ".join(str(n) for n in derived) + "]"
+    sm = _FRONTEND_SETLIST_RE.search(text)
+    if sm and sm.group(0) != setlist:
+        reps.append((sm.start(), sm.end(), setlist))
+    if not reps:
+        return fixed, []
+    for start, end, new in sorted(reps, reverse=True):
+        text = text[:start] + new + text[end:]
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    for _s, _e, new in reps:
+        fixed.append(f"{FRONTEND_FIXTURE_REL}: 派生集数字 → {new}")
+    return fixed, []
+
+
+def _render_readme_diagrams(root: Path, counts: dict) -> list[str]:
+    """--fix 收尾重出 README 两张管线图(#2181 #17):README 数字腿被 fix_doc
+    改写后,assets/diagrams/*.svg 是 render_readme_diagrams.mjs 的生成物
+    (fix_doc 刻意只核不改),调生成器重出。数走 --counts 临时文件(内含
+    --json 键形),不让生成器再 exec 一遍 python3。node/脚本不在(测试夹具树、
+    无 node 环境)→ 跳过返回空表——SVG 数字腿若真漂了,收尾复检照红,闸不松。
+    生成器失败 → 人手行,不改判。"""
+    script = root / "scripts" / "render_readme_diagrams.mjs"
+    if not script.is_file():
+        return []
+    import json
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+    node = shutil.which("node")
+    if node is None:
+        return ["render_readme_diagrams: node 不在 PATH,SVG 没重出——"
+                "装 node 后重跑 --fix"]
+    payload = {"public_total": counts["public_total"],
+               "keyless_public": counts["keyless_public"],
+               "keyed": counts["keyed"],
+               "key_envs": counts["key_envs"],
+               "registered": counts["registered"]}
+    fd, counts_path = tempfile.mkstemp(suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        env = {**os.environ,
+               "IPRADAR_DIAGRAMS_OUT": str(root / "assets" / "diagrams")}
+        try:
+            r = subprocess.run([node, str(script), "--counts", counts_path],
+                               cwd=root, env=env, capture_output=True,
+                               text=True, timeout=60)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            # OCR-2184-3 / review-2184 R2:生成器起不来或超时转人手行,不让
+            # 异常把 _run_fix 后面的 FIX 循环和已落盘改写清单吞掉(同 docstring
+            # 「生成器失败 → 人手行」口径)。
+            return [f"render_readme_diagrams 起不来"
+                    f"({type(e).__name__}: {str(e)[:120]})——SVG 没重出,"
+                    "修好后重跑 --fix"]
+    finally:
+        os.unlink(counts_path)
+    if r.returncode != 0:
+        return [f"render_readme_diagrams 失败(rc={r.returncode}):"
+                f"{(r.stderr or r.stdout).strip()[:200]}——SVG 没重出,"
+                "修好后重跑 --fix"]
+    return []
+
+
 def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
             scan_verbose: bool = False,
             infra_skipped: bool = False) -> int:
@@ -1793,6 +1914,14 @@ def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
             errors.append(f"{rel}: 扫描面文件缺失(比对面收缩须同步改本闸)")
             continue
         errors += check_doc(p, counts, rel)
+    # 文档仓受管面(#2181 #20):存在才查(docs 目录不在场不红,_docs_is_repo
+    # 口径);在场却缺档 = 红四字同通扫白名单口径。
+    for rel in DOCS_REPO_FILES:
+        p = root / rel
+        if p.is_file():
+            errors += check_doc(p, counts, rel)
+    # (review-2184 R4:缺档红已由 scan_repo 对 SCAN_DOC_REPO_INCLUDE 的同句
+    # 覆盖,这里不再重复报。)
     # 源表层:两份手册附录的源表名单对登记表(数字对、名单缺是上面两层看不见的形状)
     errors += check_source_tables(root, counts)
     errors += check_publisher_docs(root, pub_total)
@@ -1802,6 +1931,8 @@ def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     # U3 起 infra_noise_filter 申报名单同比、--fix 插名。
     pin_reds, pins_compared = check_pins(root, counts, attrs, read_pins(root))
     errors += pin_reds
+    # 文档仓受管面可见性(review-2184 R5):GREEN 行要留痕核了几份。
+    doc_repo_checked = sum(1 for rel in DOCS_REPO_FILES if (root / rel).is_file())
     hygiene = exception_table_problems()
     if errors or hygiene:
         if errors:
@@ -1822,7 +1953,8 @@ def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
           f"密钥变量 {len(counts['key_envs'])});云出版商 {pub_total}"
           f"(_FEEDS);eval_excluded"
           f" {counts['eval_excluded']};已核 {len(DOC_FILES)} 份文档、手册附录源表"
-          f" {len(SOURCE_TABLE_SECTIONS)} 份、钉 {pins_compared} 份;通扫"
+          f" {len(SOURCE_TABLE_SECTIONS)} 份、钉 {pins_compared} 份、文档仓受管面"
+          f" 核 {doc_repo_checked} 份;通扫"
           f" {scan_stats['scanned']} 份文本文件(整档例外 {scan_stats['excepted_files']}"
           f" / 超大跳过 {scan_stats['skipped_big']} / 非文本跳过"
           f" {scan_stats['skipped_binary']} / 读不了 {scan_stats['unreadable']}),"
@@ -1838,6 +1970,32 @@ def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
 _SCAN_HINT = ("—— 这句不在登记槽位里;如属应同步的源数,在 `_CHECKS` 加一条"
               " (文件, 正则, 期望键, 说明),或在例外表登记说法级例外")
 
+# --fix 尾部追加打印的固定人写收尾清单(#2150 堆三 / #2187,主会话裁决 1)。
+# 边界:这里只列动态 [人手] 行覆盖不到的面——DOC_FILES / DOCS_REPO_FILES /
+# PIN_FILES / 前端夹具 / 说法表脚本自身的比对错会走 [人手] 与通扫层报告,
+# 不重复列(同源重复计违反「宁少算」);完整清单与每条「什么时候要碰它」的
+# 单一主人在 .pi/skills/add-intel-source/SKILL.md 的「加/撤源收尾人写清单」
+# 节,这里只是提醒,不是判定。
+_HAND_CHECKLIST = (
+    "ops/pipeline-core/feeds.txt 行或豁免表(免钥源进考题宇宙时;"
+    "source_infra 测试兜底)",
+    "ops 冻结面:免钥源要跑 ops/agent-v2/refreeze.mjs 重冻 + 三份钉测试;"
+    "带钥源只在 ops/agent-v2/bench/add-domain/keyless-rules.json 登记一行"
+    "(不重冻,所有者 2026-12-10 裁)",
+    "许可裁决面:backend/ipdb/_registry.py 的 _LICENSE_DISABLED 与 "
+    "backend/ipdb/_stix_export.py 的 _EXPORT_EXCLUDED_SOURCES"
+    "(撤源时顺手摘名)",
+    "backend/ipdb/_eval/incident_replay.py 与 "
+    "backend/ipdb/_eval/quality_contract.json(撤到它点名的源时才改)",
+    "仓外对象:GitHub 社交预览 PNG 重出 + Settings 手工上传;GitHub About "
+    "由 scripts/merge_pr.py 收尾尽力同步",
+    "auth.db 各 API key 的源集合(管理员按 key 勾选,不自动扩)",
+    "名册节 backend/ipdb/sources.d/README.md 的行和理由(数字由 --fix 写,"
+    "#25 写面票交付后)",
+    "doc/CHANGELOG.md 条目与 doc/NEEDS.md 记录行(记录性文字;GLOSSARY "
+    "活计数归本闸,历史句是纪元冻结事实)",
+)
+
 
 def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
              scan_verbose: bool = False,
@@ -1846,10 +2004,23 @@ def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     名单/表格/出版商腿与通扫层只报不改([人手]);收尾重跑报告模式,红=退出 1
     ——改写永远不改判,比对是唯一裁决。不碰 git(不 add 不 commit)。"""
     fixed: list[str] = []
+    skipped_legs: list[str] = []
     for rel in DOC_FILES:
         p = root / rel
         if p.exists():
             fixed += fix_doc(p, counts, rel)
+    # 文档仓受管面写集(#2181 #20):CODEMAP 头句数字腿同 fix_doc 机器改写;
+    # 不在场打跳过行(review-2184 R5),汇总列出。
+    for rel in DOCS_REPO_FILES:
+        p = root / rel
+        if p.is_file():
+            fixed += fix_doc(p, counts, rel)
+        else:
+            skipped_legs.append(rel)
+            # OCR-2184-r1-1:docs/.git 在场而文件缺档时,「无文档仓」与事实
+            # 相反(真缺档红在 scan_repo 同句),按 _docs_is_repo 分开措辞。
+            why = "文档仓在场却缺档" if _docs_is_repo(root) else "无文档仓"
+            print(f"[source-counts] 跳过({why}) {rel}")
     # 声明源补行腿(#1796):仓内声明缺手册附录行就补;other 类/署名缺 → 人手。
     # 声明原文这里自己读(评审 P2-3:不进 counts,免得 --json 多键);python_names
     # 传空集——与 Python 源的重名 derive_counts 已经 fail-loud 拦过,这里再拦会
@@ -1863,6 +2034,12 @@ def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     fixed_pins, manual_pins, blocked_pins = fix_pins(
         root, counts, attrs, read_pins(root))
     fixed += fixed_pins
+    # 前端夹具第四写形状(#2181 #21):DbStatusBar 派生集数字,FIX/人手同汇总。
+    fixed_ff, manual_ff = fix_frontend_fixture(root, counts)
+    fixed += fixed_ff
+    # SVG 重出(#2181 #17):README 数字改写后调生成器重出管线图;失败/无 node
+    # 进人手行,SVG 数字腿漂了由收尾复检红,闸不松。
+    manual_svg = _render_readme_diagrams(root, counts)
     for line in fixed:
         print(f"[source-counts] FIX {line}")
     if any(c.startswith("assets/social-preview.svg:") for c in fixed):
@@ -1871,6 +2048,8 @@ def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     # 人手腿:改写后仍红的比对错(名单/表格/出版商/数词超范围),只报不改。
     manual: list[str] = list(decl_manual)
     manual += manual_pins  # 钉面人手项算进汇总「人手待办 N 处」
+    manual += manual_ff    # 前端夹具人手项(#2181 #21)
+    manual += manual_svg   # SVG 重出失败/无 node(#2181 #17)
     for rel in DOC_FILES:
         p = root / rel
         if p.exists():
@@ -1880,13 +2059,23 @@ def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     manual += check_publisher_docs(root, pub_total)
     scan_errors, _stats = scan_repo(root, counts, verbose=scan_verbose)
     print(f"[source-counts] FIX — 改写 {len(fixed)} 处;"
-          f"人手待办 {len(manual) + len(scan_errors)} 处")
+          f"人手待办 {len(manual) + len(scan_errors)} 处"
+          + (f";跳过 {len(skipped_legs)} 腿({', '.join(skipped_legs)}"
+             f"——文件不在场)" if skipped_legs else ""))
     for e in manual:
         print(f"[source-counts] [人手] {e}")
     for e in scan_errors:
         print(f"[source-counts] [人手] {e}{_SCAN_HINT}")
     for e in blocked_pins:
         print(f"[source-counts] 钉面无法改写,钉文件一处没写:{e}")
+    # 固定人写收尾清单(#2150 堆三 / #2187):动态 [人手] 行之后的追加提醒,
+    # 不进写集、不参与判定;完整清单单一主人在 SKILL.md 收尾清单节。
+    print(f"[source-counts] 人写收尾清单 {len(_HAND_CHECKLIST)} 条"
+          "(完整清单与每条「什么时候要碰它」见 "
+          ".pi/skills/add-intel-source/SKILL.md 的「加/撤源收尾人写清单」节;"
+          "这里是提醒,不是判定):")
+    for e in _HAND_CHECKLIST:
+        print(f"[source-counts] [人写] {e}")
     # 收尾复检:报告模式重跑,红=退出 1(--fix 不吞错)。
     return _report(root, counts, pub_total, attrs=attrs,
                    scan_verbose=scan_verbose, infra_skipped=infra_skipped)

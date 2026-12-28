@@ -847,6 +847,114 @@ def _fmt_hist(h) -> str:
     return "—" if not h else ", ".join(f"{k}:{v}" for k, v in h.items())
 
 
+# 待退役清单冗余度达标线(design-admission.md 第二部分·切片 3:
+# 「记分卡冗余度 ≥0.9 的源」收进清单;只读不改权重,#2150-b3)
+RETIRE_OC_FLOOR = 0.9
+
+# 依据列中文注(error_signature 原文可 grep 条目文件 = 证据;注只帮读,
+# 主会话裁决 2026-12-29 第 2 条)。来源 = _ops_detectors.run_retire_line_detector
+# 与 _admission_probe._open_redundancy_item 的产条口径。
+_RETIRE_SIG_NOTES = {
+    "content_90d": "内容哈希 90 天未变",
+    "stale_90d": "数据超自身过期线 90 天",
+    "exclusive_rate_low": "连续 3 次独占率低于 25%",
+}
+
+
+def render_retire_lines(items: list[dict], probe_state: dict,
+                        *, oc_latest: dict[str, float] | None = None,
+                        include_snoozed: bool = False) -> list[str]:
+    """待退役清单节正文(#2185,#2150-b3;design-admission 切片 3,
+    checkpoint R3=a;只读汇总,不开/关条目、不改权重)。
+
+    表1 = 在飞条目:probe_class == "retire_line" 或 cause_group ==
+    "redundancy"(retire_line 的 cause_group 是 staleness,不能按族过滤);
+    缺省只列 active,snoozed 只进节末「另有 N 条已缓期」计数一行
+    (主会话裁决 2026-12-29 第 3 条;include_snoozed=True 逐条展开)。
+    表2 = 被探测过的源(probe state.json 每源 history 最近一条的独占率
+    与探测日期,独占率升序,接近线下的排前面)+ 记分卡冗余度 ≥
+    RETIRE_OC_FLOOR 且不在表2主体的补充行(独占率格「—」;同源两处
+    命中只出一行,主会话裁决 2026-12-29 第 2 条回执)。终态条目(done /
+    dismissed)的源不再值得看,读数不展示但保留一行、独占率格「—」,
+    兜底句才不假称「尚无探测读数」(备料道要点 10,#2185)。全部空 →
+    兜底一句,不留空节。纯函数,零写盘。"""
+    flagged = [it for it in items
+               if it.get("dedup_key", {}).get("probe_class") == "retire_line"
+               or it.get("cause_group") == "redundancy"]
+    active = [it for it in flagged if it.get("status") == "active"]
+    napped = sum(1 for it in flagged if it.get("status") == "snoozed")
+    if include_snoozed:
+        active = [it for it in flagged if it.get("status") in
+                  ("active", "snoozed")]
+    flagged_srcs = {it.get("dedup_key", {}).get("source") for it in flagged}
+    inflight_srcs = {it.get("dedup_key", {}).get("source") for it in flagged
+                     if it.get("status") in ("active", "snoozed")}
+    # 只收「全部条目都终态」的源;同源仍有在飞条目时表1 已出,不进表2
+    # (OCR-2186-1 增量轮:dedup_key 是三元组,同一源可同时有 done 与 active 条目)
+    terminal_srcs = ({it.get("dedup_key", {}).get("source") for it in flagged
+                      if it.get("status") not in ("active", "snoozed")}
+                     - inflight_srcs)
+    out = ["## 待退役清单", "",
+           "被标记条目的「依据」是条目文件里的 error_signature 原文"
+           "(可 grep);中文注只帮读。表2 的独占率来自准入探针读数"
+           "(state.json),冗余度来自月轮记分卡,两处口径独立。", ""]
+    if active:
+        out += ["### 被标记条目", "",
+                "| 源 | 依据 | 条目号 |", "|---|---|---|"]
+        for it in active:
+            sig = it.get("dedup_key", {}).get("error_signature", "—")
+            note = _RETIRE_SIG_NOTES.get(sig, "")
+            out.append(f"| {it['dedup_key']['source']} | {sig}"
+                       + (f"({note})" if note else "")
+                       + f" | {it['id']} |")
+    probed = []
+    for name, ent in (probe_state or {}).items():
+        # history 只认 list(评审 R4:非空 dict 时 hist[-1] 会 KeyError 拖垮月报)
+        hist = ent.get("history") if isinstance(ent, dict) else None
+        hist = hist if isinstance(hist, list) else []
+        if not (hist and isinstance(hist[-1], dict)):
+            continue
+        if name in flagged_srcs:
+            if name not in terminal_srcs:
+                continue   # 表2 主体 = 其余源;表1 在飞的源不重复出(#2185 裁决 1)
+            # 终态(done/dismissed)的源保留一行但读数不给(要点 10):
+            # rate 给 None → 独占率格「—」、排序沉底
+            probed.append((name, None, hist[-1].get("ts", "—")))
+        else:
+            probed.append((name, hist[-1].get("rate"),
+                           hist[-1].get("ts", "—")))
+    probed.sort(key=lambda t: (t[1] if isinstance(t[1], (int, float))
+                               else float("inf"), t[0]))
+    extra = sorted((name, v) for name, v in (oc_latest or {}).items()
+                   if isinstance(v, (int, float)) and v >= RETIRE_OC_FLOOR
+                   and name not in {n for n, *_ in probed}
+                   and name not in flagged_srcs)
+    if not (active or probed or extra):
+        tail = (f"(本轮无 active 待退役条目、无可展示的探测读数、无冗余度达标源;"
+                f"另有 {napped} 条已缓期)" if napped else
+                "(本轮无 active 待退役条目、无可展示的探测读数、无冗余度达标源)")
+        return out + [tail]
+    if probed or extra:
+        out += ["", "### 被探测过的源(独占率从低到高;接近线下的排前面)", "",
+                "| 源 | 最近独占率 | 探测日期 | 备注 |", "|---|---|---|---|"]
+        for name, rate, ts in probed:
+            # 备注先比达标线再标(OCR-2186-1):_oc_latest 返回所有有指标
+            # 文件的源,绝大多数低于线,不比就几乎每行都带假达标标注
+            v = (oc_latest or {}).get(name)
+            note = (f"冗余度≥{RETIRE_OC_FLOOR:.0%}({v * 100:.1f}%)"
+                    if isinstance(v, (int, float)) and v >= RETIRE_OC_FLOOR
+                    else "")
+            cell = f"{rate:.1%}" if isinstance(rate, (int, float)) else "—"
+            out.append(f"| {name} | {cell} | {ts} | {note} |")
+        for name, v in extra:
+            out.append(f"| {name} | — | — | "
+                       f"冗余度≥{RETIRE_OC_FLOOR:.0%}({v * 100:.1f}%) |")
+    if napped and not include_snoozed:
+        # include_snoozed=True 已逐条展开,缓期句自相矛盾(OCR-2186-2)
+        out += ["", f"另有 {napped} 条已缓期(snoozed),未逐条展开。"]
+    return out
+
+
 def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                        action_items: list[ActionItem],
                        scorecard_rows: list[tuple],
@@ -863,7 +971,8 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
                        eval_excluded_names: list[str] | None = None,
                        skip_private_names: list[str] | None = None,
                        keyed_lines: list[str] | None = None,
-                       face_lines: list[str] | None = None) -> str:
+                       face_lines: list[str] | None = None,
+                       retire_lines: list[str] | None = None) -> str:
     """组装月轮报告 v2 markdown。头块 = 环境指纹 + 语料版本/指纹逐层 +
     S12/S17 换版注记(仅稳定层指纹实变才出, F2 趋势纪律; 共识代理层=
     滚动语料豁免, 声明行交代)+ S6 年度递减计数 +
@@ -887,7 +996,10 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
     由 render_keyed_evidence / render_keyed_r_compare / 脚注或哨兵句
     出,缺件不冒充读数)/采样面口径节(#1674 PR-C,face_lines 缺省
     None 不出 schema-stable;run_readout 恒传——本轮面、长记忆一次性
-    变化口径与对照期结束判据,缺对照件渲染哨兵)。F1: 无任何总分列。"""
+    变化口径与对照期结束判据,缺对照件渲染哨兵)/待退役清单节(#2185
+    #2150-b3,retire_lines 缺省 None 不出 schema-stable;run_readout
+    恒传——只读汇总在飞 retire_line/redundancy 条目与探针/记分卡冗余
+    读数,不开/关条目不改权重)。F1: 无任何总分列。"""
     lines: list[str] = ["# 月轮读数报告 v2", ""]
     lines.append(f"- 环境指纹(eval_env): {header_meta.get('eval_env', '—')}")
     corpus = header_meta.get("corpus") or {}
@@ -1054,6 +1166,12 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
         # 器出,正文行由 render_keyed_evidence / render_keyed_r_compare /
         # render_keyed_footnotes(或哨兵句)出,不冒充读数
         lines += ["", "## 域名 / 网址 / 文件哈希的证据", "", *keyed_lines]
+    if retire_lines:
+        # 待退役清单节(#2185,#2150-b3): 记分卡之后、诊断层统计之前;
+        # 只读汇总(设计切片 3 / checkpoint R3=a,测量建言人裁终局);
+        # 标题「## 待退役清单」由 render_retire_lines 自己出的第一行带出
+        # (与 keyed 节不同,那节才是本组合器出标题)
+        lines += ["", *retire_lines]
 
     lines += ["", "## 诊断层统计(Q22)+ 锚对 OC(S24)", "",
               *consensus_diag_lines]

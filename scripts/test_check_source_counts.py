@@ -862,7 +862,12 @@ def test_all_check_legs_active_on_real_docs():
     没有它,文档改写致某条正则悬空时闸面会静默缩水(宁少算=失配退出比对),
     test_real_docs_all_green 在「激活」与「悬空」两态下都绿,无法区分。"""
     for fname, pattern, _expects, _what in csc._CHECKS:
-        text = (REPO / fname).read_text(encoding="utf-8")
+        real = REPO / fname
+        if fname in csc.DOCS_REPO_FILES and not real.is_file():
+            # 文档仓受管面(#2181):docs/ 是嵌套私有仓,CI 与工作树没有真档,
+            # 激活钉跳过;主检出(真档在场)照钉,悬空在本机会红。
+            continue
+        text = real.read_text(encoding="utf-8")
         assert any(pattern.search(ln) for ln in text.splitlines()), (
             f"{fname} 的比对腿已悬空(正则 {pattern.pattern!r} 在真文档零命中)——"
             f"文档已改写,请更新该腿或其期望")
@@ -2269,3 +2274,181 @@ def test_read_pins_unparsed_declarer_shapes(tmp_path):
                 if "infra_noise_filter 申报名单" in u]
         assert len(hits) == 1, (tag, pins["unparsed"])
         assert hits[0].startswith(_DECL_REL), (tag, hits)
+
+
+# ── #2181 堆二(#2150):CODEMAP 写面 / 前端夹具第四形状 / SVG 重出 ──────────
+
+def _copy_codemap(root, counts):
+    """合成 CODEMAP(只含两条腿的锚句):docs/ 是嵌套私有仓,CI 与工作树没有
+    真档,夹具不能拷真文件;锚句形状照 docs/CODEMAP.md「一句话架构」头句。"""
+    dst = root / "docs/CODEMAP.md"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text(
+        "## 一句话架构\n\n"
+        f"Python FastAPI 后端聚合 **99 个公开情报源**(免钥 80 / 带钥 7;"
+        f"历史沿革从略),密钥变量 5;其余从略。\n", encoding="utf-8")
+    return dst
+
+
+def _copy_frontend_fixture(root):
+    dst = root / csc.FRONTEND_FIXTURE_REL
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(REPO / csc.FRONTEND_FIXTURE_REL, dst)
+    return dst
+
+
+def test_fix_rewrites_codemap_head_numbers(tmp_path, capsys):
+    """#20:CODEMAP 头句数字旧 → --fix 换现值(头数 = public_total)、rc 0。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    p = _copy_codemap(root, c)
+    rc = csc.main(["--fix", "--root", str(root)])
+    assert rc == 0
+    after = p.read_text(encoding="utf-8")
+    assert (f"聚合 **{c['public_total']} 个公开情报源**"
+            f"(免钥 {c['keyless_public']} / 带钥 {c['keyed']}") in after
+    assert f"密钥变量 {len(c['key_envs'])}" in after
+    assert "99 个公开情报源" not in after
+
+
+def test_codemap_missing_red_only_when_docs_is_repo(tmp_path, capsys):
+    """#20:docs/CODEMAP.md 缺档——docs/.git 在场才红(与通扫白名单同口径);
+    无 docs 目录的夹具树(即 CI)不红。"""
+    root = _fixture_root(tmp_path)
+    assert csc.main(["--root", str(root)]) == 0
+    (root / "docs" / ".git").mkdir(parents=True)
+    rc = csc.main(["--root", str(root)])
+    assert rc == 1
+    assert "docs/CODEMAP.md: 白名单文件缺失" in capsys.readouterr().out
+
+
+def test_fix_frontend_fixture_updates_mock_assert_setlist(tmp_path, capsys):
+    """#21:夹具数字旧(mock+断言+注释清单)→ --fix 三处换 keyless_public 现值。"""
+    root = _fixture_root(tmp_path)
+    p = _copy_frontend_fixture(root)
+    c = _fixture_counts(root)
+    before = p.read_text(encoding="utf-8")
+    stale = before.replace(
+        f"rebuild_pending_count: {c['keyless_public']},",
+        "rebuild_pending_count: 80,").replace(
+        f"/{c['keyless_public']} 个源等待重建/", "/80 个源等待重建/")
+    assert stale != before
+    p.write_text(stale, encoding="utf-8")
+    rc = csc.main(["--fix", "--root", str(root)])
+    assert rc == 0
+    after = p.read_text(encoding="utf-8")
+    assert f"rebuild_pending_count: {c['keyless_public']}," in after
+    assert f"/{c['keyless_public']} 个源等待重建/" in after
+    assert "rebuild_pending_count: 80," not in after
+    derived = sorted({c["public_total"], len(c["registered"]), c["keyed"],
+                      c["keyless_public"], len(c["key_envs"])})
+    want = "派生集成员 [" + ", ".join(str(n) for n in derived) + "]"
+    assert want in after
+    assert "FIX" in capsys.readouterr().out
+
+
+def test_fix_frontend_fixture_ambiguous_anchor_manual(tmp_path, capsys):
+    """#21:断言锚多处 → 夹具一处不写、[人手] 行、文件原样。"""
+    root = _fixture_root(tmp_path)
+    p = _copy_frontend_fixture(root)
+    c = _fixture_counts(root)
+    before = p.read_text(encoding="utf-8")
+    line = next(l for l in before.splitlines()
+                if f"{c['keyless_public']} 个源等待重建" in l)
+    stale_line = line.replace(str(c["keyless_public"]), "80")
+    # 锚多处(复制一行、数字改旧):夹具一处不写;数字 80 不在派生集,复检红。
+    p.write_text(before.replace(line, stale_line) + "\n" + stale_line + "\n",
+                 encoding="utf-8")
+    frozen = p.read_text(encoding="utf-8")
+    rc = csc.main(["--fix", "--root", str(root)])
+    assert rc == 1
+    assert p.read_text(encoding="utf-8") == frozen
+    out = capsys.readouterr().out
+    assert "[人手]" in out and "断言锚 2 处" in out
+
+
+def test_fix_rerenders_readme_diagrams(tmp_path, capsys):
+    """#17:README 数字改写后 SVG 生成物被重出(node 在场;生成物只核不改的老
+    约定不破——重出来的是生成器输出,不是 fix_doc 手写)。"""
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    (root / "scripts").mkdir(exist_ok=True)
+    shutil.copy(REPO / "scripts/render_readme_diagrams.mjs",
+                root / "scripts/render_readme_diagrams.mjs")
+    svg = root / "assets/diagrams/pipeline.svg"
+    stale = svg.read_text(encoding="utf-8").replace(
+        f"{c['keyless_public']} keyless", "80 keyless")
+    assert stale != svg.read_text(encoding="utf-8")
+    svg.write_text(stale, encoding="utf-8")
+    rc = csc.main(["--fix", "--root", str(root)])
+    assert rc == 0
+    assert f"{c['keyless_public']} keyless" in svg.read_text(encoding="utf-8")
+
+
+def test_fix_survives_diagram_generator_failure(tmp_path, capsys, monkeypatch):
+    """review-2184 R2 / OCR-2184-3:生成器超时或起不来转人手行,--fix 后面的
+    FIX 循环、汇总与收尾复检照常跑到,退出码不被异常吞掉。"""
+    import subprocess as _sp
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    (root / "scripts").mkdir(exist_ok=True)
+    shutil.copy(REPO / "scripts/render_readme_diagrams.mjs",
+                root / "scripts/render_readme_diagrams.mjs")
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/fake-node")
+    monkeypatch.setattr(
+        _sp, "run",
+        lambda *a, **k: (_ for _ in ()).throw(
+            _sp.TimeoutExpired(cmd="node", timeout=60)))
+    rc = csc.main(["--fix", "--root", str(root)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "TimeoutExpired" in out and "SVG 没重出" in out
+    assert "[source-counts] FIX — 改写" in out
+    # OSError 同口径(生成器起不来)。
+    monkeypatch.setattr(_sp, "run",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("spawn fail")))
+    lines = csc._render_readme_diagrams(root, c)
+    assert any("OSError" in line and "SVG 没重出" in line for line in lines)
+
+
+# ── --fix 尾部固定人写收尾清单(#2150 堆三 / #2187,主会话裁决 1)────────
+
+
+def test_fix_hand_checklist_disjoint_from_dynamic_report_surface():
+    """裁决 1 的边界钉死:固定清单只补动态 [人手] 行覆盖不到的面。
+
+    动态 [人手] 行只报本脚本自己比对 / 上报的配置面(DOC_FILES、
+    DOCS_REPO_FILES、PIN_FILES、前端夹具、说法表脚本自身);固定清单每条必须
+    带至少一个仓内路径锚,且任何路径锚都不得落进上面那组面——哪天有人把
+    机器比对面又抄进固定清单(同源重复计),或条目丢了锚,这条就红。"""
+    surface = (set(csc.DOC_FILES) | set(csc.DOCS_REPO_FILES)
+               | set(csc.PIN_FILES) | {csc.FRONTEND_FIXTURE_REL,
+                                       "scripts/test_check_source_counts.py"})
+    for item in csc._HAND_CHECKLIST:
+        toks = re.findall(r"[\w./-]+\.(?:py|json|jsonl|txt|md|mjs|yaml|db)", item)
+        assert toks, f"#2187:固定清单条目缺路径锚:{item}"
+        for t in toks:
+            assert t not in surface, \
+                f"#2187:固定清单条目与动态 hand list 比对面重复({t}):{item}"
+            if t.endswith(".db"):
+                continue  # auth.db 在数据卷,不入仓,存在性不查
+            assert "/" in t, f"#2187:路径锚要带目录(裸文件名不锚):{t}"
+            assert (REPO / t).exists(), f"#2187:固定清单条目路径不存在:{t}"
+
+
+def test_fix_prints_fixed_hand_checklist_after_dynamic_list(tmp_path, capsys):
+    """--fix 尾部在动态 [人手] 行之后追加固定人写收尾清单(提醒,不是判定;
+    完整清单单一主人在 .pi/skills/add-intel-source/SKILL.md 的收尾清单节)。
+    照 test_pins_value_and_extra_rows_manual_only 造一行真 [人手](0.95→0.5),
+    钉顺序:最后一行 [人手] 在第一行 [人写] 之前(否则恒真,review-2189 R2)。"""
+    root = _fixture_root(tmp_path)
+    _stale_pins(root)
+    p = root / _SNAP_REL
+    t = p.read_text(encoding="utf-8")
+    p.write_text(t.replace('"ipinfo_lite": 0.95', '"ipinfo_lite": 0.5'), encoding="utf-8")
+    assert csc.main(["--fix", "--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "人写收尾清单" in out, "#2187:--fix 尾部没打印固定人写收尾清单"
+    assert f"[人写] {csc._HAND_CHECKLIST[0]}" in out
+    assert out.count("[人手]") > 0, "夹具没造出动态 [人手] 行,顺序断言空转"
+    assert out.rfind("[人手]") < out.find("[人写]"), out
