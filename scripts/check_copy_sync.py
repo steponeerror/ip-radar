@@ -101,9 +101,10 @@ ZH_RELOAD_FAILED = ("新库加载失败,仍在用上一纪元")
 EN_RELOAD_FAILED = ("Reload failed, still serving the previous epoch")
 
 # #1651 加源流程 data_license 强制核对步的手册句(中英各一;#1578 同型双人组)。
-ZH_LICENSE_GATE = ("加源流程含强制的 data_license 核对步:上游许可原文核不到就缺省不收,仅所有者例外放行时才写 `unknown` 并开补证票")
+ZH_LICENSE_GATE = ("加源流程含强制的 data_license 核对步:许可不明不再作为拒收理由(2026-12-28 所有者裁),照常过其余各关;许可不明的源加进来时写 `unknown` 并开补证票")
 EN_LICENSE_GATE = ("The add-source flow includes a mandatory data_license check: if the upstream license text cannot be verified, "
-                   "the source is rejected by default, and only under an owner exception is the value `unknown` plus a follow-up evidence ticket")
+                   "that alone is no longer a reason to reject (owner ruling 2026-12-28); the source still passes the remaining gates, "
+                   "and when admitted the value is `unknown` plus a follow-up evidence ticket")
 # #1917 声明文件后缀句:手册双语各一句(五步第①条尾,同句多址防漂)。
 ZH_DECL_SUFFIX = ("文件必须用 `.yaml` 或 `.yml` 后缀(两种都认,大小写不敏感);其它后缀的文件扫描时跳过并打一行 WARN")
 EN_DECL_SUFFIX = ("the file must use a `.yaml` or `.yml` suffix (both accepted, case-insensitive); "
