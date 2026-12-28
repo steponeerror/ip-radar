@@ -381,7 +381,7 @@ Is it a static file you download once and load into LMDB?
 ├─ YES
 │  ├─ Plain IP/CIDR list, or fixed-shape CSV/TSV with no row-level logic?
 │  │     → NOT HERE — that is Route A (a declaration file compiles into the
-│  │       IpListSource / CsvSource; spamhaus, tor_exits, myip_ms,
+│  │       IpListSource / CsvSource; spamhaus, tor_exits, tweetfeed,
 │  │       f3csystems are the existing hand-written equivalents —
 │  │       read them, don't copy them for a new source)
 │  └─ Gray zone: any of — filter rows / conditional field routing / 1→many
@@ -421,9 +421,10 @@ plain per-line IP list compiles into). IP lists with parse options and
 csv sources with thresholds also go by declaration now: the exemplars are
 `backend/ipdb/sources.d/hookzof.yaml` (`split_on` + `evidence`) and
 `backend/ipdb/sources.d/ipsum.yaml` (`csv` + `min` gate). To see what an
-override looks like, read `myip_ms.py` (IpListSource, 65 lines — it
-strips a prefix then validates each line is a single IP, which a
-declaration cannot express, so it stays hand-written); a new source of
+override looks like, read `tor_exits.py` (IpListSource — it strips a
+per-line timestamp, which a declaration cannot express, so it stays
+hand-written; the former exemplar `myip_ms.py` was retired #1802,
+2026-12-28); a new source of
 that shape goes Route A (upgrading one of
 those existing sources is a different job — §3b / §3c below).
 
