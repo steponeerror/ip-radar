@@ -909,7 +909,9 @@ def render_retire_lines(items: list[dict], probe_state: dict,
                        + f" | {it['id']} |")
     probed = []
     for name, ent in (probe_state or {}).items():
-        hist = (ent.get("history") or []) if isinstance(ent, dict) else []
+        # history 只认 list(评审 R4:非空 dict 时 hist[-1] 会 KeyError 拖垮月报)
+        hist = ent.get("history") if isinstance(ent, dict) else None
+        hist = hist if isinstance(hist, list) else []
         if not (hist and isinstance(hist[-1], dict)):
             continue
         if name in flagged_srcs:
@@ -927,11 +929,10 @@ def render_retire_lines(items: list[dict], probe_state: dict,
                    if isinstance(v, (int, float)) and v >= RETIRE_OC_FLOOR
                    and name not in {n for n, *_ in probed}
                    and name not in flagged_srcs)
-    body_rows = (active or probed or extra)
-    if not body_rows:
-        tail = (f"(本轮无在飞待退役条目、无可展示的探测读数、无冗余度达标源;"
+    if not (active or probed or extra):
+        tail = (f"(本轮无 active 待退役条目、无可展示的探测读数、无冗余度达标源;"
                 f"另有 {napped} 条已缓期)" if napped else
-                "(本轮无在飞待退役条目、无可展示的探测读数、无冗余度达标源)")
+                "(本轮无 active 待退役条目、无可展示的探测读数、无冗余度达标源)")
         return out + [tail]
     if probed or extra:
         out += ["", "### 被探测过的源(独占率从低到高;接近线下的排前面)", "",
@@ -1167,8 +1168,9 @@ def compose_monthly_md(readout: dict, disclosures_lines: list[str],
         lines += ["", "## 域名 / 网址 / 文件哈希的证据", "", *keyed_lines]
     if retire_lines:
         # 待退役清单节(#2185,#2150-b3): 记分卡之后、诊断层统计之前;
-        # 只读汇总(设计切片 3 / checkpoint R3=a,测量建言人裁终局),
-        # 标题在本组合器出,正文行由 render_retire_lines 出(keyed 同律)
+        # 只读汇总(设计切片 3 / checkpoint R3=a,测量建言人裁终局);
+        # 标题「## 待退役清单」由 render_retire_lines 自己出的第一行带出
+        # (与 keyed 节不同,那节才是本组合器出标题)
         lines += ["", *retire_lines]
 
     lines += ["", "## 诊断层统计(Q22)+ 锚对 OC(S24)", "",

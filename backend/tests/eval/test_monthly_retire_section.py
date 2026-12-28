@@ -80,9 +80,10 @@ def test_probed_and_high_oc_source_single_row():
     lines = render_retire_lines(items, _probe_state(),
                                 oc_latest={"beta_feed": 0.93})
     md = _compose(lines)
-    assert md.count("beta_feed") == 1
-    assert "0.50" in md or "50.0%" in md
-    assert "冗余度" in md
+    # 整行字面(评审 R1):正分支的达标备注要有真断言,不能靠节首句的「冗余度」空过
+    assert ("| beta_feed | 50.0% | 2026-12-28T04:00:00Z"
+            " | 冗余度≥90%(93.0%) |") in md
+    assert md.count("| beta_feed |") == 1
 
 
 def test_no_section_when_kwarg_absent():
@@ -147,6 +148,8 @@ def test_terminal_flagged_source_shows_dash_row_not_false_fallback():
     # 真的没探测过任何源时才出「无可展示的探测读数」
     empty = _compose(render_retire_lines([], {}))
     assert "无可展示的探测读数" in empty
+    assert "本轮无 active 待退役条目" in empty
+    assert "无在飞" not in empty
 
 
 def test_mixed_terminal_and_active_source_not_in_table2():
@@ -158,9 +161,8 @@ def test_mixed_terminal_and_active_source_not_in_table2():
                          "history": [{"ts": "2026-12-28T07:00:00Z",
                                       "rate": 0.60}]}}
     md = _compose(render_retire_lines(items, state))
-    t2 = (md.split("### 被探测过的源", 1)[1].split("###", 1)[0]
-          if "### 被探测过的源" in md else "")
-    assert "mix_src" not in t2
+    # 修后无表 2,直接断言标题不出现(评审 R8:切字符串的写法在无表 2 时空转)
+    assert "### 被探测过的源" not in md
     assert "60.0%" not in md
 
 
@@ -176,6 +178,9 @@ def test_snoozed_hidden_readings_not_claimed_missing():
     assert "尚无探测读数" not in md
     assert "无可展示的探测读数" in md
     assert "另有 1 条已缓期" in md
+    # 兜底句第一分句按词义说 active(评审 R3:snoozed 也算在飞,说「无在飞」自相矛盾)
+    assert "本轮无 active 待退役条目" in md
+    assert "无在飞" not in md
 
 
 def test_inflight_flagged_source_not_duplicated_in_table2():
@@ -198,7 +203,11 @@ def test_inflight_flagged_source_not_duplicated_in_table2():
 
 
 def test_render_is_readonly_zero_tree_writes(tmp_path, monkeypatch):
-    # 门 3:渲染路径不调 create_item、ops 树零写入
+    """门 3:渲染路径不调 create_item、ops 树零写入。
+
+    只盖「树已存在」的情形(生产里 ops 树恒在):建树留在快照前,
+    run_readout 真正的读路径 list_items() + _load_state() 在快照窗口里跑。
+    """
     from ipdb import _ops_items
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(_ops_items, "create_item",
@@ -218,5 +227,15 @@ def test_render_is_readonly_zero_tree_writes(tmp_path, monkeypatch):
     after = {p: p.read_bytes() for p in sorted(tmp_path.rglob("*"))
              if p.is_file()}
     assert after == snap
+
+
+def test_history_dict_entry_skipped_not_crash():
+    # 评审 R4:state 里某源 history 是非空 dict 时 hist[-1] 会 KeyError 拖垮
+    # 整份月报;要跳过该源,其余照出
+    state = dict(_probe_state())
+    state["bad_feed"] = {"hash": "x", "history": {"a": 1}}
+    md = _compose(render_retire_lines([], state))
+    assert "bad_feed" not in md
+    assert "alpha_feed" in md and "beta_feed" in md
 
 
