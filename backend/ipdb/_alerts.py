@@ -154,6 +154,24 @@ def sources_in_fail_alert() -> set[str]:
             "SELECT source FROM alert_state WHERE condition = 'fail'")}
 
 
+def condition_since(source: str, condition: str, now: float) -> float | None:
+    """读口(#2157):alert_state 里 (source, condition) 行的 active_since
+    距今天数;无行 / 读失败 → None——未知 ≠ 清白,fail-soft 契约同
+    content_status(/api/sources 与调度扫描都不得因账本读问题中断)。
+    """
+    try:
+        with closing(_connect()) as conn:
+            row = conn.execute(
+                "SELECT active_since FROM alert_state"
+                " WHERE source = ? AND condition = ?",
+                (source, condition)).fetchone()
+    except Exception:
+        return None
+    if row is None:
+        return None
+    return (now - row[0]) / 86400.0
+
+
 def _db_path() -> Path:
     return _paths.env_path_or_state_sibling(
         "IP_RADAR_ALERTS_DB", "alerts.db")

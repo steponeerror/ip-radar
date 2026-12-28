@@ -316,3 +316,71 @@ def run_staleness_detector(sources, now=None) -> None:
                 f"读数与观测时间见 evidence。\n"
             ),
         )
+
+
+# 退役线(doc/SOURCE-ADMISSION.md §3.2:90 天,「机器能做的是把什么时候
+# 该摆到所有者桌上写死」);测试不导入本常量,以独立字面钉住,防套套逻辑。
+_RETIRE_LINE_DAYS = 90
+
+
+def run_retire_line_detector(sources, now=None) -> None:
+    """退役线探测器(#2157,父票 #2150;挂 RefreshScheduler.on_scan,
+    与 run_staleness_detector 并排;测试可独立驱动)。
+
+    只读 + 开条目,永不自动停用(测量建言,人裁终局;R1 所有者裁了先不开):
+    对每个启用源查两条线——①content_state:当前内容首见距今 > 90 天且
+    同一份字节连续拉到 ≥ 2 次(design-1677 frozen 前提 N ≥ 2 同款);
+    ②alert_state 的 stale 行 active_since 距今 > 90 天。任一过线开
+    retire_line 待审条目(建议动作 disable_source,由所有者点),走现成
+    告警链 _ops_notify.item_created。读失败 = 未知 → 跳过不抛
+    (content_status / condition_since 均 fail-soft,未知 ≠ 清白)。
+    幂等由条目库保证:同 dedup_key 在飞不双开,每轮重复调用零害。
+    """
+    if now is None:
+        now = time.time()
+    from . import _alerts
+    from . import _ops_notify
+    for source in sources:
+        name = getattr(source, "name", None)
+        if not isinstance(name, str) or not name:
+            continue
+        stale_days = getattr(source, "stale_days", None)
+        content_h, same_fetches = _alerts.content_status(name, now)
+        stale_active_d = _alerts.condition_since(name, "stale", now)
+        lines: list[tuple[str, dict]] = []
+        if (content_h is not None and same_fetches >= 2
+                and content_h / 24.0 > _RETIRE_LINE_DAYS):
+            lines.append(("content_90d", {
+                "content_days": round(content_h / 24.0, 2),
+                "same_fetches": same_fetches,
+                "stale_days": stale_days,
+                "observed_at": _utc_now_iso(),
+            }))
+        if stale_active_d is not None and stale_active_d > _RETIRE_LINE_DAYS:
+            lines.append(("stale_90d", {
+                "stale_active_days": round(stale_active_d, 2),
+                "stale_days": stale_days,
+                "observed_at": _utc_now_iso(),
+            }))
+        for sig, evidence in lines:
+            res = _ops_items.create_item(
+                source=name,
+                probe_class="retire_line",
+                error_signature=sig,
+                action="disable_source",
+                args={"source": name},
+                evidence=evidence,
+                impact=f"{name} 停更超 {_RETIRE_LINE_DAYS} 天退役线,"
+                       f"该类证据新鲜度存疑",
+                rollback="重新启用即恢复;无不可逆变更",
+                severity="high",
+                cause_group=CAUSE_STALENESS,
+                summary=(
+                    f"# 待审:源 {name} 停更超 {_RETIRE_LINE_DAYS} 天退役线\n\n"
+                    f"过线依据({sig})与两张账表读数见 evidence。建议动作"
+                    f" disable_source,由所有者裁定;机器不自动停用。\n"
+                ),
+            )
+            _ops_notify.item_created(res, {
+                "dedup_key": {"source": name, "probe_class": "retire_line",
+                              "error_signature": sig}})
