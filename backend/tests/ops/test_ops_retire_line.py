@@ -166,7 +166,7 @@ def test_unreadable_db_skips_quietly(mod, ops_env, monkeypatch):
 
 # ══ 接线:scheduler 扫描并排调两个探测器(#2157) ═══════════════════════
 
-def test_on_scan_calls_both_detectors(mod, monkeypatch):
+def test_on_scan_calls_both_detectors(monkeypatch):
     """_ensure_refresh_scheduler 装出的 on_scan 对同一份源列表
     各调 run_staleness_detector 与 run_retire_line_detector 一次。"""
     import startup
