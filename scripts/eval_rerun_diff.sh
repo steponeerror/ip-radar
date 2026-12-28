@@ -4,6 +4,8 @@
 # 用法(在特性 worktree 根或主检出根跑):
 #   scripts/eval_rerun_diff.sh --base-sha <改动前 sha> \
 #     [--seed 20261202] [--sources "源名1 源名2 ..."] [--out <输出目录>]
+#   --sources 缺省 = 登记表现算的全部公开源(现 97 个),逐源跑、比对慢;
+#   只看几个源就显式给 --sources。
 #
 # 做什么:同一个 seed + 同一份生产镜像数据(.eval-prod-data,只读)上,
 # 在「改动前」worktree(.worktrees/base-<sha8>,缺则自动从该 sha 建)与

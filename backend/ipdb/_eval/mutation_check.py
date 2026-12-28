@@ -33,7 +33,8 @@
 - 每变异体建 healthy/mutated 两份沙箱(成对消夹具噪声,同会话成对
   唯一可信判例);镜像门以 healthy 重build后 manifest 为基线
   (monthly S7 同形:上一轮基线 vs 本轮数据面)。
-- 门无读数如实显形(c2 幂等=一次性脚本前提过期;golden 对拍=ops JS
+- 门无读数如实显形(c2 幂等=原一次性脚本已随 #2180 删除,前提过期;
+  golden 对拍=ops JS
   面,后端注入 runner 不可执行其数据面),不虚构。
 - 全部沙箱态在 tempfile.TemporaryDirectory,**种完即清**,永不触
   生产/主检出;零网络;填充 IP 用 RFC 5737 三文档段合成(192.0.2./

@@ -26,7 +26,7 @@ MANIFEST = {
     "check_locale_keys.py": {"cat": "gate", "use": "locale 键完整性门", "callers": ["ci:frontend job", "frontend", "docs-agents"], "tests": ["test_check_locale_keys.py"]},
     "check_patch_baseline.py": {"cat": "gate", "use": "私有名 patch 基线门", "callers": ["ci:backend job", "hook:pre-push", "backend", "docs-agents"], "tests": ["test_check_patch_baseline.py"]},
     "check_prepush.py": {"cat": "gate", "use": "pre-push 钩子闸:patch 基线 + CHANGELOG 结构", "callers": ["hook:pre-push(经 install-git-hooks.sh 装到全局)", "docs-agents"], "tests": ["test_check_prepush.py"]},
-    "check_source_counts.py": {"cat": "gate", "use": "源计数门:README/手册的源数字与现量对账", "callers": ["ci:backend job", "ops", "doc", "backend", "frontend", "pi-skills"], "tests": ["test_check_source_counts.py"]},
+    "check_source_counts.py": {"cat": "gate", "use": "源计数门:README/手册的源数字与现量对账", "callers": ["ci:backend job", "ops", "doc", "backend", "frontend", "pi-skills", "scripts"], "tests": ["test_check_source_counts.py"]},
     "check_stale_branches.py": {"cat": "gate", "use": "过期分支检查(定时工作流)", "callers": ["ci:stale_branches.yml", "docs-agents"], "tests": ["test_check_stale_branches.py"]},
     "check_third_party_notices.py": {"cat": "gate", "use": "第三方声明存在性门", "callers": ["ci:frontend job", "ci:backend job", "docker", "doc"], "tests": ["test_third_party_notices_gate.py"]},
     "ci_bitidentity_smoke.sh": {"cat": "gate", "use": "身份位冒烟(CI 内)", "callers": ["ci:backend job", "docs-agents"], "tests": "无归属测试:CI 冒烟本身即验证"},
