@@ -394,7 +394,7 @@ def test_case14_apply_failure_does_not_block_rebuild_and_records_three_traces(
     client = TestClient(main.app)
     r = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
     assert r.status_code == 200
-    assert r.json()["warnings"] == ["哈希留档落后:fakekeys"]
+    assert r.json()["warnings"] == ["哈希留档上次归档失败:fakekeys"]
 
     # 第 3 轮撤桩补课(epoch=3,隔了纪元 2)
     caplog.clear()
@@ -434,10 +434,10 @@ def test_db_status_warnings_respects_allowed_scope_no_private_leak(
         token = _issue("warn-scoped", sources=["priv_x"])
         authed = client.get("/api/db-status",
                             headers={"Authorization": f"Bearer {token}"})
-        assert authed.json()["warnings"] == ["哈希留档落后:priv_x"]
+        assert authed.json()["warnings"] == ["哈希留档上次归档失败:priv_x"]
         record_lag(root, "pub_a", 1, "boom", at=FIXED_NOW)
         anon2 = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
-        assert anon2.json()["warnings"] == ["哈希留档落后:pub_a"]
+        assert anon2.json()["warnings"] == ["哈希留档上次归档失败:pub_a"]
     finally:
         lp.unlink(missing_ok=True)
 
