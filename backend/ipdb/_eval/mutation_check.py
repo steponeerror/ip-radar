@@ -33,7 +33,8 @@
 - 每变异体建 healthy/mutated 两份沙箱(成对消夹具噪声,同会话成对
   唯一可信判例);镜像门以 healthy 重build后 manifest 为基线
   (monthly S7 同形:上一轮基线 vs 本轮数据面)。
-- 门无读数如实显形(c2 幂等=一次性脚本前提过期;golden 对拍=ops JS
+- 门无读数如实显形(c2 幂等=原一次性脚本已随 #2180 删除,前提过期;
+  golden 对拍=ops JS
   面,后端注入 runner 不可执行其数据面),不虚构。
 - 全部沙箱态在 tempfile.TemporaryDirectory,**种完即清**,永不触
   生产/主检出;零网络;填充 IP 用 RFC 5737 三文档段合成(192.0.2./
@@ -61,9 +62,9 @@ _N_BD = 200
 
 # 无读数门(票面已知):理由与契约表 consistency-c2-idempotent 行同口径
 _C2_NO_READING = (
-    "现行载体 = scripts/c2_predicate_gates.py 一次性脚本(#192 时代):"
-    "写路径(cp -a 主检出数据面 + rebuild)+ 硬编码绝对路径,不可作沙箱"
-    "只读注入面;前提过期(票尾已知)→ 本轮无读数,常驻化待人裁")
+    "原一次性脚本 scripts/c2_predicate_gates.py 已随 #2180 删除(#192/ADR 0009 "
+    "历史闸,迁移腿前提过期恒红);位等价/版本戳消融判定现无常驻载体 → "
+    "本轮无读数,常驻化待人裁")
 _GOLDEN_NO_READING = (
     "golden 对拍门 = ops/pipeline-core JS 面(原 run-golden.mjs 字节等价基线;"
     "#559 票 C 退役,无承接——字节等价基线随 #559 退役(2026-11-29 裁决:"

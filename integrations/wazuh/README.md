@@ -84,7 +84,7 @@ The script skips enrichment and alerting continues untouched.
     "confidence": 80,
     "types": ["blacklist"],
     "is_cdn": false,
-    "sources": ["emerging_threats", "firehol", "spamhaus"]
+    "sources": ["spamhaus", "binarydefense", "ipsum"]
   },
   "threat": {
     "framework": "MITRE ATT&CK",
@@ -93,12 +93,16 @@ The script skips enrichment and alerting continues untouched.
       "type": "ipv4-addr",
       "confidence": "High",
       "description": "IP Radar fused verdict: malicious (80/100), types: blacklist, country: LT, ASN: HOSTBALTIC",
-      "provider": "IP Radar (emerging_threats, firehol, spamhaus)",
+      "provider": "IP Radar (spamhaus, binarydefense, ipsum)",
       "sightings": 3
     }
   }
 }
 ```
+
+The `sources` array and `provider` line above are illustrative example values,
+not a fixed roster — the sources cited vary per query. The current source
+roster lives in the main README (`scripts/check_source_counts.py` derives it).
 
 Dashboard-hunt it with `integration: ipradar` or `threat.indicator.confidence: High`.
 
