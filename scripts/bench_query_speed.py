@@ -17,8 +17,8 @@ bench_lookup_gate.py(1500 地理网段首地址对拍两份数据目录)——�
 
 确定性策略:全部迭代先 sorted;抽样只用模块内 random.Random(seed) 实例
 (不动全局);不设 PYTHONHASHSEED 重启(避免测试进程里 execv 意外)。
-数据每天在变,跨天比较必须 --reuse-samples 钉同一批样本(样本指纹单独
-校验:纪元号变了它是救不了的,见 compare 的报错文案,#2153 评审 F11)。
+换数据目录重跑时用 --reuse-samples 沿用同一批样本(样本指纹单独校验:
+纪元号变了它是救不了的,见 compare 的报错文案,#2153 评审 F11)。
 
 用法:
   python scripts/bench_query_speed.py measure --data <数据目录> \
@@ -284,7 +284,10 @@ def sample_key_type(registry, v4_pool: list[str], v6_pool: list[str],
         rng.shuffle(keys)
         out[kt] = {"n": len(keys), "keys": keys} if keys else None
         out[f"{kt}_reason"] = None if keys else (
-            "无带键源" if not key_sources else "键库抽样不足(扫描封顶)")
+            "无带键源" if not key_sources else
+            ("键库抽样出错(见 key_source_errors)"
+             if out.get("key_source_errors")
+             else "键库抽样不足(扫描封顶)"))
     if out["IPv4"] is None:
         out["IPv4_reason"] = "无 IPv4 样本"
     if out["IPv6"] is None:
@@ -628,14 +631,16 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
                 key_section[t] = {"n": raw["n"],
                                   "p50_ms": key_timed[t]["p50_ms"],
                                   "rounds": key_timed[t]["rounds"]}
+        for err in key_type.get("key_source_errors", []):
+            caveats.append(f"键库抽样跳过源 {err['source']}: "
+                           f"{err['error']}(见 key_type.source_errors)")
 
         # 每多一个源的代价:全部「有数据的源」vs 偶数位那一半(没数据的源
         # 每查零代价,算进去只会加噪声)
-        from ipdb._sources._lmdb import read_ptr as _read_ptr
         all_names = sorted(
             s.name for s in registry.enabled_sources()
             if getattr(s, "_lmdb_base", None) is not None
-            and _read_ptr(s._lmdb_base) is not None)
+            and read_ptr(s._lmdb_base) is not None)
         half_names = all_names[0::2]
         full_p50 = metrics["warm_single_random_ms"]["median_p50_ms"]
         if len(all_names) < 2:  # 偶数位名单 = 全名单,差值不可算
@@ -718,7 +723,9 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
             "batch": batch,
             "key_type": {**key_section,
                          "available": {k: key_type[k] is not None
-                                       for k in KEY_TYPES}},
+                                       for k in KEY_TYPES},
+                         "source_errors": key_type.get(
+                             "key_source_errors", [])},
             "sources_marginal": sources_marginal,
             "cold_sim": cold_sim,
             "caveats": caveats,
@@ -903,9 +910,11 @@ def cmd_compare(befores: list[dict], afters: list[dict],
         # 打表那行绕开了零保护会除零)。
         ratio = ((a["median"] / b["median"])
                  if b["median"] else None)
-        if key == "sources_marginal_ms_per_source":
-            # 带符号量(全源比半源快时为负),比值与「变快/变慢」没有
-            # 意义(#2153 评审 R8):只看范围是否重叠,比值列打「—」。
+        if key == "sources_marginal_ms_per_source" \
+                and (b["median"] <= 0 or a["median"] <= 0):
+            # 带符号量(全源比半源快时为负),两侧有一侧非正时比值与
+            # 「变快/变慢」没有意义(#2153 评审 R8/r3 N2):只看范围是否
+            # 重叠,比值列打「—」;两侧都为正时比值门照常判。
             signed_seen = True
             ratio = None
             overlap = a["min"] <= b["max"] and b["min"] <= a["max"]
@@ -932,9 +941,9 @@ def cmd_compare(befores: list[dict], afters: list[dict],
               f"{('%.3f' % ratio) if ratio is not None else '—'} "
               f"| {verdict} |")
     if signed_seen:
-        print("\n(sources_marginal_ms_per_source 是带符号量:全源比半源快"
-              "时为负,比值与「变快/变慢」结论对它没有意义,只看范围是否"
-              "重叠)")
+        print("\n(sources_marginal_ms_per_source 是带符号量:有一侧中位 "
+              "≤ 0 时(全源比半源快时为负),比值与「变快/变慢」结论对它 "
+              "没有意义,只看范围是否重叠;两侧都为正时比值门照常判)")
     print(f"\n(前:{b_side['runs']} 轮 @ {','.join(b_side['machines'])} "
           f"git {','.join(b_side['shas'])};后:{a_side['runs']} 轮 @ "
           f"{','.join(a_side['machines'])} git "
