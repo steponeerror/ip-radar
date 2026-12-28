@@ -63,6 +63,7 @@ MANIFEST = {
     "test_check_tool_pitfalls_table.py": {"cat": "test", "use": "踩坑表结构门的测试", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
     "test_ci_duration_report.py": {"cat": "test", "use": "CI 时长报告的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_ci_step_duration_report.py": {"cat": "test", "use": "CI 步时长报告的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
+    "test_copy_sync_roster.py": {"cat": "test", "use": "文案同步门名单数据文件的测试", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
     "test_daily_digest.mjs": {"cat": "test", "use": "daily-digest 的测试(node --test 点名)", "callers": ["ci:dist_gates job"], "tests": []},
     "test_dev_scratch.py": {"cat": "test", "use": "dev_scratch 回收脚本的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_dockerfile_needs_copy.mjs": {"cat": "test", "use": "Dockerfile 文案同步测试(node --test 点名)", "callers": ["ci:dist_gates job", "ops", "docs-agents"], "tests": []},
@@ -183,6 +184,7 @@ MANIFEST = {
     "baseline-linux.json": {"cat": "data", "use": "Linux 基线数据", "callers": ["scripts"], "tests": "数据基线:无测试"},
     "changelog_pairing_baseline.json": {"cat": "data", "use": "CHANGELOG 配对基线", "callers": ["scripts"], "tests": "数据基线:无测试"},
     "check_lineno_refs_baseline.json": {"cat": "data", "use": "行号引用门基线", "callers": ["docs-agents", "scripts"], "tests": "数据基线:无测试"},
+    "copy_sync_roster.json": {"cat": "data", "use": "文案同步门名单数据文件", "callers": ["ci:frontend job", "scripts:check_copy_sync.py", "docs-agents"], "tests": ["test_copy_sync_roster.py"]},
     "patch_baseline.json": {"cat": "data", "use": "私有名 patch 基线数据", "callers": ["ci:backend job", "hook", "backend", "docs-agents"], "tests": "数据基线:无测试"},
     # ---- asset:夹具与装机资产 ----
     "README.md": {"cat": "asset", "use": "人读索引:按六类分组指路(真源 = scripts_manifest.py,本页漂了以名册为准)", "callers": ["scripts:test_scripts_manifest.py"], "tests": "索引页:漂移由 test_scripts_manifest.py 的 README 检查守"},

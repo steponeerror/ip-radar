@@ -260,6 +260,19 @@ def test_iter_ip_rows_fetches_in_batches(tmp_path, monkeypatch):
 
 # ── 7. 文件头 + csv 补齐 ─────────────────────────────────────
 
+def test_header_lines_scan_window_optional():
+    base = dict(kind="ips", table_date="2026-12-28",
+                generated_at="g", filters_text="", names=[])
+    # 不传 → 没有 scan_window 行(向后兼容)
+    assert not any(ln.startswith("scan_window:")
+                   for ln in ue.header_lines(**base))
+    lines = ue.header_lines(**base, scan_window=("2026-12-28T01:00:00Z",
+                                                 "2026-12-28T02:30:00Z"))
+    i_table = lines.index("table_date: 2026-12-28")
+    assert lines[i_table + 1] == \
+        "scan_window: 2026-12-28T01:00:00Z .. 2026-12-28T02:30:00Z"
+
+
 def test_header_lines_and_csv_header_rows():
     lines = ue.header_lines(kind="ips", table_date="2026-12-28",
                             generated_at="2026-12-28T13:00:00Z",
