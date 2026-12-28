@@ -908,11 +908,11 @@ def render_retire_lines(items: list[dict], probe_state: dict,
         if not (hist and isinstance(hist[-1], dict)):
             continue
         if name in flagged_srcs:
-            # 表2 主体 = 其余源;表1 在飞的源不重复出(#2185 裁决 1)。
+            if name not in terminal_srcs:
+                continue   # 表2 主体 = 其余源;表1 在飞的源不重复出(#2185 裁决 1)
             # 终态(done/dismissed)的源保留一行但读数不给(要点 10):
             # rate 给 None → 独占率格「—」、排序沉底
-            rate = None if name in terminal_srcs else hist[-1].get("rate")
-            probed.append((name, rate, hist[-1].get("ts", "—")))
+            probed.append((name, None, hist[-1].get("ts", "—")))
         else:
             probed.append((name, hist[-1].get("rate"),
                            hist[-1].get("ts", "—")))

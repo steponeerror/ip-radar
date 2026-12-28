@@ -149,6 +149,25 @@ def test_terminal_flagged_source_shows_dash_row_not_false_fallback():
     assert "尚无探测读数" in empty
 
 
+def test_inflight_flagged_source_not_duplicated_in_table2():
+    # OCR 增量轮:在飞(active/snoozed)条目的源已在表1,不得在表2
+    # 重复出带独占率的行(裁决 1「同源只出一行」)
+    items = [_item("stale_src", "retire_line", "content_90d"),
+             _item("napped_src", "retire_line", "stale_90d",
+                   status="snoozed")]
+    state = dict(_probe_state())
+    state["stale_src"] = {"hash": "s", "last_ts": "2026-12-28T06:00:00Z",
+                          "history": [{"ts": "2026-12-28T06:00:00Z",
+                                       "rate": 0.20}]}
+    state["napped_src"] = {"hash": "n", "last_ts": "2026-12-28T06:30:00Z",
+                           "history": [{"ts": "2026-12-28T06:30:00Z",
+                                        "rate": 0.40}]}
+    md = _compose(render_retire_lines(items, state))
+    t2 = md.split("### 被探测过的源", 1)[1].split("###", 1)[0]
+    assert "stale_src" not in t2 and "napped_src" not in t2
+    assert "20.0%" not in md and "40.0%" not in md
+
+
 def test_render_is_readonly_zero_tree_writes(tmp_path, monkeypatch):
     # 门 3:渲染路径不调 create_item、ops 树零写入
     from ipdb import _ops_items
