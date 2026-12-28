@@ -101,6 +101,9 @@ def _scan_targets() -> list[Path]:
     for pat in DOC_GLOBS:
         targets.extend(sorted(REPO.glob(pat)))
     targets.extend(sorted((REPO / "scripts").glob("*.py")))
+    # 文案同步门名单数据文件(#2148):整行扫描,与 doc/*.md 同待遇;
+    # 只加这一个文件,不把 *.json 整类放进来(行号门基线自己就是 JSON)。
+    targets.append(REPO / "scripts" / "copy_sync_roster.json")
     targets.extend(sorted((REPO / "backend" / "ipdb").rglob("*.py")))
     for d in JS_TS_DIRS:
         base = REPO / d

@@ -7,7 +7,7 @@
 - `audit_same_start.py` — 同起点审计:docker job 断言镜像内存在,ops 运行时在用
 - `check_changelog_structure.py` — CHANGELOG 结构门
 - `check_conflict_markers.py` — 冲突标记检查
-- `check_copy_sync.py` — 文案同步门:locale 与文档镜像逐条对账
+- `check_copy_sync.py` — 文案同步门:locale 与文档镜像逐条对账(名单在 `copy_sync_roster.json`)
 - `check_data_license.py` — 数据许可证声明门
 - `check_lineno_refs.py` — 行号引用门:注释与文本里的 :行号 新键会红
 - `check_locale_keys.py` — locale 键完整性门
