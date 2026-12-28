@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import struct
+import time
 import tracemalloc
 from pathlib import Path
 from datetime import datetime, timezone
@@ -84,6 +85,25 @@ def test_case2_first_round_three_new_hashes(tmp_path):
     assert name == "s"
     assert sv.last_listed_ts == ts_number(T1)                  # last_listed = 本轮时间
     assert sv.rounds == 1 and sv.row_count == 1
+
+
+def test_naive_round_at_treated_as_utc(tmp_path, monkeypatch):
+    """review-2173 R2-P2-1(即 OCR-2173-2):naive round_at 按 UTC 解释
+    (docstring 承诺);直接 astimezone 会按本机时区解释。本用例把本机
+    时区拨到 +14,naive 04:10 若被当地解释会落到 12-10,只有按 UTC 才
+    落到 12-11。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    monkeypatch.setenv("TZ", "Etc/GMT-14")
+    time.tzset()
+    try:
+        rep = store.apply_round("s", datetime(2026, 12, 11, 4, 10, 0),
+                                [{"k": _k(1), "e": _ev(1)}], epoch=5)
+    finally:
+        monkeypatch.undo()          # 恢复原 TZ 环境变量
+        time.tzset()                # 让 libc 重新读时区(undo 不会自己做)
+    assert (root / "raw" / "s" / "2026-12-11.jsonl.gz").exists()
+    assert rep.round_at.date().isoformat() == "2026-12-11"
 
 
 def test_case3_second_round_unchanged_updates_last_listed(tmp_path):
