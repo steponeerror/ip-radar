@@ -2563,6 +2563,23 @@
     ]
   },
   {
+    "id": "hashretention-archive-failed-prefix",
+    "why": "#2128:留档警告句归档失败登记句的开头,_hook 拼句与 test_hashretention_hook 断言两处同句防漂",
+    "canonical": {
+      "path": "backend/ipdb/_hashretention/_hook.py",
+      "literal": "哈希留档上次归档失败:",
+      "text": "哈希留档上次归档失败:"
+    },
+    "mirrors": [
+      {
+        "path": "backend/tests/core/test_hashretention_hook.py",
+        "policy": "literal",
+        "text": "哈希留档上次归档失败:",
+        "fix": "test_hashretention_hook 的告警句断言须随 _hook 拼句同步(改开头时两处一起改)"
+      }
+    ]
+  },
+  {
     "id": "admin-tab-export-label",
     "why": "#2135 U3:管理台导出 tab 名(双语 locale)登记防漂",
     "canonical": {
