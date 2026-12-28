@@ -150,6 +150,37 @@ def _ensure_ssd_cache_warm() -> None:
     _ipdb_warm.start_background()
 
 
+_segtable_installed = False
+
+
+def _ensure_segtable(*, _reset_flag: bool = False) -> None:
+    """段表终态触发装配(#2175 / #2150 a1b;生产启动单点,幂等,照
+    _ensure_ops_detectors 模式)。
+
+    开关 IP_RADAR_SEGTABLE 缺省关:不注册钩子,与未装本功能完全一样
+    (import 零激活,测试进程位等价)。开着时注册一个终态钩子:源任务
+    done → 去抖 + 内存阀门 + 子进程建表(python -m ipdb._segtable)→
+    .ptr 两段提交 = 原子换表 → 进程内视图换新(全在
+    _segtable.on_task_terminal / maybe_rebuild;本票不接查询读面,接线属
+    a2 票)。装配在 lifespan 的 ssd_cache_warm 之后、不在
+    _ensure_warm_hooks 里——那函数被 IP_RADAR_DISK_CACHE_TIER 包住,
+    段表开关独立于它。注册序在保温钩子之后,终态钩子按注册序调用,
+    互不影响(各自异常隔离)。
+    """
+    global _segtable_installed
+    if _reset_flag:
+        _segtable_installed = False
+        return
+    if _segtable_installed:
+        return
+    from ipdb import _segtable
+    if not _segtable.segtable_enabled():
+        return
+    from ipdb._registry import manager
+    manager.register_terminal_hook(_segtable.on_task_terminal)
+    _segtable_installed = True
+
+
 def _ensure_hash_retention_seed() -> None:
     """#1043 H2:启动加载完成后起后台守护线程,对未归档且已有证据索引纪元的
     启用带证据索引的源做一次首次播种(设计稿 §3.4 用例 15)。空数据目录 / 冷启动
@@ -520,6 +551,7 @@ async def lifespan(app: FastAPI):
     _materialize_ops_derived_files()
     _ensure_refresh_scheduler()
     _ensure_ssd_cache_warm()
+    _ensure_segtable()
     cpu, ram = _batch_pool.detect_host()
     env = os.environ
     # 公共后缀表预热(#678 B3,B1 评审 E):首次用表约 20ms 加载窗,

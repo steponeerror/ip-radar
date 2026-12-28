@@ -157,6 +157,45 @@ def retention_index_files() -> list:
 
 # ── 读文件(任务书 §2.2)────────────────────────────────────────
 
+def segtable_files() -> list:
+    """段表数据文件(#2175 a1b):两族已提交纪元的 starts + bitmap。
+
+    查询接线(a2 票)后表的页是查询热路径,机械盘上不保温首查就慢;
+    还没建过(ptr 缺失)返回空列表不打日志,stat 失败 warning 跳过
+    (retention_index_files 同款)。不归启用源过滤管——表不属于任何源,
+    套 enabled_sources 会把它误删;建表提交尾已删旧纪元目录,这里读的
+    永远是 .ptr 当前指的那份。重 import 都在函数体内惰性做(既定纪律)。"""
+    try:
+        from ipdb import _paths
+        from ipdb import _segtable
+        from ipdb._sources import _lmdb
+    except ImportError:
+        logger.warning("segtable warm: lazy import failed, skipping")
+        return []
+    root = _paths.data_dir()
+    out: list = []
+    # 文件名按族:v4 只有 starts.u32,v6 只有 hi/lo 拆分(缺省不 stat
+    # 不存在的文件——那会让保温轮每次白打 warning;SegTable 各自的加载
+    # 面见 _segtable.SegTable)。
+    _FILE_NAMES = {"v4": ("starts.u32", "bitmap.u8"),
+                   "v6": ("starts.hi.u64", "starts.lo.u64", "bitmap.u8")}
+    for fam in _segtable._FAMILIES:
+        base = _segtable.table_base(fam, root)
+        epoch = _lmdb.read_ptr(base)
+        if epoch is None:
+            continue
+        d = _lmdb.env_dir(base, epoch)
+        for n in _FILE_NAMES.get(fam, ()):
+            p = d / n
+            try:
+                p.stat()
+            except OSError:
+                logger.warning("segtable warm: %s stat failed, skipping", p)
+                continue
+            out.append(p)
+    return out
+
+
 def _align512(n: int) -> int:
     return (n + _ALIGN - 1) // _ALIGN * _ALIGN
 
@@ -288,9 +327,9 @@ def request_round(*, full: bool = False, names=()) -> None:
 
 
 def _round_all() -> None:
-    # 留档索引只入整读轮(冷启 + 定期,#1046 H5):单源增量轮不带它,
+    # 留档索引与段表只入整读轮(冷启 + 定期):单源增量轮不带它们,
     # 与设计稿「每 2 小时整读一遍」的口径一致。
-    warm_files(v4_data_files() + retention_index_files())
+    warm_files(v4_data_files() + retention_index_files() + segtable_files())
 
 
 def _round_names(names) -> None:

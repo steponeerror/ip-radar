@@ -163,6 +163,14 @@ def _epoch_fingerprint():
         for s in _registry.enabled_sources()
         if hasattr(s, "_lmdb_base")
     )
+    # #2175 a1b:段表纪元入指纹——表只裁「该问谁」,换表后成员名单可能变,
+    # 批池缓存的查询结果须随换表失效。开关关 / 没建过(ptr 缺)不入键,
+    # 指纹与旧口径逐字相同,也不多付 ptr 读(见 test_epoch_fingerprint_ttl_cache)。
+    from ipdb import _segtable
+    if _segtable.segtable_enabled():
+        for fam, epoch in sorted(_segtable.ptrs().items()):
+            if epoch is not None:
+                fp = fp + ((f"__segtable_{fam}__", str(epoch)),)
     fp = fp + (int(now) // 300,)
     _fp_cache["entry"] = (now, _registry.default, _registry.default.version(), fp)
     return fp
