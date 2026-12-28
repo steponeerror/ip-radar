@@ -1573,6 +1573,82 @@ export async function exportOpsPrecedents(): Promise<Blob> {
   return res.blob();
 }
 
+// ── 管理后台按需导出(#2135 U3;契约真源 = 任务书 U2「端点与校验」/ U3「api.ts 加什么」)──
+// #2135 U2 回报订正:ExportStatusOut 无 schema 字段,retained 恒在场;
+// available:false 时 table 为 null。
+export interface ExportStatus {
+  available: boolean;
+  error: string | null;
+  last_attempt: { started_at: string; finished_at: string | null; ok: boolean; stage: string; error: string | null } | null;
+  table: { date: string; bytes: number; geo: { state: "filled" | "partial" | "skipped"; reason: string | null } } | null;
+  retained: string[];
+  retained_bytes: number | null;
+  keep_days: number | null;
+  max_bytes: number | null;
+  retention_over_cap: boolean;
+  counts: { units: number; malicious: number } | null;
+}
+
+export interface ExportIpFilters {
+  classes: string[];
+  minConfidence: number;
+  minSources: number;
+  sources: string[];
+  country: string[];
+  asn: string[];
+  family: "all" | "4" | "6";
+  includeCidr: boolean;
+}
+
+// 筛选条件 → 查询串(ips 下载与数行数共用,两端不会漂)。多值参数一个值
+// 一个键(classes=a&classes=b);等于缺省值的参数不写(min_confidence 0、
+// min_sources 1、family all、include_cidr false、空列表);country 转大写再去空格。
+function ipFilterQuery(f: ExportIpFilters): string {
+  const params = new URLSearchParams();
+  for (const c of f.classes) params.append("classes", c);
+  if (f.minConfidence !== 0) params.set("min_confidence", String(f.minConfidence));
+  if (f.minSources !== 1) params.set("min_sources", String(f.minSources));
+  for (const s of f.sources) params.append("sources", s);
+  for (const c of f.country) {
+    const v = c.trim().toUpperCase();
+    if (v !== "") params.append("country", v);
+  }
+  for (const a of f.asn) {
+    const v = a.trim();
+    if (v !== "") params.append("asn", v);
+  }
+  if (f.family !== "all") params.set("family", f.family);
+  if (f.includeCidr) params.set("include_cidr", "true");
+  return params.toString();
+}
+
+// 下载直链(浏览器原生 <a download>,照 NetBox 列表页导出的做法:
+// netbox/object_actions.py BulkExport;地址可复制、可重开,不经 Blob)。
+export function exportUrl(kind: "ips", filters: ExportIpFilters, format: "txt" | "csv"): string;
+export function exportUrl(kind: "keys", keyType: "domain" | "url" | "hash", sources: string[]): string;
+export function exportUrl(
+  kind: "ips" | "keys",
+  filtersOrType: ExportIpFilters | "domain" | "url" | "hash",
+  formatOrSources?: "txt" | "csv" | string[],
+): string {
+  if (kind === "ips") {
+    const query = ipFilterQuery(filtersOrType as ExportIpFilters);
+    return `/api/admin/export/ips?${query}${query ? "&" : ""}format=${formatOrSources as string}`;
+  }
+  const params = new URLSearchParams();
+  params.set("key_type", filtersOrType as string);
+  for (const s of (formatOrSources ?? []) as string[]) params.append("sources", s);
+  return `/api/admin/export/keys?${params.toString()}`;
+}
+
+export async function getExportStatus(): Promise<ExportStatus> {
+  return requestJson("/api/admin/export/status", undefined, "Failed to load export status");
+}
+
+export async function countExportIps(filters: ExportIpFilters): Promise<{ table_date: string; rows: number }> {
+  return requestJson(`/api/admin/export/ips/count?${ipFilterQuery(filters)}`, undefined, "Failed to count export rows");
+}
+
 // ── ops 待审条目面(P1 §1/§3,票 #153/#155;契约真源 = GET /api/ops/items +
 // GET /api/ops/items/{id} + POST /api/ops/items/{id}/review + _api_models.py
 // OpsItem* 模型)── 十字段冻结(spec #152);列表序 = 后端已排序

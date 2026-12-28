@@ -34,6 +34,12 @@ vi.mock("../../api", async () => {
     readOpsPrecedent: vi.fn(),
     postOpsRuling: vi.fn(),
     exportOpsPrecedents: vi.fn(),
+    // #2135 U3:导出页状态拉取接管(无表形态,页面只渲染状态行)
+    getExportStatus: vi.fn().mockResolvedValue({
+      available: false, error: null, last_attempt: null, table: null,
+      retained: [], retained_bytes: 0, keep_days: 7, max_bytes: 0,
+      retention_over_cap: false, counts: null,
+    }),
     getOpsItems: vi.fn().mockResolvedValue([]),
     readOpsItem: vi.fn(),
     postOpsReview: vi.fn(),
@@ -97,7 +103,7 @@ describe("AdminPage", () => {
     // 头排:h1 品牌 + email + Sign out 同排
     expect(screen.getByRole("heading", { level: 1, name: "Admin" })).toBeTruthy();
     expect(screen.getByText("admin@ipradar.local")).toBeTruthy();
-    // 五个顶 tab(Sources → API Keys → Tasks → 运营(ops) → Settings),默认选中 sources
+    // 六个顶 tab(Sources → API Keys → Tasks → 运营(ops) → Settings → 导出),默认选中 sources(#2135 U3 加第六 tab)
     const tabSources = screen.getByRole("tab", { name: "Sources" });
     const tabKeys = screen.getByRole("tab", { name: "API Keys" });
     expect(screen.getByRole("tab", { name: "Tasks" })).toBeTruthy();
@@ -129,7 +135,8 @@ describe("AdminPage", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy());
     const tabSources = screen.getByRole("tab", { name: "Sources" });
     const tabKeys = screen.getByRole("tab", { name: "API Keys" });
-    const tabSettings = screen.getByRole("tab", { name: "Settings" });
+    // #2135 U3:export 排在末位,左箭头回绕到末位 tab 变成回绕到 export
+    const tabExport = screen.getByRole("tab", { name: "Export" });
     // tab/tabpanel id 互指;roving tabindex:活动 tab 0、其余 -1
     expect(tabSources).toHaveAttribute("id", "admin-tab-sources");
     expect(tabSources).toHaveAttribute("aria-controls", "admin-panel-sources");
@@ -138,15 +145,15 @@ describe("AdminPage", () => {
     const panel = screen.getByRole("tabpanel");
     expect(panel).toHaveAttribute("id", "admin-panel-sources");
     expect(panel).toHaveAttribute("aria-labelledby", "admin-tab-sources");
-    // 左箭头回绕到末位 tab(自动激活:焦点落哪选哪,goTo 同步改地址栏)
+    // 左箭头回绕到末位 tab(现在是 export,#2135 U3;自动激活:焦点落哪选哪,goTo 同步改地址栏)
     fireEvent.keyDown(tabSources, { key: "ArrowLeft" });
-    await waitFor(() => expect(tabSettings).toHaveAttribute("aria-selected", "true"));
-    expect(document.activeElement).toBe(tabSettings);
-    expect(screen.getByRole("tabpanel")).toHaveAttribute("id", "admin-panel-settings");
+    await waitFor(() => expect(tabExport).toHaveAttribute("aria-selected", "true"));
+    expect(document.activeElement).toBe(tabExport);
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("id", "admin-panel-export");
     // 地址栏同步(#843 评审修批 P2-3):箭头自动激活随 goTo 写 ?tab=
-    expect(window.location.search).toBe("?tab=settings");
-    // 右箭头回绕回首 tab,再前进到相邻 tab
-    fireEvent.keyDown(tabSettings, { key: "ArrowRight" });
+    expect(window.location.search).toBe("?tab=export");
+    // 从末位 export 右箭头回绕回首 tab
+    fireEvent.keyDown(tabExport, { key: "ArrowRight" });
     await waitFor(() => expect(tabSources).toHaveAttribute("aria-selected", "true"));
     expect(window.location.search).toBe(""); // sources 是缺省 tab,规范形不带 tab= (#815)
     fireEvent.keyDown(tabSources, { key: "ArrowRight" });
@@ -156,6 +163,20 @@ describe("AdminPage", () => {
     // 无关键不切换
     fireEvent.keyDown(tabKeys, { key: "ArrowDown" });
     expect(tabKeys).toHaveAttribute("aria-selected", "true");
+  });
+
+  // #2135 U3:第六顶 tab 导出;点击切换写 ?tab=export,面板 id admin-panel-export
+  it("sixth tab Export: click selects it, writes ?tab=export and mounts the export panel", async () => {
+    mockFetch.mockResolvedValueOnce(me200);
+    renderWithI18n(<AdminPage />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy());
+    const tabExport = screen.getByRole("tab", { name: "Export" });
+    expect(tabExport).toHaveAttribute("id", "admin-tab-export");
+    expect(tabExport).toHaveAttribute("aria-controls", "admin-panel-export");
+    fireEvent.click(tabExport);
+    await waitFor(() => expect(tabExport).toHaveAttribute("aria-selected", "true"));
+    expect(window.location.search).toBe("?tab=export");
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("id", "admin-panel-export");
   });
 
   it("running batch shows sticky mini progress bar on any tab; click jumps to Tasks", async () => {
