@@ -185,7 +185,9 @@ def test_default_pool_excludes_probed_source(mod, ops_env, tmp_path,
     fakes = [SimpleNamespace(name="cand_src", _path=str(feed)),
              SimpleNamespace(name="binarydefense",
                              _path=str(_control_file(tmp_path)))]
-    monkeypatch.setattr(reg, "enabled_sources", lambda: fakes)
+    # r1 取池走 _registry.resolve_allowed(None)(enabled 减私源),
+    # 所以直接钉在 default 实例的 enabled_sources 上,真实 _PRIVATE 照常参与。
+    monkeypatch.setattr(reg.default, "enabled_sources", lambda: fakes)
     monkeypatch.setattr(reg, "sources", lambda: tuple(fakes))
     outs = []
     for run in range(3):

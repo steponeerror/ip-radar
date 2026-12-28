@@ -508,9 +508,10 @@ def measure_probe_impact(registry, ips, *, rounds: int = 2) -> dict:
 
     def _probe():
         try:
+            # OCR-2178-r1-2:与 probe_source 同口径,enabled 减私源。
             exclusive_run(feed._path, pool_lookup(
                 feed.name, lookup=registry.lookup,
-                enabled_names=[s.name for s in registry.enabled_sources()]),
+                enabled_names=registry.resolve_allowed(None)),
                 control_path=ctrl._path)
         except Exception as e:   # 探针段失败不掩盖计时读数,如实记
             err.append(str(e))

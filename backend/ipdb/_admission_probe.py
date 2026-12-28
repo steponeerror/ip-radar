@@ -163,9 +163,12 @@ def probe_source(name: str, *, lookup=None, sources=None) -> dict | None:
         return None
     if lookup is None:
         from . import _registry as _r
+        # OCR-2178-r1-1:取池与查询缺省池同口径——enabled 减私源
+        # (_registry.resolve_allowed(None)),显式 allowed_sources 会被注册表
+        # 视为授权动作把私源带进池,与 CLI --exclusive 的实测池不可比。
         lookup = pool_lookup(
             name, lookup=_r.lookup,
-            enabled_names=[s.name for s in _r.enabled_sources()])
+            enabled_names=_r.resolve_allowed(None))
     lookup = _as_payload_lookup(lookup)
     src = next((s for s in sources
                 if getattr(s, "name", None) == name), None)
