@@ -2471,10 +2471,11 @@ def rescan_data_sources() -> dict:
                 "not_applied_reason": None, "files": files}
 
 
-# --- UpdateManager 转出口 ---
-# UpdateManager 类本身在 _tasks.py;这里 re-export 给
-# `from ipdb._registry import UpdateManager` 的旧调用方。_tasks.py 只从
-# _sources._download 导入(不经 _registry),无循环导入。
+# --- UpdateManager 组装处 ---
+# UpdateManager 类在 _tasks.py;本模块下方用它组装 manager 单例
+# (resolve_source / lock_for 绑缺省实例 default),顺带可供
+# `from ipdb._registry import UpdateManager` 使用(仓内无此调用方)。
+# _tasks.py 的导入链不经 _registry,无循环导入。
 from ._tasks import UpdateManager
 from ._memory_valve import MemoryValve, initial_capacity
 import psutil as _psutil
