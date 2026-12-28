@@ -143,10 +143,39 @@ def test_terminal_flagged_source_shows_dash_row_not_false_fallback():
     # 终态源照常出行,独占率格「—」(读数不给),兜底句不出
     assert "old_src" in md
     assert "30.0%" not in md
-    assert "尚无探测读数" not in md
-    # 真的没探测过任何源时才出「尚无探测读数」
+    assert "无可展示的探测读数" not in md
+    # 真的没探测过任何源时才出「无可展示的探测读数」
     empty = _compose(render_retire_lines([], {}))
-    assert "尚无探测读数" in empty
+    assert "无可展示的探测读数" in empty
+
+
+def test_mixed_terminal_and_active_source_not_in_table2():
+    # OCR 增量轮 1:dedup_key 是三元组,同一源可同时有 done 与 active 条目;
+    # 在飞条目已在表1,该源不得再进表2(带独占率或「—」都算重复)
+    items = [_item("mix_src", "retire_line", "content_90d", status="done"),
+             _item("mix_src", "retire_line", "stale_90d")]
+    state = {"mix_src": {"hash": "m", "last_ts": "2026-12-28T07:00:00Z",
+                         "history": [{"ts": "2026-12-28T07:00:00Z",
+                                      "rate": 0.60}]}}
+    md = _compose(render_retire_lines(items, state))
+    t2 = (md.split("### 被探测过的源", 1)[1].split("###", 1)[0]
+          if "### 被探测过的源" in md else "")
+    assert "mix_src" not in t2
+    assert "60.0%" not in md
+
+
+def test_snoozed_hidden_readings_not_claimed_missing():
+    # OCR 增量轮 2:snoozed 源的读数被隐藏(裁决 3),兑底句措辞要对
+    # 「被隐藏」也成立,不得假称「尚无探测读数」
+    items = [_item("napped_src", "retire_line", "stale_90d",
+                   status="snoozed")]
+    state = {"napped_src": {"hash": "n", "last_ts": "2026-12-28T06:30:00Z",
+                            "history": [{"ts": "2026-12-28T06:30:00Z",
+                                         "rate": 0.40}]}}
+    md = _compose(render_retire_lines(items, state))
+    assert "尚无探测读数" not in md
+    assert "无可展示的探测读数" in md
+    assert "另有 1 条已缓期" in md
 
 
 def test_inflight_flagged_source_not_duplicated_in_table2():

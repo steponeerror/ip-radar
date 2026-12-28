@@ -887,8 +887,13 @@ def render_retire_lines(items: list[dict], probe_state: dict,
         active = [it for it in flagged if it.get("status") in
                   ("active", "snoozed")]
     flagged_srcs = {it.get("dedup_key", {}).get("source") for it in flagged}
-    terminal_srcs = {it.get("dedup_key", {}).get("source") for it in flagged
-                     if it.get("status") not in ("active", "snoozed")}
+    inflight_srcs = {it.get("dedup_key", {}).get("source") for it in flagged
+                     if it.get("status") in ("active", "snoozed")}
+    # 只收「全部条目都终态」的源;同源仍有在飞条目时表1 已出,不进表2
+    # (OCR-2186-1 增量轮:dedup_key 是三元组,同一源可同时有 done 与 active 条目)
+    terminal_srcs = ({it.get("dedup_key", {}).get("source") for it in flagged
+                      if it.get("status") not in ("active", "snoozed")}
+                     - inflight_srcs)
     out = ["## 待退役清单", "",
            "被标记条目的「依据」是条目文件里的 error_signature 原文"
            "(可 grep);中文注只帮读。表2 的独占率来自准入探针读数"
@@ -924,9 +929,9 @@ def render_retire_lines(items: list[dict], probe_state: dict,
                    and name not in flagged_srcs)
     body_rows = (active or probed or extra)
     if not body_rows:
-        tail = (f"(本轮无在飞待退役条目、尚无探测读数、无冗余度达标源;"
+        tail = (f"(本轮无在飞待退役条目、无可展示的探测读数、无冗余度达标源;"
                 f"另有 {napped} 条已缓期)" if napped else
-                "(本轮无在飞待退役条目、尚无探测读数、无冗余度达标源)")
+                "(本轮无在飞待退役条目、无可展示的探测读数、无冗余度达标源)")
         return out + [tail]
     if probed or extra:
         out += ["", "### 被探测过的源(独占率从低到高;接近线下的排前面)", "",
