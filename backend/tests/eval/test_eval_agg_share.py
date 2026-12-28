@@ -58,7 +58,7 @@ _MIXED = _payload([("blacklist", "malicious", True, [
 ])])
 # 单源未印证
 _SINGLE = _payload([("blacklist", "malicious", False, [
-    ("myip_ms", 0.55, "malicious"),
+    ("ustc_blackip", 0.55, "malicious"),
 ])])
 
 

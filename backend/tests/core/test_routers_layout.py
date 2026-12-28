@@ -24,13 +24,13 @@ from fastapi.routing import iter_route_contexts
 
 BACKEND = Path(main.__file__).resolve().parent
 ROUTERS_DIR = BACKEND / "routers"
-BUCKET_ORDER = ["stream", "query", "sources", "eval", "service", "admin", "ops"]
+BUCKET_ORDER = ["stream", "query", "sources", "eval", "service", "admin", "ops", "export"]
 
 # 设计 §5.2:函数体内不许 import main(#2111 起白名单清空)。
 MAIN_IMPORT_WHITELIST: set = set()
 # 卡 6 R2:管理员门(require_admin_configured + current_superuser)挂在 router 构造上
 # 的四个桶。读 main.py 的 include 行时要知道:挂这四个 router 就等于带上管理员门。
-GATED_BUCKETS = {"sources", "eval", "admin", "ops"}
+GATED_BUCKETS = {"sources", "eval", "admin", "ops", "export"}
 # main.py 可以从桶模块 import 的 router 对象(卡 6 R2:ops 桶多一个不带门的
 # lark_callback_router,飞书回调挂在它上面)。
 ALLOWED_ROUTER_OBJECTS = {"router", "lark_callback_router"}

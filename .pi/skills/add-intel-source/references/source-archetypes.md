@@ -31,7 +31,7 @@ ls backend/ipdb/_sources/                        # 全部真实范例
 
 **判据：** 每行一个 IP 或 CIDR（可有 `#` 注释 / `CIDR ; note` 尾注），
 无每行元数据。多数封禁列表即此。
-**范例文件：** 零覆写的名单看声明文件 `backend/ipdb/sources.d/binarydefense.yaml`;要改解析(剥前缀 + 单 IP 校验,声明写不了)看 `myip_ms.py`(65 行);带 auth 头
+**范例文件：** 零覆写的名单看声明文件 `backend/ipdb/sources.d/binarydefense.yaml`;要改解析(剥行内时间戳,声明写不了)看 `tor_exits.py`;原剥前缀范例 `myip_ms.py` 已随撤源 #1802(2026-12-28)退役;带 auth 头
 `download()` 覆写 + JSON 空数据守卫看 `abuseipdb.py`。声明文件路线的名单源自带下载期守卫
 (#1925):取出的词必须全部是 IP 或网段,否则整份不落盘;Python 路线照旧自己在
 `download` 里做这道校验。哪些存量源留代码、为什么,

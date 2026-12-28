@@ -1,0 +1,13 @@
+# 每晚 21:30 UTC 扫一遍出 IP 清单表(#2135 U1b)。
+# 安装:拷到 /etc/systemd/system/ 后 systemctl daemon-reload
+#   && systemctl enable --now ipradar-blocklist-scan.timer
+[Unit]
+Description=ipradar blocklist units scan timer (21:30 UTC)
+
+[Timer]
+OnCalendar=*-*-* 21:30:00 UTC
+Persistent=true
+Unit=ipradar-blocklist-scan.service
+
+[Install]
+WantedBy=timers.target

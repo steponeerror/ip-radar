@@ -87,7 +87,7 @@ def test_invalid_name_rejected(tmp_path, bad):
 
 
 @pytest.mark.parametrize("good", ["tweetfeed.csv", "tor-exit-addresses.txt",
-                                  "ip-to-asn.tsv", "myip_ms", "firehol"])
+                                  "ip-to-asn.tsv", "maltrail_mass_scanner", "firehol"])
 def test_dotted_and_dashed_names_accepted(good, tmp_path):
     assert purge_removed_source(good, tmp_path, apply=True) == []
 

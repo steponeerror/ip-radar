@@ -179,17 +179,19 @@ def test_child_infra_exclusion_log_survives_lanes(tmp_path, monkeypatch, caplog)
       (否则 logger.info 落 lastResort(WARNING+)之下,生产容器永不可见);
     - 父进程成功路径:stderr 人类可读行转发父 logger.info(原先只在失败
       尾摘 300 字,成功即丢)。
-    源选 myip_ms:事故源之一(infra_noise_filter=True)。"""
+    源选 gorkemgun_sgb_blocklist:事故源之一(114DNS 误列,#392 接入,
+    infra_noise_filter=True;myip_ms 已于 2026-12-28 撤源 #1802)。"""
     import logging as _logging
     import subprocess as _sp
     import sys as _sys
-    from ipdb._sources.myip_ms import MyipMsSource
+    from tests._declared_helpers import declared_cls
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
-    raw = tmp_path / "myip_ms"
-    raw.write_text("8.8.8.8\n203.0.113.7\n")
+    raw = tmp_path / "sgb_ipv4.txt"
+    raw.write_text("# header\n8.8.8.8\n203.0.113.7\n")
 
     # 子进程车道:排除计数日志随 stderr 落地(关不掉的审计面)
-    r = _sp.run([_sys.executable, "-m", "ipdb._rebuild_child", "myip_ms"],
+    r = _sp.run([_sys.executable, "-m", "ipdb._rebuild_child",
+                 "gorkemgun_sgb_blocklist"],
                 cwd=str(BACKEND), capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-400:]
     assert "OK 1" in r.stdout                    # 8.8.8.8 载入面被排
@@ -198,14 +200,15 @@ def test_child_infra_exclusion_log_survives_lanes(tmp_path, monkeypatch, caplog)
 
     # 父进程车道:成功路径的 stderr 行转发到父 logger(容器日志面)
     monkeypatch.setenv("IP_RADAR_REBUILD_SUBPROCESS", "1")
-    src = MyipMsSource(tmp_path)
-    mgr = _make_manager({"myip_ms": src})
+    src = declared_cls("gorkemgun_sgb_blocklist")(tmp_path)
+    mgr = _make_manager({"gorkemgun_sgb_blocklist": src})
     fut = time.time() + 10
     os.utime(raw, (fut, fut))                    # 族级增量:mtime 前移再重建
     with caplog.at_level(_logging.INFO, logger="ipdb._tasks"):
-        task = mgr.enqueue_one_detached("myip_ms", rebuild_only=True)
+        task = mgr.enqueue_one_detached("gorkemgun_sgb_blocklist", rebuild_only=True)
         assert _wait_terminal(mgr, task) == "done"
-    assert any("infra noise filter" in rec.getMessage() and "myip_ms" in
+    assert any("infra noise filter" in rec.getMessage() and
+               "gorkemgun_sgb_blocklist" in
                rec.getMessage() for rec in caplog.records)
     assert src._count == 1
 

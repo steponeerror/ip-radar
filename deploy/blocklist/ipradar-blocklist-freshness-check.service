@@ -1,0 +1,15 @@
+# 断更告警:读数据卷里的 blocklist-units/status.json,过期就往
+# IP_RADAR_ALERT_URLS(apprise)发一条(#2135 U1b)。
+# 告警 URL 写 /etc/ipradar-blocklist-alert.env(EnvironmentFile)。
+# 安装:拷到 /etc/systemd/system/ 后 systemctl daemon-reload。
+[Unit]
+Description=ipradar blocklist freshness check
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/ip-lookup-tool/deploy/blocklist
+EnvironmentFile=-/etc/ipradar-blocklist-alert.env
+ExecStart=/opt/ip-lookup-tool/deploy/blocklist/check_freshness.py
