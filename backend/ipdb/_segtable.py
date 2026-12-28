@@ -209,14 +209,21 @@ def _merge_v4_starts(st_arrays, en_arrays, np):
 
 
 def _merge_v6_starts(shi, slo, ehi, elo, np):
-    """v6 同上,128 位用 structured dtype 排序/去重(探针 build_v6 同法)。"""
+    """v6 同 v4(入参 = 逐源的 array('Q') 列表),128 位用 structured dtype 排序/去重。"""
     dt = np.dtype([("hi", "<u8"), ("lo", "<u8")])
-    n = len(shi)
-    ev = np.empty(n + len(ehi), dtype=dt)
-    ev["hi"][:n] = np.frombuffer(shi, dtype="<u8")
-    ev["lo"][:n] = np.frombuffer(slo, dtype="<u8")
-    ev["hi"][n:] = np.frombuffer(ehi, dtype="<u8")
-    ev["lo"][n:] = np.frombuffer(elo, dtype="<u8")  # 终点已 +1,且 (0,0) 已在读层丢弃
+    n = sum(len(a) for a in shi)
+    ev = np.empty(n + sum(len(a) for a in ehi), dtype=dt)
+    off = 0
+    for hi_a, lo_a in zip(shi, slo):
+        m = len(hi_a)
+        ev["hi"][off : off + m] = np.frombuffer(hi_a, dtype="<u8")
+        ev["lo"][off : off + m] = np.frombuffer(lo_a, dtype="<u8")
+        off += m
+    for hi_a, lo_a in zip(ehi, elo):  # 终点已 +1,且 (0,0) 已在读层丢弃
+        m = len(hi_a)
+        ev["hi"][off : off + m] = np.frombuffer(hi_a, dtype="<u8")
+        ev["lo"][off : off + m] = np.frombuffer(lo_a, dtype="<u8")
+        off += m
     ev.sort()
     keep = np.concatenate(([True], ev[1:] != ev[:-1]))
     return ev[keep]
@@ -316,13 +323,13 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
         print(f"# segtable {family}: skipped {bad_total} unparseable old-format rows")
 
     if family == "v4":
-        pos, _ = _merge_v4_starts(v4_st, v4_en, np)
+        pos = _merge_v4_starts(v4_st, v4_en, np)
         per_src = [
             (np.frombuffer(st, dtype=np.uint32), np.frombuffer(en, dtype=np.uint32), True)
             for st, en in zip(v4_st, v4_en)
         ]
     else:
-        pos, _ = _merge_v6_starts(v6_shi, v6_slo, v6_ehi, v6_elo, np)
+        pos = _merge_v6_starts(v6_shi, v6_slo, v6_ehi, v6_elo, np)
         dt = np.dtype([("hi", "<u8"), ("lo", "<u8")])
 
         def _struct(his, los):
@@ -471,6 +478,12 @@ class SegTable:
 
     def close(self) -> None:
         if self._close_needed:
+            # 先放掉 memoryview 导出,否则 mmap.close() 抛 BufferError
+            for attr in ("_starts", "_hi", "_lo"):
+                v = getattr(self, attr, None)
+                if v is not None:
+                    v.release()
+                    delattr(self, attr)
             for m in self._mmaps:
                 m.close()
             self._mmaps = []
