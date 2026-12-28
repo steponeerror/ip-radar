@@ -9,6 +9,9 @@ import { join } from "node:path";
 // 另有契约测试 test_openapi_contract.py 用 app.openapi() 冻结着,这里只需要
 // 足够准的名单。方法级(GET/POST)不做:前端方法藏在 requestJson/fetch 参数
 // 里,静态提取不稳,留作以后增强。
+// 现成实现查过(任务书 §4):已装的 typescript 编译器 API(ts.createSourceFile
+// 加一次遍历)也能抓名单,不用是因为测试要多拉约 8 MB 的编译器、又偏离
+// ops_vocab 的先例做法;正则读源码对今天 55 / 65 条名单逐条对得上。
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
 
 // ---------- 前端侧提取 ----------
