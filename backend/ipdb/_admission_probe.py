@@ -130,6 +130,17 @@ def _as_payload_lookup(raw_lookup):
     return lookup
 
 
+def pool_lookup(excluded: str, *, lookup, enabled_names):
+    """探针取池 = 启用源减被测源(评审 OCR-2178-1:独占率判定是
+    「池内零指控」,被测源留在池里会把自己指控的每个候选覆盖掉,
+    rate 恒≈0,任何内容变化的源都会被误开 redundancy 条目;
+    _registry.lookup 的 allowed_sources 白名单参数按名过滤源)。
+    bench_query_speed --probe-impact 共用本函数,两处口径不分叉。"""
+    allowed = frozenset(enabled_names) - {excluded}
+    return _as_payload_lookup(
+        lambda ip: lookup(ip, allowed_sources=allowed))
+
+
 # ── 单源探测(线程体逐个调;测试可独立驱动)──────────────────────
 
 def probe_source(name: str, *, lookup=None, sources=None) -> dict | None:
@@ -145,9 +156,16 @@ def probe_source(name: str, *, lookup=None, sources=None) -> dict | None:
     if sources is None:
         from . import _registry as _r
         sources = _r.sources()
+    if name == CONTROL_SOURCE:
+        # 对照源自查:池减去它自己后对照闸必失败(ControlAbort),
+        # 提前跳过免得日志里留一条假「对照闸失败」告警。
+        logger.info("admission probe: %s 是对照源本身,跳过自查", name)
+        return None
     if lookup is None:
         from . import _registry as _r
-        lookup = _r.lookup
+        lookup = pool_lookup(
+            name, lookup=_r.lookup,
+            enabled_names=[s.name for s in _r.enabled_sources()])
     lookup = _as_payload_lookup(lookup)
     src = next((s for s in sources
                 if getattr(s, "name", None) == name), None)
@@ -189,7 +207,10 @@ def probe_source(name: str, *, lookup=None, sources=None) -> dict | None:
     _ops_store.atomic_write_text(
         artifacts_dir() / f"{name}-{stamp}.json",
         json.dumps(res, ensure_ascii=False, sort_keys=True, indent=1))
-    hist = (ent.get("history") or [])[-LOW_STREAK_N:] + [record]
+    # 先追加再取尾:恰好最近 LOW_STREAK_N 次(先取再追加会让窗口第
+    # 4 次起饱和成 4 条,实际要求连续 4 次低,与裁定口径差一;
+    # 评审 OCR-2178-2)。
+    hist = ((ent.get("history") or []) + [record])[-LOW_STREAK_N:]
     ent.update({"hash": digest, "last_ts": record["ts"], "history": hist})
     state[name] = ent
     lows = sum(1 for r in hist if r["rate"] < EXCLUSIVE_RATE_FLOOR)
@@ -228,7 +249,7 @@ def _open_redundancy_item(name: str, hist: list) -> str | None:
         summary=(
             f"# 待审:源 {name} 连续 {LOW_STREAK_N} 次独占率低于 "
             f"{EXCLUSIVE_RATE_FLOOR:.0%}\n\n"
-            f"三次读数:{rates}。建议动作 review_source,由所有者裁定去留;"
+            f"{LOW_STREAK_N} 次读数:{rates}。建议动作 review_source,由所有者裁定去留;"
             f"机器不自动停用(裁决 R1)。逐次读数原文见 "
             f"artifacts/admission-probe/。\n"
         ),

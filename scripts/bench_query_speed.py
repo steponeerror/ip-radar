@@ -492,7 +492,7 @@ def measure_probe_impact(registry, ips, *, rounds: int = 2) -> dict:
     只读:exclusive.run 不写盘,writes_seen 自证不破。"""
     import threading
     from ipdb._eval.exclusive import run as exclusive_run
-    from ipdb._admission_probe import _as_payload_lookup
+    from ipdb._admission_probe import pool_lookup
     have = [s for s in registry.enabled_sources()
             if getattr(s, "_path", None) and Path(s._path).is_file()]
     ctrl = next((s for s in have if s.name == "binarydefense"), None)
@@ -504,17 +504,16 @@ def measure_probe_impact(registry, ips, *, rounds: int = 2) -> dict:
     off = [_stats_from_ns(_timed_lookups(registry, ips))
            for _ in range(rounds)]
     off_p50 = round(statistics.median(r["p50_ms"] for r in off), 4)
-    done = threading.Event()
     err: list[str] = []
 
     def _probe():
         try:
-            exclusive_run(feed._path, _as_payload_lookup(registry.lookup),
-                          control_path=ctrl._path)
+            exclusive_run(feed._path, pool_lookup(
+                feed.name, lookup=registry.lookup,
+                enabled_names=[s.name for s in registry.enabled_sources()]),
+                control_path=ctrl._path)
         except Exception as e:   # 探针段失败不掩盖计时读数,如实记
             err.append(str(e))
-        finally:
-            done.set()
 
     t = threading.Thread(target=_probe, daemon=True,
                          name="bench-probe-impact")

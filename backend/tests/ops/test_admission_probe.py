@@ -93,6 +93,21 @@ def _run3(mod, ops_env, tmp_path, *, n_keys=100, cover_ratio, calls,
     return outs
 
 
+def _run_seq(mod, tmp_path, *, ratios, source="cand_src"):
+    """按 ratios 逐次重建 feed 并探测(ratio 1.0 = 全覆盖低独占率,
+    0.5 = 高独占率),返回逐次 out。"""
+    feed = tmp_path / f"{source}.txt"
+    _write_feed(feed, [f"192.0.2.{i}" for i in range(100)])
+    sources = _mk_sources(tmp_path, feed)
+    outs = []
+    for run, ratio in enumerate(ratios):
+        _write_feed(feed, [f"# run {run}"] +
+                    [f"192.0.2.{i}" for i in range(100)])
+        outs.append(mod.probe_source(source, lookup=_fake_lookup(
+            [], cover_ratio=ratio), sources=sources))
+    return outs
+
+
 # ── 证伪门(验证门 2)─────────────────────────────────────────
 
 def test_low_streak_three_opens_redundancy_item(mod, ops_env, tmp_path):
@@ -144,6 +159,83 @@ def test_fourth_low_run_no_duplicate_item(mod, ops_env, tmp_path):
         mod.probe_source("cand_src", lookup=lk, sources=sources)
     items = _read_items(ops_env)
     assert len(items) == 1
+
+
+def test_default_pool_excludes_probed_source(mod, ops_env, tmp_path,
+                                             monkeypatch):
+    """生产路径(OCR-2178-1):不传 lookup 时取池 = 启用源减被测源。
+    候选 IP 只有被测源自己指控(真独占记录):修后 rate 明显大于 0、
+    不误开条;修前被测源留在池里把自己覆盖,rate≈0 三次后误开条。"""
+    import ipdb._registry as reg
+    seen = {}
+
+    def fake_registry_lookup(ip, allowed_sources=None):
+        seen["allowed"] = allowed_sources
+        if ip.startswith("10.0.0."):
+            return COVER if (allowed_sources is None
+                             or "binarydefense" in allowed_sources) else {}
+        if allowed_sources is None or "cand_src" in allowed_sources:
+            return {"classifications": {"c": {"details": [
+                {"source": "cand_src", "verdict": "malicious"}]}}}
+        return {}
+
+    monkeypatch.setattr(reg, "lookup", fake_registry_lookup)
+    feed = tmp_path / "cand_src.txt"
+    _write_feed(feed, [f"192.0.2.{i}" for i in range(100)])
+    fakes = [SimpleNamespace(name="cand_src", _path=str(feed)),
+             SimpleNamespace(name="binarydefense",
+                             _path=str(_control_file(tmp_path)))]
+    monkeypatch.setattr(reg, "enabled_sources", lambda: fakes)
+    monkeypatch.setattr(reg, "sources", lambda: tuple(fakes))
+    outs = []
+    for run in range(3):
+        _write_feed(feed, [f"# run {run}"] +
+                    [f"192.0.2.{i}" for i in range(100)])
+        outs.append(mod.probe_source("cand_src"))
+    assert seen["allowed"] == {"binarydefense"}
+    assert all(o["rate"] > 0.25 for o in outs)
+    assert all("item" not in o for o in outs)
+    assert _read_items(ops_env) == []
+
+
+def test_control_source_self_probe_skipped(mod, ops_env, tmp_path):
+    """对照源自己的重建 done 不自查:池减掉它自己对照闸必失败,
+    提前跳过不计数。"""
+    p = tmp_path / "binarydefense.txt"
+    _write_feed(p, [f"10.0.0.{i}" for i in range(20)])
+    sources = [SimpleNamespace(name="binarydefense", _path=str(p))]
+    assert mod.probe_source("binarydefense", lookup=_fake_lookup([]),
+                            sources=sources) is None
+    assert mod._load_state() == {}
+    assert _read_items(ops_env) == []
+
+
+def test_high_low_low_low_opens_on_fourth(mod, ops_env, tmp_path):
+    """高、低、低、低:第 4 次开(修前窗口差一要第 5 次,OCR-2178-2)。"""
+    outs = _run_seq(mod, tmp_path, ratios=[0.5, 1.0, 1.0, 1.0])
+    assert [o["low_streak"] for o in outs] == [0, 0, 2, 3]
+    assert outs[3].get("item")
+    assert len(_read_items(ops_env)) == 1
+
+
+def test_low_low_high_low_low_no_item(mod, ops_env, tmp_path):
+    """低低高低低:第二段连续低只有 2 次,不开条;low_streak 报 2,
+    不再是修前自相矛盾的 3(主会话裁定:任务书原句作废)。"""
+    outs = _run_seq(mod, tmp_path,
+                    ratios=[1.0, 1.0, 0.5, 1.0, 1.0])
+    assert outs[4]["low_streak"] == 2
+    assert "item" not in outs[4]
+    assert _read_items(ops_env) == []
+
+
+def test_second_streak_retrigger_same_stem(mod, ops_env, tmp_path):
+    """低低低(第 3 次开条)高、低、低、低(第二段第 3 次再触发):
+    同 stem,仍只有 1 条目(回归用例:修前旧代码此序列同样过)。"""
+    outs = _run_seq(mod, tmp_path,
+                    ratios=[1.0, 1.0, 1.0, 0.5, 1.0, 1.0, 1.0])
+    assert outs[2].get("item")
+    assert outs[6].get("item") == outs[2]["item"]
+    assert len(_read_items(ops_env)) == 1
 
 
 def test_control_abort_no_count(mod, ops_env, tmp_path):
