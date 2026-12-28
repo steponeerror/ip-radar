@@ -24,7 +24,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ## 1. 首次启动
 
-`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（98 个源中的 89 个）下载并构建成数百万条记录。你会看到:
+`docker compose up -d --build` 之后,容器几秒内即可访问--但还没就绪。首次启动会把全部无 key 源（97 个源中的 88 个）下载并构建成数百万条记录。你会看到:
 
 - **顶部进度横幅**实时跟踪无 key 源的下载/构建进度,构建完成后横幅消失。
 - **查询在无 key 源构建完成前保持关闭。**在此之前,查询返回 `503` 与 `X-IPRadar-Reason: warming`——工具拒绝在半成品数据集上给判定。这是刻意的:绝不在残缺证据上出结论。
@@ -195,7 +195,7 @@ IP Radar 不向任何线上服务要情报,也不把你要查的东西交给第�
 
 ### Sources(默认 tab)
 
-![管理台 Sources tab:99 源（98 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
+![管理台 Sources tab:98 源（97 公开 + 1 私有蜜罐）、健康、r/源间一致率(θ) 并排、开关（截图待更新）](../assets/manual/04-admin-sources.png)
 
 全部源一张清单,按 **Geo & ASN data / Threat intel / Asset attributes** 分组,列有:
 
@@ -247,7 +247,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 
 ## 6. 源生命周期:加 → 评 → 调
 
-自带的 98 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
+自带的 97 个源不是天花板。整条闭环--扩充池子、测量一个源是否真有用、调整或退役--就是为自托管者设计的,每一步要紧的决策都留给人。
 
 ### 加(Add)
 
@@ -256,7 +256,7 @@ Key 是用 `IP_RADAR_API_JWT_SECRET` 签名的 JWT;以 `Authorization: Bearer <k
 1. **拨一个开关。**已禁用(或想静音)的源在[管理台 Sources tab](#5-管理台)是一个开关。零代码、零重启。
 2. **点亮 key 源。**九个 key 源往 `.env.local` 填上 API key、重启即激活——key 名与注册链接表在 README [三分钟跑起来](../README.zh-CN.md#三分钟跑起来)。
 3. **写一份声明文件。**纯 IP / 网段名单或定列 CSV(每行格子数固定、列含义不变的表)不用写代码——一份 YAML 放进数据目录 `sources.d/`、来源页点「重新扫描」即可,见下文「用声明文件加源」;复杂格式仍走后面两条。
-4. **让 AI agent 接一个新源。**仓库自带三个源生命周期 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。加源流程含强制的 data_license 核对步:上游许可原文核不到就缺省不收,仅所有者例外放行时才写 `unknown` 并开补证票(#1651)。
+4. **让 AI agent 接一个新源。**仓库自带三个源生命周期 agent skill(`.pi/skills/`,由读项目级 skill 的 agent 加载,如 [pi](https://github.com/earendil-works/pi))。各一句话:*"Find me threat-intel sources worth adding"*(discover → 评分候选表)、*"Add GreyNoise"*(端到端接入一个指定源)、*"Check the health of all sources"*(管理/调优闭环)。加源流程含强制的 data_license 核对步:许可不明不再作为拒收理由(2026-12-28 所有者裁),照常过其余各关;许可不明的源加进来时写 `unknown` 并开补证票(#1651)。
 
    发现轮(discover)入队即自动给达标候选开 needs-triage GitHub 工单,人裁终局;开票用的 GitHub token 在[管理台 设置 → 供应商 → 其他凭据](#5-管理台)填,没填只出候选清单文件、填好后下一轮自动补开。关闭自动开票:设环境变量 `OPS_DISCOVER_AUTO_ISSUE=0`(回到只出清单+selected.txt 点头清扫;清掉页面里的 token 关不掉——容器 env 有令牌时会兜底)。
 5. **手写源模块。**一个源就是 `backend/ipdb/_sources/` 里的一个 Python 文件，实现一个小约定——按固定模板(map-first)解析、原始证据原样保留存档、注册条目、测试。读一个小模块（如 [`backend/ipdb/_sources/bruteforce.py`](../backend/ipdb/_sources/bruteforce.py) 加它的测试）就是全部入门；照着形状与守卫镜像即可。自己部署、不走 PR 的,`.py` 也可以放进数据目录 `sources.d/`(见下文「.py 源的安全边界」)。
@@ -797,7 +797,6 @@ docker compose up -d --build ipradar
 | scanner_ranges | [MISP warninglists](https://github.com/MISP/misp-warninglists) · [Palo Alto Xpanse](https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity) | 扫描器厂商自报的网段——66 份 MISP `*-scanning` 列表 + Xpanse 官方页 | |
 | sw_scanners | [ShadowWhisperer/IPs](https://github.com/ShadowWhisperer/IPs) | 自采策展的扫描器 IP 清单（逐行带厂商名，日更） | |
 | sw_threats | [ShadowWhisperer/IPs](https://github.com/ShadowWhisperer/IPs) | 自采策展的威胁 IP 清单（逐行带类别和首次出现时间） | |
-| myip_ms | [myip.ms](https://myip.ms/) | 自有爬虫全网抓取加用户举报汇成的活跃黑名单（10 天滚动窗） | |
 | cps_collected_iocs `*` | [CriticalPathSecurity](https://github.com/CriticalPathSecurity/Public-Intelligence-Feeds) | CPS 公司自有 IOC 的汇总（裸 IP 清单） | |
 | malicious_ip `*` | [romainmarcoux/malicious-ip](https://github.com/romainmarcoux/malicious-ip) | 五个分片合并的封禁清单（约 100 万条唯一 IP，逐小时重建） | |
 | ustc_blackip | [USTC](https://blackip.ustc.edu.cn/) | 中国科大的校园自保黑名单（运行约 15 年，解封要人工复议） | |

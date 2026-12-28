@@ -62,7 +62,6 @@ SOURCES = [
     dict(mod="misakaio_chnroutes2", cls="MisakaioChnroutes2Source", fname="chnroutes.txt"),
     dict(mod="nordvpn", cls="NordVPNSource", fname="nordvpn.csv"),
     dict(mod="tor_exits", cls="TorExitSource", fname="tor-exit-addresses.txt"),
-    dict(mod="myip_ms", cls="MyipMsSource", fname="myip_ms"),
     dict(mod="abuseipdb", cls="AbuseIPDBSource", fname="abuseipdb.txt"),
     dict(mod="danmeuk_tor", cls="DanMeUkTorSource", fname="danmeuk_tor.txt"),
     dict(mod="spamhaus", cls="SpamhausSource", fname="spamhaus_drop.txt", http_get=True),
@@ -100,7 +99,9 @@ def _real_bytes(spec, name):
 
 def _upstream_feed(spec):
     """(喂入字节, 期望落盘字节)。盘上是 parse 后规范化件的源
-    (tor_exits / myip_ms)按事实包 §2.5 还原上游格式。"""
+    (tor_exits)按事实包 §2.5 还原上游格式。(myip_ms 原:deny-from 行
+    还原;2026-12-28 随撤源 #1802 出列。)
+    """
     mod = spec["mod"]
     if mod == "tor_exits":
         lines = _real_bytes(spec, spec["fname"]).decode().splitlines()
@@ -110,9 +111,6 @@ def _upstream_feed(spec):
             up.append(f"ExitAddress {ip} {ts.replace('T', ' ')}"
                       if ts else f"ExitAddress {ip}")
         raw = ("\n".join(up) + "\n").encode()
-    elif mod == "myip_ms":
-        ips = _real_bytes(spec, spec["fname"]).decode().split()
-        raw = ("\n".join(f"deny from {ip}" for ip in ips) + "\n").encode()
     else:
         raw = _real_bytes(spec, spec["fname"])
     return raw
@@ -307,8 +305,8 @@ def test_base_download_roster_no_false_reject(tmp_path):
     IP 词(_guard_entries 覆写为不查:声明带键名单),或属 CsvSource
     抽样族(缺省走 #1954 抽样行级校验,真文件必须被守卫放行;真文件
     前 1000 行好行密度 99.9%–100%,不误拒)。
-    tor_exits / myip_ms 盘上是解析后的规范化件,parse_raw 回喂产出空
-    = 空转,不算证据——靠下面的存活断言兜。
+    tor_exits 盘上是解析后的规范化件,parse_raw 回喂产出空
+    = 空转,不算证据(myip_ms 同形,2026-12-28 随 #1802 撤源出列)——靠下面的存活断言兜。
     名册判定(review-1944-r2 N-3):先用 pkgutil 把 ipdb._sources 全部
     模块导入再 __subclasses__() 递归,不靠「先跑的测试恰好导入过谁」;
     类只认 __module__ 在 ipdb. 下的(tests / conftest / 就地定义的
@@ -381,7 +379,7 @@ def test_base_download_roster_no_false_reject(tmp_path):
         inst = cls(data_dir=tmp_path / cls.__name__)
         entries = inst.parse_raw(p.read_bytes())
         if not entries:
-            empty += 1   # 规范化件回喂空转(tor_exits / myip_ms 形)
+            empty += 1   # 规范化件回喂空转(tor_exits 形)
             continue
         try:
             inst._guard_entries(entries)
@@ -473,8 +471,6 @@ def _upstream_line(spec, line):
     mod = spec["mod"]
     if mod == "nordvpn":
         return f"{line},servername,comment"
-    if mod == "myip_ms":
-        return f"deny from {line}"
     if mod == "tor_exits":
         ip, _, ts = line.partition(",")
         if ts and ip.count(".") == 3:

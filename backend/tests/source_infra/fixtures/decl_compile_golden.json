@@ -1,0 +1,1442 @@
+{
+ "Declared_az0_vpn_ip": {
+  "attribution": [
+   true,
+   "{'name': 'az0/vpn_ip', 'url': 'https://github.com/az0/vpn_ip'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'asset'"
+  ],
+  "cidr_rows": [
+   false,
+   "True"
+  ],
+  "classification_type": [
+   true,
+   "'proxy'"
+  ],
+  "data_license": [
+   true,
+   "'GPL-3.0'"
+  ],
+  "derived": [
+   false,
+   "<缺>"
+  ],
+  "description": [
+   true,
+   "'az0/vpn_ip — consumer VPN provider IP list'"
+  ],
+  "fields": [
+   true,
+   "('is_vpn',)"
+  ],
+  "filename": [
+   true,
+   "'az0_vpn_ip.txt'"
+  ],
+  "honeypot_methodology": [
+   false,
+   "False"
+  ],
+  "infra_noise_filter": [
+   true,
+   "False"
+  ],
+  "name": [
+   true,
+   "'az0_vpn_ip'"
+  ],
+  "provenance_tier": [
+   true,
+   "'B'"
+  ],
+  "publisher": [
+   true,
+   "'az0_vpn_ip'"
+  ],
+  "refresh_period_h": [
+   true,
+   "24"
+  ],
+  "reliability": [
+   true,
+   "0.7"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "7"
+  ],
+  "url": [
+   true,
+   "'http://az0-vpnip-public.oooninja.com/ip.txt'"
+  ],
+  "verdict": [
+   true,
+   "'suspicious'"
+  ]
+ },
+ "Declared_binarydefense": {
+  "attribution": [
+   true,
+   "{'name': 'Binary Defense', 'url': 'https://binarydefense.com/banlist.txt'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'threat'"
+  ],
+  "cidr_rows": [
+   true,
+   "False"
+  ],
+  "classification_type": [
+   true,
+   "'blacklist'"
+  ],
+  "data_license": [
+   true,
+   "'LicenseRef-BinaryDefense-Banlist-NC'"
+  ],
+  "derived": [
+   false,
+   "<缺>"
+  ],
+  "description": [
+   true,
+   "'Binary Defense banlist (ATIF) — honeypot-network attacker IP banlist'"
+  ],
+  "fields": [
+   true,
+   "('is_malicious',)"
+  ],
+  "filename": [
+   true,
+   "'binarydefense_banlist.txt'"
+  ],
+  "honeypot_methodology": [
+   true,
+   "True"
+  ],
+  "infra_noise_filter": [
+   true,
+   "False"
+  ],
+  "name": [
+   true,
+   "'binarydefense'"
+  ],
+  "provenance_tier": [
+   true,
+   "'B'"
+  ],
+  "publisher": [
+   true,
+   "'binarydefense'"
+  ],
+  "refresh_period_h": [
+   false,
+   "None"
+  ],
+  "reliability": [
+   true,
+   "0.65"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "1"
+  ],
+  "url": [
+   true,
+   "'https://binarydefense.com/banlist.txt'"
+  ],
+  "verdict": [
+   true,
+   "'malicious'"
+  ]
+ },
+ "Declared_ciarm": {
+  "attribution": [
+   true,
+   "{'name': 'CINS BadGuys (CINS Army)', 'url': 'https://cinsscore.com'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'threat'"
+  ],
+  "cidr_rows": [
+   true,
+   "False"
+  ],
+  "classification_type": [
+   true,
+   "'blacklist'"
+  ],
+  "data_license": [
+   true,
+   "'unknown'"
+  ],
+  "derived": [
+   false,
+   "<缺>"
+  ],
+  "description": [
+   true,
+   "'CIARM (CINS BadGuys) passive-reputation attacker list'"
+  ],
+  "fields": [
+   true,
+   "('is_malicious',)"
+  ],
+  "filename": [
+   true,
+   "'ciarm_badguys.txt'"
+  ],
+  "honeypot_methodology": [
+   false,
+   "False"
+  ],
+  "infra_noise_filter": [
+   true,
+   "True"
+  ],
+  "name": [
+   true,
+   "'ciarm'"
+  ],
+  "provenance_tier": [
+   true,
+   "'B'"
+  ],
+  "publisher": [
+   true,
+   "'ciarm'"
+  ],
+  "refresh_period_h": [
+   false,
+   "None"
+  ],
+  "reliability": [
+   true,
+   "0.6"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "1"
+  ],
+  "url": [
+   true,
+   "'https://cinsscore.com/list/ci-badguys.txt'"
+  ],
+  "verdict": [
+   true,
+   "'malicious'"
+  ]
+ },
+ "Declared_cps_collected_iocs": {
+  "attribution": [
+   true,
+   "{'name': 'CriticalPathSecurity', 'url': 'https://github.com/CriticalPathSecurity/Public-Intelligence-Feeds'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'threat'"
+  ],
+  "cidr_rows": [
+   false,
+   "True"
+  ],
+  "classification_type": [
+   true,
+   "'blacklist'"
+  ],
+  "data_license": [
+   true,
+   "'MIT'"
+  ],
+  "derived": [
+   true,
+   "True"
+  ],
+  "description": [
+   true,
+   "'CriticalPathSecurity Public-Intelligence-Feeds cps-collected-iocs aggregator'"
+  ],
+  "fields": [
+   true,
+   "('is_malicious',)"
+  ],
+  "filename": [
+   true,
+   "'cps_collected_iocs.txt'"
+  ],
+  "honeypot_methodology": [
+   false,
+   "False"
+  ],
+  "infra_noise_filter": [
+   true,
+   "True"
+  ],
+  "name": [
+   true,
+   "'cps_collected_iocs'"
+  ],
+  "provenance_tier": [
+   true,
+   "'C'"
+  ],
+  "publisher": [
+   true,
+   "'cps_collected_iocs'"
+  ],
+  "refresh_period_h": [
+   false,
+   "None"
+  ],
+  "reliability": [
+   true,
+   "0.5"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "7"
+  ],
+  "url": [
+   true,
+   "'https://raw.githubusercontent.com/CriticalPathSecurity/Public-Intelligence-Feeds/master/cps-collected-iocs.txt'"
+  ],
+  "verdict": [
+   true,
+   "'malicious'"
+  ]
+ },
+ "Declared_emerging_threats": {
+  "attribution": [
+   true,
+   "{'name': 'Emerging Threats (Proofpoint)', 'url': 'https://rules.emergingthreats.net'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'threat'"
+  ],
+  "cidr_rows": [
+   false,
+   "True"
+  ],
+  "classification_type": [
+   true,
+   "'blacklist'"
+  ],
+  "data_license": [
+   true,
+   "'BSD-3-Clause'"
+  ],
+  "derived": [
+   false,
+   "<缺>"
+  ],
+  "description": [
+   true,
+   "'Emerging Threats firewall block-list'"
+  ],
+  "fields": [
+   true,
+   "('is_malicious',)"
+  ],
+  "filename": [
+   true,
+   "'emerging-block-ips.txt'"
+  ],
+  "honeypot_methodology": [
+   false,
+   "False"
+  ],
+  "infra_noise_filter": [
+   true,
+   "False"
+  ],
+  "name": [
+   true,
+   "'emerging_threats'"
+  ],
+  "provenance_tier": [
+   true,
+   "'A'"
+  ],
+  "publisher": [
+   true,
+   "'emerging_threats'"
+  ],
+  "refresh_period_h": [
+   false,
+   "None"
+  ],
+  "reliability": [
+   true,
+   "0.85"
+  ],
+  "republishes": [
+   true,
+   "('spamhaus',)"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "1"
+  ],
+  "url": [
+   true,
+   "'https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt'"
+  ],
+  "verdict": [
+   true,
+   "'malicious'"
+  ]
+ },
+ "Declared_golden_jia": {
+  "attribution": [
+   true,
+   "{'name': 'golden jia', 'url': 'https://example.invalid'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'threat'"
+  ],
+  "cidr_rows": [
+   false,
+   "True"
+  ],
+  "classification_type": [
+   true,
+   "'other'"
+  ],
+  "data_license": [
+   true,
+   "'CC0-1.0'"
+  ],
+  "derived": [
+   false,
+   "<缺>"
+  ],
+  "description": [
+   false,
+   "<缺>"
+  ],
+  "fields": [
+   true,
+   "('ip',)"
+  ],
+  "filename": [
+   true,
+   "'golden_jia.txt'"
+  ],
+  "honeypot_methodology": [
+   false,
+   "False"
+  ],
+  "infra_noise_filter": [
+   true,
+   "True"
+  ],
+  "name": [
+   true,
+   "'golden_jia'"
+  ],
+  "provenance_tier": [
+   true,
+   "'B'"
+  ],
+  "publisher": [
+   true,
+   "'golden jia publisher'"
+  ],
+  "refresh_period_h": [
+   false,
+   "None"
+  ],
+  "reliability": [
+   true,
+   "0.5"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "1"
+  ],
+  "url": [
+   true,
+   "'https://example.invalid/golden-jia.txt'"
+  ],
+  "verdict": [
+   true,
+   "''"
+  ]
+ },
+ "Declared_golden_yi": {
+  "attribution": [
+   true,
+   "{'name': 'golden yi', 'url': 'https://example.invalid/a'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'geo_asn'"
+  ],
+  "cidr_rows": [
+   true,
+   "True"
+  ],
+  "classification_type": [
+   true,
+   "'other'"
+  ],
+  "data_license": [
+   true,
+   "'MIT'"
+  ],
+  "derived": [
+   true,
+   "True"
+  ],
+  "description": [
+   true,
+   "'golden yi description'"
+  ],
+  "fields": [
+   true,
+   "('ip',)"
+  ],
+  "filename": [
+   true,
+   "'golden_yi.txt'"
+  ],
+  "honeypot_methodology": [
+   true,
+   "True"
+  ],
+  "infra_noise_filter": [
+   true,
+   "False"
+  ],
+  "name": [
+   true,
+   "'golden_yi'"
+  ],
+  "provenance_tier": [
+   true,
+   "'A'"
+  ],
+  "publisher": [
+   true,
+   "'golden yi publisher'"
+  ],
+  "refresh_period_h": [
+   true,
+   "None"
+  ],
+  "reliability": [
+   true,
+   "0.8"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "3"
+  ],
+  "url": [
+   true,
+   "'https://example.invalid/golden-yi.txt'"
+  ],
+  "verdict": [
+   true,
+   "''"
+  ]
+ },
+ "Declared_gorkemgun_sgb_blocklist": {
+  "attribution": [
+   true,
+   "{'name': 'gorkemgun/sgb-blocklist', 'url': 'https://github.com/gorkemgun/sgb-blocklist'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'threat'"
+  ],
+  "cidr_rows": [
+   true,
+   "False"
+  ],
+  "classification_type": [
+   true,
+   "'blacklist'"
+  ],
+  "data_license": [
+   true,
+   "'MIT'"
+  ],
+  "derived": [
+   false,
+   "<缺>"
+  ],
+  "description": [
+   true,
+   "'gorkemgun/sgb-blocklist hourly mirror of T.C. Siber Guvenlik Baskanligi malicious address API'"
+  ],
+  "fields": [
+   true,
+   "('is_malicious',)"
+  ],
+  "filename": [
+   true,
+   "'sgb_ipv4.txt'"
+  ],
+  "honeypot_methodology": [
+   false,
+   "False"
+  ],
+  "infra_noise_filter": [
+   true,
+   "True"
+  ],
+  "name": [
+   true,
+   "'gorkemgun_sgb_blocklist'"
+  ],
+  "provenance_tier": [
+   true,
+   "'B'"
+  ],
+  "publisher": [
+   true,
+   "'gorkemgun_sgb_blocklist'"
+  ],
+  "refresh_period_h": [
+   false,
+   "None"
+  ],
+  "reliability": [
+   true,
+   "0.6"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "1"
+  ],
+  "url": [
+   true,
+   "'https://raw.githubusercontent.com/gorkemgun/sgb-blocklist/main/ipv4.txt'"
+  ],
+  "verdict": [
+   true,
+   "'malicious'"
+  ]
+ },
+ "Declared_greensnow": {
+  "attribution": [
+   true,
+   "{'name': 'GreenSnow', 'url': 'https://blocklist.greensnow.co'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'threat'"
+  ],
+  "cidr_rows": [
+   true,
+   "False"
+  ],
+  "classification_type": [
+   true,
+   "'blacklist'"
+  ],
+  "data_license": [
+   true,
+   "'unknown'"
+  ],
+  "derived": [
+   true,
+   "True"
+  ],
+  "description": [
+   true,
+   "'GreenSnow malicious IP blocklist'"
+  ],
+  "fields": [
+   true,
+   "('is_malicious',)"
+  ],
+  "filename": [
+   true,
+   "'greensnow.txt'"
+  ],
+  "honeypot_methodology": [
+   false,
+   "False"
+  ],
+  "infra_noise_filter": [
+   true,
+   "False"
+  ],
+  "name": [
+   true,
+   "'greensnow'"
+  ],
+  "provenance_tier": [
+   true,
+   "'C'"
+  ],
+  "publisher": [
+   true,
+   "'greensnow'"
+  ],
+  "refresh_period_h": [
+   true,
+   "24"
+  ],
+  "reliability": [
+   true,
+   "0.6"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "1"
+  ],
+  "url": [
+   true,
+   "'https://blocklist.greensnow.co/greensnow.txt'"
+  ],
+  "verdict": [
+   true,
+   "'malicious'"
+  ]
+ },
+ "Declared_hookzof": {
+  "attribution": [
+   true,
+   "{'name': 'hookzof/socks5_list', 'url': 'https://github.com/hookzof/socks5_list'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'asset'"
+  ],
+  "cidr_rows": [
+   true,
+   "False"
+  ],
+  "classification_type": [
+   true,
+   "'proxy'"
+  ],
+  "data_license": [
+   true,
+   "'unknown'"
+  ],
+  "derived": [
+   false,
+   "<缺>"
+  ],
+  "description": [
+   true,
+   "'hookzof socks5 list — live-checked SOCKS5 proxies'"
+  ],
+  "fields": [
+   true,
+   "('is_proxy',)"
+  ],
+  "filename": [
+   true,
+   "'hookzof.txt'"
+  ],
+  "honeypot_methodology": [
+   false,
+   "False"
+  ],
+  "infra_noise_filter": [
+   true,
+   "False"
+  ],
+  "name": [
+   true,
+   "'hookzof'"
+  ],
+  "provenance_tier": [
+   true,
+   "'B'"
+  ],
+  "publisher": [
+   true,
+   "'hookzof'"
+  ],
+  "refresh_period_h": [
+   false,
+   "None"
+  ],
+  "reliability": [
+   true,
+   "0.5"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "1"
+  ],
+  "url": [
+   true,
+   "'https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt'"
+  ],
+  "verdict": [
+   true,
+   "'suspicious'"
+  ]
+ },
+ "Declared_ipsum": {
+  "attribution": [
+   true,
+   "{'name': 'stamparm/ipsum', 'url': 'https://github.com/stamparm/ipsum'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'threat'"
+  ],
+  "cidr_rows": [
+   false,
+   "True"
+  ],
+  "classification_type": [
+   true,
+   "'blacklist'"
+  ],
+  "data_license": [
+   true,
+   "'Unlicense'"
+  ],
+  "derived": [
+   true,
+   "True"
+  ],
+  "description": [
+   true,
+   "'IPsum — daily compile of many public blocklists (ip<TAB>appearances)'"
+  ],
+  "fields": [
+   true,
+   "('is_malicious',)"
+  ],
+  "filename": [
+   true,
+   "'ipsum.txt'"
+  ],
+  "honeypot_methodology": [
+   false,
+   "False"
+  ],
+  "infra_noise_filter": [
+   true,
+   "False"
+  ],
+  "name": [
+   true,
+   "'ipsum'"
+  ],
+  "provenance_tier": [
+   true,
+   "'C'"
+  ],
+  "publisher": [
+   true,
+   "'ipsum'"
+  ],
+  "refresh_period_h": [
+   false,
+   "None"
+  ],
+  "reliability": [
+   true,
+   "0.55"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "1"
+  ],
+  "url": [
+   true,
+   "'https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt'"
+  ],
+  "verdict": [
+   true,
+   "'malicious'"
+  ]
+ },
+ "Declared_knock_knock": {
+  "attribution": [
+   true,
+   "{'name': 'Knock-Knock honeypot', 'url': 'https://knock-knock.net'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'threat'"
+  ],
+  "cidr_rows": [
+   true,
+   "False"
+  ],
+  "classification_type": [
+   true,
+   "'blacklist'"
+  ],
+  "data_license": [
+   true,
+   "'unknown'"
+  ],
+  "derived": [
+   false,
+   "<缺>"
+  ],
+  "description": [
+   true,
+   "'Knock-Knock honeypot attacker blocklist (month window)'"
+  ],
+  "fields": [
+   true,
+   "('is_malicious',)"
+  ],
+  "filename": [
+   true,
+   "'knock_knock.txt'"
+  ],
+  "honeypot_methodology": [
+   true,
+   "True"
+  ],
+  "infra_noise_filter": [
+   true,
+   "False"
+  ],
+  "name": [
+   true,
+   "'knock_knock'"
+  ],
+  "provenance_tier": [
+   true,
+   "'B'"
+  ],
+  "publisher": [
+   true,
+   "'knock_knock'"
+  ],
+  "refresh_period_h": [
+   true,
+   "24"
+  ],
+  "reliability": [
+   true,
+   "0.7"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "3"
+  ],
+  "url": [
+   true,
+   "'https://knock-knock.net/static/ip-blocklist-month.txt'"
+  ],
+  "verdict": [
+   true,
+   "'malicious'"
+  ]
+ },
+ "Declared_rtbh": {
+  "attribution": [
+   true,
+   "{'name': 'RTBH.com.tr', 'url': 'https://rtbh.com.tr'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'threat'"
+  ],
+  "cidr_rows": [
+   false,
+   "True"
+  ],
+  "classification_type": [
+   true,
+   "'ddos'"
+  ],
+  "data_license": [
+   true,
+   "'LicenseRef-UserApproved-SelfHosted'"
+  ],
+  "derived": [
+   false,
+   "<缺>"
+  ],
+  "description": [
+   true,
+   "'RTBH.com.tr national RTBH attacker list'"
+  ],
+  "fields": [
+   true,
+   "('is_malicious',)"
+  ],
+  "filename": [
+   true,
+   "'rtbh.txt'"
+  ],
+  "honeypot_methodology": [
+   false,
+   "False"
+  ],
+  "infra_noise_filter": [
+   true,
+   "False"
+  ],
+  "name": [
+   true,
+   "'rtbh'"
+  ],
+  "provenance_tier": [
+   true,
+   "'B'"
+  ],
+  "publisher": [
+   true,
+   "'rtbh'"
+  ],
+  "refresh_period_h": [
+   true,
+   "24"
+  ],
+  "reliability": [
+   true,
+   "0.7"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "3"
+  ],
+  "url": [
+   true,
+   "'https://list.rtbh.com.tr/output.txt'"
+  ],
+  "verdict": [
+   true,
+   "'malicious'"
+  ]
+ },
+ "Declared_siberkapan": {
+  "attribution": [
+   true,
+   "{'name': 'SiberKapan', 'url': 'https://siberkapan.org'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'threat'"
+  ],
+  "cidr_rows": [
+   true,
+   "False"
+  ],
+  "classification_type": [
+   true,
+   "'blacklist'"
+  ],
+  "data_license": [
+   true,
+   "'unknown'"
+  ],
+  "derived": [
+   false,
+   "<缺>"
+  ],
+  "description": [
+   true,
+   "'SiberKapan threat feed (honeypot + FortiGate/nginx sensors)'"
+  ],
+  "fields": [
+   true,
+   "('is_malicious',)"
+  ],
+  "filename": [
+   true,
+   "'siberkapan.txt'"
+  ],
+  "honeypot_methodology": [
+   true,
+   "True"
+  ],
+  "infra_noise_filter": [
+   true,
+   "False"
+  ],
+  "name": [
+   true,
+   "'siberkapan'"
+  ],
+  "provenance_tier": [
+   true,
+   "'B'"
+  ],
+  "publisher": [
+   true,
+   "'siberkapan'"
+  ],
+  "refresh_period_h": [
+   true,
+   "24"
+  ],
+  "reliability": [
+   true,
+   "0.6"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "1"
+  ],
+  "url": [
+   true,
+   "'https://siberkapan.org/api/v1/list/txt'"
+  ],
+  "verdict": [
+   true,
+   "'malicious'"
+  ]
+ },
+ "Declared_thespeedx": {
+  "attribution": [
+   true,
+   "{'name': 'TheSpeedX/PROXY-List', 'url': 'https://github.com/TheSpeedX/PROXY-List'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'asset'"
+  ],
+  "cidr_rows": [
+   true,
+   "False"
+  ],
+  "classification_type": [
+   true,
+   "'proxy'"
+  ],
+  "data_license": [
+   true,
+   "'unknown'"
+  ],
+  "derived": [
+   false,
+   "<缺>"
+  ],
+  "description": [
+   true,
+   "'TheSpeedX HTTP proxy list — live-checked HTTP proxies'"
+  ],
+  "fields": [
+   true,
+   "('is_proxy',)"
+  ],
+  "filename": [
+   true,
+   "'thespeedx.txt'"
+  ],
+  "honeypot_methodology": [
+   false,
+   "False"
+  ],
+  "infra_noise_filter": [
+   true,
+   "False"
+  ],
+  "name": [
+   true,
+   "'thespeedx'"
+  ],
+  "provenance_tier": [
+   true,
+   "'B'"
+  ],
+  "publisher": [
+   true,
+   "'thespeedx'"
+  ],
+  "refresh_period_h": [
+   true,
+   "24"
+  ],
+  "reliability": [
+   true,
+   "0.5"
+  ],
+  "republishes": [
+   false,
+   "()"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "1"
+  ],
+  "url": [
+   true,
+   "'https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt'"
+  ],
+  "verdict": [
+   true,
+   "'suspicious'"
+  ]
+ },
+ "Declared_ustc_blackip": {
+  "attribution": [
+   true,
+   "{'name': 'USTC', 'url': 'https://blackip.ustc.edu.cn'}"
+  ],
+  "authoritative_for": [
+   true,
+   "()"
+  ],
+  "category": [
+   true,
+   "'threat'"
+  ],
+  "cidr_rows": [
+   false,
+   "True"
+  ],
+  "classification_type": [
+   true,
+   "'blacklist'"
+  ],
+  "data_license": [
+   true,
+   "'unknown'"
+  ],
+  "derived": [
+   false,
+   "<缺>"
+  ],
+  "description": [
+   true,
+   "'USTC campus self-protection blacklist (blackip.ustc.edu.cn)'"
+  ],
+  "fields": [
+   true,
+   "('is_malicious',)"
+  ],
+  "filename": [
+   true,
+   "'ustc_blackip'"
+  ],
+  "honeypot_methodology": [
+   true,
+   "False"
+  ],
+  "infra_noise_filter": [
+   true,
+   "False"
+  ],
+  "name": [
+   true,
+   "'ustc_blackip'"
+  ],
+  "provenance_tier": [
+   true,
+   "'B'"
+  ],
+  "publisher": [
+   true,
+   "'ustc_blackip'"
+  ],
+  "refresh_period_h": [
+   false,
+   "None"
+  ],
+  "reliability": [
+   true,
+   "0.55"
+  ],
+  "republishes": [
+   true,
+   "('spamhaus', 'emerging_threats')"
+  ],
+  "single_timestamp_means": [
+   false,
+   "'first_seen'"
+  ],
+  "stale_days": [
+   true,
+   "3"
+  ],
+  "url": [
+   true,
+   "'https://blackip.ustc.edu.cn/list.php?txt'"
+  ],
+  "verdict": [
+   true,
+   "'malicious'"
+  ]
+ }
+}
