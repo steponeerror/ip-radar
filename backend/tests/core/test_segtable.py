@@ -269,7 +269,7 @@ def test_load_missing_epoch_dir_raises(v4_fix, monkeypatch):
 
 def test_collect_sources_v6_filters_geo_and_empty(tmp_path, monkeypatch):
     """备注:collect_sources 的 v6 过滤:geo_asn 剔、无 v6 库剔、读不到 ptr(0 记录)剔。"""
-    from ipdb import _registry, _scan
+    from ipdb import _registry
     from ipdb._sources import _lmdb as src_lmdb
 
     def fake(name, category, base):
@@ -283,11 +283,10 @@ def test_collect_sources_v6_filters_geo_and_empty(tmp_path, monkeypatch):
     ]
     monkeypatch.setattr(_registry, "enabled_sources", lambda: sources)
     monkeypatch.setattr(_registry, "private_source_names", set)
-    monkeypatch.setattr(_scan, "_is_threat_source", lambda s: False)
     monkeypatch.setattr(src_lmdb, "read_ptr", lambda p: None if p.name == "empty" else 1)
     monkeypatch.setattr(src_lmdb, "env_dir", lambda base, epoch: base)
     monkeypatch.setattr(src_lmdb, "read_disjoint_flag", lambda base, epoch: False)
-    out = st.collect_sources("v6")
+    out = st.collect_sources("v6", is_threat_fn=lambda s: False)
     assert [s.name for s in out] == ["a_good"]
 
 

@@ -71,15 +71,20 @@ class SourceSpec:
     is_private: bool
 
 
-def collect_sources(family: str) -> list[SourceSpec]:
+def collect_sources(family: str, *, is_threat_fn=None) -> list[SourceSpec]:
     """从注册表现算参与建表的启用源:按源名字母排序、剔 0 记录前的候选。
 
     v4 取 ``_lmdb_base``、v6 取 ``_lmdb6_base``;无该族库的源跳过。
+    ``is_threat_fn`` 只给测试用的参数缝(缺省 None = 生产行为,查 ``_scan._is_threat_source``);
+    私名 patch 基线只许降不许升(#557),测试经它注入假判定。
     顺序决定位图位号,必须稳定(字母序),重建才逐字节可复现。
     """
     from ipdb import _registry
     from ipdb import _scan
     from ipdb._sources import _lmdb
+
+    if is_threat_fn is None:
+        is_threat_fn = _scan._is_threat_source
 
     attr = "_lmdb_base" if family == "v4" else "_lmdb6_base"
     out: list[SourceSpec] = []
@@ -101,7 +106,7 @@ def collect_sources(family: str) -> list[SourceSpec]:
                 epoch_label=str(epoch),
                 disjoint=_lmdb.read_disjoint_flag(Path(base), epoch),
                 category=getattr(s, "category", None),
-                is_threat=_scan._is_threat_source(s),
+                is_threat=is_threat_fn(s),
                 is_private=s.name in _registry.private_source_names(),
             )
         )
