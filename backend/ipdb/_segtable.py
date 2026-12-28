@@ -572,7 +572,7 @@ def load(family: str, root: Path | None = None) -> SegTable | None:
 
 logger = logging.getLogger(__name__)
 
-# 去抖与最长等待(秒),所有者裁决 R2=a(checkpoint-2150.md):10 分钟内
+# 去抖与最长等待(秒),所有者裁决 R2=a(checkpoint-2150.md): 10 分钟内
 # 又有源完成就顺延,自首个待刷新起最长不超过 30 分钟。失败重试也限到这个
 # 节奏(持续失败最多每 10 分钟一次)。进程重启计时全丢(集合与计时都在
 # 内存):重启前完成、未建进表的源要等下一次终态重新计时,可接受。
@@ -580,6 +580,13 @@ _REBUILD_DEBOUNCE_S = 600.0
 _REBUILD_MAX_WAIT_S = 1800.0
 # 轮询步长(计时等待、阀门等待、子进程轮询共用)。
 _POLL_S = 1.0
+
+# 公开测试缝(#2131 同口径:私名补丁基线闸禁 monkeypatch 私名,测试换
+# 计时参数 / 建表桩 / 阀门一律 setattr 到这几个公开名;生产路径只读,
+# 模块加载后不再写,零额外开销)。
+TUNING = {"debounce_s": _REBUILD_DEBOUNCE_S,
+          "max_wait_s": _REBUILD_MAX_WAIT_S,
+          "poll_s": _POLL_S}
 
 # 待刷新登记(钩子写、计时线程读;单进程内并发由 _pending_lock 保护):
 # 源名集合 + 本窗首个待刷新的 monotonic 时刻 + 当前去抖截止时刻。
@@ -662,6 +669,10 @@ def _get_manager():
         return None
 
 
+# 公开测试缝:阀门获取器从这里换(见 TUNING 注释)。
+GET_VALVE = _get_valve
+
+
 def _spawn_build(family: str, root: Path):
     """起建表子进程:现成 CLI ``python -m ipdb._segtable``(#2156 交付,本票
     不重写建表)。不带 preexec_fn(评审 F3:后端是多线程进程,fork 后 exec
@@ -675,6 +686,10 @@ def _spawn_build(family: str, root: Path):
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
+# 公开测试缝:建表桩从这个名字换(见 TUNING 注释)。
+SPAWN_BUILD = _spawn_build
+
+
 def _requeue_retry(family: str) -> None:
     """失败 / 被打断的族放回待刷新(评审 F1 改法 6):重试限到去抖节奏,
     持续失败最多每 10 分钟一次;_pending_since 已在则不动,30 分钟上限照旧
@@ -683,7 +698,7 @@ def _requeue_retry(family: str) -> None:
     global _pending_since, _debounce_deadline
     with _pending_lock:
         _pending.add("__retry__:" + family)
-        _debounce_deadline = now + _REBUILD_DEBOUNCE_S
+        _debounce_deadline = now + TUNING["debounce_s"]
         if _pending_since is None:
             _pending_since = now
     _timer_wake.set()
@@ -699,34 +714,36 @@ def _build_family_now(family: str, root: Path, stop_ev: threading.Event,
     按去抖节奏重试。finally 里 on_finish 之后 notify_valve_changed(F6:
     释放的槽要让被压住的源 worker 重新评估,不等下一次入队或 30 分钟扫描)。
     返回是否成功。_spawn / _valve / manager 仅供测试注入(缺省走生产路径)。"""
-    valve = _valve if _valve is not None else _get_valve()
     if manager is None:
         manager = _get_manager()
     acquired = False
     try:
+        valve = _valve if _valve is not None else GET_VALVE()
+        poll_s = TUNING["poll_s"]
+        max_wait_s = TUNING["max_wait_s"]
         if valve is not None:
             waited = False
             while not valve.try_acquire():
                 if not waited:
                     logger.info("segtable %s: waiting for memory valve", family)
                     waited = True
-                if stop_ev.wait(_POLL_S):
+                if stop_ev.wait(poll_s):
                     logger.info("segtable %s: build cancelled at shutdown (valve wait)",
                                 family)
                     return False
             acquired = True
-        proc = (_spawn or _spawn_build)(family, root)
-        deadline = time.monotonic() + _REBUILD_MAX_WAIT_S
+        proc = (_spawn or SPAWN_BUILD)(family, root)
+        deadline = time.monotonic() + max_wait_s
         interrupted = False
         while proc.poll() is None:
-            if stop_ev.wait(_POLL_S):
+            if stop_ev.wait(poll_s):
                 interrupted = True
                 logger.info("segtable %s: build interrupted at shutdown", family)
                 break
             if time.monotonic() > deadline:
                 interrupted = True
                 logger.warning("segtable %s: build timed out after %.0f s; old table kept",
-                               family, _REBUILD_MAX_WAIT_S)
+                               family, max_wait_s)
                 break
         if interrupted:
             proc.terminate()
@@ -819,18 +836,21 @@ def _timer_loop(stop_ev: threading.Event) -> None:
         manager = _get_manager()
         global _pending_since, _debounce_deadline
         while not stop_ev.is_set():
+            debounce_s = TUNING["debounce_s"]
+            max_wait_s = TUNING["max_wait_s"]
+            poll_s = TUNING["poll_s"]
             with _pending_lock:
                 has = bool(_pending) and _pending_since is not None
                 fire_at = (min(_debounce_deadline,
-                               _pending_since + _REBUILD_MAX_WAIT_S)
+                               _pending_since + max_wait_s)
                            if has else None)
             if not has:
-                _timer_wake.wait(_POLL_S)
+                _timer_wake.wait(poll_s)
                 continue
             _timer_wake.clear()
             wait_s = fire_at - time.monotonic()
             if wait_s > 0:
-                _timer_wake.wait(min(wait_s, _POLL_S))
+                _timer_wake.wait(min(wait_s, poll_s))
                 continue
             with _pending_lock:
                 _pending.clear()
@@ -871,7 +891,7 @@ def on_task_terminal(task: dict) -> None:
         with _pending_lock:
             if _pending_since is None:
                 _pending_since = now
-            _debounce_deadline = now + _REBUILD_DEBOUNCE_S
+            _debounce_deadline = now + TUNING["debounce_s"]
             _pending.add(source)
             _ensure_timer_locked()
         _timer_wake.set()
@@ -879,7 +899,8 @@ def on_task_terminal(task: dict) -> None:
         logger.exception("segtable terminal hook error")
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, _set_io_priority=None,
+         _set_cpu_priority=None) -> int:
     """CLI:``python -m ipdb._segtable --family v4 --out <data_dir>``。
 
     独立子进程跑(纪律 2:py-lmdb 同路径同进程单句柄)。IO / CPU 优先级
@@ -891,12 +912,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True, help="数据根目录(与 IP_RADAR_DATA_DIR 同义)")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO)  # 失败日志进管道尾,父进程取尾 400 字节
-    from ipdb._rebuild_child import (
-        _maybe_set_cpu_low_priority,
-        _maybe_set_io_low_priority,
-    )
-    _maybe_set_io_low_priority()
-    _maybe_set_cpu_low_priority()
+    # 公开参数缝(#2131 同口径):测试传桩验顺序;生产缺省从 _rebuild_child
+    # 取真函数(IO → CPU,与源重建同口径)。
+    if _set_io_priority is None or _set_cpu_priority is None:
+        from ipdb._rebuild_child import (
+            _maybe_set_cpu_low_priority,
+            _maybe_set_io_low_priority,
+        )
+        _set_io_priority = (_set_io_priority or _maybe_set_io_low_priority)
+        _set_cpu_priority = (_set_cpu_priority or _maybe_set_cpu_low_priority)
+    _set_io_priority()
+    _set_cpu_priority()
     build_family(args.family, Path(args.out))
     return 0
 

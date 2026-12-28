@@ -159,7 +159,7 @@ def test_switch_off_noop(monkeypatch, tmp_path):
     """开关关:终态钩子不登记、不起建表(与未装本功能一样)。"""
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "0")
     procs = []
-    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
+    monkeypatch.setattr(st, "SPAWN_BUILD", _recorder(procs))
     st.on_task_terminal({"state": "done", "source": "x"})
     with st._pending_lock:
         assert st._pending == set()
@@ -169,7 +169,7 @@ def test_switch_off_noop(monkeypatch, tmp_path):
 def test_hook_filters_non_done_and_ops(state, monkeypatch):
     """非 done 终态 / 空 source / ops 轮源(评审 F8):不登记。"""
     procs = []
-    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
+    monkeypatch.setattr(st, "SPAWN_BUILD", _recorder(procs))
     for task in ({"state": state, "source": "x"},
                  {"state": "done", "source": ""},
                  {"state": "done"},
@@ -183,7 +183,7 @@ def test_hook_filters_non_done_and_ops(state, monkeypatch):
 def test_hook_registers_pending_without_build(monkeypatch):
     """钩子只登记:去抖窗内多个 done 不起建表,_pending 含各源(F1 形态 1)。"""
     procs = []
-    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
+    monkeypatch.setattr(st, "SPAWN_BUILD", _recorder(procs))
     st.on_task_terminal({"state": "done", "source": "alpha"})
     st.on_task_terminal({"state": "done", "source": "beta"})
     with st._pending_lock:
@@ -194,10 +194,9 @@ def test_hook_registers_pending_without_build(monkeypatch):
 
 def test_timer_fires_once_per_family_serial(monkeypatch):
     """到点每族只起一次、v4 先于 v6 串行(F1 形态 2;F11 的串行口径)。"""
-    monkeypatch.setattr(st, "_REBUILD_DEBOUNCE_S", 0.25)
-    monkeypatch.setattr(st, "_POLL_S", 0.05)
+    monkeypatch.setattr(st, "TUNING", {"debounce_s": 0.25, "max_wait_s": 1800.0, "poll_s": 0.05})
     procs = []
-    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
+    monkeypatch.setattr(st, "SPAWN_BUILD", _recorder(procs))
     st.on_task_terminal({"state": "done", "source": "alpha"})
     _wait(lambda: not st._pending, what="pending drained")
     _wait(lambda: len(procs) >= 2, what="both families built")
@@ -212,11 +211,9 @@ def test_timer_fires_once_per_family_serial(monkeypatch):
 
 def test_max_wait_caps_window(monkeypatch):
     """连续 done 不断顺延去抖,仍在最长等待上限处起建(F1 形态 3)。"""
-    monkeypatch.setattr(st, "_REBUILD_DEBOUNCE_S", 5.0)
-    monkeypatch.setattr(st, "_REBUILD_MAX_WAIT_S", 0.6)
-    monkeypatch.setattr(st, "_POLL_S", 0.05)
+    monkeypatch.setattr(st, "TUNING", {"debounce_s": 5.0, "max_wait_s": 0.6, "poll_s": 0.05})
     procs = []
-    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
+    monkeypatch.setattr(st, "SPAWN_BUILD", _recorder(procs))
     t0 = time.monotonic()
     stop = threading.Event()
 
@@ -238,8 +235,7 @@ def test_max_wait_caps_window(monkeypatch):
 
 def test_failure_retries_on_debounce_rhythm(monkeypatch):
     """失败放回待刷新(__retry__: 族),按去抖节奏重试,成功后清(F1 形态 4)。"""
-    monkeypatch.setattr(st, "_REBUILD_DEBOUNCE_S", 0.3)
-    monkeypatch.setattr(st, "_POLL_S", 0.05)
+    monkeypatch.setattr(st, "TUNING", {"debounce_s": 0.3, "max_wait_s": 1800.0, "poll_s": 0.05})
     calls = []
     lock = threading.Lock()
 
@@ -251,7 +247,7 @@ def test_failure_retries_on_debounce_rhythm(monkeypatch):
             calls.append((family, rc))
         return _FakeProc(rc, b"boom" if rc else b"ok")
 
-    monkeypatch.setattr(st, "_spawn_build", _spawn)
+    monkeypatch.setattr(st, "SPAWN_BUILD", _spawn)
     st.on_task_terminal({"state": "done", "source": "alpha"})
     _wait(lambda: "__retry__:v4" in st._pending, what="retry marker")
     _wait(lambda: st._last_built["v4"] > 0.0, what="v4 retry success")
@@ -268,12 +264,11 @@ def test_failure_retries_on_debounce_rhythm(monkeypatch):
 
 def test_valve_gate_waits_then_builds_once(monkeypatch):
     """阀门容量不足:建表线程等待(不丢弃);放行后恰好起一次(评审 F2)。"""
-    monkeypatch.setattr(st, "_REBUILD_DEBOUNCE_S", 0.2)
-    monkeypatch.setattr(st, "_POLL_S", 0.05)
+    monkeypatch.setattr(st, "TUNING", {"debounce_s": 0.2, "max_wait_s": 1800.0, "poll_s": 0.05})
     valve = _GateValve(fails=2)
-    monkeypatch.setattr(st, "_get_valve", lambda: valve)
+    monkeypatch.setattr(st, "GET_VALVE", lambda: valve)
     procs = []
-    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
+    monkeypatch.setattr(st, "SPAWN_BUILD", _recorder(procs))
     st.on_task_terminal({"state": "done", "source": "alpha"})
     _wait(lambda: st._last_built["v4"] > 0.0 and st._last_built["v6"] > 0.0,
           what="both builds done after valve wait")
@@ -282,9 +277,9 @@ def test_valve_gate_waits_then_builds_once(monkeypatch):
 
 
 def test_valve_none_builds_without_gate(monkeypatch, tmp_path):
-    monkeypatch.setattr(st, "_get_valve", lambda: None)
+    monkeypatch.setattr(st, "GET_VALVE", lambda: None)
     procs = []
-    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
+    monkeypatch.setattr(st, "SPAWN_BUILD", _recorder(procs))
     assert st._build_family_now(
         "v4", tmp_path, threading.Event(), _spawn=_recorder(procs)) is True
     assert len(procs) == 1
@@ -308,7 +303,7 @@ def test_shutdown_terminates_running_build(monkeypatch, tmp_path):
         def notify_valve_changed(self):
             events.append("notify")
 
-    monkeypatch.setattr(st, "_POLL_S", 0.05)
+    monkeypatch.setattr(st, "TUNING", {"debounce_s": 600.0, "max_wait_s": 1800.0, "poll_s": 0.05})
     procs = []
     stop_ev = threading.Event()
     result = []
@@ -328,8 +323,7 @@ def test_shutdown_terminates_running_build(monkeypatch, tmp_path):
 
 def test_build_wall_clock_timeout(monkeypatch, tmp_path):
     """子进程挂死:墙钟超时(与 R2 同一个 30 分钟数)terminate 按失败处理。"""
-    monkeypatch.setattr(st, "_REBUILD_MAX_WAIT_S", 0.3)
-    monkeypatch.setattr(st, "_POLL_S", 0.05)
+    monkeypatch.setattr(st, "TUNING", {"debounce_s": 600.0, "max_wait_s": 0.3, "poll_s": 0.05})
     valve = _GateValve()
     procs = []
     result = st._build_family_now(
@@ -409,13 +403,13 @@ def test_popen_kwargs_no_preexec_fn(monkeypatch, tmp_path):
 
 def test_main_sets_child_priorities(monkeypatch, tmp_path):
     """CLI 子进程入口设 IO / CPU 优先级(与源重建同口径),再建表(评审 F3)。"""
-    import ipdb._rebuild_child as rc
     order = []
-    monkeypatch.setattr(rc, "_maybe_set_io_low_priority", lambda: order.append("io"))
-    monkeypatch.setattr(rc, "_maybe_set_cpu_low_priority", lambda: order.append("cpu"))
     monkeypatch.setattr(st, "build_family",
                         lambda family, out: order.append("build") or {"family": family})
-    assert st.main(["--family", "v4", "--out", str(tmp_path)]) == 0
+    rc0 = st.main(["--family", "v4", "--out", str(tmp_path)],
+                  _set_io_priority=lambda: order.append("io"),
+                  _set_cpu_priority=lambda: order.append("cpu"))
+    assert rc0 == 0
     assert order == ["io", "cpu", "build"]
 
 
