@@ -267,15 +267,16 @@ def test_compare_sources_marginal_signed_gets_no_ratio_or_speedup():
     「变慢」——比值与「变快/变慢」对它没有意义,比值列打「—」,
     结论只看范围,表下注明原因。"""
     def _with_sm(doc, rounds):
+        # rounds 是半源逐轮 p50;half 比 full 慢 → 每源边际为负
         doc["sources_marginal"] = {
             "sources_full": 10, "sources_half": 5,
-            "p50_full_ms": 0.5, "p50_half_ms": 0.6,
-            "ms_per_source": rounds[0], "rounds": [
+            "p50_full_ms": 0.5, "p50_half_ms": rounds[0],
+            "ms_per_source": (0.5 - rounds[0]) / 5, "rounds": [
                 {"n": 100, "p50_ms": p, "p90_ms": p, "p99_ms": p,
                  "max_ms": p, "mean_ms": p} for p in rounds]}
         return doc
-    before = _with_sm(_doc([1.0], [1.0], "b"), [-0.01, -0.02])
-    after = _with_sm(_doc([1.0], [1.0], "a"), [-0.05, -0.06])
+    before = _with_sm(_doc([1.0], [1.0], "b"), [0.6, 0.61])
+    after = _with_sm(_doc([1.0], [1.0], "a"), [0.7, 0.71])
     rc, out = _run_compare([before], [after])
     assert rc == 0
     row = [l for l in out.splitlines()
@@ -284,6 +285,28 @@ def test_compare_sources_marginal_signed_gets_no_ratio_or_speedup():
     assert "变快" not in row[0] and "变慢" not in row[0]
     assert "| — |" in row[0]
     assert "带符号" in out
+
+
+def test_compare_sources_marginal_positive_sides_keep_ratio_gate():
+    """r3 N2:两侧都为正时,这个键的比值门照常判——范围不重叠且比值过
+    门槛要打「变慢」并退 1,不能因为带符号量的范围判定而退 0。"""
+    def _with_sm(doc, rounds):
+        doc["sources_marginal"] = {
+            "sources_full": 10, "sources_half": 5,
+            "p50_full_ms": 0.5, "p50_half_ms": None,
+            "ms_per_source": rounds[0], "rounds": [
+                {"n": 100, "p50_ms": p, "p90_ms": p, "p99_ms": p,
+                 "max_ms": p, "mean_ms": p} for p in rounds]}
+        return doc
+    before = _with_sm(_doc([1.0], [1.0], "b"), [0.475, 0.475])
+    after = _with_sm(_doc([1.0], [1.0], "a"), [0.25, 0.25])
+    rc, out = _run_compare([before], [after])
+    assert rc == 1
+    row = [l for l in out.splitlines()
+           if l.startswith("| sources_marginal_ms_per_source |")]
+    assert row, out
+    assert "变慢" in row[0]
+    assert "0.0050" in row[0] and "0.0500" in row[0]
 
 
 def test_compare_internal_inconsistency_names_it():
