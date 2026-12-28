@@ -91,8 +91,8 @@ def ip_filters(
     min_confidence: int = Query(default=0, ge=0, le=100),
     min_sources: int = Query(default=1, ge=1),
     sources: list[str] = Query(default=[]),
-    country: list[str] = Query(default=[], pattern=r"^[A-Za-z]{2}$"),
-    asn: list[str] = Query(default=[], pattern=r"^\d+$"),
+    country: list[str] = Query(default=[]),
+    asn: list[str] = Query(default=[]),
     family: str = Query(default="all", pattern=r"^(all|4|6)$"),
     include_cidr: bool = Query(default=False),
 ):
@@ -103,6 +103,13 @@ def ip_filters(
     threat_sources = ue.threat_source_names()
     if threat_sources:
         _check_vocab("sources", sources, threat_sources, "来源名")
+    # 列表参数的逐项形状(pydantic 的 pattern 不吃 list):两位字母转大写、ASN 纯数字
+    for c in country:
+        if not (len(c) == 2 and c.isalpha()):
+            raise HTTPException(422, f"country must be two letters, got {c!r}")
+    for a in asn:
+        if not a.isdigit():
+            raise HTTPException(422, f"asn must be digits, got {a!r}")
     return {
         "classes": sorted(set(classes)) or None,
         "min_confidence": min_confidence,
@@ -172,6 +179,18 @@ def _run_locked(slot_cm, gen):
         slot_cm.__exit__(None, None, None)
 
 
+def _acquire_slot():
+    """拿导出互斥槽;拿不到回 429(rate_limited)+ Retry-After 头。
+    Retry-After 走 HTTPException headers:全局 handler 会把头透传并把
+    秒数收进信封 retry_after(main.py _http_error_handler 的 429 分支)。"""
+    slot_cm = ue.export_slot()
+    try:
+        slot_cm.__enter__()
+    except ue.ExportBusy:
+        raise HTTPException(429, _BUSY_MSG, headers={"Retry-After": "30"})
+    return slot_cm
+
+
 def _stream_response(slot_cm, gen, *, media_type, filename):
     headers = dict(_DOWNLOAD_HEADERS)
     headers["Content-Disposition"] = f'attachment; filename="{filename}"'
@@ -228,11 +247,7 @@ async def export_ips(filters: dict = Depends(ip_filters),
                                          pattern=r"^(txt|csv)$")):
     status, path, date = _require_table()
     _geo_gate(status, filters)
-    slot_cm = ue.export_slot()
-    try:
-        slot_cm.__enter__()
-    except ue.ExportBusy:
-        raise ApiError(ErrorCode.rate_limited, _BUSY_MSG, retry_after=30)
+    slot_cm = _acquire_slot()
     media_type, filename, gen = _ip_stream(path, filters, date, format)
     return _stream_response(slot_cm, gen, media_type=media_type,
                             filename=filename)
@@ -258,11 +273,7 @@ async def export_keys(
     if not sources:
         raise HTTPException(422, "sources is required (at least one)")
     _check_vocab("sources", sources, valid, "键清单来源名")
-    slot_cm = ue.export_slot()
-    try:
-        slot_cm.__enter__()
-    except ue.ExportBusy:
-        raise ApiError(ErrorCode.rate_limited, _BUSY_MSG, retry_after=30)
+    slot_cm = _acquire_slot()
     filters_text = f"key_type={key_type},sources={','.join(sources)}"
     header_lines = ue.header_lines(
         kind="keys", table_date=_generated_at()[:10],
