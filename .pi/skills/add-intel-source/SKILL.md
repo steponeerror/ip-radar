@@ -713,6 +713,26 @@ bash scripts/materialize_source.sh <name>        # fetch→rebuild→sentinel;�
 
 **谁跑哪些门(#1060 评审补,2026-12-11)。**上面的物化哨兵 / 接入关 / 语义矩阵闸 / `--exclusive` 重合实测这四样(地理类源免中间两样)要同步生产镜像(ssh + rsync)和全量数据,外部贡献者与发布者本地跑不了:作者把测试、文档、数字三面做齐;维护者跑这四样,并把结果贴进 PR。PR 来自发布者本人(feed 运营方)时,PR 正文必须写披露(先例工单 #1039);许可页面、配额、UA 约定由维护者复核;评估里的同运营方归并照现有规矩(`republishes` 声明 + 评估侧 republish 闭包)。独占率(`--exclusive` / `--keyed-overlap`)按 `doc/SOURCE-ADMISSION.md` §1.7「独占率量法」量:能算全量的算全量,只能抽样的抽到 95% 置信误差 ≤ ±2 个点(约 1800–2400 个键);「抽 300 个」已作废(2026-12-23 所有者裁)。
 
+## 加/撤源收尾人写清单(加源与撤源合入前后都要过一遍)
+
+机器能算的面都归 `python3 scripts/check_source_counts.py --fix`(堆二写集):它收尾先打印动态 hand list——本次跑完仍红的比对错——再追加打印下面这些面的固定提醒。这一节是那些「真要人写 / 人裁」收尾项的单一主人,一条一句写「什么时候要碰它」;已有细账的条目指回原处,不抄第二份。编号大体沿用设计稿 `docs/reports/2026-12-28-arch-review/design-admission.md` 第二部分「堆三」表:8 并了设计稿 8+9,9 另作指路。
+
+1. **源本体与声明**(`backend/ipdb/_sources/` 与 `backend/ipdb/sources.d/` 里的源文件、声明):这就是加 / 撤的源本身,永远人写。
+2. **`backend/tests/source_infra/test_registry_roster.py`**:它自身就是闸、运行时从登记表派生,加退源不用改;列在这里是提醒——它红是「源集合变了」的预期绊线,不是要你去改它。
+7. **事故回放链**(`backend/ipdb/_eval/incident_replay.py` + `backend/ipdb/_eval/quality_contract.json`):历史证据链,撤到它点名的源时才改(合成子类先例见工单 #760)。
+8. **许可裁决面**(`backend/ipdb/_registry.py` 的 `_LICENSE_DISABLED`、`backend/ipdb/_stix_export.py` 的 `_EXPORT_EXCLUDED_SOURCES`):逐源许可裁决写在代码里,是决定本身,机器代写不了;撤源时顺手摘名(两处注释已写口径)。
+9. **撤源断链五步**:指回 `doc/SOURCE-ADMISSION.md` §3.3 的五步单子,不在此抄第二份;其中的许可摘名就是上一条。
+13. **`ops/pipeline-core/feeds.txt`**:免钥源进考题宇宙时加一行(或在测试的豁免表登记);人工清单,头注写了自动扫会把首页 URL 混进来伪报冻结,所以人写(兜底:Phase 4 命令块的 source_infra 测试,#456 豁免表)。
+14. **ops 冻结面**:免钥源进考题宇宙后跑 `node ops/agent-v2/refreeze.mjs` 重冻(universe / split、`gen-split.mjs`、`rrsi.json` 名册数、三份钉测试)——一条命令,但「何时跑」是流程决定;细账见 Phase 4「Ops frozen bench surface」块。
+15. **`ops/agent-v2/bench/add-domain/keyless-rules.json`**:带钥源只登记这一行(`name` / `env` / `reason`),一次即可、不重冻宇宙(所有者 2026-12-10 裁);带证据索引源的五处手工登记(publisher + `SAME_OPERATOR_META`、手册双语句、`backend/ipdb/_eval/keyed_control.json`、`backend/ipdb/_eval/key_verdicts.jsonl` 等)同见 Phase 4「合入后五处手工登记」☐ 块。
+18. **社交预览 PNG + GitHub About**:PNG 要专用 venv 重出再在 repo Settings → Social preview 手工上传;About 由 `scripts/merge_pr.py` 收尾经 `scripts/sync_github_about.py` 尽力同步——机器到不了 GitHub;细账见 Phase 4 命令块注释。
+23. **`auth.db` 里每个 API key 的源集合**:管理员按 key 勾选(私源保密设计的一部分),不自动扩;新源合入后到 Admin → API Keys 逐 key 补勾(Route A 第 4 步)。
+25. **名册节**(`backend/ipdb/sources.d/README.md` 的「存量源留代码名册」):数字由 `--fix` 写(#25 写面票交付后),行和理由仍人写;过渡说明见该节头注(堆一 #2180 加)。
+26. **`scripts/test_check_source_counts.py` + 说法级例外表**:只有新增一种文档说法时才碰;通扫红句会自带指路提示。
+27. **记录句**(`doc/CHANGELOG.md` 条目、`doc/NEEDS.md` 记录行、`doc/GLOSSARY.md` 历史句):记录性文字本来就该人写;GLOSSARY 的活计数与 README 数字由 `--fix` 写,历史句是纪元冻结事实不跟现值改。
+28. **PR 正文四旋钮签核段**:合入 PR 的人裁记录,细账见 Route A 第 5 步的人写列。
+29. **README keyed 表**:Quick Start 里的 keyed 源表,只在 key 共享关系变了才改。
+
 ## How your Evidence is consumed (read path)
 
 `source.query(ip)` → `route_record()` (unknown keys fold into `extra`) → three paths:

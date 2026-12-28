@@ -60,7 +60,9 @@ fail-loud 取向:表过十家时「eleven cloud publishers」也红逼人扩数�
       # 钉文件现值 smoke_count/old_categories/old_reliability/declarers/
       # missing_files/unparsed,只读不判定;老键与绿门行为一字不变)
       python3 scripts/check_source_counts.py --fix   # 补计数与缺的成员行;值的
-      # 变化、撤源多出的行只报不改([人手]),人核后手改(卡 2 U2b #2029)
+      # 变化、撤源多出的行只报不改([人手]),人核后手改(卡 2 U2b #2029);
+      # 尾部再追加打印固定人写收尾清单(#2187,提醒不是判定;完整清单单一
+      # 主人在 .pi/skills/add-intel-source/SKILL.md 的收尾清单节)
 """
 from __future__ import annotations
 
@@ -1968,6 +1970,32 @@ def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
 _SCAN_HINT = ("—— 这句不在登记槽位里;如属应同步的源数,在 `_CHECKS` 加一条"
               " (文件, 正则, 期望键, 说明),或在例外表登记说法级例外")
 
+# --fix 尾部追加打印的固定人写收尾清单(#2150 堆三 / #2187,主会话裁决 1)。
+# 边界:这里只列动态 [人手] 行覆盖不到的面——DOC_FILES / DOCS_REPO_FILES /
+# PIN_FILES / 前端夹具 / 说法表脚本自身的比对错会走 [人手] 与通扫层报告,
+# 不重复列(同源重复计违反「宁少算」);完整清单与每条「什么时候要碰它」的
+# 单一主人在 .pi/skills/add-intel-source/SKILL.md 的「加/撤源收尾人写清单」
+# 节,这里只是提醒,不是判定。
+_HAND_CHECKLIST = (
+    "ops/pipeline-core/feeds.txt 行或豁免表(免钥源进考题宇宙时;"
+    "source_infra 测试兜底)",
+    "ops 冻结面:免钥源要跑 ops/agent-v2/refreeze.mjs 重冻 + 三份钉测试;"
+    "带钥源只在 ops/agent-v2/bench/add-domain/keyless-rules.json 登记一行"
+    "(不重冻,所有者 2026-12-10 裁)",
+    "许可裁决面:backend/ipdb/_registry.py 的 _LICENSE_DISABLED 与 "
+    "backend/ipdb/_stix_export.py 的 _EXPORT_EXCLUDED_SOURCES"
+    "(撤源时顺手摘名)",
+    "backend/ipdb/_eval/incident_replay.py 与 "
+    "backend/ipdb/_eval/quality_contract.json(撤到它点名的源时才改)",
+    "仓外对象:GitHub 社交预览 PNG 重出 + Settings 手工上传;GitHub About "
+    "由 scripts/merge_pr.py 收尾尽力同步",
+    "auth.db 各 API key 的源集合(管理员按 key 勾选,不自动扩)",
+    "名册节 backend/ipdb/sources.d/README.md 的行和理由(数字由 --fix 写,"
+    "#25 写面票交付后)",
+    "doc/CHANGELOG.md 条目与 doc/NEEDS.md 记录行(记录性文字;GLOSSARY "
+    "活计数归本闸,历史句是纪元冻结事实)",
+)
+
 
 def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
              scan_verbose: bool = False,
@@ -2040,6 +2068,14 @@ def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
         print(f"[source-counts] [人手] {e}{_SCAN_HINT}")
     for e in blocked_pins:
         print(f"[source-counts] 钉面无法改写,钉文件一处没写:{e}")
+    # 固定人写收尾清单(#2150 堆三 / #2187):动态 [人手] 行之后的追加提醒,
+    # 不进写集、不参与判定;完整清单单一主人在 SKILL.md 收尾清单节。
+    print(f"[source-counts] 人写收尾清单 {len(_HAND_CHECKLIST)} 条"
+          "(完整清单与每条「什么时候要碰它」见 "
+          ".pi/skills/add-intel-source/SKILL.md 的「加/撤源收尾人写清单」节;"
+          "这里是提醒,不是判定):")
+    for e in _HAND_CHECKLIST:
+        print(f"[source-counts] [人写] {e}")
     # 收尾复检:报告模式重跑,红=退出 1(--fix 不吞错)。
     return _report(root, counts, pub_total, attrs=attrs,
                    scan_verbose=scan_verbose, infra_skipped=infra_skipped)

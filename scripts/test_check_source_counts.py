@@ -2409,3 +2409,46 @@ def test_fix_survives_diagram_generator_failure(tmp_path, capsys, monkeypatch):
                         lambda *a, **k: (_ for _ in ()).throw(OSError("spawn fail")))
     lines = csc._render_readme_diagrams(root, c)
     assert any("OSError" in line and "SVG 没重出" in line for line in lines)
+
+
+# ── --fix 尾部固定人写收尾清单(#2150 堆三 / #2187,主会话裁决 1)────────
+
+
+def test_fix_hand_checklist_disjoint_from_dynamic_report_surface():
+    """裁决 1 的边界钉死:固定清单只补动态 [人手] 行覆盖不到的面。
+
+    动态 [人手] 行只报本脚本自己比对 / 上报的配置面(DOC_FILES、
+    DOCS_REPO_FILES、PIN_FILES、前端夹具、说法表脚本自身);固定清单每条必须
+    带至少一个仓内路径锚,且任何路径锚都不得落进上面那组面——哪天有人把
+    机器比对面又抄进固定清单(同源重复计),或条目丢了锚,这条就红。"""
+    surface = (set(csc.DOC_FILES) | set(csc.DOCS_REPO_FILES)
+               | set(csc.PIN_FILES) | {csc.FRONTEND_FIXTURE_REL,
+                                       "scripts/test_check_source_counts.py"})
+    for item in csc._HAND_CHECKLIST:
+        toks = re.findall(r"[\w./-]+\.(?:py|json|jsonl|txt|md|mjs|yaml|db)", item)
+        assert toks, f"#2187:固定清单条目缺路径锚:{item}"
+        for t in toks:
+            assert t not in surface, \
+                f"#2187:固定清单条目与动态 hand list 比对面重复({t}):{item}"
+            if t.endswith(".db"):
+                continue  # auth.db 在数据卷,不入仓,存在性不查
+            assert "/" in t, f"#2187:路径锚要带目录(裸文件名不锚):{t}"
+            assert (REPO / t).exists(), f"#2187:固定清单条目路径不存在:{t}"
+
+
+def test_fix_prints_fixed_hand_checklist_after_dynamic_list(tmp_path, capsys):
+    """--fix 尾部在动态 [人手] 行之后追加固定人写收尾清单(提醒,不是判定;
+    完整清单单一主人在 .pi/skills/add-intel-source/SKILL.md 的收尾清单节)。
+    照 test_pins_value_and_extra_rows_manual_only 造一行真 [人手](0.95→0.5),
+    钉顺序:最后一行 [人手] 在第一行 [人写] 之前(否则恒真,review-2189 R2)。"""
+    root = _fixture_root(tmp_path)
+    _stale_pins(root)
+    p = root / _SNAP_REL
+    t = p.read_text(encoding="utf-8")
+    p.write_text(t.replace('"ipinfo_lite": 0.95', '"ipinfo_lite": 0.5'), encoding="utf-8")
+    assert csc.main(["--fix", "--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "人写收尾清单" in out, "#2187:--fix 尾部没打印固定人写收尾清单"
+    assert f"[人写] {csc._HAND_CHECKLIST[0]}" in out
+    assert out.count("[人手]") > 0, "夹具没造出动态 [人手] 行,顺序断言空转"
+    assert out.rfind("[人手]") < out.find("[人写]"), out
