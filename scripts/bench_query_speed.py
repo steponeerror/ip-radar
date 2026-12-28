@@ -5,7 +5,8 @@
 task-impl-2150-benchmark.md 的「脚本要量的数」表;键名固定,前后对比靠它
 对齐。只读:数据目录零写入(writes_seen 自证),只读 LMDB 句柄走
 open_env_read(readonly + lock=False);批量进程池是唯一允许的子进程,
-收尾查 /proc/self/task/*/children 必须为 0。
+收尾查 /proc/self/task/*/children 必须为 0(批量池与键行池收尾都要
+shutdown,M=1 布局只建键行池,同样要收,#2153 评审 F5)。
 
 现成实现(任务书 §现成实现,2026-12-28 查过):bench_lookup.py(61 个固定
 地址均值 + 逐位一致门)、bench_scan.py(只量扫描)、bench_serializer.py
@@ -16,7 +17,8 @@ bench_lookup_gate.py(1500 地理网段首地址对拍两份数据目录)——�
 
 确定性策略:全部迭代先 sorted;抽样只用模块内 random.Random(seed) 实例
 (不动全局);不设 PYTHONHASHSEED 重启(避免测试进程里 execv 意外)。
-数据每天在变,跨天比较必须 --reuse-samples 钉同一批样本。
+数据每天在变,跨天比较必须 --reuse-samples 钉同一批样本(样本指纹单独
+校验:纪元号变了它是救不了的,见 compare 的报错文案,#2153 评审 F11)。
 
 用法:
   python scripts/bench_query_speed.py measure --data <数据目录> \
@@ -53,6 +55,8 @@ LATENCY_KEYS = {
                              "时 cold_sim.valid=false,数偏热)",
     "coldsim_single_random_ms": "冷态模拟 = 磁盘(同上)",
 }
+
+KEY_TYPES = ("IPv4", "IPv6", "domain", "url", "hash")
 
 _BACKEND = Path(__file__).resolve().parent.parent / "backend"
 sys.path.insert(0, str(_BACKEND))  # ipdb 一律用本仓 backend/ 的包
@@ -91,12 +95,23 @@ def _key_to_ip(key: bytes) -> str | None:
     return None
 
 
+def _equidistant_idx(total: int, n: int) -> list[int]:
+    """从 total 个里等距取 n 个的下标(升序、去重、含首尾);total ≤ n
+    时全取。"""
+    if total <= 0 or n <= 0:
+        return []
+    if total <= n:
+        return list(range(total))
+    seen: dict[int, None] = {}
+    for i in range(n):
+        seen[round(i * (total - 1) / (n - 1))] = None
+    return list(seen)
+
+
 # ── measure ────────────────────────────────────────────────────────
 
 def _percentile(sorted_vals: list[float], q: float) -> float:
-    """分位数 = 排序后取整下标(本脚本固定口径;len=0 不会发生,守一手)。"""
-    if not sorted_vals:
-        return 0.0
+    """分位数 = 排序后取整下标(本脚本固定口径)。"""
     idx = min(len(sorted_vals) - 1, int(q * len(sorted_vals)))
     return sorted_vals[idx]
 
@@ -115,13 +130,6 @@ def _stats_from_ns(samples_ns: list[int], floor_ms: float = 0.0) -> dict:
     }
 
 
-def _round_entry(samples_ns: list[int]) -> dict:
-    st = _stats_from_ns(samples_ns)
-    st["min_p50_ms"] = st["p50_ms"]      # 单轮 min/max 由 compare 聚合
-    st["max_p50_ms"] = st["p50_ms"]
-    return st
-
-
 def _timed_lookups(registry, ips: list[str],
                    allowed=None) -> list[int]:
     """逐 IP 计时一次 lookup(perf_counter_ns),返回纳秒采样列。"""
@@ -133,10 +141,22 @@ def _timed_lookups(registry, ips: list[str],
     return out
 
 
-def _read_envs(registry, source) -> tuple[object, int]:
+def _timed_key_lookups(registry, keys: list[str]) -> list[int]:
+    """逐键计时一次 lookup_key(非 IP 键真正的查询路径,#2153 评审 F1:
+    Registry.lookup 只收 IP,喂非 IP 键量到的是地址解析失败的短路)。"""
+    out = []
+    for key in keys:
+        t0 = time.perf_counter_ns()
+        registry.lookup_key(key)
+        out.append(time.perf_counter_ns() - t0)
+    return out
+
+
+def _read_envs(source):
+    """源现役纪元库的只读句柄(走 open_env_read 的复用表)。"""
     from ipdb._sources._lmdb import env_dir, open_env_read, read_ptr
-    epoch = read_ptr(source._lmdb_base)
-    return open_env_read(env_dir(source._lmdb_base, epoch)), epoch
+    return open_env_read(env_dir(source._lmdb_base,
+                                 read_ptr(source._lmdb_base)))
 
 
 def sample_hit_ips(registry, rng: random.Random, total: int = 100,
@@ -162,7 +182,7 @@ def sample_hit_ips(registry, rng: random.Random, total: int = 100,
     per = max(1, -(-total // max(1, len(chosen))))
     ips: list[str] = []
     for s in chosen:
-        env, _epoch = _read_envs(registry, s)
+        env = _read_envs(s)
         entries = env.stat().get("entries", 0)
         step = max(1, entries // per)
         got = scanned = 0
@@ -197,9 +217,14 @@ def _has_evidence(r) -> bool:
 
 
 def sample_key_type(registry, v4_pool: list[str], v6_pool: list[str],
-                    per_type: int = 50, cap_scan: int = 3_000_000) -> dict:
+                    rng: random.Random, per_type: int = 50,
+                    cap_scan: int = 3_000_000,
+                    reuse: dict | None = None) -> dict:
     """五类键各取真实键热态测 p50。IPv4/IPv6 用已抽样本;域名/网址/哈希
-    从带键源 keys_base 等距游标取。库里没有 → null + reason。"""
+    从带键源 keys_base 两遍扫:第一遍按源数各型键数(cap_scan 按源各自
+    封顶),第二遍等距游标取,顺序用 rng 打乱(受种子控制)。抽出的键
+    会写进 measure 文档 samples.key_type,--reuse-samples 原样沿用
+    (#2153 评审 F10)。库里没有 → null + reason。"""
     from ipdb import _revindex
     from ipdb._strkeys import iter_canonical_keys
     out: dict = {
@@ -208,30 +233,58 @@ def sample_key_type(registry, v4_pool: list[str], v6_pool: list[str],
         "IPv6": {"n": min(per_type, len(v6_pool)),
                  "keys": v6_pool[:per_type]} if v6_pool else None,
     }
-    want = {"domain": [], "url": [], "hash": []}
-    remaining = {k: per_type for k in want}
-    scanned = 0
+    if reuse is not None:
+        for kt in ("domain", "url", "hash"):
+            keys = list(reuse.get(kt) or [])
+            out[kt] = {"n": len(keys), "keys": keys} if keys else None
+            out[f"{kt}_reason"] = None if keys else "复用样本里没有这一型"
+        if out["IPv4"] is None:
+            out["IPv4_reason"] = "无 IPv4 样本"
+        if out["IPv6"] is None:
+            out["IPv6_reason"] = "无 IPv6 样本"
+        return out
+    want: dict[str, list[str]] = {"domain": [], "url": [], "hash": []}
     key_sources = sorted((s for s in registry.enabled_sources()
                           if getattr(s, "has_keys", False)),
                          key=lambda s: s.name)
     for s in key_sources:
-        if not any(remaining.values()):
+        if all(len(want[kt]) >= per_type for kt in want):
             break
         try:
+            # 第一遍:该源各型键的条数(cap_scan 按源各自封顶)
+            counts = {kt: 0 for kt in want}
+            scanned = 0
             for key in iter_canonical_keys(s.keys_base):
                 scanned += 1
                 if scanned > cap_scan:
                     break
                 kt = _revindex.key_type_of(key)
-                if kt in remaining and remaining[kt] > 0:
+                if kt in counts:
+                    counts[kt] += 1
+            # 第二遍:等距游标取缺额
+            targets = {kt: _equidistant_idx(
+                counts[kt], max(0, per_type - len(want[kt])))
+                for kt in want}
+            picks = {kt: 0 for kt in want}
+            seen = {kt: 0 for kt in want}
+            scanned = 0
+            for key in iter_canonical_keys(s.keys_base):
+                scanned += 1
+                if scanned > cap_scan:
+                    break
+                kt = _revindex.key_type_of(key)
+                if kt not in seen:
+                    continue
+                seen[kt] += 1
+                if (picks[kt] < len(targets[kt])
+                        and seen[kt] - 1 == targets[kt][picks[kt]]):
                     want[kt].append(key)
-                    remaining[kt] -= 1
-                    if not any(remaining.values()):
-                        break
+                    picks[kt] += 1
         except Exception as e:  # 坏键库:该源跳过,不拖死整项
             out.setdefault("key_source_errors", []).append(
                 {"source": s.name, "error": type(e).__name__})
     for kt, keys in want.items():
+        rng.shuffle(keys)
         out[kt] = {"n": len(keys), "keys": keys} if keys else None
         out[f"{kt}_reason"] = None if keys else (
             "无带键源" if not key_sources else "键库抽样不足(扫描封顶)")
@@ -242,35 +295,26 @@ def sample_key_type(registry, v4_pool: list[str], v6_pool: list[str],
     return out
 
 
-def _run_key_type_round(registry, key_type: dict) -> dict:
-    rows = []
-    for name in ("IPv4", "IPv6", "domain", "url", "hash"):
-        entry = key_type.get(name)
-        if entry is None:
-            continue
-        ns = _timed_lookups(registry, entry["keys"])
-        st = _stats_from_ns(ns)
-        rows.append({"type": name, "n": st["n"], "p50_ms": st["p50_ms"]})
-    p50s = [r["p50_ms"] for r in rows if r["n"]]
-    return {"per_type": rows,
-            "p50_ms": round(statistics.median(p50s), 4) if p50s else None}
-
-
 def _timed_key_type(registry, key_type: dict, rounds: int) -> dict:
-    """键型查询热态计时:键型间混跑 rounds 轮,汇总各型 p50 与整项中位。"""
-    per_round = [_run_key_type_round(registry, key_type) for _ in range(rounds)]
-    p50s = [r["p50_ms"] for r in per_round if r["p50_ms"] is not None]
-    by_type: dict[str, list[float]] = {}
-    for r in per_round:
-        for row in r["per_type"]:
-            by_type.setdefault(row["type"], []).append(row["p50_ms"])
-    per_type_agg = {t: {"n": key_type[t]["n"],
-                        "p50_ms": round(statistics.median(v), 4)}
-                    for t, v in by_type.items()}
-    return {"median_p50_ms": (round(statistics.median(p50s), 4)
-                              if p50s else None),
-            "per_type": per_type_agg,
-            "rounds": per_round}
+    """键型查询热态计时 rounds 轮。IPv4/IPv6 是地址,走 lookup;其余键
+    走键库真正的查询路径 lookup_key(批量键行走的就是它,#2153 评审 F1)。
+    每型各出一行 p50 与逐轮值,compare 不再取跨型中位。"""
+    per_type_p50s: dict[str, list[float]] = {}
+    for _ in range(rounds):
+        for name in KEY_TYPES:
+            entry = key_type.get(name)
+            if entry is None:
+                continue
+            if name in ("IPv4", "IPv6"):
+                ns = _timed_lookups(registry, entry["keys"])
+            else:
+                ns = _timed_key_lookups(registry, entry["keys"])
+            per_type_p50s.setdefault(name, []).append(
+                _stats_from_ns(ns)["p50_ms"])
+    return {t: {"n": key_type[t]["n"],
+                "p50_ms": round(statistics.median(v), 4),
+                "rounds": v}
+            for t, v in per_type_p50s.items()}
 
 
 def _meminfo_cached_kb() -> int | None:
@@ -280,8 +324,25 @@ def _meminfo_cached_kb() -> int | None:
     return None
 
 
-def _data_mdb_paths(data_dir: Path) -> list[Path]:
-    return [p for p in sorted(data_dir.rglob("data.mdb")) if p.is_file()]
+def _active_data_mdb_paths(registry) -> list[Path]:
+    """启用源现役纪元的 data.mdb(逐源 read_ptr → env_dir)。查询真实
+    走到的只有这些;数据目录 rglob 会把 gate/ 子树、hash-retention、
+    旧纪元目录都算进来,冷态分母因此虚高(#2153 评审 F8)。"""
+    from ipdb._sources._lmdb import env_dir, read_ptr
+    paths = []
+    for s in sorted(registry.enabled_sources(), key=lambda s: s.name):
+        for attr in ("_lmdb_base", "_lmdb6_base"):
+            base = getattr(s, attr, None)
+            if base is None:
+                continue
+            base = Path(base)
+            epoch = read_ptr(base)
+            if epoch is None:
+                continue
+            p = env_dir(base, epoch) / "data.mdb"
+            if p.is_file():
+                paths.append(p)
+    return paths
 
 
 def _drop_page_cache(paths: list[Path]) -> int:
@@ -300,13 +361,16 @@ def _drop_page_cache(paths: list[Path]) -> int:
 
 
 def _run_cold_round(registry, hit_ips: list[str], random_ips: list[str],
-                    rng: random.Random, data_dir: Path,
+                    rng: random.Random, paths: list[Path],
                     total_data_mb: float) -> dict:
-    """close_read_envs + fadvise 逐出 → 冷态计时两组样本(种子打乱顺序)。"""
+    """close_read_envs + fadvise 逐出现役库 → 冷态计时两组样本(种子打乱
+    顺序)。valid 是近似判据:「热态碰过的页是否被逐出」没有直接量法,
+    用系统 Cached 下降量 ≥ 现役数据体积一半作信号;False = 数偏热,
+    不是「必假冷」,原因未逐一核实(#2153 评审 F8)。"""
     from ipdb._sources._lmdb import close_read_envs
     closed = close_read_envs()
     cached_before = _meminfo_cached_kb()
-    evicted = _drop_page_cache(_data_mdb_paths(data_dir))
+    evicted = _drop_page_cache(paths)
     cached_after = _meminfo_cached_kb()
     evicted_mb = ((cached_before - cached_after) / 1024.0
                   if cached_before is not None and cached_after is not None
@@ -324,20 +388,19 @@ def _run_cold_round(registry, hit_ips: list[str], random_ips: list[str],
         "fadvise_files": evicted,
         "evicted_mb": (round(evicted_mb, 1) if evicted_mb is not None else None),
         "valid": valid,
-        "warm_single_hit_ms": _round_entry(hit_ns),
-        "warm_single_random_ms": _round_entry(rand_ns),
+        "warm_single_hit_ms": _stats_from_ns(hit_ns),
+        "warm_single_random_ms": _stats_from_ns(rand_ns),
     }
 
 
-def _batch_once(registry, batch_pool, ips: list[str], pool,
-                allowed=None) -> int:
+def _batch_once(batch_pool, ips: list[str], pool) -> int:
     """一批 301 走生产批量路径的同一分片函数;pool 为空 = 单进程内联。"""
     if pool is None or len(ips) <= batch_pool.INLINE_THRESHOLD:
-        rows = batch_pool._work_chunk(ips, allowed)
+        rows = batch_pool._work_chunk(ips, None)
     else:
         chunks = [ips[i:i + batch_pool.CHUNK]
                   for i in range(0, len(ips), batch_pool.CHUNK)]
-        futures = [pool.submit(batch_pool._work_chunk, c, allowed)
+        futures = [pool.submit(batch_pool._work_chunk, c, None)
                    for c in chunks]
         rows = [r for f in futures for r in f.result()]
     return len(rows)
@@ -388,14 +451,13 @@ def _env_section(repo_dir: Path) -> dict:
         "kernel": platform.release(),
         "hostname": socket.gethostname(),
         "git_head": _git(["rev-parse", "HEAD"]),
-        "git_dirty": _git(["status", "--porcelain"]) is not None
-                     and bool(_git(["status", "--porcelain"])),
+        "git_dirty": bool(_git(["status", "--porcelain"])),
     }
 
 
 def _data_section(registry, data_dir: Path, marker: Path) -> dict:
     from ipdb._sources._lmdb import read_ptr
-    libs = _data_mdb_paths(data_dir)
+    libs = _active_data_mdb_paths(registry)
     total_bytes = sum(p.stat().st_size for p in libs)
     epochs = {}
     for s in sorted(registry.enabled_sources(), key=lambda s: s.name):
@@ -404,11 +466,8 @@ def _data_section(registry, data_dir: Path, marker: Path) -> dict:
     epochs_md5 = hashlib.md5(
         json.dumps(epochs, sort_keys=True).encode()).hexdigest()
     try:
-        # LMDB 只读环境打开时也会更新 lock.mdb(读者表),不算写;数据
-        # 本体 data.mdb 的 mtime 才是写信号
         out = subprocess.run(
-            ["find", str(data_dir), "-newer", str(marker), "-type", "f",
-             "!", "-name", "lock.mdb"],
+            ["find", str(data_dir), "-newer", str(marker), "-type", "f"],
             capture_output=True, text=True, timeout=60)
         newer = [l for l in out.stdout.splitlines() if l]
     except Exception:
@@ -434,16 +493,17 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
     out_dir.mkdir(parents=True, exist_ok=True)
     marker = out_dir / f".bench-query-marker-{os.getpid()}"
     marker.write_text("")
-    mem_start = _mem_available_mb()
 
     registry.load_db()
     rng = random.Random(seed)
 
-    # 抽样(命中 / 随机)
+    # 抽样(命中 / 随机 / 键型)
+    kt_reuse = None
     if reuse_samples is not None:
         old = json.loads(Path(reuse_samples).read_text())
         hit_ips = old["samples"]["hit_ips"]
         random_ips = old["samples"]["random_ips"]
+        kt_reuse = old.get("samples", {}).get("key_type")
         sampling = {"sources": old.get("sampling", {}).get("sources"),
                     "fallback": None, "reused_from": str(reuse_samples)}
         # 复用样本时不再重判 fallback;hit_count 照实重数
@@ -452,6 +512,9 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
         random_ips = sample_random_ips(rng, 300)
         sampling = {"sources": hit_sources, "fallback": fallback,
                     "reused_from": None}
+    if not hit_ips:
+        raise SystemExit("数据目录没有有纪元的源,抽不出命中样本——"
+                         "确认 --data 指向建过库的数据目录")
     threat_names = sorted(s.name for s in registry.enabled_sources()
                           if getattr(s, "category", "") == "threat")
     # hit_count 的口径 = 至少命中一个「有纪元的威胁类源」;回落抽样时
@@ -462,8 +525,7 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
         if getattr(s, "category", "") == "threat"
         and getattr(s, "_lmdb_base", None) is not None
         and read_ptr(s._lmdb_base) is not None)
-    hit_allowed = readable_threat or frozenset(sampling["sources"] or [])
-    threat_set = hit_allowed
+    threat_set = readable_threat or frozenset(sampling["sources"] or [])
 
     # hit_count:命中样本里至少命中一个威胁类源的个数(定义即口径)
     hit_count = 0
@@ -482,7 +544,7 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
     metrics: dict[str, dict] = {}
     for key, ips in (("warm_single_hit_ms", hit_ips),
                      ("warm_single_random_ms", random_ips)):
-        round_entries = [_round_entry(_timed_lookups(registry, ips))
+        round_entries = [_stats_from_ns(_timed_lookups(registry, ips))
                          for _ in range(rounds)]
         p50s = [r["p50_ms"] for r in round_entries]
         metrics[key] = {"limit": LATENCY_KEYS[key],
@@ -510,50 +572,64 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
     layout = _batch_pool.resolve_layout(cpu, ram_avail, dict(os.environ))
     # inline(冒烟/CI)不建池:build_pools 的 spawn 池一建就有子进程,
     # 违背「收尾子进程数为 0」的自证(#2151 定向测试钉了这条)。
-    pool = None if inline_batch else _batch_pool.build_pools(
-        cpu, ram_avail, dict(os.environ)).pool
+    # 池句柄整组留在 poolset 里:M=1 时 .pool 是 None、键行池在
+    # .key_pool,只关 .pool 会把键行 worker 留在进程表里(#2153 评审 F5,
+    # 2 核生产机正是 M=1)。收尾对两个执行器各 shutdown 一次。
+    poolset = None if inline_batch else _batch_pool.build_pools(
+        cpu, ram_avail, dict(os.environ))
+    pool = poolset.pool if poolset is not None else None
     batch_mode = "inline" if pool is None else f"pool_m{layout[1]}"
     batch_rows = []
     seq_rows = []
     for _ in range(max(1, rounds)):
         t0 = time.perf_counter()
-        nrows = _batch_once(registry, _batch_pool, batch_ips, pool)
+        nrows = _batch_once(_batch_pool, batch_ips, pool)
         batch_rows.append(round(time.perf_counter() - t0, 4))
         t0 = time.perf_counter()
-        _batch_once(registry, _batch_pool, batch_ips, None)
+        _batch_once(_batch_pool, batch_ips, None)
         seq_rows.append(round(time.perf_counter() - t0, 4))
-    if pool is not None:
-        pool.shutdown(wait=True)
+    if poolset is not None:
+        for executor in (poolset.pool, poolset.key_pool):
+            if executor is not None:
+                executor.shutdown(wait=True)
+
+    def _median_skip_warmup(vals: list[float]) -> float:
+        # 池模式首轮含 spawn 与 worker 里的 load_db,是预热(#2151 实测
+        # 首轮 0.8s、后两轮 0.12–0.15s);多轮弃首轮取中位,单轮如实保留。
+        use = vals[1:] if len(vals) > 1 else vals
+        return statistics.median(use)
+
     batch = {
         "ips": len(batch_ips),
         "rows": nrows,
         "mode": batch_mode,
         "layout_n": layout[0],
         "layout_m": layout[1],
-        "batch_301_s": round(statistics.median(batch_rows), 4),
+        "batch_301_s": round(_median_skip_warmup(batch_rows), 4),
         "batch_301_ips_per_s": round(
-            len(batch_ips) / statistics.median(batch_rows), 1),
-        "batch_301_seq_s": round(statistics.median(seq_rows), 4),
+            len(batch_ips) / _median_skip_warmup(batch_rows), 1),
+        "batch_301_seq_s": round(_median_skip_warmup(seq_rows), 4),
+        "warmup_round_discarded": len(batch_rows) > 1,
         "rounds_s": batch_rows,
         "seq_rounds_s": seq_rows,
     }
 
-    # 非 IP 键
+    # 非 IP 键(域名/网址/哈希走 lookup_key;样本落盘可跨天复用)
     v6_pool = [ip for ip in hit_ips + random_ips if ":" in ip]
     v4_pool = [ip for ip in hit_ips + random_ips if ":" not in ip]
-    key_type = sample_key_type(registry, v4_pool, v6_pool)
+    key_type = sample_key_type(registry, v4_pool, v6_pool, rng,
+                               reuse=kt_reuse)
     key_timed = _timed_key_type(registry, key_type, rounds)
-    key_section = {"median_p50_ms": key_timed["median_p50_ms"],
-                   "rounds": key_timed["rounds"]}
-    for t in ("IPv4", "IPv6", "domain", "url", "hash"):
+    key_section: dict = {}
+    for t in KEY_TYPES:
         raw = key_type[t]
         if raw is None:
             key_section[t] = None
             key_section[f"{t}_reason"] = key_type[f"{t}_reason"]
         else:
-            agg = key_timed["per_type"].get(t, {})
             key_section[t] = {"n": raw["n"],
-                              "p50_ms": agg.get("p50_ms")}
+                              "p50_ms": key_timed[t]["p50_ms"],
+                              "rounds": key_timed[t]["rounds"]}
 
     # 每多一个源的代价:全部「有数据的源」vs 偶数位那一半(没数据的源
     # 每查零代价,算进去只会加噪声)
@@ -564,7 +640,7 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
         and _read_ptr(s._lmdb_base) is not None)
     half_names = all_names[0::2]
     full_p50 = metrics["warm_single_random_ms"]["median_p50_ms"]
-    if sorted(half_names) == all_names or len(all_names) < 2:
+    if half_names == all_names or len(all_names) < 2:
         sources_marginal = {
             "sources_full": len(all_names), "sources_half": len(half_names),
             "p50_full_ms": full_p50, "p50_half_ms": None,
@@ -572,7 +648,7 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
             "note": "源数为 1 或偶数位名单=全名单,差值不可算"}
     else:
         round_entries = [
-            _round_entry(_timed_lookups(
+            _stats_from_ns(_timed_lookups(
                 registry, random_ips, frozenset(half_names)))
             for _ in range(rounds)]
         half_p50 = round(
@@ -585,12 +661,13 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
             "ms_per_source": round(ms_per_source, 4),
             "rounds": round_entries}
 
-    # 冷态模拟
+    # 冷态模拟(逐出与分母都只算启用源的现役纪元库,F8)
     if cold_rounds > 0:
+        cold_paths = _active_data_mdb_paths(registry)
         total_data_mb = sum(
-            p.stat().st_size for p in _data_mdb_paths(data_dir)) / (1024 * 1024)
+            p.stat().st_size for p in cold_paths) / (1024 * 1024)
         cold_round_entries = [
-            _run_cold_round(registry, hit_ips, random_ips, rng, data_dir,
+            _run_cold_round(registry, hit_ips, random_ips, rng, cold_paths,
                             total_data_mb)
             for _ in range(cold_rounds)]
         all_valid = all(r["valid"] for r in cold_round_entries)
@@ -611,7 +688,8 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
                 "median_p50_ms": round(statistics.median(p50s), 4),
                 "rounds": [r[src] for r in cold_round_entries]}
         if not all_valid:
-            caveats.append("冷态模拟没把页缓存清到数据体积的一半,冷态数偏热")
+            caveats.append("冷态模拟没把页缓存清到现役数据体积的一半,"
+                           "冷态数偏热")
     else:
         cold_sim = {"skipped": True, "valid": None, "rounds": []}
 
@@ -628,6 +706,8 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
         "env": env_sec,
         "data": data_sec,
         "samples": {"hit_ips": hit_ips, "random_ips": random_ips,
+                    "key_type": {t: key_type[t]["keys"] for t in KEY_TYPES
+                                 if key_type[t] is not None},
                     "seed": seed},
         "sampling": {**sampling, "hit_count": hit_count,
                      "threat_source_count": len(threat_names)},
@@ -635,8 +715,7 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
         "batch": batch,
         "key_type": {**key_section,
                      "available": {k: key_type[k] is not None
-                                   for k in ("IPv4", "IPv6", "domain",
-                                             "url", "hash")}},
+                                   for k in KEY_TYPES}},
         "sources_marginal": sources_marginal,
         "cold_sim": cold_sim,
         "caveats": caveats,
@@ -681,48 +760,70 @@ def print_measure_table(doc: dict) -> None:
 
 # ── compare ────────────────────────────────────────────────────────
 
-def _flatten_median(doc: dict, key: str) -> dict | None:
-    """一个键在前/后文档里的聚合:各轮 p50 的中位 + 各轮 p50 的范围。
-    metrics 键走 rounds;batch 的秒/键型 p50 走专项节。"""
+def _round_p50s(doc: dict, key: str) -> list[float]:
+    """一份 measure 文档里,一个对比键的逐轮 p50;没有 → 空表。
+    metrics 键走 rounds;batch 走 rounds_s;键型按键型各一行;
+    sources_marginal 用逐轮半源 p50 换算成 ms/源。"""
     if key in doc.get("metrics", {}):
-        p50s = [r["p50_ms"] for r in doc["metrics"][key]["rounds"]]
-    elif key == "batch_301_s":
-        p50s = doc.get("batch", {}).get("rounds_s") or []
-        if not p50s:
-            p50s = [doc["batch"]["batch_301_s"]] \
-                if "batch" in doc else []
-    elif key == "key_type_ms":
-        v = doc.get("key_type", {}).get("median_p50_ms")
-        p50s = [v] if v is not None else []
-    elif key == "sources_marginal_ms_per_source":
-        v = doc.get("sources_marginal", {}).get("ms_per_source")
-        p50s = [v] if v is not None else []
-    else:
-        return None
+        return [r["p50_ms"] for r in doc["metrics"][key]["rounds"]]
+    if key == "batch_301_s":
+        p50s = list(doc.get("batch", {}).get("rounds_s") or [])
+        if not p50s and "batch" in doc:
+            p50s = [doc["batch"]["batch_301_s"]]
+        return p50s
+    if key.startswith("key_type_") and key.endswith("_ms"):
+        t = key[len("key_type_"):-3]
+        entry = doc.get("key_type", {}).get(t)
+        if entry is None:
+            return []
+        rounds = entry.get("rounds")
+        if rounds:
+            return list(rounds)
+        return [entry["p50_ms"]] if entry.get("p50_ms") is not None else []
+    if key == "sources_marginal_ms_per_source":
+        sm = doc.get("sources_marginal", {})
+        if sm.get("ms_per_source") is None:
+            return []
+        rounds = sm.get("rounds") or []
+        full = sm.get("p50_full_ms")
+        denom = sm.get("sources_full", 0) - sm.get("sources_half", 0)
+        if rounds and full is not None and denom > 0:
+            return [(full - r["p50_ms"]) / denom for r in rounds]
+        return [sm["ms_per_source"]]
+    return []
+
+
+def _flatten_median(docs: list[dict], key: str) -> dict | None:
+    """一个键在一侧全部文档里的聚合:逐轮 p50 拼成一份取中位与最小到
+    最大(#2153 评审 F2/F3:每侧用全部轮次,范围对非指标键同样成立)。"""
+    p50s: list[float] = []
+    for doc in docs:
+        p50s += _round_p50s(doc, key)
     if not p50s:
         return None
-    # 范围 = 各轮 p50 的最小到最大,并入每轮自带的噪声端点(min/max_p50)
-    los = [r.get("min_p50_ms", r["p50_ms"]) for r in
-           (doc["metrics"][key]["rounds"] if key in doc.get("metrics", {})
-            else [])] if key in doc.get("metrics", {}) else []
-    his = [r.get("max_p50_ms", r["p50_ms"]) for r in
-           (doc["metrics"][key]["rounds"] if key in doc.get("metrics", {})
-            else [])] if key in doc.get("metrics", {}) else []
-    vals = [statistics.median(p50s)]
-    lo = min(vals + los) if los else min(vals)
-    hi = max(vals + his) if his else max(vals)
-    return {"median": statistics.median(p50s), "min": lo, "max": hi}
+    return {"median": statistics.median(p50s), "min": min(p50s),
+            "max": max(p50s)}
 
 
-COMPARE_KEYS = list(LATENCY_KEYS) + ["batch_301_s", "key_type_ms",
-                                     "sources_marginal_ms_per_source"]
+KEY_TYPE_COMPARE_KEYS = [f"key_type_{t}_ms" for t in KEY_TYPES]
+
+COMPARE_KEYS = list(LATENCY_KEYS) + ["batch_301_s",
+                                     "sources_marginal_ms_per_source"] \
+    + KEY_TYPE_COMPARE_KEYS
 
 
-def _fingerprint(doc: dict) -> tuple:
+def _fingerprint_parts(doc: dict) -> tuple[str, str]:
+    """(样本指纹, 数据纪元指纹)。分开返回:#2153 评审 F11——跨天时
+    纪元号必变,报错要把两种不一致分开说。"""
     s = doc.get("samples", {})
-    return (json.dumps(s.get("hit_ips") + s.get("random_ips"),
-                       sort_keys=True),
-            doc.get("data", {}).get("epochs_md5"))
+    samples_fp = json.dumps(
+        {"hit_ips": s.get("hit_ips"), "random_ips": s.get("random_ips"),
+         "key_type": s.get("key_type")}, sort_keys=True)
+    return samples_fp, str(doc.get("data", {}).get("epochs_md5"))
+
+
+def _cold_valid(docs: list[dict]) -> bool:
+    return all(d.get("cold_sim", {}).get("valid") is True for d in docs)
 
 
 def cmd_compare(befores: list[dict], afters: list[dict],
@@ -731,11 +832,21 @@ def cmd_compare(befores: list[dict], afters: list[dict],
     if not befores or not afters:
         print("用法错误:--before / --after 至少要一份 JSON", file=sys.stderr)
         return 2
-    fps_b = {_fingerprint(d) for d in befores}
-    fps_a = {_fingerprint(d) for d in afters}
+    fps_b = {_fingerprint_parts(d) for d in befores}
+    fps_a = {_fingerprint_parts(d) for d in afters}
     if len(fps_b) != 1 or len(fps_a) != 1 or fps_b != fps_a:
-        print("两边样本 / 数据指纹不一致,不比(先对齐 --reuse-samples 与"
-              "数据目录再重测)", file=sys.stderr)
+        msgs = []
+        if {p[0] for p in fps_b} != {p[0] for p in fps_a} \
+                or len(fps_b) != 1 or len(fps_a) != 1:
+            msgs.append("样本不一致(两边抽的不是同一批地址/键;重测时带 "
+                        "--reuse-samples <旧json>)")
+        if {p[1] for p in fps_b} != {p[1] for p in fps_a} \
+                or len(fps_b) != 1 or len(fps_a) != 1:
+            msgs.append("数据纪元不一致(源每天重建、纪元号变了;"
+                        "--reuse-samples 救不了这一半,同一时段重测前侧)")
+        if not msgs:
+            msgs.append("两边样本 / 数据指纹不一致,不比")
+        print(";".join(msgs), file=sys.stderr)
         return 2
 
     def _side(docs):
@@ -745,32 +856,52 @@ def cmd_compare(befores: list[dict], afters: list[dict],
                 "shas": sorted({str(d.get("env", {}).get("git_head"))
                                 for d in docs})}
     b_side, a_side = _side(befores), _side(afters)
-    print(f"前:{b_side['runs']} 轮 @ {','.join(b_side['machines'])} "
-          f"(git {','.join(b_side['shas'])});后:{a_side['runs']} 轮 @ "
-          f"{','.join(a_side['machines'])} (git {','.join(a_side['shas'])});"
-          f"gate={gate}")
+    any_slower = False
     print("| 键 | 前 p50 中位 | 后 p50 中位 | 前范围 | 后范围 | 比值 | 结论 |")
     print("|---|---|---|---|---|---|---|")
-    any_slower = False
     for key in COMPARE_KEYS:
-        b = _flatten_median(befores[0], key)
-        a = _flatten_median(afters[0], key)
-        if b is None or a is None:
+        b = _flatten_median(befores, key)
+        a = _flatten_median(afters, key)
+        if b is None and a is None:
             continue
-        overlap = a["min"] <= b["max"] and b["min"] <= a["max"]
-        ratio = (a["median"] / b["median"]) if b["median"] else float("inf")
-        if overlap:
-            verdict = "没有可测的差别"
-        elif ratio > gate:
-            verdict = "变慢"
-            any_slower = True
-        elif ratio < 1 / gate:
-            verdict = "变快"
+        if b is None or a is None:
+            def _fmt(side):
+                return (f"{side['median']:.4f}" if side else "—")
+
+            def _rng(side):
+                return (f"{side['min']:.4f}–{side['max']:.4f}"
+                        if side else "—")
+            print(f"| {key} | {_fmt(b)} | {_fmt(a)} | "
+                  f"{_rng(b)} | {_rng(a)} | — | 另一侧没有这一项 |")
+            continue
+        note = ""
+        if key.startswith("coldsim") and not (_cold_valid(befores)
+                                              and _cold_valid(afters)):
+            # 冷态没清干净的那侧数偏热,不进变慢判定(F4)
+            note = "冷态没清干净"
+        if note:
+            verdict = note
         else:
-            verdict = "有差别,没过门槛"
+            overlap = a["min"] <= b["max"] and b["min"] <= a["max"]
+            ratio = ((a["median"] / b["median"])
+                     if b["median"] else float("inf"))
+            if overlap:
+                verdict = "没有可测的差别"
+            elif ratio > gate:
+                verdict = "变慢"
+                any_slower = True
+            elif ratio < 1 / gate:
+                verdict = "变快"
+            else:
+                verdict = "有差别,没过门槛"
         print(f"| {key} | {b['median']:.4f} | {a['median']:.4f} | "
               f"{b['min']:.4f}–{b['max']:.4f} | {a['min']:.4f}–"
-              f"{a['max']:.4f} | {ratio:.3f} | {verdict} |")
+              f"{a['max']:.4f} | "
+              f"{(a['median'] / b['median']):.3f} | {verdict} |")
+    print(f"\n(前:{b_side['runs']} 轮 @ {','.join(b_side['machines'])} "
+          f"git {','.join(b_side['shas'])};后:{a_side['runs']} 轮 @ "
+          f"{','.join(a_side['machines'])} git "
+          f"{','.join(a_side['shas'])};gate={gate})")
     return 1 if any_slower else 0
 
 
@@ -788,7 +919,8 @@ def main(argv=None) -> int:
                    help="跳过冷态模拟(--cold-rounds 0)")
     m.add_argument("--seed", type=int, default=2150)
     m.add_argument("--reuse-samples", metavar="OLD_JSON", default=None,
-                   help="复用旧 measure JSON 的样本(跨天可比)")
+                   help="复用旧 measure JSON 的样本(跨天可比;数据纪元"
+                        "变了它救不了,见 compare 报错)")
     c = sub.add_parser("compare", help="前 / 后 measure JSON 对拍出表")
     c.add_argument("--before", nargs="+", required=True)
     c.add_argument("--after", nargs="+", required=True)
