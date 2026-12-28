@@ -19,6 +19,7 @@ IPDB = REPO / "backend" / "ipdb"
 # d) 类台账: skill 合法的非代码引用, 逐条注明理由
 ALLOWLIST = frozenset({
     "ApiSource",        # SKILL.md 墓碑有意提及已删基类 (PR #13 决策, spec §1)
+    "myip_ms.py",       # 撤源墓碑有意提及已删范例 (add-intel-source 撤源 #1802, 2026-12-28)
     # --- 概念词/占位符 (c) 类: 非代码引用, 永久豁免 ---
     ".py",            # 扩展名提法 (SKILL.md "imports every .py"), 非文件路径
     ".mmdb",          # 扩展名提法 (archetypes 灰区表), 非文件路径

@@ -185,7 +185,6 @@ def test_explicit_off_still_opt_out(tmp_path):
 def test_reviewed_sources_declare_filter():
     from tests._declared_helpers import declared_cls as _declared
     from ipdb._sources.dataplane import DataplaneSource
-    from ipdb._sources.myip_ms import MyipMsSource
     from ipdb._sources.nerd_medconf import NerdMedConfSource
     from ipdb._sources.otx import OtxSource
     from ipdb._sources.reportedip import ReportedIPSource
@@ -194,8 +193,7 @@ def test_reviewed_sources_declare_filter():
     from ipdb._sources.maltrail_mass_scanner import MaltrailMassScannerSource
     from ipdb._sources.ransomware_live import RansomwareLiveSource
     from ipdb._sources.offensive_agency import OffensiveAgencySource
-    for cls in (MyipMsSource,
-                TweetFeedSource, DataplaneSource, ReportedIPSource,
+    for cls in (TweetFeedSource, DataplaneSource, ReportedIPSource,
                 OtxSource, NerdMedConfSource,
                 VoipblSource, MaltrailMassScannerSource,
                 RansomwareLiveSource, OffensiveAgencySource):
@@ -229,7 +227,8 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     python3 scripts/check_source_counts.py --fix 按登记表派生同步
     (--fix 插的行尾票号写「待补」,由人在同一 PR 补上日期和一句为什么开)。
     ziyadnz(2026-10-18 初代事故源)随
-    2026-12-02 撤源出列。"""
+    2026-12-02 撤源出列;myip_ms(2026-10-24 事故源)随 2026-12-28 撤源
+    #1802 出列。"""
     import ipdb._registry as reg
 
     got = {s.name for s in reg._discover_sources(tmp_path)
@@ -237,7 +236,7 @@ def test_declarer_roster_is_exactly_the_reviewed_sources(tmp_path):
     assert got == {
         "sgitf_ai_agents",   # #1457 (2026-12-19,新源默认开;纯域名键无 IP 面,
                              # 开关对本源是 no-op,任务书显式声明 True)
-        "phishing_database", "myip_ms", "cps_collected_iocs",
+        "phishing_database", "cps_collected_iocs",
         "tweetfeed", "dataplane", "honeypot_fyi",
         "reportedip", "gorkemgun_sgb_blocklist", "otx",
         "nerd_medconf", "voipbl", "ciarm",
