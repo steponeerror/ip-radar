@@ -62,10 +62,10 @@ class _FakeKeyRegistry:
 
 def test_key_sentinel_cli_all_hit_rc0(tmp_path, monkeypatch, capsys):
     _gate_env(tmp_path, monkeypatch)
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeKeyRegistry(_FakeKeyedSource(KEYS30), KEYS30))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "keycand"])
+        M.main(["--sentinel", "keycand"], registry=reg)
     assert e.value.code == 0                    # 全命中 → rc 0
     out = capsys.readouterr().out
     assert "pass=True" in out and "channel=key" in out
@@ -77,10 +77,10 @@ def test_key_sentinel_cli_missing_rc1_fail_lines_print_keys(
         tmp_path, monkeypatch, capsys):
     _gate_env(tmp_path, monkeypatch)
     present = set(KEYS30[:15])                  # 30 成员仅 15 可指控 → 采 20 必有缺
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeKeyRegistry(_FakeKeyedSource(KEYS30), present))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "keycand"])
+        M.main(["--sentinel", "keycand"], registry=reg)
     assert e.value.code == 1                    # 有缺 → rc 1
     out = capsys.readouterr().out
     assert "pass=False" in out and "FAIL" in out
@@ -93,10 +93,10 @@ def test_key_sentinel_cli_missing_rc1_fail_lines_print_keys(
 
 def test_key_sentinel_cli_json_channel_key(tmp_path, monkeypatch, capsys):
     _gate_env(tmp_path, monkeypatch)
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeKeyRegistry(_FakeKeyedSource(KEYS30), KEYS30))
     with pytest.raises(SystemExit) as excinfo:
-        M.main(["--sentinel", "keycand", "--json"])
+        M.main(["--sentinel", "keycand", "--json"], registry=reg)
     assert excinfo.value.code == 0                # 全命中 → rc 0(契约与 IP 哨兵同一行)
     payload = json.loads(capsys.readouterr().out)   # stdout 恰一 JSON 对象
     assert payload["pass"] is True
@@ -106,10 +106,10 @@ def test_key_sentinel_cli_json_channel_key(tmp_path, monkeypatch, capsys):
 def test_key_sentinel_cli_run_seed_overrides_default(
         tmp_path, monkeypatch, capsys):
     _gate_env(tmp_path, monkeypatch)
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeKeyRegistry(_FakeKeyedSource(KEYS30), KEYS30))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "keycand", "--run-seed", "1234"])
+        M.main(["--sentinel", "keycand", "--run-seed", "1234"], registry=reg)
     assert e.value.code == 0
     assert "seed=1234" in capsys.readouterr().out   # 显式种子覆盖缺省 20261018
 
@@ -210,10 +210,10 @@ def _informational_payload(key):
 def test_mixed_sentinel_cli_both_legs_pass_rc0(tmp_path, monkeypatch, capsys):
     _gate_env(tmp_path, monkeypatch)
     src = _FakeMixedSource(tmp_path, KEYS_MIXED)
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeMixedRegistry(src, IPS30, KEYS_MIXED))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "mixedcand"])
+        M.main(["--sentinel", "mixedcand"], registry=reg)
     assert e.value.code == 0
     out = capsys.readouterr().out
     assert "sentinel: mixedcand channel=threat pass=True status=OK (20/20" in out
@@ -225,9 +225,9 @@ def test_mixed_sentinel_cli_key_leg_missing_rc1_names_key_leg(
     _gate_env(tmp_path, monkeypatch)
     src = _FakeMixedSource(tmp_path, KEYS_MIXED)
     present = set(KEYS_MIXED[:15])          # 30 个查询对象仅 15 在库
-    _patch_registry(monkeypatch, _FakeMixedRegistry(src, IPS30, present))
+    reg = _patch_registry(monkeypatch, _FakeMixedRegistry(src, IPS30, present))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "mixedcand"])
+        M.main(["--sentinel", "mixedcand"], registry=reg)
     assert e.value.code == 1
     out = capsys.readouterr().out
     assert "pass=False" in out and "status=key:FAILED" in out
@@ -246,10 +246,10 @@ def test_mixed_sentinel_cli_key_leg_non_accusing_or_echo_fails_rc1(
     src = _FakeMixedSource(tmp_path, KEYS_MIXED)
     payloads = {k: (_echo_payload(k) if i < 15 else _informational_payload(k))
                 for i, k in enumerate(KEYS_MIXED)}
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeMixedRegistry(src, IPS30, KEYS_MIXED, payloads))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "mixedcand"])
+        M.main(["--sentinel", "mixedcand"], registry=reg)
     assert e.value.code == 1
     out = capsys.readouterr().out
     assert "pass=False" in out and "status=key:FAILED" in out
@@ -270,9 +270,9 @@ def test_mixed_sentinel_cli_key_leg_no_keys_rc1(
         tmp_path, monkeypatch, capsys):
     _gate_env(tmp_path, monkeypatch)
     src = _FakeMixedSource(tmp_path, [])            # harvest_keys 恒空
-    _patch_registry(monkeypatch, _FakeMixedRegistry(src, IPS30, set()))
+    reg = _patch_registry(monkeypatch, _FakeMixedRegistry(src, IPS30, set()))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "mixedcand"])
+        M.main(["--sentinel", "mixedcand"], registry=reg)
     assert e.value.code == 1
     out = capsys.readouterr().out
     assert "NO-KEYS" in out and "status=key:NO-KEYS" in out
@@ -286,20 +286,20 @@ def test_mixed_sentinel_cli_ip_leg_fails_rc1_names_ip_leg_and_still_runs_key_leg
     _gate_env(tmp_path, monkeypatch)
     # 场景 A: IP 腿缺(15/30)、查询对象腿全过
     src = _FakeMixedSource(tmp_path, KEYS_MIXED)
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeMixedRegistry(src, IPS30[:15], KEYS_MIXED))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "mixedcand"])
+        M.main(["--sentinel", "mixedcand"], registry=reg)
     assert e.value.code == 1
     out = capsys.readouterr().out
     assert "status=ip:FAILED" in out
     assert "FAIL 10.200.0." in out                  # IP 腿 FAIL 行可见
     assert "sentinel-keys: mixedcand channel=key pass=True" in out
     # 场景 B: 两腿都失败 → 顶层仍点名先败的 IP 腿, 两边 FAIL 都印
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeMixedRegistry(src, IPS30[:15], set(KEYS_MIXED[:15])))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "mixedcand"])
+        M.main(["--sentinel", "mixedcand"], registry=reg)
     assert e.value.code == 1
     out = capsys.readouterr().out
     assert "status=ip:FAILED" in out
@@ -315,10 +315,10 @@ def test_mixed_sentinel_cli_json_backward_compat_with_key_probe(
         tmp_path, monkeypatch, capsys):
     _gate_env(tmp_path, monkeypatch)
     src = _FakeMixedSource(tmp_path, KEYS_MIXED)
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeMixedRegistry(src, IPS30, KEYS_MIXED))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "mixedcand", "--json"])
+        M.main(["--sentinel", "mixedcand", "--json"], registry=reg)
     assert e.value.code == 0
     payload = json.loads(capsys.readouterr().out)
     for k in ("source", "channel", "pass", "status", "seed", "n", "ok",
@@ -329,10 +329,10 @@ def test_mixed_sentinel_cli_json_backward_compat_with_key_probe(
     assert payload["key_probe"]["ok"] == 20 and payload["key_probe"]["n"] == 20
     # 键腿失败: 顶层合成 pass=False / status=key:FAILED, rc=1
     present = set(KEYS_MIXED[:15])
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeMixedRegistry(src, IPS30, present))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "mixedcand", "--json"])
+        M.main(["--sentinel", "mixedcand", "--json"], registry=reg)
     assert e.value.code == 1
     payload = json.loads(capsys.readouterr().out)
     assert payload["pass"] is False
@@ -362,15 +362,15 @@ def test_mixed_sentinel_cli_json_backward_compat_with_key_probe(
         def load_db(self):
             pass
 
-    _patch_registry(monkeypatch, _PlainRegistry())
+    reg = _patch_registry(monkeypatch, _PlainRegistry())
     with pytest.raises(SystemExit):
-        M.main(["--sentinel", "plaincand", "--json"])
+        M.main(["--sentinel", "plaincand", "--json"], registry=reg)
     assert "key_probe" not in json.loads(capsys.readouterr().out)
     keyonly = _FakeKeyedSource(KEYS30)
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeKeyRegistry(keyonly, KEYS30))
     with pytest.raises(SystemExit):
-        M.main(["--sentinel", "keycand", "--json"])
+        M.main(["--sentinel", "keycand", "--json"], registry=reg)
     assert "key_probe" not in json.loads(capsys.readouterr().out)
 
 
@@ -379,17 +379,17 @@ def test_mixed_sentinel_cli_run_seed_controls_both_legs(
     from ipdb._eval.corpus import stable_seed
     _gate_env(tmp_path, monkeypatch)
     src = _FakeMixedSource(tmp_path, KEYS_MIXED)
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeMixedRegistry(src, IPS30, KEYS_MIXED))
     with pytest.raises(SystemExit):
-        M.main(["--sentinel", "mixedcand", "--run-seed", "4321", "--json"])
+        M.main(["--sentinel", "mixedcand", "--run-seed", "4321", "--json"], registry=reg)
     payload = json.loads(capsys.readouterr().out)
     assert payload["seed"] == 4321
     assert payload["key_probe"]["seed"] == 4321
-    _patch_registry(monkeypatch,
+    reg = _patch_registry(monkeypatch,
                     _FakeMixedRegistry(src, IPS30, KEYS_MIXED))
     with pytest.raises(SystemExit):
-        M.main(["--sentinel", "mixedcand", "--json"])
+        M.main(["--sentinel", "mixedcand", "--json"], registry=reg)
     payload = json.loads(capsys.readouterr().out)
     assert payload["seed"] == stable_seed("mixedcand")
     assert payload["key_probe"]["seed"] == 20261018
@@ -542,9 +542,9 @@ def test_key_sentinel_cli_attr_only_rc0(tmp_path, monkeypatch, capsys):
     """CLI 接线:只出属性的带键源经 --sentinel 走键探针,属性作证全命中
     → rc 0、channel=key(pass=True)。"""
     _gate_env(tmp_path, monkeypatch)
-    _patch_registry(monkeypatch, _AttrOnlyKeyRegistry(_FakeAssetKeySource(KEYS30)))
+    reg = _patch_registry(monkeypatch, _AttrOnlyKeyRegistry(_FakeAssetKeySource(KEYS30)))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "assetkey"])
+        M.main(["--sentinel", "assetkey"], registry=reg)
     assert e.value.code == 0
     out = capsys.readouterr().out
     assert "pass=True" in out and "channel=key" in out
@@ -638,9 +638,9 @@ class _FakeGeoSourceMissingRaw:
 def test_sentinel_cli_coverage_keyset_unavailable_reason_wiring(
         tmp_path, monkeypatch, capsys):
     _gate_env(tmp_path, monkeypatch)
-    _patch_registry(monkeypatch, _FakeIpRegistry(_FakeGeoSourceMissingRaw()))
+    reg = _patch_registry(monkeypatch, _FakeIpRegistry(_FakeGeoSourceMissingRaw()))
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "ghostgeo", "--json"])
+        M.main(["--sentinel", "ghostgeo", "--json"], registry=reg)
     assert e.value.code == 0                    # pass=None(N/A)→ rc 0 不变
     payload = json.loads(capsys.readouterr().out)
     cov = payload["coverage_check"]
@@ -648,7 +648,7 @@ def test_sentinel_cli_coverage_keyset_unavailable_reason_wiring(
     assert "ghostgeo" in cov["reason"]          # 错名进 json reason 键
     # 非 json 面:同一信息行(stdout 信息行不改 rc)
     with pytest.raises(SystemExit) as e2:
-        M.main(["--sentinel", "ghostgeo"])
+        M.main(["--sentinel", "ghostgeo"], registry=reg)
     assert e2.value.code == 0
     out = capsys.readouterr().out
     assert "coverage_check: 键集取不到" in out and "ghostgeo" in out
