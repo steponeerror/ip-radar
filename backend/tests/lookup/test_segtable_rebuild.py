@@ -103,28 +103,26 @@ class _FakeValve:
         self.finished += 1
 
 
-def test_valve_blocked_skips_build(v4_root, monkeypatch):
+def test_valve_blocked_skips_build(v4_root):
     """低内存(阀门不放行)时钩子不起建表;下一次终态触发照常(门 3)。"""
     valve = _FakeValve(open_=False)
-    monkeypatch.setattr(st, "_get_valve", lambda: valve)
     spawns = []
-    assert st.maybe_rebuild("v4", v4_root,
+    assert st.maybe_rebuild("v4", v4_root, _valve=valve,
                             _spawn=lambda f, r: spawns.append((f, r))) is False
     assert spawns == [] and valve.started == 0
     # 阀门放行后同一终态再来一次就起了(不因上次被压而卡死)
     valve.open = True
-    assert st.maybe_rebuild("v4", v4_root,
+    assert st.maybe_rebuild("v4", v4_root, _valve=valve,
                             _spawn=lambda f, r: spawns.append((f, r))) is True
     _wait_done("v4")
     assert spawns == [("v4", v4_root)]
     assert (valve.started, valve.finished) == (1, 1)
 
 
-def test_valve_acquire_release_paired(v4_root, monkeypatch):
+def test_valve_acquire_release_paired(v4_root):
     """成功一轮:on_start / on_finish 各一次,阀门读数归零。"""
     valve = _FakeValve(open_=True)
-    monkeypatch.setattr(st, "_get_valve", lambda: valve)
-    assert st.maybe_rebuild("v4", v4_root,
+    assert st.maybe_rebuild("v4", v4_root, _valve=valve,
                             _spawn=lambda f, r: _FakeProc(0)) is True
     _wait_done("v4")
     assert (valve.started, valve.finished) == (1, 1)
@@ -185,29 +183,28 @@ def test_done_task_triggers_all_families(monkeypatch, tmp_path):
     """源任务 done → 两族各起一轮,成功后 _last_built 推进(去抖窗生效)。"""
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     spawns = []
-    monkeypatch.setattr(st, "_spawn_build",
-                        lambda f, r: spawns.append(f) or _FakeProc(0))
-    st.on_task_terminal({"state": "done", "source": "alpha"})
+    st.on_task_terminal({"state": "done", "source": "alpha"},
+                        _spawn=lambda f, r: spawns.append(f) or _FakeProc(0))
     for fam in st._FAMILIES:
         _wait_done(fam)
     assert spawns == list(st._FAMILIES)
     assert st._last_built["v4"] > 0.0 and st._last_built["v6"] > 0.0
     # 紧接着的终态落在去抖窗内:零重建
-    st.on_task_terminal({"state": "done", "source": "alpha"})
+    st.on_task_terminal({"state": "done", "source": "alpha"},
+                        _spawn=lambda f, r: _FakeProc(0))
     for fam in st._FAMILIES:
         _wait_done(fam)
     assert spawns == list(st._FAMILIES)
 
 
-def test_debounce_window_skips(v4_root, monkeypatch):
+def test_debounce_window_skips(v4_root):
     """去抖窗内(上次成功刚过)跳过;窗过了(或窗长 0)再起。"""
     spawns = []
     st._last_built["v4"] = time.monotonic()
     assert st.maybe_rebuild("v4", v4_root,
                             _spawn=lambda f, r: spawns.append(f)) is False
     assert spawns == []
-    monkeypatch.setattr(st, "_REBUILD_DEBOUNCE_S", 0.0)
-    assert st.maybe_rebuild("v4", v4_root,
+    assert st.maybe_rebuild("v4", v4_root, _debounce_s=0.0,
                             _spawn=lambda f, r: spawns.append(f)) is True
     _wait_done("v4")
     assert spawns == ["v4"]

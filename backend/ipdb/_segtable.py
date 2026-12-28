@@ -700,25 +700,29 @@ def _rebuild_worker(family: str, root: Path, valve, _spawn=None) -> None:
         _background.unregister(name)
 
 
-def maybe_rebuild(family: str, root: Path | None = None, *, _spawn=None) -> bool:
+def maybe_rebuild(family: str, root: Path | None = None, *, _spawn=None,
+                  _valve=None, _debounce_s: float | None = None) -> bool:
     """终态触发入口:开关关 / 同族重建在跑 / 去抖窗内 / 阀门不放行 → 跳过
     (返回 False);否则起后台建表线程(返回 True)。
 
     跳过都不丢更新:同族在跑与去抖窗由「下一次终态触发」兜底;阀门不放行
     同样等下一次终态。失败不推进去抖(_last_built 只记成功),下一次触发
-    照常重试。_spawn 仅供测试注入假 Popen。"""
+    照常重试。_spawn / _valve / _debounce_s 仅供测试注入(缺省 None =
+    生产行为:Popen 子进程 / _registry.valve / 60 秒)。"""
     if not segtable_enabled():
         return False
     from ipdb import _paths
 
     root = Path(root) if root else _paths.data_dir()
-    valve = _get_valve()
+    valve = _valve if _valve is not None else _get_valve()
+    debounce_s = (_REBUILD_DEBOUNCE_S if _debounce_s is None
+                  else _debounce_s)
     with _rebuild_lock:
         running = _rebuild_state[family]
         if running is not None and running.is_alive():
             return False
         now = time.monotonic()
-        if now - _last_built[family] < _REBUILD_DEBOUNCE_S:
+        if now - _last_built[family] < debounce_s:
             return False
         if valve is not None and not valve.can_run():
             return False
@@ -733,7 +737,7 @@ def maybe_rebuild(family: str, root: Path | None = None, *, _spawn=None) -> bool
     return True
 
 
-def on_task_terminal(task: dict) -> None:
+def on_task_terminal(task: dict, *, _spawn=None) -> None:
     """终态钩子(吃 Task.to_dict() 快照,形状同 _warm.on_task_terminal):
     源任务 done → 两族各试一次去抖重建。failed / cancelled 不触发;
     ops 轮任务与无名任务不触发;开关关时整个不做事(钩子根本不注册,
@@ -745,7 +749,7 @@ def on_task_terminal(task: dict) -> None:
         if task.get("state") != "done" or not task.get("source"):
             return
         for family in _FAMILIES:
-            maybe_rebuild(family)
+            maybe_rebuild(family, _spawn=_spawn)
     except Exception:
         logger.exception("segtable terminal hook error")
 
