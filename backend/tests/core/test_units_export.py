@@ -92,7 +92,10 @@ def test_units_ddl_columns_and_index(tmp_path):
     conn = sqlite3.connect(":memory:")
     conn.execute(ue.UNITS_DDL)
     cols = [r[1] for r in conn.execute("PRAGMA table_info(units)")]
-    assert cols == list(ue.UNITS_COLUMNS)
+    assert cols == ["ip", "is_v6", "is_cidr", "last_seen", "first_seen",
+                   "verdict", "confidence", "classes", "sources",
+                   "source_count", "asn", "country"]   # 字面量钉列名与顺序
+    assert tuple(cols) == tuple(ue.UNITS_COLUMNS)
     conn.execute(ue.UNITS_INDEX_DDL)
     plan = " ".join(str(r) for r in conn.execute(
         "EXPLAIN QUERY PLAN SELECT ip FROM units "
@@ -122,13 +125,15 @@ def test_status_missing_bad_and_roundtrip(tmp_path):
 
 
 def test_read_status_preserves_available_false_from_failure_round(tmp_path):
-    # 失败夜编排器写 available=false + table=null;读方不得覆盖成 True
-    # (review-2145 F1 / OCR-2145-1:U2 路由按 table is None 分支渲染)
-    ue.write_status(tmp_path, {"schema": ue.SCHEMA, "available": False,
-                               "table": None, "error": "x"})
+    """失败夜编排器写的 available=false 不得被读方翻成 true(F1)。"""
+    d = tmp_path / ue.UNITS_DIRNAME
+    d.mkdir()
+    (d / ue.STATUS_NAME).write_text(json.dumps(
+        {"schema": ue.SCHEMA, "available": False, "error": "staging failed"}),
+        encoding="utf-8")
     st = ue.read_status(data_dir=tmp_path)
     assert st["available"] is False
-    assert st["table"] is None
+    assert st["error"] == "staging failed"
 
 
 # ── 12. 表清单 ────────────────────────────────────────────
@@ -166,6 +171,17 @@ def test_class_filter_requires_full_segment_match(tmp_path):
     miss = list(ue.iter_ip_rows(path, _filters(classes={"malware"})))
     assert [r[0] for r in hit] == ["2.2.2.2"]
     assert miss == []                 # 裸 LIKE '%malware%' 会误中这条
+
+
+def test_source_filter_underscore_is_literal_not_wildcard(tmp_path):
+    # sources 列是分号包的串;不转义时 _ 是单字符通配,al_pha 会命中 alXpha
+    row_a = ("5.5.5.5", 0, 0, "d1", "d0", "malicious", 50,
+             "scanner", "al_pha", 1, "64512", "CN")
+    row_x = ("6.6.6.6", 0, 0, "d1", "d0", "malicious", 50,
+             "scanner", "alXpha", 1, "64512", "CN")
+    path = _make_table(tmp_path, [row_a, row_x])
+    hit = list(ue.iter_ip_rows(path, _filters(sources={"al_pha"})))
+    assert [r[0] for r in hit] == ["5.5.5.5"]
 
 
 # ── 4. 逐条件一条 ─────────────────────────────────────────
@@ -235,9 +251,9 @@ def test_iter_ip_rows_fetches_in_batches(tmp_path, monkeypatch):
                         lambda p: _FakeConn(rows))
     out = list(ue.iter_ip_rows(Path("/unused"), _filters(), batch_rows=2))
     assert len(out) == 5
-    # 每次取的批不超 2;三次带数据,末次空批告诉生成器停下
+    # 每次都按 2 行去取(所以记下的都是 2):三次带数据(2、2、1 行),
+    # 第四次取回空批,生成器才知道停下
     assert calls == [2, 2, 2, 2]
-    assert max(calls) <= 2
 
 
 # ── 7. 文件头 + csv 补齐 ─────────────────────────────────────
@@ -275,6 +291,18 @@ def test_header_lines_includes_source_segments():
     assert "Source: ghost (no attribution recorded for this source)" in lines
 
 
+def test_header_lines_includes_license_note():
+    # 源自己写的限制句(如仅限非商用)要原样进文件头,紧跟署名串(#2135 U1a 评审 F2)
+    _registry.install_sources([_FakeSource(
+        "alpha", attribution={"name": "Alpha Lists", "url": "https://alpha.example",
+                              "text": "check license before use",
+                              "license_note": "non-commercial use only"})])
+    lines = ue.header_lines(kind="ips", table_date="d", generated_at="g",
+                            filters_text="f", names=["alpha"])
+    i = lines.index("check license before use")
+    assert lines[i + 1] == "non-commercial use only"
+
+
 # ── 8. 署名条目形状 ─────────────────────────────────────
 
 def test_attribution_entries_shapes():
@@ -288,11 +316,12 @@ def test_attribution_entries_shapes():
     assert [e["source"] for e in entries] == ["full", "bare", "ghost"]
     full = entries[0]
     assert full == {"source": "full", "name": "N", "url": "U",
-                    "data_license": "CC-BY-4.0", "text": "T"}
+                    "data_license": "CC-BY-4.0", "text": "T",
+                    "license_note": None}
     for e in entries[1:]:
         assert e["name"].endswith("(no attribution recorded for this source)")
         assert e["url"] is None and e["data_license"] is None \
-            and e["text"] is None
+            and e["text"] is None and e["license_note"] is None
 
 
 # ── 9. 键型分类 ─────────────────────────────────────────
