@@ -320,6 +320,42 @@
     "mirrors": []
   },
   {
+    "id": "hashretention-fail-warn-prefix",
+    "why": "#2128:db-status 哈希留档告警里「归档失败登记」那句的开头;后端字面量是规范落点,测试与健康轮报告自己的留档失败行跟着改;纪元落后那句仍以「哈希留档落后」开头,两个前缀不许再合成一个",
+    "canonical": {
+      "path": "backend/ipdb/_hashretention/_hook.py",
+      "literal": "哈希留档上次归档失败",
+      "text": "哈希留档上次归档失败"
+    },
+    "mirrors": [
+      {
+        "path": "backend/tests/core/test_hashretention_hook.py",
+        "policy": "literal",
+        "text": "哈希留档上次归档失败",
+        "fix": "失败登记断言里的前缀必须逐字等于后端字面量"
+      },
+      {
+        "path": "ops/pipeline-core/pipeline/round-report.mjs",
+        "policy": "literal",
+        "text": "哈希留档上次归档失败",
+        "fix": "健康轮报告自己的留档失败行开头必须逐字等于后端字面量"
+      },
+      {
+        "path": "ops/pipeline-core/tests/round-report.test.mjs",
+        "policy": "literal",
+        "text": "哈希留档上次归档失败",
+        "fix": "轮报告测试断言里的前缀必须逐字等于后端字面量"
+      },
+      {
+        "path": "ops/agent-v2/tests/health-probe-chain.test.mjs",
+        "policy": "literal",
+        "text": "哈希留档上次归档失败",
+        "fix": "全链测试断言里的前缀必须逐字等于后端字面量"
+      }
+    ],
+    "note": "#2128:失败登记句(只列名字)与按纪元判的落后句原是同一个开头「哈希留档落后」,健康轮报告挨着引用时像自相矛盾;失败登记句换开头,纪元落后句不动。"
+  },
+  {
     "id": "relations-none-point-here",
     "why": "#1246/#1249:空态文案统一后 contrast 等待串与手册转述各漏一刀",
     "canonical": {
