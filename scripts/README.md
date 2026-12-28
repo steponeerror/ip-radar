@@ -26,7 +26,7 @@
 - `secret_scan.py` — 密钥扫描门(dist_gates)
 - `sync_github_about.py` — 合并后同步 GitHub About 档
 
-## 测试:repo_gates 的 pytest ../scripts 收集(60)
+## 测试:pytest 收 55 个 .py,dist_gates 的 node --test 收 5 个 .mjs(60)
 
 - `honeypot_share/test_otx_share.py` — otx_share 的测试
 - `honeypot_share/test_threatfox_share.py` — threatfox_share 的测试
@@ -102,7 +102,7 @@
 - `caddy_template_diff.py` — Caddyfile 模板差异对账
 - `cdn_edge_share.py` — CDN 边缘证据分享
 - `check_harvest_member_networks_bytes.py` — 采集 member networks 字节数核查
-- `check_lane_fill.py` — 内存锁车道占 用检查
+- `check_lane_fill.py` — 内存锁车道占用检查
 - `check_member_networks_bytes.py` — member networks 字节数核查
 - `check_tool_pitfalls_table.py` — 踩坑表结构门
 - `ci_duration_report.py` — CI 时长分账报告

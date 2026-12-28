@@ -9,7 +9,8 @@
   docker:根 Dockerfile/compose、start:启动脚本、ops:ops/、backend:backend/、
   frontend:frontend/、doc:doc/ 与根部 README/MANUAL/AGENTS、docs-agents:docs/agents/、
   pi-skills:.pi/、scripts:scripts/ 内部互引);零活引用写「零活引用」;
-- tests:归属测试文件列表(相对 scripts/),或非空字符串 = 显式登记无测试及理由。
+- tests:归属测试文件列表(相对 scripts/),或非空字符串 = 显式登记无测试及理由;
+  空列表 [] = 测试文件自己,不需要归属测试。
   「登记但不拦」(第一版只拦名单与目录一致、README 索引漂移,见任务书 §5.2)。
 表只有这一份(README 只放指路):解析 markdown 表格式一漂就红,机器直读字典更稳(同 #2118)。
 """
@@ -17,7 +18,7 @@
 MANIFEST = {
     # ---- gate:CI / 钩子 / 合并链的闸 ----
     "audit_same_start.py": {"cat": "gate", "use": "同起点审计:docker job 断言镜像内存在,ops 运行时在用", "callers": ["ci:docker job", "ops", "backend", "docker", "pi-skills"], "tests": "无归属测试:ci docker job 的存在性断言与 ops 运行时使用兜底"},
-    "check_changelog_structure.py": {"cat": "gate", "use": "CHANGELOG 结构门", "callers": ["ci:backend job", "hook:post-merge/pre-push", "doc", "docs-agents"], "tests": ["test_check_changelog_structure.py", "test_check_prepush.py", "test_install_git_hooks.py", "test_merge_pr.py", "test_post_merge_hook.py", "test_pre_commit_hook.py"]},
+    "check_changelog_structure.py": {"cat": "gate", "use": "CHANGELOG 结构门", "callers": ["ci:backend job", "hook:pre-commit/pre-push/post-merge", "doc", "docs-agents"], "tests": ["test_check_changelog_structure.py", "test_check_prepush.py", "test_install_git_hooks.py", "test_merge_pr.py", "test_post_merge_hook.py", "test_pre_commit_hook.py"]},
     "check_conflict_markers.py": {"cat": "gate", "use": "冲突标记检查", "callers": ["ci:frontend job", "hook:pre-commit/pre-push", "docs-agents"], "tests": ["test_check_conflict_markers.py"]},
     "check_copy_sync.py": {"cat": "gate", "use": "文案同步门:locale 与文档镜像逐条对账", "callers": ["ci:frontend job", "doc", "backend", "frontend", "ops", "pi-skills"], "tests": ["test_check_copy_sync.py"]},
     "check_data_license.py": {"cat": "gate", "use": "数据许可证声明门", "callers": ["ci:backend job", "doc", "backend", "frontend", "pi-skills"], "tests": ["test_check_data_license.py"]},
@@ -37,7 +38,7 @@ MANIFEST = {
     "resolve_changelog_conflict.py": {"cat": "gate", "use": "合并时只解 CHANGELOG 冲突", "callers": ["hook:pre-commit/pre-push/post-merge(经 merge_pr.py 与钩子链)", "docs-agents"], "tests": ["test_resolve_changelog_conflict.py"]},
     "secret_scan.py": {"cat": "gate", "use": "密钥扫描门(dist_gates)", "callers": ["ci:dist_gates job", "docs-agents"], "tests": ["test_secret_scan.py"]},
     "sync_github_about.py": {"cat": "gate", "use": "合并后同步 GitHub About 档", "callers": ["scripts:merge_pr.py(subprocess 点名)", "hook", "docs-agents"], "tests": ["test_sync_github_about.py"]},
-    # ---- test:scripts/ 自己的测试(repo_gates 的 pytest ../scripts 收集) ----
+    # ---- test:scripts/ 自己的测试(pytest 收 55 个 .py;dist_gates 的 node --test 收 5 个 .mjs) ----
     "test_audit_sample_vs_ingest.py": {"cat": "test", "use": "audit_sample_vs_ingest 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_backup_rehearsal.py": {"cat": "test", "use": "backup_rehearsal 的测试", "callers": ["ci:repo_gates pytest ../scripts", "backend"], "tests": []},
     "test_bash_tool_reminder.mjs": {"cat": "test", "use": "bash 工具提醒文案测试(node --test 点名)", "callers": ["ci:dist_gates job"], "tests": []},
@@ -87,7 +88,7 @@ MANIFEST = {
     "test_psl_update_check.py": {"cat": "test", "use": "psl_update_check 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_pytest_ipradar_wrapper.py": {"cat": "test", "use": "pytest_ipradar.sh 包装器的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_reject_roster_shape.py": {"cat": "test", "use": "名册形状负例的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
-    "test_render_readme_diagrams.mjs": {"cat": "test", "use": "README 图表渲染的测试(node --test)", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
+    "test_render_readme_diagrams.mjs": {"cat": "test", "use": "README 图表渲染的测试(node --test)", "callers": ["ci:dist_gates job"], "tests": []},
     "test_resolve_changelog_conflict.py": {"cat": "test", "use": "CHANGELOG 冲突解决的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_review_pack.py": {"cat": "test", "use": "review_pack 的测试", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
     "test_secret_scan.py": {"cat": "test", "use": "密钥扫描门的测试", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
@@ -110,13 +111,13 @@ MANIFEST = {
     "caddy_template_diff.py": {"cat": "tool", "use": "Caddyfile 模板差异对账", "callers": ["deploy", "scripts"], "tests": ["test_caddyfile_template.py"]},
     "cdn_edge_share.py": {"cat": "tool", "use": "CDN 边缘证据分享", "callers": ["pi-skills", "scripts"], "tests": ["test_cdn_edge_share.py"]},
     "check_harvest_member_networks_bytes.py": {"cat": "tool", "use": "采集 member networks 字节数核查", "callers": ["零活引用"], "tests": "无归属测试:零活引用,清理候选(任务书 §17)"},
-    "check_lane_fill.py": {"cat": "tool", "use": "内存锁车道占 用检查", "callers": ["docs-agents", "scripts"], "tests": ["test_check_lane_fill.py"]},
+    "check_lane_fill.py": {"cat": "tool", "use": "内存锁车道占用检查", "callers": ["docs-agents", "scripts"], "tests": ["test_check_lane_fill.py"]},
     "check_member_networks_bytes.py": {"cat": "tool", "use": "member networks 字节数核查", "callers": ["scripts"], "tests": "无归属测试:check_harvest 变体,内部互引"},
     "check_tool_pitfalls_table.py": {"cat": "tool", "use": "踩坑表结构门", "callers": ["docs-agents", "scripts"], "tests": ["test_check_tool_pitfalls_table.py", "test_install_docs_pitfalls_hook.py"]},
     "ci_duration_report.py": {"cat": "tool", "use": "CI 时长分账报告", "callers": ["doc", "scripts"], "tests": ["test_ci_duration_report.py"]},
     "ci_step_duration_report.py": {"cat": "tool", "use": "CI 步级时长报告", "callers": ["scripts"], "tests": ["test_ci_step_duration_report.py"]},
     "daily-digest.mjs": {"cat": "tool", "use": "每日工单摘要(ops cron 链)", "callers": ["ops", "backend", "doc"], "tests": ["test_daily_digest.mjs"]},
-    "dev_scratch.py": {"cat": "tool", "use": "dev/ 一次性数据回收:plan / check / apply", "callers": ["doc", "docs-agents", "scripts"], "tests": ["test_dev_scratch.py", "test_memlock_free.py"]},
+    "dev_scratch.py": {"cat": "tool", "use": "dev/ 一次性数据回收:plan / check / apply", "callers": ["doc", "docs-agents", "scripts"], "tests": ["test_dev_scratch.py"]},
     "dismiss-stale-items.py": {"cat": "tool", "use": "清理过期 GitHub 项", "callers": ["backend", "scripts"], "tests": "无归属测试:运营辅助,backend 链调用"},
     "docs_push.sh": {"cat": "tool", "use": "文档仓提交后推送", "callers": ["docs-agents"], "tests": "无归属测试:包装脚本,docs-agents 流程点名"},
     "epoch_diff.py": {"cat": "tool", "use": "LMDB 纪元差异对账", "callers": ["backend", "pi-skills", "scripts"], "tests": ["test_epoch_diff.py"]},
@@ -136,7 +137,7 @@ MANIFEST = {
     "mirror_sync.sh": {"cat": "tool", "use": "镜像同步(配 systemd timer)", "callers": ["backend", "ops", "docs-agents", "scripts"], "tests": "无归属测试:服务器侧部署脚本,systemd unit 调用"},
     "monthly_eval.sh": {"cat": "tool", "use": "月度评估主链", "callers": ["backend", "deploy", "ops", "doc", "pi-skills"], "tests": "无归属测试:长跑运营链,靠月度评估读数验证"},
     "monthly_eval_dispatch.sh": {"cat": "tool", "use": "月度评估派发", "callers": ["backend", "ops", "docs-agents"], "tests": "无归属测试:monthly_eval.sh 的派发壳"},
-    "positive_anchors/README.md": {"cat": "tool", "use": "positive_anchors 小管线的说明(活管线配套,非夹具)", "callers": ["scripts"], "tests": "无归属测试:说明文档"},
+    "positive_anchors/README.md": {"cat": "tool", "use": "positive_anchors 小管线的说明(活管线配套,非夹具)", "callers": ["零活引用"], "tests": "无归属测试:说明文档"},
     "positive_anchors/build_candidates.py": {"cat": "tool", "use": "正锚点候选构建(活的小管线)", "callers": ["backend", "scripts"], "tests": "无归属测试:活管线,靠正锚点快照周任务验证"},
     "positive_anchors/finalize_anchors.py": {"cat": "tool", "use": "正锚点定稿", "callers": ["scripts"], "tests": "无归属测试:活管线内部步"},
     "positive_anchors/recompute_v4.py": {"cat": "tool", "use": "正锚点 v4 重算", "callers": ["scripts"], "tests": "无归属测试:活管线内部步"},
@@ -182,8 +183,8 @@ MANIFEST = {
     "check_lineno_refs_baseline.json": {"cat": "data", "use": "行号引用门基线", "callers": ["docs-agents", "scripts"], "tests": "数据基线:无测试"},
     "patch_baseline.json": {"cat": "data", "use": "私有名 patch 基线数据", "callers": ["ci:backend job", "hook", "backend", "docs-agents"], "tests": "数据基线:无测试"},
     # ---- asset:夹具与装机资产 ----
-    "README.md": {"cat": "asset", "use": "人读索引:按六类分组指路(真源 = scripts_manifest.py,本页漂了以名册为准)", "callers": ["scripts"], "tests": "索引页:漂移由 test_scripts_manifest.py 的 README 检查守"},
-    "fail2ban/README.md": {"cat": "asset", "use": "fail2ban 装机资产说明", "callers": ["scripts"], "tests": "装机资产说明:无测试"},
+    "README.md": {"cat": "asset", "use": "人读索引:按六类分组指路(真源 = scripts_manifest.py,本页漂了以名册为准)", "callers": ["scripts:test_scripts_manifest.py"], "tests": "索引页:漂移由 test_scripts_manifest.py 的 README 检查守"},
+    "fail2ban/README.md": {"cat": "asset", "use": "fail2ban 装机资产说明", "callers": ["零活引用"], "tests": "装机资产说明:无测试"},
     "fail2ban/ipradar.conf": {"cat": "asset", "use": "fail2ban 装机配置", "callers": ["deploy", "backend", "scripts"], "tests": "装机资产:无测试"},
     "fixtures/feeds_manifest/expected_tsv.txt": {"cat": "asset", "use": "feeds_manifest TSV 期望夹具", "callers": ["scripts:test_feeds_manifest.py"], "tests": "测试夹具:无测试"},
     "fixtures/feeds_manifest/expected_urls.txt": {"cat": "asset", "use": "feeds_manifest URL 期望夹具", "callers": ["scripts:test_feeds_manifest.py"], "tests": "测试夹具:无测试"},
