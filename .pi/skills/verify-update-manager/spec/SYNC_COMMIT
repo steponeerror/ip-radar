@@ -56,3 +56,7 @@ edeeb338ba55ec3c0983dfbbf8949c118d91671c
 backend/ipdb/_tasks.py 62d4fa31a1cd1a65c0de0b5d09da024711b884bd
 backend/ipdb/_task_state.py 3141f0370ffa660b58a810419ad989e64397f475
 backend/ipdb/_memory_valve.py 37f4a8a64d1f113c49c6b7cfee003f260efe738a
+# Advance note 本文件当前 HEAD → 960b6a09 之后的 r3 修复(#2175 评审 R6):
+# 只改本 spec 的 Promise 6 头注(补一句「开关开时 Promise 6 只对 worker 侧
+# 成立:段表建表是模型之外的外部持槽方」)与本说明;三个覆盖文件零变化,
+# 建模动作与锁边界零变化。
