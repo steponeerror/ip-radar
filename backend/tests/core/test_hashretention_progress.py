@@ -8,15 +8,16 @@
 
 from __future__ import annotations
 
-import logging
+import json
 import os
-import threading
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import psutil
 import pytest
 
-from ipdb._hashretention import _hook as hook
 from ipdb._hashretention._hook import lag_warning_line
 from ipdb._hashretention._layout import (
     fmt_round,
@@ -28,7 +29,6 @@ from ipdb._hashretention._layout import (
     write_progress,
 )
 from ipdb._hashretention._store import RetentionStore
-from ipdb._sources import _lmdb as _db
 
 from tests.core.test_hashretention_hook import (
     FIXED_NOW,
@@ -146,27 +146,59 @@ def test_long_running_line_has_progress_suffix(tmp_path, monkeypatch):
                     ",已归档 120 行,最近每分钟约 60 行")
 
 
-def test_seed_worker_logs_progress_and_restores_sink(tmp_path, monkeypatch,
-                                                     caplog):
+# P1-2 探针:走真实 _behind_fixture + _seed_worker 链,日志用自挂 Handler
+# 收(子进程无 caplog)。fresh 进程节流槽 0.0 → archive 心跳首发必发,
+# 不加私名 patch(先例 test_rebuild_heartbeat:节流时间戳是进程级状态,
+# 同进程第二处接线会被前面的节流吞掉,新进程首调必发,与生产同状)。
+_SEED_PROGRESS_PROBE = r"""
+import json, logging, sys, threading
+sys.path.insert(0, sys.argv[2])
+from pathlib import Path
+import pytest
+from tests.core.test_hashretention_hook import _behind_fixture
+from ipdb._hashretention import _hook as hook
+from ipdb._sources import _lmdb as _db
+
+msgs = []
+class _H(logging.Handler):
+    def emit(self, r):
+        msgs.append(r.getMessage())
+_lg = logging.getLogger("ipdb._hashretention._hook")
+_lg.addHandler(_H())
+_lg.setLevel(logging.INFO)
+
+mp = pytest.MonkeyPatch()
+src, root = _behind_fixture(Path(sys.argv[1]), mp)
+before = _db._STAGE_SINK
+hook._seed_worker("progress-test", threading.Event(), [src], root)
+hook._seed_heartbeat_sink("compact 5", root=root)   # 别车道心跳
+mp.undo()
+progress = [m for m in msgs
+            if m.startswith("hash retention archive progress: ")]
+print(json.dumps({"progress": progress[:1],
+                  "compact_logged": any("compact 5" in m for m in msgs),
+                  "restored": _db._STAGE_SINK is before}))
+"""
+
+
+def test_seed_worker_logs_progress_and_restores_sink(tmp_path):
     """review-2168 P1-2 / P2-1:经 _seed_worker 真链(播种 → 归档 →
     apply_round 心跳 → 日志出口)断言 INFO 进度行;非 archive 开头的心跳
-    (compact 等别的车道)不出这个出口;线程退出后 _STAGE_SINK 恢复原值。"""
-    src, root = _behind_fixture(tmp_path, monkeypatch)
-    # heartbeat_stage 全进程一个节流槽:同进程里前面的用例发过心跳时,
-    # 本用例的 archive 心跳会被 30 秒节流吞掉。清零归本用例自己的节流窗。
-    monkeypatch.setattr(_db, "_LAST_STAGE_HEARTBEAT", 0.0)
-    before = _db._STAGE_SINK
-    with caplog.at_level(logging.INFO, logger="ipdb._hashretention._hook"):
-        hook._seed_worker("progress-test", threading.Event(), [src], root)
-        hook._seed_heartbeat_sink("compact 5", root=root)   # 别车道心跳
-    msgs = [r.getMessage() for r in caplog.records]
-    progress = [m for m in msgs
-                if m.startswith("hash retention archive progress: ")]
-    assert progress, msgs
-    assert "source=lagging" in progress[0]
-    assert "archived=" in progress[0] and "skipped=" in progress[0]
-    assert not any("compact 5" in m for m in msgs)
-    assert _db._STAGE_SINK is before
+    (compact 等别的车道)不出这个出口;线程退出后 _STAGE_SINK 恢复原值。
+    在子进程里跑(节流槽理由见探针注释)。"""
+    backend = Path(__file__).resolve().parents[2]
+    proc = subprocess.run(
+        [sys.executable, "-c", _SEED_PROGRESS_PROBE, str(tmp_path),
+         str(backend)],
+        capture_output=True, text=True, timeout=300,
+        cwd=str(backend), env={**os.environ, "PYTHONPATH": str(backend)})
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert out["progress"], out
+    assert "source=lagging" in out["progress"][0]
+    assert "archived=" in out["progress"][0] and "skipped=" in out["progress"][0]
+    assert not out["compact_logged"]
+    assert out["restored"]
 
 
 def test_resume_round_skipped_rows_in_suffix(tmp_path):
