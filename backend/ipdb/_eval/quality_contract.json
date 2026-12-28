@@ -84,7 +84,7 @@
       "verdict": "gate",
       "track": "baseline",
       "trigger": "change",
-      "provenance": "ADR 0021 决策5; #351; #183; ADR 0008 事故①(2026-10-24 生产 8.8.8.8=myip_ms 单源惡意55); backend/ipdb/_sources/myip_ms.py; docs/notes/infra-noise-ablation-2026-10-24.md; backend/ipdb/_eval/incident_replay.py"
+      "provenance": "ADR 0021 决策5; #351; #183; ADR 0008 事故①(2026-10-24 生产 8.8.8.8=myip_ms 单源惡意55); docs/notes/infra-noise-ablation-2026-10-24.md; backend/ipdb/_eval/incident_replay.py(合成 _MyipMsLike,#1802 撤源留档); backend/ipdb/_eval/incident_replay.py"
     },
     {
       "id": "incident-replay-dns114-false-corroboration",

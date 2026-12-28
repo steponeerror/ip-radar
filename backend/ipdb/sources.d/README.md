@@ -35,7 +35,7 @@ cps_collected_iocs / ustc_blackip / gorkemgun_sgb_blocklist;逐字节一致
 |---|---|
 | nerd_medconf | 注释头的上游生成时间打一行 INFO 日志;数据面和零选项声明逐字节相同 |
 
-**等词汇加一项(4)**(#1925 已把「下载期守卫」做成声明式 ip_list 源
+**等词汇加一项(3)**(#1925 已把「下载期守卫」做成声明式 ip_list 源
 的缺省行为,danmeuk_tor 因此可迁;迁不迁归 #1858 日期票复查)
 
 | 源 | 缺的词汇 |
