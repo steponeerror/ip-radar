@@ -93,6 +93,9 @@ EN_LOG_HEALTH = ("those hits do not produce access-log lines (4xx/5xx are still 
 # 测试断言与中文手册逐字跟它;英文手册单独一条。
 ZH_RELOAD_FAILED = ("新库加载失败,仍在用上一纪元")
 EN_RELOAD_FAILED = ("Reload failed, still serving the previous epoch")
+# #2128:db-status 留档归档失败登记句的前缀。backend/ipdb/_hashretention/_hook.py
+# 里的 f-string 字面量是唯一规范落点,测试断言与健康轮报告行逐字跟它。
+ZH_RETENTION_FAIL_PREFIX = "哈希留档上次归档失败"
 
 # #1651 加源流程 data_license 强制核对步的手册句(中英各一;#1578 同型双人组)。
 ZH_LICENSE_GATE = ("加源流程含强制的 data_license 核对步:上游许可原文核不到就缺省不收,仅所有者例外放行时才写 `unknown` 并开补证票")
@@ -301,6 +304,33 @@ ROSTER: list[dict[str, Any]] = [
         "canonical": {"path": "doc/MANUAL.md",
                       "literal": EN_RELOAD_FAILED, "text": EN_RELOAD_FAILED},
         "mirrors": [],
+    },
+    # #2128:留档归档失败登记句的开头。它原来和按纪元算的落后句同开头(都是
+    # 「哈希留档落后」),健康轮报告把两句原话挨着引用时读起来像自相矛盾,所以
+    # 换成只属于它的开头。后端字面量是唯一规范落点;测试断言和健康轮报告
+    # 自己的那一行(读的是同一份 _lag.json)必须跟着逐字改。
+    {
+        "id": "hashretention-fail-warn-prefix",
+        "why": "#2128:db-status 留档归档失败登记句的中文前缀;后端字面量是唯一规范落点,测试与健康轮报告行跟着改",
+        "canonical": {"path": "backend/ipdb/_hashretention/_hook.py",
+                      "literal": ZH_RETENTION_FAIL_PREFIX, "text": ZH_RETENTION_FAIL_PREFIX},
+        "mirrors": [
+            {"path": "backend/tests/core/test_hashretention_hook.py", "policy": "literal",
+             "text": ZH_RETENTION_FAIL_PREFIX,
+             "fix": "测试断言里的前缀必须逐字等于后端字面量"},
+            {"path": "backend/tests/core/test_reload_failed_status.py", "policy": "literal",
+             "text": ZH_RETENTION_FAIL_PREFIX,
+             "fix": "测试桩和断言里的前缀必须逐字等于后端字面量"},
+            {"path": "ops/pipeline-core/pipeline/round-report.mjs", "policy": "literal",
+             "text": ZH_RETENTION_FAIL_PREFIX,
+             "fix": "健康轮报告的留档失败行必须逐字带这个前缀"},
+            {"path": "ops/pipeline-core/tests/round-report.test.mjs", "policy": "literal",
+             "text": ZH_RETENTION_FAIL_PREFIX,
+             "fix": "测试断言里的前缀必须逐字等于后端字面量"},
+            {"path": "ops/agent-v2/tests/health-probe-chain.test.mjs", "policy": "literal",
+             "text": ZH_RETENTION_FAIL_PREFIX,
+             "fix": "全链测试断言里的前缀必须逐字等于后端字面量"},
+        ],
     },
     # 关系段空态句:#1246(5ec1ad137)把 0 结果空态统一为「未查询到关联数据」,
     # contrast 自检等待串漏同步,7971ee34e(#1249)单独一刀修;手册转述第三处
