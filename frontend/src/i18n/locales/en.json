@@ -1021,6 +1021,8 @@
   "export.tableDate": "Table date: {date}",
   "export.counts": "{units} rows total, {malicious} malicious",
   "export.retained": "{count} table(s) retained",
+  "export.lastScanTimes": "Last scan: {start} → {end}",
+  "export.prevTable": "Previous table date: {date}",
   "export.ipsHeading": "IP list",
   "export.classes": "Classes (any checked one matches)",
   "export.minConfidence": "Min confidence",

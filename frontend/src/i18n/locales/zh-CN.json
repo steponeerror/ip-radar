@@ -1021,6 +1021,8 @@
   "export.tableDate": "当前表日期:{date}",
   "export.counts": "共 {units} 行,恶意 {malicious} 行",
   "export.retained": "保留 {count} 份",
+  "export.lastScanTimes": "上次扫描:{start} → {end}",
+  "export.prevTable": "上一份日期:{date}",
   "export.ipsHeading": "IP 清单",
   "export.classes": "类别(勾了就是命中任一)",
   "export.minConfidence": "置信度下限",

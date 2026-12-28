@@ -35,6 +35,13 @@ function splitList(text: string): string[] {
   return text.split(",").map((x) => x.trim()).filter((x) => x !== "");
 }
 
+// ISO 时间串 → 本地可读(与 KeysSection 同一写法)
+const fmtTime = (iso: string | null): string => (iso ? new Date(iso).toLocaleString() : "");
+
+// 「值 → 文案键」查表(评审 F9/OCR-2146-4 的可读性顺手改,替代内联三元)
+const FAMILY_LABEL_KEYS = { all: "export.family.all", 4: "export.family.ipv4", 6: "export.family.ipv6" } as const;
+const KEY_TYPE_LABEL_KEYS = { domain: "export.keyType.domain", url: "export.keyType.url", hash: "export.keyType.hash" } as const;
+
 export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => void }) {
   const { t } = useI18n();
   const [status, setStatus] = useState<ExportStatus | null>(null);
@@ -54,8 +61,10 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
   // 键表单状态
   const [keyType, setKeyType] = useState<"domain" | "url" | "hash">("domain");
   const [pickedKeySources, setPickedKeySources] = useState<string[]>([]);
-  // 行数(点了「查看行数」才有;有行数才给下载直链)
-  const [count, setCount] = useState<{ table_date: string; rows: number } | null>(null);
+  // 行数(点了「查看行数」才有;有行数才给下载直链)。存的时候带上算它时的
+  // 筛选键(F1:筛选一变,旧行数与下载链接一起作废 —— 派生值比对,不用
+  // useEffect 清 state,同 ErrorBoundary 的 render-time adjust 先例)
+  const [countEntry, setCountEntry] = useState<{ key: string; data: { table_date: string; rows: number } } | null>(null);
   const [counting, setCounting] = useState(false);
   const [countError, setCountError] = useState<string | null>(null);
 
@@ -80,6 +89,14 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
 
   const available = status?.available === true;
   const geoFilled = status?.table?.geo.state === "filled";
+  // 筛选键(F1):存行数时带上,变了 = 旧行数作废。format 不进键——换格式不需要重数
+  const ipFilterKey = JSON.stringify([
+    classes, minConfidence, minSources, countryText, asnText,
+    family, includeCidr, allIpSources, pickedIpSources,
+  ]);
+  const count = countEntry?.key === ipFilterKey ? countEntry.data : null;
+  // F2:后端把「不传 sources」当全部源,零勾选语义必须在页面拦
+  const ipSourcesEmpty = !allIpSources && pickedIpSources.length === 0;
 
   const ipFilters = (): ExportIpFilters => ({
     classes,
@@ -94,10 +111,10 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
 
   const onCount = async () => {
     setCounting(true);
-    setCount(null);
+    setCountEntry(null);
     setCountError(null);
     try {
-      setCount(await countExportIps(ipFilters()));
+      setCountEntry({ key: ipFilterKey, data: await countExportIps(ipFilters()) });
     } catch (e) {
       if (isUnauthorized(e)) { onUnauthorized(); return; }
       setCountError(e instanceof Error ? e.message : t("export.countFailed"));
@@ -109,10 +126,64 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
   const ipSourceList = ipExportSources(sources ?? []);
   const keySourceList = keyExportSources(sources ?? [], keyType);
 
-  // 状态行文案(设计稿 7.2:没有表 / 进行中 / 上一轮失败 / 正常四种样子)
+  // 状态行文案(设计稿 7.2:没有表 / 进行中 / 上一轮失败 / 正常四种样子;
+  // F3b:扫描中 / 上一轮失败不要求有表——失败夜 read_status 回 available:false
+  // 也照出,F3a:geo 提示只在真有表时出)
   const lastAttempt = status?.last_attempt ?? null;
-  const scanning = available && lastAttempt != null && lastAttempt.finished_at == null;
-  const lastFailed = available && lastAttempt != null && lastAttempt.finished_at != null && !lastAttempt.ok;
+  const scanning = lastAttempt != null && lastAttempt.finished_at == null;
+  const lastFailed = lastAttempt != null && lastAttempt.finished_at != null && !lastAttempt.ok;
+  const lastOk = lastAttempt != null && lastAttempt.finished_at != null && lastAttempt.ok;
+
+  // 状态行拆成早返回(评审 F3b 顺手项:消掉大三元分支)
+  const renderStatus = () => {
+    if (statusError != null) {
+      return <p className="mt-2 text-red-400">{statusError}</p>;
+    }
+    if (status === null) {
+      return <p className="mt-2 text-muted-foreground">…</p>;
+    }
+    return (
+      <div className="mt-2 space-y-1">
+        {/* F8:status.json 坏了后端回 error;「读不到」不能说成「没有」 */}
+        {status.error && (
+          <p className="text-red-400">{status.error}</p>
+        )}
+        {!status.available && <p>{t("export.noTable")}</p>}
+        {scanning && (
+          <p>
+            {t("export.scanRunning")}
+            {lastAttempt != null && <span className="text-muted-foreground"> · {t("export.startedAt", { time: fmtTime(lastAttempt.started_at) })}</span>}
+          </p>
+        )}
+        {lastFailed && (
+          <p className="text-amber-400">
+            {t("export.lastFailed", { reason: lastAttempt?.error ?? "" })}
+          </p>
+        )}
+        {status.available && status.table != null && (
+          <p>
+            {t("export.tableDate", { date: status.table.date })}
+            {status.counts != null && (
+              <span className="text-muted-foreground">
+                {" · "}{t("export.counts", { units: status.counts.units, malicious: status.counts.malicious })}
+              </span>
+            )}
+          </p>
+        )}
+        {/* F8:上一轮成功 → 那次扫描的开始 / 结束时间 */}
+        {lastOk && lastAttempt != null && (
+          <p className="text-muted-foreground">
+            {t("export.lastScanTimes", { start: fmtTime(lastAttempt.started_at), end: fmtTime(lastAttempt.finished_at) })}
+          </p>
+        )}
+        {/* F8:retained[1] 在 → 上一份日期 */}
+        {status.retained.length > 1 && (
+          <p className="text-muted-foreground">{t("export.prevTable", { date: status.retained[1] })}</p>
+        )}
+        <p className="text-muted-foreground">{t("export.retained", { count: status.retained.length })}</p>
+      </div>
+    );
+  };
 
   const toggleFrom = (list: string[], name: string, on: boolean): string[] =>
     on ? (list.includes(name) ? list : [...list, name]) : list.filter((x) => x !== name);
@@ -124,38 +195,7 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
       {/* 状态行 */}
       <section aria-label={t("export.statusTitle")} className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-4 text-sm text-zinc-300">
         <p className="font-medium text-zinc-100">{t("export.statusTitle")}</p>
-        {statusError != null ? (
-          <p className="mt-2 text-red-400">{statusError}</p>
-        ) : status === null ? (
-          <p className="mt-2 text-muted-foreground">…</p>
-        ) : !available ? (
-          <p className="mt-2">{t("export.noTable")}</p>
-        ) : (
-          <div className="mt-2 space-y-1">
-            {scanning && (
-              <p>
-                {t("export.scanRunning")}
-                {lastAttempt != null && <span className="text-muted-foreground"> · {t("export.startedAt", { time: lastAttempt.started_at })}</span>}
-              </p>
-            )}
-            {lastFailed && (
-              <p className="text-amber-400">
-                {t("export.lastFailed", { reason: lastAttempt?.error ?? "" })}
-              </p>
-            )}
-            {status.table != null && (
-              <p>
-                {t("export.tableDate", { date: status.table.date })}
-                {status.counts != null && (
-                  <span className="text-muted-foreground">
-                    {" · "}{t("export.counts", { units: status.counts.units, malicious: status.counts.malicious })}
-                  </span>
-                )}
-              </p>
-            )}
-            <p className="text-muted-foreground">{t("export.retained", { count: status.retained.length })}</p>
-          </div>
-        )}
+        {renderStatus()}
       </section>
 
       {/* 第一块:IP 清单 */}
@@ -192,7 +232,7 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
               <span className="text-xs text-muted-foreground">{t("export.minSources")}</span>
               <input
                 type="number" min={1} value={minSources}
-                onChange={(e) => setMinSources(Number(e.target.value))}
+                onChange={(e) => setMinSources(Math.max(1, Number(e.target.value)))}
                 className="w-20 rounded border border-zinc-700 bg-zinc-950 px-2 py-1"
               />
             </label>
@@ -215,7 +255,7 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
               />
             </label>
           </div>
-          {status != null && !geoFilled && (
+          {status != null && available && !geoFilled && (
             <p className="text-xs text-amber-400">{t("export.geoUnavailable")}</p>
           )}
           <fieldset>
@@ -228,7 +268,7 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
                     onChange={() => setFamily(f)}
                     className="h-4 w-4 accent-emerald-500"
                   />
-                  <span>{t(f === "all" ? "export.family.all" : f === "4" ? "export.family.ipv4" : "export.family.ipv6")}</span>
+                  <span>{t(FAMILY_LABEL_KEYS[f])}</span>
                 </label>
               ))}
             </div>
@@ -280,11 +320,14 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
               ))}
             </div>
           )}
+          {!allIpSources && ipSourcesEmpty && (
+            <p className="text-xs text-amber-400">{t("admin.keys.sourcesEmptyHint")}</p>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={onCount}
-              disabled={!available || counting}
+              disabled={!available || counting || ipSourcesEmpty}
               className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {t("export.viewRows")}
@@ -328,7 +371,7 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
                     onChange={() => { setKeyType(k); setPickedKeySources([]); }}
                     className="h-4 w-4 accent-emerald-500"
                   />
-                  <span>{t(k === "domain" ? "export.keyType.domain" : k === "url" ? "export.keyType.url" : "export.keyType.hash")}</span>
+                  <span>{t(KEY_TYPE_LABEL_KEYS[k])}</span>
                 </label>
               ))}
             </div>
@@ -353,10 +396,13 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
           {pickedKeySources.length === 0 && (
             <p className="text-xs text-amber-400">{t("admin.keys.sourcesEmptyHint")}</p>
           )}
-          {/* 直链下载;没表或没勾源时禁用(不给 href,浏览器默认行为无从触发) */}
+          {/* 直链下载;没表或没勾源时禁用(不给 href,浏览器默认行为无从触发;
+           * F10:role="link" + tabIndex 让键盘与读屏也能到这颗禁用链) */}
           <a
             href={available && pickedKeySources.length > 0 ? exportUrl("keys", keyType, pickedKeySources) : undefined}
             download
+            role="link"
+            tabIndex={available && pickedKeySources.length > 0 ? undefined : 0}
             aria-disabled={!(available && pickedKeySources.length > 0)}
             className={`inline-block rounded-md border px-3 py-1.5 text-sm ${
               available && pickedKeySources.length > 0

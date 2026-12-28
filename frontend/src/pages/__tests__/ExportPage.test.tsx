@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import ExportPage from "../ExportPage";
 import { exportUrl, getExportStatus, getSources, countExportIps, type ExportStatus, type ExportIpFilters, type SourceInfo } from "../../api";
 import { renderWithI18n } from "../../test/i18nTestUtils";
@@ -58,9 +58,14 @@ beforeEach(() => {
   vi.mocked(getSources).mockResolvedValue(SOURCES);
 });
 
-function renderPage(onUnauthorized = () => {}) {
+const renderPage = (onUnauthorized = () => {}) => {
   return renderWithI18n(<ExportPage onUnauthorized={onUnauthorized} />);
 }
+
+// 键下载禁用态改成键盘可达(F10:role="link")后,页面上会有多个 role=link
+// 的「Download txt」;按 section aria-label(隐含 region role)圈定查询范围。
+const ipRegion = () => screen.getByRole("region", { name: "IP list" });
+const keysRegion = () => screen.getByRole("region", { name: "Domain / URL / hash raw lists" });
 
 // 测试 3:没有表 —— 状态行是「还没有扫描出来的表」,两块表单的下载都禁用
 it("unavailable table: status line says no table yet and both downloads are disabled", async () => {
@@ -68,8 +73,8 @@ it("unavailable table: status line says no table yet and both downloads are disa
   renderPage();
   expect(await screen.findByText("No scanned table yet.")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Count rows" })).toHaveProperty("disabled", true);
-  // 没勾源时 keys 下载是禁用 <a>(无 href,无 link role)——按文本找
-  const keysLink = screen.getByText("Download txt").closest("a")!;
+  // 没勾源时 keys 下载是禁用 <a>(无 href)——按文本找,圈在键区块内
+  const keysLink = within(keysRegion()).getByText("Download txt").closest("a")!;
   expect(keysLink).toHaveAttribute("aria-disabled", "true");
   expect(keysLink).not.toHaveAttribute("href");
 });
@@ -82,7 +87,7 @@ it("running scan: status line shows 'Scan in progress' and the start time", asyn
   });
   renderPage();
   const line = await screen.findByText(/Scan in progress/);
-  expect(line.textContent).toContain("2026-12-28T01:00:00Z");
+  expect(line.textContent).toContain(new Date("2026-12-28T01:00:00Z").toLocaleString());
 });
 
 // 测试 5:上一轮失败 —— 状态行写失败原因,当前表日期照旧显示
@@ -138,13 +143,17 @@ it("count rows: shows 'Will export N rows' with a download link; zero rows shows
   vi.mocked(countExportIps).mockResolvedValueOnce({ table_date: "2026-12-27", rows: 42 });
   fireEvent.click(screen.getByRole("button", { name: "Count rows" }));
   expect(await screen.findByText("Will export 42 rows")).toBeTruthy();
-  const link = screen.getByRole("link", { name: "Download txt" });
-  expect(link.getAttribute("href")).toBeTruthy();
+  // F9:弱断言改强 —— href 断言具体路径与查询串(缺省筛选 + txt)
+  const link = within(ipRegion()).getByRole("link", { name: "Download txt" });
+  expect(link.getAttribute("href")).toBe(exportUrl("ips", {
+    classes: [], minConfidence: 0, minSources: 1, sources: [],
+    country: [], asn: [], family: "all", includeCidr: false,
+  }, "txt"));
   // 0 行:提示出现,下载链接消失
   vi.mocked(countExportIps).mockResolvedValueOnce({ table_date: "2026-12-27", rows: 0 });
   fireEvent.click(screen.getByRole("button", { name: "Count rows" }));
   expect(await screen.findByText("No rows match these filters")).toBeTruthy();
-  expect(screen.queryByRole("link", { name: /Download/ })).toBeNull();
+  expect(within(ipRegion()).queryByRole("link", { name: /Download/ })).toBeNull();
 });
 
 // 测试 8:数行数回 401 → onUnauthorized 被调
@@ -165,7 +174,7 @@ it("download link href equals exportUrl result and carries download", async () =
   await screen.findByText("Table date: 2026-12-27");
   vi.mocked(countExportIps).mockResolvedValueOnce({ table_date: "2026-12-27", rows: 7 });
   fireEvent.click(screen.getByRole("button", { name: "Count rows" }));
-  const link = await screen.findByRole("link", { name: "Download txt" });
+  const link = await within(ipRegion()).findByRole("link", { name: "Download txt" });
   expect(link).toHaveAttribute("download");
   // 缺省筛选 + txt:与 exportUrl 纯函数对拍
   expect(link.getAttribute("href")).toBe(exportUrl("ips", {
@@ -199,7 +208,7 @@ it("key type hash: only hash-capable sources listed; none picked → download di
   // 缺省 domain:urlhaus 在场(带条数),firehol_level1 不在场
   expect(screen.getByText("urlhaus")).toBeTruthy();
   expect(screen.queryByText("firehol_level1")).toBeNull();
-  const keysLink = screen.getByText("Download txt").closest("a")!;
+  const keysLink = within(keysRegion()).getByText("Download txt").closest("a")!;
   expect(keysLink).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(screen.getByLabelText("Hash"));
   // 切到 hash:firehol_level1 在场,urlhaus 不在场
@@ -212,6 +221,111 @@ it("key type hash: only hash-capable sources listed; none picked → download di
   expect(link).toHaveAttribute("href", exportUrl("keys", "hash", ["firehol_level1"]));
 });
 
+// F1:计数后改筛选 → 行数预览与下载链接消失(链接用实时筛选,旧预览不能留)
+it("changing filters after count clears the rows preview and the download link", async () => {
+  vi.mocked(getExportStatus).mockResolvedValue(STATUS_OK);
+  renderPage();
+  await screen.findByText("Table date: 2026-12-27");
+  vi.mocked(countExportIps).mockResolvedValueOnce({ table_date: "2026-12-27", rows: 42 });
+  fireEvent.click(screen.getByRole("button", { name: "Count rows" }));
+  expect(await screen.findByText("Will export 42 rows")).toBeTruthy();
+  // 改一个筛选(勾一个类别)
+  fireEvent.click(screen.getByLabelText("Scanner"));
+  expect(screen.queryByText("Will export 42 rows")).toBeNull();
+  expect(within(ipRegion()).queryByRole("link", { name: /Download/ })).toBeNull();
+});
+
+// F2:全部源关掉且零勾选 → 按钮禁用、提示出现、countExportIps 未被调用
+// (后端把「不传 sources」当全部源,零勾选语义必须在页面拦)
+it("all-sources off and none picked: count button disabled, hint shown, count not called", async () => {
+  vi.mocked(getExportStatus).mockResolvedValue(STATUS_OK);
+  renderPage();
+  await screen.findByText("Table date: 2026-12-27");
+  fireEvent.click(screen.getByRole("switch", { name: "All sources" }));
+  // 键区块也有同款提示,圈定 IP 区块内的那条
+  expect(await within(ipRegion()).findByText("Pick at least one source, or switch back to all sources")).toBeTruthy();
+  const btn = screen.getByRole("button", { name: "Count rows" });
+  expect(btn).toHaveProperty("disabled", true);
+  fireEvent.click(btn);
+  expect(countExportIps).not.toHaveBeenCalled();
+});
+
+// F3b:没有表且扫描进行中 —— 状态行不能只说「还没有表」
+it("no table while scanning: status line still shows 'Scan in progress'", async () => {
+  vi.mocked(getExportStatus).mockResolvedValue({
+    ...STATUS_OK, available: false, table: null, counts: null,
+    last_attempt: { started_at: "2026-12-28T01:00:00Z", finished_at: null, ok: true, stage: "scanning", error: null },
+  });
+  renderPage();
+  expect(await screen.findByText(/Scan in progress/)).toBeTruthy();
+});
+
+// F3b:没有表且上一轮失败 —— 失败原因不能被「还没有表」吞掉
+it("no table and last attempt failed: status line shows the reason", async () => {
+  vi.mocked(getExportStatus).mockResolvedValue({
+    ...STATUS_OK, available: false, table: null, counts: null,
+    last_attempt: { started_at: "2026-12-27T21:30:00Z", finished_at: "2026-12-27T22:00:00Z", ok: false, stage: "scan", error: "boom" },
+  });
+  renderPage();
+  expect(await screen.findByText("Last scan failed: boom")).toBeTruthy();
+});
+
+// F9:status 加载失败 → 红字显示错误信息,按钮禁用
+it("status load failure: shows the error message and keeps the count button disabled", async () => {
+  vi.mocked(getExportStatus).mockRejectedValue(new Error("boom"));
+  renderPage();
+  expect(await screen.findByText("boom")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Count rows" })).toHaveProperty("disabled", true);
+});
+
+// F9:count 非 401 失败 → 红字显示后端 message,且不触发 onUnauthorized
+it("count failure (non-401): shows the backend message and does not log out", async () => {
+  vi.mocked(getExportStatus).mockResolvedValue(STATUS_OK);
+  const onUnauthorized = vi.fn();
+  renderPage(onUnauthorized);
+  await screen.findByText("Table date: 2026-12-27");
+  vi.mocked(countExportIps).mockRejectedValueOnce(new Error("kaput"));
+  fireEvent.click(screen.getByRole("button", { name: "Count rows" }));
+  expect(await screen.findByText("kaput")).toBeTruthy();
+  expect(onUnauthorized).not.toHaveBeenCalled();
+});
+
+// F9/F3a:available:false → 不出 geo 提示(没有表时「列不完整」是错的)
+it("available false: the geo hint is not shown", async () => {
+  vi.mocked(getExportStatus).mockResolvedValue({ ...STATUS_OK, available: false, table: null, counts: null });
+  renderPage();
+  await screen.findByText("No scanned table yet.");
+  expect(screen.queryByText(/country\/ASN columns are incomplete/)).toBeNull();
+});
+
+// F9:geo partial → 提示出、国家/ASN 禁用(与 skipped 同待遇)
+it("geo partial disables country/ASN with the note", async () => {
+  vi.mocked(getExportStatus).mockResolvedValue({
+    ...STATUS_OK,
+    table: { date: "2026-12-27", bytes: 1, geo: { state: "partial", reason: "quota" } },
+  });
+  renderPage();
+  await screen.findByText(/country\/ASN columns are incomplete/);
+  expect((screen.getByLabelText("Countries (comma-separated 2-letter codes)") as HTMLInputElement).disabled).toBe(true);
+});
+
+// F8:上一轮成功 → 显示那次扫描的开始/结束时间;retained[1] 在 → 显示上一份日期
+it("last successful scan shows start/end times and the previous table date", async () => {
+  vi.mocked(getExportStatus).mockResolvedValue(STATUS_OK);
+  renderPage();
+  const times = await screen.findByText(/Last scan:/);
+  expect(times.textContent).toContain(new Date("2026-12-27T21:30:00Z").toLocaleString());
+  expect(times.textContent).toContain(new Date("2026-12-27T23:15:00Z").toLocaleString());
+  expect(screen.getByText("Previous table date: 2026-12-26")).toBeTruthy();
+});
+
+// F8:status.error 非空 → 优先显示它(「读不到」不能说成「没有」)
+it("status.error is shown when present", async () => {
+  vi.mocked(getExportStatus).mockResolvedValue({ ...STATUS_OK, error: "status.json unreadable" });
+  renderPage();
+  expect(await screen.findByText("status.json unreadable")).toBeTruthy();
+});
+
 // 测试 12:IP 清单来源列表不含 geo_asn 类、不含私源、不含没有 classification_type 的源
 it("IP source list excludes geo_asn, private and class-less sources", async () => {
   vi.mocked(getExportStatus).mockResolvedValue(STATUS_OK);
@@ -219,9 +333,10 @@ it("IP source list excludes geo_asn, private and class-less sources", async () =
   await screen.findByText("Table date: 2026-12-27");
   fireEvent.click(screen.getByRole("switch", { name: "All sources" }));
   expect(await screen.findByText("firehol_level1")).toBeTruthy();
-  // urlhaus 同时在 keys 清单(IP 面所有源列表里也有)——按出现次数断言
-  expect(screen.getAllByText("firehol_level1").length).toBeGreaterThanOrEqual(1);
-  expect(screen.getAllByText("urlhaus").length).toBeGreaterThanOrEqual(1);
+  // F9:弱断言改强 —— 按恰好次数断言(firehol 只在 IP 来源清单,urlhaus
+  // 在 IP 来源清单与键来源清单各一次)
+  expect(screen.getAllByText("firehol_level1").length).toBe(1);
+  expect(screen.getAllByText("urlhaus").length).toBe(2);
   expect(screen.queryByText("geo_asn")).toBeNull();
   expect(screen.queryByText("my_priv")).toBeNull();
   expect(screen.queryByText("no_class")).toBeNull();
