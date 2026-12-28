@@ -96,6 +96,17 @@ def test_corrupt_json_counts_as_stale(env, tmp_path):
     assert rc == 0 and "解析不了" in env["sent"][0][1]
 
 
+def test_last_attempt_null_alerts_instead_of_crashing(env, tmp_path):
+    # review-2145 F2 / OCR-2145-2:last_attempt=null 不得炸出 traceback,
+    # 按「读不出来 = 过期」告警
+    doc = {"schema": 1, "available": True, "error": None,
+           "last_attempt": None, "table": None}
+    rc = cf.main(["--status", str(_write_status(tmp_path, doc)),
+                  "--state", str(env["state"])])
+    assert rc == 0
+    assert "解析不了" in env["sent"][0][1]
+
+
 def test_available_false_alerts(env, tmp_path):
     doc = _doc(available=False, started_ago_h=2)
     rc = cf.main(["--status", str(_write_status(tmp_path, doc)),

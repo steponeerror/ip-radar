@@ -1,32 +1,15 @@
 """#2135 U1b —— --max-rss-mb 一路传到底:扫描段和补值段都收到同一个
 数字;缺省 256。用 run_pipeline 的注入缝捕获,不起子进程。"""
-import argparse
-
 import generate_blocklist as gb      # noqa: E402
 
-from conftest import ENGINE_BACKEND   # noqa: E402
-
-
-def _unused_path():
-    import pathlib
-    return pathlib.Path("unused")
-
-
-def _args(units_dir, **overrides):
-    base = dict(engine_path=ENGINE_BACKEND,
-                data_dir=_unused_path(),
-                units_dir=units_dir, asof=None, max_rss_mb=256,
-                keep_days=7, max_bytes=None, geo_probe=2000,
-                geo_budget_min=90.0, geo_probe_only=False, probe_ips=None)
-    base.update(overrides)
-    return argparse.Namespace(**base)
+from conftest import _args  # noqa: E402
 
 
 def test_max_rss_mb_reaches_scan_and_geo(tmp_path, monkeypatch):
     captured = {}
 
     def fake_geo_fill(db, *, asof, budget_min, probe_n, max_rss_mb,
-                      lookup_fn, clock):
+                      lookup_fn, clock, log=None):
         captured["geo"] = max_rss_mb
         return {"state": "skipped", "reason": "no_geo_sources",
                 "filled": 0, "rows_per_second": 0.0,
@@ -79,6 +62,7 @@ def test_max_rss_mb_reaches_scan_and_geo(tmp_path, monkeypatch):
 
 
 def test_default_max_rss_mb_is_256(tmp_path):
-    import pathlib
-    args = _args(pathlib.Path(tmp_path) / "out2")
+    # review-2145 F7:断言 _parse_args 的真缺省,不测夹具自己
+    args = gb._parse_args(["--data-dir", "x", "--units-dir",
+                           str(tmp_path / "o")])
     assert args.max_rss_mb == 256

@@ -193,13 +193,10 @@ def extract_fields(row: dict) -> tuple:
 
 def scan_units(data_dir, db: sqlite3.Connection, *, asof,
                spill_dir=None, batch_rows: int = BATCH_ROWS,
-               max_rss_mb: int = 256, log=None, sources=None) -> dict:
+               max_rss_mb: int = 256, log=None) -> dict:
     """按键序扫描全部启用源(减私源),把每个单元一行写进 caller 已建好的
     units 表(全 12 列契约;asn/country 留 NULL,geo 阶段补查回写)。
-
-    sources=None → 扫描器缺省读集(enabled_sources 减私源);显式传源
-    实例列表则原样透传给 open_unit_scanner 的 sources= 参数(#1510
-    切片 3:量测模式把受限源从读集里剔掉,走同一份 sources= 机制)。
+    读哪些源由 open_unit_scanner 自己定。
 
     asof(epoch 秒)钉死判定时刻:扫描融合与 geo 阶段补查用同一时刻,
     时间衰减两边一致。spill_dir=None → 扫描器自建临时目录。每 batch_rows
@@ -228,9 +225,7 @@ def scan_units(data_dir, db: sqlite3.Connection, *, asof,
     scan_log = log if log is not None else (lambda msg: None)
     batch: list[tuple] = []
     scanned = 0
-    with open_unit_scanner(asof=asof, spill_dir=spill_dir,
-                           **({"sources": list(sources)}
-                              if sources is not None else {})) as sc:
+    with open_unit_scanner(asof=asof, spill_dir=spill_dir) as sc:
         for unit in sc:
             verdict, confidence, classes, sources, source_count, _, _ = \
                 extract_fields(unit.result.to_dict())

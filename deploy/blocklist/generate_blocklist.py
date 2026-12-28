@@ -184,7 +184,10 @@ def _default_disk_free(path: Path) -> int:
 def _resolve_max_bytes(args, newest_bytes: int | None) -> int | None:
     """--max-bytes 显式给就用它;否则公式:最新一份 × keep_days × 1.25
     向上取整到 GiB。没有最新一份(首跑,表还没发布)→ None(本轮先不
-    按字节删,下一轮公式就有输入了)。"""
+    按字节删,下一轮公式就有输入了)。
+
+    出处:设计稿 §4「保留 7 份怎么清」步 2;裁决 Q6 按实测大小定
+    (不拍脑袋固定一个总上限)。"""
     if args.max_bytes is not None:
         return int(args.max_bytes)
     if newest_bytes is None:
@@ -192,18 +195,40 @@ def _resolve_max_bytes(args, newest_bytes: int | None) -> int | None:
     return math.ceil(newest_bytes * args.keep_days * 1.25 / GIB) * GIB
 
 
+def _schema_const() -> int:
+    """status schema 版本号:优先读 _units_export.SCHEMA;引擎导入不到
+    时用同一个数字的字面量(两处必须一致,#2135 U1a 契约)。"""
+    try:
+        from ipdb import _units_export
+        return _units_export.SCHEMA
+    except ImportError:
+        return 1                 # 与 ipdb._units_export.SCHEMA 保持一致
+
+
 def _write_status_file(units_dir: Path, status: dict) -> None:
-    """原子写 status.json:复用 ipdb._units_export.write_status 同一款
-    原语(_lmdb._write_staged:暂存 + fsync + os.replace)。
+    """原子写 status.json:优先复用 ipdb._units_export.write_status 同一
+    款原语(_lmdb._write_staged:暂存 + fsync + os.replace);引擎导入
+    不到(如 staging 失败、管线开跑尚未 import_engine)时回退标准库
+    原子写——失败路径也得把失败写上盘(review-2145 F5)。
 
     不直接调 write_status(data_dir, …):它按「<数据目录>/blocklist-units」
     拼路径,而编排器的表目录是显式 --units-dir(容器里数据卷只读挂了一
     份、表经可写的 /out 进)—— 路径必须落在 --units-dir。
+    ensure_ascii=True:status 只有机器和页面读(U1a read_status 固定
+    utf-8 读,ASCII 转义两边都安全)。
     """
-    from ipdb import _units_export
-    _units_export._lmdb._write_staged(
-        units_dir / "status.json",
-        json.dumps(status, ensure_ascii=False) + "\n")
+    payload = json.dumps(status, ensure_ascii=True) + "\n"
+    try:
+        from ipdb import _units_export
+        _units_export._lmdb._write_staged(
+            units_dir / "status.json", payload)
+    except ImportError:
+        tmp = units_dir / f"status.json.new.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, units_dir / "status.json")
 
 
 def _read_prev_status(units_dir: Path) -> dict | None:
@@ -217,14 +242,16 @@ def _read_prev_status(units_dir: Path) -> dict | None:
 # ── geo 阶段 ──────────────────────────────────────────────
 
 def _geo_fill(db: sqlite3.Connection, *, asof: float, budget_min: float,
-              probe_n: int, max_rss_mb: int, lookup_fn, clock) -> dict:
+              probe_n: int, max_rss_mb: int, lookup_fn, clock,
+              log=None) -> dict:
     """给全部恶意单地址行补 asn/country(设计稿 5.2、任务书 R1)。
 
     名单 = geo_source_names()(fields 含 asn/country_code 的启用非私源);
     空 → skipped/no_geo_sources。先探速度(空跑 50 热身 + 计时 probe_n
     个),预计分钟 > 预算 → skipped/over_budget;补值按 rowid 顺序分批
     (extract_fields 取融合后的 asn/country),每 2000 行 executemany +
-    提交 + 量内存;时间闸到点停 → partial,跑完 → filled。
+    提交 + 量内存,每 20 批打一行进度(log;设计稿 5.2「每隔几批打一行」);
+    时间闸到点停 → partial,跑完 → filled。
     网段行、可疑行不补(两列保持空)。"""
     started = clock()
     stats = {"state": "skipped", "reason": None, "filled": 0,
@@ -276,6 +303,7 @@ def _geo_fill(db: sqlite3.Connection, *, asof: float, budget_min: float,
     # 开跑后超过预算就停(partial),跑完是 filled。
     deadline = started + budget_s
     state = "filled"
+    batches = 0
     cur = db.execute(
         "SELECT ip, rowid FROM units WHERE verdict = 'malicious'"
         " AND is_cidr = 0 ORDER BY rowid")
@@ -293,6 +321,10 @@ def _geo_fill(db: sqlite3.Connection, *, asof: float, budget_min: float,
             "UPDATE units SET asn = ?, country = ? WHERE ip = ?", updates)
         db.commit()
         stats["filled"] += len(updates)
+        batches += 1
+        if log is not None and batches % 20 == 0:
+            log(f"[geo] filled={stats['filled']}"
+                f" elapsed_s={clock() - started:.0f}")
         peak = max(peak, scan_units._current_anon_rss_mb())
         if peak > max_rss_mb:
             raise scan_units.MemoryBudgetExceeded(
@@ -459,8 +491,7 @@ def _probe_only(args, clock=time.monotonic) -> int:
     rps = len(ips) / dt if dt > 0 else float("inf")
     print(json.dumps({"probe_only": True, "ips": len(ips),
                       "rows_per_second": round(rps, 3),
-                      "seconds": round(dt, 3),
-                      "projected_minutes_full": None}))
+                      "seconds": round(dt, 3)}))
     return 0
 
 
@@ -507,6 +538,33 @@ def run_pipeline(args, *, scan_fn=None, lookup_fn=None, disk_usage_fn=None,
 
     def _log(msg: str) -> None:
         print(msg, file=sys.stderr, flush=True)
+
+    # 开跑即写一次「正在扫」状态(review-2145 F4,主会话选 a):
+    # finished_at 空 = 正在扫;table/available/retained/max_bytes 沿用
+    # 上一份文件,没有上一份就 table=null、available=false。写失败只
+    # 告警,不拦本轮(scan timer 8h 超时被杀时,读者至少知道开跑过)。
+    try:
+        units_dir.mkdir(parents=True, exist_ok=True)
+        prev = _read_prev_status(units_dir) or {}
+        prev_avail = prev.get("available")
+        _write_status_file(units_dir, {
+            "schema": _schema_const(),
+            "generated_at": _now_iso(),
+            "available": prev_avail if isinstance(prev_avail, bool)
+            else False,
+            "error": None,
+            "last_attempt": {"started_at": started_at,
+                             "finished_at": None, "ok": None,
+                             "stage": "scan", "error": None},
+            "table": prev.get("table"),
+            "retained": prev.get("retained", []),
+            "counts": prev.get("counts"),   # 沿上一份:失败路径还要引用
+            "keep_days": args.keep_days,
+            "max_bytes": prev.get("max_bytes"),
+            "retention_over_cap": bool(prev.get("retention_over_cap")),
+        })
+    except Exception as exc0:
+        _log(f"[status] WARNING: 开跑状态没写上: {exc0}")
 
     try:
         # pre:表目录建好;清陈旧暂存;空间保护(剩余 < 上一份 × 2 → 先
@@ -564,7 +622,7 @@ def run_pipeline(args, *, scan_fn=None, lookup_fn=None, disk_usage_fn=None,
         geo_stats = _geo_fill(db, asof=asof, budget_min=args.geo_budget_min,
                               probe_n=args.geo_probe,
                               max_rss_mb=args.max_rss_mb,
-                              lookup_fn=lookup_fn, clock=clock)
+                              lookup_fn=lookup_fn, clock=clock, log=_log)
         stage_s["geo"] = round(time.monotonic() - stage_started, 3)
         stage_started = time.monotonic()
         _log(f"[geo] state={geo_stats['state']}"
@@ -632,6 +690,10 @@ def run_pipeline(args, *, scan_fn=None, lookup_fn=None, disk_usage_fn=None,
         retained, retained_bytes, over_cap = _prune_tables(
             units_dir, keep_days=args.keep_days, max_bytes=max_bytes)
         stage_s["retention"] = round(time.monotonic() - stage_started, 3)
+        if over_cap:
+            _log(f"[retention] WARNING: 表目录总字节 {retained_bytes} 超过"
+                 f"上限 {max_bytes},已删到只剩最新两份仍超"
+                 "(retention_over_cap=true)")
 
         # status:组装 status.json 原子写;stdout 打一行 JSON 摘要。
         stage = "status"
@@ -687,12 +749,13 @@ def run_pipeline(args, *, scan_fn=None, lookup_fn=None, disk_usage_fn=None,
         error = f"[{stage}] {type(exc).__name__}: {exc}"
         prev = _read_prev_status(units_dir) or {}
         prev_table = prev.get("table")
-        if prev_table and not (units_dir / prev_table.get("file", "")
-                               ).exists():
-            prev_table = None
+        prev_file = prev_table.get("file") if prev_table else None
+        if prev_table and (not prev_file
+                           or not (units_dir / prev_file).exists()):
+            prev_table = None    # 旧文件没了(或键为空)→ 不留空壳 table
         tables = _list_tables(units_dir)
         status = {
-            "schema": 1,
+            "schema": _schema_const(),
             "generated_at": _now_iso(),
             "available": bool(tables),
             "error": error,
@@ -703,7 +766,7 @@ def run_pipeline(args, *, scan_fn=None, lookup_fn=None, disk_usage_fn=None,
             "retained": [t[0] for t in tables],
             "retained_bytes": sum(t[2] for t in tables),
             "keep_days": args.keep_days,
-            "max_bytes": getattr(args, "max_bytes", None),
+            "max_bytes": prev.get("max_bytes"),   # 沿上一份,不随失败夜跳 None
             "retention_over_cap": bool(prev.get("retention_over_cap")),
             "counts": prev.get("counts") if prev_table else None,
             "asof": asof,
@@ -717,10 +780,7 @@ def run_pipeline(args, *, scan_fn=None, lookup_fn=None, disk_usage_fn=None,
             "peak_rss_mb": round(scan_units._current_rss_mb(), 1),
         }
         try:
-            from ipdb import _units_export
-            _units_export._lmdb._write_staged(
-                units_dir / "status.json",
-                json.dumps(status, ensure_ascii=False) + "\n")
+            _write_status_file(units_dir, status)
         except Exception as exc2:         # 连状态文件都写不下去了
             _log(f"[status] WARNING: status.json write failed: {exc2}")
         _log(f"[error] {error}")
@@ -745,9 +805,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--data-dir", type=Path, required=True,
                    help="engine LMDB data dir (IP_RADAR_DATA_DIR), mounted "
                         "read-only")
-    p.add_argument("--units-dir", type=Path, required=True,
+    p.add_argument("--units-dir", type=Path, default=None,
                    help="units-table directory (units-<date>.db + "
-                        "status.json live here), writable")
+                        "status.json live here), writable; not needed "
+                        "for --geo-probe-only")
     p.add_argument("--asof", type=float, default=None,
                    help="verdict time anchor in epoch seconds (default: "
                         "now at startup); pinned once, used by the scan "
@@ -778,8 +839,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--probe-ips", type=Path, default=None,
                    help="address list for --geo-probe-only")
     args = p.parse_args(argv)
-    if args.geo_probe_only and not args.probe_ips:
-        p.error("--geo-probe-only 需要 --probe-ips <文件>")
+    if args.geo_probe_only:
+        if not args.probe_ips:
+            p.error("--geo-probe-only 需要 --probe-ips <文件>")
+    elif args.units_dir is None:
+        p.error("--units-dir 是必填(探速模式 --geo-probe-only 除外)")
     return args
 
 

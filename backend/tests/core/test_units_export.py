@@ -121,6 +121,16 @@ def test_status_missing_bad_and_roundtrip(tmp_path):
     assert not list(d.glob("*.new.*"))
 
 
+def test_read_status_preserves_available_false_from_failure_round(tmp_path):
+    # 失败夜编排器写 available=false + table=null;读方不得覆盖成 True
+    # (review-2145 F1 / OCR-2145-1:U2 路由按 table is None 分支渲染)
+    ue.write_status(tmp_path, {"schema": ue.SCHEMA, "available": False,
+                               "table": None, "error": "x"})
+    st = ue.read_status(data_dir=tmp_path)
+    assert st["available"] is False
+    assert st["table"] is None
+
+
 # ── 12. 表清单 ────────────────────────────────────────────
 
 def test_list_tables_only_valid_names_newest_first(tmp_path):

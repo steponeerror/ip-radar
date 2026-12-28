@@ -95,6 +95,18 @@ MALICIOUS_TOTAL = 6
 SINGLE_MALICIOUS_POOL = 4
 
 
+def _args(units_dir, data_dir=None, **overrides):
+    """最小 argparse.Namespace(run_pipeline 直接吃);两个测试文件共用。"""
+    import argparse
+    base = dict(engine_path=ENGINE_BACKEND,
+                data_dir=Path(data_dir or "unused"),
+                units_dir=Path(units_dir), asof=ASOF, max_rss_mb=256,
+                keep_days=7, max_bytes=None, geo_probe=2000,
+                geo_budget_min=90.0, geo_probe_only=False, probe_ips=None)
+    base.update(overrides)
+    return argparse.Namespace(**base)
+
+
 def build_engine_shards(data_dir: Path) -> list:
     """写三源原始文件并 rebuild;返回源实例(进程内注入 registry 用)。"""
     from ipdb._sources.danmeuk_tor import DanMeUkTorSource

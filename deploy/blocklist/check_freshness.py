@@ -74,11 +74,13 @@ def _status_doc(path: Path) -> tuple[dict | None, str]:
         return None, f"status.json 读不到({e.strerror or e})"
     try:
         doc = json.loads(raw)
-    except (json.JSONDecodeError, AttributeError):
+    except json.JSONDecodeError:
         return None, "status.json JSON 解析不了"
     if not isinstance(doc, dict):
         return None, "status.json 不是个对象"
-    return doc, f"上次尝试 {doc.get('last_attempt', {}).get('started_at')}"
+    last = doc.get("last_attempt")
+    last = last if isinstance(last, dict) else {}
+    return doc, f"上次尝试 {last.get('started_at') or '无'}"
 
 
 def _iso_age_h(value, now: datetime) -> float | None:
@@ -162,7 +164,8 @@ def _stale_reason(doc: dict | None, note: str, max_age_h: float,
     的形态就是产物残缺,宁误报不漏报)。"""
     if doc is None:
         return note
-    last = doc.get("last_attempt") or {}
+    last = doc.get("last_attempt")
+    last = last if isinstance(last, dict) else {}
     if last.get("error"):
         return f"上一轮失败:{str(last['error'])[:200]}"
     if not doc.get("available"):

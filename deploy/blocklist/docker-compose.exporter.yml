@@ -4,6 +4,7 @@ services:
     image: ipradar:latest
     user: "10001:10001"
     profiles: ["export"]
+    network_mode: none          # 扫描不外联;免得 compose run 留下默认桥接网
     mem_limit: 320m
     restart: "no"
     init: true

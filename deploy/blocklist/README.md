@@ -14,7 +14,8 @@
 3. **scan** — 按键序扫全部启用源(减私源),每个单元一行,12 列契约。
 4. **geo** — 给全部恶意单地址行补 ASN / 国家:先拿前 2000 行探速度,
    预计超过 90 分钟整份不补(skipped/over_budget);补值按 rowid 分批,
-   跑过预算停(partial)。网段行、可疑行不补。
+   跑过预算停(partial)。网段行、可疑行不补。表里 `asn` / `country`
+   为 NULL = 没查(网段行、可疑行);空串 = 查了没值。
 5. **verify** — 抽前 10000 个恶意单地址行,用完整查询逐列核对判定五列,
    不一致就停(扫描期间源被重建的按观测比跳过)。
 6. **index** — 建 `units_rank` 部分索引(下载排序不用临时排序)。
@@ -55,8 +56,12 @@
    --profile export config -q`;容器里确认引擎模块在:
    `docker run --rm ipradar:latest python -c "import ipdb._scan,
    ipdb._units_export"`。
-2. (可选,先量速度)探速:`python deploy/blocklist/generate_blocklist.py
-   --geo-probe-only --probe-ips <文件>`(文件一行一个地址;不建表)。
+2. (可选,先量速度)探速——容器里跑(引擎依赖只在镜像里,宿主机
+   python 没有):探速文件放 `deploy/blocklist/` 下,经 `.:/repo:ro`
+   进容器。`docker compose -f deploy/blocklist/docker-compose.exporter.yml
+   --profile export run --rm blocklist-exporter /repo/generate_blocklist.py
+   --engine-path /app/backend --data-dir /app/data --geo-probe-only
+   --probe-ips /repo/<文件>`(文件一行一个地址;不建表)。
 3. 手动跑一轮:`systemctl start ipradar-blocklist-scan.service`,
    看数据卷 `blocklist-units/status.json` 是否 `available: true`。
 4. 四个单元拷到 `/etc/systemd/system/`,`systemctl daemon-reload`,
@@ -73,6 +78,12 @@
 |---|---|---|
 | `IPRADAR_DATA_VOLUME` | `ip-lookup-tool_ipradar-data` | compose 数据卷名;`check_freshness.py --status` 缺省也经它取挂载点 |
 | `IP_RADAR_ALERT_URLS` | (无) | apprise 告警 URL,写宿主机 `/etc/ipradar-blocklist-alert.env` |
+
+## 脚本来源
+
+`scan_units.py` 来自 steponeerror/ip-radar-blocklist origin/main
+`bb3b4f776606255472dcc89c6e6b34cad40aceb6` 的 `scripts/scan_units.py`,
+只改头注、一行注释、删 `sources=`(量测模式的死开关,随公开仓退役)。
 
 ## 内存红线
 

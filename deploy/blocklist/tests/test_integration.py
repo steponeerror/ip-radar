@@ -25,7 +25,7 @@ import scan_units as su              # noqa: E402
 
 from conftest import (ASOF, BLOCKLIST_DIR, ENGINE_BACKEND,  # noqa: E402
                       MALICIOUS_TOTAL, SINGLE_MALICIOUS_POOL, TURRIS_ROWS,
-                      UNIVERSE_TOTAL)
+                      UNIVERSE_TOTAL, _args)
 
 CLI = BLOCKLIST_DIR / "generate_blocklist.py"
 
@@ -153,18 +153,6 @@ def _geo_source_registered(engine_env):
     return inst
 
 
-def _args(units_dir, data_dir=None, **overrides):
-    """最小 argparse.Namespace(run_pipeline 直接吃)。"""
-    import argparse
-    base = dict(engine_path=ENGINE_BACKEND,
-                data_dir=Path(data_dir or "unused"),
-                units_dir=Path(units_dir), asof=ASOF, max_rss_mb=256,
-                keep_days=7, max_bytes=None, geo_probe=2000,
-                geo_budget_min=90.0, geo_probe_only=False, probe_ips=None)
-    base.update(overrides)
-    return argparse.Namespace(**base)
-
-
 def _status(units_dir):
     return json.loads(
         (Path(units_dir) / "status.json").read_text(encoding="utf-8"))
@@ -202,7 +190,7 @@ def test_cli_end_to_end_publishes_table_and_status(engine_env, tmp_path):
     # 子进程里 registry 装的是全部源类(引擎导入即注册,不看数据目录
     # 有没有文件),geo 名单非空 → 补值段真跑:这些夹具 IP 在空引擎里
     # 查不到任何东西,判定核对走「证据全部来自被重建源」的观测比,
-    # asn/country 保持空。兿 4 行计 filled,值是空。
+    # asn/country 保持空。4 行计 filled,值是空。
     geo = status["table"]["geo"]
     assert geo["state"] == "filled"
     assert geo["filled"] == counts["malicious_single_ip"]
@@ -367,6 +355,61 @@ def test_zero_units_refuses_to_publish(tmp_path):
     assert not list(units_dir.glob("units-*.db"))
 
 
+# ── 测试 8b:开跑即写「正在扫」状态(review-2145 F4,主会话选 a)──
+
+def test_second_round_writes_started_status_before_scan(engine_env,
+                                                        tmp_path,
+                                                        monkeypatch):
+    units_dir = tmp_path / "blocklist-units"
+    assert _run_geo_round(units_dir, engine_env) == 0
+    first = _status(units_dir)
+    assert first["last_attempt"]["finished_at"] is not None
+
+    def boom(data_dir, db, **kwargs):
+        raise su.ScanUnitsError("第二轮炸了")
+
+    # 失败轮收尾还会再写一份失败状态,盘上只剩它;开跑那份要从写缝里抓
+    real = gb._write_status_file
+    writes = []
+
+    def spy(units_dir_, payload, **kw):
+        writes.append(json.loads(json.dumps(payload)))
+        return real(units_dir_, payload, **kw)
+
+    monkeypatch.setattr(gb, "_write_status_file", spy)
+    rc = gb.run_pipeline(_args(units_dir, engine_env["data_dir"]),
+                         scan_fn=boom)
+    assert rc == 1
+    # 第一份 = 开跑即写:finished_at 空、ok 空、卡在 scan 阶段、表沿上一轮
+    started = writes[0]["last_attempt"]
+    assert started["finished_at"] is None
+    assert started["ok"] is None
+    assert started["stage"] == "scan"
+    assert started["error"] is None
+    assert writes[0]["table"] == first["table"]
+    # 收尾那份失败状态:第二轮的 started_at、表仍是第一轮的
+    status = _status(units_dir)
+    last = status["last_attempt"]
+    assert last["started_at"] >= first["last_attempt"]["started_at"]
+    assert last["ok"] is False
+    assert status["table"] == first["table"]      # 沿用第一轮的表
+
+
+# ── 测试 8c:staging 失败(引擎导入不到)也把状态写上盘(F5)──
+
+def test_failed_staging_writes_status_without_engine(engine_env, tmp_path):
+    units_dir = tmp_path / "blocklist-units"
+    empty = tmp_path / "empty-engine"
+    empty.mkdir()
+    proc = _run_cli("--engine-path", str(empty),
+                    "--data-dir", engine_env["data_dir"],
+                    "--units-dir", units_dir, "--asof", str(int(ASOF)))
+    assert proc.returncode == 1, f"stderr:\n{proc.stderr[-4000:]}"
+    status = _status(units_dir)
+    assert status["error"].startswith("[staging]")
+    assert status["last_attempt"]["ok"] is False
+
+
 # ── 测试 9:地理探测与预算(进程内,lookup_fn 注入)──
 
 _MALICIOUS_SINGLE = [
@@ -381,7 +424,7 @@ _CIDR_AND_SUSPICIOUS = [
 ]
 
 
-def _run_geo_round(units_dir, engine_env, **overrides):
+def _run_geo_round(units_dir, engine_env, lookup_fn=None, **overrides):
     rows = [tuple(r) for r in _MALICIOUS_SINGLE + _CIDR_AND_SUSPICIOUS]
     rows_by_ip = {
         r[0]: _canned_row(r, asn=f"AS{i}", country=f"C{i}")
@@ -390,13 +433,13 @@ def _run_geo_round(units_dir, engine_env, **overrides):
     overrides.setdefault("geo_probe", 2)     # 探速只取 2 行,快
     return gb.run_pipeline(
         _args(units_dir, engine_env["data_dir"], **overrides),
-        scan_fn=_fake_scan(rows), lookup_fn=_fake_lookup(rows_by_ip))
+        scan_fn=_fake_scan(rows),
+        lookup_fn=lookup_fn or _fake_lookup(rows_by_ip))
 
 
 def test_geo_over_budget_skips_the_whole_fill(engine_env, tmp_path):
     import time as _time
     units_dir = tmp_path / "blocklist-units"
-    rows = [tuple(r) for r in _MALICIOUS_SINGLE + _CIDR_AND_SUSPICIOUS]
     rows_by_ip = {
         r[0]: _canned_row(r, asn=f"AS{i}", country=f"C{i}")
         for i, r in enumerate(_MALICIOUS_SINGLE)}
@@ -406,12 +449,8 @@ def test_geo_over_budget_skips_the_whole_fill(engine_env, tmp_path):
         _time.sleep(0.02)      # 探速段拖慢:预计分钟 > 预算 → 整份不补
         return base(ip, allowed_sources=allowed_sources, asof=asof)
 
-    _geo_source_registered(engine_env)
-    rc = gb.run_pipeline(
-        _args(units_dir, engine_env["data_dir"], geo_probe=2,
-              geo_budget_min=0.001),
-        scan_fn=_fake_scan(rows), lookup_fn=slow_lookup)
-
+    rc = _run_geo_round(units_dir, engine_env, lookup_fn=slow_lookup,
+                        geo_budget_min=0.001)
     assert rc == 0
     status = _status(units_dir)
     geo = status["table"]["geo"]
@@ -495,6 +534,19 @@ def test_geo_time_gate_stops_mid_fill_as_partial(engine_env, tmp_path):
 
 
 # ── 测试 11:--geo-probe-only ──
+
+def test_probe_only_mode_does_not_require_units_dir():
+    # review-2145 F3 / OCR-2145-3:探速模式不碰表目录,--units-dir 不该挡路
+    args = gb._parse_args(["--data-dir", "x", "--geo-probe-only",
+                           "--probe-ips", "ips.txt"])
+    assert args.units_dir is None
+
+
+def test_non_probe_mode_still_requires_units_dir(capsys):
+    with pytest.raises(SystemExit) as ei:
+        gb._parse_args(["--data-dir", "x"])
+    assert ei.value.code == 2          # argparse 用法错
+
 
 def test_geo_probe_only_measures_without_writing(engine_env, tmp_path,
                                                  capsys):
