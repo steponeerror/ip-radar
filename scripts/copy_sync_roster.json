@@ -361,7 +361,7 @@
         "fix": "英文手册转述句需引用现空态文案"
       }
     ],
-    "note": "关系段空态句:#1246(5ec1ad137)把 0 结果空态统一为「未查询到关联数据」,\ncontrast 自检等待串漏同步,7971ee34e(#1249)单独一刀修;手册转述第三处\n(doc/MANUAL*.md:130)同样漏,review-report-1249.md:29 P2-2 点名,已补齐。"
+    "note": "关系段空态句:#1246(5ec1ad137)把 0 结果空态统一为「未查询到关联数据」,\ncontrast 自检等待串漏同步,7971ee34e(#1249)单独一刀修;手册转述第三处\n(doc/MANUAL*.md 关系段一节)同样漏,review-report-1249 的 P2-2 点名,已补齐。"
   },
   {
     "id": "relations-note",
@@ -503,7 +503,7 @@
         "fix": "OpsPendingSection.test.tsx 后果句断言片段须仍是现 en 文案的子串"
       }
     ],
-    "note": "closeRecovered 后果句:#1247 P2-3 的当面。测试断言只钉英文片段\n(/only closes the tickets/ 与 /does NOT disable sources/ 都在后果句 en\n文案里,OpsPendingSection.test.tsx:174-175;review-1254 P2-7 顺手登记);\nliteral 短语先对账「仍是 en 现文案子串」。确认句(confirm)不登记:test\n断言没有它的片段;措辞(#1247 P2-3「范围说大」)已由所有者裁决\n(correct 第二刀 T2 附加件,2026-12-17 grill Q6):en 确认句改为\n\"This closes the active download_failure / staleness items whose source\nhas recovered …\",机械门不拦判断题(#1247 正文)。"
+    "note": "closeRecovered 后果句:#1247 P2-3 的当面。测试断言只钉英文片段\n(/only closes the tickets/ 与 /does NOT disable sources/ 都在后果句 en\n文案里,OpsPendingSection.test.tsx 的后果句断言;review-1254 P2-7 顺手登记);\nliteral 短语先对账「仍是 en 现文案子串」。确认句(confirm)不登记:test\n断言没有它的片段;措辞(#1247 P2-3「范围说大」)已由所有者裁决\n(correct 第二刀 T2 附加件,2026-12-17 grill Q6):en 确认句改为\n\"This closes the active download_failure / staleness items whose source\nhas recovered …\",机械门不拦判断题(#1247 正文)。"
   },
   {
     "id": "ops-card-ask-title",
