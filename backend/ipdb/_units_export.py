@@ -241,3 +241,141 @@ def result_source_names(path, filters):
         return sorted(names)
     finally:
         conn.close()
+
+
+# ── 文件头与署名(数据只从源登记表取,不写第二份静态表)───────
+
+_NO_ATTRIBUTION_SUFFIX = " (no attribution recorded for this source)"
+
+
+def attribution_entries(names):
+    """每个源一条 {source, name, url, data_license, text};数据取
+    _registry.default.find_source 的 attribution / data_license 类声明
+    (与查询结果 CSV 署名行、STIX 署名同一出处)。源不在登记表或缺
+    name / url 的,name 给占位文案,其余 None。"""
+    entries = []
+    for name in names:
+        entry = {"source": name, "name": None, "url": None,
+                 "data_license": None, "text": None}
+        src = _registry.find_source(name)
+        attr = getattr(src, "attribution", None) if src is not None else None
+        if src is not None and isinstance(attr, dict) \
+                and attr.get("name") and attr.get("url"):
+            entry["name"] = attr["name"]
+            entry["url"] = attr["url"]
+            entry["data_license"] = getattr(src, "data_license", None)
+            entry["text"] = attr.get("text")
+        else:
+            entry["name"] = f"{name}{_NO_ATTRIBUTION_SUFFIX}"
+        entries.append(entry)
+    return entries
+
+
+def header_lines(*, kind, table_date, generated_at, filters_text, names):
+    """文件头各行(正文不带 #,txt 加 # 前缀是 U2 的事):表日期和
+    扫描时间窗、自用声明(中英各一行)、筛选条件、逐源署名段
+    (格式照公开仓 emit_tiers._attribution_line)。"""
+    lines = [
+        f"ipradar {kind} export",
+        f"table_date: {table_date}",
+        f"generated_at: {generated_at}",
+        SELF_USE_ZH,
+        SELF_USE_EN,
+        f"filters: {filters_text}",
+    ]
+    for e in attribution_entries(names):
+        lines.append(f"Source: {e['name']}")
+        if e["url"]:
+            lines.append(e["url"])
+        if e["data_license"]:
+            lines.append(f"License: {e['data_license']}")
+        if e["text"]:
+            lines.append(e["text"])
+    return lines
+
+
+def csv_header_rows(lines, columns=12):
+    """文件头各行 → csv 行:第一列是内容,其余补空到 columns 列
+    (同公开仓旧档位 csv 把署名行补到表头列数的做法)。"""
+    return [[line] + [""] * (columns - 1) for line in lines]
+
+
+# ── 键清单遍历 ──────────────────────────────────────────
+
+_HASH_PREFIXES = ("md5:", "sha1:", "sha256:", "sha512:")
+
+
+def classify_key(canonical):
+    """规范键的形状定死(_keys.py):http(s):// 开头 = url;摘要前缀开头
+    = hash;其余 = domain。按开头判断,不再跑一遍 recognize。"""
+    if canonical.startswith(("http://", "https://")):
+        return "url"
+    if canonical.startswith(_HASH_PREFIXES):
+        return "hash"
+    return "domain"
+
+
+def iter_keys(key_type, sources):
+    """逐源经 _strkeys.iter_canonical_keys 流式产出规范键,用 classify_key
+    按键型过滤;不攒数据。调用方(U2)先对源名核 key_source_names。"""
+    for name in sources:
+        src = _registry.find_source(name)
+        if src is None:
+            raise ValueError(f"unknown source: {name}")
+        for key in _strkeys.iter_canonical_keys(src.keys_base):
+            if classify_key(key) == key_type:
+                yield key
+
+
+# ── 源名单(启用、非私源;词表只从源类声明取)──────────────
+
+def _export_eligible_sources():
+    private = _registry.private_source_names()
+    return [s for s in _registry.enabled_sources()
+            if s.name not in private]
+
+
+def valid_classes():
+    """启用、非私源、category == threat 的源声明的 classification_type
+    取值,排序去重。"""
+    return sorted({s.classification_type
+                   for s in _export_eligible_sources()
+                   if getattr(s, "category", None) == "threat"
+                   and getattr(s, "classification_type", None)})
+
+
+def threat_source_names():
+    return sorted(s.name for s in _export_eligible_sources()
+                  if getattr(s, "category", None) == "threat"
+                  and getattr(s, "classification_type", None))
+
+
+def key_source_names(key_type):
+    return sorted(s.name for s in _export_eligible_sources()
+                  if key_type in getattr(s, "key_types", ()))
+
+
+def geo_source_names():
+    """fields 含 asn 或 country_code 的启用非私源(U1b 补国家 / ASN 用)。"""
+    return sorted(s.name for s in _export_eligible_sources()
+                  if any(f in getattr(s, "fields", ())
+                         for f in ("asn", "country_code")))
+
+
+# ── 导出互斥(同进程同一时刻一个;U2 拿不到回 429)─────────
+
+class ExportBusy(RuntimeError):
+    """已有一个导出在进行。"""
+
+
+_slot_lock = threading.Lock()
+
+
+@contextmanager
+def export_slot():
+    if not _slot_lock.acquire(blocking=False):
+        raise ExportBusy("another export is already running")
+    try:
+        yield
+    finally:
+        _slot_lock.release()

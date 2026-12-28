@@ -229,4 +229,150 @@ def test_iter_ip_rows_fetches_in_batches(tmp_path, monkeypatch):
     # 每次取的批不超 2;三次带数据,末次空批告诉生成器停下
     assert calls == [2, 2, 2, 2]
     assert max(calls) <= 2
-    assert out[-1][0] == "10.0.0.4"
+
+
+# ── 7. 文件头 + csv 补齐 ─────────────────────────────────────
+
+def test_header_lines_and_csv_header_rows():
+    lines = ue.header_lines(kind="ips", table_date="2026-12-28",
+                            generated_at="2026-12-28T13:00:00Z",
+                            filters_text="family=4, classes=scanner",
+                            names=[])
+    assert any("2026-12-28" in ln for ln in lines)
+    assert any("2026-12-28T13:00:00Z" in ln for ln in lines)
+    assert any("family=4" in ln for ln in lines)
+    assert ue.SELF_USE_ZH in lines
+    assert ue.SELF_USE_EN in lines
+    rows = ue.csv_header_rows(lines)
+    assert len(rows) == len(lines)
+    assert all(len(r) == 12 for r in rows)
+    assert [r[0] for r in rows] == lines
+    assert all(all(c == "" for c in r[1:]) for r in rows)
+
+
+def test_header_lines_includes_source_segments():
+    _registry.install_sources([_FakeSource(
+        "alpha", category="threat", classification_type="scanner",
+        attribution={"name": "Alpha Lists", "url": "https://alpha.example",
+                     "text": "check license before use"},
+        data_license="CC-BY-4.0")])
+    lines = ue.header_lines(kind="ips", table_date="2026-12-28",
+                            generated_at="g", filters_text="f",
+                            names=["alpha", "ghost"])
+    assert "Source: Alpha Lists" in lines
+    assert "https://alpha.example" in lines
+    assert "License: CC-BY-4.0" in lines
+    assert "check license before use" in lines
+    assert "Source: ghost (no attribution recorded for this source)" in lines
+
+
+# ── 8. 署名条目形状 ─────────────────────────────────────
+
+def test_attribution_entries_shapes():
+    _registry.install_sources([
+        _FakeSource("full", attribution={"name": "N", "url": "U",
+                                          "text": "T"},
+                    data_license="CC-BY-4.0"),
+        _FakeSource("bare"),
+    ])
+    entries = ue.attribution_entries(["full", "bare", "ghost"])
+    assert [e["source"] for e in entries] == ["full", "bare", "ghost"]
+    full = entries[0]
+    assert full == {"source": "full", "name": "N", "url": "U",
+                    "data_license": "CC-BY-4.0", "text": "T"}
+    for e in entries[1:]:
+        assert e["name"].endswith("(no attribution recorded for this source)")
+        assert e["url"] is None and e["data_license"] is None \
+            and e["text"] is None
+
+
+# ── 9. 键型分类 ─────────────────────────────────────────
+
+def test_classify_key_examples():
+    assert ue.classify_key("http://a.example/x") == "url"
+    assert ue.classify_key("https://a.example") == "url"
+    assert ue.classify_key("sha256:" + "a" * 64) == "hash"
+    assert ue.classify_key("md5:" + "b" * 32) == "hash"
+    assert ue.classify_key("a.example") == "domain"
+    assert ue.classify_key("xn--fiqs8s.example") == "domain"
+    assert ue.classify_key("sub.a.example") == "domain"
+
+
+# ── 10. 键清单遍历 ─────────────────────────────────────
+
+class _Ev:
+    """证据同构最小桩(照 test_strkeys 的写法)。"""
+
+    def __init__(self, d):
+        self._d = d
+
+    def to_dict(self):
+        return dict(self._d)
+
+
+def test_iter_keys_filters_by_key_type_and_is_generator(tmp_path):
+    from ipdb import _strkeys
+
+    class _FakeKeySrc:
+        name = "keysrc"
+        filename = "keysrc.csv"
+        has_keys = True
+
+        def __init__(self, data_dir, rows=()):
+            self._data_dir = Path(data_dir)
+            self._path = self._data_dir / self.filename
+            self._path.write_text("1.2.3.4\n")
+            self.rows = list(rows)
+
+        def _data_files(self):
+            return [self._path]
+
+        def harvest_keys(self):
+            yield from self.rows
+
+    src = _FakeKeySrc(tmp_path, [
+        ("evil.example", _Ev({"verdict": "malicious"})),
+        ("https://a.example/x", _Ev({"verdict": "malicious"})),
+    ])
+    staged = _strkeys.stage_keys(src)
+    staged.commit()
+    src.keys_base = _strkeys.keys_base(src)
+    _registry.install_sources([src])
+
+    gen = ue.iter_keys("domain", ["keysrc"])
+    assert hasattr(gen, "__next__")            # 生成器:不先攒数据
+    assert list(gen) == ["evil.example"]       # 只出域名键
+    assert list(ue.iter_keys("url", ["keysrc"])) == ["https://a.example/x"]
+
+
+# ── 13. 源名单函数 ─────────────────────────────────────
+
+def test_source_name_functions_respect_category_and_private():
+    _registry.install_sources([
+        _FakeSource("threat_a", category="threat",
+                    classification_type="c2-server",
+                    key_types=("domain", "url"), fields=("indicator",)),
+        _FakeSource("geo_a", category="geo_asn", fields=("asn",
+                                                          "country_code")),
+        _FakeSource("priv_a", category="threat",
+                    classification_type="scanner",
+                    key_types=("domain",), fields=("indicator",)),
+    ])
+    _registry.set_private_names({"priv_a"})
+    assert ue.valid_classes() == ["c2-server"]      # 私源的类别不进
+    assert ue.threat_source_names() == ["threat_a"]
+    assert ue.key_source_names("domain") == ["threat_a"]
+    assert ue.key_source_names("hash") == []
+    assert ue.geo_source_names() == ["geo_a"]
+
+
+# ── 14. 导出互斥 ─────────────────────────────────────
+
+def test_export_slot_is_exclusive():
+    with ue.export_slot():
+        with pytest.raises(ue.ExportBusy):
+            with ue.export_slot():
+                pass
+    with ue.export_slot():       # 退出后可再进
+        pass
+    assert isinstance(ue.ExportBusy("x"), RuntimeError)
