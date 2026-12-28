@@ -677,8 +677,8 @@
 - `key_replay.py`:键集合逐源外排到磁盘、回放结果逐键落盘,`--snapshot` 的峰值常驻内存约 2.8 GB → 约 1 GB,匿名内存 187 MB;快照文件字节不变(#1996)
 - `key_replay.py`: key sets spill to disk and replay results stream into the snapshot file; peak resident memory ~2.8 GB → ~1 GB (anonymous 187 MB), snapshot bytes unchanged (#1996)
 ### Fixed 修复
-- **告警句里「上次归档失败」不再和「纪元落后」共用开头(#2128)**:`/api/db-status` 的 `_lag.json` 失败句改「哈希留档上次归档失败:…」,健康轮报告对应行同步换词;逐源纪元落后句不变。
-- "Archive-failed warning gets its own prefix (#2128)": the db-status `_lag.json` failure line now reads 「哈希留档上次归档失败:…」 and the health-round line follows; the per-source behind line is unchanged.
+- **告警句里「上次归档失败」不再和「纪元落后」共用开头(#2128)**:`/api/db-status` 的 `_lag.json` 失败句改「哈希留档上次归档失败:…」,健康轮报告对应行同步换词;逐源纪元落后句不变。新前缀一共落在六个文件里(后端字面量、两个后端测试、健康轮报告自己的那一行、两个 ops 测试),已登记进文案同步名单(`scripts/copy_sync_roster.json`),以后只改其中一处,文案同步门会红。
+- "Archive-failed warning gets its own prefix (#2128)": the db-status `_lag.json` failure line now reads 「哈希留档上次归档失败:…」 and the health-round line follows; the per-source behind line is unchanged. The new prefix lives in six files (the backend literal, two backend test files, the health-round line and two ops test files) and is registered in the copy-sync roster (`scripts/copy_sync_roster.json`), so changing only one of them turns the copy-sync gate red.
 - **重建后新库加载失败不再静默(#2116)**:主进程加载新库撞上「同一进程里环境已打开」时,先等旧环境的读者放手再重试,换纪元时主动放掉旧键库环境;仍失败时状态栏写明「新库加载失败,仍在用上一纪元」并列出源名,重建台账记下「已提交、主进程加载失败」。
 - "Reload failure after rebuild is no longer silent (#2116)": wait for old readers before retrying, drop stale key-store handles, and name affected sources in the status bar and rebuild log.
 - **geolite_city 落盘前多读第一条网络,拦下截头 mmdb(#2033)**:头部被截的件开得开、node_count 也对,此前能过校验落盘顶掉旧原始件;现在校验闭包试读第一条网络拒收,旧件保住,好件多约 0.03 毫秒。

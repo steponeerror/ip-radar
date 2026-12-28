@@ -99,6 +99,9 @@ EN_LOG_HEALTH = ("those hits do not produce access-log lines (4xx/5xx are still 
 # 测试断言与中文手册逐字跟它;英文手册单独一条。
 ZH_RELOAD_FAILED = ("新库加载失败,仍在用上一纪元")
 EN_RELOAD_FAILED = ("Reload failed, still serving the previous epoch")
+# #2128:db-status 留档归档失败登记句的前缀。backend/ipdb/_hashretention/_hook.py
+# 里的 f-string 字面量是唯一规范落点,测试断言与健康轮报告行逐字跟它。
+ZH_RETENTION_FAIL_PREFIX = "哈希留档上次归档失败"
 
 # #1651 加源流程 data_license 强制核对步的手册句(中英各一;#1578 同型双人组)。
 ZH_LICENSE_GATE = ("加源流程含强制的 data_license 核对步:许可不明不再作为拒收理由(2026-12-28 所有者裁),照常过其余各关;许可不明的源加进来时写 `unknown` 并开补证票")
@@ -161,7 +164,8 @@ _ROSTER_CONSTS = (
     "EN_SGITF_ROW", "SECOND_EDGE_ATTRIBUTION", "ZH_CRON_FAIL_ALERT",
     "ZH_DECL_SUFFIX", "ZH_LICENSE_GATE", "ZH_LOCALE", "ZH_LOG_HEALTH",
     "ZH_LOG_TS", "ZH_MANUAL_NOT_SUPPORTED", "ZH_MEM_BUDGET",
-    "ZH_MEM_BUDGET_README", "ZH_REDLINE", "ZH_RELOAD_FAILED", "ZH_SGITF_ATTR",
+    "ZH_MEM_BUDGET_README", "ZH_REDLINE", "ZH_RELOAD_FAILED", "ZH_RETENTION_FAIL_PREFIX",
+    "ZH_SGITF_ATTR",
     "ZH_SGITF_ROW",
 )
 
