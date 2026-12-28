@@ -221,7 +221,7 @@ def _materialize_ops_derived_files() -> None:
     _ops_rounds.materialize_derived_files_safe(logging.getLogger(__name__))
 
 
-def _ensure_refresh_scheduler() -> None:
+def _ensure_refresh_scheduler(_thread_start=None) -> None:
     """Start the background auto-refresh scheduler once per process.
 
     Mirrors _ensure_valve_sampler. Disabled entirely when
@@ -255,7 +255,10 @@ def _ensure_refresh_scheduler() -> None:
         interval=interval,
         on_scan=_on_scan,
         keys_rebuild_reason_of=keys_rebuild_reason)
-    _start_refresh_scheduler_thread(_refresh_scheduler, threading.Event())
+    # _thread_start:只给测试用的参数缝(私名 patch 基线只许降,#557);
+    # 缺省 None = 生产行为不变。
+    (_thread_start or _start_refresh_scheduler_thread)(
+        _refresh_scheduler, threading.Event())
     logging.getLogger(__name__).info(
         "auto-refresh scheduler started (interval=%ds)", interval)
 

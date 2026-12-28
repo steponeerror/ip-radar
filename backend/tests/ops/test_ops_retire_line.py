@@ -157,8 +157,40 @@ def test_idempotent_second_scan_no_double_open(mod, ops_env):
 
 # ══ 读失败 = 未知 ═══════════════════════════════════════════════════════
 
-def test_unreadable_db_skips_quietly(mod, ops_env, tmp_path, monkeypatch):
+def test_unreadable_db_skips_quietly(mod, ops_env, monkeypatch):
     """alerts.db 路径指向一个目录 → 连接必败:零写、不抛(未知不是清白)。"""
     monkeypatch.setenv("IP_RADAR_ALERTS_DB", str(ops_env))   # 目录,非文件
     mod.run_retire_line_detector([_src("x_src")], now=NOW)   # 不许抛
     assert _read_items(ops_env) == []
+
+
+# ══ 接线:scheduler 扫描并排调两个探测器(#2157) ═══════════════════════
+
+def test_on_scan_calls_both_detectors(mod, monkeypatch):
+    """_ensure_refresh_scheduler 装出的 on_scan 对同一份源列表
+    各调 run_staleness_detector 与 run_retire_line_detector 一次。"""
+    import startup
+
+    saved_sched = startup._refresh_scheduler
+    startup._refresh_scheduler = None
+    try:
+        # 线程起跑走参数缝(私名 patch 基线只许降,#557),不起真线程。
+        startup._ensure_refresh_scheduler(lambda sched, stop_ev: None)
+        on_scan = startup._refresh_scheduler._on_scan
+    finally:
+        startup._refresh_scheduler = saved_sched
+
+    calls = {"staleness": 0, "retire": 0}
+    import ipdb._ops_detectors as ops_detectors
+
+    def _fake_staleness(sources, now=None):
+        calls["staleness"] += 1
+
+    def _fake_retire(sources, now=None):
+        calls["retire"] += 1
+
+    monkeypatch.setattr(ops_detectors, "run_staleness_detector", _fake_staleness)
+    monkeypatch.setattr(ops_detectors, "run_retire_line_detector", _fake_retire)
+
+    on_scan([_src("x_src")])
+    assert calls == {"staleness": 1, "retire": 1}
