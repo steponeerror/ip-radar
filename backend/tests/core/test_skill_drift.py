@@ -196,9 +196,10 @@ def test_skill_code_references_resolve():
 
 
 def test_add_skill_closing_checklist_section():
-    """#2187(#2150 堆三):SKILL.md 必须有「加/撤源收尾人写清单」节,13 条与
+    """#2187(#2150 堆三):SKILL.md 必须有「加/撤源收尾人写清单」节,与
     设计稿堆三表(12 条)+ 名册节(堆一 #2180 过渡说明的下游,#25 写面票交付后
-    数字归 --fix)逐条对上;doc/SOURCE-ADMISSION.md 恰好两处引用(§3.3 撤源
+    数字归 --fix)逐条对上(R1 补的 PR 正文签核段与 README keyed 表两条编号
+    28/29 是清单自加,不回设计稿);doc/SOURCE-ADMISSION.md 恰好两处引用(§3.3 撤源
     视角、§1 准入流程尾加源视角)都指回这一节,不各抄一份(单一主人 =
     SKILL.md;主会话裁决 2026-12-29 三条)。"""
     text = (SKILLS / "add-intel-source" / "SKILL.md").read_text(encoding="utf-8")
@@ -210,7 +211,7 @@ def test_add_skill_closing_checklist_section():
         "backend/tests/source_infra/test_registry_roster.py",  # 设计 #2
         "incident_replay.py",                                  # 设计 #7
         "_LICENSE_DISABLED",                                   # 设计 #8
-        "_EXPORT_EXCLUDED_SOURCES",                            # 设计 #9
+        "_EXPORT_EXCLUDED_SOURCES",                            # 设计 #9 → 清单条 8(条 8 并了设计稿 8+9)
         "ops/pipeline-core/feeds.txt",                         # 设计 #13
         "refreeze.mjs",                                        # 设计 #14
         "keyless-rules.json",                                  # 设计 #15
@@ -219,9 +220,11 @@ def test_add_skill_closing_checklist_section():
         "说法级例外",                                          # 设计 #26
         "doc/CHANGELOG.md",                                    # 设计 #27
         "五处手工登记",                                        # Phase 4 ☐ 块指路
+        "四旋钮签核段",                                        # R1:PR 正文签核段(指路 Route A 第 5 步)
+        "key 共享关系",                                        # R1:README keyed 表
     ):
         assert anchor in section, f"#2187:收尾清单节缺条目锚:{anchor}"
-    for n in (1, 2, 7, 8, 9, 13, 14, 15, 18, 23, 25, 26, 27):
+    for n in (1, 2, 7, 8, 9, 13, 14, 15, 18, 23, 25, 26, 27, 28, 29):
         assert re.search(rf"^{n}\. ", section, re.M), \
             f"#2187:清单缺设计稿编号 {n} 的条目"
     doc = (REPO / "doc" / "SOURCE-ADMISSION.md").read_text(encoding="utf-8")

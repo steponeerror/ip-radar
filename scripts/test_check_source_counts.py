@@ -2438,10 +2438,17 @@ def test_fix_hand_checklist_disjoint_from_dynamic_report_surface():
 
 def test_fix_prints_fixed_hand_checklist_after_dynamic_list(tmp_path, capsys):
     """--fix 尾部在动态 [人手] 行之后追加固定人写收尾清单(提醒,不是判定;
-    完整清单单一主人在 .pi/skills/add-intel-source/SKILL.md 的收尾清单节)。"""
+    完整清单单一主人在 .pi/skills/add-intel-source/SKILL.md 的收尾清单节)。
+    照 test_pins_value_and_extra_rows_manual_only 造一行真 [人手](0.95→0.5),
+    钉顺序:最后一行 [人手] 在第一行 [人写] 之前(否则恒真,review-2189 R2)。"""
     root = _fixture_root(tmp_path)
-    assert csc.main(["--fix", "--root", str(root)]) == 0
+    _stale_pins(root)
+    p = root / _SNAP_REL
+    t = p.read_text(encoding="utf-8")
+    p.write_text(t.replace('"ipinfo_lite": 0.95', '"ipinfo_lite": 0.5'), encoding="utf-8")
+    assert csc.main(["--fix", "--root", str(root)]) == 1
     out = capsys.readouterr().out
     assert "人写收尾清单" in out, "#2187:--fix 尾部没打印固定人写收尾清单"
     assert f"[人写] {csc._HAND_CHECKLIST[0]}" in out
-    assert out.rfind("[人写]") > out.rfind("[人手]")
+    assert out.count("[人手]") > 0, "夹具没造出动态 [人手] 行,顺序断言空转"
+    assert out.rfind("[人手]") < out.find("[人写]"), out

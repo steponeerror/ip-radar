@@ -73,7 +73,7 @@ docker compose up -d
 | threatfox / urlhaus / malwarebazaar | `ABUSECH_AUTH_KEY`（三源共用） | <https://auth.abuse.ch/> 注册 Auth-Key；密钥在导出 URL 路径内，日志已打码 |
 | ransomware_live | `RANSOMWARE_LIVE_API_KEY` | <https://www.ransomware.live/my/> 免费申请；密钥只放请求头，永不进网址 |
 
-要加源或撤源？人写收尾清单（13 条）见 `add-intel-source` 技能的「加/撤源收尾人写清单」节；派生数字由 `python3 scripts/check_source_counts.py --fix` 写。
+要加源或撤源？人写收尾清单见 `add-intel-source` 技能的「加/撤源收尾人写清单」节；派生数字由 `python3 scripts/check_source_counts.py --fix` 写。
 
 npm/pip 下载慢（国内网络常见）——传镜像 build-args：
 
