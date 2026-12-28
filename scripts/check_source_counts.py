@@ -1989,7 +1989,10 @@ def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
             fixed += fix_doc(p, counts, rel)
         else:
             skipped_legs.append(rel)
-            print(f"[source-counts] 跳过(无文档仓) {rel}")
+            # OCR-2184-r1-1:docs/.git 在场而文件缺档时,「无文档仓」与事实
+            # 相反(真缺档红在 scan_repo 同句),按 _docs_is_repo 分开措辞。
+            why = "文档仓在场却缺档" if _docs_is_repo(root) else "无文档仓"
+            print(f"[source-counts] 跳过({why}) {rel}")
     # 声明源补行腿(#1796):仓内声明缺手册附录行就补;other 类/署名缺 → 人手。
     # 声明原文这里自己读(评审 P2-3:不进 counts,免得 --json 多键);python_names
     # 传空集——与 Python 源的重名 derive_counts 已经 fail-loud 拦过,这里再拦会
@@ -2030,7 +2033,7 @@ def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     print(f"[source-counts] FIX — 改写 {len(fixed)} 处;"
           f"人手待办 {len(manual) + len(scan_errors)} 处"
           + (f";跳过 {len(skipped_legs)} 腿({', '.join(skipped_legs)}"
-             f"——无文档仓)" if skipped_legs else ""))
+             f"——文件不在场)" if skipped_legs else ""))
     for e in manual:
         print(f"[source-counts] [人手] {e}")
     for e in scan_errors:
