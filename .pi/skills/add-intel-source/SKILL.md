@@ -421,8 +421,9 @@ plain per-line IP list compiles into). IP lists with parse options and
 csv sources with thresholds also go by declaration now: the exemplars are
 `backend/ipdb/sources.d/hookzof.yaml` (`split_on` + `evidence`) and
 `backend/ipdb/sources.d/ipsum.yaml` (`csv` + `min` gate). To see what an
-override looks like, read `tor_exits.py` (IpListSource — it strips a
-per-line timestamp, which a declaration cannot express, so it stays
+override looks like, consult the 存量源留代码名册 in
+`backend/ipdb/sources.d/README.md` (e.g. the `tor_exits` source, which
+strips a per-line timestamp that a declaration cannot express, so it stays
 hand-written; the former exemplar `myip_ms.py` was retired #1802,
 2026-12-28); a new source of
 that shape goes Route A (upgrading one of

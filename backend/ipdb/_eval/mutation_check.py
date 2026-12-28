@@ -61,9 +61,9 @@ _N_BD = 200
 
 # 无读数门(票面已知):理由与契约表 consistency-c2-idempotent 行同口径
 _C2_NO_READING = (
-    "现行载体 = scripts/c2_predicate_gates.py 一次性脚本(#192 时代):"
-    "写路径(cp -a 主检出数据面 + rebuild)+ 硬编码绝对路径,不可作沙箱"
-    "只读注入面;前提过期(票尾已知)→ 本轮无读数,常驻化待人裁")
+    "原一次性脚本 scripts/c2_predicate_gates.py 已随 #2180 删除(#192/ADR 0009 "
+    "历史闸,迁移腿前提过期恒红);位等价/版本戳消融判定现无常驻载体 → "
+    "本轮无读数,常驻化待人裁")
 _GOLDEN_NO_READING = (
     "golden 对拍门 = ops/pipeline-core JS 面(原 run-golden.mjs 字节等价基线;"
     "#559 票 C 退役,无承接——字节等价基线随 #559 退役(2026-11-29 裁决:"

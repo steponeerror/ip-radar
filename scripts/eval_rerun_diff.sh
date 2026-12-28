@@ -26,7 +26,7 @@
 set -uo pipefail
 
 SEED="20261202"
-SRCS="rir_abuse rir_org dbip_city geolite_city caida_asorg cn_isp gaoyifan_china_operator_ip ipinfo_lite metowolf_iplist misakaio_chnroutes2 rir_delegated abuseipdb spamhaus"
+SRCS=""
 BASE_SHA=""
 OUT=""
 
@@ -67,6 +67,26 @@ mkdir -p "$OUT/old" "$OUT/new"
 CUR="$(git rev-parse --show-toplevel)"
 NEW_BACKEND="$(cd "$CUR/backend" && pwd)"
 OLD_BACKEND="$BASE_WT/backend"
+
+# 缺省源清单现算(#2180):登记表静态派生公开源名;路径指向当前仓树,
+# worktree 里跑也取本树的登记面(解释器仍是主检出 venv 的 $PY,静态遍历
+# 不 import ipdb,不受两侧仓树差异影响)。
+if [ -z "$SRCS" ]; then
+  SRCS="$("$PY" - "$CUR" <<'PYEOF'
+import sys
+from pathlib import Path
+repo = Path(sys.argv[1])
+sys.path.insert(0, str(repo / "scripts"))
+from check_source_counts import derive_counts
+c = derive_counts(
+    sources_dir=repo / "backend/ipdb/_sources",
+    tokens_path=repo / "backend/ipdb/_tokens.py",
+    declarations_dir=repo / "backend/ipdb/sources.d")
+print(" ".join(c["public_names"]))
+PYEOF
+)" || { echo "FATAL: 源清单现算失败(登记表遍历红,见 check_source_counts.py)" >&2; exit 1; }
+  echo "==> 缺省源清单(现算 $(printf '%s\n' "$SRCS" | wc -w) 个公开源;--sources 可覆盖)"
+fi
 
 for side in old new; do
   if [ "$side" = old ]; then B="$OLD_BACKEND"; else B="$NEW_BACKEND"; fi

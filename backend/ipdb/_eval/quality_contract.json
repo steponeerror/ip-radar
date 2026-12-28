@@ -50,13 +50,13 @@
       "metric": "c2 物化谓词双门①重建幂等:代码未变时连续两次 rebuild 第二次零副作用(sidecar/纪元目录逐字节同、mtime 同、纪元号不动)",
       "oracle": {
         "kind": "none",
-        "reason": "现行载体 = scripts/c2_predicate_gates.py 一次性脚本(#192 时代):写路径(cp -a 数据面 + rebuild)且硬编码绝对路径、迁移腿前提过期恒红,不可作只读月轮 oracle;常驻化/前提更新待人裁后再升 subprocess 行"
+        "reason": "原一次性脚本 scripts/c2_predicate_gates.py 已随 #2180 删除(写路径(cp -a 数据面 + rebuild)且硬编码绝对路径、迁移腿前提过期恒红,不可作只读月轮 oracle);常驻化/前提更新待人裁后再升 subprocess 行"
       },
       "expectation": "有读数时:第二次 rebuild 零副作用(位等价);当前无读数(理由见 oracle.reason,报告单显形不留哑字段)",
       "verdict": "gate",
       "track": "baseline",
       "trigger": "change",
-      "provenance": "ADR 0021 决策1; ADR 0009; #192; scripts/c2_predicate_gates.py; docs/notes/quality-tools-research-2026-11-15.md(蜕变关系族)"
+      "provenance": "ADR 0021 决策1; ADR 0009; #192; scripts/c2_predicate_gates.py(removed in #2180); docs/notes/quality-tools-research-2026-11-15.md(蜕变关系族)"
     },
     {
       "id": "recall-positive-anchors",
