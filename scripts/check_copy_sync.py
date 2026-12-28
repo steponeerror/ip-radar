@@ -1385,14 +1385,27 @@ ROSTER: list[dict[str, Any]] = [
         ],
     },
     # #2135 U3:「仅限自用,不要再分发」页面声明(locale 键 export.selfUse;
-    # 后端导出文件头同句在 backend/ipdb/_units_export.py,该文件属 U1a 分支,
-    # 待其合入后补登记镜像落点)
+    # 后端导出文件头同句在 backend/ipdb/_units_export.py 的 SELF_USE_ZH)
     {
         "id": "admin-export-self-use",
-        "why": "#2135 U3:导出页自用声明(双语 locale;后端文件头镜像待 U1a 合入后补)",
+        "why": "#2135 U3:导出页自用声明(双语 locale + 后端文件头 SELF_USE_ZH 同句)",
         "canonical": {"path": ZH_LOCALE, "key": "export.selfUse"},
         "mirrors": [
             {"path": EN_LOCALE, "policy": "same-key", "key": "export.selfUse"},
+            {"path": "backend/ipdb/_units_export.py", "policy": "literal",
+             "text": "仅限自用,不要再分发"},
+        ],
+    },
+    # #2135 U2/U3:无表 404 文案(locale 键 export.noTable 带句号;后端
+    # _NO_TABLE_MSG 不带句号,literal 登记公共子串对齐)
+    {
+        "id": "admin-export-no-table",
+        "why": "#2135 U2/U3:导出无表 404 文案(zh locale 与后端 _NO_TABLE_MSG 同句)",
+        "canonical": {"path": ZH_LOCALE, "key": "export.noTable"},
+        "mirrors": [
+            {"path": EN_LOCALE, "policy": "same-key", "key": "export.noTable"},
+            {"path": "backend/routers/export.py", "policy": "literal",
+             "text": "还没有扫描出来的表"},
         ],
     },
     # #1667:哈希结论第四词 hashConclusion.suspicious(locale 键 + 前端测试

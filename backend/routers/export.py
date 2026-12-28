@@ -203,6 +203,9 @@ class _SlotRelease:
         self._lock = threading.Lock()
         self._done = False
 
+    def acquire(self):
+        self._slot_cm.__enter__()
+
     def release(self):
         with self._lock:
             if self._done:
@@ -220,9 +223,9 @@ def _run_locked(rel, gen):
 
 
 class _SlotStreamingResponse(StreamingResponse):
-    """带槽释放的流响应:客户端在响应开始前断开时生成器没启动、
-    finally 不执行,靠 __call__ 的 finally 兜底(uvicorn 2.3 的
-    receive() 已断开时直接返回 disconnect,stream_response 一步不跑)。"""
+    """带槽释放的流响应:客户端在响应开始前断开时,请求在第一个检查点
+    就被取消,生成器没启动、finally 不执行,靠 __call__ 的 finally 兜底
+    (uvicorn 2.3 的 receive() 已断开时直接返回 disconnect)。"""
 
     def __init__(self, rel, *args, **kwargs):
         self._rel = rel
@@ -242,7 +245,7 @@ def _acquire_slot():
     的 429 分支)。"""
     rel = _SlotRelease(ue.export_slot())
     try:
-        rel._slot_cm.__enter__()
+        rel.acquire()
     except ue.ExportBusy:
         raise HTTPException(429, _BUSY_MSG, headers={"Retry-After": "30"})
     return rel
@@ -262,7 +265,7 @@ def _scan_window(status):
 
 
 def _ip_stream(path, filters, table_date, fmt, scan_window=None):
-    """构造 IP 清单流;互斥槽拿不到回 429,拿到后由流收尾释放。"""
+    """构造 IP 清单流;互斥槽由调用方拿和放。"""
     names = ue.result_source_names(path, filters)
     header_lines = ue.header_lines(
         kind="ips", table_date=table_date,
@@ -315,14 +318,14 @@ def export_ips(filters: dict = Depends(ip_filters),
     status, path, date = _require_table()
     _geo_gate(status, filters)
     rel = _acquire_slot()
-    try:   # 拿到槽之后的同步工作抛异常也必须放槽(P1-1 第 1 条路)
+    try:   # 拿到槽之后的同步工作、响应构造抛异常也必须放槽(P1-1 第 1 条路)
         media_type, filename, gen = _ip_stream(path, filters, date, format,
                                                scan_window=_scan_window(status))
+        return _stream_response(rel, gen, media_type=media_type,
+                                filename=filename)
     except BaseException:
         rel.release()
         raise
-    return _stream_response(rel, gen, media_type=media_type,
-                            filename=filename)
 
 
 @router.get("/api/admin/export/keys", responses={
@@ -347,17 +350,17 @@ def export_keys(
         raise HTTPException(422, "sources is required (at least one)")
     _check_vocab("sources", sources, valid, "键清单来源名")
     rel = _acquire_slot()
-    try:   # 同 export_ips:拿到槽后的同步工作抛异常也放槽
+    try:   # 同 export_ips:拿到槽后的同步工作、响应构造抛异常也放槽
         names = sorted(set(sources))   # 算一遍,文件头与遍历共用
         filters_text = f"key_type={key_type},sources={','.join(sources)}"
         header_lines = ue.header_lines(
             kind="keys", table_date=_generated_at()[:10],
             generated_at=_generated_at(), filters_text=filters_text,
             names=names)
+        today = datetime.now(timezone.utc).strftime("%Y%m%d")
+        gen = _iter_txt(header_lines, ue.iter_keys(key_type, names))
+        return _stream_response(rel, gen, media_type="text/plain; charset=utf-8",
+                                filename=f"ipradar-{key_type}-{today}.txt")
     except BaseException:
         rel.release()
         raise
-    today = datetime.now(timezone.utc).strftime("%Y%m%d")
-    gen = _iter_txt(header_lines, ue.iter_keys(key_type, names))
-    return _stream_response(rel, gen, media_type="text/plain; charset=utf-8",
-                            filename=f"ipradar-{key_type}-{today}.txt")

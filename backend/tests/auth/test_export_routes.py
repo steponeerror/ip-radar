@@ -58,7 +58,6 @@ def _make_table(rows):
     conn.execute(ue.UNITS_INDEX_DDL)
     conn.commit()
     conn.close()
-    return path
 
 
 def _write_status(geo_state="filled"):
@@ -93,8 +92,6 @@ def test_no_table_status_false_and_downloads_404(client_as_admin):
 # ── 3. 登录的非超管 → 403(照 test_admin_gating 建普通用户)────
 
 def test_forbidden_for_non_superuser(auth_client):
-    import asyncio
-
     from fastapi_users.password import PasswordHelper
     from ipdb import _auth
 
@@ -370,8 +367,21 @@ def test_run_locked_close_after_start_releases_slot():
     slot = ue.export_slot()
     slot.__enter__()
     rel = export_router._SlotRelease(slot)
-    gen = export_router._run_locked(rel, iter(["a", "b"]))
-    assert list(gen) == ["a", "b"]   # 启动并跑完
+    released_by_gen = False
+    orig_release = rel.release
+
+    def spy_release():
+        nonlocal released_by_gen
+        released_by_gen = True
+        orig_release()
+
+    rel.release = spy_release
+    try:
+        gen = export_router._run_locked(rel, iter(["a", "b"]))
+        assert list(gen) == ["a", "b"]   # 启动并跑完
+        assert released_by_gen, "生成器 finally 必须放槽(变异 B 探针)"
+    finally:
+        rel.release()   # 断言失败时也不能把全局槽漏成持有态
     with ue.export_slot():           # 能进 = 槽已放
         pass
 
@@ -382,19 +392,22 @@ def test_response_call_releases_slot_when_stream_never_starts():
     slot = ue.export_slot()
     slot.__enter__()
     rel = export_router._SlotRelease(slot)
-    resp = export_router._SlotStreamingResponse(
-        rel, export_router._run_locked(rel, iter(["x"])),
-        media_type="text/plain")
+    try:
+        resp = export_router._SlotStreamingResponse(
+            rel, export_router._run_locked(rel, iter(["x"])),
+            media_type="text/plain")
 
-    async def send(msg):
-        if msg["type"] == "http.response.start":
-            raise RuntimeError("boom before body")
+        async def send(msg):
+            if msg["type"] == "http.response.start":
+                raise RuntimeError("boom before body")
 
-    async def receive():
-        return {"type": "http.disconnect"}
+        async def receive():
+            return {"type": "http.disconnect"}
 
-    with pytest.raises(RuntimeError):
-        asyncio.run(resp({"type": "http"}, receive, send))
+        with pytest.raises(RuntimeError):
+            asyncio.run(resp({"type": "http"}, receive, send))
+    finally:
+        rel.release()   # 断言失败时也不能把全局槽漏成持有态
     with ue.export_slot():           # 能进 = 槽已放
         pass
 
