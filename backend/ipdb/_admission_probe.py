@@ -28,6 +28,10 @@ logger = logging.getLogger(__name__)
 # 与 ops/pipeline-core ENQUEUE_EXCLUSIVITY_GATE 同值(2026-12-28 查)。
 EXCLUSIVE_RATE_FLOOR = 0.25
 LOW_STREAK_N = 3
+# 读数文件保留期(R7 首轮全量评审 2026-12-29:artifacts/ 无统一清理
+# (rg 全 ipdb 核过,只有 init_ops_tree 建目录),每次读数一个小 JSON,
+# 按日源一年几万个):保留期 90 天,写新读数前顺手清本目录过期文件。
+READING_RETENTION_DAYS = 90
 # 控制对照源(CLI 先例同款:binarydefense 原始文件前 20 IP,池命中 ≥18)。
 CONTROL_SOURCE = "binarydefense"
 PROBE_CLASS = "exclusive_probe"
@@ -111,11 +115,41 @@ def _save_state(state: dict) -> None:
 
 
 def _feed_digest(feed: Path) -> str:
-    return hashlib.sha256(feed.read_bytes()).hexdigest()
+    # 分块读(R1 评审:整份 read_bytes 对 mmdb 类几十 MB 白耗一份堆;
+    # exclusive.run 自己还要 read_text 一遍)。
+    h = hashlib.sha256()
+    with feed.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _utc_ts() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _reading_stamp() -> str:
+    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) \
+        + f"-{time.time_ns() % 1_000_000_000:09d}"
+
+
+def _purge_expired_readings() -> None:
+    """R7:写新读数前清本目录过期读数(保留期 READING_RETENTION_DAYS 天)。
+    只删匹配自己命名形状 <源>-<UTC时间戳>-<纳秒段>.json 的文件;
+    state.json 与其它异物不动;mtime 为准(文件名里的源名可含连字符,
+    不从名字解析时间)。"""
+    import re
+    pat = re.compile(r"^.+-\d{8}T\d{6}Z-\d{9}\.json$")
+    cutoff = time.time() - READING_RETENTION_DAYS * 86400
+    for p in artifacts_dir().iterdir():
+        if not pat.match(p.name):
+            continue
+        try:
+            if p.stat().st_mtime < cutoff:
+                p.unlink()
+        except OSError:
+            logger.warning("admission probe: 过期读数清理失败 %s", p.name,
+                           exc_info=True)
 
 
 def _as_payload_lookup(raw_lookup):
@@ -169,7 +203,10 @@ def probe_source(name: str, *, lookup=None, sources=None) -> dict | None:
         lookup = pool_lookup(
             name, lookup=_r.lookup,
             enabled_names=_r.resolve_allowed(None))
-    lookup = _as_payload_lookup(lookup)
+    else:
+        # pool_lookup 已包过 _as_payload_lookup(R6 评审:不多包一层);
+        # 显式传入的测试/外部 lookup 在这里包。
+        lookup = _as_payload_lookup(lookup)
     src = next((s for s in sources
                 if getattr(s, "name", None) == name), None)
     feed = getattr(src, "_path", None) if src is not None else None
@@ -194,6 +231,28 @@ def probe_source(name: str, *, lookup=None, sources=None) -> dict | None:
     except ControlAbort as e:
         logger.warning("admission probe: %s 对照闸失败不计数: %s", name, e)
         return None
+    except ValueError as e:
+        # R1 首轮全量评审:非 IPv4 名单的单文件源(geolite_city.mmdb、
+        # dbip_city.csv.gz、spamdomains.txt、as-org2info.txt 等)抽不出
+        # 候选键,exclusive.run 抛 ValueError——设计处置表「未知」行:
+        # info 级不带栈(生产口径「容器日志无 traceback」),原因写进
+        # state 的「上次失败原因」,读数文件记未知与原因;hash 落盘,
+        # 内容不变不重探。不计入 low_streak(未知不是低率证据,宁少算)。
+        reason = f"feed 提取零个候选键(源不是 IPv4 名单?): {e}"
+        logger.info("admission probe: %s 记未知不计数: %s", name, e)
+        stamp = _reading_stamp()
+        _purge_expired_readings()
+        _ops_store.atomic_write_text(
+            artifacts_dir() / f"{name}-{stamp}.json",
+            json.dumps({"ts": _utc_ts(), "hash": digest, "unknown": True,
+                        "reason": reason},
+                       ensure_ascii=False, sort_keys=True, indent=1))
+        ent = state.get(name) if isinstance(state.get(name), dict) else {}
+        ent.update({"hash": digest, "last_ts": _utc_ts(),
+                    "last_error": reason})
+        state[name] = ent
+        _save_state(state)
+        return {"source": name, "unknown": reason}
     record = {
         "ts": _utc_ts(),
         "hash": digest,
@@ -205,8 +264,8 @@ def probe_source(name: str, *, lookup=None, sources=None) -> dict | None:
     }
     # 读数原文落盘(证据永不灭失:全量 exclusive.run 返回值逐字节保留);
     # 文件名带纳秒段防同秒互相覆写(证据一份都不能丢)。
-    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) \
-        + f"-{time.time_ns() % 1_000_000_000:09d}"
+    stamp = _reading_stamp()
+    _purge_expired_readings()
     _ops_store.atomic_write_text(
         artifacts_dir() / f"{name}-{stamp}.json",
         json.dumps(res, ensure_ascii=False, sort_keys=True, indent=1))
@@ -219,9 +278,16 @@ def probe_source(name: str, *, lookup=None, sources=None) -> dict | None:
     lows = sum(1 for r in hist if r["rate"] < EXCLUSIVE_RATE_FLOOR)
     out = {"source": name, "rate": record["rate"],
            "low_streak": lows if len(hist) >= LOW_STREAK_N else 0}
-    if lows == len(hist) and len(hist) >= LOW_STREAK_N:
-        out["item"] = _open_redundancy_item(name, hist)
+    # R2 评审:先存 state 再开条——create_item 遇待裁目录坏文件会抛
+    # ValueError,先存保证这次读数不丢;开条失败只记异常不反噬。
     _save_state(state)
+    if lows == len(hist) and len(hist) >= LOW_STREAK_N:
+        try:
+            out["item"] = _open_redundancy_item(name, hist)
+        except Exception:
+            logger.exception(
+                "admission probe: %s 开 redundancy 条目失败(读数已落盘)",
+                name)
     return out
 
 

@@ -186,8 +186,14 @@ def test_default_pool_excludes_probed_source(mod, ops_env, tmp_path,
              SimpleNamespace(name="binarydefense",
                              _path=str(_control_file(tmp_path)))]
     # r1 取池走 _registry.resolve_allowed(None)(enabled 减私源),
-    # 所以直接钉在 default 实例的 enabled_sources 上,真实 _PRIVATE 照常参与。
+    # 所以直接钉在 default 实例的 enabled_sources 上;R8 评审:再钉一个
+    # 假私源——私源不在池里(变异:resolve_allowed 换回 enabled_sources
+    # 名单要红)。
     monkeypatch.setattr(reg.default, "enabled_sources", lambda: fakes)
+    # 私源经公开缝 set_private_names 进出(#557 基线:私名 patch 只降不升)。
+    old_private = reg.default.private_source_names()
+    reg.default.set_private_names({"private_src"})
+    fakes.append(SimpleNamespace(name="private_src", _path=str(feed)))
     monkeypatch.setattr(reg, "sources", lambda: tuple(fakes))
     outs = []
     for run in range(3):
@@ -195,6 +201,7 @@ def test_default_pool_excludes_probed_source(mod, ops_env, tmp_path,
                     [f"192.0.2.{i}" for i in range(100)])
         outs.append(mod.probe_source("cand_src"))
     assert seen["allowed"] == {"binarydefense"}
+    reg.default.set_private_names(old_private)   # 还原私源名单
     assert all(o["rate"] > 0.25 for o in outs)
     assert all("item" not in o for o in outs)
     assert _read_items(ops_env) == []
@@ -356,3 +363,131 @@ def test_readings_persisted(mod, ops_env, tmp_path):
     import json
     st = json.loads((d / "state.json").read_text(encoding="utf-8"))
     assert len(st["cand_src"]["history"]) == 3
+
+
+# ── 二轮评审补(R1/R3/R8/R9)─────────────────────────────
+
+def test_non_ip_list_feed_recorded_unknown_no_trace(mod, ops_env, tmp_path,
+                                                    caplog):
+    """R1:单文件源不是 IPv4 名单(mmdb/域名单类),exclusive.run 抽零
+    个候选键抛 ValueError——不外抛、info 级不带栈、state 记上次失败
+    原因、读数文件记未知与原因。"""
+    import json as _json
+    feed = tmp_path / "cand_src.txt"
+    feed.write_text("not-an-ip-list :: nothing here\n", encoding="utf-8")
+    sources = _mk_sources(tmp_path, feed)
+    with caplog.at_level("INFO", logger="ipdb._admission_probe"):
+        out = mod.probe_source("cand_src", lookup=_fake_lookup([]),
+                               sources=sources)
+    assert out is not None
+    assert out["source"] == "cand_src"
+    assert "unknown" in out
+    # 不带栈:info 记录无 exc_info
+    recs = [r for r in caplog.records if "记未知" in r.getMessage()]
+    assert recs and recs[0].exc_info is None and recs[0].levelno == 20
+    st = mod._load_state()
+    assert st["cand_src"]["last_error"].startswith("feed 提取零个候选键")
+    assert st["cand_src"]["hash"]
+    d = ops_env / "ops" / "artifacts" / "admission-probe"
+    runs = list(d.glob("cand_src-*.json"))
+    assert len(runs) == 1
+    payload = _json.loads(runs[0].read_text(encoding="utf-8"))
+    assert payload["unknown"] is True
+    assert "feed 提取零个候选键" in payload["reason"]
+    # 同内容不重探:第二次直接 skipped
+    out2 = mod.probe_source("cand_src", lookup=_fake_lookup([]),
+                            sources=sources)
+    assert out2 == {"source": "cand_src", "skipped": "unchanged"}
+    assert _read_items(ops_env) == []
+
+
+def test_notify_item_created_wiring(mod, ops_env, tmp_path, monkeypatch):
+    """R3:告警接线——开条时调 _ops_notify.item_created,dedup_key 三元
+    对(source/probe_class/sig),deliver 桩收到推送文案(新文案分支:
+    独占率偏低不走「停用 / 继续观察」兜底)。"""
+    import ipdb._ops_notify as notify
+    calls = {}
+    real = notify.item_created
+
+    def spy_item_created(res, fm, **kw):
+        calls["fm"] = fm
+        return real(res, fm, deliver=stub_deliver)
+
+    def stub_deliver(dedup_key, kind, msg):
+        calls["deliver"] = (dedup_key, kind, msg)
+        return True
+
+    monkeypatch.setattr(notify, "item_created", spy_item_created)
+    # 要裁类首见(第 3 次低)不推,第 4 次低 outcome=deduped 才推
+    # (评审 R3 已知时点);跑 4 次,断言第 4 次的推送文案。
+    outs = _run_seq(mod, tmp_path, ratios=[1.0, 1.0, 1.0, 1.0])
+    assert outs[2].get("item")
+    assert outs[3].get("item")
+    fm = calls["fm"]
+    assert fm["dedup_key"] == {"source": "cand_src",
+                               "probe_class": "exclusive_probe",
+                               "error_signature": "exclusive_rate_low"}
+    dk, kind, msg = calls["deliver"]
+    assert dk == "cand_src|exclusive_probe|exclusive_rate_low"
+    assert kind == "event"
+    assert "只记条目不停源" in msg["body"]
+    assert "停用 / 继续观察" not in msg["body"]
+
+
+def test_render_event_exclusive_rate_low_copy(mod, ops_env):
+    """R3 文案:exclusive_rate_low 有自己的分支,不再落通用兜底。"""
+    import ipdb._ops_notify as notify
+    msg = notify._render_any(
+        "cand_src|exclusive_probe|exclusive_rate_low", "event", None)
+    assert "独占率连续偏低" in msg["body"]
+    assert "机器只记条目不停源" in msg["body"]
+
+
+def test_lookup_result_to_dict_payload(mod, ops_env, tmp_path):
+    """R9:真库 lookup 返回 LookupResult(带 to_dict),假 lookup 用同形
+    对象钉住 _as_payload_lookup 的 to_dict 分支——读数与开条照常。"""
+    class FakeResult:
+        def __init__(self, hit):
+            self._hit = hit
+
+        def to_dict(self):
+            return COVER if self._hit else {}
+
+    def lookup(ip):
+        if ip.startswith("10.0.0."):
+            return COVER   # dict 透传分支
+        return FakeResult(True)   # 结果对象走 to_dict 分支
+
+    feed = tmp_path / "cand_src.txt"
+    _write_feed(feed, [f"192.0.2.{i}" for i in range(100)])
+    sources = _mk_sources(tmp_path, feed)
+    outs = []
+    for run in range(3):
+        _write_feed(feed, [f"# run {run}"] +
+                    [f"192.0.2.{i}" for i in range(100)])
+        outs.append(mod.probe_source("cand_src", lookup=lookup,
+                                     sources=sources))
+    assert all(o is not None and o["rate"] == 0.0 for o in outs)
+    assert outs[2].get("item")
+    assert len(_read_items(ops_env)) == 1
+
+
+def test_reading_retention_purge(mod, ops_env, tmp_path, monkeypatch):
+    """R7:写新读数前清过期读数文件(只删自己命名形状;state.json 不动)。"""
+    import os
+    d = ops_env / "ops" / "artifacts" / "admission-probe"
+    d.mkdir(parents=True)
+    old = d / "cand_src-20200101T000000Z-000000000.json"
+    fresh = d / "cand_src-20990101T000000Z-000000000.json"
+    other = d / "unrelated.json"
+    for p in (old, fresh, other, d / "state.json"):
+        p.write_text("{}", encoding="utf-8")
+    # mtime 不可控的兜底:把保留期缩到 0 天也只清真过期的形状?不行,
+    # mtime 是现在的。直接改 old 的 mtime 到 2000 年。
+    past = 946684800.0   # 2000-01-01
+    os.utime(old, (past, past))
+    monkeypatch.setattr(mod, "READING_RETENTION_DAYS", 90)
+    mod._purge_expired_readings()
+    assert not old.exists()
+    assert fresh.exists() and other.exists()
+    assert (d / "state.json").exists()
