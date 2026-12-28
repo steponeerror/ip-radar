@@ -98,8 +98,9 @@ _log = logging.getLogger(__name__)
 
 BATCH_ROWS = 2000    # 每批行数:两批之间落盘,事务里最多攒两千条写入,内存不随整轮涨
 
-# #2163:进度文件写节流(与 _lmdb._STAGE_HEARTBEAT_INTERVAL_S 同一 30 秒档);
-# 每轮入口归零 = 本轮第一组先写一次。进程级单写者(apply_round 持锁)。
+# #2163:进度文件写节流(与 _lmdb._STAGE_HEARTBEAT_INTERVAL_S 同一 30 秒档)；
+# review-2168 r3 Finding 2:每轮第一次(prev 未采样)必写，之后才节流。
+# 进程级单写者(apply_round 持锁)。
 _LAST_PROGRESS_WRITE = 0.0
 
 # ---- verify 流式改写(#2060)的三个常量 ----
@@ -461,7 +462,10 @@ def _progress_checkpoint(root, source, round_s, report, prev, *,
         })
     except Exception as exc:         # noqa: BLE001 — 旁证坏不拦归档
         _log.debug("hash-retention progress write failed: %s", exc)
-    return {"archived_rows": report.rows, "updated": updated}
+    # review-2168 r3 Finding 1:返回值与落盘记录同形(prev 由本返回值充当),
+    # 缺 skipped_rows 会让读方把整轮累计跳过数每个间隔多算一遍(速率编数)。
+    return {"archived_rows": report.rows, "skipped_rows": report.already_applied,
+            "updated": updated}
 
 
 class RetentionStore:
@@ -523,6 +527,14 @@ class RetentionStore:
             # #1930:先平上一轮崩溃窗留下的旧旁证,再开本轮——写面持锁入口
             # 的唯一自愈点;只读路径(status/verify/查询)不调它,不写盘。
             _reconcile_count_sidecar(base)
+            # review-2168 r3 Finding 3:拿到排他锁时盘上若有进度文件必是上一
+            # 手留下的(硬杀时 clear_progress 跑不到)，在这里清一并覆盖同纪元
+            # 早退那一轮；review-2168 P2-2:不清则新一轮第一次心跳之前状态行
+            # 会拿旧文件拼进度段。
+            try:
+                clear_progress(root)
+            except OSError:
+                pass
             raw_file = raw_path(root, source, day)
             # 一遍流式扫描(修批 P2-4):找没写完的那一段 + 数行不 json.loads、不攒行
             scan = scan_raw(raw_file)
@@ -597,16 +609,9 @@ class RetentionStore:
                         max(self.map_size_start, int(meta.get("map_size") or 0)),
                         meta, batch_rows=self.batch_rows)
             grouper = _Grouper(rows)
-            # #2163:进度旁证——每轮入口归零节流;prev = 上一次采样,读方
-            # 按最近两次现算速率。review-2168 P2-2:先清掉上一轮崩过留下的
-            # 旧进度文件(硬杀时 clear_progress 跑不到),否则新一轮第一
-            # 次心跳之前状态行会拿旧文件拼进度段。
-            global _LAST_PROGRESS_WRITE
-            _LAST_PROGRESS_WRITE = 0.0
-            try:
-                clear_progress(root)
-            except OSError:
-                pass
+            # #2163:进度旁证——每轮第一次(prev 未采样)必写，之后才
+            # 节流(review-2168 r3 Finding 2)；prev = 上一次采样，读方按
+            # 最近两次现算速率。
             progress_prev: dict | None = None
             try:
                 for gk, group in grouper.groups():

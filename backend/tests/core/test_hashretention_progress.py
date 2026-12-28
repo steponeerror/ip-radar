@@ -234,3 +234,7 @@ def test_resume_round_skipped_rows_in_suffix(tmp_path):
     assert rec["skipped_rows"] == 2 and rec["archived_rows"] >= 1
     assert ",跳过 2 行" in seen["suffix"]
     assert seen["suffix"].startswith(",已归档")
+    # review-2168 r3 Finding 1:prev 采样也带 skipped_rows——否则速率每个
+    # 间隔把整轮累计跳过数多算一遍(宁少算)。prev 的 skipped 与当前采样
+    # 相同(续做轮此节拍里跳过数已封顶)→ 速率增量只来自归档行,不为编数。
+    assert seen["rec"]["prev"]["skipped_rows"] == 2
