@@ -5,8 +5,9 @@
 PyYAML(backend/requirements.txt 已带),秒级,check_source_counts.py 同款工作法):
   1. 每个源类必须声明 `data_license`(非空 str)与 `attribution`
      (dict,含非空 name/url;条款给出逐字署名串时另有 text)。
-  2. `data_license` 取值必须在闭集内(下表;新值 = 有据可查的许可名,
-     走评审加入本表,不许旁路)。
+  2. `data_license` 取值必须在闭集内(唯一主人 = `backend/ipdb/_declarations.py`
+     的 `ALLOWED_LICENSES`,本脚本从这里 ast 读取,#2181;新值 = 有据可查的
+     许可名,走评审加进主人,不许旁路)。
   3. `unknown` 是合法值但不是清白:表示「上游未声明或仓内无证据」,
      待所有者逐源补证(工作日志见 docs 仓 reports/2026-12-20-batch-1200/
      work-log-1622.md);新增源写 `unknown` 须走 add-intel-source
@@ -23,36 +24,35 @@ from pathlib import Path
 
 import yaml   # 声明文件读法(#1796);PyYAML 在 CI 与本机都有
 
-# 闭集(#1622;新增取值先补证据再进表)
-ALLOWED_LICENSES = {
-    # SPDX 标准标识
-    "CC-BY-4.0", "CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "CC-BY-NC-SA-2.5",
-    "CC0-1.0", "MIT", "Unlicense", "MPL-2.0", "PDDL-1.0", "GPL-3.0",
-    # #1741 第二组(Q26,2026-12-21 所有者裁「加」):证据见 facts-1741-licenses.md
-    # (docs 仓 reports/2026-12-20-batch-1200/,2026-12-21 查证)
-    "BSD-3-Clause",   # emerging_threats:数据文件头自带 BSD-3 全文
-    "Apache-2.0",     # loldrivers:gh api magicsword-io/LOLDrivers license
-    "CC-BY-SA-4.0",   # misakaio_chnroutes2:gh api misakaio/chnroutes2 license
-    # 非标准条款:LicenseRef-<短名>(证据见各源模块注释)
-    "LicenseRef-Abusech-Nonprofit",
-    "LicenseRef-Spamhaus-Drop",
-    "LicenseRef-StopForumSpam-NC",
-    "LicenseRef-Dataplane-NC-Only",
-    "LicenseRef-BinaryDefense-Banlist-NC",
-    "LicenseRef-ThreatCluster-Community",
-    "LicenseRef-EchelonLabs-ResearchFree",
-    "LicenseRef-MyipMs-Copyright-Only",
-    "LicenseRef-CAIDA-AUA",
-    "LicenseRef-Codelake-FreeUse",
-    "LicenseRef-MaxMind-GeoLite2-EULA",
-    "LicenseRef-RIR-Whois-Terms",
-    "LicenseRef-UserApproved-SelfHosted",
-    "LicenseRef-Sgitf-Attribution-Pending",
-    "LicenseRef-IPRadar-SelfCollected",
-    "LicenseRef-IPRadar-Curated",
-    # 未声明/无证据:不是清白,待所有者补证(#1622 工作日志)
-    "unknown",
-}
+REPO = Path(__file__).resolve().parent.parent
+DECLARATIONS_PATH = REPO / "backend" / "ipdb" / "_declarations.py"
+
+
+def read_allowed_licenses(decl_path: Path = DECLARATIONS_PATH) -> frozenset[str]:
+    """许可闭集唯一主人的读取口(#2181,#2150 堆二;原先脚本里还有一份
+    手抄镜像,两处相等靠测试钉,#1795 T1/#1796 T3):ast 读
+    `backend/ipdb/_declarations.py` 顶层 `ALLOWED_LICENSES` 集合字面量。
+    刻意不 import ipdb(import 会建注册表,本闸只用标准库+PyYAML);
+    fail-loud:顶层没这个绑定、或值不是纯 str 字面量集合(有人改成
+    拼接/推导式)即 raise——读不到主人宁可炸,不许拿旧镜像放行。"""
+    tree = ast.parse(decl_path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if not (isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "ALLOWED_LICENSES"
+                for t in node.targets)):
+            continue
+        elts = node.value.elts if isinstance(node.value, ast.Set) else None
+        if elts is not None and all(
+                isinstance(e, ast.Constant) and isinstance(e.value, str)
+                for e in elts):
+            return frozenset(e.value for e in elts)
+        break   # 绑定在但形状坏:走下面的 raise,不往后翻
+    raise ValueError(
+        f"{decl_path}: 顶层没读到 ALLOWED_LICENSES 纯字符串集合字面量"
+        "(许可闭集唯一主人;本闸从这里 ast 读取,#2181)")
+
+
+ALLOWED_LICENSES = read_allowed_licenses()
 
 
 def _literal_str(node: ast.AST):
@@ -116,9 +116,9 @@ def check_declarations(declarations_dir: Path) -> list[str]:
 #1917/P1-2b)的许可与署名检查(#1796):data_license
     必须在 ALLOWED_LICENSES 闭集内,attribution 必须含非空 name 与 url。
     失败文案沿用 Python 侧格式,路径换成 YAML 的。目录不存在 = 空集
-    (本票合入时仓里没有 YAML,结果不变)。闭集仍是本脚本这一份
-    (T1 在 _declarations.py 放了第二份;刻意不从后端 import——本脚本只用
-    标准库+PyYAML,import ipdb 会建注册表)。"""
+    (本票合入时仓里没有 YAML,结果不变)。闭集唯一主人在
+    _declarations.py(本脚本 ast 读取,#2181;刻意不从后端 import——
+    本脚本只用标准库+PyYAML,import ipdb 会建注册表)。"""
     errors: list[str] = []
     if not declarations_dir.is_dir():
         return errors
@@ -145,7 +145,8 @@ def check_declarations(declarations_dir: Path) -> list[str]:
         if lic not in ALLOWED_LICENSES:
             errors.append(
                 f"{path}: data_license={lic!r} 不在闭集内"
-                "(新值先补证据进 ALLOWED_LICENSES)")
+                "(新值先补证据进 backend/ipdb/_declarations.py 的 "
+                "ALLOWED_LICENSES)")
         attr = doc.get("attribution")
         if not isinstance(attr, dict):
             errors.append(f"{path}: attribution 未声明")
@@ -172,7 +173,8 @@ def check(sources_dir: Path, declarations_dir: Path | None = None) -> list[str]:
             if lic not in ALLOWED_LICENSES:
                 errors.append(
                     f"{path}:{cls}: data_license={lic!r} 不在闭集内"
-                    "(新值先补证据进 ALLOWED_LICENSES)")
+                    "(新值先补证据进 backend/ipdb/_declarations.py 的 "
+                    "ALLOWED_LICENSES)")
             attr = attrs.get("attribution")
             if attr is None:
                 errors.append(f"{path}:{cls}: attribution 未声明")

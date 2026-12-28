@@ -484,21 +484,37 @@ def run_and_measure(cmd: list[str], *, source: str, segment: str,
     return rc, peaks
 
 
+def render_limits() -> str:
+    """LIMITS 表的生成文本(#2181,#2150 堆二):doc/SOURCE-ADMISSION.md
+    「限额表现表」围栏块的逐字内容由这里出(--print-limits);LIMITS 仍是
+    单主人,文档块是它的投影,漂了重生成、不手抄。dict 插入序即行序。"""
+    return "LIMITS = {\n" + "".join(
+        f'    "{name}": {val},\n' for name, val in LIMITS.items()) + "}\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="包一层命令采样进程树内存峰值,写小票 JSON(#1864)")
-    ap.add_argument("--source", required=True, help="源名(进小票)")
+    ap.add_argument("--print-limits", action="store_true",
+                    help="打印 LIMITS 表(doc/SOURCE-ADMISSION.md 现表块的"
+                         "生成口,#2181)后退出,不量任何命令")
+    ap.add_argument("--source", help="源名(进小票)")
     ap.add_argument("--segment", default="driver",
                     help="段名(driver / sentinel,进小票)")
     ap.add_argument("--budget-mb", type=int, default=None,
                     help="预算 MB;缺省按 env > LIMITS > 500 解析;0 = 关闸")
-    ap.add_argument("--out", required=True, help="小票 JSON 路径")
+    ap.add_argument("--out", help="小票 JSON 路径")
     ap.add_argument("--timeout", type=int, default=0, help="秒;0 = 不限")
     ap.add_argument("--stdout-file", default="",
                     help="被测命令 stdout+stderr 落此文件(物化驱动段解析用)")
     ap.add_argument("cmd", nargs=argparse.REMAINDER,
                     help="-- <命令...>")
     args = ap.parse_args(argv)
+    if args.print_limits:
+        sys.stdout.write(render_limits())
+        return 0
+    if not args.source or not args.out:
+        ap.error("--source 与 --out 必填(或用 --print-limits 只打印限额表)")
     if args.cmd and args.cmd[0] == "--":
         args.cmd = args.cmd[1:]
     if not args.cmd:
