@@ -48,6 +48,7 @@
 - `test_check_locale_keys.py` — locale 键门的测试
 - `test_check_patch_baseline.py` — patch 基线门的测试
 - `test_check_prepush.py` — pre-push 钩子闸的测试
+- `test_copy_sync_roster.py` — 文案同步门名单数据文件(`copy_sync_roster.json`)的测试
 - `test_check_source_counts.py` — 源计数门的测试
 - `test_check_stale_branches.py` — 过期分支检查的测试
 - `test_check_tool_pitfalls_table.py` — 踩坑表结构门的测试

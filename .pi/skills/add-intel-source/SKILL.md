@@ -613,7 +613,7 @@ Route A's verification is the Route A section's steps 2–3 (`--validate`, the "
      `gen-universe.mjs` 双向断言名单每条都在名册里、源文件真的读那个环境变量。只登记一次,
      不重冻考题宇宙(所有者 2026-12-10 裁)。
   3. **手册双语的源名单句**:每份手册两处——「带域名 / URL / 哈希行的源」名单句和「带证据
-     索引的源」句——数量与名单一起改。四句登记在 `scripts/check_copy_sync.py`
+     索引的源」句——数量与名单一起改。四句登记在 `scripts/copy_sync_roster.json`即 `scripts/check_copy_sync.py` 的名单数据文件;
      (`keyed-roster-sentence-zh` / `keyed-roster-sentence-en` /
      `evidence-index-sentence-zh` / `evidence-index-sentence-en`),句子的措辞
      (名单本身)改了要连这四条的 `literal` 与 `literal_re` 骨架一起改(schema 用

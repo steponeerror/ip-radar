@@ -433,7 +433,7 @@
         "fix": "英文手册转述句需引用现状态文案"
       }
     ],
-    "note": "「解析器未配置」:同在 MANUAL:130 一句里,contrast 自检与测试断言也各有\n一份(review-1254 P2-7 顺手登记)。"
+    "note": "「解析器未配置」:同在 MANUAL 关系段空态一句里,contrast 自检与测试断言也各有\n一份(review-1254 P2-7 顺手登记)。"
   },
   {
     "id": "ops-digest-close-recovered",
@@ -759,7 +759,7 @@
         "fix": "SourcesPage 的内容未变行必须经 sources.detail.contentUnchanged 键(#1677);手抄原文 → 零命中,红"
       }
     ],
-    "note": "URL 页签已关闭横幅(#1372):contrast_scan 的就绪自检串从 locale 取\n(#1249 同型),调用形态由 usage-shape 钉住;手册两语没有横幅原句,\n不登记(P3-2,#1377 评审:原注释「手册两语转述句登记 keyphrase」与登记内容不符)。\n#1677:详情层「内容未变」新行(设计件 §6-3:旧「内容年龄」行其实是\n本地文件年龄,已改名「本地文件年龄 / File age」,同一键改文案;\n新键内容未变 / Unchanged)zh/en 同步 + SourcesPage 引用形态钉住。"
+    "note": "#1677:详情层「内容未变」新行(设计件 §6-3:旧「内容年龄」行其实是\n本地文件年龄,已改名「本地文件年龄 / File age」,同一键改文案;\n新键内容未变 / Unchanged)zh/en 同步 + SourcesPage 引用形态钉住。"
   },
   {
     "id": "sources-keytype-banner",
@@ -786,7 +786,8 @@
         "min_hits": 1,
         "fix": "contrast_scan.py 的已关闭态自检串必须走 KEYTYPE_BANNER_URL(= locale 横幅模板替换 {type},#1372);手抄原文 → 零命中,红"
       }
-    ]
+    ],
+    "note": "URL 页签已关闭横幅(#1372):contrast_scan 的就绪自检串从 locale 取\n(#1249 同型),调用形态由 usage-shape 钉住;手册两语没有横幅原句,\n不登记(P3-2,#1377 评审:原注释「手册两语转述句登记 keyphrase」与登记内容不符)。"
   },
   {
     "id": "sources-private-chip",
@@ -811,7 +812,7 @@
         "fix": "SourcesPage.test.tsx 的私源徽章断言须仍出现两个语种的现文案(#1857)"
       }
     ],
-    "note": "运行期加减源(#1797 T4b):三个按钮文案同时出现在两份 locale 与测试\n断言里,登记防漂(zh 为 canon,en 同键镜像,测试文件双向现文案)。\n私源徽章(#1857):来源页行内徽章文案,两份 locale 同步 + 页面测试断言。"
+    "note": "私源徽章(#1857):来源页行内徽章文案,两份 locale 同步 + 页面测试断言。"
   },
   {
     "id": "sources-retention-behind",
@@ -951,7 +952,8 @@
         "text": "Rescan",
         "fix": "加源技能 Route A 第 3 步引用重新扫描按钮须用 locale 原词(#1860)"
       }
-    ]
+    ],
+    "note": "运行期加减源(#1797 T4b):三个按钮文案同时出现在两份 locale 与测试\n断言里,登记防漂(zh 为 canon,en 同键镜像,测试文件双向现文案)。"
   },
   {
     "id": "sources-remove-button",
@@ -995,7 +997,8 @@
         "text": "Remove",
         "fix": "加源技能引用移除按钮须用 locale 原词(#1860)"
       }
-    ]
+    ],
+    "note": "与 rescan 按钮同批登记(#1797 T4b),缘由见 sources-rescan-button 的 note。"
   },
   {
     "id": "sources-remove-confirm-button",
@@ -1032,7 +1035,8 @@
         "text": "Confirm removal",
         "fix": "英文手册引用确认移除按钮须用 locale 原词(#1837 T6 接续)"
       }
-    ]
+    ],
+    "note": "与 rescan 按钮同批登记(#1797 T4b),缘由见 sources-rescan-button 的 note。"
   },
   {
     "id": "sources-remove-cancel-button",

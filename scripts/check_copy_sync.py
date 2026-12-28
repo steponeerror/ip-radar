@@ -4,7 +4,7 @@ r"""check_copy_sync.py — 文案多落点同步门(correct 技能类 2,层② C
 问题形态(i18n_literal_keys.test.ts 只兜「键缺失」,兜不住另一形态):
 同一句文案在 locale、contrast_scan.py 自检等待串、测试断言、MANUAL 手册转述
 多处各写一份,改一处漏多处。近 7 天发作:PR #1249 / 7971ee34e(#1246 关系段
-空态文案统一后 contrast 等待串没同步,单独一刀修;手册第三处 MANUAL:130 并入
+空态文案统一后 contrast 等待串没同步,单独一刀修;手册第三处(MANUAL 关系段空态句)并入
 #1250)、#1247 P2-3(closeRecovered 确认句范围说得比实现大)、d978e4bec(#991
 truncatedLines 插值参数漏 ?? 0)、65f3a5097(#1175 P2,400 文案改通用说法后
 docstring/测试措辞再对齐)。
@@ -183,8 +183,7 @@ def _resolve(node: Any) -> Any:
 def _load_roster() -> list[dict[str, Any]]:
     """读 JSON 名单并解掉 $const(测试按 __file__ 路径加载本脚本,不按 cwd 找数据文件)。"""
     raw = json.loads(_ROSTER_PATH.read_text(encoding="utf-8"))
-    return [{k: v if k == "note" else _resolve(v) for k, v in e.items()}
-            for e in raw]
+    return _resolve(raw)
 
 
 ROSTER: list[dict[str, Any]] = _load_roster()
