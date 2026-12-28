@@ -253,13 +253,12 @@ def test_cli_missing_and_sentinel_rc_zero(tmp_path, monkeypatch, capsys):
     import ipdb._eval.__main__ as M
     monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path / "rep"))
     monkeypatch.delenv("IP_RADAR_EVAL_ENV", raising=False)
-    monkeypatch.setattr(M, "_real_registry",
-                        lambda: _FakeRegistry(_ACCUSERS))
+    reg = _FakeRegistry(_ACCUSERS)
     # --assets-dir 显式指 tmp(评审环 4g): 并排/换卷两翼不传会读仓内
     # 真资产根(_ASSETS_ROOT_DEFAULT), 随机器 hornet 卷漂移
     assets_arg = ["--assets-dir", str(tmp_path / "assets")]
     # 缺件: 正常返回(无 SystemExit)
-    M.main(["--truth-v2-readout", *assets_arg])
+    M.main(["--truth-v2-readout", *assets_arg], registry=reg)
     out1 = capsys.readouterr().out
     assert "no-corpus" in out1 and "只观测不持门" in out1
     art1 = list((tmp_path / "rep" / "dev" / "model")
@@ -268,11 +267,11 @@ def test_cli_missing_and_sentinel_rc_zero(tmp_path, monkeypatch, capsys):
     assert json.loads(art1[0].read_text())["status"] == "no-corpus"
     # 哨兵态: 同律 rc 0
     _write_sentinel(tmp_path / "rep" / "dev")
-    M.main(["--truth-v2-readout", *assets_arg])
+    M.main(["--truth-v2-readout", *assets_arg], registry=reg)
     assert "insufficient" in capsys.readouterr().out
     # 出版: 同律 rc 0
     _publish_corpus(tmp_path / "rep" / "dev")
-    M.main(["--truth-v2-readout", *assets_arg])
+    M.main(["--truth-v2-readout", *assets_arg], registry=reg)
     out3 = capsys.readouterr().out
     assert "published" in out3 and "θ̂" in out3
     arts = sorted((tmp_path / "rep" / "dev" / "model")

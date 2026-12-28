@@ -147,8 +147,10 @@ def _reg_data(monkeypatch, tmp_path, epochs: dict) -> Path:
 
 
 def _patch_registry(monkeypatch, reg):
-    monkeypatch.setattr(M, "_real_registry", lambda: reg)
+    # 假注册表走公开参数缝 main(..., registry=)(私名 patch 计数闸:
+    # 基线只能降);调用方接住返回值传入各自 M.main。
     monkeypatch.setattr(M, "BenignChecker", lambda: _FakeBenign())
+    return reg
 
 
 # ── --gate ─────────────────────────────────────────────────────
@@ -175,9 +177,8 @@ def test_gate_cli_mirror_then_report(tmp_path, monkeypatch, capsys):
     reg = _FakeRegistry(
         [_FakeSource("cand", _src_file(tmp_path, "cand", _CAND_IPS))],
         {"cand": set(_CAND_IPS)})
-    _patch_registry(monkeypatch, reg)
     assets = tmp_path / "assets"          # 空资产根 → 四层 NO-LAYER 哨兵(报告照发)
-    M.main(["--gate", "cand", "--run-seed", "7", "--assets-dir", str(assets)])
+    M.main(["--gate", "cand", "--run-seed", "7", "--assets-dir", str(assets)], registry=reg)
     # 镜像前置恰一次, 参数 = env 解析值, 候选名透传 preserve(r1 P0)
     assert calls == [("root@stub", tmp_path / "mirror")]
     assert kw_seen == [{"preserve": "cand"}]
@@ -198,15 +199,14 @@ def test_gate_cli_mirror_misaligned_refuses(tmp_path, monkeypatch, capsys):
     _stub_mirror(monkeypatch, misaligned=True)
     reg = _FakeRegistry(
         [_FakeSource("cand", _src_file(tmp_path, "cand", _CAND_IPS))])
-    _patch_registry(monkeypatch, reg)
     with pytest.raises(SystemExit) as e:
-        M.main(["--gate", "cand"])
+        M.main(["--gate", "cand"], registry=reg)
     assert e.value.code == 3              # rc=3 = 镜像前置族(与通用 rc=1 区分)
     assert not (tmp_path / "gate").exists()   # fail-closed: gate 根本没跑
     err = capsys.readouterr().err
     assert "S7" in err and "拒跑" in err
     with pytest.raises(SystemExit) as e2:  # --json: stdout JSON 信封 + 同 rc(§5.2)
-        M.main(["--gate", "cand", "--json"])
+        M.main(["--gate", "cand", "--json"], registry=reg)
     assert e2.value.code == 3
     env = json.loads(capsys.readouterr().out)
     assert env["error"]["code"] == "gate_mirror_misaligned"
@@ -221,9 +221,9 @@ def test_gate_cli_mirror_sync_failure_envelope_code(tmp_path, monkeypatch, capsy
         raise RuntimeError("rsync 失败 (rc=23)")
 
     monkeypatch.setattr(gm, "ensure_gate_mirror", _sync_fail)
-    _patch_registry(monkeypatch, _FakeRegistry([]))
+    reg = _FakeRegistry([])
     with pytest.raises(SystemExit) as e:
-        M.main(["--gate", "cand", "--json"])
+        M.main(["--gate", "cand", "--json"], registry=reg)
     assert e.value.code == 3               # rc=3 族契约不变
     env = json.loads(capsys.readouterr().out)
     assert env["error"]["code"] == "gate_mirror_sync_failed"
@@ -239,7 +239,6 @@ def test_gate_cli_measurement_drift_refuses_run_gate_not_run(
     _reg_data(monkeypatch, tmp_path, {"a.txt.lmdb.ptr": "23"})   # 漂移 epoch
     reg = _FakeRegistry(
         [_FakeSource("cand", _src_file(tmp_path, "cand", _CAND_IPS))])
-    _patch_registry(monkeypatch, reg)
     import ipdb._eval.gate as gate_mod
     ran: list = []
 
@@ -249,14 +248,14 @@ def test_gate_cli_measurement_drift_refuses_run_gate_not_run(
 
     monkeypatch.setattr(gate_mod, "run_gate", _boom)
     with pytest.raises(SystemExit) as e:
-        M.main(["--gate", "cand"])
+        M.main(["--gate", "cand"], registry=reg)
     assert e.value.code == 3              # rc=3 族 = 对齐前置未过
     assert ran == []                      # run_gate 不执行
     assert not (tmp_path / "gate").exists()   # fail-closed: 无报告产出
     err = capsys.readouterr().err
     assert "IP_RADAR_DATA_DIR" in err     # 错误信封给出修法(指向镜像目录)
     with pytest.raises(SystemExit) as e2:  # --json: stdout JSON 信封 + 同 rc(§5.2)
-        M.main(["--gate", "cand", "--json"])
+        M.main(["--gate", "cand", "--json"], registry=reg)
     assert e2.value.code == 3
     env = json.loads(capsys.readouterr().out)
     assert env["error"]["code"] == "measurement_misaligned"
@@ -271,16 +270,15 @@ def test_gate_cli_legacy_filename_refuses_before_mirror(
     calls = _stub_mirror(monkeypatch, misaligned=True)   # 被调即拒
     reg = _FakeRegistry(
         [_FakeSource("spamhaus", _src_file(tmp_path, "spamhaus_drop", _CAND_IPS))])
-    _patch_registry(monkeypatch, reg)
     with pytest.raises(SystemExit) as e:
-        M.main(["--gate", "spamhaus"])
+        M.main(["--gate", "spamhaus"], registry=reg)
     assert e.value.code == 3              # rc=3 族 = 对齐前置未过(拒先于 rsync)
     assert calls == []                    # fail-closed: 零网络副作用, 无谓 sync 不跑
     assert not (tmp_path / "gate").exists()   # gate 根本没跑, 无报告产出
     err = capsys.readouterr().err
     assert "spamhaus_drop.txt" in err and "拒跑" in err
     with pytest.raises(SystemExit) as e2:  # --json: stdout JSON 信封 + 同 rc(§5.2)
-        M.main(["--gate", "spamhaus", "--json"])
+        M.main(["--gate", "spamhaus", "--json"], registry=reg)
     assert e2.value.code == 3
     env = json.loads(capsys.readouterr().out)
     assert env["error"]["code"] == "gate_candidate_filename_uncovered"
@@ -294,9 +292,8 @@ def test_gate_cli_house_style_filename_passes_to_mirror(
     calls = _stub_mirror(monkeypatch, misaligned=True)
     reg = _FakeRegistry(
         [_FakeSource("cand", _src_file(tmp_path, "cand", _CAND_IPS))])
-    _patch_registry(monkeypatch, reg)
     with pytest.raises(SystemExit) as e:
-        M.main(["--gate", "cand"])
+        M.main(["--gate", "cand"], registry=reg)
     assert e.value.code == 3              # misaligned 族(证明已过文件名检查)
     assert len(calls) == 1                # house style 放行, 镜像前置照跑
 
@@ -305,9 +302,9 @@ def test_gate_cli_env_mislabel_fails_loud_before_mirror(tmp_path, monkeypatch):
     monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path))
     monkeypatch.setenv("IP_RADAR_EVAL_ENV", "monthly")   # 显式错位 → 拒跑
     calls = _stub_mirror(monkeypatch)
-    _patch_registry(monkeypatch, _FakeRegistry([]))
+    reg = _FakeRegistry([])
     with pytest.raises(SystemExit) as e:
-        M.main(["--gate", "cand"])
+        M.main(["--gate", "cand"], registry=reg)
     assert e.value.code == 1
     assert calls == []                    # env 错位先拒, 不触镜像(零网络副作用)
     assert not (tmp_path / "gate").exists()
@@ -331,9 +328,9 @@ def _canary_reg(tmp_path, takeover=True):
 
 def test_canary_cli_all_match_exit_zero(tmp_path, monkeypatch, capsys):
     _gate_env(tmp_path, monkeypatch)
-    _patch_registry(monkeypatch, _canary_reg(tmp_path))
+    reg = _canary_reg(tmp_path)
     with pytest.raises(SystemExit) as e:
-        M.main(["--canary"])
+        M.main(["--canary"], registry=reg)
     assert e.value.code == 0
     assert next((tmp_path / "gate").glob("canary-*.md")).is_file()
     stdout = capsys.readouterr().out
@@ -343,9 +340,9 @@ def test_canary_cli_all_match_exit_zero(tmp_path, monkeypatch, capsys):
 def test_canary_cli_mismatch_exit_nonzero_report_written(
         tmp_path, monkeypatch, capsys):
     _gate_env(tmp_path, monkeypatch)
-    _patch_registry(monkeypatch, _canary_reg(tmp_path, takeover=False))
+    reg = _canary_reg(tmp_path, takeover=False)
     with pytest.raises(SystemExit) as e:
-        M.main(["--canary"])
+        M.main(["--canary"], registry=reg)
     assert e.value.code == 1              # 告警可见(rc≠0);报告照写(证据不灭)
     assert next((tmp_path / "gate").glob("canary-*.md")).is_file()
     stdout = capsys.readouterr().out
@@ -355,9 +352,9 @@ def test_canary_cli_mismatch_exit_nonzero_report_written(
 def test_canary_cli_env_mislabel_fails_loud(tmp_path, monkeypatch):
     monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path))
     monkeypatch.setenv("IP_RADAR_EVAL_ENV", "dev")      # 显式错位 → 拒跑
-    _patch_registry(monkeypatch, _canary_reg(tmp_path))
+    reg = _canary_reg(tmp_path)
     with pytest.raises(SystemExit) as e:
-        M.main(["--canary"])
+        M.main(["--canary"], registry=reg)
     assert e.value.code == 1
     assert not (tmp_path / "gate").exists()
 
@@ -370,9 +367,8 @@ def test_sentinel_cli_pass_exit_zero(tmp_path, monkeypatch, capsys):
     reg = _FakeRegistry(
         [_FakeSource("cand", _src_file(tmp_path, "cand", _CAND_IPS))],
         {"cand": set(_CAND_IPS)})
-    _patch_registry(monkeypatch, reg)
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "cand"])
+        M.main(["--sentinel", "cand"], registry=reg)
     assert e.value.code == 0
     out = capsys.readouterr().out
     assert "pass=True" in out and "20/20" in out
@@ -384,9 +380,8 @@ def test_sentinel_cli_fail_exit_one_lists_probes(tmp_path, monkeypatch, capsys):
     reg = _FakeRegistry(                 # 25 成员仅 15 可指控 → 采 20 必有失配
         [_FakeSource("cand", _src_file(tmp_path, "cand", _CAND_IPS))],
         {"cand": set(_CAND_IPS[:15])})
-    _patch_registry(monkeypatch, reg)
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "cand"])
+        M.main(["--sentinel", "cand"], registry=reg)
     assert e.value.code == 1
     out = capsys.readouterr().out
     assert "pass=False" in out and "FAIL" in out and "not-accused" in out
@@ -403,9 +398,9 @@ def test_sentinel_cli_geo_asn_na_exit_zero_with_coverage(
     src = _FakeSource("iptoasn", _src_file(tmp_path, "iptoasn", ips),
                       category="geo_asn",
                       answers={ip: {"asn": 64512} for ip in ips})
-    _patch_registry(monkeypatch, _FakeRegistry([src], lookup=boom))
+    reg = _FakeRegistry([src], lookup=boom)
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "iptoasn"])
+        M.main(["--sentinel", "iptoasn"], registry=reg)
     assert e.value.code == 0              # N/A ≠ 失败: rc 0 + 说明行
     out = capsys.readouterr().out
     assert "status=N/A" in out
@@ -417,9 +412,8 @@ def test_sentinel_cli_run_seed_passthrough(tmp_path, monkeypatch, capsys):
     reg = _FakeRegistry(
         [_FakeSource("cand", _src_file(tmp_path, "cand", _CAND_IPS))],
         {"cand": set(_CAND_IPS)})
-    _patch_registry(monkeypatch, reg)
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "cand", "--run-seed", "1234"])
+        M.main(["--sentinel", "cand", "--run-seed", "1234"], registry=reg)
     assert e.value.code == 0
     assert "seed=1234" in capsys.readouterr().out   # run 级 seed CLI 可显式传
 
@@ -429,9 +423,8 @@ def test_sentinel_cli_json_envelope(tmp_path, monkeypatch, capsys):
     reg = _FakeRegistry(
         [_FakeSource("cand", _src_file(tmp_path, "cand", _CAND_IPS))],
         {"cand": set(_CAND_IPS)})
-    _patch_registry(monkeypatch, reg)
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "cand", "--json"])
+        M.main(["--sentinel", "cand", "--json"], registry=reg)
     assert e.value.code == 0
     payload = json.loads(capsys.readouterr().out)   # stdout 恰一 JSON 对象
     assert payload["pass"] is True and payload["channel"] == "threat"
@@ -440,9 +433,9 @@ def test_sentinel_cli_json_envelope(tmp_path, monkeypatch, capsys):
 
 def test_sentinel_cli_unknown_source(tmp_path, monkeypatch, capsys):
     _gate_env(tmp_path, monkeypatch)
-    _patch_registry(monkeypatch, _FakeRegistry([]))
+    reg = _FakeRegistry([])
     with pytest.raises(SystemExit) as e:
-        M.main(["--sentinel", "zzz_no_such"])
+        M.main(["--sentinel", "zzz_no_such"], registry=reg)
     assert e.value.code == 2
     assert "no source named" in capsys.readouterr().err
 
@@ -461,9 +454,8 @@ def test_gate_cli_keyset_unavailable_envelope(tmp_path, monkeypatch, capsys):
         _FakeSource("cand", missing),
         _FakeSource("a", _src_file(tmp_path, "a", _GS)),   # 对照源供测量对齐
     ])
-    _patch_registry(monkeypatch, reg)
     with pytest.raises(SystemExit) as e:
-        M.main(["--gate", "cand", "--json"])
+        M.main(["--gate", "cand", "--json"], registry=reg)
     assert e.value.code == 3
     env = json.loads(capsys.readouterr().out)
     assert env["error"]["code"] == "gate_keyset_unavailable"

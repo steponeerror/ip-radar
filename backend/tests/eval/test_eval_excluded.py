@@ -63,38 +63,31 @@ def test_force_eval_excluded_noop_when_none():
     assert reg.toggled == []
 
 
-# ── CLI 面(monkeypatch _real_registry,test_eval_gate_cli 同款缝)──
-
-
-def _patch(monkeypatch, reg):
-    monkeypatch.setattr(M, "_real_registry", lambda: reg)
+# ── CLI 面(假注册表走公开参数缝 main(..., registry=),test_eval_gate_cli 同款)──
 
 
 def test_cli_single_source_refused(tmp_path, monkeypatch, capsys):
     """单源评估禁用源 → --json 信封 rc=1(无 θ/消融/verdict 记录)。"""
-    _patch(monkeypatch, _FakeRegistry(
-        [_FakeSource("honyport", eval_excluded=True)]))
+    reg = _FakeRegistry([_FakeSource("honyport", eval_excluded=True)])
     with pytest.raises(SystemExit) as ei:
-        M.main(["honyport", "--json"])
+        M.main(["honyport", "--json"], registry=reg)
     assert ei.value.code == 1
     out = json.loads(capsys.readouterr().out)
     assert out["error"]["code"] == "eval_excluded_source"
 
 
 def test_cli_single_source_refused_text(tmp_path, monkeypatch, capsys):
-    _patch(monkeypatch, _FakeRegistry(
-        [_FakeSource("honyport", eval_excluded=True)]))
+    reg = _FakeRegistry([_FakeSource("honyport", eval_excluded=True)])
     with pytest.raises(SystemExit) as ei:
-        M.main(["honyport"])
+        M.main(["honyport"], registry=reg)
     assert ei.value.code == 1
     assert "拒绝" in capsys.readouterr().err
 
 
 def test_cli_all_prints_disabled_row_no_eval(tmp_path, monkeypatch, capsys):
     """--all:源清单含禁用行,honyport 无任何评估调用(验收 §6-5)。"""
-    _patch(monkeypatch, _FakeRegistry(
-        [_FakeSource("turris_greylist"), _FakeSource("honyport",
-                                                     eval_excluded=True)]))
+    reg = _FakeRegistry([_FakeSource("turris_greylist"),
+                         _FakeSource("honyport", eval_excluded=True)])
     calls = []
 
     def _stub_run(name, registry=None, **kw):
@@ -103,7 +96,7 @@ def test_cli_all_prints_disabled_row_no_eval(tmp_path, monkeypatch, capsys):
                 SimpleNamespace(state="PASS"))
 
     monkeypatch.setattr(M, "run_for_source", _stub_run)
-    M.main(["--all"])
+    M.main(["--all"], registry=reg)
     out = capsys.readouterr().out
     assert "honyport" in out and "eval-excluded" in out   # 禁用行
     assert calls == ["turris_greylist"]                   # 只评估非禁用源
@@ -117,19 +110,17 @@ def test_cli_gate_refused_before_mirror(tmp_path, monkeypatch, capsys):
         raise AssertionError("ensure_gate_mirror must not run")
 
     monkeypatch.setattr(gm, "ensure_gate_mirror", _no_mirror)
-    _patch(monkeypatch, _FakeRegistry(
-        [_FakeSource("honyport", eval_excluded=True)]))
+    reg = _FakeRegistry([_FakeSource("honyport", eval_excluded=True)])
     with pytest.raises(SystemExit) as ei:
-        M.main(["--gate", "honyport"])
+        M.main(["--gate", "honyport"], registry=reg)
     assert ei.value.code == 1
     assert "eval-excluded" in capsys.readouterr().err
 
 
 def test_cli_sentinel_refused(tmp_path, monkeypatch, capsys):
-    _patch(monkeypatch, _FakeRegistry(
-        [_FakeSource("honyport", eval_excluded=True)]))
+    reg = _FakeRegistry([_FakeSource("honyport", eval_excluded=True)])
     with pytest.raises(SystemExit) as ei:
-        M.main(["--sentinel", "honyport"])
+        M.main(["--sentinel", "honyport"], registry=reg)
     assert ei.value.code == 1
     assert "eval-excluded" in capsys.readouterr().err
 

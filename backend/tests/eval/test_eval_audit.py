@@ -663,15 +663,14 @@ def test_audit_report_pure_read_ignores_invalid_env(tmp_path, monkeypatch):
 
 
 def _stub_audit_cli(monkeypatch, tmp_path):
-    """CLI 审计用例共用的三个桩(registry 前门 / 报告根 / 环境位);
-    抽一处是给 #557 私名 patch 计数闸:三条用例各拄一遍会把
-    M._real_registry 抬过基线(基线只能降)。"""
+    """CLI 审计用例共用的两个桩(报告根 / 环境位)+ 假注册表;
+    注册表不走私名 patch——#1835 的公开参数缝 main(..., registry=)
+    由调用方接住返回值传入(私名 patch 计数闸:基线只能降)。"""
     from types import SimpleNamespace
     import ipdb._eval.__main__ as M
-    monkeypatch.setattr(M, "_real_registry", lambda: SimpleNamespace(
-        load_db=lambda: None, lookup=lambda ip: {}))
     monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
     monkeypatch.setenv("IP_RADAR_EVAL_ENV", "monthly")
+    return SimpleNamespace(load_db=lambda: None, lookup=lambda ip: {})
 
 
 def test_cli_audit_persists_but_json_stdout_unchanged(
@@ -680,11 +679,11 @@ def test_cli_audit_persists_but_json_stdout_unchanged(
     # report_path 等落盘侧键);件落 REPORT_DIR/model 并带 eval_env;
     # #569:--keysets-dir 缺省 = REPORT_DIR/keysets-full(缺目录不报错)
     import ipdb._eval.__main__ as M
-    _stub_audit_cli(monkeypatch, tmp_path)
+    reg = _stub_audit_cli(monkeypatch, tmp_path)
     (tmp_path / "model").mkdir()
     _mk_run(tmp_path / "model", "20260801-000000",
             {"a": _pl("10.0.0", 10)})
-    M.main(["--audit", "--json"])
+    M.main(["--audit", "--json"], registry=reg)
     out = json.loads(capsys.readouterr().out)
     assert out["kind"] == "lineage-audit" and "eval_env" not in out
     assert out["keyset"]["available"] is False
@@ -760,11 +759,11 @@ def test_full_all_unschema_dir_reason_and_cli_nonzero(
     assert res["keyset"]["skipped_runs"] == ["20260101T000000Z"]
     assert "keysets-full" in res["keyset"]["reason"]
     assert res["verdict_basis"] == "none"
-    _stub_audit_cli(monkeypatch, tmp_path)
+    reg = _stub_audit_cli(monkeypatch, tmp_path)
     (tmp_path / "model").mkdir()
     _mk_run(tmp_path / "model", "20260801-000000", {"a": _pl("10.0.0", 10)})
     with pytest.raises(SystemExit) as ei:
-        M.main(["--audit", "--keysets-dir", str(ks)])
+        M.main(["--audit", "--keysets-dir", str(ks)], registry=reg)
     assert ei.value.code == 2
     err = capsys.readouterr().err
     assert "没有可用的新口径快照轮" in err
@@ -773,7 +772,7 @@ def test_full_all_unschema_dir_reason_and_cli_nonzero(
     assert list((tmp_path / "model").glob("audit-*.json"))
     # --json 同一目录:stdout 仍是可解析 payload(rc=2 路径的 json 面)
     with pytest.raises(SystemExit) as ei2:
-        M.main(["--audit", "--json", "--keysets-dir", str(ks)])
+        M.main(["--audit", "--json", "--keysets-dir", str(ks)], registry=reg)
     assert ei2.value.code == 2
     payload = json.loads(capsys.readouterr().out)
     assert payload["keyset"]["available"] is False
@@ -787,14 +786,14 @@ def test_cli_pure_bad_meta_all_skipped_stays_rc0(
     「不是月报裸单元键集」误指路;闸门变异回「skipped 非空即 rc 2」
     → 本测红。"""
     import ipdb._eval.__main__ as M
-    _stub_audit_cli(monkeypatch, tmp_path)
+    reg = _stub_audit_cli(monkeypatch, tmp_path)
     (tmp_path / "model").mkdir()
     _mk_run(tmp_path / "model", "20260801-000000", {"a": _pl("10.0.0", 10)})
     ks = tmp_path / "keysets-full"
     run = ks / "20260101T000000Z"
     run.mkdir(parents=True)
     (run / "meta.json").write_text("{not json", encoding="utf-8")
-    M.main(["--audit", "--keysets-dir", str(ks)])  # 不抛 SystemExit
+    M.main(["--audit", "--keysets-dir", str(ks)], registry=reg)  # 不抛 SystemExit
     captured = capsys.readouterr()
     assert "bad meta.json in" in captured.out
     assert "裸单元键集" not in captured.out + captured.err

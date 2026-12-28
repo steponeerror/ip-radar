@@ -290,8 +290,7 @@ def test_anchor_readouts_cli_exit_zero(monkeypatch, capsys, tmp_path):
         lookup=lambda ip: {"classifications": {}, "is_reserved": False},
         sources=[SimpleNamespace(name="scanner_ranges", _path=csv)])
     monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
-    monkeypatch.setattr(M, "_real_registry", lambda: reg)
-    M.main(["--anchor-readouts", "--json"])           # 不 SystemExit
+    M.main(["--anchor-readouts", "--json"], registry=reg)           # 不 SystemExit
     out = json.loads(capsys.readouterr().out)
     assert out["clean_anchor_fp"]["k"] == 0
     assert out["scanner_recall"]["status"] == "ok"
