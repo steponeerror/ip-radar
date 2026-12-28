@@ -7,29 +7,14 @@ import generate_blocklist as gb      # noqa: E402
 from conftest import ENGINE_BACKEND   # noqa: E402
 
 
-def _capture_round(tmp_path, max_rss_mb):
-    seen = {}
-
-    def scan_fn(data_dir, db, *, asof, log, max_rss_mb):
-        seen["scan"] = max_rss_mb
-        return {"units_total": 0, "malicious": 0, "epochs": {},
-                "peak_rss_anon_mb": 0.0, "elapsed_s": 0.0}
-
-    import ipdb._units_export as ue
-    orig = ue.geo_source_names
-    ue.geo_source_names = lambda conn=None: []
-    try:
-        gb.run_pipeline(
-            _args(tmp_path / "out", max_rss_mb=max_rss_mb),
-            scan_fn=scan_fn)
-    finally:
-        ue.geo_source_names = orig
-    return seen
+def _unused_path():
+    import pathlib
+    return pathlib.Path("unused")
 
 
 def _args(units_dir, **overrides):
     base = dict(engine_path=ENGINE_BACKEND,
-                data_dir=__import__("pathlib").Path("unused"),
+                data_dir=_unused_path(),
                 units_dir=units_dir, asof=None, max_rss_mb=256,
                 keep_days=7, max_bytes=None, geo_probe=2000,
                 geo_budget_min=90.0, geo_probe_only=False, probe_ips=None)

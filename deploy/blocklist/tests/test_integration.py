@@ -13,7 +13,6 @@ disk_usage_fn / clock),不靠打补丁。
 """
 import json
 import os
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -30,7 +29,6 @@ from conftest import (ASOF, BLOCKLIST_DIR, ENGINE_BACKEND,  # noqa: E402
 
 CLI = BLOCKLIST_DIR / "generate_blocklist.py"
 
-TODAY = None   # 子进程用例按落盘文件名断言,进程内用例按 status.json 断言
 
 
 def _utc_today() -> str:
