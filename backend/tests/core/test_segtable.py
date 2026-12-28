@@ -108,7 +108,6 @@ def v4_fix(tmp_path):
     ]
     base = st.table_base("v4", root)
     meta = st.build_family("v4", root, sources=specs)
-    _lmdb._write_staged(_lmdb.ptr_path(base), "1")
     envs = {n: _lmdb.open_env_read(dirs[n]) for n in ("alpha", "bravo", "charlie", "delta")}
     yield root, base, meta, envs
     for e in envs.values():
@@ -141,7 +140,6 @@ def v6_fix(tmp_path):
     ]
     base = st.table_base("v6", root)
     meta = st.build_family("v6", root, sources=specs)
-    _lmdb._write_staged(_lmdb.ptr_path(base), "1")
     envs = {
         "v6alpha": _lmdb.open_env_read(da),
         "v6bravo": _lmdb.open_env_read(db),
@@ -286,7 +284,7 @@ def test_collect_sources_v6_filters_geo_and_empty(tmp_path, monkeypatch):
     monkeypatch.setattr(src_lmdb, "read_ptr", lambda p: None if p.name == "empty" else 1)
     monkeypatch.setattr(src_lmdb, "env_dir", lambda base, epoch: base)
     monkeypatch.setattr(src_lmdb, "read_disjoint_flag", lambda base, epoch: False)
-    out = st.collect_sources("v6", is_threat_fn=lambda s: False)
+    out = st.collect_sources("v6")
     assert [s.name for s in out] == ["a_good"]
 
 
@@ -346,3 +344,33 @@ def test_gap_outside_first_segment_v4(v4_fix, monkeypatch):
     assert table.members(2**32 - 1) == ["alpha", "delta"]
     table.close()
 
+
+
+def test_post_commit_failure_keeps_epoch(tmp_path, monkeypatch):
+    """P1-1:提交(.ptr 写入)之后的步骤抛错,不得删掉已提交的新纪元目录,
+    也不得把指针弄悬空 —— 清理分支只对提交之前生效。"""
+    root = tmp_path / "segdata-postcommit"
+    root.mkdir()
+    d = root / "alpha.lmdb.1"
+    d.mkdir()
+    env = _make_env(d)
+    _put(env, *_old_json(10, 20))
+    env.close()
+    specs = [st.SourceSpec(name="alpha", epoch_dir=d, epoch_label="1",
+                           disjoint=False, category=None, is_threat=False,
+                           is_private=False)]
+    base = st.table_base("v4", root)
+
+    def _boom():
+        raise RuntimeError("simulated failure after commit")
+
+    monkeypatch.setattr(st, "peak_rss_mb", _boom)
+    with pytest.raises(RuntimeError, match="simulated failure after commit"):
+        st.build_family("v4", root, sources=specs)
+    epoch = _lmdb.read_ptr(base)
+    target = _lmdb.env_dir(base, epoch)
+    assert target.is_dir()  # 新纪元目录还在
+    monkeypatch.setenv(st.ENV_VAR, "1")
+    table = st.load("v4", root)
+    assert table is not None and table.names == ["alpha"]
+    table.close()

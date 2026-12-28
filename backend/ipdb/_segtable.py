@@ -71,20 +71,15 @@ class SourceSpec:
     is_private: bool
 
 
-def collect_sources(family: str, *, is_threat_fn=None) -> list[SourceSpec]:
+def collect_sources(family: str) -> list[SourceSpec]:
     """从注册表现算参与建表的启用源:按源名字母排序、剔 0 记录前的候选。
 
     v4 取 ``_lmdb_base``、v6 取 ``_lmdb6_base``;无该族库的源跳过。
-    ``is_threat_fn`` 只给测试用的参数缝(缺省 None = 生产行为,查 ``_scan._is_threat_source``);
-    私名 patch 基线只许降不许升(#557),测试经它注入假判定。
     顺序决定位图位号,必须稳定(字母序),重建才逐字节可复现。
     """
     from ipdb import _registry
     from ipdb import _scan
     from ipdb._sources import _lmdb
-
-    if is_threat_fn is None:
-        is_threat_fn = _scan._is_threat_source
 
     attr = "_lmdb_base" if family == "v4" else "_lmdb6_base"
     out: list[SourceSpec] = []
@@ -106,7 +101,7 @@ def collect_sources(family: str, *, is_threat_fn=None) -> list[SourceSpec]:
                 epoch_label=str(epoch),
                 disjoint=_lmdb.read_disjoint_flag(Path(base), epoch),
                 category=getattr(s, "category", None),
-                is_threat=is_threat_fn(s),
+                is_threat=_scan._is_threat_source(s),
                 is_private=s.name in _registry.private_source_names(),
             )
         )
@@ -303,6 +298,7 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
     epoch = _lmdb.next_epoch(base)
     target = _lmdb.env_dir(base, epoch)
     target.mkdir(parents=True, exist_ok=False)
+    committed = False
     try:
         t_read = time.monotonic()
         bad_total = 0
@@ -388,20 +384,18 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
         }
         # F2:写 .ptr 前对数据文件逐一 fsync(ndarray.tofile / memmap.flush 都不保证
         # inode 落盘,断电可能留下零长或全零 starts;§4.1「数据 fsync → .ptr 最后」)
-        # F2:写 .ptr 前对数据文件逐一 fsync(ndarray.tofile / memmap.flush 都不保证
-        # inode 落盘,断电可能留下零长或全零 starts;§4.1「数据 fsync → .ptr 最后」)
-        # F2:写 .ptr 前对数据文件逐一 fsync(ndarray.tofile / memmap.flush 都不保证
-        # inode 落盘,断电可能留下零长或全零 starts;§4.1「数据 fsync → .ptr 最后」)
         for p in (*data_files, bitmap_path):
             with open(p, "rb") as f:
                 os.fsync(f.fileno())
         _write_fsync(target / "meta.json", (json.dumps(meta, ensure_ascii=False) + "\n").encode())
         _fsync_dir(target)
         _lmdb._write_staged(_lmdb.ptr_path(base), str(epoch))
-        # 提交完成,裁掉旧纪元目录(仿 _hashretention/_index 切换后清理;只删本表自己的)
+        committed = True
+        # 提交完成,裁掉旧纪元目录(仿 _hashretention/_index 切换后清理;只删本表自己的;
+        # 容错清理,不因清旧目录失败毁掉已提交的表)
         for d in base.parent.glob(f"{base.name}.*"):
             if d.name != target.name and d.is_dir():
-                shutil.rmtree(d)
+                shutil.rmtree(d, ignore_errors=True)
 
         total = time.monotonic() - t0
         rss = peak_rss_mb()
@@ -414,7 +408,10 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
     except BaseException:
         # F3:任何失败(含上句「无记录」守卫)都不留空纪元目录 —— ptr 从未指向它,
         # 同 base 建表被外部串行化,删它安全(仿 _lmdb._commit_lane 的弃提交自删)。
-        shutil.rmtree(target, ignore_errors=True)
+        # 只对提交之前生效(P1-1):_write_staged 返回即已提交,之后出错不清 ——
+        # 此时 ptr 已指向新纪元,再删就是悬空指针,load() 会 FileNotFoundError。
+        if not committed:
+            shutil.rmtree(target, ignore_errors=True)
         raise
 
 
