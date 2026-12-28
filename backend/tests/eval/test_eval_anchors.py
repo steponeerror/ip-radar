@@ -53,20 +53,18 @@ def test_anchors_json_mode_output_is_pure_json(monkeypatch, capsys, tmp_path):
         return SimpleNamespace(load_db=lambda: None, lookup=lk)
 
     monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
-    monkeypatch.setattr(M, "_real_registry", lambda: _reg(_matching()))
     with pytest.raises(SystemExit) as e:
-        M.main(["--anchors", "--json"])
+        M.main(["--anchors", "--json"], registry=_reg(_matching()))
     assert json.loads(capsys.readouterr().out) == {"failures": []}
     assert e.value.code == 0
 
-    monkeypatch.setattr(M, "_real_registry", lambda: _reg(_fake("clean")))
     with pytest.raises(SystemExit) as e:
-        M.main(["--anchors", "--json"])
+        M.main(["--anchors", "--json"], registry=_reg(_fake("clean")))
     fails = json.loads(capsys.readouterr().out)["failures"]
     assert fails and e.value.code == 1
 
     with pytest.raises(SystemExit) as e:  # non-json mode: prose + exit 1
-        M.main(["--anchors"])
+        M.main(["--anchors"], registry=_reg(_fake("clean")))
     out = capsys.readouterr().out
     assert "anchors: " in out and "ANCHOR FAIL " in out
     assert e.value.code == 1
@@ -127,11 +125,10 @@ def test_anchors_cli_persists_but_stdout_envelope_unchanged(
     import pytest
     import ipdb._eval.__main__ as M
     monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
-    monkeypatch.setattr(M, "_real_registry", lambda: SimpleNamespace(
-        load_db=lambda: None, lookup=_matching()))
     monkeypatch.setenv("IP_RADAR_EVAL_ENV", "monthly")
     with pytest.raises(SystemExit) as e:
-        M.main(["--anchors", "--json"])
+        M.main(["--anchors", "--json"], registry=SimpleNamespace(
+            load_db=lambda: None, lookup=_matching()))
     assert json.loads(capsys.readouterr().out) == {"failures": []}
     assert e.value.code == 0
     files = list((tmp_path / "model").glob("anchors-*.json"))
@@ -308,10 +305,8 @@ def test_anchor_sweep_cli_json_finding_not_gate(monkeypatch, capsys, tmp_path):
     from types import SimpleNamespace
     import ipdb._eval.__main__ as M
     monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
-    monkeypatch.setattr(M, "_real_registry",
-                        lambda: SimpleNamespace(load_db=lambda: None,
-                                                lookup=_matching()))
-    M.main(["--anchor-sweep", "--json"])  # 无 SystemExit = rc 0
+    reg = SimpleNamespace(load_db=lambda: None, lookup=_matching())
+    M.main(["--anchor-sweep", "--json"], registry=reg)  # 无 SystemExit = rc 0
     out = json.loads(capsys.readouterr().out)
     assert out["kind"] == "anchor_sweep" and out["n_fail"] == 0
     assert out["n_total"] == len(ANCHORS)
@@ -322,14 +317,12 @@ def test_anchor_sweep_cli_json_finding_not_gate(monkeypatch, capsys, tmp_path):
         return _incident(ip) if ip == "114.114.114.114" \
             else _fake(kinds.get(ip, "clean"))(ip)
 
-    monkeypatch.setattr(M, "_real_registry",
-                        lambda: SimpleNamespace(load_db=lambda: None,
-                                                lookup=lk))
-    M.main(["--anchor-sweep", "--json"])  # finding 轮仍 rc 0(不持门)
+    reg_lk = SimpleNamespace(load_db=lambda: None, lookup=lk)
+    M.main(["--anchor-sweep", "--json"], registry=reg_lk)  # finding 轮仍 rc 0(不持门)
     out = json.loads(capsys.readouterr().out)
     assert out["n_fail"] == 1
     assert out["failures"][0]["ip"] == "114.114.114.114"
-    M.main(["--anchor-sweep"])  # 非 json 面不炸
+    M.main(["--anchor-sweep"], registry=reg_lk)  # 非 json 面不炸
     assert "114.114.114.114" in capsys.readouterr().out
 
 
@@ -344,11 +337,9 @@ def test_anchor_sweep_cli_load_fail_envelope(monkeypatch, capsys, tmp_path):
         raise RuntimeError("disk gone")
 
     monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
-    monkeypatch.setattr(M, "_real_registry",
-                        lambda: SimpleNamespace(load_db=boom,
-                                                lookup=_matching()))
     with pytest.raises(SystemExit) as e:
-        M.main(["--anchor-sweep", "--json"])
+        M.main(["--anchor-sweep", "--json"], registry=SimpleNamespace(
+            load_db=boom, lookup=_matching()))
     d = json.loads(capsys.readouterr().out)
     assert d["error"]["code"] == "internal" and e.value.code == 1
 

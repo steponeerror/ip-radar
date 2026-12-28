@@ -208,8 +208,7 @@ def test_agg_share_cli_lands_report_and_exits_zero(
     reg = SimpleNamespace(load_db=lambda: None, lookup=lambda ip: _MIXED,
                           sources=[src])
     monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
-    monkeypatch.setattr(M, "_real_registry", lambda: reg)
-    M.main(["--agg-share", "--json"])      # 不 SystemExit:披露非闸门
+    M.main(["--agg-share", "--json"], registry=reg)      # 不 SystemExit:披露非闸门
     out = json.loads(capsys.readouterr().out)
     assert out["n_probe"] == 3
     assert out["n_corroborated_groups"] == 3

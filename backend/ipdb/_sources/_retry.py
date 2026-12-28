@@ -5,10 +5,10 @@
 ``_sleep_backoff``,挪到这里共享);消费方三处:
 
 - ``Source.download``(#491 默认下载,``_source_base.py``):循环本体
-  留在原处,经旧名别名 ``_is_retryable`` / ``_sleep_backoff`` 引到这里
-  ——tests/source_infra/test_default_download_guarantee.py 的既有桩点
-  (``monkeypatch.setattr("ipdb._source_base._sleep_backoff", …)``)
-  不动。
+  留在原处,经旧名别名 ``_is_retryable`` 引到这里;退避自 #2126 起
+  直接用公开名 ``sleep_backoff``(别名 ``_sleep_backoff`` 已去),
+  tests/source_infra/test_default_download_guarantee.py 的桩点也改打
+  ``monkeypatch.setattr("ipdb._source_base.sleep_backoff", …)``。
 - ``SourceBase._http_get``(_sources/_base.py):改走
   ``with_retries``,三条行为变化(每次重试记 warning / 4xx 不重试 /
   退避期间可取消)见其 docstring。
@@ -57,8 +57,9 @@ def sleep_backoff(seconds: float, token: CancelToken | None = None) -> None:
     """重试退避。有令牌时在令牌的 Event 上等 ``seconds`` 秒——期间被
     取消立即醒来抛 CancelledError(#497 三条行为变化之③:退避不再
     睡满);没令牌保持 ``time.sleep`` 原样。真身可观测缝:#491 的桩点
-    是 ``ipdb._source_base._sleep_backoff``(别名进口,桩点不动);
-    #497 新测试直接打桩本公开名。"""
+    原是 ``ipdb._source_base._sleep_backoff``(别名进口),#2126 去掉别名
+    后桩点改打 ``ipdb._source_base.sleep_backoff``;#497 新测试直接
+    打桩本公开名。"""
     if token is not None:
         if token.wait(seconds):
             raise CancelledError("cancelled during backoff")

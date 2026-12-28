@@ -353,9 +353,9 @@ def test_cli_readout_leg_writes_three_artifacts(tmp_path, monkeypatch,
     (仓内真资产根), 随机器资产漂移(hornet 卷读数跟着机器走)。"""
     import ipdb._eval.__main__ as M
     monkeypatch.setenv("IP_RADAR_EVAL_DIR", str(tmp_path / "rep"))
-    monkeypatch.setattr(M, "_real_registry", lambda: _AnchorsRegistry({}))
     M.main(["--truth-v2-readout",
-            "--assets-dir", str(tmp_path / "assets")])
+            "--assets-dir", str(tmp_path / "assets")],
+           registry=_AnchorsRegistry({}))
     out = capsys.readouterr().out
     assert "no-corpus" in out                          # T2 附录行保留
     assert "truth-v2-parallel" in out and "truth-v2-swap" in out

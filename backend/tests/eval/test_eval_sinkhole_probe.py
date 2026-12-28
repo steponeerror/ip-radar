@@ -195,8 +195,7 @@ def test_sinkhole_probe_cli_lands_report_and_exits_zero(
     reg = SimpleNamespace(load_db=lambda: None, lookup=lambda ip: pay,
                           sources=[src])
     monkeypatch.setattr(M, "REPORT_DIR", tmp_path)
-    monkeypatch.setattr(M, "_real_registry", lambda: reg)
-    M.main(["--sinkhole-probe", "--json"])      # 不 SystemExit:测量非闸门
+    M.main(["--sinkhole-probe", "--json"], registry=reg)      # 不 SystemExit:测量非闸门
     out = json.loads(capsys.readouterr().out)
     assert out["kind"] == "sinkhole_probe"
     assert out["n_probe"] == 3
