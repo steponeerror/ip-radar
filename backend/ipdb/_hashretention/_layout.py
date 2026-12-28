@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import struct
+import time
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -243,9 +244,10 @@ def round_age_s(journal, now) -> float | None:
 
 def lag_kind(*, keys_epoch, archived_epoch, lag_age_s, in_progress,
              owner_alive, now=None) -> str:
-    """逐源留档状态(#1999 单元 A),七种细分状态之一:
+    """逐源留档状态(#1999 单元 A),八种细分状态之一:
     "synced" | "grace" | "in_flight" | "behind" | "interrupted" |
-    "long_running" | "anomaly"。
+    "long_running" | "yielding" | "anomaly"(yielding = #2170 让渡:属主
+    活着、登记 yielding = 在等锁拿回)。
     口径出处:#1995 的 db-status warnings(_hook._lag_warning_line_impl,
     本票抽出不改语义),给 _hook 的 warnings 与 /api/sources、_store 的
     命令行 status(#2000)共用。放在本模块:两个消费方都已在模块级
@@ -265,6 +267,10 @@ def lag_kind(*, keys_epoch, archived_epoch, lag_age_s, in_progress,
         if owner_alive is False:
             return "interrupted"
         if owner_alive is True:
+            # #2170:属主在批间让渡窗口(登记 yielding = 在锁等待里)——
+            # 不算 long_running(归档没卡,是在让人)也不算落后,单列。
+            if isinstance(in_progress, dict) and in_progress.get("yielding"):
+                return "yielding"
             age = round_age_s(in_progress, now)
             if age is not None and age > ROUND_TOO_LONG_S:
                 return "long_running"
@@ -464,9 +470,21 @@ def round_owner_alive(rec) -> bool | None:
     共用):pid 存在且 psutil 启动时刻与登记一致 → True;pid ≤ 0(运维
     手工补登记的哨兵)或查无此进程 → False;登记缺字段 / 不是 dict →
     None(判不了,调用方按「不是活的在途」处理)。pid 复用由启动时刻兜
-    底(设计稿 §3.1(5));psutil 是后端现有依赖(requirements.txt)。"""
+    底(设计稿 §3.1(5));psutil 是后端现有依赖(requirements.txt)。让渡
+    登记过了 yield_until 截止时刻判死;没有 yield_until 的旧登记按活
+    (向后兼容)。"""
     if not isinstance(rec, dict):
         return None
+    # #2170 评审 R2-P1:让渡登记带截止时刻——不持锁时拿回失败、死哨兵
+    # 补写也失败的登记属主是活的(pid = 后端进程),靠截止时刻自愈:
+    # 过期按死处理 → interrupted 告警 + 补播重排。没有 yield_until 的
+    # 旧登记按活着处理,向后兼容。
+    if rec.get("yielding"):
+        yield_until = rec.get("yield_until")
+        if isinstance(yield_until, (int, float)) \
+                and not isinstance(yield_until, bool) \
+                and time.time() > yield_until:
+            return False
     pid = rec.get("pid")
     created = rec.get("pid_created")
     if not isinstance(pid, int) or isinstance(pid, bool) \
