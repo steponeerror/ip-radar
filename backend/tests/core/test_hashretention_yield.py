@@ -1,10 +1,10 @@
 """哈希留档归档轮的锁让渡(#2170,父票 #2158;设计 §4/§6 步骤 1)。
 
-用例 a–h(a 让渡后别的源插队完成,本源统计/证据/原始文件与不让渡
+用例 a–i(a 让渡后别的源插队完成,本源统计/证据/原始文件与不让渡
 逐字节相同;b 让渡中被杀,续做轮不重算已提交组;c 让渡期间本源键库
 纪元推进,旧轮拿回后收工不覆盖新记录;d 让渡期间别人压实,旧轮重开
 落新纪元目录;e–h 评审 2170 补:纪元守卫、拿回失败不无锁回写、同进程
-两线程按 token 排除、1800 秒兜底让渡)。
+两线程按 token 排除、1800 秒兜底让渡;i 让渡拿回后登记被外来改脏(round_at 对不上本轮)就收工,不碰它)。
 
 全用 tmp_path,时间当参数传,不读系统时钟;并发用真锁(flock)+
 fork/线程,不私名 patch 被测代码。
@@ -589,3 +589,58 @@ def test_case_i_journal_registration_lost_stops_round(tmp_path, monkeypatch):
     rec = meta["in_progress"]["a"]
     assert rec.get("yielding") is True, "别轮登记被收工轮改写(P3-1:不碰)"
     assert rec["round_at"] == 0, "外来改动被收工轮覆盖"
+
+
+# ── 用例 j(review-2173 R3-P2-1):不持锁分支的死哨兵补写 ──
+# apply_round 异常收尾在锁被让渡拿走(wait_s=0 重拿失败)时,靠
+# _mark_dead_sentinel_if_unlocked 持锁再试一次。三条分支直接单测:
+# ①锁空且登记是本轮的 → 写成 pid=0;②锁空但登记是别轮的 → 原样不动
+# (OCR-2173-1 的 round_at 守卫);③锁被别人持有 → 原样不动。
+
+def test_j_mark_dead_sentinel_if_unlocked(tmp_path):
+    from ipdb._hashretention._store import _mark_dead_sentinel_if_unlocked
+
+    root = tmp_path / "hr"
+    round_s = int(T1.timestamp())
+    live = {"pid": 123, "pid_created": 1.0}
+
+    def _meta(rec):
+        # 从新态起写,带上 format 等必需键(read_meta 对缺 format 的文件拒读)
+        meta = read_meta(root)
+        meta["in_progress"] = rec
+        return meta
+
+    # ① 锁空 + 登记是本轮的 → 写成死哨兵
+    write_meta(root, _meta({"a": {**live, "round_at": round_s}}))
+    assert _mark_dead_sentinel_if_unlocked(root, "a", round_s) is True
+    rec = read_meta(root)["in_progress"]["a"]
+    assert rec["pid"] == 0 and rec["pid_created"] == 0.0, \
+        "本轮登记没被改成死哨兵"
+
+    # ② 锁空 + 登记的 round_at 是别轮的 → 原样不动
+    write_meta(root, _meta({"a": {**live, "round_at": round_s - 86400}}))
+    assert _mark_dead_sentinel_if_unlocked(root, "a", round_s) is False
+    rec = read_meta(root)["in_progress"]["a"]
+    assert rec["pid"] == 123 and rec["pid_created"] == 1.0 \
+        and rec["round_at"] == round_s - 86400, "别轮登记被死哨兵补写改了"
+
+    # ③ 锁被别人持有 → 原样不动(同进程两 fd 也互斥,见 exclusive docstring)
+    release = threading.Event()
+    holder_ready = threading.Event()
+
+    def hold():
+        with exclusive(root, wait_s=_WAIT_S, owner="test-holder"):
+            holder_ready.set()
+            release.wait(30)
+
+    th = threading.Thread(target=hold)
+    th.start()
+    assert holder_ready.wait(30), "holder 没拿到锁"
+    try:
+        write_meta(root, _meta({"a": {**live, "round_at": round_s}}))
+        assert _mark_dead_sentinel_if_unlocked(root, "a", round_s) is False
+        rec = read_meta(root)["in_progress"]["a"]
+        assert rec["pid"] == 123, "锁被别人持有时登记被改"
+    finally:
+        release.set()
+        th.join(30)

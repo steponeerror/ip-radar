@@ -490,6 +490,41 @@ def _progress_checkpoint(root, source, round_s, report, prev, *,
             "updated": updated}
 
 
+def _mark_dead_sentinel_if_unlocked(root, source: str, round_s: int) -> bool:
+    """review-2173 R3-P2-1:不持锁分支的死哨兵补写抽出来单测。锁空且登记
+    是本轮的 → 改成死哨兵(pid=0)并回写,返回 True;登记是别轮的或锁被
+    别人持有 → 原样不动,返回 False(OCR-2173-1:wait_s=0 拿回锁也可能是
+    持锁方正处在让渡窗口,只碰本轮的登记)。"""
+    try:
+        with exclusive(root, wait_s=0,
+                       owner=f"yield-fail-sentinel={source}"):
+            meta2 = read_meta(root)
+            # review-2173 R2-P3-2:登记已被 pop 时直接过,不落误导的 ERROR。
+            rec2 = meta2.get("in_progress", {}).get(source)
+            # OCR-2173-1(与 review-2173 R2-P3-1 同口径):wait_s=0 能拿回
+            # 锁,也可能是持锁方正处在让渡窗口(登记 yielding、属主活着)
+            # ——只碰本轮的登记,别轮活登记与它的进度文件不许动。
+            if not (isinstance(rec2, dict) and rec2.get("round_at") == round_s):
+                return False
+            rec2["pid"] = 0
+            rec2["pid_created"] = 0.0
+            write_meta(root, meta2)
+            # review-2173 R2-P2-2:进度文件只在持锁时碰(与 #2168 同口径);
+            # 这里真持着锁,补清自己这轮留下的文件。
+            try:
+                clear_progress(root)
+            except OSError:
+                pass
+            return True
+    except Exception:        # noqa: BLE001 — 不持锁,尽力而为
+        _log.error(
+            "hash-retention yield re-acquire failed for %s: "
+            "could not re-take lock to mark dead sentinel; "
+            "in_progress registration left as-is; it "
+            "self-heals via its yield_until deadline", source)
+        return False
+
+
 class RetentionStore:
     """写面:每轮更新(拿锁 → 截掉文件末尾没写完的那一段 → 追加原始 → 更新索引 → 记账 → 压缩)。
 
@@ -811,36 +846,8 @@ class RetentionStore:
                         if lock.held:
                             write_meta(root, meta)
                         else:
-                            try:
-                                with exclusive(root, wait_s=0,
-                                               owner=f"yield-fail-sentinel={source}") as lk:
-                                    meta2 = read_meta(root)
-                                    # review-2173 R2-P3-2:登记已被 pop 时
-                                    # 直接过,不落误导的 ERROR。
-                                    rec2 = meta2.get("in_progress", {}).get(source)
-                                    # OCR-2173-1(与 review-2173 R2-P3-1 同口径):
-                                    # wait_s=0 能拿回锁,也可能是持锁方正处在
-                                    # 让渡窗口(登记 yielding、属主活着)——
-                                    # 只碰本轮的登记,别轮活登记与它的进度
-                                    # 文件不许动。
-                                    if isinstance(rec2, dict) \
-                                            and rec2.get("round_at") == round_s:
-                                        rec2["pid"] = 0
-                                        rec2["pid_created"] = 0.0
-                                        write_meta(root, meta2)
-                                        # review-2173 R2-P2-2:进度文件只在
-                                        # 持锁时碰(与 #2168 同口径);这里
-                                        # 真持着锁,补清自己这轮留下的文件。
-                                        try:
-                                            clear_progress(root)
-                                        except OSError:
-                                            pass
-                            except Exception:        # noqa: BLE001 — 不持锁,尽力而为
-                                _log.error(
-                                    "hash-retention yield re-acquire failed for %s: "
-                                    "could not re-take lock to mark dead sentinel; "
-                                    "in_progress registration left as-is; it "
-                                    "self-heals via its yield_until deadline", source)
+                            _mark_dead_sentinel_if_unlocked(root, source,
+                                                            round_s)
                 except Exception:            # noqa: BLE001 — 死哨兵尽力而为
                     pass
                 # #2163:异常退出也清进度文件(清不掉不拦原异常上抛)。

@@ -470,7 +470,9 @@ def round_owner_alive(rec) -> bool | None:
     共用):pid 存在且 psutil 启动时刻与登记一致 → True;pid ≤ 0(运维
     手工补登记的哨兵)或查无此进程 → False;登记缺字段 / 不是 dict →
     None(判不了,调用方按「不是活的在途」处理)。pid 复用由启动时刻兜
-    底(设计稿 §3.1(5));psutil 是后端现有依赖(requirements.txt)。"""
+    底(设计稿 §3.1(5));psutil 是后端现有依赖(requirements.txt)。让渡
+    登记过了 yield_until 截止时刻判死;没有 yield_until 的旧登记按活
+    (向后兼容)。"""
     if not isinstance(rec, dict):
         return None
     # #2170 评审 R2-P1:让渡登记带截止时刻——不持锁时拿回失败、死哨兵
