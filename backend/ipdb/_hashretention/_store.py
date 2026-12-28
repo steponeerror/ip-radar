@@ -26,6 +26,7 @@ import shutil
 import struct
 import time
 from collections import deque
+from collections.abc import Callable
 
 import psutil
 from dataclasses import dataclass
@@ -97,6 +98,18 @@ from ipdb._sources import _lmdb
 _log = logging.getLogger(__name__)
 
 BATCH_ROWS = 2000    # 每批行数:两批之间落盘,事务里最多攒两千条写入,内存不随整轮涨
+
+# #2170 批间让渡兜底:没有等锁方登记时,连续独占超过这个时长也让一次——
+# 等锁方可能在持锁方开轮之后才来(登记只在它轮询时写),满时钟轮不该
+# 一辈子不让。30 分钟 ≈ 单源归档轮的正常时长上限(ROUND_TOO_LONG_S 同量级)。
+YIELD_IDLE_MAX_S = 1800.0
+_YIELD_ENV = "IP_RADAR_RETENTION_YIELD"
+
+
+def yield_enabled() -> bool:
+    """#2170 锁让渡开关。缺省开;`IP_RADAR_RETENTION_YIELD` 恰好 `0` 关
+    回全程独占(回退开关,与 _hook._CATCHUP_ENV 同形制)。"""
+    return os.environ.get(_YIELD_ENV, "") != "0"
 
 # #2163:进度文件写节流(与 _lmdb._STAGE_HEARTBEAT_INTERVAL_S 同一 30 秒档)；
 # review-2168 r3 Finding 2:每轮第一次(prev 未采样)必写，之后才节流。
@@ -203,6 +216,10 @@ class RoundReport:
     skipped_same_epoch: bool = False
     # #1989 续做:同纪元中断后接着做时,上一轮已计过的组数(跳过不重复计轮)
     already_applied: int = 0
+    # #2170:让渡拿回后守卫发现不能继续(键库纪元推进 / 登记没了 /
+    # 别的轮已把本源归档)→ 本轮收工不写「已归档」;已提交的批靠同纪元
+    # 复核与跳过集接上,不算失败。
+    yield_stopped: bool = False
 
 
 def _hash_value(k) -> str | None:
@@ -324,6 +341,11 @@ class _Writer:
         return self.txn.stat(db)["entries"]
 
     def close(self) -> None:
+        # #2170:幂等——批间让渡会先主动 close 写环境再放锁,收尾 finally
+        # 再 close 一次;env.close() 对已关环境不保证无害,自己记旗标。
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
         try:
             self.txn.abort()
         except Exception:
@@ -468,6 +490,41 @@ def _progress_checkpoint(root, source, round_s, report, prev, *,
             "updated": updated}
 
 
+def _mark_dead_sentinel_if_unlocked(root, source: str, round_s: int) -> bool:
+    """review-2173 R3-P2-1:不持锁分支的死哨兵补写抽出来单测。锁空且登记
+    是本轮的 → 改成死哨兵(pid=0)并回写,返回 True;登记是别轮的或锁被
+    别人持有 → 原样不动,返回 False(OCR-2173-1:wait_s=0 拿回锁也可能是
+    持锁方正处在让渡窗口,只碰本轮的登记)。"""
+    try:
+        with exclusive(root, wait_s=0,
+                       owner=f"yield-fail-sentinel={source}"):
+            meta2 = read_meta(root)
+            # review-2173 R2-P3-2:登记已被 pop 时直接过,不落误导的 ERROR。
+            rec2 = meta2.get("in_progress", {}).get(source)
+            # OCR-2173-1(与 review-2173 R2-P3-1 同口径):wait_s=0 能拿回
+            # 锁,也可能是持锁方正处在让渡窗口(登记 yielding、属主活着)
+            # ——只碰本轮的登记,别轮活登记与它的进度文件不许动。
+            if not (isinstance(rec2, dict) and rec2.get("round_at") == round_s):
+                return False
+            rec2["pid"] = 0
+            rec2["pid_created"] = 0.0
+            write_meta(root, meta2)
+            # review-2173 R2-P2-2:进度文件只在持锁时碰(与 #2168 同口径);
+            # 这里真持着锁,补清自己这轮留下的文件。
+            try:
+                clear_progress(root)
+            except OSError:
+                pass
+            return True
+    except Exception:        # noqa: BLE001 — 不持锁,尽力而为
+        _log.error(
+            "hash-retention yield re-acquire failed for %s: "
+            "could not re-take lock to mark dead sentinel; "
+            "in_progress registration left as-is; it "
+            "self-heals via its yield_until deadline", source)
+        return False
+
+
 class RetentionStore:
     """写面:每轮更新(拿锁 → 截掉文件末尾没写完的那一段 → 追加原始 → 更新索引 → 记账 → 压缩)。
 
@@ -494,6 +551,7 @@ class RetentionStore:
 
     def apply_round(self, source: str, round_at: datetime, rows,
                     *, epoch: int | None = None,
+                    epoch_probe: Callable[[], int | None] | None = None,
                     progress_interval_s: float | None = None) -> RoundReport:
         """一轮:一个源刚提交的哈希行进哈希留存。rows 每项是 {"k": 标准写法, "e": 证据行}。
 
@@ -508,11 +566,23 @@ class RetentionStore:
         跨纪元告警(隔了多个纪元才补上归档打 WARNING)。None = 调用方没给
         (老调用方),meta 里照旧存 None。
 
+        epoch_probe(#2170):键库纪元探针,让渡拿回后重探一次——让渡窗口
+        里调用方可能又提交了新纪元(补播轮的真实动因),旧轮拿回后不许
+        覆盖新轮的记录,收工不写「已归档」(yield_stopped=True)。None =
+        不探(老调用方,让渡照做,只少这一道守卫)。
+
         progress_interval_s(#2163,只给测试):进度文件写节流间隔秒数;
         None = 模块常量(与 _lmdb.heartbeat_stage 同一 30 秒常量)。"""
         t0 = time.monotonic()
+        # #2170 评审 P2-1:兜底判据的基准不是开轮时刻 t0,而是「上一次让渡
+        # 的时刻」——拿回后刷新。不然满 1800 秒后每个批提交点都白让一次
+        # (关/开环境 + 两次 meta 写),没人等也做。初始 = t0。
+        # review-2173 R2-P2-1(即 OCR-2173-2):naive round_at 按 UTC
+        # 解释(docstring 承诺);直接 astimezone 会按本机时区解释,非 UTC
+        # 主机上日期整体漂移。
         if round_at.tzinfo is None:
             round_at = round_at.replace(tzinfo=timezone.utc)
+        last_yield = t0
         round_at = round_at.astimezone(timezone.utc)
         day = round_at.date()
         round_ts = ts_number(round_at)
@@ -521,7 +591,7 @@ class RetentionStore:
         root = self.root
         # P2-2(评审 1898):登记带上调用方可识别身份——源名,运维读锁文件 /
         # 超时文本能直接认出是哪个源在归档
-        with exclusive(root, wait_s=self.wait_s, owner=f"source={source}"):
+        with exclusive(root, wait_s=self.wait_s, owner=f"source={source}") as lock:
             base = index_base(root)
             _lmdb.cleanup_stale(base)
             # #1930:先平上一轮崩溃窗留下的旧旁证,再开本轮——写面持锁入口
@@ -663,6 +733,86 @@ class RetentionStore:
                         if writer is not None:
                             writer.flush()        # 原始文件先落(§7 步 4)
                         w.commit()                # 索引后提交(M20 反过来应红)
+                        # ── #2170 批间让渡(设计 §4 四步):这一批已照今天
+                        # 的顺序落盘(上面两行);有人等(或独占满
+                        # YIELD_IDLE_MAX_S 兜底)就——②先关写环境再放锁
+                        # (别人拿锁后可能压实,压实切新纪元目录并删旧目录,
+                        # 抱着旧目录句柄会指向被删文件);③放锁,先不带等待
+                        # 试拿回,被抢走按 exclusive 的规则等(最多 wait_s);
+                        # ④拿回后重读元数据、按当前指针重开环境。键库纪元
+                        # 推进 / 登记没了 / 别的轮已归档本源 → 收工不写
+                        # 「已归档」(yield_stopped),已提交的批靠同纪元复核
+                        # 与跳过集接上。开关 IP_RADAR_RETENTION_YIELD=0 关回
+                        # 全程独占,行为与不让渡逐字节相同。
+                        if yield_enabled() and (lock.waiter_waiting()
+                                                or time.monotonic() - last_yield >= YIELD_IDLE_MAX_S):
+                            w.close()
+                            j = meta.get("in_progress")
+                            if isinstance(j, dict) and isinstance(j.get(source), dict):
+                                j[source]["yielding"] = True
+                                # #2170 评审 R2-P1:让渡登记带截止时刻(拿回
+                                # 等待上界 + 余量)——不持锁时拿回失败、死哨
+                                # 兵补写也失败的登记靠它自愈(读方
+                                # round_owner_alive 过期判死)。
+                                j[source]["yield_until"] = time.time() \
+                                    + self.wait_s + 60.0
+                                write_meta(root, meta)
+                            with lock.yield_lock():
+                                meta = read_meta(root)
+                                j = meta.get("in_progress")
+                                rec = j.get(source) if isinstance(j, dict) else None
+                                probe_ok = epoch_probe is None or epoch_probe() == epoch
+                                journal_ok = (isinstance(rec, dict)
+                                              and rec.get("round_at") == round_s)
+                                # #2170 评审 P1-1:别轮已归档要按「当前键库纪元」
+                                # 比,不能只看有没有归档记录——增量归档(上一
+                                # 次归档的是旧纪元)时记录一直在,只判 isinstance
+                                # 会让第一次让渡必收工。epoch=None(老调用方)
+                                # 不比,保守继续(同纪元复核在轮入口兜)。
+                                src_rec = meta["sources"].get(source)
+                                done_elsewhere = (isinstance(src_rec, dict)
+                                                  and epoch is not None
+                                                  and src_rec.get("epoch") == epoch)
+                                if not probe_ok or not journal_ok or done_elsewhere:
+                                    # 守卫拦住:本轮收工,不写「已归档」。登记
+                                    # 改死哨兵 + 跳过集接上,续做轮照用。
+                                    # review-2173 R2-P3-1:登记是别轮的
+                                    # (not journal_ok)时不碰——可能是同源新
+                                    # 一轮的活登记,改它的 pid / 跳过集是越权。
+                                    if journal_ok and isinstance(rec, dict):
+                                        rec["yielding"] = False
+                                        rec["pid"] = 0
+                                        rec["pid_created"] = 0.0
+                                        rec["applied_rounds"] = applied_rounds + [round_s]
+                                        write_meta(root, meta)
+                                    if writer is not None and not writer_closed:
+                                        writer.close()
+                                        writer_closed = True
+                                        report.raw_lines = writer.lines
+                                        report.raw_bytes = raw_file.stat().st_size - raw_start
+                                    report.skipped = grouper.skipped
+                                    report.yield_stopped = True
+                                    report.elapsed_s = time.monotonic() - t0
+                                    return report
+                                if isinstance(rec, dict):
+                                    rec["yielding"] = False
+                                    rec.pop("yield_until", None)
+                                write_meta(root, meta)
+                                # ④按当前指针重开环境(可能被压实切到新纪元目录)
+                                epoch_no = _lmdb.read_ptr(base)
+                                if epoch_no is None:
+                                    raise RetentionError(
+                                        "retention index has no epoch pointer "
+                                        "after yield; refusing to recreate mid-round")
+                                epoch_dir = _lmdb.env_dir(base, epoch_no)
+                                w = _Writer(root, epoch_dir,
+                                            max(self.map_size_start,
+                                                int(meta.get("map_size") or 0)),
+                                            meta, batch_rows=self.batch_rows)
+                            # #2170 评审 P2-1:拿回成功,兜底时钟重置——下一个
+                            # 1800 秒从现在起算。收工分支在 with 内 return,
+                            # 走不到这里。
+                            last_yield = time.monotonic()
                 if writer is not None:
                     writer.close()                # flush + gzip 结尾 + fsync(§7 步 5)
                     writer_closed = True
@@ -684,14 +834,31 @@ class RetentionStore:
                     if isinstance(j, dict) and isinstance(j.get(source), dict):
                         j[source]["pid"] = 0
                         j[source]["pid_created"] = 0.0
-                        write_meta(root, meta)
+                        # #2170 评审 P1-2:只有还持着锁才许回写元数据。
+                        # 让渡拿回失败(RetentionBusy,lock.held=False)时
+                        # 锁在插队方手里:这里拿的是让渡前的旧 meta,无锁
+                        # 写回会抹掉插队方正在写的登记与已完成记录。想做
+                        # 死哨兵就持锁再试一次(wait_s=0,不排队),试不到
+                        # 只打 ERROR——异常照旧上抛;不持锁时登记属主是
+                        # 活的(pid = 本进程),靠让渡登记的 yield_until
+                        # 截止时刻自愈(round_owner_alive 过期判死,
+                        # review-2173 R2-P1)。
+                        if lock.held:
+                            write_meta(root, meta)
+                        else:
+                            _mark_dead_sentinel_if_unlocked(root, source,
+                                                            round_s)
                 except Exception:            # noqa: BLE001 — 死哨兵尽力而为
                     pass
                 # #2163:异常退出也清进度文件(清不掉不拦原异常上抛)。
-                try:
-                    clear_progress(root)
-                except OSError:
-                    pass
+                # review-2173 R2-P2-2:只在持锁时清——不持锁时锁在插队方
+                # 手里,它已写自己的进度文件,这里删的是它的;不持锁分支
+                # 在上面真拿到锁时已补清。
+                if lock.held:
+                    try:
+                        clear_progress(root)
+                    except OSError:
+                        pass
                 raise
             finally:
                 w.close()
@@ -915,6 +1082,8 @@ class StatusReport(NamedTuple):
 # 未过宽限 → GRACE,过宽限 → BEHIND;只有中断 / 过久 / 纪元异常三种情形
 # 的文本变了(修前分别落 GRACE/BEHIND、IN-FLIGHT、无标签)。
 _LAG_TAG = {"synced": "", "in_flight": " IN-FLIGHT", "grace": " GRACE",
+            # #2170 让渡状态:状态行尾标「让人,等锁」(MANUAL 双语运维段同词)
+            "yielding": " 让人,等锁",
             "behind": " BEHIND", "interrupted": " INTERRUPTED",
             "long_running": " TOO-LONG", "anomaly": " ANOMALY"}
 

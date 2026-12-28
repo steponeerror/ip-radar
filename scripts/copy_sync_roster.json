@@ -2601,5 +2601,43 @@
       }
     ],
     "note": "#2135 U3:「仅限自用,不要再分发」页面声明(locale 键 export.selfUse;后端导出文件头同句在 backend/ipdb/_units_export.py,该文件属 U1a 分支,待其合入后补登记镜像落点)。"
+  },
+  {
+    "id": "retention-yield-manual-zh",
+    "why": "#2170:哈希留档批间让渡手册句(zh 落点;与 en 条一起改)",
+    "canonical": {
+      "path": "doc/MANUAL.zh-CN.md",
+      "literal": {
+        "$const": "ZH_YIELD_TAG"
+      },
+      "text": {
+        "$const": "ZH_YIELD_TAG"
+      }
+    },
+    "mirrors": [
+      {
+        "path": "backend/ipdb/_hashretention/_store.py",
+        "policy": "literal",
+        "text": {
+          "$const": "ZH_YIELD_STATUS_WORD"
+        },
+        "fix": "状态词「让人,等锁」必须逐字等于 _LAG_TAG 的 yielding 值(评审 2173 P3-3)"
+      }
+    ],
+    "note": "#2170 让渡句 + 状态词「让人,等锁」(_LAG_TAG 同词,literal 镜像钉 _store.py)。"
+  },
+  {
+    "id": "retention-yield-manual-en",
+    "why": "#2170:哈希留档批间让渡手册句(en 落点;与 zh 条一起改)",
+    "canonical": {
+      "path": "doc/MANUAL.md",
+      "literal": {
+        "$const": "EN_YIELD_TAG"
+      },
+      "text": {
+        "$const": "EN_YIELD_TAG"
+      }
+    },
+    "mirrors": []
   }
 ]
