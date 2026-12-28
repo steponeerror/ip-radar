@@ -225,14 +225,17 @@ _seed_stop: threading.Event | None = None
 _seed_thread: threading.Thread | None = None
 
 
-def _seed_heartbeat_sink(msg: str) -> None:
+def _seed_heartbeat_sink(msg: str, root=None) -> None:
     """#2163:播种线程的 heartbeat_stage 日志出口——无出口时它整个是
-    no-op(#1992 缺口:大源归档十几小时零日志零进度)。进度记录由
-    apply_round 同节奏写进 progress.json;显式 root(测试)下的进度不在
-    缺省目录,退回裸 STAGE 行。子进程车道自己在 set_stage_sink 覆盖,
-    行为不变。"""
+    no-op(#1992 缺口:大源归档十几小时零日志零进度)。review-2168 P2-1:
+    只认本车道的心跳(archive 开头),别的车道(keys-spill / compact /
+    rev-harvest 等)直接返回,恢复成以前的无出口 no-op;进度读 _seed_worker
+    传入的 root,与 apply_round 写进度的 _retention_root 同一个目录。
+    子进程车道自己在 set_stage_sink 覆盖,行为不变。"""
+    if not msg.startswith("archive "):
+        return
     try:
-        rec = read_progress(default_root())
+        rec = read_progress(Path(root) if root is not None else default_root())
     except Exception:                # noqa: BLE001 — 读坏了退裸行
         rec = None
     if rec is not None:
@@ -244,7 +247,13 @@ def _seed_heartbeat_sink(msg: str) -> None:
 
 
 def _seed_worker(name, stop_event: threading.Event, sources, root) -> None:
-    prev_sink = _lmdb.set_stage_sink(_seed_heartbeat_sink)
+    target_root = Path(root) if root is not None else default_root()
+
+    def sink(msg: str) -> None:
+        # P2-1:闭包把本轮 root 带进出口,出口读的与写的是同一个目录。
+        _seed_heartbeat_sink(msg, root=target_root)
+
+    prev_sink = _lmdb.set_stage_sink(sink)
     try:
         seed_unarchived_sources(sources=sources, root=root,
                                 stop_event=stop_event)
@@ -253,7 +262,10 @@ def _seed_worker(name, stop_event: threading.Event, sources, root) -> None:
         # 的未捕获异常打红无关用例;播种失败不挡启动,下轮重建补课。
         _log.exception("hash-retention startup seed failed")
     finally:
-        _lmdb.set_stage_sink(prev_sink)
+        # P3:先比当前出口还是不是自己的再恢复——start_seed_background 只
+        # 等旧线程 1 秒,旧线程晚一步退出不能顶掉新线程刚注册的出口。
+        if _lmdb._STAGE_SINK is sink:
+            _lmdb.set_stage_sink(prev_sink)
         _background.unregister(name)
 
 

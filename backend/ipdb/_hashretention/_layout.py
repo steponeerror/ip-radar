@@ -156,18 +156,10 @@ def clear_progress(root: Path | str) -> None:
     progress_path(Path(root)).unlink(missing_ok=True)
 
 
-def _parse_round_s(s) -> "datetime | None":
-    """fmt_round 的逆(仅本模块进度读数用;不引 _logodds.parse_ts,
-    _layout 保持叶子)。读不出 → None。"""
-    try:
-        return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(
-            tzinfo=timezone.utc)
-    except (TypeError, ValueError):
-        return None
-
-
 def progress_suffix(root: Path | str | None, source: str) -> str:
-    """#2163:告警 / 状态行尾的进度段——「,已归档 X 行,最近每分钟约 Y 行」。
+    """#2163:告警 / 状态行尾的进度段——「,已归档 X 行,最近每分钟约 Y 行」
+    (review-2168 P2-3:有跳过时再多一段「,跳过 Z 行」,速率按「已归档 +
+    跳过」合计算,否则重启后大量走跳过分支的轮会一直显示 0 行像卡住)。
     速率由读的一方按进度文件最近两次采样(当前 + prev)的「行数差 / 时间差」
     现算成每分钟行数;算不出(无 prev、时间差 ≤ 0、行数差 < 0、时刻读不出)
     写「速率未知」,不编数。无进度文件 / 源名对不上 → 空串,行保持改动前逐字
@@ -179,19 +171,31 @@ def progress_suffix(root: Path | str | None, source: str) -> str:
     rate = None
     prev = rec.get("prev")
     cur_rows = rec.get("archived_rows")
-    cur_t = _parse_round_s(rec.get("updated"))
+    cur_skipped = rec.get("skipped_rows")
+    cur_t = parse_ts(rec.get("updated"))
     if isinstance(prev, dict) and cur_t is not None \
             and isinstance(cur_rows, int) and not isinstance(cur_rows, bool):
         prev_rows = prev.get("archived_rows")
-        prev_t = _parse_round_s(prev.get("updated"))
+        prev_skipped = prev.get("skipped_rows")
+        prev_t = parse_ts(prev.get("updated"))
         if isinstance(prev_rows, int) and not isinstance(prev_rows, bool) \
                 and prev_t is not None:
             dt_s = (cur_t - prev_t).total_seconds()
-            d_rows = cur_rows - prev_rows
+            # P2-3:速率按「已归档 + 跳过」合计(跳过分支不涨 archived_rows);
+            # 旧记录没有 skipped_rows 字段或类型不对,按 0 计。
+            cur_total = cur_rows + (cur_skipped if isinstance(cur_skipped, int)
+                                    and not isinstance(cur_skipped, bool) else 0)
+            prev_total = prev_rows + (prev_skipped if isinstance(prev_skipped, int)
+                                      and not isinstance(prev_skipped, bool) else 0)
+            d_rows = cur_total - prev_total
             if dt_s > 0 and d_rows >= 0:    # 宁少算:负速率不编数
                 rate = round(d_rows / dt_s * 60)
     rate_txt = str(rate) if rate is not None else "速率未知"
-    return (f",已归档 {cur_rows} 行,最近每分钟约 {rate_txt} 行")
+    suffix = f",已归档 {cur_rows} 行,最近每分钟约 {rate_txt} 行"
+    if isinstance(cur_skipped, int) and not isinstance(cur_skipped, bool) \
+            and cur_skipped > 0:
+        suffix += f",跳过 {cur_skipped} 行"
+    return suffix
 
 
 def canonical_json(obj) -> bytes:

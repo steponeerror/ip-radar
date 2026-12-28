@@ -444,7 +444,10 @@ def _progress_checkpoint(root, source, round_s, report, prev, *,
     now = time.monotonic()
     limit = _lmdb._STAGE_HEARTBEAT_INTERVAL_S \
         if interval_s is None else interval_s
-    if now - _LAST_PROGRESS_WRITE < limit:
+    # review-2168 P1-1:每轮第一次(prev 还没采样)一定写;之后才节流。
+    # 旧判断「now - 0.0 < limit」依赖 time.monotonic() 的绝对值,CI 新
+    # 机器开机不足一个间隔时整轮一次都不写(测试红、生产行为随开机时长漂)。
+    if prev is not None and now - _LAST_PROGRESS_WRITE < limit:
         return prev
     _LAST_PROGRESS_WRITE = now
     updated = fmt_round(datetime.now(timezone.utc))
@@ -594,10 +597,16 @@ class RetentionStore:
                         max(self.map_size_start, int(meta.get("map_size") or 0)),
                         meta, batch_rows=self.batch_rows)
             grouper = _Grouper(rows)
-            # #2163:进度旁证——每轮入口归零节流,本轮第一组先写一次;prev
-            # = 上一次采样,读方按最近两次现算速率。
+            # #2163:进度旁证——每轮入口归零节流;prev = 上一次采样,读方
+            # 按最近两次现算速率。review-2168 P2-2:先清掉上一轮崩过留下的
+            # 旧进度文件(硬杀时 clear_progress 跑不到),否则新一轮第一
+            # 次心跳之前状态行会拿旧文件拼进度段。
             global _LAST_PROGRESS_WRITE
             _LAST_PROGRESS_WRITE = 0.0
+            try:
+                clear_progress(root)
+            except OSError:
+                pass
             progress_prev: dict | None = None
             try:
                 for gk, group in grouper.groups():
@@ -609,11 +618,14 @@ class RetentionStore:
                         # (设计稿 §3.1(4));跳过分支也计心跳(大源续做
                         # 前几百万组不能静默)。
                         report.already_applied += len(group)
-                        _lmdb.heartbeat_stage(
-                            "archive", report.rows + report.already_applied)
+                        # review-2168 P2-2:先写进度再发心跳——心跳出口读
+                        # 进度文件,顺序反了第一次心跳读到的是上个源 / 上
+                        # 轮崩过留下的旧记录。
                         progress_prev = _progress_checkpoint(
                             root, source, round_s, report, progress_prev,
                             interval_s=progress_interval_s)
+                        _lmdb.heartbeat_stage(
+                            "archive", report.rows + report.already_applied)
                         continue
                     kind, ev_bytes = _decide(w, sid, gk, group)
                     first_line = None
@@ -626,14 +638,15 @@ class RetentionStore:
                     _apply_group(w, sid, gk, group, round_ts, day_number(day),
                                  first_line, kind, ev_bytes)
                     report.rows += len(group)
-                    # #1987:归档段心跳(生产 codelake_hashes 372 万键归档
-                    # 实测 >60min 零输出被静默线杀 ×3;节流在
-                    # heartbeat_stage 内部,父进程车道 / 播种线程无 sink
-                    # 时 no-op)。
-                    _lmdb.heartbeat_stage("archive", report.rows)
                     progress_prev = _progress_checkpoint(
                         root, source, round_s, report, progress_prev,
                         interval_s=progress_interval_s)
+                    # #1987:归档段心跳(生产 codelake_hashes 372 万键归档
+                    # 实测 >60min 零输出被静默线杀 ×3;节流在
+                    # heartbeat_stage 内部,父进程车道无 sink 时 no-op)。
+                    # review-2168 P2-2:先写进度再发心跳,出口读到的是本源
+                    # 刚写的记录。
+                    _lmdb.heartbeat_stage("archive", report.rows)
                     if kind == "new":
                         report.new += 1
                     elif kind == "changed":

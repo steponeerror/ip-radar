@@ -8,22 +8,27 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import threading
 from datetime import datetime, timedelta, timezone
 
 import psutil
 import pytest
 
+from ipdb._hashretention import _hook as hook
 from ipdb._hashretention._hook import lag_warning_line
 from ipdb._hashretention._layout import (
     fmt_round,
     progress_path,
+    progress_suffix,
     read_meta,
     read_progress,
     write_meta,
     write_progress,
 )
 from ipdb._hashretention._store import RetentionStore
+from ipdb._sources import _lmdb as _db
 
 from tests.core.test_hashretention_hook import (
     FIXED_NOW,
@@ -31,6 +36,7 @@ from tests.core.test_hashretention_hook import (
 )
 
 T1 = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+T2 = datetime(2026, 12, 12, 13, 0, tzinfo=timezone.utc)
 
 
 def _rows(n: int):
@@ -138,3 +144,61 @@ def test_long_running_line_has_progress_suffix(tmp_path, monkeypatch):
     line = _run_warning(root, src)
     assert line == ("哈希留档归档进行过久:lagging(已 6.0 小时)"
                     ",已归档 120 行,最近每分钟约 60 行")
+
+
+def test_seed_worker_logs_progress_and_restores_sink(tmp_path, monkeypatch,
+                                                     caplog):
+    """review-2168 P1-2 / P2-1:经 _seed_worker 真链(播种 → 归档 →
+    apply_round 心跳 → 日志出口)断言 INFO 进度行;非 archive 开头的心跳
+    (compact 等别的车道)不出这个出口;线程退出后 _STAGE_SINK 恢复原值。"""
+    src, root = _behind_fixture(tmp_path, monkeypatch)
+    # heartbeat_stage 全进程一个节流槽:同进程里前面的用例发过心跳时,
+    # 本用例的 archive 心跳会被 30 秒节流吞掉。清零归本用例自己的节流窗。
+    monkeypatch.setattr(_db, "_LAST_STAGE_HEARTBEAT", 0.0)
+    before = _db._STAGE_SINK
+    with caplog.at_level(logging.INFO, logger="ipdb._hashretention._hook"):
+        hook._seed_worker("progress-test", threading.Event(), [src], root)
+        hook._seed_heartbeat_sink("compact 5", root=root)   # 别车道心跳
+    msgs = [r.getMessage() for r in caplog.records]
+    progress = [m for m in msgs
+                if m.startswith("hash retention archive progress: ")]
+    assert progress, msgs
+    assert "source=lagging" in progress[0]
+    assert "archived=" in progress[0] and "skipped=" in progress[0]
+    assert not any("compact 5" in m for m in msgs)
+    assert _db._STAGE_SINK is before
+
+
+def test_resume_round_skipped_rows_in_suffix(tmp_path):
+    """review-2168 P2-3:续做轮全部组走跳过分支(already_applied)→
+    进度文件 skipped_rows 计入,状态行多「,跳过 Z 行」且不再显示全 0。
+    同纪元先归档一次(半路中断,登记留下)再归档一次。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, batch_rows=2)
+    rows = _rows(4)
+
+    def interrupted():
+        yield from rows[:3]
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        store.apply_round("s", T1, interrupted(), epoch=5,
+                          progress_interval_s=0)
+    seen: dict = {}
+
+    def resume():
+        for r in rows:
+            yield r
+        seen["rec"] = read_progress(root)
+        seen["suffix"] = progress_suffix(root, "s")
+
+    rep = store.apply_round("s", T2, resume(), epoch=5,
+                            progress_interval_s=0)
+    assert rep.already_applied == 2          # 第一次已提交的 2 组
+    assert rep.rows == 2                     # 事务回滚的第 3 组重算,第 4 组新归
+    rec = seen["rec"]
+    # seen 是轮中快照(行迭代耗尽的时点),archived_rows 取到几组就是几:
+    # 只钉「跳过数已计入进度文件与状态行」这一条行为。
+    assert rec["skipped_rows"] == 2 and rec["archived_rows"] >= 1
+    assert ",跳过 2 行" in seen["suffix"]
+    assert seen["suffix"].startswith(",已归档")
