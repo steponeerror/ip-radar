@@ -1,11 +1,13 @@
-"""段表终态触发重建测试(#2175 / #2150 a1b)。
+"""段表终态触发重建测试(#2175 / #2150 a1b;第二轮按评审 F1–F8 重排)。
 
-覆盖任务书验证门 3(阀门联测)与 4(换表失败注入);夹具做法与
-tests/core/test_segtable.py 同款(合成小 LMDB,断言不钉死源数,ADR 0018)。
+触发主路(评审 F1 改法):终态钩子只登记待刷新集合 → 计时线程到点 →
+串行建表(等阀门 → 起子进程轮询)。夹具做法与 tests/core/test_segtable.py
+同款(合成小 LMDB,断言不钉死源数,ADR 0018)。
 """
 
 from __future__ import annotations
 
+import io
 import ipaddress
 import threading
 import time
@@ -52,179 +54,369 @@ def v4_root(tmp_path):
 
 @pytest.fixture(autouse=True)
 def reset_state(monkeypatch):
-    """重建状态复位(模块级 dict 跨测污染)+ 收尾等线程退完。"""
+    """登记 / 计时状态复位 + 收尾停计时线程、清 _background 里的 segtable 名字。"""
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
     st._last_built.update({f: 0.0 for f in st._FAMILIES})
-    st._TRIGGER_TS.update({f: 0.0 for f in st._FAMILIES})
     st._views.clear()
+    _clear_pending()
     yield
-    for t in list(st._rebuild_state.values()):
-        if t is not None:
-            t.join(timeout=5)
-    st._rebuild_state.update({f: None for f in st._FAMILIES})
-    st._last_built.update({f: 0.0 for f in st._FAMILIES})
-    st._TRIGGER_TS.update({f: 0.0 for f in st._FAMILIES})
-    st._views.clear()
+    st._timer_stop.set()
+    st._timer_wake.set()
+    t = st._timer_thread
+    if t is not None:
+        t.join(timeout=10)
+    _clear_pending()
+    st._timer_stop.clear()
+    st._timer_wake.clear()
+    from ipdb import _background
+    for n in [n for n in _background.names() if "segtable" in n]:
+        _background.unregister(n)
+
+
+def _clear_pending():
+    with st._pending_lock:
+        st._pending.clear()
+        st._pending_since = None
+        st._debounce_deadline = 0.0
 
 
 class _FakeProc:
-    def __init__(self, rc=0, out=b"ok"):
-        self._rc, self._out, self.returncode = rc, out, None
+    """建表子进程桩:poll / terminate / wait / stdout 齐全(评审 F4)。"""
 
-    def communicate(self):
-        self.returncode = self._rc
-        return (self._out, b"")
+    def __init__(self, rc=0, out=b"ok", hang=False):
+        self._rc, self._out = rc, out
+        self.returncode = None
+        self.terminated = False
+        self._done = threading.Event()
+        if not hang:
+            self._done.set()
+
+    def poll(self):
+        if self._done.is_set() and self.returncode is None:
+            self.returncode = self._rc
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+        self._done.set()
+        self.returncode = -15
+
+    def kill(self):
+        self.terminated = True
+        self._done.set()
+        self.returncode = -9
+
+    def wait(self, timeout=None):
+        self._done.wait(timeout)
+        return self.returncode
+
+    @property
+    def stdout(self):
+        return io.BytesIO(self._out)
 
 
-def _wait_done(family):
-    t = st._rebuild_state[family]
-    assert t is not None
-    t.join(timeout=10)
-    assert not t.is_alive()
+def _recorder(procs, hang=False):
+    """返回记录 (family, proc) 的 spawn 桩。"""
+    def _spawn(family, root):
+        p = _FakeProc(0, hang=hang)
+        procs.append((family, p))
+        return p
+    return _spawn
 
 
-# ---------------------------------------------------------------- 门 3:阀门联测 ----
+def _wait(cond, timeout=5.0, what="condition"):
+    dl = time.monotonic() + timeout
+    while time.monotonic() < dl:
+        if cond():
+            return
+        time.sleep(0.02)
+    assert False, f"timed out waiting for {what}"
 
 
-class _FakeValve:
-    def __init__(self, open_):
-        self.open = open_
-        self.started = 0
-        self.finished = 0
+class _GateValve:
+    """try_acquire 阀门桩(评审 F2:原子取槽,前 fails 次拒)。"""
 
-    def can_run(self):
-        return self.open
+    def __init__(self, fails=0):
+        self.fails = fails
+        self.acquired = 0
+        self.released = 0
 
-    def on_start(self):
-        assert self.can_run()
-        self.started += 1
+    def try_acquire(self):
+        if self.fails > 0:
+            self.fails -= 1
+            return False
+        self.acquired += 1
+        return True
 
     def on_finish(self):
-        self.finished += 1
+        self.released += 1
 
 
-def test_valve_blocked_skips_build(v4_root):
-    """低内存(阀门不放行)时钩子不起建表;下一次终态触发照常(门 3)。"""
-    valve = _FakeValve(open_=False)
-    spawns = []
-    assert st.maybe_rebuild("v4", v4_root, _valve=valve,
-                            _spawn=lambda f, r: spawns.append((f, r))) is False
-    assert spawns == [] and valve.started == 0
-    # 阀门放行后同一终态再来一次就起了(不因上次被压而卡死)
-    valve.open = True
-    assert st.maybe_rebuild("v4", v4_root, _valve=valve,
-                            _spawn=lambda f, r: spawns.append((f, r))) is True
-    _wait_done("v4")
-    assert spawns == [("v4", v4_root)]
-    assert (valve.started, valve.finished) == (1, 1)
-
-
-def test_valve_acquire_release_paired(v4_root):
-    """成功一轮:on_start / on_finish 各一次,阀门读数归零。"""
-    valve = _FakeValve(open_=True)
-    assert st.maybe_rebuild("v4", v4_root, _valve=valve,
-                            _spawn=lambda f, r: _FakeProc(0)) is True
-    _wait_done("v4")
-    assert (valve.started, valve.finished) == (1, 1)
-
-
-# ---------------------------------------------------------------- 门 4:换表失败注入 ----
-
-
-def test_failure_keeps_old_table_and_retries(v4_root):
-    """建表失败:旧表仍在、.ptr 不变、下一次触发照常(门 4)。"""
-    epoch_before = _lmdb.read_ptr(st.table_base("v4", v4_root))
-    old = st.load("v4", v4_root)
-    assert old is not None and old.members(int(ipaddress.ip_address("10.1.2.3"))) == ["alpha"]
-    calls = []
-    assert st.maybe_rebuild("v4", v4_root, _spawn=lambda f, r: calls.append(r)
-                            or _FakeProc(1, b"boom\ntraceback")) is True
-    _wait_done("v4")
-    assert _lmdb.read_ptr(st.table_base("v4", v4_root)) == epoch_before
-    again = st.load("v4", v4_root)
-    assert again.members(int(ipaddress.ip_address("10.1.2.3"))) == ["alpha"]
-    # 失败不推进去抖(_last_built 只记成功):下一次触发立即再起
-    assert st._last_built["v4"] == 0.0
-    assert st.maybe_rebuild("v4", v4_root,
-                            _spawn=lambda f, r: _FakeProc(0)) is True
-    _wait_done("v4")
-    assert st._last_built["v4"] > 0.0
-    assert old.members(int(ipaddress.ip_address("10.1.2.3"))) == ["alpha"]
-
-
-# ---------------------------------------------------------------- 去抖 / 触发面 ----
+# ---------------------------------------------------------------- 登记半边(F1)----
 
 
 def test_switch_off_noop(monkeypatch, tmp_path):
-    """开关关:maybe_rebuild 与终态钩子都不做事(与未装本功能一样)。"""
+    """开关关:终态钩子不登记、不起建表(与未装本功能一样)。"""
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "0")
-    spawns = []
-    assert st.maybe_rebuild("v4", tmp_path,
-                            _spawn=lambda f, r: spawns.append(f)) is False
+    procs = []
+    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
     st.on_task_terminal({"state": "done", "source": "x"})
-    assert spawns == []
+    with st._pending_lock:
+        assert st._pending == set()
 
 
 @pytest.mark.parametrize("state", ["failed", "cancelled", "queued"])
-def test_hook_filters_non_done_and_empty_source(state, monkeypatch):
-    """非 done 终态 / 空 source 键:钩子不触重建;done + 有源键才触(两族)。"""
-    seen = []
-    monkeypatch.setattr(st, "maybe_rebuild",
-                        lambda f, root=None, **kw: seen.append(f) or True)
-    st.on_task_terminal({"state": state, "source": "x"})
-    st.on_task_terminal({"state": "done", "source": ""})
-    st.on_task_terminal({"state": "done"})
-    assert seen == []
+def test_hook_filters_non_done_and_ops(state, monkeypatch):
+    """非 done 终态 / 空 source / ops 轮源(评审 F8):不登记。"""
+    procs = []
+    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
+    for task in ({"state": state, "source": "x"},
+                 {"state": "done", "source": ""},
+                 {"state": "done"},
+                 {"state": "done", "source": "ops"}):
+        st.on_task_terminal(task)
+    with st._pending_lock:
+        assert st._pending == set()
+    assert procs == []
+
+
+def test_hook_registers_pending_without_build(monkeypatch):
+    """钩子只登记:去抖窗内多个 done 不起建表,_pending 含各源(F1 形态 1)。"""
+    procs = []
+    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
     st.on_task_terminal({"state": "done", "source": "alpha"})
-    assert seen == list(st._FAMILIES)
+    st.on_task_terminal({"state": "done", "source": "beta"})
+    with st._pending_lock:
+        assert st._pending == {"alpha", "beta"}
+        assert st._pending_since is not None
+    assert procs == []
 
 
-def test_done_task_triggers_all_families(monkeypatch, tmp_path):
-    """源任务 done → 两族各起一轮,成功后 _last_built 推进(去抖窗生效)。"""
-    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
-    spawns = []
-    st.on_task_terminal({"state": "done", "source": "alpha"},
-                        _spawn=lambda f, r: spawns.append(f) or _FakeProc(0))
-    for fam in st._FAMILIES:
-        _wait_done(fam)
-    assert spawns == list(st._FAMILIES)
+def test_timer_fires_once_per_family_serial(monkeypatch):
+    """到点每族只起一次、v4 先于 v6 串行(F1 形态 2;F11 的串行口径)。"""
+    monkeypatch.setattr(st, "_REBUILD_DEBOUNCE_S", 0.25)
+    monkeypatch.setattr(st, "_POLL_S", 0.05)
+    procs = []
+    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
+    st.on_task_terminal({"state": "done", "source": "alpha"})
+    _wait(lambda: not st._pending, what="pending drained")
+    _wait(lambda: len(procs) >= 2, what="both families built")
+    assert [f for f, _ in procs] == list(st._FAMILIES)
+    _wait(lambda: all(p.returncode == 0 for _, p in procs), what="builds done")
     assert st._last_built["v4"] > 0.0 and st._last_built["v6"] > 0.0
-    # 紧接着的终态落在去抖窗内:零重建
-    st.on_task_terminal({"state": "done", "source": "alpha"},
-                        _spawn=lambda f, r: _FakeProc(0))
-    for fam in st._FAMILIES:
-        _wait_done(fam)
-    assert spawns == list(st._FAMILIES)
+    # 计时线程继续空转,不再起建
+    n = len(procs)
+    time.sleep(0.15)
+    assert len(procs) == n
 
 
-def test_debounce_window_skips(v4_root):
-    """去抖窗内(上次成功刚过)跳过;窗过了(或窗长 0)再起。"""
-    spawns = []
-    st._last_built["v4"] = time.monotonic()
-    assert st.maybe_rebuild("v4", v4_root,
-                            _spawn=lambda f, r: spawns.append(f)) is False
-    assert spawns == []
-    assert st.maybe_rebuild("v4", v4_root, _debounce_s=0.0,
-                            _spawn=lambda f, r: spawns.append(f)) is True
-    _wait_done("v4")
-    assert spawns == ["v4"]
+def test_max_wait_caps_window(monkeypatch):
+    """连续 done 不断顺延去抖,仍在最长等待上限处起建(F1 形态 3)。"""
+    monkeypatch.setattr(st, "_REBUILD_DEBOUNCE_S", 5.0)
+    monkeypatch.setattr(st, "_REBUILD_MAX_WAIT_S", 0.6)
+    monkeypatch.setattr(st, "_POLL_S", 0.05)
+    procs = []
+    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
+    t0 = time.monotonic()
+    stop = threading.Event()
+
+    def keep_registering():
+        while not stop.is_set() and not procs:
+            st.on_task_terminal({"state": "done", "source": "alpha"})
+            time.sleep(0.1)
+
+    th = threading.Thread(target=keep_registering, daemon=True)
+    th.start()
+    try:
+        _wait(lambda: bool(procs), timeout=3.0, what="capped fire")
+    finally:
+        stop.set()
+        th.join(timeout=2)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 4.0, f"fired at {elapsed:.2f}s, cap 0.6s not honored"
 
 
-def test_same_family_running_skips(v4_root):
-    """同族已有一轮在跑:跳过(下一轮终态兜底),另一族不受影响。"""
-    block = threading.Event()
-    held = []
+def test_failure_retries_on_debounce_rhythm(monkeypatch):
+    """失败放回待刷新(__retry__: 族),按去抖节奏重试,成功后清(F1 形态 4)。"""
+    monkeypatch.setattr(st, "_REBUILD_DEBOUNCE_S", 0.3)
+    monkeypatch.setattr(st, "_POLL_S", 0.05)
+    calls = []
+    lock = threading.Lock()
 
-    def _hang(f, r):
-        held.append(f)
-        block.wait(timeout=10)
-        return _FakeProc(0)
+    def _spawn(family, root):
+        with lock:
+            n = sum(1 for f, _ in calls if f == family)
+        rc = 1 if n == 0 else 0
+        with lock:
+            calls.append((family, rc))
+        return _FakeProc(rc, b"boom" if rc else b"ok")
 
-    assert st.maybe_rebuild("v4", v4_root, _spawn=_hang) is True
-    assert st.maybe_rebuild("v4", v4_root, _spawn=_hang) is False
-    block.set()
-    _wait_done("v4")
-    assert held == ["v4"]
+    monkeypatch.setattr(st, "_spawn_build", _spawn)
+    st.on_task_terminal({"state": "done", "source": "alpha"})
+    _wait(lambda: "__retry__:v4" in st._pending, what="retry marker")
+    _wait(lambda: st._last_built["v4"] > 0.0, what="v4 retry success")
+    with lock:
+        v4_rcs = [rc for f, rc in calls if f == "v4"]
+    assert v4_rcs[:2] == [1, 0]
+    with st._pending_lock:
+        assert "__retry__:v4" not in st._pending
+    assert st._last_built["v6"] > 0.0   # v6 首轮即成功
+
+
+# ---------------------------------------------------------------- 阀门(F2)----
+
+
+def test_valve_gate_waits_then_builds_once(monkeypatch):
+    """阀门容量不足:建表线程等待(不丢弃);放行后恰好起一次(评审 F2)。"""
+    monkeypatch.setattr(st, "_REBUILD_DEBOUNCE_S", 0.2)
+    monkeypatch.setattr(st, "_POLL_S", 0.05)
+    valve = _GateValve(fails=2)
+    monkeypatch.setattr(st, "_get_valve", lambda: valve)
+    procs = []
+    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
+    st.on_task_terminal({"state": "done", "source": "alpha"})
+    _wait(lambda: st._last_built["v4"] > 0.0 and st._last_built["v6"] > 0.0,
+          what="both builds done after valve wait")
+    assert [f for f, _ in procs] == list(st._FAMILIES)
+    _wait(lambda: valve.acquired == valve.released == 2, what="valve balanced")
+
+
+def test_valve_none_builds_without_gate(monkeypatch, tmp_path):
+    monkeypatch.setattr(st, "_get_valve", lambda: None)
+    procs = []
+    monkeypatch.setattr(st, "_spawn_build", _recorder(procs))
+    assert st._build_family_now(
+        "v4", tmp_path, threading.Event(), _spawn=_recorder(procs)) is True
+    assert len(procs) == 1
+
+
+# ---------------------------------------------------------------- 关停 / 超时(F4)----
+
+
+def test_shutdown_terminates_running_build(monkeypatch, tmp_path):
+    """建表中关停:桩进程收到 terminate、on_finish 被调、notify 在其后恰一次。"""
+    events = []
+
+    class _Valve:
+        def try_acquire(self):
+            return True
+
+        def on_finish(self):
+            events.append("finish")
+
+    class _Mgr:
+        def notify_valve_changed(self):
+            events.append("notify")
+
+    monkeypatch.setattr(st, "_POLL_S", 0.05)
+    procs = []
+    stop_ev = threading.Event()
+    result = []
+    th = threading.Thread(target=lambda: result.append(st._build_family_now(
+        "v4", tmp_path, stop_ev, _spawn=_recorder(procs, hang=True),
+        _valve=_Valve(), manager=_Mgr())), daemon=True)
+    th.start()
+    _wait(lambda: len(procs) == 1, what="build started")
+    _wait(lambda: not procs[0][1].terminated and procs[0][1].poll() is None
+          and th.is_alive(), timeout=2.0, what="build in flight")
+    stop_ev.set()
+    th.join(timeout=10)
+    assert result == [False]
+    assert procs[0][1].terminated is True
+    assert events == ["finish", "notify"]
+
+
+def test_build_wall_clock_timeout(monkeypatch, tmp_path):
+    """子进程挂死:墙钟超时(与 R2 同一个 30 分钟数)terminate 按失败处理。"""
+    monkeypatch.setattr(st, "_REBUILD_MAX_WAIT_S", 0.3)
+    monkeypatch.setattr(st, "_POLL_S", 0.05)
+    valve = _GateValve()
+    procs = []
+    result = st._build_family_now(
+        "v4", tmp_path, threading.Event(), _spawn=_recorder(procs, hang=True),
+        _valve=valve)
+    assert result is False
+    assert procs[0][1].terminated is True
+    assert (valve.acquired, valve.released) == (1, 1)
+    assert st._last_built["v4"] == 0.0
+
+
+# ---------------------------------------------------------------- 线程注册 / 回滚(F5)----
+
+
+def test_thread_start_failure_rolls_back_registration(monkeypatch):
+    """计时线程 start 抛 RuntimeError:注销登记、不泄名字,再钩可恢复(评审 F5)。"""
+    from ipdb import _background
+
+    orig_start = threading.Thread.start
+
+    def boom(self):
+        raise RuntimeError("can't start new thread")
+
+    threading.Thread.start = boom
+    try:
+        st.on_task_terminal({"state": "done", "source": "alpha"})
+    finally:
+        threading.Thread.start = orig_start
+    assert not [n for n in _background.names() if "segtable-timer" in n]
+    st.on_task_terminal({"state": "done", "source": "alpha"})
+    _wait(lambda: st._timer_thread is not None and st._timer_thread.is_alive(),
+          what="timer restarted")
+    assert [n for n in _background.names() if "segtable-timer" in n]
+
+
+# ---------------------------------------------------------------- 通知(F6)----
+
+
+def test_notify_valve_changed_after_on_finish_exactly_once(monkeypatch, tmp_path):
+    """成功一轮:on_finish 之后 notify_valve_changed 恰好一次(次序钉死)。"""
+    events = []
+
+    class _Valve:
+        def try_acquire(self):
+            return True
+
+        def on_finish(self):
+            events.append("finish")
+
+    class _Mgr:
+        def notify_valve_changed(self):
+            events.append("notify")
+
+    procs = []
+    assert st._build_family_now(
+        "v4", tmp_path, threading.Event(), _spawn=_recorder(procs),
+        _valve=_Valve(), manager=_Mgr()) is True
+    assert events == ["finish", "notify"]
+
+
+# ---------------------------------------------------------------- 子进程面(F3)----
+
+
+def test_popen_kwargs_no_preexec_fn(monkeypatch, tmp_path):
+    """Popen 不带 preexec_fn(多线程进程 fork 后跑 Python 代码不安全,评审 F3)。"""
+    captured = {}
+
+    class _P:
+        def __init__(self, *a, **k):
+            captured["args"], captured["kwargs"] = a, k
+
+    monkeypatch.setattr(st.subprocess, "Popen", _P)
+    st._spawn_build("v4", tmp_path)
+    assert "preexec_fn" not in captured["kwargs"]
+    assert "ipdb._segtable" in captured["args"][0]
+
+
+def test_main_sets_child_priorities(monkeypatch, tmp_path):
+    """CLI 子进程入口设 IO / CPU 优先级(与源重建同口径),再建表(评审 F3)。"""
+    import ipdb._rebuild_child as rc
+    order = []
+    monkeypatch.setattr(rc, "_maybe_set_io_low_priority", lambda: order.append("io"))
+    monkeypatch.setattr(rc, "_maybe_set_cpu_low_priority", lambda: order.append("cpu"))
+    monkeypatch.setattr(st, "build_family",
+                        lambda family, out: order.append("build") or {"family": family})
+    assert st.main(["--family", "v4", "--out", str(tmp_path)]) == 0
+    assert order == ["io", "cpu", "build"]
 
 
 # ---------------------------------------------------------------- 原子换视图 ----
@@ -267,6 +459,27 @@ def test_batch_pool_fingerprint_includes_segtable_ptr(monkeypatch):
     assert ("__segtable_v4__", "7") in fp
     assert ("__segtable_v6__", None) not in fp   # 没建过不入键
     bp._fp_cache["entry"] = None
+
+
+# ---------------------------------------------------------------- 保温开关门(F7)----
+
+
+def test_segtable_files_respects_switch(monkeypatch, tmp_path):
+    """开关关:segtable_files() 返回 [] 不 stat;开关开:两文件齐(评审 F7)。"""
+    from ipdb import _paths, _warm
+
+    base = st.table_base("v4", tmp_path)
+    d = tmp_path / "segtable.v4.1"
+    d.mkdir()
+    (d / "starts.u32").write_bytes(b"\0\0\0\0")
+    (d / "bitmap.u8").write_bytes(b"\x01")
+    _lmdb._write_staged(_lmdb.ptr_path(base), "1")
+    monkeypatch.setattr(_paths, "data_dir", lambda: tmp_path)
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "0")
+    assert _warm.segtable_files() == []
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
+    files = _warm.segtable_files()
+    assert sorted(p.name for p in files) == ["bitmap.u8", "starts.u32"]
 
 
 # ---------------------------------------------------------------- startup 装配 ----

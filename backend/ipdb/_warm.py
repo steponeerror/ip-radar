@@ -173,6 +173,10 @@ def segtable_files() -> list:
         logger.warning("segtable warm: lazy import failed, skipping")
         return []
     root = _paths.data_dir()
+    if not _segtable.segtable_enabled():
+        # 开关门(评审 F7):开关关零副作用——建过表再关开关的话,不关这里
+        # 每 2 小时保温轮仍整读数百 MB(IP_RADAR_DISK_CACHE_TIER=1 时)。
+        return []
     out: list = []
     # 文件名按族:v4 只有 starts.u32,v6 只有 hi/lo 拆分(缺省不 stat
     # 不存在的文件——那会让保温轮每次白打 warning;SegTable 各自的加载

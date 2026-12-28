@@ -555,37 +555,53 @@ def load(family: str, root: Path | None = None) -> SegTable | None:
 
 
 # ---------------------------------------------------------------------------
-# 终态触发重建(#2175 / 父票 #2150 a1b;设计 §5/§7 步 1 的触发半边)
+# 终态触发重建(#2175 / 父票 #2150 a1b;设计 §5/§7 步 1 的触发半边;
+# 第二轮按评审 F1–F8 重排:钩子只登记 → 计时线程 → 到点串行建表 →
+# 等阀门 → 起子进程)
 #
-# 链路:源任务终态 done(startup._ensure_segtable 注册的终态钩子)→ 去抖 →
-# 内存阀门 → 子进程建表(现成 CLI python -m ipdb._segtable,纪律 2:独立
-# 进程才开得了 LMDB 句柄)→ build_family 两段提交(.ptr 最后写 = 原子换表;
-# 失败时 ptr 从未动,旧表原样)→ 进程内视图原子换新 → 保温收尾。
+# 链路:源任务终态 done(startup._ensure_segtable 注册的终态钩子)→ 登记
+# 进待刷新集合并起/顺延去抖计时(10 分钟去抖、自首个待刷新起最长 30 分钟,
+# 所有者裁决 R2=a,见 checkpoint-2150.md)→ 计时线程到点串行建两族
+# (建表走现成 CLI python -m ipdb._segtable 子进程,纪律 2:独立进程才开
+# 得了 LMDB 句柄;起跑前过内存阀门,容量不足就等,不丢弃)→
+# build_family 两段提交(.ptr 最后写 = 原子换表;失败时 ptr 从未动,旧表
+# 原样)→ 进程内视图原子换新 → 保温收尾 → 释放阀门槽并唤醒源 worker。
 # 本票不接查询读面(接线属 a2 票);批池经 _epoch_fingerprint 纳入本表
 # .ptr 感知换表。
 # ---------------------------------------------------------------------------
 
 logger = logging.getLogger(__name__)
 
-# 同族两次成功建表的最小间隔(秒):启动保温期成批源接连终态,一风暴只付
-# 一次整表重建;窗内的后续终态由「下一次终态触发」兜底,不丢更新(批间
-# 间隔通常 ≥ 12h,60 秒窗足够)。只记成功:失败不推进去抖,下一次触发照常。
-_REBUILD_DEBOUNCE_S = 60.0
+# 去抖与最长等待(秒),所有者裁决 R2=a(checkpoint-2150.md):10 分钟内
+# 又有源完成就顺延,自首个待刷新起最长不超过 30 分钟。失败重试也限到这个
+# 节奏(持续失败最多每 10 分钟一次)。进程重启计时全丢(集合与计时都在
+# 内存):重启前完成、未建进表的源要等下一次终态重新计时,可接受。
+_REBUILD_DEBOUNCE_S = 600.0
+_REBUILD_MAX_WAIT_S = 1800.0
+# 轮询步长(计时等待、阀门等待、子进程轮询共用)。
+_POLL_S = 1.0
+
+# 待刷新登记(钩子写、计时线程读;单进程内并发由 _pending_lock 保护):
+# 源名集合 + 本窗首个待刷新的 monotonic 时刻 + 当前去抖截止时刻。
+_pending_lock = threading.Lock()
+_pending: set[str] = set()
+_pending_since: float | None = None
+_debounce_deadline: float = 0.0
+_timer_wake = threading.Event()
+_timer_stop = threading.Event()
+_timer_thread: threading.Thread | None = None
 
 # family -> 视图缓存 (epoch, SegTable);换表 = 换字典槽(原子),读方拿到的
 # 旧表继续可用。旧表不 close:close 会 release memoryview / mmap,并发
 # members() 会炸;旧纪元目录已被 build_family 提交尾清掉,Linux 上删文件
-# 不影响已开 mmap(inode 活到最后一关),重建频率低(去抖 60s + 源批间隔),
-# 留几个旧 mmap 的代价可忽略。
+# 不影响已开 mmap(inode 活到最后一关),重建频率低(去抖 10 分钟 + 源批
+# 间隔),留几个旧 mmap 的代价可忽略。
 _view_lock = threading.Lock()
 _views: dict[str, tuple] = {}
 
-# 重建串行化:锁保护「去抖判 + 阀门判 + 起线程」决策段;state/last 只在锁内写。
-_rebuild_lock = threading.Lock()
-_rebuild_state: dict[str, threading.Thread | None] = {f: None for f in _FAMILIES}
+# family -> 最近一次成功建表的 monotonic 时刻(可观测性;去抖不靠它,
+# 靠上面的待刷新窗口)。
 _last_built: dict[str, float] = {f: 0.0 for f in _FAMILIES}
-# family -> 本轮触发的 monotonic 时刻(成功日志算耗时用);与决策段同锁写。
-_TRIGGER_TS: dict[str, float] = {f: 0.0 for f in _FAMILIES}
 
 
 def ptrs(root: Path | None = None) -> dict:
@@ -636,39 +652,96 @@ def _get_valve():
         return None
 
 
+def _get_manager():
+    """任务登记处的 manager(F6:释放阀门槽后唤醒源 worker 用);
+    取不到(异常)返回 None = 不唤醒(与 _get_valve 同精神)。"""
+    try:
+        from ipdb import _registry
+        return _registry.manager
+    except Exception:
+        return None
+
+
 def _spawn_build(family: str, root: Path):
     """起建表子进程:现成 CLI ``python -m ipdb._segtable``(#2156 交付,本票
-    不重写建表);fork 后 exec 前设 BE7 IO 优先级——照 _rebuild_child 的
-    ioprio 写法(公开名 set_io_low_priority 作用于调用进程,pid 0 在
-    preexec_fn 里 = fork 出的子进程),失败不挡建表(与重建子进程同契约)。
+    不重写建表)。不带 preexec_fn(评审 F3:后端是多线程进程,fork 后 exec
+    前跑 Python 代码要真 import + 加载 ctypes,撞 import / dlopen 锁会死锁
+    在子进程里,握着 stdout 管道写端把 communicate 永等;优先级改在子进程
+    入口 _segtable.main 设,与源重建 _rebuild_child 同口径)。
     stdout/stderr 收进来,失败时取尾部入日志。"""
-
-    def _preexec():
-        try:
-            from ipdb._rebuild_child import set_io_low_priority
-            set_io_low_priority()
-        except Exception:
-            pass
-
     return subprocess.Popen(
         [sys.executable, "-m", "ipdb._segtable",
          "--family", family, "--out", str(root)],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, preexec_fn=_preexec)
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
-def _rebuild_worker(family: str, root: Path, valve, _spawn=None) -> None:
-    from ipdb import _background
+def _requeue_retry(family: str) -> None:
+    """失败 / 被打断的族放回待刷新(评审 F1 改法 6):重试限到去抖节奏,
+    持续失败最多每 10 分钟一次;_pending_since 已在则不动,30 分钟上限照旧
+    (窗口不因失败重置)。"""
+    now = time.monotonic()
+    global _pending_since, _debounce_deadline
+    with _pending_lock:
+        _pending.add("__retry__:" + family)
+        _debounce_deadline = now + _REBUILD_DEBOUNCE_S
+        if _pending_since is None:
+            _pending_since = now
+    _timer_wake.set()
 
-    name = _background.unique_name(f"segtable-rebuild-{family}")
-    stop_ev = threading.Event()
-    # 先登记再 start 的次序由调用方保证(maybe_rebuild 里线程已起,这里
-    # 是线程体第一件事,同 _memory_valve.start_sampler 的 U4 口径)。
-    _background.register(name, stop_ev.set,
-                         lambda limit: _background.join_thread(
-                             threading.current_thread(), limit))
+
+def _build_family_now(family: str, root: Path, stop_ev: threading.Event,
+                      *, _spawn=None, _valve=None, manager=None) -> bool:
+    """到点建一个族(评审 F1 改法 6 / F2 / F4):先等内存阀门(容量不足就
+    stop_ev 轮询等待,不丢弃——生产机阀门容量 1,钩子时点本任务还占着槽,
+    永远不放行,所以等必须发生在这里而不是登记时点),再起子进程并轮询
+    (可中断、有墙钟上限)。rc = 0 → 推进 _last_built、换视图、保温收尾、
+    清重试标记;rc ≠ 0 / 被停 / 超时 → 旧表原样(ptr 未动),族放回待刷新
+    按去抖节奏重试。finally 里 on_finish 之后 notify_valve_changed(F6:
+    释放的槽要让被压住的源 worker 重新评估,不等下一次入队或 30 分钟扫描)。
+    返回是否成功。_spawn / _valve / manager 仅供测试注入(缺省走生产路径)。"""
+    valve = _valve if _valve is not None else _get_valve()
+    if manager is None:
+        manager = _get_manager()
+    acquired = False
     try:
+        if valve is not None:
+            waited = False
+            while not valve.try_acquire():
+                if not waited:
+                    logger.info("segtable %s: waiting for memory valve", family)
+                    waited = True
+                if stop_ev.wait(_POLL_S):
+                    logger.info("segtable %s: build cancelled at shutdown (valve wait)",
+                                family)
+                    return False
+            acquired = True
         proc = (_spawn or _spawn_build)(family, root)
-        out, _ = proc.communicate()
+        deadline = time.monotonic() + _REBUILD_MAX_WAIT_S
+        interrupted = False
+        while proc.poll() is None:
+            if stop_ev.wait(_POLL_S):
+                interrupted = True
+                logger.info("segtable %s: build interrupted at shutdown", family)
+                break
+            if time.monotonic() > deadline:
+                interrupted = True
+                logger.warning("segtable %s: build timed out after %.0f s; old table kept",
+                               family, _REBUILD_MAX_WAIT_S)
+                break
+        if interrupted:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except Exception:
+                proc.kill()
+            _requeue_retry(family)
+            return False
+        out = b""
+        try:
+            if proc.stdout is not None:
+                out = proc.stdout.read() or b""
+        except Exception:
+            pass
         if proc.returncode == 0:
             _last_built[family] = time.monotonic()
             try:
@@ -676,8 +749,8 @@ def _rebuild_worker(family: str, root: Path, valve, _spawn=None) -> None:
             except Exception:
                 logger.exception("segtable %s: view swap after build failed", family)
             # 保温收尾(设计 §7 步 1 判据「建表读库后表的页在 10 秒内重新读热」):
-            # 只在保温总开关开着时把新表文件投进顺序读;保温线程自己不在这
-            # 里等(投请求即返回),文件清单按缺省数据目录收(保温模块的口径)。
+            # 建表后同步整读一次新表文件(保温总开关开着才做);失败只记
+            # debug 不挡建表。
             try:
                 from ipdb import _warm
                 if _warm.enabled():
@@ -685,71 +758,123 @@ def _rebuild_worker(family: str, root: Path, valve, _spawn=None) -> None:
             except Exception:
                 logger.debug("segtable %s: post-build warm skipped", family,
                              exc_info=True)
-            logger.info("segtable %s: rebuilt and committed (%.1f s since trigger)",
-                        family, _last_built[family] - _TRIGGER_TS[family])
-        else:
-            tail = (out or b"")[-400:].decode(errors="replace")
-            # build_family 两段提交:ptr 只在成功后写,失败即旧表原样(门 4)。
-            logger.warning("segtable %s: build failed rc=%s; old table kept: %s",
-                           family, proc.returncode, tail.strip())
-    except Exception:
-        logger.exception("segtable %s: rebuild worker error; old table kept", family)
-    finally:
-        if valve is not None:
-            valve.on_finish()
-        _background.unregister(name)
-
-
-def maybe_rebuild(family: str, root: Path | None = None, *, _spawn=None,
-                  _valve=None, _debounce_s: float | None = None) -> bool:
-    """终态触发入口:开关关 / 同族重建在跑 / 去抖窗内 / 阀门不放行 → 跳过
-    (返回 False);否则起后台建表线程(返回 True)。
-
-    跳过都不丢更新:同族在跑与去抖窗由「下一次终态触发」兜底;阀门不放行
-    同样等下一次终态。失败不推进去抖(_last_built 只记成功),下一次触发
-    照常重试。_spawn / _valve / _debounce_s 仅供测试注入(缺省 None =
-    生产行为:Popen 子进程 / _registry.valve / 60 秒)。"""
-    if not segtable_enabled():
+            with _pending_lock:
+                _pending.discard("__retry__:" + family)
+            logger.info("segtable %s: rebuilt and committed", family)
+            return True
+        tail = (out or b"")[-400:].decode(errors="replace")
+        # build_family 两段提交:ptr 只在成功后写,失败即旧表原样(门 4)。
+        logger.warning("segtable %s: build failed rc=%s; old table kept: %s",
+                       family, proc.returncode, tail.strip())
+        _requeue_retry(family)
         return False
-    from ipdb import _paths
+    except Exception:
+        logger.exception("segtable %s: rebuild error; old table kept", family)
+        _requeue_retry(family)
+        return False
+    finally:
+        if acquired and valve is not None:
+            valve.on_finish()
+        if acquired and manager is not None:
+            try:
+                manager.notify_valve_changed()
+            except Exception:
+                logger.debug("segtable %s: notify_valve_changed failed", family,
+                             exc_info=True)
 
-    root = Path(root) if root else _paths.data_dir()
-    valve = _valve if _valve is not None else _get_valve()
-    debounce_s = (_REBUILD_DEBOUNCE_S if _debounce_s is None
-                  else _debounce_s)
-    with _rebuild_lock:
-        running = _rebuild_state[family]
-        if running is not None and running.is_alive():
-            return False
-        now = time.monotonic()
-        if now - _last_built[family] < debounce_s:
-            return False
-        if valve is not None and not valve.can_run():
-            return False
-        if valve is not None:
-            valve.on_start()
-        _TRIGGER_TS[family] = now
-        t = threading.Thread(target=_rebuild_worker,
-                             args=(family, root, valve, _spawn),
-                             name=f"segtable-rebuild-{family}", daemon=True)
-        _rebuild_state[family] = t
+
+def _ensure_timer_locked() -> None:
+    """保证计时线程在跑(调用方持 _pending_lock;评审 F1 改法 5):先建线程
+    对象、登记(stop = 置 _timer_stop、wait = join 该线程对象)再 start;
+    start 抛异常就注销登记并上抛(评审 F5:不泄名字;不泄登记)。"""
+    global _timer_thread
+    from ipdb import _background
+    t = _timer_thread
+    if t is not None and t.is_alive():
+        return
+    _timer_stop.clear()
+    t = threading.Thread(target=_timer_loop, args=(_timer_stop,),
+                         name="segtable-timer", daemon=True)
+    _timer_thread = t
+    name = _background.unique_name("segtable-timer")
+    _background.register(name, _timer_stop.set,
+                         lambda limit: _background.join_thread(t, limit))
+    try:
         t.start()
-    return True
+    except BaseException:
+        _background.unregister(name)
+        _timer_thread = None
+        logger.exception("segtable: timer thread failed to start")
+        raise
 
 
-def on_task_terminal(task: dict, *, _spawn=None) -> None:
+def _timer_loop(stop_ev: threading.Event) -> None:
+    """计时线程(评审 F1 改法 4):每 _POLL_S 醒一次,待刷新窗到点
+    (min(去抖截止, 首个待刷新 + 最长等待))就串行建两族。到点先锁内
+    快照并清空集合;此后新登记重开一窗,不丢。清旗放在读截止之后:期间的
+    登记会重新 set,最多多等一个 _POLL_S。"""
+    try:
+        from ipdb import _paths
+        root = _paths.data_dir()
+        manager = _get_manager()
+        global _pending_since, _debounce_deadline
+        while not stop_ev.is_set():
+            with _pending_lock:
+                has = bool(_pending) and _pending_since is not None
+                fire_at = (min(_debounce_deadline,
+                               _pending_since + _REBUILD_MAX_WAIT_S)
+                           if has else None)
+            if not has:
+                _timer_wake.wait(_POLL_S)
+                continue
+            _timer_wake.clear()
+            wait_s = fire_at - time.monotonic()
+            if wait_s > 0:
+                _timer_wake.wait(min(wait_s, _POLL_S))
+                continue
+            with _pending_lock:
+                _pending.clear()
+                _pending_since = None
+                _debounce_deadline = 0.0
+            for family in _FAMILIES:
+                if stop_ev.is_set():
+                    return
+                try:
+                    _build_family_now(family, root, stop_ev, manager=manager)
+                except Exception:
+                    logger.exception("segtable %s: build attempt error", family)
+    finally:
+        global _timer_thread
+        _timer_thread = None
+
+
+def on_task_terminal(task: dict) -> None:
     """终态钩子(吃 Task.to_dict() 快照,形状同 _warm.on_task_terminal):
-    源任务 done → 两族各试一次去抖重建。failed / cancelled 不触发;
-    ops 轮任务与无名任务不触发;开关关时整个不做事(钩子根本不注册,
-    这里再判一道防直调)。异常不出钩子(终态钩子契约:单钩异常被
-    _settle 隔离,这里自己的错自己吞,不烦后续钩子)。"""
+    源任务 done 只登记进待刷新集合并起/顺延去抖计时(评审 F1:钩子不取
+    阀门、不起子进程;阀门在计时线程到点建表时等)。failed / cancelled /
+    queued 不登记;ops 轮任务(F8,守卫实写)与无名任务不登记;开关关时
+    整个不做事(钩子根本不注册,这里再判一道防直调)。异常不出钩子
+    (终态钩子契约:单钩异常被 _settle 隔离,这里自己的错自己吞)。进程
+    重启计时全丢(集合与计时都在内存):重启前完成、未建进表的源要等
+    下一次终态重新计时,可接受(见模块头注释)。"""
     try:
         if not segtable_enabled():
             return
-        if task.get("state") != "done" or not task.get("source"):
+        source = task.get("source")
+        if task.get("state") != "done" or not source:
             return
-        for family in _FAMILIES:
-            maybe_rebuild(family, _spawn=_spawn)
+        from ipdb._task_state import OPS_ROUND_SOURCE
+        if source == OPS_ROUND_SOURCE:
+            return
+        now = time.monotonic()
+        global _pending_since, _debounce_deadline
+        with _pending_lock:
+            if _pending_since is None:
+                _pending_since = now
+            _debounce_deadline = now + _REBUILD_DEBOUNCE_S
+            _pending.add(source)
+            _ensure_timer_locked()
+        _timer_wake.set()
     except Exception:
         logger.exception("segtable terminal hook error")
 
@@ -757,12 +882,21 @@ def on_task_terminal(task: dict, *, _spawn=None) -> None:
 def main(argv: list[str] | None = None) -> int:
     """CLI:``python -m ipdb._segtable --family v4 --out <data_dir>``。
 
-    独立子进程跑(纪律 2:py-lmdb 同路径同进程单句柄)。
-    """
+    独立子进程跑(纪律 2:py-lmdb 同路径同进程单句柄)。IO / CPU 优先级
+    在这里(子进程入口)设,与源重建 _rebuild_child 同口径(评审 F3:
+    不用 preexec_fn,多线程父进程 fork 后跑 Python 代码不安全;两项都受
+    IP_RADAR_REBUILD_NICE / IP_RADAR_REBUILD_IONICE 门控)。"""
     p = argparse.ArgumentParser(prog="python -m ipdb._segtable", description=__doc__.splitlines()[0])
     p.add_argument("--family", choices=_FAMILIES, required=True)
     p.add_argument("--out", required=True, help="数据根目录(与 IP_RADAR_DATA_DIR 同义)")
     args = p.parse_args(argv)
+    logging.basicConfig(level=logging.INFO)  # 失败日志进管道尾,父进程取尾 400 字节
+    from ipdb._rebuild_child import (
+        _maybe_set_cpu_low_priority,
+        _maybe_set_io_low_priority,
+    )
+    _maybe_set_io_low_priority()
+    _maybe_set_cpu_low_priority()
     build_family(args.family, Path(args.out))
     return 0
 
