@@ -1173,3 +1173,26 @@ class LarkAppTestOut(_Out):
 
 class ErrorEnvelope(_Out):
     error: ErrorBody
+
+
+class ExportStatusOut(_Out):
+    """GET /api/admin/export/status(#2135 U2):扫描表可用面。
+    status.json 原样透传(last_attempt / table / counts 等),加上
+    retained(目录里留着的表日期,新的在前)。"""
+    available: bool
+    schema: int = 1
+    error: Optional[str] = None
+    last_attempt: Optional[dict] = None
+    table: Optional[dict] = None
+    retained: list = Field(default_factory=list)
+    retained_bytes: Optional[int] = None
+    keep_days: Optional[int] = None
+    max_bytes: Optional[int] = None
+    retention_over_cap: bool = False
+    counts: Optional[dict] = None
+
+
+class ExportCountOut(_Out):
+    """GET /api/admin/export/ips/count:当前表日期 + 当前筛选下的恶意行数。"""
+    table_date: str
+    rows: int
