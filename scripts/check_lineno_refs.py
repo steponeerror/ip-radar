@@ -103,7 +103,11 @@ def _scan_targets() -> list[Path]:
     targets.extend(sorted((REPO / "scripts").glob("*.py")))
     # 文案同步门名单数据文件(#2148):整行扫描,与 doc/*.md 同待遇;
     # 只加这一个文件,不把 *.json 整类放进来(行号门基线自己就是 JSON)。
-    targets.append(REPO / "scripts" / "copy_sync_roster.json")
+    # 测试用的临时仓只拷少数几个文件,名单文件不在就跳过(与下面 JS_TS_DIRS 的
+    # exists 判断同一口径;2026-12-28 CI scripts pytest 35 红就是这里没判存在)。
+    _roster = REPO / "scripts" / "copy_sync_roster.json"
+    if _roster.exists():
+        targets.append(_roster)
     targets.extend(sorted((REPO / "backend" / "ipdb").rglob("*.py")))
     for d in JS_TS_DIRS:
         base = REPO / d
