@@ -494,8 +494,10 @@ class RetentionStore:
         覆盖新轮的记录,收工不写「已归档」(yield_stopped=True)。None =
         不探(老调用方,让渡照做,只少这一道守卫)。"""
         t0 = time.monotonic()
-        if round_at.tzinfo is None:
-            round_at = round_at.replace(tzinfo=timezone.utc)
+        # #2170 评审 P2-1:兜底判据的基准不是开轮时刻 t0,而是「上一次让渡
+        # 的时刻」——拿回后刷新。不然满 1800 秒后每个批提交点都白让一次
+        # (关/开环境 + 两次 meta 写),没人等也做。初始 = t0。
+        last_yield = t0
         round_at = round_at.astimezone(timezone.utc)
         day = round_at.date()
         round_ts = ts_number(round_at)
@@ -636,7 +638,7 @@ class RetentionStore:
                         # 与跳过集接上。开关 IP_RADAR_RETENTION_YIELD=0 关回
                         # 全程独占,行为与不让渡逐字节相同。
                         if yield_enabled() and (lock.waiter_waiting()
-                                                or time.monotonic() - t0 >= YIELD_IDLE_MAX_S):
+                                                or time.monotonic() - last_yield >= YIELD_IDLE_MAX_S):
                             w.close()
                             j = meta.get("in_progress")
                             if isinstance(j, dict) and isinstance(j.get(source), dict):
@@ -649,8 +651,15 @@ class RetentionStore:
                                 probe_ok = epoch_probe is None or epoch_probe() == epoch
                                 journal_ok = (isinstance(rec, dict)
                                               and rec.get("round_at") == round_s)
-                                done_elsewhere = isinstance(
-                                    meta["sources"].get(source), dict)
+                                # #2170 评审 P1-1:别轮已归档要按「当前键库纪元」
+                                # 比,不能只看有没有归档记录——增量归档(上一
+                                # 次归档的是旧纪元)时记录一直在,只判 isinstance
+                                # 会让第一次让渡必收工。epoch=None(老调用方)
+                                # 不比,保守继续(同纪元复核在轮入口兜)。
+                                src_rec = meta["sources"].get(source)
+                                done_elsewhere = (isinstance(src_rec, dict)
+                                                  and epoch is not None
+                                                  and src_rec.get("epoch") == epoch)
                                 if not probe_ok or not journal_ok or done_elsewhere:
                                     # 守卫拦住:本轮收工,不写「已归档」。登记
                                     # 改死哨兵 + 跳过集接上,续做轮照用。
@@ -683,6 +692,10 @@ class RetentionStore:
                                             max(self.map_size_start,
                                                 int(meta.get("map_size") or 0)),
                                             meta, batch_rows=self.batch_rows)
+                            # #2170 评审 P2-1:拿回成功,兜底时钟重置——下一个
+                            # 1800 秒从现在起算。收工分支在 with 内 return,
+                            # 走不到这里。
+                            last_yield = time.monotonic()
                 if writer is not None:
                     writer.close()                # flush + gzip 结尾 + fsync(§7 步 5)
                     writer_closed = True
@@ -704,7 +717,30 @@ class RetentionStore:
                     if isinstance(j, dict) and isinstance(j.get(source), dict):
                         j[source]["pid"] = 0
                         j[source]["pid_created"] = 0.0
-                        write_meta(root, meta)
+                        # #2170 评审 P1-2:只有还持着锁才许回写元数据。
+                        # 让渡拿回失败(RetentionBusy,lock.held=False)时
+                        # 锁在插队方手里:这里拿的是让渡前的旧 meta,无锁
+                        # 写回会抹掉插队方正在写的登记与已完成记录。想做
+                        # 死哨兵就持锁再试一次(wait_s=0,不排队),试不到
+                        # 只打 ERROR——异常照旧上抛,登记留给补播按属主
+                        # 死活的既有规则处理。
+                        if lock.held:
+                            write_meta(root, meta)
+                        else:
+                            try:
+                                with exclusive(root, wait_s=0,
+                                               owner=f"yield-fail-sentinel={source}") as lk:
+                                    meta2 = read_meta(root)
+                                    j2 = meta2.get("in_progress")
+                                    if isinstance(j2, dict) and isinstance(j2.get(source), dict):
+                                        j2[source]["pid"] = 0
+                                        j2[source]["pid_created"] = 0.0
+                                        write_meta(root, meta2)
+                            except Exception:        # noqa: BLE001 — 不持锁,尽力而为
+                                _log.error(
+                                    "hash-retention yield re-acquire failed for %s: "
+                                    "could not re-take lock to mark dead sentinel; "
+                                    "in_progress registration left as-is", source)
                 except Exception:            # noqa: BLE001 — 死哨兵尽力而为
                     pass
                 raise

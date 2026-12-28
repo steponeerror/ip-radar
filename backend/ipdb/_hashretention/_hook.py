@@ -447,8 +447,12 @@ def lag_warning_line(allowed_sources, *, root=None, now=None) -> str | None:
 # 归档,不等人处理);anomaly(R1 裁决通过,2026-12-26 所有者裁:作为
 # 第五种可见状态)原样透传,不再并入 ok。
 _COARSE = {"synced": "ok", "grace": "ok", "in_flight": "ok",
+           "yielding": "ok",
            "behind": "behind", "interrupted": "interrupted",
            "long_running": "long_running", "anomaly": "anomaly"}
+# yielding 归 ok(#2170 评审 P1-4):让渡窗口是正常态(在等锁拿回,与
+# in_flight 同义)。lag_rows 直接查本表,缺键会 KeyError 被外层 except
+# 吞成空表——任一源让渡时 /api/sources 全部留档行变 null。
 
 
 def lag_rows(sources, *, root=None, now=None) -> dict[str, dict | None]:

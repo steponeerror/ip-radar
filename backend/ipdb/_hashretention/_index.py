@@ -11,12 +11,14 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 import lmdb
+import psutil
 
 from ipdb._hashretention._layout import (
     MAP_SIZE_MAX,
@@ -25,6 +27,7 @@ from ipdb._hashretention._layout import (
     RetentionError,
     RetentionUnavailable,
     index_base,
+    round_owner_alive,
 )
 from ipdb._sources import _lmdb
 
@@ -49,16 +52,31 @@ def _want_path(root: Path) -> Path:
     return Path(root) / WANT_FILE
 
 
+def _self_token() -> str:
+    """等锁/持锁方身份(#2170 评审 P1-3):pid:原生线程号。同进程另一
+    个线程的等锁登记 pid 相同,只看 pid 会把缺省车道(进程内 3 worker +
+    播种线程)的让渡整个屏蔽——线程号才分得开;psutil 启动时刻
+    (created=)防 pid 复用(评审 P2-2),探活比对复用
+    _layout.round_owner_alive,不另写一套 os.kill。"""
+    return f"{os.getpid()}:{threading.get_native_id()}"
+
+
+def _self_created() -> float:
+    """本进程启动时刻(psutil;评审 P2-2,pid 复用防护)。"""
+    return psutil.Process().create_time()
+
+
 def _write_want(root: Path) -> None:
-    """等锁登记(#2170):等锁方在每次重试前把自己的 pid + 时刻写进
-    <root>/lock.want,拿到锁(含让渡后拿回)或等超时删掉。best-effort
-    (同 _write_lock_owner 的 P2-1 口径):写失败只影响让渡判断的灵敏度,
-    持锁方看不到登记就不让,不多等不少等。进程死登记残留——_waiter_waiting
-    探活兜住,不另做 stale 清理。"""
-    import threading
+    """等锁登记(#2170):等锁方在每次重试前把自己的 token(pid:线程号)
+    + 进程启动时刻 + 时间写进 <root>/lock.want,拿到锁(含让渡后拿回)或
+    等超时删掉。best-effort(同 _write_lock_owner 的 P2-1 口径):写失败
+    只影响让渡判断的灵敏度,持锁方看不到登记就不让,不多等不少等。
+    进程死登记残留——_waiter_waiting 探活兜住,不另做 stale 清理。"""
     try:
         _want_path(root).write_text(
-            f"pid={os.getpid()} thread={threading.current_thread().name} "
+            f"pid={os.getpid()} token={_self_token()} "
+            f"thread={threading.current_thread().name} "
+            f"created={_self_created()} "
             f"since={datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
             encoding="utf-8")
     except OSError as exc:
@@ -73,27 +91,34 @@ def _clear_want(root: Path) -> None:
         pass
 
 
-def _waiter_waiting(root: Path) -> bool:
+def _waiter_waiting(root: Path, own_token: str | None = None) -> bool:
     """有人等锁吗(#2170)?want 文件里有活进程的登记才算——登记进程
     已死(被杀在等锁路上)当没有人等,持锁方不为幽灵让渡。登记里是
-    自己的 pid 时返回 False(持锁方自己刚清掉登记的窗口内误读),防御性。"""
+    自己的 token(pid:线程号,评审 P1-3)时返回 False(持锁方自己刚清掉
+    登记的窗口内误读;只排除自己,同进程其他线程的登记算数)。探活按
+    round_owner_alive 的口径(pid + psutil 启动时刻,评审 P2-2:pid 被
+    复用 = 别家进程 = 没人等);判不了(created 缺 / 权限)按没人等,
+    宁少让不白让。旧格式(无 token/created)登记解不出 → 没人等。"""
     try:
         raw = _want_path(root).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    m = re.search(r"pid=(\d+)", raw)
-    if not m:
+    fields = {}
+    for part in raw.split():
+        if "=" in part:
+            k, v = part.split("=", 1)
+            fields[k] = v
+    token = fields.get("token")
+    if not token:
         return False
-    pid = int(m.group(1))
-    if pid == os.getpid():
+    if own_token is not None and token == own_token:
         return False
     try:
-        os.kill(pid, 0)          # 探活:死进程 ProcessLookupError;活进程别家时 PermissionError
-    except ProcessLookupError:
+        rec = {"pid": int(fields["pid"]),
+               "pid_created": float(fields["created"])}
+    except (KeyError, ValueError):
         return False
-    except PermissionError:
-        pass
-    return True
+    return round_owner_alive(rec) is True
 
 
 class LockHandle:
@@ -106,23 +131,40 @@ class LockHandle:
         self._fd = fd
         self._owner = owner
         self._wait_s = wait_s
+        # 持锁方的 token(pid:线程号,评审 P1-3):_waiter_waiting 只排除
+        # 它自己;exclusive 在拿到锁的线程里构造本手柄,token 即持锁线程。
+        self.token = _self_token()
+        # held(评审 P1-2):现在还持着 flock 吗。放锁(UN)后 False、拿回
+        # 后 True——yield_lock 等满 wait_s 抛 RetentionBusy 时它停在
+        # False,调用方的异常收尾据此判断「不持锁不回写元数据、不清锁
+        # 文件」。初始 True(exclusive 拿到锁才构造本手柄)。
+        self.held = True
 
     def waiter_waiting(self) -> bool:
-        return _waiter_waiting(self._root)
+        return _waiter_waiting(self._root, own_token=self.token)
 
     @contextmanager
     def yield_lock(self):
-        """放锁再拿回(#2170 设计 §4 步骤③):flock UN 放锁(持锁登记由
-        调用方先清——放锁前须已关写环境,这是调用方的契约),然后照
+        """放锁再拿回(#2170 设计 §4 步骤③):先 best-effort ftruncate 清
+        掉锁文件里的持锁登记(评审 P1-3 / 设计 §4 风险③:先清登记再放,
+        0.4 秒窗口内超时的第三方读到「锁文件空」而不是陈旧属主),然后
+        flock UN 放锁(放锁前须已关写环境,这是调用方的契约),再照
         exclusive 的口径不带等待地试拿回、被抢走就轮询等,最多 wait_s,
-        等不到 RetentionBusy。拿回后重写持锁登记。等待期间自己也写
-        want 登记(拿回窗口内我们确实是等锁方)。放锁后先让窗口(见上),
-        fd 归 exclusive 所有,本手柄只 flock UN / LOCK_EX,不 close。"""
+        等不到 RetentionBusy(此时 held 停在 False——评审 P1-2:调用方
+        异常收尾不得无锁回写元数据、不得清锁文件)。拿回后 held 回 True
+        并重写持锁登记。等待期间自己也写 want 登记(拿回窗口内我们确实
+        是等锁方;探活按 token 排除自己)。fd 归 exclusive 所有,本手柄
+        只 flock UN / LOCK_EX,不 close。"""
         import fcntl
+        try:
+            os.ftruncate(self._fd, 0)   # 先清持锁登记再放(设计 §4 风险③)
+        except OSError:
+            pass
         try:
             fcntl.flock(self._fd, fcntl.LOCK_UN)
         except OSError:
             pass
+        self.held = False
         # 让渡要有意义:UN 后立刻 NB 重拿,空窗只有微秒级,等锁方 0.2s
         # 轮询永远赶不上——让渡形同虚设。先给已经在等的方一个真实窗口:
         # 等 want 登记消失(拿到锁的方会清)或 2×LOCK_POLL_S 兜底。
@@ -149,6 +191,7 @@ class LockHandle:
                 time.sleep(LOCK_POLL_S)
         _clear_want(self._root)
         _write_lock_owner(self._fd, self._owner)
+        self.held = True
         yield
 
 
@@ -225,6 +268,7 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S,
     fd = os.open(root / "lock", os.O_CREAT | os.O_RDWR, 0o644)
     deadline = time.monotonic() + wait_s
     acquired = False   # P1-1:置 True 才许在 finally 里清锁文件内容
+    handle = None      # #2170 P1-2:拿到锁才有手柄;finally 里要判 held
     try:
         while True:
             try:
@@ -249,13 +293,19 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S,
         acquired = True
         _clear_want(root)       # #2170:拿到锁就摘等锁登记
         _write_lock_owner(fd, owner)
-        yield LockHandle(root, fd, owner, wait_s)
+        handle = LockHandle(root, fd, owner, wait_s)
+        yield handle
     finally:
         # 评审 1898 P1-1:只有真正拿到锁的一方才许清登记。超时方(RetentionBusy)
         # 的 fd 与持锁者指向同一 inode,ftruncate 不需要持锁也能清——若无条件清,
         # 第二个及之后的超时者会把持锁者的登记抹成空文件,运维与后续超时方
         # 全读到「锁文件空」,票面场景(#1891 双等待者)恰恰是这条。
-        if acquired:
+        if acquired and (handle is None or handle.held):
+            # 评审 2170 P1-2:让渡拿回失败(RetentionBusy)时 handle.held
+            # 是 False——锁在插队方手里,ftruncate 会抹掉插队方的持锁登记
+            # (违反评审 1898 P1-1「只有持锁方才许清登记」),只清自己
+            # 真还持着的。handle 为 None = 旧调用方(拿锁后没经手柄的
+            # 路径不存在,防御)按拿到过锁处理。
             try:
                 os.ftruncate(fd, 0)    # 释放前清持锁登记(#1891):空文件 = 无人持锁
             except OSError:

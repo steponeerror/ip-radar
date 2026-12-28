@@ -1229,7 +1229,7 @@ def test_db_status_endpoint_200_with_broken_retention_state(tmp_path,
 
 
 def test_lag_kind_table():
-    """#1999 单元 A:lag_kind 七种细分状态分类表,逐行对应
+    """#1999 单元 A:lag_kind 八种细分状态分类表(yielding 为 #2170 增补),逐行对应
     _lag_warning_line_impl 的判定次序(语义不改,只抽出)。两个边界:
     恰好 30 分钟不算落后、恰好 2 小时不算过久;owner_alive 判不了
     (None)落到纪元比较。"""
@@ -1268,6 +1268,9 @@ def test_lag_kind_table():
         ("在途、属主活、留档超前,在途优先于纪元比较",
          {**base, "archived_epoch": 3, "in_progress": jour(60),
           "owner_alive": True}, "in_flight"),
+        ("在途、属主活、登记 yielding(#2170 让渡窗口)",
+         {**base, "in_progress": {**jour(60), "yielding": True},
+          "owner_alive": True}, "yielding"),
         ("在途、属主死",
          {**base, "archived_epoch": 1, "lag_age_s": 999999.0,
           "in_progress": jour(3600), "owner_alive": False}, "interrupted"),
@@ -1334,6 +1337,16 @@ def test_lag_rows_reports_each_coarse_state(tmp_path, monkeypatch):
     row = lag_rows([src], root=root)["lagging"]
     assert row["state"] == "long_running"
     assert 10700 < row["age_s"] < 10900
+
+    # yielding(#2170):属主活 + 登记 yielding → 细分 yielding、粗态归 ok
+    meta = read_meta(root)
+    meta["in_progress"]["lagging"]["yielding"] = True
+    write_meta(root, meta)
+    row = lag_rows([src], root=root)["lagging"]
+    assert row is not None and row["state"] == "ok"
+    meta = read_meta(root)
+    del meta["in_progress"]["lagging"]["yielding"]
+    write_meta(root, meta)
 
     # ok:归档追平后 synced → ok
     assert archive_source_keys(src, root=root, round_at=FIXED_NOW) is not None
