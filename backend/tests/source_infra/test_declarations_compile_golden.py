@@ -14,8 +14,10 @@ from ipdb import _declarations as decl
 
 FIXTURE = Path(__file__).parent / "fixtures" / "decl_compile_golden.json"
 
-# 声明里会变成源类属性的 22 个键(_compile 手抄表 + 8 个 if 的并集;
-# parser / ip_list / csv / sample / evidence / key_types 六个形状键不在内)。
+# 声明里会变成源类属性的 22 个键,与 _DECL_ATTR_MODES 的键集合相同
+# (test_attr_keys_match_modes 钉住)。刻意手抄、不从键名单推导:键名单里
+# 删一行时这里仍查那个键,快照才会红(变异锁)。parser / ip_list / csv /
+# sample / evidence / key_types 六个形状键不在内。
 ATTR_KEYS = (
     "name", "url", "filename", "stale_days", "category", "reliability",
     "provenance_tier", "publisher", "attribution", "data_license",
@@ -127,6 +129,11 @@ def test_compile_golden():
         "声明编译结果与金夹具不一致(#2138 三道锁之锁 ①)。\n"
         "--- 夹具\n+++ 当前\n" + "\n".join(
             l for l in _difflines(fixture_text, text)))
+
+
+def test_attr_keys_match_modes():
+    # 键名单加键时快照必须跟着查那个键,否则金夹具这道锁对新键是哑的。
+    assert {k for k, _ in decl._DECL_ATTR_MODES} == set(ATTR_KEYS)
 
 
 def _difflines(a: str, b: str) -> list[str]:

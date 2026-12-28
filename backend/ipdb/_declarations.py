@@ -140,8 +140,9 @@ _DECL_ATTR_MODES: tuple[tuple[str, str], ...] = (
     ("single_timestamp_means", "if_not_null"),
     ("cidr_rows", "if_present"),
 )
-# 不变成类属性、只在校验期消费的声明键(形状键):parser / ip_list / csv /
-# sample / evidence / key_types。#1859 票 A:key_types 是键类型声明(#1371
+# 不直接变成类属性、由 _compile 与样例校验按各自规则消费的声明键
+# (形状键):parser / ip_list / csv / sample / evidence / key_types。
+# #1859 票 A:key_types 是键类型声明(#1371
 # KEY_TYPES 的子集,固定序;写了 = 这个源有键行)。词汇是公开接口
 # (ADR 0030),拼写与取值不许自创。
 _DECL_SHAPE_KEYS = frozenset({"parser", "ip_list", "csv", "sample",
@@ -169,6 +170,8 @@ def _decl_attr(key: str, mode: str, doc: dict, base) -> object:
     if mode == "dict":
         return dict(v)
     return v
+
+
 _IP_LIST_KEYS = {"prefix", "split_on", "column", "strip_inline_comment",
                  "skip_lines"}
 # csv 段词汇表 v2(#1813 M1):列映射只写在 columns 一个地方;T1 的
