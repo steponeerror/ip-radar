@@ -344,6 +344,9 @@ def _batch_once(registry, batch_pool, ips: list[str], pool,
 
 
 def count_child_processes() -> int:
+    """在跑的子进程数。不计 multiprocessing 的 resource_tracker:spawn 语境
+    自带的记账进程(#2151 基线实测:它会活到解释器退出),不是查询 worker,
+    算进去池模式恒不为 0、自证永远过不了。"""
     total = 0
     tasks = Path("/proc/self/task")
     if not tasks.exists():
@@ -351,8 +354,14 @@ def count_child_processes() -> int:
     for t in tasks.iterdir():
         children = t / "children"
         if children.exists():
-            names = children.read_text().split()
-            total += len(names)
+            for name in children.read_text().split():
+                try:
+                    cmd = Path(f"/proc/{name}/cmdline").read_text(
+                        errors="replace")
+                except OSError:
+                    cmd = ""
+                if "resource_tracker" not in cmd:
+                    total += 1
     return total
 
 
