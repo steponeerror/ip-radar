@@ -520,7 +520,7 @@ function healthWhatChecked(dir) {
       // 最小值(旧格式项退回 at)——标签不用改,量的是「落后了多久」。
       const old = rl.oldest_at ? `(最老登记 ${rl.oldest_at})` : "";
       // #1141 措辞:判法已改「连着失败或首败超 24 小时」(键名 over_24h 不动,工单裁决 3)
-      lines.push(`- 哈希留档落后(连着失败或超过 24 小时):${rl.over_24h.join("、")}${old}。 — 01-probe-summary.json`);
+      lines.push(`- 哈希留档上次归档失败(连着失败或超过 24 小时):${rl.over_24h.join("、")}${old}。 — 01-probe-summary.json`);
     }
     // #2000:哈希留档状态(retention_status)一行;读不了只多一行,不改结论档。
     // 工件里没有 retention_status 键(旧工件,或那轮没设数据目录)→ 不加行。

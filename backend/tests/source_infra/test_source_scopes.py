@@ -64,3 +64,28 @@ def test_get_status_allowed_sums_subset(fake_sources):
 def test_known_source_names_covers_all_sources(fake_sources):
     names = R.known_source_names()
     assert names and names == [s.name for s in R.sources()]   # #556 9b:公开读门
+
+
+def test_retired_name_in_key_source_set_is_ignored(fake_sources):
+    """key 物化源集合里残留已撤源名(#1802 场景:myip_ms 撤源后旧 key
+    还带着它):resolve_allowed 不报错、不炸查询面——未知名对不上映射
+    源实例,lookup 循环自然跳过。撤源不得让存量 key 变废。"""
+    allowed = R.resolve_allowed(["src_x", "retired_source_zz"])
+    assert allowed == frozenset({"src_x", "retired_source_zz"})
+    full = R.lookup("1.2.3.4", allowed_sources=allowed)
+    cut = R.lookup("1.2.3.4", allowed_sources=frozenset({"src_x"}))
+    assert {a.source for a in full.country.sources} == \
+        {a.source for a in cut.country.sources}
+
+
+def test_retired_name_in_disabled_set_is_ignored(fake_sources):
+    """落盘禁用名单里残留已撤源名(#1802 场景):启动照常,其余源的
+    启停不变——未知名在 enabled_sources 过滤时对不上任何源实例,静默
+    无害;已知源不因名单里多了个名字而翻面。"""
+    before = frozenset(s.name for s in R.enabled_sources())
+    try:
+        R.set_disabled({"retired_source_zz"})
+        assert R.is_enabled("src_x") is True
+        assert frozenset(s.name for s in R.enabled_sources()) == before
+    finally:
+        R.set_disabled(frozenset())

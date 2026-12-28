@@ -204,7 +204,7 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
     // 注:07-synth-report.md 本体=SYNTH 罐装文本,留档行在渲染轮报告件里——fix 批实测,
     // 断言对象改为 ops/packages/<roundId>.md,见工作日志偏离项)。
     const roundReport = fs.readFileSync(path.join(ops, "packages", `${ROUND}.md`), "utf8");
-    assert.ok(roundReport.includes("哈希留档落后(连着失败或超过 24 小时)")
+    assert.ok(roundReport.includes("哈希留档上次归档失败(连着失败或超过 24 小时)")
       && roundReport.includes("threatfox") && roundReport.includes("urlhaus"),
       "轮报告件应含留档落后行(threatfox + urlhaus,#1141 措辞)");
     // #2000:留档状态行(计数 + 中断逐源)+ 结论档看一眼(#1897 同口径:新事在手上
@@ -226,7 +226,7 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
   }
 });
 
-// ── 哈希留档落后读数(#1046 H5)──
+// ── 哈希留档归档失败登记读数(#1046 H5)──
 // retentionLagReading = steps.mjs 导出的纯函数(PROBE 步内调用;OPS_DATA_DIR
 // 侧 cron 已设 deploy/ops-cron-v2.sh:80)。报告行装配由 round-report.test.mjs 钉。
 const { retentionLagReading } = await import(

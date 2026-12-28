@@ -10,6 +10,7 @@ import KeysSection from "../admin/KeysSection";
 import SourcesPage from "./SourcesPage";
 import OpsPage from "./OpsPage";
 import SettingsPage from "./SettingsPage";
+import ExportPage from "./ExportPage";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { LocaleSwitcher } from "../components/LocaleSwitcher";
 import type { AdminUserRead } from "../api";
@@ -87,12 +88,13 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
       tab === id ? "bg-zinc-800 text-emerald-400" : "text-muted-foreground hover:text-zinc-300"
     }`;
 
-  const tabs: Array<{ id: AdminTab; key: "admin.tab.sources" | "admin.tab.keys" | "admin.tab.tasks" | "admin.tab.ops" | "admin.tab.settings" }> = [
+  const tabs: Array<{ id: AdminTab; key: "admin.tab.sources" | "admin.tab.keys" | "admin.tab.tasks" | "admin.tab.ops" | "admin.tab.settings" | "admin.tab.export" }> = [
     { id: "sources", key: "admin.tab.sources" },
     { id: "keys", key: "admin.tab.keys" },
     { id: "tasks", key: "admin.tab.tasks" },
     { id: "ops", key: "admin.tab.ops" },
     { id: "settings", key: "admin.tab.settings" },
+    { id: "export", key: "admin.tab.export" },
   ];
 
   // #843:顶 tab 补齐 WAI-ARIA tabs 半套语义(同 #847 给公开页分段控件做的
@@ -193,6 +195,10 @@ function AdminShell({ user, onLogout, onUnauthorized }: {
           <div {...panelProps("settings")}>
             <SettingsPage sub={sub} anchor={anchor} onSubChange={goSettings} onUnauthorized={onUnauthorized} goTo={goTo} />
           </div>
+        )}
+        {/* 第六 tab 导出(#2135 U3):按需下载情报清单(超管面);无子页 */}
+        {tab === "export" && (
+          <div {...panelProps("export")}><ExportPage onUnauthorized={onUnauthorized} /></div>
         )}
       </div>
     </div>
