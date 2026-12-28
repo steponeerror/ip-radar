@@ -561,6 +561,24 @@
     "mirrors": []
   },
   {
+    "id": "monthly-retire-heading",
+    "why": "#2185:月报「待退役清单」节标题两处各写一份,登记防漂(照 #1475 monthly-keyed-evidence-heading 先例)",
+    "canonical": {
+      "path": "backend/ipdb/_eval/monthly.py",
+      "literal": "## 待退役清单",
+      "text": "## 待退役清单"
+    },
+    "mirrors": [
+      {
+        "path": "backend/tests/eval/test_monthly_retire_section.py",
+        "policy": "literal",
+        "text": "## 待退役清单",
+        "fix": "test_monthly_retire_section.py 的节标题落位断言须引用现标题"
+      }
+    ],
+    "note": "月报「待退役清单」节标题(#2185,#2150-b3):\n同一标题在 monthly.py(生成)与 test_monthly_retire_section.py(落位断言)\n两处各写一份,改一处漏多处 → 登记防漂。"
+  },
+  {
     "id": "monthly-keyed-evidence-heading",
     "why": "#1475:月报节标题改词后三处各写一份,登记防漂",
     "canonical": {
