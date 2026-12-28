@@ -812,6 +812,24 @@ def test_db_status_warns_when_retention_epoch_behind_keys_ptr(tmp_path,
     assert st.lag_age_s is not None and st.lag_age_s > 1800
 
 
+def test_lag_warning_line_failed_and_behind_sentences_open_differently(
+        tmp_path, monkeypatch):
+    """#2128:归档失败登记句与逐源落后句是两条信号,同一行里开头必须不同。
+    修前两句都以「哈希留档落后:」起头,健康轮报告引用告警句原话时连在
+    一起,读起来像自相矛盾。同一个源既在 _lag.json 里登记过失败、键库
+    纪元又没归档,两句都在。"""
+    src, root = _behind_fixture(tmp_path, monkeypatch)
+    ptr = _db.ptr_path(_strkeys.keys_base(src))
+    old = time.time() - 3600
+    os.utime(ptr, (old, old))
+    record_lag(root, "lagging", 1, "boom", at=FIXED_NOW)
+    line = lag_warning_line([src], root=root)
+    assert line is not None
+    first, second = line.split("; ")
+    assert first == "哈希留档上次归档失败:lagging"
+    assert second.startswith("哈希留档落后:lagging(键库纪元 2")
+
+
 def test_no_warning_during_grace_or_in_flight(tmp_path, monkeypatch):
     """#1989 R4 宽限:落后不到 30 分钟 → 无;登记在、pid 是自己(在途)→ 无。"""
     src, root = _behind_fixture(tmp_path, monkeypatch)
