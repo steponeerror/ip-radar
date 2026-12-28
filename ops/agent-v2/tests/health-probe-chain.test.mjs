@@ -204,9 +204,9 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
     // 注:07-synth-report.md 本体=SYNTH 罐装文本,留档行在渲染轮报告件里——fix 批实测,
     // 断言对象改为 ops/packages/<roundId>.md,见工作日志偏离项)。
     const roundReport = fs.readFileSync(path.join(ops, "packages", `${ROUND}.md`), "utf8");
-    assert.ok(roundReport.includes("哈希留档落后(连着失败或超过 24 小时)")
+    assert.ok(roundReport.includes("哈希留档上次归档失败(连着失败或超过 24 小时)")
       && roundReport.includes("threatfox") && roundReport.includes("urlhaus"),
-      "轮报告件应含留档落后行(threatfox + urlhaus,#1141 措辞)");
+      "轮报告件应含留档失败行(threatfox + urlhaus,#1141 措辞,#2128 前缀)");
     // #2000:留档状态行(计数 + 中断逐源)+ 结论档看一眼(#1897 同口径:新事在手上
     // 不落「不用管」)。
     assert.ok(roundReport.includes("哈希留档状态:命令行 status 读到源 2 个(落后 0、中断 1、进行过久 0、归档在途 0、宽限 0、纪元异常 0、键库定位不到 0)"),
