@@ -19,9 +19,11 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 
-from ipdb._hashretention._index import exclusive, open_env_read
+from ipdb._hashretention._index import _write_want, exclusive, open_env_read
 from ipdb._hashretention._index import compact as hr_compact
-from ipdb._hashretention._layout import index_base, read_meta, read_sources
+from ipdb._hashretention._layout import (
+    index_base, read_meta, read_sources, write_meta,
+)
 from ipdb._hashretention._store import RetentionStore, source_id_for
 from ipdb._sources import _lmdb
 
@@ -182,6 +184,7 @@ def test_case_a_yield_interleave_byte_identical(tmp_path, monkeypatch):
         # 本用例钉的是「插队发生过 + 三样工件逐字节不变」。
         with exclusive(root, wait_s=_WAIT_S, owner="test-waiter"):
             acquired.set()
+            assert proc.is_alive(), "插队方拿到锁时归档进程已死(不算让渡)"
         rep = RetentionStore(root).apply_round("b", T1, _rows([100, 101]), epoch=5)
         assert (rep.new, rep.rows) == (2, 2)
         b_done.set()
@@ -323,6 +326,7 @@ def test_case_d_compaction_during_yield_reopen_new_epoch(tmp_path, monkeypatch):
                 # .jsonl.gz 开着就是没关(跨进程压实压不出错,只能这样钉)。
                 open_fds = _holder_env_fds(proc.pid, root)
                 assert not open_fds, f"放锁时写环境还开着: {open_fds}"
+                assert proc.is_alive(), "插队方拿到锁时归档进程已死(评审 P2-3:不算让渡)"
                 # 插队方压实:旧轮拿回后必须落新纪元目录重开。
                 hr_compact(root, map_size=1 << 26)
         except Exception as exc:      # noqa: BLE001 — 测试要把失败上报
@@ -340,3 +344,203 @@ def test_case_d_compaction_during_yield_reopen_new_epoch(tmp_path, monkeypatch):
     assert new_epoch != ptr_before, f"压实没切纪元: ptr={new_epoch}"
     assert _snapshot(root, source="a") == ref_stats, "压实后统计/证据与基线不一致"
     assert _raw_bytes(root, "a") == ref_raw
+
+
+# ── 用例 e(评审 2170 P1-1):旧纪元归档记录在场,让渡一次不误收工 ──
+# 增量归档常态:上一轮归档的是旧纪元,sources 里的记录一直在。让渡块
+# 的「别轮已归档」判定必须比当前纪元,不能只看有没有记录(旧行为:
+# isinstance 判 dict → 第一次让渡必收工 yield_stopped=True)。
+
+def _child_e(root, ids):
+    store = RetentionStore(root, batch_rows=BATCH, wait_s=_WAIT_S)
+    rep = store.apply_round("a", T1, _rows(ids, pace=_PACE_S), epoch=5)
+    assert rep.yield_stopped is False, "旧纪元记录在场,不该判别轮已归档"
+    assert (rep.new, rep.rows) == (N_GROUPS, N_GROUPS)
+
+
+def test_case_e_stale_epoch_record_not_done_elsewhere(tmp_path, monkeypatch):
+    monkeypatch.delenv("IP_RADAR_RETENTION_YIELD", raising=False)
+    root = tmp_path / "hr"
+    # 预置旧纪元(4)的归档记录:先跑完一轮 epoch=4
+    store = RetentionStore(root, batch_rows=BATCH)
+    rep = store.apply_round("a", T1, _rows(range(N_GROUPS)), epoch=4)
+    assert (rep.new, rep.rows) == (N_GROUPS, N_GROUPS)
+    assert read_meta(root)["sources"]["a"].get("epoch") == 4
+
+    ctx = multiprocessing.get_context("fork")
+    proc = ctx.Process(target=_child_e, args=(root, list(range(10, 10 + N_GROUPS))))
+    proc.start()
+    _wait_owner(root, "用例e:holder 子进程")
+
+    acquired = threading.Event()
+
+    def waiter():
+        with exclusive(root, wait_s=_WAIT_S, owner="test-waiter"):
+            acquired.set()
+
+    th = threading.Thread(target=waiter)
+    th.start()
+    proc.join(30)
+    th.join(30)
+    assert acquired.is_set(), "没发生让渡,用例前提不成立"
+    assert proc.exitcode == 0, f"holder 子进程退出码 {proc.exitcode}"
+    meta = read_meta(root)
+    assert meta["sources"]["a"].get("epoch") == 5, "轮没跑完(记录还停在旧纪元)"
+    assert "a" not in meta["in_progress"], "轮跑完该清掉自己的在途登记"
+
+
+# ── 用例 f(评审 2170 P1-2):插队方持锁超过让渡方 wait_s → 拿回失败,
+# 无锁不回写元数据、不清锁文件 ──
+
+def _child_f(root, ids):
+    store = RetentionStore(root, batch_rows=BATCH, wait_s=1.0)
+    store.apply_round("a", T1, _rows(ids, pace=_PACE_S), epoch=5)
+
+
+def test_case_f_reacquire_timeout_no_clobber(tmp_path, monkeypatch):
+    monkeypatch.delenv("IP_RADAR_RETENTION_YIELD", raising=False)
+    root = tmp_path / "hr"
+    ctx = multiprocessing.get_context("fork")
+    proc = ctx.Process(target=_child_f, args=(root, list(range(N_GROUPS))))
+    proc.start()
+    _wait_owner(root, "用例f:holder 子进程")
+
+    got = threading.Event()
+    marker_ok = []
+
+    def waiter():
+        _write_want(root)          # 先登记等锁,holder 才会让渡
+        with exclusive(root, wait_s=_WAIT_S, owner="test-waiter") as lk:
+            got.set()
+            assert proc.is_alive(), "插队方拿到锁时归档进程已死(不算让渡)"
+            # 持锁超过 holder 的 wait_s=1s → holder 拿回超时 RetentionBusy
+            time.sleep(2.5)
+            assert proc.is_alive() is False, "holder 该在 wait_s 内超时退出"
+            assert lk.held is True
+            # holder 失败收尾不得清插队方(自己)的持锁登记
+            assert "test-waiter" in (root / "lock").read_text(), \
+                "拿回失败方把插队方的持锁登记清了"
+            # holder 失败收尾不得无锁回写元数据:插队方在锁内写的标记必须还在
+            meta = read_meta(root)
+            meta["in_progress"]["a"]["marker"] = "waiter"
+            write_meta(root, meta)
+            marker_ok.append(True)
+
+    th = threading.Thread(target=waiter)
+    th.start()
+    th.join(30)
+    assert got.is_set(), "插队方没拿到锁(没发生让渡)"
+    assert marker_ok, "waiter 没走到断言段"
+    assert proc.exitcode != 0, "holder 没有因拿回超时失败(exitcode=0)"
+    # 插队方放锁后,锁内写的标记还在 = holder 从没用旧 meta 覆盖过
+    meta = read_meta(root)
+    assert meta["in_progress"]["a"].get("marker") == "waiter", \
+        "无锁回写发生了:插队方锁内写的元数据被旧 meta 覆盖"
+
+
+# ── 用例 g(评审 2170 P1-3):同进程两线程,等锁登记按 token 不被
+# 整个屏蔽,持锁方让渡 ──
+
+def test_case_g_same_process_two_threads_yield(tmp_path, monkeypatch):
+    monkeypatch.delenv("IP_RADAR_RETENTION_YIELD", raising=False)
+    root = tmp_path / "hr"
+    rep_box = []
+
+    def holder():
+        store = RetentionStore(root, batch_rows=BATCH, wait_s=_WAIT_S)
+        rep = store.apply_round("a", T1, _rows(list(range(N_GROUPS)),
+                                               pace=_PACE_S), epoch=5)
+        rep_box.append(rep)
+
+    ht = threading.Thread(target=holder)
+    ht.start()
+    _wait_owner(root, "用例g:holder 线程")
+
+    got = threading.Event()
+
+    def waiter():
+        _write_want(root)
+        with exclusive(root, wait_s=_WAIT_S, owner="test-waiter"):
+            got.set()
+            assert ht.is_alive(), "插队方拿到锁时归档线程已死(不算让渡)"
+
+    wt = threading.Thread(target=waiter)
+    wt.start()
+    ht.join(30)
+    wt.join(30)
+    assert got.is_set(), "同进程等锁方没拿到锁(holder 没让渡,P1-3)"
+    assert rep_box and rep_box[0].yield_stopped is False
+    assert (rep_box[0].new, rep_box[0].rows) == (N_GROUPS, N_GROUPS)
+
+
+# ── 用例 h(评审 2170 P2-1/P2-3):1800 秒兜底——没人等也让一次 ──
+# YIELD_IDLE_MAX_S 打成 0,第一个批提交必走兜底分支。观察面:epoch_probe
+# 只在让渡块内被调(拿回后重探纪元),无人等时放锁空窗只有微秒级,锁文件
+# 轮询抓不住(实测)——探针自带调用计数(跨进程落文件),次数 ≥ 1 =
+# 兜底让渡发生过,且是确定性的事后证据。
+
+def _child_h(root, ids):
+    import ipdb._hashretention._store as store_mod
+    store_mod.YIELD_IDLE_MAX_S = 0.0
+    counter = root / "yield_probe_counter"
+
+    def probe():
+        # 让渡块专用探针:每次调用 +1(跨进程落文件),顺带回当前纪元
+        n = int(counter.read_text()) + 1
+        counter.write_text(str(n))
+        return 5
+
+    store = RetentionStore(root, batch_rows=BATCH, wait_s=_WAIT_S)
+    rep = store.apply_round("a", T1, _rows(ids, pace=_PACE_S), epoch=5,
+                            epoch_probe=probe)
+    assert rep.yield_stopped is False
+    assert (rep.new, rep.rows) == (N_GROUPS, N_GROUPS)
+
+
+def test_case_h_idle_fallback_yield_without_waiter(tmp_path, monkeypatch):
+    monkeypatch.delenv("IP_RADAR_RETENTION_YIELD", raising=False)
+    root = tmp_path / "hr"
+    ctx = multiprocessing.get_context("fork")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "yield_probe_counter").write_text("0")
+    proc = ctx.Process(target=_child_h, args=(root, list(range(N_GROUPS))))
+    proc.start()
+    proc.join(30)
+    assert proc.exitcode == 0, f"holder 子进程退出码 {proc.exitcode}"
+    n_probe = int((root / "yield_probe_counter").read_text())
+    assert n_probe >= 1, f"兜底让渡没发生:epoch_probe 被调 {n_probe} 次(没人等也让过才算)"
+
+
+# ── 用例 i(评审 2170 P2-3):让渡窗口内登记被改(journal_ok=False)→ 收工 ──
+
+def _child_i(root, ids):
+    store = RetentionStore(root, batch_rows=BATCH, wait_s=_WAIT_S)
+    rep = store.apply_round("a", T1, _rows(ids, pace=_PACE_S), epoch=5)
+    assert rep.yield_stopped is True, "登记被改了还继续写(应收工)"
+
+
+def test_case_i_journal_registration_lost_stops_round(tmp_path, monkeypatch):
+    monkeypatch.delenv("IP_RADAR_RETENTION_YIELD", raising=False)
+    root = tmp_path / "hr"
+    ctx = multiprocessing.get_context("fork")
+    proc = ctx.Process(target=_child_i, args=(root, list(range(N_GROUPS))))
+    proc.start()
+    _wait_owner(root, "用例i:holder 子进程")
+
+    acquired = threading.Event()
+
+    def waiter():
+        with exclusive(root, wait_s=_WAIT_S, owner="test-waiter"):
+            acquired.set()
+            assert proc.is_alive(), "插队方拿到锁时归档进程已死(不算让渡)"
+            meta = read_meta(root)
+            meta["in_progress"]["a"]["round_at"] = 0     # 登记被外来改掉
+            write_meta(root, meta)
+
+    th = threading.Thread(target=waiter)
+    th.start()
+    proc.join(30)
+    th.join(30)
+    assert acquired.is_set(), "没发生让渡,用例前提不成立"
+    assert proc.exitcode == 0, f"holder 子进程退出码 {proc.exitcode}"
+    assert rep_meta_ok(root), "收工轮没按死哨兵登记"

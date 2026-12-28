@@ -2614,8 +2614,17 @@
         "$const": "ZH_YIELD_TAG"
       }
     },
-    "mirrors": [],
-    "note": "#2170 让渡句 + 状态词「让人,等锁」(_LAG_TAG 同词)。"
+    "mirrors": [
+      {
+        "path": "backend/ipdb/_hashretention/_store.py",
+        "policy": "literal",
+        "text": {
+          "$const": "ZH_YIELD_STATUS_WORD"
+        },
+        "fix": "状态词「让人,等锁」必须逐字等于 _LAG_TAG 的 yielding 值(评审 2173 P3-3)"
+      }
+    ],
+    "note": "#2170 让渡句 + 状态词「让人,等锁」(_LAG_TAG 同词,literal 镜像钉 _store.py)。"
   },
   {
     "id": "retention-yield-manual-en",
