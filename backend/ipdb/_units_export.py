@@ -284,13 +284,20 @@ def attribution_entries(names):
     return entries
 
 
-def header_lines(*, kind, table_date, generated_at, filters_text, names):
-    """文件头各行(正文不带 #,txt 加 # 前缀是 U2 的事):表日期和
-    扫描时间窗、自用声明(中英各一行)、筛选条件、逐源署名段
+def header_lines(*, kind, table_date, generated_at, filters_text, names,
+                 scan_window: tuple[str, str] | None = None):
+    """文件头各行(正文不带 #,txt 加 # 前缀是 U2 的事):表日期、可选
+    扫描时间窗(#2135 评审 P2-4,从 status.json 的 last_attempt 取,
+    U2 路由传进来)、自用声明(中英各一行)、筛选条件、逐源署名段
     (格式照公开仓 emit_tiers._attribution_line)。"""
     lines = [
         f"ipradar {kind} export",
         f"table_date: {table_date}",
+    ]
+    if scan_window is not None:
+        started, finished = scan_window
+        lines.append(f"scan_window: {started} .. {finished}")
+    lines += [
         f"generated_at: {generated_at}",
         SELF_USE_ZH,
         SELF_USE_EN,
