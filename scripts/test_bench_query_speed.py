@@ -60,6 +60,69 @@ def test_equidistant_idx_spans_and_dedups():
     assert idx == sorted(idx)
     assert idx[0] == 0 and idx[-1] == 999_999
     assert pick(0, 5) == []
+    # n == 1:单点取中,不许除零(#2153 评审 R2)
+    assert pick(100, 1) == [50]
+    assert pick(1, 1) == [0]
+    assert pick(7, 1) == [3]
+
+
+class _FakeKeyedSource:
+    """sample_key_type 抽样路径的假源:只暴露它读的两个属性。"""
+
+    def __init__(self, name, keys):
+        self.name = name
+        self.has_keys = True
+        self._keys = keys
+        self.keys_base = Path(name)  # 只当字典键比对用,不开真库
+
+
+class _FakeKeyedRegistry:
+    def __init__(self, sources):
+        self._sources = sources
+
+    def enabled_sources(self):
+        return self._sources
+
+
+def test_sample_key_type_two_pass_equidistant_seed_controlled(
+        monkeypatch):
+    """R2:#2153 评审点名的抽样路径测试。两源,前源恰好给 49 个
+    domain 键 → 后源补缺额时 n==1,老实现在此除零、整源被吞掉跳过
+    (key_source_errors + 三型不足额)。改后:三型足额、无
+    key_source_errors、同种子两次结果一致、换种子顺序不同、补取的键
+    落在前源没给的部分(等距游标真走到后源)。"""
+    import ipdb._strkeys as sk
+    dom = [f"evil{i}.example" for i in range(60)]
+    url = [f"http://bad{i}.example/a" for i in range(60)]
+    hsh = [f"sha256:{i:064x}" for i in range(60)]
+    src_a = _FakeKeyedSource("a.strkeys.lmdb",
+                             dom[:49] + url + hsh)
+    src_b = _FakeKeyedSource("b.strkeys.lmdb",
+                             dom[49:] + url + hsh)
+
+    def fake_iter(base):
+        for s in (src_a, src_b):
+            if s.keys_base == base:
+                yield from s._keys
+                return
+    monkeypatch.setattr(sk, "iter_canonical_keys", fake_iter)
+    reg = _FakeKeyedRegistry([src_a, src_b])
+
+    def run(seed):
+        return bench_query_speed.sample_key_type(
+            reg, ["1.2.3.4"], [], random.Random(seed), per_type=50)
+
+    out = run(2150)
+    assert not out.get("key_source_errors"), out.get("key_source_errors")
+    for kt in ("domain", "url", "hash"):
+        assert out[kt] is not None and out[kt]["n"] == 50, kt
+    # 补取的那 1 个 domain 必须来自后源(前源只有 49 个)
+    assert any(k in set(dom[49:]) for k in out["domain"]["keys"])
+    out2 = run(2150)
+    assert {k: out[k]["keys"] for k in ("domain", "url", "hash")} == \
+        {k: out2[k]["keys"] for k in ("domain", "url", "hash")}
+    out3 = run(2151)
+    assert out["domain"]["keys"] != out3["domain"]["keys"]
 
 
 # ── 2. compare 的结论与退出码 ─────────────────────────────────────
@@ -178,6 +241,63 @@ def test_compare_missing_key_on_one_side_is_a_row():
     rc, out = _run_compare([before], [after])
     assert rc == 0
     assert "另一侧没有这一项" in out
+
+
+def test_compare_batch_skips_discarded_warmup_round():
+    """R3:warmup_round_discarded 为真时 batch 的范围弃首轮——后侧首轮
+    50s 离群(池 spawn 预热)不进范围,也不抬高范围;老实现全量入表
+    → 范围里带 50 → 必红。"""
+    def _with_batch(doc, rounds_s, discarded):
+        doc["batch"] = {"rounds_s": rounds_s, "batch_301_s": 1.0,
+                        "mode": "inline",
+                        "warmup_round_discarded": discarded}
+        return doc
+    before = _with_batch(_doc([1.0], [1.0], "b"), [1.0, 1.0], True)
+    after = _with_batch(_doc([1.0], [1.0], "a"), [50.0, 1.0, 1.0], True)
+    rc, out = _run_compare([before], [after])
+    assert rc == 0
+    row = [l for l in out.splitlines()
+           if l.startswith("| batch_301_s |")]
+    assert row and "1.0000–1.0000" in row[0] and "50" not in row[0], row
+
+
+def test_compare_sources_marginal_signed_gets_no_ratio_or_speedup():
+    """R8:sources_marginal_ms_per_source 是带符号量(全源比半源快时为
+    负)。两边都是负数且范围不重叠时,老实现负/负的比值 > gate 会打
+    「变慢」——比值与「变快/变慢」对它没有意义,比值列打「—」,
+    结论只看范围,表下注明原因。"""
+    def _with_sm(doc, rounds):
+        doc["sources_marginal"] = {
+            "sources_full": 10, "sources_half": 5,
+            "p50_full_ms": 0.5, "p50_half_ms": 0.6,
+            "ms_per_source": rounds[0], "rounds": [
+                {"n": 100, "p50_ms": p, "p90_ms": p, "p99_ms": p,
+                 "max_ms": p, "mean_ms": p} for p in rounds]}
+        return doc
+    before = _with_sm(_doc([1.0], [1.0], "b"), [-0.01, -0.02])
+    after = _with_sm(_doc([1.0], [1.0], "a"), [-0.05, -0.06])
+    rc, out = _run_compare([before], [after])
+    assert rc == 0
+    row = [l for l in out.splitlines()
+           if l.startswith("| sources_marginal_ms_per_source |")]
+    assert row, out
+    assert "变快" not in row[0] and "变慢" not in row[0]
+    assert "| — |" in row[0]
+    assert "带符号" in out
+
+
+def test_compare_internal_inconsistency_names_it():
+    """OCR-2153-3:前侧自己内部就有两份不同纪元的文档时,只报纪元这
+    一条;样本其实一致,不该把人引向 --reuse-samples。老实现两条都打
+    → 必红。"""
+    b1 = _doc([1.0], [1.0], "b")
+    b2 = _doc([1.0], [1.0], "b")
+    b2["data"]["epochs_md5"] = "f" * 32
+    after = _doc([1.0], [1.0], "a")
+    rc, out = _run_compare([b1, b2], [after])
+    assert rc == 2
+    assert "纪元不一致" in out
+    assert "样本不一致" not in out
 
 
 def test_compare_sample_mismatch_exits_2():
@@ -429,9 +549,6 @@ def test_measure_m1_layout_shuts_down_key_pool(tmp_path):
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 from ipdb import _batch_pool
-_batch_pool.resolve_layout = lambda c, r, e: (c, 1)  # 强制共享池 M=1
-
-
 _batch_pool.resolve_layout = lambda c, r, e: (c, 1)  # 强制共享池 M=1
 _POOL = None
 
