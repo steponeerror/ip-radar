@@ -176,7 +176,7 @@ def build_votes(pair_sets, groups):
 # ── 3. EM(纯函数,测试直接调)────────────────────────────────────────
 
 def _logaddexp(a: float, b: float) -> float:
-    # scipy/numpy 都不在本仓依赖里(backend/requirements.txt 无),所以自写;
+    # 查询/评分路径不用 scipy/numpy(numpy 仅建表子进程),所以自写;
     # stdlib math 没有 logaddexp,max+log1p(exp(−|Δ|)) 同值且数值安全
     m = max(a, b)
     return m + math.log1p(math.exp(-abs(a - b)))
@@ -405,7 +405,7 @@ def _nearest_rank(sorted_vals, p: float) -> float:
 def kendall_tau_b(xs, ys) -> float:
     """Kendall τ-b(含并列校正):τ = (C−D)/√((n0−Sx)(n0−Sy)),
     Sx/Sy = 各自并列对数。全并列(分母 0)→ 0.0。
-    scipy 不在本仓依赖里(backend/requirements.txt 无 scipy/numpy),
+    查询/评分路径不用 scipy/numpy(numpy 仅建表子进程),
     故自写(O(n²) 暴力,n≤几十没问题)。"""
     n = len(xs)
     if n < 2 or len(ys) != n:

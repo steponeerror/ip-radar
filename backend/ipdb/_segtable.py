@@ -39,7 +39,6 @@ from pathlib import Path
 ENV_VAR = "IP_RADAR_SEGTABLE"
 
 _FAMILIES = ("v4", "v6")
-_BITS = {"v4": 32, "v6": 128}
 
 
 def segtable_enabled() -> bool:
@@ -109,29 +108,36 @@ def collect_sources(family: str) -> list[SourceSpec]:
     return out
 
 
-def _read_v4_records(epoch_dir: Path) -> tuple[array, array, int]:
-    """读一个 v4 纪元目录的键 → (起点 array, 终点 array, 异常条数)。
+def _read_records(epoch_dir: Path, width: int) -> tuple:
+    """读一个纪元目录的键 → (起点/终点数组…, 异常条数)。
 
     两代键格式都认(纪律 1);旧格式 end 解析失败(未知首字节)计异常跳过,
     不中断整表(与探针 extract.py 同口径:anomalous 条数打日志)。
+    v4 返回 (起点 array, 终点 array, bad);v6 返回 (起点 hi/lo, 终点 hi/lo, bad)。
+    终点存**闭区间原值**(拆回绕在 _v6_pos_and_ranges 做,F1:终点 = 2^128−1
+    的记录保留起点、涂到轴尾,与 v4 语义一致,不再整条丢)。
     """
     import lmdb
     from ipdb._sources import _lmdb
 
-    env = lmdb.open(
-        str(epoch_dir), readonly=True, lock=False, subdir=True, max_dbs=2, readahead=False
-    )
-    starts, ends = array("I"), array("I")
-    assert starts.itemsize == 4, "array('I') 必须是 4 字节"
+    env = lmdb.open(str(epoch_dir), readonly=True, lock=False, subdir=True, max_dbs=2)
+    mask = (1 << 64) - 1
     bad = 0
+    if width == 4:
+        st_arr, en_arr = array("I"), array("I")
+        assert st_arr.itemsize == 4, "array('I') 必须是 4 字节"
+    else:
+        st_lo, en_lo = array("Q"), array("Q")
+        st_hi, en_hi = array("Q"), array("Q")
+        assert st_lo.itemsize == 8
     try:
         with env.begin() as txn:
             for k, v in txn.cursor():
-                if len(k) == 5:  # 新格式:start(4B) + 前缀长(1B)
-                    start = int.from_bytes(k[:4], "big")
-                    plen = k[4]
-                    end = start + (1 << (32 - plen)) - 1
-                elif len(k) == 4:  # 旧格式:end 在值里
+                if len(k) == width + 1:  # 新格式:start(4/16B) + 前缀长(1B)
+                    start = int.from_bytes(k[:width], "big")
+                    plen = k[width]
+                    end = start + (1 << ((width * 8) - plen)) - 1
+                elif len(k) == width:  # 旧格式:end 在值里
                     start = int.from_bytes(k, "big")
                     try:
                         end = _lmdb._end_int(v)
@@ -140,55 +146,19 @@ def _read_v4_records(epoch_dir: Path) -> tuple[array, array, int]:
                         continue
                 else:  # payloads 描述符等非数据键
                     continue
-                starts.append(start)
-                ends.append(end)
-    finally:
-        env.close()
-    return starts, ends, bad
-
-
-def _read_v6_records(epoch_dir: Path) -> tuple[array, array, array, array, int]:
-    """读一个 v6 纪元目录的键 → (起点 hi/lo, 终点 hi/lo, 异常条数)。
-
-    返回的终点已是 end+1(128 位加一,lo 进位到 hi);(hi,lo) 回绕成 (0,0)
-    即终点为 2^128−1 的整空间段,丢弃(段轴上没有「2^128」这个边界可放)。
-    """
-    import lmdb
-    from ipdb._sources import _lmdb
-
-    env = lmdb.open(
-        str(epoch_dir), readonly=True, lock=False, subdir=True, max_dbs=2, readahead=False
-    )
-    shi, slo, ehi, elo = array("Q"), array("Q"), array("Q"), array("Q")
-    assert shi.itemsize == 8
-    mask = (1 << 64) - 1
-    bad = 0
-    try:
-        with env.begin() as txn:
-            for k, v in txn.cursor():
-                if len(k) == 17:  # 新格式:start(16B) + 前缀长(1B)
-                    start = int.from_bytes(k[:16], "big")
-                    plen = k[16]
-                    end = start + (1 << (128 - plen)) - 1
-                elif len(k) == 16:  # 旧格式
-                    start = int.from_bytes(k, "big")
-                    try:
-                        end = _lmdb._end_int(v)
-                    except ValueError:
-                        bad += 1
-                        continue
+                if width == 4:
+                    st_arr.append(start)
+                    en_arr.append(end)
                 else:
-                    continue
-                end1 = end + 1
-                if end1 >= 1 << 128:  # 整空间段,段轴放不下,丢弃
-                    continue
-                shi.append(start >> 64)
-                slo.append(start & mask)
-                ehi.append(end1 >> 64)
-                elo.append(end1 & mask)
+                    st_hi.append(start >> 64)
+                    st_lo.append(start & mask)
+                    en_hi.append(end >> 64)
+                    en_lo.append(end & mask)
     finally:
         env.close()
-    return shi, slo, ehi, elo, bad
+    if width == 4:
+        return st_arr, en_arr, bad
+    return st_hi, st_lo, en_hi, en_lo, bad
 
 
 def _merge_v4_starts(st_arrays, en_arrays, np):
@@ -212,43 +182,79 @@ def _merge_v4_starts(st_arrays, en_arrays, np):
     return ev[np.concatenate(([True], ev[1:] != ev[:-1]))]
 
 
-def _merge_v6_starts(shi, slo, ehi, elo, np):
-    """v6 同 v4(入参 = 逐源的 array('Q') 列表),128 位用 structured dtype 排序/去重。"""
+def _merge_v6_starts(st_arrays, en1_arrays, np):
+    """v6 同 v4(入参 = 逐源的 structured array 列表;en1 已是终点+1 且回绕已由调用方拆走),
+    128 位用 structured dtype 排序/去重。"""
     dt = np.dtype([("hi", "<u8"), ("lo", "<u8")])
-    n = sum(len(a) for a in shi)
-    ev = np.empty(n + sum(len(a) for a in ehi), dtype=dt)
+    ev = np.empty(sum(len(a) for a in st_arrays) + sum(len(a) for a in en1_arrays), dtype=dt)
     off = 0
-    for hi_a, lo_a in zip(shi, slo):
-        m = len(hi_a)
-        ev["hi"][off : off + m] = np.frombuffer(hi_a, dtype="<u8")
-        ev["lo"][off : off + m] = np.frombuffer(lo_a, dtype="<u8")
-        off += m
-    for hi_a, lo_a in zip(ehi, elo):  # 终点已 +1,且 (0,0) 已在读层丢弃
-        m = len(hi_a)
-        ev["hi"][off : off + m] = np.frombuffer(hi_a, dtype="<u8")
-        ev["lo"][off : off + m] = np.frombuffer(lo_a, dtype="<u8")
-        off += m
+    for a in st_arrays + en1_arrays:
+        ev[off : off + len(a)] = a
+        off += len(a)
     ev.sort()
     keep = np.concatenate(([True], ev[1:] != ev[:-1]))
     return ev[keep]
 
 
+def _v6_pos_and_ranges(v6_shi, v6_slo, v6_ehi, v6_elo, np):
+    """v6 逐源的闭区间终点 → (轴起点 merged, 逐源涂色区间)。
+
+    闭终点 = 2^128−1 的整尾段(F1)拆出来按闭区间涂到轴尾(与 v4 的
+    回绕语义一致);其余闭终点 +1 成开区间边界(+1 回绕不会出现,已拆走)。
+    返回 (pos, per_src, wrapped_total)。"""
+    dt = np.dtype([("hi", "<u8"), ("lo", "<u8")])
+    mask64 = (1 << 64) - 1
+
+    def _struct(his, los):
+        a = np.empty(len(his), dtype=dt)
+        a["hi"] = np.frombuffer(his, dtype="<u8")
+        a["lo"] = np.frombuffer(los, dtype="<u8")
+        return a
+
+    st_list: list = []
+    wrap_st_list: list = []
+    en1_list: list = []
+    per_src: list = []
+    wrapped_total = 0
+    for s, (shi, slo, ehi, elo) in enumerate(zip(v6_shi, v6_slo, v6_ehi, v6_elo)):
+        st_a = _struct(shi, slo)
+        en_a = _struct(ehi, elo)
+        wrap = (en_a["hi"] == mask64) & (en_a["lo"] == mask64)
+        if wrap.any():
+            wrapped_total += int(wrap.sum())
+            full = np.empty(int(wrap.sum()), dtype=dt)
+            full["hi"] = mask64
+            full["lo"] = mask64
+            per_src.append((st_a[wrap], full, True, s))  # 闭区间 → 涂到轴尾
+            wrap_st_list.append(st_a[wrap])          # 整尾段起点仍是段轴边界(F1)
+            st_a, en_a = st_a[~wrap], en_a[~wrap]
+        en1 = en_a.copy()
+        en1["lo"] += np.uint64(1)
+        carry = en1["lo"] == 0
+        en1["hi"][carry] += np.uint64(1)
+        per_src.append((st_a, en1, False, s))  # 开区间(终点已 +1)
+        st_list.append(st_a)
+        en1_list.append(en1)
+    pos = _merge_v6_starts(st_list + wrap_st_list, en1_list, np)
+    return pos, per_src, wrapped_total
+
+
 def _paint(pos, per_src_ranges, bitmap_path, np):
     """逐源涂位图(探针 probe_build_lowmem V3 同法,产物与第一版逐字节一致)。
 
-    ``per_src_ranges`` = [(起点数组, 终点数组, 终点是否含右端), ...];
-    v4 终点含右端(闭区间)→ 右端 searchsorted 用 right,v6 终点已 +1(开区间)→ left。
-    差分数组 + cumsum 求每段成员,``np.add.at`` 处理同点重叠;
-    位图落盘为 memmap,峰值内存不随位图大小涨。
+    ``per_src_ranges`` = [(起点数组, 终点数组, 终点是否含右端, 源位号 s), ...];
+    v4 终点含右端(闭区间)→ 右端 searchsorted 用 right,v6 终点已 +1(开区间)→ left;
+    同一源的整尾段拆出的第二条区间复用同一源位号(F1)。差分数组 + cumsum 求每段成员,
+    ``np.add.at`` 处理同点重叠;位图落盘为 memmap,峰值内存不随位图大小涨。
     """
     B = len(pos)
-    nsrc = len(per_src_ranges)
+    nsrc = max(s for _, _, _, s in per_src_ranges) + 1
     nb = (nsrc + 7) // 8
     bm = np.memmap(bitmap_path, mode="w+", dtype=np.uint8, shape=(B, nb))
     bm[:] = 0
     d = np.zeros(B + 1, dtype=np.int32)
     side_right = {True: "right", False: "left"}
-    for s, (st, en, closed_end) in enumerate(per_src_ranges):
+    for st, en, closed_end, s in per_src_ranges:
         d[:] = 0
         i0 = np.searchsorted(pos, st, side="left")
         i1 = np.searchsorted(pos, en, side=side_right[bool(closed_end)])
@@ -292,100 +298,119 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
     epoch = _lmdb.next_epoch(base)
     target = _lmdb.env_dir(base, epoch)
     target.mkdir(parents=True, exist_ok=False)
+    try:
+        t_read = time.monotonic()
+        bad_total = 0
+        kept: list[SourceSpec] = []
+        v4_st: list = []
+        v4_en: list = []
+        v6_shi: list = []
+        v6_slo: list = []
+        v6_ehi: list = []
+        v6_elo: list = []
+        n_records = 0
+        for spec in specs:
+            if family == "v4":
+                st_arr, en_arr, bad = _read_records(spec.epoch_dir, 4)
+                bad_total += bad
+                if not len(st_arr):
+                    continue
+                v4_st.append(st_arr)
+                v4_en.append(en_arr)
+                n_records += len(st_arr)
+            else:
+                shi, slo, ehi, elo, bad = _read_records(spec.epoch_dir, 16)
+                bad_total += bad
+                if not len(shi):
+                    continue
+                v6_shi.append(shi)
+                v6_slo.append(slo)
+                v6_ehi.append(ehi)
+                v6_elo.append(elo)
+                n_records += len(shi)
+            kept.append(spec)
+        t_read = time.monotonic() - t_read
+        if bad_total:
+            print(f"# segtable {family}: skipped {bad_total} unparseable old-format rows")
 
-    t_read = time.monotonic()
-    bad_total = 0
-    kept: list[SourceSpec] = []
-    v4_st: list = []
-    v4_en: list = []
-    v6_shi: list = []
-    v6_slo: list = []
-    v6_ehi: list = []
-    v6_elo: list = []
-    n_records = 0
-    for spec in specs:
+        if not kept:
+            # F3:没有任何有记录的源(空数据目录 / 纪元被重建)在合并前明确报错,
+            # 不崩在 IndexError;空纪元目录由 except 分支拆掉。
+            raise ValueError(
+                f"segtable {family}: no enabled source has records; nothing to build"
+            )
+
         if family == "v4":
-            st, en, bad = _read_v4_records(spec.epoch_dir)
-            bad_total += bad
-            if not len(st):
-                continue
-            v4_st.append(st)
-            v4_en.append(en)
+            pos = _merge_v4_starts(v4_st, v4_en, np)
+            per_src = [
+                (np.frombuffer(st_arr, dtype=np.uint32), np.frombuffer(en_arr, dtype=np.uint32), True, s)
+                for s, (st_arr, en_arr) in enumerate(zip(v4_st, v4_en))
+            ]
         else:
-            shi, slo, ehi, elo, bad = _read_v6_records(spec.epoch_dir)
-            bad_total += bad
-            if not len(shi):
-                continue
-            v6_shi.append(shi)
-            v6_slo.append(slo)
-            v6_ehi.append(ehi)
-            v6_elo.append(elo)
-        kept.append(spec)
-        n_records += len(st) if family == "v4" else len(shi)
-    t_read = time.monotonic() - t_read
-    if bad_total:
-        print(f"# segtable {family}: skipped {bad_total} unparseable old-format rows")
+            pos, per_src, wrapped = _v6_pos_and_ranges(v6_shi, v6_slo, v6_ehi, v6_elo, np)
+            if wrapped:
+                print(
+                    f"# segtable {family}: {wrapped} full-tail rows (end = 2^128-1)"
+                    " painted to axis end"
+                )
 
-    if family == "v4":
-        pos = _merge_v4_starts(v4_st, v4_en, np)
-        per_src = [
-            (np.frombuffer(st, dtype=np.uint32), np.frombuffer(en, dtype=np.uint32), True)
-            for st, en in zip(v4_st, v4_en)
-        ]
-    else:
-        pos = _merge_v6_starts(v6_shi, v6_slo, v6_ehi, v6_elo, np)
-        dt = np.dtype([("hi", "<u8"), ("lo", "<u8")])
+        t_paint = time.monotonic()
+        if family == "v4":
+            starts_path = target / "starts.u32"
+            np.ascontiguousarray(pos, dtype="<u4").tofile(starts_path)
+            data_files = [starts_path]
+        else:
+            # v6:hi / lo 两个 u8 数组,加载器 bisect 用
+            hi_path = target / "starts.hi.u64"
+            lo_path = target / "starts.lo.u64"
+            np.ascontiguousarray(pos["hi"], dtype="<u8").tofile(hi_path)
+            np.ascontiguousarray(pos["lo"], dtype="<u8").tofile(lo_path)
+            data_files = [hi_path, lo_path]
+        bitmap_path = target / "bitmap.u8"
+        nseg, nb = _paint(pos, per_src, bitmap_path, np)
+        t_paint = time.monotonic() - t_paint
 
-        def _struct(his, los):
-            a = np.empty(len(his), dtype=dt)
-            a["hi"] = np.frombuffer(his, dtype="<u8")
-            a["lo"] = np.frombuffer(los, dtype="<u8")
-            return a
+        meta = {
+            "family": family,
+            "names": [s.name for s in kept],
+            "epochs": [s.epoch_label for s in kept],
+            "nseg": int(nseg),
+            "nb": int(nb),
+            "disjoint": [bool(s.disjoint) for s in kept],
+            "category": [s.category for s in kept],
+            "is_threat": [bool(s.is_threat) for s in kept],
+            "is_private": [bool(s.is_private) for s in kept],
+        }
+        # F2:写 .ptr 前对数据文件逐一 fsync(ndarray.tofile / memmap.flush 都不保证
+        # inode 落盘,断电可能留下零长或全零 starts;§4.1「数据 fsync → .ptr 最后」)
+        # F2:写 .ptr 前对数据文件逐一 fsync(ndarray.tofile / memmap.flush 都不保证
+        # inode 落盘,断电可能留下零长或全零 starts;§4.1「数据 fsync → .ptr 最后」)
+        # F2:写 .ptr 前对数据文件逐一 fsync(ndarray.tofile / memmap.flush 都不保证
+        # inode 落盘,断电可能留下零长或全零 starts;§4.1「数据 fsync → .ptr 最后」)
+        for p in (*data_files, bitmap_path):
+            with open(p, "rb") as f:
+                os.fsync(f.fileno())
+        _write_fsync(target / "meta.json", (json.dumps(meta, ensure_ascii=False) + "\n").encode())
+        _fsync_dir(target)
+        _lmdb._write_staged(_lmdb.ptr_path(base), str(epoch))
+        # 提交完成,裁掉旧纪元目录(仿 _hashretention/_index 切换后清理;只删本表自己的)
+        for d in base.parent.glob(f"{base.name}.*"):
+            if d.name != target.name and d.is_dir():
+                shutil.rmtree(d)
 
-        per_src = [
-            (_struct(shi, slo), _struct(ehi, elo), False)  # 终点已 +1 = 开区间
-            for shi, slo, ehi, elo in zip(v6_shi, v6_slo, v6_ehi, v6_elo)
-        ]
-
-    t_paint = time.monotonic()
-    starts_path = target / "starts.u32"
-    if family == "v4":
-        np.ascontiguousarray(pos, dtype="<u4").tofile(starts_path)
-    else:
-        # v6:hi / lo 两个 u8 数组,加载器 bisect 用
-        np.ascontiguousarray(pos["hi"], dtype="<u8").tofile(target / "starts.hi.u64")
-        np.ascontiguousarray(pos["lo"], dtype="<u8").tofile(target / "starts.lo.u64")
-    bitmap_path = target / "bitmap.u8"
-    nseg, nb = _paint(pos, per_src, bitmap_path, np)
-    t_paint = time.monotonic() - t_paint
-
-    meta = {
-        "family": family,
-        "names": [s.name for s in kept],
-        "epochs": [s.epoch_label for s in kept],
-        "nseg": int(nseg),
-        "nb": int(nb),
-        "disjoint": [bool(s.disjoint) for s in kept],
-        "category": [s.category for s in kept],
-        "is_threat": [bool(s.is_threat) for s in kept],
-        "is_private": [bool(s.is_private) for s in kept],
-    }
-    _write_fsync(target / "meta.json", (json.dumps(meta, ensure_ascii=False) + "\n").encode())
-    _fsync_dir(target)
-    _lmdb._write_staged(_lmdb.ptr_path(base), str(epoch))
-    # 提交完成,裁掉旧纪元目录(仿 _hashretention/_index 切换后清理;只删本表自己的)
-    for d in base.parent.glob(f"{base.name}.*"):
-        if d.name != target.name and d.is_dir():
-            shutil.rmtree(d)
-
-    total = time.monotonic() - t0
-    rss = peak_rss_mb()
-    print(
-        f"# segtable {family}: sources={len(kept)} records={n_records} segments={nseg}"
-        f" read={t_read:.1f}s merge+paint={t_paint:.1f}s total={total:.1f}s peak_rss={rss:.0f}MB"
-    )
-    print(f"# committed epoch {epoch} -> {target}")
-    return meta
+        total = time.monotonic() - t0
+        rss = peak_rss_mb()
+        print(
+            f"# segtable {family}: sources={len(kept)} records={n_records} segments={nseg}"
+            f" read={t_read:.1f}s merge+paint={t_paint:.1f}s total={total:.1f}s peak_rss={rss:.0f}MB"
+        )
+        print(f"# committed epoch {epoch} -> {target}")
+        return meta
+    except BaseException:
+        # F3:任何失败(含上句「无记录」守卫)都不留空纪元目录 —— ptr 从未指向它,
+        # 同 base 建表被外部串行化,删它安全(仿 _lmdb._commit_lane 的弃提交自删)。
+        shutil.rmtree(target, ignore_errors=True)
+        raise
 
 
 def peak_rss_mb() -> float:
@@ -411,15 +436,12 @@ class SegTable:
     注意:成员 ≠ 判有,证据仍由各源 lookup 给;本表只裁「该问谁」。
     """
 
-    def __init__(self, family: str, root: Path, epoch: str, meta: dict, dir_: Path):
+    def __init__(self, family: str, meta: dict, dir_: Path):
         self.family = family
-        self.root = Path(root)
-        self.epoch = epoch
         self.names: list[str] = meta["names"]
         self.nseg: int = meta["nseg"]
         self.nb: int = meta["nb"]
         self.meta = meta
-        self._dir = dir_
         self._mmaps: list[mmap.mmap] = []
         self._close_needed = True
         if family == "v4":
@@ -427,6 +449,10 @@ class SegTable:
             self._mmaps.append(f_holder := mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ))
             f.close()
             self._starts = memoryview(f_holder).cast("I")
+            if len(self._starts) != self.nseg:
+                raise ValueError(
+                    f"starts count mismatch: {len(self._starts)} != nseg {self.nseg}"
+                )
         else:
             fh = open(dir_ / "starts.hi.u64", "rb")
             mh = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
@@ -437,6 +463,11 @@ class SegTable:
             self._mmaps += [mh, ml]
             self._hi = memoryview(mh).cast("Q")
             self._lo = memoryview(ml).cast("Q")
+            if len(self._hi) != self.nseg or len(self._lo) != self.nseg:
+                raise ValueError(
+                    f"starts count mismatch: hi={len(self._hi)} lo={len(self._lo)}"
+                    f" != nseg {self.nseg}"
+                )
         fb = open(dir_ / "bitmap.u8", "rb")
         mb = mmap.mmap(fb.fileno(), 0, access=mmap.ACCESS_READ)
         fb.close()
@@ -446,7 +477,9 @@ class SegTable:
             raise ValueError(f"bitmap size mismatch: {len(self._bm)} != {self.nseg}*{self.nb}")
 
     def members(self, ip_int: int) -> list[str]:
-        """返回对该地址有区间的源名(按建表时的字母序)。"""
+        """返回对该地址有区间的源名(按建表时的字母序);负数地址抛 ValueError。"""
+        if ip_int < 0:
+            raise ValueError(f"negative address: {ip_int}")
         idx = self._find(ip_int)
         if idx is None:
             return []
@@ -495,7 +528,11 @@ class SegTable:
 
 
 def load(family: str, root: Path | None = None) -> SegTable | None:
-    """加载已建好的段表;开关关 / 未建表 / 读不到 ptr → ``None``(调用方走原路径)。"""
+    """加载已建好的段表;开关关 / 读不到 ptr → ``None``(调用方走原路径)。
+
+    ptr 指到的纪元目录缺失 → FileNotFoundError;meta 坏 JSON → JSONDecodeError;
+    starts 长度与 meta.nseg 不符 → ValueError(半写产物防线上,F2)。
+    """
     if not segtable_enabled():
         return None
     from ipdb import _paths
@@ -508,7 +545,7 @@ def load(family: str, root: Path | None = None) -> SegTable | None:
         return None
     d = _lmdb.env_dir(base, epoch)
     meta = json.loads((d / "meta.json").read_text())
-    return SegTable(family, root, str(epoch), meta, d)
+    return SegTable(family, meta, d)
 
 
 def main(argv: list[str] | None = None) -> int:
