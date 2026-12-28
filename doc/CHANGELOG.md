@@ -675,6 +675,8 @@
 - `key_replay.py`:键集合逐源外排到磁盘、回放结果逐键落盘,`--snapshot` 的峰值常驻内存约 2.8 GB → 约 1 GB,匿名内存 187 MB;快照文件字节不变(#1996)
 - `key_replay.py`: key sets spill to disk and replay results stream into the snapshot file; peak resident memory ~2.8 GB → ~1 GB (anonymous 187 MB), snapshot bytes unchanged (#1996)
 ### Fixed 修复
+- **留档警告里「归档失败」和「纪元落后」两句不再同一个开头(#2128)**:`/api/db-status` 的告警句里,归档失败登记那一句此前也以「哈希留档落后」起头,和逐源的纪元落后句连在一起时读起来像自相矛盾(健康轮报告引用告警句原话);现在改成「哈希留档上次归档失败:…」,判定逻辑和句子顺序不变。
+- "Hash-retention warnings: the archive-failure sentence no longer opens like the lag sentence (#2128)": it now starts with 「哈希留档上次归档失败:」; wording only, logic and order unchanged.
 - **重建后新库加载失败不再静默(#2116)**:主进程加载新库撞上「同一进程里环境已打开」时,先等旧环境的读者放手再重试,换纪元时主动放掉旧键库环境;仍失败时状态栏写明「新库加载失败,仍在用上一纪元」并列出源名,重建台账记下「已提交、主进程加载失败」。
 - "Reload failure after rebuild is no longer silent (#2116)": wait for old readers before retrying, drop stale key-store handles, and name affected sources in the status bar and rebuild log.
 - **geolite_city 落盘前多读第一条网络,拦下截头 mmdb(#2033)**:头部被截的件开得开、node_count 也对,此前能过校验落盘顶掉旧原始件;现在校验闭包试读第一条网络拒收,旧件保住,好件多约 0.03 毫秒。

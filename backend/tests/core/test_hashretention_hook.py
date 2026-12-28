@@ -394,7 +394,7 @@ def test_case14_apply_failure_does_not_block_rebuild_and_records_three_traces(
     client = TestClient(main.app)
     r = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
     assert r.status_code == 200
-    assert r.json()["warnings"] == ["哈希留档落后:fakekeys"]
+    assert r.json()["warnings"] == ["哈希留档上次归档失败:fakekeys"]
 
     # 第 3 轮撤桩补课(epoch=3,隔了纪元 2)
     caplog.clear()
@@ -434,10 +434,10 @@ def test_db_status_warnings_respects_allowed_scope_no_private_leak(
         token = _issue("warn-scoped", sources=["priv_x"])
         authed = client.get("/api/db-status",
                             headers={"Authorization": f"Bearer {token}"})
-        assert authed.json()["warnings"] == ["哈希留档落后:priv_x"]
+        assert authed.json()["warnings"] == ["哈希留档上次归档失败:priv_x"]
         record_lag(root, "pub_a", 1, "boom", at=FIXED_NOW)
         anon2 = client.get("/api/db-status", headers={"x-ipradar-client": "web"})
-        assert anon2.json()["warnings"] == ["哈希留档落后:pub_a"]
+        assert anon2.json()["warnings"] == ["哈希留档上次归档失败:pub_a"]
     finally:
         lp.unlink(missing_ok=True)
 
@@ -810,6 +810,24 @@ def test_db_status_warns_when_retention_epoch_behind_keys_ptr(tmp_path,
     st = _hashretention_mod.lag_state(src, root=root)
     assert st.keys_epoch == 2 and st.archived_epoch is None
     assert st.lag_age_s is not None and st.lag_age_s > 1800
+
+
+def test_lag_warning_line_failed_and_behind_sentences_open_differently(
+        tmp_path, monkeypatch):
+    """#2128:归档失败登记句与逐源落后句是两条信号,同一行里开头必须不同。
+    修前两句都以「哈希留档落后:」起头,健康轮报告引用告警句原话时连在
+    一起,读起来像自相矛盾。同一个源既在 _lag.json 里登记过失败、键库
+    纪元又没归档,两句都在。"""
+    src, root = _behind_fixture(tmp_path, monkeypatch)
+    ptr = _db.ptr_path(_strkeys.keys_base(src))
+    old = time.time() - 3600
+    os.utime(ptr, (old, old))
+    record_lag(root, "lagging", 1, "boom", at=FIXED_NOW)
+    line = lag_warning_line([src], root=root)
+    assert line is not None
+    first, second = line.split("; ")
+    assert first == "哈希留档上次归档失败:lagging"
+    assert second.startswith("哈希留档落后:lagging(键库纪元 2")
 
 
 def test_no_warning_during_grace_or_in_flight(tmp_path, monkeypatch):

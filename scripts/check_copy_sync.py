@@ -1542,6 +1542,20 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "round-report 测试断言的人话句须随规范文案同步(改句子时两处一起改)"},
         ],
     },
+    # #2128:/api/db-status 留档警告句里「归档失败登记」一句的开头,生产拼句与
+    # 测试断言两处同句防漂(与逐源「哈希留档落后」句不同开头)。
+    {
+        "id": "hashretention-archive-failed-prefix",
+        "why": "#2128:留档警告句归档失败登记句的开头,_hook 拼句与 test_hashretention_hook 断言两处同句防漂",
+        "canonical": {"path": "backend/ipdb/_hashretention/_hook.py",
+                      "literal": "哈希留档上次归档失败:",
+                      "text": "哈希留档上次归档失败:"},
+        "mirrors": [
+            {"path": "backend/tests/core/test_hashretention_hook.py", "policy": "literal",
+             "text": "哈希留档上次归档失败:",
+             "fix": "test_hashretention_hook 的告警句断言须随 _hook 拼句同步(改开头时两处一起改)"},
+        ],
+    },
 ]
 
 
