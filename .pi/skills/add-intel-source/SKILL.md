@@ -381,7 +381,7 @@ Is it a static file you download once and load into LMDB?
 ├─ YES
 │  ├─ Plain IP/CIDR list, or fixed-shape CSV/TSV with no row-level logic?
 │  │     → NOT HERE — that is Route A (a declaration file compiles into the
-│  │       IpListSource / CsvSource; spamhaus, tor_exits, myip_ms,
+│  │       IpListSource / CsvSource; spamhaus, tor_exits, tweetfeed,
 │  │       f3csystems are the existing hand-written equivalents —
 │  │       read them, don't copy them for a new source)
 │  └─ Gray zone: any of — filter rows / conditional field routing / 1→many
@@ -421,9 +421,10 @@ plain per-line IP list compiles into). IP lists with parse options and
 csv sources with thresholds also go by declaration now: the exemplars are
 `backend/ipdb/sources.d/hookzof.yaml` (`split_on` + `evidence`) and
 `backend/ipdb/sources.d/ipsum.yaml` (`csv` + `min` gate). To see what an
-override looks like, read `myip_ms.py` (IpListSource, 65 lines — it
-strips a prefix then validates each line is a single IP, which a
-declaration cannot express, so it stays hand-written); a new source of
+override looks like, read `tor_exits.py` (IpListSource — it strips a
+per-line timestamp, which a declaration cannot express, so it stays
+hand-written; the former exemplar `myip_ms.py` was retired #1802,
+2026-12-28); a new source of
 that shape goes Route A (upgrading one of
 those existing sources is a different job — §3b / §3c below).
 
@@ -613,7 +614,7 @@ Route A's verification is the Route A section's steps 2–3 (`--validate`, the "
      `gen-universe.mjs` 双向断言名单每条都在名册里、源文件真的读那个环境变量。只登记一次,
      不重冻考题宇宙(所有者 2026-12-10 裁)。
   3. **手册双语的源名单句**:每份手册两处——「带域名 / URL / 哈希行的源」名单句和「带证据
-     索引的源」句——数量与名单一起改。四句登记在 `scripts/copy_sync_roster.json`即 `scripts/check_copy_sync.py` 的名单数据文件;
+     索引的源」句——数量与名单一起改。四句登记在 `scripts/copy_sync_roster.json`(即 `scripts/check_copy_sync.py` 的名单数据文件);
      (`keyed-roster-sentence-zh` / `keyed-roster-sentence-en` /
      `evidence-index-sentence-zh` / `evidence-index-sentence-en`),句子的措辞
      (名单本身)改了要连这四条的 `literal` 与 `literal_re` 骨架一起改(schema 用

@@ -29,7 +29,6 @@ OLD_CATEGORIES = {
     # ziyadnz(波1)/data_shield(波2)两行随 2026-12-02 撤源出列
     "cps_collected_iocs": "threat",  # 波3 T3 CPS 自有聚合(2026-10-19,derived 聚合源)
     "ustc_blackip": "threat",   # 波4 T1 USTC 校园自保黑名单(2026-10-19,非 derived)
-    "myip_ms": "threat",        # 波4 T2 myip.ms htaccess 黑名单(2026-10-19,非 derived)
     "mirage_feed": "threat",   # offseq/mirage-feed 多传感器蜜罐攻击真值(#359,2026-11-18)
     "netapi": "threat",        # NetAPI honeypot attacker feed (48-hour window, hourly; 2026-12-11)
     "netapi_domains": "threat",  # NetAPI compromised-domains feed, domain rows only (#1069, 2026-12-12)
@@ -106,7 +105,6 @@ OLD_RELIABILITY = {
     # ziyadnz 0.55(波1)/data_shield 0.50(波2)两行随 2026-12-02 撤源出列
     "cps_collected_iocs": 0.50,  # 波3 T3 CPS 自有聚合(2026-10-19)
     "ustc_blackip": 0.55,       # 波4 T1 USTC 校园自保黑名单(2026-10-19)
-    "myip_ms": 0.55,            # 波4 T2 myip.ms htaccess 黑名单(2026-10-19)
     "mirage_feed": 0.65,       # offseq/mirage-feed 多传感器蜜罐攻击真值(#359,2026-11-18;≥3 传感器≥2 网络印证,cf. reportedip 0.65)
     "netapi": 0.60,   # NetAPI honeypot attacker feed (single-operator fleet, one sensor may list; siberkapan / honeypot_fyi tier; 2026-12-11)
     "netapi_domains": 0.65,   # NetAPI 被攻陷域名清单(#1069);所有者 2026-12-11 立项时给了 0.60–0.70 范围,主会话取中:netapi IP 面 0.60 与 threatfox 0.85 之间
