@@ -94,7 +94,7 @@
     (代拟:所有者只点了 GPL);
   - **非商用 / 仅研究 / 非营利**(CC BY-NC 族、`LicenseRef-*-NC` 等)→ 收,声明值写清限制、来源页和导出带限制说明;**项目将来商用时这类源要能整体摘除**(现在没有这个开关,记在 `doc/NEEDS.md`);
   - **条款禁止本用途、要钱、要 key 才能拿** → 不收。
-- `data_license` 取值只在 `scripts/check_data_license.py` 的闭集里选(新值先带证据走评审进表);CI 有许可闸。
+- `data_license` 取值只在 `backend/ipdb/_declarations.py` 的闭集里选(新值先带证据走评审进表);CI 有许可闸。
 - **许可核对范围(#1791,2026-12-22 所有者裁;2026-12-23 补平台一句)**:许可只核直接上游的声明;第二上游的许可与「禁止转载 / 再分发」类条款只记录在源注,不拦收、不触发撤源或摘出导出面。清单托管在某个平台上(GitHub、GitLab、厂商自己的平台)而平台的使用条款没有单独说到这份清单的,不去追平台条款——看的是直接上游自己给这份清单写的许可。
 - **许可不明**(上游没写许可):本身不是不收的理由(2026-12-28 所有者裁,取代「新源缺省不收」);收不收照常过其余各关,由所有者逐源裁。许可不明的源加进来时必做四件事:
   1. 声明值写清状态(待书面确认写 `LicenseRef-<出版方>-Attribution-Pending`,原文没取得写 `unknown`);
@@ -204,28 +204,26 @@
   各有自己的线(2026-12-23 所有者裁,rulings 第三轮 Q1,#1864:
   每行 = 实测峰值上浮 5% 向上取整;不 +1 MB 是因为同日 urlhaus
   三次 500 / 521 / 522、数据每天在长,+1 MB 会误拒),超各自线才拒
-  (退出码 4),不再是统一 500**。现表八行(iptoasn 行随 #1845 撤源
-  出列,原 973 / 线 1022),判线 2026-12-24 改 K3' 口径后:dbip_city
-  已按 K3' 重算 = E-1 全路径小票实测 K3' 591.8(线 622,rulings
-  2026-12-24 条目 Q3/#1973);其余行仍是 VmHWM 口径旧线(K3' 判线下
-  偏松、不会误拒,待各源全路径 K3' 读数后重算,只许变小),对应实测
-  峰值 VmHWM(#1868 第七轮重测后):phishdestroy 1280(线 1344)、phishing_database 1242(线
-  1305)、smet_nrd 1232(线 1294)、
-  geolite_city 801(线 842)、urlhaus 522(线 549)、rir_org 517(线
-  543)。sapics_origin_asn 峰 833(线 875,所有者 2026-12-23 裁,
-rulings-add-sources-20261223.md Q17,合并前实跑
-`tickets-1803/driver.json`;与 geolite_city / dbip_city 同类地理源,
-第二阶段 IP 两步合入后重量,降了就往低调)。其中
-  phishdestroy / phishing_database / netapi_domains 已按 #1865 第②步
-  合入后 master 重测(两遍写键库使 VmHWM 大降:1684→1280、
-  1764→1242、666→425;netapi_domains 落回线内移出本表);urlhaus 用
-  urlhaus-after-step2.md 三次读数;geolite_city 为量具修好之前量的,
-  还没重测(iptoasn 为 12-23 密采复测 973、dbip_city 只有重建段读数,
-  两行现况照记;iptoasn 行已随 #1845 撤源出列)。rir_org 为 12-23 全路径
-  密采(下载段三路上游超时、改读镜像原始件,解析与重建段照常;量具修好
-  前的 738 作废),全池读数见文档仓
-  `reports/2026-12-22-mem-budget/pool-table-1868.md`。第二阶段
-  (#1866)做完重量一遍再下调。RSS 照量照记只进台账(硬线口径不动);
+  (退出码 4),不再是统一 500**。现表(行数与每行现值是
+  `scripts/mem_ticket.py` 的 `LIMITS` 的投影,由
+  `python scripts/mem_ticket.py --print-limits` 逐字生成,下块即其输出;
+  每行实测峰值与裁决出处见脚本表内注释,各行口径与是否重算过
+  (dbip_city 按 K3′ 重算,其余行仍是 VmHWM 旧线、K3′ 判线下偏松)见脚本头注,全池读数见文档仓
+  `reports/2026-12-22-mem-budget/pool-table-1868.md`):
+
+  ```
+LIMITS = {
+    "dbip_city": 622,
+    "phishdestroy": 1344,
+    "phishing_database": 1305,
+    "smet_nrd": 1294,
+    "geolite_city": 842,
+    "urlhaus": 614,
+    "sapics_origin_asn": 875,
+}
+```
+
+  第二阶段 (#1866)做完重量一遍再下调。RSS 照量照记只进台账(硬线口径不动);
   全池台账 = 文档仓 `reports/2026-12-22-mem-budget/pool-table-1868.md`,
   每批加源收尾重跑。上一条 1975 MB 硬线条文不动,两条并列。
 - **合并前量内存(2026-12-23 所有者裁)**:新源合并前一律量一次建库内存,
@@ -239,7 +237,9 @@ rulings-add-sources-20261223.md Q17,合并前实跑
   **挂起**,不合并,往下只有两条路,走完哪条再合:
   1. **先改建库方式**:把峰值压回 500 MB 以内,重量一次,过了再合;
   2. **所有者裁一条限额**:值 = 实测峰值上浮 5%、向上取整(和限额表现有
-     八行同一个算法),裁决后写进 `scripts/mem_ticket.py` 的 `LIMITS`;
+     各行同一个算法),裁决后写进 `scripts/mem_ticket.py` 的 `LIMITS`
+     (表为单主人;上面「现表」块由 `python scripts/mem_ticket.py
+     --print-limits` 重新生成,不手抄);
      裁决出处(裁决记录的路径和日期)写在该行注释和 PR 正文,
      `scripts/test_mem_ticket.py` 的冻结基线同一批改。进表以后按它自己的
      线判,不再是 500。
@@ -309,7 +309,7 @@ rulings-add-sources-20261223.md Q17,合并前实跑
 
 | 声明 | 必填到什么程度 | 谁读它 | 执行点 |
 |---|---|---|---|
-| `data_license` | 必填;取值在闭集;没证据就写 `unknown`,不许留空 | 来源页详情行(unknown 显示「待核对」);导出仓许可表 | `scripts/check_data_license.py` + 后端许可测试 |
+| `data_license` | 必填;取值在闭集;没证据就写 `unknown`,不许留空 | 来源页详情行(unknown 显示「待核对」);导出仓许可表 | `backend/ipdb/_declarations.py` + 后端许可测试 |
 | `attribution` | 必填,至少 name + url;上游给了逐字致谢句的必须带 `text` | 来源页;CSV 署名行;STIX 导出;导出产物 | 同上 + `check_copy_sync.py` 多处同步 |
 | `publisher` | 每个源都要能答「谁出版的」;多家共用同一出版方必须显式声明;单成员组的声明必须等于源名 | 评估侧同运营方归并 | 声明写错启动即炸 |
 | `reliability` | 必填,取值 (0, 1];按分档表取;新源四旋钮签核 | 融合打分;STIX;来源页 | 声明校验,r = 0 启动即炸 |

@@ -63,10 +63,10 @@ _KEY_NORMALIZERS = {"domain": normalize_domain, "url": normalize_url,
 
 # ── 闭集 ────────────────────────────────────────────────────────────
 
-# 许可闭集(#1795 T1):逐字照抄 scripts/check_data_license.py 的
-# ALLOWED_LICENSES。两处相等由测试钉住
-# (tests/source_infra/test_declarations.py,T3 #1796 之后脚本改从这里
-# 导入,漂移面收口)。加值先补证据进脚本表,再镜像到这里。
+# 许可闭集唯一主人(#1795 T1 引入第二份、#2181 收口):
+# scripts/check_data_license.py 从这里 ast 读取(它自己那份手抄镜像已删;
+# 两侧相等仍由测试钉住 tests/source_infra/test_declarations.py,防读取口
+# 坏掉)。加值先补证据再改这里,只改这一处。
 ALLOWED_LICENSES = {
     # SPDX 标准标识
     "CC-BY-4.0", "CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "CC-BY-NC-SA-2.5",

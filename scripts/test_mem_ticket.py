@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import json
 import os
 import shlex
@@ -97,6 +98,29 @@ def test_limits_exact_values():
     口径旧线待重算),漂一即红——清单是治理面,任何变动都该被测试看见、
     走评审。"""
     assert mem_ticket.LIMITS == _FROZEN_MAX
+
+
+def test_print_limits_renders_table(capsys):
+    """--print-limits 打印 LIMITS 表(#2181,doc/SOURCE-ADMISSION.md 现表块
+    的生成口):逐行 `    "名": 值,`,dict 插入序,首尾 LIMITS = { / }。"""
+    rc = mem_ticket.main(["--print-limits"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    want = "LIMITS = {\n" + "".join(
+        f'    "{k}": {v},\n' for k, v in mem_ticket.LIMITS.items()) + "}\n"
+    assert out == want
+
+
+def test_print_limits_matches_source_admission_block():
+    """文档「限额表现表」块与 --print-limits 输出逐字一致(#2181 验收门 4):
+    doc 里围栏代码块内容 == 生成口输出;漂一字符即红,提醒重生成而非手抄。"""
+    doc = (Path(__file__).resolve().parent.parent
+           / "doc" / "SOURCE-ADMISSION.md").read_text(encoding="utf-8")
+    m = re.search(r"```\n(LIMITS = \{\n(?:    \"[^\"]+\": \d+,\n)+})\n```", doc)
+    assert m, "doc/SOURCE-ADMISSION.md 里没找到 LIMITS 生成块"
+    want = "LIMITS = {\n" + "".join(
+        f'    "{k}": {v},\n' for k, v in mem_ticket.LIMITS.items()) + "}\n"
+    assert m.group(1) + "\n" == want
 
 
 def test_limits_values_may_only_shrink():
