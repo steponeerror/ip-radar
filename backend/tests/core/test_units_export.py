@@ -279,7 +279,7 @@ def test_header_lines_includes_source_segments():
 
 
 def test_header_lines_includes_license_note():
-    # 源自己写的限制句(如仅限非商用)要原样进文件头,紧跟署名串(评审 F2)
+    # 源自己写的限制句(如仅限非商用)要原样进文件头,紧跟署名串(#2135 U1a 评审 F2)
     _registry.install_sources([_FakeSource(
         "alpha", attribution={"name": "Alpha Lists", "url": "https://alpha.example",
                               "text": "check license before use",

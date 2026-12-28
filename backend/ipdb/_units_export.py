@@ -125,7 +125,7 @@ def write_status(data_dir, status) -> None:
     d = units_dir(data_dir)
     d.mkdir(parents=True, exist_ok=True)
     # json 缺省把非 ASCII 转成 \uXXXX,文件纯 ASCII:_write_staged 打开
-    # 暂存文件不带 encoding,这样读回不依赖 locale(评审 F4)
+    # 暂存文件不带 encoding,这样读回不依赖 locale(#2135 U1a 评审 F4)
     _lmdb._write_staged(status_path(data_dir), json.dumps(status) + "\n")
 
 
@@ -133,12 +133,13 @@ def write_status(data_dir, status) -> None:
 
 # 两头补分号,免前缀误中(#2135 6.2);ESCAPE 挡住值里的 % 和 _ 被当
 # 通配——现役源名带下划线的不少(danmeuk_tor、tor_exits、codelake_hashes),
-# 值先过 _like_escape(评审 F3)
+# 值先过 _like_escape(#2135 U1a 评审 F3)
 _LIKE_TMPL = "(';' || {col} || ';') LIKE ? ESCAPE '\\'"
 
 
 def _like_escape(value):
-    """LIKE 参数值转义:\ % _ 各前置一个 \(配 _LIKE_TMPL 的 ESCAPE '\')。"""
+    """LIKE 参数值转义:反斜杠、% 和 _ 各前置一个反斜杠
+    (配 _LIKE_TMPL 里的 ESCAPE 子句,转义字符是反斜杠)。"""
     return (value.replace("\\", "\\\\").replace("%", "\\%")
             .replace("_", "\\_"))
 
@@ -178,7 +179,7 @@ def build_ip_query(filters):
     """筛选条件 → (where_sql, order_sql, params)。
 
     where_sql 不含 WHERE 关键字;请求值只出现在 params,SQL 文本里
-    写死的只有列名和固定子句(#2135 评审要点 1)。
+    写死的只有列名和固定子句(#2135 U1a 评审要点 1)。
     """
     _validate_filters(filters)
     where = ["verdict = 'malicious'"]   # 固定:可疑行没有类别/来源,筛不了(Q4)
