@@ -233,10 +233,13 @@ def _write_status_file(units_dir: Path, status: dict) -> None:
 
 def _read_prev_status(units_dir: Path) -> dict | None:
     try:
-        return json.loads(
+        doc = json.loads(
             (units_dir / "status.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    # review-2145-r2 R3:盘上不是对象(手改 / 外来文件)就当没有上一份,
+    # 免得失败收尾自己在这里再炸一次、状态不更新
+    return doc if isinstance(doc, dict) else None
 
 
 # ── geo 阶段 ──────────────────────────────────────────────
@@ -749,6 +752,8 @@ def run_pipeline(args, *, scan_fn=None, lookup_fn=None, disk_usage_fn=None,
         error = f"[{stage}] {type(exc).__name__}: {exc}"
         prev = _read_prev_status(units_dir) or {}
         prev_table = prev.get("table")
+        if not isinstance(prev_table, dict):    # review-2145-r2 R3
+            prev_table = None
         prev_file = prev_table.get("file") if prev_table else None
         if prev_table and (not prev_file
                            or not (units_dir / prev_file).exists()):

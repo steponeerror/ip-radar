@@ -30,7 +30,6 @@ from conftest import (ASOF, BLOCKLIST_DIR, ENGINE_BACKEND,  # noqa: E402
 CLI = BLOCKLIST_DIR / "generate_blocklist.py"
 
 
-
 def _utc_today() -> str:
     from datetime import datetime, timezone
     return datetime.now(tz=timezone.utc).strftime("%Y-%m-%d")
@@ -289,6 +288,26 @@ def test_failed_round_keeps_published_table(engine_env, tmp_path):
     assert not (units_dir / ".staging").exists()       # 暂存清空
     assert status["retained"] == ["2020-01-01"]
     assert status["counts"] == {"units": 1}
+
+
+def test_failed_round_survives_non_dict_prev_status(engine_env, tmp_path):
+    """review-2145-r2 R3:盘上 status.json 不是对象(手改 / 外来文件)时,
+    失败收尾自己不能再炸——头注承诺「任何阶段异常 → status.json 记
+    last_attempt.ok=false」。"""
+    units_dir = tmp_path / "blocklist-units"
+    units_dir.mkdir()
+    (units_dir / "status.json").write_text("[1]", encoding="utf-8")
+
+    def boom(data_dir, db, **kwargs):
+        raise su.ScanUnitsError("炸了")
+
+    rc = gb.run_pipeline(_args(units_dir, "unused"), scan_fn=boom)
+
+    assert rc == 1
+    status = _status(units_dir)
+    assert status["last_attempt"]["ok"] is False
+    assert status["error"].startswith("[scan]")
+    assert status["table"] is None
 
 
 # ── 测试 7:空间保护 ──

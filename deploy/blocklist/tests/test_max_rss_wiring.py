@@ -1,6 +1,7 @@
 """#2135 U1b —— --max-rss-mb 一路传到底:扫描段和补值段都收到同一个
 数字;缺省 256。用 run_pipeline 的注入缝捕获,不起子进程。"""
 import generate_blocklist as gb      # noqa: E402
+from ipdb import _units_export as ue  # noqa: E402
 
 from conftest import _args  # noqa: E402
 
@@ -66,3 +67,10 @@ def test_default_max_rss_mb_is_256(tmp_path):
     args = gb._parse_args(["--data-dir", "x", "--units-dir",
                            str(tmp_path / "o")])
     assert args.max_rss_mb == 256
+
+
+def test_schema_literal_fallback_matches_engine(monkeypatch):
+    # review-2145-r2 R4:引擎导入不到时用的字面量必须等于 _units_export.SCHEMA
+    import sys
+    monkeypatch.setitem(sys.modules, "ipdb", None)   # 让「from ipdb import …」抛 ImportError
+    assert gb._schema_const() == ue.SCHEMA

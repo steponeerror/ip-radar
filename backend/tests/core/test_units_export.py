@@ -129,10 +129,12 @@ def test_read_status_preserves_available_false_from_failure_round(tmp_path):
     d = tmp_path / ue.UNITS_DIRNAME
     d.mkdir()
     (d / ue.STATUS_NAME).write_text(json.dumps(
-        {"schema": ue.SCHEMA, "available": False, "error": "staging failed"}),
+        {"schema": ue.SCHEMA, "available": False, "table": None,
+         "error": "staging failed"}),
         encoding="utf-8")
     st = ue.read_status(data_dir=tmp_path)
     assert st["available"] is False
+    assert st["table"] is None
     assert st["error"] == "staging failed"
 
 
