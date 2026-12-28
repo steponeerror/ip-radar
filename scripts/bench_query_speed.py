@@ -285,7 +285,7 @@ def sample_key_type(registry, v4_pool: list[str], v6_pool: list[str],
         out[kt] = {"n": len(keys), "keys": keys} if keys else None
         out[f"{kt}_reason"] = None if keys else (
             "无带键源" if not key_sources else
-            ("键库抽样出错(见 key_source_errors)"
+            ("键库抽样出错(见 key_type.source_errors)"
              if out.get("key_source_errors")
              else "键库抽样不足(扫描封顶)"))
     if out["IPv4"] is None:
