@@ -109,18 +109,69 @@ _NAME_RE = _re.compile(r"^[a-z][a-z0-9_]*$")
 # test_single_timestamp_contract.py 同口径)。
 _TS_MEANS = ("first_seen", "last_seen")
 
+# 声明里会变成源类属性的键,以及每个键怎么从声明值变成类属性(#2138,所有者
+# 2026-12-28 访谈 Q2c / Q3)。校验器查「未知键」用的 _TOP_KEYS 和 _compile
+# 取值都只看这一张表;加一个声明键 = 这里加一行 + validate 里加它的规则。
+# 取值方式:
+#   value          原样
+#   tuple          tuple(v)
+#   dict           dict(v)
+#   tuple_or_empty tuple(v or ());键没写也落成空元组
+#   base_default   键没写时取 base 同名类属性(手写源那层的默认值,所有者 Q3)
+#   if_present     写了就设(显式 null 也设),没写不设 → 继承基类
+#   if_not_null    写了且非 null 才设(null 不盖基类缺省)
+#   tuple_if_not_null  同 if_not_null,设时套 tuple
+# 可选字段显式写 null 时「值非 None 才设」(评审 r2 P2-5:
+# single_timestamp_means: null 会盖掉基类缺省 "first_seen",
+# republishes: null 会在 tuple(None) 抛 TypeError)。
+_DECL_ATTR_MODES: tuple[tuple[str, str], ...] = (
+    ("name", "value"), ("url", "value"), ("filename", "value"),
+    ("stale_days", "value"), ("category", "value"), ("reliability", "value"),
+    ("provenance_tier", "value"), ("publisher", "value"),
+    ("attribution", "dict"), ("data_license", "value"),
+    ("authoritative_for", "tuple_or_empty"),
+    ("infra_noise_filter", "base_default"),
+    ("fields", "tuple"), ("classification_type", "value"),
+    ("verdict", "value"),
+    ("description", "if_present"), ("derived", "if_present"),
+    ("republishes", "tuple_if_not_null"),
+    ("refresh_period_h", "if_present"),
+    ("honeypot_methodology", "if_present"),
+    ("single_timestamp_means", "if_not_null"),
+    ("cidr_rows", "if_present"),
+)
+# 不直接变成类属性、由 _compile 与样例校验按各自规则消费的声明键
+# (形状键):parser / ip_list / csv / sample / evidence / key_types。
+# #1859 票 A:key_types 是键类型声明(#1371
+# KEY_TYPES 的子集,固定序;写了 = 这个源有键行)。词汇是公开接口
+# (ADR 0030),拼写与取值不许自创。
+_DECL_SHAPE_KEYS = frozenset({"parser", "ip_list", "csv", "sample",
+                              "evidence", "key_types"})
 # 顶层词汇表 v1(#1795 任务书 §3;不增不减,加字段走所有者裁决)
-_TOP_KEYS = {
-    "name", "description", "url", "filename", "stale_days", "category",
-    "reliability", "provenance_tier", "publisher", "attribution",
-    "data_license", "authoritative_for", "infra_noise_filter", "derived",
-    "cidr_rows", "evidence", "republishes", "refresh_period_h",
-    "honeypot_methodology", "single_timestamp_means", "fields",
-    "classification_type", "verdict", "parser", "ip_list", "csv", "sample",
-    # #1859 票 A:键类型声明(#1371 KEY_TYPES 的子集,固定序;写了 =
-    # 这个源有键行)。词汇是公开接口(ADR 0030),拼写与取值不许自创。
-    "key_types",
-}
+_TOP_KEYS = _DECL_SHAPE_KEYS | {k for k, _ in _DECL_ATTR_MODES}
+
+_UNSET = object()
+
+
+def _decl_attr(key: str, mode: str, doc: dict, base) -> object:
+    """按 _DECL_ATTR_MODES 取一个键的类属性值;_UNSET = 这个键不设(继承基类)。"""
+    if mode == "base_default":
+        return doc[key] if key in doc else getattr(base, key)
+    if mode == "tuple_or_empty":
+        # 键没写也落成空元组(旧行为:attrs 里恒有 authoritative_for)。
+        return tuple(doc.get(key) or ())
+    if key not in doc:
+        return _UNSET
+    v = doc[key]
+    if mode in ("if_not_null", "tuple_if_not_null") and v is None:
+        return _UNSET
+    if mode in ("tuple", "tuple_if_not_null"):
+        return tuple(v)
+    if mode == "dict":
+        return dict(v)
+    return v
+
+
 _IP_LIST_KEYS = {"prefix", "split_on", "column", "strip_inline_comment",
                  "skip_lines"}
 # csv 段词汇表 v2(#1813 M1):列映射只写在 columns 一个地方;T1 的
@@ -1850,22 +1901,12 @@ def _compile(doc: dict, declared_in: str, path):
     SourceBase.__init_subclass__ 守卫照过,不绕过;#1814 起不再收
     header_names——列名对照改在每次读文件时按真表头建)。"""
     base = CsvSource if doc["parser"] == "csv" else IpListSource
-    attrs: dict = {
-        "name": doc["name"],
-        "url": doc["url"],
-        "filename": doc["filename"],
-        "stale_days": doc["stale_days"],
-        "category": doc["category"],
-        "reliability": doc["reliability"],
-        "provenance_tier": doc["provenance_tier"],
-        "publisher": doc["publisher"],
-        "attribution": dict(doc["attribution"]),
-        "data_license": doc["data_license"],
-        "authoritative_for": tuple(doc.get("authoritative_for") or ()),
-        "infra_noise_filter": doc.get("infra_noise_filter", True),
-        "fields": tuple(doc["fields"]),
-        "classification_type": doc["classification_type"],
-        "verdict": doc["verdict"],
+    attrs: dict = {}
+    for key, mode in _DECL_ATTR_MODES:
+        v = _decl_attr(key, mode, doc, base)
+        if v is not _UNSET:
+            attrs[key] = v
+    attrs.update({
         # T4/T5 消费:这份源出自哪个目录、声明文件在哪。
         "declared_in": declared_in,
         "declaration_path": str(path),
@@ -1875,24 +1916,7 @@ def _compile(doc: dict, declared_in: str, path):
             _Path(path).read_bytes()).hexdigest(),
         "__doc__": f"Declared source {doc['name']} (#1795 declaration "
                    f"{declared_in}: {path})",
-    }
-    if "description" in doc:
-        attrs["description"] = doc["description"]
-    if "derived" in doc:
-        attrs["derived"] = doc["derived"]
-    # 可选字段显式写 null 时「值非 None 才设」(评审 r2 P2-5:
-    # single_timestamp_means: null 会盖掉基类缺省 "first_seen",
-    # republishes: null 会在 tuple(None) 抛 TypeError)。
-    if doc.get("republishes") is not None:
-        attrs["republishes"] = tuple(doc["republishes"])
-    if "refresh_period_h" in doc:
-        attrs["refresh_period_h"] = doc["refresh_period_h"]
-    if "honeypot_methodology" in doc:
-        attrs["honeypot_methodology"] = doc["honeypot_methodology"]
-    if doc.get("single_timestamp_means") is not None:
-        attrs["single_timestamp_means"] = doc["single_timestamp_means"]
-    if "cidr_rows" in doc:
-        attrs["cidr_rows"] = doc["cidr_rows"]
+    })
     # evidence 常量(#1813:csv 也生效):编译期过 Evidence(...).to_dict()
     # 存合约形(native_types → _native_types),parse_row 并进每一行;
     # to_dict 里的 verdict 缺省 malicious / classification_type / reliability

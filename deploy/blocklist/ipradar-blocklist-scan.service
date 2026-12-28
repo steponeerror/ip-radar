@@ -1,0 +1,18 @@
+# 每晚一轮:扫描 → 补国家 / ASN → 核对 → 建索引 → 留表 → 清旧表 →
+# 写 status.json(#2135 U1b)。表写进引擎数据卷的 blocklist-units/,
+# 管理后台「导出」页从这里下载;没有发布步、没有 token 预检。
+# 安装:拷到 /etc/systemd/system/ 后 systemctl daemon-reload。
+[Unit]
+Description=ipradar blocklist units scan (nightly)
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/ip-lookup-tool/deploy/blocklist
+TimeoutStartSec=8h
+ExecStart=/usr/bin/docker compose -f /opt/ip-lookup-tool/deploy/blocklist/docker-compose.exporter.yml --profile export run --rm blocklist-exporter
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
