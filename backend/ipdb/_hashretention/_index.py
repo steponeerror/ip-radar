@@ -290,7 +290,7 @@ def compact(root: Path, *, map_size: int, factor: float = 2.0,
                             # #1993:压实逐批心跳(授权面经主会话 06:57 扩到
                             # 本文件,仅此一处):归档后压实在重建子进程里是
                             # 静默长段,节流在 heartbeat_stage 内部,无 sink
-                            # (父进程车道 / 播种线程)时纯 no-op。
+                            # (父进程车道)时纯 no-op。
                             _lmdb.heartbeat_stage("compact", copied)
                             batch = []
                         ok = cur.next()

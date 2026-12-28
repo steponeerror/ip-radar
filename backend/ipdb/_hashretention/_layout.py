@@ -129,6 +129,75 @@ def lag_path(root: Path) -> Path:
     return Path(root) / "_lag.json"      # 失败登记,H2 写;status 只读
 
 
+def progress_path(root: Path) -> Path:
+    """归档进度旁证文件(#2163):apply_round 循环 30 秒至多写一次;
+    轮结束 / 异常退出清掉。只是旁观的记录,坏 / 缺不影响归档。"""
+    return Path(root) / "progress.json"
+
+
+def write_progress(root: Path, rec: dict) -> None:
+    """进度文件原子写(经 _lmdb._write_staged,同 write_meta,#1939)。"""
+    Path(root).mkdir(parents=True, exist_ok=True)
+    _lmdb._write_staged(progress_path(root), canonical_json(rec).decode("utf-8"))
+
+
+def read_progress(root: Path | str | None = None) -> dict | None:
+    """读进度文件;缺 / 坏 / 非对象 → None(读方照「无进度」处理,不猜)。"""
+    p = progress_path(Path(root) if root is not None else default_root())
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def clear_progress(root: Path | str) -> None:
+    """摘掉进度文件(轮正常结束 / 异常退出;清不掉由调用方兜,不拦归档)。"""
+    progress_path(Path(root)).unlink(missing_ok=True)
+
+
+def progress_suffix(root: Path | str | None, source: str) -> str:
+    """#2163:告警 / 状态行尾的进度段——「,已归档 X 行,最近每分钟约 Y 行」
+    (review-2168 P2-3:有跳过时再多一段「,跳过 Z 行」,速率按「已归档 +
+    跳过」合计算,否则重启后大量走跳过分支的轮会一直显示 0 行像卡住)。
+    速率由读的一方按进度文件最近两次采样(当前 + prev)的「行数差 / 时间差」
+    现算成每分钟行数;算不出(无 prev、时间差 ≤ 0、行数差 < 0、时刻读不出)
+    写「速率未知」,不编数。无进度文件 / 源名对不上 → 空串,行保持改动前逐字
+    (#2163 门 2)。生产消费方:_hook._lag_warning_line_impl(long_running)
+    与 _store.status_report(in_flight / long_running)。"""
+    rec = read_progress(root)
+    if rec is None or rec.get("source") != source:
+        return ""
+    rate = None
+    prev = rec.get("prev")
+    cur_rows = rec.get("archived_rows")
+    cur_skipped = rec.get("skipped_rows")
+    cur_t = parse_ts(rec.get("updated"))
+    if isinstance(prev, dict) and cur_t is not None \
+            and isinstance(cur_rows, int) and not isinstance(cur_rows, bool):
+        prev_rows = prev.get("archived_rows")
+        prev_skipped = prev.get("skipped_rows")
+        prev_t = parse_ts(prev.get("updated"))
+        if isinstance(prev_rows, int) and not isinstance(prev_rows, bool) \
+                and prev_t is not None:
+            dt_s = (cur_t - prev_t).total_seconds()
+            # P2-3:速率按「已归档 + 跳过」合计(跳过分支不涨 archived_rows);
+            # 旧记录没有 skipped_rows 字段或类型不对,按 0 计。
+            cur_total = cur_rows + (cur_skipped if isinstance(cur_skipped, int)
+                                    and not isinstance(cur_skipped, bool) else 0)
+            prev_total = prev_rows + (prev_skipped if isinstance(prev_skipped, int)
+                                      and not isinstance(prev_skipped, bool) else 0)
+            d_rows = cur_total - prev_total
+            if dt_s > 0 and d_rows >= 0:    # 宁少算:负速率不编数
+                rate = round(d_rows / dt_s * 60)
+    rate_txt = str(rate) if rate is not None else "速率未知"
+    suffix = f",已归档 {cur_rows} 行,最近每分钟约 {rate_txt} 行"
+    if isinstance(cur_skipped, int) and not isinstance(cur_skipped, bool) \
+            and cur_skipped > 0:
+        suffix += f",跳过 {cur_skipped} 行"
+    return suffix
+
+
 def canonical_json(obj) -> bytes:
     """标准 JSON 字节:键排序、不转义非 ASCII、紧凑分隔符(全模块统一)。"""
     return json.dumps(obj, sort_keys=True, ensure_ascii=False,
