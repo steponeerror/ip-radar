@@ -536,9 +536,11 @@ def test_private_names_helper_is_not_duplicated_formula(
     assert out == frozenset({"env_priv", "d1"})
 
 
-# ── 6. 许可闭集两处相等 ────────────────────────────────────────────
+# ── 6. 许可闭集:脚本 ast 读到的 == 唯一主人 ──────────────────────
 
 def test_allowed_licenses_match_script():
+    # #2181 起脚本那份手抄镜像已删,check_data_license.ALLOWED_LICENSES 是
+    # 它从 _declarations.py ast 读到的集合:断言即「读取口 == 主人」。
     spec = importlib.util.spec_from_file_location(
         "check_data_license",
         Path(__file__).resolve().parents[3] / "scripts"
@@ -546,6 +548,21 @@ def test_allowed_licenses_match_script():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert decl.ALLOWED_LICENSES == mod.ALLOWED_LICENSES
+
+
+def test_allowed_licenses_ast_read_fail_loud(tmp_path):
+    # 读取口 fail-loud(#2181):主人文件顶层没这个绑定(或形状坏)必须炸,
+    # 不许静默拿旧镜像或空集放行。
+    spec = importlib.util.spec_from_file_location(
+        "check_data_license",
+        Path(__file__).resolve().parents[3] / "scripts"
+        / "check_data_license.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    p = tmp_path / "decl.py"
+    p.write_text("OTHER = {'CC-BY-4.0'}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="ALLOWED_LICENSES"):
+        mod.read_allowed_licenses(p)
 
 
 # ── 2b. 2026-12-22 事实包补充的词汇(cidr_rows / evidence /

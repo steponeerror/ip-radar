@@ -204,28 +204,25 @@
   各有自己的线(2026-12-23 所有者裁,rulings 第三轮 Q1,#1864:
   每行 = 实测峰值上浮 5% 向上取整;不 +1 MB 是因为同日 urlhaus
   三次 500 / 521 / 522、数据每天在长,+1 MB 会误拒),超各自线才拒
-  (退出码 4),不再是统一 500**。现表八行(iptoasn 行随 #1845 撤源
-  出列,原 973 / 线 1022),判线 2026-12-24 改 K3' 口径后:dbip_city
-  已按 K3' 重算 = E-1 全路径小票实测 K3' 591.8(线 622,rulings
-  2026-12-24 条目 Q3/#1973);其余行仍是 VmHWM 口径旧线(K3' 判线下
-  偏松、不会误拒,待各源全路径 K3' 读数后重算,只许变小),对应实测
-  峰值 VmHWM(#1868 第七轮重测后):phishdestroy 1280(线 1344)、phishing_database 1242(线
-  1305)、smet_nrd 1232(线 1294)、
-  geolite_city 801(线 842)、urlhaus 522(线 549)、rir_org 517(线
-  543)。sapics_origin_asn 峰 833(线 875,所有者 2026-12-23 裁,
-rulings-add-sources-20261223.md Q17,合并前实跑
-`tickets-1803/driver.json`;与 geolite_city / dbip_city 同类地理源,
-第二阶段 IP 两步合入后重量,降了就往低调)。其中
-  phishdestroy / phishing_database / netapi_domains 已按 #1865 第②步
-  合入后 master 重测(两遍写键库使 VmHWM 大降:1684→1280、
-  1764→1242、666→425;netapi_domains 落回线内移出本表);urlhaus 用
-  urlhaus-after-step2.md 三次读数;geolite_city 为量具修好之前量的,
-  还没重测(iptoasn 为 12-23 密采复测 973、dbip_city 只有重建段读数,
-  两行现况照记;iptoasn 行已随 #1845 撤源出列)。rir_org 为 12-23 全路径
-  密采(下载段三路上游超时、改读镜像原始件,解析与重建段照常;量具修好
-  前的 738 作废),全池读数见文档仓
-  `reports/2026-12-22-mem-budget/pool-table-1868.md`。第二阶段
-  (#1866)做完重量一遍再下调。RSS 照量照记只进台账(硬线口径不动);
+  (退出码 4),不再是统一 500**。现表(行数与每行现值是
+  `scripts/mem_ticket.py` 的 `LIMITS` 的投影,由
+  `python scripts/mem_ticket.py --print-limits` 逐字生成,下块即其输出;
+  每行实测峰值与裁决出处见脚本表内注释,全池读数见文档仓
+  `reports/2026-12-22-mem-budget/pool-table-1868.md`):
+
+  ```
+LIMITS = {
+    "dbip_city": 622,
+    "phishdestroy": 1344,
+    "phishing_database": 1305,
+    "smet_nrd": 1294,
+    "geolite_city": 842,
+    "urlhaus": 614,
+    "sapics_origin_asn": 875,
+}
+```
+
+  第二阶段 (#1866)做完重量一遍再下调。RSS 照量照记只进台账(硬线口径不动);
   全池台账 = 文档仓 `reports/2026-12-22-mem-budget/pool-table-1868.md`,
   每批加源收尾重跑。上一条 1975 MB 硬线条文不动,两条并列。
 - **合并前量内存(2026-12-23 所有者裁)**:新源合并前一律量一次建库内存,
@@ -239,7 +236,9 @@ rulings-add-sources-20261223.md Q17,合并前实跑
   **挂起**,不合并,往下只有两条路,走完哪条再合:
   1. **先改建库方式**:把峰值压回 500 MB 以内,重量一次,过了再合;
   2. **所有者裁一条限额**:值 = 实测峰值上浮 5%、向上取整(和限额表现有
-     八行同一个算法),裁决后写进 `scripts/mem_ticket.py` 的 `LIMITS`;
+     各行同一个算法),裁决后写进 `scripts/mem_ticket.py` 的 `LIMITS`
+     (表为单主人;上面「现表」块由 `python scripts/mem_ticket.py
+     --print-limits` 重新生成,不手抄);
      裁决出处(裁决记录的路径和日期)写在该行注释和 PR 正文,
      `scripts/test_mem_ticket.py` 的冻结基线同一批改。进表以后按它自己的
      线判,不再是 500。
