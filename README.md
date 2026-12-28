@@ -71,6 +71,8 @@ docker compose up -d
 | threatfox / urlhaus / malwarebazaar | `ABUSECH_AUTH_KEY` (shared by all three) | <https://auth.abuse.ch/> — register an Auth-Key; the key sits inside the export URL path and is masked in logs |
 | ransomware_live | `RANSOMWARE_LIVE_API_KEY` | <https://www.ransomware.live/my/> — free key; the key travels in a request header, never in the URL |
 
+Adding or retiring a source? The hand-written closing checklist (13 items) lives in the `add-intel-source` skill's「加/撤源收尾人写清单」section; derived numbers are written by `python3 scripts/check_source_counts.py --fix`.
+
 Slow npm/pip downloads (common on CN networks)? Pass mirror build-args:
 
 ```bash
