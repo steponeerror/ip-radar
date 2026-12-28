@@ -1811,7 +1811,8 @@ def fix_frontend_fixture(root: Path, counts: dict) -> tuple[list[str], list[str]
     path = root / FRONTEND_FIXTURE_REL
     if not path.is_file():
         return [], [f"{FRONTEND_FIXTURE_REL}: 夹具文件缺失(写面跳过)"]
-    text = path.read_text(encoding="utf-8")
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
     asserts = list(_FRONTEND_ZH_ASSERT_RE.finditer(text))
     if len(asserts) != 1:
         return [], [f"{FRONTEND_FIXTURE_REL}: 「N 个源等待重建」断言锚 "
@@ -1840,7 +1841,8 @@ def fix_frontend_fixture(root: Path, counts: dict) -> tuple[list[str], list[str]
         return fixed, []
     for start, end, new in sorted(reps, reverse=True):
         text = text[:start] + new + text[end:]
-    path.write_text(text, encoding="utf-8")
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
     for _s, _e, new in reps:
         fixed.append(f"{FRONTEND_FIXTURE_REL}: 派生集数字 → {new}")
     return fixed, []
@@ -1876,9 +1878,17 @@ def _render_readme_diagrams(root: Path, counts: dict) -> list[str]:
             json.dump(payload, f)
         env = {**os.environ,
                "IPRADAR_DIAGRAMS_OUT": str(root / "assets" / "diagrams")}
-        r = subprocess.run([node, str(script), "--counts", counts_path],
-                           cwd=root, env=env, capture_output=True,
-                           text=True, timeout=60)
+        try:
+            r = subprocess.run([node, str(script), "--counts", counts_path],
+                               cwd=root, env=env, capture_output=True,
+                               text=True, timeout=60)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            # OCR-2184-3 / review-2184 R2:生成器起不来或超时转人手行,不让
+            # 异常把 _run_fix 后面的 FIX 循环和已落盘改写清单吞掉(同 docstring
+            # 「生成器失败 → 人手行」口径)。
+            return [f"render_readme_diagrams 起不来"
+                    f"({type(e).__name__}: {str(e)[:120]})——SVG 没重出,"
+                    "修好后重跑 --fix"]
     finally:
         os.unlink(counts_path)
     if r.returncode != 0:
@@ -1908,8 +1918,8 @@ def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
         p = root / rel
         if p.is_file():
             errors += check_doc(p, counts, rel)
-        elif _docs_is_repo(root):
-            errors.append(f"{rel}: 白名单文件缺失(文档仓穿透比对面收缩须同步改本闸)")
+    # (review-2184 R4:缺档红已由 scan_repo 对 SCAN_DOC_REPO_INCLUDE 的同句
+    # 覆盖,这里不再重复报。)
     # 源表层:两份手册附录的源表名单对登记表(数字对、名单缺是上面两层看不见的形状)
     errors += check_source_tables(root, counts)
     errors += check_publisher_docs(root, pub_total)
@@ -1919,6 +1929,8 @@ def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     # U3 起 infra_noise_filter 申报名单同比、--fix 插名。
     pin_reds, pins_compared = check_pins(root, counts, attrs, read_pins(root))
     errors += pin_reds
+    # 文档仓受管面可见性(review-2184 R5):GREEN 行要留痕核了几份。
+    doc_repo_checked = sum(1 for rel in DOCS_REPO_FILES if (root / rel).is_file())
     hygiene = exception_table_problems()
     if errors or hygiene:
         if errors:
@@ -1939,7 +1951,8 @@ def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
           f"密钥变量 {len(counts['key_envs'])});云出版商 {pub_total}"
           f"(_FEEDS);eval_excluded"
           f" {counts['eval_excluded']};已核 {len(DOC_FILES)} 份文档、手册附录源表"
-          f" {len(SOURCE_TABLE_SECTIONS)} 份、钉 {pins_compared} 份;通扫"
+          f" {len(SOURCE_TABLE_SECTIONS)} 份、钉 {pins_compared} 份、文档仓受管面"
+          f" 核 {doc_repo_checked} 份;通扫"
           f" {scan_stats['scanned']} 份文本文件(整档例外 {scan_stats['excepted_files']}"
           f" / 超大跳过 {scan_stats['skipped_big']} / 非文本跳过"
           f" {scan_stats['skipped_binary']} / 读不了 {scan_stats['unreadable']}),"
@@ -1963,15 +1976,20 @@ def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     名单/表格/出版商腿与通扫层只报不改([人手]);收尾重跑报告模式,红=退出 1
     ——改写永远不改判,比对是唯一裁决。不碰 git(不 add 不 commit)。"""
     fixed: list[str] = []
+    skipped_legs: list[str] = []
     for rel in DOC_FILES:
         p = root / rel
         if p.exists():
             fixed += fix_doc(p, counts, rel)
-    # 文档仓受管面写集(#2181 #20):CODEMAP 头句数字腿同 fix_doc 机器改写。
+    # 文档仓受管面写集(#2181 #20):CODEMAP 头句数字腿同 fix_doc 机器改写;
+    # 不在场打跳过行(review-2184 R5),汇总列出。
     for rel in DOCS_REPO_FILES:
         p = root / rel
         if p.is_file():
             fixed += fix_doc(p, counts, rel)
+        else:
+            skipped_legs.append(rel)
+            print(f"[source-counts] 跳过(无文档仓) {rel}")
     # 声明源补行腿(#1796):仓内声明缺手册附录行就补;other 类/署名缺 → 人手。
     # 声明原文这里自己读(评审 P2-3:不进 counts,免得 --json 多键);python_names
     # 传空集——与 Python 源的重名 derive_counts 已经 fail-loud 拦过,这里再拦会
@@ -2010,7 +2028,9 @@ def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     manual += check_publisher_docs(root, pub_total)
     scan_errors, _stats = scan_repo(root, counts, verbose=scan_verbose)
     print(f"[source-counts] FIX — 改写 {len(fixed)} 处;"
-          f"人手待办 {len(manual) + len(scan_errors)} 处")
+          f"人手待办 {len(manual) + len(scan_errors)} 处"
+          + (f";跳过 {len(skipped_legs)} 腿({', '.join(skipped_legs)}"
+             f"——无文档仓)" if skipped_legs else ""))
     for e in manual:
         print(f"[source-counts] [人手] {e}")
     for e in scan_errors:

@@ -2383,3 +2383,29 @@ def test_fix_rerenders_readme_diagrams(tmp_path, capsys):
     rc = csc.main(["--fix", "--root", str(root)])
     assert rc == 0
     assert f"{c['keyless_public']} keyless" in svg.read_text(encoding="utf-8")
+
+
+def test_fix_survives_diagram_generator_failure(tmp_path, capsys, monkeypatch):
+    """review-2184 R2 / OCR-2184-3:生成器超时或起不来转人手行,--fix 后面的
+    FIX 循环、汇总与收尾复检照常跑到,退出码不被异常吞掉。"""
+    import subprocess as _sp
+    root = _fixture_root(tmp_path)
+    c = _fixture_counts(root)
+    (root / "scripts").mkdir(exist_ok=True)
+    shutil.copy(REPO / "scripts/render_readme_diagrams.mjs",
+                root / "scripts/render_readme_diagrams.mjs")
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/fake-node")
+    monkeypatch.setattr(
+        _sp, "run",
+        lambda *a, **k: (_ for _ in ()).throw(
+            _sp.TimeoutExpired(cmd="node", timeout=60)))
+    rc = csc.main(["--fix", "--root", str(root)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "TimeoutExpired" in out and "SVG 没重出" in out
+    assert "[source-counts] FIX — 改写" in out
+    # OSError 同口径(生成器起不来)。
+    monkeypatch.setattr(_sp, "run",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("spawn fail")))
+    lines = csc._render_readme_diagrams(root, c)
+    assert any("OSError" in line and "SVG 没重出" in line for line in lines)

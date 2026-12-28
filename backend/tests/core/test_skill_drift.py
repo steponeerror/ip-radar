@@ -197,7 +197,7 @@ def test_skill_code_references_resolve():
 
 def test_add_skill_registration_tail_splits_machine_and_hand():
     """卡 2 U5(#2029):Route A 第 5 步的登记尾巴必须分成「一条命令机器写」和
-    「人写」两列;Phase 4 命令块要先跑 --fix、重出示意图,再跑默认门。"""
+    「人写」两列;Phase 4 命令块要先跑 --fix(收尾自带重出示意图)再跑默认门。"""
     text = (SKILLS / "add-intel-source" / "SKILL.md").read_text(encoding="utf-8")
     route_a = text.split("## Route A")[1].split("## Phase 2")[0]
     for needle in (
@@ -218,7 +218,7 @@ def test_add_skill_registration_tail_splits_machine_and_hand():
     fix_at = phase4.find("python3 ../scripts/check_source_counts.py --fix")
     gate_at = phase4.find("python3 ../scripts/check_source_counts.py &&")
     assert 0 <= fix_at < gate_at, "卡 2 U5(#2029):Phase 4 命令块要先跑 --fix 再跑默认门"
-    assert "node ../scripts/render_readme_diagrams.mjs" in phase4, \
-        "卡 2 U5(#2029):Phase 4 命令块要重出两张管线示意图(--fix 不改生成物)"
+    assert "node ../scripts/render_readme_diagrams.mjs" not in phase4, \
+        "卡 2 U5(#2029)/review-2184 R1:--fix 收尾自己重出两张管线示意图,Phase 4 不留单独的生成器行"
     assert "the three pinned test files go red first" in phase4, \
         "卡 2 U5(#2029):Phase 4 全量行注释要说明加源后钉测试先红、--fix 后重跑(review-2098 P2-3)"

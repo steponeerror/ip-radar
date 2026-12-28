@@ -343,7 +343,7 @@ conventions and fusion behavior of this skill apply unchanged.
    the repo; the roster test reads the registry). The tail splits in two:
    one command writes what a machine can derive, and the rest is yours.
 
-   *Machine-written, one command:* `python3 scripts/check_source_counts.py --fix` writes the README / GLOSSARY / social-preview SVG source counts, the declaration's manual appendix row (both manuals), the metadata snapshot rows (OLD_CATEGORIES / OLD_RELIABILITY in `backend/tests/core/test_metadata_derivation.py`), the discovery smoke count and the `infra_noise_filter` declarer row, then re-checks and prints the hand list — every line left there is yours to do. The two README pipeline diagrams are a generated artifact that `--fix` does not touch: regenerate them with `node scripts/render_readme_diagrams.mjs` (it reads the same script's `--json`).
+   *Machine-written, one command:* `python3 scripts/check_source_counts.py --fix` writes the README / GLOSSARY / social-preview SVG source counts, the declaration's manual appendix row (both manuals), the metadata snapshot rows (OLD_CATEGORIES / OLD_RELIABILITY in `backend/tests/core/test_metadata_derivation.py`), the discovery smoke count and the `infra_noise_filter` declarer row, the derived counts in the `frontend/src/components/__tests__/DbStatusBar.test.tsx` fixture, and the docs-repo `docs/CODEMAP.md` header count (that one only when the docs repo is present), then re-checks and prints the hand list — every line left there is yours to do. `--fix` also re-renders the two README pipeline SVGs at the end via `node scripts/render_readme_diagrams.mjs` (it reads the same script's `--json`); when node is missing it prints a hand line and you run that generator yourself.
 
    *Hand-done, each one:* a line in `ops/pipeline-core/feeds.txt` (or the test's
    exemption table), the eval frozen artifacts (keyless sources), the CHANGELOG
@@ -648,8 +648,7 @@ Then run, from `backend/`:
                                                                     # ops/pipeline-core/feeds.txt, or an entry with a
                                                                     # reason in that test file's exemption table (#456)
 .venv/bin/python -m pytest -q                                     # full suite — after adding a source the three pinned test files go red first; rerun after the --fix line below
-python3 ../scripts/check_source_counts.py --fix   # 源数字门(ADR 0018)的写盘面:文档源数、声明源的手册附录行、metadata 快照行、发现冒烟计数、infra_noise_filter 申报名单都由它写;收尾再比一遍,还红的逐条处理(值的变化、撤源留下的行、feeds.txt 行都是人写)
-node ../scripts/render_readme_diagrams.mjs      # README 两张管线示意图是生成物,--fix 不改它们;总数变了就重出,否则下一行和 CI 的示意图核对都会红
+python3 ../scripts/check_source_counts.py --fix   # 源数字门(ADR 0018)的写盘面:文档源数、声明源的手册附录行、metadata 快照行、发现冒烟计数、infra_noise_filter 申报名单、DbStatusBar 夹具派生数、主检出的 CODEMAP 头句都由它写;收尾重出 README 管线 SVG(没 node 会给人手行);收尾再比一遍,还红的逐条处理(值的变化、撤源留下的行、feeds.txt 行都是人写)
 python3 ../scripts/check_source_counts.py && python3 -m pytest ../scripts -q   # 上一行跑完后这里应当是绿的;还红 = 漏了人写的那几样,CI 有同款门(2026-11-22 判例:九连加源没同步文档,CI 红了四天)
 python3 ../scripts/check_source_counts.py --scan-verbose               # the same gate's repo-wide layer (#457): every
 python3 ../scripts/render_social_preview.py   # 社会预览图重出(assets/social-preview.svg → .png):SVG 里的公开源总数被上面那道闸改过后,PNG 必须跟着重出,否则 GitHub / 社交平台拿到旧图(2026-12-05 判例,PNG 停在 11-25 的旧数)
@@ -658,8 +657,9 @@ python3 ../scripts/render_social_preview.py   # 社会预览图重出(assets/soc
                                                                        # into the script's exception table, with a reason
                                                                        # 闸红还有一腿:文档仓 docs/CODEMAP.md 的源总数(#1561)——
                                                                        # 该仓不入主仓,工作树与 CI 检出里都没有,闸不扫它、绿了
-                                                                       # 也不代表对上了;只有主检出(docs/.git 在场)才会红。
-                                                                       # 跑闸后对着现跑输出把 CODEMAP 的「N 个公开情报源(免钥 X /
+                                                                       # 也不代表对上了;只有主检出(docs/.git 在场)才会红,
+                                                                       # --fix 在那里收尾会把它一并写齐。工作树里跑闸后对着主
+                                                                       # 检出的现跑输出把 CODEMAP 的「N 个公开情报源(免钥 X /
                                                                        # 带钥 Y)」改齐(review-1567 P2 订正措辞)
 # GitHub social preview image (repo Settings → Social preview) is a hand-made
 # upload with the source count baked in; the repo has no script for it. When the
