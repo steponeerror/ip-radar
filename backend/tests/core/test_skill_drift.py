@@ -195,6 +195,40 @@ def test_skill_code_references_resolve():
     assert not problems, "\n".join(problems)
 
 
+def test_add_skill_closing_checklist_section():
+    """#2187(#2150 堆三):SKILL.md 必须有「加/撤源收尾人写清单」节,13 条与
+    设计稿堆三表(12 条)+ 名册节(堆一 #2180 过渡说明的下游,#25 写面票交付后
+    数字归 --fix)逐条对上;doc/SOURCE-ADMISSION.md 恰好两处引用(§3.3 撤源
+    视角、§1 准入流程尾加源视角)都指回这一节,不各抄一份(单一主人 =
+    SKILL.md;主会话裁决 2026-12-29 三条)。"""
+    text = (SKILLS / "add-intel-source" / "SKILL.md").read_text(encoding="utf-8")
+    assert "## 加/撤源收尾人写清单" in text, "#2187:SKILL.md 缺收尾人写清单节"
+    section = text.split("## 加/撤源收尾人写清单")[1].split("\n## ")[0]
+    for anchor in (
+        "源本体与声明",                                        # 设计 #1
+        "数字由 `--fix` 写(#25 写面票交付后),行和理由仍人写",  # 名册节(堆一 #25 前身)
+        "backend/tests/source_infra/test_registry_roster.py",  # 设计 #2
+        "incident_replay.py",                                  # 设计 #7
+        "_LICENSE_DISABLED",                                   # 设计 #8
+        "_EXPORT_EXCLUDED_SOURCES",                            # 设计 #9
+        "ops/pipeline-core/feeds.txt",                         # 设计 #13
+        "refreeze.mjs",                                        # 设计 #14
+        "keyless-rules.json",                                  # 设计 #15
+        "社交预览",                                            # 设计 #18
+        "auth.db",                                             # 设计 #23
+        "说法级例外",                                          # 设计 #26
+        "doc/CHANGELOG.md",                                    # 设计 #27
+        "五处手工登记",                                        # Phase 4 ☐ 块指路
+    ):
+        assert anchor in section, f"#2187:收尾清单节缺条目锚:{anchor}"
+    for n in (1, 2, 7, 8, 9, 13, 14, 15, 18, 23, 25, 26, 27):
+        assert re.search(rf"^{n}\. ", section, re.M), \
+            f"#2187:清单缺设计稿编号 {n} 的条目"
+    doc = (REPO / "doc" / "SOURCE-ADMISSION.md").read_text(encoding="utf-8")
+    assert doc.count("加/撤源收尾人写清单") == 2, \
+        "#2187:SOURCE-ADMISSION 应恰好两处引用清单节(§3.3 + §1 准入流程尾),各一句"
+
+
 def test_add_skill_registration_tail_splits_machine_and_hand():
     """卡 2 U5(#2029):Route A 第 5 步的登记尾巴必须分成「一条命令机器写」和
     「人写」两列;Phase 4 命令块要先跑 --fix(收尾自带重出示意图)再跑默认门。"""
