@@ -25,8 +25,8 @@ ROSTER_JSON = SCRIPTS / "copy_sync_roster.json"
 
 
 def test_roster_loads_resolved():
-    """名单从 JSON 读回并解掉 $const:长度 105、无残留 $const 对象、schema 全绿。"""
-    assert len(ccs.ROSTER) == 105
+    """名单从 JSON 读回并解掉 $const:长度 106、无残留 $const 对象、schema 全绿。"""
+    assert len(ccs.ROSTER) == 106
     found: list[dict] = []
 
     def walk(node):
