@@ -874,8 +874,10 @@ def render_retire_lines(items: list[dict], probe_state: dict,
     表2 = 被探测过的源(probe state.json 每源 history 最近一条的独占率
     与探测日期,独占率升序,接近线下的排前面)+ 记分卡冗余度 ≥
     RETIRE_OC_FLOOR 且不在表2主体的补充行(独占率格「—」;同源两处
-    命中只出一行,主会话裁决 2026-12-29 第 2 条回执)。全部空 → 兜底
-    一句,不留空节。纯函数,零写盘。"""
+    命中只出一行,主会话裁决 2026-12-29 第 2 条回执)。终态条目(done /
+    dismissed)的源不再值得看,读数不展示但保留一行、独占率格「—」,
+    兜底句才不假称「尚无探测读数」(备料道要点 10,#2185)。全部空 →
+    兜底一句,不留空节。纯函数,零写盘。"""
     flagged = [it for it in items
                if it.get("dedup_key", {}).get("probe_class") == "retire_line"
                or it.get("cause_group") == "redundancy"]
@@ -885,6 +887,8 @@ def render_retire_lines(items: list[dict], probe_state: dict,
         active = [it for it in flagged if it.get("status") in
                   ("active", "snoozed")]
     flagged_srcs = {it.get("dedup_key", {}).get("source") for it in flagged}
+    terminal_srcs = {it.get("dedup_key", {}).get("source") for it in flagged
+                     if it.get("status") not in ("active", "snoozed")}
     out = ["## 待退役清单", "",
            "被标记条目的「依据」是条目文件里的 error_signature 原文"
            "(可 grep);中文注只帮读。表2 的独占率来自准入探针读数"
@@ -900,10 +904,16 @@ def render_retire_lines(items: list[dict], probe_state: dict,
                        + f" | {it['id']} |")
     probed = []
     for name, ent in (probe_state or {}).items():
-        if name in flagged_srcs:   # 表2 = 其余源;已标记的不重复出(#2185 裁决 1)
-            continue
         hist = (ent.get("history") or []) if isinstance(ent, dict) else []
-        if hist and isinstance(hist[-1], dict):
+        if not (hist and isinstance(hist[-1], dict)):
+            continue
+        if name in flagged_srcs:
+            # 表2 主体 = 其余源;表1 在飞的源不重复出(#2185 裁决 1)。
+            # 终态(done/dismissed)的源保留一行但读数不给(要点 10):
+            # rate 给 None → 独占率格「—」、排序沉底
+            rate = None if name in terminal_srcs else hist[-1].get("rate")
+            probed.append((name, rate, hist[-1].get("ts", "—")))
+        else:
             probed.append((name, hist[-1].get("rate"),
                            hist[-1].get("ts", "—")))
     probed.sort(key=lambda t: (t[1] if isinstance(t[1], (int, float))
@@ -914,23 +924,27 @@ def render_retire_lines(items: list[dict], probe_state: dict,
                    and name not in flagged_srcs)
     body_rows = (active or probed or extra)
     if not body_rows:
-        tail = (f"(本轮无在飞待退役条目、无探测读数、无冗余度达标源;"
+        tail = (f"(本轮无在飞待退役条目、尚无探测读数、无冗余度达标源;"
                 f"另有 {napped} 条已缓期)" if napped else
-                "(本轮无在飞待退役条目、无探测读数、无冗余度达标源)")
+                "(本轮无在飞待退役条目、尚无探测读数、无冗余度达标源)")
         return out + [tail]
     if probed or extra:
         out += ["", "### 被探测过的源(独占率从低到高;接近线下的排前面)", "",
                 "| 源 | 最近独占率 | 探测日期 | 备注 |", "|---|---|---|---|"]
         for name, rate, ts in probed:
-            note = "" if name not in (oc_latest or {}) else (
-                f"冗余度≥{RETIRE_OC_FLOOR:.0%}"
-                f"({(oc_latest or {})[name] * 100:.1f}%)")
+            # 备注先比达标线再标(OCR-2186-1):_oc_latest 返回所有有指标
+            # 文件的源,绝大多数低于线,不比就几乎每行都带假达标标注
+            v = (oc_latest or {}).get(name)
+            note = (f"冗余度≥{RETIRE_OC_FLOOR:.0%}({v * 100:.1f}%)"
+                    if isinstance(v, (int, float)) and v >= RETIRE_OC_FLOOR
+                    else "")
             cell = f"{rate:.1%}" if isinstance(rate, (int, float)) else "—"
             out.append(f"| {name} | {cell} | {ts} | {note} |")
         for name, v in extra:
             out.append(f"| {name} | — | — | "
                        f"冗余度≥{RETIRE_OC_FLOOR:.0%}({v * 100:.1f}%) |")
-    if napped:
+    if napped and not include_snoozed:
+        # include_snoozed=True 已逐条展开,缓期句自相矛盾(OCR-2186-2)
         out += ["", f"另有 {napped} 条已缓期(snoozed),未逐条展开。"]
     return out
 

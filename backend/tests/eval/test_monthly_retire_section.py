@@ -99,6 +99,56 @@ def test_empty_state_fallback_sentence():
     assert "|" not in md.split("## 待退役清单", 1)[1]
 
 
+def test_probed_note_only_at_or_above_floor():
+    # OCR-2186-1:表2 备注列必须先比 RETIRE_OC_FLOOR 再标「冗余度≥90%」;
+    # _oc_latest 返回所有有指标文件的源,低于线的源标达标 = 假证据
+    lines = render_retire_lines([], _probe_state(),
+                                oc_latest={"alpha_feed": 0.42})
+    md = _compose(lines)
+    # alpha_feed 照常出行,但不带达标标注
+    assert "alpha_feed" in md
+    assert "冗余度≥90%" not in md
+    assert "42.0%" not in md
+
+
+def test_below_floor_extra_source_not_listed_above_floor_is():
+    # OCR-2186-1 补充行侧:低于达标线的未探测源不进表2;≥ 线的照常出补充行
+    low = render_retire_lines([], _probe_state(),
+                              oc_latest={"src_a": 0.42})
+    assert "src_a" not in _compose(low)
+    high = render_retire_lines([], _probe_state(),
+                               oc_latest={"src_a": 0.93})
+    md = _compose(high)
+    row = md[md.index("src_a"):md.index("\n", md.index("src_a"))]
+    assert "—" in row and "冗余度≥90%(93.0%)" in row
+
+
+def test_include_snoozed_expands_without_nap_sentence():
+    # OCR-2186-2:include_snoozed=True 已逐条展开,不得再打「另有 N 条已缓期」
+    items = [_item("napped_src", "retire_line", "stale_90d",
+                   status="snoozed")]
+    md = _compose(render_retire_lines(items, _probe_state(),
+                                      include_snoozed=True))
+    assert "napped_src" in md
+    assert "已缓期" not in md
+
+
+def test_terminal_flagged_source_shows_dash_row_not_false_fallback():
+    # 备料道要点 10:终态条目的源读数被隐藏,但兜底句不得说「尚无探测读数」
+    items = [_item("old_src", "retire_line", "content_90d", status="done")]
+    state = {"old_src": {"hash": "o", "last_ts": "2026-12-28T05:00:00Z",
+                         "history": [{"ts": "2026-12-28T05:00:00Z",
+                                      "rate": 0.30}]}}
+    md = _compose(render_retire_lines(items, state))
+    # 终态源照常出行,独占率格「—」(读数不给),兜底句不出
+    assert "old_src" in md
+    assert "30.0%" not in md
+    assert "尚无探测读数" not in md
+    # 真的没探测过任何源时才出「尚无探测读数」
+    empty = _compose(render_retire_lines([], {}))
+    assert "尚无探测读数" in empty
+
+
 def test_render_is_readonly_zero_tree_writes(tmp_path, monkeypatch):
     # 门 3:渲染路径不调 create_item、ops 树零写入
     from ipdb import _ops_items
