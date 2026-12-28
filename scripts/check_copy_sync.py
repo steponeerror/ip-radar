@@ -1542,6 +1542,38 @@ ROSTER: list[dict[str, Any]] = [
              "fix": "round-report 测试断言的人话句须随规范文案同步(改句子时两处一起改)"},
         ],
     },
+    # #2128:留档失败登记句换开头——不再和纪元落后句同写「哈希留档落后」,
+    # 后端告警句 / 健康轮报告行与各自的断言测试同句防回退。
+    {
+        "id": "retention-lag-failed-prefix",
+        "why": "#2128:db-status 留档失败登记句前缀,后端字面量与两份断言测试同句防回退",
+        "canonical": {"path": "backend/ipdb/_hashretention/_hook.py",
+                      "literal": "哈希留档上次归档失败:",
+                      "text": "哈希留档上次归档失败:"},
+        "mirrors": [
+            {"path": "backend/tests/core/test_hashretention_hook.py", "policy": "literal",
+             "text": "哈希留档上次归档失败:",
+             "fix": "失败登记句的断言须逐字用现前缀(「哈希留档落后:」是纪元落后句的开头,别回退,#2128)"},
+            {"path": "backend/tests/core/test_reload_failed_status.py", "policy": "literal",
+             "text": "哈希留档上次归档失败:",
+             "fix": "留档句排位测试的替身句须用失败登记句的现前缀(#2128)"},
+        ],
+    },
+    {
+        "id": "ops-retention-lag-failed-line",
+        "why": "#2128:健康轮报告留档失败登记行前缀,轮报生成器与两份断言测试同句防漂",
+        "canonical": {"path": "ops/pipeline-core/pipeline/round-report.mjs",
+                      "literal": "哈希留档上次归档失败(连着失败或超过 24 小时)",
+                      "text": "哈希留档上次归档失败(连着失败或超过 24 小时)"},
+        "mirrors": [
+            {"path": "ops/pipeline-core/tests/round-report.test.mjs", "policy": "literal",
+             "text": "哈希留档上次归档失败(连着失败或超过 24 小时)",
+             "fix": "round-report 测试断言的留档失败登记行须随规范文案同步(改句子时两处一起改)"},
+            {"path": "ops/agent-v2/tests/health-probe-chain.test.mjs", "policy": "literal",
+             "text": "哈希留档上次归档失败(连着失败或超过 24 小时)",
+             "fix": "全链测试的留档失败登记行断言须随规范文案同步(改句子时两处一起改)"},
+        ],
+    },
 ]
 
 

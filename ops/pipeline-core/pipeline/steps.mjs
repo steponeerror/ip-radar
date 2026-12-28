@@ -141,10 +141,10 @@ export const inFlightKeys = (items) => {
 };
 
 // ── 脚本步 ─────────────────────────────────────────────────────────────────
-// #1046 H5:哈希留档落后读数(只读)。_lag.json = 源名 → {epoch, at, error},
+// #1046 H5:哈希留档归档失败登记读数(只读)。_lag.json = 源名 → {epoch, at, error},
 // _layout.record_lag 写、at = "YYYY-MM-DDTHH:MM:SSZ"(fmt_round 产物,
-// Date.parse 直接解析)。文件缺/解不开/顶层不是对象一律 = 无落后登记,
-// PROBE 照常绿——文件缺是正常态(最后一个落后源恢复后 clear_lag 删文件);
+// Date.parse 直接解析)。文件缺/解不开/顶层不是对象一律 = 无失败登记,
+// PROBE 照常绿——文件缺是正常态(最后一个失败源恢复后 clear_lag 删文件);
 // at 解析不了的项按「超时」计——证明不了它新,就当它老。不进 flags/
 // 开票出口(工单口径:写进报告;自动开票另立票)。
 // #1193 终审 P2:文件缺/解不开/顶层不是对象的提前返回统一成一个常量,
@@ -278,7 +278,7 @@ async function PROBE(def, ctx) {
         ...(bucket === "unreachable" && fam ? { error_family: fam } : {}) }); // http_<code>/net_fail(lib.sh _ff_probe 四列,P2 消费)
     }
   }
-  // #1046 H5:留档落后读数(只读;OPS_DATA_DIR cron 侧已设 deploy/ops-cron-v2.sh:80;
+  // #1046 H5:留档失败登记读数(只读;OPS_DATA_DIR cron 侧已设 deploy/ops-cron-v2.sh:80;
   // 未设 = 数据目录未知,同无登记)。
   const retention_lag = retentionLagReading(ctx.env?.OPS_DATA_DIR);
   // #2000:留档状态读数(命令行 status --json;判据与 db-status warnings、源状态页同一个后端函数)。
