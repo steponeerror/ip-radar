@@ -4,7 +4,8 @@
   启动播种共用的一段(设计稿 §3.4);失败不挡源重建,三痕迹
   (日志 ERROR / _lag.json / db-status warnings);
 - seed_unarchived_sources + start_seed_background:启动播种(用例 15);
-- lag_warning_line:/api/db-status 的「哈希留档落后:…」一句。
+- lag_warning_line:/api/db-status 的警告句拼接:「哈希留档上次归档失败」
+  只列名字(读 _lag.json);「哈希留档落后」逐源带纪元和小时数(纪元落后)。
 
 依赖纪律:对 _strkeys / _revindex / _registry 全部函数内惰性导入,
 import ipdb._hashretention 保持零副作用、无循环依赖(导入无副作用门)。
@@ -370,7 +371,7 @@ def _lag_warning_line_impl(sources, *, root, now) -> str | None:
     lag = read_lag(target_root)
     failed = [n for n in names if n in lag]
     if failed:
-        parts.append(f"哈希留档落后:{', '.join(failed)}")
+        parts.append(f"哈希留档上次归档失败:{', '.join(failed)}")
     # #1989 三句:中断(立即)> 进行过久(2 小时)> 落后(30 分钟宽限);
     # 留档纪元新于键库 = 异常只报不补。每源至多一句。
     # meta 一次读入、全名单共用(review-1995 P3:健康检查 30 秒一打,

@@ -470,7 +470,7 @@ test("「这轮查了什么」:哈希留档落后超 24 小时写一行;无登�
       roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
       ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
     });
-    assert.ok(!rep0.includes("哈希留档落后"), "无落后登记不写行(别刷屏)");
+    assert.ok(!rep0.includes("哈希留档上次归档失败"), "无落后登记不写行(别刷屏)");
     // 两条超 24 小时登记:加一行,源名如实列 + 最老登记时刻
     fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify({
       urls_n: 5, buckets: {},
@@ -483,7 +483,7 @@ test("「这轮查了什么」:哈希留档落后超 24 小时写一行;无登�
       ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
     });
     // #1141 措辞:连着失败或超过 24 小时(键名 over_24h 不动)
-    assert.match(rep, /- 哈希留档落后\(连着失败或超过 24 小时\):threatfox、urlhaus\(最老登记 2026-12-14T03:00:00Z\)。 — 01-probe-summary\.json/);
+    assert.match(rep, /- 哈希留档上次归档失败\(连着失败或超过 24 小时\):threatfox、urlhaus\(最老登记 2026-12-14T03:00:00Z\)。 — 01-probe-summary\.json/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
