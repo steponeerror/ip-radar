@@ -7,10 +7,15 @@ _data_dir_per_test(tmp_path/data),表和 status.json 都建在那里。
 模块行为(SQL 形状、流式、文件头)由 tests/core/test_units_export.py 钉,
 这里只钉路由层:登记、鉴权、校验、单飞、响应头与内容形状。
 """
+import asyncio
 import csv
 import io
 import sqlite3
 from datetime import datetime, timezone
+
+import pytest
+
+from routers import export as export_router
 
 import main  # noqa: F401  (import 触发 app 组装)
 from fastapi.testclient import TestClient
@@ -141,8 +146,8 @@ def test_status_and_count_with_table(client_as_admin):
 # ── 6. /ips txt:响应头、文件头、行数、不含可疑行 ─────────────
 
 def test_ips_txt_stream(client_as_admin):
-    path = _make_table([ROW_SCANNER_CN, ROW_MALWARE_US, ROW_V6, ROW_CIDR,
-                        ROW_SUSPICIOUS, ROW_NOGEO])
+    _make_table([ROW_SCANNER_CN, ROW_MALWARE_US, ROW_V6, ROW_CIDR,
+                 ROW_SUSPICIOUS, ROW_NOGEO])
     _write_status()
     r = client_as_admin.get("/api/admin/export/ips")
     assert r.status_code == 200
@@ -201,15 +206,19 @@ def test_parameter_validation_422(client_as_admin):
     _make_table([ROW_SCANNER_CN])
     _write_status()
     bad = [
-        ("/api/admin/export/ips/count?min_confidence=101", None),
-        ("/api/admin/export/ips/count?min_confidence=-1", None),
-        ("/api/admin/export/ips?family=9", None),
-        ("/api/admin/export/ips?format=json", None),
-        ("/api/admin/export/ips?country=china", None),
-        ("/api/admin/export/ips?asn=AS1", None),
-        ("/api/admin/export/ips/count?family=All", None),
+        "/api/admin/export/ips/count?min_confidence=101",
+        "/api/admin/export/ips/count?min_confidence=-1",
+        "/api/admin/export/ips?family=9",
+        "/api/admin/export/ips?format=json",
+        "/api/admin/export/ips?country=china",
+        "/api/admin/export/ips?asn=AS1",
+        "/api/admin/export/ips/count?family=All",
+        # 两位但非 ASCII 字母 / 非 ASCII 数字 → 422(不是 500)
+        "/api/admin/export/ips?country=%E4%B8%AD%E6%96%87",
+        "/api/admin/export/ips?country=%C3%9F%C3%9F",
+        "/api/admin/export/ips?asn=%C2%B2",
     ]
-    for path, _ in bad:
+    for path in bad:
         r = client_as_admin.get(path)
         assert r.status_code == 422, path
     # classes / sources 对照引擎词表,信封列出合法值
@@ -250,6 +259,7 @@ def test_export_busy_429(client_as_admin):
         assert r.status_code == 429
         assert r.json()["error"]["code"] == "rate_limited"
         assert r.headers["retry-after"] == "30"
+        assert r.json()["error"]["retry_after"] == 30
 
 
 # ── 11. /keys:按键型过滤、sources 词表 ─────────────────────
@@ -329,6 +339,64 @@ def test_keys_stream_and_validation(client_as_admin, tmp_path):
         "/api/admin/export/keys?key_type=domain&sources=ghost")
     assert r.status_code == 422
     assert "sources must be a subset of" in r.json()["error"]["message"]
+
+
+# ── 11b. 状态说有表、文件不在 → 404,且槽没被卡死 ────────────
+
+def test_missing_table_file_404_then_not_busy(client_as_admin):
+    _write_status()   # status.json 指向的表文件不存在
+    r = client_as_admin.get("/api/admin/export/ips")
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "not_found"
+    # 锁不能被这次失败带走:再请求仍是 404,不是 429
+    r = client_as_admin.get("/api/admin/export/ips")
+    assert r.status_code == 404
+    assert client_as_admin.get(
+        "/api/admin/export/ips/count").status_code == 404
+
+
+# ── 11c. 槽释放的单元测试(不经 HTTP;评审 P2-6)──────────────
+
+def test_iter_csv_batches_5000_rows(monkeypatch):
+    """csv 数据行同 txt 攒 5000 一包(评审 P2-1:逐行 yield 是
+    每个 chunk 一次线程往返,还全程占着唯一的导出槽)。"""
+    monkeypatch.setattr(ue, "iter_ip_rows",
+                        lambda path, filters: iter([ROW_SCANNER_CN] * 5001))
+    chunks = list(export_router._iter_csv(["h"], "unused", {}))
+    assert len(chunks) == 3   # 表头包 + 5000 行包 + 剩 1 行包
+
+
+def test_run_locked_close_after_start_releases_slot():
+    slot = ue.export_slot()
+    slot.__enter__()
+    rel = export_router._SlotRelease(slot)
+    gen = export_router._run_locked(rel, iter(["a", "b"]))
+    assert list(gen) == ["a", "b"]   # 启动并跑完
+    with ue.export_slot():           # 能进 = 槽已放
+        pass
+
+
+def test_response_call_releases_slot_when_stream_never_starts():
+    """流开始前就出错(或客户端断开、生成器没启动):生成器的
+    finally 不会执行,响应对象 __call__ 的 finally 必须放槽。"""
+    slot = ue.export_slot()
+    slot.__enter__()
+    rel = export_router._SlotRelease(slot)
+    resp = export_router._SlotStreamingResponse(
+        rel, export_router._run_locked(rel, iter(["x"])),
+        media_type="text/plain")
+
+    async def send(msg):
+        if msg["type"] == "http.response.start":
+            raise RuntimeError("boom before body")
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(resp({"type": "http"}, receive, send))
+    with ue.export_slot():           # 能进 = 槽已放
+        pass
 
 
 # ── 12. 客户端断开:锁跟着放(再请求 200)───────────────────

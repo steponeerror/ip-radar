@@ -6,11 +6,16 @@
 词表核,不认识的回 422 并列出合法值。
 
 单飞:同一进程同一时刻只跑一个导出(设计稿 6.5,两核机),拿不到
-互斥槽回 429 + Retry-After。槽在生成器的 finally 里释放,客户端
-断开时 Starlette 关掉生成器,锁跟着放。
+互斥槽回 429 + Retry-After。释放走 `_SlotRelease`(幂等,一把锁
+保证只调一次),两条路都到它:流生成器的 finally(流开始后断开 /
+异常 / 跑完)和 `_SlotStreamingResponse.__call__` 的 finally——
+客户端在响应开始前断开时 Starlette 取消流任务、生成器没启动,
+生成器的 finally 不会执行,只有响应对象的 __call__ 一定被调。
 """
 import csv
 import io
+import re
+import threading
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -64,7 +69,10 @@ def _require_table():
     status, date = _current_table()
     if date is None:
         raise ApiError(ErrorCode.not_found, _NO_TABLE_MSG)
-    return status, ue.table_path(date), date
+    path = ue.table_path(date)
+    if not path.is_file():   # 状态说有、文件不在 → 404(不是打开时的 500)
+        raise ApiError(ErrorCode.not_found, _NO_TABLE_MSG)
+    return status, path, date
 
 
 def _geo_gate(status, filters):
@@ -87,28 +95,34 @@ def _check_vocab(name, values, valid, label):
 
 
 def ip_filters(
-    classes: list[str] = Query(default=[]),
+    classes: list[str] = Query(default=None),
     min_confidence: int = Query(default=0, ge=0, le=100),
     min_sources: int = Query(default=1, ge=1),
-    sources: list[str] = Query(default=[]),
-    country: list[str] = Query(default=[]),
-    asn: list[str] = Query(default=[]),
+    sources: list[str] = Query(default=None),
+    country: list[str] = Query(default=None),
+    asn: list[str] = Query(default=None),
     family: str = Query(default="all", pattern=r"^(all|4|6)$"),
     include_cidr: bool = Query(default=False),
 ):
     """整理成 U1a 的 filters 字典;类别 / 来源名在这里核词表。"""
+    classes = classes or []
+    sources = sources or []
+    country = country or []
+    asn = asn or []
     valid_classes = ue.valid_classes()
     if valid_classes:
         _check_vocab("classes", classes, valid_classes, "类别名")
     threat_sources = ue.threat_source_names()
     if threat_sources:
         _check_vocab("sources", sources, threat_sources, "来源名")
-    # 列表参数的逐项形状(pydantic 的 pattern 不吃 list):两位字母转大写、ASN 纯数字
+    # 列表参数的逐项形状(pydantic 的 pattern 不吃 list):两位 ASCII
+    # 字母转大写、ASCII 纯数字(isalpha / isdigit 会放行中文 / ² 这类,
+    # 带进 U1a 会被 ValueError 打成 500,必须在门口 422)
     for c in country:
-        if not (len(c) == 2 and c.isalpha()):
+        if not re.fullmatch(r"[A-Za-z]{2}", c):
             raise HTTPException(422, f"country must be two letters, got {c!r}")
     for a in asn:
-        if not a.isdigit():
+        if not (a.isascii() and a.isdigit()):
             raise HTTPException(422, f"asn must be digits, got {a!r}")
     return {
         "classes": sorted(set(classes)) or None,
@@ -123,8 +137,10 @@ def ip_filters(
 
 
 def _filters_text(filters):
+    # 没设的(None)不写,设了的原样写——include_cidr=False 这类
+    # 「设了但等于关」也要上头,同一份文件头能回算当时怎么筛的(6.4)
     return ",".join(f"{k}={filters[k]}" for k in sorted(filters)
-                    if filters[k] not in (None, False))
+                    if filters[k] is not None)
 
 
 def _generated_at():
@@ -143,12 +159,13 @@ def _count_rows(path, filters):
 
 # ── 流生成器(同步;Starlette 放线程池跑)──────────────────
 
-def _iter_txt(header_lines, path, filters):
+def _iter_txt(header_lines, lines):
+    """文件头加 # 前缀,正文攒 5000 行一包(IPs 与 keys 两端点共用)。"""
     for line in header_lines:
         yield f"# {line}\n"
     batch: list[str] = []
-    for row in ue.iter_ip_rows(path, filters):
-        batch.append(row[0])
+    for line in lines:
+        batch.append(line)
         if len(batch) >= 5000:
             yield "\n".join(batch) + "\n"
             batch = []
@@ -160,54 +177,104 @@ def _iter_csv(header_lines, path, filters):
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n", quoting=csv.QUOTE_MINIMAL)
     writer.writerow(CSV_COLUMNS)
-    for line in header_lines:
-        writer.writerow([line] + [""] * (len(CSV_COLUMNS) - 1))
+    writer.writerows(ue.csv_header_rows(header_lines, len(CSV_COLUMNS)))
     yield buf.getvalue()
+    # 同 txt 攒 5000 行一包:逐行 yield 是每个 chunk 一次线程往返
+    batch: list[str] = []
     for row in ue.iter_ip_rows(path, filters):
         buf.seek(0)
         buf.truncate()
         writer.writerow([row[i] if row[i] is not None else " "
                          for i in _CSV_IDX])
-        yield buf.getvalue()
+        batch.append(buf.getvalue())
+        if len(batch) >= 5000:
+            yield "".join(batch)
+            batch = []
+    if batch:
+        yield "".join(batch)
 
 
-def _run_locked(slot_cm, gen):
-    """生成器收尾释放互斥槽:正常跑完、异常、客户端断开三条路都到 finally。"""
+class _SlotRelease:
+    """互斥槽的幂等释放器:生成器 finally 与响应 __call__ finally 两条
+    路都到它,谁先到谁放,第二遍空操作(threading.Lock 防双进)。"""
+
+    def __init__(self, slot_cm):
+        self._slot_cm = slot_cm
+        self._lock = threading.Lock()
+        self._done = False
+
+    def release(self):
+        with self._lock:
+            if self._done:
+                return
+            self._done = True
+        self._slot_cm.__exit__(None, None, None)
+
+
+def _run_locked(rel, gen):
+    """流生成器收尾释放槽:跑完、异常、流开始后断开都到 finally。"""
     try:
         yield from gen
     finally:
-        slot_cm.__exit__(None, None, None)
+        rel.release()
+
+
+class _SlotStreamingResponse(StreamingResponse):
+    """带槽释放的流响应:客户端在响应开始前断开时生成器没启动、
+    finally 不执行,靠 __call__ 的 finally 兜底(uvicorn 2.3 的
+    receive() 已断开时直接返回 disconnect,stream_response 一步不跑)。"""
+
+    def __init__(self, rel, *args, **kwargs):
+        self._rel = rel
+        super().__init__(*args, **kwargs)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._rel.release()
 
 
 def _acquire_slot():
-    """拿导出互斥槽;拿不到回 429(rate_limited)+ Retry-After 头。
-    Retry-After 走 HTTPException headers:全局 handler 会把头透传并把
-    秒数收进信封 retry_after(main.py _http_error_handler 的 429 分支)。"""
-    slot_cm = ue.export_slot()
+    """拿导出互斥槽,返回幂等释放器;拿不到回 429(rate_limited)+
+    Retry-After 头。Retry-After 走 HTTPException headers:全局 handler
+    会把头透传并把秒数收进信封 retry_after(main.py _http_error_handler
+    的 429 分支)。"""
+    rel = _SlotRelease(ue.export_slot())
     try:
-        slot_cm.__enter__()
+        rel._slot_cm.__enter__()
     except ue.ExportBusy:
         raise HTTPException(429, _BUSY_MSG, headers={"Retry-After": "30"})
-    return slot_cm
+    return rel
 
 
-def _stream_response(slot_cm, gen, *, media_type, filename):
+def _stream_response(rel, gen, *, media_type, filename):
     headers = dict(_DOWNLOAD_HEADERS)
     headers["Content-Disposition"] = f'attachment; filename="{filename}"'
-    return StreamingResponse(_run_locked(slot_cm, gen),
-                             media_type=media_type, headers=headers)
+    return _SlotStreamingResponse(rel, _run_locked(rel, gen),
+                                  media_type=media_type, headers=headers)
 
 
-def _ip_stream(path, filters, table_date, fmt):
+def _scan_window(status):
+    la = status.get("last_attempt") or {}
+    sw = (la.get("started_at"), la.get("finished_at"))
+    return sw if all(sw) else None
+
+
+def _ip_stream(path, filters, table_date, fmt, scan_window=None):
     """构造 IP 清单流;互斥槽拿不到回 429,拿到后由流收尾释放。"""
     names = ue.result_source_names(path, filters)
     header_lines = ue.header_lines(
         kind="ips", table_date=table_date,
         generated_at=_generated_at(), filters_text=_filters_text(filters),
-        names=names)
+        names=names, scan_window=scan_window)
     media_type, ext = _csv_response(fmt)
-    gen = (_iter_csv if fmt == "csv" else _iter_txt)(header_lines, path,
-                                                     filters)
+    if fmt == "csv":
+        gen = _iter_csv(header_lines, path, filters)
+    else:
+        gen = _iter_txt(
+            header_lines,
+            (row[0] for row in ue.iter_ip_rows(path, filters)))
     return media_type, f"ipradar-ips-{table_date}{ext}", gen
 
 
@@ -215,7 +282,7 @@ def _ip_stream(path, filters, table_date, fmt):
 
 @router.get("/api/admin/export/status", response_model=ExportStatusOut,
             responses={**_ERRS_422_500})
-async def export_status():
+def export_status():
     status = ue.read_status()
     dates = ue.list_tables()
     return {**status, "available": bool(status.get("available")),
@@ -226,7 +293,7 @@ async def export_status():
             responses={**_ERRS_422_500,
                        "404": {"model": ErrorEnvelope,
                                "description": _NO_TABLE_MSG}})
-async def export_ips_count(filters: dict = Depends(ip_filters)):
+def export_ips_count(filters: dict = Depends(ip_filters)):
     status, path, date = _require_table()
     _geo_gate(status, filters)
     return {"table_date": date, "rows": _count_rows(path, filters)}
@@ -242,14 +309,19 @@ async def export_ips_count(filters: dict = Depends(ip_filters)):
                         "text/csv": {"schema": {"type": "string",
                                                 "format": "binary"}}}},
 })
-async def export_ips(filters: dict = Depends(ip_filters),
-                     format: str = Query(default="txt",
-                                         pattern=r"^(txt|csv)$")):
+def export_ips(filters: dict = Depends(ip_filters),
+               format: str = Query(default="txt",
+                                   pattern=r"^(txt|csv)$")):
     status, path, date = _require_table()
     _geo_gate(status, filters)
-    slot_cm = _acquire_slot()
-    media_type, filename, gen = _ip_stream(path, filters, date, format)
-    return _stream_response(slot_cm, gen, media_type=media_type,
+    rel = _acquire_slot()
+    try:   # 拿到槽之后的同步工作抛异常也必须放槽(P1-1 第 1 条路)
+        media_type, filename, gen = _ip_stream(path, filters, date, format,
+                                               scan_window=_scan_window(status))
+    except BaseException:
+        rel.release()
+        raise
+    return _stream_response(rel, gen, media_type=media_type,
                             filename=filename)
 
 
@@ -261,10 +333,11 @@ async def export_ips(filters: dict = Depends(ip_filters),
             "content": {"text/plain": {"schema": {"type": "string",
                                                   "format": "binary"}}}},
 })
-async def export_keys(
+def export_keys(
     key_type: str = Query(default=""),
-    sources: list[str] = Query(default=[]),
+    sources: list[str] = Query(default=None),
 ):
+    sources = sources or []
     _require_table()   # 任务书:没有表时四个端点里除 /status 外都回 404
     # 键型闭集在 handler 里核(不交给 Query 枚举):无表 404 要先于参数 422
     if key_type not in ("domain", "url", "hash"):
@@ -273,25 +346,18 @@ async def export_keys(
     if not sources:
         raise HTTPException(422, "sources is required (at least one)")
     _check_vocab("sources", sources, valid, "键清单来源名")
-    slot_cm = _acquire_slot()
-    filters_text = f"key_type={key_type},sources={','.join(sources)}"
-    header_lines = ue.header_lines(
-        kind="keys", table_date=_generated_at()[:10],
-        generated_at=_generated_at(), filters_text=filters_text,
-        names=sorted(set(sources)))
+    rel = _acquire_slot()
+    try:   # 同 export_ips:拿到槽后的同步工作抛异常也放槽
+        names = sorted(set(sources))   # 算一遍,文件头与遍历共用
+        filters_text = f"key_type={key_type},sources={','.join(sources)}"
+        header_lines = ue.header_lines(
+            kind="keys", table_date=_generated_at()[:10],
+            generated_at=_generated_at(), filters_text=filters_text,
+            names=names)
+    except BaseException:
+        rel.release()
+        raise
     today = datetime.now(timezone.utc).strftime("%Y%m%d")
-
-    def _gen():
-        for line in header_lines:
-            yield f"# {line}\n"
-        batch: list[str] = []
-        for key in ue.iter_keys(key_type, sorted(set(sources))):
-            batch.append(key)
-            if len(batch) >= 5000:
-                yield "\n".join(batch) + "\n"
-                batch = []
-        if batch:
-            yield "\n".join(batch) + "\n"
-
-    return _stream_response(slot_cm, _gen(), media_type="text/plain; charset=utf-8",
+    gen = _iter_txt(header_lines, ue.iter_keys(key_type, names))
+    return _stream_response(rel, gen, media_type="text/plain; charset=utf-8",
                             filename=f"ipradar-{key_type}-{today}.txt")

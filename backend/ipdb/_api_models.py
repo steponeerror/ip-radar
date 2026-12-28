@@ -1184,7 +1184,7 @@ class ExportStatusOut(_Out):
     error: Optional[str] = None
     last_attempt: Optional[dict] = None
     table: Optional[dict] = None
-    retained: list = Field(default_factory=list)
+    retained: list[str] = Field(default_factory=list)
     retained_bytes: Optional[int] = None
     keep_days: Optional[int] = None
     max_bytes: Optional[int] = None
