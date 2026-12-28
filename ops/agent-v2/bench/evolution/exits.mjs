@@ -18,8 +18,7 @@ import { webhookExit } from "../../../pipeline-core/pipeline/finding-exit.mjs";
 
 const execFileP = promisify(execFileCb);
 
-// 异常 lark 推送(webhookExit 转发;永不抛)。三态 + 失败分类同 finding-exit webhookExit:
-// 未配置→skip;ENOENT→channel_missing;超时→transient;其余→webhook_failed。
+// 异常 lark 推送(webhookExit 转发;永不抛)。三态与失败分类见 webhookExit(finding-exit.mjs)。
 export async function pushAnomalyLark({ title, body, env = process.env, dryRun, exec = execFileP }) {
   const urls = String(env.IP_RADAR_ALERT_URLS ?? "").split(/,\s*|\s+/).filter(Boolean);
   const isDry = dryRun ?? String(env.EVOLVE_EXITS_DRY_RUN ?? "") === "1";
