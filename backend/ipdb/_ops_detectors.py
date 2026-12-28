@@ -72,8 +72,11 @@ DOWNLOAD_FAIL_HIGH_THRESHOLD = 3
 # cause_group 闭集词表(冻结于 T2,票 #154):真源 = spec #152 §2 的两类
 # 确定性探测器——下载失败/内容超龄;_ops_items 存储层只保证非空不校验
 # 闭集,新组须经 spec 裁决入此表,不许调用点散写字面。
-CAUSE_GROUPS = ("download_failure", "staleness")
-CAUSE_DOWNLOAD_FAILURE, CAUSE_STALENESS = CAUSE_GROUPS
+CAUSE_GROUPS = ("download_failure", "staleness", "redundancy")
+CAUSE_DOWNLOAD_FAILURE, CAUSE_STALENESS, CAUSE_REDUNDANCY = CAUSE_GROUPS
+# redundancy(#2176,父票 #2150 乙2):独占率准入探针产条专用——
+# 不进 _ops_autoclose.AUTO_CLOSE_CAUSE_GROUPS(所有者裁:redundancy
+# 不进自动关,条目只能人裁关),探测与产条见 _admission_probe。
 # 下载失败 error_signature 兜底族(= 任务失败分类码 error_code 本身)
 _FALLBACK_FAMILY = "download"
 # (_HTTP_STATUS_RE 已删:#1564 评审 P2-6——HTTP 族归类收口到
