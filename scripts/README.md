@@ -7,7 +7,7 @@
 - `audit_same_start.py` — 同起点审计:docker job 断言镜像内存在,ops 运行时在用
 - `check_changelog_structure.py` — CHANGELOG 结构门
 - `check_conflict_markers.py` — 冲突标记检查
-- `check_copy_sync.py` — 文案同步门:locale 与文档镜像逐条对账
+- `check_copy_sync.py` — 文案同步门:locale 与文档镜像逐条对账(名单在 `copy_sync_roster.json`)
 - `check_data_license.py` — 数据许可证声明门
 - `check_lineno_refs.py` — 行号引用门:注释与文本里的 :行号 新键会红
 - `check_locale_keys.py` — locale 键完整性门
@@ -34,6 +34,7 @@
 - `test_backup_rehearsal.py` — backup_rehearsal 的测试
 - `test_bash_tool_reminder.mjs` — bash 工具提醒文案测试(node --test 点名)
 - `test_bench_lmdb_gate.py` — bench_lmdb 门逻辑的测试
+- `test_bench_query_speed.py` — bench_query_speed 的行为钉子测试
 - `test_bench_serializer.py` — 序列化基准的测试
 - `test_browser_shim.py` — _browser.py 垫层的测试
 - `test_caddyfile_headers.py` — Caddyfile 头配置的测试
@@ -48,6 +49,7 @@
 - `test_check_locale_keys.py` — locale 键门的测试
 - `test_check_patch_baseline.py` — patch 基线门的测试
 - `test_check_prepush.py` — pre-push 钩子闸的测试
+- `test_copy_sync_roster.py` — 文案同步门名单数据文件(`copy_sync_roster.json`)的测试
 - `test_check_source_counts.py` — 源计数门的测试
 - `test_check_stale_branches.py` — 过期分支检查的测试
 - `test_check_tool_pitfalls_table.py` — 踩坑表结构门的测试
@@ -96,6 +98,7 @@
 - `backup_rehearsal.py` — 备份演练
 - `bench_lmdb.py` — LMDB 基准
 - `bench_lookup_gate.py` — 查询基准门
+- `bench_query_speed.py` — 查询速度基准(measure/compare,#2150 前后对比)
 - `bench_resulttable_sort.mts` — ResultTable 排序基准(vitest)
 - `bootstrap-rrsi.sh` — RRSI 引导脚本
 - `c2_predicate_gates.py` — C2 谓词门评估

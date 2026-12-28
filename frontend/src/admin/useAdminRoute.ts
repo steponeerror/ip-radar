@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 // pushState/replaceState + popstate(公开壳的 hash 路由不适用——admin 是独立
 // 文档,查询串与 #锚点 都是空闲的)。解析逻辑收在纯函数 parseAdminUrl 单独
 // 可测;hook 职责六条见设计稿 §A。
-export type AdminTabId = "sources" | "keys" | "tasks" | "ops" | "settings";
+export type AdminTabId = "sources" | "keys" | "tasks" | "ops" | "settings" | "export";
 
 // 每页合法子页表(设计稿 §A 1)。真源唯此一份(S-4,#817 评审):两页从这里
 // 派生,AdminPage 的 AdminTab 也指向 AdminTabId,tsc 在 goTo(id) 处抓漂移。
@@ -25,7 +25,7 @@ const SUB_TABLE: Partial<Record<AdminTabId, readonly string[]>> = {
   sources: SOURCES_SUBS,
 };
 
-const TAB_IDS: readonly AdminTabId[] = ["sources", "keys", "tasks", "ops", "settings"];
+const TAB_IDS: readonly AdminTabId[] = ["sources", "keys", "tasks", "ops", "settings", "export"];
 
 // 锚点形状 = 后端 provider id 正则(backend/ipdb/_ops_config.py:66);
 // 形状不过 = 当没写(设计稿 §A 1)。

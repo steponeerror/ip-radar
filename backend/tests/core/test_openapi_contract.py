@@ -18,12 +18,17 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 STREAM = {"/api/query/stream", "/api/upload/stream", "/api/events"}
-# 二进制下载端点（P3 票 #135 首例）：无 JSON 模型，成功声明须含 application/zip
-BINARY = {"/api/ops/precedents/export.zip"}
+# 下载端点（P3 票 #135 首例）：无 JSON 模型，成功声明须含各自的文件媒体类型
+# （#2135 U2 起 txt / csv 流也走这里，路径 → 必需媒体类型）
+BINARY = {
+    "/api/ops/precedents/export.zip": "application/zip",
+    "/api/admin/export/ips": "text/csv",
+    "/api/admin/export/keys": "text/plain",
+}
 # fastapi-users 库路由(Task 2):错误声明不经 ErrorEnvelope,见模块 docstring。
 AUTH_LIB = {"/api/auth/jwt/login", "/api/auth/jwt/logout",
             "/api/users/me", "/api/users/{id}"}
-BUSINESS_ROUTES = 62  # #1799 +2:已移除源残留清单与清盘(GET /api/sources/residue、POST /api/sources/residue/{name}/purge 各 +1);# #1797 +1:重新扫描(DELETE /api/sources/{name} 与已有动态段共用,不加数);# #1371 +1:按类型总开关读改面(GET/PATCH /api/sources/key-types 共路径);# 刀 A A2 +1:GET /api/stix/bundle;#1054 R2 +1:统一关系端点(GET /api/lookup/related)。#678 B3 +1:单键查询(GET /api/lookup);B4 +1:键 STIX 导出(GET /api/stix)。#1032 +2:反查两端点(by-family / by-domain)。档案页第 2 步 T1 +1：台账结构化读面（GET /api/ops/ledger/records）+ T2 +1：轮次汇总（GET /api/ops/rounds/summary）；票 #155 +1：审阅四键（POST /api/ops/items/{item_id}/review）；票 #153 +2：待审条目读面（GET /api/ops/items 与 /api/ops/items/{id}）；票 #140 +1：ops agent 配置（GET/PUT 共路径）；票 #741 +7：alert-channels 4 路径（列表 GET/PUT 共路径、{cid} DELETE、lark-app PUT/DELETE 共路径、{cid}/test）+ agent-config 键清除 1 + decide 1 + lark 回调 1；票 #768 +1：lark-app/test（应用机器人测试卡，静态段）；票 #778 +1：eval job 取消（POST /api/eval/jobs/{job_id}/cancel）；P3(票 #135)前 35;#1218 +2:一键关已恢复项(POST /api/ops/items/close-recovered)+ 按源聚合(GET /api/ops/items/by-source)
+BUSINESS_ROUTES = 66  # #2135 U2 +4:管理后台按需导出(/api/admin/export/ 下 status、ips/count、ips、keys 四条);# #1799 +2:已移除源残留清单与清盘(GET /api/sources/residue、POST /api/sources/residue/{name}/purge 各 +1);# #1797 +1:重新扫描(DELETE /api/sources/{name} 与已有动态段共用,不加数);# #1371 +1:按类型总开关读改面(GET/PATCH /api/sources/key-types 共路径);# 刀 A A2 +1:GET /api/stix/bundle;#1054 R2 +1:统一关系端点(GET /api/lookup/related)。#678 B3 +1:单键查询(GET /api/lookup);B4 +1:键 STIX 导出(GET /api/stix)。#1032 +2:反查两端点(by-family / by-domain)。档案页第 2 步 T1 +1：台账结构化读面（GET /api/ops/ledger/records）+ T2 +1：轮次汇总（GET /api/ops/rounds/summary）；票 #155 +1：审阅四键（POST /api/ops/items/{item_id}/review）；票 #153 +2：待审条目读面（GET /api/ops/items 与 /api/ops/items/{id}）；票 #140 +1：ops agent 配置（GET/PUT 共路径）；票 #741 +7：alert-channels 4 路径（列表 GET/PUT 共路径、{cid} DELETE、lark-app PUT/DELETE 共路径、{cid}/test）+ agent-config 键清除 1 + decide 1 + lark 回调 1；票 #768 +1：lark-app/test（应用机器人测试卡，静态段）；票 #778 +1：eval job 取消（POST /api/eval/jobs/{job_id}/cancel）；P3(票 #135)前 35;#1218 +2:一键关已恢复项(POST /api/ops/items/close-recovered)+ 按源聚合(GET /api/ops/items/by-source)
 
 
 class TestOpenAPIContract:
@@ -44,8 +49,8 @@ class TestOpenAPIContract:
                 if path in BINARY:
                     content = (op.get("responses", {}).get("200") or {}).get(
                         "content", {})
-                    assert "application/zip" in content, \
-                        f"{path} 二进制端点未声明 application/zip 内容类型"
+                    assert BINARY[path] in content, \
+                        f"{path} 下载端点未声明 {BINARY[path]} 内容类型"
                     continue
                 responses = op.get("responses", {})
                 if "204" in responses:

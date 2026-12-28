@@ -126,7 +126,7 @@ def _db_status_warnings(monkeypatch, tmp_path):
 def test_db_status_lists_reload_failed_sources(monkeypatch, tmp_path):
     reg.install_sources([_StatusSource("rlfsrc", reload_error="Error: x",
                                        reload_failed_at=time.time() - 3 * 3600)])
-    # 留档句关掉:假源没有留档补课,不关会多一句「哈希留档落后:<名>」
+    # 留档句关掉:假源没有留档补课,不关会多一句「哈希留档上次归档失败:<名>」
     monkeypatch.setattr(_hashretention, "lag_warning_line",
                         lambda sources, **kw: None)
     warnings = _db_status_warnings(monkeypatch, tmp_path)

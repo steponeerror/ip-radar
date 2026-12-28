@@ -112,6 +112,11 @@ FROZEN = {
     ("PATCH", "/api/users/{id}"): "admin",
     ("DELETE", "/api/users/{id}"): "admin",
     ("GET", "/api/admin/keys"): "admin",
+    # #2135 U2:管理后台按需导出四端点,全部超管面
+    ("GET", "/api/admin/export/status"): "admin",
+    ("GET", "/api/admin/export/ips/count"): "admin",
+    ("GET", "/api/admin/export/ips"): "admin",
+    ("GET", "/api/admin/export/keys"): "admin",
     ("POST", "/api/admin/keys"): "admin",
     ("PATCH", "/api/admin/keys/{sub}"): "admin",
     ("DELETE", "/api/admin/keys/{sub}"): "admin",

@@ -50,6 +50,8 @@ describe("parseAdminUrl", () => {
     { name: "sources + 合法 sub(类型页签)", search: "?tab=sources&sub=url", want: { tab: "sources", sub: "url", ...wantBase } },
     { name: "sources + 非法 sub → 当没写(IP 页签)", search: "?tab=sources&sub=abc", want: { tab: "sources", sub: null, ...wantBase } },
     { name: "sources + sub=ip → 当没写(IP 页签无 sub 值)", search: "?tab=sources&sub=ip", want: { tab: "sources", sub: null, ...wantBase } },
+    // #2135 U3:导出 tab(非缺省,规范形写 ?tab=export)
+    { name: "export(第六 tab,非缺省)", search: "?tab=export", want: { tab: "export", sub: null, ...wantBase } },
   ];
   for (const c of cases) {
     it(c.name, () => {
@@ -202,6 +204,14 @@ describe("useAdminRoute", () => {
     render(<RouteProbe />);
     expect(screen.getByTestId("route").textContent).toBe("sources/-/-/-");
     expect(window.location.search).toBe("");
+  });
+
+  // #2135 U3:导出深链解析进 state,规范形保留 ?tab=export(非缺省 tab 不抹)
+  it("挂载时规范形:export 深链保留 ?tab=export", () => {
+    window.history.replaceState(null, "", "/admin?tab=export");
+    render(<RouteProbe />);
+    expect(screen.getByTestId("route").textContent).toBe("export/-/-/-");
+    expect(window.location.search).toBe("?tab=export");
   });
 
   it("popstate 后同样过规范形:带病地址被 replaceState 改写", () => {

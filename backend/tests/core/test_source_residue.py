@@ -476,7 +476,7 @@ def test_api_purge_switch_tri_state(data_root, api, monkeypatch):
 def test_frozen_tables_cover_new_routes():
     from tests.auth.test_security_matrix import FROZEN, _ADMIN_PROBES
     from tests.core import test_openapi_contract as oac
-    assert oac.BUSINESS_ROUTES == 62  # #1799 +2
+    assert oac.BUSINESS_ROUTES == 66  # #1799 +2;#2143 +4(管理后台导出路由)
     assert FROZEN[("GET", "/api/sources/residue")] == "admin"
     assert FROZEN[("POST", "/api/sources/residue/{name}/purge")] == "admin"
     assert ("GET", "/api/sources/residue", None) in _ADMIN_PROBES
