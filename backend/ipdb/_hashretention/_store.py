@@ -542,6 +542,11 @@ class RetentionStore:
         # #2170 评审 P2-1:兜底判据的基准不是开轮时刻 t0,而是「上一次让渡
         # 的时刻」——拿回后刷新。不然满 1800 秒后每个批提交点都白让一次
         # (关/开环境 + 两次 meta 写),没人等也做。初始 = t0。
+        # review-2173 R2-P2-1(即 OCR-2173-2):naive round_at 按 UTC
+        # 解释(docstring 承诺);直接 astimezone 会按本机时区解释,非 UTC
+        # 主机上日期整体漂移。
+        if round_at.tzinfo is None:
+            round_at = round_at.replace(tzinfo=timezone.utc)
         last_yield = t0
         round_at = round_at.astimezone(timezone.utc)
         day = round_at.date()
@@ -710,6 +715,12 @@ class RetentionStore:
                             j = meta.get("in_progress")
                             if isinstance(j, dict) and isinstance(j.get(source), dict):
                                 j[source]["yielding"] = True
+                                # #2170 评审 R2-P1:让渡登记带截止时刻(拿回
+                                # 等待上界 + 余量)——不持锁时拿回失败、死哨
+                                # 兵补写也失败的登记靠它自愈(读方
+                                # round_owner_alive 过期判死)。
+                                j[source]["yield_until"] = time.time() \
+                                    + self.wait_s + 60.0
                                 write_meta(root, meta)
                             with lock.yield_lock():
                                 meta = read_meta(root)
@@ -730,7 +741,10 @@ class RetentionStore:
                                 if not probe_ok or not journal_ok or done_elsewhere:
                                     # 守卫拦住:本轮收工,不写「已归档」。登记
                                     # 改死哨兵 + 跳过集接上,续做轮照用。
-                                    if isinstance(j, dict) and isinstance(rec, dict):
+                                    # review-2173 R2-P3-1:登记是别轮的
+                                    # (not journal_ok)时不碰——可能是同源新
+                                    # 一轮的活登记,改它的 pid / 跳过集是越权。
+                                    if journal_ok and isinstance(rec, dict):
                                         rec["yielding"] = False
                                         rec["pid"] = 0
                                         rec["pid_created"] = 0.0
@@ -747,6 +761,7 @@ class RetentionStore:
                                     return report
                                 if isinstance(rec, dict):
                                     rec["yielding"] = False
+                                    rec.pop("yield_until", None)
                                 write_meta(root, meta)
                                 # ④按当前指针重开环境(可能被压实切到新纪元目录)
                                 epoch_no = _lmdb.read_ptr(base)
@@ -789,8 +804,10 @@ class RetentionStore:
                         # 锁在插队方手里:这里拿的是让渡前的旧 meta,无锁
                         # 写回会抹掉插队方正在写的登记与已完成记录。想做
                         # 死哨兵就持锁再试一次(wait_s=0,不排队),试不到
-                        # 只打 ERROR——异常照旧上抛,登记留给补播按属主
-                        # 死活的既有规则处理。
+                        # 只打 ERROR——异常照旧上抛;不持锁时登记属主是
+                        # 活的(pid = 本进程),靠让渡登记的 yield_until
+                        # 截止时刻自愈(round_owner_alive 过期判死,
+                        # review-2173 R2-P1)。
                         if lock.held:
                             write_meta(root, meta)
                         else:
@@ -798,23 +815,37 @@ class RetentionStore:
                                 with exclusive(root, wait_s=0,
                                                owner=f"yield-fail-sentinel={source}") as lk:
                                     meta2 = read_meta(root)
-                                    j2 = meta2.get("in_progress")
-                                    if isinstance(j2, dict) and isinstance(j2.get(source), dict):
-                                        j2[source]["pid"] = 0
-                                        j2[source]["pid_created"] = 0.0
+                                    # review-2173 R2-P3-2:登记已被 pop 时
+                                    # 直接过,不落误导的 ERROR。
+                                    rec2 = meta2.get("in_progress", {}).get(source)
+                                    if isinstance(rec2, dict):
+                                        rec2["pid"] = 0
+                                        rec2["pid_created"] = 0.0
                                         write_meta(root, meta2)
+                                        # review-2173 R2-P2-2:进度文件只在
+                                        # 持锁时碰(与 #2168 同口径);这里
+                                        # 真持着锁,补清自己这轮留下的文件。
+                                        try:
+                                            clear_progress(root)
+                                        except OSError:
+                                            pass
                             except Exception:        # noqa: BLE001 — 不持锁,尽力而为
                                 _log.error(
                                     "hash-retention yield re-acquire failed for %s: "
                                     "could not re-take lock to mark dead sentinel; "
-                                    "in_progress registration left as-is", source)
+                                    "in_progress registration left as-is; it "
+                                    "self-heals via its yield_until deadline", source)
                 except Exception:            # noqa: BLE001 — 死哨兵尽力而为
                     pass
                 # #2163:异常退出也清进度文件(清不掉不拦原异常上抛)。
-                try:
-                    clear_progress(root)
-                except OSError:
-                    pass
+                # review-2173 R2-P2-2:只在持锁时清——不持锁时锁在插队方
+                # 手里,它已写自己的进度文件,这里删的是它的;不持锁分支
+                # 在上面真拿到锁时已补清。
+                if lock.held:
+                    try:
+                        clear_progress(root)
+                    except OSError:
+                        pass
                 raise
             finally:
                 w.close()

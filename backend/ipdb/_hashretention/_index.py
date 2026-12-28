@@ -207,7 +207,6 @@ def _write_lock_owner(fd: int, owner: str | None = None) -> str:
     P2-1):ftruncate / write 的 OSError 只吞掉打 debug——登记写失败只影响
     超时文本的可读性,不许让拿锁本身失败。返回写下的登记串(测试用;
     写失败返回 "")。"""
-    import threading
     owner_part = f"pid={os.getpid()} thread={threading.current_thread().name}"
     if owner:
         owner_part += f" owner={owner}"

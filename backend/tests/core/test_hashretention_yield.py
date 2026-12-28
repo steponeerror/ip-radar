@@ -1,11 +1,10 @@
 """哈希留档归档轮的锁让渡(#2170,父票 #2158;设计 §4/§6 步骤 1)。
 
-四用例:
-  a 让渡后别的源插队完成,本源统计/证据/原始文件与不让渡逐字节相同;
-  b 让渡中被杀,续做轮不重算已提交组;
-  c 让渡期间本源键库纪元推进,旧轮拿回后收工不覆盖新记录;
-  d 让渡期间别人压实,旧轮重开落新纪元目录(变异:去掉「关写环境再
-    放锁」→ 本用例红)。
+用例 a–h(a 让渡后别的源插队完成,本源统计/证据/原始文件与不让渡
+逐字节相同;b 让渡中被杀,续做轮不重算已提交组;c 让渡期间本源键库
+纪元推进,旧轮拿回后收工不覆盖新记录;d 让渡期间别人压实,旧轮重开
+落新纪元目录;e–h 评审 2170 补:纪元守卫、拿回失败不无锁回写、同进程
+两线程按 token 排除、1800 秒兜底让渡)。
 
 全用 tmp_path,时间当参数传,不读系统时钟;并发用真锁(flock)+
 fork/线程,不私名 patch 被测代码。
@@ -22,10 +21,14 @@ from datetime import datetime, timezone
 from ipdb._hashretention._index import _write_want, exclusive, open_env_read
 from ipdb._hashretention._index import compact as hr_compact
 from ipdb._hashretention._layout import (
-    index_base, read_meta, read_sources, write_meta,
+    index_base, lag_kind, progress_path, read_meta, read_sources,
+    round_owner_alive, write_meta, write_progress,
 )
 from ipdb._hashretention._store import RetentionStore, source_id_for
 from ipdb._sources import _lmdb
+from ipdb._hashretention import catchup_candidates
+from tests.core.test_strkeys import _Ev
+from tests.core.test_hashretention_hook import _commit_store, _seed_src
 
 T1 = datetime(2026, 12, 11, 4, 10, 0, tzinfo=timezone.utc)
 
@@ -104,9 +107,9 @@ def _reference(root):
 
 # ── 用例间公共编排 ──
 # 确定序硬约束:holder 必须先持锁、waiter 的 want 登记必须出现在 holder
-# 的让渡判断点之前。_waiter_waiting 忽略自身 pid(holder 不能看见自己
-# 重拿回时的登记),所以 holder 放 fork 子进程(不同 pid),waiter 留在
-# 父进程;父进程先等「锁文件里出现持锁登记」再起 waiter,holder 的行
+# 的让渡判断点之前。_waiter_waiting 按 token 排除自身(holder 不能看见
+# 自己重拿回时的登记),所以 holder 放 fork 子进程(不同 token),waiter
+# 留在父进程;父进程先等「锁文件里出现持锁登记」再起 waiter,holder 的行
 # 生成器按 _PACE_S 步进,保证第一个让渡判断点落在登记之后。所有等待
 # 都有显式上界(wait_s=10 / join 上限),失败红而不是挂死。
 
@@ -400,6 +403,15 @@ def _child_f(root, ids):
 def test_case_f_reacquire_timeout_no_clobber(tmp_path, monkeypatch):
     monkeypatch.delenv("IP_RADAR_RETENTION_YIELD", raising=False)
     root = tmp_path / "hr"
+    # review-2173 R2-P1:catchup 断言要一个已提交键库的源 a(照
+    # test_hashretention_hook 的「在途跳过」用例形状);IP_RADAR_DATA_DIR
+    # 指 tmp,键库与让渡的 hr root 互不相干。
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    src = _seed_src(tmp_path, "a",
+                    [("md5:" + "a" * 32, _Ev({"classification_type": "c2-server",
+                                              "verdict": "malicious"}))])
+    _commit_store(src)
+    _commit_store(src)                    # 键库纪元 2,从未归档
     ctx = multiprocessing.get_context("fork")
     proc = ctx.Process(target=_child_f, args=(root, list(range(N_GROUPS))))
     proc.start()
@@ -413,8 +425,31 @@ def test_case_f_reacquire_timeout_no_clobber(tmp_path, monkeypatch):
         with exclusive(root, wait_s=_WAIT_S, owner="test-waiter") as lk:
             got.set()
             assert proc.is_alive(), "插队方拿到锁时归档进程已死(不算让渡)"
+            # review-2173 R2-P2-2:waiter 持锁期间先写自己的进度文件——
+            # holder 约在 1s 后走异常收尾,若它不持锁也清,这里写的就被删
+            write_progress(root, {"source": "a", "rows": 1})
             # 持锁超过 holder 的 wait_s=1s → holder 拿回超时 RetentionBusy
             time.sleep(2.5)
+            # review-2173 R2-P1 行为级断言:holder 退出后登记 yielding 仍在,
+            # 截止未到时读面是 yielding。断言必须在收尸(proc.is_alive /
+            # exitcode)之前做——此时 holder 子进程已退但未 waitpid,zombie
+            # 对 psutil 仍可探活,让 round_owner_alive 走「活属主 + yielding」
+            # 这条真路。
+            m2 = read_meta(root)
+            r2 = m2["in_progress"]["a"]
+            assert r2.get("yielding") is True, "让渡后登记没写 yielding"
+            assert isinstance(r2.get("yield_until"), float), "登记没写截止时刻"
+            alive = round_owner_alive(r2)
+            assert alive is True, "holder 子进程已被收尸,探不了活(测试编排问题)"
+            assert lag_kind(keys_epoch=2, archived_epoch=None, lag_age_s=0.0,
+                            in_progress=r2, owner_alive=alive) == "yielding"
+            # 截止已过 → 过期判死:读面 interrupted、补播名单把 a 排回
+            r2["yield_until"] = time.time() - 1.0
+            write_meta(root, m2)
+            assert lag_kind(keys_epoch=2, archived_epoch=None, lag_age_s=0.0,
+                            in_progress=r2,
+                            owner_alive=round_owner_alive(r2)) == "interrupted"
+            assert catchup_candidates([src], root=root) == [src]
             assert proc.is_alive() is False, "holder 该在 wait_s 内超时退出"
             assert lk.held is True
             # holder 失败收尾不得清插队方(自己)的持锁登记
@@ -436,6 +471,9 @@ def test_case_f_reacquire_timeout_no_clobber(tmp_path, monkeypatch):
     meta = read_meta(root)
     assert meta["in_progress"]["a"].get("marker") == "waiter", \
         "无锁回写发生了:插队方锁内写的元数据被旧 meta 覆盖"
+    # review-2173 R2-P2-2:waiter 持锁期间写的进度文件还在 = holder 的
+    # 异常收尾没有不持锁清别人的进度文件
+    assert progress_path(root).exists(), "holder 收尾把插队方的进度文件清了"
 
 
 # ── 用例 g(评审 2170 P1-3):同进程两线程,等锁登记按 token 不被
@@ -543,4 +581,11 @@ def test_case_i_journal_registration_lost_stops_round(tmp_path, monkeypatch):
     th.join(30)
     assert acquired.is_set(), "没发生让渡,用例前提不成立"
     assert proc.exitcode == 0, f"holder 子进程退出码 {proc.exitcode}"
-    assert rep_meta_ok(root), "收工轮没按死哨兵登记"
+    # review-2173 R2-P3-1:登记是别轮的(journal_ok=False)时收工分支不碰
+    # 它——死哨兵不再写,登记保持 yield 点写下的 yielding 态,靠
+    # yield_until 截止时刻自愈。
+    meta = read_meta(root)
+    assert "a" not in meta["sources"], "收工轮写了「已归档」记录"
+    rec = meta["in_progress"]["a"]
+    assert rec.get("yielding") is True, "别轮登记被收工轮改写(P3-1:不碰)"
+    assert rec["round_at"] == 0, "外来改动被收工轮覆盖"

@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import struct
+import time
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -472,6 +473,16 @@ def round_owner_alive(rec) -> bool | None:
     底(设计稿 §3.1(5));psutil 是后端现有依赖(requirements.txt)。"""
     if not isinstance(rec, dict):
         return None
+    # #2170 评审 R2-P1:让渡登记带截止时刻——不持锁时拿回失败、死哨兵
+    # 补写也失败的登记属主是活的(pid = 后端进程),靠截止时刻自愈:
+    # 过期按死处理 → interrupted 告警 + 补播重排。没有 yield_until 的
+    # 旧登记按活着处理,向后兼容。
+    if rec.get("yielding"):
+        yield_until = rec.get("yield_until")
+        if isinstance(yield_until, (int, float)) \
+                and not isinstance(yield_until, bool) \
+                and time.time() > yield_until:
+            return False
     pid = rec.get("pid")
     created = rec.get("pid_created")
     if not isinstance(pid, int) or isinstance(pid, bool) \
