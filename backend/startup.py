@@ -239,14 +239,21 @@ def _ensure_refresh_scheduler() -> None:
         enabled_offline_sources, keys_rebuild_reason, _needs_rebuild_of)
     # P1 T2(票 #154):超龄探测器搭 scheduler 扫描节律(on_scan 只读旁挂,
     # 扫描尾独立兑错);探测器装配统一见 _ensure_ops_detectors。
+    # #2157:同一节律并排挂退役线探测器(只读 + 开条目,不自动停用);
+    # 经模块属性调用,既有测试 patch run_staleness_detector 名字不受影响。
     from ipdb import _ops_detectors
+
+    def _on_scan(sources, now=None):
+        _ops_detectors.run_staleness_detector(sources, now=now)
+        _ops_detectors.run_retire_line_detector(sources, now=now)
+
     interval = int(os.environ.get("IPRADAR_REFRESH_INTERVAL_SEC", "1800"))
     _refresh_scheduler = RefreshScheduler(
         manager=manager,
         enabled_offline_sources=enabled_offline_sources,
         needs_rebuild_of=_needs_rebuild_of,
         interval=interval,
-        on_scan=_ops_detectors.run_staleness_detector,
+        on_scan=_on_scan,
         keys_rebuild_reason_of=keys_rebuild_reason)
     _start_refresh_scheduler_thread(_refresh_scheduler, threading.Event())
     logging.getLogger(__name__).info(
