@@ -818,7 +818,13 @@ class RetentionStore:
                                     # review-2173 R2-P3-2:登记已被 pop 时
                                     # 直接过,不落误导的 ERROR。
                                     rec2 = meta2.get("in_progress", {}).get(source)
-                                    if isinstance(rec2, dict):
+                                    # OCR-2173-1(与 review-2173 R2-P3-1 同口径):
+                                    # wait_s=0 能拿回锁,也可能是持锁方正处在
+                                    # 让渡窗口(登记 yielding、属主活着)——
+                                    # 只碰本轮的登记,别轮活登记与它的进度
+                                    # 文件不许动。
+                                    if isinstance(rec2, dict) \
+                                            and rec2.get("round_at") == round_s:
                                         rec2["pid"] = 0
                                         rec2["pid_created"] = 0.0
                                         write_meta(root, meta2)
