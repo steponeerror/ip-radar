@@ -85,6 +85,10 @@ def collect_sources(family: str) -> list[SourceSpec]:
     attr = "_lmdb_base" if family == "v4" else "_lmdb6_base"
     out: list[SourceSpec] = []
     for s in sorted(_registry.enabled_sources(), key=lambda s: s.name):
+        if family == "v6" and getattr(s, "category", None) == "geo_asn":
+            # v6 只建非地理源表(supervisor 裁定 2026-12-28,R1=a:地理/ASN 源体量大、
+            # 段表裁「该问谁」的价值在威胁面;全源表是探针对照产物,不进生产开关)。
+            continue
         base = getattr(s, attr, None)
         if not base:
             continue
