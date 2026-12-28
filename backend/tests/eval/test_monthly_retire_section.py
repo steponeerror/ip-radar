@@ -5,7 +5,6 @@
 active);表2 = 探针 state.json 探过的源(最近独占率/探测日期,独占率升序)
 + 记分卡冗余度 ≥ 0.9 的补充行。夹具形状照 list_items/_load_state 现产。
 """
-import json
 
 import pytest
 
@@ -123,5 +122,3 @@ def test_render_is_readonly_zero_tree_writes(tmp_path, monkeypatch):
     assert after == snap
 
 
-if __name__ == "__main__":
-    pytest.main([__file__])
