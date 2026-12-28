@@ -9,6 +9,7 @@
 - 键遍历:按键型过滤、逐个产出;
 - 导出互斥:同进程同时只允许一个进入。
 """
+import json
 import sqlite3
 from pathlib import Path
 
@@ -121,6 +122,20 @@ def test_status_missing_bad_and_roundtrip(tmp_path):
     st = ue.read_status(data_dir=tmp_path)
     assert st == {"schema": ue.SCHEMA, "ok": True, "available": True}
     assert not list(d.glob("*.new.*"))
+
+
+def test_read_status_preserves_available_false_from_failure_round(tmp_path):
+    """失败夜编排器写的 available=false 不得被读方翻成 true(F1)。"""
+    d = tmp_path / ue.UNITS_DIRNAME
+    d.mkdir()
+    (d / ue.STATUS_NAME).write_text(json.dumps(
+        {"schema": ue.SCHEMA, "available": False, "table": None,
+         "error": "staging failed"}),
+        encoding="utf-8")
+    st = ue.read_status(data_dir=tmp_path)
+    assert st["available"] is False
+    assert st["table"] is None
+    assert st["error"] == "staging failed"
 
 
 # ── 12. 表清单 ────────────────────────────────────────────
