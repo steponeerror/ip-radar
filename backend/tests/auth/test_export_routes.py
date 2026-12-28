@@ -388,10 +388,22 @@ def test_run_locked_close_after_start_releases_slot():
 
 def test_response_call_releases_slot_when_stream_never_starts():
     """流开始前就出错(或客户端断开、生成器没启动):生成器的
-    finally 不会执行,响应对象 __call__ 的 finally 必须放槽。"""
+    finally 不会执行,响应对象 __call__ 的 finally 必须放槽。
+    R3-3:像上一条一样挂 spy,在测试自己的兜底 finally 之前断言
+    __call__ 路径调过 release——否则删掉 __call__ 的 finally 这条
+    测试会瞎(只有测试的兜底在放槽,照样绿)。"""
     slot = ue.export_slot()
     slot.__enter__()
     rel = export_router._SlotRelease(slot)
+    released_by_call = False
+    orig_release = rel.release
+
+    def spy_release():
+        nonlocal released_by_call
+        released_by_call = True
+        orig_release()
+
+    rel.release = spy_release
     try:
         resp = export_router._SlotStreamingResponse(
             rel, export_router._run_locked(rel, iter(["x"])),
@@ -406,6 +418,8 @@ def test_response_call_releases_slot_when_stream_never_starts():
 
         with pytest.raises(RuntimeError):
             asyncio.run(resp({"type": "http"}, receive, send))
+        # 兜底 finally 之前断言:__call__ 的 finally 真的调过 release
+        assert released_by_call, "__call__ 的 finally 必须放槽(变异探针)"
     finally:
         rel.release()   # 断言失败时也不能把全局槽漏成持有态
     with ue.export_slot():           # 能进 = 槽已放

@@ -1051,5 +1051,6 @@
   "export.keyType.domain": "域名",
   "export.keyType.url": "网址",
   "export.keyType.hash": "哈希",
-  "export.keysDupNote": "同一键在多个源里都有会出多行。"
+  "export.keysDupNote": "同一键在多个源里都有会出多行。",
+  "export.keysPickSource": "至少勾选一个源"
 }

@@ -1051,5 +1051,6 @@
   "export.keyType.domain": "Domain",
   "export.keyType.url": "URL",
   "export.keyType.hash": "Hash",
-  "export.keysDupNote": "A key present in several sources appears once per source."
+  "export.keysDupNote": "A key present in several sources appears once per source.",
+  "export.keysPickSource": "Pick at least one source"
 }

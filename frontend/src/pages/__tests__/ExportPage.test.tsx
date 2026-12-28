@@ -49,6 +49,9 @@ const SOURCES: SourceInfo[] = [
   mkSource({ name: "geo_asn", category: "geo_asn", classification_type: null, private: false }),
   mkSource({ name: "my_priv", category: "threat", classification_type: "malware", private: true }),
   mkSource({ name: "no_class", category: "threat", classification_type: null, private: false }),
+  // R3-1:停用的源后端导出词表不认(/api/sources 会连停用源一起返回),
+  // 页面两个来源清单都必须滤掉
+  mkSource({ name: "disabled_src", category: "threat", classification_type: "malware", private: false, enabled: false, key_types: ["domain", "hash"] }),
 ];
 
 beforeEach(() => {
@@ -340,4 +343,23 @@ it("IP source list excludes geo_asn, private and class-less sources", async () =
   expect(screen.queryByText("geo_asn")).toBeNull();
   expect(screen.queryByText("my_priv")).toBeNull();
   expect(screen.queryByText("no_class")).toBeNull();
+  // R3-1:停用源不出现在 IP 区来源清单
+  expect(screen.queryByText("disabled_src")).toBeNull();
+});
+
+// R3-1:停用源也不出现在键区来源清单(后端 key_source_names 只认启用源)
+it("disabled source is excluded from the keys source list too", async () => {
+  vi.mocked(getExportStatus).mockResolvedValue(STATUS_OK);
+  renderPage();
+  await screen.findByText("Table date: 2026-12-27");
+  expect(within(keysRegion()).queryByText("disabled_src")).toBeNull();
+});
+
+// R3-2:键区零勾选提示是「至少勾选一个源」——键区没有「全部源」开关,
+// 不能复用 IP 区那条叫用户去切开关的提示
+it("keys region shows the pick-a-source hint when nothing is picked", async () => {
+  vi.mocked(getExportStatus).mockResolvedValue(STATUS_OK);
+  renderPage();
+  await screen.findByText("Table date: 2026-12-27");
+  expect(within(keysRegion()).getByText("Pick at least one source")).toBeTruthy();
 });

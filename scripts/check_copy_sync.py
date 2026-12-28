@@ -1394,6 +1394,9 @@ ROSTER: list[dict[str, Any]] = [
             {"path": EN_LOCALE, "policy": "same-key", "key": "export.selfUse"},
             {"path": "backend/ipdb/_units_export.py", "policy": "literal",
              "text": "仅限自用,不要再分发"},
+            # R3-7:英文自用声明也是同一句多处出现,登记 literal 镜像防漂
+            {"path": "backend/ipdb/_units_export.py", "policy": "literal", "from": "en",
+             "text": "personal use only — do not redistribute"},
         ],
     },
     # #2135 U2/U3:无表 404 文案(locale 键 export.noTable 带句号;后端

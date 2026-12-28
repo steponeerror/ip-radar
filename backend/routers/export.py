@@ -297,6 +297,9 @@ def export_status():
                        "404": {"model": ErrorEnvelope,
                                "description": _NO_TABLE_MSG}})
 def export_ips_count(filters: dict = Depends(ip_filters)):
+    # R3-8:与 /keys 不同,/ips 与 /ips/count 的查询参数在进 handler 体
+    # 之前由 FastAPI 解析,所以无表 + 非法参数先回 422 再轮到这里的 404
+    # (三个端点先后不一致是已知例外,与 PR 正文 Tradeoffs 对齐)
     status, path, date = _require_table()
     _geo_gate(status, filters)
     return {"table_date": date, "rows": _count_rows(path, filters)}
@@ -315,6 +318,7 @@ def export_ips_count(filters: dict = Depends(ip_filters)):
 def export_ips(filters: dict = Depends(ip_filters),
                format: str = Query(default="txt",
                                    pattern=r"^(txt|csv)$")):
+    # R3-8:同 /ips/count——参数先被 FastAPI 解析,无表 + 非法参数先 422
     status, path, date = _require_table()
     _geo_gate(status, filters)
     rel = _acquire_slot()
@@ -352,15 +356,19 @@ def export_keys(
     rel = _acquire_slot()
     try:   # 同 export_ips:拿到槽后的同步工作、响应构造抛异常也放槽
         names = sorted(set(sources))   # 算一遍,文件头与遍历共用
-        filters_text = f"key_type={key_type},sources={','.join(sources)}"
+        # R3-4:文件头的来源串用去重排序后的 names,与实际遍历一致
+        filters_text = f"key_type={key_type},sources={','.join(names)}"
+        # R3-5:取一次 now 复用三处,避免跨 UTC 零点时表日期 / 生成时刻 /
+        # 文件名各差一天
+        now = datetime.now(timezone.utc)
         header_lines = ue.header_lines(
-            kind="keys", table_date=_generated_at()[:10],
-            generated_at=_generated_at(), filters_text=filters_text,
+            kind="keys", table_date=now.strftime("%Y-%m-%d"),
+            generated_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            filters_text=filters_text,
             names=names)
-        today = datetime.now(timezone.utc).strftime("%Y%m%d")
         gen = _iter_txt(header_lines, ue.iter_keys(key_type, names))
         return _stream_response(rel, gen, media_type="text/plain; charset=utf-8",
-                                filename=f"ipradar-{key_type}-{today}.txt")
+                                filename=f"ipradar-{key_type}-{now.strftime('%Y%m%d')}.txt")
     except BaseException:
         rel.release()
         raise

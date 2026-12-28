@@ -20,15 +20,16 @@ const EXPORT_CLASSES = [
   "spam", "other",
 ] as const;
 
-// IP 清单的来源 = 威胁类、有判定类别声明、非私源(设计稿 7.2;后端
-// threat_source_names 同一口径)。
+// IP 清单的来源 = 威胁类、有判定类别声明、非私源、启用(设计稿 7.2;
+// 后端 _export_eligible_sources 同一口径:/api/sources 返回全部已发现的源,
+// 停用的源带 enabled:false 也在其中,后端导出词表只认启用的)
 function ipExportSources(sources: SourceInfo[]): SourceInfo[] {
-  return sources.filter((s) => s.category === "threat" && s.classification_type != null && !s.private);
+  return sources.filter((s) => s.enabled && s.category === "threat" && s.classification_type != null && !s.private);
 }
 
-// 键清单的来源 = 非私源、声明带所选键型(后端 key_source_names 同一口径)。
+// 键清单的来源 = 非私源、启用、声明带所选键型(后端 key_source_names 同一口径)
 function keyExportSources(sources: SourceInfo[], keyType: "domain" | "url" | "hash"): SourceInfo[] {
-  return sources.filter((s) => !s.private && (s.key_types ?? []).includes(keyType));
+  return sources.filter((s) => s.enabled && !s.private && (s.key_types ?? []).includes(keyType));
 }
 
 function splitList(text: string): string[] {
@@ -88,7 +89,7 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
   }, []);
 
   const available = status?.available === true;
-  const geoFilled = status?.table?.geo.state === "filled";
+  const geoFilled = status?.table?.geo?.state === "filled";
   // 筛选键(F1):存行数时带上,变了 = 旧行数作废。format 不进键——换格式不需要重数
   const ipFilterKey = JSON.stringify([
     classes, minConfidence, minSources, countryText, asnText,
@@ -110,14 +111,18 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
   });
 
   const onCount = async () => {
+    // R3-6:计数进行中改筛选时,过期请求的失败不能写进新筛选下的红字
+    const key = ipFilterKey;
     setCounting(true);
     setCountEntry(null);
     setCountError(null);
     try {
-      setCountEntry({ key: ipFilterKey, data: await countExportIps(ipFilters()) });
+      setCountEntry({ key, data: await countExportIps(ipFilters()) });
     } catch (e) {
       if (isUnauthorized(e)) { onUnauthorized(); return; }
-      setCountError(e instanceof Error ? e.message : t("export.countFailed"));
+      if (key === ipFilterKey) {
+        setCountError(e instanceof Error ? e.message : t("export.countFailed"));
+      }
     } finally {
       setCounting(false);
     }
@@ -224,7 +229,8 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
               <span className="text-xs text-muted-foreground">{t("export.minConfidence")}</span>
               <input
                 type="number" min={0} max={100} value={minConfidence}
-                onChange={(e) => setMinConfidence(Number(e.target.value))}
+                // R3-6:手敲超范围值钳到 0..100,免得把后端 422 的原始报错当红字显示
+                onChange={(e) => setMinConfidence(Math.min(100, Math.max(0, Number(e.target.value))))}
                 className="w-20 rounded border border-zinc-700 bg-zinc-950 px-2 py-1"
               />
             </label>
@@ -394,7 +400,7 @@ export default function ExportPage({ onUnauthorized }: { onUnauthorized: () => v
             ))}
           </div>
           {pickedKeySources.length === 0 && (
-            <p className="text-xs text-amber-400">{t("admin.keys.sourcesEmptyHint")}</p>
+            <p className="text-xs text-amber-400">{t("export.keysPickSource")}</p>
           )}
           {/* 直链下载;没表或没勾源时禁用(不给 href,浏览器默认行为无从触发;
            * F10:role="link" + tabIndex 让键盘与读屏也能到这颗禁用链) */}
