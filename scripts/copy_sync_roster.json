@@ -2561,5 +2561,45 @@
         "fix": "round-report 测试断言的人话句须随规范文案同步(改句子时两处一起改)"
       }
     ]
+  },
+  {
+    "id": "admin-tab-export-label",
+    "why": "#2135 U3:管理台导出 tab 名(双语 locale)登记防漂",
+    "canonical": {
+      "path": {
+        "$const": "ZH_LOCALE"
+      },
+      "key": "admin.tab.export"
+    },
+    "mirrors": [
+      {
+        "path": {
+          "$const": "EN_LOCALE"
+        },
+        "policy": "same-key",
+        "key": "admin.tab.export"
+      }
+    ],
+    "note": "#2135 U3:导出 tab 名(locale 键 admin.tab.export;手册面归 U4,此处只登双语 locale)。"
+  },
+  {
+    "id": "admin-export-self-use",
+    "why": "#2135 U3:导出页自用声明(双语 locale;后端文件头镜像待 U1a 合入后补)",
+    "canonical": {
+      "path": {
+        "$const": "ZH_LOCALE"
+      },
+      "key": "export.selfUse"
+    },
+    "mirrors": [
+      {
+        "path": {
+          "$const": "EN_LOCALE"
+        },
+        "policy": "same-key",
+        "key": "export.selfUse"
+      }
+    ],
+    "note": "#2135 U3:「仅限自用,不要再分发」页面声明(locale 键 export.selfUse;后端导出文件头同句在 backend/ipdb/_units_export.py,该文件属 U1a 分支,待其合入后补登记镜像落点)。"
   }
 ]
