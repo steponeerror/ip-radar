@@ -454,8 +454,8 @@ test("老报告字节不变:writeRoundReport 只写本轮件名,不动既有 pac
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-// ── 哈希留档上次归档失败行(#1046 H5):over_24h 非空 →「这轮查了什么」加一行;空 → 不加行(别刷屏)──
-test("「这轮查了什么」:哈希留档上次归档失败超 24 小时写一行;无登记不加行(#1046 H5)", () => {
+// ── 哈希留档落后行(#1046 H5):over_24h 非空 →「这轮查了什么」加一行;空 → 不加行(别刷屏)──
+test("「这轮查了什么」:哈希留档落后超 24 小时写一行;无登记不加行(#1046 H5)", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-ret-lag-"));
   try {
     fs.writeFileSync(path.join(dir, "gates.json"), JSON.stringify({ records: [] }));
@@ -470,7 +470,7 @@ test("「这轮查了什么」:哈希留档上次归档失败超 24 小时写一
       roundId: "2026-12-05-1900-health", type: "health", engine: "pipeline-v2",
       ctx: { dir, usage: USAGE_H, state: { stages: [], monthly_admission: null }, envelope: null }, stages: [],
     });
-    assert.ok(!rep0.includes("哈希留档上次归档失败"), "无归档失败登记不写行(别刷屏)");
+    assert.ok(!rep0.includes("哈希留档上次归档失败"), "无落后登记不写行(别刷屏)");
     // 两条超 24 小时登记:加一行,源名如实列 + 最老登记时刻
     fs.writeFileSync(path.join(dir, "01-probe-summary.json"), JSON.stringify({
       urls_n: 5, buckets: {},

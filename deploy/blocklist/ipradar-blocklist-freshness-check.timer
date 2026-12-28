@@ -1,0 +1,16 @@
+# 每天 23:30 UTC 查一次扫描轮断更(#2135 U1b)。读的是上一轮收尾时写的
+# status;今晚那轮此刻还在跑(扫描 + geo 预算约 99–114 + 90 分钟,收尾
+# 在次日 00:40–00:55 前后)——当晚 23:30 之后的失败要等次日才报。
+# R1 量完后考虑把 timer 挪到 ≥ 01:30 UTC(要所有者点头)。
+# 安装:拷到 /etc/systemd/system/ 后 systemctl daemon-reload
+#   && systemctl enable --now ipradar-blocklist-freshness-check.timer
+[Unit]
+Description=ipradar blocklist freshness check timer (23:30 UTC)
+
+[Timer]
+OnCalendar=*-*-* 23:30:00 UTC
+Persistent=true
+Unit=ipradar-blocklist-freshness-check.service
+
+[Install]
+WantedBy=timers.target

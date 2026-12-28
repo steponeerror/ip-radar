@@ -1910,12 +1910,13 @@ def _add_fake_source(root, *, reliability=True):
 
 
 def _stale_pins(root):
-    """只把钉改旧、登记表不动:冒烟钉 99→98,两张快照各删最后一行
+    """只把钉改旧、登记表不动:冒烟钉 98→97(2026-12-28 撤源 #1802,
+    真仓计数 99→98,本helper 同步下移一位),两张快照各删最后一行
     (threatdefence,含行尾注释)。"""
     p = root / _SMOKE_REL
     t = p.read_text(encoding="utf-8")
-    p.write_text(t.replace("assert len(sources) == 99",
-                           "assert len(sources) == 98"), encoding="utf-8")
+    p.write_text(t.replace("assert len(sources) == 98",
+                           "assert len(sources) == 97"), encoding="utf-8")
     p = root / _SNAP_REL
     t = p.read_text(encoding="utf-8")
     t = re.sub(r'\n    "threatdefence": "[^"]*",[^\n]*', "", t, count=1)
@@ -1935,7 +1936,7 @@ def test_pins_stale_red_three_sentences(tmp_path, capsys):
     _add_fake_source(root)
     assert csc.main(["--root", str(root)]) == 1
     out = capsys.readouterr().out
-    assert f"发现冒烟计数钉 {_SMOKE_REL} 写 99,登记表派生 100" in out, out[-1500:]
+    assert f"发现冒烟计数钉 {_SMOKE_REL} 写 98,登记表派生 99" in out, out[-1500:]
     assert "metadata 快照 OLD_CATEGORIES 缺 1 行:zz_new_src" in out
     assert "metadata 快照 OLD_RELIABILITY 缺 1 行:zz_new_src" in out
     assert ("跑 python3 scripts/check_source_counts.py --fix 可补计数与成员行;"
@@ -1954,14 +1955,14 @@ def test_pins_fix_writes_count_and_rows_only(tmp_path, capsys):
     before = _tree_bytes(root)
     rc = csc.main(["--fix", "--root", str(root)])
     out = capsys.readouterr().out
-    assert "FIX 发现冒烟计数钉 99→100(" in out, out[-2000:]
+    assert "FIX 发现冒烟计数钉 98→99(" in out, out[-2000:]
     assert "FIX metadata 快照 OLD_CATEGORIES 插入 zz_new_src(" in out
     assert "FIX metadata 快照 OLD_RELIABILITY 插入 zz_new_src(" in out
     smoke_after = (root / _SMOKE_REL).read_text(encoding="utf-8")
-    assert "assert len(sources) == 100" in smoke_after
+    assert "assert len(sources) == 99" in smoke_after
     after_line = next(l for l in smoke_after.splitlines()
                       if "assert len(sources) ==" in l)
-    assert after_line.replace("100", "99") == smoke_before_line, "注释须逐字不动"
+    assert after_line.replace("99", "98") == smoke_before_line, "注释须逐字不动"
     snap = (root / _SNAP_REL).read_text(encoding="utf-8")
     assert '    "zz_new_src": "threat",\n' in snap
     assert '    "zz_new_src": 0.9,\n' in snap
@@ -1996,13 +1997,13 @@ def test_pins_fix_ignores_comment_wording(tmp_path, capsys):
     _stale_pins(root)
     p = root / _SMOKE_REL
     t = p.read_text(encoding="utf-8")
-    t = re.sub(r"assert len\(sources\) == 98.*",
-               "assert len(sources) == 98          # 完全另写的一句注释",
+    t = re.sub(r"assert len\(sources\) == 97.*",
+               "assert len(sources) == 97          # 完全另写的一句注释",
                t, count=1)
     p.write_text(t, encoding="utf-8")
     assert csc.main(["--fix", "--root", str(root)]) == 0
     after = p.read_text(encoding="utf-8")
-    assert "assert len(sources) == 99" in after
+    assert "assert len(sources) == 98" in after
     assert "完全另写的一句注释" in after
 
 
@@ -2019,9 +2020,9 @@ def test_pins_anchor_broken_writes_nothing(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "钉面认不出:" in out
     assert "钉面无法改写,钉文件一处没写:钉面认不出:" in out
-    assert "assert len(sources) == 98" in (root / _SMOKE_REL).read_text(encoding="utf-8")
+    assert "assert len(sources) == 97" in (root / _SMOKE_REL).read_text(encoding="utf-8")
     smoke = (root / _SMOKE_REL).read_text(encoding="utf-8")
-    assert "assert len(sources) == 98" in smoke, "冒烟计数也不许写"
+    assert "assert len(sources) == 97" in smoke, "冒烟计数也不许写"
     assert p.read_bytes() == snap_before
 
 
@@ -2045,7 +2046,7 @@ def test_pins_underivable_row_not_written(tmp_path, capsys):
     out = capsys.readouterr().out
     assert ("钉面无法派生:zz_new_src 的 reliability 不是类体或声明顶层的"
             "字面量") in out, out[-2000:]
-    assert "assert len(sources) == 100" in (root / _SMOKE_REL).read_text(encoding="utf-8")
+    assert "assert len(sources) == 99" in (root / _SMOKE_REL).read_text(encoding="utf-8")
     snap = (root / _SNAP_REL).read_text(encoding="utf-8")
     assert '    "zz_new_src": "threat",\n' in snap
     assert '"zz_new_src": 0.9' not in snap
@@ -2071,7 +2072,7 @@ def test_pins_value_and_extra_rows_manual_only(tmp_path, capsys):
     assert '"ipinfo_lite": 0.5' in after, "值的变化不许机器改回"
     assert '    "ghost_src": "threat",\n' in after, "撤源行不许机器删"
     smoke = (root / _SMOKE_REL).read_text(encoding="utf-8")
-    assert "assert len(sources) == 99" in smoke, "计数照补"
+    assert "assert len(sources) == 98" in smoke, "计数照补"
     m = re.search(r"FIX — 改写 \d+ 处;人手待办 (\d+) 处", out)
     manual_n = len(re.findall(r"^\[source-counts\] \[人手\] ", out, re.M))
     assert m and int(m.group(1)) == manual_n, (m.group(1) if m else None, manual_n)
@@ -2106,10 +2107,12 @@ def _fake_noise_source(root, *, noise=True):
 
 
 def _delete_two_roster_names(text):
-    """把 myip_ms 与 tweetfeed 从申报名单集合里撤掉(造「缺 2 名」;
-    只碰集合行,docstring 里的斜杠连写不匹配)。"""
-    text = text.replace('"phishing_database", "myip_ms", "cps_collected_iocs"',
-                        '"phishing_database", "cps_collected_iocs"')
+    """把 phishing_database 与 tweetfeed 从申报名单集合里撤掉(造「缺 2 名」;
+    只碰集合行,docstring 里的斜杠连写不匹配。myip_ms 原在本测试的删名对,
+    2026-12-28 随撤源 #1802 换成 phishing_database——名单以真文件
+    tests/sources/test_infra_noise_filter.py 的现行为准)。"""
+    text = text.replace('"phishing_database", "cps_collected_iocs"',
+                        '"cps_collected_iocs"')
     return text.replace('"tweetfeed", "dataplane"', '"dataplane"')
 
 
@@ -2137,7 +2140,7 @@ def test_declarers_stale_red_fix_inserts_name(tmp_path, capsys):
                          if l.startswith('        "codelake_hashes"'))
     assert inserted in after.split(codelake_line, 1)[1], "插在 codelake_hashes 行之后"
     assert "# phishdestroy 出列" in after.split(inserted, 1)[1], "插在出列注释之前"
-    assert "assert len(sources) == 100" in (root / _SMOKE_REL).read_text(encoding="utf-8")
+    assert "assert len(sources) == 99" in (root / _SMOKE_REL).read_text(encoding="utf-8")
     assert '    "zz_new_src": "threat",\n' in (root / _SNAP_REL).read_text(encoding="utf-8")
 
 
@@ -2188,11 +2191,11 @@ def test_declarers_fix_two_names_sorted_byte_exact(tmp_path, capsys):
     p.write_text(head + codelake_line + tail, encoding="utf-8")
     assert csc.main(["--fix", "--root", str(root)]) == 0
     out = capsys.readouterr().out
-    for n in ("myip_ms", "tweetfeed"):
+    for n in ("phishing_database", "tweetfeed"):
         assert f"FIX infra_noise_filter 申报名单 插入 {n}(" in out
         assert f"申报名单新增 {n}:行尾评审票号待补" in out
     inserted = "".join(
-        f'        "{n}",{_FIX_INSERT_TAIL}\n' for n in ("myip_ms", "tweetfeed"))
+        f'        "{n}",{_FIX_INSERT_TAIL}\n' for n in ("phishing_database", "tweetfeed"))
     assert tail.startswith("\n")
     assert p.read_text(encoding="utf-8") == (
         head + codelake_line + "\n" + inserted + tail[1:])

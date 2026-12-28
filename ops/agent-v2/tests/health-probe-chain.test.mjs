@@ -226,7 +226,7 @@ test("v2 全链 PROBE→CLOSE(run-health.mjs 子进程):工件形状/gates 十�
   }
 });
 
-// ── 哈希留档落后读数(#1046 H5)──
+// ── 哈希留档归档失败登记读数(#1046 H5)──
 // retentionLagReading = steps.mjs 导出的纯函数(PROBE 步内调用;OPS_DATA_DIR
 // 侧 cron 已设 deploy/ops-cron-v2.sh:80)。报告行装配由 round-report.test.mjs 钉。
 const { retentionLagReading } = await import(

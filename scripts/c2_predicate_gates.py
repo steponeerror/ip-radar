@@ -39,6 +39,8 @@ sys.path.insert(0, str(ROOT / "backend"))
 import ipdb._sources._lmdb as lm                       # noqa: E402
 
 SOURCES = [                                            # (模块, 类, raw 文件名)
+    # 2026-12-28 撤源 myip_ms(#1802):本腿 import 必 ModuleNotFoundError——
+    # 一次性历史闸仅留档,不再运行(同 ziyadnz 腿口径)。
     ("ipdb._sources.myip_ms", "MyipMsSource", "myip_ms"),
     # 2026-12-02 撤源 ziyadnz(#759):本腿 import 必 ModuleNotFoundError——
     # 一次性历史闸仅留档,不再运行(见文件头注)。
