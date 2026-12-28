@@ -136,3 +136,97 @@ def test_list_tables_only_valid_names_newest_first(tmp_path):
 
 def test_list_tables_missing_dir_empty(tmp_path):
     assert ue.list_tables(data_dir=tmp_path) == []
+
+
+# ── 2. 缺省查询 ───────────────────────────────────────────
+
+def test_build_ip_query_defaults():
+    where, order, params = ue.build_ip_query(_filters())
+    assert "verdict = 'malicious'" in where
+    assert order == "source_count DESC, confidence DESC, ip"
+    assert "is_cidr" not in where      # include_cidr 缺省真 → 不加网段条件
+    assert "LIKE" not in where         # 没选类别/来源 → 不加 LIKE
+    assert params == []
+
+
+# ── 3. 分号补齐防前缀误中 ─────────────────────────────────
+
+def test_class_filter_requires_full_segment_match(tmp_path):
+    path = _make_table(tmp_path, [ROW_MALWARE_US])   # classes='malware-distribution'
+    hit = list(ue.iter_ip_rows(path, _filters(classes={"malware-distribution"})))
+    miss = list(ue.iter_ip_rows(path, _filters(classes={"malware"})))
+    assert [r[0] for r in hit] == ["2.2.2.2"]
+    assert miss == []                 # 裸 LIKE '%malware%' 会误中这条
+
+
+# ── 4. 逐条件一条 ─────────────────────────────────────────
+
+def test_each_filter_condition_hits_expected_rows(tmp_path):
+    path = _make_table(tmp_path, SIX_ROWS)
+
+    def ips(**over):
+        return {r[0] for r in ue.iter_ip_rows(path, _filters(**over))}
+
+    assert ips(min_confidence=80) == {"2.2.2.2"}
+    assert ips(min_sources=2) == {"2.2.2.2", "2001:db8::1", "10.0.0.0/24"}
+    assert ips(sources={"beta"}) == {"2.2.2.2", "2001:db8::1"}
+    assert ips(countries={"US"}) == {"2.2.2.2"}
+    assert ips(asns={"64513"}) == {"2.2.2.2"}
+    assert ips(family="6") == {"2001:db8::1"}
+    full = ips()
+    assert "10.0.0.0/24" in full
+    assert "10.0.0.0/24" not in ips(include_cidr=False)
+    assert "3.3.3.3" not in full       # 可疑行永远不进(固定 verdict 条件)
+
+
+# ── 5. 注入:请求值只进 params ────────────────────────────
+
+def test_filter_values_never_reach_sql_text(tmp_path):
+    evil = "x'); DROP TABLE units;--"
+    path = _make_table(tmp_path, SIX_ROWS)
+    where, _order, params = ue.build_ip_query(_filters(classes={evil}))
+    assert "DROP" not in where
+    assert any(evil in p for p in params)   # 值只进 params(LIKE 模式外围补 %)
+    # 真库上照常执行,表还在
+    assert len(list(ue.iter_ip_rows(path, _filters(classes={evil})))) == 0
+    conn = ue.open_table_ro(path)
+    assert conn.execute("SELECT COUNT(*) FROM units").fetchone()[0] == 6
+    conn.close()
+
+
+# ── 6. 流式分批 ───────────────────────────────────────────
+
+def test_iter_ip_rows_fetches_in_batches(tmp_path, monkeypatch):
+    calls = []
+
+    class _FakeCursor:
+        def __init__(self, rows):
+            self._rows = rows
+            self._pos = 0
+
+        def fetchmany(self, n):
+            calls.append(n)
+            batch = self._rows[self._pos:self._pos + n]
+            self._pos += len(batch)
+            return batch
+
+    class _FakeConn:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def execute(self, sql, params=()):
+            return _FakeCursor(self._rows)
+
+        def close(self):
+            pass
+
+    rows = [(f"10.0.0.{i}", 0, 0, "d", "d", "malicious", 50,
+             "scanner", "a", 1, None, None) for i in range(5)]
+    monkeypatch.setattr(ue, "open_table_ro",
+                        lambda p: _FakeConn(rows))
+    out = list(ue.iter_ip_rows(Path("/unused"), _filters(), batch_rows=2))
+    assert len(out) == 5
+    # 每次取的批不超 2;三次带数据,末次空批告诉生成器停下
+    assert calls == [2, 2, 2, 2]
+    assert max(calls) <= 2
+    assert out[-1][0] == "10.0.0.4"
