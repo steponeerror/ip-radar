@@ -594,7 +594,13 @@ def test_stage_keys_heap_peak_bounded_with_streaming(tmp_path):
     读数 25.8 / 61.5 / 84.0 MiB(2026-12-16),同进程量出来抖过界线;
     干净进程单跑稳定 19.5 MiB ×3,子进程隔离后与前置负载解耦,
     界线不必放宽。子进程跑法先例:test_eval_cli_json.py
-    (subprocess.run + sys.executable + cwd=backend)。"""
+    (subprocess.run + sys.executable + cwd=backend)。
+
+    子进程超时 600 秒的依据(#2055 卡 4 U11 收尾):超时是量具的,
+    不是被测代码的——读数从没越线(单跑 19.5 MiB ×3)。带前置负载时
+    子进程启动与探针运行被拖慢,十轮实测带负载 106–195 秒(第 6、9、
+    10 轮撞过写死的 120 秒超时假红)、空载 23 秒、单独跑 16 秒。
+    出处:docs/reports/2026-12-25-batch-day2/impl-card4-u11.md。"""
     import os
     import subprocess
     import sys
@@ -604,7 +610,7 @@ def test_stage_keys_heap_peak_bounded_with_streaming(tmp_path):
     proc = subprocess.run(
         [sys.executable, "-c", _HEAP_PROBE_CHILD, core_dir, str(tmp_path),
          "uniform"],
-        cwd=str(backend_dir), capture_output=True, text=True, timeout=120,
+        cwd=str(backend_dir), capture_output=True, text=True, timeout=600,
         env=os.environ.copy())
     assert proc.returncode == 0, proc.stderr[-2000:]
     peak_mib = float(proc.stdout.strip().splitlines()[-1])
@@ -617,7 +623,7 @@ def test_stage_keys_heap_peak_bounded_with_streaming(tmp_path):
     proc = subprocess.run(
         [sys.executable, "-c", _HEAP_PROBE_CHILD, core_dir, str(tmp_path),
          "distinct"],
-        cwd=str(backend_dir), capture_output=True, text=True, timeout=120,
+        cwd=str(backend_dir), capture_output=True, text=True, timeout=600,
         env=os.environ.copy())
     assert proc.returncode == 0, proc.stderr[-2000:]
     peak_mib = float(proc.stdout.strip().splitlines()[-1])
