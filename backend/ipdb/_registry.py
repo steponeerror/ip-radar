@@ -1886,34 +1886,6 @@ class Registry:
             cache[ck] = hit
         return hit[0] == entry
 
-    def related_objects(self, result: dict, *,
-                        allowed_sources: frozenset[str] | None = None) -> list[dict]:
-        """关联对象查询(#1017 B2,镜像 lookup_key 的形状):把 result
-        ["classifications"] 里每个分类的 details 摊平成证据行表,只问声明了
-        has_related_objects 的源(和 lookup_key 只问 has_keys 同一形状),
-        且只把 source 等于该源名字的行交给 source.related_objects;各源
-        结果接在总列表后面。allowed_sources 语义与 lookup_key 相同(None =
-        全部启用源,集合 = 白名单)。某源抛异常记 warning 跳过不抛 ——
-        查询不能因为关系查不出来而失败;计分路径(collect/fuse/ingest)
-        不经过这里,关系只展示、不参与判定(所有者已定)。"""
-        out: list[dict] = []
-        for source in self.enabled_sources():
-            if allowed_sources is not None and source.name not in allowed_sources:
-                continue
-            if not getattr(source, "has_related_objects", False):
-                continue
-            details = [d
-                       for ca in (result.get("classifications") or {}).values()
-                       for d in (ca.get("details") or [])
-                       if d.get("source") == source.name]
-            if not details:
-                continue      # 没有本源证据行不白调(省一次函数调用)
-            try:
-                out.extend(source.related_objects(details))
-            except Exception as e:
-                logger.warning(f"{source.name} related_objects failed: {e}")
-                continue
-        return out
     def fuse(self, inp: LookupInput, *, asof: float | None = None) -> LookupResult:
         """只融合段(#444 拆分):吃取数面容器,产出与拆分前 lookup() 逐字节
         相同的 LookupResult。函数体自 context 组装到 return 原样搬自
@@ -2499,10 +2471,10 @@ def rescan_data_sources() -> dict:
                 "not_applied_reason": None, "files": files}
 
 
-# --- UpdateManager (Task 7) ---
-# _tasks.py imports only from _sources._download (not _registry), so no
-# circular import. resolve_source/lock_for 绑缺省实例的绑定方法(#556 9b,
-# 与 9a 绑模块函数本体等价)。
+# --- UpdateManager 转出口 ---
+# UpdateManager 类本身在 _tasks.py;这里 re-export 给
+# `from ipdb._registry import UpdateManager` 的旧调用方。_tasks.py 只从
+# _sources._download 导入(不经 _registry),无循环导入。
 from ._tasks import UpdateManager
 from ._memory_valve import MemoryValve, initial_capacity
 import psutil as _psutil
