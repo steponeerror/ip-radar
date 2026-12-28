@@ -23,8 +23,10 @@ from ipdb._hashretention._layout import (
     fmt_round,
     lag_kind,
     lag_path,
+    progress_suffix,
     read_lag,
     read_meta,
+    read_progress,
     record_lag,
     round_age_s,
     round_owner_alive,
@@ -223,7 +225,26 @@ _seed_stop: threading.Event | None = None
 _seed_thread: threading.Thread | None = None
 
 
+def _seed_heartbeat_sink(msg: str) -> None:
+    """#2163:播种线程的 heartbeat_stage 日志出口——无出口时它整个是
+    no-op(#1992 缺口:大源归档十几小时零日志零进度)。进度记录由
+    apply_round 同节奏写进 progress.json;显式 root(测试)下的进度不在
+    缺省目录,退回裸 STAGE 行。子进程车道自己在 set_stage_sink 覆盖,
+    行为不变。"""
+    try:
+        rec = read_progress(default_root())
+    except Exception:                # noqa: BLE001 — 读坏了退裸行
+        rec = None
+    if rec is not None:
+        _log.info("hash retention archive progress: source=%s archived=%s "
+                  "skipped=%s", rec.get("source"), rec.get("archived_rows"),
+                  rec.get("skipped_rows"))
+    else:
+        _log.info("hash retention archive heartbeat: %s", msg)
+
+
 def _seed_worker(name, stop_event: threading.Event, sources, root) -> None:
+    prev_sink = _lmdb.set_stage_sink(_seed_heartbeat_sink)
     try:
         seed_unarchived_sources(sources=sources, root=root,
                                 stop_event=stop_event)
@@ -232,6 +253,7 @@ def _seed_worker(name, stop_event: threading.Event, sources, root) -> None:
         # 的未捕获异常打红无关用例;播种失败不挡启动,下轮重建补课。
         _log.exception("hash-retention startup seed failed")
     finally:
+        _lmdb.set_stage_sink(prev_sink)
         _background.unregister(name)
 
 
@@ -404,7 +426,10 @@ def _lag_warning_line_impl(sources, *, root, now) -> str | None:
                 f"始于 {journal.get('round_at')})")
         elif kind == "long_running":
             age = round_age_s(st.in_progress, now_dt)
-            too_long.append(f"{st.source}(已 {_fmt_hours(age)} 小时)")
+            line = f"{st.source}(已 {_fmt_hours(age)} 小时)"
+            # #2163:进度段(无进度文件 = 空串,行与改动前逐字相同)。
+            line += progress_suffix(target_root, st.source)
+            too_long.append(line)
         elif kind == "anomaly":
             anomaly.append(
                 f"{st.source}(键库 {st.keys_epoch}, 留档 {st.archived_epoch})")
