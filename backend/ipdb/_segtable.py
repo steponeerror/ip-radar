@@ -574,12 +574,18 @@ logger = logging.getLogger(__name__)
 
 # 去抖与最长等待(秒),所有者裁决 R2=a(checkpoint-2150.md): 10 分钟内
 # 又有源完成就顺延,自首个待刷新起最长不超过 30 分钟。失败重试也限到这个
-# 节奏(持续失败最多每 10 分钟一次)。进程重启计时全丢(集合与计时都在
+# 节奏(通常持续失败最多每 10 分钟一次;若单次建表超过 20 分钟且期间又有
+# 新终态把窗口起点定得更早,重试间隔会被压到 10 分钟以内,最坏约 1 分钟
+# ——OCR-2177-2,不动语义只如实措辞)。进程重启计时全丢(集合与计时都在
 # 内存):重启前完成、未建进表的源要等下一次终态重新计时,可接受。
 _REBUILD_DEBOUNCE_S = 600.0
 _REBUILD_MAX_WAIT_S = 1800.0
 # 轮询步长(计时等待、阀门等待、子进程轮询共用)。
 _POLL_S = 1.0
+# 关停感知步长(等阀门 + 建表子进程轮询):startup.lifespan 的关停总时限
+# 5 秒按条均分给 _background 每一条,检测延迟必须远小于单条预算,1 秒的
+# _POLL_S 会让建表中关停大概率报「没停下」(评审 R5),收窄到 0.1 秒。
+_SHUTDOWN_STEP_S = 0.1
 
 # 公开测试缝(#2131 同口径:私名补丁基线闸禁 monkeypatch 私名,测试换
 # 计时参数 / 建表桩 / 阀门一律 setattr 到这几个公开名;生产路径只读,
@@ -605,11 +611,6 @@ _timer_thread: threading.Thread | None = None
 # 间隔),留几个旧 mmap 的代价可忽略。
 _view_lock = threading.Lock()
 _views: dict[str, tuple] = {}
-
-# family -> 最近一次成功建表的 monotonic 时刻(可观测性;去抖不靠它,
-# 靠上面的待刷新窗口)。
-_last_built: dict[str, float] = {f: 0.0 for f in _FAMILIES}
-
 
 def ptrs(root: Path | None = None) -> dict:
     """两族段表当前 .ptr 纪元(没建过 → None);批池指纹与保温用。"""
@@ -691,9 +692,10 @@ SPAWN_BUILD = _spawn_build
 
 
 def _requeue_retry(family: str) -> None:
-    """失败 / 被打断的族放回待刷新(评审 F1 改法 6):重试限到去抖节奏,
-    持续失败最多每 10 分钟一次;_pending_since 已在则不动,30 分钟上限照旧
-    (窗口不因失败重置)。"""
+    """失败 / 被打断的族放回待刷新(评审 F1 改法 6):重试限到去抖节奏
+    (通常持续失败最多每 10 分钟一次;建表超 20 分钟且期间有新终态时可被
+    压到 10 分钟以内,最坏约 1 分钟——OCR-2177-2,如实措辞不改语义);
+    _pending_since 已在则不动,30 分钟上限照旧(窗口不因失败重置)。"""
     now = time.monotonic()
     global _pending_since, _debounce_deadline
     with _pending_lock:
@@ -709,17 +711,20 @@ def _build_family_now(family: str, root: Path, stop_ev: threading.Event,
     """到点建一个族(评审 F1 改法 6 / F2 / F4):先等内存阀门(容量不足就
     stop_ev 轮询等待,不丢弃——生产机阀门容量 1,钩子时点本任务还占着槽,
     永远不放行,所以等必须发生在这里而不是登记时点),再起子进程并轮询
-    (可中断、有墙钟上限)。rc = 0 → 推进 _last_built、换视图、保温收尾、
-    清重试标记;rc ≠ 0 / 被停 / 超时 → 旧表原样(ptr 未动),族放回待刷新
-    按去抖节奏重试。finally 里 on_finish 之后 notify_valve_changed(F6:
-    释放的槽要让被压住的源 worker 重新评估,不等下一次入队或 30 分钟扫描)。
-    返回是否成功。_spawn / _valve / manager 仅供测试注入(缺省走生产路径)。"""
+    (可中断、有墙钟上限;循环用 communicate(timeout=步长) 持续排空管道,
+    评审 R2 / OCR-2177-1:只 poll 不读会让子进程撞满 64 KiB 管道缓冲后卡
+    在 write,被超时 terminate 再 requeue 再撞)。rc = 0 → 换视图、保温
+    收尾、清重试标记;rc ≠ 0 / 被停 / 超时 → 旧表原样(ptr 未动),族放回
+    待刷新按去抖节奏重试。finally 里 on_finish 之后 notify_valve_changed
+    (F6:释放的槽要让被压住的源 worker 重新评估,不等下一次入队或
+    30 分钟扫描)。返回是否成功。_spawn / _valve / manager 仅供测试注入
+    (缺省走生产路径)。"""
     if manager is None:
         manager = _get_manager()
     acquired = False
     try:
         valve = _valve if _valve is not None else GET_VALVE()
-        poll_s = TUNING["poll_s"]
+        step_s = _SHUTDOWN_STEP_S
         max_wait_s = TUNING["max_wait_s"]
         if valve is not None:
             waited = False
@@ -727,7 +732,7 @@ def _build_family_now(family: str, root: Path, stop_ev: threading.Event,
                 if not waited:
                     logger.info("segtable %s: waiting for memory valve", family)
                     waited = True
-                if stop_ev.wait(poll_s):
+                if stop_ev.wait(step_s):
                     logger.info("segtable %s: build cancelled at shutdown (valve wait)",
                                 family)
                     return False
@@ -735,15 +740,23 @@ def _build_family_now(family: str, root: Path, stop_ev: threading.Event,
         proc = (_spawn or SPAWN_BUILD)(family, root)
         deadline = time.monotonic() + max_wait_s
         interrupted = False
-        while proc.poll() is None:
-            if stop_ev.wait(poll_s):
+        timed_out = False
+        out = b""
+        while True:
+            try:
+                # communicate 持续排空管道(评审 R2);步长用关停感知步长。
+                res = proc.communicate(timeout=step_s)
+                out = (res[0] if isinstance(res, tuple) else res) or b""
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if stop_ev.is_set():
                 interrupted = True
                 logger.info("segtable %s: build interrupted at shutdown", family)
                 break
             if time.monotonic() > deadline:
                 interrupted = True
-                logger.warning("segtable %s: build timed out after %.0f s; old table kept",
-                               family, max_wait_s)
+                timed_out = True
                 break
         if interrupted:
             proc.terminate()
@@ -751,16 +764,21 @@ def _build_family_now(family: str, root: Path, stop_ev: threading.Event,
                 proc.wait(10)
             except Exception:
                 proc.kill()
+            try:
+                # 补一次 communicate 取日志尾(评审 R2:超时 / 打断也要有尾)。
+                res = proc.communicate(timeout=10)
+                extra = (res[0] if isinstance(res, tuple) else res) or b""
+                if extra:
+                    out = extra
+            except Exception:
+                pass
+            tail = (out or b"")[-400:].decode(errors="replace").strip()
+            if timed_out:
+                logger.warning("segtable %s: build timed out after %.0f s; old table kept: %s",
+                               family, max_wait_s, tail)
             _requeue_retry(family)
             return False
-        out = b""
-        try:
-            if proc.stdout is not None:
-                out = proc.stdout.read() or b""
-        except Exception:
-            pass
         if proc.returncode == 0:
-            _last_built[family] = time.monotonic()
             try:
                 get_view(family, root)   # 原子换视图;开关关 / 读失败只日志
             except Exception:
@@ -810,10 +828,10 @@ def _ensure_timer_locked() -> None:
     if t is not None and t.is_alive():
         return
     _timer_stop.clear()
-    t = threading.Thread(target=_timer_loop, args=(_timer_stop,),
+    name = _background.unique_name("segtable-timer")
+    t = threading.Thread(target=_timer_loop, args=(_timer_stop, name),
                          name="segtable-timer", daemon=True)
     _timer_thread = t
-    name = _background.unique_name("segtable-timer")
     _background.register(name, _timer_stop.set,
                          lambda limit: _background.join_thread(t, limit))
     try:
@@ -825,7 +843,8 @@ def _ensure_timer_locked() -> None:
         raise
 
 
-def _timer_loop(stop_ev: threading.Event) -> None:
+def _timer_loop(stop_ev: threading.Event,
+                reg_name: str | None = None) -> None:
     """计时线程(评审 F1 改法 4):每 _POLL_S 醒一次,待刷新窗到点
     (min(去抖截止, 首个待刷新 + 最长等待))就串行建两族。到点先锁内
     快照并清空集合;此后新登记重开一窗,不丢。清旗放在读截止之后:期间的
@@ -866,6 +885,14 @@ def _timer_loop(stop_ev: threading.Event) -> None:
     finally:
         global _timer_thread
         _timer_thread = None
+        # 注销登记(评审 R4,照 MemoryValve.start_sampler 的 finally 写法):
+        # 不注销的话再起时 unique_name 给新名,旧条留着到关停才清。
+        if reg_name is not None:
+            try:
+                from ipdb import _background
+                _background.unregister(reg_name)
+            except Exception:
+                pass
 
 
 def on_task_terminal(task: dict) -> None:

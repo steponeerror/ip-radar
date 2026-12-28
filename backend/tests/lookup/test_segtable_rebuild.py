@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import io
 import ipaddress
+import subprocess
+import sys
 import threading
 import time
 
@@ -56,7 +58,6 @@ def v4_root(tmp_path):
 def reset_state(monkeypatch):
     """登记 / 计时状态复位 + 收尾停计时线程、清 _background 里的 segtable 名字。"""
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
-    st._last_built.update({f: 0.0 for f in st._FAMILIES})
     st._views.clear()
     _clear_pending()
     yield
@@ -109,6 +110,14 @@ class _FakeProc:
     def wait(self, timeout=None):
         self._done.wait(timeout)
         return self.returncode
+
+    def communicate(self, timeout=None):
+        """与真 Popen 同形状:没跑完抛 TimeoutExpired,跑完返回 (stdout, stderr)。"""
+        if not self._done.wait(timeout):
+            raise subprocess.TimeoutExpired(cmd="fake-proc", timeout=timeout)
+        if self.returncode is None:
+            self.returncode = self._rc   # 真 Popen 的 communicate 收尾会置 rc
+        return (self._out, None)
 
     @property
     def stdout(self):
@@ -202,7 +211,9 @@ def test_timer_fires_once_per_family_serial(monkeypatch):
     _wait(lambda: len(procs) >= 2, what="both families built")
     assert [f for f, _ in procs] == list(st._FAMILIES)
     _wait(lambda: all(p.returncode == 0 for _, p in procs), what="builds done")
-    assert st._last_built["v4"] > 0.0 and st._last_built["v6"] > 0.0
+    # 建成了判据(评审 R1,不再看 _last_built):登记被清空且无重试标记。
+    with st._pending_lock:
+        assert st._pending == set()
     # 计时线程继续空转,不再起建
     n = len(procs)
     time.sleep(0.15)
@@ -241,22 +252,33 @@ def test_failure_retries_on_debounce_rhythm(monkeypatch):
 
     def _spawn(family, root):
         with lock:
-            n = sum(1 for f, _ in calls if f == family)
+            n = sum(1 for c in calls if c[0] == family)
         rc = 1 if n == 0 else 0
         with lock:
-            calls.append((family, rc))
+            calls.append((family, rc, time.monotonic()))
         return _FakeProc(rc, b"boom" if rc else b"ok")
 
     monkeypatch.setattr(st, "SPAWN_BUILD", _spawn)
     st.on_task_terminal({"state": "done", "source": "alpha"})
     _wait(lambda: "__retry__:v4" in st._pending, what="retry marker")
-    _wait(lambda: st._last_built["v4"] > 0.0, what="v4 retry success")
+    with st._pending_lock:
+        retry_deadline = st._debounce_deadline
+    _wait(lambda: len([c for c in calls if c[0] == "v4"]) >= 2,
+          what="v4 retry success")
     with lock:
-        v4_rcs = [rc for f, rc in calls if f == "v4"]
-    assert v4_rcs[:2] == [1, 0]
+        v4_calls = [(rc, ts) for f, rc, ts in calls if f == "v4"]
+    assert [rc for rc, _ in v4_calls[:2]] == [1, 0]
+    # 重试间隔不短于去抖窗(评审 R3):第二次尝试不早于去抖截止。
+    assert v4_calls[1][1] >= retry_deadline - 0.05, (
+        f"retry at +{v4_calls[1][1] - retry_deadline:.3f}s vs debounce deadline")
     with st._pending_lock:
         assert "__retry__:v4" not in st._pending
-    assert st._last_built["v6"] > 0.0   # v6 首轮即成功
+    # v6 同样经历失败→重试成功(评审 R1:看记录器 rc,不看 _last_built)。
+    with lock:
+        v6_rcs = [rc for f, rc, _ in calls if f == "v6"]
+    assert v6_rcs[-1] == 0 and len(v6_rcs) >= 2
+    with st._pending_lock:
+        assert "__retry__:v6" not in st._pending
 
 
 # ---------------------------------------------------------------- 阀门(F2)----
@@ -270,7 +292,7 @@ def test_valve_gate_waits_then_builds_once(monkeypatch):
     procs = []
     monkeypatch.setattr(st, "SPAWN_BUILD", _recorder(procs))
     st.on_task_terminal({"state": "done", "source": "alpha"})
-    _wait(lambda: st._last_built["v4"] > 0.0 and st._last_built["v6"] > 0.0,
+    _wait(lambda: all(p.returncode == 0 for _, p in procs) and len(procs) == 2,
           what="both builds done after valve wait")
     assert [f for f, _ in procs] == list(st._FAMILIES)
     _wait(lambda: valve.acquired == valve.released == 2, what="valve balanced")
@@ -332,7 +354,45 @@ def test_build_wall_clock_timeout(monkeypatch, tmp_path):
     assert result is False
     assert procs[0][1].terminated is True
     assert (valve.acquired, valve.released) == (1, 1)
-    assert st._last_built["v4"] == 0.0
+    with st._pending_lock:
+        assert "__retry__:v4" in st._pending   # 旧表原样,族已放回待重试
+
+
+# ---------------------------------------------------------------- 管道排空(R2)----
+
+
+def test_large_output_does_not_deadlock(monkeypatch, tmp_path):
+    """子进程写 200 KiB(≫ 64 KiB 管道缓冲)也能正常收尾,不被超时
+    (评审 R2 / OCR-2177-1:communicate 循环持续排空,不再只 poll)。"""
+    monkeypatch.setattr(st, "TUNING", {"debounce_s": 600.0, "max_wait_s": 30.0,
+                                       "poll_s": 0.05})
+
+    def _spawn(family, root):
+        return subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdout.write('x' * 200 * 1024)"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    assert st._build_family_now(
+        "v4", tmp_path, threading.Event(), _spawn=_spawn) is True
+
+
+def test_build_timeout_warning_has_log_tail(monkeypatch, tmp_path, caplog):
+    """超时 WARNING 带子进程日志尾(评审 R2:打断 / 超时也要有尾)。"""
+    import logging
+
+    class _Proc(_FakeProc):
+        def __init__(self):
+            super().__init__(rc=0, out=b"build log tail marker", hang=True)
+
+    monkeypatch.setattr(st, "TUNING", {"debounce_s": 600.0, "max_wait_s": 0.3,
+                                       "poll_s": 0.05})
+    with caplog.at_level(logging.WARNING, logger="ipdb._segtable"):
+        assert st._build_family_now(
+            "v4", tmp_path, threading.Event(),
+            _spawn=lambda f, r: _Proc()) is False
+    warn = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert warn and "timed out" in warn[-1].getMessage()
+    assert "build log tail marker" in warn[-1].getMessage()
 
 
 # ---------------------------------------------------------------- 线程注册 / 回滚(F5)----
@@ -360,6 +420,23 @@ def test_thread_start_failure_rolls_back_registration(monkeypatch):
 
 
 # ---------------------------------------------------------------- 通知(F6)----
+
+
+def test_shutdown_unregisters_timer_registration(monkeypatch):
+    """关停走登记处:stop_all_and_wait 后名单里没有 segtable 名字,线程已停
+    (评审 R4:计时线程退出在 finally 注销登记)。"""
+    from ipdb import _background
+
+    st.on_task_terminal({"state": "done", "source": "alpha"})
+    _wait(lambda: st._timer_thread is not None and st._timer_thread.is_alive(),
+          what="timer started")
+    names = [n for n in _background.names() if "segtable-timer" in n]
+    assert names
+    t = st._timer_thread
+    unfinished = _background.stop_all_and_wait(10)
+    assert not [n for n in unfinished if "segtable" in n]
+    assert not [n for n in _background.names() if "segtable" in n]
+    assert not t.is_alive()
 
 
 def test_notify_valve_changed_after_on_finish_exactly_once(monkeypatch, tmp_path):
