@@ -4,7 +4,7 @@
 - 内部走 ``_sources._download.download_file``:预取消/流中取消生效、
   Content-Length 截断守卫生效、逐块 ``token.on_progress`` 回调、原子落盘
   (落盘契约不变:原始字节,ADR 0014);
-- 网络类失败重试 3 次、退避 2s/4s(经 ``ipdb._source_base._sleep_backoff``
+- 网络类失败重试 3 次、退避 2s/4s(经 ``ipdb._source_base.sleep_backoff``
   可观察缝桩掉真 sleep);确定性 4xx 不重试(5xx/408/429 照旧,返工 2);
 - 空响应立刻失败不重试,旧文件字节保留(空体守卫挂 download_file 的
   ``validate`` 口子,落盘前拒绝);
@@ -201,7 +201,7 @@ def test_truncated_with_cl_retries_three_times_keeps_old(tmp_path, monkeypatch):
     (download_file 的 read(n) 形态吃短读、由守卫报 DownloadTruncated
     (#497 专用异常,⊂ RuntimeError),非 IncompleteRead);服务器记到
     3 次请求 = 重试确实发生;旧文件字节不变。"""
-    monkeypatch.setattr("ipdb._source_base._sleep_backoff", lambda secs: None)
+    monkeypatch.setattr("ipdb._source_base.sleep_backoff", lambda secs: None)
     old = b"previous-good-evidence"
 
     def half(conn, n):
@@ -225,7 +225,7 @@ def test_reset_retry_succeeds_with_observed_backoff(tmp_path, monkeypatch,
     """用例 5:前两次连接被重置、第三次正常 → 下载成功;退避缝被调两次、
     时长 2s/4s(真 sleep 桩掉,测试不真等);重试日志带源名与原因。"""
     sleeps = []
-    monkeypatch.setattr("ipdb._source_base._sleep_backoff", sleeps.append)
+    monkeypatch.setattr("ipdb._source_base.sleep_backoff", sleeps.append)
 
     def two_resets_then_ok(conn, n):
         if n <= 2:
@@ -324,7 +324,7 @@ def test_http_404_not_retried(tmp_path, monkeypatch):
     """返工 2:404 是确定性服务端答案,不重试——一次请求、退避桩零调用、
     旧文件原样、HTTPError 原样上抛。"""
     sleeps = []
-    monkeypatch.setattr("ipdb._source_base._sleep_backoff", sleeps.append)
+    monkeypatch.setattr("ipdb._source_base.sleep_backoff", sleeps.append)
     old = b"previous-good-evidence"
 
     def not_found(conn, n):
@@ -348,7 +348,7 @@ def test_http_503_retried_then_success(tmp_path, monkeypatch):
     """返工 2:5xx 照旧重试——503 后回 200 → 成功、两次请求、退避一次
     2 秒。"""
     sleeps = []
-    monkeypatch.setattr("ipdb._source_base._sleep_backoff", sleeps.append)
+    monkeypatch.setattr("ipdb._source_base.sleep_backoff", sleeps.append)
     body = b"2026-12-17 00:00:00,rep,ip,1.2.3.4,phishing\n"
 
     def service_unavailable_then_ok(conn, n):
@@ -372,7 +372,7 @@ def test_bad_status_line_retried(tmp_path, monkeypatch):
     """返工 3:http.client.HTTPException 家族入判据——桩回非 HTTP 垃圾
     状态行 → BadStatusLine(⊂ HTTPException;原判据只单列 IncompleteRead,
     不认它)重试满 3 次后原样上抛。"""
-    monkeypatch.setattr("ipdb._source_base._sleep_backoff", lambda secs: None)
+    monkeypatch.setattr("ipdb._source_base.sleep_backoff", lambda secs: None)
 
     def garbage(conn, n):
         conn.sendall(b"NOT-HTTP\r\n\r\n")

@@ -40,10 +40,11 @@ from ._sources._download import (
     CancelledError, download_file, redact_url)
 # #497 第一张:重试判据与退避收口到共享件 _sources/_retry(原 #491 的
 # 本模块级 _is_retryable/_sleep_backoff 挪过去共享,连同 _http_get、
-# otx._fetch 三处一套判据)。旧名保留做别名:#491 的测试桩点
-# monkeypatch.setattr("ipdb._source_base._sleep_backoff", …) 不动。
+# otx._fetch 三处一套判据)。sleep_backoff 用公开名(#2126:#491 的
+# 测试桩点 monkeypatch.setattr("ipdb._source_base.sleep_backoff", …)
+# 跟着打公开名);_is_retryable 旧名保留做别名(无测试桩挂它)。
 from ._sources._retry import is_retryable as _is_retryable
-from ._sources._retry import sleep_backoff as _sleep_backoff
+from ._sources._retry import sleep_backoff
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +60,7 @@ from ._classification import (  # noqa: F401 — re-export
 
 # 请求级重试帽(#491):网络类失败最多试 3 次,退避 2s/4s。#497 第一张
 # 起判据与退避收口在 _sources/_retry(与 _http_get、otx._fetch 一套);
-# 本循环本体仍留在这层——#491 的桩点(_sleep_backoff 别名)与日志
+# 本循环本体仍留在这层——#491 的桩点(sleep_backoff,公开名)与日志
 # 格式(含源名、脱敏 URL)不变。受益源仍只有走默认下载的 9 个
 # (bruteforce/metowolf_iplist/mirage_feed/reportedip/tweetfeed +
 # #1281 收口的 maltrail_mass_scanner/voipbl/netapi/netapi_domains);
@@ -67,8 +68,8 @@ from ._classification import (  # noqa: F401 — re-export
 # 缺省拒空白体与 HTML 错误页),九个源各覆写了形状校验。
 _DOWNLOAD_RETRIES = 3
 
-# 旧名 _sleep_backoff / _is_retryable 现为 _sources._retry 共享件的别名
-# (见文件头 import);#491 的判据 docstring 随真身挪去 _retry.py,
+# 旧名 _sleep_backoff 已去别名(#2126 桩点改打公开名);
+# _is_retryable 仍为 _sources._retry 共享件的别名(见文件头 import);#491 的判据 docstring 随真身挪去 _retry.py,
 # 截断判别改 DownloadTruncated 类型(#497),字符串前缀判别已删。
 
 
@@ -151,7 +152,7 @@ class Source(SourceBase):
         up to ``_DOWNLOAD_RETRIES`` attempts with 2s/4s backoff via the
         shared retry module (#497 merged the formerly separate
         ``_http_get`` loop onto the same criteria/backoff; this loop's
-        body and its ``_sleep_backoff`` stub seam stay here). Cancellation,
+        body and its ``sleep_backoff`` stub seam stay here). Cancellation,
         empty responses and definitive 4xx answers are not retried; after
         the last attempt the original exception propagates unchanged.
         """
@@ -196,7 +197,7 @@ class Source(SourceBase):
                     "%ds: %s: %s",
                     attempt, _DOWNLOAD_RETRIES, self.name, redact_url(self.url),
                     delay, type(e).__name__, e)
-                _sleep_backoff(delay)
+                sleep_backoff(delay)
 
     def validate_content(self, lines: "FileLines") -> str | None:
         """Content guard for the default download (#1164): None = accept,

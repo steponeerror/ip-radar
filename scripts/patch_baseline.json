@@ -1,8 +1,8 @@
 {
-  "total": 174,
+  "total": 169,
   "by_form": {
     "monkeypatch_setattr_obj": 106,
-    "monkeypatch_setattr_str": 9,
+    "monkeypatch_setattr_str": 4,
     "patch": 59
   },
   "registry_group": 1,
@@ -56,7 +56,6 @@
     "MC._check": 1,
     "rpt._dt": 1,
     "scan_mod._SPILL_COMMIT_EVERY": 1,
-    "_source_base._sleep_backoff": 5,
     "BlocklistNetUaSource._http_get": 3,
     "Source._http_get": 3,
     "CloudzySource._http_get": 1,
@@ -89,5 +88,5 @@
     "distinct_targets": 60,
     "caliber": "docs/reviews/2026-11-25-architecture-review-round4/verify/scripts/q4_patch_audit2.py 同树实跑(只数 monkeypatch.setattr 两种写法,正则口径),对照用不入闸"
   },
-  "updated": "#615 2026-11-29 于 origin/master 9f9cde1e 由 scripts/check_patch_baseline.py 自数;同日重切于 master 4e36dbd8:#624(PR #626)在闸装好之前合入,带来 3 处新的 bp._lookup_executor 补丁(tests/core/test_lookup_parallel.py),基线如实抬到当前读数,此后只降不升;这 3 处记在 #633 待改走公开接口;#617 合入后重切(#617 的测试带来新的私名补丁,闸装好之前合入,如实抬到当前读数),开后续票降回;#633 重切:合并 master 后 bp._lookup_executor 已改名 lookup_executor(私名补丁下降)(基线 201→195);#559 票 B 重切:删 v1 boot 恢复面后 tests 侧 rounds._spawn_resume 两处补丁随用例删除(基线 195→193);#2126 第一笔重切:14 处 eval registry 私名补丁改走公开参数缝 main(..., registry=)(起点实量 188,中途合并动过 patch 形计数;基线 188→174)"
+  "updated": "#615 2026-11-29 于 origin/master 9f9cde1e 由 scripts/check_patch_baseline.py 自数;同日重切于 master 4e36dbd8:#624(PR #626)在闸装好之前合入,带来 3 处新的 bp._lookup_executor 补丁(tests/core/test_lookup_parallel.py),基线如实抬到当前读数,此后只降不升;这 3 处记在 #633 待改走公开接口;#617 合入后重切(#617 的测试带来新的私名补丁,闸装好之前合入,如实抬到当前读数),开后续票降回;#633 重切:合并 master 后 bp._lookup_executor 已改名 lookup_executor(私名补丁下降)(基线 201→195);#559 票 B 重切:删 v1 boot 恢复面后 tests 侧 rounds._spawn_resume 两处补丁随用例删除(基线 195→193);#2126 第一笔重切:14 处 eval registry 私名补丁改走公开参数缝 main(..., registry=)(起点实量 188,中途合并动过 patch 形计数;基线 188→174);#2126 第二笔重切:5 处下载重试等待桩改打公开名 ipdb._source_base.sleep_backoff(产品侧 _source_base.py 摘掉 as _sleep_backoff 别名,行为零变化;基线 174→169)"
 }
