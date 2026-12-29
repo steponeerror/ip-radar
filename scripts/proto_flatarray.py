@@ -65,6 +65,8 @@ FAMILIES = ("v4", "v6", "keys")
 _MODES = ("lmdb", "flat_bisect", "flat_sparse")
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
+_BACKEND_DIR = _SCRIPTS_DIR.parent / "backend"
+sys.path.insert(0, str(_BACKEND_DIR))   # ipdb 一律用本仓 backend/ 的包
 
 
 def _load_bench_helpers():
