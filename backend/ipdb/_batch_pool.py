@@ -447,15 +447,24 @@ def _ensure_fresh_registry():
     """池 worker 进 chunk 前跟随纪元轮转:P1-1(grill 2026-10-11)worker
     孵化后主进程 rebuild 换代并 prune 旧 epoch,子进程 mmap 挂未链接 inode
     仍可读、不报错、永不触发 _base 的重开重试——不主动比对就恒读旧代直到
-    重启。进 chunk 前比对指纹,变化即 load_db 跟随(load_db 幂等,
+    重启。进 chunk 前比对指纹,变化即 load_db 跟随 + 段表全源对账(r2 修,
+    review-2192-r1 ②,两步不许拆——拆开则指纹锚已更新,对账失败后不会
+    再补)(load_db 幂等,
     open_env_read 按路径缓存,仅真换代源开新 env;主进程 inline 路径另有
     LRU 指纹键护着,单查/批查从此同代)。#1197 修批起键行片
     (_stream._lookup_key_chunk)开头同样调用,键行批查不再停在旧代。"""
     from ipdb import _registry
+    from ipdb import _segtable
     global _POOL_EPOCH_FP
     fp = _epoch_fingerprint()
     if fp != _POOL_EPOCH_FP:
         _registry.load_db()
+        # r2 修(review-2192-r1 ②):worker spawn 不跑 UpdateManager,
+        # 终态钩子不触发,load_db 也不碰段表视图/stale 集——换代后重建过
+        # 的源若只走 worker 路径就永远不入集,跳过名单会漏问新覆盖。同一
+        # 分支内做一次全源对账,再更新指纹锚(失败则下次变化重试)。
+        if _segtable.segtable_enabled():
+            _segtable.reconcile_all_sources()
         _POOL_EPOCH_FP = fp
 
 
