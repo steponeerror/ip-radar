@@ -807,15 +807,21 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
   // React 官方「prop 变化时调 state」模式,替代 reset effect——后者触发
   // react-hooks/set-state-in-effect)。view config(filter/sort/分页大小)
   // 的复位在各自事件处理器里就地 setPage(0)。
-  // #2195 P3:有 querySeq 时改比代次——流式期间每次上屏 results 都是新数组,
-  // 逐数组比较会把用户翻到的页拉回第 1 页;代次只在 runLookup 起手变化。
-  // 无 querySeq 保持按数组 identity 比较(直接渲染本组件的既有行为不变)。
+  // #2195 P3:有 querySeq 时,归零时机 = 新代次的第一批新数组上屏(评审
+  // R1-1 + 裁决 2026-12-30:代次变化当场归零会让「新查询起手到第一批结果
+  // 上屏之间」在旧表上翻的页原样带进新结果,失败查询还会把旧表页码清掉)。
+  // 数组变且这份代次还没归零过才归零;同代次后续新数组不重置,等待期旧表
+  // 保留自己的页码。无 querySeq 保持按数组 identity 比较(直接渲染本组件
+  // 的既有行为不变)。状态变量仍两个(prevResults / resetSeq)。
   const [prevResults, setPrevResults] = useState(results);
-  const [prevSeq, setPrevSeq] = useState(querySeq);
+  const [resetSeq, setResetSeq] = useState(querySeq);
   if (querySeq !== undefined) {
-    if (prevSeq !== querySeq) {
-      setPrevSeq(querySeq);
-      setPage(0);
+    if (prevResults !== results) {
+      setPrevResults(results);
+      if (resetSeq !== querySeq) {
+        setResetSeq(querySeq);
+        setPage(0);
+      }
     }
   } else if (prevResults !== results) {
     setPrevResults(results);
@@ -976,6 +982,12 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
   const pagerTotal = view === "ip" ? ipDisplayRows.length : obsDisplayRows.length;
   const pageCount = Math.max(1, Math.ceil(pagerTotal / pageSize));
   const safePage = Math.min(page, pageCount - 1);
+  // #2195 P3 / OCR-2204-1 前半句:代次模式下页码状态跨 flush 保留,行数缩水
+  // (done 丢弃无效行)时状态页会停在末页之后、显示被 safePage 夹住——上屏后
+  // 夹回末页,状态与显示一致(筛选/排序在各自事件处理器里已就地归零,不经过这里)。
+  if (querySeq !== undefined && page !== safePage) {
+    setPage(safePage);
+  }
   const pageStart = safePage * pageSize;
   // 页内行:非 IP 视图先切数据行,再在页内插组标题(两组都有行才插;标题
   // 出现在该组首行所在页,计数 = 该组在当前视图的总行数)

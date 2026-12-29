@@ -572,15 +572,31 @@ describe("ResultTable pagination reset (#2195 P3)", () => {
   }));
   const firstIp = () => document.querySelector("tbody tr td")?.textContent;
 
-  it("流式上屏换新数组(同 querySeq)页码保持;querySeq 变化(新查询)页码回第 1 页", () => {
+  it("新代次的第一批新数组上屏才回第 1 页;代次变、数组未变(等待期)不重置", () => {
     const { rerender } = renderWithI18n(<ResultTable results={many} querySeq={1} />);
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     expect(firstIp()).toBe("203.0.113.51");
-    // 流式期间每次上屏 results 都是新数组:同代次不许把页码拉回第 1 页
-    rerender(<ResultTable results={[...many]} querySeq={1} />);
+    // 新查询起手(runLookup 换代次、旧结果仍在屏):旧表保留自己的页码
+    rerender(<ResultTable results={many} querySeq={2} />);
     expect(firstIp()).toBe("203.0.113.51");
-    // 新查询开始(代次变化):页码回第 1 页
+    // 同代次第一批新数组上屏:回第 1 页
     rerender(<ResultTable results={[...many]} querySeq={2} />);
+    expect(firstIp()).toBe("203.0.113.1");
+    // 同代次再换新数组:页码保持
+    rerender(<ResultTable results={[...many]} querySeq={2} />);
+    expect(firstIp()).toBe("203.0.113.1");
+  });
+
+  it("代次分支:页码状态超过末页时夹回末页(OCR-2204-1 前半句)——行数缩水再涨回,页码保持被夹位置", () => {
+    const { rerender } = renderWithI18n(<ResultTable results={many} querySeq={1} />);
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("203.0.113.51");
+    // 同代次行数缩水(done 丢弃无效行、占位槽退役):状态页 1 超过末页 0,
+    // 夹回末页,状态与显示一致
+    rerender(<ResultTable results={many.slice(0, 10)} querySeq={1} />);
+    expect(firstIp()).toBe("203.0.113.1");
+    // 行数涨回来(同代次新数组):不许跳回原高页码
+    rerender(<ResultTable results={[...many]} querySeq={1} />);
     expect(firstIp()).toBe("203.0.113.1");
   });
 
