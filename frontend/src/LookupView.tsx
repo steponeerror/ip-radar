@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { IpInput } from "./components/IpInput";
 import { FileUpload } from "./components/FileUpload";
@@ -75,7 +75,9 @@ function LookupViewInner() {
   // 作结果区错误边界的复位钥匙——换了新查询就重新渲染结果子树,不用点按钮。
   const [lastQuerySeq, setLastQuerySeq] = useState(0);
 
-  const flushPendingRows = () => {
+  // P1 行记忆化原型(#2195):回调链逐层 useCallback,让传给 ResultTable 的
+  // onRelatedKeyQuery 引用稳定,memo(ResultTable) 才能命中。
+  const flushPendingRows = useCallback(() => {
     flushTimerRef.current = null;
     const batch = pendingRowsRef.current;
     if (batch.size === 0) return;
@@ -89,18 +91,18 @@ function LookupViewInner() {
       for (const [idx, r] of batch) arr[idx] = r;
       return arr;
     });
-  };
+  }, []);
 
-  const handleStreamRow = (idx: number, result: RowResult) => {
+  const handleStreamRow = useCallback((idx: number, result: RowResult) => {
     pendingRowsRef.current.set(idx, result);
     if (flushTimerRef.current == null) {
       flushTimerRef.current = setTimeout(flushPendingRows, 50);
     }
-  };
+  }, [flushPendingRows]);
 
   // 进度事件顺带更新占位槽总数:start/progress 先于/后于 row 都不炸
   // (flush 按 max(total, idx+1) 定长)。
-  const handleStreamProgress = (p: Progress) => {
+  const handleStreamProgress = useCallback((p: Progress) => {
     streamTotalRef.current = p.total;
     setProgress(p);
     setStreamRows((prev) => {
@@ -113,7 +115,7 @@ function LookupViewInner() {
       const base = prev ?? [];
       return [...base, ...new Array(Math.max(0, p.total - base.length)).fill(null)];
     });
-  };
+  }, []);
 
   // 卸载时清掉未触发的 flush 定时器(行事件随组件销毁,不再有意义)。
   useEffect(
@@ -125,7 +127,7 @@ function LookupViewInner() {
 
   // U1:done.error / done.code 经 outcomeToBanner 映射为 i18n 主行;
   // fallbackKey = 调用方已本地化的 failMsg 键。
-  const applyOutcome = (r: StreamOutcome, fallbackKey: string) => {
+  const applyOutcome = useCallback((r: StreamOutcome, fallbackKey: string) => {
     // #1372:done.key_type_disabled(>0 才有)进琥珀提示横幅第三行;文案不带
     // 类型名(done 事件只带计数)
     const ktd = r.keyTypeDisabledLines != null && r.keyTypeDisabledLines > 0 ? r.keyTypeDisabledLines : undefined;
@@ -148,7 +150,7 @@ function LookupViewInner() {
       setResults(r.results);
     }
     if (banner) setError(banner);
-  };
+  }, []);
 
   // 503 自纠:乐观提交漏过初始加载窗口撞上 warming 门时,recheck 确认 —
   // 仍在 warming 则横幅接管(recheck 同时重臂轮询,后端重启亦能恢复);
@@ -156,7 +158,7 @@ function LookupViewInner() {
   // 第二次仍 503 不再重试(防乒乓)。no-sources 是配置态非瞬时门:本地化
   // 提示、不重试。其余错误主行必为 t() 键(errorToBanner 映射),信封
   // message 降级为次要行(U1)。
-  const runLookup = async (
+  const runLookup = useCallback(async (
     fetcher: (
       onProgress: (p: Progress) => void,
       onRow: (idx: number, result: RowResult) => void,
@@ -232,15 +234,15 @@ function LookupViewInner() {
       setStreamRows(null);
       }
     }
-  };
+  }, [recheck, applyOutcome, handleStreamProgress, handleStreamRow]);
 
-  const handleQuery = (ips: string[]) => {
+  const handleQuery = useCallback((ips: string[]) => {
     setQueryIps(ips);
     return runLookup(
       (onProgress, onRow) => queryIpsStream(ips, onProgress, onRow),
       "lookup.queryFailed",
     );
-  };
+  }, [runLookup]);
 
   // ?ip= 深链:挂载时自动查询一次。仅读一次参数,不随路由变化重复触发。
   // handleQueryRef 持挂载帧闭包(挂载时即最新);effect [] 只跑一次,
@@ -268,7 +270,7 @@ function LookupViewInner() {
   // 非受控)。修批 P2-3:文件 tab 下 #ips 不在 DOM,先同步切回文本 tab
   // (flushSync 保证重挂载完成后再回填),输入框与结果对得上;
   // 「替换 vs 新标签页」主会话裁定保持替换(任务书原文)。
-  const handleRelatedKey = (key: string) => {
+  const handleRelatedKey = useCallback((key: string) => {
     if (tab !== "text") flushSync(() => setTab("text"));
     const el = document.getElementById("ips") as HTMLTextAreaElement | null;
     if (el) {
@@ -276,7 +278,7 @@ function LookupViewInner() {
       el.focus();
     }
     void handleQuery([key]);
-  };
+  }, [tab, handleQuery]);
 
   // #827:屏上表格行 = 流式视图(含 null 占位槽)或最终结果;
   // 头部计数/汇总/导出只按已回来的行(realRows)。
