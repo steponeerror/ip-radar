@@ -115,7 +115,7 @@ def test_build_raises_on_count_mismatch(tmp_path):
     base = tmp_path / "t.txt.lmdb"
     assert _flatarray.build(base, source_name="t") is not None
     (tmp_path / "t.txt.lmdb.count").write_text("2")
-    _flatarray.flat_ptr(base).unlink()   # P2-1:同纪元四件齐会先跳过,拆掉 ptr 才走到计数断言
+    _flatarray.flat_ptr(base).unlink()   # P2-1:同纪元五件齐会先跳过,拆掉 ptr 才走到计数断言
     with pytest.raises(AssertionError, match=r"rows=3 != \.count=2"):
         _flatarray.build(base, source_name="t")
 
@@ -165,7 +165,7 @@ def test_build_out_writes_no_ptr(tmp_path):
 
 
 def test_build_same_epoch_skip(tmp_path):
-    """评审 P2-1:同纪元且四件齐 → build 直接跳过,不重派生。"""
+    """评审 P2-1:同纪元且五件齐(含 meta)→ build 直接跳过,不重派生。"""
     s = _make_source(_DictSource, tmp_path)
     base = tmp_path / (_DictSource.filename + ".lmdb")
     d1 = _flatarray.build(base, source_name=_DictSource.name)

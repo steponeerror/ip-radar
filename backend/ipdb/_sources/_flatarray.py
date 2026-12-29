@@ -317,9 +317,6 @@ class FlatReader:
         off, ln = struct.unpack_from("<QI", self.m_pidx, pid * 12)
         return orjson.loads(self.m_pay[off:off + ln])
 
-    def files(self) -> list[Path]:
-        return [self.d / n for n in _FILES]
-
     def close(self) -> None:
         # 先 release 不了(memoryview 未持有),mmap.close 后关文件句柄
         for m in (self.m_rec, self.m_pay, self.m_pidx, self.m_sparse):

@@ -120,8 +120,8 @@ def _count_ipv4_rows(text: str) -> int:
 
 
 class RirDelegatedSource(Source):
-    # 扁平读开关(#2195 N2 原型;勾选集按 2026-12-30 裁决 = 非嵌套且
-    # 扁平 <1× 的源):富化 v4 查询经 FlatReader(LMDB 纪元不动;ptr 不同
+    # 扁平读开关(#2195 N2 原型;勾选集拟(主会话收窄,待所有者点头)
+    # = 非嵌套且扁平 <1× 的源):富化 v4 查询经 FlatReader(LMDB 纪元不动;ptr 不同
     # 纪元/缺件一律退 LMDB,纯优化件)。嵌套库(多证据行)与字典化源
     # (LMDB 已压得比扁平小)不勾,实测读数见工作日志。
     flat_array = ("v4",)
