@@ -348,8 +348,14 @@ def _active_data_mdb_paths(registry) -> list[Path]:
     return paths
 
 
-_LIBC = ctypes.CDLL(None, use_errno=True)
-_LIBC.mmap.restype = ctypes.c_void_p  # 缺省 c_int 会截断 64 位地址(#2196 实测)
+# resource 有意留在模块顶部 fail-loud(Linux/macOS 都有 getrusage;
+# 连它都没有的平台,CPU/IO 口径整个不成立,基准不该半残地跑下去)。
+# _LIBC 则相反:mincore 是锦上添花的读数,缺了降级为 None(P2-9)。
+try:
+    _LIBC = ctypes.CDLL(None, use_errno=True)
+    _LIBC.mmap.restype = ctypes.c_void_p  # 缺省 c_int 会截断 64 位地址(#2196 实测)
+except (OSError, AttributeError):
+    _LIBC = None  # 无 mmap/mincore 的平台:驻留读数回 None,其余功能照常
 
 
 def _mincore_resident_map(path: Path) -> list[bool] | None:
@@ -357,7 +363,10 @@ def _mincore_resident_map(path: Path) -> list[bool] | None:
     库 ctypes 直调,psutil 不提供按文件常驻页,fincore/vmtouch 容器里
     没有宿主才有)。MAP_SHARED 只读映射与 LMDB 共用同一份页缓存;映射
     用 libc.mmap 直调拿地址(Python mmap 对象是只读缓冲,ctypes 取不
-    到起始地址)。读不了(权限/文件没了)回 None。"""
+    到起始地址)。读不了(权限/文件没了)回 None;平台没有 mmap/mincore
+    (_LIBC 为 None)同样回 None。"""
+    if _LIBC is None:
+        return None
     try:
         fd = os.open(path, os.O_RDONLY)
         try:
@@ -428,9 +437,22 @@ def _io_snapshot() -> dict:
 
 
 def _io_per_lookup_totals(acc: dict, n: int) -> dict:
-    """累计 IO 差值平摊到每次查询(#2196)。某键没采到(平台不支持)为 None。"""
-    return {k: (round(acc[k] / n, 2) if n else None)
+    """累计 IO 差值平摊到每次查询(#2196)。某键没采到(平台不支持
+    /proc/self/io)透传 None,不当 0 报(P2-8)。"""
+    return {k: (round(acc[k] / n, 2) if n and acc.get(k) is not None else None)
             for k in ("minflt", "majflt", "rchar", "read_bytes")}
+
+
+def _io_mean_skip_warmup(per_round: list[dict]) -> dict:
+    """逐轮 IO 差值的均值,弃预热首轮(同 _median_skip_warmup 口径,
+    P1-3);某键只要有一轮没采到就整键透传 None,不拿半截数据当读数。"""
+    use = per_round[1:] if len(per_round) > 1 else per_round
+    out = {}
+    for k in ("minflt", "majflt", "rchar", "read_bytes"):
+        vals = [r.get(k) for r in use]
+        out[k] = (round(sum(vals) / len(vals), 2)
+                  if vals and all(v is not None for v in vals) else None)
+    return out
 
 
 def _cold_round_valid(evicted_mb: float | None, total_data_mb: float,
@@ -482,6 +504,11 @@ def _run_cold_round(registry, hit_ips: list[str], random_ips: list[str],
     resident_ratio_after_drop = after_stats["resident_ratio"]
     valid = _cold_round_valid(evicted_mb, total_data_mb,
                               resident_ratio_after_drop)
+    # 两条判据分开记(P2-6):caveat 与表备注要能说清哪条没过。
+    evict_ok = (evicted_mb is not None
+                and evicted_mb >= total_data_mb / 2.0)
+    resident_ok = (resident_ratio_after_drop is not None
+                   and resident_ratio_after_drop <= 0.5)
     hit_order = hit_ips[:]
     rand_order = random_ips[:]
     rng.shuffle(hit_order)
@@ -508,6 +535,8 @@ def _run_cold_round(registry, hit_ips: list[str], random_ips: list[str],
         "total_mb": after_stats["total_mb"],
         "resident_ratio_after_drop": resident_ratio_after_drop,
         "valid": valid,
+        "evict_ok": evict_ok,
+        "resident_ok": resident_ok,
         # 冷态两块的每查询 IO(#2196):逐组前后取差平摊
         "io_per_lookup_hit": _cold_io(io0, io1, len(hit_order)),
         "io_per_lookup_random": _cold_io(io2, io3, len(rand_order)),
@@ -714,7 +743,7 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
         for key, ips in (("warm_single_hit_ms", hit_ips),
                          ("warm_single_random_ms", random_ips)):
             round_entries = []
-            io_acc = {"minflt": 0, "majflt": 0, "rchar": 0, "read_bytes": 0}
+            io_acc = {k: None for k in ("minflt", "majflt", "rchar", "read_bytes")}
             for _ in range(rounds):
                 io0 = _io_snapshot()
                 ns = _timed_lookups(registry, ips)
@@ -722,7 +751,7 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
                 round_entries.append(_stats_from_ns(ns))
                 for k in io_acc:
                     if io0.get(k) is not None and io1.get(k) is not None:
-                        io_acc[k] += io1[k] - io0[k]
+                        io_acc[k] = (io_acc[k] or 0) + io1[k] - io0[k]
             p50s = [r["p50_ms"] for r in round_entries]
             metrics[key] = {"limit": LATENCY_KEYS[key],
                             "median_p50_ms": round(statistics.median(p50s), 4),
@@ -761,19 +790,32 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
         batch_mode = "inline" if pool is None else f"pool_m{layout[1]}"
         batch_rows = []
         seq_rows = []
-        batch_io0 = _io_snapshot()
+        # 批量块 IO 两路分开取快照(P2-7):池路径(缺页大多记在 worker
+        # 子进程账上,经 RUSAGE_CHILDREN 计入)与单进程内联参照路径各量
+        # 各的,逐轮取差,由 _io_mean_skip_warmup 弃预热首轮后平摊——
+        # 不再把两路之和除一次总次数。
+        batch_io_rounds = []
+        seq_io_rounds = []
+        _IO_KEYS = ("minflt", "majflt", "rchar", "read_bytes")
         for _ in range(max(1, rounds)):
+            io0 = _io_snapshot()
             t0 = time.perf_counter()
             nrows = _batch_once(_batch_pool, batch_ips, pool)
             batch_rows.append(round(time.perf_counter() - t0, 4))
+            io1 = _io_snapshot()
+            batch_io_rounds.append(
+                {k: (io1[k] - io0[k] if io0.get(k) is not None
+                     and io1.get(k) is not None else None)
+                 for k in _IO_KEYS})
+            io0 = _io_snapshot()
             t0 = time.perf_counter()
             _batch_once(_batch_pool, batch_ips, None)
             seq_rows.append(round(time.perf_counter() - t0, 4))
-        batch_io1 = _io_snapshot()
-        batch_io_acc = {k: ((batch_io1[k] - batch_io0[k])
-                            if batch_io1.get(k) is not None
-                            and batch_io0.get(k) is not None else 0)
-                        for k in ("minflt", "majflt", "rchar", "read_bytes")}
+            io1 = _io_snapshot()
+            seq_io_rounds.append(
+                {k: (io1[k] - io0[k] if io0.get(k) is not None
+                     and io1.get(k) is not None else None)
+                 for k in _IO_KEYS})
         if poolset is not None:
             for executor in (poolset.pool, poolset.key_pool):
                 if executor is not None:
@@ -798,10 +840,11 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
             "warmup_round_discarded": len(batch_rows) > 1,
             "rounds_s": batch_rows,
             "seq_rounds_s": seq_rows,
-            # 批量每 IP 的 IO 代价;池 worker 的缺页经 CHILDREN 计入(#2196);
+            # 批量每 IP 的 IO 代价(P2-7):池路径与内联参照路径分开,
+            # 各自弃预热首轮后平摊;池 worker 的缺页经 CHILDREN 计入(#2196);
             # rchar/read_bytes 无子进程账,只含主进程,读数时注意口径。
-            "io_per_lookup": _io_per_lookup_totals(
-                batch_io_acc, max(1, rounds) * len(batch_ips)),
+            "io_per_lookup": _io_mean_skip_warmup(batch_io_rounds),
+            "io_per_lookup_seq": _io_mean_skip_warmup(seq_io_rounds),
         }
 
         # 非 IP 键(域名/网址/哈希走 lookup_key;样本落盘可跨天复用)
@@ -898,9 +941,12 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
                             if all(r[io_src][k] is not None
                                    for r in cold_round_entries) else None)
                         for k in ("minflt", "majflt", "rchar", "read_bytes")}}
-            if not all_valid:
-                caveats.append("冷态模拟没把页缓存清到现役数据体积的一半,"
-                               "冷态数偏热")
+            if not all(r["evict_ok"] for r in cold_round_entries):
+                caveats.append("冷态模拟:系统 Cached 下降不足现役数据体积"
+                               "的一半(旧判据没过),冷态数偏热")
+            if not all(r["resident_ok"] for r in cold_round_entries):
+                caveats.append("冷态模拟:mincore 实测常驻比例 > 0.5"
+                               "(热页没被逐出),冷态数偏热")
         else:
             cold_sim = {"skipped": True, "valid": None, "rounds": []}
 
@@ -935,6 +981,7 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
                          "source_errors": key_type.get(
                              "key_source_errors", [])},
             "sources_marginal": sources_marginal,
+            "data_dir": str(data_dir),
             "cold_sim": cold_sim,
             "caveats": caveats,
             "self_proof": {"children_at_exit": children,
@@ -960,9 +1007,15 @@ def print_measure_table(doc: dict) -> None:
         note = ""
         if key.startswith("coldsim") and not cold_valid:
             # 冷态无效时不打冷态数字(#2196):它们偏热,当有效数读会误导;
-            # 原因写明实测常驻比例。
-            note = (f"冷态无效:常驻比例 "
-                    f"{cold_ratio if cold_ratio is not None else '未知'}")
+            # 两条判据分开说哪条没过(P2-6),不再只报常驻比例。
+            rs = doc["cold_sim"].get("rounds") or []
+            reasons = []
+            if not all(r.get("evict_ok", True) for r in rs):
+                reasons.append("Cached 下降不足半量")
+            if not all(r.get("resident_ok", True) for r in rs):
+                reasons.append(f"常驻比例 "
+                               f"{cold_ratio if cold_ratio is not None else '未知'}")
+            note = "冷态无效:" + ("、".join(reasons) if reasons else "原因未知")
             rows.append((key, None, None, None, None, None,
                          entry["limit"], note))
             continue
@@ -1064,20 +1117,31 @@ def _cold_valid(docs: list[dict]) -> bool:
     return all(d.get("cold_sim", {}).get("valid") is True for d in docs)
 
 
+def _noise_per_key(docs: list[dict]) -> dict:
+    """各键逐轮 p50 序列(#2196)。调用方负责丢弃预热轮(见 cmd_noise:
+    docs[0] 不传进来),本函数只对传入的 docs 逐份取中位。"""
+    per_key = {}
+    for key in COMPARE_KEYS:
+        series = [statistics.median(vals) for vals in
+                  (_round_p50s(d, key) for d in docs) if vals]
+        if series:
+            per_key[key] = series
+    return per_key
+
+
 def _noise_summary(per_key_p50s: dict) -> dict:
     """噪声汇总(#2196):同数据同样本连跑 N 轮,每键各轮 p50 →
-    median/min/max/spread_ratio(=max/min)与 mde_factor(=spread_ratio,
-    即这套装置在本机能分辩的最小变化倍数)。零中位或单轮的键如实 null,
-    空序列不进表。"""
+    values / median / spread_ratio(=max/min)与 mde_factor(=
+    spread_ratio,即这套装置在本机能分辩的最小变化倍数)。零中位
+    的键 spread 如实 null;空序列不进表。"""
     out: dict = {}
     for key, vals in per_key_p50s.items():
         if not vals:
             continue
         lo, hi = min(vals), max(vals)
         spread = (round(hi / lo, 3) if lo else None)
-        out[key] = {"n": len(vals),
-                    "median_p50_ms": round(statistics.median(vals), 4),
-                    "min_p50_ms": round(lo, 4), "max_p50_ms": round(hi, 4),
+        out[key] = {"values": [round(v, 4) for v in vals],
+                    "median": round(statistics.median(vals), 4),
                     "spread_ratio": spread, "mde_factor": spread}
     return out
 
@@ -1092,8 +1156,11 @@ def _noise_floor(noise: dict | None, key: str) -> float | None:
 def cmd_noise(data: Path, out: Path, rounds: int, seed: int,
               cold_rounds: int = 0) -> int:
     """同一数据目录连跑 N 轮 measure(首轮后全部沿用首轮样本,#2196),
-    汇总 COMPARE_KEYS 各轮 p50 的噪声带宽,写 JSON。中间轮文档落在
-    out 同目录的 .noise-rounds-<pid>/ 临时目录,收尾删除。"""
+    汇总 COMPARE_KEYS 各轮 p50 的噪声带宽,写 JSON。多跑一轮并丢弃首轮
+    (P1-3):首轮含 spawn 与库里初次建索引的预热漂移,与批量路径的
+    warmup_round_discarded 同一口径;JSON 记 hostname / data_dir /
+    epochs_md5,compare --noise 发现与前后文档不同机器或不同数据就退 2。
+    中间轮文档落在 out 同目录的 .noise-rounds-<pid>/ 临时目录,收尾删除。"""
     if rounds < 2:
         print("噪声至少要 2 轮才有带宽", file=sys.stderr)
         return 2
@@ -1101,7 +1168,7 @@ def cmd_noise(data: Path, out: Path, rounds: int, seed: int,
     tmp.mkdir(parents=True, exist_ok=True)
     docs = []
     try:
-        for i in range(rounds):
+        for i in range(rounds + 1):  # 首轮预热,丢弃(P1-3)
             reuse = tmp / "round0.json" if i else None
             doc = run_measure(data, tmp, rounds=1,
                               cold_rounds=cold_rounds, seed=seed,
@@ -1109,12 +1176,7 @@ def cmd_noise(data: Path, out: Path, rounds: int, seed: int,
             (tmp / f"round{i}.json").write_text(
                 json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
             docs.append(doc)
-        per_key = {}
-        for key in COMPARE_KEYS:
-            series = [statistics.median(vals) for vals in
-                      (_round_p50s(d, key) for d in docs) if vals]
-            if series:
-                per_key[key] = series
+        per_key = _noise_per_key(docs[1:])
         git_head = None
         try:
             git_head = subprocess.run(
@@ -1127,15 +1189,19 @@ def cmd_noise(data: Path, out: Path, rounds: int, seed: int,
             "schema": "bench-noise-v1", "kind": "noise",
             "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "env": {"git_head": git_head},
-            "data_dir": str(data), "rounds": rounds, "seed": seed,
+            "hostname": socket.gethostname(),
+            "data_dir": str(data), "epochs_md5":
+                docs[-1].get("data", {}).get("epochs_md5"),
+            "rounds": rounds, "seed": seed,
             "cold_rounds": cold_rounds,
+            "warmup_round_discarded": True,
             "keys": _noise_summary(per_key)}
         out.write_text(json.dumps(summary, indent=1, ensure_ascii=False)
                        + "\n")
         print(f"noise: {rounds} 轮 → {out}")
         for key, e in summary["keys"].items():
-            print(f"| {key} | {e['median_p50_ms']} | "
-                  f"{e['min_p50_ms']}–{e['max_p50_ms']} | "
+            print(f"| {key} | {e['median']} | "
+                  f"{min(e['values'])}–{max(e['values'])} | "
                   f"mde={e['mde_factor']} |")
         return 0
     finally:
@@ -1152,6 +1218,23 @@ def cmd_compare(befores: list[dict], afters: list[dict],
     if not befores or not afters:
         print("用法错误:--before / --after 至少要一份 JSON", file=sys.stderr)
         return 2
+    if noise is not None:
+        # noise 文件绑定机器与数据(P1-3):hostname / data_dir /
+        # epochs_md5 任一与 before 文档不同 → 退 2,噪声下限不可跨机器
+        # 或跨数据纪元套用。
+        doc0 = befores[0]
+        binds = (("hostname", noise.get("hostname"),
+                  doc0.get("env", {}).get("hostname")),
+                 ("data_dir", noise.get("data_dir"),
+                  doc0.get("data_dir")),
+                 ("epochs_md5", noise.get("epochs_md5"),
+                  doc0.get("data", {}).get("epochs_md5")))
+        bad = [n for n, nv, dv in binds if dv is not None and nv != dv]
+        if bad:
+            print(f"noise 文件与本侧不匹配:{','.join(bad)};"
+                  "噪声下限不可跨机器或跨数据纪元套用,同机同数据重跑 "
+                  "noise 子命令", file=sys.stderr)
+            return 2
     fps_b = {_fingerprint_parts(d) for d in befores}
     fps_a = {_fingerprint_parts(d) for d in afters}
     if len(fps_b) != 1 or len(fps_a) != 1 or fps_b != fps_a:

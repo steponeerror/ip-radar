@@ -72,7 +72,8 @@ def test_resident_stats_ratio(tmp_path):
     stats = bench_query_speed._resident_stats([p])
     assert stats["total_mb"] > 0
     assert stats["resident_ratio"] == 0.25  # 4/16 页驻留
-    assert stats["resident_mb"] == round(4 * _PAGE / (1024 * 1024), 1)
+    # 4 页 = 16 KiB,换算成 mb 保留一位小数恒 0.0——原 resident_mb 断言
+    # 是近恒真(P2-2),判别力已在 resident_ratio 上,这行删掉。
 
 
 def test_resident_stats_unreadable_paths_all_none(tmp_path):
@@ -110,7 +111,11 @@ def test_cold_valid_none_ratio_blocked():
 def test_io_snapshot_has_four_keys():
     snap = bench_query_speed._io_snapshot()
     assert set(("minflt", "majflt", "rchar", "read_bytes")) <= set(snap)
-    assert snap["minflt"] > 0 and snap["read_bytes"] > 0
+    assert snap["minflt"] > 0
+    # read_bytes 是环境断言(P2-9):进程起跑以来没从盘上取过字节就是 0;
+    # 无 /proc/self/io 的平台是 None,跳过而不是 TypeError。
+    if snap["read_bytes"] is not None:
+        assert snap["read_bytes"] >= 0
 
 
 def test_io_snapshot_counts_children_faults():
@@ -142,6 +147,81 @@ def test_io_per_lookup_totals_zero_division_guard():
     assert out["minflt"] is None
 
 
+def test_io_per_lookup_totals_none_passthrough():
+    # 没采到的键透传 None,不当 0 报(P2-8)
+    acc = {"minflt": 10, "majflt": 4, "rchar": None, "read_bytes": None}
+    out = bench_query_speed._io_per_lookup_totals(acc, 4)
+    assert out["minflt"] == 2.5 and out["rchar"] is None
+
+
+def test_io_mean_skip_warmup_drops_first_round():
+    # 逐轮 IO 均值弃预热首轮(P1-3 同口径)
+    rounds = [{"minflt": 1000, "majflt": None, "rchar": 100, "read_bytes": 100},
+              {"minflt": 10, "majflt": 2, "rchar": 100, "read_bytes": 100},
+              {"minflt": 20, "majflt": 4, "rchar": None, "read_bytes": 100}]
+    out = bench_query_speed._io_mean_skip_warmup(rounds)
+    assert out["minflt"] == 15.0  # 首轮 1000 不进均值
+    assert out["majflt"] == 3.0
+    assert out["rchar"] is None  # 有一轮没采到 → 整键 None
+
+
+def test_mincore_returns_none_without_libc(tmp_path, monkeypatch):
+    # 平台无 mmap/mincore(_LIBC 为 None,P2-9)→ 读数回 None
+    p = tmp_path / "data.mdb"
+    _make_file(p, 2)
+    monkeypatch.setattr(bench_query_speed, "_LIBC", None)
+    assert bench_query_speed._mincore_resident_map(p) is None
+    assert bench_query_speed._resident_stats([p]) == {
+        "resident_mb": None, "total_mb": None, "resident_ratio": None}
+
+
+def test_noise_per_key_skips_warmup_round():
+    # 首轮不进 spread(P1-3):_noise_per_key 只对传入的 docs 取序列,
+    # cmd_noise 丢 docs[0];这里钉「预热轮的漂移不进序列」。
+    def _doc1(key, p50):
+        return {"metrics": {key: {"rounds": [{"p50_ms": p50}]}}}
+
+    docs = [_doc1("warm_single_hit_ms", 5.0),   # 预热轮(会被丢弃)
+            _doc1("warm_single_hit_ms", 1.0),
+            _doc1("warm_single_hit_ms", 2.0)]
+    series = bench_query_speed._noise_per_key(docs[1:])[
+        "warm_single_hit_ms"]
+    assert series == [1.0, 2.0]  # 5.0 不在
+    full = bench_query_speed._noise_per_key(docs)["warm_single_hit_ms"]
+    assert 5.0 in full  # 若不丢弃,预热漂移会进序列——这正是要防的
+
+
+def test_print_measure_table_cold_invalid_names_failed_check(capsys):
+    # 冷态无效时表备注分开说哪条判据没过(P2-6);AND 判据不变。
+    doc = {
+        "metrics": {"coldsim_single_hit_ms": {
+            "limit": "", "median_p50_ms": 9.9,
+            "rounds": [{"p50_ms": 9.9}]},
+            "warm_single_hit_ms": {"limit": "", "median_p50_ms": 1.0,
+                                   "rounds": [{"p50_ms": 1.0}]}},
+        "batch": {"batch_301_s": 0.1, "mode": "inline", "rounds_s": [0.1],
+                  "batch_301_ips_per_s": 1.0, "batch_301_seq_s": 0.1,
+                  "warmup_round_discarded": False},
+        "sources_marginal": {"sources_full": 1, "sources_half": 1,
+                             "p50_full_ms": 1.0, "p50_half_ms": 1.0,
+                             "ms_per_source": 0.0},
+        "caveats": [],
+        "self_proof": {"writes_seen": 0, "children_at_exit": 0},
+        "cold_sim": {"valid": False, "skipped": False, "data_mb": 10.0,
+                     "evicted_mb": [0.1], "rounds": [
+                         {"evict_ok": False, "resident_ok": True,
+                          "resident_ratio_after_drop": 0.4}]},
+    }
+    bench_query_speed.print_measure_table(doc)
+    out = capsys.readouterr().out
+    assert "冷态无效:Cached 下降不足半量" in out
+    assert "常驻比例" not in out.split("冷态无效")[1].split("\n")[0]  # 那条过了不提
+    doc["cold_sim"]["rounds"][0]["resident_ok"] = False
+    bench_query_speed.print_measure_table(doc)
+    out2 = capsys.readouterr().out
+    assert "常驻比例 0.4" in out2
+
+
 # ── 4. 噪声汇总(#2196 noise 子命令) ─────────────────────────────
 
 def test_noise_summary_spread_and_mde():
@@ -149,9 +229,8 @@ def test_noise_summary_spread_and_mde():
     vals = [1.0, 2.0, 1.0, 1.0, 2.0]
     out = bench_query_speed._noise_summary({"k": vals})
     entry = out["k"]
-    assert entry["n"] == 5
-    assert entry["median_p50_ms"] == 1.0
-    assert entry["min_p50_ms"] == 1.0 and entry["max_p50_ms"] == 2.0
+    assert entry["values"] == [1.0, 2.0, 1.0, 1.0, 2.0]
+    assert entry["median"] == 1.0
     assert entry["spread_ratio"] == 2.0
     assert entry["mde_factor"] == 2.0
 
@@ -207,34 +286,59 @@ def _doc(hit_p50s, rand_p50s, tag, sha="a" * 12):
 
 def _run_compare(befores, afters, gate=1.10, noise=None):
     import contextlib
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
+    buf, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
         rc = bench_query_speed.cmd_compare(befores, afters, gate,
                                            noise=noise)
-    return rc, buf.getvalue()
+    return rc, buf.getvalue() + err.getvalue()
+
+
+def _noise_doc(keys_summary):
+    """真 noise 文件形状:{schema, ..., hostname/data_dir/epochs_md5,
+    keys: {...}}(#2196 评审 P2-5);绑定字段与 _doc 夹具对齐
+    (hostname=t、data_dir 可无——夹具文档无此键则不校验)。"""
+    return {"schema": "bench-noise-v1", "kind": "noise",
+            "hostname": "t", "data_dir": None, "epochs_md5": "a" * 12,
+            "rounds": 5, "seed": 2150, "warmup_round_discarded": True,
+            "keys": keys_summary}
 
 
 def test_compare_noise_floor_exempts_small_slowdown():
     # 变慢 1.2x < 噪声下限 2.0x → 标「噪声内」,不退 1
     before = [_doc([1.0] * 3, [1.0] * 3, "b")]
     after = [_doc([1.2] * 3, [1.0] * 3, "a")]
-    noise = bench_query_speed._noise_summary({
-        "warm_single_hit_ms": [1.0, 2.0, 1.0, 1.0, 2.0]})
+    noise = _noise_doc(bench_query_speed._noise_summary({
+        "warm_single_hit_ms": [1.0, 2.0, 1.0, 1.0, 2.0]}))
     rc, out = _run_compare(before, after, noise=noise)
     assert rc == 0
-    assert "噪声内" in out
+    assert "变慢但在噪声内" in out  # 表头恒有「噪声内」三字,断言用整词(P2-2)
 
 
 def test_compare_noise_floor_not_exceeding_still_exits_1():
     # 变慢 3x 超过噪声下限 2x → 照常退 1,无「噪声内」标记
     before = [_doc([1.0] * 3, [1.0] * 3, "b")]
     after = [_doc([3.0] * 3, [1.0] * 3, "a")]
-    noise = bench_query_speed._noise_summary({
-        "warm_single_hit_ms": [1.0, 2.0, 1.0, 1.0, 2.0]})
+    noise = _noise_doc(bench_query_speed._noise_summary({
+        "warm_single_hit_ms": [1.0, 2.0, 1.0, 1.0, 2.0]}))
     rc, out = _run_compare(before, after, noise=noise)
     assert rc == 1
     assert "变慢但在噪声内" not in out
     assert "| 否 | 变慢 |" in out  # 噪声文件在、但这键超下限,不豁免
+
+
+def test_compare_noise_binding_mismatch_exit_2():
+    # hostname / data_dir / epochs_md5 与 before 文档不同 → 退 2(P1-3)
+    before = [_doc([1.0] * 3, [1.0] * 3, "b")]
+    after = [_doc([1.2] * 3, [1.0] * 3, "a")]
+    noise = _noise_doc(bench_query_speed._noise_summary({
+        "warm_single_hit_ms": [1.0, 2.0]}))
+    noise["hostname"] = "别的机器"
+    rc, out = _run_compare(before, after, noise=noise)
+    assert rc == 2 and "不匹配" in out
+    noise2 = _noise_doc(bench_query_speed._noise_summary({}))
+    noise2["epochs_md5"] = "b" * 12  # 纪元指纹不同 → 退 2
+    rc, _ = _run_compare(before, after, noise=noise2)
+    assert rc == 2
 
 
 def test_compare_without_noise_keeps_exit_codes():
