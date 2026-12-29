@@ -248,6 +248,12 @@ def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
     prev_sink = set_stage_sink(sink)
 
     def _on_sigterm(signum, frame):
+        # N3(#2203 四轮):先把 SIGTERM 设为 SIG_IGN 再抛——stop_seed
+        # 先 terminate 一次,监督线程最迟 1 秒后在轮询路径上再 terminate
+        # 一次;若清理路径(哨兵 fsync,机械盘可过 1 秒)中间吃到第二个
+        # SIGTERM 再抛 SystemExit,哨兵写不成。清理卡死仍有监督线程的
+        # 宽限 kill 兑底。
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         # SIGTERM 抛 SystemExit(BaseException):apply_round 的清理路径有
         # 机会把本轮登记写成死哨兵(默认行为直接杀进程写不了;写不成的
         # 下一轮靠 round_owner_alive 判死也能续,写哨兵更干净)。

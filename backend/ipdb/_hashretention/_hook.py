@@ -364,12 +364,14 @@ def _supervise_archive_child(proc, source_name, *, stop_event,
                 _log.error("hash retention: 归档子进程静默超过 %g 分钟,已终止"
                            " (source=%s)", quiet_max_s / 60.0, source_name)
             elif reason == "stop":
-                # OCR-2203-1(#2203 三轮):取消判据 = stop_event 置位,
-                # 信息行跟着取消终态走(原在 rc<0 分支,事件接住后到不了);
-                # 正常关停留信息行、不留 failed rc=(「无证据即无话」)。
-                _log.info("hash-retention archive child stopped by "
-                          "signal rc=%s (source=%s)", proc.returncode,
-                          source_name)
+                # OCR-2203-1(#2203 三轮)+ N1(#2203 四轮):取消判据 =
+                # stop_event 置位,信息行跟着取消终态走。措辞不写「signal」
+                # ——事件置位只证明「父进程想取消」,不证明子进程死于信号
+                # (r16:没人发过信号,rc=1 也是这条路径;「无证据即无话」)。
+                # 正常关停留信息行、不留 failed rc=。
+                _log.info("hash-retention archive child cancelled "
+                          "(stop_event set) rc=%s (source=%s)",
+                          proc.returncode, source_name)
         else:
             # R1-6(#2195 评审,照 _rebuild_child 先例):EOF 后的 wait 留
             # 上限兜底(子进程关了 stdout 却卡在收尾时不无限期挂住;
@@ -392,21 +394,16 @@ def _supervise_archive_child(proc, source_name, *, stop_event,
                                "JSON: %.200s", last_line)
                     return None
             if rc != 0:
-                if stop_event is not None and stop_event.is_set():
-                    # OCR-2203-1(#2203 三轮):取消判据 = 事件置位(照
-                    # _rebuild_via_subprocess 父侧标记口径,#658)。stop_seed
-                    # 的 SIGTERM 在 EOF/轮询检查点已被事件接住;落到这里的
-                    # 负 rc 是没人发过的信号(OOM-kill -9、外部 kill),
-                    # 按失败留尾,不当取消降成 INFO(「无证据即无话」——
-                    # 真失败不留失败证据才是丢证据)。EOF 后事件才置位的
-                    # 窄窗也被 is_set() 接住。
-                    _log.info("hash-retention archive child stopped by "
-                              "signal rc=%s (source=%s)", rc, source_name)
-                else:
-                    tail = "\n".join(
-                        ln for ln in stderr_tail if ln is not None)[-2000:]
-                    _log.error("hash-retention archive child failed rc=%s "
-                               "(source=%s): %s", rc, source_name, tail)
+                # N2(#2203 四轮):判据统一成「监督循环没看到 stop 就是
+                # 失败」。走到这里说明读到 EOF 时事件还没置位,stop_seed
+                # 没 terminate 过它,非 0 退出码只能来自子进程自身失败或
+                # 外部 kill(OOM-kill -9 等)——按失败留尾,不当取消降成
+                # INFO(「无证据即无话」)。EOF 后事件才置位的窄窗也按失败
+                # 记:stderr 已被 _drain_stderr 逐行实时转发,证据没有丢。
+                tail = "\n".join(
+                    ln for ln in stderr_tail if ln is not None)[-2000:]
+                _log.error("hash-retention archive child failed rc=%s "
+                           "(source=%s): %s", rc, source_name, tail)
             # rc == 0 且 DONE none / 没有协议行 → 返回 None(跳过语义)
             return None
     finally:

@@ -3,7 +3,8 @@
 - C1 对照:主进程开着留档写环境时,同进程 lookup_all 抛 RetentionUnavailable
   (改动前每次归档期间都发生、留档行被静默丢的病);
 - C2–C5 / C9:子进程监督协议(假命令测 OK / 非 0 退 / stop 终止 / 停顿线 / stop_seed);
-- C6 / C7:真子进程端到端(一轮跑完可查、SIGTERM 写死哨兵后下一轮续做);
+- C6 / C7 / C10:真子进程端到端(一轮跑完可查、SIGTERM 写死哨兵后下一轮续做;
+  C10 走生产接线的 stop_seed 双 SIGTERM 路);
 - C8:开关缺省关 = 走进程内 archive_source_keys,行为不变。
 
 私源、证据桩与建库写法照 tests/core/test_strkeys.py 与
@@ -24,7 +25,7 @@ from ipdb import _revindex, _strkeys
 from ipdb._hashretention import _hook
 from ipdb._hashretention._layout import (MAP_SIZE_START, RetentionUnavailable,
                                          default_root, index_base, lag_path,
-                                         read_meta)
+                                         progress_path, read_meta)
 from ipdb._hashretention._query import lookup_all
 from ipdb._hashretention._store import RetentionStore, verify
 
@@ -202,6 +203,60 @@ def test_c7_sigterm_writes_dead_sentinel_then_resume(tmp_path, monkeypatch):
     assert not (read_meta(root).get("in_progress") or {})
 
 
+def test_c10_stop_seed_sigterm_writes_dead_sentinel_then_resume(tmp_path,
+                                                                monkeypatch):
+    """N3(#2203 四轮):生产接线 = stop_seed 先置事件再 terminate,
+    监督线程最迟 1 秒后在轮询路径再 terminate 一次——子进程吃到两次
+    SIGTERM。_on_sigterm 先把 SIGTERM 设为 SIG_IGN 再抛,清理路径不被第二次
+    SIGTERM 打断:登记写成死哨兵(pid 0)或已清,下一轮能续做完。"""
+    monkeypatch.setenv(SWITCH, "1")
+    rows = _hash_rows(30_000)
+    src = _stage(tmp_path, rows)
+    root = tmp_path / "hash-retention"
+    stop_event = threading.Event()
+    result: dict = {}
+
+    def _run():
+        result["rep"] = _hook.archive_in_subprocess(
+            src, root=root, stop_event=stop_event)
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    # 等子进程真的进了 apply_round 的归档循环再停:in_progress 登记落盘
+    # 只证明进了锁内,stop_seed 立刻 terminate 可能还打在登记写完之后、
+    # try: 入口之前(那段没有哨兵补写,登记留活 pid 是设计内行为)——
+    # 再等进度旁证(第一组处理完才写)就稳在 try: 里了。
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        try:
+            meta = read_meta(root)
+        except Exception:                # noqa: BLE001 — meta 还没落盘
+            meta = {}
+        if isinstance(meta.get("in_progress"), dict) \
+                and src.name in meta["in_progress"] \
+                and progress_path(root).exists():
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("child never wrote in_progress journal + progress file")
+    # 生产关停路:stop_seed 先置 _seed_stop(此处同一 Event)再 terminate
+    # 子进程;第二次 terminate 来自监督线程的轮询检查点。
+    stop_event.set()
+    _hook.stop_seed()
+    t.join(timeout=120)
+    assert not t.is_alive()
+    assert result["rep"] is None
+    meta = read_meta(root)
+    rec = (meta.get("in_progress") or {}).get(src.name)
+    assert rec is None or rec.get("pid") == 0
+    # 下一轮续做完:verify 过,登记清掉。
+    seeded = _hook.seed_unarchived_sources([src], root=root)
+    assert seeded == [src.name]
+    code, _lines = verify(root)
+    assert code == 0
+    assert not (read_meta(root).get("in_progress") or {})
+
+
 def test_c8_switch_default_off_uses_inprocess_runner(tmp_path, monkeypatch):
     """开关不设 → seed 走进程内 archive_source_keys(公开名 spy 截获);
     开关开 + runner 显式传 → runner 被调(公开关键字缝)。"""
@@ -262,10 +317,11 @@ def test_c9_stop_seed_terminates_child(tmp_path, caplog):
     assert not t.is_alive()
     assert result["rep"] is None
     assert all(not psutil.pid_exists(p) for p in pids)
-    # R2-1(#2203 评审)+ OCR-2203-1:关停走取消终态(事件置位判取消)——
-    # 不记「failed rc=」,只留「stopped by signal」的信息行。
+    # R2-1(#2203 评审)+ OCR-2203-1/N1(#2203 四轮):关停走取消终态
+    # (事件置位判取消)——不记「failed rc=」,只留「cancelled」的信息行。
     assert not any("failed rc=" in r.getMessage() for r in caplog.records)
-    assert any("stopped by signal" in r.getMessage() for r in caplog.records)
+    assert any("cancelled (stop_event set)" in r.getMessage()
+               for r in caplog.records)
 
 
 def test_r11_stderr_heartbeat_does_not_hit_quiet_line(tmp_path, monkeypatch,
@@ -379,10 +435,10 @@ def test_r16_stop_event_eof_not_logged_failed(tmp_path, caplog):
 
 
 def test_r18_neg_rc_without_stop_event_logged_failed(tmp_path, caplog):
-    """OCR-2203-1:stop_event 未置位、子进程被 SIGKILL(-9)自终 →
-    负 rc 是没人发过的信号(OOM-kill / 外部 kill),按失败留尾记
-    「failed rc=」,不当「stopped by signal」INFO 降级 —— 取消判据 =
-    stop_event.is_set()(照 _rebuild_via_subprocess 父侧标记口径)。"""
+    """OCR-2203-1 + N2(#2203 四轮):stop_event 未置位、子进程被
+    SIGKILL(-9)自终 → 负 rc 是没人发过的信号(OOM-kill / 外部 kill),
+    按失败留尾记「failed rc=」,不当「cancelled」INFO 降级 —— 取消判据
+    统一为「监督循环没看到 stop」(不靠 else 分支的 is_set() 检查)。"""
     src = _stage(tmp_path, _hash_rows(1))
     argv = [sys.executable, "-c",
             "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"]
@@ -392,7 +448,7 @@ def test_r18_neg_rc_without_stop_event_logged_failed(tmp_path, caplog):
             src, root=tmp_path / "rr", argv=argv)   # 不传 stop_event
     assert rep is None
     assert any("failed rc=" in r.getMessage() for r in caplog.records)
-    assert not any("stopped by signal" in r.getMessage()
+    assert not any("cancelled" in r.getMessage()
                    for r in caplog.records)
 
 
