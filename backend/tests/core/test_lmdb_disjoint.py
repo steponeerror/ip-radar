@@ -168,3 +168,18 @@ def test_backfill_disjoint_skips_strkeys_base(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "skipped-strkeys" in out       # 键库仍跳过
     assert "(written)" in out and "plain.lmdb" in out  # 普通库照常补齐
+
+
+def test_backfill_disjoint_skips_flat_base(tmp_path, capsys):
+    """评审 P2(r2,#2195 N2):backfill_disjoint 的 glob `*.lmdb.*` 会把
+    `x.lmdb.flat.<n>` 当 base `x.lmdb.flat`——`.flat.ptr` 在时它拿着纪
+    元号去 open_env_read 一个没有 data.mdb 的目录,整个 backfill 抛错
+    (与 #1192 的 .strkeys. 同形)。修法:base 名带 .flat. 的跳过。"""
+    from ipdb._sources._lmdb import backfill_disjoint
+
+    (tmp_path / "t.txt.lmdb.flat.1").mkdir()
+    (tmp_path / "t.txt.lmdb.flat.ptr").write_text("1\n")
+
+    backfill_disjoint(tmp_path)          # 修复前:lmdb 错误抛出
+    assert "skipped-flat" in capsys.readouterr().out
+    assert not (tmp_path / "t.txt.lmdb.flat.disjoint").exists()

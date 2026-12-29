@@ -9,6 +9,8 @@ import mmap
 import os
 from pathlib import Path
 
+import pytest
+
 from ipdb._source_base import Source
 from ipdb._evidence import Evidence
 
@@ -126,6 +128,51 @@ def test_commit_build_failure_resets_flat_slot(tmp_path, monkeypatch):
     fs._reader.close()
 
 
+def test_commit_swap_clears_flat_slot_same_stack(tmp_path):
+    """评审 P0-3(r2):换槽回调里扁平槽必须已清——LMDB 槽切到新纪元那
+    一刻 _flat4 就得是 None,不许等 rebuild_dual_family 返回才清(中间
+    窗口 = v4 提交尾余段 + 整条 v6 腿,旧纪元扁平件照常答查询)。"""
+    fs, _ = _make(_FlatSource, tmp_path)
+    assert fs._flat4 is not None          # 第一轮已接上旧纪元读槽
+    seen = []
+    real = type(fs)._set_reader4
+
+    def spy(self, env, disjoint):
+        seen.append(self._flat4)          # 换槽那一刻的扁平槽
+        real(self, env, disjoint)
+
+    type(fs)._set_reader4 = spy
+    try:
+        fs._path.write_text("placeholder")   # bump raw mtime → 两族都重跑
+        fs.rebuild()                      # 第二轮 → 新纪元
+    finally:
+        type(fs)._set_reader4 = real
+    assert seen and seen[-1] is None
+    fs._reader.close()
+
+
+def test_v6_leg_abort_leaves_flat_slot_cleared(tmp_path):
+    """评审 P0-3(r2):v6 腿弃提交(异常穿出 rebuild_dual_family)时,
+    扁平槽已在 v4 提交回调里清掉,不残留旧纪元读槽;query 退 LMDB 照常答。"""
+    fs, _ = _make(_FlatSource, tmp_path)
+    assert fs._flat4 is not None
+    fs._path.write_text("placeholder")    # bump raw mtime → v6 腿也重跑(两族都要建)
+
+    def boom(self, env, disjoint):
+        raise RuntimeError("v6 leg abort")
+
+    real = type(fs)._set_reader6
+    type(fs)._set_reader6 = boom
+    try:
+        with pytest.raises(RuntimeError, match="v6 leg abort"):
+            fs.rebuild()
+    finally:
+        type(fs)._set_reader6 = real
+    assert fs._flat4 is None
+    assert fs.query("9.9.9.9") == [{"verdict": "malicious"}]  # LMDB 路照常
+    fs._reader.close()
+
+
 def test_load_body_resets_flat_slot_before_reader_swap(tmp_path, monkeypatch):
     """评审 P0-2:_load_body 里 open_reader 解析前扁平槽必须已置 None——
     不许留「新 LMDB 纪元配旧扁平件」的窗口。"""
@@ -174,7 +221,7 @@ def test_query_epoch_gone_clears_flat_slot(tmp_path, monkeypatch):
         fs._reader.close()
 
 
-def test_query_flat_read_error_falls_back_once(tmp_path, monkeypatch):
+def test_query_flat_read_error_falls_back_once(tmp_path, monkeypatch, caplog):
     """评审 P0-2 + P2-2:扁平读异常(含 struct.error)退 LMDB、清槽只
     告警一次;后续查询直接走 LMDB 不再触发扁平路径。"""
     import struct
@@ -186,32 +233,14 @@ def test_query_flat_read_error_falls_back_once(tmp_path, monkeypatch):
         raise struct.error("unpack requires a buffer of 12 bytes")
 
     fs._flat4.lookup = boom
-    with caplog_v4() as rec:
+    with caplog.at_level(logging.WARNING):
         assert fs.query("9.9.9.9") == [{"verdict": "malicious"}]
         assert fs.query("9.9.9.9") == [{"verdict": "malicious"}]
     assert fs._flat4 is None
-    warnings = [r for r in rec if r.levelno == logging.WARNING
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING
                 and "flat read failed" in r.getMessage()]
     assert len(warnings) == 1             # 只告警一次(槽已清,不再走扁平)
     fs._reader.close()
-
-
-class caplog_v4:
-    """极简 logging 捕获(避免依赖 pytest 的 caplog fixture 形)。"""
-
-    def __enter__(self):
-        import logging
-        self.h = logging.Handler()
-        recs = []
-        self.h.emit = lambda r: recs.append(r)
-        logging.getLogger().addHandler(self.h)
-        self.recs = recs
-        return recs
-
-    def __exit__(self, *a):
-        import logging
-        logging.getLogger().removeHandler(self.h)
-        return False
 
 
 def test_flat_reader_active_log_line(tmp_path, caplog):
