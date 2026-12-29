@@ -174,8 +174,11 @@ def test_c7_sigterm_writes_dead_sentinel_then_resume(tmp_path, monkeypatch):
 
     t = threading.Thread(target=_run, daemon=True)
     t.start()
-    # 等子进程真的进了 apply_round(in_progress 登记落盘)再停,免得
-    # 「还没开始写 meta 就被杀」把死哨兵断言空转。
+    # 等子进程真的进了 apply_round 的归档循环再停:只看 in_progress 不够
+    # ——快机上整轮可能抢在 terminate 之前跑完(下一轮无事可续做,
+    # CI #557 实红 seeded == []),也可能打在登记写完之后、try: 入口
+    # 之前(那段没有哨兵补写,登记留活 pid)。进度旁证(第一组处理完
+    # 才写)落盘 = 稳在 try: 里且离轮尾还有 30k 组。
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         try:
@@ -183,11 +186,12 @@ def test_c7_sigterm_writes_dead_sentinel_then_resume(tmp_path, monkeypatch):
         except Exception:                # noqa: BLE001 — meta 还没落盘
             meta = {}
         if isinstance(meta.get("in_progress"), dict) \
-                and src.name in meta["in_progress"]:
+                and src.name in meta["in_progress"] \
+                and progress_path(root).exists():
             break
         time.sleep(0.1)
     else:
-        pytest.fail("child never wrote in_progress journal")
+        pytest.fail("child never wrote in_progress journal + progress file")
     stop_event.set()
     t.join(timeout=120)
     assert not t.is_alive()
