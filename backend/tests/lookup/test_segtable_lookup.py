@@ -15,7 +15,6 @@ import ipaddress
 import logging
 import random
 
-import lmdb
 import orjson
 import pytest
 
