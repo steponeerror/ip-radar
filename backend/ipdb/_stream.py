@@ -69,8 +69,8 @@ def _done_event(invalid_lines, ipv6_unsupported, *, recognized=None,
 # 心跳间隔(秒):前端 api.ts 的 streamFetchTimeout 空闲守卫 120 秒(每收到
 # 一个事件重置),Cloudflare 到源站的响应空闲上限 100 秒(超时报 524)——
 # 冷态下一片算得比 120 秒久时,流上长时间无字节,批量查询被前端掐成 0 行
-# (事实包 facts-frontend-trace.md:139 轮有 2 格冷态域名/哈希批量 125 s、
-# 122 s 0 行)。三处等计算的 await 各自每过该间隔发一条 done 不变的
+# (事实包 facts-frontend-trace.md「失败格与守卫触发」节有 2 格冷态
+# 域名/哈希批量 125 s、122 s 0 行)。三处等计算的 await 各自每过该间隔发一条 done 不变的
 # progress 心跳。出处:前端设计稿 design-frontend-stream.md ⑤ R1(所有者裁 (a))。
 STREAM_HEARTBEAT_SECONDS = 20.0
 
@@ -139,7 +139,8 @@ def _lookup_key_chunk(keys, allowed):
 
 async def _finish_key_rows(expansion, allowed, chunk_size=None,
                            csv_truncated_lines=None, executor=None,
-                           route: str | None = None, *, chunk_fn=None):
+                           route: str | None = None, *, chunk_fn=None,
+                           done_start=0):
     """键行收尾 helper(#983 任务书 §2;#983 修批 P1-2/P2-3/P2-4 重写):
     键行按片查——每片 chunk_size 个(缺省 INLINE_THRESHOLD;公开缝,
     测试可调片大小,不碰私名),一片经 loop.run_in_executor 算完就发
@@ -157,7 +158,9 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
     done 后 return,不再查剩余片(P1-2:流必有终态事件,不静默截断;
     P2-4:出错后不再占线程把剩余键查完)。全部片发完 → progress{total,
     total}(IP 路径进度计数不动,这里补齐到满格)→ done(recognized)。
-    三处正常收尾共用。csv_truncated_lines(#991)按原样透传给 done 事件:
+    done_start(OCR-2206-1):混合批里 IP 路已发 done = total − recognized,
+    键行阶段的心跳与逐片进度以该数为基数续数,前端进度单调不回跳;
+    纯键批 total − recognized = 0,缺省 0 字节不变。三处正常收尾共用。csv_truncated_lines(#991)按原样透传给 done 事件:
     CSV 上传首列之外被忽略的行数,仅 CSV 上传且有余列被忽略的行时非 None,
     纯键批恒 None。"""
     if chunk_size is None:
@@ -168,7 +171,7 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
         chunk_fn = _lookup_key_chunk
     loop = asyncio.get_running_loop()
     it = expansion.iter_keys()
-    emitted_rows = 0
+    emitted_rows = 0   # 本阶段已发行数(日志口径);进度 = done_start + 之
     while True:
         batch = list(itertools.islice(it, chunk_size))
         if not batch:
@@ -181,7 +184,8 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
                     while not await _wait_step_with_heartbeat(fut):
                         # 心跳:done 不变(emitted_rows 未涨)
                         yield orjson.dumps(_progress_event(
-                            emitted_rows, expansion.total)) + b"\n"
+                            done_start + emitted_rows,
+                            expansion.total)) + b"\n"
                     rows = fut.result()
                 finally:
                     if not fut.done():
@@ -207,7 +211,8 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
                 try:
                     while not await _wait_step_with_heartbeat(fut):
                         yield orjson.dumps(_progress_event(
-                            emitted_rows, expansion.total)) + b"\n"
+                            done_start + emitted_rows,
+                            expansion.total)) + b"\n"
                     rows = fut.result()
                 finally:
                     if not fut.done():
@@ -334,8 +339,11 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                 code=ErrorCode.internal.value)) + b"\n")
             return
         if expansion.recognized:
-            async for evt in _finish_key_rows(expansion, allowed, csv_truncated_lines=csv_truncated_lines,
-                                              executor=key_executor, route=route):
+            async for evt in _finish_key_rows(
+                    expansion, allowed,
+                    csv_truncated_lines=csv_truncated_lines,
+                    executor=key_executor, route=route,
+                    done_start=expansion.total - expansion.recognized):
                 yield evt
             return
         yield (orjson.dumps(
@@ -476,7 +484,8 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                 expansion, allowed,
                 csv_truncated_lines=csv_truncated_lines,
                 executor=None if pool_broken else key_executor,
-                route=route):
+                route=route,
+                done_start=expansion.total - expansion.recognized):
             yield evt
         return
     yield orjson.dumps(

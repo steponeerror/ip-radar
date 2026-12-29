@@ -42,6 +42,25 @@ class _KeyExpansion:
             yield (i, SimpleNamespace(type="domain", value=v, raw=v))
 
 
+class _MixedExpansion:
+    """_stream_lookup 读的属性面(混合批:IP 行 + 键行,OCR-2206-1)。"""
+
+    def __init__(self, pairs, keys):
+        self.total = len(pairs) + len(keys)
+        self.invalid = 0
+        self.ipv6 = 0
+        self.recognized = len(keys)
+        self.key_type_disabled = 0
+        self._pairs = pairs
+        self._keys = keys
+
+    def __iter__(self):
+        return iter(self._pairs)
+
+    def iter_keys(self):
+        return iter(self._keys)
+
+
 class _IpExpansion:
     """_stream_lookup 读的属性面(纯 IP 批:recognized=0,不进键行收尾)。"""
 
@@ -149,6 +168,45 @@ def test_pooled_path_heartbeats_then_identical_tail(monkeypatch, sleep_s):
     rows = [e for e in events if e["type"] == "row"]
     assert sorted(r["idx"] for r in rows) == list(range(201))
     assert events[-1]["type"] == "done"
+
+
+# ── 混合批(OCR-2206-1):键行阶段的心跳/进度以 IP 路已发数续数 ──
+
+def test_mixed_batch_key_heartbeats_continue_ip_count(monkeypatch):
+    """混合批(IP + 键行)经 _stream_lookup 全链:IP 路已发
+    progress{done: total − recognized} 之后,键行阶段的心跳与进度必须以
+    该数为基数续数,不得回跳到 0(前端进度单调)。"""
+
+    def _work(ips, allowed):
+        return [{"ip": ip} for ip in ips]
+
+    def _fake_chunk(keys, allowed):
+        time.sleep(0.2)
+        return [(idx, {"v": k.value}) for idx, k in keys]
+
+    monkeypatch.setattr(stream_mod, "_lookup_key_chunk", _fake_chunk)
+    # inline 路(IP 行)不透传 work_chunk 缝,照旧测试口径 patch
+    # bp._work_chunk(#557 基线只许降:换真查为假货)。
+    monkeypatch.setattr(bp, "_work_chunk", _work)
+    pairs = [(i, "203.0.113.%d" % i) for i in range(2)]
+    keys = [(2 + i, SimpleNamespace(type="domain", value="k%d.example" % i,
+                                    raw="k%d.example" % i))
+            for i in range(2)]
+    exp = _MixedExpansion(pairs, keys)
+    events = asyncio.run(_collect(
+        stream_mod._stream_lookup(exp, None, work_chunk=_work)))
+    dones = [e["done"] for e in events if e["type"] == "progress"]
+    # 进度单调不回跳
+    assert dones == sorted(dones)
+    # 键行阶段的心跳从 IP 路基数(total − recognized = 2)续数
+    hbs = [e for e in events if e["type"] == "progress" and e["done"] == 2]
+    assert len(hbs) >= 2
+    first_key_row = next(i for i, e in enumerate(events)
+                         if e["type"] == "row" and e["idx"] >= 2)
+    assert all(events.index(h) < first_key_row for h in hbs)
+    rows = [e for e in events if e["type"] == "row"]
+    assert sorted(r["idx"] for r in rows) == [0, 1, 2, 3]
+    assert events[-1]["type"] == "done" and events[-1]["recognized"] == 2
 
 
 # ── 取消:消费方取到第一条心跳后不再等,底层任务被取消 ────────────
