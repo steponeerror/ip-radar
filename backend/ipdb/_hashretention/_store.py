@@ -85,6 +85,7 @@ from ipdb._hashretention._layout import (
     write_meta,
     write_sources,
 )
+from ipdb._hashretention import _spool
 from ipdb._hashretention._raw import (
     RawStream,
     RawWriter,
@@ -1602,7 +1603,7 @@ def check_rebuilt(stats_entries: int, raw_pairs: int) -> bool:
 
 
 def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
-                     wait_s: float = LOCK_WAIT_S) -> list[str]:
+                     wait_s: float = LOCK_WAIT_S, progress=None) -> list[str]:
     """从原始文件重建索引(任务书 §8;旧索引不参与重建——它可能就是坏的)。
 
     重建按「源编号、日期、行号」顺序;同一行上的 round 当这一轮的时间,连续的
@@ -1618,11 +1619,18 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
     直接返回(命令层回 1)。文件末尾没写完的那一段维持原处理:照常重建
     完整成员、打一行 note。
 
-    运维命令,不进查询链:原始行逐文件解出(不跨文件攒),(哈希 × 源) 对
-    集合(valid_pairs/invalid_pairs)随原始总量涨——#2060 只改了 verify 的
-    流式化,rebuild 的这条没动(所有者裁决前不许顺手改;内存量级见 verify
-    docstring 里改前实测)。开始时删别的 pid 留下的 *.rebuild.* 目录:只清临时目录,
-    不算写盘,dry-run 同(修批 2 注)。"""
+    #2195 P2:流式读 + 分桶排序回放;所有者经 R1(#2195 原型顺序)放行。
+    逐成员流式读(内存不随原始总量涨,改动前整文件解进内存、开发机全量
+    匿名峰值 3.93 GB),有效行带 (_d, _n, _g) 三个内部字段进 _spool.sorted_rows
+    (按留档键稳定外部排序,键内保持落桶序),第二遍按 _g 成组回放。_g 是
+    源流里「连续同 (轮, 哈希)」的全局组号(文件边界强制新组,同改动前逐
+    文件分组),所以每组的成员、顺序、轮次与改动前逐组相同,产物逐键逐值
+    不变;组与组之间的先后变成留档键序(索引物理页布局变,按 ADR 0031
+    整文件字节本就不是判据)。去重对数不再攒集合:哈希换人时计一次。
+    progress 回调(可缺省)每源每回放 20 万行、及该源结束时收到一行
+    "replay <源名> rows=… pairs=…"(命令行走 stderr)。开始时删别的 pid
+    留下的 *.rebuild.* 与 *.spool.* 目录:只清临时目录,不算写盘,dry-run
+    同(修批 2 注)。"""
     root = Path(root)
     lines: list[str] = []
     try:
@@ -1658,6 +1666,9 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
         if stale:
             lines.append("cleaned stale rebuild dirs: "
                          + ", ".join(p.name for p in stale))
+        # #2195 P2:别的 pid 留下的分桶暂存目录一并清(输出行不提它,stdout 口径不变)
+        for d in base.parent.glob(base.name + ".spool.*"):
+            shutil.rmtree(d, ignore_errors=True)
         # P2-2(修批 3):重建前先把每个原始文件扫一遍(scan_raw 流式,不攒
         # 行)。中间真损坏的文件拒绝重建(理由见 docstring);dry-run 列出
         # 问题行后直接返回,不抛。
@@ -1694,13 +1705,20 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
         replay_dir = base.parent / (base.name + f".rebuild.{os.getpid()}")
         if replay_dir.exists():
             shutil.rmtree(replay_dir)
+        # #2195 P2:分桶暂存的父目录(每个源一个子目录,由 sorted_rows 在
+        # 里面 mkdtemp 独有建轮目录);收尾(正常或异常)整棵删。
+        spool_base = base.parent / (base.name + f".spool.{os.getpid()}")
         # 修批 P2-7②:dry-run 连 MapFull 翻倍都不写 meta(persist_meta=False)
         w = _Writer(root, replay_dir, meta.get("map_size") or MAP_SIZE_START,
                     meta, persist_meta=not dry_run)
-        valid_pairs: set = set()
+        # #2195 P2:去重对数不攒集合——只记当前哈希换人时计一次
+        # (valid_distinct);坏行才有集合(invalid_pairs,正常是空集)。
         invalid_pairs: set = set()
         bad_rows = 0
         last_round: dict = {}
+        # 去重计数(替代 valid_pairs 集合):全局累计(raw pairs 口径同改动
+        # 前全源集合长度);哈希换人的判定按源重置——同一哈希在两个源各计一次
+        valid_distinct = 0
         try:
             # 源按编号排序(任务书 §8);不在 sources.json 的目录已在上面拒绝
             dirs = [p for p in raw_root.iterdir() if p.is_dir()]
@@ -1708,58 +1726,111 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
             for sdir in dirs:
                 sname = sdir.name
                 sid = sources["ids"][sname]
-                for f in sorted(sdir.iterdir()):
-                    # P2-1(修批 3):与 verify、_latest_prior_raw 同一把尺
-                    # (_is_raw_name)——旧写法 f.name.split(".")[0] 能解析成
-                    # 日期就当原始文件,2026-12-10.jsonl.gz.part 会被拿去重建,
-                    # 索引从此指向不存在的文件
-                    if not f.is_file() or not _is_raw_name(f.name):
-                        lines.append(f"skip unexpected file {sname}/{f.name}")
-                        continue
-                    fday = date.fromisoformat(f.name[:10])
-                    rr = read_raw(f)
-                    if rr.tail is not None:
-                        lines.append(f"note: {sname}/{f.name} tail {rr.tail} "
-                                     "(not replayed)")
-                    bad_rows += rr.bad_lines
-                    daynum = day_number(fday)
+
+                def _stream_rows():
+                    """第一遍:逐文件流式读,有效行带 (_d, _n, _g) 交给排序层。
+
+                    _d = 文件日期的 day_number、_n = 文件内行号(同改动前
+                    first_line 同源)、_g = 源流里「连续同 (轮, 哈希)」的
+                    全局组号(跨文件不归零、文件边界强制新组,同改动前
+                    逐文件分组的口径)。"""
+                    nonlocal bad_rows
+                    g = 0
                     gk = None
-                    group: list = []
-                    first_line = 0
-                    for idx, row in enumerate(rr.rows):
-                        k = row.get("k")
-                        if not isinstance(k, str):
-                            bad_rows += 1
+                    for f in sorted(sdir.iterdir()):
+                        # P2-1(修批 3):与 verify、_latest_prior_raw 同一把尺
+                        # (_is_raw_name)——旧写法 f.name.split(".")[0] 能解析成
+                        # 日期就当原始文件,2026-12-10.jsonl.gz.part 会被拿去重建,
+                        # 索引从此指向不存在的文件
+                        if not f.is_file() or not _is_raw_name(f.name):
+                            lines.append(f"skip unexpected file {sname}/{f.name}")
                             continue
-                        hv = _hash_value(k)
-                        if hv is None or not isinstance(row.get("e"), dict) \
-                                or parse_ts(row.get("round")) is None:
-                            invalid_pairs.add((k, sname))
-                            continue
-                        this_gk = (row["round"], hv)
-                        if group and this_gk == gk:
-                            group.append((hv, row["e"]))
-                            continue
+                        fday = date.fromisoformat(f.name[:10])
+                        daynum = day_number(fday)
+                        rs = RawStream(f)
+                        for idx, row in enumerate(rs.rows()):
+                            k = row.get("k")
+                            if not isinstance(k, str):
+                                bad_rows += 1
+                                continue
+                            hv = _hash_value(k)
+                            if hv is None or not isinstance(row.get("e"), dict) \
+                                    or parse_ts(row.get("round")) is None:
+                                invalid_pairs.add((k, sname))
+                                continue
+                            this_gk = (row["round"], hv)
+                            if gk is None or this_gk != gk:
+                                g += 1
+                                gk = this_gk
+                            row["_d"] = daynum
+                            row["_n"] = idx
+                            row["_g"] = g
+                            yield row
+                        if rs.tail is not None:
+                            lines.append(f"note: {sname}/{f.name} tail {rs.tail} "
+                                         "(not replayed)")
+                        bad_rows += rs.bad_lines
+                        gk = None        # 文件边界:强制新组(改动前逐文件分组的口径)
+
+                # 第二遍:消费排序后的行(同哈希相邻、组内保持第一遍顺序),
+                # 按 _g 成组回放。暂存目录在相邻 progress 调用之间可以存在,
+                # 整个 rebuild_from_raw 的 finally 里删(spoil_base)。
+                replayed = 0
+                cur_g = None
+                cur_hv = None
+                cur_round = None
+                g_daynum = 0
+                g_first = 0
+                group: list = []
+                for row in _spool.sorted_rows(_stream_rows(), spool_base / sname):
+                    gnum = row.pop("_g")
+                    daynum = row.pop("_d")
+                    first_line = row.pop("_n")
+                    hv = _hash_value(row["k"])
+                    if cur_g is None or gnum != cur_g:
                         if group:
-                            _replay_group(w, sid, gk[1], group, gk[0], daynum,
-                                          first_line, valid_pairs, last_round, sname)
+                            _replay_group(w, sid, cur_hv, group, cur_round,
+                                          g_daynum, g_first, last_round, sname)
                             w.pending += len(group)
                             if w.pending >= w.batch_rows:
                                 w.commit()
-                        gk = this_gk
+                        cur_g = gnum
+                        cur_round = row["round"]
+                        g_daynum = daynum
+                        g_first = first_line
                         group = [(hv, row["e"])]
-                        first_line = idx
-                    if group:
-                        _replay_group(w, sid, gk[1], group, gk[0], daynum,
-                                      first_line, valid_pairs, last_round, sname)
-                        w.pending += len(group)
-                        if w.pending >= w.batch_rows:
-                            w.commit()
-            w.commit()
-            n_stats = w.entries(w.sdb)
-            new_counts = _count_stats_by_source_env(w.env, w.sdb)
+                        # 排序后同哈希相邻:哈希换人时计一次,每个有有效
+                        # 行的(源, 哈希)恰好计一次(同改动前 len(valid_pairs))
+                        if hv != cur_hv:
+                            valid_distinct += 1
+                        cur_hv = hv
+                        _lmdb.heartbeat_stage("rebuild-replay", replayed)
+                    else:
+                        group.append((hv, row["e"]))
+                    replayed += 1
+                    if progress is not None and replayed % 200_000 == 0:
+                        progress(f"replay {sname} rows={replayed} "
+                                 f"pairs={valid_distinct}")
+                if group:
+                    _replay_group(w, sid, cur_hv, group, cur_round,
+                                  g_daynum, g_first, last_round, sname)
+                    w.pending += len(group)
+                    if w.pending >= w.batch_rows:
+                        w.commit()
+                if progress is not None:
+                    progress(f"replay {sname} rows={replayed} "
+                             f"pairs={valid_distinct}")
+                w.commit()
+                n_stats = w.entries(w.sdb)
+                new_counts = _count_stats_by_source_env(w.env, w.sdb)
+        except BaseException:
+            # 回放中途炸(progress 回调、坏数据等):新纪元目录作废,当场
+            # 删(同核对不过的口径),不留给下一次重建的「清残留」去静默吞
+            shutil.rmtree(replay_dir, ignore_errors=True)
+            raise
         finally:
             w.close()
+            shutil.rmtree(spool_base, ignore_errors=True)
 
         def _entry_lines() -> list[str]:
             """每源与合计的「旧索引条数 → 新索引条数」(P2-7⑤)。"""
@@ -1772,7 +1843,7 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
             out.append(f"entries total: {sum(old_counts.values())} -> "
                        f"{sum(new_counts.values())}")
             return out
-        raw_count = len(valid_pairs) + len(invalid_pairs)
+        raw_count = valid_distinct + len(invalid_pairs)
         if not check_rebuilt(n_stats, raw_count):
             shutil.rmtree(replay_dir, ignore_errors=True)
             raise RetentionError(
@@ -1809,11 +1880,14 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
 
 
 def _replay_group(w: _Writer, sid: int, k: str, group: list, round_s: str,
-                  daynum: int, first_line: int, valid_pairs: set,
-                  last_round: dict, sname: str) -> None:
-    """rebuild 的一组:valid 对计数 + 与 apply_round 同一份决策(§8)。"""
-    valid_pairs.add(hash_key(k, sid))
-    last_round[sname] = round_s
+                  daynum: int, first_line: int, last_round: dict,
+                  sname: str) -> None:
+    """rebuild 的一组:与 apply_round 同一份决策(§8)。last_round 取该源
+    各回放组里最大的轮(#2195 P2:排序后组序是留档键序不再早于时间序,
+    按字符串比会漏更新,按 ts_number 比较)。"""
+    prev = last_round.get(sname)
+    if prev is None or ts_number(parse_ts(round_s)) > ts_number(parse_ts(prev)):
+        last_round[sname] = round_s
     kind, ev_bytes = _decide(w, sid, k, group)
     ts = ts_number(parse_ts(round_s))
     _apply_group(w, sid, k, group, ts, daynum, first_line, kind, ev_bytes)

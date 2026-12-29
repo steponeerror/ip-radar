@@ -250,7 +250,10 @@ def main(argv=None) -> int:
             return _compact_cli(root, dry_run=args.dry_run, wait_s=args.wait_s)
         else:
             try:
-                lines = rebuild_from_raw(root, dry_run=args.dry_run)
+                # #2195 P2:心跳/进度走 stderr(命令行直读,不污染 stdout 口径)
+                lines = rebuild_from_raw(root, dry_run=args.dry_run,
+                                         progress=lambda msg: print(
+                                             msg, file=sys.stderr, flush=True))
             except RetentionError as exc:
                 # P2-2(修批 3):rebuild 遇真损坏/核对不过走 error: + 3;
                 # Busy / Unavailable 是它的子类,仍由外层按 busy:/unavailable: 处理
