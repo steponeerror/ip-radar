@@ -214,7 +214,7 @@ def test_stale_source_asked_despite_nonmember(seg_env, monkeypatch):
         V4_RECORDS["blocklist_de"] + [("5.6.7.8", BLOCKLIST_568_RECORDS)])
     # 终态钩子:源任务 done → 入 stale 集(两族共用名字集)
     st.on_task_terminal({"source": "blocklist_de", "state": "done"})
-    assert "blocklist_de" in st._stale
+    assert ("v4", "blocklist_de") in st._stale
     calls = _query_spy(insts)
     on = _run_arm("on", "5.6.7.8")
     assert "blocklist_de" in calls      # 非成员但在集里 → 直问
@@ -236,13 +236,13 @@ def test_reconcile_after_table_swap_removes_stale(seg_env):
     _registry.lookup_with_input("8.8.8.8")
     assert calls == ["blocklist_de"]     # 表视它非成员,纪元落后 → 直问
     with st._stale_lock:
-        assert "blocklist_de" in st._stale
+        assert ("v4", "blocklist_de") in st._stale
     # 换表(表纪元追平源纪元)→ get_view 换视图 → 对账 → 出集
     _build_table(root, insts)
     calls2 = _query_spy(insts)
     _registry.lookup_with_input("8.8.8.8")   # 这次 get_view 才换视图并对账
     with st._stale_lock:
-        assert "blocklist_de" not in st._stale
+        assert ("v4", "blocklist_de") not in st._stale
     assert calls2 == []                  # 出集 → 非成员恢复跳过
 
 
@@ -261,7 +261,7 @@ def test_startup_reconcile_puts_lagging_source_in_set(seg_env):
     calls = _query_spy(insts)
     _registry.lookup_with_input("5.6.7.8")
     with st._stale_lock:
-        assert "blocklist_de" in st._stale
+        assert ("v4", "blocklist_de") in st._stale
     assert "blocklist_de" in calls
 
 
@@ -339,3 +339,110 @@ def test_members_bug_warns_once_across_queries(seg_env, caplog, monkeypatch):
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 1
         assert st._degrade_counts.get("v4") == 3
+
+
+# ------------------------------------------------- r2 修复用例(4 条)----
+
+def test_stale_keys_are_family_scoped(seg_env):
+    """R1 双族洗白堵口:r2 前置红文(扁平集)——
+    assert ("v4", "blocklist_de") in st._stale → Failed: set 内只有 "blocklist_de"。
+    集合元素 = (族, 源名);v4 对账追平只出 v4 键,v6 键留在集里(v6 表还旧
+    时该源仍直问),v4 不得洗白 v6。"""
+    root, insts = seg_env
+    _registry.lookup_with_input("8.8.8.8")   # v4 首取:对账一次,集空
+    assert st._stale == set()
+    by_name = {s.name: s for s in insts}
+    _rebuild_source_records(by_name["blocklist_de"],
+                            V4_RECORDS["blocklist_de"]
+                            + [("5.6.7.8", BLOCKLIST_568_RECORDS)])
+    st.on_task_terminal({"source": "blocklist_de", "state": "done"})
+    with st._stale_lock:
+        assert ("v4", "blocklist_de") in st._stale
+        assert ("v6", "blocklist_de") in st._stale
+    # v4 表重建追平新纪元 → 换表首取对账只清 v4 键
+    _build_table(root, insts)
+    st._views.clear()
+    _registry.lookup_with_input("8.8.8.8")
+    with st._stale_lock:
+        assert ("v4", "blocklist_de") not in st._stale
+        assert ("v6", "blocklist_de") in st._stale
+
+
+def test_batch_pool_worker_reconcile_on_fingerprint_change(seg_env):
+    """R2 worker 漏问堵口:worker spawn 不跑 UpdateManager、终态钩子不触发;
+    r2 前置红文——_ensure_fresh_registry 只 load_db,重建过的源不入集:
+    assert "blocklist_de" in calls → Failed: calls == []。
+    指纹变化分支里 load_db 后同分支全源对账,该源被直问。"""
+    from ipdb import _batch_pool
+    root, insts = seg_env
+    by_name = {s.name: s for s in insts}
+    _registry.lookup_with_input("8.8.8.8")   # 预热视图缓存(建表纪元)
+    # worker 场景:只改数据 + 指纹锚,不走 on_task_terminal
+    _rebuild_source_records(by_name["blocklist_de"],
+                            V4_RECORDS["blocklist_de"]
+                            + [("5.6.7.8", BLOCKLIST_568_RECORDS)])
+    fp_saved = _batch_pool._POOL_EPOCH_FP
+    try:
+        _batch_pool._POOL_EPOCH_FP = None   # 强制进指纹变化分支
+        _batch_pool._fp_cache["entry"] = None
+        calls = _query_spy(insts)
+        _batch_pool._ensure_fresh_registry()
+        with st._stale_lock:
+            assert ("v4", "blocklist_de") in st._stale
+        _registry.lookup_with_input("5.6.7.8")
+        # 5.6.7.8 是表内成员(abuseipdb)→ 必问;blocklist_de 新覆盖但非
+        # 成员,r2 修后因 stale 留在集里也问(r2 前被跳过 → 红)。
+        assert "blocklist_de" in calls
+    finally:
+        _batch_pool._POOL_EPOCH_FP = fp_saved
+        _batch_pool._fp_cache["entry"] = None
+
+
+def test_table_swap_with_lagging_epochs_keeps_stale(seg_env):
+    """R4 守卫用例「换表但纪元仍落后仍在集里」:r2 前置红文(扁平集)——
+    assert ("v4", "blocklist_de") in st._stale → Failed。伪造换表(新纪元
+    目录 + ptr 指过去,meta 仍记建表时的源纪元),对账发现源纪元超前 →
+    该源留在集里,查询直问不跳。"""
+    import shutil
+    root, insts = seg_env
+    _registry.lookup_with_input("8.8.8.8")   # 首取对账,集空
+    assert st._stale == set()
+    by_name = {s.name: s for s in insts}
+    _rebuild_source_records(by_name["blocklist_de"],
+                            V4_RECORDS["blocklist_de"]
+                            + [("5.6.7.8", BLOCKLIST_568_RECORDS)])
+    st.on_task_terminal({"source": "blocklist_de", "state": "done"})
+    base = st.table_base("v4", root)
+    old_epoch = _lmdb.read_ptr(base)
+    new_epoch = old_epoch + 1
+    shutil.copytree(root / f"segtable.v4.{old_epoch}",
+                    root / f"segtable.v4.{new_epoch}")
+    base.write_text(str(new_epoch))   # 换表:ptr 换新纪元,meta 仍是旧纪元
+    st._views.clear()
+    calls = _query_spy(insts)
+    _registry.lookup_with_input("5.6.7.8")
+    with st._stale_lock:
+        assert ("v4", "blocklist_de") in st._stale
+    assert "blocklist_de" in calls
+
+
+def test_reconcile_before_publish_bad_meta_never_cached(seg_env):
+    """R3 对账先于发布:r2 前置红文——第二次查询缓存命中坏视图、恢复跳过:
+    assert sorted(calls2) == sorted(SOURCES) → Failed: calls2 == []。
+    meta["epochs"] 长度不齐 → 对账 ValueError,视图不入缓存,两次查询都
+    降级全源直问,坏视图不滞留缓存。"""
+    root, insts = seg_env
+    base = st.table_base("v4", root)
+    epoch = _lmdb.read_ptr(base)
+    meta_path = _lmdb.env_dir(base, epoch) / "meta.json"
+    meta = orjson.loads(meta_path.read_bytes())
+    meta["epochs"] = meta["epochs"][:-1]   # 合法 JSON、长度与 names 不齐
+    meta_path.write_bytes(orjson.dumps(meta))
+    st._views.clear()
+    calls1 = _query_spy(insts)
+    _registry.lookup_with_input("8.8.8.8")
+    assert sorted(calls1) == sorted(SOURCES)
+    assert "v4" not in st._views
+    calls2 = _query_spy(insts)
+    _registry.lookup_with_input("8.8.8.8")
+    assert sorted(calls2) == sorted(SOURCES)

@@ -188,8 +188,9 @@ def _ensure_segtable(*, _reset_flag: bool = False) -> None:
     done → 登记待刷新集合 + 去抖计时(10 分钟去抖、最长 30 分钟,R2=a)
     → 计时线程到点串行建两族(等内存阀门 → 子进程建表
     python -m ipdb._segtable)→ .ptr 两段提交 = 原子换表 → 进程内视图换新
-    (全在 _segtable.on_task_terminal / _timer_loop;本票不接查询读面,
-    接线属 a2 票)。装配在 lifespan 的 ssd_cache_warm 之后、不在
+    (全在 _segtable.on_task_terminal / _timer_loop;查询读面已由 a2
+    (#2188)的 query_skip_names 接上,worker 侧对账见
+    _batch_pool._ensure_fresh_registry)。装配在 lifespan 的 ssd_cache_warm 之后、不在
     _ensure_warm_hooks 里——那函数被 IP_RADAR_DISK_CACHE_TIER 包住,
     段表开关独立于它。注册序在保温钩子之后,终态钩子按注册序调用,
     互不影响(各自异常隔离)。

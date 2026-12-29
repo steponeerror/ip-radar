@@ -16,7 +16,8 @@
    不进 collect),本表不特判保留地址——``members()`` 对任意整数地址都按段轴回答。
 
 开关 ``IP_RADAR_SEGTABLE=1`` 才允许 ``load()`` 返回表,缺省关闭;关闭时返回
-``None``,现存查询路径逐字不变(本票不接线,接线属 1b 票)。
+``None``,开关关的执行路径与接线前逐字相同;开关开时的查询接线见
+``query_skip_names``(a2 / 工单 #2188)。
 
 建表路径用 numpy(``backend/requirements.txt`` 钉版);加载路径 stdlib-only
 (mmap + bisect + memoryview cast),查询热路径不引入 numpy。
@@ -566,8 +567,9 @@ def load(family: str, root: Path | None = None) -> SegTable | None:
 # 得了 LMDB 句柄;起跑前过内存阀门,容量不足就等,不丢弃)→
 # build_family 两段提交(.ptr 最后写 = 原子换表;失败时 ptr 从未动,旧表
 # 原样)→ 进程内视图原子换新 → 保温收尾 → 释放阀门槽并唤醒源 worker。
-# 本票不接查询读面(接线属 a2 票);批池经 _epoch_fingerprint 纳入本表
-# .ptr 感知换表。
+# 查询读面已由 a2(#2188)的 query_skip_names 接上;批池经 _epoch_fingerprint
+# 纳入本表 .ptr 感知换表,_ensure_fresh_registry 在指纹变化分支里调
+# reconcile_all_sources 全源对账(r2 修,review-2192-r1 ②)。
 # ---------------------------------------------------------------------------
 
 logger = logging.getLogger(__name__)
@@ -625,8 +627,10 @@ def get_view(family: str, root: Path | None = None) -> "SegTable | None":
     """进程内缓存视图:开关关 / 无表 → None;.ptr 换纪元后首次访问原子换新。
 
     同一纪元反复取不重复 mmap;换表把新表换进缓存槽(旧表见 _views 注释:
-    不 close,交由读方自然放手)。本票只供装配与保温收尾,查询读面 a2 票
-    接线时经这里取表,保证全进程同一纪元只有一份视图。
+    不 close,交由读方自然放手)。查询读面(#2188 a2)与批池对账都经这里
+    取表,保证全进程同一纪元只有一份视图。对账先于发布(r2 修,
+    review-2192-r1 ③):坏 meta 的视图不进缓存,每次查询重新 load + 对账,
+    不会停在坏视图上。
     """
     if not segtable_enabled():
         return None
@@ -644,9 +648,11 @@ def get_view(family: str, root: Path | None = None) -> "SegTable | None":
     t = load(family, root)
     if t is None:
         return None
+    # a2(#2188 裁决 1b/1c):换表/进程首取视图后对账一次;先对账后发布
+    # (r2 修,review-2192-r1 ③)——对账抛错时视图不入缓存,不会滞留。
+    reconcile_view(t)
     with _view_lock:
         _views[family] = (epoch, t)
-    reconcile_view(t)   # a2(#2188 裁决 1b/1c):换表/进程首取视图后对账一次
     # 恢复记账(OCR-2192-3):只在真正载入新视图的这里清降级;缓存命中
     # 不算恢复——否则 members() 抛错路径每次查询先清再告警,warning 失守。
     _note_recovered(family)
@@ -659,8 +665,11 @@ def get_view(family: str, root: Path | None = None) -> "SegTable | None":
 # 开跑前就清空,建表窗口里旧段无标记;守卫 = 进程内「过期源」集合:
 # 源重建终态入集(1a)、视图换新/进程首取后全源对账(1b/1c)。查询路径
 # 只做集合成员判断,零额外 IO;集合读不出/落后一律留在集里(宁少算)。
+# r2 修(review-2192-r1 ①):集合元素 = (族, 源名)——扁平名集会被 v4
+# 对账追平洗掉 v6 还落后的同名源(双族洗白)。mark_source_stale 两族各记
+# 一条,reconcile_view 只动本族键。
 _stale_lock = threading.Lock()
-_stale: set[str] = set()
+_stale: set[tuple[str, str]] = set()
 
 # 按族降级状态(裁决 2):load 抛错退回全源直问,warning 每族每进程一次、
 # 恢复 info 一次;只读计数供运营轮与 bench 读(本票不进 /api/db-status)。
@@ -670,28 +679,59 @@ _degrade_counts: dict[str, int] = {}
 
 
 def mark_source_stale(name: str) -> None:
-    """源重建终态入集(裁决 1a;名字不分族,两族同名同进)。"""
+    """源重建终态入集(裁决 1a;r2 修:按 (族, 源名) 两族各记一条——
+    v4 对账追平不得洗白 v6 还落后的同名源)。"""
     with _stale_lock:
-        _stale.add(name)
+        _stale.add(("v4", name))
+        _stale.add(("v6", name))
 
 
 def reconcile_view(view: "SegTable") -> None:
-    """视图换新(含进程首取)后全源对账(裁决 1b/1c):表内名字逐一比
-    表侧纪元(meta["epochs"])与源当前纪元(read_ptr),追平的出集、
-    读不出或不等的进集。只在换视图时跑一次,查询热路径零 IO。"""
+    """视图换新(含进程首取)后对账(裁决 1b/1c;r2 修:只动本族键,
+    元素 = (view.family, 源名)):表内名字逐一比表侧纪元(meta["epochs"])
+    与源当前纪元(read_ptr),追平的出集、落后或读不出的进集(宁少算)。
+    meta["epochs"] 不是列表或长度与 view.names 不齐 → ValueError(query
+    侧按族降级;get_view 先对账后发布,坏 meta 不入缓存)。逐源兜异常,
+    读不出的入集。只在换视图时跑一次,查询热路径零 IO。"""
     from ipdb import _registry
     from ipdb._sources import _lmdb
 
+    epochs = view.meta["epochs"]
+    if not isinstance(epochs, list) or len(epochs) != len(view.names):
+        raise ValueError(
+            f"segtable {view.family}: meta['epochs'] shape mismatch "
+            f"({type(epochs).__name__}, "
+            f"len={getattr(epochs, '__len__', '?')} vs {len(view.names)})")
     attr = "_lmdb_base" if view.family == "v4" else "_lmdb6_base"
+    family = view.family
     with _stale_lock:
-        for name, label in zip(view.names, view.meta["epochs"]):
-            src = _registry.default.find_source(name)
-            base = getattr(src, attr, None) if src is not None else None
-            cur = _lmdb.read_ptr(Path(base)) if base else None
-            if cur is not None and str(cur) == str(label):
-                _stale.discard(name)
-            else:
-                _stale.add(name)
+        for name, label in zip(view.names, epochs):
+            try:
+                src = _registry.default.find_source(name)
+                base = getattr(src, attr, None) if src is not None else None
+                cur = _lmdb.read_ptr(Path(base)) if base else None
+                if cur is not None and str(cur) == str(label):
+                    _stale.discard((family, name))
+                else:
+                    _stale.add((family, name))
+            except Exception:
+                _stale.add((family, name))   # 读不出 = 落后,宁少算
+
+
+def reconcile_all_sources() -> None:
+    """全源对账,两族各一次(r2 修,review-2192-r1 ②;批池 worker 用):
+    worker spawn 不跑 UpdateManager、终态钩子不触发,load_db 也不碰本表
+    的视图/stale 集——换数据后由 _ensure_fresh_registry 在指纹变化分支里
+    调这里,重建过的源按 (族, 源名) 留在集里直问。无表族跳过(无表本就
+    全源直问);单族失败只记账不拖累另一族,下一指纹变化再对账。"""
+    for family in _FAMILIES:
+        try:
+            view = get_view(family)
+            if view is not None:
+                reconcile_view(view)
+        except Exception:
+            logger.exception("segtable %s: worker-side reconcile failed",
+                             family)
 
 
 def _note_degrade(family: str, err: Exception) -> None:
@@ -746,9 +786,9 @@ def query_skip_names(addr) -> "frozenset[str] | None":
         _note_degrade(family, ValueError("members() on collect path"))
         return None
     with _stale_lock:
-        stale = frozenset(_stale)
-    return frozenset(n for n in view.names
-                     if n not in member and n not in stale)
+        # r2 修:按 (族, 源名) 查集合;仍只做成员判断,零额外 IO。
+        return frozenset(n for n in view.names
+                         if n not in member and (family, n) not in _stale)
 
 
 def _get_valve():
