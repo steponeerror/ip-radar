@@ -203,10 +203,25 @@ def _compact_cli(root, *, dry_run: bool, wait_s: float) -> int:
         return _fail(exc)
 
 
+def _child_sink(root):
+    """archive 子进程的心跳出口(#2195 原型 P3,评审 R1-1):心跳除日志面
+    (stderr,经 _seed_heartbeat_sink)外,同时落一行 stdout `STAGE <msg>`
+    (照 _rebuild_child 的先例)——父进程静默线只认 stdout,长轮心跳只走
+    stderr 会在 IP_RADAR_REBUILD_QUIET_MAX_MIN 后被误杀。"""
+    from ipdb._hashretention import _hook
+
+    def sink(msg: str) -> None:
+        print(f"STAGE {msg}", flush=True)
+        _hook._seed_heartbeat_sink(msg, root=root)
+
+    return sink
+
+
 def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
     """archive 子命令(#2195 原型 P3):跑一轮并按行协议交账。stdout 恰好
     一行:OK <json>(成功)/ DONE none(跳过或键库没纪元)/ ERR <类型>:
-    <消息>(异常,退 1);日志与心跳走 stderr(照 _rebuild_child._main)。
+    <消息>(异常,退 1);心跳期间另有 STAGE 行落 stdout(喂父进程静默线,
+    见 _child_sink),日志与心跳日志面走 stderr(照 _rebuild_child._main)。
     """
     import logging
     import signal
@@ -229,7 +244,7 @@ def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
 
     from ipdb._hashretention import _hook
     from ipdb._sources._lmdb import set_stage_sink
-    sink = lambda msg: _hook._seed_heartbeat_sink(msg, root=root)  # noqa: E731
+    sink = _child_sink(root)
     prev_sink = set_stage_sink(sink)
 
     def _on_sigterm(signum, frame):
@@ -301,7 +316,8 @@ def main(argv=None) -> int:
     a = sub.add_parser(
         "archive", help="#2195 原型 P3 归档子进程车道内部命令(父进程派生,"
                         "一般不手敲);stdout 一行 OK/DONE/ERR 行协议")
-    a.add_argument("--source", required=True, help="源名(只进日志面,不进协议行)")
+    a.add_argument("--source", required=True,
+                   help="源名(OK 载荷里有 source;日志面也带)")
     a.add_argument("--keys-base", required=True,
                    help="键库路径(<源>.strkeys.lmdb,不带纪元后缀)")
     a.add_argument("--round-at", default=None, help="轮时刻(ISO;缺省现在)")

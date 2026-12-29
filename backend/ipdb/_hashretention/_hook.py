@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -222,22 +223,34 @@ def archive_in_subprocess(source, *, root, round_at=None,
         or getattr(source, "filename", str(source))
     keys_base = _strkeys.keys_base(source)
     if argv is None:
+        # R1-3(#2195 评审):argv 里的路径都 resolve——子进程 cwd 定在
+        # backend/,keys_base(_strkeys)与 root 相对 IP_RADAR_DATA_DIR 时
+        # 会相对不同目录解析,子进程判 ptr 不在 → 永不归档。
         argv = [sys.executable, "-m", "ipdb._hashretention", "archive",
-                "--source", source_name, "--keys-base", str(keys_base),
-                "--root", str(root)]
+                "--source", source_name,
+                "--keys-base", str(Path(keys_base).resolve()),
+                "--root", str(Path(root).resolve())]
         if round_at is not None:
             argv += ["--round-at", round_at.isoformat()
                      if isinstance(round_at, datetime) else str(round_at)]
     # cwd 定到 backend/:python -m ipdb… 在任何启动目录下都能导入
     # (__file__ = backend/ipdb/_hashretention/_hook.py,parents[2] = backend/)。
-    proc = subprocess.Popen(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        encoding="utf-8", errors="replace",
-        cwd=str(Path(__file__).resolve().parents[2]))
+    # R1-5(#2195 评审):spawn 失败(2 GB 机器 fork 失败不是空想)记 ERROR、
+    # 当该源失败,播种 loop 继续——进程内路径的契约是「任何失败不向上抛、
+    # 不挡」;炸出去会被 _seed_worker 兜住,但后面排队的源这一轮全不跑。
+    try:
+        proc = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            encoding="utf-8", errors="replace",
+            cwd=str(Path(__file__).resolve().parents[2]))
+    except Exception as exc:         # noqa: BLE001 — spawn 失败 ≠ 崩溃,不外抛
+        _log.error("hash-retention archive child spawn failed (source=%s): %s",
+                   source_name, exc)
+        return None
     with _archive_children_lock:
         _archive_children[proc.pid] = proc
     try:
-        return _supervise_archive_child(proc, source_name, root=root,
+        return _supervise_archive_child(proc, source_name,
                                         stop_event=stop_event,
                                         quiet_max_s=_tasks._rebuild_quiet_max_s())
     finally:
@@ -245,19 +258,24 @@ def archive_in_subprocess(source, *, root, round_at=None,
             _archive_children.pop(proc.pid, None)
 
 
-def _supervise_archive_child(proc, source_name, *, root, stop_event,
+def _supervise_archive_child(proc, source_name, *, stop_event,
                              quiet_max_s):
     """archive_in_subprocess 的监督循环(结构照 _tasks._rebuild_via_subprocess:
     stdout / stderr 各一个读线程 + 队列轮询,不阻塞读)。"""
     from ipdb import _tasks
 
-    stderr_tail: list[str] = []
+    # R1-6(#2195 评审):尾部有界 deque,长轮不涨内存;失败时拼进 ERROR。
+    stderr_tail: deque[str] = deque(maxlen=40)
     in_traceback = False
 
     def _drain_stderr() -> None:
-        # 逐行转发:普通行 INFO,Traceback 段(到空行为止)WARNING;
-        # 尾部留 2000 字符,失败时进 ERROR。行文口径与主进程跑时一致,
-        # 不加新的源名出口(私源名不出海,test_catchup_private_source_not_leaked 口径)。
+        # 逐行转发:行首级别词定级(basicConfig 缺省格式是 LEVEL:name: msg)——
+        # ERROR: 开头 → error、WARNING: 开头 → warning,其余 INFO;
+        # Traceback 段(到空行为止)整段 WARNING。子进程日志行与主进程跑时
+        # 同格式,可能带源名:两条 ERROR(「归档子进程静默超过…」
+        # 「archive child failed rc=…」)与 argv --source 都带源名(进程内
+        # archive_keys_base 的 apply failed 行本来就带);
+        # test_catchup_private_source_not_leaked 钉的只是 db-status 面。
         nonlocal in_traceback
         try:
             for ln in proc.stderr:
@@ -269,6 +287,10 @@ def _supervise_archive_child(proc, source_name, *, root, stop_event,
                 elif in_traceback and not text.strip():
                     in_traceback = False
                 if in_traceback and text:
+                    _log.warning("hash-retention archive child: %s", text)
+                elif text.startswith("ERROR:"):
+                    _log.error("hash-retention archive child: %s", text)
+                elif text.startswith("WARNING:"):
                     _log.warning("hash-retention archive child: %s", text)
                 elif text:
                     _log.info("hash-retention archive child: %s", text)
@@ -336,7 +358,17 @@ def _supervise_archive_child(proc, source_name, *, root, stop_event,
                 _log.error("hash retention: 归档子进程静默超过 %g 分钟,已终止"
                            " (source=%s)", quiet_max_s / 60.0, source_name)
         else:
-            rc = proc.wait()
+            # R1-6(#2195 评审,照 _rebuild_child 先例):EOF 后的 wait 留
+            # 上限兜底(子进程关了 stdout 却卡在收尾时不无限期挂住;
+            # quiet_max_s 为 None = 不设上限),超时 kill。
+            try:
+                rc = proc.wait(timeout=quiet_max_s)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                _log.error("hash-retention archive child hung after stdout "
+                           "EOF (source=%s), killed", source_name)
+                return None
             stderr_thread.join(timeout=5.0)
             if rc == 0 and last_line is not None \
                     and last_line.startswith("OK "):
@@ -347,12 +379,8 @@ def _supervise_archive_child(proc, source_name, *, root, stop_event,
                                "JSON: %.200s", last_line)
                     return None
             if rc != 0:
-                tail_chars: list[str] = []
-                for ln in stderr_tail:
-                    if ln is None:
-                        break
-                    tail_chars.append(ln)
-                tail = "\n".join(tail_chars)[-2000:]
+                tail = "\n".join(
+                    ln for ln in stderr_tail if ln is not None)[-2000:]
                 _log.error("hash-retention archive child failed rc=%s "
                            "(source=%s): %s", rc, source_name, tail)
             # rc == 0 且 DONE none / 没有协议行 → 返回 None(跳过语义)
@@ -444,7 +472,9 @@ def _seed_heartbeat_sink(msg: str, root: Path | str) -> None:
     只认本车道的心跳(archive 开头)，别的车道(keys-spill / compact /
     rev-harvest 等)直接返回，恢复成以前的无出口 no-op；进度读 _seed_worker
     传入的 root，与 apply_round 写进度的 _retention_root 同一个目录。
-    子进程车道自己在 set_stage_sink 覆盖，行为不变。"""
+    子进程车道(__main__._child_sink)包住本函数,心跳另落一行 STAGE 到
+    stdout 喂父进程静默线(#2195 原型 P3 评审 R1-1);本函数自己只走
+    stderr,日志面不变。"""
     if not msg.startswith("archive "):
         return
     try:

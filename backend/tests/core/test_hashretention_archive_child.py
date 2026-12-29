@@ -106,8 +106,22 @@ def test_c4_stop_event_terminates_child(tmp_path):
     elapsed = time.monotonic() - t0
     assert rep is None
     assert elapsed < 5.0
+    # R1-7:断言要在子进程还活着时抓 pid(同步返回后 finally 已摘登记,
+    # 事后看 _archive_children 恒为空,断言空转)。
+    t = threading.Thread(
+        target=lambda: _hook.archive_in_subprocess(
+            src, root=tmp_path / "rr", argv=argv, stop_event=stop_event))
+    t.start()
+    deadline = time.monotonic() + 5
     with _hook._archive_children_lock:
+        while not _hook._archive_children and time.monotonic() < deadline:
+            _hook._archive_children_lock.release()
+            time.sleep(0.05)
+            _hook._archive_children_lock.acquire()
         pids = list(_hook._archive_children)
+    assert pids
+    t.join(timeout=10)
+    assert not t.is_alive()
     assert all(not psutil.pid_exists(p) for p in pids)
 
 
@@ -241,3 +255,93 @@ def test_c9_stop_seed_terminates_child(tmp_path):
     assert not t.is_alive()
     assert result["rep"] is None
     assert all(not psutil.pid_exists(p) for p in pids)
+
+
+def test_r11_stderr_heartbeat_does_not_hit_quiet_line(tmp_path, monkeypatch,
+                                                     caplog):
+    """R1-1:子进程心跳经 _child_sink 同时落一行 STAGE 到 stdout——父进程
+    静默线只认 stdout,长轮心跳只走 stderr 会在 QUIET_MAX_MIN 后被误杀。
+    假子进程每 0.3 秒经真出口打一次心跳(stderr 日志 + stdout STAGE),
+    静默线 0.02 分钟(≈1.2 秒),断言不被判停顿、由 stop_event 收尾。"""
+    monkeypatch.setenv("IP_RADAR_REBUILD_QUIET_MAX_MIN", "0.02")
+    src = _stage(tmp_path, _hash_rows(1))
+    root = tmp_path / "rr"
+    argv = [sys.executable, "-c",
+            "import sys, time\n"
+            "from ipdb._hashretention.__main__ import _child_sink\n"
+            "sink = _child_sink(sys.argv[1])\n"
+            "end = time.monotonic() + 10\n"
+            "while time.monotonic() < end:\n"
+            "    sink('archive heartbeat')\n"
+            "    time.sleep(0.3)\n",
+            str(root)]
+    stop_event = threading.Event()
+    threading.Timer(3.0, stop_event.set).start()
+    with caplog.at_level(logging.ERROR,
+                         logger="ipdb._hashretention._hook"):
+        t0 = time.monotonic()
+        rep = _hook.archive_in_subprocess(
+            src, root=root, argv=argv, stop_event=stop_event)
+        elapsed = time.monotonic() - t0
+    assert rep is None
+    assert elapsed >= 2.5            # 活过了静默线(≈1.2 秒),由 stop 收尾
+    assert not any("静默" in r.getMessage() for r in caplog.records)
+
+
+def test_r13_relative_paths_resolved_for_child(tmp_path, monkeypatch):
+    """R1-3:argv 里的 keys_base 与 root 都要 resolve——子进程 cwd 定在
+    backend/,相对 IP_RADAR_DATA_DIR / 相对 root 若原样透传会在子进程里
+    错位(ptr 不在 → RetentionUnavailable 退 2 → 永不归档)。"""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(SWITCH, "1")
+    src = _FakeSrc("data", _hash_rows(5))     # 相对 _data_dir
+    staged = _strkeys.stage_keys(src)
+    assert staged is not None
+    staged.commit()
+    seeded = _hook.seed_unarchived_sources([src], root="hr")   # 相对 root
+    assert seeded == [src.name]
+    key = _hash_rows(1)[0][0]
+    assert lookup_all(Path("hr"), key)
+
+
+def test_r14_stderr_error_lines_forwarded_as_error(tmp_path, caplog):
+    """R1-4:子进程 stderr 行首级别词定级转发——ERROR: 开头的行按 ERROR
+    记(改前降成 INFO,归档失败在容器日志层面像「跳过」)。"""
+    src = _stage(tmp_path, _hash_rows(1))
+    argv = [sys.executable, "-c",
+            "import sys\n"
+            "sys.stderr.write('ERROR:ipdb: hash retention apply failed "
+            "for x\\n')\n"
+            "sys.stderr.flush()\n"
+            "print('DONE none')\n"]
+    with caplog.at_level(logging.ERROR,
+                         logger="ipdb._hashretention._hook"):
+        rep = _hook.archive_in_subprocess(
+            src, root=tmp_path / "rr", argv=argv)
+    assert rep is None
+    assert any(r.levelno == logging.ERROR
+               and "apply failed" in r.getMessage() for r in caplog.records)
+
+
+def test_r15_spawn_failure_does_not_break_seed_loop(tmp_path, monkeypatch,
+                                                    caplog):
+    """R1-5:起不了子进程(spawn 抛 OSError)→ 记 ERROR、该源当失败,
+    播种 loop 继续跑后面的源,不向上抛。"""
+    src_a = _stage(tmp_path, _hash_rows(1))
+    (tmp_path / "b").mkdir()
+    src_b = _FakeSrc(tmp_path / "b", _hash_rows(1))
+    monkeypatch.setenv(SWITCH, "1")          # 走子进程车道,spawn 才会被调
+    staged = _strkeys.stage_keys(src_b)
+    staged.commit()
+
+    def _boom(*a, **kw):
+        raise OSError("no process slots")
+
+    monkeypatch.setattr(subprocess, "Popen", _boom)
+    with caplog.at_level(logging.ERROR,
+                         logger="ipdb._hashretention._hook"):
+        seeded = _hook.seed_unarchived_sources([src_a, src_b],
+                                               root=tmp_path / "rr")
+    assert seeded == []
+    assert any(r.levelno == logging.ERROR and "spawn failed" in r.getMessage()
+               for r in caplog.records)
