@@ -9,7 +9,8 @@
   docker:根 Dockerfile/compose、start:启动脚本、ops:ops/、backend:backend/、
   frontend:frontend/、doc:doc/ 与根部 README/MANUAL/AGENTS、docs-agents:docs/agents/、
   pi-skills:.pi/、scripts:scripts/ 内部互引);零活引用写「零活引用」;
-- tests:归属测试文件列表(相对 scripts/),或非空字符串 = 显式登记无测试及理由;
+- tests:归属测试文件列表(相对 scripts/),或归属测试在仓内别处时写仓内路径
+  (相对仓根;#2207 评审),或非空字符串 = 显式登记无测试及理由;
   空列表 [] = 测试文件自己,不需要归属测试。
   「登记但不拦」(第一版只拦名单与目录一致、README 索引漂移,见任务书 §5.2)。
 表只有这一份(README 只放指路):解析 markdown 表格式一漂就红,机器直读字典更稳(同 #2118)。
@@ -112,7 +113,7 @@ MANIFEST = {
     "bench_query_speed.py": {"cat": "tool", "use": "查询速度基准(measure/compare/noise,#2150 前后对比;#2196 加冷态有效性断言、IO 与缺页计数、噪声下限)", "callers": ["scripts", "doc"], "tests": ["test_bench_query_speed.py", "test_bench_query_speed_ext.py"]},
     "bench_equiv.py": {"cat": "tool", "use": "固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用)", "callers": ["scripts"], "tests": ["test_bench_equiv.py"]},
     "bench_resulttable_sort.mts": {"cat": "tool", "use": "ResultTable 排序基准(vitest)", "callers": ["frontend", "scripts"], "tests": "无归属测试:基准脚本,前端测试面引用"},
-    "proto_flatarray.py": {"cat": "tool", "use": "扁平有序数组原型测量(只量不改,#2195 N1;build/verify/bench/report/bench_equiv)", "callers": ["scripts", "doc"], "tests": "归属测试在 backend/tests/core/test_proto_flatarray.py(tests 字段只收 scripts/ 相对路径,显式登记;#2195)"},
+    "proto_flatarray.py": {"cat": "tool", "use": "扁平有序数组原型测量(只量不改,#2195 N1;build/verify/bench/report)", "callers": ["backend", "doc"], "tests": "backend/tests/core/test_proto_flatarray.py(归属测试在 backend,按路径登记;#2195)"},
     "bootstrap-rrsi.sh": {"cat": "tool", "use": "RRSI 引导脚本", "callers": ["ops", "scripts"], "tests": "无归属测试:服务器引导脚本,ops 侧使用"},
     "caddy_template_diff.py": {"cat": "tool", "use": "Caddyfile 模板差异对账", "callers": ["deploy", "scripts"], "tests": ["test_caddyfile_template.py"]},
     "cdn_edge_share.py": {"cat": "tool", "use": "CDN 边缘证据分享", "callers": ["pi-skills", "scripts"], "tests": ["test_cdn_edge_share.py"]},

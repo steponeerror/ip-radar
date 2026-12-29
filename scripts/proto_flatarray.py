@@ -18,8 +18,9 @@ LMDB」。只读:LMDB 侧只经 open_env_read(readonly + lock=False + 关预读)
   扁平加稀疏索引;同一批样本地址/键。每轮每种读法前各 drop 一次页缓存,
   避免前一种读法触页把后一种焐热。
 
-现成实现:标准库 mmap/bisect/struct/resource + 已装 orjson;读侧先例
-backend/ipdb/_segtable.py(v4 bisect / v6 手写二分);缺页与 mincore 助手
+现成实现:标准库 mmap/struct/hashlib;定宽混合记录(起点 + 终点/载荷号)
+上 bisect 没有现成键序列,定位照 backend/ipdb/_segtable.py 的 _find 手写
+二分循环;缺页与 mincore 助手
 从 scripts/bench_query_speed.py 导入(照 tests/lookup/test_scan_units.py
 的 spec_from_file_location 写法)。PyPI 候选(duckdb/pyarrow/polars/
 redb/rocksdict/tantivy/pyroaring)不用,理由见设计稿附录 B。
@@ -63,6 +64,9 @@ logger = logging.getLogger("proto_flatarray")
 SPARSE_STRIDE = 256
 FAMILIES = ("v4", "v6", "keys")
 _MODES = ("lmdb", "flat_bisect", "flat_sparse")
+# 扁平目录的四个数据文件,模块级只留这一份(_RecordWriter 与
+# FlatReader.files 都引用它;#2207 评审 R2-4:两份清单迟早漂)。
+_FLAT_FILES = ("records.bin", "sparse.idx", "payloads.bin", "payloads.idx")
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 _BACKEND_DIR = _SCRIPTS_DIR.parent / "backend"
@@ -131,7 +135,7 @@ class _RecordWriter:
             f.close()
         self._dedup.clear()
 
-    _FILES = ("records.bin", "sparse.idx", "payloads.bin", "payloads.idx")
+    _FILES = _FLAT_FILES
 
     def file_bytes(self) -> dict[str, int]:
         # 只收四个固定文件名:目录 exist_ok 复用时上轮遗留 meta.json 等杂项
@@ -312,6 +316,10 @@ class FlatReader:
         i = self._find_le(pfx, sparse)
         if i < 0 or self._start(i) != pfx:
             return []
+        # 同一前缀多行时 _find_le 落在最后一行:先退回该前缀的第一条
+        # 再往后扫(#2207 评审 R1-1:不退会漏整行,不是「宁少算」)。
+        while i > 0 and self._start(i - 1) == pfx:
+            i -= 1
         out = []
         while i < self.n and self._start(i) == pfx:
             pid = self._pid(i)
@@ -327,8 +335,7 @@ class FlatReader:
             f.close()
 
     def files(self):
-        return [self.d / n for n in ("records.bin", "payloads.bin",
-                                     "payloads.idx", "sparse.idx")]
+        return [self.d / n for n in _FLAT_FILES]
 
 
 def _decode_key_rows(env_dir: Path, key: str, raws: list[bytes]) -> list:
@@ -602,6 +609,16 @@ def cmd_bench(args) -> int:
 # report
 
 
+def _cold_files_desc(family: str, mode: str) -> str:
+    """冷查每轮被 fadvise 逐出、也被 mincore 计数的文件集合(R2-1)。"""
+    if mode == "lmdb":
+        return "LMDB data.mdb"
+    files = "+".join(_FLAT_FILES)
+    if family == "keys":
+        files += "+data.mdb(键库 flat 借 LMDB env 解模板)"
+    return files
+
+
 def cmd_report(args) -> int:
     out = Path(args.out)
     metas = [d / "meta.json" for d in sorted(out.iterdir())
@@ -612,15 +629,18 @@ def cmd_report(args) -> int:
              "来源:scripts/proto_flatarray.py(build/verify/bench);"
              "数据 = 开发机副本,LMDB 纪元号在各 meta.json。"]
     lines += ["", "## 字节", "",
-              "| 数据 | LMDB 表观字节 | LMDB 真实字节 | 扁平合计字节 | 比(扁平/表观)|",
-              "|---|---|---|---|---|"]
+              "| 数据 | LMDB 表观字节 | LMDB 真实字节 | 扁平合计 | records | sparse | payloads | payloads.idx | 比(扁平/表观)|",
+              "|---|---|---|---|---|---|---|---|---|"]
     for m in metas:
         meta = json.loads(m.read_text())
-        flat = sum(meta["flat_bytes"].values())
+        fb = meta["flat_bytes"]
+        flat = sum(fb.values())
         lines.append(
             f"| {meta['base']} {meta['family']} "
             f"| {meta['lmdb_apparent_bytes']:,} "
             f"| {meta['lmdb_real_bytes']:,} | {flat:,} "
+            f"| {fb['records.bin']:,} | {fb['sparse.idx']:,} "
+            f"| {fb['payloads.bin']:,} | {fb['payloads.idx']:,} "
             f"| {flat / meta['lmdb_apparent_bytes']:.3f}x |")
     lines += ["", "## 建表", "",
               "| 数据 | 行数 | 载荷数 | 秒 | 峰值 RSS MB |",
@@ -632,15 +652,16 @@ def cmd_report(args) -> int:
             f"| {meta['payloads']:,} | {meta['build_seconds']} "
             f"| {meta['peak_rss_mb']} |")
     lines += ["", "## 冷查", "",
-              "| 数据 | 读法 | 主缺页/次 | 冷 p50 ms | invalid 轮数 |",
-              "|---|---|---|---|---|"]
+              "| 数据 | 读法 | 轮数 n | 主缺页/次 | 冷 p50 ms | invalid 轮数 | 逐出/计数的文件 |",
+              "|---|---|---|---|---|---|---|"]
     for b in benches:
         for mode in _MODES:
             c = b["cold"][mode]
             lines.append(
                 f"| {b['base']} {b['family']} | {mode} "
+                f"| {b['cold_rounds']} "
                 f"| {c['cold_majflt_per_lookup']} | {c['cold_p50_ms']} "
-                f"| {c['invalid_rounds']} |")
+                f"| {c['invalid_rounds']} | {_cold_files_desc(b['family'], mode)} |")
     lines += ["", "## 热查", "",
               "| 数据 | LMDB p50 µs | 扁平二分 p50 µs | 扁平稀疏 p50 µs |",
               "|---|---|---|---|"]
@@ -649,7 +670,14 @@ def cmd_report(args) -> int:
         lines.append(
             f"| {b['base']} {b['family']} | {h['lmdb']} "
             f"| {h['flat_bisect']} | {h['flat_sparse']} |")
-    lines += ["", "> 这是开发机的盘,每次缺页的时间不能当生产用,只看张数。", ""]
+    lines += ["", "> 这是开发机的盘,每次缺页的时间不能当生产用,只看张数。", "",
+              "冷查口径:#2196 的「Cached 下降 ≥ 一半」未核,冷态只核两条"
+              "(fadvise 逐出后 mincore 常驻 < 0.5、主缺页 > 0)。IP 族 LMDB"
+              " 的数不含每轮重开 env 的元页与句柄预热(发生在计时和缺页快照"
+              "之前,扁平 mmap 重开不触页),IP 族 LMDB 偏少记,对扁平结论是"
+              "保守方向;键库族两边都把开 env 算在里面,两个族的 LMDB 口径"
+              "不同,不能横着比。键库扁平读法借 _decode_key_rows 重开 LMDB"
+              " env 解模板,其缺页有一部分来自这里,不是扁平格式自身的成本。", ""]
     (out / "table.md").write_text("\n".join(lines))
     print(f"report -> {out / 'table.md'}")
     return 0

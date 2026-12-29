@@ -1,8 +1,8 @@
 """扁平有序数组原型脚本的测试(#2195 N1)。
 
 scripts/proto_flatarray.py 是只读测量脚本(照 test_scan_units.py 的
-spec_from_file_location 写法按路径加载);这里钉五种错各一种:
-漏行 / 错序 / 载荷错配(verify 全量)、摘要碰撞核、稀疏索引窗口边界。
+spec_from_file_location 写法按路径加载);这里钉:一键多行、漏行 / 错序 / 载荷错配(verify 负例)、稀疏索引窗口
+边界、v6 边界(起点 / 终点 / 终点 +1 / 空隙)。
 """
 
 import importlib.util
@@ -49,7 +49,7 @@ def _records_disjoint():
     ]
 
 
-def _random_member_checks(tmp_path, base_name, n_records):
+def _random_member_checks(tmp_path, base_name):
     """200 个随机成员地址:扁平两种读法的 (end, evidence) 等于
     _lmdb.lookup。"""
     from ipdb._sources import _lmdb
@@ -79,7 +79,7 @@ def test_build_verify_disjoint_interned(tmp_path):
     out = tmp_path / "out"
     assert _build(base_name, "v4", tmp_path, out) == 0
     assert _verify(base_name, "v4", tmp_path, out) == 0
-    _random_member_checks(tmp_path, base_name, 4)
+    _random_member_checks(tmp_path, base_name)
 
 
 def test_build_verify_inline(tmp_path):
@@ -88,7 +88,7 @@ def test_build_verify_inline(tmp_path):
     out = tmp_path / "out"
     assert _build(base_name, "v4", tmp_path, out) == 0
     assert _verify(base_name, "v4", tmp_path, out) == 0
-    _random_member_checks(tmp_path, base_name, 4)
+    _random_member_checks(tmp_path, base_name)
 
 
 def test_keystore_format1_roundtrip(tmp_path):
@@ -160,3 +160,108 @@ def test_sparse_equals_bisect_on_boundaries(tmp_path):
             assert reader.lookup(end, sparse=False) == \
                 reader.lookup(end, sparse=True)
         reader.close()
+
+
+def test_keystore_format1_multiline(tmp_path):
+    """同一规范键 ≥2 行(格式 1):lookup_key 两种读法都要返回全部行,
+    且与 read_rows 行序一致(R1-1:落点曾是最后一行,只回一行)。"""
+    from ipdb import _strkeys
+    from ipdb._sources import _lmdb
+    base_name = "multi.jsonl.strkeys.lmdb"
+    base = tmp_path / base_name
+    d = tmp_path / f"{base_name}.1"
+    d.mkdir()
+    env = lmdb.open(str(d), subdir=True, map_size=1 << 22, max_dbs=3)
+    rows = [("example.com", 1), ("example.com", 2),   # 同键两行
+            ("a.example.org", 3), ("zzz.example.dev", 4)]
+    with env.begin(write=True) as txn:
+        for k, i in rows:
+            kb = _strkeys._digest(k) + b"\x00" + struct.pack(">I", i)
+            txn.put(kb, orjson.dumps({"e": {"score": i, "k": k}, "k": k}))
+    env.close()
+    (tmp_path / f"{base_name}.ptr").write_text("1\n")
+    out = tmp_path / "out"
+    assert _build(base_name, "keys", tmp_path, out) == 0
+    assert _verify(base_name, "keys", tmp_path, out) == 0
+    env_dir = _lmdb.env_dir(base, _lmdb.read_ptr(base))
+    reader = proto.FlatReader(out / f"{base_name}.keys", "keys")
+    for k in {k for k, _ in rows}:
+        expect = _strkeys.read_rows(base, k)
+        for sparse in (False, True):
+            raw = reader.lookup_key(k, sparse=sparse)
+            assert len(raw) == len(expect), (k, sparse, len(raw))
+            assert proto._decode_key_rows(
+                env_dir, k, raw) == expect, (k, sparse)
+    reader.close()
+
+
+def _corrupt_flat(out_d, kind):
+    """build 产物各破坏一次:返回恢复无用(测试用一次性目录)。"""
+    import json as _json
+    if kind == "truncate_last_row":
+        rec = out_d / "records.bin"
+        meta_path = out_d / "meta.json"
+        meta = _json.loads(meta_path.read_text())
+        recw = 12 if meta["family"] != "v6" else 36
+        data = rec.read_bytes()
+        rec.write_bytes(data[:-recw])
+        meta["rows"] -= 1
+        meta_path.write_text(_json.dumps(meta, ensure_ascii=False))
+    elif kind == "swap_two_records":
+        rec = out_d / "records.bin"
+        data = bytearray(rec.read_bytes())
+        recw = 12   # 本参数化恒 v4
+        first, second = data[:recw], data[recw:2 * recw]
+        data[:recw], data[recw:2 * recw] = second, first
+        rec.write_bytes(bytes(data))
+    elif kind == "flip_payload_byte":
+        # 定长替换合法 JSON 内的字节(避免翻成非法 UTF-8 让 orjson 抛异常)
+        pay = out_d / "payloads.bin"
+        data = bytearray(pay.read_bytes())
+        i = data.find(b'"US"')
+        assert i > 0
+        data[i + 1:i + 3] = b"FR"
+        pay.write_bytes(bytes(data))
+    else:
+        raise AssertionError(kind)
+
+
+@pytest.mark.parametrize("kind", ["truncate_last_row", "swap_two_records",
+                                  "flip_payload_byte"])
+def test_verify_detects_corruption(tmp_path, kind, capsys):
+    """verify 负例:build 成功后各破坏一次,断言退 2 且打出 DIFF
+    (R1-2:此前五条测试全在正确数据上跑,恒退 0 变异全绿)。"""
+    base_name = f"c_{kind}.csv.lmdb"
+    _rebuild(_records_disjoint(), tmp_path / base_name)
+    out = tmp_path / "out"
+    assert _build(base_name, "v4", tmp_path, out) == 0
+    _corrupt_flat(out / f"{base_name}.v4", kind)
+    assert _verify(base_name, "v4", tmp_path, out) == 2
+    assert "DIFF" in capsys.readouterr().out
+
+
+def test_v6_boundaries(tmp_path):
+    """v6 边界:起点命中、终点命中、终点 +1 不覆盖、空隙地址 None
+    (R2-6:此前 v6 只有真实数据 verify 盖着)。"""
+    base_name = "v6b.csv.lmdb"
+    records = [
+        ("2001:db8::/48", {"i": 0}),
+        ("2001:db9::/48", {"i": 1}),
+        ("3fff:db8::/32", {"i": 2}),   # 与上一条之间留空隙
+    ]
+    _rebuild(records, tmp_path / base_name, ip_version=6)
+    out = tmp_path / "out"
+    assert _build(base_name, "v6", tmp_path, out) == 0
+    reader = proto.FlatReader(out / f"{base_name}.v6", "v6")
+    for i in range(reader.n):
+        start, end, _pid = reader.record(i)
+        for sparse in (False, True):
+            assert reader.lookup(start, sparse=sparse) is not None
+            assert reader.lookup(start, sparse=sparse)[0] == end
+            assert reader.lookup(end, sparse=sparse) is not None
+            assert reader.lookup(end, sparse=sparse)[0] == end
+            assert reader.lookup(end + 1, sparse=sparse) is None
+    gap = 0x2002_0000_0000  # 2001:db9::/48 与 3fff:db8::/32 之间
+    for sparse in (False, True):
+        assert reader.lookup(gap, sparse=sparse) is None
+    reader.close()
