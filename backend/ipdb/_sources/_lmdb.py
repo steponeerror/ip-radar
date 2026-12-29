@@ -977,7 +977,11 @@ def read_ptr(base: Path, *, _reader=None) -> int | None:
     if hit is not None and hit[:3] == sig:
         return hit[3]
     value = _reader(p)
-    if time.time_ns() - st.st_mtime_ns >= _PTR_FRESH_NS:
+    # OCR-2199-1:None 不入缓存——瞬时读失败(EMFILE/EIO 等)若按签名
+    # 钉死 None,故障解除后同一签名下永远读到 None,源被当成「未建库」。
+    # 生产里 ptr 一定是合法整数,文件缺失已在 stat 处短路回 None,None
+    # 进缓存没有性能价值,只剩把瞬时故障钉死的风险。
+    if value is not None and time.time_ns() - st.st_mtime_ns >= _PTR_FRESH_NS:
         if len(_PTR_CACHE) >= _PTR_CACHE_MAX:
             _PTR_CACHE.clear()
         _PTR_CACHE[key] = (*sig, value)

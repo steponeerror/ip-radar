@@ -73,3 +73,20 @@ def test_real_disk_reads_counted(tmp_path):
     for _ in range(5):
         assert read_ptr(base, _reader=counting) == 2
     assert len(calls) == 6
+
+
+def test_transient_reader_error_not_cached(tmp_path):
+    """OCR-2199-1:瞬时读失败(如 EMFILE)回 None,但 None 不入缓存——
+    故障解除后同一签名下要能读到真值,不再被钉死成「未建库」。"""
+    base = tmp_path / "src.lmdb"
+    p = ptr_path(base)
+    p.write_text("5")
+    time.sleep(0.03)                              # 放过新鲜窗,让缓存路径生效
+
+    def transient(_p):
+        """模拟 _read_ptr_from_disk 撞上瞬时 OSError:回 None。"""
+        return None
+
+    assert read_ptr(base, _reader=transient) is None
+    assert read_ptr(base) == 5                    # 签名没变,靠的不是换签名
+    assert read_ptr(base) == 5

@@ -129,6 +129,8 @@ MANIFEST = {
     "eval_rerun_diff.sh": {"cat": "tool", "use": "评估重跑差异(源清单缺省从登记表现算,--sources 覆盖;#2180)", "callers": ["零活引用"], "tests": "无归属测试:零活引用,清理候选(任务书 §17)"},
     "export_social_preview.py": {"cat": "tool", "use": "社交预览图导出", "callers": ["scripts"], "tests": "无归属测试:与 render/upload 家族配套,内部互引"},
     "feeds_manifest.py": {"cat": "tool", "use": "源清单导出与 fixtures 对账", "callers": ["backend", "ops", "doc", "docs-agents"], "tests": ["test_feeds_manifest.py"]},
+    "diag_query_counters.py": {"cat": "tool", "use": "读系统调用计数门(#2195 P2 原型):量 read_ptr 缓存少读了多少", "callers": ["scripts"], "tests": ["test_diag_query_counters.py"]},
+    "test_diag_query_counters.py": {"cat": "test", "use": "diag_query_counters 错误明细的行为钉子测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "fusion_replay_gate.py": {"cat": "tool", "use": "fusion 重放门(backend 多处点名)", "callers": ["backend", "deploy", "ops", "doc"], "tests": "无归属测试:补归属测试为后续票候选(任务书 §17)"},
     "generate_third_party_notices.py": {"cat": "tool", "use": "生成第三方声明", "callers": ["doc", "scripts"], "tests": ["test_third_party_notices_gate.py"]},
     "glm-smoke.py": {"cat": "tool", "use": "GLM 模型冒烟(部署与运营轮)", "callers": ["deploy", "ops"], "tests": "无归属测试:线上冒烟,依赖外部服务,不适合本地面"},

@@ -45,6 +45,20 @@ def _minor_faults() -> int:
     return resource.getrusage(resource.RUSAGE_SELF).ru_minflt
 
 
+def _key_error_doc(kt: dict, key_type: str) -> dict:
+    """sample_key_type 抽不到键时的错误明细(OCR-2199-2)。只取类型键的
+    *_reason,不把 *_reason / key_source_errors 本身当键型产出噪音;
+    key_source_errors(哪个源、什么异常)原样带出,运维才看得到明细。"""
+    types = [k for k in kt
+             if k[0].islower() and not k.endswith("_reason")
+             and k != "key_source_errors"]
+    doc = {"error": f"no {key_type} keys",
+           "key_type_reasons": {k: kt.get(f"{k}_reason") for k in types}}
+    if kt.get("key_source_errors"):
+        doc["key_source_errors"] = kt["key_source_errors"]
+    return doc
+
+
 def _p50(vals: list[float]) -> float:
     vals = sorted(vals)
     return vals[len(vals) // 2] if vals else 0.0
@@ -75,9 +89,7 @@ def main(argv=None) -> int:
     kt = bqs.sample_key_type(registry, [], [], rng, per_type=args.keys)
     entry = kt.get(args.key_type)
     if not entry:
-        print(json.dumps({"error": f"no {args.key_type} keys",
-                          "key_type_reasons": {k: kt.get(f"{k}_reason")
-                                               for k in kt if k[0].islower()}},
+        print(json.dumps(_key_error_doc(kt, args.key_type),
                          ensure_ascii=False))
         return 2
     keys = entry["keys"]
