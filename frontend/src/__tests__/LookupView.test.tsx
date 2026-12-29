@@ -845,7 +845,7 @@ describe("LookupView pagination reset across queries (#2195 P3, 评审 R1-1/R1-2
     // B 起手后一行都没上屏(不喂 row/progress)就失败:屏上仍是 A 的旧表,页码保持第 2 页
     fillTextareaAndQuery(["10.9.9.1"]);
     rejectB(new Error("boom"));
-    await waitFor(() => expect(screen.queryByText("10.9.9.1")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Query" })).toBeEnabled());
     expect(firstIp()).toBe("10.0.0.51");
     expect(queryIpsStream).toHaveBeenCalledTimes(2);
   });
