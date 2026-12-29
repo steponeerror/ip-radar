@@ -113,7 +113,7 @@ MANIFEST = {
     "bench_lookup_gate.py": {"cat": "tool", "use": "查询基准门", "callers": ["scripts"], "tests": "无归属测试:由 bench 家族与月度评估链使用兜底"},
     "bench_query_speed.py": {"cat": "tool", "use": "查询速度基准(measure/compare/noise,#2150 前后对比;#2196 加冷态有效性断言、IO 与缺页计数、噪声下限)", "callers": ["scripts", "doc"], "tests": ["test_bench_query_speed.py", "test_bench_query_speed_ext.py"]},
     "bench_equiv.py": {"cat": "tool", "use": "固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用)", "callers": ["scripts"], "tests": ["test_bench_equiv.py"]},
-    "bench_flat_reader.py": {"cat": "tool", "use": "扁平读三模式测速(#2195 N2 服务器段;lmdb / flat-cold / flat-resident)", "callers": [], "tests": "零活引用:主会话放行后服务器段手动跑,无仓内调用方"},
+    "bench_flat_reader.py": {"cat": "tool", "use": "扁平读三模式测速(#2195 N2 服务器段;lmdb / flat-cold / flat-resident)", "callers": ["零活引用"], "tests": "无归属测试:主会话放行后服务器段手动跑,无仓内调用方"},
     "bench_resulttable_sort.mts": {"cat": "tool", "use": "ResultTable 排序基准(vitest)", "callers": ["frontend", "scripts"], "tests": "无归属测试:基准脚本,前端测试面引用"},
     "proto_flatarray.py": {"cat": "tool", "use": "扁平有序数组原型测量(只量不改,#2195 N1;build/verify/bench/report)", "callers": ["backend", "doc"], "tests": "backend/tests/core/test_proto_flatarray.py:归属测试在 backend,按仓内路径登记(#2195)"},
     "bootstrap-rrsi.sh": {"cat": "tool", "use": "RRSI 引导脚本", "callers": ["ops", "scripts"], "tests": "无归属测试:服务器引导脚本,ops 侧使用"},

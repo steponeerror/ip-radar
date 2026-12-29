@@ -294,7 +294,7 @@ def _read_file_keep(path: Path) -> int:
     return total
 
 
-def warm_files(paths, threads: int = 16, keep: set = ()):
+def warm_files(paths, threads: int = 16, keep: "set | tuple" = ()):
     """16 线程并行整读(每线程一个文件,按大小从大到小排队)。
 
     返回 (读到的文件数, 字节数, 秒数);单个文件读出错记 warning 跳过。

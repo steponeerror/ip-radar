@@ -120,9 +120,10 @@ def test_build_raises_on_count_mismatch(tmp_path):
         _flatarray.build(base, source_name="t")
 
 
-def test_prune_stale_and_drop_staging(tmp_path):
-    """cleanup_stale 接线:旧纪元扁平目录删除、当前纪元保留、死 pid 暂存
-    删除、活 pid 暂存跳过;drop_staging 不探活。"""
+def test_cleanup_stale_and_drop_staging_handle_flat_dirs(tmp_path):
+    """评审 P0-1 改后口径:_lmdb.cleanup_stale 的既有 children 扫描顺带
+    处理扁平目录(旧纪元删、当前纪元留、死 pid 暂存删、活 pid 暂存跳);
+    _lmdb.drop_staging 不探活。已无 _flatarray.prune_stale。"""
     s = _make_source(_DictSource, tmp_path)
     base = tmp_path / "t.txt.lmdb"
     epoch = read_ptr(base)

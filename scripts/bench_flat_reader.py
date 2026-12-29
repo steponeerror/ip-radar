@@ -13,7 +13,8 @@ modes:
 样本:默认 60 个地址,seed 2196,从扁平 records.bin 的 (start, end) 抽,
 保证命中;查询一律走 SourceBase.query 真接缝(含 _shape_result)。
 --flat-dir 给了就用该目录直接建 FlatReader(服务器 :ro 数据卷实验,
-评审 P1-4 口径:数据卷只读、扁平件写别处)。
+评审 P1-4 口径:数据卷只读、扁平件写别处;目录 = build --out 产物
+本身,四件套 + meta.json 直在其中,抽样也从该目录取)。
 
 复用 scripts/bench_query_speed.py 的 _io_snapshot / _mincore_resident_map /
 _drop_page_cache / _resident_stats(spec_from_file_location,照
@@ -59,14 +60,16 @@ def _close_source_handles(source) -> None:
         source.load()          # 重开(下轮再用)
 
 
-def _sample_addrs(base, n: int, seed: int) -> list[str]:
-    """从扁平件 records 抽 (start, end) 均匀取地址。返回点分十进制。"""
+def _sample_addrs(base, n: int, seed: int, flat_dir=None) -> list[str]:
+    """从扁平件 records 抽 (start, end) 均匀取地址。返回点分十进制。
+    评审 P0-4(r2):--flat-dir 给了就从该目录抽(生产卷 ptr_matches
+    找不到 --out 产物,原先直接 SystemExit 跑不到)。"""
     import random as _r
     from ipdb._sources import _flatarray
     rng = _r.Random(seed)
-    d = _flatarray.ptr_matches(base)
+    d = Path(flat_dir) if flat_dir else _flatarray.ptr_matches(base)
     if d is None:
-        raise SystemExit("bench_flat_reader: 需先派生扁平件(.flat.ptr)")
+        raise SystemExit("bench_flat_reader: 需先派生扁平件(.flat.ptr 或 --flat-dir)")
     reader = _flatarray.FlatReader(d)
     try:
         samples = []
@@ -82,30 +85,35 @@ def _sample_addrs(base, n: int, seed: int) -> list[str]:
             for v in samples]
 
 
-def _flat_files(flat_dir: Path, helpers) -> list[Path]:
+def _flat_files(flat_dir: Path) -> list[Path]:
     from ipdb._sources import _flatarray
     return [flat_dir / n for n in _flatarray._FILES]
 
 
-def _cold_ratio(files, helpers) -> float:
-    """逐页 DONTNEED 后的常驻比(mincore)。"""
+def _cold_ratio(files, helpers) -> float | None:
+    """逐页 DONTNEED 后的常驻比(mincore)。读不到(mincore 失败)按
+    invalid 计返 None,不许把读不到当 0 页常驻蒙混过硬检查(评审 P2,r2)。"""
     helpers._drop_page_cache(files)
     total = resident = 0
     page = mmap.PAGESIZE
     for f in files:
         m = helpers._mincore_resident_map(f)
+        if m is None:
+            return None
         total += (f.stat().st_size + page - 1) // page
-        resident += sum(m or [])
+        resident += sum(m)
     return resident / total if total else 0.0
 
 
-def _warm_ratio(files, helpers) -> float:
-    """整读四件(页留缓存)后的常驻比。"""
+def _warm_ratio(files, helpers) -> float | None:
+    """整读四件(页留缓存)后的常驻比;_resident_stats 读不到返 None
+    (评审 P2,r2:不许 None < 0.9 TypeError,按 invalid 计)。"""
     for f in files:
         with open(f, "rb") as fh:
             while fh.read(1 << 20):
                 pass
-    return helpers._resident_stats(files)["resident_ratio"]
+    st = helpers._resident_stats(files)
+    return None if st is None else st["resident_ratio"]
 
 
 def main(argv=None) -> int:
@@ -128,15 +136,26 @@ def main(argv=None) -> int:
     helpers = _load_bench_helpers()
     src = next(s for s in enabled_sources() if s.name == args.source)
     src.load()                     # 评审 P1-3:先 load,lmdb 模式才有读槽
-    addrs = _sample_addrs(src._lmdb_base, args.n, args.seed)
-    if args.flat_dir:
-        # 外部扁平目录:直接建 FlatReader 接上(该目录的 meta 不与数据卷
-        # ptr 联动,ptr_matches 找不到它)。
-        from ipdb._sources import _flatarray
-        src._flat4 = _flatarray.FlatReader(Path(args.flat_dir))
+    addrs = _sample_addrs(src._lmdb_base, args.n, args.seed,
+                          flat_dir=args.flat_dir)
     modes = args.modes.split(",")
     results = {}
     for mode in modes:
+        # 模式前置(评审 P0-4,r2):lmdb 轮必须量 LMDB——先摘扁平槽;
+        # 扁平轮再接回(外部目录建 FlatReader,否则 open_reader)。
+        if mode == "lmdb":
+            src._flat4 = None
+            assert src._flat4 is None          # 自证:lmdb 轮量的是 LMDB
+            print("SETUP lmdb: _flat4=None (self-check ok)")
+        else:
+            from ipdb._sources import _flatarray
+            src._flat4 = (_flatarray.FlatReader(Path(args.flat_dir))
+                          if args.flat_dir
+                          else _flatarray.open_reader(src._lmdb_base))
+            if src._flat4 is None:
+                raise SystemExit(
+                    f"bench_flat_reader: {mode} 扁平读槽没接上"
+                    f"(ptr 不匹配?--flat-dir 给了吗?)")
         ms = []
         invalid = 0
         read_bytes = 0
@@ -144,16 +163,19 @@ def main(argv=None) -> int:
             if mode == "flat-cold":
                 if args.flat_dir:
                     src._flat4.close()
-                    src._flat4 = _flatarray_flat_reader(args.flat_dir)
+                    from ipdb._sources import _flatarray
+                    src._flat4 = _flatarray.FlatReader(Path(args.flat_dir))
                 else:
                     _close_source_handles(src)
-                files = _flat_files(_current_flat_dir(src), helpers)
-                if _cold_ratio(files, helpers) >= 0.5:
+                files = _flat_files(_current_flat_dir(src))
+                cold = _cold_ratio(files, helpers)
+                if cold is None or cold >= 0.5:
                     invalid += 1
                     continue
             elif mode == "flat-resident":
-                files = _flat_files(_current_flat_dir(src), helpers)
-                if _warm_ratio(files, helpers) < 0.9:
+                files = _flat_files(_current_flat_dir(src))
+                warm = _warm_ratio(files, helpers)
+                if warm is None or warm < 0.9:
                     invalid += 1
                     continue
             io0 = helpers._io_snapshot()
@@ -179,11 +201,6 @@ def main(argv=None) -> int:
             {"source": args.source, "n": args.n, "seed": args.seed,
              "results": results}, ensure_ascii=False, indent=1))
     return 0
-
-
-def _flatarray_flat_reader(flat_dir: str):
-    from ipdb._sources import _flatarray
-    return _flatarray.FlatReader(Path(flat_dir))
 
 
 def _current_flat_dir(src) -> Path:

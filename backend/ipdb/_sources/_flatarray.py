@@ -138,7 +138,9 @@ def build(base: Path, *, source_name: str | None = None,
     # 跳过重派生——提交尾钩子同纪元重入时零成本。
     if out is None and read_flat_ptr(base) == epoch:
         final = flat_epoch_dir(base, epoch)
-        if all((final / n).exists() for n in _FILES):
+        # OCR-2208-6(评审 P2,r2):META 也在判据里——meta 坏/缺时不能
+        # 永远提前返回、永远退 LMDB,要照常重派生。
+        if all((final / n).exists() for n in _FILES + (META,)):
             return final
     env_dir = lm.env_dir(base, epoch)
     env = lm.open_env_read(env_dir)
