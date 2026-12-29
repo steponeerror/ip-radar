@@ -55,8 +55,7 @@ def _random_rows(n: int, seed: int = 7) -> list[dict]:
 
 
 def _canon(row) -> str:
-    if isinstance(row, dict) and "k" in row:
-        return str(row["k"])
+    # repr(row) 而不是只取 k(review-2202 R1-6):e 被改掉也要红。
     return repr(row)
 
 
@@ -68,6 +67,21 @@ def test_sorted_rows_orders_by_hash_prefix_and_keeps_rows(tmp_path):
     prefixes = [hash_prefix(r["k"]) for r in out]
     assert prefixes == sorted(prefixes)
     assert sorted(map(_canon, rows)) == sorted(map(_canon, out))
+
+
+def test_smaller_bucket_count_still_global_ascending(tmp_path):
+    # review-2202 R1-2:buckets 真参与桶号映射,64 桶产出仍全局升序。
+    rows = _random_rows(2_000)
+    out = list(_spool.sorted_rows(iter(rows), tmp_path / "spool",
+                                  buckets=64))
+    prefixes = [hash_prefix(r["k"]) for r in out]
+    assert prefixes == sorted(prefixes)
+    assert sorted(map(_canon, rows)) == sorted(map(_canon, out))
+
+
+def test_invalid_bucket_count_rejected(tmp_path):
+    with pytest.raises(ValueError):
+        list(_spool.sorted_rows(iter([]), tmp_path / "spool", buckets=3))
 
 
 # ── T2 透传 ────────────────────────────────────────────────────
@@ -119,7 +133,37 @@ def test_stale_spool_dir_cleared_at_start(tmp_path):
     assert not d.exists()
 
 
-# ── T5 心跳 ────────────────────────────────────────────────────
+def test_sibling_spool_dirs_cleared_at_start(tmp_path):
+    # review-2202 R1-7:别的源留下的暂存目录,轮首一并清(归档轮
+    # 都在 apply_round 的排他锁内串行,无并发窗口)。
+    root = tmp_path / "ret"
+    sibling = _spool.spool_dir(root, "gone_source")
+    sibling.mkdir(parents=True)
+    (sibling / "00.jsonl.gz").write_bytes(b"junk")
+    rows = _random_rows(10)
+    out = list(_spool.sorted_rows(
+        iter(rows), _spool.spool_dir(root, "live_source")))
+    assert sorted(map(_canon, out)) == sorted(map(_canon, rows))
+    assert not sibling.exists()
+    assert list((root / "spool").iterdir()) == []   # 只剩空父目录
+
+
+# ── T5 心跳 ──────────────────────────────────────────────────
+
+def test_seed_heartbeat_sink_passes_spill_and_sort_read(tmp_path, caplog):
+    # review-2202 R1-3:播种出口放行 spill / sort-read,否则开关开时
+    # 播种线程里第一遍整段零进度日志。
+    import logging
+
+    from ipdb._hashretention._hook import _seed_heartbeat_sink
+    with caplog.at_level(logging.INFO, logger="ipdb._hashretention._hook"):
+        _seed_heartbeat_sink("spill 10000", root=tmp_path)
+        _seed_heartbeat_sink("sort-read 20000", root=tmp_path)
+        _seed_heartbeat_sink("compact 5", root=tmp_path)   # 别的车道仍拦
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("spill 10000" in m for m in msgs)
+    assert any("sort-read 20000" in m for m in msgs)
+    assert not any("compact" in m for m in msgs)
 
 def test_both_stage_heartbeats_emitted(tmp_path, monkeypatch):
     seen: list[str] = []

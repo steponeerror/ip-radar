@@ -249,11 +249,13 @@ _seed_thread: threading.Thread | None = None
 def _seed_heartbeat_sink(msg: str, root: Path | str) -> None:
     """#2163:播种线程的 heartbeat_stage 日志出口——无出口时它整个是
     no-op(#1992 缺口:大源归档十几小时零日志零进度)。review-2168 P2-1:
-    只认本车道的心跳(archive 开头)，别的车道(keys-spill / compact /
-    rev-harvest 等)直接返回，恢复成以前的无出口 no-op；进度读 _seed_worker
-    传入的 root，与 apply_round 写进度的 _retention_root 同一个目录。
+    只认本车道的心跳(archive / spill / sort-read 开头,#2195 原型 P1
+    把后两个加进放行名单——开关开时播种车道里第一遍整段不能零进度
+    日志)，别的车道(keys-spill / compact / rev-harvest 等)直接返回，
+    恢复成以前的无出口 no-op；进度读 _seed_worker 传入的 root，与
+    apply_round 写进度的 _retention_root 同一个目录。
     子进程车道自己在 set_stage_sink 覆盖，行为不变。"""
-    if not msg.startswith("archive "):
+    if not msg.startswith(("archive ", "spill ", "sort-read ")):
         return
     try:
         rec = read_progress(Path(root))
