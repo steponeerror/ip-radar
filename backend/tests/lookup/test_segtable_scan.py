@@ -39,9 +39,6 @@ RECORDS = {
     "danmeuk_tor": [("9.9.9.9", dict(EV_T))],
 }
 
-# blocklist_de 新纪元追加记录(迟到证据:表与扫描器钉住纪元里都没有)
-BLOCKLIST_EXTRA = [("5.6.7.8", dict(EV_B))]
-
 
 def _reset_state():
     st._views.clear()
@@ -332,8 +329,7 @@ def test_midscan_source_rebuild_and_table_swap(scan_seg_env, monkeypatch):
     # 9.9.9.10 不进产出;错实现(重取视图)这里 = 0 次问证 + 快照不等
     assert on_counts.get(("blocklist_de", 4), 0) == 1
     assert "9.9.9.10" not in ips
-    # blocklist_de 新纪元的 5.6.7.8 记录不在任何一臂的产出里:
-    # 快照逐字节比对兜住(证据列表里不该多出 blacklist 观测)
+    # 新纪元的 9.9.9.10 记录不在任何一臂的产出里(扫描器钉旧纪元句柄 + 持旧视图)
     on_snap = orjson.dumps(
         {"units": [dataclasses.asdict(first)] + rest,
          "stats": {k: v for k, v in sc.stats.items() if k != "timings"},
