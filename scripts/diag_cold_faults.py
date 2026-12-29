@@ -361,8 +361,13 @@ def cmd_pin(args) -> int:
     sizes = {name: p.stat().st_size for name, p in mdbs.items()}
     pin_set: list[str] = []
     pin_mb = 0.0
-    for row in attr["per_source"]:  # 已按主缺页总和降序
-        name = row["source"]
+    if args.pin_stores:
+        # --pin-stores 显式指定,按给名顺序逐个加(超 cap 的源跳过,继续加后面的)
+        candidates = [(n, 0.0) for n in args.pin_stores]  # 占位 share,顺序即给定顺序
+    else:
+        candidates = [(row["source"], row["majflt_total"])
+                      for row in attr["per_source"]]  # 已按主缺页总和降序
+    for name, _share in candidates:
         if name not in sizes:
             continue  # 非 LMDB 源(没有 v4 data.mdb),没东西可常驻
         mb = sizes[name] / (1024 * 1024)
@@ -447,6 +452,8 @@ def main(argv=None) -> int:
     common(p)
     p.add_argument("--n", type=int, default=60)
     p.add_argument("--pin-max-mb", type=int, default=600)
+    p.add_argument("--pin-stores", nargs="+", default=None,
+                   help="显式指定要常驻的源(缺省按归因缺页降序自动选)")
     p.add_argument("--min-free-mb", type=int, default=600)
     p.set_defaults(fn=cmd_pin)
 
