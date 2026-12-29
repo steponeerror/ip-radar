@@ -96,13 +96,14 @@ def ptr_matches(base: Path) -> Path | None:
 
 
 def open_reader(base: Path, *, source_name: str | None = None):
-    """ptr_matches 过了就给 FlatReader,否则 None(纯优化件,永不抛)。"""
+    """ptr_matches 过了就给 FlatReader,否则 None(纯优化件,不抛
+    OSError/ValueError/KeyError;缺件/坏件/缺 meta 行记 warning 退 LMDB)。"""
     d = ptr_matches(base)
     if d is None:
         return None
     try:
         return FlatReader(d)
-    except (OSError, ValueError):
+    except (OSError, ValueError, KeyError):
         logger.warning("flat open %s failed for %s; LMDB fallback",
                        d, source_name, exc_info=True)
         return None
@@ -133,11 +134,16 @@ def build(base: Path, *, source_name: str | None = None,
         logger.warning("flat build %s: 嵌套库不构建(disjoint 标志非 1)",
                        source_name or base.name)
         return None
+    # 评审 P2-1:同纪元且四件齐(上次 build 已完成或中断在换名后)直接
+    # 跳过重派生——提交尾钩子同纪元重入时零成本。
+    if out is None and read_flat_ptr(base) == epoch:
+        final = flat_epoch_dir(base, epoch)
+        if all((final / n).exists() for n in _FILES):
+            return final
     env_dir = lm.env_dir(base, epoch)
     env = lm.open_env_read(env_dir)
     final = out if out is not None else flat_epoch_dir(base, epoch)
     staging = final.with_name(final.name + f".new.{os.getpid()}")
-    pay_db = lm._payloads_db(env)
     dedup: dict[bytes, int] = {}
     n_rows = n_payloads = 0
     pay_off = 0
@@ -185,7 +191,7 @@ def build(base: Path, *, source_name: str | None = None,
                 f"flat build {source_name or base.name}: rows={n_rows} "
                 f"!= .count={count}")
         meta = {"base": base.name, "rows": n_rows, "payloads": n_payloads,
-                "epoch": epoch,
+                "epoch": epoch, "source": source_name,
                 "bytes": {n: (staging / n).stat().st_size for n in _FILES}}
         (staging / META).write_text(json.dumps(meta, ensure_ascii=False))
         _fsync_dir(staging)
@@ -198,7 +204,11 @@ def build(base: Path, *, source_name: str | None = None,
         else:
             os.replace(staging, final)
         _fsync_dir(final.parent)
-        flat_ptr(base).write_text(str(epoch))
+        if out is None:
+            # 评审 P1-4:out= 是外部位落点(服务器只读数据卷实验),不写
+            # .flat.ptr——写侧 ptr 只属于默认派生路径,免得读侧把外部目录
+            # 当现役扁平件接上。
+            flat_ptr(base).write_text(str(epoch))
         logger.info("flat build %s: rows=%d payloads=%d bytes=%d",
                     source_name or base.name, n_rows, n_payloads,
                     sum(meta["bytes"].values()))
@@ -238,6 +248,13 @@ class FlatReader:
         self.m_sparse = self._map(_SPARSE)
         meta = json.loads((d / META).read_text())
         self.n = meta["rows"]
+        # 评审 P2-3:meta 记的字节数与实际尺寸对不上 = 目录被外力动过,
+        # mmap 读到半截会静默出脏答案——宁抛不静(open_reader 接住退 LMDB)。
+        for n in _FILES:
+            if meta["bytes"][n] != (d / n).stat().st_size:
+                raise ValueError(
+                    f"flat {d}: {n} size {(d / n).stat().st_size} "
+                    f"!= meta {meta['bytes'][n]}")
 
     def _map(self, name: str) -> mmap.mmap:
         f = open(self.d / name, "rb")

@@ -7,6 +7,8 @@ True,行 = 键 + payloads 子库)与不相交内联(intern_payloads=False,行
 import os
 from pathlib import Path
 
+import json
+
 import pytest
 
 from ipdb._source_base import Source
@@ -113,6 +115,7 @@ def test_build_raises_on_count_mismatch(tmp_path):
     base = tmp_path / "t.txt.lmdb"
     assert _flatarray.build(base, source_name="t") is not None
     (tmp_path / "t.txt.lmdb.count").write_text("2")
+    _flatarray.flat_ptr(base).unlink()   # P2-1:同纪元四件齐会先跳过,拆掉 ptr 才走到计数断言
     with pytest.raises(AssertionError, match=r"rows=3 != \.count=2"):
         _flatarray.build(base, source_name="t")
 
@@ -142,3 +145,51 @@ def test_prune_stale_and_drop_staging(tmp_path):
     assert drop_staging(base) == 1
     assert not dead_stg.exists()
     s._reader.close()
+
+
+def test_build_out_writes_no_ptr(tmp_path):
+    """评审 P1-4:out= 指定落点(如服务器 :ro 数据卷)时不写 .flat.ptr,
+    落点 meta.json 带源名与纪元。"""
+    s = _make_source(_DictSource, tmp_path)
+    base = tmp_path / (_DictSource.filename + ".lmdb")
+    epoch = read_ptr(base)
+    out = tmp_path / "flatout"
+    d = _flatarray.build(base, source_name=_DictSource.name, out=out)
+    assert d == out
+    assert out.exists() and (out / _flatarray.META).exists()
+    meta = json.loads((out / _flatarray.META).read_text())
+    assert meta["source"] == _DictSource.name
+    assert meta["epoch"] == epoch
+    assert not _flatarray.flat_ptr(base).exists()
+
+
+def test_build_same_epoch_skip(tmp_path):
+    """评审 P2-1:同纪元且四件齐 → build 直接跳过,不重派生。"""
+    s = _make_source(_DictSource, tmp_path)
+    base = tmp_path / (_DictSource.filename + ".lmdb")
+    d1 = _flatarray.build(base, source_name=_DictSource.name)
+    mtime = (d1 / _flatarray._RECORDS).stat().st_mtime_ns
+    d2 = _flatarray.build(base, source_name=_DictSource.name)
+    assert d2 == d1
+    assert (d1 / _flatarray._RECORDS).stat().st_mtime_ns == mtime
+
+
+def test_flat_meta_size_mismatch_raises(tmp_path):
+    """评审 P2-3:四件实际字节数与 meta.json 对不上 → FlatReader 抛
+    ValueError;open_reader 接住(含 KeyError)返 None 走 LMDB。"""
+    s = _make_source(_DictSource, tmp_path)
+    base = tmp_path / (_DictSource.filename + ".lmdb")
+    d = _flatarray.build(base, source_name=_DictSource.name)
+    with open(d / _flatarray._PAYLOADS, "ab") as f:
+        f.write(b"junk")                       # 尾部追加 → 尺寸漂移
+    with pytest.raises(ValueError):
+        _flatarray.FlatReader(d)
+    r = _flatarray.open_reader(base, source_name=_DictSource.name)
+    assert r is None
+    # meta 缺行 → KeyError 同样被 open_reader 接住
+    meta = json.loads((d / _flatarray.META).read_text())
+    del meta["bytes"][_flatarray._SPARSE]
+    (d / _flatarray.META).write_text(json.dumps(meta))
+    with pytest.raises(KeyError):
+        _flatarray.FlatReader(d)
+    assert _flatarray.open_reader(base, source_name=_DictSource.name) is None
