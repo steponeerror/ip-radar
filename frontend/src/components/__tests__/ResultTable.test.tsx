@@ -1864,17 +1864,25 @@ describe("ResultTable observable row asset chips (#1447)", () => {
   });
 });
 
-// --- #2195 P1 行记忆化回归(评审 R1-3):同样 props 重渲染,表体与行组件
-// 渲染次数不变。探针 = translate 调用计数(任何组件体渲染都会经 t 触发
-// translate;ResultTable 表头在函数体里直接调 t)+ threatSummary 调用计数
-// (IpRow / ObservableRow 每次行体渲染各调一次)。memo 在:两个计数都不动;
-// 去掉 ResultTable 的 memo 后重渲染会再走表体 → translate 计数上涨(证红)。
-describe("P1 行记忆化 (#2195):同 props 重渲染不重渲染表与行", () => {
+// --- #2195 P1 行记忆化回归(评审 R1-3 / R2-1):探针 = translate 调用计数
+// (任何组件体渲染都会经 t 触发 translate;ResultTable 表头在函数体里直接调 t)
+// + threatSummary 调用计数(IpRow / ObservableRow 每次行体渲染各调一次)。
+// 用例一:同 props 重渲染,ResultTable 的 memo 整个跳过,两个计数都不动;
+// 去掉 ResultTable 的 memo 后表体重走 → translate 计数上涨(证红)。
+// 用例二(#2195 P1 R2-1):mount 后 rerender 传 streaming,props 变了表体
+// 必重渲染(translate 上涨,当活性证明);results 数组与行对象引用没变,
+// memo(IpRow) 应拦住行体 → threatSummary 计数不动;去掉 memo(IpRow) 应红。
+describe("P1 行记忆化 (#2195):重渲染不重渲染表与行", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it("rerender with identical props leaves table and row render counts unchanged", () => {
     const translateSpy = vi.spyOn(translateModule, "translate");
     const summarySpy = vi.spyOn(threatDisplayModule, "threatSummary");
     const results = [ipA, lowConf];
     const view = renderWithI18n(<ResultTable results={results} />);
+    // 活性守卫(R2-1):探针确实挂上了,0→0 的假绿先排除
+    expect(translateSpy.mock.calls.length).toBeGreaterThan(0);
+    expect(summarySpy.mock.calls.length).toBeGreaterThan(0);
     const translateAfterMount = translateSpy.mock.calls.length;
     const summaryAfterMount = summarySpy.mock.calls.length;
     view.rerender(<ResultTable results={results} />);
@@ -1882,7 +1890,20 @@ describe("P1 行记忆化 (#2195):同 props 重渲染不重渲染表与行", () 
     expect(summarySpy.mock.calls.length).toBe(summaryAfterMount);
     // 表仍在:行没被卸载,重渲染只是被 memo 拦住
     expect(screen.getByText("8.8.8.8")).toBeInTheDocument();
-    translateSpy.mockRestore();
-    summarySpy.mockRestore();
+  });
+
+  it("rerender with streaming re-renders the table but not memoized rows (red without memo(IpRow))", () => {
+    const translateSpy = vi.spyOn(translateModule, "translate");
+    const summarySpy = vi.spyOn(threatDisplayModule, "threatSummary");
+    const results = [ipA, lowConf];
+    const view = renderWithI18n(<ResultTable results={results} />);
+    const translateAfterMount = translateSpy.mock.calls.length;
+    const summaryAfterMount = summarySpy.mock.calls.length;
+    view.rerender(<ResultTable results={results} streaming />);
+    // 活性证明:props 变了,表体确实重新渲染了
+    expect(translateSpy.mock.calls.length).toBeGreaterThan(translateAfterMount);
+    // 行对象引用没变,memo(IpRow) 应拦住行体,threatSummary 不再被调
+    expect(summarySpy.mock.calls.length).toBe(summaryAfterMount);
+    expect(screen.getByText("8.8.8.8")).toBeInTheDocument();
   });
 });
