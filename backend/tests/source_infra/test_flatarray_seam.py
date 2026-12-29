@@ -247,12 +247,7 @@ def test_warm_flat_files_resident(tmp_path):
     fs, _ = _make(_FlatSource, tmp_path)
     files = _warm.flat_files([fs])
     assert len(files) == 4
-    _warm._KEEP.clear()
-    _warm._KEEP.update(files)          # keep 口径 = 读后不 DONTNEED
-    try:
-        read, nbytes, _dt = _warm.warm_files(files, threads=4)
-    finally:
-        _warm._KEEP.clear()
+    read, nbytes, _dt = _warm.warm_files(files, threads=4, keep=set(files))
     assert read == 4 and nbytes > 0
     helpers = _bench_helpers()
     page = mmap.PAGESIZE

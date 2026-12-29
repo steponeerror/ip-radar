@@ -294,15 +294,15 @@ def _read_file_keep(path: Path) -> int:
     return total
 
 
-def warm_files(paths, threads: int = 16):
+def warm_files(paths, threads: int = 16, keep: set = ()):
     """16 线程并行整读(每线程一个文件,按大小从大到小排队)。
 
     返回 (读到的文件数, 字节数, 秒数);单个文件读出错记 warning 跳过。
-    顺手打一行 INFO:文件数 / MB / 秒 / 速度。模块级 _KEEP 集合(由
-    _round_all / _round_names 填,#2195 N2 扁平件口径)命中者走
-    _read_file_keep(普通读且留页缓存),其余照旧 O_DIRECT+DONTNEED;
-    不改本函数签名——既有测试以 (paths, threads) 替身换入。"""
-    keep = _KEEP
+    顺手打一行 INFO:文件数 / MB / 秒 / 速度。keep 里的路径走
+    _read_file_keep(普通读且留页缓存,#2195 N2 扁平件口径),其余照旧
+    O_DIRECT+DONTNEED;keep 由调用方每轮算好传入(评审 P2-4:原来经
+    模块级 _KEEP 全局传递,测试替身换入时读不到)。"""
+    keep = set(keep)
     entries = []
     for p in paths:
         try:
@@ -378,20 +378,13 @@ def request_round(*, full: bool = False, names=()) -> None:
         _wake.set()
 
 
-# 扁平件 keep 集合(#2195 N2):_round_all / _round_names 每轮开头置定,
-# warm_files 读它分派 _read_file_keep;单守护线程串行跑轮,无竞态。
-_KEEP: set = set()
-
-
 def _round_all() -> None:
     # 留档索引与段表只入整读轮(冷启 + 定期):单源增量轮不带它们,
     # 与设计稿「每 2 小时整读一遍」的口径一致。扁平件(#2195 N2)同入
-    # 整读轮,且读后页要留(_KEEP)。
+    # 整读轮,keep 传参留页(评审 P2-4)。
     flat = flat_files()
-    _KEEP.clear()
-    _KEEP.update(flat)
     warm_files(v4_data_files() + retention_index_files() + segtable_files()
-               + flat)
+               + flat, keep=set(flat))
 
 
 def _round_names(names) -> None:
@@ -407,9 +400,7 @@ def _round_names(names) -> None:
             paths.extend(flat)
             keep.update(flat)
     if paths:
-        _KEEP.clear()
-        _KEEP.update(keep)
-        warm_files(paths)
+        warm_files(paths, keep=keep)
 
 
 def _drain_pending() -> None:
