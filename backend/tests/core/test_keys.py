@@ -270,3 +270,103 @@ def test_recognize_accepts_normal_domains_unaffected():
     assert k is not None and k.type == "domain" and k.value == "foo1.example.com"
     assert normalize_domain("xn--0zwm56d.com") == "xn--0zwm56d.com"
     assert normalize_domain("example.com") == "example.com"
+
+
+# ── 分型规则绊线(#2195 裁决第 9 条)────────────────────────────
+# 这条是绊线:下面 51 条样本钉住 recognize 全部分支与三个 normalize_*
+# 的主要收 / 不收边界,合成一份指纹。规则真变了指纹就会对不上——红了
+# 不是把规则改回去,而是:①升 _strkeys.KEYS_FORMAT_REV 让存量键库
+# 重建;②更新下面两个常量(指纹 + 配对版本)。
+# 说实话的边界:这条测试只能逼人动常量——换了指纹却没升版本它拦
+# 不住,靠评审看配对版本常量有没有跟着分型规则一起动。
+
+_RECOGNIZE_FINGERPRINT_REV = 2   # 与 _strkeys.KEYS_FORMAT_REV 配对
+_RECOGNIZE_FINGERPRINT = "0cd30599b8301030da38c47e7dd339e2beae41532fc73b001c6754d432875e3f"
+
+_FINGERPRINT_FAIL_HINT = (
+    "分型或规范化规则变了:同时升 KEYS_FORMAT_REV 让证据索引重建,"
+    "再更新这里的两个常量"
+)
+_FINGERPRINT_REV_HINT = (
+    "KEYS_FORMAT_REV 与配对版本对不上(行值格式或分型规则升了版本):"
+    "把 _RECOGNIZE_FINGERPRINT_REV 跟到同一版;分型规则没变就不用动指纹"
+)
+
+# 样本固定不动:改动规则时这里是旧基线的证据,不是要跟着改的表。
+_FINGERPRINT_SAMPLES = [
+    # URL 分支(含 ://)
+    "https://example.com",
+    "HTTP://EXAMPLE.COM",
+    "http://example.com:80/x",                     # 缺省端口去除
+    "http://example.com:8080/",                    # 自定义端口保留
+    "http://user:pass@example.com/x",              # 用户名密码丢弃
+    "https://example.com/p/a?b=1&a=2",             # 查询串原样
+    "https://example.com/x#sec-2",                 # 片段原样
+    "http://a.com\\@b.com/",                       # 反斜杠不收 → None
+    "ftp://example.com/",                          # 非 http(s) → None
+    "http://example.com/" + "x" * 2100,            # 超长 → None
+    # 有 / 无 ://(路径串与 CIDR 同拒)
+    "example.com/path",
+    "1.2.3.0/24",
+    "https://example.com:443/",                     # 缺省端口去除
+    "http://example.com:abc/",                      # 非法端口 → None
+    # 哈希分支:四种长度裸十六进制 + 前缀
+    "d41d8cd98f00b204e9800998ecf8427e",            # 32 位 md5
+    "da39a3ee5e6b4b0d3255bfef95601890afd80709",    # 40 位 sha1
+    "D41D8CD98F00B204E9800998ECF8427E",             # 哈希正文大写 → 归一小写
+    "e" * 64,                                      # 64 位 sha256
+    "f" * 128,                                     # 128 位 sha512
+    "SHA256:" + "a" * 64,                          # 前缀冒号,与前缀一致
+    "md5=" + "d" * 32,                             # 前缀等号
+    "md5=" + "d" * 64,                             # 前缀矛盾 → None
+    "SHA1=" + "b" * 40,                            # 前缀大写归一
+    "e" * 63,                                      # 63 位 → None
+    "d41d8cd98f00b204e9800998ecf8427",             # 31 位 → None
+    "g41d8cd98f00b204e9800998ecf8427e",            # 非十六进制 → None
+    # IP 让路
+    "1.2.3.4",
+    "2001:db8::1",
+    # 域名分支及边界
+    "example.com",
+    "EXAMPLE.COM.",                                # 大写 + 去一个末尾点
+    "163.com",                                     # 数字中间标签合法
+    "xn--0zwm56d.com",                             # punycode A-label
+    "bücher.example",                              # 非 ASCII → xn--
+    "en--coinbase-pro-pag.pages.dev",              # ASCII 连字符回退
+    "a..com",                                      # 空标签 → None
+    "localhost",                                   # 单标签 → None
+    "999.1.1.1",                                   # 写坏 IP(末段纯数字)→ None
+    "example.123",                                 # 纯数字 TLD → None
+    "-bad.example.com",                            # 标签首连字符 → None
+    "no valid key!!",                              # → None
+    "",                                            # 空 → None
+    "   ",                                         # 纯空白 → None
+    # 补充边界(#2198 评审 R1-1):URL 主机是 IP 字面量
+    "http://1.2.3.4/x",                             # IPv4 主机原样
+    "http://[2001:db8::1]:8080/",                   # IPv6 主机套方括号
+    "xn--0000.example",                             # 解不出 punycode 的 xn-- 照收(#1001 回退)
+    "http://ex\tample.com/",                        # URL 含制表符 → None
+    "a" * 64 + ".com",                              # 64 字节标签 → None
+    # 次要同族缺口(评审第 7 条)
+    "https://bücher.example/",                      # URL 主机是非 ASCII 域名
+    "http:///nohost",                               # 空主机 → None
+    "https://example.com/" + "x" * 2028,            # 正好 2048 长,收
+    "xn--0000.bücher.example",                      # 非 ASCII 域名里解不出的 xn-- → 整串 None
+]
+
+
+def test_recognize_rules_fingerprint_paired_with_format_rev():
+    import hashlib
+    import json
+
+    from ipdb._strkeys import KEYS_FORMAT_REV
+
+    pairs = []
+    for raw in _FINGERPRINT_SAMPLES:
+        k = recognize(raw)
+        pairs.append(None if k is None else (k.type, k.value))
+    fingerprint = hashlib.sha256(
+        json.dumps(pairs, sort_keys=True, ensure_ascii=True).encode("utf-8")
+    ).hexdigest()
+    assert fingerprint == _RECOGNIZE_FINGERPRINT, _FINGERPRINT_FAIL_HINT
+    assert KEYS_FORMAT_REV == _RECOGNIZE_FINGERPRINT_REV, _FINGERPRINT_REV_HINT
