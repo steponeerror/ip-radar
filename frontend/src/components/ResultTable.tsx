@@ -979,8 +979,9 @@ export const ResultTable = memo(function ResultTable({ results, placeholderIps, 
   // 一条:屏上这批行的代次 querySeq 变了。同代次流式期间上屏的新数组不回,用户
   // 翻到的页保留;新查询的等待期屏上还是上一代的行,LookupView 这段传的是上一代
   // 的代次,所以等待期在旧表上翻的页也保留,新代次第一批上屏那一刻才归零
-  // (#2195 P3,评审 R1-1 + 裁决 2026-12-30:代次变化当场归零会把等待期翻的页带进
-  // 新结果,失败查询还会把旧表页码清掉)。不传 querySeq 的调用方按数组 identity
+  // (#2195 P3,评审 R1-1 + N2-1 裁 (a) 2026-12-30:等待期翻的页靠 LookupView
+  // 等待期仍传上一代代次保住;已上屏过行的查询失败、屏上换回上一批结果时回第
+  // 1 页,是 N2-1 裁 (a) 接受的行为)。不传 querySeq 的调用方按数组 identity
   // 重置(直接渲染本组件的既有行为)。view config(filter/sort/分页大小)的复位在
   // 各自事件处理器里就地 setPage(0)。
   const [prevResults, setPrevResults] = useState(results); // 仅不传 querySeq 的调用方用;传了时是死状态,hook 不能条件调用故保留

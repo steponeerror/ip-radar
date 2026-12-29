@@ -821,4 +821,32 @@ describe("LookupView pagination reset across queries (#2195 P3, 评审 R1-1/R1-2
     await waitFor(() => expect(firstIp()).toBe("10.0.0.1"));
     expect(queryIpsStream).toHaveBeenCalledTimes(2);
   });
+
+  it("还没上屏就失败的查询不清页:旧表页码保持(占位表也算上屏,这里连 progress 都不喂)", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    const rows120 = Array.from({ length: 120 }, (_, i) => mk(`10.0.0.${i + 1}`));
+    let calls = 0;
+    let rejectB!: (e: unknown) => void;
+    vi.mocked(queryIpsStream).mockImplementation(async (_ips, _onProgress, onRow) => {
+      calls++;
+      if (calls === 1) {
+        rows120.forEach((r, i) => onRow?.(i, r));
+        return { results: rows120, csvDownloaded: false, invalidLines: 0, total: 120 } as StreamOutcome;
+      }
+      return new Promise<StreamOutcome>((_resolve, reject) => { rejectB = reject; });
+    });
+
+    renderLookup();
+    fillTextareaAndQuery(rows120.map((r) => r.ip));
+    await waitFor(() => expect(firstIp()).toBe("10.0.0.1"));
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("10.0.0.51");
+
+    // B 起手后一行都没上屏(不喂 row/progress)就失败:屏上仍是 A 的旧表,页码保持第 2 页
+    fillTextareaAndQuery(["10.9.9.1"]);
+    rejectB(new Error("boom"));
+    await waitFor(() => expect(screen.queryByText("10.9.9.1")).not.toBeInTheDocument());
+    expect(firstIp()).toBe("10.0.0.51");
+    expect(queryIpsStream).toHaveBeenCalledTimes(2);
+  });
 });
