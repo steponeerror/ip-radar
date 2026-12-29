@@ -106,6 +106,17 @@ def test_cold_valid_none_ratio_blocked():
     assert bench_query_speed._cold_round_valid(100.0, 100.0, None) is False
 
 
+def test_cold_round_checks_returns_both_flags():
+    # R2-7:阈值本体只写 _cold_round_checks 一处,返回两条分项,
+    # valid 与 caveat / 表备注共用,不会各抄一份后漂移。
+    assert bench_query_speed._cold_round_checks(100.0, 100.0, 0.4) == (
+        True, True)
+    assert bench_query_speed._cold_round_checks(10.0, 100.0, 0.4) == (
+        False, True)
+    assert bench_query_speed._cold_round_checks(100.0, 100.0, 0.9) == (
+        True, False)
+
+
 # ── 3. IO/缺页快照与平摊 ──────────────────────────────────────────
 
 def test_io_snapshot_has_four_keys():
@@ -155,14 +166,18 @@ def test_io_per_lookup_totals_none_passthrough():
 
 
 def test_io_mean_skip_warmup_drops_first_round():
-    # 逐轮 IO 均值弃预热首轮(P1-3 同口径)
+    # 逐轮 IO 均值弃预热首轮(P1-3 同口径),再按 per_round_n 平摊到
+    # 每 IP(R2-1:批量一轮差值覆盖整批,不除会放大整批倍数)
     rounds = [{"minflt": 1000, "majflt": None, "rchar": 100, "read_bytes": 100},
               {"minflt": 10, "majflt": 2, "rchar": 100, "read_bytes": 100},
               {"minflt": 20, "majflt": 4, "rchar": None, "read_bytes": 100}]
-    out = bench_query_speed._io_mean_skip_warmup(rounds)
-    assert out["minflt"] == 15.0  # 首轮 1000 不进均值
-    assert out["majflt"] == 3.0
-    assert out["rchar"] is None  # 有一轮没采到 → 整键 None
+    out = bench_query_speed._io_mean_skip_warmup(rounds, per_round_n=10)
+    assert out["minflt"] == 1.5   # 首轮 1000 不进均值;15/10 = 每 IP
+    assert out["majflt"] == 0.3
+    assert out["rchar"] is None   # 有一轮没采到 → 整键 None
+    single = [{"minflt": 100, "majflt": 4, "rchar": 8, "read_bytes": 8}]
+    assert bench_query_speed._io_mean_skip_warmup(single, per_round_n=4)[
+        "minflt"] == 25.0
 
 
 def test_mincore_returns_none_without_libc(tmp_path, monkeypatch):
@@ -176,19 +191,20 @@ def test_mincore_returns_none_without_libc(tmp_path, monkeypatch):
 
 
 def test_noise_per_key_skips_warmup_round():
-    # 首轮不进 spread(P1-3):_noise_per_key 只对传入的 docs 取序列,
-    # cmd_noise 丢 docs[0];这里钉「预热轮的漂移不进序列」。
+    # 首轮不进 spread(P1-3;R2-D):丢弃预热轮写在 _noise_per_key 内部,
+    # 调用方传全量 docs——切片若被改回调用侧,这里直接变红。
     def _doc1(key, p50):
         return {"metrics": {key: {"rounds": [{"p50_ms": p50}]}}}
 
-    docs = [_doc1("warm_single_hit_ms", 5.0),   # 预热轮(会被丢弃)
+    docs = [_doc1("warm_single_hit_ms", 5.0),   # 预热轮(函数内部丢弃)
             _doc1("warm_single_hit_ms", 1.0),
             _doc1("warm_single_hit_ms", 2.0)]
-    series = bench_query_speed._noise_per_key(docs[1:])[
+    series = bench_query_speed._noise_per_key(docs)[
         "warm_single_hit_ms"]
-    assert series == [1.0, 2.0]  # 5.0 不在
-    full = bench_query_speed._noise_per_key(docs)["warm_single_hit_ms"]
-    assert 5.0 in full  # 若不丢弃,预热漂移会进序列——这正是要防的
+    assert series == [1.0, 2.0]  # 5.0 不在:函数自己丢了首轮
+    single = [_doc1("warm_single_hit_ms", 5.0)]
+    assert bench_query_speed._noise_per_key(single)[
+        "warm_single_hit_ms"] == [5.0]  # 只有一轮时不丢(如实保留)
 
 
 def test_print_measure_table_cold_invalid_names_failed_check(capsys):
@@ -236,9 +252,27 @@ def test_noise_summary_spread_and_mde():
 
 
 def test_noise_summary_zero_guard():
+    # 全零键:比值无意义(min ≤ 0,R2-2 口径),spread/mde 空,带宽 0
     out = bench_query_speed._noise_summary({"k": [0.0, 0.0, 0.0]})
     assert out["k"]["spread_ratio"] is None
     assert out["k"]["mde_factor"] is None
+    assert out["k"]["band"] == 0.0
+
+
+def test_noise_summary_signed_near_zero_band_no_ratio():
+    # 带符号近零键(R2-2):max/min 比值无意义(r2 实测 40.7×),
+    # 不出 spread_ratio / mde_factor,改出加性带宽 band = max − min。
+    vals = [0.0114, 0.006, 0.0144, 0.0006, 0.0237]
+    out = bench_query_speed._noise_summary(
+        {"sources_marginal_ms_per_source": vals})
+    entry = out["sources_marginal_ms_per_source"]
+    assert entry["spread_ratio"] is None
+    assert entry["mde_factor"] is None
+    assert entry["band"] == 0.0231  # 0.0237 − 0.0006
+    # 同值走普通键仍算比值,不受名单影响
+    ok = bench_query_speed._noise_summary({"warm_single_hit_ms": vals})
+    assert ok["warm_single_hit_ms"]["mde_factor"] is not None
+    assert "band" not in ok["warm_single_hit_ms"]
 
 
 def test_noise_summary_empty_series_skipped():
@@ -339,6 +373,18 @@ def test_compare_noise_binding_mismatch_exit_2():
     noise2["epochs_md5"] = "b" * 12  # 纪元指纹不同 → 退 2
     rc, _ = _run_compare(before, after, noise=noise2)
     assert rc == 2
+    # after 侧不匹配同样退 2(R2-6:只验 befores[0] 会放过 after 侧)
+    noise3 = _noise_doc(bench_query_speed._noise_summary({}))
+    after2 = [_doc([1.2] * 3, [1.0] * 3, "a")]
+    after2[0]["env"]["hostname"] = "另一台机器"
+    rc, out = _run_compare(before, after2, noise=noise3)
+    assert rc == 2 and "不匹配" in out
+    # 同侧混机也退 2:两份 before 一份本机一份别机
+    before2 = [_doc([1.0] * 3, [1.0] * 3, "b"),
+               _doc([1.0] * 3, [1.0] * 3, "b2")]
+    before2[1]["env"]["hostname"] = "另一台机器"
+    rc, out = _run_compare(before2, after, noise=noise3)
+    assert rc == 2 and "不匹配" in out
 
 
 def test_compare_without_noise_keeps_exit_codes():
@@ -346,3 +392,20 @@ def test_compare_without_noise_keeps_exit_codes():
     after = [_doc([1.2] * 3, [1.0] * 3, "a")]
     rc, out = _run_compare(before, after)
     assert rc == 1  # 1.2 > gate 1.10,无噪声文件时不豁免
+
+
+def test_compare_noise_band_exempts_signed_key():
+    # 带符号近零键(R2-2):无比值下限、只有加性带宽 → 变慢量
+    # ≤ 带宽豁免,超带宽照旧退 1,不无裁决整键豁免。
+    def _band_noise(key, band):
+        return _noise_doc({key: {"values": [], "median": 0.01,
+                                 "spread_ratio": None,
+                                 "mde_factor": None, "band": band}})
+    before = [_doc([1.0] * 3, [1.0] * 3, "b")]
+    after = [_doc([1.5] * 3, [1.0] * 3, "a")]  # 变慢 0.5
+    rc, out = _run_compare(before, after,
+                           noise=_band_noise("warm_single_hit_ms", 0.6))
+    assert rc == 0 and "变慢但在噪声内" in out
+    rc, out = _run_compare(before, after,
+                           noise=_band_noise("warm_single_hit_ms", 0.3))
+    assert rc == 1 and "变慢但在噪声内" not in out
