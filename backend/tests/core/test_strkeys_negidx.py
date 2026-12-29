@@ -3,6 +3,7 @@
 # 办法手工拼(不走写侧)。
 from pathlib import Path
 import os
+import time
 
 import lmdb
 import pytest
@@ -117,7 +118,9 @@ def test_build_removes_old_epoch_sidecar_only(store):
 # ── OCR-2200-1:边车 I/O 不兜错违背「不知道就照旧问 LMDB」契约 ────────
 
 
-def test_load_returns_none_when_sidecar_missing(store):
+def test_load_returns_none_when_sidecar_missing(store, monkeypatch):
+    """文件缺(含被并发删除,stat ENOENT)→ None 回落。"""
+    monkeypatch.setenv(_strkeys_negidx.ENV_VAR, "1")
     _strkeys_negidx._CACHE.clear()
     assert _strkeys_negidx.load(store) is None
     assert _strkeys_negidx.contains(store, "dup.example") is None  # 不知道 → 回落
@@ -138,28 +141,19 @@ def test_load_returns_none_when_sidecar_unreadable(store, monkeypatch):
     assert "dup.example" in _strkeys.scan_canonical_keys(store)
 
 
-def test_load_returns_none_when_stat_raises(store, monkeypatch):
-    """stat 抛 FileNotFoundError(边车被 os.replace 并发删除)→ None 回落。"""
-    _strkeys_negidx.build(store)
-    _strkeys_negidx._CACHE.clear()
-    p = _strkeys_negidx.side_path(store, 1)
-    p.unlink()                      # 走真路径:stat 直接 ENOENT
-    assert _strkeys_negidx.load(store) is None
-    assert _strkeys_negidx.contains(store, "dup.example") is None
-
-
-def test_stale_sidecar_same_epoch_is_unknown(store, monkeypatch):
-    """内容绑定(review-old-protos-r2 #2200 P2):边车比纪元目录 data.mdb
-    旧、纪元号没变(数据卷重灌 / 备份还原让纪元回卷)→ 不可信,回 None
-    照旧问 LMDB,不静默丢证据。"""
+def test_lib_mtime_rewind_invalidates_sidecar(store, monkeypatch):
+    """内容绑定(review-old-protos-r3 #2200 P1):边车文件头记建表时
+    data.mdb 的 (st_mtime_ns, st_size),与现役库不等即作废——保留 mtime
+    的备份还原(库被换回旧内容、纪元号没变)挡不住 mtime 比较法,必须
+    比头。库 mtime 拨回边车之前 → 回 None 照旧问 LMDB,不静默丢证据。"""
     monkeypatch.setenv(_strkeys_negidx.ENV_VAR, "1")
     _strkeys_negidx.build(store)
     _strkeys_negidx._CACHE.clear()
     assert _strkeys_negidx.contains(store, "absent-0000.example") is False
-    # 把边车 mtime 拨到 data.mdb 之前,纪元号仍是 1
+    # 把 data.mdb 的 mtime 拨回边车建成之前(模拟保留 mtime 的还原)
     from ipdb._sources import _lmdb
     data_mdb = _lmdb.env_dir(store, 1) / "data.mdb"
-    past = data_mdb.stat().st_mtime - 10
-    os.utime(_strkeys_negidx.side_path(store, 1), (past, past))
+    past = time.time() - 10
+    os.utime(data_mdb, (past, past))
     _strkeys_negidx._CACHE.clear()
     assert _strkeys_negidx.contains(store, "dup.example") is None

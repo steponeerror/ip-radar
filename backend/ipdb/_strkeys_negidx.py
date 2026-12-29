@@ -4,8 +4,8 @@
 # 1.5 GB,常驻页缓存不到 5%),冷态每次「没有」也要摸一个冷页(约
 # 31 ms/次主缺页,facts-server-cold-probe)。本模块给每个键库配一份
 # 「库里有哪些键」的排序数组边车文件,查询时先二分问它,「确定没有」
-# 就不开 LMDB;「不知道」(文件缺 / 纪元不对 / 长度不对)照旧问 LMDB,
-# 不丢证据。
+# 就不开 LMDB;「不知道」(文件缺 / 纪元不对 / 长度不对 / 头锚不等)
+# 照旧问 LMDB,不丢证据。
 #
 # 实现:每键取 SHA-256 前 8 字节转 int(大端,与 bytes 序一致),键库
 # 本身按键序迭代,去重后天然升序,写成 array('Q') 裸文件(本机字节序,
@@ -16,6 +16,7 @@ from array import array
 from bisect import bisect_left
 import mmap
 import os
+import struct
 import time
 from pathlib import Path
 
@@ -36,6 +37,16 @@ def side_path(base: Path, epoch: int) -> Path:
     return parent / f"{base.name}.negidx.{epoch}.u64"
 
 
+# 边车文件头(review-old-protos-r3 #2200 P1):长度 = struct.calcsize(
+# "<qq") 字节 = (st_mtime_ns,
+# st_size) 两个 8 字节有符号整数,struct 标准尺寸、小端("<qq"),与库
+# 无关的固定字节序,跨架构读不歧义。load() 拿它和现役 data.mdb 的
+# 同名属性比对,不等即作废——内容绑定锚,防「保留 mtime 的还原」
+# (库换回旧内容、纪元号没变、mtime 比较法失效)静默丢证据。
+_HEADER_FMT = "<qq"
+_HEADER_LEN = struct.calcsize(_HEADER_FMT)   # 16
+
+
 # 强引用缓存(和 _strkeys._KEY_ENVS 一个做法):不显式 close,纪元变了
 # 换新条目,旧 mmap 随引用计数回收。
 _CACHE: dict = {}
@@ -43,7 +54,9 @@ _CACHE: dict = {}
 
 def build(base: Path, out_dir: Path | None = None) -> dict:
     """给一个键库建边车文件。返回 {epoch, n, bytes, seconds};库没有
-    活跃纪元 ptr → {"skipped": "no ptr"}。"""
+    活跃纪元 ptr → {"skipped": "no ptr"},纪元目录 data.mdb 读不到 →
+    {"skipped": "no data.mdb"}。文件头写建表时 data.mdb 的
+    (st_mtime_ns, st_size)(见 _HEADER_FMT 注),供 load() 做内容绑定。"""
     if out_dir is not None:
         os.environ[DIR_VAR] = str(out_dir)
     t0 = time.monotonic()
@@ -51,6 +64,11 @@ def build(base: Path, out_dir: Path | None = None) -> dict:
     epoch = _lmdb.read_ptr(base)
     if epoch is None:
         return {"skipped": "no ptr"}
+    try:
+        st = (_lmdb.env_dir(base, epoch) / "data.mdb").stat()
+    except OSError:
+        return {"skipped": "no data.mdb"}
+    anchor = struct.pack(_HEADER_FMT, st.st_mtime_ns, st.st_size)
     arr = array("Q")
     prev = None
     for canonical in _strkeys.iter_canonical_keys(base):
@@ -68,6 +86,7 @@ def build(base: Path, out_dir: Path | None = None) -> dict:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.parent / f"{p.name}.new.{os.getpid()}"
     with open(tmp, "wb") as f:
+        f.write(anchor)
         arr.tofile(f)
         f.flush()
         os.fsync(f.fileno())
@@ -81,49 +100,52 @@ def build(base: Path, out_dir: Path | None = None) -> dict:
             "seconds": round(time.monotonic() - t0, 3)}
 
 
-def _lib_mtime(base: Path, epoch: int) -> float | None:
-    """纪元目录 data.mdb 的 mtime(内容绑定锚);读不到 → None。"""
+def _lib_anchor(base: Path, epoch: int) -> tuple | None:
+    """纪元目录 data.mdb 的 (st_mtime_ns, st_size) 内容绑定锚;读不到
+    → None。与边车文件头(_HEADER_FMT,小端)同形比对。"""
     try:
-        return (_lmdb.env_dir(base, epoch) / "data.mdb").stat().st_mtime
+        st = (_lmdb.env_dir(base, epoch) / "data.mdb").stat()
+        return (st.st_mtime_ns, st.st_size)
     except OSError:
         return None
 
 
 def load(base: Path) -> memoryview | None:
-    """现役纪元的边车数组;不知道(没 ptr / 文件缺 / 长度不对 / 边车比
-    库旧)→ None。内容绑定(review-old-protos-r2 #2200 P2):边车只按
-    (库名, 纪元号)绑不够——卷重灌 / 备份还原会让纪元号回卷,旧边车对
-    新库会回 False 静默丢证据;比边车与纪元目录 data.mdb 的 st_mtime,
-    边车更旧判不可信。"""
+    """现役纪元的边车数组;不知道(没 ptr / 库读不到 / 文件缺 / 长度
+    不对 / 头锚不等)→ None。内容绑定(review-old-protos-r3 #2200
+    P1):边车只按 (库名, 纪元号) 绑不够,纪元号可回卷(卷重灌 / 备份
+    还原,包括保留 mtime 的还原),mtime 比较法也挡不住后者;边车文件
+    头记建表时 data.mdb 的 (st_mtime_ns, st_size),与现役库不等即作
+    废,照旧问 LMDB,不静默丢证据。头后是 array('Q') 键数组(本机字
+    节序,同 build)。"""
     base = Path(base)
     epoch = _lmdb.read_ptr(base)
     if epoch is None:
         return None
-    lib_mtime = _lib_mtime(base, epoch)
-    if lib_mtime is None:
+    anchor = _lib_anchor(base, epoch)
+    if anchor is None:
         return None                       # 库读不到 → 照旧问 LMDB
     entry = _CACHE.get(str(base))
-    if entry is not None and entry[0] == epoch and entry[1] == lib_mtime:
+    if entry is not None and entry[0] == epoch and entry[1] == anchor:
         return entry[3]
     p = side_path(base, epoch)
     # OCR-2200-1:stat/open/mmap 的 I/O 失败(os.replace 竞态、无权限、
     # mmap 失败)一律回 None——基础设施故障不炸查询链,照旧问 LMDB,
     # 不让上层 except Exception 把整个源跳过。
     try:
-        st = p.stat()                     # 不先 exists():少一次 stat,也堵住 exists→stat 竞态
-        size = st.st_size
-        if size == 0 or size % 8 != 0:
+        size = p.stat().st_size           # 不先 exists():少一次 stat,也堵住 exists→stat 竞态
+        if size < _HEADER_LEN or (size - _HEADER_LEN) % 8 != 0:
             return None
-        if st.st_mtime < lib_mtime:
-            return None                   # 旧边车 + 同纪号库:不可信(#2200 P2)
         with open(p, "rb") as f:
+            if f.read(_HEADER_LEN) != struct.pack(_HEADER_FMT, *anchor):
+                return None               # 头锚不等:库被换过(含保留 mtime 的还原)
             mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
     except (OSError, ValueError):
         return None
-    view = memoryview(mm).cast("Q")           # 本机字节序(同 build)
+    view = memoryview(mm)[_HEADER_LEN:].cast("Q")   # 本机字节序(同 build)
     if len(_CACHE) > 64:                      # 防长进程无界增长
         _CACHE.clear()
-    _CACHE[str(base)] = (epoch, lib_mtime, mm, view)
+    _CACHE[str(base)] = (epoch, anchor, mm, view)
     return view
 
 
