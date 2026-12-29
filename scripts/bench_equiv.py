@@ -3,17 +3,34 @@
 
 同一批固定种子样本在改动前后的库上各 dump 一次,规范化后逐行比:
 一致 = 改动没碰查询语义;不一致 = 逐键报到字段路径。查询路径与生产
-相同:IP 走 `_registry.lookup(ip, allowed_sources).to_dict()`(批池
-worker `_dedup_lookup` 的同一调用),键走 `_stream.py` 键行执行器的
-`_registry.lookup_key(key, allowed_sources, enforce_key_types=False)`
-——不许重写逻辑。
+相同:IP 走 `_registry.lookup(ip, allowed_sources, asof=asof).to_dict()`(批池
+worker `_dedup_lookup` 的同一调用,加 asof 时钟锦;键走 `_stream.py`
+键行执行器的 `lookup_key_with_input(key, asof=asof,
+enforce_key_types=False)[0]` ——不许重写逻辑。
+
+确定性口径(#2196 评审 P1-1):dump 用 `--asof <epoch 秒>` 锦住时钟,
+asof 写进末行摘要;摘要同时记各源纪元指纹(epochs + md5)与
+PYTHONHASHSEED;compare 发现 asof / 纪元 / 种子 / PYTHONHASHSEED 不同
+退 2,(type, key) 序列不同也退 2。例外:哈希键的留档 now_ts 仍走
+墙钟(_registry.lookup_key_with_input 的 H3 取留档路径不接 asof),
+两份 dump 要在同一秒级窗口内跑,或容忍哈希键行的 now_ts 差异——
+这是现存运行时行为,不在本脚本里改。
+
+同类工具对照(任务书「现成实现」):backend/scripts/bench_lookup.py
+用 `lookup(ip, asof=generated_at)` 锦时钟;backend/scripts/
+scan_equiv_check.py 要求同一个 asof、同一个 PYTHONHASHSEED 分两步跑。
+本脚本不复用它们:bench_lookup 只打 IP 不打键、scan_equiv_check 绑
+扫描器快照格式;这里要固定种子样本 + IP/键混合 dump 的逐字节比对,
+故另写,但确定性口径与两老同类一致。
 
 规范化:json.dumps(sort_keys=True, ensure_ascii=False,
 separators=(",", ":")),浮点走 repr(默认),按 (type, key) 排序;
-末行摘要 {schema, kind, n, sha256, per_type, seed, git_head}。
+末行摘要 {schema, kind, n, sha256, per_type, seed, git_head, asof,
+epochs, epochs_md5, pythonhashseed}。
 
 用法:
-  python3 bench_equiv.py dump --data <数据目录> --n 100000 --seed 2196 --out a.jsonl
+  python3 bench_equiv.py dump --data <数据目录> --n 100000 --seed 2196 \
+      --asof 1798000000 --out a.jsonl
   python3 bench_equiv.py compare a.jsonl b.jsonl
 """
 from __future__ import annotations
@@ -96,7 +113,21 @@ def _git_head() -> str | None:
         return None
 
 
-def cmd_dump(data: Path, n: int, seed: int, out: Path) -> int:
+def _epochs_fingerprint(registry) -> tuple[dict, str]:
+    """各源 LMDB 纪元指纹(P1-1):与 bench_query_speed._data_section 同
+    取法(每 enabled 源 read_ptr),这里不需要 marker(那是「跑期间无写入」
+    检查,dump 不做)。"""
+    from ipdb._sources._lmdb import read_ptr
+    epochs = {}
+    for s in sorted(registry.enabled_sources(), key=lambda s: s.name):
+        base = getattr(s, "_lmdb_base", None)
+        epochs[s.name] = read_ptr(base) if base is not None else None
+    md5 = hashlib.md5(json.dumps(epochs, sort_keys=True).encode()).hexdigest()
+    return epochs, md5
+
+
+def cmd_dump(data: Path, n: int, seed: int, out: Path,
+             asof: float | None = None) -> int:
     os.environ["IP_RADAR_DATA_DIR"] = str(data)
     from ipdb import _registry as registry
 
@@ -143,18 +174,23 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path) -> int:
     lines = []
     for rec in records:
         if rec["type"] in ("domain", "url", "hash"):
-            # 键走 _stream 键行执行器的同一函数(#2196;不许重写逻辑)
-            result = registry.lookup_key(rec["key"],
-                                         enforce_key_types=False)
+            # 键走 _stream 键行执行器的同一函数(#2196;不许重写逻辑);
+            # asof 锦时钟(P1-1),注意哈希键留档 now_ts 仍走墙钟(见模块头)
+            result = registry.lookup_key_with_input(
+                rec["key"], asof=asof, enforce_key_types=False)[0]
         else:
             # IP 走批池 worker _dedup_lookup 的同一调用
-            result = registry.lookup(rec["key"], None).to_dict()
+            result = registry.lookup(rec["key"], None,
+                                     asof=asof).to_dict()
         lines.append(_canonical({"type": rec["type"], "key": rec["key"],
                                  "result": result}))
+    epochs, epochs_md5 = _epochs_fingerprint(registry)
     summary = {"schema": SCHEMA, "kind": "equiv-dump-summary",
                "n": len(records), "sha256": _sha256_of_lines(lines),
                "per_type": per_type, "seed": seed,
-               "git_head": _git_head()}
+               "git_head": _git_head(), "asof": asof,
+               "epochs": epochs, "epochs_md5": epochs_md5,
+               "pythonhashseed": os.environ.get("PYTHONHASHSEED")}
     out.write_text("\n".join(lines + [_canonical(summary)]) + "\n")
     print(f"equiv dump: {len(records)} 样本 → {out}")
     print(f"per_type: {per_type}")
@@ -171,10 +207,28 @@ def cmd_compare(a_path: Path, b_path: Path) -> int:
     a_sum = json.loads(a_lines[-1])
     b_sum = json.loads(b_lines[-1])
     a_rec, b_rec = a_lines[:-1], b_lines[:-1]
+    # 环境锦不同 → 退 2(P1-1):asof / 种子 / 纪元指纹 / PYTHONHASHSEED
+    # 任一不同,两份 dump 根本不在同一条件下,字节差没有语义。
+    for field in ("asof", "seed", "epochs_md5", "pythonhashseed"):
+        if a_sum.get(field) != b_sum.get(field):
+            print(f"{field} 不同:{a_sum.get(field)!r} != "
+                  f"{b_sum.get(field)!r};两份 dump 必须同一 --asof "
+                  "--seed、同一数据纪元、同一 PYTHONHASHSEED",
+                  file=sys.stderr)
+            return 2
     if len(a_rec) != len(b_rec):
         print(f"样本数不同:{len(a_rec)} vs {len(b_rec)}(n 变了或"
               f"键库缺数据;两份 dump 必须同一 --n --seed)")
         return 1
+    for i, (la, lb) in enumerate(zip(a_rec, b_rec)):
+        ja, jb = json.loads(la), json.loads(lb)
+        if (ja["type"], ja["key"]) != (jb["type"], jb["key"]):
+            # (type, key) 序列不同 = 两边样本集合不同(抽样源变了),
+            # 逐行比对失去意义 → 退 2 而不是逐键报字段差异(P1-1)
+            print(f"第 {i} 行样本不同:{ja['type']} {ja['key']} != "
+                  f"{jb['type']} {jb['key']};两份 dump 的样本序列不一致",
+                  file=sys.stderr)
+            return 2
     diffs = []
     for i, (la, lb) in enumerate(zip(a_rec, b_rec)):
         if la == lb:
@@ -203,13 +257,17 @@ def main(argv=None) -> int:
     d.add_argument("--data", required=True, help="数据目录(只读)")
     d.add_argument("--n", type=int, default=100_000)
     d.add_argument("--seed", type=int, default=2196)
+    d.add_argument("--asof", type=float, default=None,
+                   help="时钟锦(epoch 秒);不锦 = 墙钟,两份 dump 要比"
+                        "就必须都锦(P1-1)")
     d.add_argument("--out", required=True)
     c = sub.add_parser("compare", help="两份 dump JSONL 逐行对拍")
     c.add_argument("a")
     c.add_argument("b")
     a = ap.parse_args(argv)
     if a.cmd == "dump":
-        return cmd_dump(Path(a.data), a.n, a.seed, Path(a.out))
+        return cmd_dump(Path(a.data), a.n, a.seed, Path(a.out),
+                        asof=a.asof)
     return cmd_compare(Path(a.a), Path(a.b))
 
 

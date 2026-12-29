@@ -122,10 +122,10 @@ def _write_dump(path, records, seed=2196):
 def _run_compare(a, b):
     import contextlib
     import io
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
+    buf, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
         rc = bench_equiv.cmd_compare(Path(a), Path(b))
-    return rc, buf.getvalue()
+    return rc, buf.getvalue() + err.getvalue()
 
 
 def test_compare_identical_dumps_exit_0_with_sha(tmp_path):
@@ -145,7 +145,7 @@ def test_compare_mutated_field_exit_1_names_path(tmp_path):
     assert rc == 1
     assert "$.result.score" in out
     assert "2.2.2.2" in out
-    assert "1" in out and "99" in out  # 两边值都报到
+    assert "99" in out  # 后值报到;原「1" in out」近恒真已删(P2-2)
 
 
 def test_compare_different_sample_count_exit_1(tmp_path):
@@ -162,3 +162,43 @@ def test_compare_empty_file_exit_2(tmp_path):
     b.write_text("")
     rc, _ = _run_compare(a, b)
     assert rc == 2
+
+
+def test_compare_env_binding_mismatch_exit_2(tmp_path):
+    # asof / seed / epochs_md5 / PYTHONHASHSEED 不同 → 退 2(P1-1):
+    # 不在同一条件下,字节差没有语义。
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    recs = [_rec("1.1.1.1", 1)]
+    _write_dump(a, recs)
+    _write_dump(b, recs)
+    import json as _json
+    for field, va, vb in (("asof", 1.0, 2.0),
+                          ("seed", 2196, 2197),
+                          ("epochs_md5", "aa", "bb"),
+                          ("pythonhashseed", "0", None)):
+        sa = _json.loads(a.read_text().splitlines()[-1])
+        sb = _json.loads(b.read_text().splitlines()[-1])
+        sa[field], sb[field] = va, vb
+        a.write_text("\n".join(a.read_text().splitlines()[:-1]
+                               + [bench_equiv._canonical(sa)]) + "\n")
+        b.write_text("\n".join(b.read_text().splitlines()[:-1]
+                               + [bench_equiv._canonical(sb)]) + "\n")
+        rc, out = _run_compare(a, b)
+        assert rc == 2, field
+        assert field in out
+        # 复原,下一字段继续
+        sa[field] = sb[field] = None
+        a.write_text("\n".join(a.read_text().splitlines()[:-1]
+                               + [bench_equiv._canonical(sa)]) + "\n")
+        b.write_text("\n".join(b.read_text().splitlines()[:-1]
+                               + [bench_equiv._canonical(sb)]) + "\n")
+
+
+def test_compare_sample_sequence_mismatch_exit_2(tmp_path):
+    # (type, key) 序列不同 → 退 2 而不是逐行报字段差(P1-1):
+    # 两边样本集合不同,逐行比对失去意义。
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    _write_dump(a, [_rec("1.1.1.1", 1), _rec("3.3.3.3", 3)])
+    _write_dump(b, [_rec("1.1.1.1", 1), _rec("4.4.4.4", 3)])
+    rc, out = _run_compare(a, b)
+    assert rc == 2 and "样本序列不一致" in out
