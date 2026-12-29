@@ -313,7 +313,12 @@ class UnitScanner:
     传入值。
     """
 
-    def __init__(self, *, sources=None, asof=None, spill_dir=None):
+    def __init__(self, *, sources=None, asof=None, spill_dir=None,
+                 probe_counter=None):
+        # probe_counter:#2193 a3 的测试缝(缺省 None = 生产行为不变)。
+        # 传 callable(name, fam) 时,_gather_items 对每个「未被段表跳过、
+        # 真正进入问证」的源调一次;生产路径从不传。
+        self._probe_counter = probe_counter
         if sources is None:
             from ipdb import _registry
             sources = [s for s in _registry.enabled_sources()
@@ -673,6 +678,8 @@ class UnitScanner:
                     and s.name not in by_src_cidr
                     and (seg_members is None or s.name not in seg_members)):
                 continue
+            if self._probe_counter is not None:
+                self._probe_counter(s.name, fam)
             # rows = [(行值原文, 库键)](#1866 PR-3:键随行走,可推导字段
             # 还原要拿键算规范网段串;单地址记录的键按键宽现算)
             rows: "list[tuple[bytes, bytes]]" = []
@@ -811,7 +818,9 @@ class UnitScanner:
 
 
 def open_unit_scanner(*, sources=None, asof=None,
-                      spill_dir=None) -> UnitScanner:
+                      spill_dir=None,
+                      probe_counter=None) -> UnitScanner:
     """打开按键序扫描器(#444,规格 §4.2)。参数见 UnitScanner.__init__
-    (asof=None 缺省自钉墙钟一次,#1519)。"""
-    return UnitScanner(sources=sources, asof=asof, spill_dir=spill_dir)
+    (asof=None 缺省自钉墙钟一次,#1519;probe_counter 是 #2193 的测试缝)。"""
+    return UnitScanner(sources=sources, asof=asof, spill_dir=spill_dir,
+                       probe_counter=probe_counter)

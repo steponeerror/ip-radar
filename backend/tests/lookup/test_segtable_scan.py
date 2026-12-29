@@ -107,32 +107,26 @@ def scan_seg_env(tmp_path, monkeypatch):
     _seg_teardown()
 
 
-_PROBE_COUNTS: dict = {}
+def _new_counts() -> dict:
+    """问证计数器:#2193 的参数缝(open_unit_scanner(probe_counter=…)),
+    键 (源名, 族),值 = 进入问证(未被段表跳过)的次数;不走
+    monkeypatch patch 私有名(#557 基线门只许降)。"""
+    return {}
 
 
-def _probe_spy(monkeypatch) -> dict:
-    """给 UnitScanner._probe_txn 挂间谍:只计 _gather_items 里发起的直接
-    点查(非成员单元的问证);命中行解码(_decode→read_row)借用探测器
-    事务不计——那是对已拿到证据的解码,不是「问」。计数器全局共享,
-    每次 _run_arm 开扫前清零(局部字典会被后臂污染)。"""
-    import sys
-    orig = _scan.UnitScanner._probe_txn
-
-    def patched(self, name, fam):
-        if sys._getframe(1).f_code.co_name == "_gather_items":
-            _PROBE_COUNTS[(name, fam)] = \
-                _PROBE_COUNTS.get((name, fam), 0) + 1
-        return orig(self, name, fam)
-
-    monkeypatch.setattr(_scan.UnitScanner, "_probe_txn", patched)
-    return _PROBE_COUNTS
+def _bump(counts: dict):
+    def cb(name, fam):
+        counts[(name, fam)] = counts.get((name, fam), 0) + 1
+    return cb
 
 
-def _open_scan(insts):
+def _open_scan(insts, counts=None):
     for s in insts:
         s._set_reader4(None, False)
         s._set_reader6(None, False)
-    return open_unit_scanner(sources=insts, asof=ASOF)
+    return open_unit_scanner(sources=insts, asof=ASOF,
+                             probe_counter=None if counts is None
+                             else _bump(counts))
 
 
 def _snapshot(sc):
@@ -146,14 +140,15 @@ def _snapshot(sc):
         default=lambda o: o.decode("utf-8", "replace"))
 
 
-def _run_arm(monkeypatch, insts, on):
+def _run_arm(monkeypatch, insts, on, counts=None):
     if on:
         monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
     else:
         monkeypatch.delenv("IP_RADAR_SEGTABLE", raising=False)
     st._views.clear()
-    _PROBE_COUNTS.clear()
-    with _open_scan(insts) as sc:
+    counts = _new_counts() if counts is None else counts
+    counts.clear()
+    with _open_scan(insts, counts=counts) as sc:
         return _snapshot(sc)
 
 
@@ -182,15 +177,17 @@ def test_switch_on_probes_members_only(scan_seg_env, monkeypatch):
     """开关开:非成员源的点查次数 = 0(关臂 ≥1);成员源两臂相等;
     两臂产出逐字节相同。"""
     _, insts = scan_seg_env
-    off_counts = _probe_spy(monkeypatch)
-    off = _run_arm(monkeypatch, insts, on=False)
-    assert off_counts[("blocklist_de", 4)] >= 1
-    assert off_counts[("danmeuk_tor", 4)] >= 1
-    on_counts = _probe_spy(monkeypatch)
-    on = _run_arm(monkeypatch, insts, on=True)
-    # 非成员单元 0 次点查(红线「跳过 = 问了也空」的直接证据)
-    assert on_counts.get(("blocklist_de", 4), 0) == 0
-    assert on_counts.get(("danmeuk_tor", 4), 0) == 0
+    off_counts = _new_counts()
+    off = _run_arm(monkeypatch, insts, on=False, counts=off_counts)
+    # 关臂:三个单元(5.6.7.8 / 9.9.9.9 / 1.0.0.0/16)每个源都问
+    assert off_counts[("blocklist_de", 4)] == 3
+    assert off_counts[("danmeuk_tor", 4)] == 3
+    on_counts = _new_counts()
+    on = _run_arm(monkeypatch, insts, on=True, counts=on_counts)
+    # 开臂:两源只在成员单元 9.9.9.9 问一次,两个非成员单元整段跳过
+    # (缝计数 = 进入问证的次数;红线「跳过 = 问了也空」的直接证据)
+    assert on_counts.get(("blocklist_de", 4), 0) == 1
+    assert on_counts.get(("danmeuk_tor", 4), 0) == 1
     # 成员源两臂相等(成员单元照问)
     assert on_counts.get(("abuseipdb", 4), 0) \
         == off_counts.get(("abuseipdb", 4), 0)
@@ -212,11 +209,11 @@ def _run_table_outer(tmp_path, monkeypatch, insts):
     view = st.get_view("v4")
     assert view is not None
     assert "danmeuk_tor" not in view.names
-    off_counts = _probe_spy(monkeypatch)
-    off = _run_arm(monkeypatch, insts, on=False)
+    off_counts = _new_counts()
+    off = _run_arm(monkeypatch, insts, on=False, counts=off_counts)
     assert off_counts[("danmeuk_tor", 4)] >= 1
-    on_counts = _probe_spy(monkeypatch)
-    on = _run_arm(monkeypatch, insts, on=True)
+    on_counts = _new_counts()
+    on = _run_arm(monkeypatch, insts, on=True, counts=on_counts)
     assert on_counts[("danmeuk_tor", 4)] == off_counts[("danmeuk_tor", 4)]
     assert on == off
 
@@ -232,19 +229,20 @@ def test_lagging_table_epoch_direct_ask_then_swap_skips(scan_seg_env,
     _lmdb.rebuild_lmdb(RECORDS["blocklist_de"], by_name["blocklist_de"]._lmdb_base,
                        lambda e, d: e.close())
     by_name["blocklist_de"].load()
-    off_counts = _probe_spy(monkeypatch)
-    off = _run_arm(monkeypatch, insts, on=False)
+    off_counts = _new_counts()
+    off = _run_arm(monkeypatch, insts, on=False, counts=off_counts)
     off_n = off_counts[("blocklist_de", 4)]
     assert off_n >= 1
-    on_counts = _probe_spy(monkeypatch)
-    on = _run_arm(monkeypatch, insts, on=True)
+    on_counts = _new_counts()
+    on = _run_arm(monkeypatch, insts, on=True, counts=on_counts)
     assert on_counts[("blocklist_de", 4)] == off_n    # 纪元不等 → 直问
     assert on == off
     # 表换新追平 → 新扫描器(钉住纪元 == 表纪元)恢复跳过
     _build_table(_data_root(insts), insts)
-    on2_counts = _probe_spy(monkeypatch)
-    _run_arm(monkeypatch, insts, on=True)
-    assert on2_counts.get(("blocklist_de", 4), 0) == 0   # 恢复跳过
+    on2_counts = _new_counts()
+    _run_arm(monkeypatch, insts, on=True, counts=on2_counts)
+    # 恢复跳过:只剩成员单元 9.9.9.9 那一次
+    assert on2_counts.get(("blocklist_de", 4), 0) == 1
 
 
 def _data_root(insts):
@@ -348,12 +346,12 @@ def test_bad_meta_degrades_all_asked(scan_seg_env, monkeypatch, caplog):
     meta["epochs"] = []                      # 形状坏:长度与 names 不齐
     (d / "meta.json").write_text(_json.dumps(meta) + "\n")
     st._views.clear()
-    off_counts = _probe_spy(monkeypatch)
-    off = _run_arm(monkeypatch, insts, on=False)
+    off_counts = _new_counts()
+    off = _run_arm(monkeypatch, insts, on=False, counts=off_counts)
     off_n = off_counts[("blocklist_de", 4)]
-    on_counts = _probe_spy(monkeypatch)
+    on_counts = _new_counts()
     with caplog.at_level(logging.WARNING, logger="ipdb._segtable"):
-        on = _run_arm(monkeypatch, insts, on=True)
+        on = _run_arm(monkeypatch, insts, on=True, counts=on_counts)
     assert on_counts[("blocklist_de", 4)] == off_n   # 降级 → 全问
     assert on == off
     warns = [r for r in caplog.records
