@@ -566,6 +566,33 @@ describe("pagination a11y (U3)", () => {
   });
 });
 
+describe("ResultTable pagination reset (#2195 P3)", () => {
+  const many: LookupResult[] = Array.from({ length: 60 }, (_, i) => ({
+    ...baseResult, ip: `203.0.113.${i + 1}`,
+  }));
+  const firstIp = () => document.querySelector("tbody tr td")?.textContent;
+
+  it("流式上屏换新数组(同 querySeq)页码保持;querySeq 变化(新查询)页码回第 1 页", () => {
+    const { rerender } = renderWithI18n(<ResultTable results={many} querySeq={1} />);
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("203.0.113.51");
+    // 流式期间每次上屏 results 都是新数组:同代次不许把页码拉回第 1 页
+    rerender(<ResultTable results={[...many]} querySeq={1} />);
+    expect(firstIp()).toBe("203.0.113.51");
+    // 新查询开始(代次变化):页码回第 1 页
+    rerender(<ResultTable results={[...many]} querySeq={2} />);
+    expect(firstIp()).toBe("203.0.113.1");
+  });
+
+  it("不传 querySeq 时按数组变化重置页码(缺省口径不变)", () => {
+    const { rerender } = renderWithI18n(<ResultTable results={many} />);
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("203.0.113.51");
+    rerender(<ResultTable results={[...many]} />);
+    expect(firstIp()).toBe("203.0.113.1");
+  });
+});
+
 // --- C1: score-semantics legend + per-field hover (Task 6) ---
 // #854:图例默认收起(见上 ScoreLegend collapse 组),本组先点开再断言;
 // 展开行算法标记的 hover 从语义句改算法名(AlgorithmIcon 两语 title/aria-label)。

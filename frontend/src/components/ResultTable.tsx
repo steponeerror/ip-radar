@@ -39,6 +39,10 @@ interface ResultTableProps {
   // #678 切法一 F1b:点相关键 = 把该键填进输入框并发起查询(现有查询流程,
   // LookupView 接线;缺省时相关键行只展示不可点)。
   onRelatedKeyQuery?: (key: string) => void;
+  // 查询代次(LookupView 的 lastQuerySeq):变化时页码回第 1 页;流式期间
+  // 同代次换新数组不重置(#2195 P3)。缺省时退回按数组 identity 重置(直接
+  // 渲染本组件的测试/调用方行为不变)。
+  querySeq?: number;
 }
 
 // 行渲染的内部形状:null 占位展开成带输入序号的占位行(排序/筛选只作用于真实行,
@@ -785,7 +789,7 @@ function ObservableRow({ r, view, isExpanded, colCount, onToggle, onExportStix, 
   );
 }
 
-export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQuery }: ResultTableProps) {
+export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQuery, querySeq }: ResultTableProps) {
   const { t } = useI18n();
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortAsc, setSortAsc] = useState(true);
@@ -803,8 +807,17 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
   // React 官方「prop 变化时调 state」模式,替代 reset effect——后者触发
   // react-hooks/set-state-in-effect)。view config(filter/sort/分页大小)
   // 的复位在各自事件处理器里就地 setPage(0)。
+  // #2195 P3:有 querySeq 时改比代次——流式期间每次上屏 results 都是新数组,
+  // 逐数组比较会把用户翻到的页拉回第 1 页;代次只在 runLookup 起手变化。
+  // 无 querySeq 保持按数组 identity 比较(直接渲染本组件的既有行为不变)。
   const [prevResults, setPrevResults] = useState(results);
-  if (prevResults !== results) {
+  const [prevSeq, setPrevSeq] = useState(querySeq);
+  if (querySeq !== undefined) {
+    if (prevSeq !== querySeq) {
+      setPrevSeq(querySeq);
+      setPage(0);
+    }
+  } else if (prevResults !== results) {
     setPrevResults(results);
     setPage(0);
   }

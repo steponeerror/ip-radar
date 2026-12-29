@@ -707,6 +707,8 @@
 - `key_replay.py`:键集合逐源外排到磁盘、回放结果逐键落盘,`--snapshot` 的峰值常驻内存约 2.8 GB → 约 1 GB,匿名内存 187 MB;快照文件字节不变(#1996)
 - `key_replay.py`: key sets spill to disk and replay results stream into the snapshot file; peak resident memory ~2.8 GB → ~1 GB (anonymous 187 MB), snapshot bytes unchanged (#1996)
 ### Fixed 修复
+- **流式查询进行中翻页不再被拉回第 1 页;新查询开始时仍回第 1 页(#2195 P3)**:`ResultTable` 改比查询代次(`LookupView` 的 `lastQuerySeq` 作新 prop `querySeq`)而不是逐数组比较——流式期间每次上屏结果都是新数组,旧口径把用户翻到的页一直清回第 1 页;同代次换新数组页码保持,排序 / 筛选 / 每页行数 / 展开状态照旧跨查询保留。
+- "Paging no longer snaps back to page 1 during a streaming query; a new query still resets it (#2195 P3)": `ResultTable` now compares the query generation (a new `querySeq` prop fed from `LookupView`'s `lastQuerySeq`) instead of array identity — during streaming every flush is a fresh array and the old comparison kept yanking the user back to page 1; with the same generation the page stays put, and sort / filter / page size / expanded rows are still kept across queries.
 - **告警句里「上次归档失败」不再和「纪元落后」共用开头(#2128)**:`/api/db-status` 的 `_lag.json` 失败句改「哈希留档上次归档失败:…」,健康轮报告对应行同步换词;逐源纪元落后句不变。
 - "Archive-failed warning gets its own prefix (#2128)": the db-status `_lag.json` failure line now reads 「哈希留档上次归档失败:…」 and the health-round line follows; the per-source behind line is unchanged.
 - **重建后新库加载失败不再静默(#2116)**:主进程加载新库撞上「同一进程里环境已打开」时,先等旧环境的读者放手再重试,换纪元时主动放掉旧键库环境;仍失败时状态栏写明「新库加载失败,仍在用上一纪元」并列出源名,重建台账记下「已提交、主进程加载失败」。
