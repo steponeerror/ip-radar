@@ -91,9 +91,6 @@ def _fmt_v6(a: int, plen: int) -> str:
 
 
 class SapicsUserCountrySource(Source):
-    # 扁平读开关(#2195 N2 原型):富化 v4 查询经 FlatReader(LMDB 纪元
-    # 不动;ptr 不同纪元/缺件一律退 LMDB,纯优化件)。
-    flat_array = ("v4",)
     name = "sapics_user_country"
     # #1622 数据许可声明;#1651 复核原文(2026-12-21,核对人 = #1651 实现者):
     # 上游 README user-country 行逐字 "[PDDL](https://opendatacommons.org/

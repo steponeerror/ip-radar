@@ -207,9 +207,6 @@ def _count_objects(p: Path) -> tuple[int, int, int]:
 
 
 class RirAbuseSource(Source):
-    # 扁平读开关(#2195 N2 原型):富化 v4 查询经 FlatReader(LMDB 纪元
-    # 不动;ptr 不同纪元/缺件一律退 LMDB,纯优化件)。
-    flat_array = ("v4",)
     name = "rir_abuse"
     # #1622 数据许可声明(注册局 whois 数据使用姿态见 docs/adr/0026(2026-12-06 所有者裁);各 RIR 条款不一故用 LicenseRef)
     data_license = "LicenseRef-RIR-Whois-Terms"

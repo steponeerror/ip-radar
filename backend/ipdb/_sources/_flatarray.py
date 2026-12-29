@@ -364,9 +364,21 @@ class FlatReader:
 # __main__:build --source / stat(服务器段与验收用)
 
 
-def _iter_flat_sources():
-    from ipdb._registry import enabled_sources
-    for s in enabled_sources():
+def _iter_flat_sources(data_dir_arg: str | None = None):
+    # import 期单例的源对象是按导入时的 data_dir 建的(#555 生产只在
+    # import 期调一次);CLI 用 --data 时必须重跑 discover_sources,
+    # 否则 python -m 先导入 ipdb 包就把单例钉在错误目录上(--data 形同
+    # 虚设,踩过:CLI 恒 BUILD -> None)。
+    from ipdb import _registry
+    if data_dir_arg:
+        sources = _registry.discover_sources(Path(data_dir_arg))
+        disabled = _registry.disabled_names()
+    else:
+        sources = _registry.enabled_sources()
+        disabled = ()
+    for s in sources:
+        if s.name in disabled:
+            continue
         if "v4" in getattr(s, "flat_array", ()):
             yield s
 
@@ -382,12 +394,12 @@ def main(argv=None) -> int:
     p = sub.add_parser("stat", help="逐源字节与预算读数")
     p.add_argument("--data", default=None)
     args = ap.parse_args(argv)
-    # --data 走 IP_RADAR_DATA_DIR 环境变量(_paths 全库唯一真源,惰性解析):
-    # 在启用源解析之前设好,注册表构造的源对象就落在给定目录。
+    # --data 时源对象必须按给定目录新建(见 _iter_flat_sources 注释);
+    # 环境变量仍一并设好,供源对象内部读 _paths 的次级路径。
     if args.data:
         os.environ["IP_RADAR_DATA_DIR"] = str(args.data)
     if args.cmd == "build":
-        for s in _iter_flat_sources():
+        for s in _iter_flat_sources(args.data):
             if s.name == args.source:
                 d = build(s._lmdb_base, source_name=s.name,
                           derivable_fields=tuple(
@@ -400,7 +412,9 @@ def main(argv=None) -> int:
         return 2
     total = 0
     n = 0
-    for s in _iter_flat_sources():
+    resident = 0
+    resident_n = 0
+    for s in _iter_flat_sources(args.data):
         d = ptr_matches(s._lmdb_base)
         if d is None:
             print(f"STAT {s.name}: no flat dir matching ptr")
@@ -411,12 +425,19 @@ def main(argv=None) -> int:
         lb = (lm.env_dir(s._lmdb_base, epoch) / "data.mdb").stat().st_size
         total += fb
         n += 1
+        resident += min(fb, lb)
+        resident_n += 1
         if lb:
-            print(f"STAT {s.name}: flat={fb} lmdb={lb} ratio={fb / lb:.3f}x")
+            print(f"STAT {s.name}: flat={fb} lmdb={lb} ratio={fb / lb:.3f}x"
+                  f" resident={min(fb, lb)}")
         else:
-            print(f"STAT {s.name}: flat={fb} lmdb=0")
+            print(f"STAT {s.name}: flat={fb} lmdb=0 resident={fb}")
     ok = 1 if total <= BUDGET_BYTES else 0
-    print(f"FLAT sources={n} bytes={total} budget={BUDGET_BYTES} ok={ok}")
+    # 两个合计(裁决 2026-12-30):①扁平勾选集合计(对预算线);②常驻
+    # 合计 = 勾选集逐源 min(flat, lmdb) ——「每源取更小的形态」才是
+    # Q13「八源全驻」要对的数(字典化源留 LMDB 形态算进常驻预算)。
+    print(f"FLAT sources={n} bytes={total} budget={BUDGET_BYTES} ok={ok}"
+          f" resident_sources={resident_n} resident_bytes={resident}")
     return 0
 
 

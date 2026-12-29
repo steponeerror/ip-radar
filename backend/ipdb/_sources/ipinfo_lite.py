@@ -18,9 +18,6 @@ logger = logging.getLogger(__name__)
 
 
 class IPinfoLiteSource(SourceBase):
-    # 扁平读开关(#2195 N2 原型):富化 v4 查询经 FlatReader(LMDB 纪元
-    # 不动;ptr 不同纪元/缺件一律退 LMDB,纯优化件)。
-    flat_array = ("v4",)
     name = "ipinfo_lite"
     # #1622 数据许可声明;#1747:ipinfo.io ToS 禁向第三方 reproduce/
     # distribute 数据库、允许向自己终端用户展示(部分冲突,2026-12-21 所有者裁)——
