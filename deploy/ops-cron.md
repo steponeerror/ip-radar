@@ -215,7 +215,8 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
   已废:登记时刻(at)是最近一次归档失败的时刻,每次失败都覆盖,天天失败的
   日更源年龄恒在 0–24 小时,基本报不出来(#1193 终审改文档,#1141 改代码)。
 - 留档状态读数(#2000):PROBE 调容器内 `python3 -m ipdb._hashretention status --json`,结果写进
-  `01-probe-summary.json` 的 `retention_status`。判据是后端 `_hashretention/_layout.py` 的 `lag_kind`,与
+  `01-probe-summary.json` 的 `retention_status`。`archive` 子命令是归档子进程车道的内部命令(#2195 原型,
+  开关 `IP_RADAR_RETENTION_ARCHIVE_SUBPROCESS` 缺省关),运营轮不用它,只用 `status --json`。判据是后端 `_hashretention/_layout.py` 的 `lag_kind`,与
   db-status warnings、`/api/sources` 的 `retention_lag` 同一个函数:落后超过 30 分钟(`LAG_GRACE_S`)、
   归档中断(有在途登记但归档进程已不在)、进行过久(在途超过 2 小时,`ROUND_TOO_LONG_S`)三种状态让
   结论档至少「看一眼」,并在「要你看的事」逐源一行;归档在途(IN-FLIGHT)与 30 分钟宽限内(GRACE)
