@@ -37,6 +37,16 @@ class MemoryValve:
         with self._lock:
             self.active_rebuilds = max(0, self.active_rebuilds - 1)
 
+    def try_acquire(self) -> bool:
+        """原子取槽:有容量则 active_rebuilds + 1 并返回 True,否则 False
+        (不等待)。can_run() + on_start() 两步之间无锁,外部持槽方并发时用
+        这个单步原语(2026-12-29 主会话批,第一轮评审 F2;段表建表用)。"""
+        with self._lock:
+            if self.active_rebuilds < self.target_capacity:
+                self.active_rebuilds += 1
+                return True
+            return False
+
     def update_from_sample(self) -> None:
         """采样线程调:按滞回调 target_capacity。"""
         vmem = psutil.virtual_memory()

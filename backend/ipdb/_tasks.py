@@ -889,6 +889,15 @@ class UpdateManager:
                     logger.warning("batch-done hook raised for batch %s",
                                    done_snapshot.get("id"), exc_info=True)
 
+    def notify_valve_changed(self) -> None:
+        """阀门状态或占用变化后唤醒源 worker 重新评估(2026-12-29 主会话批,
+        第一轮评审 F6):段表建表等外部持槽方释放内存阀门槽后调用,让被压
+        在 queued/throttled 的任务不必等下一次入队、批次收尾或 30 分钟扫描。
+        拿 _queue_cv 后 notify_all,与 finish_ops_round 的锁外补 notify 同款
+        (#411:不持 _lock 取 _queue_cv)。"""
+        with self._queue_cv:
+            self._queue_cv.notify_all()
+
     # --- pause / resume / cancel (Task 5) ---
     def pause(self):
         with self._lock:

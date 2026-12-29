@@ -865,7 +865,10 @@ BatchAccountingSound ==
                         (tasks[t].present /\ tasks[t].batch = b) => tasks[t].settled)
 
 (* Promise 6 (MemoryValve counter integrity, _memory_valve.py:21-36):
- * active_rebuilds always matches the exact count of non-idle workers. *)
+ * active_rebuilds always matches the exact count of non-idle workers.
+ * 开关(IP_RADAR_SEGTABLE)打开时 Promise 6 只对 worker 侧成立:段表建表
+ * (_segtable)经 try_acquire 是模型之外的外部持槽方,现实里 active_rebuilds
+ * 会比非 idle worker 数多 1(评审 R6 / #2175)。*)
 ValveCountMatchesWorkers ==
     activeRebuilds = Cardinality({w \in Workers : wPc[w] # "idle"})
 

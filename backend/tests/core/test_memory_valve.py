@@ -44,6 +44,20 @@ def test_can_run_blocked_at_capacity(monkeypatch):
     assert v.can_run() is True
 
 
+def test_try_acquire_atomic_reservation(monkeypatch):
+    """try_acquire(2026-12-29 主会话批,第一轮评审 F2):单步原子取槽——
+    有容量取到并计数,无容量拒且计数不变,释放后可再取。"""
+    _set_mem(monkeypatch, available_gb=6.0)
+    v = MemoryValve(ceiling=2)
+    v.target_capacity = 1
+    assert v.try_acquire() is True
+    assert v.active_rebuilds == 1
+    assert v.try_acquire() is False
+    assert v.active_rebuilds == 1   # 拒绝不占槽
+    v.on_finish()
+    assert v.try_acquire() is True
+
+
 def test_target_capacity_capped_at_ceiling(monkeypatch):
     """target_capacity 永不超过 ceiling。"""
     v = MemoryValve(ceiling=1)                          # 6GB 机 ceiling=1
