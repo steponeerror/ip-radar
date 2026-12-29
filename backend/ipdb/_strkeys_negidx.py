@@ -91,13 +91,17 @@ def load(base: Path) -> memoryview | None:
     if entry is not None and entry[0] == epoch:
         return entry[2]
     p = side_path(base, epoch)
-    if not p.exists():
+    # OCR-2200-1:stat/open/mmap 的 I/O 失败(os.replace 竞态、无权限、
+    # mmap 失败)一律回 None——基础设施故障不炸查询链,照旧问 LMDB,
+    # 不让上层 except Exception 把整个源跳过。
+    try:
+        size = p.stat().st_size               # 不先 exists():少一次 stat,也堵住 exists→stat 竞态
+        if size == 0 or size % 8 != 0:
+            return None
+        with open(p, "rb") as f:
+            mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+    except (OSError, ValueError):
         return None
-    size = p.stat().st_size
-    if size == 0 or size % 8 != 0:
-        return None
-    f = open(p, "rb")
-    mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
     view = memoryview(mm).cast("Q")           # 本机字节序(同 build)
     if len(_CACHE) > 64:                      # 防长进程无界增长
         _CACHE.clear()

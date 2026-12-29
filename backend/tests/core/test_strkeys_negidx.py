@@ -111,3 +111,46 @@ def test_build_removes_old_epoch_sidecar_only(store):
     assert not old.exists()
     assert p.exists()
     assert bystander.exists()
+
+
+# ── OCR-2200-1:边车 I/O 不兜错违背「不知道就照旧问 LMDB」契约 ────────
+
+
+def test_load_returns_none_when_sidecar_missing(store):
+    _strkeys_negidx._CACHE.clear()
+    assert _strkeys_negidx.load(store) is None
+    assert _strkeys_negidx.contains(store, "dup.example") is None  # 不知道 → 回落
+
+
+def test_load_returns_none_when_sidecar_unreadable(store, monkeypatch):
+    _strkeys_negidx.build(store)
+    _strkeys_negidx._CACHE.clear()
+    p = _strkeys_negidx.side_path(store, 1)
+    p.chmod(0o000)
+    try:
+        assert _strkeys_negidx.load(store) is None
+    finally:
+        p.chmod(0o644)
+    # 回落面:LMDB 侧扫描照常给出键,contains 只回「不知道」不炸
+    assert "dup.example" in _strkeys.scan_canonical_keys(store)
+
+
+def test_load_returns_none_on_replace_race(store, monkeypatch):
+    """exists→stat 的 os.replace 竞态窗口:exists 说在、stat 抛 FileNotFoundError。"""
+    _strkeys_negidx.build(store)
+    _strkeys_negidx._CACHE.clear()
+    p = _strkeys_negidx.side_path(store, 1)
+    orig_exists, orig_stat = Path.exists, Path.stat
+
+    def racy_exists(self):
+        return True if self == p else orig_exists(self)
+
+    def racy_stat(self, **kw):
+        if self == p:
+            raise FileNotFoundError(2, "simulated os.replace race")
+        return orig_stat(self, **kw)
+
+    monkeypatch.setattr(Path, "exists", racy_exists)
+    monkeypatch.setattr(Path, "stat", racy_stat)
+    assert _strkeys_negidx.load(store) is None
+    assert _strkeys_negidx.contains(store, "dup.example") is None
