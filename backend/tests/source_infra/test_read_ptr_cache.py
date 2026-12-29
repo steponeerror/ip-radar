@@ -55,23 +55,21 @@ def test_bad_content_then_fixed_after_rest(tmp_path):
     assert read_ptr(base) == 7
 
 
-def test_real_disk_reads_counted(tmp_path, monkeypatch):
+def test_real_disk_reads_counted(tmp_path):
     calls = []
-    real = _lmdb._read_ptr_from_disk
 
     def counting(p):
         calls.append(p)
-        return real(p)
+        return _lmdb._read_ptr_from_disk(p)
 
-    monkeypatch.setattr(_lmdb, "_read_ptr_from_disk", counting)
     base = tmp_path / "src.lmdb"
     p = ptr_path(base)
     p.write_text("1")
     time.sleep(0.03)
     for _ in range(100):
-        assert read_ptr(base) == 1
+        assert read_ptr(base, _reader=counting) == 1
     assert len(calls) == 1                        # 放过 30ms 的文件只真读一次
     p.write_text("2")                             # 刚写的文件:每次真读
     for _ in range(5):
-        assert read_ptr(base) == 2
+        assert read_ptr(base, _reader=counting) == 2
     assert len(calls) == 6

@@ -957,8 +957,12 @@ def _read_ptr_from_disk(p: Path) -> int | None:
         return None
 
 
-def read_ptr(base: Path) -> int | None:
+def read_ptr(base: Path, *, _reader=None) -> int | None:
+    # _reader:只给测试用的参数缝(#557 私名 patch 基线不许升),缺省 None
+    # = 生产行为不变,走 _read_ptr_from_disk。
     p = ptr_path(base)
+    if _reader is None:
+        _reader = _read_ptr_from_disk
     try:
         st = os.stat(p)
     except OSError as e:
@@ -972,7 +976,7 @@ def read_ptr(base: Path) -> int | None:
     hit = _PTR_CACHE.get(key)
     if hit is not None and hit[:3] == sig:
         return hit[3]
-    value = _read_ptr_from_disk(p)
+    value = _reader(p)
     if time.time_ns() - st.st_mtime_ns >= _PTR_FRESH_NS:
         if len(_PTR_CACHE) >= _PTR_CACHE_MAX:
             _PTR_CACHE.clear()
