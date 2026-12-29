@@ -73,6 +73,9 @@ def _fmt_v6(a: int, plen: int) -> str:
 
 
 class DbIpCitySource(Source):
+    # 扁平读开关(#2195 N2 原型):富化 v4 查询经 FlatReader(LMDB 纪元
+    # 不动;ptr 不同纪元/缺件一律退 LMDB,纯优化件)。
+    flat_array = ("v4",)
     name = "dbip_city"
     # #1622 数据许可声明(db-ip.com Lite 月度 dump(CC BY 4.0;模块头注))
     data_license = "CC-BY-4.0"

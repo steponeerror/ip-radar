@@ -27,6 +27,9 @@ _MIN_NODE_COUNT = 3_000_000
 
 
 class GeoLiteCitySource(Source):
+    # 扁平读开关(#2195 N2 原型):富化 v4 查询经 FlatReader(LMDB 纪元
+    # 不动;ptr 不同纪元/缺件一律退 LMDB,纯优化件)。
+    flat_array = ("v4",)
     name = "geolite_city"
     # #1622 数据许可声明(模块头注「GeoLite2 EULA / CC BY 4.0, rehosted by P3TERX」——现行 GeoLite2 走 EULA;两说法并存,待所有者终裁)
     data_license = "LicenseRef-MaxMind-GeoLite2-EULA"

@@ -1278,6 +1278,10 @@ def cleanup_stale(base: Path) -> None:
             except OSError:
                 logger.warning("cleanup_stale %s: failed to remove %s",
                                base.name, c.name)
+    # 扁平件旧纪元与暂存同律清扫(#2195 N2):只认 <base>.lmdb.flat. 前缀,
+    # 探活规则与上方同式;keep_epoch=None(无 ptr)不动纪元目录。
+    from . import _flatarray
+    _flatarray.prune_stale(base, live)
 
 
 def drop_staging(base: Path) -> int:
@@ -1317,6 +1321,10 @@ def drop_staging(base: Path) -> int:
             shutil.rmtree(child, ignore_errors=True)
             if not child.exists():
                 n += 1
+    # 扁平件暂存同律清扫(#2195 N2,不探活,前提同上):只认
+    # <base>.lmdb.flat.<纪元>.new.<pid> 形态,不动扁平纪元目录。
+    from . import _flatarray
+    n += _flatarray.drop_staging(base)
     return n
 
 
@@ -3105,6 +3113,23 @@ def commit_dual_family(owner, records, *,
         raw=owner._path,      # 族级增量:raw 已收敛的族跳过(两基类契约 _path=原始数据)
         raw_files=owner._data_files,   # #675:目录型源清单钩子,目录签名之尺
         raw_sig0=raw_sig0)             # 返工必改 1:源侧读前预取签名透传
+    # 扁平件派生(#2195 N2,设计稿 §4.2 画法一):勾选 flat_array 的源在
+    # LMDB 纪元换 ptr 之后流式派生一份只读扁平目录(读侧纯优化件)。
+    # 失败只告警不抛:commit 的返回值与 LMDB 状态不受影响,扁平件缺失
+    # = 读侧退 LMDB(ptr_matches 同纪元才接)。v6/嵌套库 build 内拒建。
+    if "v4" in getattr(owner, "flat_array", ()):
+        from . import _flatarray
+        try:
+            _flatarray.build(owner._lmdb_base,
+                             source_name=getattr(owner, "name", None),
+                             derivable_fields=derivable_fields)
+            # 同纪元新件就位,读槽热接上(rebuild 不走 _load_body,
+            # 不重接要等下一次 load 才用扁平读)。
+            owner._flat4 = _flatarray.open_reader(owner._lmdb_base)
+        except Exception:
+            logger.warning("commit_dual_family %s: flat array build failed "
+                           "(LMDB epoch unchanged)",
+                           getattr(owner, "name", None), exc_info=True)
     owner._count = n4
     owner._count6 = n6
     if not auto4:

@@ -1,0 +1,143 @@
+"""FlatReader / build / 清理单测(#2195 N2 原型;设计稿 §4.2 画法一)。
+
+两份小库各验一遍「逐键等于 LMDB」:不相交字典化(intern_payloads 缺省
+True,行 = 键 + payloads 子库)与不相交内联(intern_payloads=False,行
+内嵌载荷);再加 ptr 守卫、旧纪元清理与 .count 断言。
+"""
+import os
+from pathlib import Path
+
+import pytest
+
+from ipdb._source_base import Source
+from ipdb._sources import _flatarray
+from ipdb._sources._lmdb import (
+    read_ptr, read_disjoint_flag, ip_to_int, cleanup_stale, drop_staging)
+from ipdb._evidence import Evidence
+
+
+class _DictSource(Source):
+    name = "t"; filename = "t.txt"; fields = ("is_x",)
+    single_evidence = True
+
+    def harvest(self):
+        yield "9.9.9.0/24", Evidence(verdict="malicious")
+        yield "10.1.2.0/24", Evidence(verdict="suspicious")
+        yield "11.0.0.0/24", Evidence(verdict="benign")
+
+
+class _InlineSource(_DictSource):
+    name = "ti"; filename = "ti.txt"
+    intern_payloads = False
+
+
+class _NestedSource(_DictSource):
+    name = "tn"; filename = "tn.txt"
+
+    def harvest(self):
+        yield "10.0.0.0/8", Evidence(verdict="malicious")
+        yield "10.1.0.0/16", Evidence(verdict="suspicious")   # 嵌套 → flag 0
+
+
+def _make_source(cls, data_dir: Path):
+    s = cls(data_dir)
+    (data_dir / cls.filename).write_text("placeholder")
+    s.rebuild()
+    s._reader.close()          # rebuild 后立刻关 env,避免同进程双开
+    return s
+
+
+def _hit_cases():
+    return (("9.9.9.9", "9.9.9.255"), ("10.1.2.3", "10.1.2.255"),
+            ("11.0.0.7", "11.0.0.255"))
+
+
+@pytest.mark.parametrize("cls", [_DictSource, _InlineSource],
+                         ids=["dict", "inline"])
+def test_flat_lookup_equals_query_per_key(tmp_path, cls):
+    """不相交两布局(字典化 / 内联):FlatReader 命中/未命中输出与
+    SourceBase.query(LMDB 路)逐值一致。"""
+    s = _make_source(cls, tmp_path)
+    base = tmp_path / (cls.filename + ".lmdb")
+    epoch = read_ptr(base)
+    assert read_disjoint_flag(base, epoch) is True
+    d = _flatarray.build(base, source_name=cls.name)
+    assert d is not None
+    assert _flatarray.read_flat_ptr(base) == epoch
+    r = _flatarray.FlatReader(d)
+    try:
+        for ip, last in _hit_cases():
+            hit = r.lookup(ip_to_int(ip))
+            assert hit is not None
+            end, ev = hit
+            assert end == ip_to_int(last)
+            assert ev == s.query(ip)            # LMDB 路同值
+        assert r.lookup(ip_to_int("8.8.8.8")) is None
+        assert s.query("8.8.8.8") == {}
+    finally:
+        r.close()
+
+
+def test_ptr_mismatch_or_missing_file_falls_back(tmp_path):
+    """.flat.ptr 不同纪元 / 目录缺件 → ptr_matches None → open_reader None
+    (读侧退 LMDB,纯优化件)。"""
+    s = _make_source(_DictSource, tmp_path)
+    base = tmp_path / "t.txt.lmdb"
+    d = _flatarray.build(base, source_name="t")
+    assert d is not None
+    assert _flatarray.open_reader(base) is not None
+    _flatarray.flat_ptr(base).write_text("999999")
+    assert _flatarray.ptr_matches(base) is None
+    assert _flatarray.open_reader(base, source_name="t") is None
+    (d / "payloads.bin").unlink()
+    _flatarray.flat_ptr(base).write_text(str(read_ptr(base)))
+    assert _flatarray.ptr_matches(base) is None
+    s._reader.close()
+
+
+def test_nested_lib_not_built(tmp_path):
+    """disjoint 标志非 1(嵌套库)build 返 None,不落任何扁平件。"""
+    s = _make_source(_NestedSource, tmp_path)
+    base = tmp_path / "tn.txt.lmdb"
+    epoch = read_ptr(base)
+    assert read_disjoint_flag(base, epoch) is False
+    assert _flatarray.build(base, source_name="tn") is None
+    assert not list(tmp_path.glob("tn.txt.lmdb.flat*"))
+    s._reader.close()
+
+
+def test_build_raises_on_count_mismatch(tmp_path):
+    """记录数 ≠ .count sidecar → build 抛(宁停不静,写侧丢行红线)。"""
+    s = _make_source(_DictSource, tmp_path)
+    base = tmp_path / "t.txt.lmdb"
+    assert _flatarray.build(base, source_name="t") is not None
+    (tmp_path / "t.txt.lmdb.count").write_text("2")
+    with pytest.raises(AssertionError, match=r"rows=3 != \.count=2"):
+        _flatarray.build(base, source_name="t")
+
+
+def test_prune_stale_and_drop_staging(tmp_path, monkeypatch):
+    """cleanup_stale 接线:旧纪元扁平目录删除、当前纪元保留、死 pid 暂存
+    删除、活 pid 暂存跳过;drop_staging 不探活。"""
+    s = _make_source(_DictSource, tmp_path)
+    base = tmp_path / "t.txt.lmdb"
+    epoch = read_ptr(base)
+    d = _flatarray.build(base, source_name="t")
+    assert d is not None
+    old = tmp_path / f"t.txt.lmdb.flat.{epoch - 1}"
+    old.mkdir()
+    dead_stg = tmp_path / f"t.txt.lmdb.flat.{epoch}.new.99999"
+    dead_stg.mkdir()
+    live_stg = tmp_path / f"t.txt.lmdb.flat.{epoch}.new.{os.getpid()}"
+    live_stg.mkdir()
+    cleanup_stale(base)
+    assert not old.exists()
+    assert not dead_stg.exists()
+    assert live_stg.exists()                    # 活 pid 跳过(#2001 同律)
+    assert d.exists()                           # 当前纪元不动
+    live_stg.rmdir()
+    assert drop_staging(base) == 0
+    dead_stg.mkdir()
+    assert drop_staging(base) == 1
+    assert not dead_stg.exists()
+    s._reader.close()

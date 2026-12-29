@@ -200,6 +200,35 @@ def segtable_files() -> list:
     return out
 
 
+def flat_files(sources=None) -> list:
+    """扁平读派生件四件(#2195 N2):勾选 flat_array 的源、.flat.ptr 与
+    主 ptr 同纪元时,其 records.bin / sparse.idx / payloads.bin /
+    payloads.idx 路径。这些文件吃页缓存(FlatReader 是 mmap),保温轮
+    要普通读且读完不 DONTNEED——与 LMDB 的 O_DIRECT 口径相反,消费方
+    (warm_files 的 keep 参)按这个清单区分。ptr/文件缺 = 没派生过,
+    空列表不打日志(「还没建过」同精神)。"""
+    if sources is None:
+        from ipdb._registry import enabled_sources
+        sources = enabled_sources()
+    from ipdb._sources import _flatarray
+    out: list = []
+    for s in sources:
+        if "v4" not in getattr(s, "flat_array", ()):
+            continue
+        d = _flatarray.ptr_matches(Path(s._lmdb_base))
+        if d is None:
+            continue
+        for n in _flatarray._FILES:
+            p = d / n
+            try:
+                p.stat()
+            except OSError:
+                logger.warning("flat warm: %s stat failed, skipping", p)
+                continue
+            out.append(p)
+    return out
+
+
 def _align512(n: int) -> int:
     return (n + _ALIGN - 1) // _ALIGN * _ALIGN
 
@@ -251,11 +280,29 @@ def _read_file(path: Path) -> int:
         os.close(fd)
 
 
+def _read_file_keep(path: Path) -> int:
+    """整读一个文件且把页留在页缓存里(扁平件保温,#2195 N2):普通
+    缓冲读,不 O_DIRECT、不 DONTNEED——FlatReader 靠 mmap 吃页缓存,
+    读完即弃等于白读。返回读到的字节数。"""
+    total = 0
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(_CHUNK)
+            if not b:
+                break
+            total += len(b)
+    return total
+
+
 def warm_files(paths, threads: int = 16):
     """16 线程并行整读(每线程一个文件,按大小从大到小排队)。
 
     返回 (读到的文件数, 字节数, 秒数);单个文件读出错记 warning 跳过。
-    顺手打一行 INFO:文件数 / MB / 秒 / 速度。"""
+    顺手打一行 INFO:文件数 / MB / 秒 / 速度。模块级 _KEEP 集合(由
+    _round_all / _round_names 填,#2195 N2 扁平件口径)命中者走
+    _read_file_keep(普通读且留页缓存),其余照旧 O_DIRECT+DONTNEED;
+    不改本函数签名——既有测试以 (paths, threads) 替身换入。"""
+    keep = _KEEP
     entries = []
     for p in paths:
         try:
@@ -269,7 +316,8 @@ def warm_files(paths, threads: int = 16):
 
     def run(item):
         try:
-            return _read_file(item[0])
+            return (_read_file_keep(item[0]) if item[0] in keep
+                    else _read_file(item[0]))
         except Exception:
             logger.warning("ssd-cache warm: %s read failed, skipping",
                            item[0], exc_info=True)
@@ -330,21 +378,37 @@ def request_round(*, full: bool = False, names=()) -> None:
         _wake.set()
 
 
+# 扁平件 keep 集合(#2195 N2):_round_all / _round_names 每轮开头置定,
+# warm_files 读它分派 _read_file_keep;单守护线程串行跑轮,无竞态。
+_KEEP: set = set()
+
+
 def _round_all() -> None:
     # 留档索引与段表只入整读轮(冷启 + 定期):单源增量轮不带它们,
-    # 与设计稿「每 2 小时整读一遍」的口径一致。
-    warm_files(v4_data_files() + retention_index_files() + segtable_files())
+    # 与设计稿「每 2 小时整读一遍」的口径一致。扁平件(#2195 N2)同入
+    # 整读轮,且读后页要留(_KEEP)。
+    flat = flat_files()
+    _KEEP.clear()
+    _KEEP.update(flat)
+    warm_files(v4_data_files() + retention_index_files() + segtable_files()
+               + flat)
 
 
 def _round_names(names) -> None:
     from ipdb._registry import enabled_sources
     by_name = {s.name: s for s in enabled_sources()}
     paths = []
+    keep = set()
     for n in names:
         s = by_name.get(n)
         if s is not None:
             paths.extend(v4_data_files([s]))
+            flat = flat_files([s])
+            paths.extend(flat)
+            keep.update(flat)
     if paths:
+        _KEEP.clear()
+        _KEEP.update(keep)
         warm_files(paths)
 
 

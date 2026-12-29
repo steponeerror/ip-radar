@@ -71,6 +71,11 @@ def families(data_dir: Path) -> list[dict]:
     同,不合用一个布尔)。"""
     out = []
     for ptr in sorted(data_dir.rglob("*.lmdb.ptr")):
+        if ".flat." in ptr.name:
+            # 扁平读派生件的 ptr(#2195 N2):`.lmdb.flat.ptr` 同样匹配
+            # 上面的 glob;扁平文件是从 LMDB 纪元派生的只读件、可随时由
+            # build 重生,不进备份口径(丢了不丢证据)。
+            continue
         base = ptr.parent / ptr.name[:-len(".ptr")]
         out.append({
             "base": base,

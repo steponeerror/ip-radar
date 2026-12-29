@@ -128,6 +128,9 @@ def _parse_row(row: list[str]) -> tuple[int, int, int, str, str] | None:
 
 
 class SapicsOriginAsnSource(Source):
+    # 扁平读开关(#2195 N2 原型):富化 v4 查询经 FlatReader(LMDB 纪元
+    # 不动;ptr 不同纪元/缺件一律退 LMDB,纯优化件)。
+    flat_array = ("v4",)
     name = "sapics_origin_asn"
     # #1651 数据许可声明;取证证据见模块头注(README 逐字引文,2026-12-22 复核)
     data_license = "PDDL-1.0"

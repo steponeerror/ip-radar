@@ -207,6 +207,9 @@ def _yield_row(rng: str, org_name: str, registry: str,
 
 
 class RirOrgSource(Source):
+    # 扁平读开关(#2195 N2 原型):富化 v4 查询经 FlatReader(LMDB 纪元
+    # 不动;ptr 不同纪元/缺件一律退 LMDB,纯优化件)。
+    flat_array = ("v4",)
     name = "rir_org"
     # #1622 数据许可声明(注册局 whois 数据使用姿态见 docs/adr/0026(2026-12-06 所有者裁))
     data_license = "LicenseRef-RIR-Whois-Terms"

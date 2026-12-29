@@ -5,6 +5,7 @@ IpListSource = B 家族(parse_raw/get_insert_data),_source_base.Source =
 A 家族(download/harvest/normalize),各自覆写自家基类,底座不含取数路径。
 """
 import logging
+import mmap
 import time
 import urllib.request
 from collections.abc import Iterator
@@ -15,6 +16,7 @@ from urllib.parse import urlparse
 import lmdb
 
 from .._types import SourceHealth
+from . import _flatarray
 from . import _freshness
 from ._download import CancelToken, redact_url, warn_if_redirected
 # #497 第一张:重试判据与退避收口共享件(_http_get 原 #248 时代的独立
@@ -341,6 +343,11 @@ class SourceBase:
     # 内容或顺序 = 行值语义变 = 必须升 HARVEST_REV(ADR 0009 机制,
     # 旧纪元自动重建一次迁完)。
     derivable_fields: "tuple[str, ...]" = ()
+    # 扁平读开关(#2195 N2 原型,设计稿 §4.2 画法一):勾 "v4" = 该源富化
+    # v4 查询经 _flatarray.FlatReader(派生件,LMDB 纪元不动)。ptr 不同
+    # 纪元 / 目录缺件 / 嵌套库一律退 LMDB,FlatReader 是纯优化件;v6
+    # 恒 LMDB。缺省 () = 全部源零变化。
+    flat_array: "tuple[str, ...]" = ()
     # 重建写法选择(#658 PR3b;#1978 起第三个值):"legacy"(缺省)=
     # LegacyWriteMode(writemap 随机插入);"batched" = BatchedWriteMode
     # (no-writemap、有序输入走 put(append=True));"legacy_synced" =
@@ -571,6 +578,9 @@ class SourceBase:
         # 面);旧名字 _reader/_reader6 是只读兼容属性(#645),内存里
         # 不再存在「半对」状态。
         self._pair4: tuple[object, bool] = (None, False)
+        # 扁平读槽(#2195 N2):FlatReader 或 None;写点 = _load_body 与
+        # query() 重试路径,与 _pair4 同步刷新(ptr 同纪元才非 None)。
+        self._flat4: object | None = None
         self._count: int = 0
         self._covered_ips: int = 0
         self._loaded_at: float = 0.0
@@ -753,6 +763,7 @@ class SourceBase:
         epoch = read_ptr(self._lmdb_base)
         if epoch is None:
             self._set_reader4(None, False)
+            self._flat4 = None                 # 扁平件随主库同态(#2195 N2)
             self._load_v6_side()                  # v6 状态照常解析(v4 缺 ≠ v6 缺)
             return 0
         # 副作用顺序照旧(#630):先读 disjoint sidecar,后开 env,两个值
@@ -761,6 +772,11 @@ class SourceBase:
         env = open_env_read(
             self._lmdb_base.parent / f"{self._lmdb_base.name}.{epoch}")
         self._set_reader4(env, disjoint)
+        # 扁平读槽(#2195 N2):ptr 同纪元才拿 FlatReader,否则 None。
+        # open_reader 永不抛(缺件/坏件记 warning 返 None)。
+        self._flat4 = (_flatarray.open_reader(self._lmdb_base,
+                                              source_name=self.name)
+                       if "v4" in self.flat_array else None)
         cp, vp = count_path(self._lmdb_base), cov_path(self._lmdb_base)
         self._count = int(cp.read_text().strip()) if cp.exists() else 0
         # cov 只读,缺失则 0,不触发 harvest(rebuild 负责)
@@ -847,6 +863,20 @@ class SourceBase:
         if r is None:
             return {}
         ip_int = ip_to_int(ip)
+        # 扁平读(#2195 N2,纯优化件):槽非 None = ptr 同纪元,查扁平。
+        # 命中/未命中(含 miss→{})直接走 _shape_result 返回,输出与
+        # LMDB 路逐字节同源(build 存的就是 _read_hit 的结果);扁平件
+        # 读不动(OSError/ValueError/mmap.error)记 warning 退 LMDB 路。
+        flat = self._flat4
+        if flat is not None:
+            try:
+                hit = flat.lookup(ip_int)
+            except (OSError, ValueError, mmap.error):
+                logger.warning("flat read failed for %s, falling back to "
+                               "LMDB", self.name, exc_info=True)
+            else:
+                result = None if hit is None else hit[1]
+                return self._shape_result(result, ip_version=4)
         try:
             result = lookup(r, ip_int, disjoint=d,
                             derivable_fields=self.derivable_fields)
@@ -873,6 +903,10 @@ class SourceBase:
                 self._set_reader4(None, cur_d)
                 return {}
             self._set_reader4(new_env, new_flag)
+            # 扁平槽随重开同刷(#2195 N2):新纪元若已派生扁平件则接上。
+            self._flat4 = (_flatarray.open_reader(self._lmdb_base,
+                                                  source_name=self.name)
+                           if "v4" in self.flat_array else None)
             result = lookup(new_env, ip_int, disjoint=new_flag,
                             derivable_fields=self.derivable_fields)
         return self._shape_result(result, ip_version=4)
