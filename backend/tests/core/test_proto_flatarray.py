@@ -7,6 +7,7 @@ spec_from_file_location 写法按路径加载);这里钉:一键多行、漏行 /
 
 import importlib.util
 import ipaddress
+import json
 import logging
 import struct
 from pathlib import Path
@@ -195,6 +196,26 @@ def test_keystore_format1_multiline(tmp_path):
     reader.close()
 
 
+def test_report_renders_cold_files_from_json(tmp_path):
+    """report 的冷查表「逐出/计数的文件」一格只从 bench.json 的 cold_files
+    键取(F2:增量分支要有产物作证;合成 JSON 用独特字符串自证来路)。"""
+    out = tmp_path / "report-out"
+    out.mkdir()
+    marker = "合成清单-records.bin+合成清单-sparse.idx"
+    (out / "synth.base.v4.bench.json").write_text(json.dumps({
+        "base": "synth.base", "family": "v4",
+        "cold_rounds": 1,
+        "cold": {m: {"cold_p50_ms": 1.0, "cold_majflt_per_lookup": 1.0,
+                     "invalid_rounds": 0, "invalid_reason_head": []}
+                 for m in proto._MODES},
+        "hot_p50_us": {m: 1.0 for m in proto._MODES},
+        "cold_files": {m: marker for m in proto._MODES},
+    }, ensure_ascii=False))
+    assert proto.main(["report", "--out", str(out)]) == 0
+    table = (out / "table.md").read_text()
+    assert marker in table
+
+
 def _corrupt_flat(out_d, kind):
     """build 产物各破坏一次:返回恢复无用(测试用一次性目录)。"""
     import json as _json
@@ -261,7 +282,9 @@ def test_v6_boundaries(tmp_path):
             assert reader.lookup(end, sparse=sparse) is not None
             assert reader.lookup(end, sparse=sparse)[0] == end
             assert reader.lookup(end + 1, sparse=sparse) is None
-    gap = 0x2002_0000_0000  # 2001:db9::/48 与 3fff:db8::/32 之间
+    gap = int(ipaddress.IPv6Address("2001:dba::"))  # db9:0::/48 终点与
+    # 3fff:db8::/32 起点之间的空隙(两个 /48 都占 16bit 中段 = 0000,
+    # db8::/48 的终点 +1 = 2001:db8:0001:: 仍在空隙里,不落下一条起点)。
     for sparse in (False, True):
         assert reader.lookup(gap, sparse=sparse) is None
     reader.close()

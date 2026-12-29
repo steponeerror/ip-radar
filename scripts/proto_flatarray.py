@@ -591,9 +591,10 @@ def cmd_bench(args) -> int:
         "rows": reader.n,
         "hot_p50_us": hot,
         "cold": {m: _cold_stat(c) for m, c in cold.items()},
-        # 逐出/计数的文件集合单源在 bench 侧落 JSON([OCR-2207-2]):report 只渲染,
-        # 不再按 family/mode 手写复述同一集合。
-        "cold_files": {m: _cold_files_desc(args.family, m) for m in _MODES},
+        # 逐出/计数的文件集合从 files_by_mode 序列化成 bench.json([OCR-2207-2]):
+        # 与实际拿去 fadvise/mincore 的清单同源,加减文件不用另改这里。
+        "cold_files": {m: "+".join(p.name for p in files_by_mode[m])
+                      for m in _MODES},
     }
     reader.close()
     out_json = Path(args.out) / f"{args.base}.{args.family}.bench.json"
@@ -610,16 +611,6 @@ def cmd_bench(args) -> int:
 
 # ---------------------------------------------------------------------------
 # report
-
-
-def _cold_files_desc(family: str, mode: str) -> str:
-    """冷查每轮被 fadvise 逐出、也被 mincore 计数的文件集合(R2-1)。"""
-    if mode == "lmdb":
-        return "LMDB data.mdb"
-    files = "+".join(_FLAT_FILES)
-    if family == "keys":
-        files += "+data.mdb(键库 flat 借 LMDB env 解模板)"
-    return files
 
 
 def cmd_report(args) -> int:
@@ -666,8 +657,7 @@ def cmd_report(args) -> int:
                 f"| {b['cold_rounds']} "
                 f"| {c['cold_majflt_per_lookup']} | {c['cold_p50_ms']} "
                 f"| {c['invalid_rounds']} "
-                # 旧 bench.json 无 cold_files 键时回退同一函数(兼容旧产物,不重跑 bench)。
-                f"| {b.get('cold_files', {}).get(mode) or _cold_files_desc(b['family'], mode)} |")
+                f"| {b['cold_files'][mode]} |")
     lines += ["", "## 热查", "",
               "| 数据 | LMDB p50 µs | 扁平二分 p50 µs | 扁平稀疏 p50 µs |",
               "|---|---|---|---|"]
