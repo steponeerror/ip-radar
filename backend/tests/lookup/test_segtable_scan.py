@@ -107,17 +107,25 @@ def scan_seg_env(tmp_path, monkeypatch):
     _seg_teardown()
 
 
-def _probe_spy(monkeypatch):
-    """给 UnitScanner._probe_txn 挂间谍:按 (源名, 族) 计点查次数。"""
-    counts = {}
+_PROBE_COUNTS: dict = {}
+
+
+def _probe_spy(monkeypatch) -> dict:
+    """给 UnitScanner._probe_txn 挂间谍:只计 _gather_items 里发起的直接
+    点查(非成员单元的问证);命中行解码(_decode→read_row)借用探测器
+    事务不计——那是对已拿到证据的解码,不是「问」。计数器全局共享,
+    每次 _run_arm 开扫前清零(局部字典会被后臂污染)。"""
+    import sys
     orig = _scan.UnitScanner._probe_txn
 
     def patched(self, name, fam):
-        counts[(name, fam)] = counts.get((name, fam), 0) + 1
+        if sys._getframe(1).f_code.co_name == "_gather_items":
+            _PROBE_COUNTS[(name, fam)] = \
+                _PROBE_COUNTS.get((name, fam), 0) + 1
         return orig(self, name, fam)
 
     monkeypatch.setattr(_scan.UnitScanner, "_probe_txn", patched)
-    return counts
+    return _PROBE_COUNTS
 
 
 def _open_scan(insts):
@@ -144,6 +152,7 @@ def _run_arm(monkeypatch, insts, on):
     else:
         monkeypatch.delenv("IP_RADAR_SEGTABLE", raising=False)
     st._views.clear()
+    _PROBE_COUNTS.clear()
     with _open_scan(insts) as sc:
         return _snapshot(sc)
 
@@ -179,8 +188,10 @@ def test_switch_on_probes_members_only(scan_seg_env, monkeypatch):
     assert off_counts[("danmeuk_tor", 4)] >= 1
     on_counts = _probe_spy(monkeypatch)
     on = _run_arm(monkeypatch, insts, on=True)
+    # 非成员单元 0 次点查(红线「跳过 = 问了也空」的直接证据)
     assert on_counts.get(("blocklist_de", 4), 0) == 0
     assert on_counts.get(("danmeuk_tor", 4), 0) == 0
+    # 成员源两臂相等(成员单元照问)
     assert on_counts.get(("abuseipdb", 4), 0) \
         == off_counts.get(("abuseipdb", 4), 0)
     assert on == off
@@ -233,7 +244,7 @@ def test_lagging_table_epoch_direct_ask_then_swap_skips(scan_seg_env,
     _build_table(_data_root(insts), insts)
     on2_counts = _probe_spy(monkeypatch)
     _run_arm(monkeypatch, insts, on=True)
-    assert on2_counts.get(("blocklist_de", 4), 0) == 0
+    assert on2_counts.get(("blocklist_de", 4), 0) == 0   # 恢复跳过
 
 
 def _data_root(insts):
