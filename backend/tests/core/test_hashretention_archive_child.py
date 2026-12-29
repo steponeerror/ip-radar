@@ -162,7 +162,7 @@ def test_c7_sigterm_writes_dead_sentinel_then_resume(tmp_path, monkeypatch):
     """慢轮对子进程发 stop(SIGTERM):登记写成死哨兵(pid 0)或已清,
     下一轮能续做完。"""
     monkeypatch.setenv(SWITCH, "1")
-    rows = _hash_rows(30_000)
+    rows = _hash_rows(300_000)
     src = _stage(tmp_path, rows)
     root = tmp_path / "hash-retention"
     stop_event = threading.Event()
@@ -174,12 +174,12 @@ def test_c7_sigterm_writes_dead_sentinel_then_resume(tmp_path, monkeypatch):
 
     t = threading.Thread(target=_run, daemon=True)
     t.start()
-    # 等子进程真的进了 apply_round 的归档循环再停:只看 in_progress 不够
-    # ——快机上整轮可能抢在 terminate 之前跑完(下一轮无事可续做,
-    # CI #557 实红 seeded == []),也可能打在登记写完之后、try: 入口
-    # 之前(那段没有哨兵补写,登记留活 pid)。进度旁证(第一组处理完
-    # 才写)落盘 = 稳在 try: 里且离轮尾还有 30k 组。
-    deadline = time.monotonic() + 60
+    # 等子进程真的进了 apply_round 的归档循环再停:进度旁证(第一组处理
+    # 完才写)落盘 = 稳在 try: 里。30 万组离轮尾还剩约 25 秒,远长于
+    # 「stop_event 置位 → 监督轮询 ≤1s → terminate」的延迟;3 万组时
+    # CI 快机整轮抢在 terminate 之前跑完,成功轮清了登记,下一轮无事
+    # 可续做(CI #557 实红 seeded == [])。
+    deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         try:
             meta = read_meta(root)
@@ -191,7 +191,7 @@ def test_c7_sigterm_writes_dead_sentinel_then_resume(tmp_path, monkeypatch):
             break
         time.sleep(0.1)
     else:
-        pytest.fail("child never wrote in_progress journal + progress file")
+        pytest.fail(f"child never wrote in_progress journal + progress file; meta={meta} pf={progress_path(root).exists()}")
     stop_event.set()
     t.join(timeout=120)
     assert not t.is_alive()
@@ -242,7 +242,7 @@ def test_c10_stop_seed_sigterm_writes_dead_sentinel_then_resume(tmp_path,
             break
         time.sleep(0.1)
     else:
-        pytest.fail("child never wrote in_progress journal + progress file")
+        pytest.fail(f"child never wrote in_progress journal + progress file; meta={meta} pf={progress_path(root).exists()}")
     # 生产关停路:stop_seed 先置 _seed_stop(此处同一 Event)再 terminate
     # 子进程;第二次 terminate 来自监督线程的轮询检查点。
     stop_event.set()
