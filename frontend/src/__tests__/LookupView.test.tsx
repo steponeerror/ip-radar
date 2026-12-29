@@ -785,4 +785,40 @@ describe("LookupView pagination reset across queries (#2195 P3, 评审 R1-1/R1-2
     expect(firstIp()).toBe("10.9.9.51");
     expect(queryIpsStream).toHaveBeenCalledTimes(2);
   });
+
+  it("已上屏过行的查询失败,屏上换回上一批结果时回第 1 页(N2-1 新行为,评审裁 (a))", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    const rows120 = Array.from({ length: 120 }, (_, i) => mk(`10.0.0.${i + 1}`));
+    let calls = 0;
+    let rejectB!: (e: unknown) => void;
+    let onRowB!: ((idx: number, r: RowResult) => void) | null;
+    vi.mocked(queryIpsStream).mockImplementation(async (_ips, _onProgress, onRow) => {
+      calls++;
+      if (calls === 1) {
+        rows120.forEach((r, i) => onRow?.(i, r));
+        return { results: rows120, csvDownloaded: false, invalidLines: 0, total: 120 } as StreamOutcome;
+      }
+      onRowB = onRow ?? null;
+      return new Promise<StreamOutcome>((_resolve, reject) => { rejectB = reject; });
+    });
+
+    renderLookup();
+    fillTextareaAndQuery(rows120.map((r) => r.ip));
+    await waitFor(() => expect(firstIp()).toBe("10.0.0.1"));
+    // 在 A 的结果上翻到第 2 页
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("10.0.0.51");
+
+    // 第二次查询流式中上了屏(第 1 页),用户翻到第 2 页
+    fillTextareaAndQuery(["10.9.9.1"]);
+    for (let i = 0; i < 60; i++) onRowB?.(i, mk(`10.9.9.${i + 1}`));
+    await waitFor(() => expect(firstIp()).toBe("10.9.9.1"));
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("10.9.9.51");
+
+    // B 失败:屏上换回 A 的 120 行,页码回第 1 页(新行为;改前保留第 2 页)
+    rejectB(new Error("boom"));
+    await waitFor(() => expect(firstIp()).toBe("10.0.0.1"));
+    expect(queryIpsStream).toHaveBeenCalledTimes(2);
+  });
 });
