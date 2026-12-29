@@ -75,7 +75,8 @@ _FMT2_FIRST = b"\x01"     # 格式 2 行值首字节
 # 键库自己的代码代戳(ADR 0031;同构 IP 族 HARVEST_REV,ADR 0009):commit
 # 在 .count 之后、.ptr 之前盖 <base>.rev。1 留给「没有戳的旧纪元」——存量
 # 缺戳 = 不匹配 → 首跑自愈重建(keys_rebuild_reason 第三腿 stale_rev);
-# 改行值格式或写法时升它。
+# 改行值格式或写法时升它;_keys.recognize 的分型 / 规范化规则变了也升
+# 它(#2195 裁决第 9 条,详见 _keys.recognize docstring)。
 KEYS_FORMAT_REV = 2
 # 字典模板表上限(不同证据数):超过 = 白养一张驻留内存的表,判回 JSON。
 MAX_TEMPLATES = 1 << 20
