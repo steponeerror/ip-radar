@@ -761,9 +761,8 @@ def scan_view(family: str) -> "SegTable | None":
     """扫描接线的取视图(#2193 a3):开关关 / 无表 → None;load 抛错按族
     降级(_note_degrade,warning 每族每进程一次)返回 None。与 query_skip_names
     的取视图同一套守卫;视图由进程缓存(_views)整场持有,扫描期中途换表
-    不换视图(裁决 1:无终态钩子、无周期对账)。"""
-    if not segtable_enabled():
-        return None
+    不换视图(裁决 1:无终态钩子、无周期对账)。开关由调用方(UnitScanner
+    .__init__)先判,get_view 第一行也判,这里不再重复。"""
     try:
         return get_view(family)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
@@ -773,10 +772,9 @@ def scan_view(family: str) -> "SegTable | None":
 
 def view_epoch_of(view: "SegTable", name: str) -> "str | None":
     """表侧某源的建表纪元(meta["epochs"] 按 names 对位);读不出 → None
-    (宁少算:该源不进可跳集合,照直问)。"""
+    (宁少算:该源不进可跳集合,照直问)。形状已由 reconcile_view 先验
+    (get_view 先对账后发布,坏 meta 到不了这里)。"""
     epochs = view.meta.get("epochs")
-    if not isinstance(epochs, list) or len(epochs) != len(view.names):
-        return None
     try:
         return str(epochs[view.names.index(name)])
     except ValueError:

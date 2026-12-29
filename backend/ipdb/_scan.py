@@ -679,7 +679,8 @@ class UnitScanner:
                     and s.name in seg_names
                     and s.name not in by_src_single
                     and s.name not in by_src_cidr
-                    and (seg_members is None or s.name not in seg_members)):
+                    and (seg_members is not None
+                         and s.name not in seg_members)):
                 continue
             if self._probe_counter is not None:
                 self._probe_counter(s.name, fam)

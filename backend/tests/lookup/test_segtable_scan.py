@@ -4,7 +4,8 @@ UnitScanner 取证阶段按「表纪元 == 扫描器钉住纪元」跳过非成�
 
 夹具做法沿用 test_segtable_lookup.py 的 seg_env(真源类 + rebuild_lmdb
 临时小库 + 进程内 build_family);扫描臂走 open_unit_scanner 全迭代,
-点查次数用 UnitScanner._probe_txn 间谍计数(跳过 = 探测事务都不开)。
+点查次数用 open_unit_scanner(probe_counter=…) 参数缝计数(跳过 = 不进
+问证)。
 """
 
 from __future__ import annotations
@@ -253,8 +254,11 @@ def _data_root(insts):
 
 def test_midscan_source_rebuild_and_table_swap(scan_seg_env, monkeypatch):
     """扫描中途源重建 + 表换新(无钩子、无周期对账,裁决 1a):视图整场
-    持有(get_view 中途不再取);扫描器钉住旧纪元 → 新纪元里那条旧纪元
-    没有的新记录不出现在产出里;两臂产出逐字节相同。"""
+    持有(get_view 中途不再取),本用例对应「整场持有」实现。换进来的新表
+    只有新地址 9.9.9.10、没有旧地址 9.9.9.9(不是旧 coverage 的超集):
+    持旧视图的正确实现照问 9.9.9.9、快照等于关臂;重取视图的错实现会按新
+    表跳掉它 → 快照相等与问证计数两条都红。新地址 9.9.9.10 排在
+    9.9.9.9 之后、只属于 blocklist_de,不进产出。"""
     _, insts = scan_seg_env
     off = _run_arm(monkeypatch, insts, on=False)
     by_name = {s.name: s for s in insts}
@@ -268,11 +272,14 @@ def test_midscan_source_rebuild_and_table_swap(scan_seg_env, monkeypatch):
     monkeypatch.setattr(st, "get_view", counting)
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
     st._views.clear()
+    on_counts = _new_counts()
     rebuilt = {"done": False}
 
     def rebuild_midway():
+        # 新纪元内容只有新地址、没有旧地址(评审 ⑤ 加强:旧写法是旧
+        # coverage 的超集,重取视图的错实现也能过)
         _lmdb.rebuild_lmdb(
-            RECORDS["blocklist_de"] + BLOCKLIST_EXTRA,
+            [("9.9.9.10", dict(EV_B))],
             by_name["blocklist_de"]._lmdb_base, lambda e, d: e.close())
         by_name["blocklist_de"].load()
         # 换表走子进程(纪律 2:py-lmdb 同路径同进程单句柄;扫描器还开着
@@ -311,7 +318,7 @@ def test_midscan_source_rebuild_and_table_swap(scan_seg_env, monkeypatch):
                 f"{proc.stdout[-400:]} {proc.stderr[-400:]}")
         rebuilt["done"] = True
 
-    with _open_scan(insts) as sc:
+    with _open_scan(insts, counts=on_counts) as sc:
         it = iter(sc)
         first = next(it)                     # 5.6.7.8(key 序最前)
         assert not rebuilt["done"]
@@ -321,6 +328,10 @@ def test_midscan_source_rebuild_and_table_swap(scan_seg_env, monkeypatch):
         assert len(get_view_calls) == calls_at_midpoint   # 视图整场持有
     ips = [first.ip] + [u["ip"] for u in rest]
     assert "5.6.7.8" in ips                  # abuseipdb(钉旧纪元)有单地址
+    # 持旧视图:9.9.9.9 仍被问一次(新表说它非成员也不改口),
+    # 9.9.9.10 不进产出;错实现(重取视图)这里 = 0 次问证 + 快照不等
+    assert on_counts.get(("blocklist_de", 4), 0) == 1
+    assert "9.9.9.10" not in ips
     # blocklist_de 新纪元的 5.6.7.8 记录不在任何一臂的产出里:
     # 快照逐字节比对兜住(证据列表里不该多出 blacklist 观测)
     on_snap = orjson.dumps(
@@ -359,9 +370,53 @@ def test_bad_meta_degrades_all_asked(scan_seg_env, monkeypatch, caplog):
     assert len(warns) == 1
 
 
+def test_table_newer_epoch_direct_ask(scan_seg_env, monkeypatch):
+    """表比扫描器新(meta 里源纪元 = 钉住纪元 + 1):纪元全等不过 → 直问
+    (宁少算,裁决 1 补「新或旧都不跳」);若全等被改成大小比较,这条红。
+    手法照 test_bad_meta_degrades_all_asked:开扫前改 meta.json。"""
+    import json as _json
+    from pathlib import Path
+    _, insts = scan_seg_env
+    base = _data_root(insts) / "segtable.v4"
+    ptr = Path(str(base) + ".ptr").read_text().strip()
+    d = Path(f"{base}.{ptr}")
+    meta = _json.loads((d / "meta.json").read_text())
+    idx = meta["names"].index("blocklist_de")
+    meta["epochs"][idx] = int(meta["epochs"][idx]) + 1
+    (d / "meta.json").write_text(_json.dumps(meta) + "\n")
+    st._views.clear()
+    off_counts = _new_counts()
+    off = _run_arm(monkeypatch, insts, on=False, counts=off_counts)
+    off_n = off_counts[("blocklist_de", 4)]
+    assert off_n >= 1
+    on_counts = _new_counts()
+    on = _run_arm(monkeypatch, insts, on=True, counts=on_counts)
+    assert on_counts[("blocklist_de", 4)] == off_n    # 纪元不等 → 直问
+    assert on == off
+
+
+def test_scan_view_raises_cleans_spill(scan_seg_env, monkeypatch, tmp_path):
+    """取视图逃出未捕获异常(OCR-2194-1 修复的钉子):__init__ 清理守卫
+    要走同一套 close() 收尾——open_unit_scanner 抛出,且指定 spill 目录
+    里的临时 sqlite 被删。"""
+    _, insts = scan_seg_env
+    spill = tmp_path / "spill"
+
+    def boom(family):
+        raise RuntimeError(f"segtable boom {family}")
+
+    monkeypatch.setattr(st, "scan_view", boom)
+    for s in insts:
+        s._set_reader4(None, False)
+        s._set_reader6(None, False)
+    with pytest.raises(RuntimeError, match="segtable boom v4"):
+        open_unit_scanner(sources=insts, asof=ASOF, spill_dir=spill)
+    assert not (spill / "cidr.sqlite3").exists()
+
+
 def test_byte_identical_units_and_stats(scan_seg_env, monkeypatch):
     """逐字节门(合成库钉):两臂 ScannedUnit 全字段 + stats + 单元数
-    相等;真库两臂见 dev/2150-a3-scan-segtable/ 的 dump diff。"""
+    相等;真库两臂见 dev/2193-a3-scan-segtable/ 的 dump diff。"""
     _, insts = scan_seg_env
     off = _run_arm(monkeypatch, insts, on=False)
     on = _run_arm(monkeypatch, insts, on=True)
