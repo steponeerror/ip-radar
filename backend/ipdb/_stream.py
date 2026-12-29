@@ -280,7 +280,8 @@ async def _emit_chunks(src, total, done_start=0, allowed=None, *,
 
 async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                          csv_truncated_lines: int | None = None,
-                         route: str | None = None, *, work_chunk=None):
+                         route: str | None = None, *, work_chunk=None,
+                         key_chunk_fn=None):
     """Stream lookup results row-by-row as NDJSON (protocol v2).
 
     allowed: per-key 源集合, 贯穿全部回退路径(Task 5, 审计 I2)。
@@ -301,6 +302,8 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
     # 才取 _batch_pool._work_chunk,旧测试 patch bp._work_chunk 照旧生效)。
     if work_chunk is None:
         work_chunk = _batch_pool._work_chunk
+    # key_chunk_fn:测试缝(同 work_chunk,#557 patch 基线只许降),透传给
+    # _finish_key_rows 的 chunk_fn;缺省 None = 生产用 _lookup_key_chunk。
     yield orjson.dumps({"type": "start", "total": total}) + b"\n"
 
     if total == 0:
@@ -343,6 +346,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                     expansion, allowed,
                     csv_truncated_lines=csv_truncated_lines,
                     executor=key_executor, route=route,
+                    chunk_fn=key_chunk_fn,
                     done_start=expansion.total - expansion.recognized):
                 yield evt
             return
@@ -484,7 +488,7 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                 expansion, allowed,
                 csv_truncated_lines=csv_truncated_lines,
                 executor=None if pool_broken else key_executor,
-                route=route,
+                route=route, chunk_fn=key_chunk_fn,
                 done_start=expansion.total - expansion.recognized):
             yield evt
         return

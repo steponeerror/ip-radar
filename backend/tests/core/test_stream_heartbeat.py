@@ -184,28 +184,30 @@ def test_mixed_batch_key_heartbeats_continue_ip_count(monkeypatch):
         time.sleep(0.2)
         return [(idx, {"v": k.value}) for idx, k in keys]
 
-    monkeypatch.setattr(stream_mod, "_lookup_key_chunk", _fake_chunk)
-    # inline 路(IP 行)不透传 work_chunk 缝,照旧测试口径 patch
-    # bp._work_chunk(#557 基线只许降:换真查为假货)。
-    monkeypatch.setattr(bp, "_work_chunk", _work)
-    pairs = [(i, "203.0.113.%d" % i) for i in range(2)]
-    keys = [(2 + i, SimpleNamespace(type="domain", value="k%d.example" % i,
-                                    raw="k%d.example" % i))
-            for i in range(2)]
-    exp = _MixedExpansion(pairs, keys)
-    events = asyncio.run(_collect(
-        stream_mod._stream_lookup(exp, None, work_chunk=_work)))
+    # 池路(公开名 bp.get_pool 换线程池,免真起子进程)拿 work_chunk 缝;
+    # 键行经 key_chunk_fn 缝,#557 patch 基线不涨。
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        monkeypatch.setattr(bp, "get_pool", lambda: pool)
+        pairs = [(i, "203.0.113.%d" % (i % 256)) for i in range(201)]
+        keys = [(201 + i, SimpleNamespace(type="domain",
+                                          value="k%d.example" % i,
+                                          raw="k%d.example" % i))
+                for i in range(2)]
+        exp = _MixedExpansion(pairs, keys)
+        events = asyncio.run(_collect(
+            stream_mod._stream_lookup(exp, None, work_chunk=_work,
+                                      key_chunk_fn=_fake_chunk)))
     dones = [e["done"] for e in events if e["type"] == "progress"]
     # 进度单调不回跳
     assert dones == sorted(dones)
-    # 键行阶段的心跳从 IP 路基数(total − recognized = 2)续数
-    hbs = [e for e in events if e["type"] == "progress" and e["done"] == 2]
+    # 键行阶段的心跳从 IP 路基数(total − recognized = 201)续数
+    hbs = [e for e in events if e["type"] == "progress" and e["done"] == 201]
     assert len(hbs) >= 2
     first_key_row = next(i for i, e in enumerate(events)
-                         if e["type"] == "row" and e["idx"] >= 2)
+                         if e["type"] == "row" and e["idx"] >= 201)
     assert all(events.index(h) < first_key_row for h in hbs)
     rows = [e for e in events if e["type"] == "row"]
-    assert sorted(r["idx"] for r in rows) == [0, 1, 2, 3]
+    assert sorted(r["idx"] for r in rows) == list(range(203))
     assert events[-1]["type"] == "done" and events[-1]["recognized"] == 2
 
 
