@@ -32,9 +32,12 @@ bench_lookup_gate.py(1500 地理网段首地址对拍两份数据目录)——�
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import json
+import mmap
 import os
+import resource
 import platform
 import random
 import socket
@@ -345,6 +348,104 @@ def _active_data_mdb_paths(registry) -> list[Path]:
     return paths
 
 
+_LIBC = ctypes.CDLL(None, use_errno=True)
+_LIBC.mmap.restype = ctypes.c_void_p  # 缺省 c_int 会截断 64 位地址(#2196 实测)
+
+
+def _mincore_resident_map(path: Path) -> list[bool] | None:
+    """mincore(2) 逐页查一个文件的页缓存驻留位(#2196;现成实现闸:标准
+    库 ctypes 直调,psutil 不提供按文件常驻页,fincore/vmtouch 容器里
+    没有宿主才有)。MAP_SHARED 只读映射与 LMDB 共用同一份页缓存;映射
+    用 libc.mmap 直调拿地址(Python mmap 对象是只读缓冲,ctypes 取不
+    到起始地址)。读不了(权限/文件没了)回 None。"""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            size = os.fstat(fd).st_size
+            if size == 0:
+                return []
+            page = mmap.PAGESIZE
+            aligned = (size + page - 1) // page * page
+            addr = _LIBC.mmap(None, aligned, 0x1, 0x01, fd, 0)  # PROT_READ, MAP_SHARED
+            if addr in (ctypes.c_void_p(-1).value, -1):
+                return None
+            try:
+                npages = aligned // page
+                vec = (ctypes.c_ubyte * npages)()
+                if _LIBC.mincore(ctypes.c_void_p(addr),
+                                 ctypes.c_size_t(aligned), vec) != 0:
+                    return None
+                return [bool(b & 1) for b in vec]
+            finally:
+                _LIBC.munmap(ctypes.c_void_p(addr), ctypes.c_size_t(aligned))
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _resident_stats(paths: list[Path]) -> dict:
+    """一组 data.mdb 的常驻页统计(mb 与比例);全部读不出时各项 None。"""
+    total_bytes = 0
+    resident_bytes = 0
+    readable = False
+    page = mmap.PAGESIZE
+    for p in paths:
+        m = _mincore_resident_map(p)
+        if m is None:
+            continue
+        readable = True
+        total_bytes += p.stat().st_size
+        resident_bytes += sum(m) * page
+    if not readable:
+        return {"resident_mb": None, "total_mb": None,
+                "resident_ratio": None}
+    return {"resident_mb": round(resident_bytes / (1024 * 1024), 1),
+            "total_mb": round(total_bytes / (1024 * 1024), 1),
+            "resident_ratio": (round(resident_bytes / total_bytes, 4)
+                               if total_bytes else None)}
+
+
+def _io_snapshot() -> dict:
+    """进程 IO/缺页计数快照(#2196)。minflt/majflt 取 SELF + CHILDREN 之和
+    ——池模式批量的缺页大多记在 worker 子进程账上(RUSAGE_CHILDREN);
+    rchar/read_bytes 只读本进程(/proc/self/io 无子进程账,批量口径
+    如实标注只含主进程)。读不到 /proc/self/io 的平台这些键为 None。"""
+    ru_self = resource.getrusage(resource.RUSAGE_SELF)
+    ru_ch = resource.getrusage(resource.RUSAGE_CHILDREN)
+    out = {"minflt": ru_self.ru_minflt + ru_ch.ru_minflt,
+           "majflt": ru_self.ru_majflt + ru_ch.ru_majflt}
+    try:
+        with open("/proc/self/io") as f:
+            for line in f:
+                if line.startswith(("rchar:", "read_bytes:")):
+                    k, v = line.split(":")
+                    out[k] = int(v)
+    except OSError:
+        out["rchar"] = None
+        out["read_bytes"] = None
+    return out
+
+
+def _io_per_lookup_totals(acc: dict, n: int) -> dict:
+    """累计 IO 差值平摊到每次查询(#2196)。某键没采到(平台不支持)为 None。"""
+    return {k: (round(acc[k] / n, 2) if n else None)
+            for k in ("minflt", "majflt", "rchar", "read_bytes")}
+
+
+def _cold_round_valid(evicted_mb: float | None, total_data_mb: float,
+                      resident_ratio_after_drop: float | None) -> bool:
+    """冷态有效判据,两条并列(#2196):①系统 Cached 下降量 ≥ 现役数据
+    体积一半(旧口径,#2153 评审 F8);②fadvise 后 mincore 实测常驻比例
+    ≤ 0.5——直接量「热态碰过的页是否被逐出」,替代旧口径只有间接信号
+    的缺法。任一条不满足 = 数偏热,valid=False。"""
+    evict_ok = (evicted_mb is not None
+                and evicted_mb >= total_data_mb / 2.0)
+    resident_ok = (resident_ratio_after_drop is not None
+                   and resident_ratio_after_drop <= 0.5)
+    return evict_ok and resident_ok
+
+
 def _drop_page_cache(paths: list[Path]) -> int:
     n = 0
     for p in paths:
@@ -364,33 +465,52 @@ def _run_cold_round(registry, hit_ips: list[str], random_ips: list[str],
                     rng: random.Random, paths: list[Path],
                     total_data_mb: float) -> dict:
     """close_read_envs + fadvise 逐出现役库 → 冷态计时两组样本(种子打乱
-    顺序)。valid 是近似判据:「热态碰过的页是否被逐出」没有直接量法,
-    用系统 Cached 下降量 ≥ 现役数据体积一半作信号;False = 数偏热,
-    不是「必假冷」,原因未逐一核实(#2153 评审 F8)。注意这个门槛在两台
-    目标机上都够不着(开发机 9.7G 内存、生产机 1975MB,现役库体积轻松
-    超过它们的一半),所以 valid=False 是常态而非异常,#2153 评审 R4:
-    读数时以 ratio_to_warm 为准,valid 只作方向性提示。"""
+    顺序)。valid 两条并列(#2196,`_cold_round_valid`):旧的「Cached 下降
+    量 ≥ 现役数据体积一半」是间接信号(两台目标机都够不着,valid=False
+    是常态,#2153 评审 R4),新增第二条 mincore 实测常驻比例 ≤ 0.5 直接
+    量「热态碰过的页是否被逐出」。False = 数偏热,不是「必假冷」。"""
     from ipdb._sources._lmdb import close_read_envs
     closed = close_read_envs()
+    before_stats = _resident_stats(paths)
     cached_before = _meminfo_cached_kb()
     evicted = _drop_page_cache(paths)
     cached_after = _meminfo_cached_kb()
     evicted_mb = ((cached_before - cached_after) / 1024.0
                   if cached_before is not None and cached_after is not None
                   else None)
-    valid = bool(evicted_mb is not None
-                 and evicted_mb >= total_data_mb / 2.0)
+    after_stats = _resident_stats(paths)
+    resident_ratio_after_drop = after_stats["resident_ratio"]
+    valid = _cold_round_valid(evicted_mb, total_data_mb,
+                              resident_ratio_after_drop)
     hit_order = hit_ips[:]
     rand_order = random_ips[:]
     rng.shuffle(hit_order)
     rng.shuffle(rand_order)
+    io0 = _io_snapshot()
     hit_ns = _timed_lookups(registry, hit_order)
+    io1 = _io_snapshot()
+    io2 = _io_snapshot()
     rand_ns = _timed_lookups(registry, rand_order)
+    io3 = _io_snapshot()
+
+    def _cold_io(a, b, n):
+        return {k: (round((b[k] - a[k]) / n, 2)
+                    if n and a.get(k) is not None and b.get(k) is not None
+                    else None)
+                for k in ("minflt", "majflt", "rchar", "read_bytes")}
+
     return {
         "closed_envs": closed,
         "fadvise_files": evicted,
         "evicted_mb": (round(evicted_mb, 1) if evicted_mb is not None else None),
+        "resident_mb_before": before_stats["resident_mb"],
+        "resident_mb_after_drop": after_stats["resident_mb"],
+        "total_mb": after_stats["total_mb"],
+        "resident_ratio_after_drop": resident_ratio_after_drop,
         "valid": valid,
+        # 冷态两块的每查询 IO(#2196):逐组前后取差平摊
+        "io_per_lookup_hit": _cold_io(io0, io1, len(hit_order)),
+        "io_per_lookup_random": _cold_io(io2, io3, len(rand_order)),
         "warm_single_hit_ms": _stats_from_ns(hit_ns),
         "warm_single_random_ms": _stats_from_ns(rand_ns),
     }
@@ -593,12 +713,23 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
         metrics: dict[str, dict] = {}
         for key, ips in (("warm_single_hit_ms", hit_ips),
                          ("warm_single_random_ms", random_ips)):
-            round_entries = [_stats_from_ns(_timed_lookups(registry, ips))
-                             for _ in range(rounds)]
+            round_entries = []
+            io_acc = {"minflt": 0, "majflt": 0, "rchar": 0, "read_bytes": 0}
+            for _ in range(rounds):
+                io0 = _io_snapshot()
+                ns = _timed_lookups(registry, ips)
+                io1 = _io_snapshot()
+                round_entries.append(_stats_from_ns(ns))
+                for k in io_acc:
+                    if io0.get(k) is not None and io1.get(k) is not None:
+                        io_acc[k] += io1[k] - io0[k]
             p50s = [r["p50_ms"] for r in round_entries]
             metrics[key] = {"limit": LATENCY_KEYS[key],
                             "median_p50_ms": round(statistics.median(p50s), 4),
-                            "rounds": round_entries}
+                            "rounds": round_entries,
+                            # 每查询 IO 代价(#2196):热态逐轮取差后累计平摊
+                            "io_per_lookup": _io_per_lookup_totals(
+                                io_acc, rounds * len(ips))}
         # CPU 口径:process_time 差值 / 次数, rounds 轮取中位
         cpu_ms_rounds = []
         for _ in range(rounds):
@@ -630,6 +761,7 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
         batch_mode = "inline" if pool is None else f"pool_m{layout[1]}"
         batch_rows = []
         seq_rows = []
+        batch_io0 = _io_snapshot()
         for _ in range(max(1, rounds)):
             t0 = time.perf_counter()
             nrows = _batch_once(_batch_pool, batch_ips, pool)
@@ -637,6 +769,11 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
             t0 = time.perf_counter()
             _batch_once(_batch_pool, batch_ips, None)
             seq_rows.append(round(time.perf_counter() - t0, 4))
+        batch_io1 = _io_snapshot()
+        batch_io_acc = {k: ((batch_io1[k] - batch_io0[k])
+                            if batch_io1.get(k) is not None
+                            and batch_io0.get(k) is not None else 0)
+                        for k in ("minflt", "majflt", "rchar", "read_bytes")}
         if poolset is not None:
             for executor in (poolset.pool, poolset.key_pool):
                 if executor is not None:
@@ -661,6 +798,10 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
             "warmup_round_discarded": len(batch_rows) > 1,
             "rounds_s": batch_rows,
             "seq_rounds_s": seq_rows,
+            # 批量每 IP 的 IO 代价;池 worker 的缺页经 CHILDREN 计入(#2196);
+            # rchar/read_bytes 无子进程账,只含主进程,读数时注意口径。
+            "io_per_lookup": _io_per_lookup_totals(
+                batch_io_acc, max(1, rounds) * len(batch_ips)),
         }
 
         # 非 IP 键(域名/网址/哈希走 lookup_key;样本落盘可跨天复用)
@@ -712,6 +853,11 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
                 "ms_per_source": round(ms_per_source, 4),
                 "rounds": round_entries}
 
+        # 热态常驻比例(#2196):趁页缓存还热时量一次,写进 data 段;
+        # 冷态轮会把它逐出,之后量就不是热态值了。
+        warm_resident_ratio = _resident_stats(
+            _active_data_mdb_paths(registry))["resident_ratio"]
+
         # 冷态模拟(逐出与分母都只算启用源的现役纪元库,F8)
         if cold_rounds > 0:
             cold_paths = _active_data_mdb_paths(registry)
@@ -732,6 +878,8 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
             for key in ("coldsim_single_hit_ms", "coldsim_single_random_ms"):
                 src = "warm_single_hit_ms" if key.endswith("hit_ms") \
                     else "warm_single_random_ms"
+                io_src = "io_per_lookup_hit" if key.endswith("hit_ms") \
+                    else "io_per_lookup_random"
                 p50s = [r[src]["p50_ms"] for r in cold_round_entries]
                 warm_p50 = metrics[src]["median_p50_ms"]
                 metrics[key] = {
@@ -742,7 +890,14 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
                     # 不算比值,如实置 None。
                     "ratio_to_warm": (round(statistics.median(p50s) / warm_p50, 3)
                                       if warm_p50 else None),
-                    "rounds": [r[src] for r in cold_round_entries]}
+                    "rounds": [r[src] for r in cold_round_entries],
+                    # 冷态每查询 IO:各轮平摊值取平均(#2196)
+                    "io_per_lookup": {
+                        k: (round(statistics.mean(
+                            r[io_src][k] for r in cold_round_entries), 2)
+                            if all(r[io_src][k] is not None
+                                   for r in cold_round_entries) else None)
+                        for k in ("minflt", "majflt", "rchar", "read_bytes")}}
             if not all_valid:
                 caveats.append("冷态模拟没把页缓存清到现役数据体积的一半,"
                                "冷态数偏热")
@@ -758,6 +913,7 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
         env_sec = _env_section(_BACKEND)
         env_sec["mem_available_mb_end"] = _mem_available_mb()
         data_sec = _data_section(registry, data_dir, marker)
+        data_sec["resident_ratio_warm"] = warm_resident_ratio
 
         doc = {
             "schema": SCHEMA,
@@ -794,16 +950,28 @@ def run_measure(data_dir: Path, out_dir: Path, *, rounds: int = 3,
 
 def print_measure_table(doc: dict) -> None:
     rows = []
+    cold_valid = doc["cold_sim"].get("valid", True)
+    cold_ratio = None
+    for entry in doc["cold_sim"].get("rounds") or []:
+        if entry.get("resident_ratio_after_drop") is not None:
+            cold_ratio = entry["resident_ratio_after_drop"]
     for key, entry in doc["metrics"].items():
         r = entry["rounds"][-1] if entry["rounds"] else {}
         note = ""
-        if key.startswith("coldsim") and not doc["cold_sim"].get("valid", True):
-            note = "冷态没清干净"
+        if key.startswith("coldsim") and not cold_valid:
+            # 冷态无效时不打冷态数字(#2196):它们偏热,当有效数读会误导;
+            # 原因写明实测常驻比例。
+            note = (f"冷态无效:常驻比例 "
+                    f"{cold_ratio if cold_ratio is not None else '未知'}")
+            rows.append((key, None, None, None, None, None,
+                         entry["limit"], note))
+            continue
+        io = entry.get("io_per_lookup") or {}
         rows.append((key, entry.get("median_p50_ms"), r.get("p90_ms"),
                      r.get("p99_ms"), r.get("max_ms"), r.get("n"),
-                     entry["limit"], note))
-    print("| 键 | p50(ms) | p90 | p99 | max | n | 限制因素 | 备注 |")
-    print("|---|---|---|---|---|---|---|---|")
+                     io.get("majflt"), entry["limit"], note))
+    print("| 键 | p50(ms) | p90 | p99 | max | n | 主缺页/查 | 限制因素 | 备注 |")
+    print("|---|---|---|---|---|---|---|---|---|")
     for row in rows:
         cells = ["" if v is None else str(v) for v in row]
         print("| " + " | ".join(cells) + " |")
@@ -896,9 +1064,91 @@ def _cold_valid(docs: list[dict]) -> bool:
     return all(d.get("cold_sim", {}).get("valid") is True for d in docs)
 
 
+def _noise_summary(per_key_p50s: dict) -> dict:
+    """噪声汇总(#2196):同数据同样本连跑 N 轮,每键各轮 p50 →
+    median/min/max/spread_ratio(=max/min)与 mde_factor(=spread_ratio,
+    即这套装置在本机能分辩的最小变化倍数)。零中位或单轮的键如实 null,
+    空序列不进表。"""
+    out: dict = {}
+    for key, vals in per_key_p50s.items():
+        if not vals:
+            continue
+        lo, hi = min(vals), max(vals)
+        spread = (round(hi / lo, 3) if lo else None)
+        out[key] = {"n": len(vals),
+                    "median_p50_ms": round(statistics.median(vals), 4),
+                    "min_p50_ms": round(lo, 4), "max_p50_ms": round(hi, 4),
+                    "spread_ratio": spread, "mde_factor": spread}
+    return out
+
+
+def _noise_floor(noise: dict | None, key: str) -> float | None:
+    if not noise:
+        return None
+    entry = noise.get("keys", noise).get(key)
+    return entry.get("mde_factor") if entry else None
+
+
+def cmd_noise(data: Path, out: Path, rounds: int, seed: int,
+              cold_rounds: int = 0) -> int:
+    """同一数据目录连跑 N 轮 measure(首轮后全部沿用首轮样本,#2196),
+    汇总 COMPARE_KEYS 各轮 p50 的噪声带宽,写 JSON。中间轮文档落在
+    out 同目录的 .noise-rounds-<pid>/ 临时目录,收尾删除。"""
+    if rounds < 2:
+        print("噪声至少要 2 轮才有带宽", file=sys.stderr)
+        return 2
+    tmp = out.resolve().parent / f".noise-rounds-{os.getpid()}"
+    tmp.mkdir(parents=True, exist_ok=True)
+    docs = []
+    try:
+        for i in range(rounds):
+            reuse = tmp / "round0.json" if i else None
+            doc = run_measure(data, tmp, rounds=1,
+                              cold_rounds=cold_rounds, seed=seed,
+                              reuse_samples=reuse)
+            (tmp / f"round{i}.json").write_text(
+                json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
+            docs.append(doc)
+        per_key = {}
+        for key in COMPARE_KEYS:
+            series = [statistics.median(vals) for vals in
+                      (_round_p50s(d, key) for d in docs) if vals]
+            if series:
+                per_key[key] = series
+        git_head = None
+        try:
+            git_head = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=_BACKEND,
+                capture_output=True, text=True, timeout=10
+            ).stdout.strip() or None
+        except Exception:
+            pass
+        summary = {
+            "schema": "bench-noise-v1", "kind": "noise",
+            "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "env": {"git_head": git_head},
+            "data_dir": str(data), "rounds": rounds, "seed": seed,
+            "cold_rounds": cold_rounds,
+            "keys": _noise_summary(per_key)}
+        out.write_text(json.dumps(summary, indent=1, ensure_ascii=False)
+                       + "\n")
+        print(f"noise: {rounds} 轮 → {out}")
+        for key, e in summary["keys"].items():
+            print(f"| {key} | {e['median_p50_ms']} | "
+                  f"{e['min_p50_ms']}–{e['max_p50_ms']} | "
+                  f"mde={e['mde_factor']} |")
+        return 0
+    finally:
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def cmd_compare(befores: list[dict], afters: list[dict],
-                gate: float) -> int:
-    """比较并打 Markdown 表;返回退出码(0/1/2)。"""
+                gate: float, noise: dict | None = None) -> int:
+    """比较并打 Markdown 表;返回退出码(0/1/2)。noise(#2196)是
+    cmd_noise 的输出:某键变慢但倍数小于该键 mde_factor(噪声下限)时
+    标「噪声内」并豁免退 1——低于装置噪声带宽的变慢不可复现,不算回归;
+    退出码语义不变(0/1/2)。"""
     if not befores or not afters:
         print("用法错误:--before / --after 至少要一份 JSON", file=sys.stderr)
         return 2
@@ -947,9 +1197,15 @@ def cmd_compare(befores: list[dict], afters: list[dict],
     def _rng(side):
         return f"{side['min']:.4f}–{side['max']:.4f}" if side else "—"
 
+    def _noise_cell(verdict: str) -> str:
+        if noise is None:
+            return "—"
+        return "是" if verdict.startswith("变慢但在噪声内") else "否"
+
     signed_seen = False
-    print("| 键 | 前 p50 中位 | 后 p50 中位 | 前范围 | 后范围 | 比值 | 结论 |")
-    print("|---|---|---|---|---|---|---|")
+    print("| 键 | 前 p50 中位 | 后 p50 中位 | 前范围 | 后范围 | 比值 | "
+          "噪声内? | 结论 |")
+    print("|---|---|---|---|---|---|---|---|")
     for key in COMPARE_KEYS:
         b = _flatten_median(befores, key)
         a = _flatten_median(afters, key)
@@ -957,7 +1213,7 @@ def cmd_compare(befores: list[dict], afters: list[dict],
             continue
         if b is None or a is None:
             print(f"| {key} | {_fmt(b)} | {_fmt(a)} | "
-                  f"{_rng(b)} | {_rng(a)} | — | 另一侧没有这一项 |")
+                  f"{_rng(b)} | {_rng(a)} | — | — | 另一侧没有这一项 |")
             continue
         note = ""
         # 比值只算一次,表格与判定共用(OCR-2153-2:前侧中位为 0 时
@@ -983,8 +1239,14 @@ def cmd_compare(befores: list[dict], afters: list[dict],
             if overlap:
                 verdict = "没有可测的差别"
             elif ratio is not None and ratio > gate:
-                verdict = "变慢"
-                any_slower = True
+                nf = _noise_floor(noise, key)
+                if nf is not None and ratio < nf:
+                    # 变慢幅度在噪声带宽内(#2196):这台机器本来就会抖出
+                    # 这个幅度,不可复现,不算回归、不退 1。
+                    verdict = f"变慢但在噪声内(下限 {nf:.2f}×)"
+                else:
+                    verdict = "变慢"
+                    any_slower = True
             elif ratio is not None and ratio < 1 / gate:
                 verdict = "变快"
             else:
@@ -993,7 +1255,7 @@ def cmd_compare(befores: list[dict], afters: list[dict],
               f"{b['min']:.4f}–{b['max']:.4f} | {a['min']:.4f}–"
               f"{a['max']:.4f} | "
               f"{('%.3f' % ratio) if ratio is not None else '—'} "
-              f"| {verdict} |")
+              f"| {_noise_cell(verdict)} | {verdict} |")
     if signed_seen:
         print("\n(sources_marginal_ms_per_source 是带符号量:有一侧中位 "
               "≤ 0 时(全源比半源快时为负),比值与「变快/变慢」结论对它 "
@@ -1029,6 +1291,17 @@ def main(argv=None) -> int:
     c.add_argument("--after", nargs="+", required=True)
     c.add_argument("--gate", type=float, default=1.10,
                    help="不重叠且慢过此倍数判「变慢」(缺省 1.10)")
+    c.add_argument("--noise", metavar="NOISE_JSON", default=None,
+                   help="noise 子命令的输出(#2196):变慢幅度小于该键的"
+                        "噪声下限(mde_factor)时标「噪声内」并豁免退 1")
+    n = sub.add_parser("noise",
+                       help="同数据同种子连跑 N 轮,量各键噪声带宽")
+    n.add_argument("--data", required=True, help="数据目录(只读)")
+    n.add_argument("--out", required=True, help="噪声 JSON 落盘路径")
+    n.add_argument("--rounds", type=int, default=5)
+    n.add_argument("--cold-rounds", type=int, default=0,
+                   help="每轮附带的冷态轮数(缺省 0,量热态键即可)")
+    n.add_argument("--seed", type=int, default=2150)
     a = ap.parse_args(argv)
     if a.cmd == "measure":
         doc = run_measure(
@@ -1046,9 +1319,15 @@ def main(argv=None) -> int:
                   " impl-report,不许改库代码迁就", file=sys.stderr)
             return 2
         return 0
+    if a.cmd == "noise":
+        return cmd_noise(Path(a.data), Path(a.out), a.rounds, a.seed,
+                         cold_rounds=a.cold_rounds)
     befores = [json.loads(Path(p).read_text()) for p in a.before]
     afters = [json.loads(Path(p).read_text()) for p in a.after]
-    return cmd_compare(befores, afters, a.gate)
+    noise_doc = None
+    if a.noise:
+        noise_doc = json.loads(Path(a.noise).read_text())
+    return cmd_compare(befores, afters, a.gate, noise=noise_doc)
 
 
 if __name__ == "__main__":
