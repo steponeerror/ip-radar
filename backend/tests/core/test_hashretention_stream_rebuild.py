@@ -46,7 +46,11 @@ def _seed_new_changed(root):
     """两个日期、三轮+,全部「新」或「变」(原始文件只存这两类,等价可比)。
 
     T1: k1、k2 新;T2: k1 变、k3 新;T3(次日): k1 变、k2 变;
-    T4(次日): k3 变。k1/k2/k3 跨日重复。"""
+    T4(次日): k1 变。k1/k2/k3 跨日重复。
+
+    T4 挑 k1(键序最小)而非 k3:排序后最后回放的组是 k3 的 T2 组,
+    若 last_round 回退成无条件赋值,round_at 会被写成 T2 而非 T4,
+    S1 的 round_at 断言才判别得出(#2195 P2 评审 P2-3 二轮)。"""
     store = RetentionStore(root)
     store.apply_round("s", T1, [{"k": _k(1), "e": _ev(1)},
                                 {"k": _k(2), "e": _ev(2)}])
@@ -54,7 +58,7 @@ def _seed_new_changed(root):
                                 {"k": _k(3), "e": _ev(3)}])
     store.apply_round("s", T3, [{"k": _k(1), "e": _ev(1, malware_name="fam1c")},
                                 {"k": _k(2), "e": _ev(2, malware_name="fam2b")}])
-    store.apply_round("s", T4, [{"k": _k(3), "e": _ev(3, malware_name="fam3b")}])
+    store.apply_round("s", T4, [{"k": _k(1), "e": _ev(1, malware_name="fam1d")}])
     return store
 
 
