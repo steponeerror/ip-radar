@@ -153,7 +153,14 @@ def test_query_epoch_gone_clears_flat_slot(tmp_path, monkeypatch):
     import lmdb as _lmdb_mod
     import ipdb._sources._base as base_mod
     from ipdb._sources._lmdb import read_ptr
-    fs, _ = _make(_FlatSource, tmp_path)
+
+    class _GoneReopen(_FlatSource):
+        """重开恒失败(纪元消失分支的测试缝:子类覆写,不 patch 私名)。"""
+
+        def _reopen_after_fault(self, base):
+            return None, None, None
+
+    fs, _ = _make(_GoneReopen, tmp_path)
     epoch = read_ptr(tmp_path / "flat_t.txt.lmdb")
     assert fs._flat4 is not None
     fs._flat4.lookup = lambda ip_int: (_ for _ in ()).throw(
@@ -161,7 +168,6 @@ def test_query_epoch_gone_clears_flat_slot(tmp_path, monkeypatch):
     monkeypatch.setattr(base_mod, "lookup",
                         lambda *a, **k: (_ for _ in ()).throw(
                             _lmdb_mod.Error("env gone")))
-    monkeypatch.setattr(fs, "_reopen_after_fault", lambda *a, **k: (None, None, None))
     assert fs.query("9.9.9.9") == {}      # 纪元没了 = 空结果
     assert fs._flat4 is None
     if fs._reader is not None:            # 纪元消失分支连 reader 槽一起清
