@@ -162,7 +162,7 @@ def test_c7_sigterm_writes_dead_sentinel_then_resume(tmp_path, monkeypatch):
     """慢轮对子进程发 stop(SIGTERM):登记写成死哨兵(pid 0)或已清,
     下一轮能续做完。"""
     monkeypatch.setenv(SWITCH, "1")
-    rows = _hash_rows(300_000)
+    rows = _hash_rows(200_000)
     src = _stage(tmp_path, rows)
     root = tmp_path / "hash-retention"
     stop_event = threading.Event()
@@ -175,10 +175,12 @@ def test_c7_sigterm_writes_dead_sentinel_then_resume(tmp_path, monkeypatch):
     t = threading.Thread(target=_run, daemon=True)
     t.start()
     # 等子进程真的进了 apply_round 的归档循环再停:进度旁证(第一组处理
-    # 完才写)落盘 = 稳在 try: 里。30 万组离轮尾还剩约 25 秒,远长于
-    # 「stop_event 置位 → 监督轮询 ≤1s → terminate」的延迟;3 万组时
+    # 完才写)落盘 = 稳在 try: 里。20 万组离轮尾还剩数秒,远长于
+    # 「stop_event 置位 → 监督轮询 ≤1s → terminate」的延迟(3 万组时
     # CI 快机整轮抢在 terminate 之前跑完,成功轮清了登记,下一轮无事
-    # 可续做(CI #557 实红 seeded == [])。
+    # 可续做,CI #557 实红 seeded == []);不取 30 万组是 backend job
+    # 20 分钟超时帽下留余量(master 头 18 分钟,3 万→30 万把 job 顶到
+    # 20:15 被取消)。
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         try:
