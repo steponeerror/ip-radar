@@ -254,6 +254,13 @@ def _patch_queries(sources, acc: dict):
     return patched
 
 
+def _drop_for(mdbs: dict[str, Path], keep) -> list[Path]:
+    """keep 里点名的源不做查前 DONTNEED(钉住常驻时用);其余全清。
+    OCR-2201-1:--keep 原先根本没接进 run_attribute,形同虚设。"""
+    keep_set = set(keep or ())
+    return [p for name, p in mdbs.items() if name not in keep_set]
+
+
 def _attribute_once(reg, ips: list[str], drop_paths: list[Path],
                     all_paths: list[Path]) -> dict:
     acc: dict = {}
@@ -273,7 +280,8 @@ def _attribute_once(reg, ips: list[str], drop_paths: list[Path],
                 del s.__dict__["query"]  # 还原:删实例属性,回到类方法
             except KeyError:
                 s.query = orig  # type: ignore[method-assign]
-    return {"per_ip": per_ip, "acc": acc}
+    # OCR-2201-2:acc 每地址用完即清,函数末尾恒空、无调用方读,不再返回
+    return {"per_ip": per_ip}
 
 
 def _attribute_summary(per_ip: list[dict]) -> list[dict]:
@@ -302,13 +310,15 @@ def _attribute_summary(per_ip: list[dict]) -> list[dict]:
     return rows
 
 
-def run_attribute(reg, rng: random.Random, n: int) -> dict:
+def run_attribute(reg, rng: random.Random, n: int,
+                  keep: list[str] | None = None) -> dict:
     mdbs = _all_v4_mdbs(reg)
     paths = list(mdbs.values())
     ips = bqs.sample_random_ips(rng, n)
-    res = _attribute_once(reg, ips, paths, paths)
+    res = _attribute_once(reg, ips, _drop_for(mdbs, keep), paths)
     per_source = _attribute_summary(res["per_ip"])
-    return {"n": len(ips), "per_source": per_source,
+    # keep 写进输出:钉住集与读数同落 JSON,免得全冷数被误读成钉住后归因
+    return {"n": len(ips), "keep": sorted(keep or ()), "per_source": per_source,
             "per_ip": [{k: v for k, v in r.items() if k != "per_source"}
                        for r in res["per_ip"]],
             "mdb_names": sorted(mdbs)}
@@ -318,7 +328,8 @@ def cmd_attribute(args) -> int:
     reg = _load_registry(args.data)
     doc = {"schema": SCHEMA, "cmd": "attribute", "seed": args.seed,
            "data": str(args.data)}
-    doc.update(run_attribute(reg, random.Random(args.seed), args.n))
+    doc.update(run_attribute(reg, random.Random(args.seed), args.n,
+                             keep=args.keep))
     rows = doc["per_source"]
     lines = ["# attribute(一次冷查询的缺页按源分解)", "",
              "| source | asks | asked_ratio | majflt_per_ask | ms_per_ask "
