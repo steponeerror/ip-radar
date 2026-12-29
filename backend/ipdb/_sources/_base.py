@@ -5,7 +5,7 @@ IpListSource = B 家族(parse_raw/get_insert_data),_source_base.Source =
 A 家族(download/harvest/normalize),各自覆写自家基类,底座不含取数路径。
 """
 import logging
-import mmap
+import struct
 import time
 import urllib.request
 from collections.abc import Iterator
@@ -762,8 +762,8 @@ class SourceBase:
         cleanup_stale(self._lmdb_base)
         epoch = read_ptr(self._lmdb_base)
         if epoch is None:
-            self._set_reader4(None, False)
             self._flat4 = None                 # 扁平件随主库同态(#2195 N2)
+            self._set_reader4(None, False)
             self._load_v6_side()                  # v6 状态照常解析(v4 缺 ≠ v6 缺)
             return 0
         # 副作用顺序照旧(#630):先读 disjoint sidecar,后开 env,两个值
@@ -771,12 +771,20 @@ class SourceBase:
         disjoint = read_disjoint_flag(self._lmdb_base, epoch)
         env = open_env_read(
             self._lmdb_base.parent / f"{self._lmdb_base.name}.{epoch}")
+        # 评审 P0-2(#2195 N2):写槽前先清扁平槽——build 派生与 LMDB
+        # 提交之间隔着下一次 load(),这段窗口里旧扁平件答旧纪元;置 None
+        # 后接上,避免「新 LMDB 纪元配旧扁平件」。
+        self._flat4 = None
         self._set_reader4(env, disjoint)
         # 扁平读槽(#2195 N2):ptr 同纪元才拿 FlatReader,否则 None。
-        # open_reader 永不抛(缺件/坏件记 warning 返 None)。
+        # open_reader 不抛 OSError/ValueError/KeyError(缺件/坏件/缺行记
+        # warning 返 None)。
         self._flat4 = (_flatarray.open_reader(self._lmdb_base,
                                               source_name=self.name)
                        if "v4" in self.flat_array else None)
+        if self._flat4 is not None:
+            logger.info("flat reader active source=%s family=v4 epoch=%d",
+                        self.name, epoch)
         cp, vp = count_path(self._lmdb_base), cov_path(self._lmdb_base)
         self._count = int(cp.read_text().strip()) if cp.exists() else 0
         # cov 只读,缺失则 0,不触发 harvest(rebuild 负责)
@@ -866,16 +874,18 @@ class SourceBase:
         # 扁平读(#2195 N2,纯优化件):槽非 None = ptr 同纪元,查扁平。
         # 命中/未命中(含 miss→{})直接走 _shape_result 返回,输出与
         # LMDB 路逐字节同源(build 存的就是 _read_hit 的结果);扁平件
-        # 读不动(OSError/ValueError/mmap.error)记 warning 退 LMDB 路。
+        # 读不动(OSError/ValueError/struct.error)记 warning、清槽退
+        # LMDB 路——清槽 = 只告警一次,后续查询直接走 LMDB,不再每次
+        # 踩同一个坏件(评审 P0-2/P2-2;mmap.error 本就是 OSError 别名)。
         flat = self._flat4
         if flat is not None:
             try:
-                hit = flat.lookup(ip_int)
-            except (OSError, ValueError, mmap.error):
+                result = flat.lookup(ip_int)
+            except (OSError, ValueError, struct.error):
+                self._flat4 = None
                 logger.warning("flat read failed for %s, falling back to "
                                "LMDB", self.name, exc_info=True)
             else:
-                result = None if hit is None else hit[1]
                 return self._shape_result(result, ip_version=4)
         try:
             result = lookup(r, ip_int, disjoint=d,
@@ -900,8 +910,10 @@ class SourceBase:
                 # 相同(_reader=None、_disjoint 不动)——写 (None, 槽里
                 # 现在的 flag),一次写槽。
                 _, cur_d = self._pair4
+                self._flat4 = None            # 扁平件随纪元同亡(#2195 N2)
                 self._set_reader4(None, cur_d)
                 return {}
+            self._flat4 = None                # 评审 P0-2:重开先清扁平槽
             self._set_reader4(new_env, new_flag)
             # 扁平槽随重开同刷(#2195 N2):新纪元若已派生扁平件则接上。
             self._flat4 = (_flatarray.open_reader(self._lmdb_base,

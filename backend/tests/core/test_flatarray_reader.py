@@ -67,11 +67,12 @@ def test_flat_lookup_equals_query_per_key(tmp_path, cls):
     r = _flatarray.FlatReader(d)
     try:
         for ip, last in _hit_cases():
-            hit = r.lookup(ip_to_int(ip))
-            assert hit is not None
-            end, ev = hit
-            assert end == ip_to_int(last)
+            ev = r.lookup(ip_to_int(ip))
+            assert ev is not None
             assert ev == s.query(ip)            # LMDB 路同值
+        # (评审 P1-7:end 端点不再随 lookup 返回;范围判定由上面的
+        # 「区间内命中 / 区间外 miss」用例间接覆盖。last 仍留在 _hit_cases
+        # 作为区间上界的注释性事实。)
         assert r.lookup(ip_to_int("8.8.8.8")) is None
         assert s.query("8.8.8.8") == {}
     finally:

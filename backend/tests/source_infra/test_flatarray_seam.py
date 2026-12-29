@@ -106,6 +106,124 @@ def test_load_zero_extra_syscalls_when_flat_off(tmp_path, monkeypatch):
     assert live_stg.exists()                 # 活 pid 暂存跳过(#2001 同律)
 
 
+def test_commit_build_failure_resets_flat_slot(tmp_path, monkeypatch):
+    """评审 P0-2:提交尾 build 期间与抛错后,扁平槽都是 None——期间
+    不得拿旧纪元扁平件答查询(答案旧纪元),失败后也不得残留旧读槽。"""
+    import ipdb._sources._flatarray as fa
+    fs, _ = _make(_FlatSource, tmp_path)
+    assert fs._flat4 is not None          # 第一轮已接上旧纪元读槽
+    states = {}
+
+    def spy_build(*a, **k):
+        states["during"] = fs._flat4
+        raise RuntimeError("flat boom")
+
+    monkeypatch.setattr(fa, "build", spy_build)
+    fs.rebuild()                          # 第二轮 → 新纪元
+    assert states["during"] is None
+    assert fs._flat4 is None
+    assert fs.query("9.9.9.9") == [{"verdict": "malicious"}]  # LMDB 路照常
+    fs._reader.close()
+
+
+def test_load_body_resets_flat_slot_before_reader_swap(tmp_path, monkeypatch):
+    """评审 P0-2:_load_body 里 open_reader 解析前扁平槽必须已置 None——
+    不许留「新 LMDB 纪元配旧扁平件」的窗口。"""
+    import ipdb._sources._flatarray as fa
+    fs, _ = _make(_FlatSource, tmp_path)
+    old_reader = fs._flat4
+    assert old_reader is not None
+    seen = {}
+    real_open = fa.open_reader
+
+    def spy_open(*a, **k):
+        seen["at_call"] = fs._flat4
+        return real_open(*a, **k)
+
+    monkeypatch.setattr(fa, "open_reader", spy_open)
+    fs.load()
+    assert seen["at_call"] is None
+    assert fs._flat4 is not old_reader
+    fs._reader.close()
+
+
+def test_query_epoch_gone_clears_flat_slot(tmp_path, monkeypatch):
+    """评审 P0-2:query() 的「纪元消失」分支(ptr 没了、重开拿不到)清
+    _pair4 也要清 _flat4——否则旧扁平 mmap 继续答旧纪元。"""
+    import lmdb as _lmdb_mod
+    import ipdb._sources._base as base_mod
+    from ipdb._sources._lmdb import read_ptr
+    fs, _ = _make(_FlatSource, tmp_path)
+    epoch = read_ptr(tmp_path / "flat_t.txt.lmdb")
+    assert fs._flat4 is not None
+    fs._flat4.lookup = lambda ip_int: (_ for _ in ()).throw(
+        ValueError("flat gone"))      # 扁平路先异常退 LMDB,再撞纪元消失
+    monkeypatch.setattr(base_mod, "lookup",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            _lmdb_mod.Error("env gone")))
+    monkeypatch.setattr(fs, "_reopen_after_fault", lambda *a, **k: (None, None, None))
+    assert fs.query("9.9.9.9") == {}      # 纪元没了 = 空结果
+    assert fs._flat4 is None
+    if fs._reader is not None:            # 纪元消失分支连 reader 槽一起清
+        fs._reader.close()
+
+
+def test_query_flat_read_error_falls_back_once(tmp_path, monkeypatch):
+    """评审 P0-2 + P2-2:扁平读异常(含 struct.error)退 LMDB、清槽只
+    告警一次;后续查询直接走 LMDB 不再触发扁平路径。"""
+    import struct
+    import logging
+    fs, _ = _make(_FlatSource, tmp_path)
+    assert fs._flat4 is not None
+
+    def boom(ip_int):
+        raise struct.error("unpack requires a buffer of 12 bytes")
+
+    fs._flat4.lookup = boom
+    with caplog_v4() as rec:
+        assert fs.query("9.9.9.9") == [{"verdict": "malicious"}]
+        assert fs.query("9.9.9.9") == [{"verdict": "malicious"}]
+    assert fs._flat4 is None
+    warnings = [r for r in rec if r.levelno == logging.WARNING
+                and "flat read failed" in r.getMessage()]
+    assert len(warnings) == 1             # 只告警一次(槽已清,不再走扁平)
+    fs._reader.close()
+
+
+class caplog_v4:
+    """极简 logging 捕获(避免依赖 pytest 的 caplog fixture 形)。"""
+
+    def __enter__(self):
+        import logging
+        self.h = logging.Handler()
+        recs = []
+        self.h.emit = lambda r: recs.append(r)
+        logging.getLogger().addHandler(self.h)
+        self.recs = recs
+        return recs
+
+    def __exit__(self, *a):
+        import logging
+        logging.getLogger().removeHandler(self.h)
+        return False
+
+
+def test_flat_reader_active_log_line(tmp_path, caplog):
+    """评审 P1-5:扁平读接上时打一行
+    `flat reader active source=<名> family=v4 epoch=<n>`。"""
+    import logging
+    from ipdb._sources._lmdb import read_ptr
+    with caplog.at_level(logging.INFO):
+        fs, _ = _make(_FlatSource, tmp_path)
+    epoch = read_ptr(tmp_path / "flat_t.txt.lmdb")
+    hits = [r for r in caplog.records
+            if r.levelno == logging.INFO
+            and f"flat reader active source=flat_t family=v4 epoch={epoch}"
+            in r.getMessage()]
+    assert hits
+    fs._reader.close()
+
+
 # ── _warm.flat_files 接缝(常驻读数用 scripts/bench_query_speed 的
 # mincore 探法,spec_from_file_location 加载,tests/core/test_bench_lookup.py 同款)──
 

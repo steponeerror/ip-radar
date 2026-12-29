@@ -3119,6 +3119,10 @@ def commit_dual_family(owner, records, *,
     # = 读侧退 LMDB(ptr_matches 同纪元才接)。v6/嵌套库 build 内拒建。
     if "v4" in getattr(owner, "flat_array", ()):
         from . import _flatarray
+        # 评审 P0-2(#2195 N2):先清旧扁平槽再 build——build 期间与失败
+        # 后读槽都是 None(一律退 LMDB),不许旧纪元扁平件答新纪元查询;
+        # open_reader 只在同纪元四件齐时才返 reader,不会把旧件接上。
+        owner._flat4 = None
         try:
             _flatarray.build(owner._lmdb_base,
                              source_name=getattr(owner, "name", None),
@@ -3126,9 +3130,14 @@ def commit_dual_family(owner, records, *,
             # 同纪元新件就位,读槽热接上(rebuild 不走 _load_body,
             # 不重接要等下一次 load 才用扁平读)。
             owner._flat4 = _flatarray.open_reader(owner._lmdb_base)
+            if owner._flat4 is not None:
+                logger.info(
+                    "flat reader active source=%s family=v4 epoch=%d",
+                    getattr(owner, "name", None),
+                    _flatarray.read_flat_ptr(owner._lmdb_base))
         except Exception:
             logger.warning("commit_dual_family %s: flat array build failed "
-                           "(LMDB epoch unchanged)",
+                           "(LMDB commit unaffected)",
                            getattr(owner, "name", None), exc_info=True)
     owner._count = n4
     owner._count6 = n6

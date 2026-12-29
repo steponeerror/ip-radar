@@ -271,9 +271,10 @@ class FlatReader:
                 hi = mid
         return lo - 1
 
-    def lookup(self, ip_int: int) -> "tuple[int, dict] | None":
-        """覆盖该地址 → (end, 证据 dict);不覆盖 → None。返回值与
-        _lmdb.lookup(disjoint=True) 同源(build 存的就是 _read_hit 结果)。"""
+    def lookup(self, ip_int: int) -> "dict | None":
+        """覆盖该地址 → 证据 dict;不覆盖 → None。返回值与
+        _lmdb.lookup(disjoint=True) 同源(build 存的就是 _read_hit 结果)。
+        (评审 P1-7:end 只服务 range 断言,调用方从不用,去掉元组壳。)"""
         i = self._find_le(ip_int)
         if i < 0:
             return None
@@ -283,7 +284,7 @@ class FlatReader:
             return None
         pid = int.from_bytes(self.m_rec[o + 8:o + 12], "big")
         off, ln = struct.unpack_from("<QI", self.m_pidx, pid * 12)
-        return end, orjson.loads(self.m_pay[off:off + ln])
+        return orjson.loads(self.m_pay[off:off + ln])
 
     def files(self) -> list[Path]:
         return [self.d / n for n in _FILES]
