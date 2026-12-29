@@ -15,7 +15,6 @@ _lmdb.heartbeat_stage 的 interval_s);全部 tmp_path,零网络。
 """
 import gzip
 import random
-import shutil
 import tracemalloc
 from datetime import datetime, timezone
 from pathlib import Path
@@ -374,11 +373,16 @@ def _decode_stats_key(raw: bytes) -> str:
 # ── T8 内存 ────────────────────────────────────────────────────
 
 def test_sorted_rows_memory_under_96mb(tmp_path):
-    # 每行塞一个约 8 KB 的字段(review-2202 R2-4):10,000 行约 80 MB
-    # 数据,归并版/整轮常驻版会多出 80 MB 以上而红;逐桶版单桶只有
-    # 几十行、几 MB,地板仍是 256 份 zlib 状态(下段注释)。行在
-    # tracemalloc.start() 之前建好,不计入;产出逐条消费不攒列表。
-    filler = "x" * 8192
+    # 每行塞一个约 12.5 KB 的字段(review-2202 R2-4/R3-2):整轮常驻的
+    # 变异(第二遍把各桶 keyed 全攒住)实测峰值 156 MB(攬的是解码后的
+    # payload 切片,10,000 行 × 约 14 KB)而红;逐桶版实测峰值 75 MB,
+    # 余量 21 MB。评审原提的 filler 32768 实测不成立:好路径自己就 165
+    # MB 红——_read_bucket 整桶读回(data + payload 切片各一份,桶 00
+    # 有 2500 行 × 约 34 KB ≈ 165 MB 瞬时),好路径峰值 ≈ 2 × 最大桶、
+    # 变异峰值 ≈ 4 × 最大桶,故 filler 取两界间最远的 12800(2026-12-30
+    # 实测,阈值 96 MB 不动)。行在 tracemalloc.start() 之前建好,不
+    # 计入;产出逐条消费不攒列表。第一遍多压,CI 多一两秒。
+    filler = "x" * 12800
     rows = _random_rows(10_000)
     for row in rows:
         row["e"]["note"] = filler
@@ -392,9 +396,9 @@ def test_sorted_rows_memory_under_96mb(tmp_path):
     assert n == len(rows)
     # 阈值 96 MB 而非原任务书的 32 MB:256 个 gzip 句柄各带一份 zlib
     # 压缩器状态,隔离测 256 个 zlib.compressobj = +65 MB、256 个普通
-    # open 句柄只有 +1.2 MB,本测试实测约 79 MB,与任务书附录 B 的
-    # 「匿名内存 +80 MB」一致;任务书内两处要求互斥,按所有者裁定 A
-    # 收(2026-12-29 23:49)。
+    # open 句柄只有 +1.2 MB,本测试实测约 75 MB(handle 地板主导),
+    # 与任务书附录 B 的「匿名内存 +80 MB」一致;任务书内两处要求互斥,
+    # 按所有者裁定 A 收(2026-12-29 23:49)。
     assert peak - _base < 96 * 1024 * 1024
 
 
