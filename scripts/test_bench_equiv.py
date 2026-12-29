@@ -109,12 +109,21 @@ def _rec(key, score):
     return {"type": "ipv4_random", "key": key, "result": {"score": score}}
 
 
+# 「已钉」条件(R2-5):夹具 dump 的摘要带 asof / epochs_md5 /
+# pythonhashseed,让其余 compare 测试都在钉了环境的条件下跑,而不是
+# 靠两边都取到 None 碰巧通过绑定检查。
+_PIN_ASO = 1798000000.0
+_PIN_EPOCHS = "0" * 32
+
+
 def _write_dump(path, records, seed=2196):
     recs = bench_equiv._sorted_records(records)
     lines = [bench_equiv._canonical(r) for r in recs]
     summary = {"schema": bench_equiv.SCHEMA, "kind": "equiv-dump-summary",
                "n": len(recs), "sha256": bench_equiv._sha256_of_lines(lines),
-               "per_type": {}, "seed": seed, "git_head": "deadbee"}
+               "per_type": {}, "seed": seed, "git_head": "deadbee",
+               "asof": _PIN_ASO, "epochs_md5": _PIN_EPOCHS,
+               "pythonhashseed": "0"}
     path.write_text("\n".join(lines + [bench_equiv._canonical(summary)])
                     + "\n")
 
@@ -186,9 +195,12 @@ def test_compare_env_binding_mismatch_exit_2(tmp_path):
         rc, out = _run_compare(a, b)
         assert rc == 2, field
         assert field in out
-        # 复原,下一字段不被上一字段的残留绊倒(compare 按固定顺序取
-        # 第一个不同项,上轮改过的字段必须归零)
-        sa[field] = sb[field] = None
+        # 复原到「已钉」值(R2-5 后 asof 双 None 会退 2,不能靠置 None
+        # 复原;compare 按固定顺序取第一个不同项,上轮改过的字段必须归位)
+        sa[field] = sb[field] = {"asof": _PIN_ASO,
+                                 "seed": 2196,
+                                 "epochs_md5": _PIN_EPOCHS,
+                                 "pythonhashseed": "0"}[field]
         a.write_text("\n".join(a.read_text().splitlines()[:-1]
                                + [bench_equiv._canonical(sa)]) + "\n")
         b.write_text("\n".join(b.read_text().splitlines()[:-1]
@@ -203,3 +215,59 @@ def test_compare_sample_sequence_mismatch_exit_2(tmp_path):
     _write_dump(b, [_rec("1.1.1.1", 1), _rec("4.4.4.4", 3)])
     rc, out = _run_compare(a, b)
     assert rc == 2 and "样本序列不一致" in out
+
+
+def test_compare_double_none_asof_exit_2(tmp_path):
+    # 两份 dump 都没钉 asof → 退 2 提示加 --asof(R2-5/OCR-2197-3):
+    # 双 None 相等检查照过,墙钟衰减差会被报成不一致,缺省路径不能走通。
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    _write_dump(a, [_rec("1.1.1.1", 1)])
+    _write_dump(b, [_rec("1.1.1.1", 1)])
+    import json as _json
+    for p in (a, b):
+        s = _json.loads(p.read_text().splitlines()[-1])
+        s["asof"] = None
+        p.write_text("\n".join(p.read_text().splitlines()[:-1]
+                               + [bench_equiv._canonical(s)]) + "\n")
+    rc, out = _run_compare(a, b)
+    assert rc == 2 and "--asof" in out
+
+
+def test_compare_double_none_pythonhashseed_warns_not_blocks(tmp_path):
+    # PYTHONHASHSEED 双缺省只打警告不拦(R2-5):键序不确定只影响键行,
+    # 拦下会让缺省环境永远比不了;有其他差异时仍按差异退 1。
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    _write_dump(a, [_rec("1.1.1.1", 1)])
+    _write_dump(b, [_rec("1.1.1.1", 1)])
+    import json as _json
+    for p in (a, b):
+        s = _json.loads(p.read_text().splitlines()[-1])
+        s["pythonhashseed"] = None
+        p.write_text("\n".join(p.read_text().splitlines()[:-1]
+                               + [bench_equiv._canonical(s)]) + "\n")
+    rc, out = _run_compare(a, b)
+    assert rc == 0 and "PYTHONHASHSEED" in out
+
+
+def test_epochs_fingerprint_covers_v6(monkeypatch):
+    # R2-4/OCR-2197-1:双属性 _lmdb_base / _lmdb6_base 都取,键写
+    # 「源名:族」;只读 v4 时 v6 源重建指纹不变,假红退 1。
+    import ipdb._sources._lmdb as lmdb
+    b4, b6, b6b = object(), object(), object()
+    ptrs = {id(b4): 100, id(b6): 200, id(b6b): 300}
+    monkeypatch.setattr(lmdb, "read_ptr",
+                        lambda base: ptrs.get(id(base)))
+
+    class _Src:
+        name = "src"
+        _lmdb_base = b4
+        _lmdb6_base = b6
+
+    reg = type("R", (), {"enabled_sources": staticmethod(
+        lambda: [_Src()])})()
+    epochs, md5 = bench_equiv._epochs_fingerprint(reg)
+    assert epochs == {"src:v4": 100, "src:v6": 200}
+    # v6 纪元变 → md5 必变(旧行为只读 v4 时不变,这正是要防的假红)
+    _Src._lmdb6_base = b6b
+    _, md5_after = bench_equiv._epochs_fingerprint(reg)
+    assert md5_after != md5

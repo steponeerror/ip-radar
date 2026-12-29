@@ -4,11 +4,11 @@
 同一批固定种子样本在改动前后的库上各 dump 一次,规范化后逐行比:
 一致 = 改动没碰查询语义;不一致 = 逐键报到字段路径。查询路径与生产
 相同:IP 走 `_registry.lookup(ip, allowed_sources, asof=asof).to_dict()`(批池
-worker `_dedup_lookup` 的同一调用,加 asof 时钟锦;键走 `_stream.py`
+worker `_dedup_lookup` 的同一调用,加 asof 时钟锚;键走 `_stream.py`
 键行执行器的 `lookup_key_with_input(key, asof=asof,
 enforce_key_types=False)[0]` ——不许重写逻辑。
 
-确定性口径(#2196 评审 P1-1):dump 用 `--asof <epoch 秒>` 锦住时钟,
+确定性口径(#2196 评审 P1-1):dump 用 `--asof <epoch 秒>` 锚住时钟,
 asof 写进末行摘要;摘要同时记各源纪元指纹(epochs + md5)与
 PYTHONHASHSEED;compare 发现 asof / 纪元 / 种子 / PYTHONHASHSEED 不同
 退 2,(type, key) 序列不同也退 2。例外:哈希键的留档 now_ts 仍走
@@ -17,7 +17,7 @@ PYTHONHASHSEED;compare 发现 asof / 纪元 / 种子 / PYTHONHASHSEED 不同
 这是现存运行时行为,不在本脚本里改。
 
 同类工具对照(任务书「现成实现」):backend/scripts/bench_lookup.py
-用 `lookup(ip, asof=generated_at)` 锦时钟;backend/scripts/
+用 `lookup(ip, asof=generated_at)` 锚时钟;backend/scripts/
 scan_equiv_check.py 要求同一个 asof、同一个 PYTHONHASHSEED 分两步跑。
 本脚本不复用它们:bench_lookup 只打 IP 不打键、scan_equiv_check 绑
 扫描器快照格式;这里要固定种子样本 + IP/键混合 dump 的逐字节比对,
@@ -114,14 +114,18 @@ def _git_head() -> str | None:
 
 
 def _epochs_fingerprint(registry) -> tuple[dict, str]:
-    """各源 LMDB 纪元指纹(P1-1):与 bench_query_speed._data_section 同
-    取法(每 enabled 源 read_ptr),这里不需要 marker(那是「跑期间无写入」
-    检查,dump 不做)。"""
+    """各源 LMDB 纪元指纹(P1-1;R2-4/OCR-2197-1:双属性 _lmdb_base /
+    _lmdb6_base 都取,同 bench_query_speed._active_data_mdb_paths 的取
+    法,键写「源名:族」——只读 v4 会漏 v6 源的重建)。注意与
+    bench_query_speed._data_section 不再同取法:_data_section 的
+    epochs_md5 只读 v4 是 #2153 起的存量,不在本票改。这里不需要
+    marker(那是「跑期间无写入」检查,dump 不做)。"""
     from ipdb._sources._lmdb import read_ptr
     epochs = {}
     for s in sorted(registry.enabled_sources(), key=lambda s: s.name):
-        base = getattr(s, "_lmdb_base", None)
-        epochs[s.name] = read_ptr(base) if base is not None else None
+        for fam, attr in (("v4", "_lmdb_base"), ("v6", "_lmdb6_base")):
+            base = getattr(s, attr, None)
+            epochs[f"{s.name}:{fam}"] = read_ptr(base) if base is not None else None
     md5 = hashlib.md5(json.dumps(epochs, sort_keys=True).encode()).hexdigest()
     return epochs, md5
 
@@ -175,7 +179,7 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
     for rec in records:
         if rec["type"] in ("domain", "url", "hash"):
             # 键走 _stream 键行执行器的同一函数(#2196;不许重写逻辑);
-            # asof 锦时钟(P1-1),注意哈希键留档 now_ts 仍走墙钟(见模块头)
+            # asof 锚时钟(P1-1),注意哈希键留档 now_ts 仍走墙钟(见模块头)
             result = registry.lookup_key_with_input(
                 rec["key"], asof=asof, enforce_key_types=False)[0]
         else:
@@ -207,7 +211,7 @@ def cmd_compare(a_path: Path, b_path: Path) -> int:
     a_sum = json.loads(a_lines[-1])
     b_sum = json.loads(b_lines[-1])
     a_rec, b_rec = a_lines[:-1], b_lines[:-1]
-    # 环境锦不同 → 退 2(P1-1):asof / 种子 / 纪元指纹 / PYTHONHASHSEED
+    # 环境锚不同 → 退 2(P1-1):asof / 种子 / 纪元指纹 / PYTHONHASHSEED
     # 任一不同,两份 dump 根本不在同一条件下,字节差没有语义。
     for field in ("asof", "seed", "epochs_md5", "pythonhashseed"):
         if a_sum.get(field) != b_sum.get(field):
@@ -216,6 +220,19 @@ def cmd_compare(a_path: Path, b_path: Path) -> int:
                   "--seed、同一数据纪元、同一 PYTHONHASHSEED",
                   file=sys.stderr)
             return 2
+    # 双 None 不是「同条件」,是「都没钉」(R2-5/OCR-2197-3):asof 双缺
+    # 省 = 两边都走墙钟,墙钟衰减差会被报成不一致,退 2 提示带 --asof;
+    # PYTHONHASHSEED 双缺省只打警告不拦(键序不确定只影响键行规范化,
+    # 实测两份都缺省时 IP 行仍可比)。
+    if a_sum.get("asof") is None and b_sum.get("asof") is None:
+        print("两份 dump 都没钉 asof(墙钟):两份都要带同一个 "
+              "--asof <epoch 秒> 再比,否则墙钟衰减差会被报成不一致",
+              file=sys.stderr)
+        return 2
+    if (a_sum.get("pythonhashseed") is None
+            and b_sum.get("pythonhashseed") is None):
+        print("警告:两份 dump 都没设 PYTHONHASHSEED,键序可能不确定;"
+              "重跑时统一 export PYTHONHASHSEED=0", file=sys.stderr)
     if len(a_rec) != len(b_rec):
         print(f"样本数不同:{len(a_rec)} vs {len(b_rec)}(n 变了或"
               f"键库缺数据;两份 dump 必须同一 --n --seed)")
@@ -258,8 +275,8 @@ def main(argv=None) -> int:
     d.add_argument("--n", type=int, default=100_000)
     d.add_argument("--seed", type=int, default=2196)
     d.add_argument("--asof", type=float, default=None,
-                   help="时钟锦(epoch 秒);不锦 = 墙钟,两份 dump 要比"
-                        "就必须都锦(P1-1)")
+                   help="时钟锚(epoch 秒);不锚 = 墙钟,两份 dump 要比"
+                        "就必须都锚(P1-1)")
     d.add_argument("--out", required=True)
     c = sub.add_parser("compare", help="两份 dump JSONL 逐行对拍")
     c.add_argument("a")
