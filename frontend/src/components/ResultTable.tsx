@@ -685,13 +685,15 @@ const rowPanelFallback = (error: Error, reset: () => void) => (
 // ColDef 不进 SortKey);类型徽章样式串唯一出口 kindBadge(detailBlockStyles.ts,
 // 修批:面板顶部徽章同用一份)——底 --kind-domain-soft、文字 --kind-domain、
 // 描边同色 40%。
-function ObservableRow({ r, view, isExpanded, colCount, onToggle, onExportStix, onRelatedKeyQuery }: {
+// P1(#2195 步骤4):包 memo;props 改成稳定形态(onToggle(rowKey) / onExportStix(row)),
+// 调用处不再传行内箭头函数。
+const ObservableRow = memo(function ObservableRow({ r, view, isExpanded, colCount, onToggle, onExportStix, onRelatedKeyQuery }: {
   r: ObservableResult;
   view: ResultKind;
   isExpanded: boolean;
   colCount: number;
-  onToggle: () => void;
-  onExportStix: () => void;
+  onToggle: (rowKey: string) => void;
+  onExportStix: (row: RowResult) => void;
   onRelatedKeyQuery?: (key: string) => void;
 }) {
   const { t } = useI18n();
@@ -706,8 +708,8 @@ function ObservableRow({ r, view, isExpanded, colCount, onToggle, onExportStix, 
         className={`row-in group cursor-pointer border-b border-zinc-800/40 font-mono text-xs transition-colors hover:bg-zinc-800/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
           isExpanded ? "bg-zinc-800/40" : ""
         }`}
-        onClick={onToggle}
-        onKeyDown={(e) => activateOnKey(e, onToggle)}
+        onClick={() => onToggle(r.key)}
+        onKeyDown={(e) => activateOnKey(e, () => onToggle(r.key))}
         tabIndex={0}
         aria-expanded={isExpanded}
       >
@@ -774,7 +776,7 @@ function ObservableRow({ r, view, isExpanded, colCount, onToggle, onExportStix, 
             <ErrorBoundary fallback={rowPanelFallback}>
               <ObservableDetailPanel
                 r={r}
-                onExportStix={onExportStix}
+                onExportStix={() => { void onExportStix(r); }}
                 onRelatedKeyQuery={onRelatedKeyQuery}
               />
             </ErrorBoundary>
@@ -783,7 +785,7 @@ function ObservableRow({ r, view, isExpanded, colCount, onToggle, onExportStix, 
       )}
     </Fragment>
   );
-}
+});
 
 // P1 行记忆化原型(#2195):IP 视图的行(含展开面板那行)从 ResultTable 的
 // pageRows.map 原样搬出;行对象在流式期间 identity 不变,props 稳定时整行
@@ -1459,8 +1461,8 @@ export const ResultTable = memo(function ResultTable({ results, placeholderIps, 
                       view={view}
                       isExpanded={expanded.has(obsRow.key)}
                       colCount={colCount}
-                      onToggle={() => toggleRow(obsRow.key)}
-                      onExportStix={() => { void exportRowStix(row.r); }}
+                      onToggle={toggleRow}
+                      onExportStix={exportRowStix}
                       onRelatedKeyQuery={onRelatedKeyQuery}
                     />
                   );
