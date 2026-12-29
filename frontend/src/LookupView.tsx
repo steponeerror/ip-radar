@@ -74,6 +74,10 @@ function LookupViewInner() {
   // #1019:最近一次发起查询的代次(与 lookupSeqRef 同步记一份 state),
   // 作结果区错误边界的复位钥匙——换了新查询就重新渲染结果子树,不用点按钮。
   const [lastQuerySeq, setLastQuerySeq] = useState(0);
+  // 屏上最终结果属于哪一次查询(与 results 在同一次更新里写,见 applyOutcome)。
+  // 结果表只看「屏上这批行的代次」变没变来决定回不回第 1 页:新查询的等待期
+  // 屏上还是上一次的结果,传的仍是上一次的代次,页码就不会被提前归零。
+  const [resultsSeq, setResultsSeq] = useState(0);
 
   // P1 行记忆化原型(#2195):回调链逐层 useCallback,让传给 ResultTable 的
   // onRelatedKeyQuery 引用稳定,memo(ResultTable) 才能命中。
@@ -139,6 +143,7 @@ function LookupViewInner() {
     }
     const banner = outcomeToBanner(r, fallbackKey);
     if (r.csvDownloaded) {
+      setResultsSeq(lookupSeqRef.current);
       setResults([]);
       setCsvModal({
         open: true,
@@ -147,6 +152,7 @@ function LookupViewInner() {
         truncated: r.csvTruncatedLines,
       });
     } else {
+      setResultsSeq(lookupSeqRef.current);
       setResults(r.results);
     }
     if (banner) setError(banner);
@@ -283,6 +289,8 @@ function LookupViewInner() {
   // #827:屏上表格行 = 流式视图(含 null 占位槽)或最终结果;
   // 头部计数/汇总/导出只按已回来的行(realRows)。
   const tableRows = streamRows ?? results;
+  // 屏上这批行的代次:流式视图是当前这次查询的,最终结果是写进它的那次查询的
+  const rowsSeq = streamRows !== null ? lastQuerySeq : resultsSeq;
   const realRows = tableRows.filter((r): r is RowResult => r !== null);
   const streamingNow = streamRows !== null;
   // #827 修批 P1-1:后端 row 事件的 idx 是展开后的地址序号(含 "/" 的行按
@@ -459,9 +467,8 @@ function LookupViewInner() {
               placeholderIps={placeholderIps}
               streaming={streamingNow}
               onRelatedKeyQuery={handleRelatedKey}
-              // #2195 P3:查询代次传给结果表,新代次的第一批新结果上屏时页码
-              // 回第 1 页;流式期间同代次上屏新数组不再把用户翻到的页拉回第 1 页。
-              querySeq={lastQuerySeq}
+              // #2195 P3:屏上这批行的代次;ResultTable 在它变化时回第 1 页
+              querySeq={rowsSeq}
             />
           </ErrorBoundary>
         ) : (

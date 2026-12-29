@@ -574,19 +574,20 @@ describe("ResultTable pagination reset (#2195 P3)", () => {
   }));
   const firstIp = () => document.querySelector("tbody tr td")?.textContent;
 
-  it("新代次的第一批新数组上屏才回第 1 页;代次变、数组未变(等待期)不重置", () => {
+  it("屏上这批行的代次变了才回第 1 页;同代次上屏新数组、等待期旧表都保留页码", () => {
     const { rerender } = renderWithI18n(<ResultTable results={many} querySeq={1} />);
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     expect(firstIp()).toBe("203.0.113.51");
-    // 新查询起手(runLookup 换代次、旧结果仍在屏):旧表保留自己的页码
-    rerender(<ResultTable results={many} querySeq={2} />);
+    // 同代次流式上屏新数组:页码保持
+    rerender(<ResultTable results={[...many]} querySeq={1} />);
     expect(firstIp()).toBe("203.0.113.51");
-    // 同代次第一批新数组上屏:回第 1 页
+    // 新代次第一批新数组上屏:回第 1 页
     rerender(<ResultTable results={[...many]} querySeq={2} />);
     expect(firstIp()).toBe("203.0.113.1");
-    // 同代次再换新数组:页码保持
+    // 同代次再换新数组:页码保持(先翻到第 2 页再上屏)
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     rerender(<ResultTable results={[...many]} querySeq={2} />);
-    expect(firstIp()).toBe("203.0.113.1");
+    expect(firstIp()).toBe("203.0.113.51");
   });
 
   it("代次分支:页码状态超过末页时夹回末页(状态守卫;可达缩水 = 流被截断或 done 时占位槽退役)——行数再涨回,页码保持被夹位置", () => {

@@ -39,9 +39,10 @@ interface ResultTableProps {
   // #678 切法一 F1b:点相关键 = 把该键填进输入框并发起查询(现有查询流程,
   // LookupView 接线;缺省时相关键行只展示不可点)。
   onRelatedKeyQuery?: (key: string) => void;
-  // 查询代次(LookupView 的 lastQuerySeq):新代次的第一批新结果上屏时页码
-  // 回第 1 页;流式期间同代次换新数组不重置(#2195 P3)。缺省时退回按数组
-  // identity 重置(直接渲染本组件的测试/调用方行为不变)。
+  // 屏上这批行的查询代次(LookupView 传 rowsSeq:流式期间是当前这次查询的
+  // 代次,最终结果是写进它的那次查询的代次)。代次变了页码回第 1 页;同代次
+  // 流式期间换新数组不重置(#2195 P3)。缺省时退回按数组 identity 重置(直接
+  // 渲染本组件的测试/调用方行为不变)。
   querySeq?: number;
 }
 
@@ -973,25 +974,21 @@ export const ResultTable = memo(function ResultTable({ results, placeholderIps, 
   // 且与同批其余三条错误行(都不自隐)不一致、true→true 重试读屏不重播
   const [stixFailed, setStixFailed] = useState<{ status?: number } | null>(null);
 
-  // Reset to first page whenever the result set changes (render-time adjust,
-  // React 官方「prop 变化时调 state」模式,替代 reset effect——后者触发
-  // react-hooks/set-state-in-effect)。view config(filter/sort/分页大小)
-  // 的复位在各自事件处理器里就地 setPage(0)。
-  // #2195 P3:有 querySeq 时,归零时机 = 新代次的第一批新数组上屏(评审
-  // R1-1 + 裁决 2026-12-30:代次变化当场归零会让「新查询起手到第一批结果
-  // 上屏之间」在旧表上翻的页原样带进新结果,失败查询还会把旧表页码清掉)。
-  // 数组变且这份代次还没归零过才归零;同代次后续新数组不重置,等待期旧表
-  // 保留自己的页码。无 querySeq 保持按数组 identity 比较(直接渲染本组件
-  // 的既有行为不变)。状态变量仍两个(prevResults / resetSeq)。
+  // 换了查询代次就回第 1 页(render-time adjust,React 官方「prop 变化时调 state」
+  // 模式,替代 reset effect——后者触发 react-hooks/set-state-in-effect)。判据只有
+  // 一条:屏上这批行的代次 querySeq 变了。同代次流式期间上屏的新数组不回,用户
+  // 翻到的页保留;新查询的等待期屏上还是上一代的行,LookupView 这段传的是上一代
+  // 的代次,所以等待期在旧表上翻的页也保留,新代次第一批上屏那一刻才归零
+  // (#2195 P3,评审 R1-1 + 裁决 2026-12-30:代次变化当场归零会把等待期翻的页带进
+  // 新结果,失败查询还会把旧表页码清掉)。不传 querySeq 的调用方按数组 identity
+  // 重置(直接渲染本组件的既有行为)。view config(filter/sort/分页大小)的复位在
+  // 各自事件处理器里就地 setPage(0)。
   const [prevResults, setPrevResults] = useState(results);
-  const [resetSeq, setResetSeq] = useState(querySeq);
+  const [prevSeq, setPrevSeq] = useState(querySeq);
   if (querySeq !== undefined) {
-    if (prevResults !== results) {
-      setPrevResults(results);
-      if (resetSeq !== querySeq) {
-        setResetSeq(querySeq);
-        setPage(0);
-      }
+    if (prevSeq !== querySeq) {
+      setPrevSeq(querySeq);
+      setPage(0);
     }
   } else if (prevResults !== results) {
     setPrevResults(results);

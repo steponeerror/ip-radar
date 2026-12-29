@@ -649,6 +649,54 @@ describe("LookupView related-key wiring (#678 F1b)", () => {
     expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toBe("example.com");
   });
 
+  it("流式期间点相关键:等待期在旧表上翻的页不带进新结果(第一批上屏回第 1 页)", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    const mf = <T,>(value: T, confidence = 95) => ({
+      value, confidence, algorithm: "cascade" as const,
+      sources: [{ source: "geo", value, reliability: 0.9, authoritative: true }],
+    });
+    const rows120: LookupResult[] = Array.from({ length: 120 }, (_, i) => ({
+      ip: `10.0.0.${i + 1}`, country: mf("US"), city: mf("Anytown"), asn: mf(64500),
+      as_name: mf("Example Net"), ip_range: mf(`10.0.0.${i + 1}/24`), is_isp: false, classifications: {},
+    }));
+    const firstIp = () => document.querySelector("tbody tr td")?.textContent;
+    const fillTextareaAndQuery = (text: string) => {
+      fireEvent.change(screen.getByPlaceholderText(/1\.1\.1\.1/i), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Query" }));
+    };
+    let calls = 0;
+    let onRowB!: ((idx: number, r: RowResult) => void) | null;
+    let onRowC!: ((idx: number, r: RowResult) => void) | null;
+    vi.mocked(queryIpsStream).mockImplementation(async (_ips, _onProgress, onRow) => {
+      calls++;
+      if (calls === 1) {
+        rows120.forEach((r, i) => onRow?.(i, r));
+        return { results: rows120, csvDownloaded: false, invalidLines: 0, total: 120 } as StreamOutcome;
+      }
+      if (calls === 2) onRowB = onRow ?? null; else onRowC = onRow ?? null;
+      return new Promise<StreamOutcome>(() => {});
+    });
+    relatedMock();
+    renderLookup();
+    // 第一次查询:120 行完成
+    fillTextareaAndQuery(rows120.map((r) => r.ip).join("\n"));
+    await waitFor(() => expect(firstIp()).toBe("10.0.0.1"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Query" })).toBeEnabled());
+    // 第二次查询流式中(上一轮结果 120 行仍在屏,页码已在第一批上屏时归零)
+    fillTextareaAndQuery("10.8.8.1");
+    for (let i = 0; i < 60; i++) onRowB?.(i, { ...rows120[i], ip: `10.8.8.${i + 1}` });
+    // 流式期间展开一行,点它关系里的相关键 → 发起第三次查询
+    fireEvent.click(await screen.findByText("10.8.8.1"));
+    fireEvent.click(await screen.findByRole("button", { name: /example\.com/ }));
+    // 第三次查询等待期:屏上回到上一轮的 120 行,在它上面翻到第 2 页
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("10.0.0.51");
+    // 新结果第一批上屏:必须回第 1 页
+    for (let i = 0; i < 60; i++) onRowC?.(i, { ...rows120[i], ip: `10.9.9.${i + 1}` });
+    await waitFor(() => expect(firstIp()).toBe("10.9.9.1"));
+    expect(queryIpsStream).toHaveBeenCalledTimes(3);
+  });
+
   it("文件 tab 下点相关键:先切回文本 tab 再回填输入框(修批 P2-3)", async () => {
     vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
     vi.mocked(queryIpsStream).mockImplementation(async (_ips, _onProgress, onRow) => {
