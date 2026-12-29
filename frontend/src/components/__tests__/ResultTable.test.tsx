@@ -6,6 +6,8 @@ import { ensureOpenCC } from "../../i18n/opencc";
 import { ResultTable } from "../ResultTable";
 import { resetLookupKeyCache } from "../lookupKeyCache";
 import { resetRelatedCache } from "../relatedCache";
+import * as translateModule from "../../i18n/translate";
+import * as threatDisplayModule from "../threatDisplay";
 import type { ClassificationAssessment, LookupKeyResponse, LookupResult, ObservableResult, RelatedLookupResponse, RelatedObjectRef } from "../../api";
 
 const mf = <T,>(value: T, confidence = 95) => ({
@@ -1859,5 +1861,28 @@ describe("ResultTable observable row asset chips (#1447)", () => {
     expect(screen.getByText("2026-12-19")).toBeInTheDocument();
     // 悬停来源名:AssetChip 渲染成带 title 的元素(detail = 来源)
     expect(chip.closest("[title]")).toHaveAttribute("title", "smet_nrd");
+  });
+});
+
+// --- #2195 P1 行记忆化回归(评审 R1-3):同样 props 重渲染,表体与行组件
+// 渲染次数不变。探针 = translate 调用计数(任何组件体渲染都会经 t 触发
+// translate;ResultTable 表头在函数体里直接调 t)+ threatSummary 调用计数
+// (IpRow / ObservableRow 每次行体渲染各调一次)。memo 在:两个计数都不动;
+// 去掉 ResultTable 的 memo 后重渲染会再走表体 → translate 计数上涨(证红)。
+describe("P1 行记忆化 (#2195):同 props 重渲染不重渲染表与行", () => {
+  it("rerender with identical props leaves table and row render counts unchanged", () => {
+    const translateSpy = vi.spyOn(translateModule, "translate");
+    const summarySpy = vi.spyOn(threatDisplayModule, "threatSummary");
+    const results = [ipA, lowConf];
+    const view = renderWithI18n(<ResultTable results={results} />);
+    const translateAfterMount = translateSpy.mock.calls.length;
+    const summaryAfterMount = summarySpy.mock.calls.length;
+    view.rerender(<ResultTable results={results} />);
+    expect(translateSpy.mock.calls.length).toBe(translateAfterMount);
+    expect(summarySpy.mock.calls.length).toBe(summaryAfterMount);
+    // 表仍在:行没被卸载,重渲染只是被 memo 拦住
+    expect(screen.getByText("8.8.8.8")).toBeInTheDocument();
+    translateSpy.mockRestore();
+    summarySpy.mockRestore();
   });
 });
