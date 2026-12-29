@@ -367,30 +367,33 @@ class UnitScanner:
         self._fam_sources: dict[int, list] = {4: [], 6: []}
         try:
             self._open_envs()
+            # #2193 a3:开关开时,开扫取一次视图整场持有(裁决 1:视图内部
+            # mmap 旧文件删除后仍可读,无需钩子/周期对账);逐源比对表侧纪元
+            # 与本扫描器 read_ptr 钉住的纪元,相等才进可跳集合(宁少算)。
+            # 开关关:两本字典留空,_gather_items 的 .get() 落空即旧行为。
+            # 在清理守卫 try 体内(OCR-2194-1:取视图逃逸异常也要走同一套
+            # close() 收尾,不靠垃圾回收)。
+            self._seg_views: "dict[int, object | None]" = {}
+            self._seg_skippable: "dict[int, frozenset[str]]" = {}
+            if _segtable.segtable_enabled():
+                for fam in (4, 6):
+                    view = _segtable.scan_view(f"v{fam}")
+                    self._seg_views[fam] = view
+                    if view is None:
+                        self._seg_skippable[fam] = frozenset()
+                        continue
+                    pinned = {s.name: fs.epoch
+                              for s, fs in self._fam_sources[fam]}
+                    self._seg_skippable[fam] = frozenset(
+                        name for name in view.names
+                        if (ep := _segtable.view_epoch_of(view, name))
+                        is not None
+                        and str(pinned.get(name)) == ep)
         except BaseException:
             # 开到一半失败(例如纪元目录刚被清掉):已开的 env 和临时
             # sqlite 先收干净再抛,不靠垃圾回收(#444 评审 P3-6)
             self.close()
             raise
-        # #2193 a3:开关开时,开扫取一次视图整场持有(裁决 1:视图内部
-        # mmap 旧文件删除后仍可读,无需钩子/周期对账);逐源比对表侧纪元
-        # 与本扫描器 read_ptr 钉住的纪元,相等才进可跳集合(宁少算)。
-        # 开关关:两本字典留空,_gather_items 的 .get() 落空即旧行为。
-        self._seg_views: "dict[int, object | None]" = {}
-        self._seg_skippable: "dict[int, frozenset[str]]" = {}
-        if _segtable.segtable_enabled():
-            for fam in (4, 6):
-                view = _segtable.scan_view(f"v{fam}")
-                self._seg_views[fam] = view
-                if view is None:
-                    self._seg_skippable[fam] = frozenset()
-                    continue
-                pinned = {s.name: fs.epoch
-                          for s, fs in self._fam_sources[fam]}
-                self._seg_skippable[fam] = frozenset(
-                    name for name in view.names
-                    if (ep := _segtable.view_epoch_of(view, name)) is not None
-                    and str(pinned.get(name)) == ep)
 
     # ── 句柄 ──────────────────────────────────────────────────
 
