@@ -1863,6 +1863,12 @@ _ROSTER_SUBTITLES = (
     ("wait_word", re.compile(r"^\*\*等词汇加一项\((\d+)\)\*\*", re.M)),
     ("forever", re.compile(r"^\*\*永远留代码\((\d+)\)\*\*", re.M)),
 )
+# 标签用中文小节名(review-2191 R5),红行直读,不再出英文键
+_ROSTER_SUBTITLE_LABEL_MAP = {
+    "no_word": "不缺词汇",
+    "wait_word": "等词汇加一项",
+    "forever": "永远留代码",
+}
 _ROSTER_HEADER_NOTE_RE = re.compile(
     r"^> (\d+) 个存量源全部迁移/退役那天整节删掉", re.M)
 _ROSTER_BODY_RE = re.compile(
@@ -1889,7 +1895,8 @@ def _parse_roster(section: str):
     源名全节重复(同源重复计违反「宁少算」)→ None,调用方整节不写。
     返回 {key: [源名...]}。
     (标题写的数字不在这里取——写面与比对面都用 _roster_number_spans 的
-    同一段定位重新取,标题当前值只在写位区间里读。)
+    同一段定位重新取,标题当前值只在写位区间里读。)认不出表行 → None
+    (review-2191 R1,不许静默少算)。
     """
     spans = []
     for key, rx in _ROSTER_SUBTITLES:
@@ -1899,6 +1906,18 @@ def _parse_roster(section: str):
         spans.append((ms[0].start(), key))
     spans.sort()
     parsed = {key: [] for _s, key in spans}
+    # 任何「看起来是表数据行」却认不出的行(名字格含字符类以外的字符,如
+    # 括注、反引号,或行首多空格)→ None 整节不写,不许静默少算(review-2191 R1)。
+    for line in section.splitlines():
+        s = line.lstrip(" ")
+        if not s.startswith("|"):
+            continue
+        if s != line:
+            return None  # 行首多空格:finditer 的 ^ 认不出这行,会静默少算(OCR-2191-1 增量)
+        if s.startswith("| 源 ") or s.startswith("|---"):
+            continue  # 表头 / 分隔行,本来就不该计数
+        if _ROSTER_ROW_RE.match(s) is None:
+            return None
     for m in _ROSTER_ROW_RE.finditer(section):
         owner = None
         for start, key in spans:
@@ -1951,7 +1970,8 @@ def _roster_number_spans(section: str, parsed: dict):
     ]
     for key, rx in _ROSTER_SUBTITLES:
         ms = rx.search(section)
-        specs.append((ms.start(1), ms.end(1), want[key], f"标题 {key}"))
+        specs.append((ms.start(1), ms.end(1), want[key],
+                      f"标题 {_ROSTER_SUBTITLE_LABEL_MAP[key]}"))
     return specs
 
 
@@ -1968,8 +1988,8 @@ def check_roster(root: Path, counts: dict) -> tuple[list[str], int]:
         return [], 0
     parsed = _parse_roster(text[span[0]:span[1]])
     if parsed is None:
-        return [f"{_ROSTER_REL}: 名册节锚认不出(标题/表格形状变了或源名重复),"
-                "数字没核"], 1
+        return [f"{_ROSTER_REL}: 名册节锚认不出(标题/表格形状变了、源名重复"
+                "或表行认不出),数字没核"], 1
     section = text[span[0]:span[1]]
     errors = [f"{_ROSTER_REL}: {p}" for p in _roster_problems(root, counts, parsed)]
     specs = _roster_number_spans(section, parsed)
@@ -2002,7 +2022,8 @@ def fix_roster_section(root: Path, counts: dict) -> tuple[list[str], list[str]]:
     section = text[i:j]
     parsed = _parse_roster(section)
     if parsed is None:
-        return [], [f"{_ROSTER_REL}: 名册节锚认不出,数字没写"]
+        return [], [f"{_ROSTER_REL}: 名册节锚认不出(标题/表格形状变了、源名重复"
+                    "或表行认不出),数字没写"]
     problems = _roster_problems(root, counts, parsed)
     if problems:
         return [], [f"{_ROSTER_REL}: 名册节名字核对不过,数字没写"] + \
