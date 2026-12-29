@@ -381,11 +381,11 @@ def test_r17_archive_cli_wires_stage_sink(tmp_path, monkeypatch, capsys):
     from ipdb._sources import _lmdb as _db
 
     # r17 只钉 sink 接线:进程内调 _archive_cli 会真降 nice(+10,污染
-    # 本 pytest 进程后面的 ionice 用例)与换 SIGTERM handler,都封住。
+    # 本 pytest 进程后面的 ionice 用例),用现成开关缝关掉;SIGTERM
+    # handler 换掉也封住(monkeypatch 自动还原)。
     import signal as _signal_mod
-    import ipdb._rebuild_child as _rc
-    monkeypatch.setattr(_rc, "_maybe_set_io_low_priority", lambda: None)
-    monkeypatch.setattr(_rc, "_maybe_set_cpu_low_priority", lambda: None)
+    monkeypatch.setenv("IP_RADAR_REBUILD_IONICE", "0")
+    monkeypatch.setenv("IP_RADAR_REBUILD_NICE", "0")
     monkeypatch.setattr(_signal_mod, "signal", lambda *a, **k: None)
 
     src = _stage(tmp_path, _hash_rows(1))
