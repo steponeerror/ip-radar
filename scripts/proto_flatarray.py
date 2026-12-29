@@ -131,9 +131,12 @@ class _RecordWriter:
             f.close()
         self._dedup.clear()
 
+    _FILES = ("records.bin", "sparse.idx", "payloads.bin", "payloads.idx")
+
     def file_bytes(self) -> dict[str, int]:
-        return {p.name: p.stat().st_size for p in sorted(self.d.iterdir())
-                if p.is_file()}
+        # 只收四个固定文件名:目录 exist_ok 复用时上轮遗留 meta.json 等杂项
+        # 不得计入 flat_bytes(会抬高「扁平合计字节」核心读数,#2207 评审)。
+        return {n: (self.d / n).stat().st_size for n in self._FILES}
 
 
 def cmd_build(args) -> int | None:
@@ -490,6 +493,10 @@ def cmd_bench(args) -> int:
 
     # ---- 热:预跑 5 次后逐次计时 200 次 ----
     hot_n = min(200, len(samples) - 5)
+    if hot_n <= 0:
+        logger.error("bench: need at least 6 samples for hot rounds, got %d",
+                     len(samples))
+        return 1
     hot = {}
     for mode, fn in (("lmdb", do_lmdb),
                      ("flat_bisect", lambda s: do_flat(s, False)),
@@ -507,13 +514,25 @@ def cmd_bench(args) -> int:
     # ---- 冷:每轮每读法各 drop 一次,单查计时 + 主缺页差 ----
     cold = {m: {"ms": [], "majflt": [], "invalid": 0, "reasons": []}
             for m in _MODES}
+    # 键库族 flat 读法经 _decode_key_rows 也要重开 LMDB 键库 env(读 data.mdb
+    # 元页/模板子库),同轮一并逐出:不然 lmdb 模式焐热的 data.mdb 白给 flat 侧
+    # 用,flat 的主缺页读数偏乐观(#2207 评审,与文件头「前一种读法不焐热后
+    # 一种」的口径一致)。
+    flat_files = reader.files()
+    if args.family == "keys":
+        flat_files = flat_files + [data_mdb]
     files_by_mode = {
         "lmdb": [data_mdb],
-        "flat_bisect": reader.files(),
-        "flat_sparse": reader.files(),
+        "flat_bisect": flat_files,
+        "flat_sparse": flat_files,
     }
-    for rnd in range(args.n):
-        s = samples[205 + rnd]
+    cold_samples = samples[205:205 + args.n]
+    if len(cold_samples) < args.n:
+        logger.error("bench: need %d samples for cold rounds, got %d "
+                     "(canonical keys or rows insufficient)",
+                     args.n, len(cold_samples))
+        return 1
+    for rnd, s in enumerate(cold_samples):
         for mode in _MODES:
             _close_all_handles(lm, reader)
             helpers._drop_page_cache(files_by_mode[mode])
