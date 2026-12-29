@@ -39,9 +39,9 @@ interface ResultTableProps {
   // #678 切法一 F1b:点相关键 = 把该键填进输入框并发起查询(现有查询流程,
   // LookupView 接线;缺省时相关键行只展示不可点)。
   onRelatedKeyQuery?: (key: string) => void;
-  // 查询代次(LookupView 的 lastQuerySeq):变化时页码回第 1 页;流式期间
-  // 同代次换新数组不重置(#2195 P3)。缺省时退回按数组 identity 重置(直接
-  // 渲染本组件的测试/调用方行为不变)。
+  // 查询代次(LookupView 的 lastQuerySeq):新代次的第一批新结果上屏时页码
+  // 回第 1 页;流式期间同代次换新数组不重置(#2195 P3)。缺省时退回按数组
+  // identity 重置(直接渲染本组件的测试/调用方行为不变)。
   querySeq?: number;
 }
 
@@ -982,11 +982,13 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
   const pagerTotal = view === "ip" ? ipDisplayRows.length : obsDisplayRows.length;
   const pageCount = Math.max(1, Math.ceil(pagerTotal / pageSize));
   const safePage = Math.min(page, pageCount - 1);
-  // #2195 P3 / OCR-2204-1 前半句:代次模式下页码状态跨 flush 保留,行数缩水
-  // (done 丢弃无效行)时状态页会停在末页之后、显示被 safePage 夹住——上屏后
-  // 夹回末页,状态与显示一致(筛选/排序在各自事件处理器里已就地归零,不经过这里)。
+  // #2195 P3 / OCR-2204-1:代次模式下页码状态跨 flush 保留,行数缩水(流被截
+  // 断或还有地址没回来时 done 把占位槽退役)时状态页会停在末页之后——上屏后
+  // 夹回末页。函数式更新:与归零 setPage(0) 同一次渲染入队时,函数算在已归零
+  // 的值上仍是 0,归零不被覆盖(评审 R2-1);筛选/排序在各自事件处理器里已就
+  // 就地归零,不经过这里。
   if (querySeq !== undefined && page !== safePage) {
-    setPage(safePage);
+    setPage((p) => Math.min(p, pageCount - 1));
   }
   const pageStart = safePage * pageSize;
   // 页内行:非 IP 视图先切数据行,再在页内插组标题(两组都有行才插;标题

@@ -587,16 +587,30 @@ describe("ResultTable pagination reset (#2195 P3)", () => {
     expect(firstIp()).toBe("203.0.113.1");
   });
 
-  it("代次分支:页码状态超过末页时夹回末页(OCR-2204-1 前半句)——行数缩水再涨回,页码保持被夹位置", () => {
+  it("代次分支:页码状态超过末页时夹回末页(状态守卫;可达缩水 = 流被截断或 done 时占位槽退役)——行数再涨回,页码保持被夹位置", () => {
     const { rerender } = renderWithI18n(<ResultTable results={many} querySeq={1} />);
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     expect(firstIp()).toBe("203.0.113.51");
-    // 同代次行数缩水(done 丢弃无效行、占位槽退役):状态页 1 超过末页 0,
-    // 夹回末页,状态与显示一致
+    // 同代次行数缩水:状态页 1 超过末页 0,夹回末页,状态与显示一致
+    // (真实流程里 done 之后同代次行数不会涨回,下面这段是状态守卫,不是可达路径)
     rerender(<ResultTable results={many.slice(0, 10)} querySeq={1} />);
     expect(firstIp()).toBe("203.0.113.1");
     // 行数涨回来(同代次新数组):不许跳回原高页码
     rerender(<ResultTable results={[...many]} querySeq={1} />);
+    expect(firstIp()).toBe("203.0.113.1");
+  });
+
+  it("新代次第一批新数组上屏:归零不被同渲染的夹页覆盖(150 行第 3 页 → 60 行落第 1 页)", () => {
+    const big: LookupResult[] = Array.from({ length: 150 }, (_, i) => ({
+      ...baseResult, ip: `203.0.113.${i + 1}`,
+    }));
+    const { rerender } = renderWithI18n(<ResultTable results={big} querySeq={1} />);
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("203.0.113.101");
+    // 新查询 60 行(2 页)第一批新数组上屏:归零 setPage(0) 与夹页同一次渲染
+    // 入队时,归零必须胜出——落第 1 页,不是旧页码夹出来的第 2 页
+    rerender(<ResultTable results={many} querySeq={2} />);
     expect(firstIp()).toBe("203.0.113.1");
   });
 

@@ -457,8 +457,8 @@ function LookupViewInner() {
               placeholderIps={placeholderIps}
               streaming={streamingNow}
               onRelatedKeyQuery={handleRelatedKey}
-              // #2195 P3:查询代次传给结果表,只在代次变化时页码回第 1 页;
-              // 流式期间同代次上屏新数组不再把用户翻到的页拉回第 1 页。
+              // #2195 P3:查询代次传给结果表,新代次的第一批新结果上屏时页码
+              // 回第 1 页;流式期间同代次上屏新数组不再把用户翻到的页拉回第 1 页。
               querySeq={lastQuerySeq}
             />
           </ErrorBoundary>
