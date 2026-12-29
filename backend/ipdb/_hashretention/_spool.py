@@ -23,6 +23,7 @@ sha512=4),所以同键必同桶、桶号序 = hash_prefix 全序;第二遍按桶
 import gzip
 import shutil
 import struct
+import tempfile
 from pathlib import Path
 
 import orjson
@@ -33,9 +34,22 @@ _REC_HEAD = struct.Struct("<II")
 _SPOOL_HEARTBEAT_ROWS = 10_000
 
 
+_ROUND_SEP = "~"                       # 轮分量分隔符;mkdtemp 后缀不含它
+
+
 def spool_dir(root, source: str) -> Path:
-    """暂存目录:<root>/spool/<源名>;轮末由 sorted_rows 的 finally 删除。"""
+    """源在 spool 下的定位路径:<root>/spool/<源名>(review-2202 R3-1
+    起只作 sorted_rows 的定位入参——真正的暂存目录由 sorted_rows 每轮
+    用 tempfile.mkdtemp 独有创建,名字是 <源名>~<token>,轮末由它的
+    finally 删除)。"""
     return Path(root) / "spool" / source
+
+
+def _entry_source(name: str) -> str:
+    """spool 目录项的源名部分:<源名>~<token> 按最后一个分隔符拆
+    (mkdtemp 的随机后缀不含 ~,源名即便本身含 ~ 也能拆对;
+    review-2202 R3-1)。"""
+    return name.rsplit(_ROUND_SEP, 1)[0]
 
 
 def _read_bucket(path: Path) -> list[tuple[bytes, bytes]]:
@@ -55,29 +69,32 @@ def _read_bucket(path: Path) -> list[tuple[bytes, bytes]]:
     return keyed
 
 
-def _clear_spool_siblings(spool_root: Path) -> None:
-    """清 <留档根>/spool/ 下没有活属主在途轮的兄弟目录(review-2202 R1-7/R2-1)。
+def _clear_spool_siblings(own_dir: Path) -> None:
+    """清 <留档根>/spool/ 下没有活属主在途轮的目录(review-2202 R1-7/R2-1/R3-1)。
 
-    进程被硬杀后 spool/<源名>/ 留在盘上,那个源以后不再归档就永远
-    留着(codelake 一次约 340 MB)。归档轮之间隔着 apply_round 的批间
-    让渡窗口(#2170 lock.yield_lock),别的进程可能在窗口里开新轮,所以
-    只清「没有活着的在途轮」的兄弟:meta.in_progress 里有登记且
-    _layout.round_owner_alive(rec) is True 的源跳过(在途);没登记、
-    或属主已死 → 照删(崩溃残留、下线源都在这一类)。读 meta 抛异常
-    这一轮什么都不清,留给下一轮——宁可留目录,不能让清目录毁掉本轮。
-    只在父目录名恰好是 spool 时才动手,别的调用形状不动。
+    进程被硬杀后 spool/<源名>~<token>/ 留在盘上,那个源以后不再归档
+    就永远留着(codelake 一次约 340 MB)。归档轮之间隔着 apply_round
+    的批间让渡窗口(#2170 lock.yield_lock),别的进程可能在窗口里开
+    新轮,所以只清「没有活着的在途轮」的:按目录名的源名部分查
+    meta.in_progress——登记在且 _layout.round_owner_alive(rec) is
+    True → 跳过(在途;同源前后两轮重叠时旧轮目录查到的是新轮覆盖
+    后的活登记,也在这类,R3-1);没登记、或属主已死 → 照删(崩溃
+    残留、下线源都在这一类)。本轮自己的目录按名字跳过。读 meta 抛
+    异常这一轮什么都不清,留给下一轮——宁可留目录,不能让清目录
+    毁掉本轮。只在父目录名恰好是 spool 时才动手,别的调用形状不动。
     """
-    parent = spool_root.parent
+    parent = own_dir.parent
     if parent.name != "spool" or not parent.exists():
         return
     try:
-        in_progress = _layout.read_meta(parent.parent).get("in_progress", {})
+        ip = _layout.read_meta(parent.parent).get("in_progress")
     except Exception:                      # noqa: BLE001 — meta 读不了不清
         return
+    in_progress = ip if isinstance(ip, dict) else {}   # OCR-2202-2 顺手对齐
     for entry in parent.iterdir():
-        if entry.name == spool_root.name:
+        if entry.name == own_dir.name:
             continue
-        rec = in_progress.get(entry.name)
+        rec = in_progress.get(_entry_source(entry.name))
         if isinstance(rec, dict) \
                 and _layout.round_owner_alive(rec) is True:
             continue
@@ -89,9 +106,12 @@ def _clear_spool_siblings(spool_root: Path) -> None:
 
 def sorted_rows(rows, spool_root, *, buckets: int = 256,
                 heartbeat_interval_s=None):
-    """按留档键排序的外部排序生成器;消费完(正常或异常)删暂存目录。
+    """按留档键排序的外部排序生成器;消费完(正常或异常)删本轮暂存目录。
 
-    第一遍(落桶):桶号 = (算法号 − 1) × 每算法桶数 + 摘要首字节 //
+    暂存目录按轮独有(tempfile.mkdtemp,<源名>~<token>,review-2202
+    R3-1):同源前后两轮重叠互不删除;轮首清兄弟按源名部分查
+    in_progress,活属主的源跳过。第一遍(落桶):桶号 = (算法号 − 1)
+    × 每算法桶数 + 摘要首字节 //
     步长,gzip 追加写;第二遍:按桶号顺序逐桶整读、桶内稳定排序、
     逐条产出,读完即释放。buckets 必须是正的 4 的倍数且每算法桶数
     整除 256(1/2/4/…/256),否则 ValueError——桶号映射依赖它
@@ -112,10 +132,16 @@ def sorted_rows(rows, spool_root, *, buckets: int = 256,
     step = 256 // per_algo
 
     spool_root = Path(spool_root)
+    parent = spool_root.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    # 暂存目录按轮独有(review-2202 R3-1,采 OCR-2202-1 的修法):旧写法
+    # 固定 <源名>/ 且开头无条件 rmtree——同源前后两轮重叠(旧轮批间
+    # 让渡、新轮拿到锁)时新轮删掉旧轮的桶、旧轮收工 finally 又删掉
+    # 新轮的,新轮第二遍 FileNotFoundError 整轮白跑。tempfile.mkdtemp
+    # (标准库)建 <源名>~<token>,名字带轮分量,互不相撞。
+    spool_root = Path(tempfile.mkdtemp(
+        prefix=f"{spool_root.name}{_ROUND_SEP}", dir=parent))
     _clear_spool_siblings(spool_root)
-    if spool_root.exists():
-        shutil.rmtree(spool_root)          # 上一轮残目录,下一轮开头清
-    spool_root.mkdir(parents=True)
     bucket_paths = [spool_root / f"{i:02x}.jsonl.gz" for i in range(buckets)]
     try:
         # ── 第一遍:落桶 ──────────────────────────────────────
@@ -163,4 +189,4 @@ def sorted_rows(rows, spool_root, *, buckets: int = 256,
                                   interval_s=heartbeat_interval_s)
         yield from tail
     finally:
-        shutil.rmtree(spool_root, ignore_errors=True)
+        shutil.rmtree(spool_root, ignore_errors=True)   # 只删本轮独有目录

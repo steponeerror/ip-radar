@@ -109,22 +109,22 @@ def test_unsortable_rows_pass_through_at_tail_in_order(tmp_path):
 def test_empty_and_single_row(tmp_path):
     d = tmp_path / "spool"
     assert list(_spool.sorted_rows(iter([]), d)) == []
-    assert not d.exists()
+    assert [p for p in tmp_path.iterdir() if p.name.startswith("spool")] == []   # 本轮独有目录消费完删净
     rows = _random_rows(1)
     out = list(_spool.sorted_rows(iter(rows), d))
     assert out == rows
-    assert not d.exists()
+    assert [p for p in tmp_path.iterdir() if p.name.startswith("spool")] == []
 
 
 # ── T4 清理 ────────────────────────────────────────────────────
 
 def test_half_consumed_close_removes_spool_dir(tmp_path):
-    d = tmp_path / "spool"
-    gen = _spool.sorted_rows(iter(_random_rows(500)), d)
+    gen = _spool.sorted_rows(iter(_random_rows(500)), tmp_path / "spool")
     next(gen)
-    assert d.exists()                        # 中途目录在
+    round_dirs = [p for p in tmp_path.iterdir() if p.name.startswith("spool")]
+    assert len(round_dirs) == 1             # 中途本轮独有目录在(R3-1)
     gen.close()
-    assert not d.exists()                    # close 走 finally 删
+    assert [p for p in tmp_path.iterdir() if p.name.startswith("spool")] == []    # close 走 finally 删
 
 
 def test_same_source_overlapping_rounds_kept_apart(tmp_path):
@@ -139,11 +139,11 @@ def test_same_source_overlapping_rounds_kept_apart(tmp_path):
     next(old)
     _write_meta_in_progress(root, "dup", _alive_round_rec())
     new = _spool.sorted_rows(iter(rows), spool_root)
-    next(new)
+    first = next(new)
     dirs = sorted(p.name for p in (root / "spool").iterdir())
     assert len(dirs) == 2 and all(d.startswith("dup~") for d in dirs), dirs
     old.close()
-    out = list(new)
+    out = [first] + list(new)
     assert sorted(map(_canon, out)) == sorted(map(_canon, rows))
     assert list((root / "spool").iterdir()) == []   # 两个目录都删净
 
