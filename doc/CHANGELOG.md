@@ -707,6 +707,8 @@
 - `key_replay.py`:键集合逐源外排到磁盘、回放结果逐键落盘,`--snapshot` 的峰值常驻内存约 2.8 GB → 约 1 GB,匿名内存 187 MB;快照文件字节不变(#1996)
 - `key_replay.py`: key sets spill to disk and replay results stream into the snapshot file; peak resident memory ~2.8 GB → ~1 GB (anonymous 187 MB), snapshot bytes unchanged (#1996)
 ### Fixed 修复
+- **冷态长片批量查询不再被前端 120 秒空闲守卫撞断(#2195)**:键行/批量/池路三处等一片算完的等待各加服务端心跳——每过 20 秒(`STREAM_HEARTBEAT_SECONDS`)还没等到结果就先发一条 done 不变的 progress 事件,片在间隔内算完时不多发一个字节(事件序列逐字节不变);演示站经 Cloudflare 的 100 秒响应空闲上限同样在线内。
+- "Cold-state long-chunk batch queries no longer killed by the frontend's 120 s idle guard (#2195)": the three wait-for-a-chunk awaits in the streaming paths each gain a server-side heartbeat — after 20 s (`STREAM_HEARTBEAT_SECONDS`) without a result, a progress event with unchanged done is sent first; when a chunk finishes within the interval not a single extra byte is emitted (event sequence byte-identical). The demo site's 100 s Cloudflare response idle cap is likewise covered."
 - **告警句里「上次归档失败」不再和「纪元落后」共用开头(#2128)**:`/api/db-status` 的 `_lag.json` 失败句改「哈希留档上次归档失败:…」,健康轮报告对应行同步换词;逐源纪元落后句不变。
 - "Archive-failed warning gets its own prefix (#2128)": the db-status `_lag.json` failure line now reads 「哈希留档上次归档失败:…」 and the health-round line follows; the per-source behind line is unchanged.
 - **重建后新库加载失败不再静默(#2116)**:主进程加载新库撞上「同一进程里环境已打开」时,先等旧环境的读者放手再重试,换纪元时主动放掉旧键库环境;仍失败时状态栏写明「新库加载失败,仍在用上一纪元」并列出源名,重建台账记下「已提交、主进程加载失败」。

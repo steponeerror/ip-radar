@@ -66,6 +66,31 @@ def _done_event(invalid_lines, ipv6_unsupported, *, recognized=None,
     return evt
 
 
+# 心跳间隔(秒):前端 api.ts 的 streamFetchTimeout 空闲守卫 120 秒(每收到
+# 一个事件重置),Cloudflare 到源站的响应空闲上限 100 秒(超时报 524)——
+# 冷态下一片算得比 120 秒久时,流上长时间无字节,批量查询被前端掐成 0 行
+# (事实包 facts-frontend-trace.md:139 轮有 2 格冷态域名/哈希批量 125 s、
+# 122 s 0 行)。三处等计算的 await 各自每过该间隔发一条 done 不变的
+# progress 心跳。出处:前端设计稿 design-frontend-stream.md ⑤ R1(所有者裁 (a))。
+STREAM_HEARTBEAT_SECONDS = 20.0
+
+
+async def _wait_step_with_heartbeat(fut):
+    """心跳等待步:等 fut 至多一个 STREAM_HEARTBEAT_SECONDS;到期未完
+    返回 False(调用方发一条 done 不变的 progress 心跳后继续等),完成
+    返回 True(调用方拿 fut.result(),异常照常抛出,现有 try/except 原样
+    接住)。为什么不在 helper 里攒心跳、结果到了再一起发:心跳必须在
+    等待期间逐条到流上才重置前端 120 秒空闲守卫(判据 1:流上每间隔
+    出一条),结果到齐时补发只是终点的一串、空闲间隔原封不动;而调用方
+    都是异步生成器,yield 交不进 helper 的 await,所以把等待拆成步、
+    心跳由调用方在自己 的 yield 点发。片在间隔内算完时调用方一次都不
+    进循环体,流上一个字节不多发(逐字节一致门)。生成器被取消/关闭时
+    由调用方的 finally 取消未完成的 future(fut.cancel()),不留悬空任务。"""
+    done, _pending = await asyncio.wait(
+        {fut}, timeout=STREAM_HEARTBEAT_SECONDS)
+    return bool(done)
+
+
 def _log_internal(where: str, route: str | None) -> None:
     """internal done-error 发射点的结构化一行(#1187):ops 健康轮靠
     docker logs grep 'code":"internal' 计流内 internal 事件数,行内只放
@@ -114,7 +139,7 @@ def _lookup_key_chunk(keys, allowed):
 
 async def _finish_key_rows(expansion, allowed, chunk_size=None,
                            csv_truncated_lines=None, executor=None,
-                           route: str | None = None):
+                           route: str | None = None, *, chunk_fn=None):
     """键行收尾 helper(#983 任务书 §2;#983 修批 P1-2/P2-3/P2-4 重写):
     键行按片查——每片 chunk_size 个(缺省 INLINE_THRESHOLD;公开缝,
     测试可调片大小,不碰私名),一片经 loop.run_in_executor 算完就发
@@ -137,6 +162,10 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
     纯键批恒 None。"""
     if chunk_size is None:
         chunk_size = _batch_pool.INLINE_THRESHOLD
+    # chunk_fn:测试缝(心跳测试注入慢片,不 patch 私名;#557 patch 基线
+    # 只许降),缺省 None = 生产用 _lookup_key_chunk,行为不变。
+    if chunk_fn is None:
+        chunk_fn = _lookup_key_chunk
     loop = asyncio.get_running_loop()
     it = expansion.iter_keys()
     emitted_rows = 0
@@ -146,8 +175,17 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
             break
         try:
             try:
-                rows = await loop.run_in_executor(
-                    executor, _lookup_key_chunk, batch, allowed)
+                fut = asyncio.ensure_future(loop.run_in_executor(
+                    executor, chunk_fn, batch, allowed))
+                try:
+                    while not await _wait_step_with_heartbeat(fut):
+                        # 心跳:done 不变(emitted_rows 未涨)
+                        yield orjson.dumps(_progress_event(
+                            emitted_rows, expansion.total)) + b"\n"
+                    rows = fut.result()
+                finally:
+                    if not fut.done():
+                        fut.cancel()
             except Exception as pool_exc:
                 # P2-2(#1197 修批):进程池路出的任何异常(不止 BPP)都
                 # 先退线程重查当前片;线程路自己的错(executor is None)
@@ -164,8 +202,16 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
                     type(pool_exc).__name__, pool_exc,
                     len(batch), emitted_rows)
                 executor = None   # 本请求余下片不再送坏池
-                rows = await loop.run_in_executor(
-                    None, _lookup_key_chunk, batch, allowed)
+                fut = asyncio.ensure_future(loop.run_in_executor(
+                    None, chunk_fn, batch, allowed))
+                try:
+                    while not await _wait_step_with_heartbeat(fut):
+                        yield orjson.dumps(_progress_event(
+                            emitted_rows, expansion.total)) + b"\n"
+                    rows = fut.result()
+                finally:
+                    if not fut.done():
+                        fut.cancel()
         except Exception as e:            # done-error 不静默 (spec §4)
             logging.getLogger(__name__).exception("key rows lookup error")
             _log_internal("key-rows", route)
@@ -189,12 +235,17 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
            + b"\n")
 
 
-async def _emit_chunks(src, total, done_start=0, allowed=None):
+async def _emit_chunks(src, total, done_start=0, allowed=None, *,
+                       work_chunk=None):
     """src: 产出 (idx, ip) 的可迭代对象; 低层流式吐行 helper。
 
     islice 按 CHUNK 分片(不整体物化), 逐片 asyncio.to_thread 计算,
     片完成即吐 row + progress。整批一个 try —— 异常向上抛, 由调用方终止。
-    allowed: per-key 源集合, 贯穿到 lookup(Task 5, 审计 I2)。"""
+    allowed: per-key 源集合, 贯穿到 lookup(Task 5, 审计 I2)。
+    work_chunk:测试缝(#557 patch 基线只许降),缺省 None = 生产用
+    _batch_pool._work_chunk,行为不变。"""
+    if work_chunk is None:
+        work_chunk = _batch_pool._work_chunk
     it = iter(src)
     done = done_start
     while True:
@@ -202,7 +253,16 @@ async def _emit_chunks(src, total, done_start=0, allowed=None):
         if not batch:
             break
         ips = [ip for _, ip in batch]
-        dicts = await asyncio.to_thread(_batch_pool._work_chunk, ips, allowed)
+        fut = asyncio.ensure_future(
+            asyncio.to_thread(work_chunk, ips, allowed))
+        try:
+            while not await _wait_step_with_heartbeat(fut):
+                # 心跳:done 与前一条 progress 相同
+                yield orjson.dumps(_progress_event(min(done, total), total)) + b"\n"
+            dicts = fut.result()
+        finally:
+            if not fut.done():
+                fut.cancel()
         # 修批 P1-1:每个 IP 项用自己的输入行号——混合批里键行占号不
         # 产出,「片首行号 + 序号」会让键行后面的 IP 行错号(与键行重复,
         # 前端按 idx 放格子互相覆盖)。纯 IP 批行号连续,输出字节不变。
@@ -215,7 +275,7 @@ async def _emit_chunks(src, total, done_start=0, allowed=None):
 
 async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                          csv_truncated_lines: int | None = None,
-                         route: str | None = None):
+                         route: str | None = None, *, work_chunk=None):
     """Stream lookup results row-by-row as NDJSON (protocol v2).
 
     allowed: per-key 源集合, 贯穿全部回退路径(Task 5, 审计 I2)。
@@ -231,6 +291,11 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
     一片才补交下一片,慢客户端不再让算完的结果无界堆在父进程)。
     """
     total = expansion.total
+    # work_chunk:测试缝(#557 patch 基线只许降),只用于池路的
+    # run_in_executor;inline 退路仍走 _emit_chunks 自己的缝(调用时
+    # 才取 _batch_pool._work_chunk,旧测试 patch bp._work_chunk 照旧生效)。
+    if work_chunk is None:
+        work_chunk = _batch_pool._work_chunk
     yield orjson.dumps({"type": "start", "total": total}) + b"\n"
 
     if total == 0:
@@ -313,13 +378,23 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                     cur_batch = batch
                     idxs = [idx for idx, _ in batch]
                     ips = [ip for _, ip in batch]
-                    fut = loop.run_in_executor(pool, _batch_pool._work_chunk, ips, allowed)
+                    fut = loop.run_in_executor(pool, work_chunk, ips, allowed)
                     cur_batch = None
                     fut_to_chunk[fut] = (idxs, ips)
                 if not fut_to_chunk:
                     break
-                finished, _pending = await asyncio.wait(
-                    set(fut_to_chunk), return_when=asyncio.FIRST_COMPLETED)
+                wait_fut = asyncio.ensure_future(asyncio.wait(
+                    set(fut_to_chunk),
+                    return_when=asyncio.FIRST_COMPLETED))
+                try:
+                    while not await _wait_step_with_heartbeat(wait_fut):
+                        # 心跳:done 与前一条 progress 相同
+                        yield orjson.dumps(_progress_event(
+                            min(done_count, total), total)) + b"\n"
+                    finished, _pending = wait_fut.result()
+                finally:
+                    if not wait_fut.done():
+                        wait_fut.cancel()
                 for fut in finished:
                     idxs, _ = fut_to_chunk[fut]
                     dicts = fut.result()
