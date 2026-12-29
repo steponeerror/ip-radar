@@ -3,7 +3,7 @@
 # 问题:一个非 IP 键要探全部 23 个键库,大多数没有这个键(生产键库
 # 1.5 GB,常驻页缓存不到 5%),冷态每次「没有」也要摸一个冷页(约
 # 31 ms/次主缺页,facts-server-cold-probe)。本模块给每个键库配一份
-# 「库里有哪些建」的排序数组边车文件,查询时先二分问它,「确定没有」
+# 「库里有哪些键」的排序数组边车文件,查询时先二分问它,「确定没有」
 # 就不开 LMDB;「不知道」(文件缺 / 纪元不对 / 长度不对)照旧问 LMDB,
 # 不丢证据。
 #
@@ -81,23 +81,41 @@ def build(base: Path, out_dir: Path | None = None) -> dict:
             "seconds": round(time.monotonic() - t0, 3)}
 
 
+def _lib_mtime(base: Path, epoch: int) -> float | None:
+    """纪元目录 data.mdb 的 mtime(内容绑定锚);读不到 → None。"""
+    try:
+        return (_lmdb.env_dir(base, epoch) / "data.mdb").stat().st_mtime
+    except OSError:
+        return None
+
+
 def load(base: Path) -> memoryview | None:
-    """现役纪元的边车数组;不知道(没 ptr / 文件缺 / 长度不对)→ None。"""
+    """现役纪元的边车数组;不知道(没 ptr / 文件缺 / 长度不对 / 边车比
+    库旧)→ None。内容绑定(review-old-protos-r2 #2200 P2):边车只按
+    (库名, 纪元号)绑不够——卷重灌 / 备份还原会让纪元号回卷,旧边车对
+    新库会回 False 静默丢证据;比边车与纪元目录 data.mdb 的 st_mtime,
+    边车更旧判不可信。"""
     base = Path(base)
     epoch = _lmdb.read_ptr(base)
     if epoch is None:
         return None
+    lib_mtime = _lib_mtime(base, epoch)
+    if lib_mtime is None:
+        return None                       # 库读不到 → 照旧问 LMDB
     entry = _CACHE.get(str(base))
-    if entry is not None and entry[0] == epoch:
-        return entry[2]
+    if entry is not None and entry[0] == epoch and entry[1] == lib_mtime:
+        return entry[3]
     p = side_path(base, epoch)
     # OCR-2200-1:stat/open/mmap 的 I/O 失败(os.replace 竞态、无权限、
     # mmap 失败)一律回 None——基础设施故障不炸查询链,照旧问 LMDB,
     # 不让上层 except Exception 把整个源跳过。
     try:
-        size = p.stat().st_size               # 不先 exists():少一次 stat,也堵住 exists→stat 竞态
+        st = p.stat()                     # 不先 exists():少一次 stat,也堵住 exists→stat 竞态
+        size = st.st_size
         if size == 0 or size % 8 != 0:
             return None
+        if st.st_mtime < lib_mtime:
+            return None                   # 旧边车 + 同纪号库:不可信(#2200 P2)
         with open(p, "rb") as f:
             mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
     except (OSError, ValueError):
@@ -105,7 +123,7 @@ def load(base: Path) -> memoryview | None:
     view = memoryview(mm).cast("Q")           # 本机字节序(同 build)
     if len(_CACHE) > 64:                      # 防长进程无界增长
         _CACHE.clear()
-    _CACHE[str(base)] = (epoch, mm, view)
+    _CACHE[str(base)] = (epoch, lib_mtime, mm, view)
     return view
 
 

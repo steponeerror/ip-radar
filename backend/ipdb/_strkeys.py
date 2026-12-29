@@ -1439,10 +1439,11 @@ def read_rows(base: Path, key: str) -> list[dict]:
     2 次;仍追不上返回 [] 并打 WARNING(该源本次缺席,与「无键库」同
     形状,不炸查询链)。
     """
-    if os.environ.get("IP_RADAR_KEY_NEGIDX") == "1":      # 原型开关,缺省关
-        from . import _strkeys_negidx                     # 惰性,避免模块顶层循环导入
-        if _strkeys_negidx.contains(base, key) is False:
-            return []
+    from . import _strkeys_negidx                     # 惰性,避免模块顶层循环导入
+    if _strkeys_negidx.enabled() and _strkeys_negidx.contains(base, key) is False:
+        # 开关判据只在 _strkeys_negidx.enabled() 一处(不再写本文件字面量,
+        # 两处漂移即失效);关时多一次 sys.modules 查找,无其他开销。
+        return []
     epoch = _lmdb.read_ptr(base)
     for _ in range(2):
         if epoch is None:

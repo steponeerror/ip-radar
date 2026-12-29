@@ -2,6 +2,7 @@
 # read_rows 开关。合成键库照 test_strkeys_format2_read.py 的 _make_store
 # 办法手工拼(不走写侧)。
 from pathlib import Path
+import os
 
 import lmdb
 import pytest
@@ -122,6 +123,8 @@ def test_load_returns_none_when_sidecar_missing(store):
     assert _strkeys_negidx.contains(store, "dup.example") is None  # 不知道 → 回落
 
 
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                    reason="root 读得了 chmod 000 的文件,chmod 法不可用")
 def test_load_returns_none_when_sidecar_unreadable(store, monkeypatch):
     _strkeys_negidx.build(store)
     _strkeys_negidx._CACHE.clear()
@@ -135,22 +138,28 @@ def test_load_returns_none_when_sidecar_unreadable(store, monkeypatch):
     assert "dup.example" in _strkeys.scan_canonical_keys(store)
 
 
-def test_load_returns_none_on_replace_race(store, monkeypatch):
-    """exists→stat 的 os.replace 竞态窗口:exists 说在、stat 抛 FileNotFoundError。"""
+def test_load_returns_none_when_stat_raises(store, monkeypatch):
+    """stat 抛 FileNotFoundError(边车被 os.replace 并发删除)→ None 回落。"""
     _strkeys_negidx.build(store)
     _strkeys_negidx._CACHE.clear()
     p = _strkeys_negidx.side_path(store, 1)
-    orig_exists, orig_stat = Path.exists, Path.stat
-
-    def racy_exists(self):
-        return True if self == p else orig_exists(self)
-
-    def racy_stat(self, **kw):
-        if self == p:
-            raise FileNotFoundError(2, "simulated os.replace race")
-        return orig_stat(self, **kw)
-
-    monkeypatch.setattr(Path, "exists", racy_exists)
-    monkeypatch.setattr(Path, "stat", racy_stat)
+    p.unlink()                      # 走真路径:stat 直接 ENOENT
     assert _strkeys_negidx.load(store) is None
+    assert _strkeys_negidx.contains(store, "dup.example") is None
+
+
+def test_stale_sidecar_same_epoch_is_unknown(store, monkeypatch):
+    """内容绑定(review-old-protos-r2 #2200 P2):边车比纪元目录 data.mdb
+    旧、纪元号没变(数据卷重灌 / 备份还原让纪元回卷)→ 不可信,回 None
+    照旧问 LMDB,不静默丢证据。"""
+    monkeypatch.setenv(_strkeys_negidx.ENV_VAR, "1")
+    _strkeys_negidx.build(store)
+    _strkeys_negidx._CACHE.clear()
+    assert _strkeys_negidx.contains(store, "absent-0000.example") is False
+    # 把边车 mtime 拨到 data.mdb 之前,纪元号仍是 1
+    from ipdb._sources import _lmdb
+    data_mdb = _lmdb.env_dir(store, 1) / "data.mdb"
+    past = data_mdb.stat().st_mtime - 10
+    os.utime(_strkeys_negidx.side_path(store, 1), (past, past))
+    _strkeys_negidx._CACHE.clear()
     assert _strkeys_negidx.contains(store, "dup.example") is None
