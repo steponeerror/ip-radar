@@ -127,14 +127,25 @@ def test_half_consumed_close_removes_spool_dir(tmp_path):
     assert not d.exists()                    # close 走 finally 删
 
 
-def test_stale_spool_dir_cleared_at_start(tmp_path):
-    d = tmp_path / "spool"
-    d.mkdir(parents=True)
-    (d / "stale").write_text("junk")
-    rows = _random_rows(10)
-    out = list(_spool.sorted_rows(iter(rows), d))
+def test_same_source_overlapping_rounds_kept_apart(tmp_path):
+    # review-2202 R3-1(OCR-2202-1):同源前后两轮重叠(旧轮批间让渡、
+    # 新轮拿到锁),暂存目录按轮独有,互不删除。in_progress 里同源
+    # 登记已被新轮覆盖(apply_round 在拉取前写),清兄弟按源名部分
+    # 查到活属主 → 跳过旧轮目录;旧轮 close 只删自己那份。
+    root = tmp_path
+    spool_root = _spool.spool_dir(root, "dup")
+    rows = _random_rows(500)
+    old = _spool.sorted_rows(iter(rows), spool_root)
+    next(old)
+    _write_meta_in_progress(root, "dup", _alive_round_rec())
+    new = _spool.sorted_rows(iter(rows), spool_root)
+    next(new)
+    dirs = sorted(p.name for p in (root / "spool").iterdir())
+    assert len(dirs) == 2 and all(d.startswith("dup~") for d in dirs), dirs
+    old.close()
+    out = list(new)
     assert sorted(map(_canon, out)) == sorted(map(_canon, rows))
-    assert not d.exists()
+    assert list((root / "spool").iterdir()) == []   # 两个目录都删净
 
 
 def test_sibling_spool_dirs_cleared_at_start(tmp_path):
